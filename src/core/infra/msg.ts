@@ -90,7 +90,7 @@ export const MSG = {
   'cmd.editor.set-link': '修改链接的显示文字与地址',
   'cmd.editor.atom-to-text': '转换为文本',
   'cmd.editor.atom-to-text-alias': '转换为文本 + 标记',
-  'cmd.editor.copy-atom-ref': '复制这处引用',
+  'cmd.editor.copy-atom-ref': '复制引用',
   'cmd.editor.apply-ref-children': '应用子块',
   'cmd.editor.swap-ref-host': '与原块交换',
   'cmd.editor.repair-ref': '修复失效引用（恢复目标或新建同名块）',
@@ -2456,8 +2456,8 @@ export const MSG = {
   'ui.popover.refNote': '引用指向实体 id；删掉这一枚引用不会动目标。',
   // 引用与标签共用：目标可以是任意块（不只是顶层页）
   'ui.popover.openPage': '打开目标',
-  'ui.popover.deleteRef': '删除这个引用',
-  /* 行内原子右键菜单：三类身份各用各的词（提及 ≠ 归属 ≠ 原子本身） */
+  /* 行内原子右键菜单：删词名跟眼见种类走（标签／实例／引用／链接／图片，tooltip 已先教过这组词）；
+     菜单与详情浮层共用同一句，作用域由右键目标与浮层锚点承担，不靠「这处」复述 */
   'ui.atomMenu.replaceWith': '替换为…',
   'ui.atomMenu.asText': '文本',
   'ui.atomMenu.asMarker': '标记 {marker}',
@@ -2472,7 +2472,7 @@ export const MSG = {
   'ui.atomMenu.applyAsTextHint': '快照（含孙块），不跟随源',
   'ui.atomMenu.applyAsRefs': '作为引用',
   'ui.atomMenu.applyAsRefsHint': '指向源的子块，跟着源改',
-  'ui.atomMenu.copyRef': '复制这处引用',
+  'ui.atomMenu.copyRef': '复制引用',
   'ui.atomMenu.editAnchor': '修改显示名…',
   'ui.atomMenu.editLink': '编辑链接…',
   'ui.atomMenu.fields': '配置属性…',
@@ -2480,10 +2480,12 @@ export const MSG = {
   'ui.atomMenu.toTextAlias': '文本 + 标记',
   'ui.atomMenu.clearAnchor': '恢复默认显示名',
   'ui.atomMenu.restoreTagName': '恢复显示「{name}」',
-  'ui.atomMenu.removeRef': '删除这处引用',
-  'ui.atomMenu.removeMention': '删除这一处',
-  'ui.atomMenu.removeAtom': '删除这一枚',
-  'ui.atomMenu.removeTag': '从本块摘除标签',
+  'ui.atom.removeRef': '删除引用',
+  'ui.atom.removeInlineTag': '删除标签',
+  'ui.atom.removeInlineInstance': '删除实例',
+  'ui.atom.removeLink': '删除链接',
+  'ui.atom.removeImage': '删除图片',
+  'ui.atomMenu.removeTag': '摘除标签',
   'ui.atomMenu.copyTag': '复制标签',
   'ui.atomMenu.copyTagWithValues': '复制标签和值',
   'ui.atomMenu.removeTagFields': '摘除标签并清空带来的属性…',
@@ -2500,8 +2502,6 @@ export const MSG = {
   'ui.popover.assetUnavailableNote': '资产库本身打不开：状态是 unavailable。换环境或修存储之后，图会自己回来。',
   'ui.popover.assetNoMeta': '（元信息不可用）',
   'ui.popover.assetNote': '行内图片 ＝ 行内原子 ＋ 资产引用；字节不入 SQLite，走内容寻址。',
-  'ui.popover.deleteImage': '删除这个图片原子',
-
   /* ------------------------------------------------------------------ 抽屉 */
   'ui.drawer.tabProps': '属性',
   'ui.drawer.tabView': '视图',

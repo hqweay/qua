@@ -614,14 +614,14 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
           ],
         })
       }
-      // 复制这处引用：保留**这一处**（目标＋显示名）；`#` 提及的 flavor 载荷表达不了，暂不给
+      // 复制引用：保留**这一处**（目标＋显示名）；`#` 提及的 flavor 载荷表达不了，暂不给
       if (isPageRef && target) {
         add('atom/copy-ref', t('ui.atomMenu.copyRef'), 'core.editor/copy-atom-ref', { atomId: run.id }, 'lucide:copy')
       }
       if (writable) {
-        // 提及/实例没有「替换为…」：文本转换留在顶层；页引用已收进子菜单
+        // 行内标签/实例没有「替换为…」：文本转换留在顶层；页引用已收进子菜单
         if (!isPageRef) add('atom/to-text', t('ui.atomMenu.toText'), 'core.editor/atom-to-text', { atomId: run.id }, 'lucide:type')
-        const label = isMention ? t('ui.atomMenu.removeMention') : t('ui.atomMenu.removeRef')
+        const label = isMention ? (isObj ? t('ui.atom.removeInlineInstance') : t('ui.atom.removeInlineTag')) : t('ui.atom.removeRef')
         add('atom/remove', label, 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
       }
     } else if (run?.t === 'link') {
@@ -629,11 +629,11 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       if (writable) {
         rows.push({ id: ATOM_ROW_EDIT_LINK, label: t('ui.atomMenu.editLink'), icon: 'lucide:pencil' })
         add('atom/to-text', t('ui.atomMenu.toText'), 'core.editor/atom-to-text', { atomId: run.id }, 'lucide:type')
-        add('atom/remove', t('ui.atomMenu.removeAtom'), 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
+        add('atom/remove', t('ui.atom.removeLink'), 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
       }
     } else if (run?.t === 'asset') {
       rows.push({ id: ATOM_ROW_DETAILS, label: t('ui.atomMenu.details'), icon: 'lucide:info' })
-      if (writable) add('atom/remove', t('ui.atomMenu.removeAtom'), 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
+      if (writable) add('atom/remove', t('ui.atom.removeImage'), 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
     }
 
     if (rows.length === 0) return

@@ -257,7 +257,7 @@ function renderObjFields(
       })
       const del = document.createElement('button')
       del.type = 'button'
-      del.textContent = t('ui.popover.deleteRef')
+      del.textContent = t('ui.atom.removeInlineInstance')
       del.addEventListener('click', () => {
         deps.closePopover()
         deps.removeAtom(atomId)
@@ -957,7 +957,7 @@ export function showAtomPopover(
       }
       const del = document.createElement('button')
       del.type = 'button'
-      del.textContent = t('ui.popover.deleteRef')
+      del.textContent = view.kind === 'tag' ? t('ui.atom.removeInlineTag') : view.kind === 'obj' ? t('ui.atom.removeInlineInstance') : t('ui.atom.removeRef')
       del.addEventListener('click', () => {
         deps.closePopover()
         deps.removeAtom(a.id)
@@ -1008,7 +1008,7 @@ export function showAtomPopover(
       })
       const del = document.createElement('button')
       del.type = 'button'
-      del.textContent = t('ui.popover.deleteRef')
+      del.textContent = t('ui.atom.removeLink')
       del.addEventListener('click', () => {
         deps.closePopover()
         deps.removeAtom(a.id)
@@ -1087,7 +1087,7 @@ export function showAtomPopover(
     row.className = 'row'
     const del = document.createElement('button')
     del.type = 'button'
-    del.textContent = t('ui.popover.deleteImage')
+    del.textContent = t('ui.atom.removeImage')
     del.addEventListener('click', () => {
       deps.closePopover()
       deps.removeAtom(a.id)

@@ -8467,7 +8467,7 @@ await check('T44 左键点引用直接打开目标；⌥ 看被指块的属性�
   })
   await page.waitForTimeout(200)
   const pop = await page.locator('.popover').innerText()
-  assert(pop.includes('删除这个引用'), `右键查看详情应弹详情浮层：${pop.slice(0, 60)}`)
+  assert(pop.includes('删除引用'), `右键查看详情应弹详情浮层：${pop.slice(0, 60)}`)
   await page.keyboard.press('Escape')
 
   // dangling：左键也只能弹详情（不静默失败）
@@ -8497,7 +8497,7 @@ await check('T44 左键点引用直接打开目标；⌥ 看被指块的属性�
   await page.keyboard.press('Escape')
   await page.locator('#editor .atom-image').first().click({ modifiers: ['Alt'] })
   const iPop = await page.locator('.popover').innerText()
-  assert(iPop.includes('删除这个图片原子'), `⌥ 点图仍应弹资产信息：${iPop.slice(0, 60)}`)
+  assert(iPop.includes('删除图片'), `⌥ 点图仍应弹资产信息：${iPop.slice(0, 60)}`)
 
   await ctx.close()
   return `左键打开「${r.targetTitle}」；⌥ 开属性抽屉 / 右键查看详情 / dangling 弹详情、图片左键 lightbox / ⌥ 详情；块数仍 ${opened.total}`
@@ -16782,8 +16782,8 @@ await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签�
   await page.waitForTimeout(200)
   await page.locator('.tag-list .tag-chip[data-tag-id]').first().click({ button: 'right' })
   await page.waitForTimeout(200)
-  const removeItem = page.locator('.layer-item', { hasText: '从本块摘除标签' }).first()
-  assert((await removeItem.count()) === 1, '右键列表里的 chip 应出原子菜单（含「从本块摘除标签」）')
+  const removeItem = page.locator('.layer-item', { hasText: '摘除标签' }).first()
+  assert((await removeItem.count()) === 1, '右键列表里的 chip 应出原子菜单（含「摘除标签」）')
   await removeItem.click()
   await page.waitForTimeout(250)
   const leftTags = await page.evaluate(
@@ -17908,8 +17908,8 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
   assert(!refMenu.missing, '前置：引用的 DOM 应在编辑区里')
   assert(refMenu.title === '行内原子', `右键引用应开行内原子菜单：${JSON.stringify(refMenu)}`)
   assert(refMenu.rows.includes('替换为…'), `引用菜单应有「替换为…」：${JSON.stringify(refMenu.rows)}`)
-  assert(refMenu.rows.includes('复制这处引用'), `引用菜单应能复制这一处：${JSON.stringify(refMenu.rows)}`)
-  assert(refMenu.rows.includes('删除这处引用'), `引用菜单应能删这一处：${JSON.stringify(refMenu.rows)}`)
+  assert(refMenu.rows.includes('复制引用'), `引用菜单应能复制这一处：${JSON.stringify(refMenu.rows)}`)
+  assert(refMenu.rows.includes('删除引用'), `引用菜单应能删这一处：${JSON.stringify(refMenu.rows)}`)
   assert(refMenu.rows.includes('查看详情'), `引用菜单应有「查看详情」（详情浮层入口，不再占⌥）：${JSON.stringify(refMenu.rows)}`)
   assert(!refMenu.rows.includes('修改显示名…'), `变换行不该占顶层：${JSON.stringify(refMenu.rows)}`)
   assert(!refMenu.rows.includes('删除块'), `别让块菜单抢了这枚原子：${JSON.stringify(refMenu.rows)}`)
@@ -17985,7 +17985,7 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
   assert(cleared.hasKey === false, `清除应删键（不是留空串）：${JSON.stringify(cleared)}`)
   assert(cleared.label.length > 0, `清除后回到现算名：${JSON.stringify(cleared)}`)
 
-  // ④ 标签 chip ＝ **归属**：菜单给的是「从本块摘除标签」，点了归属消失、chip 消失
+  // ④ 标签 chip ＝ **归属**：菜单给的是「摘除标签」，点了归属消失、chip 消失
   const tagged = await page.evaluate((blockId) => {
     window.__qua.invoke('core.tags/add', { blockId, name: '右键测试标签' })
     return blockId
@@ -17995,9 +17995,9 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
   const chipMenu = await openMenuAt(`.blk[data-block-id="${tagged}"] .blk-tags .tag-chip:not(.ref-badge)`)
   assert(!chipMenu.missing, '前置：加了标签后应画出 chip')
   assert(chipMenu.title === '行内原子', `右键 chip 也应开自己的菜单：${JSON.stringify(chipMenu)}`)
-  assert(chipMenu.rows.includes('从本块摘除标签'), `chip 菜单应能摘归属：${JSON.stringify(chipMenu.rows)}`)
-  assert(!chipMenu.rows.includes('删除这处引用'), `chip 没有 run，不该出现删引用：${JSON.stringify(chipMenu.rows)}`)
-  await pickMenuRow('从本块摘除标签')
+  assert(chipMenu.rows.includes('摘除标签'), `chip 菜单应能摘归属：${JSON.stringify(chipMenu.rows)}`)
+  assert(!chipMenu.rows.includes('删除引用'), `chip 没有 run，不该出现删引用：${JSON.stringify(chipMenu.rows)}`)
+  await pickMenuRow('摘除标签')
   const tagGone = await page.evaluate(
     (blockId) => ({
       tags: window.__qua.__editor.store.find(blockId)?.props?._tags ?? [],
@@ -18009,7 +18009,7 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
   assert(tagGone.chips === 0, `摘了归属后 chip 应消失：${JSON.stringify(tagGone)}`)
 
   await ctx.close()
-  return `右键引用 → 行内原子菜单（替换为… → 显示名选择器／恢复默认；复制这处引用；删除）；右键 chip → 摘归属（_tags 清零、chip 消失）`
+  return `右键引用 → 行内原子菜单（替换为… → 显示名选择器／恢复默认；复制引用；删除）；右键 chip → 摘归属（_tags 清零、chip 消失）`
 })
 
 await check('T145c 行内原子转文本：引用/行内标签/外链都能取消对象身份；外链可改文字与地址', async () => {
@@ -18442,7 +18442,7 @@ await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔
   return `引用 → 目标文本（${setup.label}）+ * 标记；一次撤销回到原引用`
 })
 
-await check('T145i 复制这处引用：文本是眼前的名字；载荷保留目标+显示名，贴回来还是这一处', async () => {
+await check('T145i 复制引用：文本是眼前的名字；载荷保留目标+显示名，贴回来还是这一处', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base.replace(/\/$/, '') })
@@ -18456,7 +18456,7 @@ await check('T145i 复制这处引用：文本是眼前的名字；载荷保留�
     await page.waitForTimeout(180)
     await page.evaluate(() => {
       const item = [...document.querySelectorAll('.layer-item')].find(
-        (el) => el.querySelector('.layer-label')?.textContent === '复制这处引用',
+        (el) => el.querySelector('.layer-label')?.textContent === '复制引用',
       )
       item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     })
@@ -18512,7 +18512,7 @@ await check('T145i 复制这处引用：文本是眼前的名字；载荷保留�
   )
 
   await ctx.close()
-  return `复制这处引用：文本=眼前名字，载荷带 anchor；贴回来还是同一处`
+  return `复制引用：文本=眼前名字，载荷带 anchor；贴回来还是同一处`
 })
 
 await check('T145g 应用子块：作为引用/文本（递归孙块）落在宿主最前；源不动；一步撤销；无子块禁用', async () => {

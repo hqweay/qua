@@ -67,7 +67,7 @@ export const EN1 = {
   'cmd.editor.set-link': 'Edit link label and URL',
   'cmd.editor.atom-to-text': 'Convert to text',
   'cmd.editor.atom-to-text-alias': 'Convert to text + marker',
-  'cmd.editor.copy-atom-ref': 'Copy this reference',
+  'cmd.editor.copy-atom-ref': 'Copy reference',
   'cmd.editor.apply-ref-children': 'Apply children',
   'cmd.editor.swap-ref-host': 'Swap with original',
   'cmd.editor.repair-ref': 'Repair broken ref (restore target or create a block with the same name)',
