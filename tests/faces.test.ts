@@ -206,8 +206,8 @@ test('inheritedDyeColorOf：最近的 cascade 祖先供色，中间层没开 cas
   const find = (id: string) => all.get(id)
   // 祖先链 root→parent：先看最近的——near 开了 cascade 就用 near 的色
   assert.equal(inheritedDyeColorOf([gp.id, near.id], find), 'green')
-  // mid 没开 cascade：不拦截祖父的扩散
-  assert.equal(inheritedDyeColorOf([gp.id, mid.id], find), 'blue')
+  // mid 是第一个有供色标签的祖先、但没开 cascade：就停在这里，不再往上找祖父的级联
+  assert.equal(inheritedDyeColorOf([gp.id, mid.id], find), undefined)
   // 父块第一个供色标签（红）没开级联时，第二个标签的级联不单独生效，子类无供色
   assert.equal(inheritedDyeColorOf([shadow.id], find), undefined)
   // 链上谁都没开 cascade ⇒ 不继承

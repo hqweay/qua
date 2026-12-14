@@ -220,13 +220,14 @@ export function dyeSourceOfByFind(b: Block, find?: FindBlock): DyeSource | undef
 }
 
 /**
- * **子树继承的供色**：从最近祖先往根走，最近的「供色标签开了级联」的祖先供色。
+ * **子树继承的供色**：从最近祖先往根走，第一个有供色标签的祖先说了算。
  *
- * 级联色只认祖先自己那枚供色标签（第一个开染色的标签）：它没开级联，这一位
- * 祖先对子树不出色（继续往上找）；第二个标签的级联不单独生效——子树要么
- * 继承祖先那一个色、要么不继承，不出现父一个色子一个色。
- * 优先级合起来一句：有级联祖先时整棵子树同色（压过子块自己的供色标签），
- * 没有级联祖先才看自己那枚供色标签。
+ * 只认那一位祖先的第一个供色标签：它开了子块染色，子孙继承它的色；
+ * 没开，就到此为止（不再往上找、也不看它第二个标签的级联）——子树不会
+ * 出现「父行用第一个标签色、子行用第二个标签色」。
+ * 与自己那枚供色标签的优先级由渲染层定（级联祖先在先、自己的在后）：
+ * 有级联祖先时整棵子树同色；第一位有供色标签的祖先没开级联时到此为止，
+ * 子孙回落自己那枚供色标签（渲染层读不到色才看自己的）。
  */
 export function inheritedDyeColorOf(ancestorIds: readonly string[], find?: FindBlock): string | undefined {
   if (!find) return undefined
@@ -234,7 +235,8 @@ export function inheritedDyeColorOf(ancestorIds: readonly string[], find?: FindB
     const a = find(ancestorIds[i]!)
     if (!a) continue
     const src = dyeSourceOfByFind(a, find)
-    if (src?.cascade) return src.color
+    if (!src) continue
+    return src.cascade ? src.color : undefined
   }
   return undefined
 }

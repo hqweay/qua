@@ -20,6 +20,7 @@ import {
   blockMenuCtxOf,
   ensurePageInTx,
   flatten,
+  descendants,
   locate,
   runAtCell,
   blockSpanPlan,
@@ -3155,7 +3156,7 @@ export class BlockEditor {
       return false
     }
     this.finishUndoEntry('other', Date.now())
-    if (locate(this.doc, blockId)) this.renderBlock(blockId)
+    this.renderTagHost(blockId)
     this.emitChange('text', [blockId])
     return true
   }
@@ -3182,7 +3183,7 @@ export class BlockEditor {
       return false
     }
     this.finishUndoEntry('other', Date.now())
-    if (loc) this.renderBlock(blockId)
+    if (loc) this.renderTagHost(blockId)
     this.emitChange('text', [blockId])
     return true
   }
@@ -3217,6 +3218,18 @@ export class BlockEditor {
   }
 
   /**
+   * **归属变化后的重画范围：宿主行＋整棵子树**。
+   * 归属序喂着块标借色与正文染色（第一枚供色标签说了算，级联还扩散到子孙），
+   * 只画宿主那一行，子孙行会停在旧样子（实测：拖标签改序后父行变色、子行不跟）。
+   */
+  private renderTagHost(blockId: string): void {
+    if (!locate(this.doc, blockId)) return
+    this.renderBlock(blockId)
+    const b = this.store.find(blockId)
+    if (b) for (const d of descendants(b)) this.renderBlock(d.id)
+  }
+
+  /**
    * **重排一个块的归属序**（`_tags` 数组序）。
    *
    * 顺序喂着块标的借形/借色取「第一个」——它是用户可编辑的真实数据，
@@ -3239,7 +3252,7 @@ export class BlockEditor {
       return true
     })
     this.finishUndoEntry('other')
-    if (locate(this.doc, blockId)) this.renderBlock(blockId)
+    this.renderTagHost(blockId)
     this.emitChange('text', [blockId])
     return ok
   }

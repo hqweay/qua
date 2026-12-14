@@ -37313,6 +37313,8 @@ await check('T303b 标签拖拽重排写回模型序＋正文染色跟首标签�
   assert(JSON.stringify(after) === JSON.stringify([...before].reverse()), `拖拽后 _tags 序应翻转：${JSON.stringify({ before, after })}`)
   const flippedTint = await tintOf(setup.parentId)
   assert(flippedTint.includes('--ui-identity-blue'), `重排后正文应取新第一位供色标签的蓝：${flippedTint}`)
+  const childTintAfterReorder = await tintOf(setup.childId)
+  assert(childTintAfterReorder.includes('--ui-identity-blue'), `拖拽改序后子行应实时跟到新第一位供色标签的蓝（级联判定变了、子行要跟着重画）：${childTintAfterReorder}`)
   const childTags = await page.evaluate((cid) => window.__qua.__editor.store.find(cid)?.props?._tags ?? [], setup.childId)
   assert(JSON.stringify(childTags) === JSON.stringify([setup.tagB]), `同宿主重排不应把父块标签顺手挂到子块（只保留刚给子块挂的次序标签）：${JSON.stringify(childTags)}`)
 
