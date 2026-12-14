@@ -47,7 +47,7 @@ import {
   type PanelDeps,
 } from '../../ui/overlay/panels.ts'
 import { TAG_CHIPS_SHOWN } from '../../view/editor/block-dom.ts'
-import type { Layers, Row } from '../../ui/overlay/layers.ts'
+import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import type { MenuRequest, PanelKind } from '../../core/infra/ports.ts'
 import type { Registry } from '../../core/commands/index.ts'
 
@@ -651,6 +651,8 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       kind: 'menu',
       prefix: 'atom/',
       anchor: rect,
+      // 行内原子菜单与改名面同一档：standard 原语，不散落像素数
+      width: MENU_WIDTHS.standard,
       // 同一枚原子再右键一次＝收起（toggle）：元素会随行重渲染换掉，判据用 run key
       trigger: el,
       ...(run?.id ? { triggerKey: `atom:${run.id}` } : {}),

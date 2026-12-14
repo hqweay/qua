@@ -17778,6 +17778,7 @@ await check('T144 锚文本：右键顶层改名设一次 ⇒ 行内显示它；
     [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''),
   )
   assert(menuRows.includes('修改显示名…'), `改名入口应在右键第一层：${JSON.stringify(menuRows)}`)
+  const menuWidth = await page.locator('.layer').first().evaluate((el) => el.getBoundingClientRect().width)
   await page.evaluate(() => {
     ;[...document.querySelectorAll('.layer-item')]
       .find((el) => el.textContent?.includes('修改显示名…'))
@@ -17786,8 +17787,8 @@ await check('T144 锚文本：右键顶层改名设一次 ⇒ 行内显示它；
   await page.waitForTimeout(220)
   const input = page.locator('.popover [data-anchor-input]')
   assert((await input.count()) === 1, `改名浮层应有且只有一个锚文本输入框：${await page.locator('.popover').innerText()}`)
-  const renameWidth = await page.locator('.popover.rename-popover').evaluate((el) => el.getBoundingClientRect().width)
-  assert(renameWidth <= 321, `改名浮层应走 standard 档宽（320）：${renameWidth}`)
+  const renameWidth = await page.locator('.popover[data-rename="1"]').evaluate((el) => el.getBoundingClientRect().width)
+  assert(renameWidth <= menuWidth + 1 && renameWidth >= menuWidth - 1, `改名面应与右键菜单同档宽：menu=${menuWidth} rename=${renameWidth}`)
   const focused = await page.evaluate(() => {
     const el = document.activeElement
     return el instanceof HTMLInputElement && el.dataset.anchorInput !== undefined &&

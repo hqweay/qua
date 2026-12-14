@@ -438,12 +438,6 @@
   animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
 }
 
-/* 单字段改名面：与菜单 standard 档同宽，窄于普通详情浮层 */
-.popover.rename-popover {
-  width: 320px;
-  max-width: calc(100vw - 32px);
-}
-
 /*
   **冲突浮层**：一条冲突一张卡，两栏并排对照。
   宽度按「两栏各 240 起」定（`.popover` 的 380 上限装不下两栏正文），

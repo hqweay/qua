@@ -21,6 +21,7 @@ import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { CommandDecl, PanelKind } from '../../core/infra/ports.ts'
+import type { MenuWidthTier } from './layers.ts'
 import { makeFieldRow, type FieldRowDeps } from '../block-ui/properties.ts'
 import { repaintGate } from '../block-ui/repaint-gate.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
@@ -84,7 +85,7 @@ export interface PanelDeps {
     /** 浮层关闭时的回调（开关型触发者用它回写 `aria-expanded` 之类的开合状态） */
     onClose?: () => void,
     /** 这一层是**宿主面**：从它里面开出的菜单住在它上面、开菜单不拆它（字段卡选值要用） */
-    opts?: { hostsMenus?: boolean },
+    opts?: { hostsMenus?: boolean; width?: number | MenuWidthTier },
   ) => void
   openDrawer: (title: string, render: (host: HTMLElement) => void) => void
 }
@@ -876,8 +877,8 @@ export function showAtomPopover(
 ): void {
   let focusEl: HTMLElement | null = null
   deps.openPopover((host) => {
-    // 改名只问一个值 ⇒ 走菜单 standard 档宽（320），不用详情浮层的宽面
-    if (opts?.focus === 'anchor') host.classList.add('rename-popover')
+    // 改名只问一个值 ⇒ 与右键菜单同一档宽（standard），由 layers 的宽度原语解析
+    if (opts?.focus === 'anchor') host.dataset.rename = '1'
     if (a.t === 'ref') {
       const target = a.to ? deps.findBlock(a.to) : undefined
       // 显示名与状态**现算**（`core/ref.ts`）：run 上的名字快照只是 fallback，
@@ -1106,7 +1107,10 @@ export function showAtomPopover(
      * 引用类浮层里**要选值**（记录字段卡的下拉、引用换目标）：取值菜单是这一格的动作，
      * 卡必须留着。传 `hostsMenus` 让它成为菜单的宿主面（菜单抬到宿主之上，不拆卡）。
      */
-  }, rect, opts?.trigger, undefined, { hostsMenus: a.t === 'ref' })
+  }, rect, opts?.trigger, undefined, {
+    hostsMenus: a.t === 'ref',
+    ...(opts?.focus === 'anchor' ? { width: 'standard' as MenuWidthTier } : {}),
+  })
   /**
    * 等这一帧挂好再聚焦：`openPopover` 里的 render 是同步跑的，但浮层的位置
    * 在 append 之后才由 `placePopover` 写；先焦点后落位会让浏览器按旧位置滚一下。

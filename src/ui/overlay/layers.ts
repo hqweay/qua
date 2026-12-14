@@ -1778,7 +1778,7 @@ export class Layers {
     onClose?: () => void,
     trigger?: { el?: HTMLElement; key?: string },
     placement: 'below' | 'left' | 'right' | 'over' = 'below',
-    opts?: { hostsMenus?: boolean },
+    opts?: { hostsMenus?: boolean; width?: number | MenuWidthTier },
   ): void {
     /**
      * **同一颗触发器再点一次＝收起**（toggle）：入口按钮就是这层浮层的开关，
@@ -1805,6 +1805,7 @@ export class Layers {
     box.className = 'popover'
     // 浮层是对话框：它里面有可编辑的字段，读屏与键盘导航都该知道「这是一层」
     box.setAttribute('role', 'dialog')
+    if (opts?.width !== undefined) box.style.width = `${Math.min(resolveMenuWidth(opts.width), window.innerWidth - 16)}px`
     render(box)
     document.body.appendChild(box)
     this.popEl = box
