@@ -1147,6 +1147,13 @@ export interface App {
   /** 开/关一个槽（槽的开关归槽自己；`side` 只有左右，中心槽常驻） */
   toggleDock(side: 'left' | 'right'): void
   /**
+   * 收起 / 展开一侧槽里的**所有卡**（槽头那颗按钮的键盘入口）。
+   * 判据与按钮同一条：有展开的卡 ⇒ 全收；全收着 ⇒ 全展开。
+   */
+  toggleDockFoldAll(side: 'left' | 'right'): void
+  /** 打开一侧槽的「添加组件」画廊（槽头 `+` 的键盘入口；槽收着时先露出来） */
+  openDockGallery(side: 'left' | 'right'): void
+  /**
    * 档位轴（常规 ↔ 宽屏）：沿轴进/退一档；已在端点则原地不动。
    *
    * 档位是**叠在设备偏好上的一层**：进入不写 prefs，退出清释放表、可见性交回 prefs；

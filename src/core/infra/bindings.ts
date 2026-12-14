@@ -177,6 +177,16 @@ export const BINDINGS: Binding[] = [
   // 三槽开关：`⌘⌥1` / `⌘⌥2` ——中心槽没有独立快捷键
   { command: 'core.dock/toggle-left', kind: 'keymap', key: 'mod+alt+1', when: '', layer: 'core' },
   { command: 'core.dock/toggle-right', kind: 'keymap', key: 'mod+alt+2', when: '', layer: 'core' },
+  /**
+   * 槽头「收起所有卡」的同一动作（键位不另起一套语义，只给常驻按钮一条键盘路）。
+   *
+   * 槽的第二个动作仍要能按**侧**选，而数字位已被开关占了：`⇧`＋数字在字符层会变成
+   * `!`／`@`（非 mac 没有物理键回退），同一键位在两种平台上必有一边失效。
+   * 所以侧由方括号承担（`[` 左、`]` 右）——它们不与 `⌘[`／`⌘]` 的导航冲突（多一个 ⌥），
+   * 也不占字母位（字母位留给库态可配键，如自动化）。
+   */
+  { command: 'core.dock/fold-all-left', kind: 'keymap', key: 'mod+alt+[', when: '', layer: 'core' },
+  { command: 'core.dock/fold-all-right', kind: 'keymap', key: 'mod+alt+]', when: '', layer: 'core' },
   // 上方插入：⇧⌘↵。Enter 家族四键各归其位——↵ 拆块（下方续）、⇧↵ 新建子块（下方进一层）、
   // ⌘↵ 切换待办、⇧⌘↵ 上方插入；⇧ 系都是结构插入，方向由剩余修饰键区分。原占用者档位轴进档退到命令面板
   // （键位只是加速器，面板照常可达）；退档不受影响（Esc 的绑定在键位段末尾——

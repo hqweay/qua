@@ -257,6 +257,16 @@ export interface ViewDeps {
   axisSlotOpen: (side: 'left' | 'right') => boolean
   /** 用户在档位期间手动动了某侧槽 ⇒ 以他为准（这一侧脱离档位的强制收起） */
   noteSlotChanged: (side: 'left' | 'right') => void
+  /**
+   * 一侧槽里**所有卡**的收起／展开（槽头那颗按钮的状态与落盘都在装配层）。
+   * 命令只按侧转发：收起判据（有展开的卡就全收，否则全展开）只许有一份。
+   */
+  toggleDockFoldAll: (side: 'left' | 'right') => void
+  /**
+   * 打开一侧槽的「添加组件」画廊（槽头 `+` 的同一张面）。
+   * 槽收着时先把它露出来是装配层的事——加到看不见的槽里等于没加。
+   */
+  openDockGallery: (side: 'left' | 'right') => void
   /** 主题变了要重画的东西（顶栏开关撤掉后＝重画调试菜单的勾选） */
   renderDebugState: () => void
   /** 偏好变了要落**设备**（`qua.device`），与库的落盘是两条路 */

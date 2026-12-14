@@ -397,6 +397,15 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.view/set-props-line-mode', title: t('cmd.view.set-props-line-mode'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string' }, mode: { type: 'string', enum: ['summary', 'list', ''] } }, keywords: ['property', 'expand', 'collapse', 'density'], hidden: true },
   { name: 'core.dock/toggle-left', title: t('cmd.dock.toggle-left'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'left', 'panel'] },
   { name: 'core.dock/toggle-right', title: t('cmd.dock.toggle-right'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'right', 'panel'] },
+  /*
+   * 槽头按钮的键盘入口：动作与按钮是**同一处实现**（`toggleFoldAll`／画廊），命令只是
+   * 「按侧」的具名包装——路径与槽开关一样，避免两颗按钮各写一套判据。
+   * 「加卡」不给键位：它开的是菜单，键盘上先用面板/这里打开，再在菜单里走方向键与回车。
+   */
+  { name: 'core.dock/fold-all-left', title: t('cmd.dock.fold-all-left'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'left', 'fold', 'collapse', 'panel'] },
+  { name: 'core.dock/fold-all-right', title: t('cmd.dock.fold-all-right'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'right', 'fold', 'collapse', 'panel'] },
+  { name: 'core.dock/add-card-left', title: t('cmd.dock.add-card-left'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'left', 'add', 'widget', 'card'] },
+  { name: 'core.dock/add-card-right', title: t('cmd.dock.add-card-right'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'right', 'add', 'widget', 'card'] },
   // 档位轴：进一档在常规/宽屏两档间循环（常规→宽屏→常规），Esc 退一档到底不动。
   // 宽屏＝双槽默认收起＋正文容器吃满可用宽度；槽的可见性可被用户手动覆盖；档位只住窗口。
   // 键位换主后（⌘⇧↵ 归「上方插入」）进档走命令面板、退档仍是 Esc；「宽屏打开」这类

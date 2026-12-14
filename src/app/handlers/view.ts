@@ -149,6 +149,23 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     app.toggleDock('right')
     return true
   },
+  /* 槽头按钮的键盘入口：与按钮同一处实现，命令只是「按侧」的具名包装 */
+  'core.dock/fold-all-left': (_a, app) => {
+    app.toggleDockFoldAll('left')
+    return true
+  },
+  'core.dock/fold-all-right': (_a, app) => {
+    app.toggleDockFoldAll('right')
+    return true
+  },
+  'core.dock/add-card-left': (_a, app) => {
+    app.openDockGallery('left')
+    return true
+  },
+  'core.dock/add-card-right': (_a, app) => {
+    app.openDockGallery('right')
+    return true
+  },
   /* ---- 档位轴（进一档两档循环；Esc 沿轴退一档，到底不动）---- */
   'core.view/axis-up': (_a, app) => {
     app.axisStep(1)

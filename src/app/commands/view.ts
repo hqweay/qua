@@ -17,6 +17,8 @@ export function viewCommands(
   | 'toggleTheme'
   | 'setLocale'
   | 'toggleDock'
+  | 'toggleDockFoldAll'
+  | 'openDockGallery'
   | 'journalFeedLayout'
   | 'setPropsDensity'
   | 'setPropsLineMode'
@@ -75,6 +77,22 @@ export function viewCommands(
       d.applyChrome()
       d.scheduleDeviceSave()
       d.scheduleBadge()
+    },
+
+    /**
+     * 一侧槽里**所有卡**的收起／展开：槽头那颗按钮与 `⌘⌥L`／`⌘⌥R` 走同一条。
+     * 状态与落盘的家在装配层（`toggleFoldAll`），这里只按侧转发。
+     */
+    toggleDockFoldAll: (side) => {
+      d.toggleDockFoldAll(side)
+    },
+
+    /**
+     * 一侧槽的「添加组件」画廊：槽头 `+` 与命令面走同一条。
+     * 门的开法（槽收着时先露出来）由装配层给——命令层不需要知道槽的可见性。
+     */
+    openDockGallery: (side) => {
+      d.openDockGallery(side)
     },
 
     /**

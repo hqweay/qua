@@ -5401,6 +5401,14 @@ const app: App = {
     applyChrome,
     axisSlotOpen: (side) => axis.slotOpen(side),
     noteSlotChanged: (side) => axis.noteSlotChanged(side),
+    // 槽头按钮的键盘入口：状态与落盘的家都是 `toggleFoldAll`，命令只按侧转发
+    toggleDockFoldAll: (side) => toggleFoldAll(side),
+    openDockGallery: (side) => {
+      // 加到看不见的槽里等于没加：槽收着（含档位强制收起）时先把它露出来
+      if (!axis.slotOpen(side))
+        void registry.invoke(side === 'left' ? 'core.dock/toggle-left' : 'core.dock/toggle-right', {}, 'dock')
+      menus.showWidgetGallery(side)
+    },
     renderDebugState: () => chrome.renderDebugState(),
     scheduleDeviceSave,
     /*
