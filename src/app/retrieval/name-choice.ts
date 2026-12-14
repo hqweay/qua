@@ -78,7 +78,10 @@ export interface NameChoiceOpts {
   priorityIds?: readonly string[]
   /** 当前值的那一行标「当前」徽标（值选择器接住「现在选的是谁」） */
   currentId?: string
-  /** 是否给「新建」行（只有 `tag` 源有新建；默认 true） */
+  /**
+   * 是否给「新建」行：`tag` 源默认给（`false` 关掉）；`pageOrTag` 源只有显式传
+   * `true` 才给（归属入口）——其余来源仍是「选已有」，不顺手改默认形状。
+   */
   allowCreate?: boolean
   /** 新建行排在最前（默认 true，与插入标签的浮层一致） */
   createFirst?: boolean
@@ -297,27 +300,32 @@ export function createNameChoice(
       ...matched.filter((b) => !exactHits.has(b)),
     ].map((b) => rowFor(b, query))
 
-    // 「新建」行是 tag 源独有的：页/归属/引用都是选已有，不该顺手造身份
+    // 「新建」行：tag 源默认有；pageOrTag 源由调用方显式开（归属入口按名新建）。
+    // 其余来源仍是选已有，不该顺手造身份。
     const trimmed = query.trim()
     const exact = want !== '' && blocks.some((b) => addressesOf(b).includes(want))
     const page = pageForName(forest, trimmed)
+    const canCreate =
+      kind === 'tag' ? opts.allowCreate !== false : kind === 'pageOrTag' && opts.allowCreate === true
     const create: Row[] =
-      kind !== 'tag' || opts.allowCreate === false || trimmed === '' || exact
+      !canCreate || trimmed === '' || exact
         ? []
         : [
             {
               id: opts.createId ? opts.createId(trimmed) : `${idPrefix}/new`,
               label: opts.createLabel
                 ? opts.createLabel(trimmed, page)
-                : page
-                  ? t('ui.tagPicker.reusePage', { name: trimmed })
-                  : t('ui.tagPicker.create', { name: trimmed }),
+                : kind === 'pageOrTag'
+                  ? t('ui.belongs.create', { name: trimmed })
+                  : page
+                    ? t('ui.tagPicker.reusePage', { name: trimmed })
+                    : t('ui.tagPicker.create', { name: trimmed }),
               hint: opts.createHint
                 ? opts.createHint(page)
-                : page
+                : page && kind === 'tag'
                   ? t('ui.tagPicker.reuseHint')
                   : '',
-              icon: opts.createIcon ?? 'lucide:hash',
+              icon: opts.createIcon ?? (kind === 'pageOrTag' ? 'lucide:file' : 'lucide:hash'),
               group: createGroup,
               keyHint: opts.keyHint,
               pick: { kind: 'newTag', name: trimmed },
@@ -331,7 +339,7 @@ export function createNameChoice(
 }
 
 /**
- * 选中结果：身份源给 id＋名字；引用源给块 id；新建（只有 tag 源）给名字（与同名页的 id，便于调用方复用）
+ * 选中结果：身份源给 id＋名字；引用源给块 id；新建（tag 源、显式开新建的 pageOrTag 源）给名字（与同名页的 id，便于调用方复用）
  */
 export type NameChoicePick =
   | { kind: 'tag'; id: string; name: string }

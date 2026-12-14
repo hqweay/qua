@@ -51,6 +51,7 @@ import {
   mountViewKey,
   derivedTabId,
   normalizeAlias,
+  belongCreateFacesOf,
   parentsOf,
   propDisplayLabels,
   propLabel,
@@ -708,15 +709,28 @@ export function setupPanels(deps: PanelsDeps) {
       },
       removeBelong: (parentId) => run('core.belongs-to/remove', { childId: blockId, parentId }),
       pruneBelongs: () => run('core.belongs-to/prune', { childId: blockId }),
-      /** 候选＝页＋标签，只选已有——配归属不该顺手造身份；已挂的不再出现在候选里 */
+      /**
+       * 候选＝页＋标签；名字不存在时给「新建并归属」行——新块的露面继承这一块的
+       * （`belongCreateFacesOf`：普通块回落页），文案照着它写，不替用户猜另一面；
+       * 已挂的不再出现在候选里。
+       */
       pickBelong: (anchor, trigger) => {
         const cur = b()
         if (!cur) return
+        const faces = belongCreateFacesOf(cur)
+        const hasPage = faces.includes('page')
+        const hasTag = faces.includes('tag')
         openNameChoice({
           layers,
           forest: kb.roots(),
           kind: 'pageOrTag',
-          allowCreate: false,
+          allowCreate: true,
+          createLabel: (name) =>
+            t(hasPage && hasTag ? 'ui.belongs.createAsBoth' : hasTag ? 'ui.belongs.createAsTag' : 'ui.belongs.createAsPage', {
+              name,
+            }),
+          createIcon: hasTag && !hasPage ? 'lucide:hash' : 'lucide:file',
+          createGroup: 'retrieval/3-new',
           excludeIds: parentsOf(cur, adj()).map((p) => p.id),
           anchor,
           trigger,
@@ -724,8 +738,11 @@ export function setupPanels(deps: PanelsDeps) {
           emptyText: t('ui.belongs.pickEmpty'),
           idPrefix: 'propbelong',
           onPick: (pick) => {
-            if (pick.kind !== 'block') return
-            run('core.belongs-to/add', { childId: blockId, parentId: pick.id })
+            if (pick.kind === 'block') {
+              run('core.belongs-to/add', { childId: blockId, parentId: pick.id })
+            } else if (pick.kind === 'create') {
+              run('core.belongs-to/add-by-name', { childId: blockId, name: pick.name })
+            }
           },
         })
       },

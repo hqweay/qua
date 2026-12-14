@@ -385,6 +385,11 @@ export interface BelongsToDeps {
   danglingOf: (child: Block) => Dangling
   /** 清掉「真没了」的上级引用，返回清了几条（写路径；装配层注入） */
   pruneGone: (child: Block) => number
+  /**
+   * 开一笔事务（装配层负责撤销条目与重画）：按名新建上级时「建块 ＋ 写边」同一笔，
+   * 只建块没写边、或只写边没建块都是半截状态。
+   */
+  run: Run
   write: (blockId: string, mutate: () => void) => void
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   shortId: (id: string) => string

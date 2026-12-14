@@ -366,6 +366,13 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     if (!childId || !parentId) return false
     return app.addBelongsTo(childId, parentId)
   },
+  /** 按名加边：名字没有对应块时同一笔事务里建块（露面继承子块）＋写边 */
+  'core.belongs-to/add-by-name': (a, app) => {
+    const childId = S(a.childId)
+    const name = S(a.name, '')
+    if (!childId || name.trim() === '') return false
+    return app.addBelongsToByName(childId, name)
+  },
   'core.belongs-to/remove': (a, app) => {
     const childId = S(a.childId)
     const parentId = S(a.parentId)

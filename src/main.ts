@@ -4833,6 +4833,12 @@ const app: App = {
     cycleLabels: (path) => cyclePathLabels(path, adjacency(), (id) => shortId(id)),
     danglingOf: (child) => danglingOf(child, adjacency()),
     pruneGone: (child) => pruneGone(child, adjacency()),
+    // 按名建上级走同一笔事务（建块＋写边）；新建的父级在左槽目录里要立刻看得见
+    run: (fn) => {
+      const r = runTx(fn)
+      renderDocks()
+      return r.result
+    },
     /**
      * 边一改，左槽的归属树要当场变：那条树就是这条边的摊平。
      * （属性区自己会重画；槽由装配层排，所以在这里补一次。）

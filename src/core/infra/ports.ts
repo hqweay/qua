@@ -776,6 +776,8 @@ export interface App {
   restoreChoice(choiceId: string): void
   /* 归属边（属于／包含；一条边存在子块的 `_belongsTo`，任何块都能配） */
   addBelongsTo(childId: string, parentId: string): boolean
+  /** 按名加归属边：名字没有对应块时同一笔事务里先建块（露面继承子块）再写边 */
+  addBelongsToByName(childId: string, name: string): boolean
   removeBelongsTo(childId: string, parentId: string): void
   /** 清理失效归属（上级**真的没了**；在回收站里的不清——复活要自愈） */
   pruneBelongs(childId: string): void

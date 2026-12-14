@@ -22,7 +22,7 @@
  *    每条各自扫一遍森林就是 O(n) × 调用次数。一次建表（O(n+e)）之后，
  *    子项查询与祖先闭包都是表上的走查。
  */
-import { hasList, isDeleted, prop, type Block, type BlockList } from '../model/model.ts'
+import { hasList, isDeleted, listsOf, prop, type Block, type BlockList } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import { blockLabel } from './ref.ts'
 
@@ -234,6 +234,18 @@ export function checkEdge(child: Block, parent: Block, adj: Adjacency): CheckEdg
     return { ok: false, reason: 'cycle', path }
   }
   return { ok: true }
+}
+
+/**
+ * **新建上级块的露面**：继承被配那一块的露面（页→页、标签→标签、兼位→兼位）。
+ *
+ * 依据是「这一块此刻是哪一面的人」，新上级跟着它走，不另猜一面。
+ * 这一块没有露面（普通内容块，最常见的情形）⇒ 回落 `page`：归属是 filed-under 的
+ * 容器语义，且无露面的块进不了候选与归属树——建出来下一次就选不到它。
+ */
+export function belongCreateFacesOf(child: Block): BlockList[] {
+  const faces = listsOf(child)
+  return faces.length > 0 ? faces : ['page']
 }
 
 /** 环路径的显示文本（用名字；有 `tag` 露面才加 `#`，否则一个普通块被叫成标签） */

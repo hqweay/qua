@@ -201,7 +201,7 @@ test('⑥ 目录只建一次：标签再多、查询再多次，邻接表也只�
   assert.equal(walks, 1, '输入只做本地过滤，不再重建邻接表')
 })
 
-test('⑥ 页／页＋标签源：只收身份块、按主地址排、身份组复用 pick/1·pick/2、没有新建行', () => {
+test('⑥ 页／页＋标签源：只收身份块、按主地址排、身份组复用 pick/1·pick/2、默认没有新建行（显式开才有）', () => {
   const forest = [page('p1', 'zzz'), tag('t1', ['aaa']), item('x', 'plain'), item('p2', 'bare-page', [], ['page'])]
   const both = createNameChoice(forest, { kind: 'pageOrTag' })
 
@@ -211,7 +211,20 @@ test('⑥ 页／页＋标签源：只收身份块、按主地址排、身份组�
     ['pick/2', 'pick/1', 'pick/1'],
     '页与标签各归各组（分组标题表里已有的两组）',
   )
-  assert.equal(both.rows('brandnew').some((r) => r.pick?.kind === 'newTag'), false, '归属是选已有，不给新建行')
+  assert.equal(both.rows('brandnew').some((r) => r.pick?.kind === 'newTag'), false, '默认是选已有，不给新建行')
+
+  // 显式开新建（归属入口）：不存在的名字给新建行，精确命中已有候选时不给，空查询不给
+  const creatable = createNameChoice(forest, {
+    kind: 'pageOrTag',
+    allowCreate: true,
+    createLabel: (name) => `新建「${name}」并归属`,
+  })
+  const made = creatable.rows('brandnew').find((r) => r.pick?.kind === 'newTag')
+  assert.ok(made, '输入了不存在的名字 ⇒ 给新建行')
+  assert.equal(made!.label, '新建「brandnew」并归属')
+  assert.equal((made!.pick as { name?: string }).name, 'brandnew')
+  assert.equal(creatable.rows('zzz').some((r) => r.pick?.kind === 'newTag'), false, '精确命中已有页 ⇒ 不给新建行（选那一行即可）')
+  assert.equal(creatable.rows('').some((r) => r.pick?.kind === 'newTag'), false, '空查询不给新建行')
 
   const pagesOnly = createNameChoice(forest, { kind: 'page' })
   assert.deepEqual(labels(pagesOnly.rows('')), ['bare-page', 'zzz'], '页源只列页')

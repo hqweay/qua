@@ -197,6 +197,7 @@ export const COMMANDS: CommandDecl[] = [
    */
   { name: 'core.tags/reorder', title: t('cmd.tags.reorder'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId', 'tagIds'], blockId: { type: 'string' }, tagIds: { type: 'array' } }, keywords: ['tag', 'reorder', 'order'], hidden: true },
   { name: 'core.belongs-to/add', title: t('cmd.belongs.add'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['childId', 'parentId'], childId: { type: 'string' }, parentId: { type: 'string' } }, hidden: true },
+  { name: 'core.belongs-to/add-by-name', title: t('cmd.belongs.add'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['childId', 'name'], childId: { type: 'string' }, name: { type: 'string', description: 'parent name; resolved or created (inheriting the child faces)' } }, hidden: true },
   { name: 'core.belongs-to/remove', title: t('cmd.belongs.remove'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['childId', 'parentId'], childId: { type: 'string' }, parentId: { type: 'string' } }, hidden: true },
   { name: 'core.belongs-to/prune', title: t('cmd.belongs.prune'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['childId'], childId: { type: 'string' } }, hidden: true },
 

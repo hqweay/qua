@@ -16,6 +16,7 @@ import type { Block } from '../src/core/index.ts'
 import {
   ancestorIds,
   appendEdge,
+  belongCreateFacesOf,
   belongsToTree,
   buildAdjacency,
   checkEdge,
@@ -202,6 +203,17 @@ test('摘掉父的露面：边不动、不报错（露面不是模型判据）',
   const adj = buildAdjacency(forest)
   assert.deepEqual(parentsOf(B, adj).map((b) => b.id), ['A'], '边还在，读路径照旧按 id 找得到')
   assert.equal(checkEdge(B, A, adj).reason, 'duplicate', '已有这条边，与露面无关')
+})
+
+test('按名新建上级的露面：继承子块（页→页、标签→标签、兼位→兼位），无露面回落页', () => {
+  assert.deepEqual(belongCreateFacesOf(page('P', 'P')), ['page'])
+  assert.deepEqual(belongCreateFacesOf(tag('T', 'T')), ['tag'])
+  assert.deepEqual(belongCreateFacesOf(named('B', 'B', ['page', 'tag'])), ['page', 'tag'], '两者都是 ⇒ 新块两者都是')
+  assert.deepEqual(
+    belongCreateFacesOf(plain('X', 'X')),
+    ['page'],
+    '普通内容块没有露面可继承 ⇒ 回落页（无露面的块进不了候选与归属树）',
+  )
 })
 
 /* ------------------------------------------------------------ 悬空两态 */

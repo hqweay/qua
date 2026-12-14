@@ -442,7 +442,7 @@ export function belongsContent(ctx: ConfigSectionsCtx): HTMLElement {
   }
 
   if (ctx.pickBelong) {
-    // 与查询条件值位同一个手势：点开浮层选已有，而不是手打名字碰运气
+    // 与查询条件值位同一个手势：点开浮层选已有（不存在的名字可新建），而不是手打名字碰运气
     const add = document.createElement('button')
     add.type = 'button'
     add.className = 'ghost props-belong-add'
