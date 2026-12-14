@@ -42124,18 +42124,25 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
   const before = await lineOf(fx.child)
   assert(String(before).includes('创建于'), `前置：引用子块应继承目标声明：${JSON.stringify(before)}`)
 
-  // 在目标块的块配置里关「引用我的块继承显示」——源级一次配置
+  // 在目标块的块配置里关「引用者继承显示」——源级一次配置
   await openPropsDrawer(page, fx.tgt)
   await page.waitForSelector('.props-drawer .prop-row[data-ref-expand="for-refs"]', { timeout: 3000 })
   const srcState = await page.evaluate(() => {
     const row = document.querySelector('.props-drawer .prop-row[data-ref-expand="for-refs"]')
     return {
+      label: row?.querySelector('.prop-name')?.textContent ?? '',
+      tip: row?.querySelector('.prop-name')?.getAttribute('data-tip') ?? '',
       active: row?.querySelector('.ref-expand-btn[data-active="1"]')?.textContent ?? '',
       buttons: [...(row?.querySelectorAll('.ref-expand-btn') ?? [])].map((b) => b.textContent),
     }
   })
-  assert(srcState.buttons.join('|') === '开|关' && srcState.active === '开',
-    `源块行应显示开/关且当前为开：${JSON.stringify(srcState)}`)
+  assert(
+    srcState.label === '引用者继承显示' &&
+      srcState.tip === '引用本块的块继承子块属性与正文染色' &&
+      srcState.buttons.join('|') === '开|关' &&
+      srcState.active === '开',
+    `源块行应显示「引用者继承显示」与明确 hint、开/关且当前为开：${JSON.stringify(srcState)}`,
+  )
   await page.click('.props-drawer .prop-row[data-ref-expand="for-refs"] .ref-expand-btn[data-ref-value="off"]')
   await page.waitForTimeout(700)
   const afterSource = await page.evaluate(
@@ -42156,11 +42163,14 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
   const pickerState = await page.evaluate(() => ({
     first: document.querySelector('.layer-item')?.getAttribute('data-id') ?? '',
     group: document.querySelector('.layer-group')?.textContent ?? '',
+    label: document.querySelector('.layer-item[data-id="ref-display-inherit"] .layer-label')?.textContent ?? '',
+    hint: document.querySelector('.layer-item[data-id="ref-display-inherit"] .layer-hint')?.textContent ?? '',
     key: document.querySelector('.layer-item[data-id="ref-display-inherit"] .layer-key')?.textContent ?? '',
   }))
   assert(
     pickerState.first === 'ref-display-inherit' &&
       pickerState.group === '引用继承' &&
+      pickerState.label === '引用者继承显示' &&
       pickerState.key === '关',
     `子块显示菜单顶部应显示源块策略当前关：${JSON.stringify(pickerState)}`,
   )

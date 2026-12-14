@@ -79,7 +79,7 @@ export interface ConfigSectionsCtx {
   setFace?: (patch: { icon?: string; color?: string }) => void
   /** 正文染色范围的写（命令面 `core.block/set-dye`：受影响子树的重画在那条路上） */
   setDye?: (patch: DyePatch) => void
-  /** 源块级「引用我的块继承显示」（命令面：受影响引用子树的重画在那条路上） */
+  /** 源块级「引用者继承显示」（命令面：受影响引用子树的重画在那条路上） */
   setRefDisplayInherit: (on: boolean) => void
   /** 引用级「沿传递型引用展开」覆盖（`follow` = 跟随源块） */
   setRefDisplayFollow: (mode: 'follow' | 'on' | 'off') => void
