@@ -16,12 +16,10 @@
   --c-n-600: light-dark(#62676e, #8b929c);
   --c-n-700: light-dark(#4d525a, #b6bcc6);
   --c-n-900: light-dark(#1d1f23, #e7e9ed);
-  --c-accent: light-dark(#6b5bd2, #a394ff);
   --c-accent-soft: light-dark(#6b5bd214, #a394ff24);
-  --c-danger: light-dark(#be5148, #ef9d99);
-  --c-warn: light-dark(#986123, #e0a45a);
-  --c-ok: light-dark(#2f855a, #5cc98c);
   --c-code: light-dark(#0000000d, #ffffff12);
+  /* 语义色（强调／危险／警告／成功）是**颜料的别名**，见下面颜料层末尾——
+     这里不再各写一对 hex：那会让「红标签」与「红错误」在暗色下变成两种红。 */
 
   /*
     **颜料**：一个色相一个源色（亮色主题下的值），**全仓唯一落颜色字面量的地方**。
@@ -77,6 +75,18 @@
   --c-blue-soft: color-mix(in srgb, var(--c-blue) 15%, transparent);
   --c-violet-soft: color-mix(in srgb, var(--c-violet) 15%, transparent);
   --c-gray-soft: color-mix(in srgb, var(--c-gray) 15%, transparent);
+
+  /*
+    **语义色＝颜料的别名**（强调／危险／警告／成功）。亮色侧本来就是这几个值，
+    所以换别名不动亮色；动的是暗色——它们过去各留一对手调 hex（危险 #ef9d99、
+    警告 #e0a45a、成功 #5cc98c），比颜料淡一档，于是「红标签」与「红错误」在暗底上
+    是两种红。语义与颜料本来就是同一个色相，别名让这条关系成为结构事实。
+    软底不是别名：选中底的 alpha（8%／14%）是**角色旋钮**，与 chip 的 15% 不是一回事。
+  */
+  --c-accent: var(--c-violet);
+  --c-danger: var(--c-red);
+  --c-warn: var(--c-orange);
+  --c-ok: var(--c-green);
 
   /* 身份色板：**封闭集 8 色**（红橙黄绿青蓝紫粉），键名与 core 的 IDENTITY_COLORS 一一对应。
      身份色跟着块的脸走（块标/chip），与行内墨色是两条轴：前者是「这一个东西是谁」，
