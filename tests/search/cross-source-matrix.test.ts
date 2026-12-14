@@ -73,18 +73,32 @@ test('跨来源全矩阵：任意两个来源各含一个词都能命中同一�
   const byId = new Map<string, Block>(ws.blocks.map((b) => [b.id, b]))
   const find = (id: string): Block | undefined => byId.get(id)
 
-  const cases: { query: string; sources: string[] }[] = [
-    { query: '正文甲 标签丙', sources: ['content', 'tag'] },
-    { query: '属性乙 标签丙', sources: ['prop', 'tag'] },
-    { query: '别名庚 正文甲', sources: ['alias', 'content'] },
-    { query: '别名庚 属性乙', sources: ['alias', 'prop'] },
-    { query: '链接丁 正文甲', sources: ['link', 'content'] },
-    { query: '锚点戊 属性乙', sources: ['anchor', 'prop'] },
-    { query: '文件己 标签丙', sources: ['asset', 'tag'] },
-    { query: '图内辛 正文甲', sources: ['ocr', 'content'] },
-    { query: '属性乙 属性丁', sources: ['prop'] },
-    { query: '正文甲 属性乙 标签丙', sources: ['content', 'prop', 'tag'] },
-  ]
+  /**
+   * 每个来源一个互不相同的词，生成**全部两两组合**（28 对），
+   * 再补「属性＋属性」（同一来源行）与三来源组合。
+   */
+  const termOf: Record<string, string> = {
+    content: '正文甲',
+    alias: '别名庚',
+    tag: '标签丙',
+    prop: '属性乙',
+    link: '链接丁',
+    anchor: '锚点戊',
+    asset: '文件己',
+    ocr: '图内辛',
+  }
+  const sources = Object.keys(termOf)
+  const cases: { query: string; sources: string[] }[] = []
+  for (let i = 0; i < sources.length; i++) {
+    for (let j = i + 1; j < sources.length; j++) {
+      cases.push({
+        query: `${termOf[sources[i]!]} ${termOf[sources[j]!]}`,
+        sources: [sources[i]!, sources[j]!],
+      })
+    }
+  }
+  cases.push({ query: '属性乙 属性丁', sources: ['prop'] })
+  cases.push({ query: '正文甲 属性乙 标签丙', sources: ['content', 'prop', 'tag'] })
 
   for (const { query, sources } of cases) {
     const plan = compilePlan(query)
