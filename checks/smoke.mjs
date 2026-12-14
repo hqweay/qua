@@ -3435,6 +3435,125 @@ await check('T9d 级联菜单：视图选项悬停即开展开表单层（点击
 })
 
 /**
+ * T9f｜**视图选项二级菜单：自定义预览能切回按声明、且无横向溢出**。
+ *
+ * 修前：点「自定义本视图」只置面板本地编辑预览态（不写白名单）并直接重画轴面板，
+ * 面板宿主的渲染签名没把这态算进去、账上「什么都没变」就早退——再点
+ * 「按声明显示」只清本地预览标记、屏幕仍停在自定义编辑态（回不去）。
+ * 几何同修：表单层显式宽 440 被父菜单宽（320）夹死，面板最小宽装不下就横向溢出条。
+ * 断言钉结果：切回后跟随钮亮起、添加钮消失、声明钮回来，且预览全程不写白名单；
+ * 落过白名单后再切回跟随，白名单要被删掉（持久态那条路也不能断）。
+ */
+await check('T9f 视图选项二级层：自定义预览可切回按声明显示（不写盘）与落白名单后切回（删白名单），且无横向滚动溢出', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const id = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '视图选项回切测试块')
+    const r = window.__qua.invoke('core.tree/insert-child', { parentId: made, text: '子块' })
+    if (!r?.ok) throw new Error('前置：给测试块加子块失败 ' + JSON.stringify(r))
+    window.__qua.focusBlock(made, 0)
+    return made
+  })
+  await page.waitForTimeout(150)
+  await page.evaluate((bid) => {
+    const el = document.querySelector(`.blk[data-block-id="${bid}"] .handle`)
+    if (!el) throw new Error('前置：测试块的行不在 DOM 里')
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  }, id)
+  await page.waitForTimeout(300)
+  const at = await page.evaluate(() => {
+    const items = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')]
+    return items.findIndex((el) => el.textContent.includes('视图选项'))
+  })
+  assert(at >= 0, '块菜单应有「视图选项」行')
+  await page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${at}"]`).click()
+  await page.waitForFunction(() => document.querySelectorAll('.layer-sub.layer-form').length === 1, null, { timeout: 3000 })
+
+  const clickByText = async (text) => {
+    const box = await page.evaluate((t) => {
+      const form = document.querySelector('.layer-sub.layer-form')
+      const btn = [...form.querySelectorAll('button')].find((b) => b.textContent.includes(t))
+      if (!btn) return null
+      const r = btn.getBoundingClientRect()
+      return { x: r.x, y: r.y, w: r.width, h: r.height }
+    }, text)
+    assert(box, `表单层应有「${text}」钮`)
+    await page.mouse.click(box.x + box.w / 2, box.y + box.h / 2)
+    await page.waitForTimeout(250)
+  }
+  const segState = () =>
+    page.evaluate(() => {
+      const form = document.querySelector('.layer-sub.layer-form')
+      const btns = [...form.querySelectorAll('button')]
+      const find = (t) => btns.find((b) => b.textContent.includes(t))
+      const body = form.querySelector('.layer-form-body')
+      const title = form.querySelector('.vopt-title')
+      const add = find('添加显示属性')
+      const seg = find('按声明显示')
+      return {
+        followActive: find('按声明显示')?.dataset.active === '1',
+        customActive: find('自定义本视图')?.dataset.active === '1',
+        hasAdd: Boolean(add),
+        hasEditDecl: Boolean(find('编辑子块显示声明')),
+        hOverflow: body ? body.scrollWidth - body.clientWidth : -1,
+        titleFs: title ? getComputedStyle(title).fontSize : '',
+        segFs: seg ? getComputedStyle(seg).fontSize : '',
+        addH: add ? add.getBoundingClientRect().height : 0,
+        segH: seg ? seg.getBoundingClientRect().height : 0,
+      }
+    })
+  const defaultDisplay = () =>
+    page.evaluate((bid) => {
+      // blocks() 只给当前屏摘要（不带 props）；白名单在 props 袋里，走 allBlocks 整片森林读
+      const b = window.__qua.allBlocks().find((x) => x.id === bid)
+      return b?.props?._defaultDisplayProps ?? null
+    }, id)
+
+  let s = await segState()
+  assert(s.followActive && !s.customActive, `初始应是按声明显示亮：${JSON.stringify(s)}`)
+  assert(s.hOverflow <= 1, `表单层不应横向溢出（scrollWidth-clientWidth=${s.hOverflow}）`)
+
+  // ① 进自定义预览：编辑面出现，但不落白名单
+  await clickByText('自定义本视图')
+  s = await segState()
+  assert(s.customActive && s.hasAdd, `点自定义应进编辑态：${JSON.stringify(s)}`)
+  assert((await defaultDisplay()) === null, '只点进预览不应写白名单')
+  assert(s.hasEditDecl, '编辑声明是声明层的独立动作：预览/自定义态下也应常驻（写到别处由文案明说，不靠隐藏）')
+
+  // ② 切回按声明：预览丢弃、仍不写盘（修前这一步屏幕不动）
+  await clickByText('按声明显示')
+  s = await segState()
+  assert(s.followActive && !s.customActive, `点按声明应切回跟随：${JSON.stringify(s)}`)
+  assert(!s.hasAdd && s.hasEditDecl, `切回后添加钮应消失、编辑声明钮应回来：${JSON.stringify(s)}`)
+  assert((await defaultDisplay()) === null, '预览切回不应产生白名单写入')
+
+  // ③ 再进自定义、真选一栏落白名单，再切回跟随应删白名单
+  await clickByText('自定义本视图')
+  await clickByText('添加显示属性')
+  await page.waitForFunction(() => document.querySelectorAll('.layer').length === 3, null, { timeout: 3000 })
+  const dirItem = page.locator('.layer').last().locator('.layer-item:not([disabled])').first()
+  await dirItem.click()
+  await page.waitForTimeout(300)
+  const written = await defaultDisplay()
+  assert(Array.isArray(written) && written.length === 1, `选一栏应落一格白名单：${JSON.stringify(written)}`)
+  await clickByText('按声明显示')
+  s = await segState()
+  assert(s.followActive && !s.customActive, `落白名单后点按声明应切回：${JSON.stringify(s)}`)
+  assert((await defaultDisplay()) === null, '切回跟随应删掉白名单')
+
+  // ④ 字体/几何一档口径：段标题与分段钮同字号、目录钮与分段钮同高、无横向溢出
+  await clickByText('自定义本视图')
+  s = await segState()
+  assert(s.titleFs && s.titleFs === s.segFs, `段标题与分段钮字号应同档：标题 ${s.titleFs}、钮 ${s.segFs}`)
+  assert(Math.abs(s.addH - s.segH) <= 1, `目录钮与分段钮应同高：目录 ${s.addH}、分段 ${s.segH}`)
+  assert(s.hOverflow <= 1, `编辑态不应横向溢出（scrollWidth-clientWidth=${s.hOverflow}）`)
+
+  await ctx.close()
+  return `视图选项二级层：预览可回切不写盘、落白名单可切回删除、无横向溢出、字号同高同档`
+})
+
+/**
  * T9e｜**菜单外点关闭**：几何判据归 Layers 一处——点在菜单栈外就关（含第一次右键命中的
  * 那个元素）；同一手势内再调同一触发仍是 toggle，不许「关了又开」。
  *

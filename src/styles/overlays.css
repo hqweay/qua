@@ -229,13 +229,16 @@
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
 }
-/* 子表单层（属性值等）：没有候选行，自己排值控件与动作；父层仍在栈里 */
+/* 子表单层（属性值等）：没有候选行，自己排值控件与动作；父层仍在栈里。
+   只纵向滚：横向溢出是宽度账算错的表象（显式宽被夹、内容最小宽顶出），
+   开横条只会把这个 bug 藏成一条没人该拖的滚动条 */
 .layer-form-body {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-3);
   max-height: 50vh;
-  overflow: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: var(--ui-gap-4);
 }
 .layer-form-value {

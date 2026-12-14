@@ -435,7 +435,11 @@ select.qt-value {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-3);
-  min-width: 22rem;
+  /* 面板自定字阶（行角色小档），不随宿主漂：浮层宿主是 fs-sm、菜单子层宿主是正文 fs-md，
+     同一台面板在两个家里长两副字号就是从这来的 */
+  font-size: var(--ui-fs-sm);
+  /* 最小宽只在宿主给得起时要：窄宿主里收进 100%，不许顶出横向溢出 */
+  min-width: min(22rem, 100%);
   max-width: 30rem;
 }
 .vopt-empty {
@@ -451,8 +455,16 @@ select.qt-value {
   display: flex;
   align-items: center;
   gap: var(--ui-gap-1);
+  font-size: var(--ui-fs-xs);
   font-weight: 600;
   color: var(--ui-text-secondary);
+}
+/* 目录钮/原生下拉与分段钮同一高：几何归面板（宿主通用按钮规则在菜单子层不存在、
+   在浮层宿主又更大一档，靠宿主给内距必然两个家里两副形状） */
+.vopt .ui-dirpick,
+.vopt select.ui-pick {
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-2);
 }
 .vopt-title-ico {
   display: flex;
@@ -497,7 +509,7 @@ select.qt-value {
 }
 /* 显示段空态提示（还没选任何字段时add上方的一句） */
 .vopt-zone-empty {
-  font-size: var(--ui-fs-xs);
+  font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
   padding-inline-start: var(--ui-gap-1);
 }

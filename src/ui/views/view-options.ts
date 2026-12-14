@@ -229,6 +229,9 @@ export class ViewOptionsPanel {
     const read = this.deps.read()
     const displaySig = JSON.stringify(read.display ?? null)
     const sig = JSON.stringify({
+      // 自定义预览态只住在轴面板本地（不落盘），也要进签名：漏了它，点回「按声明显示」
+      // 与当前签名相同会被早退，DOM 停在编辑态回不去
+      displayEditing: this.axes.isDisplayEditing(),
       filter: read.filter,
       pathsHidden: read.pathsHidden ?? null,
       pathsGrouped: read.pathsGrouped ?? null,

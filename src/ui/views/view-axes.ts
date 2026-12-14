@@ -226,6 +226,11 @@ export class ViewAxesPanel {
    * 一起拆建，面板闪一帧、焦点也被抽回正文。这里只换显示段的盒子——宿主侧靠订阅
    * 已把卡面同步好，面板其余段读到的事实没变。段盒不在文档里时退回整面 refresh。
    */
+  /** 「自定义」预览态（本地编辑态、尚未落白名单）：宿主签名要把它算进去，否则早退会留着旧 DOM */
+  isDisplayEditing(): boolean {
+    return this.displayState.editing
+  }
+
   refreshDisplaySection(): void {
     const old = this.displayBox
     if (!old?.isConnected) {
@@ -438,7 +443,7 @@ export class ViewAxesPanel {
         if (on === !hidden) return
         this.deps.write.paths(on ? null : false)
         this.refresh()
-      }, 'vopt-seg-btn')
+      }, 'vopt-seg-btn', on ? 'paths-show' : 'paths-hide')
       b.dataset.pathsOpt = on ? 'show' : 'hide'
       if (on === !hidden) b.dataset.active = '1'
       seg.appendChild(b)
@@ -463,7 +468,7 @@ export class ViewAxesPanel {
         if (preset === value) return
         this.deps.write.cards?.({ preset: value })
         this.refresh()
-      }, 'vopt-seg-btn')
+      }, 'vopt-seg-btn', `cards-preset-${value}`)
       if (preset === value) b.dataset.active = '1'
       seg.append(b)
     }
@@ -502,7 +507,7 @@ export class ViewAxesPanel {
         if (coverOn === (value === 'own')) return
         this.deps.write.cards?.({ cover: value })
         this.refresh()
-      }, 'vopt-seg-btn')
+      }, 'vopt-seg-btn', `gallery-cover-${value}`)
       if (coverOn === (value === 'own')) b.dataset.active = '1'
       sourceSeg.append(b)
     }
@@ -519,7 +524,7 @@ export class ViewAxesPanel {
         if (titleOn === on) return
         this.deps.write.cards?.({ title: on })
         this.refresh()
-      }, 'vopt-seg-btn')
+      }, 'vopt-seg-btn', on ? 'gallery-title-show' : 'gallery-title-hide')
       b.dataset.galleryTitle = on ? 'show' : 'hide'
       if (titleOn === on) b.dataset.active = '1'
       titleSeg.append(b)
@@ -608,23 +613,27 @@ export class ViewAxesPanel {
         return
       }
       this.refresh()
-    }, 'vopt-seg-btn')
+    }, 'vopt-seg-btn', 'display-follow')
     followBtn.dataset.tip = t('ui.view.opt.followDeclHint')
     if (!editing) followBtn.dataset.active = '1'
     seg.append(followBtn)
     const customBtn = this.textIconBtn(t('ui.view.opt.customView'), 'lucide:sliders-horizontal', () => {
       if (!editing) {
         this.displayState.editing = true
-        this.render()
+        // 只能走宿主 refresh 重画：直接 axes.render 会让面板签名账与 DOM 脱钩，
+        // 下一次「按声明显示」就被早退吞掉、屏幕回不到跟随态
+        this.refresh()
       }
-    }, 'vopt-seg-btn')
+    }, 'vopt-seg-btn', 'display-custom')
     customBtn.dataset.tip = t('ui.view.opt.customViewHint')
     if (editing) customBtn.dataset.active = '1'
     seg.append(customBtn)
     body.append(seg)
 
     const declarationApplies = source.kind === 'children' && (view === null || view.kind === 'cards')
-    if (declarationApplies && this.deps.openChildProps && this.deps.declarationBlockId && !editing) {
+    // 独立动作常驻：它写的是声明层、与本视图白名单状态无关；自定义时改它本视图不变是它的正确语义
+    // （按钮名与 hint 已明说写到块上、不是这张视图），藏起来只会让分段钮兼职门禁、动作看似消失
+    if (declarationApplies && this.deps.openChildProps && this.deps.declarationBlockId) {
       const editBtn = this.textIconBtn(
         t('ui.view.opt.editDecl'),
         'lucide:pencil',
@@ -856,10 +865,12 @@ export class ViewAxesPanel {
    * 只画图标等于让用户靠 hover tip 猜（图标画形状、画不出语义与后果）。
    * 图标留作形状提示，文字承接决定本身——与显示段（跟随声明/自定义本视图）同一副形状。
    */
-  private textIconBtn(label: string, icon: string, onClick: () => void, cls = ''): HTMLButtonElement {
+  private textIconBtn(label: string, icon: string, onClick: () => void, cls = '', focusKey?: string): HTMLButtonElement {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = `ui-btn${cls ? ` ${cls}` : ''}`
+    // 分段钮点击后整面重画：焦点按稳定键寻回同一颗（capturePanelFocus 认 dataset.focusKey）
+    if (focusKey) b.dataset.focusKey = focusKey
     renderIcon(b, icon, 'circle-help', 'sm')
     b.append(document.createTextNode(label))
     b.addEventListener('click', onClick)

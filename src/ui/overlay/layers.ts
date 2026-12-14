@@ -1188,7 +1188,9 @@ export class Layers {
     this.clearHoverTimers()
     this.closeChild(parent)
     parent.el.style.display = ''
-    const width = Math.min(parent.width, o.width ?? SUBMENU_WIDTH)
+    // 调用方显式给的宽就是这张表单要的宽（如视图选项 440）：夹回父菜单宽会把
+    // 面板顶出横向溢出；没给宽才沿子菜单档。视口夹取与根菜单同一条（place 只夹坐标不夹宽）
+    const width = Math.min(o.width ?? Math.min(parent.width, SUBMENU_WIDTH), window.innerWidth - 16)
     const level = this.makeLevel({
       rows: [],
       title: o.title,
