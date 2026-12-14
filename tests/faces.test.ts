@@ -15,12 +15,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   colorOf,
-  dyeColorOf,
-  dyeSourceOf,
-  dyeSourceOfByFind,
   faceOf,
   iconOf,
-  inheritedDyeColorOf,
   mkTagBlock,
   tagsById,
   type Block,
@@ -149,106 +145,6 @@ test('colorOf：显式 _color 赢过借色；借色只一层（有色标签被�
   const byId = tagsById([t1, t2])
   // 标签乙自己显式配了 blue：它的脸是 blue，不叠加甲的 red
   assert.deepEqual(colorOf(t2, byId), { kind: 'solid', color: 'blue' })
-})
-
-test('dyeSourceOf：染色只认「配色＋开染色」的标签，取归属序第一个；默认全关', () => {
-  const dyeTag = (name: string, color: string, cascade = false) => {
-    const t = mkTagBlock(name)
-    t.props = { ...(t.props ?? {}), _color: color, _dyeText: true, ...(cascade ? { _dyeChildren: true } : {}) }
-    return t
-  }
-  const red = dyeTag('红', 'red')
-  const blue = dyeTag('蓝', 'blue', true)
-  const plainDye = mkTagBlock('开了但没色')
-  plainDye.props = { ...(plainDye.props ?? {}), _dyeText: true }
-  const offColor = mkTagBlock('有色没开')
-  offColor.props = { ...(offColor.props ?? {}), _color: 'orange' }
-  const byId = tagsById([red, blue, plainDye, offColor])
-  const find = (id: string) => byId.get(id)
-  // 开了染色但没配色的不供色；配了色没开染色的跳过
-  assert.deepEqual(dyeSourceOf(block({ _tags: [plainDye.id, offColor.id, blue.id] }), byId), {
-    color: 'blue',
-    tagId: blue.id,
-    cascade: true,
-  })
-  // 两个都开：归属序第一个供色（与拖拽改序联动）
-  assert.equal(dyeSourceOf(block({ _tags: [red.id, blue.id] }), byId)?.color, 'red')
-  assert.equal(dyeSourceOf(block({ _tags: [blue.id, red.id] }), byId)?.color, 'blue')
-  // 默认不启用：什么都不开 ⇒ 没有供色（渲染回落正文色，不是错误态）
-  assert.equal(dyeSourceOf(block({ _tags: [offColor.id] }), byId), undefined)
-  // 块自己的 _color 不供色（它只染块标）
-  assert.equal(dyeSourceOf(block({ _color: 'red', _tags: [offColor.id] }), byId), undefined)
-  // 没给 finder ⇒ 无供色
-  assert.equal(dyeSourceOfByFind(block({ _tags: [red.id] })), undefined)
-  assert.equal(dyeSourceOfByFind(block({ _tags: [red.id] }), find)?.color, 'red')
-})
-
-test('inheritedDyeColorOf：最近的 cascade 祖先供色，中间层没开 cascade 不拦截', () => {
-  const dyeTag = (name: string, color: string, cascade: boolean) => {
-    const t = mkTagBlock(name)
-    t.props = { ...(t.props ?? {}), _color: color, _dyeText: true, ...(cascade ? { _dyeChildren: true } : {}) }
-    return t
-  }
-  const gpTag = dyeTag('祖', 'blue', true)
-  const midTag = dyeTag('中', 'red', false)
-  const nearTag = dyeTag('近', 'green', true)
-  const gp = block({ _tags: [gpTag.id] })
-  const mid = block({ _tags: [midTag.id] })
-  const near = block({ _tags: [nearTag.id] })
-  // 父块首个供色标签没开级联、第二个开了：级联不被第一个单独生效（见下面 dyeColorOf）
-  const shadow = block({ _tags: [midTag.id, nearTag.id] })
-  const all = new Map<string, Block>([
-    ...tagsById([gpTag, midTag, nearTag]),
-    [gp.id, gp],
-    [mid.id, mid],
-    [near.id, near],
-    [shadow.id, shadow],
-  ])
-  const find = (id: string) => all.get(id)
-  // 祖先链 root→parent：先看最近的——near 开了 cascade 就用 near 的色
-  assert.equal(inheritedDyeColorOf([gp.id, near.id], find), 'green')
-  // mid 是第一个有供色标签的祖先、但没开 cascade：就停在这里，不再往上找祖父的级联
-  assert.equal(inheritedDyeColorOf([gp.id, mid.id], find), undefined)
-  // 父块第一个供色标签（红）没开级联时，第二个标签的级联不单独生效，子类无供色
-  assert.equal(inheritedDyeColorOf([shadow.id], find), undefined)
-  // 链上谁都没开 cascade ⇒ 不继承
-  assert.equal(inheritedDyeColorOf([mid.id], find), undefined)
-  assert.equal(inheritedDyeColorOf([], find), undefined)
-  assert.equal(inheritedDyeColorOf([gp.id]), undefined)
-})
-
-test('dyeColorOf：级联祖先压过自己的供色标签；没级联时自己那枚生效；全无则不染', () => {
-  const dyeTag = (name: string, color: string, cascade = false) => {
-    const t = mkTagBlock(name)
-    t.props = { ...(t.props ?? {}), _color: color, _dyeText: true, ...(cascade ? { _dyeChildren: true } : {}) }
-    return t
-  }
-  const casc = dyeTag('级联', 'green', true)
-  const plain = dyeTag('自染', 'blue')
-  const offTag = mkTagBlock('没开')
-  offTag.props = { ...(offTag.props ?? {}), _color: 'orange' }
-  const cascParent = block({ _tags: [casc.id] })
-  const plainParent = block({ _tags: [plain.id] })
-  const self = block({ _tags: [plain.id] })
-  const noTag = block({})
-  const all = new Map<string, Block>([
-    ...tagsById([casc, plain, offTag]),
-    [cascParent.id, cascParent],
-    [plainParent.id, plainParent],
-    [self.id, self],
-    [noTag.id, noTag],
-  ])
-  const find = (id: string) => all.get(id)
-  // 级联祖先在先：自己挂了蓝标签，仍染祖先的绿（整棵子树同色）
-  assert.equal(dyeColorOf(self, [cascParent.id], find), 'green')
-  // 祖先只开了染色没开级联：级联位停在祖先（不继承祖先色），回落自己那枚蓝
-  assert.equal(dyeColorOf(self, [plainParent.id], find), 'blue')
-  // 自己没有任何供色：级联祖先的色生效；祖先没开级联则不染
-  assert.equal(dyeColorOf(noTag, [cascParent.id], find), 'green')
-  assert.equal(dyeColorOf(noTag, [plainParent.id], find), undefined)
-  // 无祖先链：只有自己的份
-  assert.equal(dyeColorOf(self, [], find), 'blue')
-  assert.equal(dyeColorOf(noTag, [], find), undefined)
 })
 
 test('色板是封闭集：8 色，判据与 model.ts 的 isColorValue 同一份', () => {

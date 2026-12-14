@@ -19,8 +19,6 @@ import {
   clickModsOf,
   COLOR_PROP,
   DISPLAY_PROP,
-  DYE_CHILDREN_PROP,
-  DYE_TEXT_PROP,
   displayNameOf,
   exclusiveTagOf,
   hasList,
@@ -35,6 +33,7 @@ import {
   type Block,
   type ClickMods,
   type Dangling,
+  type DyePatch,
 } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -78,69 +77,12 @@ export interface ConfigSectionsCtx {
   /* ---- 脸（弹窗头部用；面板的脸行只作入口，走自己的路） ---- */
   /** 脸的写（命令面：撤销与落盘都在那条路上）；给了才画脸位 */
   setFace?: (patch: { icon?: string; color?: string }) => void
-  /** 标签染色配置的写（命令面 `core.block/set-dye`：成员行连带重画都在那条路上）；缺省时开关走 `write` 直写 */
-  setDye?: (patch: { dyeText?: boolean; dyeChildren?: boolean }) => void
+  /** 正文染色范围的写（命令面 `core.block/set-dye`：受影响子树的重画在那条路上） */
+  setDye?: (patch: DyePatch) => void
   /** 最近自定义色（设备态）——色行的快捷段（记账归 `setFace` 一侧） */
   recentColors?: () => readonly string[]
   /** 浮层装配（脸选择器内嵌用——弹窗已经占着 popover 位） */
   layers?: Layers
-}
-
-/**
- * **标签的染色开关**（面板脸行与弹窗脸位共用）：正文染色＋子块一起染色两枚芯片，
- * 非标签块不出。写优先走 `ctx.setDye`（命令面，成员连带重画在那条路上），
- * 没有接线才回退 `ctx.write` 直写（关了删键）。子块开关在正文染色关时置灰，
- * 但已存的值保留，重新开正文染色时恢复。
- */
-export function appendDyeChips(ctx: ConfigSectionsCtx, host: HTMLElement, afterWrite?: () => void): void {
-  const b = ctx.block()
-  if (!b || !hasList(b, 'tag')) return
-  const writeDye = (patch: { dyeText?: boolean; dyeChildren?: boolean }): void => {
-    if (ctx.setDye) {
-      ctx.setDye(patch)
-    } else {
-      const cur = ctx.block()
-      if (!cur) return
-      ctx.write(() => {
-        const props = { ...(cur.props ?? {}) }
-        if (patch.dyeText !== undefined) {
-          if (patch.dyeText) props[DYE_TEXT_PROP] = true
-          else delete props[DYE_TEXT_PROP]
-        }
-        if (patch.dyeChildren !== undefined) {
-          if (patch.dyeChildren) props[DYE_CHILDREN_PROP] = true
-          else delete props[DYE_CHILDREN_PROP]
-        }
-        if (Object.keys(props).length === 0) delete cur.props
-        else cur.props = props
-      })
-    }
-    afterWrite?.()
-  }
-  let textOn = prop<boolean>(b, DYE_TEXT_PROP) === true
-  let childrenOn = prop<boolean>(b, DYE_CHILDREN_PROP) === true
-  const mkChip = (label: string, on: boolean, enabled: boolean, flip: () => void): HTMLButtonElement => {
-    const chip = document.createElement('button')
-    chip.type = 'button'
-    chip.className = 'props-dye-chip ui-btn'
-    chip.textContent = label
-    chip.setAttribute('aria-pressed', on ? 'true' : 'false')
-    chip.disabled = !enabled
-    chip.addEventListener('click', flip)
-    host.appendChild(chip)
-    return chip
-  }
-  const textChip = mkChip(t('ui.iconPicker.dyeText'), textOn, true, () => {
-    textOn = !textOn
-    textChip.setAttribute('aria-pressed', textOn ? 'true' : 'false')
-    childrenChip.disabled = !textOn
-    writeDye({ dyeText: textOn })
-  })
-  const childrenChip = mkChip(t('ui.iconPicker.dyeChildren'), childrenOn, textOn, () => {
-    childrenOn = !childrenOn
-    childrenChip.setAttribute('aria-pressed', childrenOn ? 'true' : 'false')
-    writeDye({ dyeChildren: childrenOn })
-  })
 }
 
 /** chip 尾上的删除粒：标签、归属两段同形，只有文案与动作不同（声明段也用它） */

@@ -60,6 +60,10 @@ test('写侧：系统键的坏值在 op 发看点被拒，森林逐字节不变'
     ['_childProps', ['x', 42]], // 数组里混进非字符串
     ['_childPropsFollow', 'yes'], // 只有 true/false（缺省＝跟随源块）
     ['_childPropsForRefs', true], // 只有 false 一个合法值；开＝删格
+    ['_dye', 42],
+    ['_dye', {}], // 空对象不留盘：关＝删键
+    ['_dye', { self: 'all' }], // 值域 line|tree
+    ['_dye', { self: 'line', extra: 'tree' }], // 未登记键拒绝
     ['_uiPosition', 'center'],
     ['_aliases', []], // 空数组与「没有这一格」是两种写法
     ['_lists', ['page', 'page']], // 无序集合：重复没有第二种语义
@@ -93,6 +97,8 @@ test('写侧：合法值放行（`_type` 刻意开放；id 列表允许悬空）
   kb.tx((tx) => tx.setProp(ids[2]!, '_childPropsFollow', true)) // 这一跳强制开
   kb.tx((tx) => tx.setProp(ids[2]!, '_childPropsFollow', false)) // 这一跳强制关
   kb.tx((tx) => tx.setProp(ids[2]!, '_childPropsForRefs', false)) // 源块级默认：关
+  kb.tx((tx) => tx.setProp(ids[2]!, '_dye', { self: 'line' }))
+  kb.tx((tx) => tx.setProp(ids[2]!, '_dye', { self: 'tree', member: 'line' }))
 })
 
 test('写侧：专用方法与 `patch` 的就地改走同一道闸', () => {

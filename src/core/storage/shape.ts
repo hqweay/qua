@@ -9,7 +9,7 @@
  * 适配器只负责**字节的进与出**（见 `local-storage.ts` 的信封）；
  * 「这些字节是不是一份能打开的库」归这里。
  */
-import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, MATH_TEXT_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, ICON_PROP, LISTS_PROP, REF_PROP, VIEWS_PROP, isAssetRefValue, isCodeTextValue, isMathTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
+import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, MATH_TEXT_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, DYE_PROP, ICON_PROP, LISTS_PROP, REF_PROP, VIEWS_PROP, isAssetRefValue, isCodeTextValue, isMathTextValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
 import { isAliasesValue, LEGACY_ALIAS_PROP } from '../identity/alias.ts'
 import { isMountsValue, MOUNTS_PROP } from '../views/mount.ts'
 import { canonicalViewRef, EMBED_PROP } from '../views/embed.ts'
@@ -193,8 +193,11 @@ import {
  * v51 → v52：**兄弟序从 `left` 指针改成 `ord` 值**（`Block.ord`，分数索引）。
  *            旧库的 `children` 顺序没有 `ord`，新读路径会按 id 兜底；按前面的纪律直接作废重 seed，
  *            不写「从 left 链推 ord」的兼容分支。落盘行同步换列（schema v19）。
+ * v52 → v53：**正文染色从标签专有 `_dyeText`/`_dyeChildren` 泛化为色源块上的 `_dye` 范围**
+ *            （self/member × line/tree；引用替身走身份通道，传递型引用子块走显示透明策略）。
+ *            旧键不再是合法系统属性，按前例作废重 seed，不写迁移分支。
  */
-export const WORKSPACE_VERSION = 52
+export const WORKSPACE_VERSION = 53
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {
@@ -311,6 +314,8 @@ function isBlock(x: unknown): x is Block {
   if (ref !== undefined && typeof b.props['_asset'] === 'string' && b.props['_asset'] !== '') return false
   const color = b.props[COLOR_PROP]
   if (color !== undefined && !isColorValue(color)) return false
+  const dye = b.props[DYE_PROP]
+  if (dye !== undefined && !isDyeConfig(dye)) return false
   const kind = b.props['_kind']
   if (kind !== undefined && !isPropKind(kind)) return false
   const format = b.props[FORMAT_PROP]

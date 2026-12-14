@@ -97,13 +97,25 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     const color = a.color === undefined || a.color === null ? null : S(a.color)
     return app.setBlockColor(id, color)
   },
-  /** 设标签染色配置：`dyeText`/`dyeChildren` 缺省 ＝ 不动该项，`false` ＝ 关（删键）；非标签块拒绝 */
+  /** 设正文染色范围：`self`/`member` 缺省＝不动，`''` 或 `'off'`＝关，`'line'`/`'tree'`＝开 */
   'core.block/set-dye': (a, app) => {
     const id = S(a.blockId) || curBlock(app)
     if (!id) return false
+    const parse = (v: unknown): 'line' | 'tree' | null | undefined => {
+      if (v === undefined) return undefined
+      if (v === 'line' || v === 'tree') return v
+      if (v === '' || v === 'off') return null
+      return undefined
+    }
+    const self = parse(a.self)
+    const member = parse(a.member)
+    if (self === undefined && member === undefined) return false
+    // 显式传了非法值（非 undefined/已知字符串）时 parse 给 undefined，与「没传」同形；
+    // 因此这里按「原键是否在场」区分，避免把坏值静默当成没传。
+    if ((a.self !== undefined && self === undefined) || (a.member !== undefined && member === undefined)) return false
     return app.setBlockDye(id, {
-      ...(typeof a.dyeText === 'boolean' ? { dyeText: a.dyeText } : {}),
-      ...(typeof a.dyeChildren === 'boolean' ? { dyeChildren: a.dyeChildren } : {}),
+      ...(self !== undefined ? { self } : {}),
+      ...(member !== undefined ? { member } : {}),
     })
   },
   /** 设脸：`icon` 缺省/空串 ＝ 摘图标（回落角色默认） */

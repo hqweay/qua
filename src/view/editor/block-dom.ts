@@ -21,7 +21,6 @@ import {
   calloutTypeOf,
   calloutTypesOf,
   choiceColorCss,
-  dyeColorOf,
   identityColorCss,
   QUOTE_TYPE,
   DEFAULT_BLOCK_TYPE,
@@ -972,6 +971,8 @@ export function makeBlockEl(
      */
     editable?: boolean
     ancestors?: readonly string[]
+    /** 这一行正文的染色色（由调用方按批解析；省略＝不染，回落正文色） */
+    dyeColor?: string
     /** 引述容器的变体与深度：抬头与其正文行共用一条竖线、同一档缩进 */
     quoteCtx?: QuoteCtx | null
     folded?: FoldState
@@ -1694,16 +1695,11 @@ export function makeBlockEl(
   const tx = document.createElement('span')
   tx.className = 'tx'
   /**
-   * **正文染色**：取色只有 `dyeColorOf` 一份判据（级联祖先优先、自己的供色标签在后），
-   * 强度走 `text` 变体（与正文色混，保住小字对比）；没传 ancestors 的表面不继承。
-   * 只写局部变量、不写 `color`：`color` 由 `.blk .tx` 一处规则读它，
-   * 定义名／分割线那些「休息色」靠自己更高特异性的规则仍压得住；
-   * 显式格式（ink mark）与行内原子各有自己的色，也不受继承牵连。
-   * 没有可染的色就不写变量——回落与未染色前逐字节一致。
+   * **正文染色**：色已在调用方按唯一判据解析好（`makeDyeResolver`，含祖先与传递型
+   * 引用上下文）；这一层只写字，不自己算优先级。强度走 `text` 变体（与正文色混，
+   * 保住小字对比）。没有可染的色就不写变量——回落与未染色前逐字节一致。
    */
-  // 级联祖先优先于自己的供色标签：开了子块染色，整棵子树一个色，不混第二个标签色
-  const tintColor = dyeColorOf(b, opts.ancestors ?? [], opts.find)
-  if (tintColor !== undefined) tx.style.setProperty('--blk-tint', identityColorCss(tintColor, 'text'))
+  if (opts.dyeColor !== undefined) tx.style.setProperty('--blk-tint', identityColorCss(opts.dyeColor, 'text'))
   /**
    * **「这一块是文档」角标**：只在主编辑面的父级大纲里画。
    *

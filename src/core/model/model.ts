@@ -116,16 +116,55 @@ export function authoredTextOf(b: Block): string {
 export const COLOR_PROP = '_color' as const
 
 /**
- * **标签的正文染色配置**（住标签块上；缺席＝关，默认不启用）。
+ * **正文染色范围配置**（住有色块上；缺席＝关，默认不启用）。
  *
- * `_dyeText` 开 ⇒ 挂了它的块，正文按它的 `_color` 染色（取第一个同时满足
- * 「配了色＋开了染色」的归属标签）；`_dyeChildren` 开 ⇒ 染色范围从这一块
- * 扩到它的整棵子树（最近的开启祖先供色）。只认恒真 `true` 落盘：
- * 关＝删键，盘上不留一份说了等于没说的 false。
- * 块自己的 `_color` 不染正文（那只染块标）——染色是分类的发言，不是身份的。
+ * 色值是 `_color`，这里只回答「这份色往哪些正文传播」：
+ *   · `self`：本块正文 / 本块与子块；
+ *   · `member`：被打上这个标签的块正文 / 以及它们的子块。
+ * 引用替身与块标等身份面永远跟目标色，不在配置里；传递型引用的子块由跳的
+ * 显示透明策略决定（`_childPropsFollow` / `_childPropsForRefs`）。
+ * 只存非默认值：关＝删键，空对象不留盘。
  */
-export const DYE_TEXT_PROP = '_dyeText' as const
-export const DYE_CHILDREN_PROP = '_dyeChildren' as const
+export const DYE_PROP = '_dye' as const
+
+export type DyeScope = 'line' | 'tree'
+export interface DyeConfig {
+  self?: DyeScope
+  member?: DyeScope
+}
+export type DyePatch = {
+  self?: DyeScope | null
+  member?: DyeScope | null
+}
+
+export function isDyeScope(v: unknown): v is DyeScope {
+  return v === 'line' || v === 'tree'
+}
+
+/** `_dye` 的写侧/落盘形状判据：只许 self/member 两键，值域 line|tree，至少一键。 */
+export function isDyeConfig(v: unknown): v is DyeConfig {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false
+  const rec = v as Record<string, unknown>
+  const keys = Object.keys(rec)
+  if (keys.length === 0) return false
+  for (const k of keys) {
+    if (k !== 'self' && k !== 'member') return false
+    if (!isDyeScope(rec[k])) return false
+  }
+  return true
+}
+
+/** 读侧的宽容取法：坏值/未知键按缺席处理（「无染色」是合法态，不是错误态）。 */
+export function dyeConfigOf(b: Block | null | undefined): DyeConfig {
+  if (!b) return {}
+  const raw = prop<unknown>(b, DYE_PROP)
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
+  const rec = raw as Record<string, unknown>
+  const out: DyeConfig = {}
+  if (isDyeScope(rec.self)) out.self = rec.self
+  if (isDyeScope(rec.member)) out.member = rec.member
+  return out
+}
 
 /** 色板 key：红橙黄绿青蓝紫粉。样式层按同一组名字给 `--ui-identity-<name>` 对 */
 export const IDENTITY_COLORS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'] as const
@@ -554,8 +593,7 @@ export type SystemPropId =
   | typeof ASSET_ALIGN_PROP
   | typeof ICON_PROP
   | typeof COLOR_PROP
-  | typeof DYE_TEXT_PROP
-  | typeof DYE_CHILDREN_PROP
+  | typeof DYE_PROP
   | '_date'
   // 地址与露面（语义见文件顶部的「列表」说明；存储位在这里）
   | typeof ALIASES_PROP

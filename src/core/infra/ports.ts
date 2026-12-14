@@ -19,7 +19,7 @@ import type { ClipboardTagPayload } from './clipboard-payload.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
 import type { UndoKind } from '../model/undo.ts'
-import type { PageMode } from '../model/model.ts'
+import type { DyePatch, PageMode } from '../model/model.ts'
 import type { QueryNode, QuerySpec, SortKey } from '../query/query.ts'
 import type { AutomationDef } from '../automation/automation.ts'
 import type { Cardinality, UiPosition } from '../props/props.ts'
@@ -804,12 +804,12 @@ export interface App {
    */
   setBlockColor(blockId: string, color: string | null): boolean
   /**
-   * **设标签的正文染色配置**（`_dyeText`／`_dyeChildren`，住标签块上，只认 `true` 落盘）：
-   * patch 里 `undefined` ＝ 不动该项、`true` ＝ 开、`false` ＝ 关（删键）。
-   * 非标签块拒绝——染色配置只属于分类来源。
+   * **设正文染色范围**（`_dye`，住色源块上）：
+   * patch 里 `undefined` ＝ 不动该项、`null` ＝ 关（删键）、`line|tree` ＝ 开。
+   * `self` 管本块/子块，`member` 管标签成员/成员子块；不要求当前是标签。
    * @returns 真的改了才 `true`（没变化不产事务）
    */
-  setBlockDye(blockId: string, patch: { dyeText?: boolean; dyeChildren?: boolean }): boolean
+  setBlockDye(blockId: string, patch: DyePatch): boolean
   /**
    * **设脸**（`_icon`）：`null`/空串 ＝ 摘图标（回落角色默认）。值域只放宽不收紧：
    * `lucide:<name>` 或字面文本都收，读侧画不出的名字降级占位。

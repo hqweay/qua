@@ -1361,6 +1361,7 @@ export class ViewCards {
       project: (b, into) => this.deps.project(b, into),
       assetBody: (b, into) => this.deps.assetBody(b, into),
       find: this.kbFind,
+      parentOf: (id) => this.deps.store.index.parentOf.get(id) ?? null,
       below: (id) => this.below.get(id),
       propsLine: (b, data, into) => this.renderProps(b, data, into),
       ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),

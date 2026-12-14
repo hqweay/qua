@@ -37178,7 +37178,7 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
     return tx?.style.getPropertyValue('--blk-tint') ?? ''
   }, info.blockId)
   assert(tintOff === '', `未开染色的标签不应染正文：${JSON.stringify(tintOff)}`)
-  await page.evaluate((tagId) => window.__qua.invoke('core.block/set-dye', { blockId: tagId, dyeText: true }), info.tagA)
+  await page.evaluate((tagId) => window.__qua.invoke('core.block/set-dye', { blockId: tagId, member: 'line' }), info.tagA)
   await page.waitForTimeout(200)
 
   // 正文染色：取第一个开了染色的标签的色（红），混过一档后计算色偏离正文色
@@ -37224,15 +37224,14 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
 })
 
 /**
- * T303b 标签顺序与染色范围。
+ * T303b 标签顺序与正文染色范围。
  *
- * 钉三件：① 拖源许可同时含 move 与 copy 由 arch-check [41] 静态对账钉住（同宿主重排设
- * dropEffect='move'，源只许 copy 时 Chromium 直接撤销整次拖拽——真机实测只有 dragend 没有 drop）；
- * ② 行尾 chip 合成拖拽落下后 `_tags` 序真翻转、正文染色跟着第一个供色标签走；
- * ③ 子块染色：标签开 dyeChildren 时子行继承父块标签的色且压过子块自己的供色标签
- * （子树同色）；关掉后子行回落自己挂的标签色、父行不变。级联开关变化当场重画成员子树。
+ * 钉四件：① 拖源许可同时含 move 与 copy 由 arch-check [41] 静态对账钉住；
+ * ② 行尾 chip 合成拖拽后 `_tags` 序真翻转、正文染色跟第一个「范围覆盖到这一格」的标签走；
+ * ③ 本地优先：子块自己挂的标签压过祖先级联（旧口径反过来，已翻）；
+ * ④ 只开 line 的标签不阻断/不覆盖子块；关掉范围后子行回落继承；本块自己的色 + 范围压过标签。
  */
-await check('T303b 标签拖拽重排写回模型序＋正文染色跟首标签走；子块染色可开关', async () => {
+await check('T303b 标签拖拽重排写回模型序；正文染色本地优先、范围分档与开关', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
@@ -37269,8 +37268,9 @@ await check('T303b 标签拖拽重排写回模型序＋正文染色跟首标签�
   await page.evaluate(async ({ tagA, tagB }) => {
     await window.__qua.invoke('core.block/set-color', { blockId: tagA, color: 'green' })
     await window.__qua.invoke('core.block/set-color', { blockId: tagB, color: 'blue' })
-    await window.__qua.invoke('core.block/set-dye', { blockId: tagA, dyeText: true, dyeChildren: true })
-    await window.__qua.invoke('core.block/set-dye', { blockId: tagB, dyeText: true })
+    // A：成员 + 子树（tree）；B：仅成员正文（line）——line 不覆盖子块
+    await window.__qua.invoke('core.block/set-dye', { blockId: tagA, member: 'tree' })
+    await window.__qua.invoke('core.block/set-dye', { blockId: tagB, member: 'line' })
   }, setup)
   await page.waitForTimeout(250)
 
@@ -37282,26 +37282,15 @@ await check('T303b 标签拖拽重排写回模型序＋正文染色跟首标签�
       return (b?.props?._tags ?? []).slice(-2)
     }, setup.parentId)
 
-  // ③ 级联开：父行、子行同色（第一个供色标签绿）
+  // 父行、子行同色：第一个有资格的标签是 A（tree 覆盖到两格）
   const parentTint = await tintOf(setup.parentId)
   const childTint = await tintOf(setup.childId)
   assert(parentTint.includes('--ui-identity-green'), `父行应染级联标签的绿：${parentTint}`)
   assert(childTint.includes('--ui-identity-green'), `子行应继承同色：${childTint}`)
 
-  // 级联开着时子块自己挂蓝标签也不抢色：子树同色（级联祖先压过子块自己的供色标签）
-  await page.evaluate((cid) => {
-    window.__qua.focusBlock(cid, 0)
-    window.__qua.invoke('core.editor/insert-tag', { tag: '次序标签' })
-  }, setup.childId)
-  await page.waitForTimeout(250)
-  const childTintSelf = await tintOf(setup.childId)
-  assert(childTintSelf.includes('--ui-identity-green'), `级联开时子行应保持父块的绿、不被自己挂的蓝标签抢走：${childTintSelf}`)
+  // ① 拖源许可（copyMove）的静态对账在 arch-check [41]——这里只验落下后的行为（②）。
 
-  // ① 拖源许可（copyMove）的静态对账在 arch-check [41]（读 setDragTag 字面量 × 落点
-  // dropEffect 字面量）——合成 DataTransfer 在无头 Chrome 里不保留 effectAllowed 写入，
-  // 冒烟里读数恒 none、钉不住；这里只验落下后的行为（②）。
-
-  // ② 合成拖拽把次标签（蓝）拖到级联标签前面：模型序翻转，染色跟着第一个供色标签走
+  // ② 合成拖拽把次标签（蓝）拖到级联标签前面：模型序翻转
   const before = await orderOf()
   await page.evaluate((pid) => {
     const chips = [...document.querySelectorAll(`.blk[data-block-id="${pid}"] .blk-tags .tag-chip[data-tag-id]`)]
@@ -37318,22 +37307,121 @@ await check('T303b 标签拖拽重排写回模型序＋正文染色跟首标签�
   const after = await orderOf()
   assert(JSON.stringify(after) === JSON.stringify([...before].reverse()), `拖拽后 _tags 序应翻转：${JSON.stringify({ before, after })}`)
   const flippedTint = await tintOf(setup.parentId)
-  assert(flippedTint.includes('--ui-identity-blue'), `重排后正文应取新第一位供色标签的蓝：${flippedTint}`)
+  assert(flippedTint.includes('--ui-identity-blue'), `重排后父行取新第一位供色标签的蓝：${flippedTint}`)
+  // 蓝标签只开 line：不覆盖子块的树级需求，子块仍由后面的 A(tree) 供绿
   const childTintAfterReorder = await tintOf(setup.childId)
-  assert(childTintAfterReorder.includes('--ui-identity-blue'), `拖拽改序后子行应实时跟到新第一位供色标签的蓝（级联判定变了、子行要跟着重画）：${childTintAfterReorder}`)
-  const childTags = await page.evaluate((cid) => window.__qua.__editor.store.find(cid)?.props?._tags ?? [], setup.childId)
-  assert(JSON.stringify(childTags) === JSON.stringify([setup.tagB]), `同宿主重排不应把父块标签顺手挂到子块（只保留刚给子块挂的次序标签）：${JSON.stringify(childTags)}`)
+  assert(childTintAfterReorder.includes('--ui-identity-green'), `line 标签不阻断 tree 标签供子块：${childTintAfterReorder}`)
 
-  // ③ 关掉级联：子行回落到自己挂的蓝标签供色（级联一关，压制解除），父行仍染
-  await page.evaluate((tagId) => window.__qua.invoke('core.block/set-dye', { blockId: tagId, dyeChildren: false }), setup.tagA)
+  // ③ 本地优先：子块自己挂蓝标签（line）⇒ 子行压过祖先级联
+  await page.evaluate((cid) => {
+    window.__qua.focusBlock(cid, 0)
+    window.__qua.invoke('core.editor/insert-tag', { tag: '次序标签' })
+  }, setup.childId)
+  await page.waitForTimeout(250)
+  const childTintSelf = await tintOf(setup.childId)
+  assert(childTintSelf.includes('--ui-identity-blue'), `子块自己的标签应压过祖先级联：${childTintSelf}`)
+  const childTags = await page.evaluate((cid) => window.__qua.__editor.store.find(cid)?.props?._tags ?? [], setup.childId)
+  assert(JSON.stringify(childTags) === JSON.stringify([setup.tagB]), `同宿主重排不应把父块标签顺手挂到子块：${JSON.stringify(childTags)}`)
+
+  // ④ 关掉 B 的成员范围：子行回落继承（父级 A tree 的绿），父行仍取 A
+  await page.evaluate((tagId) => window.__qua.invoke('core.block/set-dye', { blockId: tagId, member: '' }), setup.tagB)
   await page.waitForTimeout(250)
   const childTintOff = await tintOf(setup.childId)
-  assert(childTintOff.includes('--ui-identity-blue'), `关掉子块染色后子行应回落自己挂的蓝标签色：${childTintOff}`)
-  const parentTintStill = await tintOf(setup.parentId)
-  assert(parentTintStill.includes('--ui-identity-blue'), `关级联不影响父行自己的染色：${parentTintStill}`)
+  assert(childTintOff.includes('--ui-identity-green'), `关掉自己标签范围后子行应回落父级级联色：${childTintOff}`)
+  const parentTintFallback = await tintOf(setup.parentId)
+  assert(parentTintFallback.includes('--ui-identity-green'), `父行应回落到剩余有资格的 A 标签：${parentTintFallback}`)
+
+  // ⑤ 本块自身色 + 范围压过标签
+  await page.evaluate(async (pid) => {
+    await window.__qua.invoke('core.block/set-color', { blockId: pid, color: 'orange' })
+    await window.__qua.invoke('core.block/set-dye', { blockId: pid, self: 'line' })
+  }, setup.parentId)
+  await page.waitForTimeout(250)
+  const parentOwn = await tintOf(setup.parentId)
+  assert(parentOwn.includes('--ui-identity-orange'), `本块自己的色应压过标签染色：${parentOwn}`)
+  const childUnderOwn = await tintOf(setup.childId)
+  assert(childUnderOwn.includes('--ui-identity-green'), `本块自身的 line 范围不应覆盖子块（子块仍吃标签树级）：${childUnderOwn}`)
 
   await ctx.close()
-  return '拖源许 copyMove、合成重排翻转模型序且染色跟首供色标签走、级联可开关'
+  return '拖拽翻转标签序；染色本地优先、line 不越级、范围可关回落、自身色压过标签'
+})
+
+/**
+ * T303c 正文染色穿过传递型引用（显示透明策略链：源块默认 ＋ 引用级覆盖）。
+ *
+ * 钉三件：① 默认开：目标的 tree 色经「只有一枚引用的行」进入子块；
+ * ② 策略链：源块级默认关 ⇒ 停；引用级强制开/关 ⇒ 当场生效并重画整棵子树；
+ * ③ 改目标颜色会沿窗重画到引用子块（写侧依赖扫描不漏）。
+ */
+await check('T303c 正文染色穿过传递型引用：源默认/引用覆盖可开关且改动沿窗重画', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  const fx = await page.evaluate(() => {
+    const q = window.__qua
+    const ed = q.__editor
+    const inv = (name, args) => q.invoke(name, args)
+    const pageId = ed.rows()[0].block.id
+    inv('core.tree/insert-child', { parentId: pageId, text: 'T303CTGT' })
+    inv('core.tree/insert-child', { parentId: pageId, text: 'T303CREF' })
+    const textOf = (b) => (b.content ?? []).map((r) => (r.t === 'text' ? r.v : '')).join('')
+    const kids = ed.store.find(pageId)?.children ?? []
+    const tgt = kids.find((b) => textOf(b) === 'T303CTGT')
+    const ref = kids.find((b) => textOf(b) === 'T303CREF')
+    if (!tgt || !ref) throw new Error('前置：目标/引用块没建出来')
+    ed.write((tx) =>
+      tx.patch(ref.id, (b) => {
+        b.content = [{ id: 't303c-ref', t: 'ref', to: tgt.id }]
+      }),
+    )
+    inv('core.tree/insert-child', { parentId: ref.id, text: 'T303CCHILD' })
+    const child = (ed.store.find(ref.id)?.children ?? []).find((b) => textOf(b) === 'T303CCHILD')
+    if (!child) throw new Error('前置：引用子块没建出来')
+    ed.renderAll()
+    return { tgt: tgt.id, ref: ref.id, child: child.id }
+  })
+  await page.waitForTimeout(400)
+
+  const tintOf = (id) =>
+    page.evaluate((blockId) => document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)?.style.getPropertyValue('--blk-tint') ?? '', id)
+
+  await page.evaluate(async ({ tgt }) => {
+    await window.__qua.invoke('core.block/set-color', { blockId: tgt, color: 'red' })
+    await window.__qua.invoke('core.block/set-dye', { blockId: tgt, self: 'tree' })
+  }, fx)
+  await page.waitForTimeout(300)
+  const openTint = await tintOf(fx.child)
+  assert(openTint.includes('--ui-identity-red'), `默认开：目标 tree 色应进入引用子块：${openTint}`)
+
+  // 源块默认关 ⇒ 子块停
+  await page.evaluate((t) => window.__qua.invoke('core.props/set-child-props-for-refs', { blockId: t, on: false }), fx.tgt)
+  await page.waitForTimeout(300)
+  const sourceOff = await tintOf(fx.child)
+  assert(sourceOff === '', `源块级默认关后引用子块应停染：${sourceOff}`)
+
+  // 引用级强制开 ⇒ 回来
+  await page.evaluate((r) => window.__qua.invoke('core.props/set-child-props-follow', { blockId: r, mode: 'on' }), fx.ref)
+  await page.waitForTimeout(300)
+  const forcedOn = await tintOf(fx.child)
+  assert(forcedOn.includes('--ui-identity-red'), `引用级强制开应覆盖源默认：${forcedOn}`)
+
+  // 引用级强制关 ⇒ 停
+  await page.evaluate((r) => window.__qua.invoke('core.props/set-child-props-follow', { blockId: r, mode: 'off' }), fx.ref)
+  await page.waitForTimeout(300)
+  const forcedOff = await tintOf(fx.child)
+  assert(forcedOff === '', `引用级强制关后子块应停染：${forcedOff}`)
+
+  // 开回去 + 改目标色 ⇒ 沿窗重画
+  await page.evaluate((r) => window.__qua.invoke('core.props/set-child-props-follow', { blockId: r, mode: 'on' }), fx.ref)
+  await page.waitForTimeout(300)
+  await page.evaluate((t) => window.__qua.invoke('core.block/set-color', { blockId: t, color: 'green' }), fx.tgt)
+  await page.waitForTimeout(300)
+  const recolored = await tintOf(fx.child)
+  assert(recolored.includes('--ui-identity-green'), `改目标颜色后引用子块应跟到新色：${recolored}`)
+
+  await ctx.close()
+  return '默认穿；源默认关/引用覆盖开/关实时生效；改目标色沿窗重画'
 })
 
 /**
@@ -37468,6 +37556,29 @@ await check('T304 图标选择器：选项入口网格化；块配置弹窗（�
   await page.waitForTimeout(200)
   const tagColor = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._color ?? '', tagInfo)
   assert(tagColor === 'red', `配置头点色应写 _color：${JSON.stringify(tagColor)}`)
+  // 有色后染色范围出现：标签两行三态（自身/成员）；点「本块和子块」写 _dye.self='tree'，再点「关」删键
+  const dyeUI = await page.evaluate(() => {
+    const box = document.querySelector('.block-config .icon-picker-dye')
+    const rows = [...(box?.querySelectorAll('.icon-picker-dye-row') ?? [])].map((r) =>
+      [...r.querySelectorAll('.icon-picker-dye-chip')].map((b) => b.textContent),
+    )
+    return { hidden: box instanceof HTMLElement ? box.hidden : null, rows }
+  })
+  assert(dyeUI.hidden === false, `有色后染色范围应显示：${JSON.stringify(dyeUI)}`)
+  assert(
+    dyeUI.rows.length === 2 &&
+      dyeUI.rows[0].join('|') === '关|本块正文|本块和子块' &&
+      dyeUI.rows[1].join('|') === '关|成员正文|成员和子块',
+    `标签应有自身/成员两行三态：${JSON.stringify(dyeUI)}`,
+  )
+  await page.locator('.block-config .icon-picker-dye-row').nth(0).locator('.icon-picker-dye-chip').nth(2).click()
+  await page.waitForTimeout(200)
+  const storedDye = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._dye ?? null, tagInfo)
+  assert(JSON.stringify(storedDye) === JSON.stringify({ self: 'tree' }), `点「本块和子块」应写 _dye.self=tree：${JSON.stringify(storedDye)}`)
+  await page.locator('.block-config .icon-picker-dye-row').nth(0).locator('.icon-picker-dye-chip').nth(0).click()
+  await page.waitForTimeout(200)
+  const dyeCleared = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._dye ?? null, tagInfo)
+  assert(dyeCleared === null, `点「关」应删掉 _dye 键：${JSON.stringify(dyeCleared)}`)
   await page.keyboard.press('Escape')
 
   // ③ 页属性面板的脸行：就地换脸（内嵌选择器），选色写走命令面

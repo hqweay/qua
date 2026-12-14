@@ -2183,21 +2183,31 @@
 .popover .icon-picker button.icon-picker-swatch[data-on='1'] {
   box-shadow: 0 0 0 2px var(--ui-surface-raised), 0 0 0 3.5px var(--ui-text);
 }
-/* 染色开关行（标签配置）：与色行同一排版节奏；开态走 accent-soft（与选中同一句话），
-   子块开关在正文染色关时置灰——从属项没有自己的启用权。 */
+/* 染色范围行（颜色选择器）：两行三态；与色行同一节奏，开态走 accent-soft。
+   无色时整段隐藏（`.hidden` 属性要压过这里的 display:flex）。 */
 .popover .icon-picker-dye {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: var(--ui-gap-2);
-  margin-top: var(--ui-gap-2);
+  margin-top: var(--ui-gap-3);
+}
+.popover .icon-picker-dye[hidden] {
+  display: none;
+}
+.popover .icon-picker-dye-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex-wrap: wrap;
+}
+.popover .icon-picker-dye-label {
+  min-width: 4em;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
 }
 .popover .icon-picker-dye-chip[data-on='1'] {
   background: var(--ui-accent-soft);
   color: var(--ui-text);
-}
-.popover .icon-picker-dye-chip:disabled {
-  opacity: var(--ui-faint);
-  cursor: default;
 }
 
 /* 脸入口（别名配置头与页属性面板共用一套语言）：按钮是当前值的样子（脸＋色点），

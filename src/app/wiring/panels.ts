@@ -38,8 +38,7 @@ import {
   isHexColor,
   ICON_PROP,
   COLOR_PROP,
-  DYE_CHILDREN_PROP,
-  DYE_TEXT_PROP,
+  dyeConfigOf,
   prop,
   isJournal,
   isViewRoot,
@@ -593,18 +592,18 @@ export function setupPanels(deps: PanelsDeps) {
         void deps.getRegistry().invoke('core.block/set-color', { blockId: b.id, color }, 'ui')
         recordRecentColor(color)
       },
-      // 染色配置只属于标签块：开关读盘上恒真值，写走 set-dye（关了删键）
-      ...(hasList(b, 'tag')
-        ? {
-            dye: {
-              text: prop<boolean>(b, DYE_TEXT_PROP) === true,
-              children: prop<boolean>(b, DYE_CHILDREN_PROP) === true,
-              onChange: (patch: { dyeText?: boolean; dyeChildren?: boolean }) => {
-                void deps.getRegistry().invoke('core.block/set-dye', { blockId: b.id, ...patch }, 'ui')
-              },
-            },
-          }
-        : {}),
+      // 染色范围与颜色同住选择器（默认关；无色时那一行整块不出现）
+      dye: {
+        self: dyeConfigOf(b).self ?? null,
+        member: dyeConfigOf(b).member ?? null,
+        isTag: hasList(b, 'tag'),
+        onChange: (patch) => {
+          const args: Record<string, unknown> = { blockId: b.id }
+          if (patch.self !== undefined) args.self = patch.self ?? ''
+          if (patch.member !== undefined) args.member = patch.member ?? ''
+          void deps.getRegistry().invoke('core.block/set-dye', args, 'ui')
+        },
+      },
     })
   }
 
@@ -783,7 +782,10 @@ export function setupPanels(deps: PanelsDeps) {
         }
       },
       setDye: (patch) => {
-        run('core.block/set-dye', { blockId, ...patch })
+        const args: Record<string, unknown> = { blockId }
+        if (patch.self !== undefined) args.self = patch.self ?? ''
+        if (patch.member !== undefined) args.member = patch.member ?? ''
+        run('core.block/set-dye', args)
       },
       recentColors: () => deps.prefs().recentColors,
       layers,

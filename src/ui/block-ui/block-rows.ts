@@ -21,7 +21,7 @@
  * （`data-fold-for`／`data-check-for` 是契约）；块标也是把手，起拖/落点归卡片层。
  * 块标照画（它只是「这一行是谁」，行为归宿主）；身体照画（身体是块的一部分）。
  */
-import { visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
+import { makeDyeResolver, visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
 import { EDIT_ISLAND_ATTR, makeBlockEl, quoteCtxOf } from '../../view/editor/block-dom.ts'
 import { drawMathBody } from '../../view/math-body.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -41,6 +41,8 @@ export interface BlockRowsDeps {
   assetBody: (block: Block, into: HTMLElement) => void
   /** 标签名现算（不传 ⇒ 不画标签槽） */
   find: FindBlock
+  /** 模型父指针（正文染色查有效祖先链用）；省略时只在本次行集内建局部父表 */
+  parentOf?: (id: string) => string | null | undefined
   /** 块下属性行（只给这一份装载的根：子行暂不派生）。省略＝这一面不画属性行 */
   below?: (blockId: string) => BelowFields | undefined
   /** 与 `below` 成对：没有投影器就不画，不拿空函数兜底 */
@@ -112,17 +114,23 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
   const automationBody = collect(deps.automationBody)
   const defBody = collect(deps.defBody)
   const path: string[] = []
+  const localParent = new Map<string, string>()
+  const parentOf = deps.parentOf ?? ((id: string) => localParent.get(id) ?? null)
+  const dyeOf = makeDyeResolver({ get: deps.find, parentOf })
   for (const r of shown) {
     const below = deps.below?.(r.block.id)
     // 预序行＋depth ⇒ 祖先链（引述竖线与导轨要它；与编辑器的 `ancestors` 同一口径）
     path.length = r.depth
     const ancestors = path.slice()
+    if (r.depth > 0 && path[r.depth - 1]) localParent.set(r.block.id, path[r.depth - 1]!)
     path.push(r.block.id)
+    const dyeColor = dyeOf(r.block)
     const gutter = deps.gutter?.(r.block.id)
     box.appendChild(
       makeBlockEl(r, (tx) => deps.project(r.block, tx), {
         single: false,
         find: deps.find,
+        dyeColor,
         assetBody: deps.assetBody,
         // 静态投影里的公式身体：只读；点击走宿主（卡片不把源浮层塞进每一格）
         mathBody: (b, into) => drawMathBody(b, into),

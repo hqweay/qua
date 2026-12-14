@@ -25,6 +25,8 @@ export interface ExportSurfaceDeps {
   assetBody: BodyMount
   /** 引用解析（标签名、引用显示名） */
   find: FindBlock
+  /** 模型父指针（正文染色查有效祖先链用） */
+  parentOf?: (id: string) => string | null | undefined
   /** 行首字段（与编辑器同一份派生；省略＝不画） */
   gutter?: (blockId: string) => readonly GutterField[] | undefined
   /** 块下属性行（只给导出根；省略＝不画） */
@@ -81,6 +83,7 @@ export function composeExportSurface(roots: readonly Block[], deps: ExportSurfac
       project: deps.project,
       assetBody: deps.assetBody,
       find: deps.find,
+      ...(deps.parentOf ? { parentOf: deps.parentOf } : {}),
       // 导出是投影：没有折叠表，没有交互回调；整棵子树都画
       rowsCap: null,
       ...(deps.gutter ? { gutter: deps.gutter } : {}),

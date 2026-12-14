@@ -2289,21 +2289,9 @@
   color: var(--ui-text);
 }
 .props-scope-btn[aria-pressed='true'],
-.props-scope-btn[aria-pressed='true']:hover,
-.props-dye-chip[aria-pressed='true'],
-.props-dye-chip[aria-pressed='true']:hover {
+.props-scope-btn[aria-pressed='true']:hover {
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
-}
-/* 脸行里的染色开关（仅标签块）：脸按钮与开关同一行横排 */
-.prop-dye-value {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  flex-wrap: wrap;
-}
-.props-dye-chip:disabled {
-  opacity: var(--ui-faint);
 }
 /* 提名代表开关的按下态：与范围钮同一档 */
 .props-def-representative[aria-pressed='true'],

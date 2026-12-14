@@ -324,7 +324,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.block/as-tag', title: t('cmd.block.as-tag'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['tag', 'role'], actsOn: 'block' },
   { name: 'core.block/untag', title: t('cmd.block.untag'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['tag', 'role', 'remove'], actsOn: 'block' },
   { name: 'core.block/set-color', title: t('cmd.block.set-color'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, color: { type: 'string' } }, keywords: ['color', 'identity'], hidden: true },
-  { name: 'core.block/set-dye', title: t('cmd.block.set-dye'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, dyeText: { type: 'boolean' }, dyeChildren: { type: 'boolean' } }, keywords: ['dye', 'text', 'tag', 'color'], hidden: true },
+  { name: 'core.block/set-dye', title: t('cmd.block.set-dye'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, self: { type: 'string' }, member: { type: 'string' } }, keywords: ['dye', 'text', 'tag', 'color', 'scope'], hidden: true },
   { name: 'core.block/set-icon', title: t('cmd.block.set-icon'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, icon: { type: 'string' } }, keywords: ['icon', 'identity'], hidden: true, automation: true },
   /**
    * **用 AI 配图标**（批量）：问一次模型，给选中的每块提案一个图标，用户勾选后一次写入。

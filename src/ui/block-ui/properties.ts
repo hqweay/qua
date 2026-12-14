@@ -33,7 +33,6 @@ import type { FieldRow, PropKind, QueryNode, ValueExpr } from '../../core/index.
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import {
   aliasesOf,
-  hasList,
   prop,
   refViewOf,
   valueListOf,
@@ -43,7 +42,6 @@ import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { ChoiceActions } from './choices-editor.ts'
 import {
-  appendDyeChips,
   belongsContent,
   displayContent,
   listsContent,
@@ -716,13 +714,7 @@ export class PropertiesPanel {
       btn.appendChild(dot)
     }
     btn.addEventListener('click', () => this.deps.pickFace?.(target, btn.getBoundingClientRect()))
-    // 标签块把染色开关摆在脸行里（不用点开浮层才知道能配）：开关本身与弹窗脸位共用一份
-    if (!hasList(target, 'tag')) return labeledRow('prop-face', t('ui.iconPicker.faceEntry'), btn, 'lucide:palette')
-    const value = document.createElement('span')
-    value.className = 'prop-value prop-dye-value'
-    value.appendChild(btn)
-    appendDyeChips(this.cfg(target), value)
-    return labeledRow('prop-face', t('ui.iconPicker.faceEntry'), value, 'lucide:palette')
+    return labeledRow('prop-face', t('ui.iconPicker.faceEntry'), btn, 'lucide:palette')
   }
 
   /**

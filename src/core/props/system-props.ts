@@ -36,8 +36,7 @@ import {
   isMathTextValue,
   COLOR_PROP,
   CONFLICTS_PROP,
-  DYE_CHILDREN_PROP,
-  DYE_TEXT_PROP,
+  DYE_PROP,
   DEFAULT_DISPLAY_PROPS_PROP,
   DEFAULT_FILTER_PROP,
   DEFAULT_GROUP_PROP,
@@ -54,7 +53,7 @@ import {
   VIEWS_PROP,
 } from '../model/model.ts'
 import { isAliasesValue } from '../identity/alias.ts'
-import { isAssetAlignValue, isAssetRefValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue } from '../model/model.ts'
+import { isAssetAlignValue, isAssetRefValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue } from '../model/model.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
@@ -141,9 +140,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [ASSET_ALIGN_PROP]: isAssetAlignValue,
   [ICON_PROP]: isIconValue,
   [COLOR_PROP]: isColorValue, // 身份色：色板封闭集（identity/faces.ts 的链只认封闭集内的值）
-  // 标签染色配置：只认 true 落盘（关＝删键）；false 是非法值，写侧不产、读侧按关处理
-  [DYE_TEXT_PROP]: (v) => v === true,
-  [DYE_CHILDREN_PROP]: (v) => v === true,
+  // 正文染色范围：{ self?, member? } 各取 line|tree；空对象不留盘（关＝删键）
+  [DYE_PROP]: isDyeConfig,
   _date: isJournalDate,
   [ALIASES_PROP]: isAliasesValue,
   [LISTS_PROP]: isListsValue,

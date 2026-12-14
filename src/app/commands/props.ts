@@ -38,6 +38,7 @@ import {
   childDisplayProps,
   copyPropDefShape,
   declaringTagsOf,
+  descendants,
   exclusiveTagOf,
   flatten,
   formatOf,
@@ -308,6 +309,14 @@ export function propsCommands(
   }
 
   /**
+   * 这一跳的显示透明策略变了：childProps 只影响直接子块，但正文染色会沿有效上下文
+   * 传到整棵子树——两件事同一次写入，重画范围取并集（整棵子树）。
+   */
+  const repaintSubtree = (root: Block): void => {
+    d.repaintBlocks([root.id, ...descendants(root).map((b) => b.id)])
+  }
+
+  /**
    * 源块策略变了：显示变在**所有沿传递型引用继承它的子块行**上。
    * 那些行可能不在源块子树里（引用可以出现在任何地方）⇒ 按模型父链找一遍受影响的子块。
    * 这是低频配置写，O(N) 扫描可接受；不整库重画（大库会闪）。
@@ -332,7 +341,10 @@ export function propsCommands(
     const affected: string[] = []
     walkForest(d.kb.roots(), (b) => {
       const parent = d.kb.parentOf(b.id)
-      if (parent && reaches(parent)) affected.push(b.id)
+      if (parent && reaches(parent)) {
+        affected.push(b.id)
+        for (const c of descendants(b)) affected.push(c.id)
+      }
     })
     d.repaintBlocks([sourceId, ...affected])
   }
@@ -1252,7 +1264,7 @@ export function propsCommands(
       if (!parent) return
       const next = mode === 'follow' ? undefined : mode === 'on'
       d.run((tx) => tx.patch(blockId, (b) => patchProp(b, CHILD_PROPS_FOLLOW_PROP, next)))
-      repaintChildRows(parent)
+      repaintSubtree(parent)
     },
 
     /**

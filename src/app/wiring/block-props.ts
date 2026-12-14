@@ -56,14 +56,19 @@ import {
   writeBlockContent,
   tagMemberIds,
   COLOR_PROP,
-  DYE_CHILDREN_PROP,
-  DYE_TEXT_PROP,
+  DYE_PROP,
+  dyeConfigOf,
+  isDyeScope,
+  nextTransparentRef,
+  walkForest,
   addAlias,
   addList,
   removeList,
   plainText,
   textRuns,
   type Block,
+  type DyeConfig,
+  type DyePatch,
 } from '../../core/index.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -236,55 +241,132 @@ function setBlockColor(blockId: string, color: string | null): boolean {
   if (!b) return false
   const value = color?.trim() ?? ''
   if (value !== '' && !isColorValue(value)) return false
+  const prev = dyeConfigOf(b)
   writeProps(blockId, () => {
     const props = { ...(b.props ?? {}) }
-    if (value === '') delete props[COLOR_PROP]
-    else props[COLOR_PROP] = value
+    if (value === '') {
+      delete props[COLOR_PROP]
+      // 无色 ⇒ 染色范围一起清掉，不留半截状态（与选择器「无色行消失」同一口径）
+      delete props[DYE_PROP]
+    } else props[COLOR_PROP] = value
     // 属性袋不留空壳（与摘标签同一口径）
     if (Object.keys(props).length === 0) delete b.props
     else b.props = props
   })
-  repaintTagMembers(blockId)
+  repaintDyeDependents(blockId, prev, value === '' ? {} : dyeConfigOf(b))
   return true
 }
 
 /**
- * **标签外观变化后的重画范围**：成员行（chip／块标／正文染色都读这枚标签的色与配置）
- * ＋成员的整棵子树（级联染色读的就是祖先的配置）。
- * writeProps 只重画标签自己那一行——成员行不在它的通知里（`source===self` 跳过自己），
- * 不顺着成员重画，子行会停在旧修订号的旧样子上（实测：父行已变色、子行还是旧色）。
+ * **正文染色/颜色的受影响范围**：本块及其子树（旧或新开了 tree 才需要）、
+ * 标签成员及其子树（成员的面与正文都读标签）、以及沿传递型引用的窗看进来的子块
+ * （目标在受影响上下文里时，它的子块按有效上下文取色）。低频配置写，O(库规模) 扫一遍
+ * 可接受；整库重画不做（大库会闪）。
  */
-function repaintTagMembers(tagId: string): void {
-  for (const mid of tagMemberIds(tagId, ws.blocks)) {
-    repaintBlock(mid)
-    const mb = findInForest(ws.blocks, mid)
-    if (mb) for (const d of descendants(mb)) repaintBlock(d.id)
+function repaintDyeDependents(sourceId: string, prev: DyeConfig, next: DyeConfig): void {
+  const b = findInForest(ws.blocks, sourceId)
+  if (!b) return
+  const byId = new Map<string, Block>()
+  walkForest(ws.blocks, (node) => {
+    byId.set(node.id, node)
+  })
+  const hadTree = prev.self === 'tree' || prev.member === 'tree' || next.self === 'tree' || next.member === 'tree'
+  const affected = new Set<string>([sourceId])
+  const context = new Set<string>()
+  const queue: Block[] = []
+  const cover = (node: Block): void => {
+    if (context.has(node.id)) return
+    context.add(node.id)
+    affected.add(node.id)
+    queue.push(node)
+    for (const d of descendants(node)) {
+      if (context.has(d.id)) continue
+      context.add(d.id)
+      affected.add(d.id)
+      queue.push(d)
+    }
+  }
+  if (hadTree) cover(b)
+  // 标签成员：面、chip 与正文染色都读这枚标签；开了成员子树时成员后代一起算
+  if (hasList(b, 'tag')) {
+    for (const mid of tagMemberIds(sourceId, ws.blocks)) {
+      const m = byId.get(mid)
+      if (!m) continue
+      affected.add(m.id)
+      if (hadTree) {
+        for (const d of descendants(m)) affected.add(d.id)
+        cover(m)
+      }
+    }
+  }
+  if (hadTree) {
+    // 传递型引用窗：目标在受影响上下文里 ⇒ 窗下子块也受影响（含多跳）
+    const refLookup = { get: (id: string) => byId.get(id) }
+    const refsByTarget = new Map<string, Block[]>()
+    for (const node of byId.values()) {
+      const seen = new Set<string>()
+      let cur: Block = node
+      for (;;) {
+        const t = nextTransparentRef(cur, refLookup, { seen })
+        if (!t) break
+        seen.add(t.id)
+        const list = refsByTarget.get(t.id)
+        if (list) list.push(node)
+        else refsByTarget.set(t.id, [node])
+        cur = t
+      }
+    }
+    let i = 0
+    while (i < queue.length) {
+      const node = queue[i++]!
+      const refs = refsByTarget.get(node.id)
+      if (!refs) continue
+      for (const ref of refs) {
+        for (const child of ref.children) {
+          if (child.props?._deletedAt !== undefined && child.props._deletedAt !== null) continue
+          cover(child)
+        }
+      }
+    }
+  }
+  for (const id of affected) {
+    if (id === sourceId) continue
+    repaintBlock(id)
   }
 }
 
 /**
- * **设标签的正文染色配置**：patch 的每一项 `undefined` ＝ 不动、`true` ＝ 开、`false` ＝ 关（删键——
- * 只认恒真落盘，关不留一份假状态）。非标签块拒绝：染色只认分类来源，挂在普通块上没有读者。
+ * **设正文染色范围**：patch 每项 `undefined` ＝ 不动、`null` ＝ 关（删键）、`line|tree` ＝ 开。
+ * 不要求当前是标签：关系只在被当标签用时生效，提前配置不丢（块以后可成为标签）。
  * 没真的改动 ⇒ 不产事务（与 set-color 的幂等摘色同口径）。
  */
-function setBlockDye(blockId: string, patch: { dyeText?: boolean; dyeChildren?: boolean }): boolean {
+function setBlockDye(blockId: string, patch: DyePatch): boolean {
   const b = findInForest(ws.blocks, blockId)
-  if (!b || !hasList(b, 'tag')) return false
-  const curText = prop<boolean>(b, DYE_TEXT_PROP) === true
-  const curChildren = prop<boolean>(b, DYE_CHILDREN_PROP) === true
-  const nextText = patch.dyeText ?? curText
-  const nextChildren = patch.dyeChildren ?? curChildren
-  if (nextText === curText && nextChildren === curChildren) return false
+  if (!b) return false
+  const cur = dyeConfigOf(b)
+  const next: DyeConfig = { ...cur }
+  for (const key of ['self', 'member'] as const) {
+    const v = patch[key]
+    if (v === undefined) continue
+    if (v === null) delete next[key]
+    else if (isDyeScope(v)) next[key] = v
+    else return false
+  }
+  if (next.self === cur.self && next.member === cur.member) return false
+  const prev = cur
   writeProps(blockId, () => {
     const props = { ...(b.props ?? {}) }
-    if (nextText) props[DYE_TEXT_PROP] = true
-    else delete props[DYE_TEXT_PROP]
-    if (nextChildren) props[DYE_CHILDREN_PROP] = true
-    else delete props[DYE_CHILDREN_PROP]
+    if (next.self === undefined && next.member === undefined) delete props[DYE_PROP]
+    else {
+      props[DYE_PROP] = {
+        ...(next.self !== undefined ? { self: next.self } : {}),
+        ...(next.member !== undefined ? { member: next.member } : {}),
+      }
+    }
     if (Object.keys(props).length === 0) delete b.props
     else b.props = props
   })
-  repaintTagMembers(blockId)
+  repaintDyeDependents(blockId, prev, next)
   return true
 }
 

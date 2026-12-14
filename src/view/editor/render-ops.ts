@@ -33,6 +33,7 @@ import {
   liveRollupFace,
   rowStyleMetaOf,
   listDepthAt,
+  makeDyeResolver,
   walkForest,
   type Block,
   type DeriveStamp,
@@ -119,6 +120,9 @@ export class RenderOps {
    */
   private deriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
 
+  /** 正文染色解析器（与 deriveCache 同一失效凭据：属性/结构/装载变了才重建） */
+  private dyeCache: { stamp: DeriveStamp; of: (block: Block) => string | undefined } | null = null
+
   private deriveOf(): RowDerive {
     const store = this.ed.store
     const c = this.deriveCache
@@ -127,6 +131,22 @@ export class RenderOps {
     const derive = displayDeriveOf(store.blocks, index.blocks, undefined, liveRollupFace(store))
     this.deriveCache = { stamp: store.deriveStamp(), derive }
     return derive
+  }
+
+  /**
+   * 这一拍的正文染色解析器：按 `deriveStamp` 复用、内部按块记忆。
+   * 每行问一次 O(1)，不逐行重走祖先链、不扫森林。
+   */
+  private dyeOf(): (block: Block) => string | undefined {
+    const store = this.ed.store
+    const c = this.dyeCache
+    if (c !== null && store.matchesDeriveStamp(c.stamp)) return c.of
+    const of = makeDyeResolver({
+      get: (id) => store.find(id),
+      parentOf: (id) => store.index.parentOf.get(id) ?? null,
+    })
+    this.dyeCache = { stamp: store.deriveStamp(), of }
+    return of
   }
 
   readonly probe = {
@@ -1376,6 +1396,7 @@ export class RenderOps {
         docHeadingOffset: this.ed.docHeadingOffset,
         docBadge: this.ed.focusSurface,
         ancestors: this.ancestors.get(r.block.id) ?? [],
+        dyeColor: this.dyeOf()(r.block),
         quoteCtx: quoteCtxOf(this.ancestors.get(r.block.id) ?? [], find),
         folded: foldStateOf(this.ed.doc),
         // 第二层：只收身体那张表（`bodyFolded`），与 `folded` 一起决定身体可不可见

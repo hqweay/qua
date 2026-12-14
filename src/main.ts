@@ -4545,6 +4545,7 @@ function exportSurfaceDeps(roots: readonly Block[]): ExportSurfaceDeps {
     project: (b, into) => fillBlockText(into, b, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta),
     assetBody: (b, into) => drawAssetBody(b, into),
     find: (id) => blocks.find(id),
+    parentOf: (id) => blocks.index.parentOf.get(id) ?? null,
     gutter: (id) => gutters.get(id),
     below: (id) => below.get(id),
     propsLine: viewPropsLine,

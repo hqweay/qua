@@ -17,6 +17,8 @@ import {
   displayNameOf,
   COLOR_PROP,
   ICON_PROP,
+  dyeConfigOf,
+  hasList,
   primaryAliasOf,
   prop,
   aliasesOf,
@@ -26,7 +28,6 @@ import { renderIcon } from '../../view/icons.ts'
 import { identityColorCss } from '../../core/identity/faces.ts'
 import { renderIconPicker } from '../overlay/icon-picker.ts'
 import {
-  appendDyeChips,
   displayContent,
   focusNamesInput,
   listsContent,
@@ -122,9 +123,6 @@ export function renderBlockConfig(host: HTMLElement, deps: BlockConfigDeps): voi
       host.dataset.faceOpen = host.dataset.faceOpen === '1' ? '0' : '1'
       redraw()
     })
-    // **标签的染色开关摆在脸位旁边**（仅标签块）：不用展开脸面板就看得见能配；
-    // 开关与面板脸行共用一份，写完 redraw——开关态每次从盘上现读。
-    appendDyeChips(ctx, head, redraw)
   }
   host.appendChild(head)
   if (hasFaceEntry && host.dataset.faceOpen === '1') {
@@ -149,6 +147,16 @@ export function renderBlockConfig(host: HTMLElement, deps: BlockConfigDeps): voi
           ctx.setFace?.({ color })
           redraw()
         },
+        ...(ctx.setDye
+          ? {
+              dye: {
+                self: dyeConfigOf(cur).self ?? null,
+                member: dyeConfigOf(cur).member ?? null,
+                isTag: hasList(cur, 'tag'),
+                onChange: ctx.setDye,
+              },
+            }
+          : {}),
       })
     }
     host.appendChild(facePanel)
