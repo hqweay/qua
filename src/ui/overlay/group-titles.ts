@@ -13,6 +13,8 @@ const GROUP_TITLES: Record<string, string> = {
   'block/4-inline': t('menu.group.inline'),
 
   'block/0-belongs': t('menu.group.belongs'),
+  // 「子块显示与引用继承」菜单顶部的策略段：与属性清单分开，同属显示继承
+  'childprops/0-ref': t('menu.group.refInherit'),
   // 露面行自己那两件事（在这一次露面旁边建块）：与源块的「新建块」不是同一件事
   'block/3-appearance': t('menu.group.appearance'),
   'block/5-view': t('menu.group.viewNav'),

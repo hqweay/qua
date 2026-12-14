@@ -3495,7 +3495,7 @@ await check('T9f 视图选项二级层：自定义预览可切回按声明显示
         followActive: find('按声明显示')?.dataset.active === '1',
         customActive: find('自定义本视图')?.dataset.active === '1',
         hasAdd: Boolean(add),
-        hasEditDecl: Boolean(find('编辑子块显示声明')),
+        hasEditDecl: Boolean(find('编辑子块显示与引用继承')),
         hOverflow: body ? body.scrollWidth - body.clientWidth : -1,
         titleFs: title ? getComputedStyle(title).fontSize : '',
         segFs: seg ? getComputedStyle(seg).fontSize : '',
@@ -42000,7 +42000,7 @@ await check('T339 划选经过引用：显示名随原生选区一起选中，�
  * 宿主还在（popovers 仍 1）、菜单在最上可点、真按一下落盘。
  * 前置用**真的传递型引用块**当视图 owner：这一行只在「正文只有一枚引用」的块上有面。
  */
-await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且可点（编辑子块行内属性）', async () => {
+await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且可点（编辑子块显示与引用继承）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -42040,7 +42040,7 @@ await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且�
   await page.mouse.click(editAt.x, editAt.y)
   await page.waitForSelector('.layer', { timeout: 3000 })
   await page.waitForTimeout(150)
-  // 策略行已搬到块配置；这里只剩属性清单——筛出目标属性，测的是宿主面之上的可点性
+  // 筛出目标属性，测的是宿主面之上的可点性（策略段仍在顶部，见 T341）
   await page.fill('.layer-input', '创建于')
   await page.waitForTimeout(120)
 
@@ -42070,7 +42070,7 @@ await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且�
   assert(Array.isArray(props) && props.includes('core/created'), `点属性行应落盘 _childProps：${JSON.stringify({ props, state })}`)
 
   await ctx.close()
-  return `浮层→菜单：旧浮层关闭、子块行内属性行在最上并落盘 _childProps`
+  return `浮层→菜单：旧浮层关闭、子块属性行在最上并落盘 _childProps`
 })
 /**
  * T341｜**源块级默认**：在目标页关一次，指向它的所有传递型引用都不再继承；
@@ -42112,6 +42112,15 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
       (c) => document.querySelector(`.blk[data-block-id="${c}"]`)?.querySelector(':scope > .blk-props-line')?.textContent ?? null,
       id,
     )
+  const clickLayerRow = async (selector) => {
+    const pt = await page.evaluate((s) => {
+      const r = document.querySelector(s)?.getBoundingClientRect()
+      return r ? { x: r.left + 60, y: r.top + r.height / 2 } : null
+    }, selector)
+    assert(pt, `菜单行应存在：${selector}`)
+    await page.mouse.click(pt.x, pt.y)
+    await page.waitForTimeout(500)
+  }
   const before = await lineOf(fx.child)
   assert(String(before).includes('创建于'), `前置：引用子块应继承目标声明：${JSON.stringify(before)}`)
 
@@ -42140,6 +42149,49 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
   )
   assert(afterSource.flag === false, `源块关应落盘 false：${JSON.stringify(afterSource)}`)
   assert(afterSource.line === null, `源块关后引用子块的继承行应消失：${JSON.stringify(afterSource)}`)
+
+  // 回归：从视图选项「编辑子块显示与引用继承…」打开的子块菜单顶部仍看得见、改得了同一条策略
+  await page.evaluate((t) => window.__qua.invoke('core.props/child-props-menu', { blockId: t }), fx.tgt)
+  await page.waitForSelector('.layer-item[data-id="ref-display-inherit"]', { timeout: 3000 })
+  const pickerState = await page.evaluate(() => ({
+    first: document.querySelector('.layer-item')?.getAttribute('data-id') ?? '',
+    group: document.querySelector('.layer-group')?.textContent ?? '',
+    key: document.querySelector('.layer-item[data-id="ref-display-inherit"] .layer-key')?.textContent ?? '',
+  }))
+  assert(
+    pickerState.first === 'ref-display-inherit' &&
+      pickerState.group === '引用继承' &&
+      pickerState.key === '关',
+    `子块显示菜单顶部应显示源块策略当前关：${JSON.stringify(pickerState)}`,
+  )
+  await clickLayerRow('.layer-item[data-id="ref-display-inherit"]')
+  const pickerOn = await page.evaluate(
+    ({ t, c }) => ({
+      on: window.__qua.__editor.store.find(t)?.props?._refDisplayInherit !== false,
+      key: document.querySelector('.layer-item[data-id="ref-display-inherit"] .layer-key')?.textContent ?? '',
+      line:
+        document.querySelector(`.blk[data-block-id="${c}"]`)?.querySelector(':scope > .blk-props-line')?.textContent ??
+        null,
+    }),
+    { t: fx.tgt, c: fx.child },
+  )
+  assert(pickerOn.on && pickerOn.key === '开' && String(pickerOn.line).includes('创建于'),
+    `菜单里点源块策略应走同一命令并立即生效：${JSON.stringify(pickerOn)}`)
+  await clickLayerRow('.layer-item[data-id="ref-display-inherit"]')
+  const pickerOff = await page.evaluate(
+    ({ t, c }) => ({
+      flag: window.__qua.__editor.store.find(t)?.props?._refDisplayInherit,
+      key: document.querySelector('.layer-item[data-id="ref-display-inherit"] .layer-key')?.textContent ?? '',
+      line:
+        document.querySelector(`.blk[data-block-id="${c}"]`)?.querySelector(':scope > .blk-props-line')?.textContent ??
+        null,
+    }),
+    { t: fx.tgt, c: fx.child },
+  )
+  assert(pickerOff.flag === false && pickerOff.key === '关' && pickerOff.line === null,
+    `再点一次应关回去：${JSON.stringify(pickerOff)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
 
   // 引用块自己的例外：走**块配置弹窗**（与面板同体的另一个壳）：跟随源块（关）→ 强制开 ⇒ 子块行回来
   await page.evaluate((r) => window.__qua.invoke('core.block/configure', { blockId: r }), fx.ref)
@@ -42175,8 +42227,57 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
   assert(afterForce.state === '强制开', `引用行应显示「强制开」：${JSON.stringify(afterForce)}`)
   assert(String(afterForce.line).includes('创建于'), `强制开后子块继承行应回来：${JSON.stringify(afterForce)}`)
 
+  // 同一策略在子块显示菜单顶部：引用块显示当前档，点开三态子菜单显式选（不在单行上盲点轮转）
+  await page.evaluate((r) => window.__qua.invoke('core.props/child-props-menu', { blockId: r }), fx.ref)
+  await page.waitForSelector('.layer:not(.layer-sub) .layer-item[data-id="ref-display-follow"]', { timeout: 3000 })
+  const followMenuBefore = await page.evaluate(() => ({
+    key:
+      document.querySelector('.layer:not(.layer-sub) .layer-item[data-id="ref-display-follow"] .layer-key')
+        ?.textContent ?? '',
+    group: document.querySelector('.layer:not(.layer-sub) .layer-group')?.textContent ?? '',
+  }))
+  assert(
+    followMenuBefore.key === '强制开' && followMenuBefore.group === '引用继承',
+    `子块显示菜单顶部应显示引用覆盖当前强制开：${JSON.stringify(followMenuBefore)}`,
+  )
+  await clickLayerRow('.layer:not(.layer-sub) .layer-item[data-id="ref-display-follow"]')
+  await page.waitForSelector('.layer-sub .layer-item[data-id="ref-display-follow/off"]', { timeout: 3000 })
+  const submenu = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-sub .layer-item')].map((item) => ({
+      id: item.dataset.id ?? '',
+      label: item.querySelector('.layer-label')?.textContent ?? '',
+      hint: item.querySelector('.layer-hint')?.textContent ?? '',
+      checked: Boolean(item.querySelector('.layer-ico svg')),
+    })),
+  )
+  assert(
+    submenu.map((r) => r.id).join('|') ===
+      'ref-display-follow/follow|ref-display-follow/on|ref-display-follow/off' &&
+      submenu.map((r) => r.label).join('|') === '跟随源块|强制开|强制关' &&
+      submenu[0].hint === '当前：关' &&
+      submenu[1].checked === true &&
+      submenu[0].checked === false,
+    `三态子菜单应显式列出当前态：${JSON.stringify(submenu)}`,
+  )
+  await clickLayerRow('.layer-sub .layer-item[data-id="ref-display-follow/off"]')
+  const followMenuAfter = await page.evaluate(
+    (r) => ({
+      flag: window.__qua.__editor.store.find(r)?.props?._refDisplayFollow,
+      key:
+        document.querySelector('.layer:not(.layer-sub) .layer-item[data-id="ref-display-follow"] .layer-key')
+          ?.textContent ?? '',
+      childOpen: document.querySelectorAll('.layer-sub').length,
+    }),
+    fx.ref,
+  )
+  assert(
+    followMenuAfter.flag === false && followMenuAfter.key === '强制关' && followMenuAfter.childOpen === 0,
+    `子菜单选强制关应落盘并回父层显示新档：${JSON.stringify(followMenuAfter)}`,
+  )
+  await page.keyboard.press('Escape')
+
   await ctx.close()
-  return `源块关 ⇒ 引用子块停；引用块强制开 ⇒ 回来；策略行住面板与块配置`
+  return `源块关 ⇒ 引用子块停；引用块强制开 ⇒ 回来；策略在两壳与子块菜单同一模型同一命令`
 })
 
 /* -------------------------------------------------------------------------- */

@@ -13,6 +13,11 @@ import { createViewOptionsPanel } from '../../ui/views/view-options.ts'
 import { renderLinkComposer, renderMathComposer, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import { openTagChoice } from '../../app/retrieval/name-choice.ts'
 import { Layers, type Row } from '../../ui/overlay/layers.ts'
+import {
+  refExpandMenuRows,
+  REF_FOLLOW_ROW,
+  REF_INHERIT_ROW,
+} from '../../ui/block-ui/ref-expand.ts'
 import { openDirMenu, openDirMenuAsChild } from '../../ui/chrome/dir-pick.ts'
 import {
   blockLabel,
@@ -34,6 +39,7 @@ import {
   listTableOf,
   OUTLINE_VIEW,
   PAGE_COLUMN,
+  refsInheritDisplay,
   COLOR_PROP,
   prop,
   propKindOf,
@@ -843,13 +849,18 @@ function showMathComposer(kind: 'inline' | 'block', targetId?: string): void {
    * 建一次，输入只做本地过滤（不再每行重建一遍邻接表）。
    */
   /**
-   * **子块行内属性的选择器**（块菜单「子块行内属性…」的落点）：多选清单＝
-   * 引擎两项＋全部属性定义；勾选即写父块的 `_childProps`（keepOpen，逐项一次撤销）。
+   * **子块显示与引用继承的选择器**（块菜单 / 视图选项「编辑子块显示与引用继承…」的落点）。
+   *
+   * 顶部策略段：显示继承的源块默认与引用级覆盖（同 `ref-expand.ts` 一份状态，点击走
+   * `set-ref-display-*` 同一命令）；下面是属性多选清单（引擎两项＋全部属性定义，勾选写
+   * `_childProps`，keepOpen 逐项一次撤销）。
    */
 function showChildPropsPicker(blockId: string): void {
   const parent = kb.get(blockId)
   if (!parent) return
   const current = new Set(childDisplayProps(parent))
+  // 浮层开着时块会被改写：每次都从库里重读，别拿打开那一刻的快照当现状
+  const block = () => kb.get(blockId) ?? parent
   const rows = () => {
     const all = [
       ...kb.propDefs().map((d) => ({
@@ -861,12 +872,13 @@ function showChildPropsPicker(blockId: string): void {
       ...enginePropDefs().map((d) => ({ id: d.id, label: propLabel(d), search: '' })),
     ]
     all.sort((x, y) => x.label.localeCompare(y.label, collatorLocale()))
-    return all.map((it) => ({
+    const propRows = all.map((it) => ({
       id: `childprop/${it.id}`,
       label: it.label,
       ...(it.search ? { search: it.search } : {}),
       keyHint: current.has(it.id) ? '✓' : undefined,
     }))
+    return [...refExpandMenuRows(block(), (id) => kb.get(id)), ...propRows]
   }
   layers.openMenu({
     rows: rows(),
@@ -877,7 +889,31 @@ function showChildPropsPicker(blockId: string): void {
     focusSearch: true,
     keepOpen: true,
     onPick: (row) => {
-      const propId = String(row.id).slice('childprop/'.length)
+      const id = String(row.id)
+      if (id === REF_INHERIT_ROW) {
+        void getRegistry().invoke(
+          'core.props/set-ref-display-inherit',
+          { blockId, on: !refsInheritDisplay(block()) },
+          'menu',
+          uiCtx(),
+        )
+        layers.setRows(rows())
+        return
+      }
+      if (id.startsWith(`${REF_FOLLOW_ROW}/`)) {
+        const mode = id.slice(REF_FOLLOW_ROW.length + 1)
+        if (mode !== 'follow' && mode !== 'on' && mode !== 'off') return
+        void getRegistry().invoke(
+          'core.props/set-ref-display-follow',
+          { blockId, mode },
+          'menu',
+          uiCtx(),
+        )
+        layers.closeTopChild()
+        layers.setRows(rows())
+        return
+      }
+      const propId = id.slice('childprop/'.length)
       const on = !current.has(propId)
       if (on) current.add(propId)
       else current.delete(propId)
