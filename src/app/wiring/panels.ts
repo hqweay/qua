@@ -38,7 +38,6 @@ import {
   isHexColor,
   ICON_PROP,
   COLOR_PROP,
-  dyeConfigOf,
   prop,
   isJournal,
   isViewRoot,
@@ -591,18 +590,6 @@ export function setupPanels(deps: PanelsDeps) {
       onColor: (color) => {
         void deps.getRegistry().invoke('core.block/set-color', { blockId: b.id, color }, 'ui')
         recordRecentColor(color)
-      },
-      // 染色范围与颜色同住选择器（默认关；无色时那一行整块不出现）
-      dye: {
-        self: dyeConfigOf(b).self ?? null,
-        member: dyeConfigOf(b).member ?? null,
-        isTag: hasList(b, 'tag'),
-        onChange: (patch) => {
-          const args: Record<string, unknown> = { blockId: b.id }
-          if (patch.self !== undefined) args.self = patch.self ?? ''
-          if (patch.member !== undefined) args.member = patch.member ?? ''
-          void deps.getRegistry().invoke('core.block/set-dye', args, 'ui')
-        },
       },
     })
   }

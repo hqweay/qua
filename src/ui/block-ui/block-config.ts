@@ -17,8 +17,6 @@ import {
   displayNameOf,
   COLOR_PROP,
   ICON_PROP,
-  dyeConfigOf,
-  hasList,
   primaryAliasOf,
   prop,
   aliasesOf,
@@ -27,6 +25,7 @@ import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { identityColorCss } from '../../core/identity/faces.ts'
 import { renderIconPicker } from '../overlay/icon-picker.ts'
+import { dyeScopeRows } from './dye-scope.ts'
 import {
   displayContent,
   focusNamesInput,
@@ -125,6 +124,15 @@ export function renderBlockConfig(host: HTMLElement, deps: BlockConfigDeps): voi
     })
   }
   host.appendChild(head)
+  // 染色范围独立成行（有色才出现）：与图标/颜色选择器分家——选色是值，染色是传播策略。
+  // 排在展开的面板之前：选完色重画后就在抬头下方看得见，不被高面板推到折叠线外。
+  const dyeRows = dyeScopeRows(ctx)
+  if (dyeRows.length > 0) {
+    const box = document.createElement('div')
+    box.className = 'dye-scope'
+    box.append(...dyeRows)
+    host.appendChild(box)
+  }
   if (hasFaceEntry && host.dataset.faceOpen === '1') {
     const facePanel = document.createElement('div')
     facePanel.className = 'alias-face-panel'
@@ -147,16 +155,6 @@ export function renderBlockConfig(host: HTMLElement, deps: BlockConfigDeps): voi
           ctx.setFace?.({ color })
           redraw()
         },
-        ...(ctx.setDye
-          ? {
-              dye: {
-                self: dyeConfigOf(cur).self ?? null,
-                member: dyeConfigOf(cur).member ?? null,
-                isTag: hasList(cur, 'tag'),
-                onChange: ctx.setDye,
-              },
-            }
-          : {}),
       })
     }
     host.appendChild(facePanel)

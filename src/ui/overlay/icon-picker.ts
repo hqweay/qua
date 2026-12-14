@@ -15,7 +15,7 @@
  *   · **颜色行**（调用方给了颜色回调才画）：⊘ 中性 ＋ 色板封闭集，
  *     点了立即生效不关浮层——色与脸是两条轴，一次只动一条。
  */
-import { IDENTITY_COLORS, type DyeScope } from '../../core/index.ts'
+import { IDENTITY_COLORS } from '../../core/index.ts'
 import { ICON_PATHS, createIcon, hasIconName, isIconRef } from '../../view/icons.ts'
 import { identityColorCss } from '../../core/identity/faces.ts'
 import type { Layers } from './layers.ts'
@@ -34,17 +34,6 @@ export interface IconPickerOpts {
   color?: string
   /** 选了色（'' ＝ 摘）⇒ 不关浮层、就地更新选中态 */
   onColor?: (color: string) => void
-  /**
-   * **正文染色范围**（有色时才画；点了不关浮层）：
-   * `self` ＝ 本块正文 / 本块与子块；`member` ＝ 标签成员正文 / 成员与子块。
-   * 无色时整段隐藏并清掉本地范围态（与写侧「无色即清 `_dye`」同一口径）。
-   */
-  dye?: {
-    self: DyeScope | null
-    member: DyeScope | null
-    isTag?: boolean
-    onChange: (patch: { self?: DyeScope | null; member?: DyeScope | null }) => void
-  }
   /**
    * 最近使用的图标值（最新在前）；给了才画那一行。**给函数**：选择器会在
    * 自定义色后整棵重画（让新色立刻出现在色行），getter 保证读到的是最新一份。
@@ -104,8 +93,6 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
 
   const box = document.createElement('div')
   box.className = 'icon-picker'
-  /** 颜色一变，染色段的显隐与选中态跟着走（定义在色行之后） */
-  let syncDye: () => void = () => {}
 
   /* ------------------------------------------------------------ 颜色行 */
 
@@ -128,14 +115,8 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
       if (key === '') b.dataset.none = '1'
       else b.style.setProperty('--swatch', identityColorCss(key))
       b.addEventListener('click', () => {
-        o.color = key
         o.onColor!(key)
-        if (key === '' && o.dye) {
-          o.dye.self = null
-          o.dye.member = null
-        }
         syncColor(key)
-        syncDye()
       })
       swatches.set(key, b)
       return b
@@ -170,7 +151,6 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
       custom.style.background = identityColorCss(hex)
       custom.dataset.tip = hex
       syncColor(hex)
-      syncDye()
     })
     eye.addEventListener('change', () => {
       const hex = eye.value.toLowerCase()
@@ -186,88 +166,6 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
     colorRow.appendChild(custom)
     syncColor(o.color ?? '')
     box.appendChild(colorRow)
-
-    /* ---------------------------------------------------------- 染色范围 */
-    // 有色才出现；无色时整段隐藏且本地范围态归零（写侧同样清 `_dye`）。
-    // 状态写回 o.dye 本身——自定义色确认会整面重画，重画读到的须是点过后的值。
-    if (o.dye) {
-      const dyeBox = document.createElement('div')
-      dyeBox.className = 'icon-picker-dye'
-      const rows: {
-        key: 'self' | 'member'
-        get: () => DyeScope | null
-        set: (v: DyeScope | null) => void
-        label: string
-        labels: Record<'off' | DyeScope, string>
-      }[] = [
-        {
-          key: 'self',
-          get: () => o.dye!.self,
-          set: (v) => {
-            o.dye!.self = v
-            o.dye!.onChange({ self: v })
-          },
-          label: t('ui.iconPicker.dyeSelf'),
-          labels: {
-            off: t('ui.iconPicker.dyeOff'),
-            line: t('ui.iconPicker.dyeSelfLine'),
-            tree: t('ui.iconPicker.dyeSelfTree'),
-          },
-        },
-      ]
-      if (o.dye.isTag) {
-        rows.push({
-          key: 'member',
-          get: () => o.dye!.member,
-          set: (v) => {
-            o.dye!.member = v
-            o.dye!.onChange({ member: v })
-          },
-          label: t('ui.iconPicker.dyeMember'),
-          labels: {
-            off: t('ui.iconPicker.dyeOff'),
-            line: t('ui.iconPicker.dyeMemberLine'),
-            tree: t('ui.iconPicker.dyeMemberTree'),
-          },
-        })
-      }
-      const chipsByRow = new Map<string, { val: 'off' | DyeScope; el: HTMLButtonElement }[]>()
-      for (const row of rows) {
-        const rowEl = document.createElement('div')
-        rowEl.className = 'icon-picker-dye-row'
-        const label = document.createElement('span')
-        label.className = 'icon-picker-dye-label'
-        label.textContent = row.label
-        rowEl.appendChild(label)
-        const chips: { val: 'off' | DyeScope; el: HTMLButtonElement }[] = []
-        for (const val of ['off', 'line', 'tree'] as const) {
-          const chip = document.createElement('button')
-          chip.type = 'button'
-          chip.className = 'icon-picker-dye-chip ui-btn'
-          chip.textContent = row.labels[val]
-          chip.addEventListener('click', () => {
-            row.set(val === 'off' ? null : val)
-            syncDye()
-          })
-          rowEl.appendChild(chip)
-          chips.push({ val, el: chip })
-        }
-        chipsByRow.set(row.key, chips)
-        dyeBox.appendChild(rowEl)
-      }
-      syncDye = (): void => {
-        dyeBox.hidden = (o.color ?? '') === ''
-        for (const row of rows) {
-          const cur = row.get() ?? 'off'
-          for (const chip of chipsByRow.get(row.key) ?? []) {
-            if (chip.val === cur) chip.el.dataset.on = '1'
-            else delete chip.el.dataset.on
-          }
-        }
-      }
-      syncDye()
-      box.appendChild(dyeBox)
-    }
   }
 
   /* ------------------------------------------------------------ tab 条 */

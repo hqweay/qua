@@ -55,6 +55,7 @@ import { PropsDraftState, toggleDraftForm, type PropsAddFormDeps } from './props
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { repaintGate } from './repaint-gate.ts'
 import { labeledRow, sectionHead, stackedRow } from './props-chrome.ts'
+import { dyeScopeRows } from './dye-scope.ts'
 
 /**
  * 资产来源弹窗的请求：上传／链接都只报「拿到一个引用」，
@@ -641,6 +642,8 @@ export class PropertiesPanel {
     section.appendChild(this.buildNames(target))
     // 脸：一枚入口开块配置弹窗（弹窗里脸面板直接展开）——任意块都有脸，入口不按露面位限流
     if (this.deps.pickFace) section.appendChild(this.buildFace(target))
+    // 染色范围：有颜色才出现（含「关」档，状态可读、能点）；与颜色选择器分家，不藏在浮层里
+    section.append(...dyeScopeRows(this.cfg(target)))
     section.appendChild(this.buildLists(target))
     const display = this.buildDisplay(target)
     if (display) section.appendChild(display)

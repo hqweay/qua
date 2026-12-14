@@ -37675,26 +37675,35 @@ await check('T304 图标选择器：选项入口网格化；块配置弹窗（�
   await page.waitForTimeout(200)
   const tagColor = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._color ?? '', tagInfo)
   assert(tagColor === 'red', `配置头点色应写 _color：${JSON.stringify(tagColor)}`)
-  // 有色后染色范围出现：标签两行三态（自身/成员）；点「本块和子块」写 _dye.self='tree'，再点「关」删键
+  // 有色后染色范围以独立行出现（不在颜色选择器浮层里）：标签两行三态
   const dyeUI = await page.evaluate(() => {
-    const box = document.querySelector('.block-config .icon-picker-dye')
-    const rows = [...(box?.querySelectorAll('.icon-picker-dye-row') ?? [])].map((r) =>
-      [...r.querySelectorAll('.icon-picker-dye-chip')].map((b) => b.textContent),
+    const box = document.querySelector('.block-config .dye-scope')
+    const rows = [...(box?.querySelectorAll('.prop-row') ?? [])].map((r) =>
+      [...r.querySelectorAll('.dye-scope-btn')].map((b) => b.textContent),
     )
-    return { hidden: box instanceof HTMLElement ? box.hidden : null, rows }
+    return {
+      inPicker: Boolean(document.querySelector('.block-config .icon-picker-dye')),
+      rows,
+    }
   })
-  assert(dyeUI.hidden === false, `有色后染色范围应显示：${JSON.stringify(dyeUI)}`)
+  assert(dyeUI.inPicker === false, `染色范围不应再藏在颜色选择器里：${JSON.stringify(dyeUI)}`)
   assert(
     dyeUI.rows.length === 2 &&
       dyeUI.rows[0].join('|') === '关|本块正文|本块和子块' &&
       dyeUI.rows[1].join('|') === '关|成员正文|成员和子块',
-    `标签应有自身/成员两行三态：${JSON.stringify(dyeUI)}`,
+    `标签应有自身/成员两行三态独立行：${JSON.stringify(dyeUI)}`,
   )
-  await page.locator('.block-config .icon-picker-dye-row').nth(0).locator('.icon-picker-dye-chip').nth(2).click()
+  await page.locator('.block-config .dye-scope .prop-row').nth(0).locator('.dye-scope-btn').nth(2).click()
   await page.waitForTimeout(200)
   const storedDye = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._dye ?? null, tagInfo)
   assert(JSON.stringify(storedDye) === JSON.stringify({ self: 'tree' }), `点「本块和子块」应写 _dye.self=tree：${JSON.stringify(storedDye)}`)
-  await page.locator('.block-config .icon-picker-dye-row').nth(0).locator('.icon-picker-dye-chip').nth(0).click()
+  const activeState = await page.evaluate(() => {
+    const row = document.querySelector('.block-config .dye-scope .prop-row[data-dye-scope="self"]')
+    const btn = row?.querySelector('.dye-scope-btn[data-active="1"]')
+    return btn?.getAttribute('data-dye-value') ?? ''
+  })
+  assert(activeState === 'tree', `选中态应落在「本块和子块」：${JSON.stringify(activeState)}`)
+  await page.locator('.block-config .dye-scope .prop-row').nth(0).locator('.dye-scope-btn').nth(0).click()
   await page.waitForTimeout(200)
   const dyeCleared = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._dye ?? null, tagInfo)
   assert(dyeCleared === null, `点「关」应删掉 _dye 键：${JSON.stringify(dyeCleared)}`)
@@ -37722,9 +37731,30 @@ await check('T304 图标选择器：选项入口网格化；块配置弹窗（�
   const pageColor = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._color ?? '', pageId)
   assert(pageColor !== '' && pageColor !== undefined, `属性面板脸行点色应写 _color：${JSON.stringify(pageColor)}`)
   await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+  // 面板里染色范围独立成行（有色后出现，含「关」档；无色块不画）
+  const panelDye = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.props-drawer .prop-row[data-dye-scope]')]
+    return rows.map((row) => ({
+      key: row.dataset.dyeScope,
+      buttons: [...row.querySelectorAll('.dye-scope-btn')].map((b) => b.textContent),
+      active: row.querySelector('.dye-scope-btn[data-active="1"]')?.textContent ?? '',
+    }))
+  })
+  assert(
+    panelDye.length === 1 &&
+      panelDye[0].key === 'self' &&
+      panelDye[0].buttons.join('|') === '关|本块正文|本块和子块' &&
+      panelDye[0].active === '关',
+    `页（非标签）面板应只有自身染色一行且当前为「关」：${JSON.stringify(panelDye)}`,
+  )
+  await page.locator('.props-drawer .prop-row[data-dye-scope="self"] .dye-scope-btn').nth(2).click()
+  await page.waitForTimeout(200)
+  const pageDye = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._dye ?? null, pageId)
+  assert(JSON.stringify(pageDye) === JSON.stringify({ self: 'tree' }), `面板点「本块和子块」应写 _dye.self=tree：${JSON.stringify(pageDye)}`)
 
   await ctx.close()
-  return '选项图标入口网格化可搜索；块配置弹窗脸位内嵌选择器选图标/点色就地生效；面板脸行就地换脸写命令面'
+  return '选项图标入口网格化可搜索；块配置弹窗脸位内嵌选择器选图标/点色就地生效；面板脸行就地换脸写命令面与染色范围行'
 })
 
 /**
