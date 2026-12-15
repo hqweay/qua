@@ -102,7 +102,7 @@ test('端到端：`chars : 笔记` 静默 0 —— 编译器的逐字 phrase 是
   database.close()
 })
 
-test('端到端：拼音全拼/首字母/去空格/整段命中；词中前缀与多音字仍按已知边界', () => {
+test('端到端：拼音全拼/首字母/去空格/整段/词中拼接命中；多音字仍按已知边界', () => {
   const database = db()
   const a = mkBlock('日本旅行', { created: 1, modified: 1 })
   const b = mkBlock('人口密度很大', { created: 2, modified: 2 })
@@ -130,7 +130,8 @@ test('端到端：拼音全拼/首字母/去空格/整段命中；词中前缀�
     assert.ok(q(s).includes(c.id), `${s} 应命中「我喜欢你」`)
   }
   assert.ok(!q('rb').includes(b.id), 'rb 不该命中人口密度（它是 rkmd）')
-  assert.deepEqual(q('midu'), [], '词中多音节前缀仍不建 token；mi du 可以')
+  assert.ok(q('midu').includes(b.id), '词中多音节拼接现建滑窗 token（midu 从「人口|密度」中间起头）')
+  assert.ok(q('koumi').includes(b.id), '跨音节滑窗拼接：kou+mi 从词中起头')
   database.close()
 })
 

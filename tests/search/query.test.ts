@@ -34,8 +34,8 @@ test('分词三列：CJK 逐字、拉丁整段、拼音按音节/词/整段分�
 test('拼音列：ü 归一成 v；单字词不产词级 token；整段只加一次', () => {
   assert.equal(tok('旅行').pinyin, 'lv xing lvxing lx')
   assert.equal(tok('女生').pinyin, 'nv sheng nvsheng ns')
-  assert.equal(tok('日本旅行').pinyin, 'ri ben lv xing riben lvxing rb lx ribenlvxing rblx')
-  assert.equal(tok('我喜欢你').pinyin, 'wo xi huan ni xihuan xh woxihuanni wxhn woxihuan wxh xihuanni xhn')
+  assert.equal(tok('日本旅行').pinyin, 'ri ben lv xing riben lvxing rb lx ribenlvxing rblx ribenlv rbl benlv bl benlvxing blx')
+  assert.equal(tok('我喜欢你').pinyin, 'wo xi huan ni xihuan xh woxihuanni wxhn woxihuan wxh xihuanni xhn woxi wx huanni hn')
 })
 
 test('拼音列：短语不在字段开头时，相邻 2–3 词的拼接与首字母仍可查（去空格写法）', () => {

@@ -123,7 +123,8 @@ test('同步块判据与 FTS 命中集一致（同一 fixture 逐查询对照）
     const pz = mkBlock('战车椅子', { props: { [def.id]: '日本', _tags: [tag.id] } })
     const jp = mkBlock('日本旅行', { props: { [def.id]: '游玩' } })
     const wx = mkBlock('今天天气很好', { props: { [def.id]: '游玩' } })
-    const tracked = [pz, jp, wx]
+    const pm = mkBlock('人口密度很大')
+    const tracked = [pz, jp, wx, pm]
     const ws: StoredWorkspace = { blocks: [def, tag, ...tracked], activeId: '', savedAt: 1 }
     const tokens = new Map<string, TokenizedText>(
       ftsSourceTexts(ws, new Set(tracked.map((b) => b.id))).map((x) => [
@@ -136,13 +137,13 @@ test('同步块判据与 FTS 命中集一致（同一 fixture 逐查询对照）
     const byId = new Map(ws.blocks.map((b) => [b.id, b]))
     const find = (id: string) => byId.get(id)
     /**
-     * 已知超集差（单列）：FTS 的 pinyin token 只从词首起（前缀查询），jieba 把整句
-     * 切成一词时「词中拼接」没有 token（如 `tianqi` —— 词中多音节前缀的既有边界，
-     * 见 fts-db 的 `midu` 用例）；同步滑窗从任意音节边界起头，能命中。方向上是
-     * 同步 ⊇ FTS，绝不反向：FTS 命中的同步必须也命中（降级不能丢索引的命中）。
+     * 方向不变量：FTS 命中的同步必须也命中（降级不能丢索引的命中）。
+     * 同步滑窗不限跨度、FTS 滑窗封顶 4 音节，故「跨度 >4 的词中拼接」（不在本 battery 内）
+     * 仍是单列的已知超集差；battery 内的查询两边应逐项相等（`tianqi`/`koumi` 在补滑窗
+     * token 后已无差，回归即在此红）。
      */
-    const syncWider = new Set(['tianqi'])
-    for (const q of ['zc rb', 'zc fj', 'zc', 'rb', 'zhanche', 'riben', 'ri ben', 'rb 游玩', '天气 游玩', 'tianqi']) {
+    const syncWider = new Set<string>()
+    for (const q of ['zc rb', 'zc fj', 'zc', 'rb', 'zhanche', 'riben', 'ri ben', 'rb 游玩', '天气 游玩', 'tianqi', 'koumi']) {
       const ftsHits = new Set(searchFtsPlan(database, compilePlan(q)!.groups, 20).map((h) => h.blockId))
       for (const b of tracked) {
         const syncHit = blockTermsMatch(b, find, q)

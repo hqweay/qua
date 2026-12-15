@@ -22,7 +22,7 @@
  * 它是派生数据的版本，不是库版本：重建读的是当前森林，所以不需要动 `WORKSPACE_VERSION`
  * 或表结构，下次启动发现版本不一致会自己重铺。
  */
-export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v6'
+export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v7'
 
 /**
  * 整段发音只索引前 N 个音节。
@@ -31,6 +31,9 @@ export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v6'
  * 把索引撑大。超出的部分仍由音节与词级 token 覆盖。
  */
 export const PINYIN_WHOLE_MAX = 64
+
+/** 音节滑窗只对短文本建（见 `tokenizeText`）：长段落逐位置补窗会把索引撑几倍，短文本才是滑窗的收益面 */
+export const PINYIN_WINDOW_MAX_SYLLABLES = 256
 
 export interface TokenizedText {
   /** 词级：空格分隔 */
@@ -145,6 +148,26 @@ export function tokenizeText(text: string, cut: CutFn, pinyin: PinyinFn): Tokeni
       if (flat.length < 2 || flat.length > 32) continue
       push(flat.join(''))
       push(flat.map((s) => s[0]!).join(''))
+    }
+  }
+  /**
+   * 音节滑窗 token：从任一音节起头、跨 2–4 个音节的拼接与首字母。
+   * 词级/跨词 token 都以 jieba 词为界——整句被切成一词时，词中拼接（`tianqi`/`koumi`）无处安放；
+   * 滑窗让「从这里开始的发音串」在每个音节边界都有锚点，与同步谓词的滑窗同一语义。
+   * 音节总数封顶：长段落的词中拼接不在收益面，逐位置补窗只会撑大索引。
+   */
+  if (syllables.length <= PINYIN_WINDOW_MAX_SYLLABLES) {
+    for (let i = 0; i < syllables.length; i++) {
+      let joined = ''
+      let initials = ''
+      for (let span = 1; span <= 4 && i + span <= syllables.length; span++) {
+        joined += syllables[i + span - 1]!
+        initials += syllables[i + span - 1]![0]!
+        if (span >= 2) {
+          push(joined)
+          push(initials)
+        }
+      }
     }
   }
 
