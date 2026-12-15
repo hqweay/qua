@@ -163,11 +163,12 @@ export function scanTerms(input: string): string[] {
 
 
 /**
- * 一段文本是否命中查询词：按空白切词、**全部出现**（AND）、大小写不敏感。
- * 空查询恒真（与 `scanSearch` 的 `terms.every` 同一口径）。
+ * 一段文本是否**字面**命中查询词：按空白切词、全部出现（AND）、大小写不敏感。
+ * 空查询恒真。
  *
- * 候选面（`@` / 划选转引用 / 标签选择）共用这一份——同一个查询词在哪个入口
- * 都该是同一个意思，不能这里 AND、那里按字面短语（带空格就假零结果）。
+ * 这是「行内字面命中」的判据（选片段/定高亮用），候选面的命中判定已改走
+ * 发音感知谓词（`nameTermsMatch`/`sourcesTermsMatch`）——两份各答一件事：
+ * 「字面在不在这一行」与「这个对象算不算命中」，混成一份才会互相冒充。
  */
 export function termsMatch(text: string, input: string): boolean {
   const terms = scanTerms(input)

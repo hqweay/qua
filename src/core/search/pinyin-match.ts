@@ -12,10 +12,8 @@
  * （即任意连续音节序列以它开头），或首字母串包含它（任意连续音节的首字母序列）。
  */
 import { pinyin } from 'pinyin-pro'
-import { PINYIN_OPTS, type PinyinFn } from './tokenizer.ts'
+import { syllablesOf } from './tokenizer.ts'
 import type { FtsSource } from './sources.ts'
-
-const pinyinOf = pinyin as never as PinyinFn
 
 /** 查询词项切法（NFKC → 小写 → 空白切分）：扫描、高亮、候选面共用的一份拆法 */
 export function termsOf(input: string): string[] {
@@ -40,9 +38,7 @@ const formsCache = new Map<string, PinyinForms>()
 function formsOf(text: string): PinyinForms {
   const hit = formsCache.get(text)
   if (hit) return hit
-  const syllables = pinyinOf(text, PINYIN_OPTS)
-    .map((x) => x.trim().toLowerCase())
-    .filter((x) => x !== '')
+  const syllables = syllablesOf(text, pinyin as never)
   let joined = ''
   let initials = ''
   const bounds = new Set<number>([0])
@@ -71,38 +67,40 @@ export function pinyinTermHit(text: string, term: string): boolean {
   return f.initials.includes(t)
 }
 
-/** 名字级判据：每词在**这段文本里**字面或发音成立（空查询恒真，与 `termsMatch` 同口径） */
-export function nameTermsMatch(text: string, query: string): boolean {
+/** 一词在一段文本里成立：字面子串或发音命中（二选一，字面先行省掉转拼音的钱） */
+function termInText(text: string, term: string): boolean {
+  return text.toLowerCase().includes(term) || pinyinTermHit(text, term)
+}
+
+/** 唯一核心：每词在文本集的**任一段**里成立（空查询恒真）。三个公开谓词都是它的形状。 */
+function everyTermInTexts(texts: readonly string[], query: string): boolean {
   const terms = termsOf(query)
   if (terms.length === 0) return true
-  const low = text.toLowerCase()
-  return terms.every((t) => low.includes(t) || pinyinTermHit(text, t))
+  return terms.every((t) => texts.some((text) => text !== '' && termInText(text, t)))
+}
+
+/** 名字级判据：每词在**这段文本里**字面或发音成立（空查询恒真，与 `termsMatch` 同口径） */
+export function nameTermsMatch(text: string, query: string): boolean {
+  return everyTermInTexts([text], query)
 }
 
 /** 多字段判据：每词在任一字段里字面或发音成立（菜单行 label/hint/command/search 同级） */
 export function fieldsTermsMatch(fields: readonly string[], query: string): boolean {
-  const terms = termsOf(query)
-  if (terms.length === 0) return true
-  return terms.every((t) =>
-    fields.some((f) => f !== '' && (f.toLowerCase().includes(t) || pinyinTermHit(f, t))),
-  )
+  return everyTermInTexts(fields, query)
 }
 
 /**
  * 块文档判据：每词在任一**来源文本**里字面或发音成立（词可跨来源，与 ⌘F 词级组同义）。
- * `exclude` 排除的来源不参与（如成员搜索的锚定标签对每名成员都成立，纳入等于不过滤）。
+ * `exclude` 排除的来源不参与（如锚定标签对每名成员都成立，纳入等于不过滤）。
  */
 export function sourcesTermsMatch(
   sources: readonly { source: FtsSource; text: string }[],
   query: string,
   exclude?: ReadonlySet<FtsSource>,
 ): boolean {
-  const terms = termsOf(query)
-  if (terms.length === 0) return true
-  return terms.every((t) =>
-    sources.some(
-      (s) => !(exclude?.has(s.source) ?? false) && (s.text.toLowerCase().includes(t) || pinyinTermHit(s.text, t)),
-    ),
+  return everyTermInTexts(
+    sources.filter((s) => !(exclude?.has(s.source) ?? false)).map((s) => s.text),
+    query,
   )
 }
 

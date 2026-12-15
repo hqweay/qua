@@ -147,22 +147,20 @@ export function matchedNameOf(b: Block, term: string): MatchedName | null {
       return { text: normalizeAlias(leaf) === want ? leaf : exact.trim(), isPrimary: false }
     }
   }
-  if (primary !== '' && hit(primary)) return { text: primary, isPrimary: true }
-  const alias = aliasesOf(b).find((a) => hit(normalizeAlias(a)))
-  if (alias !== undefined) {
-    const leaf = aliasLeaf(alias)
-    return { text: hit(leaf) ? leaf : alias.trim(), isPrimary: false }
-  }
   /**
-   * 发音遍补位：字面一遍全部落空才走到这里——既有字面优先级原样保住，
-   * 拼音命中只补「名字读对了、字没打对」的缺口；命中名仍是那个真名字，
+   * 两遍判据共用同一套优先级（主名在前、副别名随后）：先字面遍，全部落空才走发音遍——
+   * 既有字面行为原样保住，拼音只补「名字读对了、字没打对」的缺口；命中名仍是那个真名字，
    * 行显示与 anchor 的既有后果照常成立（高亮没有字面可标，照旧不标）。
    */
-  if (primary !== '' && pinyinHit(primary)) return { text: primary, isPrimary: true }
-  const pinyinAlias = aliasesOf(b).find((a) => pinyinHit(normalizeAlias(a)))
-  if (pinyinAlias === undefined) return null
-  const pinyinLeaf = aliasLeaf(pinyinAlias)
-  return { text: pinyinHit(pinyinLeaf) ? pinyinLeaf : pinyinAlias.trim(), isPrimary: false }
+  for (const pass of [hit, pinyinHit]) {
+    if (primary !== '' && pass(primary)) return { text: primary, isPrimary: true }
+    const alias = aliasesOf(b).find((a) => pass(normalizeAlias(a)))
+    if (alias !== undefined) {
+      const leaf = aliasLeaf(alias)
+      return { text: pass(leaf) ? leaf : alias.trim(), isPrimary: false }
+    }
+  }
+  return null
 }
 
 

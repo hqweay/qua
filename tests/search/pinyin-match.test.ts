@@ -14,8 +14,17 @@ import {
   pinyinTermHit,
   sourcesTermsMatch,
 } from '../../src/core/search/pinyin-match.ts'
-import { matchedNameOf, matchSourcesOf } from '../../src/core/search/match-source.ts'
-import { scanSearch } from '../../src/core/search/query.ts'
+import { blockTermsMatch, matchedNameOf, matchSourcesOf } from '../../src/core/search/match-source.ts'
+import { compilePlan, scanSearch } from '../../src/core/search/query.ts'
+import { tokenizeText, type TokenizedText } from '../../src/core/search/tokenizer.ts'
+import { buildAllFtsWrites, ftsSourceTexts } from '../../src/core/search/rows.ts'
+import type { StoredWorkspace } from '../../src/core/storage/db-rows.ts'
+import { applyRowWrites, openLibraryDb, searchFtsPlan } from '../../electron/library/sqlite.ts'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { cut } from 'jieba-wasm'
+import { pinyin as pinyinPro } from 'pinyin-pro'
 import { mkBlock } from '../../src/core/model/model.ts'
 import { mkTagBlock } from '../../src/core/identity/tags.ts'
 import { mkPropDef } from '../../src/core/props/props.ts'
@@ -95,6 +104,56 @@ test('matchSourcesOf：拼音命中的来源也报得出（terms 仍只报字面
     found.every((x) => x.terms.length === 0),
     'terms 只报字面命中（拼音徽标判据靠它分家，不能把发音词冒充字面）',
   )
+})
+
+/**
+ * **同步判据 ≡ FTS 词级组**（同一 fixture、同一批查询，逐块对命中集）：
+ * 两份执行器（内存谓词 vs SQLite MATCH）各自实现同一语义没有共享代码，
+ * 对照断言就是防漂移的唯一在场证据——改一边漏另一边，这里必须红。
+ */
+test('同步块判据与 FTS 命中集一致（同一 fixture 逐查询对照）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'qua-pinyin-conformance-'))
+  try {
+    const opened = openLibraryDb(join(dir, 'qua.db'))
+    assert.equal(opened.status, 'created')
+    const database = opened.db!
+
+    const def = mkPropDef('类型', 'text')
+    const tag = mkTagBlock('番剧')
+    const pz = mkBlock('战车椅子', { props: { [def.id]: '日本', _tags: [tag.id] } })
+    const jp = mkBlock('日本旅行', { props: { [def.id]: '游玩' } })
+    const wx = mkBlock('今天天气很好', { props: { [def.id]: '游玩' } })
+    const tracked = [pz, jp, wx]
+    const ws: StoredWorkspace = { blocks: [def, tag, ...tracked], activeId: '', savedAt: 1 }
+    const tokens = new Map<string, TokenizedText>(
+      ftsSourceTexts(ws, new Set(tracked.map((b) => b.id))).map((x) => [
+        x.key,
+        tokenizeText(x.text, cut, pinyinPro as never),
+      ]),
+    )
+    applyRowWrites(database, buildAllFtsWrites(ws, tokens).writes)
+
+    const byId = new Map(ws.blocks.map((b) => [b.id, b]))
+    const find = (id: string) => byId.get(id)
+    /**
+     * 已知超集差（单列）：FTS 的 pinyin token 只从词首起（前缀查询），jieba 把整句
+     * 切成一词时「词中拼接」没有 token（如 `tianqi` —— 词中多音节前缀的既有边界，
+     * 见 fts-db 的 `midu` 用例）；同步滑窗从任意音节边界起头，能命中。方向上是
+     * 同步 ⊇ FTS，绝不反向：FTS 命中的同步必须也命中（降级不能丢索引的命中）。
+     */
+    const syncWider = new Set(['tianqi'])
+    for (const q of ['zc rb', 'zc fj', 'zc', 'rb', 'zhanche', 'riben', 'ri ben', 'rb 游玩', '天气 游玩', 'tianqi']) {
+      const ftsHits = new Set(searchFtsPlan(database, compilePlan(q)!.groups, 20).map((h) => h.blockId))
+      for (const b of tracked) {
+        const syncHit = blockTermsMatch(b, find, q)
+        if (ftsHits.has(b.id)) assert.ok(syncHit, `${q}：FTS 命中 ${b.id}，同步判据不许丢（FTS ⊆ 同步）`)
+        else if (!syncWider.has(q)) assert.ok(!syncHit, `${q}：块 ${b.id} 同步命中但 FTS 不命中（非已知超集差）`)
+      }
+    }
+    database.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('scanSearch：降级扫描认拼音且可跨来源（正文 zc ＋ 属性 rb／标签 fj）', () => {

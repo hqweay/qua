@@ -57,8 +57,9 @@ export const PINYIN_OPTS: Record<string, unknown> = {
   v: true,
 }
 
-/** 一段文本的音节；按**词**调用而不是整段切片，生僻字缺音节时不会把后面的词错位 */
-function syllablesOf(text: string, pinyin: PinyinFn): string[] {
+/** 一段文本的音节；按**词**调用而不是整段切片，生僻字缺音节时不会把后面的词错位。
+ * 导出给同步拼音谓词复用：归一化（小写、去空、金字变 v）只有这一份实现。 */
+export function syllablesOf(text: string, pinyin: PinyinFn): string[] {
   return pinyin(text, PINYIN_OPTS)
     .map((x) => x.trim().toLowerCase())
     .filter((x) => x !== '')
