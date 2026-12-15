@@ -50223,6 +50223,60 @@ await check('T520 逐字输入 --- 立即变分割线：第三笔即转、光标
 })
 
 /**
+ * **T525：图片拖宽把手整边命中，竖条与图边齐平（上下同齐）。**
+ * 居中短条会谎报「只有中间能拖」：把手应是图边本身——顶部段没有竖条时，
+ * 在那儿按下只会打开图；钉几何相等 + 顶部段起拖真的写回宽度比例。
+ */
+await check('T525 图片拖宽把手：竖条齐平图上下边、顶部段起拖改宽度', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page.open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(300)
+  const leaf = await page.evaluate(
+    () => window.__qua.blocks().find((b) => !(b.roles ?? []).includes('journal') && !(b.children ?? []).length)?.id ?? null,
+  )
+  assert(leaf, '前置：应有可插图片块的落点')
+  const b64 =
+    'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 5000 }),
+    page.evaluate((id) => window.__qua.invoke('core.editor/insert-image-block', { blockId: id }), leaf),
+  ])
+  await chooser.setFiles({ name: '把手测试图.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
+  await page.waitForSelector('#editor .asset-resize', { timeout: 5000 })
+  await page.waitForTimeout(400)
+
+  const geo = await page.evaluate(() => {
+    const grip = document.querySelector('#editor .asset-resize')
+    const fig = grip?.closest('.asset-figure')
+    const f = fig?.getBoundingClientRect()
+    const g = grip?.getBoundingClientRect()
+    return {
+      id: grip?.closest('.blk')?.dataset.blockId ?? null,
+      flushTop: Boolean(f && g && g.top === f.top),
+      fullHeight: Boolean(f && g && g.height === f.height),
+      afterH: grip ? Number.parseFloat(getComputedStyle(grip, '::after').height) : null,
+      figH: f?.height ?? null,
+      right: f?.right ?? null,
+      top: f?.top ?? null,
+    }
+  })
+  assert(geo.flushTop && geo.fullHeight && geo.afterH === geo.figH, `竖条应与图边齐平上下：${JSON.stringify(geo)}`)
+
+  // 顶部段起拖（旧几何下这里命中的是图本身、只会打开图）：松手应写回宽度比例
+  await page.mouse.move(geo.right, geo.top + 6)
+  await page.mouse.down()
+  await page.mouse.move(geo.right - 80, geo.top + 6, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(600)
+  const w = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._w ?? null, geo.id)
+  assert(w !== null, `顶部段起拖应写回宽度比例：${JSON.stringify({ geo, w })}`)
+
+  await ctx.close()
+  return '把手与图边齐平上下；顶部段起拖写回宽度比例'
+})
+
+/**
  * **T521：已有文字的行，行首敲记号 + 空格 ⇒ 只换行样式、原文保留。**
  *
  * 钉四格：① 行首 `- ` ⇒ ul，原文在、光标落原文起点；② 行首 `2. ` ⇒ ol

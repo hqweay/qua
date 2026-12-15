@@ -5674,16 +5674,17 @@ button.blk-auto-chip {
   border-radius: var(--ui-radius-md);
 }
 /**
- * **拖宽度的把手**：贴右边缘的一条细带，hover 才现身（与块标同一档鼠标 chrome）。
- * 只负责命中区，不画成一条可见的线——图自己的边就是那条线。
+ * **拖宽度的把手**：贴右边缘的整边细带，hover 才现身（与块标同一档鼠标 chrome）。
+ * 命中与可见同为整边：拖的是图边本身，居中短条会谎报「只有中间能拖」，且与
+ * 侧槽拖宽条（整边命中、hover 整条现形）不是同一语法——收敛到后者。
  */
 .asset-resize {
   position: absolute;
-  top: 50%;
+  top: 0;
+  bottom: 0;
   right: 0;
   width: 10px;
-  height: 44px;
-  transform: translate(50%, -50%);
+  transform: translateX(50%);
   cursor: ew-resize;
   opacity: 0;
   transition: opacity var(--ui-dur-1) ease;
@@ -5695,10 +5696,11 @@ button.blk-auto-chip {
 .asset-resize::after {
   content: '';
   position: absolute;
-  inset: 0;
-  margin: auto;
+  top: 0;
+  bottom: 0;
+  left: 50%;
   width: 4px;
-  height: 24px;
+  transform: translateX(-50%);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-bg-hover);
   box-shadow: 0 0 0 1px var(--ui-border-subtle);
