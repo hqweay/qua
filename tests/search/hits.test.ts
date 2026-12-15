@@ -175,3 +175,42 @@ test('跨来源命中：正文与属性各含一个词，来源清单两个都�
   assert.deepEqual(view.parts.filter((p) => p.mark).map((p) => p.text), ['天气'])
   assert.equal(view.byPinyin, undefined, '两个词都在字面里找到了，不是拼音命中')
 })
+
+test('行内元素命中：按引用目标名搜时整句保留（锚文本在句中），目标名附在句尾标出', () => {
+  const target = mkBlock('', { props: { _aliases: ['虎鲸'] } })
+  const b = mkBlock('')
+  b.content = [
+    { t: 'text', v: '看这个' },
+    { t: 'ref', id: 'r-anchor-1', to: target.id, anchor: '合同第三版' },
+    { t: 'text', v: '和后续安排' },
+  ]
+  const kb = client([target, b])
+
+  const byTarget = describeHit(kb, { blockId: b.id, score: 0, fts: true }, '虎鲸')
+  assert.ok(byTarget)
+  const joined = byTarget.parts.map((p) => p.text).join('')
+  assert.ok(joined.includes('看这个合同第三版和后续安排'), `整句应在行上：${joined}`)
+  assert.ok(byTarget.parts.some((p) => p.mark && p.text === '虎鲸'), '目标名以来源原文身份标出')
+
+  const byAnchor = describeHit(kb, { blockId: b.id, score: 0, fts: true }, '合同')
+  assert.ok(byAnchor)
+  assert.ok(
+    byAnchor.parts.map((p) => p.text).join('').includes('看这个合同第三版和后续安排'),
+    '按锚文本命中照旧整句',
+  )
+})
+
+test('行内元素命中：按链接 URL 搜时整句保留，URL 附在句尾标出', () => {
+  const b = mkBlock('')
+  b.content = [
+    { t: 'text', v: '见' },
+    { t: 'link', v: '官网', url: 'https://example.com/docs' },
+    { t: 'text', v: '说明' },
+  ]
+  const kb = client([b])
+  const view = describeHit(kb, { blockId: b.id, score: 0, fts: true }, 'example')
+  assert.ok(view)
+  const joined = view.parts.map((p) => p.text).join('')
+  assert.ok(joined.includes('见官网说明'), `整句应在行上：${joined}`)
+  assert.ok(view.parts.some((p) => p.mark && p.text === 'example'), 'URL 命中词标出')
+})

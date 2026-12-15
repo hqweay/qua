@@ -91,12 +91,22 @@ export function describeHit(
   // 别名命中 ⇒ 行显**命中的名字**（高亮落在它上面），不是不含词的正文片段——
   // 用户搜的是这个名字，正文里没有它；「住哪」一栏仍给主名（块名的唯一现算处）。
   const named = source === 'alias' ? matchedNameOf(b, term) : null
-  const body =
-    text.trim() === ''
-      ? (sourceText?.trim() || blockLabel(b, kbGet))
-      : hasLineHit || !sourceText || sourceText.trim() === ''
-        ? text
-        : sourceText
+  /**
+   * 身体选谁：行内来源（anchor/link）命中时整句优先——锚文本与链接文本本来就在
+   * 摘要里（`summaryText` 的 ref/link 读法），拿来源碎片当身体会把引用周围的句子
+   * 丢掉（按目标名搜带锚文本的引用、按 URL 搜链接时最明显）。摘要里没有的命中词
+   * （链接 URL、引用目标名）把来源原文附在句尾，让「为什么命中」仍在行上可见。
+   * 其余来源（属性值/标签名/代码等字面不在摘要里）照旧拿来源原文当身体。
+   */
+  const body = ((): string => {
+    if (text.trim() === '') return sourceText?.trim() || blockLabel(b, kbGet)
+    if (hasLineHit || !sourceText || sourceText.trim() === '') return text
+    if (source === 'anchor' || source === 'link') {
+      const low = text.toLowerCase()
+      return scanTerms(term).some((t) => low.includes(t)) ? text : `${text} · ${sourceText}`
+    }
+    return sourceText
+  })()
   const parts = named
     ? markNameParts(named.text, term)
     : highlightSnippet(body, term)
