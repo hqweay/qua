@@ -253,13 +253,36 @@ function partsIn(text: string, ranges: readonly Range[], from: number, to: numbe
 }
 
 /**
+ * 「哪些位置算命中」的一份算法：每词先取全部字面出现；没有字面的拉丁词按拼音
+ * 命中区间标对应汉字；`fuzzy` 时再落空的子序命中标那些字。名字行与正文片段
+ * 共用它（差只在 fuzzy 档：正文片段跟 FTS 严格对齐不吃子序，名字行吃）。
+ */
+function hitRanges(text: string, input: string, fuzzy: boolean): Range[] {
+  const ranges: Range[] = []
+  for (const term of scanTerms(input)) {
+    const literal = termRanges(text, [term])
+    if (literal.length > 0) {
+      ranges.push(...literal)
+      continue
+    }
+    const pin = pinyinMatchRange(text, term)
+    if (pin) {
+      ranges.push({ start: pin[0], end: pin[1] })
+      continue
+    }
+    if (fuzzy) for (const [start, end] of fuzzyLiteralRanges(text, term)) ranges.push({ start, end })
+  }
+  return ranges.sort((a, b) => a.start - b.start)
+}
+
+/**
  * 从正文里截一段结果片段，并标出**所有**词的全部出现位置。
  *
- * 只在**字面**命中的词上打标：拼音命中没有字面对应，片段从开头截、不硬标
- * （宁可少一个高亮，也不要标错一段字）。
+ * 窗口按首个命中（含拼音命中区间）开：拼音打在长文尾部时片段同样开在命中处、
+ * 对应汉字标出来，不再从头截一屏白字。
  */
 export function highlightSnippet(text: string, input: string, max = 96): TextPart[] {
-  const ranges = termRanges(text, scanTerms(input))
+  const ranges = hitRanges(text, input, false)
   const first = ranges[0]?.start ?? 0
   const start = first > 24 ? first - 16 : 0
   let end = Math.min(text.length, start + max)
@@ -284,24 +307,9 @@ export function markTerms(text: string, input: string): TextPart[] {
 }
 
 /**
- * 名字行高亮：字面词照常标；没有字面的拉丁词按拼音命中区间标汉字（`pinyinMatchRange`），
- * 再落空的子序命中标那些字（`fuzzyLiteralRanges`）——候选行必须自证为什么命中，
- * 拼音/模糊命中也不能只给白行。长正文片段仍走 `highlightSnippet`（字面口径不变）。
+ * 名字行高亮：与正文片段同一份命中区间（`hitRanges`），只是不截窗、且吃子序档——
+ * 候选行必须自证为什么命中，拼音/模糊命中也不能只给白行。
  */
 export function markNameParts(text: string, query: string): TextPart[] {
-  const ranges: Range[] = []
-  for (const term of scanTerms(query)) {
-    const literal = termRanges(text, [term])
-    if (literal.length > 0) {
-      ranges.push(...literal)
-      continue
-    }
-    const pin = pinyinMatchRange(text, term)
-    if (pin) {
-      ranges.push({ start: pin[0], end: pin[1] })
-      continue
-    }
-    for (const [start, end] of fuzzyLiteralRanges(text, term)) ranges.push({ start, end })
-  }
-  return partsIn(text, ranges.sort((a, b) => a.start - b.start), 0, text.length)
+  return partsIn(text, hitRanges(text, query, true), 0, text.length)
 }

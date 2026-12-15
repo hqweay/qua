@@ -175,10 +175,19 @@ test('highlightSnippet：字面命中打标，窗口外的字用省略号', () =
   assert.equal(parts[0]?.text, '…', '命中在窗口之外时前面要有省略号')
 })
 
-test('highlightSnippet：拼音查询没有字面对应 ⇒ 不打错标', () => {
+test('highlightSnippet：拼音查询标出对应汉字（bi ji → 笔记）；无对应则不硬标', () => {
   const parts = highlightSnippet('虎鲸笔记', 'bi ji')
-  assert.equal(parts.some((p) => p.mark), false)
+  assert.equal(parts.filter((p) => p.mark).map((p) => p.text).join(''), '笔记')
   assert.equal(parts.map((p) => p.text).join(''), '虎鲸笔记')
+  const none = highlightSnippet('虎鲸笔记', 'zc')
+  assert.equal(none.some((p) => p.mark), false, '发音对不上的不硬标')
+})
+
+test('highlightSnippet：拼音命中在长文尾部时窗口开在命中处', () => {
+  const text = '前面很长很长很长很长很长很长很长很长很长很长的一段话，然后聊到战车椅子这个词。'
+  const parts = highlightSnippet(text, 'zhanche', 20)
+  assert.ok(parts.some((p) => p.mark && p.text === '战车'), JSON.stringify(parts))
+  assert.equal(parts[0]?.text, '…', '窗口从开头之外起步')
 })
 
 test('高亮与内容投影同一口径：引用原子不进片段（不凭空造字）', () => {

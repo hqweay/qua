@@ -18,6 +18,7 @@
 import { t } from '../../core/infra/msg.ts'
 import { matchingNameOf } from '../../core/search/name-match.ts'
 import { fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
+import { markNameParts } from '../../core/search/query.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { Layers, Row } from '../overlay/layers.ts'
 
@@ -120,6 +121,7 @@ function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
         return {
           id: op.id,
           label: op.label,
+          ...(query !== '' ? { parts: markNameParts(op.label, query) } : {}),
           ...(hint ? { hint } : {}),
           ...(op.tip ? { tip: op.tip } : {}),
           ...(op.group ? { group: op.group } : {}),

@@ -31,6 +31,7 @@ import { resolveBindings } from '../../core/infra/bindings.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
 import { matchedNameOf } from '../../core/search/match-source.ts'
+import { markNameParts } from '../../core/search/query.ts'
 import { rowsFromBindings, type Row } from '../../ui/overlay/layers.ts'
 import { createTagChoice } from './name-choice.ts'
 // 第二段（成员搜索）的判据住在 `member-rows.ts`（纯函数，可单测）；这里只取成员上限常量，
@@ -115,6 +116,7 @@ export interface Trigger {
 function slashRows(query: string, deps: TriggerDeps): Row[] {
   const bound = rowsFromBindings(resolveBindings('slash', deps.ctx(), { query }), deps.keyHints(), {
     showKeywords: true,
+    query,
   }).map((row) => ({
     ...row,
     pick: { kind: 'command' as const, command: row.command ?? '', args: row.args },
@@ -123,6 +125,7 @@ function slashRows(query: string, deps: TriggerDeps): Row[] {
     (e): Row => ({
       id: `slash/automation/${e.automationId}`,
       label: e.label,
+      ...(query ? { parts: markNameParts(e.label, query) } : {}),
       hint: e.hint ?? '',
       icon: e.icon,
       group: 'slash/3-automation',

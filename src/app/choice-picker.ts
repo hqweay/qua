@@ -11,6 +11,7 @@
 import { allChoicesOf, choiceColorCss, ICON_PROP, cardinalityOf, choicesOf, prop, type Block, type PropChoice } from '../core/index.ts'
 import { t } from '../core/infra/msg.ts'
 import { fullNamePinyinEquals, fuzzyNameTermsMatch } from '../core/search/pinyin-match.ts'
+import { markNameParts } from '../core/search/query.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../ui/overlay/layers.ts'
 
 export interface ChoicePickerOpts {
@@ -64,6 +65,7 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
         return {
           id: `choice/${c.id}`,
           label: labelOf(c),
+          ...(query.trim() !== '' ? { parts: markNameParts(labelOf(c), query) } : {}),
           ...(icon ? { icon } : {}),
           ...(tint ? { iconColor: tint } : {}),
           ...(selected.has(c.id) ? { keyHint: multi ? '✓' : t('ui.props.choice.current') } : {}),

@@ -141,16 +141,21 @@ export function pinyinMatchRange(text: string, term: string): [number, number] |
       initials.push(s[0]!)
       bounds.push(joined.length)
     }
+    // 边界出现可能不止一处（`ji` 同时是 jing 的前缀与 ji 的整音节）：先要词尾也落边界的完整对齐，
+    // 没有才用词首子串的兜底——否则高亮会标错到前面那个「碰巧同前缀」的字上
+    const boundaryStarts: number[] = []
     let at = joined.indexOf(t)
     while (at >= 0) {
-      const fromSyl = bounds.indexOf(at)
-      if (fromSyl >= 0) {
-        const endPos = at + t.length
-        let toSyl = fromSyl + 1
-        while (toSyl < bounds.length && bounds[toSyl]! < endPos) toSyl++
-        return [start + fromSyl, start + toSyl]
-      }
+      if (bounds.includes(at)) boundaryStarts.push(at)
       at = joined.indexOf(t, at + 1)
+    }
+    const chosen = boundaryStarts.find((p) => bounds.includes(p + t.length)) ?? boundaryStarts[0]
+    if (chosen !== undefined) {
+      const fromSyl = bounds.indexOf(chosen)
+      const endPos = chosen + t.length
+      let toSyl = fromSyl + 1
+      while (toSyl < bounds.length && bounds[toSyl]! < endPos) toSyl++
+      return [start + fromSyl, start + toSyl]
     }
     const iniAt = initials.join('').indexOf(t)
     if (iniAt >= 0) return [start + iniAt, start + iniAt + t.length]

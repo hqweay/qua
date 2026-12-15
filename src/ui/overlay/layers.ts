@@ -14,6 +14,7 @@ import { DECL_BY_NAME, type CommandDecl } from '../../core/commands/index.ts'
 // ⚠️ 三个收敛点之三：UI 组件的文案一律走 t
 import { t } from '../../core/infra/msg.ts'
 import { fieldsTermsMatch } from '../../core/search/pinyin-match.ts'
+import { markNameParts } from '../../core/search/query.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { SelectionBarOwner } from './selection-bar-owner.ts'
@@ -164,13 +165,15 @@ export const CATEGORY_ICONS: Record<string, string> = {
 export function rowsFromBindings(
   bs: Binding[],
   keyHints: Map<string, string> = new Map(),
-  opts: { showKeywords?: boolean } = {},
+  opts: { showKeywords?: boolean; query?: string } = {},
 ): Row[] {
   return bs.map((b) => {
     const decl = b.command ? DECL_BY_NAME.get(b.command) : undefined
+    const label = b.label ?? decl?.title ?? b.command ?? b.submenu ?? ''
     return {
       id: `${b.command ?? b.submenu ?? ''}|${b.group ?? ''}|${JSON.stringify(b.args ?? null)}`,
-      label: b.label ?? decl?.title ?? b.command ?? b.submenu ?? '',
+      label,
+      ...(opts.query ? { parts: markNameParts(label, opts.query) } : {}),
       // 关键词只在**斜杠菜单**里露出来（那就是它的搜索别名）；块菜单里只留键位，别吵
       hint: opts.showKeywords ? (b.keywords?.join(' · ') ?? decl?.keywords?.join(' · ')) : undefined,
       icon: b.icon,
@@ -2272,6 +2275,7 @@ export function paletteRows(
   const row = (d: CommandDecl, id: string): Row => ({
     id,
     label: d.title,
+    ...(q !== '' ? { parts: markNameParts(d.title, q) } : {}),
     // 右列只放**键位**：命令名 hint 每行挂一串 `core.*` 是噪声，搜得到靠召回（title+name+keywords
     // 都进过滤），不靠每行展示机器名。键位是这行「还有更快的路」的信号，才值得占右列。
     icon: CATEGORY_ICONS[d.category],
@@ -2290,9 +2294,9 @@ export function paletteRows(
       : []
   // 投影行（如自动化）与静态声明同一张列表、同一个过滤与排序——投影不是第二张命令表。
   // `searchOnly` 行只在有查询词时出现：未固定的动作不铺在浏览列表里，但按名字仍搜得到。
-  const extra = (opts.extra ?? []).filter((r) =>
-    q === '' ? !r.searchOnly : fieldsTermsMatch([r.label, r.hint ?? '', r.search ?? ''], q),
-  )
+  const extra = (opts.extra ?? [])
+    .filter((r) => (q === '' ? !r.searchOnly : fieldsTermsMatch([r.label, r.hint ?? '', r.search ?? ''], q)))
+    .map((r) => (q !== '' && !r.parts ? { ...r, parts: markNameParts(r.label, q) } : r))
   const rest = [...visibleDecls
     // 召回面：标题＋命令名＋搜索别名（keywords 一直在册却只在斜杠菜单里用——
     // 「加粗/bold」搜不到是同一条召回的两个面，这里收掉这个不对称）；多词 AND 且每词可发音

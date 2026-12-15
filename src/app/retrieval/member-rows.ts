@@ -24,6 +24,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { fullNamePinyinEquals, fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
+import { markNameParts } from '../../core/search/query.ts'
 import type { Block } from '../../core/index.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
@@ -59,6 +60,7 @@ export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): 
         row: {
           id: `retrieval/obj/${b.id}`,
           label: `#${label}`,
+          ...(query.trim() !== '' ? { parts: [{ text: '#' }, ...markNameParts(label, query)] } : {}),
           hint: `#${tag.name}`,
           // 实例是普通块：空白但占位（iconOf 给显式图标让路——实例配了脸就跟着走）
           icon: iconOf(b) ?? '',
