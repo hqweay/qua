@@ -1,9 +1,10 @@
 /**
  * **导出面**：把一组块画成一张成品图的 DOM。
  *
- * 为什么不是「截当前屏」：折叠/滚动/焦点/选中都是**视图状态**（状态外挂、不入导出），
- * 而截图是这些状态的函数 —— 同一块内容在窄窗、折叠态、滚到一半时导出会得到三张不同的图。
- * 导出必须是**内容的函数**：无视折叠（全展开）、不读滚动、不带 hover 件。
+ * 为什么不是「截当前屏」：滚动/焦点/选中都是**视图状态**（状态外挂、不入导出），
+ * 而截图是这些状态的函数 —— 同一块内容在窄窗、滚到一半时导出会得到不同的图。
+ * 导出必须是**内容与调用那一刻的呈现状态**：折叠按调用方传入的快照收起（缺省全展开），
+ * 激活看法让子块行让位（与编辑器同一份判据），但不读滚动、不截视口、不带 hover 件。
  *
  * 为什么复用 `renderBlockRows`：行的 DOM 契约只有一份（`.blk`／`data-depth`／身体回调）。
  * 卡片读态已经在用它，导出只是换一个宿主 —— 另写一套缩进/字号/身体的下场是两态跳一档。
@@ -12,7 +13,8 @@
  * 纸面口径（与正文同一个读宽）也在这里：内容宽 `--ui-editor-w`、四周 `--ui-doc-pad`，
  * 背景取主题的 surface 色 —— 图是内容，不是编辑器的一帧。
  */
-import { type BelowFields, type Block, type FindBlock, type GutterField } from '../../core/index.ts'
+import { hasChildrenViewBody, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
+import type { RowFilterInput } from '../../view/editor/row-projection.ts'
 import { renderBlockRows } from '../block-ui/block-rows.ts'
 
 /** 身体挂载：可返回回收函数（缓存型身体用它登记拆卸） */
@@ -32,6 +34,14 @@ export interface ExportSurfaceDeps {
   /** 块下属性行（只给导出根；省略＝不画） */
   below?: (blockId: string) => BelowFields | undefined
   propsLine?: (block: Block, data: BelowFields, into: HTMLElement) => void
+  /**
+   * 调用那一刻的折叠快照（按块 id）：子树折叠与身体折叠两张表，与正文编辑器同一语义。
+   * 缺省＝全展开（没有编辑器在场时的回落）；折叠只收行、内容仍全量装载，不截视口。
+   */
+  folded?: FoldState
+  bodyFolded?: FoldState
+  /** 调用那一刻的行筛选（正文漏斗开了才有）：与编辑器同一份投影，图里只留命中行与上下文 */
+  rowFilter?: RowFilterInput
   /** 代码读态壳（静态面纯读：写态必须经一台编辑器） */
   codeBody?: BodyMount
   /** 查询体（行内面） */
@@ -84,8 +94,12 @@ export function composeExportSurface(roots: readonly Block[], deps: ExportSurfac
       assetBody: deps.assetBody,
       find: deps.find,
       ...(deps.parentOf ? { parentOf: deps.parentOf } : {}),
-      // 导出是投影：没有折叠表，没有交互回调；整棵子树都画
+      // 导出是投影：没有交互回调；折叠按调用方快照收起（缺省全展开），激活看法让子块行让位
       rowsCap: null,
+      bodyHosts: hasChildrenViewBody,
+      ...(deps.folded !== undefined ? { folded: deps.folded } : {}),
+      ...(deps.bodyFolded !== undefined ? { bodyFolded: deps.bodyFolded } : {}),
+      ...(deps.rowFilter !== undefined ? { rowFilter: deps.rowFilter } : {}),
       ...(deps.gutter ? { gutter: deps.gutter } : {}),
       ...(codeBody ? { codeBody } : {}),
       ...(viewBody ? { viewBody } : {}),

@@ -23,6 +23,7 @@
  */
 import { makeDyeResolver, visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
 import { EDIT_ISLAND_ATTR, makeBlockEl, quoteCtxOf } from '../../view/editor/block-dom.ts'
+import { projectFilteredRows, type RowFilterInput } from '../../view/editor/row-projection.ts'
 import { drawMathBody } from '../../view/math-body.ts'
 import { t } from '../../core/infra/msg.ts'
 
@@ -72,6 +73,13 @@ export interface BlockRowsDeps {
   /** 读态图片工具条的“图内文字”：宿主接命令面（复制已识别文本／未识别则开面板） */
   ocrAction?: (blockId: string) => void
   /**
+   * 子块行让位的宿主判据（与编辑器 `withBody` 同一份，见 `visibleRows` 的 `bodyHosts`）：
+   * 命中的块只画根行，子块由它的视图身体画。缺省＝子块照常成行（卡片读态的老行为）。
+   */
+  bodyHosts?: (block: Block) => boolean
+  /** 行筛选输入（与编辑器同一份投影逻辑）：在场 ⇒ 行集先按筛选收窄，再按 `rowsCap` 截断 */
+  rowFilter?: RowFilterInput
+  /**
    * 最多画几行（默认 `ROWS_CAP`）。`null` ＝ 不设上限：导出面要的是整棵子树，
    * 卡片要的是卡高策略——两处共用一份行渲染器，差别只在这一个参数。
    */
@@ -88,12 +96,20 @@ export interface BlockRows {
 }
 
 export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
-  const rows = visibleRows({ roots: [block], ...(deps.folded !== undefined ? { folded: deps.folded } : {}) })
   /**
-   * `visibleRows` 把折叠子树里的行也走一遍（`hidden` 标记），过滤由调用方做
-   * （编辑器同一条口径）。卡片这里必须滤掉：否则批量收起了，DOM 还是整棵。
+   * 有筛选时走编辑器同一份纯投影（临时展开传递命中在里面，不改这里的 folded）；
+   * 没有时照旧 `visibleRows`。两条路的输出都不含 `hidden` 行。
    */
-  const visible = rows.filter((r) => !r.hidden)
+  const visible = deps.rowFilter
+    ? projectFilteredRows(
+        { roots: [block], ...(deps.folded !== undefined ? { folded: deps.folded } : {}) },
+        deps.rowFilter,
+        deps.bodyHosts,
+      ).rows
+    : visibleRows(
+        { roots: [block], ...(deps.folded !== undefined ? { folded: deps.folded } : {}) },
+        deps.bodyHosts !== undefined ? { bodyHosts: deps.bodyHosts } : {},
+      ).filter((r) => !r.hidden)
   const cap = deps.rowsCap === undefined ? ROWS_CAP : deps.rowsCap
   const shown = cap === null ? visible : visible.slice(0, cap)
   const box = document.createElement('div')

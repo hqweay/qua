@@ -44287,6 +44287,108 @@ await check('T370 查询块作为屏根也能整块选中：Esc→⇧↑ 跨到�
   return '查询块作为屏根可被 Esc→⇧↑ 整块选中，复制引用落它的 id'
 })
 
+await check('T528 复制为图片跟随当前呈现：折叠不展开、筛选只留命中行、激活看法不重复子块', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(async () => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const pageId = q.pages()[0].id
+    q.invoke('core.page/open', { pageId })
+    await wait(400)
+    const ed = q.__editor
+    const root = ed.doc.roots[0]?.id
+    const parent = ed.insert.insertBlockAfter(root, 'T528 父块')
+    const kid1 = ed.insert.insertBlockAfter(parent, 'T528 子块一')
+    ed.struct.indent(kid1)
+    const kid2 = ed.insert.insertBlockAfter(kid1, 'T528 子块二')
+    await wait(300)
+    q.invoke('core.page/open', { pageId })
+    await wait(500)
+    return { parent, kid1, kid2, pageId }
+  })
+  assert(ids.parent && ids.kid1 && ids.kid2, '前置：父子块应建出来')
+
+  /** 导一张图量高：剪贴板写口换成记录器（不读系统剪贴板，同 T428 的接缝） */
+  const measure = (mode) =>
+    page.evaluate(
+      async ({ ids, mode }) => {
+        const q = window.__qua
+        const ed = q.__editor
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+        const clip = navigator.clipboard
+        const realWrite = clip.write?.bind(clip)
+        let png = null
+        let kid1Count = -1
+        const obs = new MutationObserver(() => {
+          const el = document.querySelector('.qua-export')
+          if (el) kid1Count = (el.textContent ?? '').split('T528 子块一').length - 1
+        })
+        obs.observe(document.body, { childList: true, subtree: true })
+        clip.write = async (items) => {
+          const item = items?.[0]
+          const blob = item?.getType ? await item.getType('image/png').catch(() => null) : null
+          if (blob) {
+            const bmp = await createImageBitmap(blob)
+            png = { w: bmp.width, h: bmp.height }
+          }
+        }
+        try {
+          if (mode === 'filter') {
+            ed.setRowFilter(() => (b) => (b.id === ids.kid1 ? 'keep' : 'neutral'))
+            q.focusBlock(ids.parent, 0)
+            await wait(400)
+          }
+          q.invoke('core.export/image', { blockId: ids.parent })
+          for (let i = 0; i < 80 && !png; i++) await wait(50)
+        } finally {
+          obs.disconnect()
+          if (realWrite) clip.write = realWrite
+          if (mode === 'filter') ed.setRowFilter(null)
+        }
+        return { png, kid1Count }
+      },
+      { ids, mode },
+    )
+
+  const expanded = await measure('plain')
+  assert(expanded.png && expanded.png.h > 0, `前置：展开导出应出图：${JSON.stringify(expanded)}`)
+
+  await page.locator(`.blk[data-block-id="${ids.parent}"] .fold`).click({ force: true })
+  await page.waitForTimeout(400)
+  const foldedState = await page.evaluate((p) => window.__qua.__editor.doc.folded?.[p] === true, ids.parent)
+  assert(foldedState, '前置：父块应已折叠（真鼠标点 .fold）')
+  const folded = await measure('plain')
+  assert(
+    folded.png && folded.png.h < expanded.png.h,
+    `折叠后复制为图片应不展开（图应更矮）：展开 ${expanded.png?.h} vs 折叠 ${folded.png?.h}`,
+  )
+
+  await page.locator(`.blk[data-block-id="${ids.parent}"] .fold`).click({ force: true })
+  await page.waitForTimeout(400)
+  const filtered = await measure('filter')
+  assert(
+    filtered.png && filtered.png.h < expanded.png.h && filtered.png.h > folded.png.h,
+    `筛选开着时只导出命中行与上下文（父+子块一，两行）：展开 ${expanded.png?.h} vs 筛选 ${filtered.png?.h} vs 折叠 ${folded.png?.h}`,
+  )
+
+  await page.evaluate(async (parent) => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    q.invoke('core.view/add', { owner: { kind: 'block', blockId: parent }, kind: 'cards' })
+    await wait(800)
+  }, ids.parent)
+  const asCards = await measure('plain')
+  assert(
+    asCards.kid1Count === 1,
+    `激活卡片看法导出时子块只应出现一次（卡片里），大纲行不重复画：count=${asCards.kid1Count}`,
+  )
+  assert(asCards.png && asCards.png.h > 0, `卡片导出应出图：${JSON.stringify(asCards)}`)
+
+  await ctx.close()
+  return '折叠不展开、筛选只留命中行、卡片看法子块不重复（导出跟随当前呈现）'
+})
+
 await check('T428 复制块：四条入口共用同一份纯文本，都带子块；正文味软内往返仍结构化', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

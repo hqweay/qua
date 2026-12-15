@@ -17,9 +17,10 @@ import type { ClipboardTagPayload } from './clipboard-payload.ts'
  * 唯一放行的是 `DOMRect`，因为「菜单挂在哪个矩形旁边」是**命令参数的形状**，不是 DOM 操作。
  */
 import type { BlockEditor } from '../../view/editor/editor.ts'
+import type { RowFilterInput } from '../../view/editor/row-projection.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
 import type { UndoKind } from '../model/undo.ts'
-import type { DyePatch, PageMode } from '../model/model.ts'
+import type { DyePatch, FoldState, PageMode } from '../model/model.ts'
 import type { QueryNode, QuerySpec, SortKey } from '../query/query.ts'
 import type { AutomationDef } from '../automation/automation.ts'
 import type { Cardinality, UiPosition } from '../props/props.ts'
@@ -396,9 +397,13 @@ export interface App {
   ): void
   /**
    * **把一块（或一组）复制成图片**：装载补齐子树 → 读态投影 → 栅格化 → 写剪贴板。
-   * 命令 handler 只报目标；导出是单向投影（不改库、不进撤销）。
+   * 命令 handler 只报目标（与调用那一刻的呈现快照：折叠＋筛选，仅正文面调用有编辑器在场时给）；
+   * 导出是单向投影（不改库、不进撤销）。
    */
-  copyImage(blockIds: readonly string[]): void
+  copyImage(
+    blockIds: readonly string[],
+    pres?: { folded?: FoldState; bodyFolded?: FoldState; filter?: RowFilterInput },
+  ): void
   /**
    * **把一张 PNG 写进系统剪贴板**（图片出口的底层：与 `copy`／`copyFlavors` 同一个家）。
    * `label` 是成功那句；不可用/被拒时由实现说失败，不静默。

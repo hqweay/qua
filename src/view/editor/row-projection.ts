@@ -49,6 +49,14 @@ export interface RowFilterSpec {
 /** 兼容旧调用点：纯函数就是只有 `verdict` 的 spec */
 export type RowFilter = RowVerdictFn | RowFilterSpec
 
+/**
+ * **一次筛选投影的完整输入**：spec ＋ 保护集（光标链/工作集，光标链不在命中里也要留）。
+ * 编辑器与导出面吃同一份：`RowProjection.rows()` 现算它，导出在调用那一刻拍下它。
+ */
+export interface RowFilterInput extends RowFilterSpec {
+  protect?: ReadonlySet<string>
+}
+
 const EMPTY_IDS: ReadonlySet<string> = new Set()
 
 /**
@@ -69,6 +77,45 @@ function contextOfRoots(rows: readonly VisibleRow[], roots: ReadonlySet<string>)
     if (d !== undefined) active = d
   }
   return out
+}
+
+/**
+ * **筛选投影（纯函数）**：一份 Doc ＋ 一份筛选输入 → 可见行。
+ *
+ * 这就是编辑器 `rows()` 里那段逻辑抽出来后的形状——临时展开传递型命中行（不改入参 Doc）、
+ * 命中行留上下文、保护集豁免、`drop` 连子树去掉。导出面与编辑器共用它，
+ * 「页面展示啥」在行集合这一层就不会有第二份答案。
+ *
+ * `baseline` 是筛前基线（展开后、筛选前的可见行数），结果计数的分母吃它。
+ */
+export function projectFilteredRows(
+  doc: Doc,
+  filter: RowFilterInput,
+  bodyHosts?: (block: Block) => boolean,
+): { rows: VisibleRow[]; baseline: number } {
+  const roots = new Set<string>()
+  if (filter.expandRoots !== undefined) {
+    for (const block of flatten(doc)) {
+      if (passThroughRefTarget(block) === null) continue
+      const path = pathTo(doc, block.id)
+      if (!path) continue
+      if (!filter.expandRoots(block, path.slice(0, -1))) continue
+      roots.add(block.id)
+    }
+  }
+  const folded =
+    roots.size === 0
+      ? doc.folded
+      : (() => {
+          const next = { ...(doc.folded ?? {}) }
+          for (const id of roots) delete next[id]
+          return next
+        })()
+  const all = visibleRows(roots.size === 0 ? doc : { ...doc, folded }, bodyHosts ? { bodyHosts } : {}).filter(
+    (r) => !r.hidden,
+  )
+  const rows = filterVisibleRows(all, (r, path) => filter.verdict(r.block, path), filter.protect ?? EMPTY_IDS, contextOfRoots(all, roots))
+  return { rows, baseline: all.length }
 }
 
 /** 只读的三个修订号（`BlockStore` 满足这个形状；测试可传哑对象） */
@@ -210,43 +257,38 @@ export class RowProjection {
       this.ensureRowPos(cached.rows)
       return cached.rows
     }
-    const { all, roots } = this.rowsForFilter(spec, doc)
-    const protect = new Set<string>(pinned ?? [])
-    if (caret !== null) {
-      const chain = pathTo(doc, caret)
-      if (chain) for (const b of chain) protect.add(b.id)
-      else protect.add(caret)
-    }
-    const context = contextOfRoots(all, roots)
-    const rows = filterVisibleRows(all, (r, path) => spec.verdict(r.block, path), protect, context)
-    this.filteredCache = { doc, folded: doc.folded, filter, caret, pinned, rev, baseline: all.length, rows }
+    this.rawRows()
+    const { rows, baseline } = projectFilteredRows(
+      doc,
+      { ...spec, protect: this.protectNow() },
+      this.deps.withBody() ? hasChildrenViewBody : undefined,
+    )
+    this.filteredCache = { doc, folded: doc.folded, filter, caret, pinned, rev, baseline, rows }
     this.ensureRowPos(rows)
     return rows
   }
 
+  /** 此刻生效的筛选规格（提供方现读，归一成 spec 形状）；没筛 ⇒ null。导出面拍快照吃它 */
+  filterSpec(): RowFilterSpec | null {
+    const filter = this.deps.filter()
+    if (!filter) return null
+    return typeof filter === 'function' ? { verdict: filter } : filter
+  }
+
   /**
-   * 筛选的行基线。`expandRoots` 命中且**传递型引用**时，临时把它展开再取可见行
-   * （不改 `doc.folded`，只影响这一次投影）。展开只针对命中行，所以不会因为一个引用
-   * 条件就把整页所有折叠都摊开。
+   * **编辑现场保护集**（光标链 ＋ 当前会话工作集，仅聚焦时）：筛选不藏正在编辑的行。
+   * 导出面拍快照时带上它，图里的行集合才与屏上所见一致。
    */
-  private rowsForFilter(spec: RowFilterSpec, doc: Doc): { all: VisibleRow[]; roots: ReadonlySet<string> } {
-    if (!spec.expandRoots) return { all: this.rawRows(), roots: EMPTY_IDS }
-    const roots = new Set<string>()
-    for (const block of flatten(doc)) {
-      if (passThroughRefTarget(block) === null) continue
-      const path = pathTo(doc, block.id)
-      if (!path) continue
-      if (!spec.expandRoots(block, path.slice(0, -1))) continue
-      roots.add(block.id)
+  protectNow(): ReadonlySet<string> {
+    if (!this.deps.focused()) return EMPTY_IDS
+    const protect = new Set<string>(this.deps.pinned())
+    const caret = this.deps.caret()
+    if (caret !== null) {
+      const chain = pathTo(this.deps.doc(), caret)
+      if (chain) for (const b of chain) protect.add(b.id)
+      else protect.add(caret)
     }
-    if (roots.size === 0) return { all: this.rawRows(), roots }
-    const folded = { ...doc.folded }
-    for (const id of roots) delete folded[id]
-    const all = visibleRows(
-      { ...doc, folded },
-      { ...(this.deps.withBody() ? { bodyHosts: hasChildrenViewBody } : {}) },
-    ).filter((r) => !r.hidden)
-    return { all, roots }
+    return protect
   }
 
   /**

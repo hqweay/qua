@@ -50,7 +50,7 @@ After authorizing one or more root folders in Settings, "Reference local file (k
 
 ## Screenshots and sharing
 
-The block menu can **copy a block as an image**: the block, its children, and its current presentation are exported as one image you can paste straight into a chat. Select several blocks and the same command exports the whole group as one image; exporting from the command palette still uses the current page.
+The block menu can **copy a block as an image**: the block is exported as one image in its current presentation — blocks folded on the page stay folded, an active filter keeps only matching rows, and an active view (table, cards, and so on) is exported as that view — ready to paste straight into a chat. Select several blocks and the same command exports the whole group as one image; exporting from the command palette still uses the current page.
 
 ## Organization and properties
 
