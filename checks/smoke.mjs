@@ -50174,6 +50174,108 @@ await check('T520 逐字输入 --- 立即变分割线：第三笔即转、光标
   return '逐字 --- 第三笔即转 core/divider、光标落新块接住后续输入；a-- 不转'
 })
 
+/**
+ * **T521：已有文字的行，行首敲记号 + 空格 ⇒ 只换行样式、原文保留。**
+ *
+ * 钉四格：① 行首 `- ` ⇒ ul，原文在、光标落原文起点；② 行首 `2. ` ⇒ ol
+ * 且段首 `_start=2`；③ 行首 `# ` ⇒ h，原文在（标签浮层不吞空格这一笔）；
+ * ④ 行尾敲 `- `（子串前混着正文）不转，字面留下。
+ */
+await check('T521 行首前缀记号：已有文字行首 - / 2. / # + 空格换样式留原文；行尾不转', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    let prev = ed.doc.roots[0].id
+    const made = {}
+    for (const [key, text] of [['ul', '甲行文字'], ['ol', '乙行文字'], ['h', '丙行文字'], ['tail', '丁行文字'], ['empty', '']]) {
+      made[key] = ed.insert.insertBlockAfter(prev, text)
+      prev = made[key]
+    }
+    // 预置显式段落样式：缺键即 ul，预置 p 后 ul 转换（删键）与未转（仍 p）才分得开
+    ed.write((tx) => {
+      for (const id of Object.values(made)) {
+        tx.patch(id, (b) => {
+          b.props = { ...(b.props ?? {}), _style: 'p' }
+        })
+      }
+    })
+    return made
+  })
+  const read = (id) =>
+    page.evaluate((targetId) => {
+      const ed = window.__qua.__editor
+      const b = ed.store.find(targetId)
+      return {
+        // 缺键即 ul（styleOf 的读法）：读数按同一条口径还原
+        style: b?.props?._style ?? 'ul',
+        start: b?.props?._start ?? null,
+        text: (b?.content ?? [])
+          .filter((r) => r.t === 'text')
+          .map((r) => r.v)
+          .join(''),
+        caretOff: ed.sel && ed.sel.aBlock === targetId ? ed.sel.aOff : null,
+      }
+    }, id)
+  const focusStart = async (id) => {
+    await page.evaluate((targetId) => window.__qua.focusBlock(targetId, 0), id)
+    await page.waitForTimeout(120)
+  }
+  const waitStyle = async (id, style) => {
+    try {
+      await page.waitForFunction(
+        (args) => (window.__qua.__editor.store.find(args.id)?.props?._style ?? 'ul') === args.style,
+        { id, style },
+        { timeout: 3000 },
+      )
+    } catch {
+      throw new Error(`waitStyle ${style} 超时，当前状态：${JSON.stringify(await read(id))}`)
+    }
+  }
+
+  // ① 行首 - ⇒ ul，原文保留、光标落原文起点
+  await focusStart(ids.ul)
+  await page.keyboard.type('- ')
+  await waitStyle(ids.ul, 'ul')
+  let s = await read(ids.ul)
+  assert(s.text === '甲行文字' && s.caretOff === 0, `行首 - 应换 ul 留原文、光标落起点：${JSON.stringify(s)}`)
+
+  // ② 行首 2. ⇒ ol，段首 _start=2，原文保留
+  await focusStart(ids.ol)
+  await page.keyboard.type('2. ')
+  await waitStyle(ids.ol, 'ol')
+  s = await read(ids.ol)
+  assert(s.text === '乙行文字' && s.start === 2, `行首 2. 应换 ol 带 _start=2 留原文：${JSON.stringify(s)}`)
+
+  // ③ 行首 # ⇒ h，原文保留
+  await focusStart(ids.h)
+  await page.keyboard.type('# ')
+  await waitStyle(ids.h, 'h')
+  s = await read(ids.h)
+  assert(s.text === '丙行文字' && s.caretOff === 0, `行首 # 应换 h 留原文：${JSON.stringify(s)}`)
+
+  // ④ 行尾敲 - 不转：先删掉标签浮层可能留下的残面，光标直接落行尾（偏移 4）
+  await page.keyboard.press('Escape')
+  await page.evaluate((targetId) => window.__qua.focusBlock(targetId, 4), ids.tail)
+  await page.waitForTimeout(120)
+  await page.keyboard.type('- ')
+  await page.waitForTimeout(250)
+  s = await read(ids.tail)
+  assert(s.style === 'p' && s.text === '丁行文字- ', `行尾 - 不应转样式：${JSON.stringify(s)}`)
+
+  // ⑤ 退化情形：空行整行记号照旧转（rest 为空）且光标在 0
+  await focusStart(ids.empty)
+  await page.keyboard.type('- ')
+  await waitStyle(ids.empty, 'ul')
+  s = await read(ids.empty)
+  assert(s.text === '' && s.caretOff === 0, `空行 - 应照旧换 ul：${JSON.stringify(s)}`)
+
+  await ctx.close()
+  return '行首 -/2./# 换 ul/ol(_start=2)/h 且原文保留；行尾 - 不转'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

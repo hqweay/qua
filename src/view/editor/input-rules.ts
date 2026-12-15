@@ -5,13 +5,16 @@
  * 判据（哪段字算记号）住在 `core/markdown/input-rule.ts`；这里只管判据之外的处境
  * 与一次写入：
  *
- *   1. **这一行还没有别的东西**——正文恰好只有记号，且**没有活子块、没有身体**。
- *      有东西时不吃：用户打的可能是正文里的 `>`（在笔记里写 markdown 语法时就是这样），
- *      把它连子树一起改成引述，改的就不是「刚敲下的一个记号」了。
+ *   1. **记号处境干净**——改骨架的记号（引述）要求整行只有记号；行样式记号要求
+ *      光标前只有记号（记号前只有空白），记号后可有原文。两者都要求**没有活子块、
+ *      没有身体**。有东西混在记号前不吃：用户打的可能是正文里的 `>`（在笔记里写
+ *      markdown 语法时就是这样），转它改的就不是「刚敲下的一个记号」了。
  *   2. **这一行换得了骨架**（`canConvertBlockType`）。页与标签也是普通骨架，只在露面上
  *      不同——放过去的话，在页的描述行里打 `>` 会把**那个页**换成引述。判据与块菜单
  *      「转为 ▸」共用一份：菜单里转不了的东西，打字也变不了。
- *   3. **光标在行尾**。行中间按 Enter 是「在这里拆」，不是「把整行换成代码」。
+ *   3. **光标在行尾**（只约束 Enter 边界的围栏／分割线）。行中间按 Enter 是
+ *      「在这里拆」，不是「把整行换成代码」；空格边界的行样式记号恰恰问光标前的子串，
+ *      行首敲记号时光标不在行尾。
  *
  * ⚠️ 两个记号的动作**不复用** `applyBlockType`（装配层）与 `insertQuoteAfter`（插入协作对象）：
  *    那两处搬的是「作者写下的正文」，而这里被吃掉的记号本身就是要丢弃的东西
@@ -47,7 +50,7 @@ import {
   writeBlockContent,
   type Block,
 } from '../../core/index.ts'
-import { plainLen, plainText } from '../../core/model/runs.ts'
+import { plainLen, plainText, spliceRuns } from '../../core/model/runs.ts'
 import { openCodeEdit } from './code-body.ts'
 import type { BlockEditor } from './editor.ts'
 
@@ -102,13 +105,19 @@ export function tryQuoteMarker(ed: BlockEditor): boolean {
 }
 
 /**
- * 空格边界：`# `～`###### `／`1. `／`1) `／`- `／`* `／`+ ` ⇒ 把这一行换成对应的行样式。
+ * 空格边界：行首的 `# `～`###### `／`1. `／`1) `／`- `／`* `／`+ ` ⇒ 把这一行换成对应的行样式。
  *
- * 与引述记号同一条闸（整行只有记号、光标在行尾、可换骨架、无子块、无身体），
- * 但**不改骨架**：`#` 只表示「这一行是标题」，级别由位置派生；井号数与派生级别不一致
- * 时只提示一次，不落级别。列表记号把段落或标题转回列表。
+ * 问的是**光标前的子串**，不是整行：已有文字的行里，光标挪到行首敲记号 + 空格，
+ * 记号前的子串恰好是记号（那之前只有空白）就转，记号后的原文原样留下（粘贴路径
+ * 的前缀列表认同一件事，打字不认就是两套口径）。整行只有记号是其退化情形，
+ * 同一条 splice 路径：删掉 `[0, aOff)`、光标落到原文起点。行中间敲记号时
+ * 子串里必然混着正文，不转。
  *
- * ⚠️ `#` 本身会弹标签浮层：文本被清空后显式收一次触发词（`emitTrigger`）。
+ * 与引述记号同闸（可换骨架、无子块、无身体），但**不改骨架**：`#` 只表示
+ * 「这一行是标题」，级别由位置派生；井号数与派生级别不一致时只提示一次，
+ * 不落级别。列表记号把段落或标题转回列表。
+ *
+ * ⚠️ `#` 本身会弹标签浮层：记号被吃掉后显式收一次触发词（`emitTrigger`）。
  *    读码保证「触发词在此结束」；真机上浮层是否在空格落下这一拍收起，是本轮手测项。
  */
 export function tryStyleMarker(ed: BlockEditor): boolean {
@@ -116,12 +125,12 @@ export function tryStyleMarker(ed: BlockEditor): boolean {
   if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
   const b = markerHostOf(ed, s.aBlock)
   if (!b) return false
-  if (s.aOff !== plainLen(b.content)) return false
-  const text = plainText(b.content)
-  const heading = headingMarkerOf(text)
-  const found = heading ? null : listMarkerOf(text)
+  const before = plainText(b.content).slice(0, s.aOff)
+  const heading = headingMarkerOf(before)
+  const found = heading ? null : listMarkerOf(before)
   const style = heading ? 'h' : found?.style
   if (!style) return false
+  const rest = spliceRuns(b.content, 0, s.aOff, '')
   /**
    * 提示要用**转换之后**的呈现级别；祖先样式与这一行自己的样式无关，转换前算就准。
    * 文档模式里正文最高从 H2 起，根有没有标题不参与。
@@ -132,7 +141,7 @@ export function tryStyleMarker(ed: BlockEditor): boolean {
   ed.beginUndoEntry()
   const ok = ed.write((tx) => {
     tx.patch(b.id, (x) => {
-      writeBlockContent(x, [])
+      writeBlockContent(x, rest)
       setBlockStyle(x, style)
       // 有序记号的起始数照写（全角/任意数字与粘贴同判据）：`_start` 只被段首项读，
       // 写在中间项上派生会忽略——这里只补「自己就是段首」的那一格，1 表示从头数
@@ -151,7 +160,7 @@ export function tryStyleMarker(ed: BlockEditor): boolean {
     return false
   }
   ed.structTail({ id: b.id, off: 0 })
-  // `#` 的触发浮层：文本已清空 ⇒ 明确收一次；`-`／`1.` 没有浮层，同一条调用无害
+  // `#` 的触发浮层：记号已吃掉 ⇒ 明确收一次；`-`／`1.` 没有浮层，同一条调用无害
   ed.triggers.emitTrigger(b.id)
   /**
    * **少打不提示**：位置是级别，`# ` 在正文里只是「这是标题」；只有井号数多于
