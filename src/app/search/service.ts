@@ -13,6 +13,7 @@ import type { FtsState } from '../../core/storage/fts-port.ts'
 import { compilePlan, scanSearch } from '../../core/search/query.ts'
 import { FTS_TOKENIZER_VERSION } from '../../core/search/tokenizer.ts'
 import { FTS_SOURCES, type FtsSource } from '../../core/search/sources.ts'
+import { warmPinyinForms } from '../../core/search/pinyin-match.ts'
 import { SearchIndexer, type SearchSnapshot, type TokenizeMany } from './indexer.ts'
 export type { SearchSnapshot }
 import { rebuildSearch } from './rebuild.ts'
@@ -119,12 +120,25 @@ export function createSearchService(deps: SearchDeps): SearchService {
       }
     : undefined
 
-  const tokenize: TokenizeMany = deps.tokenizer
+  const baseTokenize: TokenizeMany = deps.tokenizer
     ? deps.tokenizer
     : async (items) => {
         if (!client) client = createTokenizerClient()
         return client.tokenize(items)
       }
+  /**
+   * 分词结果的音节顺手预热候选面谓词的形态缓存：索引重建/增量本来就对每段
+   * 来源文本转过一遍拼音，候选面第一次用时不该再在主线程对同一文本重转一遍。
+   * 假分词器（单测注入）不带 syllables 时自动跳过。
+   */
+  const tokenize: TokenizeMany = async (items) => {
+    const rows = await baseTokenize(items)
+    for (const item of items) {
+      const syllables = rows.get(item.id)?.syllables
+      if (syllables) warmPinyinForms(item.text, syllables)
+    }
+    return rows
+  }
 
   const indexer = new SearchIndexer(snapshot, tokenize, {
   ftsMapOf: deps.ftsMapOf,

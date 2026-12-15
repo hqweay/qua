@@ -46,7 +46,7 @@ test('拼音列：短语不在字段开头时，相邻 2–3 词的拼接与首�
 })
 
 test('空文本的三列都是空串（空块不进索引，不该留下空行）', () => {
-  assert.deepEqual(tok('   '), { seg: '', chars: '', pinyin: '' })
+  assert.deepEqual(tok('   '), { seg: '', chars: '', pinyin: '', syllables: [] })
 })
 
 test('charsOf：标点被丢掉，但两侧的字仍在（过匹配的已知代价，靠原文子串收敛）', () => {

@@ -15,7 +15,7 @@ export interface TokenizerClient {
 
 interface Reply {
   id: number
-  rows?: { id: string; seg: string; chars: string; pinyin: string }[]
+  rows?: { id: string; seg: string; chars: string; pinyin: string; syllables?: readonly string[] }[]
   error?: string
 }
 
@@ -61,7 +61,8 @@ export function createTokenizerClient(): TokenizerClient {
         return
       }
       const out = new Map<string, TokenizedText>()
-      for (const r of msg.rows ?? []) out.set(r.id, { seg: r.seg, chars: r.chars, pinyin: r.pinyin })
+      for (const r of msg.rows ?? [])
+        out.set(r.id, { seg: r.seg, chars: r.chars, pinyin: r.pinyin, ...(r.syllables ? { syllables: r.syllables } : {}) })
       slot.resolve(out)
     }
     worker.onerror = (e) => failAll(e.message || 'fts worker failed')

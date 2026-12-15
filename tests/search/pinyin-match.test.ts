@@ -13,6 +13,7 @@ import {
   nameTermsMatch,
   pinyinTermHit,
   sourcesTermsMatch,
+  warmPinyinForms,
 } from '../../src/core/search/pinyin-match.ts'
 import { blockTermsMatch, matchedNameOf, matchSourcesOf } from '../../src/core/search/match-source.ts'
 import { compilePlan, scanSearch } from '../../src/core/search/query.ts'
@@ -155,6 +156,15 @@ test('同步块判据与 FTS 命中集一致（同一 fixture 逐查询对照）
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('warmPinyinForms：预热的音节直接成为形态缓存（探针用假音节证明走的是缓存）', () => {
+  const text = '预热探针文本甲'
+  warmPinyinForms(text, ['yu', 're'])
+  // 真实发音是 yu re tan zhen wen ben jia：若谓词现算，'yrtzwbj' 这类全串必命中；
+  // 缓存里只有假的 yu/re 两音节 ⇒ 全串不命中、'yr'（假音节首字母窗）命中——证明用的就是预热值
+  assert.ok(pinyinTermHit(text, 'yr'), '预热音节的首字母窗成立')
+  assert.ok(!pinyinTermHit(text, 'yrtzwbj'), '真实全串没有进缓存（那是现算才会有的）')
 })
 
 test('scanSearch：降级扫描认拼音且可跨来源（正文 zc ＋ 属性 rb／标签 fj）', () => {

@@ -20,7 +20,7 @@ interface TokenizeRequest {
 }
 interface TokenizeReply {
   id: number
-  rows?: { id: string; seg: string; chars: string; pinyin: string }[]
+  rows?: { id: string; seg: string; chars: string; pinyin: string; syllables?: readonly string[] }[]
   error?: string
 }
 

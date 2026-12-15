@@ -48,6 +48,12 @@ export interface TokenizedText {
    * 语义仍是一条：**从这里开始的发音串**。
    */
   pinyin: string
+  /**
+   * 同步分词结果携带的音节序列（整段文本的发音，只在 worker→主线程回流的内存面在册，
+   * 落盘行不存）：索引已为每段文本算过一遍，主线程的候选面谓词（`pinyin-match.ts`）
+   * 直接复用它预热形态缓存，避免对同一文本算第二遍拼音。
+   */
+  syllables?: readonly string[]
 }
 
 /** 音节切法固定在这里：换选项（v、去调、非中文）就是换索引口径，版本号必须一起动。
@@ -85,7 +91,7 @@ const LATIN_RUN = /[A-Za-z0-9_]+/g
  * 可以拿同一个函数对账（A4：`rebuild == 增量`）。
  */
 export function tokenizeText(text: string, cut: CutFn, pinyin: PinyinFn): TokenizedText {
-  if (text.trim() === '') return { seg: '', chars: '', pinyin: '' }
+  if (text.trim() === '') return { seg: '', chars: '', pinyin: '', syllables: [] }
 
   const words = cut(text, true)
     .map((x) => x.trim())
@@ -171,7 +177,7 @@ export function tokenizeText(text: string, cut: CutFn, pinyin: PinyinFn): Tokeni
     }
   }
 
-  return { seg, chars, pinyin: tokens.join(' ') }
+  return { seg, chars, pinyin: tokens.join(' '), syllables }
 }
 
 /**

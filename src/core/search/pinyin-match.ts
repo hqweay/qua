@@ -35,10 +35,7 @@ interface PinyinForms {
 const FORMS_CACHE_MAX = 20000
 const formsCache = new Map<string, PinyinForms>()
 
-function formsOf(text: string): PinyinForms {
-  const hit = formsCache.get(text)
-  if (hit) return hit
-  const syllables = syllablesOf(text, pinyin as never)
+function formsFromSyllables(syllables: readonly string[]): PinyinForms {
   let joined = ''
   let initials = ''
   const bounds = new Set<number>([0])
@@ -47,11 +44,29 @@ function formsOf(text: string): PinyinForms {
     initials += s[0]!
     bounds.add(joined.length)
   }
-  const forms: PinyinForms = { joined, initials, bounds }
+  return { joined, initials, bounds }
+}
+
+function setForms(text: string, forms: PinyinForms): PinyinForms {
   // 粗界丢弃：缓存超过上限整表清掉——形态可随时按文本重算，留着旧值不比miss更对
   if (formsCache.size >= FORMS_CACHE_MAX) formsCache.clear()
   formsCache.set(text, forms)
   return forms
+}
+
+function formsOf(text: string): PinyinForms {
+  const hit = formsCache.get(text)
+  if (hit) return hit
+  return setForms(text, formsFromSyllables(syllablesOf(text, pinyin as never)))
+}
+
+/**
+ * 预热：索引分词（worker）已为每段来源文本算过音节，把那份结果喂进形态缓存，
+ * 候选面第一次用时不再对同一文本重转一遍。已有缓存不覆盖（形态是文本的纯函数）。
+ */
+export function warmPinyinForms(text: string, syllables: readonly string[]): void {
+  if (text === '' || formsCache.has(text)) return
+  setForms(text, formsFromSyllables(syllables))
 }
 
 /** 一个拉丁词在文本里的发音命中（全拼／部分音节／首字母，皆从某音节起头） */
