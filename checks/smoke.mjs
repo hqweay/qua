@@ -49862,13 +49862,23 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   assert(s.hintBg !== 'rgba(0, 0, 0, 0)', `聚焦要给一个看得见的编辑格（只靠 1px 光标不够）：${JSON.stringify(s)}`)
   assert(s.hintContent !== 'none', `聚焦时提示保留成占位（光标在它前面）：${JSON.stringify(s)}`)
 
-  // 打字：进模型、空态标记撤掉、块标按普通行给
+  // 打字：进模型、空态标记撤掉；块标静止点恒藏（有无说明同一画法）
   await page.keyboard.type('第二部分')
   await page.waitForTimeout(400)
   s = await state()
   assert(s.modelText === '第二部分', `打的字要进模型：${JSON.stringify(s)}`)
   assert(s.empty === null, `有说明后不再是空线：${JSON.stringify(s)}`)
-  assert(s.dot !== '0', `有说明的线按普通行给块标：${JSON.stringify(s)}`)
+  assert(s.dot === '0', `有说明也不挂静止块标：${JSON.stringify(s)}`)
+  // 悬停块标槽：grip 仍浮出（拖动/菜单入口不因藏点消失）
+  const markerBox = await page.locator(`${row} .marker`).boundingBox()
+  assert(markerBox, '前置：块标槽量得到')
+  await page.mouse.move(markerBox.x + markerBox.width / 2, markerBox.y + markerBox.height / 2)
+  await page.waitForTimeout(300)
+  const gripOpacity = await page.evaluate((id) => {
+    const g = document.querySelector(`.blk[data-block-id="${id}"] .marker .grip`)
+    return g ? getComputedStyle(g).opacity : null
+  }, made.id)
+  assert(gripOpacity !== null && gripOpacity !== '0', `悬停块标槽 grip 应浮出：${gripOpacity}`)
 
   // Enter：在下方新建一行，不把线拆成两条
   const before = await page.evaluate(() => window.__qua.allBlocks().length)

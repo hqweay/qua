@@ -843,19 +843,19 @@
   padding-inline: var(--ui-gap-2);
 }
 /*
- * **空分割线的块标默认完全不可见**：线本身就是这一行的全部，旁边再挂一个点会让人
- * 以为那是两条东西。悬停时仍给出拖拽把手 —— 它还得能被拖动、能被右键叫出块菜单，
- * 所以只是**视觉上隐藏**，元素与命中区都还在（不是 `display:none`）。
- * 有说明的分割线是一行真实的字 ⇒ 块标按普通行给（身份标记/标签面都能看见）。
+ * **分割线的块标静止态不画**（空线与带说明线同一画法，不随有无说明切换）：
+ * 这行是「线—标签—线」，块标的静止信号（圆点／文字脸／结构脸／色环）在这里
+ * 一个都不回答——无子块可折叠，说明文字本身已说清「这是块」；槽位恒占，
+ * 藏只是画法、不动几何。元素与命中区保留（不是 `display:none`）：拖动与块菜单
+ * 的入口靠悬停浮出的 grip（全局 `.marker:hover .grip`），聚焦信号由说明格
+ * 软底承担。这与引述直行、文档模式代码/图片藏点是同一条语法：身份由行本身
+ * （线／竖线／等宽标题）承担时，块标不抢着再说一遍。
  */
-.blk[data-type='core/divider'][data-divider-empty='1'] .marker::before {
+.blk[data-type='core/divider'] .marker::before,
+.blk[data-type='core/divider'] .marker .marker-mark,
+.blk[data-type='core/divider'] .marker .marker-ico,
+.blk[data-type='core/divider'] .marker .marker-ring {
   opacity: 0;
-}
-.blk[data-type='core/divider'][data-divider-empty='1'] .marker .grip {
-  opacity: 0;
-}
-.blk[data-type='core/divider'][data-divider-empty='1'] .marker:hover .grip {
-  opacity: var(--ui-soft);
 }
 /*
  * **引述块 ＝ 类型徽章 ＋ 正文**。类型是 `_callout` 的一个值（不是一个块类型），

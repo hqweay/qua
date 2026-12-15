@@ -1273,7 +1273,7 @@ export class RenderOps {
        * 但 `--depth`／`data-depth`／引述上下文这些决定缩进与竖线的属性必须跟上。
        * 否则「先发生一次结构/装载变化、紧接着打字」时，旧行会带着上一拍的深度，
        * 表现为「输入文本时块错位」（反链面板里正在输入的那一行缩进跳掉）。
-       * `data-divider-empty` 同属这一类：它决定分割线的画法与块标显隐，而打字正是
+       * `data-divider-empty` 同属这一类：它决定分割线的线段气口，而打字正是
        * 「空 → 有说明」的那一刻（不跟上，线会一直按空态画）。
        */
       for (const prop of ['--depth', '--quote-depth', '--callout-c']) {
