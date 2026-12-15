@@ -265,15 +265,17 @@ function resizeGrip(
     }
     const finish = (): void => {
       window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', finish)
-      window.removeEventListener('pointercancel', finish)
+      window.removeEventListener('pointerup', finish, true)
+      window.removeEventListener('pointercancel', finish, true)
       // 回到「库里那个值」：比例没变时不留一个只改了样式的偏差
       if (Math.abs(next - startW) < 0.005) host.style.setProperty('--asset-w', String(startW))
       else onResize(next)
     }
     window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', finish)
-    window.addEventListener('pointercancel', finish)
+    // 收口走**捕获**：松手点常落在把手自己身上（图边跟着光标走），而把手的
+    // pointerup 会 stopPropagation 防容器收尾——冒泡收口会被它挡住、拖拽停不下来。
+    window.addEventListener('pointerup', finish, true)
+    window.addEventListener('pointercancel', finish, true)
   })
   /** 双击把手＝铺满（拖到最宽也行，但不用对准） */
   grip.addEventListener('dblclick', (e) => {

@@ -50223,11 +50223,11 @@ await check('T520 逐字输入 --- 立即变分割线：第三笔即转、光标
 })
 
 /**
- * **T525：图片拖宽把手整边命中，竖条与图边齐平（上下同齐）。**
+ * **T526：图片拖宽把手整边命中，竖条与图边齐平（上下同齐）。**
  * 居中短条会谎报「只有中间能拖」：把手应是图边本身——顶部段没有竖条时，
- * 在那儿按下只会打开图；钉几何相等 + 顶部段起拖真的写回宽度比例。
+ * 在那儿按下只会打开图；钉几何相等 + 顶部段起拖真的写回宽度比例、松手即停（无按键移动不再跟随）。
  */
-await check('T525 图片拖宽把手：竖条齐平图上下边、顶部段起拖改宽度', async () => {
+await check('T526 图片拖宽把手：竖条齐平图上下边、顶部段起拖改宽度', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.invoke('core.page.open', { pageId: window.__qua.pages()[0].id }))
@@ -50236,13 +50236,42 @@ await check('T525 图片拖宽把手：竖条齐平图上下边、顶部段起�
     () => window.__qua.blocks().find((b) => !(b.roles ?? []).includes('journal') && !(b.children ?? []).length)?.id ?? null,
   )
   assert(leaf, '前置：应有可插图片块的落点')
-  const b64 =
-    'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
+  // 大图（800x600 现场编码）：宽度要能真的跟着拖动变，小图会被自然宽钳住、测不出跟随与否
+  const { deflateSync } = await import('node:zlib')
+  const crcTable = []
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    crcTable[n] = c >>> 0
+  }
+  const crc32 = (buf) => {
+    let crc = 0xffffffff
+    for (const b of buf) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8)
+    return (crc ^ 0xffffffff) >>> 0
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length)
+    const body = Buffer.concat([Buffer.from(type), data])
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body))
+    return Buffer.concat([len, body, crc])
+  }
+  const W = 800, H = 600
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 2
+  const raw = Buffer.alloc(H * (1 + W * 3))
+  for (let y = 0; y < H; y++) {
+    const off = y * (1 + W * 3)
+    for (let x = 0; x < W; x++) { raw[off + 1 + x * 3] = 90; raw[off + 2 + x * 3] = 140; raw[off + 3 + x * 3] = 210 }
+  }
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
+  ])
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 5000 }),
     page.evaluate((id) => window.__qua.invoke('core.editor/insert-image-block', { blockId: id }), leaf),
   ])
-  await chooser.setFiles({ name: '把手测试图.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
+  await chooser.setFiles({ name: '把手测试图.png', mimeType: 'image/png', buffer: png })
   await page.waitForSelector('#editor .asset-resize', { timeout: 5000 })
   await page.waitForTimeout(400)
 
@@ -50272,8 +50301,27 @@ await check('T525 图片拖宽把手：竖条齐平图上下边、顶部段起�
   const w = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._w ?? null, geo.id)
   assert(w !== null, `顶部段起拖应写回宽度比例：${JSON.stringify({ geo, w })}`)
 
+  // 松手后停下：无按键移动鼠标，图宽与已写回的比例都不该再跟（把手吞 pointerup 会让收口永远不到）
+  const settledOf = () =>
+    page.evaluate((id) => {
+      const grip = document.querySelector('#editor .asset-resize')
+      return {
+        figW: grip?.closest('.asset-figure')?.getBoundingClientRect().width ?? null,
+        w: window.__qua.__editor.store.find(id)?.props?._w ?? null,
+      }
+    }, geo.id)
+  const settled = await settledOf()
+  await page.mouse.move(geo.right + 160, geo.top + 6, { steps: 10 })
+  await page.mouse.move(geo.right - 320, geo.top + 6, { steps: 10 })
+  await page.waitForTimeout(300)
+  const afterMove = await settledOf()
+  assert(
+    afterMove.w === settled.w && Math.abs(afterMove.figW - settled.figW) < 0.01,
+    `松手后移动鼠标不该再改宽度：${JSON.stringify({ settled, afterMove })}`,
+  )
+
   await ctx.close()
-  return '把手与图边齐平上下；顶部段起拖写回宽度比例'
+  return '把手与图边齐平上下；顶部段起拖写回宽度、松手即停'
 })
 
 /**
