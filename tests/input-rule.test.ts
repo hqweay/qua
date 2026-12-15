@@ -5,12 +5,12 @@
  * （散文里的 `>`、行内反引号、围栏后面跟字）。误吃比不吃贵得多——不吃只是多按一次
  * 菜单，误吃是把用户的正文变成一个他没想到的形状。
  *
- * 两个记号的**边界不同**（空格 vs Enter）不在这个文件里：判据只回答「这行是不是记号」，
- * 「什么时候问」是编辑层的事。这里只钉形状。
+ * 各记号的**边界不同**（空格／Enter／逐字第三笔）不在这个文件里：判据只回答
+ * 「这行是不是记号」，「什么时候问」是编辑层的事。这里只钉形状。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dividerMarkerOf, fenceMarkerOf, headingMarkerOf, listMarkerOf, quoteMarkerOf } from '../src/core/markdown/input-rule.ts'
+import { dividerMarkerOf, fenceMarkerOf, headingMarkerOf, immediateDividerMarkerOf, listMarkerOf, quoteMarkerOf } from '../src/core/markdown/input-rule.ts'
 
 test('标题记号：1–6 个井号才算；井号数只表示用户以为的级别', () => {
   assert.deepEqual(headingMarkerOf('#'), { hashes: 1 })
@@ -111,6 +111,18 @@ test('分割线记号：整行三个及以上同一种连字符（与粘贴解�
   assert.equal(dividerMarkerOf('___'), true)
   assert.equal(dividerMarkerOf('  ---  '), true, '记号外面可以有空白')
   assert.equal(dividerMarkerOf('\u3000---\u3000'), true, '全角空白也是空白')
+})
+
+test('分割线立即记号：逐字第三笔恰好三枚同种字符才算（问的是预期文本）', () => {
+  assert.equal(immediateDividerMarkerOf('---'), true, '第三笔落下去的预期文本')
+  assert.equal(immediateDividerMarkerOf('***'), true)
+  assert.equal(immediateDividerMarkerOf('___'), true)
+  assert.equal(immediateDividerMarkerOf('  ---'), true, '记号外面可以有空白')
+  assert.equal(immediateDividerMarkerOf('--'), false, '第二笔还不是')
+  assert.equal(immediateDividerMarkerOf('----'), false, '第四笔走 Enter 兜底的 ≥3，不归逐字这条')
+  assert.equal(immediateDividerMarkerOf('--*'), false, '必须是同一种字符')
+  assert.equal(immediateDividerMarkerOf('a--'), false, '前面有正文不是记号')
+  assert.equal(immediateDividerMarkerOf('---x'), false, '后面跟字不是记号')
 })
 
 test('分割线记号：混字符、不足三个、后面跟字都不算', () => {

@@ -158,7 +158,7 @@ import { EmbedBodies } from "./embed-bodies.ts"
 import { BlockSelection } from "./block-selection.ts"
 import { ClipboardOps } from './clipboard-ops.ts'
 import { TriggerOps } from './trigger-ops.ts'
-import { tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
+import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
   axisSlotPos,
   caretInAnyMark,
@@ -4458,13 +4458,17 @@ export class BlockEditor {
       deleteOverCaretAnchor: () => this.deleteOverCaretAnchor(),
       insertTextAtCaret: (text) => this.insertTextAtCaret(text),
       /**
-       * 输入记号（空格边界）：先同步选区再问判据 —— `beforeinput` 这一刻模型选区
-       * 通常已由 `selectionchange` 更新，但那是旁证不是保证（Chrome 在插入前后
-       * 派发顺序不稳）；同步一次是幂等的。
+       * 输入记号（空格边界认引述／行样式，逐字第三笔认分割线）：先同步选区再问
+       * 判据 —— `beforeinput` 这一刻模型选区通常已由 `selectionchange` 更新，
+       * 但那是旁证不是保证（Chrome 在插入前后派发顺序不稳）；同步一次是幂等的。
+       * 哪一笔字符问哪条判据在编辑器里分：空白走空格边界，单字符 `-`／`*`／`_`
+       * 才问分割线，其余字符在这里直接放行（不碰模型）。
        */
-      inputMarker: () => {
+      inputMarker: (data) => {
         this.syncSel()
-        return tryQuoteMarker(this) || tryStyleMarker(this)
+        if (data.trim() === '') return tryQuoteMarker(this) || tryStyleMarker(this)
+        if (data === '-' || data === '*' || data === '_') return tryImmediateDividerMarker(this, data)
+        return false
       },
       commitEdit: (id) => {
         this.commitEdit(id)

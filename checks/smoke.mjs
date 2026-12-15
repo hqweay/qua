@@ -50097,6 +50097,73 @@ await check('T519 跨块划字 ⇄ 块选区：Esc 切换/退回同一段，扩�
   return 'Esc 把跨块划字切成同批块并可原样退回；扩展不丢来路，结构写后不作废回退'
 })
 
+/**
+ * **T520：逐字打满三笔分割线字符 ⇒ 立即变分割线（不等 Enter）。**
+ *
+ * 钉三件：① 空行逐字 `---` 第三笔落下即成 `core/divider`（同一块 id、
+ * 正文清空）、光标落到它下面新留的空块；② 前面有字的行（`a--`）不转，
+ * 还是正文；③ 转换后在新块里接着打字正常进模型。
+ */
+await check('T520 逐字输入 --- 立即变分割线：第三笔即转、光标落新块；有正文的行不转', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    // reuseBlank:false：空文本默认复用空块，两行会塌成同一块
+    const first = ed.insert.insertBlockAfter(rootId, '', { reuseBlank: false })
+    const second = ed.insert.insertBlockAfter(first, '', { reuseBlank: false })
+    return { first, second }
+  })
+  const read = (id) =>
+    page.evaluate((targetId) => {
+      const ed = window.__qua.__editor
+      const b = ed.store.find(targetId)
+      return {
+        type: b?.props?._type ?? null,
+        text: (b?.content ?? [])
+          .filter((r) => r.t === 'text')
+          .map((r) => r.v)
+          .join(''),
+        caret: ed.sel?.aBlock ?? null,
+      }
+    }, id)
+  const focus = (id) => page.evaluate((targetId) => window.__qua.focusBlock(targetId, 0), id)
+
+  // ① 逐字 ---：第三笔即转（不按 Enter、不按空格）
+  await focus(ids.first)
+  await page.keyboard.type('---')
+  await page.waitForFunction(
+    (targetId) => window.__qua.__editor.store.find(targetId)?.props?._type === 'core/divider',
+    ids.first,
+    { timeout: 3000 },
+  )
+  let s = await read(ids.first)
+  assert(s.type === 'core/divider', `第三笔应立即变分割线：${JSON.stringify(s)}`)
+  assert(s.text === '', `记号本身不留正文：${JSON.stringify(s)}`)
+  assert(s.caret && s.caret !== ids.first, `光标应落到分割线下面的新块：${JSON.stringify(s)}`)
+  const caretId = s.caret
+  await page.waitForSelector(`.blk[data-block-id="${ids.first}"][data-type="core/divider"]`, { timeout: 3000 })
+
+  // ③ 转换后接着打字进新空块的模型
+  await page.keyboard.type('后续')
+  s = await read(caretId)
+  assert(s.text === '后续', `光标落点那块应接住后续输入：${JSON.stringify(s)}`)
+
+  // ② 前面有字的行不转：a-- 还是正文
+  await focus(ids.second)
+  await page.keyboard.press('End')
+  await page.keyboard.type('a--')
+  await page.waitForTimeout(250)
+  s = await read(ids.second)
+  assert(s.type === null && s.text === 'a--', `有正文的行打 -- 不应变分割线：${JSON.stringify(s)}`)
+
+  await ctx.close()
+  return '逐字 --- 第三笔即转 core/divider、光标落新块接住后续输入；a-- 不转'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

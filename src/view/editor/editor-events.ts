@@ -180,14 +180,16 @@ export interface EditorBridge {
    */
   insertTextAtCaret: (text: string) => boolean
   /**
-   * **输入记号（空格边界）**：这一行恰好是一枚完整的 markdown 记号时，把这一笔
-   * 空格吃掉、把行换成对应的骨架（当前只有引述 `>`／`》`／`＞`）。
+   * **输入记号**：这一笔落下之前问一句——空格边界认引述／行样式，单字符
+   * `-`／`*`／`_` 的第三笔认分割线。接管时把这一笔吃掉、把行换成对应骨架。
    *
-   * 判据（哪段字算记号、为什么边界是空格）见 `view/editor/input-rules.ts`；
-   * 这里只负责在**空格落下之前**问一句。返回 `true` ＝ 接管了，调用方要
-   * `preventDefault` —— 这枚空格是记号的一部分，不进正文。
+   * 判据（哪段字算记号、每条记号的边界在哪）见 `view/editor/input-rules.ts`；
+   * 这里只负责在**这一笔落下之前**把字符递过去。返回 `true` ＝ 接管了，
+   * 调用方要 `preventDefault` —— 这一笔是记号的一部分，不进正文。
+   *
+   * @param data 这一笔 `beforeinput` 的文本
    */
-  inputMarker: () => boolean
+  inputMarker: (data: string) => boolean
   /**
    * **编辑边界**：把这一行的正文当作一次改名提交（撞名则回滚并报给装配层）。
    * 只在「离开这一行」时调 —— 逐字符校验会打死输入法。
@@ -703,20 +705,20 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       return
     }
     /**
-     * **输入记号（空格边界）**：这一行恰好是一枚引述记号时，这一笔空格是记号的一部分
-     * ——吃掉它，把行换成引述容器。判据（为什么边界是空格而不是 Enter）在
-     * `view/editor/input-rules.ts`：`> ` 之后写什么都还是这条引述，等到 Enter 就晚了。
+     * **输入记号**：空格这一笔是引述／行样式记号的一部分（吃掉、换骨架）；
+     * `-`／`*`／`_` 的第三笔是分割线记号的一部分（吃掉、换成分割线）。
+     * 每条记号的边界为什么不同在 `view/editor/input-rules.ts`。
      *
-     * ⚠️ 只认空白：`>` 后面跟别的字是正文（有人在笔记里写 markdown 语法）。空白用
-     *    `trim` 判，不区分半角与全角空格——两者落在记号外面都是空白。
+     * ⚠️ `>` 后面跟别的字是正文（有人在笔记里写 markdown 语法），空格那一笔
+     *    只有在整行恰好是记号时才被吃——判据在编辑器侧，这里只递字符。
      * ⚠️ 组合期不碰：拦掉 `beforeinput` 会打断输入法。
      */
     if (
       !br.composing() &&
       e.inputType === 'insertText' &&
       e.data != null &&
-      e.data.trim() === '' &&
-      br.inputMarker()
+      (e.data.trim() === '' || e.data.length === 1) &&
+      br.inputMarker(e.data)
     ) {
       e.preventDefault()
       return

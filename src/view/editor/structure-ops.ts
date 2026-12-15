@@ -93,9 +93,10 @@ export class StructOps {
      */
     if (tryFenceMarker(this.ed, id, offset)) return
     /**
-     * **分割线记号（Enter 边界）**：这一行恰好是 `---`／`***`／`___` ⇒ 换成分割线、
-     * 光标落到下面新留的空行，不按「拆成两行」处理。边界与围栏同为 Enter：末尾
-     * 还能继续补同一个字符，只有回车宣告这一行写完。
+     * **分割线记号（Enter 兜底）**：这一行恰好是 `---`／`***`／`___`（≥3）
+     * ⇒ 换成分割线、光标落到下面新留的空行，不按「拆成两行」处理。逐字打的
+     * 路径上第三笔已在 `beforeinput` 转走（见 `tryImmediateDividerMarker`）；
+     * 走到这里的只剩整串到达的行。围栏仍是纯 Enter 边界：它后面还能跟语言。
      */
     if (tryDividerMarker(this.ed, id, offset)) return
     /**

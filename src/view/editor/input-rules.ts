@@ -1,6 +1,6 @@
 /**
- * **输入规则的落点**：两个边界（空格／Enter）各自问一句「这一行是不是一枚记号」，
- * 是就吃掉记号、把这一行换成对应的骨架。
+ * **输入规则的落点**：几个边界（空格／Enter／分割线的第三笔）各自问一句
+ * 「这一行是不是一枚记号」，是就吃掉记号、把这一行换成对应的骨架。
  *
  * 判据（哪段字算记号）住在 `core/markdown/input-rule.ts`；这里只管判据之外的处境
  * 与一次写入：
@@ -29,6 +29,7 @@ import {
   canConvertBlockType,
   dividerMarkerOf,
   fenceMarkerOf,
+  immediateDividerMarkerOf,
   hasBody,
   insertSiteOf,
   hasLiveChildren,
@@ -201,24 +202,17 @@ export function tryFenceMarker(ed: BlockEditor, id: string, offset: number): boo
 }
 
 /**
- * Enter 边界：这一行恰好是一枚分割线记号 ⇒ 把这一行换成分割线，光标落到它下面的空行。
- *
- * 为什么边界是 **Enter**：`---` 后面还能再补一个 `-`（`----` 一样是分割线），
- * 敲满三笔就变身会让第四笔打进一个没有正文的块里；Enter 才是「这一行写完了」。
+ * 把这一行换成分割线、下面补一个空块接光标（Enter 兜底与逐字第三笔共用这一笔写入）。
  *
  * 打一枚分割线记号是「这里分隔一下」，不是「给这条线起名」⇒ 光标不该留在说明格里，
  * 所以落点要自己留：原行换成分割线、下面补一个空块接光标——与 `insertTypedAfter`
- * 的「有内容」那一支同形（用户按的是一次回车，两笔写入共用一笔撤销）。
+ * 的「有内容」那一支同形（两笔写入共用一笔撤销）。
  *
  * section 根没有兄弟位（`insertSiteOf` 只给首子位），而分割线不收子块 ⇒ 不转，
- * 返回 `false` 让普通的拆块继续——转过去光标就没有落点了。
+ * 返回 `false`——转过去光标就没有落点了。
  */
-export function tryDividerMarker(ed: BlockEditor, id: string, offset: number): boolean {
-  const b = markerHostOf(ed, id)
-  if (!b) return false
-  if (!dividerMarkerOf(plainText(b.content))) return false
-  if (offset !== plainLen(b.content)) return false
-  const loc = locate(ed.doc, id)
+function convertToDivider(ed: BlockEditor, b: Block): boolean {
+  const loc = locate(ed.doc, b.id)
   if (!loc) return false
   const site = insertSiteOf(loc, { blank: false })
   if (!site || site.kind !== 'after') return false
@@ -239,4 +233,38 @@ export function tryDividerMarker(ed: BlockEditor, id: string, offset: number): b
   }
   ed.structTail({ id: empty.id, off: 0 })
   return true
+}
+
+/**
+ * Enter 兜底：这一行恰好是一枚分割线记号（≥3）⇒ 换成分割线，光标落到它下面的空行。
+ *
+ * 逐字打的路径上第三笔已被 `tryImmediateDividerMarker` 吃掉；走到这里的只剩
+ * 整串一次到达的行（一次插入多字符、或更长的连写已在行里）。
+ */
+export function tryDividerMarker(ed: BlockEditor, id: string, offset: number): boolean {
+  const b = markerHostOf(ed, id)
+  if (!b) return false
+  if (!dividerMarkerOf(plainText(b.content))) return false
+  if (offset !== plainLen(b.content)) return false
+  return convertToDivider(ed, b)
+}
+
+/**
+ * 逐字第三笔：这一笔落下去整行恰好是三枚同种分割线字符 ⇒ 吃掉这一笔、
+ * 把这一行换成分割线，光标落到它下面的空块（与 Enter 兜底同一笔写入）。
+ *
+ * 问的是**预期文本**（现有正文＋这一笔）：这一笔还没进模型，问模型里的
+ * `--` 永远答不上。光标必须在行尾且选区折叠——行中间补第三笔不是在写记号。
+ *
+ * @param data 这一笔 `beforeinput` 的文本（调用方已过滤为单字符）
+ * @returns 接管了才 `true`（调用方要吃掉这一笔输入）
+ */
+export function tryImmediateDividerMarker(ed: BlockEditor, data: string): boolean {
+  const s = ed.sel
+  if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
+  const b = markerHostOf(ed, s.aBlock)
+  if (!b) return false
+  if (s.aOff !== plainLen(b.content)) return false
+  if (!immediateDividerMarkerOf(plainText(b.content) + data)) return false
+  return convertToDivider(ed, b)
 }

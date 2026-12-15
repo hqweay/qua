@@ -11,7 +11,9 @@
  * 只有按 Enter 才宣告「语言记号到此为止」。所以：
  *
  *   · `quoteMarkerOf` 由**空格**边界调用（空格被吃掉，光标进引述首行）；
- *   · `fenceMarkerOf` 由 **Enter** 边界调用（Enter 不再拆块，光标进代码岛）。
+ *   · `fenceMarkerOf` 由 **Enter** 边界调用（Enter 不再拆块，光标进代码岛）；
+ *   · `immediateDividerMarkerOf` 由**逐字输入的第三笔**调用（这一笔被吃掉、
+ *     光标落到新留的空块）；`dividerMarkerOf`（≥3）留作 Enter 兜底。
  *
  * 合成一个「敲完记号就变」的函数，会让 ` ``` ` 一敲完就变成代码块——用户再也没机会
  * 写语言。这不是实现细节，是记号本身的语法长度不同。
@@ -109,9 +111,9 @@ export function fenceMarkerOf(text: string): FenceMarker | null {
 /**
  * 这一行是不是**一枚分割线记号**：整行只有三个及以上同一种 `-`／`*`／`_`。
  *
- * 边界是 **Enter**，不是最后一笔：`---` 后面还能再补 `-`（`----` 同样是分割线），
- * 敲到第三笔就变身会让第四笔落在没有正文的行里；只有 Enter 才宣告「这一行到此为止」。
- * 与围栏同一条理由（见文件头），与引述（空格即完整）相反。
+ * 这是 **Enter 兜底**的判据（≥3）：逐字打的路径上第三笔已被
+ * `immediateDividerMarkerOf` 吃掉；整串一次到达的行（一次插入多字符、
+ * 或更长的连写已在行里）靠这条在 Enter 时收口。
  *
  * 只认**整行**：`--- 一句话` 是散文里的连字符，不是分割线。带空格的 `- - -` 收不到——
  * 第一笔空格会被列表记号（`- `）先吃掉，那条规则在前，这里不另立一套。
@@ -121,4 +123,15 @@ export function fenceMarkerOf(text: string): FenceMarker | null {
  */
 export function dividerMarkerOf(text: string): boolean {
   return /^([-*_])\1{2,}$/.test(text.trim())
+}
+
+/**
+ * **逐字输入**时，敲完这一笔之后整行是不是恰好三枚同种分割线字符。
+ *
+ * 入参是「现有正文 + 这一笔」组成的**预期文本**（这一笔还没落进模型时
+ * 就要判，所以不能拿模型里现成的 `--` 问）。恰好三笔：逐字打 `----`
+ * 时第三笔已经转成分割线，第四笔落进新空块的行首——不再判它。
+ */
+export function immediateDividerMarkerOf(text: string): boolean {
+  return /^([-*_])\1{2}$/.test(text.trim())
 }
