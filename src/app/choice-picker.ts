@@ -10,7 +10,7 @@
  */
 import { allChoicesOf, choiceColorCss, ICON_PROP, cardinalityOf, choicesOf, prop, type Block, type PropChoice } from '../core/index.ts'
 import { t } from '../core/infra/msg.ts'
-import { termsMatch } from '../core/search/query.ts'
+import { fullNamePinyinEquals, nameTermsMatch } from '../core/search/pinyin-match.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../ui/overlay/layers.ts'
 
 export interface ChoicePickerOpts {
@@ -57,7 +57,7 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
 
   const rows = (): Row[] => {
     const visible = choices
-      .filter((c) => query === '' || termsMatch(labelOf(c), query))
+      .filter((c) => query === '' || nameTermsMatch(labelOf(c), query))
       .map((c) => {
         const icon = iconOf(c)
         const tint = choiceColorCss(c)
@@ -74,6 +74,8 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
     // 活着的同名项已在列表里 ⇒ 不选它却给「新建」，等于制造第二个同名身份
     const exact = allChoicesOf(o.def).find((c) => c.label.trim() === name)
     if (exact && exact.deleted !== true) return visible
+    // 拼音全称已是某选项的名字（`rb` = 日本的完整首字母）⇒ 同理不给新建行（与字面同名同待遇）
+    if (choices.some((c) => fullNamePinyinEquals(labelOf(c), name))) return visible
     return [
       ...visible,
       {

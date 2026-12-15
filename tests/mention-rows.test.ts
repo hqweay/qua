@@ -343,6 +343,30 @@ test('兼位的页+标签不被 `@` 当成纯标签丢掉；最近选中时读�
   assert.deepEqual(recent[0]?.pick, { kind: 'page', id: 'both', name: 'Prompt' })
 })
 
+test('拼音多词跨来源：`zc rb` 在 @ 里命中「名＋属性」同一块；`rb` 不给新建页行', () => {
+  const def = b('def1', '', { props: { _aliases: ['类型'] } })
+  // 属性投影要认出定义块的 kind：searchSourcesOf 按 _kind 分派，缺 _kind 时按 text 档同样读得出
+  const target = b('zc-block', '战车椅子', { props: { [def.id]: '日本' } })
+  const jpPage = b('jp-page', '描述', { props: { _aliases: ['日本'], _lists: ['page'] } })
+  const forest = [def, target, jpPage]
+
+  const cross = rowsOf(forest, 'zc rb')
+  assert.ok(
+    cross.some((r) => r.pick?.kind === 'block' && r.pick.id === 'zc-block'),
+    `zc（正文）＋ rb（属性）应命中同一块：${JSON.stringify(cross.map((r) => r.id))}`,
+  )
+
+  const byPinyin = rowsOf(forest, 'rb')
+  assert.ok(
+    byPinyin.some((r) => r.pick?.kind === 'page' && r.pick.id === 'jp-page'),
+    'rb 应按拼音命中「日本」页',
+  )
+  assert.ok(
+    !byPinyin.some((r) => r.pick?.kind === 'newPage'),
+    '拼音全称已有同名页 ⇒ 不给「新建页面 rb」行（防误建）',
+  )
+})
+
 test('空查询：最近选中的页只给一条身份行，不再按描述另落一份块行', () => {
   const page = b('pg', '描述', { props: { _aliases: ['Prompt'], _lists: ['page'] } })
   const plain = b('p', '正文')

@@ -47,8 +47,9 @@ export interface TokenizedText {
   pinyin: string
 }
 
-/** 音节切法固定在这里：换选项（v、去调、非中文）就是换索引口径，版本号必须一起动 */
-const PINYIN_OPTS: Record<string, unknown> = {
+/** 音节切法固定在这里：换选项（v、去调、非中文）就是换索引口径，版本号必须一起动。
+ * 导出给同步拼音谓词（`pinyin-match.ts`）复用——索引与候选面必须同一种切法，不然同词两答。 */
+export const PINYIN_OPTS: Record<string, unknown> = {
   toneType: 'none',
   type: 'array',
   nonZh: 'removed',

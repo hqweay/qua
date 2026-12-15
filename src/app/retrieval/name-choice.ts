@@ -39,6 +39,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { markTerms } from '../../core/search/query.ts'
+import { fullNamePinyinEquals } from '../../core/search/pinyin-match.ts'
 import { matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 
@@ -303,7 +304,15 @@ export function createNameChoice(
     // 「新建」行：tag 源默认有；pageOrTag 源由调用方显式开（归属入口按名新建）。
     // 其余来源仍是选已有，不该顺手造身份。
     const trimmed = query.trim()
-    const exact = want !== '' && blocks.some((b) => addressesOf(b).includes(want))
+    /* 字面 exact 或拼音全称 exact（`rb` = 日本完整首字母）都算「点了名」⇒ 不给新建行：
+       用户打的正是已有名字的完整读音，Enter 应选已有，不是新建一个空名 */
+    const exact =
+      want !== '' &&
+      blocks.some(
+        (b) =>
+          addressesOf(b).includes(want) ||
+          fullNamePinyinEquals(primaryAliasOf(b) || displayNameOf(b), query),
+      )
     const page = pageForName(forest, trimmed)
     const canCreate =
       kind === 'tag' ? opts.allowCreate !== false : kind === 'pageOrTag' && opts.allowCreate === true

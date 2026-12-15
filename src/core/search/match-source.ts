@@ -25,8 +25,10 @@
 import type { Block } from '../model/model.ts'
 import { aliasesOf } from '../model/model.ts'
 import { aliasLeaf, displayNameOf, normalizeAlias } from '../identity/alias.ts'
+import { searchSourcesOf } from './document.ts'
 import { sourceTextsOf } from './rows.ts'
 import { parseFtsRowKey, type FtsSource } from './sources.ts'
+import { nameTermsMatch, pinyinTermHit, sourcesTermsMatch } from './pinyin-match.ts'
 import { scanTerms } from './query.ts'
 
 /** 按 id 找块：`kb.get` 走索引表（O(1)），不要传「遍历森林」的实现 */
@@ -70,11 +72,26 @@ export function matchSourcesOf(
     const parsed = parseFtsRowKey(row.key)
     if (!parsed || parsed.blockId !== blockId) continue
     const low = row.text.toLowerCase()
+    /** `terms` 只报**字面**命中的词（高亮与「拼音命中」徽标判据靠它分家）；来源成立可走发音。 */
     const hit = terms.filter((t) => low.includes(t))
-    if (hit.length === 0) continue
+    if (hit.length === 0 && !terms.some((t) => pinyinTermHit(row.text, t))) continue
     out.push({ source: parsed.source, text: row.text, terms: hit })
   }
   return out
+}
+
+/**
+ * 块文档命中：查询词在这一块的**任一来源**里字面或发音成立（词可跨来源）。
+ * 候选面（`@` 正文组等）与扫描降级用同一份判据（`searchSourcesOf` 投影）；
+ * `exclude` 排除的来源不参与（如锚定标签是上下文而非候选属性时）。
+ */
+export function blockTermsMatch(
+  b: Block,
+  find: FindBlock,
+  query: string,
+  exclude?: ReadonlySet<FtsSource>,
+): boolean {
+  return sourcesTermsMatch(searchSourcesOf(b, find), query, exclude)
 }
 
 /**
@@ -109,11 +126,13 @@ export interface MatchedName {
 export function matchedNameOf(b: Block, term: string): MatchedName | null {
   const terms = scanTerms(term)
   if (terms.length === 0) return null
-  /** 同一个名字里**全部**出现才算命中（不跨别名凑词） */
+  /** 同一个名字里**全部**成立才算命中（不跨别名凑词） */
   const hit = (name: string): boolean => {
     const low = name.toLowerCase()
     return terms.every((t) => low.includes(t))
   }
+  /** 发音遍：每词字面或发音（`nameTermsMatch`），仍只认同一个名字 */
+  const pinyinHit = (name: string): boolean => nameTermsMatch(name, term)
   const want = normalizeAlias(term)
   const primary = displayNameOf(b)
   /**
@@ -130,9 +149,20 @@ export function matchedNameOf(b: Block, term: string): MatchedName | null {
   }
   if (primary !== '' && hit(primary)) return { text: primary, isPrimary: true }
   const alias = aliasesOf(b).find((a) => hit(normalizeAlias(a)))
-  if (!alias) return null
-  const leaf = aliasLeaf(alias)
-  return { text: hit(leaf) ? leaf : alias.trim(), isPrimary: false }
+  if (alias !== undefined) {
+    const leaf = aliasLeaf(alias)
+    return { text: hit(leaf) ? leaf : alias.trim(), isPrimary: false }
+  }
+  /**
+   * 发音遍补位：字面一遍全部落空才走到这里——既有字面优先级原样保住，
+   * 拼音命中只补「名字读对了、字没打对」的缺口；命中名仍是那个真名字，
+   * 行显示与 anchor 的既有后果照常成立（高亮没有字面可标，照旧不标）。
+   */
+  if (primary !== '' && pinyinHit(primary)) return { text: primary, isPrimary: true }
+  const pinyinAlias = aliasesOf(b).find((a) => pinyinHit(normalizeAlias(a)))
+  if (pinyinAlias === undefined) return null
+  const pinyinLeaf = aliasLeaf(pinyinAlias)
+  return { text: pinyinHit(pinyinLeaf) ? pinyinLeaf : pinyinAlias.trim(), isPrimary: false }
 }
 
 

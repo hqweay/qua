@@ -13,6 +13,7 @@ import { charsOf, hasHan, latinRuns } from './tokenizer.ts'
 import { isPropDefBlock, type Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import { searchSourcesOf } from './document.ts'
+import { sourcesTermsMatch, termsOf } from './pinyin-match.ts'
 
 /** FTS5 字符串字面量：引号内的 `"` 要翻倍，否则查询语法会当场报错 */
 function q(s: string): string {
@@ -153,18 +154,11 @@ export function compileMatch(input: string): string | null {
 }
 
 /**
- * 扫描降级用的词项：与 FTS 的召回口径尽量对齐（每个空白词都要出现）。
- *
- * 为什么不做拼音：扫描要在每次按键上跑一遍全库，逐块算拼音会把「降级」变成更慢。
- * 拼音只在 FTS 就绪时可用；web 宿主因此只保证文本子串（明确的功能降级）。
+ * 查询词项（NFKC → 小写 → 空白切分）：拆法只有一份（`termsOf`），扫描、高亮、
+ * 候选面与拼音谓词都从这里拿词。拼音与否不在拆法里——判据层（`sourcesTermsMatch` 等）决定。
  */
 export function scanTerms(input: string): string[] {
-  return input
-    .normalize('NFKC')
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
+  return termsOf(input)
 }
 
 
@@ -183,18 +177,11 @@ export function termsMatch(text: string, input: string): boolean {
 }
 
 /**
- * 扫描时这一块的可搜文本：**与 FTS 同一份检索文档**，摊平成一根串做子串匹配。
- *
- * 为什么不再只补标签：索引未就绪时用户搜的是同一个库，不该因为「FTS 还没建好」
- * 就少掉别名、属性值、引用目标名、锚文本和文件名。来源顺序与 FTS 行一致，
- * 摊平只影响匹配方式，不影响「哪些来源算可搜」。
+ * 扫描时这一块的可搜文本判定：**与 FTS 同一份检索文档**（`searchSourcesOf`），
+ * 每词在任一来源里字面或发音成立（`sourcesTermsMatch`）——与 FTS 词级组同义，
+ * 只是没有 BM25 排序。来源顺序与 FTS 行一致，分开判定不影响「哪些来源算可搜」，
+ * 还免去了摊平拼接时跨来源边界凑出假子串的问题。
  */
-function scanTextOf(b: Block, byId: ReadonlyMap<string, Block>): string {
-  return searchSourcesOf(b, (id) => byId.get(id))
-    .map((x) => x.text)
-    .join(' ')
-    .replace(/\n/g, ' ')
-}
 
 /** 扫描替身：返回命中的块 id（森林先序，与查询的缺省顺序同一口径） */
 export function scanSearch(roots: readonly Block[], input: string, limit: number): string[] {
@@ -209,9 +196,9 @@ export function scanSearch(roots: readonly Block[], input: string, limit: number
   walkForest(roots, (b, ctx) => {
     // 属性定义的子树是「这栏能选什么」，不是内容行（与查询求值同一口径）
     if (ctx.path.slice(0, -1).some(isPropDefBlock)) return
-    const text = scanTextOf(b, byId).toLowerCase()
-    if (text === '') return
-    if (!terms.every((t) => text.includes(t))) return
+    const sources = searchSourcesOf(b, (id) => byId.get(id))
+    if (sources.length === 0) return
+    if (!sourcesTermsMatch(sources, input)) return
     out.push(b.id)
     return out.length >= limit ? false : undefined
   })

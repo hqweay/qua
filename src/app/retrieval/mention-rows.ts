@@ -9,9 +9,9 @@
  * 或带地址的普通块（块组内排在正文命中之前）；**正文**里有它 ⇒ 块。
  * 「有没有名字」看的是**地址**（`_aliases`），不是页露面——页只是块的一种渲染。
  *
- * **词法只有一份**：按空白切词、全部出现（AND，`scanTerms`/`termsMatch`），
- * 与全局搜索同一个意思。行里的 `parts` 标出每个命中——候选行必须自证为什么命中，
- * 否则用户得打开每一行去确认。
+ * **词法只有一份**：按空白切词、全部成立（AND），名字走 `matchedNameOf`、
+ * 块走检索文档判据（每词在任一来源字面或发音成立），与全局搜索同一个意思。
+ * 行里的 `parts` 标出每个字面命中——候选行必须自证为什么命中，否则用户得打开每一行去确认。
  *
  * ⚠️ 线性扫：接口保持 `query => Row[]`，接全文索引时换这一个函数，浮层与落点都不动。
  * ⚠️ 身份块不进「块」这一栏：标签的正文就是它的名字、日记的正文是那天的描述，
@@ -33,8 +33,9 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { TRIGGER_QUERY_MAX } from '../../core/infra/trigger.ts'
-import { highlightSnippet, markTerms, termsMatch } from '../../core/search/query.ts'
-import { matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
+import { highlightSnippet, markTerms } from '../../core/search/query.ts'
+import { blockTermsMatch, matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
+import { fullNamePinyinEquals } from '../../core/search/pinyin-match.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
 /** 每组最多列这么多：`@` 空查询就是「全部」，没有上限的话浮层永远滚不到底 */
@@ -167,6 +168,12 @@ function pageRowOf(b: Block, raw: string, named: MatchedName, forest: readonly B
 function newPageRowOf(raw: string, forest: readonly Block[], altHint?: string): Row | null {
   if (raw === '') return null
   if (findByAlias(forest, raw, (b) => hasList(b, 'page'))) return null
+  /* 拼音全称已是某页的名字（`rb` = 日本的完整首字母）⇒ 输入指的是已有页，不给「新建页面」行 */
+  let pinyinExact = false
+  walkForest(forest, (b) => {
+    if (!pinyinExact && hasList(b, 'page') && fullNamePinyinEquals(displayNameOf(b), raw)) pinyinExact = true
+  })
+  if (pinyinExact) return null
   const existing = findByAlias(forest, raw)
   return {
     id: `retrieval/newPage/${raw}`,
@@ -217,6 +224,11 @@ export function pagePickerRows(query: string, deps: PagePickerDeps): Row[] {
 export function mentionRows(query: string, deps: MentionDeps): Row[] {
   const raw = query.trim().slice(0, TRIGGER_QUERY_MAX)
   const forest = deps.forest()
+  /** 块文档判定要按 id 现算名（标签/属性投影）：先收一张查找表，避免逐块扫森林 */
+  const byId = new Map<string, Block>()
+  walkForest(forest, (b) => {
+    byId.set(b.id, b)
+  })
   const pages: Row[] = []
   const namedBlocks: Row[] = []
   const textBlocks: Row[] = []
@@ -291,9 +303,10 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
       }
     }
     if (text.trim() === '') return
-    // 多词是 AND（与全局搜索/扫描同一份语义）：空格不再被当成字面字符。
-    // 过滤仍走 `plainText`（匹配语义）；**行显示**换呈现投影，引用锚文本才不会丢。
-    if (!termsMatch(text, raw)) return
+    // 多词是 AND（与全局搜索/扫描同一份语义）：每词在块文档的任一来源里字面或发音成立
+    // （如名字命中 `zc` ＋ 属性命中 `rb`），空格不再被当成字面字符。
+    // **行显示**走呈现投影，引用锚文本才不会丢。
+    if (!blockTermsMatch(b, (id) => byId.get(id), raw)) return
     if (!room(textBlocks.length, b.id)) return
     const shownText = summaryText(b.content, (id) => findInForest(forest, id))
     textBlocks.push({

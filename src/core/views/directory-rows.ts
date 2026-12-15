@@ -20,7 +20,7 @@ import type { Block } from '../model/model.ts'
 import type { FindBlock } from '../relations/ref.ts'
 import { blockLabel } from '../relations/ref.ts'
 import { matchedNameOf } from '../search/match-source.ts'
-import { termsMatch } from '../search/query.ts'
+import { nameTermsMatch } from '../search/pinyin-match.ts'
 
 /** 目录行的最小形状；`BelongsRow` 结构性满足，不必在这里依赖 hierarchy。 */
 export interface DirectoryRowLike {
@@ -46,7 +46,7 @@ export function filterDirectoryRows<T extends DirectoryRowLike>(
 ): T[] {
   if (query.trim() === '') return rows.slice()
   return rows.filter(
-    (row) => matchedNameOf(row.block, query) !== null || termsMatch(blockLabel(row.block, find), query),
+    (row) => matchedNameOf(row.block, query) !== null || nameTermsMatch(blockLabel(row.block, find), query),
   )
 }
 

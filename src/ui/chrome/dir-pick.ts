@@ -8,7 +8,7 @@
  * 长度阈值（「超过 N 条才切搜索」）会让同一个值因数量变成两种交互，判据不稳，故不设。
  *
  * 交互只有一份，与属性选值浮层（`app/choice-picker.ts`）同族：
- *   · 本地过滤用 `termsMatch`（空白切词多词 AND），经 `onQuery` 喂回去——
+ *   · 本地过滤用名字级谓词（空白切词多词 AND，每词字面或发音），经 `onQuery` 喂回去——
  *     Layers 内置的整串子串过滤搜不了「项目 计」这样的多词查询；
  *   · 当前值那一行带「当前」徽标；不可选的候选（如卡片的多值分组键）**禁用但留着**，
  *     理由在标签里，不藏掉；
@@ -17,7 +17,7 @@
  */
 import { t } from '../../core/infra/msg.ts'
 import { matchingNameOf } from '../../core/search/name-match.ts'
-import { termsMatch } from '../../core/search/query.ts'
+import { nameTermsMatch } from '../../core/search/pinyin-match.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { Layers, Row } from '../overlay/layers.ts'
 
@@ -100,7 +100,7 @@ export function openDirMenuAsChild(layers: Layers, o: DirPickRequest): void {
  * 某个搜索名命中 ⇒ 返回它（行上要露面自证）；只命中显示面 ⇒ `null`。
  */
 export function dirMatchedName(op: DirOption, query: string): string | null {
-  if (termsMatch(`${op.label} ${op.hint ?? ''}`, query)) return null
+  if (nameTermsMatch(`${op.label} ${op.hint ?? ''}`, query)) return null
   return matchingNameOf(op.names ?? [], query)
 }
 
@@ -109,7 +109,7 @@ function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
   return (q: string): Row[] => {
     const query = q.trim()
     return o.options
-      .filter((op) => query === '' || termsMatch(`${op.label} ${op.hint ?? ''}`, query) || dirMatchedName(op, query) !== null)
+      .filter((op) => query === '' || nameTermsMatch(`${op.label} ${op.hint ?? ''}`, query) || dirMatchedName(op, query) !== null)
       .map((op) => {
         // 命中的搜索名不是显示名时露到行尾：行上若只剩主名，用户看不出为什么留下
         const matched = query === '' ? null : dirMatchedName(op, query)

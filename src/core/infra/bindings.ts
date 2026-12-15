@@ -17,6 +17,7 @@ import { t, type MsgId } from './msg.ts'
 import { CODE_LANG_DECLS, MERMAID_TEMPLATE, codeLangLabel } from './code-lang.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
 import type { ActsOn } from './ports.ts'
+import { fieldsTermsMatch } from '../search/pinyin-match.ts'
 
 export type BindingKind = 'keymap' | 'menu' | 'slash' | 'selection'
 export type Layer = 'core' | 'plugin' | 'user'
@@ -892,11 +893,10 @@ export function resolveBindings(kind: BindingKind, ctx: CtxKeys, opts: ResolveOp
   let out = [...byKey.values()].filter((b) => whenOk(b, ctx))
   if (opts.prefix) out = out.filter((b) => (b.group ?? '').startsWith(opts.prefix!))
   if (opts.query) {
-    const q = opts.query.toLowerCase()
-    out = out.filter((b) => {
-      const hay = [b.label ?? '', b.command ?? b.submenu ?? '', ...(b.keywords ?? [])].join(' ').toLowerCase()
-      return hay.includes(q)
-    })
+    // 多词 AND、每词在任一字段里字面或发音成立（与全站候选面同一词法）——
+    // 整串子串会让斜杠里搜「插入 块」这样的多词直接假零
+    const q = opts.query
+    out = out.filter((b) => fieldsTermsMatch([b.label ?? '', b.command ?? b.submenu ?? '', ...(b.keywords ?? [])], q))
   }
   out.sort(
     (a, b) =>
@@ -1011,9 +1011,11 @@ export function keymapSettingsRows(): KeymapSettingsRow[] {
 export function matchKeySettingsRow(row: KeymapSettingsRow, query: string, isMac: boolean): boolean {
   const q = query.trim().toLowerCase()
   if (q === '') return true
-  const hay = [row.title, row.command, ...row.keywords]
-  for (const k of row.keys) hay.push(k, keyLabel(k, isMac))
-  return hay.join('\n').toLowerCase().includes(q)
+  // 名字侧（标题/命令/keywords）走候选面谓词（多词 AND＋发音）；键位形是符号串，保持整串字面
+  if (fieldsTermsMatch([row.title, row.command, ...row.keywords], query)) return true
+  const chords: string[] = []
+  for (const k of row.keys) chords.push(k, keyLabel(k, isMac))
+  return chords.join('\n').toLowerCase().includes(q)
 }
 
 /** 给「Inspect Context Keys」用：把 ctx 里被绑定表引用到的键标出来 */

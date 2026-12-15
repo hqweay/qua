@@ -261,6 +261,18 @@ test('⑧ tag 会话的既有形状不因泛化而丢（tags 表、pageFor、tag
   assert.equal(choice.tagById('a')?.id, 'a')
 })
 
+test('拼音全称命中已有标签 ⇒ 不给新建行；部分拼音保持新建行在册', () => {
+  const forest = [tag('jp', ['日本']), tag('other', ['places'])]
+  const choice = createTagChoice(forest)
+
+  const full = choice.rows('rb')
+  assert.deepEqual(labels(tagRows(full)), ['#日本'], 'rb 只按发音命中日本标签')
+  assert.ok(!full.some((r) => r.pick?.kind === 'newTag'), '完整读音已是现名 ⇒ 新建行抑制（与字面 exact 同待遇）')
+
+  const partial = choice.rows('r')
+  assert.ok(partial.some((r) => r.pick?.kind === 'newTag'), '部分拼音（r）不是全称 ⇒ 新建行照旧在册')
+})
+
 test('⑨ 白名单的软档：空查询只列域内（默认范围），一输入就搜全库、域内命中在前', () => {
   const forest = [item('a1', 'Apple'), item('b1', 'Banana'), item('c1', 'Cherry')]
   const scope = new Set(['b1'])

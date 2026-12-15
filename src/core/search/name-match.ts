@@ -9,12 +9,13 @@
  * 之外还有一组搜索名（全部别名）时，过滤与「命中的是哪个名字」都只认这一份——
  * 只认显示名等于只认主别名，副别名写得进去却搜不到。
  */
-import { scanTerms, termsMatch } from './query.ts'
+import { nameTermsMatch } from './pinyin-match.ts'
+import { scanTerms } from './query.ts'
 
 export function matchingNameOf(names: readonly string[], input: string): string | null {
   if (scanTerms(input).length === 0) return null
   for (const name of names) {
-    if (termsMatch(name, input)) return name
+    if (nameTermsMatch(name, input)) return name
   }
   return null
 }

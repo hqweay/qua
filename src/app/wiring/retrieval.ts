@@ -30,6 +30,7 @@ import type { TriggerQuery } from '../../view/editor/editor-events.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { t } from '../../core/infra/msg.ts'
+import { nameTermsMatch } from '../../core/search/pinyin-match.ts'
 import { aiRecipeLabel, allAiRecipes, enabledAiRecipes } from '../../core/ai/recipe.ts'
 
 /** 被否掉的触发出现：Esc／点外关掉浮层后字还留着，判定再认出这一次就不弹 */
@@ -218,7 +219,7 @@ const slashAutomationEntries = (query: string): SlashAutomationEntry[] => {
   const q = query.trim().toLowerCase()
   return projectManualAutomations(kb, caretBlockId, targetIds, caretBlockId, todayISO())
     .filter((e) => pins.includes(e.automationId))
-    .filter((e) => q === '' || e.title.toLowerCase().includes(q))
+    .filter((e) => q === '' || nameTermsMatch(e.title, query))
     .map((e) => ({
       automationId: e.automationId,
       label: e.title,

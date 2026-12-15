@@ -23,8 +23,8 @@ import {
   type Block,
 } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
-import { highlightSnippet, markTerms, termsMatch } from '../../core/search/query.ts'
-import { matchedNameOf } from '../../core/search/match-source.ts'
+import { highlightSnippet, markTerms } from '../../core/search/query.ts'
+import { blockTermsMatch, matchedNameOf } from '../../core/search/match-source.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
 /** 一组最多列这么多：一个词的正文命中可能成百上千 */
@@ -87,8 +87,8 @@ export function runTargetRows(deps: RunTargetRowsDeps): (query: string) => Row[]
         if (textHits >= CAP) break
         if (hasList(b, 'page') || hasList(b, 'tag') || isAddressable(b)) continue
         const text = plainText(b.content)
-        // 过滤仍走 `plainText`（匹配语义）；行显示走呈现投影，引用锚文本才不会丢。
-        if (text.trim() === '' || !termsMatch(text, raw)) continue
+        // 块文档判据（每词任一来源字面/发音）；行显示走呈现投影，引用锚文本才不会丢。
+        if (text.trim() === '' || !blockTermsMatch(b, find, raw)) continue
         textHits++
         const shown = summaryText(b.content, find)
         rows.push(rowOf(b, snippet(shown), highlightSnippet(shown, raw, 72), 'pick/3-text', trailOf(b)))

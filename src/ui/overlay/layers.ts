@@ -13,7 +13,7 @@ import { COLOR_SLOTS, type ColorAxis, type ColorSlot } from '../../core/model/ru
 import { DECL_BY_NAME, type CommandDecl } from '../../core/commands/index.ts'
 // ⚠️ 三个收敛点之三：UI 组件的文案一律走 t
 import { t } from '../../core/infra/msg.ts'
-import { termsMatch } from '../../core/search/query.ts'
+import { fieldsTermsMatch } from '../../core/search/pinyin-match.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { SelectionBarOwner } from './selection-bar-owner.ts'
@@ -883,12 +883,12 @@ export class Layers {
       return
     }
     const s = q.trim().toLowerCase()
-    // 词法与全站候选面同一份（`termsMatch`：空白切词、多词 AND）：整串子串会让
+    // 词法与全站候选面同一份（多词 AND，每词在任一字段里字面或发音成立）：整串子串会让
     // 「项目 计」在任何内置过滤菜单上假零结果；`search` 是不显示的搜索名（别名）。
     level.rows =
       s === ''
         ? level.allRows
-        : level.allRows.filter((r) => termsMatch(`${r.label} ${r.hint ?? ''} ${r.command ?? ''} ${r.search ?? ''}`, q))
+        : level.allRows.filter((r) => fieldsTermsMatch([r.label, r.hint ?? '', r.command ?? '', r.search ?? ''], q))
     level.active = 0
     this.renderRows(level)
   }
@@ -2291,12 +2291,12 @@ export function paletteRows(
   // 投影行（如自动化）与静态声明同一张列表、同一个过滤与排序——投影不是第二张命令表。
   // `searchOnly` 行只在有查询词时出现：未固定的动作不铺在浏览列表里，但按名字仍搜得到。
   const extra = (opts.extra ?? []).filter((r) =>
-    q === '' ? !r.searchOnly : r.label.toLowerCase().includes(q),
+    q === '' ? !r.searchOnly : fieldsTermsMatch([r.label, r.hint ?? '', r.search ?? ''], q),
   )
   const rest = [...visibleDecls
     // 召回面：标题＋命令名＋搜索别名（keywords 一直在册却只在斜杠菜单里用——
-    // 「加粗/bold」搜不到是同一条召回的两个面，这里收掉这个不对称）
-    .filter((d) => q === '' || `${d.title} ${d.name} ${(d.keywords ?? []).join(' ')}`.toLowerCase().includes(q))
+    // 「加粗/bold」搜不到是同一条召回的两个面，这里收掉这个不对称）；多词 AND 且每词可发音
+    .filter((d) => q === '' || fieldsTermsMatch([d.title, d.name, ...(d.keywords ?? [])], q))
     .map((d) => row(d, d.name)), ...extra]
     .sort(
       (a, b) =>

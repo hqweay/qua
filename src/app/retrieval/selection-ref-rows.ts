@@ -28,8 +28,9 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { KbClient } from '../../core/kb/types.ts'
-import { highlightSnippet, markTerms, termsMatch } from '../../core/search/query.ts'
-import { matchedNameOf } from '../../core/search/match-source.ts'
+import { highlightSnippet, markTerms } from '../../core/search/query.ts'
+import { blockTermsMatch, matchedNameOf } from '../../core/search/match-source.ts'
+import { fullNamePinyinEquals } from '../../core/search/pinyin-match.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
 /** 一组最多列这么多：划选的是一两个词，正文命中可能成百上千 */
@@ -126,8 +127,8 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
       }
       const text = plainText(b.content)
       if (text.trim() === '') continue
-      // 过滤仍走 `plainText`（匹配语义）；行显示走呈现投影，引用锚文本才不会丢。
-      if (!termsMatch(text, raw)) continue
+      // 块文档判据（每词任一来源字面/发音）；行显示走呈现投影，引用锚文本才不会丢。
+      if (!blockTermsMatch(b, find, raw)) continue
       if (textBlocks.length >= CAP) continue
       const shown = summaryText(b.content, find)
       const parts = raw === '' ? [{ text: snippet(shown) }] : highlightSnippet(shown, raw, 72)
@@ -162,7 +163,11 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
         keyHint: t('ui.selRef.newKey'),
         pick: { kind: 'newPage', name: raw },
       }
-      if (exact && exact.id !== selfId) rows.push(fresh)
+      /* 拼音全称已是某页/标签的名字 ⇒ 输入指的是已有对象，新建行退到末尾（与精确同名同一待遇） */
+      const pinyinExact = all.some(
+        (b) => (hasList(b, 'page') || hasList(b, 'tag')) && fullNamePinyinEquals(displayNameOf(b), raw),
+      )
+      if ((exact && exact.id !== selfId) || pinyinExact) rows.push(fresh)
       else rows.unshift(fresh)
     }
     return rows
