@@ -33,34 +33,58 @@ export interface CalendarDeps {
   openDate: (date: string, place?: OpenAction) => void
 }
 
-export function calendarCard(deps: CalendarDeps): DockCard {
-  /**
-   * 一个月的身体是共享的月网格原语（`month-grid`）：游标／翻月／回本月／表头／
-   * 今天标记都在那里。卡在这里只给三件自己的事：
-   *   · 月外的格子**留空**（导航不画邻月：那会让「几号」要靠位置猜）；
-   *   · 每次重画读一次「哪几天写过」并标记（写完一天要能立刻看见，卡没有 change 订阅）；
-   *   · 点格 ＝ 去那天（`core.journal/open` 带日期；物化只由那一条命令做，卡不自己拼 `journalId`）。
-   */
-  const grid = monthGrid({
-    outOfMonth: 'blank',
-    onPick: (date, e) => deps.openDate(date, openActionOf(e)),
-    dayLabel: (date) => t('ui.cal.dayLabel', { date }),
-    mark: (cells) => {
-      const written = new Set(deps.kb.journalDates())
-      for (const [date, cell] of cells) {
-        if (!written.has(date)) {
-          cell.dataset.tip = t('ui.cal.openBlank')
-          continue
-        }
-        cell.dataset.written = '1'
-        cell.dataset.tip = t('ui.cal.openWritten')
-        // 有内容：一颗小点。只画数字等于「这天写过」看不出来，而那是日历一半的用处
-        const dot = document.createElement('span')
-        dot.className = 'cal-dot'
-        cell.appendChild(dot)
-      }
-    },
-  })
+/**
+ * **持久的日历卡**：网格建一次，宿主每次整槽重画只调 `sync()`（刷新标记）。
+ *
+ * 为什么不每次 `calendarCard()` 现造一张：重画现造会把整月格子换一遍节点，
+ * 指针下那格（刚点完的日期格）的悬停底色与说明层立刻各闪一次；而且游标
+ * 住在网格闭包里，现造即重置回本月——用户翻到别的月、切一次槽就被弹回今天。
+ * 同型于库卡：每个槽一份实例，摘卡不销毁（无订阅要收，DOM 跟着壳走）。
+ */
+export class CalendarCard {
+  private readonly grid: ReturnType<typeof monthGrid>
 
-  return { id: 'calendar', title: t('ui.cal.title'), body: grid.el }
+  constructor(deps: CalendarDeps) {
+    /**
+     * 一个月的身体是共享的月网格原语（`month-grid`）：游标／翻月／回本月／表头／
+     * 今天标记都在那里。卡在这里只给三件自己的事：
+     *   · 月外的格子**留空**（导航不画邻月：那会让「几号」要靠位置猜）；
+     *   · 每次重画读一次「哪几天写过」并标记（写完一天要能立刻看见，卡没有 change 订阅）；
+     *   · 点格 ＝ 去那天（`core.journal/open` 带日期；物化只由那一条命令做，卡不自己拼 `journalId`）。
+     *
+     * 标记**就地更新**（格子按日期复用，见 `month-grid`）：写过 → 补点；
+     * 没写过 → 摘点。重复 `sync()` 不叠点、不动节点身份。
+     */
+    this.grid = monthGrid({
+      outOfMonth: 'blank',
+      onPick: (date, e) => deps.openDate(date, openActionOf(e)),
+      dayLabel: (date) => t('ui.cal.dayLabel', { date }),
+      mark: (cells) => {
+        const written = new Set(deps.kb.journalDates())
+        for (const [date, cell] of cells) {
+          const dot = cell.querySelector('.cal-dot')
+          if (!written.has(date)) {
+            cell.dataset.tip = t('ui.cal.openBlank')
+            if (cell.dataset.written !== undefined) delete cell.dataset.written
+            dot?.remove()
+            continue
+          }
+          cell.dataset.written = '1'
+          cell.dataset.tip = t('ui.cal.openWritten')
+          // 有内容：一颗小点。只画数字等于「这天写过」看不出来，而那是日历一半的用处
+          if (!dot) {
+            const fresh = document.createElement('span')
+            fresh.className = 'cal-dot'
+            cell.appendChild(fresh)
+          }
+        }
+      },
+    })
+  }
+
+  /** 刷新「哪几天写过」并交出卡规格：身体元素恒为同一棵（格子按日期复用） */
+  sync(): DockCard {
+    this.grid.refresh()
+    return { id: 'calendar', title: t('ui.cal.title'), body: this.grid.el }
+  }
 }

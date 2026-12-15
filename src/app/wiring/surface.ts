@@ -6,14 +6,16 @@
  * （表面是**终点面**：没有「上次看到哪」，关闭即回）。
  *
  * 身体的产地与侧槽**同一份**：派生卡的渲染分支在这里与 `wiring/docks` 各有一个
- * case，但身体构造函数共用（回收站 = `ui/dock-content` 的 `trashCard`）——
- * 两处各造一份渲染器就会出现两种回收站。工具面（搜索）的身体是**有状态的组件**，
+ * case，但身体构造函数共用（回收站 = `ui/dock-content` 的 `TrashCard`，两处
+ * 各持一台持久实例对账）——两处各造一份渲染器就会出现两种回收站。
+ * 工具面（搜索）的身体是**有状态的组件**，
  * 只有当前在前的那一份活着；离开就收掉（终点面没有位置恢复），回到词为空的空态。
  */
 import { type SettingsSection, type SurfaceRef } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
-import { trashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { TrashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { syncChildren } from '../../ui/chrome/reconcile.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
 import { SettingsFace, type SettingsFaceDeps } from '../../ui/settings/settings-face.ts'
@@ -72,6 +74,9 @@ export function setupSurface(deps: SurfaceDeps) {
   let pendingSettingsSection: SettingsSection | null = null
   /** 同一条路带过来的「进来就展开说明」：只有「查看更新说明」会用 */
   let pendingSettingsNotes = false
+  /** 回收站面实例：与侧槽卡同一类、各自一份身体（两个宿主不能共用一个 DOM）；
+   *  面内重画只 sync 对账——现造身体会让正被点的折叠钮闪烁 */
+  let trashFace: TrashCard | null = null
   /** 深链到快捷键页的意图（自动化卡键位格）：查询词＋目标行，随打开带一次 */
   let pendingKeysQuery: string | undefined = undefined
   let pendingKeysActionId: string | undefined = undefined
@@ -119,7 +124,8 @@ export function setupSurface(deps: SurfaceDeps) {
     if (ref.kind === 'derived') {
       switch (ref.card) {
         case 'trash':
-          return trashCard(dockDeps).body
+          trashFace ??= new TrashCard(dockDeps)
+          return trashFace.sync().body
       }
       return null
     }
@@ -239,7 +245,9 @@ export function setupSurface(deps: SurfaceDeps) {
       render()
       return
     }
-    el.replaceChildren(body)
+    // 同一具身体再画：syncChildren 同序零触碰（replaceChildren 会把已挂着的
+    // 节点摘下重挂，指针下那颗折叠钮照样闪）
+    syncChildren(el, [body])
     if (current.kind === 'utility') el.dataset.face = current.face
     else delete el.dataset.face
     el.hidden = false

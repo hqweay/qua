@@ -18,6 +18,7 @@
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { cardNote } from '../chrome/card-parts.ts'
+import { syncChildren } from '../chrome/reconcile.ts'
 
 /** 一块卡：标题条 + 内容；`hidden` 只表示「没有内容」，不表示「用户收起了」 */
 export interface DockCard {
@@ -391,7 +392,7 @@ export function syncDockCard(el: HTMLElement, card: DockCard, state: DockCardSta
   } else oldCount?.remove()
   const body = el.querySelector<HTMLElement>(':scope > .dock-card-body')
   // 已经是这一份就不动：把已挂着的节点先摘再挂，会丢掉 `:hover` 与进行中的过渡
-  if (body && !(body.childNodes.length === 1 && body.firstChild === card.body)) body.replaceChildren(card.body)
+  if (body) syncChildren(body, [card.body])
   applyDockCardState(el, state)
 }
 
@@ -583,13 +584,9 @@ export function renderDockStack(
   emptyText: string,
   soloId: string | null,
 ): void {
-  const keep = new Set<Node>(entries.map((e) => e.el))
-  for (const n of Array.from(stack.childNodes)) if (!keep.has(n)) stack.removeChild(n)
-
-  entries.forEach((entry, i) => {
-    const at = stack.children[i] ?? null
-    if (at !== entry.el) stack.insertBefore(entry.el, at)
-  })
+  // 原位不动、变序才搬、场外退场——对账原语的本职（见 `chrome/reconcile.ts`）；
+  // 搬正在编辑的 contenteditable 会丢焦点，逐位比对保证没变的卡一个都不摘
+  syncChildren(stack, entries.map((e) => e.el))
 
   const empty = stack.querySelector<HTMLElement>(':scope > .dock-empty')
   if (entries.every((e) => e.el.hidden)) {

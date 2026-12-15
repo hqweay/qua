@@ -59,10 +59,11 @@ import {
   type DockSlotEls,
   type DockTile,
 } from '../../ui/dock/dock.ts'
-import { trashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { TrashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { syncChildren } from '../../ui/chrome/reconcile.ts'
 import { LibraryCard } from '../../ui/cards/library-card.ts'
 import { SearchCard } from '../../ui/cards/search-card.ts'
-import { calendarCard } from '../../ui/cards/calendar-card.ts'
+import { CalendarCard } from '../../ui/cards/calendar-card.ts'
 import { BelongsTree, type DirectoryFace } from '../../ui/cards/belongs-tree.ts'
 import type { BelongsRow } from '../../core/relations/hierarchy.ts'
 import type { DirectorySort } from '../../core/views/directory-rows.ts'
@@ -247,6 +248,38 @@ export function setupDocks(deps: DocksDeps) {
     if (!inst) return
     inst.dispose()
     libraryCards.delete(side)
+  }
+
+  /**
+   * 日历卡**每个槽一份**：网格（游标在闭包里）建一次，重画只 `sync()` 刷新标记，
+   * 身体与格子都不换节点——现造会让刚点过的日期格闪烁、还会把月份弹回今天。
+   * 无订阅与监听要收（格子监听只绑在自己的按钮上），摘卡留着实例即可。
+   */
+  const calendarCards = new Map<'left' | 'right', CalendarCard>()
+
+  /** 回收站卡每个槽一份（与日历同一条理由）：展开钮被点着时整片重建即是闪烁 */
+  const trashCards = new Map<'left' | 'right', TrashCard>()
+
+  function ensureTrash(side: 'left' | 'right'): TrashCard {
+    let inst = trashCards.get(side)
+    if (!inst) {
+      inst = new TrashCard(dockDeps)
+      trashCards.set(side, inst)
+    }
+    return inst
+  }
+
+  function ensureCalendar(side: 'left' | 'right'): CalendarCard {
+    let inst = calendarCards.get(side)
+    if (!inst) {
+      inst = new CalendarCard({
+        kb,
+        openDate: (date, place) =>
+          void deps.getRegistry().invoke('core.journal/open', { date, place: place ?? 'center' }, 'dock'),
+      })
+      calendarCards.set(side, inst)
+    }
+    return inst
   }
 
   /**
@@ -820,12 +853,8 @@ export function setupDocks(deps: DocksDeps) {
       if (member.kind === 'cmd') members.push(actionTile(side, member.command))
       else if (member.kind === 'shortcut') members.push(shortcutTile(side, member.block))
     }
-    // 就地重排：同序时一个节点都不动；顺序变了只搬；多了退、少了去
-    members.forEach((node, i) => {
-      const at = band.children[i] ?? null
-      if (at !== node) band.insertBefore(node, at)
-    })
-    while (band.children.length > members.length) band.lastElementChild!.remove()
+    // 就地重排：同序时一个节点都不动；顺序变了只搬；多了退、少了去（对账原语）
+    syncChildren(band, members)
 
     const named = tray.title !== undefined && tray.title !== ''
     const shell = shellFor(side, key, {
@@ -1140,15 +1169,9 @@ export function setupDocks(deps: DocksDeps) {
       case 'belongs':
         return finish(belongsTree.card())
       case 'trash':
-        return finish(trashCard(dockDeps))
+        return finish(ensureTrash(side).sync())
       case 'calendar':
-        return finish(
-          calendarCard({
-            kb,
-            openDate: (date, place) =>
-              void deps.getRegistry().invoke('core.journal/open', { date, place: place ?? 'center' }, 'dock'),
-          }),
-        )
+        return finish(ensureCalendar(side).sync())
     }
   }
 

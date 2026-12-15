@@ -1869,6 +1869,95 @@ await check('A22 卡里的一列块与空态只有一个产地（`card-parts`）
   return `${m.listCount} 处一列块共用同一形状；${m.noteCount} 处空态都有话`
 })
 
+/* ---------------------------------------------------------------- A30 */
+
+/**
+ * 点击不换节点（2026-12-16）：点日历格／回收站折叠钮时，被点的那颗按钮
+ * 悬停底色（全局 button 120ms 过渡）与上方说明层（data-tip）都会闪——
+ * 因为点击触发的整槽重画把卡身整片重建、指针下那颗换了节点：底色掉回
+ * 透明重淡、tip 淡出后按新节点身份 400ms 后又浮回来。判据就是原语
+ * （`chrome/reconcile.ts`）：节点身份不变（probe 标记还在、同一元素），
+ * 且点击窗口内卡身子树零摘除（新增子行是追加，不算摘除）。
+ * 反向验证：把月网格/回收站改回整片重建，此条必红（旧探针实测三处全换）。
+ */
+await check('A30 点日历格与回收站折叠钮：按钮节点不换、悬停底色那颗不闪', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(500)
+
+  const armClick = async (sel, cardSel) => {
+    const loc = page.locator(sel)
+    await loc.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    const box = await loc.boundingBox()
+    // 真鼠标先建立 hover 并等底色过渡与 tip 落定——合成 click 量不到这一层
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.waitForTimeout(600)
+    await page.evaluate(
+      ([s, c]) => {
+        const q = window.__qua
+        const el = document.querySelector(s)
+        el.dataset.probe = 'a30'
+        q.__a30 = { el, removed: 0 }
+        q.__a30.obs = new MutationObserver((recs) => {
+          for (const r of recs)
+            for (const n of r.removedNodes) if (n.nodeType === 1) q.__a30.removed++
+        })
+        q.__a30.obs.observe(document.querySelector(c), { childList: true, subtree: true })
+      },
+      [sel, cardSel],
+    )
+    const box2 = await page.locator(sel).boundingBox()
+    await page.mouse.click(box2.x + box2.width / 2, box2.y + box2.height / 2)
+    await page.waitForTimeout(700)
+    return page.evaluate(
+      ([s]) => {
+        const q = window.__qua
+        q.__a30.obs.disconnect()
+        const cur = document.querySelector(s)
+        const out = {
+          sameNode: cur === q.__a30.el,
+          probeKept: cur?.dataset.probe === 'a30',
+          removed: q.__a30.removed,
+        }
+        delete q.__a30
+        return out
+      },
+      [sel],
+    )
+  }
+
+  // ① 日历空白天格：点完变「写过」是真的，但格子不许换节点
+  const blank = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('#dock-left .cal-cell:not(.cal-pad)')]
+    return cells.find((c) => !c.dataset.written && !c.dataset.today)?.dataset.date ?? ''
+  })
+  assert(blank, '前置：本月应有一格没写过的日期')
+  const cal = await armClick(`#dock-left .cal-cell[data-date="${blank}"]`, '#dock-left .dock-card[data-card-id="calendar"]')
+  assert(cal.sameNode && cal.probeKept, `点过日历格应还是同一颗：${JSON.stringify(cal)}`)
+  assert(cal.removed === 0, `点日历格不应摘除卡身任何节点：${JSON.stringify(cal)}`)
+
+  // ② 回收站父块折叠钮：造「根→子」删根，点展开钮：子行出现且钮不换节点
+  const parentId = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = ed.doc.roots.find((b) => !b.props?._date) ?? ed.doc.roots[0]
+    const parent = ed.insert.insertBlockAfter(root.id, 'A30预览根')
+    const child = ed.insert.insertBlockAfter(parent, 'A30预览子')
+    ed.struct.indent(child)
+    ed.struct.remove(parent)
+    return parent
+  })
+  await page.waitForTimeout(350)
+  const trash = await armClick(`[data-trash-expand="${parentId}"]`, '.dock-card[data-card-id="trash"]')
+  assert(trash.sameNode && trash.probeKept, `点过折叠钮应还是同一颗：${JSON.stringify(trash)}`)
+  assert(trash.removed === 0, `展开折叠钮不应摘除卡身任何节点：${JSON.stringify(trash)}`)
+  const kids = await page.evaluate(() => document.querySelectorAll('[data-card-id="trash"] [data-trash-child]').length)
+  assert(kids === 1, `展开应列出子块：${kids}`)
+
+  await ctx.close()
+  return '日历格与折叠钮点击后节点身份不变、卡身零摘除'
+})
+
 /* ---------------------------------------------------------------- A24 */
 
 await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格；关闭贴内容区右缘、跨卡同一列', async () => {

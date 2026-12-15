@@ -18,6 +18,7 @@ import { todayISO } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { monthCells, shiftMonth } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { KeyedNodes, syncChildren } from './reconcile.ts'
 
 export interface MonthGridOpts {
   /** 初始显示的月份（`YYYY-MM-DD` 或 `YYYY-MM`）；缺省＝本月。跳转类入口从当前锚月开窗，不从今天开 */
@@ -80,74 +81,119 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
   grid.className = 'cal-grid'
   el.appendChild(grid)
 
-  const paint = (): void => {
-    const [y, m] = cursor.split('-').map(Number)
-    label.textContent = t('ui.cal.monthLabel', { y: String(y), m: String(m) })
-    label.dataset.tip = t('ui.cal.thisMonth')
-    label.setAttribute('aria-label', t('ui.cal.thisMonth'))
-    grid.replaceChildren()
-
-    // 表头：周一起始
-    for (const w of t('ui.cal.weekdays').split(',')) {
+  /**
+   * 格子按日期复用（对账原语 `reconcile.ts`）：点一格去那天之后，宿主重画会调
+   * `refresh`，格子只许就地更新标记——整片重建会让指针下那格的悬停底色与
+   * 说明层各闪一次（节点摘下 → 底色掉回透明重淡、tip 按新身份重新排程）。
+   * 表头与空格同理按位复用；翻月时不在这个月的格子退场（池只留当前屏）。
+   */
+  const dayCells = new KeyedNodes<string, HTMLButtonElement>()
+  const weekRows = new KeyedNodes<string, HTMLButtonElement>()
+  const pads: HTMLSpanElement[] = []
+  const headers: HTMLSpanElement[] = t('ui.cal.weekdays')
+    .split(',')
+    .map(() => {
       const cell = document.createElement('span')
       cell.className = 'cal-week'
-      cell.textContent = w
-      grid.appendChild(cell)
+      return cell
+    })
+  const setFlag = (el: HTMLElement, key: string, on: boolean): void => {
+    if (on) {
+      if (el.dataset[key] !== '1') el.dataset[key] = '1'
+    } else if (el.dataset[key] !== undefined) delete el.dataset[key]
+  }
+  const cellFor = (date: string): HTMLButtonElement =>
+    dayCells.take(date, () => {
+      const cell = document.createElement('button')
+      cell.type = 'button'
+      cell.className = 'cal-cell'
+      cell.dataset.date = date
+      cell.dataset.tip = date
+      cell.setAttribute('aria-label', opts.dayLabel(date))
+      const num = document.createElement('span')
+      num.className = 'cal-day'
+      num.textContent = String(Number(date.slice(8, 10)))
+      cell.appendChild(num)
+      cell.addEventListener('click', (e) => opts.onPick(date, e))
+      return cell
+    })
+  const weekRowFor = (monday: string): HTMLButtonElement =>
+    weekRows.take(monday, () => {
+      const row = document.createElement('button')
+      row.type = 'button'
+      row.className = 'cal-cell cal-weekrow'
+      row.dataset.date = monday
+      row.dataset.tip = monday
+      row.setAttribute('aria-label', opts.dayLabel(monday))
+      row.addEventListener('click', (e) => opts.onPick(monday, e))
+      return row
+    })
+  const padFor = (i: number): HTMLSpanElement => {
+    let pad = pads[i]
+    if (!pad) {
+      pad = document.createElement('span')
+      pad.className = 'cal-cell cal-pad'
+      pads[i] = pad
     }
+    return pad
+  }
+
+  const paint = (): void => {
+    const [y, m] = cursor.split('-').map(Number)
+    const monthText = t('ui.cal.monthLabel', { y: String(y), m: String(m) })
+    if (label.textContent !== monthText) label.textContent = monthText
+    label.dataset.tip = t('ui.cal.thisMonth')
+    label.setAttribute('aria-label', t('ui.cal.thisMonth'))
+
+    // 表头：周一起始（按位复用，文字locale内恒定）
+    const weekdayLabels = t('ui.cal.weekdays').split(',')
+    headers.forEach((h, i) => {
+      const w = weekdayLabels[i] ?? ''
+      if (h.textContent !== w) h.textContent = w
+    })
+    const desired: Node[] = [...headers]
 
     const today = todayISO()
     const cells = new Map<string, HTMLButtonElement>()
     if (opts.pickWeek) {
       for (const week of monthCells(cursor)) {
-        const row = document.createElement('button')
-        row.type = 'button'
-        row.className = 'cal-cell cal-weekrow'
-        row.dataset.date = week[0]
-        row.dataset.tip = week[0]
-        row.setAttribute('aria-label', opts.dayLabel(week[0]))
+        const row = weekRowFor(week[0])
+        // 行内数字各守其位：子树是行内装饰，整行按钮的身份与悬停底色不依赖它们
+        const spans: HTMLSpanElement[] = []
         for (const date of week) {
           const s = document.createElement('span')
           s.className = 'cal-weekdaynum'
           s.textContent = String(Number(date.slice(8, 10)))
           if (date.slice(0, 7) !== cursor) s.dataset.out = '1'
           if (date === today) s.dataset.today = '1'
-          row.appendChild(s)
+          spans.push(s)
         }
-        row.addEventListener('click', (e) => opts.onPick(week[0], e))
+        row.replaceChildren(...spans)
         cells.set(week[0], row)
-        grid.appendChild(row)
+        desired.push(row)
       }
-      opts.mark?.(cells)
-      opts.onCursor?.(cursor)
-      return
-    }
-    for (const week of monthCells(cursor)) {
-      for (const date of week) {
-        const out = date.slice(0, 7) !== cursor
-        if (out && opts.outOfMonth === 'blank') {
-          // 月外的空格：不可点、不画数字（它只是占位，让 1 号落在正确的星期几）
-          const pad = document.createElement('span')
-          pad.className = 'cal-cell cal-pad'
-          grid.appendChild(pad)
-          continue
+      weekRows.retain(cells.keys())
+    } else {
+      let padIdx = 0
+      for (const week of monthCells(cursor)) {
+        for (const date of week) {
+          const out = date.slice(0, 7) !== cursor
+          if (out && opts.outOfMonth === 'blank') {
+            // 月外的空格：不可点、不画数字（它只是占位，让 1 号落在正确的星期几）
+            desired.push(padFor(padIdx++))
+            continue
+          }
+          const cell = cellFor(date)
+          setFlag(cell, 'today', date === today)
+          setFlag(cell, 'out', out)
+          cells.set(date, cell)
+          desired.push(cell)
         }
-        const cell = document.createElement('button')
-        cell.type = 'button'
-        cell.className = 'cal-cell'
-        cell.dataset.date = date
-        if (date === today) cell.dataset.today = '1'
-        if (out) cell.dataset.out = '1'
-        cell.dataset.tip = date
-        cell.setAttribute('aria-label', opts.dayLabel(date))
-        const num = document.createElement('span')
-        num.className = 'cal-day'
-        num.textContent = String(Number(date.slice(8, 10)))
-        cell.appendChild(num)
-        cell.addEventListener('click', (e) => opts.onPick(date, e))
-        cells.set(date, cell)
-        grid.appendChild(cell)
       }
+      pads.length = padIdx
+      dayCells.retain(cells.keys())
     }
+    syncChildren(grid, desired)
     opts.mark?.(cells)
     opts.onCursor?.(cursor)
   }

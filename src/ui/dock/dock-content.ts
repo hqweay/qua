@@ -10,7 +10,7 @@
  * ⚠️ 这里**不认 `ws`／`ed`／`registry`**，只认下面这个 `DockContentDeps`。
  *
  * 没有「我选的一组块」这种卡：那个概念（用户自己命名的分组）还没有载体。曾用「普通块 ＋
- * 一个专用角色 ＋ 内部一列块 id」冒充它 —— 但冒充出来的东西会被读成产品概念，还白占一个
+ * 一个专用角色 ＋ 内部一列块 id」冒充它 —— 而冒充出来的东西会被读成产品概念，还白占一个
  * 角色值；等真概念从模型里长出来时再进槽。
  */
 import { blockSummary, isBlankTrashEntry, isDeleted, type Block } from '../../core/index.ts'
@@ -20,6 +20,7 @@ import { entriesOf } from '../../core/sync/conflicts.ts'
 import { createIcon } from '../../view/icons.ts'
 import type { DockCard } from './dock.ts'
 import { cardList, cardNote, emptyCardList } from '../chrome/card-parts.ts'
+import { KeyedNodes, syncChildren } from '../chrome/reconcile.ts'
 
 /** 清空的口径：全部条目，或只有「空块」（判据在 core，`isBlankTrashEntry`） */
 export type TrashScope = 'all' | 'blank'
@@ -97,92 +98,30 @@ function trashExpandable(deps: DockContentDeps, b: Block): boolean {
   return b.children.length > 0 || !deps.kb.childrenKnown(b.id)
 }
 
-/**
- * 展开/收起一项预览：已装载的直接翻集合；裸根先补子树（装配层保证读全才回调，
- * 读不到就不展开——下一次点击再试，和打开入口同一条规矩）。
- */
-function toggleTrashExpanded(deps: DockContentDeps, id: string): void {
-  if (trashExpandedIds.has(id)) {
-    trashExpandedIds.delete(id)
-    deps.onTrashToggled()
-    return
-  }
-  if (trashLoadingIds.has(id)) return
-  if (deps.kb.needsDoc(id)) {
-    trashLoadingIds.add(id)
-    deps.loadDoc(id, () => {
-      trashLoadingIds.delete(id)
-      trashExpandedIds.add(id)
-      deps.onTrashToggled()
-    })
-    return
-  }
-  trashExpandedIds.add(id)
-  deps.onTrashToggled()
-}
-
-function trashToggleButton(deps: DockContentDeps, b: Block): HTMLButtonElement {
-  const expanded = trashExpandedIds.has(b.id)
-  const btn = document.createElement('button')
-  btn.type = 'button'
-  btn.className = 'trash-toggle'
-  btn.dataset.trashExpand = b.id
-  btn.setAttribute('aria-expanded', expanded ? 'true' : 'false')
-  const label = t(expanded ? 'ui.dock.trashCollapse' : 'ui.dock.trashExpand')
-  btn.setAttribute('aria-label', label)
-  btn.dataset.tip = label
-  btn.disabled = trashLoadingIds.has(b.id)
-  btn.appendChild(createIcon('chevron-right', 'sm'))
-  btn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    toggleTrashExpanded(deps, b.id)
-  })
-  return btn
+/** 一行的零件各一份（按块 id 从池里复用；kind 根/子每次 sync 现写） */
+interface TrashRowParts {
+  id: string
+  row: HTMLElement
+  toggle: HTMLButtonElement
+  text: HTMLElement
+  conflict: HTMLButtonElement
+  conflictCount: Text
+  restore: HTMLButtonElement
+  expandable: boolean
 }
 
 /**
- * 预览列的是「成员」不是「子树」：直接子块逐行摘要（与外层行同一渲染法），
- * 要看深层再点那一行展开。子行单独软删过的在墓碑里也要认得出（灰一档），
- * 否则恢复整根时会看不出哪几项其实还留在删除里。
- */
-function appendTrashChildren(deps: DockContentDeps, parent: Block, into: HTMLElement): void {
-  if (parent.children.length === 0) return
-  const kbGet = (id: string) => deps.kb.get(id)
-  const box = document.createElement('div')
-  box.className = 'trash-children'
-  const shown = parent.children.slice(0, TRASH_CHILD_CAP)
-  for (const child of shown) {
-    const crow = document.createElement('div')
-    crow.className = isDeleted(child) ? 'trash-child trash-child-deleted' : 'trash-child'
-    crow.dataset.trashChild = child.id
-    if (trashExpandable(deps, child)) crow.appendChild(trashToggleButton(deps, child))
-    const ctext = document.createElement('span')
-    ctext.className = 'trash-text ui-ellipsis ui-ellipsis-grow'
-    const plain = blockSummary(child, kbGet)
-    ctext.textContent = plain === '' ? t('ui.dock.trashBlank') : plain
-    if (trashExpandable(deps, child)) {
-      ctext.dataset.trashExpandable = ''
-      ctext.addEventListener('click', () => toggleTrashExpanded(deps, child.id))
-    }
-    crow.appendChild(ctext)
-    box.appendChild(crow)
-    if (trashExpandedIds.has(child.id)) appendTrashChildren(deps, child, box)
-  }
-  if (parent.children.length > shown.length) {
-    box.appendChild(cardNote(t('ui.dock.trashMore', { count: String(parent.children.length - shown.length) })))
-  }
-  into.appendChild(box)
-}
-
-/**
- * 右槽：**回收站**卡（派生）。
+ * **回收站卡**（派生，持久实例）：身体建一次，宿主每次重画只调 `sync()` 对账。
  *
- * 为什么它是一张卡而不是一个「回收站页面」：删掉的块**仍在树上的原位**（原位软删），
- * 它们不是另一个命名空间里的东西。一张卡就够了，不需要再造一个「页」去装它们——
- * 那正是「一切皆块」要避免的第二种实体。
+ * 为什么不每次现造一棵 DOM：展开钮正被点着的时候整片重建，会让那颗钮的悬停
+ * 底色与说明层各闪一次（节点被摘 → 底色掉回透明重淡、tip 淡出后按新节点身份
+ * 重新排程浮回来）——这正是「折叠按钮上面的阴影闪烁」。行按块 id 复用
+ * （根行／子行同一池，kind 每次现写），展开/收起只在行后插/摘一盒子行，
+ * 钮与正文一个节点不动；数据真变了（恢复/清空/别处写库）也只退场消失的行、
+ * 就地改还在场的行的字。两个宿主（侧槽／中心面）各持一台本类实例，展开集与
+ * 口径仍是模块级那一份，两台天然同步（`sync()` 时现读）。
  *
- * 五条判据：
+ * 五条判据（与旧builder 同；预览是列成员、逐层展开，不是画子树）：
  *   ① 只列**操作根**（`kb.trash()` 已经是这个口径）：删一棵子树只出现一条，
  *      后代的不可见是继承来的；
  *   ② 每一行带它自己的正文（不是空白行）：用户靠正文认出「这是我删的那个」；
@@ -199,91 +138,157 @@ function appendTrashChildren(deps: DockContentDeps, parent: Block, into: HTMLEle
  *    （那会把它画成可编辑的行、带上块标与菜单），而是画一行只读的「正文 ＋ 恢复」。
  *    渲染成可编辑行会诱使人就地改它——而它此刻是「被删的」，改它没有语义。
  */
-export function trashCard(deps: DockContentDeps): DockCard {
-  const items = deps.kb.trash()
-  // 展开集合跟着条目走：已被清掉/恢复的 id 留在集合里只会积灰，顺手 prune。
-  // 判据必须含软删（`kb.get` 只看可见集，删掉的根永远查不到，会把刚展开的当场摘掉）。
-  for (const id of [...trashExpandedIds]) if (!deps.kb.getIncludingDeleted(id)) trashExpandedIds.delete(id)
-  if (items.length === 0) {
-    // 空态要说两句：一句「为什么是空的」，一句「删掉的东西去哪了」；没有东西就没有工具行
-    const empty = emptyCardList(t('ui.dock.trashEmpty'))
-    empty.appendChild(cardNote(t('ui.dock.trashHint')))
-    return { id: 'trash', title: t('ui.dock.trash'), body: empty }
-  }
+export class TrashCard {
+  private readonly deps: DockContentDeps
+  private readonly bodyEl: HTMLElement
+  private readonly toolsEl: HTMLElement
+  private readonly scopeBtns = new Map<TrashScope, HTMLButtonElement>()
+  private readonly clearBtn: HTMLButtonElement
+  private readonly listEl: HTMLElement
+  private readonly emptyEl: HTMLElement
+  private readonly scopeEmptyEl: HTMLElement
+  private readonly rows = new KeyedNodes<string, TrashRowParts>()
+  private readonly boxes = new KeyedNodes<string, HTMLElement>()
+  private readonly boxNotes = new Map<string, HTMLElement>()
 
-  // 口径只是清空（与列表）前的一次筛选，不是回收站的第二种状态
-  const kbGet = (id: string) => deps.kb.get(id)
-  const entries = trashScope.get() === 'blank' ? items.filter((b) => isBlankTrashEntry(b, kbGet)) : items
+  constructor(deps: DockContentDeps) {
+    this.deps = deps
+    this.bodyEl = document.createElement('div')
 
-  const body = document.createElement('div')
-
-  /**
-   * 工具行长在 body 里（卡头没有本卡专属动作的通道）：
-   * 左边口径切换，右边「清空 N」——N 是**当前口径**下的条数。
-   */
-  const tools = document.createElement('div')
-  tools.className = 'trash-tools'
-  for (const s of ['all', 'blank'] as const) {
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'trash-scope'
-    btn.textContent = t(s === 'all' ? 'ui.dock.trashScopeAll' : 'ui.dock.trashScopeBlank')
-    btn.setAttribute('aria-pressed', trashScope.get() === s ? 'true' : 'false')
-    btn.addEventListener('click', (e) => {
+    // 工具行长在 body 里（卡头没有本卡专属动作的通道）：左边口径切换（两颗常驻），
+    // 右边「清空 N」——N 是当前口径下的条数，sync 时现写。
+    this.toolsEl = document.createElement('div')
+    this.toolsEl.className = 'trash-tools'
+    for (const s of ['all', 'blank'] as const) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'trash-scope'
+      btn.textContent = t(s === 'all' ? 'ui.dock.trashScopeAll' : 'ui.dock.trashScopeBlank')
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (trashScope.get() !== s) deps.onTrashScope(s)
+      })
+      this.scopeBtns.set(s, btn)
+      this.toolsEl.appendChild(btn)
+    }
+    this.clearBtn = document.createElement('button')
+    this.clearBtn.type = 'button'
+    this.clearBtn.className = 'trash-clear'
+    this.clearBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      if (trashScope.get() !== s) deps.onTrashScope(s)
+      const ids = this.currentEntries().map((b) => b.id)
+      if (ids.length === 0) return
+      deps.confirm({
+        title: t('ui.dock.trashClearTitle'),
+        body: t('ui.dock.trashClearBody', { count: String(ids.length) }),
+        confirmLabel: t('ui.dock.trashClearConfirm'),
+        danger: true,
+        onConfirm: () => deps.purgeTrash(ids),
+      })
     })
-    tools.appendChild(btn)
-  }
-  const ids = entries.map((b) => b.id)
-  const clear = document.createElement('button')
-  clear.type = 'button'
-  clear.className = 'trash-clear'
-  clear.textContent = `${t('ui.dock.trashClear')} ${ids.length}`
-  clear.disabled = ids.length === 0
-  clear.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (ids.length === 0) return
-    deps.confirm({
-      title: t('ui.dock.trashClearTitle'),
-      body: t('ui.dock.trashClearBody', { count: String(ids.length) }),
-      confirmLabel: t('ui.dock.trashClearConfirm'),
-      danger: true,
-      onConfirm: () => deps.purgeTrash(ids),
-    })
-  })
-  tools.appendChild(clear)
-  body.appendChild(tools)
+    this.toolsEl.appendChild(this.clearBtn)
 
-  if (entries.length === 0) {
-    body.appendChild(cardNote(t('ui.dock.trashScopeBlankEmpty')))
-    return { id: 'trash', title: t('ui.dock.trash'), body }
+    this.listEl = cardList()
+    // 空态两句各建一次（文案locale内恒定；locale切换走整页重载）
+    this.emptyEl = emptyCardList(t('ui.dock.trashEmpty'))
+    this.emptyEl.appendChild(cardNote(t('ui.dock.trashHint')))
+    this.scopeEmptyEl = cardNote(t('ui.dock.trashScopeBlankEmpty'))
   }
 
-  const list = cardList()
-  body.appendChild(list)
+  /** 当前口径下的条目（`kb.trash()` 现算；口径只是清空与列表前的一次筛选） */
+  private currentEntries(): readonly Block[] {
+    const items = this.deps.kb.trash()
+    if (trashScope.get() !== 'blank') return items
+    const kbGet = (id: string) => this.deps.kb.get(id)
+    return items.filter((b) => isBlankTrashEntry(b, kbGet))
+  }
 
-  for (const b of entries) {
-    const row = document.createElement('div')
-    row.className = 'trash-row'
-    // 读数契约：冒烟与探针按这个属性取「回收站里有哪些块」
-    row.dataset.trashRow = b.id
+  private rowFor(block: Block): TrashRowParts {
+    const id = block.id
+    return this.rows.take(id, () => {
+      const row = document.createElement('div')
+      const parts: TrashRowParts = {
+        id,
+        row,
+        toggle: document.createElement('button'),
+        text: document.createElement('span'),
+        conflict: document.createElement('button'),
+        conflictCount: document.createTextNode(''),
+        restore: document.createElement('button'),
+        expandable: false,
+      }
+      const btn = parts.toggle
+      btn.type = 'button'
+      btn.className = 'trash-toggle'
+      btn.dataset.trashExpand = id
+      btn.appendChild(createIcon('chevron-right', 'sm'))
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        this.toggleExpanded(id)
+      })
+      const text = parts.text
+      text.className = 'trash-text ui-ellipsis ui-ellipsis-grow'
+      text.addEventListener('click', () => {
+        if (parts.expandable) this.toggleExpanded(id)
+      })
+      const mark = parts.conflict
+      mark.type = 'button'
+      mark.className = 'trash-conflict'
+      mark.dataset.trashConflict = id
+      mark.appendChild(createIcon('git-compare', 'sm'))
+      mark.appendChild(parts.conflictCount)
+      mark.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        this.deps.openConflicts?.(id, mark)
+      })
+      const restore = parts.restore
+      restore.type = 'button'
+      restore.className = 'trash-restore'
+      restore.textContent = t('ui.dock.trashRestore')
+      restore.dataset.tip = t('cmd.block.restore')
+      restore.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        this.deps.restoreBlock(id)
+      })
+      return parts
+    })
+  }
 
-    const expandable = trashExpandable(deps, b)
-    if (expandable) row.appendChild(trashToggleButton(deps, b))
-
-    const text = document.createElement('span')
-    text.className = 'trash-text ui-ellipsis ui-ellipsis-grow'
-    // 呈现摘要（引用读目标名、图片读文件名）；真空块给一句占位，否则行看起来像坏的
-    const plain = blockSummary(b, kbGet)
-    text.textContent = plain === '' ? t('ui.dock.trashBlank') : plain
-    if (expandable) {
-      text.dataset.trashExpandable = ''
-      text.addEventListener('click', () => toggleTrashExpanded(deps, b.id))
+  /** 把一行的零件写成当前这一份（kind 现写；变化的只有字/按压态/在场零件） */
+  private syncRow(parts: TrashRowParts, block: Block, kind: 'root' | 'child', liveRows: Set<string>): HTMLElement {
+    liveRows.add(block.id)
+    const { row, toggle, text, conflict } = parts
+    const isRoot = kind === 'root'
+    row.className = isRoot ? 'trash-row' : isDeleted(block) ? 'trash-child trash-child-deleted' : 'trash-child'
+    // 读数契约：冒烟与探针按这两个属性取「回收站里有哪些块」/「子块有哪些」
+    if (isRoot) {
+      row.dataset.trashRow = block.id
+      delete row.dataset.trashChild
+    } else {
+      row.dataset.trashChild = block.id
+      delete row.dataset.trashRow
     }
-    row.appendChild(text)
+
+    const expandable = trashExpandable(this.deps, block)
+    parts.expandable = expandable
+    const expanded = trashExpandedIds.has(block.id)
+    toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false')
+    const label = t(expanded ? 'ui.dock.trashCollapse' : 'ui.dock.trashExpand')
+    toggle.setAttribute('aria-label', label)
+    toggle.dataset.tip = label
+    toggle.disabled = trashLoadingIds.has(block.id)
+
+    const kbGet = (bid: string) => this.deps.kb.get(bid)
+    const plain = blockSummary(block, kbGet)
+    const shown = plain === '' ? t('ui.dock.trashBlank') : plain
+    if (text.textContent !== shown) text.textContent = shown
+    if (expandable) text.dataset.trashExpandable = ''
+    else delete text.dataset.trashExpandable
 
     /**
      * **冲突记号**：这块身上还有未决的两版时，行尾先给一枚可点的记号。
@@ -291,39 +296,121 @@ export function trashCard(deps: DockContentDeps): DockCard {
      * 位置在「恢复」之前：冲突是「要不要它回来、回来哪一版」的问题，恢复只是
      * 「先让它回来」——顺序反了会让用户先恢复、再发现还有一版要选。
      */
-    const conflictCount = entriesOf(b).length
-    if (conflictCount > 0 && deps.openConflicts) {
-      const mark = document.createElement('button')
-      mark.type = 'button'
-      mark.className = 'trash-conflict'
-      mark.dataset.trashConflict = b.id
-      const tip = t('ui.conflict.badgeTip', { count: conflictCount })
-      mark.dataset.tip = tip
-      mark.setAttribute('aria-label', tip)
-      mark.appendChild(createIcon('git-compare', 'sm'))
-      mark.appendChild(document.createTextNode(String(conflictCount)))
-      mark.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        deps.openConflicts!(b.id, mark)
-      })
-      row.appendChild(mark)
+    const conflictCount = isRoot && this.deps.openConflicts ? entriesOf(block).length : 0
+    const showConflict = conflictCount > 0
+    if (showConflict) {
+      parts.conflictCount.textContent = String(conflictCount)
+      const tip = t('ui.conflict.badgeTip', { count: String(conflictCount) })
+      conflict.dataset.tip = tip
+      conflict.setAttribute('aria-label', tip)
     }
 
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'trash-restore'
-    btn.textContent = t('ui.dock.trashRestore')
-    btn.dataset.tip = t('cmd.block.restore')
-    btn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      deps.restoreBlock(b.id)
-    })
-    row.appendChild(btn)
-
-    list.appendChild(row)
-    if (trashExpandedIds.has(b.id)) appendTrashChildren(deps, b, list)
+    const desired: Node[] = []
+    if (expandable) desired.push(toggle)
+    desired.push(text)
+    if (showConflict) desired.push(conflict)
+    if (isRoot) desired.push(parts.restore)
+    syncChildren(row, desired)
+    return row
   }
-  return { id: 'trash', title: t('ui.dock.trash'), body }
+
+  /** 一个父块的预览盒（子行＋可选的「还有 N 项」注记）；盒与注记都按父 id 复用 */
+  private syncBox(parent: Block, liveBoxes: Set<string>, liveRows: Set<string>): HTMLElement {
+    liveBoxes.add(parent.id)
+    const box = this.boxes.take(parent.id, () => {
+      const el = document.createElement('div')
+      el.className = 'trash-children'
+      return el
+    })
+    const desired: Node[] = []
+    const shown = parent.children.slice(0, TRASH_CHILD_CAP)
+    for (const child of shown) {
+      desired.push(this.syncRow(this.rowFor(child), child, 'child', liveRows))
+      if (trashExpandedIds.has(child.id)) desired.push(this.syncBox(child, liveBoxes, liveRows))
+    }
+    if (parent.children.length > shown.length) {
+      let note = this.boxNotes.get(parent.id)
+      if (!note) {
+        note = cardNote(t('ui.dock.trashMore', { count: String(parent.children.length - shown.length) }))
+        this.boxNotes.set(parent.id, note)
+      } else {
+        const text = t('ui.dock.trashMore', { count: String(parent.children.length - shown.length) })
+        if (note.textContent !== text) note.textContent = text
+      }
+      desired.push(note)
+    }
+    syncChildren(box, desired)
+    return box
+  }
+
+  /**
+   * 展开/收起一项预览：已装载的直接翻集合并就地 sync（只插/摘行后的一盒）；
+   * 裸根先补子树，就地把钮置灰，读全后在回调里展开。翻完通知宿主——另一台
+   * （侧槽↔中心面）经它自己的 `sync()` 跟上，本机这台的节点一个不动。
+   */
+  private toggleExpanded(id: string): void {
+    if (trashExpandedIds.has(id)) {
+      trashExpandedIds.delete(id)
+      this.sync()
+      this.deps.onTrashToggled()
+      return
+    }
+    if (trashLoadingIds.has(id)) return
+    if (this.deps.kb.needsDoc(id)) {
+      trashLoadingIds.add(id)
+      this.sync()
+      this.deps.loadDoc(id, () => {
+        trashLoadingIds.delete(id)
+        trashExpandedIds.add(id)
+        this.sync()
+        this.deps.onTrashToggled()
+      })
+      return
+    }
+    trashExpandedIds.add(id)
+    this.sync()
+    this.deps.onTrashToggled()
+  }
+
+  /** 就地同步到当前数据并交出卡规格：身体恒为同一棵（`syncChildren` 同序时零触碰） */
+  sync(): DockCard {
+    const deps = this.deps
+    // 展开集合跟着条目走：已被清掉/恢复的 id 留在集合里只会积灰，顺手 prune。
+    // 判据必须含软删（`kb.get` 只看可见集，删掉的根永远查不到，会把刚展开的当场摘掉）。
+    for (const id of [...trashExpandedIds]) if (!deps.kb.getIncludingDeleted(id)) trashExpandedIds.delete(id)
+
+    const items = deps.kb.trash()
+    const liveRows = new Set<string>()
+    const liveBoxes = new Set<string>()
+    if (items.length === 0) {
+      // 空态要说两句：一句「为什么是空的」，一句「删掉的东西去哪了」；没有东西就没有工具行
+      syncChildren(this.bodyEl, [this.emptyEl])
+      this.rows.retain(liveRows)
+      this.boxes.retain(liveBoxes)
+      this.boxNotes.clear()
+      return { id: 'trash', title: t('ui.dock.trash'), body: this.bodyEl }
+    }
+
+    const entries = this.currentEntries()
+    for (const [s, btn] of this.scopeBtns) btn.setAttribute('aria-pressed', trashScope.get() === s ? 'true' : 'false')
+    const clearText = `${t('ui.dock.trashClear')} ${entries.length}`
+    if (this.clearBtn.textContent !== clearText) this.clearBtn.textContent = clearText
+    this.clearBtn.disabled = entries.length === 0
+
+    if (entries.length === 0) {
+      syncChildren(this.bodyEl, [this.toolsEl, this.scopeEmptyEl])
+    } else {
+      const desired: Node[] = []
+      for (const b of entries) {
+        desired.push(this.syncRow(this.rowFor(b), b, 'root', liveRows))
+        if (trashExpandedIds.has(b.id)) desired.push(this.syncBox(b, liveBoxes, liveRows))
+      }
+      syncChildren(this.listEl, desired)
+      syncChildren(this.bodyEl, [this.toolsEl, this.listEl])
+    }
+    this.rows.retain(liveRows)
+    this.boxes.retain(liveBoxes)
+    for (const id of this.boxNotes.keys()) if (!liveBoxes.has(id)) this.boxNotes.delete(id)
+    return { id: 'trash', title: t('ui.dock.trash'), body: this.bodyEl }
+  }
 }
