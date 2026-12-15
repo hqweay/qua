@@ -124,7 +124,15 @@ export function fenceMarkerOf(text: string): FenceMarker | null {
  * 都落 `core/divider`，打出来也必须落同一个形状。
  */
 export function dividerMarkerOf(text: string): boolean {
-  return /^([-*_])\1{2,}$/.test(text.trim())
+  return dividerRunLength(text) >= 3
+}
+
+/** 一段同种分割线字符连写的长度（trim 后不是连写 ⇒ 0）。两个边界共用这一份测量：
+ *  Enter 兜底看 ≥3，逐字第三笔看恰好 3——字符集只在 DIVIDER_RUN 一处。 */
+const DIVIDER_RUN = /^([-*_])\1*$/
+function dividerRunLength(text: string): number {
+  const t = text.trim()
+  return DIVIDER_RUN.test(t) ? t.length : 0
 }
 
 /**
@@ -135,5 +143,5 @@ export function dividerMarkerOf(text: string): boolean {
  * 时第三笔已经转成分割线，第四笔落进新空块的行首——不再判它。
  */
 export function immediateDividerMarkerOf(text: string): boolean {
-  return /^([-*_])\1{2}$/.test(text.trim())
+  return dividerRunLength(text) === 3
 }
