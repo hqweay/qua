@@ -20,7 +20,7 @@ import {
   findInForest,
   hasIdentity,
   normalizeAlias,
-  plainText,
+  summaryText,
   primaryAliasOf,
   tagIdsOf,
   walkForest,
@@ -175,13 +175,14 @@ function instanceRows(tags: readonly Block[], want: string, deps: TriggerDeps): 
   const hits: { row: Row; modified: number }[] = []
   walkForest(deps.forest(), (b) => {
     if (b.id === selfId || hasIdentity(b)) return
-    const name = plainText(b.content).trim()
+    // 纯行内元素块（只有引用/链接）以呈现摘要为准——plainText 为空不代表块没有可读文本
+    const name = summaryText(b.content, (id) => findInForest(deps.forest(), id)).trim()
     if (name === '') return
     const ids = tagIdsOf(b).filter((id) => matched.has(id))
     if (ids.length === 0) return
     // 一条记录可以带多个标签：用户逐字点名的那一个排在前面，⌥↵/⇧↵ 才落到他指的那一栏
     ids.sort((a, b) => Number(exact.has(b)) - Number(exact.has(a)))
-    // 呈现摘要 ＋ 唯一兜底（匹配语义不动：上面按 plainText 过滤的口径照旧）
+    // 呈现摘要 ＋ 唯一兜底（与上面空判定同一份摘要文本）
     const label = blockLabel(b, (id) => findInForest(deps.forest(), id))
     // 实例行也带着「它属于哪个标签」：⌥↵ 归类、⇧↵ 进成员搜索都要用到这个名字
     const owner = byId.get(ids[0]!)

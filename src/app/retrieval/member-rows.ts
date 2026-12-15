@@ -7,7 +7,8 @@
  *
  * 与第一段的两个分工差异：
  *   · 第一段的查询词匹配**标签名**，成员是「命中标签的全部成员」——成员自己的文本不参与；
- *     第二段反过来：标签已定，查询词匹配**成员文本**（`plainText` 投影，大小写不敏感）。
+ *     第二段反过来：标签已定，查询词匹配**成员文本**（呈现摘要投影：行内元素的文本按读者
+ *     读法计入，纯引用/纯链接的成员也有文本）。
  *   · 「新建」行的目标也不同：第一段建**标签**，第二段建**实例**（名字＝输入文本）。
  *
  * ⚠️ 线性扫与 `@` 源同款：接口保持 `query => Row[]`，接全文索引时换这一个函数。
@@ -15,10 +16,9 @@
  */
 import {
   blockLabel,
-  findInForest,
   hasIdentity,
   iconOf,
-  plainText,
+  summaryText,
   tagIdsOf,
   walkForest,
 } from '../../core/index.ts'
@@ -44,17 +44,23 @@ export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): 
   const exactExists = { hit: false }
   if (tag.tagId) {
     const hits: { row: Row; modified: number }[] = []
+    /** 呈现摘要要按 id 现算名（引用目标名）：先收一张查找表，摘要解析 O(1) 查表 */
+    const byId = new Map<string, Block>()
+    walkForest(deps.forest(), (b) => {
+      byId.set(b.id, b)
+    })
+    const find = (id: string) => byId.get(id)
     walkForest(deps.forest(), (b) => {
       if (b.id === selfId || hasIdentity(b)) return
       if (!tagIdsOf(b).includes(tag.tagId!)) return
-      const name = plainText(b.content).trim()
+      const name = summaryText(b.content, find).trim()
       if (name === '') return
       if (name.toLowerCase() === want || fullNamePinyinEquals(name, query)) exactExists.hit = true
       // 多词是 AND（与全局搜索同一份语义），每词字面或发音；空词仍列该标签的全部成员。
       // 只认成员自己的文本：锚定标签名对每个成员都成立，纳入判据等于不过滤。
       if (!fuzzyNameTermsMatch(name, want)) return
-      // 呈现摘要 ＋ 唯一兜底（过滤仍按 `plainText`；多词按 AND，与其它候选面同一份词法）
-      const label = blockLabel(b, (id) => findInForest(deps.forest(), id))
+      // 呈现摘要 ＋ 唯一兜底（过滤与显示同一份摘要文本；多词按 AND，与其它候选面同一份词法）
+      const label = blockLabel(b, find)
       hits.push({
         modified: b.modified,
         row: {

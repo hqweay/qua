@@ -91,6 +91,22 @@ test('memberRows：成员行带着 tagId；空正文块不成候选；正在打�
   assert.equal(withSelf.filter((r) => r.pick.kind === 'instance').length, 0, '自我引用不成候选')
 })
 
+test('memberRows：纯行内成员（只有引用锚文本）按呈现摘要可搜且不落空', () => {
+  const tag = mkBlock('')
+  tag.props = { _aliases: ['玩具'], _lists: ['tag'] }
+  const target = mkBlock('')
+  target.props = { _aliases: ['虎鲸'] }
+  const member = mkBlock('')
+  member.content = [{ t: 'ref', id: 'r-inline-1', to: target.id, anchor: '合同第三版' }]
+  tagBlock(member, tag.id)
+  blocks = [tag, target, member]
+
+  const byAnchor = memberRows({ tagId: tag.id, name: '玩具' }, '合同', deps(null))
+  assert.equal(byAnchor.filter((r) => r.group === 'retrieval/1-instance').length, 1, '锚文本命中纯行内成员')
+  const empty = memberRows({ tagId: tag.id, name: '玩具' }, '', deps(null))
+  assert.equal(empty.filter((r) => r.group === 'retrieval/1-instance').length, 1, '空查询也列纯行内成员')
+})
+
 test('memberRows：没有 tagId（标签还没建）⇒ 只有新建行', () => {
   blocks = forest()
   const rows = memberRows({ name: '玩具' }, 'switch', deps(null))

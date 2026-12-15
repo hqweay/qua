@@ -22,7 +22,6 @@ import {
   hasList,
   iconOf,
   isAddressable,
-  plainText,
   summaryText,
   type Block,
 } from '../../core/index.ts'
@@ -51,7 +50,7 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
   const { kb, selfId } = deps
   const find = (id: string) => kb.get(id)
   const all = flatten({ roots: [...kb.roots()] }).filter((b) => b.id !== selfId)
-  const nameOf = (b: Block): string => displayNameOf(b).trim() || blockLabel(b, find) || snippet(plainText(b.content))
+  const nameOf = (b: Block): string => displayNameOf(b).trim() || blockLabel(b, find) || snippet(summaryText(b.content, find))
   const trailOf = (b: Block): string => {
     const trail = kb
       .pathOf(b.id)
@@ -125,12 +124,12 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
           continue
         }
       }
-      const text = plainText(b.content)
-      if (text.trim() === '') continue
+      // 纯行内元素块以呈现摘要为准（plainText 为空不代表块没有可读文本）
+      const shown = summaryText(b.content, find)
+      if (shown.trim() === '') continue
       // 块文档判据（每词任一来源字面/发音）；行显示走呈现投影，引用锚文本才不会丢。
       if (!blockTermsMatch(b, find, raw)) continue
       if (textBlocks.length >= CAP) continue
-      const shown = summaryText(b.content, find)
       const parts = raw === '' ? [{ text: snippet(shown) }] : highlightSnippet(shown, raw, 72)
       textBlocks.push({
         id: `selref/block/${b.id}`,

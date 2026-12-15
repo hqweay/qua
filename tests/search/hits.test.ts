@@ -75,7 +75,7 @@ test('命中行是呈现投影：引用锚文本/目标名进入片段，不被 
   assert.equal(view.source, 'anchor', '来路仍应标出锚文本')
 })
 
-test('命中行是来源摘要：标签/属性/代码命中都显示命中的来源文本', () => {
+test('命中行是来源摘要：标签/属性命中显示整句＋来源原文（标出），代码命中显示代码文本', () => {
   const page = mkBlock('来源探针页')
   page.props = { ...page.props, _aliases: ['来源探针页'] }
   const tag = mkBlock('标签探针')
@@ -92,12 +92,12 @@ test('命中行是来源摘要：标签/属性/代码命中都显示命中的来
 
   const tagView = describeHit(kb, { blockId: tagged.id, score: 0, source: 'tag' }, '标签探针')
   assert.ok(tagView)
-  assert.deepEqual(tagView.parts.map((p) => p.text), ['标签探针'], '标签命中要显示标签名')
+  assert.deepEqual(tagView.parts.map((p) => p.text), ['标签归属行 · ', '标签探针'], '标签命中：整句保留，标签名附在句尾')
   assert.deepEqual(tagView.parts.filter((p) => p.mark).map((p) => p.text), ['标签探针'])
 
   const propView = describeHit(kb, { blockId: withProp.id, score: 0, source: 'prop' }, '属性探针')
   assert.ok(propView)
-  assert.deepEqual(propView.parts.map((p) => p.text), ['属性探针'], '属性命中要显示属性值')
+  assert.deepEqual(propView.parts.map((p) => p.text), ['属性值行 · ', '属性探针'], '属性命中：整句保留，属性值附在句尾')
   assert.deepEqual(propView.parts.filter((p) => p.mark).map((p) => p.text), ['属性探针'])
 
   const codeView = describeHit(kb, { blockId: code.id, score: 0, source: 'content' }, '代码探针')
@@ -198,6 +198,25 @@ test('行内元素命中：按引用目标名搜时整句保留（锚文本在�
     byAnchor.parts.map((p) => p.text).join('').includes('看这个合同第三版和后续安排'),
     '按锚文本命中照旧整句',
   )
+})
+
+test('非正文来源命中：属性值/归属标签命中时整句保留，命中词附在句尾标出', () => {
+  const def = mkPropDef('类型', 'text')
+  const tag = mkBlock('', { props: { _aliases: ['番剧'], _lists: ['tag'] } })
+  const b = mkBlock('今天天气很好', { props: { [def.id]: '游玩', _tags: [tag.id] } })
+  const kb = client([def, tag, b])
+
+  const byProp = describeHit(kb, { blockId: b.id, score: 0, source: 'prop' }, '游玩')
+  assert.ok(byProp)
+  const joinedProp = byProp.parts.map((p) => p.text).join('')
+  assert.ok(joinedProp.includes('今天天气很好'), `属性命中也要整句：${joinedProp}`)
+  assert.ok(byProp.parts.some((p) => p.mark && p.text === '游玩'), '属性值在句尾标出')
+
+  const byTag = describeHit(kb, { blockId: b.id, score: 0, source: 'tag' }, '番剧')
+  assert.ok(byTag)
+  const joinedTag = byTag.parts.map((p) => p.text).join('')
+  assert.ok(joinedTag.includes('今天天气很好'), `标签命中也要整句：${joinedTag}`)
+  assert.ok(byTag.parts.some((p) => p.mark && p.text === '番剧'), '标签名在句尾标出')
 })
 
 test('行内元素命中：按链接 URL 搜时整句保留，URL 附在句尾标出', () => {

@@ -380,6 +380,20 @@ test('档内打分：字面命中压过拼音全称命中（文档序在后者�
   assert.deepEqual(recentIds, ['p-literal', 'p-pinyin'], '最近选中只在同分内起作用，不越过打分')
 })
 
+test('纯行内元素块：只有链接的块（plainText 为空）在 @ 里按链接文字/URL 可搜到', () => {
+  const linkOnly = b('link-only', '')
+  linkOnly.content = [{ t: 'link', v: '官网', url: 'https://example.com/docs' }]
+  const forest = [linkOnly]
+  assert.ok(
+    rowsOf(forest, '官网').some((r) => r.pick?.kind === 'block' && r.pick.id === 'link-only'),
+    '按链接文字命中',
+  )
+  assert.ok(
+    rowsOf(forest, 'example').some((r) => r.pick?.kind === 'block' && r.pick.id === 'link-only'),
+    '按链接 URL 命中（块文档判据）',
+  )
+})
+
 test('空查询：最近选中的页只给一条身份行，不再按描述另落一份块行', () => {
   const page = b('pg', '描述', { props: { _aliases: ['Prompt'], _lists: ['page'] } })
   const plain = b('p', '正文')

@@ -18,7 +18,6 @@ import {
   hasList,
   iconOf,
   isAddressable,
-  plainText,
   summaryText,
   type Block,
 } from '../../core/index.ts'
@@ -45,7 +44,7 @@ export function runTargetRows(deps: RunTargetRowsDeps): (query: string) => Row[]
   const { kb, automationId } = deps
   const find = (id: string) => kb.get(id)
   const all = flatten({ roots: [...kb.roots()] }).filter((b) => b.id !== automationId)
-  const nameOf = (b: Block): string => displayNameOf(b).trim() || blockLabel(b, find) || snippet(plainText(b.content))
+  const nameOf = (b: Block): string => displayNameOf(b).trim() || blockLabel(b, find) || snippet(summaryText(b.content, find))
   const trailOf = (b: Block): string => {
     const trail = kb
       .pathOf(b.id)
@@ -86,11 +85,10 @@ export function runTargetRows(deps: RunTargetRowsDeps): (query: string) => Row[]
       for (const b of all) {
         if (textHits >= CAP) break
         if (hasList(b, 'page') || hasList(b, 'tag') || isAddressable(b)) continue
-        const text = plainText(b.content)
-        // 块文档判据（每词任一来源字面/发音）；行显示走呈现投影，引用锚文本才不会丢。
-        if (text.trim() === '' || !blockTermsMatch(b, find, raw)) continue
-        textHits++
+        // 纯行内元素块以呈现摘要为准（plainText 为空不代表块没有可读文本）
         const shown = summaryText(b.content, find)
+        if (shown.trim() === '' || !blockTermsMatch(b, find, raw)) continue
+        textHits++
         rows.push(rowOf(b, snippet(shown), highlightSnippet(shown, raw, 72), 'pick/3-text', trailOf(b)))
       }
     }

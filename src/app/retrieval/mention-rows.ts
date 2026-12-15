@@ -26,7 +26,6 @@ import {
   hasList,
   isAddressable,
   isJournal,
-  plainText,
   summaryText,
   walkForest,
   type Block,
@@ -279,7 +278,6 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
      * 用户刚在 `@` 里点过它，默认列表要读得到他认得的那个名字。
      */
     if (raw === '' && target === 'page' && recentSet.has(b.id)) return
-    const text = plainText(b.content)
     const named = target === 'page' ? matchedNameOf(b, raw) : null
     if (named) {
       if (room(pages.length, b.id))
@@ -312,13 +310,14 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
         return
       }
     }
-    if (text.trim() === '') return
+    // 纯行内元素块（正文为空、只有引用/链接）的可读文本在呈现摘要里，不在 plainText 里——
+    // 空判定以摘要为准，否则这类块永远进不了候选；摘要同时就是行显示，算一次复用。
+    const shownText = summaryText(b.content, (id) => byId.get(id))
+    if (shownText.trim() === '') return
     // 多词是 AND（与全局搜索/扫描同一份语义）：每词在块文档的任一来源里字面或发音成立
     // （如名字命中 `zc` ＋ 属性命中 `rb`），空格不再被当成字面字符。
-    // **行显示**走呈现投影，引用锚文本才不会丢。
     if (!blockTermsMatch(b, (id) => byId.get(id), raw)) return
     if (!room(textBlocks.length, b.id)) return
-    const shownText = summaryText(b.content, (id) => findInForest(forest, id))
     textBlocks.push({
       row: {
         id: `retrieval/block/${b.id}`,

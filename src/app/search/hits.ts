@@ -92,16 +92,16 @@ export function describeHit(
   // 用户搜的是这个名字，正文里没有它；「住哪」一栏仍给主名（块名的唯一现算处）。
   const named = source === 'alias' ? matchedNameOf(b, term) : null
   /**
-   * 身体选谁：行内来源（anchor/link）命中时整句优先——锚文本与链接文本本来就在
-   * 摘要里（`summaryText` 的 ref/link 读法），拿来源碎片当身体会把引用周围的句子
-   * 丢掉（按目标名搜带锚文本的引用、按 URL 搜链接时最明显）。摘要里没有的命中词
-   * （链接 URL、引用目标名）把来源原文附在句尾，让「为什么命中」仍在行上可见。
-   * 其余来源（属性值/标签名/代码等字面不在摘要里）照旧拿来源原文当身体。
+   * 身体选谁：非 content 来源命中时整句优先——锚文本/链接文本/图片名本来就在
+   * 摘要里（`summaryText` 的逐 run 读法），拿来源碎片当身体会把元素周围的句子
+   * 丢掉。摘要里没有的命中词（链接 URL、引用目标名、属性值、归属标签名、图内文字）
+   * 把来源原文附在句尾，让「为什么命中」仍在行上可见且有落点可标。
+   * 只有 content 来源拿来源原文当身体：那正是代码身体/公式源等不在摘要里的字。
    */
   const body = ((): string => {
     if (text.trim() === '') return sourceText?.trim() || blockLabel(b, kbGet)
     if (hasLineHit || !sourceText || sourceText.trim() === '') return text
-    if (source === 'anchor' || source === 'link') {
+    if (source !== 'content') {
       const low = text.toLowerCase()
       return scanTerms(term).some((t) => low.includes(t)) ? text : `${text} · ${sourceText}`
     }
