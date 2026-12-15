@@ -8,7 +8,6 @@ import { blockLabel, summaryText, type Block } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
 import { highlightSnippet, scanTerms, termsMatch } from '../../core/search/query.ts'
-import { hasHan } from '../../core/search/tokenizer.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
 import type { SearchHit } from './service.ts'
 
@@ -39,7 +38,8 @@ export interface HitView {
   /**
    * 这一行是**按发音**命中的（拼音全拼或首字母），字面文本里没有查询词。
    *
-   * 判据只在 FTS 命中上成立：有索引来路、查询是纯拉丁、而字面来源里找不到它。
+   * 判据只在 FTS 命中上成立：有索引来路、查询里有拉丁词、而至少一个拉丁词在
+   * 字面来源里找不到它（查询混汉字时，汉字词可有字面来源，拉丁词照样只走发音）。
    * 行里要据此标一个「拼音」——否则用户看到一条没有高亮的命中，会怀疑搜错了；
    * 「晋升为查询块」也要据此拒绝：`{text}` 是字面谓词，转过去会静默漏结果。
    */
@@ -107,8 +107,9 @@ export function describeHit(
     .filter((x) => x !== '')
   const hint = trail.length > 0 ? trail.join(' › ') : blockLabel(b, kbGet)
   /**
-   * 拼音命中：有索引来路、查询是纯拉丁，而**至少一个查询词**没有任何来源在字面里含它。
-   * 多词可以一个走字面、一个走拼音；只要缺词的来源不是「读不到」，缺的那个就是拼音命中的。
+   * 拼音命中：有索引来路、查询里有拉丁词，而**至少一个查询词**没有任何来源在字面里含它。
+   * 多词可以一个走字面、一个走拼音，查询混汉字也不例外（`日本 rb` 的 rb 只走发音）；
+   * 只要缺词的来源不是「读不到」，缺的那个就是拼音命中的。
    * 扫描降级没有 `source`，不判——扫描本来就不认拼音，不能给它贴错标签。
    */
   const queryTerms = scanTerms(term)
@@ -117,7 +118,6 @@ export function describeHit(
   const byPinyin =
     (hit.source !== undefined || hit.fts === true) &&
     queryTerms.length > 0 &&
-    !hasHan(term) &&
     /[a-z]/i.test(term) &&
     !hasLineHit &&
     missingLiteral

@@ -143,12 +143,14 @@ test('跨来源 AND：正文与属性/标签各含一个词，同一块也要命
   const tagBlock = mkBlock('今天天气很好的', { props: { _tags: [tag.id] } })
   const weatherOnly = mkBlock('今天天气很好的')
   const pinyinBlock = mkBlock('日本旅行', { props: { [def.id]: '游玩' } })
+  const fjTag = mkTagBlock('番剧')
+  const pzBlock = mkBlock('战车椅子', { props: { [def.id]: '日本', _tags: [fjTag.id] } })
   const ws: StoredWorkspace = {
-    blocks: [def, tag, propBlock, tagBlock, weatherOnly, pinyinBlock],
+    blocks: [def, tag, fjTag, propBlock, tagBlock, weatherOnly, pinyinBlock, pzBlock],
     activeId: '',
     savedAt: 1,
   }
-  const ids = new Set([propBlock.id, tagBlock.id, weatherOnly.id, pinyinBlock.id])
+  const ids = new Set([propBlock.id, tagBlock.id, weatherOnly.id, pinyinBlock.id, pzBlock.id])
   const texts = ftsSourceTexts(ws, ids)
   const tokens = new Map<string, TokenizedText>(texts.map((x) => [x.key, tokenize(x.text)]))
   applyRowWrites(database, buildAllFtsWrites(ws, tokens).writes)
@@ -167,6 +169,13 @@ test('跨来源 AND：正文与属性/标签各含一个词，同一块也要命
       mixed.some((h) => h.blockId === pinyinBlock.id),
       `${q}：正文走拼音、属性走字面，块级 AND 应命中`,
     )
+  }
+
+  // 纯拼音多词跨来源：每词首字母分属正文/属性/标签，块级 AND 仍要成立（空格按词界读）
+  for (const q of ['zc rb', 'zc fj', 'rb zc', 'fj zc', 'ZC RB']) {
+    const pz = searchFtsPlan(database, compilePlan(q)!.groups, 20)
+    assert.ok(pz.some((h) => h.blockId === pzBlock.id), `${q}：正文/属性/标签各含一词，块级应命中`)
+    assert.ok(!pz.some((h) => h.blockId === pinyinBlock.id), `${q}：日本旅行块无 zc，不许凑词命中`)
   }
 
   const single = searchFtsPlan(database, compilePlan('天气')!.groups, 20)

@@ -68,6 +68,9 @@ test('compilePlan：多词是跨来源 AND 的组；纯拉丁短语/去空格是
     py.groups.some((g) => g.length === 1 && g[0]!.includes('pinyin : "biji"')),
     '去空格前缀是单行组',
   )
+  assert.ok(py.groups[0]![0]!.includes('pinyin : "bi"*'), '纯拉丁多词：每词在词级组里也要有拼音支（空格可以是词界）')
+  assert.ok(py.groups[0]![1]!.includes('pinyin : "ji"*'), '纯拉丁多词：第二词同样')
+  assert.ok(py.groups[0]![0]!.includes('seg : "bi"*'), '字面支保留，与拼音支是 OR')
 
   const one = compilePlan('笔记')!
   assert.equal(one.groups.length, 1, '单词没有额外的拼音组')
@@ -110,6 +113,11 @@ test('compileMatch：混合查询里的拉丁词也走拼音（日本 rb）', ()
   assert.match(m, /seg : "日本"/)
   assert.match(m, /pinyin : "rb"\*/)
   assert.match(m, /\) AND \(/, '汉字与拉丁词仍是 AND')
+})
+
+test('compileMatch：无空格混合词里的拉丁段也走拼音（日本rb）', () => {
+  const m = compileMatch('日本rb')!
+  assert.match(m, /pinyin : "rb"\*/, '同一词内的拉丁段与独立拉丁词同一口径')
 })
 
 test('compileMatch：空串/纯标点 ⇒ null（调用方给空结果，不查库）', () => {

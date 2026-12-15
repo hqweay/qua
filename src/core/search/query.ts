@@ -47,11 +47,13 @@ function latinSegAlternative(run: string): string {
  *
  * 返回 `''` 表示这个词没有可检索内容（全是标点）。
  *
- * `pinyinAlt` 只给**混合查询里的拉丁词**开：`日本 rb` 的 `rb` 也要能按发音命中。
- * 纯拉丁查询不在每个词上各开一支——那会把「ri ben」退化成「任意 ri 与 ben」，
- * 相邻语义交给 `compilePlan` 的整串分支。
+ * 拉丁段在**任何**词里都带拼音支（纯拉丁、混合、无空格混合同一口径）：空格在拼音
+ * 输入里同时可能是词界与音节界（`zc rb` 是两个词，`ri ben` 是一个词的两个音节），
+ * 输入形状分不开这两种读法——词级组按「词界」读（每词字面或发音，各自在块内求交），
+ * 整串短语/去空格组按「音节界」读（相邻、同行），两支并存互不替代。只按音节界读会让
+ * 跨来源的两个拼音词静默 0 命中。
  */
-function compileTerm(term: string, pinyinAlt: boolean): string {
+function compileTerm(term: string): string {
   const clauses: string[] = []
 
   // 汉字：整段／二字词级 OR 逐字 phrase
@@ -67,9 +69,9 @@ function compileTerm(term: string, pinyinAlt: boolean): string {
     clauses.push(latinSegAlternative(run))
     clauses.push(`chars : ${q(run)}*`)
   }
-  if (pinyinAlt && runs.length > 0) {
-    clauses.push(`pinyin : ${q(runs.join(''))}*`)
-    if (runs.length > 1) clauses.push(`pinyin : ${q(runs.join(' '))}*`)
+  if (runs.length > 0) {
+    clauses.push(`pinyin : ${q(runs.join('').toLowerCase())}*`)
+    if (runs.length > 1) clauses.push(`pinyin : ${q(runs.join(' ').toLowerCase())}*`)
   }
 
   return clauses.length === 0 ? '' : `(${clauses.join(' OR ')})`
@@ -83,8 +85,9 @@ function compileTerm(term: string, pinyinAlt: boolean): string {
  * 两个字都要有」——正文只有 天气、属性只有 游玩 的块会被静默漏掉。块级语义是
  * 「每个词各自在某一来源行里命中」，只能由每个词一条表达式、再按块取交集来表达。
  *
- * 一个表达式内部仍是行级 OR（字面／逐字／拼音）；纯拉丁查询的「音节短语」与
- * 「去空格前缀」各自是**单表达式组**，与前面的词级 AND 组 OR 起来。
+ * 一个表达式内部仍是行级 OR（字面／逐字／拼音）；词级 AND 组的每词都带拼音支，
+ * 纯拉丁查询的「音节短语」与「去空格前缀」再各自是**单表达式组**补上音节界读法，
+ * 与词级组 OR 起来。
  */
 export interface SearchPlan {
   /** OR 组；组内每项都必须至少命中该块的一行 */
@@ -101,10 +104,10 @@ export function compilePlan(input: string): SearchPlan | null {
   const raw = input.normalize('NFKC').trim()
   if (raw === '') return null
   const terms = raw.split(/\s+/).filter(Boolean)
-  const mixed = hasHan(raw)
+  const hasHanInput = hasHan(raw)
   const clauses: string[] = []
   for (const term of terms) {
-    const c = compileTerm(term, mixed && !hasHan(term))
+    const c = compileTerm(term)
     if (c !== '') clauses.push(c)
   }
   if (clauses.length === 0) return null
@@ -120,7 +123,7 @@ export function compilePlan(input: string): SearchPlan | null {
    *
    * 单 chunk 时两者是同一个字符串，只留一条。
    */
-  if (!mixed) {
+  if (!hasHanInput) {
     const chunks = terms
       .flatMap((term) => term.toLowerCase().match(/[a-z]+/g) ?? [])
       .filter((x) => x !== '')

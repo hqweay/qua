@@ -153,6 +153,14 @@ test('拼音命中：没有字面高亮，但带「拼音」标记；字面命�
   const scan = describeHit(kb, { blockId: page.id, score: 0 }, 'rb')
   assert.ok(scan)
   assert.equal(scan.byPinyin, undefined, '扫描降级不认识拼音，不能贴拼音标记')
+
+  const mixed = describeHit(kb, { blockId: page.id, score: 0, fts: true }, '日本 rb')
+  assert.ok(mixed)
+  assert.equal(mixed.byPinyin, true, '混合查询里走拼音的那个词也要标出来（rb 无字面来源）')
+
+  const mixedLiteral = describeHit(kb, { blockId: page.id, score: 0, fts: true }, '日本 日')
+  assert.ok(mixedLiteral)
+  assert.equal(mixedLiteral.byPinyin, undefined, '混合查询里两个词都有字面来源，不标拼音')
 })
 
 
