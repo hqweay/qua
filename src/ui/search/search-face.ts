@@ -74,8 +74,8 @@ export interface SearchFaceDeps {
   /** 引擎现取（索引状态会变）：ready ⇒ FTS，否则扫描降级。降级要在面上明说，不装没事 */
   query: (text: string, limit?: number) => Promise<SearchResult>
   /**
-   * 这次查询会走索引还是扫描。组合期拼音预览只在索引可用时开：
-   * 扫描不认识拼音，预览会先给一屏「没有匹配」，比不出声更糟。
+   * 这次查询会走索引还是扫描（降级标识用）。组合期拼音预览在扫描降级下同样开：
+   * 扫描判据已与索引同源（同步拼音谓词认全拼/首字母），预览不再需要按引擎分流。
    */
   mode?: () => 'fts' | 'scan'
   /** 行怎么说（与 ⌘K 浮层同一份） */
@@ -246,7 +246,7 @@ export class SearchFace {
        * 预览只读文本，不写 `input.value`；真正提交仍等 compositionend。
        */
       if ((e as InputEvent).isComposing === true) {
-        if (this.deps.mode?.() !== 'scan' && isPinyinInput(this.input.value)) this.previewDebounce.input(this.input.value)
+        if (isPinyinInput(this.input.value)) this.previewDebounce.input(this.input.value)
       } else {
         // 正常输入接手指令：任何还没发的组合期预览都作废（否则它会晚一拍盖掉这次结果）
         this.previewDebounce.cancel()
@@ -273,7 +273,7 @@ export class SearchFace {
     // 组合串就是拼音时**边打边搜**：只读组合文本，不碰输入框与候选窗
     this.input.addEventListener('compositionupdate', (e) => {
       const data = e.data ?? ''
-      if (this.deps.mode?.() !== 'scan' && isPinyinInput(data)) {
+      if (isPinyinInput(data)) {
         this.seq += 1
         this.previewDebounce.input(data)
       }
