@@ -6094,6 +6094,14 @@ await check('T17 今日 journal：冷启动落在它、一天一个（幂等）�
     return { date: window.__qua.snapshot().journalDate, n: window.__qua.snapshot().topBlocks }
   })
   assert(prev.date < boot.date, `前一天应早于今天：${boot.date} → ${prev.date}`)
+  // ③b 真按键翻日：③ 走 invoke 绕过了 when；开日记总会落光标进编辑器（聚焦态），
+  // ⌘⌥←/→ 若要求失焦才生效，正常打字状态下永远按不出来——这里按真的键、且先钉住聚焦态
+  const focused = await page.evaluate(() => window.__qua.ctxKeys().editorTextFocus)
+  assert(focused === true, `翻日真按键的前置应是编辑器聚焦态（invoke 打开那天已落光标）：${focused}`)
+  await page.keyboard.press(kbd('mod+alt+ArrowRight'))
+  await page.waitForFunction((d) => window.__qua.snapshot().journalDate === d, boot.date)
+  await page.keyboard.press(kbd('mod+alt+ArrowLeft'))
+  await page.waitForFunction((d) => window.__qua.snapshot().journalDate === d, prev.date)
   const far = await page.evaluate(() => {
     const d = new Date()
     d.setDate(d.getDate() - 10)

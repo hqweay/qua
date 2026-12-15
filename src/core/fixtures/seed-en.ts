@@ -133,8 +133,8 @@ export const SEED_EN: Record<string, string> = {
     'Many tags no longer squeeze the text: at most two chips sit at the line end, the rest fold into a count — open it and you get the same chips as in the line (fields editable, membership removable).',
   '⌘Z 一步回：拆块、合并、格式、拖动都能撤销。':
     '⌘Z steps back: splitting, merging, formatting, and dragging are all undoable.',
-  '⌘T 回到今日日记；编辑器失焦时 ⌘⌥← / ⌘⌥→ 翻日。':
-    '⌘T returns to today\'s journal; when the editor is unfocused, ⌘⌥← / ⌘⌥→ flip through days.',
+  '⌘T 回到今日日记；在日记里 ⌘⌥← / ⌘⌥→ 翻日。':
+    '⌘T returns to today\'s journal; in a journal, ⌘⌥← / ⌘⌥→ flip through days.',
   '⌘⇧/ 查看全部键位——每条命令的键位与生效条件都列在里面。':
     '⌘⇧/ shows all keybindings — every command lists its shortcut and when it applies.',
 

@@ -246,3 +246,19 @@ test('Shift 翻过的字符落回基键：⌘⇧[ / ⌘⇧? 按物理键命中�
     'core.tab/prev',
   )
 })
+
+test('翻日键在 journal 视图里、编辑器聚焦时也要命中（开日记总会落光标，要求失焦等于永远按不出来）', () => {
+  setUserKeys({})
+  setLibraryKeys({})
+  const ev = (key: string) =>
+    ({ key, code: key, metaKey: true, ctrlKey: false, altKey: true, shiftKey: false }) as KeyboardEvent
+
+  // 聚焦态（正常打字状态）：journal 视图里 ⌘⌥←/→ 照样翻日
+  assert.equal(resolveKey(ev('ArrowLeft'), ctx({ journalView: true, editorTextFocus: true }), true).hit?.command, 'core.journal/prev')
+  assert.equal(resolveKey(ev('ArrowRight'), ctx({ journalView: true, editorTextFocus: true }), true).hit?.command, 'core.journal/next')
+  // 失焦态同样命中（不因焦点丢这条键）
+  assert.equal(resolveKey(ev('ArrowLeft'), ctx({ journalView: true, editorTextFocus: false }), true).hit?.command, 'core.journal/prev')
+  // 非 journal 视图不截键：落回浏览器默认（词跳/行首尾），不翻日
+  assert.equal(resolveKey(ev('ArrowLeft'), ctx({ journalView: false, editorTextFocus: true }), true).hit, null)
+  assert.equal(resolveKey(ev('ArrowRight'), ctx({ journalView: false, editorTextFocus: false }), true).hit, null)
+})

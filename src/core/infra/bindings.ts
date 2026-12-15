@@ -192,9 +192,10 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-block-before', kind: 'keymap', key: 'mod+shift+enter', args: { reuseBlank: false }, when: 'editorTextFocus', layer: 'core' },
   // 回今日：`⌘T`（新开 tab 撤了键——两者落同一处，差别只在多不多一张 tab）
   { command: 'core.journal/today', kind: 'keymap', key: 'mod+t', when: '', layer: 'core' },
-  // 前后翻日：**仅在 journal 视图且编辑器失焦时**生效的原文口径）
-  { command: 'core.journal/prev', kind: 'keymap', key: 'mod+alt+left', when: 'journalView && !editorTextFocus', layer: 'core' },
-  { command: 'core.journal/next', kind: 'keymap', key: 'mod+alt+right', when: 'journalView && !editorTextFocus', layer: 'core' },
+  // 前后翻日：只认 journal 视图，不要求编辑器失焦——开日记总会落光标进编辑器（翻完又落），
+  // 再挂失焦门等于正常使用中永远按不出来；非 journal 视图下这条键照常落回浏览器默认。
+  { command: 'core.journal/prev', kind: 'keymap', key: 'mod+alt+left', when: 'journalView', layer: 'core' },
+  { command: 'core.journal/next', kind: 'keymap', key: 'mod+alt+right', when: 'journalView', layer: 'core' },
   // 复盘＝带参的日记流（同 spec 换 days＋排列）：三天 / 本周
   { command: 'core.journal/review', kind: 'keymap', key: 'mod+shift+r', args: { days: 3 }, when: '!editorTextFocus', layer: 'core' },
   { command: 'core.journal/review', kind: 'keymap', key: 'mod+alt+shift+r', args: { days: 7 }, when: '!editorTextFocus', layer: 'core' },
