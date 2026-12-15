@@ -69,17 +69,23 @@ export function warmPinyinForms(text: string, syllables: readonly string[]): voi
   setForms(text, formsFromSyllables(syllables))
 }
 
+/** joined 里词的全部音节边界起点（按出现顺序）——命中判定与高亮区间共用的同一份找法 */
+function boundaryStartsOf(joined: string, bounds: ReadonlySet<number>, t: string): number[] {
+  const starts: number[] = []
+  let at = joined.indexOf(t)
+  while (at >= 0) {
+    if (bounds.has(at)) starts.push(at)
+    at = joined.indexOf(t, at + 1)
+  }
+  return starts
+}
+
 /** 一个拉丁词在文本里的发音命中（全拼／部分音节／首字母，皆从某音节起头） */
 export function pinyinTermHit(text: string, term: string): boolean {
   const t = term.trim().toLowerCase()
   if (!/^[a-z]+$/.test(t)) return false
   const f = formsOf(text)
-  let at = f.joined.indexOf(t)
-  while (at >= 0) {
-    if (f.bounds.has(at)) return true
-    at = f.joined.indexOf(t, at + 1)
-  }
-  return f.initials.includes(t)
+  return boundaryStartsOf(f.joined, f.bounds, t).length > 0 || f.initials.includes(t)
 }
 
 /** 子序列：needle 的字符按序出现在 haystack 里（可跳字，VS Code 式模糊的骨） */
@@ -143,12 +149,7 @@ export function pinyinMatchRange(text: string, term: string): [number, number] |
     }
     // 边界出现可能不止一处（`ji` 同时是 jing 的前缀与 ji 的整音节）：先要词尾也落边界的完整对齐，
     // 没有才用词首子串的兜底——否则高亮会标错到前面那个「碰巧同前缀」的字上
-    const boundaryStarts: number[] = []
-    let at = joined.indexOf(t)
-    while (at >= 0) {
-      if (bounds.includes(at)) boundaryStarts.push(at)
-      at = joined.indexOf(t, at + 1)
-    }
+    const boundaryStarts = boundaryStartsOf(joined, new Set(bounds), t)
     const chosen = boundaryStarts.find((p) => bounds.includes(p + t.length)) ?? boundaryStarts[0]
     if (chosen !== undefined) {
       const fromSyl = bounds.indexOf(chosen)
