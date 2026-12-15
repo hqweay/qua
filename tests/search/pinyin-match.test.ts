@@ -10,11 +10,15 @@ import assert from 'node:assert/strict'
 import {
   fieldsTermsMatch,
   fullNamePinyinEquals,
+  fuzzyNameTermsMatch,
+  fuzzyTermHit,
+  matchScore,
   nameTermsMatch,
   pinyinTermHit,
   sourcesTermsMatch,
   warmPinyinForms,
 } from '../../src/core/search/pinyin-match.ts'
+import { markNameParts } from '../../src/core/search/query.ts'
 import { blockTermsMatch, matchedNameOf, matchSourcesOf } from '../../src/core/search/match-source.ts'
 import { compilePlan, scanSearch } from '../../src/core/search/query.ts'
 import { tokenizeText, type TokenizedText } from '../../src/core/search/tokenizer.ts'
@@ -156,6 +160,40 @@ test('同步块判据与 FTS 命中集一致（同一 fixture 逐查询对照）
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('模糊子序：跳字简写命中（joined/首字母/字面三路），单字不算模糊', () => {
+  assert.ok(fuzzyTermHit('今天天气很好', 'jth'), 'joined 子序 j..t..h')
+  assert.ok(fuzzyTermHit('战车椅子', 'zci'), 'joined 子序 z..c..i')
+  assert.ok(fuzzyTermHit('今天天气很好', '今很'), '汉字子序同样成立')
+  assert.ok(!fuzzyTermHit('日本', 'zc'), '拼不出来就是不命中')
+  assert.ok(!fuzzyTermHit('日本', 'r'), '单字不走模糊（字面包含已覆盖）')
+  assert.ok(fuzzyNameTermsMatch('今天天气很好', 'jth'))
+  assert.ok(!nameTermsMatch('今天天气很好', 'jth'), '严格谓词不吃子序（文档判据保 FTS 对齐）')
+})
+
+test('matchScore：整词相等 > 字面子串 > 拼音全称 > 拼音窗 > 子序；不命中为 null', () => {
+  assert.equal(matchScore('日本', '日本'), 100)
+  assert.ok((matchScore('rb小馆', 'rb') ?? 0) > (matchScore('日本', 'rb') ?? 0), '字面子串(80) > 拼音全称(70)')
+  assert.ok((matchScore('日本', 'rb') ?? 0) > (matchScore('日本旅行', 'rb') ?? 0), '拼音全称(70) > 拼音窗(60)')
+  assert.equal(matchScore('今天天气很好', 'jth'), 25, '拼音子序最低档')
+  assert.equal(matchScore('日本', 'zc'), null)
+})
+
+test('markNameParts：字面照常标，拼音命中标对应汉字，子序命中标那些字', () => {
+  assert.deepEqual(markNameParts('日本', 'rb'), [{ text: '日本', mark: true }])
+  assert.deepEqual(markNameParts('日本旅行', 'lx'), [{ text: '日本' }, { text: '旅行', mark: true }])
+  const fuzzy = markNameParts('今天天气很好', '今很')
+  assert.equal(
+    fuzzy.filter((p) => p.mark).map((p) => p.text).join(''),
+    '今很',
+  )
+  assert.deepEqual(markNameParts('日本', '日本'), [{ text: '日本', mark: true }], '字面整词照旧')
+})
+
+test('matchedNameOf 模糊遍：严格两遍落空后子序补位，仍只认同一名字', () => {
+  const b = mkBlock('', { props: { _aliases: ['今天天气很好'] } })
+  assert.deepEqual(matchedNameOf(b, 'jth'), { text: '今天天气很好', isPrimary: true })
 })
 
 test('warmPinyinForms：预热的音节直接成为形态缓存（探针用假音节证明走的是缓存）', () => {

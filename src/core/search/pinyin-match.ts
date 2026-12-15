@@ -82,26 +82,133 @@ export function pinyinTermHit(text: string, term: string): boolean {
   return f.initials.includes(t)
 }
 
-/** 一词在一段文本里成立：字面子串或发音命中（二选一，字面先行省掉转拼音的钱） */
-function termInText(text: string, term: string): boolean {
-  return text.toLowerCase().includes(term) || pinyinTermHit(text, term)
+/** 子序列：needle 的字符按序出现在 haystack 里（可跳字，VS Code 式模糊的骨） */
+function isSubsequence(needle: string, haystack: string): boolean {
+  let i = 0
+  for (const ch of haystack) {
+    if (ch === needle[i]) i++
+    if (i >= needle.length) return true
+  }
+  return needle.length === 0
 }
 
-/** 唯一核心：每词在文本集的**任一段**里成立（空查询恒真）。三个公开谓词都是它的形状。 */
-function everyTermInTexts(texts: readonly string[], query: string): boolean {
+/**
+ * 模糊命中：词是文本（或其拼音 joined/首字母串）的子序列（≥2 字符）。
+ * 单字不算模糊——那就是字面包含，严格判据已覆盖。
+ */
+export function fuzzyTermHit(text: string, term: string): boolean {
+  const t = term.trim().toLowerCase()
+  if (t.length < 2) return false
+  if (isSubsequence(t, text.toLowerCase())) return true
+  const f = formsOf(text)
+  return isSubsequence(t, f.joined) || isSubsequence(t, f.initials)
+}
+
+/** 字面子序命中的字符位置（高亮用：贪心取最早的对齐） */
+export function fuzzyLiteralRanges(text: string, term: string): [number, number][] {
+  const t = term.trim().toLowerCase()
+  if (t.length < 2) return []
+  const low = text.toLowerCase()
+  const ranges: [number, number][] = []
+  let at = 0
+  for (const ch of t) {
+    const found = low.indexOf(ch, at)
+    if (found < 0) return []
+    ranges.push([found, found + 1])
+    at = found + 1
+  }
+  return ranges
+}
+
+/**
+ * 拼音命中在文本里的字符区间（高亮用）：只对汉字段对齐——段内每字一音节，
+ * 音节序与字序一一对应；拉丁段没有发音对齐对象（字面判据已覆盖），返回 null。
+ * 词可结束在某音节中间（`zhanch`）⇒ 区间含到那个字为止。
+ */
+export function pinyinMatchRange(text: string, term: string): [number, number] | null {
+  const t = term.trim().toLowerCase()
+  if (!/^[a-z]+$/.test(t)) return null
+  for (const m of text.matchAll(/\p{Script=Han}+/gu)) {
+    const run = m[0]
+    const start = m.index
+    const syl = syllablesOf(run, pinyin as never)
+    if (syl.length !== [...run].length) continue
+    let joined = ''
+    const bounds: number[] = [0]
+    const initials: string[] = []
+    for (const s of syl) {
+      joined += s
+      initials.push(s[0]!)
+      bounds.push(joined.length)
+    }
+    let at = joined.indexOf(t)
+    while (at >= 0) {
+      const fromSyl = bounds.indexOf(at)
+      if (fromSyl >= 0) {
+        const endPos = at + t.length
+        let toSyl = fromSyl + 1
+        while (toSyl < bounds.length && bounds[toSyl]! < endPos) toSyl++
+        return [start + fromSyl, start + toSyl]
+      }
+      at = joined.indexOf(t, at + 1)
+    }
+    const iniAt = initials.join('').indexOf(t)
+    if (iniAt >= 0) return [start + iniAt, start + iniAt + t.length]
+  }
+  return null
+}
+
+/**
+ * 相关性打分（同档内排序用，越大越好；不命中 ⇒ null）：整词相等 > 字面子串（越靠前越高）
+ * > 拼音全称 > 拼音窗 > 字面子序 > 拼音子序。逐词取最高档、求和。
+ */
+export function matchScore(text: string, query: string): number | null {
+  const terms = termsOf(query)
+  if (terms.length === 0) return 0
+  const low = text.toLowerCase()
+  let total = 0
+  for (const t of terms) {
+    let s = 0
+    if (low === t) s = 100
+    else {
+      const at = low.indexOf(t)
+      if (at >= 0) s = 80 - Math.min(at, 20)
+      else if (fullNamePinyinEquals(text, t)) s = 70
+      else if (pinyinTermHit(text, t)) s = 60
+      else if (t.length >= 2 && isSubsequence(t, low)) s = 40
+      else if (fuzzyTermHit(text, t)) s = 25
+    }
+    if (s === 0) return null
+    total += s
+  }
+  return total
+}
+
+/** 一词在一段文本里成立：字面子串或发音命中（二选一，字面先行省掉转拼音的钱）；`fuzzy` 时子序也算 */
+function termInText(text: string, term: string, fuzzy: boolean): boolean {
+  return text.toLowerCase().includes(term) || pinyinTermHit(text, term) || (fuzzy && fuzzyTermHit(text, term))
+}
+
+/** 唯一核心：每词在文本集的**任一段**里成立（空查询恒真）。公开谓词都是它的形状，差只在文本集与 fuzzy 档。 */
+function everyTermInTexts(texts: readonly string[], query: string, fuzzy: boolean): boolean {
   const terms = termsOf(query)
   if (terms.length === 0) return true
-  return terms.every((t) => texts.some((text) => text !== '' && termInText(text, t)))
+  return terms.every((t) => texts.some((text) => text !== '' && termInText(text, t, fuzzy)))
 }
 
-/** 名字级判据：每词在**这段文本里**字面或发音成立（空查询恒真，与 `termsMatch` 同口径） */
+/** 名字级严格判据：每词在**这段文本里**字面或发音成立（空查询恒真，与 `termsMatch` 同口径） */
 export function nameTermsMatch(text: string, query: string): boolean {
-  return everyTermInTexts([text], query)
+  return everyTermInTexts([text], query, false)
 }
 
-/** 多字段判据：每词在任一字段里字面或发音成立（菜单行 label/hint/command/search 同级） */
+/** 名字级模糊判据：在严格判据之上加子序档（候选面专用，文档级判据不走这档保 FTS 对齐） */
+export function fuzzyNameTermsMatch(text: string, query: string): boolean {
+  return everyTermInTexts([text], query, true)
+}
+
+/** 多字段判据：每词在任一字段里字面、发音或子序成立（菜单行 label/hint/command/search 同级） */
 export function fieldsTermsMatch(fields: readonly string[], query: string): boolean {
-  return everyTermInTexts(fields, query)
+  return everyTermInTexts(fields, query, true)
 }
 
 /**
@@ -116,6 +223,7 @@ export function sourcesTermsMatch(
   return everyTermInTexts(
     sources.filter((s) => !(exclude?.has(s.source) ?? false)).map((s) => s.text),
     query,
+    false,
   )
 }
 

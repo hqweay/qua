@@ -23,7 +23,7 @@ import {
   walkForest,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { fullNamePinyinEquals, nameTermsMatch } from '../../core/search/pinyin-match.ts'
+import { fullNamePinyinEquals, fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
 import type { Block } from '../../core/index.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
@@ -51,7 +51,7 @@ export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): 
       if (name.toLowerCase() === want || fullNamePinyinEquals(name, query)) exactExists.hit = true
       // 多词是 AND（与全局搜索同一份语义），每词字面或发音；空词仍列该标签的全部成员。
       // 只认成员自己的文本：锚定标签名对每个成员都成立，纳入判据等于不过滤。
-      if (!nameTermsMatch(name, want)) return
+      if (!fuzzyNameTermsMatch(name, want)) return
       // 呈现摘要 ＋ 唯一兜底（过滤仍按 `plainText`；多词按 AND，与其它候选面同一份词法）
       const label = blockLabel(b, (id) => findInForest(deps.forest(), id))
       hits.push({

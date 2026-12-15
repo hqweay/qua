@@ -17,7 +17,7 @@
  */
 import { t } from '../../core/infra/msg.ts'
 import { matchingNameOf } from '../../core/search/name-match.ts'
-import { nameTermsMatch } from '../../core/search/pinyin-match.ts'
+import { fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { Layers, Row } from '../overlay/layers.ts'
 
@@ -100,7 +100,7 @@ export function openDirMenuAsChild(layers: Layers, o: DirPickRequest): void {
  * 某个搜索名命中 ⇒ 返回它（行上要露面自证）；只命中显示面 ⇒ `null`。
  */
 export function dirMatchedName(op: DirOption, query: string): string | null {
-  if (nameTermsMatch(`${op.label} ${op.hint ?? ''}`, query)) return null
+  if (fuzzyNameTermsMatch(`${op.label} ${op.hint ?? ''}`, query)) return null
   return matchingNameOf(op.names ?? [], query)
 }
 
@@ -109,7 +109,7 @@ function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
   return (q: string): Row[] => {
     const query = q.trim()
     return o.options
-      .filter((op) => query === '' || nameTermsMatch(`${op.label} ${op.hint ?? ''}`, query) || dirMatchedName(op, query) !== null)
+      .filter((op) => query === '' || fuzzyNameTermsMatch(`${op.label} ${op.hint ?? ''}`, query) || dirMatchedName(op, query) !== null)
       .map((op) => {
         // 命中的搜索名不是显示名时露到行尾：行上若只剩主名，用户看不出为什么留下
         const matched = query === '' ? null : dirMatchedName(op, query)

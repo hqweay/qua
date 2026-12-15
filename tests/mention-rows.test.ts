@@ -367,6 +367,19 @@ test('拼音多词跨来源：`zc rb` 在 @ 里命中「名＋属性」同一块
   )
 })
 
+test('档内打分：字面命中压过拼音全称命中（文档序在后者也不让位给最近选中）', () => {
+  const forest = [
+    b('p-pinyin', '描述', { props: { _aliases: ['热被'], _lists: ['page'] } }),
+    b('p-literal', '描述', { props: { _aliases: ['rb书店'], _lists: ['page'] } }),
+  ]
+  const rows = rowsOf(forest, 'rb')
+  const pageIds = rows.filter((r) => r.pick?.kind === 'page').map((r) => r.pick!.id)
+  assert.deepEqual(pageIds, ['p-literal', 'p-pinyin'], '字面子串档内在前，与文档序无关')
+  const recent = rowsOf(forest, 'rb', null, ['p-pinyin'])
+  const recentIds = recent.filter((r) => r.pick?.kind === 'page').map((r) => r.pick!.id)
+  assert.deepEqual(recentIds, ['p-literal', 'p-pinyin'], '最近选中只在同分内起作用，不越过打分')
+})
+
 test('空查询：最近选中的页只给一条身份行，不再按描述另落一份块行', () => {
   const page = b('pg', '描述', { props: { _aliases: ['Prompt'], _lists: ['page'] } })
   const plain = b('p', '正文')

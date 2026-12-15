@@ -7,7 +7,7 @@
 import { blockLabel, summaryText, type Block } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
-import { highlightSnippet, scanTerms, termsMatch } from '../../core/search/query.ts'
+import { highlightSnippet, markNameParts, scanTerms, termsMatch } from '../../core/search/query.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
 import type { SearchHit } from './service.ts'
 
@@ -98,7 +98,7 @@ export function describeHit(
         ? text
         : sourceText
   const parts = named
-    ? highlightSnippet(named.text, term)
+    ? markNameParts(named.text, term)
     : highlightSnippet(body, term)
   const trail = kb
     .pathOf(b.id)

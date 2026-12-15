@@ -28,7 +28,7 @@ import { aliasLeaf, displayNameOf, normalizeAlias } from '../identity/alias.ts'
 import { searchSourcesOf } from './document.ts'
 import { sourceTextsOf } from './rows.ts'
 import { parseFtsRowKey, type FtsSource } from './sources.ts'
-import { nameTermsMatch, pinyinTermHit, sourcesTermsMatch } from './pinyin-match.ts'
+import { fuzzyNameTermsMatch, nameTermsMatch, pinyinTermHit, sourcesTermsMatch } from './pinyin-match.ts'
 import { scanTerms } from './query.ts'
 
 /** 按 id 找块：`kb.get` 走索引表（O(1)），不要传「遍历森林」的实现 */
@@ -133,6 +133,8 @@ export function matchedNameOf(b: Block, term: string): MatchedName | null {
   }
   /** 发音遍：每词字面或发音（`nameTermsMatch`），仍只认同一个名字 */
   const pinyinHit = (name: string): boolean => nameTermsMatch(name, term)
+  /** 模糊遍：严格两遍全落空才走到这里——子序命中（`jth` 找今天…），档位最低 */
+  const fuzzyHit = (name: string): boolean => fuzzyNameTermsMatch(name, term)
   const want = normalizeAlias(term)
   const primary = displayNameOf(b)
   /**
@@ -152,7 +154,7 @@ export function matchedNameOf(b: Block, term: string): MatchedName | null {
    * 既有字面行为原样保住，拼音只补「名字读对了、字没打对」的缺口；命中名仍是那个真名字，
    * 行显示与 anchor 的既有后果照常成立（高亮没有字面可标，照旧不标）。
    */
-  for (const pass of [hit, pinyinHit]) {
+  for (const pass of [hit, pinyinHit, fuzzyHit]) {
     if (primary !== '' && pass(primary)) return { text: primary, isPrimary: true }
     const alias = aliasesOf(b).find((a) => pass(normalizeAlias(a)))
     if (alias !== undefined) {

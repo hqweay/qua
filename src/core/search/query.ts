@@ -13,7 +13,7 @@ import { charsOf, hasHan, latinRuns } from './tokenizer.ts'
 import { isPropDefBlock, type Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import { searchSourcesOf } from './document.ts'
-import { sourcesTermsMatch, termsOf } from './pinyin-match.ts'
+import { fuzzyLiteralRanges, pinyinMatchRange, sourcesTermsMatch, termsOf } from './pinyin-match.ts'
 
 /** FTS5 字符串字面量：引号内的 `"` 要翻倍，否则查询语法会当场报错 */
 function q(s: string): string {
@@ -281,4 +281,27 @@ export function highlightSnippet(text: string, input: string, max = 96): TextPar
  */
 export function markTerms(text: string, input: string): TextPart[] {
   return partsIn(text, termRanges(text, scanTerms(input)), 0, text.length)
+}
+
+/**
+ * 名字行高亮：字面词照常标；没有字面的拉丁词按拼音命中区间标汉字（`pinyinMatchRange`），
+ * 再落空的子序命中标那些字（`fuzzyLiteralRanges`）——候选行必须自证为什么命中，
+ * 拼音/模糊命中也不能只给白行。长正文片段仍走 `highlightSnippet`（字面口径不变）。
+ */
+export function markNameParts(text: string, query: string): TextPart[] {
+  const ranges: Range[] = []
+  for (const term of scanTerms(query)) {
+    const literal = termRanges(text, [term])
+    if (literal.length > 0) {
+      ranges.push(...literal)
+      continue
+    }
+    const pin = pinyinMatchRange(text, term)
+    if (pin) {
+      ranges.push({ start: pin[0], end: pin[1] })
+      continue
+    }
+    for (const [start, end] of fuzzyLiteralRanges(text, term)) ranges.push({ start, end })
+  }
+  return partsIn(text, ranges.sort((a, b) => a.start - b.start), 0, text.length)
 }

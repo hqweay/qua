@@ -130,7 +130,7 @@ test('正文投影与行说法同源：片段拼回是正文投影的一段（�
   assert.ok(plain.includes(joined.replace('…', '')) || joined.includes('…'))
 })
 
-test('拼音命中：没有字面高亮，但带「拼音」标记；字面命中与扫描降级不标', () => {
+test('拼音命中：名字按发音区间标出且带「拼音」标记；字面命中与扫描降级不标', () => {
   const page = mkBlock('')
   page.props = { ...page.props, _aliases: ['日本'] }
   const kb = client([page])
@@ -138,7 +138,7 @@ test('拼音命中：没有字面高亮，但带「拼音」标记；字面命�
   const pinyin = describeHit(kb, { blockId: page.id, score: 0, source: 'alias' }, 'rb')
   assert.ok(pinyin)
   assert.equal(pinyin.byPinyin, true, '拼音/首字母命中要能解释自己')
-  assert.deepEqual(pinyin.parts, [{ text: '日本' }], '拼音命中没有字面对应，不硬标字')
+  assert.deepEqual(pinyin.parts, [{ text: '日本', mark: true }], '别名行按发音命中区间标出（整名即命中窗）')
   assert.equal(pinyin.source, 'alias')
 
   const literal = describeHit(kb, { blockId: page.id, score: 0, source: 'alias' }, '日本')

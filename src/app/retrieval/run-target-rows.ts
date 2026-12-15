@@ -23,7 +23,7 @@ import {
   type Block,
 } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
-import { highlightSnippet, markTerms } from '../../core/search/query.ts'
+import { highlightSnippet, markNameParts } from '../../core/search/query.ts'
 import { blockTermsMatch, matchedNameOf } from '../../core/search/match-source.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
@@ -77,7 +77,7 @@ export function runTargetRows(deps: RunTargetRowsDeps): (query: string) => Row[]
       if (raw === '' && !identity) continue
       if (named++ >= CAP) break
       const name = hit?.text ?? nameOf(b)
-      rows.push(rowOf(b, name, markTerms(name, raw), identity ? 'pick/1-identity' : 'pick/2-named', trailOf(b)))
+      rows.push(rowOf(b, name, markNameParts(name, raw), identity ? 'pick/1-identity' : 'pick/2-named', trailOf(b)))
     }
 
     /** 正文命中：片段高亮 ＋ 祖先链——同一段字出现几处也分得清 */

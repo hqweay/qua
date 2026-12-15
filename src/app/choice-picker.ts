@@ -10,7 +10,7 @@
  */
 import { allChoicesOf, choiceColorCss, ICON_PROP, cardinalityOf, choicesOf, prop, type Block, type PropChoice } from '../core/index.ts'
 import { t } from '../core/infra/msg.ts'
-import { fullNamePinyinEquals, nameTermsMatch } from '../core/search/pinyin-match.ts'
+import { fullNamePinyinEquals, fuzzyNameTermsMatch } from '../core/search/pinyin-match.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../ui/overlay/layers.ts'
 
 export interface ChoicePickerOpts {
@@ -57,7 +57,7 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
 
   const rows = (): Row[] => {
     const visible = choices
-      .filter((c) => query === '' || nameTermsMatch(labelOf(c), query))
+      .filter((c) => query === '' || fuzzyNameTermsMatch(labelOf(c), query))
       .map((c) => {
         const icon = iconOf(c)
         const tint = choiceColorCss(c)

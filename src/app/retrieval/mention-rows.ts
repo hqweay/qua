@@ -33,9 +33,9 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { TRIGGER_QUERY_MAX } from '../../core/infra/trigger.ts'
-import { highlightSnippet, markTerms } from '../../core/search/query.ts'
+import { highlightSnippet, markNameParts } from '../../core/search/query.ts'
 import { blockTermsMatch, matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
-import { fullNamePinyinEquals } from '../../core/search/pinyin-match.ts'
+import { fullNamePinyinEquals, matchScore } from '../../core/search/pinyin-match.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
 /** 每组最多列这么多：`@` 空查询就是「全部」，没有上限的话浮层永远滚不到底 */
@@ -77,20 +77,26 @@ function mentionTargetOf(b: Block): 'page' | 'block' | null {
   return 'block'
 }
 
+/** 一行候选连同它在这一档里的相关性分数（档位仍由分组决定，分数只排档内） */
+interface ScoredRow {
+  row: Row
+  score: number
+}
+
 /**
- * **同档内按最近选中优先**：最近用过的先出。
+ * **档内排序：相关性分在前，最近选中其次，文档序兜底**。
  *
  * 只动**同一档内部**的顺序：精确地址、页/块分组、名字命中先于正文命中这些档位
- * 回答的是「为什么这一行在这里」，最近使用只回答「同一档里先看谁」。
- * 没记过的 id 排在记过的之后，彼此保持原来的文档序（稳定排序）。
+ * 回答的是「为什么这一行在这里」；档内先看匹配质量（字面整词 > 拼音全称 > 子序），
+ * 同分时最近用过的先出，没记过的保持文档序（稳定排序）。
  */
-function byRecent(rows: Row[], recent: readonly string[]): Row[] {
-  if (rows.length < 2 || recent.length === 0) return rows
+function ranked(entries: ScoredRow[], recent: readonly string[]): Row[] {
+  if (entries.length < 2) return entries.map((e) => e.row)
   const rank = new Map(recent.map((id, i) => [id, i]))
-  return rows
-    .map((row, i) => ({ row, i, r: rank.get(idOfPick(row)) ?? Number.MAX_SAFE_INTEGER }))
-    .sort((a, b) => a.r - b.r || a.i - b.i)
-    .map((x) => x.row)
+  return entries
+    .map((e, i) => ({ e, i, r: rank.get(idOfPick(e.row)) ?? Number.MAX_SAFE_INTEGER }))
+    .sort((a, b) => b.e.score - a.e.score || a.r - b.r || a.i - b.i)
+    .map((x) => x.e.row)
 }
 
 /** 行上用一段正文当名字：截短，别把一行撑成一段 */
@@ -119,7 +125,7 @@ function exactRowOf(b: Block, raw: string, deps: MentionDeps): Row {
   return {
     id: `retrieval/exact/${b.id}`,
     label: name,
-    parts: markTerms(name, raw),
+    parts: markNameParts(name, raw),
     // 与划选转引用的「最匹配」同一句：这是同一个状态，不该有两种说法
     hint: t('ui.selRef.exactHint'),
     icon: isPage ? 'lucide:file' : 'lucide:list-tree',
@@ -147,7 +153,7 @@ function pageRowOf(b: Block, raw: string, named: MatchedName, forest: readonly B
     id: `retrieval/page/${b.id}`,
     label: name,
     // 名字是短文本：不截窗，所有查询词都标出来（与块行的片段高亮同一份判据）
-    parts: markTerms(name, raw),
+    parts: markNameParts(name, raw),
     hint: addressesOf(b).find((a) => a.includes('/')) ?? '',
     icon: 'lucide:file',
     group: 'retrieval/1-page',
@@ -229,9 +235,9 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
   walkForest(forest, (b) => {
     byId.set(b.id, b)
   })
-  const pages: Row[] = []
-  const namedBlocks: Row[] = []
-  const textBlocks: Row[] = []
+  const pages: ScoredRow[] = []
+  const namedBlocks: ScoredRow[] = []
+  const textBlocks: ScoredRow[] = []
   const selfId = deps.selfBlockId()
   /**
    * **最近选中过的 id 不受上限挤掉**：上限是「候选面别滚不到底」，不是「先到先得」。
@@ -276,7 +282,8 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     const text = plainText(b.content)
     const named = target === 'page' ? matchedNameOf(b, raw) : null
     if (named) {
-      if (room(pages.length, b.id)) pages.push(pageRowOf(b, raw, named, forest))
+      if (room(pages.length, b.id))
+        pages.push({ row: pageRowOf(b, raw, named, forest), score: matchScore(named.text, raw) ?? 0 })
       return
     }
     /**
@@ -289,14 +296,17 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
       if (hit) {
         if (room(namedBlocks.length, b.id)) {
           namedBlocks.push({
-            id: `retrieval/block/${b.id}`,
-            label: hit.text,
-            parts: markTerms(hit.text, raw),
-            hint: blockHint(b, ctx.path[0], deps),
-            icon: 'lucide:list-tree',
-            group: 'retrieval/2-block',
-            // 副别名点名 ⇒ anchor 跟随点名的字；主名命中不带，引用继续跟随块名
-            pick: { kind: 'block', id: b.id, name: hit.text, ...(hit.isPrimary ? {} : { anchor: hit.text }) },
+            row: {
+              id: `retrieval/block/${b.id}`,
+              label: hit.text,
+              parts: markNameParts(hit.text, raw),
+              hint: blockHint(b, ctx.path[0], deps),
+              icon: 'lucide:list-tree',
+              group: 'retrieval/2-block',
+              // 副别名点名 ⇒ anchor 跟随点名的字；主名命中不带，引用继续跟随块名
+              pick: { kind: 'block', id: b.id, name: hit.text, ...(hit.isPrimary ? {} : { anchor: hit.text }) },
+            },
+            score: matchScore(hit.text, raw) ?? 0,
           })
         }
         return
@@ -310,16 +320,20 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     if (!room(textBlocks.length, b.id)) return
     const shownText = summaryText(b.content, (id) => findInForest(forest, id))
     textBlocks.push({
-      id: `retrieval/block/${b.id}`,
-      label: snippet(shownText),
+      row: {
+        id: `retrieval/block/${b.id}`,
+        label: snippet(shownText),
       // 片段以**首个命中**为中心开窗并标出全部词——行必须自证为什么命中：
       // 只截正文头 N 字时，命中靠后的行看起来根本不含查询词。空查询没有命中可标，
       // 保留头部摘要（`label` 兜底），不必为一屏「全部」多算一份高亮。
       ...(raw === '' ? {} : { parts: highlightSnippet(shownText, raw, 72) }),
-      hint: blockHint(b, ctx.path[0], deps),
-      icon: 'lucide:list-tree',
-      group: 'retrieval/2-block',
-      pick: { kind: 'block', id: b.id, name: snippet(shownText) },
+        hint: blockHint(b, ctx.path[0], deps),
+        icon: 'lucide:list-tree',
+        group: 'retrieval/2-block',
+        pick: { kind: 'block', id: b.id, name: snippet(shownText) },
+      },
+      // 正文组不打分（档位即排名）：分数只在名字档内排，0 让它保持文档序/最近序
+      score: 0,
     })
   })
   /**
@@ -339,7 +353,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
    *    塞进来，等于让一个与这次输入无关的块冒充搜索结果。
    */
   if (raw === '') {
-    const landed = new Set<string>([...pages, ...namedBlocks, ...textBlocks].map(idOfPick))
+    const landed = new Set<string>([...pages, ...namedBlocks, ...textBlocks].map((e) => idOfPick(e.row)))
     for (const id of recent) {
       if (landed.has(id) || id === selfId) continue
       const b = findInForest(forest, id)
@@ -353,27 +367,33 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
       landed.add(id)
       if (isPage) {
         pages.push({
-          id: `retrieval/page/${b.id}`,
-          label: name,
-          hint: addressesOf(b).find((a) => a.includes('/')) ?? '',
-          icon: 'lucide:file',
-          group: 'retrieval/1-page',
-          pick: { kind: 'page', id: b.id, name },
+          row: {
+            id: `retrieval/page/${b.id}`,
+            label: name,
+            hint: addressesOf(b).find((a) => a.includes('/')) ?? '',
+            icon: 'lucide:file',
+            group: 'retrieval/1-page',
+            pick: { kind: 'page', id: b.id, name },
+          },
+          score: 0,
         })
       } else {
         namedBlocks.push({
-          id: `retrieval/block/${b.id}`,
-          label: name,
-          hint: blockHint(b, undefined, deps),
-          icon: 'lucide:list-tree',
-          group: 'retrieval/2-block',
-          pick: { kind: 'block', id: b.id, name },
+          row: {
+            id: `retrieval/block/${b.id}`,
+            label: name,
+            hint: blockHint(b, undefined, deps),
+            icon: 'lucide:list-tree',
+            group: 'retrieval/2-block',
+            pick: { kind: 'block', id: b.id, name },
+          },
+          score: 0,
         })
       }
     }
   }
   /**
-   * **同档内先看最近选中的**：页组、名字命中、正文命中**各自**稳定重排，档位边界不动
+   * **同档内先打分、再看最近选中的**：页组、名字命中、正文命中**各自**稳定重排，档位边界不动
    * （精确行仍第一、页仍在块前、名字命中仍先于正文命中、新建行仍最后），
    * 然后才按显示上限收——顺序反过来的话，最近用过的块会被文档序前 20 名挤掉。
    *
@@ -382,8 +402,8 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
    */
   return [
     ...exactRows,
-    ...byRecent(pages, recent).slice(0, MENTION_CAP),
-    ...[...byRecent(namedBlocks, recent), ...byRecent(textBlocks, recent)].slice(0, MENTION_CAP),
+    ...ranked(pages, recent).slice(0, MENTION_CAP),
+    ...[...ranked(namedBlocks, recent), ...ranked(textBlocks, recent)].slice(0, MENTION_CAP),
     ...newRows,
   ]
 }

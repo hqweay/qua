@@ -6,7 +6,7 @@
  *   精确同名地址（默认项）→ 名字含该词的页/标签 → 正文含该词的块 → 新建。
  *
  * 行的 `parts` 吃结构化片段：块行走 `highlightSnippet`（以命中为中心开窗），
- * 名字行走 `markTerms`（短文本不截窗）——浮层的 `<mark>` 渲染就是为这个形状准备的，
+ * 名字行走 `markNameParts`（短文本不截窗）——浮层的 `<mark>` 渲染就是为这个形状准备的，
  * 不需要在第二处再拼一遍高亮。
  *
  * ⚠️ 只回答「列出哪些候选」，**不写库**：选中之后走 `core.editor/selection-to-ref`，
@@ -28,7 +28,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { KbClient } from '../../core/kb/types.ts'
-import { highlightSnippet, markTerms } from '../../core/search/query.ts'
+import { highlightSnippet, markNameParts } from '../../core/search/query.ts'
 import { blockTermsMatch, matchedNameOf } from '../../core/search/match-source.ts'
 import { fullNamePinyinEquals } from '../../core/search/pinyin-match.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
@@ -72,7 +72,7 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
       rows.push({
         id: `selref/exact/${exact.id}`,
         label: name,
-        parts: markTerms(name, raw),
+        parts: markNameParts(name, raw),
         hint: t('ui.selRef.exactHint'),
         icon: iconOf(exact) ?? '',
         group: 'selref/1-exact',
@@ -91,7 +91,7 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
       rows.push({
         id: `selref/page/${b.id}`,
         label: name,
-        parts: markTerms(name, raw),
+        parts: markNameParts(name, raw),
         hint: trailOf(b),
         icon: iconOf(b) ?? '',
         group: 'retrieval/1-page',
@@ -115,7 +115,7 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
             namedBlocks.push({
               id: `selref/block/${b.id}`,
               label: hit.text,
-              parts: markTerms(hit.text, raw),
+              parts: markNameParts(hit.text, raw),
               hint: trailOf(b),
               icon: iconOf(b) ?? '',
               group: 'retrieval/2-block',

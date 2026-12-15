@@ -38,8 +38,8 @@ import {
   type ForestWalker,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { markTerms } from '../../core/search/query.ts'
-import { fullNamePinyinEquals } from '../../core/search/pinyin-match.ts'
+import { markNameParts } from '../../core/search/query.ts'
+import { fullNamePinyinEquals, matchScore } from '../../core/search/pinyin-match.ts'
 import { matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 
@@ -223,7 +223,7 @@ export function createNameChoice(
     const hit = query.trim() === '' ? null : matchedNameOf(b, query)
     const shown = hit !== null && !hit.isPrimary ? hit.text : name
     /** 命中标在名字上（`#` 是标签行的前缀，不参与匹配、也不标） */
-    const marked = markTerms(shown, query)
+    const marked = markNameParts(shown, query)
     const withHash = [{ text: '#' }, ...marked]
     if (kind === 'tag') {
       return {
@@ -296,10 +296,19 @@ export function createNameChoice(
      * 只在有查询词时重排；空查询与 `ref` 的文档序原样保留。
      */
     const exactHits = new Set(want === '' ? [] : matched.filter((b) => addressesOf(b).includes(want)))
-    const hits = [
-      ...matched.filter((b) => exactHits.has(b)),
-      ...matched.filter((b) => !exactHits.has(b)),
-    ].map((b) => rowFor(b, query))
+    /**
+     * 其余命中按相关性打分排（字面整词 > 字面子串 > 拼音全称 > 拼音窗 > 子序）；
+     * 平局保持既定顺序（地址序/文档序）。`ref` 源刻意不排：引用选择器的文档序手感不换。
+     */
+    const rest = matched.filter((b) => !exactHits.has(b))
+    const scored =
+      want !== '' && kind !== 'ref'
+        ? rest
+            .map((b) => ({ b, s: matchScore(matchedNameOf(b, want)?.text ?? '', want) ?? 0 }))
+            .sort((x, y) => y.s - x.s)
+            .map((x) => x.b)
+        : rest
+    const hits = [...matched.filter((b) => exactHits.has(b)), ...scored].map((b) => rowFor(b, query))
 
     // 「新建」行：tag 源默认有；pageOrTag 源由调用方显式开（归属入口按名新建）。
     // 其余来源仍是选已有，不该顺手造身份。

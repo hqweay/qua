@@ -273,6 +273,17 @@ test('拼音全称命中已有标签 ⇒ 不给新建行；部分拼音保持新
   assert.ok(partial.some((r) => r.pick?.kind === 'newTag'), '部分拼音（r）不是全称 ⇒ 新建行照旧在册')
 })
 
+test('相关性排序：档内按匹配质量排（字面子串压过地址序在前的拼音命中），ref 源保持文档序', () => {
+  const forest = [tag('a', ['aaa日本']), tag('b', ['rb小馆'])]
+  const choice = createTagChoice(forest)
+  assert.deepEqual(labels(choice.rows('')), ['#aaa日本', '#rb小馆'], '空查询仍按主地址序')
+  assert.deepEqual(
+    labels(tagRows(choice.rows('rb'))),
+    ['#rb小馆', '#aaa日本'],
+    'rb：字面子串(80) 压过拼音全称(70)，尽管地址序相反',
+  )
+})
+
 test('⑨ 白名单的软档：空查询只列域内（默认范围），一输入就搜全库、域内命中在前', () => {
   const forest = [item('a1', 'Apple'), item('b1', 'Banana'), item('c1', 'Cherry')]
   const scope = new Set(['b1'])
