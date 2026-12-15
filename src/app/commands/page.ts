@@ -22,6 +22,7 @@ import {
   mkPageBlock,
   plainText,
   primaryAliasOf,
+  pureListOf,
   prop,
   storedKindsFor,
   tagIdsOf,
@@ -82,27 +83,24 @@ export function pageCommands(d: PageDeps): Pick<
    * 先装再打开——把未加载当不存在丢掉这次导航，比打开失败更糟。
    * 「今天」是入口不是普通块：从左槽点它 ＝ 回今日日记流（今日在顶、更早的天往下）。
    */
-  const openPageNow = (id: string): void => {
+  const openPageNow = (id: string, done?: (committed: boolean) => void): void => {
     /**
      * **「没装」和「只装了裸块」都要先补子树**：身份块（页/标签）在启动时按 id
      * 预取进来，`children` 还空着；直接 `rootsFor` 得到的就是只有根行的一屏。
      */
     if (d.kb.needsDoc(id)) {
       d.loadDocThen([id], whenDocLoaded(d.kb, id, () => {
-        openPageNow(id)
+        openPageNow(id, done)
       }))
       return
     }
     const p = d.kb.get(id)
-    if (!p) return
+    if (!p) {
+      done?.(false)
+      return
+    }
     d.flush()
     const isTodayEntry = isJournal(p) && journalDate(p) === todayISO()
-    d.setActiveId(isTodayEntry ? journalId(todayISO()) : id, {
-      feed: isTodayEntry,
-      restore: 'saved',
-      // 左槽打开页：恢复位置，但焦点留在左槽（用户是点导航来的）
-      focusRestore: false,
-    })
     // 今日入口的窗口判据：先剔未来再截首屏；「哪几天存在」由日期表回答，未装载先装
     const feedDays = isTodayEntry
       ? d
@@ -113,10 +111,24 @@ export function pageCommands(d: PageDeps): Pick<
           .map(journalId)
       : []
     const loadAndShow = (blocks: readonly Block[]): void => {
-      d.loadPage(isTodayEntry ? rootsForMany(blocks) : rootsFor(p))
-      d.refreshList()
-      d.refreshTitle()
-      d.saveNow()
+      const roots = isTodayEntry ? rootsForMany(blocks) : rootsFor(p)
+      d.warmThen(
+        roots,
+        () => {
+          if (!d.kb.get(id)) return
+          d.setActiveId(isTodayEntry ? journalId(todayISO()) : id, {
+            feed: isTodayEntry,
+            restore: 'saved',
+            // 左槽打开页：恢复位置，但焦点留在左槽（用户是点导航来的）
+            focusRestore: false,
+          })
+          d.loadPage(roots)
+          d.refreshList()
+          d.refreshTitle()
+          d.saveNow()
+        },
+        done,
+      )
     }
     if (isTodayEntry) d.loadDocThen(feedDays, () => {
       loadAndShow(feedDays.map((bid) => d.kb.get(bid)).filter((b): b is Block => b !== undefined))
@@ -125,28 +137,32 @@ export function pageCommands(d: PageDeps): Pick<
   }
 
   /** 打标签的实现（命令面那一份；公开形状与判据见下面 `insertTag` 的文档） */
-  const insertTagIn = (tag: string, presetHostId?: string | null): void => {
-    // 宿主在入口取一次：两道异步闸回来时光标可能已挪走，重放必须仍打在原来那块上
-    const hostId = presetHostId ?? d.caretBlockId()
-    const host = hostId ? d.kb.get(hostId) : undefined
-    if (!host) return
+  const insertTagIn = (tag: string, presetHostIds?: readonly string[]): void => {
+    // 宿主在入口取一次：两道异步闸回来时光标可能已挪走，重放必须仍打在原来那些块上
+    const hostIds = [...new Set(presetHostIds ?? (d.caretBlockId() ? [d.caretBlockId()!] : []))]
+    const hosts = hostIds.map((id) => d.kb.get(id)).filter((b): b is Block => b !== undefined)
+    if (hosts.length === 0) return
     // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
-    if (deferAliasGate(d.kb, tag, () => insertTagIn(tag, hostId))) return
+    if (deferAliasGate(d.kb, tag, () => insertTagIn(tag, hostIds))) return
     // 名字归一个未装载的块 ⇒ 先装它再重放（补标签露面要见着那块本身；只装块一行）
-    if (deferUnloadedAlias(d.kb, tag, () => insertTagIn(tag, hostId), { light: true })) return
+    if (deferUnloadedAlias(d.kb, tag, () => insertTagIn(tag, hostIds), { light: true })) return
     // 这名字此刻有没有主：决定 toast 是「新建」还是「复用」（判据与 ensureTag 同一份）
     const wasTag = d.kb.findTag(tag) !== undefined
     const wasAddress = wasTag || d.kb.aliasState(tag).kind === 'owned'
     // 找到或创建 ＋ 写归属，**同一笔事务**（与编辑器打行内标签同形）：
     // 拆开就会留下「只有标签、没有归属」或「归属指向不存在 id」的半批
-    let r: { block: Block; tagged: boolean } | null
+    let r: { block: Block; tagged: number } | null
     try {
       r = d.run((tx) => {
         const block = ensureTagInTx(d.kb, tag, tx)
         if (!block) return null
-        if (hasTag(host, block.id)) return { block, tagged: false }
-        tx.setTags(host.id, [...tagIdsOf(host), block.id])
-        return { block, tagged: true }
+        let tagged = 0
+        for (const host of hosts) {
+          if (hasTag(host, block.id)) continue
+          tx.setTags(host.id, [...tagIdsOf(host), block.id])
+          tagged++
+        }
+        return { block, tagged }
       }).result
     } catch (e) {
       // 名字被一个未装载的块占着 ⇒ 不新建；说一句实话，归属一个字节不动
@@ -160,7 +176,7 @@ export function pageCommands(d: PageDeps): Pick<
       d.toast(t('ui.toast.tagEmpty'), 'warn')
       return
     }
-    if (!r.tagged) {
+    if (r.tagged === 0) {
       d.toast(t('ui.toast.tagAlready', { tag: displayNameOf(r.block) }), 'info')
       return
     }
@@ -171,6 +187,8 @@ export function pageCommands(d: PageDeps): Pick<
       // 同名块已存在 ⇒ 复用它并加 tag 露面。**必须让用户看见**，否则这是一次静默的模型改动
       d.refreshList()
       d.toast(t('ui.toast.tagReused', { tag: displayNameOf(r.block) }), 'info')
+    } else if (r.tagged > 1) {
+      d.toast(t('ui.toast.tagAddedMany', { n: r.tagged, tag: displayNameOf(r.block) }))
     } else {
       d.toast(t('ui.toast.tagAdded', { tag: displayNameOf(r.block) }))
     }
@@ -282,7 +300,7 @@ export function pageCommands(d: PageDeps): Pick<
       d.saveNow()
     },
 
-    openPage: (id) => openPageNow(id),
+    openPage: (id, done) => openPageNow(id, done),
 
     renamePage: (id, title) => {
       const p = d.kb.get(id)
@@ -351,7 +369,7 @@ export function pageCommands(d: PageDeps): Pick<
         return false
       }
       // 纯标签是分类，不是内容；兼位成页的块仍可提取（它就是页）
-      if (isJournal(b) || (hasList(b, 'tag') && !hasList(b, 'page')) || isPropDefBlock(b) || isQueryBlock(b)) {
+      if (isJournal(b) || pureListOf(b) === 'tag' || isPropDefBlock(b) || isQueryBlock(b)) {
         d.toast(t('ui.toast.extractNotAllowed'), 'warn')
         return false
       }

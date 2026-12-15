@@ -12,6 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  assetFaceIconName,
   bookKindOf,
   extOf,
   isAssetHash,
@@ -38,6 +39,15 @@ import {
 } from '../src/core/fixtures/assets.ts'
 
 const bytes = (...xs: number[]): Uint8Array => Uint8Array.from(xs)
+
+test('assetFaceIconName：图片块标画 image，书仍按格式分家，视频/未知格式不抢块标', () => {
+  assert.equal(assetFaceIconName('image/png'), 'image')
+  assert.equal(assetFaceIconName('image/svg+xml'), 'image')
+  assert.equal(assetFaceIconName('application/pdf'), 'book-open')
+  assert.equal(assetFaceIconName('application/epub+zip'), 'book-text')
+  assert.equal(assetFaceIconName('video/mp4'), undefined)
+  assert.equal(assetFaceIconName(undefined), undefined)
+})
 
 test('sha256Hex：已知向量（空串 / abc）', async () => {
   assert.equal(await sha256Hex(bytes()), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')

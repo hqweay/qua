@@ -28,7 +28,13 @@ import { aliasLeaf, displayNameOf, normalizeAlias } from '../identity/alias.ts'
 import { searchSourcesOf } from './document.ts'
 import { sourceTextsOf } from './rows.ts'
 import { parseFtsRowKey, type FtsSource } from './sources.ts'
-import { fuzzyNameTermsMatch, nameTermsMatch, pinyinTermHit, sourcesTermsMatch } from './pinyin-match.ts'
+import {
+  fullNamePinyinEquals,
+  fuzzyNameTermsMatch,
+  nameTermsMatch,
+  pinyinTermHit,
+  sourcesTermsMatch,
+} from './pinyin-match.ts'
 import { scanTerms } from './query.ts'
 
 /** 按 id 找块：`kb.get` 走索引表（O(1)），不要传「遍历森林」的实现 */
@@ -163,6 +169,19 @@ export function matchedNameOf(b: Block, term: string): MatchedName | null {
     }
   }
   return null
+}
+
+/**
+ * **查询词就是这个名字的全部吗**：逐字等于任一地址，或完整发音等于显示名（`rb`＝日本）。
+ *
+ * 候选面「有同名对象 ⇒ 不给新建行／新建行退后」共用这一份——各面自己拼
+ * 「`includes` 或拼音全等」写到第三处时，口径就已经分叉（叶子与全名的分歧点）。
+ * 发音比的是**显示名叶子**（行上看见的字），与 `matchedNameOf` 的主名口径一致。
+ */
+export function exactNameHit(b: Block, raw: string): boolean {
+  const want = normalizeAlias(raw)
+  if (want === '') return false
+  return aliasesOf(b).includes(want) || fullNamePinyinEquals(displayNameOf(b), raw)
 }
 
 

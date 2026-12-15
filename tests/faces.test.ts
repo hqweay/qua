@@ -6,7 +6,7 @@
  *
  * 钉的三件事：
  *   · 显式值（脸）永远赢过回落（信号）——用户给的识别符不吃角色默认的亏；
- *   · 自位回落集比指位小一档：页/日记在自位不借角色图标（圆点是「无脸默认」），
+ *   · 自位回落集比指位小一档：页在自位不借角色图标（圆点是「无脸默认」），
  *     普通块在指位是「空白但占位」；
  *   · 色只认色板封闭集内的显式值：借色一层、不递归；未知值按没配色处理（合法态不是错误态）。
  */
@@ -39,17 +39,17 @@ test('faceOf：显式 _icon 是脸，永远赢过结构旗', () => {
   assert.equal(faceOf(tag), 'lucide:target')
 })
 
-test('faceOf：结构旗回落——标签→hash／查询→漏斗／定义→滑杆／代码→尖括号', () => {
+test('faceOf：结构旗回落——标签→hash／日记→calendar／查询→漏斗／定义→滑杆／代码→尖括号', () => {
   assert.equal(faceOf(mkTagBlock('设计')), 'lucide:hash')
+  assert.equal(faceOf(block({ _date: '2026-11-14' })), 'lucide:calendar')
   assert.equal(faceOf(block({ _query: { where: { all: [] } } })), 'lucide:list-filter')
   assert.equal(faceOf(block({ _kind: 'select' })), 'lucide:sliders-horizontal')
   assert.equal(faceOf(block({ _type: CODE_TYPE })), 'lucide:code')
   assert.equal(faceOf(block({ _type: MATH_TYPE })), 'lucide:sigma')
 })
 
-test('faceOf：自位回落集比指位小一档——页/日记/普通块没有结构旗（圆点兜底）', () => {
+test('faceOf：自位回落集比指位小一档——页/普通块没有结构旗（圆点兜底）', () => {
   assert.equal(faceOf(block({ _aliases: ['a'], _lists: ['page'] })), undefined)
-  assert.equal(faceOf(block({ _date: '2026-11-14' })), undefined)
   assert.equal(faceOf(block(undefined)), undefined)
 })
 
@@ -73,6 +73,8 @@ test('faceOf：特异性排序——自己显式的 > 结构旗 > 借形 > 圆�
   const byId = tagsById([withIcon])
   // 结构旗压过借形：查询块挂了带图标的标签，漏斗还是漏斗
   assert.equal(faceOf(block({ _query: { where: { all: [] } }, _tags: [withIcon.id] }), byId), 'lucide:list-filter')
+  // 日记同理：挂了带图标的标签，块标还是 calendar（日期说哪天，旗说这是日记）
+  assert.equal(faceOf(block({ _date: '2026-11-14', _tags: [withIcon.id] }), byId), 'lucide:calendar')
   // 自己显式配的压过一切
   assert.equal(faceOf(block({ _icon: 'lucide:star', _tags: [withIcon.id] }), byId), 'lucide:star')
   // 没给标签表就不走借形档（逐行渲染没建表的调用方回落圆点；要借走 faceOfByFind）

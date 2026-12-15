@@ -7,8 +7,8 @@
  *   · **tab 不是块**：`local` 栏自己拥有条件与视图（不建块、也不指向块），
  *     `derived` 栏每次现算。增删交给装配层的命令
  *     （「写到哪一格」是模型层的事：块宿主写 `_mounts`、日记宿主写设备状态）。
- *   · **空栏仍在**：栏在、body 里一行说明。空是**状态**不是错误，把栏藏掉
- *     会让用户以为「这块没有引用」，而真相是「还没有人引用它」。
+ *   · **空栏仍在、但不画字**：栏在（tab 条不消失），body 真空/待定时什么都不画——
+ *     条数已在 tab 行右簇报空或待定（布局说话，不写说明句、不留占位行）。
  *
  * ## 稳定 id
  *
@@ -311,6 +311,14 @@ export interface MountAreaDeps {
    * 由装配层按「中心 ＋ 日记 ＋ 非单列」给，右槽与聚焦面保持原样。
    */
   plainSummary?: () => boolean
+  /**
+   * 这一面**没有折叠态**：header 恒在，不画收起钮，`setOpen(false)` 直接拒绝。
+   *
+   * 摘要档的面（日记流过去的天、右槽窗口）不给这一档，照旧收起只剩摘要行——
+   * 那是渲染密度档（扫读面/窄卡），不是用户对面板的开合状态。今天、聚焦整天、
+   * 普通块段尾与 hover 预览给 true。动态求值：同一台实例进出聚焦整天时档位跟着翻。
+   */
+  foldless?: () => boolean
   /** 实例被摘掉：装配层把这台从「按宿主同刷」的注册表里退掉 */
   onDispose?: () => void
 }
@@ -335,22 +343,6 @@ export const BUILTIN_LABEL: Record<DerivedSource, MsgId> = {
   members: 'ui.mount.members',
   same: 'ui.mount.same',
   mentions: 'ui.mount.mentions',
-}
-
-const EMPTY_TEXT: Record<MountEntry['kind'], MsgId> = {
-  derived: 'ui.mount.empty.user',
-  local: 'ui.mount.empty.user',
-}
-
-/** 派生栏空态：三种来源各自说一句实话（「还没有人引用它」≠「条件没匹配」） */
-const DERIVED_EMPTY: Record<DerivedSource, MsgId> = {
-  usedBy: 'ui.mount.empty.usedBy',
-  refs: 'ui.mount.empty.refs',
-  created: 'ui.mount.empty.created',
-  notes: 'ui.mount.empty.notes',
-  members: 'ui.mount.empty.members',
-  same: 'ui.mount.empty.same',
-  mentions: 'ui.mount.empty.mentions',
 }
 
 /** 派生栏的**只读**条件说明（它没有条件可编辑，也没有构建器落点） */
@@ -385,16 +377,22 @@ export class MountArea {
   private readonly deps: MountAreaDeps
   /** tab 条（展开时可见） */
   private readonly tabsEl: HTMLElement
+  /**
+   * tab 横滚槽：栏多时槽内横滚，右侧簇（`derivedHeadEl`）不跟着滚走。
+   * 换行会把簇挤到第二行、header 忽高忽低；横滚只动这一槽的 `scrollLeft`。
+   */
+  private readonly tabScrollEl: HTMLElement
   private readonly bodyEl: HTMLElement
   private readonly editorEl: HTMLElement
   /** 非大纲那一栏的视图体槽 */
   private readonly viewEl: HTMLElement
   private readonly emptyEl: HTMLElement
   /**
-   * 派生栏的抬头：`引用 · 12 条  [大纲▾]  ⋯`。
+   * 派生栏的抬头簇：`12 条  [改指向] [大纲▾]  ⋯`，住在 tab 行右侧（`margin-left:auto`）。
    *
-   * 为什么要它（而不是复用视图宿主那条抬头）：派生栏没有拥有者 —— 抬头里的
-   * 「这一栏是什么」是它唯一能说清自己的地方，而「切看法」写的是设备状态。
+   * 为什么要它（而不是复用视图宿主那条抬头）：派生栏没有拥有者 —— 「切看法」写的是
+   * 设备状态。它与 tab 条同一行：栏再多也只横滚 tab 槽，这一簇不走位。
+   * local 栏激活时整簇藏起（条数/看法在 ViewHost 自己的抬头里，body 内第二行）。
    */
   private readonly derivedHeadEl: HTMLElement
   /** 派生大纲的批量条：与查询视图同一套样式/菜单；表格/卡片那半边归 ViewHost */
@@ -404,7 +402,7 @@ export class MountArea {
   /**
    * 抬头这一份 DOM 是按什么画的（条数/看法/批量折叠状态/镜头状态…）。
    * 只有这份读数变了才重建：**store 每动一下（含打字、新建子块）都重建抬头**，
-   * 会把那句条件说明与计数整行拆了重贴 —— 屏幕上是闪一下，且完全没有理由。
+   * 会把条数与动作簇整行拆了重贴 —— 屏幕上是闪一下，且完全没有理由。
    */
   private derivedHeadKey = ''
   private readonly selection: ViewSelection = new ViewSelection(() => this.paintSelection())
@@ -422,6 +420,14 @@ export class MountArea {
   /** 当前激活那一栏的 **id**；找不到（栏被摘掉了）就回落到第一栏 */
   private active: string
   private open: boolean
+  /**
+   * 这一台**展开过没有**（构造即展开、或 `setOpen(true)` 过）。
+   *
+   * 折叠摘要在派生全空时连壳一起藏（日记流扫读面的口径），但那只对**从未展开过**的
+   * 折叠天成立：展开过又亲手收起的面板若也藏根，收起即消失、再无入口（今日块实测）。
+   * 故全空时按这一位分叉：没展开过 ⇒ 藏根；展开过 ⇒ 留一行展开入口。
+   */
+  private everOpened: boolean
   /**
    * **离开屏 ≠ 销毁**：不在当前段根上时只 park（摘 DOM、停重画、记 dirty），
    * 回到同一块时 resume 同一实例。这样激活栏、展开栈、各栏视图宿主与已装载标记
@@ -462,6 +468,11 @@ export class MountArea {
    * （`mount()` ⇒ `sync()` 自会按激活视图换分支）。段落换人／栏被摘掉时成批弃。
    */
   private readonly tabViews = new Map<string, ViewBodyHost>()
+  /**
+   * local 栏已搬进 tab 行簇的 ViewHost 抬头（按栏 id）：搬过一次之后它就不再在视图根里，
+   * 再 adopt 只能按这份记账找回（在视图根里 querySelector 会落空、簇留 hidden 的假象）。
+   */
+  private readonly localHeadOf = new Map<string, HTMLElement>()
   /**
    * 派生栏视图体的「按什么画」键（连同 `tabViews` 一起缓存）。
    *
@@ -542,6 +553,7 @@ export class MountArea {
   constructor(deps: MountAreaDeps) {
     this.deps = deps
     this.open = deps.expanded ?? true
+    this.everOpened = this.open
     // 首帧就站在指定栏：先 render 首栏再 activateTab 会画两遍（页宿主的「成员」→「引用」）
     this.active = deps.initialTab ?? ''
 
@@ -556,6 +568,9 @@ export class MountArea {
     this.tabsEl = document.createElement('div')
     this.tabsEl.className = 'mount-tabs'
     this.tabsEl.setAttribute('role', 'tablist')
+
+    this.tabScrollEl = document.createElement('div')
+    this.tabScrollEl.className = 'mount-tabscroll'
 
     this.bodyEl = document.createElement('div')
     this.bodyEl.className = 'mount-body'
@@ -661,7 +676,9 @@ export class MountArea {
       },
     })
 
-    this.bodyEl.append(this.derivedHeadEl, this.emptyEl, this.block.root, this.viewEl)
+    this.bodyEl.append(this.emptyEl, this.block.root, this.viewEl)
+    // tab 条 = 横滚槽 + 派生抬头簇；簇不进 body（栏多时只滚槽，簇恒在右侧同一行）
+    this.tabsEl.append(this.tabScrollEl, this.derivedHeadEl)
 
     this.hitObserver = new MutationObserver(() => this.scheduleHitPaint())
     this.hitObserver.observe(this.editorEl, { subtree: true, childList: true, characterData: true })
@@ -813,6 +830,7 @@ export class MountArea {
     this.summaryEl.removeAttribute('aria-label')
     delete this.summaryEl.dataset.tip
     this.summaryEl.classList.remove('prop-pending')
+    this.summaryEl.classList.remove('pending-delay')
     this.summaryEl.removeAttribute('aria-busy')
     if (this.deps.plainSummary?.()) {
       /**
@@ -822,6 +840,10 @@ export class MountArea {
        * 全空（含在途，等装齐再判）⇒ 连壳都不画：扫读面上没有可回答的问题，
        * 就没有那一行 chrome。有命中 ⇒ 报第一栏**有内容的**那一栏的条数。
        * 覆盖在途的那次重画由 `kickDerived` 的装载完成回调接（见它自己的注释）。
+       * ⚠️ 例外：展开过又亲手收起的（`everOpened`）在途与全空都留一行摘要——
+       *    藏根等于收起即消失、再无路展开（在途藏根还先消失再回来，读作闪烁）；
+       *    从未展开过的折叠天才按上面隐身。
+       *    文案与别的块同一行口径：报第一栏派生的条数（全空即 0 条），不另写「展开挂载区」。
        */
       const derived = this.entries.filter((e): e is Extract<MountEntry, { kind: 'derived' }> => e.kind === 'derived')
       let pending = false
@@ -830,12 +852,36 @@ export class MountArea {
         if (this.derivedPending(host, e.source)) pending = true
       }
       if (pending) {
-        this.root.hidden = true
+        /**
+         * 在途藏根只对从未展开过的天：它们本就没露过面，装齐再决定画不画。
+         * 展开过又收起的当场藏根 = 面板先消失再回来（启动后第一次点收起实测闪烁；
+         * 再次收起不闪是因为装齐了），故留一行待定摘要（与非 plain 分支同一画法），
+         * 装齐后由 kickDerived 完成回调换成条数，根不离场。
+         */
+        if (!this.everOpened) {
+          this.root.hidden = true
+          return
+        }
+        this.root.hidden = false
+        const firstDerived = derived[0]
+        this.summaryEl.classList.add('prop-pending')
+        this.summaryEl.classList.add('pending-delay')
+        this.summaryEl.setAttribute('aria-busy', 'true')
+        this.summaryEl.textContent = firstDerived ? `${t(BUILTIN_LABEL[firstDerived.source])} —` : t('ui.mount.expand')
         return
       }
       const hit = firstNonEmptyDerivedOf(host, this.deps.kb, derived.map((e) => e.source))
       if (!hit) {
-        this.root.hidden = true
+        if (!this.everOpened) {
+          this.root.hidden = true
+          return
+        }
+        // 收起过一道的人要能再展开：留入口，且文案与别的块的折叠摘要同口径——首栏派生条数（此时为 0）
+        this.root.hidden = false
+        const firstDerived = derived[0]
+        this.summaryEl.textContent = firstDerived
+          ? `${t(BUILTIN_LABEL[firstDerived.source])} ${t('ui.mount.count', { count: derivedRecordsOf(host, this.deps.kb, firstDerived.source).length })}`
+          : t('ui.mount.expand')
         return
       }
       this.root.hidden = false
@@ -851,6 +897,7 @@ export class MountArea {
       this.kickDerived(host, first)
       const pending = this.derivedPending(host, first.source)
       this.summaryEl.classList.toggle('prop-pending', pending)
+      this.summaryEl.classList.toggle('pending-delay', pending)
       if (pending) this.summaryEl.setAttribute('aria-busy', 'true')
       this.summaryEl.textContent = pending
         ? `${t(BUILTIN_LABEL[first.source])} —`
@@ -925,8 +972,15 @@ export class MountArea {
     this.render()
   }
 
-  /** 展开/收起（视图状态，不进库） */
+  /** 这一面此刻是不是无折叠档（动态求值：进出聚焦整天时同一台实例跟着翻） */
+  private foldlessNow(): boolean {
+    return this.deps.foldless?.() ?? false
+  }
+
+  /** 展开/收起（视图状态，不进库）。无折叠档拒绝收起：header 恒在，没有可关的面 */
   setOpen(open: boolean): void {
+    if (open) this.everOpened = true
+    if (!open && this.foldlessNow()) return
     if (this.open === open) return
     this.open = open
     this.render()
@@ -980,10 +1034,14 @@ export class MountArea {
       // 折叠播种也跟着宿主走：中心段尾一台实例只服务一个宿主，感知不到这条；
       // 右槽卡一台实例跟着导航换宿主，播种标记不清就会让第二位宿主永远摊开
       this.foldSeeded.clear()
+      // 「展开过」也跟着宿主走：换人后按当前开合重记，别把上一个宿主的展开带进来
+      this.everOpened = this.open
       this.viewScroll.clear()
       this.viewTabId = ''
       for (const v of this.tabViews.values()) v.dispose()
       this.tabViews.clear()
+      for (const h of this.localHeadOf.values()) h.remove()
+      this.localHeadOf.clear()
       this.derivedViewKeys.clear()
     }
     this.root.hidden = false
@@ -1001,6 +1059,8 @@ export class MountArea {
         if (alive.has(id)) continue
         v.dispose()
         this.tabViews.delete(id)
+        this.localHeadOf.get(id)?.remove()
+        this.localHeadOf.delete(id)
         this.derivedViewKeys.delete(id)
       }
     }
@@ -1009,6 +1069,11 @@ export class MountArea {
     if (!this.entries.some((e) => e.id === this.active)) this.active = this.entries[0]?.id ?? ''
     const activeAt = this.entries.findIndex((e) => e.id === this.active)
 
+    // 无折叠档不允许停在收起态：实例在流里建折叠、进聚焦后档位翻转时，当场展开（不靠外部 setOpen 先到）
+    if (!this.open && this.foldlessNow()) {
+      this.open = true
+      this.everOpened = true
+    }
     this.root.dataset.open = this.open ? '1' : '0'
     // 折叠且整块派生全空时 paintSummary 会把整条壳藏掉；展开/重画时先复位
     this.root.hidden = false
@@ -1023,7 +1088,7 @@ export class MountArea {
 
     this.renderTabs(host, activeAt)
     if (activeAt < 0) {
-      this.showEmpty(t('ui.mount.empty.user'))
+      this.hideBodyEmpty()
       return
     }
     this.load(host, this.entries[activeAt]!, focusHint)
@@ -1040,10 +1105,13 @@ export class MountArea {
       this.deps.onAddTab && canEditMounts(host) ? '+' : '',
       this.deps.onRemoveTab ? 'x' : '',
       this.deps.onMoveTab && canEditMounts(host) ? 'd' : '',
+      // 无折叠档翻转（进出聚焦整天）时收起钮要跟着增减，签名必须带上
+      this.foldlessNow() ? 'f' : '',
     ].join('/')
-    if (sig === this.tabsSig && this.tabsEl.childElementCount > 0) return
+    if (sig === this.tabsSig && this.tabScrollEl.childElementCount > 0) return
     this.tabsSig = sig
-    this.tabsEl.textContent = ''
+    // 只清横滚槽：派生抬头簇与收起钮是 tabsEl 的常驻子件（renderDerivedHead 自己管簇内容）
+    this.tabScrollEl.textContent = ''
     const hostRef = this.mountHost()
     this.entries.forEach((entry, i) => {
       const wrap = document.createElement('div')
@@ -1133,7 +1201,7 @@ export class MountArea {
         wrap.appendChild(x)
       }
       if (i === activeAt) wrap.dataset.active = '1'
-      this.tabsEl.appendChild(wrap)
+      this.tabScrollEl.appendChild(wrap)
     })
 
     // 「＋」只给能配用户栏的宿主（过去的日记天不给：那一栏没有落点）
@@ -1144,17 +1212,32 @@ export class MountArea {
       add.textContent = '＋'
       add.dataset.tip = t('ui.mount.addLocalHint')
       add.addEventListener('click', () => this.deps.onAddTab?.(host.id))
-      this.tabsEl.appendChild(add)
+      this.tabScrollEl.appendChild(add)
     }
 
-    // 收起：折叠态之后只剩一行摘要。日记流里「今天展开、更早的一行摘要」靠它切换
-    const collapse = document.createElement('button')
-    collapse.type = 'button'
-    collapse.className = 'mount-collapse'
-    collapse.textContent = t('ui.mount.collapse')
-    collapse.dataset.tip = t('ui.mount.collapse')
-    collapse.addEventListener('click', () => this.setOpen(false))
-    this.tabsEl.appendChild(collapse)
+    // 收起：只在摘要档（过去天/右槽）出现——无折叠档没有可关的面。折叠态之后只剩一行摘要。
+    // 它是 tabsEl 的常驻尾件（排在派生簇之后）；重建 tab 条时先摘掉旧的，避免叠加。
+    this.tabsEl.querySelector(':scope > .mount-collapse')?.remove()
+    if (!this.foldlessNow()) {
+      const collapse = document.createElement('button')
+      collapse.type = 'button'
+      collapse.className = 'mount-collapse'
+      collapse.textContent = t('ui.mount.collapse')
+      collapse.dataset.tip = t('ui.mount.collapse')
+      collapse.addEventListener('click', () => this.setOpen(false))
+      this.tabsEl.appendChild(collapse)
+    }
+
+    // 栏多时激活项可能滚出槽外：只调槽自己的 scrollLeft（不走 scrollIntoView，免得拖动整页滚动位）
+    const activeWrap = this.tabScrollEl.querySelector<HTMLElement>(':scope > [data-active="1"]')
+    if (activeWrap) {
+      const c = this.tabScrollEl
+      const cr = c.getBoundingClientRect()
+      const wr = activeWrap.getBoundingClientRect()
+      const left = wr.left - cr.left + c.scrollLeft
+      if (left < c.scrollLeft) c.scrollLeft = left
+      else if (left + wr.width > c.scrollLeft + cr.width) c.scrollLeft = left + wr.width - cr.width
+    }
   }
 
   /** 一栏的 tab 文案：local 用它自己的 label，derived 由来源字典给 */
@@ -1593,7 +1676,7 @@ export class MountArea {
     }
     /**
      * **维度不存在**（这一块没有标签 ⇒ 同类；没有可读文本 ⇒ 提及）：tab 常驻，
-     * body 里说**原因**，而不是走「条件没匹配到」那套通用空态。
+     * body 不画字——簇里条数 0 已经说了「空」，原因在镜头弹层的条件段（DERIVED_WHY）。
      * 也不建视图宿主：列表/表格在这个维度上同样没有东西可画。
      */
     if (
@@ -1606,15 +1689,27 @@ export class MountArea {
       this.detachView()
       this.renderDerivedHead(host, entry, kind, 0)
       this.paintSelection()
-      this.showEmpty(
-        t(
-          entry.source === 'same'
-            ? 'ui.mount.empty.sameNoTags'
-            : entry.source === 'mentions'
-              ? 'ui.mount.empty.mentionsNoText'
-              : DERIVED_EMPTY[entry.source],
-        ),
-      )
+      this.hideBodyEmpty()
+      return
+    }
+    /**
+     * **待定不是答案**（与 ViewHost 的 panelPending 同一条原则）：装载未穷尽时
+     * 工作集里的记录只是一半真相——画出来就是先少后多、先错后对的一帧，
+     * 装齐再重画就是闪烁。首次进入某栏因此只画待定信号（条数「—」，body 留白不占位），
+     * 装齐由 kickDerived
+     * 完成回调一次画好；已装齐的栏 settled 恒真，不经此支。
+     */
+    if (this.derivedPending(host, entry.source)) {
+      this.derivedRecordOrder = []
+      this.derivedRecordIds.clear()
+      this.selection.clear()
+      this.detachView()
+      this.renderDerivedHead(host, entry, kind, 0)
+      this.paintSelection()
+      // body 留白到装齐一次画好：占位行先占高、装齐再塌掉就是「展开又收回」的闪；
+      // 待定信号只留簇里条数「—」（prop-pending），不占布局。
+      this.hideBodyEmpty()
+      this.block.ed?.loadPage({ roots: [], folded: this.block.ed.doc.folded })
       return
     }
     const { filtered, records } = this.displayedDerivedRecords(host, entry.source)
@@ -1643,18 +1738,14 @@ export class MountArea {
     this.detachView()
     // 大纲只画顶层：计数仍按记录条数（与列表/表格同一个数字）
     const { roots, contexts } = outermostHits(records)
-    const empty =
-      entry.source === 'refs' && this.refKind !== 'all'
-        ? 'ui.mount.empty.refsKind'
-        : DERIVED_EMPTY[entry.source]
     // 分段大纲（镜头选了「所在页」）：按住处分段装载——组头 chrome ＋ 折叠组扣行
     if (kind === 'outline' && this.groupOf(host, entry.source) === PAGE_COLUMN) {
       const prepared = this.prepareGroupedOutline(entry.id, { roots, contexts }, focusHint)
-      this.loadOutline(entry, { roots, contexts }, focusHint, empty, prepared)
+      this.loadOutline(entry, { roots, contexts }, focusHint, prepared)
       this.paintSelection()
       return
     }
-    this.loadOutline(entry, { roots, contexts }, focusHint, empty)
+    this.loadOutline(entry, { roots, contexts }, focusHint)
     this.paintSelection()
   }
 
@@ -1724,8 +1815,9 @@ export class MountArea {
     const kind = this.kindOf(host, entry.source)
     const before = derivedIdsOf(host, this.deps.kb, entry.source)
     // 待定起点：装载完成后哪怕 ids 没变（本来就全在/真空）也要重画一次——
-    // 占位「正在载入…」要换成真空态，不然永远停在屏上
+    // 待定留白要换成真行/真空态（条数「—」也要换成真数），不然永远停在待定样
     const wasPending = this.derivedPending(host, entry.source)
+    const kickAt = Date.now()
     void load(host, entry.source, kind === 'outline')
       .then((loaded) => {
         if (!loaded && !wasPending) return
@@ -1738,8 +1830,10 @@ export class MountArea {
         if (derivedIdsOf(host, this.deps.kb, entry.source) === before && !wasPending) return
         this.render()
         // 待定→真值的边沿一次到达淡入（120ms、只动 opacity）：播完即摘类，
-        // 否则整页重画把挂载区搬一次家时动画重播，整块面板闪一次
-        if (wasPending) armArrivedIn(this.bodyEl, 'mount-arrived')
+        // 否则整页重画把挂载区搬一次家时动画重播，整块面板闪一次。
+        // 折叠着的天 body 是 hidden：在那儿挂类只会等展开时重播一次淡入。
+        // 快装载（短于 120ms）待定留白从未被读成一帧，也不该补一次从透明淡入：那一闪会被读成面板闪。
+        if (wasPending && this.open && Date.now() - kickAt >= 120) armArrivedIn(this.bodyEl, 'mount-arrived')
       })
       .catch(() => this.kickedDerived.delete(key))
   }
@@ -1830,7 +1924,6 @@ export class MountArea {
     entry: MountEntry,
     base: MountRoots,
     focusHint?: string,
-    emptyText?: MsgId,
     /** 分段大纲的预备计划：给了就跳过基础展开，组头随装载下去 */
     prepared?: { plan: ContextPlan; heads: readonly GroupHead[] },
   ): void {
@@ -1843,19 +1936,9 @@ export class MountArea {
     if (plan.roots.length === 0 && (heads === undefined || heads.length === 0)) {
       // 装载未穷尽时先画待定（呼吸「正在载入…」），不画空态文案——「还没有引用」在装载中
       // 是谎报；穷尽登记后由宣布触发重画，变真空态或真行。
-      const hostNow = this.deps.host()
-      if (entry.kind === 'derived' && hostNow && this.derivedPending(hostNow, entry.source)) {
-        this.showEmpty(t('ui.query.loading'), true)
-      } else {
-        // 筛空与「本来就没有」要说不同的话：chips 挂着时结果空，真相是「筛选藏掉了」，
-        // 不是「还没有块引用它」——冒充会让用户以为这一栏坏了。
-        const empty =
-          entry.kind === 'derived' &&
-          (entry.filter !== undefined || this.sessionLenses.get(entry.source)?.filter !== undefined)
-            ? 'ui.mount.empty.filtered'
-            : (emptyText ?? EMPTY_TEXT[entry.kind])
-        this.showEmpty(t(empty))
-      }
+      // 真空不画字（布局说话）：簇里条数 0 已报空，筛选在不在看镜头钮状态点。
+      // 待定同样不占位行（占位先撑高、装齐再塌掉即闪烁）：信号只留簇里条数「—」。
+      this.hideBodyEmpty()
       // 空结果也保留这份视图的折叠态：它记的是「哪些行收着」，不是「这次有几行」
       this.block.ed?.loadPage({ roots: [], folded: this.block.ed.doc.folded })
       return
@@ -1958,8 +2041,8 @@ export class MountArea {
     const retargetScoped = this.retargetScopeActive(host, entry.source, kind)
     /**
      * **只有抬头读的这几格真变了才重贴**：`refreshDerivedHead` 在每条 store 通知上都会来，
-     * 而打字不会改条数、新建子块不会改这一栏的成员。重建一次就把条数与条件说明
-     * （那行「正文、属性…指向这一块」）整段换掉，视觉上就是「描述文本在闪」。
+     * 而打字不会改条数、新建子块不会改这一栏的成员。重建一次就把条数与动作簇
+     * 整段换掉，视觉上就是「抬头在闪」。
      */
     const key = [
       entry.source,
@@ -1973,7 +2056,9 @@ export class MountArea {
       this.deps.onRetarget ? 1 : 0,
       this.deps.openMenu ? 1 : 0,
     ].join('|')
-    if (this.derivedHeadKey === key && head.childElementCount > 0) {
+    // 簇里住过 local 栏的 ViewHost 抬头时（adoptViewHead 换过内容），签名没变也得重画：
+    // 「没变」要同时认到条数元素还留着，只认 childElementCount 会把 local 抬头当派生簇放行。
+    if (this.derivedHeadKey === key && head.querySelector(':scope > .mount-derived-count')) {
       this.paintSelection()
       return
     }
@@ -2005,20 +2090,14 @@ export class MountArea {
     if (pending) {
       num.textContent = '—'
       num.classList.add('prop-pending')
+      num.classList.add('pending-delay')
       num.setAttribute('aria-busy', 'true')
     } else {
       num.textContent = t('ui.mount.count', { count })
     }
-    /**
-     * **条件说明是状态，不是入口**：它回答「这一栏为什么存在」，但改条件/切镜头
-     * 都从右侧那颗镜头图标进——一段看起来像正文的字不该承担「点了会写库」的手势。
-     * 维度不存在时也保留死句（那一栏本来就没有可编辑的条件）。
-     */
-    const why = document.createElement('span')
-    why.className = 'mount-derived-why ui-ellipsis'
-    why.textContent = t(DERIVED_WHY[entry.source])
-    why.dataset.tip = why.textContent
-    head.append(selAll, num, why)
+    // 「为什么是这栏」不在抬头常驻：同一句在镜头弹层的条件段里已有（DERIVED_WHY），
+    // 抬头只留条数与动作——说明性文本退场，位置回答「能对这一栏做什么」
+    head.append(selAll, num)
 
     const actions = document.createElement('div')
     actions.className = 'mount-derived-actions'
@@ -2048,23 +2127,8 @@ export class MountArea {
      * 同一份豁免判据）。方向随现状翻面：有关联型折着 ⇒ 全展开，全都开着 ⇒ 全折
      * （与 dock「收起所有卡 ⇄ 展开所有卡」同款）。没有可折的关联根时不给——
      * 挂一颗点了没反应的按钮是噪声。
+     * （追加落位在镜头之后——与 local 栏「全部折叠」同一槽位，两类栏折叠钮的相对序一致。）
      */
-    if (entry.source === 'refs' && kind === 'outline') {
-      if (assocIds.length > 0) {
-        const bulk = document.createElement('button')
-        bulk.type = 'button'
-        bulk.className = 'mount-derived-bulkfold'
-        bulk.dataset.refsBulk = '1'
-        renderIcon(
-          bulk,
-          anyFolded ? 'lucide:chevrons-up' : 'lucide:chevrons-down',
-          anyFolded ? 'chevrons-up' : 'chevrons-down',
-        )
-        bulk.dataset.tip = t(anyFolded ? 'ui.refs.expandAll' : 'ui.refs.foldAll')
-        bulk.addEventListener('click', () => this.bulkToggleRefFolds(host))
-        actions.appendChild(bulk)
-      }
-    }
 
     /**
      * **看法下拉与查询栏的「当前看法」同一颗**：显式下拉把已有动作从镜头弹层里
@@ -2103,6 +2167,22 @@ export class MountArea {
     renderIcon(lens, 'lucide:list-filter', 'list-filter')
     lens.addEventListener('click', () => this.openDerivedLens(host, entry, lens))
     actions.appendChild(lens)
+
+    // 批量折叠（仅引用栏大纲、且有可折根时）：与 local 栏「全部折叠」同槽位——簇尾、镜头之后
+    if (entry.source === 'refs' && kind === 'outline' && assocIds.length > 0) {
+      const bulk = document.createElement('button')
+      bulk.type = 'button'
+      bulk.className = 'mount-derived-bulkfold'
+      bulk.dataset.refsBulk = '1'
+      renderIcon(
+        bulk,
+        anyFolded ? 'lucide:chevrons-up' : 'lucide:chevrons-down',
+        anyFolded ? 'chevrons-up' : 'chevrons-down',
+      )
+      bulk.dataset.tip = t(anyFolded ? 'ui.refs.expandAll' : 'ui.refs.foldAll')
+      bulk.addEventListener('click', () => this.bulkToggleRefFolds(host))
+      actions.appendChild(bulk)
+    }
     head.appendChild(actions)
     this.paintSelection()
   }
@@ -2575,6 +2655,42 @@ export class MountArea {
     return block ? prop<string>(block, COLOR_PROP) : undefined
   }
 
+  /**
+   * **抬头收为一件**（布局说话）：不管哪一类栏，tab 行右侧永远只有一簇抬头。
+   * local 栏的 ViewHost 抬头整件搬进簇槽（条数/看法/镜头/刷新…与派生簇同一行、
+   * 同一套几何），条件条（`.queryview-filters`）留回视图根顶部作条件行、条件树紧随其后；
+   * 派生栏非大纲看法时 ViewHost 那条抬头与簇重复（条数/看法/镜头都在簇里），
+   * 只在选择态显形承载批量条（CSS[data-mount-derived]），常态藏起。
+   * 搬家只动 DOM 父子（ViewHost 按引用更新各件，显形由各件自己的 hidden 管）；切回派生栏时
+   * `renderDerivedHead` 的 `replaceChildren` 把它摘下、切回 local 再 `appendChild` 挂回。
+   */
+  private adoptViewHead(made: ViewBodyHost, entry: MountEntry): void {
+    const head =
+      (entry.kind === 'local' ? this.localHeadOf.get(entry.id) : undefined) ??
+      made.root.querySelector<HTMLElement>(':scope > .queryview-head')
+    if (!head) return
+    if (entry.kind === 'local') this.localHeadOf.set(entry.id, head)
+    if (entry.kind === 'derived') {
+      // 不整行藏死：批量条住在这行里（已选数/操作/清除），藏死 = 多选在表格/卡片里没了入口。
+      // 改「非选择态藏、选择态显」（CSS[data-mount-derived]）：常态簇已报条数/看法/镜头，
+      // 这一行只在勾选后出现；进入选择的入口是行/卡自身的勾选框。
+      head.dataset.mountDerived = '1'
+      head.hidden = false
+      return
+    }
+    const filters = head.querySelector<HTMLElement>(':scope > .queryview-filters')
+    const tree = made.root.querySelector<HTMLElement>(':scope > .queryview-tree')
+    if (filters && filters.parentElement === head) made.root.insertBefore(filters, tree)
+    // 顺序与派生簇对齐（同一条簇序）：全选框 → 条数 → 隐藏项 → 看法 → 镜头 → 刷新 → 折叠 → 新建。
+    // ViewHost 原生序里隐藏项在镜头之后，这里只挪这一格到看法之前，其余原生序已合。
+    const hiddenNote = head.querySelector<HTMLElement>(':scope > .queryview-hidden')
+    const views = head.querySelector<HTMLElement>(':scope > .queryview-views')
+    if (hiddenNote && views && hiddenNote.parentElement === head) head.insertBefore(hiddenNote, views)
+    this.derivedHeadEl.replaceChildren(head)
+    this.derivedHeadEl.hidden = false
+    head.hidden = false
+  }
+
   private showView(host: Block, entry: MountEntry): void {
     /**
      * 大纲的岛根要**从文档里摘掉**，不能 dispose：
@@ -2606,6 +2722,7 @@ export class MountArea {
         if (made.root.parentElement !== this.viewEl) this.viewEl.replaceChildren(made.root)
         if (fresh) made.mount()
         else made.sync()
+        this.adoptViewHead(made, entry)
         return
       }
     } else {
@@ -2652,6 +2769,7 @@ export class MountArea {
         this.viewTabId = entry.id
         if (fresh) made.mount()
         else made.sync()
+        this.adoptViewHead(made, entry)
         this.restoreViewScroll()
         return
       }
@@ -2720,18 +2838,16 @@ export class MountArea {
     this.render(this.covers.get(rootId)?.[0])
   }
 
-  private showEmpty(text: string, pending = false): void {
+  /** 真空/待定：body 什么都不画（空态句整行退场），editor 照旧清空行集合防残留 */
+  private hideBodyEmpty(): void {
     this.detachView()
-    this.emptyEl.textContent = text
-    this.emptyEl.hidden = false
+    this.emptyEl.hidden = true
+    this.emptyEl.textContent = ''
+    this.emptyEl.classList.remove('pending-in')
+    this.emptyEl.removeAttribute('aria-busy')
+    this.bodyEl.classList.remove('mount-arrived')
     this.editorEl.hidden = true
     this.editorEl.dataset.empty = '1'
-    // 待定（装载未穷尽）与真空同格不同形：延迟显形提示在装（样式 .pending-in；
-    // 行内值格的呼吸 .prop-pending 不用于整行文案——短装载整行闪一下）
-    this.emptyEl.classList.toggle('pending-in', pending)
-    if (pending) this.bodyEl.classList.remove('mount-arrived')
-    if (pending) this.emptyEl.setAttribute('aria-busy', 'true')
-    else this.emptyEl.removeAttribute('aria-busy')
   }
 
   /** 这一栏的派生数据装齐了没有（pending 画法与条数占位的唯一判据） */

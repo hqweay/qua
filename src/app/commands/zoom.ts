@@ -24,18 +24,21 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
    * `feed` 只给**历史回放**用：它要还原「当时看的是日记流」这件事，而单看 id 分不出来。
    * 普通聚焦（块标 / 面包屑 / 引用）永远是 `feed = false`：**只装这一块**。
    */
-  const open = (id: string, feed = false, restore?: 'saved' | 'none'): void => {
+  const open = (id: string, feed = false, restore?: 'saved' | 'none', done?: (committed: boolean) => void): void => {
     /**
      * **裸块不能直接当一屏**：按 id 预取只给块自己的行，`children` 是空的。
      * 先补子树再继续——否则正文只有根行，要等用户点一下正文才被别处的装载凑齐。
      * 放在「已经是这一根」的早退之前：早退的前提是这一屏已经装对了。
      */
     if (d.kb.needsDoc(id)) {
-      d.loadDocThen([id], whenDocLoaded(d.kb, id, () => open(id, feed, restore)))
+      d.loadDocThen([id], whenDocLoaded(d.kb, id, () => open(id, feed, restore, done)))
       return
     }
     const b = d.kb.get(id)
-    if (!b) return
+    if (!b) {
+      done?.(false)
+      return
+    }
     /**
      * **已经在「单块聚焦」这一块上 ⇒ 不再重装。**
      *
@@ -45,7 +48,10 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
      * 也是今天那一块，但它是多段 feed，点块标正是要收成单日。
      */
     const roots = d.rootIds()
-    if (!feed && roots.length === 1 && roots[0] === id) return
+    if (!feed && roots.length === 1 && roots[0] === id) {
+      done?.(true)
+      return
+    }
 
     d.flush()
     /**
@@ -55,7 +61,6 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
      */
     const mode =
       restore ?? (hasList(b, 'page') || isJournal(b) ? 'saved' : 'none')
-    d.setActiveId(id, { feed, restore: mode })
     // 与「回今日」同一处窗口判据：先剔未来再截首屏，别让物化出来的未来天占满名额
     const feedDays =
       feed && isJournal(b)
@@ -68,26 +73,36 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
             FEED_INITIAL,
           )
         : []
-    d.loadPage(feed && isJournal(b) ? rootsForMany(feedDays) : rootsFor(b))
-    d.refreshList()
-    d.refreshTitle()
-    d.saveNow()
-    /**
-     * **页不抢光标**：页是「去过的地方」。有保存位置时 `loadRoots` 已按它恢复
-     * （只滚没点也没有光标；有光标位才恢复）；第一次打开（未访问、无保存位置）时也不该
-     * 凭空造一个 —— 页根行是别名头下面的描述，落 offset 0 会贴着标题气口的 ＋，看起来像
-     * 光标停进了 ＋／空行。普通块（块标／块引用里的块）仍落到块本身：去那一块就是去编辑它。
-     */
-    if (!hasList(b, 'page')) d.focusFirstBlock()
+    const navRoots = feed && isJournal(b) ? rootsForMany(feedDays) : rootsFor(b)
+    d.warmThen(
+      navRoots,
+      () => {
+        const cur = d.kb.get(id)
+        if (!cur) return
+        d.setActiveId(id, { feed, restore: mode })
+        d.loadPage(navRoots)
+        d.refreshList()
+        d.refreshTitle()
+        d.saveNow()
+        /**
+         * **页不抢光标**：页是「去过的地方」。有保存位置时 `loadRoots` 已按它恢复
+         * （只滚没点也没有光标；有光标位才恢复）；第一次打开（未访问、无保存位置）时也不该
+         * 凭空造一个 —— 页根行是别名头下面的描述，落 offset 0 会贴着标题气口的 ＋，看起来像
+         * 光标停进了 ＋／空行。普通块（块标／块引用里的块）仍落到块本身：去那一块就是去编辑它。
+         */
+        if (!hasList(cur, 'page')) d.focusFirstBlock()
+      },
+      done,
+    )
   }
 
   return {
-    zoomTo: (id, feed, restore) => {
+    zoomTo: (id, feed, restore, done) => {
       /**
        * 叶子块也能 zoom：块视图**含块自身**，叶子就是「只看这一块」——
        * 若叶子不给 zoom，点击行为会**时 zoom 时不 zoom**，用户没法预测一次点击的结果。
        */
-      open(id, feed === true, restore)
+      open(id, feed === true, restore, done)
     },
     zoomOut: () => {
       const path = d.kb.pathOf(d.activeId())

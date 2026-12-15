@@ -9,13 +9,11 @@
 import {
   canRewriteContent,
   cleanableValues,
-  declaredFieldIds,
   findInForest,
   mathBodyOf,
   isMathBlock,
   fieldRows,
   hasTag,
-  hasValue,
   openActionOf,
   blockLabel,
   tagIdsOf,
@@ -416,6 +414,11 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
   const handleAtomMenu = (hit: AtomMenuHit, el: HTMLElement, rect: DOMRect): void => {
     const host = findInForest(deps.getWs().blocks, hit.blockId)
     const writable = host !== undefined && canRewriteContent(host)
+    // 摘归属只写 props（`_tags`），与正文可写是两件事：判据跟 handler 同源
+    // （块在场且真挂着这条）。借 `writable` 会把日志块（正文是日期投影、恒只读）
+    // 的两条摘除行整段藏掉——归属可摘，正文不可写，两条轴不合成一条门禁。
+    const canRemoveTag = (tagId: string | undefined): boolean =>
+      host !== undefined && tagId !== undefined && hasTag(host, tagId)
     const run = hit.runId ? findRunOrNull(hit.runId) : null
     const target = hit.to !== undefined && hit.to !== '' && findInForest(deps.getWs().blocks, hit.to) ? hit.to : undefined
     const rows: Row[] = []
@@ -424,20 +427,20 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     }
 
     if (hit.tagId) {
-      // chip ＝ 归属：打开标签 / 复制这枚标签引用 / 从本块摘掉这一格归属（不删正文里的字）
-      if (target) add('atom/open-tag', t('ui.popover.openPage'), 'core.block/focus-block', { blockId: target }, 'lucide:arrow-up-right')
-      if (target) add('atom/copy-tag', t('ui.atomMenu.copyTag'), 'core.tags/copy', { blockId: hit.blockId, tagId: hit.tagId }, 'lucide:copy')
-      const copiedTag = target ? findInForest(deps.getWs().blocks, target) : undefined
-      if (host && copiedTag && declaredFieldIds(copiedTag).some((pid) => hasValue(host, pid))) {
-        add('atom/copy-tag-values', t('ui.atomMenu.copyTagWithValues'), 'core.tags/copy-with-values', { blockId: hit.blockId, tagId: hit.tagId }, 'lucide:clipboard-copy')
-      }
-      if (writable) add('atom/remove-tag', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId: hit.tagId }, 'lucide:x')
       /**
-       * 第二档只在真有「这一块、由这条标签声明、且没有别的标签声明」的值时出现：
-       * 没有可清的值时多一行只会造出一个空确认。预览在 onPick 里现算（不是菜单打开时的快照）。
+       * chip ＝ 归属。本支四行全由身份决定出现：打开/复制（含带值）看 `target` 在场，
+       * 摘归属两档看 `canRemoveTag`（与 handler 同源的 `hasTag`）。值况（有没有可带/
+       * 可清的值）只在命令执行与 onPick 预览里现算，建行不预检——预检就是第二份
+       * 实现，两份还会漂移（日志块那次两行整段消失即此）。
        */
-      const tagBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
-      if (writable && host && tagBlock && cleanableValues(host, tagBlock, deps.getWs().blocks).length > 0) {
+      const tagId = hit.tagId
+      if (target) {
+        add('atom/open-tag', t('ui.popover.openPage'), 'core.block/focus-block', { blockId: target }, 'lucide:arrow-up-right')
+        add('atom/copy-tag', t('ui.atomMenu.copyTag'), 'core.tags/copy', { blockId: hit.blockId, tagId }, 'lucide:copy')
+        add('atom/copy-tag-values', t('ui.atomMenu.copyTagWithValues'), 'core.tags/copy-with-values', { blockId: hit.blockId, tagId }, 'lucide:clipboard-copy')
+      }
+      if (canRemoveTag(tagId)) {
+        add('atom/remove-tag', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId }, 'lucide:x')
         rows.push({ id: ATOM_ROW_REMOVE_TAG_FIELDS, label: t('ui.atomMenu.removeTagFields'), icon: 'lucide:eraser' })
       }
     } else if (run?.t === 'ref') {
@@ -481,7 +484,8 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       if (isObj) rows.push({ id: ATOM_ROW_FIELDS, label: t('ui.atomMenu.fields'), icon: 'lucide:list' })
       else rows.push({ id: ATOM_ROW_REF_DETAILS, label: t('ui.atomMenu.details'), icon: 'lucide:info' })
       // 行内 # 是**提及**：只有当这块本来就有这份归属时，才多给一条「摘归属」
-      if (isMention && writable && target && host && hasTag(host, target)) {
+      // （同上：摘的是 props 归属，不借正文可写门禁）
+      if (isMention && target && canRemoveTag(target)) {
         add('atom/remove-tag-inline', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId: target }, 'lucide:tag')
       }
       /**
@@ -700,11 +704,15 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
           return
         }
         if (row.id === ATOM_ROW_REMOVE_TAG_FIELDS) {
-          if (!host || !target) return
-          const tagBlock = findInForest(deps.getWs().blocks, target)
-          if (!tagBlock) return
-          const fields = cleanableValues(host, tagBlock, deps.getWs().blocks)
-          if (fields.length === 0) return
+          if (!host) return
+          const tagBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
+          const fields = tagBlock ? cleanableValues(host, tagBlock, deps.getWs().blocks) : []
+          if (!tagBlock || fields.length === 0) {
+            // 无可清（含标签块已不在）：与「摘除标签」同结果，直接摘、不弹空确认——
+            // 行恒在就不能点了没反应。
+            void deps.getRegistry().invoke('core.tags/remove-with-fields', { blockId: hit.blockId, tagId: hit.tagId }, 'menu')
+            return
+          }
           const labels = fieldRows(host, deps.getWs().blocks)
             .filter((r) => fields.includes(r.propId))
             .map((r) => r.label)

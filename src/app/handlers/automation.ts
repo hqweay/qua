@@ -5,7 +5,7 @@
  * 不可当步骤用）；参数由自动化步骤与机器接口给，面板裸按只会「未处理」⇒ 不进面板。
  */
 import type { Handler } from '../../core/infra/ports.ts'
-import { curBlock, S } from './shared.ts'
+import { curBlock, S, targetsOfThisCall } from './shared.ts'
 
 export const AUTOMATION_HANDLERS: Record<string, Handler> = {
   'core.automation/create': (a, app) => {
@@ -47,12 +47,15 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
   'core.automation/run': (a, app) => {
     const automationId = S(a.automationId)
     if (automationId === '') return false
-    const explicit = S(a.blockId)
-    // 光标路径：输入包（光标/选区/时钟）在这里定格；含 {{clipboard}} 的模板会先异步读一次
-    if (explicit !== '') return app.runAutomationAtCaret(automationId, explicit)
-    const selected = app.ed.bsel.selectedRootIds()
-    if (selected.length > 1) return app.runAutomationTargets(automationId, selected) !== null
-    return app.runAutomationAtCaret(automationId, curBlock(app) || undefined)
+    /**
+     * 目标与其它块命令同一份判据：显式 targetIds → 块选区（菜单灌进来的 blockId
+     * 只有落在选区里才算选区）→ 跨块文字覆盖 → 单块/光标。多块走整批（一步撤销），
+     * 单块仍走光标路径（输入包在触发那一刻定格）。
+     */
+    const t0 = targetsOfThisCall(a, app)
+    if (!t0) return false
+    if (t0.from !== 'single' && t0.ids.length > 1) return app.runAutomationTargets(automationId, t0.ids) !== null
+    return app.runAutomationAtCaret(automationId, t0.ids[0] ?? curBlock(app) ?? undefined)
   },
   /** 显式目标集（多选）：args.targetIds 已由面板按 selectedRootIds 去重父子 */
   'core.automation/run-targets': (a, app) => {

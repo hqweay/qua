@@ -28,11 +28,11 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⇧⌘B` | open the current book in the right dock (reader) |
 | `⌘[` / `⌘]` | back / forward (tab history) |
 | `F12` / `⌥⌘I` | developer tools (also in packaged builds) |
-| `⌘⇧[` / `⌘⇧]` | previous / next tab |
+| `⌘⇧[` / `⌘⇧]` / `⌃Tab` / `⌃⇧Tab` | previous / next tab (`Ctrl+Tab` / `Ctrl+Shift+Tab` outside macOS) |
 
 ## Mouse
 
-- The block handle sits to the left of each row and turns into a drag grip on hover; left-click focuses, right-click opens the menu, drag reorders.
+- The block handle sits to the left of each row and turns into a drag grip on hover; left-click focuses, right-click opens the menu, drag reorders. Right-clicking inside a text selection keeps the native text menu; right-clicking a block handle of a block in a cross-block text selection opens the block menu and keeps the whole cross-block target.
 - Drag inside body text to select across blocks; drag from the blank gutter left of the text for block selection.
 - Hover a block reference to preview that block (`Shift` for backlinks); the little backlink badge also previews on hover.
 - Drop slots name their level: a same-level gap shows one "Move here" line, de-indent gaps show two.

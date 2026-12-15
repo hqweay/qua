@@ -122,6 +122,8 @@ test('when 只选分支不 gate：条件分支圈不到目标时，兜底仍作�
 
 test('键位路径：无 blockId 时按块选区走 targets，单选/无选区仍走当前块', () => {
   const calls: { kind: string; ids?: readonly string[] }[] = []
+  let selected = ['a', 'b']
+  let covered: string[] = []
   const app = {
     runAutomation: (_id: string, target?: string) => {
       calls.push({ kind: 'single', ids: target ? [target] : [] })
@@ -136,7 +138,12 @@ test('键位路径：无 blockId 时按块选区走 targets，单选/无选区�
       return { ok: ids.length, failed: 0 }
     },
     ed: {
-      bsel: { selectedRootIds: () => ['a', 'b'] },
+      bsel: {
+        hasBlockSelection: () => selected.length > 0,
+        inBlockSelection: (id: string) => selected.includes(id),
+        selectedRootIds: () => selected,
+        textCoverageIds: () => covered,
+      },
       caretBlock: () => 'root',
       rows: () => [{ block: { id: 'root' } }],
     },
@@ -146,12 +153,24 @@ test('键位路径：无 blockId 时按块选区走 targets，单选/无选区�
   assert.deepEqual(calls, [{ kind: 'targets', ids: ['a', 'b'] }], '多选 ⇒ 整批，不是当前块')
 
   calls.length = 0
-  app.ed.bsel.selectedRootIds = () => []
+  selected = []
   assert.equal(run({ automationId: 'rule' }, app as never), true)
   assert.deepEqual(calls, [{ kind: 'single', ids: ['root'] }], '无选区 ⇒ 当前块')
 
   calls.length = 0
-  app.ed.bsel.selectedRootIds = () => ['a', 'b']
+  selected = ['a', 'b']
   assert.equal(run({ automationId: 'rule', blockId: 'explicit' }, app as never), true)
-  assert.deepEqual(calls, [{ kind: 'single', ids: ['explicit'] }], '显式 blockId 优先于选区')
+  assert.deepEqual(calls, [{ kind: 'single', ids: ['explicit'] }], '显式 blockId 在选区外 ⇒ 只作用那一块')
+
+  // 块菜单在多选态会把被右键那一块灌进 blockId；它命中的是选区 ⇒ 整批
+  calls.length = 0
+  assert.equal(run({ automationId: 'rule', blockId: 'b' }, app as never), true)
+  assert.deepEqual(calls, [{ kind: 'targets', ids: ['a', 'b'] }], 'blockId 在选区里 ⇒ 仍按整组')
+
+  // 跨块文字选区覆盖的块也进同一档
+  calls.length = 0
+  selected = []
+  covered = ['x', 'y']
+  assert.equal(run({ automationId: 'rule' }, app as never), true)
+  assert.deepEqual(calls, [{ kind: 'targets', ids: ['x', 'y'] }], '跨块文字选区 ⇒ 覆盖块整批')
 })

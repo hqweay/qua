@@ -9,6 +9,7 @@
  *   · **点候选** ＝ 加入「包含」；**Shift+点候选** ＝ 加入「排除」。
  *   · **点已选 chip** ＝ 摘除；**Shift+点包含列的 chip** ＝ 挪到排除列。
  *   · **有筛选时给「清除筛选」**：一次退回没有条件，不必逐颗摘。
+ *   · **点已保存预设** ＝ 应用；**再点已应用的那颗** ＝ 取消（清条件）——与候选同一条 toggle。
  *
  * 每次手势后调用方重画这份内容（面板不关——用户常连点几颗），
  * 重画就是再调一次 `renderQuickFilter`，没有第二份渲染路径。
@@ -71,7 +72,11 @@ export interface QuickFilterDeps {
   onAdd: (atom: QuickFilterAtom, to: 'include' | 'remove') => void
   /** 摘一颗 */
   onDrop: (atom: QuickFilterAtom) => void
-  /** 清空条件树（有筛选时才有这颗按钮） */
+  /**
+   * 清空条件树（有筛选时才有这颗按钮）。
+   * 也是已应用预设的再点落点：预设应用的是整棵条件，再点 _取消_ 即清整棵，
+   * 与「应用预设」互为逆操作；不给它（或没开清除钮的面）时保持重复应用。
+   */
   onClear?: () => void
   /**
    * 打开完整条件树（任意嵌套、任意算子、任意属性）。
@@ -204,18 +209,23 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     const list = document.createElement('div')
     list.className = 'quick-filter-saved-list'
     for (const preset of saved) {
+      const isActive = preset.id === deps.activePresetId
       const item = document.createElement('span')
       item.className = 'quick-filter-saved-item'
-      if (preset.id === deps.activePresetId) item.dataset.active = '1'
+      if (isActive) item.dataset.active = '1'
       const apply = document.createElement('button')
       apply.type = 'button'
       apply.className = 'quick-filter-saved-name ui-ellipsis'
       apply.dataset.focusKey = `preset:${preset.id}`
-      apply.dataset.tip = t('ui.filter.presetApply')
+      // 再点已应用的预设 ＝ 取消选择（清条件），与候选 chip 的 toggle 同一条手势；
+      // 提示与 aria-pressed 跟着当前态走，hover 时就说得出下一步会发生什么。
+      apply.dataset.tip = t(isActive ? 'ui.filter.presetCancel' : 'ui.filter.presetApply')
+      apply.setAttribute('aria-pressed', isActive ? 'true' : 'false')
       apply.textContent = preset.name
       apply.addEventListener('click', (e) => {
         e.stopPropagation()
-        deps.onApplyPreset?.(preset)
+        if (isActive && deps.onClear) deps.onClear()
+        else deps.onApplyPreset?.(preset)
       })
       item.appendChild(apply)
       if (deps.onDeletePreset) {

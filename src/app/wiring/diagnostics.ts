@@ -119,7 +119,6 @@ export type DiagnosticsDeps = {
   uiCtx: () => CtxKeys
   showMenu: (req: MenuRequest) => void
   openDrawerFor: (kind: PanelKind) => void
-  firstEditableRoot: (first: Block | undefined) => Block | null
   stateMenuBtn: HTMLElement
   /** 壳有没有更新检查（web 宿主没有 ⇒ 调试菜单不摆这一行） */
   updatesAvailable: boolean
@@ -396,7 +395,6 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
     uiCtx,
     showMenu,
     openDrawerFor,
-    firstEditableRoot,
     stateMenuBtn,
   } = deps
   const mainEd = deps.getMainEd()
@@ -864,7 +862,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
        */
       const prev = mainEd.sel?.aBlock ?? mainEd.caretBlock()
       if (prev && prev !== blockId) mainEd.commitEdit(prev)
-      editorEl.focus()
+      mainEd.focusSelf()
       mainEd.focusAt(blockId, off)
     },
     /**
@@ -878,13 +876,12 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
     focus: () => {
       deps.setEd(mainEd)
       const keep = mainEd.sel
-      editorEl.focus()
       if (keep) {
+        mainEd.focusSelf()
         mainEd.focusAt(keep.aBlock, keep.aOff)
-        return
+        if (mainEd.caretInWritableTx()) return
       }
-      const target = firstEditableRoot(mainEd.doc.roots[0])
-      if (target) mainEd.focusAt(target.id, 0)
+      mainEd.focusFirstWritable()
     },
     openPalette: () => registry.invoke('core.command-palette/show', {}, 'api'),
     openBlockMenu: (blockId: string) => {

@@ -66,6 +66,8 @@ const GROUP_TITLES: Record<string, string> = {
   // `@` 的置顶组与划选转引用同义（同一个「查询词就是地址」状态），标题也共用
   'retrieval/1-exact': t('menu.group.selRefExact'),
   'retrieval/1-page': t('menu.group.pickPage'),
+  // `#` 域里的纯页面行（标签组之后）：身份是页、动词是类别，标题按身份说，不借标签组
+  'retrieval/2-page': t('menu.group.pickPage'),
   'retrieval/2-block': t('menu.group.block'),
   'selref/1-exact': t('menu.group.selRefExact'),
   'dbg/1-theme': t('menu.group.debugTheme'),

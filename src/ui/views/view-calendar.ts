@@ -477,7 +477,9 @@ export class ViewCalendar {
       alldays.appendChild(bar)
     })
     allDay.appendChild(alldays)
-    wrap.appendChild(allDay)
+    // 空全天行不占高（布局说话）：没有全天条目时整行不进版面——抬头日期下直接接时刻格，
+    // 不留一条只有一个 lane 高的空白带（日视图尤甚：抬头与 00:00 之间空无一物）
+    if (shown.length > 0) wrap.appendChild(allDay)
 
     const grid = document.createElement('div')
     grid.className = 'vc-timegrid'

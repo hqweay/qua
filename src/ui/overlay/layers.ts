@@ -115,7 +115,8 @@ export interface Row {
  */
 export type RowPick =
   | { kind: 'command'; command: string; args?: unknown }
-  | { kind: 'tag'; id: string; name: string; anchor?: string }
+  /** `promote`：目标此刻只有页脸，在 `#` 域被当类别用——落点须在同笔补 `tag` 面（行上已明示） */
+  | { kind: 'tag'; id: string; name: string; anchor?: string; promote?: boolean }
   | { kind: 'newTag'; name: string }
   | { kind: 'newPage'; name: string }
   | { kind: 'instance'; id: string; name: string; tag: string; tagId: string }

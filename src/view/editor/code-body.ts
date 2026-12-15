@@ -44,9 +44,9 @@ export function resolveEditOffset(mapped: number | undefined, last: number | und
 }
 
 /** 浏览器「这个屏幕坐标落在哪个字前」的两种形状：新 API 的 caretPosition 与旧的 caretRange */
-type DomCaret = { node: Node; offset: number }
+export type DomCaret = { node: Node; offset: number }
 
-function domCaretAt(x: number, y: number): DomCaret | null {
+export function domCaretAt(x: number, y: number): DomCaret | null {
   const doc = document as Document & {
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node | null; offset: number } | null
     caretRangeFromPoint?: (x: number, y: number) => Range | null

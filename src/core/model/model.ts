@@ -871,6 +871,18 @@ export function hasList(b: Block | undefined, list: BlockList): boolean {
 }
 
 /**
+ * 只戴一格吗：纯页→`'page'`、纯标签→`'tag'`、兼位/都不戴→`null`。
+ *
+ * 「是不是纯页/纯标」与「戴没戴」是两个问题（`hasList` 只答后者）；纯度的判据只留
+ * 这一份，各处别再内联 `hasList(x) && !hasList(y)`——那正是兼位形状被整块漏掉的写法。
+ */
+export function pureListOf(b: Block | undefined): BlockList | null {
+  const page = hasList(b, 'page')
+  if (page === hasList(b, 'tag')) return null
+  return page ? 'page' : 'tag'
+}
+
+/**
  * 加一个列表（幂等；**追加位置不承载语义**）。
  *
  * 判据：列表是「加/减一个露面位」，不是「在两种东西之间转换」——

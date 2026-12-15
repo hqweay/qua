@@ -66,13 +66,17 @@ export function textMenuTemplate(ctx: TextMenuContext, t: (id: string) => string
    * 带 `frame` 调 `popup()` 时，系统还会把「查询／翻译／写作工具」这些
    * **由系统注入**的条目并进来——那些不进模板，也不该进。
    *
+   * ⚠️ 正文不摆「全选」：`role:'selectAll'` 走的是 Chromium 原生全选，而块编辑器
+   *    含 `contenteditable=false` 子树，原生全选会退化成空选区；真正能用的是
+   *    ⌘A（`core.editor/select-all`，自建跨块 Range）。文本框不在此列——原生
+   *    input 的全选正常。
+   *
    * ⚠️ 只读正文里没有「剪切」：那是只读投影（日期行／字段定义名），
    *    按下去不会发生任何事。
    */
   const items: MenuEntry[] = ctx.isEditable
     ? [cut, copy, paste, { role: 'pasteAndMatchStyle', label: t('menu.item.pasteAndMatchStyle') }]
     : [copy]
-  items.push(sep, selectAll)
   if (ctx.platform === 'darwin') {
     items.push(sep, { role: 'services', label: t('menu.item.services') })
   }

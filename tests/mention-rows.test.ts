@@ -108,10 +108,43 @@ test('块被副别名点名：行显副别名且 pick 带 anchor（与页同一�
   assert.deepEqual(prow!.pick, { kind: 'block', id: 'block-sec', name: '主名' }, '主名命中不带 anchor，引用继续跟随块名')
 })
 
-test('标签不置顶：引用标签有它自己的入口（#）', () => {
+test('纯标签精确命中：置顶成组、pick 报 tag、行显 # 名（`@` 池不按 facet 分家）', () => {
   const forest = [b('tag-1', '词', { props: { _aliases: ['词'], _lists: ['tag'] } })]
   const rows = rowsOf(forest, '词')
-  assert.ok(rows.every((r) => r.group !== 'retrieval/1-exact'))
+  assert.equal(rows[0]?.group, 'retrieval/1-exact')
+  assert.equal(rows[0]?.label, '#词')
+  assert.deepEqual(rows[0]?.pick, { kind: 'tag', id: 'tag-1', name: '词' })
+  assert.equal(rows.filter((r) => r.pick?.kind === 'tag' && r.pick.id === 'tag-1').length, 1, '同一目标只出一行')
+})
+
+test('部分命中排序：页 > 标签 > 块（名字命中），三组各自成组', () => {
+  const forest = [
+    b('blk', '术语 正文'),
+    b('tag-x', '术语标签', { props: { _aliases: ['术语标签'], _lists: ['tag'] } }),
+    b('page-x', '术语页', { props: { _aliases: ['术语页'], _lists: ['page'] } }),
+  ]
+  const rows = rowsOf(forest, '术语')
+  assert.deepEqual(
+    rows.map((r) => r.group),
+    ['retrieval/1-page', 'retrieval/2-tag', 'retrieval/2-block', 'retrieval/3-new'],
+  )
+  const tagRow = rows.find((r) => r.pick?.kind === 'tag')
+  assert.equal(tagRow?.label, '#术语标签')
+  assert.deepEqual(tagRow?.pick, { kind: 'tag', id: 'tag-x', name: '术语标签' })
+})
+
+test('空查询：纯标签不倒全量，只靠最近补行进来并读名字', () => {
+  const forest = [
+    b('tag-x', '番剧', { props: { _aliases: ['看番记录'], _lists: ['tag'] } }),
+    b('plain', '正文'),
+  ]
+  const blank = rowsOf(forest, '')
+  assert.ok(!blank.some((r) => r.pick?.kind === 'tag'), '没记过 ⇒ 空查询不列标签')
+  const recent = rowsOf(forest, '', null, ['tag-x'])
+  const row = recent.find((r) => r.pick?.kind === 'tag')
+  assert.ok(row, '记过 ⇒ 最近补行给标签身份行')
+  assert.equal(row!.label, '#看番记录')
+  assert.equal(row!.group, 'retrieval/2-tag')
 })
 
 test('软删块不置顶：回收站里的地址不是这次的候选', () => {

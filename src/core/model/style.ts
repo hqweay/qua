@@ -20,6 +20,7 @@ import {
   DEFAULT_BLOCK_TYPE,
   blockTypeOf,
   hasList,
+  pureListOf,
   hasLiveChildren,
   liveChildren,
   isAutomationBlock,
@@ -185,7 +186,7 @@ export interface DocModeAvailability {
 export function docModeAvailability(b: Block | undefined): DocModeAvailability {
   if (!b || isDeleted(b)) return { available: false, reason: 'deleted' }
   // 页可以兼 tag；兼位时页是容器，优先按页判。
-  if (hasList(b, 'tag') && !hasList(b, 'page')) return { available: false, reason: 'identity' }
+  if (pureListOf(b) === 'tag') return { available: false, reason: 'identity' }
   if (isPropDefBlock(b) || isJournalBlock(b)) return { available: false, reason: 'identity' }
   if (isQueryBlock(b) || isAutomationBlock(b)) return { available: false, reason: 'body' }
   if (typeDeclOf(b).children === 'none') return { available: false, reason: 'body' }

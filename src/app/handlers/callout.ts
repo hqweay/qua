@@ -10,7 +10,7 @@ import { liveCalloutTypeOf } from '../../core/index.ts'
 import { calloutTypesIn, findCalloutTypesBlock } from '../../core/kb/ensure-callout-types.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Handler } from '../../core/infra/ports.ts'
-import { curBlock, S, targetBlock } from './shared.ts'
+import { idsOfThisCall, S, targetBlock } from './shared.ts'
 
 export const CALLOUT_HANDLERS: Record<string, Handler> = {
   /**
@@ -18,15 +18,15 @@ export const CALLOUT_HANDLERS: Record<string, Handler> = {
    * 缺省类型＝摘键（盘上不留「引述」这个说了等于没说的值）。
    */
   'core.block/set-callout': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
+    const ids = idsOfThisCall(a, app, { allRows: true })
     const typeId = S(a.variant, '')
-    if (!id || typeId === '') return false
+    if (!ids || typeId === '') return false
     const types = calloutTypesIn(findCalloutTypesBlock(app.ed.store.blocks))
     if (!liveCalloutTypeOf(typeId, types)) {
       app.toast(t('ui.callout.typeMissing'), 'warn')
       return false
     }
-    return app.setCalloutVariant(id, typeId)
+    return app.setCalloutVariant(ids, typeId)
   },
 
   /* ---- 类型表（菜单与管理浮层的入口；参数由那两处给） ---- */

@@ -28,8 +28,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { highlightSnippet, markNameParts } from '../../core/search/query.ts'
-import { blockTermsMatch, matchedNameOf } from '../../core/search/match-source.ts'
-import { fullNamePinyinEquals } from '../../core/search/pinyin-match.ts'
+import { blockTermsMatch, exactNameHit, matchedNameOf } from '../../core/search/match-source.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
 /** 一组最多列这么多：划选的是一两个词，正文命中可能成百上千 */
@@ -164,7 +163,7 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
       }
       /* 拼音全称已是某页/标签的名字 ⇒ 输入指的是已有对象，新建行退到末尾（与精确同名同一待遇） */
       const pinyinExact = all.some(
-        (b) => (hasList(b, 'page') || hasList(b, 'tag')) && fullNamePinyinEquals(displayNameOf(b), raw),
+        (b) => (hasList(b, 'page') || hasList(b, 'tag')) && exactNameHit(b, raw),
       )
       if ((exact && exact.id !== selfId) || pinyinExact) rows.push(fresh)
       else rows.unshift(fresh)

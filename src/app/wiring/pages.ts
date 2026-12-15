@@ -8,6 +8,7 @@ import {
   activeView,
   aliasesOf,
   blockLabel,
+  canWriteText,
   displayNameOf,
   FEED_INITIAL,
   FEED_SPEC,
@@ -35,15 +36,12 @@ import {
   type UtilityFaceId,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { UndoCapture } from '../../core/kb/scoped.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
-import type { Tx, Change, Op } from '../../core/kb/types.ts'
-import type { BlockStore } from '../../core/model/store.ts'
+import type { Tx } from '../../core/kb/types.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
 import { MENU_WIDTHS, type Layers } from '../../ui/overlay/layers.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
-import { isReadonlyBlock } from '../../view/editor/block-dom.ts'
 import type { BlockEditor, ViewState } from '../../view/editor/editor.ts'
 import { rootsFor, rootsForMany } from '../commands/roots.ts'
 import type { CiteLocator } from '../../core/relations/cite.ts'
@@ -51,19 +49,21 @@ import { whenDocLoaded } from '../doc-load.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
 import { promptRefName } from './ref-name.ts'
 import type { PageDeps } from '../commands-impl.ts'
+import type { TxRun } from '../commands/types.ts'
 
 export type PagesDeps = {
   kb: MemoryKb
-  blocks: BlockStore
   /** 工作集装载：按 id 装一批块（子树＋祖先链）再继续（整库模式＝同步 then） */
   loadDocThen: (ids: readonly string[], then: () => void) => void
-  txRun: <R>(fn: (tx: Tx) => R, source?: unknown) => { ops: Op[]; changes: Change[]; result: R; undo: UndoCapture }
+  /** 画屏前装齐这些宿主的内置派生栏；`null` ＝ 已经齐了（同步提交，不绕微任务） */
+  warmDerived: (hosts: readonly Block[]) => Promise<void> | null
   run: <R>(fn: (tx: Tx) => R, source?: unknown) => R
+  /** 命令层事务出口（装配层的 runTx）：撤销、重画、结构重载都在那一条路上 */
+  commandRun: TxRun
   syncSections: () => void
   saveNow: () => void
   scheduleSave: () => void
   scheduleBadge: () => void
-  repaintBlock: (blockId: string) => void
   /**
    * 改块自己的属性（**必然连带重画这一行**）。见实现处：那一步不是可选项。
    */
@@ -142,22 +142,36 @@ export type TabInfo = {
 }
 
 export function setupPages(deps: PagesDeps) {
-  const {
-    kb,
-    blocks,
-    txRun,
-    run,
-    syncSections,
-    saveNow,
-    scheduleSave,
-    scheduleBadge,
-    repaintBlock,
-    writeProps,
-    renderDocks,
-    editorEl,
-    layers,
-    uiCtx,
-  } = deps
+  const { kb, run, syncSections, saveNow, scheduleSave, scheduleBadge, writeProps, renderDocks, layers, uiCtx } = deps
+
+  /**
+   * **导航暖装代次**：从按下目标到真正换屏之间有一段等待（派生候选补装，预算内）。
+   * 期间用户又点了别处（或切了 tab）⇒ 旧那次晚到不得把新屏盖回去。
+   */
+  let navSeq = 0
+
+  /** 画屏前先装齐宿主派生栏，装齐（或预算到）再提交；并发导航只保留最后一次。 */
+  function warmThen(hosts: readonly Block[], commit: () => void, settled?: (committed: boolean) => void): void {
+    const seq = ++navSeq
+    const wait = deps.warmDerived(hosts)
+    if (wait === null) {
+      commit()
+      settled?.(true)
+      return
+    }
+    void wait.then(() => {
+      if (seq !== navSeq) {
+        settled?.(false)
+        return
+      }
+      commit()
+      settled?.(true)
+    })
+  }
+
+  function invalidateWarm(): void {
+    navSeq++
+  }
 
   /** 引用解析用（呈现摘要现算名字）：呈现面各处共用这一只箭头 */
   const kbGet = (id: string) => kb.get(id)
@@ -336,12 +350,8 @@ export function setupPages(deps: PagesDeps) {
     return state
   }
 
-  /** 一个目标视图的装载单位（新 tab 用；与 `loadRoots` 同一条派生规则） */
-  function makeTab(id: string, feed: boolean): TabState | null {
-    const b = kb.get(id)
-    if (!b) return null
-    const mainEd = deps.getMainEd()
-    // 与「回今日」同一处窗口判据：先剔未来再截首屏（新 tab 也不能被未来天占满）
+  /** 一个 tab 要装的那批根（与 `loadRoots`／「回今日」同一条窗口判据） */
+  function tabRoots(b: Block, feed: boolean): Block[] {
     const feedDays =
       feed && isJournal(b)
         ? feedWindow(
@@ -353,7 +363,15 @@ export function setupPages(deps: PagesDeps) {
             FEED_INITIAL,
           )
         : []
-    const roots = feed && isJournal(b) ? rootsForMany(feedDays) : rootsFor(b)
+    return feed && isJournal(b) ? rootsForMany(feedDays) : rootsFor(b)
+  }
+
+  /** 一个目标视图的装载单位（新 tab 用；与 `loadRoots` 同一条派生规则） */
+  function makeTab(id: string, feed: boolean): TabState | null {
+    const b = kb.get(id)
+    if (!b) return null
+    const mainEd = deps.getMainEd()
+    const roots = tabRoots(b, feed)
     materializeEditableRoots(roots)
     const only = roots.length === 1 ? roots[0] : undefined
     const viewRootId = only && activeView(only) && !isEmbedBlock(only) ? only.id : ''
@@ -395,6 +413,7 @@ export function setupPages(deps: PagesDeps) {
 
   /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块 tab 装编辑器；表面 tab 交给表面宿主 */
   function loadTab(tab: TabState): void {
+    invalidateWarm()
     const mainEd = deps.getMainEd()
     deps.setEd(mainEd)
     if (tab.kind !== 'block') {
@@ -411,9 +430,8 @@ export function setupPages(deps: PagesDeps) {
     const blank = deps.getChrome().blankAreaEl
     const topBefore = blank.scrollTop
     deps.getWs().activeId = tab.activeId
-    mainEd.loadPage(tab.doc)
+    mainEd.loadPage(tab.doc, undefined, undefined, tab.shells)
     mainEd.setLayout(tab.layout)
-    if (tab.shells.length > 0) mainEd.setShells(tab.shells)
     tab.doc = mainEd.doc
     const { renderMounts, renderDrawer } = deps.getPanels()
     // 挂载区也是这一屏的高度：先把它挂回去，再恢复滚动位（否则恢复时面板高度还没算进来）
@@ -469,13 +487,25 @@ export function setupPages(deps: PagesDeps) {
       if (existing.id !== activeTabId) activateTab(existing.id)
       return true
     }
-    const tab = makeTab(id, feed)
-    if (!tab) return false
-    captureActive()
-    tabs.push(tab)
-    activeTabId = tab.id
-    syncNav()
-    loadTab(tab)
+    const b = kb.get(id)
+    if (!b) return false
+    const roots = tabRoots(b, feed)
+    warmThen(roots, () => {
+      if (!kb.get(id)) return
+      // 暖装期间可能已经被另一次打开接走：重认一次，不造第二张同目标 tab
+      const dup = tabs.find((tab) => tab.kind === 'block' && tab.activeId === id && tab.feed === feed)
+      if (dup) {
+        if (dup.id !== activeTabId) activateTab(dup.id)
+        return
+      }
+      const made = makeTab(id, feed)
+      if (!made) return
+      captureActive()
+      tabs.push(made)
+      activeTabId = made.id
+      syncNav()
+      loadTab(made)
+    })
     return true
   }
 
@@ -667,7 +697,14 @@ export function setupPages(deps: PagesDeps) {
    */
   function firstEditableRoot(first: Block | undefined): Block | null {
     if (!first) return null
-    return isReadonlyBlock(first) ? (liveChildren(first)[0] ?? null) : first
+    if (canWriteText(first)) return first
+    const pending = [...liveChildren(first)]
+    while (pending.length > 0) {
+      const b = pending.shift()!
+      if (canWriteText(b)) return b
+      pending.unshift(...liveChildren(b))
+    }
+    return null
   }
 
   /**
@@ -696,7 +733,8 @@ export function setupPages(deps: PagesDeps) {
    * 判据从模型派生（`activeView`），不额外存一份「当前是不是表格」：
    * 存了就要在切视图/切页/换库三处同时维护，漏一处就是同一批子块画两遍（或一遍都不画）。
    */
-  function loadRoots(roots: Block[]): void {
+  function loadRoots(roots: Block[], shells: readonly ShellCol[] = []): void {
+    invalidateWarm()
     const mainEd = deps.getMainEd()
     const cur = currentTab()
     const tab = cur?.kind === 'block' ? cur : undefined
@@ -737,7 +775,7 @@ export function setupPages(deps: PagesDeps) {
       bodyFolded,
       ...(viewRootId ? { viewRootId } : {}),
       ...(defaultDisplay !== undefined ? { displayProps: defaultDisplay } : {}),
-    }, undefined, only?.id)
+    }, undefined, only?.id, shells)
     if (tab) tab.doc = mainEd.doc
     // 装载之后才建挂载区：它按**段根**建实例，而段是 `loadPage` 造出来的
     renderMounts()
@@ -774,17 +812,11 @@ export function setupPages(deps: PagesDeps) {
   const pageDeps: PageDeps = {
     kb,
     loadDocThen: deps.loadDocThen,
-    // 命令层开事务：装配层补撤销条目（零 op 的事务不记——没写东西就没有可撤销的），
-    // 并重画这批改动碰到的行（标签 chip／别名头住在一行自己的 DOM 里，等整页重渲染就晚了）
-    run: (fn) => {
-      const sel = deps.getEd().sel
-      const r = txRun(fn, deps.getMainEd())
-      if (r.ops.length > 0) blocks.record(r.undo, sel, 'other', Date.now())
-      for (const id of new Set(r.changes.filter((c) => c.kind === 'blocks').map((c) => c.id))) repaintBlock(id)
-      scheduleSave()
-      scheduleBadge()
-      return r
-    },
+    warmThen: (hosts, commit, settled) => warmThen(hosts, commit, settled),
+    // 命令层与其它命令域共用装配层唯一的 runTx：撤销条目、按 op 形状的结构重载、
+    // 行重画与落盘排期都在那里；这里不再另写一份（少了结构重载时，删块只改模型、
+    // 屏幕要等下次重开才变）。
+    run: (fn, opts) => deps.commandRun(fn, opts),
     removeBlock: (id) => {
       // 删除：整棵子树原位标记（软删）。打标记由事务那一份实现负责（一条 op，只落操作根）。
       // ⚠️ 走 `pageDeps.run`（**带撤销条目**），不是注入的 `deps.run`——后者只跑事务、
@@ -923,11 +955,12 @@ export function setupPages(deps: PagesDeps) {
     focusDay: (date) => {
       const mainEd = deps.getMainEd()
       const target = firstEditableRoot(mainEd.doc.roots.find((b) => b.id === journalId(date)))
-      editorEl.focus()
+      mainEd.focusSelf()
       if (target) mainEd.focusAt(target.id, 0)
+      if (!mainEd.caretInWritableTx()) mainEd.focusFirstWritable()
     },
-    loadPage: (roots) => {
-      loadRoots(roots)
+    loadPage: (roots, shells) => {
+      loadRoots(roots, shells)
     },
     /**
      * 重装当前这一屏（根不变）。
@@ -965,11 +998,10 @@ export function setupPages(deps: PagesDeps) {
        * ⚠️ **先 focus 再 placeCaret**：反过来的话 `focus()` 会把光标重置到容器开头
        *    （Contenteditable 的默认行为），实测表现为「光标停在只读的日期行上」。
        */
-      const first = mainEd.doc.roots[0]
-      if (!first) return
-      const target = firstEditableRoot(first)
-      editorEl.focus()
-      if (target) mainEd.focusAt(target.id, 0)
+      if (mainEd.doc.roots.length === 0) return
+      // 首块可写但可能此刻不可见（折叠/筛选/虚拟化窗口外）：按**可见可写行**落点，
+      // 落不下时不把焦点丢在容器上（contenteditable 会在起始处画一条假光标）。
+      mainEd.focusFirstWritable()
     },
     openInDock: (id) => deps.openInDock(id),
     openPropertiesDrawer: (id) => deps.openPropertiesDrawer(id),
@@ -980,7 +1012,7 @@ export function setupPages(deps: PagesDeps) {
       // 换块聚焦先结掉上一块的编辑期（与 `app.focusBlock` 同一条判据）
       const prev = mainEd.sel?.aBlock ?? mainEd.caretBlock()
       if (prev && prev !== blockId) mainEd.commitEdit(prev)
-      editorEl.focus()
+      mainEd.focusSelf()
       mainEd.focusAt(blockId, offset)
     },
     /**

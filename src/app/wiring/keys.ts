@@ -8,7 +8,7 @@
  */
 import { BINDINGS, keyLabel } from '../../core/infra/bindings.ts'
 import { installKeydown, type DispatchEnv, type KeyTrace } from '../../core/infra/dispatch.ts'
-import { CODE_ISLAND_ATTR, ensureIndexLists, hasList, isJournal, prop, type Block, type CtxKeys } from '../../core/index.ts'
+import { CODE_ISLAND_ATTR, ensureIndexLists, hasList, isJournal, prop, selectionTargetsOf, type Block, type CtxKeys } from '../../core/index.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { Workspace } from '../../core/infra/workspace.ts'
@@ -56,6 +56,17 @@ export function setupKeys(deps: KeysDeps) {
      * `walkForest` 同一条可见性口径（软删退场）。
      */
     const focusBlock = focusId ? ed.store.index.blocks.get(focusId) : undefined
+    const selectedIds = selectionTargetsOf(ed.bsel, '', { allRows: true })?.ids ?? []
+    const roleTargets =
+      selectedIds.length > 0
+        ? selectedIds
+            .map((id) => ed.store.index.blocks.get(id))
+            .filter((b): b is Block => b !== undefined)
+        : focusBlock
+          ? [focusBlock]
+          : []
+    const allHaveRole = (role: 'page' | 'tag'): boolean =>
+      roleTargets.length > 0 && roleTargets.every((b) => hasList(b, role))
     const ctx: CtxKeys = {
       ...ed.ctxKeys(),
       // 代码岛里的文本键归岛：编辑器作用域的绑定读到这个键才让路（全局键不受影响）
@@ -72,9 +83,9 @@ export function setupKeys(deps: KeysDeps) {
       // 读派生列表而不是每次展平整库：表在索引里，只在结构/身份变化时失效。
       pageCount: ensureIndexLists(ed.store.index, ws.blocks).pages.length,
       pageTitleEmpty: deps.pageTitle(deps.activeBlock()).trim() === '',
-      // 块菜单里的露面开关（只看**当前聚焦块**；顺序无语义，只有「在不在」）
-      blockHasPageRole: hasList(focusBlock, 'page'),
-      blockHasTagRole: hasList(focusBlock, 'tag'),
+      // 块菜单里的露面开关：单块看聚焦块，多选看整组是否全员已带该标记（顺序无语义）
+      blockHasPageRole: allHaveRole('page'),
+      blockHasTagRole: allHaveRole('tag'),
       // 日记：`journalView` 是**真上下文键**（不是 if），`journalDate` 供前后翻日用
       journalView: isJournal(deps.activeBlock()),
       journalDate: isJournal(deps.activeBlock()) ? (prop<string>(deps.activeBlock(), '_date') ?? '') : '',

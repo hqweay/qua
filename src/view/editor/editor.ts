@@ -57,8 +57,10 @@ import {
   toggleBodyCollapsed,
   unfoldBlock,
   dropRefused,
+  REFS_SETTLED_SOURCE,
   writeBlockContent,
   walkForest,
+  selectionTargetsOf,
   gutterFieldsOf,
   relationsTo,
   fieldTableOf,
@@ -279,26 +281,34 @@ async function loadRefBadges(ids: readonly string[]): Promise<void> {
   const source = refBadgeSource
   if (!source) return
   const epoch = refBadgeEpoch
-  const missing = [...new Set(ids)].filter((id) => !refBadgeCache.has(id))
-  if (missing.length === 0) return
-  if (refBadgeFetch) {
-    const inFlight = refBadgeFetch
-    await inFlight
-    if (refBadgeFetch === inFlight) refBadgeFetch = null
-    // 在飞的那次可能带回旧世界的答案（或返回 null）；epoch 变了就再查一次
-    if (refBadgeEpoch !== epoch) await loadRefBadges(ids)
-    return
-  }
-  const job = (async () => {
-    const map = await source(missing)
-    if (refBadgeEpoch !== epoch || !map) return
-    for (const [id, edges] of map) refBadgeCache.set(id, edges)
-  })()
-  refBadgeFetch = job
-  try {
-    await job
-  } finally {
-    if (refBadgeFetch === job) refBadgeFetch = null
+  for (;;) {
+    const missing = [...new Set(ids)].filter((id) => !refBadgeCache.has(id))
+    if (missing.length === 0) return
+    if (refBadgeFetch) {
+      // 等在飞的那次：它查的是别人的 id 清单，回来后自己这批未命中的必须补查——
+      // 直接返回会让后来那台编辑器的徽标永远缺席，直到下一次 renderAll 偶然再触发预取
+      // （新建查询首帧缺徽标、点刷新才补上，正是这条路）。
+      const inFlight = refBadgeFetch
+      await inFlight
+      if (refBadgeFetch === inFlight) refBadgeFetch = null
+      if (refBadgeEpoch !== epoch) return loadRefBadges(ids)
+      continue
+    }
+    const before = refBadgeCache.size
+    const job = (async () => {
+      const map = await source(missing)
+      if (refBadgeEpoch !== epoch || !map) return
+      for (const [id, edges] of map) refBadgeCache.set(id, edges)
+    })()
+    refBadgeFetch = job
+    try {
+      await job
+    } finally {
+      if (refBadgeFetch === job) refBadgeFetch = null
+    }
+    if (refBadgeEpoch !== epoch) return loadRefBadges(ids)
+    // 一点没填（source 未 ready 返回 null）⇒ 等下一次触发，不空转重查
+    if (refBadgeCache.size === before) return
   }
 }
 
@@ -547,8 +557,8 @@ export interface ViewEvents {
    */
   onCopy?: (ids: readonly string[], text: string) => void
   /**
-   * 一份标签引用落地：目标集由事件层解析（块选区优先，否则光标那块），
-   * 写仍归装配层（`core.tags/paste`）——视图不碰库、不碰剪贴板全局。
+   * 一份标签引用落地：目标集由事件层按选区目标解析（块选区 / 跨块文字覆盖，
+   * 都没有才是光标那块），写仍归装配层（`core.tags/paste`）——视图不碰库、不碰剪贴板全局。
    */
   pasteTag?: (payload: ClipboardTagPayload, targetIds: readonly string[]) => void
   /** 拖拽提示用的标签显示名；未接就退回 id（不猜、不造名字） */
@@ -776,8 +786,9 @@ interface EditBase {
  * · `tag`：**只归类**——抹掉触发词、把标签写进本块的 `_tags`（行尾出 chip）。
  */
 export type AcceptPick =
-  /** `anchor` 只在别名点名时由浮层带上（见 `RowPick.page.anchor`）；主名路径不带，改名跟随 */
-  | { kind: 'ref'; to: string; label: string; flavor?: '#'; anchor?: string }
+  /** `anchor` 只在别名点名时由浮层带上（见 `RowPick.page.anchor`）；主名路径不带，改名跟随。
+   *  `promoteTag`：目标此刻只有页脸，被 `#` 域当类别引用——同笔先补 `tag` 面再插引用 */
+  | { kind: 'ref'; to: string; label: string; flavor?: '#'; anchor?: string; promoteTag?: string }
   | { kind: 'newObj'; name: string; tagId: string }
   | { kind: 'newPage'; name: string }
   /** ⌥↵ 的另一条路：不建页，以查询词造一个普通块（宿主下一兄弟位）并插引用 */
@@ -1094,6 +1105,25 @@ export class BlockEditor {
              */
             if (isOwnEdit(source, this) && reacted !== true) return
             /**
+             * **派生栏装载穷尽只宣布「待定已解」**：变化的只是这些宿主行的待定格
+             * （汇总的「—」）。定点重画那几行，不整页重排——整页重排会换掉段壳、
+             * 把段尾挂载区搬家并重播到达淡入，用户看到的就是面板闪好几下。
+             */
+            if (source === REFS_SETTLED_SOURCE) {
+              if (ids && ids.length > 0) {
+                const dom = document.getSelection()
+                for (const id of ids) {
+                  if (!this.rowOf(id)) continue
+                  const rowEl = this.blockEl(id)
+                  const active = document.activeElement
+                  // 正在这几行里输入/划选的行不换 DOM（下一拍自然重画）
+                  if (rowEl && ((active && rowEl.contains(active)) || (dom?.anchorNode && rowEl.contains(dom.anchorNode)))) continue
+                  this.renderBlock(id)
+                }
+              }
+              return
+            }
+            /**
              * **结构变化走保留锚点的整页重画**（见 `reloadStructural`）：树变了，行集合
              * 本身变了，「按 id 换几行」挂不上新行。它必须当场传播——别的露面停在旧形状
              * 的样子是「改了树，另一处不变，失焦才跳」。
@@ -1222,6 +1252,15 @@ export class BlockEditor {
   }
 
   /**
+   * 当前的「一批目标」：块选区优先，其次跨块文字选区覆盖的可见块；没有选区返回空。
+   * 单块/光标落点由调用方另取（`pasteTarget` 等）——这里只回答「多选」这一档。
+   * 取**全部选中/覆盖的行**（含父子）：贴标签是逐块归属写，不能只落最上层根。
+   */
+  selectionTargetIds(): string[] {
+    return selectionTargetsOf(this.bsel, '', { allRows: true })?.ids ?? []
+  }
+
+  /**
    * **开一个命令分组**：组内所有动作共用一个撤销条目（`runGroup` 用）。
    *
    * 与裸 `beginUndoEntry` 的区别只有一位：分组内的嵌套 begin 是合法的。
@@ -1238,6 +1277,16 @@ export class BlockEditor {
   endUndoGroup(kind: UndoKind): void {
     if (this.entryGroupDepth > 0) this.entryGroupDepth--
     this.finishUndoEntry(kind)
+  }
+
+  /**
+   * 装配层事务入口（runTx / 属性写）产出的捕获，在显式分组内并进当前条目。
+   * 返回 true＝已经接管，调用方不要再单独 record；不在分组内返回 false（保持单步语义）。
+   */
+  absorbGroupedCapture(u: UndoCapture): boolean {
+    if (this.entryGroupDepth === 0 || this.entryDepth === 0) return false
+    this.entryCap = this.entryCap ? mergeCapture(this.entryCap, u) : u
+    return true
   }
 
   /** 放弃一个分组（候选取消：预编辑串已回滚，不该留下撤销步） */
@@ -1388,6 +1437,16 @@ export class BlockEditor {
     const anchor = this.resolveAnchorRow()
     this.applyFreshRoots(true)
     this.render.renderAllPreservingAnchor(anchor)
+    // 模型选区指向的块被这次结构变化删掉/移出本屏时作废——留着旧 id 会让后续命令
+    // 对不存在的位置做替换，也会让跨块覆盖的淡底继续按旧范围算。
+    if (this.sel) {
+      const alive = new Set(flatten(this.doc).map((b) => b.id))
+      if (!alive.has(this.sel.aBlock) || !alive.has(this.sel.hBlock)) {
+        this.sel = null
+        document.getSelection()?.removeAllRanges()
+        this.events.selChange?.()
+      }
+    }
     if (this.ownFocus() && this.sel) this.restoreSel()
     this.scheduleAnnoPaint()
     /**
@@ -1395,6 +1454,7 @@ export class BlockEditor {
      * 输入**的人兜底——别人留档的旧光标不该拖着屏幕跳。
      */
     this.ensureCaretVisible(undefined, true)
+    this.settleCaret()
   }
 
   /**
@@ -1720,6 +1780,7 @@ export class BlockEditor {
 
   renderAll(): void {
     this.render.renderAll()
+    this.settleCaret()
     this.prefetchRefBadges()
   }
 
@@ -1820,6 +1881,8 @@ export class BlockEditor {
    */
   renderBlock(id: string, keepGutter = false): void {
     this.render.renderBlock(id, keepGutter)
+    // 换行 DOM 后立刻校准：若这一行正持有选区，按模型落点放回去；没有合法落点就不留假光标。
+    this.settleCaret()
   }
 
   /** 选择态变了：只改已渲染行的 checkbox，不重排内容（光标/滚动/编辑岛都不动） */
@@ -1836,6 +1899,7 @@ export class BlockEditor {
 
   applyWindow(centerId?: string): void {
     this.render.applyWindow(centerId)
+    this.settleCaret()
   }
 
   /** rAF 节流位：同一帧里的多次 scroll 只换一次窗 */
@@ -2102,6 +2166,10 @@ export class BlockEditor {
    * column 不渲染（单列流维持「不造空天」）。格子是纯 DOM（没有块），点进去 ⇒ `shellWrite(date)`。
    */
   setShells(cols: readonly ShellCol[]): void {
+    const same =
+      cols.length === this.shells.length &&
+      cols.every((c, i) => c.date === this.shells[i]?.date && c.beforeRootId === this.shells[i]?.beforeRootId)
+    if (same) return
     this.shells = cols
     this.renderAll()
   }
@@ -2259,7 +2327,46 @@ export class BlockEditor {
     const n = s.anchorNode
     const el = n?.nodeType === Node.ELEMENT_NODE ? (n as HTMLElement) : n?.parentElement
     const tx = el?.closest<HTMLElement>('.tx')
-    return Boolean(tx && !tx.closest('[data-readonly]'))
+    if (!tx || tx.closest('[data-readonly]')) return false
+    // 只认**这台编辑器自己的**行：里层编辑岛的 `.tx` 也在外层容器里，不能算外层的插入点。
+    const ownIsland = this.container.closest(`[${EDIT_ISLAND_ATTR}]`)
+    if ((tx.closest(`[${EDIT_ISLAND_ATTR}]`) ?? null) !== ownIsland) return false
+    const blk = tx.closest<HTMLElement>('.blk')
+    const id = blk?.dataset.blockId
+    if (!id || this.blockEl(id) !== blk) return false
+    const b = this.store.find(id)
+    return Boolean(b && canWriteText(b))
+  }
+
+  /**
+   * **光标面不变量**：焦点在本容器上时，DOM 选区必须落在本编辑器的可写 `.tx` 里，
+   * 否则就干脆没有选区——绝不许停在容器/`.sec`/`.blk`/只读行上（浏览器会在那儿
+   * 画一条按首行行高算的假原生光标）。换焦点或换行 DOM 后都过这一句：模型有可用
+   * 落点就重新投影，没有就清掉，并摘掉 `data-caret` 视觉标记。
+   */
+  settleCaret(): void {
+    if (!this.ownsCaretSurface()) return
+    if (this.drag.active || this.bsel.mouseSel?.active) return
+    if (this.probe.isComposing || inputSession.isComposing) return
+    if (this.bsel.hasBlockSelection()) {
+      document.getSelection()?.removeAllRanges()
+      return
+    }
+    if (this.caretInWritableTx()) return
+    if (this.sel) {
+      if (this.sel.aBlock !== this.sel.hBlock) this.reprojectSel()
+      else this.restoreSel()
+      if (this.caretInWritableTx()) return
+    }
+    const dom = document.getSelection()
+    if (dom && dom.rangeCount > 0) dom.removeAllRanges()
+    this.render.clearCaretMark()
+  }
+
+  /** 焦点交给本编辑器后立刻校准光标面：不留下容器级假光标。 */
+  focusSelf(opts: { preventScroll?: boolean } = {}): void {
+    this.container.focus(opts)
+    this.settleCaret()
   }
 
   /**
@@ -2476,6 +2583,8 @@ export class BlockEditor {
   }
 
   placeCaret(id: string, offset: number, extend = false): void {
+    const b = locate(this.doc, id)?.block ?? this.store.find(id)
+    if (!b || !canWriteText(b)) return
     const pos = this.posAt(id, offset)
     if (!pos) return
     const changed =
@@ -2531,7 +2640,7 @@ export class BlockEditor {
       if (x >= r.left - BAND && x < r.left + EDGE) off = before
       else if (x > r.right - EDGE && x <= r.right + BAND) off = before + 1
       if (off === null) continue
-      this.container.focus()
+      this.focusSelf()
       this.placeCaret(blockId, off)
       return atom.dataset.atomId ?? null
     }
@@ -2583,7 +2692,7 @@ export class BlockEditor {
     const dStart = (x - first.left) ** 2 + (y - (first.top + first.bottom) / 2) ** 2
     const dEnd = (x - last.right) ** 2 + (y - (last.top + last.bottom) / 2) ** 2
     const off = dEnd < dStart ? before + 1 : before
-    this.container.focus()
+    this.focusSelf()
     this.placeCaret(blockId, off)
     return best.atom.dataset.atomId ?? null
   }
@@ -2671,7 +2780,11 @@ export class BlockEditor {
      * 界面卡住且一个块都不建。光标可以不存在，但不能自激。
      */
     const tx = this.txEl(r.aBlock)
-    if (!tx || tx.closest('[data-readonly]')) return
+    if (!tx || tx.closest('[data-readonly]')) {
+      const block = locate(this.doc, r.aBlock)?.block ?? this.store.find(r.aBlock)
+      if (!block || !canWriteText(block)) this.sel = null
+      return
+    }
     this.placeCaret(r.aBlock, r.aOff)
   }
 
@@ -2710,6 +2823,12 @@ export class BlockEditor {
   setSel(s: Sel | null): void {
     this.bsel.clearBlockSelection()
     if (!s) {
+      this.sel = null
+      return
+    }
+    const a = locate(this.doc, s.aBlock)?.block ?? this.store.find(s.aBlock)
+    const h = locate(this.doc, s.hBlock)?.block ?? this.store.find(s.hBlock)
+    if (!a || !h || !canWriteText(a) || !canWriteText(h)) {
       this.sel = null
       return
     }
@@ -2808,21 +2927,22 @@ export class BlockEditor {
    * 拒绝路径（非正文骨架／身份块／有子块转 `p`）返回 `false`，一个字节都不改；
    * 命令面用 `styleBlockReason` 给一句实话。
    */
-  setStyle(id: string, style: BlockStyle): boolean {
-    const b = locate(this.doc, id)?.block ?? this.store.find(id)
-    if (!b || styleBlockReason(b, style) !== null || styleOf(b) === style) return false
+  setStyle(target: string | readonly string[], style: BlockStyle): boolean {
+    const ids = typeof target === 'string' ? [target] : target
+    const targets = [...new Set(ids)]
+      .map((id) => locate(this.doc, id)?.block ?? this.store.find(id))
+      .filter((b): b is Block => b !== undefined && styleBlockReason(b, style) === null && styleOf(b) !== style)
+    if (targets.length === 0) return false
     this.beginUndoEntry()
     const ok = this.write((tx) => {
-      tx.patch(id, (x) => {
-        setBlockStyle(x, style)
-      })
+      for (const b of targets) tx.patch(b.id, (x) => setBlockStyle(x, style))
       return true
     })
     if (!ok) {
       this.abortUndoEntry()
       return false
     }
-    this.structTail(null, [id])
+    this.structTail(null, targets.map((b) => b.id))
     return true
   }
 
@@ -2937,7 +3057,7 @@ export class BlockEditor {
     const island = active?.closest?.(`[${EDIT_ISLAND_ATTR}]`)
     // 落点就在这座岛自己的那一行里 ⇒ 焦点归岛（岛内编辑期间外层不抢）
     if (island && this.blockEl(targetId)?.contains(island)) return
-    this.container.focus({ preventScroll: true })
+    this.focusSelf({ preventScroll: true })
   }
 
   undoStep(): void {
@@ -3762,7 +3882,7 @@ export class BlockEditor {
    * 不广播内容变化；随后的原生打字会照常经 `syncFromDom` 落进模型。
    */
   private placeCaretDom(pos: DomPos): void {
-    this.container.focus()
+    this.focusSelf()
     const r = document.createRange()
     r.setStart(pos.node, pos.off)
     r.collapse(true)
@@ -4481,7 +4601,7 @@ export class BlockEditor {
       updateMouseSelect: (x, y) => this.bsel.updateMouseSelect(x, y),
       endMouseSelect: () => this.bsel.endMouseSelect(),
       hasBlockSelection: () => this.bsel.hasBlockSelection(),
-      blockSelectionIds: () => this.bsel.blockSelectionIds(),
+      selectionTargetIds: () => this.selectionTargetIds(),
       moveHorizontalCaret: (dir) => this.bsel.moveHorizontalCaret(dir),
       onShellActivate: (date, place) => this.events.shellWrite?.(date, place),
       onGroupActivate: (key) => this.onGroupToggle?.(key),
@@ -4654,7 +4774,7 @@ export class BlockEditor {
         const b = this.store.find(id)
         if (!b) return
         this.commitLeavingLine(id)
-        this.container.focus({ preventScroll: true })
+        this.focusSelf({ preventScroll: true })
         this.placeCaret(id, edge === 'start' ? 0 : plainLen(b.content))
       },
       /**
@@ -4715,7 +4835,7 @@ export class BlockEditor {
 
   /* ------------------------------------------------------ 页面装载 */
 
-  loadPage(doc: Doc, caret?: { blockId: string; off: number }, collapseTargetId?: string): void {
+  loadPage(doc: Doc, caret?: { blockId: string; off: number }, collapseTargetId?: string, shells: readonly ShellCol[] = []): void {
     /**
      * **换视图不再是「索引可能过期」的时机**。
      *
@@ -4766,12 +4886,15 @@ export class BlockEditor {
     this.container.classList.remove('blocksel-drag')
     this.viewRootIds = doc.roots.map((b) => b.id)
     this.syncFocusRoot(sameRoots)
-    // 换了装载单位：上一形态的空天格子不再成立（复盘入口装载后会重新 setShells）
-    this.shells = []
+    // 空天格子随这次装载一起给（review 一次画齐，不再先画无壳再 setShells 补一遍）
+    this.shells = shells
     this.applySecCols()
     // 行内内容住块上：换视图只换 roots，没有第二份锚点数组要替换。
     // **不清 undo**——undo 是 store 全局的，加载反链/查询视图不能清掉正文的撤销栈。
-    this.sel = caret ? { aBlock: caret.blockId, aOff: caret.off, hBlock: caret.blockId, hOff: caret.off } : null
+    const caretBlock = caret ? (locate(doc, caret.blockId)?.block ?? this.store.find(caret.blockId)) : undefined
+    this.sel = caret && caretBlock && canWriteText(caretBlock)
+      ? { aBlock: caret.blockId, aOff: caret.off, hBlock: caret.blockId, hOff: caret.off }
+      : null
     /**
      * **没有落点就要把本编辑器自己的 DOM 选区一起清掉**：换装载时 `renderAll` 会把旧行摘掉，
      * 浏览器会把旧选区塌到 `#editor` 容器上（anchor = 容器、offset 0），Chrome 在那里画一条
@@ -4798,8 +4921,8 @@ export class BlockEditor {
    * **追加一列 root**（日记流的下滚加载， P2）。
    *
    * 与 `loadPage` 的区别：不清 undo、不换「当前对象」、只把新的一段接在后面。
-   * 为了省掉一次「重装整页」的代价，这里复用 `renderAll`，但把滚动位置与选区还原回去
-   * （用户是滚到底触发加载的，不能被拽回顶部）。
+   * 老段就地留在 DOM，只在末尾搭新段；不满足增量判据才退回整页，
+   * 并还原滚动位置与选区（用户是滚到底触发加载的，不能被拽回顶部）。
    *
    * ⚠️ 入参应是**浅拷贝**（`rootsForMany`）——编辑器写 root 的正文，不能直接改森林里的块。
    * ⚠️ 超过 `FEED_MAX` 的加载由调用方挡住；这里不做上限判断（视图策略不塞进编辑器）。
@@ -4823,7 +4946,7 @@ export class BlockEditor {
     const scrollTop = this.blankArea.scrollTop
     const focused = this.container.contains(document.activeElement)
     const sel = this.sel
-    this.renderAll()
+    if (!this.render.appendRootSections(blocks)) this.renderAll()
     this.blankArea.scrollTop = scrollTop
     if (focused && sel) {
       this.sel = sel
@@ -4868,25 +4991,60 @@ export class BlockEditor {
    */
   restoreViewState(state: ViewState, opts: { focus?: boolean; fallbackCaret?: boolean } = {}): void {
     const focus = opts.focus === true
+    // 先恢复滚动/窗口：虚拟化时 applyWindow 会整片重建行 DOM，若在落光标之后做会把 DOM 选区清掉，
+    // 留下模型选区还在、屏幕却在容器起点画一条假光标。
+    this.restoreScrollAnchor(state.scroll)
     const sel = state.sel
-    const known = sel ? flatten(this.doc).some((b) => b.id === sel.aBlock) : false
+    const selBlock = sel ? (locate(this.doc, sel.aBlock)?.block ?? this.store.find(sel.aBlock)) : undefined
+    // 保存的选区必须落在**可写**块上：旧状态可能指过只读日期行，照着力只会留一条假光标。
+    const known = Boolean(sel && selBlock && canWriteText(selBlock))
     if (sel && known) {
       this.sel = { ...sel }
       if (focus) {
-        this.container.focus()
+        this.focusSelf()
         this.restoreSel()
+        // 选区指向的行此刻不在 DOM（折叠/筛选/虚拟化窗口外）⇒ 收回第一条可写行
+        if (!this.caretInWritableTx() && opts.fallbackCaret) {
+          const target = this.writableCaretRowId(state.scroll?.blockId)
+          if (target) this.placeCaret(target, 0)
+        }
       }
     } else if (focus) {
-      this.container.focus()
+      this.focusSelf()
       if (opts.fallbackCaret) {
-        const anchor = state.scroll?.blockId
-        const target =
-          anchor && flatten(this.doc).some((b) => b.id === anchor) ? anchor : (this.rows()[0]?.block.id ?? '')
+        const target = this.writableCaretRowId(state.scroll?.blockId)
         if (target) this.placeCaret(target, 0)
       }
     }
+    if (focus) this.settleCaret()
+    // 聚焦/落光标可能把视口带偏；窗口已经就位，这里只校回保存的滚动位（不会重建窗口）。
     this.restoreScrollAnchor(state.scroll)
     this.events.selChange?.()
+  }
+
+  /**
+   * 没有保存选区时从哪一行落光标：首选视口锚点那一行，但**只读行（日记日期／定义标题）
+   * 不能接光标**——跳过它取后面第一条可写行，再退回前后第一条可写行。
+   */
+  writableCaretRowId(anchor?: string): string | null {
+    const rows = this.rows().filter((r) => !r.hidden)
+    const writable = (r: VisibleRow): boolean => {
+      const tx = this.txEl(r.block.id)
+      return Boolean(tx && !tx.closest('[data-readonly]') && canWriteText(r.block))
+    }
+    const at = anchor ? rows.findIndex((r) => r.block.id === anchor) : -1
+    if (at >= 0 && writable(rows[at]!)) return rows[at]!.block.id
+    for (let i = at + 1; i < rows.length; i++) if (writable(rows[i]!)) return rows[i]!.block.id
+    for (let i = (at >= 0 ? at : rows.length) - 1; i >= 0; i--) if (writable(rows[i]!)) return rows[i]!.block.id
+    return null
+  }
+
+  /** 把焦点交给编辑器并落到第一条可写可见行；没有可写行就不造光标。 */
+  focusFirstWritable(): void {
+    const target = this.writableCaretRowId()
+    this.focusSelf()
+    if (target) this.placeCaret(target, 0)
+    this.settleCaret()
   }
 
   private restoreScrollAnchor(s: ScrollAnchor | null): void {

@@ -754,6 +754,10 @@ export class RenderOps {
     for (const cls of ROW_CHROME_CLASSES) {
       if ((a.querySelector(`.${cls}`) !== null) !== (b.querySelector(`.${cls}`) !== null)) return false
     }
+    // 标签 chip 住在正文槽之外：同批事务里给锚点行打了/摘了标签时，旧行没有这些 chip
+    const tagsA = a.querySelector(':scope > .blk-tags')?.innerHTML ?? ''
+    const tagsB = b.querySelector(':scope > .blk-tags')?.innerHTML ?? ''
+    if (tagsA !== tagsB) return false
     return true
   }
 
@@ -838,6 +842,46 @@ export class RenderOps {
     this.renderedFoldSig = this.foldSig()
     this.renderedWithEvents = this.eventsPresent()
     this.renderedDoc = this.ed.doc
+    return true
+  }
+
+  /**
+   * 日记流追加更早的段：**旧行与段壳一帧不离档**，只在末尾搭新段。
+   *
+   * 判据（任一不满足 ⇒ `false`，调用方退回整页）：单列非虚拟化、无筛选、无 shell／组头、
+   * 折叠与事件表没变；新根必须整段接在末尾，旧行必须都还挂着自己的段。
+   */
+  appendRootSections(newRoots: readonly Block[]): boolean {
+    if (this.ed.layout !== 'column' || this.ed.virtualize) return false
+    if (this.foldSig() !== this.renderedFoldSig) return false
+    if (this.eventsPresent() !== this.renderedWithEvents) return false
+    if (this.ed.shells.length > 0 || (this.ed.doc.groupHeads?.length ?? 0) > 0) return false
+    const rows = this.ed.rows()
+    if (rows.length === 0 || rows !== this.ed.rowsAll()) return false
+    const newIds = new Set(newRoots.map((b) => b.id))
+    if (newIds.size !== newRoots.length) return false
+    const start = rows.findIndex((r) => r.depth === 0 && newIds.has(r.block.id))
+    if (start < 0) return false
+    let inNew = false
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      if (r.depth === 0) {
+        const isNew = newIds.has(r.block.id)
+        if (i < start ? isNew : !isNew) return false
+        inNew = isNew
+      }
+      if (i < start ? newIds.has(r.block.id) : !inNew) return false
+      if (i < start && !this.ed.blockEl(r.block.id)) return false
+    }
+    this.rebuildAncestors()
+    this.renderRows(rows.slice(start))
+    this.markCaret()
+    this.ed.bsel.paintBlockSel()
+    this.ed.events.mounted?.()
+    this.paintAnnoMarks()
+    this.renderedDoc = this.ed.doc
+    this.renderedFoldSig = this.foldSig()
+    this.renderedWithEvents = this.eventsPresent()
     return true
   }
 
@@ -931,7 +975,10 @@ export class RenderOps {
    * ⚠️ 虚拟化时目标可能不在窗口里：先把窗口中心移到它，再取元素。
    */
   reveal(id: string): void {
-    if (this.ed.virtualize && !this.ed.blockEl(id)) this.applyWindow(id)
+    if (this.ed.virtualize && !this.ed.blockEl(id)) {
+      this.applyWindow(id)
+      this.ed.settleCaret()
+    }
     const el = this.ed.blockEl(id)
     if (!el) return
     // 跳块走平滑滚动：viewport 级瞬跳读作「换了一屏」，眼睛跟不上路；

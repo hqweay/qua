@@ -1,5 +1,5 @@
 /**
- * **`@` 源的行**：最匹配（精确地址）＋ 页 ＋ 块 ＋ 新建页。
+ * **`@` 源的行**：最匹配（精确地址）＋ 页 ＋ 标签 ＋ 块 ＋ 新建页。
  *
  * 为什么单独一份：第一段的触发表（`triggers.ts`）要装配斜杠命令的浮层行，
  * 而这一份是**纯判据**——只读森林、只产出行数据。分开才能被单测直接钉住
@@ -14,8 +14,8 @@
  * 行里的 `parts` 标出每个字面命中——候选行必须自证为什么命中，否则用户得打开每一行去确认。
  *
  * ⚠️ 线性扫：接口保持 `query => Row[]`，接全文索引时换这一个函数，浮层与落点都不动。
- * ⚠️ 身份块不进「块」这一栏：标签的正文就是它的名字、日记的正文是那天的描述，
- *    它们被引用时的显示名不是这段字（引用它们有各自的入口），列在这里只会点出怪结果。
+ * ⚠️ 标签进自己的组、不进「块」组：它的正文就是名字，按描述引用会读错对象。
+ *    日记仍排除——它的身份是日期不是名字，没有可点的名。
  */
 import {
   addressesOf,
@@ -26,6 +26,7 @@ import {
   hasList,
   isAddressable,
   isJournal,
+  pureListOf,
   summaryText,
   walkForest,
   type Block,
@@ -33,8 +34,8 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { TRIGGER_QUERY_MAX } from '../../core/infra/trigger.ts'
 import { highlightSnippet, markNameParts } from '../../core/search/query.ts'
-import { blockTermsMatch, matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
-import { fullNamePinyinEquals, matchScore } from '../../core/search/pinyin-match.ts'
+import { blockTermsMatch, exactNameHit, matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
+import { matchScore } from '../../core/search/pinyin-match.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
 /** 每组最多列这么多：`@` 空查询就是「全部」，没有上限的话浮层永远滚不到底 */
@@ -61,18 +62,19 @@ function idOfPick(row: Row): string {
 }
 
 /**
- * **`@` 的目标身份**：一个块在这里算什么——页、块，还是根本不是目标。
+ * **`@` 的目标身份**：一个块在这里算什么——页、标签、块，还是根本不是目标。
  *
  * 露面是**集合**（`_lists`）且**可兼位**：`hasList(b, 'tag')` 只回答「戴没戴标签这格露面」，
- * 不是「是不是标签」。所以「标签让位给 `#`」的排除判据必须写**纯标签**
- * （`hasList('tag') && !hasList('page')`），否则页+标签兼位的块会被整块丢掉，而且不报错。
+ * 不是「是不是标签」。兼位时页先行（它在 `@` 里按页提及，与既有口径一致），
+ * 纯标签有自己的组——查找池不按 facet 分家，`@` 只决定排名与引用风味。
  *
  * 这一份是目标资格的唯一判据：精确置顶、正文收集、最近补行三处共用，
  * 不各写一遍排除条件（第一版三处里两处写成了 `hasList('tag')`）。
  */
-function mentionTargetOf(b: Block): 'page' | 'block' | null {
+function mentionTargetOf(b: Block): 'page' | 'tag' | 'block' | null {
   if (hasList(b, 'page')) return 'page'
-  if (hasList(b, 'tag') || isJournal(b)) return null
+  if (isJournal(b)) return null
+  if (pureListOf(b) === 'tag') return 'tag'
   return 'block'
 }
 
@@ -121,16 +123,18 @@ function exactRowOf(b: Block, raw: string, deps: MentionDeps): Row {
   const named = matchedNameOf(b, raw)
   const name = named?.text ?? blockLabel(b, (id) => findInForest(deps.forest(), id))
   const isPage = hasList(b, 'page')
+  const isPureTag = hasList(b, 'tag') && !isPage
+  const both = isPage && hasList(b, 'tag')
   return {
     id: `retrieval/exact/${b.id}`,
-    label: name,
-    parts: markNameParts(name, raw),
-    // 与划选转引用的「最匹配」同一句：这是同一个状态，不该有两种说法
-    hint: t('ui.selRef.exactHint'),
-    icon: isPage ? 'lucide:file' : 'lucide:list-tree',
+    label: isPureTag ? `#${name}` : name,
+    parts: markNameParts(isPureTag ? `#${name}` : name, raw),
+    // 与划选转引用的「最匹配」同一句：这是同一个状态，不该有两种说法；兼位顺带说清两面
+    hint: both ? `${t('ui.selRef.exactHint')} · ${t('ui.retrieval.bothFacets')}` : t('ui.selRef.exactHint'),
+    icon: isPage ? 'lucide:file' : isPureTag ? 'lucide:hash' : 'lucide:list-tree',
     group: 'retrieval/1-exact',
     pick: {
-      kind: isPage ? 'page' : 'block',
+      kind: isPage ? 'page' : isPureTag ? 'tag' : 'block',
       id: b.id,
       name,
       // 别名点名 ⇒ 这一处就读点名的字（页与块同一口径）；主名不带，继续跟随改名
@@ -140,23 +144,35 @@ function exactRowOf(b: Block, raw: string, deps: MentionDeps): Row {
 }
 
 /**
- * **页行**：`@` 的页组与页候选共用的唯一构造。
+ * **身份行**：`@` 的页组/标签组与页候选共用的唯一构造（facet 是参数，不是两份函数）。
  *
- * 行显**命中的名字**：主名命中仍是主名（`blockLabel` 兜底防形状坏——页恒有地址）；
+ * 行显**命中的名字**：主名命中仍是主名（`blockLabel` 兜底防形状坏——身份块恒有地址）；
  * 别名命中显别名——用户是用这个名字把它找出来的。别名点名时 `pick.anchor` 带上同一句
  * （`@` 落进正文的引用就用它当显示字）；主名命中不带，引用继续跟随改名。
+ * 标签行只多 `#` 前缀自证身份（pick 报 `tag`、组归标签）——落点仍是普通引用，
+ * 引用标签这个对象，不把它当类别写进正文。兼位的页行如实说两面。
  */
-function pageRowOf(b: Block, raw: string, named: MatchedName, forest: readonly Block[]): Row {
+function identityRowOf(
+  b: Block,
+  raw: string,
+  named: MatchedName,
+  forest: readonly Block[],
+  facet: 'page' | 'tag',
+): Row {
   const name = named.isPrimary ? blockLabel(b, (id) => findInForest(forest, id)) : named.text
+  const pathHint = addressesOf(b).find((a) => a.includes('/')) ?? ''
+  const isTag = facet === 'tag'
   return {
-    id: `retrieval/page/${b.id}`,
-    label: name,
-    // 名字是短文本：不截窗，所有查询词都标出来（与块行的片段高亮同一份判据）
-    parts: markNameParts(name, raw),
-    hint: addressesOf(b).find((a) => a.includes('/')) ?? '',
-    icon: 'lucide:file',
-    group: 'retrieval/1-page',
-    pick: { kind: 'page', id: b.id, name, ...(named.isPrimary ? {} : { anchor: named.text }) },
+    id: `retrieval/${facet}/${b.id}`,
+    label: isTag ? `#${name}` : name,
+    // 名字是短文本：不截窗，所有查询词都标出来（与块行的片段高亮同一份判据）；`#` 不参与匹配
+    parts: isTag ? [{ text: '#' }, ...markNameParts(name, raw)] : markNameParts(name, raw),
+    hint: isTag
+      ? pathHint
+      : [hasList(b, 'tag') ? t('ui.retrieval.bothFacets') : '', pathHint].filter(Boolean).join(' · '),
+    icon: isTag ? 'lucide:hash' : 'lucide:file',
+    group: isTag ? 'retrieval/2-tag' : 'retrieval/1-page',
+    pick: { kind: facet, id: b.id, name, ...(named.isPrimary ? {} : { anchor: named.text }) },
   }
 }
 
@@ -176,7 +192,7 @@ function newPageRowOf(raw: string, forest: readonly Block[], altHint?: string): 
   /* 拼音全称已是某页的名字（`rb` = 日本的完整首字母）⇒ 输入指的是已有页，不给「新建页面」行 */
   let pinyinExact = false
   walkForest(forest, (b) => {
-    if (!pinyinExact && hasList(b, 'page') && fullNamePinyinEquals(displayNameOf(b), raw)) pinyinExact = true
+    if (!pinyinExact && hasList(b, 'page') && exactNameHit(b, raw)) pinyinExact = true
   })
   if (pinyinExact) return null
   const existing = findByAlias(forest, raw)
@@ -218,7 +234,7 @@ export function pagePickerRows(query: string, deps: PagePickerDeps): Row[] {
     const named: MatchedName | null =
       raw === '' ? { text: displayNameOf(b), isPrimary: true } : matchedNameOf(b, raw)
     if (!named) return
-    hits.push({ row: pageRowOf(b, raw, named, forest), rank: b.id === exactId ? 0 : 1, modified: b.modified })
+    hits.push({ row: identityRowOf(b, raw, named, forest, 'page'), rank: b.id === exactId ? 0 : 1, modified: b.modified })
   })
   hits.sort((a, b) => a.rank - b.rank || b.modified - a.modified)
   const rows = hits.slice(0, MENTION_CAP).map((h) => h.row)
@@ -235,6 +251,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     byId.set(b.id, b)
   })
   const pages: ScoredRow[] = []
+  const tags: ScoredRow[] = []
   const namedBlocks: ScoredRow[] = []
   const textBlocks: ScoredRow[] = []
   const selfId = deps.selfBlockId()
@@ -255,7 +272,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
    * **精确地址置顶**：查询词逐字等于某个地址 ⇒ 这个对象是这次输入最强的信号，
    * 比「名字 / 正文包含这几个字」强。与划选转引用的候选同一判据（那边叫「最匹配」）。
    *
-   * 只取 `@` 本来会列的目标：标签 / 日记有各自的入口（`#`）。回收站里的块由
+   * 只取 `@` 本来会列的目标（`mentionTargetOf` 一份判据，含纯标签）。回收站里的块由
    * `walkForest` 的默认口径跳过（删块连同整棵子树），这里不必另判。
    * 正在打字的自己排除的理由与下面那条相同。
    */
@@ -270,19 +287,30 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     // 已经置顶 ⇒ 不再出现在页 / 块组里（同一个目标只给一行）
     if (b.id === exact?.id) return
     const target = mentionTargetOf(b)
-    // 纯标签 / 日记有各自的入口（`#`）；兼位的页+标签仍是页
+    // 日记没有可点的名；兼位的页+标签仍按页走
     if (target === null) return
     /**
-     * **空查询里最近选中的页由下面的身份行补**（读名字）。
+     * **空查询里最近选中的页/标签由下面的身份行补**（读名字）。
      * 不走正文路径，同一个目标才不会既是一条描述摘要、又是一条页行——
      * 用户刚在 `@` 里点过它，默认列表要读得到他认得的那个名字。
+     * 纯标签空查询不倒全量：没有查询词时标签只从最近补行进来，与页组同一纪律。
      */
+    if (raw === '' && target === 'tag') return
     if (raw === '' && target === 'page' && recentSet.has(b.id)) return
     const named = target === 'page' ? matchedNameOf(b, raw) : null
     if (named) {
       if (room(pages.length, b.id))
-        pages.push({ row: pageRowOf(b, raw, named, forest), score: matchScore(named.text, raw) ?? 0 })
+        pages.push({ row: identityRowOf(b, raw, named, forest, 'page'), score: matchScore(named.text, raw) ?? 0 })
       return
+    }
+    if (target === 'tag') {
+      const tagNamed = matchedNameOf(b, raw)
+      if (tagNamed) {
+        if (room(tags.length, b.id))
+          tags.push({ row: identityRowOf(b, raw, tagNamed, forest, 'tag'), score: matchScore(tagNamed.text, raw) ?? 0 })
+        return
+      }
+      // 名字没命中时落回下面的正文路径（与页行同一口径）：描述命中就按描述行出
     }
     /**
      * **名字命中**：地址（`_aliases`）是**任何块**的属性，不是页专属。带地址的普通块
@@ -352,30 +380,25 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
    *    塞进来，等于让一个与这次输入无关的块冒充搜索结果。
    */
   if (raw === '') {
-    const landed = new Set<string>([...pages, ...namedBlocks, ...textBlocks].map((e) => idOfPick(e.row)))
+    const landed = new Set<string>(
+      [...pages, ...tags, ...namedBlocks, ...textBlocks].map((e) => idOfPick(e.row)),
+    )
     for (const id of recent) {
       if (landed.has(id) || id === selfId) continue
       const b = findInForest(forest, id)
       if (!b) continue
-      // 与正文收集同一份目标资格：纯标签 / 日记没有身份行，兼位的页+标签是页
+      // 与正文收集同一份目标资格：日记没有身份行，兼位的页+标签按页走，纯标签有自己的行
       const target = mentionTargetOf(b)
       if (target === null) continue
       const isPage = target === 'page'
-      const name = isPage ? displayNameOf(b) : blockLabel(b, (x) => findInForest(forest, x))
+      const isTag = target === 'tag'
+      const name = isPage || isTag ? displayNameOf(b) : blockLabel(b, (x) => findInForest(forest, x))
       if (name.trim() === '') continue
       landed.add(id)
-      if (isPage) {
-        pages.push({
-          row: {
-            id: `retrieval/page/${b.id}`,
-            label: name,
-            hint: addressesOf(b).find((a) => a.includes('/')) ?? '',
-            icon: 'lucide:file',
-            group: 'retrieval/1-page',
-            pick: { kind: 'page', id: b.id, name },
-          },
-          score: 0,
-        })
+      if (isPage || isTag) {
+        // 身份行与有查询词时同一构造（合成主名命中）：最近补行不另写一份行形状
+        const row = identityRowOf(b, '', { text: name, isPrimary: true }, forest, isPage ? 'page' : 'tag')
+        ;(isPage ? pages : tags).push({ row, score: 0 })
       } else {
         namedBlocks.push({
           row: {
@@ -392,8 +415,8 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     }
   }
   /**
-   * **同档内先打分、再看最近选中的**：页组、名字命中、正文命中**各自**稳定重排，档位边界不动
-   * （精确行仍第一、页仍在块前、名字命中仍先于正文命中、新建行仍最后），
+   * **同档内先打分、再看最近选中的**：页组、标签组、名字命中、正文命中**各自**稳定重排，档位边界不动
+   * （精确行仍第一、页标签依次在块前、名字命中仍先于正文命中、新建行仍最后），
    * 然后才按显示上限收——顺序反过来的话，最近用过的块会被文档序前 20 名挤掉。
    *
    * ⚠️ 名字命中与正文命中必须**分开**重排：合并后再重排，一个最近的正文命中会跳到
@@ -402,6 +425,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
   return [
     ...exactRows,
     ...ranked(pages, recent).slice(0, MENTION_CAP),
+    ...ranked(tags, recent).slice(0, MENTION_CAP),
     ...[...ranked(namedBlocks, recent), ...ranked(textBlocks, recent)].slice(0, MENTION_CAP),
     ...newRows,
   ]

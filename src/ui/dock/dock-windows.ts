@@ -251,7 +251,7 @@ export class DockWindows {
       if (prev && prev !== blockId) ed.commitEdit(prev)
       // 先聚焦容器再落光标（与诊断台 focusBlock 同一顺序）：光标落进别的编辑器还不够
       // ——点击来源（EPUB iframe）还握着焦点，不先夺回来，落好的光标会被它顶掉
-      ed.container.focus({ preventScroll: true })
+      ed.focusSelf({ preventScroll: true })
       ed.focusAt(blockId, 0)
     }
     attempt(90)

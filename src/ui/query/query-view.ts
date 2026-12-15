@@ -101,6 +101,7 @@ import {
   type CandidateWindowRequest,
   type FrozenResult,
   type QueryContext,
+  type QueryHit,
   type QueryNode,
   type QuerySpec,
   type QuickFilterAtom,
@@ -228,6 +229,46 @@ function setChipSegments(
     }
   })
   el.replaceChildren(span)
+}
+
+/**
+ * **跨实例的冻结答案**：同一份条件＋上下文＋视图在这份库里的最后一次完整答案。
+ *
+ * 为什么需要：查询块／挂载栏一关一开就换一台 ViewHost；没有这份缓存就重新流候选，
+ * 首帧只能是待定（或空）→ 真值，读起来就是闪一下。部分装载只缓存流到底的完整答案；
+ * 键含换库代号，换库后旧条目不再命中（Map 有上限，旧条目顺带淘汰）。
+ */
+const FROZEN_CACHE_LIMIT = 32
+const frozenCache = new Map<string, FrozenResult>()
+
+function frozenKey(swapCount: number, spec: QuerySpec, ctx: QueryContext, viewKey: string): string {
+  return `${swapCount}\u0000${specKeyOf(spec)}\u0000${viewKey}\u0000${contextKey(ctx)}`
+}
+
+function readFrozenCache(swapCount: number, spec: QuerySpec, ctx: QueryContext, viewKey: string): FrozenResult | undefined {
+  const key = frozenKey(swapCount, spec, ctx, viewKey)
+  const hit = frozenCache.get(key)
+  if (!hit) return undefined
+  frozenCache.delete(key)
+  frozenCache.set(key, hit)
+  return hit
+}
+
+function writeFrozenCache(swapCount: number, spec: QuerySpec, ctx: QueryContext, viewKey: string, frozen: FrozenResult): void {
+  const key = frozenKey(swapCount, spec, ctx, viewKey)
+  frozenCache.delete(key)
+  frozenCache.set(key, frozen)
+  while (frozenCache.size > FROZEN_CACHE_LIMIT) {
+    const oldest = frozenCache.keys().next().value
+    if (oldest === undefined) break
+    frozenCache.delete(oldest)
+  }
+}
+
+function sameHitIds(a: readonly QueryHit[], b: readonly QueryHit[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i]!.blockId !== b[i]!.blockId) return false
+  return true
 }
 
 export interface ViewHostDeps {
@@ -778,6 +819,8 @@ export class ViewHost {
   private streamFailed = false
   /** 上一次 sync 是否停在待定占位（→真值的边沿据此触发一次到达淡入） */
   private wasPanelPending = false
+  /** 待定从哪一刻开始（只在真正露过面之后才做到达淡入） */
+  private panelPendingAt = 0
   /** 一页一页补的串行闸：前一页没回来不发下一问 */
   private filling = false
   /** 补页期间条件又变了：收尾后再补一轮（否则会停在旧条件的那一页上） */
@@ -787,6 +830,8 @@ export class ViewHost {
    * `null` ＝ 没有刷新在等；非空 ＝ 逐页画被抑制（`onPage` 照旧重算喂早停判据，只是不画）。
    */
   private pendingRefresh: FrozenResult | null = null
+  /** 静默重验（挂载时从缓存接手答案后的后台重算）：不弹成功提示、结果未变不重画 */
+  private refreshSilent = false
   /** 滚动容器（滚近底 ⇒ 再取一页）；只绑一次 */
   private scroller: HTMLElement | null = null
   /**
@@ -1472,11 +1517,13 @@ export class ViewHost {
       this.paintChrome(b, view)
       this.els.count.textContent = '—'
       this.els.count.classList.add('prop-pending')
+      this.els.count.classList.add('pending-delay')
       this.els.count.setAttribute('aria-busy', 'true')
       this.els.pending.textContent = t('ui.query.loading')
       this.els.pending.hidden = false
       this.els.editor.hidden = true
       this.els.table.hidden = true
+      if (!this.wasPanelPending) this.panelPendingAt = Date.now()
       this.wasPanelPending = true
       this.els.body.classList.remove('queryview-arrived')
       return
@@ -1486,7 +1533,7 @@ export class ViewHost {
     // 播完即摘类——留着的话元素被搬一次家动画就重播，整面闪一次）
     if (this.wasPanelPending) {
       this.wasPanelPending = false
-      armArrivedIn(this.els.body, 'queryview-arrived')
+      if (Date.now() - this.panelPendingAt >= 120) armArrivedIn(this.els.body, 'queryview-arrived')
     }
     if (mode !== this.mode) this.selection?.clear()
     if (force || mode !== this.mode) {
@@ -1508,6 +1555,20 @@ export class ViewHost {
     const groupKey = view?.kind === 'table' ? (view.groupBy ?? '') : ''
     if (view && groupKey !== this.renderedGroupKey) {
       this.showBody(view)
+      this.reconcileSelection()
+      this.paintSelection()
+      return
+    }
+    // 挂载面空态收口的恢复边：上轮零条藏了槽，记录回来时经 showBody 重建（实例已被卸掉）。
+    // 大纲看法在 ViewHost 里是 view===null（kind 恒为非大纲五种才到这），不用单列排除。
+    if (
+      view &&
+      this.deps.surface === 'mount' &&
+      view.kind !== 'calendar' &&
+      (this.records().length === 0 || this.els.table.hidden)
+    ) {
+      if (this.records().length === 0) this.suppressEmptyBody(view)
+      else this.showBody(view)
       this.reconcileSelection()
       this.paintSelection()
       return
@@ -1613,6 +1674,25 @@ export class ViewHost {
     const ctx = this.evalContext(spec)
     if (!frozenStale(this.frozen, spec, ctx, this.viewKey)) return
     /**
+     * **拿到上一次完整答案就先画它，再后台重验**：新挂载（换块回来／重开查询栏）
+     * 的首帧不该是待定或空。重验沿用刷新那条抑制中间态的路径，结果未变不重画。
+     */
+    if (this.queryCacheable()) {
+      const cached = readFrozenCache(this.deps.store.swapCount, spec, ctx, this.viewKey)
+      if (cached) {
+        this.frozen = { ...cached }
+        this.cursor = null
+        this.streamDone = false
+        this.streamFailed = false
+        this.candidatesLoaded = new Set()
+        this.pendingRefresh = this.frozen
+        this.refreshSilent = true
+        if (this.deps.loadCandidateWindow) void this.fillPages()
+        else this.finishRefresh()
+        return
+      }
+    }
+    /**
      * **候选流从头**：条件／视图／上下文变了，游标就不再描述这一份求值。
      * 本帧先按已装载求值（可能少几行），随后一页页补——边装边出，不是静默少结果。
      */
@@ -1711,6 +1791,7 @@ export class ViewHost {
         // 时带排序的域也可能长大了，同样要画。
         if (step.next === null || (sorted && (step.loaded || this.candidatesLoaded.size > domainBefore))) {
           this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+          this.rememberFrozen(spec, ctx, this.frozen)
           if (this.pendingRefresh === null) this.sync(true)
         }
       } while (this.fillAgain && !this.streamDone)
@@ -1718,6 +1799,7 @@ export class ViewHost {
       // 流中途出错：回滚到刷新前的答案（屏幕本来就停在它上，不用画），说一句实话；
       // 待定占位随之退场（失败不是「还在装」），画真实空态
       this.streamFailed = true
+      this.refreshSilent = false
       if (this.pendingRefresh !== null) {
         this.frozen = this.pendingRefresh
         this.pendingRefresh = null
@@ -1788,7 +1870,11 @@ export class ViewHost {
     // 与刷新同一条「按当前树重算」，但不报 toast：这是编辑边界的自动收口，
     // 不是用户按了刷新。被覆盖的命中仍会由祖先子树渲染出来，不该说「不再满足」。
     const spec = this.effective
-    if (spec) this.frozen = freezeResult(spec, this.deps.kb, this.evalContext(spec), this.viewKey, this.domain())
+    if (spec) {
+      const ctx = this.evalContext(spec)
+      this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+      this.rememberFrozen(spec, ctx, this.frozen)
+    }
   }
 
   /**
@@ -1834,6 +1920,7 @@ export class ViewHost {
       this.staleIds.clear()
       this.structureDirty = false
       // 旧答案存住：收口时算「移除了几条」；流中途出错时回滚到它
+      this.refreshSilent = false
       this.pendingRefresh = this.frozen
       if (this.deps.loadCandidateWindow) void this.fillPages()
       else this.finishRefresh()
@@ -1852,10 +1939,19 @@ export class ViewHost {
    */
   private finishRefresh(): void {
     const old = this.pendingRefresh
+    const silent = this.refreshSilent
+    this.refreshSilent = false
     this.pendingRefresh = null
     const spec = this.effective
     if (!spec) return
-    this.frozen = freezeResult(spec, this.deps.kb, this.evalContext(spec), this.viewKey, this.domain())
+    const ctx = this.evalContext(spec)
+    this.frozen = freezeResult(spec, this.deps.kb, ctx, this.viewKey, this.domain())
+    this.rememberFrozen(spec, ctx, this.frozen)
+    if (silent) {
+      // 后台重验：命中未变就不重画——首帧已经把旧答案画上去了，重排只会闪一下
+      if (!old || !sameHitIds(old.hits, this.frozen.hits)) this.sync(true)
+      return
+    }
     if (old) {
       const dropped = droppedFrom(old.hits, this.frozen.hits)
       if (dropped.length > 0) this.deps.toast?.(t('ui.query.dropped', { count: dropped.length }), 'info')
@@ -1863,6 +1959,17 @@ export class ViewHost {
     this.deps.toast?.(t('ui.query.refreshed', { count: this.rowCount() }), 'ok')
     this.deps.onChange()
     this.sync(true)
+  }
+
+  /** 这一台配不配记跨实例冻结缓存：只有查询源、且走候选分页装载（部分装载） */
+  private queryCacheable(): boolean {
+    return !this.deps.derived && this.source.kind === 'query' && this.deps.loadCandidateWindow !== undefined
+  }
+
+  /** 完整答案（流到底）才进缓存：中途的域只是流水线起点，存了会把半截结果当答案 */
+  private rememberFrozen(spec: QuerySpec, ctx: QueryContext, frozen: FrozenResult): void {
+    if (!this.queryCacheable() || !this.streamDone) return
+    writeFrozenCache(this.deps.store.swapCount, spec, ctx, this.viewKey, frozen)
   }
 
   private rowCount(): number {
@@ -1924,6 +2031,7 @@ export class ViewHost {
     this.els.count.textContent = query ? t('ui.query.count', { count: n }) : t('ui.view.count', { count: n })
     // 待定样式只在 panelPending 分支挂上，正常画法每次从这里摘掉（count 元素长驻）
     this.els.count.classList.remove('prop-pending')
+    this.els.count.classList.remove('pending-delay')
     this.els.count.removeAttribute('aria-busy')
     // 「已隐藏 N 项」：筛掉 ≠ 删除，给一句实话；点击＝清除掩码（退路一眼可及）
     if (this.maskIds && src.kind === 'children') {
@@ -2302,7 +2410,7 @@ export class ViewHost {
    * 用户按 ⌘Z 想撤掉刚应用的条件，按键却进不了编辑器。树仍常驻，再点一下就能继续改。
    */
   private refocusBody(): void {
-    this.outline?.ed?.container.focus()
+    this.outline?.ed?.focusSelf()
   }
 
   /**
@@ -2533,6 +2641,38 @@ export class ViewHost {
     return this.outline?.host ?? null
   }
 
+  /**
+   * 挂载面空态统一收口（布局说话）：非日历看法零条时 body 不画骨架——
+   * 与大纲真空同形（什么都不画），条数 0 已在抬头/簇里报空。日历是例外：
+   * 时刻格/月格本身是脚手架（导航与落点），空着也留着展示。
+   * 只限 mount 面：独立查询块的空骨架是它自己的脸（能加行、能落点），不跟着收。
+   * 返回 true ＝ 已收口（调用方跳过本轮渲染器分发）；实例一并卸掉，记录回来时经
+   * `showBody` 重建（sync 尾部的 `els.table.hidden` 检查认领这条路）。
+   */
+  private suppressEmptyBody(view: ViewConfig): boolean {
+    if (this.deps.surface !== 'mount' || view.kind === 'calendar' || this.records().length > 0) return false
+    this.table?.dispose()
+    this.table = null
+    this.listTable?.dispose()
+    this.listTable = null
+    this.cards?.dispose()
+    this.cards = null
+    this.tabs?.dispose()
+    this.tabs = null
+    this.mindmap?.dispose()
+    this.mindmap = null
+    this.grouped?.dispose()
+    this.grouped = null
+    this.els.table.replaceChildren()
+    this.els.table.hidden = true
+    // 派生栏的 ViewHost 抬头与 tab 行簇重复（条数/看法/镜头都在簇里），整根藏起才真空；
+    // local 栏的抬头是唯一控件行（条数/看法/筛选），保留只藏 body 槽。
+    // paintChrome 每轮 sync 开头都会 unhide 根——藏起在同一同步尾随其后落下，中间不绘画，不闪。
+    if (this.deps.derived) this.els.root.hidden = true
+    this.syncFoldAll()
+    return true
+  }
+
   private showBody(view: ViewConfig): void {
     this.outline?.dispose()
     this.outline = null
@@ -2552,6 +2692,8 @@ export class ViewHost {
         this.table?.dispose()
         this.table = null
       }
+      if (this.suppressEmptyBody(view)) return
+      this.els.root.hidden = false
       if (!this.grouped) {
         this.grouped = new ViewGrouped({
           view: () => this.view ?? view,
@@ -2604,6 +2746,8 @@ export class ViewHost {
       this.mindmap = null
     }
     this.els.table.hidden = false
+    if (this.suppressEmptyBody(view)) return
+    this.els.root.hidden = false
     if (want === 'cards') {
       if (!this.cards) {
         this.cards = new ViewCards({
@@ -3147,10 +3291,17 @@ export class ViewHost {
     const hits = this.frozen.hits.length
     this.els.count.textContent = t('ui.query.count', { count: hits })
     if (rows.length !== hits) {
-      this.els.topCount.hidden = false
-      this.els.topCount.textContent = t('ui.query.topCount', { count: rows.length })
+      // 挂载面不常驻第二段计数（布局说话）：「几个顶层」进条数 tip，抬头只剩主数字
+      if (this.deps.surface === 'mount') {
+        this.els.count.dataset.tip = t('ui.query.topCount', { count: rows.length })
+        this.els.topCount.hidden = true
+      } else {
+        this.els.topCount.hidden = false
+        this.els.topCount.textContent = t('ui.query.topCount', { count: rows.length })
+      }
     } else {
       this.els.topCount.hidden = true
+      delete this.els.count.dataset.tip
     }
     if (rows.length === 0) {
       // 空结果里没有可展开的东西：收起栈也一起清掉
@@ -3179,7 +3330,9 @@ export class ViewHost {
       const host = this.outlineHost
       if (host) {
         host.dataset.empty = '1'
-        host.dataset.emptyText = why
+        // 挂载面不画空态句（布局说话）：条数 0 已在抬头/簇里报空；独立查询块保留一句实话
+        if (this.deps.surface !== 'mount') host.dataset.emptyText = why
+        else delete host.dataset.emptyText
       }
       this.paintEmptyAction(incomplete)
       this.selection?.setFromEditor([])
@@ -3321,7 +3474,17 @@ export class ViewHost {
     this.els.foldAll.hidden = !on
     if (!on) return
     const expanded = onCards ? this.cards!.anyExpanded() : this.anyTopExpanded()
-    this.els.foldAll.textContent = expanded ? t('ui.query.foldAll') : t('ui.query.unfoldAll')
+    const label = expanded ? t('ui.query.foldAll') : t('ui.query.unfoldAll')
+    // 挂载面图标化（与簇内其它图标钮同一档）：文案进 tip/aria，按钮只剩方向图标；
+    // 独立块面保留文字钮（面积宽、标签自明），不跟着图标化。
+    if (this.deps.surface === 'mount') {
+      this.els.foldAll.setAttribute('aria-label', label)
+      this.els.foldAll.dataset.tip = label
+      this.els.foldAll.replaceChildren()
+      renderIcon(this.els.foldAll, expanded ? 'lucide:chevrons-down' : 'lucide:chevrons-up', expanded ? 'chevrons-down' : 'chevrons-up')
+    } else {
+      this.els.foldAll.textContent = label
+    }
   }
 
   private renderEmpty(text: string, canAdd = false): void {
@@ -3330,19 +3493,22 @@ export class ViewHost {
     // 空态没有行可折：顶层行清空，按钮随之隐藏
     this.rows = []
     this.els.root.hidden = false
-    this.els.title.hidden = false
+    // 挂载面同 render() 空分支口径：不画空态句（标题本就藏着，不为它露面）
+    const mountSurface = this.deps.surface === 'mount'
+    this.els.title.hidden = mountSurface ? true : false
     /**
      * 投影的抬头是**常驻可编辑的源块名**（构造时挂的 `TitleEditor`）：空态文案放进
      * 条数那格说，不抢标题 —— 抢了它，源的名字就没地方显示、也没法写了。
      */
-    if (this.deps.surface !== 'embed') this.els.title.textContent = text
+    if (!mountSurface && this.deps.surface !== 'embed') this.els.title.textContent = text
     this.els.count.textContent = this.deps.surface === 'embed' ? text : ''
     this.els.editor.hidden = false
     this.syncFoldAll()
     const host = this.outlineHost
     if (host) {
       host.dataset.empty = '1'
-      host.dataset.emptyText = text
+      if (mountSurface) delete host.dataset.emptyText
+      else host.dataset.emptyText = text
     }
     this.paintEmptyAction(canAdd)
   }

@@ -2260,6 +2260,12 @@ export function setupPanels(deps: PanelsDeps) {
     expanded: boolean
     /** 折叠摘要只留展开入口、不报第一栏条数（瀑布流的多天并排；中心 日记 非单列才给） */
     plainSummary?: () => boolean
+    /**
+     * 这一面**没有折叠态**：header 恒在，不画收起钮、关不掉（`setOpen(false)` 被拒）。
+     * 中心面按 `expandedFor` 同一份判据动态给（今天/聚焦整天/普通块）；摘要档的面
+     * （过去天、右槽窗口）给 false，照旧一收起就剩摘要行。hover 预览给 true（它本来就没 tab 条）。
+     */
+    foldless?: () => boolean
     /** 建栏/物化收尾：焦点交回编辑器（⌘Z 键位认它，挂在 editorTextFocus） */
     refocus: () => void
     /** 建栏/物化收尾：这一面切到新栏（激活页签每个表面各记自己的） */
@@ -2574,6 +2580,7 @@ export function setupPanels(deps: PanelsDeps) {
       },
       expanded: spec.expanded,
       plainSummary: spec.plainSummary,
+      foldless: spec.foldless,
       // 退册：窗口关闭/段收走/peek 换实例后，注册表不能留下死引用
       onDispose: () => {
         if (entry) mountSurfaces.delete(entry)
@@ -2601,6 +2608,8 @@ export function setupPanels(deps: PanelsDeps) {
       // 日记流（瀑布流）里折叠的更早的天：摘要不报「反链 0 条」，只留展开入口。
       // 不按排列分叉——单列与横排/网格都是同一条流；**聚焦一整天不是流**（见 focusedJournal）。
       plainSummary: () => isJournal(host) && !focusedJournal(host),
+      // 无折叠面与默认展开同一份判据：今天/聚焦整天/普通块恒在 header；过去天走摘要档
+      foldless: () => expandedFor(host),
       refocus: refocusAfterMountOp,
       activate: (tabId) => mountInstances.get(hostId)?.area.activateTab(tabId),
       renderSurface: () => mountInstances.get(hostId)?.area.render(),
@@ -2626,6 +2635,8 @@ export function setupPanels(deps: PanelsDeps) {
       viewSurface: 'dock',
       inlineViewBodies: true,
       expanded: false,
+      // 右槽窗口维持摘要档：卡窄、面板是次要动作，默认折叠（与中心无折叠面分档）
+      foldless: () => false,
       refocus: refocusAfterMountOp,
       activate: (tabId) => area?.activateTab(tabId),
       renderSurface: () => area?.render(),
@@ -2659,6 +2670,7 @@ export function setupPanels(deps: PanelsDeps) {
       // 反链浮层首帧就在反链栏，不先画一遍页宿主的「成员」
       initialTab: derivedTabId('refs'),
       expanded: true,
+      foldless: () => true,
       // 只答「谁引用了这一块」：批量去点徽标后的底部反链栏／右槽窗口（那里是持久面）
       selectable: false,
       // 预览永远给完整的一组引用：不跟随底部栏的看法/镜头/分组（它没有改回来的入口）
@@ -2739,7 +2751,7 @@ export function setupPanels(deps: PanelsDeps) {
    * 都认它，焦点留在按钮或新栏的查询体上都不算交回去。
    */
   function refocusAfterMountOp(): void {
-    deps.getMainEd().container.focus()
+    deps.getMainEd().focusSelf()
   }
 
   /**

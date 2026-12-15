@@ -116,6 +116,12 @@ export const BINDINGS: Binding[] = [
   // tab：一个 tab 一份保存的视图。⇧⌘[/] 前后切换；⇧⌘W 关闭（⌘W 是关窗口）；⌘T 归「回今日」
   { command: 'core.tab/prev', kind: 'keymap', key: 'mod+shift+[', when: '', layer: 'core' },
   { command: 'core.tab/next', kind: 'keymap', key: 'mod+shift+]', when: '', layer: 'core' },
+  // Ctrl+Tab 切页签是行业惯例。ctrl 只在 mac 出现（⌃Tab），其它平台 Ctrl 归一成 mod；
+  // ⌘Tab 是 macOS 应用切换、到不了渲染层，mac 这一半只能靠 ⌃Tab 承载。
+  { command: 'core.tab/next', kind: 'keymap', key: 'ctrl+tab', when: '', layer: 'core' },
+  { command: 'core.tab/next', kind: 'keymap', key: 'mod+tab', when: '', layer: 'core' },
+  { command: 'core.tab/prev', kind: 'keymap', key: 'ctrl+shift+tab', when: '', layer: 'core' },
+  { command: 'core.tab/prev', kind: 'keymap', key: 'mod+shift+tab', when: '', layer: 'core' },
   { command: 'core.tab/close', kind: 'keymap', key: 'mod+shift+w', when: '', layer: 'core' },
   // `when` 为空 ⇒ 总是可用：命令面板是键盘可达性的兜底。`⌘P` 是命令面板的行业默认键位。
   { command: 'core.command-palette/show', kind: 'keymap', key: 'mod+p', when: '', layer: 'core' },

@@ -14,7 +14,7 @@ import './styles.css'
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
 import 'katex/dist/katex.min.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, FEED_MAX, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -480,7 +480,7 @@ let boot: LoadedWorkspace
   if (info?.status === 'ok' && info.hasContent === true && libraryClient) {
     const ws0 = new Workset(blocks)
     workset = ws0
-    const r = await loadWorksetBoot({ client: libraryClient, workset: ws0, feedLimit: FEED_INITIAL })
+    const r = await loadWorksetBoot({ client: libraryClient, workset: ws0, feedLimit: FEED_MAX })
     if (r.status === 'ok') {
       ws = { version: WORKSPACE_VERSION, blocks: blocks.blocks, activeId: r.catalog.meta.activeId, savedAt: r.catalog.meta.savedAt }
       worksetBoot = r
@@ -1215,14 +1215,14 @@ if (worksetBoot && libraryClient) {
    * ⚠️ 「有没有子块」判 `hasLiveChildren`：删除是原位软删，块还挂在 `children` 里，
    *    用长度判会让「删空过的天」每次冷启动都补不回来。
    */
-  const bootFeed = feedDays(ws.blocks, FEED_INITIAL)
+  const bootFeed = feedDays(ws.blocks, FEED_MAX)
   if (!hadToday || todayTomb || bootFeed.some((d) => !hasLiveChildren(d))) {
     const r = kb.tx((tx) => {
       if (!hadToday) {
         if (todayTomb) tx.restore(todayId)
         else insertJournalDay(tx, blocks.blocks, todayISO())
       }
-      for (const day of feedDays(ws.blocks, FEED_INITIAL)) {
+      for (const day of feedDays(ws.blocks, FEED_MAX)) {
         if (!hasLiveChildren(day)) tx.insert(mkBlock(''), day.id, 0)
       }
     })
@@ -1235,7 +1235,7 @@ if (worksetBoot && libraryClient) {
    *    别的块 ⇒ 只要**那一个**。
    */
   const bootActive = findInForest(ws.blocks, ws.activeId) ?? ws.blocks[0]
-  const bootDays = bootActive && isJournal(bootActive) ? feedDays(ws.blocks, FEED_INITIAL) : []
+  const bootDays = bootActive && isJournal(bootActive) ? feedDays(ws.blocks, FEED_MAX) : []
   bootRoots = bootDays.length > 0 ? rootsForMany(bootDays) : bootActive ? rootsFor(bootActive) : []
 }
 
@@ -1425,6 +1425,40 @@ const { keyHints, uiCtx } = setupKeys({
 let menus: ReturnType<typeof setupCardMenus>
 /** 目录行右键菜单（检索层的 showMenu 在 setupRetrieval 之后才就绪，这里用前向引用） */
 let showDirectoryMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement, face: DirectoryFace) => void
+/**
+ * **画屏前装齐派生栏**：只等还没登记的来源，并给一次很短的上限。
+ *
+ * 为什么要有上限：派生栏读的是全库候选（引用可很多），不能拿它无限阻塞打开；
+ * 常见的本地库几十毫秒内就齐，首帧即终态；超预算先画，后台装齐后照旧宣布重画。
+ * 预算与待定占位的延迟显形同一档（120ms）——短装载用户一个待定帧都不该看到。
+ */
+const WARM_BUDGET_MS = 120
+function warmDerivedHosts(hosts: readonly Block[]): Promise<void> | null {
+  const jobs: Promise<unknown>[] = []
+  const seen = new Set<string>()
+  for (const h of hosts) {
+    if (seen.has(h.id)) continue
+    seen.add(h.id)
+    for (const e of derivedEntriesOf(h)) {
+      if (blocks.derivedSettled(h.id, e.source)) continue
+      jobs.push(kickDerivedLoaded(h.id, e.source, true).catch(() => false))
+    }
+  }
+  if (jobs.length === 0) return null
+  return new Promise<void>((resolve) => {
+    let done = false
+    let timer = 0
+    const finish = (): void => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve()
+    }
+    timer = window.setTimeout(finish, WARM_BUDGET_MS)
+    void Promise.all(jobs).then(finish, finish)
+  })
+}
+
 const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock } = setupDocks({
   kb,
   prefs,
@@ -1480,6 +1514,7 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
   openBlock: (id, place, opts) => app.openBlock(id, place, opts),
   // 窗口卡里是那一块的真实编辑器：裸块先补子树，否则卡里只有根行
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
+  warmDerived: warmDerivedHosts,
 })
 
 const { chrome, editorEl, applyChrome, paintTopbarNav, paintSync, resolvedTheme, dockMinWidth, dockMaxWidth, badge, scheduleBadge, markBooted } = setupChrome({
@@ -4004,7 +4039,7 @@ createBlockPeek({
   ready: refReady.owner(),
   openBlock: (id) => app.openBlock(id, 'center'),
   activeId: () => ws.activeId,
-  focusMain: () => mainEd.container.focus({ preventScroll: true }),
+  focusMain: () => mainEd.focusSelf({ preventScroll: true }),
   releaseEditor: (editor) => blockPeekSlot.onDispose(editor),
   // 反链面与块面共用同一份槽：给它显式焦点钩子（徽标浮层那一预设不给，仍走全局活动编辑器）
   createRefsArea: (target, focus) => panels.createRefPeekArea(target, focus),
@@ -4026,17 +4061,57 @@ const dispatchEnv = installDispatch({
   editorEl,
 })
 
+/**
+ * 命令层的事务入口：装配层补撤销条目（零 op 不记），并按**这批 op 的形状**补渲染。
+ *
+ * 为什么在这里补：`txRun` 的 source 是主编辑器，编辑器收到自己的通知会跳过重画
+ * （它假定发起者已经画过）。命令面板／顶栏／侧槽／冲突浮层都不是编辑器——
+ * 结构变化（插入一个兄弟块、删除/恢复）只按 id 重画挂不上新行，必须走一次结构重载。
+ * 判据只看 op 形状（`structuralOf`），不看「谁调用的」：调用方不必各自记得补画。
+ *
+ * 为什么在装配层：撤销条目与「重画哪一行」都需要 `ed`／`blocks`／`repaintBlock`，
+ * 而命令层只声明「发生了什么」。
+ */
+/**
+ * `runTx` 的变体工厂：`recordUndo=false` 时 op/落盘/重画不变，只不把这一步记进撤销栈
+ * （外部来源的写入与本地编辑步分开——机器接口的插入走它）。
+ */
+const runTxWith = (recordUndo: boolean): TxRun => (fn, opts) => {
+  const sel = ed.sel
+  const r = txRun(fn, mainEd)
+  if (recordUndo && r.ops.length > 0 && !ed.absorbGroupedCapture(r.undo)) {
+    blocks.record(r.undo, sel, 'other', Date.now())
+  }
+  if (structuralOf(r.ops)) {
+    // 结构变化：行集合变了，按 id 换几行挂不上新行；保留锚点整页重画
+    mainEd.reloadFromStore(true, undefined, true)
+  } else if (opts?.repaint !== false) {
+    const changed = [...new Set(r.changes.filter((c) => c.kind === 'blocks').map((c) => c.id))]
+    for (const id of changed) repaintBlock(id)
+    // 汇总的宿主可能不在这些块里（祖先 / 沿传递型引用的宿主）：按依赖方向补一遍
+    repaintRollupDependents(changed)
+  }
+  scheduleDrawer()
+  scheduleSave()
+  scheduleBadge()
+  return r
+}
+
+const runTx: TxRun = runTxWith(true)
+/** 不记步变体：外部写入只落盘与重画，不进本地 ⌘Z 栈。 */
+const runTxNoUndo: TxRun = runTxWith(false)
+
+
 const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
-  blocks,
   loadDocThen: ensureDocsLoaded,
-  txRun,
+  warmDerived: warmDerivedHosts,
   run,
+  commandRun: runTx,
   syncSections,
   saveNow,
   scheduleSave,
   scheduleBadge,
-  repaintBlock,
   writeProps,
   renderDocks,
   editorEl,
@@ -4222,45 +4297,6 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
     },
   }, chrome.centerTabAddEl, chrome.centerTabListEl)
 }
-/**
- * 命令层的事务入口：装配层补撤销条目（零 op 不记），并按**这批 op 的形状**补渲染。
- *
- * 为什么在这里补：`txRun` 的 source 是主编辑器，编辑器收到自己的通知会跳过重画
- * （它假定发起者已经画过）。命令面板／顶栏／侧槽／冲突浮层都不是编辑器——
- * 结构变化（插入一个兄弟块、删除/恢复）只按 id 重画挂不上新行，必须走一次结构重载。
- * 判据只看 op 形状（`structuralOf`），不看「谁调用的」：调用方不必各自记得补画。
- *
- * 为什么在装配层：撤销条目与「重画哪一行」都需要 `ed`／`blocks`／`repaintBlock`，
- * 而命令层只声明「发生了什么」。
- */
-/**
- * `runTx` 的变体工厂：`recordUndo=false` 时 op/落盘/重画不变，只不把这一步记进撤销栈
- * （外部来源的写入与本地编辑步分开——机器接口的插入走它）。
- */
-const runTxWith = (recordUndo: boolean): TxRun => (fn, opts) => {
-  const sel = ed.sel
-  const r = txRun(fn, mainEd)
-  if (recordUndo && r.ops.length > 0) blocks.record(r.undo, sel, 'other', Date.now())
-  if (structuralOf(r.ops)) {
-    // 结构变化：行集合变了，按 id 换几行挂不上新行；保留锚点整页重画
-    mainEd.reloadFromStore(true, undefined, true)
-  } else if (opts?.repaint !== false) {
-    const changed = [...new Set(r.changes.filter((c) => c.kind === 'blocks').map((c) => c.id))]
-    for (const id of changed) repaintBlock(id)
-    // 汇总的宿主可能不在这些块里（祖先 / 沿传递型引用的宿主）：按依赖方向补一遍
-    repaintRollupDependents(changed)
-  }
-  scheduleDrawer()
-  scheduleSave()
-  scheduleBadge()
-  return r
-}
-
-const runTx: TxRun = runTxWith(true)
-/** 不记步变体：外部写入只落盘与重画，不进本地 ⌘Z 栈。 */
-const runTxNoUndo: TxRun = runTxWith(false)
-
-
 /**
  * **换库的唯一落地点**：内容 + 落点 + 各视图重画。
  *
@@ -4596,7 +4632,7 @@ const app: App = {
     // 此时外层没有插入点，把焦点交回去等于让下一个键无处可落。
     const res = ed.bsel.moveAdjacentBlock(dir, true)
     if (res !== 'moved') return false
-    ed.container.focus({ preventScroll: true })
+    ed.focusSelf({ preventScroll: true })
     return true
   },
   showSelectionRefPicker,
@@ -4645,7 +4681,7 @@ const app: App = {
         requestAnimationFrame(() => {
           const ed2 = handle?.editor()
           if (ed2) {
-            ed2.container.focus()
+            ed2.focusSelf()
             ed2.focusAt(noteId, 0)
           }
         })
@@ -4918,20 +4954,22 @@ const app: App = {
       navEnders.delete(id)
     }
     /** 收尾：记一次「点击 → 画上屏」，清掉重试计数与 pending，最后才跑调用方的 after。 */
-    const finish = (): void => {
+    const finish = (committed = true): void => {
       const started = navStarted.get(id)
       if (started !== undefined) {
-        const ms = performance.now() - started
-        navProbe.openMs += ms
-        navProbe.openCount += 1
-        navProbe.samples.push(ms)
-        if (navProbe.samples.length > 50) navProbe.samples.shift()
+        if (committed) {
+          const ms = performance.now() - started
+          navProbe.openMs += ms
+          navProbe.openCount += 1
+          navProbe.samples.push(ms)
+          if (navProbe.samples.length > 50) navProbe.samples.shift()
+        }
         navStarted.delete(id)
       }
       navAttempts.delete(id)
       navRetry.delete(id)
       endPending()
-      if (!opts?.after) return
+      if (!committed || !opts?.after) return
       try {
         opts.after()
       } catch (e) {
@@ -4994,9 +5032,9 @@ const app: App = {
       finish()
       return
     }
-    if (opts?.center === 'keep') app.openPage(id)
-    else app.zoomTo(id, opts?.feed, opts?.restore)
-    finish()
+    const committed = (ok: boolean): void => finish(ok)
+    if (opts?.center === 'keep') app.openPage(id, committed)
+    else app.zoomTo(id, opts?.feed, opts?.restore, committed)
   },
   /**
    * **在父块中打开并定位**：默认左键仍是打开目标本身；这一条是显式的上下文导航。
@@ -6097,7 +6135,7 @@ function focusSourceInMain(blockId: string): void {
       // 换块聚焦是一次编辑边界（先交上一块再落光标），与诊断口的 focusBlock 同一条纪律
       const prev = mainEd.sel?.aBlock
       if (prev && prev !== blockId) mainEd.commitEdit(prev)
-      editorEl.focus()
+      mainEd.focusSelf()
       mainEd.focusAt(blockId, 0)
       mainEd.blockEl(blockId)?.scrollIntoView({ block: 'nearest' })
       return
@@ -6793,7 +6831,6 @@ diag = setupDiagnostics({
   uiCtx,
   showMenu,
   openDrawerFor: popovers.openDrawerFor,
-  firstEditableRoot,
   stateMenuBtn,
   updatesAvailable: LIBRARY_BRIDGE?.updatesCheck !== undefined,
   getWs: () => ws,

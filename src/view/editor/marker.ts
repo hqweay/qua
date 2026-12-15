@@ -22,9 +22,9 @@ import {
   type Block,
   type FindBlock,
 } from '../../core/index.ts'
-import { bookIconName, bookKindOf } from '../../core/infra/assets.ts'
+import { assetFaceIconName } from '../../core/infra/assets.ts'
 import { createIcon, renderIcon } from '../icons.ts'
-import { assetViewOf } from '../asset-views.ts'
+import { assetViewOf, sourceMimeOf } from '../asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 
 export interface MarkerOpts {
@@ -92,7 +92,7 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
    *
    * ⚠️ 投影行取**源**的脸（`o.source`）：宿主块自己只是一次露面、没有身份；
    *    源的脸画在虚线徽章里，同一块在原位与露面处就认得出是同一块。
-   *    源是页/日记这类自位不借角色图标的块时，补一指位档（file/calendar）——
+   *    源是页这类自位不借角色图标的块时，补一指位档（file）——
    *    徽章那一格里没有内容形态可读，只剩这枚字能回答「露的是哪一块」。
    *
    * ⚠️ 行为与脸无关：块标上的脸**不挂任何事件**——点它还是聚焦/打开，拖动还是把手的事。
@@ -101,19 +101,17 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
   const faceBlock = o.source ?? b
   let face = faceOfByFind(faceBlock, o.find) ?? (o.source ? iconOf(o.source) : undefined)
   /**
-   * **书是资产的一个 mime 分支**：没有显式脸时用书形回答「这是哪类东西」。
+   * **资产子类是 mime 分支**：没有显式脸时用图/书形回答「这是哪类东西」。
    *
-   * 判据与书卡同一份（`bookKindOf` ← 资产索引的 mime）——不落盘、不改模型：
+   * 判据与身体分派同一份（`assetFaceIconName` ← 来源的 mime）——不落盘、不改模型：
    * 同一份字节换个格式（不可能原地换 hash）才换脸。显式 `_icon`／借形仍优先：
-   * 用户给的脸比结构信号更具体。
+   * 用户给的脸比结构信号更具体。库内字节没就绪时不猜 mime（等身体加载再画）。
    */
   if (face === undefined) {
     const hash = assetOf(faceBlock)
-    if (hash !== '') {
-      const view = assetViewOf(hash)
-      const kind = view.state === 'ready' ? bookKindOf(view.mime) : null
-      if (kind !== null) face = `lucide:${bookIconName(kind)}`
-    }
+    const ready = hash === '' || assetViewOf(hash).state === 'ready'
+    const icon = ready ? assetFaceIconName(sourceMimeOf(faceBlock)) : undefined
+    if (icon !== undefined) face = `lucide:${icon}`
   }
   if (face !== undefined) {
     marker.classList.add(isPropDefBlock(faceBlock) ? 'marker-schema' : isQueryBlock(faceBlock) ? 'marker-query' : 'marker-face')

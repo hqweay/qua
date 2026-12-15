@@ -72,3 +72,51 @@ test('# 别名命中：标签行显别名并指向主名；实例行也用命中
   assert.equal(instancePick.tag, '番剧', '实例的归类落点仍是主名')
   assert.equal(instancePick.tagId, 't1', '⌥↵/⇧↵ 落到逐字点名的那个标签，不是块上排第一的标签')
 })
+
+const pageBlock = (id: string, aliases: string[]): Block => ({
+  id,
+  content: textRuns(aliases[0] ?? ''),
+  children: [],
+  created: 1,
+  modified: 1,
+  props: { _aliases: aliases, _lists: ['page'] },
+})
+
+function hashTriggers(forest: Block[]) {
+  return createTriggers({
+    forest: () => forest,
+    ctx: () => ({} as CtxKeys),
+    keyHints: () => new Map(),
+    shortcutHint: '⌥↵',
+    newPageAltHint: '',
+    selfBlockId: () => null,
+    refCount: () => 0,
+    recentIds: () => [],
+    slashAutomations: () => [],
+  })
+}
+
+test('# 部分命中纯页面：给页面行（promote 标记 + 明示 hint），新建行仍在', () => {
+  const triggers = hashTriggers([pageBlock('p1', ['看番记录']), tag('t9', ['电影'])])
+  const rows = triggers.get('#')!.source('看番')
+  const pageRow = rows.find((r) => r.group === 'retrieval/2-page')
+  assert.ok(pageRow, `部分命中应给页面行：${JSON.stringify(rows.map((r) => r.id))}`)
+  assert.equal(pageRow!.label, '#看番记录')
+  assert.ok(pageRow!.hint?.includes(t('ui.retrieval.pageAsTagHint')), '行上明示选中将成为标签')
+  assert.deepEqual(pageRow!.pick, { kind: 'tag', id: 'p1', name: '看番记录', promote: true })
+  assert.ok(rows.some((r) => r.pick?.kind === 'newTag'), '非精确命中 ⇒ 新建标签行仍可达（用户可能真想建「看番」）')
+})
+
+test('# 精确命中纯页面：页面行在场且不再给「新建标签」行（同一目标不给两张脸）', () => {
+  const triggers = hashTriggers([pageBlock('p1', ['看番记录'])])
+  const rows = triggers.get('#')!.source('看番记录')
+  assert.ok(rows.some((r) => r.group === 'retrieval/2-page'), '精确命中给出页面行本身')
+  assert.ok(!rows.some((r) => r.pick?.kind === 'newTag'), '精确同名 ⇒ 不给新建标签行')
+})
+
+test('# 空查询不倒页面：纯页面不进候选（空查询是类别清单，不是对象清单）', () => {
+  const triggers = hashTriggers([pageBlock('p1', ['看番记录']), tag('t9', ['电影'])])
+  const rows = triggers.get('#')!.source('')
+  assert.ok(!rows.some((r) => r.group === 'retrieval/2-page'), '空查询不列页面行')
+  assert.ok(rows.some((r) => r.pick?.kind === 'tag' && r.pick.id === 't9'), '真标签照旧列')
+})

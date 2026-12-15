@@ -31,6 +31,7 @@ import {
   hasList,
   iconOf,
   normalizeAlias,
+  pureListOf,
   parentsOf,
   primaryAliasOf,
   type Adjacency,
@@ -39,8 +40,8 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { markNameParts } from '../../core/search/query.ts'
-import { fullNamePinyinEquals, matchScore } from '../../core/search/pinyin-match.ts'
-import { matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
+import { matchScore } from '../../core/search/pinyin-match.ts'
+import { exactNameHit, matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 
 /** 行的显示名：呈现摘要 ＋ 唯一兜底（标签/页恒有地址；防形状坏时不露裸 id） */
@@ -133,7 +134,7 @@ function matches(b: Block, want: string): boolean {
 /** 这个输入词对应的同名页（新建行会说明「复用它」；身份块的查找口径只有这一份） */
 function pageForName(forest: readonly Block[], name: string): Block | undefined {
   if (name.trim() === '') return undefined
-  return findByAlias(forest, name.trim(), (b) => hasList(b, 'page') && !hasList(b, 'tag'))
+  return findByAlias(forest, name.trim(), (b) => pureListOf(b) === 'page')
 }
 
 /**
@@ -315,13 +316,7 @@ export function createNameChoice(
     const trimmed = query.trim()
     /* 字面 exact 或拼音全称 exact（`rb` = 日本完整首字母）都算「点了名」⇒ 不给新建行：
        用户打的正是已有名字的完整读音，Enter 应选已有，不是新建一个空名 */
-    const exact =
-      want !== '' &&
-      blocks.some(
-        (b) =>
-          addressesOf(b).includes(want) ||
-          fullNamePinyinEquals(primaryAliasOf(b) || displayNameOf(b), query),
-      )
+    const exact = want !== '' && blocks.some((b) => exactNameHit(b, query))
     const page = pageForName(forest, trimmed)
     const canCreate =
       kind === 'tag' ? opts.allowCreate !== false : kind === 'pageOrTag' && opts.allowCreate === true

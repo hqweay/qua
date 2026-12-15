@@ -702,6 +702,21 @@
   color: var(--ui-text-tertiary);
   white-space: nowrap;
 }
+/*
+ * **非正文位置的插入点不显形**：`#editor` 是整片 contenteditable，选区若一度塌到
+ * 容器/段/行壳上，浏览器会按首行行高画一条原生假光标（日期图标上那类）。
+ * 机制上 `BlockEditor.settleCaret` 已把焦点期的 DOM 选区钉在可写 `.tx` 或清空；
+ * 这里只做视觉兜底：正文槽之外的 caret 透明，嵌套编辑宿主恢复默认。
+ */
+#editor {
+  caret-color: transparent;
+}
+#editor .tx {
+  caret-color: var(--ui-text);
+}
+#editor [contenteditable='true']:not(#editor) {
+  caret-color: auto;
+}
 .blk .tx {
   flex: 1;
   min-width: 0;
@@ -1059,8 +1074,7 @@
   bottom: 8px;
   transform: translate(-50%, 50%);
 }
-.blk[data-title-gap='1']:hover > .blk-insert,
-.sec:has(> .blk[data-title-gap='1'] + .blk:hover) > .blk[data-title-gap='1'] > .blk-insert {
+.blk[data-title-gap='1']:hover > .blk-insert {
   opacity: 0.6;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2452,6 +2466,14 @@
 .queryview-head[data-selecting='1'] .queryview-newrow {
   display: none;
 }
+/* 挂载面派生视图的 ViewHost 抬头：与 tab 行簇重复（条数/看法/镜头都在簇里），
+   常态整行藏起；勾选进入选择态后显形——批量条（已选数/操作/清除）与全选框只在这一行有家 */
+.queryview-head[data-mount-derived='1'] {
+  display: none;
+}
+.queryview-head[data-mount-derived='1'][data-selecting='1'] {
+  display: flex;
+}
 .queryview-head .queryview-selcount {
   /* 行内不抢宽：让条件摘要那一格吃掉空白，把操作推到右端（与正常态同一条收缩律） */
   flex: none;
@@ -3014,6 +3036,33 @@
   animation: pending-in calc(var(--ui-dur-1) * 2) linear;
 }
 /*
+ * **待定占位延迟显形**：逻辑上待定（aria-busy、文本「—」都在），头 120ms 不现形。
+ * 短装载（<120ms）直接换成真值，读者看不到一次 —→数字；长装载到点才露出待定。
+ * 用 visibility（steps 定格到终点才翻转）而不是 opacity：不改几何，也不跟呼吸抢属性；
+ * 与呼吸并排列出动画，避免单一 animation 简写把脉冲盖掉。
+ */
+@keyframes pending-reveal {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
+}
+.pending-delay {
+  animation: pending-reveal var(--ui-dur-1) steps(1, end) both;
+}
+.prop-pending.pending-delay {
+  animation:
+    pending-reveal var(--ui-dur-1) steps(1, end) both,
+    prop-pending-pulse calc(var(--ui-dur-2) * 6) ease-in-out calc(var(--ui-dur-1) * 2) infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .prop-pending.pending-delay {
+    animation: pending-reveal var(--ui-dur-1) steps(1, end) both;
+  }
+}
+/*
  * 内容到达的一次淡入：只挂在 pending→真值的边沿（状态机触发一次），
  * 不挂在渲染上——逐帧重画不会重播。⚠️ 类必须在播完后摘掉（`armArrivedIn`）：
  * 元素被摘下重挂（整页重画搬一次家）时留着的类会让动画重播，整面从透明淡一次。
@@ -3375,7 +3424,16 @@
   top: calc(var(--ui-gap-6) / -2);
   transform: translate(-50%, -50%);
 }
-#editor:hover > .sec > .sec-mount > .blk-insert {
+/* 面板隐藏时槽塌成零高：＋留在负偏移会压到上一行（标题气口那颗＋或最后一块的块标）。
+   没有面板可对齐，就落到槽下沿——仍在最后一行之后、下一段边界之前。 */
+#editor > .sec > .sec-mount:has(> .mount[hidden]) > .blk-insert {
+  top: calc(var(--ui-gap-6) / 2);
+}
+/* 一颗一屏：根行（标题气口）归上＋，子行与挂载槽归下＋。
+   `#editor:hover` 会让整页段尾＋一起浮出来（hover 一处，满天星），所以只认本段的行/槽。
+   两颗都是段级入口（插首/插尾），同一刻只亮一颗。 */
+#editor > .sec:has(> .blk:not([data-title-gap='1']):hover) > .sec-mount > .blk-insert,
+#editor > .sec > .sec-mount:hover > .blk-insert {
   opacity: 0.6;
 }
 .mount {
@@ -3420,7 +3478,20 @@
   display: flex;
   align-items: center;
   gap: var(--ui-gap-1);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+}
+/* tab 横滚槽：栏多时槽内横滚（不换行），右侧簇（.mount-derived-head）不跟着滚走 */
+.mount-tabscroll {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mount-tabscroll::-webkit-scrollbar {
+  display: none;
 }
 .mount-tabs[hidden],
 .mount-body[hidden],
@@ -3465,6 +3536,8 @@
   color: inherit;
   cursor: pointer;
   border-radius: var(--ui-radius-sm);
+  /* 栏名不许竖排：槽收窄时宁可横滚（.mount-tabscroll），不把两字拆成一字一行 */
+  white-space: nowrap;
 }
 .mount-x {
   background: none;
@@ -3509,32 +3582,30 @@
      塌穿会让身体顶边漂移，整页高度跟着变（换栏抖动的又一来源）。 */
   display: flow-root;
 }
-/* 派生栏抬头：这一栏是什么 ＋ 条数 ＋ 三种看法 ＋ 更多。
-   它没有拥有者，所以这颗抬头只做「说明 ＋ 切看法」，没有刷新/新建/改名。 */
+/* 派生栏抬头簇：条数 ＋ 切看法 ＋ 更多，住在 tab 行右侧（不再是 body 里的第二行）。
+   它没有拥有者，所以这颗簇只做「条数 ＋ 切看法」，没有刷新/新建/改名；
+   「为什么是这栏」退回镜头弹层（同一句 DERIVED_WHY 在弹层条件段已有），抬头不常驻说明文本。 */
 .mount-derived-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ui-gap-3);
-  /* 与查询栏的抬头同一套骨架（.queryview 的分隔线 ＋ .queryview-head 的排版）：
-     让位、一条结构线、喘息、sm 字号——两种栏激活时抬头不跳变。
-     挂载面与侧槽同档（非中心表面）：tab 条自己就是抬头，6＋4 而不是 24＋6。 */
-  margin-top: var(--ui-gap-3);
-  padding-top: var(--ui-gap-2);
-  border-top: 1px solid var(--ui-border-subtle);
-  margin-bottom: var(--ui-gap-2);
+  flex: none;
+  margin-left: auto;
+  gap: var(--ui-gap-2);
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
 }
 .mount-derived-head[hidden] {
   display: none;
 }
-.mount-derived-count,
-.mount-derived-why {
-  color: var(--ui-text-tertiary);
+/* local 栏的 ViewHost 抬头整件住进同一簇槽：它自带的行距/最小高在 tab 行里不叠加，
+   行高由 tab 行本身（按钮档）定；条件条已搬回视图根顶部，这里不再出现 */
+.mount-derived-head > .queryview-head {
+  margin: 0;
+  min-height: 0;
+  flex: none;
 }
-.mount-derived-why {
-  max-width: 24em;
+.mount-derived-count {
+  color: var(--ui-text-tertiary);
 }
 .mount-derived-kinds {
   display: flex;
@@ -3633,6 +3704,11 @@
   margin: 0;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-sm);
+}
+/* 挂载面内不画空态提示句（真空布局说话；pending 的 .mount-empty 不在此列，它仍显形）：
+   表格足的 tv-empty 提示同理只在挂载面藏起，独立查询块不受影响 */
+.mount .tv-empty {
+  display: none;
 }
 /* 折叠：更早的天只留一行摘要（引用条数）。点它展开，展开后 tab 条右端有「收起」。 */
 .mount-summary {
@@ -4169,7 +4245,9 @@
   background: var(--ui-accent-soft);
   border-radius: var(--ui-radius-sm);
 }
-/* 跨块文字选区的作用域：字面上是高亮的字，行底只是告诉用户 Tab 会搬哪几块 */
+/* 跨块文字选区触及的每一行：淡底铺满整行到底边，字面高亮仍归 ::selection。
+   Tab 搬的是这批行最上层根；行底画全每一行，只为子行不只剩文字底 */
+
 .blk[data-textsel-block='1'] {
   background: var(--ui-textsel-block-bg);
   border-radius: var(--ui-radius-sm);

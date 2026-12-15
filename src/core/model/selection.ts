@@ -110,6 +110,50 @@ export function selToTextRanges(doc: Doc, sel: Sel): { blockId: string; start: n
   return out
 }
 
+/**
+ * 选区能回答的两档组目标；与具体命令参数解耦，菜单投影、命令处理与编辑器粘贴共用这一份判据。
+ */
+export interface SelectionLike {
+  hasBlockSelection(): boolean
+  inBlockSelection(id: string): boolean
+  selectedRootIds(): string[]
+  textCoverageIds(): string[]
+  /** 块选区原始选中的可见行（带出父子）；逐块属性写用，缺省回落最上层根 */
+  selectedRowIds?(): string[]
+  /** 跨块文字选区覆盖的全部可见块（带出父子）；逐块属性写用，缺省回落最上层根 */
+  textCoverageRowIds?(): string[]
+}
+
+export interface SelectionTargets {
+  ids: string[]
+  from: 'selection' | 'text'
+}
+
+/**
+ * 这一调用是不是在操作「一组选中的块」：块选区（显式 blockId 在选区内时按选区）
+ * → 跨块文字选区覆盖的可见块。没有 ⇒ null。
+ *
+ * 判据只住这里：命令 handler 的目标解析、菜单行的批量投影、编辑器的粘贴目标都问同一份，
+ * 不在某一侧再写一遍「选区里有没有这块／覆盖了哪几行」。
+ */
+export function selectionTargetsOf(
+  bsel: SelectionLike,
+  blockId: string,
+  opts?: { textCoverage?: boolean; allRows?: boolean },
+): SelectionTargets | null {
+  if (bsel.hasBlockSelection() && (blockId === '' || bsel.inBlockSelection(blockId))) {
+    const ids = opts?.allRows ? (bsel.selectedRowIds?.() ?? bsel.selectedRootIds()) : bsel.selectedRootIds()
+    if (ids.length > 0) return { ids, from: 'selection' }
+  }
+  if (opts?.textCoverage !== false) {
+    const covered = opts?.allRows
+      ? (bsel.textCoverageRowIds?.() ?? bsel.textCoverageIds())
+      : bsel.textCoverageIds()
+    if (covered.length > 0) return { ids: covered, from: 'text' }
+  }
+  return null
+}
+
 export function textRangesToSel(ranges: readonly { blockId: string; start: number; end: number }[]): Sel | null {
   if (ranges.length === 0) return null
   const first = ranges[0]!

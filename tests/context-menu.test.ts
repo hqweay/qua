@@ -14,18 +14,21 @@ const t = (id: string): string => id
 
 const roles = (x: MenuEntry[]) => x.map((e) => (e.type === 'separator' ? '|' : e.role))
 
-test('正文选区·可写：剪切/拷贝/粘贴/粘贴并匹配/全选，macOS 末尾多「服务」', () => {
+test('正文选区·可写：剪切/拷贝/粘贴/粘贴并匹配，无「全选」（原生全选在块编辑器里失效），macOS 末尾多「服务」', () => {
   const mac = textMenuTemplate({ isTextInput: false, isEditable: true, platform: 'darwin' }, t)
-  assert.deepEqual(roles(mac), ['cut', 'copy', 'paste', 'pasteAndMatchStyle', '|', 'selectAll', '|', 'services'])
+  assert.deepEqual(roles(mac), ['cut', 'copy', 'paste', 'pasteAndMatchStyle', '|', 'services'])
   const win = textMenuTemplate({ isTextInput: false, isEditable: true, platform: 'win32' }, t)
-  assert.deepEqual(roles(win), ['cut', 'copy', 'paste', 'pasteAndMatchStyle', '|', 'selectAll'])
+  assert.deepEqual(roles(win), ['cut', 'copy', 'paste', 'pasteAndMatchStyle'])
   // 非 macOS 不摆「服务」：那是 macOS 的系统概念，别的平台写上去就是一条空子菜单
   assert.ok(!roles(win).includes('services'))
+  // 正文划选后右键不摆「全选」：原生 selectAll 在含 contenteditable=false 的块编辑器里退化成空选区
+  assert.ok(!roles(mac).includes('selectAll'))
+  assert.ok(!roles(win).includes('selectAll'))
 })
 
-test('正文选区·只读：只有拷贝与全选，没有剪切/粘贴（按下去必然无效的行不摆）', () => {
+test('正文选区·只读：只有拷贝，没有剪切/粘贴/全选（按下去必然无效的行不摆）', () => {
   const rows = textMenuTemplate({ isTextInput: false, isEditable: false, platform: 'darwin' }, t)
-  assert.deepEqual(roles(rows), ['copy', '|', 'selectAll', '|', 'services'])
+  assert.deepEqual(roles(rows), ['copy', '|', 'services'])
 })
 
 test('文本框·可写：是表单控件的最小闭环（不含服务子菜单）', () => {

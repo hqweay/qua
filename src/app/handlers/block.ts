@@ -13,7 +13,7 @@ import { buildCopyHtml, tagPayloadFromHtml } from '../../view/editor/clipboard-f
 import { copySourceIdOf } from '../../view/editor/copy-text.ts'
 import { openCodeEdit } from '../../view/editor/code-body.ts'
 import type { AdjacentMove } from '../../view/editor/block-selection.ts'
-import { curBlock, S, selectionOwns, targetBlock, targetIdsOf, targetsOfThisCall } from './shared.ts'
+import { curBlock, idsOfThisCall, S, selectionOwns, targetBlock, targetIdsOf, targetsOfThisCall } from './shared.ts'
 
 /**
  * 块复制的多味载体（引用意图）：正文味给外部应用，HTML 载荷给本应用
@@ -53,9 +53,6 @@ const atEmbedIslandTop = (app: App): boolean => {
  * （多选菜单会把被右键的那一块灌进来——它命中的是选区）。
  * 显式目标在选区外 ⇒ 单块菜单（打开菜单时选区已被清掉，这条兜底不会误吞）。
  */
-const idsOfThisCall = (a: Record<string, unknown>, app: App): string[] | null =>
-  targetsOfThisCall(a, app)?.ids ?? null
-
 export const STRUCT_HANDLERS: Record<string, Handler> = {
   /* ---- 结构 ---- */
   'core.editor/split-block': (_a, app) => {
@@ -262,11 +259,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return true
   },
   'core.editor/insert-tag': (a, app) => {
-    if (!curBlock(app)) return false
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    if (!ids) return false
     const tag = S(a.tag, t('ui.arg.defaultTag'))
-    // 整件事在门面里一次做完：ensureTag（可能写森林）＋ 写当前块的归属。
-    // 标签标的是**整个块**，所以落点是当前块，与光标在块内哪儿无关。
-    app.insertTag(tag)
+    // 整件事在门面里一次做完：ensureTag（可能写森林）＋ 写目标块的归属。
+    // 标签标的是**整块**，目标集与其它块命令同一份判据（选区 / 跨块文字覆盖 / 单块）。
+    app.insertTag(tag, ids)
     return true
   },
   /**
@@ -394,11 +392,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    */
   'core.editor/cut-blocks': (a, app) => {
     /**
-     * 显式目标来自岛／菜单一类的调用面：那里的编辑器不一定是「活动编辑器」，
-     * 不能靠 `app.ed.clip.copySnapshot()` 的隐式选区。键位路径仍走选区快照。
+     * 剪切的落点与复制同一条判据：显式目标／块选区／跨块文字覆盖都给一组 id；
+     * 都没有才问编辑器自己的快照（光标塌缩态）。多选菜单会灌被右键那一块的
+     * blockId——它在选区里时按整组，不是只剪这一块。
      */
-    const id = S(a.blockId)
-    const snap = id ? { ids: [id] } : app.ed.clip.copySnapshot()
+    const ids = idsOfThisCall(a, app)
+    const snap = ids ? { ids } : app.ed.clip.copySnapshot()
     if (!snap) return false
     copyRefs(app, snap.ids, { move: true })
     app.confirmGrab(snap.ids, t('ui.toast.cutBlocks'))
@@ -413,7 +412,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
        */
       const tag = tagPayloadFromHtml(html)
       if (tag) {
-        app.pasteTag(app.ed.bsel.blockSelectionIds(), tag)
+        app.pasteTag(app.ed.selectionTargetIds(), tag)
         return
       }
       const r = app.ed.clip.pasteIntoSelection(refs, text, html, fromMd ? { force: 'markdown' } : undefined)

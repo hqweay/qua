@@ -4,30 +4,24 @@
  * 「这块是什么」用角色（`as-page` / `as-tag`），「这一块归在谁下面」用归属边
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
-import { canConvertBlockType, declaredFieldIds, displayNameOf, hasList, hasValue, styleBlockReason, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
+import { blockTypeOf, declaredFieldIds, displayNameOf, hasList, hasValue, styleBlockReason, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
 import { buildCopyHtml } from '../../view/editor/clipboard-flavor.ts'
 import { docModeActionAvailability, docModeUnavailableText } from '../retrieval/menu-shape.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
-import { curBlock, S, targetIdsOf } from './shared.ts'
+import { curBlock, idsOfThisCall, S, targetIdsOf } from './shared.ts'
 
 /**
  * 给一块挂标签（`id` 优先，名字回落）——单块与批量共用的唯一一份判据。
  * 批量时只在外面包一次撤销组；这里不关心「是不是批量」。
  */
 /**
- * AI 动作的目标集：显式 `targetIds` → 块选区 → 显式 `blockId`。
- * 三条都没有 ⇒ 空数组（调用方给「先选几块」的提示，不拿光标顶替）。
+ * AI 动作的目标集：与其它块命令同一条判据（显式目标 → 块选区 → 跨块文字覆盖 →
+ * 显式 `blockId`），只是不退回光标：三条都没有 ⇒ 空数组（调用方给「先选几块」的提示）。
  */
-const aiTargetIds = (a: Record<string, unknown>, app: App): string[] => {
-  const explicit = targetIdsOf(a.targetIds)
-  if (explicit.length > 0) return explicit
-  const selection = app.ed.bsel.blockSelectionIds()
-  if (selection.length > 0) return selection
-  const single = S(a.blockId)
-  return single !== '' ? [single] : []
-}
+const aiTargetIds = (a: Record<string, unknown>, app: App): string[] =>
+  idsOfThisCall(a, app, { caret: false }) ?? []
 
 /** 复制一枚标签引用；`withValues` 时只带这枚标签声明、源块有值的格 */
 const copyTagRef = (app: App, blockId: string, tagId: string, withValues: boolean): boolean => {
@@ -67,12 +61,12 @@ const addTagOne = (app: App, blockId: string, tagId: string, name: string): bool
 export const TAGS_HANDLERS: Record<string, Handler> = {
   /* ---- 角色 ---- */
   'core.block/as-page': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
-    return id ? app.addBlockRole(id, 'page') : false
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    return ids ? app.addBlockRole(ids, 'page') : false
   },
   'core.block/unpage': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
-    return id ? app.removeBlockRole(id, 'page') : false
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    return ids ? app.removeBlockRole(ids, 'page') : false
   },
   /**
    * 提取为页：标记 ＋ 搬到森林顶层 ＋ 原位置留下引用。
@@ -83,24 +77,24 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     return id ? app.extractToPage(id) : false
   },
   'core.block/as-tag': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
-    return id ? app.addBlockRole(id, 'tag') : false
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    return ids ? app.addBlockRole(ids, 'tag') : false
   },
   'core.block/untag': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
-    return id ? app.removeBlockRole(id, 'tag') : false
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    return ids ? app.removeBlockRole(ids, 'tag') : false
   },
   /** 设身份色：`color` 缺省/空串 ＝ 摘色（无颜色是合法态） */
   'core.block/set-color': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
-    if (!id) return false
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    if (!ids) return false
     const color = a.color === undefined || a.color === null ? null : S(a.color)
-    return app.setBlockColor(id, color)
+    return app.setBlockColor(ids, color)
   },
   /** 设正文染色范围：`self`/`member` 缺省＝不动，`''` 或 `'off'`＝关，`'line'`/`'tree'`＝开 */
   'core.block/set-dye': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
-    if (!id) return false
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    if (!ids) return false
     const parse = (v: unknown): 'line' | 'tree' | null | undefined => {
       if (v === undefined) return undefined
       if (v === 'line' || v === 'tree') return v
@@ -113,17 +107,17 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     // 显式传了非法值（非 undefined/已知字符串）时 parse 给 undefined，与「没传」同形；
     // 因此这里按「原键是否在场」区分，避免把坏值静默当成没传。
     if ((a.self !== undefined && self === undefined) || (a.member !== undefined && member === undefined)) return false
-    return app.setBlockDye(id, {
+    return app.setBlockDye(ids, {
       ...(self !== undefined ? { self } : {}),
       ...(member !== undefined ? { member } : {}),
     })
   },
   /** 设脸：`icon` 缺省/空串 ＝ 摘图标（回落角色默认） */
   'core.block/set-icon': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
-    if (!id) return false
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    if (!ids) return false
     const icon = a.icon === undefined || a.icon === null ? null : String(a.icon)
-    return app.setBlockIcon(id, icon)
+    return app.setBlockIcon(ids, icon)
   },
   /**
    * **用 AI 配图标**（单块与批量同一条命令）。
@@ -195,35 +189,35 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     return true
   },
   'core.block/set-type': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
+    const ids = idsOfThisCall(a, app, { allRows: true })
     const type = S(a.type)
-    if (!id || !type) return false
-    const b = app.ed.store.find(id)
-    if (!b || !canConvertBlockType(b)) return false
-    if (type === QUOTE_TYPE) return app.convertToQuote(id, S(a.variant, '') || undefined)
+    if (!ids || !type) return false
+    if (type === QUOTE_TYPE) return app.convertToQuote(ids, S(a.variant, '') || undefined)
     const lang = S(a.lang, '')
-    return app.setBlockType(id, type, lang === '' ? undefined : lang)
+    return app.setBlockType(ids, type, lang === '' ? undefined : lang)
   },
   /**
    * **行样式**（`_style`）：段落／项目符号／编号／标题。
    * 拒绝要说原因：有子块转段落是「p 叶子闸」，与「这块不能排版」不是一句话。
    */
   'core.block/set-style': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
+    const ids = idsOfThisCall(a, app, { allRows: true })
     const style = S(a.style)
-    if (!id || (style !== 'p' && style !== 'ul' && style !== 'ol' && style !== 'h')) return false
-    const b = app.ed.store.find(id)
-    if (!b) return false
-    const reason = styleBlockReason(b, style as BlockStyle)
-    if (reason === 'children') {
-      app.toast(t('ui.style.pWithChildren'), 'warn')
+    if (!ids || (style !== 'p' && style !== 'ul' && style !== 'ol' && style !== 'h')) return false
+    const cast = style as BlockStyle
+    const blocks = ids.map((id) => app.ed.store.find(id)).filter((b) => b !== undefined)
+    if (blocks.length === 0) return false
+    const usable = blocks.filter((b) => styleBlockReason(b, cast) === null)
+    if (usable.length === 0) {
+      const reason = styleBlockReason(blocks[0]!, cast)
+      if (reason === 'children') app.toast(t('ui.style.pWithChildren'), 'warn')
+      else if (reason !== null) app.toast(t('ui.style.cannotStyle'), 'warn')
       return false
     }
-    if (reason !== null) {
-      app.toast(t('ui.style.cannotStyle'), 'warn')
-      return false
-    }
-    return app.ed.setStyle(id, style as BlockStyle)
+    return app.ed.setStyle(
+      usable.map((b) => b.id),
+      cast,
+    )
   },
   /** 「转为文档（这一层）」：只写当前容器直接子块的 `_style`，一步撤销 */
   'core.block/to-document': (a, app) => {
@@ -273,24 +267,29 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
 
   /** 代码块的语言：只改 `_lang`，正文与骨架不动（未知语言由读侧按纯文本降级） */
   'core.block/set-lang': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
+    const ids = idsOfThisCall(a, app, { allRows: true })
     const lang = S(a.lang, '')
-    if (!id || !lang) return false
-    return app.setBlockType(id, CODE_TYPE, lang === 'plain' ? undefined : lang)
+    if (!ids || !lang) return false
+    const codeIds = ids.filter((id) => {
+      const b = app.ed.store.find(id)
+      return b !== undefined && blockTypeOf(b) === CODE_TYPE
+    })
+    if (codeIds.length === 0) return false
+    return app.setBlockType(codeIds, CODE_TYPE, lang === 'plain' ? undefined : lang)
   },
   /** 图片块的显示宽度（比例，`1`＝铺满）：拖把手松手写一次，块菜单也有几档 */
   'core.block/set-asset-width': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
+    const ids = idsOfThisCall(a, app, { allRows: true })
     const w = typeof a.width === 'number' ? a.width : Number(S(a.width, ''))
-    if (!id || !Number.isFinite(w)) return false
-    return app.setAssetWidth(id, w)
+    if (!ids || !Number.isFinite(w)) return false
+    return app.setAssetWidth(ids, w)
   },
   /** 图片块的对齐（`l`／`c`／`r`）：只在窄于铺满时看得出来 */
   'core.block/set-asset-align': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
+    const ids = idsOfThisCall(a, app, { allRows: true })
     const align = S(a.align, '')
-    if (!id || (align !== 'l' && align !== 'c' && align !== 'r')) return false
-    return app.setAssetAlign(id, align)
+    if (!ids || (align !== 'l' && align !== 'c' && align !== 'r')) return false
+    return app.setAssetAlign(ids, align)
   },
   /** 识别图片里的文字：只读面板（计算与失败提示都在装配层） */
   'core.image/recognize-text': (a, app) => {
@@ -407,8 +406,10 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     app.pruneBelongs(childId)
     return true
   },
-  'core.editor/pick-tag': (_a, app) => {
-    app.showTagPicker()
+  'core.editor/pick-tag': (a, app) => {
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    if (!ids) return false
+    app.showTagPicker(ids)
     return true
   },
 }

@@ -28,6 +28,7 @@ import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../.
 import { canWriteText, DIVIDER_TYPE, isJournalBlock, isPropDefBlock, type ParsedBlock } from '../../core/index.ts'
 import { offsetAtPoint, txContentRect } from './hit-paint.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
+import { domCaretAt } from './code-body.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
 import { caretTargetOf, rowHitByY, rowHitById } from './row-hit.ts'
@@ -477,8 +478,8 @@ export interface EditorBridge {
    * 返回是否接管：false 时这一键仍是原生的逐字符移动。
    */
   moveHorizontalCaret: (dir: -1 | 1) => boolean
-  /** 块选区里的根 id（粘标签时作为目标集；没有选区返回空） */
-  blockSelectionIds: () => string[]
+  /** 选区作为动作目标（块选区 → 跨块文字覆盖的可见块）；没有选区返回空 */
+  selectionTargetIds: () => string[]
   /**
    * **左键点块标**＝ 聚焦/zoom。
    * ⚠️ 与 `onBlockMenu` 分开：「左键聚焦、右键菜单」，
@@ -989,14 +990,15 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   on(c, 'paste', (e: ClipboardEvent) => {
     /**
      * 标签引用先分流：它是「把这枚标签挂到块上」，不是往正文里贴一段字。
-     * 目标集两档同源——块选区优先，否则光标所在块；没有目标也让装配层给一句实话。
+     * 目标集与所有块命令同一份判据（块选区 → 跨块文字覆盖）→ 都没有才落到光标块。
      */
     const tag = tagPayloadFromHtml(e.clipboardData?.getData('text/html') ?? '')
     if (tag) {
       if (tagPasteInTextTarget(e)) return
       e.preventDefault()
       br.syncSel()
-      const ids = br.hasBlockSelection() ? br.blockSelectionIds() : (() => {
+      const selected = br.selectionTargetIds()
+      const ids = selected.length > 0 ? selected : (() => {
         const t = br.pasteTarget()
         return t ? [t.blockId] : []
       })()
@@ -1544,21 +1546,27 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * ⚠️ **为什么不自己画一份**：选区这一层问的是「这段字怎么办」，复制/剪切/
      *    查询/朗读/系统服务平台都有；自绘一份只会在划选气泡旁边**重复一遍剪贴板**。
      *    气泡回答的是「这段字变什么样」（格式），两者不是同一个问题。
+     *    块级动作仍可从 Esc 转成块选区，或右键块标/gutter 打开块菜单（那里会保留
+     *    跨块覆盖目标，不把选区冲成单块光标）。
      * ⚠️ 原生菜单里的「拷贝／剪切」走 Chromium 的编辑命令 ⇒ 本文件顶上那两个
      *    `copy`/`cut` 监听照常触发，行内原子投影与会话账一个字都不用改（实测已验）。
-     * ⚠️ 为什么按**几何**判而不按 `anchorNode`：选区可以跨行、跨原子，锚点在哪一块
-     *    不说明用户指的是哪一段；「点在不在选区里」正是浏览器判断「这次右键是选区的
-     *    还是新起一个光标」的那份判据。块标/原子/备注/露面不在选区矩形里，
-     *    所以它们照旧走各自的菜单，不会被这套判据顶掉。
+     * ⚠️ 为什么按**这一点落在哪个字**判而不按 `anchorNode`：选区可以跨行、跨原子，
+     *    锚点在哪一块不说明用户指的是哪一段；用 caret 节点＋`Range.isPointInRange`
+     *    问「这一点的字是不是选中的字」才是唯一判据。块标/原子/备注/露面不在选区字里，
+     *    所以它们照旧走各自的菜单，不会被这套判据顶掉（跨块选区的块盒 rect 不能当判据）。
      */
     {
       const textSel = document.getSelection()
       if (textSel && textSel.rangeCount > 0 && !textSel.isCollapsed) {
         const r = textSel.getRangeAt(0)
-        const inSel = Array.from(r.getClientRects()).some(
-          (box) => e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom,
-        )
-        if (inSel) return
+        /**
+         * 判据落在「这一点的字是不是选区的字」而不是 `Range.getClientRects()`：
+         * 跨块选区的 client rects 里夹着**整行块盒**（宽等于行宽），拿矩形判会把
+         * 中间行的 gutter/块标也当成选区 ⇒ 右键块标弹的是系统文本菜单。
+         * 取该坐标的 caret 节点：文字节点且落在 Range 内 ⇒ 才是真选中的字。
+         */
+        const at = domCaretAt(e.clientX, e.clientY)
+        if (at && at.node.nodeType === Node.TEXT_NODE && r.isPointInRange(at.node, at.offset)) return
       }
     }
     e.preventDefault()

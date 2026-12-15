@@ -107,6 +107,37 @@ test('memberRows：纯行内成员（只有引用锚文本）按呈现摘要可�
   assert.equal(empty.filter((r) => r.group === 'retrieval/1-instance').length, 1, '空查询也列纯行内成员')
 })
 
+test('memberRows：成员口径与成员栏同一份——归属边成员与下级标签的成员都算，纯页面锚点照样读得到', () => {
+  const page = mkBlock('')
+  page.props = { _aliases: ['看番记录'], _lists: ['page'] }
+  const byBelongs = mkBlock('第二话')
+  byBelongs.props = { _belongsTo: [page.id] }
+  const byTag = mkBlock('')
+  writeBlockContent(byTag, textRuns('第一话'))
+  byTag.props = { _tags: [page.id] }
+  const stray = mkBlock('第三话')
+  blocks = [page, byBelongs, byTag, stray]
+  const rows = memberRows({ tagId: page.id, name: '看番记录' }, '', deps(null))
+  const labels = rows.filter((r) => r.group === 'retrieval/1-instance').map((r) => r.label)
+  assert.ok(labels.some((l) => l.includes('第一话')), '打了标（指着页面 id）的块算成员')
+  assert.ok(labels.some((l) => l.includes('第二话')), '声明归属到这张页的块算成员（成员栏同一口径）')
+  assert.ok(!labels.some((l) => l.includes('第三话')), '无任何边的块不算成员')
+
+  // 下级标签的成员：子标签打标的块在父锚点下也要出现（算作）
+  const parent = mkBlock('')
+  parent.props = { _aliases: ['玩具'], _lists: ['tag'] }
+  const child = mkBlock('')
+  child.props = { _aliases: ['手办'], _lists: ['tag'], _belongsTo: [parent.id] }
+  const kidMember = mkBlock('限定手办')
+  kidMember.props = { _tags: [child.id] }
+  blocks = [parent, child, kidMember]
+  const kidRows = memberRows({ tagId: parent.id, name: '玩具' }, '', deps(null))
+  assert.ok(
+    kidRows.some((r) => r.label.includes('限定手办')),
+    `下级标签的成员应算进父锚点：${JSON.stringify(kidRows.map((r) => r.label))}`,
+  )
+})
+
 test('memberRows：没有 tagId（标签还没建）⇒ 只有新建行', () => {
   blocks = forest()
   const rows = memberRows({ name: '玩具' }, 'switch', deps(null))

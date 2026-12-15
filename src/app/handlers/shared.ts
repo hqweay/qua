@@ -6,7 +6,7 @@
  *   88 个 handler 会被数两遍。合并只留 `handlers.ts` 一处。
  */
 import type { App } from '../../core/infra/ports.ts'
-import type { MountHost, ViewOwnerRef } from '../../core/index.ts'
+import { selectionTargetsOf, type MountHost, type ViewOwnerRef } from '../../core/index.ts'
 
 export const S = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d)
 
@@ -43,11 +43,8 @@ export function targetBlock(a: Record<string, unknown>, app: App): string | null
  * （多选菜单会把被右键的那一块灌进来——它命中的是选区）。
  * 显式目标在选区外 ⇒ 单块菜单（打开菜单时选区已被清掉，这条兜底不会误吞）。
  */
-export const selectionOwns = (a: Record<string, unknown>, app: App): boolean => {
-  if (!app.ed.bsel.hasBlockSelection()) return false
-  const explicit = S(a.blockId)
-  return explicit === '' || app.ed.bsel.inBlockSelection(explicit)
-}
+export const selectionOwns = (a: Record<string, unknown>, app: App): boolean =>
+  selectionTargetsOf(app.ed.bsel, S(a.blockId)) !== null
 
 export type CallTargets = { ids: string[]; from: 'explicit' | 'selection' | 'text' | 'single' }
 
@@ -71,18 +68,12 @@ export type CallTargets = { ids: string[]; from: 'explicit' | 'selection' | 'tex
 export const targetsOfThisCall = (
   a: Record<string, unknown>,
   app: App,
-  opts?: { caret?: boolean; textCoverage?: boolean },
+  opts?: { caret?: boolean; textCoverage?: boolean; allRows?: boolean },
 ): CallTargets | null => {
   const explicit = targetIdsOf(a.targetIds)
   if (explicit.length > 0) return { ids: explicit, from: 'explicit' }
-  if (selectionOwns(a, app)) {
-    const sel = app.ed.bsel.selectedRootIds()
-    return sel.length > 0 ? { ids: sel, from: 'selection' } : null
-  }
-  if (opts?.textCoverage !== false) {
-    const covered = app.ed.bsel.textCoverageIds()
-    if (covered.length > 0) return { ids: covered, from: 'text' }
-  }
+  const grouped = selectionTargetsOf(app.ed.bsel, S(a.blockId), opts)
+  if (grouped) return grouped
   if (opts?.caret === false) {
     const one = S(a.blockId)
     return one === '' ? null : { ids: [one], from: 'single' }
@@ -90,6 +81,13 @@ export const targetsOfThisCall = (
   const id = targetBlock(a, app)
   return id ? { ids: [id], from: 'single' } : null
 }
+
+/** 这一次调用作用在哪几块（没有目标 ⇒ null）；命令 handler 只认这一条 */
+export const idsOfThisCall = (
+  a: Record<string, unknown>,
+  app: App,
+  opts?: { caret?: boolean; textCoverage?: boolean; allRows?: boolean },
+): string[] | null => targetsOfThisCall(a, app, opts)?.ids ?? null
 
 /**
  * 命令参数里的**拥有者**（`owner`）。

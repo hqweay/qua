@@ -19,7 +19,10 @@ import {
   displayNameOf,
   findInForest,
   hasIdentity,
+  hasList,
+  iconOf,
   normalizeAlias,
+  pureListOf,
   summaryText,
   primaryAliasOf,
   tagIdsOf,
@@ -30,8 +33,9 @@ import {
 import { resolveBindings } from '../../core/infra/bindings.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
-import { matchedNameOf } from '../../core/search/match-source.ts'
+import { exactNameHit, matchedNameOf } from '../../core/search/match-source.ts'
 import { markNameParts } from '../../core/search/query.ts'
+import { matchScore } from '../../core/search/pinyin-match.ts'
 import { rowsFromBindings, type Row } from '../../ui/overlay/layers.ts'
 import { createTagChoice } from './name-choice.ts'
 // 第二段（成员搜索）的判据住在 `member-rows.ts`（纯函数，可单测）；这里只取成员上限常量，
@@ -209,6 +213,55 @@ function instanceRows(tags: readonly Block[], want: string, deps: TriggerDeps): 
 // 判据住在 `member-rows.ts`（纯函数，可单测）；这里只转发装配层要用的形状。
 // （import／export 都在文件头，`tagRows` 不经过它——成员搜索由装配层直接问 member-rows。）
 
+/**
+ * `#` 域的纯页面行：名字命中时才提前（空查询不倒页面——那不是类别清单，是对象清单）。
+ * 行按身份画（页面图标），hint 明说「选中将成为标签」：在本域里用它即声明类别身份，
+ * 晋升在落点同一笔事务里完成（`pick.promote`），`⌥`/`⇧` 与真标签行同一律。
+ * 返回的 `exact` 表示查询词逐字/拼音全称就是这张页的名字——此时不再给「新建标签」行
+ * （那是同一目标的第二张脸，留着只会让人对着「新建」犹豫）。
+ */
+function pageTagRows(query: string, deps: TriggerDeps): { rows: Row[]; exact: boolean } {
+  const want = normalizeAlias(query)
+  if (want === '') return { rows: [], exact: false }
+  const raw = query.trim()
+  const hits: { row: Row; exactAddr: boolean; score: number; i: number }[] = []
+  let exact = false
+  let i = 0
+  walkForest(deps.forest(), (b) => {
+    if (pureListOf(b) !== 'page') return
+    const named = matchedNameOf(b, raw)
+    if (!named) return
+    const canonical = primaryAliasOf(b) || displayNameOf(b).trim()
+    const shown = named.isPrimary ? canonical : named.text
+    const exactAddr = exactNameHit(b, raw)
+    if (exactAddr) exact = true
+    const pathHint = addressesOf(b).find((a) => a.includes('/')) ?? ''
+    hits.push({
+      exactAddr,
+      score: matchScore(named.text, raw) ?? 0,
+      i: i++,
+      row: {
+        id: `retrieval/pageTag/${b.id}`,
+        label: `#${shown}`,
+        parts: [{ text: '#' }, ...markNameParts(shown, raw)],
+        hint: [t('ui.retrieval.pageAsTagHint'), pathHint].filter(Boolean).join(' · '),
+        icon: iconOf(b) ?? 'lucide:file',
+        group: 'retrieval/2-page',
+        keyHint: deps.shortcutHint,
+        pick: {
+          kind: 'tag',
+          id: b.id,
+          name: canonical,
+          promote: true,
+          ...(named.isPrimary ? {} : { anchor: named.text }),
+        },
+      },
+    })
+  })
+  hits.sort((a, b) => Number(b.exactAddr) - Number(a.exactAddr) || b.score - a.score || a.i - b.i)
+  return { rows: hits.slice(0, INSTANCE_CAP).map((h) => h.row), exact }
+}
+
 function tagRows(query: string, deps: TriggerDeps): Row[] {
   const forest = deps.forest()
   // 候选、排序、新建行的口径和「插入标签」浮层只有一份（行形状仍由各自决定）
@@ -223,7 +276,18 @@ function tagRows(query: string, deps: TriggerDeps): Row[] {
     createLabel: (name) => t('ui.retrieval.newTag', { name }),
     createHint: (page) => (page ? t('ui.tagPicker.reuseHint') : t('ui.retrieval.newTagHint')),
   })
-  return [...instanceRows(choice.blocks, normalizeAlias(query), deps), ...choice.rows(query)]
+  const { rows: pageRows, exact: pageExact } = pageTagRows(query, deps)
+  // 兼位的标签行在组标题下也会被读成纯标签——hint 补一句两面（只补信息增量，主名命中本就不写）
+  const choiceRows = choice.rows(query).map((row) => {
+    const pick = row.pick
+    if (pick?.kind !== 'tag') return row
+    const b = choice.byId(pick.id)
+    if (!b || !hasList(b, 'page')) return row
+    return { ...row, hint: [row.hint, t('ui.retrieval.bothFacets')].filter(Boolean).join(' · ') }
+  })
+  const hits = choiceRows.filter((r) => r.pick?.kind !== 'newTag')
+  const create = pageExact ? [] : choiceRows.filter((r) => r.pick?.kind === 'newTag')
+  return [...instanceRows(choice.blocks, normalizeAlias(query), deps), ...hits, ...pageRows, ...create]
 }
 
 /* ------------------------------------------------------------ 触发表 */

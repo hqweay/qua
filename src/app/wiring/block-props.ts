@@ -69,10 +69,11 @@ import {
   type Block,
   type DyeConfig,
   type DyePatch,
+  type Sel,
 } from '../../core/index.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { App } from '../../core/infra/ports.ts'
+import type { App, BlockTarget } from '../../core/infra/ports.ts'
 import { Layers, MENU_WIDTHS, type Row } from '../../ui/overlay/layers.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import { repaintBlockInLiveEditors } from '../../view/editor/editor.ts'
@@ -130,7 +131,7 @@ export function setupBlockProps(deps: BlockPropsDeps) {
 function writeProps(blockId: string, mutate: () => void): void {
   const sel = getEd().sel
   const r = txRun((tx) => tx.patch(blockId, mutate), getMainEd())
-  blocks.record(r.undo, sel, 'other', Date.now())
+  recordBlockUndo(r.undo, sel)
   // 行自己：别名头 / 身份图标 / 类型外观 / gutter 标记都在这一行的 DOM 里
   repaintBlock(blockId)
   // 汇总是**子块状态的函数**：这一块改了，画着它的行（祖先 / 沿引用的宿主）都过期了
@@ -139,6 +140,43 @@ function writeProps(blockId: string, mutate: () => void): void {
   scheduleDrawer()
   scheduleSave()
   scheduleBadge()
+}
+
+function recordBlockUndo(u: UndoCapture, sel: Sel | null): void {
+  if (!getEd().absorbGroupedCapture(u)) blocks.record(u, sel, 'other', Date.now())
+}
+
+/** 单块与多选是同一件事的两种规模：目标统一归一成去重的非空 id 列表 */
+const targetIdsOf = (target: BlockTarget): string[] =>
+  typeof target === 'string' ? (target === '' ? [] : [target]) : [...new Set(target.filter((id) => id !== ''))]
+
+/**
+ * **一批块的写：一笔事务、一步撤销、一次收尾**。
+ *
+ * 单块操作也走它（列表长度为 1）：`writeProps` 是历史给单块留下的形状，而类型转换／
+ * 样式这些会出现在多选菜单里的动作必须把整批放进同一笔，不然一次多选会拆成 N 步撤销。
+ * `edit` 只在真要改这一块时才调 `tx.patch`／`tx.insert`，返回 false 的块既不产 op 也不重画。
+ */
+function commitBlockEdits(ids: readonly string[], edit: (tx: KbTx, b: Block) => boolean): string[] {
+  const unique = [...new Set(ids)].filter((id) => id !== '')
+  if (unique.length === 0) return []
+  const sel = getEd().sel
+  const changed: string[] = []
+  const r = txRun((tx) => {
+    for (const id of unique) {
+      const b = findInForest(ws.blocks, id)
+      if (!b) continue
+      if (edit(tx, b)) changed.push(id)
+    }
+  }, getMainEd())
+  if (changed.length === 0) return []
+  recordBlockUndo(r.undo, sel)
+  for (const id of changed) repaintBlock(id)
+  repaintRollupDependents(changed)
+  scheduleDrawer()
+  scheduleSave()
+  scheduleBadge()
+  return changed
 }
 
 /**
@@ -199,36 +237,56 @@ function blockName(b: Block): string {
  *    两个块共用一个地址 ⇒ 永远只能找到一个，另一个再也引用不到。
  *    撞车时**拒绝，一个字节都不写**——与改名同一套口径，只是入口不同。
  */
-function addBlockRole(blockId: string, role: 'page' | 'tag'): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b || hasList(b, role)) return false
-  let name = primaryAliasOf(b).trim()
-  if (name === '') {
-    const text = plainText(b.content).trim()
-    if (text !== '') {
-      name = text
-    } else if (role === 'tag') {
-      // 标签的价值就是名字（`#未命名-abc` 没有意义），但拒绝不该是死路：
-      // 起名是下一步，所以直接把别名编辑器打开、把光标放进输入框。
-      toast(t('ui.toast.roleNeedName'), 'warn')
-      openBlockConfig(b.id, { autofocus: true })
-      return false
-    } else {
-      name = untitledAliasOf(b)
+function addBlockRole(target: BlockTarget, role: 'page' | 'tag'): boolean {
+  const ids = targetIdsOf(target)
+  if (ids.length === 0) return false
+  const added: { name: string }[] = []
+  let needNameId: string | null = null
+  let conflict: { name: string; where: string } | null = null
+  commitBlockEdits(ids, (tx, b) => {
+    if (hasList(b, role)) return false
+    let name = primaryAliasOf(b).trim()
+    if (name === '') {
+      const text = plainText(b.content).trim()
+      if (text !== '') {
+        name = text
+      } else if (role === 'tag') {
+        // 标签的价值就是名字（`#未命名-abc` 没有意义），但拒绝不该是死路：
+        // 起名是下一步，所以直接把别名编辑器打开、把光标放进输入框。
+        needNameId ??= b.id
+        return false
+      } else {
+        name = untitledAliasOf(b)
+      }
+      // 逐块检查时前一块已在本事务里写入别名 ⇒ 同名冲突在批内也被看见
+      const claim = claimAlias(ws.blocks, b, name, true)
+      if (!claim.ok) {
+        conflict ??= { name, where: takenWhere(claim.conflict) }
+        return false
+      }
     }
-    const claim = claimAlias(ws.blocks, b, name, true)
-    if (!claim.ok) {
-      toast(t('ui.toast.nameTaken', { name, where: takenWhere(claim.conflict) }), 'warn')
-      return false
-    }
-  }
-  writeProps(blockId, () => {
-    if (primaryAliasOf(b).trim() === '') addAlias(b, name)
-    addList(b, role)
-    // 第一次获得身份 ⇒ 行头默认显示名字；用户显式设过的显示模式不动
-    if (prop(b, DISPLAY_PROP) === undefined) b.props = { ...(b.props ?? {}), [DISPLAY_PROP]: 'alias' }
+    tx.patch(b.id, (x) => {
+      if (primaryAliasOf(x).trim() === '') addAlias(x, name)
+      addList(x, role)
+      // 第一次获得身份 ⇒ 行头默认显示名字；用户显式设过的显示模式不动
+      if (prop(x, DISPLAY_PROP) === undefined) x.props = { ...(x.props ?? {}), [DISPLAY_PROP]: 'alias' }
+    })
+    added.push({ name })
+    return true
   })
-  toast(t(role === 'page' ? 'ui.toast.pageRoleAdded' : 'ui.toast.tagRoleAdded', { name: blockName(b) }))
+  if (needNameId) {
+    toast(t('ui.toast.roleNeedName'), 'warn')
+    openBlockConfig(needNameId, { autofocus: true })
+  }
+  if (conflict) toast(t('ui.toast.nameTaken', conflict), 'warn')
+  if (added.length === 0) return false
+  if (ids.length === 1 && added.length === 1 && !needNameId && !conflict) {
+    toast(t(role === 'page' ? 'ui.toast.pageRoleAdded' : 'ui.toast.tagRoleAdded', { name: added[0]!.name }))
+  } else {
+    toast(
+      t(role === 'page' ? 'ui.toast.pageRoleAddedMany' : 'ui.toast.tagRoleAddedMany', { n: added.length }),
+    )
+  }
   return true
 }
 
@@ -236,24 +294,32 @@ function addBlockRole(blockId: string, role: 'page' | 'tag'): boolean {
  * **设身份色**（`_color`，色板封闭集）：空串/`null` ＝ 摘色——「无颜色」是合法态，
  * 摘色回落中性，不是错误。色板外的值不写（值域由判据登记表把守）。
  */
-function setBlockColor(blockId: string, color: string | null): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b) return false
+function setBlockColor(target: BlockTarget, color: string | null): boolean {
+  const ids = targetIdsOf(target)
   const value = color?.trim() ?? ''
   if (value !== '' && !isColorValue(value)) return false
-  const prev = dyeConfigOf(b)
-  writeProps(blockId, () => {
-    const props = { ...(b.props ?? {}) }
-    if (value === '') {
-      delete props[COLOR_PROP]
-      // 无色 ⇒ 染色范围一起清掉，不留半截状态（与选择器「无色行消失」同一口径）
-      delete props[DYE_PROP]
-    } else props[COLOR_PROP] = value
-    // 属性袋不留空壳（与摘标签同一口径）
-    if (Object.keys(props).length === 0) delete b.props
-    else b.props = props
+  const prev = new Map<string, DyeConfig>()
+  const changed = commitBlockEdits(ids, (tx, b) => {
+    prev.set(b.id, dyeConfigOf(b))
+    tx.patch(b.id, (x) => {
+      const props = { ...(x.props ?? {}) }
+      if (value === '') {
+        delete props[COLOR_PROP]
+        // 无色 ⇒ 染色范围一起清掉，不留半截状态（与选择器「无色行消失」同一口径）
+        delete props[DYE_PROP]
+      } else props[COLOR_PROP] = value
+      // 属性袋不留空壳（与摘标签同一口径）
+      if (Object.keys(props).length === 0) delete x.props
+      else x.props = props
+    })
+    return true
   })
-  repaintDyeDependents(blockId, prev, value === '' ? {} : dyeConfigOf(b))
+  if (changed.length === 0) return false
+  for (const id of changed) {
+    const b = findInForest(ws.blocks, id)
+    if (!b) continue
+    repaintDyeDependents(id, prev.get(id) ?? {}, value === '' ? {} : dyeConfigOf(b))
+  }
   return true
 }
 
@@ -340,49 +406,60 @@ function repaintDyeDependents(sourceId: string, prev: DyeConfig, next: DyeConfig
  * 不要求当前是标签：关系只在被当标签用时生效，提前配置不丢（块以后可成为标签）。
  * 没真的改动 ⇒ 不产事务（与 set-color 的幂等摘色同口径）。
  */
-function setBlockDye(blockId: string, patch: DyePatch): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b) return false
-  const cur = dyeConfigOf(b)
-  const next: DyeConfig = { ...cur }
-  for (const key of ['self', 'member'] as const) {
-    const v = patch[key]
-    if (v === undefined) continue
-    if (v === null) delete next[key]
-    else if (isDyeScope(v)) next[key] = v
-    else return false
-  }
-  if (next.self === cur.self && next.member === cur.member) return false
-  const prev = cur
-  writeProps(blockId, () => {
-    const props = { ...(b.props ?? {}) }
-    if (next.self === undefined && next.member === undefined) delete props[DYE_PROP]
-    else {
-      props[DYE_PROP] = {
-        ...(next.self !== undefined ? { self: next.self } : {}),
-        ...(next.member !== undefined ? { member: next.member } : {}),
-      }
+function setBlockDye(target: BlockTarget, patch: DyePatch): boolean {
+  const ids = targetIdsOf(target)
+  if (patch.self !== undefined && patch.self !== null && !isDyeScope(patch.self)) return false
+  if (patch.member !== undefined && patch.member !== null && !isDyeScope(patch.member)) return false
+  const prevs = new Map<string, { prev: DyeConfig; next: DyeConfig }>()
+  const changed = commitBlockEdits(ids, (tx, b) => {
+    const prev = dyeConfigOf(b)
+    const next: DyeConfig = { ...prev }
+    for (const key of ['self', 'member'] as const) {
+      const v = patch[key]
+      if (v === undefined) continue
+      if (v === null) delete next[key]
+      else next[key] = v
     }
-    if (Object.keys(props).length === 0) delete b.props
-    else b.props = props
+    if (next.self === prev.self && next.member === prev.member) return false
+    prevs.set(b.id, { prev, next })
+    tx.patch(b.id, (x) => {
+      const props = { ...(x.props ?? {}) }
+      if (next.self === undefined && next.member === undefined) delete props[DYE_PROP]
+      else {
+        props[DYE_PROP] = {
+          ...(next.self !== undefined ? { self: next.self } : {}),
+          ...(next.member !== undefined ? { member: next.member } : {}),
+        }
+      }
+      if (Object.keys(props).length === 0) delete x.props
+      else x.props = props
+    })
+    return true
   })
-  repaintDyeDependents(blockId, prev, next)
+  if (changed.length === 0) return false
+  for (const id of changed) {
+    const p = prevs.get(id)
+    if (p) repaintDyeDependents(id, p.prev, p.next)
+  }
   return true
 }
 
 /** 设脸（`_icon`）：空串/`null` ＝ 摘（回落角色默认）；值域宽松（lucide 名或字面文本） */
-function setBlockIcon(blockId: string, icon: string | null): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b) return false
+function setBlockIcon(target: BlockTarget, icon: string | null): boolean {
+  const ids = targetIdsOf(target)
   const value = icon?.trim() ?? ''
-  writeProps(blockId, () => {
-    const props = { ...(b.props ?? {}) }
-    if (value === '') delete props[ICON_PROP]
-    else props[ICON_PROP] = value
-    if (Object.keys(props).length === 0) delete b.props
-    else b.props = props
-  })
-  return true
+  return (
+    commitBlockEdits(ids, (tx, b) => {
+      tx.patch(b.id, (x) => {
+        const props = { ...(x.props ?? {}) }
+        if (value === '') delete props[ICON_PROP]
+        else props[ICON_PROP] = value
+        if (Object.keys(props).length === 0) delete x.props
+        else x.props = props
+      })
+      return true
+    }).length > 0
+  )
 }
 
 /**
@@ -390,22 +467,29 @@ function setBlockIcon(blockId: string, icon: string | null): boolean {
  * 值域是类型表的记录 id（开放）；「存在且未删」的闸在命令层，这里只写。
  * 与设脸同一条写路径（属性写＋重画这一行），徽章当场跟着变。
  */
-function setCalloutVariant(blockId: string, variant: string): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b || blockTypeOf(b) !== QUOTE_TYPE) return false
-  // 与盘上的值比（不做规范化）：未知 id 也该能被换掉，而不是被当成缺省而静默早退
-  const current = prop<string>(b, CALLOUT_PROP) || DEFAULT_CALLOUT
-  if (current === variant) return false
-  writeProps(blockId, () => {
-    const props = { ...(b.props ?? {}) }
-    if (variant === DEFAULT_CALLOUT) delete props[CALLOUT_PROP]
-    else props[CALLOUT_PROP] = variant
-    if (Object.keys(props).length === 0) delete b.props
-    else b.props = props
+function setCalloutVariant(target: BlockTarget, variant: string): boolean {
+  const ids = targetIdsOf(target)
+  const changed = commitBlockEdits(ids, (tx, b) => {
+    if (blockTypeOf(b) !== QUOTE_TYPE) return false
+    // 与盘上的值比（不做规范化）：未知 id 也该能被换掉，而不是被当成缺省而静默早退
+    const current = prop<string>(b, CALLOUT_PROP) || DEFAULT_CALLOUT
+    if (current === variant) return false
+    tx.patch(b.id, (x) => {
+      const props = { ...(x.props ?? {}) }
+      if (variant === DEFAULT_CALLOUT) delete props[CALLOUT_PROP]
+      else props[CALLOUT_PROP] = variant
+      if (Object.keys(props).length === 0) delete x.props
+      else x.props = props
+    })
+    return true
   })
+  if (changed.length === 0) return false
   // 变体色是按最近祖先算到**每一行**上的（`data-quote`）：只重画抬头，子行会停在旧色
   // ⇒ 整组一起重画，竖线颜色才一起切。
-  for (const d of descendants(b)) repaintBlock(d.id)
+  for (const id of changed) {
+    const b = findInForest(ws.blocks, id)
+    if (b) for (const d of descendants(b)) repaintBlock(d.id)
+  }
   return true
 }
 
@@ -416,43 +500,85 @@ function setCalloutVariant(blockId: string, variant: string): boolean {
  * （落回「本块自有」），重新加进 `tag` 列表后声明与成员关系自动恢复。
  * ⚠️ 名字不跟着删：地址是身份，去掉露面不等于抹掉它是谁（要删名字走别名编辑器）。
  */
-function removeBlockRole(blockId: string, role: 'page' | 'tag'): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b || !hasList(b, role)) return false
-  const drop = (): void => {
-    writeProps(blockId, () => removeList(b, role))
-    toast(
-      t(role === 'page' ? 'ui.toast.pageRoleRemoved' : 'ui.toast.tagRoleRemoved', { name: blockName(b) }),
-      'info',
+function removeBlockRole(target: BlockTarget, role: 'page' | 'tag'): boolean {
+  const ids = targetIdsOf(target)
+  const blocks = ids
+    .map((id) => findInForest(ws.blocks, id))
+    .filter((b): b is Block => b !== undefined && hasList(b, role))
+  if (blocks.length === 0) return false
+  const drop = (targets: readonly Block[]): void => {
+    const changed = commitBlockEdits(
+      targets.map((b) => b.id),
+      (tx, b) => {
+        if (!hasList(b, role)) return false
+        tx.patch(b.id, (x) => removeList(x, role))
+        return true
+      },
     )
+    if (changed.length === 0) return
+    if (blocks.length === 1 && changed.length === 1) {
+      toast(
+        t(role === 'page' ? 'ui.toast.pageRoleRemoved' : 'ui.toast.tagRoleRemoved', { name: blockName(blocks[0]!) }),
+        'info',
+      )
+    } else {
+      toast(
+        t(role === 'page' ? 'ui.toast.pageRoleRemovedMany' : 'ui.toast.tagRoleRemovedMany', { n: changed.length }),
+        'info',
+      )
+    }
   }
   if (role === 'tag') {
-    const members = tagMemberIds(b.id, ws.blocks).size
-    const declarations = declaredFieldIds(b).length
-    if (members > 0 || declarations > 0) {
-      openMenu({
-        title: t('ui.role.removeTagTitle', { tag: blockName(b), members }),
-        width: MENU_WIDTHS.standard,
-        rows: [
-          {
-            id: 'role/remove',
-            label: t('ui.role.removeTagContinue'),
-            hint: declarations > 0 ? t('ui.role.declarations', { count: declarations }) : '',
-            group: 'role/1',
+    const risky = blocks.filter((b) => tagMemberIds(b.id, ws.blocks).size > 0 || declaredFieldIds(b).length > 0)
+    if (risky.length > 0) {
+      if (blocks.length === 1) {
+        const b = blocks[0]!
+        const members = tagMemberIds(b.id, ws.blocks).size
+        const declarations = declaredFieldIds(b).length
+        openMenu({
+          title: t('ui.role.removeTagTitle', { tag: blockName(b), members }),
+          width: MENU_WIDTHS.standard,
+          rows: [
+            {
+              id: 'role/remove',
+              label: t('ui.role.removeTagContinue'),
+              hint: declarations > 0 ? t('ui.role.declarations', { count: declarations }) : '',
+              group: 'role/1',
+            },
+            { id: 'role/cancel', label: t('ui.role.cancel'), group: 'role/2' },
+          ],
+          anchor: getEd().caretRect(),
+          searchable: false,
+          focusSearch: false,
+          onPick: (row) => {
+            if (row.id === 'role/remove') drop(blocks)
           },
-          { id: 'role/cancel', label: t('ui.role.cancel'), group: 'role/2' },
-        ],
-        anchor: getEd().caretRect(),
-        searchable: false,
-        focusSearch: false,
-        onPick: (row) => {
-          if (row.id === 'role/remove') drop()
-        },
-      })
+        })
+      } else {
+        openMenu({
+          title: t('ui.role.removeTagsTitle', { count: blocks.length }),
+          width: MENU_WIDTHS.standard,
+          rows: [
+            {
+              id: 'role/remove',
+              label: t('ui.role.removeTagContinue'),
+              hint: t('ui.role.removeTagsHint', { risky: risky.length }),
+              group: 'role/1',
+            },
+            { id: 'role/cancel', label: t('ui.role.cancel'), group: 'role/2' },
+          ],
+          anchor: getEd().caretRect(),
+          searchable: false,
+          focusSearch: false,
+          onPick: (row) => {
+            if (row.id === 'role/remove') drop(blocks)
+          },
+        })
+      }
       return true
     }
   }
-  drop()
+  drop(blocks)
   return true
 }
 
@@ -463,35 +589,41 @@ function removeBlockRole(blockId: string, role: 'page' | 'tag'): boolean {
  * 与「换语言选纯文本＝摘 `_lang`」同一条口径。步进取整到千分位，
  * 免得一次拖拽写出 0.7319999999 这种噪声值。
  */
-function setAssetWidth(blockId: string, w: number): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b || blockTypeOf(b) !== ASSET_TYPE) return false
+function setAssetWidth(target: BlockTarget, w: number): boolean {
   if (!Number.isFinite(w)) return false
   const next = Math.min(1, Math.max(MIN_ASSET_WIDTH, w))
-  if (Math.abs(next - assetWidthOf(b)) < 0.005) return false
-  writeProps(blockId, () => {
-    const props = { ...(b.props ?? {}) }
-    if (next >= 0.99) delete props[ASSET_W_PROP]
-    else props[ASSET_W_PROP] = Math.round(next * 1000) / 1000
-    if (Object.keys(props).length === 0) delete b.props
-    else b.props = props
-  })
-  return true
+  return (
+    commitBlockEdits(targetIdsOf(target), (tx, b) => {
+      if (blockTypeOf(b) !== ASSET_TYPE) return false
+      if (Math.abs(next - assetWidthOf(b)) < 0.005) return false
+      tx.patch(b.id, (x) => {
+        const props = { ...(x.props ?? {}) }
+        if (next >= 0.99) delete props[ASSET_W_PROP]
+        else props[ASSET_W_PROP] = Math.round(next * 1000) / 1000
+        if (Object.keys(props).length === 0) delete x.props
+        else x.props = props
+      })
+      return true
+    }).length > 0
+  )
 }
 
 /** **图片块的对齐**（`_align`）：只在窄于铺满时看得出来，所以缺键＝左、不落 `l` */
-function setAssetAlign(blockId: string, align: AssetAlign): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b || blockTypeOf(b) !== ASSET_TYPE) return false
-  if (assetAlignOf(b) === align) return false
-  writeProps(blockId, () => {
-    const props = { ...(b.props ?? {}) }
-    if (align === 'l') delete props[ASSET_ALIGN_PROP]
-    else props[ASSET_ALIGN_PROP] = align
-    if (Object.keys(props).length === 0) delete b.props
-    else b.props = props
-  })
-  return true
+function setAssetAlign(target: BlockTarget, align: AssetAlign): boolean {
+  return (
+    commitBlockEdits(targetIdsOf(target), (tx, b) => {
+      if (blockTypeOf(b) !== ASSET_TYPE) return false
+      if (assetAlignOf(b) === align) return false
+      tx.patch(b.id, (x) => {
+        const props = { ...(x.props ?? {}) }
+        if (align === 'l') delete props[ASSET_ALIGN_PROP]
+        else props[ASSET_ALIGN_PROP] = align
+        if (Object.keys(props).length === 0) delete x.props
+        else x.props = props
+      })
+      return true
+    }).length > 0
+  )
 }
 
 /**
@@ -500,9 +632,8 @@ function setAssetAlign(blockId: string, align: AssetAlign): boolean {
  * 一次属性写入就够：类型值住在块的属性袋里，撤销、落盘、重画都走同一条路。
  * 幂等检查放在写之前 —— 否则「设成它已经是的东西」也会占掉一格撤销。
  */
-function applyBlockType(blockId: string, typeId: string, lang?: string): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b || !canConvertBlockType(b)) return false
+function applyBlockTypeTx(tx: KbTx, b: Block, typeId: string, lang?: string): boolean {
+  if (!canConvertBlockType(b)) return false
   const nextLang = typeId === CODE_TYPE && lang ? lang.trim() : undefined
   if (blockTypeOf(b) === typeId && prop<string>(b, LANG_PROP) === nextLang) return false
   const wasCode = blockTypeOf(b) === CODE_TYPE
@@ -520,26 +651,26 @@ function applyBlockType(blockId: string, typeId: string, lang?: string): boolean
     const onlyMath = b.content.length === 1 && b.content[0]!.t === 'math' ? b.content[0]! : null
     if (b.content.length > 0 && !onlyMath) return false
     const source = onlyMath?.tex.trim() ?? ''
-    writeProps(blockId, () => {
-      setBlockType(b, typeId)
-      writeBlockContent(b, [])
-      const props = { ...(b.props ?? {}) }
+    tx.patch(b.id, (x) => {
+      setBlockType(x, typeId)
+      writeBlockContent(x, [])
+      const props = { ...(x.props ?? {}) }
       if (source === '') delete props[MATH_TEXT_PROP]
       else props[MATH_TEXT_PROP] = source
-      if (Object.keys(props).length === 0) delete b.props
-      else b.props = props
+      if (Object.keys(props).length === 0) delete x.props
+      else x.props = props
     })
     return true
   }
   if (wasMath && !willMath) {
     const source = mathBodyOf(b).trim()
-    writeProps(blockId, () => {
-      setBlockType(b, typeId)
-      const props = { ...(b.props ?? {}) }
+    tx.patch(b.id, (x) => {
+      setBlockType(x, typeId)
+      const props = { ...(x.props ?? {}) }
       delete props[MATH_TEXT_PROP]
-      if (Object.keys(props).length === 0) delete b.props
-      else b.props = props
-      writeBlockContent(b, [...b.content, ...(source === '' ? [] : [mathRunOf(source, false)])])
+      if (Object.keys(props).length === 0) delete x.props
+      else x.props = props
+      writeBlockContent(x, [...x.content, ...(source === '' ? [] : [mathRunOf(source, false)])])
     })
     return true
   }
@@ -556,15 +687,15 @@ function applyBlockType(blockId: string, typeId: string, lang?: string): boolean
   if (willAsset && assetOf(b) === '') {
     if (loneHash === null) return false
   }
-  writeProps(blockId, () => {
+  tx.patch(b.id, (x) => {
     /**
      * **行里那张图升成身体**：说明取它的文件名快照（行清空——图没有别的字）。
      * 反过来（图片块 → 正文）见下面那一支：图回到行里当一枚原子。
      */
     if (willAsset && !wasAsset) {
-      setBlockType(b, typeId)
-      writeBlockContent(b, loneRun?.label ? textRuns(loneRun.label) : [])
-      b.props = { ...(b.props ?? {}), [ASSET_PROP]: loneHash ?? assetOf(b) }
+      setBlockType(x, typeId)
+      writeBlockContent(x, loneRun?.label ? textRuns(loneRun.label) : [])
+      x.props = { ...(x.props ?? {}), [ASSET_PROP]: loneHash ?? assetOf(x) }
       return
     }
     /**
@@ -573,27 +704,27 @@ function applyBlockType(blockId: string, typeId: string, lang?: string): boolean
      * 而撤销一次才能救回来 —— 那是「换骨架」不该有的代价。
      */
     if (wasAsset && !willAsset) {
-      const hash = assetOf(b)
-      setBlockType(b, typeId)
-      if (hash !== '') writeBlockContent(b, [...b.content, { id: uuidv7Hex(), t: 'asset', asset: hash }])
+      const hash = assetOf(x)
+      setBlockType(x, typeId)
+      if (hash !== '') writeBlockContent(x, [...x.content, { id: uuidv7Hex(), t: 'asset', asset: hash }])
     } else if (!wasCode && willCode) {
       /**
        * **行文本与代码文档换家**（判定见 `CODE_TEXT_PROP`）：转成代码 ⇒ 这一行的字
        * 变成代码文档、标题留空；转回普通骨架 ⇒ 代码文档回到行上。
        * 不搬的话，两个方向各丢一次用户的字（正文留在被隐藏的槽里 / 文档留在没人读的属性里）。
        */
-      const line = plainText(b.content)
-      setBlockType(b, typeId)
+      const line = plainText(x.content)
+      setBlockType(x, typeId)
       if (line !== '') {
-        writeBlockContent(b, [])
-        b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: line }
+        writeBlockContent(x, [])
+        x.props = { ...(x.props ?? {}), [CODE_TEXT_PROP]: line }
       }
     } else if (wasCode && !willCode) {
-      const code = codeTextOf(b)
-      setBlockType(b, typeId)
-      if (code !== '') writeBlockContent(b, textRuns(code))
+      const code = codeTextOf(x)
+      setBlockType(x, typeId)
+      if (code !== '') writeBlockContent(x, textRuns(code))
     } else {
-      setBlockType(b, typeId)
+      setBlockType(x, typeId)
     }
     /**
      * **语言是「换掉」不是「加上」**：选「纯文本」＝把 `_lang` 摘掉，
@@ -604,14 +735,20 @@ function applyBlockType(blockId: string, typeId: string, lang?: string): boolean
      *    （表现为「点了纯文本，徽章还写着 Rust」）。
      */
     if (willCode) {
-      const props = { ...(b.props ?? {}) }
+      const props = { ...(x.props ?? {}) }
       if (nextLang) props[LANG_PROP] = nextLang
       else delete props[LANG_PROP]
-      if (Object.keys(props).length === 0) delete b.props
-      else b.props = props
+      if (Object.keys(props).length === 0) delete x.props
+      else x.props = props
     }
   })
   return true
+}
+
+function applyBlockType(target: BlockTarget, typeId: string, lang?: string): boolean {
+  return (
+    commitBlockEdits(targetIdsOf(target), (tx, b) => applyBlockTypeTx(tx, b, typeId, lang)).length > 0
+  )
 }
 
 
@@ -619,32 +756,28 @@ function applyBlockType(blockId: string, typeId: string, lang?: string): boolean
  * 把一块转成引述容器：原正文搬进首个子块（每行一块，可单独引用），抬头留空只画徽章。
  * 与 `applyBlockType` 分开是因为它要**插一个子块**，不是一次属性 patch 能表达的。
  */
-function convertToQuote(blockId: string, variant?: string): boolean {
-  const b = findInForest(ws.blocks, blockId)
-  if (!b || !canConvertBlockType(b) || blockTypeOf(b) === QUOTE_TYPE) return false
-  /**
-   * 代码块的正文在身体（`_code`），`content` 只是标题。换骨架会清掉 `_code`
-   * （参数只对原骨架有意义），所以搬进首行前要按来源选对那一格——否则
-   * 一次「转为引文」会把整段代码静默丢掉，撤销之外没有读路径能找回来。
-   */
-  const carried = blockTypeOf(b) === CODE_TYPE ? codeTextOf(b) : plainText(b.content)
-  const sel = getEd().sel
-  const r = txRun((tx) => {
-    tx.patch(blockId, (x) => {
-      setBlockType(x, QUOTE_TYPE)
-      writeBlockContent(x, [])
-      if (variant) x.props = { ...(x.props ?? {}), [CALLOUT_PROP]: variant }
-    })
-    const line = mkBlock(carried === '' ? [] : textRuns(carried))
-    tx.insert(line, blockId, 0)
-  }, getMainEd())
-  blocks.record(r.undo, sel, 'other', Date.now())
-  repaintBlock(blockId)
-  scheduleDrawer()
-  scheduleSave()
-  scheduleBadge()
-  return true
+function convertToQuote(target: BlockTarget, variant?: string): boolean {
+  return (
+    commitBlockEdits(targetIdsOf(target), (tx, b) => {
+      if (!canConvertBlockType(b) || blockTypeOf(b) === QUOTE_TYPE) return false
+      /**
+       * 代码块的正文在身体（`_code`），`content` 只是标题。换骨架会清掉 `_code`
+       * （参数只对原骨架有意义），所以搬进首行前要按来源选对那一格——否则
+       * 一次「转为引文」会把整段代码静默丢掉，撤销之外没有读路径能找回来。
+       */
+      const carried = blockTypeOf(b) === CODE_TYPE ? codeTextOf(b) : plainText(b.content)
+      tx.patch(b.id, (x) => {
+        setBlockType(x, QUOTE_TYPE)
+        writeBlockContent(x, [])
+        if (variant) x.props = { ...(x.props ?? {}), [CALLOUT_PROP]: variant }
+      })
+      const line = mkBlock(carried === '' ? [] : textRuns(carried))
+      tx.insert(line, b.id, 0)
+      return true
+    }).length > 0
+  )
 }
+
 /**
  * `ref` 值的显示名（块下属性行用）。与属性面板同一条兜底：
  * 目标没了就说「已删除」，不把 32 位 id 露给用户。

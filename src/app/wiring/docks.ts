@@ -34,6 +34,7 @@ import {
   pruneEphemeralWindows,
   uuidv7Hex,
   type DerivedCardId,
+  type Block,
   type DockEntry,
   type DockTab,
   type OpenAction,
@@ -137,6 +138,8 @@ export type DocksDeps = {
    * 直接建卡会得到只有根行的一列。整库模式同步 `then`。
    */
   ensureDoc: (ids: readonly string[], then: () => void) => void
+  /** 画屏前装齐宿主的派生栏；`null` ＝ 已经齐了（同步提交） */
+  warmDerived: (hosts: readonly Block[]) => Promise<void> | null
 }
 
 /** 卡片落点：插到哪一张之前/之后；`null` ＝ 末尾 */
@@ -483,6 +486,8 @@ export function setupDocks(deps: DocksDeps) {
    * pin 的缺省由**进入动作**决定（`pinDefaultFor`）：拖进来＝钉住（常驻），
    * 打开来看＝重启即清。组件块是家具，两种入口都常驻。
    */
+  let openWindowSeq = 0
+
   function openWindow(side: 'left' | 'right', blockId: string, action: WindowEntryAction = 'view', at?: CardDrop, solo?: boolean): void {
     if (!findInForest(deps.getWs().blocks, blockId)) return
     // 裸块先补子树：窗口卡里是那一块的真实编辑器，children 空着就只剩根行
@@ -490,6 +495,21 @@ export function setupDocks(deps: DocksDeps) {
       deps.ensureDoc([blockId], whenDocLoaded(deps.kb, blockId, () => openWindow(side, blockId, action, at, solo)))
       return
     }
+    const block = kb.get(blockId)
+    if (!block) return
+    const seq = ++openWindowSeq
+    const wait = deps.warmDerived([block])
+    if (wait === null) {
+      openWindowNow(side, blockId, action, at, solo)
+      return
+    }
+    void wait.then(() => {
+      if (seq === openWindowSeq) openWindowNow(side, blockId, action, at, solo)
+    })
+  }
+
+  function openWindowNow(side: 'left' | 'right', blockId: string, action: WindowEntryAction, at?: CardDrop, solo?: boolean): void {
+    if (!findInForest(deps.getWs().blocks, blockId)) return
     const dock = deps.prefs().dock
     const other = side === 'left' ? 'right' : 'left'
     const entry: DockEntry = { kind: 'block', block: blockId }

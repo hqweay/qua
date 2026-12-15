@@ -173,7 +173,7 @@ export class PreviewPane {
     const ed = this.component?.ed
     const id = this.deps.targetId()
     if (!ed || id === '') return
-    ed.container.focus()
+    ed.focusSelf()
     ed.focusAt(id, 0)
   }
 

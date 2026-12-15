@@ -126,8 +126,8 @@ export interface PageDeps {
    * 用于「同一块再点一次块标 ⇒ 不重装」的判据。
    */
   rootIds: () => readonly string[]
-  /** 把某页的子树装进编辑器（行内内容住块上，没有第二份要传） */
-  loadPage: (roots: Block[]) => void
+  /** 把某页的子树装进编辑器（行内内容住块上，没有第二份要传）；`shells` 随装载一次画齐 */
+  loadPage: (roots: Block[], shells?: readonly ShellCol[]) => void
   /**
    * **按 id 装一批块进工作集**（子树＋祖先链），装完再继续。
    *
@@ -136,6 +136,11 @@ export interface PageDeps {
    * 整库模式下它就是同步的 `then()`（所有块都在内存里）。
    */
   loadDocThen: (ids: readonly string[], then: () => void) => void
+  /**
+   * 画屏前先装齐这些宿主的内置派生栏，装齐（或预算到）再提交渲染；
+   * 齐了／整库模式同步提交。并发导航只保留最后一次——暖装晚到不得盖掉后一次。
+   */
+  warmThen: (hosts: readonly Block[], commit: () => void, settled?: (committed: boolean) => void) => void
   /**
    * **重装当前这一屏**（根集合不变）。
    *

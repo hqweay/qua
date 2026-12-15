@@ -260,6 +260,9 @@ export interface RefPickerTarget {
   kind: 'page' | 'tag'
 }
 
+/** 一次块操作的标的：单块与多选是同一件事的两种规模（按序去重的 id 列表） */
+export type BlockTarget = string | readonly string[]
+
 /** 命令处理器拿到的「受管门面」 */
 export interface App {
   ed: BlockEditor
@@ -301,7 +304,7 @@ export interface App {
    * 按名字建页必须先问「这个名字已经归谁」——各写一遍就会建出第二个同名块。
    */
   openOrCreatePage(name: string, mode?: PageMode): void
-  openPage(id: string): void
+  openPage(id: string, done?: (committed: boolean) => void): void
   /**
    * **删一块（按 id，软删可撤销）** —— 删除只有这一个入口，所有块同一份。
    *
@@ -484,9 +487,9 @@ export interface App {
    * **图片块的显示宽度**（占文本列的比例，`1` ＝ 铺满）：拖把手松手时写一次。
    * 只写这一块的 `_w`——同一张图两处露面可以不同大小。
    */
-  setAssetWidth(blockId: string, width: number): boolean
+  setAssetWidth(blockId: BlockTarget, width: number): boolean
   /** **图片块的对齐**（`l`／`c`／`r`）：只在窄于铺满时看得出来，缺键＝左 */
-  setAssetAlign(blockId: string, align: 'l' | 'c' | 'r'): boolean
+  setAssetAlign(blockId: BlockTarget, align: 'l' | 'c' | 'r'): boolean
   /**
    * **「识别文字」只读面板**（图片块菜单的入口；v1 唯一的 OCR 露面）。
    *
@@ -559,7 +562,7 @@ export interface App {
    *    「找到或创建标签块」要**写森林**，而森林由装配层持有；handler 拿它不到。
    *    拆成两步又会让「建了标签但没写上归属」这种半截状态成为可能。
    */
-  insertTag(tag: string): void
+  insertTag(tag: string, targetIds?: readonly string[]): void
   /** 只建标签块（同名地址复用）；目录卡按名字新建走这里 */
   createTag(name: string): void
   /**
@@ -789,7 +792,7 @@ export interface App {
   /** 清理失效归属（上级**真的没了**；在回收站里的不清——复活要自愈） */
   pruneBelongs(childId: string): void
   /** 打开标签选择器（显示层级；选中＝在当前块插一条 tag 边） */
-  showTagPicker(): void
+  showTagPicker(targetIds: readonly string[]): void
   /**
    * 「移动到…」：弹目标选择器（页 ＋ 标签块）。
    *
@@ -803,25 +806,25 @@ export interface App {
    */
   moveBlockTo(blockId: string, targetId: string): void
   /* 露面：加/减一格标记（非破坏性；页/标签各自独立、可兼位） */
-  addBlockRole(blockId: string, role: 'page' | 'tag'): boolean
-  removeBlockRole(blockId: string, role: 'page' | 'tag'): boolean
+  addBlockRole(blockId: BlockTarget, role: 'page' | 'tag'): boolean
+  removeBlockRole(blockId: BlockTarget, role: 'page' | 'tag'): boolean
   /**
    * **设身份色**（`_color`，色板封闭集）：`null`/空串 ＝ 摘色（「无颜色」是合法态）。
    * 色板外的值拒绝——值域由判据登记表把守，未知值渲染中性是读侧的宽容，不是写侧的口子。
    */
-  setBlockColor(blockId: string, color: string | null): boolean
+  setBlockColor(blockId: BlockTarget, color: string | null): boolean
   /**
    * **设正文染色范围**（`_dye`，住色源块上）：
    * patch 里 `undefined` ＝ 不动该项、`null` ＝ 关（删键）、`line|tree` ＝ 开。
    * `self` 管本块/子块，`member` 管标签成员/成员子块；不要求当前是标签。
    * @returns 真的改了才 `true`（没变化不产事务）
    */
-  setBlockDye(blockId: string, patch: DyePatch): boolean
+  setBlockDye(blockId: BlockTarget, patch: DyePatch): boolean
   /**
    * **设脸**（`_icon`）：`null`/空串 ＝ 摘图标（回落角色默认）。值域只放宽不收紧：
    * `lucide:<name>` 或字面文本都收，读侧画不出的名字降级占位。
    */
-  setBlockIcon(blockId: string, icon: string | null): boolean
+  setBlockIcon(blockId: BlockTarget, icon: string | null): boolean
   /**
    * **AI 整理**：问一次模型 → 给出一组待审阅步骤 → 人点头后执行或存成规则。
    * 产物是 `AutomationStep[]`，审阅面改的也是它；执行走既有 runner，不是新写通道。
@@ -933,13 +936,13 @@ export interface App {
    * ⚠️ 类型 id **不由这里校验**：不认识的值照写，降级是读侧的事 ——
    *    否则插件或更新版本写的类型会在这一层被抹掉。
    */
-  setBlockType(blockId: string, typeId: string, lang?: string): boolean
+  setBlockType(blockId: BlockTarget, typeId: string, lang?: string): boolean
   /**
    * 写引述块的类型（`_callout`）：值域是**类型表的记录 id**（开放），
    * 拼错由命令层「存在且未删」的闸挡；缺省类型＝摘键。
    * 与 `setBlockType` 同一条「属性写＋重画这一行」的路径，改完徽章当场变色。
    */
-  setCalloutVariant(blockId: string, variant: string): boolean
+  setCalloutVariant(blockId: BlockTarget, variant: string): boolean
   /**
    * **引述类型表**（记录数组，住在隐藏单例块上）的编辑面。
    *
@@ -965,7 +968,7 @@ export interface App {
    */
   createCalloutTypeAndApply(blockId: string, label: string): string
   /** 把一块转成引述容器：原正文搬进首个子块（每行一块可引用），抬头只画徽章 */
-  convertToQuote(blockId: string, variant?: string): boolean
+  convertToQuote(blockId: BlockTarget, variant?: string): boolean
   /**
    * 删一个行内原子（引用 / 标签）。
    *
@@ -994,7 +997,7 @@ export interface App {
    * `feed` 只由历史回放使用：还原「当时看的是日记流」这一形态；
    * 普通聚焦永远只装目标块自己。
    */
-  zoomTo(id: string, feed?: boolean, restore?: 'saved' | 'none'): void
+  zoomTo(id: string, feed?: boolean, restore?: 'saved' | 'none', done?: (committed: boolean) => void): void
   /**
    * **在一个新 tab 打开块/页**（⌘+点击引用/块标、命令面）。
    *

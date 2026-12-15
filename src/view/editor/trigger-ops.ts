@@ -8,11 +8,13 @@
 import {
   createObjRecordInTx,
   detectTrigger,
+  displayNameOf,
   ensurePageInTx,
   canWriteText,
   hasList,
   locate,
   mkBlock,
+  primaryAliasOf,
   tagIdsOf,
   uuidv7Hex,
   writeBlockContent,
@@ -102,7 +104,12 @@ export class TriggerOps {
      * 落点（复用同一块，不建第二个同名身份）；归属还没问过库 ⇒ 先问一次再重放。
      * 触发词还在正文里 ⇒ 重放时 `triggerAt` 仍能找到落点。问不到就落空（触发词留成纯文本）。
      */
-    const named = pick.kind === 'newTag' || pick.kind === 'newPage' || pick.kind === 'tag' ? pick.name : null
+    const named =
+      pick.kind === 'newTag' || pick.kind === 'newPage' || pick.kind === 'tag'
+        ? pick.name
+        : pick.kind === 'ref' && pick.promoteTag
+          ? pick.promoteTag
+          : null
     if (named !== null) {
       // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
       if (deferAliasGate(this.ed.store, named, () => this.acceptTrigger(opts))) return true
@@ -124,14 +131,29 @@ export class TriggerOps {
         if (!tag) return false
         tagId = tag.id
       }
+      if (pick.kind === 'ref' && pick.promoteTag) {
+        // `#` 域引用纯页面＝当类别用：落点同笔补 `tag` 面，边才生为 `tagMention` 而不是带 `#` 的普通引用
+        const promoted = ensureTagInTx(tagLookupOf(this.ed.store.blocks, this.ed.store), pick.promoteTag, tx)
+        if (!promoted || promoted.id !== pick.to) return false
+        tagId = promoted.id
+      }
       if (pick.kind === 'newObj') {
         /**
          * 新实例的标签由**浮层打开那一刻的 tagId** 给（第二段成员搜索锚定的就是它），
          * 不再按名字重解析：实例名与标签名是两个名字，按名解析会把实例名当成标签名。
          * 打开到按下之间标签可能被摘身份 ⇒ 找不回就整体不做，不猜一个落点。
+         * 锚点只是纯页面（`#⇧` 对页面行进来）⇒ 同笔补 `tag` 面再建记录，不在第二段打开时提前改它。
          */
         const tagBlock = this.ed.store.find(pick.tagId)
-        if (!tagBlock || !hasList(tagBlock, 'tag')) return false
+        if (!tagBlock) return false
+        if (!hasList(tagBlock, 'tag')) {
+          const promoted = ensureTagInTx(
+            tagLookupOf(this.ed.store.blocks, this.ed.store),
+            primaryAliasOf(tagBlock) || displayNameOf(tagBlock),
+            tx,
+          )
+          if (!promoted || promoted.id !== pick.tagId) return false
+        }
         tagId = tagBlock.id
       }
 

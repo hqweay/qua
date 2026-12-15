@@ -11,13 +11,20 @@
  *     读法计入，纯引用/纯链接的成员也有文本）。
  *   · 「新建」行的目标也不同：第一段建**标签**，第二段建**实例**（名字＝输入文本）。
  *
+ * 「成员」的定义与挂载区成员栏同一份（消费时一元）：打了这个标签（含下级标签，
+ * core 的 `membersOf` 一份展开）∪ 声明了「属于这一块」的块。锚点不必此刻有 `tag` 面——
+ * 纯页面当类别用时按 id 读得到的正是这一份，晋升留给落点那一笔。
+ *
  * ⚠️ 线性扫与 `@` 源同款：接口保持 `query => Row[]`，接全文索引时换这一个函数。
  * ⚠️ 空查询不列「新建实例」行：名字是空的记录没有可读的正文，那一行只会引出怪结果。
  */
 import {
+  BELONGS_TO_PROP,
   blockLabel,
   hasIdentity,
   iconOf,
+  membersOf,
+  prop,
   summaryText,
   tagIdsOf,
   walkForest,
@@ -50,9 +57,15 @@ export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): 
       byId.set(b.id, b)
     })
     const find = (id: string) => byId.get(id)
+    // 成员集合取 core 一份（`membersOf`：自已 ∪ 下级标签的成员，前提是锚点带 `tag` 面）。
+    // 直连一支补锚点尚无 `tag` 面时（纯页面）已指向它的标签边——晋升前成员栏看不见它们，
+    // 第二段先能选、选后落点事务补上面，口径在落点处合一。
+    const memberIds = membersOf(tag.tagId!, deps.forest())
     walkForest(deps.forest(), (b) => {
       if (b.id === selfId || hasIdentity(b)) return
-      if (!tagIdsOf(b).includes(tag.tagId!)) return
+      const tagged = memberIds.has(b.id) || tagIdsOf(b).includes(tag.tagId!)
+      const belongs = prop<string[]>(b, BELONGS_TO_PROP)?.includes(tag.tagId!) ?? false
+      if (!tagged && !belongs) return
       const name = summaryText(b.content, find).trim()
       if (name === '') return
       if (name.toLowerCase() === want || fullNamePinyinEquals(name, query)) exactExists.hit = true

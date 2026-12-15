@@ -86,16 +86,26 @@ export class BlockSelection {
     return this.blockSelRoots().map((b) => b.id)
   }
 
+  /** 块选区里选中的全部可见行（含父子）：逐块属性写要每一行都落，不能只留最上层根 */
+  selectedRowIds(): string[] {
+    return this.blockSelectionIds()
+  }
+
+  /** 跨块文字选区覆盖的全部可见块（含父子） */
+  textCoverageRowIds(): string[] {
+    if (this.blockSel) return []
+    const sel = this.ed.sel
+    if (!sel || sel.aBlock === sel.hBlock) return []
+    const visible = new Set(this.visibleIds())
+    return blockIdsOf(this.ed.doc, sel).filter((id) => visible.has(id))
+  }
+
   /**
    * 跨块文字选区覆盖的**最上层可见块**：结构命令的目标与画给用户的淡底共用这一份派生。
    * 同块内选区返回空——那仍是单块缩进，不因为划了几个字就扩到别的块。
    */
   textCoverageIds(): string[] {
-    if (this.blockSel) return []
-    const sel = this.ed.sel
-    if (!sel || sel.aBlock === sel.hBlock) return []
-    const visible = new Set(this.visibleIds())
-    return topMostBlocks(this.ed.doc, blockIdsOf(this.ed.doc, sel).filter((id) => visible.has(id))).map((b) => b.id)
+    return topMostBlocks(this.ed.doc, this.textCoverageRowIds()).map((b) => b.id)
   }
 
   inBlockSelection(id: string): boolean {
@@ -743,9 +753,15 @@ export class BlockSelection {
     return this.ed.clip.selectedOutlineText(this.blockSelRoots().map((b) => b.id))
   }
 
-  /** 跨块文字选区覆盖的结构作用域 → `data-textsel-block`；画层，不另存一份选区 */
+  /**
+   * 跨块文字选区触及的**每一行** → `data-textsel-block`；画层，不另存一份选区。
+   *
+   * 画的是触及行（含子行）不是命令目标：行底要铺满整行（底边与块底对齐），
+   * 只画最上层根时子行只剩 `::selection` 的文字底，行底与整行右段都不着色。
+   * 命令目标仍是只取最上层根的 `textCoverageIds()` —— 两份派生各答一问。
+   */
   paintTextCoverage(force = false): void {
-    const ids = this.textCoverageIds()
+    const ids = this.textCoverageRowIds()
     const key = ids.join(',')
     if (!force && key === this.coverageKey) return
     this.coverageKey = key

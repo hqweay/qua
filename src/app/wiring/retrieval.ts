@@ -19,7 +19,7 @@ import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
-import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
+import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
@@ -98,8 +98,8 @@ export function setupRetrieval(deps: RetrievalDeps) {
     const ed = getEd()
     const targetId = ed.sel?.aBlock ?? ed.caretBlock() ?? undefined
     // 多选面：选中的根块作为显式目标集（已去重父子），不与单目标混用
-    const selected = ed.bsel.selectedRootIds()
-    const targetIds = selected.length > 1 ? selected : undefined
+    const grouped = selectionTargetsOf(ed.bsel, '')
+    const targetIds = grouped && grouped.ids.length > 1 ? grouped.ids : undefined
     const entries = projectManualAutomations(kb, targetId, targetIds, ed.sel?.aBlock, todayISO())
     const runArgs = (e: AutomationEntry): Record<string, unknown> =>
       targetIds
@@ -175,8 +175,8 @@ export function setupRetrieval(deps: RetrievalDeps) {
    */
   const automationRows = (blockId: string | undefined): Row[] => {
     const editor = getEd()
-    const selected = editor.bsel.selectedRootIds()
-    const targetIds = selected.length > 1 ? selected : undefined
+    const grouped = selectionTargetsOf(editor.bsel, blockId ?? '')
+    const targetIds = grouped && grouped.ids.length > 1 ? grouped.ids : undefined
     const entries = projectManualAutomations(kb, blockId, targetIds, editor.sel?.aBlock, todayISO())
     const rows: Row[] = entries.map((e) => ({
       id: `automation/${e.automationId}`,
@@ -214,8 +214,8 @@ const slashAutomationEntries = (query: string): SlashAutomationEntry[] => {
   const editor = getEd()
   // 斜杠必然在正文焦点里：目标就是光标块（回退到选区锚点那档在斜杠路径恒假，不留）
   const caretBlockId = editor.caretBlock() ?? undefined
-  const selected = editor.bsel.selectedRootIds()
-  const targetIds = selected.length > 1 ? selected : undefined
+  const grouped = selectionTargetsOf(editor.bsel, caretBlockId ?? '')
+  const targetIds = grouped && grouped.ids.length > 1 ? grouped.ids : undefined
   const q = query.trim().toLowerCase()
   return projectManualAutomations(kb, caretBlockId, targetIds, caretBlockId, todayISO())
     .filter((e) => pins.includes(e.automationId))
@@ -518,8 +518,8 @@ function openMemberStage(tag: MemberTagRef): void {
   })
 }
 
-/** `@` 里能「插入并命名」的行：页与块（标签/新建页各自的身份另有落点） */
-type NamedRefPick = Extract<RowPick, { kind: 'page' } | { kind: 'block' }>
+/** `@` 里能「插入并命名」的行：页、标签与块（新建页/新建标签各自身份另有落点） */
+type NamedRefPick = Extract<RowPick, { kind: 'page' } | { kind: 'block' } | { kind: 'tag' }>
 
 /**
  * **`@` 选中页/块且按了 ⇧↵：插入前问这一处显示什么**（`ref-name.ts` 的那个面）。
@@ -530,7 +530,7 @@ type NamedRefPick = Extract<RowPick, { kind: 'page' } | { kind: 'block' }>
  * Esc／点外 ⇒ 取消这次插入（`@词` 原样留在正文里，与第一段 Esc 同一口径）。
  */
 function openRefNameStage(ch: TriggerChar, pick: NamedRefPick): void {
-  const currentAnchor = pick.kind === 'page' ? pick.anchor : undefined
+  const currentAnchor = pick.kind === 'page' || pick.kind === 'tag' ? pick.anchor : undefined
   refNameStage = true
   triggerCh = null
   promptRefName(layers, {
@@ -655,6 +655,23 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
     return
   }
 
+  /**
+   * `@` 域的标签行：与页/块同一落点——普通引用（无 flavor），不晋升、不当类别写。
+   * `⇧` 与页/块共用「插入并命名」那一格，域内语法一致；`⌥` 在 `@` 域没有归类义，不理会。
+   */
+  if (ch === '@' && pick.kind === 'tag') {
+    noteRecentMention(pick.id)
+    if (mods.shiftKey) {
+      openRefNameStage(ch, pick)
+      return
+    }
+    getEd().triggers.acceptTrigger({
+      ch,
+      pick: { kind: 'ref', to: pick.id, label: pick.name, ...(pick.anchor ? { anchor: pick.anchor } : {}) },
+    })
+    return
+  }
+
   // `@` 无同名页：当场建页（或复用同名地址）并在原位插引用；同一笔事务。
   // ⌥↵ 是另一条路：不建页，以查询词造一个普通块——与划选转引用的强制建块同键同义
   if (pick.kind === 'newPage' && mods.altKey) {
@@ -715,9 +732,17 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
   if (pick.kind === 'tag') {
     // 副别名点名 ⇒ 这一处标签读点名的字（`anchor`）；主名命中不带，继续跟随改名。
     // ⌥↵ 归类走的是上面 `kind:'tag'` 那条按名落点，不吃 anchor——chip 的脸是主名。
+    // 纯页面行（`promote`）在 `#` 域当类别引用：落点同笔补 `tag` 面，行上 hint 已明示。
     getEd().triggers.acceptTrigger({
       ch,
-      pick: { kind: 'ref', to: pick.id, label: pick.name, flavor: '#', ...(pick.anchor ? { anchor: pick.anchor } : {}) },
+      pick: {
+        kind: 'ref',
+        to: pick.id,
+        label: pick.name,
+        flavor: '#',
+        ...(pick.anchor ? { anchor: pick.anchor } : {}),
+        ...(pick.promote ? { promoteTag: pick.name } : {}),
+      },
     })
   }
 }
@@ -762,23 +787,35 @@ function noteRecentMention(id: string): void {
  */
 function menuCtxOf(req: MenuRequest): CtxKeys {
   const base = req.ctx ?? uiCtx()
-  if (!req.target || req.target.surface !== 'record') return base
+  if (!req.target) return base
   const b = findInForest(ws.blocks, req.target.blockId)
   if (!b) return base
+  const record = req.target.surface === 'record'
+  /**
+   * 编辑器面的右键目标通常是光标已经落进去的那块；但只读块（日记天、定义块…）
+   * 不接光标，`placeCaret` 会拒绝移动选区，此时 base 里还是上一块的光标上下文。
+   * 目标块的键一律从目标本身重算，不依赖「光标刚好在它上面」。
+   */
+  if (!record && base.blockId === b.id) return base
+  const ed = getEd()
   return {
     ...base,
     ...blockMenuCtxOf(b, ws.blocks, {
-      isDocRoot: false,
+      isDocRoot: !record && ed.doc.roots.some((x) => x.id === b.id),
       isForestRoot: ws.blocks.some((x) => x.id === b.id),
       assetMimeOf: (hash) => assetMetaOf(hash)?.mime,
     }),
     // 记录面没有光标/选区/提及命中：这些键必须压成「没有」，不能借正文那一刻的状态
-    blockSelection: false,
-    blockSelectionCount: 0,
-    selectionEmpty: true,
-    selectionCount: 0,
-    selectionRef: false,
-    mentionHit: false,
+    ...(record
+      ? {
+          blockSelection: false,
+          blockSelectionCount: 0,
+          selectionEmpty: true,
+          selectionCount: 0,
+          selectionRef: false,
+          mentionHit: false,
+        }
+      : {}),
   }
 }
 

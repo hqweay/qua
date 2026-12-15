@@ -925,7 +925,9 @@ function showChildPropsPicker(blockId: string): void {
   })
 }
 
-function showTagPicker(): void {
+function showTagPicker(targetIds: readonly string[]): void {
+  // 目标在打开选择器那一刻定格：选择器会抢焦点，等选完再读选区会漂到别处
+  const targets = [...targetIds]
   openTagChoice({
     layers,
     forest: ws.blocks,
@@ -933,12 +935,8 @@ function showTagPicker(): void {
     title: t('ui.tagPicker.title'),
     emptyText: t('ui.tagPicker.typeToCreate'),
     onPick: (pick) => {
-      if (pick.kind === 'create') {
-        getApp().insertTag(pick.name)
-        return
-      }
       // 插入的是**地址**（全名）：`insertTag` 走 findByAlias，叶子在 `A/B` 上解析不到。
-      void getRegistry().invoke('core.editor/insert-tag', { tag: pick.name }, 'menu', uiCtx())
+      getApp().insertTag(pick.name, targets)
     },
   })
 }

@@ -1158,7 +1158,10 @@ function viewEvents(
      */
     blockAction: (act, id, owner) => {
       if (act !== 'body-fold') return
-      ;(owner ?? active()).toggleBodyCollapse(id)
+      const target = owner ?? active()
+      // 点行头控件不是正文编辑：程序化点击不会把焦点交给按钮，先把光标面让出来
+      if (document.activeElement === target.container) target.container.blur()
+      target.toggleBodyCollapse(id)
     },
     /** 图片工具条的“图内文字”：smart 动作归命令层（有文本复制，没有就识别并开面板） */
     ocrAction: (blockId) => void getRegistry().invoke('core.image/ocr', { blockId }, 'menu'),
@@ -1245,7 +1248,8 @@ function viewEvents(
        * 菜单行由 `when` 决定在场与否（选区独有的几行用 `blockSelection`），
        * 命令自己读选区决定规模；这里只负责「这算不算对选区的操作」。
        */
-      if (!ed.bsel.inBlockSelection(blockId)) ed.bsel.clearBlockSelection()
+      const inTextCoverage = ed.bsel.textCoverageIds().includes(blockId)
+      if (!ed.bsel.inBlockSelection(blockId) && !inTextCoverage) ed.bsel.clearBlockSelection()
       /**
        * **真光标放进目标块**，而不是只把模型选区指过去：块菜单的命令落点是
        * 「当前光标块」（`curBlock` ⇒ `caretBlock()` ⇒ `sel.aBlock`），而菜单关闭时
@@ -1257,7 +1261,11 @@ function viewEvents(
        * ——菜单里依光标的动作按真实点击位置算，而不是一律块首；只有只读投影行等
        * 量不到落点时才缺席，回落既有口径（同块保留原偏移、异块归 0）。
        */
-      ed.placeCaret(blockId, offset ?? (ed.sel?.aBlock === blockId ? (ed.sel?.aOff ?? 0) : 0))
+      // 右键落在跨块文字覆盖的块上（块标／gutter）时保留覆盖目标：块菜单命令按整组做，
+      // 若在这里落一次光标，跨块 Range 会被换成单块插入点，覆盖目标当场丢失。
+      if (!inTextCoverage) {
+        ed.placeCaret(blockId, offset ?? (ed.sel?.aBlock === blockId ? (ed.sel?.aOff ?? 0) : 0))
+      }
       showMenu({
         kind: 'menu',
         prefix: 'block/',

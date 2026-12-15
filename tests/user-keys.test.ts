@@ -262,3 +262,24 @@ test('翻日键在 journal 视图里、编辑器聚焦时也要命中（开日�
   assert.equal(resolveKey(ev('ArrowLeft'), ctx({ journalView: false, editorTextFocus: true }), true).hit, null)
   assert.equal(resolveKey(ev('ArrowRight'), ctx({ journalView: false, editorTextFocus: false }), true).hit, null)
 })
+
+test('Ctrl+Tab 切页签：mac 的 ⌃Tab 与非 mac 的 Ctrl+Tab 归一到不同 chord，但都命中同一对命令', () => {
+  setUserKeys({})
+  setLibraryKeys({})
+  const tab = (mods: Partial<KeyboardEvent> = {}) =>
+    ({ key: 'Tab', code: 'Tab', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods }) as KeyboardEvent
+  const idle = ctx({ editorTextFocus: false })
+
+  // mac：物理 ⌃ 归一成 ctrl（mod 是 ⌘，⌘Tab 是系统应用切换、到不了渲染层，这一半只能靠 ctrl）
+  assert.equal(eventKeyId(tab({ ctrlKey: true }), true), 'ctrl+tab')
+  assert.equal(resolveKey(tab({ ctrlKey: true }), idle, true).hit?.command, 'core.tab/next')
+  assert.equal(resolveKey(tab({ ctrlKey: true, shiftKey: true }), idle, true).hit?.command, 'core.tab/prev')
+
+  // 非 mac：Ctrl 归一成 mod
+  assert.equal(eventKeyId(tab({ ctrlKey: true }), false), 'mod+tab')
+  assert.equal(resolveKey(tab({ ctrlKey: true }), idle, false).hit?.command, 'core.tab/next')
+  assert.equal(resolveKey(tab({ ctrlKey: true, shiftKey: true }), idle, false).hit?.command, 'core.tab/prev')
+
+  // 编辑器里光裸 Tab 仍是缩进，不串到切页签
+  assert.notEqual(resolveKey(tab(), ctx(), true).hit?.command, 'core.tab/next')
+})
