@@ -49799,6 +49799,7 @@ await check('T515 别名编辑：抽屉 Enter 加名当场可见；行内改名�
  * 实测报告过一次：「添加说明」点下去没有可见效果——提示一消失，只剩一根 1px 光标
  * （甚至画不出来），看起来什么都没发生。这里钉四件：悬停有提示、聚焦有软底编辑格、
  * 打的字真的进模型（不是只改 DOM）、Enter 是在下方新建一行而不是把线拆成两条。
+ * 另钉命中分区：点线段＝选中整块（第一下）、再点＝进备注编辑；点说明文字本身就地落光标。
  */
 await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字进模型；Enter 在下方新建', async () => {
   const { ctx, page } = await freshPage(browser, base)
@@ -49836,6 +49837,8 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
       return {
         empty: blk?.dataset.dividerEmpty ?? null,
         caret: blk?.dataset.caret ?? null,
+        blocksel: blk?.dataset.blocksel ?? null,
+        off: ed.sel?.aOff ?? null,
         dot: blk ? getComputedStyle(blk.querySelector('.marker'), '::before').opacity : null,
         hintAttr: a?.dataset.dividerHint ?? null,
         hintContent: a ? getComputedStyle(a, '::after').content : null,
@@ -49862,11 +49865,17 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   assert(s.hintAttr && s.hintAttr.length > 0, `悬停提示的文案要在数据里：${JSON.stringify(s)}`)
   assert(s.hintContent !== 'none' && s.hintContent !== '""', `悬停要显示提示：${JSON.stringify(s)}`)
 
-  // 点下去：有可见的编辑态（软底），光标进这一块
+  // 点线段（远离中段提示格）：点的是「线」这个对象 → 整块选中，不吸进中间备注格
+  await page.mouse.click(box.x + box.width * 0.08, box.y + box.height / 2)
+  await page.waitForTimeout(250)
+  s = await state()
+  assert(s.blocksel === '1' && s.caretBlock !== made.id, `点线段应整块选中分割线、不落光标：${JSON.stringify(s)}`)
+
+  // 再点中段提示格：第二下进编辑（先选中、再打开），仍然有可见的编辑态（软底），光标进这一块
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
   await page.waitForTimeout(300)
   s = await state()
-  assert(s.caret === '1' && s.caretBlock === made.id, `点击要落光标到这条线：${JSON.stringify(s)}`)
+  assert(s.caret === '1' && s.caretBlock === made.id && s.blocksel === null, `再点应进编辑、退出块选中：${JSON.stringify(s)}`)
   assert(s.hintBg !== 'rgba(0, 0, 0, 0)', `聚焦要给一个看得见的编辑格（只靠 1px 光标不够）：${JSON.stringify(s)}`)
   assert(s.hintContent !== 'none', `聚焦时提示保留成占位（光标在它前面）：${JSON.stringify(s)}`)
 
@@ -49888,6 +49897,24 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   }, made.id)
   assert(gripOpacity !== null && gripOpacity !== '0', `悬停块标槽 grip 应浮出：${gripOpacity}`)
 
+  // 有说明后点说明文字本身：原生落光标在点处（中段），不选中整块
+  const box2 = await tx.boundingBox()
+  assert(box2, '前置：有说明的线行盒量得到')
+  await page.mouse.click(box2.x + box2.width / 2, box2.y + box2.height / 2)
+  await page.waitForTimeout(250)
+  s = await state()
+  assert(s.caretBlock === made.id && s.blocksel === null && s.off > 0 && s.off < 4, `点说明文字应就地落光标：${JSON.stringify(s)}`)
+
+  // 点左线段：整块选中；再点右线段（选中态薄片）：落回说明尾位、选区清空
+  await page.mouse.click(box2.x + box2.width * 0.08, box2.y + box2.height / 2)
+  await page.waitForTimeout(250)
+  s = await state()
+  assert(s.blocksel === '1' && s.caretBlock !== made.id, `有说明时点线段仍应选中整块：${JSON.stringify(s)}`)
+  await page.mouse.click(box2.x + box2.width * 0.92, box2.y + box2.height / 2)
+  await page.waitForTimeout(250)
+  s = await state()
+  assert(s.caretBlock === made.id && s.blocksel === null && s.off === 4, `选中后再点右线段应落到说明尾位：${JSON.stringify(s)}`)
+
   // Enter：在下方新建一行，不把线拆成两条
   const before = await page.evaluate(() => window.__qua.allBlocks().length)
   await page.keyboard.press('Enter')
@@ -49908,8 +49935,21 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   assert(after.contentText === '第二部分', `线本身不拆、说明留在原块：${JSON.stringify(after)}`)
   assert(after.caret && after.caret !== made.id, `光标落到新行：${JSON.stringify(after)}`)
 
+  // 从线段起拖：先选中这条线，拖出即扩成块选区（与行侧空白起拖同一手势）
+  const box3 = await tx.boundingBox()
+  assert(box3, '前置：拖选的线行盒量得到')
+  const dragX = box3.x + box3.width * 0.08
+  const dragY = box3.y + box3.height / 2
+  await page.mouse.move(dragX, dragY)
+  await page.mouse.down()
+  await page.mouse.move(dragX, dragY + 70, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(300)
+  const dragged = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(dragged >= 2, `从线段拖出应扩成多块选区：${dragged}`)
+
   await ctx.close()
-  return '悬停提示 → 聚焦软底 → 打字进模型；Enter 在下方新建一行'
+  return '悬停提示 → 点线段选中/再点进编辑 → 打字进模型；Enter 在下方新建；线段起拖扩选区'
 })
 
 await check('T517 Esc 退出块选区 ⇒ 光标回到进来那一格，打字接着进模型', async () => {

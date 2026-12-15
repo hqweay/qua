@@ -25,8 +25,8 @@ import type { VisibleRow } from '../../core/model/tree.ts'
 import type { Content } from '../../core/model/runs.ts'
 import { isCommittedTextInput } from '../../core/infra/ime.ts'
 import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../../core/views/open.ts'
-import { canWriteText, isJournalBlock, isPropDefBlock, type ParsedBlock } from '../../core/index.ts'
-import { offsetAtPoint } from './hit-paint.ts'
+import { canWriteText, DIVIDER_TYPE, isJournalBlock, isPropDefBlock, type ParsedBlock } from '../../core/index.ts'
+import { offsetAtPoint, txContentRect } from './hit-paint.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
@@ -1730,6 +1730,32 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * ⓞ 的插入点拦截放在它前面，右键照旧不挪光标。
      */
     if (e.button !== 0) return
+
+    /**
+     * **分割线的线段是画出来的东西，不是正文**：落在备注内容矩形外＝点对象，整块选中
+     * （与双击行侧空白同一口径），否则浏览器就近吸进中间的备注格；矩形内＝点字走原生。
+     * 已选中时薄片盖住 `.tx`，再点走 caretFromSheet 落回备注边缘——先选中、再进编辑。
+     */
+    const divRow = tx?.closest<HTMLElement>('.blk')
+    if (tx && divRow?.dataset.type === DIVIDER_TYPE && divRow.dataset.blockId) {
+      const id = divRow.dataset.blockId
+      const cap = txContentRect(tx)
+      const onCaption =
+        cap !== null && e.clientX >= cap.left && e.clientX <= cap.right && e.clientY >= cap.top && e.clientY <= cap.bottom
+      if (!onCaption) {
+        if (e.shiftKey) {
+          if (br.hasBlockSelection() && br.beginMouseSelect(id, e.clientX, e.clientY, true)) {
+            e.preventDefault()
+            return
+          }
+        } else {
+          br.beginMouseSelect(id, e.clientX, e.clientY, false, true)
+          br.selectBlockRow(id)
+          e.preventDefault()
+          return
+        }
+      }
+    }
 
     /**
      * **从行容器 / 左侧 gutter 空白起拖 = 块选区**（与点击落光标同一片区域）。

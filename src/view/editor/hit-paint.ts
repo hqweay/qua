@@ -204,3 +204,13 @@ export function offsetAtPoint(tx: HTMLElement, x: number, y: number): number | n
   if (!range || !tx.contains(range.startContainer)) return null
   return offsetIn(tx, range.startContainer, range.startOffset)
 }
+
+/** `.tx` 里实际画着的内容的并集矩形（选区内容的 Range 矩形）：空分割线的零宽锚
+ *  在悬停提示浮现时即提示格的实宽，同一份量法看「空/有说明」两态。 */
+export function txContentRect(tx: HTMLElement): DOMRect | null {
+  if (tx.childNodes.length === 0) return null
+  const range = document.createRange()
+  range.selectNodeContents(tx)
+  const rect = range.getBoundingClientRect()
+  return rect.height === 0 ? null : rect
+}
