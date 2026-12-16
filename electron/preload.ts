@@ -91,6 +91,8 @@ const qua = {
   updatesStatus: (force: boolean): Promise<unknown> => ipcRenderer.invoke('qua:updates/status', force),
   updatesCheck: (): Promise<unknown> => ipcRenderer.invoke('qua:updates/check'),
   updatesSetAuto: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:updates/set-auto', enabled),
+  /** 老板键（设置·快捷键）：尺寸与校验归主进程，注册失败会如实回 `{ok:false}` */
+  bossKeySet: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:boss-key/set', key),
   onUpdatesChanged: (cb: (status: unknown) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, status: unknown): void => cb(status)
     ipcRenderer.on('qua:updates/changed', listener)

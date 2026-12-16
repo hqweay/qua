@@ -24,6 +24,7 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⌘⌥⇧1` / `⌘⌥⇧2` | collapse / expand all cards in the left / right dock (same action as the slot-head button) |
 | `⌘⇧O` | toggle document mode for the focused root |
 | `⌘⇧L` / `⌘,` | toggle theme / Settings |
+| `⌘⌥B` / `Ctrl+Alt+B` | boss key (global, desktop only): hide all visible Qua windows; press again to restore and focus; change in Settings → Shortcuts |
 | `⌘⇧/` | binding table |
 | `⇧⌘B` | open the current book in the right dock (reader) |
 | `⌘[` / `⌘]` | back / forward (tab history) |

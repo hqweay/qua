@@ -646,6 +646,15 @@ export const EN3 = {
   'ui.settings.keysNoMatch': 'No matching bindings',
   'ui.settings.capture': 'Press new keys...',
   'ui.settings.customized': 'Customized',
+  'ui.settings.bossKeyGroup': 'Global shortcut',
+  'ui.settings.bossKey': 'Boss key',
+  'ui.settings.bossKeyScope': 'Global',
+  'ui.settings.bossKeyHint': 'Press once to hide all Qua windows, again to restore and focus them; default {key}.',
+  'ui.settings.bossKeyWeb': 'The boss key is only available in the desktop app.',
+  'ui.settings.bossKeyUnsupported': 'That key cannot be used as a global shortcut; use a letter, digit, F1–F24, or navigation key.',
+  'ui.settings.bossKeyConflict': '"{key}" is used by "{name}"; press it again to confirm turning it into the boss key',
+  'ui.settings.bossKeyFailed': 'Boss key "{key}" could not be registered (it may be taken by the system or another app)',
+  'ui.settings.bossKeyFailedHint': 'Not active: {key} is taken by the system or another app.',
 
   /* ---------------------------------------------------------------- About */
   'ui.settings.about.version': 'Version {version}',

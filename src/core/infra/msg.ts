@@ -2068,6 +2068,15 @@ export const MSG = {
   'ui.keys.scope.device': '这台机器',
   'ui.keys.scope.library': '跟着这个库',
   'ui.keys.conflict': '「{key}」已被「{name}」占用；再按一遍确认盖掉它',
+  'ui.settings.bossKeyGroup': '全局快捷键',
+  'ui.settings.bossKey': '老板键',
+  'ui.settings.bossKeyScope': '全局',
+  'ui.settings.bossKeyHint': '在应用外按一次隐藏全部 Qua 窗口，再按一次恢复并聚焦；默认 {key}。',
+  'ui.settings.bossKeyWeb': '老板键只在桌面版可用。',
+  'ui.settings.bossKeyUnsupported': '这颗键不能用作全局快捷键；请换字母、数字、F1–F24 或方向键等。',
+  'ui.settings.bossKeyConflict': '「{key}」已被「{name}」占用；再按一遍确认把它改作老板键',
+  'ui.settings.bossKeyFailed': '老板键「{key}」未能注册（可能被系统或其他程序占用）',
+  'ui.settings.bossKeyFailedHint': '当前键未生效：{key} 被系统或其他程序占用。',
 
   /* ---------------------------------------------------------------- 关于 */
   'ui.settings.about.version': '版本 {version}',

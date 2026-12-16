@@ -739,6 +739,12 @@ function commandDecls() {
      */
     /^(\.\.\/)+src\/core\/infra\/diag-events(\.ts)?$/,
     /**
+     * `src/core/infra/boss-key.ts` 是老板键的纯判据：canonical 键位归一/合法性、转 Electron 加速键、
+     * 以及隐藏/恢复窗口计划。两进程共用同一份——偏好形状校验在渲染层，globalShortcut 注册在主进程；
+     * 各写一份就会在「设置显示合法、主进程却拒注册」或「隐藏了却恢复错窗口」处分叉。
+     */
+    /^(\.\.\/)+src\/core\/infra\/boss-key(\.ts)?$/,
+    /**
      * `src/core/storage/library-reads.ts` 是**纯查询计划**：只有具名 SQL 与类型，
      * 没有块模型、没有渲染、没有存储实现。工作集装载要主进程执行 core 定义的只读查询计划，
      * 这个叶子就必须进来——运行时只拖进 SQL 字符串与表名常量；「哪些列算页/标签/日记」
@@ -809,17 +815,17 @@ function commandDecls() {
        * 主进程要的正是「共享形状但不共享实现」：端口的类型来自 core，实现留在主进程。
        */
       if (imp.typeOnly && /^(\.\.\/)+src\/core\//.test(imp.spec)) continue
-      hits.push(`${r}:${imp.line} → ${imp.spec}（主进程只许 node:* / electron / core/msg / core/library，以及 core 的**类型**）`)
+      hits.push(`${r}:${imp.line} → ${imp.spec}（主进程只许 node:* / electron / 白名单叶子，以及 core 的**类型**）`)
     }
   }
   add({
     id: '2+',
-    title: '主进程准入白名单：只许 node:* / electron / core/infra/msg / core/infra/diag-events / core/identity/library / core/identity/address-key / core/infra/assets / core/storage/library-reads（纯查询计划）/ core/storage/derived-plans（纯写计划）/ core/storage/ord-keys（纯序 key 生成）/ core/sync/s3-config（库级 S3 配置判据）（块语义、查询、渲染一律不许）',
+    title: '主进程准入白名单：只许 node:* / electron / core/infra/msg / core/infra/diag-events / core/infra/boss-key / core/identity/library / core/identity/address-key / core/infra/assets / core/storage/library-reads（纯查询计划）/ core/storage/derived-plans（纯写计划）/ core/storage/ord-keys（纯序 key 生成）/ core/sync/s3-config（库级 S3 配置判据）（块语义、查询、渲染一律不许）',
     method:
-      'AST 遍历 electron/**/*.ts 的 import/export-from，**白名单**逐条比：`node:*`／`electron`／`src/core/infra/msg`／`src/core/infra/diag-events`／`src/core/identity/library`／`src/core/identity/address-key`／`src/core/infra/assets`／`src/core/storage/library-reads`（纯 SQL 计划）／`src/core/storage/derived-plans`（纯写计划）／`src/core/storage/ord-keys`（纯序 key 生成）；其余一律命中',
+      'AST 遍历 electron/**/*.ts 的 import/export-from，**白名单**逐条比：`node:*`／`electron`／`src/core/infra/msg`／`src/core/infra/diag-events`／`src/core/infra/boss-key`／`src/core/identity/library`／`src/core/identity/address-key`／`src/core/infra/assets`／`src/core/storage/library-reads`（纯 SQL 计划）／`src/core/storage/derived-plans`（纯写计划）／`src/core/storage/ord-keys`（纯序 key 生成）／`src/core/sync/s3-config`（库级 S3 配置判据）；其余一律命中',
     scope: `electron/**/*.ts（${electronFiles.length} 个文件：${electronFiles.map(rel).join(' · ')}）`,
     whitelist:
-      '`node:*`（fs／sqlite／path）· `electron`（壳本体）· `./x.ts`（主进程自己目录内）· `src/core/infra/msg`（纯文案字典）· `src/core/infra/diag-events`（错误族/落点的封闭词汇，两进程共读）· `src/core/identity/library`（库身份与版本判据，零依赖、两进程共读）· `src/core/identity/address-key`（地址的归一化键：库里的键列与内存表必须同解）· `src/core/infra/assets`（字节→类型/后缀/地址的纯函数，同一份判据给协议两端）· `src/core/storage/library-reads`（只读查询计划：具名 SQL＋类型，无块模型/渲染/存储实现）· `src/core/storage/derived-plans`（派生表写计划：SQL 文本＋形状校验，参数只有前缀串／块 id／0-1 位）· `src/core/storage/ord-keys`（纯序 key 生成：fractional-indexing 的包装，无块模型）· `src/core/sync/s3-config`（库级 S3 配置判据：字段/校验/拆分/解析，零依赖，两进程共读）',
+      '`node:*`（fs／sqlite／path）· `electron`（壳本体）· `./x.ts`（主进程自己目录内）· `src/core/infra/msg`（纯文案字典）· `src/core/infra/diag-events`（错误族/落点的封闭词汇，两进程共读）· `src/core/infra/boss-key`（老板键：canonical 键位判据、Electron 加速键转换与隐藏/恢复窗口计划，零依赖、两进程共读）· `src/core/identity/library`（库身份与版本判据，零依赖、两进程共读）· `src/core/identity/address-key`（地址的归一化键：库里的键列与内存表必须同解）· `src/core/infra/assets`（字节→类型/后缀/地址的纯函数，同一份判据给协议两端）· `src/core/storage/library-reads`（只读查询计划：具名 SQL＋类型，无块模型/渲染/存储实现）· `src/core/storage/derived-plans`（派生表写计划：SQL 文本＋形状校验，参数只有前缀串／块 id／0-1 位）· `src/core/storage/ord-keys`（纯序 key 生成：fractional-indexing 的包装，无块模型）· `src/core/sync/s3-config`（库级 S3 配置判据：字段/校验/拆分/解析，零依赖，两进程共读）',
     hits: hits.length,
     detail: hits,
     note: '为什么是白名单：黑名单版本实测放行 core/query、core/kb/types、view/editor、app/handlers —— 「块语义搬进主进程」时门禁不会红，而那时块语义已经有两个实现',
