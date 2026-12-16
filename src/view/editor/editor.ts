@@ -150,7 +150,7 @@ import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
-import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, isReadonlyBlock, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
+import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
 import { ReloadPolicy } from './reload-policy.ts'
 import { spanAt, type PlainSpan } from './hit-paint.ts'
 import { AnnoHover, type AnnoHitSpan } from './anno-hover.ts'
@@ -158,6 +158,7 @@ import { blockIdOf, isCaretAnchorText, isTagChip, offsetIn, readRuns, textEndOff
 import { Drag } from "./drag.ts"
 import { EmbedBodies } from "./embed-bodies.ts"
 import { BlockSelection } from "./block-selection.ts"
+import { planSelectAll, selectAllFocusTarget } from './select-all-plan.ts'
 import { ClipboardOps } from './clipboard-ops.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
@@ -2753,61 +2754,47 @@ export class BlockEditor {
   }
 
   /**
-   * **⌘A：按包含关系渐进选中**（2026-11-28 改写）。
+   * **⌘A：渐进全选**。阶梯：当前块正文 → 同级层（含各自可见子树）→ 父块子树 →
+   * 父级的同级层 → 祖父…… → 这一屏全部可见行。规划在 `select-all-plan.ts`，
+   * 下一档由当前选区形态派生，不存阶段位。
    *
-   * 阶梯：当前块正文 → 父块 → 祖父…… → 这一屏的全部可见行。
    * 为什么不是一次全选整屏：全选的爆炸半径必须由**按出来的次数**决定。
-   * 旧实现第一次就把整屏交给浏览器（跨块文本选区），而跨块文本删除在第 1 期
-   * 不支持 ⇒ 按删除只改 DOM、模型一块没少，刷新全回来（实测）。
+   * 旧实现第一次就把整屏交给浏览器（跨块文本选区），而跨块文本删除不支持
+   * ⇒ 按删除只改 DOM、模型一块没少，刷新全回来（实测）。
    *
    * 为什么仍必须自己接管：编辑区含 `contenteditable=false` 子树时，
    * Chrome 原生全选会**退化成空选区**（实测：journal 只读后 231 字／4 块 → 0 字／1 块）。
+   * 焦点在表单输入框／里层编辑宿主时例外：放回浏览器，不劫持它们自己的全选。
    *
    * 每一档都必须是**模型能执行的选区**：文本档限于单块（原生删除会走 input 同步）；
    * 再往上全部是块选区（删除走 `BlockSelection.deleteBlocks`）。这样没有任何一档
    * 把「跨块文本删除」这种 DOM 先改、模型不动的状态交出去。
    */
   selectAll(): boolean {
-    // 块选区：升一层（父 → 祖父 → 整屏）。已在整屏 ⇒ 不动，但仍要吞掉原生 ⌘A。
-    if (this.bsel.blockSel) {
-      this.bsel.expandSelection()
+    const active = document.activeElement
+    const container = this.container
+    const editableHost = active instanceof HTMLElement ? active.closest('[contenteditable="true"]') : null
+    const action = planSelectAll({
+      doc: this.doc,
+      rows: this.rows(),
+      sel: this.sel,
+      blockSelectionIds: this.bsel.blockSel ? this.bsel.blockSelectionIds() : null,
+      caretBlockId: this.caretBlock(),
+      focus: selectAllFocusTarget({
+        onEditorContainer: active === container,
+        formControl: active instanceof HTMLElement && Boolean(active.closest('input, textarea, select')),
+        contentEditableHost: editableHost !== null && editableHost !== container,
+      }),
+    })
+    if (action.kind === 'native') return false
+    if (action.kind === 'swallow') return true
+    if (action.kind === 'select-blocks') {
+      if (!this.bsel.selectIds(action.ids, action.anchor)) this.bsel.selectAllBlocks()
       return true
     }
-    const s = this.sel
-    /**
-     * 已有的**跨块文本选区**（Shift+拖）：⌘A 把它升级成覆盖行的块选区——
-     * 文本档在这里已经到顶，再往上是块粒度；删除也才走得了模型。
-     */
-    if (s && s.aBlock !== s.hBlock) {
-      if (!this.bsel.selectRowRange(s.aBlock, s.hBlock)) this.bsel.selectAllBlocks()
-      return true
-    }
-    const id = s?.aBlock ?? this.caretBlock()
-    const loc = id ? locate(this.doc, id) : null
-    if (!loc) {
-      this.bsel.selectAllBlocks()
-      return true
-    }
-    const len = plainLen(loc.block.content)
-    /**
-     * 这一块已经整段选中 ⇒ 下一档：父块（没有可选的祖先 ⇒ 整屏）。
-     * ⚠️ 必须先判「有正文」，否则空块的折叠光标（0/0）会被当成「整段已选中」，
-     *    第一次 ⌘A 就直接跳到父块。
-     */
-    if (len > 0 && s && s.aBlock === id && s.hBlock === id && s.aOff === 0 && s.hOff === len) {
-      if (!this.bsel.selectParentOf(id!)) this.bsel.selectAllBlocks()
-      return true
-    }
-    /**
-     * 第一档：**当前块的正文**。没有正文可选的块（空块／不可写／嵌入宿主）选它自己那一行，
-     * 至少按删除能整块退场，不会把一整屏交给浏览器。
-     */
-    if (len === 0 || !canWriteText(loc.block) || isEmbedBlock(loc.block) || isReadonlyBlock(loc.block)) {
-      if (!this.bsel.selectIds([id!])) this.bsel.selectAllBlocks()
-      return true
-    }
-    const a = this.posAt(id!, 0)
-    const b = this.posAt(id!, len)
+    const id = action.blockId
+    const a = this.posAt(id, 0)
+    const b = this.posAt(id, action.len)
     const sel = document.getSelection()
     if (!a || !b || !sel) return true
     const r = document.createRange()
@@ -2815,7 +2802,7 @@ export class BlockEditor {
     r.setEnd(b.node, b.off)
     sel.removeAllRanges()
     sel.addRange(r)
-    this.sel = { aBlock: id!, aOff: 0, hBlock: id!, hOff: len }
+    this.sel = { aBlock: id, aOff: 0, hBlock: id, hOff: action.len }
     this.markCaret()
     this.events.selChange?.()
     return true
