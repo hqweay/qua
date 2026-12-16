@@ -207,6 +207,97 @@ export function findDock(cards: DockEntry[], key: string): { list: DockEntry[]; 
   return null
 }
 
+export type BarAlign = 'left' | 'right'
+
+/** 顶栏入口条的两段列表（prefs.dock.topbar 的读写形状） */
+export interface BarEntryLists {
+  left: DockEntry[]
+  right: DockEntry[]
+}
+
+export interface BarEntryLocation {
+  list: DockEntry[]
+  index: number
+  tray: Extract<DockEntry, { kind: 'tray' }> | null
+  align: BarAlign
+}
+
+/** 在入口条里按 key 定位条目（顶层或组内一层）；定位与摘除共用这一份下探 */
+export function locateBarEntry(bar: BarEntryLists, id: string): BarEntryLocation | null {
+  for (const align of ['left', 'right'] as const) {
+    const list = bar[align]
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i]!
+      if (dockKey(e) === id) return { list, index: i, tray: null, align }
+      if (e.kind === 'tray') {
+        const j = e.cards.findIndex((c) => dockKey(c) === id)
+        if (j >= 0) return { list: e.cards, index: j, tray: e, align }
+      }
+    }
+  }
+  return null
+}
+
+/** 从入口条摘一枚条目（顶层或组内）；组空了连组一起摘 */
+export function takeBarEntryFromBar(bar: BarEntryLists, id: string): DockEntry | null {
+  const loc = locateBarEntry(bar, id)
+  if (!loc) return null
+  const [entry] = loc.list.splice(loc.index, 1)
+  if (loc.tray && loc.tray.cards.length === 0) {
+    const outer = bar[loc.align]
+    const at = outer.indexOf(loc.tray)
+    if (at >= 0) outer.splice(at, 1)
+  }
+  return entry ?? null
+}
+
+/** 顶栏入口拖进槽的合法口径：在条上且是叶子（组本身不是叶子） */
+export function isMovableBarLeaf(bar: BarEntryLists, id: string): boolean {
+  const loc = locateBarEntry(bar, id)
+  return loc !== null && isLeafEntry(loc.list[loc.index]!)
+}
+
+export interface PinSlotAt {
+  targetId: string | null
+  place: 'before' | 'after' | 'end'
+}
+
+/**
+ * 入口插进槽当前 tab 的落点下标。
+ * 指定了顶层卡就落在它前/后；没指定或目标不在了就沿用菜单「移到槽」的口径：
+ * 最后一张顶层小卡（cmd／shortcut）之后。
+ */
+export function pinSlotInsertIndex(cards: readonly DockEntry[], at: PinSlotAt | null): number {
+  if (at?.targetId) {
+    const i = cards.findIndex((e) => dockKey(e) === at.targetId)
+    if (i >= 0) return at.place === 'before' ? i : i + 1
+  }
+  let lastLeaf = -1
+  for (let i = 0; i < cards.length; i++) if (isLeafEntry(cards[i]!)) lastLeaf = i
+  return lastLeaf + 1
+}
+
+export type PinToSlotPlan =
+  | { kind: 'missing' }
+  | { kind: 'not-leaf'; entry: DockEntry }
+  | { kind: 'duplicate'; entry: DockEntry }
+  | { kind: 'move'; entry: DockEntry; index: number; location: BarEntryLocation }
+
+/** 顶栏入口 → 槽当前 tab 的移动计划：只读输入，摘条与插入由装配层照计划落地 */
+export function planPinToSlot(
+  bar: BarEntryLists,
+  cards: DockEntry[],
+  id: string,
+  at: PinSlotAt | null = null,
+): PinToSlotPlan {
+  const loc = locateBarEntry(bar, id)
+  if (!loc) return { kind: 'missing' }
+  const entry = loc.list[loc.index]!
+  if (!isLeafEntry(entry)) return { kind: 'not-leaf', entry }
+  if (findDock(cards, dockKey(entry))) return { kind: 'duplicate', entry }
+  return { kind: 'move', entry, index: pinSlotInsertIndex(cards, at), location: loc }
+}
+
 /**
  * 写出侧的空盘解散：**0 件就没有容器**（容器是内容的推论）。
  *

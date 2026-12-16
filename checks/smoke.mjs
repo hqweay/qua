@@ -1190,6 +1190,185 @@ await check('T3f 顶栏组按钮：换图标并落盘；恢复自动读首成员
   return '组图标可手动选择并落盘；恢复自动回到首成员图标'
 })
 
+await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线、按落点插小卡、默认落小卡区、组内叶子可拖出、拖组被拒、搬移落盘；右键「移到左槽」同口径', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(300)
+
+  const dockKeys = (side) =>
+    page.evaluate((s) => {
+      const cards = window.__qua.snapshot().dock[s].cards
+      return cards.map((e) => (typeof e === 'string' ? e : e.tray))
+    }, side)
+
+  /** 真 DnD：顶栏按钮/组浮层按钮（PIN_MIME）→ 槽 stack 的某张卡边，或槽根默认落点 */
+  const dragPinToSlot = (o) =>
+    page.evaluate(({ sourceSel, side, targetSel, edge, onRoot }) => {
+      const src = document.querySelector(sourceSel)
+      const root = document.getElementById(`dock-${side}`)
+      const stack = root?.querySelector(':scope > .dock-stack')
+      if (!src || !root || !stack) return { missing: { src: !src, root: !root, stack: !stack } }
+      const target = targetSel ? stack.querySelector(targetSel) : null
+      if (targetSel && !target) return { missing: { target: true } }
+      const box = (target ?? stack).getBoundingClientRect()
+      let x = edge === 'before' ? box.left + 2 : edge === 'after' ? box.right - 2 : box.left + 8
+      let y = edge === 'before' || edge === 'after' ? box.top + box.height / 2 : box.bottom - 2
+      if (onRoot) {
+        const rb = root.getBoundingClientRect()
+        x = rb.left + 12
+        y = rb.top + 12
+      }
+      const receiver = onRoot ? root : stack
+      const dt = new DataTransfer()
+      const ev = (type) =>
+        new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+      src.dispatchEvent(ev('dragstart'))
+      receiver.dispatchEvent(ev('dragover'))
+      const hot = root.dataset.dropPin === '1'
+      const marks = [...root.querySelectorAll('[data-drop-before="1"], [data-drop-after="1"]')].map((el) => ({
+        id: el.dataset.cardId ?? '',
+        edge: el.dataset.dropBefore === '1' ? 'before' : 'after',
+      }))
+      const hint = document.querySelector('.dnd-hint')?.textContent ?? ''
+      receiver.dispatchEvent(ev('drop'))
+      src.dispatchEvent(ev('dragend'))
+      return {
+        hot,
+        marks,
+        hint,
+        dropPinGone: root.dataset.dropPin !== '1',
+        marksGone:
+          root.querySelectorAll('[data-drop-before="1"], [data-drop-after="1"], [data-drop-end="1"]').length === 0,
+        hintGone: document.querySelector('.dnd-hint') === null,
+      }
+    }, o)
+
+  // ① 指定具体位置：设置落到左槽「上一天」之前（不是默认小卡区末尾）
+  const placed = await dragPinToSlot({
+    sourceSel: '#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]',
+    side: 'left',
+    targetSel: ':scope > .dock-tile[data-card-id="cmd:core.journal/prev"]',
+    edge: 'before',
+  })
+  assert(!placed.missing, `拖拽源与槽落点都要在：${JSON.stringify(placed)}`)
+  assert(placed.hot && placed.hint.includes('左槽'), `悬停左槽应高亮并提示「移到左槽」：${JSON.stringify(placed)}`)
+  assert(
+    placed.marks.some((m) => m.id === 'cmd:core.journal/prev' && m.edge === 'before'),
+    `指定落点应亮目标卡的前线：${JSON.stringify(placed.marks)}`,
+  )
+  assert(placed.dropPinGone && placed.marksGone && placed.hintGone, `松手后高亮与提示都要收：${JSON.stringify(placed)}`)
+  const leftAfterPlace = await dockKeys('left')
+  assert(
+    leftAfterPlace[leftAfterPlace.indexOf('cmd:core.settings/open') + 1] === 'cmd:core.journal/prev',
+    `设置应落在上一天之前：${JSON.stringify(leftAfterPlace)}`,
+  )
+  const topbarAfterPlace = await page.evaluate(() =>
+    document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]') === null,
+  )
+  assert(topbarAfterPlace, '搬进槽后顶栏原按钮应消失（移动语义，不复制）')
+
+  // ② 托盘：拖组本身被拒；组浮层里的叶子可拖出到右槽根（默认落小卡区，大卡保留在后）
+  await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.search/open"]').click({ button: 'right' })
+  await page.waitForTimeout(150)
+  await page.locator('.layer-item').filter({ hasText: '收进新分组' }).first().click()
+  await page.waitForTimeout(300)
+  const trayId = await page.locator('#topbar-pins .pin-btn[data-tray="1"]').first().getAttribute('data-pin-id')
+  assert(trayId !== null, '收进新分组后应出现组按钮')
+
+  const rejected = await dragPinToSlot({
+    sourceSel: `#topbar-pins .pin-btn[data-pin-id="${trayId}"]`,
+    side: 'right',
+    targetSel: null,
+    edge: 'end',
+    onRoot: false,
+  })
+  assert(!rejected.missing, `拖组也要走到落点判拒：${JSON.stringify(rejected)}`)
+  assert(!rejected.hot && rejected.hint === '' && rejected.marks.length === 0, `组不是叶子，槽必须拒收且不亮：${JSON.stringify(rejected)}`)
+  assert(JSON.stringify(await dockKeys('right')) === JSON.stringify(['trash']), '被拒的拖组不应改右槽')
+
+  await page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"]`).click()
+  await page.waitForTimeout(150)
+  const groupSource = '.pin-group-btn[data-pin-id="cmd:core.search/open"]'
+  assert((await page.locator(groupSource).count()) === 1, '组浮层应列出成员按钮（可拖出）')
+  const fromTray = await dragPinToSlot({ sourceSel: groupSource, side: 'right', targetSel: null, edge: 'end', onRoot: true })
+  assert(!fromTray.missing, `组浮层成员要能起拖：${JSON.stringify(fromTray)}`)
+  assert(fromTray.hot && fromTray.hint.includes('右槽'), `拖到右槽根应高亮并提示「移到右槽」：${JSON.stringify(fromTray)}`)
+  assert(
+    fromTray.marks.some((m) => m.id === 'trash' && m.edge === 'before'),
+    `右槽只有大卡时默认小卡区落点应在第一张大卡前：${JSON.stringify(fromTray.marks)}`,
+  )
+  const rightAfter = await dockKeys('right')
+  assert(
+    JSON.stringify(rightAfter) === JSON.stringify(['cmd:core.search/open', 'trash']),
+    `组内叶子应落进右槽小卡区且不重复：${JSON.stringify(rightAfter)}`,
+  )
+  const trayState = await page.evaluate(
+    (tid) => ({
+      searchBtn: document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.search/open"]') !== null,
+      trayBtn: document.querySelector(`#topbar-pins .pin-btn[data-pin-id="${CSS.escape(tid)}"]`) !== null,
+      popover: document.querySelectorAll('.pin-group-btn').length,
+    }),
+    trayId,
+  )
+  assert(!trayState.searchBtn && !trayState.trayBtn, `成员搬走后顶栏原入口与空组都应消失：${JSON.stringify(trayState)}`)
+  assert(trayState.popover === 0, '拖出成员后组浮层应收起')
+
+  // ③ 右键菜单「移到左槽」仍走同一条移动口径（默认进小卡区：最后一张顶层小卡之后、盘之前）
+  await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.journal/today"]').click({ button: 'right' })
+  await page.waitForTimeout(150)
+  await page.locator('.layer-item').filter({ hasText: '移到左槽' }).first().click()
+  await page.waitForTimeout(300)
+  const leftAfterMenu = await dockKeys('left')
+  const todayAt = leftAfterMenu.indexOf('cmd:core.journal/today')
+  const prevAt = leftAfterMenu.indexOf('cmd:core.journal/prev')
+  assert(todayAt === prevAt + 1, `菜单移动应追在小卡区尾（上一天之后）：${JSON.stringify(leftAfterMenu)}`)
+  assert(
+    leftAfterMenu.filter((k) => k === 'cmd:core.journal/today').length === 1,
+    `槽里不能出现同 key 重复入口：${JSON.stringify(leftAfterMenu)}`,
+  )
+  assert(
+    await page.evaluate(() => document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.journal/today"]') === null),
+    '菜单移到左槽后顶栏原按钮也要消失',
+  )
+
+  // ④ 搬移后的布局落盘：刷新仍在槽里、不在顶栏
+  await page.waitForTimeout(450)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
+  await page.waitForTimeout(250)
+  const persisted = await page.evaluate((tid) => {
+    const keys = (s) => {
+      const cards = window.__qua.snapshot().dock[s].cards
+      return cards.map((e) => (typeof e === 'string' ? e : e.tray))
+    }
+    return {
+      left: keys('left'),
+      right: keys('right'),
+      topbar: [...document.querySelectorAll('#topbar-pins .pin-btn')].map((b) => b.dataset.pinId ?? ''),
+      trayId: tid,
+    }
+  }, trayId)
+  assert(
+    persisted.left.includes('cmd:core.settings/open') &&
+      persisted.left.indexOf('cmd:core.journal/today') === persisted.left.indexOf('cmd:core.journal/prev') + 1,
+    `左槽两次搬移都应落盘：${JSON.stringify(persisted.left)}`,
+  )
+  assert(
+    JSON.stringify(persisted.right) === JSON.stringify(['cmd:core.search/open', 'trash']),
+    `右槽拖入的小卡应落盘：${JSON.stringify(persisted.right)}`,
+  )
+  assert(
+    !persisted.topbar.includes('cmd:core.settings/open') &&
+      !persisted.topbar.includes('cmd:core.search/open') &&
+      !persisted.topbar.includes('cmd:core.journal/today') &&
+      !persisted.topbar.includes(persisted.trayId),
+    `搬走的入口刷新后不得回到顶栏：${JSON.stringify({ topbar: persisted.topbar, trayId })}`,
+  )
+
+  await ctx.close()
+  return `顶栏设置按落点插到左槽上一天之前；组被拒、组内叶子拖出到右槽小卡区且空组消失；右键移到左槽追在小卡区尾；刷新后布局仍在`
+})
+
 await check('T4 格式随打字继承：粗体末尾接着敲的字仍是粗体、素段末尾敲的字不带格式', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
