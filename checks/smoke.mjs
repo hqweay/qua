@@ -50788,7 +50788,7 @@ await check('T515 别名编辑：抽屉 Enter 加名当场可见；行内改名�
  * Enter 是在下方新建一行而不是把线拆成两条。
  * 另钉命中分区：点线段＝选中整块（第一下）、再点＝进备注编辑；点说明文字本身就地落光标。
  */
-await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字进模型；Enter 在下方新建', async () => {
+await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位提示不可选 → 打字进模型；Enter 在下方新建', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -50835,6 +50835,9 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
         dot: blk ? getComputedStyle(blk.querySelector('.marker'), '::before').opacity : null,
         hintAttr: a?.dataset.dividerHint ?? null,
         hintContent: a ? getComputedStyle(a, '::after').content : null,
+        hintUserSelect: a ? getComputedStyle(a).userSelect : null,
+        hintPointer: a ? getComputedStyle(a, '::after').pointerEvents : null,
+        hintSelBg: a ? getComputedStyle(a, '::selection').backgroundColor : null,
         hintBg: a ? getComputedStyle(a).backgroundColor : null,
         lineBeforeBg: tx ? getComputedStyle(tx, '::before').backgroundColor : null,
         lineAfterBg: tx ? getComputedStyle(tx, '::after').backgroundColor : null,
@@ -50853,6 +50856,12 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   assert(s.empty === '1', `空线要标出空态：${JSON.stringify(s)}`)
   assert(s.dot === '0', `空线的块标默认不可见：${JSON.stringify(s)}`)
   assert(s.hintContent === 'none', `静止不显示提示（空线就是一条线）：${JSON.stringify(s)}`)
+  assert(
+    s.hintUserSelect === 'none' &&
+      s.hintPointer === 'none' &&
+      s.hintSelBg === 'rgba(0, 0, 0, 0)',
+    `占位提示是不可选、选区透明、不接指针的生成内容（不是正文）：${JSON.stringify(s)}`,
+  )
   const restLine = s.lineBeforeBg
   assert(restLine && restLine !== s.accent && s.lineAfterBg === restLine, `静息两段线应是中性描边色而不是主题色：${JSON.stringify(s)}`)
 
@@ -50881,17 +50890,62 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
     `光标在场时两段线本身应亮主题色（边缘高亮，不另加整行外框）：${JSON.stringify(s)}`,
   )
 
+  // 从占位提示上拖选：提示是 chrome，不该形成可见文字选区（否则首字像被选中/能被划选）
+  const hintBox = await page.evaluate((id) => {
+    const a = document.querySelector(`.blk[data-block-id="${id}"] .tx-caret-anchor`)
+    if (!a) return null
+    const r = a.getBoundingClientRect()
+    return { x: r.x, y: r.y, width: r.width, height: r.height }
+  }, made.id)
+  assert(hintBox && hintBox.width > 0, `前置：占位提示格量得到：${JSON.stringify(hintBox)}`)
+  await page.mouse.move(hintBox.x + 4, hintBox.y + hintBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(hintBox.x + hintBox.width - 4, hintBox.y + hintBox.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  s = await state()
+  const hintSel = await page.evaluate(() => {
+    const sel = document.getSelection()
+    return { collapsed: sel?.isCollapsed ?? true, text: sel?.toString() ?? '' }
+  })
+  assert(hintSel.collapsed && hintSel.text === '', `拖选占位提示不应形成文字选区：${JSON.stringify(hintSel)}`)
+  assert(
+    s.caretBlock === made.id && s.blocksel === null && s.modelText === '' && s.hintContent !== 'none',
+    `拖选提示后仍是这一格的编辑态、模型不增字：${JSON.stringify(s)}`,
+  )
+
   // 打字：进模型、空态标记撤掉；块标静止点恒藏（有无说明同一画法）
   await page.keyboard.type('第二部分')
   await page.waitForTimeout(400)
   s = await state()
   assert(s.modelText === '第二部分', `打的字要进模型：${JSON.stringify(s)}`)
   assert(s.empty === null, `有说明后不再是空线：${JSON.stringify(s)}`)
+  assert(s.hintAttr === null && s.hintContent === null, `写出说明后占位提示应移除：${JSON.stringify(s)}`)
   assert(s.dot === '0', `有说明也不挂静止块标：${JSON.stringify(s)}`)
   assert(
     s.lineBeforeBg === s.accent && s.lineAfterBg === s.accent,
     `有说明进入编辑时两段线仍保持主题色高亮：${JSON.stringify(s)}`,
   )
+  // 真实说明文字仍是正文：鼠标拖选能选出它（与占位提示不可选相反）
+  const captionBox = await page.evaluate((id) => {
+    const tx = document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
+    const textNode = [...(tx?.childNodes ?? [])].find(
+      (n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '',
+    )
+    if (!textNode) return null
+    const r = document.createRange()
+    r.selectNodeContents(textNode)
+    const b = r.getBoundingClientRect()
+    return { x: b.x, y: b.y, width: b.width, height: b.height }
+  }, made.id)
+  assert(captionBox && captionBox.width > 0, `前置：说明文字矩形量得到：${JSON.stringify(captionBox)}`)
+  await page.mouse.move(captionBox.x + 2, captionBox.y + captionBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(captionBox.x + captionBox.width - 2, captionBox.y + captionBox.height / 2, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const captionSel = await page.evaluate(() => document.getSelection()?.toString() ?? '')
+  assert(captionSel.includes('第二部分'), `真实说明文字应可被鼠标选中：${JSON.stringify(captionSel)}`)
   // 悬停块标槽：grip 仍浮出（拖动/菜单入口不因藏点消失）
   const markerBox = await page.locator(`${row} .marker`).boundingBox()
   assert(markerBox, '前置：块标槽量得到')
@@ -50955,7 +51009,7 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   assert(dragged >= 2, `从线段拖出应扩成多块选区：${dragged}`)
 
   await ctx.close()
-  return '悬停提示 → 点线段选中/再点进编辑 → 打字进模型；Enter 在下方新建；线段起拖扩选区'
+  return '悬停提示 → 点线段选中/再点进编辑 → 占位提示不可选/真实说明可选 → 打字进模型；Enter 在下方新建；线段起拖扩选区'
 })
 
 await check('T517 Esc 退出块选区 ⇒ 光标回到进来那一格，打字接着进模型', async () => {

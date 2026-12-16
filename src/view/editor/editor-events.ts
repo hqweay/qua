@@ -1781,6 +1781,15 @@ export function bindEditorEvents(br: EditorBridge): () => void {
           e.preventDefault()
           return
         }
+      } else if (tx.querySelector(':scope > .tx-caret-anchor[data-divider-hint]')) {
+        /**
+         * 空分割线的提示是生成内容，不是可划选的正文：原生按下会把指针在 `::after` 上的
+         * 命中映射进锚的零宽文本节点（Windows 上首字像被选区高亮、还能被拖选）。
+         * 按下就自己落光标并挡掉原生选择，提示只承担「点这里开始写」。
+         */
+        e.preventDefault()
+        br.placeCaretAtEdge(id, 'start')
+        return
       }
     }
 

@@ -849,7 +849,19 @@
   ⚠️ 提示必须是 `::after`：`::before` 的内容排在零宽空格**前面**，光标会落到提示字后面
   （与空块占位 `[data-caret] .tx[data-ph]::before { content:none }` 是同一条病）。
   `::after` 让光标站在占位字**前面**，读作一个输入框的占位。
+
+  ⚠️ 提示是生成的 chrome，不是正文：锚里住着零宽空的文本节点，`::after` 和它同处一个
+  inline 盒。锚本身不可选、选区透明——否则指针在提示上的命中/拖选会映射回锚文本
+  （Windows Chromium 实测首字像被选区高亮、还能被鼠标划选）。鼠标按下由事件层直接
+  落光标并挡掉原生选区；这里兜住键盘/跨块选区经过锚时的绘制。
 */
+.blk[data-type='core/divider'] .tx-caret-anchor[data-divider-hint] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.blk[data-type='core/divider'] .tx-caret-anchor[data-divider-hint]::selection {
+  background: transparent;
+}
 .blk[data-type='core/divider'] .tx-caret-anchor[data-divider-hint]::after {
   content: none;
   color: var(--ui-text-tertiary);
