@@ -62,6 +62,7 @@ export const EN1 = {
   'cmd.editor.assetReferenceLocally': 'Reference local file instead…',
   'cmd.editor.insert-link': 'Insert link',
   'cmd.link.open': 'Open this link',
+  'cmd.link.fetch-title': 'Fetch page title',
   'cmd.editor.remove-atom': 'Remove inline atom',
   'cmd.editor.set-anchor': 'Set display name for this ref (anchor text)',
   'cmd.editor.set-link': 'Edit link label and URL',

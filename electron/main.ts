@@ -27,6 +27,7 @@ import {
   type WebContents,
 } from 'electron'
 import { createHttpTransports } from './net/transport.ts'
+import { fetchLinkTitle } from './link-title.ts'
 import { textMenuTemplate } from './context-menu.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
@@ -1026,6 +1027,12 @@ ipcMain.handle('qua:ai/has-secret', (_e, configId: unknown) => {
   return { ok: true, has: aiHasSecret(aiDeps, configId) }
 })
 
+
+/** 取网页标题（显式动作）：出站走唯一传输缝；失败只回封闭 reason，原始异常与页面字节不过桥 */
+ipcMain.handle('qua:link/fetch-title', (_e, raw: unknown) => {
+  if (typeof raw !== 'string') return { ok: false, reason: 'bad-url' }
+  return fetchLinkTitle(raw, http.fetch)
+})
 
 /** 诊断：桥面不可信，渲染层送来的两个词再过一次封闭枚举才落盘 */
 ipcMain.on('qua:diag/error', (_e, where: unknown, family: unknown) => {

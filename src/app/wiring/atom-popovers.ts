@@ -66,6 +66,8 @@ export interface AtomPopoverDeps {
 
   /* —— 其余函数需要的活引用 —— */
   getEd: () => BlockEditor
+  /** 宿主是否支持取网页标题（桌面壳出站 HTTP）：false ⇒ 浮层不画那个按钮 */
+  canFetchLinkTitle: boolean
   toast: (msg: string, kind?: 'ok' | 'warn' | 'info') => void
   /** 触发段（仍在装配入口）的菜单入口：右键菜单经它上屏 */
   showMenu: (req: MenuRequest) => void
@@ -98,6 +100,9 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     setAnchor: (runId, text) => void deps.getRegistry().invoke('core.editor/set-anchor', { atomId: runId, text }, 'popover'),
     /** 外链的显示文字与地址一起写（一条命令、一条事务、一次撤销） */
     setLink: (runId, text, url) => void deps.getRegistry().invoke('core.editor/set-link', { atomId: runId, text, url }, 'popover'),
+    ...(deps.canFetchLinkTitle
+      ? { fetchLinkTitle: (runId: string) => void deps.getRegistry().invoke('core.link/fetch-title', { atomId: runId }, 'popover') }
+      : {}),
     /** 数学式的 TeX 源（同一份写入纪律：命令、事务、撤销） */
     setMath: (runId, tex) => void deps.getRegistry().invoke('core.editor/set-math', { atomId: runId, tex }, 'popover'),
     /**

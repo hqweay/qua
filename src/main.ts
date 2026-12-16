@@ -78,6 +78,7 @@ import { setupCardMenus } from './app/wiring/dock-menus.ts'
 import { setupPanels } from './app/wiring/panels.ts'
 import { createProjectionRefMeta } from './app/wiring/projection-ref-meta.ts'
 import { setupAtomPopovers } from './app/wiring/atom-popovers.ts'
+import { createLinkTitleFetcher } from './app/wiring/link-title.ts'
 import { createRefPeek } from './ui/block-refs/popover.ts'
 import { createBlockPeek } from './ui/block-refs/block-peek.ts'
 import { createRefsReady } from './ui/block-refs/refs-ready.ts'
@@ -3970,6 +3971,7 @@ popovers = setupAtomPopovers({
   openNotePopover: (sig) => app.openNotePopover(sig),
   layers,
   getEd: () => ed,
+  canFetchLinkTitle: Boolean(LIBRARY_BRIDGE?.fetchLinkTitle),
   toast: (msg, kind) => app.toast(msg, kind),
   showMenu,
   objFieldDeps: () => objFieldDeps,
@@ -4612,6 +4614,19 @@ function exportSurfaceDeps(
   }
 }
 
+/**
+ * 显式「获取标题」的装配：宿主取 `<title>`，装配层校验目标未变，写入仍走 set-link 命令。
+ */
+const fetchLinkTitleRun = createLinkTitleFetcher({
+  findRun: (runId) => ed.findRun(runId),
+  setLinkTitle: (runId, url, text) =>
+    registry.invoke('core.editor/set-link', { atomId: runId, url, text }, 'popover').handled,
+  fetchTitle: LIBRARY_BRIDGE?.fetchLinkTitle
+    ? (url: string) => LIBRARY_BRIDGE!.fetchLinkTitle!(url)
+    : undefined,
+  toast: (text, kind) => app.toast(text, kind),
+})
+
 const app: App = {
   get ed() {
     return ed
@@ -5108,6 +5123,7 @@ const app: App = {
    * web 下就是浏览器的新标签。两处都不在 app 里开一个裸窗口。
    */
   openExternal: (url) => assets.openExternalUrl(url),
+  fetchLinkTitle: (runId) => fetchLinkTitleRun(runId),
 
   addBlockRole: (blockId, role) => addBlockRole(blockId, role),
   removeBlockRole: (blockId, role) => removeBlockRole(blockId, role),

@@ -43,6 +43,8 @@ export interface LibraryBridge {
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单与更新框的「查看更新说明」：打开设置·关于（`expandNotes` 顺带展开说明） */
   onOpenSettings?(cb: (section: string, expandNotes: boolean) => void): void
+  /** 取网页标题：桌面壳出站 HTTP 解析 `<title>`（仅显式动作；web 宿主没有这一格） */
+  fetchLinkTitle?(url: string): Promise<unknown>
   /** 诊断报告：只含封闭事件的文本，用户手动贴进反馈渠道 */
   diagReport?(): Promise<unknown>
   /** 渲染层错误只送封闭枚举；主进程再校验一次才落盘 */

@@ -129,6 +129,11 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/insert-link', title: t('cmd.editor.insert-link'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { url: { type: 'string' }, text: { type: 'string' } }, keywords: ['link', 'url', t('menu.kw.link')] },
   // 打开一枚外链：点与 ⌥ 浮层的「打开」共用这一条（`atomId` ⇒ 去正文里读它此刻的 url）
   { name: 'core.link/open', title: t('cmd.link.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['link', 'open', t('menu.kw.link')], hidden: true },
+  /**
+   * 取一枚外链网页的标题并写成显示文字（显式动作，入口只有 ⌥ 详情浮层）。
+   * 联网异步、后续写入由 `core.editor/set-link` 自己记撤销 ⇒ 不做同步撤销命令、不进自动化步骤。
+   */
+  { name: 'core.link/fetch-title', title: t('cmd.link.fetch-title'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['link', 'title', 'fetch'], hidden: true },
   { name: 'core.editor/remove-atom', title: t('cmd.editor.remove-atom'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['remove atom'], hidden: true },
   { name: 'core.editor/repair-ref', title: t('cmd.editor.repair-ref'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['repair', 'dangling', t('menu.kw.ref')], hidden: true },
   /**

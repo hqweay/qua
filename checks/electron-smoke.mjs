@@ -2786,6 +2786,115 @@ await check('E23 关窗不丢：Tab 后不等防抖立刻关窗（走握手）�
   }
 })
 
+/* ═══════════════════════════════════════════════ E24 外链取标题 */
+
+await check('E24 外链「获取标题」：宿主机取 <title> 走 IPC，set-link 写显示文字可一次撤销；404 不改字并给提示', async () => {
+  const fixture = join(CACHE, 'link-title-fixtures.json')
+  writeFileSync(
+    fixture,
+    JSON.stringify({
+      'GET example.com/page': {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+        body: '<html><head><title>示例页面标题</title></head><body>ok</body></html>',
+      },
+      'GET example.com/missing': {
+        status: 404,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+        body: '<html><head><title>404</title></head></html>',
+      },
+    }),
+  )
+  const { app, page, errors } = await launch('link-title', { env: { QUA_HTTP_FIXTURES: fixture } })
+  try {
+    assert(
+      (await page.evaluate(() => typeof window.qua?.fetchLinkTitle)) === 'function',
+      'preload 没暴露 fetchLinkTitle',
+    )
+    await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+    await page.waitForTimeout(400)
+    const makeLink = async (url, text) => {
+      const ids = await page.evaluate(
+        ({ url, text }) => {
+          const hostId = window.__qua.blocks()[0].id
+          const before = window.__qua.__editor.store
+            .find(hostId)
+            .content.filter((r) => r.t === 'link')
+            .map((r) => r.id)
+          window.__qua.focusBlock(hostId, 0)
+          window.__qua.invoke('core.editor/insert-link', { url, text })
+          const links = window.__qua.__editor.store.find(hostId).content.filter((r) => r.t === 'link')
+          return { hostId, runId: links.find((r) => !before.includes(r.id))?.id ?? '' }
+        },
+        { url, text },
+      )
+      await page.waitForTimeout(180)
+      assert(ids.runId, `前置：外链应插入正文：${JSON.stringify(ids)}`)
+      return ids
+    }
+    const openDetails = async (runId) => {
+      await page.evaluate((runId) => {
+        const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+        el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 140 }))
+      }, runId)
+      await page.waitForTimeout(150)
+      await page.evaluate(() => {
+        const item = [...document.querySelectorAll('.layer-item')].find((el) => el.textContent?.includes('编辑链接…'))
+        item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      })
+      await page.waitForSelector(`.popover [data-link-fetch-title="${runId}"]`, { timeout: 3000 })
+    }
+    const readRun = (hostId, runId) =>
+      page.evaluate(
+        ({ hostId, runId }) => {
+          const r = window.__qua.__editor.store.find(hostId)?.content.find((x) => x.id === runId)
+          return {
+            v: r && r.t === 'link' ? r.v : null,
+            url: r && r.t === 'link' ? r.url : null,
+            dom: document.querySelector(`#editor [data-atom-id="${runId}"]`)?.textContent ?? '',
+          }
+        },
+        { hostId, runId },
+      )
+
+    // 成功：按钮在浮层里 → 点击 → IPC 取标题 → v 换标题、url 不动、一次撤销回原显示
+    const ok = await makeLink('https://example.com/page', 'https://example.com/page')
+    await openDetails(ok.runId)
+    await page.locator(`.popover [data-link-fetch-title="${ok.runId}"]`).click()
+    await page.waitForFunction(
+      ({ hostId, runId }) => {
+        const r = window.__qua.__editor.store.find(hostId)?.content.find((x) => x.id === runId)
+        return r && r.t === 'link' && r.v === '示例页面标题'
+      },
+      { hostId: ok.hostId, runId: ok.runId },
+      { timeout: 5000 },
+    )
+    const fetched = await readRun(ok.hostId, ok.runId)
+    assert(fetched.v === '示例页面标题' && fetched.url === 'https://example.com/page', `标题应写进显示文字：${JSON.stringify(fetched)}`)
+    assert(fetched.dom.includes('示例页面标题'), `行内应显示新标题：${JSON.stringify(fetched)}`)
+    await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+    await page.waitForTimeout(150)
+    const undone = await readRun(ok.hostId, ok.runId)
+    assert(undone.v === 'https://example.com/page', `一次撤销应回到原显示：${JSON.stringify(undone)}`)
+
+    // 失败：404 不写模型、给警告文案
+    const miss = await makeLink('https://example.com/missing', 'missing text')
+    await openDetails(miss.runId)
+    await page.locator(`.popover [data-link-fetch-title="${miss.runId}"]`).click()
+    await page.waitForFunction(
+      () => [...document.querySelectorAll('.toast')].some((t) => t.textContent?.includes('网页无法访问')),
+      null,
+      { timeout: 5000 },
+    )
+    const failed = await readRun(miss.hostId, miss.runId)
+    assert(failed.v === 'missing text', `失败不应改显示文字：${JSON.stringify(failed)}`)
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    return '成功取回「示例页面标题」且一次撤销复原；404 不改字并提示'
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length
 log(`\n${passed}/${results.length} 通过\n`)

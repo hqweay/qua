@@ -383,6 +383,7 @@ export const EN4 = {
   'ui.popover.linkTitle': 'External link: {label}',
   'ui.popover.url': 'Target',
   'ui.popover.openLink': 'Open link',
+  'ui.popover.fetchTitle': 'Fetch title',
   'ui.popover.anchorApply': 'Use as display name',
   'ui.popover.anchorHint': 'The name shown here (leave empty to use the target current name)',
   'ui.popover.anchorNote': 'Only changes what is shown here: the target address, backlinks, and mentions are unchanged.',

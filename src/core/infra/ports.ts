@@ -451,6 +451,13 @@ export interface App {
    */
   openExternal(url: string): boolean
   /**
+   * **取一枚外链的网页标题，并写成这一处的显示文字**（显式动作）。
+   *
+   * 网络在宿主（主进程），异步时序与目标校验在装配层；真的写入仍走既有 set-link 命令，
+   * 所以撤销、落盘与别的改外链入口同一条路。返回 `false` ⇒ 目标/宿主能力不成立（已有反馈）。
+   */
+  fetchLinkTitle(runId: string): boolean
+  /**
    * **打开插入外链的输入框**（`core.editor/insert-link` 不带 `url` 时的那条路）。
    *
    * 与「选图片」同一条理由：这一步要向用户**要一句话**（URL 与显示名），

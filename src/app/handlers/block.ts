@@ -745,6 +745,18 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return app.openExternal(hit.run.url)
   },
 
+  /**
+   * 取这一枚外链网页的标题（显式动作）：命令只做目标存在与链接形状的准入；
+   * 联网是异步的，时序、目标未变校验与写回全在装配层（`fetchLinkTitle`）。
+   */
+  'core.link/fetch-title': (a, app) => {
+    const atomId = S(a.atomId)
+    if (!atomId) return false
+    const hit = app.ed.findRun(atomId)
+    if (!hit || hit.run.t !== 'link') return false
+    return app.fetchLinkTitle(atomId)
+  },
+
   /* ---- 区间格式 ---- */
   'core.editor/remove-atom': (a, app) => {
     const id = S(a.atomId)
