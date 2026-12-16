@@ -4665,7 +4665,7 @@ export class BlockEditor {
         const b = locate(this.doc, id)?.block ?? this.store.find(id)
         return b ? typeDeclOf(b).children !== 'none' : false
       },
-      beginDrag: (id, source) => this.drag.begin(id, source),
+      beginDrag: (id, source, origin) => this.drag.begin(id, source, origin),
       showDropTarget: (el, zone) => this.drag.showDropTarget(el, zone),
       clearDropTarget: () => this.drag.clearDropTarget(),
       rowNeighbors: (id) => {

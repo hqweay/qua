@@ -29,6 +29,7 @@ import { canWriteText, DIVIDER_TYPE, isJournalBlock, isPropDefBlock, type Parsed
 import { offsetAtPoint, txContentRect } from './hit-paint.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 import { domCaretAt } from './code-body.ts'
+import { hideNativeDragImage } from './drag-ghost.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
 import { caretTargetOf, rowHitByY, rowHitById } from './row-hit.ts'
@@ -302,7 +303,7 @@ export interface EditorBridge {
   /** 按 id 取可见行（命中行索引 O(1)） */
   rowOf: (id: string) => VisibleRow | undefined
   /** 开始拖某块或跨块文字选区覆盖的整组（编辑器负责加 `.drag-src`） */
-  beginDrag: (id: string, source?: 'block' | 'text') => void
+  beginDrag: (id: string, source?: 'block' | 'text', origin?: { x: number; y: number; rowId?: string }) => void
   /**
    * 这个 id 能不能落到正文里。
    *
@@ -1930,18 +1931,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 它根本不派发 `dragstart` ⇒ ⌥ 的引用语义碰不到它。
      */
     setDragBlock(e.dataTransfer, handle.dataset.dragFor, clickModsOf(e).altKey)
-    /**
-     * 选区薄片本身是透明的：不换拖影，用户手里看不到任何东西。
-     * 用这一行的正文做拖影（与块标起拖同一份「拖的是这一行」的反馈）。
-     */
-    if ((handle.classList.contains('blocksel-sheet') || fromTextSelection) && e.dataTransfer) {
-      const tx = handle.closest<HTMLElement>('.blk')?.querySelector<HTMLElement>(':scope > .tx')
-      if (tx) {
-        const r = tx.getBoundingClientRect()
-        e.dataTransfer.setDragImage(tx, e.clientX - r.left, e.clientY - r.top)
-      }
-    }
-    br.beginDrag(handle.dataset.dragFor, fromTextSelection ? 'text' : 'block')
+    // 预览换页面内 ghost（原生拖影是静态位图，补不了聚合动画）；系统拖影只留透明像素
+    hideNativeDragImage(e.dataTransfer)
+    br.beginDrag(handle.dataset.dragFor, fromTextSelection ? 'text' : 'block', {
+      x: e.clientX,
+      y: e.clientY,
+      rowId: handle.closest<HTMLElement>('.blk')?.dataset.blockId,
+    })
   })
 
   // 落点：正文三区。含义（移到这里／移入／移到后面）由**这个落点**说，模块只管贴出来

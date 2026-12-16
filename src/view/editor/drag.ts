@@ -5,7 +5,8 @@
  * 高亮落点在哪个元素），落点判定与搬移都经 `ed`——`dropMove`／`dropMoveExternal`
  * 是 core 的纯函数，落手统一走 `structuralMove` 一条路，这里不发明第二条。
  */
-import { locate, dropMove, dropMoveExternal, styleOf } from '../../core/index.ts'
+import { blockLabel, locate, dropMove, dropMoveExternal, styleOf } from '../../core/index.ts'
+import { DragGhost, dragGhostModel } from './drag-ghost.ts'
 import type { BlockEditor } from './editor.ts'
 
 /** 落点三态（与事件层 `showDropTarget`／`dropDrag` 的同一份形状） */
@@ -17,6 +18,10 @@ export class Drag {
   private dragIds: readonly string[] = []
   private dragFromText = false
   private dropEl: HTMLElement | null = null
+  private readonly ghost = new DragGhost()
+  private readonly trackOver = (e: DragEvent): void => this.ghost.move(e.clientX, e.clientY)
+  private readonly hideOnDrop = (): void => this.ghost.remove()
+  private readonly onWindowDragEnd = (): void => this.end()
 
   constructor(private readonly ed: BlockEditor) {}
 
@@ -25,7 +30,8 @@ export class Drag {
     return this.dragId !== null
   }
 
-  begin(id: string, source: 'block' | 'text' = 'block'): void {
+  begin(id: string, source: 'block' | 'text' = 'block', origin?: { x: number; y: number; rowId?: string }): void {
+    if (this.dragId !== null) this.end()
     /**
      * **拖动多选里的一块＝拖动整组**：选区是一次显式的「这组东西」；
      * 从其中任一行的块标/薄片起拖，都不该只搬走按下的那一块。
@@ -45,6 +51,14 @@ export class Drag {
     this.dragIds = roots.length > 0 ? roots : [id]
     this.ed.container.classList.add('dragging')
     for (const x of this.dragIds) this.ed.blockEl(x)?.classList.add('drag-src')
+    const cards = dragGhostModel(this.dragIds, origin?.rowId ?? id, (blockId) => {
+      const block = this.ed.store.find(blockId) ?? locate(this.ed.doc, blockId)?.block
+      return block ? blockLabel(block, (x) => this.ed.store.find(x)) : ''
+    })
+    this.ghost.show(cards, origin?.x ?? 0, origin?.y ?? 0)
+    window.addEventListener('dragover', this.trackOver, true)
+    window.addEventListener('drop', this.hideOnDrop, true)
+    window.addEventListener('dragend', this.onWindowDragEnd, true)
   }
 
   showDropTarget(el: HTMLElement | null, zone: DropZone | null): void {
@@ -156,6 +170,10 @@ export class Drag {
     this.dragId = null
     this.dragIds = []
     this.dragFromText = false
+    this.ghost.remove()
+    window.removeEventListener('dragover', this.trackOver, true)
+    window.removeEventListener('drop', this.hideOnDrop, true)
+    window.removeEventListener('dragend', this.onWindowDragEnd, true)
     this.ed.container.classList.remove('dragging', 'drop-end')
     if (this.dropEl) delete this.dropEl.dataset.drop
     this.dropEl = null

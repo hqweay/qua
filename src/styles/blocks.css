@@ -4276,6 +4276,100 @@
 .blk > .textsel-sheet:active {
   cursor: grabbing;
 }
+/* 拖拽预览：页面内 ghost 顶替原生静态拖影；多块先在指针处收成一叠卡 */
+.dnd-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--ui-z-drag);
+  display: grid;
+  width: max-content;
+  min-width: 140px;
+  max-width: min(280px, calc(100vw - 32px));
+  pointer-events: none;
+  user-select: none;
+  animation: dnd-ghost-in var(--ui-dur-1) linear both;
+}
+.dnd-ghost-card {
+  position: relative;
+  grid-area: 1 / 1;
+  min-width: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-mid);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-tight);
+}
+.dnd-ghost-card[data-layer='1'] {
+  opacity: 0.95;
+  transform: translateY(5px) scale(0.97);
+  animation: dnd-ghost-gather-1 var(--ui-dur-1) var(--ui-ease-out) both;
+}
+.dnd-ghost-card[data-layer='2'] {
+  opacity: 0.9;
+  transform: translateY(10px) scale(0.94);
+  animation: dnd-ghost-gather-2 var(--ui-dur-1) var(--ui-ease-out) both;
+}
+.dnd-ghost-more {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  padding: 1px var(--ui-gap-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-low);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-lh-tight);
+}
+.dnd-native-blank {
+  position: fixed;
+  left: -10px;
+  top: -10px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+@keyframes dnd-ghost-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes dnd-ghost-gather-1 {
+  from {
+    transform: translateY(16px) scale(0.92);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(5px) scale(0.97);
+    opacity: 0.95;
+  }
+}
+@keyframes dnd-ghost-gather-2 {
+  from {
+    transform: translateY(30px) scale(0.88);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(10px) scale(0.94);
+    opacity: 0.9;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dnd-ghost-card[data-layer='1'],
+  .dnd-ghost-card[data-layer='2'] {
+    animation: none;
+  }
+}
 .blocksel-drag,
 .blocksel-drag .tx {
   user-select: none;

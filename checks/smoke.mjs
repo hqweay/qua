@@ -51632,6 +51632,206 @@ await check('T530 跨块文字选区整行可拖：整组搬运、撤销复原�
   return '跨块文字选区整行可拖：整组搬运、撤销复位、选区保留、单击收光标；单块划字不触发；父子覆盖按最上层根搬'
 })
 
+/**
+ * **T531：拖拽预览的页面内 ghost。**
+ *
+ * 原生拖影是静态位图，补不了聚合动画；钉四件事：① 系统拖影换透明图、ghost 最多三张卡并声明 +N；
+ * ② 多层卡在 dragstart 立刻收拢（CSS 动画可查）；③ 跟手只改 transform、不接管拖拽语义；
+ * ④ dragend 摘干净；reduced-motion 去掉聚合位移但仍保留最终叠卡。
+ */
+await check('T531 拖拽预览：透明系统拖影、多块叠卡聚合动画、跟手、reduced-motion 静态叠卡、结束清理', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(120)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = ed.doc.roots[0].id
+    let prev = root
+    const out = []
+    for (let i = 0; i < 5; i++) {
+      const id = ed.insert.insertBlockAfter(prev, `DNDG-${i}`)
+      out.push(id)
+      prev = id
+    }
+    return out
+  })
+  assert(ids.length === 5 && ids.every(Boolean), `前置：五个块都要建出来：${JSON.stringify(ids)}`)
+  await page.waitForFunction(
+    (xs) => xs.every((id) => document.querySelector(`.blk[data-block-id="${id}"]`)),
+    ids,
+    { timeout: 3000 },
+  )
+  const gutter = async (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"]`).getBoundingClientRect()
+      return { x: r.left + 4, y: r.top + r.height / 2 }
+    }, id)
+  const [ga, ge] = await Promise.all([gutter(ids[0]), gutter(ids[4])])
+  await page.mouse.move(ga.x, ga.y)
+  await page.mouse.down()
+  await page.mouse.move(ge.x, ge.y, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 5, '前置：应选中五块')
+
+  const started = await page.evaluate((a) => {
+    const src = document.querySelector(`.blk[data-block-id="${a}"] > .blocksel-sheet`)
+    if (!src) return { missing: true }
+    const dt = new DataTransfer()
+    const calls = []
+    const orig = dt.setDragImage
+    dt.setDragImage = function (el, x, y) {
+      calls.push({ tag: el?.tagName ?? '', cls: typeof el?.className === 'string' ? el.className : '' })
+      try {
+        orig.call(this, el, x, y)
+      } catch {}
+    }
+    window.__dt = dt
+    window.__dragSrc = src
+    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 120, clientY: 140 }))
+    const ghost = document.querySelector('.dnd-ghost')
+    if (!ghost) return { missing: true, calls }
+    const cards = [...ghost.querySelectorAll('.dnd-ghost-card')].sort((x, y) => Number(x.dataset.layer) - Number(y.dataset.layer))
+    return {
+      calls,
+      cards: cards.length,
+      layers: cards.map((c) => c.dataset.layer),
+      texts: cards.map((c) => c.querySelector('.dnd-ghost-line')?.textContent ?? ''),
+      extra: ghost.querySelector('.dnd-ghost-more')?.textContent ?? '',
+      transform: ghost.style.transform,
+      anims: cards.map((c) => c.getAnimations().map((an) => an.animationName)),
+      position: getComputedStyle(ghost).position,
+      pointerEvents: getComputedStyle(ghost).pointerEvents,
+    }
+  }, ids[0])
+  assert(!started.missing, `拖拽起手应出现页面内 ghost：${JSON.stringify(started)}`)
+  assert(
+    started.calls.length === 1 && started.calls[0].cls.includes('dnd-native-blank'),
+    `系统拖影应换成透明图：${JSON.stringify(started.calls)}`,
+  )
+  assert(
+    started.cards === 3 &&
+      JSON.stringify(started.layers) === JSON.stringify(['0', '1', '2']) &&
+      started.texts[0].includes('DNDG-0') &&
+      started.texts[1].includes('DNDG-1') &&
+      started.texts[2].includes('DNDG-2') &&
+      started.extra === '+2',
+    `多块预览应最多三张卡并按 DNDG-0/1/2 排序、余量 +2：${JSON.stringify(started)}`,
+  )
+  assert(
+    started.position === 'fixed' && started.pointerEvents === 'none',
+    `ghost 应是不可吃事件的 fixed 层：${JSON.stringify(started)}`,
+  )
+  assert(
+    started.anims[1].includes('dnd-ghost-gather-1') && started.anims[2].includes('dnd-ghost-gather-2'),
+    `后两层应在起手时收拢：${JSON.stringify(started.anims)}`,
+  )
+  await page.waitForTimeout(180)
+  const stacked = await page.evaluate(() => {
+    const ghost = document.querySelector('.dnd-ghost')
+    const cards = [...(ghost?.querySelectorAll('.dnd-ghost-card') ?? [])]
+      .sort((x, y) => Number(x.dataset.layer) - Number(y.dataset.layer))
+      .map((c) => {
+        const r = c.getBoundingClientRect()
+        return { layer: Number(c.dataset.layer), top: r.top, w: r.width, h: r.height }
+      })
+    return { w: ghost?.getBoundingClientRect().width ?? 0, cards }
+  })
+  assert(
+    stacked.w >= 140 &&
+      stacked.cards.length === 3 &&
+      stacked.cards.every((c) => c.w > 100 && c.h >= 20) &&
+      stacked.cards[1].top > stacked.cards[0].top &&
+      stacked.cards[2].top > stacked.cards[1].top,
+    `聚拢后的三张卡应有可见叠层位移与真实尺寸：${JSON.stringify(stacked)}`,
+  )
+
+  const moved = await page.evaluate((targetId) => {
+    const el = document.querySelector(`.blk[data-block-id="${targetId}"]`)
+    el.dispatchEvent(
+      new DragEvent('dragover', {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: window.__dt,
+        clientX: 300,
+        clientY: 320,
+      }),
+    )
+    return document.querySelector('.dnd-ghost')?.style.transform ?? ''
+  }, ids[3])
+  const nums = (s) => {
+    const m = s.match(/translate3d\(([-\d.]+)px,\s*([-\d.]+)px/)
+    return m ? [Number(m[1]), Number(m[2])] : []
+  }
+  const before = nums(started.transform)
+  const after = nums(moved)
+  assert(
+    before.length >= 2 && after.length >= 2 && Math.abs(after[0] - before[0] - 180) < 0.5 && Math.abs(after[1] - before[1] - 180) < 0.5,
+    `ghost 应跟 dragover 指针位移（只改 transform）：${JSON.stringify({ started: started.transform, moved })}`,
+  )
+
+  await page.evaluate(() => {
+    window.__dragSrc.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: window.__dt }))
+  })
+  const cleaned = await page.evaluate(() => ({
+    ghost: document.querySelectorAll('.dnd-ghost').length,
+    dragging: document.getElementById('editor').classList.contains('dragging'),
+    dragSrc: document.querySelectorAll('.drag-src').length,
+  }))
+  assert(
+    cleaned.ghost === 0 && !cleaned.dragging && cleaned.dragSrc === 0,
+    `dragend 应摘掉 ghost、drag-src 与 dragging：${JSON.stringify(cleaned)}`,
+  )
+
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const reduced = await page.evaluate((a) => {
+    const src = document.querySelector(`.blk[data-block-id="${a}"] > .blocksel-sheet`)
+    const dt = new DataTransfer()
+    window.__dt = dt
+    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 80, clientY: 90 }))
+    const ghost = document.querySelector('.dnd-ghost')
+    const cards = ghost ? [...ghost.querySelectorAll('.dnd-ghost-card')] : []
+    const data = {
+      cards: cards.length,
+      anims: cards.map((c) => c.getAnimations().length),
+      l1: cards.find((c) => c.dataset.layer === '1')?.style.transform ?? '',
+    }
+    src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    return data
+  }, ids[0])
+  assert(
+    reduced.cards === 3 && reduced.anims.every((n) => n === 0),
+    `reduced-motion 应去掉聚合动画、保留叠卡：${JSON.stringify(reduced)}`,
+  )
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+
+  await page.evaluate(() => window.__qua.invoke('core.selection/clear'))
+  await page.waitForTimeout(50)
+  const single = await page.evaluate((id) => {
+    const handle = document.querySelector(`.blk[data-block-id="${id}"] .handle`)
+    if (!handle) return { missing: true }
+    const dt = new DataTransfer()
+    window.__dt = dt
+    window.__dragSrc = handle
+    handle.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 60, clientY: 60 }))
+    const ghost = document.querySelector('.dnd-ghost')
+    const out = {
+      cards: ghost?.querySelectorAll('.dnd-ghost-card').length ?? 0,
+      extra: ghost?.querySelector('.dnd-ghost-more')?.textContent ?? '',
+      text: ghost?.querySelector('.dnd-ghost-line')?.textContent ?? '',
+    }
+    handle.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    return { ...out, cleaned: document.querySelectorAll('.dnd-ghost').length }
+  }, ids[0])
+  assert(
+    !single.missing && single.cards === 1 && single.extra === '' && single.text.includes('DNDG-0') && single.cleaned === 0,
+    `单块拖拽应只有一张卡、无 +N、结束后清理：${JSON.stringify(single)}`,
+  )
+
+  await ctx.close()
+  return '拖拽预览：透明系统拖影、三卡叠层与 +2、起手聚拢动画、跟手位移、结束后清空；reduced-motion 保留叠卡去动画；单块单卡'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
