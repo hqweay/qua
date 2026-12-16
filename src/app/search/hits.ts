@@ -6,6 +6,7 @@
  */
 import { blockLabel, summaryText, type Block } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
+import { identityFacetOf } from '../../core/search/identity-name.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
 import { highlightSnippet, markNameParts, scanTerms, termsMatch } from '../../core/search/query.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
@@ -29,8 +30,8 @@ export interface HitView {
    */
   source?: FtsSource
   /**
-   * 结果分组：**名字命中的页/标签**（顶组）。顶层页/标签的 hint 不回显自己的名字；
-   * 来路仍按同一份 `source` 说完，左右两列保持同源。
+   * 结果分组：**页/标签身份命中**（含名字命中与经由正文/属性等来路命中）。
+   * 名字命中行已显自己的名字，hint 不再回显；正文等来路命中行仍需 hint 报身份名。
    */
   group?: 'identity'
   /**
@@ -120,7 +121,9 @@ export function describeHit(
     .slice(0, -1)
     .map((x) => blockLabel(x, kbGet))
     .filter((x) => x !== '')
-  const hint = trail.length > 0 ? trail.join(' › ') : hit.group === 'identity' ? '' : blockLabel(b, kbGet)
+  const identity = hit.group === 'identity' || identityFacetOf(b) !== null
+  // 只有行上已经显示块名（名字命中）的顶层页/标签才省掉 hint；正文/属性命中的片段不含名字，仍要报出身份名
+  const hint = trail.length > 0 ? trail.join(' › ') : identity && named !== null ? '' : blockLabel(b, kbGet)
   /**
    * 拼音命中：有索引来路、查询里有拉丁词，而**至少一个查询词**没有任何来源在字面里含它。
    * 多词可以一个走字面、一个走拼音，查询混汉字也不例外（`日本 rb` 的 rb 只走发音）；
@@ -141,7 +144,7 @@ export function describeHit(
     parts,
     hint,
     ...(source ? { source } : {}),
-    ...(hit.group === 'identity' ? { group: 'identity' as const } : {}),
+    ...(identity ? { group: 'identity' as const } : {}),
     ...(sources.length > 0 ? { sources } : {}),
     ...(byPinyin ? { byPinyin: true } : {}),
   }

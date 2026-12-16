@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock } from '../../src/core/model/model.ts'
-import { identityNameHits } from '../../src/core/search/identity-name.ts'
+import { mkPropDef } from '../../src/core/props/props.ts'
+import { identityFacetOf, identityNameHits, isIdentityBlock } from '../../src/core/search/identity-name.ts'
 
 function pageOf(alias: string, content = '', lists: ('page' | 'tag')[] = ['page']) {
   return mkBlock(content, { props: { _aliases: [alias], _lists: lists } })
@@ -28,6 +29,26 @@ test('顶组排名：逐字优先、分数次之、页在标签前，去重并�
   assert.deepEqual(tied.map((h) => h.block.id), [pageTie.id, tagTie.id], '同非逐字时页在标签前')
   const limited = identityNameHits([tagTie, pageTie], '项目', 1)
   assert.deepEqual(limited.map((h) => h.block.id), [pageTie.id], 'limit 截断发生在排序之后')
+})
+
+test('页/标签身份只看露面 _lists：兼位按页，普通具名块/实例记录/字段定义都不冒充页或标签', () => {
+  const page = pageOf('说明页', '正文', ['page'])
+  const tag = pageOf('分类', '', ['tag'])
+  const both = pageOf('提示词', '正文', ['page', 'tag'])
+  const ordinary = mkBlock('普通块', { props: { _aliases: ['别名地址'] } })
+  const obj = mkBlock('实例记录', { props: { _tags: [tag.id] } })
+  const field = mkPropDef('截止日期', 'text', {}, 'def-1')
+  const fieldNamed = mkBlock('', { props: { _aliases: ['截止日期'], _kind: 'text' } })
+  assert.equal(identityFacetOf(page), 'page')
+  assert.equal(identityFacetOf(tag), 'tag')
+  assert.equal(identityFacetOf(both), 'page', '兼位按页（与顶组页先于标签一致）')
+  assert.equal(identityFacetOf(ordinary), null, '有别名地址的普通块不是页/标签')
+  assert.equal(identityFacetOf(obj), null, '实例记录只有归属、没有露面')
+  assert.equal(identityFacetOf(field), null, '字段定义不是页/标签')
+  assert.equal(identityFacetOf(fieldNamed), null, '带别名的字段定义也不是页/标签')
+  assert.equal(identityFacetOf(undefined), null)
+  assert.equal(isIdentityBlock(both), true)
+  assert.equal(isIdentityBlock(ordinary), false)
 })
 
 test('顶组判据与 @ 同源：别名/拼音名字命中，软删不算；模糊子序不进顶组', () => {

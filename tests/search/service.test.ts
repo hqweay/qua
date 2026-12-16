@@ -259,3 +259,100 @@ test('扫描降级与工作集模式也带顶组（目录来自模型身份，�
   assert.equal(partial.mode, 'scan')
   assert.deepEqual(partial.hits.map((h) => h.blockId), [page.id], '工作集模式只扫部分森林，但顶组目录仍完整')
 })
+
+test('经由正文/属性/标签命中的页与标签归身份组并排在普通块前；普通具名块/字段定义/实例不被误判', async () => {
+  const tag = identityBlock('项目', ['tag'])
+  const tag2 = identityBlock('分类', ['tag'], '项目分类说明')
+  const page = identityBlock('说明页', ['page'], '项目说明')
+  const both = identityBlock('提示词', ['page', 'tag'], '项目提示')
+  const ordinary = identityBlock('项目笔记', [])
+  const field = mkBlock('', { props: { _aliases: ['项目字段'], _kind: 'text' } })
+  const obj = mkBlock('项目记录', { props: { _tags: [tag.id] } })
+  const plain = mkBlock('项目正文')
+  const blocks = [tag, tag2, page, both, ordinary, field, obj, plain]
+  const svc = createSearchService({
+    bridge: bridgeOf(async () => ({
+      status: 'ok',
+      hits: [
+        { blockId: plain.id, source: 'content', score: 0.1 },
+        { blockId: ordinary.id, source: 'alias', score: 0.2 },
+        { blockId: field.id, source: 'alias', score: 0.3 },
+        { blockId: obj.id, source: 'tag', score: 0.4 },
+        { blockId: page.id, source: 'content', score: 0.5 },
+        { blockId: tag2.id, source: 'prop', score: 0.6 },
+        { blockId: both.id, source: 'content', score: 0.7 },
+        { blockId: tag.id, source: 'alias', score: 0.8 },
+      ],
+    })),
+    forest: () => blocks,
+    identityBlocks: () => [tag, tag2, page, both, ordinary, field],
+    snapshot: { map: new Map(), state: 'ready', rowidSeq: 0, tokenizer: FTS_TOKENIZER_VERSION },
+    tokenizer: tokenizeManyWith(tokenize),
+  })
+  const r = await svc.query('项目', 10)
+  assert.deepEqual(
+    r.hits.map((h) => `${h.blockId}|${h.group ?? 'block'}|${h.source ?? ''}`),
+    [
+      `${tag.id}|identity|alias`,
+      `${page.id}|identity|content`,
+      `${tag2.id}|identity|prop`,
+      `${both.id}|identity|content`,
+      `${ordinary.id}|block|alias`,
+      `${field.id}|block|alias`,
+      `${plain.id}|block|content`,
+      `${obj.id}|block|tag`,
+    ],
+    '页/标签不论经由哪一路来源都归身份组排在块前；兼位按页；普通具名块/字段定义/实例记录留块组',
+  )
+  const limited = await svc.query('项目', 4)
+  assert.deepEqual(
+    limited.hits.map((h) => h.blockId),
+    [tag.id, page.id, tag2.id, both.id],
+    '身份组占用配额，块组里更高的 BM25 不能把身份命中挤掉',
+  )
+})
+
+test('扫描降级同样按块身份归组：正文命中的页/标签在普通块前，别名不是页/标签判据', async () => {
+  const page = identityBlock('说明页', ['page'], '项目说明')
+  const tag = identityBlock('分类', ['tag'], '项目分类')
+  const ordinary = identityBlock('项目卡', [])
+  const plain = mkBlock('项目正文')
+  const blocks = [ordinary, plain, tag, page]
+  const svc = createSearchService({ bridge: null, forest: () => blocks, tokenizer: tokenizeManyWith(tokenize) })
+  const r = await svc.query('项目', 10)
+  assert.equal(r.mode, 'scan')
+  assert.deepEqual(
+    r.hits.map((h) => `${h.blockId}|${h.group ?? 'block'}`),
+    [
+      `${page.id}|identity`,
+      `${tag.id}|identity`,
+      `${ordinary.id}|block`,
+      `${plain.id}|block`,
+    ],
+    '扫描没有来路可依，页/标签仍按露面身份归组；普通具名块仍在块组',
+  )
+})
+
+test('多词跨来源（FTS 不保留来源）时页/标签命中仍按身份归组并排在普通块前', async () => {
+  const page = identityBlock('项目计划', ['page'], '完成说明')
+  const plain = mkBlock('项目 说明 都在这')
+  const svc = createSearchService({
+    bridge: bridgeOf(async () => ({
+      status: 'ok',
+      hits: [
+        { blockId: plain.id, score: 0.1 },
+        { blockId: page.id, score: 0.5 },
+      ],
+    })),
+    forest: () => [page, plain],
+    identityBlocks: () => [page],
+    snapshot: { map: new Map(), state: 'ready', rowidSeq: 0, tokenizer: FTS_TOKENIZER_VERSION },
+    tokenizer: tokenizeManyWith(tokenize),
+  })
+  const r = await svc.query('项目 说明', 10)
+  assert.deepEqual(
+    r.hits.map((h) => `${h.blockId}|${h.group ?? 'block'}|${h.source ?? ''}`),
+    [`${page.id}|identity|`, `${plain.id}|block|`],
+    '来源不可靠时仍凭块身份识别页/标签，不被当成普通块',
+  )
+})

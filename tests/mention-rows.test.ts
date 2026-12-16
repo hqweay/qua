@@ -427,6 +427,37 @@ test('纯行内元素块：只有链接的块（plainText 为空）在 @ 里按�
   )
 })
 
+test('正文命中的页/标签仍按身份归组并报 page/tag 落点，不被当成普通块行', () => {
+  const page = b('page-desc', '项目说明', { props: { _aliases: ['说明页'], _lists: ['page'] } })
+  const tag = b('tag-desc', '项目分类', { props: { _aliases: ['分类'], _lists: ['tag'] } })
+  const both = b('both-desc', '项目提示', { props: { _aliases: ['提示词'], _lists: ['page', 'tag'] } })
+  const named = b('named-alias', '无关正文', { props: { _aliases: ['项目卡'] } })
+  const plain = b('plain', '项目正文')
+  const rows = rowsOf([page, tag, both, named, plain], '项目')
+
+  const pageRow = rows.find((r) => r.id === 'retrieval/page/page-desc')
+  assert.ok(pageRow, `正文命中的页应进页组：${JSON.stringify(rows.map((r) => `${r.id}|${r.group}`))}`)
+  assert.equal(pageRow!.group, 'retrieval/1-page')
+  assert.equal(pageRow!.hint, '说明页', '描述片段里没有页名，hint 要报出身份名')
+  assert.deepEqual(pageRow!.pick, { kind: 'page', id: 'page-desc', name: '说明页' })
+  assert.deepEqual(pageRow!.parts?.filter((p) => p.mark).map((p) => p.text), ['项目'])
+
+  const tagRow = rows.find((r) => r.id === 'retrieval/tag/tag-desc')
+  assert.ok(tagRow, '正文命中的标签应进标签组')
+  assert.equal(tagRow!.group, 'retrieval/2-tag')
+  assert.deepEqual(tagRow!.pick, { kind: 'tag', id: 'tag-desc', name: '分类' })
+
+  const bothRow = rows.find((r) => r.id === 'retrieval/page/both-desc')
+  assert.ok(bothRow, '兼位页+标签经正文命中按页身份走')
+  assert.deepEqual(bothRow!.pick, { kind: 'page', id: 'both-desc', name: '提示词' })
+
+  const namedRow = rows.find((r) => r.id === 'retrieval/block/named-alias')
+  assert.ok(namedRow, '有别名地址的普通块仍在块组')
+  assert.equal(namedRow!.group, 'retrieval/2-block')
+  assert.ok(!rows.some((r) => r.id === 'retrieval/block/page-desc'), '页不再落一份块行')
+  assert.ok(!rows.some((r) => r.id === 'retrieval/block/tag-desc'), '标签不再落一份块行')
+})
+
 test('空查询：最近选中的页只给一条身份行，不再按描述另落一份块行', () => {
   const page = b('pg', '描述', { props: { _aliases: ['Prompt'], _lists: ['page'] } })
   const plain = b('p', '正文')

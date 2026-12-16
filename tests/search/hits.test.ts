@@ -116,6 +116,31 @@ test('顶组页/标签行：名字命中行不给重复自己的「住哪」，g
   assert.deepEqual(view.parts, [{ text: '项目', mark: true }, { text: '计划' }])
 })
 
+test('经由正文/属性命中的页/标签仍判为身份组；片段含命中词时 hint 仍报身份名，非身份的具名块不入组', () => {
+  const page = mkBlock('项目说明', { props: { _aliases: ['说明页'], _lists: ['page'] } })
+  const tag = mkBlock('项目分类', { props: { _aliases: ['分类'], _lists: ['tag'] } })
+  const both = mkBlock('项目提示', { props: { _aliases: ['提示词'], _lists: ['page', 'tag'] } })
+  const ordinary = mkBlock('项目正文', { props: { _aliases: ['项目卡'] } })
+  const kb = client([page, tag, both, ordinary])
+
+  for (const [b, label] of [
+    [page, '说明页'],
+    [tag, '分类'],
+    [both, '提示词'],
+  ] as const) {
+    const view = describeHit(kb, { blockId: b.id, score: 0, source: 'content' }, '项目')
+    assert.ok(view)
+    assert.equal(view.group, 'identity', `${label} 经正文命中仍是页/标签身份`)
+    assert.equal(view.hint, label, '片段显示的是描述不是名字，hint 要报出身份名')
+    assert.deepEqual(view.parts.filter((p) => p.mark).map((p) => p.text), ['项目'])
+  }
+
+  const plain = describeHit(kb, { blockId: ordinary.id, score: 0, source: 'content' }, '项目')
+  assert.ok(plain)
+  assert.equal(plain.group, undefined, '带别名的普通块不因来源或被判成页/标签')
+  assert.equal(plain.hint, '项目卡')
+})
+
 test('正文为空的块整行用块名（顶层块的「住哪」是它自己的名字）', () => {
   const { kb, page } = seed()
   const view = describeHit(kb, { blockId: page.id, score: 0 }, '')

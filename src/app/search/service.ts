@@ -7,11 +7,11 @@
  *   · **重建期间的编辑被跳过**：不标 ready，宁可再建一轮，也不让索引缺一块却看起来正常。
  */
 import type { Block } from '../../core/model/model.ts'
-import { findInForest } from '../../core/model/tree.ts'
+import { walkForest } from '../../core/model/walk.ts'
 import type { RowWrite } from '../../core/storage/db-rows.ts'
 import type { FtsState } from '../../core/storage/fts-port.ts'
 import { compilePlan, scanSearch } from '../../core/search/query.ts'
-import { identityBlocksOf, identityNameHits } from '../../core/search/identity-name.ts'
+import { identityBlocksOf, identityFacetOf, identityNameHits } from '../../core/search/identity-name.ts'
 import { FTS_TOKENIZER_VERSION } from '../../core/search/tokenizer.ts'
 import { FTS_SOURCES, type FtsSource } from '../../core/search/sources.ts'
 import { warmPinyinForms } from '../../core/search/pinyin-match.ts'
@@ -39,8 +39,8 @@ export interface SearchHit {
    */
   fts?: true
   /**
-   * 结果分组：**名字命中的页/标签**（顶组）。由模型目录现算，不是索引来源；
-   * 省略＝普通命中，落在「块」组。
+   * 结果分组：**页/标签身份命中**（含名字命中与经由正文/属性/标签等来路命中）。
+   * 身份只看模型露面 `_lists`，不由索引来源或别名地址猜测；省略＝普通块，落在「块」组。
    */
   group?: 'identity'
 }
@@ -215,10 +215,19 @@ export function createSearchService(deps: SearchDeps): SearchService {
     return inflight
   }
 
-  async function scan(text: string, limit: number): Promise<SearchResult> {
-    // 工作集模式下扫描是错的另一半（只扫已装载块）⇒ 显式空，不静默给假结果
-    if (deps.isPartial?.()) return { hits: [], mode: 'scan' }
-    return { hits: scanSearch(deps.forest(), text, limit).map((blockId) => ({ blockId, score: 0 })), mode: 'scan' }
+  /** 按 id 查这批块（整片森林走一遍，供命中按身份归组；只找要的那几块） */
+  function blockLookupOf(forest: readonly Block[], ids: readonly string[]): (id: string) => Block | undefined {
+    const want = new Set(ids)
+    const found = new Map<string, Block>()
+    if (want.size > 0) {
+      walkForest(forest, (b) => {
+        if (!want.has(b.id)) return
+        found.set(b.id, b)
+        want.delete(b.id)
+        return want.size === 0 ? false : undefined
+      })
+    }
+    return (id) => found.get(id)
   }
 
   /** 顶组：页/标签的名字命中（与 `@` 同判据），永远排在普通命中前且不受 FTS 截断 */
@@ -233,22 +242,50 @@ export function createSearchService(deps: SearchDeps): SearchService {
   }
 
   /**
-   * 合并顶组与引擎结果：顶组按目录顺序在前，引擎里重复的同一块去掉，
-   * 普通命中里「名字行命中」的（单一表达式下的 alias 来源）排在纯正文命中前；总量仍是 `limit`。
+   * 合并顶组与引擎结果：顶组按目录顺序在前，引擎里重复的同一块去掉；其余命中先按
+   * **块身份**归组（页/标签不论来路都在「标签与页面」组，普通具名块/实例/字段定义不冒充），
+   * 身份命中排在普通块前；同组内名字行命中（可靠来源下的 alias）先于纯正文，再按分数。
    */
-  function withIdentityTop(top: readonly SearchHit[], engine: SearchResult, limit: number): SearchResult {
-    if (top.length === 0) return engine
-    const topIds = new Set(top.map((h) => h.blockId))
-    const seen = new Set(topIds)
+  function withIdentityTop(
+    top: readonly SearchHit[],
+    engine: SearchResult,
+    limit: number,
+    blockOf: (id: string) => Block | undefined,
+  ): SearchResult {
+    const seen = new Set(top.map((h) => h.blockId))
     const rest: SearchHit[] = []
     for (const h of engine.hits) {
       if (seen.has(h.blockId)) continue
       seen.add(h.blockId)
-      rest.push(h)
+      const facet = identityFacetOf(blockOf(h.blockId))
+      rest.push(facet !== null && h.group !== 'identity' ? { ...h, group: 'identity' as const } : h)
     }
-    const named = rest.filter((h) => h.source === 'alias')
-    const other = rest.filter((h) => h.source !== 'alias')
-    return { ...engine, hits: [...top, ...named, ...other].slice(0, limit) }
+    const tier = (h: SearchHit): number => (h.group === 'identity' ? 0 : 1)
+    const nameRank = (h: SearchHit): number => (h.source === 'alias' ? 0 : 1)
+    const facetRank = (h: SearchHit): number => (identityFacetOf(blockOf(h.blockId)) === 'page' ? 0 : 1)
+    rest.sort(
+      (a, b) =>
+        tier(a) - tier(b) ||
+        nameRank(a) - nameRank(b) ||
+        a.score - b.score ||
+        facetRank(a) - facetRank(b),
+    )
+    return { ...engine, hits: [...top, ...rest].slice(0, limit) }
+  }
+
+  function scanWithTop(top: readonly SearchHit[], text: string, limit: number): SearchResult {
+    // 工作集模式下扫描是错的另一半（只扫已装载块）⇒ 显式空，不静默给假结果；顶组仍完整
+    if (deps.isPartial?.()) return withIdentityTop(top, { hits: [], mode: 'scan' }, limit, () => undefined)
+    const forest = deps.forest()
+    const engine: SearchResult = {
+      hits: scanSearch(forest, text, limit).map((blockId) => ({ blockId, score: 0 })),
+      mode: 'scan',
+    }
+    const blockOf = blockLookupOf(
+      forest,
+      engine.hits.map((h) => h.blockId),
+    )
+    return withIdentityTop(top, engine, limit, blockOf)
   }
 
   /**
@@ -278,7 +315,7 @@ export function createSearchService(deps: SearchDeps): SearchService {
       if (!indexer.ready || !bridge?.search) {
         // 用户开始搜索了：这是最可靠的「渲染器已活」信号，顺手把索引排上
         if (bridge && canFts) start()
-        return withIdentityTop(top, await scan(text, n), n)
+        return scanWithTop(top, text, n)
       }
       const plan = compilePlan(text)
       if (!plan) return { hits: [], mode: 'fts' }
@@ -289,7 +326,7 @@ export function createSearchService(deps: SearchDeps): SearchService {
           | { status?: string; hits?: { blockId?: unknown; source?: unknown; score?: unknown }[] }
           | null
         if (!reply || reply.status !== 'ok' || !Array.isArray(reply.hits)) {
-          return withIdentityTop(top, await scan(text, n), n)
+          return scanWithTop(top, text, n)
         }
         const raw = reply.hits
         // 命中块先装载（工作集模式：结果呈现要块对象；祖先链用于路径与日期投影）
@@ -310,12 +347,13 @@ export function createSearchService(deps: SearchDeps): SearchService {
           console.warn(`[search] hit ocr prefetch failed: ${err instanceof Error ? err.message : String(err)}`)
         }
         const forest = deps.forest()
+        const blockOf = blockLookupOf(forest, hitIds)
         const hits: SearchHit[] = []
         const best = new Map<string, SearchHit>()
         for (const h of raw) {
           if (typeof h.blockId !== 'string') continue
           // 索引里可能还有刚软删的块（删除那一批还没来得及落盘）⇒ 结果以模型为准
-          if (!findInForest(forest, h.blockId)) continue
+          if (!blockOf(h.blockId)) continue
           const hit: SearchHit = {
             blockId: h.blockId,
             score: typeof h.score === 'number' ? h.score : 0,
@@ -329,17 +367,11 @@ export function createSearchService(deps: SearchDeps): SearchService {
           if (prev && prev.score <= hit.score) continue
           best.set(h.blockId, hit)
         }
-        // 去重后排序：来源是名字行（alias）的排前，再按分数；顶组在合并时另行置顶
-        const nameRank = (h: SearchHit): number => (h.source === 'alias' ? 0 : 1)
-        hits.push(
-          ...[...best.values()]
-            .sort((a, b) => nameRank(a) - nameRank(b) || a.score - b.score)
-            .slice(0, n),
-        )
-        return withIdentityTop(top, { hits, mode: 'fts' }, n)
+        hits.push(...best.values())
+        return withIdentityTop(top, { hits, mode: 'fts' }, n, blockOf)
       } catch (err) {
         console.warn(`[search] fts query failed; falling back to scan: ${err instanceof Error ? err.message : String(err)}`)
-        return withIdentityTop(top, await scan(text, n), n)
+        return scanWithTop(top, text, n)
       }
     },
 
