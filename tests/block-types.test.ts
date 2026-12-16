@@ -80,6 +80,15 @@ test('分割线的纵向落点固定在说明末尾：↑/↓ 同读一格；空
   assert.equal(verticalCaretOffset(named), 4, '有说明：光标停在说明文本之后')
   assert.equal(verticalCaretOffset(mkBlock('', { props: { _type: DIVIDER_TYPE } })), 0, '空说明：0 既是开头也是末尾')
 
+  // 加粗等 mark 会把说明拆成多个 run，纵向落点仍是整段 plain 长度（不在 mark 边界停）
+  const marked = mkBlock('', { props: { _type: DIVIDER_TYPE } })
+  marked.content = [
+    { t: 'text', v: '你' },
+    { t: 'text', v: '好', marks: { bold: true } },
+    { t: 'text', v: '吗' },
+  ]
+  assert.equal(verticalCaretOffset(marked), 3)
+
   // 说明里含原子时按 plain 偏移算（原子占 1 格），与选区/光标坐标系同一口径
   const withAtom = mkBlock('', { props: { _type: DIVIDER_TYPE } })
   withAtom.content = [

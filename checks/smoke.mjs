@@ -54627,7 +54627,7 @@ await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ �
     `分割线落点必须在正文格内的文本末尾，不能落在行容器：${JSON.stringify(s)}`,
   )
 
-  // 从分割线再 ↑：离开到上方普通块，仍按原生移动
+  // 从分割线再 ↑：一次回到上方普通块（普通块之间仍走原生）
   await page.keyboard.press('ArrowUp')
   await page.waitForTimeout(150)
   s = await state('T541-above')
@@ -54712,7 +54712,117 @@ await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ �
   )
 
   await ctx.close()
-  return '分割线 ↑/↓ 落点固定在说明末尾（块选区交回同）；空说明落零宽锚内；离开分割线仍走原生'
+  return '分割线 ↑/↓ 落点固定在说明末尾（块选区交回同）；空说明落零宽锚内；再按一次离开到相邻普通块（普通块之间仍走原生）'
+})
+
+/**
+ * **T542：带 mark 的说明文本，纵向落点仍在末尾且下一次同方向键直接离开分割线。**
+ *
+ * 加粗把「你好吗」拆成多个 run；分割线的说明格是 flex，「好」的包装盒成了单独 flex 项。
+ * 浏览器原生纵移会把同一行的盒当成上一行，第二键停在加粗「好」前（偏移 1）。判据：
+ * 落分割线固定 plainLen=3；再按同方向键一次就离开到相邻普通块，不在 mark 边界停。
+ */
+await check('T542 分割线说明含加粗 mark：↑/↓ 落到说明末尾，下一次同方向键直接离开', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, content, props) => ({
+      id,
+      content,
+      children: [],
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const pageBlock = mk('T542-page', [{ t: 'text', v: 'T542页' }], { _aliases: ['T542页'], _lists: ['page'] })
+    const above = mk('T542-above', [{ t: 'text', v: '上方文本' }])
+    const divider = mk(
+      'T542-div',
+      [{ t: 'text', v: '你' }, { t: 'text', v: '好', marks: { bold: true } }, { t: 'text', v: '吗' }],
+      { _type: 'core/divider' },
+    )
+    const below = mk('T542-below', [{ t: 'text', v: '下方文字' }])
+    pageBlock.children.push(above, divider, below)
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(pageBlock)
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T542-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="T542-div"]', { timeout: 3000 })
+  await page.waitForTimeout(400)
+
+  const state = (id) =>
+    page.evaluate((id) => {
+      const ed = window.__qua.__editor
+      const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+      const tx = row?.querySelector(':scope > .tx')
+      const sel = window.getSelection()
+      const r = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null
+      return {
+        block: ed.sel?.aBlock ?? '',
+        off: ed.sel?.aOff ?? -1,
+        blockSel: [...(ed.bsel.blockSel?.ids ?? [])],
+        inTx: Boolean(tx && r && tx.contains(r.startContainer)),
+        bold: tx?.querySelector('.mk-bold')?.textContent ?? '',
+      }
+    }, id)
+
+  const pre = await state('T542-div')
+  assert(pre.bold === '好', `前置：分割线说明里的「好」应渲染为加粗包装：${JSON.stringify(pre)}`)
+
+  // 下方块中间 ↑ → 说明末尾（plain 长度 3）；再 ↑ 一次直接离开到上方块
+  await page.evaluate(() => window.__qua.focusBlock('T542-below', 2))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  let s = await state('T542-div')
+  assert(
+    s.block === 'T542-div' && s.off === 3 && s.blockSel.length === 0 && s.inTx,
+    `含加粗说明按 ↑ 应一次落到说明末尾（plain 长度 3）：${JSON.stringify(s)}`,
+  )
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  s = await state('T542-above')
+  assert(
+    s.block === 'T542-above' && s.blockSel.length === 0,
+    `含加粗说明落末尾后，再按一次 ↑ 应直接离开分割线到上方块（不在「好」前停）：${JSON.stringify(s)}`,
+  )
+
+  // 上方块中间 ↓ → 说明末尾；再 ↓ 一次直接离开到下方块
+  await page.evaluate(() => window.__qua.focusBlock('T542-above', 2))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state('T542-div')
+  assert(
+    s.block === 'T542-div' && s.off === 3 && s.blockSel.length === 0 && s.inTx,
+    `含加粗说明按 ↓ 应一次落到说明末尾（plain 长度 3）：${JSON.stringify(s)}`,
+  )
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state('T542-below')
+  assert(
+    s.block === 'T542-below' && s.blockSel.length === 0,
+    `含加粗说明落末尾后，再按一次 ↓ 应直接离开分割线到下方块（不在「好」前停）：${JSON.stringify(s)}`,
+  )
+
+  // 块选区交回仍落说明末尾（mark 不影响 plain 长度判据）
+  await page.evaluate(() => window.__qua.focusBlock('T542-above', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state('T542-div')
+  assert(
+    s.block === 'T542-div' && s.off === 3 && s.blockSel.length === 0,
+    `块选区 ↓ 交回含加粗说明的分割线也应停在说明末尾：${JSON.stringify(s)}`,
+  )
+
+  await ctx.close()
+  return '含加粗 mark 的分割线：↑/↓ 落到说明末尾（3），下一次同方向键直接离开；块选区交回同'
 })
 
 const known = results.filter((r) => !r.ok && r.known)
