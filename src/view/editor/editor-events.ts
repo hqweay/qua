@@ -301,8 +301,8 @@ export interface EditorBridge {
   rows: () => readonly VisibleRow[]
   /** 按 id 取可见行（命中行索引 O(1)） */
   rowOf: (id: string) => VisibleRow | undefined
-  /** 开始拖某块（编辑器负责加 `.drag-src`）*/
-  beginDrag: (id: string) => void
+  /** 开始拖某块或跨块文字选区覆盖的整组（编辑器负责加 `.drag-src`） */
+  beginDrag: (id: string, source?: 'block' | 'text') => void
   /**
    * 这个 id 能不能落到正文里。
    *
@@ -1534,6 +1534,9 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const target = e.target as HTMLElement
     const el = target.closest<HTMLElement>('[data-block-id]')
     if (!el?.dataset.blockId) return
+    // 文字选区薄片盖在选中的字上：右键仍是「对这段字做什么」，交回系统选区菜单。
+    if (target.closest('.textsel-sheet')) return
+
     /**
      * **右键落在正文的一段非空文本选区里 ⇒ 交给系统原生菜单**（复制/剪切/查询/朗读/服务）。
      *
@@ -1917,12 +1920,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   on(c, 'dragstart', (e: DragEvent) => {
     const handle = (e.target as HTMLElement).closest<HTMLElement>('[data-drag-for]')
     if (!handle?.dataset.dragFor) return
+    const fromTextSelection = handle.classList.contains('textsel-sheet')
     /**
      * ⌥ 的**初值**（`clickModsOf` 是修饰键唯一取法）。真正的判定在每次悬停时刷新：
      * 拖拽期间键盘事件不派发，只有 `dragover` 的 `altKey` 能反映用户此刻的手 ——
      * 起拖时锁死会让「拖到一半再按 ⌥」永远不生效（最常见的那个手势）。
      *
-     * 只接**从块标/把手起拖**这一条：`.tx` 内按下拖过块边界是块选区那条路，
+     * 只接**从块标/把手/选区薄片起拖**这一条：`.tx` 内按下拖过块边界是选区那条路，
      * 它根本不派发 `dragstart` ⇒ ⌥ 的引用语义碰不到它。
      */
     setDragBlock(e.dataTransfer, handle.dataset.dragFor, clickModsOf(e).altKey)
@@ -1930,14 +1934,14 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 选区薄片本身是透明的：不换拖影，用户手里看不到任何东西。
      * 用这一行的正文做拖影（与块标起拖同一份「拖的是这一行」的反馈）。
      */
-    if (handle.classList.contains('blocksel-sheet') && e.dataTransfer) {
+    if ((handle.classList.contains('blocksel-sheet') || fromTextSelection) && e.dataTransfer) {
       const tx = handle.closest<HTMLElement>('.blk')?.querySelector<HTMLElement>(':scope > .tx')
       if (tx) {
         const r = tx.getBoundingClientRect()
         e.dataTransfer.setDragImage(tx, e.clientX - r.left, e.clientY - r.top)
       }
     }
-    br.beginDrag(handle.dataset.dragFor)
+    br.beginDrag(handle.dataset.dragFor, fromTextSelection ? 'text' : 'block')
   })
 
   // 落点：正文三区。含义（移到这里／移入／移到后面）由**这个落点**说，模块只管贴出来

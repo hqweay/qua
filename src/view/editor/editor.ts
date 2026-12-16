@@ -2610,7 +2610,10 @@ export class BlockEditor {
      * 里比对会判「没变」而吞掉通知 ⇒ 原子边缘点击放光标后，划选气泡等不到
      * 「选区塌了」那一刻（与 ⌘A 第一档写完发 `selChange` 同一条口径）。
      */
-    if (changed) this.events.selChange?.()
+    if (changed) {
+      this.bsel.paintTextCoverage()
+      this.events.selChange?.()
+    }
   }
 
   /**
@@ -2810,6 +2813,7 @@ export class BlockEditor {
     sel.removeAllRanges()
     sel.addRange(range)
     this.markCaret()
+    this.bsel.paintTextCoverage()
     this.events.selChange?.()
   }
 
@@ -4661,7 +4665,7 @@ export class BlockEditor {
         const b = locate(this.doc, id)?.block ?? this.store.find(id)
         return b ? typeDeclOf(b).children !== 'none' : false
       },
-      beginDrag: (id) => this.drag.begin(id),
+      beginDrag: (id, source) => this.drag.begin(id, source),
       showDropTarget: (el, zone) => this.drag.showDropTarget(el, zone),
       clearDropTarget: () => this.drag.clearDropTarget(),
       rowNeighbors: (id) => {

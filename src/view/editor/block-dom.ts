@@ -717,6 +717,8 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   // 塞进来的游离节点。漏登记时 mousedown 的第一次 `reclaimCaret` 就把它删掉——
   // 真实鼠标的拖拽连 `dragstart` 都到不了（合成事件反而看不出来）。
   'blocksel-sheet',
+  // 跨块文字选区的行内拖拽薄片（同一类选区漆层，按选中文字矩形铺）
+  'textsel-sheet',
   // 身体宿主的壳类从 BODY_HOST 派生，不在此手抄——白名单自己的契约就是「漏登记＝
   // 第一次收光标被当游离内容删掉」，加身体种类时这里静默漏接一个，等于给那句话埋一次真雷。
   ...Object.values(BODY_HOST).map((h) => h.className),

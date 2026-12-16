@@ -597,6 +597,7 @@ export class StructOps {
     // 派生面：根不搬、落点必须在本文档里（与单块 `moveStaysInside` 同一条门）
     if (this.ed.structuralScope === 'roots' && !byId.has(parentId)) return false
 
+    const savedSel = this.ed.sel
     this.ed.beginUndoEntry()
     this.ed.write((tx) => {
       /**
@@ -617,6 +618,10 @@ export class StructOps {
     })
     if (zone === 'inside' && targetId) unfoldBlock(this.ed.doc, targetId)
     this.ed.structTail()
+    if (savedSel) {
+      this.ed.sel = savedSel
+      this.ed.reprojectSel()
+    }
     this.ed.bsel.paintBlockSel()
     return true
   }

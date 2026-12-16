@@ -13,8 +13,9 @@ type DropZone = 'before' | 'after' | 'inside'
 
 export class Drag {
   private dragId: string | null = null
-  /** 这一次拖的**整组**（多选时是一组最上层根；单选时只有一个） */
+  /** 这一次拖的**整组**（多选或跨块文字覆盖时是一组最上层根；单选时只有一个） */
   private dragIds: readonly string[] = []
+  private dragFromText = false
   private dropEl: HTMLElement | null = null
 
   constructor(private readonly ed: BlockEditor) {}
@@ -24,16 +25,22 @@ export class Drag {
     return this.dragId !== null
   }
 
-  begin(id: string): void {
+  begin(id: string, source: 'block' | 'text' = 'block'): void {
     /**
      * **拖动多选里的一块＝拖动整组**：选区是一次显式的「这组东西」；
-     * 从其中任一行的块标起拖，都不该只搬走按下的那一块。
+     * 从其中任一行的块标/薄片起拖，都不该只搬走按下的那一块。
+     * 跨块文字选区的薄片同样是结构作用域：目标从 `textCoverageIds()` 派生，与中间那行
+     * 的块标起拖分开（块标照旧只搬按下那块）。
      * 按下的块不在选区里 ⇒ 这是一次新的单块拖拽，先把旧选区清掉（否则屏幕上还亮着一组，
      * 实际上只搬走一块）。
      */
-    const grouped = this.ed.bsel.hasBlockSelection() && this.ed.bsel.inBlockSelection(id)
-    const roots = grouped ? this.ed.bsel.selectedRootIds() : []
-    if (!grouped && this.ed.bsel.hasBlockSelection()) this.ed.bsel.clearBlockSelection()
+    const bsel = this.ed.bsel
+    const textRoots = source === 'text' ? bsel.textCoverageIds() : []
+    const fromText = textRoots.length > 0
+    const grouped = fromText || (bsel.hasBlockSelection() && bsel.inBlockSelection(id))
+    const roots = fromText ? textRoots : grouped ? bsel.selectedRootIds() : []
+    if (!grouped && bsel.hasBlockSelection()) bsel.clearBlockSelection()
+    this.dragFromText = fromText
     this.dragId = id
     this.dragIds = roots.length > 0 ? roots : [id]
     this.ed.container.classList.add('dragging')
@@ -73,15 +80,21 @@ export class Drag {
      */
     if (asRef) {
       const group = this.dragIds.length > 0 ? [...this.dragIds] : [id]
+      const saved = this.dragFromText ? this.ed.sel : null
       this.end()
-      this.ed.insert.insertRefDrop(group, targetId, zone)
+      const inserted = this.ed.insert.insertRefDrop(group, targetId, zone)
+      if (inserted && saved) {
+        this.ed.sel = saved
+        this.ed.reprojectSel()
+        this.ed.bsel.paintTextCoverage(true)
+      }
       return
     }
     /**
      * **整组拖拽**：多选时 `dragIds` 是那一组最上层根，落手走编辑器的批量落点。
      * 组里的块全在本 doc 里（选区只收可见行），所以不走跨容器那一支。
      */
-    if (this.dragIds.length > 1) {
+    if (this.dragFromText || this.dragIds.length > 1) {
       const group = [...this.dragIds]
       this.end()
       this.ed.struct.moveBlocksTo(group, targetId, zone)
@@ -142,6 +155,7 @@ export class Drag {
     const ids = this.dragIds
     this.dragId = null
     this.dragIds = []
+    this.dragFromText = false
     this.ed.container.classList.remove('dragging', 'drop-end')
     if (this.dropEl) delete this.dropEl.dataset.drop
     this.dropEl = null

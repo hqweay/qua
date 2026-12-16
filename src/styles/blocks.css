@@ -4266,6 +4266,16 @@
 .blk > .blocksel-sheet:active {
   cursor: grabbing;
 }
+/* 跨块文字选区的行内拖拽面：盖住覆盖行的正文列（选区作用域），不压 gutter */
+.blk > .textsel-sheet {
+  position: absolute;
+  z-index: var(--ui-z-rail);
+  cursor: grab;
+  border-radius: var(--ui-radius-sm);
+}
+.blk > .textsel-sheet:active {
+  cursor: grabbing;
+}
 .blocksel-drag,
 .blocksel-drag .tx {
   user-select: none;

@@ -51444,6 +51444,194 @@ await check('T529 重画当前行保住 DOM 选区（异步装载/汇总唤醒�
   await ctx.close()
 })
 
+/**
+ * **T530：跨块文字选区上的块拖拽。**
+ *
+ * 钉五件事：① 跨块划字后在每个覆盖行的正文列上铺薄片（整行选区面）；② 从非字形处起拖搬整组、
+ * 落到目标后一次撤销复原；③ 搬完文字选区仍在；④ 单击薄片只收光标不搬块；⑤ 同块内划字
+ * 不铺薄片、不触发块拖拽。
+ */
+await check('T530 跨块文字选区整行可拖：整组搬运、撤销复原、单击收光标，单块划字不触发', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const anchor = ed.insert.insertBlockAfter(rootId, 'ANCHOR-KEEP')
+    const a = ed.insert.insertBlockAfter(anchor, 'DND-A-0001')
+    const b = ed.insert.insertBlockAfter(a, 'DND-B-0002')
+    const c = ed.insert.insertBlockAfter(b, 'DND-C-0003')
+    const d = ed.insert.insertBlockAfter(c, 'DND-D-0004')
+    return { anchor, a, b, c, d }
+  })
+  await page.waitForFunction(
+    (x) => [x.a, x.b, x.c, x.d].every((id) => document.querySelector(`.blk[data-block-id="${id}"] .tx`)),
+    ids,
+    { timeout: 3000 },
+  )
+  const order = () =>
+    page.evaluate(() => window.__qua.blocks().map((b) => b.text).filter((t) => typeof t === 'string' && t.startsWith('DND-')))
+  const rect = async (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"] .tx`).getBoundingClientRect()
+      return { x: r.left + 2, y: r.top + r.height / 2, w: r.width }
+    }, id)
+  const dragText = async (from, to) => {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 12 })
+    await page.mouse.up()
+  }
+
+  const initial = ['DND-A-0001', 'DND-B-0002', 'DND-C-0003', 'DND-D-0004']
+  assert(JSON.stringify(await order()) === JSON.stringify(initial), `前置：四个块应按 A..D 排列：${JSON.stringify(await order())}`)
+
+  // ① 跨块划字（A 行首 → C 行首）：覆盖行的整行正文列都铺薄片
+  const [pa, pc] = await Promise.all([rect(ids.a), rect(ids.c)])
+  await dragText(pa, pc)
+  await page.waitForTimeout(180)
+  const selected = await page.evaluate((x) => ({
+    text: document.getSelection()?.toString() ?? '',
+    sheets: document.querySelectorAll('#editor .textsel-sheet').length,
+    tint: [x.a, x.b, x.c].map((id) => document.querySelector(`.blk[data-block-id="${id}"]`)?.dataset.textselBlock ?? ''),
+    aTx: document.querySelector(`.blk[data-block-id="${x.a}"] .tx`)?.getBoundingClientRect().width ?? 0,
+    aSheetMax: Math.max(
+      0,
+      ...[...document.querySelectorAll(`.blk[data-block-id="${x.a}"] > .textsel-sheet`)].map((s) => s.getBoundingClientRect().width),
+    ),
+  }), ids)
+  assert(selected.text.includes('DND-B-0002'), `前置：应得到跨块文字选区：${JSON.stringify(selected)}`)
+  assert(
+    selected.sheets === 3 && selected.tint.every((v) => v === '1'),
+    `跨块划字应在三条覆盖行上各铺一片薄片并画淡底：${JSON.stringify(selected)}`,
+  )
+  assert(selected.aSheetMax >= selected.aTx - 1, `薄片应盖满覆盖行的正文列（选区作用域，不是只盖字形）：${JSON.stringify(selected)}`)
+
+  // ② 从 A 覆盖行右侧空白处（整行选区面，远离字形）起拖到 D 之后：整组 A..C 搬过去
+  const grab = await page.evaluate((id) => {
+    const s = document.querySelector(`.blk[data-block-id="${id}"] > .textsel-sheet`)
+    if (!s) return null
+    const r = s.getBoundingClientRect()
+    return { x: r.right - 8, y: r.top + r.height / 2 }
+  }, ids.a)
+  assert(grab, '前置：A 的覆盖行上应有薄片')
+  const rd = await rect(ids.d)
+  await page.mouse.move(grab.x, grab.y)
+  await page.mouse.down()
+  await page.mouse.move(rd.x + 40, rd.y + 10, { steps: 16 })
+  await page.mouse.up()
+  await page.waitForTimeout(250)
+  const moved = await order()
+  assert(
+    JSON.stringify(moved) === JSON.stringify(['DND-D-0004', 'DND-A-0001', 'DND-B-0002', 'DND-C-0003']),
+    `从覆盖行选区面（非字形处）起拖应整组落到 D 后：${JSON.stringify(moved)}`,
+  )
+  const kept = await page.evaluate(() => ({
+    text: document.getSelection()?.toString() ?? '',
+    sheets: document.querySelectorAll('#editor .textsel-sheet').length,
+  }))
+  assert(kept.text.includes('DND-B-0002') && kept.sheets > 0, `搬完整组后文字选区应整段保留：${JSON.stringify(kept)}`)
+
+  // ③ 一次撤销回原序
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(200)
+  assert(JSON.stringify(await order()) === JSON.stringify(initial), `一次 ⌘Z 应回原序：${JSON.stringify(await order())}`)
+
+  // ④ 再划一次、单击覆盖行薄片：只收光标，不搬块
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.a)
+  await page.waitForTimeout(60)
+  const [pa2, pc2] = await Promise.all([rect(ids.a), rect(ids.c)])
+  await dragText(pa2, pc2)
+  await page.waitForTimeout(180)
+  const clickAt = await page.evaluate((id) => {
+    const s = document.querySelector(`.blk[data-block-id="${id}"] > .textsel-sheet`)
+    if (!s) return null
+    const r = s.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, ids.b)
+  assert(clickAt, '前置：B 的覆盖行上应有薄片')
+  await page.mouse.click(clickAt.x, clickAt.y)
+  await page.waitForTimeout(150)
+  const clicked = await page.evaluate((id) => {
+    const sel = window.__qua.activeEditor()?.sel
+    return {
+      text: document.getSelection()?.toString() ?? '',
+      sheets: document.querySelectorAll('#editor .textsel-sheet').length,
+      count: window.__qua.snapshot().blockSelectionCount,
+      block: sel?.aBlock ?? '',
+      caret: sel ? sel.aBlock === sel.hBlock && sel.aOff === sel.hOff : false,
+      clickedId: id,
+    }
+  }, ids.b)
+  assert(
+    clicked.sheets === 0 && clicked.count === 0 && clicked.text === '' && clicked.block === clicked.clickedId && clicked.caret,
+    `点文字选区薄片应只收光标（不建块选区、不搬块）：${JSON.stringify(clicked)}`,
+  )
+  assert(JSON.stringify(await order()) === JSON.stringify(initial), `点薄片不该搬块：${JSON.stringify(await order())}`)
+
+  // ⑤ 单块内划字：不铺薄片、不触发块拖拽
+  const ra = await rect(ids.a)
+  await dragText({ x: ra.x, y: ra.y }, { x: ra.x + 40, y: ra.y })
+  await page.waitForTimeout(120)
+  const single = await page.evaluate(() => ({
+    text: document.getSelection()?.toString() ?? '',
+    sheets: document.querySelectorAll('#editor .textsel-sheet').length,
+  }))
+  assert(single.text.length > 0, `前置：单块内应能划到文字：${JSON.stringify(single)}`)
+  assert(single.sheets === 0, `单块内划字不该铺块拖拽薄片：${JSON.stringify(single)}`)
+
+  // ⑥ 父子跨块划字：覆盖多行但最上层根只有父块一块，薄片仍要拖走整棵子树并保住选区
+  const kid = await page.evaluate((id) => window.__qua.__editor.insert.insertChild(id), ids.a)
+  await page.keyboard.type('KID-0001')
+  await page.waitForFunction(
+    (id) => document.querySelector(`.blk[data-block-id="${id}"] .tx`),
+    kid,
+    { timeout: 3000 },
+  )
+  const [trA, trKid] = await Promise.all([rect(ids.a), rect(kid)])
+  await dragText({ x: trA.x, y: trA.y }, { x: trKid.x + 24, y: trKid.y })
+  await page.waitForTimeout(180)
+  const treeSel = await page.evaluate(() => ({
+    scope: window.__qua.__editor.bsel.textCoverageIds(),
+    text: document.getSelection()?.toString() ?? '',
+  }))
+  assert(
+    JSON.stringify(treeSel.scope) === JSON.stringify([ids.a]) && treeSel.text.includes('KID'),
+    `父子跨块划字应选到子行文字、作用域只有最上层父块：${JSON.stringify(treeSel)}`,
+  )
+  const treeGrab = await page.evaluate((id) => {
+    const s = document.querySelector(`.blk[data-block-id="${id}"] > .textsel-sheet`)
+    if (!s) return null
+    const r = s.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, ids.a)
+  assert(treeGrab, '前置：父块选中的文字上应有薄片')
+  const rd2 = await rect(ids.d)
+  await page.mouse.move(treeGrab.x, treeGrab.y)
+  await page.mouse.down()
+  await page.mouse.move(rd2.x + 40, rd2.y + 10, { steps: 16 })
+  await page.mouse.up()
+  await page.waitForTimeout(250)
+  const treeOrder = await page.evaluate((x) => ({
+    order: window.__qua.blocks().map((b) => b.text).filter((t) => typeof t === 'string' && t.startsWith('DND-')),
+    underA: window.__qua.__editor.store.find(x.a)?.children?.some((c) => c.id === x.kid) ?? false,
+    text: document.getSelection()?.toString() ?? '',
+  }), { ...ids, kid })
+  assert(
+    JSON.stringify(treeOrder.order) === JSON.stringify(['DND-B-0002', 'DND-C-0003', 'DND-D-0004', 'DND-A-0001']),
+    `父子选区应搬最上层父块（子树随行）到 D 后：${JSON.stringify(treeOrder)}`,
+  )
+  assert(treeOrder.underA, `子块应随父块搬走并仍挂在父块下：${JSON.stringify(treeOrder)}`)
+  assert(
+    treeOrder.text.includes('DND-A-0001') && treeOrder.text.includes('KID'),
+    `父子选区搬完应保留文字选区：${JSON.stringify(treeOrder)}`,
+  )
+
+  await ctx.close()
+  return '跨块文字选区整行可拖：整组搬运、撤销复位、选区保留、单击收光标；单块划字不触发；父子覆盖按最上层根搬'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

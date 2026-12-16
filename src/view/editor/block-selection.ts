@@ -52,6 +52,9 @@ export class BlockSelection {
   blockSel: BlockSel | null = null
   mouseSel: { startId: string; startX: number; startY: number; active: boolean } | null = null
   private coverageKey = ''
+  /** 正文里正在按住拖出原生文字选区：薄片要等松手才铺，否则会挡在指针下 */
+  private textSelecting = false
+  private sheetEls: HTMLElement[] = []
 
   constructor(private readonly ed: BlockEditor) {}
 
@@ -567,6 +570,10 @@ export class BlockSelection {
       this.ed.sel = null
       this.ed.markCaret()
     }
+    if (!blockIntent) {
+      this.textSelecting = true
+      this.paintTextCoverage()
+    }
     /**
      * 原子内部／左侧空白起手没有可写文本，原生选区起不进 ⇒ 同一行内拖出阈值也直接成块选区，
      * 否则「一行只有一枚引用」和左侧空带都是鼠标盲区。
@@ -608,6 +615,11 @@ export class BlockSelection {
     if (d?.active) {
       this.paintBlockSel()
       this.ed.events.selChange?.()
+    }
+    if (this.textSelecting) {
+      this.textSelecting = false
+      const sel = this.ed.sel
+      if (sel && sel.aBlock !== sel.hBlock) this.paintTextCoverage(true)
     }
   }
 
@@ -724,10 +736,7 @@ export class BlockSelection {
     if (roots.length === 0) return false
     const target = runShiftTarget(this.ed.doc, roots, dir)
     if (!target) return false
-    const saved = this.ed.sel
-    const ok = this.ed.struct.moveBlocksTo(roots, target.targetId, target.zone)
-    if (ok) this.afterStructural(saved)
-    return ok
+    return this.ed.struct.moveBlocksTo(roots, target.targetId, target.zone)
   }
 
   /** 批量缩进（Tab）：只动最上层根，子树随块走；一笔撤销；选区保持 */
@@ -754,23 +763,73 @@ export class BlockSelection {
   }
 
   /**
-   * 跨块文字选区触及的**每一行** → `data-textsel-block`；画层，不另存一份选区。
+   * 跨块文字选区触及的**每一行** → `data-textsel-block` 淡底 + 正文列拖拽薄片；画层，不另存一份选区。
    *
    * 画的是触及行（含子行）不是命令目标：行底要铺满整行（底边与块底对齐），
    * 只画最上层根时子行只剩 `::selection` 的文字底，行底与整行右段都不着色。
-   * 命令目标仍是只取最上层根的 `textCoverageIds()` —— 两份派生各答一问。
+   * 薄片盖整个覆盖行的正文列（与块选区薄片同一形状）：选区一确立就是这批块的块选区，
+   * 拖拽不要求指针恰好落在字形上；命令目标仍是只取最上层根的 `textCoverageIds()`。
    */
   paintTextCoverage(force = false): void {
-    const ids = this.textCoverageRowIds()
-    const key = ids.join(',')
+    const sel = this.ed.sel
+    const rows = this.textCoverageRowIds()
+    const key = rows.join(',')
     if (!force && key === this.coverageKey) return
     this.coverageKey = key
-    const covered = new Set(ids)
+    for (const el of this.sheetEls) el.remove()
+    this.sheetEls = []
+    const covered = new Set(rows)
     for (const el of this.ed.container.querySelectorAll<HTMLElement>('.blk')) {
       const id = el.dataset.blockId
       if (id && covered.has(id)) el.dataset.textselBlock = '1'
       else delete el.dataset.textselBlock
     }
+    if (this.textSelecting || this.blockSel || !sel || rows.length === 0) return
+    const roots = this.textCoverageIds()
+    if (roots.length === 0) return
+    const dragFor = roots[0]!
+    const picks: { blk: HTMLElement; id: string; tx: HTMLElement }[] = []
+    for (const id of rows) {
+      const blk = this.ed.blockEl(id)
+      const tx = blk?.querySelector<HTMLElement>(':scope > .tx')
+      if (blk && tx) picks.push({ blk, id, tx })
+    }
+    const boxes = picks.map(({ tx }) => ({
+      left: tx.offsetLeft,
+      top: tx.offsetTop,
+      width: tx.offsetWidth,
+      height: tx.offsetHeight,
+    }))
+    picks.forEach((p, i) => {
+      const box = boxes[i]!
+      if (box.width === 0 || box.height === 0) return
+      const sheet = document.createElement('div')
+      sheet.className = 'textsel-sheet'
+      sheet.draggable = true
+      sheet.dataset.dragFor = dragFor
+      this.placeSheet(sheet, box)
+      sheet.addEventListener('click', (e) => {
+        const tx = p.blk.querySelector<HTMLElement>(':scope > .tx')
+        if (tx) this.caretFromTextSheet(e, p.id, tx)
+      })
+      p.blk.appendChild(sheet)
+      this.sheetEls.push(sheet)
+    })
+  }
+
+  /** 点文字选区薄片 ＝ 退出跨块文字选区、把光标落到点到的字上（先摘薄片再量偏移） */
+  private caretFromTextSheet(e: MouseEvent, id: string, tx: HTMLElement): void {
+    e.preventDefault()
+    e.stopPropagation()
+    const loc = locate(this.ed.doc, id)
+    this.ed.sel = null
+    document.getSelection()?.removeAllRanges()
+    this.ed.markCaret()
+    this.paintTextCoverage(true)
+    const off = offsetAtPoint(tx, e.clientX, e.clientY) ?? (loc ? plainLen(loc.block.content) : 0)
+    tx.focus()
+    this.ed.placeCaret(id, off)
+    this.ed.events.selChange?.()
   }
 
   /** 把 `data-blocksel` 刷到当前挂载的 `.blk` 上（虚拟化下只染已挂载行） */
@@ -851,6 +910,10 @@ export class BlockSelection {
       blk.appendChild(sheet)
     }
     sheet.dataset.dragFor = id
+    this.placeSheet(sheet, box)
+  }
+
+  private placeSheet(sheet: HTMLElement, box: { left: number; top: number; width: number; height: number }): void {
     sheet.style.left = `${box.left}px`
     sheet.style.top = `${box.top}px`
     sheet.style.width = `${box.width}px`
