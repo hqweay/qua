@@ -54558,6 +54558,163 @@ await check('T540 页内查找 OCR：图内文字可搜、pending 过渡、贴�
   return `OCR pending 不冒充无结果；文本到达后按行命中、浮注/资产描边、几何稳定、关闭清理`
 })
 
+/**
+ * **T541：纵向 ↑/↓ 落到分割线，光标固定在说明文本末尾。**
+ *
+ * 分割线的 `.tx` 是 flex 居中的「线—说明—线」：浏览器原生纵移会把插入点吸到说明开头或行容器，
+ * 块选区/岛交回路径按方向落首尾时 ↓ 也会给 0。判据统一在 core 的 `verticalCaretOffset`：
+ * 有说明 = plainLen（末尾），空说明 = 0（零宽光标锚内），普通块仍走原生/按方向原规则。
+ */
+await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ 与块选区交回；空说明落零宽锚内）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props) => ({
+      id,
+      content: text ? [{ t: 'text', v: text }] : [],
+      children: [],
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const pageBlock = mk('T541-page', 'T541页', { _aliases: ['T541页'], _lists: ['page'] })
+    const above = mk('T541-above', '上方文本')
+    const divider = mk('T541-div', '分割线说明', { _type: 'core/divider' })
+    const below = mk('T541-below', '下方文字')
+    const empty = mk('T541-div-empty', '', { _type: 'core/divider' })
+    const tail = mk('T541-tail', '尾部文字')
+    pageBlock.children.push(above, divider, below, empty, tail)
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(pageBlock)
+    })
+    return { dividerLen: '分割线说明'.length }
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T541-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="T541-div"]', { timeout: 3000 })
+  await page.waitForTimeout(400)
+
+  const state = (id) =>
+    page.evaluate((id) => {
+      const ed = window.__qua.__editor
+      const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+      const tx = row?.querySelector(':scope > .tx')
+      const sel = window.getSelection()
+      const r = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null
+      return {
+        block: ed.sel?.aBlock ?? '',
+        off: ed.sel?.aOff ?? -1,
+        blockSel: [...(ed.bsel.blockSel?.ids ?? [])],
+        inTx: Boolean(tx && r && tx.contains(r.startContainer)),
+        anchor: Boolean(r?.startContainer?.parentElement?.closest('.tx-caret-anchor')),
+        domOff: r && r.startContainer.nodeType === Node.TEXT_NODE ? r.startOffset : -1,
+      }
+    }, id)
+
+  // 下方块中间 ↑ → 分割线说明末尾（不是行首 0）
+  await page.evaluate(() => window.__qua.focusBlock('T541-below', 2))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  let s = await state('T541-div')
+  assert(
+    s.block === 'T541-div' && s.off === fx.dividerLen && s.blockSel.length === 0,
+    `下方按 ↑ 落到分割线应停在说明末尾：${JSON.stringify(s)}`,
+  )
+  assert(
+    s.inTx && s.domOff === fx.dividerLen,
+    `分割线落点必须在正文格内的文本末尾，不能落在行容器：${JSON.stringify(s)}`,
+  )
+
+  // 从分割线再 ↑：离开到上方普通块，仍按原生移动
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  s = await state('T541-above')
+  assert(s.block === 'T541-above' && s.blockSel.length === 0, `从分割线再 ↑ 应回到上方普通块：${JSON.stringify(s)}`)
+
+  // 上方块中间 ↓ → 分割线说明末尾
+  await page.evaluate(() => window.__qua.focusBlock('T541-above', 2))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state('T541-div')
+  assert(
+    s.block === 'T541-div' && s.off === fx.dividerLen && s.blockSel.length === 0,
+    `上方按 ↓ 落到分割线也应停在说明末尾（不是行首 0）：${JSON.stringify(s)}`,
+  )
+  assert(
+    s.inTx && s.domOff === fx.dividerLen,
+    `↓ 落到分割线的光标也必须在正文格内文本末尾：${JSON.stringify(s)}`,
+  )
+
+  // 从分割线再 ↓：离开到下方普通块
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state('T541-below')
+  assert(s.block === 'T541-below' && s.blockSel.length === 0, `从分割线再 ↓ 应回到下方普通块：${JSON.stringify(s)}`)
+
+  // 块选区交回（handOff）：上方块整块选中后 ↓ 落分割线仍取说明末尾
+  await page.evaluate(() => window.__qua.focusBlock('T541-above', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+  const picked = await page.evaluate(() => [...(window.__qua.__editor.bsel.blockSel?.ids ?? [])])
+  assert(picked.includes('T541-above'), `前置：Esc 应选中上方块：${JSON.stringify(picked)}`)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state('T541-div')
+  assert(
+    s.block === 'T541-div' && s.off === fx.dividerLen && s.blockSel.length === 0,
+    `块选区按 ↓ 交回分割线也应停在说明末尾：${JSON.stringify(s)}`,
+  )
+
+  // 块选区交回反向：下方块整块选中后 ↑ 落分割线
+  await page.evaluate(() => window.__qua.focusBlock('T541-below', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  s = await state('T541-div')
+  assert(
+    s.block === 'T541-div' && s.off === fx.dividerLen && s.blockSel.length === 0,
+    `块选区按 ↑ 交回分割线也应停在说明末尾：${JSON.stringify(s)}`,
+  )
+
+  // 空说明分割线：偏移 0，且插入点落在正文格的零宽光标锚内，不落行容器
+  await page.evaluate(() => window.__qua.focusBlock('T541-tail', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  s = await state('T541-div-empty')
+  assert(
+    s.block === 'T541-div-empty' && s.off === 0 && s.blockSel.length === 0,
+    `空说明分割线 ↑ 落点应为 0：${JSON.stringify(s)}`,
+  )
+  assert(
+    s.inTx && s.anchor,
+    `空说明分割线的落点应在正文格内的零宽光标锚中，不在行容器：${JSON.stringify(s)}`,
+  )
+
+  await page.evaluate(() => window.__qua.focusBlock('T541-below', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state('T541-div-empty')
+  assert(
+    s.block === 'T541-div-empty' && s.off === 0 && s.blockSel.length === 0,
+    `空说明分割线 ↓ 落点也应为 0：${JSON.stringify(s)}`,
+  )
+  assert(
+    s.inTx && s.anchor,
+    `空说明分割线 ↓ 落点也应在零宽光标锚中：${JSON.stringify(s)}`,
+  )
+
+  await ctx.close()
+  return '分割线 ↑/↓ 落点固定在说明末尾（块选区交回同）；空说明落零宽锚内；离开分割线仍走原生'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

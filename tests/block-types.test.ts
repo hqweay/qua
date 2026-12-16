@@ -30,11 +30,13 @@ import {
   TYPE_DECLS,
   canConvertBlockType,
   canWriteText,
+  isDividerBlock,
   isLabelLine,
   mkBlock,
   prop,
   setBlockType,
   typeDeclOf,
+  verticalCaretOffset,
 } from '../src/core/index.ts'
 import { systemPropViolation } from '../src/core/props/system-props.ts'
 import { MSG, t, type MsgId } from '../src/core/infra/msg.ts'
@@ -68,6 +70,27 @@ test('分割线：一条线可带一句说明——说明是这一行的正文�
   const named = mkBlock('第二部分', { props: { _type: DIVIDER_TYPE } })
   assert.equal(blockLabel(named), '第二部分', '说明是呈现名：面包屑/搜索读出它，不是「无标题」')
   assert.equal(linePlaceholderOf(named, false), t('ui.block.captionAddDivider'))
+})
+
+test('分割线的纵向落点固定在说明末尾：↑/↓ 同读一格；空说明为 0；普通块不规定落点', () => {
+  assert.equal(isDividerBlock(mkBlock('', { props: { _type: DIVIDER_TYPE } })), true)
+  assert.equal(isDividerBlock(mkBlock('正文')), false)
+
+  const named = mkBlock('第二部分', { props: { _type: DIVIDER_TYPE } })
+  assert.equal(verticalCaretOffset(named), 4, '有说明：光标停在说明文本之后')
+  assert.equal(verticalCaretOffset(mkBlock('', { props: { _type: DIVIDER_TYPE } })), 0, '空说明：0 既是开头也是末尾')
+
+  // 说明里含原子时按 plain 偏移算（原子占 1 格），与选区/光标坐标系同一口径
+  const withAtom = mkBlock('', { props: { _type: DIVIDER_TYPE } })
+  withAtom.content = [
+    { t: 'text', v: '前' },
+    { t: 'ref', id: 'x', label: '引用' },
+    { t: 'text', v: '后' },
+  ]
+  assert.equal(verticalCaretOffset(withAtom), 3)
+
+  assert.equal(verticalCaretOffset(mkBlock('普通正文')), null, '普通块保留原规则（浏览器原生列移动/按方向落首尾）')
+  assert.equal(verticalCaretOffset(mkBlock('const x = 1', { props: { _type: CODE_TYPE } })), null)
 })
 
 test('类型声明：untitledKey 要么声明、要么在通用回落名单里表态（新类型不许静默漏）', () => {

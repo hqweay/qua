@@ -28,7 +28,7 @@ import {
   isQueryBlock,
   type Block,
 } from './model.ts'
-import type { Run } from './runs.ts'
+import { plainLen, type Run } from './runs.ts'
 
 /**
  * 一个类型的**声明**：纯数据、可序列化、无函数。
@@ -127,6 +127,22 @@ export const MATH_TYPE = 'core/math'
 /** 这一块是不是数学块（只认骨架；是不是数学内容由 content 的 run 决定） */
 export function isMathBlock(b: Block): boolean {
   return blockTypeOf(b) === MATH_TYPE
+}
+
+/** 这一块是不是分割线（只认类型 id，与 isMathBlock / isQuoteContainer 同一条判据） */
+export function isDividerBlock(b: Block): boolean {
+  return blockTypeOf(b) === DIVIDER_TYPE
+}
+
+/**
+ * 纵向（↑/↓）落到这一行时光标必须去的偏移；`null` ⇒ 不强制落点，仍按调用方原规则。
+ *
+ * 分割线的正文格是 flex 居中的「线—说明—线」：原生纵移会把插入点落在说明开头或行容器，
+ * 空说明时还可能落在零宽锚外。这一行只有一个可写位——说明末尾（空说明即 0）；
+ * 上、下两个方向统一读这里，避免同一行因路径不同有两种光标位。
+ */
+export function verticalCaretOffset(b: Block): number | null {
+  return isDividerBlock(b) ? plainLen(b.content) : null
 }
 
 /**
