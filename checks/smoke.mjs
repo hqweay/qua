@@ -23457,9 +23457,11 @@ await check('T173b 抽屉多标签来源另起一行，标签 chip 不再被名�
     const chips = [...(src?.querySelectorAll('.prop-source-tag') ?? [])]
     const rowRect = row.getBoundingClientRect()
     const srcRect = src.getBoundingClientRect()
-    const rights = [...document.querySelectorAll('.props-drawer .prop-fields .prop-row:not([data-stack="1"]) .prop-value')].map(
-      (e) => e.getBoundingClientRect().right,
+    const valueRects = [...document.querySelectorAll('.props-drawer .prop-fields .prop-row:not([data-stack="1"]) .prop-value')].map(
+      (e) => e.getBoundingClientRect(),
     )
+    const rights = valueRects.map((r) => r.right)
+    const lefts = valueRects.map((r) => r.left)
     return {
       sourceLine: row?.dataset.sourceLine ?? '',
       parentIsRow: src?.parentElement === row,
@@ -23472,6 +23474,7 @@ await check('T173b 抽屉多标签来源另起一行，标签 chip 不再被名�
       }),
       lineBelowName: srcRect.top >= row.querySelector('.prop-name').getBoundingClientRect().bottom - 1,
       rightSpread: rights.length > 1 ? Math.max(...rights) - Math.min(...rights) : 0,
+      leftSpread: lefts.length > 1 ? Math.max(...lefts) - Math.min(...lefts) : 0,
     }
   }, setup.propId)
   assert(shape.sourceLine === '1' && shape.parentIsRow, `多来源应在行下另起一行：${JSON.stringify(shape)}`)
@@ -23479,6 +23482,7 @@ await check('T173b 抽屉多标签来源另起一行，标签 chip 不再被名�
   assert(!shape.clipped && shape.insideRow, `标签 chip 不该被名称列裁掉：${JSON.stringify(shape)}`)
   assert(shape.lineBelowName, `来源行应落在名称下方：${JSON.stringify(shape)}`)
   assert(shape.rightSpread <= 1, `值列右界不随来源行数漂移：${JSON.stringify(shape)}`)
+  assert(shape.leftSpread <= 1, `值控件左界不随来源行数漂移：${JSON.stringify(shape)}`)
 
   await ctx.close()
   return `抽屉多来源另起一行；三枚标签全显且可点，值列右界不变`

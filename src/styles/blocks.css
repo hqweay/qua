@@ -2155,10 +2155,11 @@
   flex: none;
 }
 /* 多来源另起一行：定宽名称列里并列标签会被静默裁掉，且没有省略号。
-   这一行整宽可折，每一枚仍是原来那枚可点的标签入口。 */
+   这一行整宽可折，每一枚仍是原来那枚可点的标签入口。
+   首列按标签字号算：grid 的 em 取行字号，会和普通 flex 行的 10em 差一档。 */
 .props-drawer .prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) {
   display: grid;
-  grid-template-columns: 10em minmax(0, 1fr) auto;
+  grid-template-columns: calc(10 * var(--ui-fs-xs)) minmax(0, 1fr) auto;
   align-items: center;
   row-gap: var(--ui-gap-1);
 }
