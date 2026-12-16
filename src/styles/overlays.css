@@ -41,7 +41,8 @@
 .popover,
 .selbar,
 .drawer,
-.confirm-backdrop {
+.confirm-backdrop,
+.lightbox {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -1653,20 +1654,95 @@
   flex-direction: column;
   align-items: center;
   gap: var(--ui-gap-3);
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
   max-width: 100%;
   max-height: 100%;
   cursor: default;
 }
+/* 舞台裁掉放大/旋转后溢出的像素；点舞台空白仍冒泡到遮罩关闭 */
+.lightbox-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
 .lightbox-img {
   display: block;
+  flex: none;
   max-width: 100%;
-  max-height: 80vh;
+  max-height: 100%;
   width: auto;
   height: auto;
   object-fit: contain;
+  transform-origin: center;
   border-radius: var(--ui-radius-md);
   box-shadow: var(--ui-shadow-pop);
   cursor: default;
+  user-select: none;
+  touch-action: none;
+}
+/* 加载完由 JS 按 fitLayout 写死宽高并只改 transform，不能被 max-* 二次压缩 */
+.lightbox-img[data-ready='1'] {
+  max-width: none;
+  max-height: none;
+}
+.lightbox-img[data-pannable='1'] {
+  cursor: grab;
+}
+.lightbox-img[data-dragging='1'] {
+  cursor: grabbing;
+}
+.lightbox-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-2);
+  max-width: 100%;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-tip-bg);
+  color: var(--ui-text-inverse);
+  font-size: var(--ui-fs-xs);
+  cursor: default;
+  user-select: none;
+}
+.lightbox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-3);
+  border: var(--ui-sep) solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-inverse);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+.lightbox-btn:hover {
+  background: var(--ui-scrim);
+}
+.lightbox-btn[data-active='1'] {
+  background: var(--ui-scrim);
+  border-color: var(--ui-text-inverse-dim);
+}
+.lightbox-status {
+  min-width: 7ch;
+  color: var(--ui-text-inverse-dim);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
 }
 .lightbox-caption {
   display: flex;
