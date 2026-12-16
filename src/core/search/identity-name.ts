@@ -8,7 +8,8 @@
  * 判据与 `@` 共用 `matchedNameOf` 的**严格档**（字面或拼音，不含模糊子序）：
  * 全库搜的是文档/FTS 口径，候选面专用的子序档会把长英文页名碰巧凑出查询词，
  * 排到真正正文命中之前（实测 LONGTARGET 凑中 "How I Learned ..."）。页/标签的描述
- * 里碰巧含查询词也不算。
+ * 里碰巧含查询词不算**顶组**名字命中，但经由正文/属性等来源命中时仍按
+ * `identityFacetOf` 归入页/标签身份组，不被当成普通块排序。
  */
 import { hasList, isDeleted, type Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
@@ -23,9 +24,22 @@ export interface IdentityNameHit {
   score: number
 }
 
+/**
+ * 页/标签身份的唯一判据：只看露面 `_lists`，兼位按页（与顶组页先于标签同一口径）。
+ * 有别名地址的普通块、实例记录、字段定义、查询视图都不是页/标签。
+ */
+export type IdentityFacet = 'page' | 'tag'
+
+export function identityFacetOf(b: Block | undefined): IdentityFacet | null {
+  if (!b) return null
+  if (hasList(b, 'page')) return 'page'
+  if (hasList(b, 'tag')) return 'tag'
+  return null
+}
+
 /** 一块是不是页/标签身份（含兼位）；别的身份（字段定义、查询视图…）不进顶组 */
 export function isIdentityBlock(b: Block): boolean {
-  return hasList(b, 'page') || hasList(b, 'tag')
+  return identityFacetOf(b) !== null
 }
 
 /** 这一块作为页/标签的名字命中；不是身份或名字没命中 ⇒ `null` */
@@ -63,12 +77,12 @@ export function identityNameHits(
     seen.add(b.id)
     hits.push(hit)
   }
-  const tagRank = (b: Block): number => (hasList(b, 'page') ? 0 : 1)
+  const facetRank = (b: Block): number => (identityFacetOf(b) === 'page' ? 0 : 1)
   hits.sort(
     (a, b) =>
       Number(b.exact) - Number(a.exact) ||
       b.score - a.score ||
-      tagRank(a.block) - tagRank(b.block),
+      facetRank(a.block) - facetRank(b.block),
   )
   return hits.slice(0, n)
 }

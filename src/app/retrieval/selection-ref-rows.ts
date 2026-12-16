@@ -19,7 +19,6 @@ import {
   blockLabel,
   displayNameOf,
   flatten,
-  hasList,
   iconOf,
   isAddressable,
   summaryText,
@@ -27,6 +26,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { KbClient } from '../../core/kb/types.ts'
+import { identityFacetOf } from '../../core/search/identity-name.ts'
 import { highlightSnippet, markNameParts } from '../../core/search/query.ts'
 import { blockTermsMatch, exactNameHit, matchedNameOf } from '../../core/search/match-source.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
@@ -78,13 +78,29 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
       })
     }
 
-    /** ② 名字含该词的页／标签：身份块，显示名就是它们的身份（多词按同一名字里全含） */
-    let named = 0
+    /** ② 页／标签身份：名字命中按名字行；名字没命中但正文/属性等命中仍收进同一组并按身份画 */
+    let identityCount = 0
+    const identityBodies: Row[] = []
     for (const b of all) {
-      if (b.id === exact?.id || !(hasList(b, 'page') || hasList(b, 'tag'))) continue
+      if (b.id === exact?.id || identityFacetOf(b) === null) continue
+      if (identityCount >= CAP) break
       const hit = raw === '' ? null : matchedNameOf(b, raw)
-      if (raw !== '' && !hit) continue
-      if (named++ >= CAP) break
+      if (raw !== '' && !hit) {
+        const shown = summaryText(b.content, find)
+        if (shown.trim() === '' || !blockTermsMatch(b, find, raw)) continue
+        identityCount++
+        identityBodies.push({
+          id: `selref/page/${b.id}`,
+          label: snippet(shown),
+          parts: highlightSnippet(shown, raw, 72),
+          hint: trailOf(b),
+          icon: iconOf(b) ?? '',
+          group: 'retrieval/1-page',
+          pick: { kind: 'block', id: b.id, name: nameOf(b) },
+        })
+        continue
+      }
+      identityCount++
       const name = hit?.text ?? nameOf(b)
       rows.push({
         id: `selref/page/${b.id}`,
@@ -96,6 +112,7 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
         pick: { kind: 'block', id: b.id, name },
       })
     }
+    rows.push(...identityBodies)
 
     /**
      * ③ 块：**名字命中**（带地址的普通块）与**正文命中**都收在块组；
@@ -105,7 +122,7 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
     const namedBlocks: Row[] = []
     const textBlocks: Row[] = []
     for (const b of all) {
-      if (b.id === exact?.id || hasList(b, 'page') || hasList(b, 'tag')) continue
+      if (b.id === exact?.id || identityFacetOf(b) !== null) continue
       if (isAddressable(b)) {
         const hit = raw === '' ? null : matchedNameOf(b, raw)
         if (hit) {
@@ -163,7 +180,7 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
       }
       /* 拼音全称已是某页/标签的名字 ⇒ 输入指的是已有对象，新建行退到末尾（与精确同名同一待遇） */
       const pinyinExact = all.some(
-        (b) => (hasList(b, 'page') || hasList(b, 'tag')) && exactNameHit(b, raw),
+        (b) => identityFacetOf(b) !== null && exactNameHit(b, raw),
       )
       if ((exact && exact.id !== selfId) || pinyinExact) rows.push(fresh)
       else rows.unshift(fresh)

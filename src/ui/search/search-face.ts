@@ -894,7 +894,7 @@ export class SearchFace {
   }
 
   private paint(views: HitView[], key: string): void {
-    // 顶组（名字命中的页/标签）永远在前；组内顺序由查询服务给出，这里只收拢。
+    // 身份组（页/标签命中，含名字与正文/属性等来路）永远在前；组内顺序由查询服务给出，这里只收拢。
     const ordered = [
       ...views.filter((v) => v.group === 'identity'),
       ...views.filter((v) => v.group !== 'identity'),

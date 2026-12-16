@@ -138,3 +138,29 @@ test('名字命中排在正文命中之前', () => {
     .map((r) => r.id)
   assert.deepEqual(ids, ['selref/block/block-alias', 'selref/block/block-text'])
 })
+
+test('正文命中的页/标签仍按身份组列入候选，不被「只收名字命中的身份块」漏掉', () => {
+  const forest: Block[] = [
+    b('page-desc', '项目说明', { props: { _aliases: ['说明页'], _lists: ['page'] } }),
+    b('tag-desc', '项目分类', { props: { _aliases: ['分类'], _lists: ['tag'] } }),
+    b('both-desc', '项目提示', { props: { _aliases: ['提示词'], _lists: ['page', 'tag'] } }),
+    b('plain', '项目正文'),
+  ]
+  const kb = new MemoryKb(new BlockStore(forest))
+  const rows = selectionRefRows({ kb, selfId: 'host' })('项目')
+  const pageRow = rows.find((r) => r.id === 'selref/page/page-desc')
+  const tagRow = rows.find((r) => r.id === 'selref/page/tag-desc')
+  const bothRow = rows.find((r) => r.id === 'selref/page/both-desc')
+  const plainRow = rows.find((r) => r.id === 'selref/block/plain')
+  assert.ok(pageRow, `正文命中的页应进候选：${JSON.stringify(rows.map((r) => r.id))}`)
+  assert.ok(tagRow, '正文命中的标签应进候选')
+  assert.ok(bothRow, '正文命中的兼位页+标签应进候选')
+  assert.ok(plainRow, '普通正文块仍在块组')
+  assert.equal(pageRow!.group, 'retrieval/1-page')
+  assert.equal(tagRow!.group, 'retrieval/1-page')
+  assert.equal(bothRow!.group, 'retrieval/1-page')
+  assert.equal(plainRow!.group, 'retrieval/2-block')
+  assert.ok(pageRow!.parts?.some((p) => p.mark === true && p.text === '项目'), '片段要标出命中的词')
+  assert.ok(rows.indexOf(pageRow!) < rows.indexOf(plainRow!), '身份行排在普通块前')
+  assert.ok(rows.indexOf(tagRow!) < rows.indexOf(plainRow!), '标签身份行排在普通块前')
+})

@@ -26,13 +26,13 @@ import {
   hasList,
   isAddressable,
   isJournal,
-  pureListOf,
   summaryText,
   walkForest,
   type Block,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { TRIGGER_QUERY_MAX } from '../../core/infra/trigger.ts'
+import { identityFacetOf, type IdentityFacet } from '../../core/search/identity-name.ts'
 import { highlightSnippet, markNameParts } from '../../core/search/query.ts'
 import { blockTermsMatch, exactNameHit, matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
 import { matchScore } from '../../core/search/pinyin-match.ts'
@@ -72,9 +72,10 @@ function idOfPick(row: Row): string {
  * 不各写一遍排除条件（第一版三处里两处写成了 `hasList('tag')`）。
  */
 function mentionTargetOf(b: Block): 'page' | 'tag' | 'block' | null {
-  if (hasList(b, 'page')) return 'page'
+  const facet = identityFacetOf(b)
+  if (facet === 'page') return 'page'
   if (isJournal(b)) return null
-  if (pureListOf(b) === 'tag') return 'tag'
+  if (facet === 'tag') return 'tag'
   return 'block'
 }
 
@@ -122,8 +123,9 @@ function blockHint(b: Block, root: Block | undefined, deps: MentionDeps): string
 function exactRowOf(b: Block, raw: string, deps: MentionDeps): Row {
   const named = matchedNameOf(b, raw)
   const name = named?.text ?? blockLabel(b, (id) => findInForest(deps.forest(), id))
-  const isPage = hasList(b, 'page')
-  const isPureTag = hasList(b, 'tag') && !isPage
+  const facet = identityFacetOf(b)
+  const isPage = facet === 'page'
+  const isPureTag = facet === 'tag'
   const both = isPage && hasList(b, 'tag')
   return {
     id: `retrieval/exact/${b.id}`,
@@ -173,6 +175,31 @@ function identityRowOf(
     icon: isTag ? 'lucide:hash' : 'lucide:file',
     group: isTag ? 'retrieval/2-tag' : 'retrieval/1-page',
     pick: { kind: facet, id: b.id, name, ...(named.isPrimary ? {} : { anchor: named.text }) },
+  }
+}
+
+/**
+ * **正文/属性等非名字来源命中的页/标签行**：仍按身份归组、按页/标签落点，
+ * 行显命中的描述片段（自证为什么命中），hint 报身份名（片段里没有名字）。
+ */
+function identityBodyRowOf(
+  b: Block,
+  raw: string,
+  shownText: string,
+  forest: readonly Block[],
+  facet: IdentityFacet,
+): Row {
+  const isTag = facet === 'tag'
+  const name = blockLabel(b, (id) => findInForest(forest, id))
+  const both = hasList(b, 'page') && hasList(b, 'tag')
+  return {
+    id: `retrieval/${facet}/${b.id}`,
+    label: snippet(shownText),
+    parts: highlightSnippet(shownText, raw, 72),
+    hint: [isTag ? `#${name}` : name, both ? t('ui.retrieval.bothFacets') : ''].filter(Boolean).join(' · '),
+    icon: isTag ? 'lucide:hash' : 'lucide:file',
+    group: isTag ? 'retrieval/2-tag' : 'retrieval/1-page',
+    pick: { kind: facet, id: b.id, name },
   }
 }
 
@@ -310,7 +337,15 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
           tags.push({ row: identityRowOf(b, raw, tagNamed, forest, 'tag'), score: matchScore(tagNamed.text, raw) ?? 0 })
         return
       }
-      // 名字没命中时落回下面的正文路径（与页行同一口径）：描述命中就按描述行出
+      // 名字没命中时落回正文路径：描述/属性命中也仍按标签身份归组
+    }
+    if (raw !== '' && (target === 'page' || target === 'tag')) {
+      const shownText = summaryText(b.content, (id) => byId.get(id))
+      if (shownText.trim() === '' || !blockTermsMatch(b, (id) => byId.get(id), raw)) return
+      const bucket = target === 'page' ? pages : tags
+      if (!room(bucket.length, b.id)) return
+      bucket.push({ row: identityBodyRowOf(b, raw, shownText, forest, target), score: 0 })
+      return
     }
     /**
      * **名字命中**：地址（`_aliases`）是**任何块**的属性，不是页专属。带地址的普通块

@@ -15,13 +15,13 @@ import {
   blockLabel,
   displayNameOf,
   flatten,
-  hasList,
   iconOf,
   isAddressable,
   summaryText,
   type Block,
 } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
+import { identityFacetOf } from '../../core/search/identity-name.ts'
 import { highlightSnippet, markNameParts } from '../../core/search/query.ts'
 import { blockTermsMatch, matchedNameOf } from '../../core/search/match-source.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
@@ -64,34 +64,44 @@ export function runTargetRows(deps: RunTargetRowsDeps): (query: string) => Row[]
 
   return (query: string): Row[] => {
     const raw = query.trim()
-    const rows: Row[] = []
+    const identityNamed: Row[] = []
+    const namedBlocks: Row[] = []
+    const identityBody: Row[] = []
+    const textBlocks: Row[] = []
 
     /** 名字命中：页/标签在前（身份块的名字就是身份），带地址的普通块随后 */
     let named = 0
+    const claimed = new Set<string>()
     for (const b of all) {
-      const identity = hasList(b, 'page') || hasList(b, 'tag')
+      const identity = identityFacetOf(b) !== null
       const hit = raw === '' ? null : matchedNameOf(b, raw)
       if (raw !== '' && !hit) continue
       if (!identity && !isAddressable(b)) continue
       if (raw === '' && !identity) continue
-      if (named++ >= CAP) break
+      claimed.add(b.id)
+      if (named >= CAP) continue
+      named++
       const name = hit?.text ?? nameOf(b)
-      rows.push(rowOf(b, name, markNameParts(name, raw), identity ? 'pick/1-identity' : 'pick/2-named', trailOf(b)))
+      const row = rowOf(b, name, markNameParts(name, raw), identity ? 'pick/1-identity' : 'pick/2-named', trailOf(b))
+      ;(identity ? identityNamed : namedBlocks).push(row)
     }
 
-    /** 正文命中：片段高亮 ＋ 祖先链——同一段字出现几处也分得清 */
+    /** 正文/属性等命中：片段高亮 ＋ 祖先链；页/标签仍按身份归组，不因来路退回普通块 */
     if (raw !== '') {
       let textHits = 0
       for (const b of all) {
         if (textHits >= CAP) break
-        if (hasList(b, 'page') || hasList(b, 'tag') || isAddressable(b)) continue
+        if (claimed.has(b.id)) continue
         // 纯行内元素块以呈现摘要为准（plainText 为空不代表块没有可读文本）
         const shown = summaryText(b.content, find)
         if (shown.trim() === '' || !blockTermsMatch(b, find, raw)) continue
         textHits++
-        rows.push(rowOf(b, snippet(shown), highlightSnippet(shown, raw, 72), 'pick/3-text', trailOf(b)))
+        const identity = identityFacetOf(b) !== null
+        const hint = identity ? [trailOf(b), nameOf(b)].filter(Boolean).join(' › ') : trailOf(b)
+        const row = rowOf(b, snippet(shown), highlightSnippet(shown, raw, 72), identity ? 'pick/1-identity' : 'pick/3-text', hint)
+        ;(identity ? identityBody : textBlocks).push(row)
       }
     }
-    return rows
+    return [...identityNamed, ...identityBody, ...namedBlocks, ...textBlocks]
   }
 }
