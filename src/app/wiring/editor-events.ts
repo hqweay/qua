@@ -949,6 +949,9 @@ function viewEvents(
     onCopy: (ids, text) => {
       clipboard.remember({ ids: [...ids], text })
     },
+    onPastedUrlLinks: (runIds) => {
+      for (const runId of runIds) getApp().autoFetchLinkTitle(runId)
+    },
     /** 标签引用的 paste 与 drop 共用门面那一条写路径（一批一步撤销、值不覆盖） */
     pasteTag: (payload, ids) => getApp().pasteTag([...ids], payload),
     tagLabel: (id) => {

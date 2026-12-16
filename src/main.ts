@@ -4802,7 +4802,8 @@ function exportSurfaceDeps(
 }
 
 /**
- * 显式「获取标题」的装配：宿主取 `<title>`，装配层校验目标未变，写入仍走 set-link 命令。
+ * 「获取标题」的唯一装配：宿主取 `<title>`，装配层校验目标未变，写入仍走 set-link 命令。
+ * 显式右键与纯文本粘贴 URL 后的自动取标题共用这一份（后者静默回退）。
  */
 const fetchLinkTitleRun = createLinkTitleFetcher({
   findRun: (runId) => ed.findRun(runId),
@@ -5423,6 +5424,7 @@ const app: App = {
    */
   openExternal: (url) => assets.openExternalUrl(url),
   fetchLinkTitle: (runId) => fetchLinkTitleRun(runId),
+  autoFetchLinkTitle: (runId) => fetchLinkTitleRun(runId, { silent: true }),
 
   addBlockRole: (blockId, role) => addBlockRole(blockId, role),
   removeBlockRole: (blockId, role) => removeBlockRole(blockId, role),

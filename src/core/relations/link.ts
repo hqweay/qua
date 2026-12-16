@@ -116,3 +116,13 @@ export function bareExternalUrl(raw: string): string | null {
   const span = spans[0]!
   return span.start === 0 && span.end === s.length ? span.url : null
 }
+
+/**
+ * 链接显示文字是否仍只是地址本身（纯文本粘贴生成的未命名外链）。
+ * 与 `checkExternalUrl` 共用白名单与规范化口径：作者写下的文字（「Example」）不是 URL。
+ */
+export function linkDisplayIsUrl(url: string, text: string): boolean {
+  const shown = checkExternalUrl(text)
+  const target = checkExternalUrl(url)
+  return shown.ok && target.ok && shown.url === target.url
+}

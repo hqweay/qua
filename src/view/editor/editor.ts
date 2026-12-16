@@ -560,6 +560,11 @@ export interface ViewEvents {
    */
   onCopy?: (ids: readonly string[], text: string) => void
   /**
+   * 纯文本粘贴生成了显示文字仍为地址本身的 link 原子（按 run id）。
+   * 装配层据此异步自动取网页标题；HTML/Markdown 自带链接文字不触发。
+   */
+  onPastedUrlLinks?: (runIds: readonly string[]) => void
+  /**
    * 一份标签引用落地：目标集由事件层按选区目标解析（块选区 / 跨块文字覆盖，
    * 都没有才是光标那块），写仍归装配层（`core.tags/paste`）——视图不碰库、不碰剪贴板全局。
    */
