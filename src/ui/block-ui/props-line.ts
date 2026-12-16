@@ -22,8 +22,8 @@
 import { t } from '../../core/infra/msg.ts'
 import { assetRefsOf, enginePropText, isEngineProp, propValueText, stampTimeValue, valueItemsOf, valueListOf } from '../../core/index.ts'
 import type { BelowFields, FieldRow, PropsLineDensity } from '../../core/index.ts'
-import { activateAssetRef, assetRefSummary, makeAssetThumb } from './asset-value.ts'
-import { durationTextOf, isProgressRow, progressTextOf, progressViewOf, renderComputedValue } from './progress-value.ts'
+import { activateAssetRef, assetRefSummary, assetThumbTextOf, makeAssetThumb } from './asset-value.ts'
+import { durationTextOf, isProgressRow, progressTextOf, progressViewOf, progressVisibleTextOf, renderComputedValue } from './progress-value.ts'
 
 export interface PropsLineDeps {
   /** 点一项（或 `+N`）⇒ 打开属性面板；给了 `propId` 就聚焦那一栏 */
@@ -112,7 +112,7 @@ export function fieldRowText(row: FieldRow, refLabel: (id: string) => string): s
 export const PROP_VALUE_CHIPS_SHOWN = 2
 
 /** 同一行里资产是 1em 缩略图，比 chip 窄；3 枚仍放得下，沿用原判据 */
-const PROP_VALUE_ASSETS_SHOWN = 3
+export const PROP_VALUE_ASSETS_SHOWN = 3
 
 export interface ValueChipItem {
   text: string
@@ -152,15 +152,22 @@ export function valueChipItemsOf(row: FieldRow, refLabel: (id: string) => string
  * 但「还有几项」必须与当前宽度无关。徽章是值里的最后一个 flex 项且不收缩，
  * 所以被裁的永远是 chip、不会是计数。
  */
+export function visibleWindowIndices(total: number, cap: number): number[] {
+  if (total <= 0 || cap <= 0) return []
+  return Array.from({ length: Math.min(total, cap) }, (_, i) => i)
+}
+
 function appendValueChips(value: HTMLElement, row: FieldRow, deps: PropsLineDeps): void {
   const items = valueChipItemsOf(row, deps.refLabel)
-  const shown = items.slice(0, PROP_VALUE_CHIPS_SHOWN)
+  const shown = visibleWindowIndices(items.length, PROP_VALUE_CHIPS_SHOWN)
   const box = document.createElement('span')
   box.className = 'blk-prop-chips'
-  for (const item of shown) {
+  for (const index of shown) {
+    const item = items[index]!
     const chip = document.createElement('span')
     chip.className = 'blk-prop-chip ui-ellipsis'
     chip.textContent = item.text
+    chip.dataset.valueIndex = String(index)
     if (item.refId !== undefined && item.refId !== '') {
       chip.dataset.refTo = item.refId
       chip.classList.add('blk-prop-ref')
@@ -171,7 +178,7 @@ function appendValueChips(value: HTMLElement, row: FieldRow, deps: PropsLineDeps
     box.appendChild(chip)
   }
   value.appendChild(box)
-  if (items.length > shown.length) {
+  if (items.length > PROP_VALUE_CHIPS_SHOWN) {
     value.dataset.tip = t('ui.props.valueAllTip', {
       n: items.length,
       list: items.map((item) => item.text).join('、'),
@@ -195,6 +202,55 @@ function appendValueCount(value: HTMLElement, total: number): void {
   value.appendChild(badge)
 }
 
+/** 这一档此刻真正画出来的行（摘要档按 cap 截，清单档全画）——渲染与查找同一份判据。 */
+export function propsLineRowsOf(
+  data: BelowFields,
+  density: PropsLineDensity = 'summary',
+  cap = 3,
+): readonly FieldRow[] {
+  return density === 'list' ? data.rows : data.rows.slice(0, cap)
+}
+
+/** 一行值在块下行里画成哪几段可见文字（多值/多资产按当前显示额度拆段）。 */
+export interface PropsValueSegment {
+  text: string
+  part: 'value' | 'chip' | 'asset'
+  /** 多值 chip 或多资产缩略图的下标；`value` 段省略 */
+  index?: number
+}
+
+export function propsLineValueSegmentsOf(
+  row: FieldRow,
+  refLabel: (id: string) => string,
+): PropsValueSegment[] {
+  if (isProgressRow(row)) {
+    const text = progressVisibleTextOf(row)
+    return text === '' ? [] : [{ part: 'value', text }]
+  }
+  if (row.kind === 'asset') {
+    const refs = assetRefsOf(row.value)
+    if (refs.length > 0) {
+      const out: PropsValueSegment[] = []
+      refs.forEach((ref, index) => {
+        const text = assetThumbTextOf(ref)
+        if (text !== '') out.push({ part: 'asset', index, text })
+      })
+      return out
+    }
+    const text = fieldRowText(row, refLabel)
+    return text === '' ? [] : [{ part: 'value', text }]
+  }
+  if (row.cardinality === 'many') {
+    const out: PropsValueSegment[] = []
+    valueChipItemsOf(row, refLabel).forEach((item, index) => {
+      if (item.text !== '') out.push({ part: 'chip', index, text: item.text })
+    })
+    return out
+  }
+  const text = fieldRowText(row, refLabel)
+  return text === '' ? [] : [{ part: 'value', text }]
+}
+
 export function renderPropsLine(
   blockId: string,
   data: BelowFields,
@@ -207,7 +263,7 @@ export function renderPropsLine(
    * **画几行与「画什么」是同一件事**：行数由 `belowFieldsRows` 给（与虚拟化估高
    * 同一个函数），`list` 时每栏占一行、`summary` 时全部挤在一行里。
    */
-  const rows = list ? data.rows : data.rows.slice(0, cap)
+  const rows = propsLineRowsOf(data, deps.density, cap)
   into.replaceChildren()
   into.dataset.propsDensity = list ? 'list' : 'summary'
 
@@ -350,9 +406,11 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElemen
       value.classList.add('blk-prop-multi')
       const box = document.createElement('span')
       box.className = 'blk-prop-assets'
-      const shown = refs.slice(0, PROP_VALUE_ASSETS_SHOWN)
-      for (const ref of shown) {
+      const shown = visibleWindowIndices(refs.length, PROP_VALUE_ASSETS_SHOWN)
+      for (const index of shown) {
+        const ref = refs[index]!
         const thumb = makeAssetThumb(ref, { size: 'line' })
+        thumb.dataset.valueIndex = String(index)
         /**
          * **点缩略图＝这枚资产自己的默认动作**（lightbox／交系统浏览器／详情），
          * 不是开面板：值指向什么，动作就跟着指向走（判据与正文原子同一份）。
@@ -373,7 +431,7 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElemen
       }
       value.appendChild(box)
       value.dataset.tip = refs.map((ref) => assetRefSummary(ref)).join('、')
-      if (refs.length > shown.length) appendValueCount(value, refs.length)
+      if (refs.length > PROP_VALUE_ASSETS_SHOWN) appendValueCount(value, refs.length)
     } else value.textContent = fieldRowText(row, deps.refLabel)
   } else if (manyChips) {
     value.classList.remove('ui-ellipsis')

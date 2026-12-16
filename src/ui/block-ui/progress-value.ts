@@ -114,14 +114,36 @@ export function durationTextOf(minutes: number): string {
   return `${sign}${trim(abs / 1440)} ${t('ui.props.duration.day')}`
 }
 
+/** 分数段的文本形态（有 done/total 才存在；点时阵只展示这一段） */
+function progressFractionText(p: ProgressView, duration = false, unit?: string): string | undefined {
+  if (p.done === undefined || p.total === undefined) return undefined
+  if (duration) return `${durationTextOf(p.done)}/${durationTextOf(p.total)}`
+  return `${p.done}/${p.total}${unit ? ` ${unit}` : ''}`
+}
+
 /** 读数的文本形态（一处定义；卡片／日历等纯文本面从它取）；`duration` 时分子分母按自动单位格式化 */
 export function progressTextOf(p: ProgressView, duration = false, unit?: string): string {
   if (p.unavailable) return '—'
-  if (p.done !== undefined && p.total !== undefined) {
-    if (duration) return `${durationTextOf(p.done)}/${durationTextOf(p.total)} · ${p.pct}%`
-    return `${p.done}/${p.total}${unit ? ` ${unit}` : ''} · ${p.pct}%`
-  }
+  const frac = progressFractionText(p, duration, unit)
+  if (frac !== undefined) return `${frac} · ${p.pct}%`
   return `${p.pct}%`
+}
+
+/**
+ * 块下属性行**真正画出来的字**（查找的文本投影用）：
+ * 条／环带百分比，点阵只带分数；空态是「—」。与三支 DOM 绘制共用同一份读数。
+ */
+export function progressVisibleTextOf(row: FieldRow): string {
+  const view = progressViewOf(row.value, row.detail, row.target)
+  const style = progressStyleOf(row)
+  if (style === 'dots') {
+    const dots = dotsViewOf(view)
+    if (!dots.fallback) {
+      if (view.unavailable) return '—'
+      return progressFractionText(view, row.duration === true, row.unit) ?? ''
+    }
+  }
+  return progressTextOf(view, row.duration === true, row.unit)
 }
 
 /** 只读露面元素：按格式路由到条／环／点阵，非进度走裸数（时长格式走自动单位） */
@@ -180,12 +202,11 @@ function appendReading(box: HTMLElement, view: ProgressView, text: string, withP
     box.appendChild(frac)
     return
   }
-  if (view.done !== undefined && view.total !== undefined) {
+  const fraction = progressFractionText(view, duration, unit)
+  if (fraction !== undefined) {
     const frac = document.createElement('span')
     frac.className = 'prop-progress-frac'
-    frac.textContent = duration
-      ? `${durationTextOf(view.done)}/${durationTextOf(view.total)}`
-      : `${view.done}/${view.total}${unit ? ` ${unit}` : ''}`
+    frac.textContent = fraction
     box.appendChild(frac)
   }
   if (withPct) {

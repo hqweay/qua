@@ -40,8 +40,9 @@ import { isDeleted } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import type { BlockStore } from '../model/store.ts'
 import { rowsToWorkspace, type RawLibraryRows, type RowWrite } from './db-rows.ts'
-import { derivedPruneWrites, type BlockRelationRow } from './derived-rows.ts'
+import { derivedPruneWrites, type BlockDateRefRow, type BlockRelationRow } from './derived-rows.ts'
 import { relationEdgesOfBlock } from '../relations/relations.ts'
+import { journalDateRefsOfBlock } from '../identity/journal.ts'
 
 type Row = Record<string, unknown>
 
@@ -95,6 +96,10 @@ export class Workset {
   /**
    * 装一个 Doc：子树行 ＋ 祖先链行（调用方把祖先并进同一个 `RawLibraryRows`）。
    *
+   * 这里只吸收行，**不宣布任何块「children 已知」**——祖先链行只带块自己、不带子树，
+   * 子树也可能只给了首窗。真读全了的那批由装载方显式 `markChildrenKnown`；漏标只会
+   * 让下次打开多补读一次，不会把残缺子树当完整内容。
+   *
    * @returns `rootIds` 对应的活块（按传入顺序；未装载的 id 跳过）
    */
   loadDoc(rows: RawLibraryRows, rootIds: readonly string[]): Block[] {
@@ -137,6 +142,17 @@ export class Workset {
   }
 
   markChildrenKnown(ids: Iterable<string>): void {
+    this.store.markChildrenKnown(ids)
+  }
+
+  /** 整棵子树已读全（所有窗口到位）：把 root 连同已挂上的后代一起标成 children 已知 */
+  markSubtreeChildrenKnown(rootId: string): void {
+    const root = this.store.find(rootId)
+    if (!root) return
+    const ids: string[] = []
+    walkForest([root], (b) => {
+      ids.push(b.id)
+    }, { includeDeleted: true })
     this.store.markChildrenKnown(ids)
   }
 
@@ -505,9 +521,11 @@ export function relationWritesOf(store: BlockStore, complete: ReadonlySet<string
   const out = derivedPruneWrites([], [...orphaned, ...sources])
   const seen = new Set<string>()
   const relations: BlockRelationRow[] = []
+  const dateRefs: BlockDateRefRow[] = []
   for (const id of sources) {
     const b = index.blocks.get(id)
     if (!b) continue
+    for (const r of journalDateRefsOfBlock(b)) dateRefs.push({ from_id: r.from, date: r.date })
     // from_root：沿父链走到顶层（祖先链完整的块，链上每一块都在内存里）
     let root = id
     for (let cur: string | null | undefined = id; cur !== null && cur !== undefined; cur = index.parentOf.get(cur)) {
@@ -529,6 +547,9 @@ export function relationWritesOf(store: BlockStore, complete: ReadonlySet<string
         values: { from_root: r.from_root, count: r.count },
       })
     }
+  }
+  for (const r of dateRefs) {
+    out.push({ table: 'BlockDateRef', op: 'upsert', key: { from_id: r.from_id, date: r.date } })
   }
   return out
 }

@@ -412,7 +412,7 @@ export class MountArea {
   /** 折叠时那一行摘要（只有「引用 N」——同类／提及的计数要现算，折叠时不值得算） */
   private readonly summaryEl: HTMLButtonElement
   /**
-   * 那**一个**编辑器装配。懒建由它自己管：折叠的天、空的栏不建实例（30 天 feed
+   * 那**一个**编辑器装配。懒建由它自己管：折叠的天、空的栏不建实例（多天 feed
    * 只该有一个编辑器），建了就一直复用（切 tab 不重建 ⇒ 撤销栈与选区都不丢）。
    */
   private readonly block: EditableBlock

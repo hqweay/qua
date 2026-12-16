@@ -49,7 +49,9 @@ test('演示盘成员：只收叶子快捷卡，目标块按确定性 id 真的�
 test('演示盘是追加，不是改写：共享的 `DEFAULT_DOCK` 不被污染', () => {
   seedDock()
   assert.equal(DEFAULT_DOCK.left.tabs[0]!.cards.some((e) => e.kind === 'tray'), false, '默认布局不该长出演示盘')
-  assert.equal(DEFAULT_DOCK.left.tabs[0]!.cards.length, 8, '默认左槽是五颗快捷＋库／日历／归属树')
+  assert.equal(DEFAULT_DOCK.left.tabs[0]!.cards.length, 5, '默认左槽是两颗快捷＋库／日历／归属树；其余窗口级命令住顶栏')
+  assert.equal(DEFAULT_DOCK.topbar.left.length, 6, '默认顶栏左段：前进后退、搜索、今天、面板、设置')
+  assert.equal(DEFAULT_DOCK.topbar.right.length, 0, '默认右段为空')
 })
 
 test('演示书签：两条真的能搜到东西的词，id 稳定、不重复', () => {

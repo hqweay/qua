@@ -1,5 +1,6 @@
 /**
- * **日记流的来源**：一份 QuerySpec 字面量 ＋ 把它翻回块列表的纯路径内核。
+ * **日记流的来源**：一份 QuerySpec 字面量 ＋ 把它翻回块列表的纯路径内核；
+ * 日记流的成员目录另由 `journalFeedEntries` 回答（含被引用未物化的空天）。
  *
  * 日记流不是独立的库读：它是查询视图的**临时实例**——「选哪些天、什么序」
  * 全部由查询语言表达（role 成员条件 ＋ `_date` 降序），与查询块共用
@@ -14,7 +15,7 @@
  * ⚠️ 写规则不在这里：物化今天、空天补首子块、`_date` 只读是**装载与写边界**的事
  *    （`journal.ts` 与装载边界）；查询永不写库。
  */
-import { journalDate, todayISO } from '../identity/journal.ts'
+import { journalDate, journalId, todayISO } from '../identity/journal.ts'
 import type { Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import { runQuery, type QuerySpec } from './query.ts'
@@ -42,6 +43,16 @@ export function feedWindow(blocks: readonly Block[], anchor: string, limit: numb
 }
 
 /**
+ * **从日期表取日记窗口的 id**（日期表升序 → 日期降序）：先剔未来，再截最近 `limit` 天。
+ * 命令、tab、装载器都问这一处，别在各入口里各写一遍 `.slice(-N).reverse()`。
+ */
+export function feedDayIds(dates: readonly string[], anchor: string, limit?: number): string[] {
+  const eligible = dates.filter((dt) => dt <= anchor)
+  const chosen = limit === undefined ? eligible : eligible.slice(-Math.max(0, limit))
+  return chosen.slice().reverse().map(journalId)
+}
+
+/**
  * spec 求值内核（纯路径）：结果 id 翻回活块，解析不到的跳过。
  *
  * 「不造空天」是这条 spec 的自然结果——没有写过的日期没有块，也就不会命中。
@@ -49,7 +60,7 @@ export function feedWindow(blocks: readonly Block[], anchor: string, limit: numb
  *
  * @param now 纯函数不偷看墙钟：测试给固定值，运行时省略 ＝ 现在
  */
-export function feedDays(blocks: readonly Block[], limit: number, now?: Date): Block[] {
+export function feedDays(blocks: readonly Block[], limit: number = Number.POSITIVE_INFINITY, now?: Date): Block[] {
   const hits = runQuery(FEED_SPEC, { blocks })
   if (hits.length === 0) return []
   /**
@@ -77,11 +88,15 @@ export function feedDays(blocks: readonly Block[], limit: number, now?: Date): B
 export type SecLayout = 'column' | 'row' | 'grid'
 
 /**
- * **空天格子**（复盘兜底）：窗口里没写过的天在 row/grid 排列下渲染成空壳列。
- * `beforeRootId`＝它应插在哪一段之前（按 `_date` 降序的列序）；`null`＝追加在最后。
+ * 空壳列出现在哪一类屏里，决定它的提示与点击后的落点：
+ *   · `review` —— 复盘窗口里没写过的天（插在已有天之间，按 `beforeRootId` 定位）；
+ *   · `day`    —— 单日打开一个还没有块的天（只占这一屏，不写库）；
+ *   · `trash`  —— 这一天在回收站（点它恢复同一块，不当新的一天）。
+ *
+ * `beforeRootId` 只对复盘有意义（`null`＝追加在最后）；单日/回收站空壳恒为 `null`。
  * 纯视图兜底不进库——落笔（点进格子）才物化那一天。
  */
-export interface ShellCol {
-  date: string
-  beforeRootId: string | null
-}
+export type ShellCol =
+  | { kind: 'review'; date: string; beforeRootId: string | null }
+  | { kind: 'day' | 'trash'; date: string; beforeRootId: null }
+  | { kind: 'feed'; date: string; beforeRootId: string | null }

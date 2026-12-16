@@ -25,7 +25,7 @@
 import { walkForest } from '../model/walk.ts'
 import { rootsOfOrder, type SyncRootRange } from './sync-order.ts'
 import { DELETED_AT_PROP, aliasesOf, hasList, isDeleted, type Block } from '../model/model.ts'
-import { isJournal, journalDate } from '../identity/journal.ts'
+import { journalDate, journalDateRefsOf, isJournal } from '../identity/journal.ts'
 import { normalizeAlias } from '../identity/address-key.ts'
 import { ensureIndexLists, relationsTo, type Index } from '../infra/index-port.ts'
 import type { BlockStore } from '../model/store.ts'
@@ -380,6 +380,7 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
         .filter((b) => !isDeleted(b))
         .map((b) => ({ id: b.id, kind: String(b.props?.['_kind'] ?? ''), name: aliasesOf(b)[0] ?? null }))
         .sort((a, b) => ((a.name ?? '') < (b.name ?? '') ? -1 : (a.name ?? '') > (b.name ?? '') ? 1 : 0))
+      const dateRefs = journalDateRefsOf(forest()).map((r) => ({ from_id: r.from, date: r.date }))
       return ok({
         meta: {
           activeId: ws.activeId,
@@ -391,6 +392,7 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
           derivedPathVersion: DERIVED_PATH_VERSION,
         },
         journals,
+        dateRefs,
         tags,
         propDefs,
         trash,

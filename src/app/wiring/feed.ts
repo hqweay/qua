@@ -1,10 +1,11 @@
 /**
- * 日记流的下滚加载：滚到接近底部 ⇒ 追加 `FEED_STEP` 天**存在的**更早日记。
+ * 日记流的下滚加载：滚到接近底部 ⇒ 追加更早的**存在的**日记天。
  *
- * 只对**日记流**生效（roots 全是 journal 且 >1）；单日页不加载。
+ * 窗口按视口高度补，不设固定天数上限；只对**日记流**生效（单日聚焦不加载）。
  * 视图状态（加载到第几屏）不入库；用「已加载的 root id 集合」判断，避免索引漂移。
  */
-import { isJournal, FEED_MAX, FEED_STEP, type Block } from '../../core/index.ts'
+import { isJournal, journalDate, journalId, type Block, type ShellCol } from '../../core/index.ts'
+import { anchorFeedShells } from '../../app/feed-window.ts'
 import { rootsForMany } from '../../app/commands/roots.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 
@@ -14,14 +15,23 @@ export interface FeedDeps {
   markBooted: () => void
   getMainEd: () => BlockEditor
   activeBlock: () => Block
+  /** 当前中心这一屏是不是日记流入口（单日聚焦不是；单根流也算） */
+  isFeed: () => boolean
   /**
-   * **取更早的一批天**（工作集装载）：窗口宽度 `limit`、已装载的天不重复给；
-   * 返回按日期降序的天块（已装进工作集，可直接交给编辑器）。
+   * **取更早的一批天**（工作集装载）：跳过已装载的天，按视野还差的高度
+   * （`needHeight` px）取到够为止；返回按日期降序的天块（已装进工作集）。
    * 整库模式下它就是从内存日期表现取。
    */
-  loadOlder: (limit: number, loaded: ReadonlySet<string>) => Promise<Block[]>
+  loadOlder: (
+    loaded: ReadonlySet<string>,
+    needHeight: number,
+  ) => Promise<{ blocks: Block[]; shells: readonly ShellCol[]; visible: readonly Block[] }>
   /** 天 → 可编辑根（pages 分片「装载单位」的物化，那里持有编辑器装配的时序） */
   materialize: (days: Block[]) => void
+  /** 追加到屏前的派生栏预热（只等要追加的这一批） */
+  warmDerived?: (hosts: readonly Block[]) => Promise<void> | null
+  /** 段尾挂载区在追加后的新段上重建（装配层把 renderMounts 接进来） */
+  afterAppend?: () => void
 }
 
 export interface Feed {
@@ -39,7 +49,7 @@ export function setupFeed(deps: FeedDeps): Feed {
   const { blankAreaEl, markBooted, getMainEd, activeBlock, materialize } = deps
 
   /**
-   * 滚到接近底部 ⇒ 追加一批**存在的**更早日记；不造空天，上限 `FEED_MAX`。
+   * 滚到接近底部 ⇒ 追加一批**存在的**更早日记；不造空天，窗口按视野高度算。
    *
    * ⚠️ **组合期不追加**（与 `appendRoots` 的守卫同一条理由）：这里必须在 `materializeEditableRoots`
    *    **之前**返回——那一步会物化根并改模型，而渲染会被 `appendRoots` 推迟，两者就分叉了。
@@ -51,16 +61,43 @@ export function setupFeed(deps: FeedDeps): Feed {
     if (mainEd.probe.isComposing) return false
     // 增量加载只在单列流成立：横排／网格的段数由打开它的入口定死，「往下滚」不是「要更旧的天」
     if (mainEd.layout !== 'column') return false
-    if (roots.length <= 1 || !roots.every((r) => isJournal(r))) return false
+    if (!deps.isFeed()) return false
+    if (roots.length === 0 || !roots.every((r) => isJournal(r))) return false
     if (!isJournal(activeBlock())) return false
-    if (roots.length >= FEED_MAX) return false
-    const loaded = new Set(roots.map((r) => r.id))
-    const limit = Math.min(roots.length + FEED_STEP, FEED_MAX)
+    const loaded = new Set([
+      ...roots.map((r) => r.id),
+      ...mainEd.shellCols.filter((c) => c.kind === 'feed').map((c) => journalId(c.date)),
+    ])
+    const viewport = blankAreaEl.clientHeight || 720
+    const overflowing = blankAreaEl.scrollHeight > blankAreaEl.clientHeight
+    /**
+     * 已经能滚（视口铺满）⇒ 只要预读半屏，追加在折叠线下不可见；
+     * 还短于视口（筛选后剩得很少）⇒ 补到能盖住视口 ＋ 一点富余，避免一段段在眼前冒。
+     */
+    const needHeight = overflowing
+      ? Math.max(200, Math.round(viewport * 0.5))
+      : Math.max(200, viewport - blankAreaEl.scrollHeight + Math.round(viewport * 0.15))
     // 更早的天按目录取（全库的日期表），未装载的先装再给——不再扫内存森林
-    const more = await deps.loadOlder(limit, loaded)
-    if (more.length === 0) return false
-    materialize(more)
-    mainEd.appendRoots(rootsForMany(more))
+    const more = await deps.loadOlder(loaded, needHeight)
+    if (more.blocks.length === 0 && more.shells.length === 0) return false
+    const waiting = deps.warmDerived?.(more.visible)
+    if (waiting) await waiting
+    // 等待期间可能开始组合或换了屏：不要在别的屏上追加这几天
+    if (mainEd.probe.isComposing || !deps.isFeed()) return false
+    const now = mainEd.doc.roots
+    if (now.length === 0 || !now.every((r) => isJournal(r))) return false
+    materialize(more.blocks)
+    const nextRoots = [...now, ...more.blocks]
+    const shellDates = [
+      ...mainEd.shellCols.filter((c) => c.kind === 'feed').map((c) => c.date),
+      ...more.shells.map((c) => c.date),
+    ]
+    const nextShells = anchorFeedShells(
+      shellDates,
+      nextRoots.map((b) => ({ id: b.id, date: journalDate(b) })),
+    )
+    mainEd.appendRoots(rootsForMany(more.blocks), nextShells)
+    deps.afterAppend?.()
     return true
   }
 

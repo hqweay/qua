@@ -1444,7 +1444,13 @@ export function queryByIndex(
   index: Index,
   forest: readonly Block[],
   spec: QuerySpec,
-  opts: { selfId?: string; excludeIds?: readonly string[]; today?: string; assetKindOf?: (hash: string) => AssetKind | null } = {},
+  opts: {
+    selfId?: string
+    host?: Block
+    excludeIds?: readonly string[]
+    today?: string
+    assetKindOf?: (hash: string) => AssetKind | null
+  } = {},
 ): QueryHit[] {
   const { q, env } = specContextOf(index, forest, spec, opts)
   /**
@@ -1496,7 +1502,13 @@ export function queryByIndexIds(
   forest: readonly Block[],
   spec: QuerySpec,
   ids: Iterable<string>,
-  opts: { selfId?: string; excludeIds?: readonly string[]; today?: string; assetKindOf?: (hash: string) => AssetKind | null } = {},
+  opts: {
+    selfId?: string
+    host?: Block
+    excludeIds?: readonly string[]
+    today?: string
+    assetKindOf?: (hash: string) => AssetKind | null
+  } = {},
 ): QueryHit[] | undefined {
   const { q, env } = specContextOf(index, forest, spec, opts)
   return evaluateQueryIds(q, ids, env, (id) => locateOf(index, id))
@@ -1513,6 +1525,7 @@ function specContextOf(
   spec: QuerySpec,
   opts: {
     selfId?: string
+    host?: Block
     excludeIds?: readonly string[]
     today?: string
     blockLocalTags?: boolean
@@ -1523,7 +1536,7 @@ function specContextOf(
    * `'$self'` 的解析与纯函数路径**共用同一份**（`resolveSelfSpec`），
    * 连「没有宿主 ⇒ 空结果」这条也在同一个判据上：两条路径只许在「环境怎么来」上不同。
    */
-  const host = opts.selfId !== undefined ? lookupBlock(index, opts.selfId) : undefined
+  const host = opts.host ?? (opts.selfId !== undefined ? lookupBlock(index, opts.selfId) : undefined)
   if (!host && usesSelf(spec.where)) return { q: { where: { any: [] } }, env: neverEnv() }
   // 字段表是两趟全林：查询/条件树会反复要，走 Index 上的缓存；`$self` 的 `{prop}` 分支也吃这一份
   const baseFields = indexFieldTable(index, forest)
@@ -1591,6 +1604,7 @@ export function blockMatchesSpec(
   block: Block,
   opts: {
     selfId?: string
+    host?: Block
     excludeIds?: readonly string[]
     today?: string
     blockLocalTags?: boolean

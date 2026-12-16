@@ -7,7 +7,6 @@ import {
   DOC_MODE_PROP,
   applyStyle,
   displayNameOf,
-  FEED_INITIAL,
   flatten,
   hasList,
   hasTag,
@@ -32,6 +31,7 @@ import {
   VIEW_KIND_ICON,
   writeRename,
   type Block,
+  type ShellCol,
 } from '../../core/index.ts'
 import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
 import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
@@ -41,6 +41,7 @@ import type { App, RefPickerTarget } from '../../core/infra/ports.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 import { rootsFor, rootsForMany, takenWhere } from './roots.ts'
 import { whenDocLoaded } from '../doc-load.ts'
+import { loadFeedWindow } from '../feed-window.ts'
 import type { PageDeps } from './types.ts'
 
 /** 页命令（页名＝块正文，所以「改名」就是改块） */
@@ -101,19 +102,10 @@ export function pageCommands(d: PageDeps): Pick<
     }
     d.flush()
     const isTodayEntry = isJournal(p) && journalDate(p) === todayISO()
-    // 今日入口的窗口判据：先剔未来再截首屏；「哪几天存在」由日期表回答，未装载先装
-    const feedDays = isTodayEntry
-      ? d
-          .kb.journalDates()
-          .filter((dt) => dt <= todayISO())
-          .slice(-FEED_INITIAL)
-          .reverse()
-          .map(journalId)
-      : []
-    const loadAndShow = (blocks: readonly Block[]): void => {
+    const loadAndShow = (blocks: readonly Block[], visible?: readonly Block[], shells: readonly ShellCol[] = []): void => {
       const roots = isTodayEntry ? rootsForMany(blocks) : rootsFor(p)
       d.warmThen(
-        roots,
+        isTodayEntry && visible ? visible : roots,
         () => {
           if (!d.kb.get(id)) return
           d.setActiveId(isTodayEntry ? journalId(todayISO()) : id, {
@@ -122,7 +114,7 @@ export function pageCommands(d: PageDeps): Pick<
             // 左槽打开页：恢复位置，但焦点留在左槽（用户是点导航来的）
             focusRestore: false,
           })
-          d.loadPage(roots)
+          d.loadPage(roots, shells)
           d.refreshList()
           d.refreshTitle()
           d.saveNow()
@@ -130,10 +122,18 @@ export function pageCommands(d: PageDeps): Pick<
         done,
       )
     }
-    if (isTodayEntry) d.loadDocThen(feedDays, () => {
-      loadAndShow(feedDays.map((bid) => d.kb.get(bid)).filter((b): b is Block => b !== undefined))
-    })
-    else loadAndShow([])
+    if (isTodayEntry) {
+      loadFeedWindow(
+        {
+          entries: () => d.kb.journalFeedEntries(),
+          load: (ids, then) => d.loadDocThen(ids, then),
+          get: (bid) => d.kb.get(bid),
+          geometry: d.feedGeometry,
+        },
+        { anchor: todayISO() },
+        (r) => loadAndShow(r.blocks.length > 0 ? r.blocks : [p], r.blocks.length > 0 ? r.visible : [p], r.shells),
+      )
+    } else loadAndShow([])
   }
 
   /** 打标签的实现（命令面那一份；公开形状与判据见下面 `insertTag` 的文档） */

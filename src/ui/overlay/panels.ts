@@ -24,7 +24,7 @@ import type { CommandDecl, PanelKind } from '../../core/infra/ports.ts'
 import type { MenuWidthTier } from './layers.ts'
 import { makeFieldRow, type FieldRowDeps } from '../block-ui/properties.ts'
 import { repaintGate } from '../block-ui/repaint-gate.ts'
-import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
+import { makeTaggedChip, wireTagChipDrag } from '../../view/editor/field-affordance.ts'
 
 /** 面板要用到的宿主能力（装配层注入；本文件不认识 `ws`/`ed`/`registry` 这些具体对象） */
 export interface PanelDeps {
@@ -331,7 +331,9 @@ export function showTagFieldsPopover(
  * 的同一条露面路由（修饰键照旧：Shift 右槽、⌥ 属性抽屉），**标签声明了字段时
  * 三角照旧可用**——折叠掉的标签，配置属性的入口不能跟着消失。
  * 三角与名字的分派顺序与正文行一致：先认字段入口，再认导航。
- * **不在这里改/删归属**：写路径仍住在字段卡／属性面板，浮层不新开第二个家。
+ * **不在这里改/删本块归属**：写路径仍住在字段卡／属性面板，浮层不新开第二个家；
+ * 但 chip 与行内同一份拖源，拖到别的块＝在那里挂上这条归属（原块保留），
+ * 右键走的仍是同一张原子菜单（列表是菜单宿主面，开菜单不拆列表）。
  */
 export function showTagListPopover(
   deps: PanelDeps,
@@ -355,7 +357,11 @@ export function showTagListPopover(
       for (const id of tagIds) {
         const tag = deps.findBlock(id)
         if (!tag) continue
-        list.appendChild(makeTaggedChip(hostId, tag, blockLabel(tag, deps.findBlock)))
+        const name = blockLabel(tag, deps.findBlock)
+        const chip = makeTaggedChip(hostId, tag, name)
+        // 折叠列表里的 chip 与行内同一份拖源：拖到别的块＝挂上这条归属，原块保留
+        wireTagChipDrag(chip, hostId, tag.id, name)
+        list.appendChild(chip)
       }
       if (list.childElementCount === 0) {
         deps.closePopover()
@@ -390,6 +396,9 @@ export function showTagListPopover(
     },
     anchor,
     trigger,
+    undefined,
+    // 右键菜单是这枚 chip 的动作面：开菜单不拆列表，菜单压在列表之上
+    { hostsMenus: true },
   )
 }
 

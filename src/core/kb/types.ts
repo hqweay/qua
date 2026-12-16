@@ -21,6 +21,7 @@ import type { FieldTable, GutterField, FieldRow } from '../props/props.ts'
 import type { QueryHit, QuerySpec } from '../query/query.ts'
 import type { RelationEdge } from '../relations/relations.ts'
 import type { Block, BlockList } from '../model/model.ts'
+import type { JournalFeedEntry } from '../identity/journal.ts'
 import type { Anno, Run } from '../model/runs.ts'
 import type { UndoCapture } from './scoped.ts'
 
@@ -392,6 +393,18 @@ export interface KbClient {
   journalDates(): readonly string[]
 
   /**
+   * **真正写过东西的日记天**（日历圆点的口径）：存在但空的天不算。
+   * 工作集下只有已装载的天能确定空；未装载的天按存在算（不能为日历全库装机）。
+   */
+  journalWrittenDates(): readonly string[]
+
+  /**
+   * 日记流候选：**写过的天 ∪ 被引用但还没有块的天**（日期升序）。
+   * 后者 `pending:true`，只画空天段、不写库；日历圆点仍走 `journalWrittenDates`。
+   */
+  journalFeedEntries(): readonly JournalFeedEntry[]
+
+  /**
    * **这一天在库里的记录**（含软删）：创建路径的防重判据。
    * 日记块的 id 由日期确定性派生 ⇒ 「未加载就新建」会得到同 id 的第二块。
    * `undefined` ＝ 这一天真的没有块；`deleted` 非空 ＝ 存在但被软删（打开要复活同一块）。
@@ -418,7 +431,16 @@ export interface KbClient {
    * 求值一次。`today` 是 `{today}` 原子（相对日期）的基准日——由调用方注入，
    * 不在这层读时钟（求值要保持「同样输入同样输出」）。
    */
-  query(spec: QuerySpec, opts?: { selfId?: string; excludeIds?: readonly string[]; today?: string }): QueryHit[]
+  query(
+    spec: QuerySpec,
+    opts?: {
+      selfId?: string
+      /** `$self` 的显式宿主：视图可为一个尚未落库的虚拟块（如未物化的日记空天）提供宿主 */
+      host?: Block
+      excludeIds?: readonly string[]
+      today?: string
+    },
+  ): QueryHit[]
   /**
    * **单块判定**：一个（可能还不在树里的）块若此刻在库里，会不会命中这份条件。
    * 环境与 `query` 同一份；消费者是看板列「新建」的可用性——按钮出现即兑现。
@@ -426,7 +448,13 @@ export interface KbClient {
   matchesSpec(
     spec: QuerySpec,
     block: Block,
-    opts?: { selfId?: string; excludeIds?: readonly string[]; today?: string; blockLocalTags?: boolean },
+    opts?: {
+      selfId?: string
+      host?: Block
+      excludeIds?: readonly string[]
+      today?: string
+      blockLocalTags?: boolean
+    },
   ): boolean
   backlinksOf(id: string): readonly BackrefSource[]
   /** 引用发生处的**块**（不是按页聚合）——反链 view block 的行；同一块多处引用各算一条 */

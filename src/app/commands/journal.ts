@@ -1,17 +1,18 @@
 /**
  * 日记命令：翻日与「回今日」。
  */
-import { FEED_INITIAL, FEED_MAX, insertJournalDay, isJournal, journalDate, journalId, shiftISO, todayISO, type Block, type SecLayout, type ShellCol } from '../../core/index.ts'
+import { insertJournalDay, isJournal, JOURNAL_REVIEW_DEFAULT_DAYS, journalDate, journalId, shiftISO, todayISO, type Block, type OpenAction, type SecLayout, type ShellCol } from '../../core/index.ts'
 import type { App } from '../../core/infra/ports.ts'
+import { anchorFeedShells, feedVisibleBlocks, loadFeedWindow } from '../feed-window.ts'
 import { rootsFor, rootsForMany } from './roots.ts'
 import type { PageDeps } from './types.ts'
 
 /**
  * 日记（日记流）。
  *
- * 两种形态，共用「先幂等物化，再打开」：
+ * 两种形态，共用「先按落点决定要不要物化，再打开」：
  *   · **日记流**（`journalToday` 不带日期／冷启动／「回到今日」快捷）：
- *     `date` 在顶，更早的「存在的天」按 `_date` 降序往下；
+ *     `date` 在顶，更早的天按存在/被引用空天段降序往下（成员口径见 `journalFeedEntries`）；
  *   · **单日**（`journalShift`／`journalToday` 指定日期／聚焦这一块）：只装那一天。
  *
  * · **幂等**：id 由 `(本地日)` 确定性派生（`journalId`）⇒ 「一天一个」是结构保证，
@@ -19,7 +20,12 @@ import type { PageDeps } from './types.ts'
  * · **只读**：日期只进 `_date`，不进 `text`；这里没有任何写 `_date` 的分支。
  * · **不引入焦点栈**：翻日/回流只是把中心槽的「当前对象」换一块或换一串（同口径）。
  */
-export function journalCommands(d: PageDeps): Pick<App, 'journalToday' | 'journalShift' | 'journalReview' | 'journalShellWrite' | 'openJournal' | 'ensureJournal'> {
+export function journalCommands(
+  d: PageDeps,
+): Pick<App, 'journalToday' | 'journalShift' | 'journalReview' | 'journalShellWrite' | 'openJournal'> & {
+  /** 命令层的幂等物化入口（单测钉顶层 ord 不撞车；不经 App 门面暴露） */
+  ensureJournal: (date: string) => string
+} {
   /**
    * 幂等物化：库里没有这一天的**活块**才创建（一点 op）。
    *
@@ -75,19 +81,6 @@ export function journalCommands(d: PageDeps): Pick<App, 'journalToday' | 'journa
   }
 
   /**
-   * **日记流窗口的 id 序列**（日期降序）：catalog/索引的日期表回答「哪几天存在」，
-   * 不再对森林求值 FEED_SPEC。工作集模式下这里给出的是**全库**的天，
-   * 未装载的由 `loadDocThen` 补齐。
-   */
-  const feedIds = (anchorDate: string, limit: number): string[] =>
-    d.kb
-      .journalDates()
-      .filter((dt) => dt <= anchorDate)
-      .slice(-limit)
-      .reverse()
-      .map(journalId)
-
-  /**
    * 最近一次复盘的参数：空天格子里落笔要**按同一参数重开**（格子变成真实段、其余格子原样）。
    * 视图状态、不入库——重开一次就重建，存进库反而是「导航进复盘」的第二份答案。
    */
@@ -121,6 +114,59 @@ export function journalCommands(d: PageDeps): Pick<App, 'journalToday' | 'journa
     })
   }
 
+  /** 没写过/在回收站的天：只装一个空天壳（纯视图，不写库）；点壳才物化或恢复 */
+  const openShellDay = (date: string, kind: 'day' | 'trash'): void => {
+    const id = journalId(date)
+    d.flush()
+    d.setActiveId(id, { feed: false, restore: 'none', focusRestore: false, fallbackCaret: false })
+    d.loadPage([], [{ kind, date, beforeRootId: null }])
+    d.refreshList()
+    d.refreshTitle()
+    d.saveNow()
+  }
+
+  /** 已有真实天/块：按落点分流（与旧 openJournal 的后半段同一条路） */
+  const openReal = (id: string, place: OpenAction): void => {
+    if (place === 'inspect') d.openPropertiesDrawer(id)
+    else if (place === 'dock') d.openInDock(id)
+    else if (place === 'tab' || place === 'tabWide') d.openInNewTab(id)
+    else openBlock(id)
+  }
+
+  /**
+   * 打开某一天（中心默认只读）：不存在 ⇒ 空天壳；在回收站 ⇒ 回收站壳；
+   * 已存在但未装载 ⇒ 先装载。非中心落点要的是「打开对象」，仍走幂等物化/恢复。
+   */
+  const openDay = (date: string, place: OpenAction = 'center'): void => {
+    const id = journalId(date)
+    const loaded = d.kb.get(id)
+    if (loaded) {
+      openReal(id, place)
+      return
+    }
+    const rec = d.kb.journalRecord(date)
+    if (rec === undefined) {
+      if (place === 'center') {
+        openShellDay(date, 'day')
+        return
+      }
+      ensureLoaded(date, () => openReal(id, place))
+      return
+    }
+    if (rec.deleted !== null) {
+      if (place === 'center') {
+        openShellDay(date, 'trash')
+        return
+      }
+      ensureLoaded(date, () => openReal(rec.id, place))
+      return
+    }
+    d.loadDocThen([rec.id], () => {
+      if (d.kb.get(rec.id)) openReal(rec.id, place)
+      else if (place === 'center') openShellDay(date, rec.deleted !== null ? 'trash' : 'day')
+    })
+  }
+
   /**
    * 打开**日记流**（复盘＝同一条装载路径带参）：`date` 在顶、更早的「存在的天」往下。
    *
@@ -130,60 +176,79 @@ export function journalCommands(d: PageDeps): Pick<App, 'journalToday' | 'journa
    * ⚠️ 每个加载的天都要能直接打字：日期行只读 ⇒ 空天的首子块由装载边界补（经事务进库）。
    * ⚠️ `days`／`layout` 省略＝普通日记流（设备偏好的排列）；带参＝复盘（首版横排）。
    */
+  const commitFeed = (
+    anchorId: string,
+    anchorDate: string,
+    anchor: Block | undefined,
+    dayBlocks: Block[],
+    visibleBlocks: readonly Block[],
+    opts?: { days?: number; layout?: SecLayout; focusDate?: string; shells?: readonly ShellCol[] },
+  ): void => {
+    const days = opts?.days
+    // 先等首屏要露面的派生栏装齐再画：折叠摘要晚一拍长出来会把下面几天推开。
+    d.warmThen(visibleBlocks, () => {
+      d.setActiveId(anchorId, {
+        feed: true,
+        // 普通「回今日/前一天」是返回（用最后位置）；复盘带参＝一次新的视图（从顶部）
+        restore: opts ? 'none' : 'saved',
+        focusRestore: true,
+        fallbackCaret: true,
+      })
+      // 复盘：窗口里没写过的天渲染空壳格子；普通流：引用日期落进来的引用空天段
+      const shells = days !== undefined ? reviewShells(anchorDate, days, dayBlocks) : (opts?.shells ?? [])
+      d.loadPage(anchor ? rootsForMany(dayBlocks) : [], shells)
+      d.applyLayout(opts?.layout ?? d.feedLayoutPref())
+      d.refreshList()
+      d.refreshTitle()
+      d.saveNow()
+      if (opts?.focusDate) d.focusDay(opts.focusDate)
+      else d.focusFirstBlock()
+    })
+  }
+
   const openFeed = (date: string, opts?: { days?: number; layout?: SecLayout; focusDate?: string }): void => {
     d.flush()
     ensureLoaded(date, (anchorId) => {
       const anchor = d.kb.get(anchorId)
       const currentRootIds = d.rootIds()
-      const alreadyInFeed = currentRootIds.length > 1 && currentRootIds.every((id) => {
-        const b = d.kb.get(id)
-        return b !== undefined && isJournal(b)
-      })
-      /**
-       * 从别的屏第一次进日记流时一次装到上限：先画 3 天再靠滚动补满会让
-       * 段一批批冒出来（用户读作闪）。已经在流里就沿用当前窗口，别把 30 段缩回 3 段。
-       */
-      const days = opts?.days ?? (alreadyInFeed ? Math.max(FEED_INITIAL, currentRootIds.length) : FEED_INITIAL)
-      const windowIds = feedIds(date, opts?.days !== undefined || alreadyInFeed ? days : FEED_MAX)
-      /**
-       * ⚠️ 「回今日」把**今天**设成当前对象，而不是流的**第一段**：库里若留着更早的
-       *    未打开的一天（它不是今天），按下「回今日」人却停在昨天，是很怪的落点。
-       *    装载顺序不变（按日期降序），只是当前对象归今天。
-       */
-      // 先把窗口里的天装进工作集，再把根交给编辑器（未装载的天不再当「不存在」）
-      d.loadDocThen(windowIds, () => {
-        // 流的形态＝「date 在顶、更早存在的天往下」；窗口判据在 windowIds
-        let dayBlocks = windowIds
-          .map((id) => d.kb.get(id))
-          .filter((b): b is Block => b !== undefined)
+      const alreadyInFeed = d.isFeedView()
+      const finish = (dayBlocks: Block[], visible: readonly Block[], shells: readonly ShellCol[] = []): void => {
         /**
          * 复盘的窗口是「今天往回 N 天」：比窗口更早的存在天不该混进格子（spec 没有
          * 日期范围原子——那是后置项；这里先由装载路径收窄，代价登记在案）。
          */
+        let shown = dayBlocks
         if (opts?.days !== undefined) {
-          const oldest = shiftISO(date, -(days - 1))
-          dayBlocks = dayBlocks.filter((b) => journalDate(b) >= oldest)
+          const oldest = shiftISO(date, -(opts.days - 1))
+          shown = dayBlocks.filter((b) => journalDate(b) >= oldest)
         }
-        // 先等派生栏装齐再画：折叠摘要「当日新建 9 条」晚一拍长出来会把下面几天推开。
-        d.warmThen(dayBlocks, () => {
-          d.setActiveId(anchorId, {
-            feed: true,
-            // 普通「回今日/前一天」是返回（用最后位置）；复盘带参＝一次新的视图（从顶部）
-            restore: opts ? 'none' : 'saved',
-            focusRestore: true,
-            fallbackCaret: true,
-          })
-          // 复盘：窗口里没写过的天渲染空壳格子（纯视图兜底，落笔才物化）；普通流恒空
-          const shells = opts?.days !== undefined ? reviewShells(date, days, dayBlocks) : []
-          d.loadPage(anchor ? rootsForMany(dayBlocks) : [], shells)
-          d.applyLayout(opts?.layout ?? d.feedLayoutPref())
-          d.refreshList()
-          d.refreshTitle()
-          d.saveNow()
-          if (opts?.focusDate) d.focusDay(opts.focusDate)
-          else d.focusFirstBlock()
+        commitFeed(anchorId, date, anchor, shown, opts?.days !== undefined ? shown : visible, {
+          ...opts,
+          ...(opts?.days === undefined ? { shells } : {}),
         })
-      })
+      }
+      /**
+       * 已经在流里就沿用当前窗口（别把滚出来的更早天缩回去）；从别的屏第一次进日记流
+       * 和复盘一样按视口装：只装到盖住首屏，不预设固定天数。
+       */
+      if (opts?.days === undefined && alreadyInFeed) {
+        const current = currentRootIds
+          .map((id) => d.kb.get(id))
+          .filter((b): b is Block => b !== undefined && isJournal(b))
+        const currentShells = d.shellCols().filter((c): c is Extract<ShellCol, { kind: 'feed' }> => c.kind === 'feed')
+        finish(current, feedVisibleBlocks(current, d.feedGeometry()), currentShells)
+        return
+      }
+      loadFeedWindow(
+        {
+          entries: () => d.kb.journalFeedEntries(),
+          load: (ids, then) => d.loadDocThen(ids, then),
+          get: (id) => d.kb.get(id),
+          geometry: d.feedGeometry,
+        },
+        opts?.days !== undefined ? { anchor: date, days: opts.days } : { anchor: date },
+        (r) => finish(r.blocks, r.visible, r.shells),
+      )
     })
   }
 
@@ -203,56 +268,80 @@ export function journalCommands(d: PageDeps): Pick<App, 'journalToday' | 'journa
         below = existing
         continue
       }
-      shells.unshift({ date: dt, beforeRootId: below })
+      shells.unshift({ kind: 'review', date: dt, beforeRootId: below })
     }
     return shells
   }
 
   return {
-    // 「引用日期」与「打开那天」共用同一份物化：两份拼装会出现两个「哪天是哪个块」的答案
     ensureJournal: ensure,
     journalToday: (date) => {
       const ok = typeof date === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date)
-      // 「去某一天」＝只打开那一天（选日期是落点，不是筛选）；「回今日」＝今天在顶的日记流
+      // 带 `date` ＝显式物化并只打开那一天（写路径语义）；不带＝今天在顶的日记流
       if (ok) ensureLoaded(date as string, (id) => openBlock(id))
       else openFeed(todayISO())
     },
     journalShift: (days) => {
-      const b = d.kb.get(d.activeId())
-      // 从「当前对象」的日期出发；当前不是 journal 就从今天出发（翻日永远有起点）
-      const from = b && isJournal(b) ? journalDate(b) : todayISO()
-      // 单日模式：翻到相邻的一天（流里的「翻一天」是另一种动作）
-      ensureLoaded(shiftISO(from, days), (id) => openBlock(id))
+      // 从「当前对象」的日期出发（空天壳也算这一天）；当前不是 journal 就从今天出发
+      const from = d.activeJournalDate() || todayISO()
+      // 单日模式：翻到相邻的一天（流里的「翻一天」是另一种动作）；没写过只显示空天壳
+      openDay(shiftISO(from, days), 'center')
     },
     /**
-     * 打开某一天：先**幂等物化**，再按落点分流。
-     *
-     * 为什么不是「先算 journalId 再 openBlock」：没写过的天在库里没有块，
-     * 而打开窗口要求目标可解析；物化（含从回收站复活）只该由日记命令做一次。
-     * 缺口：`center` 沿用「点日期＝只装这一天」的既有时序（落光标）。
+     * 打开某一天：中心默认**只读预览**（不存在/在回收站都只装空天壳，不写库）；
+     * 落点改到右槽/新 tab/属性面板时是显式打开对象，仍按幂等物化/恢复走。
      */
     openJournal: (date, place = 'center') => {
       if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date)) return
-      ensureLoaded(date, (id) => {
-        if (place === 'inspect') d.openPropertiesDrawer(id)
-        else if (place === 'dock') d.openInDock(id)
-        else if (place === 'tab' || place === 'tabWide') d.openInNewTab(id)
-        else openBlock(id)
-      })
+      openDay(date, place)
     },
     /** 复盘＝带参的日记流：同 spec 换 `days`，首版横排（三天／周各成一屏） */
     journalReview: (days) => {
-      const n = Number.isFinite(days) && days >= 1 ? Math.floor(days) : FEED_INITIAL
+      const n = Number.isFinite(days) && days >= 1 ? Math.floor(days) : JOURNAL_REVIEW_DEFAULT_DAYS
       lastReview = { days: n }
       openFeed(todayISO(), { days: n, layout: 'row' })
     },
     /**
-     * 在空天格子里落笔：物化那一天（幂等）→ 按同一参数重开（格子变真实段、
-     * 其余格子原样）→ 光标落进那一天的首个子块。首子块由装载边界补（经事务）。
+     * 在空天格子里落笔（唯一会物化/恢复的入口）：
+     *   · review —— 物化那一天 → 按同一参数重开 → 光标进首个子块；
+     *   · day/trash —— 物化或恢复这一天 → 打开单日 → 光标进首个子块。
      */
-    journalShellWrite: (date) => {
+    journalShellWrite: (date, kind = 'review') => {
+      if (kind === 'review') {
+        ensureLoaded(date, () => {
+          openFeed(todayISO(), { days: lastReview?.days ?? JOURNAL_REVIEW_DEFAULT_DAYS, layout: 'row', focusDate: date })
+        })
+        return
+      }
+      if (kind === 'feed') {
+        ensureLoaded(date, () => {
+          const id = journalId(date)
+          const made = d.kb.get(id)
+          if (!made) return
+          const current = d
+            .rootIds()
+            .map((x) => d.kb.get(x))
+            .filter((b): b is Block => b !== undefined && isJournal(b) && b.id !== id)
+          const nextRoots = [...current, made].sort((a, b) => (journalDate(a) < journalDate(b) ? 1 : journalDate(a) > journalDate(b) ? -1 : 0))
+          const keptShells = d
+            .shellCols()
+            .filter((c): c is Extract<ShellCol, { kind: 'feed' }> => c.kind === 'feed' && c.date !== date)
+            .map((c) => c.date)
+          const nextShells = anchorFeedShells(
+            keptShells,
+            nextRoots.map((b) => ({ id: b.id, date: journalDate(b) })),
+          )
+          d.loadPage(rootsForMany(nextRoots), nextShells)
+          d.focusDay(date)
+          d.refreshList()
+          d.refreshTitle()
+          d.saveNow()
+        })
+        return
+      }
       ensureLoaded(date, () => {
-        openFeed(todayISO(), { days: lastReview?.days ?? FEED_INITIAL, layout: 'row', focusDate: date })
+        const id = journalId(date)
+        if (d.kb.get(id)) openBlock(id)
       })
     },
   }

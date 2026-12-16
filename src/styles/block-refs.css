@@ -38,8 +38,8 @@
 }
 .ref-peek .mount-tabs,
 .ref-peek .mount-summary,
-.block-peek-refs .mount-tabs,
-.block-peek-refs .mount-summary {
+.block-peek-refs:not(.is-live-mount) .mount-tabs,
+.block-peek-refs:not(.is-live-mount) .mount-summary {
   display: none;
 }
 /*
@@ -48,13 +48,13 @@
   裁掉整条抬头，浮层才是块列本身，而不是第二个查询面。
 */
 .ref-peek .mount-derived-head,
-.block-peek-refs .mount-derived-head {
+.block-peek-refs:not(.is-live-mount) .mount-derived-head {
   display: none;
 }
 
 /* 属性行属于完整块视图；hover 只回答「谁引用了这一块」。 */
 .ref-peek .blk-props-line,
-.block-peek-refs .blk-props-line {
+.block-peek-refs:not(.is-live-mount) .blk-props-line {
   display: none;
 }
 
@@ -68,6 +68,9 @@
 .ref-peek .mount,
 .block-peek-refs .mount {
   margin: 0;
+}
+.block-peek-refs.is-live-mount .mount {
+  margin-top: var(--ui-gap-3);
 }
 
 /*
@@ -125,4 +128,56 @@
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
   line-height: var(--ui-lh-tight);
+}
+/* 未创建日期：启动预览。日期头、写作入口、来源列表、空/装载说明。 */
+.block-peek-pending[hidden] {
+  display: none;
+}
+.block-peek-pending-head {
+  padding-bottom: var(--ui-gap-2);
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+.block-peek-pending-date {
+  font-size: var(--ui-fs-lg);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+  color: var(--ui-text);
+}
+.block-peek-pending-status {
+  margin-top: var(--ui-gap-1);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  color: var(--ui-text-secondary);
+}
+.block-peek-pending-write {
+  display: block;
+  width: 100%;
+  margin-top: var(--ui-gap-3);
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-normal);
+  text-align: left;
+  cursor: text;
+}
+.block-peek-pending-write:hover,
+.block-peek-pending-write:focus-visible {
+  background: var(--ui-bg-hover);
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+}
+.block-peek-pending-write:focus-visible {
+  outline: 1px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+.block-peek-pending-note {
+  padding: var(--ui-gap-3) 0;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
+}
+.block-peek-pending-note[hidden] {
+  display: none;
 }

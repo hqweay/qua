@@ -8,7 +8,7 @@
  *
  * 排除面分三层：
  *   · **做事的面**：菜单 / 信息浮层 / 抽屉 / 确认 / 浮面（自己的预览在内）。
- *     那些面里的块链接点击即可——peek 的层级在它们之下，开了也看不见。
+ *     那些面里的块链接点击即可，不再套一层悬停预览（动作面上的原子直接操作）。
  *   · **控件**：字段手柄 / 标签字段三角的命中区归控件（点击开字段卡）。
  *     指针压上去时预览不许抢，否则既挡住手柄、又吃掉手柄自己的说明。
  *   · **归属 chip**（`data-tag-id` 的行尾标签）：0-cell 的归属标记不拥有隐式预览——
@@ -29,6 +29,12 @@ export interface PeekTarget {
   context: string
   /** 0-cell 归属 chip（行尾标签槽）：隐式不弹，显式可预览 */
   ownership: boolean
+  /**
+   * 未创建日期的 `YYYY-MM-DD`：引用指向一个还没有块的 journal 天。
+   * 预览据此走虚拟日期分支；目标是否真的未创建由 BlockPeek 再向目录确认
+   * （工作集里「未装载」不等于「未创建」）。
+   */
+  pendingDate?: string
 }
 
 export interface PeekTargetOptions {
@@ -48,6 +54,9 @@ export function peekTargetOf(el: Element | null | undefined, opts: PeekTargetOpt
   if (!hit) return null
   const id = hit.dataset.refTo ?? ''
   if (!id) return null
+  const pending = hit.dataset.refPending === '1'
+  const pendingDate = pending ? (hit.dataset.refDate ?? '') : ''
+  if (pending && !/^\d{4}-\d{2}-\d{2}$/.test(pendingDate)) return null
   if (hit.closest(EXCLUDED)) return null
   // 控件 > 预览：手柄/三角的命中区归控件，指针压上去不要抢成整块预览
   if (opts.allowControl !== true) {
@@ -56,7 +65,13 @@ export function peekTargetOf(el: Element | null | undefined, opts: PeekTargetOpt
   }
   const ownership = hit.dataset.tagId !== undefined
   if (ownership && opts.allowOwnership !== true) return null
-  return { id, el: hit, context: hit.dataset.peekContext ?? '', ownership }
+  return {
+    id,
+    el: hit,
+    context: hit.dataset.peekContext ?? '',
+    ownership,
+    ...(pending ? { pendingDate } : {}),
+  }
 }
 
 /**

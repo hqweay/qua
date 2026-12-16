@@ -96,6 +96,7 @@ export interface RowWrite {
     | 'BlockGram'
     | 'BlockIndex'
     | 'BlockRelation'
+    | 'BlockDateRef'
   /**
    * `upsert` 这一行可能还不存在（新块、新属性、新地址）；
    * `update` 这一行**必须已经存在**（改一个已存在块的正文／时刻／软删标记）；
@@ -400,6 +401,7 @@ export function workspaceToRowWrites(ws: StoredWorkspace): RowWrite[] {
     { table: 'BlockFTSMap', op: 'clear', key: {} },
     { table: 'BlockIndex', op: 'clear', key: {} },
     { table: 'BlockRelation', op: 'clear', key: {} },
+    { table: 'BlockDateRef', op: 'clear', key: {} },
     { table: 'meta', op: 'upsert', key: { key: META_KEYS.ftsState }, values: { value: 'pending' } },
     { table: 'meta', op: 'upsert', key: { key: META_KEYS.ftsRowidSeq }, values: { value: '0' } },
     { table: 'meta', op: 'upsert', key: { key: META_KEYS.derivedState }, values: { value: 'pending' } },

@@ -60,6 +60,38 @@ async function openFirstPage(page) {
   await page.waitForTimeout(200)
 }
 
+/** 日记流至少要两段真实日期：首屏按视口只装今天时，写昨天再回今日并滚到底补出更早的天。 */
+async function ensureTwoFeedDays(page, text = '昨天的一行，用来凑出第二个日期段') {
+  const countDays = () =>
+    page.evaluate(
+      () =>
+        [...document.querySelectorAll('#editor > .sec')].filter((s) =>
+          s.querySelector(':scope > .blk[data-depth="0"][data-role~="journal"]'),
+        ).length,
+    )
+  if ((await countDays()) >= 2) return
+  const y = await page.evaluate(() => {
+    const d = new Date()
+    d.setDate(d.getDate() - 1)
+    const p = (n) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  })
+  await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), y)
+  await page.waitForTimeout(250)
+  await page.evaluate(() => window.__qua.focus())
+  await page.keyboard.type(text)
+  await page.waitForTimeout(250)
+  await page.evaluate(() => window.__qua.invoke('core.journal/today', {}))
+  await page.waitForTimeout(350)
+  for (let i = 0; i < 4 && (await countDays()) < 2; i++) {
+    await page.evaluate(() => {
+      const s = document.getElementById('scroll')
+      s.scrollTop = s.scrollHeight
+    })
+    await page.waitForTimeout(300)
+  }
+}
+
 /* ---------------------------------------------------------------- A13 */
 
 await check('A13 左右槽是对称实例：同一容器类型、同一 class 前缀，差异只在 data-dock', async () => {
@@ -245,6 +277,15 @@ await check('A15 宽度手柄：拖动改宽并落盘、clamp 保证中心槽可
 await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定 44px；大卡跨整行', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
+  // 默认左槽只剩 2 颗命令小卡（其余窗口级命令住顶栏入口条）；补 3 颗快捷卡回小卡排，
+  // 保持这条几何用例仍量「5 张的换行/铺满/删减」。
+  await page.evaluate(() => {
+    const left = window.__qua.snapshot().dock.left.cards
+    const taken = new Set(left.flatMap((e) => (typeof e === 'object' && e.cards ? e.cards : [e])))
+    const ids = window.__qua.blocks().map((b) => b.id).filter((id) => !taken.has(`shortcut:${id}`)).slice(0, 3)
+    for (const id of ids) window.__qua.invoke('core.dock/add-shortcut', { blockId: id })
+  })
+  await page.waitForTimeout(250)
   const m = await page.evaluate(() => {
     const stack = document.getElementById('dock-left-stack')
     const cs = getComputedStyle(stack)
@@ -420,6 +461,14 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
 await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径的所在容器）；收起高度与张数无关；三颗按钮与普通卡同列', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
+  // 默认左槽只有 2 颗命令小卡；补 3 颗快捷卡回小卡排，保持本用例量「5 张进盘」的几何。
+  await page.evaluate(() => {
+    const left = window.__qua.snapshot().dock.left.cards
+    const taken = new Set(left.flatMap((e) => (typeof e === 'object' && e.cards ? e.cards : [e])))
+    const ids = window.__qua.blocks().map((b) => b.id).filter((id) => !taken.has(`shortcut:${id}`)).slice(0, 3)
+    for (const id of ids) window.__qua.invoke('core.dock/add-shortcut', { blockId: id })
+  })
+  await page.waitForTimeout(250)
 
   /**
    * 建盘走真实路径：右键一颗小卡 →「收进新收纳盘」→ 盘头右键 →「把其余小卡收进来」。
@@ -1466,23 +1515,8 @@ await check('A23e 日记流第二个日期段：线不越过段首块标（段�
    * ⚠️ 判据按**段首行**逐行量可见段，不判「有没有 `.rail-self` 节点」：
    *    节点还在（它是命中区，覆盖整行），消失的只是块标上方那一截可见线。
    */
-  const count = await page.evaluate(() => document.querySelectorAll('#editor .blk[data-depth="0"]').length)
-  if (count < 2) {
-    // 假数据只有今天 ⇒ 先给昨天写一行，再回到日记流（否则测不到「第二个日期」）
-    const y = await page.evaluate(() => {
-      const d = new Date()
-      d.setDate(d.getDate() - 1)
-      const p = (n) => String(n).padStart(2, '0')
-      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
-    })
-    await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), y)
-    await page.waitForTimeout(250)
-    await page.evaluate(() => window.__qua.focus())
-    await page.keyboard.type('昨天的一行，用来凑出第二个日期段')
-    await page.waitForTimeout(250)
-    await page.evaluate(() => window.__qua.invoke('core.journal/today', {}))
-    await page.waitForTimeout(350)
-  }
+  // 假数据只有今天 ⇒ 首屏按视口只装一天时，先给昨天写一行再回今日并滚到底补出来
+  await ensureTwoFeedDays(page)
 
   const r = await page.evaluate(() => {
     const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-rail-gap'))
@@ -1713,7 +1747,7 @@ await check('A21 日历卡：一格一天、周一起始、点一格去那天；
    *   ① 一屏一个月：格数 ＝ 这个月的天数，月外留空（不画邻月日期）；
    *   ② 周一起始：表头是「一…日」，且 1 号落在它真实的那一格；
    *   ③ **写过的那天要看得见**（`data-written`）——日历一半的用处是「这天写过」；
-   *   ④ **点一格 ＝ 去那天**，且点完这一格立刻变成「写过」。
+   *   ④ **点一格 ＝ 去那天**：没写过的天空天壳不写库、不点亮圆点；落笔写了才变「写过」。
    *
    * ⚠️ ③ 特别值得钉：只画数字的日历看起来完全正常，但「哪天写过」看不出来 ——
    *    而那正是用户打开日历的理由。
@@ -1793,39 +1827,149 @@ await check('A21 日历卡：一格一天、周一起始、点一格去那天；
   const notBelow = dots.filter((d) => d.belowCenter < 0 || d.centerDrop < 4)
   assert(notBelow.length === 0, `点必须落在数字下面（顶在数字中心之下、中心明显更低）：${JSON.stringify(notBelow)}`)
 
-  // ④ 点一个**没写过**的日期 ⇒ 中心槽换成那天，且这一格立刻变成「写过」
+  // ④ 点一个**没写过**的日期 ⇒ 中心槽换成那天的空天壳；落笔写了才变「写过」
   const blank = before.dates.find((d) => !before.written.includes(d))
   assert(blank, `本月应有一个没写过的日期可点：${JSON.stringify(before.written)}`)
   await page.locator(`#dock-left .cal-cell[data-date="${blank}"]`).click()
+  await page.waitForTimeout(450)
+  const openedShell = await page.evaluate((d) => {
+    const cell = document.querySelector(`#dock-left .cal-cell[data-date="${d}"]`)
+    return {
+      written: cell?.dataset.written === '1',
+      shell: document.querySelector('#editor .sec[data-shell]')?.dataset.shell ?? '',
+      day: Boolean(window.__qua.__editor.store.blocks.find((b) => b.props?._date === d)),
+    }
+  }, blank)
+  assert(openedShell.shell === blank && !openedShell.day, `点没写过的日期应开空天壳、不写库：${JSON.stringify(openedShell)}`)
+  assert(!openedShell.written, `只是点开空天不该点亮「写过」圆点：${JSON.stringify(openedShell)}`)
+  await page.locator(`#editor .sec[data-shell="${blank}"] .shell-row`).click()
+  await page.waitForTimeout(400)
+  await page.keyboard.type('日历落笔')
   await page.waitForTimeout(450)
   const after = await page.evaluate((d) => {
     const cell = document.querySelector(`#dock-left .cal-cell[data-date="${d}"]`)
     return {
       written: cell?.dataset.written === '1',
-      // 中心槽换成了那一天（日记块的日期行是只读投影，取它的占位文案）
-      editorRows: document.querySelectorAll('#editor .blk').length,
-      firstBlock: window.__qua.text()[0]?.slice(0, 24) ?? '',
+      dot: Boolean(cell?.querySelector('.cal-dot')),
+      day: Boolean(window.__qua.__editor.store.blocks.find((b) => b.props?._date === d)),
     }
   }, blank)
-  assert(after.written, `点完这一格应立刻标成「写过」（写完要看得见）：${JSON.stringify(after)}`)
-  assert(after.editorRows > 0, `点一格应把中心槽换成那一天：${JSON.stringify(after)}`)
+  assert(after.written && after.dot && after.day, `落笔写了才标成「写过」并画圆点：${JSON.stringify(after)}`)
 
   /**
-   * ⑤ 翻月之后能回到本月：入口是 **body 里的月份标签**（卡头只放卡级控件）。
-   * 翻月没有边界，没有这个入口就得靠记得今天是几月。
+   * ⑤ 翻月之后的年月快跳：月份标签开浮层（卡头只放卡级控件）；浮层里
+   * 月份格 → 年份开关切十年格 → 选年回月份格 → 选月落地；底部回到本月；
+   * 同一标签再点＝收起。只验证「能翻月」会漏掉远月到不了（闻不到年格）
+   * 和快跳不落回卡（月网格不跟着变）两段。
    */
   await page.locator('#dock-left .cal-head .cal-nav').last().click()
   await page.locator('#dock-left .cal-head .cal-nav').last().click()
   await page.waitForTimeout(120)
-  const far = await page.evaluate(() => document.querySelector('#dock-left .cal-label')?.textContent ?? '')
-  assert(far !== before.label, `← → 应真的翻月：${JSON.stringify({ far, was: before.label })}`)
+  const far = await page.evaluate(() => {
+    const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+    return {
+      label: card?.querySelector('.cal-label')?.textContent ?? '',
+      month: card?.querySelector('.cal-cell[data-date]')?.dataset.date?.slice(0, 7) ?? '',
+    }
+  })
+  assert(far.label !== before.label && far.month, `← → 应真的翻月：${JSON.stringify({ far, was: before.label })}`)
+  await page.locator('#dock-left .cal-label').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump', { timeout: 3000 })
+  const opened = await page.evaluate(() => {
+    const pop = document.querySelector('.popover.datepick-pop')
+    const root = pop?.querySelector('.cal-jump')
+    const units = [...root.querySelectorAll('.datepick-unit')]
+    return {
+      months: units.length,
+      current: units.filter((u) => u.dataset.current === '1').map((u) => u.dataset.date ?? ''),
+      year: root.querySelector('.cal-jump-year')?.textContent ?? '',
+      aria: root.querySelector('.cal-jump-year')?.getAttribute('aria-expanded') ?? '',
+      foot: root.querySelector('.cal-jump-today')?.textContent ?? '',
+      overflow: pop ? pop.scrollWidth > pop.clientWidth : null,
+      role: pop?.getAttribute('role') ?? '',
+    }
+  })
+  assert(opened.role === 'dialog' && opened.months === 12, `月份标签应开年月快跳（12 个月）：${JSON.stringify(opened)}`)
+  assert(
+    opened.current.length === 1 && opened.current[0].startsWith(far.month),
+    `快跳开窗应高亮卡上当前看的月份：${JSON.stringify({ far, opened })}`,
+  )
+  assert(opened.year.includes(far.month.slice(0, 4)) && opened.aria === 'false', `头部应显示当前年并可切年格：${JSON.stringify(opened)}`)
+  assert(opened.foot && opened.overflow === false, `底部应有回到本月且不横向溢出：${JSON.stringify(opened)}`)
+
+  const farYear = far.month.slice(0, 4)
+  await page.locator('.cal-jump .cal-jump-year').click()
+  await page.waitForTimeout(150)
+  const yearView = await page.evaluate(() => {
+    const root = document.querySelector('.cal-jump')
+    const units = [...root.querySelectorAll('.datepick-unit')]
+    return {
+      count: units.length,
+      years: units.map((u) => u.textContent ?? ''),
+      current: units.find((u) => u.dataset.current === '1')?.textContent ?? '',
+      range: root.querySelector('.cal-jump-year')?.textContent ?? '',
+      aria: root.querySelector('.cal-jump-year')?.getAttribute('aria-expanded') ?? '',
+    }
+  })
+  assert(yearView.count === 10 && yearView.aria === 'true', `年份开关应切十年格（10 个年格）：${JSON.stringify(yearView)}`)
+  const [decadeStart, decadeEnd] = yearView.range.split('–').map(Number)
+  assert(
+    yearView.current === farYear && Number(farYear) >= decadeStart && Number(farYear) <= decadeEnd,
+    `年格应落在当前十年并高亮正在看的那一年：${JSON.stringify({ farYear, yearView })}`,
+  )
+
+  const pickedYear = yearView.years.find((y) => y !== farYear)
+  assert(pickedYear, `年格应含另一年可跳：${JSON.stringify(yearView)}`)
+  await page.locator(`.cal-jump .datepick-unit[data-date="${pickedYear}-01-01"]`).click()
+  await page.waitForTimeout(150)
+  const backMonth = await page.evaluate(() => {
+    const root = document.querySelector('.cal-jump')
+    const mid = root?.querySelector('.cal-jump-year')
+    return {
+      months: root?.querySelectorAll('.datepick-unit').length ?? 0,
+      year: mid?.textContent ?? '',
+      focus: document.activeElement === mid,
+    }
+  })
+  assert(backMonth.months === 12 && backMonth.year === pickedYear, `选完年应回月份格且头部换成该年：${JSON.stringify(backMonth)}`)
+  assert(backMonth.focus, `选完年焦点应留在年份开关（键盘不丢）：${JSON.stringify(backMonth)}`)
+
+  const wantMonth = `${pickedYear}-03`
+  await page.locator(`.cal-jump .datepick-unit[data-date="${wantMonth}-01"]`).click()
+  await page.waitForTimeout(200)
+  const jumped = await page.evaluate(() => {
+    const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+    return {
+      popovers: document.querySelectorAll('.popover.datepick-pop').length,
+      label: card?.querySelector('.cal-label')?.textContent ?? '',
+      month: card?.querySelector('.cal-cell[data-date]')?.dataset.date?.slice(0, 7) ?? '',
+    }
+  })
+  assert(jumped.popovers === 0 && jumped.month === wantMonth, `选月应关浮层并把卡切到该月：${JSON.stringify({ wantMonth, jumped })}`)
+
+  await page.locator('#dock-left .cal-label').click()
+  await page.waitForSelector('.cal-jump-today', { timeout: 3000 })
+  await page.locator('.cal-jump-today').click()
+  await page.waitForTimeout(180)
+  const todayBack = await page.evaluate(() => ({
+    popovers: document.querySelectorAll('.popover.datepick-pop').length,
+    label: document.querySelector('#dock-left .cal-label')?.textContent ?? '',
+    month: document.querySelector('#dock-left .dock-card[data-card-id="calendar"] .cal-cell[data-date]')?.dataset.date?.slice(0, 7) ?? '',
+  }))
+  assert(
+    todayBack.popovers === 0 && todayBack.label === before.label && todayBack.month === before.today[0].slice(0, 7),
+    `底部回到本月应关闭浮层并把卡切回本月：${JSON.stringify({ before: before.label, todayBack })}`,
+  )
+
+  await page.locator('#dock-left .cal-label').click()
+  await page.waitForSelector('.cal-jump', { timeout: 3000 })
   await page.locator('#dock-left .cal-label').click()
   await page.waitForTimeout(150)
-  const labelBack = await page.evaluate(() => document.querySelector('#dock-left .cal-label')?.textContent ?? '')
-  assert(labelBack === before.label, `点月份标签应回到本月：${JSON.stringify({ far, back: labelBack, want: before.label })}`)
+  const toggledOff = await page.evaluate(() => document.querySelectorAll('.popover.datepick-pop').length)
+  assert(toggledOff === 0, `同一月份标签再点一次应收起快跳：${toggledOff}`)
 
   await ctx.close()
-  return `日历 ${before.label}：${before.cellCount} 格 ＋ ${before.pads} 空位（周一起始）；写过 ${before.written.length} 天；点 ${blank} ⇒ 打开且立刻标为写过；翻月后点月份标签回本月`
+  return `日历 ${before.label}：${before.cellCount} 格 ＋ ${before.pads} 空位（周一起始）；写过 ${before.written.length} 天；点 ${blank} ⇒ 打开且立刻标为写过；月份标签开年月快跳（12 月 / 10 年格），选 ${wantMonth} 落地、回到本月、再点收起`
 })
 
 /* ---------------------------------------------------------------- A22 */
@@ -1927,7 +2071,7 @@ await check('A30 点日历格与回收站折叠钮：按钮节点不换、悬停
     )
   }
 
-  // ① 日历空白天格：点完变「写过」是真的，但格子不许换节点
+  // ① 日历空白天格：点完开空天壳（不写库），但格子不许换节点
   const blank = await page.evaluate(() => {
     const cells = [...document.querySelectorAll('#dock-left .cal-cell:not(.cal-pad)')]
     return cells.find((c) => !c.dataset.written && !c.dataset.today)?.dataset.date ?? ''
@@ -1936,6 +2080,9 @@ await check('A30 点日历格与回收站折叠钮：按钮节点不换、悬停
   const cal = await armClick(`#dock-left .cal-cell[data-date="${blank}"]`, '#dock-left .dock-card[data-card-id="calendar"]')
   assert(cal.sameNode && cal.probeKept, `点过日历格应还是同一颗：${JSON.stringify(cal)}`)
   assert(cal.removed === 0, `点日历格不应摘除卡身任何节点：${JSON.stringify(cal)}`)
+  // 空天壳没有内容块可造预览子树：回到一页再做下面的回收站折叠钮探针
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(350)
 
   // ② 回收站父块折叠钮：造「根→子」删根，点展开钮：子行出现且钮不换节点
   const parentId = await page.evaluate(() => {
@@ -2324,6 +2471,7 @@ await check('A28 日记段与面板有可见的分层：段间留白/分隔线�
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(250)
+  await ensureTwoFeedDays(page)
 
   const feed = await page.evaluate(() => {
     const secs = [...document.querySelectorAll('#editor .sec')].filter((s) =>

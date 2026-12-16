@@ -75,10 +75,10 @@ import {
 } from '../../core/relations/ref.ts'
 import { assetNameKindOf, assetViewOf } from '../asset-views.ts'
 import { createIcon, renderIcon } from '../icons.ts'
-import { hasTagPayload, setDragTag } from '../dnd.ts'
+import { hasTagPayload } from '../dnd.ts'
 import { buildMarker } from './marker.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
-import { makeTaggedChip } from './field-affordance.ts'
+import { makeTaggedChip, wireTagChipDrag } from './field-affordance.ts'
 
 /** 行高：与 CSS 的 `--ui-line-h` 必须一致（虚拟化算占位高度要用） */
 export const LINE_H = 30
@@ -573,17 +573,14 @@ export function makeTagsEl(
     const chip = makeTaggedChip(b.id, tag, blockLabel(tag, find))
     // 披露控件统一在**起点**：块折叠在块首，标签字段披露在 chip 首——
     // 位置跟「它披露的是谁的 body」走，不跟内容最终浮在卡里还是行下走。
-    chip.draggable = true
-    chip.addEventListener('dragstart', (e) => {
-      chip.dataset.dragging = '1'
+    wireTagChipDrag(chip, b.id, tagId, blockLabel(tag, find))
+    // 载荷只有标签 id；宿主 id 留在悬停记忆里，同宿主交给重排、跨宿主交给挂标签
+    chip.addEventListener('dragstart', () => {
       homeChip = chip
       homeNext = chip.nextSibling
       landed = false
-      // 载荷只有标签 id；宿主 id 留在悬停记忆里，同宿主交给重排、跨宿主交给挂标签
-      setDragTag(e.dataTransfer, tagId, b.id, blockLabel(tag, find))
     })
     chip.addEventListener('dragend', () => {
-      delete chip.dataset.dragging
       if (!landed && homeChip === chip && chip.parentNode) chip.parentNode.insertBefore(chip, homeNext)
       if (homeChip === chip) homeChip = null
     })

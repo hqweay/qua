@@ -166,7 +166,7 @@ Shift+点＝临时打开（重启即清，除非 pin）。
 
 - `core/views/dock.ts`：联合加一项；`dockKey`；`canonicalDockEntries` 两趟（摊平／上提 ＋ 跨层去重）；
   新增 `findDock(cards, key) → { list, index }` —— **「按 key 找条目」只有这一份**，
-  `findSide`／`closeCard`／`moveCard`／`addTile`／`insertShortcut` 全走它。
+  `findSide`／`closeCard`／`moveCard`／`addDockEntry`／`insertShortcut` 全走它。
 - `core/storage/prefs.ts`：左右槽去重时摊平一层（同一个快捷卡不该同时躺在两槽的盘里）。
   设备状态没有版本号 ⇒ 纯增量；旧版本读到盘会丢掉它，不做兼容。
 - `app/wiring/docks.ts`：渲染走共用 band；三个落点（盘头／盘 body／槽）同一个载荷；
@@ -238,7 +238,7 @@ Shift+点＝临时打开（重启即清，除非 pin）。
 **插件不拥有卡壳、不拥有位置、不直接写 KB。** 这三条守住，插件画什么都拆不掉应用。
 
 **卡头只放「这张卡」的控件**：把手标（左）／收起／单卡／关闭（右），**每张卡同构**——卡头是**跨卡扫视**的区域。
-作用于内容的动作长在 body 里、贴着它作用的东西（日历的「回到本月」＝点月份标签）。
+作用于内容的动作长在 body 里、贴着它作用的东西（日历的「切换年月」＝点月份标签开快跳，浮层底部「回到本月」）。
 **静置只剩「上下文」**：按钮淡出、永远占位，悬停这张卡／键盘聚焦时进场；显形前后列与右缘不动
 （A24 的列不变量在显形时刻成立），没有「半颗按钮透明仍占位」的虚边（那条虚边是早先
 `✕` 用 `opacity: 0` 的实测坑）。静置时卡头若显示文字，唯一职责是说出**正文看不出的上下文**
@@ -273,7 +273,7 @@ Shift+点＝临时打开（重启即清，除非 pin）。
 
 - **收纳盘**（§3）：小卡收进一张卡（卡头是把手、body 是小卡排）。只收叶子、不嵌套、空盘自动解散。
   「按 key 找条目」只有一份 `findDock`（顶层与盘内都找得到，`closeCard`／`moveCard`／
-  `addTile`／`insertShortcut`／`findSide` 全走它）；槽与盘共用同一份 band 渲染与列数函数；
+  `addDockEntry`／`insertShortcut`／`findSide` 全走它）；槽与盘共用同一份 band 渲染与列数函数；
   收起复用 `collapsedCards` ＋ `isCardCollapsed`，不新增收起表。读写两头守「只许叶子」：
   写入口只放 `cmd`／`shortcut` 进盘；读入口摊平嵌套盘、上提窗口类，一张不丢。
 - `cards` 支持 `cmd:<命令名>`；同一个命令可同时出现在两槽。

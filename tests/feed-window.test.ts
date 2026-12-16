@@ -1,0 +1,100 @@
+/**
+ * 日记流窗口按视口高度装：重的一天只装一天，短的天装到盖住视口为止；滚动追加跳过已装的天。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { feedDayIds, journalId, mkBlock, mkJournalBlock, type Block, type JournalFeedEntry } from '../src/core/index.ts'
+import { feedEstimateHeight, feedTargetHeight, loadFeedWindow, pickFeedWindow, type FeedGeometry, type FeedWindowResult, type FeedWindowSource } from '../src/app/feed-window.ts'
+
+const day = (date: string, children: number): Block => {
+  const root = mkJournalBlock(date)
+  for (let i = 0; i < children; i++) {
+    const child = mkBlock('一行内容')
+    child.id = `${date}-${i}`
+    root.children.push(child)
+  }
+  return root
+}
+
+const dateOf = (b: Block): string => String(b.props?._date ?? '')
+
+const geom: FeedGeometry = { height: 600, width: 700 }
+
+function loadOne(src: FeedWindowSource, opts: Parameters<typeof loadFeedWindow>[1]): Promise<FeedWindowResult> {
+  const { promise, resolve } = Promise.withResolvers<FeedWindowResult>()
+  loadFeedWindow(src, opts, resolve)
+  return promise
+}
+
+const entriesOf = (dates: readonly string[], pending: readonly string[] = []): JournalFeedEntry[] =>
+  [...dates.map((date) => ({ date, pending: false })), ...pending.map((date) => ({ date, pending: true }))].sort((a, b) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
+  )
+
+test('按视口挑窗口：重的一天只装一天，短的天装到盖住视口', () => {
+  const heavy = [day('2026-12-16', 40), day('2026-12-15', 40)]
+  const heavyPick = pickFeedWindow(heavy, geom)
+  assert.deepEqual(heavyPick.blocks.map(dateOf), ['2026-12-16'], '一天已经超过首屏目标时不该预拉更早的天')
+  assert.equal(heavyPick.visible.length, 1)
+
+  const dates = Array.from({ length: 20 }, (_, i) => `2026-12-${String(16 - i).padStart(2, '0')}`)
+  const short = dates.map((d) => day(d, 1))
+  const pick = pickFeedWindow(short, geom)
+  assert.ok(pick.blocks.length > 1, '短的天要装多天才能盖住视口')
+  assert.ok(pick.blocks.length < short.length, '不该把全部历史都装进来')
+  assert.ok(feedEstimateHeight(pick.blocks, geom) >= feedTargetHeight(geom.height), '装到盖住视口目标')
+  assert.ok(
+    feedEstimateHeight(pick.blocks.slice(0, -1), geom) < feedTargetHeight(geom.height),
+    '最后一天是刚好跨过目标才加的：少一天就不够',
+  )
+  assert.ok(pick.visible.length >= 1 && pick.visible.length <= pick.blocks.length)
+})
+
+test('异步逐天装：首次铺满，下一次带 skip 追加更早的天且不重复', async () => {
+  const dates = Array.from({ length: 12 }, (_, i) => `2026-12-${String(16 - i).padStart(2, '0')}`)
+  const blocks = new Map(dates.map((d) => [mkJournalBlock(d).id, day(d, 1)]))
+  const src: FeedWindowSource = {
+    entries: () => entriesOf(dates),
+    load: (ids: readonly string[], then: () => void) => {
+      assert.equal(ids.length, 1, '视口模式每次只装一天')
+      then()
+    },
+    get: (id: string) => blocks.get(id),
+    geometry: () => geom,
+  }
+  const first = await loadOne(src, { anchor: '2026-12-16' })
+  assert.ok(first.blocks.length > 1 && first.blocks.length < dates.length, '首窗够用即停，不装固定上限')
+  const skip = new Set(first.blocks.map((b) => b.id))
+  const next = await loadOne(src, { anchor: '2026-12-16', skip, minHeight: 200 })
+  assert.ok(next.blocks.length > 0, '追加要取到更早的天')
+  assert.ok(next.blocks.every((b) => !skip.has(b.id)), '追加不重复已装的天')
+  assert.ok(dateOf(next.blocks[0]!) < dateOf(first.blocks[first.blocks.length - 1]!), '追加的是连续更早的天')
+})
+
+test('固定 N 天（复盘）走同一条候选口径；未来天不占名额', () => {
+  const ids = feedDayIds(['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17'], '2026-12-16', 2)
+  assert.equal(ids.length, 2)
+  assert.deepEqual(ids, [mkJournalBlock('2026-12-16').id, mkJournalBlock('2026-12-15').id])
+})
+
+test('被引用未物化的天：并入日记流候选只画空天段；未来引用不进今天的流', async () => {
+  const dates = ['2026-12-16', '2026-12-14']
+  const blocks = new Map(dates.map((d) => [mkJournalBlock(d).id, day(d, 1)]))
+  const src: FeedWindowSource = {
+    entries: () => entriesOf(dates, ['2026-12-15', '2026-12-17']),
+    load: (_ids, then) => then(),
+    get: (id) => blocks.get(id),
+    geometry: () => geom,
+  }
+  const first = await loadOne(src, { anchor: '2026-12-16' })
+  assert.deepEqual(first.blocks.map(dateOf), ['2026-12-16', '2026-12-14'])
+  assert.deepEqual(
+    first.shells.map((c) => ({ date: c.date, before: c.beforeRootId })),
+    [{ date: '2026-12-15', before: mkJournalBlock('2026-12-14').id }],
+    '空天段按日期插在更早的真实天之前；未来引用日期不出现',
+  )
+  assert.ok(!first.shells.some((c) => c.date === '2026-12-17'), '未来引用不得落进今天的流')
+  const skip = new Set([...first.blocks.map((b) => b.id), journalId('2026-12-15')])
+  const next = await loadOne(src, { anchor: '2026-12-16', skip, minHeight: 200 })
+  assert.ok(next.blocks.length === 0 && next.shells.length === 0, '已出现的空天段也走 skip，不重复追加')
+})

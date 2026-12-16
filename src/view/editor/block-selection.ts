@@ -762,13 +762,14 @@ export class BlockSelection {
     return this.ed.clip.selectedOutlineText(this.blockSelRoots().map((b) => b.id))
   }
 
-  /**
-   * 跨块文字选区触及的**每一行** → `data-textsel-block` 淡底 + 正文列拖拽薄片；画层，不另存一份选区。
+  /** 跨块文字选区触及的**每一行** → `data-textsel-block` 淡底 + 正文列拖拽薄片；画层，不另存一份选区。
    *
    * 画的是触及行（含子行）不是命令目标：行底要铺满整行（底边与块底对齐），
    * 只画最上层根时子行只剩 `::selection` 的文字底，行底与整行右段都不着色。
    * 薄片盖整个覆盖行的正文列（与块选区薄片同一形状）：选区一确立就是这批块的块选区，
    * 拖拽不要求指针恰好落在字形上；命令目标仍是只取最上层根的 `textCoverageIds()`。
+   * 薄片盒子并上同块的块下属性行：属性行也在选区底色里，只盖 `.tx` 会让落在其上的
+   * 拖拽被原生文本拖走；属性区域的普通点击转发回底下控件（`forwardPropsClick`）。
    */
   paintTextCoverage(force = false): void {
     const sel = this.ed.sel
@@ -794,12 +795,7 @@ export class BlockSelection {
       const tx = blk?.querySelector<HTMLElement>(':scope > .tx')
       if (blk && tx) picks.push({ blk, id, tx })
     }
-    const boxes = picks.map(({ tx }) => ({
-      left: tx.offsetLeft,
-      top: tx.offsetTop,
-      width: tx.offsetWidth,
-      height: tx.offsetHeight,
-    }))
+    const boxes = picks.map(({ blk, tx }) => this.sheetBox(blk, tx))
     picks.forEach((p, i) => {
       const box = boxes[i]!
       if (box.width === 0 || box.height === 0) return
@@ -809,12 +805,69 @@ export class BlockSelection {
       sheet.dataset.dragFor = dragFor
       this.placeSheet(sheet, box)
       sheet.addEventListener('click', (e) => {
+        if (this.forwardPropsClick(e, sheet)) return
         const tx = p.blk.querySelector<HTMLElement>(':scope > .tx')
         if (tx) this.caretFromTextSheet(e, p.id, tx)
       })
       p.blk.appendChild(sheet)
       this.sheetEls.push(sheet)
     })
+  }
+
+  /**
+   * 选区薄片的盒子：正文列并上同块的**块下属性行**（两者同起笔列）。
+   *
+   * 选区底色铺满整块 `.blk`，属性行也在里面；薄片只盖 `.tx` 时指针落在属性上会：
+   * ①块选区态 mousedown 被编辑岛吞掉，起不了拖；②跨块文字选区态浏览器改起原生
+   * 文本拖（拖走选中的字，不是搬块）。并进来后两种选区共用一张薄片、同一条拖拽管线。
+   * 不并 `.blk-props-manage`：那是可编辑表单，不是块下读投影行。
+   */
+  private sheetBox(blk: HTMLElement, tx: HTMLElement): { left: number; top: number; width: number; height: number } {
+    let left = tx.offsetLeft
+    let top = tx.offsetTop
+    let right = left + tx.offsetWidth
+    let bottom = top + tx.offsetHeight
+    const props = blk.querySelector<HTMLElement>(':scope > .blk-props-line')
+    if (props) {
+      left = Math.min(left, props.offsetLeft)
+      top = Math.min(top, props.offsetTop)
+      right = Math.max(right, props.offsetLeft + props.offsetWidth)
+      bottom = Math.max(bottom, props.offsetTop + props.offsetHeight)
+    }
+    return { left, top, width: right - left, height: bottom - top }
+  }
+
+  /**
+   * 薄片盖到属性行后，普通点击（没有起拖）仍归底下的属性控件：临时让开命中，
+   * 向指针下那枚真实元素转发一次 click（保留修饰键与坐标）。转发过就吃掉薄片
+   * 自己的「落光标」那一义；点在正文区域仍返回 false，走原路。
+   */
+  private forwardPropsClick(e: MouseEvent, sheet: HTMLElement): boolean {
+    const blk = sheet.closest<HTMLElement>('.blk')
+    const prev = sheet.style.pointerEvents
+    sheet.style.pointerEvents = 'none'
+    const under = document.elementFromPoint(e.clientX, e.clientY)
+    sheet.style.pointerEvents = prev
+    if (!blk || !under || !blk.contains(under) || !under.closest('.blk-props-line')) return false
+    e.preventDefault()
+    e.stopPropagation()
+    under.dispatchEvent(
+      new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        detail: e.detail,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        button: e.button,
+        buttons: e.buttons,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+      }),
+    )
+    return true
   }
 
   /** 点文字选区薄片 ＝ 退出跨块文字选区、把光标落到点到的字上（先摘薄片再量偏移） */
@@ -851,12 +904,7 @@ export class BlockSelection {
         el.querySelector(':scope > .blocksel-sheet')?.remove()
       }
     }
-    const boxes = picks.map(({ tx }) => ({
-      left: tx.offsetLeft,
-      top: tx.offsetTop,
-      width: tx.offsetWidth,
-      height: tx.offsetHeight,
-    }))
+    const boxes = picks.map(({ blk, tx }) => this.sheetBox(blk, tx))
     picks.forEach((p, i) => this.paintSheet(p.blk, p.id, boxes[i]!))
   }
 
@@ -868,7 +916,8 @@ export class BlockSelection {
    * 同一份整组语义、原生 DnD 的跨容器与自动滚动）。
    *
    * 代价是点击也被它接住 ⇒ `click` 时自己把光标落回点到的位置（`caretFromSheet`）。
-   * 只盖 `.tx`（正文），不盖 gutter：块标、折叠三角、属性图标照常可用。
+   * 盖正文列与其下的块下属性行（盒子见 `sheetBox`），不盖 gutter：块标、折叠三角
+   * 照常可用；属性区域的点击转发回底下控件（`forwardPropsClick`）。
    */
   private paintSheet(
     blk: HTMLElement,
@@ -904,6 +953,7 @@ export class BlockSelection {
           return
         }
         const el = e.currentTarget as HTMLElement
+        if (this.forwardPropsClick(e, el)) return
         const cur = el.dataset.dragFor
         if (cur) this.caretFromSheet(e, cur, el)
       })

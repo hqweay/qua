@@ -40,6 +40,8 @@ import {
   COLOR_PROP,
   prop,
   isJournal,
+  journalId,
+  mkJournalBlock,
   isViewRoot,
   isEmbedBlock,
   hasLiveChildren,
@@ -1632,15 +1634,29 @@ export function setupPanels(deps: PanelsDeps) {
    * 日记流里「更早的天」折叠、摘要还可能因全空而隐身；那是扫读面的口径。
    * 聚焦一整天时下方面板就是这一屏的主内容，不能跟着流里的折叠/隐身走。
    */
+  const shellKindOf = (host: Block): 'review' | 'day' | 'trash' | 'feed' | null => {
+    if (!isJournal(host)) return null
+    return deps.getMainEd().shellCols.find((c) => journalId(c.date) === host.id)?.kind ?? null
+  }
+
   const focusedJournal = (host: Block): boolean => {
     if (!isJournal(host)) return false
     const roots = deps.getMainEd().doc.roots
-    return roots.length === 1 && roots[0]?.id === host.id
+    if (roots.length === 1 && roots[0]?.id === host.id) return true
+    // 未物化/回收站的单日空天壳也是「聚焦这一整天」；日记流里的引用空天段不冒充聚焦
+    const kind = shellKindOf(host)
+    return kind === 'day' || kind === 'trash'
   }
 
-  /** 这一段该不该默认展开：日记流只展开今天；聚焦一整天则始终展开（「今天 = 你要写的那一天」只管流）。 */
+  /**
+   * 日记流里被引用但还没物化的空天段：与聚焦空天同形（落笔位 ＋ 挂载区），
+   * 底部反链栏默认摊开列出引用它的块——它出现在流里就是因为有人引用它。
+   */
+  const feedShellHost = (host: Block): boolean => shellKindOf(host) === 'feed'
+
+  /** 这一段该不该默认展开：日记流只展开今天（与引用空天段）；聚焦一整天始终展开。 */
   const expandedFor = (host: Block): boolean =>
-    isJournal(host) ? focusedJournal(host) || journalDate(host) === todayISO() : true
+    isJournal(host) ? focusedJournal(host) || feedShellHost(host) || journalDate(host) === todayISO() : true
 
   /**
    * **求值的上下文**（`$self` 指谁、结果剔除谁）。
@@ -2597,7 +2613,8 @@ export function setupPanels(deps: PanelsDeps) {
   function createMount(host: Block): MountInstance {
     const hostId = host.id
     const area = createMountArea({
-      host: () => blocks.find(hostId),
+      // 空天壳的宿主不在库里：用同一日期造一个只读投影给挂载区读（entries/反链按 id 查）
+      host: () => blocks.find(hostId) ?? (isJournal(host) ? mkJournalBlock(journalDate(host)) : undefined),
       // 睡着的那一台仍是这一块面板的写源：待收的编辑不该掉到正文那台编辑器上
       edSource: () =>
         (mountInstances.get(hostId) ?? parkedMounts.get(hostId))?.area.blockEditor ?? undefined,
@@ -2607,7 +2624,7 @@ export function setupPanels(deps: PanelsDeps) {
       expanded: expandedFor(host),
       // 日记流（瀑布流）里折叠的更早的天：摘要不报「反链 0 条」，只留展开入口。
       // 不按排列分叉——单列与横排/网格都是同一条流；**聚焦一整天不是流**（见 focusedJournal）。
-      plainSummary: () => isJournal(host) && !focusedJournal(host),
+      plainSummary: () => isJournal(host) && !focusedJournal(host) && !feedShellHost(host),
       // 无折叠面与默认展开同一份判据：今天/聚焦整天/普通块恒在 header；过去天走摘要档
       foldless: () => expandedFor(host),
       refocus: refocusAfterMountOp,
@@ -2658,11 +2675,13 @@ export function setupPanels(deps: PanelsDeps) {
   function createRefPeekArea(
     target: () => string,
     focus?: { onFocus: (editor: BlockEditor) => void; onDispose: (editor: BlockEditor) => void },
+    /** 虚拟宿主（未创建的 journal 天）：不在库里时给 MountArea 一个只读投影宿主 */
+    hostOverride?: () => Block | undefined,
   ): MountArea {
     let area: MountArea | null = null
     area = createMountArea({
       ...(focus ? { focus } : {}),
-      host: () => blocks.find(target()),
+      host: () => hostOverride?.() ?? blocks.find(target()),
       edSource: () => area?.blockEditor ?? undefined,
       via: 'ref-peek',
       viewSurface: 'dock',
@@ -2834,7 +2853,9 @@ export function setupPanels(deps: PanelsDeps) {
     const roots = mainEd.doc.roots
     // N>1 且不是日记流 ⇒ 没有「一个对象」可挂（查询结果列表、多页并排）
     const allow = roots.length <= 1 || roots.every((r) => isJournal(r))
-    const focusedJournalId = roots.length === 1 && isJournal(roots[0]) ? roots[0].id : null
+    const shellHostIds = new Set(mainEd.shellCols.map((c) => journalId(c.date)))
+    const shellDay = mainEd.shellCols.find((c) => c.kind === 'day' || c.kind === 'trash')
+    const focusedJournalId = roots.length === 1 && isJournal(roots[0]) ? roots[0].id : (shellDay ? journalId(shellDay.date) : null)
     if (allow) {
       /**
        * ⚠️ **只认正文自己的段**（`:scope > .sec`）。
@@ -2848,11 +2869,12 @@ export function setupPanels(deps: PanelsDeps) {
        * 岛里的段隔着 `.mount-editor`／`.queryview-editor` 等宿主，不会命中这一条。
        */
       for (const sec of mainEd.container.querySelectorAll<HTMLElement>(':scope > .sec')) {
-        const hostId = sec.dataset.sec ?? ''
+        const shellDate = sec.dataset.shell ?? ''
+        const hostId = shellDate !== '' ? journalId(shellDate) : (sec.dataset.sec ?? '')
         if (hostId === '') continue
         const slot = sec.querySelector<HTMLElement>(':scope > .sec-mount')
         if (!slot) continue
-        const host = blocks.find(hostId)
+        const host = blocks.find(hostId) ?? (shellDate !== '' ? mkJournalBlock(shellDate) : undefined)
         if (!host) continue
         let inst = mountInstances.get(hostId)
         if (!inst) {
@@ -2910,7 +2932,7 @@ export function setupPanels(deps: PanelsDeps) {
      * 销毁会把激活栏与撤销栈一起重置，还会让下次回来重查一遍候选装载。
      */
     for (const [id, inst] of mountInstances) {
-      if (roots.some((r) => r.id === id)) continue
+      if (roots.some((r) => r.id === id) || shellHostIds.has(id)) continue
       parkMount(id, inst)
     }
     // 加/摘/改名/换序写在 `_mounts`／设备状态上，不经过各台的 store 订阅：按注册表对齐

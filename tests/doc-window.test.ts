@@ -24,6 +24,7 @@ import { mkBlock, type Block } from '../src/core/model/model.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { fingerprint } from '../src/core/infra/index-port.ts'
 import type { LibraryDocRows } from '../src/core/storage/library-reads.ts'
+import { journalId, mkJournalBlock, shiftISO } from '../src/core/index.ts'
 
 const dirs: string[] = []
 function db(): Db {
@@ -240,6 +241,7 @@ test('启动：active 是跨窗大页 ⇒ 首窗就返回、余下交 pending，
   assert.equal(await finishDocWindows(client, workset, boot.pending), true)
   assert.equal(workset.isLoaded('big-2099'), true, '续装把余下的装齐')
   assert.equal(workset.childrenKnown('big-page'), true, '读完最后一窗才标记 children 齐了')
+  assert.equal(workset.childrenKnown('big-1'), true, '首窗里的行也要标已知，否则打开它们每次白补读')
   assert.equal(workset.size, 2101)
 })
 
@@ -272,6 +274,81 @@ test('身份块裸装：active 页的子树已读全、别的页只标「childre
   assert.equal(kb.needsDoc('page-b'), false, '子树读全之后不再补读')
 
   assert.equal(new MemoryKb(new BlockStore([b])).needsDoc('page-b'), false, '整库模式永远不需要补读')
+})
+
+test('启动：active 是某个块时，祖先日记天只是裸行 ⇒ children 未知、打开它会补读整棵', async () => {
+  const today = '2026-12-16'
+  const day = mkJournalBlock(today)
+  for (let i = 0; i < 10; i++) day.children.push({ ...mkBlock(`行${i}`), id: `kid-${i}`, children: [] })
+  const source = new BlockStore([day])
+  const client = createMemoryLibraryClient({ ws: () => ({ blocks: source.blocks, activeId: 'kid-0', savedAt: 1 }), store: source })
+  const store = new BlockStore([])
+  const workset = new Workset(store)
+  const boot = await loadWorksetBoot({ client, workset, today, viewport: { height: 300, width: 700 } })
+  assert.equal(boot.status, 'ok')
+  if (boot.status !== 'ok') return
+  assert.equal(boot.mode, 'page')
+  assert.deepEqual(boot.roots.map((b) => b.id), ['kid-0'])
+
+  const kb = new MemoryKb(store)
+  const todayId = journalId(today)
+  assert.equal(workset.isLoaded(todayId), true, '祖先链行装进了今天的块自己')
+  assert.equal(workset.childrenKnown(todayId), false, '祖先行没带子树 ⇒ 不能默认 children 已知')
+  assert.equal(kb.needsDoc(todayId), true, '打开今天/回到今日前必须补读整棵')
+
+  const windows = await readFirstWindows(client, [todayId])
+  assert.ok(windows)
+  for (const w of windows) workset.loadDoc(withAncestors(w), w.rootIds)
+  workset.markChildrenKnown([todayId, ...windows[0]!.rows.blocks.map(idOfRow)])
+  assert.equal(kb.needsDoc(todayId), false)
+  assert.equal(store.find(todayId)?.children.length, 10, '补读后今天的子块齐全，不是只有被聚焦的那一块')
+
+  // 已读全的块再作为祖先出现：不被重新涂回未知（否则每次打开子块都白补读一次）
+  const kid = await client.doc(['kid-0'])
+  assert.equal(kid.status, 'ok')
+  if (kid.status === 'ok') workset.loadDoc(withAncestors(kid.value), kid.value.rootIds)
+  assert.equal(workset.childrenKnown(todayId), true)
+})
+
+test('启动：日记流按视口高度装（重的一天只装一天，短天装到盖住视口）', async () => {
+  const today = '2026-12-16'
+  const day = (date: string, children: number): Block => {
+    const root = mkJournalBlock(date)
+    for (let i = 0; i < children; i++) {
+      const b = mkBlock('一行内容')
+      b.id = `${date}-${i}`
+      root.children.push(b)
+    }
+    return root
+  }
+  const bootOf = async (blocks: Block[]) => {
+    const source = new BlockStore(blocks)
+    const client = createMemoryLibraryClient({
+      ws: () => ({ blocks: source.blocks, activeId: journalId(today), savedAt: 1 }),
+      store: source,
+    })
+    const store = new BlockStore([])
+    const workset = new Workset(store)
+    const r = await loadWorksetBoot({
+      client,
+      workset,
+      today,
+      viewport: { height: 300, width: 700 },
+    })
+    assert.equal(r.status, 'ok')
+    if (r.status !== 'ok') return r
+    return r
+  }
+
+  const heavy = await bootOf([day(today, 40), day(shiftISO(today, -1), 40), day(shiftISO(today, -2), 40)])
+  assert.equal(heavy.mode, 'feed')
+  assert.equal(heavy.roots.length, 1, '一天已经超过首屏目标时只装今天')
+  assert.equal(heavy.roots[0]!.id, journalId(today))
+
+  const short = await bootOf(Array.from({ length: 20 }, (_, i) => day(shiftISO(today, -i), 1)))
+  assert.equal(short.mode, 'feed')
+  assert.ok(short.roots.length > 1 && short.roots.length < 20, `短天装到盖住视口即停，实得 ${short.roots.length}`)
+  assert.equal(short.roots[0]!.id, journalId(today))
 })
 
 /** 一片森林的形状：先序 id ＋ 每个块的子块 id 列表（顺序也算） */

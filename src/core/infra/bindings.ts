@@ -132,8 +132,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.search/open', kind: 'keymap', key: 'mod+k', when: '', layer: 'core' },
   // 设置：⌘,（macOS 同一条直觉）。设置是中心工具面，按 kind 去重（再按＝切过去）
   { command: 'core.settings/open', kind: 'keymap', key: 'mod+,', when: '', layer: 'core' },
-  // `⌘F` 预留给就地查找（块内查找/替换）：**故意不绑定**，别把这条还给全局搜索——
-  // 全局搜索已经住在 `⌘K`，两个入口会各搜一份、结果口径再分叉。
+  // 页内查找（就地替换另议）：代码岛里这一键归 CM6 的块内搜索，所以排掉 `codeEditorFocus`。
+  { command: 'core.find/open', kind: 'keymap', key: 'mod+f', when: '!codeEditorFocus', layer: 'core' },
   { command: 'core.layer/close', kind: 'keymap', key: 'escape', when: '', layer: 'core' },
   /* ================= 块选区 =================
      ⚠️ 这些必须放在文本绑定**之后**：按键解析是**反向遍历、后出现者优先**。

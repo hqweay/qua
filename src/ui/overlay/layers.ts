@@ -24,6 +24,7 @@ import { dismissFloating } from './overlay-dismiss.ts'
 import { menuKeyAction } from './menu-key.ts'
 import { groupTitle } from './group-titles.ts'
 import { QueryGate } from './query-gate.ts'
+import { anySurfaceOpen } from '../surface/surface.ts'
 
 export interface Row {
   id: string
@@ -408,6 +409,22 @@ export class Layers {
    * 普通信息浮层（视图选项、原子详情）仍按互斥处理：从它们里开菜单是换面。
    */
   private popHostsMenus = false
+  /** 浮层水平对齐（默认贴锚点左缘；贴视口右侧的查找条用右缘） */
+  private popAlign: 'left' | 'center' | 'right' = 'left'
+  /** 非模态浮层：焦点回到页面时不拦页面按键（查找条与正文可以同时用） */
+  private popPassThrough = false
+  /**
+   * 持续工作层（页内查找条）：与瞬时 popEl 分开持有自己的生命周期。
+   * 瞬时层（+N 列表、菜单、抽屉等）开在上方但不拆它；关闭瞬时层时只关自己。
+   */
+  private toolEl: HTMLElement | null = null
+  private toolAnchor: (() => DOMRect | null) | null = null
+  private toolClose: (() => void) | null = null
+  private toolResize: ResizeObserver | null = null
+  private toolFocus: FocusReturn | null = null
+  private toolFocusTarget: (() => HTMLElement | null) | null = null
+  private toolPlacement: 'below' | 'left' | 'right' | 'over' = 'below'
+  private toolAlign: 'left' | 'center' | 'right' = 'left'
   /**
    * 信息浮层关闭前的回调（宿主拆自己的人）。
    * 为什么挂在 Layers 而不是让调用方自己监听：浮层的关闭有一条又一条出口
@@ -447,6 +464,8 @@ export class Layers {
   /** 确认框（背板 ＋ 盒子）；打开之前的焦点同上 */
   private confirmEl: HTMLElement | null = null
   private confirmFocus: FocusReturn | null = null
+  /** 临时模态（图内文字面板等）：参与统一 Esc 分层，不自建 document/window 监听 */
+  private escTraps: Array<() => void> = []
   /** 划选气泡（顶部工具栏作废后的落点，2026-10-19）*/
   private selEl: HTMLElement | null = null
   /** 这一条气泡归哪个面（编辑器／阅读面）；关闭只关自己那条 */
@@ -597,6 +616,13 @@ export class Layers {
           this.closeConfirm()
           return
         }
+        const trap = this.escTraps[this.escTraps.length - 1]
+        if (trap) {
+          e.preventDefault()
+          e.stopPropagation()
+          trap()
+          return
+        }
         /**
          * **宿主面上的抽屉压着宿主**：这时视觉上最上面的是抽屉，`Esc` 先收它。
          * 普通抽屉在下、浮层在上（抽屉开在浮层之前的常态），照旧先收浮层 ——
@@ -618,10 +644,31 @@ export class Layers {
           e.preventDefault()
           e.stopPropagation()
           this.closeDrawer()
+          return
+        }
+        if (this.toolEl) {
+          e.preventDefault()
+          e.stopPropagation()
+          this.closeToolPopover()
         }
       },
       true,
     )
+  }
+
+  /**
+   * 让独立模态参与统一的 `Esc` 分层：后注册者在最上面；返回解除函数。
+   * 只在 Layers 的捕获监听里派发，调用方不要再自挂 document/window 键盘监听。
+   */
+  captureEscape(close: () => void): () => void {
+    this.escTraps.push(close)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const i = this.escTraps.lastIndexOf(close)
+      if (i >= 0) this.escTraps.splice(i, 1)
+    }
   }
 
   /* ------------------------------------------------------------ 菜单 */
@@ -675,8 +722,14 @@ export class Layers {
      */
     const overPopover = this.popEl !== null && this.popHostsMenus
     const overDrawer = this.drawerEl !== null
-    const overHost = overPopover || overDrawer
-    if (!overHost) this.closePopover()
+    const hostFace = overPopover || overDrawer
+    if (!hostFace) this.closePopover()
+    /**
+     * 浮面（hover 预览）的层级在普通菜单之上；浮面活着时再开的菜单要反过来盖住它；
+     * 持续工作层（查找条）也在菜单之下，菜单要开在它上面。
+     * 所以按「宿主面」抬到 `--ui-z-over-host`。普通信息浮层仍按瞬时面互斥先关掉。
+     */
+    const overHost = hostFace || this.toolEl !== null || anySurfaceOpen()
     /** 下钻（见 `pickActive`）：这次开的是同一张面换题，不重播入场 */
     const replacing = this.picking
     this.menuTrigger = o.trigger ?? null
@@ -780,11 +833,16 @@ export class Layers {
     /** 独立面板（命令面板）：带微缩进场，与锚定菜单的「即时出现」分家（见 CSS `.layer-panel`） */
     panel?: boolean
   }): MenuLevel {
+    /**
+     * 浮面可能在菜单打开之后才起来（普通菜单 60 → 浮面 61）：后续子层打开时把整栈抬到
+     * 宿主档，后开的层才盖得住浮面；同一张菜单里所有层一起抬，不出现父层被盖、子层浮在上面。
+     */
+    if (o.sub) this.promoteMenuOverSurface()
     const box = document.createElement('div')
     box.className = o.sub ? 'layer layer-sub' : 'layer'
     if (o.panel) box.classList.add('layer-panel')
     if (o.form) box.classList.add('layer-form')
-    if (o.overHost) box.classList.add('layer-over-host')
+    if (o.overHost || this.menuOverHost) box.classList.add('layer-over-host')
     box.setAttribute('role', 'dialog')
     box.style.width = `${o.width}px`
     if (o.title) {
@@ -868,6 +926,13 @@ export class Layers {
       this.renderRows(level)
     }
     return level
+  }
+
+  /** 浮面活着而菜单还在普通档时，把整张菜单栈抬到宿主档（幂等） */
+  private promoteMenuOverSurface(): void {
+    if (this.menuOverHost || !anySurfaceOpen()) return
+    this.menuOverHost = true
+    for (const l of this.levels) l.el.classList.add('layer-over-host')
   }
 
   /** 这一行会不会开下一层（绑定前缀、动态 children，或 onActivate 声明的子层入口） */
@@ -1340,7 +1405,18 @@ export class Layers {
     const fr = this.menuFocus
     this.menuFocus = null
     fr?.restore(overlay)
+    this.focusToolTargetIfTop()
     if (notify) cb?.()
+  }
+
+  /**
+   * 瞬时层关闭后，如果下面还开着持续工作层（查找条），把焦点交回它的输入面。
+   * 只在没有更高层残留时执行；动作回调若要聚焦新目标，会在其后覆盖这里。
+   */
+  private focusToolTargetIfTop(): void {
+    if (!this.toolEl || this.popEl || this.open || this.drawerEl || this.confirmEl) return
+    const target = this.toolFocusTarget?.()
+    if (target?.isConnected && document.activeElement !== target) target.focus({ preventScroll: true })
   }
 
   /** 子面板落位：贴着父行右侧；放不下就翻左（`placeBeside` 同一份判据） */
@@ -1799,7 +1875,12 @@ export class Layers {
     onClose?: () => void,
     trigger?: { el?: HTMLElement; key?: string },
     placement: 'below' | 'left' | 'right' | 'over' = 'below',
-    opts?: { hostsMenus?: boolean; width?: number | MenuWidthTier },
+    opts?: {
+      hostsMenus?: boolean
+      width?: number | MenuWidthTier
+      align?: 'left' | 'center' | 'right'
+      passThrough?: boolean
+    },
   ): void {
     /**
      * **同一颗触发器再点一次＝收起**（toggle）：入口按钮就是这层浮层的开关，
@@ -1832,6 +1913,8 @@ export class Layers {
     this.popEl = box
     this.popDetached = false
     this.popHostsMenus = opts?.hostsMenus === true
+    this.popAlign = opts?.align ?? 'left'
+    this.popPassThrough = opts?.passThrough === true
     this.popClose = onClose ?? null
     this.popAnchor = typeof anchor === 'function' ? anchor : anchor ? () => anchor : null
     this.popPlacement = placement
@@ -1865,10 +1948,30 @@ export class Layers {
       this.closePopover()
       return
     }
+    this.placeBox(box, anchor, this.popPlacement, this.popAlign)
+  }
+
+  private placeToolPopover(): void {
+    const box = this.toolEl
+    if (!box) return
+    const anchor = this.toolAnchor?.() ?? null
+    if (!anchor) {
+      this.closeToolPopover()
+      return
+    }
+    this.placeBox(box, anchor, this.toolPlacement, this.toolAlign)
+  }
+
+  private placeBox(
+    box: HTMLElement,
+    anchor: DOMRect | null,
+    placement: 'below' | 'left' | 'right' | 'over',
+    align: 'left' | 'center' | 'right',
+  ): void {
     // 两侧都放不下就把浮层夹短到较大的一侧（内部滚动）：宁可短一点，也不要盖住
     // 触发它的那颗按钮（盖住 = 点它收不回，只剩 Esc；place() 那条菜单路同理）
     let boxH = box.offsetHeight
-    if (anchor && this.popPlacement !== 'over') {
+    if (anchor && placement !== 'over') {
       const gapP = 8
       const cap = Math.max(window.innerHeight - anchor.bottom - gapP - 8, anchor.top - gapP - 8)
       /**
@@ -1903,15 +2006,15 @@ export class Layers {
       }
     }
     const at =
-      this.popPlacement === 'over' || this.popPlacement === 'below'
+      placement === 'over' || placement === 'below'
         ? placeNear({
             boxW: box.offsetWidth,
             boxH,
             vw: window.innerWidth,
             vh: window.innerHeight,
             anchor,
-            side: this.popPlacement,
-            align: 'left',
+            side: placement,
+            align,
             gap: 8,
             pad: 8,
           })
@@ -1921,7 +2024,7 @@ export class Layers {
             vw: window.innerWidth,
             vh: window.innerHeight,
             anchor,
-            side: this.popPlacement,
+            side: placement,
             align: 'start',
             gap: 8,
             pad: 8,
@@ -1933,6 +2036,7 @@ export class Layers {
   /** 重算落位（`resize`／`scroll` 的监听体；箭头函数保证 `this` 与解绑是同一个引用） */
   private reflow = (): void => {
     this.placePopover()
+    this.placeToolPopover()
   }
 
   /**
@@ -1963,6 +2067,8 @@ export class Layers {
     this.popPlacement = 'below'
     this.popEl = null
     this.popHostsMenus = false
+    this.popAlign = 'left'
+    this.popPassThrough = false
     this.popTriggerEl = null
     this.popTriggerKey = undefined
     // 先回调、后摘 DOM：宿主在这时面对的还是仍在文档里的编辑器（收尾不靠游离节点）
@@ -1971,10 +2077,84 @@ export class Layers {
     const fr = this.popFocus
     this.popFocus = null
     fr?.restore(box)
+    this.focusToolTargetIfTop()
+  }
+
+  /**
+   * 打开**持续工作层**（页内查找条）。与瞬时 `openPopover` 分开持有：
+   * 不拆任何已有层，也不被任何瞬时层的打开/关闭拆掉。
+   */
+  openToolPopover(
+    render: (host: HTMLElement) => void,
+    anchor: () => DOMRect | null,
+    onClose?: () => void,
+    opts?: {
+      placement?: 'below' | 'left' | 'right' | 'over'
+      align?: 'left' | 'center' | 'right'
+      /** 关闭上方瞬时层后把焦点交回这里（查找条的输入框） */
+      focusTarget?: () => HTMLElement | null
+    },
+  ): void {
+    if (this.toolEl) this.closeToolPopover()
+    const box = document.createElement('div')
+    box.className = 'popover'
+    box.setAttribute('role', 'dialog')
+    render(box)
+    document.body.appendChild(box)
+    this.toolEl = box
+    this.toolAnchor = anchor
+    this.toolClose = onClose ?? null
+    this.toolPlacement = opts?.placement ?? 'below'
+    this.toolAlign = opts?.align ?? 'left'
+    this.toolFocusTarget = opts?.focusTarget ?? null
+    this.toolFocus = captureFocus()
+    this.placeToolPopover()
+    window.addEventListener('resize', this.reflow)
+    window.addEventListener('scroll', this.reflow, true)
+    this.toolResize = new ResizeObserver(() => this.placeToolPopover())
+    this.toolResize.observe(box)
+  }
+
+  closeToolPopover(): void {
+    if (!this.toolEl) return
+    if (this.toolEl) {
+      window.removeEventListener('resize', this.reflow)
+      window.removeEventListener('scroll', this.reflow, true)
+      this.toolResize?.disconnect()
+      this.toolResize = null
+    }
+    const box = this.toolEl
+    const close = this.toolClose
+    this.toolEl = null
+    this.toolAnchor = null
+    this.toolClose = null
+    this.toolFocusTarget = null
+    this.toolPlacement = 'below'
+    this.toolAlign = 'left'
+    close?.()
+    box?.remove()
+    const fr = this.toolFocus
+    this.toolFocus = null
+    fr?.restore(box)
+  }
+
+  toolPopoverOpen(): boolean {
+    return this.toolEl !== null
   }
 
   popoverOpen(): boolean {
     return this.popEl !== null
+  }
+
+  /** 当前信息浮层是不是非模态的（点外不关，焦点回页面照常收键） */
+  popoverPassThrough(): boolean {
+    return this.popEl !== null && this.popPassThrough
+  }
+
+  /** 视图几何变了（槽开合、窗口缩放）而浮层锚点是实时取值时，让调用方重算一次落位 */
+  reflowPopover(): void {
+    this.placePopover()
+    this.placeToolPopover()
   }
 
   /**
@@ -2018,7 +2198,7 @@ export class Layers {
      * 不能压到宿主底下去（搜索浮层的 z 比抽屉高，整块抽屉会被盖住＝点了没反应）。
      * 与菜单同一条判据（见 `openMenu`），只是派生面换成了抽屉。
      */
-    const overHost = this.popEl !== null && this.popHostsMenus
+    const overHost = (this.popEl !== null && this.popHostsMenus) || this.toolEl !== null
     const box = document.createElement('div')
     box.className = 'drawer'
     if (overHost) box.classList.add('drawer-over-host')
@@ -2071,6 +2251,7 @@ export class Layers {
     const fr = this.drawerFocus
     this.drawerFocus = null
     fr?.restore(box)
+    this.focusToolTargetIfTop()
   }
 
   drawerOpen(): boolean {
@@ -2175,6 +2356,7 @@ export class Layers {
     const fr = this.confirmFocus
     this.confirmFocus = null
     fr?.restore(backdrop)
+    this.focusToolTargetIfTop()
   }
 
   confirmOpen(): boolean {
@@ -2224,6 +2406,7 @@ export class Layers {
     this.closeMenu()
     this.closePopover()
     this.closeDrawer()
+    this.closeToolPopover()
     this.selPending = null
     // 「关掉所有浮层」不是某个面在说话：强制释放这条唯一的所有权
     if (this.selOwner.release()) {
@@ -2233,7 +2416,7 @@ export class Layers {
   }
 
   anyOpen(): boolean {
-    return this.open || this.popoverOpen() || this.drawerOpen()
+    return this.open || this.popoverOpen() || this.drawerOpen() || this.toolPopoverOpen()
   }
 
   /**
@@ -2244,14 +2427,24 @@ export class Layers {
    * `↵`／`Tab`／`⌘Z` 必须归编辑器，否则「能进不能出」。
    *
    * 三条边界：菜单／抽屉开着时一律不放行（它们自己有按键语义）；焦点在浮层的
-   * `<input>` 上时不放行（那是搜索框/表单）；焦点已经离开浮层时也不放行。
+   * `<input>` 上时不放行（那是搜索框/表单）；普通浮层焦点离开时也不放行。
+   * 例外是非模态浮层（`passThrough`）：焦点回到正文后页面按键照常走键位表。
    */
   allowsEditorKeys(): boolean {
     if (this.open || this.drawerEl) return false
-    const box = this.popEl
-    if (!box) return false
     const active = document.activeElement
-    return active instanceof HTMLElement && box.contains(active) && active.isContentEditable
+    const inBox = (box: HTMLElement) => active instanceof Node && box.contains(active)
+    if (this.popEl) {
+      // 非模态瞬时浮层：焦点不在它里面（可在持续查找条里）时放行
+      if (this.popPassThrough && !inBox(this.popEl)) return true
+      return active instanceof HTMLElement && inBox(this.popEl) && active.isContentEditable
+    }
+    if (this.toolEl) {
+      // 持续工作层（查找条）：只在输入面拿焦点时收键；焦点在正文时照常走键位表
+      if (!inBox(this.toolEl)) return true
+      return active instanceof HTMLElement && active.isContentEditable
+    }
+    return false
   }
 
   macLabel(key: string): string {

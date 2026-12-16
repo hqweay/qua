@@ -233,6 +233,11 @@ function isCatalog(v: unknown): v is LibraryCatalog {
     isRecord(v) &&
     isRecord(v.meta) &&
     Array.isArray(v.journals) &&
+    (v.dateRefs === undefined ||
+      (Array.isArray(v.dateRefs) &&
+        v.dateRefs.every(
+          (r: unknown) => isRecord(r) && typeof r.from_id === 'string' && typeof r.date === 'string',
+        ))) &&
     Array.isArray(v.tags) &&
     Array.isArray(v.propDefs) &&
     Array.isArray(v.trash)

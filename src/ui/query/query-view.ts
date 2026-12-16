@@ -400,7 +400,7 @@ export interface ViewHostDeps {
    */
   codeWraps?: (blockId: string) => boolean
   /** 点标题里的引用/原子（与正文同一条口径） */
-  refClick: (hit: { to: string; runId?: string }, el: HTMLElement, mods: ClickMods) => void
+  refClick: (hit: { to: string; date?: string; runId?: string }, el: HTMLElement, mods: ClickMods) => void
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: ClickMods) => void
   /** 打开一块（行首块标 / 紧凑列表） */
   openBlock: (blockId: string, place?: OpenAction) => void

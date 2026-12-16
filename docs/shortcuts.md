@@ -18,7 +18,7 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⌘⇧A` / `⌘A` | select all blocks on screen / widen selection by containment |
 | `Esc` | switch reversibly between text selection and block selection; with no selection, caret → block |
 | `⌘⌥V` | force Markdown paste (a normal `⌘V` also builds the tree when plain text demonstrates Markdown grammar; weak signals stay literal) |
-| `⌘P` / `⌘K` | command palette / global search |
+| `⌘P` / `⌘K` / `⌘F` | command palette / global search / in-page find (current view; inside a code block it stays the code editor's own search) |
 | `⌘T` / `⌘⇧R` | back to today's journal / review the last three days |
 | `⌘⌥1` / `⌘⌥2` | toggle the left / right dock |
 | `⌘⌥⇧1` / `⌘⌥⇧2` | collapse / expand all cards in the left / right dock (same action as the slot-head button) |
@@ -35,7 +35,9 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 - The block handle sits to the left of each row and turns into a drag grip on hover; left-click focuses, right-click opens the menu, drag reorders. Right-clicking inside a text selection keeps the native text menu; right-clicking a block handle of a block in a cross-block text selection opens the block menu and keeps the whole cross-block target.
 - Drag inside body text to select across blocks; drag from the blank gutter left of the text for block selection.
 - Hover a block reference to preview that block (`Shift` for backlinks); the little backlink badge also previews on hover.
-- Drop slots name their level: a same-level gap shows one "Move here" line, de-indent gaps show two.
+- Drop slots name their level: a same-level gap shows one "Move here" line, de-indent gaps show two; a pointer-following stacked-card ghost previews what is being moved (one card for a single block, up to three plus an overflow count for several).
+- After selecting text across blocks, drag directly on the selection to move the whole group of covered blocks (the sheet covers each row's text column and under-block property row; clicking a property still opens its panel).
+- The calendar card's month label opens a month/year quick jump (month grid ⇄ decade grid, with "back to this month" at the bottom); dots mark only days with content, and clicking an unwritten day opens an empty-day shell—click its write slot to start writing.
 - `Shift+click` opens a window in the side dock, `⌥+click` opens the **referenced block's** property drawer; a reference's own details live in its right-click menu under "View details".
 - **Double-clicking a row's side blank selects that block** (same rule as `Esc`, the row only, not its subtree).
 

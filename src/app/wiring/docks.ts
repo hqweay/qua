@@ -23,13 +23,11 @@ import {
   findDock,
   findInForest,
   findByAlias,
-  ICON_PROP,
   isCardCollapsed,
   isLeafEntry,
   openActionOf,
   parseCardInstanceId,
   pinDefaultFor,
-  prop,
   plainText,
   pruneEphemeralWindows,
   uuidv7Hex,
@@ -53,7 +51,6 @@ import {
   syncDockCard,
   syncDockTile,
   renderDockStack,
-  tileGlyph,
   type DockCard,
   type DockCardEntry,
   type DockCardState,
@@ -65,6 +62,7 @@ import { syncChildren } from '../../ui/chrome/reconcile.ts'
 import { LibraryCard } from '../../ui/cards/library-card.ts'
 import { SearchCard } from '../../ui/cards/search-card.ts'
 import { CalendarCard } from '../../ui/cards/calendar-card.ts'
+import { monthJumpPicker } from '../../ui/overlay/date-picker.ts'
 import { BelongsTree, type DirectoryFace } from '../../ui/cards/belongs-tree.ts'
 import type { BelongsRow } from '../../core/relations/hierarchy.ts'
 import type { DirectorySort } from '../../core/views/directory-rows.ts'
@@ -72,6 +70,10 @@ import { renderIcon } from '../../view/icons.ts'
 import { bindDropTarget, setDragCard } from '../../view/dnd.ts'
 import { bindWindowDrop } from '../../ui/dock/dock-windows.ts'
 import { renderSlotTabs } from '../../ui/dock/slot-tabs.ts'
+import { renderPinBar, renderPinGroup, type PinBarItem, type PinDropSpot } from '../../ui/chrome/pin-bar.ts'
+import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
+import { entryView } from './pin-bar-model.ts'
+import { pinnableEntries } from './pin-catalog.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 
 export type DocksDeps = {
@@ -104,7 +106,7 @@ export type DocksDeps = {
     trigger?: HTMLElement,
   ) => void
   /** 右键命令小卡：收进新收纳盘等动作；与快捷卡菜单同一条浮层路径 */
-  showTileMenu: (side: 'left' | 'right', command: string, anchor: DOMRect, trigger?: HTMLElement) => void
+  showTileMenu: (side: 'left' | 'right', key: string, anchor: DOMRect, trigger?: HTMLElement) => void
   /** 右键目录行：块操作 + 这一行的归属边（parentId 为空＝根） */
   showDirectoryMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement, face: DirectoryFace) => void
   /** 目标块不在了：点它不能静默没反应，得说一句为什么 */
@@ -140,6 +142,17 @@ export type DocksDeps = {
   ensureDoc: (ids: readonly string[], then: () => void) => void
   /** 画屏前装齐宿主的派生栏；`null` ＝ 已经齐了（同步提交） */
   warmDerived: (hosts: readonly Block[]) => Promise<void> | null
+  /** 顶栏入口条的容器（`ui/chrome/pin-bar.ts` 画） */
+  pinBarEl: () => HTMLElement
+  /** 浮层原语：入口分组/重命名/更多都住 `Layers`，不另造一层 */
+  layers: Layers
+  /** 选一个块（复用侧槽快捷的同一份候选浮层，不在这里再造列表） */
+  pickBlock: (onPick: (blockId: string) => void) => void
+  /** 图标选择器（与块脸/选项/自动化共用同一份浮层，归装配层） */
+  pickIcon: (anchor: DOMRect, current: string, onPick: (icon: string) => void, trigger?: HTMLElement) => void
+  /** 前进/后退命令的可用态（顶栏或槽里固定了它们时用来置灰） */
+  canGoBack: () => boolean
+  canGoForward: () => boolean
 }
 
 /** 卡片落点：插到哪一张之前/之后；`null` ＝ 末尾 */
@@ -147,6 +160,13 @@ type CardDrop = { targetId: string | null; place: 'before' | 'after' | 'end' }
 
 export function setupDocks(deps: DocksDeps) {
   const { kb } = deps
+  const viewDeps = {
+    getRegistry: deps.getRegistry,
+    kb,
+    prefs: deps.prefs,
+    canGoBack: () => deps.canGoBack(),
+    canGoForward: () => deps.canGoForward(),
+  }
 
   /* tab 是一份卡片摆放：所有读写都从当前 tab 出发，别在别处再算一遍 */
   const slotOf = (side: 'left' | 'right') => deps.prefs().dock[side]
@@ -162,6 +182,7 @@ export function setupDocks(deps: DocksDeps) {
   }
   /** 窗口管理器在槽挂载之后创建；重画早于它就跳过窗口、只画派生卡 */
   let windows: { left: DockWindows; right: DockWindows } | null = null
+  let docksRendered = false
 
   /**
    * **纯 chrome 的卡**（派生卡、收纳盘）的壳按「槽 + key」缓存：header 只依赖卡的身份
@@ -279,6 +300,30 @@ export function setupDocks(deps: DocksDeps) {
         kb,
         openDate: (date, place) =>
           void deps.getRegistry().invoke('core.journal/open', { date, place: place ?? 'center' }, 'dock'),
+        openMonthPicker: ({ anchor, trigger, current, onPick }) => {
+          deps.layers.openPopover(
+            (host) => {
+              host.classList.add('datepick-pop')
+              host.appendChild(
+                monthJumpPicker({
+                  initial: current,
+                  onPick: (month) => {
+                    onPick(month)
+                    deps.layers.closePopover()
+                  },
+                }),
+              )
+            },
+            () => {
+              if (!anchor.isConnected) return null
+              const r = anchor.getBoundingClientRect()
+              return r.width > 0 && r.height > 0 ? r : null
+            },
+            undefined,
+            { el: trigger },
+            'below',
+          )
+        },
       })
       calendarCards.set(side, inst)
     }
@@ -700,10 +745,12 @@ export function setupDocks(deps: DocksDeps) {
     ensureCardDrops()
     ensureTileCols()
     const { left, right } = deps.getSlots()
+    docksRendered = true
     renderSlot('left', left)
     renderSlot('right', right)
     syncFoldAllButton('left')
     syncFoldAllButton('right')
+    renderTopbarPins()
   }
 
   /**
@@ -793,7 +840,7 @@ export function setupDocks(deps: DocksDeps) {
       // 种类由 `kind` 说，不由字符串形状猜：改 id 生成方案也不会让某种卡整片消失
       const key = dockKey(card)
       if (card.kind === 'cmd') {
-        entries.push({ id: key, el: actionTile(side, card.command), size: 'small' })
+        entries.push({ id: key, el: actionTile(side, card), size: 'small' })
         continue
       }
       if (card.kind === 'shortcut') {
@@ -870,7 +917,7 @@ export function setupDocks(deps: DocksDeps) {
     // 移出走 `closeCard`（findDock 找得到盘内的它），拖拽载荷就是它自己的 key
     const members: HTMLElement[] = []
     for (const member of tray.cards) {
-      if (member.kind === 'cmd') members.push(actionTile(side, member.command))
+      if (member.kind === 'cmd') members.push(actionTile(side, member))
       else if (member.kind === 'shortcut') members.push(shortcutTile(side, member.block))
     }
     // 就地重排：同序时一个节点都不动；顺序变了只搬；多了退、少了去（对账原语）
@@ -981,26 +1028,29 @@ export function setupDocks(deps: DocksDeps) {
    * Shift/⌘＝把落点作为 `place` 参数随调用传出去——命令认不认是它自己的事
    * （搜索认：Shift＝搜索卡住进右槽、⌘＝中心 tab）；不认 `place` 的命令照旧。
    */
-  function actionTile(side: 'left' | 'right', command: string): HTMLElement {
-    const id = dockKey({ kind: 'cmd', command })
-    const decl = deps.getRegistry().decl(command)
-    const ok = Boolean(decl?.tile) && decl?.hidden !== true
+  function actionTile(side: 'left' | 'right', entry: Extract<DockEntry, { kind: 'cmd' }>): HTMLElement {
+    const id = dockKey(entry)
+    const view = entryView(entry, viewDeps)
     const tile: DockTile = {
       id,
-      title: ok ? decl!.title : t('ui.dock.tileMissing'),
-      icon: ok ? decl!.tile!.icon : 'lucide:circle-help',
-      missing: !ok,
-      disabled: !ok,
-      close: { title: t('ui.dock.removeTile'), onClick: () => removeTile(side, command) },
+      title: view.title,
+      icon: view.icon,
+      ...(view.glyph ? { glyph: view.glyph } : {}),
+      missing: view.missing,
+      disabled: view.disabled,
+      close: { title: t('ui.dock.removeTile'), onClick: () => removeTile(side, entry) },
       onClick: (e) => {
-        if (!ok) return
+        if (view.missing || view.disabled) return
         const place: OpenAction = openActionOf(e)
-        void deps.getRegistry().invoke(command, place === 'center' ? {} : { place }, 'tile')
+        void deps.getRegistry().invoke(entry.command, {
+          ...(entry.args ?? {}),
+          ...(place === 'center' ? {} : { place }),
+        }, 'tile')
       },
       // 命令小卡的右键只给「收进新收纳盘」——已在盘里的成员没有第二个盘可进；
       // 移出仍是 ✕（hover 常驻的那颗），不给菜单留第二份
       ...(findDock(cardsOf(side), id)
-        ? { onMenu: (anchor: DOMRect, trigger?: HTMLElement) => deps.showTileMenu(side, command, anchor, trigger) }
+        ? { onMenu: (anchor: DOMRect, trigger?: HTMLElement) => deps.showTileMenu(side, id, anchor, trigger) }
         : {}),
       onDragStart: (e) => setDragCard(e.dataTransfer, instanceOf(side, id)),
     }
@@ -1019,17 +1069,14 @@ export function setupDocks(deps: DocksDeps) {
    */
   function shortcutTile(side: 'left' | 'right', blockId: string): HTMLElement {
     const id = dockKey({ kind: 'shortcut', block: blockId })
+    const view = entryView({ kind: 'shortcut', block: blockId }, viewDeps)
     const target = kb.get(blockId)
-    const label = target ? blockLabel(target, (id) => kb.get(id)) : t('ui.dock.shortcutMissing')
-    // 图标随目标块现算（与名字同一条规则）：块有自己的脸就用它——一排快捷卡
-    // 靠脸彼此区分，统一箭头时区分全压在两字 glyph 上；无脸退回箭头（动作语义兜底）
-    const face = target ? prop<string>(target, ICON_PROP) : undefined
     const tile: DockTile = {
       id,
-      title: label,
-      icon: target ? (face || 'lucide:arrow-up-right') : 'lucide:circle-help',
-      ...(target ? { glyph: tileGlyph(label) } : {}),
-      missing: !target,
+      title: view.title,
+      icon: view.icon,
+      ...(view.glyph ? { glyph: view.glyph } : {}),
+      missing: view.missing,
       close: { title: t('ui.dock.removeShortcut'), onClick: () => removeShortcut(side, blockId) },
       onClick: (e) => {
         if (!target) {
@@ -1139,31 +1186,9 @@ export function setupDocks(deps: DocksDeps) {
     openWindow(side, blockId, 'view')
   }
 
-  /** 添加快捷：只接受带 `tile` 元数据的命令；插在已有小卡之后，小卡聚成一排 */
-  function addTile(side: 'left' | 'right', command: string): void {
-    const decl = deps.getRegistry().decl(command)
-    if (!decl?.tile || decl.hidden) return
-    const dock = deps.prefs().dock
-    const entry: DockEntry = { kind: 'cmd', command }
-    const key = dockKey(entry)
-    const tab = tabOf(side)
-    if (findDock(tab.cards, key)) return
-    // 快捷小卡也在这一排：命令小卡插在最后一张**顶层**小卡之后，别把它插到快捷卡前面
-    const lastTile = tab.cards.reduce((at, card, i) => (card.kind === 'cmd' || card.kind === 'shortcut' ? i : at), -1)
-    tab.cards.splice(lastTile + 1, 0, entry)
-    if (!deps.slotOpen(side)) {
-      dock[side].open = true
-      deps.noteSlotChanged(side)
-      deps.applyChrome()
-    }
-    renderDocks()
-    deps.scheduleDeviceSave()
-    deps.scheduleBadge()
-  }
-
   /** 移出小卡：只动 cards，不碰命令本身（盘里的同样走这一条） */
-  function removeTile(side: 'left' | 'right', command: string): void {
-    closeCard(side, dockKey({ kind: 'cmd', command }))
+  function removeTile(side: 'left' | 'right', entry: Extract<DockEntry, { kind: 'cmd' }>): void {
+    closeCard(side, dockKey(entry))
   }
 
   /**
@@ -1479,7 +1504,7 @@ export function setupDocks(deps: DocksDeps) {
    *
    * 为什么它必须存在：派生卡的 ✕ 只是把卡从 `cards` 里摘掉（与窗口卡同一条路），
    * 摘掉之后**加回来只有这一处入口**——「添加组件」画廊。没有它，✕ 就是单向陷阱。
-   * ⚠️ 与 `addTile` 分开：两者落进 `cards` 的 `kind` 不同，混成一个会让
+   * ⚠️ 与 `addDockEntry` 分开：两者落进 `cards` 的 `kind` 不同，混成一个会让
    *    「加回来的是哪一种」取决于字符串前缀。
    */
   function addDerived(side: 'left' | 'right', card: DerivedCardId): void {
@@ -1664,11 +1689,548 @@ export function setupDocks(deps: DocksDeps) {
     deps.scheduleBadge()
   }
 
+  /* ------------------------------------------------------------ 顶栏入口条 */
+
+  type BarLists = { left: DockEntry[]; right: DockEntry[] }
+  type BarAlign = 'left' | 'right'
+  type BarLocation = {
+    list: DockEntry[]
+    index: number
+    tray: Extract<DockEntry, { kind: 'tray' }> | null
+    align: BarAlign
+  }
+
+  function barLists(): BarLists {
+    const dock = deps.prefs().dock
+    const raw = dock.topbar as unknown
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      dock.topbar = { left: Array.isArray(raw) ? (raw as DockEntry[]) : [], right: [] }
+    }
+    const bar = dock.topbar
+    if (!Array.isArray(bar.left)) bar.left = []
+    if (!Array.isArray(bar.right)) bar.right = []
+    return bar
+  }
+
+  function outerListOf(tray: Extract<DockEntry, { kind: 'tray' }>): DockEntry[] | null {
+    const bar = barLists()
+    if (bar.left.includes(tray)) return bar.left
+    if (bar.right.includes(tray)) return bar.right
+    return null
+  }
+
+  function trayOfId(id: string): Extract<DockEntry, { kind: 'tray' }> | null {
+    const bar = barLists()
+    for (const list of [bar.left, bar.right]) {
+      for (const e of list) if (e.kind === 'tray' && dockKey(e) === id) return e
+    }
+    return null
+  }
+
+  function locateBar(id: string): BarLocation | null {
+    const bar = barLists()
+    for (const align of ['left', 'right'] as const) {
+      const list = bar[align]
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i]!
+        if (dockKey(e) === id) return { list, index: i, tray: null, align }
+        if (e.kind === 'tray') {
+          const j = e.cards.findIndex((c) => dockKey(c) === id)
+          if (j >= 0) return { list: e.cards, index: j, tray: e, align }
+        }
+      }
+    }
+    return null
+  }
+
+  function findInBar(key: string): boolean {
+    const bar = barLists()
+    return findDock(bar.left, key) !== null || findDock(bar.right, key) !== null
+  }
+
+  function pinItemOf(entry: DockEntry, align: BarAlign): PinBarItem | null {
+    if (entry.kind !== 'cmd' && entry.kind !== 'shortcut' && entry.kind !== 'tray') return null
+    const view = entryView(entry, viewDeps)
+    return {
+      id: dockKey(entry),
+      kind: entry.kind,
+      align,
+      title: view.title,
+      icon: view.icon,
+      ...(view.missing ? { missing: true } : {}),
+      ...(view.disabled ? { disabled: true } : {}),
+    }
+  }
+
+  function commitBar(): void {
+    renderDocks()
+    deps.scheduleDeviceSave()
+    deps.scheduleBadge()
+  }
+
+  /** 历史前进/后退变化：重画入口条；槽里固定过这两条命令时顺带让槽小卡的置灰跟上 */
+  function refreshHistoryState(): void {
+    if (!docksRendered) return
+    renderTopbarPins()
+    const historyKeys: Record<string, true> = {
+      'cmd:core.history/back': true,
+      'cmd:core.history/forward': true,
+    }
+    const isHistory = (e: DockEntry): boolean => e.kind === 'cmd' && historyKeys[dockKey(e)] === true
+    const hasInSlots = (['left', 'right'] as const).some((side) =>
+      slotOf(side).tabs.some((tab) =>
+        tab.cards.some((e) => isHistory(e) || (e.kind === 'tray' && e.cards.some(isHistory))),
+      ),
+    )
+    if (hasInSlots) renderDocks()
+  }
+
+  function renderTopbarPins(): void {
+    const root = deps.pinBarEl()
+    if (!root) return
+    const bar = barLists()
+    const items: PinBarItem[] = []
+    for (const [align, list] of [['left', bar.left], ['right', bar.right]] as const) {
+      for (const entry of list) {
+        const item = pinItemOf(entry, align)
+        if (item) items.push(item)
+      }
+    }
+    renderPinBar(root, items, {
+      activate: (id, e) => activateBarEntry(id, e),
+      openTray: (id, el) => openBarTray(id, el),
+      menu: (id, anchor, el) => showBarMenu(id, anchor, el),
+      add: (el) => openBarPicker(el),
+      more: (ids, el) => openBarMore(ids, el),
+      reorder: (draggedId, spot) => moveBarEntry(draggedId, spot),
+      dropCard: (payload, spot) => dropCardOnBar(payload, spot),
+    })
+  }
+
+  /** 从入口条摘一枚条目（顶层或组内）；组空了连组一起摘 */
+  function takeBarEntry(id: string): DockEntry | null {
+    const loc = locateBar(id)
+    if (!loc) return null
+    const [entry] = loc.list.splice(loc.index, 1)
+    if (loc.tray && loc.tray.cards.length === 0) {
+      const outer = outerListOf(loc.tray)
+      const at = outer?.indexOf(loc.tray) ?? -1
+      if (outer && at >= 0) outer.splice(at, 1)
+    }
+    return entry ?? null
+  }
+
+  function insertIntoBar(entry: DockEntry, spot?: PinDropSpot): boolean {
+    const bar = barLists()
+    if (spot?.kind === 'into') {
+      const tray = trayOfId(spot.trayId)
+      if (!tray || !isLeafEntry(entry)) return false
+      tray.cards.push(entry)
+      return true
+    }
+    const align: BarAlign = spot?.kind === 'order' ? spot.align : 'left'
+    const list = bar[align]
+    let index = list.length
+    if (spot?.kind === 'order' && spot.targetId !== null) {
+      const ti = list.findIndex((e) => dockKey(e) === spot.targetId)
+      if (ti >= 0) index = spot.place === 'before' ? ti : ti + 1
+    }
+    list.splice(index, 0, entry)
+    return true
+  }
+
+  function addBarEntry(entry: DockEntry, spot?: PinDropSpot): boolean {
+    if (findInBar(dockKey(entry))) return false
+    return insertIntoBar(entry, spot)
+  }
+
+  function activateBarEntry(id: string, e?: MouseEvent): void {
+    const loc = locateBar(id)
+    if (!loc) return
+    const entry = loc.list[loc.index]!
+    if (entry.kind === 'cmd') {
+      const view = entryView(entry, viewDeps)
+      if (view.missing) {
+        deps.toast(view.title, 'warn')
+        return
+      }
+      if (view.disabled) return
+      const place: OpenAction = e ? openActionOf(e) : 'center'
+      void deps.getRegistry().invoke(entry.command, {
+        ...(entry.args ?? {}),
+        ...(place === 'center' ? {} : { place }),
+      }, 'topbar')
+      return
+    }
+    if (entry.kind === 'shortcut') {
+      if (!kb.get(entry.block)) {
+        deps.toast(t('ui.dock.shortcutDangling'), 'warn')
+        return
+      }
+      deps.openBlock(entry.block, e ? openActionOf(e) : 'center')
+    }
+  }
+
+  function openBarTray(id: string, el: HTMLElement): void {
+    const loc = locateBar(id)
+    if (!loc) return
+    const entry = loc.list[loc.index]!
+    if (entry.kind !== 'tray') return
+    const items = entry.cards
+      .map((c) => pinItemOf(c, loc.align))
+      .filter((x): x is PinBarItem => x !== null)
+    if (items.length === 0) return
+    const title = entryView(entry, viewDeps).title
+    deps.layers.openPopover(
+      (host) => {
+        renderPinGroup(host, items, title, (childId) => {
+          deps.layers.closePopover()
+          activateBarEntry(childId)
+        })
+      },
+      () => (el.isConnected ? el.getBoundingClientRect() : null),
+      undefined,
+      { el },
+      'below',
+    )
+  }
+
+  function moveBarEntry(draggedId: string, spot: PinDropSpot): void {
+    const dragged = locateBar(draggedId)
+    if (!dragged) return
+    const entry = dragged.list[dragged.index]!
+    if (spot.kind === 'into') {
+      if (dragged.tray && dockKey(dragged.tray) === spot.trayId) return
+      if (!isLeafEntry(entry)) return
+      const target = trayOfId(spot.trayId)
+      if (!target || target.cards.some((c) => dockKey(c) === draggedId)) return
+      takeBarEntry(draggedId)
+      target.cards.push(entry)
+      commitBar()
+      return
+    }
+    if (spot.targetId === draggedId) return
+    if (spot.targetId !== null && !locateBar(spot.targetId)) return
+    takeBarEntry(draggedId)
+    insertIntoBar(entry, spot)
+    commitBar()
+  }
+
+  function dropCardOnBar(cardPayload: string, spot: PinDropSpot): void {
+    const src = parseCardInstanceId(cardPayload)
+    if (!src) return
+    const srcTab = slotOf(src.side).tabs.find((t) => t.id === src.tabId)
+    if (!srcTab) return
+    const found = findDock(srcTab.cards, src.key)
+    if (!found) return
+    const entry = found.list[found.index]!
+    if (!isLeafEntry(entry)) return
+    if (findInBar(src.key)) {
+      deps.toast(t('ui.pin.alreadyPinned'), 'info')
+      return
+    }
+    if (spot.kind === 'into' && !trayOfId(spot.trayId)) return
+    const dock = deps.prefs().dock
+    found.list.splice(found.index, 1)
+    if (srcTab.solo === src.key) srcTab.solo = null
+    delete dock.collapsedCards[cardStateKey(srcTab.id, entry)]
+    for (const k of dissolveEmptyTrays(srcTab.cards)) {
+      delete dock.collapsedCards[k]
+      if (srcTab.solo === k) srcTab.solo = null
+    }
+    insertIntoBar(entry, spot)
+    commitBar()
+  }
+
+  function moveBarEntryToSlot(id: string, side: 'left' | 'right'): void {
+    const loc = locateBar(id)
+    if (!loc) return
+    const entry = loc.list[loc.index]!
+    if (!isLeafEntry(entry)) return
+    const tab = tabOf(side)
+    if (findDock(tab.cards, id)) {
+      deps.toast(t('ui.pin.alreadyInSlot'), 'info')
+      return
+    }
+    takeBarEntry(id)
+    const lastTile = tab.cards.reduce((at, card, i) => (card.kind === 'cmd' || card.kind === 'shortcut' ? i : at), -1)
+    tab.cards.splice(lastTile + 1, 0, entry)
+    if (!deps.slotOpen(side)) {
+      deps.prefs().dock[side].open = true
+      deps.noteSlotChanged(side)
+      deps.applyChrome()
+    }
+    commitBar()
+  }
+
+  /** 把一枚叶子入口放进槽（添加卡片选择器用；与顶栏共用同一份条目模型） */
+  function addDockEntry(side: 'left' | 'right', entry: DockEntry): boolean {
+    if (!isLeafEntry(entry)) return false
+    const tab = tabOf(side)
+    if (findDock(tab.cards, dockKey(entry))) return false
+    const lastTile = tab.cards.reduce((at, card, i) => (card.kind === 'cmd' || card.kind === 'shortcut' ? i : at), -1)
+    tab.cards.splice(lastTile + 1, 0, entry)
+    if (!deps.slotOpen(side)) {
+      deps.prefs().dock[side].open = true
+      deps.noteSlotChanged(side)
+      deps.applyChrome()
+    }
+    renderDocks()
+    deps.scheduleDeviceSave()
+    deps.scheduleBadge()
+    return true
+  }
+
+  function openBarMore(hiddenIds: readonly string[], el: HTMLElement): void {
+    const rows: Row[] = []
+    const keys = new Map<string, string>()
+    const pushEntry = (entry: DockEntry, group?: string): void => {
+      const view = entryView(entry, viewDeps)
+      const key = dockKey(entry)
+      const id = `pin-more/${key}`
+      keys.set(id, key)
+      rows.push({
+        id,
+        label: view.title,
+        ...(group ? { group } : {}),
+        icon: view.icon,
+        disabled: view.missing || view.disabled,
+      })
+    }
+    for (const id of hiddenIds) {
+      const loc = locateBar(id)
+      if (!loc) continue
+      const entry = loc.list[loc.index]!
+      if (entry.kind === 'tray') {
+        const group = entryView(entry, viewDeps).title
+        for (const card of entry.cards) pushEntry(card, group)
+      } else pushEntry(entry)
+    }
+    if (rows.length === 0) return
+    deps.layers.openMenu({
+      rows,
+      anchor: el.getBoundingClientRect(),
+      trigger: el,
+      title: t('ui.pin.more', { n: String(hiddenIds.length) }),
+      width: MENU_WIDTHS.compact,
+      searchable: false,
+      onPick: (row) => {
+        const key = keys.get(row.id)
+        if (key) activateBarEntry(key)
+      },
+    })
+  }
+
+  function openBarPicker(trigger?: HTMLElement): void {
+    const rows: Row[] = []
+    const add = new Map<string, DockEntry>()
+    rows.push({
+      id: 'pin-block/pick',
+      label: t('ui.dock.pickShortcut'),
+      icon: 'lucide:arrow-up-right',
+      group: `palette/${t('menu.cat.widget')}`,
+    })
+    for (const item of pinnableEntries(deps)) {
+      if (findInBar(dockKey(item.entry))) continue
+      add.set(item.id, item.entry)
+      rows.push({ id: item.id, label: item.title, group: item.group, icon: item.icon })
+    }
+    rows.sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '') || a.label.localeCompare(b.label))
+    deps.layers.openMenu({
+      rows,
+      anchor: null,
+      ...(trigger ? { trigger } : {}),
+      title: t('ui.pin.pickerTitle'),
+      searchable: true,
+      focusSearch: true,
+      placeholder: t('ui.palette.placeholder'),
+      emptyText: t('ui.pin.pickerEmpty'),
+      onPick: (row) => {
+        if (row.id === 'pin-block/pick') {
+          deps.pickBlock((blockId) => {
+            if (!addBarEntry({ kind: 'shortcut', block: blockId })) {
+              deps.toast(t('ui.pin.alreadyPinned'), 'info')
+              return
+            }
+            commitBar()
+          })
+          return
+        }
+        const entry = add.get(row.id)
+        if (!entry) return
+        if (!addBarEntry(entry)) deps.toast(t('ui.pin.alreadyPinned'), 'info')
+        else commitBar()
+      },
+    })
+  }
+
+  function renameBarTray(id: string, title: string): void {
+    const loc = locateBar(id)
+    if (!loc) return
+    const entry = loc.list[loc.index]!
+    if (entry.kind !== 'tray') return
+    const name = title.trim()
+    if (name === '') delete entry.title
+    else entry.title = name
+    commitBar()
+  }
+
+  function openBarTrayRename(id: string, el: HTMLElement): void {
+    const loc = locateBar(id)
+    if (!loc) return
+    const entry = loc.list[loc.index]!
+    if (entry.kind !== 'tray') return
+    const current = entry.title ?? ''
+    deps.layers.openPopover(
+      (host) => {
+        const input = document.createElement('input')
+        input.type = 'text'
+        input.className = 'ui-field pin-rename-input'
+        input.value = current
+        input.placeholder = t('ui.pin.trayRenamePlaceholder')
+        input.setAttribute('aria-label', t('ui.pin.trayRenamePlaceholder'))
+        let done = false
+        const finish = (commit: boolean): void => {
+          if (done) return
+          done = true
+          if (commit) renameBarTray(id, input.value)
+          deps.layers.closePopover()
+        }
+        input.addEventListener('click', (e) => e.stopPropagation())
+        input.addEventListener('keydown', (e) => {
+          e.stopPropagation()
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            finish(true)
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            finish(false)
+          }
+        })
+        input.addEventListener('blur', () => finish(true))
+        host.classList.add('pin-rename-popover')
+        host.replaceChildren(input)
+        window.setTimeout(() => {
+          input.focus()
+          input.select()
+        }, 0)
+      },
+      () => (el.isConnected ? el.getBoundingClientRect() : null),
+      undefined,
+      { el },
+      'below',
+      { width: 240 },
+    )
+  }
+
+  function showBarMenu(id: string, anchor: DOMRect, el: HTMLElement): void {
+    const loc = locateBar(id)
+    if (!loc) return
+    const entry = loc.list[loc.index]!
+    if (entry.kind === 'tray') {
+      const rows: Row[] = [
+        { id: 'bar-icon', label: t('ui.pin.trayIcon') },
+        ...(entry.icon ? [{ id: 'bar-icon-auto', label: t('ui.pin.trayIconAuto') }] : []),
+        { id: 'bar-rename', label: t('ui.pin.trayRename') },
+        { id: 'bar-dissolve', label: t('ui.pin.trayDissolve') },
+        { id: 'bar-tray-remove', label: t('ui.pin.trayRemove') },
+      ]
+      deps.layers.openMenu({
+        rows,
+        anchor,
+        trigger: el,
+        width: MENU_WIDTHS.compact,
+        searchable: false,
+        onPick: (row) => {
+          if (row.id === 'bar-icon') {
+            const current = entry.icon ?? entryView(entry, viewDeps).icon
+            deps.pickIcon(anchor, current, (icon) => {
+              if (icon === '') delete entry.icon
+              else entry.icon = icon
+              commitBar()
+            }, el)
+            return
+          }
+          if (row.id === 'bar-icon-auto') {
+            delete entry.icon
+            commitBar()
+            return
+          }
+          if (row.id === 'bar-rename') {
+            openBarTrayRename(id, el)
+            return
+          }
+          const outer = outerListOf(entry)
+          const at = outer?.indexOf(entry) ?? -1
+          if (!outer || at < 0) return
+          if (row.id === 'bar-dissolve') {
+            outer.splice(at, 1, ...entry.cards)
+            commitBar()
+          } else if (row.id === 'bar-tray-remove') {
+            outer.splice(at, 1)
+            commitBar()
+          }
+        },
+      })
+      return
+    }
+    const rows: Row[] = []
+    if (loc.tray) rows.push({ id: 'bar-ungroup', label: t('ui.pin.trayUngroup') })
+    else rows.push({ id: 'bar-tray-new', label: t('ui.pin.trayCreate') })
+    rows.push(
+      { id: 'bar-left', label: t('ui.pin.moveLeft') },
+      { id: 'bar-right', label: t('ui.pin.moveRight') },
+      { id: 'bar-remove', label: t('ui.pin.remove') },
+    )
+    deps.layers.openMenu({
+      rows,
+      anchor,
+      trigger: el,
+      width: MENU_WIDTHS.compact,
+      searchable: false,
+      onPick: (row) => {
+        if (row.id === 'bar-tray-new') {
+          if (loc.tray || !isLeafEntry(entry)) return
+          const view = entryView(entry, viewDeps)
+          loc.list.splice(loc.index, 1, {
+            kind: 'tray',
+            id: uuidv7Hex(),
+            title: view.title,
+            cards: [entry],
+          })
+          commitBar()
+          return
+        }
+        if (row.id === 'bar-ungroup') {
+          if (!loc.tray) return
+          const tray = loc.tray
+          const outer = outerListOf(tray)
+          if (!outer) return
+          const at = outer.indexOf(tray)
+          const from = tray.cards.findIndex((c) => dockKey(c) === id)
+          if (at < 0 || from < 0) return
+          const [item] = tray.cards.splice(from, 1)
+          if (tray.cards.length === 0) outer.splice(at, 1, item!)
+          else outer.splice(at + 1, 0, item!)
+          commitBar()
+          return
+        }
+        if (row.id === 'bar-left') moveBarEntryToSlot(id, 'left')
+        else if (row.id === 'bar-right') moveBarEntryToSlot(id, 'right')
+        else if (row.id === 'bar-remove') {
+          takeBarEntry(id)
+          commitBar()
+        }
+      },
+    })
+  }
+
   return {
     renderDocks,
     openWindow,
     closeCard,
-    addTile,
+    addDockEntry,
+    refreshHistoryState,
     addDerived,
     addUtility,
     addShortcut,

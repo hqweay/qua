@@ -7,7 +7,7 @@
  * 两份契约各自集中一处才守得住；值控件的表格/卡片/选择器也直接吃这一族
  * （`view-table`／`view-cards`／`mark-picker`），不必先造一行。
  */
-import { identityColorCss, showsTargetName, type RefView } from '../../core/index.ts'
+import { assetRunVisibleText, identityColorCss, showsTargetName, type RefView } from '../../core/index.ts'
 import { isHexColor, type AssetRun, type MarkKind, type RunWithId } from '../../core/model/runs.ts'
 import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -117,6 +117,9 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
    *    「点了一个指向 X 的露面」在每一处都是同一句话，不用为每种形状再写一条分支。
    */
   if (r.t === 'ref' && r.to) el.dataset.refTo = r.to
+  if (r.t === 'ref' && r.date) el.dataset.refDate = r.date
+  // 日期天还没物化：链接有效，但没有可预览的块——hover 预览据此让位给普通说明
+  if (r.t === 'ref' && view?.state === 'pending') el.dataset.refPending = '1'
   /**
    * **替身染目标的身份色**（solid，字）：chip 染目标色是同一信号在块级替身上的发言，
    * 行内替身同一资格——色跟着块走，不跟着露面位置走。染字不染形状：三种行内
@@ -156,7 +159,14 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
           ? t(view?.state === 'dangling' ? 'ui.atom.objDanglingTitle' : 'ui.atom.objTitle', { label: tipLabel })
           : kind === 'tag'
             ? t(view?.state === 'dangling' ? 'ui.atom.tagDanglingTitle' : 'ui.atom.tagTitle', { label: tipLabel })
-            : t(view?.state === 'dangling' ? 'ui.atom.pageDanglingTitle' : 'ui.atom.pageTitle', { label: tipLabel })
+            : t(
+                view?.state === 'dangling'
+                  ? 'ui.atom.pageDanglingTitle'
+                  : view?.state === 'pending'
+                    ? 'ui.atom.pagePendingTitle'
+                    : 'ui.atom.pageTitle',
+                { label: tipLabel },
+              )
   if (kind === 'tag' || kind === 'obj') {
     /**
      * **行内标签**保留 `#名`；**行内实例只显示名字**（空心胶囊就是它的种类标记）。
@@ -355,14 +365,7 @@ function assetAtomContent(
   ico.appendChild(createIcon(state === 'ready' ? 'file' : state === 'pending' ? 'clock' : 'image-off', 'sm'))
   const text = document.createElement('span')
   text.className = 'asset-chip-label'
-  text.textContent =
-    state === 'ready'
-      ? label
-      : state === 'pending'
-        ? t('ui.atom.assetPendingLabel', { label })
-        : state === 'missing'
-          ? t('ui.atom.assetMissingLabel', { label })
-          : t('ui.atom.assetUnavailableLabel', { label })
+  text.textContent = assetRunVisibleText(r, asset)
   box.append(ico, text)
   return [box]
 }

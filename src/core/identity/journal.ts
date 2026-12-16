@@ -11,7 +11,7 @@ import { derivedId, pad } from '../model/ids.ts'
 import { intlLocale } from '../infra/locale.ts'
 import { formatDatePattern } from '../infra/date-pattern.ts'
 import { walkForest } from '../model/walk.ts'
-import { isEmptyContent } from '../model/runs.ts'
+import { isEmptyContent, refRunsOf } from '../model/runs.ts'
 import type { Tx } from '../kb/types.ts'
 export function todayISO(now: Date = new Date()): string {
   const y = now.getFullYear()
@@ -71,6 +71,71 @@ export function journalId(date: string): string {
 
 export function journalDate(b: Block): string {
   return prop<string>(b, '_date') ?? ''
+}
+
+/** 一条指向某天的确定性 id 的日期引用（派生索引与内存扫描共用这一份判据）。 */
+export interface JournalDateRef {
+  from: string
+  date: string
+}
+
+/**
+ * 正文里的日期引用行：`date` 合法且 `to` 就是 `journalId(date)`。
+ *
+ * `to` 仍是唯一目标（反链／查询按 id 走）；`date` 只在目标块缺席时回答「这是哪一天」。
+ * 只认两者对齐的 run，坏数据不会混进日记流候选。
+ */
+export function journalDateRefsOfBlock(b: Block): JournalDateRef[] {
+  const out: JournalDateRef[] = []
+  for (const r of refRunsOf(b.content)) {
+    if (r.date === undefined || !isJournalDate(r.date)) continue
+    if (r.to !== journalId(r.date)) continue
+    out.push({ from: b.id, date: r.date })
+  }
+  return out
+}
+
+/** 可见森林里的日期引用（按块和 run 出现顺序；调用方按需去重）。 */
+export function journalDateRefsOf(forest: readonly Block[]): JournalDateRef[] {
+  const out: JournalDateRef[] = []
+  walkForest(forest, (b) => {
+    out.push(...journalDateRefsOfBlock(b))
+  })
+  return out
+}
+
+/**
+ * 日记流的一条成员：`pending` ⇒ 被日期引用、但这一天还没有块（只画空天段，不写库）。
+ * 升序日期；同一天只出现一次。
+ */
+export interface JournalFeedEntry {
+  date: string
+  pending: boolean
+}
+
+/**
+ * 日记流成员口径：**活的天 ∪ 被引用但还没有块的天**。
+ *
+ * `journals` 传全库记录（含软删）：软删天保留「存在过」的身份，不再作为空引用候选，
+ * 也不进流；`dateRefs` 里指向已存在/已删除天的条目被丢掉——它们由 `journals` 回答。
+ */
+export function journalFeedEntriesOf(
+  journals: readonly { date: string; deleted?: number | null }[],
+  dateRefs: readonly { date: string }[],
+): JournalFeedEntry[] {
+  const existing = new Set(journals.map((j) => j.date))
+  const byDate = new Map<string, boolean>()
+  for (const j of journals) {
+    if (j.deleted !== undefined && j.deleted !== null) continue
+    if (isJournalDate(j.date)) byDate.set(j.date, false)
+  }
+  for (const r of dateRefs) {
+    if (!isJournalDate(r.date) || existing.has(r.date)) continue
+    byDate.set(r.date, true)
+  }
+  return [...byDate.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([date, pending]) => ({ date, pending }))
 }
 
 /**
@@ -145,10 +210,8 @@ export function journalHasContent(b: Block): boolean {
   return has
 }
 
-/** 日记流的首屏/增量/上限（首屏 3 天、每次加 5 天；上限先兜住 DOM） */
-export const FEED_INITIAL = 3
-export const FEED_STEP = 5
-export const FEED_MAX = 30
+/** 复盘（固定 N 天）的缺省天数；日记流的普通窗口按视口高度算，不在这里定天数 */
+export const JOURNAL_REVIEW_DEFAULT_DAYS = 3
 
 /** 一个还没进库的日记块（`blocks` 里没有时才造它）；calendar 是角色信号，渲染时回落，不落盘 */
 export function mkJournalBlock(date: string): Block {

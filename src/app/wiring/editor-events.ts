@@ -1067,13 +1067,14 @@ function viewEvents(
      * （`belowFieldsRows`），所以「可见区」与「占位」不会各算一遍而漂。
      */
     propsRows: (id: string, data: BelowFields) => belowFieldsRows(data, propsLineModeOf(id).effective),
-    // 复盘空天格子里落笔：中心＝物化并回到这一屏；Shift/⌘＝同一天开右槽/新 tab
-    shellWrite: (date, place) => {
+    // 空天格子里落笔：复盘格中心＝物化并回到复盘；单日/回收站格中心＝物化/恢复并进这一天；
+    // Shift/⌘＝同一天开右槽/新 tab（显式开到别的面 ⇒ 按「打开这一天」物化）。
+    shellWrite: (date, place, kind = 'review') => {
       if (place && place !== 'center') {
         void getApp().openJournal(date, place)
         const axis = openAxisOf(place)
         if (axis) getApp().axisTo(axis)
-      } else void getApp().journalShellWrite(date)
+      } else void getApp().journalShellWrite(date, kind)
     },
     // 剪切味的源块已都不在（已按正文降级粘贴）：给一句实话，不让 ⌘V 看起来没发生
     clipboardNotice: (kind) => {

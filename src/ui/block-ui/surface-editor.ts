@@ -23,6 +23,8 @@ import { EditableBlock } from './editable-block.ts'
 
 export interface RefHit {
   to: string
+  /** 日期引用尚未物化时的日期（`data-ref-date`）；其余引用没有 */
+  date?: string
   runId?: string
 }
 
@@ -592,7 +594,11 @@ export function routeCellClick(target: HTMLElement): CellClickHit {
   if (ref?.dataset.refTo) {
     return {
       kind: 'ref',
-      hit: { to: ref.dataset.refTo, ...(ref.dataset.atomId ? { runId: ref.dataset.atomId } : {}) },
+      hit: {
+        to: ref.dataset.refTo,
+        ...(ref.dataset.refDate ? { date: ref.dataset.refDate } : {}),
+        ...(ref.dataset.atomId ? { runId: ref.dataset.atomId } : {}),
+      },
       el: ref,
     }
   }

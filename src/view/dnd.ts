@@ -25,6 +25,9 @@ export const BLOCK_MIME = 'application/x-qua-block'
 /** 侧槽卡片载荷的 MIME：只有它能被当成「拖的是一张卡」（移动窗口/排序） */
 export const CARD_MIME = 'application/x-qua-dock-card'
 
+/** 顶栏入口载荷的 MIME：只承载入口条内重排／移入分组，不进槽的卡片命名空间 */
+export const PIN_MIME = 'application/x-qua-pin'
+
 /** 挂载区 tab 载荷的 MIME：只有它能被当成「拖的是一栏查询」（排序） */
 export const TAB_MIME = 'application/x-qua-mount-tab'
 
@@ -44,6 +47,7 @@ export function isBlockId(v: unknown): v is string {
 /** 此刻正在拖的那个块/那张卡（`dragover` 期间唯一可得的来源） */
 let draggingBlock: string | null = null
 let draggingCard: string | null = null
+let draggingPin: string | null = null
 let draggingTab: string | null = null
 let draggingTag: string | null = null
 /** 这枚标签来自哪一块：同宿主落点交给重排，跨宿主落点才挂上去 */
@@ -105,6 +109,14 @@ export function setDragCard(dt: DataTransfer | null, id: string): void {
   dt.effectAllowed = 'move'
 }
 
+export function setDragPin(dt: DataTransfer | null, id: string): void {
+  draggingPin = id
+  if (!dt) return
+  dt.setData(PIN_MIME, id)
+  dt.setData(TEXT_MIME, id)
+  dt.effectAllowed = 'move'
+}
+
 /** 挂载区 tab 拖源：载荷只有 tab 的稳定 id（数组位只表示顺序，id 才是身份） */
 export function setDragTab(dt: DataTransfer | null, id: string): void {
   draggingTab = id
@@ -142,6 +154,11 @@ export function clearDragCard(): void {
   hideHint()
 }
 
+export function clearDragPin(): void {
+  draggingPin = null
+  hideHint()
+}
+
 export function clearDragTab(): void {
   draggingTab = null
   hideHint()
@@ -157,6 +174,7 @@ export function clearDragTag(): void {
 export function clearDrag(): void {
   draggingBlock = null
   draggingCard = null
+  draggingPin = null
   draggingTab = null
   draggingTag = null
   draggingTagHost = null
@@ -170,6 +188,10 @@ export function currentDraggedId(): string | null {
 
 export function currentDraggedCardId(): string | null {
   return draggingCard
+}
+
+export function currentDraggedPinId(): string | null {
+  return draggingPin
 }
 
 export function currentDraggedTabId(): string | null {
@@ -195,6 +217,10 @@ export function hasCardPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(CARD_MIME) ?? false
 }
 
+export function hasPinPayload(dt: DataTransfer | null): boolean {
+  return dt?.types?.includes(PIN_MIME) ?? false
+}
+
 /** 载荷里是不是挂载区 tab（只按 MIME 判，不看内容） */
 export function hasTabPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(TAB_MIME) ?? false
@@ -204,9 +230,9 @@ export function hasTagPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(TAG_MIME) ?? false
 }
 
-/** 内部载荷总判据：四种自家 MIME 任一在场（悬停期读 `types` 即可） */
+/** 内部载荷总判据：任一自家 MIME 在场（悬停期读 `types` 即可） */
 export function hasInternalPayload(dt: DataTransfer | null): boolean {
-  return hasBlockPayload(dt) || hasCardPayload(dt) || hasTabPayload(dt) || hasTagPayload(dt)
+  return hasBlockPayload(dt) || hasCardPayload(dt) || hasPinPayload(dt) || hasTabPayload(dt) || hasTagPayload(dt)
 }
 
 /**
@@ -227,6 +253,11 @@ export function draggedCardId(dt: DataTransfer | null): string | null {
 }
 
 /** 松手期：从载荷里读挂载区 tab 的 id（只验非空） */
+export function draggedPinId(dt: DataTransfer | null): string | null {
+  const raw = dt?.getData(PIN_MIME) ?? ''
+  return raw === '' ? null : raw
+}
+
 export function draggedTabId(dt: DataTransfer | null): string | null {
   const raw = dt?.getData(TAB_MIME) ?? ''
   return raw === '' ? null : raw
@@ -280,7 +311,7 @@ export interface DropTargetOpts {
    * 载荷种类：`block`（缺省）＝块 id；`card`＝侧槽卡片实例 id；
    * `tab`＝挂载区那一栏的稳定 id。三种载荷分开判 MIME。
    */
-  kind?: 'block' | 'card' | 'tab' | 'tag'
+  kind?: 'block' | 'card' | 'pin' | 'tab' | 'tag'
   /**
    * 这一刻拖到这儿代表谁（`null` ＝ 不指向具体块）。
    *
@@ -330,6 +361,7 @@ export function bindDropTarget(el: HTMLElement, o: DropTargetOpts): () => void {
   const KINDS = {
     block: { now: currentDraggedId, has: hasBlockPayload, read: draggedBlockId, clear: clearDragBlock },
     card: { now: currentDraggedCardId, has: hasCardPayload, read: draggedCardId, clear: clearDragCard },
+    pin: { now: currentDraggedPinId, has: hasPinPayload, read: draggedPinId, clear: clearDragPin },
     tab: { now: currentDraggedTabId, has: hasTabPayload, read: draggedTabId, clear: clearDragTab },
     tag: { now: currentDraggedTagId, has: hasTagPayload, read: draggedTagId, clear: clearDragTag },
   } as const

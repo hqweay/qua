@@ -5,7 +5,7 @@
 */
 .surface {
   position: fixed;
-  /* 浮面低于一切「做」的面：从它里面开出的菜单/确认/提示要能盖住它（见 token 注释） */
+  /* 浮面高于普通菜单、低于抽屉/信息浮层；浮面活着时新开的菜单由 Layers 抬到 over-host（见 token 注释） */
   z-index: var(--ui-z-surface);
   max-width: 420px;
   border-radius: var(--ui-radius-float);

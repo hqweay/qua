@@ -998,7 +998,7 @@ await check('T3c 主题三档在调试菜单：点得到、改得动；顶栏不
   return `调试菜单 ${rows.length} 项（三档主题，无皮肤）；切到暗后顶栏仍是同一条`
 })
 
-await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与漏斗上收、窗口级按钮真的接了命令', async () => {
+await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与漏斗下移中心列、顶栏入口条真的接了命令', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
@@ -1007,9 +1007,8 @@ await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与�
     const rect = bar?.getBoundingClientRect()
     const token = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-topbar-h'))
     const contentTop = (side) => {
-      // 侧槽的第一段内容是 tab 条（槽自己的抬头），stack 在它下面 28px；
-      // 三槽共同的对齐线是顶栏底边，不是 stack 顶。
-      const el = document.querySelector(side === 'center' ? '#dock-center #scroll' : `#dock-${side} .dock-tabs`)
+      // 三列各自的第一段：左右槽是 tab 条，中心列是自己的抬头（tabs 已下移）
+      const el = document.querySelector(side === 'center' ? '#dock-center #center-head' : `#dock-${side} .dock-tabs`)
       return el ? el.getBoundingClientRect().top : -1
     }
     const tab = document.querySelector('.center-tab[data-active="1"]')
@@ -1019,11 +1018,17 @@ await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与�
       bottom: rect?.bottom ?? -1,
       token,
       tops: ['left', 'center', 'right'].map(contentTop),
+      tabsInHead: Boolean(document.querySelector('#dock-center #center-head #center-tabs')),
+      filterInHead: Boolean(document.querySelector('#dock-center #center-head #center-filter')),
       tabsInBar: Boolean(document.querySelector('#topbar #center-tabs')),
       filterInBar: Boolean(document.querySelector('#topbar #center-filter')),
       headsInSlots: document.querySelectorAll('#dock-left > .dock-head, #dock-right > .dock-head').length,
       tabBg: tab ? getComputedStyle(tab).backgroundColor : '',
-      navBtns: ['topbar-back', 'topbar-forward', 'topbar-search', 'topbar-today', 'topbar-palette', 'topbar-settings'].map((id) => Boolean(document.getElementById(id))),
+      pins: [...document.querySelectorAll('#topbar-pins .pin-btn')].map((el) => ({
+        id: el.dataset.pinId,
+        disabled: el.getAttribute('aria-disabled'),
+      })),
+      pinAdd: Boolean(document.querySelector('#topbar-pins .pin-add')),
       filterBtn: Boolean(document.getElementById('center-filter')),
       filterOpen: Boolean(document.querySelector('.popover.filterpop')),
     }
@@ -1031,16 +1036,34 @@ await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与�
   assert(shape.count === 1, `顶栏只能有一条：${shape.count}`)
   assert(Math.abs(shape.height - shape.token) <= 1, `顶栏高度应等于 --ui-topbar-h：${shape.height} vs ${shape.token}`)
   for (const [i, y] of shape.tops.entries()) {
-    assert(Math.abs(y - shape.bottom) <= 1, `第 ${i} 槽内容应从顶栏底边开始（此前中心错台 11px）：${y} vs ${shape.bottom}`)
+    assert(Math.abs(y - shape.bottom) <= 1, `第 ${i} 列抬头应从顶栏底边开始：${y} vs ${shape.bottom}`)
   }
-  assert(shape.tabsInBar && shape.filterInBar, 'tab 条与这一屏的漏斗都应住在顶栏里')
+  assert(shape.tabsInHead && shape.filterInHead, 'tab 条与这一屏的漏斗都应住在中心列自己的抬头里')
+  assert(!shape.tabsInBar && !shape.filterInBar, '窗口带不再放 tab 与漏斗')
   assert(shape.headsInSlots === 0, '槽里不再各自抬头（按钮组已上收）')
   assert(
     shape.tabBg === 'transparent' || shape.tabBg.startsWith('rgba(0, 0, 0, 0)'),
     `当前 tab 不该再是一整块药丸底色：${shape.tabBg}`,
   )
-  assert(shape.navBtns.every(Boolean), '后退/前进/搜索/今日/命令面板/设置六颗常驻按钮齐')
-  assert(shape.filterBtn && !shape.filterOpen, '漏斗按钮在顶栏、浮层默认收起')
+  const pinIds = shape.pins.map((p) => p.id)
+  for (const id of [
+    'cmd:core.history/back',
+    'cmd:core.history/forward',
+    'cmd:core.search/open',
+    'cmd:core.journal/today',
+    'cmd:core.command-palette/show',
+    'cmd:core.settings/open',
+  ]) {
+    assert(pinIds.includes(id), `默认顶栏入口应有 ${id}：${JSON.stringify(shape.pins)}`)
+  }
+  const historyPins = shape.pins.filter((p) => p.id.startsWith('cmd:core.history/'))
+  assert(historyPins.length === 2, `默认应有两颗历史入口：${JSON.stringify(shape.pins)}`)
+  const backPin = shape.pins.find((p) => p.id === 'cmd:core.history/back')
+  const forwardPin = shape.pins.find((p) => p.id === 'cmd:core.history/forward')
+  assert(backPin?.disabled !== 'true', '刚导航过一屏，后退应可用')
+  assert(forwardPin?.disabled === 'true', '没有前进历史时前进应置灰')
+  assert(shape.pinAdd, '入口条应有添加入口')
+  assert(shape.filterBtn && !shape.filterOpen, '漏斗按钮在中心列抬头、浮层默认收起')
 
   // 槽开关是真接线：**真实点击**一下，body 的开关位要翻面（只换图标、handler 没调回调用例逮不到）
   await page.waitForFunction(() => document.body.dataset.dockLeft !== undefined, null, { timeout: 2000 })
@@ -1051,13 +1074,120 @@ await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与�
   await page.click('#dock-left-collapse')
   await page.waitForFunction((prev) => document.body.dataset.dockLeft !== prev, dockClosed, { timeout: 2000 })
 
-  // 窗口级按钮不是摆设：点「命令面板」真的 invoke 出菜单
-  await page.click('#topbar-palette')
+  // 入口条按钮不是摆设：点「命令面板」真的 invoke 出菜单
+  await page.click('#topbar-pins .pin-btn[data-pin-id="cmd:core.command-palette/show"]')
   await page.waitForFunction(() => document.querySelectorAll('.layer-item').length > 0, null, { timeout: 2000 })
   const rows = await page.evaluate(() => document.querySelectorAll('.layer-item').length)
 
   await ctx.close()
-  return `一条 ${shape.height}px 顶栏；三槽内容同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；点命令面板开出 ${rows} 行`
+  return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；点命令面板开出 ${rows} 行`
+})
+
+await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左右槽与顶栏共用可固定目录（含自动化/AI）', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(300)
+  const before = await page.evaluate(() => ({
+    glyphs: document.querySelectorAll('#topbar-pins .pin-btn-glyph').length,
+    add: Boolean(document.querySelector('#topbar-pins .pin-add')),
+  }))
+  assert(before.glyphs === 0, '顶栏入口只画图标，不挂截取文本')
+  assert(before.add, '入口条应有添加入口')
+
+  // 把「设置」拖到入口条右侧：右段对齐并记住
+  const root = page.locator('#topbar-pins')
+  const box = await root.boundingBox()
+  await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]').dragTo(root, {
+    targetPosition: { x: Math.round(box.width - 8), y: 20 },
+  })
+  await page.waitForTimeout(350)
+  const moved = await page.evaluate(() => {
+    const pins = document.getElementById('topbar-pins')
+    const r = pins.getBoundingClientRect()
+    const el = pins.querySelector('.pin-btn[data-pin-id="cmd:core.settings/open"]')
+    const b = el?.getBoundingClientRect()
+    return { align: el?.dataset.align, rightGap: b ? Math.round(r.right - b.right) : -1, half: Math.round(r.width / 2) }
+  })
+  assert(moved.align === 'right' && moved.rightGap <= 24, `拖到右侧应落右段并贴右：${JSON.stringify(moved)}`)
+
+  // 添加入口：两侧共用可固定目录——命令、手动自动化、AI 配方
+  await page.click('.pin-add')
+  await page.waitForTimeout(150)
+  const pinRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
+  assert(pinRows.some((s) => s.includes('收尾')), `顶栏选择器应列出自动化：${JSON.stringify(pinRows)}`)
+  assert(pinRows.some((s) => s.includes('AI')), `顶栏选择器应列出 AI 配方：${JSON.stringify(pinRows)}`)
+  await page.locator('.layer-item').filter({ hasText: '收尾' }).first().click()
+  await page.waitForTimeout(250)
+  const added = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('#topbar-pins .pin-btn')].find((b) => (b.dataset.pinId ?? '').startsWith('cmd:core.automation/run#'))
+    return { found: Boolean(el), glyphs: el?.querySelectorAll('.pin-btn-glyph').length ?? -1 }
+  })
+  assert(added.found && added.glyphs === 0, `固定的自动化调用应成为图标入口：${JSON.stringify(added)}`)
+
+  await page.click('#dock-left-add')
+  await page.waitForTimeout(150)
+  const slotRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
+  assert(slotRows.some((s) => s.includes('收尾')), `左槽添加卡片应共用同一份可固定目录（含自动化）：${JSON.stringify(slotRows)}`)
+  assert(slotRows.some((s) => s.includes('AI')), `左槽添加卡片应列出 AI 配方：${JSON.stringify(slotRows)}`)
+  await page.keyboard.press('Escape')
+
+  // 右侧摆放落盘：刷新后仍在右段
+  await page.waitForTimeout(450)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
+  await page.waitForTimeout(250)
+  const persisted = await page.evaluate(() => ({
+    align: document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]')?.dataset.align,
+    auto: [...document.querySelectorAll('#topbar-pins .pin-btn')].some((b) => (b.dataset.pinId ?? '').startsWith('cmd:core.automation/run#')),
+  }))
+  assert(persisted.align === 'right' && persisted.auto, `右侧入口与新增入口应落盘：${JSON.stringify(persisted)}`)
+
+  await ctx.close()
+  return `图标入口 ${before.glyphs} 处文本；设置落在右段（距右 ${moved.rightGap}px）；两侧选择器同列自动化/AI；刷新后右段与自动化入口仍在`
+})
+
+await check('T3f 顶栏组按钮：换图标并落盘；恢复自动读首成员图标', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(300)
+
+  await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.search/open"]').click({ button: 'right' })
+  await page.waitForTimeout(150)
+  await page.locator('.layer-item').filter({ hasText: '收进新分组' }).first().click()
+  await page.waitForTimeout(350)
+  const tray = page.locator('#topbar-pins .pin-btn[data-tray="1"]').first()
+  assert((await tray.count()) === 1, '收进新分组后应出现组按钮')
+  const trayId = await tray.getAttribute('data-pin-id')
+  assert(trayId !== null, '组按钮应带稳定 pin id')
+  assert((await tray.getAttribute('data-icon')) === 'lucide:search', '未设组图标时自动取首成员图标')
+
+  await tray.click({ button: 'right' })
+  await page.waitForTimeout(150)
+  await page.locator('.layer-item').filter({ hasText: '换图标' }).first().click()
+  await page.waitForSelector('.icon-picker', { timeout: 3000 })
+  await page.click('.icon-picker-tabs .icon-picker-tab:nth-child(2)')
+  await page.fill('.icon-picker .icon-picker-search', 'star')
+  await page.waitForTimeout(120)
+  await page.click('.icon-picker .icon-picker-cell[data-icon="lucide:star"]')
+  await page.waitForTimeout(300)
+  const btn = page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"]`)
+  assert((await btn.getAttribute('data-icon')) === 'lucide:star', '选完图标后组按钮立刻换脸')
+
+  await page.waitForTimeout(450)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
+  await page.waitForTimeout(250)
+  const persisted = page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"]`)
+  assert((await persisted.getAttribute('data-icon')) === 'lucide:star', '显式组图标应落盘')
+
+  await persisted.click({ button: 'right' })
+  await page.waitForTimeout(150)
+  await page.locator('.layer-item').filter({ hasText: '恢复自动图标' }).first().click()
+  await page.waitForTimeout(300)
+  assert((await page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"]`).getAttribute('data-icon')) === 'lucide:search', '恢复自动后应回到首成员图标')
+
+  await ctx.close()
+  return '组图标可手动选择并落盘；恢复自动回到首成员图标'
 })
 
 await check('T4 格式随打字继承：粗体末尾接着敲的字仍是粗体、素段末尾敲的字不带格式', async () => {
@@ -7394,7 +7524,7 @@ await check('T55 载入假数据：落点是日记就装日记流（今日在顶
     }
   })
   assert(after.journalView === true, `载入假数据后落点应是日记：${JSON.stringify(after)}`)
-  assert(after.heads.length >= 2, `落点是日记 ⇒ 应装**日记流**（不是只有今天一段）：${JSON.stringify(after.heads)}`)
+  assert(after.heads.length >= 1, `落点是日记 ⇒ 应装**日记流**（今天内容已盖住视口时只装今天）：${JSON.stringify(after.heads)}`)
   assert(after.heads.every((h) => h.role.includes('journal') && h.date.length > 0), `每段段头都要显示日期：${JSON.stringify(after.heads)}`)
   assert(after.heads.every((h) => h.ro === 'false'), `日期行仍只读：${JSON.stringify(after.heads)}`)
   assert(after.caret && after.caret !== after.firstHead, `光标不该停在只读日期行：${JSON.stringify(after)}`)
@@ -7549,19 +7679,17 @@ await check('T57 日记流里 zoom 进某块再「后退」⇒ 回到**日记流
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.loadState('seed'))
-  /**
-   * ⚠️ **等装载落定再量**：装载自己会把中心槽指到今日（过程中会先后走「单日 → 日记流」），
-   *    在它中间量根数会量到中间态 —— 那是**假绿**（断言以为是自己 zoom 出来的）。
-   */
-  await page.waitForFunction(() => window.__qua.__editor.doc.roots.length >= 2, undefined, { timeout: 5000 })
-  await page.waitForTimeout(120)
+  await page.waitForTimeout(400)
 
+  const title = () =>
+    page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '')
   const feedAtStart = await page.evaluate(() => ({
     roots: [...document.querySelectorAll('#editor > .sec > .blk')].filter((el) => el.dataset.depth === '0').length,
     journalView: window.__qua.ctxKeys().journalView,
   }))
   assert(feedAtStart.journalView === true, `前置：落点应是日记：${JSON.stringify(feedAtStart)}`)
-  assert(feedAtStart.roots >= 2, `前置：应是日记流（多段）：${JSON.stringify(feedAtStart)}`)
+  assert(feedAtStart.roots === 1, `前置：今天已盖住视口，日记流首屏只装今天：${JSON.stringify(feedAtStart)}`)
+  assert((await title()) === '日记流', `前置：这一屏应是日记流（页签报表面名）：${await title()}`)
 
   // zoom 进一个子块 ⇒ 视图只剩它自己这一棵
   await page.evaluate(() => {
@@ -7587,14 +7715,22 @@ await check('T57 日记流里 zoom 进某块再「后退」⇒ 回到**日记流
     journalDate: window.__qua.ctxKeys().journalDate,
   }))
   assert(back.journalView === true, `后退后落点应是日记：${JSON.stringify(back)}`)
-  assert(
-    back.roots >= 2,
-    `后退后应是**日记流**（今日在顶＋更早存在的天），实际只有 ${back.roots} 段：${JSON.stringify(back)}`,
-  )
+  assert((await title()) === '日记流', `后退后应是**日记流**（不是孤立单日）：${await title()}`)
   assert(back.journalDate.length === 10, `后退后应看得出是哪一天：${JSON.stringify(back)}`)
+  // 是日记流而不是单日：滚到底应能按需补进更早的天
+  await page.evaluate(() => {
+    const el = document.querySelector('#scroll')
+    el.scrollTop = el.scrollHeight
+    el.dispatchEvent(new Event('scroll'))
+  })
+  await page.waitForTimeout(600)
+  const grown = await page.evaluate(
+    () => document.querySelectorAll('#editor > .sec > .blk[data-depth="0"]').length,
+  )
+  assert(grown > 1, `后退回到日记流后，滚到底应补进更早的天：${grown}`)
 
   await ctx.close()
-  return `日记流 ${feedAtStart.roots} 段 → zoom（1 段）→ 后退 ⇒ 仍是 feed（${back.roots} 段，${back.journalDate}）`
+  return `日记流 ${feedAtStart.roots} 段 → zoom（1 段）→ 后退 ⇒ 仍是 feed（可续装到 ${grown} 段，${back.journalDate}）`
 })
 
 await check('T57b 聚焦今天的 journal 块 ⇒ 只装单日；后退回 feed；再点根块标不重装', async () => {
@@ -7605,18 +7741,22 @@ await check('T57b 聚焦今天的 journal 块 ⇒ 只装单日；后退回 feed�
     page.evaluate(() =>
       [...document.querySelectorAll('#editor > .sec > .blk[data-depth="0"]')].map((el) => el.dataset.blockId),
     )
+  const title = () =>
+    page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '')
   const before = await roots()
   const dayId = await page.evaluate(() => window.__qua.snapshot().activeId)
-  assert(before.length >= 2, `前置：冷启动应是日记流（多段）：${JSON.stringify(before)}`)
+  assert(before.length === 1, `前置：重的一天已盖住视口，冷启动日记流只装今天：${JSON.stringify(before)}`)
+  assert((await title()) === '日记流', `前置：冷启动这一屏应是日记流：${await title()}`)
 
-  // 聚焦「今天」这一块：activeId 不变，但视图要从 feed 收成单日
+  // 聚焦「今天」这一块：activeId 不变、根数也仍是 1，但视图形态要从 feed 收成单日
   await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), dayId)
   await page.waitForTimeout(180)
   const focused = await roots()
   assert(
     focused.length === 1 && focused[0] === dayId,
-    `聚焦今天的 journal 块应只装这一天，不该仍是 feed：${JSON.stringify(focused)}`,
+    `聚焦今天的 journal 块应只装这一天：${JSON.stringify(focused)}`,
   )
+  assert((await title()) !== '日记流', `聚焦单日后页签应报那一天而不是表面名：${await title()}`)
 
   // 已经在单块聚焦里，再点一次根块标 ⇒ 不许整片重装（DOM 节点保持同一个）
   await page.evaluate((id) => {
@@ -7636,10 +7776,19 @@ await check('T57b 聚焦今天的 journal 块 ⇒ 只装单日；后退回 feed�
   await page.evaluate(() => window.__qua.invoke('core.history/back'))
   await page.waitForTimeout(220)
   const back = await roots()
-  assert(back.length >= 2, `单日聚焦后退应回到多段日记流：${JSON.stringify(back)}`)
+  assert(back.length === 1 && back[0] === dayId, `单日聚焦后退应回到日记流里的今天：${JSON.stringify(back)}`)
+  assert((await title()) === '日记流', `后退应回到日记流形态（不是又停在单日）：${await title()}`)
+  await page.evaluate(() => {
+    const el = document.querySelector('#scroll')
+    el.scrollTop = el.scrollHeight
+    el.dispatchEvent(new Event('scroll'))
+  })
+  await page.waitForTimeout(600)
+  const grown = await roots()
+  assert(grown.length > 1, `后退回日记流后，滚到底应能补进更早的天：${JSON.stringify(grown)}`)
 
   await ctx.close()
-  return `feed ${before.length} 段 → 聚焦单日（1 段）→ 再点不重装 → 后退回 feed（${back.length} 段）`
+  return `feed ${before.length} 段 → 聚焦单日（1 段）→ 再点不重装 → 后退回 feed（可续装到 ${grown.length} 段）`
 })
 
 await check('T58 敲 `#名` + 空格**不再**静默成标签：字原样留着、归属没写、没有原子', async () => {
@@ -7985,6 +8134,17 @@ await check('T27 空块就是空行（不挂占位）、journal 日期不可聚�
   })
   assert(jr.ce === 'false', `journal 的日期行应 contenteditable=false：${JSON.stringify(jr)}`)
   assert(jr.readonly === '1', `journal 的日期行应带 data-readonly：${JSON.stringify(jr)}`)
+  // 首屏按视口只装今天：先滚到底把更早的一天补进来，才有点日期变 zoom 的落点
+  for (let i = 0; i < 4; i++) {
+    const n = await page.evaluate(() => document.querySelectorAll('.blk[data-role="journal"]').length)
+    if (n > 1) break
+    await page.evaluate(() => {
+      const el = document.getElementById('scroll')
+      el.scrollTop = el.scrollHeight
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForTimeout(400)
+  }
   const oldest = await page.evaluate(() => {
     const roots = [...document.querySelectorAll('.blk[data-role="journal"]')]
     const last = roots[roots.length - 1]
@@ -8037,12 +8197,13 @@ await check('T27 空块就是空行（不挂占位）、journal 日期不可聚�
   return `空块不带占位（光标在不在都是空行）；journal 日期只读且点它＝zoom 到那一天；${fold.length} 个折叠三角 gap ${fold.map((f) => f.gap).join('/')}px`
 })
 
-await check('T28 日记流＝今日在顶＋存在的历史天；历史天可编辑且写回', async () => {
+await check('T28 日记流＝今日在顶；重的一天只装一天，当天可编辑且写回', async () => {
   const { ctx, page } = await freshPage(browser, base)
 
-  // ① 冷启动一次装齐种子里所有存在的天（**不造空天**）；先 3 天后补会让段冒出来
+  // ① 冷启动按视口高度装：种子里的「今天」本身已经比视口高 ⇒ 只装今天，不预拉更早的天
   const feed = await page.evaluate(() => {
     const roots = [...document.querySelectorAll('#editor > .sec > .blk[data-role="journal"]')]
+    const el = document.querySelector('#scroll')
     return {
       roots: roots.length,
       dates: roots.map((el) => el.querySelector('.tx')?.dataset.ph ?? ''),
@@ -8050,72 +8211,95 @@ await check('T28 日记流＝今日在顶＋存在的历史天；历史天可编
       readonly: roots.map((el) => el.querySelector('.tx')?.contentEditable ?? ''),
       firstChildDepth: roots[0]?.nextElementSibling?.dataset.depth ?? null,
       active: window.__qua.snapshot().journalDate,
+      scrollable: el.scrollHeight > el.clientHeight,
     }
   })
-  assert(feed.roots === 6, `冷启动应一次装入已有 6 天（今天 + 5 天种子）：${JSON.stringify(feed)}`)
+  assert(feed.roots === 1, `内容很重的今天已经盖住视口，首帧只装这一天：${JSON.stringify(feed)}`)
+  assert(feed.scrollable, `首帧必须已经铺满视口（不是等补天）：${JSON.stringify(feed)}`)
   assert(feed.depths.every((d) => d === 0), `每个 journal 段头都应是 depth 0：${JSON.stringify(feed.depths)}`)
-  assert(feed.readonly.every((v) => v === 'false'), `每个日期行都应只读：${JSON.stringify(feed.readonly)}`)
+  assert(feed.readonly.every((v) => v === 'false'), `日期行应只读：${JSON.stringify(feed.readonly)}`)
   assert(feed.firstChildDepth === '1', `段头之后应是它的子块（depth 1）：${JSON.stringify(feed)}`)
   assert(feed.dates.every((d) => d.length > 0 && !/^\d{4}-\d{2}-\d{2}$/.test(d)), `段头应是日期的可读投影：${JSON.stringify(feed.dates)}`)
   assert(/^\d{4}-\d{2}-\d{2}$/.test(feed.active), `当前对象应是 today 的 journal：${JSON.stringify(feed.active)}`)
 
-  // ② 在**最早的一段**里敲字：模型里是那段子块的正文，段头仍是空（不写日期）
-  const oldestChild = await page.evaluate(() => {
-    const roots = [...document.querySelectorAll('#editor > .sec > .blk[data-role="journal"]')]
-    const last = roots[roots.length - 1]
-    return last?.nextElementSibling?.dataset.blockId ?? ''
+  // ② 在这一天的子块里敲字：模型里是子块的正文，段头仍是空（不写日期）
+  const child = await page.evaluate(() => {
+    const root = document.querySelector('#editor > .sec > .blk[data-role="journal"]')
+    return root?.nextElementSibling?.dataset.blockId ?? ''
   })
-  assert(oldestChild, '最早的一段应有一个可编辑子块')
-  await page.evaluate((id) => window.__qua.focusBlock(id, 9999), oldestChild)
+  assert(child, '今天这一段应有一个可编辑子块')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 9999), child)
   await page.keyboard.type('历史编辑')
   const edited = await page.evaluate(() => ({
     hasText: window.__qua.blocks().some((b) => b.text.includes('历史编辑')),
     rootTexts: [...document.querySelectorAll('#editor > .sec > .blk[data-role="journal"]')].map((el) => el.querySelector('.tx')?.textContent ?? ''),
   }))
-  assert(edited.hasText, '历史天的子块应能编辑')
+  assert(edited.hasText, '当天的子块应能编辑')
   assert(edited.rootTexts.every((t) => t === ''), `journal 段头的正文应保持为空：${JSON.stringify(edited.rootTexts)}`)
 
-  // ③ 切到页再回日记流：历史天的编辑必须**写回**且重新装载后还在
+  // ③ 切到页再回日记流：编辑必须**写回**且重新装载后还在；窗口仍按视口只装今天
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
   await page.evaluate(() => window.__qua.invoke('core.journal/today'))
   const persisted = await page.evaluate(() => ({
     hasText: window.__qua.blocks().some((b) => b.text.includes('历史编辑')),
     roots: document.querySelectorAll('#editor > .sec > .blk[data-role="journal"]').length,
   }))
-  assert(persisted.hasText, '切页再回来，历史天的编辑应还在（syncSections 按 root id 写回）')
-  assert(persisted.roots === 6, `从页回今日应一次装入已有 6 天（不分期冒出）：${JSON.stringify(persisted)}`)
+  assert(persisted.hasText, '切页再回来，当天的编辑应还在（syncSections 按 root id 写回）')
+  assert(persisted.roots === 1, `从页回今日仍按视口只装今天：${JSON.stringify(persisted)}`)
 
   await ctx.close()
-  return `${feed.roots} 段一次装入：${feed.dates.join(' / ')}；最早一段可编辑并跨页写回`
+  return `${feed.roots} 段装入视口：${feed.dates.join(' / ')}；当天可编辑并跨页写回`
 })
 
-await check('T29 日记流首帧装齐所有存在的天；下滚不再分期冒出', async () => {
+await check('T29 日记流首帧只装盖住视口的天；下滚按需补更早的天、不重复', async () => {
   const { ctx, page } = await freshPage(browser, base)
-  const before = await page.evaluate(() => document.querySelectorAll('#editor > .sec > .blk[data-role="journal"]').length)
-  const scrolled = await page.evaluate(() => {
-    const el = document.querySelector('#scroll')
-    el.scrollTop = el.scrollHeight
-    el.dispatchEvent(new Event('scroll'))
-    return { scrollable: el.scrollHeight > el.clientHeight }
-  })
-  assert(scrolled.scrollable, `首屏应可滚（否则下滚检查没有意义）：${JSON.stringify(scrolled)}`)
-  await page.waitForTimeout(1200)
-  const after = await page.evaluate(() => {
-    const roots = [...document.querySelectorAll('#editor > .sec > .blk[data-role="journal"]')]
-    return {
-      roots: roots.length,
-      dates: roots.map((x) => x.querySelector('.tx')?.dataset.ph ?? ''),
-    }
-  })
-  assert(after.roots === before, `首帧已装齐存在的天，下滚不该再冒新段：${before} → ${after.roots}`)
-  assert(after.roots === 6, `只应加载存在的 6 天（不造空天）：${after.roots}`)
+  const snap = () =>
+    page.evaluate(() => {
+      const roots = [...document.querySelectorAll('#editor > .sec > .blk[data-role="journal"]')]
+      const el = document.querySelector('#scroll')
+      return {
+        roots: roots.length,
+        dates: roots.map((x) => x.querySelector('.tx')?.dataset.ph ?? ''),
+        scrollable: el.scrollHeight > el.clientHeight,
+      }
+    })
+  const before = await snap()
+  assert(before.roots === 1, `前置：重的一天已盖住视口，首帧只装 1 天：${JSON.stringify(before)}`)
+  assert(before.scrollable, `首帧应已可滚（否则下滚检查没有意义）：${JSON.stringify(before)}`)
+
+  // 反复滚到底：更早的天按需补进来，直到库里存在的天都装完；不重复、不造空天
+  for (let i = 0; i < 6; i++) {
+    await page.evaluate(() => {
+      const el = document.querySelector('#scroll')
+      el.scrollTop = el.scrollHeight
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForTimeout(400)
+    const cur = await snap()
+    if (cur.roots >= 6) break
+  }
+  const after = await snap()
+  assert(after.roots > before.roots, `下滚应追加更早的天：${before.roots} → ${after.roots}`)
+  assert(after.roots === 6, `应能滚到库里存在的 6 天（不造空天、也没有固定窗口截断）：${JSON.stringify(after)}`)
   assert(new Set(after.dates).size === after.dates.length, `日记流不应出现重复的天：${JSON.stringify(after.dates)}`)
   await ctx.close()
-  return `首帧 ${before} 段装齐；下滚后仍是 ${after.roots} 段（存在的天）`
+  return `首帧 ${before.roots} 段盖住视口；下滚补到 ${after.roots} 段（存在的天，不重复）`
 })
 
 await check('T93 段排列：行序列包进 .sec；row 下段是列，点列尾＋＝那天的最后一个子块，换排列不冒新段', async () => {
   const { ctx, page } = await freshPage(browser, base)
+
+  // 先在单列流里滚到底，把存在的 6 天都装进来（首屏按视口只装了今天）
+  for (let i = 0; i < 6; i++) {
+    const n = await page.evaluate(() => document.querySelectorAll('#editor > .sec').length)
+    if (n >= 6) break
+    await page.evaluate(() => {
+      const el = document.getElementById('scroll')
+      el.scrollTop = el.scrollHeight
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForTimeout(400)
+  }
 
   // ① column（缺省）：段物质化——每个 .sec 的第一行是段根（depth 0），段头 id 写在 data-sec 上
   const secs = await page.evaluate(() => {
@@ -8225,6 +8409,19 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
       text: (el.querySelector('.mount-summary')?.textContent ?? '').trim(),
     })),
   )
+  // 先在单列流里按需滚出更早的天（首屏按视口只装今天），后面切排列时沿用这份已装窗口
+  await invoke('core.journal/feed-layout', { layout: 'column' })
+  await invoke('core.journal/today', {})
+  for (let i = 0; i < 6; i++) {
+    const n = await page.evaluate(() => document.querySelectorAll('#editor > .sec').length)
+    if (n >= 6) break
+    await page.evaluate(() => {
+      const el = document.getElementById('scroll')
+      el.scrollTop = el.scrollHeight
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForTimeout(400)
+  }
   const checkFeed = async (layout) => {
     await invoke('core.journal/feed-layout', { layout })
     await invoke('core.journal/today', {})
@@ -17129,6 +17326,50 @@ await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签�
   assert(listed.some((x) => x.text === names[2]) && listed.some((x) => x.text === names[6]), `列出的应是隐藏的标签：${JSON.stringify(listed)}`)
   assert(listed.filter((x) => x.caret).length === 1 && listed.find((x) => x.text === names[2])?.caret === true, `声明了字段的标签在列表里也要有三角，且只有它有：${JSON.stringify(listed)}`)
 
+  // 折叠列表里的 chip 也能拖去别的块：落到另一行 ⇒ 目标块挂上这条归属，原块保留、列表不消失
+  const dragged = await page.evaluate(
+    ({ hostId, label }) => {
+      const chip = [...document.querySelectorAll('.tag-list .tag-chip[data-tag-id]')].find(
+        (c) => (c.textContent ?? '').trim() === label,
+      )
+      const targetRow = [...document.querySelectorAll('#editor .blk[data-block-id]')].find((r) => {
+        if (r.dataset.blockId === hostId) return false
+        const rect = r.getBoundingClientRect()
+        return rect.height > 0 && r.querySelector(':scope > .tx')
+      })
+      if (!chip || !targetRow) return null
+      const tagId = chip.dataset.tagId
+      const targetId = targetRow.dataset.blockId
+      const rect = targetRow.getBoundingClientRect()
+      const dt = new DataTransfer()
+      const ev = (type) =>
+        new DragEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dt,
+          clientX: rect.left + 24,
+          clientY: rect.top + 1,
+        })
+      chip.dispatchEvent(ev('dragstart'))
+      targetRow.dispatchEvent(ev('dragover'))
+      targetRow.dispatchEvent(ev('drop'))
+      chip.dispatchEvent(ev('dragend'))
+      const src = window.__qua.__editor.store.find(hostId)?.props?._tags ?? []
+      const dst = window.__qua.__editor.store.find(targetId)?.props?._tags ?? []
+      return {
+        tagId,
+        targetId,
+        src: src.includes(tagId),
+        dst: dst.includes(tagId),
+        list: Boolean(document.querySelector('.tag-list')),
+      }
+    },
+    { hostId: blockId, label: names[4] },
+  )
+  assert(dragged, '应能找到折叠列表里的 chip 与另一条可见块行')
+  assert(dragged.src && dragged.dst, `从折叠列表拖标签到别的块应挂上归属且原块保留：${JSON.stringify(dragged)}`)
+  assert(dragged.list, `拖拽本身不该关掉列表：${JSON.stringify(dragged)}`)
+
   // 点三角 ⇒ 字段卡（与行内 chip 同一个入口）；列表收起
   await page.locator('.tag-list .tag-chip', { hasText: names[2] }).locator('.tag-chip-caret').click()
   await page.waitForTimeout(250)
@@ -17148,6 +17389,11 @@ await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签�
   await page.waitForTimeout(200)
   await page.locator('.tag-list .tag-chip[data-tag-id]').first().click({ button: 'right' })
   await page.waitForTimeout(200)
+  const menuOnList = await page.evaluate(() => ({
+    list: Boolean(document.querySelector('.tag-list')),
+    menu: document.querySelectorAll('.layer-item').length,
+  }))
+  assert(menuOnList.list && menuOnList.menu >= 1, `右键列表里的 chip 应出菜单且列表不消失：${JSON.stringify(menuOnList)}`)
   const removeItem = page.locator('.layer-item', { hasText: '摘除标签' }).first()
   assert((await removeItem.count()) === 1, '右键列表里的 chip 应出原子菜单（含「摘除标签」）')
   await removeItem.click()
@@ -17170,7 +17416,7 @@ await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签�
   assert(openedName === names[3], `点列表里的名字应打开那个标签块：${openedName} ≠ ${names[3]}`)
 
   await ctx.close()
-  return `1/2 枚直出；4 枚画 2＋2、7 枚画 2＋5；+N 里与行内同形：三角配属性、右键同一张菜单、名字可打开；正文宽度 ${four.txW}px 不随枚数增长`
+  return `1/2 枚直出；4 枚画 2＋2、7 枚画 2＋5；+N 里与行内同形：可拖去别的块、三角配属性、右键开菜单不关列表、名字可打开；正文宽度 ${four.txW}px 不随枚数增长`
 })
 
 
@@ -17355,7 +17601,7 @@ await check('T131 挂载区：日记流里只有今天展开（其余是摘要�
   const st = await page.evaluate(() => {
     const mounts = [...document.querySelectorAll('#editor .mount')]
     return {
-      sections: document.querySelectorAll('#editor > .sec[data-sec]').length,
+      sections: document.querySelectorAll('#editor > .sec').length,
       mounts: mounts.length,
       editors: document.querySelectorAll('#editor .mount-editor[data-editor="1"]').length,
       open: document.querySelectorAll('#editor .mount[data-open="1"]').length,
@@ -17405,15 +17651,17 @@ await check('T132 挂载区：虚拟化滚过之后每段仍只有一个槽（�
   const st = await page.evaluate(() => ({
     secs: [...document.querySelectorAll('#editor > .sec')].map((s) => ({
       sec: s.dataset.sec ?? '',
+      shell: s.dataset.shell ?? '',
       slots: s.querySelectorAll(':scope > .sec-mount').length,
     })),
   }))
   for (const s of st.secs) {
     assert(s.slots <= 1, `一段最多一个槽：${JSON.stringify(s)}`)
-    if (s.sec === '') assert(s.slots === 0, `窗口切片起点的段（data-sec 为空）不发槽：${JSON.stringify(s)}`)
+    if (s.shell !== '') assert(s.slots === 1, `空天壳也带自己的槽：${JSON.stringify(s)}`)
+    else if (s.sec === '') assert(s.slots === 0, `窗口切片起点的段（data-sec 为空）不发槽：${JSON.stringify(s)}`)
   }
   await ctx.close()
-  return `${st.secs.length} 段可见：每段 ≤1 个槽，空 data-sec 段 0 个`
+  return `${st.secs.length} 段可见：每段 ≤1 个槽，空天壳 1 个槽，切片起点 0 个`
 })
 
 await check('T133 挂载区两个表面：中心段尾一台，块窗口 body 一台（同一台组件，宿主＝窗口块）', async () => {
@@ -17647,15 +17895,15 @@ await check('T136 小卡：点击走命令面；可加/可移；同排可拖序'
     cards: window.__qua.snapshot().dock.left.cards,
     tiles: [...document.querySelectorAll('#dock-left-stack > .dock-tile')].map((el) => el.dataset.cardId),
   }))
-  assert(initial.tiles.length === 5, `默认左槽应有 5 张小卡：${JSON.stringify(initial)}`)
-  assert(initial.cards.slice(0, 5).every((id) => id.startsWith('cmd:')), `默认前五项应是 cmd:：${JSON.stringify(initial.cards)}`)
+  assert(initial.tiles.length === 2, `默认左槽应有 2 张小卡（其余窗口级命令住顶栏入口条）：${JSON.stringify(initial)}`)
+  assert(initial.cards.slice(0, 2).every((id) => id.startsWith('cmd:')), `默认前两项应是 cmd:：${JSON.stringify(initial.cards)}`)
 
-  // 点「回到今日」：必须走命令面，且 via 标成 tile（诊断能区分入口）
-  await page.locator('#dock-left-stack > .dock-tile[data-card-id="cmd:core.journal/today"] .dock-tile-main').click()
+  // 点「前一天」：必须走命令面，且 via 标成 tile（诊断能区分入口）
+  await page.locator('#dock-left-stack > .dock-tile[data-card-id="cmd:core.journal/prev"] .dock-tile-main').click()
   await page.waitForTimeout(200)
   const afterClick = await page.evaluate(() => ({ last: window.__qua.snapshot().lastCommand, date: window.__qua.snapshot().journalDate }))
-  assert(afterClick.last?.name === 'core.journal/today' && afterClick.last?.via === 'tile', `小卡点击应走命令面：${JSON.stringify(afterClick)}`)
-  assert(afterClick.date !== '', `回到今日后当前对象应是日记：${JSON.stringify(afterClick)}`)
+  assert(afterClick.last?.name === 'core.journal/prev' && afterClick.last?.via === 'tile', `小卡点击应走命令面：${JSON.stringify(afterClick)}`)
+  assert(afterClick.date !== '', `翻到前一天后当前对象应是日记：${JSON.stringify(afterClick)}`)
 
   // 右槽加一张：默认右槽没有小卡；画廊只列带 tile 的命令
   await page.locator('#dock-right-add').click()
@@ -17683,23 +17931,23 @@ await check('T136 小卡：点击走命令面；可加/可移；同排可拖序'
   }))
   assert(removed.tiles === 0 && !removed.cards.some((id) => id.startsWith('cmd:')), `移出应只动清单：${JSON.stringify(removed)}`)
 
-  // 同排拖序：把「前一天」拖到「回到今日」之前
+  // 同排拖序：把「前一天」拖到「新建页面」之前
   const dragged = await dragTile(page, {
     from: 'left',
     to: 'left',
     id: 'cmd:core.journal/prev',
-    before: 'cmd:core.journal/today',
+    before: 'cmd:core.page/new',
   })
   assert(dragged?.hot === true, `拖到目标格应出现落点：${JSON.stringify(dragged)}`)
   const order = await page.evaluate(() => ({
     cards: window.__qua.snapshot().dock.left.cards,
     dom: [...document.querySelectorAll('#dock-left-stack > .dock-tile')].map((el) => el.dataset.cardId),
   }))
-  assert(order.cards[0] === 'cmd:core.journal/prev' && order.cards[1] === 'cmd:core.journal/today', `同排拖序应改清单：${JSON.stringify(order)}`)
-  assert(order.dom[0] === 'cmd:core.journal/prev' && order.dom[1] === 'cmd:core.journal/today', `DOM 顺序应跟清单：${JSON.stringify(order)}`)
+  assert(order.cards[0] === 'cmd:core.journal/prev' && order.cards[1] === 'cmd:core.page/new', `同排拖序应改清单：${JSON.stringify(order)}`)
+  assert(order.dom[0] === 'cmd:core.journal/prev' && order.dom[1] === 'cmd:core.page/new', `DOM 顺序应跟清单：${JSON.stringify(order)}`)
 
   await ctx.close()
-  return `5 张小卡；点击 via=tile；右槽可加/可移；同排拖序 ${order.cards[0]} → ${order.cards[1]}`
+  return `2 张小卡；点击 via=tile；右槽可加/可移；同排拖序 ${order.cards[0]} → ${order.cards[1]}`
 })
 
 /**
@@ -20647,13 +20895,23 @@ await check('T158 查询源也能是表格：行＝冻结命中（不折叠祖�
 await check('T159 在一屏多根（日记流）上给某一天建表：会换屏到那一天，而不是「点了没生效」', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
-  // 等冷启动落定：默认落点是**今天**，装的是日记流（今日 ＋ 更早的天 ⇒ 多个根）
-  await page.waitForTimeout(1200)
+  // 等冷启动落定，再滚到底按需补进更早的天（首屏按视口只装盖住视口的天）
+  await page.waitForTimeout(600)
+  for (let i = 0; i < 4; i++) {
+    const n = await page.evaluate(() => window.__qua.__editor.doc.roots.length)
+    if (n > 1) break
+    await page.evaluate(() => {
+      const el = document.getElementById('scroll')
+      el.scrollTop = el.scrollHeight
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForTimeout(400)
+  }
   const before = await page.evaluate(() => ({
     roots: window.__qua.__editor.doc.roots.length,
     active: window.__qua.snapshot().activeId,
   }))
-  assert(before.roots > 1, `前置：冷启动应是一屏多根（日记流），实际 ${before.roots}`)
+  assert(before.roots > 1, `前置：下滚后应是一屏多根（日记流），实际 ${before.roots}`)
 
   // 真鼠标：右点今天这一行的块标 → 视图… → 新建表格
   await page.locator('#editor .blk[data-depth="0"] [data-drag-for]').first().click({ button: 'right' })
@@ -22037,7 +22295,7 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   return '行外/行内空白双击都只选中那一行；正文双击不产生块选区；日期行上方双击落到首个内容块'
 })
 
-await check('T414 日记流先筛选再往下看：首帧装齐的天筛后仍在', async () => {
+await check('T414 日记流先筛选再往下看：筛后变短时补进更早的天，命中行出现', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(500)
@@ -22054,7 +22312,7 @@ await check('T414 日记流先筛选再往下看：首帧装齐的天筛后仍�
     })
 
   const before = await snap()
-  assert(before.dates.length === 6, `前置：日记流初始应一次装入 6 天，实际 ${JSON.stringify(before.dates)}`)
+  assert(before.dates.length === 1, `前置：重的一天已盖住视口，首帧只装今天，实际 ${JSON.stringify(before.dates)}`)
 
   // 打开漏斗，选一颗**页** chip：今天的行与更早一天都引用了它（种子里的「写作示范」）
   await page.locator('#center-filter').click()
@@ -22070,10 +22328,11 @@ await check('T414 日记流先筛选再往下看：首帧装齐的天筛后仍�
   })
   assert(picked, '前置：漏斗的「页」候选里应有被今天与更早一天共同引用的页')
 
-  // 筛后页面只剩几行：更早的天必须仍在窗口里，而不是等筛选后才分期冒出
-  await page.waitForTimeout(200)
+  // 筛后页面只剩几行：没有滚动条也要补进更早的天，命中行才出得来
+  await page.waitForTimeout(1200)
   const after = await snap()
-  assert(after.dates.length === before.dates.length, `筛后天集合不该变：${JSON.stringify(after.dates)}`)
+  assert(after.dates.length > before.dates.length, `筛后变短应补进更早的天：${JSON.stringify(after.dates)}`)
+  assert(new Set(after.dates).size === after.dates.length, `补进来的天不应重复：${JSON.stringify(after.dates)}`)
   assert(
     after.rows.some((t) => t.includes('reading notes') || t.includes('读书笔记')),
     `更早一天里那条命中行必须出现：${JSON.stringify(after.rows.slice(0, 8))}`,
@@ -22090,7 +22349,7 @@ await check('T414 日记流先筛选再往下看：首帧装齐的天筛后仍�
   assert(cleared.dates.length >= after.dates.length, '清掉筛选不该把已装载的更早天丢回去')
 
   await ctx.close()
-  return `首帧 ${before.dates.length} 天装齐，筛后不分期冒出（${after.rows.length} 行）；清筛后行回来`
+  return `首帧 ${before.dates.length} 天铺满视口；筛后补到 ${after.dates.length} 天并出现命中行（${after.rows.length} 行）；清筛后行回来`
 })
 
 await check('T413 折叠把光标所在行藏起来：光标回收进可见可写行，块选区收窄到可见行', async () => {
@@ -23538,13 +23797,13 @@ await check('T175 键盘焦点处处可见：按钮亮 accent 环、菜单搜索
   })
   assert(inputLine === accent, `搜索框聚焦应亮 accent 分隔线：${inputLine} ≠ accent ${accent}`)
   await page.keyboard.press('Escape')
-  // ② 键盘落点必须有可见环：焦点交还编辑器后 blur 出来，再按 Tab——
+  // ② 键盘落点必须有可见环：先落到一颗已知按钮，再按 Tab 移到下一颗——
   //    **键盘移动焦点的那一下**才触发 :focus-visible（鼠标点击与 focus() 都不触发）。
-  //    ⚠️ 三条不能走的路（都实测过）：从日历格走（点格子＝「去那天写」，焦点被交给
-  //    编辑器）；在编辑器里 Tab（缩进绑定接管）；在命令面板里 Tab（移动高亮行接管）。
-  await page.evaluate(async () => {
-    document.activeElement?.blur?.()
-    await new Promise((r) => setTimeout(r, 120))
+  //    ⚠️ 不能从编辑器 blur 后直接 Tab：contenteditable 自己是一个 tab 停靠点，
+  //    顺序焦点起点还停在编辑器上，Tab 会又进去（缩进绑定接管）；
+  //    也不从日历格／命令面板里 Tab（那两处各有自己的焦点语义）。
+  await page.evaluate(() => {
+    document.getElementById('dock-left-collapse')?.focus()
   })
   await page.keyboard.press('Tab')
   const ring = await page.evaluate(() => {
@@ -28235,6 +28494,71 @@ await check('T204 tab：新建/切换/关闭；每个 tab 各自的位置与历�
   return `2→3→2 tab；切回恢复 ${saved.scrollTop}px 与光标；每 tab 历史独立`
 })
 
+await check('T535 单块页切 tab 回来光标仍在块中（focus 的 selectionchange 回声不许覆盖模型选区）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  // zoom 进一个叶子块 ⇒ 这一屏只有一行：没有后续落点能把被覆盖的光标盖回去，
+  // 正是 focus() 自动光标被 syncSel 读回的那条路径显形的地方（多块页看不见）。
+  const leaf = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const b = window.__qua.blocks().find((x) => {
+      if (!x.text || x.text.length < 8) return false
+      const f = ed.store.find(x.id)
+      return f && (!f.children || f.children.length === 0)
+    })
+    return b?.id ?? ''
+  })
+  assert(leaf, `前置：库里要有一个可写且够长的叶子块：${leaf}`)
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), leaf)
+  await page.waitForTimeout(300)
+  const rows = await page.evaluate(() => window.__qua.__editor.rows().length)
+  assert(rows === 1, `前置：zoom 后正文只剩这一块：${rows}`)
+  await page.evaluate((id) => window.__qua.focusBlock(id, 2), leaf)
+  await page.waitForTimeout(150)
+
+  const read = () =>
+    page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const s = window.getSelection()
+      const tx = s?.anchorNode ? (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement)?.closest('.tx') : null
+      return {
+        aBlock: ed.sel?.aBlock ?? null,
+        aOff: ed.sel?.aOff ?? null,
+        domOff: tx ? ed.offsetIn(tx, s.anchorNode, s.anchorOffset) : null,
+      }
+    })
+  const before = await read()
+  assert(before.aOff === 2 && before.domOff === 2, `前置：光标在块中第 2 格：${JSON.stringify(before)}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.tab/new', {}))
+  await page.waitForTimeout(400)
+  await page.locator('#center-tabs .center-tab').first().click()
+  await page.waitForTimeout(400)
+  const after = await read()
+  assert(
+    after.aBlock === leaf && after.aOff === 2 && after.domOff === 2,
+    `切回单块页光标应仍在块中第 2 格（模型与 DOM 都是 2，不是块首 0）：${JSON.stringify({ before, after })}`,
+  )
+
+  // 闸只挡投影那一段同步窗口：随后真人的 keystroke 必须穿透，落在恢复的那一格。
+  await page.keyboard.type('Z')
+  await page.waitForTimeout(200)
+  const typed = await page.evaluate((id) => {
+    const s = window.getSelection()
+    const tx = (s?.anchorNode?.nodeType === 1 ? s.anchorNode : s?.anchorNode?.parentElement)?.closest('.tx')
+    return {
+      text: window.__qua.__editor.store.find(id)?.content.map((r) => r.v ?? '').join('') ?? '',
+      aOff: window.__qua.__editor.sel?.aOff ?? null,
+      domOff: tx ? window.__qua.__editor.offsetIn(tx, s.anchorNode, s.anchorOffset) : null,
+    }
+  }, leaf)
+  assert(typed.text.slice(2, 3) === 'Z', `打字应落在恢复的第 2 格（闸没吞掉真人手势）：${JSON.stringify(typed)}`)
+
+  await ctx.close()
+  return `单块页切 tab 回来：模型 aOff=2、DOM 光标=2；随后打字落回第 2 格`
+})
+
 await check('T395 挂载区：离开块再回来仍停在原栏（会话内复用同一台，不重建）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -29215,11 +29539,13 @@ await check('T215 Shift+点日历／查询各看法的打开入口 ⇒ 右槽窗
   assert(blankDate !== '', '前置：日历应有空白天可点')
   await shiftOpen(`.dock-card[data-card-id="calendar"] .cal-cell[data-date="${blankDate}"]`, '日历（空白天）')
   const wrote = await page.evaluate(
-    (date) =>
-      document.querySelector(`.dock-card[data-card-id="calendar"] .cal-cell[data-date="${date}"]`)?.dataset.written === '1',
+    (date) => ({
+      exists: Boolean(window.__qua.__editor.store.blocks.find((b) => b.props?._date === date)),
+      written: document.querySelector(`.dock-card[data-card-id="calendar"] .cal-cell[data-date="${date}"]`)?.dataset.written === '1',
+    }),
     blankDate,
   )
-  assert(wrote, `空白天 ${blankDate} 的 Shift+点应物化那一天（日历出现内容点），而不是静默失败`)
+  assert(wrote.exists && !wrote.written, `空白天 ${blankDate} 的 Shift+点应物化那一天但不点亮「写过」圆点：${JSON.stringify(wrote)}`)
 
   // ③ 查询结果的四种非大纲看法：同一份 `openBlock(id, place)`
   const qid = await openSeedQuery(page)
@@ -29293,6 +29619,28 @@ await check('T220 建查询块的缺省落点＝**光标所在块**（日记流�
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(300)
+  if ((await page.evaluate(() => window.__qua.__editor.doc.roots.filter((b) => b.props?._date).length)) < 2) {
+    const y = await page.evaluate(() => {
+      const d = new Date()
+      d.setDate(d.getDate() - 1)
+      const p = (n) => String(n).padStart(2, '0')
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+    })
+    await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), y)
+    await page.waitForTimeout(250)
+    await page.evaluate(() => window.__qua.focus())
+    await page.keyboard.type('昨天一行，给日记流凑出第二个根')
+    await page.waitForTimeout(250)
+    await page.evaluate(() => window.__qua.invoke('core.journal/today', {}))
+    await page.waitForTimeout(350)
+    for (let i = 0; i < 4 && (await page.evaluate(() => window.__qua.__editor.doc.roots.filter((b) => b.props?._date).length)) < 2; i++) {
+      await page.evaluate(() => {
+        const s = document.getElementById('scroll')
+        s.scrollTop = s.scrollHeight
+      })
+      await page.waitForTimeout(300)
+    }
+  }
 
   /*
    * 日记流一屏多根：`activeId` 是**第一天的段头**，而光标在最后一天。
@@ -31202,9 +31550,9 @@ await check('T253 搜索的落点：⇧+↵ 右槽窗口打开命中并关浮层
   await page.locator('#dock-right-add').click()
   await page.waitForTimeout(120)
   // 行的挑选在 mousedown（pickActive），locator.click 会派发完整序列
-  const picked = await page.locator('.layer .layer-item[data-id="core.search/open"]').count()
+  const picked = await page.locator('.layer .layer-item[data-id="cmd/core.search/open"]').count()
   assert(picked === 1, '画廊里应有 core.search/open 那一行')
-  await page.locator('.layer .layer-item[data-id="core.search/open"]').click()
+  await page.locator('.layer .layer-item[data-id="cmd/core.search/open"]').click()
   await page.waitForTimeout(150)
   const tiled = await page.evaluate(
     () => [...document.querySelectorAll('#dock-right-stack > .dock-tile')].map((el) => el.dataset.cardId),
@@ -34070,14 +34418,14 @@ await check(
  *
  * 钉的是整条接线：
  *   · 斜杠菜单里有「日期」，选中后弹的是**日历选择器**（月网格浮层，不是菜单）；
- *   · 点未来某天 ⇒ 插入一枚 ref run，目标**已物化**（state=resolved——引用日期
- *     不留 dangling 给用户修）；
+ *   · 点未来某天 ⇒ 插入一枚 ref run，目标**未物化**（`date` 兜底，state=pending）；
+ *     打开那天才建空天壳、点落笔位才物化（T536／T537）；
  *   · 显示名是**日期投影**（journalDateLabel 现算，不是插数据时刻的名字快照）。
  * 「日记流不展示未来」由单测钉（feed.test.ts）——UI 上复现流顶出现未来天要先翻日，
  * 单测更准。
  */
 await check(
-  'T274 斜杠「日期」→ 日历选未来某天 → 插入已解析的日期引用（物化那天）',
+  'T274 斜杠「日期」→ 日历选未来某天 → 插入待物化的日期引用（不建天）',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -34126,7 +34474,12 @@ await check(
     }, future)
     const ref = atom.hits.find((a) => a.label.replace(/\s/g, '') === atom.want.replace(/\s/g, ''))
     assert(Boolean(ref), `应插入显示为日期投影的引用（期望「${atom.want}」，实际 ${JSON.stringify(atom.hits.map((a) => a.label))}）`)
-    assert(ref.state === 'resolved', `引用日期的目标应已物化（resolved），实际 ${ref.state}`)
+    assert(ref.state === 'pending', `日期引用目标未物化时应是 pending，实际 ${ref.state}`)
+    const materialized = await page.evaluate(
+      (d) => Boolean(window.__qua.__editor.store.blocks.find((b) => b.props?._date === d)),
+      future,
+    )
+    assert(!materialized, '插入日期引用不应顺手物化那一天')
 
     /**
      * **⌫ 删除接管**：插入后的光标位（块尾原子与 `<br>` 之间）是 Chrome 的不稳定
@@ -34150,7 +34503,7 @@ await check(
     assert(JSON.stringify(retyped) === '["text"]', `删除后行应还能打字（行没有坏），实际 ${JSON.stringify(retyped)}`)
 
     await ctx.close()
-    return `选了 ${future}：引用显示「${ref.label}」、目标已物化；⌫ 摘引用后行完好可续打`
+    return `选了 ${future}：引用显示「${ref.label}」、目标未物化（pending）；⌫ 摘引用后行完好可续打`
   },
 )
 
@@ -34709,6 +35062,16 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
 
+  // 默认左槽只留两颗命令（其余窗口级命令住顶栏入口条）；本用例要五颗叶子来验建盘/收齐/排序，
+  // 先用「添加卡片」把三颗命令补进来（与用户手动加回同一条路径）。
+  for (const label of ['回到今日', '命令面板', '设置']) {
+    await page.click('#dock-left-add')
+    await page.waitForTimeout(120)
+    await page.keyboard.type(label)
+    await page.waitForTimeout(120)
+    await page.locator('.layer-item').first().click()
+    await page.waitForTimeout(150)
+  }
   const cards = () => page.evaluate(() => window.__qua.snapshot().dock.left.cards)
   // 演示库的左槽自带一只命名演示盘（种子 dock）；本用例自建的盘都插在小卡原位、
   // 排在演示盘之前 ⇒ DOM 里 `^="tray:"` 的**首匹配**恒是本用例自己的盘
@@ -34747,12 +35110,12 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   await page.waitForTimeout(150)
   await menuPick('收进新收纳盘')
   let now = await cards()
-  assert(now[0] === 'cmd:core.journal/today' && typeof now[1] === 'object' && typeof now[1].tray === 'string',
+  assert(typeof now[0] === 'object' && typeof now[0].tray === 'string',
     `盘应插在被收那颗小卡的原位：${JSON.stringify(now)}`)
-  assert(JSON.stringify(now[1].cards) === JSON.stringify(['cmd:core.page/new']), `建盘时成员就是那一颗：${JSON.stringify(now[1])}`)
+  assert(JSON.stringify(now[0].cards) === JSON.stringify(['cmd:core.page/new']), `建盘时成员就是那一颗：${JSON.stringify(now[0])}`)
   // 本用例的盘按捕获到的 key 精确认——左槽还有一只种子演示盘，`^="tray:"` 会匹配两只
   // （快照里 tray 字段存的就是完整 key `tray:<id>`，与 DOM 的 data-card-id 同一串）
-  const trayKey = now[1].tray
+  const trayKey = now[0].tray
   const trayOf = (list) => list.find((e) => typeof e === 'object' && e.tray === trayKey)
   trayCard = page.locator(`#dock-left-stack > .dock-card[data-card-id="${trayKey}"]`)
   assert((await trayCard.count()) === 1, '左槽应画出这只盘卡')
@@ -34764,20 +35127,20 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   await menuPick('把其余小卡收进来')
   now = await cards()
   const tray1 = trayOf(now)
-  assert(JSON.stringify(tray1.cards) === JSON.stringify(['cmd:core.page/new', 'cmd:core.journal/today', 'cmd:core.command-palette/show', 'cmd:core.journal/prev', 'cmd:core.settings/open']),
+  assert(JSON.stringify(tray1.cards) === JSON.stringify(['cmd:core.page/new', 'cmd:core.journal/prev', 'cmd:core.journal/today', 'cmd:core.command-palette/show', 'cmd:core.settings/open']),
     `其余小卡应按原顺序追加进盘：${JSON.stringify(tray1)}`)
   assert(!now.some((e) => typeof e === 'string' && e.startsWith('cmd:')), `顶层不该再有裸排小卡：${JSON.stringify(now)}`)
 
   // ③ 盘内排序：拖「前一天」到「回到今日」之前——与裸排同一条规则、同一份 cardDrop
   const reorder = await dragTo({
-    tileSel: '.dock-tray-body > .dock-tile[data-card-id="cmd:core.journal/prev"]',
+    tileSel: '.dock-tray-body > .dock-tile[data-card-id="cmd:core.command-palette/show"]',
     containerSel: `${traySel} .dock-tray-body`,
-    anchorSel: '.dock-tray-body > .dock-tile[data-card-id="cmd:core.journal/today"]',
+    anchorSel: '.dock-tray-body > .dock-tile[data-card-id="cmd:core.journal/prev"]',
     edge: 'before',
   })
   assert(reorder?.hot === true, `盘内拖动应出现落点：${JSON.stringify(reorder)}`)
   now = await cards()
-  assert(JSON.stringify(trayOf(now).cards) === JSON.stringify(['cmd:core.page/new', 'cmd:core.journal/prev', 'cmd:core.journal/today', 'cmd:core.command-palette/show', 'cmd:core.settings/open']),
+  assert(JSON.stringify(trayOf(now).cards) === JSON.stringify(['cmd:core.page/new', 'cmd:core.command-palette/show', 'cmd:core.journal/prev', 'cmd:core.journal/today', 'cmd:core.settings/open']),
     `盘内排序应落盘：${JSON.stringify(trayOf(now))}`)
 
   // ④ 盘头＝收进去：加一颗快捷小卡，拖到盘头 ⇒ 追加到盘末（落点决定容器）
@@ -34944,27 +35307,28 @@ await check('T279 回到今日：未来天不占日记流窗口（先剔未来�
       }
     })
 
-  const tile = '#dock-left-stack > .dock-tile[data-card-id="cmd:core.journal/today"] .dock-tile-main'
+  const tile = '#topbar-pins .pin-btn[data-pin-id="cmd:core.journal/today"]'
   const afterTile = await (async () => {
     await page.locator(tile).click()
     await page.waitForTimeout(250)
     return read()
   })()
   const checkFeed = (r, tag) => {
-    assert(r.dates.length >= 3 && r.dates.length <= 30, `${tag}首屏应一次装到窗口上限，实得 ${JSON.stringify(r.dates)}`)
+    assert(r.dates.length >= 1, `${tag}首屏至少要装进今天（不能是空白页），实得 ${JSON.stringify(r.dates)}`)
+    assert(r.dates[0] === r.today, `${tag}首段应是今天：${JSON.stringify(r.dates)}／今天 ${r.today}`)
     assert(r.dates.every((d) => d !== '' && d <= r.today), `${tag}日记流不该露出未来天：${JSON.stringify(r.dates)}／今天 ${r.today}`)
     assert(future.every((d) => !r.dates.includes(d)), `${tag}物化出来的未来天不该进流：${JSON.stringify(r.dates)}`)
     assert(r.rows > 0, `${tag}装载根非空，正文就必须有行（不能是空白页）`)
   }
   checkFeed(afterTile, '点「回到今日」小卡：')
 
-  // 左槽「今日」入口是另一条装载路径，也必须共用同一处窗口判据
+  // 另一条装载路径（打开对象页）也必须共用同一处窗口判据
   await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), afterTile.activeId)
   await page.waitForTimeout(250)
-  checkFeed(await read(), '左槽今日入口：')
+  checkFeed(await read(), '页面重开入口：')
 
   await ctx.close()
-  return `未来三天物化后，两条入口仍装 ${afterTile.dates.length} 段、均不晚于 ${afterTile.today}；正文 ${afterTile.rows} 行`
+  return `未来三天物化后，两条入口仍装 ${afterTile.dates.length} 段、首段是今天且均不晚于 ${afterTile.today}；正文 ${afterTile.rows} 行`
 })
 
 /* ---------------------------------------------------------------- T280 */
@@ -35577,10 +35941,10 @@ await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当�
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
 
-  // ① 「+」和别的顶栏图标同一套几何/hover：共用 .topbar-btn，不再是一颗 18px 的小件
+  // ① 「+」和顶栏入口图标同一套几何/hover：共用 .topbar-btn，不再是一颗 18px 的小件
   const geom = await page.evaluate(() => {
     const add = document.getElementById('center-tab-add')
-    const other = document.getElementById('topbar-search')
+    const other = document.querySelector('#topbar-pins .pin-btn')
     const a = add.getBoundingClientRect()
     const b = other.getBoundingClientRect()
     return {
@@ -38698,7 +39062,8 @@ await check('T407 引用数徽标：页宿主的 hover 与点击都落在反链�
  *
  * 钉：① 打开零写入（op 数不变）、零焦点变化、不叠 tooltip，路径行在场，预览行与中心行同一份文本；
  * ② 点进去可编辑（同一个 store、中心同行跟变）、⌘Z 在浮面栈回退；根退格不软删、子块照常增；
- * ③ Esc 收起后焦点回来源编辑器且打字落得进去；④ 同目标换锚点不重建（宿主节点同一）、
+ * ③ Esc 收起后焦点回来源编辑器且打字落得进去，再 hover 同一引用还能重开；
+ * ④ 同目标换锚点不重建（宿主节点同一）、
  * 异目标同一浮面换内容；⑤ 焦点 pin 后不跟随新链接；⑥ 块标 hover 不弹预览（tip 照旧）；
  * ⑦ 浮面内链接不弹第二层、点击导航；⑧ 悬空目标给失败态（说明＋打开）不画空行；
  * ⑨ 日历块项带 data-ref-to 可预览且上下文行是时间段。
@@ -38849,6 +39214,16 @@ await check('T439 块链接悬浮预览：hover→可编辑块面（零写入/�
     srcBefore !== null && srcAfter !== null && srcAfter.length === srcBefore.length + 1 && srcAfter.includes('Q'),
     `关浮面后打的字应回来源行：${JSON.stringify({ srcBefore, srcAfter })}`,
   )
+
+  // ③b 点进浮面再 Esc 后重新 hover 同一枚引用必须还能开。曾因 editor 槽回落抛错，
+  //     dismissed 状态机卡在 pinned=true —— 焦点归还正常、字也落得进，但预览从此永不弹。
+  await page.mouse.move(5, 5)
+  await page.waitForTimeout(300)
+  await atom(setup.a, setup.target).hover()
+  await page.waitForSelector('.surface.block-peek', { timeout: 2000 })
+  assert((await page.locator('.surface.block-peek').count()) === 1, '点进浮面再 Esc 后，重新 hover 同一引用必须能再开')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
 
   // ④ 同目标换锚点：宿主节点同一、不重建（同一行的两枚原子：浮面在行下方，不盖本行）
   const atomE = (to, n) => page.locator(`#editor .blk[data-block-id="${setup.e}"] [data-ref-to="${to}"]`).nth(n)
@@ -42149,7 +42524,8 @@ await check('T334 挂载区切栏不动滚动位：长栏⇄长栏 scrollTop 分
       new Promise((res) => {
         const s = document.getElementById('scroll')
         const strip = document.querySelector('#editor .mount-tabs')
-        s.scrollTop += strip.getBoundingClientRect().top - 40
+        // 中心列抬头占住滚动容器上方 28px：把页签滚到视口内（滚动容器顶 + 20），别落在抬头底下
+        s.scrollTop += strip.getBoundingClientRect().top - (s.getBoundingClientRect().top + 20)
         setTimeout(() => {
           const rows = document.querySelectorAll('#editor .mount .queryview-editor .blk, #editor .mount .mount-editor .blk').length
           res({ top: s.scrollTop, sh: s.scrollHeight, ch: s.clientHeight, rows })
@@ -50408,7 +50784,8 @@ await check('T515 别名编辑：抽屉 Enter 加名当场可见；行内改名�
  *
  * 实测报告过一次：「添加说明」点下去没有可见效果——提示一消失，只剩一根 1px 光标
  * （甚至画不出来），看起来什么都没发生。这里钉四件：悬停有提示、聚焦有软底编辑格、
- * 打的字真的进模型（不是只改 DOM）、Enter 是在下方新建一行而不是把线拆成两条。
+ * 焦点在场时两段线本身亮主题色（不另加整行外框）、打的字真的进模型（不是只改 DOM）、
+ * Enter 是在下方新建一行而不是把线拆成两条。
  * 另钉命中分区：点线段＝选中整块（第一下）、再点＝进备注编辑；点说明文字本身就地落光标。
  */
 await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字进模型；Enter 在下方新建', async () => {
@@ -50443,7 +50820,13 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
     page.evaluate((id) => {
       const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
       const a = blk?.querySelector('.tx-caret-anchor')
+      const tx = blk?.querySelector(':scope > .tx')
       const ed = window.__qua.__editor
+      const probe = document.createElement('span')
+      probe.style.backgroundColor = 'var(--ui-accent)'
+      document.body.appendChild(probe)
+      const accent = getComputedStyle(probe).backgroundColor
+      probe.remove()
       return {
         empty: blk?.dataset.dividerEmpty ?? null,
         caret: blk?.dataset.caret ?? null,
@@ -50453,7 +50836,10 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
         hintAttr: a?.dataset.dividerHint ?? null,
         hintContent: a ? getComputedStyle(a, '::after').content : null,
         hintBg: a ? getComputedStyle(a).backgroundColor : null,
-        text: blk?.querySelector(':scope > .tx')?.textContent ?? null,
+        lineBeforeBg: tx ? getComputedStyle(tx, '::before').backgroundColor : null,
+        lineAfterBg: tx ? getComputedStyle(tx, '::after').backgroundColor : null,
+        accent,
+        text: tx?.textContent ?? null,
         caretBlock: ed.sel?.aBlock ?? null,
         modelText: (ed.store.find(id)?.content ?? [])
           .filter((r) => r.t === 'text')
@@ -50467,6 +50853,8 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   assert(s.empty === '1', `空线要标出空态：${JSON.stringify(s)}`)
   assert(s.dot === '0', `空线的块标默认不可见：${JSON.stringify(s)}`)
   assert(s.hintContent === 'none', `静止不显示提示（空线就是一条线）：${JSON.stringify(s)}`)
+  const restLine = s.lineBeforeBg
+  assert(restLine && restLine !== s.accent && s.lineAfterBg === restLine, `静息两段线应是中性描边色而不是主题色：${JSON.stringify(s)}`)
 
   // 悬停：提示出现（不是常驻）
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -50488,6 +50876,10 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   assert(s.caret === '1' && s.caretBlock === made.id && s.blocksel === null, `再点应进编辑、退出块选中：${JSON.stringify(s)}`)
   assert(s.hintBg !== 'rgba(0, 0, 0, 0)', `聚焦要给一个看得见的编辑格（只靠 1px 光标不够）：${JSON.stringify(s)}`)
   assert(s.hintContent !== 'none', `聚焦时提示保留成占位（光标在它前面）：${JSON.stringify(s)}`)
+  assert(
+    s.lineBeforeBg === s.accent && s.lineAfterBg === s.accent,
+    `光标在场时两段线本身应亮主题色（边缘高亮，不另加整行外框）：${JSON.stringify(s)}`,
+  )
 
   // 打字：进模型、空态标记撤掉；块标静止点恒藏（有无说明同一画法）
   await page.keyboard.type('第二部分')
@@ -50496,6 +50888,10 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   assert(s.modelText === '第二部分', `打的字要进模型：${JSON.stringify(s)}`)
   assert(s.empty === null, `有说明后不再是空线：${JSON.stringify(s)}`)
   assert(s.dot === '0', `有说明也不挂静止块标：${JSON.stringify(s)}`)
+  assert(
+    s.lineBeforeBg === s.accent && s.lineAfterBg === s.accent,
+    `有说明进入编辑时两段线仍保持主题色高亮：${JSON.stringify(s)}`,
+  )
   // 悬停块标槽：grip 仍浮出（拖动/菜单入口不因藏点消失）
   const markerBox = await page.locator(`${row} .marker`).boundingBox()
   assert(markerBox, '前置：块标槽量得到')
@@ -51994,6 +52390,995 @@ await check('T531 拖拽预览：透明系统拖影、多块叠卡聚合动画�
 
   await ctx.close()
   return '拖拽预览：透明系统拖影、三卡叠层与 +2、起手聚拢动画、跟手位移、结束后清空；reduced-motion 保留叠卡去动画；单块单卡'
+})
+
+/**
+ * **T532：层级按「先看预览、再做动作」分派。**
+ *
+ * 普通菜单 z60 先开、随后 hover 块链接带出预览浮面 z61 ⇒ 预览必须压在菜单之上；
+ * 反过来：预览浮面活着时开的菜单要被抬到宿主档 z71，不能被浮面盖住（T307 同一判据）。
+ * 判据用真实命中体：两块矩形交集中心 `elementFromPoint` 必须命中浮面，不只比 computed z。
+ */
+await check('T532 层级：先开右键菜单再 hover 块链接，预览浮面压在菜单之上；浮面活着时新开菜单抬到宿主档', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  const setup = await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props) => ({
+      id,
+      content: [{ t: 'text', v: text }],
+      children: [],
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const pageBlock = mk('T532-page', 'T532页', { _aliases: ['T532页'], _lists: ['page'] })
+    const other = mk('T532-other', '右键这里开菜单')
+    const target = mk('T532-target', 'T532目标')
+    const src = mk('T532-src', '来源 ')
+    src.content.push({ id: 'T532-ref', t: 'ref', to: 'T532-target', label: '目标' })
+    pageBlock.children.push(other, src, target)
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(pageBlock)
+    })
+    return { page: pageBlock.id, other: other.id, src: src.id, target: target.id }
+  })
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), setup.page)
+  await page.waitForTimeout(450)
+
+  const geo = await page.evaluate(({ other, src, target }) => {
+    const tx = document.querySelector(`#editor .blk[data-block-id="${other}"] .tx`)?.getBoundingClientRect()
+    const ref = document
+      .querySelector(`#editor .blk[data-block-id="${src}"] [data-ref-to="${target}"]`)
+      ?.getBoundingClientRect()
+    return tx && ref ? { tx: { l: tx.left, r: tx.right, y: tx.top + tx.height / 2 }, ref: { l: ref.left, r: ref.right } } : null
+  }, setup)
+  assert(geo, '前置：右键块与来源引用行都应可见')
+  // 右键点落在引用右侧：菜单向右下展开，不盖住要 hover 的引用；预览向下展开后与菜单相交
+  const menuX = Math.min(Math.max(geo.ref.l + 140, geo.tx.l + 20), geo.tx.r - 20)
+  await page.mouse.click(menuX, geo.tx.y, { button: 'right' })
+  await page.waitForSelector('.layer .layer-item', { timeout: 3000 })
+
+  await page.locator(`#editor .blk[data-block-id="${setup.src}"] [data-ref-to="${setup.target}"]`).hover()
+  await page.waitForSelector('.surface.block-peek', { timeout: 3000 })
+  await page.waitForTimeout(350)
+
+  const layered = await page.evaluate(() => {
+    const layer = document.querySelector('.layer')
+    const surface = document.querySelector('.surface.block-peek')
+    if (!layer || !surface) return null
+    const z = (el) => Number.parseInt(getComputedStyle(el).zIndex, 10)
+    const a = layer.getBoundingClientRect()
+    const b = surface.getBoundingClientRect()
+    const x0 = Math.max(a.left, b.left)
+    const y0 = Math.max(a.top, b.top)
+    const x1 = Math.min(a.right, b.right)
+    const y1 = Math.min(a.bottom, b.bottom)
+    const overlap = x1 > x0 + 2 && y1 > y0 + 2
+    const hit = overlap ? document.elementFromPoint((x0 + x1) / 2, (y0 + y1) / 2) : null
+    return {
+      zLayer: z(layer),
+      zSurface: z(surface),
+      overHost: layer.classList.contains('layer-over-host'),
+      overlap,
+      hit: hit?.closest?.('.surface.block-peek') ? 'surface' : hit?.closest?.('.layer') ? 'layer' : hit?.className ?? null,
+    }
+  })
+  assert(layered, '前置：菜单与预览浮面应同时在场')
+  assert(layered.overlap, `前置：预览与菜单应有重叠区（否则命中断言恒真）：${JSON.stringify(layered)}`)
+  assert(layered.zSurface > layered.zLayer, `后开的 hover 预览必须高于先开的普通菜单：${JSON.stringify(layered)}`)
+  assert(!layered.overHost && layered.hit === 'surface', `重叠处应命中预览浮面而不是菜单：${JSON.stringify(layered)}`)
+
+  await page.mouse.move(8, 8)
+  await page.waitForTimeout(450)
+  await ctx.close()
+  return '先开菜单（60）后 hover 链接：预览 61 压住菜单，重叠中心命中浮面；浮面活着时开的菜单走宿主档（T307 复验）'
+})
+
+/**
+ * **T533：分割线长说明换行后两段线仍可见。**
+ *
+ * 修前实测：220 字说明让匿名文字格的 max-content 撑爆容器，`::before/::after`
+ * （baseline `flex:1 1 0`）没有正自由空间可 grow、被压成 0px，只剩两行字。
+ * 判据：说明确实折行、两段线 computed 宽度仍有保底、文字不压进线的保留位。
+ */
+await check('T533 分割线长说明换行后两段线仍可见（不被正文压成 0 宽）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props) => ({
+      id,
+      content: [{ t: 'text', v: text }],
+      children: [],
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const pageBlock = mk('T533-page', 'T533页', { _aliases: ['T533页'], _lists: ['page'] })
+    const divider = mk('T533-div', '1'.repeat(220), { _type: 'core/divider' })
+    const after = mk('T533-after', '下线')
+    pageBlock.children.push(divider, after)
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(pageBlock)
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T533-page' }))
+  await page.waitForTimeout(450)
+
+  const measured = await page.evaluate(() => {
+    const tx = document.querySelector('.blk[data-block-id="T533-div"] > .tx')
+    if (!tx) return null
+    const box = tx.getBoundingClientRect()
+    const before = getComputedStyle(tx, '::before')
+    const after = getComputedStyle(tx, '::after')
+    const range = document.createRange()
+    range.selectNodeContents(tx)
+    const rects = [...range.getClientRects()].map((r) => ({
+      left: r.left,
+      right: r.right,
+      top: Math.round(r.top),
+    }))
+    return {
+      lines: new Set(rects.map((r) => r.top)).size,
+      beforeW: parseFloat(before.width),
+      afterW: parseFloat(after.width),
+      beforeH: parseFloat(before.height),
+      afterH: parseFloat(after.height),
+      beforeBg: before.backgroundColor,
+      afterBg: after.backgroundColor,
+      txL: box.left,
+      txR: box.right,
+      textMinL: Math.min(...rects.map((r) => r.left)),
+      textMaxR: Math.max(...rects.map((r) => r.right)),
+    }
+  })
+  assert(measured, '前置：长说明分割线行应可见')
+  assert(measured.lines >= 2, `前置：220 字说明应折行：${JSON.stringify(measured)}`)
+  assert(
+    measured.beforeW >= 23 && measured.afterW >= 23,
+    `说明换行后两段线仍要有保底宽度：${JSON.stringify(measured)}`,
+  )
+  assert(
+    measured.beforeH > 0 && measured.afterH > 0 && measured.beforeBg !== 'rgba(0, 0, 0, 0)' && measured.afterBg !== 'rgba(0, 0, 0, 0)',
+    `两段线要有线高与非透明底色：${JSON.stringify(measured)}`,
+  )
+  assert(
+    measured.textMinL >= measured.txL + measured.beforeW && measured.textMaxR <= measured.txR - measured.afterW,
+    `正文必须收进两段线之间，不压进线的保留位：${JSON.stringify(measured)}`,
+  )
+
+  await ctx.close()
+  return '220 字说明折成多行时，左右两段线仍各保底 24px 可见且不与正文重叠'
+})
+
+/**
+ * **T534：选区拖拽穿过块下属性行。**
+ *
+ * 修前实测：选区薄片只盖 `.tx`，指针落在块下属性行上时——
+ * ①块选区态 mousedown 被属性行编辑岛拦下，一次 `dragstart` 都没有；
+ * ②跨块文字选区态浏览器改起原生文本拖（text/html），把字拖走而不是整组搬块。
+ * 判据：薄片几何并进属性行；多选块与跨块文字两种选区从属性行起拖都按整组搬；
+ * 普通点击属性仍转发给底下控件开属性面板（薄片不吞点击）。
+ */
+await check('T534 选区从块下属性行起拖仍搬整组；属性点击照常开面板', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  const fx = await page.evaluate(() => {
+    const inv = (name, args = {}) => window.__qua.invoke(name, args)
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const a = ed.insert.insertBlockAfter(rootId, 'PROPDND-A')
+    const b = ed.insert.insertBlockAfter(a, 'PROPDND-B')
+    const c = ed.insert.insertBlockAfter(b, 'PROPDND-C')
+    const d = ed.insert.insertBlockAfter(c, 'PROPDND-D')
+    inv('core.tags/add', { blockId: b, name: '块下拖拽探针' })
+    const tag = ed.store.blocks.find((bl) => (bl.props?._aliases ?? []).includes('块下拖拽探针'))
+    if (!tag) throw new Error('前置：标签块没建出来')
+    inv('core.props/create-def', { blockId: tag.id, label: '作者', kind: 'text', target: 'declared' })
+    const author = ed.store.blocks.find(
+      (bl) => bl.props?._kind === 'text' && bl.content.some((r) => r.t === 'text' && r.v === '作者'),
+    )
+    if (!author) throw new Error('前置：属性定义没建出来')
+    inv('core.props/set-value', { blockId: b, propId: author.id, value: '行下值' })
+    return { a, b, c, d }
+  })
+  assert(fx.a && fx.b && fx.c && fx.d, `前置：四块应建出来：${JSON.stringify(fx)}`)
+  await page.waitForTimeout(450)
+
+  const initial = ['PROPDND-A', 'PROPDND-B', 'PROPDND-C', 'PROPDND-D']
+  const order = () =>
+    page.evaluate(() =>
+      window.__qua
+        .blocks()
+        .filter((b) => typeof b.text === 'string' && b.text.startsWith('PROPDND-'))
+        .map((b) => b.text),
+    )
+  assert(JSON.stringify(await order()) === JSON.stringify(initial), `前置：四块应按 A..D 排列：${JSON.stringify(await order())}`)
+  const hasProps = await page.evaluate((b) => {
+    const line = document.querySelector(`.blk[data-block-id="${b}"] > .blk-props-line`)
+    return Boolean(line && (line.textContent ?? '').includes('行下值'))
+  }, fx.b)
+  assert(hasProps, '前置：B 的块下属性行应显示「行下值」')
+
+  const gutter = (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"]`).getBoundingClientRect()
+      return { x: r.left + 4, y: r.top + r.height / 2 }
+    }, id)
+  const txPoint = (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"] .tx`).getBoundingClientRect()
+      return { x: r.left + 2, y: r.top + r.height / 2 }
+    }, id)
+  const propPoint = (id) =>
+    page.evaluate((id) => {
+      const el = document.querySelector(`.blk[data-block-id="${id}"] > .blk-props-line .blk-prop-name`)
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    }, id)
+  const dropAfter = (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"] .tx`).getBoundingClientRect()
+      return { x: r.left + 40, y: r.top + r.height / 2 + 10 }
+    }, id)
+
+  // ① 多选块：先选 B..C，再砍 B 的属性行是否被薄片盖住并可从那里起拖
+  const [gb, gc] = await Promise.all([gutter(fx.b), gutter(fx.c)])
+  await page.mouse.move(gb.x, gb.y)
+  await page.mouse.down()
+  await page.mouse.move(gc.x, gc.y, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const bsel = await page.evaluate((b) => {
+    const row = document.querySelector(`.blk[data-block-id="${b}"]`)
+    const sheet = row?.querySelector(':scope > .blocksel-sheet')
+    const line = row?.querySelector(':scope > .blk-props-line')
+    if (!sheet || !line) return { missing: true }
+    const s = sheet.getBoundingClientRect()
+    const l = line.getBoundingClientRect()
+    return {
+      count: window.__qua.snapshot().blockSelectionCount,
+      covers: s.left <= l.left + 0.5 && s.right >= l.right - 0.5 && s.bottom >= l.bottom - 0.5,
+      selectable: getComputedStyle(sheet).userSelect,
+    }
+  }, fx.b)
+  assert(!bsel.missing && bsel.count === 2, `前置：B..C 应选中 2 块：${JSON.stringify(bsel)}`)
+  assert(bsel.covers, `选区薄片要盖住块下属性行（盒子并进属性行）：${JSON.stringify(bsel)}`)
+  assert(bsel.selectable === 'none', `选区薄片不吃 DOM 文本选区（按下不塌）：${JSON.stringify(bsel)}`)
+
+  const srcProp = await propPoint(fx.b)
+  const dstD = await dropAfter(fx.d)
+  assert(srcProp, '前置：B 的属性行应有可点项')
+  await page.mouse.move(srcProp.x, srcProp.y)
+  await page.mouse.down()
+  await page.mouse.move(dstD.x, dstD.y, { steps: 14 })
+  await page.mouse.up()
+  await page.waitForTimeout(300)
+  const moved1 = await order()
+  assert(
+    JSON.stringify(moved1) === JSON.stringify(['PROPDND-A', 'PROPDND-D', 'PROPDND-B', 'PROPDND-C']),
+    `从多选块的属性行起拖应搬整组 B..C 到 D 后：${JSON.stringify(moved1)}`,
+  )
+
+  // 普通点击属性（不是拖）仍转发给底下属性控件：打开面板、不搬块
+  const propAfterDrag = await propPoint(fx.b)
+  assert(propAfterDrag, '前置：搬完后 B 的属性行还在')
+  await page.mouse.click(propAfterDrag.x, propAfterDrag.y)
+  await page.waitForTimeout(300)
+  const clicked1 = await page.evaluate(() => ({
+    drawer: Boolean(document.querySelector('.drawer')),
+    order: window.__qua
+      .blocks()
+      .filter((b) => typeof b.text === 'string' && b.text.startsWith('PROPDND-'))
+      .map((b) => b.text),
+  }))
+  assert(clicked1.drawer && JSON.stringify(clicked1.order) === JSON.stringify(moved1), `属性行的普通点击应转发开面板、不搬动：${JSON.stringify(clicked1)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+
+  await page.evaluate(() => window.__qua.invoke('core.selection/clear'))
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(250)
+  assert(JSON.stringify(await order()) === JSON.stringify(initial), `一次 ⌘Z 应回原序：${JSON.stringify(await order())}`)
+
+  // ② 跨块文字选区：从 A 行首拖到 C 行首，再把 B 的属性行当拖源搬整组 A..C
+  const [pa, pc] = await Promise.all([txPoint(fx.a), txPoint(fx.c)])
+  await page.mouse.move(pa.x, pa.y)
+  await page.mouse.down()
+  await page.mouse.move(pc.x, pc.y, { steps: 12 })
+  await page.mouse.up()
+  await page.waitForTimeout(220)
+  const tsel = await page.evaluate((b) => {
+    const row = document.querySelector(`.blk[data-block-id="${b}"]`)
+    const sheet = row?.querySelector(':scope > .textsel-sheet')
+    const line = row?.querySelector(':scope > .blk-props-line')
+    const s = sheet?.getBoundingClientRect()
+    const l = line?.getBoundingClientRect()
+    return {
+      text: document.getSelection()?.toString() ?? '',
+      sheets: document.querySelectorAll('#editor .textsel-sheet').length,
+      covers: Boolean(sheet && line && s.left <= l.left + 0.5 && s.right >= l.right - 0.5 && s.bottom >= l.bottom - 0.5),
+    }
+  }, fx.b)
+  assert(tsel.text.includes('PROPDND-B') && tsel.sheets === 3, `前置：A→C 应得到跨三块文字选区：${JSON.stringify(tsel)}`)
+  assert(tsel.covers, `文字选区薄片也要盖住属性行：${JSON.stringify(tsel)}`)
+
+  const srcProp2 = await propPoint(fx.b)
+  const dstD2 = await dropAfter(fx.d)
+  assert(srcProp2, '前置：文字选区覆盖的 B 仍有属性行')
+  await page.mouse.move(srcProp2.x, srcProp2.y)
+  await page.mouse.down()
+  await page.mouse.move(dstD2.x, dstD2.y, { steps: 14 })
+  await page.mouse.up()
+  await page.waitForTimeout(350)
+  const moved2 = await order()
+  assert(
+    JSON.stringify(moved2) === JSON.stringify(['PROPDND-D', 'PROPDND-A', 'PROPDND-B', 'PROPDND-C']),
+    `从跨块文字选区的属性行起拖应搬整组 A..C 到 D 后（不拖走文字）：${JSON.stringify(moved2)}`,
+  )
+  const kept = await page.evaluate(() => ({
+    text: document.getSelection()?.toString() ?? '',
+    sheets: document.querySelectorAll('#editor .textsel-sheet').length,
+  }))
+  assert(kept.text.includes('PROPDND-B') && kept.sheets > 0, `搬完整组后文字选区应保留：${JSON.stringify(kept)}`)
+
+  // 文字选区态普通点击属性：仍转发开面板，不把选区当落光标吃掉
+  const propInText = await propPoint(fx.b)
+  assert(propInText, '前置：文字选区覆盖的 B 在搬完后仍有属性行')
+  await page.mouse.click(propInText.x, propInText.y)
+  await page.waitForTimeout(300)
+  const clicked2 = await page.evaluate(() => ({
+    drawer: Boolean(document.querySelector('.drawer')),
+    text: document.getSelection()?.toString() ?? '',
+  }))
+  assert(clicked2.drawer, `文字选区态点属性行仍应开面板：${JSON.stringify(clicked2)}`)
+
+  await ctx.close()
+  return '多选块/跨块文字选区薄片都盖到块下属性行：从属性行起拖整组落位、一次撤销、选区保留；普通点击属性仍转发开面板'
+})
+
+/**
+ * **T536：空天懒物化与 pending 日期引用。**
+ * 日期引用只落 id/date 不建天；hover 展示启动预览（日期头＋还没写＋引用来源＋写作入口，不写库）；
+ * 点开是只读日期头＋落笔位＋底部挂载区（反链照常列出引用它的块）；点落笔位才物化并可写。
+ */
+await check('T536 空天懒物化：未创建日期点开是空天壳、反链照常、pending 引用 hover 是启动预览，点落笔位才物化', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const opened = await page.evaluate(() => {
+    const q = window.__qua
+    const p = q.pages()[0]
+    q.invoke('core.page/open', { pageId: p.id })
+    return { pageId: p.id, title: p.title }
+  })
+  await page.waitForTimeout(300)
+  await page.evaluate(() => {
+    const q = window.__qua
+    const b = q.__editor.rows().find((r) => r.block.content?.some((x) => x.t === 'text') && !r.block.props?._embed)?.block
+    q.focusBlock(b.id, b.content.filter((x) => x.t === 'text').map((x) => x.v).join('').length)
+  })
+  await page.waitForTimeout(120)
+  const date = '2020-01-02'
+  await page.evaluate((d) => window.__qua.invoke('core.editor/insert-date-ref', { date: d }), date)
+  await page.waitForTimeout(250)
+
+  const before = await page.evaluate((d) => {
+    const q = window.__qua
+    const atom = [...document.querySelectorAll('#editor .atom[data-ref-date]')].find((e) => e.dataset.refDate === d)
+    return {
+      dayExists: Boolean(q.__editor.store.blocks.find((b) => b.props?._date === d)),
+      pending: atom?.dataset.refPending ?? '',
+      ops: q.lastOps().length,
+    }
+  }, date)
+  assert(!before.dayExists, '插入日期引用不应实例化当天块')
+  assert(before.pending === '1', `未物化日期的引用应标 pending：${JSON.stringify(before)}`)
+
+  const atom = page.locator(`#editor .atom[data-ref-date="${date}"]`).first()
+  await atom.hover()
+  await page.waitForTimeout(950)
+  const hovered = await page.evaluate((d) => {
+    const q = window.__qua
+    const peek = document.querySelector('.block-peek')
+    const pane = peek?.querySelector('.block-peek-block')
+    const atomEl = [...document.querySelectorAll('#editor .atom[data-ref-date]')].find((e) => e.dataset.refDate === d)
+    return {
+      peeks: document.querySelectorAll('.surface.block-peek').length,
+      lens: peek?.getAttribute('data-lens') ?? '',
+      date: peek?.querySelector('.block-peek-pending-date')?.textContent ?? '',
+      status: peek?.querySelector('.block-peek-pending-status')?.textContent ?? '',
+      tabs: [...(peek?.querySelectorAll('.mount-tab') ?? [])].map((e) => e.textContent ?? ''),
+      mountText: peek?.querySelector('.mount')?.textContent ?? '',
+      mountVisible: (() => {
+        const m = peek?.querySelector('.mount')
+        return m instanceof HTMLElement && !m.hidden && m.getBoundingClientRect().height > 0
+      })(),
+      body: peek?.textContent ?? '',
+      writeEntry: Boolean(peek?.querySelector('.block-peek-pending-write')),
+      paneHidden: pane ? pane.hasAttribute('hidden') : null,
+      editable: document.querySelectorAll('.block-peek-block [contenteditable="true"]').length,
+      tipAttr: atomEl?.dataset.tip ?? '',
+      dayExists: Boolean(q.__editor.store.blocks.find((b) => b.props?._date === d)),
+      ops: q.lastOps().length,
+    }
+  }, date)
+  assert(hovered.peeks === 1 && hovered.lens === 'pending', `未物化日期引用 hover 应弹启动预览：${JSON.stringify(hovered)}`)
+  assert(hovered.date !== '' && hovered.status.includes('还没写'), `pending 预览要有日期头与「还没写」状态：${JSON.stringify(hovered)}`)
+  assert(hovered.tabs.includes('反链') && hovered.tabs.length >= 2 && hovered.mountVisible, `pending 预览应露出可交互的底部查询面板：${JSON.stringify(hovered)}`)
+  assert(hovered.mountText.includes(opened.title), `pending 预览的反链栏应列出引用来源：${JSON.stringify(hovered)}`)
+  assert(!/加载不到|可能被删/.test(hovered.body), `pending 预览不该说块坏了：${JSON.stringify(hovered)}`)
+  assert(hovered.writeEntry, `pending 预览应提供可点击的写作入口：${JSON.stringify(hovered)}`)
+  assert(hovered.paneHidden === true && hovered.editable === 0, `pending 预览 hover 本身不挂编辑器：${JSON.stringify(hovered)}`)
+  assert(hovered.tipAttr.includes('还没写'), `日期引用 tooltip 真相仍保留：${JSON.stringify(hovered)}`)
+  assert(!hovered.dayExists && hovered.ops === before.ops, `hover pending 预览不得写库或物化：${JSON.stringify({ before, hovered })}`)
+
+  await page.locator('.surface.block-peek .mount-tab', { hasText: '备注' }).first().click()
+  await page.waitForTimeout(200)
+  const switched = await page.evaluate((d) => {
+    const q = window.__qua
+    return {
+      active: [...document.querySelectorAll('.surface.block-peek .mount-tabwrap[data-active="1"] .mount-tab')].map((e) => e.textContent ?? ''),
+      dayExists: Boolean(q.__editor.store.blocks.find((b) => b.props?._date === d)),
+      ops: q.lastOps().length,
+    }
+  }, date)
+  assert(switched.active.includes('备注'), `pending 预览的底部查询面板应可切栏：${JSON.stringify(switched)}`)
+  assert(!switched.dayExists && switched.ops === before.ops, `切查询栏不得写库或物化：${JSON.stringify({ before, switched })}`)
+
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+  const closed = await page.evaluate(() => ({ peeks: document.querySelectorAll('.surface.block-peek').length }))
+  assert(closed.peeks === 0, `Esc 应关闭 pending 预览：${JSON.stringify(closed)}`)
+
+  await atom.click()
+  await page.waitForTimeout(450)
+  const shell = await page.evaluate((d) => {
+    const q = window.__qua
+    const sec = document.querySelector(`#editor .sec[data-shell="${d}"]`)
+    const mount = sec?.querySelector('.mount')
+    return {
+      shellKind: sec?.dataset.shellKind ?? '',
+      headReadonly: sec?.querySelector(':scope > .blk[data-depth="0"] .tx')?.getAttribute('data-readonly') ?? '',
+      hint: sec?.querySelector('.shell-row .tx')?.dataset.ph ?? '',
+      open: mount?.getAttribute('data-open') ?? '',
+      tabs: [...(mount?.querySelectorAll('.mount-tab') ?? [])].map((e) => e.textContent ?? ''),
+      text: mount?.textContent ?? '',
+      dayExists: Boolean(q.__editor.store.blocks.find((b) => b.props?._date === d)),
+      ops: q.lastOps().length,
+    }
+  }, date)
+  assert(shell.shellKind === 'day' && shell.headReadonly === '1', `未创建日期应开空天壳（只读日期头）：${JSON.stringify(shell)}`)
+  assert(shell.hint !== '', `空天壳应有落笔位：${JSON.stringify(shell)}`)
+  assert(shell.tabs.includes('反链'), `空天壳底部挂载区应带反链栏：${JSON.stringify(shell)}`)
+  assert(shell.open === '1' && shell.text.includes(opened.title), `空天壳反链应列出引用它的块所在页：${JSON.stringify(shell)}`)
+  assert(!shell.dayExists && shell.ops === before.ops, `点开空天只是看，不写库：${JSON.stringify({ before, shell })}`)
+
+  await page.locator(`#editor .sec[data-shell="${date}"] .shell-row`).click()
+  await page.waitForTimeout(450)
+  await page.keyboard.type('懒物化写一句')
+  await page.waitForTimeout(300)
+  const after = await page.evaluate((d) => {
+    const q = window.__qua
+    const day = q.__editor.store.blocks.find((b) => b.props?._date === d)
+    return {
+      dayExists: Boolean(day),
+      text: day?.children?.map((b) => b.content?.filter((r) => r.t === 'text').map((r) => r.v).join('')).join('') ?? '',
+      shells: q.__editor.shellCols.length,
+    }
+  }, date)
+  assert(after.dayExists && after.text.includes('懒物化写一句'), `点落笔位后才物化并可写：${JSON.stringify(after)}`)
+  assert(after.shells === 0, `物化后空天壳应退场：${JSON.stringify(after)}`)
+  await ctx.close()
+  return `未创建日期：hover 启动预览零写入；0 op 开空天壳、反链 ${shell.tabs.join('/')}；点落笔位才物化并写入`
+})
+
+/**
+ * **T537：被引用的空天进日记流。**
+ * 流成员＝写过的天 ∪ 被引用但还没物化的天；未来引用不进今天的流；空天段与聚焦空天同形
+ * （只读日期头＋落笔位＋底部反链栏），点落笔位就地物化；日历圆点不因引用出现。
+ */
+await check('T537 被引用空天进日记流：未来不进流、空天段带反链、点落笔位就地变普通天、日历圆点不因引用点亮', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const opened = await page.evaluate(() => {
+    const q = window.__qua
+    const p = q.pages()[0]
+    q.invoke('core.page/open', { pageId: p.id })
+    return { pageId: p.id, title: p.title }
+  })
+  await page.waitForTimeout(300)
+  const picked = await page.evaluate(() => {
+    const q = window.__qua
+    const today = q.snapshot().journalDate ?? ''
+    const used = new Set(q.blocks().filter((b) => b.props?._date).map((b) => String(b.props._date)))
+    const cells = [...document.querySelectorAll('.cal-cell[data-date]:not(.cal-weekrow):not(.cal-pad)')]
+    const free = cells
+      .map((c) => c.dataset.date ?? '')
+      .find((d) => d !== '' && d <= today && !used.has(d) && !document.querySelector(`.cal-cell[data-date="${d}"] .cal-dot`))
+    return { date: free || '2020-01-02', hasCalendar: free !== undefined, hadDot: free ? Boolean(document.querySelector(`.cal-cell[data-date="${free}"] .cal-dot`)) : false }
+  })
+  const date = picked.date
+  await page.evaluate(() => {
+    const q = window.__qua
+    const b = q.__editor.rows().find((r) => r.block.content?.some((x) => x.t === 'text') && !r.block.props?._embed)?.block
+    q.focusBlock(b.id, b.content.filter((x) => x.t === 'text').map((x) => x.v).join('').length)
+  })
+  await page.waitForTimeout(120)
+  await page.evaluate((d) => window.__qua.invoke('core.editor/insert-date-ref', { date: d }), date)
+  await page.waitForTimeout(200)
+  await page.evaluate(() => window.__qua.invoke('core.editor/insert-date-ref', { date: '2099-01-01' }))
+  await page.waitForTimeout(250)
+
+  const refState = await page.evaluate((d) => {
+    const q = window.__qua
+    return {
+      pastExists: Boolean(q.__editor.store.blocks.find((b) => b.props?._date === d)),
+      futureExists: Boolean(q.__editor.store.blocks.find((b) => b.props?._date === '2099-01-01')),
+      dot: document.querySelector(`.cal-cell[data-date="${d}"] .cal-dot`) !== null,
+    }
+  }, date)
+  assert(!refState.pastExists && !refState.futureExists, `插入日期引用不应物化任何一天：${JSON.stringify(refState)}`)
+  if (picked.hasCalendar) {
+    assert(picked.hadDot === refState.dot && refState.dot === false, `引用日期不应点亮日历圆点：${JSON.stringify({ picked, refState })}`)
+  }
+
+  await page.evaluate(() => window.__qua.invoke('core.journal/today', {}))
+  await page.waitForTimeout(500)
+  let shellReady = false
+  for (let i = 0; i < 8; i++) {
+    if ((await page.locator(`#editor .sec[data-shell="${date}"]`).count()) > 0) {
+      shellReady = true
+      break
+    }
+    await page.evaluate(() => {
+      const el = document.querySelector('#scroll')
+      el.scrollTop = el.scrollHeight
+      el.dispatchEvent(new Event('scroll'))
+    })
+    await page.waitForTimeout(450)
+  }
+  assert(shellReady, `滚动后应能在日记流里看到被引用的空天 ${date}`)
+
+  const shell = await page.evaluate((d) => {
+    const q = window.__qua
+    const sec = document.querySelector(`#editor .sec[data-shell="${d}"]`)
+    const mount = sec?.querySelector('.mount')
+    return {
+      futureShell: document.querySelector('#editor .sec[data-shell="2099-01-01"]') !== null,
+      kind: sec?.dataset.shellKind ?? '',
+      headReadonly: sec?.querySelector(':scope > .blk[data-depth="0"] .tx')?.getAttribute('data-readonly') ?? '',
+      hint: sec?.querySelector('.shell-row .tx')?.dataset.ph ?? '',
+      open: mount?.getAttribute('data-open') ?? '',
+      tabs: [...(mount?.querySelectorAll('.mount-tab') ?? [])].map((e) => e.textContent ?? ''),
+      text: mount?.textContent ?? '',
+      rootCount: q.__editor.doc.roots.length,
+      dayExists: Boolean(q.__editor.store.blocks.find((b) => b.props?._date === d)),
+    }
+  }, date)
+  assert(!shell.futureShell, `未来被引用的空天不得出现在今天的流里：${JSON.stringify(shell)}`)
+  assert(shell.kind === 'feed', `空天段应作为日记流的引用空天：${JSON.stringify(shell)}`)
+  assert(shell.headReadonly === '1' && shell.hint !== '', `空天段要有只读日期头＋落笔位：${JSON.stringify(shell)}`)
+  assert(shell.tabs.includes('反链') && shell.open === '1' && shell.text.includes(opened.title), `空天段挂载区要照常列出引用它的块：${JSON.stringify(shell)}`)
+  assert(!shell.dayExists, `滚到空天段时仍不应写库：${JSON.stringify(shell)}`)
+
+  await page.locator(`#editor .sec[data-shell="${date}"] .shell-row`).click()
+  await page.waitForTimeout(450)
+  await page.keyboard.type('从流里落笔')
+  await page.waitForTimeout(350)
+  const after = await page.evaluate((d) => {
+    const q = window.__qua
+    const day = q.__editor.store.blocks.find((b) => b.props?._date === d)
+    return {
+      dayExists: Boolean(day),
+      text: day?.children?.map((b) => b.content?.filter((r) => r.t === 'text').map((r) => r.v).join('')).join('') ?? '',
+      shells: q.__editor.shellCols.map((c) => c.date),
+      realSection: day ? Boolean(document.querySelector(`#editor [data-block-id="${day.id}"]`)) : false,
+      feed: q.isFeedView ? q.isFeedView() : true,
+      title: document.querySelector('.center-tab.active, .center-tab[data-active="1"]')?.textContent ?? '',
+    }
+  }, date)
+  assert(after.dayExists && after.text.includes('从流里落笔'), `空天段落笔应物化并写入当天：${JSON.stringify(after)}`)
+  assert(after.realSection && !after.shells.includes(date), `物化后空天段应就地变成普通天：${JSON.stringify(after)}`)
+  await ctx.close()
+  return `引用空天并入日记流（未来不进流）、带只读头/落笔位/反链；落笔就地物化为普通天，日历圆点未被引用点亮`
+})
+
+/**
+ * **T538：pending 日期引用的 hover 预览可进入编辑。**
+ * hover 本身零写入；点击写作入口才把这一天连同可写首子块物化，并在同一浮面换成正常可编辑块面，
+ * 焦点直接落进第一条可写行，随后打字就是普通预览编辑。
+ */
+await check('T538 pending 日期引用 hover 预览可编辑：hover 零写入，点写作入口物化并聚焦首行，预览里直接写', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const q = window.__qua
+    const p = q.pages()[0]
+    q.invoke('core.page/open', { pageId: p.id })
+  })
+  await page.waitForTimeout(300)
+  await page.evaluate(() => {
+    const q = window.__qua
+    const b = q.__editor.rows().find((r) => r.block.content?.some((x) => x.t === 'text') && !r.block.props?._embed)?.block
+    q.focusBlock(b.id, b.content.filter((x) => x.t === 'text').map((x) => x.v).join('').length)
+  })
+  await page.waitForTimeout(120)
+  const date = '2020-02-03'
+  await page.evaluate((d) => window.__qua.invoke('core.editor/insert-date-ref', { date: d }), date)
+  await page.waitForTimeout(250)
+
+  const atom = page.locator(`#editor .atom[data-ref-date="${date}"]`).first()
+  await atom.hover()
+  await page.waitForTimeout(950)
+  const hovered = await page.evaluate((d) => {
+    const q = window.__qua
+    const peek = document.querySelector('.surface.block-peek')
+    const write = peek?.querySelector('.block-peek-pending-write')
+    return {
+      peeks: document.querySelectorAll('.surface.block-peek').length,
+      lens: peek?.getAttribute('data-lens') ?? '',
+      writeVisible: write instanceof HTMLElement && !write.hidden && write.getBoundingClientRect().height > 0,
+      dayExists: Boolean(q.__editor.store.blocks.find((b) => b.props?._date === d)),
+      ops: q.lastOps().length,
+    }
+  }, date)
+  assert(hovered.peeks === 1 && hovered.lens === 'pending' && hovered.writeVisible, `pending hover 应露出写作入口：${JSON.stringify(hovered)}`)
+  assert(!hovered.dayExists, `hover 本身不得物化日期：${JSON.stringify(hovered)}`)
+
+  await page.locator('.surface.block-peek .block-peek-pending-write').click()
+  await page.waitForTimeout(450)
+  const activated = await page.evaluate((d) => {
+    const q = window.__qua
+    const peek = document.querySelector('.surface.block-peek')
+    const pane = peek?.querySelector('.block-peek-block')
+    const day = q.__editor.store.blocks.find((b) => b.props?._date === d)
+    const active = document.activeElement
+    return {
+      dayExists: Boolean(day),
+      children: day?.children?.length ?? 0,
+      lens: peek?.getAttribute('data-lens') ?? '',
+      paneVisible: pane instanceof HTMLElement ? !pane.hidden && pane.getBoundingClientRect().height > 0 : false,
+      editable: pane?.querySelectorAll('[contenteditable="true"]').length ?? 0,
+      mountTabs: [...(peek?.querySelectorAll('.mount-tab') ?? [])].map((e) => e.textContent ?? ''),
+      focusedInPane: Boolean(pane && active instanceof Node && pane.contains(active)),
+      focusedWritable: Boolean(active instanceof HTMLElement && (active.isContentEditable || active.closest('.tx'))),
+      dayText: day?.children?.map((b) => b.content?.filter((r) => r.t === 'text').map((r) => r.v).join('')).join('') ?? '',
+    }
+  }, date)
+  assert(activated.dayExists && activated.children >= 1, `点击写作入口应物化日期并带可写首子块：${JSON.stringify(activated)}`)
+  assert(activated.lens === 'block' && activated.paneVisible && activated.editable > 0, `物化后同一浮面应换成正常可编辑块面：${JSON.stringify(activated)}`)
+  assert(activated.mountTabs.includes('反链'), `物化后的日期预览仍应保留底部查询面板：${JSON.stringify(activated)}`)
+  assert(activated.focusedInPane && activated.focusedWritable, `物化后焦点应直接落进预览的可写行：${JSON.stringify(activated)}`)
+
+  await page.keyboard.type('预览里写一句')
+  await page.waitForTimeout(300)
+  const typed = await page.evaluate((d) => {
+    const q = window.__qua
+    const day = q.__editor.store.blocks.find((b) => b.props?._date === d)
+    const pane = document.querySelector('.surface.block-peek .block-peek-block')
+    return {
+      text: day?.children?.map((b) => b.content?.filter((r) => r.t === 'text').map((r) => r.v).join('')).join('') ?? '',
+      paneText: pane?.textContent ?? '',
+    }
+  }, date)
+  assert(typed.text.includes('预览里写一句') && typed.paneText.includes('预览里写一句'), `预览里应能直接写入当天：${JSON.stringify(typed)}`)
+  await ctx.close()
+  return `pending 日期 hover 零写入；点写作入口物化并聚焦首行，预览内直接编辑写入`
+})
+
+/**
+ * **T539：页内查找是持续工作层；+N 子层不拆它，Esc 逐层收，列表内高亮。**
+ *
+ * 查找条与瞬时 popover 分槽：打开 +N 列表只叠一层，不改查询/计数/浮注/徽章命中态；
+ * 列表可见时当前命中由列表 chip 承担（浮注让位），列表关闭浮注恢复。
+ */
+await check('T539 页内查找持续层：+N 列表不拆查找、列表内高亮、Esc 逐层收、焦点归还且切页清理', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const hostId = await page.evaluate(async () => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    q.invoke('core.page/create', { name: 'T539页', mode: 'outline' })
+    await wait(160)
+    await q.invoke('core.api/insert-markdown', {
+      markdown: '- T539 页内查找正文\n',
+      parent: { alias: 'T539页' },
+      mode: 'outline',
+    })
+    await wait(180)
+    const row = q.__editor.rows().find((r) => r.block.content.some((c) => c.t === 'text' && c.v.includes('T539 页内查找正文')))
+    const id = row?.block.id ?? ''
+    for (const name of ['T539可见甲', 'T539可见乙', 'T539隐藏共享甲', 'T539隐藏共享乙']) {
+      q.invoke('core.tags/add', { blockId: id, name })
+    }
+    await wait(260)
+    return id
+  })
+  assert(hostId !== '', '前置：应建出带 4 枚标签的 T539 块')
+
+  const snap = () =>
+    page.evaluate(() => {
+      const ov = document.querySelector('.find-reveal')
+      const hl = (key) =>
+        [...(CSS.highlights.get(key) ?? [])].map((r) => ({
+          text: r.toString(),
+          where: r.startContainer.parentElement?.closest('.tag-list, .find-reveal')?.className ?? '',
+        }))
+      return {
+        findBars: document.querySelectorAll('.find-bar').length,
+        input: document.querySelector('.find-bar-input')?.value ?? null,
+        count: document.querySelector('.find-bar-count')?.textContent ?? null,
+        overlay: ov && !ov.hidden ? ov.textContent : null,
+        hits: document.querySelectorAll('[data-find-hit]').length,
+        list: document.querySelectorAll('.tag-list').length,
+        listChips: [...document.querySelectorAll('.tag-list .tag-chip')].map((c) => c.textContent),
+        menu: document.querySelectorAll('.layer').length,
+        active: document.activeElement?.className ?? '',
+        cur: hl('find-in-page-current'),
+        all: hl('find-in-page'),
+      }
+    })
+
+  await page.locator(`.blk[data-block-id="${hostId}"] > .tx`).click()
+  await page.keyboard.press(kbd('mod+f'))
+  await page.waitForSelector('.find-bar-input')
+  await page.locator('.find-bar-input').fill('T539隐藏')
+  await page.waitForTimeout(140)
+  const initial = await snap()
+  assert(initial.findBars === 1 && initial.count === '1/2', `前缀命中应 1/2：${JSON.stringify(initial)}`)
+  assert(initial.overlay === 'T539隐藏共享甲' && initial.hits === 1, `初始浮注与徽章命中态应在：${JSON.stringify(initial)}`)
+  assert(initial.active === 'find-bar-input', `查找输入框应持焦点：${JSON.stringify(initial)}`)
+
+  await page.locator(`.blk[data-block-id="${hostId}"] .tag-count`).click()
+  await page.waitForSelector('.tag-list-popover .tag-list')
+  await page.waitForTimeout(120)
+  const opened = await snap()
+  assert(opened.findBars === 1 && opened.input === 'T539隐藏' && opened.count === '1/2', `打开 +N 不得拆查找：${JSON.stringify(opened)}`)
+  assert(opened.list === 1 && opened.listChips.length === 2 && opened.hits === 1, `+N 列表应列出 2 枚且保留徽章命中态：${JSON.stringify(opened)}`)
+  assert(opened.overlay === null, `列表展开时当前命中在列表里可见，浮注应让位：${JSON.stringify(opened)}`)
+  const listCur = opened.cur.filter((x) => x.where.includes('tag-list') && x.text === 'T539隐藏')
+  const listAll = opened.all.filter((x) => x.where.includes('tag-list') && x.text === 'T539隐藏')
+  assert(listCur.length === 1 && listAll.length === 1, `列表里当前命中走 current、其余走 all：${JSON.stringify(opened)}`)
+
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  const closedList = await snap()
+  assert(closedList.list === 0 && closedList.findBars === 1 && closedList.input === 'T539隐藏' && closedList.count === '1/2', `Esc 第一下只关列表：${JSON.stringify(closedList)}`)
+  assert(closedList.overlay === 'T539隐藏共享甲' && closedList.hits === 1, `列表关闭后浮注与徽章命中态恢复：${JSON.stringify(closedList)}`)
+  assert(closedList.active === 'find-bar-input', `关列表后焦点回查找输入框：${JSON.stringify(closedList)}`)
+
+  await page.keyboard.press('End')
+  await page.keyboard.type('共享甲')
+  await page.waitForTimeout(150)
+  const typed = await snap()
+  assert(typed.input === 'T539隐藏共享甲' && typed.count === '1/1' && typed.overlay === 'T539隐藏共享甲', `焦点归位后可继续输入并更新匹配：${JSON.stringify(typed)}`)
+
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(140)
+  const closedFind = await snap()
+  assert(closedFind.findBars === 0 && closedFind.overlay === null && closedFind.hits === 0 && closedFind.cur.length === 0, `Esc 第二下关闭查找并清理：${JSON.stringify(closedFind)}`)
+
+  await page.locator(`.blk[data-block-id="${hostId}"] > .tx`).click()
+  await page.keyboard.press(kbd('mod+f'))
+  await page.waitForSelector('.find-bar-input')
+  await page.locator('.find-bar-input').fill('T539隐藏')
+  await page.waitForTimeout(130)
+  await page.locator(`.blk[data-block-id="${hostId}"] .tag-count`).click()
+  await page.waitForSelector('.tag-list-popover .tag-list')
+  await page.waitForTimeout(100)
+  await page.locator(`.blk[data-block-id="${hostId}"] > .tx`).click()
+  await page.waitForTimeout(140)
+  const outside = await snap()
+  assert(outside.list === 0 && outside.findBars === 1 && outside.input === 'T539隐藏' && outside.overlay === 'T539隐藏共享甲', `外点只关列表、查找保持：${JSON.stringify(outside)}`)
+
+  await page.locator('.find-bar-input').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('共享乙')
+  await page.waitForTimeout(130)
+  const retyped = await snap()
+  assert(retyped.active === 'find-bar-input' && retyped.input === 'T539隐藏共享乙' && retyped.count === '1/1', `点输入框可继续输入：${JSON.stringify(retyped)}`)
+
+  await page.keyboard.press(kbd('mod+f'))
+  await page.waitForTimeout(90)
+  const again = await snap()
+  assert(again.findBars === 1 && again.input === 'T539隐藏共享乙' && again.active === 'find-bar-input', `再次 ⌘F 只聚焦现有查找条：${JSON.stringify(again)}`)
+
+  await page.locator(`.blk[data-block-id="${hostId}"] > .tx`).click({ button: 'right' })
+  await page.waitForSelector('.layer')
+  await page.waitForTimeout(100)
+  const menu = await snap()
+  assert(menu.menu === 1 && menu.findBars === 1 && menu.overlay === 'T539隐藏共享乙', `行内菜单也不拆查找：${JSON.stringify(menu)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(130)
+  const menuClosed = await snap()
+  assert(menuClosed.menu === 0 && menuClosed.findBars === 1 && menuClosed.active === 'find-bar-input', `Esc 只关菜单并归还焦点：${JSON.stringify(menuClosed)}`)
+
+  await page.locator('.find-bar-input').fill('T539隐藏')
+  await page.waitForTimeout(120)
+  await page.locator(`.blk[data-block-id="${hostId}"] .tag-count`).click()
+  await page.waitForSelector('.tag-list-popover .tag-list')
+  await page.waitForTimeout(100)
+  await page.locator('.tag-list .tag-chip', { hasText: 'T539隐藏共享甲' }).click()
+  await page.waitForTimeout(320)
+  const navigated = await snap()
+  assert(navigated.findBars === 0 && navigated.overlay === null && navigated.hits === 0 && navigated.list === 0, `标签点击导航后旧查找/浮注/命中态应清理：${JSON.stringify(navigated)}`)
+
+  await ctx.close()
+  return `+N 与菜单不拆查找；列表内 current/all 高亮且浮注让位；Esc 逐层收、焦点归位；切页清理`
+})
+
+/**
+ * **T540：页内查找接入图片 OCR 文本（派生源、pending、浮注与资产描边）。**
+ *
+ * 无桌面 OCR 桥的浏览器里用 `ocrTest` 注入同一份文本缓存：
+ * pending 不冒充无结果；文本到达后按行命中、贴图浮注、当前高亮与资产描边出现；
+ * 关闭查找清理全部临时状态。
+ */
+await check('T540 页内查找 OCR：图内文字可搜、pending 过渡、贴图浮注/资产描边与关闭清理', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const prep = await page.evaluate(async () => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    q.invoke('core.page/create', { name: 'T540页', mode: 'outline' })
+    await wait(160)
+    await q.invoke('core.api/insert-markdown', { markdown: '- T540 图片OCR正文\n', parent: { alias: 'T540页' }, mode: 'outline' })
+    await wait(180)
+    const row = q.__editor.rows().find((r) => r.block.content.some((c) => c.t === 'text' && c.v.includes('T540 图片OCR正文')))
+    const id = row?.block.id ?? ''
+    q.focusBlock(id, 0)
+    await wait(60)
+    q.invoke('core.editor/insert-image', { preset: 'ready' })
+    await wait(180)
+    const after = q.__editor.store.find(id)
+    const hash = after?.content?.find((r) => r.t === 'asset')?.asset ?? ''
+    return { id, hash }
+  })
+  assert(prep.id !== '' && prep.hash !== '', `前置：应插入带种子图片的块：${JSON.stringify(prep)}`)
+  const geom0 = await page.evaluate((id) => {
+    const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const atom = row?.querySelector('.atom[data-asset-hash]')
+    const rect = (el) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return [r.left, r.top, r.width, r.height].map((n) => Math.round(n * 100) / 100)
+    }
+    return { row: rect(row), atom: rect(atom), tx: rect(row?.querySelector(':scope > .tx')) }
+  }, prep.id)
+
+  await page.evaluate((h) => window.__qua.ocrTest.setPending([h]), prep.hash)
+  await page.locator(`.blk[data-block-id="${prep.id}"] > .tx`).click()
+  await page.keyboard.press(kbd('mod+f'))
+  await page.waitForSelector('.find-bar-input')
+  await page.locator('.find-bar-input').fill('T540唯一词')
+  await page.waitForTimeout(160)
+  const pending = await page.evaluate(() => ({
+    bars: document.querySelectorAll('.find-bar').length,
+    count: document.querySelector('.find-bar-count')?.textContent ?? '',
+    state: document.querySelector('.find-bar-count')?.dataset.state ?? '',
+    overlay: Boolean(document.querySelector('.find-reveal') && !document.querySelector('.find-reveal').hidden),
+  }))
+  assert(pending.bars === 1 && pending.state === 'pending' && pending.overlay === false, `OCR 未就绪时应是 pending，不能冒充无结果：${JSON.stringify(pending)}`)
+
+  await page.evaluate(({ hash }) => {
+    window.__qua.ocrTest.setTexts({ [hash]: '第一行 T540唯一词\n第二行 另一个 T540唯一词' })
+  }, prep)
+  await page.waitForTimeout(220)
+  const loaded = await page.evaluate((id) => {
+    const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const ov = document.querySelector('.find-reveal')
+    const asset = document.querySelector('[data-find-current-asset]')
+    const rect = (el) => {
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return [r.left, r.top, r.width, r.height].map((n) => Math.round(n * 100) / 100)
+    }
+    return {
+      count: document.querySelector('.find-bar-count')?.textContent ?? '',
+      state: document.querySelector('.find-bar-count')?.dataset.state ?? '',
+      overlay: ov && !ov.hidden ? { text: ov.textContent ?? '', label: ov.querySelector('.find-reveal-label')?.textContent ?? '' } : null,
+      cur: [...(CSS.highlights.get('find-in-page-current') ?? [])].map((r) => r.toString()),
+      asset: asset ? { cls: asset.className, outline: getComputedStyle(asset).outlineStyle } : null,
+      row: rect(row),
+      tx: rect(row?.querySelector(':scope > .tx')),
+      atom: rect(row?.querySelector('.atom[data-asset-hash]')),
+    }
+  }, prep.id)
+  assert(loaded.count.includes('1/2') && loaded.count.includes('…') && loaded.state === 'pending', `文本到达但队列未清仍应 pending 并保留计数：${JSON.stringify(loaded)}`)
+  assert(loaded.overlay && loaded.overlay.text.includes('第一行 T540唯一词') && loaded.overlay.label.includes('图内文字'), `命中应显示 OCR 浮注与来源标签：${JSON.stringify(loaded)}`)
+  assert(JSON.stringify(loaded.cur) === JSON.stringify(['T540唯一词']), `浮注文本应走当前命中高亮：${JSON.stringify(loaded)}`)
+  assert(loaded.asset && loaded.asset.cls.includes('atom') && loaded.asset.outline === 'solid', `当前 OCR 命中应描资产轮廓：${JSON.stringify(loaded)}`)
+  assert(JSON.stringify(loaded.row) === JSON.stringify(geom0.row) && JSON.stringify(loaded.tx) === JSON.stringify(geom0.tx) && JSON.stringify(loaded.atom) === JSON.stringify(geom0.atom), `OCR 浮注不得改变行/正文/原子几何：${JSON.stringify({ geom0, loaded })}`)
+
+  await page.evaluate(() => window.__qua.ocrTest.setPending([]))
+  await page.waitForTimeout(180)
+  const ready = await page.evaluate(() => ({
+    count: document.querySelector('.find-bar-count')?.textContent ?? '',
+    state: document.querySelector('.find-bar-count')?.dataset.state ?? '',
+  }))
+  assert(ready.count === '1/2' && ready.state === 'ok', `pending 清除后回到最终计数：${JSON.stringify(ready)}`)
+
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(140)
+  const second = await page.evaluate(() => {
+    const ov = document.querySelector('.find-reveal')
+    return {
+      count: document.querySelector('.find-bar-count')?.textContent ?? '',
+      overlay: ov && !ov.hidden ? ov.textContent ?? '' : '',
+      cur: [...(CSS.highlights.get('find-in-page-current') ?? [])].map((r) => r.toString()),
+    }
+  })
+  assert(second.count === '2/2' && second.overlay.includes('第二行 另一个 T540唯一词') && JSON.stringify(second.cur) === JSON.stringify(['T540唯一词']), `Enter 应切到下一行 OCR 命中：${JSON.stringify(second)}`)
+
+  await page.evaluate(({ hash }) => {
+    window.__qua.ocrTest.openPanel(hash, 'T540图', ['第一行 T540唯一词', '第二行 另一个 T540唯一词'].join(String.fromCharCode(10)))
+  }, prep)
+  await page.waitForSelector('.ocr-panel-text')
+  await page.waitForTimeout(180)
+  const panelOpen = await page.evaluate(() => {
+    const ov = document.querySelector('.find-reveal')
+    const hl = (key) =>
+      [...(CSS.highlights.get(key) ?? [])].map((r) => ({
+        text: r.toString(),
+        inPanel: Boolean(r.startContainer.parentElement?.closest('.ocr-panel-text')),
+      }))
+    return {
+      bars: document.querySelectorAll('.find-bar').length,
+      panel: document.querySelectorAll('.ocr-panel:not(.is-out)').length,
+      overlay: ov && !ov.hidden ? ov.textContent ?? '' : null,
+      assetAttr: document.querySelectorAll('[data-find-current-asset]').length,
+      current: hl('find-in-page-current'),
+      all: hl('find-in-page'),
+    }
+  })
+  assert(panelOpen.bars === 1 && panelOpen.panel === 1, `图内文字面板打开不拆查找：${JSON.stringify(panelOpen)}`)
+  assert(panelOpen.overlay === null && panelOpen.assetAttr === 0, `面板承载当前命中时浮注与资产描边让位：${JSON.stringify(panelOpen)}`)
+  assert(
+    panelOpen.current.length === 1 &&
+      panelOpen.current[0].text === 'T540唯一词' &&
+      panelOpen.current[0].inPanel &&
+      panelOpen.all.some((x) => x.text === 'T540唯一词' && x.inPanel),
+    `面板内当前命中走 current、其余走 all：${JSON.stringify(panelOpen)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(380)
+  const panelClosed = await page.evaluate(() => {
+    const ov = document.querySelector('.find-reveal')
+    return {
+      bars: document.querySelectorAll('.find-bar').length,
+      panel: document.querySelectorAll('.ocr-panel:not(.is-out)').length,
+      overlay: ov && !ov.hidden ? ov.textContent ?? '' : null,
+      assetAttr: document.querySelectorAll('[data-find-current-asset]').length,
+    }
+  })
+  assert(
+    panelClosed.bars === 1 &&
+      panelClosed.panel === 0 &&
+      panelClosed.overlay?.includes('第二行 另一个 T540唯一词') &&
+      panelClosed.assetAttr === 1,
+    `Esc 先关面板，查找与浮注恢复：${JSON.stringify(panelClosed)}`,
+  )
+
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(140)
+  const closed = await page.evaluate(() => ({
+    bars: document.querySelectorAll('.find-bar').length,
+    overlay: Boolean(document.querySelector('.find-reveal')),
+    assetAttr: document.querySelectorAll('[data-find-current-asset]').length,
+    cur: CSS.highlights.has('find-in-page-current'),
+  }))
+  assert(closed.bars === 0 && closed.overlay === false && closed.assetAttr === 0 && closed.cur === false, `关闭查找应清理 OCR 浮注与资产描边：${JSON.stringify(closed)}`)
+
+  await ctx.close()
+  return `OCR pending 不冒充无结果；文本到达后按行命中、浮注/资产描边、几何稳定、关闭清理`
 })
 
 const known = results.filter((r) => !r.ok && r.known)

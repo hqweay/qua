@@ -22,7 +22,7 @@ const j = (date: string, children: Block[] = []): Block => ({
 })
 const p = (id: string, text: string, children: Block[] = []): Block => ({ id, content: textRuns(text), children })
 const dates = (days: Block[]): string[] => days.map((b) => String(b.props?._date))
-/** 全量取（避开 limit 干扰）：比 FEED_INITIAL 大得多 */
+/** 全量取（避开 limit 干扰）：远超一带的窗口天数 */
 const ALL = 99
 
 test('日记流：今日在顶、按 _date 降序、非 journal 不混入', () => {

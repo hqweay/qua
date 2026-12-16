@@ -51,6 +51,8 @@ export interface OcrManager {
    */
   recognizeBlob(blob: Blob): Promise<string>
   stats(): { queued: number; done: number; failed: number }
+  /** 该 hash 是否在队列里或正在识别（供异步派生面显示 pending） */
+  isPending(hash: string): boolean
   dispose(): void
 }
 
@@ -69,6 +71,7 @@ export function createOcrManager(deps: OcrManagerDeps): OcrManager {
   const failed = new Set<string>()
   const pendingRows: OcrCommitRow[] = []
   let busy = false
+  let current: string | null = null
   let disposed = false
   let done = 0
   let flushTimer: ReturnType<typeof setTimeout> | null = null
@@ -137,8 +140,10 @@ export function createOcrManager(deps: OcrManagerDeps): OcrManager {
     }
     queued.delete(next)
     busy = true
+    current = next
     void run(next).finally(() => {
       busy = false
+      current = null
       report()
       if (disposed) return
       // 一张之间让出：让渲染与写库的微任务插进来（也避免递归过深）
@@ -291,6 +296,7 @@ export function createOcrManager(deps: OcrManagerDeps): OcrManager {
     },
 
     stats: () => ({ queued: interactive.length + background.length, done, failed: failed.size }),
+    isPending: (hash) => queued.has(hash) || current === hash,
 
     dispose() {
       disposed = true

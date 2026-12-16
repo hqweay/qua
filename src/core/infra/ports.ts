@@ -141,14 +141,18 @@ export interface CommandDecl {
    */
   actsOn?: ActsOn
   /**
-   * 这个命令可以作为一个「小卡」摆在槽里。
+   * 可固定声明：带它的命令可以摆在左右槽小卡或顶栏入口条（两处消费同一份）。
    *
-   * 只有带它的命令才进「添加快捷」画廊——这是一份**策展过的**集合，
-   * 不是「所有命令」。危险命令（删页/删块）和依赖光标的命令（加粗/缩进）
-   * 不写它，就不会被摆成一个一键入口。
+   * 只有带它的命令才进「添加卡片／添加到顶栏」选择器——这是一份**策展过的**
+   * 集合，不是「所有命令」。危险命令（删页/删块）和依赖光标的命令（加粗/缩进）
+   * 不写它，就不会被摆成一个一键入口；需要绑定参数的调用（自动化／AI 配方）
+   * 由可固定目录按目标对象生成绑定条目，不塞进这条命令声明。
    *
    * 图标是宿主的词汇（`lucide:<name>`），插件不能自带 path：未知名字由
    * `view/icons.ts` 降级成占位，不会静默消失。
+   *
+   * 需要绑定参数的隐藏命令（自动化／AI 配方）也在这里声明默认图标：
+   * 裸命令仍不进选择器，绑定条目没配目标图标时读这一格，不在装配层硬编码。
    */
   tile?: { icon: string }
   /**
@@ -984,17 +988,20 @@ export interface App {
    */
   removeAtom(atomId: string): void
   /* 日记（日期只读、一天一个、物化幂等） */
-  /** 回到今日（`date` 省略＝本地今天）；没有就**幂等物化**一个 */
+  /** 回到今日的日记流（不带 `date`）；带日期＝把那一天幂等物化并只打开它（写路径语义） */
   journalToday(date?: string): void
-  /** 相对当前日期前后翻（`days` 可正可负）；同样幂等物化 */
+  /** 相对当前日期前后翻（`days` 可正可负）；目标没有块时只展示空天壳，不写库 */
   journalShift(days: number): void
   /**
    * 复盘＝**带参的日记流**（同一个装载路径换 `days`／排列），不是并列的第二种视图。
    * 窗口里没写过的天渲染空壳格子，落笔才物化。
    */
   journalReview(days: number): void
-  /** 在复盘的空天格子里落笔：物化那一天、按同一参数重开、光标落进那一天 */
-  journalShellWrite(date: string): void
+  /**
+   * 在空天格子里落笔：`review`＝物化那一天、按复盘参数重开；`day`＝物化并打开单日；
+   * `trash`＝恢复回收站里那一天并打开单日。只有这一处把「视图空壳」变成真块。
+   */
+  journalShellWrite(date: string, kind?: 'review' | 'day' | 'trash' | 'feed'): void
   /** 设定日记流的段排列（设备偏好；复盘的排列切换入口将来接这里） */
   journalFeedLayout(layout: SecLayout): void
   /* zoom（块可任意 zoom in；zoom 是视图配置，不是新对象） */
@@ -1035,21 +1042,13 @@ export interface App {
    */
   revealBlock(blockId: string): boolean
   /**
-   * **打开某一天的日记**（日历/复盘空天格子的唯一入口）。
+   * **打开某一天的日记**（日历/单日导航的唯一入口）。
    *
-   * 与 `openBlock(journalId(date))` 的区别：那一天可能还不存在，而 `openWindow` 对
-   * 不存在的块会静默拒绝。这里先按日期**幂等物化**（在回收站则复活），再按 `place`
-   * 分流——物化只发生在日记命令这一处，UI 不自己拼 `journalId`。
+   * 中心默认是**只读预览**：那一天还没块 ⇒ 只装一个空天壳（`kind:'day'`，不写库）；
+   * 在回收站 ⇒ `kind:'trash'`（点壳恢复同一块）。真正物化只发生在首次落笔。
+   * `place` 改指右槽／新 tab／属性面板时是显式「打开对象」，按既有语义幂等物化。
    */
   openJournal(date: string, place?: OpenAction): void
-  /**
-   * **按日期拿那天的 journal 块 id**（没有就幂等物化；在回收站则复活）。
-   *
-   * 「引用日期」要与「打开那天」共用同一份物化口径：两处各写一遍 `journalId` 拼装，
-   * 就会出现两个「哪天是哪个块」的答案。给 `core.editor/insert-date-ref` 用——
-   * 引用的目标必须真的存在，dangling 日期引用不留给用户修。
-   */
-  ensureJournal(date: string): string
   /**
    * **机器接口·插入**（`core.api/insert-markdown` 的实现面）：markdown 纯解析后成树插入，
    * 每棵根同笔挂同一份标签与属性值；写入**不进本地撤销栈**（外部来源与用户步分开）。
@@ -1439,6 +1438,8 @@ export interface App {
    * `'dock'` ＝ 搜索卡住进右槽；`'tab'` ＝ 中心 tab。同一份 `SearchFace`。
    */
   openSearch(place?: 'center' | 'dock' | 'tab' | 'tabWide'): void
+  /** 打开当前视图的页内查找（⌘F）；没有可见的块编辑器时不处理 */
+  openFind(): boolean
   showMenu(req: MenuRequest): void
   showPopover(render: (host: HTMLElement) => void, anchor: DOMRect | null): void
   closeLayers(): void

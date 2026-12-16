@@ -12,11 +12,18 @@ export interface OcrTextCache {
   merge(texts: ReadonlyMap<string, string>, requested: readonly string[]): void
   clear(): void
   readonly size: number
+  /** 文本缓存变化（提交、按需装入、清空）；调用方据此刷新依赖文本的派生面 */
+  subscribe(fn: (hashes: readonly string[]) => void): () => void
 }
 
 export function createOcrTextCache(limit = 2000): OcrTextCache {
   const map = new Map<string, string>()
   const loaded = new Set<string>()
+  const listeners = new Set<(hashes: readonly string[]) => void>()
+  const notify = (hashes: readonly string[]): void => {
+    if (hashes.length === 0) return
+    for (const fn of [...listeners]) fn(hashes)
+  }
 
   /** 简易上限：超了就整批丢掉（OCR 文本可按需重取，不值得做 LRU 的簿记） */
   const trim = (): void => {
@@ -38,10 +45,19 @@ export function createOcrTextCache(limit = 2000): OcrTextCache {
         if (typeof text === 'string') map.set(hash, text)
       }
       trim()
+      notify(requested)
     },
     clear() {
+      const hashes = [...loaded]
       map.clear()
       loaded.clear()
+      notify(hashes)
+    },
+    subscribe(fn) {
+      listeners.add(fn)
+      return () => {
+        listeners.delete(fn)
+      }
     },
     get size() {
       return map.size

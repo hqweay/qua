@@ -156,6 +156,13 @@ create table if not exists ${DB_TABLES.blockRelation} (
 create index if not exists idx_BlockRelation_to on ${DB_TABLES.blockRelation}(to_id, kind);
 create index if not exists idx_BlockRelation_from_root on ${DB_TABLES.blockRelation}(from_root);
 
+create table if not exists ${DB_TABLES.blockDateRef} (
+  from_id text not null,
+  date text not null,
+  primary key (from_id, date)
+) without rowid;
+create index if not exists idx_BlockDateRef_date on ${DB_TABLES.blockDateRef}(date);
+
 create index if not exists idx_BlockProperty_name_value on ${DB_TABLES.property}(name, value);
 `
 

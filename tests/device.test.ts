@@ -50,11 +50,8 @@ function assertDefaults(p: Prefs): void {
         title: '',
         solo: null,
         cards: [
-          { kind: 'cmd', command: 'core.journal/today' },
           { kind: 'cmd', command: 'core.page/new' },
-          { kind: 'cmd', command: 'core.command-palette/show' },
           { kind: 'cmd', command: 'core.journal/prev' },
-          { kind: 'cmd', command: 'core.settings/open' },
           { kind: 'derived', card: 'library' },
           { kind: 'derived', card: 'calendar' },
           { kind: 'derived', card: 'belongs' },
@@ -68,6 +65,17 @@ function assertDefaults(p: Prefs): void {
       // 右槽默认只剩回收站
       tabs: [{ id: 'home', title: '', solo: null, cards: [{ kind: 'derived', card: 'trash' }] }],
       activeTab: 'home',
+    },
+    topbar: {
+      left: [
+        { kind: 'cmd', command: 'core.history/back' },
+        { kind: 'cmd', command: 'core.history/forward' },
+        { kind: 'cmd', command: 'core.search/open' },
+        { kind: 'cmd', command: 'core.journal/today' },
+        { kind: 'cmd', command: 'core.command-palette/show' },
+        { kind: 'cmd', command: 'core.settings/open' },
+      ],
+      right: [],
     },
     collapsedCards: {},
     pinnedCards: {},
@@ -207,8 +215,13 @@ test('device: 新默认卡只补一次——用户移出后，下一次装载不
   const first = normalizePrefs({ dock: oldDock })
   assert.deepEqual(
     first.dock.left.tabs[0]?.cards.map((e) => (e.kind === 'cmd' ? e.command : e.kind === 'derived' ? e.card : '')),
-    ['core.settings/open', 'library', 'belongs'],
-    '老布局首次装载应补设置小卡与库卡',
+    ['library', 'belongs'],
+    '老布局首次装载只补库卡（设置按钮已住顶栏默认入口条）',
+  )
+  assert.deepEqual(
+    first.dock.topbar.left.map((e) => (e.kind === 'cmd' ? e.command : e.kind)),
+    ['core.history/back', 'core.history/forward', 'core.search/open', 'core.journal/today', 'core.command-palette/show', 'core.settings/open'],
+    '缺 topbar 这一格的旧设备状态只播种一次默认入口',
   )
   assert.equal(first.dock.seededDefaults, 1)
 
@@ -261,10 +274,10 @@ test('device: 存了再读 ⇒ 主题／槽宽／钉住都原样回来', async (
   assert.equal(loaded.prefs.virtualize, true)
   assert.equal(loaded.prefs.radius, 28)
   assert.deepEqual(loaded.prefs.dock.left.tabs[0]?.cards, [
-    { kind: 'cmd', command: 'core.settings/open' },
     { kind: 'derived', card: 'library' },
     { kind: 'derived', card: 'belongs' }, { kind: 'block', block: 'b1' }, { kind: 'block', block: 'b2' },
   ], '旧布局首次装载补新默认卡；之后版本位会记住，不再补')
+  assert.deepEqual(loaded.prefs.dock.topbar, DEFAULT_DOCK.topbar, '缺 topbar 的旧库播种默认入口')
   assert.deepEqual(loaded.prefs.dock.right.tabs[0]?.cards, [{ kind: 'derived', card: 'trash' }])
   assert.deepEqual(loaded.prefs.dock.collapsedCards, { trash: true })
   assert.equal(loaded.prefs.dock.left.tabs[0]?.solo, 'b1')
@@ -330,7 +343,6 @@ test('device: 旧设备状态的 `pins` 只在 `cards` 缺失时并入一次（�
     savedAt: 1,
   })
   assert.deepEqual((await store(next).load()).prefs.dock.left.tabs[0]?.cards, [
-    { kind: 'cmd', command: 'core.settings/open' },
     { kind: 'derived', card: 'library' },
     { kind: 'derived', card: 'belongs' },
     { kind: 'derived', card: 'calendar' },
@@ -397,7 +409,6 @@ test('device: 一个 id 不留在两个槽（左先到先得）；solo 指向不
   })
   const dock = (await store(key).load()).prefs.dock
   assert.deepEqual(dock.left.tabs[0]?.cards, [
-    { kind: 'cmd', command: 'core.settings/open' },
     { kind: 'derived', card: 'library' },
     { kind: 'derived', card: 'belongs' },
     { kind: 'block', block: 'a' },
@@ -449,6 +460,27 @@ test('device: 偏好与折叠表互不连累：一格坏了只回落那一格', 
   assert.deepEqual(b.folded, {})
 })
 
+test('device: 顶栏入口两段读回原样；空段保留（删光不复活默认）；跨段同一条只留左侧', () => {
+  const empty = normalizePrefs({ dock: { ...DEFAULT_DOCK, topbar: { left: [], right: [] } } })
+  assert.deepEqual(empty.dock.topbar, { left: [], right: [] }, '空入口条是用户选择，不能再播种默认')
+
+  const bound = { kind: 'cmd' as const, command: 'core.automation/run', args: { automationId: 'a1' } }
+  const dedup = normalizePrefs({
+    dock: {
+      ...DEFAULT_DOCK,
+      topbar: {
+        left: [{ kind: 'cmd', command: 'x' }, { kind: 'shortcut', block: 's1' }],
+        right: [bound, { kind: 'cmd', command: 'x' }, { kind: 'cmd', command: 'y' }],
+      },
+    },
+  })
+  assert.deepEqual(dedup.dock.topbar.left, [{ kind: 'cmd', command: 'x' }, { kind: 'shortcut', block: 's1' }])
+  assert.deepEqual(dedup.dock.topbar.right, [bound, { kind: 'cmd', command: 'y' }], '左段已有的同一条不在右段重复；绑定参数保留')
+
+  const legacy = normalizePrefs({ dock: { ...DEFAULT_DOCK, topbar: [{ kind: 'cmd', command: 'z' }] as unknown as Prefs['dock']['topbar'] } })
+  assert.deepEqual(legacy.dock.topbar, { left: [{ kind: 'cmd', command: 'z' }], right: [] }, '旧数组形状读成左段，不再加默认')
+})
+
 test('device: `cmd:` 不是块，同一个命令可以同时出现在两槽', async () => {
   resetMemoryLocalStorage()
   const key = freshKey()
@@ -467,7 +499,6 @@ test('device: `cmd:` 不是块，同一个命令可以同时出现在两槽', as
   const dock = (await store(key).load()).prefs.dock
   assert.deepEqual(dock.left.tabs[0]?.cards, [
     { kind: 'cmd', command: 'core.journal/today' },
-    { kind: 'cmd', command: 'core.settings/open' },
     { kind: 'derived', card: 'library' },
     { kind: 'derived', card: 'belongs' },
   ])

@@ -123,7 +123,12 @@ export class MemoryKb implements KbClient {
    * 喂 catalog 摘要（全库的地址表与日记日期）。摘要住 store 上（编辑器/命令/读门面
    * 共同持有的唯一对象）；门面只是转发，见 `BlockStore.setCatalog`。
    */
-  setCatalog(catalog: { journals: readonly { id: string; date: string; deleted: number | null }[] } | null): void {
+  setCatalog(
+    catalog: {
+      journals: readonly { id: string; date: string; deleted: number | null }[]
+      dateRefs?: readonly { from_id: string; date: string }[]
+    } | null,
+  ): void {
     this.store.setCatalog(catalog)
   }
 
@@ -388,6 +393,15 @@ export class MemoryKb implements KbClient {
     return this.store.journalDates()
   }
 
+  /** 真正写过内容的天（日历圆点口径）：与 `journalDates` 同一份存储口径，只多问一句子树有没有内容。 */
+  journalWrittenDates(): readonly string[] {
+    return this.store.journalWrittenDates()
+  }
+
+  journalFeedEntries() {
+    return this.store.journalFeedEntries()
+  }
+
   /**
    * **这一天在库里的记录**（含软删）：创建路径的防重判据。
    * 判据住 store（catalog 摘要在它身上），见 `BlockStore.journalRecord`。
@@ -412,11 +426,12 @@ export class MemoryKb implements KbClient {
 
   query(
     spec: QuerySpec,
-    opts: { selfId?: string; excludeIds?: readonly string[]; today?: string } = {},
+    opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string } = {},
   ): QueryHit[] {
     // 走索引：ref/tag/journal 查表，判定与顺序与纯函数路径共用一份
     return queryByIndex(this.store.index, this.store.blocks, spec, {
       selfId: opts.selfId,
+      host: opts.host,
       excludeIds: opts.excludeIds,
       ...(opts.today ? { today: opts.today } : {}),
       ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
@@ -426,11 +441,12 @@ export class MemoryKb implements KbClient {
   matchesSpec(
     spec: QuerySpec,
     block: Block,
-    opts: { selfId?: string; excludeIds?: readonly string[]; today?: string; blockLocalTags?: boolean } = {},
+    opts: { selfId?: string; host?: Block; excludeIds?: readonly string[]; today?: string; blockLocalTags?: boolean } = {},
   ): boolean {
     // 与 query 同一份环境（specContextOf）：判定不许与整库求值各漂各的
     return blockMatchesSpec(this.store.index, this.store.blocks, spec, block, {
       selfId: opts.selfId,
+      host: opts.host,
       excludeIds: opts.excludeIds,
       ...(opts.today ? { today: opts.today } : {}),
       ...(opts.blockLocalTags === true ? { blockLocalTags: true } : {}),

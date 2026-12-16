@@ -49,15 +49,15 @@
     <div id="boot-notice" class="boot-notice" role="status" hidden></div>
     <div id="app">
       <!--
-        三列抬头 ＋ 三槽（2026-11-10 修订）
-          · 顶栏是**同一条 absolute 行**，但按列分格：左格是左槽抬头、中格是中心槽
-            抬头、右格是右槽抬头。槽自己的开关留在自己的抬头里，中心的后退/前进/
-            搜索/页签/这一屏的工具都在中格 —— 一张槽纸从窗口顶边到底同一个底色。
-          · 顶栏**绝对定位在 #app 顶部**：三槽的 DOM 与网格不变，各自 padding-top 让位。
+        三列抬头 ＋ 三槽
+          · 顶栏是同一条 absolute 行，按列分格：左/右是两槽自己的开关抬头（贴着它们
+            控制的列、两端镜像）；中格是窗口带：可排的个人入口条（左右两段）＋
+            条件出现的同步/更新状态。前进后退/搜索/今天/命令面板/设置都是入口条默认项，
+            不再硬编码成固定按钮。
+          · 中心列的页签、+、全部页签与当前屏漏斗住中心列自己的抬头 `#center-head`
+            （与左右槽的 `.dock-tabs` 同高同一行）。
+          · 顶栏绝对定位在 #app 顶部：三槽 DOM 与网格不变，各自 padding-top 让位；
             格宽直接读槽宽变量，拖手柄、开合槽时抬头与槽身永远同宽。
-            这样槽的开关仍是「列宽归零 + visibility」，不用为一条顶栏改列算法。
-          · 漏斗筛的是「当前打开的这一屏」，面板仍就地展开在中心槽顶栏之下。
-          · 页签是**保存的视图**（含自己的历史），所以保留一排轻量文字，不折叠成菜单。
           · 文案为空壳：按钮的 title/aria-label 由 msg.ts 在装配时灌入。
       -->
       <header id="topbar" class="topbar">
@@ -75,31 +75,12 @@
           <button class="dock-btn dock-foldall" id="dock-left-foldall" type="button"></button>
         </div>
         <div class="topbar-main">
-          <div class="topbar-nav" role="group">
-            <button id="topbar-back" class="topbar-btn" type="button"></button>
-            <button id="topbar-forward" class="topbar-btn" type="button"></button>
-            <button id="topbar-search" class="topbar-btn" type="button"></button>
-          </div>
-          <div class="topbar-center">
-            <div id="center-tabs" class="center-tabs" role="tablist"></div>
-            <!-- 全部页签集合入口：多于一屏才出现；tab 再多顶栏也只呈现当前这一屏 -->
-            <button id="center-tab-list" class="center-tab-list" type="button" hidden></button>
-            <!-- 新建 tab 的 + 在滚动区之外：tab 多了也不会被横向滚走 -->
-            <button id="center-tab-add" class="topbar-btn center-tab-add" type="button"></button>
-          </div>
-          <!-- 同步状态：只报「现在同步得怎么样」，点击出浮层；配置在设置·连接页 -->
-          <button id="topbar-sync" class="topbar-btn topbar-sync" type="button" hidden></button>
-          <div class="topbar-tools" role="group">
-            <!--
-              文档契约不在这组：它属于**当前这一块**（状态＝父级大纲角标，动作＝块菜单，
-              高频切换＝⌘⇧O）。顶栏右段只放「这一屏/全局」的工具，不替对象记账。
-            -->
-            <button id="center-filter" class="center-filter" type="button" hidden></button>
-            <button id="topbar-today" class="topbar-btn" type="button"></button>
-            <button id="topbar-palette" class="topbar-btn" type="button"></button>
+          <!-- 用户可排的入口条：左右两段（叶子命令／块快捷与组）；+ 在左段之后，放不下收进「更多」 -->
+          <div id="topbar-pins" class="topbar-pins" role="toolbar"></div>
+          <div class="topbar-status" role="group">
+            <!-- 同步/更新是状态，不是入口：固定位置、条件出现、不可移除 -->
+            <button id="topbar-sync" class="topbar-btn topbar-sync" type="button" hidden></button>
             <button id="topbar-update" class="topbar-btn topbar-update" type="button" hidden></button>
-            <!-- 工具组末尾的系统级入口：`…` 的语法位，当前唯一落点是设置 -->
-            <button id="topbar-settings" class="topbar-btn" type="button"></button>
           </div>
         </div>
         <div class="dock-head topbar-dock" id="dock-right-head" data-dock-side="right">
@@ -117,15 +98,22 @@
       </section>
 
       <!--
-        中心槽（2026-11-10 修订）：**自己的抬头没有了，tab 与漏斗搬进贯通顶栏**。
-          · 调试开关（甲乙丙／明暗）仍在调试菜单，格式命令仍由划选气泡承载 ——
-            这两类东西不因为有了顶栏就常驻回来；
-          · 顶栏是窗口级的一层，不属于任何一个槽；中心槽这里只剩**内容**。
-            漏斗按钮在顶栏，筛选项住锚定弹层（`Layers`），不再占正文的几何。
-          · **文档头仍只剩面包屑**：页 / 日记 / 被 zoom 的块一律是正文第一行
+        中心槽：
+          · 中心列自己的抬头 `#center-head` 住页签、+、全部页签与当前屏漏斗；
+            它与左右槽的 tab 条同高对齐，属于这一列而不是窗口带；
+          · 调试开关仍在调试菜单，格式命令仍由划选气泡承载；
+          · 漏斗面板是锚定浮层（`Layers`），不占正文几何；
+          · 文档头仍只剩面包屑：页 / 日记 / 被 zoom 的块一律是正文第一行
             （`rootsFor()` 装进编辑器），不存在不可编辑的「标题」位置。
       -->
       <main class="dock" id="dock-center" data-dock="center">
+        <!-- 中心列自己的抬头：tabs、+、全部、当前屏漏斗；与左右槽的 tab 条同一行高 -->
+        <div id="center-head" class="center-head">
+          <div id="center-tabs" class="center-tabs" role="tablist"></div>
+          <button id="center-tab-list" class="center-tab-list" type="button" hidden></button>
+          <button id="center-tab-add" class="topbar-btn center-tab-add" type="button"></button>
+          <button id="center-filter" class="center-filter" type="button" hidden></button>
+        </div>
         <div id="scroll">
           <div id="doc">
             <!-- 面包屑：顶层时 hidden（不占高度）；点一格＝聚焦到该祖先（＝退回） -->

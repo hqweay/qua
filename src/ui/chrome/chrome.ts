@@ -1,5 +1,5 @@
 /**
- * 中心槽的 chrome：**面包屑 ＋ 空态提示**（2026-11-10 起 tab 条与漏斗住进贯通顶栏）。
+ * 中心槽的 chrome：**面包屑 ＋ 空态提示**；tab 条与漏斗住中心列抬头（`#center-head`）。
  *
  * **组件自持 DOM**：组件在构造时把自己要用的元素取一次并收起来，装配层只拿这个对象，
  * 不再出现 `document.getElementById('...')`。两个好处：
@@ -14,7 +14,7 @@
  *     （`Layers.openSelectionBar`，见 `bindings.ts` 的 `selection` 段）；
  *   · **皮肤/明暗开关**（2026-10-20）：调试开关，挪进调试菜单（`main.ts`）。
  * 顶栏现在是窗口级的一层（`app/wiring/chrome.ts` 装配），不属于这个组件；
- * 它只放窗口级控件与中心 tab 的宿主，不放格式与调试开关。
+ * 它只放窗口带的入口条与状态，不放格式与调试开关。
  * ⇒ 这个组件**仍不需要任何宿主能力**（没有按钮要 invoke、没有档位要读），
  *   构造参数也随之为空。
  */
@@ -55,14 +55,16 @@ export interface Chrome {
    * ⚠️ 空白本身不建块；段边的＋与挂载区都在这一面里，插入由 `insertAtSectionEdge` 接。
    */
   blankAreaEl: HTMLElement
-  /** 顶栏里的 tab 条（纯容器；内容由 `ui/center-tabs.ts` 画） */
+  /** 顶栏入口条（纯容器；内容由 `ui/chrome/pin-bar.ts` 画） */
+  pinBarEl: HTMLElement
+  /** 中心列抬头里的 tab 条（纯容器；内容由 `ui/center-tabs.ts` 画） */
   centerTabsEl: HTMLElement
   /** 新建 tab 的 `+`：**在滚动区之外**，tab 多了也不会被横向滚走 */
   centerTabAddEl: HTMLButtonElement
   /** 「全部页签」集合入口：多于一屏才露出，点开由装配层用 Layers 列出 */
   centerTabListEl: HTMLButtonElement
   /**
-   * **这一屏的筛选漏斗**（顶栏右段）。
+   * **这一屏的筛选漏斗**（中心列抬头右端，跟着页签走）。
    *
    * 它筛的是当前打开的这一屏（页／日记／块的大纲行），状态住装配层的会话内存
    * （按当前对象一格）——不落盘：它是「我此刻在看什么」，不是「这份内容是什么」。
@@ -107,6 +109,7 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
   const topbarEl = must('topbar')
   const emptyHintEl = must('empty-hint')
   const noticeEl = must('boot-notice')
+  const pinBarEl = must('topbar-pins')
   const centerTabsEl = must('center-tabs')
   const centerTabAddEl = must<HTMLButtonElement>('center-tab-add')
   const centerTabListEl = must<HTMLButtonElement>('center-tab-list')
@@ -193,6 +196,7 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
     editorEl,
     scrollEl,
     blankAreaEl: scrollEl,
+    pinBarEl,
     centerTabsEl,
     centerTabAddEl,
     centerTabListEl,

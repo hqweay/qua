@@ -15,4 +15,5 @@ export const SEARCH_HANDLERS: Record<string, Handler> = {
     app.openSearch(place)
     return true
   },
+  'core.find/open': (_a, app) => app.openFind(),
 }

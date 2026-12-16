@@ -494,6 +494,21 @@ export const MIGRATIONS: Migration[] = [
       writeMeta(db, META_KEYS.ftsRowidSeq, '0')
     },
   },
+  {
+    to: 27,
+    up: (db) => {
+      /**
+       * **日期引用派生表**（`BlockDateRef`）：日记流要把「被引用但还没写过的天」
+       * 并入候选，不能靠扫工作集（会漏别页的引用）。表可从内容全量重建，
+       * 升级库清空派生层并打回 `pending`，启动后由流式重建铺底。
+       */
+      db.exec(DERIVED_DDL)
+      db.exec(`delete from ${DB_TABLES.blockIndex}`)
+      db.exec(`delete from ${DB_TABLES.blockRelation}`)
+      db.exec(`delete from ${DB_TABLES.blockDateRef}`)
+      writeMeta(db, META_KEYS.derivedState, 'pending')
+    },
+  },
 ]
 
 /**

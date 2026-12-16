@@ -97,7 +97,7 @@ export const LIBRARY_FORMAT = 1
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 26
+export const DB_SCHEMA_VERSION = 27
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。
@@ -301,6 +301,14 @@ export const DB_TABLES = {
    * 供反链／标签成员／属性引用按 kind 查，不再在渲染层重建全库 `Index`。
    */
   blockRelation: 'BlockRelation',
+  /**
+   * 派生的日期引用（`from_id` → `date`）：派生表，不是第二真相。
+   *
+   * 只收「指向该天确定性 id」的 `RefRun.date`（判据在 `core/identity/journal.ts`）。
+   * 日记流成员＝写过的天 ∪ 被引用但还没物化的天；这张表让后者在全库索引上回答，
+   * 不必扫装载进来的工作集，也不必解析整份 `Block.content`。
+   */
+  blockDateRef: 'BlockDateRef',
 } as const
 
 /** 内容表（**装载时整份读、换库时整份清**的那四张） */

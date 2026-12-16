@@ -1,9 +1,10 @@
 /**
  * zoom 命令：把中心槽的「当前对象」换成任意块，以及退回祖先。
  */
-import { FEED_INITIAL, FEED_SPEC, feedWindow, hasList, isJournal, todayISO } from '../../core/index.ts'
+import { hasList, isJournal, todayISO, type ShellCol } from '../../core/index.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type { Block } from '../../core/model/model.ts'
+import { loadFeedWindow } from '../feed-window.ts'
 import { rootsFor, rootsForMany } from './roots.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import type { PageDeps } from './types.ts'
@@ -48,7 +49,7 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
      * 也是今天那一块，但它是多段 feed，点块标正是要收成单日。
      */
     const roots = d.rootIds()
-    if (!feed && roots.length === 1 && roots[0] === id) {
+    if (!feed && !d.isFeedView() && roots.length === 1 && roots[0] === id) {
       done?.(true)
       return
     }
@@ -61,39 +62,43 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
      */
     const mode =
       restore ?? (hasList(b, 'page') || isJournal(b) ? 'saved' : 'none')
-    // 与「回今日」同一处窗口判据：先剔未来再截首屏，别让物化出来的未来天占满名额
-    const feedDays =
-      feed && isJournal(b)
-        ? feedWindow(
-            d
-              .kb.query(FEED_SPEC)
-              .map((h) => d.kb.get(h.blockId))
-              .filter((x): x is Block => x !== undefined),
-            todayISO(),
-            FEED_INITIAL,
-          )
-        : []
-    const navRoots = feed && isJournal(b) ? rootsForMany(feedDays) : rootsFor(b)
-    d.warmThen(
-      navRoots,
-      () => {
-        const cur = d.kb.get(id)
-        if (!cur) return
-        d.setActiveId(id, { feed, restore: mode })
-        d.loadPage(navRoots)
-        d.refreshList()
-        d.refreshTitle()
-        d.saveNow()
-        /**
-         * **页不抢光标**：页是「去过的地方」。有保存位置时 `loadRoots` 已按它恢复
-         * （只滚没点也没有光标；有光标位才恢复）；第一次打开（未访问、无保存位置）时也不该
-         * 凭空造一个 —— 页根行是别名头下面的描述，落 offset 0 会贴着标题气口的 ＋，看起来像
-         * 光标停进了 ＋／空行。普通块（块标／块引用里的块）仍落到块本身：去那一块就是去编辑它。
-         */
-        if (!hasList(cur, 'page')) d.focusFirstBlock()
-      },
-      done,
-    )
+    const commit = (navRoots: Block[], visible: readonly Block[], shells?: readonly ShellCol[]): void => {
+      d.warmThen(
+        visible,
+        () => {
+          const cur = d.kb.get(id)
+          if (!cur) return
+          d.setActiveId(id, { feed, restore: mode })
+          d.loadPage(navRoots, shells)
+          d.refreshList()
+          d.refreshTitle()
+          d.saveNow()
+          /**
+           * **页不抢光标**：页是「去过的地方」。有保存位置时 `loadRoots` 已按它恢复
+           * （只滚没点也没有光标；有光标位才恢复）；第一次打开（未访问、无保存位置）时也不该
+           * 凭空造一个 —— 页根行是别名头下面的描述，落 offset 0 会贴着标题气口的 ＋，看起来像
+           * 光标停进了 ＋／空行。普通块（块标／块引用里的块）仍落到块本身：去那一块就是去编辑它。
+           */
+          if (!hasList(cur, 'page')) d.focusFirstBlock()
+        },
+        done,
+      )
+    }
+    if (feed && isJournal(b)) {
+      loadFeedWindow(
+        {
+          entries: () => d.kb.journalFeedEntries(),
+          load: (ids, then) => d.loadDocThen(ids, then),
+          get: (bid) => d.kb.get(bid),
+          geometry: d.feedGeometry,
+        },
+        { anchor: todayISO() },
+        (r) => commit(rootsForMany(r.blocks.length > 0 ? r.blocks : [b]), r.blocks.length > 0 ? r.visible : [b], r.shells),
+      )
+    } else {
+      const navRoots = rootsFor(b)
+      commit(navRoots, navRoots)
+    }
   }
 
   return {

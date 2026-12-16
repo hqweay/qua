@@ -14,7 +14,7 @@ import './styles.css'
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
 import 'katex/dist/katex.min.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, FEED_MAX, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -121,6 +121,7 @@ import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge 
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
+import { setupFind, type FindController } from './app/wiring/find.ts'
 import { setupDocModeOffer } from './app/wiring/doc-mode.ts'
 import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
@@ -200,6 +201,7 @@ import { AliasClaimError } from './core/kb/unsupported.ts'
 import { deferAliasGate, deferUnloadedAlias } from './core/kb/alias-gate.ts'
 import type { RelationEdge, RelationKind } from './core/relations/relations.ts'
 import { loadWorksetBoot, type WorksetBootResult } from './app/boot/workset-boot.ts'
+import { loadFeedWindow, pickFeedEntriesWindow, type FeedGeometry } from './app/feed-window.ts'
 import { finishDocWindows, pendingOf, readFirstWindows, withAncestors } from './app/boot/doc-windows.ts'
 import { rebuildDerivedTables } from './app/boot/derived-rebuild.ts'
 import { DERIVED_PATH_VERSION } from './core/identity/library.ts'
@@ -481,7 +483,13 @@ let boot: LoadedWorkspace
   if (info?.status === 'ok' && info.hasContent === true && libraryClient) {
     const ws0 = new Workset(blocks)
     workset = ws0
-    const r = await loadWorksetBoot({ client: libraryClient, workset: ws0, feedLimit: FEED_MAX })
+    const r = await loadWorksetBoot({
+      client: libraryClient,
+      workset: ws0,
+      viewport: { height: window.innerHeight, width: Math.max(360, Math.round(window.innerWidth * 0.6)) },
+      folded: device.folded,
+      bodyFolded: device.bodyFolded,
+    })
     if (r.status === 'ok') {
       ws = { version: WORKSPACE_VERSION, blocks: blocks.blocks, activeId: r.catalog.meta.activeId, savedAt: r.catalog.meta.savedAt }
       worksetBoot = r
@@ -630,7 +638,7 @@ if (libraryClient) {
  */
 blocks.setDocLoader(ensureDocsLoaded)
 /**
- * 单块轻装：只读块自己的行（`client.blocks`）装进工作集并标 `childrenUnknown`。
+ * 单块轻装：只读块自己的行（`client.blocks`）装进工作集，children 留未知（要打开时再补子树）。
  * 给「只需要块本身」的动作（补露面／改指向／触发词落点）用——走 `ensureDocsLoaded`
  * 要读整棵子树首窗（≤2000 行），等待全花在用不上的行上。与启动闭包预取同一条装载口。
  */
@@ -697,6 +705,11 @@ const searchSnapshot: SearchSnapshot | undefined = worksetBoot
  */
 const ocrTextCache = createOcrTextCache()
 const ocrStore = createOcrStore(LIBRARY_BRIDGE)
+const ocrActivity = new Set<() => void>()
+const ocrTestPending = new Set<string>()
+const notifyOcrActivity = (): void => {
+  for (const fn of [...ocrActivity]) fn()
+}
 
 /** 命中块按 id 连祖先链装进工作集（⌘K 的结果呈现要块对象）；OCR 提交也复用它 */
 const loadBlocksById = async (ids: readonly string[]): Promise<void> => {
@@ -781,6 +794,7 @@ const ocrManager: OcrManager | null = LIBRARY_BRIDGE?.save
       urlOf: assetUrl,
       cache: ocrTextCache,
       commit: ocrCommit,
+      onProgress: () => notifyOcrActivity(),
     })
   : null
 
@@ -836,7 +850,13 @@ const showOcrPanel = (blockId: string, force = false): void => {
         await ocrManager.recognizeNow(hash, { force })
         text = ocrTextCache.get(hash)
       }
-      openOcrPanel({ label, text: text ?? '', onRetry: () => showOcrPanel(blockId, true) })
+      openOcrPanel({
+        label,
+        text: text ?? '',
+        hash,
+        onRetry: () => showOcrPanel(blockId, true),
+        registerEscape: (close) => layers.captureEscape(close),
+      })
     } catch (e) {
       console.warn(`[ocr] panel failed: ${e instanceof Error ? e.message : String(e)}`)
       app.toast(t('ui.ocr.failed'), 'warn')
@@ -1156,6 +1176,8 @@ const loadCandidateWindow = workset
 const todayId = journalId(todayISO())
 const bootOps: Op[] = []
 let bootRoots: Block[] = []
+let bootShells: readonly ShellCol[] = []
+let bootIsFeed = false
 if (worksetBoot && libraryClient) {
   // 这一支的前提就是 workset 已建好（worksetBoot 只在装载成功分支与 workset 一起赋值）
   const bootWorkset = workset!
@@ -1185,12 +1207,19 @@ if (worksetBoot && libraryClient) {
   const days = worksetBoot.mode === 'feed' ? [...worksetBoot.roots] : []
   if (!hadToday || todayTomb || days.some((d) => !hasLiveChildren(d))) {
     const r = kb.tx((tx) => {
+      let todayNode = blocks.find(todayId)
       if (!hadToday) {
         // 删过就复活原块（同 id、同位置），不要新建第二个今天
-        if (todayTomb) tx.restore(todayId)
-        else insertJournalDay(tx, blocks.blocks, todayISO())
+        if (todayTomb) {
+          tx.restore(todayId)
+          todayNode = blocks.find(todayId)
+        } else {
+          todayNode = insertJournalDay(tx, blocks.blocks, todayISO())
+        }
       }
+      if (worksetBoot.mode === 'feed' && todayNode && !hasLiveChildren(todayNode)) tx.insert(mkBlock(''), todayNode.id, 0)
       for (const day of days) {
+        if (day.id === todayId) continue
         if (!hasLiveChildren(day)) tx.insert(mkBlock(''), day.id, 0)
       }
     })
@@ -1201,7 +1230,9 @@ if (worksetBoot && libraryClient) {
   if (worksetBoot.mode === 'feed' && todayBlock && !days.some((d) => d.id === todayId)) days.unshift(todayBlock)
   const activeStillExists = worksetBoot.mode === 'page' ? blocks.find(ws.activeId) !== undefined : true
   if (boot.status !== 'ok' || !activeStillExists) ws.activeId = todayId
+  bootIsFeed = worksetBoot.mode === 'feed'
   bootRoots = worksetBoot.mode === 'page' ? worksetBoot.roots : days.length > 0 ? rootsForMany(days) : []
+  bootShells = worksetBoot.mode === 'feed' ? worksetBoot.shells : []
 } else {
   const activeStillExists = Boolean(findInForest(ws.blocks, ws.activeId))
   const hadToday = Boolean(findInForest(ws.blocks, todayId))
@@ -1210,35 +1241,62 @@ if (worksetBoot && libraryClient) {
    * 所以冷启动不能 `insert` 一个新的：那会得到两个同 id 的块，之后按 id 的读只看得到先序第一个。
    */
   const todayTomb = trashOf(ws.blocks).some((b) => b.id === todayId)
+  const geom: FeedGeometry = {
+    height: window.innerHeight,
+    width: Math.max(360, Math.round(window.innerWidth * 0.6)),
+    folded: device.folded,
+    bodyFolded: device.bodyFolded,
+  }
+  const activeBefore = findInForest(ws.blocks, ws.activeId) ?? ws.blocks[0]
+  const willFeed = !activeStillExists || boot.status !== 'ok' || (activeBefore !== undefined && isJournal(activeBefore))
   /**
    * **冷启动物化走事务**：今日块、空天首子块都是真实编辑，
    * 所以它们有 op（`bootOps`）—— 落盘与重放看到的是同一件事。
-   *
-   * ⚠️ 「有没有子块」判 `hasLiveChildren`：删除是原位软删，块还挂在 `children` 里，
-   *    用长度判会让「删空过的天」每次冷启动都补不回来。
+   * 只物化**窗口真的会装的天**（不再给整个固定天数里的空天都补一块）。
    */
-  const bootFeed = feedDays(ws.blocks, FEED_MAX)
-  if (!hadToday || todayTomb || bootFeed.some((d) => !hasLiveChildren(d))) {
+  const entriesForBoot = kb.journalFeedEntries()
+  const feedEntries =
+    willFeed && (!hadToday || todayTomb) && !entriesForBoot.some((e) => e.date === todayISO())
+      ? [...entriesForBoot, { date: todayISO(), pending: false }]
+      : entriesForBoot
+  const preview = willFeed
+    ? pickFeedEntriesWindow(feedEntries, todayISO(), geom, (id) => kb.get(id) ?? (id === todayId ? mkJournalBlock(todayISO()) : undefined))
+    : { blocks: [] as Block[], shells: [] as ShellCol[] }
+  const selected = preview.blocks
+  if (!hadToday || todayTomb || selected.some((d) => !hasLiveChildren(d))) {
     const r = kb.tx((tx) => {
+      let todayNode = blocks.find(todayId)
       if (!hadToday) {
-        if (todayTomb) tx.restore(todayId)
-        else insertJournalDay(tx, blocks.blocks, todayISO())
+        if (todayTomb) {
+          tx.restore(todayId)
+          todayNode = blocks.find(todayId)
+        } else {
+          todayNode = insertJournalDay(tx, blocks.blocks, todayISO())
+        }
       }
-      for (const day of feedDays(ws.blocks, FEED_MAX)) {
-        if (!hasLiveChildren(day)) tx.insert(mkBlock(''), day.id, 0)
+      if (willFeed && todayNode && !hasLiveChildren(todayNode)) tx.insert(mkBlock(''), todayNode.id, 0)
+      for (const day of selected) {
+        if (day.id === todayId) continue
+        const live = blocks.find(day.id)
+        if (live && !hasLiveChildren(live)) tx.insert(mkBlock(''), live.id, 0)
       }
     })
     bootOps.push(...r.ops)
   }
   if (boot.status !== 'ok' || !activeStillExists) ws.activeId = todayId
   /**
-   * **冷启动装哪几段**：日记流＝「今日 ＋ 存在的更早的天」，**装什么按落点的角色分叉**。
+   * **冷启动装哪几段**：日记流＝按当前视口高度取到的前几段；**装什么按落点的角色分叉**。
    * ⚠️ 两条路径都只用 `rootsFor` 那条规则：journal ⇒ 每段保证有可编辑子块；
    *    别的块 ⇒ 只要**那一个**。
    */
   const bootActive = findInForest(ws.blocks, ws.activeId) ?? ws.blocks[0]
-  const bootDays = bootActive && isJournal(bootActive) ? feedDays(ws.blocks, FEED_MAX) : []
-  bootRoots = bootDays.length > 0 ? rootsForMany(bootDays) : bootActive ? rootsFor(bootActive) : []
+  const bootFeed =
+    willFeed && bootActive && isJournal(bootActive)
+      ? pickFeedEntriesWindow(kb.journalFeedEntries(), todayISO(), geom, (id) => kb.get(id))
+      : { blocks: [] as Block[], shells: [] as ShellCol[] }
+  bootIsFeed = willFeed && bootActive !== undefined && isJournal(bootActive)
+  bootRoots = bootFeed.blocks.length > 0 ? rootsForMany(bootFeed.blocks) : bootActive ? rootsFor(bootActive) : []
+  bootShells = bootFeed.shells
 }
 
 /**
@@ -1374,6 +1432,8 @@ function createNewLibrary(anchor: DOMRect, done: () => void): void {
 let ed: BlockEditor
 /** 中心槽的主编辑器；`ed` 是「当前活动编辑器」（正文或反链 footer） */
 let mainEd: BlockEditor
+/** 页内查找（⌘F）；编辑器装配后才赋值，命令入口经可空引用取 */
+let find: FindController | null = null
 /** **这一屏的筛选**（顶栏漏斗）：按当前对象分格的会话状态；编辑器造好之后才装配 */
 let outlineFilter: OutlineFilter | null = null
 /**
@@ -1443,7 +1503,7 @@ function warmDerivedHosts(hosts: readonly Block[]): Promise<void> | null {
     seen.add(h.id)
     for (const e of derivedEntriesOf(h)) {
       if (blocks.derivedSettled(h.id, e.source)) continue
-      jobs.push(kickDerivedLoaded(h.id, e.source, true).catch(() => false))
+      jobs.push(kickDerivedLoaded(h.id, e.source, true, h).catch(() => false))
     }
   }
   if (jobs.length === 0) return null
@@ -1461,7 +1521,14 @@ function warmDerivedHosts(hosts: readonly Block[]): Promise<void> | null {
   })
 }
 
-const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock } = setupDocks({
+const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
+  pinBarEl: () => chrome.pinBarEl,
+  layers,
+  pickBlock: (onPick) => menus.pickShortcutBlock(onPick),
+  pickIcon: (anchor, current, onPick, trigger) =>
+    panels.propDeps(() => undefined).pickIcon(anchor, current, onPick, trigger),
+  canGoBack: () => canGoBack(),
+  canGoForward: () => canGoForward(),
   kb,
   prefs,
   applyChrome: () => applyChrome(),
@@ -1477,7 +1544,7 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
   getSlots: () => ({ left: dockLeft, right: dockRight }),
   showCardMenu: (side, key, anchor, trigger) => menus.showCardMenu(side, key, anchor, trigger),
   showShortcutMenu: (side, blockId, anchor, trigger) => menus.showShortcutMenu(side, blockId, anchor, trigger),
-  showTileMenu: (side, command, anchor, trigger) => menus.showTileMenu(side, command, anchor, trigger),
+  showTileMenu: (side, key, anchor, trigger) => menus.showTileMenu(side, key, anchor, trigger),
   showDirectoryMenu: (blockId, parentId, anchor, trigger, face) => showDirectoryMenu(blockId, parentId, anchor, trigger, face),
   toast: (msg, kind) => app.toast(msg, kind),
   confirm: (o) => layers.confirm(o),
@@ -1519,7 +1586,7 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
   warmDerived: warmDerivedHosts,
 })
 
-const { chrome, editorEl, applyChrome, paintTopbarNav, paintSync, resolvedTheme, dockMinWidth, dockMaxWidth, badge, scheduleBadge, markBooted } = setupChrome({
+const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, dockMaxWidth, badge, scheduleBadge, markBooted } = setupChrome({
   prefs,
   bootNotice,
   shortId,
@@ -1575,7 +1642,8 @@ const docModeOffer = setupDocModeOffer({
  * `ed` 是装配层的单槽，而两面（tab 搜索面 / ⌘K 浮层）可以同屏：每面各持一份槽，
  * `onFocus` 才不会被对方顶掉；`onDispose` 只在「活动编辑器还是我这台」时回落，
  * 否则关浮层会把 tab 面正指着的那台抢回正文。
- * `fallback` 是这一面打开那一刻的活动编辑器——关面后回落到它原来所在的位置。
+ * `fallback` 在 `onFocus` 那一刻才取，不在构造时：块预览槽建在 `ed`/`mainEd` 初始化之前，
+ * 构造期快照拿到的是 undefined，关面回落时才会炸。关面后回落到接手前那台。
  */
 const faceEditorSlot = (): {
   onFocus: (editor: BlockEditor) => void
@@ -1584,18 +1652,20 @@ const faceEditorSlot = (): {
   /** 写入事务的目标：本面自己指向的那台（没有就回落） */
   target: () => BlockEditor
 } => {
-  const fallback = ed
+  let fallback: BlockEditor | null = null
   let owned: BlockEditor | null = null
-  const fallbackAlive = (): BlockEditor => (fallback.container.isConnected ? fallback : mainEd)
+  const fallbackAlive = (): BlockEditor => (fallback && fallback.container.isConnected ? fallback : mainEd)
   const release = (editor: BlockEditor): void => {
     if (owned !== editor) return
     owned = null
     if (ed !== editor) return
     ed = fallbackAlive()
+    fallback = null
     scheduleBadge()
   }
   return {
     onFocus: (editor) => {
+      if (owned === null && ed !== editor) fallback = ed
       owned = editor
       ed = editor
       scheduleBadge()
@@ -3969,6 +4039,7 @@ popovers = setupAtomPopovers({
   getMainEd: () => mainEd,
   getWs: () => ws,
   openBlockRoute: (id, place) => app.openBlock(id, place),
+  openJournalRoute: (date, place) => app.openJournal(date, place),
   openNotePopover: (sig) => app.openNotePopover(sig),
   layers,
   getEd: () => ed,
@@ -3981,9 +4052,10 @@ popovers = setupAtomPopovers({
 /** 两个 hover 面共用的反链 readiness 闸：判据与补装只在这里写一遍，各面拿自己的代次 */
 const refReady = createRefsReady({
   settled: (id) => blocks.derivedSettled(id, 'refs'),
-  ensure: (id, then) => {
-    // 与浮面里的其它装载共用同一条 in-flight 去重；失败也放行，让面至少画出工作集已有的那部分
-    void kickDerivedLoaded(id, 'refs', true).then(() => then(), () => then())
+  ensure: (id, then, host) => {
+    // 与浮面里的其它装载共用同一条 in-flight 去重；失败也放行，让面至少画出工作集已有的那部分。
+    // host 可给未创建的虚拟日记宿主（别页/别天的引用照样要装齐）
+    void kickDerivedLoaded(id, 'refs', true, host).then(() => then(), () => then())
   },
 })
 
@@ -4045,9 +4117,11 @@ createBlockPeek({
   focusMain: () => mainEd.focusSelf({ preventScroll: true }),
   releaseEditor: (editor) => blockPeekSlot.onDispose(editor),
   // 反链面与块面共用同一份槽：给它显式焦点钩子（徽标浮层那一预设不给，仍走全局活动编辑器）
-  createRefsArea: (target, focus) => panels.createRefPeekArea(target, focus),
+  createRefsArea: (target, focus, hostOverride) => panels.createRefPeekArea(target, focus, hostOverride),
   refsFocus: { onFocus: blockPeekSlot.onFocus, onDispose: blockPeekSlot.onDispose },
   incomingCount: (id) => inboundRefCount(blocks.index, id),
+  isUncreatedDate: (date) => kb.journalRecord(date) === undefined,
+  materializeDay: materializePendingDay,
 })
 
 
@@ -4104,8 +4178,27 @@ const runTx: TxRun = runTxWith(true)
 /** 不记步变体：外部写入只落盘与重画，不进本地 ⌘Z 栈。 */
 const runTxNoUndo: TxRun = runTxWith(false)
 
+/**
+ * 未创建日期在 hover 预览里被点击写作：一天一块的物化必须和可写首子块同一笔事务
+ * （只建日期块会让预览点开却没有可落光标的行）。已存在但缺可写子块时只补子块；
+ * 记录存在但尚未装载时不在 hover 里另造第二块，交给正常块装载路径。
+ */
+function materializePendingDay(date: string): void {
+  const id = journalId(date)
+  const live = kb.get(id)
+  if (live) {
+    if (!hasLiveChildren(live)) runTx((tx) => tx.insert(mkBlock(''), id, 0))
+    return
+  }
+  if (kb.journalRecord(date) !== undefined) return
+  runTx((tx) => {
+    const day = insertJournalDay(tx, kb.roots(), date)
+    tx.insert(mkBlock(''), day.id, 0)
+  })
+}
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   loadDocThen: ensureDocsLoaded,
   warmDerived: warmDerivedHosts,
@@ -4141,8 +4234,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   openPropertiesDrawer: (id) => app.openPropertiesDrawer(id),
   onTabsChanged: (tabs) => {
     renderCenterTabs(tabs)
-    // 顶栏的前进/后退跟着导航历史置灰；`emitTabs()` 在每次导航与切 tab 时都发
-    paintTopbarNav(canGoBack(), canGoForward())
+    // 前进/后退已可固定在顶栏或侧槽；历史变了就刷新它们的置灰态
+    refreshHistoryState()
     // 表面身体的跟随不在这里：激活时 `show()` 已现算，库变时由 store 订阅去抖入口同拍——
     // 这里再调一次只会把同一张面建两遍。
   },
@@ -4349,17 +4442,19 @@ function swapWorkspace(next: Workspace, save: boolean): void {
   // ⚠️ 装载口径必须与**冷启动**同一条规则（那里是 `bootDays ? rootsForMany(bootDays) : rootsFor(bootActive)`）：
   //    落点是日记 ⇒ 装**日记流**（今日在顶＋存在的更早的天），别的块 ⇒ 只装它自己。
   //    原来这里只有 `rootsFor(p)`，于是「载入假数据」后日记流消失、只剩今天一段。
-  const feed = isJournal(p) ? feedDays(ws.blocks, FEED_INITIAL) : []
-  const roots = feed.length > 0 ? rootsForMany(feed) : rootsFor(p)
+  const feed = isJournal(p)
+    ? pickFeedEntriesWindow(kb.journalFeedEntries(), todayISO(), feedGeometry(), (id) => kb.get(id))
+    : { blocks: [] as Block[], shells: [] as ShellCol[] }
+  const roots = feed.blocks.length > 0 ? rootsForMany(feed.blocks) : rootsFor(p)
   // 装载边界同一条归一：空 journal 天经事务补首子块（演示换库也是一次「打开」）
   materializeEditableRoots(roots)
   // ⚠️ 光标必须落在**第一个可编辑的行**上（日记流的第一段是只读日期行）。
   //    原来固定 `roots[0]`，于是载入假数据后光标停在日期行、第一行看着「没有名字」。
   const caret = firstEditableRoot(roots[0])
-  mainEd.loadPage({ roots, folded: device.folded, bodyFolded: device.bodyFolded }, { blockId: caret?.id ?? '', off: 0 })
+  mainEd.loadPage({ roots, folded: device.folded, bodyFolded: device.bodyFolded }, { blockId: caret?.id ?? '', off: 0 }, undefined, feed.shells)
   renderMounts()
   chrome.renderEmptyHint(activeBlock().children)
-  initTabs()
+  initTabs(isJournal(p))
   if (save) saveNow()
   scheduleBadge()
 }
@@ -5579,6 +5674,7 @@ const app: App = {
    * 住进右槽（槽家具，✕ 摘掉、画廊加回来）；`tab` ＝ 中心 tab。三种挂载是同一份
    * `SearchFace`，落点只回答「去哪」，词不随入口走（浮层的词只经「展开」带过去）。
    */
+  openFind: () => find?.open() ?? false,
   openSearch: (place) => {
     if (!search) return
     // 第一次打开搜索时把索引排上（启动期不抢 CPU；用户按下 ⌘K 是最可靠的「现在可以建」信号）
@@ -6051,6 +6147,7 @@ ed = new BlockEditor({
    * 中心是**聚焦面**：装载只剩一个根时，它自己的折叠在这一屏不生效（聚焦即展开）。
    */
   doc: { roots: bootRoots, folded: device.folded, bodyFolded: device.bodyFolded },
+  shells: bootShells,
   focusSurface: true,
   /**
    * 写入事务入口。source 由**编辑器自己**注入（见 `Run`）；`mainEd` 只是兜底
@@ -6059,6 +6156,31 @@ ed = new BlockEditor({
   write: editorRun(run, () => mainEd),
 })
 mainEd = ed
+find = setupFind({
+  layers,
+  getEditor: () => ed,
+  getFallbackEditor: () => mainEd,
+  propsLineMode: (blockId) => propsLineModeOf(blockId).effective,
+  refLabel: (targetId) => refLabelOf(targetId),
+  ocrTextOf: (hash) => ocrTextCache.get(hash),
+  loadOcrTexts: async (hashes) => {
+    ocrTextCache.merge(await ocrStore.texts(hashes), hashes)
+  },
+  ensureOcrTexts: (hashes) => {
+    if (!ocrManager) return
+    for (const hash of hashes) ocrManager.ensure(hash)
+  },
+  ocrPending: (hashes) =>
+    hashes.some((hash) => ocrTestPending.has(hash) || ocrManager?.isPending(hash) === true),
+  subscribeOcr: (fn) => {
+    const offCache = ocrTextCache.subscribe(() => fn())
+    ocrActivity.add(fn)
+    return () => {
+      offCache()
+      ocrActivity.delete(fn)
+    }
+  },
+})
 // 启动首屏也可能已经是一篇文章；邀请一次（非阻塞，点了才写）
 docModeOffer.maybeOffer()
 /**
@@ -6245,7 +6367,7 @@ ed.events = viewEvents(
 // `outlineFilter.install()` 早于这次 events 赋值；回调必须在最终那份事件表上接
 mainEd.events.clearFilter = () => outlineFilter?.clear()
 // 启动时的第一张 tab ＝ 已经装载好的这一屏；tab 条从这里开始画
-initTabs()
+initTabs(bootIsFeed)
 /**
  * **⌥-click 被备注的文本 ⇒ 就地浮窗**（⌥＝「这一处的东西展开一层」，不换中心）。
  * 边由 annoId 反查备注块；写作面与创建同一条——浮窗，
@@ -6274,7 +6396,7 @@ const derivedLoadInflight = new Map<string, Promise<boolean>>()
 /** 上次失败时的装载代次：同一代次里不再重试（求值触发会逐帧重踢，失败就成重试风暴）；
  *  代次被任何新装载推进后才允许再试——新数据落地本来就是重试的时机。 */
 const derivedLoadFailedGen = new Map<string, number>()
-function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?: boolean): Promise<boolean> {
+function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?: boolean, hostOverride?: Block): Promise<boolean> {
   const key = `${hostId}\0${source}`
   // 已经穷尽的栏不再补装：预览等齐后才建那一台 MountArea，它会再问一次同一格；
   // 没有这道闸，一次 hover 就把整库候选页读两遍。
@@ -6282,7 +6404,7 @@ function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?:
   const existing = derivedLoadInflight.get(key)
   if (existing) return existing
   if (derivedLoadFailedGen.get(key) === blocks.loadRevision) return Promise.resolve(false)
-  const host = blocks.find(hostId)
+  const host = hostOverride ?? blocks.find(hostId)
   if (!host || !workset || !libraryClient) return Promise.resolve(false)
   const run = (async (): Promise<boolean> => {
     try {
@@ -6311,7 +6433,10 @@ function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?:
   return run
 }
 blocks.setRefsLoader((hostId) => {
-  void kickDerivedLoaded(hostId, 'refs', true).catch(() => {})
+  // 引用角标／反链 loader 只拿 id；日记空天壳不在库里，宿主按当前屏的壳表还原
+  const shell = mainEd?.shellCols?.find((c) => journalId(c.date) === hostId)
+  const host = shell ? mkJournalBlock(shell.date) : undefined
+  void kickDerivedLoaded(hostId, 'refs', true, host).catch(() => {})
 })
 
 let diag: ReturnType<typeof setupDiagnostics>
@@ -6351,7 +6476,7 @@ const {
    * 读库归这里（装配层），视图只报「哪一格的哪个来源」。
    */
   // 各来源统一走 kickDerivedLoaded：在途去重 + 穷尽登记都在那一处（引用来源额外登记汇总侧沿引用域）
-  ensureDerivedLoaded: (host, source, withChildren) => kickDerivedLoaded(host.id, source, withChildren),
+  ensureDerivedLoaded: (host, source, withChildren) => kickDerivedLoaded(host.id, source, withChildren, host),
   choiceUsageIds: (id) => choiceUsageIds(kb, id),
   prepareChoiceUsage: (id) => prepareChoiceUsage(libraryDependents, kb, id),
   journalMounts: () => prefs().journalMounts,
@@ -6482,6 +6607,8 @@ objFieldDeps = {
 document.addEventListener('mousedown', (e) => {
   const target = e.target as Node
   if (!layers.popoverOpen()) return
+  // 非模态浮层（页内查找条）不是任务弹窗：点进正文是继续查找/编辑，不把它关掉
+  if (layers.popoverPassThrough()) return
   // 气泡自己的控件（别名编辑器、引用详情里的按钮）不算「点到外面」——
   // 否则 mousedown 就把宿主节点摘掉，后续 click 根本落不到按钮上。
   //
@@ -6750,7 +6877,7 @@ menus = setupCardMenus({
   cardStateFor,
   closeCard,
   windowLabel,
-  addTile,
+  addDockEntry,
   addDerived,
   addUtility,
   addShortcut,
@@ -6862,6 +6989,25 @@ diag = setupDiagnostics({
   getSearch: () => search,
   /** 自检探针与 tab 宿主同一个产地（见 `searchFaceDeps`） */
   searchFaceDeps,
+  ocrTest: {
+    setTexts: (texts) => {
+      const keys = Object.keys(texts)
+      ocrTextCache.merge(new Map(Object.entries(texts)), keys)
+    },
+    setPending: (hashes) => {
+      ocrTestPending.clear()
+      for (const hash of hashes) ocrTestPending.add(hash)
+      notifyOcrActivity()
+    },
+    openPanel: (hash, label, text) =>
+      openOcrPanel({
+        hash,
+        label,
+        text,
+        onRetry: () => {},
+        registerEscape: (close) => layers.captureEscape(close),
+      }),
+  },
 })
 
 paintStaticCopy()
@@ -6883,23 +7029,25 @@ badge.update()
 /* ------------------------------------------------- 日记流下滚加载（wiring/feed） */
 
 /**
- * **日记流下滚的取天**：窗口宽度 `limit`、已装载的不重复给，返回降序的天块。
+ * **日记流下滚的取天**：跳过已装载的天，按视野还差的高度取到够为止；
  * 「哪几天存在」由 catalog/索引的日期表回答（全库），未装载的经 `ensureDocsLoaded`
  * 装进来再交编辑器——工作集模式下滚动装载的不是「内存里碰巧有的天」。
  */
-async function loadOlderFeedDays(limit: number, loaded: ReadonlySet<string>): Promise<Block[]> {
-  const ids = kb
-    .journalDates()
-    .filter((dt) => dt <= todayISO())
-    .slice(-limit)
-    .reverse()
-    .map(journalId)
-    .filter((id) => !loaded.has(id))
-  if (ids.length === 0) return []
-  return await new Promise<Block[]>((resolve) => {
-    ensureDocsLoaded(ids, () => {
-      resolve(ids.map((id) => kb.get(id)).filter((b): b is Block => b !== undefined))
-    })
+function loadOlderFeedDays(
+  loaded: ReadonlySet<string>,
+  needHeight: number,
+): Promise<{ blocks: Block[]; shells: readonly ShellCol[]; visible: readonly Block[] }> {
+  return new Promise((resolve) => {
+    loadFeedWindow(
+      {
+        entries: () => kb.journalFeedEntries(),
+        load: (ids, then) => ensureDocsLoaded(ids, then),
+        get: (id) => kb.get(id),
+        geometry: feedGeometry,
+      },
+      { anchor: todayISO(), skip: loaded, minHeight: needHeight },
+      (r) => resolve({ blocks: r.blocks, shells: r.shells, visible: r.visible }),
+    )
   })
 }
 
@@ -6908,8 +7056,11 @@ const feed = setupFeed({
   markBooted,
   getMainEd: () => mainEd,
   activeBlock,
+  isFeed: isFeedView,
   loadOlder: loadOlderFeedDays,
   materialize: materializeEditableRoots,
+  warmDerived: warmDerivedHosts,
+  afterAppend: () => renderMounts(),
 })
 fillFeed = feed.fill
 

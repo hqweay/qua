@@ -24,20 +24,24 @@ import { t, type MsgId } from '../infra/msg.ts'
 import { canonicalLang } from '../infra/code-lang.ts'
 import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
-import { isJournal, journalDate, journalDateLabel } from '../identity/journal.ts'
+import { isJournal, isJournalDate, journalDate, journalDateLabel } from '../identity/journal.ts'
 import { ACTIVE_VIEW_PROP, blockTypeOf, CALLOUT_PROP, codeTextOf, hasIdentity, hasList, ICON_PROP, isAutomationBlock, isQueryBlock, LANG_PROP, prop, assetSourceOf, VIEWS_PROP, type Block } from '../model/model.ts'
 import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
-import { isEmptyContent, visitRuns, type Content } from '../model/runs.ts'
+import { isEmptyContent, visitRuns, type AssetRun, type Content, type RefRun } from '../model/runs.ts'
 import { mathBodyOf } from '../model/model.ts'
-import { assetKindOf } from '../infra/assets.ts'
+import { assetKindOf, isImageMime, type AssetView } from '../infra/assets.ts'
 
-/** 解析结果：**显示名 ＋ 还能不能解析到**（`dangling` 不是错误，是状态） */
+/** 解析结果：**显示名 ＋ 还能不能解析到**（`dangling` 不是错误，是状态；`pending` 是日期天尚未物化） */
 export interface RefView {
   label: string
-  state: 'resolved' | 'dangling'
+  /**
+   * `resolved` ＝ 目标是块；`pending` ＝ 日期引用指向的日期天还没物化（身份由日期确定，
+   * 不是坏引用）；`dangling` ＝ 目标确实不在了或从没有过 id。只有 dangling 画警告态。
+   */
+  state: 'resolved' | 'dangling' | 'pending'
   /**
    * 目标的身份，只给**呈现**用（行内 `#` 的三种样式：类／实例／普通引用）。
    * 省略 ⇒ 按普通引用处理；它不是落盘字段，也不是判定「能不能点开」的依据。
@@ -247,6 +251,68 @@ export function summaryText(content: Content, find?: FindBlock, budget = 2): str
  */
 export function copyTextOf(content: Content, find?: FindBlock, budget = 2): string {
   return inlineTextOf(content, find, budget, INLINE_COPY)
+}
+
+/**
+ * 资产 run 在行上**看得见的字**：就位的图片是一张图、不占文字；文件 chip / 状态占位
+ * 给文件名与状态后缀。绘制（`run-dom.ts`）与页内查找共用这一份，模型串与 DOM 串才对得上。
+ */
+export function assetRunVisibleText(r: Pick<AssetRun, 'label'>, asset?: AssetView): string {
+  const state = asset?.state ?? 'unavailable'
+  const label = r.label ?? ''
+  if (state === 'ready' && asset?.url && isImageMime(asset.mime)) return ''
+  if (state === 'ready') return label
+  if (state === 'pending') return t('ui.atom.assetPendingLabel', { label })
+  if (state === 'missing') return t('ui.atom.assetMissingLabel', { label })
+  return t('ui.atom.assetUnavailableLabel', { label })
+}
+
+/**
+ * 引用 run 在行上**看得见的字**：页引用带 `[[ ]]`（除非用户显式写了别名）、
+ * 行内标签带 `#`、实例只留名字。与 `makeRunEl` 的分支同一口径。
+ */
+export function refRunVisibleText(r: RefRun, view: RefView): string {
+  const label = view.label
+  const kind = r.flavor === '#' ? (view.kind === 'obj' ? 'obj' : 'tag') : 'page'
+  if (kind === 'tag') return `#${label}`
+  if (kind === 'obj') return label
+  return showsTargetName(r, view) ? `[[${label}]]` : label
+}
+
+/**
+ * 整行**看得见的正文**：文本 run ＋ 行内原子的可见文本按出现顺序拼接。
+ *
+ * 页内查找用这一串做匹配（而不是 `plainText` 那串不含原子的文本流）：
+ * 屏幕上看得见的引用名、标签 `#名`、链接文字、文件 chip 文件名与行内公式源都在里面；
+ * 数学源按 TeX 参与（绘制侧遇到公式把它整枚作为一个命中区间）。
+ * 渲染面的 `fillBlockText` 与 `run-dom.ts` 吃同一组原子口径，否则高亮会错位。
+ */
+export function inlineVisibleTextOf(
+  content: Content,
+  find: FindBlock,
+  assetView?: (hash: string) => AssetView | undefined,
+): string {
+  const parts: string[] = []
+  for (const r of content) {
+    if (r.t === 'text') parts.push(r.v)
+    else if (r.t === 'link') parts.push(r.v)
+    else if (r.t === 'ref') parts.push(refRunVisibleText(r, resolveRef(find, r)))
+    else if (r.t === 'asset') parts.push(assetRunVisibleText(r, assetView?.(r.asset)))
+    else if (r.t === 'math') parts.push(r.tex)
+  }
+  return parts.join('')
+}
+
+/** 这一行的块标签条目（id ＋ 标签名；与 `makeTagsEl` 的过滤和标签口径同一份）。 */
+export function blockTagChipsOf(block: Block, find: FindBlock): Array<{ id: string; label: string }> {
+  return [...tagIdsOf(block)]
+    .filter((id) => find(id))
+    .map((id) => ({ id, label: blockLabel(find(id)!, find) }))
+}
+
+/** 这一行实际会画出来的块标签名（与 `makeTagsEl` 的过滤和标签口径同一份）。 */
+export function blockTagLabelsOf(block: Block, find: FindBlock): string[] {
+  return blockTagChipsOf(block, find).map((tag) => tag.label)
 }
 
 /**
@@ -486,7 +552,7 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
 /**
  * 解析一个行内引用。
  *
- * `a` 只取 `label`／`anchor`／`to`／`flavor` ⇒ popover 与测试可以不造完整 run。
+ * `a` 只取 `label`／`anchor`／`to`／`flavor`／`date` ⇒ popover 与测试可以不造完整 run。
  * `budget` 是**目标标签**的追层预算（详见 `summaryText`）——chip 呈现目标的标签，
  * 目标自己还是一行引用时，这一格的预算决定要不要继续往下读。
  *
@@ -514,7 +580,7 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
  */
 export function resolveRef(
   find: FindBlock,
-  a: { label?: string; to?: string; flavor?: '#'; anchor?: string },
+  a: { label?: string; to?: string; flavor?: '#'; anchor?: string; date?: string },
   budget = 2,
 ): RefView {
   const target = a.to
@@ -522,9 +588,20 @@ export function resolveRef(
   // 读侧把两者合成一个值，判据才不会在某一处漏成「显示一片空白」
   const anchor = a.anchor === '' ? undefined : a.anchor
   const fallback = a.flavor === '#' ? ('tag' as const) : ('page' as const)
-  if (!target) return { label: refSnapshot(a), state: 'dangling', kind: fallback }
-  const b = find(target)
-  if (!b) return { label: refSnapshot(a), state: 'dangling', kind: fallback }
+  const date = a.date !== undefined && isJournalDate(a.date) ? a.date : undefined
+  const b = target ? find(target) : undefined
+  if (!b) {
+    if (date) {
+      const targetLabel = journalDateLabel(date)
+      return {
+        label: anchor ?? targetLabel,
+        targetLabel,
+        state: 'pending',
+        kind: 'page',
+      }
+    }
+    return { label: refSnapshot(a), state: 'dangling', kind: fallback }
+  }
   // 标签的显示名＝**不带 `#` 的正文**；`#` 是呈现时加的装饰（`makeAtomEl`），不进正文，
   // 否则「标签块的正文」与「它在引用里显示的字」就成了两个需要同步的东西。
   // 色存**原始值**（板 key ∪ hex，与 `_color` 同一值域）：CSS 化是渲染层的事
@@ -567,7 +644,7 @@ function refKindOf(b: Block): 'tag' | 'obj' | 'page' {
  */
 export function resolveRefs(
   find: FindBlock,
-  runs: readonly { id: string; label?: string; to?: string; flavor?: '#'; anchor?: string }[],
+  runs: readonly { id: string; label?: string; to?: string; flavor?: '#'; anchor?: string; date?: string }[],
   budget = 2,
 ): Map<string, RefView> {
   const out = new Map<string, RefView>()

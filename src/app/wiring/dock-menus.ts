@@ -20,13 +20,15 @@ import type { MountArea } from '../../ui/chrome/mount-area.ts'
 import type { DockCardState, DockSlotEls } from '../../ui/dock/dock.ts'
 import { bindDockResize } from '../../ui/dock/dock-resize.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
+import { pinnableEntries } from './pin-catalog.ts'
+import { blockIdentityIconOf } from './pin-bar-model.ts'
 
 export interface DockMenusDeps {
   /* —— 来自 setupDocks 的返回（内部状态的家在那边，这里只消费）—— */
   cardStateFor: (side: 'left' | 'right', key: string) => DockCardState
   closeCard: (side: 'left' | 'right', key: string) => void
   windowLabel: (blockId: string) => string
-  addTile: (side: 'left' | 'right', command: string) => void
+  addDockEntry: (side: 'left' | 'right', entry: DockEntry) => boolean
   addDerived: (side: 'left' | 'right', id: DerivedCardId) => void
   addUtility: (side: 'left' | 'right', face: UtilityFaceId) => void
   addShortcut: (side: 'left' | 'right', blockId: string) => boolean
@@ -216,7 +218,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
         // 副别名进搜索文本并露在行尾：整片森林里挑块时，认人靠的就是别名
         ...(aliases.length > 0 ? { search: aliases.join(' ') } : {}),
         ...(aliases.length > 1 ? { hint: aliases.slice(1).join('、') } : {}),
-        icon: 'lucide:list-tree',
+        icon: blockIdentityIconOf(b) ?? 'lucide:list-tree',
       })
     })
     deps.layers.openMenu({
@@ -288,8 +290,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
    * 命令小卡右键：命令小卡此前没有菜单（移出是 hover 常驻的 ✕），
    * 收纳盘给了它第一个右键动作——收进新收纳盘。同样只在顶层裸排时给。
    */
-  const showTileMenu = (side: 'left' | 'right', command: string, anchor: DOMRect, trigger?: HTMLElement): void => {
-    const key = dockKey({ kind: 'cmd', command })
+  const showTileMenu = (side: 'left' | 'right', key: string, anchor: DOMRect, trigger?: HTMLElement): void => {
     const topLevel = activeDockTab(deps.prefs().dock[side]).cards.some((e) => dockKey(e) === key)
     if (!topLevel) return
     deps.layers.openMenu({
@@ -307,14 +308,13 @@ export function setupCardMenus(deps: DockMenusDeps) {
   /**
    * 「添加组件」画廊：复用命令面板的列表/搜索/键盘。
    *
-   * 两类条目共用一张列表：
-   *   · 带 `tile` 的命令 → `cmd:<命令名>` 小卡；
-   *   · 派生卡（目录在 `core/views/dock.ts` 的 `DERIVED_CARDS`）。
-   * 命令是**策展过的**集合（不是所有命令）。
+   * 叶子入口来自共享的**可固定目录**（`pin-catalog.ts`：带 `tile` 的命令、手动自动化、
+   * AI 配方）——左右槽与顶栏同一份来源；另外列派生卡（目录在 `core/views/dock.ts`）
+   * 与工具面卡。它只往当前槽的当前 tab 添加，不动顶栏。
    */
   const showWidgetGallery = (side: 'left' | 'right', trigger?: HTMLElement): void => {
     const cards = activeDockTab(deps.prefs().dock[side]).cards
-    const taken = new Set(cards.filter((e) => e.kind === 'cmd').map(dockKey))
+    const entryRows = new Map<string, DockEntry>()
     /**
      * **派生卡的目录**在 core 的 `DERIVED_CARDS`（与渲染分支同一份）：
      * 这里只把它翻成画廊行。派生卡和「带 `tile` 的命令」并列在同一张画廊里，
@@ -343,19 +343,19 @@ export function setupCardMenus(deps: DockMenusDeps) {
         group: `palette/${t('menu.cat.widget')}`,
         keyHint: undefined,
       },
-      ...deps
-        .getRegistry()
-        .list()
-        .filter((d) => d.tile && !d.hidden && !taken.has(`cmd:${d.name}`))
-        .map((d) => ({
-          id: d.name,
-          label: d.title,
-          hint: d.name,
-          icon: d.tile!.icon,
-          group: `palette/${d.category}`,
-          command: d.name,
-          keyHint: deps.keyHints().get(d.name),
-        })),
+      ...pinnableEntries({ getRegistry: deps.getRegistry, kb: deps.kb, prefs: deps.prefs })
+        .filter((item) => findDock(cards, dockKey(item.entry)) === null)
+        .map((item) => {
+          entryRows.set(item.id, item.entry)
+          return {
+            id: item.id,
+            label: item.title,
+            hint: '',
+            icon: item.icon,
+            group: item.group,
+            keyHint: deps.keyHints().get(item.entry.kind === 'cmd' ? item.entry.command : ''),
+          }
+        }),
       ...UTILITY_FACES.filter((d) => d.slot === true && !cards.some((e) => e.kind === 'utility' && e.face === d.id)).map((d) => {
         const id = `utility:${d.id}`
         utilityRows.set(id, d.id)
@@ -398,6 +398,11 @@ export function setupCardMenus(deps: DockMenusDeps) {
           })
           return
         }
+        const entry = entryRows.get(row.id)
+        if (entry) {
+          if (!deps.addDockEntry(side, entry)) deps.toast(t('ui.pin.alreadyInSlot'), 'info')
+          return
+        }
         const utility = utilityRows.get(row.id)
         if (utility) {
           deps.addUtility(side, utility)
@@ -408,7 +413,6 @@ export function setupCardMenus(deps: DockMenusDeps) {
           deps.addDerived(side, derived)
           return
         }
-        if (row.command) deps.addTile(side, row.command)
       },
     })
   }
@@ -482,5 +486,5 @@ export function setupCardMenus(deps: DockMenusDeps) {
     })
   }
 
-  return { showCardMenu, showShortcutMenu, showTileMenu, showWidgetGallery, dockWindowsDeps, bindResize }
+  return { showCardMenu, showShortcutMenu, showTileMenu, showWidgetGallery, pickShortcutBlock, dockWindowsDeps, bindResize }
 }

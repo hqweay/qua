@@ -483,6 +483,7 @@ const WRITABLE = new Set<string>([
   'BlockGram',
   'BlockIndex',
   'BlockRelation',
+  'BlockDateRef',
 ])
 
 /**
@@ -502,6 +503,7 @@ const COLUMNS: Record<string, ReadonlySet<string>> = {
   BlockGram: new Set(['rowid', 'body']),
   BlockIndex: new Set(['block', 'root', 'path', 'hidden']),
   BlockRelation: new Set(['from_id', 'to_id', 'kind', 'from_root', 'count']),
+  BlockDateRef: new Set(['from_id', 'date']),
 }
 
 function sqlOf(w: RowWrite): string {

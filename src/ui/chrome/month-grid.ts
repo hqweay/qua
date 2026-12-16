@@ -3,8 +3,9 @@
  *
  * 为什么抽出来：「一个月」这套拼装（游标、翻月、表头、今天标记、格子画法）
  * 同时是**日历卡**（导航：点格去那天）与**日期选择器**（选择：点格选那天）的身体。
- * 两者的差异只有两个真实的策略点，都留成参数，不留分叉：
- *
+ * 两者的差异只有几个真实的策略点，都留成参数，不留分叉：
+ *   · **月标签动作**：缺省点它＝回本月；`onLabelClick` 给了就交给调用方
+ *     （日历卡用它开年月快跳；选择器不传，保持旧口径）；
  *   · **月外的格子**：`blank`（占位不可点——导航卡画邻月日期会让「几号」靠位置猜，
  *     同一个月里出现两个「1」）｜ `dim`（灰显可点——选择器要让「跨月的那天」也能选，
  *     「引用下月 3 号」不该被月界挡住）；
@@ -30,6 +31,10 @@ export interface MonthGridOpts {
   pickWeek?: boolean
   /** 每次重画后报告当前游标月（调用方要在同一弹窗里跨粒度保住浏览位置时用） */
   onCursor?: (month: string) => void
+  /** 月标签的提示与读屏名（缺省「回到本月」；给了 `onLabelClick` 时改用「切换年月」） */
+  labelTip?: string
+  /** 点月标签：给了它则由调用方处理（日历卡开年月快跳）；缺省回本月 */
+  onLabelClick?: (parts: { label: HTMLButtonElement; head: HTMLElement }) => void
   /** 点某天（拿原始事件：卡要用修饰键算落点，选择器不需要） */
   onPick: (date: string, e: MouseEvent) => void
   outOfMonth: 'blank' | 'dim'
@@ -43,6 +48,8 @@ export interface MonthGrid {
   el: HTMLElement
   /** 重画（翻月内部自动调；库里的「写过」变了要跟上时由调用方调） */
   refresh: () => void
+  /** 跳到某个月（`YYYY-MM`）；从年月快跳回来用，不改变「回本月」等其它入口 */
+  goTo: (month: string) => void
 }
 
 /** 本月格子集合：date → 格子（重画时重建；`mark` 与调用方都按它找格子） */
@@ -64,7 +71,15 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
   const label = document.createElement('button')
   label.type = 'button'
   label.className = 'cal-label'
+  const labelTip = opts.labelTip ?? t('ui.cal.thisMonth')
+  label.dataset.tip = labelTip
+  label.setAttribute('aria-label', labelTip)
+  if (opts.onLabelClick) label.setAttribute('aria-haspopup', 'dialog')
   label.addEventListener('click', () => {
+    if (opts.onLabelClick) {
+      opts.onLabelClick({ label, head })
+      return
+    }
     cursor = todayISO().slice(0, 7)
     paint()
   })
@@ -142,8 +157,6 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
     const [y, m] = cursor.split('-').map(Number)
     const monthText = t('ui.cal.monthLabel', { y: String(y), m: String(m) })
     if (label.textContent !== monthText) label.textContent = monthText
-    label.dataset.tip = t('ui.cal.thisMonth')
-    label.setAttribute('aria-label', t('ui.cal.thisMonth'))
 
     // 表头：周一起始（按位复用，文字locale内恒定）
     const weekdayLabels = t('ui.cal.weekdays').split(',')
@@ -209,5 +222,11 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
 
   paint()
 
-  return { el, refresh: paint }
+  const goTo = (month: string): void => {
+    if (month === cursor) return
+    cursor = month
+    paint()
+  }
+
+  return { el, refresh: paint, goTo }
 }

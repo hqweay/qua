@@ -60,6 +60,8 @@ export interface AtomPopoverDeps {
   getWs: () => Workspace
   /** 打开一块的唯一路由（中心 zoom／右槽／新 tab）——只在 `App.openBlock` 一份 */
   openBlockRoute: (id: string, place?: OpenAction) => void
+  /** 打开某一天的日记（日期引用在目标尚未物化时走这里） */
+  openJournalRoute: (date: string, place?: OpenAction) => void
   /** 备注浮窗（`App.openNotePopover`）：右键标记的「打开备注」走它 */
   openNotePopover: (sig: { blockId: string; annoId: string; noteId?: string }) => void
   layers: Layers
@@ -328,6 +330,11 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       deps.openBlockRoute(target, action)
       return
     }
+    const date = ref.date ?? (ref.run?.t === 'ref' ? ref.run.date : undefined)
+    if (date) {
+      deps.openJournalRoute(date, action)
+      return
+    }
     if (ref.run && el) showAtomPopover(ref.run, anchorOf(el), { trigger: { el, key: ref.run.id } })
     /**
      * 剩下的两种情形都不做事，且都不假装成功：
@@ -413,7 +420,12 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    * 这三件事在界面上必须是**三个不同的词**；用一个「移除标签」同时兜住，
    * 用户会以为删字摘了标签（模型里没有），或者摘了归属却发现正文里还留着。
    */
-  const handleAtomMenu = (hit: AtomMenuHit, el: HTMLElement, rect: DOMRect): void => {
+  const handleAtomMenu = (
+    hit: AtomMenuHit,
+    el: HTMLElement,
+    rect: DOMRect,
+    opts?: { onPick?: () => void },
+  ): void => {
     const host = findInForest(deps.getWs().blocks, hit.blockId)
     const writable = host !== undefined && canRewriteContent(host)
     // 摘归属只写 props（`_tags`），与正文可写是两件事：判据跟 handler 同源
@@ -448,6 +460,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     } else if (run?.t === 'ref') {
       const isMention = run.flavor === '#'
       const targetBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
+      const date = run.date
       /** 目标是一条实例记录（带归属）⇒ 它的字段可以在这张卡里就地改 */
       const isObj = targetBlock !== undefined && tagIdsOf(targetBlock).length > 0
       /**
@@ -461,6 +474,8 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         add('atom/open', t('ui.popover.openPage'), 'core.block/focus-block', { blockId: target }, 'lucide:arrow-up-right')
         add('atom/open-parent', t('ui.atomMenu.openInParent'), 'core.block/open-parent', { blockId: target }, 'lucide:corner-up-left')
         add('atom/open-dock', t('cmd.dock.open-block'), 'core.dock/open-block', { blockId: target, side: 'right' }, 'lucide:panel-right')
+      } else if (date) {
+        add('atom/open', t('ui.popover.openPage'), 'core.journal/open', { date }, 'lucide:arrow-up-right')
       }
       /**
        * **dangling ⇒ 一句话修好**（引用按 id 指人，所以先恢复、后重建）：
@@ -468,7 +483,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
        *  · 真没了 ⇒ 按可见名建一块，并把**这一枚**的 `to` 指过去。
        * 两条的判据都在 `BlockEditor.repairRef`，这里只决定显示哪一句文案。
        */
-      if (!target && writable) {
+      if (!target && !date && writable) {
         const tomb = run.to !== undefined && run.to !== '' ? trashOf(deps.getWs().blocks).find((b) => b.id === run.to) : undefined
         const label = (run.anchor ?? run.label ?? '').trim() || (tomb ? blockLabel(tomb) : '')
         if (label !== '') {
@@ -668,6 +683,8 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       title: t('menu.title.atom'),
       extraRows: rows,
       onPick: (row) => {
+        // 调用方可能需要随动作收掉自己的浮层（如折叠列表：动作会改写其内容，静态列表会过期）
+        opts?.onPick?.()
         if (row.id === ATOM_ROW_EDIT_ANCHOR) {
           if (run?.t !== 'ref') return
           // 同一个详情浮层的锚文本行，但焦点直接落进去并全选：用户是来改名字的
@@ -790,9 +807,10 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     showTagListPopover(panelDeps, hostId, hidden, anchorOf(el), { el, key: `tag-list:${hostId}` }, {
       onFields: (tagId) => handleTagFields(hostId, tagId, el),
       onMenu: (tagId, chip, rect) => {
-        // 菜单层级在浮层之下：先收列表，再开同一张原子菜单（与行内右键同一个处理）
-        panelDeps.closePopover()
-        handleAtomMenu({ blockId: hostId, tagId, to: tagId }, chip, rect)
+        // 列表是菜单的宿主面（`hostsMenus`），菜单压在列表之上；动作选中后才收列表
+        handleAtomMenu({ blockId: hostId, tagId, to: tagId }, chip, rect, {
+          onPick: () => panelDeps.closePopover(),
+        })
       },
     })
   }

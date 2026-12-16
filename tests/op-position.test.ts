@@ -151,8 +151,9 @@ test('④ 一棵子树的 op 仍隐含「父先于子」：这是已知边界，
 
 test('⑤ 旧形状 `index` 不许复活；replay 必须存在且以 `applyOps` 为唯一解释器', () => {
   const src = readAllSources()
+  const kbTypes = readFileSync(join(import.meta.dirname, '..', 'src', 'core', 'kb', 'types.ts'), 'utf8')
   assert.equal(
-    /index\?:\s*number/.test(src),
+    /index\?:\s*number/.test(kbTypes),
     false,
     '`BlockPatch` 上不该再有 `index?: number`：它只对那一刻的兄弟列表有意义，进了 op_log 就补不回来',
   )

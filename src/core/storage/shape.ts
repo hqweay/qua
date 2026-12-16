@@ -199,8 +199,11 @@ import {
  * v53 → v54：**显示透明策略去「属性化」命名**：`_childPropsFollow`/`_childPropsForRefs`
  *            改为 `_refDisplayFollow`/`_refDisplayInherit`（同一机制，支配属性行与正文染色）。
  *            旧键不认、不写兼容分支，按前例作废重 seed。
+ * v54 → v55：**`RefRun` 新增可选字段 `date`**（日期引用指向的日期，允许目标天尚未物化）。
+ *            加字段即升版：旧库照旧作废重 seed，换来写路径只面对一种形状——
+ *            「日期引用有没有 date」读侧永远只有一个答案。
  */
-export const WORKSPACE_VERSION = 54
+export const WORKSPACE_VERSION = 55
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {

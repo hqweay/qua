@@ -48,6 +48,7 @@ import { isDeleted, type Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import { ORDER_STEP } from '../infra/order.ts'
 import { collectPropKinds, collectTagClassIds, relationEdgesOfBlock, type RelationKind } from '../relations/relations.ts'
+import { journalDateRefsOfBlock } from '../identity/journal.ts'
 import { DERIVED_PATH_VERSION, META_KEYS } from '../identity/library.ts'
 import { rowsToWorkspace, type RawLibraryRows, type RowWrite } from './db-rows.ts'
 
@@ -74,9 +75,16 @@ export interface BlockRelationRow {
   count: number | null
 }
 
+/** 一行 `BlockDateRef`：源块 + 它引用的日期（只收 to 与该天 journalId 对齐的 run） */
+export interface BlockDateRefRow {
+  from_id: string
+  date: string
+}
+
 export interface DerivedRows {
   index: BlockIndexRow[]
   relations: BlockRelationRow[]
+  dateRefs?: BlockDateRefRow[]
 }
 
 /** 一层 rank → 定宽段（不含分隔符） */
@@ -188,7 +196,7 @@ export function derivedRowsOfBlocks(
   opts: DerivedRowsOptions = {},
 ): DerivedRows {
   const wanted = blocks instanceof Set ? blocks : new Set(blocks)
-  if (wanted.size === 0) return { index: [], relations: [] }
+  if (wanted.size === 0) return { index: [], relations: [], dateRefs: [] }
   return derive(forest, wanted, opts)
 }
 
@@ -232,9 +240,17 @@ function derive(forest: readonly Block[], wanted: ReadonlySet<string> | null, op
   })
 
   const relations: BlockRelationRow[] = []
+  const dateRefs: BlockDateRefRow[] = []
   const seen = new Set<string>()
+  const seenDate = new Set<string>()
   walkForest(forest, (b) => {
     if (wanted !== null && !wanted.has(b.id)) return
+    for (const ref of journalDateRefsOfBlock(b)) {
+      const key = `${ref.from}\u0000${ref.date}`
+      if (seenDate.has(key)) continue
+      seenDate.add(key)
+      dateRefs.push({ from_id: ref.from, date: ref.date })
+    }
     for (const e of relationEdgesOfBlock(b, propKinds, tagClass, annoHosts)) {
       /**
        * 去重键只有 `(from,to,kind)`：同一源到同一目标的多条边（同一块里引用两次、
@@ -248,7 +264,7 @@ function derive(forest: readonly Block[], wanted: ReadonlySet<string> | null, op
     }
   })
 
-  return { index, relations }
+  return { index, relations, dateRefs }
 }
 
 /**
@@ -262,6 +278,7 @@ export function derivedRowWrites(rows: DerivedRows, opts: { clear?: boolean } = 
   if (opts.clear === true) {
     out.push({ table: 'BlockIndex', op: 'clear', key: {} })
     out.push({ table: 'BlockRelation', op: 'clear', key: {} })
+    out.push({ table: 'BlockDateRef', op: 'clear', key: {} })
   }
   for (const r of rows.index) {
     out.push({ table: 'BlockIndex', op: 'upsert', key: { block: r.block }, values: { root: r.root, path: r.path, hidden: r.hidden } })
@@ -273,6 +290,9 @@ export function derivedRowWrites(rows: DerivedRows, opts: { clear?: boolean } = 
       key: { from_id: r.from_id, to_id: r.to_id, kind: r.kind },
       values: { from_root: r.from_root, count: r.count },
     })
+  }
+  for (const r of rows.dateRefs ?? []) {
+    out.push({ table: 'BlockDateRef', op: 'upsert', key: { from_id: r.from_id, date: r.date } })
   }
   return out
 }
@@ -288,7 +308,10 @@ export function derivedRowWrites(rows: DerivedRows, opts: { clear?: boolean } = 
 export function derivedPruneWrites(blocks: Iterable<string>, relationFrom: Iterable<string>): RowWrite[] {
   const out: RowWrite[] = []
   for (const id of new Set(blocks)) out.push({ table: 'BlockIndex', op: 'delete', key: { block: id } })
-  for (const id of new Set(relationFrom)) out.push({ table: 'BlockRelation', op: 'delete', key: { from_id: id } })
+  for (const id of new Set(relationFrom)) {
+    out.push({ table: 'BlockRelation', op: 'delete', key: { from_id: id } })
+    out.push({ table: 'BlockDateRef', op: 'delete', key: { from_id: id } })
+  }
   return out
 }
 
@@ -333,7 +356,8 @@ export function derivedFingerprint(rows: DerivedRows): string {
   const relations = rows.relations
     .map((r) => [r.from_id, r.to_id, r.kind, r.from_root].join('\u0000'))
     .sort()
-  return JSON.stringify({ index, relations })
+  const dateRefs = (rows.dateRefs ?? []).map((r) => [r.from_id, r.date].join('\u0000')).sort()
+  return JSON.stringify({ index, relations, dateRefs })
 }
 
 /** 路径深度（`/段/段/` ⇒ 2）：由定宽段格式直接数分隔符 */

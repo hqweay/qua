@@ -9,16 +9,18 @@
  *   ① **一屏一个月**，不滚动翻月：翻月是显式动作（← →），不是滚出来的。
  *      滚动翻月会让「现在看的是哪个月」取决于滚到哪，而那是**不可读**的状态。
  *   ② **有内容的日期要看得见**：日历的用处一半是「这天写过」，只画数字等于没用。
- *      判据是索引里的 `journals` 表（与 `journalDay` 同源），不是遍历森林。
+ *      判据是 `journalWrittenDates`（存在且有内容）：只存在但空的天（今天/旧空天）不画点。
  *   ③ **点一格 ＝ 去那天**（`core.journal/today` 带 `date`）。走命令面而不是
  *      在这里直接物化：物化要进事务、要产 op、要让索引跟上——三条只有一处入口。
+ *   ④ **远月要能两步到**：月份标签开年月快跳（年份开关切十年格），底部一键回本月；
+ *      卡只报「当前看的是哪个月」并接回落，浮层与选择器归装配层。
  *
  * ⚠️ 这一层不认 `registry`／`ws`：能力由 `CalendarDeps` 收进来（与 `dock-content` 同一口径）。
  */
 import { openActionOf, type OpenAction } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
-import { monthGrid } from '../chrome/month-grid.ts'
+import { monthGrid, type MonthGrid } from '../chrome/month-grid.ts'
 import type { DockCard } from '../dock/dock.ts'
 
 export interface CalendarDeps {
@@ -31,6 +33,13 @@ export interface CalendarDeps {
    *    日历不自己拼 `journalId` —— 否则会出现第二份「哪天是哪个块」的答案。
    */
   openDate: (date: string, place?: OpenAction) => void
+  /** 开年月快跳浮层：`anchor` 是整条月份头、`trigger` 是月标签（再点收起）；只接回落 */
+  openMonthPicker: (opts: {
+    anchor: HTMLElement
+    trigger: HTMLElement
+    current: string
+    onPick: (month: string) => void
+  }) => void
 }
 
 /**
@@ -38,11 +47,15 @@ export interface CalendarDeps {
  *
  * 为什么不每次 `calendarCard()` 现造一张：重画现造会把整月格子换一遍节点，
  * 指针下那格（刚点完的日期格）的悬停底色与说明层立刻各闪一次；而且游标
- * 住在网格闭包里，现造即重置回本月——用户翻到别的月、切一次槽就被弹回今天。
+ * 住在网格闭包里，现造即重置回今天——用户翻到别的月、切一次槽就被弹回今天。
  * 同型于库卡：每个槽一份实例，摘卡不销毁（无订阅要收，DOM 跟着壳走）。
+ *
+ * 月标签动作：点它开年月快跳（`openMonthPicker` 由装配层接浮层与选择器），
+ * 快跳选月落回网格，底部「回到本月」保留原来的一跳归位。
  */
 export class CalendarCard {
-  private readonly grid: ReturnType<typeof monthGrid>
+  private readonly grid: MonthGrid
+  private cursor = ''
 
   constructor(deps: CalendarDeps) {
     /**
@@ -57,10 +70,22 @@ export class CalendarCard {
      */
     this.grid = monthGrid({
       outOfMonth: 'blank',
+      onCursor: (month) => {
+        this.cursor = month
+      },
+      labelTip: t('ui.cal.pickMonth'),
+      onLabelClick: ({ label, head }) => {
+        deps.openMonthPicker({
+          anchor: head,
+          trigger: label,
+          current: this.cursor,
+          onPick: (month) => this.grid.goTo(month),
+        })
+      },
       onPick: (date, e) => deps.openDate(date, openActionOf(e)),
       dayLabel: (date) => t('ui.cal.dayLabel', { date }),
       mark: (cells) => {
-        const written = new Set(deps.kb.journalDates())
+        const written = new Set(deps.kb.journalWrittenDates())
         for (const [date, cell] of cells) {
           const dot = cell.querySelector('.cal-dot')
           if (!written.has(date)) {

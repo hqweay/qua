@@ -94,7 +94,11 @@ export type DockEntry =
   /** 指向一个块的快捷小卡：与窗口卡是两条独立露面，能同时存在 */
   | { kind: 'shortcut'; block: string }
   | { kind: 'derived'; card: DerivedCardId }
-  | { kind: 'cmd'; command: string }
+  /**
+   * 一条命令的小卡／顶栏按钮。带参数的是「可完整绑定的调用」：自动化按
+   * `automationId`、AI 配方按 `recipeId` —— 固定的是这次调用，不是裸命令名。
+   */
+  | { kind: 'cmd'; command: string; args?: Record<string, unknown> }
   | { kind: 'utility'; face: UtilityFaceId }
   /**
    * 收纳盘：只收叶子小卡（cmd／shortcut）的一张卡——卡头是把手，body 是小卡排。
@@ -104,11 +108,16 @@ export type DockEntry =
    *   · **读入口**（`canonicalDockEntries`）读到嵌套盘就摊平、读到窗口类就上提——
    *     只降级，不丢用户的卡。深度恒为 1，`cards` 的类型仍是 `DockEntry[]`，纵深靠判据守。
    */
-  | { kind: 'tray'; id: string; title?: string; cards: DockEntry[] }
+  | { kind: 'tray'; id: string; title?: string; icon?: string; cards: DockEntry[] }
 
 /** 收纳盘只收叶子：这两种种类的条目才能进盘（写入口与读入口共用这一份判据） */
 export function isLeafEntry(entry: DockEntry): boolean {
   return entry.kind === 'cmd' || entry.kind === 'shortcut'
+}
+
+/** 顶栏入口条收的种类：叶子（cmd／shortcut）与组（tray）；窗口类与派生卡不住顶栏 */
+export function isBarEntry(entry: DockEntry): boolean {
+  return isLeafEntry(entry) || entry.kind === 'tray'
 }
 
 /** 一张卡的扁平身份（DOM 属性／收起表／单卡表／拖拽载荷共用） */
@@ -121,7 +130,7 @@ export function dockKey(entry: DockEntry): string {
     case 'derived':
       return entry.card
     case 'cmd':
-      return `${DOCK_CMD_PREFIX}${entry.command}`
+      return `${DOCK_CMD_PREFIX}${entry.command}${cmdArgsKey(entry.args)}`
     case 'utility':
       return `utility:${entry.face}`
     case 'tray':
@@ -263,6 +272,38 @@ export function isDerivedCardId(v: unknown): v is DerivedCardId {
 }
 
 /**
+ * 命令参数的稳定键：同一组参数（键序无关）永远同一串，不同参数不会撞同一个 key。
+ * 无参数返回空串 ⇒ 老形状 `cmd:<command>` 一个字节不变。
+ */
+function cmdArgsKey(args: Record<string, unknown> | undefined): string {
+  if (!args) return ''
+  const clean = normalizeCmdArgs(args)
+  return clean === null ? '' : `#${encodeURIComponent(stableJson(clean))}`
+}
+
+function normalizeCmdArgs(args: Record<string, unknown>): Record<string, unknown> | null {
+  const out: Record<string, unknown> = {}
+  let n = 0
+  for (const key of Object.keys(args).sort()) {
+    if (key === '') continue
+    const v = args[key]
+    if (v === undefined) continue
+    out[key] = v
+    n++
+  }
+  return n === 0 ? null : out
+}
+
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`).join(',')}}`
+  }
+  return JSON.stringify(v) ?? 'null'
+}
+
+/**
  * 把落盘的 `cards` 归一成一串 `DockEntry`（逐项丢弃坏项，不连累整槽）。
  *
  * 同时认两种字节：
@@ -323,8 +364,22 @@ function emitTopLevel(
     return
   }
   const title = typeof o.title === 'string' && o.title !== '' ? o.title : undefined
-  emit({ kind: 'tray', id, ...(title ? { title } : {}), cards: leaves })
+  const icon = typeof o.icon === 'string' && o.icon !== '' ? o.icon : undefined
+  emit({ kind: 'tray', id, ...(title ? { title } : {}), ...(icon ? { icon } : {}), cards: leaves })
   for (const up of lifted) out.push(up)
+}
+
+/**
+ * 顶栏入口条只接受 cmd／shortcut／tray（组只含叶子）。
+ * 其余种类在槽里合法，在顶栏没有渲染器——读到就丢掉，不把坏项带进界面。
+ */
+export function canonicalBarEntries(raw: unknown): DockEntry[] {
+  const out: DockEntry[] = []
+  for (const entry of canonicalDockEntries(raw)) {
+    if (entry.kind === 'cmd' || entry.kind === 'shortcut') out.push(entry)
+    else if (entry.kind === 'tray' && entry.cards.length > 0) out.push(entry)
+  }
+  return out
 }
 
 /** 盘内容 → 去重后的叶子 ＋ 要上提的窗口类；嵌套盘递归摊平到原位（一张不丢） */
@@ -370,7 +425,12 @@ function dockEntryOf(raw: unknown): DockEntry | null {
     return isDerivedCardId(o.card) ? { kind: 'derived', card: o.card } : null
   }
   if (o.kind === 'cmd') {
-    return typeof o.command === 'string' && o.command !== '' ? { kind: 'cmd', command: o.command } : null
+    if (typeof o.command !== 'string' || o.command === '') return null
+    if (o.args === undefined) return { kind: 'cmd', command: o.command }
+    const args = rawObject(o.args)
+    if (!args) return null
+    const clean = normalizeCmdArgs(args)
+    return clean === null ? { kind: 'cmd', command: o.command } : { kind: 'cmd', command: o.command, args: clean }
   }
   // 未知工具面 id ⇒ 丢掉（与派生卡同一条理由：没有渲染器，留着就是一张看不见也关不掉的卡）
   if (o.kind === 'utility') {

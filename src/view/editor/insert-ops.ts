@@ -939,8 +939,8 @@ export class InsertOps {
    * 那是「用户想让这一处叫什么」，不是插入时刻的静默快照。没给 ⇒ 不写
    * （继续跟随目标改名；否则「这一处显示什么」会有两个书写入口且无人负责同步）。
    */
-  insertRef(opts: { to: string; label: string; flavor?: '#'; anchor?: string }): string | null {
-    return this.insertRun(refRunOf(opts.to, opts.label, opts.flavor, opts.anchor))
+  insertRef(opts: { to: string; label: string; flavor?: '#'; anchor?: string; date?: string }): string | null {
+    return this.insertRun(refRunOf(opts.to, opts.label, opts.flavor, opts.anchor, opts.date))
   }
 
   /**
@@ -1240,9 +1240,17 @@ export class InsertOps {
  *
  * `anchor` 只有**显式命名入口**会传（按别名点名、插入时用户自己打的名字）；空串等于没写。
  */
-function refRunOf(to: string, label: string, flavor?: '#', anchor?: string): RefRun {
+function refRunOf(to: string, label: string, flavor?: '#', anchor?: string, date?: string): RefRun {
   const text = anchor?.trim() ?? ''
-  return { id: uuidv7Hex(), t: 'ref', to, ...(flavor ? { flavor } : {}), ...(text === '' ? {} : { anchor: text }), label }
+  return {
+    id: uuidv7Hex(),
+    t: 'ref',
+    to,
+    ...(date ? { date } : {}),
+    ...(flavor ? { flavor } : {}),
+    ...(text === '' ? {} : { anchor: text }),
+    label,
+  }
 }
 
 /**

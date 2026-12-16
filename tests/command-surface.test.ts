@@ -40,14 +40,15 @@ test('标题不带类别前缀：类别由面板分组承载，搜索词进 keyw
   }
 })
 
-test('键位：⌘P 只开命令面板，⌘K 只开全局搜索，⌘F 留给就地查找', () => {
+test('键位：⌘P 只开命令面板，⌘K 只开全局搜索，⌘F 只开页内查找且代码岛让路', () => {
   const keysOf = (command: string) =>
     BINDINGS.filter((b) => b.kind === 'keymap' && b.command === command).map((b) => b.key)
   assert.deepEqual(keysOf('core.command-palette/show'), ['mod+p'], '命令面板只住在 ⌘P：多一个入口就多一套键位提示')
   assert.deepEqual(keysOf('core.search/open'), ['mod+k'], '全局搜索只留 ⌘K')
   assert.equal(keysOf('core.search/open').length, 1, '⌘P 上的旧搜索绑定要删掉，不是叠加')
   const onF = BINDINGS.filter((b) => b.kind === 'keymap' && b.key === 'mod+f')
-  assert.deepEqual(onF, [], '⌘F 预留给就地查找，全局键位表里不该有人占它')
+  assert.deepEqual(onF.map((b) => b.command), ['core.find/open'], '⌘F 只开页内查找，不还给全局搜索')
+  assert.equal(onF[0]?.when, '!codeEditorFocus', '代码岛里 ⌘F 归 CM6 的块内搜索')
 })
 
 test('粘贴 Markdown 的键位：⌘⌥V 是默认加速器，不抢 ⌘V／⌘⇧V', () => {

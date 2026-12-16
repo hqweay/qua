@@ -16,6 +16,7 @@ import type { OwnerStore } from '../wiring/owners.ts'
 import type { CheckEdgeResult, Dangling } from '../../core/relations/hierarchy.ts'
 import type { ThemeMode, Workspace } from '../../core/infra/workspace.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
+import type { FeedGeometry } from '../feed-window.ts'
 
 /** 与编辑器同一个事务入口形状（`Run`）：一次用户动作 ＝ 一笔 */
 export type Run = <R>(fn: (tx: Tx) => R) => R
@@ -98,6 +99,11 @@ export interface PageDeps {
   write: (blockId: string, mutate: () => void) => void
   activeId: () => string
   /**
+   * 当前中心对象若是一个日记天（含只显示空天壳的那一天），返回它的 `YYYY-MM-DD`；
+   * 不是日记返回空串。翻日从这里出发，才不会在空天壳上退回到今天。
+   */
+  activeJournalDate: () => string
+  /**
    * 换「当前对象」。
    *
    * `view.feed` 说的是**这次要装的形态**（日记流入口 / 单块），不是数据属性：
@@ -136,6 +142,10 @@ export interface PageDeps {
    * 整库模式下它就是同步的 `then()`（所有块都在内存里）。
    */
   loadDocThen: (ids: readonly string[], then: () => void) => void
+  /** 日记流装载窗口量视口与折叠态：命令层不碰 DOM，由装配层现取 */
+  feedGeometry: () => FeedGeometry
+  /** 当前中心这一屏是不是日记流入口（单日聚焦不是；单根流也算） */
+  isFeedView: () => boolean
   /**
    * 画屏前先装齐这些宿主的内置派生栏，装齐（或预算到）再提交渲染；
    * 齐了／整库模式同步提交。并发导航只保留最后一次——暖装晚到不得盖掉后一次。
@@ -158,6 +168,8 @@ export interface PageDeps {
   applyLayout: (mode: SecLayout) => void
   /** 复盘的空天格子（纯视图兜底不进库）；空数组＝清掉 */
   setShells: (cols: readonly ShellCol[]) => void
+  /** 当前屏的空天格子（引用日期落进流的空天段等；重装时保留其余格子） */
+  shellCols: () => readonly ShellCol[]
   /** 光标落到某一天的首个可编辑行（复盘在空天落笔、重装载之后要用） */
   focusDay: (date: string) => void
   /** 切页前把编辑器里的内容写回当前页 + 立即持久化 */

@@ -21,7 +21,7 @@ import { changedRefTargets, refTargetCountsOfEdges, type RelationEdge } from '..
 import type { Sel } from './selection.ts'
 import { applyOps as patchIndex, blockIdByAlias, indexInsertedSubtrees, lookupBlock, rebuild, type Index } from '../infra/index-port.ts'
 import { normalizeAlias } from '../identity/alias.ts'
-import { journalDate } from '../identity/journal.ts'
+import { journalDate, journalDateRefsOf, journalFeedEntriesOf, journalHasContent, type JournalFeedEntry } from '../identity/journal.ts'
 import { applyOps } from '../kb/diff.ts'
 import type { UndoCapture } from '../kb/scoped.ts'
 import { scopedOps } from '../kb/scoped.ts'
@@ -165,16 +165,16 @@ export type WorksetState = {
   order: Map<string, number>
   tick: number
   /**
-   * **children 还不全的块**（按 id 预取进来的裸块：标签、定义、引用目标、身份块）。
+   * **children 已读全的块**（正集：装进来默认未知，只有真的读全子树的装载方显式标入）。
    *
    * 与 `loaded` 分开：`loaded` 只回答「有没有这一块」，不回答「它的子树读全了没有」。
-   * 裸块与真叶子在形状上一样（`children: []`），于是「打开一个只有一行的空页」和
-   * 「打开一个子树还没装的页」分不开——前者是内容，后者是bug。打开导航前据这一格
-   * 补一次子树读（`childrenKnown`），否则正文只有根行、直到别处的装载把它凑齐。
+   * 裸块（按 id 预取）、祖先链行与真叶子的 `children` 都是 `[]`，形状上分不开——
+   * 默认「已知」就会让漏标的装载路径把残缺子树当成完整内容。用正集让「未知」成为
+   * 默认值：新装载路径忘了标最多多补读一次，不会静默少一截子树。
    *
    * 只有工作集模式有意义；整库模式恒为「知道」。
    */
-  childrenUnknown: Set<string>
+  childrenKnown: Set<string>
 }
 
 /**
@@ -276,7 +276,7 @@ export class BlockStore {
    * `loaded`／`pinned` 是当前值，不是累计值。
    */
   readonly worksetProbe = { merges: 0, evictions: 0, loaded: 0, pinned: 0 }
-  private workset: WorksetState = { loaded: null, pinned: new Set(), order: new Map(), tick: 0, childrenUnknown: new Set() }
+  private workset: WorksetState = { loaded: null, pinned: new Set(), order: new Map(), tick: 0, childrenKnown: new Set() }
 
   constructor(blocks: Block[]) {
     this.blocks = blocks
@@ -486,6 +486,9 @@ export class BlockStore {
     const ids = [...new Set(changesOf(ops).map((c) => c.id))]
     this.syncAliasFacts(ops)
     this.syncCatalogJournals(ids, ops)
+    for (const c of changesOf(ops)) {
+      if (c.kind === 'blocks' && c.id !== '*') this.dirtyDateRefSources.add(c.id)
+    }
     this.notify(source, ids, structural, relations, opts.reacted === true)
   }
 
@@ -539,19 +542,19 @@ export class BlockStore {
    * `children` 是空的，但那不是「它没有子块」。打开导航前必须补读，否则正文只有根行。
    */
   childrenKnown(id: string): boolean {
-    return this.workset.loaded === null ? true : !this.workset.childrenUnknown.has(id)
+    return this.workset.loaded === null ? true : this.workset.childrenKnown.has(id)
   }
 
-  /** 标记这批块的 children 还没读（裸块装载之后） */
+  /** 标记这批块的 children 还没读（裸块／祖先链装载、或子树只读到一半时） */
   markChildrenUnknown(ids: Iterable<string>): void {
     if (this.workset.loaded === null) return
-    for (const id of ids) this.workset.childrenUnknown.add(id)
+    for (const id of ids) this.workset.childrenKnown.delete(id)
   }
 
-  /** 标记这批块的 children 已经读全（子树读之后） */
+  /** 标记这批块的 children 已经读全（子树读全之后） */
   markChildrenKnown(ids: Iterable<string>): void {
     if (this.workset.loaded === null) return
-    for (const id of ids) this.workset.childrenUnknown.delete(id)
+    for (const id of ids) this.workset.childrenKnown.add(id)
   }
 
   /**
@@ -597,7 +600,7 @@ export class BlockStore {
     const previous = this.workset.loaded
     this.workset.loaded = new Set(ids)
     // 整份换进来的那批按「形状完整」对待（测试夹具／将来换库）
-    this.workset.childrenUnknown = new Set()
+    this.workset.childrenKnown = new Set(ids)
     // 只给**新装进来的**块盖装载时刻：否则每次再装一页都会把所有块刷成“刚用过”，LRU 失真
     for (const id of ids) if (!previous?.has(id)) this.touch(id)
     this.worksetProbe.merges++
@@ -644,7 +647,7 @@ export class BlockStore {
     for (const id of ids) {
       loaded.add(id)
       // 新子树的形状就是手上这一份：不欠子树读（欠了的话打开时正文只有根行）
-      this.workset.childrenUnknown.delete(id)
+      this.workset.childrenKnown.add(id)
       this.touch(id)
     }
     this.worksetProbe.loaded = loaded.size
@@ -735,7 +738,7 @@ export class BlockStore {
     }
     if (evicted > 0) {
       // 淘汰掉的块不再有「children 全不全」这件事；留着会让将来重装它时跳过子树读
-      for (const id of this.workset.childrenUnknown) if (!loaded.has(id)) this.workset.childrenUnknown.delete(id)
+      for (const id of this.workset.childrenKnown) if (!loaded.has(id)) this.workset.childrenKnown.delete(id)
       // 淘汰可能摘掉门的子树：穷尽登记随之作废（回来重访时待定→补装，不画摘剩的半截域）
       this.refsSettledIds.clear()
       this.derivedSettledIds.clear()
@@ -770,9 +773,20 @@ export class BlockStore {
    * 共同持有的唯一对象——把摘要放这里，三层都不必各自传一份。
    */
   private catalogJournals: Map<string, { id: string; date: string; deleted: number | null }> | null = null
+  /** 全库日期引用目录（`BlockDateRef` 的 `(from_id, date)` 行）；未装载源由它回答，已装载源现扫正文 */
+  private catalogDateRefs: { from_id: string; date: string }[] | null = null
+  /** 这次会话里动过的源块：catalog 里的旧引用行不再可信，当前正文或已删状态才是答案 */
+  private dirtyDateRefSources = new Set<string>()
 
-  setCatalog(catalog: { journals: readonly { id: string; date: string; deleted: number | null }[] } | null): void {
+  setCatalog(
+    catalog: {
+      journals: readonly { id: string; date: string; deleted: number | null }[]
+      dateRefs?: readonly { from_id: string; date: string }[]
+    } | null,
+  ): void {
     this.catalogJournals = catalog === null ? null : new Map(catalog.journals.map((j) => [j.id, { ...j }]))
+    this.catalogDateRefs = catalog === null ? null : (catalog.dateRefs ?? []).map((r) => ({ ...r }))
+    this.dirtyDateRefSources.clear()
   }
 
   /* ------------------------------------------------------------ 按 id 补装载（工作集全局能力） */
@@ -799,7 +813,7 @@ export class BlockStore {
   }
 
   /**
-   * **单块轻装**：只把块自己的行装进来（`childrenUnknown`，不读子树首窗）。
+   * **单块轻装**：只把块自己的行装进来（children 未知，不读子树首窗）。
    *
    * 给「只需要块本身」的动作用的（补露面、改指向）：读整棵子树首窗（≤2000 行）只为给
    * 一块补个标签露面，是拿打开一页的成本付一次点查的钱。装进来的是裸块——要打开它、
@@ -928,6 +942,61 @@ export class BlockStore {
   }
 
   /**
+   * **真正写过东西的日记天**（日历圆点的口径）。
+   *
+   * 与 `journalDates` 的区别只在「有块」还是「有内容」：懒物化之后，今天仍然恒在，
+   * 旧库也可能留着被删空的空天——它们存在，但没写过。已装载的块能现算完整子树；
+   * 未装载的块只能相信存在（不能为了日历去下载/加载全库）。
+   */
+  journalWrittenDates(): readonly string[] {
+    const out: string[] = []
+    for (const date of this.journalDates()) {
+      const rec = this.journalRecord(date)
+      const b = rec ? (this.find(rec.id) ?? this.index.all.get(rec.id)) : undefined
+      if (!b || journalHasContent(b)) out.push(date)
+    }
+    return out
+  }
+
+  /** 全库日记记录（含软删）：catalog 在场问摘要，否则看当前工作集/整库索引。 */
+  private journalRecordsOf(): { date: string; deleted: number | null }[] {
+    if (this.catalogJournals) {
+      return [...this.catalogJournals.values()].map((j) => ({ date: j.date, deleted: j.deleted }))
+    }
+    const out: { date: string; deleted: number | null }[] = []
+    walkForest(
+      this.blocks,
+      (b) => {
+        const date = journalDate(b)
+        if (date === '') return
+        const at = b.props?.[DELETED_AT_PROP]
+        out.push({ date, deleted: isDeleted(b) && typeof at === 'number' ? at : null })
+      },
+      { includeDeleted: true },
+    )
+    return out
+  }
+
+  /**
+   * 日记流成员：**写过的天 ∪ 被引用但还没有块的天**（升序）。
+   *
+   * 目录来源分两半：未装载源读 catalog 的 `BlockDateRef` 摘要（索引口径，全库），
+   * 已装载／这次动过的源读当前正文（索引不滞后于本地写）。目标块是否已存在仍由
+   * 同一份 journal 目录回答——被引用的已存在天只按普通天出现一次。
+   */
+  journalFeedEntries(): readonly JournalFeedEntry[] {
+    const refs: { date: string }[] = []
+    if (this.catalogDateRefs) {
+      for (const r of this.catalogDateRefs) {
+        if (this.index.all.has(r.from_id) || this.dirtyDateRefSources.has(r.from_id)) continue
+        refs.push({ date: r.date })
+      }
+    }
+    for (const r of journalDateRefsOf(this.blocks)) refs.push({ date: r.date })
+    return journalFeedEntriesOf(this.journalRecordsOf(), refs)
+  }
+
+  /**
    * **撤销的读面**：按 id 找块，**看得见被软删的块**（`Index.all`）。
    *
    * 为什么不复用 `find`：`index.blocks` 是可见集，软删的块在退场时就摘掉了；
@@ -970,12 +1039,14 @@ export class BlockStore {
     this.blocks = blocks
     /** 摘要属于上一份库：catalog 的 id 与这一份森林没有对应关系，留着会把旧天当全库答案 */
     this.catalogJournals = null
+    this.catalogDateRefs = null
+    this.dirtyDateRefSources.clear()
     /**
      * **换库回到整库模式**：`reset` 的输入是一份完整模型（种子／演示状态），
      * 它没有「未加载」这部分语义。工作集模式下的 pin/loaded 若留着，会把整库
      * 里不在旧工作集的块判成「未加载」——那正是两份模型会打架的地方。
      */
-    this.workset = { loaded: null, pinned: new Set(), order: new Map(), tick: 0, childrenUnknown: new Set() }
+    this.workset = { loaded: null, pinned: new Set(), order: new Map(), tick: 0, childrenKnown: new Set() }
     this.worksetProbe.loaded = 0
     this.worksetProbe.pinned = 0
     /** 名字归属的答案只属于上一份库：换库必须连它一起清 */

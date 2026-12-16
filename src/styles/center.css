@@ -60,10 +60,25 @@
 .center-filter[hidden] {
   display: none;
 }
-/* ---------------------------------------------------------- 顶栏 tab 条
+/* ---------------------------------------------------------- 中心列抬头
+   tabs 与漏斗住中心列自己的夹头（与左右槽的 tab 条同一行高 28px）。
+   它跟着内容列，不再和窗口带抢同一行。 */
+.center-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  height: var(--ui-row-h);
+  padding: 0 var(--ui-gap-4);
+  background: var(--ui-surface);
+}
+.center-head > .center-tabs {
+  flex: 1 1 auto;
+}
+/* ---------------------------------------------------------- tab 条
    **能放得下就平铺，放不下才收进集合**：中段既不被一排重复名字挤爆，也不空成
    一颗数字。相邻同名折成一格（同一个对象不重复占宽度），其余自然排开；
-   溢出时两端渐隐说明还有内容，不画滚动条（那条灰杠会把 42px 顶栏劈成两截）。
+   溢出时两端渐隐说明还有内容，不画滚动条（那条灰杠会把 28px 夹头劈成两截）。
    `+` 与集合入口都在条外，tab 再多也不会被滚走。 */
 .center-tabs {
   flex: 1 1 auto;
@@ -142,7 +157,6 @@
   min-width: 20px;
   height: 20px;
   padding: 0 var(--ui-gap-2);
-  margin-inline-start: auto;
   border-radius: var(--ui-radius-pill);
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
@@ -154,9 +168,8 @@
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 只有一屏时集合入口不出现，+ 自己顶到右端 */
-.center-tab-list[hidden] + .center-tab-add {
-  margin-inline-start: auto;
+.center-head > .center-filter {
+  flex: 0 0 auto;
 }
 .center-tab-close {
   display: inline-flex;

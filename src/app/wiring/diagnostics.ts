@@ -135,6 +135,12 @@ export type DiagnosticsDeps = {
    * 给 `searchFaceCycle` 造一台**脱开 tab** 的面，验「挂 → 卸 → 再挂」。
    */
   searchFaceDeps?: () => SearchFaceDeps
+  /** 测试面：注入 OCR 文本/待定态（浏览器无桌面 OCR 桥，自检用） */
+  ocrTest?: {
+    setTexts: (texts: Record<string, string>) => void
+    setPending: (hashes: readonly string[]) => void
+    openPanel?: (hash: string, label: string, text: string) => void
+  }
 }
 
 /** 自检只读的那几格；用窄类型避免 diagnostics 依赖 app 层实现 */
@@ -1031,6 +1037,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
       // 行内视图宿主（表格/卡片身体）不重画，规模断言量到旧的那一份。
       mainEd.store.reset(mainEd.store.blocks)
     },
+    ocrTest: deps.ocrTest ?? null,
   } : undefined
 
   // ⚠️ 只在测试面挂上去：诊断口能直接调 `invoke`（含换库、清存储），

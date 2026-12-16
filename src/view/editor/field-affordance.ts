@@ -15,6 +15,7 @@
 import { declaredFieldIds, prop, COLOR_PROP, type Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../icons.ts'
+import { setDragTag } from '../dnd.ts'
 import { makeTagChipEl } from './run-dom.ts'
 import { isTagFieldsOpen } from './tag-fields-open.ts'
 
@@ -63,6 +64,23 @@ export function makeTaggedChip(hostId: string, tag: Block, name: string): HTMLEl
   const chip = makeTagChipEl(tag.id, name, tagChipColor(tag))
   if (tagHasFields(tag)) chip.prepend(makeTagFieldsCaret(hostId, tag.id, name))
   return chip
+}
+
+/**
+ * 让一枚块标签 chip 成为**拖源**：载荷只有标签身份，宿主块 id 留在悬停记忆里
+ * （同宿主重排与跨块挂标签靠它分派）。起拖期间的压暗靠 `data-dragging` 成对维护。
+ *
+ * 需要重排回位这类额外行为的调用方在自己的 dragstart/dragend 上接，不另写一份载荷。
+ */
+export function wireTagChipDrag(chip: HTMLElement, hostId: string, tagId: string, label: string): void {
+  chip.draggable = true
+  chip.addEventListener('dragstart', (e) => {
+    chip.dataset.dragging = '1'
+    setDragTag(e.dataTransfer, tagId, hostId, label)
+  })
+  chip.addEventListener('dragend', () => {
+    delete chip.dataset.dragging
+  })
 }
 
 /** 字段入口命中后交给谁；三个面装配时各自注入同一组回调 */

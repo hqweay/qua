@@ -43,6 +43,7 @@ const L = DB_TABLES.list
 /** 派生两表（候选面换源用：关系边与物化的位置/可见性） */
 const R = DB_TABLES.blockRelation
 const I = DB_TABLES.blockIndex
+const D = DB_TABLES.blockDateRef
 /** 子串索引与正文索引行（rowid 同址；见 `BlockGram` 的表注释） */
 const G = DB_TABLES.blockGram
 const M = DB_TABLES.blockFtsMap
@@ -324,6 +325,12 @@ export const LIBRARY_READS = {
    */
   catalogJournals: `select id, date, deleted from ${B} where date is not null order by date desc`,
 
+  /**
+   * 日期引用的全库候选（`BlockDateRef` 派生表）：供日记流把「被引用但还没物化的天」
+   * 并入候选，不扫工作集。只回 `(源块, 日期)`；目标是否存在由调用方按 journals 判。
+   */
+  catalogDateRefs: `select from_id, date from ${D} order by date, from_id`,
+
   /** 标签（id ＋ 主名）：`#` 补全与标签 chip 的显示名 */
   catalogTags: `select b.id as id, a.name as name from ${L} l
     join ${B} b on b.id = l.block
@@ -380,6 +387,7 @@ export type LibraryDocRows = {
 export type LibraryDocWindow = LibraryDocRows & { next: string | null }
 
 export type CatalogJournal = { id: string; date: string; deleted: number | null }
+export type CatalogDateRef = { from_id: string; date: string }
 export type CatalogTag = { id: string; name: string }
 export type CatalogPropDef = { id: string; kind: string; name: string | null }
 export type CatalogTrashRoot = { id: string; deleted: number }
@@ -404,6 +412,8 @@ export type LibraryCatalog = {
     derivedPathVersion: string
   }
   journals: CatalogJournal[]
+  /** 日期引用的全库目录（`BlockDateRef`）；旧测试夹具可省，运行时总有数组 */
+  dateRefs?: CatalogDateRef[]
   tags: CatalogTag[]
   propDefs: CatalogPropDef[]
   trash: CatalogTrashRoot[]

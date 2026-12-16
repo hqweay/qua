@@ -159,6 +159,14 @@ export interface RefRun {
   label?: string
   /** 这一处引用的锚文本（用户显式写的显示名）；写空串 ＝ 不写这个键 */
   anchor?: string
+  /**
+   * 日期引用的日期（`YYYY-MM-DD`）。
+   *
+   * 日期天的 id 由日期确定性派生，所以引用可以在那天还没有块时就落库；块将来物化
+   * 时用同一个 id 自动接上。`to` 仍写那个派生 id（反链/关系边按 id 走），`date`
+   * 只在目标缺席时兜底显示与点击落点——它不参与身份，不是第二份目标答案。
+   */
+  date?: string
   marks?: Marks
 }
 
@@ -884,6 +892,7 @@ export function isRun(x: unknown): x is Run {
         (r.to === undefined || typeof r.to === 'string') &&
         (r.label === undefined || typeof r.label === 'string') &&
         (r.anchor === undefined || typeof r.anchor === 'string') &&
+        (r.date === undefined || (typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date))) &&
         (r.flavor === undefined || r.flavor === '#')
       )
     case 'link':

@@ -10,19 +10,19 @@ import {
   blockLabel,
   canWriteText,
   displayNameOf,
-  FEED_INITIAL,
-  FEED_SPEC,
-  feedWindow,
   findInForest,
   findPath,
   hasLiveChildren,
   iconOf,
   isEmbedBlock,
   isJournal,
+  journalDate,
+  journalDateLabel,
   journalId,
   liveChildren,
   locate,
   mkBlock,
+  mkJournalBlock,
   ownerDataOfBlock,
   surfaceRefKey,
   surfaceTitleOf,
@@ -46,6 +46,7 @@ import type { BlockEditor, ViewState } from '../../view/editor/editor.ts'
 import { rootsFor, rootsForMany } from '../commands/roots.ts'
 import type { CiteLocator } from '../../core/relations/cite.ts'
 import { whenDocLoaded } from '../doc-load.ts'
+import { loadFeedWindow, type FeedGeometry } from '../feed-window.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
 import { promptRefName } from './ref-name.ts'
 import type { PageDeps } from '../commands-impl.ts'
@@ -267,17 +268,24 @@ export function setupPages(deps: PagesDeps) {
   const surfaceRefOf = (tab: SurfaceTabState): SurfaceRef =>
     tab.kind === 'derived' ? { kind: 'derived', card: tab.card } : { kind: 'utility', face: tab.face }
 
+  const tabShellDate = (tab: TabState): string => {
+    if (tab.kind !== 'block' || tab.feed) return ''
+    return tab.shells.find((c) => journalId(c.date) === tab.activeId)?.date ?? ''
+  }
   const tabTitle = (tab: TabState): string => {
     // 表面 tab 的名字是目录里的**字典 id**（固定名）：这里取字；不在目录里才兜底
     if (tab.kind !== 'block') return t(surfaceTitleOf(surfaceRefOf(tab)) ?? 'ui.page.untitled')
     // 页签是**表面**的名字：日记流就是「日记流」，日期是这一屏的内容，不写进标题
     if (tab.feed) return t('ui.tabs.feed')
     const b = kb.get(tab.activeId)
-    return b ? blockLabel(b) : t('ui.page.untitled')
+    if (b) return blockLabel(b)
+    const date = tabShellDate(tab)
+    return date !== '' ? journalDateLabel(date) : t('ui.page.untitled')
   }
   const listTabs = (): TabInfo[] =>
     tabs.map((tab) => {
-      const names = tab.kind === 'block' ? aliasesOf(kb.get(tab.activeId)) : []
+      const b = tab.kind === 'block' ? kb.get(tab.activeId) : undefined
+      const names = b ? aliasesOf(b) : []
       return {
         id: tab.id,
         title: tabTitle(tab),
@@ -303,16 +311,18 @@ export function setupPages(deps: PagesDeps) {
     nav.forward = tab.nav.forward
   }
 
-  /** 当前中心视图是不是「日记流入口」（多段且全是 journal） */
+  /** 当前中心视图是不是「日记流入口」：按 tab 的视图形态，不再靠根数（视口窗口可能只有 1 天） */
   function isFeedView(): boolean {
+    const tab = currentTab()
+    if (tab && tab.kind === 'block') return tab.feed
     const mainEd = deps.getMainEd()
     if (!mainEd) return false
     const roots = mainEd.doc.roots
-    return roots.length > 1 && roots.every((b) => isJournal(b))
+    return roots.length > 0 && roots.every((b) => isJournal(b))
   }
 
   /** 第一个 tab 用启动时已经装载好的那台编辑器；之后由 tab 条/命令新建。 */
-  function initTabs(): void {
+  function initTabs(feedHint?: boolean): void {
     if (tabsReady) return
     const mainEd = deps.getMainEd()
     if (!mainEd) return
@@ -321,7 +331,7 @@ export function setupPages(deps: PagesDeps) {
       kind: 'block',
       id: `tab-${++tabSeq}`,
       activeId: deps.getWs().activeId || (mainEd.doc.roots[0]?.id ?? ''),
-      feed: isFeedView(),
+      feed: feedHint ?? isFeedView(),
       face: 'outline',
       doc: mainEd.doc,
       shells: mainEd.shellCols,
@@ -350,28 +360,32 @@ export function setupPages(deps: PagesDeps) {
     return state
   }
 
-  /** 一个 tab 要装的那批根（与 `loadRoots`／「回今日」同一条窗口判据） */
-  function tabRoots(b: Block, feed: boolean): Block[] {
-    const feedDays =
-      feed && isJournal(b)
-        ? feedWindow(
-            kb
-              .query(FEED_SPEC)
-              .map((h) => kb.get(h.blockId))
-              .filter((x): x is Block => x !== undefined),
-            todayISO(),
-            FEED_INITIAL,
-          )
-        : []
-    return feed && isJournal(b) ? rootsForMany(feedDays) : rootsFor(b)
+  /** 日记流装载器要的视口与折叠态（命令层经 PageDeps 现取，不碰 DOM） */
+  function feedGeometry(): FeedGeometry {
+    const area = deps.getChrome().blankAreaEl
+    const ed = deps.getMainEd()
+    return {
+      height: area.clientHeight,
+      width: area.clientWidth,
+      folded: ed.doc.folded,
+      bodyFolded: ed.doc.bodyFolded,
+    }
   }
 
-  /** 一个目标视图的装载单位（新 tab 用；与 `loadRoots` 同一条派生规则） */
-  function makeTab(id: string, feed: boolean): TabState | null {
+  function feedSource() {
+    return {
+      entries: () => kb.journalFeedEntries(),
+      load: (ids: readonly string[], then: () => void) => deps.loadDocThen(ids, then),
+      get: (id: string) => kb.get(id),
+      geometry: feedGeometry,
+    }
+  }
+
+  /** 一个目标视图的装载单位（新 tab 用；roots 已按当前视图窗口装好） */
+  function makeTabWithRoots(id: string, feed: boolean, roots: Block[], shells: readonly ShellCol[] = []): TabState | null {
     const b = kb.get(id)
     if (!b) return null
     const mainEd = deps.getMainEd()
-    const roots = tabRoots(b, feed)
     materializeEditableRoots(roots)
     const only = roots.length === 1 ? roots[0] : undefined
     const viewRootId = only && activeView(only) && !isEmbedBlock(only) ? only.id : ''
@@ -390,7 +404,7 @@ export function setupPages(deps: PagesDeps) {
       feed,
       face: 'outline',
       doc,
-      shells: [],
+      shells: [...shells],
       layout: feed ? deps.prefs().feedLayout : 'column',
       state: emptyViewState(),
       viewStates: new Map(),
@@ -430,6 +444,15 @@ export function setupPages(deps: PagesDeps) {
     const blank = deps.getChrome().blankAreaEl
     const topBefore = blank.scrollTop
     deps.getWs().activeId = tab.activeId
+    // 某个空天壳的 tab 停着期间，那一天可能已被别处物化/恢复：跟到真实的块，别留旧壳
+    if (tab.kind === 'block' && tab.doc.roots.length === 0 && tab.shells.length === 1) {
+      const b = kb.get(tab.activeId)
+      if (b) {
+        tab.doc = { ...tab.doc, roots: rootsFor(b) }
+        tab.shells = []
+        materializeEditableRoots(tab.doc.roots)
+      }
+    }
     mainEd.loadPage(tab.doc, undefined, undefined, tab.shells)
     mainEd.setLayout(tab.layout)
     tab.doc = mainEd.doc
@@ -489,23 +512,33 @@ export function setupPages(deps: PagesDeps) {
     }
     const b = kb.get(id)
     if (!b) return false
-    const roots = tabRoots(b, feed)
-    warmThen(roots, () => {
-      if (!kb.get(id)) return
-      // 暖装期间可能已经被另一次打开接走：重认一次，不造第二张同目标 tab
-      const dup = tabs.find((tab) => tab.kind === 'block' && tab.activeId === id && tab.feed === feed)
-      if (dup) {
-        if (dup.id !== activeTabId) activateTab(dup.id)
-        return
-      }
-      const made = makeTab(id, feed)
-      if (!made) return
-      captureActive()
-      tabs.push(made)
-      activeTabId = made.id
-      syncNav()
-      loadTab(made)
-    })
+    const place = (roots: Block[], visible: readonly Block[], shells: readonly ShellCol[] = []): void => {
+      warmThen(visible, () => {
+        if (!kb.get(id)) return
+        // 暖装期间可能已经被另一次打开接走：重认一次，不造第二张同目标 tab
+        const dup = tabs.find((tab) => tab.kind === 'block' && tab.activeId === id && tab.feed === feed)
+        if (dup) {
+          if (dup.id !== activeTabId) activateTab(dup.id)
+          return
+        }
+        const made = makeTabWithRoots(id, feed, roots, shells)
+        if (!made) return
+        captureActive()
+        tabs.push(made)
+        activeTabId = made.id
+        syncNav()
+        loadTab(made)
+      })
+    }
+    if (feed && isJournal(b)) {
+      loadFeedWindow(feedSource(), { anchor: todayISO() }, (r) => {
+        const roots = rootsForMany(r.blocks.length > 0 ? r.blocks : [b])
+        place(roots, r.blocks.length > 0 ? rootsForMany(r.visible) : [b], r.shells)
+      })
+    } else {
+      const roots = rootsFor(b)
+      place(roots, roots)
+    }
     return true
   }
 
@@ -553,10 +586,15 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /** 一张不剩时的收尾：补一张今日并保住被关那张的 id（顶栏按 id 对账，hover 中的行原地更新） */
-  function lastTabFallback(preserveId: string): boolean {
-    activeTabId = ''
-    const today = journalId(todayISO())
-    const tab = makeTab(kb.get(today) ? today : deps.getWs().activeId, Boolean(kb.get(today)))
+  let fallbackSeq = 0
+  function finishTabFallback(
+    preserveId: string,
+    id: string,
+    feed: boolean,
+    roots: Block[],
+    shells: readonly ShellCol[] = [],
+  ): boolean {
+    const tab = makeTabWithRoots(id, feed, roots, shells)
     if (!tab) {
       emitTabs()
       deps.retainMounts?.(liveRootIds())
@@ -568,6 +606,35 @@ export function setupPages(deps: PagesDeps) {
     syncNav()
     loadTab(tab)
     deps.retainMounts?.(liveRootIds())
+    return true
+  }
+
+  function lastTabFallback(preserveId: string): boolean {
+    const token = ++fallbackSeq
+    activeTabId = ''
+    const today = journalId(todayISO())
+    const id = kb.get(today) ? today : deps.getWs().activeId
+    const b = kb.get(id)
+    if (!b) {
+      emitTabs()
+      deps.retainMounts?.(liveRootIds())
+      return false
+    }
+    const feed = isJournal(b)
+    if (!feed) return finishTabFallback(preserveId, id, false, rootsFor(b))
+    /**
+     * 等待期间旧 tab 的 DOM 原样留在顶栏（不 emit）——换回同一张 id 时是原地更新，
+     * 不会把唯一的页签拆掉再装一次；装好窗口与首屏派生栏才换屏。
+     */
+    loadFeedWindow(feedSource(), { anchor: todayISO() }, (r) => {
+      if (token !== fallbackSeq || tabs.length > 0) return
+      const roots = rootsForMany(r.blocks.length > 0 ? r.blocks : [b])
+      const visible = r.blocks.length > 0 ? rootsForMany(r.visible) : [b]
+      warmThen(visible, () => {
+        if (token !== fallbackSeq || tabs.length > 0) return
+        finishTabFallback(preserveId, id, true, roots, r.shells)
+      })
+    })
     return true
   }
 
@@ -672,7 +739,15 @@ export function setupPages(deps: PagesDeps) {
    * ⚠️ 它**不只是页**：`journal` 也是中心槽的默认内容；zoom 之后还能是
    *   **任意深度的块**⇒ 必须在**整片森林**里找，不能只看顶层。
    */
-  const activeBlock = (): Block => kb.get(deps.getWs().activeId) ?? kb.roots()[0]!
+  const activeBlock = (): Block => {
+    const id = deps.getWs().activeId
+    const b = kb.get(id)
+    if (b) return b
+    const tab = currentTab()
+    const shellDate = tab ? tabShellDate(tab) : ''
+    if (shellDate !== '') return mkJournalBlock(shellDate)
+    return kb.roots()[0] ?? mkJournalBlock(todayISO())
+  }
 
   /**
    * zoom 的面包屑：**派生**，不入库、不物化（不引入焦点栈）。
@@ -681,6 +756,10 @@ export function setupPages(deps: PagesDeps) {
   const activeTrail = (): Block[] => {
     const path = findPath(deps.getWs().blocks, deps.getWs().activeId)
     return path ? path.slice(0, -1) : []
+  }
+  const activeJournalDate = (): string => {
+    const b = activeBlock()
+    return isJournal(b) ? journalDate(b) : ''
   }
   /** 页名 ＝ 主别名叶子（没有名字才回落到描述）；空则交给调用方做兜底文案 */
   const pageTitle = (p: Block): string => displayNameOf(p)
@@ -776,7 +855,10 @@ export function setupPages(deps: PagesDeps) {
       ...(viewRootId ? { viewRootId } : {}),
       ...(defaultDisplay !== undefined ? { displayProps: defaultDisplay } : {}),
     }, undefined, only?.id, shells)
-    if (tab) tab.doc = mainEd.doc
+    if (tab) {
+      tab.doc = mainEd.doc
+      tab.shells = shells
+    }
     // 装载之后才建挂载区：它按**段根**建实例，而段是 `loadPage` 造出来的
     renderMounts()
     renderDrawer()
@@ -812,6 +894,8 @@ export function setupPages(deps: PagesDeps) {
   const pageDeps: PageDeps = {
     kb,
     loadDocThen: deps.loadDocThen,
+    feedGeometry,
+    isFeedView,
     warmThen: (hosts, commit, settled) => warmThen(hosts, commit, settled),
     // 命令层与其它命令域共用装配层唯一的 runTx：撤销条目、按 op 形状的结构重载、
     // 行重画与落盘排期都在那里；这里不再另写一份（少了结构重载时，删块只改模型、
@@ -878,6 +962,7 @@ export function setupPages(deps: PagesDeps) {
      */
     write: writeProps,
     activeId: () => deps.getWs().activeId,
+    activeJournalDate,
     setActiveId: (id, view) => {
       /**
        * **记录导航历史**：只有「真的换了落点（或视图形态）」且旧落点还在森林里才记。
@@ -898,7 +983,9 @@ export function setupPages(deps: PagesDeps) {
         const at = tabs.indexOf(leaving)
         tabs.splice(at, 1)
         if (tabs.length === 0) {
-          const fallback = makeTab(id, view?.feed === true)
+          // 兜底 tab 只是占位：命令层紧接着的 `loadPage(roots)` 会把这一屏换成目标根
+          const fb = kb.get(id)
+          const fallback = fb ? makeTabWithRoots(id, view?.feed === true, rootsFor(fb)) : null
           if (fallback) tabs.push(fallback)
         }
         const next = tabs[Math.min(at, Math.max(tabs.length - 1, 0))]
@@ -952,6 +1039,7 @@ export function setupPages(deps: PagesDeps) {
     setShells: (cols) => {
       deps.getMainEd().setShells(cols)
     },
+    shellCols: () => deps.getMainEd().shellCols,
     focusDay: (date) => {
       const mainEd = deps.getMainEd()
       const target = firstEditableRoot(mainEd.doc.roots.find((b) => b.id === journalId(date)))
@@ -1274,6 +1362,8 @@ export function setupPages(deps: PagesDeps) {
     materializeEditableRoots,
     // —— tab（装配层画 tab 条、命令层开/关/切换）——
     initTabs,
+    isFeedView,
+    feedGeometry,
     resetTabs,
     listTabs,
     activateTab,

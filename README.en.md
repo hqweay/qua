@@ -27,7 +27,7 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 
 ### About the beta
 
-- **Upgrades migrate the data format automatically.** The current desktop library schema is **v26**; before migrating, a full-library snapshot is written to `backups/`, and the upgrade aborts if that backup fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
+- **Upgrades migrate the data format automatically.** The current desktop library schema is **v27**; before migrating, a full-library snapshot is written to `backups/`, and the upgrade aborts if that backup fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
 - File import/export is not ready yet; Markdown can be copied to the clipboard, and PDFs/EPUBs can be dragged in as book cards; JSON round-trip export is next.
 - The app checks for updates every 4 hours and shows a red dot in the header; it never downloads or installs silently.
 - If you run into problems, open an [issue](https://github.com/hqweay/qua/issues); see [Feedback and community](docs/community.md).
@@ -36,13 +36,15 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 
 | Area | What it does |
 |---|---|
-| **Writing and editing** | Editable block tree, cross-block text selection, block selection (selection drives group commands for tags, page/tag marks, colors, styles, conversion, and automation in one undo), inline references/tags/links/images/notes, Markdown markers, format exit, document mode |
+| **Writing and editing** | Editable block tree, cross-block text selection (including whole-row drag move), block selection (selection drives group commands for tags, page/tag marks, colors, styles, conversion, and automation in one undo), inline references/tags/links/images/notes, Markdown markers, format exit, document mode |
+| **Window and header** | Window-level entry bar in the top bar (pinnable commands, block shortcuts, automations, and AI recipes; groups, custom icons, drag reorder, overflow); tabs and the current-screen filter live in the center column's own head |
 | **Paste and block kinds** | Structured paste for rich text, Markdown, HTML tables, and TSV; callouts, code (59 languages and Mermaid), math, dividers, images, book cards, any file |
 | **Organization and properties** | Multiple tags, seven property types, option icons and colors, tag-declared fields, inline alias editing/reordering, text dye and reference inheritance |
 | **Computed values and automation** | Rollup/ratio/formula sources; "if… then…" rule blocks, multiple branches, Markdown templates, option cycles, slash menu and palette pins |
 | **AI** | Bring your own model config and keychain-stored key; icon picking, tidy-to-steps; AI recipes control reads, prompts, and budgets; approved proposals write in one transaction |
-| **Views and queries** | Eight views, view options, calendar drill-down, condition tree, saved searches, filter presets (click an applied preset again to clear), batch actions, scrollable mount tab rows and session summaries |
-| **Search and interop** | SQLite full-text search (Chinese segmentation + pinyin + OCR), command palette, searchable keybindings, Markdown/cross-library link copy, machine API |
+| **Views and queries** | Eight views, view options, calendar drill-down with month/year quick jump, condition tree, saved searches, filter presets (click an applied preset again to clear), batch actions, scrollable mount tab rows and session summaries |
+| **Journal and dates** | Viewport-sized journal feed with empty-day sections for referenced but unwritten days; date references to unwritten days (hover start preview, explicit write to materialize); calendar dots only mark days with content |
+| **Search and interop** | SQLite full-text search (Chinese segmentation + pinyin + OCR), in-page find `⌘F` (current view + inline atoms + OCR text; non-reflow reveal of hidden fields), command palette, searchable keybindings, Markdown/cross-library link copy, machine API |
 | **Reading, excerpts, and media** | PDF/EPUB reader and excerpts, OCR, local media references and video player, timestamp notes, copy-as-image |
 | **Sync and data** | End-to-end encrypted sync to your own S3 bucket, snapshots and asset sync, trash, full-folder backup |
 

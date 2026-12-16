@@ -22,6 +22,7 @@ import type { ClipboardRefs, ClipboardTagPayload } from './clipboard-flavor.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
+import type { ShellCol } from '../../core/query/feed.ts'
 import type { Content } from '../../core/model/runs.ts'
 import { isCommittedTextInput } from '../../core/infra/ime.ts'
 import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../../core/views/open.ts'
@@ -87,6 +88,8 @@ export type RefClickMods = ClickMods
  */
 export interface RefClickHit {
   to: string
+  /** 日期引用在目标尚未物化时的日期（`RefRun.date` 的 DOM 副本） */
+  date?: string
   run?: RunWithId
 }
 
@@ -365,7 +368,7 @@ export interface EditorBridge {
    * ⚠️ 事件层只报「点到了谁」，不判「该不该导航」：目标可能刚被删掉，
    *    那要现查森林，而森林在装配层手里。
    */
-  onRefClick: (ref: { to: string; runId?: string }, el: HTMLElement, mods: RefClickMods) => void
+  onRefClick: (ref: { to: string; date?: string; runId?: string }, el: HTMLElement, mods: RefClickMods) => void
   /**
    * **点了行尾引用数徽标**：不是「指向别处的露面」，是「关于这一块的计数」。
    * 事件层只报宿主 id 与锚点元素，展开什么由装配层决定。
@@ -522,8 +525,8 @@ export interface EditorBridge {
    * 返回是否接住（根不在本编辑器文档里 ⇒ false）。
    */
   insertAtSectionEdge: (rootId: string, edge: 'head' | 'tail') => boolean
-  /** 点进空天格子（复盘兜底）：物化那天归装配层；`place` 已翻译好修饰键 */
-  onShellActivate: (date: string, place: OpenAction) => void
+  /** 点进空天格子（复盘/单日/回收站）：物化那天归装配层；`place` 已翻译好修饰键 */
+  onShellActivate: (date: string, place: OpenAction, kind: ShellCol['kind']) => void
   /** 分段大纲的组头翻折叠（扣行重装是装载单位的知识，归装配层）；组键＝组页 id */
   onGroupActivate: (key: string) => void
   /** 普通勾选框（`checkbox` kind）：只翻 on/off；`propId` 防一行多个开关串台 */
@@ -1232,7 +1235,15 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       (n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains('sec') && n.dataset.shell !== undefined,
     )
     if (shellSec?.dataset.shell) {
-      br.onShellActivate(shellSec.dataset.shell, openActionOf(e))
+      const kind =
+        shellSec.dataset.shellKind === 'day'
+          ? 'day'
+          : shellSec.dataset.shellKind === 'trash'
+            ? 'trash'
+            : shellSec.dataset.shellKind === 'feed'
+              ? 'feed'
+              : 'review'
+      br.onShellActivate(shellSec.dataset.shell, openActionOf(e), kind)
       e.preventDefault()
       return
     }
@@ -1391,7 +1402,11 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
     if (refEl?.dataset.refTo) {
       br.onRefClick(
-        { to: refEl.dataset.refTo, ...(refEl.dataset.atomId ? { runId: refEl.dataset.atomId } : {}) },
+        {
+          to: refEl.dataset.refTo,
+          ...(refEl.dataset.refDate ? { date: refEl.dataset.refDate } : {}),
+          ...(refEl.dataset.atomId ? { runId: refEl.dataset.atomId } : {}),
+        },
         refEl,
         clickModsOf(e),
       )

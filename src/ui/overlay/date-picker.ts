@@ -17,7 +17,7 @@
  */
 import { todayISO, type CalendarMode } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { renderIcon } from '../../view/icons.ts'
+import { createIcon, renderIcon } from '../../view/icons.ts'
 import { monthGrid } from '../chrome/month-grid.ts'
 import { CALENDAR_MODES } from '../views/calendar-time.ts'
 
@@ -33,6 +33,56 @@ export interface DatePickerOpts {
    * 「这天有记录」给跳转选日做导航信号。周粒度不接（整行一颗点落不到具体日子上）。
    */
   mark?: (cells: ReadonlyMap<string, HTMLButtonElement>) => void
+}
+
+function monthUnits(
+  year: number,
+  currentMonth: string,
+  pick: (date: string) => void,
+  labelOf?: (year: number, month: number, date: string) => string,
+): HTMLElement {
+  const units = document.createElement('div')
+  units.className = 'datepick-units'
+  for (let m = 1; m <= 12; m++) {
+    const date = `${year}-${String(m).padStart(2, '0')}-01`
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'cal-cell datepick-unit'
+    b.dataset.date = date
+    const label = labelOf?.(year, m, date) ?? date
+    b.dataset.tip = label
+    b.setAttribute('aria-label', label)
+    if (date.slice(0, 7) === currentMonth) b.dataset.current = '1'
+    b.textContent = String(m)
+    b.addEventListener('click', () => pick(date))
+    units.appendChild(b)
+  }
+  return units
+}
+
+function yearUnits(
+  start: number,
+  currentYear: number,
+  pick: (date: string) => void,
+  labelOf?: (year: number, date: string) => string,
+): HTMLElement {
+  const units = document.createElement('div')
+  units.className = 'datepick-units datepick-units-years'
+  for (let y = start; y <= start + 9; y++) {
+    const date = `${y}-01-01`
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'cal-cell datepick-unit'
+    b.dataset.date = date
+    const label = labelOf?.(y, date) ?? date
+    b.dataset.tip = label
+    b.setAttribute('aria-label', label)
+    if (y === currentYear) b.dataset.current = '1'
+    b.textContent = String(y)
+    b.addEventListener('click', () => pick(date))
+    units.appendChild(b)
+  }
+  return units
 }
 
 export function datePicker(opts: DatePickerOpts): HTMLElement {
@@ -112,22 +162,7 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
         },
       ),
     )
-    const units = document.createElement('div')
-    units.className = 'datepick-units'
-    for (let m = 1; m <= 12; m++) {
-      const date = `${cursorYear}-${String(m).padStart(2, '0')}-01`
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'cal-cell datepick-unit'
-      b.dataset.date = date
-      b.dataset.tip = date
-      b.setAttribute('aria-label', date)
-      if (date.slice(0, 7) === anchorDate.slice(0, 7)) b.dataset.current = '1'
-      b.textContent = String(m)
-      b.addEventListener('click', () => pick(date))
-      units.appendChild(b)
-    }
-    el.appendChild(units)
+    el.appendChild(monthUnits(cursorYear, anchorDate.slice(0, 7), pick))
     return el
   }
 
@@ -149,22 +184,7 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
         },
       ),
     )
-    const units = document.createElement('div')
-    units.className = 'datepick-units datepick-units-years'
-    for (let y = start; y <= start + 9; y++) {
-      const date = `${y}-01-01`
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'cal-cell datepick-unit'
-      b.dataset.date = date
-      b.dataset.tip = date
-      b.setAttribute('aria-label', date)
-      if (y === Number(anchorDate.slice(0, 4))) b.dataset.current = '1'
-      b.textContent = String(y)
-      b.addEventListener('click', () => pick(date))
-      units.appendChild(b)
-    }
-    el.appendChild(units)
+    el.appendChild(yearUnits(start, Number(anchorDate.slice(0, 4)), pick))
     return el
   }
 
@@ -204,5 +224,130 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
   foot.appendChild(today)
   root.appendChild(foot)
 
+  return root
+}
+
+/**
+ * **日历卡的年月快跳**：从月份标签弹出的两步选择器。
+ *
+ * 为什么不直接复用 `datePicker({scale:'month'})`：快跳要能跳远年，
+ * 而月面里翻年只有一个一个点；这里保留同一个月/年格原语，
+ * 顶上把年份本身做成开关——点它切成十年格，选完年自动回到月份格，
+ * 再点月份落地。底部「回到本月」保留原来月份标签的一步归位。
+ * 选月只回调 `YYYY-MM`，卡不在这里改（写路径仍归卡片调用方）。
+ */
+export interface MonthJumpOpts {
+  /** 当前显示的月份（`YYYY-MM`）；开窗高亮它 */
+  initial: string
+  /** 选了某个月（`YYYY-MM`） */
+  onPick: (month: string) => void
+}
+
+export function monthJumpPicker(opts: MonthJumpOpts): HTMLElement {
+  const root = document.createElement('div')
+  root.className = 'cal datepick cal-jump'
+  const anchorMonth = opts.initial.slice(0, 7)
+  let monthYear = Number(anchorMonth.slice(0, 4)) || Number(todayISO().slice(0, 4))
+  let decadeYear = monthYear
+  let mode: 'month' | 'year' = 'month'
+
+  const sub = document.createElement('div')
+  sub.className = 'datepick-sub'
+  const head = document.createElement('div')
+  head.className = 'cal-head'
+  const prev = document.createElement('button')
+  prev.type = 'button'
+  prev.className = 'dock-btn cal-nav'
+  renderIcon(prev, 'lucide:chevron-left', 'chevron-left')
+  const mid = document.createElement('button')
+  mid.type = 'button'
+  mid.className = 'cal-label cal-jump-year'
+  const midText = document.createElement('span')
+  midText.className = 'cal-jump-year-text'
+  const caret = document.createElement('span')
+  caret.className = 'cal-jump-caret'
+  mid.append(midText, caret)
+  const next = document.createElement('button')
+  next.type = 'button'
+  next.className = 'dock-btn cal-nav'
+  renderIcon(next, 'lucide:chevron-right', 'chevron-right')
+  head.append(prev, mid, next)
+
+  const setNavTip = (btn: HTMLButtonElement, tip: string): void => {
+    btn.dataset.tip = tip
+    btn.setAttribute('aria-label', tip)
+  }
+
+  let units: HTMLElement | null = null
+  const paint = (): void => {
+    const decadeStart = decadeYear - (((decadeYear % 10) + 10) % 10)
+    if (mode === 'year') {
+      midText.textContent = `${decadeStart}–${decadeStart + 9}`
+      caret.replaceChildren(createIcon('chevron-up', 'sm'))
+      mid.dataset.tip = t('ui.cal.chooseMonth')
+      mid.setAttribute('aria-label', `${decadeStart}–${decadeStart + 9}`)
+      mid.setAttribute('aria-expanded', 'true')
+      setNavTip(prev, t('ui.cal.prevDecade'))
+      setNavTip(next, t('ui.cal.nextDecade'))
+    } else {
+      midText.textContent = String(monthYear)
+      caret.replaceChildren(createIcon('chevron-down', 'sm'))
+      mid.dataset.tip = t('ui.cal.chooseYear')
+      mid.setAttribute('aria-label', String(monthYear))
+      mid.setAttribute('aria-expanded', 'false')
+      setNavTip(prev, t('ui.cal.prevYear'))
+      setNavTip(next, t('ui.cal.nextYear'))
+    }
+    const fresh =
+      mode === 'year'
+        ? yearUnits(decadeStart, monthYear, (date) => {
+            monthYear = Number(date.slice(0, 4))
+            mode = 'month'
+            paint()
+            mid.focus({ preventScroll: true })
+          }, (y) => String(y))
+        : monthUnits(
+            monthYear,
+            anchorMonth,
+            (date) => opts.onPick(date.slice(0, 7)),
+            (y, m) => t('ui.cal.monthLabel', { y: String(y), m: String(m) }),
+          )
+    if (units?.isConnected) units.replaceWith(fresh)
+    else sub.appendChild(fresh)
+    units = fresh
+  }
+
+  prev.addEventListener('click', () => {
+    if (mode === 'year') decadeYear -= 10
+    else monthYear -= 1
+    paint()
+  })
+  next.addEventListener('click', () => {
+    if (mode === 'year') decadeYear += 10
+    else monthYear += 1
+    paint()
+  })
+  mid.addEventListener('click', () => {
+    if (mode === 'month') {
+      decadeYear = monthYear
+      mode = 'year'
+    } else mode = 'month'
+    paint()
+  })
+
+  sub.appendChild(head)
+  root.appendChild(sub)
+
+  const foot = document.createElement('div')
+  foot.className = 'datepick-foot'
+  const today = document.createElement('button')
+  today.type = 'button'
+  today.className = 'datepick-today cal-jump-today'
+  today.textContent = t('ui.cal.thisMonth')
+  today.addEventListener('click', () => opts.onPick(todayISO().slice(0, 7)))
+  foot.appendChild(today)
+  root.appendChild(foot)
+
+  paint()
   return root
 }

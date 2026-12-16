@@ -173,8 +173,8 @@ input {
   color: var(--ui-text-secondary);
 }
 /*
- * 中格：中心槽的抬头。导航、页签、这一屏的工具都在这里，底色与中心槽相同。
- * 左右两格是槽自己的抬头，底色与槽纸相同；它们的内容（槽开关）贴窗口边缘。
+ * 中格：窗口带。左边是历史前进后退（固定），中间是个人入口条（唯一用户可排的区），
+ * 右边是同步/更新状态（固定、条件出现）。页签已下移到中心列自己的抬头。
  */
 .topbar-main {
   display: flex;
@@ -184,6 +184,34 @@ input {
   height: 100%;
   padding-inline: var(--ui-gap-4);
   background: var(--ui-surface);
+}
+.topbar-pins {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+/* 左右两段之间的空白带：既是布局空隙，也是拖拽的「放到右侧」落区 */
+.pin-gap {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  pointer-events: none;
+}
+.topbar-pins[data-drop-end='right'] {
+  box-shadow: inset -2px 0 0 var(--ui-accent);
+}
+.topbar-pins[data-drop-end='left'] {
+  box-shadow: inset 2px 0 0 var(--ui-accent);
+}
+.topbar-status {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 0 0 auto;
 }
 #dock-left-head,
 #dock-right-head {
@@ -255,8 +283,7 @@ body:not([data-dock-right='closed']) #topbar {
     background: var(--ui-accent);
   }
 }
-#topbar button,
-#topbar .center-tab {
+#topbar button {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -278,21 +305,11 @@ body[data-platform]:not([data-platform='darwin']) #topbar {
 #app > .dock {
   padding-top: var(--ui-topbar-h);
 }
-.topbar-nav,
-.topbar-tools,
 .topbar-dock {
   display: flex;
   align-items: center;
   gap: var(--ui-gap-2);
   flex: 0 0 auto;
-}
-.topbar-center {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 100%;
 }
 .topbar-btn,
 .center-filter {
@@ -332,6 +349,39 @@ body[data-platform]:not([data-platform='darwin']) #topbar {
 }
 .topbar-btn:disabled:hover {
   color: var(--ui-text-tertiary);
+}
+/* 入口条：顶栏按钮只画图标（名字在提示与 aria-label 里）；区分靠目标/命令自己的图标 */
+.pin-btn {
+  position: relative;
+}
+.pin-btn-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pin-btn[data-missing='1'] {
+  color: var(--ui-text-tertiary);
+}
+.pin-btn[data-drop-into='1'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+.pin-btn[data-drop-before]::before,
+.pin-btn[data-drop-after]::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent);
+  pointer-events: none;
+}
+.pin-btn[data-drop-before]::before {
+  left: -2px;
+}
+.pin-btn[data-drop-after]::after {
+  right: -2px;
 }
 
 /*

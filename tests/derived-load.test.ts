@@ -24,7 +24,7 @@ import { MemoryKb } from '../src/core/kb/memory.ts'
 import type { LibraryClient } from '../src/core/storage/library-client.ts'
 import { ensureDerivedLoaded } from '../src/app/boot/derived-load.ts'
 import { derivedRecordsOf, type DerivedSource } from '../src/core/views/mount.ts'
-import type { Block } from '../src/core/index.ts'
+import { journalId, mkJournalBlock, type Block } from '../src/core/index.ts'
 
 const dirs: string[] = []
 process.on('exit', () => {
@@ -134,6 +134,10 @@ function hostBlock(kb: MemoryKb): Block {
   return b
 }
 
+function idsOfFor(kb: MemoryKb, host: Block, source: DerivedSource): string[] {
+  return derivedRecordsOf(host, kb, source).map((r) => r.block.id)
+}
+
 test('部分装载：引用栏装齐后与整库逐条相同（别页的来源在装之前看不见）', async () => {
   const { db, close } = tmpDb()
   applyRowWrites(db, seed())
@@ -201,6 +205,35 @@ test('备注栏没有 QuerySpec：候选来自关系表的 annotates 边，装�
   assert.equal(loaded, true)
   assert.deepEqual(idsOf(view.kb, 'notes'), idsOf(full, 'notes'), '备注栏装齐后与整库口径相同')
   assert.deepEqual(idsOf(view.kb, 'notes'), ['n1'])
+  close()
+})
+
+test('未创建日期的虚拟宿主:别页未装载的引用来源经 host 补装后进入反链,且不物化宿主', async () => {
+  const DATE = '2026-12-05'
+  const dateRefs = seed().map((w) =>
+    w.table === 'Block' && w.op === 'update' && 'id' in w.key && w.key.id === 'b1'
+      ? {
+          ...w,
+          values: {
+            content: JSON.stringify([
+              { t: 'text', v: '等 ' },
+              { t: 'ref', id: 'run-date', to: journalId(DATE), date: DATE, label: '那天' },
+            ]),
+          },
+        }
+      : w,
+  )
+  const { db, close } = tmpDb()
+  applyRowWrites(db, dateRefs)
+  applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+  const view = partialView(db)
+  const host = mkJournalBlock(DATE)
+  assert.deepEqual(idsOfFor(view.kb, host, 'refs'), [], '只装了 PAGE_A 时看不到 PAGE_B 里指向虚拟日期的引用')
+  assert.equal(view.kb.get(host.id), undefined, '虚拟宿主尚未物化')
+  const loaded = await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store }, host, 'refs', true)
+  assert.equal(loaded, true, 'host 口径应把别天/别页的引用来源装进来')
+  assert.deepEqual(idsOfFor(view.kb, host, 'refs'), ['b1'])
+  assert.equal(view.kb.get(host.id), undefined, '补装反链不得把未创建日期物化')
   close()
 })
 

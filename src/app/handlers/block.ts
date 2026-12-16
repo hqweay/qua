@@ -5,7 +5,7 @@
  * 只经 `App` 门面改状态（`app.ed.*`），不碰 DOM。
  */
 import { t } from '../../core/infra/msg.ts'
-import { checkExternalUrl, isColorMarkValue, isHexColor, isJournalDate, journalDateLabel, rejectText, resolveRef } from '../../core/index.ts'
+import { checkExternalUrl, isColorMarkValue, isHexColor, isJournalDate, journalDateLabel, journalId, rejectText, resolveRef } from '../../core/index.ts'
 import { CODE_TYPE } from '../../core/index.ts'
 import { MISSING_ASSET_HASH, SEED_ASSET_HASH } from '../../core/fixtures/assets.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
@@ -524,13 +524,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return true
   },
   /**
-   * 日期引用：目标＝那天的 journal 块。
+   * 日期引用：目标＝那天的 journal 块（身份由日期确定性派生）。
    *
    * · 不带 `date` ⇒ 开日历选择器（`App.showDatePicker`）；带 ⇒ 直接插。
-   * · **物化与插引用同一撤销条目**（`runGroup`）：不分组的话 ⌘Z 一次只撤掉引用、
-   *   留下一个谁也没引用的空 journal 块——半批比慢更贵。
-   * · `label` 只是 dangling 兜底快照；显示名走 `displayTextOf` 的日期投影，
-   *   目标由 `ensureJournal` 保证存在 ⇒ 实际永远走投影那条。
+   * · **不物化那一天**：`to` 先写派生 id，`date` 兜底显示与点击；那天将来写出来时
+   *   用同一个 id 自动接上。只有显式打开/落笔才会创建块。
+   * · `label` 只是 dangling 兜底快照；显示名走日期投影。
    */
   'core.editor/insert-date-ref': (a, app) => {
     const date = S(a.date)
@@ -539,10 +538,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       return true
     }
     if (!isJournalDate(date)) return false
-    app.runGroup(() => {
-      const id = app.ensureJournal(date)
-      app.ed.insert.insertRef({ to: id, label: journalDateLabel(date) })
-    })
+    app.ed.insert.insertRef({ to: journalId(date), label: journalDateLabel(date), date })
     return true
   },
   /**

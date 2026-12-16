@@ -265,8 +265,8 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.history/undo', title: t('cmd.history.undo'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.history') },
   { name: 'core.history/redo', title: t('cmd.history.redo'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.history') },
   // 导航历史（中心槽走到哪）；与上面的撤销栈是两件事
-  { name: 'core.history/back', title: t('cmd.history.back'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.history'), keywords: ['back', 'history', 'navigate'] },
-  { name: 'core.history/forward', title: t('cmd.history.forward'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.history'), keywords: ['forward', 'history', 'navigate'] },
+  { name: 'core.history/back', title: t('cmd.history.back'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.history'), keywords: ['back', 'history', 'navigate'], tile: { icon: 'lucide:chevron-left' } },
+  { name: 'core.history/forward', title: t('cmd.history.forward'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.history'), keywords: ['forward', 'history', 'navigate'], tile: { icon: 'lucide:chevron-right' } },
 
   /* ---- tab（一个 tab 一份保存的视图） ---- */
   { name: 'core.tab/new', title: t('cmd.tab.new'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['tab', 'new'] },
@@ -344,9 +344,9 @@ export const COMMANDS: CommandDecl[] = [
    * 产物是 `AutomationStep[]`，人审后一次执行；确认后的步骤可存成普通自动化规则。
    */
   { name: 'core.ai/apply-steps', title: t('cmd.ai.apply-steps'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { targetIds: { type: 'array' } }, keywords: ['ai', 'steps', 'tag', 'property'], actsOn: 'block' },
-  { name: 'core.ai/apply-recipe', title: t('cmd.ai.applyRecipe'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['recipeId'], targetIds: { type: 'array' }, recipeId: { type: 'string' }, blockId: { type: 'string', ref: 'block' } }, keywords: ['ai', 'recipe'], hidden: true, actsOn: 'block' },
+  { name: 'core.ai/apply-recipe', title: t('cmd.ai.applyRecipe'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['recipeId'], targetIds: { type: 'array' }, recipeId: { type: 'string' }, blockId: { type: 'string', ref: 'block' } }, keywords: ['ai', 'recipe'], hidden: true, actsOn: 'block', tile: { icon: 'lucide:sparkles' } },
   /** 文本配方（如总结）：问一次模型，在审阅面看文本，再复制或插入为子块；只由块菜单动态行调用 */
-  { name: 'core.ai/summarize', title: t('cmd.ai.summarize'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['recipeId'], targetIds: { type: 'array' }, recipeId: { type: 'string' }, blockId: { type: 'string', ref: 'block' } }, keywords: ['ai', 'summarize', 'summary'], hidden: true, actsOn: 'block' },
+  { name: 'core.ai/summarize', title: t('cmd.ai.summarize'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['recipeId'], targetIds: { type: 'array' }, recipeId: { type: 'string' }, blockId: { type: 'string', ref: 'block' } }, keywords: ['ai', 'summarize', 'summary'], hidden: true, actsOn: 'block', tile: { icon: 'lucide:sparkles' } },
   /**
    * 块配置弹窗（名字／露面／显示模式／脸）：一个块只有这一个配置面，
    * 脸跟名字住同一个弹窗——读路径对所有块一致，写入口也一致。
@@ -467,9 +467,9 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.automation/pin', title: t('cmd.automation.pin'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, on: { type: 'boolean' } }, hidden: true },
   /** 加入/移出斜杠菜单：库态偏好（跟库走），不写块、不可撤销；斜杠只列加入过的手动自动化 */
   { name: 'core.automation/slash-pin', title: t('cmd.automation.slashPin'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, on: { type: 'boolean' } }, hidden: true },
-  { name: 'core.automation/run', title: t('cmd.automation.run'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, blockId: { type: 'string', ref: 'block' } }, hidden: true },
+  { name: 'core.automation/run', title: t('cmd.automation.run'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, blockId: { type: 'string', ref: 'block' } }, hidden: true, tile: { icon: 'lucide:zap' } },
   /** 显式目标集（多选）：selectedRootIds 去重父子后逐块选分支，整批一步撤销 */
-  { name: 'core.automation/run-targets', title: t('cmd.automation.run'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId', 'targetIds'], automationId: { type: 'string', ref: 'block' }, targetIds: { type: 'array' } }, hidden: true },
+  { name: 'core.automation/run-targets', title: t('cmd.automation.run'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId', 'targetIds'], automationId: { type: 'string', ref: 'block' }, targetIds: { type: 'array' } }, hidden: true, tile: { icon: 'lucide:zap' } },
   /** 批量运行（补收存量）：目标集由「如果」圈定；每块独立事务、整批一步撤销 */
   { name: 'core.automation/run-batch', title: t('cmd.automation.runBatch'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, targetIds: { type: 'array' } }, hidden: true },
   { name: 'core.automation/toggle-enabled', title: t('cmd.automation.toggle'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, on: { type: 'boolean' } }, hidden: true },
@@ -493,6 +493,7 @@ export const COMMANDS: CommandDecl[] = [
   /* ---- 浮层 ---- */
   { name: 'core.command-palette/show', title: t('cmd.command-palette.show'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), keywords: ['palette', 'command', t('menu.kw.command')], tile: { icon: 'lucide:compass' } },
   { name: 'core.search/open', title: t('cmd.search.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), keywords: ['search', 'find', 'ctrlp'], tile: { icon: 'lucide:search' } },
+  { name: 'core.find/open', title: t('cmd.find.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), keywords: ['find', 'search', 'in page', 'ctrlf'], tile: { icon: 'lucide:file-search' } },
   // 设置是工具面：打开入口就是这一条命令（⌘,），可钉成 cmd 卡——不另造第四种入口
   { name: 'core.settings/open', title: t('cmd.settings.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { section: { type: 'string', enum: ['interface', 'keys', 'sync', 'connections', 'about'] }, keysQuery: { type: 'string' }, keysActionId: { type: 'string' } }, keywords: ['settings', 'preferences', 'keys', 'theme'], tile: { icon: 'lucide:settings' } },
   // 同步配置住设置面的「同步」页：这条是它的直达入口（面板可搜、可钉成 cmd 卡）

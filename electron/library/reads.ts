@@ -20,6 +20,7 @@ import {
   type AliasTarget,
   type BlockIndexRow,
   type CandidatePage,
+  type CatalogDateRef,
   type CatalogJournal,
   type CatalogPropDef,
   type CatalogTag,
@@ -185,6 +186,7 @@ export function readCatalogRows(db: DatabaseSync): LibraryCatalog {
   const savedAt = Number(meta.get(META_KEYS.savedAt) ?? 0)
   const ftsSeq = Number(meta.get(META_KEYS.ftsRowidSeq) ?? 0)
   const journals = db.prepare(LIBRARY_READS.catalogJournals).all() as CatalogJournal[]
+  const dateRefs = db.prepare(LIBRARY_READS.catalogDateRefs).all() as CatalogDateRef[]
   const tags = db.prepare(LIBRARY_READS.catalogTags).all() as CatalogTag[]
   const propDefs = db.prepare(LIBRARY_READS.catalogPropDefs).all() as CatalogPropDef[]
   const trash = db.prepare(LIBRARY_READS.catalogTrash).all() as CatalogTrashRoot[]
@@ -199,6 +201,7 @@ export function readCatalogRows(db: DatabaseSync): LibraryCatalog {
       derivedPathVersion: meta.get(META_KEYS.derivedPathVersion) ?? '',
     },
     journals,
+    dateRefs,
     tags,
     propDefs,
     trash,

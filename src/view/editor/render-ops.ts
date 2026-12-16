@@ -1065,11 +1065,25 @@ export class RenderOps {
     return el
   }
 
-  /** 造一列空壳：只读日期头 ＋ 一行「点一下开始写」的落笔位（与真实日期行同一个视觉形状） */
+  /**
+   * 段尾挂载区槽：真实段与空天壳共用同一份 DOM 契约（类名、编辑岛标记、断开可编辑链）。
+   * `tailRootId` 非空才挂段尾＋（空天壳没有真实段根，不该长出插入标记）。
+   */
+  private makeMountSlot(tailRootId: string | null): HTMLElement {
+    const slot = document.createElement('div')
+    slot.className = 'sec-mount'
+    if (tailRootId !== null && this.ed.allowInsertMarks) slot.appendChild(makeInsertMark(tailRootId, 'tail'))
+    slot.dataset.editIsland = '1'
+    slot.contentEditable = 'false'
+    return slot
+  }
+
+  /** 造一列空壳：只读日期头 ＋ 一行可点的落笔位（与真实日期行同一个视觉形状） */
   private makeShellSec(col: ShellCol): HTMLElement {
     const sec = document.createElement('div')
     sec.className = 'sec'
     sec.dataset.shell = col.date
+    sec.dataset.shellKind = col.kind
     const head = document.createElement('div')
     head.className = 'blk'
     head.dataset.depth = '0'
@@ -1087,9 +1101,9 @@ export class RenderOps {
     write.contentEditable = 'false'
     const writeTx = document.createElement('span')
     writeTx.className = 'tx'
-    writeTx.dataset.ph = t('ui.feed.shellHint')
+    writeTx.dataset.ph = t(col.kind === 'trash' ? 'ui.feed.shellTrashHint' : 'ui.feed.shellHint')
     write.appendChild(writeTx)
-    sec.append(head, write)
+    sec.append(head, write, this.makeMountSlot(null))
     return sec
   }
 
@@ -1152,6 +1166,27 @@ export class RenderOps {
   }
 
   /**
+   * 这一批行上**真正画成块下属性行**的数据（查找的文本投影用）。
+   *
+   * 判据与 `makeBlockEl` 一致：接线了 `propsLine`、有值/待填可画、而且不是
+   * 主体根行的管理档（同一格的两个角色互斥）。读 `belowOf` 同一份缓存派生，
+   * 不另算白名单。
+   */
+  visiblePropsFor(blocks: readonly Block[]): Map<string, BelowFields> {
+    const out = new Map<string, BelowFields>()
+    if (!this.ed.events.propsLine || blocks.length === 0) return out
+    const below = this.belowOf(blocks, this.deriveOf())
+    for (const b of blocks) {
+      const data = below.get(b.id)
+      if (!data) continue
+      if (this.ed.events.manageProps && this.manageSlotsOf(b.id) > 0) continue
+      if (data.rows.length === 0 && data.pendingRows.length === 0) continue
+      out.set(b.id, data)
+    }
+    return out
+  }
+
+  /**
    * 行内原子的呈现元信息：目标有没有字段、代表字段此刻的图标。
    *
    * 为什么住渲染层而不是 `resolveRef`：字段声明要沿标签查，而 `core/ref.ts`
@@ -1184,38 +1219,13 @@ export class RenderOps {
     const closeSec = (): void => {
       const secId = sec?.dataset.sec ?? ''
       if (!sec || secId === '') return
-      const slot = document.createElement('div')
-      slot.className = 'sec-mount'
-      // 段尾插入标记住在槽里（挂载区上方那颗＋）；空白本身不再建块
-      if (this.ed.allowInsertMarks) slot.appendChild(makeInsertMark(secId, 'tail'))
-      /**
-       * **编辑岛标记**（`.sec-mount` 与露面行的身体共用这一格）。
-       *
-       * 为什么需要一个标记而不是按类名判：本视图里有几处要回答「焦点现在是不是
-       * **在别人的地盘**上」（`ownFocus`／`focusInMount`／`nestedEditorActive`）。
-       * 按 `.sec-mount` 这个**类名**判，就等于「只有挂载区算别人的地盘」——
-       * 露面行的身体（镜像／投影）同样嵌在本视图里、同样有自己的焦点，
-       * 类名一换，那三处全部判错，而且是静默的：
-       *   · `ownFocus` 判成「我在编辑」⇒ `restoreSel()` 把光标从里层抢回来；
-       *   · `focusInMount` 判成「没有里层」⇒ 每次 store 变化都全量重排 ⇒
-       *     里层正在打字的节点被换掉（`click` 不派发、光标跳走）。
-       * ⇒ 判据是**标记**（「这一棵子树是另一个编辑宿主」），不是它属于哪一种容器。
-       */
-      slot.dataset.editIsland = '1'
-      /**
-       * ⚠️ **必须断开可编辑链**：`.sec-mount` 落在 `#editor`（一个 contenteditable 容器）里面，
-       * 而挂载区里是**另一个编辑器实例**。可编辑元素嵌在可编辑元素里时，Chrome 把焦点交给
-       * **外层的编辑宿主**（实测：对里层 `focus()` 之后 `activeElement` 仍是 `#editor`，
-       * 打出来的字一个都不进模型）⇒ 里层编辑器根本收不到键盘。
-       * ⇒ 槽本身不可编辑，里层那个 `contenteditable=true` 才成为独立的编辑岛。
-       */
-      slot.contentEditable = 'false'
-      sec.appendChild(slot)
+      // 空槽契约（编辑岛标记 / 断开可编辑链 / 段尾＋）与空天壳共用 makeMountSlot
+      sec.appendChild(this.makeMountSlot(secId))
     }
     const groupHeads = this.ed.doc.groupHeads ?? []
     for (const r of rows) {
       if (r.depth === 0 || sec === null) {
-        // 新的一段之前，先摆按列序应出现在这里的空天格子（复盘兜底；column 下 shells 恒空）
+        // 新的一段之前，先摆锚到这一段的空天段（复盘缺天／日记流里被引用未物化的天）
         if (r.depth === 0) {
           closeSec()
           for (const col of this.ed.shells) if (col.beforeRootId === r.block.id) this.ed.container.appendChild(this.makeShellSec(col))
@@ -1237,10 +1247,9 @@ export class RenderOps {
     // 哨兵组头（`beforeRootId: ''`）：折叠组排在最后时，后面没有行可锚 ⇒ 落在文档末尾
     for (const head of groupHeads) if (head.beforeRootId === '') this.ed.container.appendChild(this.makeGroupHead(head))
     if (tailComplete) closeSec()
-    // 比所有已装段都更早的空天格子：追加在最后
-    if (this.ed.layout !== 'column') {
-      for (const col of this.ed.shells) if (col.beforeRootId === null) this.ed.container.appendChild(this.makeShellSec(col))
-    }
+    // 尾部空天段（单日空白/回收站、复盘缺天、日记流里被引用但还没物化的天）都追加在末尾；
+    // 有后继根的壳已在上面「新的一段之前」按 beforeRootId 插好了
+    for (const col of this.ed.shells) if (col.beforeRootId === null) this.ed.container.appendChild(this.makeShellSec(col))
     // ⚠️ 实测高**不在这里记**：虚拟化路径必走 `applyWindow`（它在挂完头尾占位后量一次，
     //    那才是「整窗都在 DOM 里」的时刻）；非虚拟路径根本不用占位。在这里再量一遍
     //    等于每窗两次强制布局。

@@ -72,9 +72,9 @@
   transform-origin: 50% 0;
 }
 /*
-  **宿主面上的派生面**（搜索浮层里右键块、`#` 补全、属性抽屉…）：宿主面自己是一层
-  `.popover`，从它里面开出的面必须住在它**上面**——照原来的 z 会被宿主盖住，
-  用户看到的是「开了但看不见，点了没反应」。派生面与宿主的互斥判据见
+  **宿主面上的派生面**（搜索浮层里右键块、`#` 补全、属性抽屉…／hover 预览浮面活着时开的菜单）：
+  宿主面自己是一层 `.popover` 或 `.surface`，从它里面／它活着时开出的面必须住在它**上面**——
+  照原来的 z 会被宿主盖住，用户看到的是「开了但看不见，点了没反应」。派生面与宿主的互斥判据见
   `Layers.openMenu` / `openDrawer`（宿主面不拆，普通信息浮层仍按瞬时面互斥替换）。
 */
 .layer.layer-over-host,
@@ -901,6 +901,15 @@
 }
 .popover.datepick-pop button.cal-cell:hover {
   background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+.popover.datepick-pop button.cal-label.cal-jump-year {
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+.popover.datepick-pop button.cal-label.cal-jump-year:hover {
+  background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
 .popover.datepick-pop button.cal-cell.datepick-unit {
@@ -2669,4 +2678,175 @@
 }
 .math-preview .katex {
   font-size: 1.16em;
+}
+
+/* ---------------------------------------------------------- 顶栏入口分组浮层
+   一组按钮住同一张浮层网格：复用槽小卡的 44px 格子几何（图标＋短标签），
+   但宿主是浮层，必须压过 `.popover button:not(.ui-btn):not(.prop-clear)` 的通用边框/内距。 */
+.popover.pin-group-popover {
+  padding: var(--ui-gap-2);
+}
+.popover.pin-group-popover button.pin-group-btn:not(.ui-btn):not(.prop-clear) {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-low);
+  color: var(--ui-text-secondary);
+}
+.popover.pin-group-popover button.pin-group-btn:not(.ui-btn):not(.prop-clear):hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.popover.pin-group-popover .pin-group-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+  max-width: 252px;
+}
+
+/* 页内查找的临时揭示浮注：fixed、不参与布局，只展示当前命中并把匹配段交给 Current Highlight */
+.find-reveal {
+  position: fixed;
+  z-index: var(--ui-z-find-reveal);
+  box-sizing: border-box;
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-gap-2);
+  max-width: min(48ch, calc(100vw - 24px));
+  padding: 3px 8px;
+  border: 1px solid var(--ui-accent);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-mid);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.find-reveal[hidden] {
+  display: none;
+}
+.find-reveal-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 42%;
+  color: var(--ui-text-secondary);
+}
+.find-reveal-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--ui-text);
+}
+/* ---------------------------------------------------------- 页内查找条（⌘F）
+   贴当前视图右上角的非模态浮层：输入框是主体，计数与开关住右侧一行。
+   按钮是「栏内小键」，必须压过 `.popover button:not(.ui-btn):not(.prop-clear)` 的通用边框/内距。 */
+.popover.find-bar-popover {
+  z-index: var(--ui-z-find);
+  min-width: 0;
+  max-width: none;
+  width: min(440px, calc(100vw - 16px));
+  padding: var(--ui-gap-3) var(--ui-gap-3) var(--ui-gap-3) var(--ui-gap-4);
+  animation: none;
+}
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+}
+.find-bar-input {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-tight);
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  color: var(--ui-text);
+  background: var(--ui-surface-sunken);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+}
+.find-bar-input::placeholder {
+  color: var(--ui-text-secondary);
+}
+.find-bar-input:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+}
+.find-bar-input[aria-invalid='true'] {
+  border-color: var(--ui-danger);
+}
+.find-bar-count {
+  flex: 0 0 auto;
+  min-width: 3.5ch;
+  font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-secondary);
+  white-space: nowrap;
+  text-align: end;
+}
+.find-bar-count[data-state='error'] {
+  color: var(--ui-danger);
+}
+.find-bar-count[data-state='pending'] {
+  color: var(--ui-accent);
+}
+.find-bar-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
+.popover.find-bar-popover button.find-bar-toggle:not(.ui-btn):not(.prop-clear),
+.popover.find-bar-popover button.find-bar-nav:not(.ui-btn):not(.prop-clear),
+.popover.find-bar-popover button.find-bar-close:not(.ui-btn):not(.prop-clear) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-gap-2);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  line-height: 0;
+}
+.popover.find-bar-popover button.find-bar-toggle:not(.ui-btn):not(.prop-clear):hover,
+.popover.find-bar-popover button.find-bar-nav:not(.ui-btn):not(.prop-clear):hover,
+.popover.find-bar-popover button.find-bar-close:not(.ui-btn):not(.prop-clear):hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.popover.find-bar-popover button.find-bar-nav:not(.ui-btn):not(.prop-clear):disabled {
+  opacity: var(--ui-faint);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  cursor: default;
+}
+.popover.find-bar-popover button.find-bar-toggle:not(.ui-btn):not(.prop-clear)[aria-pressed='true'] {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+.popover.find-bar-popover button.find-bar-toggle:not(.ui-btn):not(.prop-clear)[aria-pressed='true']:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.find-bar-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: var(--ui-icon-sm);
+  margin: 0 var(--ui-gap-1);
+  background: var(--ui-border-subtle);
 }

@@ -153,44 +153,8 @@ export function setupChrome(deps: ChromeDeps) {
 
   /* ------------------------------------------------------------ 贯通顶栏 */
 
-  /**
-   * 顶栏的常驻按钮只补一个鼠标入口：命令本身都在注册表里，键位与命令面板共用同一条。
-   * 静态模板是空壳，图标与文案在这里灌入（换语言/换主题都不改 DOM 形状）。
-   *
-   * 返回的 paint 由 tab/导航状态层驱动：`emitTabs()` 每次导航都会发，
-   * 所以前进后退的可用态不必另开一条订阅。
-   */
-  function mountTopbar(): (canBack: boolean, canForward: boolean) => void {
-    deps.$('topbar').setAttribute('aria-label', t('ui.topbar.label'))
-    const bind = (
-      id: string,
-      icon: string,
-      fallback: IconName,
-      label: string,
-      command: string,
-    ): HTMLButtonElement => {
-      const el = deps.$<HTMLButtonElement>(id)
-      renderIcon(el, icon, fallback)
-      el.dataset.tip = label
-      el.setAttribute('aria-label', label)
-      el.addEventListener('click', () => deps.getRegistry().invoke(command, {}, 'topbar'))
-      return el
-    }
-    const back = bind('topbar-back', 'lucide:chevron-left', 'chevron-left', t('ui.topbar.back'), 'core.history/back')
-    const forward = bind('topbar-forward', 'lucide:chevron-right', 'chevron-right', t('ui.topbar.forward'), 'core.history/forward')
-    bind('topbar-search', 'lucide:search', 'search', t('ui.topbar.search'), 'core.search/open')
-    bind('topbar-today', 'lucide:calendar', 'calendar', t('ui.topbar.today'), 'core.journal/today')
-    // 命令面板用 `compass`（与这条命令的卡面图标同一个脸），把 `…` 让给系统级入口：
-    // `…` 是「更多」的语法位，现在唯一落点是设置；命令面板是「去哪儿」的动作，不是更多。
-    bind('topbar-palette', 'lucide:compass', 'compass', t('ui.topbar.palette'), 'core.command-palette/show')
-    bind('topbar-settings', 'lucide:ellipsis', 'ellipsis', t('ui.topbar.settings'), 'core.settings/open')
-    return (canBack, canForward) => {
-      back.disabled = !canBack
-      forward.disabled = !canForward
-    }
-  }
-
-  const paintTopbarNav = mountTopbar()
+  /** 顶栏只有窗口级 aria 标签；固定按钮已全部退出，入口都在用户可排的入口条里 */
+  deps.$('topbar').setAttribute('aria-label', t('ui.topbar.label'))
 
   /* ------------------------------------------------------------ chrome 组件 */
 
@@ -323,8 +287,6 @@ export function setupChrome(deps: ChromeDeps) {
     chrome,
     editorEl,
     applyChrome,
-    /** 历史前进/后退的可用态：由 `onTabsChanged` 带着 canGoBack/canGoForward 来画 */
-    paintTopbarNav,
     /** 同步状态变了（启动问完、动作之后、窗口回焦）：重画顶栏那颗 */
     paintSync,
     resolvedTheme,

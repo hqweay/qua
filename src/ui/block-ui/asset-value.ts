@@ -21,7 +21,21 @@ import { renderIcon } from '../../view/icons.ts'
 /** 两种尺寸：块下属性行贴着文字走（不改行高），面板与表格格子给一枚可缩略图 */
 export type AssetThumbSize = 'line' | 'panel'
 
-function failedChip(state: Exclude<AssetView['state'], 'ready' | 'changed'>): HTMLElement {
+type AssetFailedState = Exclude<AssetView['state'], 'ready' | 'changed'>
+
+function failedChipText(state: AssetFailedState): string {
+  return state === 'pending' || state === 'unknown'
+    ? t('ui.props.assetPending')
+    : state === 'missing'
+      ? t('ui.props.assetMissing')
+      : state === 'offline'
+        ? t('ui.asset.stateOffline')
+        : state === 'unreadable'
+          ? t('ui.asset.stateUnreadable')
+          : t('ui.props.assetUnavailable')
+}
+
+function failedChip(state: AssetFailedState): HTMLElement {
   const chip = document.createElement('span')
   chip.className = `prop-asset-chip prop-asset-chip--${state}`
   const icon = document.createElement('span')
@@ -29,16 +43,7 @@ function failedChip(state: Exclude<AssetView['state'], 'ready' | 'changed'>): HT
   renderIcon(icon, undefined, state === 'pending' || state === 'unknown' ? 'clock' : 'image-off', 'sm')
   const text = document.createElement('span')
   text.className = 'prop-asset-chip-text'
-  text.textContent =
-    state === 'pending' || state === 'unknown'
-      ? t('ui.props.assetPending')
-      : state === 'missing'
-        ? t('ui.props.assetMissing')
-        : state === 'offline'
-          ? t('ui.asset.stateOffline')
-          : state === 'unreadable'
-            ? t('ui.asset.stateUnreadable')
-            : t('ui.props.assetUnavailable')
+  text.textContent = failedChipText(state)
   chip.append(icon, text)
   return chip
 }
@@ -46,6 +51,21 @@ function failedChip(state: Exclude<AssetView['state'], 'ready' | 'changed'>): HT
 /** 类型的人话标签：`image/png` → PNG。是数据不是文案，不占翻译表。 */
 function mimeLabelOf(mime: string): string {
   return (mime.split('/')[1] ?? '').toUpperCase()
+}
+
+/**
+ * 块下属性行的资产缩略图**看得见的字**：就位图片不占字；文件 chip 给类型；失败态给状态。
+ * 与 `makeAssetThumb` 同一分支，查找模型与 DOM 才对得上。
+ */
+export function assetThumbTextOf(ref: string): string {
+  const view = assetRefView(ref)
+  if (assetViewUsable(view)) {
+    if (assetRefKindOf(ref) === 'internal' && view.mime !== undefined && !isImageMime(view.mime)) {
+      return mimeLabelOf(view.mime)
+    }
+    return ''
+  }
+  return failedChipText(view.state === 'ready' || view.state === 'changed' ? 'missing' : view.state)
 }
 
 /**

@@ -39,7 +39,8 @@ import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { hasTagPayload, setDragTag } from '../../view/dnd.ts'
+import { hasTagPayload } from '../../view/dnd.ts'
+import { wireTagChipDrag } from '../../view/editor/field-affordance.ts'
 import { onCommitKeys } from './keys.ts'
 import type { Layers } from '../overlay/layers.ts'
 
@@ -428,16 +429,13 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
       chip.style.setProperty('--chip-c', identityColorCss(tagColor))
       chip.style.setProperty('--chip-bg', identityColorCss(tagColor, 'soft'))
     }
-    chip.draggable = true
-    chip.addEventListener('dragstart', (e) => {
-      chip.dataset.dragging = '1'
+    wireTagChipDrag(chip, hostId, tag.id, displayNameOf(tag))
+    chip.addEventListener('dragstart', () => {
       homeChip = chip
       homeNext = chip.nextSibling
       landed = false
-      setDragTag(e.dataTransfer, tag.id, hostId, displayNameOf(tag))
     })
     chip.addEventListener('dragend', () => {
-      delete chip.dataset.dragging
       if (!landed && homeChip === chip && chip.parentNode) chip.parentNode.insertBefore(chip, homeNext)
       if (homeChip === chip) homeChip = null
     })

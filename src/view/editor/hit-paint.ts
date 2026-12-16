@@ -28,57 +28,70 @@ interface Segment {
   node: Text
   /** 这一段第一个字符的 plain 偏移 */
   start: number
+  /** 模型偏移 → 节点内的原始偏移（光标锚里的零宽空格不占格，映射时跳过） */
+  map: readonly number[]
 }
 
 /** 补一条「派生 key」的样式（基名与 `-2`、`-3` 观感相同，不做第二套） */
-const styledKeys = new Set<string>()
-function ensureStyle(key: string, bgVar = '--ui-hit-bg'): void {
-  if (styledKeys.has(key)) return
-  styledKeys.add(key)
-  const style = document.createElement('style')
-  style.dataset.highlightKey = key
+const styledKeys = new Map<string, string>()
+function ensureStyle(key: string, bgVar = '--ui-hit-bg', decorationVar?: string): void {
+  const decoration = decorationVar
+    ? ` text-decoration: underline; text-decoration-color: var(${decorationVar}); text-decoration-thickness: from-font;`
+    : ''
+  const css = `::highlight(${key}) { background-color: var(${bgVar}); color: inherit;${decoration} }`
+  if (styledKeys.get(key) === css) return
+  styledKeys.set(key, css)
+  let style = document.head.querySelector<HTMLStyleElement>(`style[data-highlight-key="${key}"]`)
+  if (!style) {
+    style = document.createElement('style')
+    style.dataset.highlightKey = key
+    document.head.appendChild(style)
+  }
   /**
    * 命中底色与搜索命中（`styles/center.css` 的 `search-match`）取**同一个 token**：
    * 两个入口画的是同一件事，各定一档就会「同一处命中在两处深浅不同」。
    * 常显类标记（备注区间）传自己的 token——它不是「刚命中」的瞬间事件，淡一档。
    */
-  style.textContent = `::highlight(${key}) { background-color: var(${bgVar}); color: inherit; }`
-  document.head.appendChild(style)
+  style.textContent = css
 }
 
 /**
- * 按 plain 偏移把 `.tx` 的文本节点切成段：文本段按长度计，**原子整枚算 1 格**
- * （与 `mentionSpotsOf` 的坐标口径一致）。`.mk` 只是格式包装，不增减字符。
+ * 按 plain 偏移把 `.tx` 的正文切成段：文本段按长度计，**原子整枚算 1 格**
+ * （与 `mentionSpotsOf` 的坐标口径一致）。`.mk` 只是格式包装，不增减字符；
+ * 原子可能在 `.mk` 里面，光标锚的零宽空格与标签 chip 不占正文格。
  */
 function segmentsOf(tx: HTMLElement): Segment[] {
   const out: Segment[] = []
   let off = 0
-  for (const child of tx.childNodes) {
-    if (child.nodeType === Node.TEXT_NODE) {
-      const node = child as Text
-      out.push({ node, start: off })
-      off += node.data.length
-      continue
+  const walk = (n: Node): void => {
+    if (n.nodeType === Node.TEXT_NODE) {
+      const node = n as Text
+      const raw = node.data
+      const anchor = node.parentElement?.dataset?.caretAnchor === '1'
+      const rawPos: number[] = []
+      for (let i = 0; i < raw.length; i++) {
+        if (anchor && raw[i] === '\u200B') continue
+        rawPos.push(i)
+      }
+      const len = rawPos.length
+      if (len === 0) return
+      const map = [...rawPos, raw.length]
+      out.push({ node, start: off, map })
+      off += len
+      return
     }
-    if (child.nodeType !== Node.ELEMENT_NODE) continue
-    const el = child as HTMLElement
-    if (el.classList.contains('atom')) {
+    if (n.nodeType !== Node.ELEMENT_NODE) return
+    const el = n as HTMLElement
+    if (el.dataset.tagId !== undefined) return
+    if (el.dataset.atomId !== undefined) {
       // 原子（引用／标签／图）占 1 格，里面那串 label 字不是正文
       off += 1
-      continue
+      return
     }
-    const node = firstTextNode(el)
-    if (!node) continue
-    out.push({ node, start: off })
-    off += node.data.length
+    for (const child of Array.from(el.childNodes)) walk(child)
   }
+  for (const child of Array.from(tx.childNodes)) walk(child)
   return out
-}
-
-/** `.mk` 可能嵌套好几层（多个 mark）；正文那一段文字只有一个文本节点 */
-function firstTextNode(el: HTMLElement): Text | null {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-  return walker.nextNode() as Text | null
 }
 
 /** plain 偏移 → DOM 点。落在两段之间时归**后一段**（那里才是下一个字符）。 */
@@ -86,15 +99,16 @@ function pointAt(segments: readonly Segment[], off: number): { node: Text; offse
   if (segments.length === 0) return null
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]!
-    const len = seg.node.data.length
-    if (off >= seg.start && off < seg.start + len) return { node: seg.node, offset: off - seg.start }
+    const len = seg.map.length - 1
+    if (off >= seg.start && off < seg.start + len) return { node: seg.node, offset: seg.map[off - seg.start]! }
     if (off === seg.start + len) {
       const next = segments[i + 1]
-      return next ? { node: next.node, offset: 0 } : { node: seg.node, offset: len }
+      if (next && next.start === off) return { node: next.node, offset: 0 }
+      return { node: seg.node, offset: seg.map[len]! }
     }
   }
   const last = segments[segments.length - 1]!
-  return { node: last.node, offset: last.node.data.length }
+  return { node: last.node, offset: last.map[last.map.length - 1]! }
 }
 
 /**
@@ -144,6 +158,47 @@ export function rangeAtSpan(tx: HTMLElement, span: PlainSpan): Range | null {
  * 自己另建一份 Range 等于把「命中在哪」算第二遍——两处一旦口径不同，
  * 画亮的那一处和滚到的那一处就不是同一个位置。
  */
+/** 显式指定 `.tx` 的高亮画笔：页内查找只画本编辑器自己的行，不走全容器扫描 */
+export interface HighlightPaintOpts {
+  bgVar?: string
+  decorationVar?: string
+}
+
+/** 把一组 Range 挂到一条 CSS Highlight key 上（空集即摘掉） */
+export function setHighlight(key: string, ranges: readonly Range[], opts: HighlightPaintOpts = {}): void {
+  if (ranges.length === 0) {
+    clearHits(key)
+    return
+  }
+  if (typeof CSS === 'undefined' || !CSS.highlights) return
+  ensureStyle(key, opts.bgVar ?? '--ui-hit-bg', opts.decorationVar)
+  CSS.highlights.set(key, new Highlight(...ranges))
+}
+
+export function paintSpansOn(
+  txOf: (blockId: string) => HTMLElement | null,
+  blocks: ReadonlyMap<string, readonly PlainSpan[]>,
+  key: string,
+  opts: HighlightPaintOpts = {},
+): Range[] {
+  if (blocks.size === 0) {
+    clearHits(key)
+    return []
+  }
+  const ranges: Range[] = []
+  for (const [blockId, spans] of blocks) {
+    if (spans.length === 0) continue
+    const tx = txOf(blockId)
+    if (!tx) continue
+    for (const span of spans) {
+      const r = rangeAtSpan(tx, span)
+      if (r) ranges.push(r)
+    }
+  }
+  setHighlight(key, ranges, opts)
+  return ranges
+}
+
 export function paintHits(
   host: HTMLElement,
   blocks: ReadonlyMap<string, readonly PlainSpan[]>,
@@ -156,24 +211,8 @@ export function paintHits(
     clearHits(key)
     return []
   }
-  const ranges: Range[] = []
   const screen = txById(host)
-  for (const [blockId, spans] of blocks) {
-    const tx = screen.get(blockId)
-    if (!tx || spans.length === 0) continue
-    for (const span of spans) {
-      const r = rangeAtSpan(tx, span)
-      if (r) ranges.push(r)
-    }
-  }
-  if (ranges.length === 0) {
-    clearHits(key)
-    return ranges
-  }
-  if (typeof CSS === 'undefined' || !CSS.highlights) return ranges
-  ensureStyle(key, bgVar)
-  CSS.highlights.set(key, new Highlight(...ranges))
-  return ranges
+  return paintSpansOn((id) => screen.get(id) ?? null, blocks, key, { bgVar })
 }
 
 /** 摘掉这条 key 的高亮（切走这一栏／拆掉宿主都要走这里） */

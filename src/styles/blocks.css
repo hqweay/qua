@@ -814,8 +814,10 @@
 .blk[data-type='core/divider'] .tx::before,
 .blk[data-type='core/divider'] .tx::after {
   content: '';
-  flex: 1 1 0;
-  min-width: 0;
+  /* 长说明的匿名文字格以 max-content 为基准，容器装不下时没有正自由空间 ⇒ 0 基准的线
+     会被压到 0 宽。两段线各留 24px 保底，长说明自己折行让位，换行后线仍在。 */
+  flex: 1 1 var(--ui-gap-6);
+  min-width: var(--ui-gap-6);
   height: var(--ui-sep);
   background: var(--ui-border);
 }
@@ -830,9 +832,14 @@
 .blk[data-type='core/divider'][data-caret='1'] .tx::after {
   margin-inline-start: var(--ui-gap-3);
 }
-/* 光标在场 ⇒ 说明按正文色读（次要色只属于阅读态） */
+/* 光标在场 ⇒ 说明按正文色读；两段线本身亮主题色。线就是这行的边界：
+   不开整行外框，不跳几何，空线与长说明（换行后仍保底两段线）用同一条判据。 */
 .blk[data-type='core/divider'][data-caret='1'] .tx {
   color: var(--ui-text);
+}
+.blk[data-type='core/divider'][data-caret='1'] .tx::before,
+.blk[data-type='core/divider'][data-caret='1'] .tx::after {
+  background: var(--ui-accent);
 }
 /*
   空分割线的**提示 / 聚焦占位**：挂在零宽光标锚上（它在 flex 中段，提示就落在线的中间）。
@@ -2924,6 +2931,12 @@
   white-space: nowrap;
   color: var(--ui-text-tertiary);
 }
+.blk-props-line .blk-prop-count[data-find-hit],
+.blk-props-line .blk-prop-more[data-find-hit] {
+  color: var(--ui-accent);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
 /* 值是引用或链接：点得动才像能跳的东西（跳转各归各的落点，这里只给可点的观感） */
 .blk-props-line .blk-prop-ref,
 .blk-props-line .blk-prop-url {
@@ -4188,6 +4201,21 @@
   padding-inline: 2px;
   font-variant-numeric: tabular-nums;
 }
+/* 页内查找的当前 OCR 命中：只描资产外轮廓，不改尺寸与布局 */
+.asset-figure[data-find-current-asset],
+.blk-asset-body[data-find-current-asset],
+.atom[data-asset-hash][data-find-current-asset],
+.prop-asset-thumb[data-find-current-asset] {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+  border-radius: var(--ui-radius-sm);
+}
+/* 页内查找还有命中藏在这枚徽章里：强调色文字＋细描边，不占布局、绝不改变几何 */
+.tag-chip.tag-count[data-find-hit] {
+  color: var(--ui-accent);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
 /*
   **同一枚 token 的里面，间隙不得大于 token 与 token 之间**：
   字段三角的 14px 是命中区，不是墨迹；它自身已经有视觉留白。再给它加 flex gap
@@ -4254,8 +4282,10 @@
 .tag-chip:hover .tag-chip-caret {
   color: var(--ui-text-secondary);
 }
-/* 多标签（≥2）时 chips 可拖拽重排：抓手指向可拖，拖动中压暗（落点预览由 DOM 实时搬位） */
-.blk-tags .tag-chip[draggable='true'] {
+/* 多标签（≥2）时 chips 可拖拽重排：抓手指向可拖，拖动中压暗（落点预览由 DOM 实时搬位）。
+   折叠列表里的 chip 同样可拖去别的块，抓手指向与行内同形。 */
+.blk-tags .tag-chip[draggable='true'],
+.tag-list .tag-chip[draggable='true'] {
   cursor: grab;
 }
 .tag-chip[data-dragging] {
@@ -4287,6 +4317,8 @@
   z-index: var(--ui-z-rail);
   cursor: grab;
   border-radius: var(--ui-radius-sm);
+  /* 薄片是命中层不是文字层：不设会让按下时浏览器先把跨块 DOM 选区塌成空选区 */
+  user-select: none;
 }
 .blk > .blocksel-sheet:active {
   cursor: grabbing;
@@ -4297,6 +4329,8 @@
   z-index: var(--ui-z-rail);
   cursor: grab;
   border-radius: var(--ui-radius-sm);
+  /* 同上：跨块文字选区的薄片重点击（属性行）时还要保住原 DOM 选区 */
+  user-select: none;
 }
 .blk > .textsel-sheet:active {
   cursor: grabbing;
@@ -4403,7 +4437,9 @@
   **空天格子**（复盘兜底）：纯 DOM、不是块——点进格子＝物化那一天。
   落笔位给一个可点提示（占位文案走 `data-ph` 同一条 CSS），悬停高亮可写。
 */
-.sec[data-shell] {
+/* 横排/网格里的空天格子与真实列等高；单列流里的空天段按内容高度排（引用日期落进来） */
+#editor[data-layout='row'] > .sec[data-shell],
+#editor[data-layout='grid'] > .sec[data-shell] {
   min-height: 100%;
 }
 .sec[data-shell] .shell-row {

@@ -950,10 +950,28 @@ button.ghost.wide {
   font-variant-numeric: tabular-nums;
   border-radius: var(--ui-radius-sm);
 }
-/* 月标签是命令按钮（回本月），与日期格不同：格是内容目标，才用强调色预告跳转。 */
+/* 月标签是命令按钮（开年月快跳），与日期格不同：格是内容目标，才用强调色预告跳转。 */
 .cal-label:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
+}
+/* 年月快跳头部：年份本身是开关（点开十年格），数字旁给一枚小箭头提示还有下一层 */
+.cal-jump-year {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-1);
+  min-height: 24px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+}
+.cal-jump-caret {
+  display: inline-flex;
+  align-items: center;
 }
 .cal-nav {
   flex: 0 0 auto;

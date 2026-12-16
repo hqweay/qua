@@ -627,7 +627,8 @@ export function derivedRecordsOf(
   if (!base) return []
   // 基条件 ∩ 镜头切片：**叠加**，不是替换；无切片时 `slicedSpec` 原样返回
   const spec = lens.filter ? slicedSpec(base, lens.filter) : base
-  const hits = kb.query(spec, { selfId: host.id, excludeIds: [host.id] })
+  // `host` 显式传入：空天壳的宿主是只读投影、不在库里，`$self` 仍必须按它解析
+  const hits = kb.query(spec, { selfId: host.id, host, excludeIds: [host.id] })
   const rows = resolveRows(hits, kb)
   if (source === 'refs') return sort(refRecords(host, kb, rows))
   if (source === 'created') return sort(rows)

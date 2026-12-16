@@ -27,7 +27,7 @@
  * hover 打开零写入、零导航、零焦点变化；点进浮面之后才编辑，走与正文同一条
  * 写入口，关闭先 `flush()` 再还焦点。点击行为完全不归这里（Shift+点击仍是右槽）。
  */
-import { isDeleted, type Block } from '../../core/index.ts'
+import { isDeleted, isJournal, journalDateLabel, mkJournalBlock, type Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { derivedTabId } from '../../core/views/mount.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
@@ -36,6 +36,7 @@ import { captureFocus, type FocusReturn } from '../overlay/focus-return.ts'
 import { createPeekSurface } from './peek-surface.ts'
 import type { Constraint, Surface } from '../surface/types.ts'
 import type { BlockPane } from './block-pane.ts'
+import { PendingDayPreview } from './pending-day-preview.ts'
 import { peekPathText, peekTargetOf, type PeekTarget } from './peek-target.ts'
 import {
   PEEK_DWELL_SLOP,
@@ -46,8 +47,8 @@ import {
 } from './peek-intent.ts'
 import type { RefsReadyOwner } from './refs-ready.ts'
 
-/** 浮面在看目标的哪一面：同一浮面、两个持久身体，Shift 原地换 */
-type Lens = 'block' | 'refs'
+/** 浮面在看目标的哪一面：同一浮面、两个持久身体、外加上未创建日期的只读反链预览 */
+type Lens = 'block' | 'refs' | 'pending'
 
 export interface BlockPeekDeps {
   /** 块 lens 的编辑器壳（装配层建；生命周期归本组件，`dispose` 时一并拆） */
@@ -79,11 +80,22 @@ export interface BlockPeekDeps {
   createRefsArea: (
     target: () => string,
     focus: { onFocus: (editor: BlockEditor) => void; onDispose: (editor: BlockEditor) => void },
+    hostOverride?: () => Block | undefined,
   ) => MountArea
   /** 反链面编辑器的槽钩子（与块 pane 同一份 `faceEditorSlot`，关面后活动编辑器不能停在隐藏那台上） */
   refsFocus: { onFocus: (editor: BlockEditor) => void; onDispose: (editor: BlockEditor) => void }
   /** 这块被指向的次数（块面底部提示与当前根的 refs-only 判据，与徽标同一口径） */
   incomingCount: (id: string) => number
+  /**
+   * 这一天在目录里是否真的还没创建（无 journal 记录）。
+   * 工作集里「未装载」与「未创建」都会让 blockOf 落空；只有前者走正常装载，后者才走只读 pending 预览。
+   */
+  isUncreatedDate: (date: string) => boolean
+  /**
+   * 用户明确点击 pending 预览的写作入口时，把这一天连同可写首子块一起物化。
+   * 只由这一处显式动作触发；hover/关面不会调用。
+   */
+  materializeDay: (date: string) => void
 }
 
 export interface BlockPeek {
@@ -107,6 +119,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const refsEl = document.createElement('div')
   refsEl.className = 'block-peek-refs'
   refsEl.hidden = true
+  const pendingView = new PendingDayPreview()
   const statusEl = document.createElement('div')
   statusEl.className = 'block-peek-status'
   const statusText = document.createElement('span')
@@ -117,7 +130,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   openBtn.textContent = t('ui.peek.open')
   statusEl.append(statusText, openBtn)
   statusEl.hidden = true
-  bodyEl.append(deps.pane.el, refsEl, statusEl)
+  bodyEl.append(pendingView.el, deps.pane.el, refsEl, statusEl)
   const hintEl = document.createElement('div')
   hintEl.className = 'block-peek-hint'
   hintEl.hidden = true
@@ -138,6 +151,16 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   let dwellY = 0
   /** 正在看哪一面 */
   let lens: Lens = 'block'
+  /** 正在预览的未创建日期（空串＝不是 pending 预览） */
+  let openPendingDate = ''
+  /** 当前目标的上下文行（pending 点进编辑后原样带回） */
+  let openContext = ''
+  /** pending 物化后等真实块面装载完成，把焦点落进第一条可写行 */
+  let focusAfterLoad = false
+  /** 待开目标若是未创建日期，记下它的日期（重排计时时原样带回） */
+  let pendingDate = ''
+  /** 块 lens 的编辑器是否已经挂进过 bodyEl（懒挂载；pending 预览永远不挂） */
+  let paneMounted = false
   /** 反链面（第一次进入反链镜才建，之后持久） */
   let refsArea: MountArea | null = null
   /** 当前 hover 的锚点元素（判「同一锚点穿梭」与约束现取矩形） */
@@ -170,7 +193,16 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
 
   /* ---------------- head / status / hint ---------------- */
 
-  const paintHead = (id: string, context: string): void => {
+  const paintHead = (id: string, context: string, pendingDay = ''): void => {
+    if (pendingDay !== '') {
+      pathEl.textContent = ''
+      pathEl.title = ''
+      pathEl.hidden = true
+      contextEl.textContent = ''
+      contextEl.hidden = true
+      headEl.hidden = true
+      return
+    }
     const ancestors = deps.pathOf(id).slice(0, -1)
     const { text, title } = peekPathText(ancestors.map((b) => deps.labelOf(b)))
     pathEl.textContent = text
@@ -192,6 +224,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const showStatus = (text: string, withOpen: boolean): void => {
     statusText.textContent = text
     openBtn.hidden = !withOpen
+    pendingView.hide()
     statusEl.hidden = false
     paneEl.hidden = true
     refsEl.hidden = true
@@ -199,17 +232,40 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   }
 
   const showBlock = (): void => {
+    pendingView.hide()
     statusEl.hidden = true
-    refsEl.hidden = true
+    const host = openId === '' ? undefined : deps.blockOf(openId)
+    const withMount = host !== undefined && isJournal(host)
     paneEl.hidden = false
+    refsEl.hidden = !withMount
+    refsEl.classList.toggle('is-live-mount', withMount)
     paintHint()
+    if (withMount) ensureRefsArea().render()
+  }
+
+  /** 未创建日期的启动头和真实挂载区（可交互的底部查询面板）；loading 时先只画头，面板等齐再出现 */
+  const showPending = (loading: boolean, withMount: boolean): void => {
+    statusEl.hidden = true
+    paneEl.hidden = true
+    refsEl.hidden = true
+    refsEl.classList.toggle('is-live-mount', withMount)
+    paintHint()
+    pendingView.render(openPendingDate, loading)
+    if (withMount) {
+      const area = ensureRefsArea()
+      refsEl.hidden = false
+      area.render()
+      area.activateTab(derivedTabId('refs'))
+    }
   }
 
   /** 反链镜的真正露出：只在数据齐了之后走一次，不让半截行先上屏再被装载重排 */
   const paintRefs = (): void => {
     // 先露出再建/渲染：编辑器在 display:none 子树里建成时量不到行、点不落焦（与块面同口径）
+    pendingView.hide()
     paneEl.hidden = true
     refsEl.hidden = false
+    refsEl.classList.remove('is-live-mount')
     statusEl.hidden = true
     const area = ensureRefsArea()
     area.render()
@@ -268,13 +324,21 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
 
   /* ---------------- 开面 / 换目标 / 失败态 ---------------- */
 
+  const ensurePaneMounted = (): void => {
+    if (paneMounted) return
+    paneMounted = true
+    deps.pane.mount()
+  }
+
   /** 按当前（或刚切到的）lens 把已装载的目标画出来；隐藏的那面不动，下次显示时再装 */
   const showLens = (id: string): void => {
     if (surface) surface.el.dataset.lens = lens
+    if (lens === 'pending') return
     if (lens === 'refs') {
       showRefs()
       return
     }
+    ensurePaneMounted()
     if (deps.pane.load(id)) showBlock()
     else showStatus(t('ui.peek.missing'), true)
   }
@@ -283,9 +347,43 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
    * 装载总入口：已在场直接画，不在场先 pending、装好再画（画哪一面读回调时的 lens——
    * 加载途中切了 Shift 不必重走装载）、装不到给「打开」。目标已删 ⇒ 不弹（记一枚抑制锚点）。
    */
-  const loadTarget = (id: string, context: string): void => {
+  const focusPaneIfArmed = (): void => {
+    if (!focusAfterLoad || lens !== 'block') return
+    if (!statusEl.hidden || paneEl.hidden) return
+    focusAfterLoad = false
+    deps.pane.editor?.focusFirstWritable()
+    surface?.reflow()
+  }
+
+  const loadTarget = (id: string, context: string, pendingDay = '', focusAfter = false): void => {
     const g = gen
-    paintHead(id, context)
+    openPendingDate = pendingDay
+    openContext = context
+    focusAfterLoad = pendingDay === '' && focusAfter
+    paintHead(id, context, pendingDay)
+    if (pendingDay !== '') {
+      lens = 'pending'
+      if (surface) surface.el.dataset.lens = 'pending'
+      // 从块预览切过来时先把那块的在途编辑落下；首次打开 pending 不碰编辑器
+      if (paneMounted) deps.pane.flush()
+      showPending(true, false)
+      surface?.reflow()
+      const host = mkJournalBlock(pendingDay)
+      deps.ready.whenReady(
+        id,
+        () => {
+          if (disposed || g !== gen || openId !== id || openPendingDate !== pendingDay) return
+          if (!surface) return
+          showPending(false, true)
+          surface.reflow()
+        },
+        undefined,
+        host,
+      )
+      return
+    }
+    pendingView.hide()
+    ensurePaneMounted()
     const here = deps.blockOf(id)
     if (here && isDeleted(here)) {
       suppressedEl = hoverEl
@@ -297,6 +395,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     if (here && deps.docReady(id)) {
       showLens(id)
       surface?.reflow()
+      focusPaneIfArmed()
       return
     }
     // 没装齐：先清掉上一张脸（失败态不画着别的目标的行），再显示 pending
@@ -319,10 +418,11 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
         showLens(id)
       }
       surface?.reflow()
+      focusPaneIfArmed()
     })
   }
 
-  const ensureSurface = (id: string): Surface => {
+  const ensureSurface = (id: string, pendingDay = ''): Surface => {
     if (surface?.el.isConnected) return surface
     focusReturn = captureFocus()
     surface = createPeekSurface({
@@ -351,8 +451,8 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     })
     surface.el.classList.add('block-peek')
     surface.el.dataset.lens = lens
-    const block = deps.blockOf(id)
-    surface.el.setAttribute('aria-label', block ? deps.labelOf(block) : '')
+    const block = pendingDay === '' ? deps.blockOf(id) : undefined
+    surface.el.setAttribute('aria-label', pendingDay === '' ? (block ? deps.labelOf(block) : '') : journalDateLabel(pendingDay))
     surface.el.addEventListener('focusin', () => {
       focusInside = true
       if (pinned || !surface) return
@@ -365,16 +465,19 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       if (e.relatedTarget instanceof Node && surface?.el.contains(e.relatedTarget)) return
       focusInside = false
     })
-    // 先挂载再建编辑器：content 已接进文档，此刻量 DOM 才准
-    deps.pane.mount()
     return surface
   }
 
   /** 反链面只建一次：实例持久，创建时刻浮面/content 已在文档里 */
   const ensureRefsArea = (): MountArea => {
     if (!refsArea) {
-      // 与块 pane 共用同一个 target getter（当前目标）：切目标时两面认同一个「现在看谁」
-      refsArea = deps.createRefsArea(() => openId, deps.refsFocus)
+      // 与块 pane 共用同一个 target getter（当前目标）：切目标时两面认同一个「现在看谁」。
+      // pending 日期没有库内宿主，用虚拟 journal 块让同一台 MountArea 照常渲染；物化后回落真实块。
+      refsArea = deps.createRefsArea(
+        () => openId,
+        deps.refsFocus,
+        () => (openPendingDate !== '' ? mkJournalBlock(openPendingDate) : undefined),
+      )
       refsEl.appendChild(refsArea.root)
     }
     return refsArea
@@ -382,24 +485,24 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
 
   function onSurfaceDismiss(): void {
     const el = surface?.el ?? null
-    surface = null
-    // 外部 Esc/外点收起时 Surface 已先摘壳：在册编辑器 DOM 仍可读，补一次 flush 落最后一笔
-    deps.pane.flush()
     const wasFocusInside = focusInside || Boolean(el?.contains(document.activeElement))
+    const fr = focusReturn
+    const paneEd = deps.pane.editor
+    const refsEd = refsArea?.blockEditor ?? null
+    // 先把内部状态归零，再调外部清理。flush / 焦点归还 / 槽回收任一抛错，
+    // 都不能把 pinned 留成 true——那会让此后所有 hover 静默失效、再也弹不出预览。
+    surface = null
     focusInside = false
     pointerOnSurface = false
-    const fr = focusReturn
     focusReturn = null
-    const restored = fr?.restore(el)
-    // 两台编辑器都可能被槽认过：各还各的（槽只认自己那台，另一台是 no-op）
-    const ed = deps.pane.editor
-    if (ed) deps.releaseEditor(ed)
-    const red = refsArea?.blockEditor ?? null
-    if (red) deps.releaseEditor(red)
-    if (!restored && wasFocusInside) deps.focusMain()
+    const wasPending = openPendingDate !== ''
     openId = ''
     pendingId = ''
     pendingContext = ''
+    pendingDate = ''
+    openPendingDate = ''
+    openContext = ''
+    focusAfterLoad = false
     pointerHit = null
     lens = 'block'
     pinned = false
@@ -409,15 +512,27 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     // 不解除的话 Esc 关掉的浮面会立刻对着光标下的另一枚链接重新打开
     armed = false
     refsEl.hidden = true
+    refsEl.classList.remove('is-live-mount')
     hintEl.hidden = true
     statusEl.hidden = true
+    pendingView.hide()
     paneEl.hidden = false
     gen++
     deps.ready.invalidate()
+
+    // 外部 Esc/外点收起时 Surface 已先摘壳：在册编辑器 DOM 仍可读，补一次 flush 落最后一笔。
+    // pending 预览尚未进入编辑器，跳过（否则会碰上一张块预览留下的编辑器实例）
+    if (!wasPending && paneMounted) deps.pane.flush()
+    const restored = fr?.restore(el)
+    // 两台编辑器都可能被槽认过：各还各的（槽只认自己那台，另一台是 no-op）
+    if (paneEd) deps.releaseEditor(paneEd)
+    if (refsEd) deps.releaseEditor(refsEd)
+    if (!restored && wasFocusInside) deps.focusMain()
   }
 
-  /** 想要的那一面：Shift 决定；当前根没有块面（只有反链镜），且没反链时整只不弹 */
-  const wantedLens = (id: string): Lens | null => {
+  /** 想要的那一面：pending 日期只读反链预览优先；其余由 Shift 决定；当前根没有块面（只有反链镜），且没反链时整只不弹 */
+  const wantedLens = (id: string, pendingDay = ''): Lens | null => {
+    if (pendingDay !== '') return id === deps.activeId() ? null : 'pending'
     if (id === deps.activeId()) {
       if (!shiftHeld || deps.incomingCount(id) === 0) return null
       return 'refs'
@@ -425,32 +540,60 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     return shiftHeld ? 'refs' : 'block'
   }
 
+  const ariaLabelFor = (id: string, want: Lens, pendingDay = ''): string => {
+    if (want === 'pending' && pendingDay !== '') return journalDateLabel(pendingDay)
+    const block = want === 'pending' ? undefined : deps.blockOf(id)
+    return block ? deps.labelOf(block) : ''
+  }
+
+  /**
+   * 写作入口被明确点击：物化这一天，同一浮面换成正常可编辑块面并把焦点落进首行。
+   * hover 本身从不走到这里；点击后的编辑走 BlockPane 同一台编辑器与同一写入口。
+   */
+  const activatePending = (): void => {
+    if (disposed || !surface || openPendingDate === '' || lens !== 'pending') return
+    const date = openPendingDate
+    const id = openId
+    const context = openContext
+    deps.materializeDay(date)
+    if (disposed || !surface || openId !== id || openPendingDate !== date) return
+    gen++
+    deps.ready.invalidate()
+    openPendingDate = ''
+    lens = 'block'
+    pendingView.hide()
+    surface.el.dataset.lens = 'block'
+    surface.el.setAttribute('aria-label', ariaLabelFor(id, 'block'))
+    loadTarget(id, context, '', true)
+  }
+  pendingView.setOnActivate(() => activatePending())
+
   /** 停住到点（或显式修饰键）后的正式开面；已开着时换目标走同一条 */
-  const openFor = (id: string, context: string): void => {
+  const openFor = (id: string, context: string, pendingDay = ''): void => {
     if (disposed || pinned) return
-    const want = wantedLens(id)
+    const want = wantedLens(id, pendingDay)
     if (!want) return
     gen++
     deps.ready.invalidate()
     openId = id
     lens = want
-    const s = ensureSurface(id)
+    const s = ensureSurface(id, want === 'pending' ? pendingDay : '')
     surface?.holders.set('chip', 'pointer')
-    const block = deps.blockOf(id)
-    s.el.setAttribute('aria-label', block ? deps.labelOf(block) : '')
-    loadTarget(id, context)
+    s.el.setAttribute('aria-label', ariaLabelFor(id, want, pendingDay))
+    loadTarget(id, context, want === 'pending' ? pendingDay : '')
   }
 
   /** 浮面已开着时换目标：同一张壳内换内容（只装将要看的那一面），不关再开 */
-  const switchTarget = (id: string, context: string, want: Lens): boolean => {
-    if (id === deps.activeId() && (want === 'block' || deps.incomingCount(id) === 0)) return false
+  const switchTarget = (id: string, context: string, want: Lens, pendingDay = ''): boolean => {
+    if (want === 'pending' && pendingDay === '') return false
+    if (id === deps.activeId() && (want === 'pending' || want === 'block' || deps.incomingCount(id) === 0)) return false
     gen++
     deps.ready.invalidate()
     openId = id
     lens = want
-    const block = deps.blockOf(id)
-    surface?.el.setAttribute('aria-label', block ? deps.labelOf(block) : '')
-    loadTarget(id, context)
+    openPendingDate = want === 'pending' ? pendingDay : ''
+    surface?.el.setAttribute('aria-label', ariaLabelFor(id, want, pendingDay))
+    loadTarget(id, context, want === 'pending' ? pendingDay : '')
     return true
   }
 
@@ -462,6 +605,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
    */
   const trySwitchLens = (next: Lens, fromKey = false): void => {
     if (!surface || next === lens || pinned) return
+    if (lens === 'pending' || openPendingDate !== '' || next === 'pending') return
     if (openId === deps.activeId() && next === 'block') return
     const ae = document.activeElement
     if (ae instanceof HTMLElement && surface.el.contains(ae)) return
@@ -495,6 +639,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     showTimer = 0
     pendingId = ''
     pendingContext = ''
+    pendingDate = ''
   }
 
   /** 取消「待开」并（未 pin 时）收浮面；hover 锚点一并清掉，等下一次 move 重新认 */
@@ -502,6 +647,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     clearTimers()
     pendingId = ''
     pendingContext = ''
+    pendingDate = ''
     hoverEl = null
     pointerHit = null
     if (dismissOpen && surface && !pinned) surface.dismiss()
@@ -523,17 +669,23 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   /** 触摸设备没有 hover 就不武装（tap ＝ 打开，语义不硬套） */
   const noHoverMedia = window.matchMedia?.('(hover: none)').matches ?? false
 
-  const armShow = (id: string, context: string, delay: number, x: number, y: number): void => {
+  const pendingDayOf = (hit: PeekTarget): string =>
+    hit.pendingDate !== undefined && deps.isUncreatedDate(hit.pendingDate) ? hit.pendingDate : ''
+
+  const armShow = (id: string, context: string, pendingDay: string, delay: number, x: number, y: number): void => {
     clearTimeout(showTimer)
     pendingId = id
     pendingContext = context
+    pendingDate = pendingDay
     dwellX = x
     dwellY = y
     showTimer = window.setTimeout(() => {
       showTimer = 0
+      const day = pendingDate
       pendingId = ''
       pendingContext = ''
-      openFor(id, context)
+      pendingDate = ''
+      openFor(id, context, day)
     }, delay)
   }
 
@@ -560,11 +712,12 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     hideTimer = 0
     hoverEl = hit.el
     suppressedEl = null
+    const day = pendingDayOf(hit)
     if (surface) {
       if (hit.id === openId) {
         // 同目标换锚点：位置跟到新锚点，上下文行跟着这一枚走（同块的日历项时刻不同）；
         // 按住 Shift 时就地进反链镜（松开不切回——回块面只发生在换目标时）
-        paintHead(hit.id, hit.context)
+        paintHead(hit.id, hit.context, day)
         surface.holders.set('chip', 'pointer')
         surface.reflow()
         if (shiftHeld) trySwitchLens('refs')
@@ -573,13 +726,14 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       // 热切换与冷开同一把尺：停住才切（路过不切、进浮面取消）。直切会让扫读者
       // 路过的第二个引用偷走内容、也会抢在指针进浮面前换面。显式修饰键仍零等待。
       if (explicit) {
-        switchTarget(hit.id, hit.context, shiftHeld ? 'refs' : 'block')
+        const want = wantedLens(hit.id, day)
+        if (want) switchTarget(hit.id, hit.context, want, want === 'pending' ? day : '')
         return
       }
-      armShow(hit.id, hit.context, PEEK_REF_SHOW_DELAY, x, y)
+      armShow(hit.id, hit.context, day, PEEK_REF_SHOW_DELAY, x, y)
       return
     }
-    armShow(hit.id, hit.context, explicit ? PEEK_EXPLICIT_DELAY : PEEK_REF_SHOW_DELAY, x, y)
+    armShow(hit.id, hit.context, day, explicit ? PEEK_EXPLICIT_DELAY : PEEK_REF_SHOW_DELAY, x, y)
   }
 
   /**
@@ -675,10 +829,11 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       if (peekModifierHeld(e)) {
         const id = pendingId
         const context = pendingContext
+        const day = pendingDate
         clearShow()
-        openFor(id, context)
+        openFor(id, context, day)
       } else {
-        armShow(pendingId, pendingContext, PEEK_REF_SHOW_DELAY, e.clientX, e.clientY)
+        armShow(pendingId, pendingContext, pendingDate, PEEK_REF_SHOW_DELAY, e.clientX, e.clientY)
       }
       return
     }
@@ -701,7 +856,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
           hideTimer = 0
           suppressedEl = null
           hoverEl = hit.el
-          openFor(hit.id, hit.context)
+          openFor(hit.id, hit.context, pendingDayOf(hit))
         }
       } else if (!hit.ownership) {
         startHover(hit, false, e.clientX, e.clientY)
@@ -717,7 +872,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     if (e.shiftKey) shiftHeld = true
     if (surface?.el.contains(e.target as Node)) return
     // 只在浮面开着时 flush：关着的编辑器 DOM 可能是旧的，无条件 flush 会把旧正文写回模型
-    if (surface) deps.pane.flush()
+    if (surface && openPendingDate === '' && paneMounted) deps.pane.flush()
     cancelHover(true)
     armed = false
   }
@@ -751,7 +906,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
         const hit = peekTargetOf(hoverEl)
         if (hit) {
           const r = hoverEl.getBoundingClientRect()
-          armShow(hit.id, hit.context, PEEK_REF_SHOW_DELAY, r.left + r.width / 2, r.top + r.height / 2)
+          armShow(hit.id, hit.context, pendingDayOf(hit), PEEK_REF_SHOW_DELAY, r.left + r.width / 2, r.top + r.height / 2)
         }
       }
       return
@@ -811,6 +966,9 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     clearTimers()
     pendingId = ''
     pendingContext = ''
+    pendingDate = ''
+    openContext = ''
+    focusAfterLoad = false
     pointerHit = null
     hoverEl = null
     surface?.dismiss()

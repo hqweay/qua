@@ -21,7 +21,7 @@ import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import type { PageMode } from '../model/model.ts'
-import { canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, type DockEntry, type DockTab } from '../views/dock.ts'
+import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 
@@ -333,9 +333,20 @@ export interface DockSlotPrefs {
   activeTab: string
 }
 
+/** 顶栏入口条是两侧对齐的两段：左段贴左、右段贴右；同一条目只在一侧。 */
+export interface BarPins {
+  left: DockEntry[]
+  right: DockEntry[]
+}
+
 export interface DockPrefs {
   left: DockSlotPrefs
   right: DockSlotPrefs
+  /**
+   * 顶栏入口条：两段用户排过序的叶子入口（cmd／shortcut／tray），设备布局的一部分。
+   * 与槽里的小卡共用同一份条目模型；条上没有 tab，也没有窗口卡／派生卡。
+   */
+  topbar: BarPins
   /**
    * 收起的卡（**只记收起的**，与块的 `folded` 同一口径）。
    *
@@ -383,11 +394,8 @@ export const DEFAULT_DOCK: DockPrefs = {
       title: '',
       solo: null,
       cards: [
-        { kind: 'cmd', command: 'core.journal/today' },
         { kind: 'cmd', command: 'core.page/new' },
-        { kind: 'cmd', command: 'core.command-palette/show' },
         { kind: 'cmd', command: 'core.journal/prev' },
-        { kind: 'cmd', command: 'core.settings/open' },
         { kind: 'derived', card: 'library' },
         { kind: 'derived', card: 'calendar' },
         { kind: 'derived', card: 'belongs' },
@@ -400,6 +408,18 @@ export const DEFAULT_DOCK: DockPrefs = {
     width: null,
     tabs: [{ id: DEFAULT_DOCK_TAB_ID, title: '', solo: null, cards: [{ kind: 'derived', card: 'trash' }] }],
     activeTab: DEFAULT_DOCK_TAB_ID,
+  },
+  // 窗口级常驻命令住顶栏入口条；与左槽小卡同一目标只留一个默认家（不再两头各一颗）
+  topbar: {
+    left: [
+      { kind: 'cmd', command: 'core.history/back' },
+      { kind: 'cmd', command: 'core.history/forward' },
+      { kind: 'cmd', command: 'core.search/open' },
+      { kind: 'cmd', command: 'core.journal/today' },
+      { kind: 'cmd', command: 'core.command-palette/show' },
+      { kind: 'cmd', command: 'core.settings/open' },
+    ],
+    right: [],
   },
   collapsedCards: {},
   pinnedCards: {},
@@ -521,19 +541,41 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
   const left = pick('left', dock?.left, DEFAULT_DOCK.left, legacyPins(dock?.left))
   const right = pick('right', dock?.right, DEFAULT_DOCK.right, legacyPins(dock?.right))
   /**
+   * 旧布局没有 topbar 这一格 ⇒ 播种一次默认入口；已有形状（哪怕两段皆空）
+   * 就只认用户排过的那份。两段之间同一条目只留先出现的一侧（左先到先得）。
+   */
+  const topbar: BarPins = (() => {
+    const raw = dock?.topbar as unknown
+    const read = (v: unknown): DockEntry[] => canonicalBarEntries(v)
+    let left: DockEntry[]
+    let right: DockEntry[]
+    if (Array.isArray(raw)) {
+      left = read(raw)
+      right = []
+    } else if (raw && typeof raw === 'object') {
+      const o = raw as { left?: unknown; right?: unknown }
+      left = read(o.left)
+      right = read(o.right)
+    } else {
+      left = read(DEFAULT_DOCK.topbar.left)
+      right = read(DEFAULT_DOCK.topbar.right)
+    }
+    const seen = new Set<string>()
+    for (const e of left) {
+      seen.add(dockKey(e))
+      if (e.kind === 'tray') for (const m of e.cards) seen.add(dockKey(m))
+    }
+    right = right.filter((e) => !seen.has(dockKey(e)) && (e.kind !== 'tray' || e.cards.every((m) => !seen.has(dockKey(m)))))
+    return { left, right }
+  })()
+  /**
    * 新默认卡只在老布局上补一次。判据是版本位而非「有没有这张卡」：用户主动移出的卡
-   * 下次启动不能自己回来。补进第一张 tab，位置与默认布局一致（快捷排之后、大卡之前）。
+   * 下次启动不能自己回来。补进第一张 tab，位置与默认布局一致（大卡组首位）。
+   * 设置按钮不再补进左槽：窗口级命令默认住顶栏入口条（`topbar` 那一格已按缺失播种）。
    */
   if (dock?.seededDefaults !== DOCK_SEED_VERSION) {
     const tab = left.tabs[0]!
     const has = (key: string): boolean => left.tabs.some((t) => findDock(t.cards, key) !== null)
-    const insertAfterTiles = (entry: DockEntry): void => {
-      const key = dockKey(entry)
-      if (has(key)) return
-      const at = tab.cards.reduce((last, e, i) => (e.kind === 'cmd' || e.kind === 'shortcut' ? i : last), -1)
-      tab.cards.splice(at + 1, 0, entry)
-    }
-    insertAfterTiles({ kind: 'cmd', command: 'core.settings/open' })
     if (!has(dockKey({ kind: 'derived', card: 'library' }))) {
       const at = tab.cards.findIndex((e) => e.kind === 'derived')
       tab.cards.splice(at === -1 ? tab.cards.length : at, 0, { kind: 'derived', card: 'library' })
@@ -798,6 +840,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
       // `legacyPinned` 只在归一内部用，不进落盘形状
       left: { open: left.open, width: left.width, tabs: left.tabs, activeTab: left.activeTab },
       right: { open: right.open, width: right.width, tabs: right.tabs, activeTab: right.activeTab },
+      topbar,
       collapsedCards,
       pinnedCards,
       seededDefaults: DOCK_SEED_VERSION,

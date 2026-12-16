@@ -342,6 +342,8 @@ export interface ViewOpts {
    * 省略时编辑器自建一个（单视图兼容；测试/独立实例用）。
    */
   store?: BlockStore
+  /** 冷启动就要带的空天段（引用日期落进流的空天格子；用户还没切换过视图） */
+  shells?: readonly ShellCol[]
   /** 是否画段边的插入标记（＋）；反链/查询记录视图设为 false（视图序不是真实兄弟序） */
   allowInsertMarks?: boolean
   /**
@@ -744,10 +746,10 @@ export interface ViewEvents {
    */
   onAssetError?: (hash: string) => void
   /**
-   * **在空天格子里落笔**（复盘兜底）：装配层物化那一天并重装载。
-   * 编辑器只报日期——「造块进库」是命令层的事，视图不写库。
+   * **在空天格子里落笔**（复盘/单日/回收站）：装配层物化那一天并重装载。
+   * 编辑器只报日期与空壳种类——「造块进库」是命令层的事，视图不写库。
    */
-  shellWrite?: (date: string, place?: OpenAction) => void
+  shellWrite?: (date: string, place?: OpenAction, kind?: ShellCol['kind']) => void
   /**
    * **一次改名被拒**（编辑边界上撞到已有地址，正文已回滚）。
    *
@@ -865,6 +867,25 @@ export class BlockEditor {
     return this.rowsProjection.blockCount
   }
   sel: Sel | null = null
+  /**
+   * 程序化选区投影的深度闸：>0 时 `syncSel` 不采纳 DOM 选区。
+   *
+   * 模型选区是权威，DOM Range 只是它在视窗内的表现。但 `container.focus()` 会让
+   * 浏览器在正文里造一个临时光标（常在块首 0 位）并派发 selectionchange；若此刻
+   * syncSel 把它读回模型，刚写好的模型选区就被覆盖 —— 单块页切回来光标跳到块首
+   * 就是这一条（多块页因为紧随的落点把它盖回去而不显形）。
+   * 用计数不用布尔：投影会嵌套（focusSelf → settleCaret → restoreSel → placeCaret）。
+   */
+  private selSyncGate = 0
+  /** 程序化把模型选区投影到 DOM 的这一段：DOM→模型同步让路，模型保持权威 */
+  private projectingSel<T>(fn: () => T): T {
+    this.selSyncGate++
+    try {
+      return fn()
+    } finally {
+      this.selSyncGate--
+    }
+  }
   /** 上一次被选中底色标记的行内原子（选区收起时逐个摘标记） */
   private selAtomEls = new Set<HTMLElement>()
   virtualize = false
@@ -900,6 +921,16 @@ export class BlockEditor {
   readonly bsel = new BlockSelection(this)
   /** 渲染管线（画层＋备注画层）：字段与方法都在协作对象里；宿主保同名转发 */
   readonly render = new RenderOps(this)
+  /** 换页／切视图（loadPage）代次：持续工作层（查找）据此在视图切换时清理 */
+  viewEpoch = 0
+  private viewListeners = new Set<() => void>()
+
+  onViewChange(fn: () => void): () => void {
+    this.viewListeners.add(fn)
+    return () => {
+      this.viewListeners.delete(fn)
+    }
+  }
   /**
    * **进入这次编辑时**那一行是什么（正文 ＋ 地址）。
    *
@@ -1075,6 +1106,7 @@ export class BlockEditor {
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
     this.doc = o.doc
+    this.shells = o.shells ?? []
     this.setLayout(o.layout ?? 'column')
     /**
      * **冷启动也必须有 root id**。
@@ -2162,13 +2194,18 @@ export class BlockEditor {
   }
 
   /**
-   * 空天格子（复盘兜底）：窗口里没写过的天渲染成空壳列——**只在 row/grid 下有意义**，
-   * column 不渲染（单列流维持「不造空天」）。格子是纯 DOM（没有块），点进去 ⇒ `shellWrite(date)`。
+   * 空天格子：复盘缺天（row/grid）、单日未写过的天、回收站里的天（后两者只在 column 单屏）。
+   * 格子是纯 DOM（没有块），点进去 ⇒ `shellWrite(date, place, kind)`。
    */
   setShells(cols: readonly ShellCol[]): void {
     const same =
       cols.length === this.shells.length &&
-      cols.every((c, i) => c.date === this.shells[i]?.date && c.beforeRootId === this.shells[i]?.beforeRootId)
+      cols.every(
+        (c, i) =>
+          c.date === this.shells[i]?.date &&
+          c.beforeRootId === this.shells[i]?.beforeRootId &&
+          c.kind === this.shells[i]?.kind,
+      )
     if (same) return
     this.shells = cols
     this.renderAll()
@@ -2239,6 +2276,13 @@ export class BlockEditor {
 
   /** 让模型选区跟上 DOM（**选区由模型持有**，DOM Range 只是它在视窗内的表现） */
   syncSel(): void {
+    /**
+     * 程序化投影期间不采纳 DOM 选区：模型刚写好，DOM 上是 `focus()` 造的临时光标，
+     * 读回只会覆盖刚写的那一份（单块页切回跳块首）。这一次让路，随后由模型投影回 DOM。
+     * 窗口只覆盖同步的投影段；用户手势（beforeinput／mouseup／selectionchange）到达时
+     * 闸已归零，照常穿透。
+     */
+    if (this.selSyncGate > 0) return
     // 底色标记跟着活选区走：放在所有早退出口之前，选区一塌标记就摘干净
     this.paintSelAtoms()
     /**
@@ -2363,10 +2407,18 @@ export class BlockEditor {
     this.render.clearCaretMark()
   }
 
-  /** 焦点交给本编辑器后立刻校准光标面：不留下容器级假光标。 */
+  /**
+   * 焦点交给本编辑器后立刻校准光标面：不留下容器级假光标。
+   *
+   * `focus()` 会让浏览器自己在正文里落一个光标并派发 selectionchange；此刻模型里的
+   * 选区才是权威（调用方刚写好），那段临时 DOM 选区不能被 syncSel 读回。整个聚焦段
+   * 都在投影闸内，校准完再放闸，用户随后的手势照常采纳。
+   */
   focusSelf(opts: { preventScroll?: boolean } = {}): void {
-    this.container.focus(opts)
-    this.settleCaret()
+    this.projectingSel(() => {
+      this.container.focus(opts)
+      this.settleCaret()
+    })
   }
 
   /**
@@ -4607,7 +4659,7 @@ export class BlockEditor {
       hasBlockSelection: () => this.bsel.hasBlockSelection(),
       selectionTargetIds: () => this.selectionTargetIds(),
       moveHorizontalCaret: (dir) => this.bsel.moveHorizontalCaret(dir),
-      onShellActivate: (date, place) => this.events.shellWrite?.(date, place),
+      onShellActivate: (date, place, kind) => this.events.shellWrite?.(date, place, kind),
       onGroupActivate: (key) => this.onGroupToggle?.(key),
       emitTrigger: (id) => this.triggers.emitTrigger(id),
       dropTrigger: (id) => this.triggers.dropTrigger(id),
@@ -4735,7 +4787,11 @@ export class BlockEditor {
       onRefClick: (ref, el, mods) => {
         this.commitLeavingLine()
         const run = ref.runId ? this.findRun(ref.runId)?.run : undefined
-        this.events.refClick?.({ to: ref.to, ...(run ? { run } : {}) }, mods, el)
+        this.events.refClick?.(
+          { to: ref.to, ...(ref.date ? { date: ref.date } : {}), ...(run ? { run } : {}) },
+          mods,
+          el,
+        )
       },
       /** 行尾引用数徽标：与 `onRefClick` 同一套编辑边界（chip 是 contenteditable=false，不派 focusout） */
       onRefCountClick: (id, el, mods) => {
@@ -4840,6 +4896,7 @@ export class BlockEditor {
   /* ------------------------------------------------------ 页面装载 */
 
   loadPage(doc: Doc, caret?: { blockId: string; off: number }, collapseTargetId?: string, shells: readonly ShellCol[] = []): void {
+    this.viewEpoch++
     /**
      * **换视图不再是「索引可能过期」的时机**。
      *
@@ -4919,6 +4976,7 @@ export class BlockEditor {
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()
     this.events.change?.('load')
+    for (const fn of [...this.viewListeners]) fn()
   }
 
   /**
@@ -4929,10 +4987,10 @@ export class BlockEditor {
    * 并还原滚动位置与选区（用户是滚到底触发加载的，不能被拽回顶部）。
    *
    * ⚠️ 入参应是**浅拷贝**（`rootsForMany`）——编辑器写 root 的正文，不能直接改森林里的块。
-   * ⚠️ 超过 `FEED_MAX` 的加载由调用方挡住；这里不做上限判断（视图策略不塞进编辑器）。
+   * ⚠️ 还装不装更早的天由调用方的视口窗口判断；这里不做窗口判断（视图策略不塞进编辑器）。
    */
-  appendRoots(blocks: readonly Block[]): void {
-    if (blocks.length === 0) return
+  appendRoots(blocks: readonly Block[], shells?: readonly ShellCol[]): void {
+    if (blocks.length === 0 && (shells === undefined || shells.length === 0)) return
     /**
      * ⚠️ **组合期不追加**（见 `deferWhileComposing`）：这一句必须在改 `doc.roots` **之前**。
      *    放在 `renderAll` 里挡是不够的 —— 那时根已经 push 进去了，而渲染被推迟，
@@ -4947,6 +5005,8 @@ export class BlockEditor {
      */
     this.doc = { ...this.doc, roots: [...this.doc.roots, ...blocks] }
     this.viewRootIds.push(...blocks.map((b) => b.id))
+    // 传入完整壳表 ⇒ 替换（流的尾部空天段要被新追加的根重新锚位，不能机械追加）
+    if (shells !== undefined) this.shells = shells
     const scrollTop = this.blankArea.scrollTop
     const focused = this.container.contains(document.activeElement)
     const sel = this.sel

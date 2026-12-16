@@ -7,6 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  canonicalBarEntries,
   canonicalDockEntries,
   dissolveEmptyTrays,
   dockKey,
@@ -23,6 +24,50 @@ test('dock: 三种条目的扁平 key 各自唯一（身份，不是种类）', 
   assert.equal(dockKey({ kind: 'block', block: 'b1' }), 'b1')
   assert.equal(dockKey({ kind: 'derived', card: 'belongs' }), 'belongs')
   assert.equal(dockKey({ kind: 'cmd', command: 'core.page/new' }), 'cmd:core.page/new')
+})
+
+test('dock: 带参数的命令调用各有独立 key，参数键序不影响身份；无参数保持旧形状', () => {
+  const a = dockKey({ kind: 'cmd', command: 'core.automation/run', args: { automationId: 'x', blockId: 'b1' } })
+  const b = dockKey({ kind: 'cmd', command: 'core.automation/run', args: { blockId: 'b1', automationId: 'x' } })
+  const c = dockKey({ kind: 'cmd', command: 'core.automation/run', args: { automationId: 'y' } })
+  assert.equal(a, b, '同一组参数换个键序仍是同一个入口')
+  assert.notEqual(a, c, '不同自动化不能共用一个入口身份')
+  assert.ok(a.startsWith('cmd:core.automation/run#'))
+  assert.equal(dockKey({ kind: 'cmd', command: 'core.automation/run', args: {} }), 'cmd:core.automation/run')
+})
+
+test('dock: 带参数的命令读回原样；坏 args 丢掉这一项而不是静默变成无参命令', () => {
+  assert.deepEqual(
+    canonicalDockEntries([
+      { kind: 'cmd', command: 'core.automation/run', args: { automationId: 'x', blockId: 'b1' } },
+      { kind: 'cmd', command: 'core.ai/apply-recipe', args: [] },
+      { kind: 'cmd', command: 'core.ai/apply-recipe', args: { recipeId: null } },
+      null,
+    ]),
+    [
+      { kind: 'cmd', command: 'core.automation/run', args: { blockId: 'b1', automationId: 'x' } },
+      { kind: 'cmd', command: 'core.ai/apply-recipe', args: { recipeId: null } },
+    ],
+  )
+})
+
+test('dock: 顶栏入口只收叶子与组；窗口/派生/工具面卡与空组不进条', () => {
+  assert.deepEqual(
+    canonicalBarEntries([
+      { kind: 'cmd', command: 'core.search/open' },
+      { kind: 'shortcut', block: 'b1' },
+      { kind: 'tray', id: 't1', title: '常用', icon: 'lucide:star', cards: [{ kind: 'cmd', command: 'x' }] },
+      { kind: 'tray', id: 't2', cards: [] },
+      { kind: 'block', block: 'b2' },
+      { kind: 'derived', card: 'library' },
+      { kind: 'utility', face: 'search' },
+    ]),
+    [
+      { kind: 'cmd', command: 'core.search/open' },
+      { kind: 'shortcut', block: 'b1' },
+      { kind: 'tray', id: 't1', title: '常用', icon: 'lucide:star', cards: [{ kind: 'cmd', command: 'x' }] },
+    ],
+  )
 })
 
 test('dock: 旧字节（扁平字符串）读成显式条目；派生卡目录是闭集', () => {

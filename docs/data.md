@@ -7,7 +7,7 @@
 - **Local media**: only the authorized root and relative path are stored; bytes stay where they are—don't forget those folders when backing up.
 - **Deletion**: soft deletes; the trash restores with one click, and only emptying the trash is final.
 - **AI keys**: stored only in the system keychain (encrypted with `safeStorage`); they never enter the library or sync, and are never shown back.
-- **Derived data**: OCR text, reading progress, the full-text index, and rollup/formula results can all be rebuilt; none is a second copy of your content.
+- **Derived data**: OCR text, reading progress, the full-text index, the date-reference index, and rollup/formula results can all be rebuilt; none is a second copy of your content.
 
 ## Upgrades and migration
 

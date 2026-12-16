@@ -15,25 +15,24 @@ export interface OcrPanelOptions {
   label: string
   /** 已算出的文本；`''` ＝ 算过、没有字 */
   text: string
+  /** 这份文本属于哪份资产（页内查找据此把它当作可见展开面） */
+  hash?: string
   /** 手动重识别（`forceOcr`）：面板关掉、调用方重算后重新打开 */
   onRetry: () => void
+  /** 参与统一 Esc 分层（Layers.captureEscape）；未提供时退回自己的 document 监听 */
+  registerEscape?: (close: () => void) => () => void
 }
 
 let current: HTMLElement | null = null
+let releaseEscape: (() => void) | null = null
 
 function closePanel(): void {
   if (!current) return
   const el = current
   current = null
-  document.removeEventListener('keydown', onKey, true)
+  releaseEscape?.()
+  releaseEscape = null
   dismissFloating(el)
-}
-
-function onKey(e: KeyboardEvent): void {
-  if (e.key !== 'Escape') return
-  e.preventDefault()
-  e.stopPropagation()
-  closePanel()
 }
 
 export function openOcrPanel(o: OcrPanelOptions): void {
@@ -42,6 +41,7 @@ export function openOcrPanel(o: OcrPanelOptions): void {
   const overlay = document.createElement('div')
   overlay.className = 'ocr-panel'
   overlay.tabIndex = -1
+  if (o.hash !== undefined && o.hash !== '') overlay.dataset.ocrHash = o.hash
 
   const card = document.createElement('div')
   card.className = 'ocr-panel-card'
@@ -93,7 +93,18 @@ export function openOcrPanel(o: OcrPanelOptions): void {
   // 点遮罩关；点卡片不关（那是用户正在读的东西）
   overlay.addEventListener('click', () => closePanel())
   card.addEventListener('click', (e) => e.stopPropagation())
-  document.addEventListener('keydown', onKey, true)
+  if (o.registerEscape) {
+    releaseEscape = o.registerEscape(closePanel)
+  } else {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      closePanel()
+    }
+    document.addEventListener('keydown', onKey, true)
+    releaseEscape = () => document.removeEventListener('keydown', onKey, true)
+  }
 
   document.body.appendChild(overlay)
   current = overlay
