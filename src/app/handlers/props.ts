@@ -179,8 +179,7 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     const blockId = S(a.blockId)
     const propId = S(a.propId)
     if (!blockId || !propId) return false
-    app.setDeclaredPropHidden(blockId, propId, a.hidden === true)
-    return true
+    return app.setDeclaredPropHidden(blockId, propId, a.hidden === true)
   },
   /* ---- 选项（select）：选项是定义块上的记录，值存记录 id ---- */
   'core.props/add-choice': (a, app) => {
