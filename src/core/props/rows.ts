@@ -433,10 +433,10 @@ export type PropsLineDensity = 'summary' | 'list'
  *    另一处按档位），长文档的滚动条就会系统性偏小或偏大——而那种偏差不会报错，
  *    只在滚到底部时露出来。
  *
- * `summary` 恒 1 行（超出 `cap` 的收进 `+N`；只有待填时那一行大数字数本身）；
- * `list` 与「单块展开了」都是「一栏一行」＝ 有值行数 ＋（有待填时 1 行聚合的
- * `+N 项待填`）——空值不逐栏画行，无论有没有兄弟属性在场（只有待填时就只剩
- * 那 1 行聚合，与块下行的挂载闸同一份口径）。
+ * `summary` 恒 1 行（超出 `cap` 的收进 `+N`）；
+ * `list` 与「单块展开了」都是「一栏一行」＝ 有值行数。普通块下读投影不报待填，
+ * 只有显式白名单或编辑面才把待填收成一行 `+N`——空值不逐栏画行，也不在
+ * 读区制造「还差什么」的常驻提示。
  */
 export function belowFieldsRows(
   fields: Pick<BelowFields, 'rows' | 'pendingRows'> | undefined,
@@ -468,9 +468,9 @@ export interface BelowFieldsScope {
    */
   includeGutter?: boolean
   /**
-   * **只剩待填也产出一格**（旁路「没有有值属性就不出这一格」那条准入）。
+   * **待填也产出一格**（旁路「没有有值属性就不出这一格」那条准入）。
    *
-   * 缺省 `false` 是块下行的判据：块下空间是「有东西可看」才占的。
+   * 缺省 `false` 是块下读投影的判据：这里只回答「这块有什么事实」，空值连计数都不报。
    * 主体行下的管理档要它——那一档回答「这一块的字段在哪」，全空的块也得看得见
    * 「N 项待填」，否则「去把这一栏填上」没有入口（只能去抽屉里翻）。
    */
@@ -562,9 +562,14 @@ export function belowFieldsFor(
       if (row.filled) visible.push(row)
       else if (row.formula !== true && row.rollup !== true) waiting.push(row)
     }
-    // 没有任何有值属性就不出这一格；只有**显式要的栏**或「只剩待填也要」留下痕迹
-    if (visible.length > 0 || (waiting.length > 0 && (scope.wanted !== undefined || scope.keepPending === true))) {
-      out.set(block.id, { rows: visible, pending: waiting.length, pendingRows: waiting })
+    // 读值投影只画有值行；待填只在显式白名单或编辑面留下入口
+    const keepWaiting = scope.wanted !== undefined || scope.keepPending === true
+    if (visible.length > 0 || (waiting.length > 0 && keepWaiting)) {
+      out.set(block.id, {
+        rows: visible,
+        pending: keepWaiting ? waiting.length : 0,
+        pendingRows: keepWaiting ? waiting : [],
+      })
     }
   }
   return out

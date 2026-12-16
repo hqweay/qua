@@ -70,12 +70,13 @@ const labels = (rows: readonly FieldRow[]): string[] => rows.map((r) => r.label)
 
 /* ------------------------------------------------------------ 断言 */
 
-test('块下属性行：有值才画；块标图标上的不重复；空值只记数', () => {
+test('块下属性行：有值才画；块标图标上的不重复；空值不进读投影', () => {
   const { forest, block } = fixture()
   const got = belowFieldsFor([block], forest).get(block.id)
   assert.ok(got, '有值 ⇒ 这一行存在')
   assert.deepEqual(labels(got.rows), ['作者', '钉住'], '作者（文本）与钉住（block-left 但画不出图标）都在；状态有图标、备注没值')
-  assert.equal(got.pending, 1, '备注声明了但没填 ⇒ 记 1 条待填，不占这一行的额度')
+  assert.equal(got.pending, 0, '读投影不报待填；入口留在编辑面')
+  assert.deepEqual(got.pendingRows, [])
 })
 
 test('块下属性行：计算属性算不出数不算「待填」（其他属性有值时也不进 pending）', () => {
@@ -160,14 +161,7 @@ test('块下属性行：批级派生与单块 fieldRows 过滤逐行一致', () 
     batch.rows.map((r) => [r.propId, r.label, r.value]),
     single.map((r) => [r.propId, r.label, r.value]),
   )
-  assert.equal(
-    batch.pending,
-    fieldRows(block, forest).filter((r) => {
-      if (r.filled || !r.def) return false
-      if (r.def.props?.['_uiPosition'] !== 'block-left') return true
-      return r.kind !== 'select' && r.kind !== 'checkbox'
-    }).length,
-  )
+  assert.equal(batch.pending, 0, '批级派生与单块读投影都不报待填；编辑面另算')
 })
 
 /* ------------------------------------------------------------ 主体行下的管理档 */
@@ -228,7 +222,7 @@ test('子块行内属性：父块 _childProps 并入直接子块的行；孙块�
   assert.equal((withParent([grand]).get('g1')?.rows ?? []).length, 0, '孙块不显示（只直接子块）')
 })
 
-test('子块行内属性：有值才显示（普通属性子块没填 ⇒ pending）；子块自己的行优先去重', () => {
+test('子块行内属性：有值才显示（普通属性子块没填 ⇒ 不进读投影）；子块自己的行优先去重', () => {
   const defMood = mkPropDef('心情', 'text', {}, 'def-mood')
   const parent = blk('p1', 'Log', { [CHILD_PROPS_PROP]: [defMood.id, ENGINE_CREATED] })
   const empty = blk('c1', '没填心情')
@@ -238,7 +232,7 @@ test('子块行内属性：有值才显示（普通属性子块没填 ⇒ pendin
     belowFieldsFor(blocks, forest, (id) => (id === 'c1' || id === 'c2' ? parent : null))
   const e1 = call([empty]).get('c1')
   assert.deepEqual(e1?.rows.map((r) => r.propId), [ENGINE_CREATED], '没填的行不出，引擎行恒有值')
-  assert.equal(e1?.pending, 1, '空值记进 pending')
+  assert.equal(e1?.pending, 0, '空值不进读投影；入口留在编辑面')
   const e2 = call([own]).get('c2')
   assert.equal(e2?.rows.filter((r) => r.propId === defMood.id).length, 1, '同一 propId 只出一行')
 })
@@ -486,7 +480,7 @@ test('值内投影：ref 各带自己的目标；只有 text 的 url 格式才�
 
 /* ------------------------------------------------------------ 声明显示过滤与顺序 */
 
-test('显示过滤：藏掉的声明不进块下行/待填计数；fieldRows 仍保留（管理面要能再打开）', () => {
+test('显示过滤：藏掉的声明不进块下行；fieldRows 仍保留（管理面要能再打开）', () => {
   const { forest, block } = fixture()
   const t = forest.find((b) => b.id === 'tag-book')!
 
@@ -497,10 +491,10 @@ test('显示过滤：藏掉的声明不进块下行/待填计数；fieldRows 仍
   assert.equal(setFieldHidden(t, 'def-author', true), true)
   const got = belowFieldsFor([block], forest).get(block.id)!
   assert.deepEqual(got.rows.map((r) => r.propId), ['def-pinned'], '被藏的声明不贡献块下行')
-  assert.equal(got.pending, 1, '备注仍待填')
+  assert.equal(got.pending, 0, '读投影不报待填')
 
   assert.equal(setFieldHidden(t, 'def-note', true), true)
-  assert.equal(belowFieldsFor([block], forest).get(block.id)!.pending, 0, '藏掉待填 ⇒ +N 也不数它')
+  assert.deepEqual(belowFieldsFor([block], forest).get(block.id)!.rows.map((r) => r.propId), ['def-pinned'], '藏掉待填 ⇒ 读投影也不带它')
   assert.ok(fieldRows(block, forest).some((r) => r.propId === 'def-author'), '管理面不被筛掉')
   assert.ok(fieldRows(block, forest).some((r) => r.propId === 'def-note'))
 })

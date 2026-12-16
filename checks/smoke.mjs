@@ -33765,9 +33765,9 @@ await check('T264 ⌘+点属性区标签名 ⇒ 新页签；块菜单有「在�
  * **T265｜块下属性行**：有值才出现、块标图标上的不重复、点一项落在面板那一栏。
  *
  * 判据都落在**结果**上：这一行的文本、有没有重复、点完焦点在哪一栏；
- * 不看「有没有这个节点」。空值只记数（`+N`），因为这一行是定高一行。
+ * 不看「有没有这个节点」。空值不进读投影，入口留在编辑面。
  */
-await check('T265 块下属性行：有值才出现；点一项打开属性面板并聚焦那一栏；空值收进 +N', async () => {
+await check('T265 块下属性行：有值才出现；点一项打开属性面板并聚焦那一栏；空值不进读投影', async () => {
   const { ctx, page } = await freshPage(browser, base)
   try {
     await page.evaluate(() => window.__qua.quiet(true))
@@ -33783,7 +33783,7 @@ await check('T265 块下属性行：有值才出现；点一项打开属性面�
       if (!tag) throw new Error('前置：标签块没建出来')
       inv('core.props/create-def', { blockId: tag.id, label: '作者', kind: 'text', target: 'declared' })
       inv('core.props/create-def', { blockId: tag.id, label: '备注', kind: 'text', target: 'declared' })
-      // 第三条声明留空：+N 收纳断言要一枚「声明了但没填」的栏（备注要填值给 toggle 用）
+      // 第三条声明留空：读投影不该为它多出任何痕迹（备注要填值给 toggle 用）
       inv('core.props/create-def', { blockId: tag.id, label: '进度', kind: 'text', target: 'declared' })
       const defs = window.__qua.__editor.store.blocks.filter((b) => b.props?._kind === 'text' && b.content.some?.((r) => r.t === 'text' && ['作者', '备注', '进度'].includes(r.v)))
       const author = defs.find((b) => b.content.some((r) => r.t === 'text' && r.v === '作者'))
@@ -33810,7 +33810,7 @@ await check('T265 块下属性行：有值才出现；点一项打开属性面�
     }, fx.host)
     assert(line.present, `有值 ⇒ 块下要出现属性行：${JSON.stringify(line)}`)
     assert(line.pairs.some((x) => x.includes('作者') && x.includes('张三')), `属性行要写名字和值：${JSON.stringify(line)}`)
-    assert(line.more.includes('1'), `进度声明了但没填 ⇒ 收进 +N：${JSON.stringify(line)}`)
+    assert(line.more === '' && !line.text.includes('进度'), `空值不进块下读投影：${JSON.stringify(line)}`)
     assert(!line.inTx && line.inRow, `属性行是 .blk 的直接子节点、不在正文槽里：${JSON.stringify(line)}`)
     assert(!line.rowText.includes('张三'), `属性行不能进正文读数：${JSON.stringify(line)}`)
 
@@ -33940,7 +33940,7 @@ await check('T265 块下属性行：有值才出现；点一项打开属性面�
       )
     }
 
-    return `作者 张三 ＋ +1 待填；点一项开面板并聚焦那一栏；再点不关；空值不出行`
+    return `作者 张三 + 备注 李四；点一项开面板并聚焦那一栏；再点不关；空值不进读投影`
   } finally {
     await ctx.close()
   }
@@ -40177,7 +40177,7 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
       const def = window.__qua.propDefs().find((d) => d.label === name)
       window.__qua.invoke('core.props/set-value', { blockId: b.id, propId: def.id, value: '值' + i })
     }
-    // 再声明一条**没填**的：块下行不逐栏画空值（两档都只把它算进待填条数）
+    // 再声明一条**没填**的：块下读投影不画它，也不报待填；入口只在编辑面
     window.__qua.invoke('core.props/create-def', { blockId: b.id, label: '备注', kind: 'text', target: 'own' })
     return b.id
   })
@@ -40216,10 +40216,10 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
     await page.waitForTimeout(320)
   }
 
-  // ① 默认 summary：一行、cap 3、收 2 项（1 有值 + 1 待填）
+  // ① 默认 summary：一行、cap 3、收 1 项（超出 cap 的有值行）
   const summary = await read()
   assert(summary.density === 'summary', '默认是一行摘要：' + JSON.stringify(summary))
-  assert(summary.pairs === 3 && summary.more.includes('2'), '超出 cap 的收进 +N：' + JSON.stringify(summary))
+  assert(summary.pairs === 3 && summary.more.includes('1'), '超出 cap 的收进 +N：' + JSON.stringify(summary))
   assert(summary.mode, '每一块都要有「怎么排」的入口（否则收起来就回不去）：' + JSON.stringify(summary))
   assert(summary.h > 0 && summary.h < 30, '摘要档只占一行：' + JSON.stringify(summary))
 
@@ -40230,7 +40230,7 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
   await page.waitForTimeout(350)
   const expanded = await read()
   assert(expanded.density === 'list', '+N 应就地展开：' + JSON.stringify(expanded))
-  assert(expanded.pairs === 4 && expanded.more.includes('1'), '四栏有值全画、空栏只进聚合条数：' + JSON.stringify(expanded))
+  assert(expanded.pairs === 4 && expanded.more === '', '四栏有值全画、空栏不进读投影：' + JSON.stringify(expanded))
   assert(expanded.pending === 0, '空值不逐栏画「待填」行：' + JSON.stringify(expanded))
   assert(!expanded.drawer, '+N 不该顺手打开属性抽屉：' + JSON.stringify(expanded))
   assert(expanded.h > summary.h + 40, '四栏应明显高于一行：' + JSON.stringify({ s: summary.h, l: expanded.h }))
@@ -40280,10 +40280,10 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
   await page.click('[data-props-density="summary"]')
   await page.waitForTimeout(420)
   const again = await read()
-  assert(again.density === 'summary' && again.pairs === 3 && again.more.includes('2'), '跟随默认的块应随默认档回到摘要：' + JSON.stringify(again))
+  assert(again.density === 'summary' && again.pairs === 3 && again.more.includes('1'), '跟随默认的块应随默认档回到摘要：' + JSON.stringify(again))
 
   await ctx.close()
-  return `默认摘要 3+2 ⇒ +N 就地展开 4 栏（空栏只进聚合条数）⇒ 菜单「一行摘要」⇒ 默认切 list 不变 ⇒「跟随默认」⇒ 默认切回摘要跟着变`
+  return `默认摘要 3+1 ⇒ +N 就地展开 4 栏（空栏不进读投影）⇒ 菜单「一行摘要」⇒ 默认切 list 不变 ⇒「跟随默认」⇒ 默认切回摘要跟着变`
 })
 
 await check('T312 asset 属性值：外链渲染成真图、块下投影同形、编辑面有选文件入口', async () => {
