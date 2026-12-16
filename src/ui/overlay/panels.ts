@@ -64,8 +64,6 @@ export interface PanelDeps {
    * 点 atomic 与点这个按钮是同一条路径，不会有一个能开另一个不开。
    */
   openLink: (runId: string) => void
-  /** 取这枚外链网页的标题并替换显示文字（显式动作；宿主能力缺席 ⇒ 不画按钮） */
-  fetchLinkTitle?: (runId: string) => void
   removeAtom: (id: string) => void
   /**
    * **把这一枚引用展开成露面块**（镜像／投影）。
@@ -1025,18 +1023,6 @@ export function showAtomPopover(
         deps.removeAtom(a.id)
       })
       row.append(open, del)
-      if (deps.fetchLinkTitle) {
-        const title = document.createElement('button')
-        title.type = 'button'
-        title.dataset.linkFetchTitle = a.id
-        title.textContent = t('ui.popover.fetchTitle')
-        title.addEventListener('click', () => {
-          deps.closePopover()
-          deps.fetchLinkTitle!(a.id)
-        })
-        // 紧跟「打开」：两颗都是对同一枚外链的外向动作，危险动作殿后
-        row.insertBefore(title, del)
-      }
       /**
        * 编辑行在前、诊断在后：与引用那一条同一条理由 —— 打开这一层是为了改它，
        * 不是为了看 `atomId`。

@@ -2788,7 +2788,7 @@ await check('E23 关窗不丢：Tab 后不等防抖立刻关窗（走握手）�
 
 /* ═══════════════════════════════════════════════ E24 外链取标题 */
 
-await check('E24 外链「获取标题」：宿主机取 <title> 走 IPC，set-link 写显示文字可一次撤销；404 不改字并给提示', async () => {
+await check('E24 外链右键「获取标题」：宿主机取 <title> 走 IPC，set-link 写显示文字可一次撤销；404 不改字并给提示', async () => {
   const fixture = join(CACHE, 'link-title-fixtures.json')
   writeFileSync(
     fixture,
@@ -2832,17 +2832,23 @@ await check('E24 外链「获取标题」：宿主机取 <title> 走 IPC，set-l
       assert(ids.runId, `前置：外链应插入正文：${JSON.stringify(ids)}`)
       return ids
     }
-    const openDetails = async (runId) => {
+    const fetchTitleFromMenu = async (runId) => {
       await page.evaluate((runId) => {
         const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
         el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 140 }))
       }, runId)
       await page.waitForTimeout(150)
-      await page.evaluate(() => {
-        const item = [...document.querySelectorAll('.layer-item')].find((el) => el.textContent?.includes('编辑链接…'))
-        item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      const items = await page.evaluate(() =>
+        [...document.querySelectorAll('.layer-item')].map((el) => el.textContent?.trim() ?? ''),
+      )
+      assert(items.some((label) => label.includes('获取标题')), `外链右键菜单应有「获取标题」：${JSON.stringify(items)}`)
+      const clicked = await page.evaluate(() => {
+        const item = [...document.querySelectorAll('.layer-item')].find((el) => el.textContent?.includes('获取标题'))
+        if (!item) return false
+        item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+        return true
       })
-      await page.waitForSelector(`.popover [data-link-fetch-title="${runId}"]`, { timeout: 3000 })
+      assert(clicked, '没点到「获取标题」行')
     }
     const readRun = (hostId, runId) =>
       page.evaluate(
@@ -2857,10 +2863,9 @@ await check('E24 外链「获取标题」：宿主机取 <title> 走 IPC，set-l
         { hostId, runId },
       )
 
-    // 成功：按钮在浮层里 → 点击 → IPC 取标题 → v 换标题、url 不动、一次撤销回原显示
+    // 成功：右键菜单行 → 点击 → IPC 取标题 → v 换标题、url 不动、一次撤销回原显示
     const ok = await makeLink('https://example.com/page', 'https://example.com/page')
-    await openDetails(ok.runId)
-    await page.locator(`.popover [data-link-fetch-title="${ok.runId}"]`).click()
+    await fetchTitleFromMenu(ok.runId)
     await page.waitForFunction(
       ({ hostId, runId }) => {
         const r = window.__qua.__editor.store.find(hostId)?.content.find((x) => x.id === runId)
@@ -2879,8 +2884,7 @@ await check('E24 外链「获取标题」：宿主机取 <title> 走 IPC，set-l
 
     // 失败：404 不写模型、给警告文案
     const miss = await makeLink('https://example.com/missing', 'missing text')
-    await openDetails(miss.runId)
-    await page.locator(`.popover [data-link-fetch-title="${miss.runId}"]`).click()
+    await fetchTitleFromMenu(miss.runId)
     await page.waitForFunction(
       () => [...document.querySelectorAll('.toast')].some((t) => t.textContent?.includes('网页无法访问')),
       null,

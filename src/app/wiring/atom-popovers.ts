@@ -100,9 +100,6 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     setAnchor: (runId, text) => void deps.getRegistry().invoke('core.editor/set-anchor', { atomId: runId, text }, 'popover'),
     /** 外链的显示文字与地址一起写（一条命令、一条事务、一次撤销） */
     setLink: (runId, text, url) => void deps.getRegistry().invoke('core.editor/set-link', { atomId: runId, text, url }, 'popover'),
-    ...(deps.canFetchLinkTitle
-      ? { fetchLinkTitle: (runId: string) => void deps.getRegistry().invoke('core.link/fetch-title', { atomId: runId }, 'popover') }
-      : {}),
     /** 数学式的 TeX 源（同一份写入纪律：命令、事务、撤销） */
     setMath: (runId, tex) => void deps.getRegistry().invoke('core.editor/set-math', { atomId: runId, tex }, 'popover'),
     /**
@@ -647,6 +644,9 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       add('atom/open-link', t('ui.atomMenu.openLink'), 'core.link/open', { atomId: run.id }, 'lucide:external-link')
       if (writable) {
         rows.push({ id: ATOM_ROW_EDIT_LINK, label: t('ui.atomMenu.editLink'), icon: 'lucide:pencil' })
+        if (deps.canFetchLinkTitle) {
+          add('atom/fetch-title', t('ui.atomMenu.fetchLinkTitle'), 'core.link/fetch-title', { atomId: run.id }, 'lucide:file-text')
+        }
         add('atom/to-text', t('ui.atomMenu.toText'), 'core.editor/atom-to-text', { atomId: run.id }, 'lucide:type')
         add('atom/remove', t('ui.atom.removeLink'), 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
       }

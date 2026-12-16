@@ -2454,7 +2454,6 @@ export const MSG = {
   'ui.popover.linkTitle': '外链：{label}',
   'ui.popover.url': '目标',
   'ui.popover.openLink': '打开链接',
-  'ui.popover.fetchTitle': '获取标题',
   /* 锚文本：这一处显示什么。留空 ⇒ 跟随目标现算的名字（改名照旧传播） */
   'ui.popover.anchorApply': '用作显示名',
   'ui.popover.anchorHint': '这一处显示的名字（留空 ⇒ 用目标现在的名字）',
@@ -2507,6 +2506,7 @@ export const MSG = {
   'ui.atomMenu.editAnchor': '修改显示名…',
   'ui.atomMenu.mentionToRef': '转为可定制显示的引用',
   'ui.atomMenu.editLink': '编辑链接…',
+  'ui.atomMenu.fetchLinkTitle': '获取标题',
   'ui.atomMenu.fields': '配置属性…',
   'ui.atomMenu.toText': '转换为文本',
   'ui.atomMenu.toTextAlias': '文本 + 标记',
