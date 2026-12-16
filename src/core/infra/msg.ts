@@ -399,7 +399,7 @@ export const MSG = {
   'ui.props.isFieldDecl': '字段声明',
   /* 标签属性（标签）／字段声明（页）：清单 ＋ 解除，入口也在这一段自己身上 */
   'ui.props.tagPropsTitle': '标签属性',
-  'ui.props.tagPropsHint': '使用这个标签的块都会有这些属性；值仍然填在各块上。拖动手柄排序，眼睛控制成员块下是否展示',
+  'ui.props.tagPropsHint': '使用这个标签的块都会有这些属性；值仍然填在各块上。拖动手柄排序，眼睛控制成员块下是否展示（同一属性在多个标签间同步）',
   'ui.props.hideField': '不在成员块下展示（仍在属性面板里）',
   'ui.props.showField': '在成员块下展示',
   'ui.props.moveField': '拖动重排；聚焦后 ↑/↓ 移动',

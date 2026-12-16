@@ -48,6 +48,7 @@ import {
   isPropDef,
   isCurrentPropKind,
   isExclusiveDef,
+  isFieldHidden,
   isDeleted,
   isRefViewValue,
   isColorValue,
@@ -725,18 +726,28 @@ export function propsCommands(
     },
 
     /**
-     * **显示开关**：隐藏只撤掉这个声明在成员块下的那份贡献；声明、定义与值都不动。
-     * 传播面与排序同一条（在场成员一起重画）。
+     * **显示开关**：同一 `propId` 在所有声明它的标签之间同步——成员块上同一属性
+     * 只有一个显示状态。保留 `setFieldHidden` 单标签原语，这里把所有声明标签放进
+     * **同一笔事务**（一笔撤销整体回滚）；旧数据的分裂状态在下一次开关时归一化。
+     * 不涉及的标签、块自有槽与视图白名单不受影响。声明、定义与值都不动。
+     * 传播面与排序同一条：所有声明标签本身（眼睛图标）＋它们的全体成员行一起重画。
      */
     setDeclaredPropHidden: (blockId, propId, hidden) => {
       const b = find(blockId)
-      if (!b) return
-      let changed = false
-      d.write(blockId, () => {
-        changed = setFieldHidden(b, propId, hidden)
+      if (!b || !declaredFieldIds(b).includes(propId)) return false
+      const owners = declaringTagsOf(propId, d.kb.tags())
+      const targets = owners.filter((tag) => isFieldHidden(tag, propId) !== hidden)
+      if (targets.length === 0) return false
+      d.run((tx) => {
+        for (const tag of targets) tx.patch(tag.id, (x) => void setFieldHidden(x, propId, hidden))
       })
-      if (!changed) return
-      d.repaintBlocks([...tagMemberIds(blockId, d.kb.roots())])
+      const ids = new Set<string>()
+      for (const tag of owners) {
+        ids.add(tag.id)
+        for (const mid of tagMemberIds(tag.id, d.kb.roots())) ids.add(mid)
+      }
+      d.repaintBlocks([...ids])
+      return true
     },
 
     /* ---------------------------------------------------------- 选项 */
