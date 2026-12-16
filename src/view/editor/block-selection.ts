@@ -14,6 +14,7 @@ import {
   plainLen,
   runShiftTarget,
   topMostBlocks,
+  verticalCaretOffset,
   walkForest,
   type Block,
   type Sel,
@@ -415,12 +416,17 @@ export class BlockSelection {
     return true
   }
 
+  /** 邻行的 `.tx` 是否就绪可承接程序落光标（可编辑且可见） */
+  private caretSlotReady(id: string): boolean {
+    const tx = this.ed.blockEl(id)?.querySelector<HTMLElement>(':scope > .tx')
+    return Boolean(tx && tx.isContentEditable && getComputedStyle(tx).display !== 'none')
+  }
+
   /** 相邻行是纯正文行、且不是装载根 ⇒ 浏览器能把光标落进去，方向键仍归原生 */
   private caretReachable(id: string): boolean {
     const loc = locate(this.ed.doc, id)
     if (!loc || loc.parent === null || hasBody(loc.block)) return false
-    const tx = this.ed.blockEl(id)?.querySelector<HTMLElement>(':scope > .tx')
-    return Boolean(tx && tx.isContentEditable && getComputedStyle(tx).display !== 'none')
+    return this.caretSlotReady(id)
   }
 
   /**
@@ -527,11 +533,22 @@ export class BlockSelection {
     // 真边界：停原地，不建块、不回标题、不选中——方向键只走到已存在的目标
     if (!next) return 'stop'
     const reachable = this.caretReachable(next)
+    const loc = locate(this.ed.doc, next)
+    const forcedOffset = loc ? verticalCaretOffset(loc.block) : null
     const handOff = fromIsland || wasSelected
+    // 分割线只有一个可写位（说明末尾）：两个方向、光标/选区交回都落这里，不走原生也不能按方向分首尾
+    if (forcedOffset !== null && this.caretSlotReady(next)) {
+      if (handOff) {
+        this.blockSel = null
+        this.paintBlockSel()
+        this.ed.events.selChange?.()
+      }
+      this.ed.placeCaret(next, forcedOffset)
+      return 'moved'
+    }
     // 相邻行只是普通正文：浏览器的行盒移动比现算的落点更准（折行、行内原子都归它）
     if (!handOff && reachable) return 'native'
     if (handOff && reachable) {
-      const loc = locate(this.ed.doc, next)
       this.blockSel = null
       this.paintBlockSel()
       this.ed.events.selChange?.()
