@@ -2475,44 +2475,102 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
   return `${win.platform}：整窗/内容区 ${win.frame.height}/${win.content.height}；顶栏 ${dom.height}px，第一颗按钮 x=${dom.firstX}`
 })
 
-/* ═══════════════════════════════════════════════════ E18b 原生控件条颜色跟随顶栏 token */
+/* ═══════════════════════════════════════════════════ E18b 原生控件条颜色与原生菜单主题跟随档位 */
 
-await check('E18b 原生控件条颜色跟随顶栏 token：换档后 preload 回送解析后的表面色与图标色', async () => {
-  const { app, page } = await launch('window-chrome-colors')
+await check('E18b 原生控件条颜色回送且原生菜单主题跟随档位：换档后主进程 nativeTheme.themeSource 同步、重开首帧仍同步', async () => {
+  const { app, page, dir } = await launch('window-chrome-colors')
   await app.evaluate(({ ipcMain }) => {
     globalThis.__chromeColors = []
     ipcMain.on('qua:window-chrome', (_e, payload) => globalThis.__chromeColors.push(payload))
   })
 
-  const expected = await page.evaluate(async () => {
-    const body = document.body
-    const next = body.dataset.theme === 'dark' ? 'light' : 'dark'
-    body.dataset.theme = next
-    await new Promise((r) => setTimeout(r, 50))
-    const topbar = document.getElementById('topbar')
-    return {
-      color: getComputedStyle(body).backgroundColor,
-      symbolColor: getComputedStyle(topbar ?? body).color,
-    }
-  })
-  const seen = await app.evaluate(async (_modules, want) => {
-    const match = (all) => all.some((c) => c?.color === want.color && c?.symbolColor === want.symbolColor)
-    const t0 = Date.now()
-    while (Date.now() - t0 < 2000) {
-      const all = globalThis.__chromeColors ?? []
-      if (match(all)) return { ok: true, all }
-      await new Promise((r) => setTimeout(r, 50))
-    }
-    const all = globalThis.__chromeColors ?? []
-    return { ok: match(all), all }
-  }, expected)
+  const waitThemeSource = (mode) =>
+    app.evaluate(async ({ nativeTheme }, want) => {
+      const t0 = Date.now()
+      while (Date.now() - t0 < 2000) {
+        if (nativeTheme.themeSource === want) return { ok: true, value: nativeTheme.themeSource }
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      return { ok: false, value: nativeTheme.themeSource }
+    }, mode)
 
-  await app.close()
-  assert(
-    seen.ok,
-    `换档后应回送解析后的顶栏颜色：期望 ${JSON.stringify(expected)}，实收 ${JSON.stringify(seen.all)}`,
+  const initialTheme = await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)
+  assert(initialTheme === 'system', `默认档位 system 下 nativeTheme.themeSource 应为 system：实际 ${initialTheme}`)
+
+  const seenModes = []
+  for (const mode of ['light', 'system', 'dark']) {
+    await page.evaluate((m) => window.__qua.setTheme(m), mode)
+    await page.waitForFunction(
+      (m) => document.body.dataset.theme === m && document.body.dataset.themeMode === m,
+      mode,
+      { timeout: 5000 },
+    )
+    const synced = await waitThemeSource(mode)
+    assert(synced.ok, `换到 ${mode} 档后主进程 nativeTheme.themeSource 应为 ${mode}：实际 ${synced.value}`)
+
+    // 等一拍渲染：system 档的颜色由 prefers-color-scheme 联动，取期望值前先让它落定
+    await page.waitForTimeout(80)
+    const expected = await page.evaluate(() => {
+      const body = document.body
+      const topbar = document.getElementById('topbar')
+      return {
+        color: getComputedStyle(body).backgroundColor,
+        symbolColor: getComputedStyle(topbar ?? body).color,
+        theme: body.dataset.theme,
+      }
+    })
+    const seen = await app.evaluate(async (_modules, want) => {
+      const match = (all) =>
+        all.some((c) => c?.color === want.color && c?.symbolColor === want.symbolColor && c?.theme === want.theme)
+      const t0 = Date.now()
+      while (Date.now() - t0 < 2000) {
+        const all = globalThis.__chromeColors ?? []
+        if (match(all)) return { ok: true, all }
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      const all = globalThis.__chromeColors ?? []
+      return { ok: match(all), all }
+    }, expected)
+    assert(
+      seen.ok,
+      `换到 ${mode} 档后应回送解析后的顶栏颜色与档位：期望 ${JSON.stringify(expected)}，实收 ${JSON.stringify(seen.all)}`,
+    )
+    seenModes.push(`${mode}(${expected.color})`)
+  }
+
+  // 初始加载：暗色档已落设备偏好时，重开窗口后 preload 首次发送就要把主进程同步成 dark
+  await page.waitForFunction(
+    () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem('qua.device') ?? 'null')
+        return saved?.data?.prefs?.theme === 'dark'
+      } catch {
+        return false
+      }
+    },
+    null,
+    { timeout: 3000 },
   )
-  return `${expected.color} / ${expected.symbolColor} 已回送主进程`
+  await app.close()
+
+  const relaunched = await launch('window-chrome-colors-reload', { userData: dir })
+  const syncedOnBoot = await relaunched.app.evaluate(async ({ nativeTheme }) => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < 3000) {
+      if (nativeTheme.themeSource === 'dark') return { ok: true, value: nativeTheme.themeSource }
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    return { ok: false, value: nativeTheme.themeSource }
+  })
+  const bootTheme = await relaunched.page.evaluate(() => document.body.dataset.theme)
+  await relaunched.app.close()
+
+  assert(bootTheme === 'dark', `重开后应恢复保存的暗色档：body[data-theme]=${bootTheme}`)
+  assert(
+    syncedOnBoot.ok,
+    `重开后首帧应把 nativeTheme.themeSource 同步为保存的档位 dark：实际 ${syncedOnBoot.value}`,
+  )
+  return `${seenModes.join(' → ')}；重开首帧恢复 dark；颜色与档位均已回送主进程`
 })
 
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */

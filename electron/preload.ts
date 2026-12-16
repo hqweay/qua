@@ -22,6 +22,7 @@
  * ⇒ 这里所有方法都**不带库 id 参数**。
  */
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { chromePayloadKey, parseChromeTheme } from './window-chrome.ts'
 
 /** 页面侧能看到的通道面（方法都是普通函数 ⇒ `contextBridge` 能搬） */
 export interface KernelLink {
@@ -354,24 +355,29 @@ const qua = {
   },
 }
 
-/* ------------------------------------------------------------ 原生控件条 */
+/* ------------------------------------------------------------ 原生控件条与原生菜单主题 */
 
 /**
  * Windows/Linux 的窗口控件条由系统绘制。不显式给它颜色，右边缘就会出现一条
  * 系统灰，与网页顶栏不是同一张纸。这里从 body / #topbar 现读解析后的 token 色，
  * 换主题时 MutationObserver 会再送一次；颜色只走 IPC，不暴露给页面。
+ *
+ * 同一份载荷顺带送主题档位：原生菜单（含正文选区右键菜单）由 Electron/系统按
+ * `nativeTheme` 选亮暗，主进程靠档位把菜单切到与页面同一档。
  */
-let lastChromeColors = ''
+let lastChromeKey = ''
 function sendChromeColors(): void {
   const body = document.body
   if (!body) return
   const topbar = document.getElementById('topbar')
   const color = getComputedStyle(body).backgroundColor
   const symbolColor = getComputedStyle(topbar ?? body).color
-  const key = `${color}|${symbolColor}`
-  if (!color || !symbolColor || key === lastChromeColors) return
-  lastChromeColors = key
-  ipcRenderer.send('qua:window-chrome', { color, symbolColor })
+  if (!color || !symbolColor) return
+  const theme = parseChromeTheme(body.dataset.theme ?? body.dataset.themeMode)
+  const key = chromePayloadKey(color, symbolColor, theme)
+  if (key === lastChromeKey) return
+  lastChromeKey = key
+  ipcRenderer.send('qua:window-chrome', theme ? { color, symbolColor, theme } : { color, symbolColor })
 }
 function watchChromeColors(): void {
   sendChromeColors()

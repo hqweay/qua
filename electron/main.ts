@@ -29,6 +29,7 @@ import {
 import { createHttpTransports } from './net/transport.ts'
 import { fetchLinkTitle } from './link-title.ts'
 import { textMenuTemplate } from './context-menu.ts'
+import { parseChromeTheme } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
 import { randomUUID } from 'node:crypto'
@@ -338,10 +339,16 @@ ipcMain.on('kb:locale/set', (_e, locale: unknown) => {
 /**
  * 顶栏 token 回送给原生控件条。不设 `color` / `symbolColor` 时，Windows 会在右边缘
  * 画一条自己的灰带，把网页顶栏割成两截；颜色在网页侧现读，壳里不另存调色板。
+ *
+ * 同一份载荷还带主题档位，同步到 `nativeTheme.themeSource`：Windows/Linux 上
+ * Electron 画的原生菜单（正文选区右键菜单等）按它选亮暗，不同步会与应用暗色主题分叉。
+ * 档位是原样的 `system`／`light`／`dark`，所以 `system` 仍跟随系统外观。
  */
 ipcMain.on('qua:window-chrome', (e, payload: unknown) => {
   if (!payload || typeof payload !== 'object') return
-  const { color, symbolColor } = payload as { color?: unknown; symbolColor?: unknown }
+  const { color, symbolColor, theme } = payload as { color?: unknown; symbolColor?: unknown; theme?: unknown }
+  const themeSource = parseChromeTheme(theme)
+  if (themeSource) nativeTheme.themeSource = themeSource
   const cssColor = /^(?:#[\da-f]{3,8}|rgba?\([^)]*\))$/i
   if (typeof color !== 'string' || typeof symbolColor !== 'string') return
   if (!cssColor.test(color) || !cssColor.test(symbolColor)) return
