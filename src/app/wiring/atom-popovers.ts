@@ -16,6 +16,8 @@ import {
   hasTag,
   openActionOf,
   blockLabel,
+  refKindOf,
+  refRunKind,
   tagIdsOf,
   trashOf,
   REF_MARKER,
@@ -461,13 +463,15 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       const isMention = run.flavor === '#'
       const targetBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
       const date = run.date
-      /** 目标是一条实例记录（带归属）⇒ 它的字段可以在这张卡里就地改 */
-      const isObj = targetBlock !== undefined && tagIdsOf(targetBlock).length > 0
+      /** 这一枚引用屏幕上的种类：普通引用 / 行内标签 / 行内实例（带标签目标的普通引用仍是 page） */
+      const refKind = refRunKind(run, targetBlock ? { kind: refKindOf(targetBlock) } : undefined)
+      const isObj = refKind === 'obj'
+      const isPageRef = refKind === 'page'
       /**
        * 改名是「这一枚显示成什么」，不是形态变换 ⇒ 提到第一层，与外链的「编辑链接…」同档。
        * 实例的第二层是字段卡、提及的名字只读，都不在这一行。
        */
-      if (!isMention && !isObj && writable) {
+      if (isPageRef && writable) {
         rows.push({ id: ATOM_ROW_EDIT_ANCHOR, label: t('ui.atomMenu.editAnchor'), icon: 'lucide:pencil' })
       }
       if (target) {
@@ -523,7 +527,6 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       if (isMention && writable && target) {
         rows.push({ id: ATOM_ROW_MENTION_TO_REF, label: t('ui.atomMenu.mentionToRef'), icon: 'lucide:link' })
       }
-      const isPageRef = !isMention && !isObj
       if (isPageRef && writable) {
         /**
          * **替换为…**：改的是**这一处**的形态（embed／文本／显示名／文本+标记／恢复），

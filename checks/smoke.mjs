@@ -18849,6 +18849,118 @@ await check('T145k 行内 # 提及：菜单不给改名，只给转引用；转�
   return `# 提及菜单只读 → 转引用 → 同一个预填改名面直接改名，目标 id 不变`
 })
 
+await check('T145l 带标签目标的普通行内引用：右键仍给「修改显示名…」并进详情浮层锚文本；# 实例仍不出现', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const hostId = window.__qua.blocks()[0].id
+    const targetId = ed.insert.insertBlockAfter(hostId, '带标签目标')
+    window.__qua.focusBlock(hostId, 0)
+    const runId = ed.insert.insertRef({ to: targetId, label: '带标签目标' })
+    return { hostId, targetId, runId }
+  })
+  assert(setup.runId, `前置：普通引用没插进去：${JSON.stringify(setup)}`)
+
+  // 给目标块挂上标签：目标身份变 obj（带归属），但这一枚仍是普通引用（不写 flavor）
+  await page.evaluate(
+    (targetId) => window.__qua.invoke('core.tags/add', { blockId: targetId, name: '带标签目标探针' }),
+    setup.targetId,
+  )
+  await page.waitForTimeout(200)
+  const tagged = await page.evaluate(
+    ({ hostId, targetId, runId }) => {
+      const ed = window.__qua.__editor
+      const target = ed.store.find(targetId)
+      const run = ed.store.find(hostId)?.content.find((r) => r.id === runId)
+      const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+      return {
+        tags: target?.props?._tags ?? [],
+        flavor: run?.flavor ?? null,
+        atomKind: el?.dataset.atomKind ?? '',
+      }
+    },
+    setup,
+  )
+  assert(tagged.tags.length > 0, `前置：目标应带上标签：${JSON.stringify(tagged)}`)
+  assert(tagged.flavor === null && tagged.atomKind === 'page', `前置：普通引用仍是页引用（不是 # 提及）：${JSON.stringify(tagged)}`)
+
+  const openMenu = async (runId) => {
+    await page.evaluate((rid) => {
+      document
+        .querySelector(`#editor [data-atom-id="${rid}"]`)
+        ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+    }, runId)
+    await page.waitForTimeout(180)
+    return page.evaluate(() => ({
+      title: document.querySelector('.layer .layer-head')?.textContent ?? '',
+      rows: [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''),
+    }))
+  }
+
+  const refMenu = await openMenu(setup.runId)
+  assert(refMenu.title === '行内原子', `右键普通引用应开行内原子菜单：${JSON.stringify(refMenu)}`)
+  assert(refMenu.rows.includes('修改显示名…'), `带标签目标的普通引用仍应有改名入口：${JSON.stringify(refMenu.rows)}`)
+  assert(
+    refMenu.rows.includes('查看详情') && !refMenu.rows.includes('配置属性…'),
+    `普通引用仍走详情浮层，不冒充实例字段卡：${JSON.stringify(refMenu.rows)}`,
+  )
+  assert(refMenu.rows.includes('替换为…'), `普通引用的结构变换仍在：${JSON.stringify(refMenu.rows)}`)
+
+  // 「修改显示名…」⇒ 详情浮层里的锚文本输入框（不是实例字段卡），预填现名并全选聚焦
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')]
+      .find((el) => el.textContent?.includes('修改显示名…'))
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(220)
+  const picker = await page.evaluate(() => {
+    const input = document.querySelector('.popover [data-anchor-input]')
+    return {
+      input: input instanceof HTMLInputElement,
+      value: input?.value ?? '',
+      focused: document.activeElement === input,
+      selected: input instanceof HTMLInputElement && input.selectionStart === 0 && input.selectionEnd === input.value.length,
+      fieldsCard: document.querySelector('.popover [data-obj-fields-of]') !== null,
+    }
+  })
+  assert(picker.input && !picker.fieldsCard, `改名应打开详情浮层的锚文本输入框（不是字段卡）：${JSON.stringify(picker)}`)
+  assert(picker.value.length > 0 && picker.focused && picker.selected, `锚文本应预填现名并全选聚焦：${JSON.stringify(picker)}`)
+  await page.locator('.popover [data-anchor-input]').fill('带标签也能改名')
+  await page.locator('.popover [data-anchor-input]').press('Enter')
+  await page.waitForTimeout(180)
+  assert((await page.locator('.popover').count()) === 0, '改名提交后应关面')
+  const after = await page.evaluate(
+    ({ hostId, runId }) => ({
+      anchor: window.__qua.__editor.store.find(hostId)?.content.find((r) => r.id === runId)?.anchor,
+      dom: document.querySelector(`#editor [data-atom-id="${runId}"]`)?.textContent ?? '',
+    }),
+    setup,
+  )
+  assert(after.anchor === '带标签也能改名' && after.dom.includes('带标签也能改名'), `改名应写回同一枚引用：${JSON.stringify(after)}`)
+
+  // 反例：同一目标上的 # 提及是行内实例（obj）⇒ 仍不出现改名入口，第二层是字段卡
+  const mention = await page.evaluate(
+    ({ hostId, targetId }) => {
+      const ed = window.__qua.__editor
+      window.__qua.focusBlock(hostId, 0)
+      const runId = ed.insert.insertRef({ to: targetId, label: '实例提及', flavor: '#' })
+      const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+      return { hostId, runId, atomKind: el?.dataset.atomKind ?? '' }
+    },
+    setup,
+  )
+  await page.waitForTimeout(150)
+  assert(mention.runId && mention.atomKind === 'obj', `前置：# 提及应画成行内实例：${JSON.stringify(mention)}`)
+  const mentionMenu = await openMenu(mention.runId)
+  assert(!mentionMenu.rows.includes('修改显示名…'), `行内实例不开放自定义锚文本：${JSON.stringify(mentionMenu.rows)}`)
+  assert(mentionMenu.rows.includes('配置属性…'), `行内实例第二层仍是字段卡入口：${JSON.stringify(mentionMenu.rows)}`)
+
+  await ctx.close()
+  return `带标签目标的普通引用仍可右键「修改显示名…」并在详情浮层提交；同目标的 # 实例仍无改名入口（走配置属性）`
+})
+
 await check('T145c 行内原子转文本：引用/行内标签/外链都能取消对象身份；外链可改文字与地址', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
