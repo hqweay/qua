@@ -462,6 +462,11 @@ export interface App {
    */
   fetchLinkTitle(runId: string): boolean
   /**
+   * **粘贴纯文本 URL 后自动取网页标题**（静默版）：与 `fetchLinkTitle` 共用目标校验与
+   * `set-link` 写回；失败/非桌面宿主静默保留原样 URL，不弹错、不阻塞粘贴。
+   */
+  autoFetchLinkTitle(runId: string): boolean
+  /**
    * **打开插入外链的输入框**（`core.editor/insert-link` 不带 `url` 时的那条路）。
    *
    * 与「选图片」同一条理由：这一步要向用户**要一句话**（URL 与显示名），

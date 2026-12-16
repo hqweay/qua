@@ -15,6 +15,7 @@ import {
   bareExternalUrl,
   checkExternalUrl,
   externalUrlSpans,
+  linkDisplayIsUrl,
   rejectText,
   schemeLabelOf,
 } from '../src/core/relations/link.ts'
@@ -104,4 +105,12 @@ test('⑤ 句中 URL 扫描：边界、协议白名单与规范化都来自同�
   assert.equal(spans[1]!.end, '看 https://Example.com/a?x=1。还有 http://b.c/x'.length)
   assert.deepEqual(externalUrlSpans('没有网址'), [])
   assert.deepEqual(externalUrlSpans('mailto:a@b.c file:///etc/passwd'), [])
+})
+
+test('⑥ 链接显示文字判据：规范化后同一地址才算「仍是 URL」，作者文字不算', () => {
+  assert.equal(linkDisplayIsUrl('https://example.com/', 'https://example.com'), true)
+  assert.equal(linkDisplayIsUrl('https://example.com/a?x=1', 'HTTPS://Example.com/a?x=1'), true)
+  assert.equal(linkDisplayIsUrl('https://example.com/a', 'Example Domain'), false)
+  assert.equal(linkDisplayIsUrl('https://example.com/a', 'https://example.com/b'), false)
+  assert.equal(linkDisplayIsUrl('https://example.com/a', 'javascript:alert(1)'), false)
 })

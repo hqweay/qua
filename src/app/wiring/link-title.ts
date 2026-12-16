@@ -1,9 +1,9 @@
 /**
- * 显式「获取标题」的装配流程：捕获目标 → 宿主取 `<title>` → 校验目标未变 → 走 `set-link`。
+ * 「获取标题」的装配流程：捕获目标 → 宿主取 `<title>` → 校验目标未变 → 走 `set-link`。
  *
- * 不是自动化，也是用户点一下才联网：网络在宿主，写入仍在既有命令路径上（一次撤销）。
- * 异步结果落地前必须重新确认「还是那一枚链接、地址和显示文字都没被用户动过」；
- * 否则一个晚到的响应会覆盖用户刚改的字。
+ * 显式菜单动作（默认）与纯文本粘贴 URL 后的自动取标题（`silent`）共用同一份时序与守卫：
+ * 网络在宿主，写入仍在既有命令路径上（一次撤销）；异步结果落地前必须重新确认
+ * 「还是那一枚链接、地址和显示文字都没被用户动过」，否则晚到的响应会覆盖用户刚改的字。
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
@@ -61,33 +61,41 @@ export interface LinkTitleDeps {
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
 
-export function createLinkTitleFetcher(deps: LinkTitleDeps): (runId: string) => boolean {
+export interface LinkTitleFetchOptions {
+  /** 粘贴纯文本 URL 后自动取标题：失败/不支持静默回退原 URL，成功也不弹提示 */
+  silent?: boolean
+}
+
+export function createLinkTitleFetcher(deps: LinkTitleDeps): (runId: string, opts?: LinkTitleFetchOptions) => boolean {
   const inFlight = new Set<string>()
-  return (runId: string): boolean => {
+  return (runId: string, opts?: LinkTitleFetchOptions): boolean => {
+    const say = (text: string, kind?: 'ok' | 'warn' | 'info'): void => {
+      if (!opts?.silent) deps.toast(text, kind)
+    }
     if (runId === '') return false
     const hit = deps.findRun(runId)
     if (!hit || hit.run.t !== 'link') {
-      deps.toast(t('ui.link.fetchTitleGone'), 'warn')
+      say(t('ui.link.fetchTitleGone'), 'warn')
       return false
     }
     const storedUrl = hit.run.url
     const chk = checkExternalUrl(storedUrl)
     if (!chk.ok) {
-      deps.toast(rejectText(chk), 'warn')
+      say(rejectText(chk), 'warn')
       return false
     }
     const fetchTitle = deps.fetchTitle
     if (!fetchTitle) {
-      deps.toast(t('ui.link.fetchTitleUnsupported'), 'warn')
+      say(t('ui.link.fetchTitleUnsupported'), 'warn')
       return false
     }
     if (inFlight.has(runId)) {
-      deps.toast(t('ui.link.fetchingTitle'), 'info')
+      say(t('ui.link.fetchingTitle'), 'info')
       return true
     }
     const before = hit.run.v
     inFlight.add(runId)
-    deps.toast(t('ui.link.fetchingTitle'), 'info')
+    say(t('ui.link.fetchingTitle'), 'info')
     void (async () => {
       try {
         let raw: unknown = null
@@ -98,30 +106,30 @@ export function createLinkTitleFetcher(deps: LinkTitleDeps): (runId: string) => 
         }
         const result = parseResult(raw)
         if (!result) {
-          deps.toast(t('ui.link.fetchTitleFailed'), 'warn')
+          say(t('ui.link.fetchTitleFailed'), 'warn')
           return
         }
         if (!result.ok) {
-          deps.toast(t(FAILURE_MSG[result.reason]), 'warn')
+          say(t(FAILURE_MSG[result.reason]), 'warn')
           return
         }
         const fresh = deps.findRun(runId)
         if (!fresh || fresh.run.t !== 'link') {
-          deps.toast(t('ui.link.fetchTitleGone'), 'warn')
+          say(t('ui.link.fetchTitleGone'), 'warn')
           return
         }
         if (fresh.run.url !== storedUrl || fresh.run.v !== before) {
-          deps.toast(t('ui.link.fetchTitleChanged'), 'warn')
+          say(t('ui.link.fetchTitleChanged'), 'warn')
           return
         }
         if (result.title === before) {
-          deps.toast(t('ui.link.fetchTitleSame'), 'info')
+          say(t('ui.link.fetchTitleSame'), 'info')
           return
         }
-        if (deps.setLinkTitle(runId, storedUrl, result.title)) deps.toast(t('ui.link.fetchTitleDone'), 'ok')
-        else deps.toast(t('ui.link.fetchTitleFailed'), 'warn')
+        if (deps.setLinkTitle(runId, storedUrl, result.title)) say(t('ui.link.fetchTitleDone'), 'ok')
+        else say(t('ui.link.fetchTitleFailed'), 'warn')
       } catch {
-        deps.toast(t('ui.link.fetchTitleFailed'), 'warn')
+        say(t('ui.link.fetchTitleFailed'), 'warn')
       } finally {
         inFlight.delete(runId)
       }
