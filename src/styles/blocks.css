@@ -858,10 +858,9 @@
   （与空块占位 `[data-caret] .tx[data-ph]::before { content:none }` 是同一条病）。
   `::after` 让光标站在占位字**前面**，读作一个输入框的占位。
 
-  ⚠️ 提示是生成的 chrome，不是正文：锚里住着零宽空的文本节点，`::after` 和它同处一个
-  inline 盒。锚本身不可选、选区透明——否则指针在提示上的命中/拖选会映射回锚文本
-  （Windows Chromium 实测首字像被选区高亮、还能被鼠标划选）。鼠标按下由事件层直接
-  落光标并挡掉原生选区；这里兜住键盘/跨块选区经过锚时的绘制。
+  ⚠️ 提示是生成的 chrome，不是正文：锚里的零宽空格与 `::after` 若同处一个 inline 整形
+  上下文，Windows 上会并进同一字素簇 ⇒ 选区/贴边光标被算到提示首字上（首字高亮、
+  还能被划选）。`::after` 自成 `inline-block` 把两者分开；锚与选区透明兜住跨块选择。
 */
 .blk[data-type='core/divider'] .tx-caret-anchor[data-divider-hint] {
   user-select: none;
@@ -872,6 +871,7 @@
 }
 .blk[data-type='core/divider'] .tx-caret-anchor[data-divider-hint]::after {
   content: none;
+  display: inline-block;
   color: var(--ui-text-tertiary);
   pointer-events: none;
 }

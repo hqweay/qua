@@ -52044,10 +52044,12 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
         dot: blk ? getComputedStyle(blk.querySelector('.marker'), '::before').opacity : null,
         hintAttr: a?.dataset.dividerHint ?? null,
         hintContent: a ? getComputedStyle(a, '::after').content : null,
+        hintDisplay: a ? getComputedStyle(a, '::after').display : null,
         hintUserSelect: a ? getComputedStyle(a).userSelect : null,
         hintPointer: a ? getComputedStyle(a, '::after').pointerEvents : null,
         hintSelBg: a ? getComputedStyle(a, '::selection').backgroundColor : null,
         hintBg: a ? getComputedStyle(a).backgroundColor : null,
+        txH: tx ? tx.getBoundingClientRect().height : null,
         lineBeforeBg: tx ? getComputedStyle(tx, '::before').backgroundColor : null,
         lineAfterBg: tx ? getComputedStyle(tx, '::after').backgroundColor : null,
         accent,
@@ -52067,11 +52069,13 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   assert(s.hintContent === 'none', `静止不显示提示（空线就是一条线）：${JSON.stringify(s)}`)
   assert(
     s.hintUserSelect === 'none' &&
+      s.hintDisplay === 'inline-block' &&
       s.hintPointer === 'none' &&
       s.hintSelBg === 'rgba(0, 0, 0, 0)',
-    `占位提示是不可选、选区透明、不接指针的生成内容（不是正文）：${JSON.stringify(s)}`,
+    `占位提示是独立 inline 块、不可选、选区透明、不接指针的生成内容（不是正文）：${JSON.stringify(s)}`,
   )
   const restLine = s.lineBeforeBg
+  const restTxH = s.txH
   assert(restLine && restLine !== s.accent && s.lineAfterBg === restLine, `静息两段线应是中性描边色而不是主题色：${JSON.stringify(s)}`)
 
   // 悬停：提示出现（不是常驻）
@@ -52080,6 +52084,7 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   s = await state()
   assert(s.hintAttr && s.hintAttr.length > 0, `悬停提示的文案要在数据里：${JSON.stringify(s)}`)
   assert(s.hintContent !== 'none' && s.hintContent !== '""', `悬停要显示提示：${JSON.stringify(s)}`)
+  assert(Math.abs(s.txH - restTxH) < 0.01, `悬停提示不改变行高：${JSON.stringify({ restTxH, txH: s.txH })}`)
 
   // 点线段（远离中段提示格）：点的是「线」这个对象 → 整块选中，不吸进中间备注格
   await page.mouse.click(box.x + box.width * 0.08, box.y + box.height / 2)
@@ -52098,6 +52103,50 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
     s.lineBeforeBg === s.accent && s.lineAfterBg === s.accent,
     `光标在场时两段线本身应亮主题色（边缘高亮，不另加整行外框）：${JSON.stringify(s)}`,
   )
+  assert(Math.abs(s.txH - restTxH) < 0.01, `聚焦提示格不改变行高：${JSON.stringify({ restTxH, txH: s.txH })}`)
+
+  // 提示与零宽锚必须分簇：选中锚文本的选区不得覆盖提示首字，offset 0/1 都落在提示前同一 x
+  const boundary = await page.evaluate((id) => {
+    const a = document.querySelector(`.blk[data-block-id="${id}"] .tx-caret-anchor[data-divider-hint]`)
+    if (!a || !a.firstChild) return null
+    const span = document.createRange()
+    span.setStart(a.firstChild, 0)
+    span.setEnd(a.firstChild, 1)
+    const at0 = document.createRange()
+    at0.setStart(a.firstChild, 0)
+    at0.collapse(true)
+    const at1 = document.createRange()
+    at1.setStart(a.firstChild, 1)
+    at1.collapse(true)
+    return {
+      selWidth: span.getBoundingClientRect().width,
+      x0: at0.getBoundingClientRect().x,
+      x1: at1.getBoundingClientRect().x,
+    }
+  }, made.id)
+  assert(boundary, '前置：空分割线光标锚在场')
+  assert(boundary.selWidth === 0, `选中光标锚不得覆盖提示首字（选区宽应为 0）：${JSON.stringify(boundary)}`)
+  assert(Math.abs(boundary.x0 - boundary.x1) < 0.5, `光标锚的 offset 0/1 都应在提示前（同一 x）：${JSON.stringify(boundary)}`)
+
+  // 键盘从提示前扩选：只能吃到零宽锚，选区矩形宽 0、不含提示字
+  await page.evaluate((id) => {
+    const a = document.querySelector(`.blk[data-block-id="${id}"] .tx-caret-anchor[data-divider-hint]`)
+    const r = document.createRange()
+    r.setStart(a.firstChild, 0)
+    r.collapse(true)
+    const sel = document.getSelection()
+    sel.removeAllRanges()
+    sel.addRange(r)
+  }, made.id)
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.waitForTimeout(120)
+  const keySel = await page.evaluate(() => {
+    const sel = document.getSelection()
+    if (!sel || sel.rangeCount === 0) return { text: '', width: 0 }
+    const b = sel.getRangeAt(0).getBoundingClientRect()
+    return { text: sel.toString().replace(/\u200B/g, ''), width: b.width }
+  })
+  assert(keySel.text === '' && keySel.width === 0, `键盘扩选不得选中占位提示或画出覆盖首字的选区：${JSON.stringify(keySel)}`)
 
   // 从占位提示上拖选：提示是 chrome，不该形成可见文字选区（否则首字像被选中/能被划选）
   const hintBox = await page.evaluate((id) => {
