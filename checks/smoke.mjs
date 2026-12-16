@@ -2083,6 +2083,141 @@ await check('T5e 行内资产：左键开 lightbox（点图不关、Esc 关）�
   return `lightbox ${lb.title}（${lb.sub}）；点图不关、Esc 关；⌥ 详情；缺失不开空 lightbox`
 })
 
+await check('T5e2 图片查看器：滚轮缩放、按钮缩放/旋转/重置、拖动平移、双击适应与重开复位', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => {
+    const p = window.__qua.pages().find((x) => x.title.includes('写作示范')) ?? window.__qua.pages()[1]
+    window.__qua.invoke('core.page/open', { pageId: p.id })
+  })
+  await page.waitForTimeout(400)
+  await page.locator('#editor .atom-image').first().click()
+  await page.waitForSelector('.lightbox-img[data-ready="1"]', { timeout: 3000 })
+  // 缩到能拖动种子小图（96×60）的尺寸：放大到上限后宽高才会超过舞台
+  await page.setViewportSize({ width: 600, height: 480 })
+  await page.waitForTimeout(100)
+
+  const read = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('.lightbox')
+      const img = el?.querySelector('.lightbox-img')
+      const stage = el?.querySelector('.lightbox-stage')
+      const s = stage?.getBoundingClientRect()
+      const r = img?.getBoundingClientRect()
+      return {
+        open: Boolean(el),
+        transform: img?.style.transform ?? '',
+        rotation: el?.dataset.rotation ?? '',
+        scale: Number(el?.dataset.scale ?? '0'),
+        status: el?.querySelector('.lightbox-status')?.textContent ?? '',
+        pannable: img?.dataset.pannable ?? '',
+        toolbar: Boolean(el?.querySelector('.lightbox-toolbar[role="toolbar"]')),
+        labels: Array.from(el?.querySelectorAll('.lightbox-btn') ?? [], (b) => b.getAttribute('aria-label') ?? ''),
+        stageFits: Boolean(
+          s &&
+            r &&
+            r.left >= s.left - 1 &&
+            r.right <= s.right + 1 &&
+            r.top >= s.top - 1 &&
+            r.bottom <= s.bottom + 1,
+        ),
+        box: s ? { x: s.left + s.width / 2, y: s.top + s.height / 2 } : null,
+      }
+    })
+
+  const s0 = await read()
+  assert(s0.open && s0.toolbar, `lightbox 应有工具条：${JSON.stringify(s0)}`)
+  assert(s0.labels.length === 6 && s0.labels.every(Boolean), `每个工具条按钮都要有可访问名字：${JSON.stringify(s0.labels)}`)
+  assert(s0.rotation === '0' && s0.scale === 1, `初始应适应窗口：${JSON.stringify(s0)}`)
+  assert(
+    s0.transform.includes('rotate(0deg)') && s0.transform.includes('scale(1)'),
+    `初始变换应是适应且不旋转：${s0.transform}`,
+  )
+  assert(s0.status.includes('%') && s0.status.includes('0°'), `状态应显示缩放与角度：${s0.status}`)
+
+  const imageBox = await page.locator('.lightbox-img').boundingBox()
+  assert(imageBox, '图片应有可见包围盒')
+  await page.mouse.move(imageBox.x + imageBox.width / 2, imageBox.y + imageBox.height / 2)
+  await page.mouse.wheel(0, -120)
+  await page.waitForFunction(() => Number(document.querySelector('.lightbox')?.dataset.scale ?? '0') > 1, null, {
+    timeout: 1000,
+  })
+  const s1 = await read()
+  assert(s1.open && s1.scale > 1, `滚轮应放大图片且不关闭遮罩：${JSON.stringify(s1)}`)
+
+  await page.locator('.lightbox-btn[data-action="zoom-in"]').click()
+  const s2 = await read()
+  assert(s2.open && s2.scale > s1.scale, `放大按钮应继续放大且不冒泡关闭：${JSON.stringify(s2)}`)
+
+  await page.locator('.lightbox-btn[data-action="rotate-right"]').click()
+  const s3 = await read()
+  assert(s3.open && s3.rotation === '90' && s3.transform.includes('rotate(90deg)'), `旋转按钮应转 90°：${JSON.stringify(s3)}`)
+  assert(s3.status.includes('90°'), `状态应显示 90°：${s3.status}`)
+
+  await page.keyboard.press('ArrowLeft')
+  const s4 = await read()
+  assert(s4.rotation === '0', `← 应向左转回 0°：${JSON.stringify(s4)}`)
+  await page.keyboard.press('r')
+  const s5 = await read()
+  assert(s5.rotation === '90', `R 应向右转 90°：${JSON.stringify(s5)}`)
+
+  await page.locator('.lightbox-btn[data-action="reset"]').click()
+  const s6 = await read()
+  assert(
+    s6.open && s6.rotation === '0' && s6.scale === 1 && s6.transform === 'translate(0px, 0px) rotate(0deg) scale(1)',
+    `重置应回到初始视图：${JSON.stringify(s6)}`,
+  )
+
+  await page.locator('.lightbox-btn[data-action="zoom-in"]').click()
+  const zoomedAgain = await read()
+  assert(zoomedAgain.scale > 1, `再次放大失败：${JSON.stringify(zoomedAgain)}`)
+  await page.locator('.lightbox-img').dblclick()
+  const s7 = await read()
+  assert(s7.open && s7.scale === 1, `双击应切换回适应（小图 1:1 即适应）：${JSON.stringify(s7)}`)
+
+  await page.keyboard.press('r')
+  const s8 = await read()
+  assert(s8.rotation === '90' && s8.stageFits, `90° 旋转后应仍整张在舞台内：${JSON.stringify(s8)}`)
+
+  await page.locator('.lightbox-btn[data-action="reset"]').click()
+  for (let i = 0; i < 9; i++) await page.locator('.lightbox-btn[data-action="zoom-in"]').click()
+  const s9 = await read()
+  assert(s9.pannable === '1' && s9.box, `放大超过舞台后应可拖动：${JSON.stringify(s9)}`)
+  await page.mouse.move(s9.box.x, s9.box.y)
+  await page.mouse.down()
+  await page.mouse.move(s9.box.x + 30, s9.box.y + 20, { steps: 4 })
+  await page.mouse.up()
+  const s10 = await read()
+  assert(s10.open && !s10.transform.includes('translate(0px, 0px)'), `按住拖动应平移图片：${s10.transform}`)
+
+  await page.locator('.lightbox-btn[data-action="rotate-right"]').click()
+  const s11 = await read()
+  assert(
+    s11.rotation === '90' && s11.transform.includes('translate(0px, 0px)'),
+    `旋转后平移应回到居中：${JSON.stringify(s11)}`,
+  )
+
+  await page.locator('.lightbox-btn[data-action="reset"]').click()
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.lightbox', { state: 'detached', timeout: 2000 })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.waitForTimeout(100)
+
+  await page.locator('#editor .atom-image').first().click()
+  await page.waitForSelector('.lightbox-img[data-ready="1"]', { timeout: 3000 })
+  const reopened = await read()
+  assert(
+    reopened.open &&
+      reopened.scale === 1 &&
+      reopened.rotation === '0' &&
+      reopened.transform === 'translate(0px, 0px) rotate(0deg) scale(1)',
+    `重复打开应重置视图状态：${JSON.stringify(reopened)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.lightbox', { state: 'detached', timeout: 2000 })
+  await ctx.close()
+  return '滚轮/按钮缩放 · R/←/→ 旋转 · 放大后拖动平移 · 双击适应 · 重置与重开复位'
+})
+
 await check('T5f 行内资产：粘贴图片 → 内容寻址入库 → 插在**捕获的落点**（不是当前光标）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
