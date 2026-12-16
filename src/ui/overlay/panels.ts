@@ -10,7 +10,7 @@
 import { blockLabel, isAssetRef, openActionOf, type Block, type CtxKeys, type FieldRow, type OpenAction } from '../../core/index.ts'
 import { COLOR_PROP, identityColorCss, isColorValue, prop } from '../../core/index.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
-import { resolveRef, anchorWriteOf } from '../../core/relations/ref.ts'
+import { resolveRef, anchorWriteOf, refRunKind } from '../../core/relations/ref.ts'
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
 import { markDescriptors, plainText } from '../../core/model/runs.ts'
 import { ALL_COMMANDS } from '../../core/commands/index.ts'
@@ -893,13 +893,15 @@ export function showAtomPopover(
       // 显示名与状态**现算**（`core/ref.ts`）：run 上的名字快照只是 fallback，
       // popover 上写旧名字等于给用户一份过期的真相。
       const view = resolveRef((id) => deps.findBlock(id), a)
+      const kind = refRunKind(a, view)
       /**
        * 实例经字段手柄／右键菜单打开的浮层 = **这条记录的字段卡**；标签类/普通引用仍走下面的详情。
        *
-       * 判据是**目标当前身份**（`view.kind`），不是 run 上存了什么：
+       * 判据是**这一枚 run 屏幕上的种类**（`flavor:'#'` ＋ 目标带归属才是实例），
+       * 不是目标块自己的 `view.kind`：普通引用指向带标签的块仍是普通引用，要能改锚文本。
        * 记录被改成别的东西之后，浮层自然换回详情，不留一个指向旧语义的编辑面。
        */
-      if (view.kind === 'obj' && target && fields) {
+      if (kind === 'obj' && target && fields) {
         renderObjFields(host, target, fields, view.label, a.id, deps.shortId, deps)
         return
       }
@@ -975,7 +977,7 @@ export function showAtomPopover(
       }
       const del = document.createElement('button')
       del.type = 'button'
-      del.textContent = view.kind === 'tag' ? t('ui.atom.removeInlineTag') : view.kind === 'obj' ? t('ui.atom.removeInlineInstance') : t('ui.atom.removeRef')
+      del.textContent = kind === 'tag' ? t('ui.atom.removeInlineTag') : kind === 'obj' ? t('ui.atom.removeInlineInstance') : t('ui.atom.removeRef')
       del.addEventListener('click', () => {
         deps.closePopover()
         deps.removeAtom(a.id)

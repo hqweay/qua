@@ -7,7 +7,7 @@
  * 两份契约各自集中一处才守得住；值控件的表格/卡片/选择器也直接吃这一族
  * （`view-table`／`view-cards`／`mark-picker`），不必先造一行。
  */
-import { assetRunVisibleText, identityColorCss, showsTargetName, type RefView } from '../../core/index.ts'
+import { assetRunVisibleText, identityColorCss, refRunKind, showsTargetName, type RefView } from '../../core/index.ts'
 import { isHexColor, type AssetRun, type MarkKind, type RunWithId } from '../../core/model/runs.ts'
 import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -62,16 +62,9 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
    *   · `tag`  —— 行内标签（指向标签类，`#名`，无底色）；
    *   · `obj`  —— 实例（指向一条记录，空心胶囊）；
    *   · `page` —— 普通引用（`[[名]]`）。
-   * 判据来自**目标的当前身份**（`RefView.kind`），不在 run 上存第二份。
+   * 判据来自 **run 的 flavor ＋ 目标当前身份**（`RefView.kind`），不在 run 上存第二份。
    */
-  const kind =
-    r.t === 'ref'
-      ? r.flavor === '#'
-        ? view?.kind === 'obj'
-          ? 'obj'
-          : 'tag'
-        : 'page'
-      : r.t
+  const kind = r.t === 'ref' ? refRunKind(r, view) : r.t
   const el = document.createElement('span')
   el.className = `atom atom-${kind}`
   if (view?.state === 'dangling') el.classList.add('dangling')

@@ -273,7 +273,7 @@ export function assetRunVisibleText(r: Pick<AssetRun, 'label'>, asset?: AssetVie
  */
 export function refRunVisibleText(r: RefRun, view: RefView): string {
   const label = view.label
-  const kind = r.flavor === '#' ? (view.kind === 'obj' ? 'obj' : 'tag') : 'page'
+  const kind = refRunKind(r, view)
   if (kind === 'tag') return `#${label}`
   if (kind === 'obj') return label
   return showsTargetName(r, view) ? `[[${label}]]` : label
@@ -628,12 +628,29 @@ export function resolveRef(
  * 判据与「它是不是标签」「它有没有归属」是同一份模型读法——不在渲染层另认一遍。
  * `props._tags` 非空的块就是一条实例记录（记录不是新种类，见 `core/obj.ts`）。
  * ⚠️ 判据**只看归属**，不看露面、不看正文、不看身份：一个页只要打了块标签，
- *    它同时也是那个标签的一条实例，所以引用它时会画成实例。这是口径，不是漏判。
+ *    它同时也是那个标签的一条实例，所以 `#` 提及它时会画成实例（普通引用仍按页引用，见 `refRunKind`）。
+ *    这是口径，不是漏判。
  */
-function refKindOf(b: Block): 'tag' | 'obj' | 'page' {
+export function refKindOf(b: Block): 'tag' | 'obj' | 'page' {
   if (hasList(b, 'tag')) return 'tag'
   if (tagIdsOf(b).length > 0) return 'obj'
   return 'page'
+}
+
+/**
+ * 一枚引用 run **屏幕上呈现成哪一种**：`flavor:'#'` 才按目标身份分成
+ * 行内标签（`tag`）／行内实例（`obj`）；其余一律普通页/块引用（`page`）。
+ *
+ * ⚠️ 目标的 `kind === 'obj'`（带 `_tags` 的块）不等于「这一枚引用是实例」：
+ *    普通引用指向带标签的块仍是页引用——它要有改名、详情、替换为这些页引用入口；
+ *    只有 `#` 提及（行内实例）才走字段卡、不开放自定义锚文本。
+ */
+export function refRunKind(
+  run: { flavor?: '#' },
+  view?: { kind?: 'tag' | 'obj' | 'page' },
+): 'tag' | 'obj' | 'page' {
+  if (run.flavor !== '#') return 'page'
+  return view?.kind === 'obj' ? 'obj' : 'tag'
 }
 
 /**

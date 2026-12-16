@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { MATH_TYPE, setBlockType } from '../src/core/model/types.ts'
-import { renameAlias, blockLabel, blockSummary, summaryText, copyTextOf, resolveRef, resolveRefs, danglingView, anchorWriteOf, showsTargetName, canWriteRefAnchor } from '../src/core/index.ts'
+import { renameAlias, blockLabel, blockSummary, summaryText, copyTextOf, resolveRef, resolveRefs, danglingView, anchorWriteOf, showsTargetName, canWriteRefAnchor, refRunKind } from '../src/core/index.ts'
 import { displayTextOf } from '../src/core/identity/alias.ts'
 import { journalDateLabel } from '../src/core/identity/journal.ts'
 import { mathRunOf, textRuns, type RefRun, type Run } from '../src/core/model/runs.ts'
@@ -267,6 +267,31 @@ test('kind 只看归属：带 `_tags` 的页也算实例，标签类优先，其
   assert.equal(resolveRef(find, { to: 'r' }).kind, 'obj', '归属非空即实例（不看正文）')
   assert.equal(resolveRef(find, { to: 'm' }).kind, 'page', '没有归属 ⇒ 不是实例')
   assert.equal(resolveRef(find, { to: 'q' }).kind, 'page')
+})
+
+/**
+ * **这一枚 run 屏幕上的种类** ≠ 目标身份：普通引用指向带标签的块仍是普通页引用，
+ * 只有 `flavor:'#'` 的提及才按目标身份分成行内标签／行内实例。
+ */
+test('refRunKind：带标签目标的普通行内引用仍是 page；只有 # 提及才分 tag/obj', () => {
+  const forest: Block[] = [
+    b('t', '咖啡', { props: { _aliases: ['咖啡'], _lists: ['tag'] } }),
+    b('r', '一杯拿铁', { props: { _tags: ['t'] } }),
+  ]
+  const find = finder(forest)
+  const ordinaryObj = ref({ to: 'r' })
+  assert.equal(resolveRef(find, ordinaryObj).kind, 'obj', '目标身份仍是带归属的实例')
+  assert.equal(refRunKind(ordinaryObj, resolveRef(find, ordinaryObj)), 'page', '普通引用不因目标带标签变成实例')
+
+  const mentionObj = ref({ to: 'r', flavor: '#' })
+  assert.equal(refRunKind(mentionObj, resolveRef(find, mentionObj)), 'obj', '# 提及指向带归属记录才是行内实例')
+
+  const mentionTag = ref({ to: 't', flavor: '#' })
+  assert.equal(refRunKind(mentionTag, resolveRef(find, mentionTag)), 'tag', '# 提及指向标签类仍是行内标签')
+
+  const ordinaryTag = ref({ to: 't' })
+  assert.equal(refRunKind(ordinaryTag, resolveRef(find, ordinaryTag)), 'page', '普通引用指向标签类也按页引用')
+  assert.equal(refRunKind(ordinaryObj), 'page', '没有 view 时普通引用仍按 page，不兜成 tag')
 })
 
 /**
