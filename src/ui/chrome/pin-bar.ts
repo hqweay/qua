@@ -372,6 +372,7 @@ export function renderPinGroup(
     el.dataset.pinId = item.id
     el.dataset.tip = item.title
     el.setAttribute('aria-label', item.title)
+    el.draggable = true
     const iconEl = document.createElement('span')
     iconEl.className = 'pin-btn-icon'
     renderIcon(iconEl, item.missing ? 'lucide:circle-help' : item.icon, 'circle-help', 'sm')
@@ -381,6 +382,13 @@ export function renderPinGroup(
     el.addEventListener('click', (e) => {
       e.stopPropagation()
       onPick(item.id)
+    })
+    el.addEventListener('dragstart', (e) => {
+      el.dataset.dragging = '1'
+      setDragPin(e.dataTransfer, item.id)
+    })
+    el.addEventListener('dragend', () => {
+      delete el.dataset.dragging
     })
     grid.appendChild(el)
   }

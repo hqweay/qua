@@ -25,18 +25,27 @@ import {
   findByAlias,
   isCardCollapsed,
   isLeafEntry,
+  isMovableBarLeaf,
+  locateBarEntry,
   openActionOf,
   parseCardInstanceId,
   pinDefaultFor,
+  pinSlotInsertIndex,
+  planPinToSlot,
   plainText,
   pruneEphemeralWindows,
+  takeBarEntryFromBar,
   uuidv7Hex,
+  type BarAlign,
+  type BarEntryLists,
+  type BarEntryLocation,
   type DerivedCardId,
   type Block,
   type DockEntry,
   type DockTab,
   type OpenAction,
   type OpenOpts,
+  type PinSlotAt,
   type UtilityFaceId,
   type WindowEntryAction,
 } from '../../core/index.ts'
@@ -1248,10 +1257,81 @@ export function setupDocks(deps: DocksDeps) {
         true,
       )
       bindCardStack(slot.stack, side)
+      bindPinDrop(slot, side)
     }
     // 拖进来＝钉住（pin 缺省常驻）；Shift+点／命令打开＝看一眼（不 pin，重启即清）
     bindWindowDrop(left.root, (id) => deps.kb.get(id) !== undefined, (id) => openWindow('left', id, 'drop'))
     bindWindowDrop(right.root, (id) => deps.kb.get(id) !== undefined, (id) => openWindow('right', id, 'drop'))
+  }
+
+  function markPinDefault(side: 'left' | 'right', stack: HTMLElement): void {
+    const cards = cardsOf(side)
+    const index = pinSlotInsertIndex(cards, null)
+    const neighbor = index > 0 ? cards[index - 1] : cards[index]
+    if (!neighbor) {
+      stack.dataset.dropEnd = '1'
+      return
+    }
+    const el = stack.querySelector<HTMLElement>(`:scope > [data-card-id="${CSS.escape(dockKey(neighbor))}"]`)
+    if (!el) {
+      stack.dataset.dropEnd = '1'
+      return
+    }
+    el.dataset[index > 0 ? 'dropAfter' : 'dropBefore'] = '1'
+  }
+
+  function markPinOnStack(slot: DockSlotEls, side: 'left' | 'right', e: DragEvent): void {
+    clearCardDropMarks()
+    slot.root.dataset.dropPin = '1'
+    const at = cardDrop(e, slot.stack)
+    if (at.targetId) {
+      const el = slot.stack.querySelector<HTMLElement>(`:scope > [data-card-id="${CSS.escape(at.targetId)}"]`)
+      if (el) {
+        el.dataset[at.place === 'before' ? 'dropBefore' : 'dropAfter'] = '1'
+        return
+      }
+    }
+    markPinDefault(side, slot.stack)
+  }
+
+  function markPinDefaultOnSlot(slot: DockSlotEls, side: 'left' | 'right'): void {
+    clearCardDropMarks()
+    slot.root.dataset.dropPin = '1'
+    markPinDefault(side, slot.stack)
+  }
+
+  function bindPinDrop(slot: DockSlotEls, side: 'left' | 'right'): void {
+    const accept = (id: string): boolean => isMovableBarLeaf(barLists(), id)
+    const hint = (): string => t(side === 'left' ? 'ui.pin.moveLeft' : 'ui.pin.moveRight')
+    bindDropTarget(slot.stack, {
+      kind: 'pin',
+      effect: 'move',
+      targetId: () => null,
+      accept,
+      hint,
+      mark: (_id, e) => markPinOnStack(slot, side, e),
+      unmark: clearCardDropMarks,
+      onDrop: (id, _target, e) => {
+        const at = cardDrop(e, slot.stack)
+        clearCardDropMarks()
+        deps.layers.closePopover()
+        moveBarEntryToSlot(id, side, at)
+      },
+    })
+    bindDropTarget(slot.root, {
+      kind: 'pin',
+      effect: 'move',
+      targetId: () => null,
+      accept,
+      hint,
+      mark: () => markPinDefaultOnSlot(slot, side),
+      unmark: clearCardDropMarks,
+      onDrop: (id) => {
+        clearCardDropMarks()
+        deps.layers.closePopover()
+        moveBarEntryToSlot(id, side, null)
+      },
+    })
   }
 
   /**
@@ -1341,10 +1421,12 @@ export function setupDocks(deps: DocksDeps) {
     })
   }
 
-  /** 落点标记要跨两层容器清（槽直系 ＋ 盘 body ＋ 盘头的「收进去」） */
+  /** 落点标记要跨两层容器清（槽直系 ＋ 盘 body ＋ 盘头的「收进去」）；槽根整槽描边一并收 */
   function clearCardDropMarks(): void {
     for (const side of ['left', 'right'] as const) {
-      const stack = deps.getSlots()[side].stack
+      const slot = deps.getSlots()[side]
+      const stack = slot.stack
+      delete slot.root.dataset.dropPin
       delete stack.dataset.dropEnd
       for (const el of Array.from(stack.querySelectorAll<HTMLElement>(':scope > .dock-card, :scope > .dock-tile'))) {
         delete el.dataset.dropBefore
@@ -1691,16 +1773,7 @@ export function setupDocks(deps: DocksDeps) {
 
   /* ------------------------------------------------------------ 顶栏入口条 */
 
-  type BarLists = { left: DockEntry[]; right: DockEntry[] }
-  type BarAlign = 'left' | 'right'
-  type BarLocation = {
-    list: DockEntry[]
-    index: number
-    tray: Extract<DockEntry, { kind: 'tray' }> | null
-    align: BarAlign
-  }
-
-  function barLists(): BarLists {
+  function barLists(): BarEntryLists {
     const dock = deps.prefs().dock
     const raw = dock.topbar as unknown
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -1727,25 +1800,12 @@ export function setupDocks(deps: DocksDeps) {
     return null
   }
 
-  function locateBar(id: string): BarLocation | null {
-    const bar = barLists()
-    for (const align of ['left', 'right'] as const) {
-      const list = bar[align]
-      for (let i = 0; i < list.length; i++) {
-        const e = list[i]!
-        if (dockKey(e) === id) return { list, index: i, tray: null, align }
-        if (e.kind === 'tray') {
-          const j = e.cards.findIndex((c) => dockKey(c) === id)
-          if (j >= 0) return { list: e.cards, index: j, tray: e, align }
-        }
-      }
-    }
-    return null
+  function locateBar(id: string): BarEntryLocation | null {
+    return locateBarEntry(barLists(), id)
   }
 
   function findInBar(key: string): boolean {
-    const bar = barLists()
-    return findDock(bar.left, key) !== null || findDock(bar.right, key) !== null
+    return locateBarEntry(barLists(), key) !== null
   }
 
   function pinItemOf(entry: DockEntry, align: BarAlign): PinBarItem | null {
@@ -1809,15 +1869,7 @@ export function setupDocks(deps: DocksDeps) {
 
   /** 从入口条摘一枚条目（顶层或组内）；组空了连组一起摘 */
   function takeBarEntry(id: string): DockEntry | null {
-    const loc = locateBar(id)
-    if (!loc) return null
-    const [entry] = loc.list.splice(loc.index, 1)
-    if (loc.tray && loc.tray.cards.length === 0) {
-      const outer = outerListOf(loc.tray)
-      const at = outer?.indexOf(loc.tray) ?? -1
-      if (outer && at >= 0) outer.splice(at, 1)
-    }
-    return entry ?? null
+    return takeBarEntryFromBar(barLists(), id)
   }
 
   function insertIntoBar(entry: DockEntry, spot?: PinDropSpot): boolean {
@@ -1942,19 +1994,16 @@ export function setupDocks(deps: DocksDeps) {
     commitBar()
   }
 
-  function moveBarEntryToSlot(id: string, side: 'left' | 'right'): void {
-    const loc = locateBar(id)
-    if (!loc) return
-    const entry = loc.list[loc.index]!
-    if (!isLeafEntry(entry)) return
+  function moveBarEntryToSlot(id: string, side: 'left' | 'right', at: PinSlotAt | null = null): void {
     const tab = tabOf(side)
-    if (findDock(tab.cards, id)) {
+    const plan = planPinToSlot(barLists(), tab.cards, id, at)
+    if (plan.kind === 'missing' || plan.kind === 'not-leaf') return
+    if (plan.kind === 'duplicate') {
       deps.toast(t('ui.pin.alreadyInSlot'), 'info')
       return
     }
     takeBarEntry(id)
-    const lastTile = tab.cards.reduce((at, card, i) => (card.kind === 'cmd' || card.kind === 'shortcut' ? i : at), -1)
-    tab.cards.splice(lastTile + 1, 0, entry)
+    tab.cards.splice(plan.index, 0, plan.entry)
     if (!deps.slotOpen(side)) {
       deps.prefs().dock[side].open = true
       deps.noteSlotChanged(side)
