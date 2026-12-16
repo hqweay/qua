@@ -9,6 +9,7 @@ import {
   blockIdsOf,
   flatten,
   hasBody,
+  isDividerBlock,
   locate,
   pathTo,
   plainLen,
@@ -458,6 +459,35 @@ export class BlockSelection {
     return true
   }
 
+  /**
+   * 从分割线纵向离开到相邻普通行时的落点：按当前光标的水平列落到目标行首/末视觉行。
+   * 量不到落点（目标为空或不在可命中点上）时退回该方向的行缘。
+   */
+  private caretOffsetLeavingDivider(id: string, dir: -1 | 1): number {
+    const loc = locate(this.ed.doc, id)
+    const fallback = dir > 0 ? 0 : loc ? plainLen(loc.block.content) : 0
+    const tx = this.ed.blockEl(id)?.querySelector<HTMLElement>(':scope > .tx')
+    const caret = this.ed.caretRect()
+    if (!tx || !caret) return fallback
+    const range = document.createRange()
+    range.selectNodeContents(tx)
+    const rects = [...range.getClientRects()].filter((r) => r.width > 0 || r.height > 0)
+    let box: DOMRect
+    if (rects.length > 0) {
+      const minTop = Math.min(...rects.map((r) => r.top))
+      const maxBottom = Math.max(...rects.map((r) => r.bottom))
+      box = (dir > 0 ? rects.find((r) => r.top === minTop) : rects.find((r) => r.bottom === maxBottom)) ?? rects[0]!
+    } else {
+      box = tx.getBoundingClientRect()
+    }
+    if (box.width === 0 && box.height === 0) return fallback
+    const minLeft = rects.length > 0 ? Math.min(...rects.map((r) => r.left)) : box.left
+    const maxRight = rects.length > 0 ? Math.max(...rects.map((r) => r.right)) : box.right
+    const x = Math.min(Math.max(caret.left, minLeft), maxRight)
+    const y = (box.top + box.bottom) / 2
+    return offsetAtPoint(tx, x, y) ?? fallback
+  }
+
   /** 折叠光标是否在目标块的首/末可见行；单行块末尾也算向上边界 */
   private caretOnEdge(id: string, dir: -1 | 1): boolean {
     const s = this.ed.readSel()
@@ -498,7 +528,9 @@ export class BlockSelection {
         if (s.aBlock !== s.hBlock || s.aOff !== s.hOff) return 'native'
         const loc = locate(this.ed.doc, s.aBlock)
         if (!loc) return 'native'
-        if (!this.caretOnEdge(s.aBlock, dir)) return 'native'
+        // 分割线对纵向键是单行标签：落点只有说明末尾那一格，没有块内行间导航，
+        // 也不把键交给浏览器在 flex/mark 盒之间穿行——直接在下一行落点。
+        if (!isDividerBlock(loc.block) && !this.caretOnEdge(s.aBlock, dir)) return 'native'
         /**
          * 边界一旦成立，这一键就归模型了：`loc` 所在行不能整块操作（日记日期／字段定义
          * 抬头这类只读投影）时，上下没有**可走的目标** ⇒ 停原地。回落给原生的话，
@@ -544,6 +576,16 @@ export class BlockSelection {
         this.ed.events.selChange?.()
       }
       this.ed.placeCaret(next, forcedOffset)
+      return 'moved'
+    }
+    /**
+     * 分割线内是 flex 排的多个 run 盒（加粗等 mark 会把说明拆成多个盒）：把竖向键交给
+     * 浏览器时它会在同一行的盒之间逐段跳，停在 mark 边界而不离开块。离开分割线按当前
+     * 水平列自己落进相邻行；普通行之间仍走原生，不改它们的列移动手感。
+     */
+    const from = this.blockSel ? null : locate(this.ed.doc, currentId)
+    if (!handOff && reachable && from && isDividerBlock(from.block)) {
+      this.ed.placeCaret(next, this.caretOffsetLeavingDivider(next, dir))
       return 'moved'
     }
     // 相邻行只是普通正文：浏览器的行盒移动比现算的落点更准（折行、行内原子都归它）
