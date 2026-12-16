@@ -10,7 +10,6 @@ import {
   flatten,
   hasBody,
   locate,
-  pathTo,
   plainLen,
   runShiftTarget,
   topMostBlocks,
@@ -22,6 +21,7 @@ import type { BlockEditor } from './editor.ts'
 import { enterCodeBody } from './code-body.ts'
 import { offsetAtPoint } from './hit-paint.ts'
 import { rowHitById, rowHitByY, rowSelectable, type RowHost } from './row-hit.ts'
+import { planBlockExpansion } from './select-all-plan.ts'
 
 /** 块选区从哪来：Esc 退出时要还原的那一格，或跨块划字的整段（`ed.sel` 在选区态为空，别处拿不到） */
 export type BlockSelOrigin = { kind: 'caret'; blockId: string; off: number } | { kind: 'text'; sel: Sel }
@@ -134,71 +134,24 @@ export class BlockSelection {
   }
 
   /**
-   * **⌘A 的块档阶梯**：每次向上一层——父块（连同它的整棵可见子树）→ 祖父……
+   * **⌘A 的块档阶梯**：同级层 → 父块（连同整棵可见子树）→ 父级的同级层 → 祖父……
    * → 这一屏的全部可见行。
    *
-   * 为什么是整棵子树：块就是「这一行 ＋ 它下面的内容」。只染父块那一行时，
+   * 为什么带整棵子树：块就是「这一行 ＋ 它下面的内容」。只染父块那一行时，
    * 画出来的选区比删除／复制实际作用到的范围小——用户以为只选中了一行，
    * 一按删除却连子块一起没了。选区必须把爆炸半径画全。
    *
    * 为什么按包含关系升，而不是一次全选整屏：全选的爆炸半径必须由用户按出来的次数
-   * 决定。选区里已经有一个祖先时（拖选可能同时框住父与子），升到它的**父块**——
-   * 否则「选中父块」会把选区缩回它自己。
-   *
-   * @returns 是否真的升了一层；已经在整屏档 ⇒ false（调用方仍应吞掉原生 ⌘A）
+   * 决定。下一档完全由当前选区形态派生（避免阶段位），与当前选区等价的档位
+   * （如单兄弟的同级层）自动跳过，每按一次都严格扩大；已到整屏 ⇒ false，
+   * 调用方仍应吞掉原生 ⌘A。
    */
   expandSelection(): boolean {
     const sel = this.blockSel
     if (!sel || sel.ids.length === 0) return false
-    const visible = this.visibleIds()
-    const selected = new Set(sel.ids)
-    if (visible.length > 0 && sel.ids.length === visible.length && visible.every((id) => selected.has(id))) return false
-    /**
-     * 选区的最近公共祖先＝所有选中块路径的公共前缀末端。
-     * 单选时它暂时是块自己，下面的循环会越过「已选中」的那一层。
-     */
-    let common: Block[] = []
-    for (const id of sel.ids) {
-      const p = pathTo(this.ed.doc, id)
-      if (!p) continue
-      if (common.length === 0) {
-        common = p
-        continue
-      }
-      let i = 0
-      while (i < common.length && i < p.length && common[i]!.id === p[i]!.id) i++
-      common = common.slice(0, i)
-    }
-    let level = common.length
-    const visibleSet = new Set(visible)
-    while (level > 0) {
-      const id = common[level - 1]!.id
-      if (!selected.has(id) && visibleSet.has(id)) break
-      level--
-    }
-    if (level === 0) return this.selectAllBlocks()
-    return this.selectSubtree(common[level - 1]!.id)
-  }
-
-  /**
-   * 把 `id` 的**父块（连同整棵可见子树）**选成块选区：⌘A 从「当前块的正文」升上来的那一档。
-   * 中间层不可选（日记日期／字段定义）就继续往上；没有可选的祖先 ⇒ false。
-   */
-  selectParentOf(id: string): boolean {
-    const visible = new Set(this.visibleIds())
-    let p = locate(this.ed.doc, id)?.parent ?? null
-    while (p) {
-      if (visible.has(p.id)) return this.selectSubtree(p.id)
-      p = locate(this.ed.doc, p.id)?.parent ?? null
-    }
-    return false
-  }
-
-  /** 把可见行区间 a..b 建成块选区：⌘A 遇到已有的跨块文本选区时升级到这一档 */
-  selectRowRange(a: string, b: string): boolean {
-    const ids = this.rowsBetween(a, b)
-    if (ids.length === 0) return false
-    return this.selectIds(ids, a)
+    const action = planBlockExpansion(this.ed.rows(), sel.ids)
+    if (action.kind !== 'select-blocks') return false
+    return this.enterBlockSelection(action.ids, action.anchor)
   }
 
   /**
@@ -216,24 +169,6 @@ export class BlockSelection {
       .slice(lo, hi + 1)
       .filter((r) => rowSelectable(r.block))
       .map((r) => r.block.id)
-  }
-
-  /**
-   * 选中 `id` 与它**整棵可见子树**（文档序里紧接着的一段）。
-   * 折叠的子块不产可见行 ⇒ 不染也不删——块选区是「这一屏看得见的行」的区间。
-   */
-  private selectSubtree(id: string): boolean {
-    const rows = this.ed.rows()
-    const at = rows.findIndex((r) => r.block.id === id)
-    if (at < 0) return false
-    const base = rows[at]!.depth
-    const ids = [id]
-    for (let i = at + 1; i < rows.length; i++) {
-      const r = rows[i]!
-      if (r.depth <= base) break
-      if (rowSelectable(r.block)) ids.push(r.block.id)
-    }
-    return this.enterBlockSelection(ids, id)
   }
 
   /** 全选块：与键盘、拖选共用同一份对象判据，只有不可操作投影不参与 */

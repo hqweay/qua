@@ -25,7 +25,7 @@ export const MSG = {
   'cmd.editor.split-block': '拆分块',
   'cmd.editor.backspace': '退格：合并到上一块',
   'cmd.editor.forward-delete': '删除键：合并到下一块',
-  'cmd.editor.select-all': '全选（这一屏的块）',
+  'cmd.editor.select-all': '渐进全选（正文 → 同级 → 父级 → 整屏）',
   'cmd.editor.indent-block': '缩进',
   'cmd.editor.outdent-block': '取消缩进',
   'cmd.editor.move-block-up': '块上移',

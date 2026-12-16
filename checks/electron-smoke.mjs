@@ -899,7 +899,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   await page.keyboard.press('Escape')
   await new Promise((r) => setTimeout(r, 120))
 
-  // ⌘A（三档渐进的第一档：当前块正文）
+  // ⌘A（渐进全选的第一档：当前块正文）
   await page.evaluate(() => window.__qua.focus())
   const logBeforeA = await page.evaluate(() => window.__qua.commandLog().length)
   await page.keyboard.press('Meta+a')
@@ -970,7 +970,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   assert(afterA.modelStillOneBlock && afterA.modelSel.aOff === 0, `⌘A 模型选区应是当前块 0 位起：${JSON.stringify(afterA.modelSel)}`)
   assert(destroyed.blocks === n0, '⌘A 后打字只替换当前块正文，块数不变')
   assert(deleted.blocks === n1, '⌘A 后退格只清当前块正文，块数不变')
-  return `⌘P＝命令面板；⌘K＝core.search/open（搜索浮层打开、无系统查找 UI）；⌘A＝三档渐进的第一档（当前块正文，DOM 跨 ${afterA.domBlocksSpanned} 块 / ${afterA.domTextLen} 字，走命令层）；紧接打字${
+  return `⌘P＝命令面板；⌘K＝core.search/open（搜索浮层打开、无系统查找 UI）；⌘A＝渐进全选的第一档（当前块正文，DOM 跨 ${afterA.domBlocksSpanned} 块 / ${afterA.domTextLen} 字，走命令层）；紧接打字${
     destroyed.blocks === n0 ? '只替换当前块（块数不变）' : `块数 ${n0} → ${destroyed.blocks}`
   }`
 })

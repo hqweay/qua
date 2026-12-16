@@ -7472,7 +7472,7 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
   assert(inner.count === 0, `文本内部 Shift+↓ 不应起块选区：${JSON.stringify(inner)}`)
   assert(inner.textSel.length > 0, `文本内部 Shift+↓ 应是原生文本选区：${JSON.stringify(inner.textSel)}`)
 
-  // ⑧ ⌘A 渐进：当前块正文 → 父块（连整棵可见子树）→ 整屏可见行
+  // ⑧ ⌘A 渐进：当前块正文 → 当前块同级层（含各自可见子树）→ 父块子树 → 父级同级层 → …… → 整屏
   const kid = await page.evaluate((b) => {
     const ed = window.__qua.__editor
     const now = Date.now()
@@ -7500,6 +7500,15 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
     `第一次 ⌘A 应选中「子块甲」整段：${JSON.stringify(textCurrent.sel)}`,
   )
   await page.keyboard.press(kbd('mod+a'))
+  const siblingSel = await page.evaluate(({ kid }) => ({
+    count: window.__qua.snapshot().blockSelectionCount,
+    kidPainted: document.querySelector(`.blk[data-block-id="${kid}"]`)?.dataset.blocksel === '1',
+  }), { kid })
+  assert(
+    siblingSel.count === 1 && siblingSel.kidPainted,
+    `第二次 ⌘A 应选中当前块的同级层（kid 是 b 的唯一子块 ⇒ 只选 kid 连同其可见子树）：${JSON.stringify(siblingSel)}`,
+  )
+  await page.keyboard.press(kbd('mod+a'))
   const parentSel = await page.evaluate(({ b, kid, a }) => ({
     count: window.__qua.snapshot().blockSelectionCount,
     bPainted: document.querySelector(`.blk[data-block-id="${b}"]`)?.dataset.blocksel === '1',
@@ -7508,12 +7517,39 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
   }), { b: ids.b, kid, a: ids.a })
   assert(
     parentSel.count === 2 && parentSel.bPainted && parentSel.kidPainted,
-    `第二次 ⌘A 应选中父块**连整棵子树**（B＋子块）：${JSON.stringify(parentSel)}`,
+    `第三次 ⌘A 应选中父块**连整棵子树**（B＋子块）：${JSON.stringify(parentSel)}`,
   )
   assert(!parentSel.aPainted, `父块子树以外的行不应被选中：${JSON.stringify(parentSel)}`)
   await page.keyboard.press(kbd('mod+a'))
-  const blockAll = await state()
-  assert(blockAll.count > parentSel.count, `第三次 ⌘A 应升到整屏可见行：${JSON.stringify(blockAll)}`)
+  const upperSiblingSel = await page.evaluate(({ b, kid, a, c, rootId }) => {
+    const painted = (id) => document.querySelector(`.blk[data-block-id="${id}"]`)?.dataset.blocksel === '1'
+    return {
+      count: window.__qua.snapshot().blockSelectionCount,
+      aPainted: painted(a),
+      bPainted: painted(b),
+      kidPainted: painted(kid),
+      cPainted: painted(c),
+      rootPainted: painted(rootId),
+    }
+  }, { b: ids.b, kid, a: ids.a, c: ids.c, rootId: ids.rootId })
+  assert(
+    upperSiblingSel.count >= 4 &&
+      upperSiblingSel.aPainted &&
+      upperSiblingSel.bPainted &&
+      upperSiblingSel.kidPainted &&
+      upperSiblingSel.cPainted,
+    `第四次 ⌘A 应选中父块 B 的同级层（A/B/kid/C 连各自可见子树）：${JSON.stringify(upperSiblingSel)}`,
+  )
+  assert(!upperSiblingSel.rootPainted, `父级同级层不应包含祖父行：${JSON.stringify(upperSiblingSel)}`)
+  await page.keyboard.press(kbd('mod+a'))
+  const rootSubtreeSel = await page.evaluate((rootId) => ({
+    count: window.__qua.snapshot().blockSelectionCount,
+    rootPainted: document.querySelector(`.blk[data-block-id="${rootId}"]`)?.dataset.blocksel === '1',
+  }), ids.rootId)
+  assert(
+    rootSubtreeSel.count > upperSiblingSel.count && rootSubtreeSel.rootPainted,
+    `第五次 ⌘A 应选中父级父块（root 行）连其整棵可见子树：${JSON.stringify(rootSubtreeSel)}`,
+  )
 
   // ⑨ Shift+点击收尾：块选区活着时以锚延伸（双向可伸缩）；无块选区时仍是文本选区
   const selIds = () => page.evaluate(() => window.__qua.__editor.bsel.blockSelectionIds())
@@ -7550,7 +7586,7 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
   await shiftClick(await rect(ids.c))
   const textSt = await state()
   assert(textSt.count === 0 && textSt.textSel.length > 0, `无块选区时 Shift+点仍应选文本：${JSON.stringify(textSt)}`)
-  // 恢复整屏块选区，给下面的顶档删除接上（与 ⑧ 第三次 ⌘A 的选区同档）
+  // 恢复整屏块选区，给下面的顶档删除接上
   await page.keyboard.press(kbd('mod+shift+a'))
   const blockAll2 = await state()
   assert(blockAll2.count > 0, `Mod+Shift+A 应重新选满整屏块：${JSON.stringify(blockAll2)}`)
@@ -7595,7 +7631,7 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
     `重开后被删的块不能回来：${JSON.stringify(persisted)}`,
   )
   await reopened.ctx.close()
-  return `单块内拖=文本；A→C=3 块；右键同一张块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；⇧↓ 文本态不升块；⌘A 三档（当前块→父块连子树→整屏）；Shift+点击收尾（锚定双向伸缩、无块选区仍选文本）；整屏删除落模型且重开不回来`
+  return `单块内拖=文本；A→C=3 块；右键同一张块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；⇧↓ 文本态不升块；⌘A 渐进（当前块正文→同级层连子树→父块连子树→父级同级层→父级父块连子树）；Shift+点击收尾（锚定双向伸缩、无块选区仍选文本）；整屏删除落模型且重开不回来`
 })
 
 /**

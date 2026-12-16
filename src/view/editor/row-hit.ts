@@ -10,7 +10,8 @@
  *
  * DOM 只提供几何；「是不是日记/定义、能不能整块选」读模型。
  */
-import { isJournalBlock, isPropDefBlock, type Block, type VisibleRow } from '../../core/index.ts'
+import { isJournalBlock, isPropDefBlock, type Block } from '../../core/model/model.ts'
+import type { VisibleRow } from '../../core/model/tree.ts'
 
 export interface RowHit {
   id: string

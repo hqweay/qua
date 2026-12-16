@@ -15,7 +15,7 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⌘⇧M` | clear all inline formatting |
 | `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / insert an inline tag |
 | `/` | insert menu at line start: to-do, callout, code block, math, query, image, table… |
-| `⌘⇧A` / `⌘A` | select all blocks on screen / widen selection by containment |
+| `⌘⇧A` / `⌘A` | select all blocks on screen / progressive select all (text → siblings → parent → … → screen) |
 | `Esc` | switch reversibly between text selection and block selection; with no selection, caret → block |
 | `⌘⌥V` | force Markdown paste (a normal `⌘V` also builds the tree when plain text demonstrates Markdown grammar; weak signals stay literal) |
 | `⌘P` / `⌘K` / `⌘F` | command palette / global search / in-page find (current view; inside a code block it stays the code editor's own search) |
