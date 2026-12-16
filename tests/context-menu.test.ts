@@ -1,13 +1,14 @@
 /**
- * 系统原生右键菜单的**模板结构**。
+ * 系统原生右键菜单的**模板结构**，外加中文复制项文案。
  *
- * 这里钉的不是文案，是「哪几行在、哪几行不在」——那才是会静默出错的东西：
+ * 这里钉的主要是「哪几行在、哪几行不在」——那才是会静默出错的东西：
  * 只读正文里多一条「剪切」按下去没反应、非 macOS 多一节空「服务」子菜单，
  * 都是看起来对、真机上误一次的存在。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { textMenuTemplate, type MenuEntry } from '../electron/context-menu.ts'
+import { getLocale, setLocale, t as realT } from '../src/core/infra/msg.ts'
 
 /** 词典桩：返回 id 本身，断言只关心结构与 role 的顺序 */
 const t = (id: string): string => id
@@ -39,6 +40,22 @@ test('文本框·可写：是表单控件的最小闭环（不含服务子菜单
 test('文本框·只读：只剩拷贝与全选', () => {
   const rows = textMenuTemplate({ isTextInput: true, isEditable: false, platform: 'darwin' }, t)
   assert.deepEqual(roles(rows), ['copy', 'selectAll'])
+})
+
+test('中文词典：Windows 文字选区右键菜单的复制项 label 是「复制」，不是「拷贝」', () => {
+  const prev = getLocale()
+  setLocale('zh')
+  try {
+    for (const isTextInput of [true, false]) {
+      for (const isEditable of [true, false]) {
+        const ctx = { isTextInput, isEditable, platform: 'win32' }
+        const copy = textMenuTemplate(ctx, realT).find((e) => e.role === 'copy')
+        assert.equal(copy?.label, '复制', `文字选区右键菜单复制项应叫「复制」：${JSON.stringify(ctx)}`)
+      }
+    }
+  } finally {
+    setLocale(prev)
+  }
 })
 
 test('每一行要么有 role、要么是分隔线（拼错 role 会被 Electron 静默丢掉）', () => {
