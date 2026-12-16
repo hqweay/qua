@@ -2721,7 +2721,7 @@ export const MSG = {
   'menu.item.undo': '撤销',
   'menu.item.redo': '重做',
   'menu.item.cut': '剪切',
-  'menu.item.copy': '拷贝',
+  'menu.item.copy': '复制',
   'menu.item.paste': '粘贴',
   'menu.item.pasteAndMatchStyle': '粘贴并匹配样式',
   'menu.item.delete': '删除',
