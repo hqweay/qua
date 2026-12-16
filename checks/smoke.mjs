@@ -19765,6 +19765,38 @@ await check('T147 外链：插入成 LinkRun；点一下被拦下并交给壳；
   assert(dom.kind === 'link' && dom.text.includes('架构图'), `DOM 上应是一枚 link 原子：${JSON.stringify(dom)}`)
 
   /**
+   * 行首外链的首字必须留在自己的 `.atom-label` 盒里：行首光标锚的零宽空格若与它合塑，
+   * 首字会取锚的字色（正文色）而其余字仍是 accent——看起来像首字母被单独高亮。
+   */
+  const firstGlyph = await page.evaluate(() => {
+    const el = document.querySelector('#editor .atom-link')
+    const label = el?.querySelector('.atom-label')
+    const text = label?.firstChild
+    if (!label || !text || text.nodeType !== Node.TEXT_NODE) return null
+    const first = document.createRange()
+    first.setStart(text, 0)
+    first.setEnd(text, 1)
+    const glyph = first.getBoundingClientRect()
+    const box = label.getBoundingClientRect()
+    const prev = el.previousElementSibling
+    const anchor = prev?.classList.contains('tx-caret-anchor') ? prev : null
+    return {
+      glyphLeft: glyph.left,
+      glyphWidth: glyph.width,
+      labelLeft: box.left,
+      anchorWidth: anchor?.getBoundingClientRect().width ?? null,
+    }
+  })
+  assert(
+    firstGlyph &&
+      firstGlyph.glyphWidth > 0 &&
+      Math.abs(firstGlyph.glyphLeft - firstGlyph.labelLeft) <= 1 &&
+      firstGlyph.anchorWidth !== null &&
+      firstGlyph.anchorWidth < 0.5,
+    `行首外链首字应画在自己的 label 盒里、光标锚零宽不吃首字：${JSON.stringify(firstGlyph)}`,
+  )
+
+  /**
    * 外链的呈现是**安静档**（与页引用同一套正文度量）：无底胶囊、字号随正文，
    * 常态无线、悬停在显示名上补一道线——accent 实底胶囊已退场，但 accent 色字
    * 要留：外链没有形状标记，撤掉色就看不出是链接。这一节钉这两头，别让它
