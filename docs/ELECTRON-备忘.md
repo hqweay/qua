@@ -107,6 +107,33 @@ contenteditable 的原生文本撤销栈——那个栈不懂块结构（拆块�
 > 边界：没有用真实系统按键复验冲突本身（注入按键受系统权限限制），
 > 结论来自菜单键等价物的实测 ＋ macOS 的 NSMenu 优先顺序 ＋ 现在源码里 role 缺席。
 
+#### 1.2.2 老板键（`globalShortcut`）
+
+- 控制器在 `electron/boss-key.ts`（注入 `globalShortcut` 与 `BrowserWindow.getAllWindows`），纯判据与窗口切换计划在
+  `src/core/infra/boss-key.ts`。`electron/main.ts` 在 `whenReady` 之后由 renderer 经 `qua:boss-key/set` 按设备偏好
+  `prefs.bossKey` 注册；换键**先注册新键、成功后才注销旧键**，失败保留旧键并回 `{ ok: false, reason }` + toast
+  （不静默）；启动注册失败时设置面也会把当前键标成「未生效」。
+  `before-quit`、`window-all-closed`、`will-quit` 都会注销，避免退出/关窗后残留全局键。
+- 默认 canonical 键形 `mod+alt+b` → Electron 加速键 `CommandOrControl+Alt+B`（macOS `⌘⌥B`，Windows/Linux `Ctrl+Alt+B`）；
+  设置面在「快捷键」页顶部「全局快捷键」一行可改键（设备偏好，不进库、不参与同步），网页版没有这条桥。
+- 隐藏只对**当时可见**的窗口调 `hide()`（不销毁窗口，250ms 落盘防抖与关窗握手不受影响），再按一次对快照里的窗口
+  `restore()`（若最小化）/`show()`/`focus()`，聚焦原焦点窗口；原先最小化的窗口保持不动。`second-instance` 与 macOS
+  `activate` 会先恢复老板键藏起来的窗口，不另开新窗。
+- 证据强度：键位归一/合法性、加速键转换、窗口隐藏恢复计划、控制器换键/失败保留/注销/`revealHidden` 由
+  `tests/boss-key.test.ts` 纯逻辑单测覆盖（本分支环境 `node --test tests/boss-key.test.ts` 已跑通 11/11）。
+  `checks/electron-smoke.mjs` 的 **E3h** 在真 Electron 里验 IPC 回执与 `globalShortcut.isRegistered` 一致、换键注销旧键、
+  隔离运行挂的 `__quaBossKey.toggle()` 触发后窗口 `isVisible()` 翻转且窗口数不变（**本分支环境没有 node_modules/Electron，
+  未运行 E3h，未验证**）。
+- **未验证（真机手动验收）**：系统级热键注入（需在 Windows 真机手动按 `Ctrl+Alt+B` 并从别的应用焦点切回）、
+  Windows 某些 AltGr 布局上 `Ctrl+Alt+B` 的可用性、macOS Dock/菜单栏显隐体验。手动步骤：
+  1. `pnpm dev`（或安装包）打开两个库窗口，焦点停在任一窗口的正文，点别的应用让 Qua 退到后台；
+  2. 按 `Ctrl+Alt+B`（macOS `⌘⌥B`）⇒ 两个窗口都应从任务栏/桌面消失，进程不退出；
+  3. 再按一次 ⇒ 两个窗口恢复，焦点回到第 1 步聚焦的那扇；把其中一个窗口先最小化再试，最小化的那个应保持最小化；
+  4. 隐藏前打一句字不等 250ms 防抖，按老板键隐藏再恢复/关窗重开，刚打的字应在；
+  5. 设置 → 快捷键 → 全局快捷键：捕获新组合（如 `Ctrl+Alt+Shift+B`）⇒ 旧键立刻失效、新键在后台生效；
+     按保留键（如 `Ctrl+Q`）应提示拒绝；选一个被其他程序占用的组合，应弹 toast 说明未能注册、行内保持旧键
+     （若启动时就注册失败，该行显示「当前键未生效」）。
+
 ### 1.3 菜单
 
 - 中文菜单**能建**：`相 / 文件 / 编辑 / 视图 / 窗口` 都是自己 `buildFromTemplate` 的（不用 `role: 'appMenu'` 那套英文默认）。

@@ -39,6 +39,8 @@ export interface LibraryBridge {
   updatesCheck?: () => Promise<unknown>
   /** 运行期自动检查的开关（设备偏好）；主进程据此启停定时器 */
   updatesSetAuto?: (enabled: boolean) => Promise<unknown>
+  /** 老板键（设备偏好）：主进程注册/换键 globalShortcut；回执 `{ok, reason?}` */
+  bossKeySet?: (key: string) => Promise<unknown>
   /** 后台发现新版本时推送状态；返回取消订阅 */
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单与更新框的「查看更新说明」：打开设置·关于（`expandNotes` 顺带展开说明） */

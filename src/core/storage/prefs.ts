@@ -24,6 +24,7 @@ import type { PageMode } from '../model/model.ts'
 import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
+import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -307,6 +308,12 @@ export interface Prefs {
   aiRecipes: AiRecipe[]
   /** 右键菜单里展示哪些 AI 配方（库态；缺省＝两条内置） */
   aiMenuRecipes?: string[]
+  /**
+   * **老板键**（设备态）：在应用外也可触发，按一次隐藏全部可见窗口，再按一次恢复并聚焦。
+   * 存 canonical 键形（`mod+alt+b`），主进程经 IPC 换成 Electron 加速键再注册；
+   * 是这台机器的系统快捷键，不进库、不参与同步。
+   */
+  bossKey: string
 }
 
 /**
@@ -461,6 +468,7 @@ export const DEFAULT_PREFS: Prefs = {
   codeNoWrap: {},
   ai: EMPTY_AI_PREFS,
   aiRecipes: [],
+  bossKey: DEFAULT_BOSS_KEY,
 }
 
 /**
@@ -830,6 +838,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     // 模型配置：整格重建（坏项丢掉），密钥不在这一格里
     ai: normalizeAiPrefs(p.ai),
     aiRecipes: normalizeAiRecipes(p.aiRecipes),
+    // 老板键：缺字段/坏键回默认，不让非法加速键进偏好
+    bossKey: normalizeBossKey(p.bossKey),
     aiMenuRecipes: (() => {
       const raw = p.aiMenuRecipes
       if (!Array.isArray(raw)) return undefined

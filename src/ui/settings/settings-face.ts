@@ -15,6 +15,7 @@ import {
   matchKeySettingsRow,
   validateUserKey,
 } from '../../core/infra/bindings.ts'
+import { DEFAULT_BOSS_KEY, validateBossKey } from '../../core/infra/boss-key.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { datePatternIssue } from '../../core/infra/date-pattern.ts'
 import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
@@ -49,6 +50,8 @@ interface SettingsPrefs {
   libraryKeys: Record<string, string | null>
   /** 打开关于页时是否自动检查更新（设备态） */
   updatesAuto: boolean
+  /** 老板键（设备态，canonical 键形） */
+  bossKey: string
 }
 
 /** 「关于」页要的更新事实（与主进程 updater 的快照同形；面只读） */
@@ -111,6 +114,10 @@ export interface SettingsFaceDeps {
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   /** 写日记日期写法（设备态；装配层落盘并把屏幕上现存的日期投影重画一遍） */
   patchJournalDateFormat: (pattern: string) => void
+  /** 写老板键（设备态；装配层让主进程注册 globalShortcut，失败保留旧键并 toast）；网页版不传 */
+  patchBossKey?: (key: string) => Promise<boolean>
+  /** 当前老板键注册失败？（主进程回执状态；设置面标出未生效） */
+  bossKeyRegisterFailed?: () => boolean
   /** 造一份同步配置面板（装配层给；没有就不画同步节） */
   createSyncPanel?: () => SettingsSyncPanel
   /** 造一份 AI 配置面板（装配层给；没有就不画 AI 页） */
@@ -151,6 +158,9 @@ export class SettingsFace {
   private readonly deps: SettingsFaceDeps
   /** 正在捕获新键的行（同一时刻至多一行）；Esc 或失焦取消 */
   private capturingId: string | null = null
+  /** 老板键的捕获/冲突确认（与命令键位分开：它的合法性判据与冲突口径不同） */
+  private capturingBoss = false
+  private confirmBossConflict: string | null = null
   /** 快捷键页检索词：活在这一台面内（面关即弃），切页回来还在 */
   private keysQuery = ''
   /** 深链进来的目标行：画一次高亮＋滚动后即消费（见 bodyKeys 的 paintList） */
@@ -211,6 +221,8 @@ export class SettingsFace {
   ): void {
     this.leavePanels(tab)
     this.activeTab = tab
+    this.capturingBoss = false
+    this.confirmBossConflict = null
     this.wantNotesOpen = opts?.expandNotes === true
     // 深链意图（自动化卡键位格）：查询词预填、目标行高亮并直接进捕获态——落页即可按新键，中间不再要第二次定位
     if (opts?.keysQuery !== undefined) this.keysQuery = opts.keysQuery
@@ -226,6 +238,8 @@ export class SettingsFace {
   dispose(): void {
     this.capturingId = null
     this.confirmConflict = null
+    this.capturingBoss = false
+    this.confirmBossConflict = null
     this.syncPanel?.dispose()
     this.syncPanel = null
     this.aiPanel?.dispose()
@@ -277,6 +291,8 @@ export class SettingsFace {
     if (tab === this.activeTab) return
     this.leavePanels(tab)
     this.activeTab = tab
+    this.capturingBoss = false
+    this.confirmBossConflict = null
     // 只换身体：tab 按钮原地更新，焦点不因切页丢掉
     this.paintTabs()
     this.renderBody()
@@ -614,6 +630,161 @@ export class SettingsFace {
     return sec
   }
 
+  /* ---------------------------------------------------------- 老板键（全局） */
+
+  /**
+   * **老板键**：放在快捷键页最上方但不是命令键位——
+   * 它由桌面壳注册全局快捷键（应用外也生效），网页版没有这条桥。
+   * 行形与下面的键位行同构；注册失败时状态行写明未生效（不静默）。
+   */
+  private bossKeySection(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec'
+    sec.dataset.settings = 'boss-key'
+    const title = document.createElement('h2')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.settings.bossKeyGroup')
+    sec.append(title)
+
+    if (!this.deps.patchBossKey) {
+      const hint = document.createElement('p')
+      hint.className = 'settings-hint'
+      hint.textContent = t('ui.settings.bossKeyWeb')
+      sec.append(hint)
+      return sec
+    }
+
+    const current = this.deps.prefs().bossKey
+    const row = document.createElement('div')
+    row.className = 'settings-key-row'
+    row.dataset.settingsBossKey = ''
+
+    const name = document.createElement('span')
+    name.className = 'settings-key-name ui-ellipsis'
+    name.textContent = t('ui.settings.bossKey')
+    row.append(name)
+
+    const scope = document.createElement('span')
+    scope.className = 'settings-key-scope ui-ellipsis'
+    scope.textContent = t('ui.settings.bossKeyScope')
+    row.append(scope)
+
+    const keys = document.createElement('span')
+    keys.className = 'settings-key-keys'
+    if (this.capturingBoss) {
+      keys.append(this.bossCaptureChip())
+    } else {
+      const chip = document.createElement('button')
+      chip.type = 'button'
+      chip.className = 'settings-key-chip'
+      chip.textContent = keyLabel(current, this.isMac)
+      chip.dataset.tip = t('ui.settings.keysHint')
+      chip.addEventListener('click', () => {
+        this.capturingBoss = true
+        this.confirmBossConflict = null
+        this.render()
+      })
+      keys.append(chip)
+    }
+    row.append(keys)
+
+    if (current !== DEFAULT_BOSS_KEY) {
+      const reset = document.createElement('button')
+      reset.type = 'button'
+      reset.className = 'settings-key-reset'
+      reset.dataset.tip = t('ui.settings.keysReset')
+      reset.setAttribute('aria-label', t('ui.settings.keysReset'))
+      renderIcon(reset, 'lucide:rotate-ccw', 'rotate-ccw')
+      reset.addEventListener('click', () => {
+        this.capturingBoss = false
+        this.confirmBossConflict = null
+        const patch = this.deps.patchBossKey
+        if (!patch) return
+        void patch(DEFAULT_BOSS_KEY).then(
+          () => this.render(),
+          () => this.render(),
+        )
+      })
+      row.append(reset)
+    }
+    sec.append(row)
+
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.settings.bossKeyHint', { key: keyLabel(DEFAULT_BOSS_KEY, this.isMac) })
+    sec.append(hint)
+
+    if (this.deps.bossKeyRegisterFailed?.()) {
+      const bad = document.createElement('p')
+      bad.className = 'settings-hint'
+      bad.dataset.bad = '1'
+      bad.textContent = t('ui.settings.bossKeyFailedHint', { key: keyLabel(current, this.isMac) })
+      sec.append(bad)
+    }
+    return sec
+  }
+
+  private bossCaptureChip(): HTMLButtonElement {
+    const chip = document.createElement('button')
+    chip.type = 'button'
+    chip.className = 'settings-key-chip settings-key-chip--capture'
+    chip.dataset.settingsCapture = '1'
+    chip.textContent = t('ui.settings.capture')
+    chip.addEventListener('keydown', (e) => {
+      if (e.key === 'Meta' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Shift') return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') {
+        this.capturingBoss = false
+        this.confirmBossConflict = null
+        this.render()
+        return
+      }
+      const v = validateBossKey(eventKeyId(e, this.isMac))
+      if (!v.ok) {
+        const reason: MsgId =
+          v.reason === 'modifier'
+            ? 'ui.keys.needModifier'
+            : v.reason === 'reserved'
+              ? 'ui.keys.reserved'
+              : 'ui.settings.bossKeyUnsupported'
+        this.deps.toast?.(t(reason), 'warn')
+        return
+      }
+      const owner = keyOwnerOf(v.key)
+      if (owner !== null) {
+        const target = keymapSettingsRows().find((r) => r.id === owner)
+        const ownerName = target?.title ?? owner
+        if (this.confirmBossConflict !== owner) {
+          this.confirmBossConflict = owner
+          this.deps.toast?.(
+            t('ui.settings.bossKeyConflict', { key: keyLabel(v.key, this.isMac), name: ownerName }),
+            'warn',
+          )
+          return
+        }
+      }
+      const patch = this.deps.patchBossKey
+      if (!patch) return
+      this.capturingBoss = false
+      this.confirmBossConflict = null
+      const key = v.key
+      void patch(key).then(
+        () => this.render(),
+        () => this.render(),
+      )
+      this.render()
+    })
+    chip.addEventListener('blur', () => {
+      if (!this.capturingBoss) return
+      this.capturingBoss = false
+      this.confirmBossConflict = null
+      this.render()
+    })
+    window.setTimeout(() => chip.focus())
+    return chip
+  }
+
   /* ---------------------------------------------------------- 快捷键 */
 
   private bodyKeys(): HTMLElement {
@@ -657,7 +828,7 @@ export class SettingsFace {
     count.className = 'settings-keys-count'
     count.dataset.settingsKeysCount = ''
     searchRow.append(input, recordBtn, count)
-    sec.append(searchRow, list)
+    sec.append(this.bossKeySection(), searchRow, list)
 
     let recording = false
     const paintList = (): void => {

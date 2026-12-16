@@ -718,6 +718,14 @@ test('库侧状态：库侧写失败 ⇒ save 如实报失败（不许假装存�
   assert.equal(r.ok, false, '库侧写不进去必须如实报')
 })
 
+test('老板键偏好：缺字段/坏形状回默认，合法值归一并保留', () => {
+  assert.equal(DEFAULT_PREFS.bossKey, 'mod+alt+b')
+  assert.equal(normalizePrefs(undefined).bossKey, 'mod+alt+b')
+  assert.equal(normalizePrefs({ bossKey: 42 as unknown as string }).bossKey, 'mod+alt+b')
+  assert.equal(normalizePrefs({ bossKey: 'mod+q' }).bossKey, 'mod+alt+b', '保留键不进偏好')
+  assert.equal(normalizePrefs({ bossKey: 'Shift + Alt + Mod + J' }).bossKey, 'mod+alt+shift+j')
+})
+
 test('日记日期写法：缺省空串、只收字符串并削外层空白', () => {
   assert.equal(normalizePrefs(undefined).journalDateFormat, '')
   assert.equal(normalizePrefs({ journalDateFormat: '  yyyy-MM-dd ' }).journalDateFormat, 'yyyy-MM-dd')

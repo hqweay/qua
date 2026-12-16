@@ -17,6 +17,7 @@ import {
   MessageChannelMain,
   app,
   dialog,
+  globalShortcut,
   ipcMain,
   nativeTheme,
   net,
@@ -66,6 +67,7 @@ import { restoreFromBackup } from './library/restore.ts'
 import { createRecorder } from './diagnostics/recorder.ts'
 import type { OpenFailure } from './library/session.ts'
 import { LibraryManager } from './library/windows.ts'
+import { createBossKeyController } from './boss-key.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, setSecret as aiSetSecret } from './ai/service.ts'
 import { initCrypto } from './sync/envelope.ts'
@@ -358,6 +360,23 @@ ipcMain.on('qua:window-chrome', (e, payload: unknown) => {
   })
 })
 
+/* ------------------------------------------------------------ 老板键（全局隐藏/恢复） */
+
+/**
+ * 老板键住壳的原因：`globalShortcut` 只能在主进程注册、必须在 app ready 之后；
+ * 渲染层只给 canonical 键形，主进程负责注册/换键失败回执（不静默）与隐藏/恢复窗口。
+ * 偏好持久化在设备态 `prefs.bossKey`，启动与改键时由设置面经 IPC 同步过来。
+ */
+const bossKey = createBossKeyController({
+  shortcuts: {
+    register: (accelerator, onTrigger) => globalShortcut.register(accelerator, onTrigger),
+    unregister: (accelerator) => globalShortcut.unregister(accelerator),
+  },
+  windows: () => BrowserWindow.getAllWindows(),
+  platform: process.platform,
+})
+ipcMain.handle('qua:boss-key/set', (_e, key: unknown) => bossKey.apply(key))
+
 /* ------------------------------------------------------------ 窗口 */
 
 /**
@@ -420,6 +439,14 @@ const diag = createRecorder({ dir: join(USER_DATA, 'diagnostics') })
  * 现在真实用户与自检走同一条首启路径：无库就建帮助库，不再弹原生选库对话框。
  */
 const ISOLATED = argvUserDataDir !== undefined || argvDataDir !== undefined
+/**
+ * 隔离运行（自检脚本）把老板键控制器挂到主进程 globalThis：无头环境注入不了系统级热键，
+ * 冒烟靠它直接触发同一份 toggle 验窗口可见性翻转；普通用户运行不挂。
+ */
+if (ISOLATED) {
+  ;(globalThis as typeof globalThis & { __quaBossKey?: ReturnType<typeof createBossKeyController> }).__quaBossKey =
+    bossKey
+}
 /**
  * 建一扇库窗口。`libraryId` 交给 renderer 走 `qua.libraryInfo()` 取（不从 URL 传：
  * URL 会被用户/插件看见，而库身份该由主进程按 sender 路由）。
@@ -1395,10 +1422,13 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', (_e, commandLine) => {
     const link = commandLine.find((a) => a.startsWith(`${BLOCK_LINK_SCHEME}://`))
+    // 老板键藏着的窗口先按快照恢复（保住原来的焦点顺序）；再投块链接
+    const revealed = bossKey.revealHidden()
     if (link) {
       handleBlockLink(link)
       return
     }
+    if (revealed) return
     // v1：聚焦最后聚焦的那扇窗口（恢复「上次全部窗口」后置）
     const wins = BrowserWindow.getAllWindows()
     const w = wins[wins.length - 1]
@@ -1456,6 +1486,8 @@ if (!app.requestSingleInstanceLock()) {
     if (initial) handleBlockLink(initial)
 
     app.on('activate', () => {
+      // 老板键藏起来的窗口：点 Dock 图标先恢复它们（不另开窗）
+      if (bossKey.revealHidden()) return
       // macOS：点 Dock 图标且没有窗口时重开最后库
       if (BrowserWindow.getAllWindows().length === 0) bootLibraries()
     })
@@ -1471,6 +1503,7 @@ if (!app.requestSingleInstanceLock()) {
    */
   let quitting = false
   app.on('before-quit', (e) => {
+    bossKey.unregister()
     if (quitting) return
     e.preventDefault()
     quitting = true
@@ -1481,7 +1514,12 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   app.on('window-all-closed', () => {
+    // 全部窗口关掉后注销全局键：macOS 留在 Dock 时也不留一个按了没反应的快捷键
+    bossKey.unregister()
     // macOS 惯例是留在 Dock 里（`activate` 再开回来）；其它平台直接退
     if (process.platform !== 'darwin') app.quit()
+  })
+  app.on('will-quit', () => {
+    bossKey.unregister()
   })
 }

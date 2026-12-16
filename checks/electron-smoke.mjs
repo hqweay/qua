@@ -329,6 +329,78 @@ await check('E3b 菜单 role 与它背后的窗口动作（外加一条 Electron
   return `六个关键项里五个是原生 role（${['退出', '关闭窗口', '隐藏', '最小化', '全选'].map((k) => roles[k]).join('/')}）；撤销/重做**已摘 role**（归 app 模型栈）；role 动作经 w.minimize()/w.close() 验证有效（关窗后窗口 0 个、app 仍活）；**实测 MenuItem.click() 对 role 项空转**；真实 ⌘Q/⌘W/⌘H/⌘M 因 TCC 禁止 System Events 而**无法端到端实测**`
 })
 
+/* ═══════════════════════════════════════════════════ E3h 老板键（全局隐藏/恢复） */
+
+await check('E3h 老板键：globalShortcut 注册/换键回执与主进程一致；触发后窗口可见性翻转', async () => {
+  const { app, page } = await launch('boss-key')
+  const first = await page.evaluate(() => window.qua.bossKeySet('mod+alt+b'))
+  const probe1 = await app.evaluate(({ globalShortcut }) => ({
+    b: globalShortcut.isRegistered('CommandOrControl+Alt+B'),
+    h: globalShortcut.isRegistered('CommandOrControl+Alt+Shift+H'),
+  }))
+  assert(first && typeof first.ok === 'boolean', `bossKeySet 要回可判定的回执：${JSON.stringify(first)}`)
+  assert(
+    probe1.b === first.ok,
+    `首次注册回执 ${JSON.stringify(first)} 与 globalShortcut.isRegistered=${probe1.b} 不一致（失败也要如实回 ok:false）`,
+  )
+
+  // 换键：成功 ⇒ 新键在、旧键注销；失败（无头/被占用）⇒ 旧键保留
+  const second = await page.evaluate(() => window.qua.bossKeySet('mod+alt+shift+h'))
+  const probe2 = await app.evaluate(({ globalShortcut }) => ({
+    b: globalShortcut.isRegistered('CommandOrControl+Alt+B'),
+    h: globalShortcut.isRegistered('CommandOrControl+Alt+Shift+H'),
+  }))
+  if (second.ok) {
+    assert(probe2.h === true && probe2.b === false, `换键成功后应只留新键：${JSON.stringify(probe2)}`)
+  } else {
+    assert(second.reason === 'unavailable', `注册失败要说明原因：${JSON.stringify(second)}`)
+    assert(probe2.b === probe1.b, `新键失败时旧键应保留：${JSON.stringify(probe2)}`)
+  }
+
+  // 保留键必须拒且不碰当前注册
+  const bad = await page.evaluate(() => window.qua.bossKeySet('mod+q'))
+  const probe3 = await app.evaluate(({ globalShortcut }) => ({
+    b: globalShortcut.isRegistered('CommandOrControl+Alt+B'),
+    h: globalShortcut.isRegistered('CommandOrControl+Alt+Shift+H'),
+  }))
+  assert(bad.ok === false && bad.reason === 'invalid', `保留键应回 invalid：${JSON.stringify(bad)}`)
+  assert(probe3.b === probe2.b && probe3.h === probe2.h, '非法键不动现有注册')
+
+  // 触发（隔离运行挂的 __quaBossKey 指向主进程同一份控制器）：隐藏 → 再按恢复，不销毁窗口
+  const before = await app.evaluate(({ BrowserWindow }) => ({
+    visible: BrowserWindow.getAllWindows()[0]?.isVisible() ?? null,
+    count: BrowserWindow.getAllWindows().length,
+  }))
+  const hide = await app.evaluate(() => globalThis.__quaBossKey?.toggle() ?? 'missing')
+  const hidden = await app.evaluate(({ BrowserWindow }) => ({
+    visible: BrowserWindow.getAllWindows()[0]?.isVisible() ?? null,
+    count: BrowserWindow.getAllWindows().length,
+  }))
+  const restore = await app.evaluate(() => globalThis.__quaBossKey?.toggle() ?? 'missing')
+  const showed = await app.evaluate(({ BrowserWindow }) => ({
+    visible: BrowserWindow.getAllWindows()[0]?.isVisible() ?? null,
+    count: BrowserWindow.getAllWindows().length,
+  }))
+  assert(before.visible === true, `触发前窗口应可见：${JSON.stringify(before)}`)
+  assert(hide === 'hide' && hidden.visible === false, `第一次触发应隐藏窗口：${hide}/${JSON.stringify(hidden)}`)
+  assert(hidden.count === before.count, `隐藏不应销毁窗口：${JSON.stringify(hidden)}`)
+  assert(restore === 'restore' && showed.visible === true, `第二次触发应恢复显示：${restore}/${JSON.stringify(showed)}`)
+
+  await app.evaluate(() => globalThis.__quaBossKey?.unregister())
+  const afterUnreg = await app.evaluate(({ globalShortcut }) => ({
+    b: globalShortcut.isRegistered('CommandOrControl+Alt+B'),
+    h: globalShortcut.isRegistered('CommandOrControl+Alt+Shift+H'),
+  }))
+  assert(!afterUnreg.b && !afterUnreg.h, `注销后不该残留注册：${JSON.stringify(afterUnreg)}`)
+
+  await app.close()
+  log(`      首次注册=${JSON.stringify(first)} probe=${JSON.stringify(probe1)}`)
+  log(`      换键=${JSON.stringify(second)} probe=${JSON.stringify(probe2)}`)
+  log(`      触发前/隐藏后/恢复后=${JSON.stringify([before, hidden, showed])}`)
+  if (!first.ok) log('      ⚠️ 当前无头/受限环境 globalShortcut 注册不可用（已按回执一致断言；真机需手动验收全局热键）')
+  return `globalShortcut 回执与主进程一致（首次 ok=${first.ok}、换键 ok=${second.ok}）；保留键拒绝；toggle 隐藏/恢复窗口可见性翻转且窗口数不变；unregister 清干净`
+})
+
 /* ═══════════════════════════════════════════════════ E3c 关于页的更新 */
 
 /**

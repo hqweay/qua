@@ -39,6 +39,7 @@ import {
   setKeyActions,
   actionIdOf,
   bindingIdOf,
+  keyLabel,
   BINDINGS,
   type KeyAction,
 } from './core/infra/bindings.ts'
@@ -1880,6 +1881,20 @@ function initUpdateUi(): void {
 
 initUpdateUi()
 
+/**
+ * 老板键同步：把设备偏好里的 canonical 键形交给主进程注册 globalShortcut。
+ * 失败状态留给设置面展示（并 toast 一句）；主进程旧键仍生效所以偏好不跟着改成坏键。
+ */
+let bossKeyFailedKey: string | null = null
+async function syncBossKeyToShell(key: string): Promise<boolean> {
+  const apply = LIBRARY_BRIDGE?.bossKeySet
+  if (!apply) return false
+  const r = (await apply(key).catch(() => null)) as { ok?: unknown } | null
+  const ok = r?.ok === true
+  bossKeyFailedKey = ok ? null : key
+  return ok
+}
+
 /** 设置面的依赖（同搜索面的道理：`run`／`scheduleDeviceSave` 晚于本节 ⇒ 闭包现取） */
 const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
@@ -1897,6 +1912,21 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     paintUpdateDot()
     void LIBRARY_BRIDGE?.updatesSetAuto?.(auto)
   },
+  // 老板键（设备态）：先让主进程注册成功再写偏好；失败保留旧键并 toast（不静默）
+  patchBossKey: LIBRARY_BRIDGE?.bossKeySet
+    ? async (key: string) => {
+        const ok = await syncBossKeyToShell(key)
+        if (!ok) {
+          app.toast(t('ui.settings.bossKeyFailed', { key: keyLabel(key, isMac()) }), 'warn')
+          return false
+        }
+        prefs().bossKey = key
+        scheduleDeviceSave()
+        return true
+      }
+    : undefined,
+  // 只把「当前偏好那颗键注册失败」标在设置面上：换键失败时旧键仍生效，不该说旧键未生效
+  bossKeyRegisterFailed: () => bossKeyFailedKey === prefs().bossKey,
   markUpdateSeen: (version) => markUpdateSeen(version),
   /**
    * 日记日期写法（设备态）：先定模块级投影，再把**屏幕上现存的**日期投影重画一遍。
@@ -7139,5 +7169,12 @@ function openLinkedBlock(blockId: string): void {
 // 已开窗口：主进程推块 id。新窗的块 id 随首帧 URL 一起到，没有投递时序问题。
 LIBRARY_BRIDGE?.onOpenBlock?.(openLinkedBlock)
 LIBRARY_BRIDGE?.deepLinkReady?.()
+
+// 老板键：启动即按设备偏好注册（注册失败要提示；设置面也会标出当前键未生效）
+if (LIBRARY_BRIDGE?.bossKeySet) {
+  void syncBossKeyToShell(prefs().bossKey).then((ok) => {
+    if (!ok) app.toast(t('ui.settings.bossKeyFailed', { key: keyLabel(prefs().bossKey, isMac()) }), 'warn')
+  })
+}
 const linkedBlock = new URLSearchParams(location.search).get('block')
 if (linkedBlock) openLinkedBlock(linkedBlock)
