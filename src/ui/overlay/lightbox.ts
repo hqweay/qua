@@ -26,16 +26,16 @@ export interface LightboxOptions {
 }
 
 import { t } from '../../core/infra/msg.ts'
+import { createIcon, type IconName } from '../../view/icons.ts'
 import { dismissFloating } from './overlay-dismiss.ts'
 import {
   DRAG_THRESHOLD,
   WHEEL_ZOOM_STEP,
   ZOOM_STEP,
-  canPan,
-  clampPan,
   displayZoomPercent,
   fitLayout,
   isOneToOne,
+  normalizeView,
   resetView,
   rotateBy,
   toggleOneToOne,
@@ -63,15 +63,27 @@ function closeLightbox(): void {
   })
 }
 
-function makeButton(action: string, text: string, label: string): HTMLButtonElement {
+function makeButton(action: string, label: string, tip: string = label): HTMLButtonElement {
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'lightbox-btn'
   btn.dataset.action = action
-  btn.textContent = text
-  btn.title = label
+  btn.title = tip
   btn.setAttribute('aria-label', label)
   return btn
+}
+
+function iconButton(action: string, icon: IconName, label: string, tip?: string): HTMLButtonElement {
+  const btn = makeButton(action, label, tip)
+  btn.appendChild(createIcon(icon, 'sm'))
+  return btn
+}
+
+function makeSeparator(): HTMLSpanElement {
+  const sep = document.createElement('span')
+  sep.className = 'lightbox-sep'
+  sep.setAttribute('aria-hidden', 'true')
+  return sep
 }
 
 /**
@@ -133,15 +145,28 @@ export function openImageLightbox(o: LightboxOptions): void {
   status.textContent = t('ui.lightbox.status', { zoom: 100, angle: 0 })
   status.setAttribute('aria-label', t('ui.lightbox.statusLabel', { zoom: 100, angle: 0 }))
 
-  const zoomOutBtn = makeButton('zoom-out', '−', t('ui.lightbox.zoomOut'))
-  const zoomInBtn = makeButton('zoom-in', '+', t('ui.lightbox.zoomIn'))
-  const actualBtn = makeButton('actual', t('ui.lightbox.actualSize'), t('ui.lightbox.toggleActual'))
+  const zoomOutBtn = iconButton('zoom-out', 'zoom-out', t('ui.lightbox.zoomOut'))
+  const zoomInBtn = iconButton('zoom-in', 'zoom-in', t('ui.lightbox.zoomIn'))
+  const actualBtn = makeButton('actual', t('ui.lightbox.toggleActual'))
+  actualBtn.classList.add('lightbox-btn-text')
+  actualBtn.textContent = t('ui.lightbox.actualSize')
   actualBtn.setAttribute('aria-pressed', 'false')
-  const rotateLeftBtn = makeButton('rotate-left', '↺', t('ui.lightbox.rotateLeft'))
-  const rotateRightBtn = makeButton('rotate-right', '↻', t('ui.lightbox.rotateRight'))
-  const resetBtn = makeButton('reset', t('ui.lightbox.reset'), t('ui.lightbox.resetTip'))
+  const rotateLeftBtn = iconButton('rotate-left', 'rotate-ccw', t('ui.lightbox.rotateLeft'))
+  const rotateRightBtn = iconButton('rotate-right', 'rotate-cw', t('ui.lightbox.rotateRight'))
+  const resetBtn = iconButton('reset', 'refresh-ccw', t('ui.lightbox.reset'), t('ui.lightbox.resetTip'))
   const buttons = [zoomOutBtn, zoomInBtn, actualBtn, rotateLeftBtn, rotateRightBtn, resetBtn]
-  toolbar.append(zoomOutBtn, status, zoomInBtn, actualBtn, rotateLeftBtn, rotateRightBtn, resetBtn)
+  toolbar.append(
+    zoomOutBtn,
+    status,
+    zoomInBtn,
+    makeSeparator(),
+    actualBtn,
+    makeSeparator(),
+    rotateLeftBtn,
+    rotateRightBtn,
+    makeSeparator(),
+    resetBtn,
+  )
 
   figure.append(stage, caption, toolbar)
   overlay.appendChild(figure)
@@ -159,10 +184,9 @@ export function openImageLightbox(o: LightboxOptions): void {
   }
 
   const render = (next: ViewState): void => {
-    view = next
+    view = normalizeView(next)
     if (!natural) return
     const vp = viewportSize()
-    view = clampPan(view, natural, vp)
     const key = `${natural.width}|${natural.height}|${vp.width}|${vp.height}|${view.rotation}`
     if (key !== layoutKey) {
       const layout = fitLayout(natural, vp, view.rotation)
@@ -171,25 +195,23 @@ export function openImageLightbox(o: LightboxOptions): void {
       layoutKey = key
     }
     img.style.transform = transformCss(view)
-    img.dataset.pannable = canPan(view, natural, vp) ? '1' : '0'
     overlay.dataset.rotation = String(view.rotation)
     overlay.dataset.scale = String(view.scale)
     const percent = displayZoomPercent(view, natural, vp)
     status.textContent = t('ui.lightbox.status', { zoom: percent, angle: view.rotation })
     status.setAttribute('aria-label', t('ui.lightbox.statusLabel', { zoom: percent, angle: view.rotation }))
     const actual = isOneToOne(view, natural, vp)
-    actualBtn.dataset.active = actual ? '1' : '0'
     actualBtn.setAttribute('aria-pressed', actual ? 'true' : 'false')
   }
 
   const zoomStep = (factor: number): void => {
     if (!natural) return
-    render(zoomBy(view, factor, { x: 0, y: 0 }, natural, viewportSize()))
+    render(zoomBy(view, factor, { x: 0, y: 0 }))
   }
 
   const rotate = (delta: number): void => {
     if (!natural) return
-    render(rotateBy(view, delta, natural, viewportSize()))
+    render(rotateBy(view, delta))
   }
 
   const toggleActual = (): void => {
@@ -264,7 +286,7 @@ export function openImageLightbox(o: LightboxOptions): void {
       y: e.clientY - rect.top - rect.height / 2,
     }
     const factor = e.deltaY < 0 ? WHEEL_ZOOM_STEP : 1 / WHEEL_ZOOM_STEP
-    render(zoomBy(view, factor, anchor, natural, viewportSize()))
+    render(zoomBy(view, factor, anchor))
   }
 
   const onResize = (): void => {
@@ -293,7 +315,6 @@ export function openImageLightbox(o: LightboxOptions): void {
       if (!e.isPrimary) return
       if (e.pointerType === 'mouse' && e.button !== 0) return
       if (!natural || pointerId !== null) return
-      if (!canPan(view, natural, viewportSize())) return
       pointerId = e.pointerId
       dragStart = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty }
       dragging = false
@@ -317,7 +338,7 @@ export function openImageLightbox(o: LightboxOptions): void {
         dragging = true
         img.dataset.dragging = '1'
       }
-      render(clampPan({ ...view, tx: dragStart.tx + dx, ty: dragStart.ty + dy }, natural, viewportSize()))
+      render({ ...view, tx: dragStart.tx + dx, ty: dragStart.ty + dy })
     },
     { signal },
   )

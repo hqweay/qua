@@ -3,11 +3,10 @@
  *
  * 坐标口径：
  *   · `scale` 是相对「适应窗口」的倍率，1 表示适应，不直接等于图片像素倍率；
- *   · `tx/ty` 是图片中心相对舞台中心的屏幕像素位移；
+ *   · `tx/ty` 是图片中心相对舞台中心的屏幕像素位移，**自由平移不做夹取**
+ *     （小图在适应倍率下也能拖到任意位置；旋转/重置/适应/1:1 会把位置带回居中）；
  *   · 图片布局尺寸由 `fitLayout()` 按当前旋转方向算出（旋转 90° 时布局框不变，
- *     视觉宽高互换），CSS 只负责 `translate() rotate() scale()`；
- *   · 平移夹取按旋转后的视觉矩形算：小于舞台时居中（位移 0），大于舞台时
- *     最多把图片边缘拉到舞台边缘，不会把图拖丢。
+ *     视觉宽高互换），CSS 只负责 `translate() rotate() scale()`。
  */
 
 export type Rotation = 0 | 90 | 180 | 270
@@ -27,7 +26,7 @@ export interface ViewState {
   scale: number
   /** 顺时针角度，只取 0 / 90 / 180 / 270 */
   rotation: Rotation
-  /** 平移位移（舞台中心坐标系，屏幕 px） */
+  /** 平移位移（舞台中心坐标系，屏幕 px，不做范围夹取） */
   tx: number
   ty: number
 }
@@ -53,6 +52,16 @@ export function normalizeRotation(deg: number): Rotation {
 export function clampScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale))
+}
+
+/** 只归一化可派生字段（倍率/角度/有限位移），**不动平移位置** */
+export function normalizeView(view: ViewState): ViewState {
+  return {
+    scale: clampScale(view.scale),
+    rotation: normalizeRotation(view.rotation),
+    tx: Number.isFinite(view.tx) ? view.tx : 0,
+    ty: Number.isFinite(view.ty) ? view.ty : 0,
+  }
 }
 
 function isQuarterTurn(rotation: Rotation): boolean {
@@ -88,88 +97,35 @@ export function visualSize(view: ViewState, natural: Size, viewport: Size): Size
   return isQuarterTurn(normalizeRotation(view.rotation)) ? { width: h, height: w } : { width: w, height: h }
 }
 
-/** 当前状态下允许的最大平移量（各方向对称，0 表示该轴只能居中） */
-export function panLimits(view: ViewState, natural: Size, viewport: Size): Point {
-  const visual = visualSize(view, natural, viewport)
-  return {
-    x: Math.max(0, (visual.width - viewport.width) / 2),
-    y: Math.max(0, (visual.height - viewport.height) / 2),
-  }
-}
-
-export function canPan(view: ViewState, natural: Size, viewport: Size): boolean {
-  const limits = panLimits(view, natural, viewport)
-  return limits.x > 0 || limits.y > 0
-}
-
-function clampAxis(value: number, limit: number): number {
-  if (!Number.isFinite(value)) return 0
-  const v = Math.max(-limit, Math.min(limit, value))
-  return v === 0 ? 0 : v
-}
-
-export function clampPan(view: ViewState, natural: Size, viewport: Size): ViewState {
-  const scale = clampScale(view.scale)
-  const rotation = normalizeRotation(view.rotation)
-  const normalized: ViewState = { scale, rotation, tx: view.tx, ty: view.ty }
-  const limits = panLimits(normalized, natural, viewport)
-  return {
-    scale,
-    rotation,
-    tx: clampAxis(view.tx, limits.x),
-    ty: clampAxis(view.ty, limits.y),
-  }
-}
-
-/** 以舞台中心为原点的指针位置为锚点缩放到 `targetScale`，保持锚点下的图片点不动（夹取后靠边时允许贴边） */
-export function zoomAt(
-  view: ViewState,
-  targetScale: number,
-  anchor: Point,
-  natural: Size,
-  viewport: Size,
-): ViewState {
-  const from = clampScale(view.scale)
+/** 以舞台中心为原点的指针位置为锚点缩放到 `targetScale`，保持锚点下的图片点不动（自由平移不夹取） */
+export function zoomAt(view: ViewState, targetScale: number, anchor: Point): ViewState {
+  const from = normalizeView(view)
   const next = clampScale(targetScale)
-  const factor = next / from
-  const tx = anchor.x - (anchor.x - view.tx) * factor
-  const ty = anchor.y - (anchor.y - view.ty) * factor
-  return clampPan({ ...view, scale: next, tx, ty }, natural, viewport)
+  const factor = next / from.scale
+  const tx = anchor.x - (anchor.x - from.tx) * factor
+  const ty = anchor.y - (anchor.y - from.ty) * factor
+  return normalizeView({ ...from, scale: next, tx, ty })
 }
 
-export function zoomBy(
-  view: ViewState,
-  factor: number,
-  anchor: Point,
-  natural: Size,
-  viewport: Size,
-): ViewState {
+export function zoomBy(view: ViewState, factor: number, anchor: Point): ViewState {
   const safeFactor = Number.isFinite(factor) ? factor : 1
-  return zoomAt(view, clampScale(view.scale) * safeFactor, anchor, natural, viewport)
+  return zoomAt(view, clampScale(view.scale) * safeFactor, anchor)
 }
 
-export function panBy(
-  view: ViewState,
-  dx: number,
-  dy: number,
-  natural: Size,
-  viewport: Size,
-): ViewState {
-  return clampPan({ ...view, tx: view.tx + dx, ty: view.ty + dy }, natural, viewport)
+/** 自由平移：只叠加位移与归一化有限值，不按舞台边界夹取 */
+export function panBy(view: ViewState, dx: number, dy: number): ViewState {
+  const current = normalizeView(view)
+  return normalizeView({ ...current, tx: current.tx + dx, ty: current.ty + dy })
 }
 
 /**
  * 旋转 `deltaDeg`（顺时针为正）：角度归一化、平移回到居中。
  * 缩放倍率保留（仍相对新方向下的「适应」尺寸）；倍率为 1 时旋转后仍整张看全。
  */
-export function rotateBy(
-  view: ViewState,
-  deltaDeg: number,
-  natural: Size,
-  viewport: Size,
-): ViewState {
-  const rotation = normalizeRotation(view.rotation + deltaDeg)
-  return clampPan({ ...view, rotation, tx: 0, ty: 0 }, natural, viewport)
+export function rotateBy(view: ViewState, deltaDeg: number): ViewState {
+  const current = normalizeView(view)
+  const rotation = normalizeRotation(current.rotation + deltaDeg)
+  return normalizeView({ ...current, rotation, tx: 0, ty: 0 })
 }
 
 /** 实际像素 1:1 对应「相对适应」的倍率（受缩放上下限夹取） */
@@ -190,7 +146,7 @@ export function toggleOneToOne(view: ViewState, natural: Size, viewport: Size): 
   const nextScale = isOneToOne(view, natural, viewport)
     ? 1
     : oneToOneScale(natural, viewport, rotation)
-  return clampPan({ ...view, rotation, scale: nextScale, tx: 0, ty: 0 }, natural, viewport)
+  return normalizeView({ ...view, rotation, scale: nextScale, tx: 0, ty: 0 })
 }
 
 /** 相对真实图片像素的显示百分比（适应窗口时大图可能是 25%，1:1 时是 100%） */
@@ -202,7 +158,6 @@ export function displayZoomPercent(view: ViewState, natural: Size, viewport: Siz
 }
 
 export function transformCss(view: ViewState): string {
-  const tx = Number.isFinite(view.tx) ? view.tx : 0
-  const ty = Number.isFinite(view.ty) ? view.ty : 0
-  return `translate(${tx}px, ${ty}px) rotate(${normalizeRotation(view.rotation)}deg) scale(${clampScale(view.scale)})`
+  const v = normalizeView(view)
+  return `translate(${v.tx}px, ${v.ty}px) rotate(${v.rotation}deg) scale(${v.scale})`
 }
