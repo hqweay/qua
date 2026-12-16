@@ -2154,6 +2154,30 @@
 .props-drawer .prop-fields .prop-row .prop-source {
   flex: none;
 }
+/* 多来源另起一行：定宽名称列里并列标签会被静默裁掉，且没有省略号。
+   这一行整宽可折，每一枚仍是原来那枚可点的标签入口。 */
+.props-drawer .prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) {
+  display: grid;
+  grid-template-columns: 10em minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: var(--ui-gap-1);
+}
+.props-drawer .prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) .prop-label {
+  grid-area: 1 / 1;
+  flex: none;
+}
+.props-drawer .prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) .prop-value {
+  grid-area: 1 / 2;
+  min-width: 0;
+}
+.props-drawer .prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) .prop-clear {
+  grid-area: 1 / 3;
+}
+.props-drawer .prop-fields .prop-row[data-source-line='1'] .prop-source {
+  grid-area: 2 / 1 / 3 / -1;
+  min-width: 0;
+  overflow: visible;
+}
 .props-drawer .prop-fields .prop-row:not([data-stack='1']) .prop-value {
   flex: 1 1 0;
   min-width: 0;

@@ -125,6 +125,7 @@ export class FieldsSection {
         labelCount,
         labels,
         showSource: opts.disambiguateSource ? row.sources.length > 1 : true,
+        sourceLine: opts.disambiguateSource && row.sources.length > 1,
       })
       // 抽屉会把名称列压到定宽：长名走共用的省略原语（不在组件里重写几何）
       if (opts.disambiguateSource) rowEl.querySelector('.prop-name')?.classList.add('ui-ellipsis')
@@ -180,7 +181,7 @@ export function makeFieldRow(
   row: FieldRow,
   target: Block,
   deps: FieldRowDeps,
-  opts: { labelCount?: ReadonlyMap<string, number>; showSource?: boolean; labels?: ReadonlyMap<string, string> } = {},
+  opts: { labelCount?: ReadonlyMap<string, number>; showSource?: boolean; labels?: ReadonlyMap<string, string>; sourceLine?: boolean } = {},
 ): HTMLElement {
   const el = document.createElement('div')
   el.className = 'prop-row ui-row'
@@ -192,13 +193,12 @@ export function makeFieldRow(
    * 也独占下面一整行，与同列单值行错位（值列起点被推回标签列、行高翻倍）。
    * 空值更没有内容可堆——任何 kind 的待填行都保持「标签左、值右」同一行。
    */
-  if (
+  const stacked =
     (row.kind === 'asset' && row.filled) ||
     // inline 看法的值行：岛是一台块编辑器（带块级的行 chrome），半宽槽装不下——
     // 与图同一档：标签单占一行，值整宽落下
     (row.kind === 'ref' && row.filled && deps.refIsland !== undefined && refViewOf(row.def) === 'inline')
-  )
-    el.dataset.stack = '1'
+  if (stacked) el.dataset.stack = '1'
   if (!row.filled) el.dataset.pending = '1'
 
   const label = document.createElement('label')
@@ -221,6 +221,7 @@ export function makeFieldRow(
     name.addEventListener('click', (e) => deps.openRef!(row.def!.id, clickModsOf(e)))
   }
   label.appendChild(name)
+  let sourceEl: HTMLElement | undefined
   if (opts.showSource !== false) {
     const src = document.createElement('span')
     src.className = 'prop-source'
@@ -257,7 +258,9 @@ export function makeFieldRow(
     } else {
       src.textContent = source
     }
-    label.appendChild(src)
+    sourceEl = src
+    // 抽屉的名称列定宽：多来源另起一行，每枚标签仍是原来可点的入口
+    if (!opts.sourceLine) label.appendChild(src)
   }
 
   const value = document.createElement('span')
@@ -317,6 +320,11 @@ export function makeFieldRow(
   renderIcon(clear, own ? 'lucide:trash-2' : 'lucide:eraser', 'x', 'sm')
   clear.addEventListener('click', () => deps.clearValue(target, row.propId, own ? { drop: true } : undefined))
 
-  el.append(label, value, clear)
+  if (sourceEl && opts.sourceLine && !stacked) {
+    el.dataset.sourceLine = '1'
+    el.append(label, value, sourceEl, clear)
+  } else {
+    el.append(label, value, clear)
+  }
   return el
 }

@@ -23420,6 +23420,70 @@ await check(
   },
 )
 
+await check('T173b 抽屉多标签来源另起一行，标签 chip 不再被名称列裁掉', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const setup = await page.evaluate(() => {
+    const host = window.__qua.blocks().find((x) => x.roles.length === 0 && x.children === 0 && x.text.length > 2)
+    const names = ['来源甲', '来源乙', '来源丙']
+    window.__qua.focusBlock(host.id, 0)
+    for (const name of names) window.__qua.invoke('core.tags/add', { blockId: host.id, name })
+    const tags = window.__qua.allBlocks().filter((x) => x.roles.includes('tag') && names.includes(x.text))
+    window.__qua.invoke('core.props/create-def', { blockId: tags[0].id, label: '多源属性', kind: 'text', target: 'declared' })
+    const def = window.__qua.propDefs().find((d) => d.label === '多源属性')
+    window.__qua.forceForest((forest) => {
+      const walk = (list) => {
+        for (const b of list) {
+          if (tags.slice(1).some((t) => t.id === b.id)) {
+            b.props = { ...(b.props ?? {}), _fieldDefs: [...(b.props?._fieldDefs ?? []), def.id] }
+          }
+          walk(b.children ?? [])
+        }
+      }
+      walk(forest)
+    })
+    window.__qua.invoke('core.props/set-value', { blockId: host.id, propId: def.id, value: '日志' })
+    return { hostId: host.id, propId: def.id, tagIds: tags.map((t) => t.id) }
+  })
+  await page.waitForTimeout(250)
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), setup.hostId)
+  await page.waitForTimeout(150)
+  await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), setup.hostId)
+  await page.waitForSelector('.props-drawer')
+  await page.waitForSelector(`.props-drawer .prop-row[data-prop-id="${setup.propId}"]`)
+
+  const shape = await page.evaluate((propId) => {
+    const row = document.querySelector(`.props-drawer .prop-row[data-prop-id="${propId}"]`)
+    const src = row?.querySelector('.prop-source')
+    const chips = [...(src?.querySelectorAll('.prop-source-tag') ?? [])]
+    const rowRect = row.getBoundingClientRect()
+    const srcRect = src.getBoundingClientRect()
+    const rights = [...document.querySelectorAll('.props-drawer .prop-fields .prop-row:not([data-stack="1"]) .prop-value')].map(
+      (e) => e.getBoundingClientRect().right,
+    )
+    return {
+      sourceLine: row?.dataset.sourceLine ?? '',
+      parentIsRow: src?.parentElement === row,
+      chips: chips.length,
+      linked: chips.every((c) => c.classList.contains('prop-source-tag--link')),
+      clipped: src.scrollWidth > src.clientWidth + 1,
+      insideRow: chips.every((c) => {
+        const r = c.getBoundingClientRect()
+        return r.left >= rowRect.left - 1 && r.right <= rowRect.right + 1 && r.bottom <= rowRect.bottom + 1
+      }),
+      lineBelowName: srcRect.top >= row.querySelector('.prop-name').getBoundingClientRect().bottom - 1,
+      rightSpread: rights.length > 1 ? Math.max(...rights) - Math.min(...rights) : 0,
+    }
+  }, setup.propId)
+  assert(shape.sourceLine === '1' && shape.parentIsRow, `多来源应在行下另起一行：${JSON.stringify(shape)}`)
+  assert(shape.chips === 3 && shape.linked, `三枚标签都应保留可点入口：${JSON.stringify(shape)}`)
+  assert(!shape.clipped && shape.insideRow, `标签 chip 不该被名称列裁掉：${JSON.stringify(shape)}`)
+  assert(shape.lineBelowName, `来源行应落在名称下方：${JSON.stringify(shape)}`)
+  assert(shape.rightSpread <= 1, `值列右界不随来源行数漂移：${JSON.stringify(shape)}`)
+
+  await ctx.close()
+  return `抽屉多来源另起一行；三枚标签全显且可点，值列右界不变`
+})
+
 /* -------------------------------------------------- 动效与状态词汇表 */
 
 /**
