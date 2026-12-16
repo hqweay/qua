@@ -644,6 +644,8 @@ export const EN4 = {
   'ui.search.via.anchor': 'anchor text',
   'ui.search.via.asset': 'file name',
   'ui.search.via.ocr': 'text in image',
+  'ui.search.groupIdentity': 'Tags and pages',
+  'ui.search.groupBlocks': 'Blocks',
   'ui.search.pinyin': 'pinyin',
   'ui.search.pinyinTip': 'Matched by full pinyin or initials',
   'ui.search.promote': 'Promote to query block',

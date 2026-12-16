@@ -137,6 +137,20 @@ function viaTextOf(view: HitView): string | null {
   return nonContent.length === 1 ? t('ui.search.via', { via: t(VIA_KEY[nonContent[0]!]) }) : null
 }
 
+interface ListHeaderSpec {
+  key: string
+  /** `null` ＝ 公共祖先标题（沿用 `.search-face-group`）；否则是分组节标题 */
+  label: string | null
+  hint: string | null
+}
+
+interface RowChrome {
+  hideHint: boolean
+  remainder?: string
+}
+
+type ListEntry = { header: ListHeaderSpec } | { row: HitView; at: number }
+
 export class SearchFace {
   readonly root: HTMLElement
   private readonly deps: SearchFaceDeps
@@ -175,14 +189,10 @@ export class SearchFace {
    */
   private listKey = ''
   /**
-   * 这一份列表里「住哪」是不是**全一样**（已提进分组标题）。
-   *
-   * 局部更新（预览编辑、外部 touch）要沿用同一条判据：否则一改那一行，
-   * 它又把刚提走的「住哪」吐回来，行宽当场变窄。
+   * 每行的「住哪」折叠结果（由分组布局一次算出，预览编辑的局部更新沿用同一格）。
+   * 顶组与块组各算各的公共祖先，不跨组提一条。
    */
-  private sharedHint = ''
-  /** 公共前缀提走后，每行的余下差异段（按行号取；空表 ＝ 本次没有前缀提取） */
-  private remainders: ((i: number) => string) | null = null
+  private rowChrome: RowChrome[] = []
   /** setRows 判定「换了列表」（recents↔results、换词）⇒ paint 淡入一次 */
   private swapped = false
   /** 正在淡出的旧列表影子；新一次换列表先清掉它，避免连打时叠多层 */
@@ -884,49 +894,134 @@ export class SearchFace {
   }
 
   private paint(views: HitView[], key: string): void {
-    this.setRows(views, key)
+    // 顶组（名字命中的页/标签）永远在前；组内顺序由查询服务给出，这里只收拢。
+    const ordered = [
+      ...views.filter((v) => v.group === 'identity'),
+      ...views.filter((v) => v.group !== 'identity'),
+    ]
+    this.setRows(ordered, key)
     // 冻结集就是「这一份结果里有哪些块」：外部动过其中任何一块 ⇒ 点亮 stale
-    this.frozen = new Set(views.map((v) => v.blockId))
-    // 分组标题不带数量：列表就在下面，一眼能数；「N 个结果」是把冗余数重复两遍。
-    // 标题承载的是「这是哪一份列表」（最近更新/查询词）＋ 提走的公共祖先。
-    /**
-     * **公共祖先只说一次**。
-     *
-     * 命中常常整批来自同一页（`住哪` 逐行都是同一句），逐行重复既不携带信息，
-     * 又把片段挤成一截（实测左列 299px 里它占 47px、片段只剩 178px）。
-     * 提取分两档：
-     *   · **全等**（`sharedHintOf`）：整批同处 ⇒ 提走整条，行里不再有「住哪」；
-     *   · **公共前缀**（`sharedHintPrefix`）：大半行共享「祖先 › …」的前几段（最近更新
-     *     里同一天的一批）⇒ 提走前缀，行里只说余下的差异段——同页但不同子树时
-     *     差异段仍是定位信息，全删是过头。
-     * 两档都不成立 ⇒ 每行各说各的（那才是有用的信息）。
-     */
-    const hints = views.map((v) => v.hint)
-    const exact = sharedHintOf(hints)
-    const prefix = exact === '' ? sharedHintPrefix(hints) : null
-    const shared = exact !== '' ? exact : (prefix?.shared ?? '')
-    this.sharedHint = shared
-    this.remainders = prefix && shared !== '' ? prefix.remainderOf : null
-    // 这行只承担「住哪只说一次」：列表名由输入框说（空词＝最近更新，有词＝查询词），
-    // 标题不再重复它——那一重复正是打字时「最近更新」四个字突兀消失的来源。
-    const head = shared !== '' ? shared : null
+    this.frozen = new Set(ordered.map((v) => v.blockId))
+    const layout = this.layout(ordered)
+    this.rowChrome = layout.chrome
     const swap = this.swapped
     this.swapped = false
     if (swap) {
       // 身份切换（recents↔results）：旧内容留一帧影子淡出、新内容同时淡入，
-      // 不经过「整列空白」那一帧；公共祖先标题也随影子一起退场。
+      // 不经过「整列空白」那一帧；公共祖先与分组标题也随影子一起退场。
       this.crossFade()
       this.listLayer.replaceChildren()
-      if (head !== null) this.listLayer.appendChild(groupHeader(head))
-      views.forEach((view, i) =>
-        this.listLayer.appendChild(this.row(view, shared !== '', this.remainders?.(i))),
-      )
+      for (const entry of layout.entries) {
+        if ('header' in entry) {
+          this.listLayer.appendChild(this.makeHeader(entry.header))
+        } else {
+          const chrome = layout.chrome[entry.at] ?? { hideHint: false }
+          this.listLayer.appendChild(this.row(entry.row, chrome.hideHint, chrome.remainder))
+        }
+      }
     } else {
       // 同一列换词：按 id 对账，活着的节点留在原位，只有新行淡入。
-      this.reconcileRows(views, head)
+      this.reconcileEntries(layout.entries, layout.chrome)
     }
     this.renderSelection()
     this.pane.sync(this.queriedTerm)
+  }
+
+  /**
+   * 列表的标题布局：顶组与块组都存在时画节标题；只有一组时不加节名，
+   * 沿用「公共祖先只说一次」的标题（同一判据按组算，不跨组提一条）。
+   */
+  private layout(ordered: readonly HitView[]): { entries: ListEntry[]; chrome: RowChrome[] } {
+    const identity = ordered.filter((v) => v.group === 'identity')
+    const blocks = ordered.filter((v) => v.group !== 'identity')
+    const two = identity.length > 0 && blocks.length > 0
+    const sections = two
+      ? [
+          {
+            views: identity,
+            offset: 0,
+            key: 'section:identity',
+            label: t('ui.search.groupIdentity') as string | null,
+          },
+          {
+            views: blocks,
+            offset: identity.length,
+            key: 'section:blocks',
+            label: t('ui.search.groupBlocks') as string | null,
+          },
+        ]
+      : [{ views: ordered, offset: 0, key: 'hint', label: null as string | null }]
+    const chrome: RowChrome[] = ordered.map(() => ({ hideHint: false }))
+    const entries: ListEntry[] = []
+    for (const section of sections) {
+      const hints = section.views.map((v) => v.hint)
+      const exact = sharedHintOf(hints)
+      const prefix = exact === '' ? sharedHintPrefix(hints) : null
+      const hasPrefix = prefix !== null && prefix.shared !== ''
+      const shared = exact !== '' ? exact : hasPrefix ? prefix.shared : ''
+      section.views.forEach((view, i) => {
+        const remainder = hasPrefix ? prefix.remainderOf(i) : undefined
+        const hideHint =
+          exact !== '' ||
+          (hasPrefix && remainder === '') ||
+          (view.hint === '' && view.group === 'identity')
+        chrome[section.offset + i] = {
+          hideHint,
+          ...(remainder !== undefined && !hideHint ? { remainder } : {}),
+        }
+      })
+      if (section.label !== null) {
+        entries.push({
+          header: { key: section.key, label: section.label, hint: shared !== '' ? shared : null },
+        })
+      } else if (shared !== '') {
+        entries.push({ header: { key: 'hint', label: null, hint: shared } })
+      }
+      section.views.forEach((view, i) => entries.push({ row: view, at: section.offset + i }))
+    }
+    return { entries, chrome }
+  }
+
+  private makeHeader(spec: ListHeaderSpec): HTMLElement {
+    const el = document.createElement('div')
+    el.dataset.searchHeader = spec.key
+    this.updateHeader(el, spec, true)
+    return el
+  }
+
+  private updateHeader(el: HTMLElement, spec: ListHeaderSpec, fresh = false): void {
+    if (spec.label === null) {
+      const text = spec.hint ?? ''
+      if (fresh || el.className !== 'search-face-group') {
+        el.className = 'search-face-group'
+        el.textContent = text
+        return
+      }
+      if (el.textContent !== text) {
+        el.textContent = text
+        el.classList.remove('is-swapping')
+        void el.offsetWidth
+        el.classList.add('is-swapping')
+      }
+      return
+    }
+    const hint = spec.hint ?? ''
+    if (el.className === 'search-face-section' && el.dataset.label === spec.label && el.dataset.hint === hint) {
+      return
+    }
+    el.className = 'search-face-section'
+    el.dataset.label = spec.label
+    el.dataset.hint = hint
+    const label = document.createElement('span')
+    label.className = 'search-face-section-label'
+    label.textContent = spec.label
+    el.replaceChildren(label)
+    if (hint !== '') {
+      const hintEl = document.createElement('span')
+      hintEl.className = 'search-face-group'
+      hintEl.textContent = hint
+      el.appendChild(hintEl)
+    }
   }
 
   /**
@@ -971,49 +1066,44 @@ export class SearchFace {
    * 留节点才让连续输入读作「这一列在更新」，也省掉 N 次监听器重建。
    * 只在结果↔结果换词时走这里；身份切换（recents↔results）仍由 crossFade 整列淡入。
    */
-  private reconcileRows(
-    views: HitView[],
-    head: string | null,
-  ): void {
-    const old = new Map<string, HTMLElement>()
+  private reconcileEntries(entries: ListEntry[], chrome: RowChrome[]): void {
+    const oldRows = new Map<string, HTMLElement>()
     for (const el of this.listLayer.querySelectorAll<HTMLElement>('.search-row')) {
-      old.set(el.dataset.searchRow ?? '', el)
+      oldRows.set(el.dataset.searchRow ?? '', el)
     }
-    let header = this.listLayer.querySelector<HTMLElement>('.search-face-group')
-    if (head !== null) {
-      if (!header) {
-        header = groupHeader(head)
-        header.classList.add('is-swapping')
-        this.listLayer.appendChild(header)
-      } else if (header.textContent !== head) {
-        header.textContent = head
-        header.classList.remove('is-swapping')
-        void header.offsetWidth
-        header.classList.add('is-swapping')
-      }
-    } else if (header) {
-      header.remove()
-      header = null
+    const oldHeaders = new Map<string, HTMLElement>()
+    for (const el of this.listLayer.querySelectorAll<HTMLElement>('[data-search-header]')) {
+      oldHeaders.set(el.dataset.searchHeader ?? '', el)
     }
-
     const keep: HTMLElement[] = []
-    if (header) keep.push(header)
     const incoming: HTMLElement[] = []
-    views.forEach((view, i) => {
-      const remainder = this.remainders?.(i)
-      let row = old.get(view.blockId)
+    for (const entry of entries) {
+      if ('header' in entry) {
+        const key = entry.header.key
+        let node = oldHeaders.get(key)
+        if (node) {
+          oldHeaders.delete(key)
+          this.updateHeader(node, entry.header)
+        } else {
+          node = this.makeHeader(entry.header)
+        }
+        keep.push(node)
+        continue
+      }
+      const c = chrome[entry.at] ?? { hideHint: false }
+      let row = oldRows.get(entry.row.blockId)
       if (row) {
-        old.delete(view.blockId)
+        oldRows.delete(entry.row.blockId)
         const pick = row.querySelector<HTMLElement>('.search-row-select')
-        if (pick) fillRowText(pick, view, this.sharedHint !== '', remainder)
-        this.syncVia(row, view)
+        if (pick) fillRowText(pick, entry.row, c.hideHint, c.remainder)
+        this.syncVia(row, entry.row)
       } else {
-        row = this.row(view, this.sharedHint !== '', remainder)
+        row = this.row(entry.row, c.hideHint, c.remainder)
         incoming.push(row)
       }
       keep.push(row)
-    })
-    // 按目标顺序重排（只移动节点，不重建），再摘掉不在目标里的行／空态提示
+    }
+    // 按目标顺序重排（只移动节点，不重建），再摘掉不在目标里的行／标题／空态提示
     keep.forEach((node, i) => {
       if (this.listLayer.childNodes[i] !== node) {
         this.listLayer.insertBefore(node, this.listLayer.childNodes[i] ?? null)
@@ -1105,6 +1195,7 @@ export class SearchFace {
     this.clearStale()
     this.rows = []
     this.selectedId = ''
+    this.rowChrome = []
     this.listLayer.replaceChildren()
     this.listLayer.appendChild(this.emptyNote(t('ui.search.empty')))
     this.syncExpand()
@@ -1198,6 +1289,9 @@ export class SearchFace {
     if (at >= 0) this.rows.splice(at, 1)
     this.listEl.querySelector(`.search-row[data-search-row="${id}"]`)?.remove()
     if (this.selectedId === id) this.selectedId = pickAfterRemoval(this.rows.map((v) => v.blockId), at)
+    const layout = this.layout(this.rows)
+    this.rowChrome = layout.chrome
+    this.reconcileEntries(layout.entries, layout.chrome)
     this.syncExpand()
     this.renderSelection()
     // 只同步「右列在不在」：装载下一块由调用点（或 `PreviewPane` 自己）继续
@@ -1241,16 +1335,25 @@ export class SearchFace {
       this.pane.sync(this.queriedTerm)
       return
     }
-    const source = this.rows[at]!.source
-    const view = this.deps.describe({ blockId: id, score: 0, ...(source ? { source } : {}) }, this.term())
+    const old = this.rows[at]!
+    const view = this.deps.describe(
+      {
+        blockId: id,
+        score: 0,
+        ...(old.source ? { source: old.source } : {}),
+        ...(old.group ? { group: old.group } : {}),
+      },
+      this.term(),
+    )
     if (!view) return
     this.rows[at] = view
     const row = this.listEl.querySelector<HTMLElement>(`.search-row[data-search-row="${id}"]`)
     const pick = row?.querySelector<HTMLElement>('.search-row-select')
     if (pick) {
-      // 与整批渲染同一条判据（sharedHint/remainders 由 paint 算一次）：局部更新若用
+      // 与整批渲染同一条判据（rowChrome 由 paint 的布局算一次）：局部更新若用
       // 另一条判据，一改那一行它就把刚提走的「住哪」吐回来，行宽当场变窄
-      fillRowText(pick, view, this.sharedHint !== '', this.remainders?.(at))
+      const chrome = this.rowChrome[at] ?? { hideHint: false }
+      fillRowText(pick, view, chrome.hideHint, chrome.remainder)
     }
   }
 
@@ -1287,9 +1390,3 @@ function fillRowText(host: HTMLElement, view: HitView, hideHint = false, remaind
   host.replaceChildren(label, hint)
 }
 
-function groupHeader(text: string): HTMLElement {
-  const el = document.createElement('div')
-  el.className = 'search-face-group'
-  el.textContent = text
-  return el
-}

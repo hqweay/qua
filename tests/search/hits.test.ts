@@ -106,6 +106,16 @@ test('命中行是来源摘要：标签/属性命中显示整句＋来源原文�
   assert.deepEqual(codeView.parts.filter((p) => p.mark).map((p) => p.text), ['代码探针'], '代码词要打标')
 })
 
+test('顶组页/标签行：名字命中行不给重复自己的「住哪」，group 透传', () => {
+  const page = mkBlock('说明', { props: { _aliases: ['项目计划'], _lists: ['page'] } })
+  const kb = client([page])
+  const view = describeHit(kb, { blockId: page.id, score: 0, source: 'alias', group: 'identity' }, '项目')
+  assert.ok(view)
+  assert.equal(view.group, 'identity')
+  assert.equal(view.hint, '', '顶层页的名字已经由片段给出，hint 不应再回显')
+  assert.deepEqual(view.parts, [{ text: '项目', mark: true }, { text: '计划' }])
+})
+
 test('正文为空的块整行用块名（顶层块的「住哪」是它自己的名字）', () => {
   const { kb, page } = seed()
   const view = describeHit(kb, { blockId: page.id, score: 0 }, '')

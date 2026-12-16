@@ -29,6 +29,11 @@ export interface HitView {
    */
   source?: FtsSource
   /**
+   * 结果分组：**名字命中的页/标签**（顶组）。顶层页/标签的 hint 不回显自己的名字；
+   * 来路仍按同一份 `source` 说完，左右两列保持同源。
+   */
+  group?: 'identity'
+  /**
    * 贡献了这次命中的**全部来源**（正文、别名、属性…，按来源顺序）。
    *
    * 多词可以分散在不同来源行：正文含「天气」、属性含「游玩」，块级 AND 成立但没有任何
@@ -115,7 +120,7 @@ export function describeHit(
     .slice(0, -1)
     .map((x) => blockLabel(x, kbGet))
     .filter((x) => x !== '')
-  const hint = trail.length > 0 ? trail.join(' › ') : blockLabel(b, kbGet)
+  const hint = trail.length > 0 ? trail.join(' › ') : hit.group === 'identity' ? '' : blockLabel(b, kbGet)
   /**
    * 拼音命中：有索引来路、查询里有拉丁词，而**至少一个查询词**没有任何来源在字面里含它。
    * 多词可以一个走字面、一个走拼音，查询混汉字也不例外（`日本 rb` 的 rb 只走发音）；
@@ -136,6 +141,7 @@ export function describeHit(
     parts,
     hint,
     ...(source ? { source } : {}),
+    ...(hit.group === 'identity' ? { group: 'identity' as const } : {}),
     ...(sources.length > 0 ? { sources } : {}),
     ...(byPinyin ? { byPinyin: true } : {}),
   }

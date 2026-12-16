@@ -175,3 +175,87 @@ test('多词查询走块级计划：bridge 收到每组表达式，来源不归�
   assert.equal((seen as string[][])[0]!.length, 2, '两个词各是一条行级表达式')
   assert.equal(r.hits[0]!.source, undefined, '多词可跨来源，服务不把来源归到单一行')
 })
+
+function identityBlock(alias: string, lists: readonly ('page' | 'tag')[], content = ''): Block {
+  return mkBlock(content, { props: { _aliases: [alias], _lists: [...lists] } })
+}
+
+test('顶组「标签与页面」：名字命中的页/标签在引擎结果前，普通具名块留块组', async () => {
+  const page = identityBlock('项目计划', ['page'], '说明')
+  const tag = identityBlock('项目', ['tag'])
+  const ordinary = identityBlock('项目笔记', [])
+  const content = mkBlock('项目正文')
+  const blocks = [ordinary, content]
+  const svc = createSearchService({
+    bridge: bridgeOf(async () => ({
+      status: 'ok',
+      hits: [
+        { blockId: content.id, source: 'content', score: 1 },
+        { blockId: ordinary.id, source: 'alias', score: 2 },
+        { blockId: page.id, source: 'alias', score: 3 },
+      ],
+    })),
+    forest: () => blocks,
+    identityBlocks: () => [page, tag, ordinary, page],
+    snapshot: { map: new Map(), state: 'ready', rowidSeq: 0, tokenizer: FTS_TOKENIZER_VERSION },
+    tokenizer: tokenizeManyWith(tokenize),
+  })
+  const r = await svc.query('项目', 5)
+  assert.deepEqual(
+    r.hits.map((h) => `${h.blockId}|${h.group ?? 'block'}|${h.source ?? ''}`),
+    [
+      `${tag.id}|identity|alias`,
+      `${page.id}|identity|alias`,
+      `${ordinary.id}|block|alias`,
+      `${content.id}|block|content`,
+    ],
+    '顶组不经过 FTS 排名且在去重后排在块组前；普通具名块的名字命中排在纯正文命中前',
+  )
+
+  const limited = await svc.query('项目', 2)
+  assert.deepEqual(limited.hits.map((h) => h.blockId), [tag.id, page.id], '顶组占用总量配额，不额外扩大结果数')
+})
+
+test('顶组不依赖 FTS 名额：引擎只返回正文命中，页/标签仍从目录进入结果', async () => {
+  const page = identityBlock('项目计划', ['page'])
+  const content = mkBlock('正文没有查询词')
+  const svc = createSearchService({
+    bridge: bridgeOf(async () => ({ status: 'ok', hits: [{ blockId: content.id, score: 0.5, source: 'content' }] })),
+    forest: () => [content],
+    identityBlocks: () => [page],
+    snapshot: { map: new Map(), state: 'ready', rowidSeq: 0, tokenizer: FTS_TOKENIZER_VERSION },
+    tokenizer: tokenizeManyWith(tokenize),
+  })
+  const r = await svc.query('项目')
+  assert.deepEqual(r.hits.map((h) => h.blockId), [page.id, content.id])
+  assert.equal(r.hits[0]!.group, 'identity')
+  assert.equal(r.hits[0]!.source, 'alias')
+})
+
+test('扫描降级与工作集模式也带顶组（目录来自模型身份，不受扫描范围限制）', async () => {
+  const page = identityBlock('项目计划', ['page'])
+  const content = mkBlock('项目正文')
+  const scanSvc = createSearchService({
+    bridge: null,
+    forest: () => [content],
+    identityBlocks: () => [page],
+    tokenizer: tokenizeManyWith(tokenize),
+  })
+  const scanned = await scanSvc.query('项目')
+  assert.equal(scanned.mode, 'scan')
+  assert.deepEqual(scanned.hits.map((h) => `${h.blockId}|${h.group ?? 'block'}`), [
+    `${page.id}|identity`,
+    `${content.id}|block`,
+  ])
+
+  const partialSvc = createSearchService({
+    bridge: null,
+    forest: () => [],
+    identityBlocks: () => [page],
+    isPartial: () => true,
+    tokenizer: tokenizeManyWith(tokenize),
+  })
+  const partial = await partialSvc.query('项目')
+  assert.equal(partial.mode, 'scan')
+  assert.deepEqual(partial.hits.map((h) => h.blockId), [page.id], '工作集模式只扫部分森林，但顶组目录仍完整')
+})

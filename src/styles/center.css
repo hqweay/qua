@@ -474,10 +474,19 @@
     border-top: 1px solid var(--ui-border);
   }
 }
-.search-face-group {
+.search-face-group,
+.search-face-section {
   padding: var(--ui-gap-2) 0 var(--ui-gap-1);
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
+}
+.search-face-section {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-gap-1);
+}
+.search-face-section .search-face-group {
+  padding: 0;
 }
 /*
   换列表（recents↔results、换词）是**同一列换内容**，不是新列出生：旧内容留一帧

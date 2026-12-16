@@ -129,7 +129,11 @@ export interface MatchedName {
   isPrimary: boolean
 }
 
-export function matchedNameOf(b: Block, term: string): MatchedName | null {
+export function matchedNameOf(
+  b: Block,
+  term: string,
+  opts: { fuzzy?: boolean } = {},
+): MatchedName | null {
   const terms = scanTerms(term)
   if (terms.length === 0) return null
   /** 同一个名字里**全部**成立才算命中（不跨别名凑词） */
@@ -141,6 +145,7 @@ export function matchedNameOf(b: Block, term: string): MatchedName | null {
   const pinyinHit = (name: string): boolean => nameTermsMatch(name, term)
   /** 模糊遍：严格两遍全落空才走到这里——子序命中（`jth` 找今天…），档位最低 */
   const fuzzyHit = (name: string): boolean => fuzzyNameTermsMatch(name, term)
+  const passes = opts.fuzzy === false ? [hit, pinyinHit] : [hit, pinyinHit, fuzzyHit]
   const want = normalizeAlias(term)
   const primary = displayNameOf(b)
   /**
@@ -160,7 +165,7 @@ export function matchedNameOf(b: Block, term: string): MatchedName | null {
    * 既有字面行为原样保住，拼音只补「名字读对了、字没打对」的缺口；命中名仍是那个真名字，
    * 行显示与 anchor 的既有后果照常成立（高亮没有字面可标，照旧不标）。
    */
-  for (const pass of [hit, pinyinHit, fuzzyHit]) {
+  for (const pass of passes) {
     if (primary !== '' && pass(primary)) return { text: primary, isPrimary: true }
     const alias = aliasesOf(b).find((a) => pass(normalizeAlias(a)))
     if (alias !== undefined) {

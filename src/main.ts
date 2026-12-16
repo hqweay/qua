@@ -714,6 +714,7 @@ search = createSearchService({
   bridge: LIBRARY_BRIDGE,
   forest: () => ws.blocks,
   snapshot: searchSnapshot,
+  identityBlocks: () => [...kb.pages(), ...kb.tags()],
   isPartial: () => blocks.partial,
   loadBlocks: loadBlocksById,
   // 依赖方走全库（改名/清除的低频路径）：未装载依赖块的 FTS 行也住着旧名字

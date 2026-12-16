@@ -31987,8 +31987,31 @@ await check('T243 搜索面：长块预览滚到命中处并高亮；空态点�
   await page.fill('.search-face-input', tagName)
   await page.waitForFunction(() => document.querySelectorAll('#center-surface [data-search-row]').length > 0, null, { timeout: 3000 })
   await page.waitForTimeout(500)
+  const firstGroup = await page.evaluate(() => {
+    const first = document.querySelector('#center-surface .search-row')
+    return {
+      text: first?.querySelector('.search-row-text')?.textContent ?? '',
+      prevLabel: first?.previousElementSibling?.querySelector('.search-face-section-label')?.textContent ?? '',
+    }
+  })
+  assert(firstGroup.prevLabel === '标签与页面', `标签名字命中先出「标签与页面」组：${JSON.stringify(firstGroup)}`)
+  await page.evaluate(() => {
+    const target = [...document.querySelectorAll('#center-surface .search-row')].find(
+      (r) => r.querySelector('.search-row-via')?.textContent === '经由标签',
+    )
+    target?.querySelector('.search-row-select')?.click()
+  })
+  await page.waitForFunction(
+    () => {
+      const row = document.querySelector('#center-surface .search-row[data-selected="1"]')
+      return row?.querySelector('.search-row-via')?.textContent === '经由标签'
+    },
+    null,
+    { timeout: 3000 },
+  )
+  await page.waitForTimeout(300)
   const via = await page.evaluate(() => ({
-    row: document.querySelector('#center-surface .search-row-via')?.textContent ?? '',
+    row: document.querySelector('#center-surface .search-row[data-selected="1"] .search-row-via')?.textContent ?? '',
     note: document.querySelector('#center-surface .search-face-preview .blk-context-note')?.textContent ?? '',
     bodyHasWord: (document.querySelector('#center-surface .search-face-preview .blk .tx')?.textContent ?? '').includes('任务'),
   }))
