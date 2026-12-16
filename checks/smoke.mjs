@@ -37778,7 +37778,7 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
     }, info.blockId)
   const chipBase = await chipOf()
 
-  // ② 两个有色标签 ⇒ 内点＋外环：环元素是按序全色的 conic，点取第一色
+  // ② 两个有色标签 ⇒ 内点＋外环：环元素是按序最多前四色的 conic，点取第一色
   await page.evaluate(async ({ tagA, tagB }) => {
     await window.__qua.invoke('core.block/set-color', { blockId: tagA, color: 'red' })
     await window.__qua.invoke('core.block/set-color', { blockId: tagB, color: 'blue' })
@@ -37879,6 +37879,79 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
 
   await ctx.close()
   return '两个有色标签出色环、摘一个回落 solid 借色、chip 染各染各的标签色、正文按首个有色标签染色、全摘回落中性'
+})
+
+await check('T303d 块标：自有图标/颜色优先，借形只取第一枚标签，色环最多四色', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const ids = await page.evaluate(async () => {
+    const b = window.__qua.blocks().find((x) => x.id !== window.__qua.__editor.doc.roots[0].id && !x.roles?.includes('journal') && x.text.length > 2)
+    window.__qua.focusBlock(b.id, 0)
+    for (const name of ['脸甲', '脸乙', '色甲', '色乙', '色丙', '色丁', '色戊']) {
+      await window.__qua.invoke('core.editor/insert-tag', { tag: name })
+    }
+    const tagId = (name) => window.__qua.allBlocks().find((x) => x.aliases.includes(name))?.id ?? ''
+    const faceA = tagId('脸甲')
+    const faceB = tagId('脸乙')
+    await window.__qua.invoke('core.block/set-icon', { blockId: faceA, icon: 'lucide:flag' })
+    await window.__qua.invoke('core.block/set-icon', { blockId: faceB, icon: 'lucide:target' })
+    const colors = ['red', 'blue', 'green', 'orange', 'cyan']
+    for (const [i, name] of ['色甲', '色乙', '色丙', '色丁', '色戊'].entries()) {
+      await window.__qua.invoke('core.block/set-color', { blockId: tagId(name), color: colors[i] })
+    }
+    return { blockId: b.id, faceA, faceB }
+  })
+  assert(ids.blockId, `应找到宿主块：${JSON.stringify(ids)}`)
+  await page.waitForTimeout(250)
+
+  const markerOf = () =>
+    page.evaluate((blockId) => {
+      const marker = document.querySelector(`.blk[data-block-id="${blockId}"] > .left .marker`)
+      return {
+        icon: marker?.querySelector('.marker-ico')?.dataset.icon ?? '',
+        ring: marker?.style.getPropertyValue('--identity-ring') ?? '',
+        tint: marker?.style.getPropertyValue('--identity-c') ?? '',
+        ringEl: Boolean(marker?.querySelector('.marker-ring')),
+      }
+    }, ids.blockId)
+
+  const borrowed = await markerOf()
+  assert(borrowed.icon === 'lucide:flag', `借形应只取第一枚标签的脸甲：${JSON.stringify(borrowed)}`)
+
+  // 有脸时环撤销是既有口径；摘掉标签图标回到圆点形态，再单独验色环上限
+  await page.evaluate(async ({ faceA, faceB }) => {
+    await window.__qua.invoke('core.block/set-icon', { blockId: faceA, icon: '' })
+    await window.__qua.invoke('core.block/set-icon', { blockId: faceB, icon: '' })
+  }, ids)
+  await page.waitForTimeout(150)
+  const ringed = await markerOf()
+  const stops = (ringed.ring.match(/--ui-identity-/g) ?? []).length
+  assert(ringed.ringEl && stops === 4 && !ringed.ring.includes('--ui-identity-cyan'), `五色标签的环应只取前四色：${JSON.stringify(ringed)}`)
+
+  await page.evaluate((faceA) => window.__qua.invoke('core.block/set-icon', { blockId: faceA, icon: 'lucide:flag' }), ids.faceA)
+  await page.waitForTimeout(150)
+  await page.evaluate((blockId) => window.__qua.invoke('core.block/set-icon', { blockId, icon: 'lucide:star' }), ids.blockId)
+  await page.waitForTimeout(150)
+  const ownIcon = await markerOf()
+  assert(ownIcon.icon === 'lucide:star' && !ownIcon.ringEl, `块自身图标应压过借形并撤环：${JSON.stringify(ownIcon)}`)
+
+  await page.evaluate((blockId) => window.__qua.invoke('core.block/set-color', { blockId, color: 'purple' }), ids.blockId)
+  await page.waitForTimeout(150)
+  const ownColor = await markerOf()
+  assert(ownColor.tint.includes('--ui-identity-purple'), `块自身颜色应压过标签借色：${JSON.stringify(ownColor)}`)
+
+  await page.evaluate((blockId) => window.__qua.invoke('core.block/set-icon', { blockId, icon: '' }), ids.blockId)
+  await page.waitForTimeout(150)
+  const ownColorDot = await markerOf()
+  assert(ownColorDot.tint.includes('--ui-identity-purple') && !ownColorDot.ringEl, `摘脸后自有色仍应是 solid，不起环：${JSON.stringify(ownColorDot)}`)
+
+  await page.evaluate((blockId) => window.__qua.invoke('core.block/set-color', { blockId, color: '' }), ids.blockId)
+  await page.waitForTimeout(150)
+  const restored = await markerOf()
+  assert(restored.icon === 'lucide:flag' && !restored.ringEl, `摘掉自有值后应回到第一枚标签借形（有脸时环仍撤销）：${JSON.stringify(restored)}`)
+
+  await ctx.close()
+  return '自有图标/颜色优先；借形只取第一枚标签；五个有色标签的环只取前四色'
 })
 
 /**

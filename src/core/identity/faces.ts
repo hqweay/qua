@@ -13,17 +13,15 @@
  *
  * 三条链：
  *   · **`faceOf`**（自位，块标）：显式 `_icon` ?? 结构身份默认（标签→hash／日记→calendar／查询→漏斗／
- *     定义→滑杆／代码→尖括号）?? **主标签借形**（归属序第一个带显式 `_icon` 的标签）?? 无（调用方画圆点）。
+ *     定义→滑杆／代码→尖括号）?? **第一枚标签的 `_icon`** ?? 无（调用方画圆点）。
  *     回落集**比指位小一档**：页的自位身份已由内容形态表达（首行加粗），file 图标在自位是纯装饰；
  *     标签/日记/查询/定义/代码的默认图标是**结构旗**，正文为空也成立。
- *     借形与借色同一资格：归属是身份信息，形与色不该一半借一半不借——
- *     「成员不是标签所以图标不借」的旧口径随任意块自位脸入口一起废止（当时图标唯一
- *     显示位是 chip；现在块标有了自位脸，借入只是回落位，泛滥担忧由色轴同一资格承担）。
+ *     借形只认第一枚标签：归属序是用户可编辑的主次，跳过没配脸的标签会让主次失效。
  *   · **`iconOf`**（指位，入口行／候选行／菜单行）：显式 `_icon` ?? 全角色默认
  *     （标签→hash／日记→calendar／页→file／查询→漏斗／定义→滑杆）?? 无
  *     （普通块＝空白但占位：页/块的区分由有图标/无图标继续承载）。
  *   · **`colorOf`**（自位色）：显式 `_color` ?? 恰一个有色标签→借色 ??
- *     ≥2 有色标签→色环（调用方按 `_tags` 序画 conic）?? 中性。
+ *     ≥2 有色标签→色环（按 `_tags` 序，最多前四枚）?? 中性。
  *
  * ⚠️ 三个函数只回答「画什么」，不碰 DOM。返回 `undefined` ＝「这一档没有」，由调用方决定
  *    画圆点还是留白——core 不替 view 拍显示。
@@ -87,7 +85,7 @@ function roleOf(b: Block): string | undefined {
  * 都没有 ⇒ `undefined`（调用方画圆点——「无脸默认」）。
  *
  * 特异性排序（①最具体的发言赢）：自己显式配的 > 自己就是的定义 > 挂上去的归属。
- * 借形只认标签**显式** `_icon`（与借色同一资格）：标签没配脸就不借，一层不递归。
+ * 借形只认第一枚标签的显式 `_icon`：归属序是用户可编辑的主次，不跳过没配脸的标签。
  *
  * @param byId 标签 id → 标签块（给了才走借形档；调用方用 `tagsById` 建一次表，
  *   逐行渲染可用 `faceOfByFind`，别逐行扫森林）
@@ -102,8 +100,9 @@ export function faceOf(b: Block, byId?: ReadonlyMap<string, Block>): string | un
   if (blockTypeOf(b) === CODE_TYPE) return STRUCTURAL_FACE.code
   if (blockTypeOf(b) === MATH_TYPE) return STRUCTURAL_FACE.math
   if (byId) {
-    for (const t of resolveTagIds(b, byId)) {
-      const ico = prop<string>(t, ICON_PROP)
+    const first = resolveTagIds(b, byId)[0]
+    if (first) {
+      const ico = prop<string>(first, ICON_PROP)
       if (ico !== undefined && ico.trim() !== '') return ico
     }
   }
@@ -139,16 +138,19 @@ export function iconOf(b: Block): string | undefined {
   return undefined
 }
 
-/** 自位色的三种回答：中性 ／ 一个色 ／ 色环（≥2 个有色标签，按归属顺序） */
+/** 自位色的三种回答：中性 ／ 一个色 ／ 色环（≥2 个有色标签，最多前四枚，按归属顺序） */
 export type IdentityFaceColor =
   | { kind: 'none' }
   | { kind: 'solid'; color: string }
   | { kind: 'ring'; colors: string[] }
 
+/** 块标环是小面积身份信号，不枚举全部标签；更多枚数由行尾 chip 的 +N 报。 */
+const RING_COLOR_LIMIT = 4
+
 /**
  * **自位的色**：自己的脸自己上色（`_color` 上自己的块标/图标）；
- * **标签的脸借给成员——形与色同一资格**（归属序第一个带显式 `_icon` 的标签借形，
- * 见 `faceOf`；色按下面这条链借）。
+ * **标签的脸借给成员——形与色各按归属序**（形只取第一枚标签的显式 `_icon`，
+ * 见 `faceOf`；色按下面这条链借，最多前四枚）。
  *
  * 借色只认**显式** `_color`（色板封闭集内的值）：有色标签自己没配色就不借，
  * 一层借色不递归——「借来的色再借出去」没有第二份真相。
@@ -161,6 +163,7 @@ export function colorOf(b: Block, byId: ReadonlyMap<string, Block>): IdentityFac
   if (own !== undefined && isColorValue(own)) return { kind: 'solid', color: own }
   const colors: string[] = []
   for (const t of resolveTagIds(b, byId)) {
+    if (colors.length >= RING_COLOR_LIMIT) break
     const c = prop<string>(t, COLOR_PROP)
     if (c !== undefined && isColorValue(c)) colors.push(c)
   }
@@ -245,7 +248,7 @@ export function identityDotColor(c: IdentityFaceColor): string | undefined {
 }
 
 /**
- * 块标**外环**的渐变：≥2 个有色标签时按 `_tags` 序的 conic——
+ * 块标**外环**的渐变：≥2 个有色标签时按 `_tags` 序的 conic（最多四色）——
  * 点保持可读（主标签的身份），环说「不止一个」。恰 2 个时读作双色环。
  */
 export function identityRingGradient(c: IdentityFaceColor): string | undefined {

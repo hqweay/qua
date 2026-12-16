@@ -53,17 +53,16 @@ test('faceOf：自位回落集比指位小一档——页/普通块没有结构�
   assert.equal(faceOf(block(undefined)), undefined)
 })
 
-test('faceOf：借形——归属序第一个带显式图标的标签把形借给成员（与借色同一资格）', () => {
-  const withIcon = mkTagBlock('目标')
-  withIcon.props = { ...(withIcon.props ?? {}), _icon: 'lucide:target' }
-  const first = mkTagBlock('甲')
-  first.props = { ...(first.props ?? {}), _icon: 'lucide:flag' }
+test('faceOf：借形只认第一枚标签——没有就不向后找', () => {
+  const later = mkTagBlock('目标')
+  later.props = { ...(later.props ?? {}), _icon: 'lucide:target' }
+  const firstWithIcon = mkTagBlock('甲')
+  firstWithIcon.props = { ...(firstWithIcon.props ?? {}), _icon: 'lucide:flag' }
   const plain = mkTagBlock('普通')
-  const byId = tagsById([withIcon, first, plain])
-  assert.equal(faceOf(block({ _tags: [plain.id, withIcon.id] }), byId), 'lucide:target')
-  // 序里前面的带了图标就轮不到后面的——「第一个」按 _tags 序，不是谁显眼用谁
-  assert.equal(faceOf(block({ _tags: [first.id, withIcon.id] }), byId), 'lucide:flag')
-  // 标签没显式配脸就不借（与借色同一口径）
+  const byId = tagsById([later, firstWithIcon, plain])
+  assert.equal(faceOf(block({ _tags: [firstWithIcon.id, later.id] }), byId), 'lucide:flag')
+  // 第一枚没图标就不借——主标签是用户可编辑的次序，不能跳过它去找后面显眼的
+  assert.equal(faceOf(block({ _tags: [plain.id, later.id] }), byId), undefined)
   assert.equal(faceOf(block({ _tags: [plain.id] }), byId), undefined)
 })
 
@@ -137,6 +136,22 @@ test('colorOf：≥2 个有色标签→色环，顺序＝归属顺序（_tags �
     kind: 'ring',
     colors: ['blue', 'red'],
   })
+})
+
+test('colorOf：有色标签超过四枚时色环只取前四枚，顺序＝_tags 序', () => {
+  const mk = (name: string, color: string): Block => {
+    const t = mkTagBlock(name)
+    t.props = { ...(t.props ?? {}), _color: color }
+    return t
+  }
+  const tags = [mk('甲', 'red'), mk('乙', 'blue'), mk('丙', 'green'), mk('丁', 'orange'), mk('戊', 'cyan')]
+  const byId = tagsById(tags)
+  const ids = tags.map((t) => t.id)
+  assert.deepEqual(colorOf(block({ _tags: ids }), byId), {
+    kind: 'ring',
+    colors: ['red', 'blue', 'green', 'orange'],
+  })
+  assert.deepEqual(colorOf(block({ _color: 'pink', _tags: ids }), byId), { kind: 'solid', color: 'pink' })
 })
 
 test('colorOf：显式 _color 赢过借色；借色只一层（有色标签被再归属不外传）', () => {
