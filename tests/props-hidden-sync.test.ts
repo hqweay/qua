@@ -222,3 +222,26 @@ test('同步开关幂等：所有声明标签已是目标状态时不产事务�
   assert.deepEqual(hiddenFieldIds(h.kb.get(a.id)!), [region.id])
   assert.deepEqual(hiddenFieldIds(h.kb.get(b.id)!), [region.id])
 })
+
+test('新声明继承共享隐藏态：既有声明全藏时新标签也藏；解除再声明仍继承；有可见声明则保持可见', () => {
+  const { forest, region, a, b, c, member } = sharedFixture()
+  const h = harness(forest)
+
+  h.cmds.setDeclaredPropHidden(a.id, region.id, true)
+  assert.equal(isFieldHidden(h.kb.get(b.id)!, region.id), true)
+  h.cmds.addProp(c.id, region.id, 'declared')
+  assert.equal(isFieldHidden(h.kb.get(c.id)!, region.id), true, '既有声明全藏 ⇒ 新声明继承隐藏')
+  assert.ok(!belowIds(h.kb, member.id).includes(region.id), '成员下行仍保持隐藏')
+
+  h.cmds.undeclareProp(c.id, region.id)
+  assert.equal(isFieldHidden(h.kb.get(c.id)!, region.id), false, '不声明就没有隐藏状态')
+  h.cmds.addProp(c.id, region.id, 'declared')
+  assert.equal(isFieldHidden(h.kb.get(c.id)!, region.id), true, '解除再声明仍继承既有共享隐藏')
+
+  h.cmds.setDeclaredPropHidden(a.id, region.id, false)
+  assert.equal(isFieldHidden(h.kb.get(b.id)!, region.id), false)
+  assert.equal(isFieldHidden(h.kb.get(c.id)!, region.id), false)
+  h.cmds.undeclareProp(c.id, region.id)
+  h.cmds.addProp(c.id, region.id, 'declared')
+  assert.equal(isFieldHidden(h.kb.get(c.id)!, region.id), false, '既有声明有可见 ⇒ 新声明保持可见')
+})
