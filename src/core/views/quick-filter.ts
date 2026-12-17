@@ -293,7 +293,7 @@ function isEmptyValue(v: unknown): boolean {
  * 排除列的条件投影（空 ⇒ `null`）。一条排除＝命中即去掉；多条之间是「任一命中」，
  * 所以投影成 `any`。**不带 `not`**：调用方拿它求「被排除的块集合」，再按祖先链连坐。
  */
-export function quickFilterRemoveNode(state: QuickFilterState): QueryNode | null {
+export function quickFilterRemoveNode(state: Pick<QuickFilterState, 'remove'>): QueryNode | null {
   if (state.remove.length === 0) return null
   return state.remove.length === 1 ? state.remove[0]! : { any: [...state.remove] }
 }
