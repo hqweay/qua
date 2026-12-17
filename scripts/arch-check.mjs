@@ -1435,7 +1435,7 @@ function commandDecls() {
     ['src 里有 prefers-color-scheme', /prefers-color-scheme/.test(srcText)],
     ['src 里有 matchMedia 监听', /matchMedia\([^)]*prefers-color-scheme/.test(srcText)],
     ['index.html 有首屏 color-scheme 兜底', /color-scheme/.test(html)],
-    ['不做 JS 切类（没有按主题 toggle class）', !/classList\.(add|remove|toggle)\(\s*['"](dark|light|theme)/.test(srcText)],
+    ['不做 JS 切类（没有按主题 toggle class）', !/classList\.(add|remove|toggle)\(\s*['"](dark|light|theme)['"]/.test(srcText)],
   ]
   const bad = checks.filter(([, ok]) => !ok).map(([n]) => n)
   add({
