@@ -169,7 +169,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
     const include = parts.include
       ? new Set(deps.kb.query({ where: parts.include }, opts).map((h) => h.blockId))
       : null
-    const removeNode = quickFilterRemoveNode({ include: [], remove: parts.remove })
+    const removeNode = quickFilterRemoveNode({ remove: parts.remove })
     const remove = new Set(removeNode ? deps.kb.query({ where: removeNode }, opts).map((h) => h.blockId) : [])
     const verdict = (block: Block, path: readonly Block[]): RowVerdict => {
       if (remove.has(block.id) || path.some((p) => remove.has(p.id))) return 'drop'
