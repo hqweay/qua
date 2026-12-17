@@ -455,7 +455,7 @@
 .dock-resize {
   position: absolute;
   /* 顶栏那一行不归槽管：命中区从它下面开始，否则会吃掉顶栏里的点击与拖窗 */
-  top: var(--ui-topbar-h);
+  top: var(--ui-topbar-inset);
   bottom: 0;
   width: var(--ui-gap-3);
   z-index: var(--ui-z-resize);
@@ -469,7 +469,7 @@
 .dock-resize::before {
   content: '';
   position: absolute;
-  inset: calc(-1 * var(--ui-topbar-h)) 0 0 0;
+  inset: calc(-1 * var(--ui-topbar-inset)) 0 0 0;
   pointer-events: none;
 }
 .dock-resize[data-resize-side='left'] {

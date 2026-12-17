@@ -2573,6 +2573,182 @@ await check('E18b 原生控件条颜色回送且原生菜单主题跟随档位�
   return `${seenModes.join(' → ')}；重开首帧恢复 dark；颜色与档位均已回送主进程`
 })
 
+/* ═══════════════════════════════════════════════════ E18c 顶栏不随页面缩放变化 */
+
+await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按钮·图标·左右让位不变且复位恢复', async () => {
+  const { app, page } = await launch('topbar-zoom')
+  const platform = await app.evaluate(({ BrowserWindow }) => {
+    globalThis.__chromeOverlayCalls = []
+    const proto = BrowserWindow.prototype
+    if (!globalThis.__chromeOverlayOrig) {
+      globalThis.__chromeOverlayOrig = proto.setTitleBarOverlay
+      proto.setTitleBarOverlay = function (opts) {
+        const result = globalThis.__chromeOverlayOrig.call(this, opts)
+        globalThis.__chromeOverlayCalls.push({ ...opts })
+        return result
+      }
+    }
+    return process.platform
+  })
+  const setZoom = (factor) =>
+    app.evaluate(({ BrowserWindow }, f) => {
+      BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f)
+    }, factor)
+  const currentZoom = () =>
+    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())
+  const overlayCalls = () => app.evaluate(() => globalThis.__chromeOverlayCalls ?? [])
+  const waitOverlayCalls = () =>
+    app.evaluate(async () => {
+      const t0 = Date.now()
+      while (Date.now() - t0 < 2500) {
+        const all = globalThis.__chromeOverlayCalls ?? []
+        if (all.length > 0) return all
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      return globalThis.__chromeOverlayCalls ?? []
+    })
+  const readState = (factor) =>
+    page.evaluate((z) => {
+      const bar = document.getElementById('topbar')
+      const leftBtn = document.getElementById('dock-left-collapse')
+      const rightBtn = document.getElementById('dock-right-collapse')
+      const leftDock = document.getElementById('dock-left')
+      const leftContent = leftDock.firstElementChild ?? document.getElementById('dock-left-stack')
+      const probe = document.createElement('div')
+      probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none'
+      document.body.appendChild(probe)
+      const readEnv = (name, fallback) => {
+        probe.style.width = `env(${name}, ${fallback})`
+        return probe.getBoundingClientRect().width
+      }
+      const envX = readEnv('titlebar-area-x', '0px')
+      const envW = readEnv('titlebar-area-width', '100vw')
+      probe.remove()
+      const rootStyle = getComputedStyle(document.documentElement)
+      const num = (name, fallback) => {
+        const n = parseFloat(rootStyle.getPropertyValue(name))
+        return Number.isFinite(n) ? n : fallback
+      }
+      // window.innerWidth 会把缩放后的分数 CSS 宽度取整；100vw/顶栏宽度按真实布局宽算
+      const layoutW = document.documentElement.getBoundingClientRect().width
+      const barRect = bar.getBoundingClientRect()
+      const lr = leftBtn.getBoundingClientRect()
+      const rr = rightBtn.getBoundingClientRect()
+      const rightHeadW = document.getElementById('dock-right-head').getBoundingClientRect().width * z
+      const rightDockW = document.getElementById('dock-right').getBoundingClientRect().width * z
+      const leftHeadW = document.getElementById('dock-left-head').getBoundingClientRect().width * z
+      const leftDockW = document.getElementById('dock-left').getBoundingClientRect().width * z
+      const icons = [...document.querySelectorAll('#topbar .ico')]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0)
+      return {
+        zoomVar: num('--qua-page-zoom', 0),
+        inverseVar: num('--qua-page-zoom-inv', 0),
+        layoutW,
+        envX,
+        envW,
+        gap4: num('--ui-gap-4', 10),
+        rowH: num('--ui-row-h', 28),
+        iconToken: num('--ui-icon-topbar', 18),
+        barPhysicalH: barRect.height * z,
+        barPhysicalW: barRect.width * z,
+        barPhysicalX: barRect.left * z,
+        barPhysicalY: barRect.top * z,
+        btnPhysicalW: rr.width * z,
+        btnPhysicalH: rr.height * z,
+        btnCenterOffset: ((rr.top + rr.bottom) / 2 - (barRect.top + barRect.bottom) / 2) * z,
+        iconSizes: icons.map((r) => [r.width * z, r.height * z]),
+        leftGap: lr.left * z,
+        rightGap: (layoutW - rr.right) * z,
+        rightHeadW,
+        rightDockW,
+        leftHeadW,
+        leftDockW,
+        contentTop: leftContent.getBoundingClientRect().top * z,
+      }
+    }, factor)
+  const expectedPads = (s, factor) => {
+    if (platform === 'darwin') return { left: 78, right: s.gap4 }
+    return {
+      left: Math.max(s.gap4, s.envX * factor),
+      right: Math.max(s.gap4, (s.layoutW - s.envX - s.envW) * factor),
+    }
+  }
+  const checkState = (s, factor) => {
+    const pads = expectedPads(s, factor)
+    const bad = []
+    if (Math.abs(s.zoomVar - factor) > 0.01) bad.push(`zoomVar=${s.zoomVar}`)
+    if (Math.abs(s.inverseVar - 1 / factor) > 0.01) bad.push(`inverseVar=${s.inverseVar}`)
+    if (Math.abs(s.barPhysicalH - 42) > 1) bad.push(`顶栏物理高=${s.barPhysicalH.toFixed(2)}`)
+    if (Math.abs(s.barPhysicalW - s.layoutW * factor) > 1) bad.push(`顶栏物理宽=${s.barPhysicalW.toFixed(2)}≠${(s.layoutW * factor).toFixed(2)}`)
+    if (Math.abs(s.barPhysicalX) > 1 || Math.abs(s.barPhysicalY) > 1) bad.push(`顶栏原点=${s.barPhysicalX.toFixed(2)},${s.barPhysicalY.toFixed(2)}`)
+    if (Math.abs(s.btnPhysicalW - s.rowH) > 1 || Math.abs(s.btnPhysicalH - s.rowH) > 1) {
+      bad.push(`按钮物理尺寸=${s.btnPhysicalW.toFixed(2)}×${s.btnPhysicalH.toFixed(2)}≠${s.rowH}`)
+    }
+    if (Math.abs(s.btnCenterOffset) > 1) bad.push(`按钮垂直偏移=${s.btnCenterOffset.toFixed(2)}`)
+    if (s.iconSizes.length === 0) bad.push('顶栏无可见图标')
+    for (const [w, h] of s.iconSizes) {
+      if (Math.abs(w - s.iconToken) > 0.6 || Math.abs(h - s.iconToken) > 0.6) {
+        bad.push(`图标物理尺寸=${w.toFixed(2)}×${h.toFixed(2)}≠${s.iconToken}`)
+        break
+      }
+    }
+    if (Math.abs(s.leftGap - pads.left) > 1.5) bad.push(`左让位=${s.leftGap.toFixed(2)}≠${pads.left.toFixed(2)}`)
+    if (Math.abs(s.rightGap - pads.right) > 1.5) bad.push(`右让位=${s.rightGap.toFixed(2)}≠${pads.right.toFixed(2)}`)
+    if (Math.abs(s.leftHeadW - s.leftDockW) > 1.5) bad.push(`左槽抬头宽=${s.leftHeadW.toFixed(2)}≠槽宽${s.leftDockW.toFixed(2)}`)
+    if (Math.abs(s.rightHeadW - s.rightDockW) > 1.5) bad.push(`右槽抬头宽=${s.rightHeadW.toFixed(2)}≠槽宽${s.rightDockW.toFixed(2)}`)
+    if (Math.abs(s.contentTop - 42) > 1) bad.push(`槽内容起点=${s.contentTop.toFixed(2)}≠42`)
+    return bad
+  }
+  const waitStable = async (factor) => {
+    const t0 = Date.now()
+    let last = null
+    let bad = []
+    while (Date.now() - t0 < 3000) {
+      last = await readState(factor)
+      bad = checkState(last, factor)
+      if (bad.length === 0) return { ok: true, state: last, bad: [] }
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    return { ok: false, state: last, bad }
+  }
+
+  const results = []
+  for (const [factor, label] of [
+    [1.75, '放大 175%'],
+    [1.5, '放大 150%'],
+    [0.5, '缩小 50%'],
+    [1, '复位 100%'],
+  ]) {
+    await setZoom(factor)
+    const gotZoom = await currentZoom()
+    assert(Math.abs(gotZoom - factor) < 0.01, `${label} 前置：页面 zoomFactor 应为 ${factor}，实际 ${gotZoom}`)
+    const stable = await waitStable(factor)
+    assert(stable.ok, `${label} 后顶栏应保持默认物理尺寸/位置/让位且正文缩放：${stable.bad.join('；')}；实测 ${JSON.stringify(stable.state)}`)
+    results.push(
+      `${factor}→顶栏${stable.state.barPhysicalH.toFixed(1)}DIP/按钮${stable.state.btnPhysicalW.toFixed(1)}DIP/图标${stable.state.iconSizes[0][0].toFixed(1)}DIP/左让位${stable.state.leftGap.toFixed(1)}·右让位${stable.state.rightGap.toFixed(1)}DIP`,
+    )
+  }
+
+  if (platform !== 'darwin') {
+    await page.evaluate(() => {
+      document.body.dataset.theme = document.body.dataset.theme === 'dark' ? 'light' : 'dark'
+    })
+    const calls = await waitOverlayCalls()
+    assert(calls.length > 0, '换档后主进程应收到一次控件条设置（用来核对高度固定）')
+    assert(
+      calls.every((c) => c?.height === 42),
+      `控件条高度在任何缩放下都应固定 42 DIP：实收 ${JSON.stringify(calls)}`,
+    )
+  } else {
+    const calls = await overlayCalls()
+    assert(calls.length === 0, `macOS 走原生红黄绿，不应调用 titleBarOverlay：${JSON.stringify(calls)}`)
+  }
+
+  await app.close()
+  return `${results.join('；')}；控件条高度固定 42 DIP`
+})
+
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */
 
 await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不会复活', async () => {

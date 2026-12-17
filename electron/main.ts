@@ -29,7 +29,7 @@ import {
 import { createHttpTransports } from './net/transport.ts'
 import { fetchLinkTitle } from './link-title.ts'
 import { textMenuTemplate } from './context-menu.ts'
-import { parseChromeTheme } from './window-chrome.ts'
+import { parseChromeTheme, TITLEBAR_H } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
 import { randomUUID } from 'node:crypto'
@@ -114,9 +114,6 @@ const APP_NAME = t('app.name')
 const APP_SLUG = 'qua'
 /** 与 `package.json` 的 `build.appId` **必须一致**；数据目录名用它（全英文，无连字符） */
 const APP_ID = 'net.leay.qua'
-
-/** 网页顶栏与系统控件条同高（CSS 的 --ui-topbar-h 也是这个数） */
-const TITLEBAR_H = 42
 
 // ⚠️ 必须在任何 `getPath('userData')` 之前调用
 app.setName(APP_SLUG)
@@ -353,6 +350,7 @@ ipcMain.on('qua:window-chrome', (e, payload: unknown) => {
   if (typeof color !== 'string' || typeof symbolColor !== 'string') return
   if (!cssColor.test(color) || !cssColor.test(symbolColor)) return
   if (process.platform === 'darwin') return
+  // 顶栏在页面缩放下由渲染侧反向补偿、保持基准物理高；控件条高度因此固定不变。
   BrowserWindow.fromWebContents(e.sender)?.setTitleBarOverlay({
     height: TITLEBAR_H,
     color,
