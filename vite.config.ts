@@ -27,6 +27,17 @@ function inlineWasm(): Plugin {
       const buf = await readFile(file)
       return `export default ${JSON.stringify(`data:application/wasm;base64,${buf.toString('base64')}`)}`
     },
+    closeBundle() {
+      /**
+       * `@jsquash/avif` 的胶水还写着 `new URL("avif_enc.wasm", import.meta.url)`；WASM 已经
+       * 内联进 worker（`wasmBinary`），Vite 顺手发的那份 3.5MB 资产永远取不到，删掉。
+       */
+      const assets = resolve(process.cwd(), 'dist/assets')
+      if (!existsSync(assets)) return
+      for (const name of readdirSync(assets)) {
+        if (/^avif_enc-.*\.wasm$/.test(name)) rmSync(join(assets, name), { force: true })
+      }
+    },
   }
 }
 

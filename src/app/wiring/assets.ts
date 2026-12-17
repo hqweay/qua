@@ -15,14 +15,17 @@ import {
   MAX_IMAGE_BYTES,
   assetKindOf,
   extOf,
+  externalFileUrl,
   isBookMime,
   isImageMime,
   shortAssetHash,
   sniffAssetMime,
   type AssetMeta,
 } from '../../core/infra/assets.ts'
+import { shouldCompressToAvif } from '../../core/infra/image-avif.ts'
 import { bookTitleOfBlob, titleFromFileName } from '../../core/infra/book-title.ts'
 import { t } from '../../core/infra/msg.ts'
+import { compressImageToAvif } from '../assets/avif.ts'
 import type { App } from '../../core/infra/ports.ts'
 import { blockRefsAsset, flatten, isAssetRefValue, plainText, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource } from '../../core/index.ts'
 import type { AssetStorePort } from '../../core/storage/asset-port.ts'
@@ -124,7 +127,8 @@ export function setupAssets(deps: AssetsDeps) {
        * 先判大小再嗅探会让「这本书 300 MB」只报「太大」而不说它是不是书——顺序反过来，
        * 用户拿到的是「PDF 上限 200 MB」这一句有意义的话。
        */
-      const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
+      // 前缀要够读出 APNG／WebP 的动画标记（压缩决策用），同时仍是嗅探的有界头
+      const head = new Uint8Array(await blob.slice(0, 64 * 1024).arrayBuffer())
       const sniffed = sniffAssetMime(head)
       /**
        * 有本机路径且端口能流式写入 ⇒ 字节不进渲染层内存，整份上限不适用（只剩图上限：
@@ -138,7 +142,24 @@ export function setupAssets(deps: AssetsDeps) {
         deps.toast(t('ui.asset.tooLarge', { mb: String(Math.round(limit / (1024 * 1024))) }), 'warn')
         return null
       }
-      const meta = viaPath ? await assetStore.putByPath!(filePath) : await assetStore.put(blob)
+      /**
+       * 静态位图先压 AVIF 再入库：内容地址与同步 manifest 都按最终字节算。
+       * 转换失败／没有更小／不该转 ⇒ 原样入库（压缩失败不拦导入）；
+       * 一旦转换成功就不能走 `putByPath`（那条直接拷原文件，会绕过压缩）。
+       */
+      let payload = blob
+      let converted = false
+      if (shouldCompressToAvif(head)) {
+        const avif = await compressImageToAvif(blob)
+        if (avif) {
+          payload = avif
+          converted = true
+        }
+      }
+      const meta =
+        !converted && viaPath && filePath !== null && filePath !== ''
+          ? await assetStore.putByPath!(filePath)
+          : await assetStore.put(payload)
       /**
        * **书名的唯一来源是“加入时的这本书”**：EPUB 读 OPF，PDF 交给调用方的文件名兜底。
        * 提取失败/超限不阻塞入库；块的行才是最终名字（作者可改），这里只提供初始值。
@@ -512,12 +533,38 @@ export function setupAssets(deps: AssetsDeps) {
     return false
   }
 
+  /**
+   * 外部图片走渲染层取字节再 `putAssetBlob`：主进程拷贝原文件会绕过 AVIF 压缩。
+   * `qua-file://` 已在 CSP 的 connect-src 里（阅读器取书同一条路）；取不到就退回旧路，
+   * 由主进程回答离线／无权限／缺失。
+   */
+  async function fetchExternalImageBlob(ref: AssetRef): Promise<Blob | null> {
+    try {
+      const res = await fetch(externalFileUrl(ref))
+      if (!res.ok) {
+        console.warn('[assets] external image fetch failed:', res.status)
+        return null
+      }
+      return await res.blob()
+    } catch (e) {
+      console.warn('[assets] external image fetch failed:', e)
+      return null
+    }
+  }
+
   async function copyAssetIntoLibrary(blockId: string): Promise<boolean> {
     const b = blocks.find(blockId)
     const source = b ? assetSourceOf(b) : null
     if (!source || source.kind !== 'external') return false
-    if (!deps.copyIntoLibraryRef) return unsupportedHere()
-    const meta = await deps.copyIntoLibraryRef(source.ref)
+    const copyRef = deps.copyIntoLibraryRef
+    if (!copyRef) return unsupportedHere()
+    let meta: AssetMeta | null
+    if (isImageMime(source.ref.mime)) {
+      const blob = await fetchExternalImageBlob(source.ref)
+      meta = blob ? await putAssetBlob(blob) : await copyRef(source.ref)
+    } else {
+      meta = await copyRef(source.ref)
+    }
     if (!meta) return false
     primeAsset(meta)
     clearSourceMissing(source)
