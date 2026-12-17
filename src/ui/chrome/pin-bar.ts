@@ -8,6 +8,7 @@
  * 窄了就收：放不下的入口隐藏，出现「更多」，点击由装配层打开溢出层
  * （同 tab 条的「全部页签」思路：不画滚动条、不压缩命中区）。
  */
+import { DOCK_TRAY_PREFIX, parseCardInstanceId } from '../../core/views/dock.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { bindDropTarget, setDragPin } from '../../view/dnd.ts'
@@ -100,7 +101,10 @@ function itemButtons(root: HTMLElement): HTMLButtonElement[] {
 /** 指针落在哪：落到组上＝进组；否则按 X 落在该区最近两项之间 */
 function spotOf(root: HTMLElement, e: DragEvent, draggedId: string): PinDropSpot {
   const state = states.get(root)
-  const draggedKind = state?.items.get(draggedId)?.kind
+  const instance = parseCardInstanceId(draggedId)
+  const draggedKind =
+    state?.items.get(draggedId)?.kind ??
+    (instance?.key.startsWith(DOCK_TRAY_PREFIX) ? 'tray' : undefined)
   const items: PinSpotItem[] = []
   for (const el of itemButtons(root)) {
     if (el.hidden || (draggedId !== '' && el.dataset.pinId === draggedId)) continue

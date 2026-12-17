@@ -285,6 +285,8 @@ export const EN1 = {
   'ui.pin.moveLeft': 'Move to left dock',
   'ui.pin.moveRight': 'Move to right dock',
   'ui.pin.remove': 'Remove from top bar',
+  'ui.pin.toLeft': 'Move to left side',
+  'ui.pin.toRight': 'Move to right side',
   'ui.pin.trayIcon': 'Change icon…',
   'ui.pin.trayIconAuto': 'Use automatic icon',
   'ui.pin.trayRename': 'Rename group…',

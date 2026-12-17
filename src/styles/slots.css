@@ -498,11 +498,6 @@ body[data-dock-resizing='1'] * {
   user-select: none;
 }
 
-/* 拖拽经过槽：整槽内描边，说明「松手会钉到这里」 */
-.dock[data-drop-pin='1'] .dock-stack {
-  box-shadow: inset 0 0 0 2px var(--ui-accent);
-}
-
 /* 页块的一行：由 `ui/block-renderers.ts` 产出（`.page-item` 是对外契约，不许改名） */.page-item {  display: flex;
   align-items: center;
   gap: var(--ui-gap-3);

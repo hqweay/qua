@@ -8,6 +8,7 @@
  * 这是装配层的单槽语义，不是本片的状态。
  */
 import { createRowBodyCache, type RowBody } from '../../view/editor/row-bodies.ts'
+import type { PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { drawMathBody } from '../../view/math-body.ts'
@@ -84,7 +85,12 @@ export interface EditorEventsDeps {
   kb: MemoryKb
   kbGet: (id: string) => Block | undefined
   assets: ReturnType<typeof import('../../app/wiring/assets.ts').setupAssets>
-  clipboard: { readFlavors(): Promise<{ refs: unknown; text: string }>; readText(): Promise<string>; remember(c: { ids: string[]; text: string }): void }
+  clipboard: {
+    readFlavors(): Promise<{ refs: unknown; text: string }>
+    readText(): Promise<string>
+    remember(c: { ids: string[]; text: string }): void
+    resolvePastedLink?: (fallback: PasteLinkCandidate) => Promise<PasteLinkCandidate>
+  }
   getPopovers: () => ReturnType<typeof import('../../app/wiring/atom-popovers.ts').setupAtomPopovers>
   refPeek: ReturnType<typeof import('../../ui/block-refs/popover.ts').createRefPeek>
   openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string) => void
@@ -356,12 +362,15 @@ export function createEditorEvents(deps: EditorEventsDeps) {
         )
       },
       onRun: () => pickRunTarget(block.id),
-      // 自动化分支要的是可执行步骤：文本配方（总结类）没有步骤可存，不进选择器
+      // 分支可以挂任意配方：步骤配方出提案，文本配方走审阅后插入（入口只按 output 分派）
       recipes: () =>
-        allAiRecipes(prefs().aiRecipes)
-          .filter((r) => r.output !== 'text')
-          .map((r) => ({ id: r.id, name: aiRecipeLabel(r) })),
+        allAiRecipes(prefs().aiRecipes).map((r) => ({
+          id: r.id,
+          name: aiRecipeLabel(r),
+          output: r.output === 'text' ? ('text' as const) : ('steps' as const),
+        })),
       defaultRecipeId: () => {
+        // 切到 AI 模式先给一份步骤配方；文本配方仍可在配方菜单里选
         const recipes = allAiRecipes(prefs().aiRecipes).filter((r) => r.output !== 'text')
         return recipes.find((r) => r.id === 'builtin/organize')?.id ?? recipes[0]?.id ?? ''
       },
@@ -952,6 +961,9 @@ function viewEvents(
     onPastedLinkTitle: (runId) => {
       getApp().autoFetchLinkTitle(runId)
     },
+    ...(clipboard.resolvePastedLink
+      ? { resolvePastedLink: (fallback: PasteLinkCandidate) => clipboard.resolvePastedLink!(fallback) }
+      : {}),
     /** 标签引用的 paste 与 drop 共用门面那一条写路径（一批一步撤销、值不覆盖） */
     pasteTag: (payload, ids) => getApp().pasteTag([...ids], payload),
     tagLabel: (id) => {

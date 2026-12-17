@@ -112,8 +112,8 @@ export interface AutomationBodyDeps {
   /** 运行（目标选择也在装配层）：打开的选择器**就是「如果」的命中集**——
    * 有条件列命中块（外加「全部运行」一行），没条件才是全库可搜（每块都算数）。 */
   onRun(): void
-  /** 「让 AI 现场决定」可选的配方（全部配方都是步骤协议；能力范围由配方自己带） */
-  recipes(): readonly { id: string; name: string }[]
+  /** 分支可选的配方（步骤配方出提案，文本配方审阅后插入；范围由配方自己带） */
+  recipes(): readonly { id: string; name: string; output: 'steps' | 'text' }[]
   /** 切到 AI 模式时默认挂哪份配方（装配层按「整理」场景的现选算好，保证可用） */
   defaultRecipeId(): string
   onToggle(on: boolean): void
@@ -277,6 +277,8 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   const thenHead = (def: AutomationDef, index: number): HTMLElement => {
     const branch = def.branches[index]
     const ai = branch?.recipeId !== undefined
+    const found = ai ? deps.recipes().find((r) => r.id === branch.recipeId) : undefined
+    const aiText = found?.output === 'text'
     const row = document.createElement('div')
     row.className = 'blk-auto-chips'
     const opt = (on: boolean, label: string, run: () => void): HTMLElement => {
@@ -286,10 +288,9 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     }
     row.append(
       opt(!ai, t('ui.automation.modeSteps'), () => setBranchMode(index, false)),
-      opt(ai, t('ui.automation.modeAi'), () => setBranchMode(index, true)),
+      opt(ai, t(aiText ? 'ui.automation.modeAiText' : 'ui.automation.modeAi'), () => setBranchMode(index, true)),
     )
     if (ai) {
-      const found = deps.recipes().find((r) => r.id === branch.recipeId)
       row.appendChild(
         chip(
           found?.name ?? t('ui.automation.recipeMissing'),
@@ -302,13 +303,15 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     return row
   }
 
-  /** 「就」的内容：AI 分支只有一句提示（步骤由模型现场出），步骤分支是步骤表 */
+  /** 「就」的内容：AI 分支只有一句提示，步骤分支是步骤表 */
   const thenRows = (def: AutomationDef, index: number): HTMLElement[] => {
     const rows: HTMLElement[] = [thenHead(def, index)]
-    if (def.branches[index]?.recipeId !== undefined) {
+    const branch = def.branches[index]
+    if (branch?.recipeId !== undefined) {
+      const found = deps.recipes().find((r) => r.id === branch.recipeId)
       const note = document.createElement('p')
       note.className = 'blk-auto-note'
-      note.textContent = t('ui.automation.aiHint')
+      note.textContent = t(found?.output === 'text' ? 'ui.automation.aiTextHint' : 'ui.automation.aiHint')
       rows.push(note)
     } else {
       rows.push(...stepRows(def, index))

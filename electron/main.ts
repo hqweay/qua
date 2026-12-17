@@ -16,6 +16,7 @@ import {
   Menu,
   MessageChannelMain,
   app,
+  clipboard,
   dialog,
   globalShortcut,
   ipcMain,
@@ -1064,6 +1065,34 @@ ipcMain.handle('qua:ai/has-secret', (_e, configId: unknown) => {
 ipcMain.handle('qua:link/fetch-title', (_e, raw: unknown) => {
   if (typeof raw !== 'string') return { ok: false, reason: 'bad-url' }
   return fetchLinkTitle(raw, http.fetch)
+})
+
+/**
+ * macOS 浏览器私有剪贴板里的带标题链接（实测 Edge 写入
+ * `org.microsoft.titled-hyperlink` / `org.microsoft.link-preview`，标准
+ * `public.html` 为空）。按格式后缀识别，兼容复用这两个格式的其它微软应用；
+ * 只回这两份原文，不把整块系统剪贴板交给渲染层。
+ */
+ipcMain.handle('qua:clipboard/link-extras', async () => {
+  try {
+    const items = await clipboard.read()
+    let html = ''
+    let preview = ''
+    for (const item of items) {
+      for (const type of item.types) {
+        const kind = type.includes('titled-hyperlink') ? 'html' : type.includes('link-preview') ? 'preview' : ''
+        if (kind === '') continue
+        const blob = await item.getType(type)
+        if (!(blob instanceof Blob) || blob.size > 256 * 1024) continue
+        const text = await blob.text()
+        if (kind === 'html' && html === '') html = text
+        if (kind === 'preview' && preview === '') preview = text
+      }
+    }
+    return html !== '' || preview !== '' ? { html, preview } : null
+  } catch {
+    return null
+  }
 })
 
 /** 诊断：桥面不可信，渲染层送来的两个词再过一次封闭枚举才落盘 */

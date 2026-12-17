@@ -47,6 +47,8 @@ export interface LibraryBridge {
   onOpenSettings?(cb: (section: string, expandNotes: boolean) => void): void
   /** 取网页标题：桌面壳出站 HTTP 解析 `<title>`（仅显式动作；web 宿主没有这一格） */
   fetchLinkTitle?(url: string): Promise<unknown>
+  /** macOS 浏览器私有带标题链接格式原样回传（macOS Edge 等；标准 text/html 看不到） */
+  clipboardLinkExtras?(): Promise<unknown>
   /** 诊断报告：只含封闭事件的文本，用户手动贴进反馈渠道 */
   diagReport?(): Promise<unknown>
   /** 渲染层错误只送封闭枚举；主进程再校验一次才落盘 */

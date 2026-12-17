@@ -194,6 +194,7 @@ export function clearDrag(): void {
   draggingTag = null
   draggingTagHost = null
   draggingAsRef = false
+  rejectDrop = null
   syncTopbarDropRegion()
   hideHint()
 }
@@ -293,6 +294,8 @@ export function draggedTagId(dt: DataTransfer | null): string | null {
  * 会漂移（有的写了、有的忘了）。模块只负责把落点给的那句话贴在指针旁，不知道它的意思。
  */
 let hintEl: HTMLElement | null = null
+/** 拒绝目标上松手：`dropEffect='none'` 不派 `drop`，出口留到 `dragend` 兑现一次 */
+let rejectDrop: (() => void) | null = null
 
 function showHint(text: string, e: DragEvent): void {
   if (text === '') {
@@ -354,9 +357,13 @@ export interface DropTargetOpts {
    * 「移走」与「建关系」之间切），而悬停期只能读这一处。
    */
   effect?: DropEffect | ((draggedId: string, e: DragEvent) => DropEffect)
+  /** 被 `accept` 拒绝时说的话；缺省静默。拒绝不 `preventDefault` ⇒ `dropEffect='none'` */
+  rejectHint?: (draggedId: string, e: DragEvent) => string
+  /** 拒绝目标松手时的出口（`dropEffect='none'` 不派 `drop`；通常是一句 toast） */
+  onRejectDrop?: (draggedId: string) => void
   /** 松手：含义由落点注入（通常是一次 `registry.invoke`） */
   onDrop: (draggedId: string, targetId: string | null, e: DragEvent) => void
-  /** 高亮用的 dataset 键（缺省 `drop`；侧槽用 `dropPin` 保持现有 CSS 契约） */
+  /** 高亮用的 dataset 键（缺省 `drop`；给了 `mark`/`unmark` 就不写） */
   attr?: string
   /** 自己画高亮（正文三区那种要分 before/after/inside 的）。给了就不用 `attr` */
   mark?: (draggedId: string, e: DragEvent) => void
@@ -404,8 +411,14 @@ export function bindDropTarget(el: HTMLElement, o: DropTargetOpts): () => void {
       // 拒绝的不只是这一格：上一个被接受的悬停可能还亮着提示与高亮，
       // 不收掉的话，指针停在拒绝格上时屏幕还许着前一格的愿
       unmark()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+      const reason = o.rejectHint?.(id, e) ?? ''
+      if (reason !== '') showHint(reason, e)
+      const onReject = o.onRejectDrop
+      rejectDrop = onReject ? () => onReject(id) : null
       return
     }
+    rejectDrop = null
     // **最内层的落点赢**：一行落在槽里时，别让整槽的落点也把提示/高亮抢过去
     e.stopPropagation()
     e.preventDefault()
@@ -421,6 +434,8 @@ export function bindDropTarget(el: HTMLElement, o: DropTargetOpts): () => void {
     const next = e.relatedTarget as Node | null
     if (next && el.contains(next)) return
     unmark()
+    // 松手时浏览器也会派一次 relatedTarget=null 的 dragleave；那不是「离开落点」
+    if (next) rejectDrop = null
   }
 
   const drop = (e: DragEvent): void => {
@@ -431,6 +446,7 @@ export function bindDropTarget(el: HTMLElement, o: DropTargetOpts): () => void {
      */
     const id = readId(e.dataTransfer)
     unmark()
+    rejectDrop = null
     if (!id) return
     if (o.accept && !o.accept(id, e)) return
     e.stopPropagation()
@@ -459,7 +475,12 @@ export function bindDropTarget(el: HTMLElement, o: DropTargetOpts): () => void {
  * 不清理的话，下一次悬停会读到上一次的块 id —— 那正是「拖了个不存在的块」。
  */
 if (typeof document !== 'undefined') {
-  document.addEventListener('dragend', () => clearDrag())
+  document.addEventListener('dragend', () => {
+    const rejected = rejectDrop
+    rejectDrop = null
+    rejected?.()
+    clearDrag()
+  })
   // 外部应用拖进来的东西松手后也会冒泡到这里：顺手把提示收掉
   document.addEventListener('drop', () => hideHint(), true)
   // 拖出窗口后焦点先走：别让 no-drag 状态留在入口条上（正常拖完 dragend 也会清）

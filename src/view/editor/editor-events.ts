@@ -220,6 +220,12 @@ export interface EditorBridge {
   /** 剪贴板本质是一枚链接（多格式 HTML/uri-list）：落成 link 原子，地址显示才自动取标题 */
   pasteLinkAt: (target: { blockId: string; offset: number; cut: { from: number; to: number } | null }, link: PasteLinkCandidate) => void
   /**
+   * 标准 DOM 剪贴板只给纯 URL、而系统剪贴板还有浏览器私有的带标题链接格式时，
+   * 装配层先补读一次（macOS Edge `titled-hyperlink` / `link-preview`）。
+   * 读不到或不是带标题链接时回原候选；未接 ⇒ 返回 `null`，不做补读。
+   */
+  resolvePastedLink?: (link: PasteLinkCandidate) => Promise<PasteLinkCandidate> | null
+  /**
    * **当前光标落点**（粘贴/选文件时先捕获它，入库回来按它插）。
    *
    * 为什么事件层不能自己读 `sel`：选区是模型状态，读数要走编辑器；
@@ -1091,7 +1097,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const cand = clipboardCandidates({ refs: null, text: plainText, html, uriList })
     if (cand.structured && br.pasteParsedBlocks?.(cand.structured.blocks, cand.structured.unsupported, target.blockId)) return
     if (cand.link) {
-      br.pasteLinkAt(target, cand.link)
+      const link = cand.link
+      const resolved = link.autoTitle ? (br.resolvePastedLink?.(link) ?? null) : null
+      if (resolved) {
+        void resolved.then(
+          (next) => br.pasteLinkAt(target, next),
+          () => br.pasteLinkAt(target, link),
+        )
+        return
+      }
+      br.pasteLinkAt(target, link)
       return
     }
     if (cand.markdown && br.pasteParsedBlocks?.(cand.markdown.blocks, cand.markdown.unsupported, target.blockId)) return

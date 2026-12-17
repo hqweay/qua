@@ -25,9 +25,9 @@ import {
   findInForest,
   findByAlias,
   insertBarEntry,
+  isBarEntry,
   isCardCollapsed,
   isLeafEntry,
-  isMovableBarLeaf,
   locateBarEntry,
   openActionOf,
   parseCardInstanceId,
@@ -1251,20 +1251,25 @@ export function setupDocks(deps: DocksDeps) {
        * ⚠️ 必须先于下面的落点绑定注册：事件落在槽根自己时，目标阶段按注册顺序跑，
        *    后清会把绑定刚标上的高亮擦掉。
        */
-      slot.root.addEventListener(
-        'dragover',
-        () => {
-          delete slot.root.dataset.dropPin
-          clearCardDropMarks()
-        },
-        true,
-      )
+      slot.root.addEventListener('dragover', () => clearCardDropMarks(), true)
       bindCardStack(slot.stack, side)
       bindPinDrop(slot, side)
     }
     // 拖进来＝钉住（pin 缺省常驻）；Shift+点／命令打开＝看一眼（不 pin，重启即清）
-    bindWindowDrop(left.root, (id) => deps.kb.get(id) !== undefined, (id) => openWindow('left', id, 'drop'))
-    bindWindowDrop(right.root, (id) => deps.kb.get(id) !== undefined, (id) => openWindow('right', id, 'drop'))
+    bindWindowDrop(
+      left.root,
+      (id) => deps.kb.get(id) !== undefined,
+      (id) => openWindow('left', id, 'drop'),
+      () => markPinDefault('left', left.stack),
+      clearCardDropMarks,
+    )
+    bindWindowDrop(
+      right.root,
+      (id) => deps.kb.get(id) !== undefined,
+      (id) => openWindow('right', id, 'drop'),
+      () => markPinDefault('right', right.stack),
+      clearCardDropMarks,
+    )
   }
 
   function markPinDefault(side: 'left' | 'right', stack: HTMLElement): void {
@@ -1283,36 +1288,42 @@ export function setupDocks(deps: DocksDeps) {
     el.dataset[index > 0 ? 'dropAfter' : 'dropBefore'] = '1'
   }
 
-  function markPinOnStack(slot: DockSlotEls, side: 'left' | 'right', e: DragEvent): void {
+  function markPinOnStack(stack: HTMLElement, side: 'left' | 'right', e: DragEvent): void {
     clearCardDropMarks()
-    slot.root.dataset.dropPin = '1'
-    const at = cardDrop(e, slot.stack)
+    const at = cardDrop(e, stack)
     if (at.targetId) {
-      const el = slot.stack.querySelector<HTMLElement>(`:scope > [data-card-id="${CSS.escape(at.targetId)}"]`)
+      const el = stack.querySelector<HTMLElement>(`:scope > [data-card-id="${CSS.escape(at.targetId)}"]`)
       if (el) {
         el.dataset[at.place === 'before' ? 'dropBefore' : 'dropAfter'] = '1'
         return
       }
     }
-    markPinDefault(side, slot.stack)
-  }
-
-  function markPinDefaultOnSlot(slot: DockSlotEls, side: 'left' | 'right'): void {
-    clearCardDropMarks()
-    slot.root.dataset.dropPin = '1'
-    markPinDefault(side, slot.stack)
+    markPinDefault(side, stack)
   }
 
   function bindPinDrop(slot: DockSlotEls, side: 'left' | 'right'): void {
-    const accept = (id: string): boolean => isMovableBarLeaf(barLists(), id)
+    const rejection = (id: string): string => {
+      const loc = locateBarEntry(barLists(), id)
+      if (!loc || !isBarEntry(loc.list[loc.index]!)) return ''
+      if (planPinToSlot(barLists(), tabOf(side).cards, id).kind === 'duplicate') return t('ui.pin.alreadyInSlot')
+      return ''
+    }
+    const accept = (id: string): boolean => rejection(id) === ''
     const hint = (): string => t(side === 'left' ? 'ui.pin.moveLeft' : 'ui.pin.moveRight')
+    const rejectHint = rejection
+    const onRejectDrop = (id: string): void => {
+      const why = rejection(id)
+      if (why !== '') deps.toast(why, 'info')
+    }
     bindDropTarget(slot.stack, {
       kind: 'pin',
       effect: 'move',
       targetId: () => null,
       accept,
       hint,
-      mark: (_id, e) => markPinOnStack(slot, side, e),
+      rejectHint,
+      onRejectDrop,
+      mark: (_id, e) => markPinOnStack(slot.stack, side, e),
       unmark: clearCardDropMarks,
       onDrop: (id, _target, e) => {
         const at = cardDrop(e, slot.stack)
@@ -1327,7 +1338,9 @@ export function setupDocks(deps: DocksDeps) {
       targetId: () => null,
       accept,
       hint,
-      mark: () => markPinDefaultOnSlot(slot, side),
+      rejectHint,
+      onRejectDrop,
+      mark: () => markPinDefault(side, slot.stack),
       unmark: clearCardDropMarks,
       onDrop: (id) => {
         clearCardDropMarks()
@@ -1424,13 +1437,11 @@ export function setupDocks(deps: DocksDeps) {
     })
   }
 
-  /** 落点标记要跨两层容器清（槽直系 ＋ 盘 body ＋ 盘头的「收进去」）；槽根整槽描边一并收 */
-  function clearCardDropMarks(): void {
-    for (const side of ['left', 'right'] as const) {
-      const slot = deps.getSlots()[side]
-      const stack = slot.stack
-      delete slot.root.dataset.dropPin
-      delete stack.dataset.dropEnd
+    /** 落点标记要跨两层容器清（槽直系 ＋ 盘 body ＋ 盘头的「收进去」） */
+    function clearCardDropMarks(): void {
+      for (const side of ['left', 'right'] as const) {
+        const { stack } = deps.getSlots()[side]
+        delete stack.dataset.dropEnd
       for (const el of Array.from(stack.querySelectorAll<HTMLElement>(':scope > .dock-card, :scope > .dock-tile'))) {
         delete el.dataset.dropBefore
         delete el.dataset.dropAfter
@@ -1976,6 +1987,21 @@ export function setupDocks(deps: DocksDeps) {
     commitBar()
   }
 
+  /** 顶栏左右段之间搬家：落在另一段末尾；按钮与组走同一条 */
+  function moveBarEntryToOtherSide(id: string): void {
+    const loc = locateBar(id)
+    if (!loc) return
+    const entry = takeBarEntry(id)
+    if (!entry) return
+    insertIntoBar(entry, {
+      kind: 'order',
+      align: loc.align === 'left' ? 'right' : 'left',
+      targetId: null,
+      place: 'after',
+    })
+    commitBar()
+  }
+
   function moveBarEntryToSlot(id: string, side: 'left' | 'right', at: PinSlotAt | null = null): void {
     const tab = tabOf(side)
     const plan = planPinToSlot(barLists(), tab.cards, id, at)
@@ -2163,6 +2189,7 @@ export function setupDocks(deps: DocksDeps) {
         { id: 'bar-icon', label: t('ui.pin.trayIcon') },
         ...(entry.icon ? [{ id: 'bar-icon-auto', label: t('ui.pin.trayIconAuto') }] : []),
         { id: 'bar-rename', label: t('ui.pin.trayRename') },
+        { id: 'bar-switch', label: t(loc.align === 'left' ? 'ui.pin.toRight' : 'ui.pin.toLeft') },
         { id: 'bar-dissolve', label: t('ui.pin.trayDissolve') },
         { id: 'bar-tray-remove', label: t('ui.pin.trayRemove') },
       ]
@@ -2191,6 +2218,10 @@ export function setupDocks(deps: DocksDeps) {
             openBarTrayRename(id, el)
             return
           }
+          if (row.id === 'bar-switch') {
+            moveBarEntryToOtherSide(id)
+            return
+          }
           const outer = outerListOf(entry)
           const at = outer?.indexOf(entry) ?? -1
           if (!outer || at < 0) return
@@ -2209,8 +2240,7 @@ export function setupDocks(deps: DocksDeps) {
     if (loc.tray) rows.push({ id: 'bar-ungroup', label: t('ui.pin.trayUngroup') })
     else rows.push({ id: 'bar-tray-new', label: t('ui.pin.trayCreate') })
     rows.push(
-      { id: 'bar-left', label: t('ui.pin.moveLeft') },
-      { id: 'bar-right', label: t('ui.pin.moveRight') },
+      { id: 'bar-switch', label: t(loc.align === 'left' ? 'ui.pin.toRight' : 'ui.pin.toLeft') },
       { id: 'bar-remove', label: t('ui.pin.remove') },
     )
     deps.layers.openMenu({
@@ -2222,16 +2252,15 @@ export function setupDocks(deps: DocksDeps) {
       onPick: (row) => {
         if (row.id === 'bar-tray-new') {
           if (loc.tray || !isLeafEntry(entry)) return
-          const view = entryView(entry, viewDeps)
           loc.list.splice(loc.index, 1, {
             kind: 'tray',
             id: uuidv7Hex(),
-            title: view.title,
             cards: [entry],
           })
           commitBar()
           return
         }
+
         if (row.id === 'bar-ungroup') {
           if (!loc.tray) return
           const tray = loc.tray
@@ -2246,9 +2275,11 @@ export function setupDocks(deps: DocksDeps) {
           commitBar()
           return
         }
-        if (row.id === 'bar-left') moveBarEntryToSlot(id, 'left')
-        else if (row.id === 'bar-right') moveBarEntryToSlot(id, 'right')
-        else if (row.id === 'bar-remove') {
+        if (row.id === 'bar-switch') {
+          moveBarEntryToOtherSide(id)
+          return
+        }
+        if (row.id === 'bar-remove') {
           takeBarEntry(id)
           commitBar()
         }

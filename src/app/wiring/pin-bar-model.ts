@@ -125,16 +125,15 @@ export function shortcutEntryView(blockId: string, deps: EntryViewDeps): EntryVi
   }
 }
 
-export function trayEntryView(tray: Extract<DockEntry, { kind: 'tray' }>, deps?: EntryViewDeps): EntryView {
+export function trayEntryView(tray: Extract<DockEntry, { kind: 'tray' }>): EntryView {
   const n = tray.cards.length
   const named = tray.title?.trim() ?? ''
   const title = named !== '' ? named : t('ui.pin.groupTitle', { n: String(n) })
   const explicit = tray.icon?.trim() ?? ''
-  const first = tray.cards[0]
-  const auto = explicit === '' && first && deps ? entryView(first, deps).icon : undefined
+  // 组不借成员的图标：借了就跟刚收进来的那枚按钮同脸，用户看不出已经分组。
   return {
     title,
-    icon: explicit || auto || 'lucide:boxes',
+    icon: explicit || 'lucide:boxes',
     missing: false,
     disabled: false,
   }
@@ -147,7 +146,8 @@ export function entryView(entry: DockEntry, deps: EntryViewDeps): EntryView {
     case 'shortcut':
       return shortcutEntryView(entry.block, deps)
     case 'tray':
-      return trayEntryView(entry, deps)
+      return trayEntryView(entry)
+
     default:
       return { title: t('ui.dock.tileMissing'), icon: 'lucide:circle-help', missing: true, disabled: true }
   }

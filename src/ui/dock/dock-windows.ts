@@ -331,16 +331,23 @@ export class DockWindows {
  * 整槽都是「把块打开到这里」的落点。
  *
  * 含义由这一处注入；同样的拖拽落到正文行是「移动」、落到归属树 item 是「归到它下面」。
- * `attr` 保持 `dropPin`：那是槽的 CSS 契约（`[data-drop-pin]`），不跟着实现换名字。
+ * 整槽不画高亮：精确落点线由 stack 绑定负责，这里只给槽头/空白区的开窗语义。
  */
-export function bindWindowDrop(slotRoot: HTMLElement, accept: (id: string) => boolean, onDrop: (id: string) => void): void {
+export function bindWindowDrop(
+  slotRoot: HTMLElement,
+  accept: (id: string) => boolean,
+  onDrop: (id: string) => void,
+  mark: () => void,
+  unmark: () => void,
+): void {
   bindDropTarget(slotRoot, {
-    attr: 'dropPin',
     effect: 'copy',
     // 载荷里是块 id 才接：外部拖来的文字、别处的自定义类型一律不认
     accept,
     targetId: () => null,
     hint: () => t('ui.dnd.pin'),
+    mark,
+    unmark,
     onDrop,
   })
 }

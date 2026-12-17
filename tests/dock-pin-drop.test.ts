@@ -119,13 +119,15 @@ test('插入位置：指定顶层目标就按前/后落；目标不在了或不�
   assert.equal(pinSlotInsertIndex(cards, { targetId: 'cmd:missing', place: 'before' }), 3)
 })
 
-test('移动计划：不在顶栏→missing；拖组→not-leaf；槽或槽内盘已有同 key→duplicate（计划不改输入）', () => {
+test('移动计划：不在顶栏→missing；组可整条搬进槽；槽或槽内盘已有同 key→duplicate（计划不改输入）', () => {
   const group = tray('t1', [cmd('core.search/open')])
   const settings = cmd('core.settings/open')
   const lists = bar([settings, group])
 
   assert.deepEqual(planPinToSlot(lists, [], 'cmd:missing'), { kind: 'missing' })
-  assert.equal(planPinToSlot(lists, [], dockKey(group)).kind, 'not-leaf')
+  const groupPlan = planPinToSlot(lists, [], dockKey(group))
+  assert.equal(groupPlan.kind, 'move')
+  if (groupPlan.kind === 'move') assert.equal(groupPlan.entry, group)
 
   assert.equal(planPinToSlot(lists, [settings], dockKey(settings)).kind, 'duplicate')
   assert.equal(
@@ -266,7 +268,7 @@ test('拖回顶栏：插入落点支持空条/空段/前/后/进组；目标无�
   assert.deepEqual(withTray.left, [trayEntry], '被拒的落点不改列表')
 })
 
-test('槽卡片拖回顶栏计划：叶子（含无显式图标/快捷/命令）可移回并保留种类；已存在给 duplicate 不乱动；非叶子/坏载荷安全', () => {
+test('槽卡片拖回顶栏计划：叶子与整组都可移回并保留形状；已存在给 duplicate；非入口/坏载荷安全', () => {
   const plainShortcut = { kind: 'shortcut' as const, block: 'plain-no-icon' }
   const withArgs = { kind: 'cmd' as const, command: 'core.automation/run', args: { automationId: 'a1' } }
   const tabs = {
@@ -315,7 +317,25 @@ test('槽卡片拖回顶栏计划：叶子（含无显式图标/快捷/命令）
   if (dup2.kind === 'duplicate') assert.equal(dup2.key, dockKey(plainShortcut))
 
   const nonLeaf = planCardToBar(lists, tabs, 'right:home:trash')
-  assert.equal(nonLeaf.kind, 'not-leaf', '派生卡不是入口叶子，不入顶栏')
+  assert.equal(nonLeaf.kind, 'not-leaf', '派生卡不是入口条目，不入顶栏')
+  const barLists = bar([cmd('back')])
+  const slotTray = tray('slot-tray', [cmd('x')])
+  const trayTabs = { left: [tab('home', [slotTray])], right: [] }
+  const trayPlan = planCardToBar(barLists, trayTabs, `left:home:${dockKey(slotTray)}`, {
+    kind: 'order', align: 'right', targetId: null, place: 'after',
+  })
+  assert.equal(trayPlan.kind, 'move', '整条收纳盘可直接搬成顶栏组')
+  if (trayPlan.kind === 'move') {
+    assert.equal(trayPlan.entry, slotTray)
+    trayPlan.found.list.splice(trayPlan.found.index, 1)
+    assert.equal(insertBarEntry(barLists, trayPlan.entry, trayPlan.spot), true)
+    assert.deepEqual(barLists.right, [slotTray], '组原样落到顶栏右侧，成员不拆')
+  }
+  assert.equal(
+    planCardToBar(barLists, trayTabs, `left:home:${dockKey(slotTray)}`, { kind: 'into', trayId: 'tray:back' }).kind,
+    'missing',
+    '组不能塞进另一个组',
+  )
   assert.equal(planCardToBar(lists, tabs, 'nonsense').kind, 'invalid')
   assert.equal(planCardToBar(lists, tabs, 'left:home:cmd:missing').kind, 'missing')
   assert.equal(

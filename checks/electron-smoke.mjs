@@ -2574,11 +2574,52 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
     dropRegion.cleared.attr === '' && dropRegion.cleared.region !== 'no-drag',
     `拖拽结束后入口条必须恢复可拖窗：${JSON.stringify(dropRegion)}`,
   )
+
+  const pinBtn = page.locator('#topbar-pins .pin-btn:not([aria-disabled="true"])').first()
+  await pinBtn.click({ button: 'right' })
+  await page.waitForTimeout(120)
+  const menuOpen = await page.evaluate(() => {
+    const v = getComputedStyle(document.getElementById('topbar'))
+    return {
+      attr: document.body.dataset.menuOpen ?? '',
+      region: v.getPropertyValue('-webkit-app-region').trim() || v.getPropertyValue('app-region').trim(),
+      rows: document.querySelectorAll('.layer .layer-item').length,
+    }
+  })
+  assert(menuOpen.rows > 0 && menuOpen.attr === '1', `顶栏菜单开着要标记 body：${JSON.stringify(menuOpen)}`)
+  assert(menuOpen.region === 'no-drag', `菜单开着时顶栏要让出拖窗区，否则点它关不掉：${menuOpen.region}`)
+
+  const blank = await page.evaluate(() => {
+    const bar = document.getElementById('topbar')
+    const r = bar.getBoundingClientRect()
+    const y = r.top + r.height / 2
+    for (let x = r.left + 3; x < r.right - 3; x += 2) {
+      const el = document.elementFromPoint(x, y)
+      if (el && bar.contains(el) && !el.closest('button')) return { x, y }
+    }
+    return null
+  })
+  assert(blank, '顶栏应有一处非按钮空白可点')
+  await page.mouse.click(blank.x, blank.y)
+  await page.waitForTimeout(150)
+  const menuClosed = await page.evaluate(() => {
+    const v = getComputedStyle(document.getElementById('topbar'))
+    return {
+      attr: document.body.dataset.menuOpen ?? '',
+      region: v.getPropertyValue('-webkit-app-region').trim() || v.getPropertyValue('app-region').trim(),
+      rows: document.querySelectorAll('.layer .layer-item').length,
+    }
+  })
+  assert(
+    menuClosed.rows === 0 && menuClosed.attr === '' && menuClosed.region === 'drag',
+    `点顶栏应关掉菜单并恢复拖窗区：${JSON.stringify(menuClosed)}`,
+  )
+
   // macOS 的原生红黄绿浮在左上：第一颗按钮必须让开那一块（灯组约 12..64，留到 78）
   if (win.platform === 'darwin') assert(dom.firstX >= 78, `红黄绿在左上，第一颗按钮要让位：x=${dom.firstX}`)
 
   await app.close()
-  return `${win.platform}：整窗/内容区 ${win.frame.height}/${win.content.height}；顶栏 ${dom.height}px，第一颗按钮 x=${dom.firstX}；入口条默认 drag／拖拽中临时 no-drag／结束复原`
+  return `${win.platform}：整窗/内容区 ${win.frame.height}/${win.content.height}；顶栏 ${dom.height}px，第一颗按钮 x=${dom.firstX}；入口条默认 drag／拖拽中临时 no-drag／结束复原；菜单开着顶栏临时 no-drag、点空白即关并复原`
 })
 
 /* ═══════════════════════════════════════════════════ E18b 原生控件条颜色与原生菜单主题跟随档位 */

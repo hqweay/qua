@@ -9,6 +9,7 @@
  * 这份会话账是 clipboard.read() 不可用时的兜底对账。
  */
 import { mdFromHtml, refsFromHtml } from '../../view/editor/clipboard-flavor.ts'
+import { clipboardLinkFromExtras, pasteLinkAnchorHtml, type PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
 
@@ -17,6 +18,11 @@ export interface ClipboardDeps {
   toast: App['toast']
   /** 活动编辑器（确认抓取的行抖走它） */
   getEd: () => import('../../view/editor/editor.ts').BlockEditor
+  /**
+   * macOS 浏览器私有带标题链接格式（Edge `titled-hyperlink` / `link-preview`）：
+   * 标准 `text/html` 读不到，由桌面壳从系统剪贴板补读。
+   */
+  readLinkExtras?: () => Promise<unknown>
 }
 
 export function setupClipboard(deps: ClipboardDeps): Pick<
@@ -25,8 +31,27 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
 > & {
   /** 块选区路径直接记会话账（⌘C 走命令层，块选区的复制从事件表来） */
   remember: (c: { ids: string[]; text: string; move?: boolean; anchor?: string }) => void
+  /**
+   * 光标粘贴用的链接候选补读：标准 `text/html` 为空时取系统私有带标题链接；
+   * 没有私有格式或读取失败回原候选（自动取标题开关仍由写回路径决定）。
+   */
+  resolvePastedLink?: (fallback: PasteLinkCandidate) => Promise<PasteLinkCandidate>
 } {
   let copiedClip: { ids: string[]; text: string; move?: boolean; anchor?: string } | null = null
+
+  const readExtras = deps.readLinkExtras
+    ? async (): Promise<PasteLinkCandidate | null> => {
+        const raw = await deps.readLinkExtras!().catch(() => null)
+        return clipboardLinkFromExtras(raw)
+      }
+    : null
+  const resolvePastedLink = readExtras
+    ? async (fallback: PasteLinkCandidate): Promise<PasteLinkCandidate> => {
+        const extra = await readExtras()
+        // 只有剪贴板自带作者标题才覆盖标准候选；裸地址仍走原候选，由开关决定是否联网取标题。
+        return extra && !extra.autoTitle ? extra : fallback
+      }
+    : undefined
 
   const clipToRefs = (c: NonNullable<typeof copiedClip>): { ids: string[]; move?: boolean; anchor?: string } => ({
     ids: [...c.ids],
@@ -124,6 +149,13 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
       if (!refs && copiedClip && text !== '' && copiedClip.text === text) refs = clipToRefs(copiedClip)
       // 「复制块正文」：text/plain 是纯文本大纲，结构化源在 HTML 注释里——换回源走结构化粘贴
       let fromMd = false
+      if (!html && readExtras) {
+        const extra = await readExtras()
+        if (extra) {
+          html = pasteLinkAnchorHtml(extra)
+          refs ??= refsFromHtml(html)
+        }
+      }
       if (!refs) {
         const md = mdFromHtml(html)
         if (md) {
@@ -158,5 +190,6 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
     remember: (c) => {
       copiedClip = { ids: [...c.ids], text: c.text, ...(c.move ? { move: true } : {}), ...(c.anchor ? { anchor: c.anchor } : {}) }
     },
+    ...(resolvePastedLink ? { resolvePastedLink } : {}),
   }
 }

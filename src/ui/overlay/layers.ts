@@ -765,6 +765,8 @@ export class Layers {
     })
     this.levels = [root]
     this.open = true
+    // drag 区在事件层吞掉 mousedown：菜单开着时让出顶栏，点它才能走到栈外关闭判据
+    document.body.dataset.menuOpen = '1'
     this.place(root.el, o.anchor)
     if (root.searchable && o.focusSearch !== false && root.inputEl) {
       const input = root.inputEl
@@ -1395,6 +1397,7 @@ export class Layers {
     for (const l of this.levels) l.el.remove()
     this.levels = []
     this.open = false
+    delete document.body.dataset.menuOpen
     this.menuGeneration++
     this.menuTrigger = null
     this.menuTriggerKey = null

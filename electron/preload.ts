@@ -139,6 +139,8 @@ const qua = {
 
   /** 取网页标题（显式动作）：渲染层只给 http(s) 地址，主进程读正文解析 title */
   fetchLinkTitle: (url: string): Promise<unknown> => ipcRenderer.invoke('qua:link/fetch-title', url),
+  /** macOS 浏览器私有带标题链接格式（macOS Edge 的 titled-hyperlink / link-preview） */
+  clipboardLinkExtras: (): Promise<unknown> => ipcRenderer.invoke('qua:clipboard/link-extras'),
 
   /** 本机接口（设置面）：端点/运行态/令牌的看与轮换（令牌住主进程，这里只过桥） */
   apiInfo: (): Promise<unknown> => ipcRenderer.invoke('qua:api/info'),

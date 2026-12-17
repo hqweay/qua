@@ -37,6 +37,48 @@ export function clipboardTextFallback(text: string, uriList?: string): string {
   return uriList ? uriListUrls(uriList).join('\n') : text
 }
 
+/**
+ * 读取标准 DOM 剪贴板看不到的浏览器私有链接格式（macOS Edge 复制链接时把
+ * `<a>` 放在 `org.microsoft.titled-hyperlink`，把标题/地址放在
+ * `org.microsoft.link-preview`，而不是 `public.html`）。
+ *
+ * 这是剪贴板自带的作者文字，不是联网抓来的标题：返回的候选 `autoTitle` 为假，
+ * 粘贴开关与自动取标题都不应覆盖它。
+ */
+export function clipboardLinkFromExtras(raw: unknown): PasteLinkCandidate | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const { html, preview } = raw as { html?: unknown; preview?: unknown }
+  let htmlHit: PasteLinkCandidate | null = null
+  if (typeof html === 'string' && html.trim() !== '') {
+    const anchor = parseSingleAnchorHtml(html)
+    if (anchor) htmlHit = pasteLinkCandidateOf(anchor.url, anchor.text)
+  }
+  let previewHit: PasteLinkCandidate | null = null
+  if (typeof preview === 'string' && preview.trim() !== '') {
+    try {
+      const obj = JSON.parse(preview) as { url?: unknown; title?: unknown }
+      if (obj !== null && typeof obj === 'object' && typeof obj.url === 'string') {
+        previewHit = pasteLinkCandidateOf(obj.url, typeof obj.title === 'string' ? obj.title : '')
+      }
+    } catch {
+      // 坏载荷不是链接证据；回退到标准剪贴板候选
+    }
+  }
+  if (!htmlHit) return previewHit
+  if (!previewHit) return htmlHit
+  // 作者写的锚文字优先；若锚文字就是地址，而预览 JSON 给了同一链接的标题，用预览标题省一次联网。
+  if (!htmlHit.autoTitle) return htmlHit
+  if (!previewHit.autoTitle && previewHit.url === htmlHit.url) return previewHit
+  return htmlHit
+}
+
+/** 把链接候选收成一份标准 HTML `<a>`，供块选区粘贴复用同一条 HTML 解析 */
+export function pasteLinkAnchorHtml(link: PasteLinkCandidate): string {
+  const escape = (s: string): string =>
+    s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch)
+  return `<a href="${escape(link.url)}">${escape(link.text)}</a>`
+}
+
 export function clipboardLinkCandidate(input: { text: string; html?: string; uriList?: string }): PasteLinkCandidate | null {
   const anchor = input.html ? parseSingleAnchorHtml(input.html) : null
   if (anchor) {

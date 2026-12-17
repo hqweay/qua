@@ -4642,6 +4642,9 @@ const pasteTagPayload = (payload: ClipboardTagPayload, targetIds: readonly strin
 const clipboard = setupClipboard({
   toast: (text, kind) => app.toast(text, kind),
   getEd: () => ed,
+  ...(LIBRARY_BRIDGE?.clipboardLinkExtras && LIBRARY_BRIDGE.platform === 'darwin'
+    ? { readLinkExtras: () => LIBRARY_BRIDGE!.clipboardLinkExtras!() }
+    : {}),
 })
 
 /**
@@ -5459,6 +5462,10 @@ const app: App = {
    * 这里只做「取候选 → 问模型 → 本地收窄 → 交给审阅面」；执行与存规则都走既有口。
    */
   openAiRecipeSteps: (ids, recipeId) => {
+    if (aiRecipeFor(recipeId)?.output === 'text') {
+      app.openAiRecipeText(ids, recipeId)
+      return
+    }
     app.openAiStepProposals(
       [...ids],
       (steps, saveAsRule, approvedOverwrites) => {

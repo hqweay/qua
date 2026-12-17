@@ -4,7 +4,7 @@ import type { Block } from '../src/core/index.ts'
 import type { MemoryKb } from '../src/core/kb/memory.ts'
 import type { Prefs } from '../src/core/infra/workspace.ts'
 import type { Registry } from '../src/core/commands/index.ts'
-import { blockIdentityIconOf, cmdEntryView, shortcutEntryView, trayEntryView } from '../src/app/wiring/pin-bar-model.ts'
+import { blockIdentityIconOf, cmdEntryView, entryView, shortcutEntryView, trayEntryView } from '../src/app/wiring/pin-bar-model.ts'
 import { pinnableEntries } from '../src/app/wiring/pin-catalog.ts'
 
 const block = (id: string, text: string, props: Record<string, unknown> = {}): Block => ({
@@ -184,12 +184,13 @@ test('可固定目录：左右槽与顶栏共用；带 tile 的无参命令、�
   assert.equal(recipeItem!.icon, 'lucide:magic', 'AI 配方入口默认图标读命令声明')
 })
 
-test('托盘视图：命名用名字、未命名报数量；不再带文字短标签；无显式图标跟首成员，显式优先', () => {
+test('托盘视图：命名用名字、未命名报数量；组不借首成员图标，显式优先', () => {
   const tray = { kind: 'tray' as const, id: 't1', title: '常用', cards: [{ kind: 'cmd' as const, command: 'x' }] }
   assert.deepEqual(trayEntryView(tray), { title: '常用', icon: 'lucide:boxes', missing: false, disabled: false })
   assert.equal(trayEntryView({ ...tray, title: undefined }).title, '1 项')
   const deps = makeDeps([], [{ name: 'core.ok', title: '可用', tile: { icon: 'lucide:star' }, category: 'cat' }])
   const autoTray = { ...tray, cards: [{ kind: 'cmd' as const, command: 'core.ok' }] }
-  assert.equal(trayEntryView(autoTray, deps).icon, 'lucide:star', '组图标缺省读首成员图标')
-  assert.equal(trayEntryView({ ...autoTray, icon: 'lucide:flag' }, deps).icon, 'lucide:flag', '显式组图标压过自动')
+  assert.equal(entryView(autoTray, deps).icon, 'lucide:boxes', '有 deps 时组图标也不借首成员')
+  assert.equal(trayEntryView({ ...autoTray, icon: 'lucide:flag' }).icon, 'lucide:flag', '显式组图标压过默认')
 })
+

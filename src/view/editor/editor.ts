@@ -160,6 +160,7 @@ import { EmbedBodies } from "./embed-bodies.ts"
 import { BlockSelection } from "./block-selection.ts"
 import { planSelectAll, selectAllFocusTarget } from './select-all-plan.ts'
 import { ClipboardOps } from './clipboard-ops.ts'
+import type { PasteLinkCandidate } from './clipboard-link.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
@@ -564,6 +565,11 @@ export interface ViewEvents {
    * 装配层据此异步自动取网页标题；正文里的 URL、HTML/Markdown 自带链接文字不触发。
    */
   onPastedLinkTitle?: (runId: string) => void
+  /**
+   * 标准剪贴板候选只显示 URL 时，装配层补读浏览器私有带标题链接格式
+   * （macOS Edge `titled-hyperlink` / `link-preview`）；未接 ⇒ 不做补读。
+   */
+  resolvePastedLink?: (link: PasteLinkCandidate) => Promise<PasteLinkCandidate>
   /**
    * 一份标签引用落地：目标集由事件层按选区目标解析（块选区 / 跨块文字覆盖，
    * 都没有才是光标那块），写仍归装配层（`core.tags/paste`）——视图不碰库、不碰剪贴板全局。
@@ -4657,6 +4663,7 @@ export class BlockEditor {
       dropTrigger: (id) => this.triggers.dropTrigger(id),
       insertPlainText: (id, _off, text, cut, inlineMarkdown) => this.clip.pasteAt(id, _off, text, cut, inlineMarkdown ? { inlineMarkdown: true } : undefined),
       pasteLinkAt: (target, link) => this.clip.pasteLinkAt(target, link),
+      resolvePastedLink: (link) => this.events.resolvePastedLink?.(link) ?? null,
       pasteRefsAt: (target, refs) => this.clip.pasteRefsAt(target, refs),
       pasteIntoSelection: (refs, text, html, opts) => this.clip.pasteIntoSelection(refs, text, html, opts),
       pasteParsedBlocks: (blocks, unsupported, targetId) => this.clip.pasteParsed(blocks, unsupported, { targetId }).applied,

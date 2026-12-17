@@ -315,10 +315,13 @@ export function planCardToBar(
   const found = findDock(tab.cards, src.key)
   if (!found) return { kind: 'missing' }
   const entry = found.list[found.index]!
-  if (!isLeafEntry(entry)) return { kind: 'not-leaf', entry }
+  if (!isBarEntry(entry)) return { kind: 'not-leaf', entry }
   const key = dockKey(entry)
   if (locateBarEntry(bar, key)) return { kind: 'duplicate', entry, key }
-  if (spot?.kind === 'into' && !barTrayOfId(bar, spot.trayId)) return { kind: 'missing' }
+  // 组可以整条住进顶栏，但不能塞进另一个组（盘的深度恒为 1）
+  if (spot?.kind === 'into') {
+    if (entry.kind === 'tray' || !barTrayOfId(bar, spot.trayId)) return { kind: 'missing' }
+  }
   return { kind: 'move', entry, key, tab, found, spot }
 }
 
@@ -358,7 +361,7 @@ export function planPinToSlot(
   const loc = locateBarEntry(bar, id)
   if (!loc) return { kind: 'missing' }
   const entry = loc.list[loc.index]!
-  if (!isLeafEntry(entry)) return { kind: 'not-leaf', entry }
+  if (!isBarEntry(entry)) return { kind: 'not-leaf', entry }
   if (findDock(cards, dockKey(entry))) return { kind: 'duplicate', entry }
   return { kind: 'move', entry, index: pinSlotInsertIndex(cards, at), location: loc }
 }

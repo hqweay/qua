@@ -328,6 +328,11 @@ body:not([data-dock-right='closed']) #app {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+/* 菜单开着时整条顶栏让出拖窗区：drag 区在事件层吞掉 mousedown，点顶栏会关不掉菜单 */
+body[data-menu-open='1'] #topbar {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
 /* 顶栏图标走独立的统一档（--ui-icon-topbar）：入口条与左右槽抬头按钮同尺寸 */
 #topbar .ico {
   inline-size: var(--ui-icon-topbar);
