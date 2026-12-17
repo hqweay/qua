@@ -1201,6 +1201,13 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
       return cards.map((e) => (typeof e === 'string' ? e : e.tray))
     }, side)
 
+  const topbarDropActive = () =>
+    page.evaluate(() => document.body.dataset.topbarDropActive ?? '')
+  assert(
+    (await topbarDropActive()) === '',
+    '顶栏入口条默认不能常驻临时落点状态（空白处要留给拖窗）',
+  )
+
   /** 真 DnD：顶栏按钮/组浮层按钮（PIN_MIME）→ 槽 stack 的某张卡边，或槽根默认落点 */
   const dragPinToSlot = (o) =>
     page.evaluate(({ sourceSel, side, targetSel, edge, onRoot }) => {
@@ -1223,6 +1230,7 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
       const ev = (type) =>
         new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
       src.dispatchEvent(ev('dragstart'))
+      const activeAttr = document.body.dataset.topbarDropActive ?? ''
       receiver.dispatchEvent(ev('dragover'))
       const hot = root.dataset.dropPin === '1'
       const marks = [...root.querySelectorAll('[data-drop-before="1"], [data-drop-after="1"]')].map((el) => ({
@@ -1236,6 +1244,8 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
         hot,
         marks,
         hint,
+        activeAttr,
+        clearedAttr: document.body.dataset.topbarDropActive ?? '',
         dropPinGone: root.dataset.dropPin !== '1',
         marksGone:
           root.querySelectorAll('[data-drop-before="1"], [data-drop-after="1"], [data-drop-end="1"]').length === 0,
@@ -1267,6 +1277,7 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
       const ev = (type) =>
         new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
       src.dispatchEvent(ev('dragstart'))
+      const activeAttr = document.body.dataset.topbarDropActive ?? ''
       root.dispatchEvent(ev('dragover'))
       const caret = root.querySelector(':scope > .pin-drop-caret')
       const mark = {
@@ -1281,6 +1292,8 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
       src.dispatchEvent(ev('dragend'))
       return {
         mark,
+        activeAttr,
+        clearedAttr: document.body.dataset.topbarDropActive ?? '',
         rootLeft: box.left,
         rootRight: box.right,
         cleared:
@@ -1304,7 +1317,12 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
     placed.marks.some((m) => m.id === 'cmd:core.journal/prev' && m.edge === 'before'),
     `指定落点应亮目标卡的前线：${JSON.stringify(placed.marks)}`,
   )
+  assert(
+    placed.activeAttr === '1' && placed.clearedAttr === '',
+    `顶栏入口起拖时临时切落点区、松手后必须清掉：${JSON.stringify({ active: placed.activeAttr, cleared: placed.clearedAttr })}`,
+  )
   assert(placed.dropPinGone && placed.marksGone && placed.hintGone, `松手后高亮与提示都要收：${JSON.stringify(placed)}`)
+  assert((await topbarDropActive()) === '', '拖顶栏入口进槽后临时落点状态不能残留')
   const leftAfterPlace = await dockKeys('left')
   assert(
     leftAfterPlace[leftAfterPlace.indexOf('cmd:core.settings/open') + 1] === 'cmd:core.journal/prev',
@@ -1438,6 +1456,10 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
   })
   assert(!backToRight.missing, `槽卡片与顶栏落点都要在：${JSON.stringify(backToRight)}`)
   assert(
+    backToRight.activeAttr === '1' && backToRight.clearedAttr === '',
+    `槽卡片起拖时顶栏入口条应临时切落点区，松手后复原：${JSON.stringify({ active: backToRight.activeAttr, cleared: backToRight.clearedAttr })}`,
+  )
+  assert(
     backToRight.mark.dropEnd === 'right' && backToRight.mark.hint.includes('顶栏'),
     `顶栏右段空时悬停应给右段落点与提示：${JSON.stringify(backToRight.mark)}`,
   )
@@ -1465,6 +1487,10 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
     pointer: { kind: 'between', a: 'cmd:core.history/back', b: 'cmd:core.history/forward' },
   })
   assert(!backToGap.missing, `左槽命令卡与顶栏按钮间隙都要能命中：${JSON.stringify(backToGap)}`)
+  assert(
+    backToGap.activeAttr === '1' && backToGap.clearedAttr === '',
+    `从按钮间隙拖回时临时落点区也要清干净：${JSON.stringify({ active: backToGap.activeAttr, cleared: backToGap.clearedAttr })}`,
+  )
   assert(
     backToGap.mark.before.includes('cmd:core.history/forward') &&
       backToGap.mark.dropEnd === '' &&
@@ -1507,9 +1533,10 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
       leftAfterBack.includes('cmd:core.journal/prev'),
     `拖回顶栏应从左槽摘走该卡且不丢其它卡：${JSON.stringify(leftAfterBack)}`,
   )
+  assert((await topbarDropActive()) === '', '全部拖拽结束后顶栏入口条必须恢复默认可拖窗状态')
 
   await ctx.close()
-  return `顶栏设置按落点插到左槽上一天之前；组被拒、组内叶子拖出到右槽小卡区且空组消失；右键移到左槽追在小卡区尾；刷新后布局仍在；无图标快捷卡拖回顶栏空右段、命令卡从按钮间隙拖回顶栏左段均落点对齐且移动不丢数据`
+  return `顶栏设置按落点插到左槽上一天之前；组被拒、组内叶子拖出到右槽小卡区且空组消失；右键移到左槽追在小卡区尾；刷新后布局仍在；无图标快捷卡拖回顶栏空右段、命令卡从按钮间隙拖回顶栏左段均落点对齐且移动不丢数据；入口条默认不留临时落点状态、拖拽中才切、松手复原`
 })
 
 await check('T4 格式随打字继承：粗体末尾接着敲的字仍是粗体、素段末尾敲的字不带格式', async () => {

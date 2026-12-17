@@ -2456,8 +2456,8 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
       height: bar.getBoundingClientRect().height,
       drag: region(bar),
       btnDrag: region(first),
-      // app-region 沿继承走：顶栏整条是拖拽区，入口条整块与其中的可点按钮逐个标回 no-drag；
-      // tabs 已下移到中心列（不在拖拽区里）。
+      // app-region 沿继承走：顶栏整条是拖拽区；按钮逐个标回 no-drag；
+      // 入口条空白处平时继承 drag（可拖窗），只有内部拖拽进行中才临时切 no-drag 接落点。
       pinBarDrag: region(document.getElementById('topbar-pins')),
       pinBtns: [...document.querySelectorAll('#topbar-pins .pin-btn')].map(region),
       stripDrag: region(document.getElementById('center-tabs')),
@@ -2467,14 +2467,46 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
   assert(dom.platform === win.platform, `壳的平台要同步传到渲染层：${dom.platform} vs ${win.platform}`)
   assert(dom.drag === 'drag', `顶栏整条应可拖窗：${dom.drag}`)
   assert(dom.btnDrag === 'no-drag', '顶栏按钮要标回 no-drag，否则点不动')
-  assert(dom.pinBarDrag === 'no-drag', '入口条整块要标回 no-drag，否则空白带/按钮间隙接不到拖放')
+  assert(dom.pinBarDrag !== 'no-drag', `入口条空白处默认可拖窗（不能整块常驻 no-drag）：${dom.pinBarDrag}`)
   assert(dom.pinBtns.length > 0 && dom.pinBtns.every((v) => v === 'no-drag'), '入口条按钮要标回 no-drag，否则点不动')
   assert(dom.stripDrag !== 'drag', '中心 tabs 已离开顶栏拖拽区')
+
+  const dropRegion = await page.evaluate(() => {
+    const pins = document.getElementById('topbar-pins')
+    const btn = document.querySelector('#topbar-pins .pin-btn')
+    if (!pins || !btn) return null
+    const regionOf = () => {
+      const v = getComputedStyle(pins)
+      return v.getPropertyValue('-webkit-app-region').trim() || v.getPropertyValue('app-region').trim()
+    }
+    const defaultRegion = regionOf()
+    const dt = new DataTransfer()
+    const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt })
+    btn.dispatchEvent(ev('dragstart'))
+    const active = { attr: document.body.dataset.topbarDropActive ?? '', region: regionOf() }
+    btn.dispatchEvent(ev('dragend'))
+    return {
+      defaultRegion,
+      active,
+      cleared: { attr: document.body.dataset.topbarDropActive ?? '', region: regionOf() },
+    }
+  })
+  assert(dropRegion, '入口条应有可拖入口按钮以验证状态化落点区')
+  assert(
+    dropRegion.defaultRegion !== 'no-drag' &&
+      dropRegion.active.attr === '1' &&
+      dropRegion.active.region === 'no-drag',
+    `内部拖拽进行中入口条应临时切 no-drag 接落点：${JSON.stringify(dropRegion)}`,
+  )
+  assert(
+    dropRegion.cleared.attr === '' && dropRegion.cleared.region !== 'no-drag',
+    `拖拽结束后入口条必须恢复可拖窗：${JSON.stringify(dropRegion)}`,
+  )
   // macOS 的原生红黄绿浮在左上：第一颗按钮必须让开那一块（灯组约 12..64，留到 78）
   if (win.platform === 'darwin') assert(dom.firstX >= 78, `红黄绿在左上，第一颗按钮要让位：x=${dom.firstX}`)
 
   await app.close()
-  return `${win.platform}：整窗/内容区 ${win.frame.height}/${win.content.height}；顶栏 ${dom.height}px，第一颗按钮 x=${dom.firstX}`
+  return `${win.platform}：整窗/内容区 ${win.frame.height}/${win.content.height}；顶栏 ${dom.height}px，第一颗按钮 x=${dom.firstX}；入口条默认 drag／拖拽中临时 no-drag／结束复原`
 })
 
 /* ═══════════════════════════════════════════════════ E18b 原生控件条颜色与原生菜单主题跟随档位 */

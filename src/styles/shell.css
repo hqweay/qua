@@ -209,7 +209,9 @@ body {
   height: 100%;
   position: relative;
   overflow: hidden;
-  /* 顶栏是窗口拖拽区；入口条整块作为拖放目标，必须收回到网页指针事件（否则只有按钮小洞能接） */
+}
+/* 平时继承顶栏拖窗区；只有卡片/入口正在拖时才临时收回指针事件，让整条入口条能接落点 */
+body[data-topbar-drop-active='1'] .topbar-pins {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
