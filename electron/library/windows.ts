@@ -1471,6 +1471,19 @@ export class LibraryManager {
       return { status: 'ok', meta }
     })
 
+    /** 按 hash 删除库内资产（字节＋行＋随行 OCR）；只由渲染层确认无引用后的清理调用 */
+    ipcMain.handle('qua:assets/delete', (e, hashes: unknown) => {
+      const s = sessionOf(e)
+      if (!s || !Array.isArray(hashes) || hashes.length > 5000) return { status: 'bad-args' }
+      const list = hashes.filter((h): h is string => typeof h === 'string' && isAssetHash(h))
+      try {
+        const r = s.assets.deleteUnused(list)
+        return { status: 'ok', deleted: r.deleted, failed: r.failed }
+      } catch (err) {
+        return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+      }
+    })
+
     /**
      * **来源互转与打开**（渲染层只给描述，路径解析全在壳侧）：
      * 描述是 `{kind:'owned',hash} | {kind:'external',ref}`——与库内 `_asset`/`_ref` 同形。

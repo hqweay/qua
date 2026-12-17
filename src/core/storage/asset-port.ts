@@ -21,7 +21,7 @@
  *   3. **缺失是状态**：索引里没有 ⇒ `missing`；库打不开 ⇒ `unavailable`。
  *      两者不是一件事（前者去找文件，后者去修存储），别压成一个。
  */
-import type { AssetMeta } from '../infra/assets.ts'
+import type { AssetDeleteResult, AssetMeta } from '../infra/assets.ts'
 
 export interface AssetStorePort {
   /**
@@ -60,4 +60,13 @@ export interface AssetStorePort {
 
   /** 某个地址就绪／失效时回调（实现自己决定什么时候有事要说）。返回取消订阅。 */
   onAddressChange(fn: (hash: string) => void): () => void
+
+  /**
+   * 按 hash 删除库内资产的元信息、字节与随行派生记录（如 OCR 文本）。
+   *
+   * 只应由「确认无任何引用」的清理路径调用：端口不认识块森林，不能替调用方判引用。
+   * 幂等（不存在的 hash 也算已删）；逐 hash 报告失败，允许下次按同一批 hash 重试。
+   * 可选是为了让测试里的瘦端口不必实现删除；桌面与浏览器实现都提供。
+   */
+  delete?(hashes: readonly string[]): Promise<AssetDeleteResult>
 }

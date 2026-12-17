@@ -320,6 +320,8 @@ const qua = {
   assetPathForFile: (file: File): string => webUtils.getPathForFile(file),
   /** 按路径流式落一份字节进库（主进程读文件；渲染层只给地址） */
   assetPutPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:assets/put-path', path),
+  /** 删除库内资产（字节＋行＋随行派生记录；只由无引用清理调用） */
+  assetDelete: (hashes: string[]): Promise<unknown> => ipcRenderer.invoke('qua:assets/delete', hashes),
   /** 来源互转与打开（路径解析全在主进程；渲染层只给来源描述） */
   assetCopyIntoLibrary: (ref: unknown): Promise<unknown> => ipcRenderer.invoke('qua:assets/copy-into-library', ref),
   assetOpenSource: (src: unknown): Promise<unknown> => ipcRenderer.invoke('qua:assets/open-source', src),

@@ -23,12 +23,16 @@
  *
  * ## 三条不变量
  *
- *   ① **字节只增**：先写文件（临时名 + rename），**再**写行。
+ *   ① **字节只增（正常入库路径）**：先写文件（临时名 + rename），**再**写行。
  *   ② **行必有文件**：崩溃只可能落在两者之间 ⇒ 只会多出孤儿文件。
  *   ③ **文件可不必然有行**：用户往 `assets/` 里丢东西、回滚一次 DB，都只影响孤儿数量。
  *
  * ②＋③ 推出一个很硬的性质：**DB 回滚不会产生坏引用**（文件只增 ⇒ 任何一行指向的文件
  * 一定还在）。每种失败都退化成无害的那一侧。
+ *
+ * 唯一的例外是显式的无引用清理（`deleteUnused`）：它先删字节、再删行，好让字节删除
+ * 失败时行还在、下次能按同一批 hash 重试。这份行本来就无引用，崩溃在两步之间最多留
+ * 一条指向缺失字节的未引用行（显示 missing，不伤任何活引用），再清一次即可。
  *
  * ## `reindex()` 是「外人给的字节」的唯一入口
  *
@@ -55,6 +59,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  rmdirSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -68,6 +73,7 @@ import {
   sniffAssetMime,
   sniffImageDims,
   sniffImageMime,
+  type AssetDeleteResult,
   type AssetMeta,
 } from '../../src/core/infra/assets.ts'
 import { DB_TABLES } from '../../src/core/identity/library.ts'
@@ -144,6 +150,13 @@ export interface AssetStore {
    * `rows` 是新认下的资产，`renamed` 是补了后缀的文件，`filled` 是补回尺寸的行。
    */
   reindex(): { rows: number; renamed: number; filled: number }
+  /**
+   * 按 hash 删除资产：磁盘字节、`assets` 行（含随行的 OCR 文本）与内存索引。
+   *
+   * 只给「已确认无引用」的清理路径用；先删字节再删行 ⇒ 字节删失败时行还在，
+   * 下次带同一批 hash 重试即可；行删失败只是留一行重复删，幂等。
+   */
+  deleteUnused(hashes: readonly string[]): AssetDeleteResult
 }
 
 /** hash 的前两位分桶：一个目录里不会堆几万个文件（Finder 与 readdir 都会变慢） */
@@ -635,6 +648,45 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
       }
       hydrate()
       return { rows: inserted, renamed, filled }
+    },
+
+    deleteUnused(hashes) {
+      const uniq = [...new Set(hashes.filter((h) => /^[0-9a-f]{64}$/.test(h)))]
+      const deleted: string[] = []
+      const failed: { hash: string; error: string }[] = []
+      const delRow = db.prepare(`delete from ${DB_TABLES.assets} where hash = ?`)
+      for (const hash of uniq) {
+        const bucketDir = join(assetsDir, bucketOf(hash))
+        try {
+          // 收集这份 hash 的字节文件：规范名 + 桶里同 hash 的旧后缀名（不碰 .tmp 残件）
+          const files = new Set<string>()
+          const meta = metas.get(hash)
+          if (meta) files.add(fileOf(hash, meta.mime))
+          try {
+            for (const name of readdirSync(bucketDir)) {
+              const match = name === hash || name.startsWith(`${hash}.`)
+              if (match && !name.includes('.tmp-')) files.add(join(bucketDir, name))
+            }
+          } catch {
+            // 桶目录不存在：没有字节可删，照常删行
+          }
+          // 先删字节：失败时行还在，下次重试仍能发现这份资产
+          for (const file of files) rmSync(file, { force: true })
+          // 再删行：OCR 文本与尺寸等派生列随行一起消失
+          delRow.run(hash)
+          metas.delete(hash)
+          fileCache.delete(hash)
+          try {
+            if (existsSync(bucketDir) && readdirSync(bucketDir).length === 0) rmdirSync(bucketDir)
+          } catch {
+            // 清空桶目录只是整理，删不掉不影响结果
+          }
+          deleted.push(hash)
+        } catch (e) {
+          failed.push({ hash, error: e instanceof Error ? e.message : String(e) })
+        }
+      }
+      return { deleted, failed }
     },
   }
 }

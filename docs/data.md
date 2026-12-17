@@ -8,6 +8,7 @@
 - **Deletion**: soft deletes; the trash restores with one click, and only emptying the trash is final.
 - **AI keys**: stored only in the system keychain (encrypted with `safeStorage`); they never enter the library or sync, and are never shown back.
 - **Derived data**: OCR text, reading progress, the full-text index, the date-reference index, and rollup/formula results can all be rebuilt; none is a second copy of your content.
+- **Unused assets**: "Clean up unused assets" (command palette → Diagnostics, or the debug menu) scans the whole library—including unloaded blocks and the trash—against the asset index and, after confirmation showing count and reclaimable size, permanently deletes library assets referenced by no block or property (disk bytes, index rows, OCR text). Assets still referenced from the trash and external links are kept; the deletion cannot be undone, and an undo entry from the current session that still points at a deleted asset will show it as missing if undone.
 
 ## Upgrades and migration
 
@@ -19,4 +20,4 @@
 
 - The desktop app can sync a library to your own S3-compatible bucket with end-to-end encryption, per-cell conflict resolution, snapshots, restore copies, and asset sync.
 - Bring your own bucket and keys; model configuration, AI keys, and device preferences never sync.
-- First-generation sync is still beta and awaits validation against a real bucket; automatic sync, key rotation, and asset GC are not built yet.
+- First-generation sync is still beta and awaits validation against a real bucket; automatic sync, key rotation, and automatic asset GC are not built yet (manual unreferenced-asset cleanup is available from the command palette and debug menu).

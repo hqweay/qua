@@ -214,6 +214,8 @@ export interface LibraryBridge {
   assetPut(bytes: ArrayBuffer, mime: string, dims?: { w?: number; h?: number }): Promise<unknown>
   /** 按本机路径流式落库（大文件）：桌面壳才有；没有 ⇒ 渲染层退回整份字节路 */
   assetPutPath?(path: string): Promise<unknown>
+  /** 按 hash 删除库内资产的字节、索引行与随行派生记录（只由「无引用清理」调用） */
+  assetDelete?(hashes: readonly string[]): Promise<unknown>
   /** File 对象 → 本机磁盘路径（拖放/选文件）；没有路径（web 粘贴）⇒ 空串 */
   assetPathForFile?(file: File): string
   /** 来源互转与打开（桌面壳才有；路径解析在主进程，渲染层只给来源描述） */

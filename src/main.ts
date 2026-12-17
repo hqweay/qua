@@ -143,6 +143,7 @@ import { blankWorkspace } from './core/fixtures/states.ts'
 import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
 import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
+import { collectAllBlocks, scanUnusedAssets, type AssetGcScan } from './core/storage/asset-gc.ts'
 import { ensureSeedAssets } from './core/storage/seed-assets.ts'
 import {
   assetViewOf,
@@ -530,6 +531,8 @@ let derivedReady =
   worksetBoot.catalog.meta.derivedPathVersion === DERIVED_PATH_VERSION
 /** 手动重建与启动重建共用同一张表；同一时刻只跑一次，避免两批前缀改写互相踩。 */
 let reindexing = false
+/** 无引用资产清理（扫描/删除）同一时刻只跑一次 */
+let assetGcBusy = false
 
 /**
  * 引用角标的全库批查**只装一次**：正文、窗口、挂载区、查询视图的编辑器共用它。
@@ -4986,6 +4989,114 @@ const app: App = {
       .finally(() => {
         reindexing = false
       })
+  },
+
+  /**
+   * **清理库内无引用资源**：先落盘未保存修改，再分页读全库（含未装载与回收站）＋资产索引扫描；
+   * 确认框只展示数量与可释放字节，确认后重新扫描一次，只删「确认时无引用且此刻仍无引用」的
+   * 交集（后台同步/编辑在确认期间新增引用时宁可跳过），结果按真实删除数与释放字节报 toast。
+   */
+  cleanUnusedAssets: () => {
+    if (assetGcBusy) {
+      app.toast(t('ui.toast.assetGcBusy'), 'warn')
+      return
+    }
+    const del = assetStore.delete
+    if (bootState.readOnly || !libraryClient || !del) {
+      app.toast(t('ui.toast.assetGcUnavailable'), 'warn')
+      return
+    }
+    const client = libraryClient
+    const deleteAssets = del.bind(assetStore)
+    const scanNow = async (): Promise<AssetGcScan> => {
+      if (!(await flushSave())) throw new Error('asset-gc-save-failed')
+      const assets = await assetStore.index()
+      const all = await collectAllBlocks(client)
+      return scanUnusedAssets(all, assets)
+    }
+    const reportError = (e: unknown): void => {
+      if (e instanceof Error && e.message === 'asset-gc-save-failed') {
+        app.toast(t('ui.toast.assetGcSaveFailed'), 'warn')
+        return
+      }
+      console.warn('[asset-gc] scan/cleanup failed:', e)
+      app.toast(t('ui.toast.assetGcFailed', { message: errText(e) }), 'warn')
+    }
+    assetGcBusy = true
+    app.toast(t('ui.toast.assetGcScanning'))
+    void (async () => {
+      try {
+        const scan = await scanNow()
+        if (scan.unusedCount === 0) {
+          app.toast(t('ui.toast.assetGcNone', { total: String(scan.totalCount) }))
+          return
+        }
+        const confirmed = new Set(scan.unused.map((a) => a.hash))
+        layers.confirm({
+          title: t('ui.assetGc.confirmTitle'),
+          body: t('ui.assetGc.confirmBody', {
+            count: String(scan.unusedCount),
+            size: formatBytesOf(scan.unusedBytes),
+          }),
+          confirmLabel: t('ui.assetGc.confirmAction'),
+          danger: true,
+          onConfirm: () => {
+            void (async () => {
+              if (assetGcBusy) return
+              assetGcBusy = true
+              try {
+                // 确认框开着时后台同步可能带回新的引用：删除前重扫，只删两次都判无引用的交集
+                const fresh = await scanNow()
+                const targets = fresh.unused.filter((a) => confirmed.has(a.hash))
+                const skipped = confirmed.size - targets.length
+                if (targets.length === 0) {
+                  app.toast(t('ui.toast.assetGcNone', { total: String(fresh.totalCount) }))
+                  return
+                }
+                const res = await deleteAssets(targets.map((a) => a.hash))
+                await loadAssetIndex()
+                const deletedSet = new Set(res.deleted)
+                const freed = targets.filter((a) => deletedSet.has(a.hash)).reduce((n, a) => n + a.size, 0)
+                if (res.failed.length > 0) {
+                  app.toast(
+                    t('ui.toast.assetGcPartial', {
+                      count: String(res.deleted.length),
+                      size: formatBytesOf(freed),
+                      failed: String(res.failed.length),
+                    }),
+                    'warn',
+                  )
+                } else if (skipped > 0) {
+                  app.toast(
+                    t('ui.toast.assetGcSkipped', {
+                      count: String(res.deleted.length),
+                      size: formatBytesOf(freed),
+                      skipped: String(skipped),
+                    }),
+                  )
+                } else {
+                  app.toast(
+                    t('ui.toast.assetGcDone', {
+                      count: String(res.deleted.length),
+                      size: formatBytesOf(freed),
+                    }),
+                    'ok',
+                  )
+                }
+              } catch (e) {
+                reportError(e)
+              } finally {
+                assetGcBusy = false
+              }
+            })()
+          },
+        })
+      } catch (e) {
+        reportError(e)
+      } finally {
+        assetGcBusy = false
+      }
+    })()
   },
 
   /**
