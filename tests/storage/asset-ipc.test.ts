@@ -130,3 +130,31 @@ test('库打不开（no-library）⇒ index/put reject——这是 unavailable �
   await assert.rejects(store.index())
   await assert.rejects(store.put(new Blob([seedAssetBytes()], { type: 'image/png' })))
 })
+
+test('delete：按 hash 过桥，成功项清掉 known 缓存，失败项原样返回', async () => {
+  const { bridge, puts } = fakeBridge()
+  const calls: string[][] = []
+  const bad = '0'.repeat(64)
+  const delBridge: AssetBridge = {
+    ...bridge,
+    assetDelete: async (hashes) => {
+      calls.push([...hashes])
+      return {
+        status: 'ok',
+        deleted: hashes.filter((h) => h !== bad),
+        failed: [{ hash: bad, error: 'disk' }],
+      }
+    },
+  }
+  const store = createIpcAssetStore(delBridge)
+  await store.put(new Blob([seedAssetBytes()], { type: 'image/png' }))
+  assert.equal(puts.length, 1)
+  const res = await store.delete([SEED_ASSET_HASH, bad, SEED_ASSET_HASH])
+  assert.deepEqual(calls, [[SEED_ASSET_HASH, bad]], '去重后把整批交给桥')
+  assert.deepEqual(res, {
+    deleted: [SEED_ASSET_HASH],
+    failed: [{ hash: bad, error: 'disk' }],
+  })
+  await store.put(new Blob([seedAssetBytes()], { type: 'image/png' }))
+  assert.equal(puts.length, 2, '成功删除的 hash 不再留在 known 里，重新入库要再问一次桥')
+})

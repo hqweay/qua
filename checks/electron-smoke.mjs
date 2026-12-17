@@ -3239,6 +3239,61 @@ await check('E24 外链右键「获取标题」：宿主机取 <title> 走 IPC�
   }
 })
 
+/* ═══════════════════════════════════════════════════ E25 清理未使用资源 */
+await check('E25 清理未使用资源：取消释放忙碌且不删；确认后删字节与索引，已引用资产保留', async () => {
+  const { app, page, errors } = await launch('asset-gc')
+  const libDir = (await page.evaluate(() => window.qua.libraryInfo()))?.dir ?? ''
+  assert(libDir !== '', '前置：应能读到当前库目录')
+  const put = await page.evaluate(async () => {
+    const bytes = new TextEncoder().encode(`e25-unused-asset-${Date.now()}-${Math.random()}`)
+    return window.qua.assetPut(bytes.buffer, 'application/octet-stream')
+  })
+  const hash = put?.meta?.hash ?? ''
+  assert(/^[0-9a-f]{64}$/.test(hash), `前置：应能造出一份未引用资产：${JSON.stringify(put)}`)
+  const bucket = join(libDir, 'assets', hash.slice(0, 2))
+  const filesOf = () => {
+    try {
+      return readdirSync(bucket).filter((n) => n.startsWith(hash))
+    } catch {
+      return []
+    }
+  }
+  assert(filesOf().length === 1, `前置：新资产应有且只有一个字节文件：${JSON.stringify(filesOf())}`)
+  const beforeRows =
+    (await page.evaluate(() => window.qua.assetIndex()))?.rows ?? []
+  assert(beforeRows.some((r) => r.hash === hash), '前置：新资产应出现在资产索引里')
+  const keepHash = beforeRows.find((r) => r.hash !== hash)?.hash ?? ''
+
+  // 取消：确认框关闭，资产不动，忙碌释放（还能再次触发）
+  await page.evaluate(() => window.__qua.invoke('core/diagnostics/clean-unused-assets'))
+  await page.waitForSelector('.confirm', { timeout: 5000 })
+  const asked = await page.locator('.confirm .confirm-body').textContent()
+  assert((asked ?? '').includes('永久删除'), `确认框应说明永久删除：${asked}`)
+  await page.locator('.confirm .ghost').click()
+  await page.waitForTimeout(200)
+  const afterCancel =
+    (await page.evaluate(() => window.qua.assetIndex()))?.rows ?? []
+  assert(afterCancel.some((r) => r.hash === hash), '取消不应删除资产')
+  assert(filesOf().length === 1, '取消不应删字节文件')
+
+  // 确认：再次触发并确认，删除字节与索引；已引用资产保留
+  await page.evaluate(() => window.__qua.invoke('core/diagnostics/clean-unused-assets'))
+  await page.waitForSelector('.confirm', { timeout: 5000 })
+  await page.locator('.confirm .confirm-ok').click()
+  let afterRows = afterCancel
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(100)
+    afterRows = (await page.evaluate(() => window.qua.assetIndex()))?.rows ?? []
+    if (!afterRows.some((r) => r.hash === hash)) break
+  }
+  assert(!afterRows.some((r) => r.hash === hash), '确认清理后该资产应从索引消失')
+  assert(filesOf().length === 0, `确认清理后该资产字节应删除：${JSON.stringify(filesOf())}`)
+  if (keepHash !== '') assert(afterRows.some((r) => r.hash === keepHash), `仍在用的资产应保留：${keepHash}`)
+  assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+  await app.close()
+  return `取消不删且可再次触发；确认后删除 ${hash.slice(0, 8)}… 的字节与索引行（保留 ${keepHash ? keepHash.slice(0, 8) + '…' : '无'}）`
+})
+
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length
 log(`\n${passed}/${results.length} 通过\n`)

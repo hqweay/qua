@@ -464,6 +464,7 @@ export class Layers {
   /** 确认框（背板 ＋ 盒子）；打开之前的焦点同上 */
   private confirmEl: HTMLElement | null = null
   private confirmFocus: FocusReturn | null = null
+  private confirmCancel: (() => void) | null = null
   /** 临时模态（图内文字面板等）：参与统一 Esc 分层，不自建 document/window 监听 */
   private escTraps: Array<() => void> = []
   /** 划选气泡（顶部工具栏作废后的落点，2026-10-19）*/
@@ -2291,6 +2292,8 @@ export class Layers {
     /** 危险动作：确认钮用警示色（删除类） */
     danger?: boolean
     onConfirm: () => void
+    /** 取消／Esc／点背板关闭时回调（确认钮关闭不触发） */
+    onCancel?: () => void
   }): void {
     this.closeConfirm()
     const backdrop = document.createElement('div')
@@ -2329,8 +2332,9 @@ export class Layers {
     ok.className = 'confirm-ok'
     ok.textContent = o.confirmLabel
     ok.addEventListener('click', () => {
-      this.closeConfirm()
-      o.onConfirm()
+      const onConfirm = o.onConfirm
+      this.closeConfirm(false)
+      onConfirm()
     })
     row.append(cancel, ok)
     box.appendChild(row)
@@ -2346,17 +2350,21 @@ export class Layers {
     document.body.appendChild(backdrop)
     this.confirmEl = backdrop
     this.confirmFocus = captureFocus()
+    this.confirmCancel = o.onCancel ?? null
     requestAnimationFrame(() => ok.focus())
   }
 
-  closeConfirm(): void {
+  closeConfirm(cancel = true): void {
     const backdrop = this.confirmEl
+    const onCancel = this.confirmCancel
     this.confirmEl = null
+    this.confirmCancel = null
     if (backdrop) backdrop.remove()
     const fr = this.confirmFocus
     this.confirmFocus = null
     fr?.restore(backdrop)
     this.focusToolTargetIfTop()
+    if (cancel) onCancel?.()
   }
 
   confirmOpen(): boolean {
