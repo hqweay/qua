@@ -13,6 +13,7 @@
  */
 import {
   activeDockTab,
+  barTrayOfId,
   belongsToTree,
   blockLabel,
   buildAdjacency,
@@ -23,6 +24,7 @@ import {
   findDock,
   findInForest,
   findByAlias,
+  insertBarEntry,
   isCardCollapsed,
   isLeafEntry,
   isMovableBarLeaf,
@@ -31,6 +33,7 @@ import {
   parseCardInstanceId,
   pinDefaultFor,
   pinSlotInsertIndex,
+  planCardToBar,
   planPinToSlot,
   plainText,
   pruneEphemeralWindows,
@@ -1793,11 +1796,7 @@ export function setupDocks(deps: DocksDeps) {
   }
 
   function trayOfId(id: string): Extract<DockEntry, { kind: 'tray' }> | null {
-    const bar = barLists()
-    for (const list of [bar.left, bar.right]) {
-      for (const e of list) if (e.kind === 'tray' && dockKey(e) === id) return e
-    }
-    return null
+    return barTrayOfId(barLists(), id)
   }
 
   function locateBar(id: string): BarEntryLocation | null {
@@ -1873,22 +1872,7 @@ export function setupDocks(deps: DocksDeps) {
   }
 
   function insertIntoBar(entry: DockEntry, spot?: PinDropSpot): boolean {
-    const bar = barLists()
-    if (spot?.kind === 'into') {
-      const tray = trayOfId(spot.trayId)
-      if (!tray || !isLeafEntry(entry)) return false
-      tray.cards.push(entry)
-      return true
-    }
-    const align: BarAlign = spot?.kind === 'order' ? spot.align : 'left'
-    const list = bar[align]
-    let index = list.length
-    if (spot?.kind === 'order' && spot.targetId !== null) {
-      const ti = list.findIndex((e) => dockKey(e) === spot.targetId)
-      if (ti >= 0) index = spot.place === 'before' ? ti : ti + 1
-    }
-    list.splice(index, 0, entry)
-    return true
+    return insertBarEntry(barLists(), entry, spot)
   }
 
   function addBarEntry(entry: DockEntry, spot?: PinDropSpot): boolean {
@@ -1969,28 +1953,26 @@ export function setupDocks(deps: DocksDeps) {
   }
 
   function dropCardOnBar(cardPayload: string, spot: PinDropSpot): void {
-    const src = parseCardInstanceId(cardPayload)
-    if (!src) return
-    const srcTab = slotOf(src.side).tabs.find((t) => t.id === src.tabId)
-    if (!srcTab) return
-    const found = findDock(srcTab.cards, src.key)
-    if (!found) return
-    const entry = found.list[found.index]!
-    if (!isLeafEntry(entry)) return
-    if (findInBar(src.key)) {
+    const plan = planCardToBar(
+      barLists(),
+      { left: slotOf('left').tabs, right: slotOf('right').tabs },
+      cardPayload,
+      spot,
+    )
+    if (plan.kind === 'duplicate') {
       deps.toast(t('ui.pin.alreadyPinned'), 'info')
       return
     }
-    if (spot.kind === 'into' && !trayOfId(spot.trayId)) return
+    if (plan.kind !== 'move') return
     const dock = deps.prefs().dock
-    found.list.splice(found.index, 1)
-    if (srcTab.solo === src.key) srcTab.solo = null
-    delete dock.collapsedCards[cardStateKey(srcTab.id, entry)]
-    for (const k of dissolveEmptyTrays(srcTab.cards)) {
+    plan.found.list.splice(plan.found.index, 1)
+    if (plan.tab.solo === plan.key) plan.tab.solo = null
+    delete dock.collapsedCards[cardStateKey(plan.tab.id, plan.entry)]
+    for (const k of dissolveEmptyTrays(plan.tab.cards)) {
       delete dock.collapsedCards[k]
-      if (srcTab.solo === k) srcTab.solo = null
+      if (plan.tab.solo === k) plan.tab.solo = null
     }
-    insertIntoBar(entry, spot)
+    insertIntoBar(plan.entry, plan.spot ?? undefined)
     commitBar()
   }
 

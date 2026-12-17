@@ -11,9 +11,10 @@
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { bindDropTarget, setDragPin } from '../../view/dnd.ts'
+import { resolvePinDropSpot, type PinAlign, type PinDropSpot, type PinSpotItem } from './pin-bar-geometry.ts'
 import { syncChildren } from './reconcile.ts'
 
-export type PinAlign = 'left' | 'right'
+export type { PinAlign, PinDropSpot }
 
 export interface PinBarItem {
   id: string
@@ -24,10 +25,6 @@ export interface PinBarItem {
   missing?: boolean
   disabled?: boolean
 }
-
-export type PinDropSpot =
-  | { kind: 'order'; align: PinAlign; targetId: string | null; place: 'before' | 'after' }
-  | { kind: 'into'; trayId: string }
 
 export interface PinBarHandlers {
   activate: (id: string, e: MouseEvent) => void
@@ -100,43 +97,48 @@ function itemButtons(root: HTMLElement): HTMLButtonElement[] {
   return Array.from(root.querySelectorAll<HTMLButtonElement>(':scope > .pin-btn'))
 }
 
-/** 指针落在哪一区：空白带（`.pin-gap`）是左右两段的分界，靠哪边就近算哪边 */
-function zoneAt(root: HTMLElement, x: number): PinAlign {
-  const gapEl = root.querySelector<HTMLElement>(':scope > .pin-gap')
-  if (!gapEl) return 'left'
-  const gr = gapEl.getBoundingClientRect()
-  return x > gr.left + gr.width / 2 ? 'right' : 'left'
-}
-
 /** 指针落在哪：落到组上＝进组；否则按 X 落在该区最近两项之间 */
 function spotOf(root: HTMLElement, e: DragEvent, draggedId: string): PinDropSpot {
   const state = states.get(root)
   const draggedKind = state?.items.get(draggedId)?.kind
-  const visible = itemButtons(root).filter((el) => !el.hidden && el.dataset.pinId !== draggedId)
-  for (const el of visible) {
-    const id = el.dataset.pinId ?? ''
-    if (draggedKind !== 'tray' && el.dataset.tray === '1') {
-      const r = el.getBoundingClientRect()
-      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
-        return { kind: 'into', trayId: id }
-      }
-    }
-  }
-  const align = zoneAt(root, e.clientX)
-  let lastId: string | null = null
-  for (const el of visible) {
-    if ((el.dataset.align ?? 'left') !== align) continue
+  const items: PinSpotItem[] = []
+  for (const el of itemButtons(root)) {
+    if (el.hidden || (draggedId !== '' && el.dataset.pinId === draggedId)) continue
     const r = el.getBoundingClientRect()
-    if (e.clientX < r.left + r.width / 2) {
-      return { kind: 'order', align, targetId: el.dataset.pinId ?? null, place: 'before' }
-    }
-    lastId = el.dataset.pinId ?? lastId
+    items.push({
+      id: el.dataset.pinId ?? '',
+      align: el.dataset.align === 'right' ? 'right' : 'left',
+      tray: el.dataset.tray === '1',
+      left: r.left,
+      right: r.right,
+      top: r.top,
+      bottom: r.bottom,
+    })
   }
-  return { kind: 'order', align, targetId: lastId, place: 'after' }
+  const gapEl = root.querySelector<HTMLElement>(':scope > .pin-gap')
+  const gr = gapEl?.getBoundingClientRect() ?? null
+  return resolvePinDropSpot({
+    x: e.clientX,
+    y: e.clientY,
+    gap: gr ? { left: gr.left, right: gr.right } : null,
+    items,
+    ...(draggedKind ? { draggedKind } : {}),
+  })
+}
+
+function placeDropCaret(root: HTMLElement, x: number): void {
+  const caret = root.querySelector<HTMLElement>(':scope > .pin-drop-caret')
+  if (!caret) return
+  const max = Math.max(0, root.clientWidth - 2)
+  const at = Math.max(0, Math.min(max, x))
+  caret.hidden = false
+  caret.style.transform = `translate3d(${CSS.px(at).toString()}, 0, 0)`
 }
 
 function clearDropMarks(root: HTMLElement): void {
   delete root.dataset.dropEnd
+  const caret = root.querySelector<HTMLElement>(':scope > .pin-drop-caret')
+  if (caret) caret.hidden = true
   for (const el of itemButtons(root)) {
     delete el.dataset.dropBefore
     delete el.dataset.dropAfter
@@ -153,10 +155,15 @@ function paintDropMarks(root: HTMLElement, spot: PinDropSpot): void {
   }
   if (spot.targetId === null) {
     root.dataset.dropEnd = spot.align
+    placeDropCaret(root, spot.align === 'left' ? 0 : root.clientWidth - 2)
     return
   }
   const el = root.querySelector<HTMLElement>(`.pin-btn[data-pin-id="${CSS.escape(spot.targetId)}"]`)
-  if (el) el.dataset[spot.place === 'before' ? 'dropBefore' : 'dropAfter'] = '1'
+  if (!el) return
+  el.dataset[spot.place === 'before' ? 'dropBefore' : 'dropAfter'] = '1'
+  const rootRect = root.getBoundingClientRect()
+  const r = el.getBoundingClientRect()
+  placeDropCaret(root, (spot.place === 'before' ? r.left : r.right) - rootRect.left)
 }
 
 function paintButton(el: HTMLButtonElement, item: PinBarItem): void {
@@ -334,6 +341,13 @@ export function renderPinBar(
     gapEl.className = 'pin-gap'
     gapEl.setAttribute('aria-hidden', 'true')
   }
+  let caretEl = root.querySelector<HTMLElement>(':scope > .pin-drop-caret')
+  if (!caretEl) {
+    caretEl = document.createElement('span')
+    caretEl.className = 'pin-drop-caret'
+    caretEl.setAttribute('aria-hidden', 'true')
+    caretEl.hidden = true
+  }
 
   const desired: Node[] = []
   const left: Node[] = []
@@ -348,7 +362,7 @@ export function renderPinBar(
     if (item.align === 'right') right.push(el)
     else left.push(el)
   }
-  desired.push(...left, addBtn, moreBtn, gapEl, ...right)
+  desired.push(...left, addBtn, moreBtn, gapEl, ...right, caretEl)
   syncChildren(root, desired)
   fit(root)
 }

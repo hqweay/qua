@@ -2456,8 +2456,9 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
       height: bar.getBoundingClientRect().height,
       drag: region(bar),
       btnDrag: region(first),
-      // app-region 沿继承走：顶栏整条是拖拽区，入口条里的可点按钮逐个标回 no-drag；
+      // app-region 沿继承走：顶栏整条是拖拽区，入口条整块与其中的可点按钮逐个标回 no-drag；
       // tabs 已下移到中心列（不在拖拽区里）。
+      pinBarDrag: region(document.getElementById('topbar-pins')),
       pinBtns: [...document.querySelectorAll('#topbar-pins .pin-btn')].map(region),
       stripDrag: region(document.getElementById('center-tabs')),
       firstX: first.getBoundingClientRect().x,
@@ -2466,6 +2467,7 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
   assert(dom.platform === win.platform, `壳的平台要同步传到渲染层：${dom.platform} vs ${win.platform}`)
   assert(dom.drag === 'drag', `顶栏整条应可拖窗：${dom.drag}`)
   assert(dom.btnDrag === 'no-drag', '顶栏按钮要标回 no-drag，否则点不动')
+  assert(dom.pinBarDrag === 'no-drag', '入口条整块要标回 no-drag，否则空白带/按钮间隙接不到拖放')
   assert(dom.pinBtns.length > 0 && dom.pinBtns.every((v) => v === 'no-drag'), '入口条按钮要标回 no-drag，否则点不动')
   assert(dom.stripDrag !== 'drag', '中心 tabs 已离开顶栏拖拽区')
   // macOS 的原生红黄绿浮在左上：第一颗按钮必须让开那一块（灯组约 12..64，留到 78）

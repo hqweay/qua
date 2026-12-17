@@ -1190,7 +1190,7 @@ await check('T3f 顶栏组按钮：换图标并落盘；恢复自动读首成员
   return '组图标可手动选择并落盘；恢复自动回到首成员图标'
 })
 
-await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线、按落点插小卡、默认落小卡区、组内叶子可拖出、拖组被拒、搬移落盘；右键「移到左槽」同口径', async () => {
+await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线、按落点插小卡、默认落小卡区、组内叶子可拖出、拖组被拒、搬移落盘；右键「移到左槽」同口径；槽卡片（含无图标快捷/命令）可拖回顶栏空白与按钮间隙', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(300)
@@ -1239,6 +1239,54 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
         dropPinGone: root.dataset.dropPin !== '1',
         marksGone:
           root.querySelectorAll('[data-drop-before="1"], [data-drop-after="1"], [data-drop-end="1"]').length === 0,
+        hintGone: document.querySelector('.dnd-hint') === null,
+      }
+    }, o)
+
+  /** 真 DnD：槽里的卡片/小卡（CARD_MIME）→ 顶栏入口条空白/按钮间隙；返回落点线、提示与对齐 */
+  const dragSlotToBar = (o) =>
+    page.evaluate(({ sourceSel, pointer }) => {
+      const src = document.querySelector(sourceSel)
+      const root = document.getElementById('topbar-pins')
+      if (!src || !root) return { missing: { src: !src, root: !root } }
+      const box = root.getBoundingClientRect()
+      const rectOf = (id) => {
+        const el = root.querySelector(`.pin-btn[data-pin-id="${CSS.escape(id)}"]`)
+        return el ? el.getBoundingClientRect() : null
+      }
+      let x = box.left + box.width / 2
+      if (pointer.kind === 'rightEdge') x = box.right - 12
+      else if (pointer.kind === 'leftEdge') x = box.left + 12
+      else if (pointer.kind === 'between') {
+        const a = rectOf(pointer.a)
+        const b = rectOf(pointer.b)
+        if (a && b) x = (a.right + b.left) / 2
+      }
+      const y = box.top + box.height / 2
+      const dt = new DataTransfer()
+      const ev = (type) =>
+        new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+      src.dispatchEvent(ev('dragstart'))
+      root.dispatchEvent(ev('dragover'))
+      const caret = root.querySelector(':scope > .pin-drop-caret')
+      const mark = {
+        dropEnd: root.dataset.dropEnd ?? '',
+        before: [...root.querySelectorAll('.pin-btn[data-drop-before="1"]')].map((e) => e.dataset.pinId ?? ''),
+        after: [...root.querySelectorAll('.pin-btn[data-drop-after="1"]')].map((e) => e.dataset.pinId ?? ''),
+        caretShown: Boolean(caret && !caret.hidden),
+        caretX: caret ? caret.getBoundingClientRect().left : -1,
+        hint: document.querySelector('.dnd-hint')?.textContent ?? '',
+      }
+      root.dispatchEvent(ev('drop'))
+      src.dispatchEvent(ev('dragend'))
+      return {
+        mark,
+        rootLeft: box.left,
+        rootRight: box.right,
+        cleared:
+          root.dataset.dropEnd === undefined &&
+          root.querySelectorAll('.pin-btn[data-drop-before="1"], .pin-btn[data-drop-after="1"]').length === 0 &&
+          (!caret || caret.hidden),
         hintGone: document.querySelector('.dnd-hint') === null,
       }
     }, o)
@@ -1365,8 +1413,103 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
     `搬走的入口刷新后不得回到顶栏：${JSON.stringify({ topbar: persisted.topbar, trayId })}`,
   )
 
+  // ⑤ 拖回顶栏：右槽无显式图标的快捷卡 → 顶栏右段空白（无图标/无按钮）；左槽命令卡 → 顶栏按钮间隙
+  const rightEmpty = await page.evaluate(
+    () => document.querySelectorAll('#topbar-pins .pin-btn[data-align="right"]').length === 0,
+  )
+  assert(rightEmpty, '前置：拖回前顶栏右段空着（没有图标/按钮）')
+  const plainId = await page.evaluate(() => {
+    const b = window.__qua.allBlocks().find((x) => !x.props?._icon && !x.roles.includes('journal'))
+    return b?.id ?? ''
+  })
+  assert(plainId !== '', '前置：库里应有一块没有显式图标的块（快捷卡不靠图标）')
+  await page.evaluate((id) => window.__qua.invoke('core.dock/add-shortcut', { blockId: id, side: 'right' }), plainId)
+  await page.waitForTimeout(250)
+  const shKey = `shortcut:${plainId}`
+  const rightWithShortcut = await dockKeys('right')
+  assert(
+    rightWithShortcut.includes(shKey) && rightWithShortcut.includes('cmd:core.search/open'),
+    `前置：右槽应有命令卡与无显式图标快捷卡：${JSON.stringify(rightWithShortcut)}`,
+  )
+
+  const backToRight = await dragSlotToBar({
+    sourceSel: `#dock-right-stack > .dock-tile[data-card-id="${shKey}"]`,
+    pointer: { kind: 'rightEdge' },
+  })
+  assert(!backToRight.missing, `槽卡片与顶栏落点都要在：${JSON.stringify(backToRight)}`)
+  assert(
+    backToRight.mark.dropEnd === 'right' && backToRight.mark.hint.includes('顶栏'),
+    `顶栏右段空时悬停应给右段落点与提示：${JSON.stringify(backToRight.mark)}`,
+  )
+  assert(
+    backToRight.mark.caretShown && Math.abs(backToRight.mark.caretX - (backToRight.rootRight - 2)) <= 1,
+    `空段落点线应贴入口条右缘（不裁掉、不错位）：${JSON.stringify({ mark: backToRight.mark, rootRight: backToRight.rootRight })}`,
+  )
+  assert(backToRight.cleared && backToRight.hintGone, `拖回松手后落点线/提示都要收：${JSON.stringify(backToRight)}`)
+  const afterRightBack = await page.evaluate((key) => {
+    const btn = [...document.querySelectorAll('#topbar-pins .pin-btn')].find((b) => b.dataset.pinId === key)
+    return { align: btn?.dataset.align ?? '', kind: btn?.dataset.kind ?? '', count: document.querySelectorAll(`#topbar-pins .pin-btn[data-pin-id="${CSS.escape(key)}"]`).length }
+  }, shKey)
+  assert(
+    afterRightBack.count === 1 && afterRightBack.align === 'right' && afterRightBack.kind === 'shortcut',
+    `无显式图标的快捷卡应原样回到顶栏右段（保留 shortcut 类型、不重复）：${JSON.stringify(afterRightBack)}`,
+  )
+  const rightAfterBack = await dockKeys('right')
+  assert(
+    !rightAfterBack.includes(shKey) && rightAfterBack.includes('cmd:core.search/open') && rightAfterBack.includes('trash'),
+    `拖回顶栏是移动不是复制：右槽只摘走那一颗：${JSON.stringify(rightAfterBack)}`,
+  )
+
+  const backToGap = await dragSlotToBar({
+    sourceSel: '#dock-left-stack > .dock-tile[data-card-id="cmd:core.settings/open"]',
+    pointer: { kind: 'between', a: 'cmd:core.history/back', b: 'cmd:core.history/forward' },
+  })
+  assert(!backToGap.missing, `左槽命令卡与顶栏按钮间隙都要能命中：${JSON.stringify(backToGap)}`)
+  assert(
+    backToGap.mark.before.includes('cmd:core.history/forward') &&
+      backToGap.mark.dropEnd === '' &&
+      backToGap.mark.caretShown &&
+      backToGap.mark.hint.includes('顶栏'),
+    `指针落在两颗顶栏按钮之间应按 X 落到后一颗之前并亮线：${JSON.stringify(backToGap.mark)}`,
+  )
+  assert(backToGap.cleared && backToGap.hintGone, `按钮间隙松手后落点线/提示都要收：${JSON.stringify(backToGap)}`)
+  const desktopAfterBack = await page.evaluate(() => {
+    const pins = [...document.querySelectorAll('#topbar-pins .pin-btn')]
+    const settings = pins.find((b) => b.dataset.pinId === 'cmd:core.settings/open')
+    return {
+      left: pins.filter((b) => b.dataset.align === 'left').map((b) => b.dataset.pinId ?? ''),
+      settings: settings
+        ? {
+            count: pins.filter((b) => b.dataset.pinId === 'cmd:core.settings/open').length,
+            align: settings.dataset.align ?? '',
+            kind: settings.dataset.kind ?? '',
+          }
+        : null,
+    }
+  })
+  assert(
+    desktopAfterBack.settings?.count === 1 &&
+      desktopAfterBack.settings.align === 'left' &&
+      desktopAfterBack.settings.kind === 'cmd',
+    `命令卡应原样回到顶栏左段（保留 cmd 类型、不重复）：${JSON.stringify(desktopAfterBack)}`,
+  )
+  assert(
+    desktopAfterBack.left.indexOf('cmd:core.settings/open') ===
+      desktopAfterBack.left.indexOf('cmd:core.history/back') + 1 &&
+      desktopAfterBack.left.indexOf('cmd:core.history/forward') ===
+        desktopAfterBack.left.indexOf('cmd:core.settings/open') + 1,
+    `按钮间隙落点应插在「前进」之前：${JSON.stringify(desktopAfterBack.left)}`,
+  )
+  const leftAfterBack = await dockKeys('left')
+  assert(
+    !leftAfterBack.includes('cmd:core.settings/open') &&
+      leftAfterBack.includes('cmd:core.journal/today') &&
+      leftAfterBack.includes('cmd:core.journal/prev'),
+    `拖回顶栏应从左槽摘走该卡且不丢其它卡：${JSON.stringify(leftAfterBack)}`,
+  )
+
   await ctx.close()
-  return `顶栏设置按落点插到左槽上一天之前；组被拒、组内叶子拖出到右槽小卡区且空组消失；右键移到左槽追在小卡区尾；刷新后布局仍在`
+  return `顶栏设置按落点插到左槽上一天之前；组被拒、组内叶子拖出到右槽小卡区且空组消失；右键移到左槽追在小卡区尾；刷新后布局仍在；无图标快捷卡拖回顶栏空右段、命令卡从按钮间隙拖回顶栏左段均落点对齐且移动不丢数据`
 })
 
 await check('T4 格式随打字继承：粗体末尾接着敲的字仍是粗体、素段末尾敲的字不带格式', async () => {
