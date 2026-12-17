@@ -103,6 +103,7 @@ export function isRefDrag(): boolean {
 /** 卡片拖源：移动窗口/排序。载荷只有卡片实例 id，与块载荷分开 */
 export function setDragCard(dt: DataTransfer | null, id: string): void {
   draggingCard = id
+  syncTopbarDropRegion()
   if (!dt) return
   dt.setData(CARD_MIME, id)
   dt.setData(TEXT_MIME, id)
@@ -111,10 +112,22 @@ export function setDragCard(dt: DataTransfer | null, id: string): void {
 
 export function setDragPin(dt: DataTransfer | null, id: string): void {
   draggingPin = id
+  syncTopbarDropRegion()
   if (!dt) return
   dt.setData(PIN_MIME, id)
   dt.setData(TEXT_MIME, id)
   dt.effectAllowed = 'move'
+}
+
+/**
+ * 顶栏入口条平时继承 #topbar 的拖窗区；卡片/入口真在拖时临时切 no-drag，
+ * 让 Electron 把整条入口条（含空白带与按钮间隙）的指针事件交给落点。
+ * 状态由 draggingCard/draggingPin 派生，清拖拽时同步撤回，不留永久失效区。
+ */
+function syncTopbarDropRegion(): void {
+  if (typeof document === 'undefined' || !document.body) return
+  if (draggingCard !== null || draggingPin !== null) document.body.dataset.topbarDropActive = '1'
+  else delete document.body.dataset.topbarDropActive
 }
 
 /** 挂载区 tab 拖源：载荷只有 tab 的稳定 id（数组位只表示顺序，id 才是身份） */
@@ -151,11 +164,13 @@ export function clearDragBlock(): void {
 
 export function clearDragCard(): void {
   draggingCard = null
+  syncTopbarDropRegion()
   hideHint()
 }
 
 export function clearDragPin(): void {
   draggingPin = null
+  syncTopbarDropRegion()
   hideHint()
 }
 
@@ -179,6 +194,7 @@ export function clearDrag(): void {
   draggingTag = null
   draggingTagHost = null
   draggingAsRef = false
+  syncTopbarDropRegion()
   hideHint()
 }
 
@@ -446,6 +462,8 @@ if (typeof document !== 'undefined') {
   document.addEventListener('dragend', () => clearDrag())
   // 外部应用拖进来的东西松手后也会冒泡到这里：顺手把提示收掉
   document.addEventListener('drop', () => hideHint(), true)
+  // 拖出窗口后焦点先走：别让 no-drag 状态留在入口条上（正常拖完 dragend 也会清）
+  if (typeof window !== 'undefined') window.addEventListener('blur', () => clearDrag())
 }
 
 /** 拖拽时的目标区域判定：竖直三分（上 1/4 before、下 1/4 after、中间 inside） */
