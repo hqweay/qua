@@ -84,6 +84,14 @@ test('Edge 多格式复制链接：plain+html 单 <a> 文字=URL / text/uri-list
   assert.deepEqual(uriOnly.link, { url: 'https://example.com/a', text: '', autoTitle: true })
 })
 
+test('纯文本恰好整个 URL ⇒ 单链接候选（可自动取标题）；句中 URL 仍走文本粘贴', () => {
+  const bare = clipboardCandidates({ refs: null, text: 'https://Example.com/a' })
+  assert.deepEqual(bare.link, { url: 'https://example.com/a', text: 'https://Example.com/a', autoTitle: true })
+  assert.equal(bare.inline, false)
+  const prose = clipboardCandidates({ refs: null, text: '看 https://example.com/a 这里' })
+  assert.equal(prose.link, undefined)
+})
+
 test('复制链接带作者文字：link 候选保留文字且不自动取标题；结构化 HTML 仍优先', () => {
   const custom = clipboardCandidates({
     refs: null,

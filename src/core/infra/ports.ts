@@ -467,8 +467,8 @@ export interface App {
    */
   fetchLinkTitle(runId: string): boolean
   /**
-   * **粘贴纯文本 URL 后自动取网页标题**（静默版）：与 `fetchLinkTitle` 共用目标校验与
-   * `set-link` 写回；失败/非桌面宿主静默保留原样 URL，不弹错、不阻塞粘贴。
+   * **粘贴链接后自动取网页标题**（受设备偏好开关控制）：与 `fetchLinkTitle` 共用目标校验、
+   * 提示与 `set-link` 写回；只在桌面宿主且开关打开时发起，网页版或关闭时直接返回 false。
    */
   autoFetchLinkTitle(runId: string): boolean
   /**

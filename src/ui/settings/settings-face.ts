@@ -47,6 +47,8 @@ interface SettingsPrefs {
   propsDensity: 'summary' | 'list'
   /** 新导入静态图片压成 AVIF（设备态） */
   imageAvif: boolean
+  /** 粘贴链接时自动获取网页标题（设备态） */
+  linkTitleOnPaste: boolean
   keys: Record<string, string | null>
   /** 自动化投影的键位覆盖（库态）；按行的派生归属读写 */
   libraryKeys: Record<string, string | null>
@@ -106,6 +108,8 @@ export interface SettingsFaceDeps {
   patchUpdatesAuto: (auto: boolean) => void
   /** 写「新导入静态图片压成 AVIF」（设备态；装配层落盘，下次导入生效） */
   patchImageAvif: (on: boolean) => void
+  /** 写「粘贴链接时自动获取网页标题」（设备态；装配层落盘，下次粘贴生效） */
+  patchLinkTitleOnPaste: (on: boolean) => void
   /** 关于页显示了一个没看过的版本：清掉顶栏红点（设备态） */
   markUpdateSeen?: (version: string) => void
   /** 命令面（主题直选走既有命令） */
@@ -336,6 +340,7 @@ export class SettingsFace {
           this.sectionJournalDate(),
           this.sectionPropsLine(),
           this.sectionImageAvif(),
+          this.sectionLinkTitle(),
         )
         return
       case 'keys':
@@ -663,6 +668,38 @@ export class SettingsFace {
     const hint = document.createElement('p')
     hint.className = 'settings-hint'
     hint.textContent = t('ui.settings.imageAvifHint')
+    sec.append(title, row, hint)
+    return sec
+  }
+
+  /* ---------------------------------------------------------- 链接粘贴 */
+
+  /**
+   * **粘贴链接自动取标题**（设备态开关）：默认关——会发起网络请求并改写显示文字。
+   * 只对「剪贴板本身是一枚链接」生效；正文里的 URL 沿用原有粘贴逻辑。
+   */
+  private sectionLinkTitle(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec'
+    sec.dataset.settings = 'link-title'
+    const title = document.createElement('h2')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.settings.linkTitle')
+    const row = document.createElement('label')
+    row.className = 'settings-toggle'
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.dataset.settingsLinkTitle = ''
+    box.checked = this.deps.prefs().linkTitleOnPaste
+    box.addEventListener('change', () => {
+      this.deps.patchLinkTitleOnPaste(box.checked)
+    })
+    const text = document.createElement('span')
+    text.textContent = t('ui.settings.linkTitleToggle')
+    row.append(box, text)
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.settings.linkTitleHint')
     sec.append(title, row, hint)
     return sec
   }

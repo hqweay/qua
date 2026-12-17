@@ -44,6 +44,11 @@ export function clipboardLinkCandidate(input: { text: string; html?: string; uri
     if (hit) return hit
   }
   const urls = input.uriList ? uriListUrls(input.uriList) : []
+  if (urls.length === 0 && !input.uriList && !input.html) {
+    const plain = input.text.trim()
+    const chk = checkExternalUrl(plain)
+    return chk.ok ? pasteLinkCandidateOf(chk.url, plain) : null
+  }
   if (urls.length !== 1) return null
   const url = urls[0]!
   const plain = input.text.trim()

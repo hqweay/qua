@@ -58,7 +58,6 @@ import type { ClipboardRefs } from './clipboard-flavor.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 import { linkRunOf } from './insert-ops.ts'
 import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
-import { pastedUrlLinkIds } from './paste-link-title.ts'
 import { copySourceIdOf, outlineRootsOf } from './copy-text.ts'
 import type { BlockEditor } from './editor.ts'
 
@@ -101,8 +100,7 @@ export class ClipboardOps {
     if (bare) {
       const anchor = cut ? plainText(sliceRuns(loc.block.content, at, cutTo)).trim() : ''
       const inserted = linkRunOf(bare, anchor)
-      const autoTitleIds = pastedUrlLinkIds([inserted], 'plain')
-      this.commitLinkReplace(loc, at, cutTo, inserted, autoTitleIds)
+      this.commitLinkReplace(loc, at, cutTo, inserted, anchor === '' ? inserted.id : null)
       return
     }
     const lines = text.split('\n')
@@ -110,13 +108,7 @@ export class ClipboardOps {
      *  不能拿原始文本长度——`((id))` 记号进来会变成一枚 1 格宽的引用原子。
      *  行内升级档（默认粘贴的行内强信号）逐行走行内解析；块形行（标题／列表行首）
      *  在 `inlineRunsForLine` 里退回字面，记号不被吞。 */
-    const autoTitleIds: string[] = []
-    const lineRuns = (l: string): InlineRun[] => {
-      if (opts?.inlineMarkdown) return this.inlineRunsForLine(l)
-      const runs = this.runsWithRefs(l)
-      autoTitleIds.push(...pastedUrlLinkIds(runs, 'plain'))
-      return runs
-    }
+    const lineRuns = (l: string): InlineRun[] => (opts?.inlineMarkdown ? this.inlineRunsForLine(l) : this.runsWithRefs(l))
     const firstLine = lineRuns(lines[0]!)
     // 空行只是分隔、不落块（与 Markdown／结构化 HTML 同口径）：空块是能编辑的行不是间距。
     // 首行例外仍拼接进光标块；其余行全空时退回单行拼接（不拆块、不留空块）。
@@ -134,7 +126,7 @@ export class ClipboardOps {
         const first = joinRuns(head, firstLine)
         const created: Block[] = []
         for (const l of rest) {
-          const c = mkBlock(lineRuns(l))
+          const c = opts?.inlineMarkdown ? mkBlock(lineRuns(l)) : mkBlock(l)
           applyDefaultStyle(c, { op: 'paste', current: loc.block, document: this.ed.presentation === 'document' })
           created.push(c)
         }
@@ -161,7 +153,6 @@ export class ClipboardOps {
     this.ed.renderAll()
     this.ed.placeCaret(id, at + plainLen(firstLine))
     this.ed.emitChange('text')
-    this.notifyUrlLinks(autoTitleIds)
   }
 
   /** 剪贴板本身是一枚链接（浏览器复制链接的多格式味）：落成 link 原子，地址显示才取标题。 */
@@ -176,12 +167,12 @@ export class ClipboardOps {
     const cutTo = target.cut ? Math.max(target.cut.from, target.cut.to) : target.offset
     const anchor = target.cut ? plainText(sliceRuns(loc.block.content, at, cutTo)).trim() : ''
     const inserted = linkRunOf(link.url, anchor !== '' ? anchor : link.text)
-    const autoTitleIds = anchor === '' && link.autoTitle ? pastedUrlLinkIds([inserted], 'plain') : []
-    this.commitLinkReplace(loc, at, cutTo, inserted, autoTitleIds)
+    const autoTitleRunId = anchor === '' && link.autoTitle ? inserted.id : null
+    this.commitLinkReplace(loc, at, cutTo, inserted, autoTitleRunId)
   }
 
   /** 把一枚 link 原子写进光标所在行（选区替换同档），一笔撤销；光标落在原子后，按需通知取标题。 */
-  private commitLinkReplace(loc: Located, at: number, cutTo: number, inserted: InlineRun, autoTitleIds: readonly string[]): void {
+  private commitLinkReplace(loc: Located, at: number, cutTo: number, inserted: InlineRun, autoTitleRunId: string | null): void {
     const next = spliceRuns(loc.block.content, at, cutTo, [inserted])
     this.ed.beginUndoEntry()
     try {
@@ -197,7 +188,7 @@ export class ClipboardOps {
     this.ed.renderAll()
     this.ed.placeCaret(loc.block.id, at + plainLen([inserted]))
     this.ed.emitChange('text')
-    this.notifyUrlLinks(autoTitleIds)
+    if (autoTitleRunId) this.ed.events.onPastedLinkTitle?.(autoTitleRunId)
   }
 
   /**
@@ -383,11 +374,6 @@ export class ClipboardOps {
     return out
   }
 
-  /** 纯文本粘贴生成的 URL 链接：装配层据此静默异步取网页标题，失败保留原 URL。 */
-  private notifyUrlLinks(runIds: readonly string[]): void {
-    if (runIds.length > 0) this.ed.events.onPastedUrlLinks?.(runIds)
-  }
-
   /** 正文里的 `((id))` 记号解析成引用 run；URL 扫描交给 `runsWithUrls`，不在同一处重写判据。 */
   private runsWithRefs(text: string, marks?: Marks): InlineRun[] {
     const tokens = refTokensIn(text)
@@ -523,9 +509,9 @@ export class ClipboardOps {
     }
     if (cand.link) {
       const run = linkRunOf(cand.link.url, cand.link.text)
-      const autoTitleIds = cand.link.autoTitle ? pastedUrlLinkIds([run], 'plain') : []
+      const autoTitleRunId = cand.link.autoTitle ? run.id : null
       const r = this.insertBlocksAfter(lastId, [mkBlock([run])])
-      if (r === 'pasted') this.notifyUrlLinks(autoTitleIds)
+      if (r === 'pasted' && autoTitleRunId) this.ed.events.onPastedLinkTitle?.(autoTitleRunId)
       return r
     }
     const structured = cand.structured ?? cand.markdown ?? cand.grid
@@ -539,15 +525,7 @@ export class ClipboardOps {
     if (cand.inline) {
       return this.insertBlocksAfter(lastId, contentLines.map((l) => mkBlock(this.inlineRunsForLine(l))))
     }
-    const autoTitleIds: string[] = []
-    const blocks = contentLines.map((l) => {
-      const runs = this.runsForPaste(l)
-      autoTitleIds.push(...pastedUrlLinkIds(runs, 'plain'))
-      return mkBlock(runs)
-    })
-    const result = this.insertBlocksAfter(lastId, blocks)
-    if (result === 'pasted') this.notifyUrlLinks(autoTitleIds)
-    return result
+    return this.insertBlocksAfter(lastId, contentLines.map((l) => mkBlock(this.runsForPaste(l))))
   }
 
   /** 新块插到 `afterId` 后面（同级位；日记根的兄弟位按整片森林算，不是本视图的 roots） */

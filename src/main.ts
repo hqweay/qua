@@ -1920,6 +1920,11 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     prefs().imageAvif = on
     scheduleDeviceSave()
   },
+  patchLinkTitleOnPaste: (on) => {
+    if (prefs().linkTitleOnPaste === on) return
+    prefs().linkTitleOnPaste = on
+    scheduleDeviceSave()
+  },
   // 老板键（设备态）：先让主进程注册成功再写偏好；失败保留旧键并 toast（不静默）
   patchBossKey: LIBRARY_BRIDGE?.bossKeySet
     ? async (key: string) => {
@@ -5424,7 +5429,8 @@ const app: App = {
    */
   openExternal: (url) => assets.openExternalUrl(url),
   fetchLinkTitle: (runId) => fetchLinkTitleRun(runId),
-  autoFetchLinkTitle: (runId) => fetchLinkTitleRun(runId, { silent: true }),
+  autoFetchLinkTitle: (runId) =>
+    prefs().linkTitleOnPaste && LIBRARY_BRIDGE?.fetchLinkTitle ? fetchLinkTitleRun(runId) : false,
 
   addBlockRole: (blockId, role) => addBlockRole(blockId, role),
   removeBlockRole: (blockId, role) => removeBlockRole(blockId, role),

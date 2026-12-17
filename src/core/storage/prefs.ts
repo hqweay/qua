@@ -302,6 +302,14 @@ export interface Prefs {
    */
   imageAvif: boolean
   /**
+   * **粘贴链接时自动获取网页标题**（设备态）：默认关。
+   *
+   * 只对剪贴板本身就是一枚链接（整段 URL 或浏览器复制的链接）生效；开关打开后
+   * 桌面版粘贴完成会在后台取网页 `<title>` 并替换链接显示文字，过程和结果都有提示。
+   * 正文里的 URL 不触发取标题；这是本机行为偏好，不进库、不参与同步。
+   */
+  linkTitleOnPaste: boolean
+  /**
    * **模型配置**（设备态：这一台机器用谁的额度、哪个模型）。
    *
    * 配置里有凭据的影子——钥匙本身住系统钥匙串（按配置 id），不在这份 JSON 里。
@@ -476,6 +484,7 @@ export const DEFAULT_PREFS: Prefs = {
   propsLineMode: {},
   codeNoWrap: {},
   imageAvif: false,
+  linkTitleOnPaste: false,
   ai: EMPTY_AI_PREFS,
   aiRecipes: [],
   bossKey: DEFAULT_BOSS_KEY,
@@ -777,6 +786,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     updatesSeenVersion: typeof p.updatesSeenVersion === 'string' ? p.updatesSeenVersion : '',
     // 布尔偏好只认 true/false：坏值回默认（图片 AVIF 默认关，避免静默做有损改写）
     imageAvif: typeof p.imageAvif === 'boolean' ? p.imageAvif : false,
+    // 布尔偏好只认 true/false：坏值回默认（粘贴链接自动取标题默认关，避免默认联网）
+    linkTitleOnPaste: typeof p.linkTitleOnPaste === 'boolean' ? p.linkTitleOnPaste : false,
     // 块下属性密度只认两档；坏值回默认（「没选过」与「选了摘要」在这里同义：默认就是摘要）
     propsDensity: p.propsDensity === 'list' ? 'list' : 'summary',
     // 单块覆盖：只收两档之一（坏值丢掉 ⇒ 那一块退回跟随默认，不猜）
