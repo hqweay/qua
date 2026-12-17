@@ -68,8 +68,8 @@ interface RowTree {
 
 function buildRowTree(rows: readonly VisibleRow[]): RowTree {
   const n = rows.length
-  const depth = new Array<number>(n)
-  const parent = new Array<number>(n)
+  const depth = Array.from({ length: n }, () => 0)
+  const parent = Array.from({ length: n }, () => -1)
   const stack: number[] = []
   for (let i = 0; i < n; i++) {
     const d = rows[i]!.depth
@@ -78,14 +78,14 @@ function buildRowTree(rows: readonly VisibleRow[]): RowTree {
     parent[i] = d > 0 ? (stack[d - 1] ?? -1) : -1
     stack[d] = i
   }
-  const end = new Array<number>(n).fill(n)
+  const end = Array.from({ length: n }, () => n)
   const st: number[] = []
   for (let i = 0; i < n; i++) {
     while (st.length > 0 && depth[st[st.length - 1]!]! >= depth[i]!) end[st.pop()!] = i
     st.push(i)
   }
-  const selectable = new Array<boolean>(n)
-  const prefix = new Array<number>(n + 1)
+  const selectable = Array.from({ length: n }, () => false)
+  const prefix = Array.from({ length: n + 1 }, () => 0)
   prefix[0] = 0
   const selectableIds: string[] = []
   const indexOf = new Map<string, number>()
