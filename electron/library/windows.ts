@@ -70,6 +70,7 @@ import { readMeta } from './meta.ts'
 import { META_KEYS, libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
 import { t } from '../../src/core/infra/msg.ts'
 import { isCandidatePlan } from '../../src/core/storage/library-reads.ts'
+import { commitReviewed, reviewedReceipt } from './reviewed.ts'
 import { isDerivedPath, isDerivedPlan, type DerivedPlan } from '../../src/core/storage/derived-plans.ts'
 import { S3_FIELDS, type S3Values } from '../../src/core/sync/s3-config.ts'
 
@@ -716,6 +717,16 @@ export class LibraryManager {
      * `replace` 为真 ＝ 整份替换（种子／换库／撤销之后）。**失败必须如实返回**：
      * 假装存上了会让用户以为写进去了。
      */
+    ipcMain.on('qua:storage/reviewed', (e, request, checkOnly) => {
+      const session = sessionOf(e)
+      try {
+        e.returnValue = !session ? { status: 'failed' }
+          : checkOnly ? reviewedReceipt(session, request) : commitReviewed(session, request)
+      } catch {
+        e.returnValue = { status: 'unknown' }
+      }
+    })
+
     ipcMain.handle('qua:storage/save', (e, writes: unknown, opts: unknown) => {
       const s = sessionOf(e)
       if (!s) return { ok: false, error: 'no-library' }

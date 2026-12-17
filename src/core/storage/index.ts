@@ -19,6 +19,8 @@
 import type { Change, CommitBatch, LoadResult, StoragePort } from './port.ts'
 import { createSerialQueue } from './queue.ts'
 import type { Op } from '../kb/types.ts'
+import type { Block } from '../model/model.ts'
+import type { ReviewedResult } from './library-reads.ts'
 import { changesOf } from '../kb/changes.ts'
 import { META_KEYS } from '../identity/library.ts'
 import { parseWorkspace, type ParseResult, type Workspace } from './shape.ts'
@@ -41,6 +43,11 @@ export const WHOLE_LIBRARY_CHANGES: Change[] = [
  */
 export type LoadedWorkspace = ParseResult | { status: 'storage-error'; error: unknown }
 
+export interface ReviewedCommit {
+  staged: ReadonlyMap<string, Block>
+  commit: (batch: CommitBatch) => ReviewedResult
+}
+
 export interface WorkspaceStore {
   readonly kind: string
   load: () => Promise<LoadedWorkspace>
@@ -54,7 +61,7 @@ export interface WorkspaceStore {
   commit: (
     ws: Workspace,
     ops: readonly Op[],
-    opts?: { replace?: boolean; snapshotRoots?: readonly string[]; snapshotAll?: boolean; purged?: readonly string[] },
+    opts?: { replace?: boolean; snapshotRoots?: readonly string[]; snapshotAll?: boolean; purged?: readonly string[]; review?: ReviewedCommit },
   ) => Promise<{ ok: true } | { ok: false; error: unknown }>
   /**
    * **派生行的批量落盘**（流式重建用）：与常规提交共用一条串行队列，但不产 op、
@@ -92,7 +99,7 @@ export interface WorkspaceStoreHooks {
    * **派生关系行写**（层 2）：工作集侧按 op 批算出 `BlockRelation` 的 prune＋upsert，
    * 与行写入同一批（主进程同一个事务）。省略 ＝ 不维护（派生表保持装载侧现状）。
    */
-  relationWrites?: (ops: readonly Op[]) => RowWrite[]
+  relationWrites?: (ops: readonly Op[], staged?: ReadonlyMap<string, Block>) => RowWrite[]
   /**
    * **派生位置行的增量维护**：按 op 批算出 `BlockIndex` 的新行与前缀改写计划，
    * 与内容行同一个事务。**异步**是因为中点要夹在库里的存量段之间（读一次库）。
@@ -131,6 +138,9 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
     commit(ws, ops, opts = {}) {
       const run = async (): Promise<{ ok: true } | { ok: false; error: unknown }> => {
         const replace = opts.replace === true
+        if (opts.review && (replace || port.consumes !== 'rows' || ops.length === 0)) {
+          return { ok: false, error: 'unsupported reviewed write' }
+        }
         const batch: CommitBatch = {
           // 一批 op ＝ 一个事务（写适配器的契约）。零 op 且非整份替换 ⇒ 这批不是事务产的
           // （例如只换了落点），按整类提交是**保守**的如实表达
@@ -158,7 +168,7 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
            * 主进程同一个事务里执行。整份替换不追加——replace 自带清表重建语义。
            */
           if (!replace) {
-            const derived = hooks?.relationWrites?.(ops)
+            const derived = hooks?.relationWrites?.(ops, opts.review?.staged)
             if (derived && derived.length > 0) batch.writes.push(...derived)
           }
 
@@ -212,6 +222,13 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
            */
           if (ops.length > 0) batch.oplog = ops
 
+          if (opts.review) {
+            if (batch.plans?.length) return { ok: false, error: 'unexpected structural change' }
+            const result = opts.review.commit(batch)
+            if (result.status !== 'committed') return { ok: false, error: result }
+            plan?.apply()
+            return { ok: true }
+          }
           const r = await port.commit(batch)
           if (r.ok) {
             plan?.apply()

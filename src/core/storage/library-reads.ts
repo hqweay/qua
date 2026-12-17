@@ -33,6 +33,20 @@ import type { BlockIndexRow } from './derived-rows.ts'
  * 行编码的形状从具名查询这一层走（主进程不该直接摸 `db-rows` 的编码细节）。
  */
 export type { RawLibraryRows }
+
+export interface ReviewedWrite {
+  libraryId: string
+  key: string
+  before: Pick<RawLibraryRows, 'blocks' | 'props' | 'aliases' | 'lists'>
+  writes: unknown[]
+  oplog: { at: number; opJson: string }[]
+  snapshotRoots: string[]
+}
+
+export type ReviewedResult =
+  | { status: 'committed'; key: string }
+  | { status: 'conflict'; ids: string[] }
+  | { status: 'failed' | 'unknown' }
 /** 派生位置行的形状（`BlockIndex` 四列；增量维护的读面按它回话） */
 export type { BlockIndexRow }
 

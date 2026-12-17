@@ -18,10 +18,11 @@ import { _electron } from 'playwright-core'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { join, sep } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ROOT = fileURLToPath(new URL('../', import.meta.url))
+// Windows 下带尾反斜杠的参数会转义 Playwright 添加的结束引号，吞掉后面的测试库路径。
+const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
 const CACHE = join(ROOT, '.cache', 'etest')
 mkdirSync(CACHE, { recursive: true })
 
@@ -2894,6 +2895,106 @@ await check('E24 外链右键「获取标题」：宿主机取 <title> 走 IPC�
     assert(failed.v === 'missing text', `失败不应改显示文字：${JSON.stringify(failed)}`)
     assert(!errors.length, `页面报错：${errors.join(' | ')}`)
     return '成功取回「示例页面标题」且一次撤销复原；404 不改字并提示'
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+await check('E25 AI 选区批改：中文组字不发送，冲突不写，30 块同笔落盘、一次撤销', async () => {
+  const { app, page, errors } = await launch('batch-notes')
+  try {
+    page.setDefaultTimeout(8000)
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('qua:ai/chat')
+      let first = true
+      ipcMain.handle('qua:ai/chat', (_, req) => {
+        const { blocks, candidates } = JSON.parse(req.user)
+        const fields = candidates.fields.map(f => f.id)
+        const rows = blocks.map(({ id, text }) => ({
+          id, match: true, quote: text, values: [
+            { propId: fields[0], value: Number(text.split(' ')[1]), evidence: text },
+            { propId: fields[1], value: '已完成', evidence: '已完成' },
+            { propId: fields[2], value: '远景', evidence: '远景' },
+          ],
+        }))
+        const reply = { ok: true, text: JSON.stringify({ fields, rows, missing: ['<img src=x onerror=alert(1)>'] }) }
+        if (!first) return reply
+        first = false
+        return new Promise(resolve => {
+          ipcMain.once('qua:ai/cancel', (_, run) => {
+            globalThis.cancelledBatch = run === req.runId
+            resolve({ ok: false, reason: 'network' })
+          })
+        })
+      })
+    })
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+    await page.locator('[data-ai-add]').click()
+    await page.locator('[data-ai-field="baseUrl"]').fill('https://model.example.test')
+    await page.locator('[data-ai-field="defaultModel"]').fill('controlled')
+    await page.locator('[data-ai-field="defaultModel"]').blur()
+    await page.keyboard.press('Escape')
+    const sample = await page.evaluate(() => {
+      const q = window.__qua
+      const ed = q.__editor
+      const make = (text, props = {}) => ({
+        id: crypto.randomUUID().replaceAll('-', ''), content: [{ t: 'text', v: text }],
+        props, created: Date.now(), modified: Date.now(), children: [],
+      })
+      const defs = [make('时长', { _kind: 'number', _unit: '秒' }), make('状态', { _kind: 'text' }), make('景别', { _kind: 'text' })]
+      const tag = make('验收镜头', { _lists: ['tag'], _aliases: ['验收镜头'], _fieldDefs: defs.map(d => d.id) })
+      const members = Array.from({ length: 30 }, (_, i) => make('远景 ' + (i + 1) + ' 秒 已完成'))
+      const ids = members.map(b => b.id)
+      const owner = q.snapshot().activeId
+      ed.write(tx => {
+        for (const b of [...defs, tag]) tx.insert(b, null, 0)
+        for (const b of members) tx.insert(b, owner, 0)
+      })
+      ed.renderAll()
+      if (!ed.bsel.selectIds(ids, ids[0]) || ed.bsel.blockSelectionIds().length !== 30) throw new Error('选区未建立')
+      return { ids, tag: tag.id, field: defs[0].id }
+    })
+    await page.locator('.blk[data-blocksel="1"] > .tx').first().dispatchEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: 240, clientY: 160,
+    })
+    const menu = page.locator('.layer .layer-item')
+    assert((await menu.allTextContents()).some(s => s.includes('AI')), JSON.stringify(await menu.allTextContents()))
+    await menu.filter({ hasText: 'AI' }).first().click()
+    await page.locator('.layer .layer-item').filter({ hasText: '一句话批改选区' }).click()
+    const card = page.locator('.ai-batch')
+    await card.getByText('已选 30 个源块', { exact: false }).waitFor()
+    const input = card.locator('textarea')
+    await input.fill('挂 #验收镜头，补时长、状态和景别')
+    await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+    assert(await input.isVisible(), '组字回车不能发出请求')
+    await input.press('Enter')
+    await card.getByRole('button', { name: '停止生成' }).click()
+    assert(await input.inputValue() === '挂 #验收镜头，补时长、状态和景别', '停止应保留原问题')
+    await input.press('Enter')
+    const apply = card.locator('[data-batch-apply]')
+    await apply.waitFor()
+    assert(await app.evaluate(() => globalThis.cancelledBatch === true), '停止必须匹配正在生成的请求')
+    assert(await card.locator('img').count() === 0, '模型文本不应解析成 HTML')
+    await page.evaluate(({ ids, field }) => window.__qua.__editor.write(tx => tx.setProp(ids[0], field, 0)), sample)
+    await apply.evaluate(b => { b.click(); b.click() })
+    await page.locator('.ai-batch[data-state="conflict"]').waitFor()
+    const read = () => page.evaluate(async ids => (await window.qua.blocks(ids)).rows.props, sample.ids)
+    assert(!(await read()).some(p => p.name === '_tags'), '冲突后不应落下标签')
+    await apply.click()
+    await page.locator('.ai-batch[data-state="review"]').waitFor()
+    await apply.focus()
+    await page.keyboard.press('Enter')
+    await page.locator('.ai-batch[data-state="result"]').waitFor()
+    const saved = await read()
+    assert(saved.length === 120, '字段和标签没有完整落盘 ' + saved.length + ' ' + await card.innerText())
+    assert(saved.filter(p => p.name === '_tags' && JSON.parse(p.value) === sample.tag).length === 30, '标签数不符')
+    assert(saved.find(p => p.block === sample.ids[0] && p.name === sample.field)?.value === '0', '抢先手填的 0 应保留')
+    await card.getByRole('button', { name: '撤销', exact: true }).click()
+    await card.getByText('已撤销本批修改').waitFor()
+    const after = await read()
+    assert(after.length === 1 && after[0].value === '0', '一次撤销必须只保留手填值')
+    assert(!errors.length, errors.join(' | '))
+    return '受控模型，30 块 × 3 字段，保留手填 0，撤销后查库只剩原值'
   } finally {
     await app.close().catch(() => {})
   }

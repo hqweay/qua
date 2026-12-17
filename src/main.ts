@@ -62,6 +62,7 @@ import { createAutomationEngine } from './core/automation/engine.ts'
 import type { TxRun } from './app/commands/types.ts'
 import { choiceUsageIds, prepareChoiceUsage, type LibraryDependents } from './app/choice-usage.ts'
 import { setupPersistence } from './app/wiring/persistence.ts'
+import { batchEntry } from './app/wiring/ai-batch.ts'
 import { structuralOf } from './core/kb/changes.ts'
 import { setupAssets } from './app/wiring/assets.ts'
 import { setupBlockProps } from './app/wiring/block-props.ts'
@@ -328,7 +329,7 @@ const store = createWorkspaceStore(
   {
     // 派生关系行（层 2 第一片）：与行写入同一批。workset 在启动段才建——闭包现取，
     // commit 只发生在装载之后
-    relationWrites: (ops) => workset?.relationWritesFor(ops) ?? [],
+    relationWrites: (ops, staged) => workset?.relationWritesFor(ops, staged) ?? [],
     // 派生位置行（root/path/hidden）：同一批、同一事务。它要读库里的存量段（中点/后继），
     // 所以是异步的——读在 store 的串行队列里，看到的是上一批已落盘的状态。
     // 没有读面的宿主（web 单库）整条不接。
@@ -447,6 +448,7 @@ let worksetBoot: Extract<WorksetBootResult, { status: 'ok' }> | null = null
  * 库可以拷给别人，机器不会。装载时读一次，之后用缓存。
  */
 let syncDeviceId = 'unknown-device'
+let desktopLibraryId = ''
 /**
  * **这个库正在等一份快照恢复**（fork 出来的副本）。
  *
@@ -461,7 +463,7 @@ let boot: LoadedWorkspace
   const info =
     libraryClient && LIBRARY_BRIDGE
       ? ((await LIBRARY_BRIDGE.libraryInfo().catch(() => null)) as
-          | { status?: string; hasContent?: boolean; deviceId?: string; restorePending?: string | null }
+          | { status?: string; id?: string; hasContent?: boolean; deviceId?: string; restorePending?: string | null }
           | null)
       : null
   /**
@@ -471,6 +473,7 @@ let boot: LoadedWorkspace
    * 空工作区照常走下面的「物化今天」——那是可写的落点，不是演示数据。
    */
   restoreAtBoot = typeof info?.restorePending === 'string' && info.restorePending !== ''
+  desktopLibraryId = info?.id ?? ''
   /**
    * **设备 id 从库信息里取**（HLC 的 tie-break 要用它）。
    *
@@ -2097,9 +2100,11 @@ type AiChatResult = { ok?: boolean; text?: string; reason?: string } | null
 function makeAiChat(
   aiChat: AiChatFn,
   target: NonNullable<ReturnType<typeof resolveAiTarget>>,
+  runId?: string,
 ): (system: string, user: string, json: boolean) => Promise<AiChatResult> {
   return async (system, user, json) => {
     const raw: unknown = await aiChat({
+      ...(runId ? { runId } : {}),
       configId: target.config.id,
       baseUrl: target.config.baseUrl,
       model: target.model,
@@ -3570,6 +3575,7 @@ const {
   showSelectionRefPicker,
   toggleColorAxis,
 } = setupRetrieval({
+  batchAvailable: !!LIBRARY_BRIDGE?.saveReviewed && !!desktopLibraryId && !bootState.readOnly,
   ws,
   kb,
   layers,
@@ -4724,6 +4730,23 @@ const fetchLinkTitleRun = createLinkTitleFetcher({
 })
 
 const app: App = {
+  openAiBatch: batchEntry({
+    blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
+    send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
+    target: () => resolveAiTarget(prefs().ai, 'builtin/organize'),
+    ask: (target, system, user, runId) => makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(system, user, true),
+    cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
+    failure: aiReasonText, warn: message => app.toast(message, 'warn'),
+    configure: () => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'ai' }),
+    locate: id => app.openBlock(id, 'center'), focus: () => ed.focusSelf({ preventScroll: true }),
+    selection: () => ed.sel, undo: () => ed.undoStep(),
+    repaint: ids => {
+      ids.forEach(id => repaintBlock(id))
+      repaintRollupDependents(ids)
+      scheduleDrawer()
+      scheduleBadge()
+    },
+  }),
   get ed() {
     return ed
   },

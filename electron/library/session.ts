@@ -416,6 +416,7 @@ export function saveContent(
   session: RepoSession,
   writes: readonly RowWrite[],
   opts: {
+    beforeWrite?: () => void
     replace?: boolean
     oplog?: readonly { at: number; opJson: string }[]
     derived?: boolean
@@ -437,6 +438,7 @@ export function saveContent(
   const changed = opts.replace
     ? replaceContentRows(session.db, writes, { deviceId: session.deviceId, oplog: opts.oplog })
     : applyRowWrites(session.db, writes, {
+        beforeWrite: opts.beforeWrite,
         deviceId: session.deviceId,
         oplog: opts.oplog,
         plans: opts.plans,

@@ -194,8 +194,8 @@ export class Workset {
   }
 
   /** 这次 op 批的派生关系行写（只重铺祖先链完整的源块，见 `relationWritesOf`） */
-  relationWritesFor(ops: readonly Op[]): RowWrite[] {
-    return relationWritesOf(this.store, this.completeAfter(ops), ops)
+  relationWritesFor(ops: readonly Op[], staged?: ReadonlyMap<string, Block>): RowWrite[] {
+    return relationWritesOf(this.store, this.completeAfter(ops), ops, staged)
   }
 
   /**
@@ -484,7 +484,7 @@ function subtreeIdsOf(root: Block | undefined, id: string): { all: string[]; vis
   return { all, visible }
 }
 
-export function relationWritesOf(store: BlockStore, complete: ReadonlySet<string>, ops: readonly Op[]): RowWrite[] {
+export function relationWritesOf(store: BlockStore, complete: ReadonlySet<string>, ops: readonly Op[], staged?: ReadonlyMap<string, Block>): RowWrite[] {
   const index = store.index
   const prune = new Set<string>()
   const upsert = new Set<string>()
@@ -523,7 +523,7 @@ export function relationWritesOf(store: BlockStore, complete: ReadonlySet<string
   const relations: BlockRelationRow[] = []
   const dateRefs: BlockDateRefRow[] = []
   for (const id of sources) {
-    const b = index.blocks.get(id)
+    const b = staged?.get(id) ?? index.blocks.get(id)
     if (!b) continue
     for (const r of journalDateRefsOfBlock(b)) dateRefs.push({ from_id: r.from, date: r.date })
     // from_root：沿父链走到顶层（祖先链完整的块，链上每一块都在内存里）

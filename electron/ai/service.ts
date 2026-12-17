@@ -104,15 +104,16 @@ export async function probe(
 }
 
 /** 一次对话：发一段文字，收一段文字 */
-export async function chat(deps: AiDeps, req: AiCall): Promise<AiChatResult> {
+export async function chat(deps: AiDeps, req: AiCall, signal?: AbortSignal): Promise<AiChatResult> {
   const key = readAiSecret(deps, req.configId)
   if (key === null) return { ok: false, reason: 'no-key' }
   const { configId: _configId, ...body } = req
+  const timeout = AbortSignal.timeout(CHAT_TIMEOUT_MS)
   const r = await requestJson(chatCompletionsUrl(req.baseUrl), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
     body: JSON.stringify(buildChatBody(body)),
-    signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   }, deps.http)
   if (!r.ok) return { ok: false, reason: r.reason, ...(r.detail !== undefined ? { detail: r.detail } : {}) }
   if (r.status !== 200) {
