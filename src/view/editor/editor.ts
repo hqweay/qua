@@ -4656,6 +4656,7 @@ export class BlockEditor {
       emitTrigger: (id) => this.triggers.emitTrigger(id),
       dropTrigger: (id) => this.triggers.dropTrigger(id),
       insertPlainText: (id, _off, text, cut, inlineMarkdown) => this.clip.pasteAt(id, _off, text, cut, inlineMarkdown ? { inlineMarkdown: true } : undefined),
+      pasteLinkAt: (target, link) => this.clip.pasteLinkAt(target, link),
       pasteRefsAt: (target, refs) => this.clip.pasteRefsAt(target, refs),
       pasteIntoSelection: (refs, text, html, opts) => this.clip.pasteIntoSelection(refs, text, html, opts),
       pasteParsedBlocks: (blocks, unsupported, targetId) => this.clip.pasteParsed(blocks, unsupported, { targetId }).applied,

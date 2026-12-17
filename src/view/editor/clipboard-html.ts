@@ -7,6 +7,7 @@
  */
 import type { ParsedBlock, ParsedInline } from '../../core/markdown/parse.ts'
 import { tableBlockOf } from '../../core/markdown/grid.ts'
+import { checkExternalUrl } from '../../core/relations/link.ts'
 import type { Marks } from '../../core/model/runs.ts'
 
 export interface HtmlPasteParse {
@@ -436,13 +437,28 @@ function convert(
   }
 }
 
+/** 浏览器经 CF_HTML 读回的头部（Version/StartHTML/…）不是页面内容，只取片段或头部之后的部分。 */
+function htmlFragmentOf(html: string): string {
+  const start = html.indexOf('<!--StartFragment-->')
+  if (start >= 0) {
+    const end = html.indexOf('<!--EndFragment-->', start)
+    if (end > start) return html.slice(start + '<!--StartFragment-->'.length, end)
+  }
+  if (/^\s*(?:Version|StartHTML):/.test(html)) {
+    const first = html.search(/<[a-z!/]/i)
+    if (first > 0) return html.slice(first)
+  }
+  return html
+}
+
 /**
  * Returns null when the clipboard HTML carries no self-declared block structure.
  * Callers then keep the existing plain-text path instead of guessing intent.
  */
 export function parseStructuredHtml(html: string): HtmlPasteParse | null {
-  if (!/<[a-z]/i.test(html)) return null
-  const nodes = parseNodes(html)
+  const fragment = htmlFragmentOf(html)
+  if (!/<[a-z]/i.test(fragment)) return null
+  const nodes = parseNodes(fragment)
   if (!hasStructure(nodes)) return null
   const blocks: ParsedBlock[] = []
   const unsupported: string[] = []
@@ -452,4 +468,46 @@ export function parseStructuredHtml(html: string): HtmlPasteParse | null {
   convert(nodes, blocks, [], note)
   if (blocks.length === 0) return null
   return { blocks, unsupported }
+}
+
+export interface HtmlSingleAnchor {
+  url: string
+  text: string
+}
+
+/**
+ * 剪贴板 HTML 只承载一枚外链（含空壳 html/body/meta 包装）时取出它：
+ * 浏览器复制链接的导出形态；带其它正文或结构时返回 null，仍走既有路由。
+ */
+export function parseSingleAnchorHtml(html: string): HtmlSingleAnchor | null {
+  const fragment = htmlFragmentOf(html)
+  if (!/<a[\s>]/i.test(fragment)) return null
+  const nodes = parseNodes(fragment)
+  const anchors: HtmlNode[] = []
+  let other = false
+  const walk = (list: readonly HtmlChild[]): void => {
+    for (const node of list) {
+      if (typeof node === 'string') {
+        if (node.trim() !== '') other = true
+        continue
+      }
+      const tag = node.tag
+      if (tag === 'head' || tag === 'meta' || tag === 'title' || tag === 'link' || tag === 'style' || tag === 'script') continue
+      if (tag === 'html' || tag === 'body' || tag === 'div' || tag === 'p' || tag === 'span') {
+        walk(node.kids)
+        continue
+      }
+      if (tag === 'a') {
+        anchors.push(node)
+        continue
+      }
+      other = true
+    }
+  }
+  walk(nodes)
+  if (other || anchors.length !== 1) return null
+  const anchor = anchors[0]!
+  const chk = checkExternalUrl(anchor.attrs.href ?? '')
+  if (!chk.ok) return null
+  return { url: chk.url, text: textOfNodes(anchor.kids).trim() }
 }

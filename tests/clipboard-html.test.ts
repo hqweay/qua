@@ -4,7 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseStructuredHtml, type HtmlPasteParse } from '../src/view/editor/clipboard-html.ts'
+import { parseSingleAnchorHtml, parseStructuredHtml, type HtmlPasteParse } from '../src/view/editor/clipboard-html.ts'
 import type { ParsedBlock, ParsedInline } from '../src/core/markdown/parse.ts'
 
 const body = (b: ParsedBlock): string =>
@@ -92,4 +92,25 @@ test('table becomes an activated list-table container; merges keep positions', (
 test('comments, scripts and non-http links do not become content', () => {
   const r = parsed('<ul><li><!-- hidden -->shown<script>wrong()</script><a href="/local">local</a></li></ul>')
   assert.equal(body(r.blocks[0]!), 'shownlocal')
+})
+
+test('parseSingleAnchorHtml：仅一枚 <a>（含 CF_HTML 头与空壳包装）才取出，其它内容/多链接不认', () => {
+  assert.deepEqual(
+    parseSingleAnchorHtml('<meta charset="utf-8"><a href="https://Example.com/a">Example Domain</a>'),
+    { url: 'https://example.com/a', text: 'Example Domain' },
+  )
+  assert.deepEqual(
+    parseSingleAnchorHtml(
+      'Version:0.9\r\nStartHTML:0000000105\r\n<html><head><meta charset="utf-8"></head><body><!--StartFragment--><a href="https://example.com/">https://example.com/</a><!--EndFragment--></body></html>',
+    ),
+    { url: 'https://example.com/', text: 'https://example.com/' },
+  )
+  assert.deepEqual(parseSingleAnchorHtml('<p><a href="https://example.com/x"></a></p>'), {
+    url: 'https://example.com/x',
+    text: '',
+  })
+  assert.equal(parseSingleAnchorHtml('see <a href="https://example.com/x">x</a>'), null)
+  assert.equal(parseSingleAnchorHtml('<a href="https://example.com/x">a</a><a href="https://example.com/y">b</a>'), null)
+  assert.equal(parseSingleAnchorHtml('<a href="/local">x</a>'), null)
+  assert.equal(parseSingleAnchorHtml('<ul><li><a href="https://example.com/x">x</a></li></ul>'), null)
 })

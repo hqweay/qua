@@ -431,7 +431,7 @@ export interface App {
    * 读剪贴板的引用味、正文味与 HTML 原文（块选区态的粘贴用：那边没有光标，走命令路径）。
    * 解析链与 paste 事件同序：HTML 注释载荷 → 结构化 HTML →（没有就）纯文本。
    */
-  readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string; html: string; fromMd: boolean }>
+  readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string; html: string; fromMd: boolean; uriList: string }>
   /**
    * 把一份标签引用挂到目标块：一批＝一步撤销；目标已有值不覆盖。
    * `payload` 由 paste 事件／拖拽落点现给；没给就从剪贴板读（批量菜单那条路）。

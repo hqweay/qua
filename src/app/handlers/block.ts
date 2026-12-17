@@ -405,7 +405,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
   /** 块选区态的 ⌘V：没有光标，粘贴的东西作为新块落在选区后面（与 paste 事件同一份编辑器实现） */
   'core.editor/paste-into-selection': (_a, app) => {
-    void app.readFlavors().then(({ refs, text, html, fromMd }) => {
+    void app.readFlavors().then(({ refs, text, html, fromMd, uriList }) => {
       /**
        * 块选区态的 ⌘V 走键位命令，不派 paste 事件 ⇒ 标签载荷必须在这里先分流。
        * 目标就是这批选中的块，不再落新块；其余载荷照旧走块粘贴。
@@ -415,7 +415,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
         app.pasteTag(app.ed.selectionTargetIds(), tag)
         return
       }
-      const r = app.ed.clip.pasteIntoSelection(refs, text, html, fromMd ? { force: 'markdown' } : undefined)
+      const r = app.ed.clip.pasteIntoSelection(refs, text, html, fromMd ? { force: 'markdown', uriList } : { uriList })
       if (r === 'gone') app.toast(t('ui.toast.moveSourceGone'), 'warn')
     })
     return true
