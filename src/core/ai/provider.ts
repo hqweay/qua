@@ -88,7 +88,8 @@ export function readChatText(payload: unknown): string | null {
   if (!payload || typeof payload !== 'object') return null
   const choices = (payload as { choices?: unknown }).choices
   if (!Array.isArray(choices) || choices.length === 0) return null
-  const first = choices[0] as { message?: { content?: unknown } } | undefined
+  const first = choices[0] as { finish_reason?: unknown; message?: { content?: unknown } } | undefined
+  if (first?.finish_reason === 'length' || first?.finish_reason === 'content_filter') return null
   const content = first?.message?.content
   return typeof content === 'string' ? content : null
 }

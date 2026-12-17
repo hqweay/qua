@@ -345,6 +345,7 @@ export const COMMANDS: CommandDecl[] = [
    * 产物是 `AutomationStep[]`，人审后一次执行；确认后的步骤可存成普通自动化规则。
    */
   { name: 'core.ai/apply-steps', title: t('cmd.ai.apply-steps'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { targetIds: { type: 'array' } }, keywords: ['ai', 'steps', 'tag', 'property'], actsOn: 'block' },
+  { name: 'core.ai/batch', title: t('cmd.ai.batch'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { targetIds: { type: 'array' }, blockId: { type: 'string', ref: 'block' } }, hidden: true, actsOn: 'block' },
   { name: 'core.ai/apply-recipe', title: t('cmd.ai.applyRecipe'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['recipeId'], targetIds: { type: 'array' }, recipeId: { type: 'string' }, blockId: { type: 'string', ref: 'block' } }, keywords: ['ai', 'recipe'], hidden: true, actsOn: 'block', tile: { icon: 'lucide:sparkles' } },
   /** 文本配方（如总结）：问一次模型，在审阅面看文本，再复制或插入为子块；只由块菜单动态行调用 */
   { name: 'core.ai/summarize', title: t('cmd.ai.summarize'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['recipeId'], targetIds: { type: 'array' }, recipeId: { type: 'string' }, blockId: { type: 'string', ref: 'block' } }, keywords: ['ai', 'summarize', 'summary'], hidden: true, actsOn: 'block', tile: { icon: 'lucide:sparkles' } },

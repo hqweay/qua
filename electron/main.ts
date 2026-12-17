@@ -1026,7 +1026,11 @@ ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
   })
 })
 
-ipcMain.handle('qua:ai/chat', (_e, req: unknown) => {
+const aiRuns = new Map<string, AbortController>()
+ipcMain.on('qua:ai/cancel', (e, id: unknown) => {
+  if (typeof id === 'string') aiRuns.get(e.sender.id + '/' + id)?.abort()
+})
+ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
   if (
     !r ||
@@ -1037,6 +1041,14 @@ ipcMain.handle('qua:ai/chat', (_e, req: unknown) => {
   ) {
     return { ok: false, reason: 'bad-args' }
   }
+  const key = typeof r.runId === 'string' ? e.sender.id + '/' + r.runId : null
+  if (key && aiRuns.has(key)) return { ok: false, reason: 'bad-args' }
+  const controller = new AbortController()
+  const stop = () => controller.abort()
+  if (key) {
+    aiRuns.set(key, controller)
+    e.sender.once('destroyed', stop)
+  }
   return aiChat(aiDeps, {
     configId: r.configId,
     baseUrl: r.baseUrl,
@@ -1045,6 +1057,11 @@ ipcMain.handle('qua:ai/chat', (_e, req: unknown) => {
     ...(typeof r.system === 'string' ? { system: r.system } : {}),
     ...(r.json === true ? { json: true } : {}),
     ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
+  }, controller.signal).finally(() => {
+    if (key) {
+      aiRuns.delete(key)
+      e.sender.removeListener('destroyed', stop)
+    }
   })
 })
 

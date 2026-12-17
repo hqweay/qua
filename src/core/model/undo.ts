@@ -64,6 +64,9 @@ export class UndoStack {
   depth(): number {
     return this.past.length
   }
+  isLatest(capture: UndoCapture): boolean {
+    return this.past.at(-1)?.after === capture.after
+  }
   redoDepth(): number {
     return this.future.length
   }

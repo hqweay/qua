@@ -146,6 +146,10 @@ const qua = {
   apiInfo: (): Promise<unknown> => ipcRenderer.invoke('qua:api/info'),
   apiRotateToken: (): Promise<unknown> => ipcRenderer.invoke('qua:api/rotate'),
 
+  // 索引规划已异步完成。最后的短事务与内存发布之间不能再放行一次编辑。
+  saveReviewed: (request: unknown, checkOnly: boolean): unknown =>
+    ipcRenderer.sendSync('qua:storage/reviewed', request, checkOnly),
+
   /** 落一批行写入（增量或整份替换；编码归渲染层） */
   save: (
     writes: unknown[],
@@ -225,7 +229,9 @@ const qua = {
    */
   aiProbe: (cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/probe', cfg),
+  aiCancel: (runId: string) => ipcRenderer.send('qua:ai/cancel', runId),
   aiChat: (req: {
+    runId?: string
     configId: string
     baseUrl: string
     model: string

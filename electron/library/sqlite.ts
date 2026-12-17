@@ -611,6 +611,7 @@ export function applyRowWrites(
   db: Db,
   writes: readonly RowWrite[],
   opts: {
+    beforeWrite?: () => void
     deviceId?: string
     oplog?: readonly { at: number; opJson: string }[]
     plans?: readonly DerivedPlan[]
@@ -638,6 +639,7 @@ export function applyRowWrites(
   if (writes.length === 0 && plans.length === 0 && purged.length === 0 && ocr.length === 0) return 0
   let changed = 0
   inTransaction(db, () => {
+    opts.beforeWrite?.()
     for (const w of writes) changed += runWrite(db, w)
     changed += applyDerivedPlans(db, plans)
     /**
