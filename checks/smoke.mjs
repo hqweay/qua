@@ -36009,6 +36009,14 @@ await check('T282 页签：同一块不重复打开；放得下就平铺、放�
     label: r.querySelector('.layer-label')?.textContent ?? '',
     hint: r.querySelector('.layer-hint')?.textContent ?? '',
   })))
+  const listSearch = await page.evaluate(() => {
+    const input = document.querySelector('.layer .layer-input')
+    return { hasInput: Boolean(input), placeholder: input?.getAttribute('placeholder') ?? '' }
+  })
+  assert(
+    listSearch.hasInput && listSearch.placeholder === '搜索页签',
+    `「全部页签」集合仍要能按页签名搜索：${JSON.stringify(listSearch)}`,
+  )
   assert(rows.filter((r) => r.hint === '当前').length === 1, `当前屏要标出来：${JSON.stringify(rows)}`)
   assert(
     new Set(rows.map((r) => r.label)).size === rows.length,
@@ -36200,8 +36208,19 @@ await check('T282g 页签右键菜单：批量关闭共用一条路径，钉住�
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' })
   await page.waitForFunction(() => document.querySelectorAll('.layer-item').length >= 4, null, { timeout: 2000 })
   const labels = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((r) => r.querySelector('.layer-label')?.textContent ?? ''))
+  assert(labels.includes('关闭当前页签'), `菜单要有「关闭当前页签」：${JSON.stringify(labels)}`)
   assert(labels.includes('关闭其他页签'), `菜单要有「关闭其他页签」：${JSON.stringify(labels)}`)
   assert(labels.includes('关闭左侧页签'), `菜单要有「关闭左侧页签」：${JSON.stringify(labels)}`)
+  assert(labels.includes('钉住页签'), `菜单要有「钉住页签」：${JSON.stringify(labels)}`)
+  const menuSearch = await page.evaluate(() => {
+    const layer = document.querySelector('.layer')
+    return {
+      inputs: layer?.querySelectorAll('input').length ?? -1,
+      focusedSearch: document.activeElement?.classList?.contains('layer-input') ?? false,
+    }
+  })
+  assert(menuSearch.inputs === 0, `页签右键是纯动作对象菜单，不该出现搜索框：${JSON.stringify(menuSearch)}`)
+  assert(!menuSearch.focusedSearch, `页签右键菜单不该把焦点给搜索框：${JSON.stringify(menuSearch)}`)
   const menuW = await page.evaluate(() => Math.round(document.querySelector('.layer')?.getBoundingClientRect().width ?? 0))
   assert(menuW === 260, `纯动作菜单走 compact 档（260），不吃搜索面板的默认宽：${menuW}`)
 
