@@ -122,8 +122,8 @@ contenteditable 的原生文本撤销栈——那个栈不懂块结构（拆块�
 - 证据强度：键位归一/合法性、加速键转换、窗口隐藏恢复计划、控制器换键/失败保留/注销/`revealHidden` 由
   `tests/boss-key.test.ts` 纯逻辑单测覆盖（本分支环境 `node --test tests/boss-key.test.ts` 已跑通 11/11）。
   `checks/electron-smoke.mjs` 的 **E3h** 在真 Electron 里验 IPC 回执与 `globalShortcut.isRegistered` 一致、换键注销旧键、
-  隔离运行挂的 `__quaBossKey.toggle()` 触发后窗口 `isVisible()` 翻转且窗口数不变（**本分支环境没有 node_modules/Electron，
-  未运行 E3h，未验证**）。
+  隔离运行挂的 `__quaBossKey.toggle()` 触发后窗口 `isVisible()` 翻转且窗口数不变（**已在本机 Electron 跑通 E3h**：
+  首次注册与换键成功、保留键被拒、隐藏/恢复可见性翻转且窗口数不变、注销后无残留注册）。
 - **未验证（真机手动验收）**：系统级热键注入（需在 Windows 真机手动按 `Ctrl+Alt+B` 并从别的应用焦点切回）、
   Windows 某些 AltGr 布局上 `Ctrl+Alt+B` 的可用性、macOS Dock/菜单栏显隐体验。手动步骤：
   1. `pnpm dev`（或安装包）打开两个库窗口，焦点停在任一窗口的正文，点别的应用让 Qua 退到后台；
