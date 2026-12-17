@@ -564,6 +564,18 @@ function setHotRail(root: HTMLElement, ancestorId: string, on: boolean): void {
 }
 
 /**
+ * 鼠标是否按在空分割线的占位提示上（`::after` 生成内容，内容 Range 量不到它）。
+ * 返回命中的锚（调用方据此落光标/挡原生选择）；未命中返回 null。
+ */
+function dividerHintAt(tx: HTMLElement, x: number, y: number): HTMLElement | null {
+  const hint = tx.querySelector<HTMLElement>(':scope > .tx-caret-anchor[data-divider-hint]')
+  if (!hint) return null
+  const r = hint.getBoundingClientRect()
+  if (r.width === 0 || r.height === 0) return null
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom ? hint : null
+}
+
+/**
  * 装上所有编辑区事件。
  * @returns 卸载函数（测试与热重载用；`BlockEditor` 在 demo 里不卸载）
  */
@@ -807,6 +819,9 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
     atomEdgeClaim.clear()
     blockExtendClaim.clear()
+    // 空分割线提示格的按下交给后面的分割线支处理：这里先起文本拖选，
+    // 拖一下就会变成整块选区、落光标也留不住。
+    if (dividerHintAt(tx, e.clientX, e.clientY)) return
     // Shift+点击且块选区活着 ⇒ 收尾延伸接管：原生文本延伸不发生，click 只剩收尾不导航
     if (br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey)) {
       e.preventDefault()
@@ -1775,6 +1790,11 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const divRow = tx?.closest<HTMLElement>('.blk')
     if (tx && divRow?.dataset.type === DIVIDER_TYPE && divRow.dataset.blockId) {
       const id = divRow.dataset.blockId
+      if (dividerHintAt(tx, e.clientX, e.clientY)) {
+        e.preventDefault()
+        br.placeCaretAtEdge(id, 'start')
+        return
+      }
       const cap = txContentRect(tx)
       const onCaption =
         cap !== null && e.clientX >= cap.left && e.clientX <= cap.right && e.clientY >= cap.top && e.clientY <= cap.bottom
@@ -1790,14 +1810,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
           e.preventDefault()
           return
         }
-      } else if (tx.querySelector(':scope > .tx-caret-anchor[data-divider-hint]')) {
-        /**
-         * 空分割线的提示格是占位 chrome，不是可划选的正文：按下直接落光标到行首、
-         * 挡掉原生选择，提示只承担「点这里开始写」。
-         */
-        e.preventDefault()
-        br.placeCaretAtEdge(id, 'start')
-        return
       }
     }
 
