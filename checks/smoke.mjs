@@ -35879,7 +35879,8 @@ await check('T282 页签：同一块不重复打开；放得下就平铺、放�
       scrollbar: getComputedStyle(strip).scrollbarWidth,
       listText: list.textContent,
       listHidden: list.hidden,
-      addOutside: add.parentElement !== strip,
+      addInStrip: add.parentElement === strip,
+      addAfterLast: strip.lastElementChild === add && add.previousElementSibling === tabs[tabs.length - 1],
       distinctTitles: new Set(tabs.map((el) => el.dataset.tip)).size,
     }
   })
@@ -35889,7 +35890,7 @@ await check('T282 页签：同一块不重复打开；放得下就平铺、放�
   assert(shape.visible === 5 && shape.activeVisible === 1, `放得下的都应平铺、且只有一屏是当前：${JSON.stringify(shape)}`)
   assert(shape.scrollbar === 'none', '顶栏不该露出滚动条')
   assert(!shape.listHidden && shape.listText === '5', `集合入口应显示总数：${shape.listText}`)
-  assert(shape.addOutside, '「+」应在滚动区之外常驻')
+  assert(shape.addInStrip && shape.addAfterLast, `「+」应在 tab 条内紧跟最后一张 tab：${JSON.stringify(shape)}`)
 
   await page.click('#center-tab-list')
   await page.waitForFunction(() => document.querySelectorAll('.layer-item').length === 5, null, { timeout: 2000 })
@@ -35985,6 +35986,59 @@ await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当�
 
   await ctx.close()
   return `「+」与其它顶栏图标同为 28px；当前屏已开着时闪一下不新增；从页面按 + 新增一张（${onPage}→${after}）`
+})
+
+await check('T282h 顶栏 +：紧贴最后一张 tab 右侧（Edge 式），不悬在条尾空白，点击仍新建 tab', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1920, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const read = () =>
+    page.evaluate(() => {
+      const strip = document.getElementById('center-tabs')
+      const add = document.getElementById('center-tab-add')
+      const tabs = [...strip.querySelectorAll('.center-tab')]
+      const last = tabs[tabs.length - 1]
+      const sr = strip.getBoundingClientRect()
+      const ar = add.getBoundingClientRect()
+      const lr = last?.getBoundingClientRect()
+      const cs = getComputedStyle(strip)
+      return {
+        count: tabs.length,
+        inside: add.parentElement === strip,
+        trailing: strip.lastElementChild === add,
+        afterLast: Boolean(last) && add.previousElementSibling === last,
+        gap: lr ? Math.round((ar.left - lr.right) * 10) / 10 : null,
+        token: parseFloat(cs.columnGap || cs.gap || '0'),
+        farFromEdge: Math.round(sr.right - ar.right),
+        visible: ar.left >= sr.left - 1 && ar.right <= sr.right + 1 && ar.width > 0,
+      }
+    })
+  // 冷启动只有今日一张：+ 紧贴在它右边，而不是悬在条尾
+  const single = await read()
+  assert(single.count === 1 && single.inside && single.trailing && single.afterLast, `「+」应在条内紧跟唯一 tab：${JSON.stringify(single)}`)
+  assert(single.gap !== null && single.gap >= 0 && single.gap <= single.token + 1, `+ 与唯一 tab 的间距应在条 gap token 内：${JSON.stringify(single)}`)
+  assert(single.farFromEdge > 100 && single.visible, `+ 应贴着 tab 而非悬在条尾空白：${JSON.stringify(single)}`)
+
+  // 再开几张不同页：+ 仍排在最后一张右侧，不随条宽漂到最右
+  const pageIds = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  for (let i = 0; i < 4; i++) {
+    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i % pageIds.length])
+  }
+  await page.waitForTimeout(200)
+  const many = await read()
+  assert(many.count >= 3 && many.inside && many.trailing && many.afterLast, `多标签时 + 仍应排在最后一张之后：${JSON.stringify(many)}`)
+  assert(many.gap !== null && many.gap >= 0 && many.gap <= many.token + 1, `多标签时 + 仍紧贴最后一张 tab：${JSON.stringify(many)}`)
+  assert(many.farFromEdge > 100 && many.visible, `多标签未溢出时 + 不该被推到条尾空白：${JSON.stringify(many)}`)
+
+  // 点击 + 仍新建：当前屏是页面时按 + 会开出今日那张，+ 跟着新的最后一张走
+  const before = many.count
+  await page.click('#center-tab-add')
+  await page.waitForTimeout(250)
+  const after = await read()
+  assert(after.count === before + 1, `点击 + 仍应新建一张 tab：${before} → ${after.count}`)
+  assert(after.inside && after.trailing && after.afterLast && after.gap !== null && after.gap <= after.token + 1, `新建后 + 仍紧跟最后一张：${JSON.stringify(after)}`)
+  await ctx.close()
+  return `单张/多张时 + 紧贴最后一张右侧（gap=${many.gap}px，距条尾 ${many.farFromEdge}px），点击仍新建（${before}→${after.count}）`
 })
 
 await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不拆建', async () => {

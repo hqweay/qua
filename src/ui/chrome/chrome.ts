@@ -59,7 +59,7 @@ export interface Chrome {
   pinBarEl: HTMLElement
   /** 中心列抬头里的 tab 条（纯容器；内容由 `ui/center-tabs.ts` 画） */
   centerTabsEl: HTMLElement
-  /** 新建 tab 的 `+`：**在滚动区之外**，tab 多了也不会被横向滚走 */
+  /** 新建 tab 的 `+`：住在 tab 条内、始终排在最后一张 tab 右侧（无 tab 时落在条首） */
   centerTabAddEl: HTMLButtonElement
   /** 「全部页签」集合入口：多于一屏才露出，点开由装配层用 Layers 列出 */
   centerTabListEl: HTMLButtonElement

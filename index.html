@@ -107,11 +107,10 @@
             （`rootsFor()` 装进编辑器），不存在不可编辑的「标题」位置。
       -->
       <main class="dock" id="dock-center" data-dock="center">
-        <!-- 中心列自己的抬头：tabs、+、全部、当前屏漏斗；与左右槽的 tab 条同一行高 -->
+        <!-- 中心列自己的抬头：tabs（含紧贴最后一张的 +）、全部、当前屏漏斗；与左右槽的 tab 条同一行高 -->
         <div id="center-head" class="center-head">
-          <div id="center-tabs" class="center-tabs" role="tablist"></div>
+          <div id="center-tabs" class="center-tabs" role="tablist"><button id="center-tab-add" class="topbar-btn center-tab-add" type="button"></button></div>
           <button id="center-tab-list" class="center-tab-list" type="button" hidden></button>
-          <button id="center-tab-add" class="topbar-btn center-tab-add" type="button"></button>
           <button id="center-filter" class="center-filter" type="button" hidden></button>
         </div>
         <div id="scroll">
