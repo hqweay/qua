@@ -12,7 +12,13 @@
  *   · 资产索引里只有库内资产；外链（`http(s)://…`）不在索引里，也不会被这里碰；
  *   · OCR 文本等派生记录住在资产行上，不算用户引用；删行时随行清掉。
  */
-import { extOf, type AssetMeta } from '../infra/assets.ts'
+import {
+  ASSET_DELETE_BATCH,
+  extOf,
+  type AssetDeleteFailure,
+  type AssetDeleteResult,
+  type AssetMeta,
+} from '../infra/assets.ts'
 import type { Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import { assetRefsOfForest } from '../sync/asset-refs.ts'
@@ -77,6 +83,27 @@ export function scanUnusedAssets(forest: readonly Block[], assets: readonly Asse
 
 /** 一次从库读端口取回的块数（限制单次 IPC 回包与内存峰值） */
 const BLOCK_PAGE = 400
+
+/**
+ * **按批删除无引用资产**：按 IPC 批上限把 hash 分片，累积每批的 deleted／failed。
+ * 函数自身只编排顺序；任何一批抛错立即透传，调用方按已删部分刷新索引。
+ */
+export async function deleteAssetsInBatches(
+  hashes: readonly string[],
+  del: (batch: readonly string[]) => Promise<AssetDeleteResult>,
+  batchSize: number = ASSET_DELETE_BATCH,
+): Promise<AssetDeleteResult> {
+  const deleted: string[] = []
+  const failed: AssetDeleteFailure[] = []
+  const uniq = [...new Set(hashes)]
+  const size = Math.max(1, Math.floor(batchSize))
+  for (let i = 0; i < uniq.length; i += size) {
+    const r = await del(uniq.slice(i, i + size))
+    deleted.push(...r.deleted)
+    failed.push(...r.failed)
+  }
+  return { deleted, failed }
+}
 
 /**
  * **取全库森林**（含未装载块与软删块）：按全库结构序分页读库行，再用唯一解码器还原。

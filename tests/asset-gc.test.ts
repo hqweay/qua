@@ -9,7 +9,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, type Block } from '../src/core/model/model.ts'
-import { collectAllBlocks, scanUnusedAssets } from '../src/core/storage/asset-gc.ts'
+import { collectAllBlocks, deleteAssetsInBatches, scanUnusedAssets } from '../src/core/storage/asset-gc.ts'
 import type { AssetMeta } from '../src/core/infra/assets.ts'
 import type { LibraryClient } from '../src/core/storage/library-client.ts'
 import type { RawLibraryRows } from '../src/core/storage/db-rows.ts'
@@ -133,6 +133,34 @@ function fakeClient(ids: readonly string[], propsByBlock: Map<string, { name: st
     },
   } as unknown as LibraryClient
 }
+
+test('deleteAssetsInBatches：按批上限分片、去重并按批累积删除与失败结果', async () => {
+  const calls: string[][] = []
+  const hashes = [H(1), H(2), H(3), H(4), H(5), H(1), H(6)]
+  const r = await deleteAssetsInBatches(
+    hashes,
+    async (batch) => {
+      calls.push([...batch])
+      return {
+        deleted: batch.filter((h) => h !== H(4)),
+        failed: batch.filter((h) => h === H(4)).map((hash) => ({ hash, error: 'disk' })),
+      }
+    },
+    2,
+  )
+  assert.deepEqual(
+    calls.map((c) => c.length),
+    [2, 2, 2],
+    '去重后 6 个 hash 按每批 2 个分片',
+  )
+  assert.deepEqual([...new Set(calls.flat())].sort(), [H(1), H(2), H(3), H(4), H(5), H(6)].sort())
+  assert.deepEqual(r.deleted, [H(1), H(2), H(3), H(5), H(6)])
+  assert.deepEqual(r.failed, [{ hash: H(4), error: 'disk' }])
+  assert.deepEqual(await deleteAssetsInBatches([], async () => { throw new Error('should not call') }), {
+    deleted: [],
+    failed: [],
+  })
+})
 
 test('collectAllBlocks：分页取全全库（含软删与后续页），跨页引用不会漏判', async () => {
   const ids = Array.from({ length: 405 }, (_, i) => `blk-${i}`)

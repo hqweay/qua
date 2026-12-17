@@ -25,7 +25,7 @@ import { createReadStream, createWriteStream, existsSync, readFileSync } from 'n
 import { basename, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { registerExternalFile, resolveExternalFile } from '../external/roots.ts'
-import { isAssetHash } from '../../src/core/infra/assets.ts'
+import { ASSET_DELETE_BATCH, isAssetHash } from '../../src/core/infra/assets.ts'
 import { isAssetRefValue, type AssetRef } from '../../src/core/model/model.ts'
 import { SyncService } from '../sync/service.ts'
 import type { Transport } from '../net/transport.ts'
@@ -1474,7 +1474,7 @@ export class LibraryManager {
     /** 按 hash 删除库内资产（字节＋行＋随行 OCR）；只由渲染层确认无引用后的清理调用 */
     ipcMain.handle('qua:assets/delete', (e, hashes: unknown) => {
       const s = sessionOf(e)
-      if (!s || !Array.isArray(hashes) || hashes.length > 5000) return { status: 'bad-args' }
+      if (!s || !Array.isArray(hashes) || hashes.length > ASSET_DELETE_BATCH) return { status: 'bad-args' }
       const list = hashes.filter((h): h is string => typeof h === 'string' && isAssetHash(h))
       try {
         const r = s.assets.deleteUnused(list)

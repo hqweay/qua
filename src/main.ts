@@ -143,7 +143,7 @@ import { blankWorkspace } from './core/fixtures/states.ts'
 import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
 import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
-import { collectAllBlocks, scanUnusedAssets, type AssetGcScan } from './core/storage/asset-gc.ts'
+import { collectAllBlocks, deleteAssetsInBatches, scanUnusedAssets, type AssetGcScan } from './core/storage/asset-gc.ts'
 import { ensureSeedAssets } from './core/storage/seed-assets.ts'
 import {
   assetViewOf,
@@ -5024,6 +5024,7 @@ const app: App = {
     }
     assetGcBusy = true
     app.toast(t('ui.toast.assetGcScanning'))
+    let confirmHanded = false
     void (async () => {
       try {
         const scan = await scanNow()
@@ -5040,10 +5041,11 @@ const app: App = {
           }),
           confirmLabel: t('ui.assetGc.confirmAction'),
           danger: true,
+          onCancel: () => {
+            assetGcBusy = false
+          },
           onConfirm: () => {
             void (async () => {
-              if (assetGcBusy) return
-              assetGcBusy = true
               try {
                 // 确认框开着时后台同步可能带回新的引用：删除前重扫，只删两次都判无引用的交集
                 const fresh = await scanNow()
@@ -5053,8 +5055,9 @@ const app: App = {
                   app.toast(t('ui.toast.assetGcNone', { total: String(fresh.totalCount) }))
                   return
                 }
-                const res = await deleteAssets(targets.map((a) => a.hash))
-                await loadAssetIndex()
+                const res = await deleteAssetsInBatches(targets.map((a) => a.hash), deleteAssets).finally(() =>
+                  loadAssetIndex(),
+                )
                 const deletedSet = new Set(res.deleted)
                 const freed = targets.filter((a) => deletedSet.has(a.hash)).reduce((n, a) => n + a.size, 0)
                 if (res.failed.length > 0) {
@@ -5091,10 +5094,11 @@ const app: App = {
             })()
           },
         })
+        confirmHanded = true
       } catch (e) {
         reportError(e)
       } finally {
-        assetGcBusy = false
+        if (!confirmHanded) assetGcBusy = false
       }
     })()
   },

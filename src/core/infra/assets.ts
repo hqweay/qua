@@ -36,6 +36,9 @@ export interface AssetDeleteFailure {
   error: string
 }
 
+/** 单次 IPC 删除批上限：渲染层按此分片，主进程按此拒收超大批 */
+export const ASSET_DELETE_BATCH = 5000
+
 /**
  * 一次按 hash 删除资产的结果。
  *
