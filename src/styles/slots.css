@@ -454,7 +454,7 @@
  */
 .dock-resize {
   position: absolute;
-  /* 顶栏那一行不归槽管：手柄从它下面开始，否则会吃掉顶栏里的点击 */
+  /* 顶栏那一行不归槽管：命中区从它下面开始，否则会吃掉顶栏里的点击与拖窗 */
   top: var(--ui-topbar-h);
   bottom: 0;
   width: var(--ui-gap-3);
@@ -462,14 +462,24 @@
   cursor: col-resize;
   touch-action: none;
 }
+/*
+ * 可见高亮从窗口顶边起、与顶栏齐平：向上越过顶栏那一行，靠父层更高的层级画在顶栏之上；
+ * 自身不吃指针事件，所以顶栏按钮与拖窗仍由顶栏接收，命中区仍只在顶栏下面。
+ */
+.dock-resize::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--ui-topbar-h)) 0 0 0;
+  pointer-events: none;
+}
 .dock-resize[data-resize-side='left'] {
   right: 0;
 }
 .dock-resize[data-resize-side='right'] {
   left: 0;
 }
-.dock-resize:hover,
-body[data-dock-resizing='1'] .dock-resize {
+.dock-resize:hover::before,
+body[data-dock-resizing='1'] .dock-resize::before {
   background: var(--ui-bg-hover);
 }
 body[data-dock-left='closed'] #dock-left .dock-resize,

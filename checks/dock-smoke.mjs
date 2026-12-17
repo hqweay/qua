@@ -272,6 +272,98 @@ await check('A15 宽度手柄：拖动改宽并落盘、clamp 保证中心槽可
   return `左 ${defLeft}→${Math.round(wide.widths.left)}（clamp ${max}）→双击 ${defLeft}；右 ${defRight}→${Math.round(rightAfter.widths.right)}；关闭/800px 均无手柄`
 })
 
+/* ---------------------------------------------------------------- A15b */
+
+await check('A15b 槽宽度手柄的可见高亮齐平窗口顶边（跨过顶栏一行），命中区留在顶栏下方，顶栏按钮仍可点', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(120)
+
+  const probe = () =>
+    page.evaluate(() => {
+      const out = {}
+      for (const side of ['left', 'right']) {
+        const el = document.querySelector(`#dock-${side} .dock-resize`)
+        const r = el.getBoundingClientRect()
+        const visual = getComputedStyle(el, '::before')
+        const x = r.left + r.width / 2
+        const btn = document.getElementById(`dock-${side}-collapse`)
+        const br = btn.getBoundingClientRect()
+        const topHit = document.elementFromPoint(x, 4)
+        const btnHit = document.elementFromPoint(br.left + br.width / 2, br.top + br.height / 2)
+        out[side] = {
+          display: getComputedStyle(el).display,
+          top: r.top,
+          x,
+          beforeTop: visual.top,
+          beforeBottom: visual.bottom,
+          beforeContent: visual.content,
+          beforePointer: visual.pointerEvents,
+          beforeBg: visual.backgroundColor,
+          topHitInTopbar: !!topHit?.closest('#topbar'),
+          topHitIsResize: !!topHit?.closest('.dock-resize'),
+          btnHitOk: !!btnHit && (btnHit === btn || btn.contains(btnHit)),
+        }
+      }
+      return out
+    })
+
+  const shape = await probe()
+  for (const side of ['left', 'right']) {
+    const g = shape[side]
+    assert(g.display !== 'none', `${side} 槽开着手柄应可见：${JSON.stringify(g)}`)
+    assert(Math.abs(g.top + Number.parseFloat(g.beforeTop)) <= 0.5, `${side} 槽高亮顶边应齐窗口顶边（0）：手柄 top ${g.top} + ::before top ${g.beforeTop}`)
+    assert(Math.abs(Number.parseFloat(g.beforeBottom)) <= 0.5, `${side} 槽高亮底边应贴窗口底边：::before bottom ${g.beforeBottom}`)
+    assert(g.beforeContent !== 'none' && g.beforeContent !== 'normal', `${side} 槽高亮应有可见载体：${JSON.stringify(g)}`)
+    assert(g.beforePointer === 'none', `${side} 槽高亮不该接收指针事件：${g.beforePointer}`)
+    assert(g.topHitInTopbar && !g.topHitIsResize, `${side} 槽顶栏交界的命中应归顶栏（拖窗/点击安全）：${JSON.stringify(g)}`)
+    assert(g.btnHitOk, `${side} 槽顶栏按钮不该被手柄遮住：${JSON.stringify(g)}`)
+  }
+
+  // hover 与拖动都点亮可见高亮，并且与顶部齐平的是同一条
+  for (const side of ['left', 'right']) {
+    const g = shape[side]
+    await page.mouse.move(g.x, g.top + 120)
+    await page.waitForTimeout(40)
+    const bg = await page.evaluate((s) => getComputedStyle(document.querySelector(`#dock-${s} .dock-resize`), '::before').backgroundColor, side)
+    assert(bg !== g.beforeBg, `${side} 槽 hover 手柄时高亮应显形：${g.beforeBg} → ${bg}`)
+    await page.mouse.move(720, 500)
+  }
+
+  const left = shape.left
+  await page.mouse.move(left.x, left.top + 120)
+  await page.mouse.down()
+  const dragging = await page.evaluate(() => {
+    const el = document.querySelector('#dock-left .dock-resize')
+    return { active: document.body.dataset.dockResizing === '1', bg: getComputedStyle(el, '::before').backgroundColor }
+  })
+  await page.mouse.up()
+  assert(dragging.active, '按下手柄应进入拖动态（body[data-dock-resizing]）')
+  assert(dragging.bg !== left.beforeBg, `拖动期间高亮应保持显形：${left.beforeBg} → ${dragging.bg}`)
+
+  // 真点击两侧顶栏槽开关，确认手柄的可见线没有挡住顶栏命中
+  for (const side of ['left', 'right']) {
+    const id = `dock-${side}-collapse`
+    const prev = await page.evaluate((s) => document.body.dataset[`dock${s[0].toUpperCase()}${s.slice(1)}`], side)
+    await page.click(`#${id}`)
+    await page.waitForFunction(
+      ([s, p]) => document.body.dataset[`dock${s[0].toUpperCase()}${s.slice(1)}`] !== p,
+      [side, prev],
+      { timeout: 2000 },
+    )
+    const closed = await page.evaluate((s) => document.body.dataset[`dock${s[0].toUpperCase()}${s.slice(1)}`], side)
+    await page.click(`#${id}`)
+    await page.waitForFunction(
+      ([s, p]) => document.body.dataset[`dock${s[0].toUpperCase()}${s.slice(1)}`] !== p,
+      [side, closed],
+      { timeout: 2000 },
+    )
+  }
+
+  await ctx.close()
+  return `两侧高亮 ≤0..底边；hover/拖动显形；交界命中归顶栏；两侧槽开关真点击均可切换`
+})
+
 /* ---------------------------------------------------------------- A17 */
 
 await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定 44px；大卡跨整行', async () => {
