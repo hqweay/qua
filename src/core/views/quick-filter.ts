@@ -15,14 +15,16 @@
  * 两个方向都只有一个落点，所以「chips 改的」与「条件树改的」永远是同一份答案。
  * `filterAddAtom`／`filterDropAtom` 直接改任意树：复杂条件不被拆开，新 chip 追加到根 `all`。
  *
- * ## 三条语义（所有筛选面共用一条）
+ * ## 语义（所有筛选面共用一条）
  *
- *   · **包含列之间是「且」**：再点一颗是**收窄**，不是并集；求值仍是条件语言的 `all`。
+ *   · **包含列之间可切「且／或」**：默认「且」（再点一颗是**收窄**，条件树根 `all`）；
+ *     切到「或」时同一组包含 chips 投影成根 `any`（满足任一即可）。模式编码在条件树里，
+ *     没有第二份状态：`{any:[...]}` 与 `{all:[{any:[...]}, {not:...}]}` 就是「或」的 canonical 形状。
  *   · **排除列之间也是「且」**（都不许命中）；
  *   · **排除藏的是「这一块 ＋ 它的子树」**：块级大纲里，一条被排除的块带着它的孩子
  *     一起消失（孩子属于它）。判定 = 「自己或任一祖先命中」，由 `quickFilterParts` 拆出
  *     根层「非原子」，再喂给行遍历。
- *   · **两列同时有值时先藏后留**：排除优先。
+ *   · **两列同时有值时先藏后留**：排除优先；「或」模式下＝满足任一包含且不满足排除。
  *
  * ## 判定不在这里
  *
@@ -62,10 +64,14 @@ export type QuickFilterAtom =
   | { ref: { to: string; kind: readonly RefKind[] } }
   | { prop: { id: string; empty: false } }
 
-/** 快速筛选的状态：两列 chips（包含／排除），按条件语言的原子存 */
+/** 包含条件之间的组合方式：`all`＝且（默认），`any`＝或 */
+export type QuickFilterMode = 'all' | 'any'
+
+/** 快速筛选的状态：两列 chips（包含／排除）＋ 包含之间的组合方式，按条件语言的原子存 */
 export interface QuickFilterState {
   include: QuickFilterAtom[]
   remove: QuickFilterAtom[]
+  mode: QuickFilterMode
 }
 
 /** 已保存的筛选预设：名字是用户的，条件是 canonical 条件树 */
@@ -75,8 +81,8 @@ export interface FilterPreset {
   where: QueryNode
 }
 
-/** 空 chips＝无筛选：判定原样放行（当初始值用） */
-export const EMPTY_QUICK_FILTER: QuickFilterState = { include: [], remove: [] }
+/** 空 chips＝无筛选：判定原样放行（当初始值用；默认「且」） */
+export const EMPTY_QUICK_FILTER: QuickFilterState = { include: [], remove: [], mode: 'all' }
 
 /**
  * 判定候选要读的事实：行块本身 ＋ 祖先链 ＋ 自己的标签。
@@ -169,8 +175,9 @@ export interface QuickFilterEdit {
 /**
  * **把一颗 chip 加进任意条件树**——这是面板能对「复杂条件」也保持可操作的原因。
  *
- * 规则与两列 chips 逐字一致：同一颗在目标列 ⇒ 不重复；在另一列 ⇒ **挪列**（不是并存）；
- * 其余情况追加到根 `all`。根不是 `all` 时包一层 `all`，不拆原有条件——
+ * 规则与两列 chips 逐字一致：同一颗在目标列 ⇒ 不重复；在另一列 ⇒ **挪列**（不是并存）。
+ * 认得出是 chips 形状（含「或」的根 `any` 组）时按模式改那份投影，模式不丢；
+ * 其余情况追加到根 `all`，根不是 `all` 时包一层 `all`，不拆原有条件——
  * 「我知道该做、也做得了」的编辑只有这一种，剩下的交给条件树。
  */
 export function filterAddAtom(
@@ -178,6 +185,20 @@ export function filterAddAtom(
   atom: QuickFilterAtom,
   to: 'include' | 'remove',
 ): QuickFilterEdit {
+  const state = chipsOfFilter(node)
+  if (state !== null) {
+    const has = (list: readonly QuickFilterAtom[]): boolean => list.some((a) => sameQuickFilterAtom(a, atom))
+    if (to === 'include') {
+      if (has(state.include)) return { node, changed: false }
+      const include = [...state.include.filter((a) => !sameQuickFilterAtom(a, atom)), atom]
+      const remove = state.remove.filter((a) => !sameQuickFilterAtom(a, atom))
+      return { node: quickFilterNode({ ...state, include, remove }), changed: true }
+    }
+    if (has(state.remove)) return { node, changed: false }
+    const include = state.include.filter((a) => !sameQuickFilterAtom(a, atom))
+    const remove = [...state.remove.filter((a) => !sameQuickFilterAtom(a, atom)), atom]
+    return { node: quickFilterNode({ ...state, include, remove }), changed: true }
+  }
   const items: readonly QueryNode[] = node === null ? [] : 'all' in node ? node.all : [node]
   const direct = items.findIndex((n) => {
     const a = atomOfNode(n)
@@ -199,11 +220,20 @@ export function filterAddAtom(
 }
 
 /**
- * **从条件树里摘一颗 chip**：只认根层的原子与「非原子」。
+ * **从条件树里摘一颗 chip**：只认 chips 投影认得出的根层原子与「非原子」。
  *
  * 嵌套组里的同名字原子不摘——那会悄悄拆掉一棵用户搭的结构；认不出的形状由条件树编辑。
  */
 export function filterDropAtom(node: QueryNode | null, atom: QuickFilterAtom): QuickFilterEdit {
+  const state = chipsOfFilter(node)
+  if (state !== null) {
+    if (!state.include.some((a) => sameQuickFilterAtom(a, atom)) && !state.remove.some((a) => sameQuickFilterAtom(a, atom))) {
+      return { node, changed: false }
+    }
+    const include = state.include.filter((a) => !sameQuickFilterAtom(a, atom))
+    const remove = state.remove.filter((a) => !sameQuickFilterAtom(a, atom))
+    return { node: quickFilterNode({ ...state, include, remove }), changed: true }
+  }
   const items: readonly QueryNode[] = node === null ? [] : 'all' in node ? node.all : [node]
   const index = items.findIndex((n) => {
     const direct = atomOfNode(n)
@@ -213,6 +243,17 @@ export function filterDropAtom(node: QueryNode | null, atom: QuickFilterAtom): Q
   })
   if (index < 0) return { node, changed: false }
   return { node: combineNodes(items.filter((_, i) => i !== index)), changed: true }
+}
+
+/**
+ * **切换包含条件的组合方式（且／或）**：只在 chips 形状上生效，复杂条件原样不动。
+ * 只排「排除」没有包含条件时模式不改变语义，也不动树；单颗包含在「或」下仍写成 `{any:[x]}`
+ * 以保住用户选的模式，切回「且」再压回原子。
+ */
+export function filterSetMode(node: QueryNode | null, mode: QuickFilterMode): QuickFilterEdit {
+  const state = chipsOfFilter(node)
+  if (state === null || state.mode === mode || state.include.length === 0) return { node, changed: false }
+  return { node: quickFilterNode({ ...state, mode }), changed: true }
 }
 
 /**
@@ -260,12 +301,17 @@ export function quickFilterRemoveNode(state: QuickFilterState): QueryNode | null
 /**
  * chips 状态的**条件语言投影**（同一份条件的全路径读法；空 ⇒ `null`＝没有条件）。
  *
- * 包含列之间是「且」；排除是「自己或任一祖先命中 ⇒ 去掉」——这正是
- * 「藏掉这一块连同子树」，与行遍历的三态判据逐字对应。
+ * 包含列按 `mode` 组合：「且」是根层摊平的 `all`（与既有字节一致），「或」是根 `any`
+ * （单颗也保留 `any` 以记住模式）；排除仍是一条条根层 `{not: atom}` 的「且」——
+ * 两列同时有值时＝满足包含条件且不满足排除。排除的「连同子树」是行遍历的画法，不是条件的一部分。
  */
 export function quickFilterNode(state: QuickFilterState): QueryNode | null {
   const parts: QueryNode[] = []
-  for (const atom of state.include) parts.push(atom)
+  if (state.mode === 'any' && state.include.length > 0) {
+    parts.push({ any: [...state.include] })
+  } else {
+    for (const atom of state.include) parts.push(atom)
+  }
   for (const atom of state.remove) parts.push({ not: atom })
   if (parts.length === 0) return null
   if (parts.length === 1) return parts[0]!
@@ -330,15 +376,29 @@ function removedAtomOfNode(node: QueryNode): QuickFilterAtom | null {
  * 「认得出」的判据是形状**完全等于**我们投影出去的那几种——多一个键、少一层包装都算
  * 不认得。这样「chips 是这份 filter 的一个画法」才有意义：读者看到 chips，就知道
  * 编辑它落回的正是同一份条件；认不出的形状由摘要 chip 说实话（不静默画错）。
+ * 「或」只认两种 canonical 形状：根 `{any: 原子…}`，或根 `all` 里恰好一组
+ * `{any: 原子…}` 加若干 `{not: 原子}`；把 `any` 组和普通原子混在根层是复合条件，不冒充。
  */
 export function chipsOfFilter(node: QueryNode | null | undefined): QuickFilterState | null {
-  if (!node) return { include: [], remove: [] }
+  if (!node) return { include: [], remove: [], mode: 'all' }
+  if ('any' in node) {
+    if (node.any.length === 0) return null
+    const include: QuickFilterAtom[] = []
+    for (const item of node.any) {
+      const atom = atomOfNode(item)
+      if (!atom) return null
+      include.push(atom)
+    }
+    return { include, remove: [], mode: 'any' }
+  }
   const items: readonly QueryNode[] = 'all' in node ? node.all : [node]
   const include: QuickFilterAtom[] = []
   const remove: QuickFilterAtom[] = []
+  let anyGroup: QuickFilterAtom[] | null = null
   for (const item of items) {
     const atom = atomOfNode(item)
     if (atom) {
+      if (anyGroup !== null) return null
       include.push(atom)
       continue
     }
@@ -347,9 +407,25 @@ export function chipsOfFilter(node: QueryNode | null | undefined): QuickFilterSt
       remove.push(removed)
       continue
     }
+    if ('any' in item) {
+      if (anyGroup !== null) return null
+      if (item.any.length === 0) return null
+      const group: QuickFilterAtom[] = []
+      for (const child of item.any) {
+        const childAtom = atomOfNode(child)
+        if (!childAtom) return null
+        group.push(childAtom)
+      }
+      anyGroup = group
+      continue
+    }
     return null
   }
-  return { include, remove }
+  if (anyGroup !== null) {
+    if (include.length > 0) return null
+    return { include: anyGroup, remove, mode: 'any' }
+  }
+  return { include, remove, mode: 'all' }
 }
 
 /* ------------------------------------------------------------ 候选 */

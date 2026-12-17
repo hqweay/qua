@@ -20,6 +20,7 @@ import {
   filterAddAtom,
   filterDropAtom,
   filterNodeActive,
+  filterSetMode,
   quickFilterNodeLeafCount,
   type QuickFilterAtom,
   type QuickFilterCandidates,
@@ -273,6 +274,10 @@ export class ViewAxesPanel {
       },
       onDrop: (atom) => {
         const edit = filterDropAtom(this.deps.read().filter, atom)
+        if (edit.changed) this.writeFilter(edit.node)
+      },
+      onModeChange: (mode) => {
+        const edit = filterSetMode(this.deps.read().filter, mode)
         if (edit.changed) this.writeFilter(edit.node)
       },
       onClear: () => this.writeFilter(null),

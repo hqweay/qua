@@ -27,6 +27,7 @@ import {
   type QuickFilterAtom,
   type QuickFilterCandidate,
   type QuickFilterCandidates,
+  type QuickFilterMode,
   type QuickFilterState,
   type QuickFilterRow,
 } from '../../core/index.ts'
@@ -72,6 +73,11 @@ export interface QuickFilterDeps {
   onAdd: (atom: QuickFilterAtom, to: 'include' | 'remove') => void
   /** 摘一颗 */
   onDrop: (atom: QuickFilterAtom) => void
+  /**
+   * 切换包含条件的组合方式（且／或）。不给 ⇒ 不画分段开关（仍是两列 chips 的旧面）；
+   * 给了且包含列非空时画在状态段顶部，切换后由持有方落回条件树并重画。
+   */
+  onModeChange?: (mode: QuickFilterMode) => void
   /**
    * 清空条件树（有筛选时才有这颗按钮）。
    * 也是已应用预设的再点落点：预设应用的是整棵条件，再点 _取消_ 即清整棵，
@@ -185,14 +191,24 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     host.appendChild(row)
   } else {
     /* 两列已选 chips：点候选后常连点，列与 chips 都留在原位 */
+    const status = document.createElement('div')
+    status.className = 'quick-filter-status'
+    /*
+      且／或只作用于「包含」这一组；排除列永远是「不许命中」。没有包含 chips 时
+      切换不改变判定，不画一个点了没反应的旋钮。
+    */
+    if (deps.onModeChange !== undefined && state.include.length > 0) {
+      status.appendChild(modeSwitch(state.mode, deps.onModeChange))
+    }
     const cols = document.createElement('div')
-    cols.className = 'quick-filter-status quick-filter-cols'
+    cols.className = 'quick-filter-cols'
     cols.append(
       filterCol('include', 'ui.filter.include', state.include, deps, alsoByAtom),
       filterCol('remove', 'ui.filter.remove', state.remove, deps, alsoByAtom),
     )
     if (deps.onSavePreset) cols.appendChild(savePresetButton(deps))
-    host.appendChild(cols)
+    status.appendChild(cols)
+    host.appendChild(status)
   }
 
   const saved = deps.saved ?? []
@@ -424,6 +440,41 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   }
   if (foot.childElementCount > 0) host.appendChild(foot)
   restorePanelFocus(host, focusKey)
+}
+
+/** 包含条件的且／或分段开关：两段都带可见短词，选中态归 `.ui-btn[data-active]` */
+function modeSwitch(mode: QuickFilterMode, onChange: (mode: QuickFilterMode) => void): HTMLElement {
+  const row = document.createElement('div')
+  row.className = 'quick-filter-mode'
+  row.setAttribute('role', 'group')
+  row.setAttribute('aria-label', t('ui.filter.modeLabel'))
+  const label = document.createElement('span')
+  label.className = 'quick-filter-mode-label'
+  label.textContent = t('ui.filter.modeLabel')
+  row.appendChild(label)
+  const seg = document.createElement('div')
+  seg.className = 'quick-filter-mode-seg'
+  const current: QuickFilterMode = mode === 'any' ? 'any' : 'all'
+  for (const value of ['all', 'any'] as const) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'ui-btn quick-filter-mode-btn'
+    btn.dataset.filterMode = value
+    btn.dataset.focusKey = `mode:${value}`
+    btn.dataset.tip = t(value === 'all' ? 'ui.filter.modeAndHint' : 'ui.filter.modeOrHint')
+    btn.setAttribute('aria-label', t(value === 'all' ? 'ui.filter.modeAndHint' : 'ui.filter.modeOrHint'))
+    btn.setAttribute('aria-pressed', current === value ? 'true' : 'false')
+    if (current === value) btn.dataset.active = '1'
+    btn.textContent = t(value === 'all' ? 'ui.filter.modeAnd' : 'ui.filter.modeOr')
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      if (current === value) return
+      onChange(value)
+    })
+    seg.appendChild(btn)
+  }
+  row.appendChild(seg)
+  return row
 }
 
 /** 保存当前筛选的按钮：非空时留在已保存段头，空列表时挪到脚部，拼装只有这一份 */
