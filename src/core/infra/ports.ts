@@ -868,6 +868,7 @@ export interface App {
    * 都走这一口，避免每处各拼一遍回调。
    */
   openAiRecipeSteps(ids: readonly string[], recipeId: string): void
+  openAiBatch(ids: readonly string[]): void
   /**
    * **文本配方**（如总结）：问一次模型 → 审阅面看全文 →
    * 复制，或在宿主选定的一块下面插入为子块。插入走宿主事务口，一次撤销。

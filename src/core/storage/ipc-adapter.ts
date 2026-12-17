@@ -17,9 +17,27 @@
 import type { CommitBatch, SaveResult, StoragePort } from './port.ts'
 import { createSerialQueue } from './queue.ts'
 import type { RowWrite } from './db-rows.ts'
+import type { ReviewedResult, ReviewedWrite } from './library-reads.ts'
+
+export function sendReviewed(
+  send: NonNullable<LibraryBridge['saveReviewed']>,
+  request: ReviewedWrite,
+): ReviewedResult {
+  for (const checkOnly of [false, true]) {
+    try {
+      const reply = send(request, checkOnly)
+      if (reply?.status === 'committed' && reply.key === request.key) return reply
+      if (!checkOnly && (reply?.status === 'conflict' || reply?.status === 'failed')) return reply
+    } catch {
+      // 丢回执只查同一提交，绝不再发一次写请求。
+    }
+  }
+  return { status: 'unknown' }
+}
 
 /** 主进程那一侧的最小面（`electron/preload.ts` 暴露的同名方法） */
 export interface LibraryBridge {
+  saveReviewed?(request: ReviewedWrite, checkOnly: boolean): ReviewedResult
   /**
    * 壳的平台（同步常量，只在 Electron 里有）：顶栏按它给原生窗口控件让位。
    * 可选是因为测试可以只造一张瘦桥（web 宿主根本没有 `window.qua`）。
@@ -120,7 +138,9 @@ export interface LibraryBridge {
    * 密钥从钥匙串进主进程、**不回渲染层**：这里只回「连接正常」或失败原因。
    */
   aiProbe?(cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown>
+  aiCancel?(runId: string): void
   aiChat?(req: {
+    runId?: string
     configId: string
     baseUrl: string
     model: string

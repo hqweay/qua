@@ -54,6 +54,7 @@ export interface TriggerState {
 }
 
 export interface RetrievalDeps {
+  batchAvailable?: boolean
   ws: Workspace
   kb: MemoryKb
   layers: Layers
@@ -894,7 +895,7 @@ function showMenu(req: MenuRequest): void {
           !(b.command && omitted.has(b.command)) &&
           !(b.submenu && omitted.has(b.submenu)) &&
           // 右键菜单的 AI 动作是配置出来的；一条都没启用就不摆这个空组
-          !(b.submenu === 'blockAi/' && aiMenuRecipes().length === 0),
+          !(b.submenu === 'blockAi/' && !deps.batchAvailable && aiMenuRecipes().length === 0),
       ),
       keyHints(),
     )
@@ -964,7 +965,7 @@ function showMenu(req: MenuRequest): void {
         // AI 子菜单由配方卡头开关驱动；分发按产出去向，不按配方 id——
         // 新内置配方只加数据即有行，步骤走 apply-recipe，文本走 summarize
         if (row.submenu === 'blockAi/') {
-          return aiMenuRecipes().map((r) =>
+          const recipes = aiMenuRecipes().map((r) =>
             stampTarget(
               {
                 id: `ai-recipe/${r.id}`,
@@ -978,6 +979,11 @@ function showMenu(req: MenuRequest): void {
               req.target,
             ),
           )
+          if (deps.batchAvailable) recipes.unshift(stampTarget({
+            id: 'ai-batch', label: t('cmd.ai.batch'), icon: 'lucide:list-checks',
+            group: 'blockAi/1', command: 'core.ai/batch', hint: '',
+          }, req.target))
+          return recipes
         }
         const sub = resolveBindings('menu', ctx, { prefix: row.submenu }).filter(
           (b) => rowAllowed(b, surface) && !(b.command && omitted.has(b.command)),
