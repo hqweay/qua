@@ -4291,15 +4291,27 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
     openList: (trigger) => {
       const tabs = listTabs()
       layers.openMenu({
-        rows: tabs.map((tab) => ({
-          id: tab.id,
-          label: tab.title,
-          ...(tab.names !== undefined && tab.names.length > 0 ? { search: tab.names.join(' ') } : {}),
-          hint: tab.active ? t('ui.tabs.current') : '',
-          // 图标回答「这是哪种表面」，读状态位；不从标题字符串反推（页面可以叫「日记流」）
-          icon: tab.feed ? 'lucide:calendar' : 'lucide:file',
-          group: t('ui.tabs.group'),
-        })),
+        rows: [
+          ...tabs.map((tab) => ({
+            id: tab.id,
+            label: tab.title,
+            ...(tab.names !== undefined && tab.names.length > 0 ? { search: tab.names.join(' ') } : {}),
+            hint: tab.active ? t('ui.tabs.current') : '',
+            // 图标回答「这是哪种表面」，读状态位；不从标题字符串反推（页面可以叫「日记流」）
+            icon: tab.feed ? 'lucide:calendar' : 'lucide:file',
+            group: t('ui.tabs.group'),
+          })),
+          // 条装满后 `+` 会随 tab 滚出视口，新建入口必须跟着溢出物收进集合。
+          {
+            id: 'tab/new',
+            label: t('ui.tabs.new'),
+            icon: 'lucide:plus',
+            group: t('ui.tabs.group'),
+            onActivate: () => {
+              newTab()
+            },
+          },
+        ],
         anchor: null,
         trigger,
         title: t('ui.tabs.all', { n: tabs.length }),
