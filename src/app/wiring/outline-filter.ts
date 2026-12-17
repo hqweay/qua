@@ -24,6 +24,7 @@ import {
   filterAddAtom,
   filterDropAtom,
   filterNodeActive,
+  filterSetMode,
   hasChildrenViewBody,
   aliasesOf,
   hasList,
@@ -345,6 +346,10 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       },
       onDrop: (atom) => {
         const edit = filterDropAtom(activeNode(), atom)
+        if (edit.changed) api.set(edit.node)
+      },
+      onModeChange: (mode) => {
+        const edit = filterSetMode(activeNode(), mode)
         if (edit.changed) api.set(edit.node)
       },
       onClear: () => api.clear(),

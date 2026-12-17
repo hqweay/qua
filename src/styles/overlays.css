@@ -1814,12 +1814,6 @@
 .quick-filter-status {
   padding-bottom: var(--ui-gap-2);
   border-bottom: 1px solid var(--ui-border-subtle);
-  /* 状态段是唯一能无限长高的固定区（已选够多时两列 chip 折行几十行）：
-     不封顶时它吃掉整个弹层高度，把候选区压没、脚部裁出底边（实测 4px）。
-     封顶自滚：已选再多也只占这一段，摘 chip 的入口仍在段内。 */
-  max-height: min(30vh, 12rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 .quick-filter-status-empty {
   color: var(--ui-text-tertiary);
@@ -1828,6 +1822,26 @@
 .quick-filter-cols {
   display: flex;
   gap: var(--ui-gap-4);
+  /* 已选 chips 是唯一能无限长高的区（够多时两列折行几十行）：封顶自滚，
+     且／或开关留在滚动区外始终可点；已选再多也只占这一段，摘 chip 的入口仍在段内。 */
+  max-height: min(30vh, 12rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 包含条件的且／或分段：标题说明只管「包含」这一组，选中态归 `.ui-btn[data-active]` */
+.quick-filter-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  margin-bottom: var(--ui-gap-2);
+}
+.quick-filter-mode-label {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.quick-filter-mode-seg {
+  display: inline-flex;
+  gap: var(--ui-gap-1);
 }
 .quick-filter-col {
   display: flex;

@@ -36281,6 +36281,49 @@ await check('T281 快速筛选：新建查询默认不查询；查询块的漏�
   assert(sliced.active === '', '切片生效态由筛选 pill 承接（选项按钮不再自己翻色）')
   assert(sliced.undo > pre.undo, `写切片是一条可撤销的写：${pre.undo}→${sliced.undo}`)
 
+  // 视图筛选用同一个面板：包含条件可切且／或，写回的仍是同一棵条件树
+  const modeBtns = page.locator('.queryview-optionspanel .quick-filter-mode-btn')
+  assert((await modeBtns.count()) === 2, `有包含 chip 时选项面板应给出且／或两段：${await modeBtns.count()}`)
+  await page.locator('.queryview-optionspanel .quick-filter-mode-btn[data-filter-mode="any"]').click()
+  await page.waitForTimeout(400)
+  const orSlice = await page.evaluate((id) => {
+    const find = (l) => {
+      for (const b of l) {
+        if (b.id === id) return b
+        const r = find(b.children ?? [])
+        if (r) return r
+      }
+      return null
+    }
+    const b = find(window.__qua.__editor.store.blocks)
+    return {
+      filter: b?.props?._defaultFilter ?? null,
+      anyPressed: document
+        .querySelector('.queryview-optionspanel .quick-filter-mode-btn[data-filter-mode="any"]')
+        ?.getAttribute('aria-pressed') ?? '',
+    }
+  }, bid)
+  assert(
+    orSlice.filter && 'any' in orSlice.filter && Array.isArray(orSlice.filter.any) && orSlice.filter.any.length === 1,
+    `切到或之后切片应是根 any（单颗也保住模式）：${JSON.stringify(orSlice.filter)}`,
+  )
+  assert(orSlice.anyPressed === 'true', `或段应显示按下态：${orSlice.anyPressed}`)
+  await page.locator('.queryview-optionspanel .quick-filter-mode-btn[data-filter-mode="all"]').click()
+  await page.waitForTimeout(400)
+  const andSlice = await page.evaluate((id) => {
+    const find = (l) => {
+      for (const b of l) {
+        if (b.id === id) return b
+        const r = find(b.children ?? [])
+        if (r) return r
+      }
+      return null
+    }
+    const b = find(window.__qua.__editor.store.blocks)
+    return b?.props?._defaultFilter ?? null
+  }, bid)
+  assert(andSlice && !('any' in andSlice), `切回且之后单颗包含压回原子：${JSON.stringify(andSlice)}`)
+
   // Shift+点同一颗 ⇒ 挪到排除（全排掉）；清除 ⇒ 回到原样且删掉那一格
   await tags.first().click({ modifiers: ['Shift'] })
   await page.waitForTimeout(400)
@@ -36447,6 +36490,79 @@ await check('T281 快速筛选：新建查询默认不查询；查询块的漏�
 
   await ctx.close()
   return '新查询默认 0 行；查询块漏斗写 _defaultFilter（基础条件不动、可撤销）；中心漏斗筛当前屏且正在编辑的块不被藏；清除都回原样'
+})
+
+await check('T281f 全局筛选且／或切换：包含多处条件可切且/或、切换即时重算命中行、重开面板保持模式', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const opened = await page.evaluate(() => {
+    const p = window.__qua.pages().find((x) => (x.title ?? '').includes('欢迎使用相'))
+    if (!p) return 0
+    window.__qua.invoke('core.page/open', { pageId: p.id })
+    return 1
+  })
+  await page.waitForTimeout(500)
+  assert(opened === 1, '前置：打开了种子页「欢迎使用相」')
+  await page.locator('#center-filter').click()
+  await page.waitForTimeout(250)
+  const totalRows = await page.evaluate(() => window.__qua.__editor.rows().length)
+  const tags = page.locator('.popover.filterpop .quick-filter-tags .quick-filter-chip')
+  assert((await tags.count()) >= 2, `前置：种子页至少有两颗标签候选：${await tags.count()}`)
+  await tags.filter({ hasText: '任务' }).first().click()
+  await page.waitForTimeout(350)
+  await tags.filter({ hasText: '证据' }).first().click()
+  await page.waitForTimeout(350)
+
+  const stat = () =>
+    page.evaluate(() => ({
+      rows: window.__qua.__editor.rows().length,
+      modeAll: document
+        .querySelector('.popover.filterpop .quick-filter-mode-btn[data-filter-mode="all"]')
+        ?.getAttribute('aria-pressed') ?? '',
+      modeAny: document
+        .querySelector('.popover.filterpop .quick-filter-mode-btn[data-filter-mode="any"]')
+        ?.getAttribute('aria-pressed') ?? '',
+      include: document.querySelectorAll('.popover.filterpop .quick-filter-col[data-col="include"] .quick-filter-chip').length,
+    }))
+  const andNow = await stat()
+  assert(andNow.include === 2, `前置：包含列有两颗 chip：${andNow.include}`)
+  assert(andNow.modeAll === 'true' && andNow.modeAny === 'false', `默认是且：${JSON.stringify(andNow)}`)
+  assert(andNow.rows < totalRows, `且模式收窄：${totalRows}→${andNow.rows}`)
+
+  await page.locator('.popover.filterpop .quick-filter-mode-btn[data-filter-mode="any"]').click()
+  await page.waitForTimeout(450)
+  const orNow = await stat()
+  assert(
+    orNow.modeAny === 'true' && orNow.modeAll === 'false',
+    `切到或之后分段态跟上：${JSON.stringify(orNow)}`,
+  )
+  assert(orNow.rows > andNow.rows, `或模式即时重算命中行（并集比交集多）：${andNow.rows}→${orNow.rows}`)
+  assert(orNow.rows <= totalRows, `或模式仍是这一屏的子集：${orNow.rows} <= ${totalRows}`)
+
+  // 关掉再开：模式编码在条件树里，重开面板仍是或
+  await page.locator('#center-filter').click()
+  await page.waitForTimeout(200)
+  await page.locator('#center-filter').click()
+  await page.waitForTimeout(300)
+  const reopened = await stat()
+  assert(
+    reopened.modeAny === 'true' && reopened.rows === orNow.rows,
+    `重开面板模式与命中行保持：${JSON.stringify(reopened)} vs ${JSON.stringify(orNow)}`,
+  )
+
+  // 切回且立即回到交集行数
+  await page.locator('.popover.filterpop .quick-filter-mode-btn[data-filter-mode="all"]').click()
+  await page.waitForTimeout(450)
+  const back = await stat()
+  assert(back.modeAll === 'true' && back.rows === andNow.rows, `切回且立即重算：${JSON.stringify(back)} vs ${JSON.stringify(andNow)}`)
+
+  await page.locator('.popover.filterpop .quick-filter-clear').click()
+  await page.waitForTimeout(350)
+  const cleared = await page.evaluate(() => window.__qua.__editor.rows().length)
+  assert(cleared === totalRows, `清除筛选回到全部行：${totalRows}→${cleared}`)
+
+  await ctx.close()
+  return `且=${andNow.rows} 行、或=${orNow.rows} 行（全集 ${totalRows}）；切换即时；重开保持或；切回且回原数；清除回全集`
 })
 
 await check('T282 页签：同一块不重复打开；放得下就平铺、放不下交给集合入口', async () => {
