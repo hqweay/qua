@@ -1428,6 +1428,19 @@ export function setFieldHidden(owner: Block, propId: string, hidden: boolean): b
 }
 
 /**
+ * 新声明加入时继承同一 `propId` 的共享显示状态：
+ * 既有声明标签全都隐藏 ⇒ 新声明也隐藏；没有既有声明或尚有可见声明 ⇒ 保持可见。
+ * 只负责声明本身（已声明返回 false）；调用方在声明写入的同一笔事务里调用。
+ */
+export function declareFieldInheritingHidden(owner: Block, propId: string, tags: readonly Block[]): boolean {
+  const owners = declaringTagsOf(propId, tags).filter((tag) => tag.id !== owner.id)
+  const hidden = owners.length > 0 && owners.every((tag) => isFieldHidden(tag, propId))
+  if (!declareField(owner, propId)) return false
+  if (hidden) setFieldHidden(owner, propId, true)
+  return true
+}
+
+/**
  * **提名/取消提名代表字段**（写入口；与 `declareField` 同一层判据）。
  *
  * 准入：只有标签能提名；`def` 必须是本标签已声明（`declaredFieldIds`）、

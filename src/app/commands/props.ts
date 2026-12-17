@@ -57,7 +57,7 @@ import {
   walkForest,
   clearKeepsField,
   clearValue,
-  declareField,
+  declareFieldInheritingHidden,
   declareOwnProp,
   declaredFieldIds,
   displayNameOf,
@@ -231,7 +231,7 @@ export function propsCommands(
     // 「自己的值」与「成员的声明」可以同时存在于同一个页/标签块上。
     if (target === 'declared') {
       // 声明必须有自动获得方（标签的成员、页的子块）—— 普通块没有，返回 false 不写
-      d.write(blockId, () => void declareField(b, propId))
+      d.write(blockId, () => void declareFieldInheritingHidden(b, propId, d.kb.tags()))
       return
     }
     d.write(blockId, () => declareOwnProp(b, propId))
@@ -541,7 +541,7 @@ export function propsCommands(
           if (blockId) {
             const b = d.kb.get(blockId)
             if (b) {
-              if (target === 'declared') tx.patch(blockId, (x) => void declareField(x, def.id))
+              if (target === 'declared') tx.patch(blockId, (x) => void declareFieldInheritingHidden(x, def.id, d.kb.tags()))
               else tx.patch(blockId, (x) => declareOwnProp(x, def.id))
             }
           }
@@ -573,7 +573,7 @@ export function propsCommands(
       }
       const label = propLabel(source) || source.id
       if (sourceOwner === ownerTagId) {
-        d.run((tx) => tx.patch(ownerTagId, (b) => void declareField(b, source.id)))
+        d.run((tx) => tx.patch(ownerTagId, (b) => void declareFieldInheritingHidden(b, source.id, d.kb.tags())))
         d.repaintBlocks([ownerTagId])
         return source.id
       }
@@ -587,7 +587,7 @@ export function propsCommands(
           (propKindOf(def) !== 'text' || (formatOf(def) ?? 'plain') === (formatOf(source) ?? 'plain')),
       )
       if (existing) {
-        d.run((tx) => tx.patch(ownerTagId, (b) => void declareField(b, existing.id)))
+        d.run((tx) => tx.patch(ownerTagId, (b) => void declareFieldInheritingHidden(b, existing.id, d.kb.tags())))
         d.repaintBlocks([ownerTagId])
         d.toast(t('ui.props.reused', { source: `#${displayNameOf(owner)}` }), 'info')
         return existing.id
@@ -595,7 +595,7 @@ export function propsCommands(
       const copy = copyPropDefShape(source, ownerTagId)
       d.run((tx) => {
         tx.insert(copy, null, d.kb.roots().length)
-        tx.patch(ownerTagId, (b) => void declareField(b, copy.id))
+        tx.patch(ownerTagId, (b) => void declareFieldInheritingHidden(b, copy.id, d.kb.tags()))
       })
       d.repaintBlocks([ownerTagId, copy.id])
       d.toast(t('ui.props.copied', { label }))
