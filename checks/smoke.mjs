@@ -35893,7 +35893,7 @@ await check('T282 页签：同一块不重复打开；放得下就平铺、放�
   assert(shape.addInStrip && shape.addAfterLast, `「+」应在 tab 条内紧跟最后一张 tab：${JSON.stringify(shape)}`)
 
   await page.click('#center-tab-list')
-  await page.waitForFunction(() => document.querySelectorAll('.layer-item').length === 5, null, { timeout: 2000 })
+  await page.waitForFunction(() => document.querySelectorAll('.layer-item').length === 6, null, { timeout: 2000 })
   const rows = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((r) => ({
     label: r.querySelector('.layer-label')?.textContent ?? '',
     hint: r.querySelector('.layer-hint')?.textContent ?? '',
@@ -36039,6 +36039,54 @@ await check('T282h 顶栏 +：紧贴最后一张 tab 右侧（Edge 式），不�
   assert(after.inside && after.trailing && after.afterLast && after.gap !== null && after.gap <= after.token + 1, `新建后 + 仍紧跟最后一张：${JSON.stringify(after)}`)
   await ctx.close()
   return `单张/多张时 + 紧贴最后一张右侧（gap=${many.gap}px，距条尾 ${many.farFromEdge}px），点击仍新建（${before}→${after.count}）`
+})
+
+await check('T282i 页签溢出：+ 被滚出视口时，全部页签集合仍提供新建页签并真正新增', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageIds = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  let overflow = false
+  for (let i = 0; i < 40 && !overflow; i++) {
+    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i % pageIds.length])
+    await page.waitForTimeout(25)
+    overflow = await page.evaluate(() => {
+      const s = document.getElementById('center-tabs')
+      return s.scrollWidth > s.clientWidth + 1
+    })
+  }
+  assert(overflow, '前置：页签条应已溢出（造出足够多 tab）')
+  // 切到第一张：fitToActive 把末尾的 + 留在视口外
+  await page.evaluate(() => document.querySelector('#center-tabs .center-tab')?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  await page.waitForTimeout(200)
+  const cut = await page.evaluate(() => {
+    const s = document.getElementById('center-tabs')
+    const a = document.getElementById('center-tab-add')
+    const sr = s.getBoundingClientRect()
+    const ar = a.getBoundingClientRect()
+    const active = s.querySelector('.center-tab[data-active="1"]')?.getBoundingClientRect()
+    return {
+      count: s.querySelectorAll('.center-tab').length,
+      addVisible: ar.left >= sr.left - 1 && ar.right <= sr.right + 1,
+      activeVisible: Boolean(active && active.left >= sr.left - 1 && active.right <= sr.right + 1),
+    }
+  })
+  assert(cut.count > 1 && cut.activeVisible, `前置：溢出后切到第一张，当前页仍应可见：${JSON.stringify(cut)}`)
+  assert(!cut.addVisible, `前置：当前非末张且页签溢出时，+ 应在视口外：${JSON.stringify(cut)}`)
+  await page.click('#center-tab-list')
+  await page.waitForSelector('.layer-item')
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
+  assert(rows.includes('新建页签'), `溢出时全部页签集合仍要有新建入口：${JSON.stringify(rows.slice(-5))}`)
+  await page.locator('.layer-item', { hasText: '新建页签' }).click()
+  await page.waitForTimeout(250)
+  const after = await page.evaluate(() => ({
+    count: document.querySelectorAll('#center-tabs .center-tab').length,
+    menu: document.querySelectorAll('.layer').length,
+  }))
+  assert(after.count === cut.count + 1, `点击集合里的新建页签应新增一张 tab：${cut.count} → ${after.count}`)
+  assert(after.menu === 0, `新建后集合菜单应关闭：${JSON.stringify(after)}`)
+  await ctx.close()
+  return `溢出（${cut.count} 张）且当前非末张时，+ 在视口外；全部页签集合可新建（${cut.count}→${after.count}）`
 })
 
 await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不拆建', async () => {
