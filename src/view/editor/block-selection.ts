@@ -423,16 +423,32 @@ export class BlockSelection {
     return offsetAtPoint(tx, x, y) ?? fallback
   }
 
-  /** 折叠光标是否在目标块的首/末可见行；单行块末尾也算向上边界 */
+  /**
+   * 折叠光标是否在目标块的首/末可见行；单行块末尾也算向上边界。
+   *
+   * 分割线的说明格是 flex：容器自身只有一个盒，折行后的视觉行只能从内容 Range 量。
+   * 否则长说明中间那一行会被当成整块边界，↑/↓ 直接跳过块内行；单行（含 mark
+   * 拆出的多个盒）与空说明仍判在边界，交回调用方离开分割线。
+   */
   private caretOnEdge(id: string, dir: -1 | 1): boolean {
     const s = this.ed.readSel()
     if (!s || s.aBlock !== id || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
     const tx = this.ed.txEl(id)
     const caret = this.ed.caretRect()
     if (!tx || !caret) return false
-    const rects = [...tx.getClientRects()]
-    const edge = dir > 0 ? rects[rects.length - 1] : rects[0]
-    return Boolean(edge && Math.abs(caret.top - edge.top) <= Math.min(8, edge.height / 2))
+    const loc = locate(this.ed.doc, id)
+    const divider = Boolean(loc && isDividerBlock(loc.block))
+    let rects: DOMRect[]
+    if (divider) {
+      const range = document.createRange()
+      range.selectNodeContents(tx)
+      rects = [...range.getClientRects()].filter((r) => r.width > 0 || r.height > 0)
+    } else {
+      rects = [...tx.getClientRects()]
+    }
+    if (rects.length === 0) return divider
+    const edge = rects.reduce((a, b) => (dir > 0 ? (b.top > a.top ? b : a) : (b.top < a.top ? b : a)))
+    return Math.abs(caret.top - edge.top) <= Math.min(8, edge.height / 2)
   }
 
   /**
@@ -463,9 +479,7 @@ export class BlockSelection {
         if (s.aBlock !== s.hBlock || s.aOff !== s.hOff) return 'native'
         const loc = locate(this.ed.doc, s.aBlock)
         if (!loc) return 'native'
-        // 分割线对纵向键是单行标签：落点只有说明末尾那一格，没有块内行间导航，
-        // 也不把键交给浏览器在 flex/mark 盒之间穿行——直接在下一行落点。
-        if (!isDividerBlock(loc.block) && !this.caretOnEdge(s.aBlock, dir)) return 'native'
+        if (!this.caretOnEdge(s.aBlock, dir)) return 'native'
         /**
          * 边界一旦成立，这一键就归模型了：`loc` 所在行不能整块操作（日记日期／字段定义
          * 抬头这类只读投影）时，上下没有**可走的目标** ⇒ 停原地。回落给原生的话，

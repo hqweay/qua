@@ -54825,6 +54825,94 @@ await check('T542 分割线说明含加粗 mark：↑/↓ 落到说明末尾，�
   return '含加粗 mark 的分割线：↑/↓ 落到说明末尾（3），下一次同方向键直接离开；块选区交回同'
 })
 
+/**
+ * **T543：折行的分割线说明仍是正文，↑/↓ 先在视觉行之间走，到首/末行才离开。**
+ *
+ * 分割线说明格是 flex，长说明会折成多行；不能把整块当单行标签直接跳走。
+ */
+await check('T543 折行分割线说明：↑/↓ 先在说明内部按视觉行走，到边缘才离开', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const longText = '这是一段很长的分割线说明文字用来测试折行以后方向键是否还能在说明内部按视觉行走'.repeat(4)
+  await page.evaluate((longText) => {
+    const at = Date.now()
+    const mk = (id, content, props) => ({
+      id,
+      content,
+      children: [],
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const pageBlock = mk('T543-page', [{ t: 'text', v: 'T543页' }], { _aliases: ['T543页'], _lists: ['page'] })
+    const above = mk('T543-above', [{ t: 'text', v: '上方文本' }])
+    const divider = mk('T543-div', [{ t: 'text', v: longText }], { _type: 'core/divider' })
+    const below = mk('T543-below', [{ t: 'text', v: '下方文字' }])
+    pageBlock.children.push(above, divider, below)
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(pageBlock)
+    })
+  }, longText)
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T543-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="T543-div"]', { timeout: 3000 })
+  await page.waitForTimeout(300)
+
+  const state = () =>
+    page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const tx = document.querySelector('#editor .blk[data-block-id="T543-div"] > .tx')
+      const range = document.createRange()
+      if (tx) range.selectNodeContents(tx)
+      const lines = tx
+        ? new Set(
+            [...range.getClientRects()]
+              .filter((r) => r.width > 0 || r.height > 0)
+              .map((r) => Math.round(r.top)),
+          ).size
+        : 0
+      const caret = ed.caretRect()
+      return { block: ed.sel?.aBlock ?? '', off: ed.sel?.aOff ?? -1, lines, top: caret?.top ?? -1 }
+    })
+
+  const len = longText.length
+  await page.evaluate(() => window.__qua.focusBlock('T543-below', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  let s = await state()
+  assert(s.block === 'T543-div' && s.off === len && s.lines > 1, `前置：↓/↑ 进入折行说明应停在末尾且确实折行：${JSON.stringify(s)}`)
+
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(
+    s.block === 'T543-div' && s.off < len && s.off >= 0,
+    `折行说明末尾按 ↑ 应走到上一视觉行，不能直接跳出块：${JSON.stringify(s)}`,
+  )
+
+  await page.evaluate(() => window.__qua.focusBlock('T543-div', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(
+    s.block === 'T543-div' && s.off > 0,
+    `折行说明首行按 ↓ 应走到下一视觉行，不能直接跳出块：${JSON.stringify(s)}`,
+  )
+
+  // 连续向上一直走到说明首行，再按一次才离开到上方块。
+  await page.evaluate(() => window.__qua.focusBlock('T543-div', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(s.block === 'T543-above', `折行说明首行按 ↑ 应离开到上方块：${JSON.stringify(s)}`)
+
+  await ctx.close()
+  return '折行说明：↑/↓ 先在视觉行之间走；首/末行才离开'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
