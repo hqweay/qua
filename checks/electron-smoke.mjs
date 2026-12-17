@@ -2967,24 +2967,34 @@ await check('E20 移动后立刻刷新不丢：Tab 缩进后不等防抖直接 r
   })
   assert(pick, '前置：第一页里要有「有前兄弟」的块可缩进')
   await page.evaluate((id) => window.__qua.focusBlock(id, 1), pick.id)
-  await page.keyboard.press('Tab')
-  const depthAfterTab = await page.evaluate(
-    (id) => Number(document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.depth),
-    pick.id,
-  )
-  assert(depthAfterTab === pick.depth + 1, `Tab 应缩进一级：${pick.depth} → ${depthAfterTab}`)
-  // 同步派发 beforeunload（不等防抖、也不等落盘链）：有未落批次时它必须被拦下，
-  // 然后由拦截方在落完之后自己发起刷新。直接 reload() 是竞态（链赢过卸载就绿，
-  // 量的是运气不是机制），故钉这一格。
+  /**
+   * 派发点必须在 Tab 之后的同一页面事件循环里量：跨到 Node 再回来时，
+   * 高负载下 250ms 防抖可能早已落完，读到的是「没有在途批次」（量错窗口）。
+   * 在捕获阶段盯这一次 Tab 的 keydown 后排 0ms，等应用处理完缩进、防抖还没到，
+   * 再按模型派的 beforeunload 拦一次。结果存 sessionStorage 过刷新。
+   */
+  await page.evaluate((id) => {
+    sessionStorage.removeItem('__e20')
+    const arm = (e) => {
+      if (e.key !== 'Tab') return
+      window.removeEventListener('keydown', arm, true)
+      window.setTimeout(() => {
+        const depth = Number(document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.depth)
+        const ev = new Event('beforeunload', { cancelable: true })
+        window.dispatchEvent(ev)
+        sessionStorage.setItem('__e20', JSON.stringify({ depth, prevented: ev.defaultPrevented }))
+      }, 0)
+    }
+    window.addEventListener('keydown', arm, true)
+  }, pick.id)
   const navigated = page.waitForEvent('load', { timeout: 10000 }).then(() => true, () => false)
-  const prevented = await page.evaluate(() => {
-    const e = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(e)
-    return e.defaultPrevented
-  })
-  assert(prevented, 'Tab 后立刻 beforeunload 应被拦下（等这批落完再刷新）——实际直接放行卸载，这批会丢')
+  await page.keyboard.press('Tab')
   assert(await navigated, '被拦下后应由拦截方在落盘完成后自己发起刷新（10s 内没等到）')
   await page.waitForFunction(() => Boolean(window.__qua))
+  const check = await page.evaluate(() => JSON.parse(sessionStorage.getItem('__e20') ?? 'null'))
+  assert(check, 'E20 页面内检查点应跨刷新存活')
+  assert(check.depth === pick.depth + 1, `Tab 应缩进一级：${pick.depth} → ${check.depth}`)
+  assert(check.prevented, 'Tab 后立刻 beforeunload 应被拦下（等这批落完再刷新）——实际直接放行卸载，这批会丢')
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(800)
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
@@ -2998,7 +3008,7 @@ await check('E20 移动后立刻刷新不丢：Tab 缩进后不等防抖直接 r
     `刷新后块回到原位了（depth ${depthAfterReload}，期望 ${pick.depth + 1}）—— 移动那批 op 没落盘`,
   )
   await app.close()
-  return `Tab ${pick.depth}→${depthAfterTab}，立刻刷新后仍在 ${depthAfterReload}（没回滚）`
+  return `Tab ${pick.depth}→${check.depth}，立刻刷新后仍在 ${depthAfterReload}（没回滚）`
 })
 
 /* ═══════════════════════════════════════════════════ E21 折叠后立刻刷新不丢 */

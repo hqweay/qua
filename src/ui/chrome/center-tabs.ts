@@ -198,8 +198,8 @@ export function renderCenterTabs(
   // `+` 永远排在最后一张 tab 之后；没有 tab 时它就是条内第一颗（落在条首）
   if (root.lastChild !== addEl) root.appendChild(addEl)
 
-  // `+` 与集合入口都是静态节点：每次重画只覆盖图标/文案/回调，不累积监听
-  renderIcon(addEl, 'lucide:plus', 'plus')
+  // `+` 与集合入口都是静态节点：每次重画只覆盖文案/回调，不累积监听；图标只画一次，免得整条 emit 重造 SVG
+  if (addEl.dataset.icon !== 'lucide:plus') renderIcon(addEl, 'lucide:plus', 'plus')
   addEl.dataset.tip = t('ui.tabs.new')
   addEl.setAttribute('aria-label', t('ui.tabs.new'))
   addEl.onclick = () => {

@@ -10566,7 +10566,7 @@ await check('T217 从正文拖块到卡片堆栈的空隙 ⇒ 窗口卡插到那
   // 先钉两张进右槽：清单里它们按拖入顺序相邻
   const d1 = await dragBlockToDock(page, ids.a, 'right')
   const d2 = await dragBlockToDock(page, ids.b, 'right')
-  assert(d1?.hot && d2?.hot, '两次拖入都应高亮')
+  assert((d1?.marks ?? 0) > 0 && (d2?.marks ?? 0) > 0, '两次拖入都应画落点线')
   await page.waitForTimeout(160)
   const seeded = await dockState(page)
   const ia = seeded.pref.right.cards.indexOf(ids.a)
@@ -10623,7 +10623,7 @@ await check('T218 从正文拖块到某张窗口卡的正文区 ⇒ 移进那张
   })
   assert(ids.root && ids.src && ids.root !== ids.src, `应有带孩子的卡根与一个不在它子树里的源块：${JSON.stringify(ids)}`)
   const pin = await dragBlockToDock(page, ids.root, 'right')
-  assert(pin?.hot, '卡根拖入右槽应高亮')
+  assert((pin?.marks ?? 0) > 0 || pin?.endMark, '卡根拖入右槽应画落点线')
   await page.waitForTimeout(160)
 
   /**
@@ -10696,7 +10696,7 @@ await check('T47 槽内连续输入不被整槽重画打断；⌘Z 在槽里回�
   await openFirstPage(page)
   const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)?.id ?? '')
   const drag = await dragBlockToDock(page, id, 'left')
-  assert(drag?.hot, '拖进左槽应给出高亮')
+  assert((drag?.marks ?? 0) > 0 || drag?.endMark, '拖进左槽应画落点线')
   await page.waitForTimeout(140)
 
   const sel = `#dock-left .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .tx`
@@ -14915,7 +14915,7 @@ await check(
     const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)?.id ?? '')
     assert(id, '应有一个可拖的普通块')
     const drag = await dragBlockToDock(page, id, 'left')
-    assert(drag?.hot, '拖进左槽应给出高亮')
+    assert((drag?.marks ?? 0) > 0 || drag?.endMark, '拖进左槽应画落点线')
     await page.waitForTimeout(200)
 
     /**
@@ -15869,7 +15869,7 @@ await check('T105 拖拽一条缝：从侧槽拖一个块到正文 ⇒ 写树（
 
   // 先钉进左槽：顺带验载荷换了 MIME（brew 的 `carried` 读的就是新键）
   const pin = await dragBlockToDock(page, ids.src, 'left')
-  assert(pin?.carried === ids.src && pin.hot, `拖进槽应带着块 id 并高亮：${JSON.stringify(pin)}`)
+  assert(pin?.carried === ids.src && ((pin?.marks ?? 0) > 0 || pin?.endMark), `拖进槽应带着块 id 并画落点线：${JSON.stringify(pin)}`)
   await page.waitForTimeout(180)
 
   // 从槽里的块标拖到正文行上沿 ⇒ 真的移动（旧实现读 editor.dragId，这里必为空 ⇒ 空操作）
