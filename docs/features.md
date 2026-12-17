@@ -122,6 +122,8 @@ The tab context menu is an object menu: rename tab, close in bulk, pin (so bulk 
 
 **Boss key (quick hide).** In the desktop app a global shortcut — `⌘⌥B` on macOS, `Ctrl+Alt+B` on Windows/Linux — hides all visible Qua windows even when the app is in the background; windows are only hidden, not destroyed, so pending edits still flush. Pressing it again shows those windows and focuses the one that had focus; windows that were already minimized stay minimized. Change it under Settings → Shortcuts → Global shortcut (a device preference, not synced with the library). If the system or another app owns the combination, the row reports that the key is not active and the previous shortcut stays registered. Not available in the web demo.
 
+The entry bar and its groups can also be dragged into the left/right dock: hovering shows a precise before/after line (empty docks keep an end line), duplicates are `no-drop` with a message, and a whole group and a dock tray convert as one unit; right-click offers Move to left/right side depending on the current side.
+
 ## Batch actions
 
 Query results can be handled in bulk: a hover selection column on the left of tables and a tri-state header select, `Shift` for ranges, corner checkboxes on cards, and the existing block selection in outlines. A batch bar appears above the results (N selected · actions · ×) with value (add/remove tags), produce (copy text/references), and structure (delete) groups; deleting asks once for the combined cost and every action is a single undo.
