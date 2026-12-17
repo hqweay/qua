@@ -4383,6 +4383,9 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
             id: 'tab/rename',
             label: t('ui.tabs.rename'),
             icon: 'lucide:pencil',
+            onActivate: () => {
+              openTabRenamePrompt(id, el)
+            },
           },
           {
             id: 'tab/close',
@@ -4436,10 +4439,6 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
         trigger: el,
         triggerKey: `tab:${id}`,
         onPick: (row) => {
-          if (row.id === 'tab/rename') {
-            openTabRenamePrompt(id, el)
-            return
-          }
           if (row.command) void registry.invoke(row.command, (row.args ?? {}) as Record<string, unknown>, 'menu', uiCtx())
         },
       })

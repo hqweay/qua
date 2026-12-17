@@ -198,6 +198,13 @@ export function setupPages(deps: PagesDeps) {
    */
   type NavPoint = { id: string; feed: boolean; state?: ViewState }
   type TabNav = { back: NavPoint[]; forward: NavPoint[] }
+  /** 所有页签共有的身份与显示覆盖（会话态，关掉页签即消失） */
+  type TabCommon = {
+    id: string
+    pinned?: boolean
+    /** 自定义显示名（覆盖派生默认名）；会话态，关掉这张页签即消失 */
+    customTitle?: string
+  }
   /**
    * **一个块 tab ＝ 一份保存的视图**（不是一台并行编辑器）：
    * `doc` 是装载单位（roots／folded／contexts／expandedRoots／viewRootId），
@@ -207,9 +214,8 @@ export function setupPages(deps: PagesDeps) {
    * 表面 tab（派生/工具面）只有身份：**终点面**——没有 doc、没有位置、没有历史，
    * 名字取自目录（固定名），按 kind 去重，关闭即回。
    */
-  type BlockTabState = {
+  type BlockTabState = TabCommon & {
     kind: 'block'
-    id: string
     activeId: string
     feed: boolean
     /**
@@ -227,13 +233,12 @@ export function setupPages(deps: PagesDeps) {
     state: ViewState
     viewStates: Map<string, ViewState>
     nav: TabNav
-    pinned?: boolean
-    /** 自定义显示名（覆盖派生默认名）；会话态，关掉这张页签即消失 */
-    customTitle?: string
   }
-  type SurfaceTabState =
-    | { kind: 'derived'; id: string; card: DerivedCardId; pinned?: boolean; customTitle?: string }
-    | { kind: 'utility'; id: string; face: UtilityFaceId; pinned?: boolean; customTitle?: string }
+  type SurfaceTabState = TabCommon &
+    (
+      | { kind: 'derived'; card: DerivedCardId }
+      | { kind: 'utility'; face: UtilityFaceId }
+    )
   type TabState = BlockTabState | SurfaceTabState
   const emptyViewState = (): ViewState => ({ scroll: null, sel: null })
   const tabs: TabState[] = []
