@@ -4282,12 +4282,8 @@
 .tag-chip:hover .tag-chip-caret {
   color: var(--ui-text-secondary);
 }
-/* 多标签（≥2）时 chips 可拖拽重排：抓手指向可拖，拖动中压暗（落点预览由 DOM 实时搬位）。
-   折叠列表里的 chip 同样可拖去别的块，抓手指向与行内同形。 */
-.blk-tags .tag-chip[draggable='true'],
-.tag-list .tag-chip[draggable='true'] {
-  cursor: grab;
-}
+/* 标签 chip 可拖拽重排/跨块挂标签，但悬停保留 `.tag-chip` 本体的可点击指向：
+   点开标签是主操作，抓手会把它误说成只能拖。拖动中压暗（落点预览由 DOM 实时搬位）。 */
 .tag-chip[data-dragging] {
   opacity: var(--ui-faint);
 }
