@@ -43,6 +43,8 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
   'core.tab/close-left': (a, app) => app.closeLeftTabs(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
   'core.tab/close-right': (a, app) => app.closeRightTabs(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
   'core.tab/toggle-pin': (a, app) => app.togglePinTab(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
+  'core.tab/rename': (a, app) =>
+    app.renameTab(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined, typeof a.title === 'string' ? a.title : ''),
   // 阅读面：目标缺省＝光标所在块（块菜单/命令面板可能不带 id）
   'core.reader/open': (a, app) => {
     const id = typeof a.blockId === 'string' && a.blockId !== '' ? a.blockId : (app.ed.caretBlock() ?? '')

@@ -28,6 +28,8 @@ export interface CenterTabsHandlers {
   create: () => void
   /** 右键这张页签：装配层在它上面开对象菜单（批量关闭/钉住/复制） */
   openMenu?: (id: string, el: HTMLElement) => void
+  /** 双击页签标题：装配层打开重命名浮层（与右键菜单同一入口） */
+  rename?: (id: string, el: HTMLElement) => void
   /** 打开「全部页签」集合（装配层用 Layers 列出，回调回来 activate） */
   openList: (trigger: HTMLElement) => void
 }
@@ -103,6 +105,7 @@ function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandle
   el.setAttribute('aria-selected', String(tab.active))
   el.tabIndex = tab.active ? 0 : -1
   if (el.dataset.tip !== tab.title) el.dataset.tip = tab.title
+  if (el.getAttribute('aria-label') !== tab.title) el.setAttribute('aria-label', tab.title)
   const label = el.querySelector<HTMLElement>('.center-tab-title')
   if (label && label.textContent !== tab.title) label.textContent = tab.title
   rowSpecs.set(el, { id: tab.id, active: tab.active, handlers })
@@ -112,6 +115,13 @@ function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandle
     // 已经是当前屏就别再切一次（重复 activate 会白写一次历史）
     const spec = rowSpecs.get(el)
     if (spec && !spec.active) spec.handlers.activate(spec.id)
+  })
+  label?.addEventListener('dblclick', (e) => {
+    const spec = rowSpecs.get(el)
+    if (!spec?.handlers.rename) return
+    e.preventDefault()
+    e.stopPropagation()
+    spec.handlers.rename(spec.id, el)
   })
   const close = el.querySelector<HTMLButtonElement>('.center-tab-close')!
   close.addEventListener('click', (e) => {

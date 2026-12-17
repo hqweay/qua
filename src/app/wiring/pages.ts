@@ -25,6 +25,8 @@ import {
   mkBlock,
   mkJournalBlock,
   ownerDataOfBlock,
+  cleanTabTitle,
+  resolveTabTitle,
   sameCenterView,
   surfaceRefKey,
   surfaceTitleOf,
@@ -226,10 +228,12 @@ export function setupPages(deps: PagesDeps) {
     viewStates: Map<string, ViewState>
     nav: TabNav
     pinned?: boolean
+    /** 自定义显示名（覆盖派生默认名）；会话态，关掉这张页签即消失 */
+    customTitle?: string
   }
   type SurfaceTabState =
-    | { kind: 'derived'; id: string; card: DerivedCardId; pinned?: boolean }
-    | { kind: 'utility'; id: string; face: UtilityFaceId; pinned?: boolean }
+    | { kind: 'derived'; id: string; card: DerivedCardId; pinned?: boolean; customTitle?: string }
+    | { kind: 'utility'; id: string; face: UtilityFaceId; pinned?: boolean; customTitle?: string }
   type TabState = BlockTabState | SurfaceTabState
   const emptyViewState = (): ViewState => ({ scroll: null, sel: null })
   const tabs: TabState[] = []
@@ -277,7 +281,7 @@ export function setupPages(deps: PagesDeps) {
     if (tab.kind !== 'block' || tab.feed) return ''
     return tab.shells.find((c) => journalId(c.date) === tab.activeId)?.date ?? ''
   }
-  const tabTitle = (tab: TabState): string => {
+  const defaultTabTitle = (tab: TabState): string => {
     // 表面 tab 的名字是目录里的**字典 id**（固定名）：这里取字；不在目录里才兜底
     if (tab.kind !== 'block') return t(surfaceTitleOf(surfaceRefOf(tab)) ?? 'ui.page.untitled')
     // 页签是**表面**的名字：日记流就是「日记流」，日期是这一屏的内容，不写进标题
@@ -287,6 +291,7 @@ export function setupPages(deps: PagesDeps) {
     const date = tabShellDate(tab)
     return date !== '' ? journalDateLabel(date) : t('ui.page.untitled')
   }
+  const tabTitle = (tab: TabState): string => resolveTabTitle(tab.customTitle, defaultTabTitle(tab))
   const listTabs = (): TabInfo[] =>
     tabs.map((tab) => {
       const b = tab.kind === 'block' ? kb.get(tab.activeId) : undefined
@@ -756,6 +761,18 @@ export function setupPages(deps: PagesDeps) {
     const tab = tabs.find((x) => x.id === (id ?? activeTabId))
     if (!tab) return false
     tab.pinned = tab.pinned !== true
+    emitTabs()
+    return true
+  }
+
+  /** 给页签起自定义显示名（空串/全空白恢复默认名）；只动这张页签，不改底层块 */
+  function renameTab(id: string | undefined, title: string): boolean {
+    initTabs()
+    const tab = tabs.find((x) => x.id === (id ?? activeTabId))
+    if (!tab) return false
+    const cleaned = cleanTabTitle(title)
+    if (cleaned === undefined) delete tab.customTitle
+    else tab.customTitle = cleaned
     emitTabs()
     return true
   }
@@ -1470,6 +1487,7 @@ export function setupPages(deps: PagesDeps) {
     closeLeftTabs: (id?: string) => batchClose(id, 'left'),
     closeRightTabs: (id?: string) => batchClose(id, 'right'),
     togglePinTab,
+    renameTab,
     /** 块 tab 的第二个面：打开书／回大纲／问「现在是不是阅读面」 */
     openReader,
     closeReader,
