@@ -30,6 +30,23 @@ export interface AssetMeta {
   title?: string
 }
 
+/** 单份资产的删除失败（可按原 hash 重试；失败时行与文件至多留下可再次清掉的残件） */
+export interface AssetDeleteFailure {
+  hash: string
+  error: string
+}
+
+/**
+ * 一次按 hash 删除资产的结果。
+ *
+ * 语义是**幂等**的：不存在的 hash 也算已删（`deleted`）；`failed` 逐 hash 报告原因，
+ * 不因一份失败而中断整批——调用方据 `deleted` 算真实释放量。
+ */
+export interface AssetDeleteResult {
+  deleted: string[]
+  failed: AssetDeleteFailure[]
+}
+
 /**
  * 行内资产在**此刻**看到的样子。
  *

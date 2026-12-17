@@ -340,6 +340,11 @@ export interface App {
    * 先把状态标成 pending，全部成功才回到 ready。完成是异步的，handler 只发起，结果由提示回报。
    */
   reindexDerived(): void
+  /**
+   * **清理无引用的库内资源**：扫描全库（含回收站）＋资产索引，确认后删除无引用的库内资产。
+   * 异步完成；扫描与确认框归装配层，handler 只发起。
+   */
+  cleanUnusedAssets(): void
   renamePage(id: string, title: string): void
   /** 把焦点交给页名（**UI 归装配层**：命令只说「要改名」，不碰 `document` — 59 ） */
   focusTitle(): void

@@ -23,8 +23,8 @@
  *    于是一次「关掉重开」之后每张图都读不出字节 —— 表现为「图全丢了」，而库里 key 还在。
  *    `ArrayBuffer` 两个方向都原样往返；`urlOf()` 再按 mime 包回 `Blob` 建地址。
  */
-import type { AssetMeta } from '../infra/assets.ts'
-import { createBlobUrl } from '../infra/blob-url.ts'
+import { isAssetHash, type AssetDeleteResult, type AssetMeta } from '../infra/assets.ts'
+import { createBlobUrl, revokeBlobUrl } from '../infra/blob-url.ts'
 import { prepareAssetBlob } from './asset-prepare.ts'
 import type { AssetStorePort } from './asset-port.ts'
 
@@ -171,6 +171,32 @@ export function createIdbAssetStore(): AssetStorePort {
     onAddressChange(fn: (hash: string) => void): () => void {
       listeners.add(fn)
       return () => listeners.delete(fn)
+    },
+
+    async delete(hashes: readonly string[]): Promise<AssetDeleteResult> {
+      const uniq = [...new Set(hashes.filter((h) => isAssetHash(h)))]
+      if (uniq.length === 0) return { deleted: [], failed: [] }
+      const d = await db()
+      const deleted: string[] = []
+      const failed: { hash: string; error: string }[] = []
+      for (const hash of uniq) {
+        try {
+          // 元信息与字节同一个事务：删一半等于留下不可见的残件（与 put 对称）
+          const tx = d.transaction([META, BYTES], 'readwrite')
+          tx.objectStore(META).delete(hash)
+          tx.objectStore(BYTES).delete(hash)
+          await txDone(tx)
+          const url = urls.get(hash)
+          if (url) {
+            revokeBlobUrl(url)
+            urls.delete(hash)
+          }
+          deleted.push(hash)
+        } catch (e) {
+          failed.push({ hash, error: e instanceof Error ? e.message : String(e) })
+        }
+      }
+      return { deleted, failed }
     },
   }
 }

@@ -16,19 +16,21 @@
  * 非 `ok` ⇒ **reject**。「库本身打不开」必须让 `loadAssetIndex()` 把整个库标成
  * `unavailable`（用户看到「资产库不可用」，而不是一片假装没有图的空白）。
  */
-import { assetMetaFrom, assetUrl, type AssetMeta } from '../infra/assets.ts'
+import { assetMetaFrom, assetUrl, type AssetDeleteFailure, type AssetDeleteResult, type AssetMeta } from '../infra/assets.ts'
 import type { AssetStorePort } from './asset-port.ts'
 import { prepareAssetBlob } from './asset-prepare.ts'
 import type { LibraryBridge } from './ipc-adapter.ts'
 
 /** 这一层只需要桥上的资产面（`LibraryBridge` 的子集 —— 测试好造瘦桥） */
-export type AssetBridge = Pick<LibraryBridge, 'assetIndex' | 'assetPut' | 'assetPutPath'>
+export type AssetBridge = Pick<LibraryBridge, 'assetIndex' | 'assetPut' | 'assetPutPath' | 'assetDelete'>
 
 /** 主进程回信的信封（meta／名单都在 `status:'ok'` 里） */
 interface Envelope {
   status?: string
   meta?: unknown
   rows?: unknown
+  deleted?: unknown
+  failed?: unknown
 }
 
 function envelope(r: unknown): Envelope {
@@ -100,6 +102,26 @@ export function createIpcAssetStore(bridge: AssetBridge): AssetStorePort {
     onAddressChange(): () => void {
       // 地址是常量 ⇒ 永远不会「刚准备好」：没有要通知的事
       return () => {}
+    },
+
+    async delete(hashes: readonly string[]): Promise<AssetDeleteResult> {
+      const uniq = [...new Set(hashes.filter((h) => typeof h === 'string' && h !== ''))]
+      if (uniq.length === 0) return { deleted: [], failed: [] }
+      if (!bridge.assetDelete) throw new Error('asset delete unsupported by host')
+      const r = envelope(await bridge.assetDelete(uniq))
+      if (r.status !== 'ok') throw new Error(`asset delete failed: ${String(r.status ?? 'unknown')}`)
+      const deleted = Array.isArray(r.deleted) ? r.deleted.filter((h): h is string => typeof h === 'string') : []
+      const failed: AssetDeleteFailure[] = Array.isArray(r.failed)
+        ? r.failed.flatMap((x) => {
+            if (!x || typeof x !== 'object') return []
+            const f = x as { hash?: unknown; error?: unknown }
+            return typeof f.hash === 'string'
+              ? [{ hash: f.hash, error: typeof f.error === 'string' ? f.error : 'unknown' }]
+              : []
+          })
+        : []
+      for (const h of deleted) known.delete(h)
+      return { deleted, failed }
     },
   }
 }
