@@ -133,10 +133,16 @@ input {
   --dock-left-w: var(--ui-dock-w-left);
   --dock-right-w: var(--ui-dock-w-right);
   --dock-center-min: var(--ui-center-min);
+  /* 窄缩放（页面 zoom 变小）时侧槽物理宽可能放不下固定尺寸的顶栏抬头；
+     槽列与顶栏列共用同一份“不小于抬头物理需要”的宽，二者边界才不漂 */
+  --dock-left-fit-min: var(--dock-left-min);
+  --dock-left-fit-w: var(--dock-left-w);
+  --dock-right-fit-min: var(--dock-right-min);
+  --dock-right-fit-w: var(--dock-right-w);
   grid-template-columns:
-    minmax(var(--dock-left-min), var(--dock-left-w))
+    minmax(var(--dock-left-fit-min), var(--dock-left-fit-w))
     minmax(var(--dock-center-min), 1fr)
-    minmax(var(--dock-right-min), var(--dock-right-w));
+    minmax(var(--dock-right-fit-min), var(--dock-right-fit-w));
   height: 100vh;
   overflow: hidden;
   background: var(--ui-surface);
@@ -148,14 +154,16 @@ input {
    解除中心保底）与槽的 DOM 起点都不用改，只由三条槽各自让出这一行。
    行内按**列**分格：左右格是侧槽抬头（与槽同宽同色），中格是中心槽抬头
    （导航、页签、这一屏的工具）。控件跟着它作用的列走，不按窗口左右分组。 */
-#topbar {
+body {
   --topbar-left-pad: var(--ui-gap-4);
   --topbar-right-pad: var(--ui-gap-4);
   /* 收起时只剩槽开关一颗，开着时是三颗（开关 / 加卡 / 折卡） */
   --topbar-left-min: calc(var(--topbar-left-pad) + var(--ui-row-h) + var(--ui-gap-4));
   --topbar-right-min: calc(var(--topbar-right-pad) + var(--ui-row-h) + var(--ui-gap-4));
+}
+#topbar {
   position: absolute;
-  inset: 0 0 auto 0;
+  inset: 0 auto auto 0;
   z-index: var(--ui-z-chrome);
   /*
    * 顶栏不是一条共用的白色横条：它是**三列各自的抬头**。左右两格与槽同宽同色，
@@ -164,10 +172,17 @@ input {
    * 格宽直接读槽宽变量：拖手柄、开合槽时抬头与槽身永远同宽。
    */
   display: grid;
+  /*
+   * 页面缩放只缩放正文：顶栏是窗口 chrome，用反向 zoom 抵回固定 DIP；
+   * 宽度与槽列乘回 zoom，才能在页面坐标系里仍与缩放后的槽列同宽。
+   * 100% 时两个变量都是 1，与未补偿时逐值相同。
+   */
+  zoom: var(--qua-page-zoom-inv, 1);
+  inline-size: calc(100vw * var(--qua-page-zoom, 1));
   grid-template-columns:
-    minmax(var(--topbar-left-min), var(--dock-left-w))
+    minmax(var(--topbar-left-min), calc(var(--dock-left-w) * var(--qua-page-zoom, 1)))
     minmax(0, 1fr)
-    minmax(var(--topbar-right-min), var(--dock-right-w));
+    minmax(var(--topbar-right-min), calc(var(--dock-right-w) * var(--qua-page-zoom, 1)));
   height: var(--ui-topbar-h);
   background: transparent;
   color: var(--ui-text-secondary);
@@ -232,14 +247,34 @@ body[data-dock-right='closed'] #dock-right-head {
   background: transparent;
 }
 /* 槽开着时抬头要放得下三颗按钮；关掉后只剩开关一颗，格子收窄 */
-body:not([data-dock-left='closed']) #topbar {
+body:not([data-dock-left='closed']) {
   --topbar-left-min: calc(
     var(--topbar-left-pad) + 3 * var(--ui-row-h) + 2 * var(--ui-gap-2) + var(--ui-gap-4)
   );
 }
-body:not([data-dock-right='closed']) #topbar {
+body:not([data-dock-right='closed']) {
   --topbar-right-min: calc(
     var(--topbar-right-pad) + 3 * var(--ui-row-h) + 2 * var(--ui-gap-2) + var(--ui-gap-4)
+  );
+}
+body:not([data-dock-left='closed']) #app {
+  --dock-left-fit-min: max(
+    var(--dock-left-min),
+    calc(var(--topbar-left-min) * var(--qua-page-zoom-inv, 1))
+  );
+  --dock-left-fit-w: max(
+    var(--dock-left-w),
+    calc(var(--topbar-left-min) * var(--qua-page-zoom-inv, 1))
+  );
+}
+body:not([data-dock-right='closed']) #app {
+  --dock-right-fit-min: max(
+    var(--dock-right-min),
+    calc(var(--topbar-right-min) * var(--qua-page-zoom-inv, 1))
+  );
+  --dock-right-fit-w: max(
+    var(--dock-right-w),
+    calc(var(--topbar-right-min) * var(--qua-page-zoom-inv, 1))
   );
 }
 /* 这条顶栏就是窗口标题栏：整条可拖窗，可点的元素逐个标回 no-drag。
@@ -287,23 +322,32 @@ body:not([data-dock-right='closed']) #topbar {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+/* 顶栏图标走独立的统一档（--ui-icon-topbar）：入口条与左右槽抬头按钮同尺寸 */
+#topbar .ico {
+  inline-size: var(--ui-icon-topbar);
+  block-size: var(--ui-icon-topbar);
+}
 /* 原生窗口控件仍浮在内容上：macOS 红黄绿在左上 ⇒ 顶栏左侧让位；
    其它平台的 titleBarOverlay 控制在右上 ⇒ 右侧让位。
    只在 Electron 宿主（壳写 body[data-platform]）生效：浏览器里没有控件，不留空。 */
-body[data-platform='darwin'] #topbar {
+body[data-platform='darwin'] {
   --topbar-left-pad: 78px;
 }
 /* 非 mac：让位宽度取窗口控件覆盖层自己声明的可用区，不写死 140px。
-   系统换语言/缩放/左右布局时，env() 会跟着变；浏览器里两项回退到 0 与全宽，等于不让位。 */
-body[data-platform]:not([data-platform='darwin']) #topbar {
-  --topbar-left-pad: max(var(--ui-gap-4), env(titlebar-area-x, 0px));
+   系统换语言/左右布局时 env() 会跟着变；页面缩放时 env() 是当前页面坐标系里的 CSS px，
+   乘回 zoom 才是顶栏内固定 DIP 坐标系的长度；浏览器里两项回退到 0 与全宽，等于不让位。 */
+body[data-platform]:not([data-platform='darwin']) {
+  --topbar-left-pad: max(
+    var(--ui-gap-4),
+    calc(env(titlebar-area-x, 0px) * var(--qua-page-zoom, 1))
+  );
   --topbar-right-pad: max(
     var(--ui-gap-4),
-    calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))
+    calc((100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) * var(--qua-page-zoom, 1))
   );
 }
 #app > .dock {
-  padding-top: var(--ui-topbar-h);
+  padding-top: var(--ui-topbar-inset);
 }
 .topbar-dock {
   display: flex;
@@ -472,7 +516,7 @@ body[data-axis='wide'] #doc {
 /* 退出口：档位收起了槽之后，Esc 之外的鼠标回路只有这一颗；落在顶栏之下不遮工具 */
 .axis-exit {
   position: fixed;
-  inset-block-start: calc(var(--ui-topbar-h) + var(--ui-gap-3));
+  inset-block-start: calc(var(--ui-topbar-inset) + var(--ui-gap-3));
   inset-inline-end: var(--ui-gap-3);
   z-index: var(--ui-z-notice);
   display: inline-flex;

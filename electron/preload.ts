@@ -21,8 +21,8 @@
  * 可能是过期的（库被移除／窗口切库），而 `sender.id` 是 Electron 给的事实。
  * ⇒ 这里所有方法都**不带库 id 参数**。
  */
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { chromePayloadKey, parseChromeTheme } from './window-chrome.ts'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import { chromePayloadKey, pageZoomCssVars, parseChromeTheme } from './window-chrome.ts'
 
 /** 页面侧能看到的通道面（方法都是普通函数 ⇒ `contextBridge` 能搬） */
 export interface KernelLink {
@@ -365,6 +365,19 @@ const qua = {
  * 同一份载荷顺带送主题档位：原生菜单（含正文选区右键菜单）由 Electron/系统按
  * `nativeTheme` 选亮暗，主进程靠档位把菜单切到与页面同一档。
  */
+/**
+ * 页面缩放（Ctrl +/-/0、菜单 role、滚轮）只应缩放正文；把当前 zoomFactor 交给
+ * CSS，顶栏用反向 zoom 抵消页面缩放，保持默认物理高与按钮尺寸。
+ * ⚠️ 必须用精确的 webFrame.getZoomFactor()，不能从 env(titlebar-area-height) 反推：
+ * env 会按 CSS 像素取整，导致非整数缩放档（如 175%）顶栏尺寸与位置发生变化。
+ */
+function syncPageZoom(): void {
+  const root = document.documentElement
+  if (!root) return
+  const zoom = pageZoomCssVars(webFrame.getZoomFactor())
+  root.style.setProperty('--qua-page-zoom', zoom.zoom)
+  root.style.setProperty('--qua-page-zoom-inv', zoom.inverse)
+}
 let lastChromeKey = ''
 function sendChromeColors(): void {
   const body = document.body
@@ -380,6 +393,7 @@ function sendChromeColors(): void {
   ipcRenderer.send('qua:window-chrome', theme ? { color, symbolColor, theme } : { color, symbolColor })
 }
 function watchChromeColors(): void {
+  syncPageZoom()
   sendChromeColors()
   const body = document.body
   if (!body) return
@@ -388,6 +402,8 @@ function watchChromeColors(): void {
     attributeFilter: ['data-theme', 'data-theme-mode', 'style'],
   })
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sendChromeColors)
+  // 页面缩放会改变布局视口大小（触发 window resize）；同步反向补偿变量
+  window.addEventListener('resize', syncPageZoom)
 }
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', watchChromeColors, { once: true })

@@ -337,8 +337,14 @@
   --ui-row-h: 28px;
   /* 小按钮（`.ui-btn` 原语）的定高：与派生栏抬头轻按钮同档，弹窗里不再被通用按钮撑大 */
   --ui-btn-h: 24px;
-  /* 贯通顶栏：三槽的抬头都收进这一行，槽内容统一从它下面开始 */
+  /* 贯通顶栏：三槽的抬头都收进这一行，槽内容统一从它下面开始。
+     与 electron/window-chrome.ts 的 TITLEBAR_H 同值。 */
   --ui-topbar-h: 42px;
+  /* 页面缩放补偿变量：preload 按当前 zoomFactor 精确覆盖；先声明 1 作为静态兜底。
+     ⚠️ 不能用 env(titlebar-area-height) 反推缩放比：env 按 CSS 像素取整，在 175% 等
+     档位会把顶栏放大/偏移（实测 175% 高 43.75 DIP）。 */
+  --qua-page-zoom: 1;
+  --qua-page-zoom-inv: 1;
   --ui-pane-pad: 16px;
   --ui-doc-pad: 40px;
   /*
@@ -457,6 +463,8 @@
   --ui-icon-sm: 14px;
   --ui-icon-md: 16px;
   --ui-icon-lg: 20px;
+  /* 顶栏按钮图标档：入口条与左右槽抬头按钮统一比正文 md 略大一档，命中区仍是 --ui-row-h */
+  --ui-icon-topbar: 18px;
   /* 块链接悬浮预览浮面的宽（380 在 360–420 的可读带里，够一行正文加缩进；窄视口由浮面求解钳位） */
   --ui-peek-w: 380px;
   /*
@@ -493,6 +501,12 @@
   --ui-z-drag: 82; /* 拖拽预览：跟手，压过结果反馈但低于落点提示 */
   --ui-z-hint: 85; /* 拖拽落点提示：跟着指针，不能有任何东西盖住它 */
   --ui-z-lightbox: 90; /* 全屏看图：唯一该看的东西 */
+}
+
+/* 页面缩放时顶栏在页面坐标系里要占的高度：顶栏本身反向缩放到固定 DIP，
+   槽内容与手柄从它下面开始；落在 body 与顶栏共享同一份继承下来的缩放变量。 */
+body {
+  --ui-topbar-inset: calc(var(--ui-topbar-h) * var(--qua-page-zoom-inv, 1));
 }
 
 /* 紧凑密度：**只改 token**，组件规则一行不动（原型 v5 的实证） */
