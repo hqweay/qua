@@ -140,7 +140,10 @@ function stub(
     },
     activeId: () => opts.activeId ?? '',
     rootIds: () => opts.roots ?? [],
-    setActiveId: (id: string) => log.push(`active:${id}`),
+    setActiveId: (id: string) => {
+      log.push(`active:${id}`)
+      return true
+    },
     loadPage: (roots: Block[]) => log.push(`load:${roots.map((b) => b.id).join(',')}`),
     loadDocThen: (_ids: readonly string[], then: () => void) => then(),
     refreshList: () => log.push('refreshList'),

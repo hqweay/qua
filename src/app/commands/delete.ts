@@ -61,7 +61,7 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
       return
     }
     const p = rest[Math.min(pageIndex < 0 ? 0 : pageIndex, rest.length - 1)]!
-    d.setActiveId(p.id, { restore: 'none' })
+    if (!d.setActiveId(p.id, { restore: 'none' })) return
     d.loadPage(rootsFor(p))
   }
 

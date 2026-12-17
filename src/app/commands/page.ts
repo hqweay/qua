@@ -108,12 +108,16 @@ export function pageCommands(d: PageDeps): Pick<
         isTodayEntry && visible ? visible : roots,
         () => {
           if (!d.kb.get(id)) return
-          d.setActiveId(isTodayEntry ? journalId(todayISO()) : id, {
-            feed: isTodayEntry,
-            restore: 'saved',
-            // 左槽打开页：恢复位置，但焦点留在左槽（用户是点导航来的）
-            focusRestore: false,
-          })
+          if (
+            !d.setActiveId(isTodayEntry ? journalId(todayISO()) : id, {
+              feed: isTodayEntry,
+              restore: 'saved',
+              // 左槽打开页：恢复位置，但焦点留在左槽（用户是点导航来的）
+              focusRestore: false,
+            })
+          ) {
+            return
+          }
           d.loadPage(roots, shells)
           d.refreshList()
           d.refreshTitle()
@@ -262,7 +266,7 @@ export function pageCommands(d: PageDeps): Pick<
         if (first) applyStyle(first, 'p')
       }
       d.insertBlock(p, null, d.kb.roots().length)
-      d.setActiveId(p.id, { restore: 'none' })
+      if (!d.setActiveId(p.id, { restore: 'none' })) return
       d.loadPage(rootsFor(p))
       d.refreshList()
       d.refreshTitle()

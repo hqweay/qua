@@ -1018,7 +1018,7 @@ export function setupPages(deps: PagesDeps) {
     write: writeProps,
     activeId: () => deps.getWs().activeId,
     activeJournalDate,
-    setActiveId: (id, view) => {
+    setActiveId: (id, view): boolean => {
       /**
        * **记录导航历史**：只有「真的换了落点（或视图形态）」且旧落点还在森林里才记。
        * 历史回放期间 `nav.lock` 为真 ⇒ 不再入栈，否则前进/后退会自己套自己。
@@ -1031,14 +1031,25 @@ export function setupPages(deps: PagesDeps) {
       const feed = view?.feed === true
       /**
        * 中心导航的唯一落点判据（`centerNavPlan`）：
+       *   · 目标视图已在别的页签开着 ⇒ 切过去，当前页签原样留在后台（一个视图只有一张 tab）；
        *   · 未钉住的块 tab／目标就是钉住页签自己 ⇒ 在当前页签里换内容或刷新；
        *   · 未钉住的表面 tab 是终点面 ⇒ 摘掉它，落到相邻页签再判（历史与位置不保留）；
        *   · 当前页签被钉住且目标不是它自己 ⇒ 原页签文档/位置/历史原样不动，
        *     目标已开在别的页签就切过去，否则另开一张未钉住的页签。
+       *
+       * 返回 `false` ⇒ 已切到承载目标视图的既存页签：调用方的 `loadPage` 与后续刷新必须跳过，
+       * 否则会把那张页签的文档/位置重新装载一遍。
        */
       for (;;) {
         const active = currentTab()
         if (!active) break
+        if (active.kind === 'block') {
+          const existing = tabs.find((tab) => tab.id !== activeTabId && tabShowsView(tab, id, feed))
+          if (existing) {
+            activateTab(existing.id)
+            return false
+          }
+        }
         const plan = centerNavPlan(
           active.kind === 'block'
             ? { kind: 'block' as const, activeId: active.activeId, feed: active.feed, pinned: active.pinned === true }
@@ -1047,6 +1058,11 @@ export function setupPages(deps: PagesDeps) {
         )
         if (plan === 'current') break
         if (plan === 'fork') {
+          const existing = tabs.find((tab) => tabShowsView(tab, id, feed))
+          if (existing) {
+            activateTab(existing.id)
+            return false
+          }
           openTargetTabBesidePinned(id, feed)
           break
         }
@@ -1060,6 +1076,8 @@ export function setupPages(deps: PagesDeps) {
         const next = tabs[Math.min(at, tabs.length - 1)]!
         activeTabId = ''
         activateTab(next.id)
+        // 表面页签让出的落点本来就显示目标 ⇒ 只切屏，不再重装它的文档与位置
+        if (tabShowsView(next, id, feed)) return false
       }
       // 表面 tab 上没有「当前块」可换；历史也只记块 tab 的
       const cur = currentTab()
@@ -1095,6 +1113,7 @@ export function setupPages(deps: PagesDeps) {
       }
       ws.activeId = id
       emitTabs()
+      return true
     },
     rootIds: () => deps.getMainEd().doc.roots.map((b) => b.id),
     // 日记流装载的视图配置：偏好只读（写入走 core.journal/feed-layout），编辑器由装配层持有

@@ -103,7 +103,7 @@ export function journalCommands(
        *    （按「流的第一段」去设在库里留着更早的未打开天时会把人送到那一天）。
        * ⚠️ 空天补首子块是**装载边界**的事（经事务进库），打开这里只选择、不写库。
        */
-      d.setActiveId(id, { feed: false, restore: 'saved', focusRestore: true, fallbackCaret: true })
+      if (!d.setActiveId(id, { feed: false, restore: 'saved', focusRestore: true, fallbackCaret: true })) return
       d.loadPage(cur ? rootsFor(cur) : [])
       d.refreshList()
       d.refreshTitle()
@@ -118,7 +118,7 @@ export function journalCommands(
   const openShellDay = (date: string, kind: 'day' | 'trash'): void => {
     const id = journalId(date)
     d.flush()
-    d.setActiveId(id, { feed: false, restore: 'none', focusRestore: false, fallbackCaret: false })
+    if (!d.setActiveId(id, { feed: false, restore: 'none', focusRestore: false, fallbackCaret: false })) return
     d.loadPage([], [{ kind, date, beforeRootId: null }])
     d.refreshList()
     d.refreshTitle()
@@ -187,13 +187,17 @@ export function journalCommands(
     const days = opts?.days
     // 先等首屏要露面的派生栏装齐再画：折叠摘要晚一拍长出来会把下面几天推开。
     d.warmThen(visibleBlocks, () => {
-      d.setActiveId(anchorId, {
-        feed: true,
-        // 普通「回今日/前一天」是返回（用最后位置）；复盘带参＝一次新的视图（从顶部）
-        restore: opts ? 'none' : 'saved',
-        focusRestore: true,
-        fallbackCaret: true,
-      })
+      if (
+        !d.setActiveId(anchorId, {
+          feed: true,
+          // 普通「回今日/前一天」是返回（用最后位置）；复盘带参＝一次新的视图（从顶部）
+          restore: opts ? 'none' : 'saved',
+          focusRestore: true,
+          fallbackCaret: true,
+        })
+      ) {
+        return
+      }
       // 复盘：窗口里没写过的天渲染空壳格子；普通流：引用日期落进来的引用空天段
       const shells = days !== undefined ? reviewShells(anchorDate, days, dayBlocks) : (opts?.shells ?? [])
       d.loadPage(anchor ? rootsForMany(dayBlocks) : [], shells)

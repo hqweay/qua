@@ -36164,18 +36164,27 @@ await check('T282h 顶栏 +：紧贴最后一张 tab 右侧（Edge 式），不�
 await check('T282i 页签溢出：+ 被滚出视口时，全部页签集合仍提供新建页签并真正新增', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 800 } })
   await page.evaluate(() => window.__qua.quiet(true))
-  const pageIds = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
-  let overflow = false
-  for (let i = 0; i < 40 && !overflow; i++) {
-    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
-    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i % pageIds.length])
-    await page.waitForTimeout(25)
-    overflow = await page.evaluate(() => {
-      const s = document.getElementById('center-tabs')
-      return s.scrollWidth > s.clientWidth + 1
-    })
+  // 同一视图只开一张 tab ⇒ 先造多张「不同视图」的页，再各开一张 tab 堆到溢出
+  const pageIds = []
+  for (let i = 0; i < 12; i++) {
+    const name = `溢出测试页${String(i).padStart(2, '0')}—一段比较长的标题`
+    await page.evaluate((name) => window.__qua.invoke('core.page/create', { name }, 'api'), name)
+    await page.waitForTimeout(35)
+    const id = await page.evaluate(() => window.__qua.snapshot().activeId)
+    assert(typeof id === 'string' && id !== '', `前置：新页应成为当前对象：${JSON.stringify({ i, id })}`)
+    pageIds.push(id)
   }
-  assert(overflow, '前置：页签条应已溢出（造出足够多 tab）')
+  // 当前那张是最后建的一页；其余页各用「新开今日页签 → 改成目标页」堆出独立 tab
+  for (let i = 0; i < pageIds.length - 1; i++) {
+    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i])
+    await page.waitForTimeout(25)
+  }
+  const overflow = await page.evaluate(() => {
+    const s = document.getElementById('center-tabs')
+    return s.scrollWidth > s.clientWidth + 1
+  })
+  assert(overflow, '前置：页签条应已溢出（造出足够多不同视图的 tab）')
   // 切到第一张：fitToActive 把末尾的 + 留在视口外
   await page.evaluate(() => document.querySelector('#center-tabs .center-tab')?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   await page.waitForTimeout(200)
@@ -36207,6 +36216,80 @@ await check('T282i 页签溢出：+ 被滚出视口时，全部页签集合仍�
   assert(after.menu === 0, `新建后集合菜单应关闭：${JSON.stringify(after)}`)
   await ctx.close()
   return `溢出（${cut.count} 张）且当前非末张时，+ 在视口外；全部页签集合可新建（${cut.count}→${after.count}）`
+})
+
+await check('T282j 同一视图只开一张 tab：未钉住导航到既开视图切过去，钉住/表面让位也不造重复', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageIds = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  const snap = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('#center-tabs .center-tab')].map((el) => ({
+        tip: el.dataset.tip ?? '',
+        active: el.dataset.active === '1',
+        pinned: el.dataset.pinned === '1',
+      })),
+    )
+  const invoke = (name, args = {}) =>
+    page.evaluate(({ name, args }) => window.__qua.invoke(name, args, 'api'), { name, args })
+
+  // ① 未钉住页签里打开已开在另一张 tab 的页：切回既有页签，不把当前页签改成同一视图
+  await invoke('core.page/open', { pageId: pageIds[0] })
+  await page.waitForTimeout(150)
+  const aTitle = await page.evaluate(() => document.querySelector('#center-tabs .center-tab')?.dataset.tip ?? '')
+  await invoke('core.tab/new')
+  await page.waitForTimeout(180)
+  const before = await snap()
+  assert(before.length === 2 && before[1].active && before[0].tip === aTitle, `前置：应有两张 tab 且当前是今日：${JSON.stringify(before)}`)
+  await invoke('core.page/open', { pageId: pageIds[0] })
+  await page.waitForTimeout(220)
+  const after = await snap()
+  assert(after.length === 2, `打开已开视图不该新增 tab：${JSON.stringify(after)}`)
+  assert(
+    after[0].active && after[0].tip === aTitle && after.filter((t) => t.tip === aTitle).length === 1,
+    `应切回已开的 A 页签且只留一张：${JSON.stringify(after)}`,
+  )
+
+  // ② 钉住 A 后打开 B ⇒ 新开未钉住 B；切回钉住的 A 再打开已开的 B ⇒ 切过去，不新增
+  await invoke('core.tab/toggle-pin')
+  await page.waitForTimeout(100)
+  await invoke('core.page/open', { pageId: pageIds[1] })
+  await page.waitForTimeout(200)
+  const bTitle = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tip ?? '')
+  const pinnedBefore = await snap()
+  assert(
+    pinnedBefore.length === 3 && pinnedBefore[0].pinned && pinnedBefore[0].tip === aTitle && pinnedBefore[2].active && !pinnedBefore[2].pinned,
+    `前置：钉住 A 后打开 B 应新开未钉住 B：${JSON.stringify(pinnedBefore)}`,
+  )
+  await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab')[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  await page.waitForTimeout(180)
+  await invoke('core.page/open', { pageId: pageIds[1] })
+  await page.waitForTimeout(200)
+  const pinnedAfter = await snap()
+  assert(
+    pinnedAfter.length === 3 &&
+      pinnedAfter.filter((t) => t.tip === bTitle).length === 1 &&
+      pinnedAfter.some((t) => t.tip === bTitle && t.active && !t.pinned),
+    `从钉住 A 打开已开的 B 应切到既有 B：${JSON.stringify(pinnedAfter)}`,
+  )
+
+  // ③ 表面页签让位到已开的 A：摘掉表面、激活 A，不新增/不重装
+  await invoke('core.page/open', { pageId: pageIds[0] })
+  await page.waitForTimeout(180)
+  await invoke('core.settings/open')
+  await page.waitForTimeout(220)
+  const surface = await snap()
+  assert(surface.some((t) => t.active) && !surface[surface.length - 1].pinned, `前置：设置表面应作为新页签激活：${JSON.stringify(surface)}`)
+  await invoke('core.page/open', { pageId: pageIds[0] })
+  await page.waitForTimeout(220)
+  const final = await snap()
+  assert(final.length === surface.length - 1, `表面导航离开后应摘掉且不新增：${JSON.stringify({ surface, final })}`)
+  assert(
+    final.filter((t) => t.tip === aTitle).length === 1 && final.some((t) => t.tip === aTitle && t.active && t.pinned),
+    `应激活既有的钉住 A：${JSON.stringify(final)}`,
+  )
+  await ctx.close()
+  return `未钉住打开已开页签不重复；钉住 A 打开已开 B 切过去；设置表面让位到已开 A 不重装`
 })
 
 await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不拆建', async () => {

@@ -68,7 +68,7 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
         () => {
           const cur = d.kb.get(id)
           if (!cur) return
-          d.setActiveId(id, { feed, restore: mode })
+          if (!d.setActiveId(id, { feed, restore: mode })) return
           d.loadPage(navRoots, shells)
           d.refreshList()
           d.refreshTitle()
