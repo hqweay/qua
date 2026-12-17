@@ -187,17 +187,16 @@ export function journalCommands(
     const days = opts?.days
     // 先等首屏要露面的派生栏装齐再画：折叠摘要晚一拍长出来会把下面几天推开。
     d.warmThen(visibleBlocks, () => {
-      if (
-        !d.setActiveId(anchorId, {
-          feed: true,
-          // 普通「回今日/前一天」是返回（用最后位置）；复盘带参＝一次新的视图（从顶部）
-          restore: opts ? 'none' : 'saved',
-          focusRestore: true,
-          fallbackCaret: true,
-        })
-      ) {
-        return
-      }
+      const navigated = d.setActiveId(anchorId, {
+        feed: true,
+        // 普通「回今日/前一天」是返回（用最后位置）；复盘带参＝一次新的视图（从顶部）
+        restore: opts ? 'none' : 'saved',
+        focusRestore: true,
+        fallbackCaret: true,
+      })
+      // 普通流已在别页签开着 ⇒ 只切过去；复盘（带 days）是明确的窗口/布局请求，
+      // 即使落在既有日记流页签上也要继续装这一份复盘视图。
+      if (!navigated && opts?.days === undefined) return
       // 复盘：窗口里没写过的天渲染空壳格子；普通流：引用日期落进来的引用空天段
       const shells = days !== undefined ? reviewShells(anchorDate, days, dayBlocks) : (opts?.shells ?? [])
       d.loadPage(anchor ? rootsForMany(dayBlocks) : [], shells)

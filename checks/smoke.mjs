@@ -36288,8 +36288,19 @@ await check('T282j 同一视图只开一张 tab：未钉住导航到既开视图
     final.filter((t) => t.tip === aTitle).length === 1 && final.some((t) => t.tip === aTitle && t.active && t.pinned),
     `应激活既有的钉住 A：${JSON.stringify(final)}`,
   )
+
+  // ④ 复盘落到已在后台的日记流页签：切过去且仍应用复盘窗口/横排布局
+  await invoke('core.journal/review', { days: 7 })
+  await page.waitForTimeout(400)
+  const review = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    active: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tip ?? '',
+    layout: window.__qua.__editor.layout ?? document.getElementById('editor')?.dataset.layout ?? '',
+  }))
+  assert(review.tabs === final.length, `复盘切到既有日记流页签不该新增 tab：${JSON.stringify({ final, review })}`)
+  assert(review.active === '日记流' && review.layout === 'row', `复盘应切到日记流页签并切横排布局：${JSON.stringify(review)}`)
   await ctx.close()
-  return `未钉住打开已开页签不重复；钉住 A 打开已开 B 切过去；设置表面让位到已开 A 不重装`
+  return `未钉住打开已开页签不重复；钉住 A 打开已开 B 切过去；设置表面让位到已开 A 不重装；复盘切既有日记流而非重复建`
 })
 
 await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不拆建', async () => {
