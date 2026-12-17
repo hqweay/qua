@@ -76,6 +76,13 @@ function fitToActive(root: HTMLElement): void {
     const s = root.getBoundingClientRect()
     if (a.left < s.left) root.scrollLeft -= s.left - a.left
     else if (a.right > s.right) root.scrollLeft += a.right - s.right
+    // 当前屏是最后一张时把紧跟其右的 `+` 一起带进视口，否则条尾只露 tab、新建按钮被裁掉
+    const add = active.nextElementSibling
+    if (add instanceof HTMLElement && add.classList.contains('center-tab-add')) {
+      const ar = add.getBoundingClientRect()
+      const sr = root.getBoundingClientRect()
+      if (ar.right > sr.right) root.scrollLeft += ar.right - sr.right
+    }
   }
   paintFade(root)
 }
@@ -175,11 +182,13 @@ export function renderCenterTabs(
   }
   while (cursor) {
     const next = cursor.nextSibling
-    cursor.remove()
+    if (cursor !== addEl) cursor.remove()
     cursor = next
   }
+  // `+` 永远排在最后一张 tab 之后；没有 tab 时它就是条内第一颗（落在条首）
+  if (root.lastChild !== addEl) root.appendChild(addEl)
 
-  // 两颗条外按钮都是静态节点：每次重画只覆盖图标/文案/回调，不累积监听
+  // `+` 与集合入口都是静态节点：每次重画只覆盖图标/文案/回调，不累积监听
   renderIcon(addEl, 'lucide:plus', 'plus')
   addEl.dataset.tip = t('ui.tabs.new')
   addEl.setAttribute('aria-label', t('ui.tabs.new'))
