@@ -648,8 +648,7 @@ export type SystemPropId =
   | '_fieldDefs'
   /**
    * **声明的显示过滤**（见 `core/props.ts` 的 `hiddenFieldIds`）：`_fieldDefs` 的子集，
-   * 成员块下不展示这些栏。它按标签块落盘，不是删除、不是定义位置；同一 `propId`
-   * 的显示状态由命令写入口在所有声明标签间同步成一份。
+   * 成员块下不展示这些栏。它是**声明级**的投影开关，不是删除、不是定义位置。
    */
   | '_fieldHidden'
   /**

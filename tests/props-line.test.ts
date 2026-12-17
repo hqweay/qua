@@ -509,7 +509,7 @@ test('显示过滤：gutter 快捷入口同样受管（否则 block-left 字段�
   assert.ok(!(after ?? []).some((g) => g.propId === 'def-status'), '藏掉 ⇒ 块标后的图标也不出现')
 })
 
-test('显示过滤：多标签共享同一 propId，读侧对旧分裂状态兼容；同步隐藏后行消失，恢复后回来', () => {
+test('显示过滤是多标签组合，不是全局否决：另一个标签仍声明 ⇒ 行还在', () => {
   const { forest, block } = fixture()
   const t = forest.find((b) => b.id === 'tag-book')!
   const other = tag('tag-other', '别的', ['def-author'])
@@ -519,18 +519,7 @@ test('显示过滤：多标签共享同一 propId，读侧对旧分裂状态兼�
   setFieldHidden(t, 'def-author', true)
   assert.ok(
     belowFieldsFor([block], forest).get(block.id)!.rows.some((r) => r.propId === 'def-author'),
-    '旧分裂状态（A 藏、B 未藏）：B 仍贡献 ⇒ 行仍展示（读侧兼容）',
-  )
-  setFieldHidden(other, 'def-author', true)
-  assert.ok(
-    !belowFieldsFor([block], forest).get(block.id)!.rows.some((r) => r.propId === 'def-author'),
-    '所有声明标签都隐藏 ⇒ 成员行消失（写侧同步后的正常状态）',
-  )
-  setFieldHidden(t, 'def-author', false)
-  setFieldHidden(other, 'def-author', false)
-  assert.ok(
-    belowFieldsFor([block], forest).get(block.id)!.rows.some((r) => r.propId === 'def-author'),
-    '所有声明标签都恢复 ⇒ 行回来',
+    'A 藏、B 仍声明 ⇒ 这一行仍由 B 贡献',
   )
 })
 

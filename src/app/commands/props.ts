@@ -48,7 +48,6 @@ import {
   isPropDef,
   isCurrentPropKind,
   isExclusiveDef,
-  isFieldHidden,
   isDeleted,
   isRefViewValue,
   isColorValue,
@@ -57,7 +56,7 @@ import {
   walkForest,
   clearKeepsField,
   clearValue,
-  declareFieldInheritingHidden,
+  declareField,
   declareOwnProp,
   declaredFieldIds,
   displayNameOf,
@@ -231,7 +230,7 @@ export function propsCommands(
     // 「自己的值」与「成员的声明」可以同时存在于同一个页/标签块上。
     if (target === 'declared') {
       // 声明必须有自动获得方（标签的成员、页的子块）—— 普通块没有，返回 false 不写
-      d.write(blockId, () => void declareFieldInheritingHidden(b, propId, d.kb.tags()))
+      d.write(blockId, () => void declareField(b, propId))
       return
     }
     d.write(blockId, () => declareOwnProp(b, propId))
@@ -541,7 +540,7 @@ export function propsCommands(
           if (blockId) {
             const b = d.kb.get(blockId)
             if (b) {
-              if (target === 'declared') tx.patch(blockId, (x) => void declareFieldInheritingHidden(x, def.id, d.kb.tags()))
+              if (target === 'declared') tx.patch(blockId, (x) => void declareField(x, def.id))
               else tx.patch(blockId, (x) => declareOwnProp(x, def.id))
             }
           }
@@ -573,7 +572,7 @@ export function propsCommands(
       }
       const label = propLabel(source) || source.id
       if (sourceOwner === ownerTagId) {
-        d.run((tx) => tx.patch(ownerTagId, (b) => void declareFieldInheritingHidden(b, source.id, d.kb.tags())))
+        d.run((tx) => tx.patch(ownerTagId, (b) => void declareField(b, source.id)))
         d.repaintBlocks([ownerTagId])
         return source.id
       }
@@ -587,7 +586,7 @@ export function propsCommands(
           (propKindOf(def) !== 'text' || (formatOf(def) ?? 'plain') === (formatOf(source) ?? 'plain')),
       )
       if (existing) {
-        d.run((tx) => tx.patch(ownerTagId, (b) => void declareFieldInheritingHidden(b, existing.id, d.kb.tags())))
+        d.run((tx) => tx.patch(ownerTagId, (b) => void declareField(b, existing.id)))
         d.repaintBlocks([ownerTagId])
         d.toast(t('ui.props.reused', { source: `#${displayNameOf(owner)}` }), 'info')
         return existing.id
@@ -595,7 +594,7 @@ export function propsCommands(
       const copy = copyPropDefShape(source, ownerTagId)
       d.run((tx) => {
         tx.insert(copy, null, d.kb.roots().length)
-        tx.patch(ownerTagId, (b) => void declareFieldInheritingHidden(b, copy.id, d.kb.tags()))
+        tx.patch(ownerTagId, (b) => void declareField(b, copy.id))
       })
       d.repaintBlocks([ownerTagId, copy.id])
       d.toast(t('ui.props.copied', { label }))
@@ -726,28 +725,18 @@ export function propsCommands(
     },
 
     /**
-     * **显示开关**：同一 `propId` 在所有声明它的标签之间同步——成员块上同一属性
-     * 只有一个显示状态。保留 `setFieldHidden` 单标签原语，这里把所有声明标签放进
-     * **同一笔事务**（一笔撤销整体回滚）；旧数据的分裂状态在下一次开关时归一化。
-     * 不涉及的标签、块自有槽与视图白名单不受影响。声明、定义与值都不动。
-     * 传播面与排序同一条：所有声明标签本身（眼睛图标）＋它们的全体成员行一起重画。
+     * **显示开关**：隐藏只撤掉这个声明在成员块下的那份贡献；声明、定义与值都不动。
+     * 传播面与排序同一条（在场成员一起重画）。
      */
     setDeclaredPropHidden: (blockId, propId, hidden) => {
       const b = find(blockId)
-      if (!b || !declaredFieldIds(b).includes(propId)) return false
-      const owners = declaringTagsOf(propId, d.kb.tags())
-      const targets = owners.filter((tag) => isFieldHidden(tag, propId) !== hidden)
-      if (targets.length === 0) return false
-      d.run((tx) => {
-        for (const tag of targets) tx.patch(tag.id, (x) => void setFieldHidden(x, propId, hidden))
+      if (!b) return
+      let changed = false
+      d.write(blockId, () => {
+        changed = setFieldHidden(b, propId, hidden)
       })
-      const ids = new Set<string>()
-      for (const tag of owners) {
-        ids.add(tag.id)
-        for (const mid of tagMemberIds(tag.id, d.kb.roots())) ids.add(mid)
-      }
-      d.repaintBlocks([...ids])
-      return true
+      if (!changed) return
+      d.repaintBlocks([...tagMemberIds(blockId, d.kb.roots())])
     },
 
     /* ---------------------------------------------------------- 选项 */

@@ -19,7 +19,7 @@ import {
   takeoverProps,
   cardinalityOf,
   choicesOf,
-  declareFieldInheritingHidden,
+  declareField,
   declaredFieldIds,
   ensurePageInTx,
   exclusiveTagOf,
@@ -595,7 +595,7 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
       const def = matches[0]!
       // 专属定义复用时若还没声明到 owner 上（半批残留）⇒ 补声明；已声明 ⇒ 零事务
       if (ownerReadId !== undefined && !declaredFieldIds(kb.get(ownerReadId)!).includes(def.id)) {
-        d.runNoUndo((tx) => tx.patch(ownerReadId, (b) => void declareFieldInheritingHidden(b, def.id, kb.tags())))
+        d.runNoUndo((tx) => tx.patch(ownerReadId, (b) => void declareField(b, def.id)))
       }
       return { propId: def.id, created: false }
     }
@@ -622,12 +622,12 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
       def.props = { ...(def.props ?? {}), [EXCLUSIVE_TO_PROP]: owner.id }
       d.runNoUndo((tx) => {
         tx.insert(def, null, kb.roots().length)
-        tx.patch(owner.id, (b) => void declareFieldInheritingHidden(b, def.id, kb.tags()))
+        tx.patch(owner.id, (b) => void declareField(b, def.id))
       })
     } else {
       d.runNoUndo((tx) => {
         tx.insert(def, null, kb.roots().length)
-        if (ownerReadId !== undefined) tx.patch(ownerReadId, (b) => void declareFieldInheritingHidden(b, def.id, kb.tags()))
+        if (ownerReadId !== undefined) tx.patch(ownerReadId, (b) => void declareField(b, def.id))
       })
     }
     return { propId: def.id, created: true }

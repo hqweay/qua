@@ -2240,7 +2240,7 @@
   padding: 3px var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
 }
-/* 声明级的两个动作住名字左侧：拖动＝重排、眼睛＝成员块下是否展示（同一 propId 跨标签同步）。
+/* 声明级的两个动作住名字左侧：拖动＝重排、眼睛＝成员块下是否展示。
    未声明行留同宽的空气轨，两个分组的名列仍对齐 */
 .props-def-rail {
   display: inline-flex;

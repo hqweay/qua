@@ -669,11 +669,10 @@ export interface App {
    */
   moveDeclaredProp(blockId: string, propId: string, beforeId: string): void
   /**
-   * 写一条声明的显示开关：同一 `propId` 的所有声明标签在同一笔事务里同步切换，
-   * 隐藏＝从成员块下撤掉这一属性贡献的行。声明、定义与值都不动；
-   * 块自有槽与视图白名单仍可展示。返回是否真的写了（未声明/已是目标状态 ⇒ false）。
+   * 写一条声明的显示开关：隐藏＝从成员块下撤掉这个声明贡献的行。
+   * 声明、定义与值都不动；多标签时另一个标签仍可展示。
    */
-  setDeclaredPropHidden(blockId: string, propId: string, hidden: boolean): boolean
+  setDeclaredPropHidden(blockId: string, propId: string, hidden: boolean): void
   /* 选项（`select`）：选项＝定义块 `_choices` 里的记录（不进森林），值＝记录 id */
   /** 给定义加一条选项记录；返回新记录的 id（空串＝没写） */
   addChoice(defId: string, label: string): string

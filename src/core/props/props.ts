@@ -97,14 +97,9 @@ export function isFieldDefRefs(v: unknown): boolean {
 /**
  * **声明的显示过滤**：`_fieldDefs` 的一个子集，成员块下不展示这些栏。
  *
- * 落盘在声明上（每个标签一格 `_fieldHidden`），但**显示状态按 `propId` 共享**：
- * 命令写入口 `setDeclaredPropHidden` 把同一 `propId` 的所有声明标签放进同一笔事务
- * 一起写，所以正常状态下各声明标签一致，成员块下同一属性只有一个显示状态。
- * 它只回答「这个属性要不要在成员块下露面」，不回答「这个属性存不存在」——
- * 值、声明、抽屉与查询都不动。
- *
- * 旧数据可能残留分裂状态（A 藏、B 未藏）：读侧 `rowVisibleIn` 仍按「任一未藏声明
- * 即展示」兼容，下一次开关会把所有声明标签归一化到目标状态。
+ * 判据是**声明级**（每个标签各一份），不是定义级：同一属性被两个标签声明时，
+ * 一个标签可以藏、另一个继续展示。它只回答「这个声明要不要贡献一行」，
+ * 不回答「这个属性存不存在」——值、声明、抽屉与查询都不动。
  *
  * 缺省不落盘（没有隐藏 ＝ 全部可见）；数组序不承载语义，顺序的唯一来源仍是 `_fieldDefs`。
  */
@@ -1406,10 +1401,8 @@ export function isFieldHidden(owner: Block, propId: string): boolean {
 }
 
 /**
- * 写**单个标签**那条声明的显示开关（纯模型原语）：隐藏＝从成员块下撤掉这个声明贡献的那一行。
+ * 写一条声明的显示开关：隐藏＝从成员块下撤掉这个声明贡献的那一行。
  *
- * 同一 `propId` 被多个标签声明时的同步归命令层：在**同一笔事务**里对所有声明标签
- * 调本函数，保证一次点击一处撤销；本函数不遍历其它标签。
  * 只有已声明字段可写；空集合摘键（缺省＝全部可见）。声明、定义与值都不动。
  * 返回 false 表示没动（未声明／已是这个状态）。
  */
@@ -1424,19 +1417,6 @@ export function setFieldHidden(owner: Block, propId: string, hidden: boolean): b
   else props[FIELD_HIDDEN_PROP] = next
   if (Object.keys(props).length === 0) delete owner.props
   else owner.props = props
-  return true
-}
-
-/**
- * 新声明加入时继承同一 `propId` 的共享显示状态：
- * 既有声明标签全都隐藏 ⇒ 新声明也隐藏；没有既有声明或尚有可见声明 ⇒ 保持可见。
- * 只负责声明本身（已声明返回 false）；调用方在声明写入的同一笔事务里调用。
- */
-export function declareFieldInheritingHidden(owner: Block, propId: string, tags: readonly Block[]): boolean {
-  const owners = declaringTagsOf(propId, tags).filter((tag) => tag.id !== owner.id)
-  const hidden = owners.length > 0 && owners.every((tag) => isFieldHidden(tag, propId))
-  if (!declareField(owner, propId)) return false
-  if (hidden) setFieldHidden(owner, propId, true)
   return true
 }
 
