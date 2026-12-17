@@ -8,19 +8,33 @@ import assert from 'node:assert/strict'
 import {
   dockKey,
   findDock,
+  insertBarEntry,
   isMovableBarLeaf,
   locateBarEntry,
   pinSlotInsertIndex,
+  planCardToBar,
   planPinToSlot,
   takeBarEntryFromBar,
   type DockEntry,
+  type DockTab,
 } from '../src/core/views/dock.ts'
+import { resolvePinDropSpot, type PinSpotItem } from '../src/ui/chrome/pin-bar-geometry.ts'
 
 const cmd = (command: string): DockEntry => ({ kind: 'cmd', command })
 const shortcut = (block: string): DockEntry => ({ kind: 'shortcut', block })
 const derived = (card: 'library' | 'trash'): DockEntry => ({ kind: 'derived', card })
 const tray = (id: string, cards: DockEntry[]): DockEntry => ({ kind: 'tray', id, cards })
 const bar = (left: DockEntry[], right: DockEntry[] = []) => ({ left, right })
+const tab = (id: string, cards: DockEntry[]): DockTab => ({ id, title: '', cards, solo: null })
+const spotItem = (id: string, align: 'left' | 'right', left: number, tray = false): PinSpotItem => ({
+  id,
+  align,
+  tray,
+  left,
+  right: left + 28,
+  top: 0,
+  bottom: 28,
+})
 
 test('顶栏定位：顶层与组内一层都找得到；组内条目报所在成员表与所属组、对齐侧', () => {
   const search = cmd('core.search/open')
@@ -150,4 +164,165 @@ test('移动计划：顶层叶子与组内叶子都可落进槽；带落点给�
 
   assert.equal(findDock(slotCards, dockKey(settings)), null, '计划不改目标槽')
   assert.equal(lists.left.length, 2, '组内移动前组还在顶栏上')
+})
+
+/* ---------------- 卡片从槽拖回顶栏（含空段/无图标入口） ---------------- */
+
+test('顶栏几何：左段按 X 判前/后；按钮间隙落下一颗之前；空白带按中点分到左右段', () => {
+  const back = spotItem('cmd:back', 'left', 0)
+  const fwd = spotItem('cmd:fwd', 'left', 32)
+  const gap = { left: 100, right: 300 }
+  const items = [fwd, back]
+
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 5, y: 10, gap, items }),
+    { kind: 'order', align: 'left', targetId: 'cmd:back', place: 'before' },
+    '第一颗左按钮左半 ⇒ 落在它前面',
+  )
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 30, y: 10, gap, items }),
+    { kind: 'order', align: 'left', targetId: 'cmd:fwd', place: 'before' },
+    '两颗按钮之间的间隙（越过前一颗中线）⇒ 落在下一颗前面',
+  )
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 120, y: 10, gap, items }),
+    { kind: 'order', align: 'left', targetId: 'cmd:fwd', place: 'after' },
+    '空白带左半 ⇒ 左段末尾',
+  )
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 280, y: 10, gap, items }),
+    { kind: 'order', align: 'right', targetId: null, place: 'after' },
+    '空白带右半且右段无按钮 ⇒ 右段空落点（目标为空，仍可接住）',
+  )
+})
+
+test('顶栏几何：右段有按钮时按 X 判前后；空段无按钮也能给出左/右段落点；拖组不误入组', () => {
+  const left = spotItem('cmd:a', 'left', 0)
+  const r1 = spotItem('cmd:r1', 'right', 400)
+  const r2 = spotItem('cmd:r2', 'right', 432)
+  const gap = { left: 100, right: 396 }
+
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 390, y: 10, gap, items: [left, r1, r2] }),
+    { kind: 'order', align: 'right', targetId: 'cmd:r1', place: 'before' },
+    '右段空隙中靠第一颗左侧 ⇒ before 第一颗',
+  )
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 470, y: 10, gap, items: [left, r1, r2] }),
+    { kind: 'order', align: 'right', targetId: 'cmd:r2', place: 'after' },
+    '越过最后一颗右按钮 ⇒ after 末尾（线在入口条右缘内，不裁掉）',
+  )
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 20, y: 10, gap, items: [r1] }),
+    { kind: 'order', align: 'left', targetId: null, place: 'after' },
+    '左段空 ⇒ 目标为空、落点仍在左段',
+  )
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 5, y: 10, gap: { left: 0, right: 100 }, items: [] }),
+    { kind: 'order', align: 'left', targetId: null, place: 'after' },
+    '顶栏空态（零按钮）也能按空白带分左右段并接住',
+  )
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 95, y: 10, gap: { left: 0, right: 100 }, items: [] }),
+    { kind: 'order', align: 'right', targetId: null, place: 'after' },
+    '顶栏空态右半 ⇒ 右段空落点',
+  )
+
+  const group = spotItem('tray:t1', 'left', 0, true)
+  assert.deepEqual(
+    resolvePinDropSpot({ x: 10, y: 10, gap, items: [group], draggedKind: 'shortcut' }),
+    { kind: 'into', trayId: 'tray:t1' },
+    '悬停在组上且拖的是叶子 ⇒ 进组',
+  )
+  assert.equal(
+    resolvePinDropSpot({ x: 10, y: 10, gap, items: [group], draggedKind: 'tray' }).kind,
+    'order',
+    '拖组本身不落进另一个组（仍按段排序）',
+  )
+})
+
+test('拖回顶栏：插入落点支持空条/空段/前/后/进组；目标无效或非叶子不插', () => {
+  const a = cmd('a')
+  const b = cmd('b')
+  const empty = bar([], [])
+  assert.equal(insertBarEntry(empty, a, { kind: 'order', align: 'left', targetId: null, place: 'after' }), true)
+  assert.deepEqual(empty.left, [a], '空顶栏也能接住第一颗')
+  assert.deepEqual(empty.right, [])
+
+  const lists = bar([b], [])
+  assert.equal(insertBarEntry(lists, a, { kind: 'order', align: 'left', targetId: dockKey(b), place: 'before' }), true)
+  assert.deepEqual(lists.left, [a, b], '同段指定目标落在它前面')
+  lists.left.splice(lists.left.indexOf(a), 1)
+  assert.equal(insertBarEntry(lists, a, { kind: 'order', align: 'right', targetId: null, place: 'after' }), true)
+  assert.deepEqual(lists.left, [b], '落到右段空段 ⇒ 写进 right 列表，不碰左段')
+  assert.deepEqual(lists.right, [a], '右段列表顺序按插入位保持')
+
+  const trayEntry = tray('t1', [cmd('x')])
+  const withTray = bar([trayEntry])
+  assert.equal(insertBarEntry(withTray, b, { kind: 'into', trayId: dockKey(trayEntry) }), true)
+  assert.deepEqual(trayEntry.cards, [cmd('x'), b], '进组追加到组末')
+  assert.equal(insertBarEntry(withTray, a, { kind: 'into', trayId: 'tray:gone' }), false, '目标组不在则不收')
+  assert.equal(insertBarEntry(withTray, tray('t2', []), { kind: 'into', trayId: dockKey(trayEntry) }), false, '组不入组')
+  assert.deepEqual(withTray.left, [trayEntry], '被拒的落点不改列表')
+})
+
+test('槽卡片拖回顶栏计划：叶子（含无显式图标/快捷/命令）可移回并保留种类；已存在给 duplicate 不乱动；非叶子/坏载荷安全', () => {
+  const plainShortcut = { kind: 'shortcut' as const, block: 'plain-no-icon' }
+  const withArgs = { kind: 'cmd' as const, command: 'core.automation/run', args: { automationId: 'a1' } }
+  const tabs = {
+    left: [tab('home', [plainShortcut, withArgs])],
+    right: [tab('home', [derived('trash')])],
+  }
+  const lists = bar([cmd('back')], [])
+
+  const shortcutPlan = planCardToBar(lists, tabs, `left:home:${dockKey(plainShortcut)}`, {
+    kind: 'order',
+    align: 'right',
+    targetId: null,
+    place: 'after',
+  })
+  assert.equal(shortcutPlan.kind, 'move')
+  if (shortcutPlan.kind === 'move') {
+    assert.equal(shortcutPlan.entry, plainShortcut)
+    assert.equal(shortcutPlan.tab.id, 'home')
+    assert.deepEqual(shortcutPlan.found, { list: tabs.left[0]!.cards, index: 0 })
+    shortcutPlan.found.list.splice(shortcutPlan.found.index, 1)
+    insertBarEntry(lists, shortcutPlan.entry, shortcutPlan.spot)
+  }
+  assert.deepEqual(tabs.left[0]!.cards, [withArgs], '移走的卡片从槽里摘掉，其余不丢')
+  assert.deepEqual(lists.right, [plainShortcut], '无显式图标的卡片也能从槽移回顶栏右段，种类不变成别的')
+  assert.equal(lists.left[0]!.kind, 'cmd', '顶栏原有入口不动')
+
+  const cmdPlan = planCardToBar(lists, tabs, `left:home:${dockKey(withArgs)}`, {
+    kind: 'order',
+    align: 'left',
+    targetId: 'cmd:back',
+    place: 'after',
+  })
+  assert.equal(cmdPlan.kind, 'move')
+  if (cmdPlan.kind === 'move') {
+    assert.deepEqual(cmdPlan.entry, withArgs, '带参数命令入口原样回顶栏')
+    assert.deepEqual(cmdPlan.tab.cards, [withArgs], '计划只读：执行前不摘槽')
+  }
+
+  const dup = planCardToBar(bar([tray('t1', [plainShortcut])]), tabs, `right:home:shortcut:plain-no-icon`)
+  assert.equal(dup.kind, 'missing', '源槽没有该键时不猜')
+  const dup2 = planCardToBar(bar([tray('t1', [plainShortcut])]), {
+    left: tabs.left,
+    right: [tab('home', [plainShortcut, derived('trash')])],
+  }, `right:home:${dockKey(plainShortcut)}`)
+  assert.equal(dup2.kind, 'duplicate', '顶栏组内已有同 key ⇒ 留在槽里并给提示，不重复')
+  if (dup2.kind === 'duplicate') assert.equal(dup2.key, dockKey(plainShortcut))
+
+  const nonLeaf = planCardToBar(lists, tabs, 'right:home:trash')
+  assert.equal(nonLeaf.kind, 'not-leaf', '派生卡不是入口叶子，不入顶栏')
+  assert.equal(planCardToBar(lists, tabs, 'nonsense').kind, 'invalid')
+  assert.equal(planCardToBar(lists, tabs, 'left:home:cmd:missing').kind, 'missing')
+  assert.equal(
+    planCardToBar(lists, tabs, `left:home:${dockKey(plainShortcut)}`, { kind: 'into', trayId: 'tray:gone' }).kind,
+    'missing',
+    '进组目标不在时不先摘槽',
+  )
+  const missingTab = planCardToBar(lists, tabs, `left:other:${dockKey(plainShortcut)}`)
+  assert.equal(missingTab.kind, 'missing')
 })

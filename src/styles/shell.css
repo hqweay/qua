@@ -207,7 +207,11 @@ body {
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
+  position: relative;
   overflow: hidden;
+  /* 顶栏是窗口拖拽区；入口条整块作为拖放目标，必须收回到网页指针事件（否则只有按钮小洞能接） */
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 /* 左右两段之间的空白带：既是布局空隙，也是拖拽的「放到右侧」落区 */
 .pin-gap {
@@ -410,22 +414,19 @@ body[data-platform]:not([data-platform='darwin']) {
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
-.pin-btn[data-drop-before]::before,
-.pin-btn[data-drop-after]::after {
-  content: '';
+/*
+ * 入口条统一的一根落点线：由 JS 按目标按钮边界或空段端缘定位。
+ * 不住按钮伪元素——首尾按钮的线会被 overflow 裁掉，空段也无处可挂。
+ */
+.pin-drop-caret {
   position: absolute;
   top: 3px;
   bottom: 3px;
+  left: 0;
   width: 2px;
   border-radius: var(--ui-radius-pill);
   background: var(--ui-accent);
   pointer-events: none;
-}
-.pin-btn[data-drop-before]::before {
-  left: -2px;
-}
-.pin-btn[data-drop-after]::after {
-  right: -2px;
 }
 
 /*

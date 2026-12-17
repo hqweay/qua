@@ -257,6 +257,71 @@ export function isMovableBarLeaf(bar: BarEntryLists, id: string): boolean {
   return loc !== null && isLeafEntry(loc.list[loc.index]!)
 }
 
+export type BarDropSpot =
+  | { kind: 'order'; align: BarAlign; targetId: string | null; place: 'before' | 'after' }
+  | { kind: 'into'; trayId: string }
+
+export function barTrayOfId(bar: BarEntryLists, id: string): Extract<DockEntry, { kind: 'tray' }> | null {
+  for (const list of [bar.left, bar.right]) {
+    for (const e of list) if (e.kind === 'tray' && dockKey(e) === id) return e
+  }
+  return null
+}
+
+/** 把条目插进入口条；调用方先做重/叶子校验，这里只认落点（缺省落左段末尾） */
+export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarDropSpot | null): boolean {
+  if (spot?.kind === 'into') {
+    const tray = barTrayOfId(bar, spot.trayId)
+    if (!tray || !isLeafEntry(entry)) return false
+    tray.cards.push(entry)
+    return true
+  }
+  const align: BarAlign = spot?.kind === 'order' ? spot.align : 'left'
+  const list = bar[align]
+  let index = list.length
+  if (spot?.kind === 'order' && spot.targetId !== null) {
+    const ti = list.findIndex((e) => dockKey(e) === spot.targetId)
+    if (ti >= 0) index = spot.place === 'before' ? ti : ti + 1
+  }
+  list.splice(index, 0, entry)
+  return true
+}
+
+export type CardToBarPlan =
+  | { kind: 'invalid' }
+  | { kind: 'missing' }
+  | { kind: 'not-leaf'; entry: DockEntry }
+  | { kind: 'duplicate'; entry: DockEntry; key: string }
+  | {
+      kind: 'move'
+      entry: DockEntry
+      key: string
+      tab: DockTab
+      found: { list: DockEntry[]; index: number }
+      spot: BarDropSpot | null
+    }
+
+/** 槽卡片（card 载荷）→ 顶栏入口条的计划：只读输入；重名留在槽里（装配层给提示） */
+export function planCardToBar(
+  bar: BarEntryLists,
+  tabs: { left: readonly DockTab[]; right: readonly DockTab[] },
+  payload: string,
+  spot: BarDropSpot | null = null,
+): CardToBarPlan {
+  const src = parseCardInstanceId(payload)
+  if (!src) return { kind: 'invalid' }
+  const tab = (src.side === 'left' ? tabs.left : tabs.right).find((t) => t.id === src.tabId)
+  if (!tab) return { kind: 'missing' }
+  const found = findDock(tab.cards, src.key)
+  if (!found) return { kind: 'missing' }
+  const entry = found.list[found.index]!
+  if (!isLeafEntry(entry)) return { kind: 'not-leaf', entry }
+  const key = dockKey(entry)
+  if (locateBarEntry(bar, key)) return { kind: 'duplicate', entry, key }
+  if (spot?.kind === 'into' && !barTrayOfId(bar, spot.trayId)) return { kind: 'missing' }
+  return { kind: 'move', entry, key, tab, found, spot }
+}
+
 export interface PinSlotAt {
   targetId: string | null
   place: 'before' | 'after' | 'end'
