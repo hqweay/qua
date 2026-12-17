@@ -93,6 +93,7 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
       let refs: { ids: string[]; move?: boolean; anchor?: string } | null = null
       let text = ''
       let html = ''
+      let uriList = ''
       let got = false
       try {
         const item = (await navigator.clipboard?.read?.())?.[0]
@@ -103,6 +104,13 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
             refs = refsFromHtml(html)
           }
           if (item.types.includes('text/plain')) text = await (await item.getType('text/plain')).text()
+          if (item.types.includes('text/uri-list')) {
+            try {
+              uriList = await (await item.getType('text/uri-list')).text()
+            } catch {
+              uriList = ''
+            }
+          }
         }
       } catch {
         got = false
@@ -123,7 +131,7 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
           fromMd = true
         }
       }
-      return { refs, text, html, fromMd }
+      return { refs, text, html, fromMd, uriList }
     },
     /**
      * 读剪贴板文本：命令层不直接碰浏览器全局（与 `copy` 对称）。

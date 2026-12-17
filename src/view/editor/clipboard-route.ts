@@ -6,11 +6,14 @@
 import { markdownDocumentSignal, markdownInlineSignal, parseMarkdown, type ParsedBlock } from '../../core/index.ts'
 import { gridTextOf, isMarkGridText, tableBlockOf } from '../../core/markdown/grid.ts'
 import { parseStructuredHtml } from './clipboard-html.ts'
+import { clipboardLinkCandidate, type PasteLinkCandidate } from './clipboard-link.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
 
 export interface PasteCandidates {
   refs: ClipboardRefs | null
   structured?: { blocks: ParsedBlock[]; unsupported: string[] }
+  /** 剪贴板本质是一枚链接（浏览器复制链接的多格式味）：落成 link 原子并判断是否自动取标题 */
+  link?: PasteLinkCandidate
   markdown?: { blocks: ParsedBlock[]; unsupported: string[] }
   /** 整段恰好一张表（TSV 味）：落成大纲表格容器，与结构化路同一份 `pasteParsed` 落点 */
   grid?: { blocks: ParsedBlock[]; unsupported: string[] }
@@ -30,7 +33,7 @@ function gridCandidate(text: string): PasteCandidates['grid'] {
 }
 
 export function clipboardCandidates(
-  input: { refs: ClipboardRefs | null; text: string; html?: string },
+  input: { refs: ClipboardRefs | null; text: string; html?: string; uriList?: string },
   force?: 'markdown' | 'plain',
 ): PasteCandidates {
   if (force === 'plain') return { refs: null, inline: false }
@@ -58,5 +61,13 @@ export function clipboardCandidates(
     if (p.blocks.length > 0) markdown = p
   }
   const grid = !refs && input.text && !structured && !markdown && !isMarkGridText(input.text) ? gridCandidate(input.text) : undefined
-  return { refs, structured, markdown, grid, inline: !refs && !!input.text && markdownInlineSignal(input.text) }
+  const link = !refs && !structured ? (clipboardLinkCandidate({ text: input.text, html: input.html, uriList: input.uriList }) ?? undefined) : undefined
+  return {
+    refs,
+    structured,
+    ...(link ? { link } : {}),
+    markdown,
+    grid,
+    inline: !link && !refs && !!input.text && markdownInlineSignal(input.text),
+  }
 }

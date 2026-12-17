@@ -19,6 +19,7 @@ import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.
 import { mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ClipboardRefs, ClipboardTagPayload } from './clipboard-flavor.ts'
+import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
@@ -216,6 +217,8 @@ export interface EditorBridge {
   dropTrigger: (id: string) => void
   /** 插入一行纯文本（多行粘贴用）；`cut` 给出同块要替换的区间（区间选中粘贴） */
   insertPlainText: (id: string, offset: number, text: string, cut?: { from: number; to: number } | null, inlineMarkdown?: boolean) => void
+  /** 剪贴板本质是一枚链接（多格式 HTML/uri-list）：落成 link 原子，地址显示才自动取标题 */
+  pasteLinkAt: (target: { blockId: string; offset: number; cut: { from: number; to: number } | null }, link: PasteLinkCandidate) => void
   /**
    * **当前光标落点**（粘贴/选文件时先捕获它，入库回来按它插）。
    *
@@ -1035,6 +1038,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
     const text = e.clipboardData?.getData('text/plain') ?? ''
     const html = e.clipboardData?.getData('text/html') ?? ''
+    const uriList = e.clipboardData?.getData('text/uri-list') ?? ''
     /**
      * 先认引用味（text/html 尾部的载荷注释）：本应用复制的块带身份来——
      * 剪切味贴成移动、引用味贴成引用；外部应用复制的没有注释，落回下面的结构/纯文本。
@@ -1067,13 +1071,18 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       const candMd = clipboardCandidates({ refs: null, text: mdSource, html: '' }, 'markdown')
       if (candMd.markdown && br.pasteParsedBlocks?.(candMd.markdown.blocks, candMd.markdown.unsupported, target.blockId)) return
     }
-    // 路由与块选区态共用一份候选表（clipboard-route）：结构化 HTML ＞ 强信号 Markdown ＞ 行内 ＞ 字面
-    const cand = clipboardCandidates({ refs: null, text, html })
+    // 路由与块选区态共用一份候选表（clipboard-route）：结构化 HTML ＞ 单链接剪贴板 ＞ 强信号 Markdown ＞ 行内 ＞ 字面
+    const plainText = clipboardTextFallback(text, uriList)
+    const cand = clipboardCandidates({ refs: null, text: plainText, html, uriList })
     if (cand.structured && br.pasteParsedBlocks?.(cand.structured.blocks, cand.structured.unsupported, target.blockId)) return
+    if (cand.link) {
+      br.pasteLinkAt(target, cand.link)
+      return
+    }
     if (cand.markdown && br.pasteParsedBlocks?.(cand.markdown.blocks, cand.markdown.unsupported, target.blockId)) return
     if (cand.grid && br.pasteParsedBlocks?.(cand.grid.blocks, cand.grid.unsupported, target.blockId)) return
-    if (!text) return
-    br.insertPlainText(target.blockId, target.offset, text, target.cut, cand.inline)
+    if (!plainText) return
+    br.insertPlainText(target.blockId, target.offset, plainText, target.cut, cand.inline)
   })
 
   /* ── 拖入文件：与粘贴同一条入库路；**必须拦住原生注入** ── */

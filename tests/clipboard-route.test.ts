@@ -69,3 +69,34 @@ test('force markdown ⇒ 无视 HTML 与 refs，按文本解析', () => {
   assert.ok(c.markdown && c.markdown.blocks.length > 0, '显式档对什么文本都解析')
   assert.equal(c.inline, false)
 })
+
+test('Edge 多格式复制链接：plain+html 单 <a> 文字=URL / text/uri-list → link 候选且 autoTitle', () => {
+  const htmlLink = clipboardCandidates({
+    refs: null,
+    text: 'https://example.com/',
+    html: '<html>\r\n<body>\r\n<!--StartFragment--><html><head></head><body><a href="https://example.com/">https://example.com/</a></body></html><!--EndFragment-->\r\n</body>\r\n</html>',
+  })
+  assert.equal(htmlLink.structured, undefined)
+  assert.deepEqual(htmlLink.link, { url: 'https://example.com/', text: 'https://example.com/', autoTitle: true })
+  assert.equal(htmlLink.inline, false)
+
+  const uriOnly = clipboardCandidates({ refs: null, text: '', uriList: 'https://example.com/a\r\n' })
+  assert.deepEqual(uriOnly.link, { url: 'https://example.com/a', text: '', autoTitle: true })
+})
+
+test('复制链接带作者文字：link 候选保留文字且不自动取标题；结构化 HTML 仍优先', () => {
+  const custom = clipboardCandidates({
+    refs: null,
+    text: 'https://example.com/a',
+    html: '<a href="https://example.com/a">Example Domain</a>',
+  })
+  assert.deepEqual(custom.link, { url: 'https://example.com/a', text: 'Example Domain', autoTitle: false })
+
+  const structured = clipboardCandidates({
+    refs: null,
+    text: 'https://example.com/',
+    html: '<ul><li><a href="https://example.com/">Example</a></li></ul>',
+  })
+  assert.ok(structured.structured)
+  assert.equal(structured.link, undefined)
+})

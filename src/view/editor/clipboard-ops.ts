@@ -57,6 +57,7 @@ import {
 import type { ClipboardRefs } from './clipboard-flavor.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 import { linkRunOf } from './insert-ops.ts'
+import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
 import { pastedUrlLinkIds } from './paste-link-title.ts'
 import { copySourceIdOf, outlineRootsOf } from './copy-text.ts'
 import type { BlockEditor } from './editor.ts'
@@ -101,23 +102,7 @@ export class ClipboardOps {
       const anchor = cut ? plainText(sliceRuns(loc.block.content, at, cutTo)).trim() : ''
       const inserted = linkRunOf(bare, anchor)
       const autoTitleIds = pastedUrlLinkIds([inserted], 'plain')
-      const next = spliceRuns(loc.block.content, at, cutTo, [inserted])
-      this.ed.beginUndoEntry()
-      try {
-        // 与单行粘贴同档（把内容落进这一行）；原子各占 1 格 ⇒ 光标落在原子后面
-        this.ed.write((tx) => tx.patch(id, (b) => writeBlockContent(b, next)))
-      } finally {
-        /**
-         * `begin` 与 `finish` **必须配对**：写抛异常（落点在这一笔里变成只读等）时也要收口。
-         * 少这一下，`entryDepth` 会永久留下 1 ⇒ 此后所有编辑都记不进撤销栈，
-         * 用户看到的是「粘贴之后 ⌘Z 什么都不做」。
-         */
-        this.ed.finishUndoEntry('insert', Date.now(), { standalone: true })
-      }
-      this.ed.renderAll()
-      this.ed.placeCaret(id, at + plainLen([inserted]))
-      this.ed.emitChange('text')
-      this.notifyUrlLinks(autoTitleIds)
+      this.commitLinkReplace(loc, at, cutTo, inserted, autoTitleIds)
       return
     }
     const lines = text.split('\n')
@@ -175,6 +160,42 @@ export class ClipboardOps {
     }
     this.ed.renderAll()
     this.ed.placeCaret(id, at + plainLen(firstLine))
+    this.ed.emitChange('text')
+    this.notifyUrlLinks(autoTitleIds)
+  }
+
+  /** 剪贴板本身是一枚链接（浏览器复制链接的多格式味）：落成 link 原子，地址显示才取标题。 */
+  pasteLinkAt(
+    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
+    link: PasteLinkCandidate,
+  ): void {
+    const loc = locate(this.ed.doc, target.blockId)
+    if (!loc) return
+    if (!canWriteText(loc.block)) return
+    const at = target.cut ? Math.min(target.cut.from, target.cut.to) : target.offset
+    const cutTo = target.cut ? Math.max(target.cut.from, target.cut.to) : target.offset
+    const anchor = target.cut ? plainText(sliceRuns(loc.block.content, at, cutTo)).trim() : ''
+    const inserted = linkRunOf(link.url, anchor !== '' ? anchor : link.text)
+    const autoTitleIds = anchor === '' && link.autoTitle ? pastedUrlLinkIds([inserted], 'plain') : []
+    this.commitLinkReplace(loc, at, cutTo, inserted, autoTitleIds)
+  }
+
+  /** 把一枚 link 原子写进光标所在行（选区替换同档），一笔撤销；光标落在原子后，按需通知取标题。 */
+  private commitLinkReplace(loc: Located, at: number, cutTo: number, inserted: InlineRun, autoTitleIds: readonly string[]): void {
+    const next = spliceRuns(loc.block.content, at, cutTo, [inserted])
+    this.ed.beginUndoEntry()
+    try {
+      this.ed.write((tx) => tx.patch(loc.block.id, (b) => writeBlockContent(b, next)))
+    } finally {
+      /**
+       * `begin` 与 `finish` **必须配对**：写抛异常（落点在这一笔里变成只读等）时也要收口。
+       * 少这一下，`entryDepth` 会永久留下 1 ⇒ 此后所有编辑都记不进撤销栈，
+       * 用户看到的是「粘贴之后 ⌘Z 什么都不做」。
+       */
+      this.ed.finishUndoEntry('insert', Date.now(), { standalone: true })
+    }
+    this.ed.renderAll()
+    this.ed.placeCaret(loc.block.id, at + plainLen([inserted]))
     this.ed.emitChange('text')
     this.notifyUrlLinks(autoTitleIds)
   }
@@ -482,11 +503,17 @@ export class ClipboardOps {
    * 剪切味 ⇒ 移动到选区后（源没了 ⇒ 降级为文本）；引用味 ⇒ 每枚引用一块；
    * 结构化 HTML ⇒ 与 Markdown 命令同一份节树落点；纯文本 ⇒ 每行一块。
    */
-  pasteIntoSelection(refs: ClipboardRefs | null, text: string, html = '', opts?: { force?: 'markdown' | 'plain' }): 'moved' | 'pasted' | 'gone' | 'refused' {
+  pasteIntoSelection(
+    refs: ClipboardRefs | null,
+    text: string,
+    html = '',
+    opts?: { force?: 'markdown' | 'plain'; uriList?: string },
+  ): 'moved' | 'pasted' | 'gone' | 'refused' {
     const selIds = this.ed.bsel.selectedRootIds()
     const lastId = selIds[selIds.length - 1]
     if (!lastId) return 'gone'
-    const cand = clipboardCandidates({ refs, text, html }, opts?.force)
+    const plainText = opts?.force ? text : clipboardTextFallback(text, opts?.uriList)
+    const cand = clipboardCandidates({ refs, text: plainText, html, uriList: opts?.uriList }, opts?.force)
     if (cand.refs?.move) {
       const r = this.moveClipboardRun(cand.refs.ids, lastId, 'after')
       if (r !== 'gone') return r
@@ -494,13 +521,20 @@ export class ClipboardOps {
     } else if (cand.refs) {
       return this.insertBlocksAfter(lastId, cand.refs.ids.map((rid) => mkBlock([this.refRunTo(rid, cand.refs!.anchor)])))
     }
+    if (cand.link) {
+      const run = linkRunOf(cand.link.url, cand.link.text)
+      const autoTitleIds = cand.link.autoTitle ? pastedUrlLinkIds([run], 'plain') : []
+      const r = this.insertBlocksAfter(lastId, [mkBlock([run])])
+      if (r === 'pasted') this.notifyUrlLinks(autoTitleIds)
+      return r
+    }
     const structured = cand.structured ?? cand.markdown ?? cand.grid
     if (structured) {
       const r = this.pasteParsed(structured.blocks, structured.unsupported)
       return r.applied ? 'pasted' : 'refused'
     }
     // 空行不落块（与光标态 pasteAt 同口径）；全空粘贴无操作、不新起块。
-    const contentLines = text.split('\n').filter((l) => l.trim() !== '')
+    const contentLines = plainText.split('\n').filter((l) => l.trim() !== '')
     if (contentLines.length === 0) return 'pasted'
     if (cand.inline) {
       return this.insertBlocksAfter(lastId, contentLines.map((l) => mkBlock(this.inlineRunsForLine(l))))
