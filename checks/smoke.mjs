@@ -16,6 +16,7 @@
  *    停在上一笔——验「这次没写」要对比动作前后的 `lastOps` 加模型状态，不能直接断言它为空。
  * ⚠️ 新用例编号先 grep 本文件最大 T 号再接（T76 之后一段时期最大号与直觉不符，撞过一次）。
  */
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { assert, freshPage, key as kbd, launch, MOD, openPage, reopenPage, resolveBase } from '../scripts/harness.mjs'
@@ -2290,6 +2291,113 @@ await check('T5f 行内资产：粘贴图片 → 内容寻址入库 → 插在**
 
   await ctx.close()
   return `粘贴入库 ${r.assets.rows} 条；同字节再贴 ⇒ 仍 ${twice.rows} 条、两枚 run（label 各自保留）`
+})
+
+await check('T5f-avif 图片导入：AVIF 开关默认关，开启后才按 AVIF 字节入库，关掉恢复原图', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  // T5f 的纯色 40×40 PNG 小到 AVIF 容器反而更大（会被正常回退）；这里造一张
+  // 噪声 128×128 PNG，保证原图明显大于 AVIF，才能真的测到转换分支。
+  const png = await page.evaluate(async () => {
+    const w = 128
+    const h = 128
+    const c = new OffscreenCanvas(w, h)
+    const ctx = c.getContext('2d')
+    const img = ctx.createImageData(w, h)
+    let s = 0x1234567
+    for (let i = 0; i < img.data.length; i += 4) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+      img.data[i] = s & 0xff
+      img.data[i + 1] = (s >>> 8) & 0xff
+      img.data[i + 2] = (s >>> 16) & 0xff
+      img.data[i + 3] = 255
+    }
+    ctx.putImageData(img, 0, 0)
+    const bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer())
+    let bin = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    }
+    return { b64: btoa(bin), size: bytes.length }
+  })
+  const b64 = png.b64
+  const originalHash = createHash('sha256').update(Buffer.from(b64, 'base64')).digest('hex')
+  assert(png.size > 4096, `测试 PNG 应足够大以体现 AVIF 体积收益：${JSON.stringify(png)}`)
+  const pasteAndRead = async (page) => page.evaluate(async (b64) => {
+    const bin = atob(b64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const blk = document.querySelector('#editor .blk')
+    const blockId = blk.dataset.blockId
+    window.__qua.focusBlock(blockId, 0)
+    const before = window.__qua.snapshot()
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], '切换的图.png', { type: 'image/png' }))
+    blk.querySelector('.tx').dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+    )
+    for (let i = 0; i < 100; i++) {
+      if (window.__qua.snapshot().atoms > before.atoms) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    for (let i = 0; i < 100; i++) {
+      const imgs = [...document.querySelectorAll('#editor .atom-image img')]
+      if (imgs.length > 0 && imgs.every((im) => im.naturalWidth > 0)) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    const content = window.__qua.__editor.store.find(blockId).content
+    return {
+      hashes: content.filter((x) => x.t === 'asset').map((x) => x.asset),
+      rows: window.__qua.snapshot().assets.rows,
+      imgs: [...document.querySelectorAll('#editor .atom-image img')].map((im) => im.naturalWidth),
+    }
+  }, b64)
+  const openFirst = async (page) => {
+    await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+    await page.waitForSelector('#editor .blk')
+    await page.waitForTimeout(250)
+  }
+  await openFirst(page)
+
+  // 默认关：静态 PNG 原样入库（内容地址就是原 PNG 的 hash）。
+  const off = await pasteAndRead(page)
+  assert(off.hashes.includes(originalHash), `默认关闭时 PNG 应原样入库：${JSON.stringify(off)}`)
+  assert(off.imgs.length > 0 && off.imgs.every((n) => n > 0), `原样入库的图也要能显示：${JSON.stringify(off)}`)
+
+  // 打开开关：同一个 PNG 再贴一次，入库的是严格更小的 AVIF 字节（hash 不再是原 PNG）。
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', {}))
+  await page.waitForSelector('[data-settings-image-avif]')
+  const initial = await page.evaluate(() => {
+    const box = document.querySelector('[data-settings-image-avif]')
+    return { checked: box?.checked, label: box?.closest('label')?.textContent ?? '' }
+  })
+  assert(initial.checked === false, `AVIF 开关应默认关：${JSON.stringify(initial)}`)
+  assert(initial.label.includes('AVIF'), `开关要有 AVIF 文案：${JSON.stringify(initial)}`)
+  await page.locator('[data-settings-image-avif]').click()
+  await page.waitForTimeout(150)
+  const enabled = await page.evaluate(() => document.querySelector('[data-settings-image-avif]')?.checked === true)
+  assert(enabled, '点击开关后应开启图片 AVIF 转换')
+  await openFirst(page)
+  const on = await pasteAndRead(page)
+  assert(on.hashes.some((h) => h !== originalHash), `开启后应入库 AVIF 新字节：${JSON.stringify(on)}`)
+  assert(on.rows > off.rows, `开启后应新增一份资产：${JSON.stringify({ off, on })}`)
+  assert(on.imgs.length >= 2 && on.imgs.every((n) => n > 0), `AVIF 图也要能显示：${JSON.stringify(on)}`)
+
+  // 关掉开关：同一张 PNG 再贴，回到原图字节（不新增资产，因为原图已在库）。
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', {}))
+  await page.waitForSelector('[data-settings-image-avif]')
+  const persisted = await page.evaluate(() => document.querySelector('[data-settings-image-avif]')?.checked === true)
+  assert(persisted, '重开设置时开关应保持开启')
+  await page.locator('[data-settings-image-avif]').click()
+  await page.waitForTimeout(150)
+  const disabled = await page.evaluate(() => document.querySelector('[data-settings-image-avif]')?.checked === false)
+  assert(disabled, '再次点击后应关闭图片 AVIF 转换')
+  await openFirst(page)
+  const offAgain = await pasteAndRead(page)
+  assert(offAgain.rows === on.rows, `关掉后应复用原图资产、不新增 AVIF：${JSON.stringify(offAgain)}`)
+  assert(offAgain.hashes.filter((h) => h === originalHash).length >= 2, `关掉后应继续按原图入库：${JSON.stringify(offAgain)}`)
+
+  await ctx.close()
+  return '默认关；开启后 PNG 入库为 AVIF；关闭后恢复原图'
 })
 
 await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号留字面、行内强记号渲染、以纯文本粘贴强制字面、段落档随目的地、空行不落块', async () => {

@@ -51,6 +51,10 @@ export interface AssetsDeps {
   /** 资产库端口（算 hash／去重／读尺寸）；web 与桌面各一份实现，装配层选型 */
   assetStore: AssetStorePort
   /**
+   * **导入静态图片时压成 AVIF**（设备偏好）：装配层现读，关时不建 worker、不碰字节。
+   */
+  shouldCompressImages: () => boolean
+  /**
    * **本机文件路径**（桌面壳才有，如 `webUtils.getPathForFile`）：有路径的大文件
    * 走端口的流式写入（不进渲染层内存、不受整份上限约束）；没有路径（web／剪贴板
    * 字节）走 `put` 整份路。缺席 ⇒ 恒走整份路。
@@ -128,8 +132,9 @@ export function setupAssets(deps: AssetsDeps) {
        * 先判大小再嗅探会让「这本书 300 MB」只报「太大」而不说它是不是书——顺序反过来，
        * 用户拿到的是「PDF 上限 200 MB」这一句有意义的话。
        */
+      const convertImages = deps.shouldCompressImages()
       // 前缀要够读出 APNG／WebP 的动画标记（压缩决策用），同时仍是嗅探的有界头
-      const head = new Uint8Array(await blob.slice(0, 64 * 1024).arrayBuffer())
+      const head = new Uint8Array(await blob.slice(0, convertImages ? 64 * 1024 : 4096).arrayBuffer())
       const sniffed = sniffAssetMime(head)
       /**
        * 有本机路径且端口能流式写入 ⇒ 字节不进渲染层内存，整份上限不适用（只剩图上限：
@@ -150,7 +155,7 @@ export function setupAssets(deps: AssetsDeps) {
        */
       let payload = blob
       let converted = false
-      if (shouldCompressToAvif(head)) {
+      if (convertImages && shouldCompressToAvif(head)) {
         const avif = await compressImageToAvif(blob)
         if (avif) {
           payload = avif
@@ -535,9 +540,9 @@ export function setupAssets(deps: AssetsDeps) {
   }
 
   /**
-   * 外部图片走渲染层取字节再 `putAssetBlob`：主进程拷贝原文件会绕过 AVIF 压缩。
-   * `qua-file://` 已在 CSP 的 connect-src 里（阅读器取书同一条路）；取不到就退回旧路，
-   * 由主进程回答离线／无权限／缺失。
+   * 开启图片 AVIF 转换时，外部图片走渲染层取字节再 `putAssetBlob`：主进程拷贝原文件会绕过压缩。
+   * `qua-file://` 已在 CSP 的 connect-src 里（阅读器取书同一条路）；取不到、超过上限或入库失败
+   * 就退回旧路，由主进程回答离线／无权限／缺失并保留流式复制。
    */
   async function fetchExternalImageBlob(ref: AssetRef): Promise<Blob | null> {
     try {
@@ -559,13 +564,13 @@ export function setupAssets(deps: AssetsDeps) {
     if (!source || source.kind !== 'external') return false
     const copyRef = deps.copyIntoLibraryRef
     if (!copyRef) return unsupportedHere()
-    let meta: AssetMeta | null
-    if (isImageMime(source.ref.mime)) {
+    let meta: AssetMeta | null = null
+    if (isImageMime(source.ref.mime) && deps.shouldCompressImages()) {
       const blob = await fetchExternalImageBlob(source.ref)
-      meta = blob ? await putAssetBlob(blob) : await copyRef(source.ref)
-    } else {
-      meta = await copyRef(source.ref)
+      // 超过图片上限时不进渲染层内存，也不让 putAssetBlob 先弹一次「太大」再回退成功。
+      if (blob && blob.size <= MAX_IMAGE_BYTES) meta = await putAssetBlob(blob)
     }
+    if (!meta) meta = await copyRef(source.ref)
     if (!meta) return false
     primeAsset(meta)
     clearSourceMissing(source)

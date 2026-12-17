@@ -1915,6 +1915,11 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     paintUpdateDot()
     void LIBRARY_BRIDGE?.updatesSetAuto?.(auto)
   },
+  patchImageAvif: (on) => {
+    if (prefs().imageAvif === on) return
+    prefs().imageAvif = on
+    scheduleDeviceSave()
+  },
   // 老板键（设备态）：先让主进程注册成功再写偏好；失败保留旧键并 toast（不静默）
   patchBossKey: LIBRARY_BRIDGE?.bossKeySet
     ? async (key: string) => {
@@ -3965,6 +3970,7 @@ async function exportAssetSource(source: AssetSource, name: string): Promise<boo
 
 const assets = setupAssets({
   assetStore,
+  shouldCompressImages: () => prefs().imageAvif,
   // 本机路径（桌面壳）：大文件走主进程流式写入；web 桥没有这格 ⇒ 恒走整份路
   pathOfFile: LIBRARY_BRIDGE?.assetPathForFile
     ? (blob) => LIBRARY_BRIDGE!.assetPathForFile!(blob as File) || null

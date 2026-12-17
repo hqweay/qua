@@ -3,6 +3,7 @@
 ## Where your data lives
 
 - **Desktop**: each library is a directory named after the library under "Documents/Qua/repos/"; content lives in `qua.db` (SQLite), and images and books are stored by content hash under `assets/`. Every edit writes only what changed. `Qua/app.json` records the library list. The left dock's "Library" card switches libraries; each row's `⋯` can rename it, open its folder, or remove it from the list (the folder stays on disk); the footer creates a library or adds an existing one.
+- **Image bytes**: imported images keep their original bytes by default. Enabling Settings → Interface → Image import → "Compress new static images to AVIF" makes future static PNG / JPEG / WebP imports (including external images copied into the library) store a lossy AVIF copy when it is strictly smaller; the original is discarded and the asset MIME and content hash are those of the converted bytes. Existing assets and animated/vector formats stay unchanged. The switch is a device preference, not library content.
 - **Browser**: text and structure live in localStorage, inline images in IndexedDB; back up before switching devices or clearing browser data.
 - **Local media**: only the authorized root and relative path are stored; bytes stay where they are—don't forget those folders when backing up.
 - **Deletion**: soft deletes; the trash restores with one click, and only emptying the trash is final.

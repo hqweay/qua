@@ -293,6 +293,15 @@ export interface Prefs {
    */
   codeNoWrap: Record<string, true>
   /**
+   * **导入静态图片时压成 AVIF**（设备态）：默认关。
+   *
+   * 开启后，新导入的静态 PNG / JPEG / WebP 会先在有损压缩下转成 AVIF（原图不保留、
+   * 内容地址按最终字节重算）；转换失败、没有严格更小或动画图仍存原图。
+   * 这是这一台机器的导入处理策略，不进库；已经同步出去的最终字节不变，
+   * 既有图片也不回溯转换。
+   */
+  imageAvif: boolean
+  /**
    * **模型配置**（设备态：这一台机器用谁的额度、哪个模型）。
    *
    * 配置里有凭据的影子——钥匙本身住系统钥匙串（按配置 id），不在这份 JSON 里。
@@ -466,6 +475,7 @@ export const DEFAULT_PREFS: Prefs = {
   propsDensity: 'summary',
   propsLineMode: {},
   codeNoWrap: {},
+  imageAvif: false,
   ai: EMPTY_AI_PREFS,
   aiRecipes: [],
   bossKey: DEFAULT_BOSS_KEY,
@@ -765,6 +775,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     // 布尔偏好只认 true/false：坏值回默认（运行期自动检查）
     updatesAuto: typeof p.updatesAuto === 'boolean' ? p.updatesAuto : true,
     updatesSeenVersion: typeof p.updatesSeenVersion === 'string' ? p.updatesSeenVersion : '',
+    // 布尔偏好只认 true/false：坏值回默认（图片 AVIF 默认关，避免静默做有损改写）
+    imageAvif: typeof p.imageAvif === 'boolean' ? p.imageAvif : false,
     // 块下属性密度只认两档；坏值回默认（「没选过」与「选了摘要」在这里同义：默认就是摘要）
     propsDensity: p.propsDensity === 'list' ? 'list' : 'summary',
     // 单块覆盖：只收两档之一（坏值丢掉 ⇒ 那一块退回跟随默认，不猜）

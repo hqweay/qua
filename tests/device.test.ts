@@ -40,6 +40,7 @@ function assertDefaults(p: Prefs): void {
   assert.equal(p.radius, 12)
   assert.equal(p.readerFontScale, 1, '阅读字号缺省为标准档')
   assert.equal(p.badgeOpen, false)
+  assert.equal(p.imageAvif, false, '图片 AVIF 转换缺省关闭')
   assert.deepEqual(p.palettePins, [], '面板固定缺省为空')
   assert.deepEqual(p.dock, {
     left: {
@@ -94,6 +95,12 @@ test('device: 更新已读版本只收字符串；缺字段回空串', () => {
   assert.equal(normalizePrefs(undefined).updatesSeenVersion, '')
   assert.equal(normalizePrefs({ updatesSeenVersion: '9.9.9' }).updatesSeenVersion, '9.9.9')
   assert.equal(normalizePrefs({ updatesSeenVersion: 42 as unknown as string }).updatesSeenVersion, '')
+})
+
+test('device: 图片 AVIF 转换只认布尔值，缺省或坏值回到关闭', () => {
+  assert.equal(normalizePrefs(undefined).imageAvif, false)
+  assert.equal(normalizePrefs({ imageAvif: true }).imageAvif, true)
+  assert.equal(normalizePrefs({ imageAvif: 'yes' as unknown as boolean }).imageAvif, false)
 })
 
 test('device: 阅读字号是三档设备偏好，坏值与越界吸附到最近档', () => {
