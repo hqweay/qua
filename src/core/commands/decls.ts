@@ -278,6 +278,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.tab/close-left', title: t('cmd.tab.close-left'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { tabId: { type: 'string' } }, keywords: ['tab', 'close', 'pin'] },
   { name: 'core.tab/close-right', title: t('cmd.tab.close-right'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { tabId: { type: 'string' } }, keywords: ['tab', 'close', 'pin'] },
   { name: 'core.tab/toggle-pin', title: t('cmd.tab.toggle-pin'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { tabId: { type: 'string' } }, keywords: ['tab', 'pin'] },
+  { name: 'core.tab/rename', title: t('cmd.tab.rename'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { tabId: { type: 'string' }, title: { type: 'string' } }, keywords: ['tab', 'rename'], hidden: true },
   // 阅读面：书 tab 的第二个面（不是第四种 tab）。打开按块 id，回大纲也算一条命令（Esc 绑它）
   { name: 'core.reader/open', title: t('cmd.reader.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['read', 'book', 'pdf', 'epub'] },
   { name: 'core.reader/close', title: t('cmd.reader.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['read', 'outline', 'book'] },

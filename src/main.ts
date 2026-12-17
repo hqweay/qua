@@ -4198,7 +4198,7 @@ function materializePendingDay(date: string): void {
 }
 
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   loadDocThen: ensureDocsLoaded,
   warmDerived: warmDerivedHosts,
@@ -4270,6 +4270,34 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
 })
 
 /**
+ * 页签重命名浮层：贴着这张页签弹，预填当前显示名。
+ * 清空提交＝清除覆盖、回退默认名（`core.tab/rename` 走命令面，只改页签显示）。
+ */
+function openTabRenamePrompt(id: string, el: HTMLElement): void {
+  const tab = listTabs().find((x) => x.id === id)
+  if (!tab) return
+  layers.openPopover(
+    (box) =>
+      renderNamePrompt(box, {
+        title: t('ui.tabs.renameTitle'),
+        value: tab.title,
+        placeholder: t('ui.tabs.renamePlaceholder'),
+        submitText: t('ui.tabs.renameApply'),
+        cancelText: t('ui.tabs.renameCancel'),
+        allowEmpty: true,
+        onSubmit: (name) => {
+          layers.closePopover()
+          void registry.invoke('core.tab/rename', { tabId: id, title: name }, 'menu', uiCtx())
+        },
+        onCancel: () => layers.closePopover(),
+      }),
+    () => (el.isConnected ? el.getBoundingClientRect() : null),
+    undefined,
+    { el },
+  )
+}
+
+/**
  * 中心槽的 tab 条：状态在 `pages`，这里只把只读列表画出来。
  * 切 tab / 关闭 / 新建都走同一条 `pages` 入口，UI 不自己改状态。
  */
@@ -4283,6 +4311,9 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
     },
     create: () => {
       newTab()
+    },
+    rename: (id, el) => {
+      openTabRenamePrompt(id, el)
     },
     /*
      * 「全部页签」集合：顶栏放得下的直接点，放不下的从这里纵览／切换。
@@ -4349,6 +4380,11 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
       layers.openMenu({
         rows: [
           {
+            id: 'tab/rename',
+            label: t('ui.tabs.rename'),
+            icon: 'lucide:pencil',
+          },
+          {
             id: 'tab/close',
             label: t('cmd.tab.close'),
             icon: 'lucide:x',
@@ -4400,6 +4436,10 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
         trigger: el,
         triggerKey: `tab:${id}`,
         onPick: (row) => {
+          if (row.id === 'tab/rename') {
+            openTabRenamePrompt(id, el)
+            return
+          }
           if (row.command) void registry.invoke(row.command, (row.args ?? {}) as Record<string, unknown>, 'menu', uiCtx())
         },
       })
@@ -5547,6 +5587,7 @@ const app: App = {
   closeLeftTabs: (id) => closeLeftTabs(id),
   closeRightTabs: (id) => closeRightTabs(id),
   togglePinTab: (id) => togglePinTab(id),
+  renameTab: (id, title) => renameTab(id, title),
   /**
    * 书卡／命令／出处 chip 共用的入口。mime 从资产索引现算（与书卡分派同一份判据）——
    * 不是书的块点「阅读」给一句实话，不打开一张空面。

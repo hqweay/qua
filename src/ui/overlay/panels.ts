@@ -460,7 +460,8 @@ export interface NamePromptDeps {
   placeholder: string
   submitText: string
   cancelText: string
-  /** 空名**不提交**（提交空名等于「恢复默认名」是另一条语义，由调用方决定要不要给） */
+  /** 空名**默认不提交**；调用方把空名当「清除自定义名、回退默认名」时置 `allowEmpty` */
+  allowEmpty?: boolean
   onSubmit: (name: string) => void
   onCancel: () => void
 }
@@ -495,7 +496,7 @@ export function renderNamePrompt(host: HTMLElement, deps: NamePromptDeps): void 
   form.addEventListener('submit', (e) => {
     e.preventDefault()
     const name = input.value.trim()
-    if (name === '') {
+    if (name === '' && deps.allowEmpty !== true) {
       input.focus()
       return
     }

@@ -1079,6 +1079,11 @@ export interface App {
   /** 钉住 ⇄ 取消（省略 id ＝ 当前）。位置不动，只翻旗——页签序归用户，不替他重排 */
   togglePinTab(tabId?: string): boolean
   /**
+   * 给页签起自定义显示名（省略 id ＝ 当前）；空串/全空白清除覆盖、回退默认名。
+   * 只改页签面上的字，不改底层页面/块。
+   */
+  renameTab(tabId: string | undefined, title: string): boolean
+  /**
    * 打开一张**表面 tab**（派生面／工具面）。按 kind 去重：同一张面全局一张，已开 ⇒ 切过去。
    *
    * 表面是**终点面**：没有导航历史、没有位置恢复，关闭即回。id 能不能开由两张

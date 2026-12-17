@@ -36455,6 +36455,113 @@ await check('T282g 页签右键菜单：批量关闭共用一条路径，钉住�
   return `右键菜单批量关闭只留锚点＋钉住；钉住带图钉图标；中键关闭非钉住页签`
 })
 
+await check('T282k 页签重命名：右键/双击开输入浮层；自定义名覆盖标签、提示与集合，清空恢复默认，Esc 取消', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1920, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageIds = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  assert(pageIds.length >= 2, `前置：种子里至少要有两页：${pageIds.length}`)
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i])
+    await page.waitForTimeout(250)
+  }
+  await page.waitForTimeout(200)
+  const readTabs = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('#center-tabs .center-tab')].map((e) => ({
+        id: e.dataset.tabId ?? '',
+        label: e.querySelector('.center-tab-title')?.textContent ?? '',
+        tip: e.dataset.tip ?? '',
+        aria: e.getAttribute('aria-label') ?? '',
+        active: e.dataset.active === '1',
+      })),
+    )
+  const before = await readTabs()
+  const target = before.find((t) => t.active)
+  const other = before.find((t) => !t.active)
+  assert(before.length >= 2 && target && other, `前置：要有当前页签与另一张页签：${JSON.stringify(before)}`)
+  assert(target.tip !== '', `前置：页签要有默认名：${JSON.stringify(target)}`)
+  const pageTitlesBefore = await page.evaluate(() => window.__qua.pages().map((p) => p.title))
+
+  // ① 右键 → 重命名页签… → 贴着页签弹输入浮层，预填当前显示名并全选
+  const box = await page.locator(`#center-tabs .center-tab[data-tab-id="${target.id}"]`).boundingBox()
+  assert(box, '目标页签要有几何')
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' })
+  await page.waitForFunction(() => document.querySelectorAll('.layer-item').length >= 1, null, { timeout: 2000 })
+  const labels = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item')].map((r) => r.querySelector('.layer-label')?.textContent ?? ''),
+  )
+  assert(labels.includes('重命名页签…'), `右键菜单要有「重命名页签…」：${JSON.stringify(labels)}`)
+  await page.locator('.layer-item', { hasText: '重命名页签…' }).first().click()
+  await page.waitForSelector('input[data-name-prompt="1"]', { timeout: 3000 })
+  await page.waitForTimeout(120)
+  const prompt = await page.evaluate(() => {
+    const input = document.querySelector('input[data-name-prompt="1"]')
+    return {
+      value: input?.value ?? '',
+      selected: input ? input.selectionStart === 0 && input.selectionEnd === input.value.length : false,
+      placeholder: input?.placeholder ?? '',
+    }
+  })
+  assert(prompt.value === target.tip, `输入框应预填当前显示名：${JSON.stringify(prompt)} vs ${target.tip}`)
+  assert(prompt.selected, `预填名应全选，直接打字即改写：${JSON.stringify(prompt)}`)
+  assert(prompt.placeholder.includes('默认'), `占位应说明留空恢复默认名：${JSON.stringify(prompt)}`)
+
+  // ② 提交（首尾空白被 trim）→ 标签/提示/读屏名/全部页签都显示新名；底层页名与另一张页签不动
+  await page.locator('input[data-name-prompt="1"]').fill('  我的工作台  ')
+  await page.locator('input[data-name-prompt="1"]').press('Enter')
+  await page.waitForTimeout(250)
+  const renamed = await readTabs()
+  const nowTarget = renamed.find((t) => t.id === target.id)
+  const nowOther = renamed.find((t) => t.id === other.id)
+  assert(
+    nowTarget?.label === '我的工作台' && nowTarget.tip === '我的工作台' && nowTarget.aria === '我的工作台',
+    `页签标签、悬停提示与读屏名都要换成自定义名：${JSON.stringify(nowTarget)}`,
+  )
+  assert(nowOther?.label === other.label && nowOther.tip === other.tip, `重命名只改这一张页签：${JSON.stringify(nowOther)}`)
+  const pageTitlesAfter = await page.evaluate(() => window.__qua.pages().map((p) => p.title))
+  assert(JSON.stringify(pageTitlesAfter) === JSON.stringify(pageTitlesBefore), `重命名页签不改底层页名：${JSON.stringify(pageTitlesAfter)}`)
+
+  // 全部页签集合：显示新名；按原地址仍搜得到
+  await page.click('#center-tab-list')
+  await page.waitForSelector('.layer .layer-input', { timeout: 3000 })
+  const listAll = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent ?? ''))
+  assert(listAll.includes('我的工作台') && listAll.includes(other.tip), `全部页签应显示自定义名：${JSON.stringify(listAll)}`)
+  await page.fill('.layer .layer-input', target.tip)
+  await page.waitForTimeout(150)
+  const searched = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent ?? ''))
+  assert(searched.includes('我的工作台'), `按原地址名仍应在全部页签里找到它：${JSON.stringify(searched)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+
+  // ③ 双击标题同样打开浮层；Esc 取消不改名
+  await page.locator(`#center-tabs .center-tab[data-tab-id="${target.id}"] .center-tab-title`).dblclick()
+  await page.waitForSelector('input[data-name-prompt="1"]', { timeout: 3000 })
+  const dblPrefill = await page.evaluate(() => document.querySelector('input[data-name-prompt="1"]')?.value ?? '')
+  assert(dblPrefill === '我的工作台', `双击标题也应预填当前显示名：${JSON.stringify(dblPrefill)}`)
+  await page.fill('input[data-name-prompt="1"]', '不该生效')
+  await page.locator('input[data-name-prompt="1"]').press('Escape')
+  await page.waitForTimeout(200)
+  const afterEsc = await readTabs()
+  assert((await page.locator('.popover').count()) === 0, 'Esc 应收起输入浮层')
+  assert(afterEsc.find((t) => t.id === target.id)?.label === '我的工作台', 'Esc 取消不应改名')
+
+  // ④ 双击后清空（全空白）提交 ⇒ 清除覆盖、恢复默认名
+  await page.locator(`#center-tabs .center-tab[data-tab-id="${target.id}"] .center-tab-title`).dblclick()
+  await page.waitForSelector('input[data-name-prompt="1"]', { timeout: 3000 })
+  await page.fill('input[data-name-prompt="1"]', '   ')
+  await page.locator('input[data-name-prompt="1"]').press('Enter')
+  await page.waitForTimeout(250)
+  const restored = await readTabs()
+  const restoredTarget = restored.find((t) => t.id === target.id)
+  assert(
+    restoredTarget?.label === target.tip && restoredTarget.tip === target.tip && restoredTarget.aria === target.tip,
+    `清空自定义名应恢复默认名：${JSON.stringify(restoredTarget)} vs ${JSON.stringify(target)}`,
+  )
+  await ctx.close()
+  return `右键菜单/双击都能开改名浮层（预填并全选）；自定义名覆盖标签/提示/读屏名/全部页签且可按原地址搜到；不改底层页名与别的页签；Esc 取消、清空恢复默认`
+})
+
 await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布不靠平滑滚动', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
