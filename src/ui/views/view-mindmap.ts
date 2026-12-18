@@ -1,10 +1,15 @@
 /**
  * **思维导图**：把一棵**子树**摊成「根在中间、分支向两侧铺开」的节点图。
  *
- * 五条判据：
+ * 六条判据：
  *   · **只接 children 源**：查询命中是一批平的行、收藏是一批引用 ——
  *     它们没有「根」可言，画成导图等于凭空指定谁是根。这件事由
  *     `STORED_KINDS_BY_SOURCE` 在**写入前**拦掉，不靠渲染器再判一次。
+ *   · **节点就是卡片读态**：每一格由 `renderBlockRows` 画（字/marks/引用/图片/标签/
+ *     块下属性行/身体都在），与点进去的编辑器、卡片视图共用同一份行渲染器。
+ *   · **节点上的三种特殊形状都在行渲染器里长出来**，导图只决定「展开还是收拢」：
+ *     配了视图的节点＝行＋视图身体（不再拆成子节点）；显式选了大纲的节点＝整棵子树成行；
+ *     其余＝只投这一块、子块各自成节点。根节点不画自己的视图身体（那会自我嵌套）。
  *   · **HTML 画节点、SVG 画边**：节点里要能放文字与图标（并在窄宽下省略），
  *     那是 HTML 的事；连线只是一段三次贝塞尔，用 SVG 一次画完。
  *     ⚠️ 两者**必须同一坐标系**：节点按 px 定位，边也按同一份 px 画。
@@ -12,56 +17,99 @@
  *     节点没有，于是每条线都落不到节点边上（实测截图的扇形乱线就是这个）。
  *   · **父居中于子**：纵向位置由「叶子按序占槽、父取首末孩子的中点」推出，
  *     不是按「第几层第几个」平铺 —— 平铺会把不同父的兄弟挤成一列、父子连线横穿别家。
+ *     每一侧按列的最大宽度排横坐标（宽节点不会压到下一列）。
  *   · **节点上限是软的**：超过就只画前 N 个并**说出来**。
  *     静默截断会让用户以为「这棵树就这么大」，而那是最容易搞错的一件事。
- *   · **节点就是块**：单击打开、双击就地编辑、拖拽改父子，全部复用同一块编辑器
- *     与同一条 `core.tree/move` 写路径 —— 导图不另存文字、不另存边。
+ *   · **会话态不落盘**：缩放/平移/折叠/聚焦都只活在这一次渲染实例里；树上没有第二份边。
  */
 import { walkForest } from '../../core/model/walk.ts'
 import { t } from '../../core/infra/msg.ts'
 import { viewNote } from './view-note.ts'
-import { openActionOf, clickModsOf, type Block, type OpenAction } from '../../core/index.ts'
-import type { BlockStore, ViewConfig } from '../../core/index.ts'
+import {
+  bodyKindOf,
+  clickModsOf,
+  hasDescendant,
+  nextCycleValue,
+  openActionOf,
+  outlineChosen,
+  toggleChildrenCollapsed,
+  type Block,
+  type BlockStore,
+  type ClickMods,
+  type FoldState,
+  type GutterField,
+  type OpenAction,
+  type ViewConfig,
+} from '../../core/index.ts'
 import { bindDropTarget, dropZone, setDragBlock, zoneHint } from '../../view/dnd.ts'
 import { routeCellClick, type SurfaceEditor } from '../block-ui/surface-editor.ts'
-import { renderIcon, type IconName } from '../../view/icons.ts'
+import { makeTagsEl } from '../../view/editor/block-dom.ts'
+import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
+import { createIcon, type IconName } from '../../view/icons.ts'
+import type { BlockRows } from '../block-ui/block-rows.ts'
+
+/** 导图节点行渲染的选项（行仍由 `renderBlockRows` 画，这里只是「画哪几行、给谁翻折表」） */
+export interface MindmapRowsOpts {
+  /** 只画这一块自己（分支节点／视图节点）；false＝连同子树的行（显式大纲节点） */
+  single: boolean
+  /** 根节点不画自己的视图身体：它的视图就是当前这张导图 */
+  suppressViewBody: boolean
+  folded: FoldState
+  bodyFolded: FoldState
+  /** 行头动作（只折身体／宽屏）：翻导图实例自己的折表 */
+  onBodyAct: (act: 'body-fold' | 'wide', blockId: string) => void
+}
 
 export interface ViewMindmapDeps {
   store: BlockStore
   /** 根（children 源的容器） */
   root: () => Block | undefined
   view: () => ViewConfig | null
-  projectTitle: (block: Block, into: HTMLElement) => void
+  /** 与卡片同一份行渲染器：一行/子树（标签、marks、块下属性行、身体都在） */
+  rows: (block: Block, opts: MindmapRowsOpts) => BlockRows
   openBlock: (blockId: string, place?: OpenAction) => void
-  /** 与表格/卡片共用的那一台就地编辑器（导图节点双击进单格编辑） */
+  /** 块标普通点击＝聚焦/打开（与卡片同一条命令） */
+  focusBlock: (blockId: string) => void
+  refClick: (hit: { to: string; date?: string; runId?: string }, el: HTMLElement, mods: ClickMods) => void
+  onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: ClickMods) => void
+  /** 与表格/卡片共用的那一台就地编辑器（单击节点进完整编辑） */
   cell: SurfaceEditor
   /** 正在编辑的块（导图在这期间不整图重铺，否则会摘掉编辑器宿主） */
   editingId: () => string | null
-  /** 结构落手：与正文/卡片共用 `core.tree/move`（装配层注入，撤销/落盘只有一条路） */
+  gutter: (blockId: string) => readonly GutterField[] | undefined
+  setValue: (blockId: string, propId: string, value: unknown) => void
+  pickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
+  blockMenu?: (blockId: string, anchor: DOMRect, trigger?: HTMLElement) => void
   move: (blockId: string, parentId: string | null, index: number) => void
-  /** 铺开方向：与视图菜单那两档共用同一条命令，不在画布里另写一份配置 */
   setDirection: (direction: 'both' | 'right') => void
 }
 
 /** 节点上限：超过就只画这些（并说出来） */
 export const MINDMAP_CAP = 500
 
-/** 节点几何（px）：列宽、列间距、行距。CSS 的宽高都从这里来，只此一份。 */
-const NODE_W = 176
+/** 节点几何（px）：宽度、间距。CSS 的宽高都从这里来，只此一份。 */
+const NODE_W = 200
+/** 配了视图的节点要装得下一张表/一组卡：宽一档 */
+const NODE_W_VIEW = 420
+/** 显式大纲节点的树行要一层缩进：再宽一档 */
+const NODE_W_OUTLINE = 300
 /** 卡片最小高（单行）；实际高度量出来——三行的卡片本就该更高 */
 const NODE_H_MIN = 32
 const COL_GAP = 40
 const ROW_GAP = 10
 const PAD = 24
-const STEP = NODE_W + COL_GAP
 /** 缩放档：fit 也夹在这两档里，避免把 500 节点缩成一个点或放到糊掉 */
 const SCALE_MIN = 0.25
 const SCALE_MAX = 2
 
+type NodeMode = 'nodes' | 'view' | 'outline'
+
 interface Node {
   block: Block
   depth: number
-  /** 实测高度：一行与三行的卡片不该一样高（空卡片读起来像一格占位） */
+  mode: NodeMode
+  /** 实测（按模式取）宽度与高度：节点是卡片，宽高不该一样 */
+  w: number
   h: number
   /** 分支方向：根的孩子分到两侧时，左边那侧的边要镜像 */
   dir: 1 | -1
@@ -74,6 +122,19 @@ interface Node {
   y: number
 }
 
+interface NodeMeta {
+  mode: NodeMode
+  single: boolean
+  suppressViewBody: boolean
+  isRoot: boolean
+}
+
+function widthOf(mode: NodeMode): number {
+  if (mode === 'view') return NODE_W_VIEW
+  if (mode === 'outline') return NODE_W_OUTLINE
+  return NODE_W
+}
+
 export class ViewMindmap {
   readonly root: HTMLElement
   private readonly deps: ViewMindmapDeps
@@ -84,7 +145,11 @@ export class ViewMindmap {
   /** 画布宽度变了才把横滚重新对中（否则用户拖到右边读分支，一次外来编辑就把他拽回原点） */
   private lastW = -1
   /** 当前这一张图的节点 DOM（`afterEdit` 只补一个，不整图重铺） */
-  private readonly cards = new Map<string, HTMLButtonElement>()
+  private readonly cards = new Map<string, HTMLElement>()
+  private readonly bodies = new Map<string, HTMLElement>()
+  private readonly meta = new Map<string, NodeMeta>()
+  /** 每块读态行挂过的身体/行的回收函数（换 DOM 前收；缓存「延后一拍」真拆） */
+  private readonly rowDispose = new Map<string, () => void>()
   /** 拖源（只认本树节点，拒绝正文/别处的块混进来） */
   private dragging = ''
   /** 节点落点的解绑函数（重铺前收掉，避免挂到被摘掉的旧节点上） */
@@ -101,8 +166,16 @@ export class ViewMindmap {
   private readonly tools: HTMLElement
   /** 正文态角落的「看全貌」：主动 fit，不是默认缩小 */
   private readonly viewAllBtn: HTMLButtonElement
+  /** 聚焦时左上角的返回（退出节点聚焦，回到整张导图） */
+  private readonly focusExitBtn: HTMLButtonElement
   /** 拖拽空白平移（pan）：会话态，与 scale 一样不落盘；节点拖拽仍走 dnd 协议 */
   private pan: { id: number; x: number; y: number; left: number; top: number } | null = null
+  /** 聚焦的节点（会话态）：根换成它，连同子树仍按导图画；`null`＝整张图 */
+  private focusId: string | null = null
+  /** 导图实例自己的折叠表（会话态）：大纲子树的「这一行收起整片」 */
+  private folded: FoldState = {}
+  /** 只收身体那张表（会话态）：节点里的视图/查询身体的折叠 */
+  private bodyFolded: FoldState = {}
 
   constructor(deps: ViewMindmapDeps) {
     this.deps = deps
@@ -145,6 +218,19 @@ export class ViewMindmap {
       this.fit()
     })
     this.frame.appendChild(this.viewAllBtn)
+
+    this.focusExitBtn = document.createElement('button')
+    this.focusExitBtn.type = 'button'
+    this.focusExitBtn.className = 'vm-focus-exit'
+    this.focusExitBtn.hidden = true
+    this.focusExitBtn.dataset.tip = t('ui.mindmap.focusExitTip')
+    this.focusExitBtn.setAttribute('aria-label', t('ui.mindmap.focusExitTip'))
+    this.focusExitBtn.append(createIcon('corner-up-left', 'sm'), document.createTextNode(t('ui.mindmap.focusExit')))
+    this.focusExitBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.setFocus(null)
+    })
+    this.frame.appendChild(this.focusExitBtn)
     this.bindPan()
   }
 
@@ -157,7 +243,7 @@ export class ViewMindmap {
     const s = this.scroller
     s.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 || this.deps.editingId() !== null) return
-      if (e.target instanceof Element && e.target.closest('.vm-node, .vm-tools, .vm-viewall')) return
+      if (e.target instanceof Element && e.target.closest('.vm-node, .vm-tools, .vm-viewall, .vm-focus-exit')) return
       this.pan = { id: e.pointerId, x: e.clientX, y: e.clientY, left: s.scrollLeft, top: s.scrollTop }
       s.setPointerCapture(e.pointerId)
       s.classList.add('vm-panning')
@@ -197,7 +283,7 @@ export class ViewMindmap {
     b.dataset.act = act
     b.dataset.tip = t(`ui.mindmap.tool.${act}` as 'ui.mindmap.tool.fit')
     b.setAttribute('aria-label', b.dataset.tip)
-    renderIcon(b, icon, icon)
+    b.appendChild(createIcon(icon, 'sm'))
     b.addEventListener('click', (e) => {
       e.stopPropagation()
       onClick()
@@ -208,12 +294,28 @@ export class ViewMindmap {
   dispose(): void {
     this.deps.cell.commit()
     this.clearDrops()
+    this.disposeAllRows()
     this.cards.clear()
+    this.bodies.clear()
+    this.meta.clear()
   }
 
   private clearDrops(): void {
     for (const off of this.offDrops) off()
     this.offDrops.length = 0
+  }
+
+  /** 收掉一块节点读态行挂过的身体/回收袋（缓存「延后一拍」真拆；同任务重建会取消） */
+  private disposeRows(blockId: string): void {
+    const d = this.rowDispose.get(blockId)
+    if (!d) return
+    this.rowDispose.delete(blockId)
+    d()
+  }
+
+  private disposeAllRows(): void {
+    for (const d of this.rowDispose.values()) d()
+    this.rowDispose.clear()
   }
 
   /** 把当前 scale 落到 DOM：视口壳撑出滚动区，画布按同一 scale 变换（节点与边同坐标系） */
@@ -253,45 +355,87 @@ export class ViewMindmap {
     this.scroller.scrollTop = cy * (next / before) - this.scroller.clientHeight / 2
   }
 
+  /** 聚焦一个节点（`null`＝退出回到整棵导图）：会话态，不落盘 */
+  private setFocus(id: string | null): void {
+    if (this.focusId === id) return
+    this.focusId = id
+    this.lastW = -1
+    this.scroller.scrollTop = 0
+    this.render()
+  }
+
   /**
-   * 编辑结束后只把那一个节点的投影放回去。整图重铺会丢横滚位置、打断邻节点编辑，
-   * 这里只重建一张卡片的正文槽。
+   * 编辑结束后把那一个节点的读态行放回去。整图重铺会丢横滚位置、打断邻节点编辑，
+   * 这里只重建这一张卡片的身体；高度变了才整图重排。
    */
   afterEdit(blockId: string): void {
     const card = this.cards.get(blockId)
+    const body = this.bodies.get(blockId)
+    const meta = this.meta.get(blockId)
     const block = this.deps.store.find(blockId)
-    if (!card || !block) return
-    card.replaceChildren(this.projectText(block, card))
-    delete card.dataset.editing
+    if (card) delete card.dataset.editing
+    if (!card || !body || !meta || !block) {
+      this.render()
+      return
+    }
+    const prevH = card.offsetHeight
+    const rows = this.buildRows(block, meta)
+    body.replaceChildren(rows.el)
+    this.rowDispose.set(blockId, rows.dispose)
+    if (Math.abs(card.offsetHeight - prevH) > 0.5) this.render()
   }
 
-  /** 一块的只读投影槽：正文/marks/引用都在，长句给全文 tip */
-  private projectText(block: Block, card: HTMLElement): HTMLElement {
-    const text = document.createElement('span')
-    text.className = 'vm-node-text'
-    this.deps.projectTitle(block, text)
-    const full = text.textContent?.trim() ?? ''
-    if (!full) {
-      // 空标题也画出来：它是树里的一格（可能还带着子块），消失会让父子的层级断掉
-      text.textContent = '—'
-      text.classList.add('vm-node-text--empty')
-    } else if (full.length > 28) {
-      card.dataset.tip = full
-    }
-    return text
+  private buildRows(block: Block, meta: NodeMeta): BlockRows {
+    return this.deps.rows(block, {
+      single: meta.single,
+      suppressViewBody: meta.suppressViewBody,
+      folded: this.folded,
+      bodyFolded: this.bodyFolded,
+      onBodyAct: (act, blockId) => {
+        if (act === 'wide') {
+          this.deps.openBlock(blockId, 'tabWide')
+          return
+        }
+        const next: FoldState = { ...this.bodyFolded }
+        if (next[blockId]) delete next[blockId]
+        else next[blockId] = true
+        this.bodyFolded = next
+        this.render()
+      },
+    })
+  }
+
+  /**
+   * 一个节点画成什么：
+   *   · 根＝节点＋分支（根自己的视图就是这张图；聚焦根也按导图画——聚焦语义优先）
+   *   · 配了视图的块＝行＋视图身体（子块归身体画，不再拆成节点）
+   *   · 显式选大纲的块＝整棵子树成行（树）
+   *   · 其余＝只投这一块、子块各自成节点
+   */
+  private modeOf(block: Block, isRoot: boolean): NodeMode {
+    if (isRoot) return 'nodes'
+    if (bodyKindOf(block) === 'view') return 'view'
+    if (outlineChosen(block)) return 'outline'
+    return 'nodes'
   }
 
   /**
    * 逐块修补：**碰得到这棵树才重画**。
    *
-   * 导图比表格粗糙一档：节点文字变了没有「那一格」可局部改，整张图重铺一遍最省心；
-   * 但别的块打字不该让这张图重排。编辑期整图不重铺（会摘掉编辑器宿主），
-   * 那一笔由 `afterEdit` 补回单个节点。
+   * 编辑期整图不重铺（会摘掉编辑器宿主），那一笔由 `afterEdit` 补回单个节点。
    */
   sync(ids: readonly string[]): void {
     const base = this.deps.root()
     if (!base) return
     if (this.deps.editingId()) return
+    if (this.focusId !== null) {
+      const fid = this.focusId
+      if (fid === base.id || !hasDescendant({ roots: [base] }, base.id, fid)) {
+        this.focusId = null
+        this.render()
+        return
+      }
+    }
     const hit = new Set(ids)
     if (hit.has(base.id)) {
       this.render()
@@ -348,23 +492,239 @@ export class ViewMindmap {
     this.offDrops.push(off)
   }
 
+  /** 行 chrome 的动作：与卡片/编辑器同一套 `data-*` 契约，执行器换成导图自己的会话态/命令 */
+  private applyRowAct(act: RowAct): void {
+    if (act.kind === 'fold') {
+      const next: FoldState = { ...this.folded }
+      if (next[act.blockId]) delete next[act.blockId]
+      else next[act.blockId] = true
+      this.folded = next
+      this.render()
+      return
+    }
+    if (act.kind === 'group-fold') {
+      const doc = { roots: this.deps.store.blocks, folded: { ...this.folded } }
+      if (toggleChildrenCollapsed(doc, act.blockId) === null) return
+      this.folded = { ...(doc.folded ?? {}) }
+      this.render()
+      return
+    }
+    if (act.kind === 'check') {
+      const field = this.deps.gutter(act.blockId)?.find((f) => f.propId === act.propId)
+      if (!field) return
+      const next = nextCycleValue(field.def, field.value)
+      if (next.ok) this.deps.setValue(act.blockId, act.propId, next.value)
+      return
+    }
+    this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
+  }
+
+  private focusBtn(blockId: string): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'vm-node-focus'
+    b.dataset.tip = t('ui.mindmap.focusNode')
+    b.setAttribute('aria-label', t('ui.mindmap.focusNode'))
+    b.appendChild(createIcon('crosshair', 'sm'))
+    b.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.setFocus(blockId)
+    })
+    return b
+  }
+
+  /** 节点交互：与卡片读态同一套点击分工（引用/原子/行 chrome/身体/编辑），外加节点拖拽 */
+  private bindNodeEvents(card: HTMLElement, body: HTMLElement, n: Node, meta: NodeMeta): void {
+    const inner = (target: Element, sel: string): boolean => {
+      const el = target.closest(sel)
+      return Boolean(el && body.contains(el))
+    }
+    body.addEventListener('mousedown', (e) => {
+      const target = e.target instanceof HTMLElement ? e.target : null
+      if (!target) return
+      const act = rowActFrom(target)
+      if (act && body.contains(act.el)) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    })
+    body.addEventListener('click', (e) => {
+      const target = e.target instanceof HTMLElement ? e.target : null
+      if (!target) return
+      if (this.deps.editingId() === n.block.id) {
+        e.stopPropagation()
+        return
+      }
+      // 嵌套身体（节点自己的视图/查询体、大纲子树里别人的身体）是它自己的交互面
+      if (inner(target, '.blk-view-body')) return
+      const marker = target.closest<HTMLElement>('[data-focus-for]')
+      if (marker?.dataset.focusFor && body.contains(marker)) {
+        e.preventDefault()
+        e.stopPropagation()
+        const place = openActionOf(clickModsOf(e))
+        if (place === 'center') this.deps.focusBlock(marker.dataset.focusFor)
+        else this.deps.openBlock(marker.dataset.focusFor, place)
+        return
+      }
+      const act = rowActFrom(target)
+      if (act && body.contains(act.el)) {
+        e.preventDefault()
+        e.stopPropagation()
+        this.applyRowAct(act)
+        return
+      }
+      if (target.closest('.blk-props-line')) return
+      // 修饰键仍是「打开」（卡片级 click 管这一支，不因为正文可编辑就吞掉）
+      if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return
+      const mods = clickModsOf(e)
+      const hit = routeCellClick(target)
+      if (hit.kind !== 'none') {
+        e.preventDefault()
+        e.stopPropagation()
+        if (hit.kind === 'ref') this.deps.refClick(hit.hit, hit.el, mods)
+        else this.deps.onAtomClick?.(hit.atom, hit.el, mods)
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      const block = this.deps.store.find(n.block.id)
+      if (!block) return
+      const point = { x: e.clientX, y: e.clientY }
+      if (meta.mode === 'outline') {
+        // 大纲子树：整棵树在眼前，点任一行进同一台子树编辑器（结构写在这里是真实的）
+        const rowEl = target.closest<HTMLElement>('.blk[data-block-id]')
+        const rowId = rowEl && body.contains(rowEl) ? rowEl.dataset.blockId ?? n.block.id : n.block.id
+        this.disposeRows(n.block.id)
+        card.dataset.editing = '1'
+        this.deps.cell.editSubtree(
+          n.block.id,
+          body,
+          { blockId: rowId, point },
+          { folded: this.folded, bodyFolded: this.bodyFolded },
+        )
+        return
+      }
+      // 分支节点/视图节点：只画当前这一块、不做结构写
+      this.disposeRows(n.block.id)
+      card.dataset.editing = '1'
+      this.deps.cell.editSingle(n.block.id, body, { point })
+    })
+    // 右键：块标＝这一块的菜单；取值图标＝取值菜单；卡身＝这一行所属块的菜单（视图/大纲入口在这）
+    card.addEventListener('contextmenu', (e) => {
+      const target = e.target instanceof HTMLElement ? e.target : null
+      if (!target) return
+      if (this.deps.editingId() === n.block.id) return
+      if (inner(target, '.blk-view-body')) return
+      const marker = target.closest<HTMLElement>('[data-focus-for]')
+      if (marker?.dataset.focusFor && body.contains(marker)) {
+        if (!this.deps.blockMenu) return
+        e.preventDefault()
+        e.stopPropagation()
+        this.deps.blockMenu(marker.dataset.focusFor, marker.getBoundingClientRect(), marker)
+        return
+      }
+      const act = rowActFrom(target)
+      if (act && body.contains(act.el)) {
+        if (act.kind !== 'pick') return
+        e.preventDefault()
+        e.stopPropagation()
+        this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
+        return
+      }
+      if (target.closest('.blk-props-line')) return
+      if (!this.deps.blockMenu) return
+      e.preventDefault()
+      e.stopPropagation()
+      const rowEl = target.closest<HTMLElement>('.blk[data-block-id]')
+      const rowId = rowEl && body.contains(rowEl) ? rowEl.dataset.blockId ?? n.block.id : n.block.id
+      this.deps.blockMenu(rowId, card.getBoundingClientRect(), target)
+    })
+    // 卡片级点击：吃下带修饰键的行内点击（普通点击已由 body 处理器进编辑）
+    card.addEventListener('click', (e) => {
+      const target = e.target instanceof HTMLElement ? e.target : null
+      if (!target) return
+      if (this.deps.editingId() === n.block.id) return
+      if (target.closest('.vm-node-focus')) return
+      if (inner(target, '.blk-view-body')) return
+      if (target.closest('.blk-props-line')) return
+      if (!target.closest('.vm-node-body')) return
+      const mod = e.shiftKey || e.altKey || e.metaKey || e.ctrlKey
+      if (!mod) return
+      const rowEl = target.closest<HTMLElement>('.blk[data-block-id]')
+      const rowId = rowEl && body.contains(rowEl) ? rowEl.dataset.blockId ?? n.block.id : n.block.id
+      e.preventDefault()
+      e.stopPropagation()
+      this.deps.openBlock(rowId, openActionOf(clickModsOf(e)))
+    })
+    // 起拖：只认本树节点；载荷与正文/卡片共用同一份 dnd 协议（嵌套身体里的拖拽不抢）
+    card.addEventListener('dragstart', (e) => {
+      if (this.deps.editingId() !== null) {
+        e.preventDefault()
+        return
+      }
+      const target = e.target instanceof Element ? e.target : null
+      // 标签自身有拖拽载荷（挂标签/重排），不能被节点拖拽抢走
+      if (target?.closest('.tag-chip')) return
+      // 只让「节点自己体内的嵌套视图/编辑器」的拖拽归它；导图本身整张也住在
+      // 外层块的身体里，裸 closest('.blk-view-body') 会把所有节点拖拽都当成别人家的
+      if (inner(target ?? card, '.blk-view-body')) return
+      if (inner(target ?? card, '.inline-editor')) {
+        e.preventDefault()
+        return
+      }
+      this.dragging = n.block.id
+      setDragBlock(e.dataTransfer, n.block.id)
+    })
+    card.addEventListener('dragend', () => {
+      if (this.dragging === n.block.id) this.dragging = ''
+    })
+    this.bindNodeDrop(card, n)
+  }
+
   render(): void {
     const base = this.deps.root()
     this.clearDrops()
+    this.disposeAllRows()
     // 只清画布：工具条与视口壳是常驻的，整清 root 会把它们一起摘掉（那正是宽屏按钮消失过的坑）
     this.canvasEl.replaceChildren()
     this.canvasEl.style.transform = ''
     this.cards.clear()
-    if (!base) return
+    this.bodies.clear()
+    this.meta.clear()
+    this.dragging = ''
+    if (!base) {
+      this.focusId = null
+      this.focusExitBtn.hidden = true
+      return
+    }
+
+    // 聚焦：根换成被聚焦的节点（它必须还活着且仍在 base 的子树里，否则静默退回整张图）
+    let top = base
+    if (this.focusId !== null) {
+      const fid = this.focusId
+      if (fid === base.id || !hasDescendant({ roots: [base] }, base.id, fid)) this.focusId = null
+      else top = this.deps.store.find(fid) ?? base
+      if (!top || top.id !== fid) {
+        this.focusId = null
+        top = base
+      }
+    }
+    this.focusExitBtn.hidden = this.focusId === null
 
     // 走树只经 `walkForest`（`arch-check [22]`）：自己写一份递归＝多一份「哪些块算活着」
     // 先序 ⇒ 父一定排在子之前，下面按 id 挂孩子不需要两遍。
+    // 配了视图/显式大纲的节点在这里当「叶子」：它的子树由它自己的行渲染器画，不再拆成节点。
     const flat: { block: Block; depth: number; parentId: string | undefined }[] = []
-    walkForest([base], (b, ctx) => {
-      if (flat.length >= MINDMAP_CAP * 2) return false
-      flat.push({ block: b, depth: ctx.path.length - 1, parentId: ctx.parent?.id })
-    })
-    if (flat.length <= 1) {
+    walkForest(
+      [top],
+      (b, ctx) => {
+        if (flat.length >= MINDMAP_CAP * 2) return false
+        flat.push({ block: b, depth: ctx.path.length - 1, parentId: ctx.parent?.id })
+      },
+      { childless: (b) => b.id !== top.id && this.modeOf(b, false) !== 'nodes' },
+    )
+    if (flat.length <= 1 && this.focusId === null) {
       this.canvasEl.appendChild(viewNote(t('ui.mindmap.empty')))
       return
     }
@@ -382,16 +742,18 @@ export class ViewMindmap {
       made.set(f.block.id, {
         block: f.block,
         depth: f.depth,
+        mode: 'nodes',
         dir: 1,
         parent: undefined,
         children: [],
         side: undefined,
+        w: NODE_W,
         h: NODE_H_MIN,
         x: 0,
         y: 0,
       })
     }
-    const rootNode = made.get(base.id)
+    const rootNode = made.get(top.id)
     if (!rootNode) return
     rootNode.side = rootNode
     for (const f of capped) {
@@ -434,68 +796,88 @@ export class ViewMindmap {
     // 绝对定位 ＋ 定宽 ⇒ 量高不受彼此位置影响。
     const canvas = this.canvasEl
     for (const n of order) {
-      const card = document.createElement('button')
-      card.type = 'button'
+      const isRoot = n === rootNode
+      const mode = this.modeOf(n.block, isRoot)
+      n.mode = mode
+      n.w = widthOf(mode)
+      const card = document.createElement('div')
       card.className = 'vm-node'
       card.dataset.blockId = n.block.id
       card.dataset.depth = String(n.depth)
       card.dataset.dir = n.dir === 1 ? 'right' : 'left'
+      card.dataset.mode = mode
       card.draggable = true
       card.dataset.dragFor = n.block.id
       // 层级只影响文字轻重：根与一层是正文色，二层起退成次级
       card.dataset.tier = String(Math.min(n.depth, 2))
-      card.style.width = CSS.px(NODE_W).toString()
-      card.appendChild(this.projectText(n.block, card))
+      card.style.width = CSS.px(n.w).toString()
 
-      // 单击（无修饰）＝就地进单块完整编辑（与卡片同一条手势）；修饰键＝打开（`openActionOf` 唯一取法）。
-      // 正在编辑这一块时，点它是编辑器自己的事（不再重开／不抢焦点）。
-      card.addEventListener('click', (e) => {
-        if (this.deps.editingId() === n.block.id) return
-        const action = openActionOf(clickModsOf(e))
-        const el = e.target instanceof HTMLElement ? e.target : card
-        const hit = routeCellClick(el)
-        // 引用/原子仍走导航：与表格/卡片同一条 routeCellClick 判据
-        if (hit.kind !== 'none') {
+      // 卡头块标签（与卡片读态同一形状）：行尾标签槽在窄节点里会吃掉整行宽度
+      // （实测 200px 节点正文只剩 5 个字/行）；根行的 `.blk-tags` 由 CSS 让位给它。
+      const tags = makeTagsEl(n.block, (id) => this.deps.store.find(id))
+      if (tags) {
+        const head = document.createElement('div')
+        head.className = 'vm-node-tags'
+        head.appendChild(tags)
+        head.addEventListener('click', (e) => {
+          const ref = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('[data-ref-to]') : null
+          const id = ref?.dataset.refTo ?? ''
+          if (id === '') return
           e.preventDefault()
           e.stopPropagation()
-          if (hit.kind === 'ref') this.deps.openBlock(hit.hit.to, action)
-          else this.deps.openBlock(n.block.id, action)
-          return
-        }
-        e.preventDefault()
-        e.stopPropagation()
-        if (action !== 'center') {
-          this.deps.openBlock(n.block.id, action)
-          return
-        }
-        card.dataset.editing = '1'
-        this.deps.cell.editSingle(n.block.id, card, { point: { x: e.clientX, y: e.clientY } })
-      })
-      // 起拖：只认本树节点；载荷与正文/卡片共用同一份 dnd 协议
-      card.addEventListener('dragstart', (e) => {
-        if (this.deps.editingId() !== null) {
-          e.preventDefault()
-          return
-        }
-        this.dragging = n.block.id
-        setDragBlock(e.dataTransfer, n.block.id)
-      })
-      this.bindNodeDrop(card, n)
+          this.deps.openBlock(id, openActionOf(clickModsOf(e)))
+        })
+        card.appendChild(head)
+      }
+      const body = document.createElement('div')
+      body.className = 'vm-node-body'
+      const meta: NodeMeta = { mode, single: mode !== 'outline', suppressViewBody: isRoot, isRoot }
+      const rows = this.buildRows(n.block, meta)
+      body.appendChild(rows.el)
+      card.appendChild(body)
+      if (!isRoot) card.appendChild(this.focusBtn(n.block.id))
+      this.bindNodeEvents(card, body, n, meta)
       canvas.appendChild(card)
+      this.rowDispose.set(n.block.id, rows.dispose)
       this.cards.set(n.block.id, card)
+      this.bodies.set(n.block.id, body)
+      this.meta.set(n.block.id, meta)
       n.h = Math.max(NODE_H_MIN, card.offsetHeight)
     }
 
     /** 一侧的布局：叶子按先序占纵向槽，父取首末孩子中点（逆序保证孩子已有 y）；整侧再对中到根（y=0） */
     const layoutSide = (side: Set<Node>, dir: 1 | -1): void => {
-      if (!side.size) return
       const nodes = order.filter((n) => n.side !== undefined && side.has(n.side))
+      if (!nodes.length) return
+      // 列宽＝该列最宽的节点；右侧按列左缘对齐，左侧按列右缘对齐（朝父的那条边贴齐）
+      const colW: number[] = []
+      for (const n of nodes) colW[n.depth] = Math.max(colW[n.depth] ?? 0, n.w)
+      if (dir === 1) {
+        const xAt: number[] = []
+        let curRight = rootNode.x + rootNode.w
+        for (let d = 1; d < colW.length; d++) {
+          xAt[d] = curRight + COL_GAP
+          curRight = xAt[d]! + (colW[d] ?? 0)
+        }
+        for (const n of nodes) {
+          n.dir = 1
+          n.x = xAt[n.depth] ?? 0
+        }
+      } else {
+        const rightEdge: number[] = []
+        let curLeft = rootNode.x
+        for (let d = 1; d < colW.length; d++) {
+          const re = curLeft - COL_GAP
+          rightEdge[d] = re
+          curLeft = re - (colW[d] ?? 0)
+        }
+        for (const n of nodes) {
+          n.dir = -1
+          n.x = (rightEdge[n.depth] ?? 0) - n.w
+        }
+      }
       let cursor = 0
       for (const n of nodes) {
-        n.dir = dir
-        // 左侧按**右缘**贴住父的左缘往回退一个列距：左移多算一整个节点宽会让
-        // 左右两边的缝不对称（实测左支离根比右支远一个卡片宽）
-        n.x = dir === 1 ? n.depth * STEP : -n.depth * STEP
         if (!n.children.length) {
           n.y = cursor + n.h / 2
           cursor += n.h + ROW_GAP
@@ -524,7 +906,7 @@ export class ViewMindmap {
     let maxY = -Infinity
     for (const n of made.values()) {
       minX = Math.min(minX, n.x)
-      maxX = Math.max(maxX, n.x + NODE_W)
+      maxX = Math.max(maxX, n.x + n.w)
       minY = Math.min(minY, n.y - n.h / 2)
       maxY = Math.max(maxY, n.y + n.h / 2)
     }
@@ -542,9 +924,9 @@ export class ViewMindmap {
     for (const n of made.values()) {
       const parent = n.parent
       if (!parent) continue
-      const x1 = parent.x + (n.dir === 1 ? NODE_W : 0) + dx
+      const x1 = parent.x + (n.dir === 1 ? parent.w : 0) + dx
       const y1 = parent.y + dy
-      const x2 = n.x + (n.dir === 1 ? 0 : NODE_W) + dx
+      const x2 = n.x + (n.dir === 1 ? 0 : n.w) + dx
       const y2 = n.y + dy
       // 直角折线：水平出一段 → 竖直走到孩子的 y → 水平入。端点仍贴在卡片边缘，
       // 与节点同一 px 坐标系（T355 的 getScreenCTM 端点断言照旧成立）。
@@ -576,7 +958,7 @@ export class ViewMindmap {
       requestAnimationFrame(() => {
         if (this.lastW !== width) return
         const s = this.scroller
-        const rootCenter = dx + rootNode.x + NODE_W / 2
+        const rootCenter = dx + rootNode.x + rootNode.w / 2
         s.scrollLeft = Math.max(0, rootCenter - s.clientWidth / 2)
       })
     }

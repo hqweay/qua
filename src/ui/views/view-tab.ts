@@ -8,7 +8,7 @@
  * 轴面板**延迟挂载**：抽屉默认开在「属性」，只有真的切到「视图」才构造它；
  * 否则每次开属性抽屉都会算一遍查询命中/候选（那是另一个面的成本）。
  */
-import { viewNameOf, type ViewConfig } from '../../core/index.ts'
+import { OUTLINE_VIEW, viewNameOf, type ViewConfig } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ViewOptionsMount } from '../../core/infra/ports.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
@@ -68,7 +68,8 @@ export class ViewTab {
             { id: '', label: t('ui.view.outline') },
             ...data.views.map((v) => ({ id: v.id, label: viewNameOf(v, (k) => t(`ui.view.kind.${k}`)) })),
           ],
-          onPick: (id) => this.deps.switchTo(id),
+          // 选「大纲」＝显式按大纲展示（与视图菜单同一落点；导图节点靠它改画成树）
+          onPick: (id) => this.deps.switchTo(id === '' ? OUTLINE_VIEW : id),
         })
       },
     })

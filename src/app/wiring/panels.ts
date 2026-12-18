@@ -2967,7 +2967,13 @@ export function setupPanels(deps: PanelsDeps) {
    * 而它不报错，只表现为「切了视图没反应」。块与 local tab 共用这一格。
    */
   function viewShown(owner: ViewOwnerRef): boolean {
-    return Boolean(document.querySelector(`.queryview[data-view-owner="${viewOwnerKey(owner)}"]`))
+    if (document.querySelector(`.queryview[data-view-owner="${viewOwnerKey(owner)}"]`)) return true
+    // 导图节点也是一张「正在画这一块配置」的表面：它按 `_activeView` 现画视图身体／大纲树，
+    // 配置写入后由它自己重画。不认这一格的话，把节点切成「大纲」（视图身体退场）后
+    // `viewShown` 变假 ⇒ reveal 以为没人画它，把用户从导图 zoom 进这一块。
+    if (owner.kind !== 'block') return false
+    const node = document.querySelector(`.vm-node[data-block-id="${owner.blockId}"]`)
+    return Boolean(node && node.getClientRects().length > 0)
   }
 
   // 首次装载：装配完就把每一段的挂载区放上去（之后由 loadPage / store 订阅跟进）

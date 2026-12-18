@@ -45254,11 +45254,13 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
     if (!vm) return { err: '没有 .vm' }
     const nodes = [...vm.querySelectorAll('.vm-node')].map((el) => {
       const r = el.getBoundingClientRect()
-      const text = el.querySelector('.vm-node-text')
+      // 节点现在由卡片读态行画（renderBlockRows）：文字在 `.blk > .tx`，不是旧的自绘 span
+      const text = el.querySelector('.vm-node-body .blk .tx')
       return {
         id: el.dataset.blockId,
         d: el.dataset.depth,
         l: r.left, r: r.right, t: r.top, b: r.bottom,
+        hasText: Boolean(text),
         over: text ? text.scrollWidth - text.clientWidth : 0,
       }
     })
@@ -45289,6 +45291,7 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
   assert(bad.length === 0, `每条边的两端都要落在节点边上：${bad.length} 条落空，首条 ${JSON.stringify(bad[0])}`)
 
   // ② 长句在卡片内折行：旧版 `white-space: nowrap` ＋ 内联省略，文字整段溢出卡片
+  assert(geom.nodes.every((n) => n.hasText), `每个节点都要有可量的正文槽（防选择器失配后断言空转）：${JSON.stringify(geom.nodes.find((n) => !n.hasText))}`)
   const over = geom.nodes.filter((n) => n.over > 0)
   assert(over.length === 0, `节点文字不许横向溢出：${over.length} 个溢出，首个 ${JSON.stringify(over[0])}`)
 
@@ -45475,7 +45478,9 @@ await check('T357a 导图节点：单击进单块完整编辑（不建子块）�
       return {
         text: (b?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
         editing: card?.dataset.editing,
-        projected: !!card?.querySelector('.vm-node-text'),
+        projected:
+          !!card?.querySelector('.vm-node-body .block-rows .blk[data-block-id]') &&
+          !card?.querySelector('.inline-editor'),
       }
     },
     target,
@@ -45528,6 +45533,164 @@ await check('T357a 导图节点：单击进单块完整编辑（不建子块）�
 
   await ctx.close()
   return '单击进单块完整编辑（不建子块）、打字落模型、拖拽改父'
+})
+
+/**
+ * T357b：导图节点不是第二套投影——它与卡片读态同一份行渲染器，并长出三件事：
+ * ①节点配了视图 ⇒ 原样画视图身体（不再把子块拆成节点）；②节点显式选「大纲」⇒
+ * 自己＋子树整棵成行（树），并留在导图里（不把用户 zoom 走）；③节点可聚焦 ⇒
+ * 根换成它、连同子树仍按导图画（即使它本来有视图/大纲）；另外块标签在节点上可见。
+ */
+await check('T357b 导图节点：视图身体／大纲子树／聚焦／标签与卡片同源', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(async () => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const p = q.pages().find((x) => (x.title ?? '') === '每周复盘')
+    await q.invoke('core.page/open', { pageId: p.id })
+    await wait(250)
+    const owner = q.allBlocks().find((b) => (b.text ?? '').trim() === '候选功能')
+    await q.invoke('core.view/add', { owner: { kind: 'block', blockId: owner.id }, kind: 'mindmap' })
+    const child = async (parentId, text) => {
+      await q.invoke('core.tree/insert-child', { parentId, text })
+      await wait(120)
+      const b = (q.__editor.store.find(parentId)?.children ?? []).find(
+        (c) => (c.content ?? []).some((r) => r.t === 'text' && r.v === text),
+      )
+      return b?.id ?? ''
+    }
+    const viewNode = await child(owner.id, '视图节点')
+    const viewChild = await child(viewNode, '视图子块')
+    await q.invoke('core.view/add', { owner: { kind: 'block', blockId: viewNode }, kind: 'cards' })
+    const outlineNode = await child(owner.id, '大纲节点')
+    const outlineChild = await child(outlineNode, '大纲子块')
+    const focusNode = await child(owner.id, '聚焦节点')
+    const focusChild = await child(focusNode, '聚焦子块')
+    await q.invoke('core.tags/add', { blockId: focusNode, name: '导图标签' })
+    return { owner: owner.id, viewNode, viewChild, outlineNode, outlineChild, focusNode, focusChild }
+  })
+  assert(ids.viewNode && ids.outlineNode && ids.focusNode, `前置：节点要建出来：${JSON.stringify(ids)}`)
+  await page.waitForTimeout(500)
+  const scope = `.queryview[data-view-owner="b:${ids.owner}"]`
+  const nodeSel = (id) => `${scope} .vm-node[data-block-id="${id}"]`
+
+  // ① 视图节点：原样展示视图身体，子块不另成节点
+  const viewNode = await page.evaluate(
+    ({ id, child, scope }) => {
+      const root = document.querySelector(scope)
+      const n = root?.querySelector(`.vm-node[data-block-id="${id}"]`)
+      return {
+        mode: n?.dataset.mode ?? '',
+        w: n?.offsetWidth ?? 0,
+        body: !!n?.querySelector('.vm-node-body > .block-rows > .blk > .blk-view-body .queryview'),
+        rows: n?.querySelectorAll('.vm-node-body > .block-rows > .blk').length ?? 0,
+        childNode: !!root?.querySelector(`.vm-node[data-block-id="${child}"]`),
+      }
+    },
+    { id: ids.viewNode, child: ids.viewChild, scope },
+  )
+  assert(viewNode.mode === 'view' && viewNode.w >= 400, `视图节点要按视图节点画：${JSON.stringify(viewNode)}`)
+  assert(viewNode.body, `配了视图的节点要原样画视图身体：${JSON.stringify(viewNode)}`)
+  assert(viewNode.rows === 1, `视图节点只画自己那一行：${JSON.stringify(viewNode)}`)
+  assert(!viewNode.childNode, `视图节点的子块不另拆成导图节点：${JSON.stringify(viewNode)}`)
+
+  // ② 显式大纲：自己的子树整棵成行，且配置写入不把人 zoom 走
+  await page.evaluate(
+    ({ id }) =>
+      window.__qua.invoke('core.view/set-active', { owner: { kind: 'block', blockId: id }, viewId: 'outline' }),
+    { id: ids.outlineNode },
+  )
+  await page.waitForTimeout(450)
+  const outline = await page.evaluate(
+    ({ id, child, scope }) => {
+      const root = document.querySelector(scope)
+      const n = root?.querySelector(`.vm-node[data-block-id="${id}"]`)
+      const rowIds = [...(n?.querySelectorAll('.vm-node-body > .block-rows > .blk') ?? [])].map((r) => r.dataset.blockId)
+      return {
+        mapAlive: !!root?.querySelector('.vm'),
+        stored: window.__qua.__editor.store.find(id)?.props?._activeView ?? '',
+        mode: n?.dataset.mode ?? '',
+        w: n?.offsetWidth ?? 0,
+        rowIds,
+        hasChild: rowIds.includes(child),
+        childNode: !!root?.querySelector(`.vm-node[data-block-id="${child}"]`),
+      }
+    },
+    { id: ids.outlineNode, child: ids.outlineChild, scope },
+  )
+  assert(outline.mapAlive, `切成大纲后要留在导图里（被 zoom 走会看不见）：${JSON.stringify(outline)}`)
+  assert(outline.stored === 'outline', `显式大纲要落指针：${JSON.stringify(outline)}`)
+  assert(outline.mode === 'outline' && outline.w >= 280, `大纲节点规格不对：${JSON.stringify(outline)}`)
+  assert(outline.hasChild && outline.rowIds.length === 2, `大纲节点要把自己＋子块画成树行：${JSON.stringify(outline)}`)
+  assert(!outline.childNode, `大纲节点的子块不另拆成导图节点：${JSON.stringify(outline)}`)
+
+  // ③ 块标签在节点里可见（与卡片读态同一份行渲染）
+  const tagged = await page.evaluate(
+    ({ id, scope }) => {
+      const n = document.querySelector(`${scope} .vm-node[data-block-id="${id}"]`)
+      return { text: n?.querySelector('.blk-tags')?.textContent ?? '' }
+    },
+    { id: ids.focusNode, scope },
+  )
+  assert(tagged.text.includes('导图标签'), `节点节点要展示块标签：${JSON.stringify(tagged)}`)
+
+  // ④ 聚焦：根换成它，它＋子块仍按导图画；退出回到整张图
+  await page.hover(nodeSel(ids.focusNode))
+  await page.locator(`${nodeSel(ids.focusNode)} .vm-node-focus`).click()
+  await page.waitForTimeout(450)
+  const focused = await page.evaluate(
+    ({ id, child, scope }) => {
+      const root = document.querySelector(scope)
+      const roots = [...(root?.querySelectorAll('.vm-node[data-depth="0"]') ?? [])].map((n) => n.dataset.blockId)
+      return {
+        roots,
+        childNode: !!root?.querySelector(`.vm-node[data-block-id="${child}"]`),
+        exitHidden: root?.querySelector('.vm-focus-exit')?.hidden ?? null,
+      }
+    },
+    { id: ids.focusNode, child: ids.focusChild, scope },
+  )
+  assert(focused.roots.length === 1 && focused.roots[0] === ids.focusNode, `聚焦后根应换成被聚焦节点：${JSON.stringify(focused)}`)
+  assert(focused.childNode, `聚焦后子块仍按导图节点展示：${JSON.stringify(focused)}`)
+  assert(focused.exitHidden === false, `聚焦态要有返回全部出口：${JSON.stringify(focused)}`)
+  await page.locator(`${scope} .vm-focus-exit`).click()
+  await page.waitForTimeout(400)
+  const back = await page.evaluate(
+    (scope) => {
+      const root = document.querySelector(scope)
+      return {
+        roots: [...(root?.querySelectorAll('.vm-node[data-depth="0"]') ?? [])].map((n) => n.dataset.blockId),
+        exitHidden: root?.querySelector('.vm-focus-exit')?.hidden ?? null,
+      }
+    },
+    scope,
+  )
+  assert(back.roots.length === 1 && back.roots[0] === ids.owner, `退出聚焦应回整张导图：${JSON.stringify(back)}`)
+  assert(back.exitHidden === true, `退出后返回键应隐藏：${JSON.stringify(back)}`)
+
+  // ⑤ 聚焦一个本来配了视图的节点：以导图重根（视图身体让位给节点分支）
+  await page.hover(nodeSel(ids.viewNode))
+  await page.locator(`${nodeSel(ids.viewNode)} .vm-node-focus`).click()
+  await page.waitForTimeout(450)
+  const focusView = await page.evaluate(
+    ({ id, child, scope }) => {
+      const root = document.querySelector(scope)
+      const n = root?.querySelector(`.vm-node[data-block-id="${id}"]`)
+      return {
+        roots: [...(root?.querySelectorAll('.vm-node[data-depth="0"]') ?? [])].map((x) => x.dataset.blockId),
+        mode: n?.dataset.mode ?? '',
+        body: !!n?.querySelector('.blk-view-body'),
+        childNode: !!root?.querySelector(`.vm-node[data-block-id="${child}"]`),
+      }
+    },
+    { id: ids.viewNode, child: ids.viewChild, scope },
+  )
+  assert(focusView.roots.length === 1 && focusView.roots[0] === ids.viewNode, `聚焦视图节点要换根：${JSON.stringify(focusView)}`)
+  assert(focusView.mode === 'nodes' && !focusView.body && focusView.childNode, `聚焦后仍按导图展示（不让位给视图身体）：${JSON.stringify(focusView)}`)
+
+  await ctx.close()
+  return '节点：视图身体原样展示、显式大纲成树、聚焦重根、标签与卡片同源'
 })
 
 /**

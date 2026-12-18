@@ -28,7 +28,8 @@ import { fieldCoverageOf } from '../query/query-fields.ts'
 /**
  * 视图种类。
  *
- * `outline` **不落盘**——它等价于「没有激活视图」（children/query 源的默认）。
+ * `outline` **不作为视图配置落盘**——它是 children/query 源的默认；
+ * `_activeView` 上的 `'outline'` 只是「显式按大纲展示」的指针（见 `outlineChosen`）。
  * 它是**可编辑**的那种看法：一块一行，缩进/折叠/面包屑/块下属性行都在。
  * 没有单独的「列表」看法：同源同记录、只差只读紧凑行，那是同一个东西的第二种答案。
  * `list-table` 是**结构映射表**（表头＝直接子块、一列＝它的孩子），只接 children。
@@ -662,6 +663,17 @@ export function activeView(b: Block | undefined): ViewConfig | null {
   const id = b.props?.[ACTIVE_VIEW_PROP]
   if (typeof id !== 'string' || id === '') return null
   return readViews(b).find((v) => v.id === id) ?? null
+}
+
+/**
+ * 这一块**显式选择了「按大纲展示」**（`_activeView === 'outline'`）。
+ *
+ * 与「没有 `_activeView`」分开：默认是跟随上下文（大纲面本来就画大纲）；
+ * 在导图这种默认要把子块摊成节点的上下文里，它让该节点**改画成树**（自己＋子树的行）。
+ * `activeView` 仍返回 `null`：它不是一张存储视图、不建视图宿主。
+ */
+export function outlineChosen(b: Block | undefined): boolean {
+  return b?.props?.[ACTIVE_VIEW_PROP] === OUTLINE_VIEW
 }
 
 /** 激活视图的 id（没有 = 空串；命令面用它做参数与判等） */

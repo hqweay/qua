@@ -458,7 +458,9 @@ function viewMenuModel(
     rows,
     pick: (row) => {
       const id = String(row.id)
-      if (id === 'view//outline') void getRegistry().invoke('core.view/set-active', { owner, viewId: '' }, 'menu')
+      // 选「大纲」写显式指针（不是清空）：导图节点靠它把这一支改画成树；
+      // 其它面读 `activeView` 仍拿到 null（大纲），行为不变。
+      if (id === 'view//outline') void getRegistry().invoke('core.view/set-active', { owner, viewId: OUTLINE_VIEW }, 'menu')
       else if (id.startsWith('view//')) void getRegistry().invoke('core.view/set-active', { owner, viewId: id.slice('view//'.length) }, 'menu')
       else if (id.startsWith('view/sort/')) {
         const [, , col, dir] = id.split('/')

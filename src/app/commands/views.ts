@@ -20,6 +20,7 @@ import {
   mkBlock,
   mkQueryBlock,
   mkViewId,
+  OUTLINE_VIEW,
   readViewSet,
   removeView,
   renameView,
@@ -241,7 +242,8 @@ export function viewConfigCommands(
     },
 
     /**
-     * 切换激活视图。`viewId === ''` ＝ **默认看法**（删掉 `_activeView`，不是存一个 `kind:'outline'`）。
+     * 切换激活视图。`viewId === ''` ＝ **默认看法**（删掉 `_activeView`）；
+     * `'outline'` ＝ **显式按大纲展示**（落成指针，让导图节点改画成树——见 `outlineChosen`）。
      *
      * 指向一个不存在的 id 时**不写**：那会把拥有者变成一个「配置坏了」的状态，
      * 而用户看到的是「点了没反应」——不如当场什么都不做（调用方只可能是菜单）。
@@ -250,7 +252,7 @@ export function viewConfigCommands(
       const data = d.owners.read(owner)
       if (!data) return false
       const target = viewId.trim()
-      if (target !== '' && !resolveView(data, target)) return false
+      if (target !== '' && target !== OUTLINE_VIEW && !resolveView(data, target)) return false
       d.owners.write(owner, { activeView: target === '' ? '' : target })
       reveal(owner)
       return true

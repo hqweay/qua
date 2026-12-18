@@ -84,6 +84,12 @@ export interface BlockRowsDeps {
    * 卡片要的是卡高策略——两处共用一份行渲染器，差别只在这一个参数。
    */
   rowsCap?: RowsCap
+  /**
+   * 只画这一块自己（子块行由别处画／不画）：与编辑器 `viewRootId` 同一语义
+   * （`visibleRows` 把这一块的子块摘掉、hasChildren 判假）。导图的分支节点靠它
+   * 只投这一块、同时保留自己的身体（身体是块自己的内容，不属子块行）。
+   */
+  viewRootId?: string
 }
 
 export interface BlockRows {
@@ -100,14 +106,15 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
    * 有筛选时走编辑器同一份纯投影（临时展开传递命中在里面，不改这里的 folded）；
    * 没有时照旧 `visibleRows`。两条路的输出都不含 `hidden` 行。
    */
+  const doc = {
+    roots: [block],
+    ...(deps.folded !== undefined ? { folded: deps.folded } : {}),
+    ...(deps.viewRootId !== undefined ? { viewRootId: deps.viewRootId } : {}),
+  }
   const visible = deps.rowFilter
-    ? projectFilteredRows(
-        { roots: [block], ...(deps.folded !== undefined ? { folded: deps.folded } : {}) },
-        deps.rowFilter,
-        deps.bodyHosts,
-      ).rows
+    ? projectFilteredRows(doc, deps.rowFilter, deps.bodyHosts).rows
     : visibleRows(
-        { roots: [block], ...(deps.folded !== undefined ? { folded: deps.folded } : {}) },
+        doc,
         deps.bodyHosts !== undefined ? { bodyHosts: deps.bodyHosts } : {},
       ).filter((r) => !r.hidden)
   const cap = deps.rowsCap === undefined ? ROWS_CAP : deps.rowsCap

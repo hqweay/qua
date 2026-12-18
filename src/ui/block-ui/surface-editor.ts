@@ -474,8 +474,10 @@ export class SurfaceEditor {
             },
           }),
       wire: (ed, change) => this.deps.wire(ed, change),
-      // 子树面接宿主面的身体缓存：读态与编辑态是同一批实例（收养不重建）
-      ...(this.deps.rowBodies ? { rowBodies: this.deps.rowBodies } : {}),
+      // 子树面接宿主面的身体缓存：读态与编辑态是同一批实例（收养不重建）。
+      // 单块面（`single`）不接：它只画这一块自己的行（子块本来就不在这些行里），
+      // 接上视图/查询身会让节点自己的视图在编辑器里再画一遍（实测根节点递归出 6 行）。
+      ...(this.deps.rowBodies && !single ? { rowBodies: this.deps.rowBodies } : {}),
       onChange: (kind) => this.deps.onChange(kind),
       onFocus: (ed) => this.deps.onFocus(ed),
       area: this.deps.area,

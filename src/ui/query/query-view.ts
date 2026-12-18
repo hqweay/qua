@@ -36,6 +36,11 @@ import {
   isEmptyWhere,
   isOwnEdit,
   isQueryBlock,
+  hasChildrenViewBody,
+  flatten,
+  belowFieldsFor,
+  gutterFieldsFor,
+  displayRowPropIds,
   listTableOf,
   propKindOf,
   propValueText,
@@ -94,6 +99,7 @@ import {
   type BelowFields,
   type ClickMods,
   type FoldState,
+  type RowDerive,
   type OpenAction,
   type BlockStore,
   type DeriveStamp,
@@ -134,6 +140,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import { mountTitleEditor, type TitleEditor } from '../block-ui/title-editor.ts'
+import { renderBlockRows, type BlockRows } from '../block-ui/block-rows.ts'
 import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.ts'
 import { chipSegText, queryChipSegments, type ChipSeg } from './query-builder.ts'
 import { inlineTagEl } from '../chrome/target-token.ts'
@@ -145,7 +152,7 @@ import { createViewOptionsPanel, type ViewOptionsPanel } from '../views/view-opt
 import { ViewCards } from '../views/view-cards.ts'
 import { ViewTabs } from '../views/view-tabs.ts'
 import { ViewCalendar } from '../views/view-calendar.ts'
-import { ViewMindmap } from '../views/view-mindmap.ts'
+import { ViewMindmap, type MindmapRowsOpts } from '../views/view-mindmap.ts'
 import { ViewListTable } from '../views/view-list-table.ts'
 import { ViewTable, type TableNamePrompt, type TablePasteRequest } from '../views/view-table.ts'
 import { ViewGrouped } from '../views/view-grouped.ts'
@@ -781,6 +788,70 @@ export class ViewHost {
     if (this.deps.mountAutomationBody) out.automationBody = (b, into) => this.automationBodiesCache(b, into)
     if (this.deps.mountDefBody) out.defBody = (b, into) => this.defBodiesCache(b, into)
     return out
+  }
+
+  /** 导图节点行也要的派生表（属性 gutter／块下属性行）：与卡片同一份判据，按修订号缓存 */
+  private mindmapDeriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
+  private mindmapRowDerive(): RowDerive {
+    const store = this.deps.store
+    const c = this.mindmapDeriveCache
+    if (c !== null && store.matchesDeriveStamp(c.stamp)) return c.derive
+    const derive = displayDeriveOf(store.blocks, store.index.blocks, undefined, liveRollupFace(store))
+    this.mindmapDeriveCache = { stamp: store.deriveStamp(), derive }
+    return derive
+  }
+
+  /**
+   * **导图节点的读态行**：与卡片读态同一份 `renderBlockRows`（字/marks/引用/图片/标签/
+   * 块下属性行/身体都在）。节点不是第二套投影——点进去的编辑器与这里的行同构。
+   *
+   * `opts.single`：只画这一块自己（分支节点）；否则整棵子树成行（该节点显式选了「大纲」）。
+   * `opts.suppressViewBody`：根节点不画自己的视图身体（它的视图就是当前这张导图，画了会自我嵌套）。
+   */
+  private renderMindmapRows(block: Block, opts: MindmapRowsOpts): BlockRows {
+    const store = this.deps.store
+    const parentOf = (id: string): Block | null => {
+      const pid = store.index.parentOf.get(id) ?? null
+      return pid ? (store.find(pid) ?? null) : null
+    }
+    const scope = opts.single ? [block] : flatten({ roots: [block] })
+    const derive = this.mindmapRowDerive()
+    const gutters = gutterFieldsFor(scope, store.blocks, derive)
+    const wanted = displayRowPropIds(this.view?.displayProps)
+    const below = belowFieldsFor(
+      scope,
+      store.blocks,
+      parentOf,
+      store.index.blocks,
+      { ...(wanted !== undefined ? { wanted } : {}) },
+      derive,
+    )
+    return renderBlockRows(block, {
+      project: (b, into) => this.deps.project(b, into),
+      assetBody: (b, into) => this.deps.assetBody(b, into),
+      find: (id) => store.find(id),
+      parentOf: (id) => store.index.parentOf.get(id) ?? null,
+      below: (id) => below.get(id),
+      propsLine: this.deps.propsLine,
+      gutter: (id) => gutters.get(id),
+      ...(opts.single ? { viewRootId: block.id } : {}),
+      folded: opts.folded,
+      bodyFolded: opts.bodyFolded,
+      bodyHosts: hasChildrenViewBody,
+      codeBody: (b, into) => this.codeBodiesCache(b, into),
+      // 根节点不接内联身体（三个回调任一在场都会让行渲染器造出身体宿主：
+      // 空壳会多出一条缝，接上 viewBody 则是同一张导图在节点里自我嵌套）
+      ...(opts.suppressViewBody
+        ? {}
+        : {
+            viewBody: (b: Block, into: HTMLElement) => this.viewBodiesCache(b, into),
+            automationBody: (b: Block, into: HTMLElement) => this.automationBodiesCache(b, into),
+            defBody: (b: Block, into: HTMLElement) => this.defBodiesCache(b, into),
+          }),
+      ...(this.deps.codeLangMenu ? { codeLangMenu: this.deps.codeLangMenu } : {}),
+      ocrAction: (blockId) => this.deps.invoke('core.image/ocr', { blockId }),
+      bodyAction: (act, blockId) => opts.onBodyAct(act, blockId),
+    })
   }
 
   /** 这一面上「活着的编辑器」：面级身体的 `source` 按此刻真相解析（取不到＝无） */
@@ -2929,10 +3000,26 @@ export class ViewHost {
             return src.kind === 'children' ? this.deps.kb.get(src.blockId) : undefined
           },
           view: () => this.view ?? view,
-          projectTitle: (b, into) => this.deps.project(b, into),
+          rows: (b, opts) => this.renderMindmapRows(b, opts),
           openBlock: (id, place) => this.deps.openBlock(id, place),
+          focusBlock: (blockId) => this.deps.invoke('core.block/focus-block', { blockId }),
+          refClick: (hit, el, mods) => this.deps.refClick(hit, el, mods),
+          ...(this.deps.onAtomClick
+            ? { onAtomClick: (atom, el, mods) => this.deps.onAtomClick!(atom, el, mods) }
+            : {}),
           cell: this.cell,
           editingId: () => this.cell.editingId,
+          gutter: (id) => {
+            const b = this.deps.store.find(id)
+            if (!b) return undefined
+            return gutterFieldsFor([b], this.deps.store.blocks, this.mindmapRowDerive()).get(id)
+          },
+          setValue: (blockId, propId, value) =>
+            this.deps.invoke('core.props/set-value', { blockId, propId, value }),
+          pickGutter: (blockId, propId, anchor) => this.deps.pickGutter(blockId, propId, anchor),
+          ...(this.deps.blockMenu
+            ? { blockMenu: (id, anchor, trigger) => this.deps.blockMenu!(id, anchor, trigger) }
+            : {}),
           move: (blockId, parentId, index) =>
             this.deps.invoke('core.tree/move', { blockId, parentId: parentId ?? '', position: index }),
           setDirection: (direction) => {
