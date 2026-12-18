@@ -997,9 +997,6 @@ export class ViewMindmap {
     this.nodeObs?.disconnect()
     if (this.nodeObs) for (const card of this.cards.values()) this.nodeObs.observe(card)
     this.applyLayout(true)
-    // 首铺量高发生在浏览器定稿样式之前的情形（挂载当帧样式/字体/惰性布局还没落定）：
-    // 下一帧再量一次并重排；ResizeObserver 正常时这就是一次空转，缺它时不至于永久错位。
-    this.scheduleRelayout()
   }
 
   /** 卡片尺寸后变时（展开身体／进代码编辑／异步视图）排一次重排；一帧合并，不碰 DOM 结构 */
