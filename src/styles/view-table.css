@@ -138,6 +138,7 @@
 /* 抬头右侧的三颗按钮挤在一行：切换器吃剩余空间，按钮各自只占自己那一格 */
 .queryview-refresh,
 .queryview-foldall,
+.queryview-wide,
 .queryview-newrow {
   margin-left: var(--ui-gap-3);
   background: none;
@@ -153,6 +154,7 @@
 }
 .queryview-refresh:hover,
 .queryview-foldall:hover,
+.queryview-wide:hover,
 .queryview-newrow:hover {
   color: var(--ui-text);
 }
@@ -162,6 +164,7 @@
 }
 .queryview-newrow[hidden],
 .queryview-foldall[hidden],
+.queryview-wide[hidden],
 .queryview-refresh[hidden],
 .queryview-views[hidden] {
   display: none;
@@ -1507,6 +1510,22 @@ button.queryview-chip:hover {
   width: 100%;
   color: var(--ui-text-tertiary);
   text-align: center;
+}
+/* 就地编辑：单格编辑器归零走 blocks.css 的 [data-inline-mode='cell'] 共用规则，
+   这里只让节点让出固定内边距（读态的 padding 是投影盒的一部分，写态归零会跳）。 */
+.vm-node[data-editing='1'] {
+  cursor: text;
+  border-color: var(--ui-border);
+  padding: 0;
+  z-index: var(--ui-z-sticky-cell);
+}
+.vm-node[data-editing='1'] .inline-editor {
+  width: 100%;
+}
+/* 拖拽落点：三区提示由 dnd 的 hint 说清，这里只给目标节点一条可见的边 */
+.vm-node[data-drop='1'] {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-shadow-mid);
 }
 
 /* ---------------------------------------------------------------- 提及栏的候选引用 */

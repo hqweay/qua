@@ -116,6 +116,8 @@ export const EN3 = {
   'ui.view.unsupported': 'This view is not implemented yet; back to the outline',
   'ui.view.deleteRow': 'Delete this row',
   'ui.view.newRowTitle': 'Add a child block at the end',
+  'ui.view.wide': 'Open wide',
+  'ui.view.wideTitle': 'Open this block in a new tab in wide mode (same as ⌘⇧ click)',
   'ui.view.sortHint': 'Sort by this column (click again to reverse, third click to clear)',
   'ui.view.sortAsc': 'Ascending',
   'ui.view.sortDesc': 'Descending',

@@ -45299,8 +45299,104 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
     assert(drift <= 2, `根要落在视口中间（漂移 ${drift.toFixed(1)}px）`)
   }
 
+  // ④ 宽屏按钮：这类视图抬头都有一颗，点了走 ⌘⇧ 同款落点（这里只验入口在场）
+  const wide = await page.evaluate(() => {
+    const b = document.querySelector('.queryview-wide')
+    return b !== null && !b.hidden
+  })
+  assert(wide, '视图抬头要有宽屏按钮')
+
   await ctx.close()
-  return `${geom.nodes.length} 节点 / ${geom.edges.length} 边：端点贴边、文字零溢出、根居中`
+  return `${geom.nodes.length} 节点 / ${geom.edges.length} 边：端点贴边、文字零溢出、根居中、宽屏入口在场`
+})
+
+/**
+ * T357a：导图节点＝块本身 —— 双击就地编辑、拖拽改父子。
+ * 钉三件事：①双击普通文字进单格编辑（不是跳转）；②打字进模型、Enter 收尾后投影回来；
+ * ③拖一个节点到另一个节点内部，走 core.tree/move 改父（不是自由坐标、不是新边）。
+ * 反向验证：把 cell.edit 去掉 ⇒ ①②红；把 bindNodeDrop 的 onDrop 去掉 ⇒ ③红。
+ */
+await check('T357a 导图节点：双击就地编辑、拖拽改父', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  const setup = await page.evaluate(async () => {
+    const q = window.__qua
+    const p = q.pages().find((x) => (x.title ?? '') === '每周复盘')
+    if (!p) return { err: '种子里没有「每周复盘」页' }
+    await q.invoke('core.page/open', { pageId: p.id })
+    await new Promise((r) => setTimeout(r, 250))
+    const owner = q.allBlocks().find((b) => (b.text ?? '').trim() === '候选功能')
+    if (!owner) return { err: '「每周复盘」里没有「候选功能」块' }
+    await q.invoke('core.view/add', { owner: { kind: 'block', blockId: owner.id }, kind: 'mindmap' })
+    // 造两个子块：一个用来编辑、一个当拖拽目标
+    await q.invoke('core.tree/insert-child', { parentId: owner.id, text: '甲节点' })
+    await q.invoke('core.tree/insert-child', { parentId: owner.id, text: '乙节点' })
+    const kids = q.__editor.store.find(owner.id)?.children ?? []
+    return { mapId: owner.id, kids: kids.slice(-2).map((b) => (typeof b === 'string' ? b : b.id)) }
+  })
+  assert(!setup.err, `前置：${setup.err ?? ''}`)
+  assert(setup.kids.length >= 2, `导图容器要至少两个子块：${JSON.stringify(setup)}`)
+  await page.waitForTimeout(300)
+
+  // ① 双击一个非根节点 → 单格编辑器在场、节点进入编辑态
+  const target = setup.kids[0]
+  const node = page.locator(`.vm-node[data-block-id="${target}"]`)
+  await node.dblclick()
+  const editing = await page.evaluate(
+    (id) => {
+      const card = document.querySelector(`.vm-node[data-block-id="${id}"]`)
+      return {
+        flag: card?.dataset.editing,
+        editor: !!card?.querySelector('.inline-editor[data-inline-mode="cell"]'),
+      }
+    },
+    target,
+  )
+  assert(editing.flag === '1' && editing.editor, `双击应进就地编辑：${JSON.stringify(editing)}`)
+
+  // ② 打字进模型、Enter 收尾、投影回来
+  const before = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.[0]?.v ?? '', target)
+  await page.keyboard.type('改')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(250)
+  const after = await page.evaluate(
+    (id) => {
+      const b = window.__qua.__editor.store.find(id)
+      const card = document.querySelector(`.vm-node[data-block-id="${id}"]`)
+      return { text: b?.content?.[0]?.v ?? '', editing: card?.dataset.editing, projected: !!card?.querySelector('.vm-node-text') }
+    },
+    target,
+  )
+  assert(after.text.includes('改'), `打字要进模型：${before} → ${after.text}`)
+  assert(after.editing === undefined && after.projected, `Enter 后回投影：${JSON.stringify(after)}`)
+
+  // ③ 拖第一个子块到第二个子块内部 → parent 变成第二个
+  const [dragId, ontoId] = setup.kids
+  const moved = await page.evaluate(
+    ({ dragId, ontoId }) => {
+      const src = document.querySelector(`.vm-node[data-block-id="${dragId}"]`)
+      const dst = document.querySelector(`.vm-node[data-block-id="${ontoId}"]`)
+      if (!src || !dst) return { err: '节点不在 DOM' }
+      const dt = new DataTransfer()
+      const r = dst.getBoundingClientRect()
+      const ev = (type, el, y) =>
+        el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + r.width / 2, clientY: y }))
+      ev('dragstart', src, r.top)
+      ev('dragover', dst, r.top + r.height / 2)
+      ev('drop', dst, r.top + r.height / 2)
+      ev('dragend', src, r.top)
+      // parent 由 children 反推：看 ontoId 的孩子里有没有 dragId
+      const kids = window.__qua.__editor.store.find(ontoId)?.children ?? []
+      return { parentNow: kids.some((b) => (typeof b === 'string' ? b : b.id) === dragId), kids: kids.slice(0, 5) }
+    },
+    { dragId, ontoId },
+  )
+  assert(!moved.err, `拖拽前置：${moved.err}`)
+  assert(moved.parentNow, `拖到节点内部应改父：${JSON.stringify(moved)}`)
+
+  await ctx.close()
+  return '双击进单格编辑、打字落模型、拖拽改父'
 })
 
 /**
