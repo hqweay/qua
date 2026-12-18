@@ -729,7 +729,7 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
  * 标题行本身就是普通正文槽（Enter 建兄弟块、`⌘⇧↵` 上建、右键块标菜单），
  * 三颗常驻按钮只是把同一条命令抄了一遍，还把行头读成了工具条。
  */
-export type BlockAction = 'body-fold'
+export type BlockAction = 'body-fold' | 'wide'
 
 /**
  * **身体块行头的动作组**：只折身体（`body-fold`）＋ 图片的图内文字（`ocr`）。
@@ -751,14 +751,15 @@ export type BlockAction = 'body-fold'
  */
 function makeRowActs(
   blockId: string,
-  opts: { fold: boolean; bodyHidden: boolean; ocr: boolean },
+  opts: { fold: boolean; bodyHidden: boolean; ocr: boolean; wide: boolean },
   onFold: () => void,
   onOcr: (() => void) | null,
+  onWide: () => void,
 ): HTMLElement {
   const group = document.createElement('span')
   group.className = 'blk-acts'
   group.contentEditable = 'false'
-  const act = (kind: 'body-fold' | 'ocr', tip: string, icon: 'chevron-down' | 'scan-text'): void => {
+  const act = (kind: BlockAction | 'ocr', tip: string, icon: 'chevron-down' | 'scan-text' | 'maximize-2'): void => {
     const el = document.createElement('span')
     el.className = 'blk-act'
     el.dataset.blockAct = kind
@@ -774,6 +775,9 @@ function makeRowActs(
   }
   if (opts.ocr) {
     act('ocr', t('ui.ocr.toolbar'), 'scan-text')
+  }
+  if (opts.wide) {
+    act('wide', t('ui.view.wideTitle'), 'maximize-2')
   }
   /**
    * 点击在**组自己**身上收：行级 chrome（不是编辑岛），但外层编辑器的点击委托
@@ -792,6 +796,11 @@ function makeRowActs(
       e.preventDefault()
       e.stopPropagation()
       onOcr()
+    }
+    if (kind === 'wide') {
+      e.preventDefault()
+      e.stopPropagation()
+      onWide()
     }
   })
   return group
@@ -1985,13 +1994,16 @@ export function makeBlockEl(
     bodyKindOf(b) === 'asset' &&
     Boolean(opts.ocrAction) &&
     isImageMime(assetViewOf(assetOf(b)).mime)
+  // 宽屏与折身体共用 wantBodyFold 这一份判据（有身体且宿主接了动作桥）：
+  // 不另列「哪些视图可宽屏」——那张清单每加一种身体就漏一个。
   const wantActs = wantBodyFold || rowOcr
   const actsNode = (): HTMLElement =>
     makeRowActs(
       b.id,
-      { fold: wantBodyFold, bodyHidden, ocr: rowOcr },
+      { fold: wantBodyFold, bodyHidden, ocr: rowOcr, wide: wantBodyFold },
       () => opts.bodyAction?.('body-fold', b.id),
       opts.ocrAction ? () => opts.ocrAction!(b.id) : null,
+      () => opts.bodyAction?.('wide', b.id),
     )
   /**
    * 这一行的 `.tx` 撑不撑得住靠右的按钮：露面行的 `.tx` 是 `display:none`，

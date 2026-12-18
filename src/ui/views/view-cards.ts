@@ -1374,6 +1374,10 @@ export class ViewCards {
       ...(this.deps.codeLangMenu ? { codeLangMenu: this.deps.codeLangMenu } : {}),
       /** 读态的折叠钮必须活：翻**这一张卡**的折表（与编辑期同一张），不进编辑器 */
       bodyAction: (act, blockId) => {
+        if (act === 'wide') {
+          this.deps.openBlock(blockId, 'tabWide')
+          return
+        }
         if (act !== 'body-fold') return
         const cur = this.folds.get(r.block.id)
         const next: FoldState = { ...(cur ?? {}) }

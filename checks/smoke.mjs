@@ -45299,11 +45299,11 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
     assert(drift <= 2, `根要落在视口中间（漂移 ${drift.toFixed(1)}px）`)
   }
 
-  // ④ 宽屏按钮：验的是**用户看得见**（尺寸＋图标＋读屏名），不是「元素在场」——
-  //    空 button 也能通过 `!hidden`，那正是它曾经不可见却断言绿的原因。
+  // ④ 宽屏键：与折叠键同一格行尾 chrome，所有带身体的块共用同一份判据（不是每种视图各画一颗）。
+  //    验的是**用户看得见**（尺寸＋图标＋读屏名），不是「元素在场」——空节点也能过 `!hidden`。
   const wide = await page.evaluate(() => {
-    const b = document.querySelector('.queryview-wide')
-    if (!b || b.hidden) return { ok: false, why: 'missing or hidden' }
+    const b = document.querySelector('.blk-act[data-block-act="wide"]')
+    if (!b) return { ok: false, why: 'missing' }
     const r = b.getBoundingClientRect()
     const state = {
       w: +r.width.toFixed(1), h: +r.height.toFixed(1),
@@ -45311,7 +45311,14 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
     }
     return { ...state, ok: state.w > 8 && state.h > 8 && state.svg && state.label.length > 0 }
   })
-  assert(wide.ok, `视图抬头的宽屏按钮要真可见（尺寸/图标/读屏名）：${JSON.stringify(wide)}`)
+  assert(wide.ok, `行尾的宽屏键要真可见（尺寸/图标/读屏名）：${JSON.stringify(wide)}`)
+
+  // ⑤ 点击真的走 openBlock(tabWide) → 进入宽屏轴（钉住装配点，不只是画了颗按钮）
+  await page.evaluate(() => { delete document.body.dataset.axis })
+  await page.click('.blk-act[data-block-act="wide"]')
+  await page.waitForTimeout(250)
+  const axis = await page.evaluate(() => document.body.dataset.axis || '')
+  assert(axis === 'wide', `点宽屏键应进宽屏轴（实际 ${axis}）`)
 
   await ctx.close()
   return `${geom.nodes.length} 节点 / ${geom.edges.length} 边：端点贴边、文字零溢出、根居中、宽屏入口在场`

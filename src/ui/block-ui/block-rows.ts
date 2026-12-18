@@ -22,7 +22,7 @@
  * 块标照画（它只是「这一行是谁」，行为归宿主）；身体照画（身体是块的一部分）。
  */
 import { makeDyeResolver, visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
-import { EDIT_ISLAND_ATTR, makeBlockEl, quoteCtxOf } from '../../view/editor/block-dom.ts'
+import { EDIT_ISLAND_ATTR, makeBlockEl, quoteCtxOf, type BlockAction } from '../../view/editor/block-dom.ts'
 import { projectFilteredRows, type RowFilterInput } from '../../view/editor/row-projection.ts'
 import { drawMathBody } from '../../view/math-body.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -69,7 +69,7 @@ export interface BlockRowsDeps {
   /** 语言徽章（活的：点它换语言，同一条命令） */
   codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
   /** 身体折叠钮（读态的件必须活）：点击归宿主——卡片翻自己的折表 */
-  bodyAction?: (act: 'body-fold', blockId: string) => void
+  bodyAction?: (act: BlockAction, blockId: string) => void
   /** 读态图片工具条的“图内文字”：宿主接命令面（复制已识别文本／未识别则开面板） */
   ocrAction?: (blockId: string) => void
   /**

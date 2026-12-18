@@ -5500,8 +5500,8 @@ button.blk-auto-chip {
 .blk-act .ico {
   transition: transform 120ms ease;
 }
-.blk[data-body-collapsed='1'] .blk-act .ico,
-.blk[data-collapsed='1'] .blk-act .ico {
+.blk[data-body-collapsed='1'] .blk-act[data-block-act='body-fold'] .ico,
+.blk[data-collapsed='1'] .blk-act[data-block-act='body-fold'] .ico {
   transform: rotate(-90deg);
 }
 @media (prefers-reduced-motion: reduce) {

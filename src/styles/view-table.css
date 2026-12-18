@@ -138,7 +138,6 @@
 /* 抬头右侧的三颗按钮挤在一行：切换器吃剩余空间，按钮各自只占自己那一格 */
 .queryview-refresh,
 .queryview-foldall,
-.queryview-wide,
 .queryview-newrow {
   margin-left: var(--ui-gap-3);
   background: none;
@@ -154,7 +153,6 @@
 }
 .queryview-refresh:hover,
 .queryview-foldall:hover,
-.queryview-wide:hover,
 .queryview-newrow:hover {
   color: var(--ui-text);
 }
@@ -164,7 +162,6 @@
 }
 .queryview-newrow[hidden],
 .queryview-foldall[hidden],
-.queryview-wide[hidden],
 .queryview-refresh[hidden],
 .queryview-views[hidden] {
   display: none;

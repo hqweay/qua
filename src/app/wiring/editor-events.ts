@@ -1173,6 +1173,10 @@ function viewEvents(
      * 折叠表是每台编辑器一份的视图实例态，走「活动编辑器」会折错行。
      */
     blockAction: (act, id, owner) => {
+      if (act === 'wide') {
+        getApp().openBlock(id, 'tabWide')
+        return
+      }
       if (act !== 'body-fold') return
       const target = owner ?? active()
       // 点行头控件不是正文编辑：程序化点击不会把焦点交给按钮，先把光标面让出来

@@ -535,7 +535,6 @@ export interface ViewHostEls {
    */
   foldAll: HTMLButtonElement
   /** 「宽屏打开」：这一块的视图在新页签里占满中心（⌘⇧ 同款落点） */
-  wideBtn: HTMLButtonElement
   newRow: HTMLButtonElement
   /** 「结果可能已过期」标记：只提示、不改列表（自动移除会让人正在读的那行凭空消失） */
   stale: HTMLElement
@@ -610,10 +609,6 @@ export function createViewHostEls(): ViewHostEls {
   foldAll.type = 'button'
   foldAll.className = 'queryview-foldall'
   foldAll.hidden = true
-  const wideBtn = document.createElement('button')
-  wideBtn.type = 'button'
-  wideBtn.className = 'queryview-wide'
-  wideBtn.hidden = true
   const newRow = document.createElement('button')
   newRow.type = 'button'
   newRow.className = 'queryview-newrow'
@@ -626,7 +621,7 @@ export function createViewHostEls(): ViewHostEls {
    * **选择态是抬头这一行的第二个内容**：批量条不另起一行、也不占常驻空位——
    * 勾选时这一行换成「已选 N 项 ＋ 操作」，取消后换回来（`data-selecting` 切）。
    */
-  head.append(title, selAll, count, selCount, topCount, stale, filters, views, optionsBtn, hiddenNote, refresh, foldAll, wideBtn, newRow, selOps, selClear)
+  head.append(title, selAll, count, selCount, topCount, stale, filters, views, optionsBtn, hiddenNote, refresh, foldAll, newRow, selOps, selClear)
 
   const tree = document.createElement('div')
   tree.className = 'queryview-tree'
@@ -677,7 +672,6 @@ export function createViewHostEls(): ViewHostEls {
     optionsBtn,
     refresh,
     foldAll,
-    wideBtn,
     newRow,
     stale,
     hiddenNote,
@@ -935,14 +929,6 @@ export class ViewHost {
     this.els.optionsBtn.dataset.tip = t('ui.view.optionsTitle')
     this.els.optionsBtn.setAttribute('aria-label', t('ui.view.options'))
     this.els.optionsBtn.addEventListener('click', () => this.openLens())
-    renderIcon(this.els.wideBtn, 'lucide:maximize-2', 'maximize-2')
-    this.els.wideBtn.dataset.tip = t('ui.view.wideTitle')
-    this.els.wideBtn.setAttribute('aria-label', t('ui.view.wide'))
-    // 「宽屏打开」＝开拥有者块的新页签并进宽屏档，与 ⌘⇧ 点节点同一条落点
-    this.els.wideBtn.addEventListener('click', () => {
-      const owner = this.ownerBlock()
-      if (owner) this.deps.openBlock(owner.id, 'tabWide')
-    })
     this.els.newRow.textContent = t('ui.view.newRow')
     this.els.newRow.dataset.tip = t('ui.view.newRowTitle')
     this.els.newRow.addEventListener('click', () => this.deps.invoke('core.view/new-row', { owner: this.writeOwner }))
@@ -2071,8 +2057,6 @@ export class ViewHost {
     this.repaintOptions()
     // 派生栏是只读关系视图 ⇒ 不给新建/改名/刷新
     this.els.newRow.hidden = Boolean(derived) || query
-    // 宽屏打开要一块可打开的拥有者：派生栏借用别人的渲染器（没有自己的块）⇒ 不给
-    this.els.wideBtn.hidden = Boolean(derived) || this.ownerBlock() === undefined
     /**
      * 这一颗 `＋` 在两种表里长的是**不同的东西**：平表加一行（＝一个直接子块），
      * 结构映射表加一列（顶部多一个直接子块，它的孩子成为这一列的各项）。
