@@ -1466,6 +1466,8 @@ export const MSG = {
   'ui.mindmap.focusNode': '聚焦此节点',
   'ui.mindmap.focusExit': '返回全部',
   'ui.mindmap.focusExitTip': '退出节点聚焦，回到整张导图',
+  'ui.mindmap.addChild': '新增子块',
+  'ui.mindmap.addChildTip': '在此节点下新增子块',
   'ui.tabs.empty': '这一块还没有子块——每个直接子块就是一页',
   'ui.view.outline': '大纲',
   'ui.view.defaultView': '默认（无视图）',

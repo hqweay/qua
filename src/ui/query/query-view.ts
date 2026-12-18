@@ -854,6 +854,19 @@ export class ViewHost {
     })
   }
 
+  /**
+   * 导图节点「＋」：仍走唯一行创建命令（`viewInsertRow` → `tx.insert` 末尾、可撤销），
+   * 只把容器换成节点自己；返回新子块 id（命令只回 bool，按前后差取）供导图定位/进编辑。
+   */
+  private addMindmapChild(parentId: string): string {
+    const parent = this.deps.store.find(parentId)
+    if (!parent || isQueryBlock(parent)) return ''
+    const before = new Set((parent.children ?? []).map((c) => c.id))
+    this.deps.invoke('core.view/new-row', { owner: this.writeOwner, blockId: parentId })
+    const after = this.deps.store.find(parentId)?.children ?? []
+    return after.find((c) => !before.has(c.id))?.id ?? ''
+  }
+
   /** 这一面上「活着的编辑器」：面级身体的 `source` 按此刻真相解析（取不到＝无） */
   private currentEditor(): BlockEditor | undefined {
     return this.cell.ed ?? this.outline?.ed ?? undefined
@@ -2126,8 +2139,9 @@ export class ViewHost {
     // 没有可配的轴（导图／页签／查询的平表）⇒ 不给这一颗：点开是空面板，读作「坏了」
     this.els.optionsBtn.hidden = Boolean(derived) || !hasViewOptions(src, view?.kind ?? 'outline')
     this.repaintOptions()
-    // 派生栏是只读关系视图 ⇒ 不给新建/改名/刷新
-    this.els.newRow.hidden = Boolean(derived) || query
+    // 派生栏是只读关系视图 ⇒ 不给新建/改名/刷新；
+    // 导图的「新项」归到节点上（每个节点一颗＋新增子块），抬头再加一行只落到根末尾
+    this.els.newRow.hidden = Boolean(derived) || query || view?.kind === 'mindmap'
     /**
      * 这一颗 `＋` 在两种表里长的是**不同的东西**：平表加一行（＝一个直接子块），
      * 结构映射表加一列（顶部多一个直接子块，它的孩子成为这一列的各项）。
@@ -3001,6 +3015,7 @@ export class ViewHost {
           },
           view: () => this.view ?? view,
           rows: (b, opts) => this.renderMindmapRows(b, opts),
+          addChild: (parentId) => this.addMindmapChild(parentId),
           openBlock: (id, place) => this.deps.openBlock(id, place),
           focusBlock: (blockId) => this.deps.invoke('core.block/focus-block', { blockId }),
           refClick: (hit, el, mods) => this.deps.refClick(hit, el, mods),

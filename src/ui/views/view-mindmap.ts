@@ -29,6 +29,7 @@ import {
   bodyKindOf,
   clickModsOf,
   hasDescendant,
+  isQueryBlock,
   nextCycleValue,
   openActionOf,
   outlineChosen,
@@ -67,6 +68,8 @@ export interface ViewMindmapDeps {
   view: () => ViewConfig | null
   /** 与卡片同一份行渲染器：一行/子树（标签、marks、块下属性行、身体都在） */
   rows: (block: Block, opts: MindmapRowsOpts) => BlockRows
+  /** 在指定节点末尾新增一个子块；返回新 id（失败＝空串） */
+  addChild: (parentId: string) => string
   openBlock: (blockId: string, place?: OpenAction) => void
   /** 块标普通点击＝聚焦/打开（与卡片同一条命令） */
   focusBlock: (blockId: string) => void
@@ -129,6 +132,16 @@ interface NodeMeta {
   isRoot: boolean
 }
 
+/** 一次渲染的布局快照：节点高度会在挂载后变（进代码编辑/身体展开/view 异步长高），重排只读它 */
+interface MindmapLayout {
+  nodes: Node[]
+  rootNode: Node
+  rightSide: Set<Node>
+  leftSide: Set<Node>
+  svg: SVGSVGElement
+  edges: Map<Node, SVGPathElement>
+}
+
 function widthOf(mode: NodeMode): number {
   if (mode === 'view') return NODE_W_VIEW
   if (mode === 'outline') return NODE_W_OUTLINE
@@ -150,6 +163,11 @@ export class ViewMindmap {
   private readonly meta = new Map<string, NodeMeta>()
   /** 每块读态行挂过的身体/行的回收函数（换 DOM 前收；缓存「延后一拍」真拆） */
   private readonly rowDispose = new Map<string, () => void>()
+  /** 当前画布布局；卡片高度后变时按它重排（不重铺 DOM，不动焦点） */
+  private layout: MindmapLayout | null = null
+  /** 节点盒子尺寸观察：进代码编辑/展开身体/view 异步加载会让卡片长高 */
+  private readonly nodeObs: ResizeObserver | null
+  private relayoutRaf = 0
   /** 拖源（只认本树节点，拒绝正文/别处的块混进来） */
   private dragging = ''
   /** 节点落点的解绑函数（重铺前收掉，避免挂到被摘掉的旧节点上） */
@@ -179,6 +197,8 @@ export class ViewMindmap {
 
   constructor(deps: ViewMindmapDeps) {
     this.deps = deps
+    this.nodeObs =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.scheduleRelayout())
     this.frame = document.createElement('section')
     this.frame.className = 'vm-frame'
     this.root = this.frame
@@ -295,6 +315,10 @@ export class ViewMindmap {
     this.deps.cell.commit()
     this.clearDrops()
     this.disposeAllRows()
+    this.nodeObs?.disconnect()
+    if (this.relayoutRaf !== 0) cancelAnimationFrame(this.relayoutRaf)
+    this.relayoutRaf = 0
+    this.layout = null
     this.cards.clear()
     this.bodies.clear()
     this.meta.clear()
@@ -529,9 +553,100 @@ export class ViewMindmap {
     b.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
+      if (this.deps.editingId() !== null) this.deps.cell.commit()
       this.setFocus(blockId)
     })
     return b
+  }
+
+  /** 节点「＋」：每个可长行子的块一颗（查询节点的行是命中，不造子块） */
+  private addChildBtn(block: Block): HTMLButtonElement | null {
+    if (isQueryBlock(block)) return null
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'vm-node-add'
+    b.dataset.tip = t('ui.mindmap.addChildTip')
+    b.setAttribute('aria-label', t('ui.mindmap.addChildTip'))
+    b.appendChild(createIcon('plus', 'sm'))
+    // 按下那颗＋不要把焦点吸进里层编辑岛（主编辑器会据此记下结构欠账，
+    // 200ms 后整片重排把刚开的编辑器连焦点一起换掉）
+    b.addEventListener('mousedown', (e) => e.preventDefault())
+    b.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.addChildNode(block.id)
+    })
+    return b
+  }
+
+  /** 新增子块：提交在编辑的那一格 → 复用行创建命令 → 定位新节点并直接进入原地编辑 */
+  private addChildNode(parentId: string): void {
+    if (this.deps.editingId() !== null) this.deps.cell.commit()
+    // 写之前先让焦点离开里层编辑岛（按钮按下也不抢焦点，见 addChildBtn）
+    const active = document.activeElement
+    if (active instanceof HTMLElement && (active.isContentEditable || active.closest('[data-edit-island]'))) {
+      active.blur()
+    }
+    /**
+     * 推到下一宏任务再写：click 时 `pointerup` 的释放（`bindPressFreeze` 的
+     * `setTimeout(0)`）还没跑，`pointerDownNow()` 仍为真 ⇒ 命令层结构写会把主编辑器
+     * 记成「按下期间的欠账」，200ms 后补做整片重排、把刚打开的里层编辑器连同焦点换掉。
+     * 等释放先落地，主编辑器当即重排完，再把新节点和编辑器挂上——不多等一拍动画。
+     */
+    window.setTimeout(() => {
+      if (!this.root.isConnected) return
+      const newId = this.deps.addChild(parentId)
+      if (newId === '') return
+      if (this.revealAdded(parentId, newId)) return
+      requestAnimationFrame(() => {
+        if (this.deps.editingId() === null && this.root.isConnected) this.revealAdded(parentId, newId)
+      })
+    }, 0)
+  }
+
+  /** 定位新子块：独立节点→滚进视野并单块编辑；大纲父行→子树编辑；视图父→父卡滚入 */
+  private revealAdded(parentId: string, newId: string): boolean {
+    const newCard = this.cards.get(newId)
+    const newBody = this.bodies.get(newId)
+    const newMeta = this.meta.get(newId)
+    if (newCard && newBody && newMeta && this.deps.store.find(newId)) {
+      newCard.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      this.beginSingleEdit(newId, newCard, newBody)
+      return true
+    }
+    const pcard = this.cards.get(parentId)
+    const pbody = this.bodies.get(parentId)
+    const pmeta = this.meta.get(parentId)
+    if (!pcard || !pbody || !pmeta) return false
+    if (pmeta.mode === 'outline') {
+      const row = pbody.querySelector<HTMLElement>(`.blk[data-block-id="${newId}"]`)
+      if (!row) return false
+      row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      this.disposeRows(parentId)
+      pcard.dataset.editing = '1'
+      this.deps.cell.editSubtree(
+        parentId,
+        pbody,
+        { blockId: newId },
+        { folded: this.folded, bodyFolded: this.bodyFolded },
+      )
+      return true
+    }
+    // 视图节点的子块由它自己的身体画（卡/表/日历）：父卡在指针下，滚进来即可
+    pcard.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    return true
+  }
+
+  /** 单块就地编辑的打开序：先放掉读态行回收袋，再挂同一台编辑器（与点击进入同一条） */
+  private beginSingleEdit(
+    blockId: string,
+    card: HTMLElement,
+    body: HTMLElement,
+    point?: { x: number; y: number },
+  ): void {
+    this.disposeRows(blockId)
+    card.dataset.editing = '1'
+    this.deps.cell.editSingle(blockId, body, point ? { blockId, point } : { blockId })
   }
 
   /** 节点交互：与卡片读态同一套点击分工（引用/原子/行 chrome/身体/编辑），外加节点拖拽 */
@@ -606,9 +721,7 @@ export class ViewMindmap {
         return
       }
       // 分支节点/视图节点：只画当前这一块、不做结构写
-      this.disposeRows(n.block.id)
-      card.dataset.editing = '1'
-      this.deps.cell.editSingle(n.block.id, body, { point })
+      this.beginSingleEdit(n.block.id, card, body, point)
     })
     // 右键：块标＝这一块的菜单；取值图标＝取值菜单；卡身＝这一行所属块的菜单（视图/大纲入口在这）
     card.addEventListener('contextmenu', (e) => {
@@ -689,6 +802,10 @@ export class ViewMindmap {
     // 只清画布：工具条与视口壳是常驻的，整清 root 会把它们一起摘掉（那正是宽屏按钮消失过的坑）
     this.canvasEl.replaceChildren()
     this.canvasEl.style.transform = ''
+    this.nodeObs?.disconnect()
+    if (this.relayoutRaf !== 0) cancelAnimationFrame(this.relayoutRaf)
+    this.relayoutRaf = 0
+    this.layout = null
     this.cards.clear()
     this.bodies.clear()
     this.meta.clear()
@@ -725,7 +842,23 @@ export class ViewMindmap {
       { childless: (b) => b.id !== top.id && this.modeOf(b, false) !== 'nodes' },
     )
     if (flat.length <= 1 && this.focusId === null) {
-      this.canvasEl.appendChild(viewNote(t('ui.mindmap.empty')))
+      const note = viewNote(t('ui.mindmap.empty'))
+      // 抬头的新建一行已退场 ⇒ 空图必须留首个入口，不然这一屏只有一句话、没有动作
+      if (!isQueryBlock(base)) {
+        const add = document.createElement('button')
+        add.type = 'button'
+        add.className = 'vm-empty-add'
+        add.dataset.tip = t('ui.mindmap.addChildTip')
+        add.setAttribute('aria-label', t('ui.mindmap.addChildTip'))
+        add.append(createIcon('plus', 'sm'), document.createTextNode(t('ui.mindmap.addChild')))
+        add.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          this.addChildNode(base.id)
+        })
+        note.appendChild(add)
+      }
+      this.canvasEl.appendChild(note)
       return
     }
 
@@ -835,17 +968,61 @@ export class ViewMindmap {
       const rows = this.buildRows(n.block, meta)
       body.appendChild(rows.el)
       card.appendChild(body)
-      if (!isRoot) card.appendChild(this.focusBtn(n.block.id))
+      const acts = document.createElement('div')
+      acts.className = 'vm-node-actions'
+      const addBtn = this.addChildBtn(n.block)
+      if (addBtn) acts.appendChild(addBtn)
+      if (!isRoot) acts.appendChild(this.focusBtn(n.block.id))
+      if (acts.childElementCount > 0) card.appendChild(acts)
       this.bindNodeEvents(card, body, n, meta)
       canvas.appendChild(card)
       this.rowDispose.set(n.block.id, rows.dispose)
       this.cards.set(n.block.id, card)
       this.bodies.set(n.block.id, body)
       this.meta.set(n.block.id, meta)
-      n.h = Math.max(NODE_H_MIN, card.offsetHeight)
     }
 
-    /** 一侧的布局：叶子按先序占纵向槽，父取首末孩子中点（逆序保证孩子已有 y）；整侧再对中到根（y=0） */
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('class', 'vm-edges')
+    const edges = new Map<Node, SVGPathElement>()
+    for (const n of made.values()) {
+      if (!n.parent) continue
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      path.setAttribute('class', 'vm-edge')
+      svg.appendChild(path)
+      edges.set(n, path)
+    }
+    canvas.insertBefore(svg, canvas.firstChild)
+    this.layout = { nodes: order, rootNode, rightSide, leftSide, svg, edges }
+    this.nodeObs?.disconnect()
+    if (this.nodeObs) for (const card of this.cards.values()) this.nodeObs.observe(card)
+    this.applyLayout(true)
+  }
+
+  /** 卡片尺寸后变时（展开身体／进代码编辑／异步视图）排一次重排；一帧合并，不碰 DOM 结构 */
+  private scheduleRelayout(): void {
+    if (this.relayoutRaf !== 0) return
+    this.relayoutRaf = requestAnimationFrame(() => {
+      this.relayoutRaf = 0
+      if (!this.layout || !this.root.isConnected) return
+      this.applyLayout(false)
+    })
+  }
+
+  /**
+   * 布局重算：读当前卡片高度 → 两侧列宽/纵槽/父居中 → 更新节点坐标、边、画布与视口尺寸。
+   * `fresh` ＝ 首铺（宽度变了要重新把横滚对到根）；后变高度只更新纵轴，不动用户横滚。
+   */
+  private applyLayout(fresh: boolean): void {
+    const layout = this.layout
+    if (!layout) return
+    const { nodes: order, rootNode, rightSide, leftSide, svg, edges } = layout
+    for (const n of order) {
+      const card = this.cards.get(n.block.id)
+      if (card) n.h = Math.max(NODE_H_MIN, card.offsetHeight)
+    }
+    rootNode.x = 0
+    rootNode.y = 0
     const layoutSide = (side: Set<Node>, dir: 1 | -1): void => {
       const nodes = order.filter((n) => n.side !== undefined && side.has(n.side))
       if (!nodes.length) return
@@ -876,6 +1053,7 @@ export class ViewMindmap {
           n.x = (rightEdge[n.depth] ?? 0) - n.w
         }
       }
+      // 叶子按先序占纵向槽，父取首末孩子中点（逆序保证孩子已有 y）；整侧再对中到根（y=0）
       let cursor = 0
       for (const n of nodes) {
         if (!n.children.length) {
@@ -904,7 +1082,7 @@ export class ViewMindmap {
     let maxX = -Infinity
     let minY = Infinity
     let maxY = -Infinity
-    for (const n of made.values()) {
+    for (const n of order) {
       minX = Math.min(minX, n.x)
       maxX = Math.max(maxX, n.x + n.w)
       minY = Math.min(minY, n.y - n.h / 2)
@@ -915,15 +1093,13 @@ export class ViewMindmap {
     const dx = PAD - minX
     const dy = PAD - minY
 
-    // 边要在画布坐标里画；节点位置也在这时落下去（此前只用来量高）
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    svg.setAttribute('class', 'vm-edges')
     svg.setAttribute('width', String(width))
     svg.setAttribute('height', String(height))
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
-    for (const n of made.values()) {
+    for (const n of order) {
+      const path = edges.get(n)
       const parent = n.parent
-      if (!parent) continue
+      if (!path || !parent) continue
       const x1 = parent.x + (n.dir === 1 ? parent.w : 0) + dx
       const y1 = parent.y + dy
       const x2 = n.x + (n.dir === 1 ? 0 : n.w) + dx
@@ -931,21 +1107,17 @@ export class ViewMindmap {
       // 直角折线：水平出一段 → 竖直走到孩子的 y → 水平入。端点仍贴在卡片边缘，
       // 与节点同一 px 坐标系（T355 的 getScreenCTM 端点断言照旧成立）。
       const mid = (x1 + x2) / 2
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
       path.setAttribute('d', `M ${x1} ${y1} H ${mid} V ${y2} H ${x2}`)
-      path.setAttribute('class', 'vm-edge')
-      svg.appendChild(path)
     }
-    canvas.insertBefore(svg, canvas.firstChild)
 
-    for (const n of made.values()) {
+    for (const n of order) {
       const card = this.cards.get(n.block.id)
       if (!card) continue
       card.style.left = CSS.px(n.x + dx).toString()
       card.style.top = CSS.px(n.y - n.h / 2 + dy).toString()
     }
-    canvas.style.width = CSS.px(width).toString()
-    canvas.style.height = CSS.px(height).toString()
+    this.canvasEl.style.width = CSS.px(width).toString()
+    this.canvasEl.style.height = CSS.px(height).toString()
     // 自然尺寸供 fit/缩放用；重铺后把当前 scale 重新落到 DOM（视口壳＋画布）
     this.naturalW = width
     this.naturalH = height
@@ -953,7 +1125,7 @@ export class ViewMindmap {
     // 两侧铺开的图比面板宽时，初始横滚要落在**根**上。宽度变了才重对中，
     // 同一宽度下的重绘保留用户拖到的位置。必须等一拍：刚 replaceChildren 时
     // 父面板还没按新内容定宽，当场量到的 clientWidth 是旧的（钳成 0）。
-    if (width !== this.lastW) {
+    if (fresh && width !== this.lastW) {
       this.lastW = width
       requestAnimationFrame(() => {
         if (this.lastW !== width) return

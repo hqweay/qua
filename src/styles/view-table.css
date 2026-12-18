@@ -1558,15 +1558,25 @@ button.queryview-chip:hover {
 .vm-node-body[data-editing='1'] .inline-editor {
   width: 100%;
 }
-.vm-node[data-editing='1'] .vm-node-focus {
-  display: none;
-}
-/* 节点聚焦钮：贴右上角浮出的一枚小圆；hover/focus 才显形，不抢正文与标签的位置 */
-.vm-node-focus {
+/* 节点右上角动作组：新增子块＋聚焦；hover/focus 才显形，不抢正文与标签的位置 */
+.vm-node-actions {
   position: absolute;
   top: calc(-1 * var(--ui-gap-2));
   right: calc(-1 * var(--ui-gap-2));
   z-index: var(--ui-z-rail);
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
+}
+.vm-node:hover .vm-node-actions,
+.vm-node:focus-within .vm-node-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.vm-node-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1579,17 +1589,28 @@ button.queryview-chip:hover {
   color: var(--ui-text-secondary);
   box-shadow: var(--ui-shadow-low);
   cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
 }
-.vm-node:hover .vm-node-focus,
-.vm-node:focus-within .vm-node-focus {
-  opacity: 1;
-  pointer-events: auto;
-}
-.vm-node-focus:hover {
+.vm-node-actions button:hover,
+.vm-node-actions button:focus-visible {
   color: var(--ui-text);
+  border-color: var(--ui-accent);
+}
+/* 空导图的首个子块入口（抬头新行已退场；空态里必留动作） */
+.vm-empty-add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  margin-inline-start: var(--ui-gap-2);
+  padding: 2px var(--ui-gap-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  cursor: pointer;
+}
+.vm-empty-add:hover,
+.vm-empty-add:focus-visible {
   border-color: var(--ui-accent);
 }
 .vm-focus-exit {

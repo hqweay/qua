@@ -45459,11 +45459,13 @@ await check('T357a 导图节点：单击进单块完整编辑（不建子块）�
       const card = document.querySelector(`.vm-node[data-block-id="${id}"]`)
       const ed = card?.querySelector('.inline-editor')
       const left = card?.querySelector('.inline-editor .blk > .left')
+      const acts = card?.querySelector('.vm-node-actions')
       return {
         flag: card?.dataset.editing,
         mode: ed?.dataset?.inlineMode ?? '',
         leftShown: left ? getComputedStyle(left).display !== 'none' : false,
         rows: card?.querySelectorAll('.inline-editor .blk').length ?? 0,
+        actsShown: acts ? getComputedStyle(acts).display !== 'none' : false,
       }
     },
     target,
@@ -45471,6 +45473,7 @@ await check('T357a 导图节点：单击进单块完整编辑（不建子块）�
   assert(editing.flag === '1' && editing.mode === 'subtree', `单击应进完整编辑器：${JSON.stringify(editing)}`)
   assert(editing.leftShown, `完整编辑器要有块标（不是单格那种裸正文）：${JSON.stringify(editing)}`)
   assert(editing.rows === 1, `只画当前块：${JSON.stringify(editing)}`)
+  assert(editing.actsShown, `聚焦进编辑时节点动作钮不能一隐一显（会读成闪烁）：${JSON.stringify(editing)}`)
 
   // ② 打字进模型；Shift+Enter（建子块）被结构闸拒（不建出看不见的块）；Enter 收尾、投影回来
   const before = await page.evaluate((id) => {
@@ -45501,9 +45504,11 @@ await check('T357a 导图节点：单击进单块完整编辑（不建子块）�
     (id) => {
       const b = window.__qua.__editor.store.find(id)
       const card = document.querySelector(`.vm-node[data-block-id="${id}"]`)
+      const acts = card?.querySelector('.vm-node-actions')
       return {
         text: (b?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
         editing: card?.dataset.editing,
+        actsShown: acts ? getComputedStyle(acts).display !== 'none' : false,
         projected:
           !!card?.querySelector('.vm-node-body .block-rows .blk[data-block-id]') &&
           !card?.querySelector('.inline-editor'),
@@ -45513,6 +45518,7 @@ await check('T357a 导图节点：单击进单块完整编辑（不建子块）�
   )
   assert(after.text.includes('改'), `打字要进模型：${after.text}`)
   assert(after.editing === undefined && after.projected, `Enter 后回投影：${JSON.stringify(after)}`)
+  assert(after.actsShown, `失焦/收编辑后动作钮仍在（同一组不闪）：${JSON.stringify(after)}`)
 
   // ③ 有子块的根节点也只画这一块（子块归导图别的节点，不画进编辑器）
   await page.locator(`.vm-node[data-block-id="${setup.mapId}"]`).click()
@@ -45741,6 +45747,251 @@ await check('T357b 导图节点：视图身体／大纲子树／聚焦／标签�
 
   await ctx.close()
   return '节点：视图身体原样展示、显式大纲成树、聚焦重根、标签与卡片同源'
+})
+
+/**
+ * T357c：导图抬头不再「新建一行」——每个节点自己长「＋新增子块」，新子块当场进原地编辑；
+ * 空导图在身体里留首个子块入口；大纲父节点的子块进它自己的树行；视图父节点的子块归视图身体。
+ */
+await check('T357c 导图节点新增子块：抬头退场、节点＋、空态入口、视图/大纲父节点', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(async () => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const p = q.pages().find((x) => (x.title ?? '') === '每周复盘')
+    await q.invoke('core.page/open', { pageId: p.id })
+    await wait(250)
+    const owner = q.allBlocks().find((b) => (b.text ?? '').trim() === '候选功能')
+    await q.invoke('core.view/add', { owner: { kind: 'block', blockId: owner.id }, kind: 'mindmap' })
+    await wait(300)
+    const child = async (parentId, text) => {
+      await q.invoke('core.tree/insert-child', { parentId, text })
+      await wait(120)
+      return (q.__editor.store.find(parentId)?.children ?? []).find(
+        (c) => (c.content ?? []).some((r) => r.t === 'text' && r.v === text),
+      )?.id ?? ''
+    }
+    const parent = await child(owner.id, '加子块父')
+    const viewParent = await child(owner.id, '视图父')
+    await child(viewParent, '视图原子')
+    await q.invoke('core.view/add', { owner: { kind: 'block', blockId: viewParent }, kind: 'cards' })
+    const outlineParent = await child(owner.id, '大纲父')
+    await child(outlineParent, '大纲原子')
+    await q.invoke('core.view/set-active', { owner: { kind: 'block', blockId: outlineParent }, viewId: 'outline' })
+    const emptyParent = await child(owner.id, '空图节点')
+    await q.invoke('core.view/add', { owner: { kind: 'block', blockId: emptyParent }, kind: 'mindmap' })
+    await q.invoke('core.tree/insert-child', { parentId: owner.id, text: '' })
+    await wait(150)
+    const codeNode = (q.__editor.store.find(owner.id)?.children ?? []).at(-1)?.id ?? ''
+    await q.invoke('core.block/set-type', { blockId: codeNode, type: 'core/code', lang: 'plain' })
+    await q.invoke('core.props/set-value', {
+      blockId: codeNode,
+      propId: '_code',
+      value: 'line1\nline2\nline3\nline4\nline5',
+    })
+    await wait(150)
+    const afterCode = await child(owner.id, '后续节点')
+    return { owner: owner.id, parent, viewParent, outlineParent, emptyParent, codeNode, afterCode }
+  })
+  await page.waitForTimeout(650)
+  const scope = `.queryview[data-view-owner="b:${ids.owner}"]`
+  const nodeSel = (id) => `${scope} .vm-node[data-block-id="${id}"]`
+  const before = await page.evaluate(
+    ({ scope, ids }) => {
+      const root = document.querySelector(scope)
+      return {
+        newRowHidden: root?.querySelector('.queryview-newrow')?.hidden ?? null,
+        addOnRoot: !!root?.querySelector(`.vm-node[data-block-id="${ids.owner}"] .vm-node-add`),
+        addOnParent: !!root?.querySelector(`.vm-node[data-block-id="${ids.parent}"] .vm-node-add`),
+        emptyAdd: !!document.querySelector(`.queryview[data-view-owner="b:${ids.emptyParent}"] .vm-empty-add`),
+      }
+    },
+    { scope, ids },
+  )
+  assert(before.newRowHidden === true, `导图抬头「新建一行」要退场：${JSON.stringify(before)}`)
+  assert(before.addOnRoot && before.addOnParent, `根与节点都要有「＋新增子块」：${JSON.stringify(before)}`)
+  assert(before.emptyAdd, `空导图要留首个新增子块入口：${JSON.stringify(before)}`)
+
+  // ① 普通节点：点击节点＋ → 新子块当场成节点并进原地编辑 → 打字进模型
+  await page.hover(nodeSel(ids.parent))
+  await page.locator(`${nodeSel(ids.parent)} .vm-node-add`).click()
+  await page.waitForTimeout(280)
+  const added = await page.evaluate(
+    ({ scope, id }) => {
+      const root = document.querySelector(scope)
+      const editing = root?.querySelector('.vm-node[data-editing="1"]')
+      const kids = (window.__qua.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted)
+      return {
+        kids: kids.length,
+        newId: kids.at(-1)?.id ?? '',
+        editingId: editing?.dataset.blockId ?? '',
+        editor: !!editing?.querySelector('.inline-editor'),
+      }
+    },
+    { scope, id: ids.parent },
+  )
+  assert(
+    added.kids === 1 && added.newId !== '' && added.editingId === added.newId && added.editor,
+    `节点＋要新增子块并直接进入原地编辑：${JSON.stringify(added)}`,
+  )
+  await page.keyboard.type('新子块甲')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(260)
+  const typed = await page.evaluate(
+    ({ scope, id }) => {
+      const node = document.querySelector(`${scope} .vm-node[data-block-id="${id}"]`)
+      const b = window.__qua.__editor.store.find(id)
+      const last = (b?.children ?? []).filter((c) => !c.deleted).at(-1)
+      return {
+        text: (last?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+        editing: node?.dataset.editing ?? null,
+        editOpen: !!document.querySelector(`${scope} .inline-editor`),
+      }
+    },
+    { scope, id: ids.parent },
+  )
+  assert(
+    typed.text === '新子块甲' && !typed.editOpen && typed.editing === null,
+    `子块文字要落模型、Enter 收编辑：${JSON.stringify(typed)}`,
+  )
+
+  // ② 大纲父节点：新增的子块落进它的树行，并进同一台子树编辑器
+  await page.hover(nodeSel(ids.outlineParent))
+  await page.locator(`${nodeSel(ids.outlineParent)} .vm-node-add`).click()
+  await page.waitForTimeout(300)
+  const outlineAdd = await page.evaluate(
+    ({ scope, id }) => {
+      const card = document.querySelector(`${scope} .vm-node[data-block-id="${id}"]`)
+      const kids = (window.__qua.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted)
+      return {
+        kids: kids.length,
+        editing: card?.dataset.editing ?? null,
+        editOpen: !!card?.querySelector('.inline-editor'),
+        rows: card?.querySelectorAll('.inline-editor .blk').length ?? 0,
+      }
+    },
+    { scope, id: ids.outlineParent },
+  )
+  assert(
+    outlineAdd.kids === 2 && outlineAdd.editing === '1' && outlineAdd.editOpen && outlineAdd.rows === 3,
+    `大纲节点＋要插进子树并开子树编辑器（自己＋2 子）：${JSON.stringify(outlineAdd)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(220)
+
+  // ③ 视图父节点：子块归它的卡片身体（不另成导图节点），不抢进编辑器
+  const viewBefore = await page.evaluate(
+    ({ id }) => (window.__qua.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted).length,
+    { id: ids.viewParent },
+  )
+  await page.hover(nodeSel(ids.viewParent))
+  await page.locator(`${nodeSel(ids.viewParent)} .vm-node-add`).click()
+  await page.waitForTimeout(350)
+  const viewAdded = await page.evaluate(
+    ({ scope, id }) => {
+      const root = document.querySelector(scope)
+      const kids = (window.__qua.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted)
+      return {
+        kids: kids.length,
+        newIsNode: !!root?.querySelector(`.vm-node[data-block-id="${kids.at(-1)?.id}"]`),
+        editing: !!document.querySelector(`${scope} .inline-editor`),
+      }
+    },
+    { scope, id: ids.viewParent },
+  )
+  assert(
+    viewAdded.kids === viewBefore + 1 && !viewAdded.newIsNode && !viewAdded.editing,
+    `视图节点的＋要新增子块且归视图身体：${JSON.stringify(viewAdded)}`,
+  )
+
+  // ④ 空导图（自己的视图身体里）：空态按钮 → 首个子块成节点并进编辑
+  const emptyScope = `.queryview[data-view-owner="b:${ids.emptyParent}"]`
+  await page.locator(`${emptyScope} .vm-empty-add`).click()
+  await page.waitForTimeout(300)
+  const emptyAdded = await page.evaluate(
+    ({ scope, id }) => {
+      const root = document.querySelector(scope)
+      const editing = root?.querySelector('.vm-node[data-editing="1"]')
+      const kids = (window.__qua.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted)
+      return {
+        kids: kids.length,
+        editingId: editing?.dataset.blockId ?? '',
+        newId: kids[0]?.id ?? '',
+        editor: !!editing?.querySelector('.inline-editor'),
+        nodes: root?.querySelectorAll('.vm-node').length ?? 0,
+      }
+    },
+    { scope: emptyScope, id: ids.emptyParent },
+  )
+  assert(
+    emptyAdded.kids === 1 && emptyAdded.editingId === emptyAdded.newId && emptyAdded.editor && emptyAdded.nodes === 2,
+    `空导图的「新增子块」要长出根＋首个子节点并进编辑：${JSON.stringify(emptyAdded)}`,
+  )
+  await page.keyboard.type('第一块')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(260)
+  const emptyTyped = await page.evaluate(
+    ({ scope, id }) => {
+      const b = window.__qua.__editor.store.find(id)
+      const first = (b?.children ?? []).filter((c) => !c.deleted)[0]
+      return {
+        text: (first?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+        nodes: document.querySelector(scope)?.querySelectorAll('.vm-node').length ?? 0,
+      }
+    },
+    { scope: emptyScope, id: ids.emptyParent },
+  )
+  assert(
+    emptyTyped.text === '第一块' && emptyTyped.nodes === 2,
+    `空导图首个子块文字要落模型：${JSON.stringify(emptyTyped)}`,
+  )
+
+  // ⑤ 代码块进 CM6 编辑长高：邻节点跟着让位，不重叠（ResizeObserver 后变高度重排）
+  await page.locator(nodeSel(ids.codeNode)).click()
+  await page.waitForTimeout(280)
+  const codeEdit = await page.evaluate(
+    ({ scope, id }) => {
+      const card = document.querySelector(`${scope} .vm-node[data-block-id="${id}"]`)
+      return { inline: !!card?.querySelector('.inline-editor'), editing: card?.dataset.editing ?? null }
+    },
+    { scope, id: ids.codeNode },
+  )
+  assert(codeEdit.inline && codeEdit.editing === '1', `代码块节点要先能进单块编辑：${JSON.stringify(codeEdit)}`)
+  const beforeExpand = await page.evaluate(
+    ({ scope, ids }) => {
+      const c = document.querySelector(`${scope} .vm-node[data-block-id="${ids.codeNode}"]`)
+      const n = document.querySelector(`${scope} .vm-node[data-block-id="${ids.afterCode}"]`)
+      return { bottom: c?.getBoundingClientRect().bottom ?? 0, nextTop: n?.getBoundingClientRect().top ?? 0 }
+    },
+    { scope, ids },
+  )
+  await page.locator(`${nodeSel(ids.codeNode)} .inline-editor .blk-code-read`).click()
+  await page.waitForTimeout(480)
+  const expanded = await page.evaluate(
+    ({ scope, ids }) => {
+      const c = document.querySelector(`${scope} .vm-node[data-block-id="${ids.codeNode}"]`)
+      const n = document.querySelector(`${scope} .vm-node[data-block-id="${ids.afterCode}"]`)
+      return {
+        cm: !!c?.querySelector('.cm-editor'),
+        bottom: c?.getBoundingClientRect().bottom ?? 0,
+        nextTop: n?.getBoundingClientRect().top ?? 0,
+      }
+    },
+    { scope, ids },
+  )
+  assert(expanded.cm, `代码块点正文要进 CM6 写态：${JSON.stringify(expanded)}`)
+  assert(
+    expanded.nextTop >= expanded.bottom - 0.5,
+    `代码身体长高后邻节点要跟着让位、不重叠：${JSON.stringify({ beforeExpand, expanded })}`,
+  )
+  assert(
+    expanded.nextTop > beforeExpand.nextTop + 0.5,
+    `代码进写态变高后邻节点应下移：${JSON.stringify({ beforeExpand, expanded })}`,
+  )
+
+  await ctx.close()
+  return '抬头新建一行退场；节点＋新增子块并原地编辑；空态入口；大纲/视图父节点各归其身体；代码长高重排'
 })
 
 /**
