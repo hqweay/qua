@@ -935,6 +935,14 @@ export class ViewHost {
     this.els.optionsBtn.dataset.tip = t('ui.view.optionsTitle')
     this.els.optionsBtn.setAttribute('aria-label', t('ui.view.options'))
     this.els.optionsBtn.addEventListener('click', () => this.openLens())
+    renderIcon(this.els.wideBtn, 'lucide:maximize-2', 'maximize-2')
+    this.els.wideBtn.dataset.tip = t('ui.view.wideTitle')
+    this.els.wideBtn.setAttribute('aria-label', t('ui.view.wide'))
+    // 「宽屏打开」＝开拥有者块的新页签并进宽屏档，与 ⌘⇧ 点节点同一条落点
+    this.els.wideBtn.addEventListener('click', () => {
+      const owner = this.ownerBlock()
+      if (owner) this.deps.openBlock(owner.id, 'tabWide')
+    })
     this.els.newRow.textContent = t('ui.view.newRow')
     this.els.newRow.dataset.tip = t('ui.view.newRowTitle')
     this.els.newRow.addEventListener('click', () => this.deps.invoke('core.view/new-row', { owner: this.writeOwner }))

@@ -45299,12 +45299,19 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
     assert(drift <= 2, `根要落在视口中间（漂移 ${drift.toFixed(1)}px）`)
   }
 
-  // ④ 宽屏按钮：这类视图抬头都有一颗，点了走 ⌘⇧ 同款落点（这里只验入口在场）
+  // ④ 宽屏按钮：验的是**用户看得见**（尺寸＋图标＋读屏名），不是「元素在场」——
+  //    空 button 也能通过 `!hidden`，那正是它曾经不可见却断言绿的原因。
   const wide = await page.evaluate(() => {
     const b = document.querySelector('.queryview-wide')
-    return b !== null && !b.hidden
+    if (!b || b.hidden) return { ok: false, why: 'missing or hidden' }
+    const r = b.getBoundingClientRect()
+    const state = {
+      w: +r.width.toFixed(1), h: +r.height.toFixed(1),
+      svg: !!b.querySelector('svg'), label: b.getAttribute('aria-label') || '',
+    }
+    return { ...state, ok: state.w > 8 && state.h > 8 && state.svg && state.label.length > 0 }
   })
-  assert(wide, '视图抬头要有宽屏按钮')
+  assert(wide.ok, `视图抬头的宽屏按钮要真可见（尺寸/图标/读屏名）：${JSON.stringify(wide)}`)
 
   await ctx.close()
   return `${geom.nodes.length} 节点 / ${geom.edges.length} 边：端点贴边、文字零溢出、根居中、宽屏入口在场`
