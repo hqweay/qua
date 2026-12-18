@@ -2935,6 +2935,13 @@ export class ViewHost {
           editingId: () => this.cell.editingId,
           move: (blockId, parentId, index) =>
             this.deps.invoke('core.tree/move', { blockId, parentId: parentId ?? '', position: index }),
+          setDirection: (direction) => {
+            const v = this.view ?? view
+            if (!v) return
+            this.deps.invoke('core.view/set-mindmap-direction', {
+              owner: this.writeOwner, viewId: v.id, direction,
+            })
+          },
         })
         this.els.table.replaceChildren(this.mindmap.root)
       }

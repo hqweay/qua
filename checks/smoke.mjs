@@ -45343,6 +45343,16 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
     return views.find((v) => v.kind === 'mindmap')?.mindmap?.direction ?? ''
   }, setup.id)
   assert(back === '', `切回双侧应删键退回缺省（实际 ${back}）`)
+  // ④c 正文态：看全貌按钮可见、工具条藏；点看全貌 → 缩放 <100%（视口会话态，不落盘）
+  const inlineState = await page.evaluate(() => ({
+    va: (() => { const e = document.querySelector('.vm-viewall'); return !!e && getComputedStyle(e).display !== 'none' })(),
+    tools: (() => { const e = document.querySelector('.vm-tools'); return !!e && getComputedStyle(e).display !== 'none' })(),
+  }))
+  assert(inlineState.va && !inlineState.tools, `正文态应显示看全貌、隐藏工具条：${JSON.stringify(inlineState)}`)
+  await page.click('.vm-viewall')
+  await page.waitForTimeout(150)
+  const fitPct = await page.evaluate(() => document.querySelector('.vm-zoom-pct')?.textContent ?? '')
+  assert(fitPct !== '100%', `点看全貌应缩到 <100%（实际 ${fitPct}）`)
   // ⑤ 点击真的走 openBlock(tabWide) → 进入宽屏轴（钉住装配点，不只是画了颗按钮）
   await page.evaluate(() => { delete document.body.dataset.axis })
   await page.click('.blk-act[data-block-act="wide"]')
@@ -45356,6 +45366,24 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
     return b ? getComputedStyle(b).display === 'none' : true
   })
   assert(hiddenInWide, '宽屏态下行尾宽屏键应隐藏（退档归右上角那颗）')
+
+  // ⑦ 宽屏工具条：在场可见、看全貌让位；缩放按钮真改百分比；连线是直角折线
+  const wideTools = await page.evaluate(() => ({
+    tools: (() => { const e = document.querySelector('.vm-tools'); return !!e && getComputedStyle(e).display !== 'none' })(),
+    va: (() => { const e = document.querySelector('.vm-viewall'); return !!e && getComputedStyle(e).display !== 'none' })(),
+    h: document.querySelector('.vm')?.getBoundingClientRect().height ?? 0,
+  }))
+  assert(wideTools.tools && !wideTools.va, `宽屏态应显示工具条、隐藏看全貌：${JSON.stringify(wideTools)}`)
+  const pctBefore = await page.evaluate(() => document.querySelector('.vm-zoom-pct')?.textContent ?? '')
+  await page.click('.vm-tools .vm-tool[data-act="zoom-in"]')
+  await page.waitForTimeout(150)
+  const pctAfter = await page.evaluate(() => document.querySelector('.vm-zoom-pct')?.textContent ?? '')
+  assert(pctAfter !== pctBefore, `点放大应改变百分比（${pctBefore} → ${pctAfter}）`)
+  const edgeIsElbow = await page.evaluate(() => {
+    const d = document.querySelector('.vm-edge')?.getAttribute('d') ?? ''
+    return d.includes(' H ') && d.includes(' V ') && !d.includes(' C ')
+  })
+  assert(edgeIsElbow, '连线应是直角折线（H/V，不是贝塞尔 C）')
 
   await ctx.close()
   return `${geom.nodes.length} 节点 / ${geom.edges.length} 边：端点贴边、文字零溢出、根居中、宽屏入口在场`

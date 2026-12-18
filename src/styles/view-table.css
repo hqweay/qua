@@ -1428,22 +1428,36 @@ button.queryview-chip:hover {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2);
-  overflow: auto;
-  /* 画布是**一铺面**不是一段文：导图高了仍要能就地横着拖，不能把横向滚动条
-     留在几千像素高的画布底下。内容比这矮时自然高，不出现第二条滚动语境。 */
+  /* 正文态主任务是读正文：滚轮停在导图上不该被它劫持（滚动陷阱）⇒ 不产生滚动，
+     滚轮冒泡给正文。大树靠**拖拽空白平移**浏览（pan 改 scroll 偏移，会话态）。
+     宽屏态主任务是操作导图 ⇒ 那一档才 overflow:auto，见下面 data-axis 规则。 */
+  overflow: hidden;
   max-height: min(78vh, 720px);
-  /* 视图体嵌在页滚动里：滚到边界不把滚动传给外层 */
-  overscroll-behavior: contain;
+  cursor: grab;
 }
+.vm.vm-panning { cursor: grabbing; }
 .vm-note {
   margin: 0;
   color: var(--ui-warn);
   font-size: var(--ui-fs-xs);
 }
-.vm-canvas {
+/* 点阵网格：画布是一张纸，不是一段文；点用 token 色，随主题走 */
+.vm {
+  background-color: var(--ui-surface-sunken);
+  background-image: radial-gradient(var(--ui-border) 1px, transparent 1px);
+  background-size: 16px 16px;
+  background-position: -1px -1px;
+}
+/* 视口壳撑出滚动区（尺寸＝内容×scale），画布按同一 scale 变换：节点与 SVG 边同坐标系 */
+.vm-viewport {
   position: relative;
   flex: 0 0 auto;
   margin-inline: auto;
+}
+.vm-canvas {
+  position: relative;
+  flex: 0 0 auto;
+  transform-origin: 0 0;
 }
 .vm-edges {
   position: absolute;
@@ -1524,6 +1538,71 @@ button.queryview-chip:hover {
   border-color: var(--ui-accent);
   box-shadow: var(--ui-shadow-mid);
 }
+/* 不滚动外壳：工具条/看全貌钉在它上面，画布滚动时纹丝不动 */
+.vm-frame { position: relative; display: flex; flex-direction: column; min-width: 0; }
+/* 画布工具条：宽屏态常驻（左下），正文态藏——正文用角上的「看全貌」 */
+.vm-tools {
+  position: absolute;
+  left: var(--ui-gap-3);
+  bottom: var(--ui-gap-3);
+  z-index: var(--ui-z-chrome);
+  display: none;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  width: max-content;
+  padding: var(--ui-gap-1);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  box-shadow: var(--ui-shadow-mid);
+}
+.vm-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: var(--ui-row-h);
+  padding: 0 var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+}
+.vm-tool:hover { background: var(--ui-bg-hover); color: var(--ui-text); }
+.vm-zoom-pct {
+  min-width: 44px;
+  text-align: center;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+.vm-tool-sep { width: 1px; height: 16px; background: var(--ui-border); margin-inline: var(--ui-gap-1); }
+.vm-viewall {
+  position: absolute;
+  right: var(--ui-gap-3);
+  bottom: var(--ui-gap-3);
+  z-index: var(--ui-z-chrome);
+  display: block;
+  width: max-content;
+  padding: 2px var(--ui-gap-2);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.vm-viewall:hover { color: var(--ui-text); border-color: var(--ui-accent); }
+/* 宽屏：取消限高铺满，工具条显示，看全貌让位给工具条里的 fit */
+body[data-axis='wide'] .vm {
+  max-height: none;
+  height: min(72vh, 900px);
+  overflow: auto;
+  overscroll-behavior: contain; /* 滚导图，不漏给外层 */
+}
+body[data-axis='wide'] .vm-tools { display: flex; }
+body[data-axis='wide'] .vm-viewall { display: none; }
+/* 看全貌按钮在宽屏态也让位给工具条里的 fit；正文态固定右下角由 .vm-frame 承载 */
 
 /* ---------------------------------------------------------------- 提及栏的候选引用 */
 
