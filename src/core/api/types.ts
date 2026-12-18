@@ -81,5 +81,5 @@ export interface ApiErrorPayload {
   error: { code: string; message: string }
 }
 
-/** 两个 `core.api/*` 命令的回执：成功带结果，失败带稳定错误码。 */
+/** 机器接口命令的回执：成功带结果，失败带稳定错误码。 */
 export type ApiCommandReply<T> = ({ ok: true } & T) | ApiErrorPayload

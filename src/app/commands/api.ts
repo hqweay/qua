@@ -1,9 +1,10 @@
 /**
- * **机器接口两条命令的实现**（`core.api/insert-markdown`／`core.api/find-blocks`）。
+ * **机器接口命令的实现**（`core.api/insert-markdown`／`find-blocks`／`ensure-property`／`propose-run`）。
  *
  * 一条 resolver 两个模式贯穿始终：`create`（参数能完整构造才 ensure）与 `read`
  * （找不到就报空、绝不建）。插入只开**一笔**机器来源事务（不进本地撤销栈、不触发自动化）；
  * 查找把条件编译成既有 `QuerySpec` 走 `kb.query`——不养第二套求值器。
+ * `propose-run` 只做参数校验并交给装配层提案收口（建 pending＋界面确认，库零写入）。
  *
  * 形状校验在开 tx 之前先跑一遍（`propValueIssue` 纯校验）：坏值整单失败、零写入；
  * tx 内的复验只是保险，真抛错时整批回滚（事务的既有语义）。

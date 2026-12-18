@@ -1,7 +1,7 @@
 # 机器接口 API（本机 HTTP）
 
 供外部程序（浏览器扩展、脚本）读写本地库的 HTTP 接口面。桌面版运行时监听
-`http://127.0.0.1:31415`，只有**一个端点**、**三条命令**。
+`http://127.0.0.1:31415`，只有**一个端点**、**四条命令**。
 
 ## 接入三要素
 
@@ -54,7 +54,8 @@ NameRef  = { id: string } | { name: string }                            // 裸�
 - 写入模式：alias 不存在 → **新建页**；date 不存在 → **物化那天**；标签 name 不存在 → **新建标签块**；select 的 name 不存在 → **新建选项**。id 指向不存在的东西 → 整单报错、零写入。
 - 查找模式：**什么都不建**，解析不到 → 回执 `warnings` 列名、结果为空。
 
-**三条命令的共同纪律**：外部写入不进应用本地的撤销栈（用户按 ⌘Z 不会撤掉外部写入）；校验失败整单零写入。
+**前三条命令的共同纪律**：外部写入不进应用本地的撤销栈（用户按 ⌘Z 不会撤掉外部写入）；校验失败整单零写入。
+**第 4 条 `propose-run` 不直接写库**：只把提案交给应用界面，由用户确认后才在同一笔用户事务里执行（可一次撤销）；取消/关闭零变化。
 
 ## 命令 1：`core.api/ensure-property`（找或建属性定义）
 
@@ -145,6 +146,60 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 - 以 alias 新建的页自带空首行、插入内容在其后；以 date 插入只加子块，日记日期行本身不受影响。
 - `created` 清单让副作用可观测：标签被改名后按旧名插入会新建同名标签，能从这里看出来。
 
+## 命令 4：`core.api/propose-run`（提交自动化运行提案）
+
+把「用某条手动自动化处理这几块」交给应用，**只生成待确认提案**：不写库、不自动执行。
+确认/放弃只在应用界面里发生——外部调用方拿不到确认入口。
+
+| 参数 | 必填 | 说明 |
+|---|---|---|
+| `automationId` | ✓ | 自动化块 id（可先用 `core.api/find-blocks` 按文本/名字等找到） |
+| `targetIds` | ✓ | 显式目标块 id 数组；去重、保持调用方顺序；不接受查询圈目标 |
+
+返回（`ok:true`）：
+
+```json
+{
+  "runId": "0190…",
+  "automationId": "…",
+  "name": "整理规则",
+  "targetIds": ["id-b", "id-a"],
+  "stepCount": 2
+}
+```
+
+- 提案冻结每个目标当前命中的分支下标与步骤副本（深拷）；之后改规则定义不影响已审阅的这份提案。
+- 应用界面弹出确认框，列出「目标块 → 步骤」；用户点运行才执行：全部目标包进**一笔**用户事务（失败整批回滚，成功一次撤销）；取消/关闭/被新提案顶掉只丢 pending，库零变化。
+- 确认前复核：规则不存在/坏定义/停用/无手动触发、目标缺失、无分支命中、AI 分支、空步骤、需光标步骤、自指——任何一项都整份拒，库零变化。
+- 确认前规则被改：分支下标或目标对不上 → 整份拒并提示重新发起；规则步骤被改但命中分支与目标未变 → 执行的仍是用户审阅过的冻结副本。
+- pending 只住**当前运行窗口的内存**（引用块 id，不进设备态/库态、不跨设备）；刷新或关窗即丢，需要时重新提交提案即可。
+- 确认/放弃后 `runId` 失效；重复确认不会重复执行。HTTP 层同 `clientId + idempotencyKey` 仍按信封重放首次成功回执，不会生成第二个 pending。
+
+```js
+// 外部脚本提案（确认在应用界面里由用户完成）
+const found = await quaInvoke('core.api/find-blocks', { textContains: '整理规则', limit: 5 })
+const automationId = found.matches.find((m) => m.text.includes('整理规则'))?.blockId
+if (!automationId) throw new Error('rule not found')
+const proposal = await quaInvoke('core.api/propose-run', { automationId, targetIds: ['…', '…'] })
+console.log(proposal.runId, proposal.stepCount) // 库尚未改变；用户确认后才写入
+```
+
+拒绝时回稳定 `code`：
+
+| code | HTTP | 含义 |
+|---|---|---|
+| `bad-args` | 400 | `automationId` 缺失/空串；`targetIds` 不是数组或含非字符串/空串 |
+| `unknown-automation` | 404 | `automationId` 不存在、已删除或不是自动化块 |
+| `broken` | 409 | 自动化定义读不出合法形状 |
+| `disabled` | 409 | 规则已停用 |
+| `noManual` | 409 | 规则没有手动触发（事件-only 规则不能经本命令提案） |
+| `selfTarget` | 409 | 目标里包含规则自己 |
+| `noTarget` | 409 | 目标为空，或任一目标不存在/已删除（整份拒） |
+| `whenFailed` | 409 | 某目标当前没有任何分支命中 |
+| `aiNeedsReview` | 409 | 命中分支是 AI 配方分支（无固定步骤，走应用内 AI 配方审阅） |
+| `noSteps` | 409 | 命中分支没有步骤 |
+| `needsCaret` | 409 | 命中分支含需要光标的文本动作（外部提案没有光标） |
+
 ## 错误码 → HTTP 状态
 
 | HTTP | code | 含义 |
@@ -152,9 +207,10 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 | 400 | `bad-args` / `invalid-value` / `ambiguous` / `bad-envelope` / `bad-json` | 参数缺失或形状错 / 值不合 kind 或超基数 / 同名定义多个 / 信封坏 / JSON 解析失败 |
 | 401 | `unauthorized` | token 缺失或错误（多半被轮换了，提示用户重抄） |
 | 403 | `forbidden` / `forbidden-host` | 命令不在 `core.api/` / Host 头不是本机名 |
-| 404 | `not-found` | id 不存在、别名/标签/定义/选项不存在、路径不对（看 message 区分） |
+| 404 | `not-found` / `unknown-automation` | id 不存在、别名/标签/定义/选项不存在、路径不对 / 自动化不存在或不是自动化块 |
 | 405 | `method-not-allowed` | 非 POST |
 | 409 | `idempotency_conflict` / `kind-conflict` / `format-conflict` / `cardinality-conflict` / `not-loaded` / `alias-unchecked` | 幂等键参数不一致 / 同名定义异形 / 目标块未装载（重开应用窗口重试） |
+| 409 | `broken` / `disabled` / `noManual` / `selfTarget` / `noTarget` / `whenFailed` / `aiNeedsReview` / `noSteps` / `needsCaret` | `propose-run` 业务拒因：规则/目标当前不能这样跑（整份拒，库零变化；见命令 4） |
 | 413 | `payload-too-large` | 请求体 > 2 MiB |
 | 500 | `prepare-failed` / `invoke-failed` | 装载失败 / 执行失败（看 message） |
 | 503 | `renderer-unavailable` | 无渲染层可达 |
@@ -213,3 +269,4 @@ await quaInvoke('core.api/ensure-property', {
 - 无列举定义命令：发现 schema 靠 `ensure-property` 的 `created`/冲突回执，或 `find-blocks` 的 `warnings`。
 - 定义面只到“找或建”：改定义、删定义、把全局定义单独声明给某标签，仍在应用界面完成（扩展不要静默改 schema）。
 - 图片不抓取；附件类属性值请勿传。本地回环单机口径：token 即全部凭据，无多用户、无 scope 分级。
+- `propose-run` 的待确认提案只住**当前运行窗口的内存**：刷新或关窗即丢，不做持久化／跨设备运行账本；确认/放弃只能由应用界面里的用户完成，HTTP 没有确认入口。

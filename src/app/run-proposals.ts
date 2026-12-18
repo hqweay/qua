@@ -1,8 +1,8 @@
 /**
- * **外部运行提案的待确认会话**：机器接口只提交意图，不写库；这里把纯判据
+ * **外部运行提案的待确认队列**：机器接口只提交意图，不写库；这里把纯判据
  * `planRunProposal` 的快照挂成一条 pending，并交给界面审阅。确认/放弃都回到用户手里。
  *
- * pending 只住本会话内存（引用块 id，不进跨库设备态）；确认前刷新/关窗即丢，库零变化。
+ * pending 只住当前运行窗口的内存（引用块 id，不进跨库设备态）；确认前刷新/关窗即丢，库零变化。
  */
 import type { ApiCommandReply, ApiProposeRunResult } from '../core/api/types.ts'
 import type { KbClient } from '../core/kb/types.ts'

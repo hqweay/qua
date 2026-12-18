@@ -4849,7 +4849,7 @@ const describeRunProposal = (proposal: RunProposal): string => {
   return t('ui.automation.proposal.body', { targets: items.join('; ') })
 }
 
-/** 提案只住本会话：确认后进用户事务与撤销栈；取消/被新审阅顶掉即丢弃（库零变化）。 */
+/** 提案只住当前运行窗口的内存：确认后进用户事务与撤销栈；取消/被新审阅顶掉即丢弃（库零变化）。 */
 const runProposalInbox = createRunProposalInbox({
   kb,
   today: () => todayISO(),

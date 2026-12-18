@@ -148,6 +148,31 @@ test('正常往返 200；无渲染层 503；错误码映射 not-found 404 / 冲�
       body: JSON.stringify({ command: 'core.api/ensure-property', args: { __err: 'kind-conflict' } }),
     })
     assert.equal(kindConflict.status, 409)
+
+    const proposalGone = await call(port, {
+      headers: AUTH,
+      body: JSON.stringify({ command: 'core.api/propose-run', args: { __err: 'unknown-automation' } }),
+    })
+    assert.equal(proposalGone.status, 404)
+
+    for (const code of [
+      'broken',
+      'disabled',
+      'noManual',
+      'selfTarget',
+      'noTarget',
+      'whenFailed',
+      'aiNeedsReview',
+      'noSteps',
+      'needsCaret',
+    ]) {
+      const refused = await call(port, {
+        headers: AUTH,
+        body: JSON.stringify({ command: 'core.api/propose-run', args: { __err: code } }),
+      })
+      assert.equal(refused.status, 409, `${code} 应折算 409`)
+      assert.equal(refused.body.error?.code, code)
+    }
   })
 })
 
