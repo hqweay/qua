@@ -46081,8 +46081,25 @@ await check('T357d 导图大纲节点：折叠三角只跟自己那一行 hover�
     before === 0 && after === 0 && kids === 2,
     `回车新建块时父行三角不应重新显形/闪烁：${JSON.stringify({ before, after, kids })}`,
   )
+  // 指针悬停父行（三角显形）、光标在下方的空子行里再回车：卡片长高，顶不跟着侧居中上移，父行 hover 不丢
+  await page.locator(`${card} .blk[data-block-id="${ids.A}"] .tx`).hover()
+  await page.waitForTimeout(220)
+  const hoverBefore = await foldOpacity(ids.A)
+  const topBefore = await page.evaluate((sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? -1, card)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(450)
+  const hoverAfter = await foldOpacity(ids.A)
+  const topAfter = await page.evaluate((sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? -1, card)
+  const kids3 = await page.evaluate(
+    (id) => (window.__qua.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted).length,
+    ids.A,
+  )
+  assert(
+    hoverBefore > 0.5 && hoverAfter > 0.5 && kids3 === 3 && Math.abs(topAfter - topBefore) <= 1,
+    `悬停父行时回车新建块，卡片长高不应把行挪离指针/闪退折叠三角：${JSON.stringify({ hoverBefore, hoverAfter, topBefore, topAfter, kids3 })}`,
+  )
   await ctx.close()
-  return '父行折叠三角只跟自己的 hover；子树编辑器回车新建块不再让父行三角闪一下'
+  return '父行折叠三角只跟自己的 hover；高度变化不重对中，指针下的父行 hover 不丢、三角不闪'
 })
 
 /**

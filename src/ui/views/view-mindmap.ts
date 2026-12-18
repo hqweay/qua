@@ -140,6 +140,9 @@ interface MindmapLayout {
   leftSide: Set<Node>
   svg: SVGSVGElement
   edges: Map<Node, SVGPathElement>
+  /** 两侧对中根的纵向偏移。高度变化（编辑长高/身体展开）沿用旧偏移，节点顶不随对中上移，指针下的行不换 hover */
+  rightShift: number
+  leftShift: number
 }
 
 function widthOf(mode: NodeMode): number {
@@ -989,7 +992,7 @@ export class ViewMindmap {
       edges.set(n, path)
     }
     canvas.insertBefore(svg, canvas.firstChild)
-    this.layout = { nodes: order, rootNode, rightSide, leftSide, svg, edges }
+    this.layout = { nodes: order, rootNode, rightSide, leftSide, svg, edges, rightShift: 0, leftShift: 0 }
     this.nodeObs?.disconnect()
     if (this.nodeObs) for (const card of this.cards.values()) this.nodeObs.observe(card)
     this.applyLayout(true)
@@ -1019,9 +1022,9 @@ export class ViewMindmap {
     }
     rootNode.x = 0
     rootNode.y = 0
-    const layoutSide = (side: Set<Node>, dir: 1 | -1): void => {
+    const layoutSide = (side: Set<Node>, dir: 1 | -1, prevShift: number): number => {
       const nodes = order.filter((n) => n.side !== undefined && side.has(n.side))
-      if (!nodes.length) return
+      if (!nodes.length) return prevShift
       // 列宽＝该列最宽的节点；右侧按列左缘对齐，左侧按列右缘对齐（朝父的那条边贴齐）
       const colW: number[] = []
       for (const n of nodes) colW[n.depth] = Math.max(colW[n.depth] ?? 0, n.w)
@@ -1067,11 +1070,12 @@ export class ViewMindmap {
         min = Math.min(min, n.y - n.h / 2)
         max = Math.max(max, n.y + n.h / 2)
       }
-      const shift = -(min + max) / 2
+      const shift = fresh ? -(min + max) / 2 : prevShift
       for (const n of nodes) n.y += shift
+      return shift
     }
-    layoutSide(rightSide, 1)
-    layoutSide(leftSide, -1)
+    layout.rightShift = layoutSide(rightSide, 1, layout.rightShift)
+    layout.leftShift = layoutSide(leftSide, -1, layout.leftShift)
 
     // 画布尺寸＝全部节点的包围盒 ＋ 内边距；两边的负坐标统一平移进正区间
     let minX = Infinity
