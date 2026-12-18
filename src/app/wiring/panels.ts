@@ -47,6 +47,7 @@ import {
   hasLiveChildren,
   activeView,
   readViewSet,
+  viewChoiceOf,
   journalDate,
   mountHostOf,
   viewOwnerKey,
@@ -1248,7 +1249,7 @@ export function setupPanels(deps: PanelsDeps) {
             })
         return {
           views: set.views,
-          activeId: active?.id ?? '',
+          activeId: viewChoiceOf(d),
           sourceKey: `${cur.id}:${isQueryBlock(cur) ? 'query' : 'children'}`,
           configKey,
         }

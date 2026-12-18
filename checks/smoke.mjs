@@ -5739,7 +5739,7 @@ await check('T195 查询在正文内联渲染：不打开就在原位出结果�
   assert(added.roots.length === 1 && added.roots[0] === pageRow, `新建视图不换屏（页还是这一屏）：${JSON.stringify(added.roots)}`)
   assert(added.caret === pageRow, `新建视图不动光标：${JSON.stringify(added.caret)}`)
   assert(added.active === '表格' && added.table, `内联体当场换成表格：${JSON.stringify(added)}`)
-  await switchView(page, `.blk[data-block-id="${qid}"]`, '大纲')
+  await switchView(page, `.blk[data-block-id="${qid}"]`, '默认（无视图）')
   const backToOutline = await switchState()
   assert(backToOutline.roots[0] === pageRow, `切回大纲也不换屏：${JSON.stringify(backToOutline.roots)}`)
   assert(backToOutline.caret === pageRow, `切回大纲不动光标：${JSON.stringify(backToOutline.caret)}`)
@@ -5859,7 +5859,7 @@ await check('T216 挂载栏本地查询：缺省大纲仍有抬头/条件 chip�
   const table = await mountState()
   assert(table.current === '表格' && !table.table && table.tableHidden === true && table.headVisible, `切到表格：0 条不画骨架但抬头仍在：${JSON.stringify(table)}`)
 
-  await switchView(page, '#editor .mount', '大纲')
+  await switchView(page, '#editor .mount', '默认（无视图）')
   const back = await mountState()
   assert(!back.table && back.headVisible && back.current === '大纲', `从表格能切回大纲、抬头不丢：${JSON.stringify(back)}`)
   assert(back.chip !== '', `大纲也要有条件 chip（可点开改条件）：${JSON.stringify(back)}`)
@@ -21147,7 +21147,7 @@ await check('T151 平表：行＝直接子块、正文只画根行、切回大�
   assert(k2.all === k1.all, `删除是**软删**（块还在树上，可恢复）：${JSON.stringify(k2)}`)
 
   // 切回大纲：摘掉视图宿主、正文恢复子树，撤销栈原样（并且多出「切回大纲」这一步）
-  await switchView(page, '.queryview', '大纲')
+  await switchView(page, '.queryview', '默认（无视图）')
   const outline = await viewState(page)
   assert(!outline.visible, '切回大纲后视图宿主应摘掉（不是藏一台还在订阅的）')
   assert(outline.rootBlks > 1, `切回大纲正文要重新装子树：${outline.rootBlks}`)
@@ -21687,7 +21687,10 @@ await check('T157 入口：块菜单「视图…」→ 新建表格 ⇒ _activeV
   await page.locator(`.layer-item[data-index="${at}"]`).click()
   await page.waitForTimeout(220)
   const second = await layerRows(page)
-  assert(second.some((r) => r.label === '大纲'), `子菜单里有「大纲」：${JSON.stringify(second.map((r) => r.label))}`)
+  assert(
+    second.some((r) => r.label === '默认（无视图）') && second.some((r) => r.label === '大纲（子树）'),
+    `子菜单里要把「默认（无视图）」与「大纲（子树）」分成两项：${JSON.stringify(second.map((r) => r.label))}`,
+  )
   assert(second.some((r) => r.label === '新建表格'), `子菜单里有「新建表格」：${JSON.stringify(second.map((r) => r.label))}`)
   /**
    * 卡片只有**一个**入口：默认画廊，选分组才变看板。
@@ -21732,6 +21735,29 @@ await check('T157 入口：块菜单「视图…」→ 新建表格 ⇒ _activeV
   assert(after.rows > 0, '建完当场就是表格（不用再点一次）')
   assert(after.displayProps === null, '建视图不 seed 显示白名单（缺省＝计算列，写过才固定）')
   assert(after.headCols[0] === 'title' && after.headCols.length > 1, `表头仍是标题列打头、带计算列：${JSON.stringify(after.headCols)}`)
+
+  // 两项分开：默认（无视图）删掉 `_activeView`；大纲（子树）写显式指针（导图节点靠它成树）
+  const openViewSubmenu = async () => {
+    await page.evaluate((pid) => {
+      window.__qua.focusBlock(pid, 0)
+      window.__qua.openBlockMenu(pid)
+    }, id)
+    await page.waitForTimeout(220)
+    const top = await layerRows(page)
+    const atView = top.findIndex((r) => r.label.includes('视图'))
+    await page.locator(`.layer-item[data-index="${atView}"]`).click()
+    await page.waitForTimeout(220)
+  }
+  await openViewSubmenu()
+  await page.locator('.layer-item[data-id="view//default"]').click()
+  await page.waitForTimeout(350)
+  const cleared = await page.evaluate((pid) => window.__qua.__editor.store.find(pid)?.props?._activeView, id)
+  assert(cleared === undefined, `选默认（无视图）要删掉 _activeView：${cleared}`)
+  await openViewSubmenu()
+  await page.locator('.layer-item[data-id="view//outline"]').click()
+  await page.waitForTimeout(350)
+  const explicit = await page.evaluate((pid) => window.__qua.__editor.store.find(pid)?.props?._activeView, id)
+  assert(explicit === 'outline', `选大纲（子树）要写显式指针：${explicit}`)
 
   // 叶子块（没有子块、不是查询块）不给这一项：点了没有结果的入口比没有更糟
   const leaf = await page.evaluate(() => {
@@ -45625,6 +45651,30 @@ await check('T357b 导图节点：视图身体／大纲子树／聚焦／标签�
   assert(outline.hasChild && outline.rowIds.length === 2, `大纲节点要把自己＋子块画成树行：${JSON.stringify(outline)}`)
   assert(!outline.childNode, `大纲节点的子块不另拆成导图节点：${JSON.stringify(outline)}`)
 
+  // ②b 选回「默认（无视图）」：_activeView 被删，节点恢复普通分支节点
+  await page.evaluate(
+    ({ id }) =>
+      window.__qua.invoke('core.view/set-active', { owner: { kind: 'block', blockId: id }, viewId: '' }),
+    { id: ids.outlineNode },
+  )
+  await page.waitForTimeout(450)
+  const defaulted = await page.evaluate(
+    ({ id, child, scope }) => {
+      const root = document.querySelector(scope)
+      const n = root?.querySelector(`.vm-node[data-block-id="${id}"]`)
+      return {
+        stored: window.__qua.__editor.store.find(id)?.props?._activeView,
+        mode: n?.dataset.mode ?? '',
+        rows: n?.querySelectorAll('.vm-node-body > .block-rows > .blk').length ?? 0,
+        childNode: !!root?.querySelector(`.vm-node[data-block-id="${child}"]`),
+      }
+    },
+    { id: ids.outlineNode, child: ids.outlineChild, scope },
+  )
+  assert(defaulted.stored === undefined, `默认（无视图）要删掉 _activeView：${JSON.stringify(defaulted)}`)
+  assert(defaulted.mode === 'nodes' && defaulted.rows === 1, `清掉指针后节点恢复单行分支：${JSON.stringify(defaulted)}`)
+  assert(defaulted.childNode, `清掉指针后子块要重新作为导图节点出现：${JSON.stringify(defaulted)}`)
+
   // ③ 块标签在节点里可见（与卡片读态同一份行渲染）
   const tagged = await page.evaluate(
     ({ id, scope }) => {
@@ -49920,7 +49970,7 @@ await check('T421 查询面板统一选择：抬头三态 + 行首/卡角 checkb
 
   await page.locator(`${qsel} .qv-view-btn`).click()
   await page.waitForTimeout(250)
-  await page.locator('.layer .layer-item[data-id="view//outline"]').click()
+  await page.locator('.layer .layer-item[data-id="view//default"]').click()
   await page.waitForTimeout(450)
   const outline = await page.evaluate((qsel) => {
     const q = document.querySelector(qsel)
@@ -50431,7 +50481,10 @@ await check(
       }
     })
     assert(view.propsHidden && !view.viewHidden && view.vopt, `切到视图页：属性隐藏、视图可见、轴面板已挂：${JSON.stringify(view)}`)
-    assert(view.opts.includes('') && view.opts.includes(tableId) && view.opts.includes(cardsId), `当前视图下拉应列 默认/表格/卡片：${JSON.stringify(view.opts)}`)
+    assert(
+      view.opts.includes('') && view.opts.includes('outline') && view.opts.includes(tableId) && view.opts.includes(cardsId),
+      `当前视图下拉应列 默认（无视图）/大纲（子树）/表格/卡片：${JSON.stringify(view.opts)}`,
+    )
     assert(view.active === tableId, `默认配置的当前视图应是表格：${JSON.stringify(view.active)}`)
     await page.keyboard.press('Escape')
     await page.waitForTimeout(100)
@@ -50456,6 +50509,33 @@ await check(
       return { active: b?.props?._activeView ?? '', vopt: Boolean(document.querySelector('.viewtab .vopt')) }
     }, qid)
     assert(switched.active === cardsId && switched.vopt, `下拉切视图应写 owner 并换轴面板：${JSON.stringify(switched)}`)
+
+    // 显式大纲（子树）与默认（无视图）在当前态里分开：一个写 'outline'，一个删掉 _activeView
+    await page.locator('.viewtab-select').click()
+    await page.waitForTimeout(150)
+    await page.locator('.layer-item[data-id="outline"]').click()
+    await page.waitForTimeout(600)
+    const pickedOutline = await page.evaluate((id) => ({
+      stored: window.__qua.allBlocks().find((x) => x.id === id)?.props?._activeView ?? '',
+      label: document.querySelector('.viewtab-select')?.textContent ?? '',
+      vopt: Boolean(document.querySelector('.viewtab .vopt')),
+    }), qid)
+    assert(
+      pickedOutline.stored === 'outline' && pickedOutline.label.includes('大纲（子树）') && pickedOutline.vopt,
+      `视图页应能选显式大纲并显示其当前态：${JSON.stringify(pickedOutline)}`,
+    )
+    await page.locator('.viewtab-select').click()
+    await page.waitForTimeout(150)
+    await page.locator('.layer-item[data-id=""]').click()
+    await page.waitForTimeout(600)
+    const pickedDefault = await page.evaluate((id) => ({
+      stored: window.__qua.allBlocks().find((x) => x.id === id)?.props?._activeView,
+      label: document.querySelector('.viewtab-select')?.textContent ?? '',
+    }), qid)
+    assert(
+      pickedDefault.stored === undefined && pickedDefault.label.includes('默认（无视图）'),
+      `视图页应能清回默认并显示其当前态：${JSON.stringify(pickedDefault)}`,
+    )
 
     await page.locator('.drawer-tab[data-tab="props"]').click()
     await page.waitForTimeout(250)

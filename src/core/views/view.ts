@@ -676,6 +676,21 @@ export function outlineChosen(b: Block | undefined): boolean {
   return b?.props?.[ACTIVE_VIEW_PROP] === OUTLINE_VIEW
 }
 
+/**
+ * 当前视图的**用户选择**（当前态判定的唯一读口）：
+ *   · `''` ＝ 没有激活视图（默认／跟随）；
+ *   · `'outline'` ＝ 显式按大纲展示（导图节点成树）；
+ *   · 其它 ＝ 解析到的命名视图 id（失效指针按默认）。
+ *
+ * 与 `activeView`／`readViewSet().active` 分开：它们回答「有没有一张落地视图要渲染」，
+ * 两者都只能是 `null`／大纲；而菜单与视图页还要把「默认」和「显式大纲」分成两个可选当前态。
+ */
+export function viewChoiceOf(set: ViewSet | null | undefined): string {
+  if (!set) return ''
+  if (set.activeView === OUTLINE_VIEW) return OUTLINE_VIEW
+  return readViewSet(set).active?.id ?? ''
+}
+
 /** 激活视图的 id（没有 = 空串；命令面用它做参数与判等） */
 export function activeViewId(b: Block | undefined): string {
   return activeView(b)?.id ?? ''

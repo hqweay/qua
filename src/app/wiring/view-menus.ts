@@ -49,6 +49,7 @@ import {
   quickFilterAtomIsUnder,
   readEmbed,
   readViewSet,
+  viewChoiceOf,
   resolveRows,
   sourceOfOwner,
   storedKindsFor,
@@ -305,13 +306,19 @@ function viewMenuModel(
   const host = owner.kind === 'block' ? blocks.find(owner.blockId) : undefined
   const source = sourceOfOwner(owner, data, host)
   const active = readViewSet(data).active
-  const defaultLabel = t('ui.view.outline')
+  const choice = viewChoiceOf(data)
   const rows: Row[] = [
     {
-      id: 'view//outline',
-      label: defaultLabel,
+      id: 'view//default',
+      label: t('ui.view.defaultView'),
       icon: 'lucide:list',
-      ...(active ? {} : { keyHint: t('ui.view.current') }),
+      ...(choice === '' ? { keyHint: t('ui.view.current') } : {}),
+    },
+    {
+      id: 'view//outline',
+      label: t('ui.view.outlineTree'),
+      icon: 'lucide:list-tree',
+      ...(choice === OUTLINE_VIEW ? { keyHint: t('ui.view.current') } : {}),
     },
   ]
   for (const v of data.views) {
@@ -458,9 +465,9 @@ function viewMenuModel(
     rows,
     pick: (row) => {
       const id = String(row.id)
-      // 选「大纲」写显式指针（不是清空）：导图节点靠它把这一支改画成树；
-      // 其它面读 `activeView` 仍拿到 null（大纲），行为不变。
-      if (id === 'view//outline') void getRegistry().invoke('core.view/set-active', { owner, viewId: OUTLINE_VIEW }, 'menu')
+      // 两项分开：「默认」清掉 `_activeView`（导图节点恢复拆分支）；「大纲（子树）」写显式指针。
+      if (id === 'view//default') void getRegistry().invoke('core.view/set-active', { owner, viewId: '' }, 'menu')
+      else if (id === 'view//outline') void getRegistry().invoke('core.view/set-active', { owner, viewId: OUTLINE_VIEW }, 'menu')
       else if (id.startsWith('view//')) void getRegistry().invoke('core.view/set-active', { owner, viewId: id.slice('view//'.length) }, 'menu')
       else if (id.startsWith('view/sort/')) {
         const [, , col, dir] = id.split('/')

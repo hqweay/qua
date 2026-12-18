@@ -1468,6 +1468,8 @@ export const MSG = {
   'ui.mindmap.focusExitTip': '退出节点聚焦，回到整张导图',
   'ui.tabs.empty': '这一块还没有子块——每个直接子块就是一页',
   'ui.view.outline': '大纲',
+  'ui.view.defaultView': '默认（无视图）',
+  'ui.view.outlineTree': '大纲（子树）',
   'ui.view.label': '视图',
   'ui.view.switchHint': '切换视图',
   'ui.view.count': '{count} 项',

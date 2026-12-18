@@ -15,7 +15,7 @@ import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-
 
 export interface ViewTabData {
   views: readonly ViewConfig[]
-  /** `''` ＝ 默认大纲 */
+  /** `''` ＝ 默认（无视图）；`'outline'` ＝ 显式大纲（子树成树）；其余＝命名视图 id */
   activeId: string
   /** 源/块身份：源换了（query ↔ children）要换一份轴 */
   sourceKey: string
@@ -56,7 +56,7 @@ export class ViewTab {
     this.select = dirPickButton({
       className: 'ui-input viewtab-select',
       ariaLabel: t('ui.view.currentView'),
-      label: t('ui.view.outline'),
+      label: t('ui.view.defaultView'),
       chevron: true,
       onOpen: (btn) => {
         const data = this.deps.read()
@@ -64,12 +64,13 @@ export class ViewTab {
           trigger: btn,
           title: t('ui.view.currentView'),
           current: data.activeId,
+          // 「默认」与「大纲（子树）」是两项：前者清掉 `_activeView`，后者写显式指针
           options: [
-            { id: '', label: t('ui.view.outline') },
+            { id: '', label: t('ui.view.defaultView') },
+            { id: OUTLINE_VIEW, label: t('ui.view.outlineTree') },
             ...data.views.map((v) => ({ id: v.id, label: viewNameOf(v, (k) => t(`ui.view.kind.${k}`)) })),
           ],
-          // 选「大纲」＝显式按大纲展示（与视图菜单同一落点；导图节点靠它改画成树）
-          onPick: (id) => this.deps.switchTo(id === '' ? OUTLINE_VIEW : id),
+          onPick: (id) => this.deps.switchTo(id),
         })
       },
     })
@@ -100,11 +101,16 @@ export class ViewTab {
   sync(): void {
     const data = this.deps.read()
     const names = data.views
-    const activeId = names.some((v) => v.id === data.activeId) ? data.activeId : ''
+    const activeId =
+      data.activeId === OUTLINE_VIEW || names.some((v) => v.id === data.activeId) ? data.activeId : ''
     const active = names.find((v) => v.id === activeId)
     setDirPickLabel(
       this.select,
-      active ? viewNameOf(active, (k) => t(`ui.view.kind.${k}`)) : t('ui.view.outline'),
+      active
+        ? viewNameOf(active, (k) => t(`ui.view.kind.${k}`))
+        : activeId === OUTLINE_VIEW
+          ? t('ui.view.outlineTree')
+          : t('ui.view.defaultView'),
     )
 
     const activeKey = `${data.sourceKey}|${activeId}`

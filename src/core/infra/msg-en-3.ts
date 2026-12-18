@@ -96,6 +96,8 @@ export const EN3 = {
   'ui.mindmap.focusExitTip': 'Exit node focus and return to the full map',
   'ui.tabs.empty': 'This block has no child blocks yet - each direct child is a tab',
   'ui.view.outline': 'Outline',
+  'ui.view.defaultView': 'Default (no view)',
+  'ui.view.outlineTree': 'Outline (subtree)',
   'ui.view.label': 'View',
   'ui.view.switchHint': 'Switch view',
   'ui.view.count': '{count} items',
