@@ -14,8 +14,9 @@
 
 ## 怎么报
 
-**不要开公开 issue。** 走仓库的 **Security 标签页 → Report a vulnerability**
-（私有安全公告，只有维护者看得到）。
+**安全漏洞不要开公开 issue。** 走仓库的 **Security 标签页 → Report a vulnerability**
+（私有安全公告，只有维护者看得到）。普通 bug、使用问题与数据异常（不涉及安全漏洞）直接开公开
+[Issue](https://github.com/hqweay/qua/issues)。
 
 写清这几样就够了：
 
