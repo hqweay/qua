@@ -19,7 +19,7 @@ import { todayISO } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { monthCells, shiftMonth } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { KeyedNodes, syncChildren } from './reconcile.ts'
+import { KeyedNodes, syncChildren } from '../../view/reconcile.ts'
 
 export interface MonthGridOpts {
   /** 初始显示的月份（`YYYY-MM-DD` 或 `YYYY-MM`）；缺省＝本月。跳转类入口从当前锚月开窗，不从今天开 */

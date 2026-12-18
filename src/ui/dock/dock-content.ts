@@ -20,7 +20,7 @@ import { entriesOf } from '../../core/sync/conflicts.ts'
 import { createIcon } from '../../view/icons.ts'
 import type { DockCard } from './dock.ts'
 import { cardList, cardNote, emptyCardList } from '../chrome/card-parts.ts'
-import { KeyedNodes, syncChildren } from '../chrome/reconcile.ts'
+import { KeyedNodes, syncChildren } from '../../view/reconcile.ts'
 
 /** 清空的口径：全部条目，或只有「空块」（判据在 core，`isBlankTrashEntry`） */
 export type TrashScope = 'all' | 'blank'

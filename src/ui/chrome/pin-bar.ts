@@ -13,7 +13,7 @@ import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { bindDropTarget, setDragPin } from '../../view/dnd.ts'
 import { resolvePinDropSpot, type PinAlign, type PinDropSpot, type PinSpotItem } from './pin-bar-geometry.ts'
-import { syncChildren } from './reconcile.ts'
+import { syncChildren } from '../../view/reconcile.ts'
 
 export type { PinAlign, PinDropSpot }
 

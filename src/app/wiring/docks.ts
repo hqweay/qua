@@ -70,7 +70,7 @@ import {
   type DockTile,
 } from '../../ui/dock/dock.ts'
 import { TrashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
-import { syncChildren } from '../../ui/chrome/reconcile.ts'
+import { syncChildren } from '../../view/reconcile.ts'
 import { LibraryCard } from '../../ui/cards/library-card.ts'
 import { SearchCard } from '../../ui/cards/search-card.ts'
 import { CalendarCard } from '../../ui/cards/calendar-card.ts'

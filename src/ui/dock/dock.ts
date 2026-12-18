@@ -18,7 +18,7 @@
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { cardNote } from '../chrome/card-parts.ts'
-import { syncChildren } from '../chrome/reconcile.ts'
+import { syncChildren } from '../../view/reconcile.ts'
 
 /** 一块卡：标题条 + 内容；`hidden` 只表示「没有内容」，不表示「用户收起了」 */
 export interface DockCard {
@@ -584,7 +584,7 @@ export function renderDockStack(
   emptyText: string,
   soloId: string | null,
 ): void {
-  // 原位不动、变序才搬、场外退场——对账原语的本职（见 `chrome/reconcile.ts`）；
+  // 原位不动、变序才搬、场外退场——对账原语的本职（见 `view/reconcile.ts`）；
   // 搬正在编辑的 contenteditable 会丢焦点，逐位比对保证没变的卡一个都不摘
   syncChildren(stack, entries.map((e) => e.el))
 

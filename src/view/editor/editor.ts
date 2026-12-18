@@ -1216,7 +1216,7 @@ export class BlockEditor {
                * 焦点交给 body 再请回来、hover 断一帧，折叠三角和卡片动作都重播淡入。
                * 不能增量时才退回结构重载。
                */
-              if (this.islandSource(source) && this.render.rebuildAddedRows(true)) return
+              if (this.islandSource(source) && this.render.reconcileRows()) return
               this.reloadFromStore(true, ids, true)
               return
             }
@@ -1756,7 +1756,7 @@ export class BlockEditor {
    * **本编辑器自己的 `.blk` 行**（外来岛里的只读行不算）：容器扫描的唯一口径。
    *
    * 卡片/视图体这类外来岛里的行也带 `data-block-id`；任何一处漏了岛判据的容器级扫描
-   * 都会把别人的行当成自己的（实测：`collapseToRoot` 把卡里的图/行摘走）。
+   * 都会把别人的行当成自己的（实测：容器级扫 `.blk` 曾把卡里的图/行摘走）。
    */
   ownRowEls(): HTMLElement[] {
     const own = this.container.closest<HTMLElement>(`[${EDIT_ISLAND_ATTR}]`)
@@ -3009,8 +3009,8 @@ export class BlockEditor {
   structTail(caret?: { id: string; off: number } | null, ids?: readonly string[]): void {
     this.pinEdit(caret ?? null, ids)
     this.finishUndoEntry('structural')
-    // 只有新增可见行的结构动作就地插行，别的行一帧不离档（悬停淡入不重播）；其余退回整页重画
-    if (!this.render.rebuildAddedRows()) this.renderAll()
+    // 常态布局走 keyed 行对账：只换受影响的可见行，别的行一帧不离档（悬停淡入不重播）。
+    if (!this.render.reconcileRows()) this.renderAll()
     if (caret) {
       this.takeFocusForCaret(caret.id)
       this.placeCaret(caret.id, caret.off)
@@ -4621,44 +4621,20 @@ export class BlockEditor {
         : null
     const child = reusable ?? mkBlock('')
     if (!reusable) applyDefaultStyle(child, { op: 'insert-child', parent: root, document: this.presentation === 'document' })
-    let insertedInPlace = false
     if (!reusable) {
       this.write((tx) => tx.insert(child, root.id, head ? 0 : root.children.length))
       this.finishUndoEntry('structural', Date.now())
-      /**
-       * 根行没折（unfold 是空操作）、只多一行 ⇒ 就地插 DOM，别的行一帧不离档。
-       * 根行本来折着会让一批子行突然可见（可见行集合变了），那才需要整页重画。
-       */
-      if (!wasFolded) {
-        /**
-         * **DOM 锚点必须是这一段的最后一条可见行**，不是模型里的最后一个子块：
-         * 最后一个子块可能带着整棵子树，`after(childEl)` 会把新行塞到它的孩子**上面**
-         * （实测：`[[Qua]]` 有两个子块时，段尾＋把新块插到了父子之间；模型序其实是对的，
-         * 下一次整页重画才会归位）。
-         * 模型落点仍由上面的 `tx.insert` 算；这里只决定插在 DOM 的哪一格之后。
-         */
-        let cur = ''
-        let tailId = root.id
-        for (const r of this.rows()) {
-          if (r.depth === 0) cur = r.block.id
-          if (cur === root.id) tailId = r.block.id
-        }
-        const afterId = head ? root.id : tailId
-        insertedInPlace = this.render.insertRowAfter(child.id, afterId)
-      }
     } else {
       // 复用边缘空块：模型不动、撤销不记（与 `insertBlockAfter` 的空块支同一条口径）
       this.abortUndoEntry()
       /**
-       * 只是把光标挪到已存在的空行 ⇒ 没有新行、模型没动。整页 `renderAll` 会把
-       * 根行摘下重装、三角与「＋」淡入从 0 重来（连点「＋」时读作闪）。只在
-       * `unfoldBlock` 真展开了根行（一批子行突然可见）时才需要重画。
+       * 只是把光标挪到已存在的空行 ⇒ 没有新行、模型没动。只有 `unfoldBlock` 真展开了
+       * 根行（一批子行突然可见）才需要重画；常态连点「＋」走 keyed 对账的零 DOM 早退。
        */
       if (wasFolded) this.renderAll()
-      insertedInPlace = true
     }
     this.pinEdit({ id: child.id }, [child.id])
-    if (!insertedInPlace) this.renderAll()
+    if (!reusable) this.renderAll()
     this.placeCaret(child.id, 0)
     this.emitChange('struct')
     return true
@@ -4946,7 +4922,7 @@ export class BlockEditor {
 
   /* ------------------------------------------------------ 页面装载 */
 
-  loadPage(doc: Doc, caret?: { blockId: string; off: number }, collapseTargetId?: string, shells: readonly ShellCol[] = []): void {
+  loadPage(doc: Doc, caret?: { blockId: string; off: number }, _collapseTargetId?: string, shells: readonly ShellCol[] = []): void {
     this.viewEpoch++
     /**
      * **换视图不再是「索引可能过期」的时机**。
@@ -4972,16 +4948,6 @@ export class BlockEditor {
      * 而后者本来就该按「重新装载」给上。
      */
     const sameRoots = this.doc.roots.length === doc.roots.length && this.doc.roots.every((b, i) => b.id === doc.roots[i]!.id)
-    /**
-     * 日记流收成单日：目标根那一行自己没变（日期、气口、折叠都没动），只是别的天走了。
-     * 整页 `renderAll` 会把所有行摘下来重装，留下的目标行也跟着离档一瞬 ⇒ 三角与「＋」
-     * 的 hover 淡入从 0 重来（重复点同一天读作闪）。这里只把走掉的行就地删掉，
-     * 目标行一直留在文档里。别的装载形状（换页／切看法）抬头会变，不走这条。
-     */
-    const collapse =
-      collapseTargetId && !sameRoots && this.doc.roots.length > doc.roots.length && doc.roots.some((b) => b.id === collapseTargetId)
-        ? collapseTargetId
-        : null
     this.doc = doc
     /**
      * **换装载单位 ⇒ 实测高整表作废**：同一块 id 在另一份 `Doc` 里可能带着不同的
@@ -5023,7 +4989,7 @@ export class BlockEditor {
         if ((anchorEl?.closest(`[${EDIT_ISLAND_ATTR}]`) ?? null) === ownIsland) domSel.removeAllRanges()
       }
     }
-    if (!(collapse && this.render.collapseToRoot())) this.renderAll()
+    this.renderAll()
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()
     this.events.change?.('load')
@@ -5061,7 +5027,7 @@ export class BlockEditor {
     const scrollTop = this.blankArea.scrollTop
     const focused = this.container.contains(document.activeElement)
     const sel = this.sel
-    if (!this.render.appendRootSections(blocks)) this.renderAll()
+    this.renderAll()
     this.blankArea.scrollTop = scrollTop
     if (focused && sel) {
       this.sel = sel

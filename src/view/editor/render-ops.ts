@@ -65,6 +65,7 @@ import type { AnnoHitSpan } from './anno-hover.ts'
 import { inputSession } from './input-session.ts'
 import type { BlockEditor } from './editor.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
+import { KeyedNodes, syncChildren } from '../reconcile.ts'
 
 /**
  * **行上「有/没有就得换一种结构」的件**：锚点旧行换回时的壳判据。
@@ -111,16 +112,62 @@ export class RenderOps {
   private rowMeta = new Map<string, string>()
   private rowRefs = new Map<string, { content: unknown; props: unknown }>()
 
+  /** 段壳／空天壳／组头 chrome 的 keyed 节点池（`view/reconcile.ts` 对账原语） */
+  private readonly secPool = new KeyedNodes<string, HTMLElement>()
+  private readonly shellPool = new KeyedNodes<string, HTMLElement>()
+  private readonly headPool = new KeyedNodes<string, HTMLElement>()
+
+  private resetTopPools(): void {
+    this.secPool.retain([])
+    this.shellPool.retain([])
+    this.headPool.retain([])
+  }
+
   /**
-   * 这一行的渲染输入（决定 `.left`／编号／`data-has-children`／引述组尾／单块占位）。
-   * 内容与 props 引用另记在 `rowRefs`——那两格是就地改写的，只能按引用对账。
+   * 这一行的渲染输入（决定 `.left`／编号／`data-has-children`／引述组尾／单块占位／
+   * 折叠态／上下文与来源说明）。内容与 props 引用另记在 `rowRefs`——那两格是就地
+   * 改写的，只能按引用对账。
    */
   private rowKey(r: VisibleRow, single: boolean): string {
-    return `${r.depth}|${r.hasChildren ? 1 : 0}|${r.style ?? ''}|${r.headingLevel ?? 0}|${r.listDepth ?? 0}|${r.listNumber ?? 0}|${(r.listPath ?? []).join('.')}|${(this.ancestors.get(r.block.id) ?? []).join(',')}|${this.quoteTails.has(r.block.id) ? 1 : 0}|${single ? 1 : 0}`
+    const id = r.block.id
+    const doc = this.ed.doc
+    const trail = r.depth === 0 && doc.paths !== false ? (doc.contexts?.get(id) ?? []) : []
+    const context = trail
+      .map((b) => `${b.id}:${plainText(b.content)}:${JSON.stringify((b.props as Record<string, unknown> | undefined)?._aliases ?? null)}`)
+      .join('>')
+    const note = r.depth === 0 ? (doc.rootNotes?.get(id) ?? '') : ''
+    const noteSource = JSON.stringify(this.noteSourceOf(r.block, r.depth) ?? null)
+    const contextBack = Boolean(this.ed.onContextBack) && r.depth === 0 && (doc.expandedRoots?.has(id) ?? false)
+    const folded = foldStateOf(doc)[id] === true
+    const bodyFolded = doc.bodyFolded?.[id] === true
+    return [
+      r.depth,
+      r.hasChildren ? 1 : 0,
+      r.style ?? '',
+      r.headingLevel ?? 0,
+      r.listDepth ?? 0,
+      r.listNumber ?? 0,
+      (r.listPath ?? []).join('.'),
+      (this.ancestors.get(id) ?? []).join(','),
+      this.quoteTails.has(id) ? 1 : 0,
+      single ? 1 : 0,
+      folded ? 1 : 0,
+      bodyFolded ? 1 : 0,
+      contextBack ? 1 : 0,
+      context,
+      note,
+      noteSource,
+      doc.paths === false ? 0 : 1,
+      doc.displayProps?.join(',') ?? '',
+      doc.noteSource === false ? 0 : 1,
+      this.ed.layout,
+      this.ed.presentation,
+      this.ed.docHeadingOffset,
+    ].join('|')
   }
 
   private noteRowMeta(r: VisibleRow, single: boolean): void {
-    if (this.ed.layout !== 'column' || this.ed.virtualize) return
+    if (this.ed.virtualize) return
     this.rowMeta.set(r.block.id, this.rowKey(r, single))
     this.rowRefs.set(r.block.id, { content: r.block.content, props: r.block.props })
   }
@@ -564,6 +611,7 @@ export class RenderOps {
     const rows = this.ed.rows()
     const placeholders = new Map<string, HTMLElement>()
     this.ed.container.textContent = ''
+    this.resetTopPools()
     this.ed.resetRowEls()
     this.mounted.clear()
     this.rebuildAncestors()
@@ -804,87 +852,6 @@ export class RenderOps {
     if (!now) return false
     return rendered.length === now.length && rendered.every((x, i) => x === now[i])
   }
-  /**
-   * 日记流收成单日：新装载的行是旧行的一个**子集**，且留下的行自己没变。
-   * 不整页拆建，只把走掉的行就地删掉——留下的行（连它的 hover chrome、身体、
-   * 编辑岛）一帧都没离开文档，三角／「＋」的淡入不会从 0 重来。
-   * 用 id 集判去留（不看位置）：虚拟化下窗口切片也能安全对账。
-   */
-  collapseToRoot(): boolean {
-    const rows = this.ed.rows()
-    const live = new Set(rows.map((r) => r.block.id))
-    // 只认**自己的**行：外来岛（卡片/视图体）里的只读行也带 id，扫进来就会被摘走
-    const domRows = this.ed.ownRowEls()
-    const byId = new Map(domRows.map((e) => [e.dataset.blockId ?? '', e]))
-    // 新行必须全是旧 DOM 里已有的，且深度没变：真收成单日只减不增、目标根仍是 depth 0。
-    // zoom 进子块那种「深度变了」的装载不满足 ⇒ 退回整页重装，别把行留在旧层级。
-    for (const r of rows) {
-      const el = byId.get(r.block.id)
-      if (!el || el.dataset.depth !== String(r.depth)) return false
-    }
-    for (const rowEl of domRows) {
-      const id = rowEl.dataset.blockId
-      if (!id || live.has(id)) continue
-      this.ed.embeds.disposeRow(id)
-      rowEl.remove()
-      this.ed.dropRowEl(id)
-      this.mounted.delete(id)
-      this.forgetHeight(id)
-    }
-    // 空段壳（被删空的那些天）跟着退掉；只认没有 .blk 子行的段
-    for (const sec of [...this.ed.container.querySelectorAll<HTMLElement>(':scope > .sec')]) {
-      if (!sec.querySelector(':scope > .blk')) sec.remove()
-    }
-    this.rebuildAncestors()
-    this.repaintOverlays()
-    this.markCaret()
-    this.ed.bsel.paintBlockSel()
-    this.renderedFoldSig = this.foldSig()
-    this.renderedWithEvents = this.eventsPresent()
-    this.renderedDoc = this.ed.doc
-    return true
-  }
-
-  /**
-   * 日记流追加更早的段：**旧行与段壳一帧不离档**，只在末尾搭新段。
-   *
-   * 判据（任一不满足 ⇒ `false`，调用方退回整页）：单列非虚拟化、无筛选、无 shell／组头、
-   * 折叠与事件表没变；新根必须整段接在末尾，旧行必须都还挂着自己的段。
-   */
-  appendRootSections(newRoots: readonly Block[]): boolean {
-    if (this.ed.layout !== 'column' || this.ed.virtualize) return false
-    if (this.foldSig() !== this.renderedFoldSig) return false
-    if (this.eventsPresent() !== this.renderedWithEvents) return false
-    if (this.ed.shells.length > 0 || (this.ed.doc.groupHeads?.length ?? 0) > 0) return false
-    const rows = this.ed.rows()
-    if (rows.length === 0 || rows !== this.ed.rowsAll()) return false
-    const newIds = new Set(newRoots.map((b) => b.id))
-    if (newIds.size !== newRoots.length) return false
-    const start = rows.findIndex((r) => r.depth === 0 && newIds.has(r.block.id))
-    if (start < 0) return false
-    let inNew = false
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i]
-      if (r.depth === 0) {
-        const isNew = newIds.has(r.block.id)
-        if (i < start ? isNew : !isNew) return false
-        inNew = isNew
-      }
-      if (i < start ? newIds.has(r.block.id) : !inNew) return false
-      if (i < start && !this.ed.blockEl(r.block.id)) return false
-    }
-    this.rebuildAncestors()
-    this.renderRows(rows.slice(start))
-    this.markCaret()
-    this.ed.bsel.paintBlockSel()
-    this.ed.events.mounted?.()
-    this.paintAnnoMarks()
-    this.renderedDoc = this.ed.doc
-    this.renderedFoldSig = this.foldSig()
-    this.renderedWithEvents = this.eventsPresent()
-    return true
-  }
-
   renderAll(): void {
     /**
      * ⚠️ **组合期不换 DOM**（见 `deferWhileComposing`）。这条是全量重排的唯一入口，
@@ -892,6 +859,12 @@ export class RenderOps {
      */
     if (this.ed.deferWhileComposing()) return
     this.probe.renderAllCalls++
+    /**
+     * 常态布局先走 keyed 行对账：结构写入（增删行/段壳/组头）默认不碰未变行的 DOM。
+     * 只有虚拟化窗口、重复行 id、筛选空态这些尚未接原语的形状才落回旧全量挂载。
+     */
+    if (this.reconcileRows()) return
+    this.resetTopPools()
     this.rowMeta.clear()
     this.rowRefs.clear()
     this.ed.embeds.disposeAll()
@@ -908,6 +881,7 @@ export class RenderOps {
       return
     }
     this.ed.container.textContent = ''
+    this.resetTopPools()
     this.ed.resetRowEls()
     this.mounted.clear()
     this.rebuildAncestors()
@@ -1324,47 +1298,8 @@ export class RenderOps {
      * 整行重装仍留给结构变化（折叠／换类型等）——那时 gutter 真的要重画。
      */
     if (keepGutter) {
-      /*
-       * 几何/上下文格子以**这一拍的新行**为准：`.left` 节点留着（悬停/三角稳定），
-       * 但 `--depth`／`data-depth`／引述上下文这些决定缩进与竖线的属性必须跟上。
-       * 否则「先发生一次结构/装载变化、紧接着打字」时，旧行会带着上一拍的深度，
-       * 表现为「输入文本时块错位」（反链面板里正在输入的那一行缩进跳掉）。
-       * `data-divider-empty` 同属这一类：它决定分割线的线段气口，而打字正是
-       * 「空 → 有说明」的那一刻（不跟上，线会一直按空态画）。
-       */
-      for (const prop of ['--depth', '--quote-depth', '--callout-c']) {
-        const v = nextEl.style.getPropertyValue(prop)
-        if (v) el.style.setProperty(prop, v)
-        else el.style.removeProperty(prop)
-      }
-      for (const k of ['data-depth', 'data-quote', 'data-callout', 'data-quote-line', 'data-quote-head', 'data-divider-empty']) {
-        const v = nextEl.getAttribute(k)
-        if (v === null) el.removeAttribute(k)
-        else el.setAttribute(k, v)
-      }
-      /**
-       * 保留的 `.left` 必须回到它在**新行里的位置**，不能固定在最前。
-       * 行首头（`.blk-alias`／`.blk-context`）是 `flex: 0 0 100%` 独占一行的，排在
-       * `.left` 之前；固定在最前会把头挤到第二行、正文再折到第三行——页名下面输入
-       * 一个字，整行就错位成「块标一行、名字一行、正文一行」（用户实测）。
-       */
-      const kept = el.querySelector<HTMLElement>(':scope > .left')
-      for (const c of [...el.childNodes]) {
-        if (c !== kept) c.remove()
-      }
-      const nextLeft = nextEl.querySelector(':scope > .left')
-      const seq = [...nextEl.childNodes]
-      const at = nextLeft ? seq.indexOf(nextLeft) : -1
-      if (kept && at >= 0) {
-        for (const c of seq.slice(0, at)) el.insertBefore(c, kept)
-        for (const c of seq.slice(at + 1)) el.appendChild(c)
-      } else {
-        kept?.remove()
-        for (const c of seq) el.appendChild(c)
-      }
-      // `data-rev` 是「这行画下时的修订号」：`holdRows` 用它判这行是不是旧到不能留。
-      // `el` 留着没换，这一格得自己跟上，否则下一次整页重画会白把这一行当旧行重建。
-      el.dataset.rev = nextEl.dataset.rev
+      // 内容变、外观没变：原地换正文与身体（`.left` 不离档；具体归位见 adoptRowContent）。
+      this.adoptRowContent(el, nextEl)
     } else {
       el.replaceWith(nextEl)
       this.ed.setRowEl(id, nextEl)
@@ -1379,180 +1314,201 @@ export class RenderOps {
     this.noteRowMeta(row, single)
   }
   /**
-   * 点标题-正文气口建块：只往 DOM 里插新行，别的行（含根行）一帧都不离档。
-   * 整页 `renderAll` 会把根行摘下重装，三角与「＋」的 hover 淡入从 0 重来
-   * ——与打字那次同一条「不该重建的行别重建」。
-   */
-  insertRowAfter(id: string, afterId: string): boolean {
-    const row = this.ed.rowOf(id)
-    if (!row || this.ed.blockEl(id)) return false
-    /**
-     * 这一行是**刚插进模型的**，上次渲染的祖先表里没有它 ⇒ 不先重建，
-     * `makeBlockEl` 读到的祖先链就是空，新行画不出导轨段，父块的竖线到这一行断成一截空白。
-     */
-    this.rebuildAncestors()
-    const derive = this.deriveOf()
-    const single = hasSingleLiveBlock(this.ed.doc)
-    const nextEl = this.makeBlockEl(
-      row,
-      gutterFieldsFor([row.block], this.ed.store.blocks, derive).get(id),
-      this.belowOf([row.block], derive).get(id),
-      single,
-    )
-    const anchorEl = this.ed.blockEl(afterId)
-    if (!anchorEl) return false
-    anchorEl.after(nextEl)
-    this.ed.setRowEl(id, nextEl)
-    this.mounted.add(id)
-    this.noteRowMeta(row, single)
-    this.repaintOverlays()
-    this.renderedDoc = this.ed.doc
-    this.renderedFoldSig = this.foldSig()
-    if (this.ed.virtualize) this.measureRows([id])
-    return true
-  }
-
-  /**
-   * **结构动作只增行／搬行**时的就地重排：没变的旧行一帧不离档（它们的 `.left`／
-   * `.blk-insert` 悬停淡入不重播），新行与「外观变了/换了位置的旧行」按行序插回 DOM。
+   * **行渲染的唯一 keyed 对账入口**（`view/reconcile.ts` 的 `syncChildren` ＋ keyed 池）。
    *
-   * 判据（任一不满足 ⇒ `false`，调用方退回整个 `renderAll`）：
-   *   · 非虚拟化单列、无筛选、折叠态与上次一致；
-   *   · 旧 DOM 里的行一个没少（挨删的仍整页重画）；
-   *   · 没变的行相对序没变（两行互相换位要搬它们的节点——那也是重建）；
-   *   · 段根（depth 0）不新增、不改外观（要搭 `.sec` 壳或换行头，交给整页）。
+   * 结构写入不是整页重绘：按块 id 对账可见行，按根 id 对账段壳，按 shell／组头 id
+   * 对账 chrome。可见行投影没变 ⇒ 一个节点不动；内容变只就地换正文（保留 `.left`）；
+   * 删行只摘那一行；增行只插那一行；里层编辑岛发起的写入也不需要把头抬到外层重挂。
+   *
+   * 返回 `false` 表示这一种渲染模型（虚拟化窗口／重复行 id 的投影）还没接这条
+   * 原语，调用方退回旧的全量挂载。
    */
-  /**
-   * @param unchangedOk 行投影与上次渲染完全一致（没有增/改/移）时也算「已处理」。
-   *   里层编辑岛发起、而本编辑器的可见行根本没变的写入靠它免掉整页重建——
-   *   整页清空容器会把正在编辑的岛连根摘下，hover/focus 全丢。
-   */
-  rebuildAddedRows(unchangedOk = false): boolean {
+  reconcileRows(): boolean {
     if (this.ed.deferWhileComposing()) return true
-    if (this.ed.layout !== 'column' || this.ed.virtualize) return false
-    if (this.foldSig() !== this.renderedFoldSig) return false
-    if (this.eventsPresent() !== this.renderedWithEvents) return false
+    if (this.ed.virtualize) return false
     const rows = this.ed.rows()
-    if (rows.length === 0 || rows !== this.ed.rowsAll()) return false
-    this.rebuildAncestors()
-    const single = hasSingleLiveBlock(this.ed.doc)
-    const pos = new Map<string, number>()
-    for (let i = 0; i < rows.length; i++) {
-      const id = rows[i].block.id
-      if (pos.has(id)) return false
-      pos.set(id, i)
-    }
+    const rowsAll = this.ed.rowsAll()
+    // 筛选空态是独立于行的 chrome，仍由整页那条路画。
+    if (rows.length === 0 && rowsAll.length > 0) return false
+    const oldRows = this.ed.ownRowEls()
     const oldById = new Map<string, HTMLElement>()
-    for (const el of this.ed.ownRowEls()) {
+    for (const el of oldRows) {
       const id = el.dataset.blockId
       if (!id || oldById.has(id)) return false
       oldById.set(id, el)
     }
-    /** 这次删除掉的行（仍在行投影里的才保留；段根删除要拆段壳，交整页） */
-    const removed = new Set<string>()
-    /** 外观没变、留在原地不动的行（stable）／外观没变但正文得重画的行（refresh） */
-    const stable = new Set<string>()
-    const refresh = new Set<string>()
-    /** 外观变了或换了位置的旧行：重做这一行的 DOM 并按新行序归位 */
-    const restyled = new Set<string>()
-    for (const id of oldById.keys()) {
-      const i = pos.get(id)
-      if (i === undefined) {
-        if (oldById.get(id)!.dataset.depth === '0') return false
-        removed.add(id)
-        continue
-      }
-      const r = rows[i]
-      const metaOk = this.rowMeta.get(id) === this.rowKey(r, single)
-      if (!metaOk) {
-        if (r.depth === 0) return false
-        restyled.add(id)
-        continue
-      }
+    const seenIds = new Set<string>()
+    for (const r of rows) {
+      const id = r.block.id
+      if (seenIds.has(id)) return false
+      seenIds.add(id)
+    }
+    this.rebuildAncestors()
+    const single = hasSingleLiveBlock(this.ed.doc)
+    const forceAll = this.eventsPresent() !== this.renderedWithEvents
+    type RowMode = 'keep' | 'refresh' | 'replace' | 'add'
+    interface RowPlan {
+      r: VisibleRow
+      id: string
+      key: string
+      mode: RowMode
+      oldEl: HTMLElement | null
+      propsSame: boolean
+    }
+    const plans: RowPlan[] = []
+    for (const r of rows) {
+      const id = r.block.id
+      const key = this.rowKey(r, single)
+      const oldEl = oldById.get(id) ?? null
+      const oldMeta = this.rowMeta.get(id)
       const ref = this.rowRefs.get(id)
-      if (!ref || ref.content !== r.block.content || ref.props !== r.block.props) refresh.add(id)
-      else stable.add(id)
-    }
-    let last = -1
-    for (const id of oldById.keys()) {
-      if (!stable.has(id) && !refresh.has(id)) continue
-      const i = pos.get(id)
-      if (i === undefined || i < last) return false
-      last = i
-    }
-    const added = rows.filter((r) => !oldById.has(r.block.id))
-    if (added.length === 0 && restyled.size === 0 && refresh.size === 0 && removed.size === 0) return unchangedOk
-    for (const r of added) if (r.depth === 0) return false
-    const rebuilt = new Set([...restyled, ...added.map((r) => r.block.id)])
-    /**
-     * 先把每条待建行的落点算好、全部确认锚点在（任何失败都在动 DOM 之前返回）：
-     * 段由「段首根行」的 `.sec` 定；段内锚到下一个留下的行，没有就锚到槽尾的 `.sec-mount`。
-     */
-    type Slot = { r: VisibleRow; anchor: Node; parent: HTMLElement }
-    const slots: Slot[] = []
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i]
-      if (!rebuilt.has(r.block.id)) continue
-      let rootIdx = -1
-      for (let j = i - 1; j >= 0; j--) {
-        if (rows[j].depth === 0) { rootIdx = j; break }
+      let mode: RowMode = 'keep'
+      let propsSame = false
+      if (!oldEl) mode = 'add'
+      else if (forceAll || oldMeta !== key || !ref) mode = 'replace'
+      else if (ref.content !== r.block.content || ref.props !== r.block.props) {
+        propsSame = JSON.stringify(ref.props ?? {}) === JSON.stringify(r.block.props ?? {})
+        const hadBody = oldEl.querySelector(':scope > .blk-view-body') !== null
+        // 与 renderBlock 同一判据：身体有无翻转要重造整行，不能只换正文。
+        mode = propsSame && !(hasLiveChildren(r.block) && hadBody === r.hasChildren) ? 'refresh' : 'replace'
       }
-      const rootEl = rootIdx < 0 ? null : this.ed.blockEl(rows[rootIdx].block.id)
-      const sec = rootEl?.parentElement ?? null
-      if (!sec || !sec.classList.contains('sec')) return false
-      let anchor: Node | null = null
-      for (let k = i + 1; k < rows.length; k++) {
-        const nr = rows[k]
-        if (nr.depth === 0) break
-        if (stable.has(nr.block.id) || refresh.has(nr.block.id)) {
-          anchor = this.ed.blockEl(nr.block.id)
-          if (!anchor) return false
-          break
-        }
-      }
-      if (!anchor) anchor = sec.querySelector(':scope > .sec-mount')
-      slots.push({ r, anchor: anchor ?? sec, parent: sec })
-      if (!anchor) continue
+      plans.push({ r, id, key, mode, oldEl, propsSame })
     }
+    const desiredIds = new Set(plans.map((p) => p.id))
+    const removedIds: string[] = []
+    for (const id of oldById.keys()) if (!desiredIds.has(id)) removedIds.push(id)
+    const disposeOld = (id: string): void => {
+      if (!this.ed.embeds.isPinned(id)) this.ed.embeds.disposeRow(id)
+    }
+    for (const id of removedIds) {
+      disposeOld(id)
+      this.forgetHeight(id)
+      this.ed.dropRowEl(id)
+    }
+    for (const p of plans) {
+      if (p.mode === 'replace' || p.mode === 'refresh') {
+        disposeOld(p.id)
+        this.forgetHeight(p.id)
+      }
+    }
+    const buildPlans = plans.filter((p) => p.mode !== 'keep')
     const derive = this.deriveOf()
-    const targetBlocks = slots.map((s) => s.r.block)
-    const gutters = gutterFieldsFor(targetBlocks, this.ed.store.blocks, derive)
-    const below = this.belowOf(targetBlocks, derive)
-    for (const id of removed) {
-      this.ed.embeds.disposeRow(id)
-      oldById.get(id)?.remove()
-      this.ed.dropRowEl(id)
-      this.mounted.delete(id)
-      this.forgetHeight(id)
-      this.rowMeta.delete(id)
-      this.rowRefs.delete(id)
+    const buildBlocks = buildPlans.map((p) => p.r.block)
+    const gutters = gutterFieldsFor(buildBlocks, this.ed.store.blocks, derive)
+    const below = this.belowOf(buildBlocks, derive)
+    const rowElById = new Map<string, HTMLElement>()
+    for (const p of plans) if (p.mode === 'keep' && p.oldEl) rowElById.set(p.id, p.oldEl)
+    for (const p of buildPlans) {
+      const nextEl = this.makeBlockEl(p.r, gutters.get(p.id), below.get(p.id), single)
+      if (p.mode === 'refresh' && p.oldEl) {
+        this.adoptRowContent(p.oldEl, nextEl)
+        rowElById.set(p.id, p.oldEl)
+      } else {
+        rowElById.set(p.id, nextEl)
+      }
     }
-    for (const id of restyled) {
-      this.ed.embeds.disposeRow(id)
-      oldById.get(id)?.remove()
-      this.ed.dropRowEl(id)
-      this.mounted.delete(id)
-      this.forgetHeight(id)
+    // —— 段壳／chart chrome：keyed 池复用，只对账子序列（同序零 DOM 操作）——
+    const oldSections = new Map<string, HTMLElement>()
+    const oldShells = new Map<string, HTMLElement>()
+    for (const child of this.ed.container.children) {
+      if (!(child instanceof HTMLElement) || !child.classList.contains('sec')) continue
+      if (child.dataset.shell !== undefined) {
+        const key = `sh:${child.dataset.shellKind ?? ''}:${child.dataset.shell}`
+        if (!oldShells.has(key)) oldShells.set(key, child)
+      } else {
+        const key = `sec:${child.dataset.sec ?? ''}`
+        if (!oldSections.has(key)) oldSections.set(key, child)
+      }
     }
-    for (const { r, anchor, parent } of slots) {
-      const nextEl = this.makeBlockEl(r, gutters.get(r.block.id), below.get(r.block.id), single)
-      if (anchor.parentNode === parent) parent.insertBefore(nextEl, anchor)
-      else parent.appendChild(nextEl)
-      this.ed.setRowEl(r.block.id, nextEl)
-      this.mounted.add(r.block.id)
-      this.noteRowMeta(r, single)
+    const top: Node[] = []
+    const liveSec = new Set<string>()
+    const liveShell = new Set<string>()
+    const liveHead = new Set<string>()
+    interface SecPlan {
+      key: string
+      rootId: string
+      el: HTMLElement
+      children: Node[]
     }
-    /**
-     * 正文改了的旧行：只有内容引用变了（外观签名一致）才保留 `.left` 就地换正文；
-     * props 变了（换样式／搬属性）时整行重画——gutter 可能已经变了。
-     */
-    for (const id of refresh) {
-      const r = rows[pos.get(id)!]
-      const ref = this.rowRefs.get(id)
-      // 空对象与缺席、键序不同都不改变 gutter：按值比 props，值没变才留 `.left` 只换正文
-      const propsSame = Boolean(r && ref && JSON.stringify(ref.props ?? {}) === JSON.stringify(r.block.props ?? {}))
-      this.renderBlock(id, propsSame)
+    let cur: SecPlan | null = null
+    const closeSec = (sec: SecPlan): void => {
+      if (sec.rootId !== '') {
+        const slot = sec.el.querySelector<HTMLElement>(':scope > .sec-mount') ?? this.makeMountSlot(sec.rootId)
+        sec.children.push(slot)
+      }
+      syncChildren(sec.el, sec.children)
     }
+    const openSec = (rootId: string): SecPlan => {
+      const key = rootId !== '' ? `sec:${rootId}` : 'sec:'
+      const el = this.secPool.take(key, () => {
+        const existing = oldSections.get(key)
+        if (existing) return existing
+        const made = document.createElement('div')
+        made.className = 'sec'
+        return made
+      })
+      el.className = 'sec'
+      el.dataset.sec = rootId
+      liveSec.add(key)
+      return { key, rootId, el, children: [] }
+    }
+    const groupHeads = this.ed.doc.groupHeads ?? []
+    const headOcc = new Map<string, number>()
+    const pushHead = (h: GroupHead): void => {
+      const base = `${h.key}@${h.beforeRootId}`
+      const n = headOcc.get(base) ?? 0
+      headOcc.set(base, n + 1)
+      const key = `gh:${base}#${n}`
+      const el = this.headPool.take(key, () => this.makeGroupHead(h))
+      this.paintGroupHead(el, h)
+      liveHead.add(key)
+      top.push(el)
+    }
+    const pushShell = (col: ShellCol): void => {
+      const key = `sh:${col.kind}:${col.date}`
+      const el = this.shellPool.take(key, () => oldShells.get(key) ?? this.makeShellSec(col))
+      liveShell.add(key)
+      top.push(el)
+    }
+    for (const r of rows) {
+      if (r.depth === 0 || cur === null) {
+        if (r.depth === 0) {
+          if (cur) closeSec(cur)
+          for (const col of this.ed.shells) if (col.beforeRootId === r.block.id) pushShell(col)
+          for (const head of groupHeads) if (head.beforeRootId === r.block.id) pushHead(head)
+        }
+        cur = openSec(r.depth === 0 ? r.block.id : '')
+        top.push(cur.el)
+      }
+      const node = rowElById.get(r.block.id)
+      if (!node) throw new Error('reconcileRows: row plan lost its DOM node')
+      cur.children.push(node)
+    }
+    if (cur) closeSec(cur)
+    for (const head of groupHeads) if (head.beforeRootId === '') pushHead(head)
+    for (const col of this.ed.shells) if (col.beforeRootId === null) pushShell(col)
+    syncChildren(this.ed.container, top)
+    this.secPool.retain(liveSec)
+    this.shellPool.retain(liveShell)
+    this.headPool.retain(liveHead)
+    // —— 换代表与收尾 ——
+    this.rowMeta = new Map()
+    this.rowRefs = new Map()
+    this.ed.resetRowEls()
+    const mounted = new Set<string>()
+    const rev = String(this.ed.store.revision)
+    for (const p of plans) {
+      const el = rowElById.get(p.id)
+      if (!el) throw new Error('reconcileRows: row plan lost its DOM node')
+      el.dataset.rev = rev
+      this.ed.setRowEl(p.id, el)
+      mounted.add(p.id)
+      this.rowMeta.set(p.id, p.key)
+      this.rowRefs.set(p.id, { content: p.r.block.content, props: p.r.block.props })
+    }
+    this.mounted = mounted
+    this.winFrom = 0
+    this.winTo = rows.length
     this.renderedDoc = this.ed.doc
     this.renderedFoldSig = this.foldSig()
     this.renderedWithEvents = this.eventsPresent()
@@ -1562,6 +1518,68 @@ export class RenderOps {
     return true
   }
 
+  /**
+   * 内容变而外观没变时，把 `nextEl` 的正文与身体就地搬进 `el`：`.left`（折叠三角、
+   * 块标）保持同一个节点，不被摘下来重装；`el` 自己也不离档。
+   */
+  private adoptRowContent(el: HTMLElement, nextEl: HTMLElement): void {
+    for (const prop of ['--depth', '--quote-depth', '--callout-c']) {
+      const v = nextEl.style.getPropertyValue(prop)
+      if (v) el.style.setProperty(prop, v)
+      else el.style.removeProperty(prop)
+    }
+    for (const k of ['data-depth', 'data-quote', 'data-callout', 'data-quote-line', 'data-quote-head', 'data-divider-empty']) {
+      const v = nextEl.getAttribute(k)
+      if (v === null) el.removeAttribute(k)
+      else el.setAttribute(k, v)
+    }
+    const kept = el.querySelector<HTMLElement>(':scope > .left')
+    const nextLeft = nextEl.querySelector<HTMLElement>(':scope > .left')
+    const seq = [...nextEl.childNodes]
+    const at = kept && nextLeft ? seq.indexOf(nextLeft) : -1
+    if (kept && at >= 0) {
+      seq[at] = kept
+      for (const c of [...el.childNodes]) if (c !== kept) c.remove()
+      for (const c of seq.slice(0, at)) el.insertBefore(c, kept)
+      for (const c of seq.slice(at + 1)) el.appendChild(c)
+    } else {
+      for (const c of [...el.childNodes]) c.remove()
+      for (const c of seq) el.appendChild(c)
+    }
+    el.dataset.rev = nextEl.dataset.rev ?? ''
+  }
+
+  /** 组头 chrome 的原地更新（节点身份不变，只改文字与折叠画法） */
+  private paintGroupHead(el: HTMLElement, h: GroupHead): void {
+    el.className = 'grp-head'
+    el.dataset.grpHead = h.key
+    el.contentEditable = 'false'
+    let caret = el.querySelector<HTMLElement>(':scope > .grp-caret')
+    if (!caret) {
+      caret = document.createElement('span')
+      caret.className = 'grp-caret'
+      renderIcon(caret, undefined, 'chevron-down', 'sm')
+      el.append(caret)
+    }
+    if (h.collapsed) caret.dataset.collapsed = '1'
+    else delete caret.dataset.collapsed
+    let name = el.querySelector<HTMLElement>(':scope > .grp-name')
+    if (!name) {
+      name = document.createElement('span')
+      name.className = 'grp-name ui-ellipsis'
+      el.append(name)
+    }
+    name.textContent = h.label
+    if (h.openId) name.dataset.grpOpen = h.openId
+    else delete name.dataset.grpOpen
+    let count = el.querySelector<HTMLElement>(':scope > .grp-count')
+    if (!count) {
+      count = document.createElement('span')
+      count.className = 'grp-count'
+      el.append(count)
+    }
+    count.textContent = String(h.count)
+  }
 
   /**
    * @param gutter 这一行的 gutter 字段，**由调用方算好**：`block-dom` 是渲染层，没有森林；
@@ -2080,6 +2098,7 @@ export class RenderOps {
     // 这一笔真正处理的行数：窗口切片（头/尾只是 O(log N) 前缀查询，不按行算）
     this.probe.applyWindowRows += to - from
     this.ed.embeds.disposeAll()
+    this.resetTopPools()
     this.ed.container.textContent = ''
     this.ed.resetRowEls()
     this.mounted.clear()

@@ -33,7 +33,7 @@ import {
 import { matchedNameOf } from '../../core/search/match-source.ts'
 import { renderBlock, type BlockRenderCtx } from '../block-ui/block-renderers.ts'
 import { cardList, cardNote } from '../chrome/card-parts.ts'
-import { KeyedNodes, syncChildren } from '../chrome/reconcile.ts'
+import { KeyedNodes, syncChildren } from '../../view/reconcile.ts'
 import type { DockCard } from '../dock/dock.ts'
 import { QueryGate } from '../overlay/query-gate.ts'
 import { bindDropTarget, setDragBlock } from '../../view/dnd.ts'
