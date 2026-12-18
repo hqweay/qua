@@ -110,6 +110,9 @@ export const EN4 = {
   'ui.sync.popover.settings': 'Sync settings',
   /* Join an existing synced library */
   'ui.sync.join': 'Join with an existing key',
+  'ui.sync.joinName': 'Library name (optional)',
+  'ui.sync.joinNamePlaceholder': 'Leave empty to keep the current name',
+  'ui.sync.joinRenameFailed': 'Content joined, but the name could not be changed: rename it from the library card menu',
   'ui.sync.joinHint': 'Paste a recovery code or an exported key (base64 / JSON). Joining backs up this library first, then replaces its local content with the remote content.',
   'ui.sync.joinWorking': 'Joining; pulling from the remote...',
   'ui.sync.joinAction': 'Join and sync',

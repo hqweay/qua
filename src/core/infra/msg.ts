@@ -2194,6 +2194,9 @@ export const MSG = {
   'ui.sync.popover.settings': '同步设置',
   /* 新机器「用已有密钥加入」 */
   'ui.sync.join': '用已有密钥加入',
+  'ui.sync.joinName': '库名（可选）',
+  'ui.sync.joinNamePlaceholder': '留空则保留当前库名',
+  'ui.sync.joinRenameFailed': '内容已加入，但库名没能改：可以在库卡菜单里手动改名',
   'ui.sync.joinHint': '粘贴恢复码，或导出的密钥（base64 / JSON）。加入会先备份，再用云端内容替换这个库的本地内容。',
   'ui.sync.joinWorking': '正在加入，从云端拉取…',
   'ui.sync.joinAction': '加入并同步',

@@ -23,7 +23,7 @@ import {
   type Block,
   type ViewRecord,
 } from '../src/core/index.ts'
-import { barLabelMode, dateOf, durationLabel, monthCells, packAllDayLanes, shiftAnchor, spanDayRange, spanTimeLabel, weekDays, yearDays } from '../src/ui/views/view-calendar.ts'
+import { barLabelMode, dateOf, durationLabel, monthCellTimeLabel, monthCells, packAllDayLanes, shiftAnchor, spanDayRange, spanTimeLabel, weekDays, yearDays } from '../src/ui/views/view-calendar.ts'
 
 const rec = (b: Block, values: Record<string, unknown> = {}): ViewRecord => ({
   block: b,
@@ -138,6 +138,27 @@ test('spanTimeLabel：结束恰在午夜折回同一天；真跨日把日期带�
   assert.equal(spanTimeLabel(days), '10-05–10-07 (3d)', '日期段的结束是半开的：10-08 不含，天数按实际覆盖的 3 天算')
   const oneDay = spanOf(rec(b, { start: '2026-10-05', end: '2026-10-06' }), { dateBy: 'start', endBy: 'end' })!
   assert.equal(spanTimeLabel(oneDay), '', '只盖一天的日期段不报——列头已经说了是哪天')
+})
+
+test('月格标签只报时长、起止留给提示层：格与提示各取一份，互不串改', () => {
+  const b = mkBlock('x')
+  const cfg = { dateBy: 'start', endBy: 'end' }
+  const seg = (start: string, end: string) => spanOf(rec(b, { start, end }), cfg)!
+  const sameDay = seg('2026-10-05T04:49', '2026-10-05T08:49')
+  assert.equal(monthCellTimeLabel(sameDay), '4h 00m', '同日段只报时长，不报读不全的起止')
+  assert.equal(spanTimeLabel(sameDay), '04:49–08:49 (4h 00m)', '提示层仍报完整起止，格标签没改到共用函数')
+  const crossDay = seg('2026-10-05T23:00', '2026-10-07T01:00')
+  assert.equal(monthCellTimeLabel(crossDay), '1d 2h', '带时钟的跨日段也报时长，日期由格子位置承载')
+  assert.equal(spanTimeLabel(crossDay), '10-05 23:00 – 10-07 01:00 (1d 2h)')
+  const days = spanOf(rec(b, { start: '2026-10-05', end: '2026-10-08' }), cfg)!
+  assert.equal(monthCellTimeLabel(days), '3d', '纯日期的多日段报覆盖天数')
+  assert.equal(spanTimeLabel(days), '10-05–10-07 (3d)')
+  assert.equal(monthCellTimeLabel(spanOf(rec(b, { start: '2026-10-05', end: '2026-10-06' }), cfg)!), '', '只盖一天的日期段不占行')
+  const point = spanOf(rec(b, { start: '2026-10-05T04:49' }), { dateBy: 'start' })!
+  assert.equal(monthCellTimeLabel(point), '04:49', '点没有时长可报，保留时刻')
+  assert.equal(monthCellTimeLabel(spanOf(rec(b, { d: '2026-10-05' }), { dateBy: 'd' })!), '', '只有日期的点没有可报的')
+  const badEnd = spanOf(rec(b, { start: '2026-10-05T04:49', end: '2026-10-05T04:00' }), cfg)!
+  assert.equal(monthCellTimeLabel(badEnd), '04:49', '反向终点退化为点，按点报且不露无效时长')
 })
 
 test('durationLabel：最多两个单位，钟头档补齐分钟', () => {

@@ -42,9 +42,10 @@ export interface SyncConfigDeps {
   available?: () => boolean
   /**
    * **用已有密钥加入**（新机器）：探钥 → 备份并清本地 → 写 key state → bootstrap。
+   * `name` 可选：填了就在加入成功后把当前库改名（远端没有库名字段，只能由加入那一刻给出）。
    * 返回一句给用户的话（成功/失败都由装配层组织文案）。
    */
-  join?: (raw: string) => Promise<{ ok: true; message: string } | { ok: false; message: string }>
+  join?: (raw: string, name?: string) => Promise<{ ok: true; message: string } | { ok: false; message: string }>
   /** 远端快照（新 → 旧）；没有就不画快照节 */
   snapshots?: () => Promise<{ ok: true; snapshots: SnapshotInfo[] } | { ok: false; reason: string }>
   /** 立即拍一份快照（装配层先同步一轮，再让引擎写 manifest） */
@@ -491,6 +492,16 @@ export class SyncConfigPanel {
     input.rows = 3
     input.placeholder = t('ui.sync.keyUnlockPlaceholder')
     input.dataset.sync = 'join-input'
+    const nameRow = document.createElement('label')
+    nameRow.className = 'sync-row'
+    const nameLabel = document.createElement('span')
+    nameLabel.textContent = t('ui.sync.joinName')
+    const nameInput = document.createElement('input')
+    nameInput.type = 'text'
+    nameInput.className = 'ui-field'
+    nameInput.placeholder = t('ui.sync.joinNamePlaceholder')
+    nameInput.dataset.sync = 'join-name'
+    nameRow.append(nameLabel, nameInput)
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'ui-btn sync-primary'
@@ -501,7 +512,8 @@ export class SyncConfigPanel {
       if (raw === '') return
       if (!window.confirm(t('ui.sync.joinConfirm'))) return
       btn.disabled = true
-      void this.deps.join!(raw).then((r) => {
+      const name = nameInput.value.trim()
+      void this.deps.join!(raw, name || undefined).then((r) => {
         btn.disabled = false
         this.deps.toast?.(r.message, r.ok ? 'ok' : 'warn')
         // 加入会换工作区、收起设置面：成功后面板多半已经不在了
@@ -514,7 +526,7 @@ export class SyncConfigPanel {
         }
       })
     })
-    wrap.append(hint, input, btn)
+    wrap.append(hint, input, nameRow, btn)
     return wrap
   }
 

@@ -1314,6 +1314,9 @@ button.queryview-chip:hover {
   font-variant-numeric: tabular-nums;
 }
 .vc-item {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: 0 var(--ui-gap-1);
   border: 0;
   border-radius: var(--ui-radius-sm);
@@ -1325,9 +1328,8 @@ button.queryview-chip:hover {
   min-width: 0;
 }
 /*
- * 日格条目的两层：标题 ＋（视图显式 displayProps 时）一行属性。
- * 两层各自省略——省略是文本行为，块级子项承担；按钮本身不再挂 `ui-ellipsis`
- * （它现在有两个子项，截在按钮上会把属性行一起吞掉）。
+ * 日格条目是 flex 列：时刻段／标题／属性行各自省略，子项必须是 flex item 才有界可截
+ * （块按钮里它们是 inline，`ui-ellipsis` 静默失效、时刻段撑出格子）。按钮本身不挂省略。
  */
 .vc-item-title,
 .vc-item-props {

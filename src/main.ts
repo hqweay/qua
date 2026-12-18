@@ -110,7 +110,7 @@ import type { S3Values } from './core/sync/s3-config.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps, diff } from './core/kb/diff.ts'
 import { migrateMathBlocks } from './core/model/math-migration.ts'
-import { DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
+import { currentLibraryIdOf, DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { snapshotRootsOfIds, snapshotRootsOfOps } from './core/sync/snapshot-roots.ts'
@@ -2432,7 +2432,7 @@ async function joinReset(): Promise<{ ok: true; backupKey: string | null } | { o
  *   · `adoptKey` 打上 join-pending；下一轮同步走 bootstrap（快照＋尾巴），
  *     成功后清标记——中途退出也不会把「今天一行」当成本地内容推上去。
  */
-async function joinExisting(raw: string): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+async function joinExisting(raw: string, name?: string): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
   const bridge = LIBRARY_BRIDGE
   if (!bridge?.syncProbeKey || !bridge.syncAdoptKey) {
     return { ok: false, message: t('ui.sync.joinFailed', { reason: t('ui.sync.joinErr.unknown') }) }
@@ -2451,6 +2451,15 @@ async function joinExisting(raw: string): Promise<{ ok: true; message: string } 
 
   const reset = await joinReset()
   if (!reset.ok) return reset
+
+  if (name) {
+    // 加入换的是库内容，库身份不变 ⇒ 改名只动 app.json 的显示名；失败不阻断加入（内容已成功替换）。
+    const id = currentLibraryIdOf(await bridge.libraryInfo().catch(() => null))
+    if (id !== null && bridge.renameLibrary) {
+      const r = await bridge.renameLibrary(id, name).catch(() => null)
+      if (libraryStatusOf(r) !== 'ok') app.toast(t('ui.sync.joinRenameFailed'), 'warn')
+    }
+  }
 
   let adopt: { ok?: boolean; reason?: string } | undefined
   try {
@@ -3318,7 +3327,7 @@ const syncConfigBase = (): SyncConfigDeps => {
     exportKey: () => fetchExportKey(),
     keychainSecure: () => syncStatusCache.keychainSecure,
     available: () => LIBRARY_BRIDGE?.syncStatus !== undefined,
-    join: (raw) => joinExisting(raw),
+    join: (raw, name) => joinExisting(raw, name),
     snapshots: () => listSnapshots(),
     snapshotNow: (label) => snapshotNow(label),
     forkSnapshot: (snapshotName) => forkSnapshot(snapshotName),

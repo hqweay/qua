@@ -612,12 +612,12 @@ export class ViewCalendar {
     chip.className = 'vc-item'
     chip.dataset.blockId = r.block.id
     const title = blockLabel(r.block, (id) => this.deps.store.find(id))
-    // 带时钟的值在月格里也先报时刻段（只有日期的条目日期就是格子本身，不另占一行）
-    const label = span ? spanTimeLabel(span) : ''
-    if (label && !span!.start.dayOnly) {
+    // 月格的位置已经答了「哪天」，格标签只报位置答不出的「多久」；起止时刻留给提示层
+    const cellLabel = span ? monthCellTimeLabel(span) : ''
+    if (cellLabel) {
       const timeEl = document.createElement('span')
       timeEl.className = 'vc-time-label ui-ellipsis'
-      timeEl.textContent = label
+      timeEl.textContent = cellLabel
       chip.appendChild(timeEl)
     }
     const titleEl = document.createElement('span')
@@ -632,9 +632,10 @@ export class ViewCalendar {
       chip.appendChild(props)
     }
     chip.dataset.refTo = r.block.id
-    if (label) {
-      chip.dataset.tip = `${title}\n${label}`
-      chip.dataset.peekContext = label
+    const fullLabel = span ? spanTimeLabel(span) : ''
+    if (fullLabel) {
+      chip.dataset.tip = `${title}\n${fullLabel}`
+      chip.dataset.peekContext = fullLabel
     } else if (span?.end) {
       const { from, to } = spanDayRange(span)
       chip.dataset.tip = from === to ? `${title}\n${from}` : `${title}\n${from} → ${to}`
@@ -794,6 +795,22 @@ export function spanTimeLabel(span: TimeSpan): string {
   if (from === to) return `${clockOf(span.start.at)}–${clockOf(span.end.at)} (${dur})`
   const md = (day: string): string => (day.slice(0, 4) === from.slice(0, 4) ? day.slice(5) : day)
   return `${md(from)} ${clockOf(span.start.at)} – ${md(to)} ${clockOf(span.end.at)} (${dur})`
+}
+
+/**
+ * 月格条面上的时刻标签：格子的位置已经报了「哪天」，这里只报位置答不出的「多久」——
+ * 同日段报时长、跨日段报天数，点才报时刻（点没有时长可报）。起止时刻归提示层，
+ * 窄格子里报一截起止会让两头都读不全（起点见得到、终点和时长都被截掉）。
+ */
+export function monthCellTimeLabel(span: TimeSpan): string {
+  if (!span.end) return span.start.dayOnly ? '' : clockOf(span.start.at)
+  if (span.start.dayOnly || span.end.dayOnly) {
+    const { from, to } = spanDayRange(span)
+    if (from === to) return ''
+    const days = Math.round((dayStartMs(to) - dayStartMs(from)) / 86_400_000) + 1
+    return `${days}d`
+  }
+  return durationLabel(span.end.at - span.start.at)
 }
 
 export type BarLabelMode = 'full' | 'time' | 'none'
