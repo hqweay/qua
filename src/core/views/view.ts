@@ -538,6 +538,8 @@ function galleryOf(raw: unknown): CardsGalleryConfig | undefined {
 
 /** 页签视图的配置（只有方向一个位；横排是缺省，不存它） */
 export type TabsDirection = 'horizontal' | 'vertical'
+/** 导图铺开方向：双侧 / 单侧向右。`both` 是缺省，不写进配置 */
+export type MindmapDirection = 'both' | 'right'
 
 export interface TabsConfig {
   /** 切换条方向。缺省＝横向（横排是页签的默认形状，不写「默认」这个词进盘） */
@@ -1038,6 +1040,19 @@ export function withTabsDirection(view: ViewConfig, direction: TabsDirection): V
   if (direction === 'horizontal') delete tabs.direction
   else tabs.direction = direction
   next.tabs = tabs
+  return next
+}
+
+/**
+ * 写**导图铺开方向**（`'both'` ＝ 回到缺省，删键）。
+ * 与页签方向同一条纪律：纯渲染差异是配置位，只动 `mindmap.direction`。
+ */
+export function withMindmapDirection(view: ViewConfig, direction: MindmapDirection): ViewConfig {
+  const next = cloneView(view)
+  const mindmap: NonNullable<ViewConfig['mindmap']> = { ...(next.mindmap ?? {}) }
+  if (direction === 'both') delete mindmap.direction
+  else mindmap.direction = direction
+  next.mindmap = mindmap
   return next
 }
 

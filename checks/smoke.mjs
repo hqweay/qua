@@ -45313,6 +45313,36 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
   })
   assert(wide.ok, `行尾的宽屏键要真可见（尺寸/图标/读屏名）：${JSON.stringify(wide)}`)
 
+  // ④b 布局方向：切「单侧向右」→ 配置落盘，且画布上不再有左侧分支。
+  //    这是死配置的关键反证：读侧支持 right，写入口曾写死 both。
+  const setDir = (id, direction) => page.evaluate(async (args) => {
+    await window.__qua.invoke('core.view/set-mindmap-direction', {
+      owner: { kind: 'block', blockId: args.id },
+      viewId: (window.__qua.allBlocks().find((b) => b.id === args.id)?.props?._views ?? [])
+        .find((v) => v.kind === 'mindmap')?.id ?? '',
+      direction: args.direction,
+    })
+    await new Promise((r) => setTimeout(r, 200))
+  }, { id, direction })
+  await setDir(setup.id, 'right')
+  const dirState = await page.evaluate((id) => {
+    const views = window.__qua.allBlocks().find((b) => b.id === id)?.props?._views ?? []
+    const cards = [...document.querySelectorAll('.vm-node')]
+    return {
+      stored: views.find((v) => v.kind === 'mindmap')?.mindmap?.direction ?? '',
+      allRight: cards.length > 0 && cards.every((n) => n.dataset.dir === 'right'),
+      n: cards.length,
+    }
+  }, setup.id)
+  assert(dirState.stored === 'right', `方向要落进配置（实际 ${dirState.stored}）`)
+  assert(dirState.allRight, `单侧向右后不该有左侧节点：${JSON.stringify(dirState)}`)
+  // 往返：切回 both 删键退回缺省 —— 证明写入真的来回变，不是恒绿
+  await setDir(setup.id, 'both')
+  const back = await page.evaluate((id) => {
+    const views = window.__qua.allBlocks().find((b) => b.id === id)?.props?._views ?? []
+    return views.find((v) => v.kind === 'mindmap')?.mindmap?.direction ?? ''
+  }, setup.id)
+  assert(back === '', `切回双侧应删键退回缺省（实际 ${back}）`)
   // ⑤ 点击真的走 openBlock(tabWide) → 进入宽屏轴（钉住装配点，不只是画了颗按钮）
   await page.evaluate(() => { delete document.body.dataset.axis })
   await page.click('.blk-act[data-block-act="wide"]')

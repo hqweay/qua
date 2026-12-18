@@ -33,6 +33,7 @@ import {
   withFilter,
   withGroup,
   withTabsDirection,
+  withMindmapDirection,
   withListSort,
   axesFor,
   PAGE_COLUMN,
@@ -126,6 +127,7 @@ export function viewConfigCommands(
   | 'viewSetWidth'
   | 'viewSetGroup'
   | 'viewSetTabsDirection'
+  | 'viewSetMindmapDirection'
   | 'viewSetCardsPreset'
   | 'viewSetCardsColumns'
   | 'viewSetGalleryCover'
@@ -481,6 +483,18 @@ export function viewConfigCommands(
       if (!view || view.kind !== 'tabs') return false
       if (direction !== 'horizontal' && direction !== 'vertical') return false
       d.owners.write(owner, { views: upsertView(data.views, withTabsDirection(view, direction)) })
+      after(owner)
+      return true
+    },
+
+    /** 导图铺开方向：只改 `mindmap.direction`，别的 kind 当场拒绝 */
+    viewSetMindmapDirection: (owner, viewId, direction) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'mindmap') return false
+      if (direction !== 'both' && direction !== 'right') return false
+      d.owners.write(owner, { views: upsertView(data.views, withMindmapDirection(view, direction)) })
       after(owner)
       return true
     },

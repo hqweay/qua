@@ -364,6 +364,22 @@ function viewMenuModel(
         })
       }
     }
+    /** 导图的铺开方向：双侧／单侧向右。纯渲染差异 ⇒ 配置位，与页签方向同一组 */
+    if (active.kind === 'mindmap') {
+      const current = active.mindmap?.direction === 'right' ? 'right' : 'both'
+      for (const [value, label, icon] of [
+        ['both', t('ui.mindmap.dir.both'), 'lucide:git-fork'],
+        ['right', t('ui.mindmap.dir.right'), 'lucide:list-tree'],
+      ] as const) {
+        rows.push({
+          id: `view/mindmap-dir/${value}`,
+          label,
+          icon,
+          group: 'view/6-layout',
+          ...(current === value ? { keyHint: t('ui.view.current') } : {}),
+        })
+      }
+    }
     // 这张看法一个轴都没有（导图／页签／查询的平表）⇒ 不给入口：点开只有一张空面板
     if (!opts?.hideOptions && hasViewOptions(source, active?.kind ?? 'outline')) {
       rows.push({
@@ -453,6 +469,12 @@ function viewMenuModel(
         void getRegistry().invoke(
           'core.view/set-tabs-direction',
           { owner, viewId: active.id, direction: id.slice('view/tabs-dir/'.length) },
+          'menu',
+        )
+      } else if (id.startsWith('view/mindmap-dir/') && active) {
+        void getRegistry().invoke(
+          'core.view/set-mindmap-direction',
+          { owner, viewId: active.id, direction: id.slice('view/mindmap-dir/'.length) },
           'menu',
         )
       } else if (id === 'view/options') {

@@ -1453,6 +1453,8 @@ export const MSG = {
   /* 页签的方向：横排是缺省（纯渲染差异 ⇒ 配置位；激活项是页签自己的状态） */
   'ui.tabs.direction.h': '横向',
   'ui.tabs.direction.v': '纵向',
+  'ui.mindmap.dir.both': '双侧铺开',
+  'ui.mindmap.dir.right': '单侧向右',
   'ui.tabs.empty': '这一块还没有子块——每个直接子块就是一页',
   'ui.view.outline': '大纲',
   'ui.view.label': '视图',
@@ -1674,6 +1676,7 @@ export const MSG = {
   'cmd.view.set-width': '设置列宽',
   'cmd.view.set-group': '设置分组',
   'cmd.view.set-tabs-direction': '切换页签方向',
+  'cmd.view.set-mindmap-direction': '切换导图铺开方向',
   'cmd.view.set-cards-preset': '切换卡片形式',
   'cmd.view.set-cards-columns': '设置每行卡片数',
   'cmd.view.set-cover': '设置封面',

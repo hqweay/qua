@@ -29,7 +29,7 @@ import type { RefDomain } from '../props/ref-domain.ts'
 import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
 import type { SettingsSection } from '../views/surface.ts'
-import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig } from '../views/view.ts'
+import type { CalendarMode, CardsPreset, CoverRatio, MindmapDirection, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { CiteLocator } from '../relations/cite.ts'
@@ -1313,6 +1313,8 @@ export interface App {
    * 只对页签视图有意义；别的 kind 当场拒绝。
    */
   viewSetTabsDirection(owner: ViewOwnerRef, viewId: string, direction: TabsDirection): boolean
+  /** 导图的铺开方向：`both`（双侧，缺省）／`right`（单侧向右）。只对导图视图有意义 */
+  viewSetMindmapDirection(owner: ViewOwnerRef, viewId: string, direction: MindmapDirection): boolean
   /**
    * 卡片的**呈现 preset**：块卡（缺省）／画廊卡。
    * 只对 cards 视图有意义：切换卡面不换记录、不换分组。

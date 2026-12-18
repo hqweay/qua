@@ -80,6 +80,15 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (direction !== 'horizontal' && direction !== 'vertical') return false
     return app.viewSetTabsDirection(owner, viewId, direction)
   },
+  /** 导图方向：双侧／单侧右（只认这两档；是不是导图由命令层判） */
+  'core.view/set-mindmap-direction': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    const direction = S(a.direction)
+    if (!owner || !viewId) return false
+    if (direction !== 'both' && direction !== 'right') return false
+    return app.viewSetMindmapDirection(owner, viewId, direction)
+  },
   /** 卡片网格每行固定几张；`columns:null` ＝ 自动 */
   'core.view/set-cards-columns': (a, app) => {
     const owner = ownerOrCur(a, app)
