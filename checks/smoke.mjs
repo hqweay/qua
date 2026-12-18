@@ -45320,6 +45320,13 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
   const axis = await page.evaluate(() => document.body.dataset.axis || '')
   assert(axis === 'wide', `点宽屏键应进宽屏轴（实际 ${axis}）`)
 
+  // ⑥ 进入宽屏后这颗键退场：退档只有右上角那颗在管，不能同屏两颗「退出宽屏」
+  const hiddenInWide = await page.evaluate(() => {
+    const b = document.querySelector('.blk-act[data-block-act="wide"]')
+    return b ? getComputedStyle(b).display === 'none' : true
+  })
+  assert(hiddenInWide, '宽屏态下行尾宽屏键应隐藏（退档归右上角那颗）')
+
   await ctx.close()
   return `${geom.nodes.length} 节点 / ${geom.edges.length} 边：端点贴边、文字零溢出、根居中、宽屏入口在场`
 })

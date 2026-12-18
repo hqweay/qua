@@ -540,6 +540,14 @@ body[data-axis='wide'] #doc {
 .axis-exit:hover {
   color: var(--ui-text);
 }
+/*
+  宽屏态下行尾那颗「宽屏打开」是死键：这一块已经是当前页签、档位也已是宽屏，
+  `openBlock` 不会再切档。退档只有右上角这一颗在管（窗口级，不是块级）——
+  让行尾键在这一档退场，避免同屏两颗「退出宽屏」互相重复。CSS 一处覆盖所有面。
+*/
+body[data-axis='wide'] .blk-act[data-block-act='wide'] {
+  display: none;
+}
 
 /* 启动级持久告警（数据只读 / 保存失败）：固定在中上，不参与三槽布局 */
 .boot-notice {
