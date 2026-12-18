@@ -1422,7 +1422,12 @@ export class RenderOps {
    *   · 没变的行相对序没变（两行互相换位要搬它们的节点——那也是重建）；
    *   · 段根（depth 0）不新增、不改外观（要搭 `.sec` 壳或换行头，交给整页）。
    */
-  rebuildAddedRows(): boolean {
+  /**
+   * @param unchangedOk 行投影与上次渲染完全一致（没有增/改/移）时也算「已处理」。
+   *   里层编辑岛发起、而本编辑器的可见行根本没变的写入靠它免掉整页重建——
+   *   整页清空容器会把正在编辑的岛连根摘下，hover/focus 全丢。
+   */
+  rebuildAddedRows(unchangedOk = false): boolean {
     if (this.ed.deferWhileComposing()) return true
     if (this.ed.layout !== 'column' || this.ed.virtualize) return false
     if (this.foldSig() !== this.renderedFoldSig) return false
@@ -1470,7 +1475,7 @@ export class RenderOps {
       last = i
     }
     const added = rows.filter((r) => !oldById.has(r.block.id))
-    if (added.length === 0 && restyled.size === 0 && refresh.size === 0) return false
+    if (added.length === 0 && restyled.size === 0 && refresh.size === 0) return unchangedOk
     for (const r of added) if (r.depth === 0) return false
     const rebuilt = new Set([...restyled, ...added.map((r) => r.block.id)])
     /**

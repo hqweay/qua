@@ -1209,6 +1209,14 @@ export class BlockEditor {
              * 的样子是「改了树，另一处不变，失焦才跳」。
              */
             if (structural) {
+              /**
+               * **里层编辑岛发起的结构写入**：岛只是本编辑器 DOM 里的一个渲染面，
+               * 它自己已经把新行画好了。能按行增量归位（包括「本编辑器可见行根本没变」
+               * ——变化藏在视图身体里）就不整页重建：整页清空会把正在编辑的岛连根摘下，
+               * 焦点交给 body 再请回来、hover 断一帧，折叠三角和卡片动作都重播淡入。
+               * 不能增量时才退回结构重载。
+               */
+              if (this.islandSource(source) && this.render.rebuildAddedRows(true)) return
               this.reloadFromStore(true, ids, true)
               return
             }
@@ -1629,6 +1637,11 @@ export class BlockEditor {
    * 这也是正文那份冻结判据的全部（见 `reloader`）：焦点在本容器**自己的行**上时
    * 它可以随时重排，否则别的视图每改一次，正文就停在旧形状。
    */
+  /** 发起者是不是嵌在本编辑器 DOM 里的里层编辑岛（如视图身体里的子树编辑器） */
+  private islandSource(source: unknown): boolean {
+    return source instanceof BlockEditor && source !== this && this.container.contains(source.container)
+  }
+
   private nestedEditorActive(): boolean {
     /**
      * 自己的输入不算「里层」：本实例正在打字时，别的视图的变化该按 id 更新别的行，

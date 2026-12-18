@@ -46086,8 +46086,41 @@ await check('T357d 导图大纲节点：折叠三角只跟自己那一行 hover�
   await page.waitForTimeout(220)
   const hoverBefore = await foldOpacity(ids.A)
   const topBefore = await page.evaluate((sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? -1, card)
+  // 回车那一刻：正在编辑的岛不得被外层主编辑器的整页结构重载摘掉（焦点丢一帧、
+  // hover 断一帧都会让折叠三角和卡片动作重播淡入）；只认按下期间的事件，不认之前悬停的过渡。
+  await page.evaluate((sel) => {
+    const c = document.querySelector(sel)
+    window.__mmFlicker = { focusout: 0, trans: [] }
+    window.__mmActiveHost = document.activeElement
+    document.addEventListener(
+      'focusout',
+      (e) => {
+        if (e.target instanceof Element && e.target.classList.contains('inline-editor')) window.__mmFlicker.focusout++
+      },
+      true,
+    )
+    document.addEventListener(
+      'transitionstart',
+      (e) => {
+        if (e.propertyName === 'opacity' && e.target instanceof Element && c?.contains(e.target)) {
+          window.__mmFlicker.trans.push(e.target.className)
+        }
+      },
+      true,
+    )
+  }, card)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(450)
+  const flicker = await page.evaluate(() => ({
+    focusout: window.__mmFlicker.focusout,
+    trans: window.__mmFlicker.trans,
+    sameHost: document.activeElement === window.__mmActiveHost,
+    editing: document.activeElement instanceof Element && document.activeElement.classList.contains('inline-editor'),
+  }))
+  assert(
+    flicker.focusout === 0 && flicker.trans.length === 0 && flicker.sameHost && flicker.editing,
+    `里层编辑器回车新建块不得摘岛重挂（焦点离场/折叠与卡片动作重播淡入）：${JSON.stringify(flicker)}`,
+  )
   const hoverAfter = await foldOpacity(ids.A)
   const topAfter = await page.evaluate((sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? -1, card)
   const kids3 = await page.evaluate(
