@@ -45390,12 +45390,14 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
 })
 
 /**
- * T357a：导图节点＝块本身 —— 双击就地编辑、拖拽改父子。
- * 钉三件事：①双击普通文字进单格编辑（不是跳转）；②打字进模型、Enter 收尾后投影回来；
- * ③拖一个节点到另一个节点内部，走 core.tree/move 改父（不是自由坐标、不是新边）。
- * 反向验证：把 cell.edit 去掉 ⇒ ①②红；把 bindNodeDrop 的 onDrop 去掉 ⇒ ③红。
+ * T357a：导图节点＝块本身 —— 单击进**单块完整编辑器**（只画这一块、不做结构写）、拖拽改父子。
+ * 钉四件事：①单击普通文字进完整编辑器（`subtree` 模式、块标在场，不是跳转）；②只画当前块
+ * （根有子块也只渲染这一块）；③打字进模型、Shift+Enter 不建子块、Enter 收尾后投影回来；
+ * ④拖一个节点到另一个节点内部，走 core.tree/move 改父（不是自由坐标、不是新边）。
+ * 反向验证：把 editSingle 去掉 ⇒ ①红；把 noStructure 去掉 ⇒ Shift+Enter 建出看不见的子块 ⇒ ③红；
+ * 把 bindNodeDrop 的 onDrop 去掉 ⇒ ④红。
  */
-await check('T357a 导图节点：双击就地编辑、拖拽改父', async () => {
+await check('T357a 导图节点：单击进单块完整编辑（不建子块）、拖拽改父', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
 
@@ -45418,39 +45420,89 @@ await check('T357a 导图节点：双击就地编辑、拖拽改父', async () =
   assert(setup.kids.length >= 2, `导图容器要至少两个子块：${JSON.stringify(setup)}`)
   await page.waitForTimeout(300)
 
-  // ① 双击一个非根节点 → 单格编辑器在场、节点进入编辑态
+  // ① 单击一个非根节点 → 完整编辑器在场（subtree 模式、块标可见）、节点进入编辑态
   const target = setup.kids[0]
   const node = page.locator(`.vm-node[data-block-id="${target}"]`)
-  await node.dblclick()
+  await node.click()
+  await page.waitForTimeout(150)
   const editing = await page.evaluate(
     (id) => {
       const card = document.querySelector(`.vm-node[data-block-id="${id}"]`)
+      const ed = card?.querySelector('.inline-editor')
+      const left = card?.querySelector('.inline-editor .blk > .left')
       return {
         flag: card?.dataset.editing,
-        editor: !!card?.querySelector('.inline-editor[data-inline-mode="cell"]'),
+        mode: ed?.dataset?.inlineMode ?? '',
+        leftShown: left ? getComputedStyle(left).display !== 'none' : false,
+        rows: card?.querySelectorAll('.inline-editor .blk').length ?? 0,
       }
     },
     target,
   )
-  assert(editing.flag === '1' && editing.editor, `双击应进就地编辑：${JSON.stringify(editing)}`)
+  assert(editing.flag === '1' && editing.mode === 'subtree', `单击应进完整编辑器：${JSON.stringify(editing)}`)
+  assert(editing.leftShown, `完整编辑器要有块标（不是单格那种裸正文）：${JSON.stringify(editing)}`)
+  assert(editing.rows === 1, `只画当前块：${JSON.stringify(editing)}`)
 
-  // ② 打字进模型、Enter 收尾、投影回来
-  const before = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.[0]?.v ?? '', target)
+  // ② 打字进模型；Shift+Enter（建子块）被结构闸拒（不建出看不见的块）；Enter 收尾、投影回来
+  const before = await page.evaluate((id) => {
+    const b = window.__qua.__editor.store.find(id)
+    return {
+      text: (b?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+      kids: (b?.children ?? []).filter((c) => !c.deleted).length,
+    }
+  }, target)
   await page.keyboard.type('改')
+  await page.keyboard.press('Shift+Enter')
+  await page.waitForTimeout(200)
+  const afterShift = await page.evaluate((id) => {
+    const b = window.__qua.__editor.store.find(id)
+    const card = document.querySelector(`.vm-node[data-block-id="${id}"]`)
+    return {
+      text: (b?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+      kids: (b?.children ?? []).filter((c) => !c.deleted).length,
+      editing: card?.dataset.editing,
+    }
+  }, target)
+  assert(afterShift.text.includes('改'), `打字要进模型：${before.text} → ${afterShift.text}`)
+  assert(afterShift.kids === before.kids, `Shift+Enter 不能在编辑器建子块：${before.kids} → ${afterShift.kids}`)
+  assert(afterShift.editing === '1', `被拒的结构写不该丢掉编辑态：${JSON.stringify(afterShift)}`)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(250)
   const after = await page.evaluate(
     (id) => {
       const b = window.__qua.__editor.store.find(id)
       const card = document.querySelector(`.vm-node[data-block-id="${id}"]`)
-      return { text: b?.content?.[0]?.v ?? '', editing: card?.dataset.editing, projected: !!card?.querySelector('.vm-node-text') }
+      return {
+        text: (b?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+        editing: card?.dataset.editing,
+        projected: !!card?.querySelector('.vm-node-text'),
+      }
     },
     target,
   )
-  assert(after.text.includes('改'), `打字要进模型：${before} → ${after.text}`)
+  assert(after.text.includes('改'), `打字要进模型：${after.text}`)
   assert(after.editing === undefined && after.projected, `Enter 后回投影：${JSON.stringify(after)}`)
 
-  // ③ 拖第一个子块到第二个子块内部 → parent 变成第二个
+  // ③ 有子块的根节点也只画这一块（子块归导图别的节点，不画进编辑器）
+  await page.locator(`.vm-node[data-block-id="${setup.mapId}"]`).click()
+  await page.waitForTimeout(150)
+  const rootEdit = await page.evaluate(
+    (id) => {
+      const card = document.querySelector(`.vm-node[data-block-id="${id}"]`)
+      return {
+        editing: card?.dataset.editing,
+        rows: card?.querySelectorAll('.inline-editor .blk').length ?? 0,
+        kids: (window.__qua.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted).length,
+      }
+    },
+    setup.mapId,
+  )
+  assert(rootEdit.kids > 0, `前置：根确有子块：${JSON.stringify(rootEdit)}`)
+  assert(rootEdit.editing === '1' && rootEdit.rows === 1, `有子块的根节点也只画这一块：${JSON.stringify(rootEdit)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+
+  // ④ 拖第一个子块到第二个子块内部 → parent 变成第二个
   const [dragId, ontoId] = setup.kids
   const moved = await page.evaluate(
     ({ dragId, ontoId }) => {
@@ -45475,7 +45527,7 @@ await check('T357a 导图节点：双击就地编辑、拖拽改父', async () =
   assert(moved.parentNow, `拖到节点内部应改父：${JSON.stringify(moved)}`)
 
   await ctx.close()
-  return '双击进单格编辑、打字落模型、拖拽改父'
+  return '单击进单块完整编辑（不建子块）、打字落模型、拖拽改父'
 })
 
 /**

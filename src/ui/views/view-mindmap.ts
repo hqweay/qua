@@ -447,32 +447,29 @@ export class ViewMindmap {
       card.style.width = CSS.px(NODE_W).toString()
       card.appendChild(this.projectText(n.block, card))
 
-      // 单击＝打开（与块标/卡片同一落点，修饰键照旧）；双击＝就地改正文。
-      // 浏览器在双击前先派两次 click，用短计时器吃掉单击那一发。
-      let clickTimer = 0
+      // 单击（无修饰）＝就地进单块完整编辑（与卡片同一条手势）；修饰键＝打开（`openActionOf` 唯一取法）。
+      // 正在编辑这一块时，点它是编辑器自己的事（不再重开／不抢焦点）。
       card.addEventListener('click', (e) => {
-        if (this.deps.editingId() === n.block.id || clickTimer !== 0) return
-        const place = openActionOf(clickModsOf(e))
-        clickTimer = window.setTimeout(() => {
-          clickTimer = 0
-          this.deps.openBlock(n.block.id, place)
-        }, 220)
-      })
-      card.addEventListener('dblclick', (e) => {
-        if (clickTimer !== 0) window.clearTimeout(clickTimer)
-        clickTimer = 0
-        e.preventDefault()
-        e.stopPropagation()
+        if (this.deps.editingId() === n.block.id) return
+        const action = openActionOf(clickModsOf(e))
         const el = e.target instanceof HTMLElement ? e.target : card
         const hit = routeCellClick(el)
         // 引用/原子仍走导航：与表格/卡片同一条 routeCellClick 判据
         if (hit.kind !== 'none') {
-          if (hit.kind === 'ref') this.deps.openBlock(hit.hit.to, openActionOf(clickModsOf(e)))
-          else this.deps.openBlock(n.block.id, openActionOf(clickModsOf(e)))
+          e.preventDefault()
+          e.stopPropagation()
+          if (hit.kind === 'ref') this.deps.openBlock(hit.hit.to, action)
+          else this.deps.openBlock(n.block.id, action)
+          return
+        }
+        e.preventDefault()
+        e.stopPropagation()
+        if (action !== 'center') {
+          this.deps.openBlock(n.block.id, action)
           return
         }
         card.dataset.editing = '1'
-        this.deps.cell.edit(n.block.id, card, { x: e.clientX, y: e.clientY })
+        this.deps.cell.editSingle(n.block.id, card, { point: { x: e.clientX, y: e.clientY } })
       })
       // 起拖：只认本树节点；载荷与正文/卡片共用同一份 dnd 协议
       card.addEventListener('dragstart', (e) => {

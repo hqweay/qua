@@ -109,6 +109,11 @@ export interface EditableBlockDeps {
    */
   structuralScope?: 'document' | 'roots'
   /**
+   * **这一台只改内容、不做结构写**（默认 false；见 `ViewOpts.noStructure`）。
+   * 单块编辑面（导图节点）用：子块由外面画，这里建子块／拆块／移动／删除都会造出看不见的块。
+   */
+  noStructure?: boolean
+  /**
    * **段根可不可以删**（默认可）。根是真实块，删除＝软删（⌘Z 可回），面随后按
    * store 重算收尾——派生行、页签身体都吃这个默认。显式关闭的只有**绑定单一块、
    * 没有重算可依赖的岛**：侧槽窗口（根是钉住的锚块，删掉窗口就没有对象）与
@@ -290,6 +295,7 @@ export class EditableBlock {
       ...(this.deps.embedBodies === false ? { embedBodies: false } : {}),
       ...(this.deps.embedHostId ? { embedHostId: this.deps.embedHostId } : {}),
       ...(this.deps.structuralScope ? { structuralScope: this.deps.structuralScope } : {}),
+      ...(this.deps.noStructure ? { noStructure: true } : {}),
       ...(this.deps.emptyPlaceholder !== undefined ? { emptyPlaceholder: this.deps.emptyPlaceholder } : {}),
       onExpandContext: this.deps.onExpandContext,
       onContextBack: this.deps.onContextBack,

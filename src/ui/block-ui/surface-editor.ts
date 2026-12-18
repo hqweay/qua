@@ -209,9 +209,10 @@ export class SurfaceEditor {
     slot: HTMLElement
     /**
      * 这一格装的是什么：`cell` ＝ 这一块的那一行（↵ 提交、Esc 写回）；
-     * `subtree` ＝ 这一块连同子块（↵/Tab 是编辑器的，Esc 只结束编辑、不写回）。
+     * `subtree` ＝ 这一块连同子块（↵/Tab 是编辑器的，Esc 只结束编辑、不写回）；
+     * `single` ＝ 这一块、不画子块、不做结构写（单块编辑面：导图节点这类）。
      */
-    mode: 'cell' | 'subtree'
+    mode: 'cell' | 'subtree' | 'single'
     /** 打开那一刻的样子：Esc 取消要写回它（只对 `cell` 成立） */
     content: readonly unknown[]
     modified: number
@@ -397,13 +398,44 @@ export class SurfaceEditor {
     at?: { blockId?: string; point?: { x: number; y: number } },
     fold?: RowFoldSnapshot,
   ): void {
-    if (this.cur?.mode === 'subtree' && this.cur.blockId === rootId && this.cur.slot === slot && slot.isConnected) return
+    this.openTreeEditor('subtree', rootId, slot, at, fold)
+  }
+
+  /**
+   * 在**这一格**里打开这一块的**单块完整编辑器**（导图节点这类）：与 `editSubtree`
+   * 同一台完整编辑器（完整键盘、marks、跟随 store），差别有两处，都是「装什么、能改什么」：
+   *
+   *   · **只画这一块**（`viewRootId`）：它自己的子块由外面画（导图上是别的节点）；
+   *   · **不做结构写**（`noStructure`）：在这一块下建子块／拆块／移动／删除都会造出
+   *     看不见的块 —— 整笔事务被拒并回滚（回车由 `bindKeys` 收成「敲完了」）。
+   *
+   * `load` 走 `loadPage` 并显式带 `viewRootId`：`reloadFromStore` 会按「有没有激活视图」
+   * 重算 `viewRootId`，而这一面**永远**不画子块 —— 判据不随看法变（title-editor 同一个坑）。
+   */
+  editSingle(
+    blockId: string,
+    slot: HTMLElement,
+    at?: { blockId?: string; point?: { x: number; y: number } },
+  ): void {
+    this.openTreeEditor('single', blockId, slot, at)
+  }
+
+  /** `editSubtree`（`subtree`）与 `editSingle`（`single`）共用的装配：只差 `viewRootId`／结构闸／载入方式 */
+  private openTreeEditor(
+    mode: 'subtree' | 'single',
+    rootId: string,
+    slot: HTMLElement,
+    at?: { blockId?: string; point?: { x: number; y: number } },
+    fold?: RowFoldSnapshot,
+  ): void {
+    const single = mode === 'single'
+    if (this.cur?.mode === mode && this.cur.blockId === rootId && this.cur.slot === slot && slot.isConnected) return
     this.commit()
     const root = this.deps.store.find(rootId)
     if (!root) return
     const host = document.createElement('div')
     host.className = 'inline-editor'
-    // 子树：这一格装的是一棵树，行就是投影行本身（不归零行盒/字体/块标）
+    // 子树/单块：这一格装的是一棵树或一块，行就是投影行本身（不归零行盒/字体/块标）
     host.dataset.inlineMode = 'subtree'
     // 属性行的**行集**与读态同一份：白名单在编辑一开始取一次（改视图配置会重画这一面）
     const displayProps = this.deps.displayProps?.()
@@ -411,8 +443,9 @@ export class SurfaceEditor {
       host,
       store: this.deps.store,
       write: this.deps.write,
-      // 这一格装的是「这一块的树」：子块照画（与 `edit` 的唯一实质差别）
+      // 这一格装的是「这一块的树」（子树）或只这一块（single）
       initialRoots: [root],
+      ...(single ? { viewRootId: rootId, noStructure: true } : {}),
       ...(displayProps !== undefined ? { displayProps } : {}),
       // 读态的折态原样带进来（同一张卡的两个态是同一个视图）
       ...(fold?.bodyFolded !== undefined ? { initialBodyFolded: fold.bodyFolded } : {}),
@@ -421,13 +454,25 @@ export class SurfaceEditor {
       // 岛与块 id 绑定：删根＝岛失去对象，删除显式关——收尾由卡片层决定
       allowRootRemove: false,
       embedBodies: false,
-      // 跟随 store（与侧槽窗口同一条）：子块在别处被改，这一格也要跟上；
-      // 正在打字/组合期由 `EditableBlock` 的冻结策略兜住，不会换掉手下的 DOM
-      load: (ed, ids) => {
-        if (!ed) return
-        if (ids && !ids.some((i) => flatten(ed.doc).some((b) => b.id === i))) return
-        ed.reloadFromStore()
-      },
+      ...(single
+        ? {
+            // 只画这一块：每次重取都带显式 viewRootId（不从「有没有激活视图」重算）
+            load: (ed: BlockEditor | null, ids?: readonly string[]): void => {
+              if (!ed) return
+              const b = this.deps.store.find(rootId)
+              if (b && ids && ids.length > 0 && !ids.includes(b.id)) return
+              ed.loadPage({ roots: b ? [b] : [], folded: ed.doc.folded, ...(b ? { viewRootId: b.id } : {}) })
+            },
+          }
+        : {
+            // 跟随 store（与侧槽窗口同一条）：子块在别处被改，这一格也要跟上；
+            // 正在打字/组合期由 `EditableBlock` 的冻结策略兜住，不会换掉手下的 DOM
+            load: (ed: BlockEditor | null, ids?: readonly string[]) => {
+              if (!ed) return
+              if (ids && !ids.some((i) => flatten(ed.doc).some((b) => b.id === i))) return
+              ed.reloadFromStore()
+            },
+          }),
       wire: (ed, change) => this.deps.wire(ed, change),
       // 子树面接宿主面的身体缓存：读态与编辑态是同一批实例（收养不重建）
       ...(this.deps.rowBodies ? { rowBodies: this.deps.rowBodies } : {}),
@@ -437,9 +482,9 @@ export class SurfaceEditor {
     })
     slot.replaceChildren(island.root)
     const ed = island.ensureEditor()
-    this.cur = { island, blockId: rootId, slot, mode: 'subtree', content: root.content, modified: root.modified }
+    this.cur = { island, blockId: rootId, slot, mode, content: root.content, modified: root.modified }
     slot.dataset.editing = '1'
-    this.bindKeys(island.root, ed, rootId, 'subtree')
+    this.bindKeys(island.root, ed, rootId, mode)
     ed.focusSelf({ preventScroll: true })
     const targetId = at?.blockId && this.deps.store.find(at.blockId) ? at.blockId : rootId
     const target = this.deps.store.find(targetId)
@@ -469,7 +514,8 @@ export class SurfaceEditor {
   cancel(): void {
     const cur = this.cur
     if (!cur) return
-    if (cur.mode === 'subtree') {
+    // 子树与单块编辑器都边打边写，取消只结束编辑（写回只服务 `cell`）
+    if (cur.mode !== 'cell') {
       this.commit()
       return
     }
@@ -504,7 +550,13 @@ export class SurfaceEditor {
    *    不拦的话 Enter 会命中「拆块」命令——在格子里拆出一块**看不见**的块。
    *    ⚠️ 但子树里的 Esc 不能抢代码岛的那一档：焦点在 CM6 里时让编辑器自己收。
    */
-  private bindKeys(root: HTMLElement, ed: BlockEditor, blockId: string, mode: 'cell' | 'subtree', nav?: CellCommitNav): void {
+  private bindKeys(
+    root: HTMLElement,
+    ed: BlockEditor,
+    blockId: string,
+    mode: 'cell' | 'subtree' | 'single',
+    nav?: CellCommitNav,
+  ): void {
     if (mode === 'cell' && nav) {
       this.cur?.unbindKeys?.()
       const unbind = bindCellKeys(root, nav, {
@@ -531,6 +583,7 @@ export class SurfaceEditor {
           if (mode === 'subtree') return
           if (e.isComposing || ed.probe.isComposing) return
           // ⇧↵ 换行（与正文一致）；其余 ↵ 是「敲完了」
+          // 单块编辑器（single）也走这一支：结构写被 `noStructure` 拒，不拦这里↵就成了按了没反应
           if (e.shiftKey) return
           e.preventDefault()
           e.stopPropagation()

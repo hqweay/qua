@@ -178,6 +178,28 @@ import { StructOps } from './structure-ops.ts'
 import { RenderOps } from './render-ops.ts'
 import { bindEditorEvents, type AtomMenuHit, type RefClickHit, type RefClickMods, type TriggerQuery } from './editor-events.ts'
 
+/**
+ * **结构闸哨兵**（`ViewOpts.noStructure`）：单块编辑面的结构写（建块／移动／删除）在
+ * 写漏斗被拒 —— 事务整笔回滚，`write` 回报「没写成」（调用方走 abort 分支）。
+ */
+const STRUCTURE_REFUSED: unique symbol = Symbol('structure-refused')
+
+/**
+ * 包住事务句柄：这一台只改内容 ⇒ `insert`/`move`/`remove`/`restore` 一律抛哨兵。
+ * 其余（`patch`／属性／别名…）原样放行 —— 非结构写不受影响。
+ */
+function lockedTx(tx: Tx): Tx {
+  const deny = (): never => {
+    throw STRUCTURE_REFUSED
+  }
+  return new Proxy(tx, {
+    get(target, prop, receiver) {
+      if (prop === 'insert' || prop === 'move' || prop === 'remove' || prop === 'restore') return deny
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+}
+
 export interface Probe {
   isComposing: boolean
   compositionSeq: string[]
@@ -382,6 +404,14 @@ export interface ViewOpts {
    * 「结果里有哪几行」当成可编辑的容器。
    */
   structuralScope?: 'document' | 'roots'
+  /**
+   * **这一台只改内容、不做结构写**（默认 false）。
+   *
+   * 单块编辑面（导图节点这类编辑器）：它只画这一块，子块由外面画（导图上是
+   * 别的节点）⇒ 在这里建子块／拆块／移动／删除会造出看不见的块。
+   * 结构写（`insert`/`move`/`remove`/`restore`）在写漏斗整笔拒绝并回滚。
+   */
+  noStructure?: boolean
   /**
    * 是否跟随共享 store **自动重载**（默认 true）。
    *
@@ -987,6 +1017,8 @@ export class BlockEditor {
   rootRemoveFill: boolean
   /** 结构动作的可寻址层（见 `ViewOpts.structuralScope`）；协作对象也读它挡结构粘贴（ClipboardOps.moveClipboardRun） */
   structuralScope: 'document' | 'roots'
+  /** 只改内容、不做结构写（见 `ViewOpts.noStructure`） */
+  readonly noStructure: boolean
   /** 段的排列（视图配置；`data-layout` 供 CSS 选择，见 `setLayout`）；装配层按它挡住只属单列的行为 */
   private _layout: SecLayout = 'column'
   /**
@@ -1083,19 +1115,19 @@ export class BlockEditor {
     this.allowRootRemove = o.allowRootRemove !== false
     this.rootRemoveFill = o.rootRemoveFill !== false
     this.structuralScope = o.structuralScope ?? 'document'
+    this.noStructure = o.noStructure === true
     // 写入口不再无条件作废字段表：正文写入不碰标签声明/定义，缓存键是修订号＋索引身份
     this.write = (fn, source, opts) => {
       // 发起写的编辑器就是自己（见 `Run` 的 source 口径）：不注入的话，装配层的
       // 「活动编辑器」兜底会把跨表面的一笔写记到别的编辑器头上，那台就跳过重画，
       // 界面停在拖拽前。
-      const r = o.write(
-        (tx) => {
-          const r = fn(tx)
-          this.struct.keepWritableSlots(tx)
-          return r
-        },
-        source ?? this,
-        {
+      const task = (tx: Tx) => {
+        const r = fn(this.noStructure ? lockedTx(tx) : tx)
+        this.struct.keepWritableSlots(tx)
+        return r
+      }
+      try {
+        const r = o.write(task, source ?? this, {
           ...opts,
           /**
            * 事务出口的捕获并进**当前动作**的袋子：一次结构动作可能拆成几笔写，
@@ -1104,11 +1136,15 @@ export class BlockEditor {
           capture: (u) => {
             this.entryCap = this.entryCap ? mergeCapture(this.entryCap, u) : u
           },
-        },
-      )
-      // 模型写了 ⇒ 备注标记可能要跟上（内容变了锚跟着动、锚本身被增删）
-      this.scheduleAnnoPaint()
-      return r
+        })
+        // 模型写了 ⇒ 备注标记可能要跟上（内容变了锚跟着动、锚本身被增删）
+        this.scheduleAnnoPaint()
+        return r
+      } catch (e) {
+        // 结构闸：整笔回滚（`kb.tx` 已回滚）并回报「没写成」——调用方按 falsy 走 abort 分支
+        if (e === STRUCTURE_REFUSED) return undefined as never
+        throw e
+      }
     }
     this.onExpandContext = o.onExpandContext
     this.onContextBack = o.onContextBack
@@ -4713,6 +4749,8 @@ export class BlockEditor {
       dropRefused: (draggedId, targetId, zone) => dropRefused(this.doc, draggedId, targetId, zone),
       acceptsChildren: (id) => {
         if (id === '') return false
+        // 结构闸：这一台不做结构写 ⇒ 任何目标都没有「里面」这一区（悬停期就折算成后面）
+        if (this.noStructure) return false
         // store 是共享的：目标行属于另一个露面（镜像／挂载区／槽里的卡）时也答得出来
         const b = locate(this.doc, id)?.block ?? this.store.find(id)
         return b ? typeDeclOf(b).children !== 'none' : false
