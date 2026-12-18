@@ -93,8 +93,8 @@ export const LIBRARY_FORMAT = 1
  * 生命周期同资产行；`ocr_rev` 与当前不符 ＝ 待补算。索引面多一路来源（`ocr`），
  * 所以同时清空派生索引、状态落回 `pending`（与 v18 同一条做法）。内容不动。
  *
- * **不写数据迁移**：原型不做旧数据迁移，旧库作废重 seed（`judgeDbVersion` 判到
- * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
+ * **升级必须迁移，不做旧数据兼容**：`judgeDbVersion` 判到 `migrate` 时按 `MIGRATIONS`
+ * 逐步搬到当前形状，之后读写只认当前形状、不留双读分支；迁移步骤集中隔离、过时整步删。
  * `user_version` 只增不减。
  */
 export const DB_SCHEMA_VERSION = 27
@@ -109,8 +109,8 @@ export const DB_SCHEMA_VERSION = 27
  * v2：早期增量维护会跳过「父块未装进工作集」的同步落点，存量表可能缺行而仍写着
  * `ready`。v2 让这些库在升级后重建一次；之后的漏行由写入侧 `incomplete` 标 pending 兜底。
  *
- * 为什么不塞进 `DB_SCHEMA_VERSION`：迁移是「只丢旧形状、不搬数据」，而这张表能由内容
- * 重算；把重算挂到迁移上会让开库变成一次同步大计算。
+ * 为什么不塞进 `DB_SCHEMA_VERSION`：这张表是派生数据、能由内容重算，不是内容形状迁移
+ * （清状态重建一次即可）；把重建挂到内容迁移上会让开库变成一次同步大计算。
  */
 export const DERIVED_PATH_VERSION = '2'
 

@@ -15,8 +15,8 @@
  * 有 `backend` 字段就能说清「这是另一个后端的库」（`incompatible`），
  * 而不是误判成 `corrupt`、让用户以为数据坏了。
  *
- * ⚠️ 写信封会让**升级前的旧库读不出来**（旧值是裸 JSON）。原型不做旧数据迁移：
- *    `WORKSPACE_VERSION` 升一，旧库走 `expired` 显式作废重 seed。
+ * ⚠️ 写信封会让**升级前的旧库读不出来**（旧值是裸 JSON）。浏览器侧迁移表尚未补齐：
+ *    目前 `WORKSPACE_VERSION` 升一，旧库走 `expired` 显式作废重 seed（欠账，见 ROADMAP）。
  */
 import type { CommitBatch, LoadResult, SaveResult, StoragePort } from './port.ts'
 import { createSerialQueue } from './queue.ts'
