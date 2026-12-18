@@ -1448,6 +1448,8 @@ export class RenderOps {
       if (!id || oldById.has(id)) return false
       oldById.set(id, el)
     }
+    /** 这次删除掉的行（仍在行投影里的才保留；段根删除要拆段壳，交整页） */
+    const removed = new Set<string>()
     /** 外观没变、留在原地不动的行（stable）／外观没变但正文得重画的行（refresh） */
     const stable = new Set<string>()
     const refresh = new Set<string>()
@@ -1455,7 +1457,11 @@ export class RenderOps {
     const restyled = new Set<string>()
     for (const id of oldById.keys()) {
       const i = pos.get(id)
-      if (i === undefined) return false
+      if (i === undefined) {
+        if (oldById.get(id)!.dataset.depth === '0') return false
+        removed.add(id)
+        continue
+      }
       const r = rows[i]
       const metaOk = this.rowMeta.get(id) === this.rowKey(r, single)
       if (!metaOk) {
@@ -1475,7 +1481,7 @@ export class RenderOps {
       last = i
     }
     const added = rows.filter((r) => !oldById.has(r.block.id))
-    if (added.length === 0 && restyled.size === 0 && refresh.size === 0) return unchangedOk
+    if (added.length === 0 && restyled.size === 0 && refresh.size === 0 && removed.size === 0) return unchangedOk
     for (const r of added) if (r.depth === 0) return false
     const rebuilt = new Set([...restyled, ...added.map((r) => r.block.id)])
     /**
@@ -1512,6 +1518,15 @@ export class RenderOps {
     const targetBlocks = slots.map((s) => s.r.block)
     const gutters = gutterFieldsFor(targetBlocks, this.ed.store.blocks, derive)
     const below = this.belowOf(targetBlocks, derive)
+    for (const id of removed) {
+      this.ed.embeds.disposeRow(id)
+      oldById.get(id)?.remove()
+      this.ed.dropRowEl(id)
+      this.mounted.delete(id)
+      this.forgetHeight(id)
+      this.rowMeta.delete(id)
+      this.rowRefs.delete(id)
+    }
     for (const id of restyled) {
       this.ed.embeds.disposeRow(id)
       oldById.get(id)?.remove()

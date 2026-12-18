@@ -46131,8 +46131,121 @@ await check('T357d 导图大纲节点：折叠三角只跟自己那一行 hover�
     hoverBefore > 0.5 && hoverAfter > 0.5 && kids3 === 3 && Math.abs(topAfter - topBefore) <= 1,
     `悬停父行时回车新建块，卡片长高不应把行挪离指针/闪退折叠三角：${JSON.stringify({ hoverBefore, hoverAfter, topBefore, topAfter, kids3 })}`,
   )
+  // 从空子行退格删掉它：同样只摘这一行，不得整页重挂把指针下的父行 hover 断掉
+  const rowsBeforeDel = await page.locator(`${card} .blk`).count()
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(450)
+  const delFlicker = await page.evaluate(() => ({
+    focusout: window.__mmFlicker.focusout,
+    trans: window.__mmFlicker.trans,
+    sameHost: document.activeElement === window.__mmActiveHost,
+    editing: document.activeElement instanceof Element && document.activeElement.classList.contains('inline-editor'),
+  }))
+  const rowsAfterDel = await page.locator(`${card} .blk`).count()
+  const foldAfterDel = await foldOpacity(ids.A)
+  assert(
+    delFlicker.focusout === 0 &&
+      delFlicker.trans.length === 0 &&
+      delFlicker.sameHost &&
+      delFlicker.editing &&
+      rowsAfterDel === rowsBeforeDel - 1 &&
+      foldAfterDel > 0.5,
+    `退格删掉空子行不得摘岛重挂（焦点离场/折叠与动作重播淡入）：${JSON.stringify({ delFlicker, rowsBeforeDel, rowsAfterDel, foldAfterDel })}`,
+  )
   await ctx.close()
-  return '父行折叠三角只跟自己的 hover；高度变化不重对中，指针下的父行 hover 不丢、三角不闪'
+  return '父行折叠三角只跟自己的 hover；新增/删除行都不摘外层与正在编辑的岛，指针下的行 hover 不丢、三角不闪'
+})
+
+await check('T357e 正文：退格删除空块时父行折叠三角与焦点不闪', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(async () => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const before = new Set(q.pages().map((p) => p.id))
+    await q.invoke('core.page/create')
+    await wait(300)
+    const pageId = q.pages().find((p) => !before.has(p.id)).id
+    const kids = (id) => (q.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted)
+    const add = async (parentId, text) => {
+      await q.invoke('core.tree/insert-child', { parentId, text })
+      await wait(120)
+      return kids(parentId).find((c) => (c.content ?? []).some((r) => r.t === 'text' && r.v === text))?.id ?? ''
+    }
+    const P = await add(pageId, '父块')
+    const C1 = await add(P, '子一')
+    return { P, C1 }
+  })
+  await page.waitForTimeout(500)
+  const pRow = `#editor .blk[data-block-id="${ids.P}"]`
+  const c1Row = `#editor .blk[data-block-id="${ids.C1}"]`
+  await page.locator(`${c1Row} > .tx`).click()
+  await page.waitForTimeout(150)
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(400)
+  // 指针悬停父行（三角显形），光标停在刚建的空子行
+  await page.locator(`${pRow} > .tx`).hover()
+  await page.waitForTimeout(250)
+  const before = await page.evaluate(
+    ({ pRow }) => {
+      const p = document.querySelector(pRow)
+      const f = p?.querySelector(':scope > .left > .fold')
+      window.__bodyFlicker = { focusout: 0, trans: [], host: document.activeElement, p }
+      document.addEventListener(
+        'focusout',
+        (e) => {
+          if (e.target instanceof Element && e.target.id === 'editor') window.__bodyFlicker.focusout++
+        },
+        true,
+      )
+      document.addEventListener(
+        'transitionstart',
+        (e) => {
+          if (e.propertyName === 'opacity' && e.target instanceof Element && p?.contains(e.target)) {
+            window.__bodyFlicker.trans.push(e.target.className)
+          }
+        },
+        true,
+      )
+      return {
+        fold: f ? Number(getComputedStyle(f).opacity) : null,
+        rows: document.querySelectorAll('#editor .blk').length,
+        p: !!p,
+      }
+    },
+    { pRow },
+  )
+  assert(before.fold > 0.5 && before.p, `父行折叠三角应先显形：${JSON.stringify(before)}`)
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(450)
+  const after = await page.evaluate(
+    ({ pRow }) => {
+      const p = document.querySelector(pRow)
+      const f = p?.querySelector(':scope > .left > .fold')
+      return {
+        focusout: window.__bodyFlicker.focusout,
+        trans: window.__bodyFlicker.trans,
+        sameHost: document.activeElement === window.__bodyFlicker.host,
+        sameRow: p === window.__bodyFlicker.p && !!p,
+        fold: f ? Number(getComputedStyle(f).opacity) : null,
+        folded: p?.dataset.collapsed ?? null,
+        rows: document.querySelectorAll('#editor .blk').length,
+      }
+    },
+    { pRow },
+  )
+  assert(
+    after.focusout === 0 &&
+      after.trans.length === 0 &&
+      after.sameHost &&
+      after.sameRow &&
+      after.fold > 0.5 &&
+      after.rows === before.rows - 1,
+    `正文退格删块不得整页重挂父行（折叠三角与焦点不闪）：${JSON.stringify({ before, after })}`,
+  )
+  await ctx.close()
+  return '正文退格删除空块只摘被删行：父行仍是同一元素、焦点不离场、折叠三角不重播淡入'
 })
 
 /**
