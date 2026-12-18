@@ -597,30 +597,27 @@ export class ViewMindmap {
       if (!this.root.isConnected) return
       const newId = this.deps.addChild(parentId)
       if (newId === '') return
-      if (this.revealAdded(parentId, newId)) return
-      requestAnimationFrame(() => {
-        if (this.deps.editingId() === null && this.root.isConnected) this.revealAdded(parentId, newId)
-      })
+      this.revealAdded(parentId, newId)
     }, 0)
   }
 
   /** 定位新子块：独立节点→滚进视野并单块编辑；大纲父行→子树编辑；视图父→父卡滚入 */
-  private revealAdded(parentId: string, newId: string): boolean {
+  private revealAdded(parentId: string, newId: string): void {
     const newCard = this.cards.get(newId)
     const newBody = this.bodies.get(newId)
     const newMeta = this.meta.get(newId)
     if (newCard && newBody && newMeta && this.deps.store.find(newId)) {
       newCard.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       this.beginSingleEdit(newId, newCard, newBody)
-      return true
+      return
     }
     const pcard = this.cards.get(parentId)
     const pbody = this.bodies.get(parentId)
     const pmeta = this.meta.get(parentId)
-    if (!pcard || !pbody || !pmeta) return false
+    if (!pcard || !pbody || !pmeta) return
     if (pmeta.mode === 'outline') {
       const row = pbody.querySelector<HTMLElement>(`.blk[data-block-id="${newId}"]`)
-      if (!row) return false
+      if (!row) return
       row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       this.disposeRows(parentId)
       pcard.dataset.editing = '1'
@@ -630,11 +627,10 @@ export class ViewMindmap {
         { blockId: newId },
         { folded: this.folded, bodyFolded: this.bodyFolded },
       )
-      return true
+      return
     }
     // 视图节点的子块由它自己的身体画（卡/表/日历）：父卡在指针下，滚进来即可
     pcard.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    return true
   }
 
   /** 单块就地编辑的打开序：先放掉读态行回收袋，再挂同一台编辑器（与点击进入同一条） */
