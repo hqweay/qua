@@ -29,6 +29,8 @@ import {
   matchesAutomationWhen,
   moveIdentityConstraint,
   runAutomationSteps,
+  runStepsInTx,
+  stepContextOf,
   targetWhens,
   type AutomationGuards,
   type AutomationKb,
@@ -40,6 +42,11 @@ import {
   textTemplateNeedsClipboard,
   type TextTemplateFailure,
 } from '../../core/automation/text-template.ts'
+import {
+  planRunProposal,
+  type RunProposal,
+  type RunProposalRefusalReason,
+} from '../../core/automation/proposal.ts'
 import { t } from '../../core/infra/msg.ts'
 
 /** 新建自动化的出生定义：手动触发、**默认停用**（分享来的规则不自觉生效）、空步骤 */
@@ -162,6 +169,12 @@ export function automationCommands(d: AutomationDeps) {
     }
     const msg = e instanceof Error ? e.message : String(e)
     d.toast(t('ui.automation.runFailed', { message: msg }), 'warn')
+  }
+
+  /** 提案被拒（含确认前规则/目标变化）的提示：原因集合与 guards 同一份。 */
+  const proposalRefusalText = (reason: RunProposalRefusalReason, name: string): string => {
+    if (reason === 'unknown-automation') return t('ui.automation.proposal.gone')
+    return t(`ui.automation.blocked.${reason}`, { name })
   }
 
   /** 读剪贴板期间光标/选区没动（位置是同一个，不是「还在某个块里」） */
@@ -445,6 +458,49 @@ export function automationCommands(d: AutomationDeps) {
     return { ok, failed }
   }
 
+  /**
+   * **确认执行一份运行提案**：用户点头后的唯一收尾。
+   * 先按当前库重算判据/分支，与提案冻结的下标不一致就拒绝（零写入）；
+   * 一致则把全部目标的**已审阅步骤**包进一笔用户事务（失败整批回滚，成功一步撤销）。
+   */
+  const confirmRunProposal = (proposal: RunProposal): boolean => {
+    const current = planRunProposal(d.kb, proposal.automationId, proposal.items.map((item) => item.targetId), {
+      today: todayISO(),
+    })
+    if (!current.ok) {
+      d.toast(proposalRefusalText(current.reason, proposal.name), 'warn')
+      return false
+    }
+    const sameBranches =
+      current.proposal.items.length === proposal.items.length &&
+      current.proposal.items.every(
+        (item, i) =>
+          item.targetId === proposal.items[i]!.targetId && item.branchIndex === proposal.items[i]!.branchIndex,
+      )
+    if (!sameBranches) {
+      d.toast(t('ui.automation.proposal.changed'), 'warn')
+      return false
+    }
+    try {
+      const nowMs = Date.now()
+      // 输入包在进事务前逐目标定格（props 快照；步骤里引用 `{prop}` 不跨步现取）
+      const contexts = proposal.items.map((item) => stepContextOf(runnerKb, item.targetId, nowMs))
+      let stepsRun = 0
+      d.tx((tx) => {
+        for (let i = 0; i < proposal.items.length; i++) {
+          const item = proposal.items[i]!
+          stepsRun += runStepsInTx(runnerKb, tx, item.targetId, item.steps, contexts[i]!, d.kb)
+        }
+      })
+      d.repaintBlocks(proposal.items.map((item) => item.targetId))
+      d.toast(t('ui.automation.ran', { name: proposal.name, count: stepsRun }), 'ok')
+      return true
+    } catch (e) {
+      toastRunFailure(e)
+      return false
+    }
+  }
+
   /** 整份定义写回（块身体的编辑面落点；canonical 由调用方给，这里只收合法形状） */
   const setAutomationDef = (automationId: string, def: AutomationDef): boolean => {
     if (!d.kb.get(automationId)) return false
@@ -552,6 +608,7 @@ export function automationCommands(d: AutomationDeps) {
     runAutomation,
     runAutomationAtCaret,
     runAutomationBatch,
+    confirmRunProposal,
     toggleAutomation,
     setAutomationDef,
     treeInsertChild,

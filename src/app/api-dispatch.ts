@@ -97,6 +97,10 @@ export function collectApiPrepare(args: Record<string, unknown>): { names: strin
   if (isRecord(args.ownerTag) && typeof args.ownerTag.id === 'string' && args.ownerTag.id !== '') ids.push(args.ownerTag.id)
   if (isRecord(args.parent) && typeof args.parent.id === 'string' && args.parent.id !== '') ids.push(args.parent.id)
   if (isRecord(args.block) && typeof args.block.id === 'string' && args.block.id !== '') ids.push(args.block.id)
+  if (typeof args.automationId === 'string' && args.automationId !== '') ids.push(args.automationId)
+  if (Array.isArray(args.targetIds)) {
+    for (const id of args.targetIds) if (typeof id === 'string' && id !== '') ids.push(id)
+  }
   return { names: [...new Set(names)], ids: [...new Set(ids)] }
 }
 

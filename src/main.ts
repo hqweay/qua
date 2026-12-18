@@ -59,6 +59,8 @@ import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-pop
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
+import { createRunProposalInbox } from './app/run-proposals.ts'
+import type { RunProposal } from './core/automation/proposal.ts'
 import { createAutomationEngine } from './core/automation/engine.ts'
 import type { TxRun } from './app/commands/types.ts'
 import { choiceUsageIds, prepareChoiceUsage, type LibraryDependents } from './app/choice-usage.ts'
@@ -4832,6 +4834,38 @@ const fetchLinkTitleRun = createLinkTitleFetcher({
   toast: (text, kind) => app.toast(text, kind),
 })
 
+/**
+ * 外部运行提案的审阅正文：逐目标写「块正文 → 步骤标题」，由确认框承载；
+ * 只读块名与步骤标题，不重新执行任何谓词。
+ */
+const describeRunProposal = (proposal: RunProposal): string => {
+  const items = proposal.items.map((item) => {
+    const block = kb.get(item.targetId)
+    const text = block ? authoredTextOf(block).trim().slice(0, 48) : ''
+    const label = text === '' ? t('ui.automation.proposal.emptyTarget') : text
+    const steps = item.steps.map((step) => DECL_BY_NAME.get(step.cmd)?.title ?? step.cmd).join(' / ')
+    return t('ui.automation.proposal.targetItem', { label, steps })
+  })
+  return t('ui.automation.proposal.body', { targets: items.join('; ') })
+}
+
+/** 提案只住本会话：确认后进用户事务与撤销栈；取消/被新审阅顶掉即丢弃（库零变化）。 */
+const runProposalInbox = createRunProposalInbox({
+  kb,
+  today: () => todayISO(),
+  execute: (proposal) => app.confirmRunProposal(proposal),
+  present: (review) => {
+    layers.confirm({
+      title: t('ui.automation.proposal.title', { name: review.proposal.name }),
+      body: describeRunProposal(review.proposal),
+      confirmLabel: t('ui.automation.proposal.confirm'),
+      cancelLabel: t('ui.automation.proposal.cancel'),
+      onConfirm: review.confirm,
+      onCancel: review.cancel,
+    })
+  },
+})
+
 const app: App = {
   get ed() {
     return ed
@@ -5186,8 +5220,8 @@ const app: App = {
     toast: (text, kind) => app.toast(text, kind),
     choiceUsageIds: (id) => choiceUsageIds(kb, id),
   }),
-  // 机器接口：写入走不记步事务（外部来源不进本地撤销栈）
-  ...apiCommands({ kb, runMachine: runTxNoUndo }),
+  // 机器接口：写入走不记步事务（外部来源不进本地撤销栈）；提案交界面审阅后才写
+  ...apiCommands({ kb, runMachine: runTxNoUndo, proposeRun: runProposalInbox.propose }),
   ...calloutTypeCommands({
     kb,
     run: runTx,

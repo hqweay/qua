@@ -53,7 +53,7 @@ import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
 import type { KbClient, Tx } from '../../core/kb/types.ts'
 import { AliasUncheckedError, UnloadedAliasError } from '../../core/kb/unsupported.ts'
 import type { App } from '../../core/infra/ports.ts'
-import type { ApiCommandReply, ApiEnsurePropertyResult, ApiFindResult, ApiInsertResult } from '../../core/api/types.ts'
+import type { ApiCommandReply, ApiEnsurePropertyResult, ApiFindResult, ApiInsertResult, ApiProposeRunResult } from '../../core/api/types.ts'
 import { propValueIssue } from './props.ts'
 import type { TxRun } from './types.ts'
 
@@ -61,6 +61,8 @@ export interface ApiDeps {
   kb: KbClient
   /** 机器来源事务入口（装配层 `runTx` 变体）：op/落盘/重画不变，不进撤销栈、不触发自动化 */
   runMachine: TxRun
+  /** 提案收口（装配层 `createRunProposalInbox`）：建 pending 并交给用户审阅，库零写入。 */
+  proposeRun: (automationId: string, targetIds: readonly string[]) => ApiCommandReply<ApiProposeRunResult>
 }
 
 /** 机器命令的预期失败：带稳定错误码，handler 边界把它折成回执而不是抛给命令层。 */
@@ -116,7 +118,23 @@ function parseNameRef(v: unknown, where: string): NameRef {
 
 const nameRefLabel = (r: NameRef): string => ('name' in r ? r.name : r.id)
 
-export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFindBlocks' | 'apiEnsureProperty'> {
+/** `core.api/propose-run` 的入参：显式规则 id ＋显式目标块 id 列表（去重归判据层）。 */
+function parseProposeRunArgs(args: Record<string, unknown>): { automationId: string; targetIds: string[] } {
+  if (typeof args.automationId !== 'string' || args.automationId.trim() === '') {
+    throw badArgs('automationId must be a non-empty string')
+  }
+  if (!Array.isArray(args.targetIds)) throw badArgs('targetIds must be an array of block ids')
+  const targetIds: string[] = []
+  for (const id of args.targetIds) {
+    if (typeof id !== 'string' || id.trim() === '') throw badArgs('targetIds must contain non-empty strings')
+    targetIds.push(id)
+  }
+  return { automationId: args.automationId, targetIds }
+}
+
+export function apiCommands(
+  d: ApiDeps,
+): Pick<App, 'apiInsertMarkdown' | 'apiFindBlocks' | 'apiEnsureProperty' | 'apiProposeRun'> {
   const kb = d.kb
 
   /* ---------------------------------------------------------- resolver：读模式 */
@@ -650,5 +668,10 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
     apiInsertMarkdown: (args) => wrap(() => insert(args)),
     apiFindBlocks: (args) => wrap(() => find(args)),
     apiEnsureProperty: (args) => wrap(() => ensureProperty(args)),
+    apiProposeRun: (args) => {
+      const parsed = wrap(() => parseProposeRunArgs(args))
+      if (!parsed.ok) return parsed
+      return d.proposeRun(parsed.automationId, parsed.targetIds)
+    },
   }
 }

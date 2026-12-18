@@ -31,6 +31,9 @@ function setup(extra: Block[] = []) {
       const r = kb.tx(fn, { origin: 'machine' })
       return { ops: r.ops, result: r.result }
     },
+    proposeRun: () => {
+      throw new Error('propose-run is not part of this fixture')
+    },
   })
   return { cmds, kb, txCount: () => txCount, defCount: () => kb.propDefs().length }
 }

@@ -43,6 +43,7 @@ export const EN1 = {
   'cmd.api.insertMarkdown': 'Insert Markdown (machine API)',
   'cmd.api.findBlocks': 'Find blocks (machine API)',
   'cmd.api.ensureProperty': 'Ensure property definition (machine API)',
+  'cmd.api.proposeRun': 'Propose a run (machine API)',
   'menu.kw.richtext': 'rich text',
   'cmd.selection.clear': 'Clear block selection',
   'cmd.selection.select-all-blocks': 'Select all blocks',

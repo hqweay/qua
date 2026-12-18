@@ -23,6 +23,7 @@ import type { UndoKind } from '../model/undo.ts'
 import type { DyePatch, FoldState, PageMode } from '../model/model.ts'
 import type { QueryNode, QuerySpec, SortKey } from '../query/query.ts'
 import type { AutomationDef } from '../automation/automation.ts'
+import type { RunProposal } from '../automation/proposal.ts'
 import type { Cardinality, UiPosition } from '../props/props.ts'
 import type { RefDomain } from '../props/ref-domain.ts'
 import type { SecLayout } from '../query/feed.ts'
@@ -32,7 +33,7 @@ import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig }
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { CiteLocator } from '../relations/cite.ts'
-import type { ApiCommandReply, ApiEnsurePropertyResult, ApiFindResult, ApiInsertResult } from '../api/types.ts'
+import type { ApiCommandReply, ApiEnsurePropertyResult, ApiFindResult, ApiInsertResult, ApiProposeRunResult } from '../api/types.ts'
 import type { MarkdownFormat } from '../markdown/render.ts'
 
 export type Capability = 'read' | 'write' | 'admin' | 'plugin'
@@ -1074,6 +1075,12 @@ export interface App {
    * 不声明；写入不记步，同 insert。
    */
   apiEnsureProperty(args: Record<string, unknown>): ApiCommandReply<ApiEnsurePropertyResult>
+  /**
+   * **机器接口·提交运行提案**（`core.api/propose-run`）：只读构造目标/分支/步骤快照，
+   * 在界面上打开确认（库零写入）；返回 `runId` 与冻结摘要。确认/放弃只在用户手里，
+   * 不是第二个可被机器调用的入口。
+   */
+  apiProposeRun(args: Record<string, unknown>): ApiCommandReply<ApiProposeRunResult>
   /** 新 tab（今日）；今日已经开着就切过去 */
   newTab(): boolean
   /** 关 tab（省略 id ＝ 当前）；关掉最后一张会补一张今日 */
@@ -1426,6 +1433,11 @@ export interface App {
    * `targetIds` 是**全库解析**好的目标集（选择器算出来的）；缺省＝按内存工作集现查。
    */
   runAutomationBatch(automationId: string, targetIds?: readonly string[]): { ok: number; failed: number } | null
+  /**
+   * 确认执行一份已审阅的运行提案（用户动作）：复核规则/目标/分支未变后，把全部目标的
+   * 冻结步骤包进一笔事务（失败整批回滚；成功记一次撤销）。
+   */
+  confirmRunProposal(proposal: RunProposal): boolean
   /** 启停一条自动化（`on` 缺省＝翻转） */
   toggleAutomation(automationId: string, on?: boolean): boolean
   /** 整份定义写回（块身体的编辑面落点；一次编辑＝一笔事务＝一步撤销） */

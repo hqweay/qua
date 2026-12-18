@@ -52,6 +52,9 @@ function setup(extra: Block[] = []) {
       const r = kb.tx(fn, { origin: 'machine' })
       return { ops: r.ops, result: r.result }
     },
+    proposeRun: () => {
+      throw new Error('propose-run is not part of this fixture')
+    },
   })
   const totalBlocks = () => flatten({ roots: kb.roots() }).length
   return { cmds, kb, inbox, clipTag, srcDef, statusDef, totalBlocks }

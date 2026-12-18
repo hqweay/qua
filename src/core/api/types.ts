@@ -61,6 +61,20 @@ export interface ApiEnsurePropertyResult {
   created: boolean
 }
 
+/**
+ * `core.api/propose-run` 的结果：提案已交给用户确认（库未改）。
+ * 确认/放弃只发生在界面上；外部调用方按 `runId` 识别这一次提案。
+ */
+export interface ApiProposeRunResult {
+  runId: string
+  automationId: string
+  name: string
+  /** 去重后、按调用方顺序的目标块 id */
+  targetIds: string[]
+  /** 全部目标冻结步骤的总数 */
+  stepCount: number
+}
+
 /** 机器命令的失败形状（错误码稳定、文案是契约文案不是界面文案）。 */
 export interface ApiErrorPayload {
   ok: false
