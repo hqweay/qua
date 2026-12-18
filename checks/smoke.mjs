@@ -46020,6 +46020,71 @@ await check('T357c 导图节点新增子块：抬头退场、节点＋、空态�
   return '抬头新建一行退场；节点＋新增子块并原地编辑；空态入口；大纲/视图父节点各归其身体；代码长高重排'
 })
 
+await check('T357d 导图大纲节点：折叠三角只跟自己那一行 hover（回车新建块不闪）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(async () => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const before = new Set(q.pages().map((p) => p.id))
+    await q.invoke('core.page/create')
+    await wait(300)
+    const pageId = q.pages().find((p) => !before.has(p.id)).id
+    const kids = (id) => (q.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted)
+    const add = async (parentId, text) => {
+      await q.invoke('core.tree/insert-child', { parentId, text })
+      await wait(100)
+      return kids(parentId).find((c) => (c.content ?? []).some((r) => r.t === 'text' && r.v === text))?.id ?? ''
+    }
+    const owner = await add(pageId, '地图主')
+    const A = await add(owner, '父节点')
+    const B = await add(A, '子节点')
+    await q.invoke('core.view/add', { owner: { kind: 'block', blockId: owner }, kind: 'mindmap' })
+    await wait(300)
+    await q.invoke('core.view/set-active', { owner: { kind: 'block', blockId: A }, viewId: 'outline' })
+    await wait(350)
+    return { owner, A, B }
+  })
+  await page.waitForTimeout(550)
+  const scope = `.queryview[data-view-owner="b:${ids.owner}"]`
+  const card = `${scope} .vm-node[data-block-id="${ids.A}"]`
+  const foldOpacity = (id) =>
+    page.evaluate(
+      ({ card, id }) => {
+        const b = document.querySelector(`${card} .blk[data-block-id="${id}"]`)
+        const f = b?.querySelector(':scope > .left > .fold')
+        return f ? Number(getComputedStyle(f).opacity) : null
+      },
+      { card, id },
+    )
+  // 悬停子行：父行三角常驻 0（旧选择器 `.blk:hover .fold` 被外层块的 hover 带出）
+  await page.locator(`${card} .blk[data-block-id="${ids.B}"] .tx`).hover()
+  await page.waitForTimeout(220)
+  assert((await foldOpacity(ids.A)) === 0, '悬停子行时，父行的折叠三角不应被外层块 hover 带出')
+  // 悬停父行自己：正常显形
+  await page.locator(`${card} .blk[data-block-id="${ids.A}"] .tx`).hover()
+  await page.waitForTimeout(220)
+  assert((await foldOpacity(ids.A)) > 0.5, '悬停父行自己时折叠三角应正常显形')
+  // 进子树编辑器在子行按 Enter 新建块：父行三角保持隐藏，不闪一下
+  await page.locator(`${card} .blk[data-block-id="${ids.B}"] .tx`).click()
+  await page.waitForTimeout(300)
+  const before = await foldOpacity(ids.A)
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(450)
+  const after = await foldOpacity(ids.A)
+  const kids = await page.evaluate(
+    (id) => (window.__qua.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted).length,
+    ids.A,
+  )
+  assert(
+    before === 0 && after === 0 && kids === 2,
+    `回车新建块时父行三角不应重新显形/闪烁：${JSON.stringify({ before, after, kids })}`,
+  )
+  await ctx.close()
+  return '父行折叠三角只跟自己的 hover；子树编辑器回车新建块不再让父行三角闪一下'
+})
+
 /**
  * T356：「新建子块时」的触发器，父块选完立刻问一句「沿不沿引用」。
  *

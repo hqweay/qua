@@ -481,10 +481,12 @@
  * 不是来自「常驻」本身）。
  * 悬停仍由下一条抬到 0.9 —— 顺序不能反：同特异性下后者赢，反过来悬停就抬不亮了。
  */
-.blk[data-collapsed='1'] .fold {
+.blk[data-collapsed='1'] > .left > .fold {
   opacity: var(--ui-quiet);
 }
-.blk:hover .fold {
+/* 只认这一行自己的 hover：` .blk:hover .fold` 会把外层块的 hover 漏进嵌套的
+   卡片/视图身体里的每一枚三角（整片一起显形，外层行一重挂就一起闪） */
+.blk:hover > .left > .fold {
   opacity: var(--ui-soft);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -496,7 +498,7 @@
 .blk .fold .ico {
   transition: transform 120ms ease;
 }
-.blk[data-collapsed='1'] .fold .ico {
+.blk[data-collapsed='1'] > .left > .fold .ico {
   transform: rotate(-90deg);
 }
 @media (prefers-reduced-motion: reduce) {
