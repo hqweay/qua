@@ -38,7 +38,7 @@ import { sameValue } from '../props/props.ts'
 import { transparentRefChain } from '../relations/transparent-ref.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { TagLookup } from '../kb/ensure-tag.ts'
-import type { Tx } from '../kb/types.ts'
+import type { Tx, TxOrigin } from '../kb/types.ts'
 import type { TouchedBlock } from '../kb/diff.ts'
 import { firstMatchingBranch, readAutomation, followsRefs, isDirectOnly, type AutomationBranch, type AutomationDef, type AutomationTrigger } from './automation.ts'
 import { triggerDeps, type TriggerDeps } from './trigger-query.ts'
@@ -112,6 +112,8 @@ export interface ReactContext {
   tx: Tx
   /** fn 写完那一刻的 touched 快照（初始变更集；reactor 自己的写入不在里面） */
   initial: readonly TouchedBlock[]
+  /** 写入来源：机器直写（core.api）是数据不是用户动作，不触发规则 */
+  origin: TxOrigin
 }
 
 export interface ReactResult {
@@ -302,6 +304,7 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
      * 用户的写（语义见文件头）。
      */
     react(ctx: ReactContext): ReactResult {
+      if (ctx.origin === 'machine') return { ran: 0, failed: 0 }
       const idx = rules()
       if (!idx) return { ran: 0, failed: 0 }
       /** 一次 reaction 取一次「今天」：同一次触发里的所有求值说同一天 */

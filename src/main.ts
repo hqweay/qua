@@ -25,7 +25,7 @@ import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
 import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
 import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
-import type { Op } from './core/kb/types.ts'
+import type { Op, TxOrigin } from './core/kb/types.ts'
 import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
@@ -4194,13 +4194,13 @@ const dispatchEnv = installDispatch({
  * 而命令层只声明「发生了什么」。
  */
 /**
- * `runTx` 的变体工厂：`recordUndo=false` 时 op/落盘/重画不变，只不把这一步记进撤销栈
- * （外部来源的写入与本地编辑步分开——机器接口的插入走它）。
+ * 命令层事务入口的两个来源：用户动作记撤销并触发自动化；机器写入（`core.api/*`）
+ * 只落数据，两样都不做——外部直写不是用户动作，要跑规则走显式运行请求。
  */
-const runTxWith = (recordUndo: boolean): TxRun => (fn, opts) => {
+const makeTxRun = (origin: TxOrigin): TxRun => (fn, opts) => {
   const sel = ed.sel
-  const r = txRun(fn, mainEd)
-  if (recordUndo && r.ops.length > 0 && !ed.absorbGroupedCapture(r.undo)) {
+  const r = txRun(fn, mainEd, { origin })
+  if (origin === 'user' && r.ops.length > 0 && !ed.absorbGroupedCapture(r.undo)) {
     blocks.record(r.undo, sel, 'other', Date.now())
   }
   if (structuralOf(r.ops)) {
@@ -4218,9 +4218,9 @@ const runTxWith = (recordUndo: boolean): TxRun => (fn, opts) => {
   return r
 }
 
-const runTx: TxRun = runTxWith(true)
-/** 不记步变体：外部写入只落盘与重画，不进本地 ⌘Z 栈。 */
-const runTxNoUndo: TxRun = runTxWith(false)
+const runTx: TxRun = makeTxRun('user')
+/** 机器写入入口：不记撤销、不触发自动化（数据只落盘与重画）。 */
+const runTxNoUndo: TxRun = makeTxRun('machine')
 
 /**
  * 未创建日期在 hover 预览里被点击写作：一天一块的物化必须和可写首子块同一笔事务
@@ -5178,7 +5178,7 @@ const app: App = {
     choiceUsageIds: (id) => choiceUsageIds(kb, id),
   }),
   // 机器接口：写入走不记步事务（外部来源不进本地撤销栈）
-  ...apiCommands({ kb, runNoUndo: runTxNoUndo }),
+  ...apiCommands({ kb, runMachine: runTxNoUndo }),
   ...calloutTypeCommands({
     kb,
     run: runTx,

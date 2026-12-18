@@ -44,7 +44,7 @@ import { changesOf } from './changes.ts'
 import { applyOps, cellsOf, diffTouched, type BeforeBlock, type Placement, type TouchedBlock } from './diff.ts'
 import { captureOf } from './scoped.ts'
 import type { UndoCapture } from './scoped.ts'
-import type { AliasState, KbClient, Op, PathEntry, Tx, TxOpts, TxResult } from './types.ts'
+import type { AliasState, KbClient, Op, PathEntry, Tx, TxOpts, TxOrigin, TxResult } from './types.ts'
 import { textRuns, type Anno } from '../model/runs.ts'
 
 /** 按含**被删块**的遍历找块（可见遍历看不见它们；恢复路径用） */
@@ -95,7 +95,7 @@ export class MemoryKb implements KbClient {
    * ⚠️ reactor **不许抛**：它在用户写的事务里，抛出会整笔回滚用户的输入。
    *    引擎自己兜住每条规则的失败（预检＋捕获）。
    */
-  private reactor: ((ctx: { tx: Tx; initial: readonly TouchedBlock[] }) => { ran?: number; failed?: number } | void) | null = null
+  private reactor: ((ctx: { tx: Tx; initial: readonly TouchedBlock[]; origin: TxOrigin }) => { ran?: number; failed?: number } | void) | null = null
   /**
    * `{asset}` 谓词的读面（资产 hash → 身体能力）。资产表不在块森林里，core 不能自己读，
    * 由装配层注入；缺省＝不知道（条件不命中，不冒充「不是书」）。
@@ -110,7 +110,7 @@ export class MemoryKb implements KbClient {
     this.now = opts.now ?? (() => Date.now())
   }
 
-  setReactor(fn: ((ctx: { tx: Tx; initial: readonly TouchedBlock[] }) => { ran?: number; failed?: number } | void) | null): void {
+  setReactor(fn: ((ctx: { tx: Tx; initial: readonly TouchedBlock[]; origin: TxOrigin }) => { ran?: number; failed?: number } | void) | null): void {
     this.reactor = fn
   }
 
@@ -524,7 +524,11 @@ export class MemoryKb implements KbClient {
        */
       if (this.reactor) {
         const initial = [...touched.values()]
-        const r = this.reactor({ tx: this.makeTx(touched, rollback, parentOverride), initial })
+        const r = this.reactor({
+          tx: this.makeTx(touched, rollback, parentOverride),
+          initial,
+          origin: opts.origin ?? 'user',
+        })
         // 失败的那条规则也可能已经写了前几步 ⇒ 同样按「有反应写」重画，不赌零写入。
         reacted = r !== undefined && ((r.ran ?? 0) > 0 || (r.failed ?? 0) > 0)
       }

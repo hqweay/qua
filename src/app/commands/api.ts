@@ -2,7 +2,7 @@
  * **机器接口两条命令的实现**（`core.api/insert-markdown`／`core.api/find-blocks`）。
  *
  * 一条 resolver 两个模式贯穿始终：`create`（参数能完整构造才 ensure）与 `read`
- * （找不到就报空、绝不建）。插入只开**一笔**不记步的事务（外部写入不进本地撤销栈）；
+ * （找不到就报空、绝不建）。插入只开**一笔**机器来源事务（不进本地撤销栈、不触发自动化）；
  * 查找把条件编译成既有 `QuerySpec` 走 `kb.query`——不养第二套求值器。
  *
  * 形状校验在开 tx 之前先跑一遍（`propValueIssue` 纯校验）：坏值整单失败、零写入；
@@ -59,8 +59,8 @@ import type { TxRun } from './types.ts'
 
 export interface ApiDeps {
   kb: KbClient
-  /** 不记步的事务入口（装配层 `runTx` 变体）：op/落盘/重画不变，只不进撤销栈 */
-  runNoUndo: TxRun
+  /** 机器来源事务入口（装配层 `runTx` 变体）：op/落盘/重画不变，不进撤销栈、不触发自动化 */
+  runMachine: TxRun
 }
 
 /** 机器命令的预期失败：带稳定错误码，handler 边界把它折成回执而不是抛给命令层。 */
@@ -333,7 +333,7 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
     }
 
     const created: ApiInsertResult['created'] = { parentCreated: false, tags: [], choices: [] }
-    const out = d.runNoUndo((tx) => {
+    const out = d.runMachine((tx) => {
       const parentRes = resolveBlockCreate(parentRef, tx)
       created.parentCreated = parentRes.created
       const parent = parentRes.block
@@ -595,7 +595,7 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
       const def = matches[0]!
       // 专属定义复用时若还没声明到 owner 上（半批残留）⇒ 补声明；已声明 ⇒ 零事务
       if (ownerReadId !== undefined && !declaredFieldIds(kb.get(ownerReadId)!).includes(def.id)) {
-        d.runNoUndo((tx) => tx.patch(ownerReadId, (b) => void declareField(b, def.id)))
+        d.runMachine((tx) => tx.patch(ownerReadId, (b) => void declareField(b, def.id)))
       }
       return { propId: def.id, created: false }
     }
@@ -618,14 +618,14 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
       // 标签要新建时分两笔：同笔事务里 patch 不到刚 insert 的块（tx 守卫），
       // 硬绕（绕过 patch 直接改活块）对已存在块会漏发 op。先建标签、再建定义+声明；
       // 中间的半批（有标签没定义）是良性中间态，重试即收敛，不冒充原子性。
-      const owner = d.runNoUndo((tx) => resolveTagCreate(ownerRef!, tx)).result
+      const owner = d.runMachine((tx) => resolveTagCreate(ownerRef!, tx)).result
       def.props = { ...(def.props ?? {}), [EXCLUSIVE_TO_PROP]: owner.id }
-      d.runNoUndo((tx) => {
+      d.runMachine((tx) => {
         tx.insert(def, null, kb.roots().length)
         tx.patch(owner.id, (b) => void declareField(b, def.id))
       })
     } else {
-      d.runNoUndo((tx) => {
+      d.runMachine((tx) => {
         tx.insert(def, null, kb.roots().length)
         if (ownerReadId !== undefined) tx.patch(ownerReadId, (b) => void declareField(b, def.id))
       })

@@ -6,7 +6,7 @@
  */
 import { t } from '../../core/infra/msg.ts'
 import type { FoldState } from '../../core/index.ts'
-import type { Op, Tx, Change } from '../../core/kb/types.ts'
+import type { Op, Tx, Change, TxOrigin } from '../../core/kb/types.ts'
 import type { UndoCapture } from '../../core/kb/scoped.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import { snapshotRootsOfOps } from '../../core/sync/snapshot-roots.ts'
@@ -455,11 +455,11 @@ export function setupPersistence(deps: PersistenceDeps) {
   function txRun<R>(
     fn: (tx: Tx) => R,
     source?: unknown,
-    opts: { capture?: (undo: UndoCapture) => void } = {},
+    opts: { capture?: (undo: UndoCapture) => void; origin?: TxOrigin } = {},
   ): { ops: Op[]; changes: Change[]; result: R; undo: UndoCapture } {
     const n = pendingOps.length
     try {
-      const r = kb.tx(fn, { source })
+      const r = kb.tx(fn, { source, origin: opts.origin })
       pendingOps.push(...r.ops)
       lastOps = r.ops
       /**

@@ -811,6 +811,31 @@ test('事件①：属性触发器——值真变才跑，规则写入并入同�
   assert.equal(tagOps.length, 1, '规则的写与用户的写在同一批 op 里（同一次撤销）')
 })
 
+test('来源轴：机器写入（core.api 直写）不触发规则，用户事务照常', () => {
+  const state = mkPropDef('状态', 'select')
+  state.props = { ...state.props, _choices: [{ id: 'c-done', label: '完成' }] }
+  const doneTag = mkBlock('已归档')
+  doneTag.props = { _aliases: ['已归档'], _lists: ['tag'] }
+  const machineTarget = mkBlock('机器写入目标')
+  const userTarget = mkBlock('用户写入目标')
+  const rule = mkAutomationBlock({
+    name: '状态变完成就归档',
+    def: {
+      enabled: true,
+      triggers: [{ on: 'entered', query: { prop: { id: state.id, eq: 'c-done' } } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: doneTag.id } }] }],
+    },
+  })
+  const { kb } = engineFixture([state, doneTag, machineTarget, userTarget, rule])
+
+  const machine = kb.tx((tx) => tx.setProp(machineTarget.id, state.id, 'c-done'), { origin: 'machine' })
+  assert.ok(machine.ops.length > 0, '机器写入照常产 op')
+  assert.equal(hasTag(kb.get(machineTarget.id)!, doneTag.id), false, '机器写入只落数据，不触发规则')
+
+  kb.tx((tx) => tx.setProp(userTarget.id, state.id, 'c-done'))
+  assert.equal(hasTag(kb.get(userTarget.id)!, doneTag.id), true, '缺省来源（用户）照常触发')
+})
+
 test('事件 recipe：分支级 AI 与步骤各走各的；AI 分支不跑自己的步骤', () => {
   const state = mkPropDef('状态', 'select')
   state.props = { ...state.props, _choices: [{ id: 'done', label: '完成' }] }

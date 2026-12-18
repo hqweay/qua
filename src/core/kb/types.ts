@@ -178,9 +178,17 @@ export interface Change {
   id: string
 }
 
+/** 事务发起者：用户动作（缺省）或机器/外部数据写入。 */
+export type TxOrigin = 'user' | 'machine'
+
 /** `tx` 的调用选项：谁发起的（写路径的诊断标签；不改变哪一格可写） */
 export interface TxOpts {
   source?: unknown
+  /**
+   * 写入来源轴：`machine` 只落数据、不算用户动作——不进撤销栈、不触发自动化；
+   * 缺省 `user`。`source` 回答通知给谁，`origin` 回答这是不是用户干的。
+   */
+  origin?: TxOrigin
 }
 
 /** 一次事务的产出。失败时**什么都不返回**（没有「半批」这种形状） */

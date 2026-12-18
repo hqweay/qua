@@ -26,9 +26,9 @@ function setup(extra: Block[] = []) {
   let txCount = 0
   const cmds = apiCommands({
     kb,
-    runNoUndo: (fn) => {
+    runMachine: (fn) => {
       txCount++
-      const r = kb.tx(fn)
+      const r = kb.tx(fn, { origin: 'machine' })
       return { ops: r.ops, result: r.result }
     },
   })
