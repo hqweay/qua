@@ -6,7 +6,8 @@
  * 为什么单独一个文件：这一族已经被**三个表面**共用（属性面板、表格格子、行内浮层），
  * deps 缝（`CellEditorDeps`／`RefIslandDeps`）就是为共享专门设计的——
  * 面板行怎么排（`makeFieldRow`）与值控件长什么样（这一族）是两件事；
- * 「面板里 Enter 能提交、表格里不能」那类分叉靠共用这一份挡住。
+ * 录入契约也只有这一份：Enter/失焦提交一次（同值 0 op）、Esc 只在有草稿时回退不写
+ * （无草稿放行给宿主收层）、非法数字回退已提交值并提示；表格跨格导航仍归 `bindCellKeys`。
  *
  * 岛登记表（`REF_ISLANDS`）键＝岛根元素：岛的编辑器要**等宿主挂进文档才建**、
  * 退役要退订 store——登记在元素上而不是面板字段里，行怎么重建都找得到自己那座岛。
@@ -995,19 +996,15 @@ export function makeCellEditor(
       }
       apply(many ? [...refs, next] : next)
     })
-    if (surface === 'panel') {
-      input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault()
-          // 有改动时 blur 会触发 change；没改动时也要收回摘要
-          input.blur()
-        } else if (e.key === 'Escape') {
-          e.preventDefault()
-          input.value = refs[0] ?? ''
-          paintAddress()
-        }
-      })
-    }
+    onCommitKeys(input, {
+      commit: () => input.blur(),
+      cancel: () => {
+        input.value = many ? '' : (refs[0] ?? '')
+        paintAddress()
+      },
+      canCancel: () => input.value !== (many ? '' : (refs[0] ?? '')),
+      stop: true,
+    })
     // 只点进来看一眼、没改：change 不派发，blur 把输入框收回摘要（表格格收回顾）
     input.addEventListener('blur', () => {
       if (!input.hidden) paintAddress()
@@ -1109,7 +1106,10 @@ export function makeCellEditor(
       if (kind === 'number') {
         const n = Number(text)
         // 解析失败 ⇒ 不写（回退，一次 op 都不产），与单值数字同一条
-        if (!Number.isFinite(n)) return
+        if (!Number.isFinite(n)) {
+          deps?.toast?.(t('ui.props.invalidNumber'), 'warn')
+          return
+        }
         send([...values, n])
         return
       }
@@ -1138,7 +1138,12 @@ export function makeCellEditor(
       commitOne(add.value)
       add.value = ''
     }
-    onCommitKeys(add, { commit: submit, stop: true })
+    onCommitKeys(add, {
+      commit: submit,
+      cancel: () => { add.value = '' },
+      canCancel: () => add.value !== '',
+      stop: true,
+    })
     add.addEventListener('change', submit)
     box.appendChild(add)
     return box
@@ -1172,38 +1177,48 @@ export function makeCellEditor(
    * 段编辑全程不碰模型；`Enter` 与其余 kind 的 `change` 同义（当场提交、同值不重写）。
    */
   let committedValue = input.value
-  const commitInput = (): void => {
-    if (input.value === committedValue) return
+  /**
+   * 返回值只答「这次是否已交出」（校验失败 ⇒ false，焦点留原地可重打）。
+   * 数字提交 `number`：排序与统计按值比，字符串会退化成字典序；解析失败回退已提交值并提示、零写入。
+   */
+  const commitInput = (): boolean => {
+    if (input.value === committedValue) return true
+    if (kind === 'number') {
+      const raw = input.value.trim()
+      if (raw === '') {
+        committedValue = input.value
+        send(undefined)
+        return true
+      }
+      const n = Number(raw)
+      if (!Number.isFinite(n)) {
+        input.value = committedValue
+        deps?.toast?.(t('ui.props.invalidNumber'), 'warn')
+        return false
+      }
+      committedValue = input.value
+      send(n)
+      return true
+    }
     committedValue = input.value
     if (input.value === '') {
       send(undefined)
-      return
-    }
-    /**
-     * **数字提交的是 `number`**（不是字符串）：排序与统计按值比，字符串会退化成字典序
-     * （`10` 排在 `9` 前面），而且从表面看只是「顺序有点怪」。
-     * 解析失败 ⇒ 不写（回退原值，一次 op 都不产）。
-     */
-    if (kind === 'number') {
-      const n = Number(input.value)
-      if (!Number.isFinite(n)) {
-        input.value = row.value === undefined || row.value === null ? '' : String(row.value)
-        committedValue = input.value
-        return
-      }
-      send(n)
-      return
+      return true
     }
     send(input.value)
+    return true
   }
   if (kind === 'date') {
-    input.addEventListener('blur', commitInput)
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') commitInput()
-    })
+    input.addEventListener('blur', () => { commitInput() })
   } else {
-    input.addEventListener('change', commitInput)
+    input.addEventListener('change', () => { commitInput() })
   }
+  onCommitKeys(input, {
+    commit: () => { if (commitInput()) input.blur() },
+    cancel: () => { input.value = committedValue },
+    canCancel: () => input.value !== committedValue,
+    stop: true,
+  })
   // 单位后缀在输入框外（值仍是裸数进模型；时长自动档不走这里——它在只读件里换算显示）
   if (kind === 'number' && row.unit) {
     const wrap = document.createElement('span')

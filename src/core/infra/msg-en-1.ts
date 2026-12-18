@@ -516,6 +516,7 @@ export const EN1 = {
   'ui.props.assetPending': 'Image is syncing…',
   'ui.props.assetUnavailable': 'Asset library unavailable',
   'ui.props.valueShapeInvalid': 'Invalid value shape for {kind}; not saved',
+  'ui.props.invalidNumber': 'Not a valid number; not saved',
   'ui.props.formatInvalid': 'Does not match "{format}" format; not saved',
   'ui.props.assetInvalid': 'Attachment value can only be an asset id or http(s) link; not saved',
   'ui.props.formatNotAllowed': '{kind} properties have no format axis',

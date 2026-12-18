@@ -146,6 +146,7 @@ pnpm check:dock / pnpm check:electron / pnpm shots / pnpm build:mac
 | 走块树 | `walkForest`（`core/model/walk.ts`，先序带 path/hidden） | 自写递归（`arch-check [22]` 拦） |
 | 加「插一块」入口 | 落点走 `insertSiteOf`：空块原地转、section 根落首子、余落下一兄弟；无可写正文同笔补空块；缺省目标=光标块 `caretBlock()` | 自写落点公式；拿 `activeId` 当目标（日记流里飞到流顶）；插完光标悬空 |
 | 渲染可编辑一列 | `EditableBlock`（订阅+焦点+整份事件表全包） | 自拼 `BlockEditor` 只接一半事件；叠第二份防抖 |
+| 属性值录入（任意宿主） | `makeCellEditor`（提交／取消／IME／非法回退一份；新面传 `surface`） | 自写值 input＋keydown 分支；绕开它直写值 |
 | 选已有名字入口 | `name-choice.ts` 候选浮层（`openNameChoice` 按 kind 一份路由） | 手写 input 手打名字（必漂移；真踩过） |
 | 里层编辑器打字对、键位偏 | 先查 `app.ed` 是谁（⌘A 看选区宿主）：打字走事件层、键位走命令层 | 去改事件层（`focusin` 冒泡真踩过） |
 | 空块光标 | 落 `.tx` 元素 0 位（`<br>` 前） | 落 `<br>` 后（拼音首字被冻成正文，真踩过） |

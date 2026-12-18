@@ -55390,6 +55390,79 @@ await check('T543 折行分割线说明：↑/↓ 先在说明内部按视觉行
   return '折行说明：↑/↓ 先在视觉行之间走；首/末行才离开'
 })
 
+/* ---------------------------------------------------------------- T544 */
+
+await check('T544 值录入契约：非法数字不写且提示、Enter 提交、Esc 先回退草稿再收抽屉', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(250)
+  const setup = await page.evaluate(() => {
+    const q = window.__qua
+    const host = q.allBlocks().find((x) => x.lists.length === 0 && x.roles.length === 0 && x.text.length > 2)
+    const blockId = host?.id ?? ''
+    if (!blockId) return { blockId: '', defId: '' }
+    q.invoke('core.props/create-def', { blockId, label: 'T544数值', kind: 'number', target: 'own' })
+    const defId = q.propDefs().find((d) => d.label === 'T544数值')?.id ?? ''
+    if (defId) q.invoke('core.props/set-value', { blockId, propId: defId, value: 5 })
+    return { blockId, defId }
+  })
+  assert(setup.blockId !== '' && setup.defId !== '', `前置：应建出数字属性并写值：${JSON.stringify(setup)}`)
+  await page.waitForTimeout(250)
+  await openPropsDrawer(page, setup.blockId)
+  const sel = `.props-drawer .prop-row[data-prop-id="${setup.defId}"] input.prop-input`
+  await page.waitForSelector(sel)
+  const read = () =>
+    page.evaluate(
+      ({ id, propId }) => {
+        const b = window.__qua.__editor.store.find(id)
+        const el = document.querySelector(`.props-drawer .prop-row[data-prop-id="${propId}"] input.prop-input`)
+        return {
+          value: b?.props?.[propId],
+          input: el?.value ?? null,
+          focused: document.activeElement === el,
+          drawer: Boolean(document.querySelector('.props-drawer')),
+          toasts: [...document.querySelectorAll('.toast')].map((x) => x.textContent ?? ''),
+        }
+      },
+      { id: setup.blockId, propId: setup.defId },
+    )
+
+  const input = page.locator(sel)
+  await input.click()
+  await input.fill('abc')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(150)
+  let s = await read()
+  assert(s.value === 5, `非法数字不得写入：${JSON.stringify(s)}`)
+  assert(s.toasts.some((x) => x.includes('不是有效的数字')), `非法数字要有一句提示：${JSON.stringify(s)}`)
+  assert(s.input === '5' && s.focused, `非法数字回退已提交值且留在原地：${JSON.stringify(s)}`)
+  assert(s.drawer, `非法数字不该关掉抽屉：${JSON.stringify(s)}`)
+
+  await input.fill('7.5')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(300)
+  s = await read()
+  assert(s.value === 7.5, `Enter 应提交数字 7.5：${JSON.stringify(s)}`)
+  assert(s.input === '7.5' && !s.focused, `提交后失焦并显示新值：${JSON.stringify(s)}`)
+  assert(s.drawer, `提交后抽屉仍在：${JSON.stringify(s)}`)
+
+  await input.click()
+  await input.fill('9')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  s = await read()
+  assert(s.value === 7.5, `Esc 取消草稿不得写库：${JSON.stringify(s)}`)
+  assert(s.input === '7.5' && s.focused, `Esc 回退草稿并留在控件里：${JSON.stringify(s)}`)
+  assert(s.drawer, `有草稿的 Esc 只取消草稿，不收抽屉：${JSON.stringify(s)}`)
+
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('.props-drawer'), undefined, { timeout: 2000 })
+  s = await read()
+  assert(s.value === 7.5, `空草稿 Esc 收层仍不得写库：${JSON.stringify(s)}`)
+  await ctx.close()
+  return '非法数字不写+提示+留在原地；Enter 提交并失焦；Esc 先回退草稿、再收抽屉且零写入'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

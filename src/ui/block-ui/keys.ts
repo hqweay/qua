@@ -7,15 +7,19 @@
  *
  * `cancel` 不传 ⇒ Esc 不接管（保持该输入框原有的 Esc 语义）；`stop` ⇒ 同时
  * `stopPropagation`（嵌在块编辑器里的输入框，Enter 会被外层当成「拆块」命令）。
+ * `canCancel` 返回 false ⇒ 没有可取消的草稿，Esc 放行给宿主（覆盖层收层）。
  */
 export function onCommitKeys(
   el: HTMLElement,
-  opts: { commit: () => void; cancel?: () => void; stop?: boolean },
+  opts: { commit: () => void; cancel?: () => void; stop?: boolean; canCancel?: () => boolean },
 ): void {
   el.addEventListener('keydown', (e) => {
     if (e.isComposing) return
     if (e.key !== 'Enter' && e.key !== 'Escape') return
-    if (e.key === 'Escape' && !opts.cancel) return
+    if (e.key === 'Escape') {
+      if (!opts.cancel) return
+      if (opts.canCancel && !opts.canCancel()) return
+    }
     e.preventDefault()
     if (opts.stop) e.stopPropagation()
     if (e.key === 'Escape') opts.cancel!()

@@ -600,6 +600,9 @@ export class Layers {
     /**
      * 气泡/抽屉的 `Esc`：它们里面是表单，按键不归键位表（`layerOpen` 已把它们算作覆盖层），
      * 所以关闭动作只能由覆盖层自己接。菜单的 `Esc` 仍走上面那段。
+     *
+     * 捕获里**只先放行可编辑控件**（草稿归控件，见 `onCommitKeys.canCancel`）：控件没接的 Esc
+     * 由下面的冒泡兜底收层。否则关层时的焦点归还会把输入 blur-commit 写进库（Esc 变成保存）。
      */
     document.addEventListener(
       'keydown',
@@ -611,50 +614,66 @@ export class Layers {
          * 认「这一发 Esc 已经被菜单吃掉」——否则一次 Esc 会把菜单和底下的浮层一起关掉。
          */
         if (e.defaultPrevented) return
-        if (this.confirmEl) {
-          e.preventDefault()
-          e.stopPropagation()
-          this.closeConfirm()
+        const editableLayer =
+          this.confirmEl || this.escTraps.length > 0
+            ? null
+            : this.drawerEl && this.drawerOverHost
+              ? this.drawerEl
+              : this.popEl ?? this.drawerEl ?? this.toolEl
+        if (
+          editableLayer !== null &&
+          e.target instanceof HTMLElement &&
+          editableLayer.contains(e.target) &&
+          (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target.isContentEditable)
+        ) {
           return
         }
-        const trap = this.escTraps[this.escTraps.length - 1]
-        if (trap) {
-          e.preventDefault()
-          e.stopPropagation()
-          trap()
-          return
-        }
-        /**
-         * **宿主面上的抽屉压着宿主**：这时视觉上最上面的是抽屉，`Esc` 先收它。
-         * 普通抽屉在下、浮层在上（抽屉开在浮层之前的常态），照旧先收浮层 ——
-         * 判据是**视觉层级**，不是打开的先后。
-         */
-        if (this.drawerEl && this.drawerOverHost) {
-          e.preventDefault()
-          e.stopPropagation()
-          this.closeDrawer()
-          return
-        }
-        if (this.popEl) {
-          e.preventDefault()
-          e.stopPropagation()
-          this.closePopover()
-          return
-        }
-        if (this.drawerEl) {
-          e.preventDefault()
-          e.stopPropagation()
-          this.closeDrawer()
-          return
-        }
-        if (this.toolEl) {
-          e.preventDefault()
-          e.stopPropagation()
-          this.closeToolPopover()
-        }
+        if (!this.closeTopEscLayer()) return
+        e.preventDefault()
+        e.stopPropagation()
       },
       true,
     )
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (!this.closeTopEscLayer()) return
+      e.preventDefault()
+    })
+  }
+
+  /** 收最上面那一层；没有可收的返回 false */
+  private closeTopEscLayer(): boolean {
+    if (this.confirmEl) {
+      this.closeConfirm()
+      return true
+    }
+    const trap = this.escTraps[this.escTraps.length - 1]
+    if (trap) {
+      trap()
+      return true
+    }
+    /**
+     * **宿主面上的抽屉压着宿主**：这时视觉上最上面的是抽屉（Esc 先收它）；
+     * 普通抽屉在下、浮层在上（抽屉开在浮层之前的常态），照旧先收浮层 ——
+     * 判据是**视觉层级**，不是打开的先后。
+     */
+    if (this.drawerEl && this.drawerOverHost) {
+      this.closeDrawer()
+      return true
+    }
+    if (this.popEl) {
+      this.closePopover()
+      return true
+    }
+    if (this.drawerEl) {
+      this.closeDrawer()
+      return true
+    }
+    if (this.toolEl) {
+      this.closeToolPopover()
+      return true
+    }
+    return false
   }
 
   /**

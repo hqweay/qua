@@ -603,6 +603,7 @@ export const MSG = {
   'ui.props.assetPending': '图片同步中…',
   'ui.props.assetUnavailable': '资产库不可用',
   'ui.props.valueShapeInvalid': '{kind}的值形状不对，没有写入',
+  'ui.props.invalidNumber': '不是有效的数字，没有写入',
   'ui.props.formatInvalid': '不符合「{format}」格式，没有写入',
   'ui.props.assetInvalid': '附件值只能是资产 id 或 http(s) 链接，没有写入',
   'ui.props.formatNotAllowed': '{kind}属性没有格式轴',
