@@ -93,8 +93,9 @@ export const LIBRARY_FORMAT = 1
  * 生命周期同资产行；`ocr_rev` 与当前不符 ＝ 待补算。索引面多一路来源（`ocr`），
  * 所以同时清空派生索引、状态落回 `pending`（与 v18 同一条做法）。内容不动。
  *
- * **升级必须迁移，不做旧数据兼容**：`judgeDbVersion` 判到 `migrate` 时按 `MIGRATIONS`
- * 逐步搬到当前形状，之后读写只认当前形状、不留双读分支；迁移步骤集中隔离、过时整步删。
+ * **不做旧数据兼容**：是否写迁移由开发者按数据代价判断；写了的话 `judgeDbVersion` 判到
+ * `migrate` 时按 `MIGRATIONS` 搬到当前形状，之后读写只认当前形状、不留双读分支；
+ * 迁移步骤集中隔离，发布正式版时可整体删去。
  * `user_version` 只增不减。
  */
 export const DB_SCHEMA_VERSION = 27

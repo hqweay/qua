@@ -28,8 +28,8 @@
 
 - 桌面真相是每库 `qua.db`：块拆行（`Block`/`BlockProperty`/`BlockAlias`/`BlockList`），一次编辑只写动过的块。
   编码唯一定义在 `src/core/storage/db-rows.ts`，主进程只做通用 SQL、不认识块语义。浏览器端仍 `localStorage`（键 `qua.workspace`）。
-- **升级要迁移、不做旧数据兼容**：改落盘口径升版本必须带一步一次性迁移（旧形状→当前形状），
-  读写只认当前形状；迁移代码集中放、过时整步删（细则见 §1.11）。
+- **不做旧数据兼容**：改落盘口径升版本，要不要写一步迁移由开发者按代价判断；读写只认当前形状，
+  迁移代码集中隔离、发布正式版时可整体删去（细则见 §1.11）。
 
 ## 1 铁律（违反就做错，不是风格问题）
 
@@ -87,9 +87,9 @@ core ← view ← ui ← app ← host
 
 组件构造时取自己的元素收起，`main.ts` 无全局查找。换肤只改 token/少量结构，不改 DOM 形状 （冒烟钉 `data-depth`/`data-block-id`/`data-role` 序列不变）。
 
-### 1.11 升级要迁移，不做旧数据兼容
+### 1.11 不做旧数据兼容；要不要迁移由开发者判断
 
-改落盘口径升版本并写一步迁移，把旧形状搬到当前形状；读写只认当前形状，不写双读/兼容分支。桌面：`DB_SCHEMA_VERSION`（`PRAGMA user_version`）＋ `electron/library/migrations.ts` 的 `MIGRATIONS`（迁移前 `VACUUM INTO` 快照、单事务回滚、版本偏新拒绝打开）；内容迁移是幂等一次性纯函数。迁移代码集中放、过时整步删。
+改落盘口径升版本：值得保的数据写一步一次性迁移搬到当前形状，开发期数据／可再生状态可直接作废重建；读写只认当前形状，不写双读/兼容分支。选了迁移时：桌面 `DB_SCHEMA_VERSION`（`PRAGMA user_version`）＋ `electron/library/migrations.ts` 的 `MIGRATIONS`（迁移前 `VACUUM INTO` 快照、单事务回滚、版本偏新拒绝打开）；内容迁移是幂等一次性纯函数。迁移代码集中隔离、发布正式版时可整体删去。
 
 ### 1.11.1 / 1.12 / 1.13 / 1.14（细则在 `docs/工程细则.md` 同号节，grep 标题读）
 
@@ -137,7 +137,7 @@ pnpm check:dock / pnpm check:electron / pnpm shots / pnpm build:mac
 | 命令碰 DOM | 走 `App` 门面 | handler 里 `document.xxx` |
 | `view` 用 UI | 从 `ui` 层拿，不反向 import | `view` import `ui` |
 | 全局状态/选区 | 进 `core`（模型持有选区） | 散在 `view` 局部变量 |
-| 改落盘口径 | 升版本＋写一步迁移（旧形状→当前形状）；迁移代码隔离、过时整步删 | 新旧双读/兼容分支；不迁移直接作废 |
+| 改落盘口径 | 升版本；写不写一步迁移由开发者判断（值得保就搬，否则作废重建）；迁移代码隔离、正式版可整体删 | 新旧双读/兼容分支 |
 | 关窗前等落盘 | 等在途批次真出门（`flushSave()`/`settle()` 判静止） | 拿「已拦截/已启动」当已落盘 |
 | 加动画/每帧写值 | 过 §1.12 频率表；值写受益元素 `transform` | `transition: all`；值写公共祖先（继承=整树重算，先跑 `probe-dock-var.mjs`） |
 | 改块行编码 | 只改 `db-rows.ts`（唯一定义，`[2+]` 拦主进程块语义） | 主进程写块语义 |
