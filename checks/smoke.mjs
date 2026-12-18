@@ -45989,6 +45989,32 @@ await check('T357c 导图节点新增子块：抬头退场、节点＋、空态�
     expanded.nextTop > beforeExpand.nextTop + 0.5,
     `代码进写态变高后邻节点应下移：${JSON.stringify({ beforeExpand, expanded })}`,
   )
+  // 代码写态里的 Enter 归 CM6：换行留在代码里，不能触发单块编辑器的「敲完了」退出节点
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('line6')
+  await page.waitForTimeout(260)
+  const codeEnter = await page.evaluate(
+    ({ scope, id }) => {
+      const card = document.querySelector(`${scope} .vm-node[data-block-id="${id}"]`)
+      const code = window.__qua.__editor.store.find(id)?.props?._code ?? ''
+      return {
+        editing: card?.dataset.editing ?? null,
+        inline: !!card?.querySelector('.inline-editor'),
+        cm: !!card?.querySelector('.cm-editor'),
+        lines: code.split('\n').length,
+        hasTyped: code.includes('line6'),
+      }
+    },
+    { scope, id: ids.codeNode },
+  )
+  assert(
+    codeEnter.editing === '1' && codeEnter.inline && codeEnter.cm,
+    `代码写态按 Enter 不应退出源码编辑/节点：${JSON.stringify(codeEnter)}`,
+  )
+  assert(
+    codeEnter.lines === 6 && codeEnter.hasTyped,
+    `Enter 应换行且后续文字进 _code（原 5 行→6 行）：${JSON.stringify(codeEnter)}`,
+  )
 
   await ctx.close()
   return '抬头新建一行退场；节点＋新增子块并原地编辑；空态入口；大纲/视图父节点各归其身体；代码长高重排'

@@ -573,8 +573,11 @@ export class SurfaceEditor {
       'keydown',
       (e) => {
         if (mode === 'cell' && nav) return
+        // 代码岛（CM6）自己拥有 Enter 换行 / Esc 退写态：子树与单块面都先让位，
+        // 否则单块面的「敲完了」会把 Enter 抢成关闭编辑，代码一行都换不了。
+        const inCodeIsland = (e.target as HTMLElement | null)?.closest?.('.cm-editor') != null
         if (e.key === 'Escape') {
-          if (mode === 'subtree' && (e.target as HTMLElement | null)?.closest?.('.cm-editor')) return
+          if (mode !== 'cell' && inCodeIsland) return
           e.preventDefault()
           e.stopPropagation()
           if (mode === 'subtree') this.commit()
@@ -583,6 +586,7 @@ export class SurfaceEditor {
         }
         if (e.key === 'Enter') {
           if (mode === 'subtree') return
+          if (mode === 'single' && inCodeIsland) return
           if (e.isComposing || ed.probe.isComposing) return
           // ⇧↵ 换行（与正文一致）；其余 ↵ 是「敲完了」
           // 单块编辑器（single）也走这一支：结构写被 `noStructure` 拒，不拦这里↵就成了按了没反应
