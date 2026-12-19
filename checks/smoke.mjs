@@ -1206,7 +1206,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；左开关固定 x=${shape.leftToggle.x}、左区后退/前进无添加；第一行页签+…+右槽开关、第二行命令条+过滤（无 +）；点命令面板开出 ${rows} 行`
 })
 
-await check('T547 #center-head 是编辑器自带 32px 工具行：铺槽纸色不透字、正文从其下方开始；中间命令条/过滤仍可点击可拖放', async () => {
+await check('T547 #center-head 是编辑器自带 32px 工具行：铺 chrome 沉底色不透字、正文从其下方开始；中间命令条/过滤仍可点击可拖放', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForSelector('#editor .blk', { timeout: 5000 })
@@ -1248,6 +1248,7 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：铺槽纸色�
         : null
       const cs = getComputedStyle(head)
       const dockBg = getComputedStyle(document.getElementById('dock-center')).backgroundColor
+      const sunkenBg = getComputedStyle(document.getElementById('dock-left')).backgroundColor
       const pinBtn = pins?.querySelector('.pin-btn')
       const pinPt = centerOf(pinBtn)
       const filterPt = centerOf(filter)
@@ -1259,6 +1260,7 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：铺槽纸色�
         pins: rect(pins),
         filter: rect(filter),
         dockBg,
+        sunkenBg,
         headStyle: {
           position: cs.position,
           bg: cs.backgroundColor,
@@ -1285,8 +1287,9 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：铺槽纸色�
   const r = await read()
   assert(
     r.headStyle.position === 'relative' && r.headStyle.pointerEvents !== 'none' &&
-      r.headStyle.bgImage === 'none' && r.headStyle.bg !== 'transparent' && r.headStyle.bg === r.dockBg,
-    `中心抬头应是正常流内工具行、铺与中心槽同一纸色且不透明：${JSON.stringify({ style: r.headStyle, dockBg: r.dockBg })}`,
+      r.headStyle.bgImage === 'none' && r.headStyle.bg !== 'transparent' &&
+      r.headStyle.bg === r.sunkenBg && r.headStyle.bg !== r.dockBg,
+    `中心抬头应是正常流内工具行、铺 chrome 沉底色（与左右槽纸同一材质）且区别于正文纸面：${JSON.stringify({ style: r.headStyle, dockBg: r.dockBg, sunkenBg: r.sunkenBg })}`,
   )
   assert(
     Math.abs(r.head.t - r.bar.b) <= 1 && Math.abs(r.scroll.t - r.head.b) <= 1 && r.scroll.t > r.bar.b,
@@ -1363,16 +1366,16 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：铺槽纸色�
   await page.waitForTimeout(250)
   const narrow = await read()
   assert(
-    narrow.headStyle.position === 'relative' && narrow.headStyle.bg === narrow.dockBg &&
+    narrow.headStyle.position === 'relative' && narrow.headStyle.bg === narrow.sunkenBg && narrow.headStyle.bg !== narrow.dockBg &&
       Math.abs(narrow.head.t - narrow.bar.b) <= 1 && Math.abs(narrow.scroll.t - narrow.head.b) <= 1 &&
       narrow.textBlocks.length > 0 && narrow.textBlocks[0].r.t >= narrow.head.b &&
       narrow.hitPin && narrow.hitPin.inHead && narrow.hitFilter && narrow.hitFilter.inHead &&
       !narrow.overflow,
-    `720 窄窗工具行仍应铺纸色、正文从其下开始、不溢出不挡按钮：${JSON.stringify({ bar: narrow.bar, head: narrow.head, scroll: narrow.scroll, blocks: narrow.textBlocks, pin: narrow.hitPin, filter: narrow.hitFilter, overflow: narrow.overflow })}`,
+    `720 窄窗工具行仍应铺沉底色、正文从其下开始、不溢出不挡按钮：${JSON.stringify({ bar: narrow.bar, head: narrow.head, scroll: narrow.scroll, blocks: narrow.textBlocks, pin: narrow.hitPin, filter: narrow.hitFilter, overflow: narrow.overflow })}`,
   )
 
   await ctx.close()
-  return `工具行 relative/实底（=中心槽纸色），head=${r.head.t}..${r.head.b}px、scroll 顶=${r.scroll.t}px、首行顶=${r.textBlocks[0].r.t}px；空白区命中工具行不再漏给正文；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
+  return `工具行 relative/实底（=chrome 沉底色，区别于正文纸面），head=${r.head.t}..${r.head.b}px、scroll 顶=${r.scroll.t}px、首行顶=${r.textBlocks[0].r.t}px；空白区命中工具行不再漏给正文；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
 })
 
 await check('T3e 顶栏入口条：只画图标、第二行中间单段可拖排序落盘、… 选完入口再问放左中右、两侧共用可固定目录（含自动化/AI）', async () => {

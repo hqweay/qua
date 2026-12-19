@@ -157,7 +157,8 @@ input {
    ＋全部页签入口，其后是条件状态、顶部右侧入口区 `#topbar-right-pins`（固定按钮 ＋ `…` 添加）
    与右槽开关 `#topbar-right-tools`，贴原生窗口控件安全区左侧；右格只给系统窗口控件留位
    （mac 交通灯／其它平台右上），不放按钮。第二行编辑器抬头 `#center-head` 是编辑器自带
-   32px 工具行（中间命令条 `#topbar-pins`＋助手星标＋漏斗，只在编辑区显示，铺中心槽纸色），见 center.css。 */
+   32px 工具行（中间命令条 `#topbar-pins`＋助手星标＋漏斗，只在编辑区显示，铺 chrome
+   沉底色 `--ui-surface-sunken`，与左右槽纸同一材质），见 center.css。 */
 body {
   --topbar-left-pad: var(--ui-gap-4);
   --topbar-right-pad: var(--ui-gap-4);

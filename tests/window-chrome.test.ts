@@ -203,8 +203,8 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(shell, /\.topbar-right-tools\s*\{[^}]*flex:\s*0 0 auto;[^}]*height:\s*100%;/, '第一行右端右槽开关不参与伸缩、贴安全区左侧')
   assert.match(
     center,
-    /\.center-head\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto;[^}]*justify-content:\s*flex-end;[^}]*height:\s*var\(--ui-topbar-btn\);[^}]*background:\s*var\(--ui-surface\);/,
-    '第二行编辑器抬头应是流内 32px 工具行，铺中心槽纸色不透明，正文不与之重叠',
+    /\.center-head\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto;[^}]*justify-content:\s*flex-end;[^}]*height:\s*var\(--ui-topbar-btn\);[^}]*background:\s*var\(--ui-surface-sunken\);/,
+    '第二行编辑器抬头应是流内 32px 工具行，铺 chrome 沉底色不透明，与正文纸面区分且不与之重叠',
   )
   assert.doesNotMatch(center, /\.center-head\s*\{[^}]*pointer-events:\s*none;/, '工具行是正常 chrome，不再穿透给后面的正文')
   assert.match(
