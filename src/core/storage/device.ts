@@ -170,43 +170,52 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
         port.load?.(),
         library ? library.get(LIBRARY_STATE_KEY) : Promise.resolve(null),
       ])
-      // 空 / 别的后端留下 / 存储不可用：都是「没有可用的设备状态」，不是错误。
+      const parseLib = (): Partial<LibraryState> | null => {
+        if (!libRaw) return null
+        try {
+          const parsed: unknown = JSON.parse(libRaw)
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Partial<LibraryState> : null
+        } catch {
+          return null
+        }
+      }
       // 设备状态只走 bytes 端口（localStorage）⇒ 只认 `raw`。
-      if (r === undefined || r.status !== 'ok' || !('raw' in r)) {
-        const fallback = defaultDevice()
-        if (!library) return fallback
-        // 库侧仍在：那四格照库侧来，设备格回默认
-        return mergeLibraryState(fallback.prefs, null)
-      }
-      let value: unknown
-      try {
-        value = JSON.parse(r.raw)
-      } catch {
-        return library ? mergeLibraryState(defaultDevice().prefs, null) : defaultDevice()
-      }
-      if (!value || typeof value !== 'object' || Array.isArray(value)) {
-        return library ? mergeLibraryState(defaultDevice().prefs, null) : defaultDevice()
-      }
-      const { prefs, folded, bodyFolded } = value as { prefs?: unknown; folded?: unknown; bodyFolded?: unknown }
-      // 形状兜底归 `normalizePrefs` / `normalizeFoldState`（缺字段补默认、坏键丢掉）；这里只挡住「整格不是对象」
-      const prefsRaw = prefs && typeof prefs === 'object' ? (prefs as Partial<Prefs>) : undefined
+      // 空 / 别的后端留下 / 存储不可用：设备格回默认；有库面时库侧那几格照旧从库侧来。
       if (!library) {
+        if (r === undefined || r.status !== 'ok' || !('raw' in r)) return defaultDevice()
+        let value: unknown
+        try {
+          value = JSON.parse(r.raw)
+        } catch {
+          return defaultDevice()
+        }
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return defaultDevice()
+        // 形状兜底归 `normalizePrefs` / `normalizeFoldState`（缺字段补默认、坏键丢掉）；这里只挡住「整格不是对象」
+        const { prefs, folded, bodyFolded } = value as { prefs?: unknown; folded?: unknown; bodyFolded?: unknown }
+        const prefsRaw = prefs && typeof prefs === 'object' ? (prefs as Partial<Prefs>) : undefined
         return {
           prefs: normalizePrefs(prefsRaw),
           folded: normalizeFoldState(folded),
           bodyFolded: normalizeFoldState(bodyFolded),
         }
       }
-      // 有库面 ⇒ 那四格**只认库侧**（缺省为空/默认；设备键里被搬走的字段是孤儿，不捡）
-      let lib: Partial<LibraryState> | null = null
-      if (libRaw) {
-        try {
-          const parsed: unknown = JSON.parse(libRaw)
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) lib = parsed as Partial<LibraryState>
-        } catch {
-          lib = null
-        }
+      const lib = parseLib()
+      if (r === undefined || r.status !== 'ok' || !('raw' in r)) {
+        return mergeLibraryState(defaultDevice().prefs, lib)
       }
+      let value: unknown
+      try {
+        value = JSON.parse(r.raw)
+      } catch {
+        return mergeLibraryState(defaultDevice().prefs, lib)
+      }
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return mergeLibraryState(defaultDevice().prefs, lib)
+      }
+      const { prefs } = value as { prefs?: unknown }
+      // 形状兜底归 `normalizePrefs` / `normalizeFoldState`（缺字段补默认、坏键丢掉）；这里只挡住「整格不是对象」
+      const prefsRaw = prefs && typeof prefs === 'object' ? (prefs as Partial<Prefs>) : undefined
+      // 有库面 ⇒ 那几格**只认库侧**（缺省为空/默认；设备键里被搬走的字段是孤儿，不捡）
       return mergeLibraryState(prefsRaw, lib)
     },
 
@@ -275,7 +284,7 @@ function mergeLibraryState(prefsRaw: Partial<Prefs> | undefined, lib: Partial<Li
       libraryKeys: lib?.keys as Prefs['libraryKeys'] | undefined,
       aiRecipes: lib?.aiRecipes as Prefs['aiRecipes'] | undefined,
       aiMenuRecipes: lib?.aiMenuRecipes as Prefs['aiMenuRecipes'] | undefined,
-    }),
+    }, { desktop: true }),
     folded: normalizeFoldState(lib?.folded),
     bodyFolded: normalizeFoldState(lib?.bodyFolded),
   }

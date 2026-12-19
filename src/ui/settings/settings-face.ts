@@ -19,7 +19,7 @@ import { DEFAULT_BOSS_KEY, validateBossKey } from '../../core/infra/boss-key.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { datePatternIssue } from '../../core/infra/date-pattern.ts'
 import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
-import { renderIcon } from '../../view/icons.ts'
+import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { SettingsSection } from '../../core/views/surface.ts'
 
 /** 同步配置面板的最小接口（`SyncConfigPanel` 结构上满足；设置面不认识它的内部） */
@@ -135,13 +135,13 @@ export interface SettingsFaceDeps {
 /** 设置面的页：偏好、同步、快捷键、关于各占一页（切法见 `renderBody`） */
 export type SettingsTab = SettingsSection
 
-const TABS: readonly { tab: SettingsSection; label: MsgId }[] = [
-  { tab: 'interface', label: 'ui.settings.tab.interface' },
-  { tab: 'sync', label: 'ui.settings.tab.sync' },
-  { tab: 'ai', label: 'ui.settings.tab.ai' },
-  { tab: 'keys', label: 'ui.settings.tab.keys' },
-  { tab: 'api', label: 'ui.settings.tab.api' },
-  { tab: 'about', label: 'ui.settings.tab.about' },
+const TABS: readonly { tab: SettingsSection; label: MsgId; icon: IconName; group: 0 | 1 }[] = [
+  { tab: 'interface', label: 'ui.settings.tab.interface', icon: 'sliders-horizontal', group: 0 },
+  { tab: 'keys', label: 'ui.settings.tab.keys', icon: 'keyboard', group: 0 },
+  { tab: 'ai', label: 'ui.settings.tab.aiAssistant', icon: 'sparkles', group: 0 },
+  { tab: 'sync', label: 'ui.settings.tab.sync', icon: 'cloud-sync', group: 1 },
+  { tab: 'api', label: 'ui.settings.tab.api', icon: 'terminal', group: 1 },
+  { tab: 'about', label: 'ui.settings.tab.about', icon: 'info', group: 1 },
 ]
 
 /** 关于页的来源链接（应用事实，不随库走） */
@@ -178,7 +178,7 @@ export class SettingsFace {
   private readonly isMac = /Mac|iPhone|iPad/.test(navigator.platform)
   /** 当前页：默认「界面」（最常用、最短的一页） */
   private activeTab: SettingsSection = 'interface'
-  /** tab 条固定在上面（不随身体滚）；身体是唯一滚动区 */
+  /** 左侧导航 tablist（紧凑容器下横排滚动）；身体是唯一滚动区 */
   private readonly tabsEl: HTMLElement
   private readonly bodyEl: HTMLElement
   private readonly tabButtons = new Map<SettingsSection, HTMLButtonElement>()
@@ -204,13 +204,28 @@ export class SettingsFace {
     this.deps = deps
     this.root = document.createElement('div')
     this.root.className = 'settings-face'
+    const shell = document.createElement('div')
+    shell.className = 'settings-shell'
+    const nav = document.createElement('nav')
+    nav.className = 'settings-nav'
+    const head = document.createElement('div')
+    head.className = 'settings-nav-head'
+    const title = document.createElement('div')
+    title.className = 'settings-nav-title'
+    title.textContent = t('ui.surface.settings')
+    head.append(title)
     this.tabsEl = document.createElement('div')
     this.tabsEl.className = 'settings-tabs'
     this.tabsEl.setAttribute('role', 'tablist')
+    this.tabsEl.setAttribute('aria-orientation', 'vertical')
+    this.tabsEl.addEventListener('keydown', (e) => this.onTabsKeydown(e))
+    nav.append(head, this.tabsEl)
     this.bodyEl = document.createElement('div')
     this.bodyEl.className = 'settings-body'
     this.bodyEl.setAttribute('role', 'tabpanel')
-    this.root.append(this.tabsEl, this.bodyEl)
+    shell.append(nav, this.bodyEl)
+    this.root.append(shell)
+    this.renderTabs()
   }
 
   mount(host: HTMLElement): void {
@@ -269,18 +284,40 @@ export class SettingsFace {
   }
 
   private renderTabs(): void {
-    this.tabsEl.replaceChildren()
-    this.tabButtons.clear()
-    for (const { tab, label } of TABS) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'settings-tab'
-      b.dataset.settingsTab = tab
-      b.setAttribute('role', 'tab')
-      b.textContent = t(label)
-      b.addEventListener('click', () => this.selectTab(tab))
-      this.tabsEl.append(b)
-      this.tabButtons.set(tab, b)
+    if (this.tabButtons.size === 0) {
+      this.tabsEl.replaceChildren()
+      let groupEl: HTMLElement | null = null
+      let currentGroup: number | null = null
+      for (const def of TABS) {
+        if (currentGroup !== def.group) {
+          if (groupEl) {
+            const sep = document.createElement('div')
+            sep.className = 'settings-nav-sep'
+            sep.setAttribute('role', 'presentation')
+            this.tabsEl.append(sep)
+          }
+          groupEl = document.createElement('div')
+          groupEl.className = 'settings-nav-group'
+          groupEl.setAttribute('role', 'presentation')
+          this.tabsEl.append(groupEl)
+          currentGroup = def.group
+        }
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'settings-tab'
+        b.dataset.settingsTab = def.tab
+        b.setAttribute('role', 'tab')
+        const iconEl = document.createElement('span')
+        iconEl.className = 'settings-tab-icon'
+        renderIcon(iconEl, `lucide:${def.icon}`, def.icon, 'sm')
+        const labelEl = document.createElement('span')
+        labelEl.className = 'settings-tab-label ui-ellipsis'
+        labelEl.textContent = t(def.label)
+        b.append(iconEl, labelEl)
+        b.addEventListener('click', () => this.selectTab(def.tab))
+        groupEl!.append(b)
+        this.tabButtons.set(def.tab, b)
+      }
     }
     this.paintTabs()
   }
@@ -293,6 +330,24 @@ export class SettingsFace {
       b.setAttribute('aria-selected', String(on))
       b.tabIndex = on ? 0 : -1
     }
+    const active = TABS.find((def) => def.tab === this.activeTab)
+    if (active) this.bodyEl.setAttribute('aria-label', t(active.label))
+  }
+
+  private onTabsKeydown(e: KeyboardEvent): void {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    const order = TABS.map((def) => def.tab)
+    const current = order.indexOf(this.activeTab)
+    let next = -1
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (current + 1) % order.length
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (current - 1 + order.length) % order.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = order.length - 1
+    else return
+    e.preventDefault()
+    const tab = order[next]
+    if (tab !== this.activeTab) this.selectTab(tab)
+    this.tabButtons.get(tab)?.focus()
   }
 
   private selectTab(tab: SettingsSection): void {
@@ -301,7 +356,7 @@ export class SettingsFace {
     this.activeTab = tab
     this.capturingBoss = false
     this.confirmBossConflict = null
-    // 只换身体：tab 按钮原地更新，焦点不因切页丢掉
+    // 只换身体：导航按钮原地更新，焦点不因切页丢掉
     this.paintTabs()
     this.renderBody()
     this.bodyEl.scrollTop = 0
@@ -322,6 +377,22 @@ export class SettingsFace {
     }
   }
 
+  private pageHead(title: MsgId, desc?: MsgId): HTMLElement {
+    const head = document.createElement('div')
+    head.className = 'settings-page-head'
+    const h1 = document.createElement('h1')
+    h1.className = 'settings-page-title'
+    h1.textContent = t(title)
+    head.append(h1)
+    if (desc) {
+      const hint = document.createElement('p')
+      hint.className = 'settings-hint'
+      hint.textContent = t(desc)
+      head.append(hint)
+    }
+    return head
+  }
+
   private renderBody(): void {
     // 离开关于页：在途的静默检查/主动检查都不许再往已经换掉的身体里画
     if (this.activeTab !== 'about') {
@@ -332,33 +403,31 @@ export class SettingsFace {
       this.aboutNotesEl = null
       this.wantNotesOpen = false
     }
+    const page = document.createElement('div')
+    page.className = 'settings-page'
+    page.dataset.settingsPage = this.activeTab
     switch (this.activeTab) {
       case 'interface':
-        this.bodyEl.replaceChildren(
-          this.sectionTheme(),
-          this.sectionLanguage(),
-          this.sectionJournalDate(),
-          this.sectionPropsLine(),
-          this.sectionImageAvif(),
-          this.sectionLinkTitle(),
-        )
-        return
+        page.append(this.pageHead('ui.settings.tab.interface'), this.sectionInterface())
+        break
       case 'keys':
-        this.bodyEl.replaceChildren(this.bodyKeys())
-        return
+        page.append(this.pageHead('ui.settings.tab.keys', 'ui.settings.keysHint'), this.bodyKeys())
+        break
       case 'sync':
-        this.bodyEl.replaceChildren(this.sectionSync())
-        return
+        page.append(this.pageHead('ui.settings.tab.sync'), this.sectionSync())
+        break
       case 'ai':
-        this.bodyEl.replaceChildren(this.sectionAi())
-        return
+        page.classList.add('settings-page--ai')
+        page.append(this.pageHead('ui.settings.tab.aiAssistant'), this.sectionAi())
+        break
       case 'api':
-        this.bodyEl.replaceChildren(this.sectionApi())
-        return
+        page.append(this.pageHead('ui.settings.tab.api', 'ui.settings.api.hint'), this.sectionApi())
+        break
       case 'about':
-        this.bodyEl.replaceChildren(this.sectionAbout())
-        return
+        page.append(this.pageHead('ui.settings.tab.about'), this.sectionAbout())
+        break
     }
+    this.bodyEl.replaceChildren(page)
   }
 
   /* ---------------------------------------------------------- 机器接口 */
@@ -369,15 +438,8 @@ export class SettingsFace {
    */
   private sectionApi(): HTMLElement {
     const sec = document.createElement('section')
-    sec.className = 'settings-sec'
+    sec.className = 'settings-rows'
     sec.dataset.settings = 'api'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.tab.api')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.api.hint')
-    sec.append(title, hint)
 
     const api = this.deps.api
     if (!api) {
@@ -390,7 +452,7 @@ export class SettingsFace {
 
     const field = (labelKey: 'ui.settings.api.endpoint' | 'ui.settings.api.token', dataset: string): HTMLInputElement => {
       const lab = document.createElement('label')
-      lab.className = 'settings-label'
+      lab.className = 'settings-row-name'
       lab.textContent = t(labelKey)
       const inp = document.createElement('input')
       inp.className = 'ui-field'
@@ -398,7 +460,16 @@ export class SettingsFace {
       inp.readOnly = true
       inp.spellcheck = false
       inp.dataset[dataset] = ''
-      sec.append(lab, inp)
+      const row = document.createElement('div')
+      row.className = 'settings-row settings-row--field'
+      const main = document.createElement('div')
+      main.className = 'settings-row-main'
+      main.append(lab)
+      const control = document.createElement('div')
+      control.className = 'settings-row-control'
+      control.append(inp)
+      row.append(main, control)
+      sec.append(row)
       return inp
     }
     const endpointEl = field('ui.settings.api.endpoint', 'apiEndpoint')
@@ -413,7 +484,16 @@ export class SettingsFace {
     rotate.className = 'ui-btn'
     rotate.dataset.apiRotate = ''
     rotate.textContent = t('ui.settings.api.rotate')
-    sec.append(status, rotate)
+    const statusRow = document.createElement('div')
+    statusRow.className = 'settings-row'
+    const statusMain = document.createElement('div')
+    statusMain.className = 'settings-row-main'
+    statusMain.append(status)
+    const statusControl = document.createElement('div')
+    statusControl.className = 'settings-row-control'
+    statusControl.append(rotate)
+    statusRow.append(statusMain, statusControl)
+    sec.append(statusRow)
 
     const seq = ++this.apiSeq
     const fill = (info: SettingsApiInfo | null): void => {
@@ -438,18 +518,54 @@ export class SettingsFace {
     return sec
   }
 
-  /* ---------------------------------------------------------- 外观 */
+  /* ---------------------------------------------------------- 界面 */
 
-  private sectionTheme(): HTMLElement {
+  private sectionInterface(): HTMLElement {
     const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.appearance')
-    sec.append(title)
+    sec.className = 'settings-rows'
+    sec.dataset.settings = 'interface'
+    sec.append(
+      this.rowTheme(),
+      this.rowLanguage(),
+      this.rowJournalDate(),
+      this.rowPropsLine(),
+      this.rowImageAvif(),
+      this.rowLinkTitle(),
+    )
+    return sec
+  }
+
+  /** 普通设置行：左名+说明，右控件；行间由 CSS 的极淡分隔线分开，不套卡片 */
+  private settingRow(
+    name: MsgId,
+    control: HTMLElement,
+    opts?: { desc?: MsgId; settings?: string; modifier?: string },
+  ): HTMLElement {
     const row = document.createElement('div')
-    row.className = 'settings-theme'
-    row.dataset.settings = 'theme'
+    row.className = opts?.modifier ? `settings-row ${opts.modifier}` : 'settings-row'
+    if (opts?.settings) row.dataset.settings = opts.settings
+    const main = document.createElement('div')
+    main.className = 'settings-row-main'
+    const title = document.createElement('h2')
+    title.className = 'settings-row-name'
+    title.textContent = t(name)
+    main.append(title)
+    if (opts?.desc) {
+      const desc = document.createElement('p')
+      desc.className = 'settings-hint'
+      desc.textContent = t(opts.desc)
+      main.append(desc)
+    }
+    const ctrl = document.createElement('div')
+    ctrl.className = 'settings-row-control'
+    ctrl.append(control)
+    row.append(main, ctrl)
+    return row
+  }
+
+  private rowTheme(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
     const current = this.deps.prefs().theme
     for (const m of THEME_MODES) {
       const b = document.createElement('button')
@@ -462,26 +578,14 @@ export class SettingsFace {
         this.deps.invoke('core.view/set-theme', { mode: m.mode })
         this.render()
       })
-      row.append(b)
+      control.append(b)
     }
-    sec.append(row)
-    return sec
+    return this.settingRow('ui.settings.appearance', control, { settings: 'theme' })
   }
 
-  /* ---------------------------------------------------------- 界面语言 */
-
-  private sectionLanguage(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.language')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.languageHint')
-    const row = document.createElement('div')
-    row.className = 'settings-theme'
-    row.dataset.settings = 'language'
+  private rowLanguage(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
     const current = this.deps.prefs().locale
     const options: readonly { locale: 'zh' | 'en'; label: 'ui.locale.zh' | 'ui.locale.en' }[] = [
       { locale: 'zh', label: 'ui.locale.zh' },
@@ -497,13 +601,13 @@ export class SettingsFace {
       b.addEventListener('click', () => {
         this.deps.invoke('core.view/set-locale', { locale: opt.locale })
       })
-      row.append(b)
+      control.append(b)
     }
-    sec.append(title, hint, row)
-    return sec
+    return this.settingRow('ui.settings.language', control, {
+      desc: 'ui.settings.languageHint',
+      settings: 'language',
+    })
   }
-
-  /* ---------------------------------------------------------- 日记日期 */
 
   /**
    * **日记日期写法**（设备态）：输入占位符，下面同时给结果，不给「帮助文档」。
@@ -512,13 +616,21 @@ export class SettingsFace {
    * 所以输入框旁边就是结果，错误也在同一处说；token 表只在提示行里列一次。
    * 落盘走装配层回调（与主题/语言同一类设备偏好，不进库、不进撤销栈）。
    */
-  private sectionJournalDate(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
+  private rowJournalDate(): HTMLElement {
+    const outer = document.createElement('div')
+    outer.className = 'settings-row settings-row--format'
+    const main = document.createElement('div')
+    main.className = 'settings-row-main'
     const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
+    title.className = 'settings-row-name'
     title.textContent = t('ui.settings.journalDate')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.settings.journalDateHint')
+    main.append(title, hint)
 
+    const control = document.createElement('div')
+    control.className = 'settings-row-control'
     const row = document.createElement('div')
     row.className = 'settings-format'
     row.dataset.settings = 'journal-date'
@@ -544,10 +656,6 @@ export class SettingsFace {
     preview.dataset.settingsJournalDatePreview = ''
     // 输入时结果在变：让读屏也听到，而不是只在视觉上闪
     preview.setAttribute('aria-live', 'polite')
-
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.journalDateHint')
 
     const paint = (): void => {
       const pattern = input.value.trim()
@@ -597,8 +705,9 @@ export class SettingsFace {
 
     paint()
     row.append(input, reset)
-    sec.append(title, row, preview, hint)
-    return sec
+    control.append(row, preview)
+    outer.append(main, control)
+    return outer
   }
 
   /* ---------------------------------------------------------- 块下属性 */
@@ -610,18 +719,9 @@ export class SettingsFace {
    * 作用于所有块；放到某条属性的定义上就变成「这条占整行、那条挤半行」的混排，
    * 而且用户要为每一条属性回答同一个排版问题。定义页管的是值与格式。
    */
-  private sectionPropsLine(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.propsLine')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.propsLineHint')
-    const row = document.createElement('div')
-    row.className = 'settings-theme'
-    row.dataset.settings = 'props-line'
+  private rowPropsLine(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
     const current = this.deps.prefs().propsDensity
     for (const opt of DENSITIES) {
       const b = document.createElement('button')
@@ -634,10 +734,12 @@ export class SettingsFace {
         this.deps.invoke('core.view/set-props-density', { density: opt.density })
         this.render()
       })
-      row.append(b)
+      control.append(b)
     }
-    sec.append(title, hint, row)
-    return sec
+    return this.settingRow('ui.settings.propsLine', control, {
+      desc: 'ui.settings.propsLineHint',
+      settings: 'props-line',
+    })
   }
 
   /* ---------------------------------------------------------- 图片导入 */
@@ -646,13 +748,7 @@ export class SettingsFace {
    * **导入静态图片压成 AVIF**（设备态开关）：默认关——有损改写字节，必须由用户显式开启。
    * 只在导入那一次看这一格；已有图片不回写，关掉也不影响已存 AVIF。
    */
-  private sectionImageAvif(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    sec.dataset.settings = 'image-avif'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.imageAvif')
+  private rowImageAvif(): HTMLElement {
     const row = document.createElement('label')
     row.className = 'settings-toggle'
     const box = document.createElement('input')
@@ -665,11 +761,10 @@ export class SettingsFace {
     const text = document.createElement('span')
     text.textContent = t('ui.settings.imageAvifToggle')
     row.append(box, text)
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.imageAvifHint')
-    sec.append(title, row, hint)
-    return sec
+    return this.settingRow('ui.settings.imageAvif', row, {
+      desc: 'ui.settings.imageAvifHint',
+      settings: 'image-avif',
+    })
   }
 
   /* ---------------------------------------------------------- 链接粘贴 */
@@ -678,13 +773,7 @@ export class SettingsFace {
    * **粘贴链接自动取标题**（设备态开关）：默认关——会发起网络请求并改写显示文字。
    * 只对「剪贴板本身是一枚链接」生效；正文里的 URL 沿用原有粘贴逻辑。
    */
-  private sectionLinkTitle(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    sec.dataset.settings = 'link-title'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.linkTitle')
+  private rowLinkTitle(): HTMLElement {
     const row = document.createElement('label')
     row.className = 'settings-toggle'
     const box = document.createElement('input')
@@ -697,11 +786,10 @@ export class SettingsFace {
     const text = document.createElement('span')
     text.textContent = t('ui.settings.linkTitleToggle')
     row.append(box, text)
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.linkTitleHint')
-    sec.append(title, row, hint)
-    return sec
+    return this.settingRow('ui.settings.linkTitle', row, {
+      desc: 'ui.settings.linkTitleHint',
+      settings: 'link-title',
+    })
   }
 
   /* ---------------------------------------------------------- 老板键（全局） */
@@ -865,13 +953,8 @@ export class SettingsFace {
     // 自动化可能新建/改名/删掉：打开这一页时重建动作表，清单与解析都跟当前库一致
     this.deps.refreshKeyActions?.()
     const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    // 页名已经叫「快捷键」：正文不再重复一遍标题，只留操作提示
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.keysHint')
-    sec.append(hint)
-
+    sec.className = 'settings-sec settings-keys-section'
+    // 页标题与操作提示由壳画在页头；检索行紧贴清单
     const list = document.createElement('div')
     list.className = 'settings-keys'
     list.dataset.settings = 'keys'
@@ -1191,9 +1274,11 @@ export class SettingsFace {
    */
   private sectionAbout(): HTMLElement {
     const sec = document.createElement('section')
-    sec.className = 'settings-sec'
+    sec.className = 'settings-sec settings-about'
     sec.dataset.settings = 'about'
 
+    const identity = document.createElement('div')
+    identity.className = 'settings-about-group'
     const name = document.createElement('div')
     name.className = 'settings-about-name'
     name.textContent = t('app.name')
@@ -1203,8 +1288,11 @@ export class SettingsFace {
     meta.dataset.aboutMeta = ''
     const arch = this.deps.identity.arch ? ` ${this.deps.identity.arch}` : ''
     meta.textContent = `${t('ui.settings.about.version', { version: this.deps.identity.version })} · ${this.platformLabel()}${arch}`
-    sec.append(name, meta)
+    identity.append(name, meta)
+    sec.append(identity)
 
+    const updateGroup = document.createElement('div')
+    updateGroup.className = 'settings-about-group'
     const update = document.createElement('div')
     update.className = 'settings-about-update'
     const line = document.createElement('p')
@@ -1238,16 +1326,19 @@ export class SettingsFace {
     diag.addEventListener('click', () => this.deps.invoke('core/diagnostics/copy-report', {}))
     update.append(diag)
     this.aboutStatusEl = line
-    sec.append(update)
+    updateGroup.append(update)
 
     const notes = document.createElement('div')
     notes.className = 'settings-about-notes'
     notes.dataset.aboutNotes = ''
     notes.hidden = true
     this.aboutNotesEl = notes
-    sec.append(notes)
+    updateGroup.append(notes)
+    sec.append(updateGroup)
 
     if (this.deps.updates) {
+      const autoGroup = document.createElement('div')
+      autoGroup.className = 'settings-about-group'
       const auto = document.createElement('label')
       auto.className = 'settings-about-auto'
       const box = document.createElement('input')
@@ -1262,11 +1353,11 @@ export class SettingsFace {
       const text = document.createElement('span')
       text.textContent = t('ui.settings.about.autoCheck')
       auto.append(box, text)
-      sec.append(auto)
       const hint = document.createElement('p')
       hint.className = 'settings-hint'
       hint.textContent = t('ui.settings.about.autoHint')
-      sec.append(hint)
+      autoGroup.append(auto, hint)
+      sec.append(autoGroup)
     }
 
     const source = document.createElement('p')

@@ -144,22 +144,41 @@ export function aiKeyEntryFor(configId: string): string {
   return `qua.ai.${configId}`
 }
 
-/** 读一条配置的密钥；没有／解不开 ⇒ `null`（让用户重填，不静默失败） */
+/**
+ * 读一条配置的密钥。
+ *
+ * 只有文件不存在（ENOENT）或该配置没有条目才算「没有」⇒ `null`；
+ * 读文件失败、JSON 坏掉、解密失败、解密后形状不对都抛错，不能吞成「未配置」。
+ */
 export function readAiSecret(deps: KeyStoreDeps, configId: string): string | null {
   const path = join(deps.userDataDir, KEYCHAIN_FILE)
-  if (!existsSync(path)) return null
+  let text: string
   try {
-    const all = JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>
-    const raw = all[aiKeyEntryFor(configId)]
-    if (typeof raw !== 'string' || raw === '') return null
-    const parsed = JSON.parse(safeStorage.decryptString(Buffer.from(raw, 'base64'))) as unknown
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    const secret = (parsed as { apiKey?: unknown }).apiKey
-    return typeof secret === 'string' && secret !== '' ? secret : null
-  } catch {
-    // 解不开（换了用户 / 钥匙串被清）⇒ 当作「没有」，让用户重填
-    return null
+    text = readFileSync(path, 'utf8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw new Error('ai-secret-unreadable')
   }
+  let all: unknown
+  try {
+    all = JSON.parse(text)
+  } catch {
+    throw new Error('ai-secret-corrupt')
+  }
+  if (all === null || typeof all !== 'object' || Array.isArray(all)) throw new Error('ai-secret-corrupt')
+  const raw = (all as Record<string, unknown>)[aiKeyEntryFor(configId)]
+  if (raw === undefined) return null
+  if (typeof raw !== 'string' || raw === '') throw new Error('ai-secret-corrupt')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(safeStorage.decryptString(Buffer.from(raw, 'base64')))
+  } catch {
+    throw new Error('ai-secret-unreadable')
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('ai-secret-corrupt')
+  const secret = (parsed as { apiKey?: unknown }).apiKey
+  if (typeof secret !== 'string' || secret === '') throw new Error('ai-secret-corrupt')
+  return secret
 }
 
 /** 写一条配置的密钥（**整份替换**：空串 ＝ 清空） */

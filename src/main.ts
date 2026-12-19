@@ -24,7 +24,7 @@ import { plainText, sliceRuns } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
 import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
-import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
+import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace, selectionTargetsOf } from './core/index.ts'
 import type { Op } from './core/kb/types.ts'
 import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
@@ -684,7 +684,7 @@ blocks.setDocLoader(ensureDocsLoaded)
  */
 if (boot.status !== 'ok' && !restoreAtBoot) {
   device.prefs.journalMounts = seedJournalMounts()
-  device.prefs.dock = seedDock()
+  device.prefs.dock = { ...seedDock(), topbar: device.prefs.dock.topbar }
   device.prefs.savedSearches = seedSavedSearches()
 }
 
@@ -1987,8 +1987,21 @@ const aiConfigBase = (): AiConfigDeps => ({
     scheduleDeviceSave()
   },
   hasSecret: async (configId) => {
-    const r = (await LIBRARY_BRIDGE?.aiHasSecret?.(configId).catch(() => null)) as { ok?: boolean; has?: boolean } | null
-    return r?.ok === true && r.has === true
+    let r: unknown
+    try {
+      r = await LIBRARY_BRIDGE?.aiHasSecret?.(configId)
+    } catch {
+      throw new Error('ai-secret-status-unavailable')
+    }
+    if (
+      r !== null &&
+      typeof r === 'object' &&
+      (r as { ok?: unknown }).ok === true &&
+      typeof (r as { has?: unknown }).has === 'boolean'
+    ) {
+      return (r as { has: boolean }).has
+    }
+    throw new Error('ai-secret-status-unavailable')
   },
   setSecret: async (configId, secret) => {
     if (!LIBRARY_BRIDGE?.aiSetSecret) return { ok: false }
@@ -2415,7 +2428,7 @@ async function joinReset(): Promise<{ ok: true; backupKey: string | null } | { o
   const backupKey = await backupBeforeReplace('ui.toast.joinBackupFailed')
   if (backupKey === false) return { ok: false, message: t('ui.sync.joinBackupFailed') }
   // 换内容之前先把每库视图状态回默认：旧块 id 在新内容里不存在
-  device.prefs.dock = normalizePrefs({}).dock
+  device.prefs.dock = normalizePrefs({}, { desktop: !!librarySettings }).dock
   device.prefs.journalMounts = []
   device.prefs.mountViews = {}
   swapWorkspace(joinWorkspace(), false)
@@ -4832,8 +4845,21 @@ const fetchLinkTitleRun = createLinkTitleFetcher({
 const app: App = {
   openAiBatch: batchEntry({
     blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
+    currentPage: () => {
+      if (!isFeedView()) return ws.activeId
+      const id = ed.caretBlock()
+      let owner = id ? blocks.find(id) : undefined
+      while (owner && !isJournal(owner)) owner = kb.parentOf(owner.id)
+      return owner?.id
+    },
+    selectionIds: () => {
+      const ids = selectionTargetsOf(ed.bsel, '', { allRows: true })?.ids
+      if (ids?.length) return ids
+      const sel = ed.sel
+      return sel && sel.aBlock === sel.hBlock && sel.aOff !== sel.hOff ? [sel.aBlock] : []
+    },
     send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
-    target: () => resolveAiTarget(prefs().ai, 'builtin/organize'),
+    ai: () => prefs().ai,
     ask: (target, system, user, runId) => makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(system, user, true),
     cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
     failure: aiReasonText, warn: message => app.toast(message, 'warn'),
@@ -6306,7 +6332,7 @@ const app: App = {
       const backupKey = await backupBeforeReplace('ui.toast.blankBackupFailed')
       if (backupKey === false) return
       // 换内容之前先把每库视图状态回默认：`swapWorkspace` 只清折叠态，槽与日记栏不会自己回去
-      device.prefs.dock = normalizePrefs({}).dock
+      device.prefs.dock = normalizePrefs({}, { desktop: !!librarySettings }).dock
       device.prefs.journalMounts = []
       device.prefs.mountViews = {}
       let ruleId: string | undefined
@@ -6985,7 +7011,7 @@ registry = new Registry(
   // dev.* 的声明与处理器都在各自文件里按编译期判据分叉（见 handlers.ts 与
   // decls.ts 的注释）：产品构建里 ALL_COMMANDS 就是基表、dev 处理器被摇出
   // 产物——这里只管把装配面那一份交出去，不再自己过滤一遍。
-  ALL_COMMANDS,
+  LIBRARY_BRIDGE?.saveReviewed && desktopLibraryId ? ALL_COMMANDS : ALL_COMMANDS.filter(d => d.name !== 'core.ai/batch'),
 )
 
 /**

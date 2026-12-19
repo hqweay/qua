@@ -1,8 +1,18 @@
 import { t } from '../../core/infra/msg.ts'
+import { assistantKind } from '../../core/ai/assistant.ts'
 import { batchPlan, validBatchValue, type BatchReview, type Cell } from '../../core/ai/batch.ts'
 import { cardinalityOf, choicesForDef, propKindOf, propLabel, UNIT_PROP } from '../../core/props/props.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { Block } from '../../core/model/model.ts'
+import { renderIcon, type IconName } from '../../view/icons.ts'
+
+export interface AssistantControls {
+  restart: () => void
+  configure: () => void
+  models: () => { value: string; label: string }[]
+  selected: () => string
+  select: (value: string) => void
+}
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
   const node = document.createElement(tag)
@@ -16,6 +26,22 @@ function button(text: string, run: () => void, primary = false) {
   b.type = 'button'
   b.onclick = run
   if (primary) b.dataset.active = '1'
+  return b
+}
+
+function iconButton(name: IconName, label: string, run: () => void, cls = 'batch-icon-btn') {
+  const b = el('button', '', cls)
+  b.type = 'button'
+  b.setAttribute('aria-label', label)
+  b.dataset.tip = label
+  renderIcon(b, `lucide:${name}`, name, 'sm')
+  b.onclick = run
+  return b
+}
+
+function textIconButton(name: IconName, label: string, run: () => void, cls: string) {
+  const b = iconButton(name, label, run, cls)
+  b.append(el('span', label))
   return b
 }
 
@@ -69,45 +95,373 @@ function editCell(cell: Extract<Cell, { kind: 'fill' }>, name: string, update: (
   return box
 }
 
+type Turn = { question: string; text: string; sources: { id: string; text: string }[] }
+type CardState = 'input' | 'generating' | 'review' | 'conflict' | 'submitting' | 'result'
+
+function sourceText(source: { id: string; text: string }) {
+  return source.text.replace(/\s+/g, ' ').trim() || source.id
+}
+
 export class BatchCard {
   private root = el('aside', '', 'ai-batch')
   private body = el('div', '', 'batch-body')
   private footer = el('div', '', 'icon-proposals-footer')
-  private status = el('div')
-  private question = el('textarea')
+  private status = el('div', '', 'batch-status')
+  private range = el('span', '', 'batch-scope-count ui-ellipsis')
+  private question = el('textarea', '', 'batch-question')
   private toggle: HTMLButtonElement
+  private newChatBtn: HTMLButtonElement
+  private settingsBtn: HTMLButtonElement
+  private sendBtn!: HTMLButtonElement
+  private scopeBtn!: HTMLButtonElement
+  private scopeName = el('span', '', 'batch-scope-name ui-ellipsis')
+  private scopeChev = el('span', '', 'batch-scope-chev')
+  private materials = el('div', '', 'batch-materials')
+  private recipientLine = el('p', '', 'batch-recipient')
+  private guide = el('div', '', 'batch-config-guide')
+  private guideText = el('span', '', 'batch-guide-text')
+  private guideBtn!: HTMLButtonElement
+  private modelSelect!: HTMLSelectElement
+  private modelConfigBtn!: HTMLButtonElement
+  private composer = el('div', '', 'batch-composer')
   private focusEditor: () => void
   private locate: (id: string) => void
+  private page: { id: string; name: string } | undefined
+  private controls: AssistantControls | undefined
+  private history: Turn[] = []
+  private state: CardState = 'input'
+  private materialsOpen = false
+  private modelCount = 0
+  private recipientText = ''
+  private sendMode: 'send' | 'stop' = 'send'
+  private materialCount = 0
+  private includedCount = 0
+  private currentRecipient: ((question: string) => string) | undefined
+  private currentSubmit: ((q: string) => void) | undefined
+  private currentConfigure: (() => void) | undefined
+  private stopFn: (() => void) | undefined
+  private selectAll: HTMLInputElement | undefined
 
-  constructor(count: number, focusEditor: () => void, locate: (id: string) => void) {
+  constructor(count: number, focusEditor: () => void, locate: (id: string) => void, page?: { id: string; name: string }) {
     this.focusEditor = focusEditor
     this.locate = locate
-    const title = t('cmd.ai.batch')
+    this.page = page
+    this.materialCount = count
+    this.includedCount = count
+    const title = t('cmd.ai.assistant')
     this.root.setAttribute('aria-label', title)
-    this.toggle = button('−', () => this.fold(!this.body.hidden))
-    this.toggle.setAttribute('aria-label', t('ui.ai.batch.collapse'))
+
+    const titleWrap = el('div', '', 'batch-title')
+    const titleIco = el('span', '', 'batch-title-ico')
+    renderIcon(titleIco, 'lucide:sparkles', 'sparkles', 'sm')
+    titleWrap.append(titleIco, el('strong', title))
+    this.newChatBtn = iconButton('message-square-plus', t('ui.ai.assistant.newChat'), () => {
+      if (!this.isBusy()) this.controls?.restart()
+    })
+    this.settingsBtn = iconButton('settings', t('ui.ai.assistant.settings'), () => {
+      if (!this.isBusy()) this.openConfigure()
+    })
+    this.toggle = iconButton('panel-right-close', t('ui.ai.batch.collapse'), () => this.fold(true))
     this.toggle.setAttribute('aria-expanded', 'true')
-    const head = el('header')
-    head.append(el('strong', title), this.toggle)
+    const head = el('header', '', 'batch-head')
+    const actions = el('div', '', 'batch-head-actions')
+    actions.append(this.newChatBtn, this.settingsBtn, this.toggle)
+    head.append(titleWrap, actions)
+
+    this.buildComposer()
+
     this.status.setAttribute('role', 'status')
-    this.root.append(head, el('small', t('ui.ai.batch.range', { n: count })), this.status, this.body, this.footer)
-    this.question.placeholder = t('ui.ai.batch.hint')
-    this.question.setAttribute('aria-label', t('ui.ai.batch.prompt'))
-    this.question.rows = 3
+    this.status.hidden = true
+    this.footer.hidden = true
+    this.root.append(head, this.body, this.status, this.footer, this.composer)
+    this.root.dataset.state = 'input'
     this.root.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && !e.isComposing) this.fold(true)
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) this.fold(true)
       e.stopPropagation()
     })
+    this.refreshControls()
     document.body.append(this.root)
   }
 
+  private buildComposer() {
+    this.scopeBtn = el('button', '', 'batch-scope')
+    this.scopeBtn.type = 'button'
+    const scopeIco = el('span', '', 'batch-scope-ico')
+    renderIcon(scopeIco, 'lucide:layers', 'layers', 'sm')
+    if (this.page) this.scopeName.textContent = this.page.name
+    else this.scopeName.hidden = true
+    this.range.textContent = t('ui.ai.batch.range', { n: this.materialCount })
+    renderIcon(this.scopeChev, 'lucide:chevron-down', 'chevron-down', 'sm')
+    this.scopeBtn.append(scopeIco, this.scopeName, this.range, this.scopeChev)
+    this.scopeBtn.setAttribute('aria-label', t('ui.ai.batch.material', { n: this.materialCount }))
+    this.scopeBtn.setAttribute('aria-expanded', 'false')
+    this.scopeBtn.onclick = () => {
+      if (this.isBusy()) return
+      this.setMaterialsOpen(!this.materialsOpen)
+    }
+    this.materialsOpen = false
+    this.materials.hidden = true
+
+    this.question.rows = 2
+    this.question.placeholder = t('ui.ai.assistant.placeholder')
+    this.question.setAttribute('aria-label', t('ui.ai.batch.prompt'))
+    this.question.addEventListener('input', () => {
+      this.autoGrow()
+      this.refreshRecipient()
+      this.refreshControls()
+    })
+    this.question.addEventListener('focus', () => {
+      this.refreshRecipient()
+      this.refreshControls()
+    })
+    this.question.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault()
+        if (this.state === 'input' && !this.isBusy()) this.submitQuestion()
+      }
+    })
+
+    this.recipientLine.hidden = true
+    this.guideText.textContent = t('ui.ai.noConfig')
+    this.guideBtn = textIconButton('settings', t('ui.ai.batch.config'), () => {
+      if (!this.isBusy()) this.openConfigure()
+    }, 'batch-config-link')
+    this.guide.hidden = true
+    this.guide.append(this.guideText, this.guideBtn)
+
+    this.modelSelect = el('select', '', 'batch-model')
+    this.modelSelect.setAttribute('aria-label', t('ui.ai.assistant.model'))
+    this.modelSelect.onchange = () => {
+      if (!this.controls) return
+      const value = this.modelSelect.value
+      if (!value) return
+      this.controls.select(value)
+      this.refreshModels()
+      this.refreshRecipient()
+      this.refreshControls()
+    }
+    this.modelConfigBtn = textIconButton('settings', t('ui.ai.batch.config'), () => {
+      if (!this.isBusy()) this.openConfigure()
+    }, 'batch-config-btn')
+    this.sendBtn = el('button', '', 'batch-send')
+    this.sendBtn.type = 'button'
+    this.sendBtn.onclick = () => {
+      if (this.state === 'generating') {
+        this.stopFn?.()
+        return
+      }
+      if (this.state === 'input' && !this.isBusy()) this.submitQuestion()
+    }
+
+    const top = el('div', '', 'batch-composer-top')
+    top.append(this.scopeBtn)
+    const bottom = el('div', '', 'batch-composer-bottom')
+    bottom.append(this.modelSelect, this.modelConfigBtn, this.sendBtn)
+    this.composer.append(top, this.materials, this.question, this.recipientLine, this.guide, bottom)
+    this.setSendButton('send')
+  }
+
+  private isBusy() {
+    return this.state === 'generating' || this.state === 'submitting'
+  }
+
+  private setMaterialsOpen(open: boolean) {
+    this.materialsOpen = open
+    this.materials.hidden = !open
+    this.scopeBtn.setAttribute('aria-expanded', String(open))
+    renderIcon(this.scopeChev, open ? 'lucide:chevron-up' : 'lucide:chevron-down',
+      open ? 'chevron-up' : 'chevron-down', 'sm')
+  }
+
+  private canConfigure() {
+    return Boolean(this.controls?.configure || this.currentConfigure)
+  }
+
+  private openConfigure() {
+    if (this.isBusy()) return
+    if (this.controls) this.controls.configure()
+    else this.currentConfigure?.()
+  }
+
+  private autoGrow() {
+    this.question.style.height = 'auto'
+    const max = Math.min(160, Math.max(56, Math.floor(window.innerHeight * 0.32)))
+    const next = Math.min(this.question.scrollHeight, max)
+    this.question.style.height = CSS.px(next).toString()
+  }
+
+  private scrollBottom() {
+    this.body.scrollTop = this.body.scrollHeight
+  }
+
+  private setSendButton(mode: 'send' | 'stop') {
+    this.sendMode = mode
+    this.sendBtn.dataset.mode = mode
+    if (mode === 'stop') {
+      this.sendBtn.setAttribute('aria-label', t('ui.ai.batch.stop'))
+      this.sendBtn.dataset.tip = t('ui.ai.batch.stop')
+      renderIcon(this.sendBtn, 'lucide:square', 'square', 'sm')
+    } else {
+      const label = assistantKind(this.question.value) === 'batch' ? t('ui.ai.batch.send') : t('ui.ai.assistant.send')
+      this.sendBtn.setAttribute('aria-label', label)
+      this.sendBtn.dataset.tip = label
+      renderIcon(this.sendBtn, 'lucide:arrow-up', 'arrow-up', 'sm')
+    }
+  }
+
+  private refreshModels() {
+    const controls = this.controls
+    const models = controls ? controls.models() : []
+    const selected = controls ? controls.selected() : ''
+    const matched = models.some(item => item.value === selected)
+    this.modelCount = models.length
+    this.modelSelect.replaceChildren()
+    if (!matched) {
+      const placeholder = new Option(
+        selected ? t('ui.ai.assistant.modelUnavailable') : t('ui.ai.assistant.modelPlaceholder'),
+        '',
+      )
+      placeholder.disabled = true
+      placeholder.selected = true
+      this.modelSelect.add(placeholder)
+    }
+    for (const item of models) {
+      this.modelSelect.add(new Option(item.label, item.value, false, matched && item.value === selected))
+    }
+    this.modelSelect.value = matched ? selected : ''
+    this.modelSelect.hidden = models.length === 0
+    this.modelConfigBtn.hidden = models.length !== 0
+  }
+
+  private refreshRecipient() {
+    const text = this.currentRecipient ? this.currentRecipient(this.question.value) : ''
+    this.recipientText = text
+    const hasModels = this.modelCount > 0
+    if (text && hasModels) {
+      this.recipientLine.textContent = text
+      this.recipientLine.hidden = false
+      this.guide.hidden = true
+    } else {
+      this.recipientLine.hidden = true
+      this.guideText.textContent = text || t('ui.ai.noConfig')
+      this.guideBtn.hidden = !hasModels
+      this.guide.hidden = false
+    }
+  }
+
+  private refreshControls() {
+    const busy = this.isBusy()
+    this.newChatBtn.disabled = busy || !this.controls
+    this.settingsBtn.disabled = busy || !this.canConfigure()
+    this.guideBtn.disabled = busy || !this.canConfigure()
+    this.modelConfigBtn.disabled = busy || !this.canConfigure()
+    this.scopeBtn.disabled = busy
+    this.modelSelect.disabled = busy
+    this.question.disabled = busy
+    for (const control of this.materials.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) {
+      control.disabled = busy
+    }
+    if (!busy && this.selectAll && this.materialCount === 0) this.selectAll.disabled = true
+    this.toggle.disabled = false
+    if (this.state === 'generating') {
+      if (this.sendMode !== 'stop') this.setSendButton('stop')
+      this.sendBtn.disabled = !this.stopFn
+      return
+    }
+    if (this.sendMode !== 'send') this.setSendButton('send')
+    const label = assistantKind(this.question.value) === 'batch' ? t('ui.ai.batch.send') : t('ui.ai.assistant.send')
+    if (this.sendBtn.getAttribute('aria-label') !== label) {
+      this.sendBtn.setAttribute('aria-label', label)
+      this.sendBtn.dataset.tip = label
+    }
+    this.sendBtn.disabled = this.state !== 'input' || busy || this.includedCount <= 0 ||
+      !this.recipientText || !this.question.value.trim() || !this.currentSubmit
+  }
+
+  private submitQuestion() {
+    const q = this.question.value.trim()
+    if (!q || this.includedCount <= 0 || !this.recipientText || !this.currentSubmit || this.isBusy()) return
+    this.currentSubmit(q)
+  }
+
+  private renderMessages() {
+    if (!this.history.length) return
+    const list = el('div', '', 'batch-messages')
+    for (const turn of this.history) {
+      list.append(el('div', turn.question, 'batch-msg batch-msg-user'))
+      const answer = el('div', '', 'batch-msg batch-msg-answer')
+      answer.append(el('div', turn.text, 'batch-answer-text'))
+      if (turn.sources.length) {
+        const cites = el('div', '', 'batch-sources')
+        for (const source of turn.sources) {
+          const text = sourceText(source)
+          const cite = el('button', '', 'batch-cite')
+          cite.type = 'button'
+          cite.setAttribute('aria-label', t('ui.ai.assistant.source', { text }))
+          cite.dataset.tip = t('ui.ai.assistant.source', { text })
+          const citeIco = el('span', '', 'batch-cite-ico')
+          renderIcon(citeIco, 'lucide:link', 'link', 'sm')
+          cite.append(citeIco, el('span', t('ui.ai.assistant.sourceTag'), 'batch-cite-tag'), el('span', text, 'batch-cite-label ui-ellipsis'))
+          cite.onclick = () => this.locate(source.id)
+          cites.append(cite)
+        }
+        answer.append(cites)
+      }
+      list.append(answer)
+    }
+    this.body.append(list)
+  }
+
+  private renderEmpty() {
+    const empty = el('div', '', 'batch-empty')
+    empty.append(el('div', t('ui.ai.assistant.emptyTitle'), 'batch-empty-title'))
+    const suggestions = el('div', '', 'batch-suggestions')
+    for (const text of [t('ui.ai.assistant.example1'), t('ui.ai.batch.hint')]) {
+      const item = el('button', text, 'batch-suggestion')
+      item.type = 'button'
+      item.onclick = () => {
+        this.question.value = text
+        this.question.dispatchEvent(new Event('input'))
+        this.question.focus()
+      }
+      suggestions.append(item)
+    }
+    empty.append(suggestions)
+    this.body.append(empty)
+  }
+
+  private renderInputBody() {
+    this.body.replaceChildren()
+    this.renderMessages()
+    if (!this.history.length && this.state === 'input') this.renderEmpty()
+  }
+
+  private setStatus(text: string, tone: 'normal' | 'error' = 'normal') {
+    this.status.textContent = text
+    this.status.dataset.tone = tone
+    this.status.hidden = !text
+  }
+
+  bindAssistant(controls: AssistantControls) {
+    this.controls = controls
+    this.refreshModels()
+    this.refreshRecipient()
+    this.refreshControls()
+  }
+
   fold(collapsed: boolean) {
-    this.body.hidden = this.footer.hidden = this.status.hidden = collapsed
-    this.toggle.textContent = collapsed ? '+' : '−'
+    this.root.hidden = collapsed
     this.toggle.setAttribute('aria-expanded', String(!collapsed))
-    this.toggle.setAttribute('aria-label', t(collapsed ? 'cmd.ai.batch' : 'ui.ai.batch.collapse'))
-    if (collapsed) this.focusEditor()
-    else this.root.querySelector<HTMLElement>('textarea, .icon-proposals-footer button')?.focus()
+    if (collapsed) {
+      this.focusEditor()
+      return
+    }
+    this.refreshModels()
+    this.refreshRecipient()
+    this.refreshControls()
+    if (this.state === 'input') this.question.focus()
+    else if (this.state === 'generating') this.sendBtn.focus()
+    else this.footer.querySelector<HTMLElement>('button')?.focus()
   }
 
   remove() {
@@ -115,77 +469,161 @@ export class BatchCard {
     this.focusEditor()
   }
 
-  private render(state: string, status: string, ...buttons: HTMLButtonElement[]) {
-    this.root.dataset.state = state
-    this.status.textContent = status
-    this.body.replaceChildren()
-    this.footer.replaceChildren(...buttons)
+  answer(question: string, text: string, sources: { id: string; text: string }[]) {
+    this.history.push({ question, text, sources: sources.map(source => ({ id: source.id, text: source.text })) })
+    this.question.value = ''
+    this.autoGrow()
+    if (this.state === 'input') {
+      this.renderInputBody()
+      this.scrollBottom()
+    }
+    this.refreshControls()
   }
 
-  compose(material: { id: string; text: string }[], recipient: () => string, submit: (q: string) => void,
-    configure: () => void, close: () => void, error = '') {
-    const send = button(t('ui.ai.batch.send'), () => submit(this.question.value.trim()), true)
-    const hint = el('small')
-    const refresh = () => {
-      const model = recipient()
-      hint.textContent = model || t('ui.ai.noConfig')
-      send.disabled = !model || !this.question.value.trim()
+  compose(material: { id: string; text: string }[], omitted: Set<string>, recipient: (question: string) => string, submit: (q: string) => void,
+    configure: () => void, _close: () => void, error = '') {
+    this.state = 'input'
+    this.stopFn = undefined
+    this.currentRecipient = recipient
+    this.currentSubmit = submit
+    this.currentConfigure = configure
+    this.root.dataset.state = 'input'
+    this.footer.hidden = true
+    this.footer.replaceChildren()
+    this.composer.hidden = false
+    this.refreshModels()
+    this.refreshRecipient()
+    this.renderInputBody()
+    this.setStatus(error, error ? 'error' : 'normal')
+
+    const materialBox = this.materials
+    materialBox.replaceChildren()
+    const all = el('input')
+    this.selectAll = all
+    all.type = 'checkbox'
+    all.setAttribute('aria-label', t('ui.ai.batch.selectAll'))
+    const allLabel = el('label', '', 'batch-all')
+    allLabel.append(all, el('span', t('ui.ai.batch.selectAll')))
+    materialBox.append(allLabel)
+    if (this.page) {
+      const pageButton = button(this.page.name, () => this.locate(this.page!.id))
+      pageButton.className = 'batch-source batch-page ui-ellipsis'
+      materialBox.append(pageButton)
     }
-    this.render('input', error, send, button(t('ui.ai.batch.config'), configure), button(t('ui.ai.steps.cancel'), close))
-    this.question.onkeydown = e => {
-      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.shiftKey) {
-        e.preventDefault()
-        send.click()
+    const checks = new Map<string, HTMLInputElement>()
+    const rows = new Map<string, HTMLElement>()
+    const refreshMaterial = () => {
+      const n = material.filter(m => !omitted.has(m.id)).length
+      this.materialCount = material.length
+      this.includedCount = n
+      this.range.textContent = t('ui.ai.batch.range', { n })
+      this.scopeBtn.setAttribute('aria-label', t('ui.ai.batch.material', { n }))
+      all.checked = material.length > 0 && n === material.length
+      all.indeterminate = n > 0 && n < material.length
+      all.disabled = material.length === 0
+      for (const [id, check] of checks) {
+        check.checked = !omitted.has(id)
+        rows.get(id)?.toggleAttribute('data-omitted', omitted.has(id))
       }
+      this.setMaterialsOpen(this.materialsOpen)
+      this.refreshControls()
     }
-    this.question.onfocus = this.question.oninput = refresh
-    const sources = el('details')
-    sources.append(el('summary', t('ui.ai.batch.material', { n: material.length })))
+    all.onchange = () => {
+      for (const [id, check] of checks) {
+        check.checked = all.checked
+        if (all.checked) omitted.delete(id)
+        else omitted.add(id)
+      }
+      refreshMaterial()
+    }
     for (const { id, text } of material) {
-      const source = button(text || id, () => this.locate(id))
-      source.className = 'batch-source'
-      sources.append(source)
+      const line = el('div', '', 'batch-material-row')
+      const check = el('input')
+      check.type = 'checkbox'
+      check.checked = !omitted.has(id)
+      check.setAttribute('aria-label', t('ui.ai.batch.include', { text: text || id }))
+      checks.set(id, check)
+      check.onchange = () => {
+        if (check.checked) omitted.delete(id)
+        else omitted.add(id)
+        refreshMaterial()
+      }
+      const source = el('button', text || id, 'batch-source batch-material-source')
+      source.type = 'button'
+      source.onclick = () => this.locate(id)
+      const remove = iconButton('x', t('ui.ai.batch.remove', { text: text || id }), () => {
+        check.checked = false
+        omitted.add(id)
+        refreshMaterial()
+      }, 'batch-icon-btn batch-remove')
+      line.append(check, source, remove)
+      rows.set(id, line)
+      materialBox.append(line)
     }
-    this.body.append(el('div', t('ui.ai.batch.prompt')), this.question, hint, sources)
-    refresh()
-    this.question.focus()
+    refreshMaterial()
+    this.autoGrow()
+    this.setSendButton('send')
+    this.refreshControls()
+    if (!this.root.hidden) this.question.focus()
+    if (this.history.length) this.scrollBottom()
+    else this.body.scrollTop = 0
   }
 
   generating(n: number, stop: () => void) {
-    const cancel = button(t('ui.ai.batch.stop'), stop)
-    this.render('generating', t('ui.ai.batch.progress', { n }), cancel)
-    cancel.focus()
+    this.state = 'generating'
+    this.stopFn = stop
+    this.currentSubmit = undefined
+    this.root.dataset.state = 'generating'
+    this.footer.hidden = true
+    this.footer.replaceChildren()
+    this.composer.hidden = false
+    this.setMaterialsOpen(false)
+    this.renderInputBody()
+    this.setStatus(assistantKind(this.question.value) === 'batch' ? t('ui.ai.batch.progress', { n }) : t('ui.ai.assistant.progress', { n }))
+    this.setSendButton('stop')
+    this.refreshControls()
+    this.scrollBottom()
   }
 
   review(review: BatchReview, excluded: Set<string>, changes: string[], apply: () => void,
     refresh: (() => void) | null, back: () => void, close: () => void) {
     const { input, rows } = review
     const conflict = changes.length > 0
+    this.state = conflict ? 'conflict' : 'review'
+    this.stopFn = undefined
+    this.currentSubmit = undefined
+    this.root.dataset.state = this.state
+    this.composer.hidden = true
+    this.footer.hidden = false
     const submit = button(t('ui.ai.batch.refresh'), conflict ? refresh ?? close : apply, true)
     submit.dataset.batchApply = ''
     const actions = refresh ? [submit, button(t('ui.ai.batch.back'), back)] : []
-    this.render(conflict ? 'conflict' : 'review', '', ...actions, button(t('ui.ai.steps.cancel'), close))
+    this.footer.replaceChildren(...actions, button(t('ui.ai.steps.cancel'), close))
+    this.body.replaceChildren()
+    this.renderMessages()
+    const content = el('div', '', 'batch-review')
+    this.body.append(content)
     if (conflict) {
-      this.body.append(el('strong', t('ui.ai.batch.conflict')))
-      if (!refresh) this.body.append(el('div', t('ui.ai.batch.stale')))
+      content.append(el('strong', t('ui.ai.batch.conflict')))
+      if (!refresh) content.append(el('div', t('ui.ai.batch.stale')))
       for (const id of changes) {
         const b = [...input.targets, input.tag, ...input.defs].find(b => b.id === id)
-        this.body.append(button(b ? displayNameOf(b) || id : id, () => this.locate(id)))
+        content.append(button(b ? displayNameOf(b) || id : id, () => this.locate(id)))
       }
     }
     const stats = el('div')
     const fields = el('div')
-    this.body.append(el('strong', '#' + displayNameOf(input.tag)), stats, fields)
-    if (!input.defs.length) this.body.append(el('small', t('ui.ai.batch.none')))
-    if (review.missing.length) this.body.append(el('small', t('ui.ai.batch.missing', { fields: review.missing.join(' / ') })))
+    content.append(el('strong', '#' + displayNameOf(input.tag)), stats, fields)
+    if (!input.defs.length) content.append(el('small', t('ui.ai.batch.none')))
+    if (review.missing.length) content.append(el('small', t('ui.ai.batch.missing', { fields: review.missing.join(' / ') })))
     const details = el('details')
     details.append(el('summary', t('ui.ai.batch.check')))
     const update = () => {
       const plan = batchPlan(review, excluded)
-      this.status.textContent = t('ui.ai.batch.summary', {
+      this.setStatus(t('ui.ai.batch.summary', {
         n: rows.length, hits: rows.filter(r => r.match).length, count: plan.ids.size, excluded: excluded.size,
         unchanged: rows.filter(r => r.match && !excluded.has(r.id) && !plan.ids.has(r.id)).length,
-      })
+      }))
       stats.textContent = t('ui.ai.batch.stats', { tags: plan.added, kept: plan.kept, skipped: plan.skipped })
       const counts = input.defs.filter(d => plan.fills.has(d.id)).map(d => label(d, input.defs) + ' × ' + plan.fills.get(d.id))
       fields.textContent = counts.length ? t('ui.ai.batch.fields', { fields: counts.join(' · ') }) : ''
@@ -229,20 +667,44 @@ export class BatchCard {
       enableEdits()
       details.append(line)
     }
-    this.body.append(details)
+    content.append(details)
     update()
+    this.refreshControls()
+    if (this.history.length) content.scrollIntoView({ block: 'start' })
     if (this.root.contains(document.activeElement) || document.activeElement === document.body) details.querySelector('summary')?.focus()
   }
 
-  submitting() { this.render('submitting', t('ui.ai.batch.submitting')) }
+  submitting() {
+    this.state = 'submitting'
+    this.stopFn = undefined
+    this.currentSubmit = undefined
+    this.root.dataset.state = 'submitting'
+    this.composer.hidden = true
+    this.footer.hidden = true
+    this.footer.replaceChildren()
+    this.body.replaceChildren()
+    this.renderMessages()
+    this.setStatus(t('ui.ai.batch.submitting'))
+    this.refreshControls()
+  }
 
   finish(message: string, close: () => void, id?: string, undo?: () => void) {
+    this.state = 'result'
+    this.stopFn = undefined
+    this.currentSubmit = undefined
+    this.root.dataset.state = 'result'
+    this.composer.hidden = true
+    this.footer.hidden = false
     const actions = []
     if (id) actions.push(button(t('ui.ai.batch.locate'), () => this.locate(id)))
     if (undo) actions.push(button(t('cmd.history.undo'), undo))
     actions.push(button(t('ui.ai.steps.close'), close))
-    this.render('result', message, ...actions)
+    this.footer.replaceChildren(...actions)
+    this.body.replaceChildren()
+    this.renderMessages()
+    this.setStatus(message)
     if (undo) this.body.append(el('small', t('ui.ai.batch.undoHint')))
+    this.refreshControls()
     if (document.activeElement === document.body) actions[0]?.focus()
   }
 }

@@ -398,7 +398,7 @@ export interface DockPrefs {
  * 默认家具卡的播种版本：改动 `DEFAULT_DOCK` 的新卡时加一，老库才会补。
  * 只用于「补一次」，不参与布局判断。
  */
-export const DOCK_SEED_VERSION = 1
+export const DOCK_SEED_VERSION = 2
 
 /**
  * 默认槽状态：**左右都开**。
@@ -498,7 +498,7 @@ export const DEFAULT_PREFS: Prefs = {
  * 之后 `cards` 一旦存在就只认它（用户删掉的窗口不会被旧 `pins` 复活）。
  */
 
-export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
+export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { desktop?: boolean } = {}): Prefs {
   const p = raw ?? {}
   const dock = p.dock as
     | (Partial<DockPrefs> & {
@@ -600,13 +600,18 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
    * 下次启动不能自己回来。补进第一张 tab，位置与默认布局一致（大卡组首位）。
    * 设置按钮不再补进左槽：窗口级命令默认住顶栏入口条（`topbar` 那一格已按缺失播种）。
    */
-  if (dock?.seededDefaults !== DOCK_SEED_VERSION) {
+  if ((dock?.seededDefaults ?? 0) < 1) {
     const tab = left.tabs[0]!
     const has = (key: string): boolean => left.tabs.some((t) => findDock(t.cards, key) !== null)
     if (!has(dockKey({ kind: 'derived', card: 'library' }))) {
       const at = tab.cards.findIndex((e) => e.kind === 'derived')
       tab.cards.splice(at === -1 ? tab.cards.length : at, 0, { kind: 'derived', card: 'library' })
     }
+  }
+  if (options.desktop && (dock?.seededDefaults ?? 0) < 2) {
+    const assistant: DockEntry = { kind: 'cmd', command: 'core.ai/batch' }
+    const key = dockKey(assistant)
+    if (!findDock(topbar.left, key) && !findDock(topbar.right, key)) topbar.right.push(assistant)
   }
   // 跨侧仍唯一：同一块/派生卡不留在两边；同一侧的不同 tab 可以各摆一份。
   // `cmd` 没有窗口状态可冲突，两侧都可以有。盘摊平一层参与去重。

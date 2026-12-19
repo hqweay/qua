@@ -15,15 +15,17 @@
  *     不加就是 GPU 进程反复崩到 `FATAL: GPU process isn't usable. Goodbye.`。
  */
 import { _electron } from 'playwright-core'
-import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // Windows 下带尾反斜杠的参数会转义 Playwright 添加的结束引号，吞掉后面的测试库路径。
 const ROOT = resolve(fileURLToPath(new URL('../', import.meta.url)))
-const CACHE = join(ROOT, '.cache', 'etest')
+// 独占临时根在仓库外：--user-data-dir / cookie / 缓存不落进 dev 的 Vite 监听树，也不与其它运行共用目录。
+const CACHE = mkdtempSync(join(tmpdir(), 'qua-electron-smoke-'))
 mkdirSync(CACHE, { recursive: true })
 
 const cleanEnv = { ...process.env }
@@ -3344,14 +3346,788 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
   assert(!errors.length, `页面报错：${errors.join(' | ')}`)
   await app.close()
   return `取消不删且可再次触发；确认后删除 ${hash.slice(0, 8)}… 的字节与索引行（保留 ${keepHash ? keepHash.slice(0, 8) + '…' : '无'}）`
-await check('E26 AI 选区批改：中文组字不发送，冲突不写，30 块同笔落盘、一次撤销', async () => {
+})
+
+
+await check('E26 助手真实交互：选区进助手、未配置草稿进设置、配置返回保留、问答引文定位不写、收起还原、340 窄窗', async () => {
+  const { app, page, errors } = await launch('assistant-flow')
+  try {
+    page.setDefaultTimeout(8000)
+    const url = page.url()
+    assert(url.startsWith('file://') && url.endsWith('/dist/index.html'), `E26 必须加载 dist 构建产物而不是 dev：${url}`)
+    assert(!url.includes(':5180') && !url.includes('localhost'), `E26 不得连 dev server：${url}`)
+    const shotDir = join(CACHE, 'screenshots')
+    mkdirSync(shotDir, { recursive: true })
+    const shot = (name) => join(shotDir, name)
+
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('qua:ai/probe')
+      ipcMain.removeHandler('qua:ai/chat')
+      globalThis.assistantCalls = []
+      globalThis.probeCalls = 0
+      ipcMain.handle('qua:ai/probe', () => {
+        globalThis.probeCalls++
+        return { ok: false, reason: 'network' }
+      })
+      ipcMain.handle('qua:ai/chat', (_, req) => {
+        const user = JSON.parse(req.user)
+        const sources = user.sources
+        const far = sources.find((s) => s.text.includes('远景'))
+        const pending = sources.find((s) => s.text.includes('待拍摄'))
+        globalThis.assistantCalls.push({
+          question: user.question,
+          sourceCount: sources.length,
+          refs: sources.map((s) => s.ref),
+          hasPrevious: user.previous !== undefined,
+          configId: req.configId,
+          baseUrl: req.baseUrl,
+          model: req.model,
+        })
+        const answer = '第一条镜头是远景，已经完成；第二条镜头是特写，还在待拍摄。'
+        const citations = [
+          { ref: far.ref, quote: '远景' },
+          { ref: pending.ref, quote: '待拍摄' },
+        ]
+        return { ok: true, text: JSON.stringify({ answer, citations }) }
+      })
+    })
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.waitForTimeout(150)
+
+    const sample = await page.evaluate(() => {
+      const q = window.__qua
+      const ed = q.__editor
+      const make = (text) => ({
+        id: crypto.randomUUID().replaceAll('-', ''),
+        content: [{ t: 'text', v: text }],
+        props: {},
+        created: Date.now(),
+        modified: Date.now(),
+        children: [],
+      })
+      const notes = [
+        make('镜头一 远景 1 秒 已完成'),
+        make('镜头二 特写 2 秒 待拍摄'),
+        make('镜头三 中景 3 秒 已完成'),
+      ]
+      const owner = q.snapshot().activeId
+      ed.write((tx) => {
+        for (const b of notes) tx.insert(b, owner, 0)
+      })
+      ed.renderAll()
+      const ids = notes.map((b) => b.id)
+      if (!ed.bsel.selectIds(ids, ids[0]) || ed.bsel.blockSelectionIds().length !== 3) throw new Error('选区未建立')
+      return { ids, owner }
+    })
+    await page.waitForTimeout(150)
+
+    const layoutBefore = await page.evaluate(() => ({
+      app: document.querySelector('#app').getBoundingClientRect().width,
+      editor: document.querySelector('#editor').getBoundingClientRect().width,
+    }))
+
+    await page.locator('.blk[data-blocksel="1"] > .tx').first().dispatchEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: 240, clientY: 160,
+    })
+    const menu = page.locator('.layer .layer-item')
+    assert((await menu.allTextContents()).some((s) => s.includes('AI')), '右键菜单应有 AI 入口')
+    await menu.filter({ hasText: 'AI' }).first().click()
+    await page.locator('.layer .layer-item').filter({ hasText: '一句话批改选区' }).click()
+    const card = page.locator('.ai-batch')
+    await card.waitFor()
+    await card.getByText('已选 3 个源块', { exact: false }).waitFor()
+
+    const scopeBtn = card.locator('.batch-scope')
+    await scopeBtn.click()
+    const materialRows = () => card.locator('.batch-material-row')
+    const materialTexts = () => card.locator('.batch-material-row .batch-material-source').allTextContents()
+    assert(await materialRows().count() === 3, '展开材料应列出 3 个源块')
+    const beforeMaterial = await materialTexts()
+    assert(
+      beforeMaterial.some((t) => t.includes('镜头一 远景')) &&
+        beforeMaterial.some((t) => t.includes('镜头二 特写')) &&
+        beforeMaterial.some((t) => t.includes('镜头三 中景')),
+      `材料正文不对：${JSON.stringify(beforeMaterial)}`,
+    )
+
+    const input = card.locator('textarea')
+    const draft = '哪些镜头已经完成？'
+    await input.fill(draft)
+    assert((await card.locator('.batch-config-guide').innerText()).includes('还没有模型配置'), '未配置时应显示设置引导')
+    const send = card.locator('.batch-send')
+    assert(await send.isDisabled(), '未配置时只有草稿也不应可发送')
+
+    const configBtn = card.locator('.batch-config-btn')
+    await configBtn.waitFor()
+    await configBtn.click()
+    await page.locator('[data-settings="ai"]').waitFor()
+    await page.locator('[data-settings-tab="ai"][data-on="1"]').waitFor()
+
+    await page.locator('[data-ai-add]').click()
+    const baseUrlInput = page.locator('[data-ai-field="baseUrl"]')
+    await baseUrlInput.fill('https://model.example.test')
+    const nameInput = page.locator('[data-ai-field="name"]')
+    await nameInput.fill('示例服务')
+    const modelInput = page.locator('[data-ai-field="defaultModel"]')
+    await modelInput.fill('qa-model')
+    await modelInput.press('Enter')
+    await page.locator('[data-ai-provider] .ai-provider-sub').filter({ hasText: 'qa-model' }).waitFor()
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: shot('e26-01-settings-ai-wide.png') })
+
+    const topAssistant = page.locator('#topbar-pins .pin-btn[aria-label="助手"]')
+    await topAssistant.waitFor()
+    await topAssistant.click()
+    await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === false)
+    assert(await input.inputValue() === draft, '从设置返回后草稿应保留')
+    const scopeText = await scopeBtn.innerText()
+    assert(scopeText.includes('3'), `从设置返回后材料数应保留：${scopeText}`)
+    if ((await scopeBtn.getAttribute('aria-expanded')) !== 'true') await scopeBtn.click()
+    assert(await materialRows().count() === 3, '从设置返回后原材料应仍为 3 条')
+    const afterReturnMaterial = await materialTexts()
+    assert(JSON.stringify(afterReturnMaterial) === JSON.stringify(beforeMaterial), '从设置返回后原材料正文应保持不变')
+    await scopeBtn.click()
+    const recipient = card.locator('.batch-recipient')
+    await recipient.waitFor({ state: 'visible' })
+    const recipientText = await recipient.innerText()
+    assert(recipientText.includes('qa-model') && recipientText.includes('model.example.test'), `返回后接收方应刷新为所配模型与站点：${recipientText}`)
+    assert(await send.isEnabled(), '配置后草稿应可发送')
+    const modelOptions = await card.locator('.batch-model option').allTextContents()
+    assert(modelOptions.some((t) => t.includes('qa-model')), `模型下拉应出现手填模型：${JSON.stringify(modelOptions)}`)
+
+    const blocksBefore = await page.evaluate(() => JSON.stringify(window.__qua.allBlocks()))
+    const undoBefore = await page.evaluate(() => window.__qua.snapshot().undoDepth)
+
+    await input.press('Enter')
+    await card.locator('.batch-msg-answer').waitFor()
+    await card.locator('.batch-cite').first().waitFor()
+    assert(await input.inputValue() === '', '收到回答后输入框应清空')
+    const calls = await app.evaluate(() => globalThis.assistantCalls)
+    assert(calls.length === 1, `普通问题应只发一次受控请求：${JSON.stringify(calls)}`)
+    assert(calls[0].question === draft, `模型收到的应是我们输入的问题：${JSON.stringify(calls[0])}`)
+    assert(calls[0].sourceCount === 3 && calls[0].hasPrevious === false, `首轮应带 3 个源块且无上轮：${JSON.stringify(calls[0])}`)
+    assert(calls[0].baseUrl === 'https://model.example.test' && calls[0].model === 'qa-model', `请求应走刚配置的站点和模型：${JSON.stringify(calls[0])}`)
+    assert(await app.evaluate(() => globalThis.probeCalls === 0), '不应触发任何真实模型探测')
+    const answerText = await card.locator('.batch-answer-text').innerText()
+    assert(answerText.includes('第一条镜头是远景') && answerText.includes('待拍摄'), `回答应显示：${answerText}`)
+    const cites = card.locator('.batch-cite')
+    assert(await cites.count() === 2, `应显示 2 条引文，实际 ${await cites.count()}`)
+    const citeTexts = await cites.allTextContents()
+    assert(citeTexts.some((t) => t.includes('远景')) && citeTexts.some((t) => t.includes('待拍摄')), `引文不对：${JSON.stringify(citeTexts)}`)
+    assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore, '普通问答不能写入块')
+    assert(await page.evaluate(() => window.__qua.snapshot().undoDepth) === undoBefore, '普通问答不能产生撤销记录')
+
+    const body = card.locator('.batch-body')
+    await body.evaluate((el) => { el.scrollTop = el.scrollHeight })
+    await page.waitForTimeout(100)
+    await page.screenshot({ path: shot('e26-02-assistant-wide-qa.png') })
+
+    await cites.filter({ hasText: '待拍摄' }).click()
+    await page.waitForFunction((id) => window.__qua.snapshot().activeId === id, sample.ids[1])
+    await page.locator(`#editor .blk[data-block-id="${sample.ids[1]}"]`).first().waitFor()
+    assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore, '定位引文不能写入块')
+    assert(await page.evaluate(() => window.__qua.snapshot().undoDepth) === undoBefore, '定位引文不能产生撤销记录')
+    await page.waitForTimeout(150)
+    await page.screenshot({ path: shot('e26-03-assistant-wide-located.png') })
+
+    const layoutOpen = await page.evaluate(() => {
+      const c = document.querySelector('.ai-batch')
+      return {
+        app: document.querySelector('#app').getBoundingClientRect().width,
+        editor: document.querySelector('#editor').getBoundingClientRect().width,
+        card: c.getBoundingClientRect().width,
+        hidden: c.hidden,
+      }
+    })
+    assert(layoutOpen.hidden === false, '收起前助手应可见')
+    assert(layoutOpen.app < layoutBefore.app - 300, `展开助手应让宽屏正文让出面板宽度：${layoutBefore.app} → ${layoutOpen.app}`)
+
+    const collapse = card.getByRole('button', { name: '收起批改卡', exact: true })
+    await collapse.click()
+    await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === true)
+    const layoutCollapsed = await page.evaluate(() => ({
+      app: document.querySelector('#app').getBoundingClientRect().width,
+      editor: document.querySelector('#editor').getBoundingClientRect().width,
+    }))
+    assert(Math.abs(layoutCollapsed.app - layoutBefore.app) < 1.5, `收起后 #app 宽度应还原：${layoutBefore.app} vs ${layoutCollapsed.app}`)
+    assert(Math.abs(layoutCollapsed.editor - layoutBefore.editor) < 1.5, `收起后正文宽度应还原：${layoutBefore.editor} vs ${layoutCollapsed.editor}`)
+
+    await topAssistant.click()
+    await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === false)
+    const layoutReopen = await page.evaluate(() => {
+      const c = document.querySelector('.ai-batch')
+      return {
+        app: document.querySelector('#app').getBoundingClientRect().width,
+        editor: document.querySelector('#editor').getBoundingClientRect().width,
+        card: c.getBoundingClientRect().width,
+      }
+    })
+    assert(Math.abs(layoutReopen.app - layoutOpen.app) < 1.5, `再展开后 #app 宽度应恢复：${layoutOpen.app} vs ${layoutReopen.app}`)
+    assert(Math.abs(layoutReopen.card - layoutOpen.card) < 1.5, `再展开后面板宽度应恢复：${layoutOpen.card} vs ${layoutReopen.card}`)
+    assert(await card.locator('.batch-msg-answer').count() === 1 && await card.locator('.batch-cite').count() === 2, '收起再展开不应丢失问答与引文')
+
+    await page.setViewportSize({ width: 340, height: 540 })
+    await page.waitForTimeout(200)
+    await body.evaluate((el) => { el.scrollTop = el.scrollHeight })
+    await page.waitForTimeout(50)
+    const narrow = await page.evaluate(() => {
+      const cardEl = document.querySelector('.ai-batch')
+      const r = cardEl.getBoundingClientRect()
+      const doc = document.documentElement
+      const bodyEl = document.body
+      const appEl = document.querySelector('#app')
+      const topbar = document.querySelector('#topbar').getBoundingClientRect()
+      const visible = (el) => {
+        const s = getComputedStyle(el)
+        const b = el.getBoundingClientRect()
+        return s.display !== 'none' && s.visibility !== 'hidden' && b.width > 0 && b.height > 0
+      }
+      const bx = (el) => el.getBoundingClientRect()
+      const badX = [...cardEl.querySelectorAll('*')].filter(visible).map((el) => ({ el, b: bx(el) }))
+        .filter(({ b }) => b.left < -0.5 || b.right > innerWidth + 0.5)
+        .map(({ el, b }) => ({ tag: el.tagName, cls: typeof el.className === 'string' ? el.className : '', left: b.left, right: b.right }))
+      const hitCheck = (label, el) => {
+        if (!el || !visible(el)) return { label, ok: false, why: 'not-visible' }
+        const b = bx(el)
+        const cx = b.left + b.width / 2
+        const cy = b.top + b.height / 2
+        const hit = document.elementFromPoint(cx, cy)
+        const inView = b.left >= -0.5 && b.top >= -0.5 && b.right <= innerWidth + 0.5 && b.bottom <= innerHeight + 0.5
+        const hitOk = Boolean(hit && (hit === el || el.contains(hit) || hit.contains(el)))
+        return { label, ok: inView && hitOk, inView, hitOk, rect: { left: b.left, right: b.right, top: b.top, bottom: b.bottom } }
+      }
+      const controls = [...cardEl.querySelectorAll('button, select, textarea')].filter((el) => !el.closest('.batch-materials'))
+      const hits = [
+        hitCheck('textarea', cardEl.querySelector('textarea')),
+        hitCheck('send', cardEl.querySelector('.batch-send')),
+        hitCheck('scope', cardEl.querySelector('.batch-scope')),
+        hitCheck('model', cardEl.querySelector('.batch-model')),
+        hitCheck('collapse', cardEl.querySelector('[aria-label="收起批改卡"]')),
+        hitCheck('settings', cardEl.querySelector('[aria-label="设置"]')),
+        hitCheck('new-chat', cardEl.querySelector('[aria-label="新对话"]')),
+        ...cardEl.querySelectorAll('.batch-cite').length
+          ? [...cardEl.querySelectorAll('.batch-cite')].map((el, i) => hitCheck('cite-' + i, el))
+          : [hitCheck('cite-missing', null)],
+      ]
+      const bodyRect = cardEl.querySelector('.batch-body').getBoundingClientRect()
+      const allControls = controls.map((el) => {
+        const b = bx(el)
+        return {
+          label: el.getAttribute('aria-label') || el.className || el.tagName,
+          left: b.left,
+          right: b.right,
+          top: b.top,
+          bottom: b.bottom,
+          inView: b.left >= -0.5 && b.top >= -0.5 && b.right <= innerWidth + 0.5 && b.bottom <= innerHeight + 0.5,
+        }
+      })
+      return {
+        vw: innerWidth,
+        vh: innerHeight,
+        card: { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width },
+        topbarBottom: topbar.bottom,
+        scroll: {
+          doc: doc.scrollWidth,
+          body: bodyEl.scrollWidth,
+          app: appEl.scrollWidth,
+          card: cardEl.scrollWidth,
+          cardClient: cardEl.clientWidth,
+          bodyContent: cardEl.querySelector('.batch-body').scrollWidth,
+          bodyClient: cardEl.querySelector('.batch-body').clientWidth,
+          composer: cardEl.querySelector('.batch-composer').scrollWidth,
+          composerClient: cardEl.querySelector('.batch-composer').clientWidth,
+        },
+        badX,
+        hits,
+        allControls,
+        body: { left: bodyRect.left, right: bodyRect.right, top: bodyRect.top, bottom: bodyRect.bottom },
+      }
+    })
+    assert(narrow.scroll.doc <= narrow.vw + 0.5, `340 窄窗不应出现文档横向滚动：${JSON.stringify(narrow.scroll)}`)
+    assert(narrow.scroll.body <= narrow.vw + 0.5, `340 窄窗 body 不应横溢：${JSON.stringify(narrow.scroll)}`)
+    assert(narrow.scroll.card <= narrow.scroll.cardClient + 0.5, `助手面板不应横向溢出：${JSON.stringify(narrow.scroll)}`)
+    assert(narrow.card.left >= -0.5 && narrow.card.right <= narrow.vw + 0.5 && narrow.card.width <= narrow.vw + 0.5, `助手面板应完整落在 340px 视口内：${JSON.stringify(narrow.card)}`)
+    assert(narrow.card.top >= narrow.topbarBottom - 0.5, `窄窗助手不应遮住顶栏：${JSON.stringify({ cardTop: narrow.card.top, topbarBottom: narrow.topbarBottom })}`)
+    assert(narrow.badX.length === 0, `340 窄窗存在横向越界元素：${JSON.stringify(narrow.badX.slice(0, 8))}`)
+    const badHits = narrow.hits.filter((h) => !h.ok)
+    assert(badHits.length === 0, `340 窄窗关键输入或操作不可触及：${JSON.stringify(badHits)}`)
+    const badControls = narrow.allControls.filter((c) => !c.inView)
+    assert(badControls.length === 0, `340 窄窗有控件落在视口外：${JSON.stringify(badControls)}`)
+    await page.screenshot({ path: shot('e26-04-assistant-narrow-340.png') })
+
+    await input.click()
+    assert(await input.evaluate((el) => document.activeElement === el), '340 窄窗应能点击输入框并聚焦')
+    await scopeBtn.click()
+    const narrowMaterial = await page.evaluate(() => {
+      const cardEl = document.querySelector('.ai-batch')
+      const rows = [...cardEl.querySelectorAll('.batch-material-row')]
+      return rows.map((row) => {
+        const source = row.querySelector('.batch-material-source').getBoundingClientRect()
+        const remove = row.querySelector('.batch-remove').getBoundingClientRect()
+        const check = row.querySelector('input[type="checkbox"]').getBoundingClientRect()
+        const inside = (b) => b.left >= -0.5 && b.right <= innerWidth + 0.5
+        return { count: rows.length, ok: inside(source) && inside(remove) && inside(check) }
+      })
+    })
+    assert(narrowMaterial.length === 3 && narrowMaterial.every((r) => r.ok), `340 窄窗材料行操作应可触及：${JSON.stringify(narrowMaterial)}`)
+    await scopeBtn.click()
+    await card.locator('.batch-cite').filter({ hasText: '远景' }).click()
+    await page.waitForFunction((id) => window.__qua.snapshot().activeId === id, sample.ids[0])
+    assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore, '窄窗定位引文仍不能写入块')
+    assert(await app.evaluate(() => globalThis.assistantCalls.length === 1 && globalThis.probeCalls === 0), '全流程只允许一次受控问答且不得触发真实探测')
+    assert(!errors.length, errors.join(' | '))
+    return `选区 3 块进助手，未配置草稿进设置、填 https://model.example.test / 手工模型 qa-model 返回后草稿与材料保留；问答 1 次受控请求，2 条引文可定位且零写入；收起还原布局再展开；340 窄窗无横溢且输入/操作可触及；截图：${shotDir}`
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
+/* ═══════════════════════════════════════════════════ E27 本地零密钥与换址保护 */
+
+await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求无 Authorization、带 key 换址被原位拦截、清除后才可连接', async () => {
+  const { app, page, errors } = await launch('ai-local-guard')
+  const servers = []
+  let secretKey = ''
+  const startFake = async (label, models, answer) => {
+    const requests = []
+    const server = createServer((req, res) => {
+      const chunks = []
+      req.on('data', (chunk) => chunks.push(chunk))
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8')
+        let body = null
+        if (raw !== '') {
+          try {
+            body = JSON.parse(raw)
+          } catch {
+            body = null
+          }
+        }
+        const auth = req.headers.authorization
+        const authPresent = typeof auth === 'string' && auth !== ''
+        const userMessage =
+          body && typeof body === 'object' && Array.isArray(body.messages)
+            ? body.messages.find((m) => m && m.role === 'user')
+            : null
+        requests.push({
+          label,
+          method: req.method ?? '',
+          path: req.url ?? '',
+          authPresent,
+          hasTestKey: secretKey !== '' && typeof auth === 'string' && auth.includes(secretKey),
+          model: body && typeof body === 'object' && typeof body.model === 'string' ? body.model : null,
+          userText: userMessage && typeof userMessage.content === 'string' ? userMessage.content : '',
+        })
+        const sendJson = (status, payload) => {
+          if (res.writableEnded) return
+          res.writeHead(status, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify(payload))
+        }
+        if (req.method === 'GET' && req.url === '/v1/models') {
+          sendJson(200, { object: 'list', data: models.map((id) => ({ id, object: 'model' })) })
+          return
+        }
+        if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+          let content = JSON.stringify({ answer, citations: [] })
+          if (userMessage && typeof userMessage.content === 'string') {
+            try {
+              const prompt = JSON.parse(userMessage.content)
+              const sources = Array.isArray(prompt.sources) ? prompt.sources : []
+              const source =
+                sources.find((s) => typeof s?.text === 'string' && s.text.includes('本地模型已连通')) ?? sources[0]
+              if (source && typeof source.text === 'string' && source.ref !== undefined) {
+                const quote = source.text.includes('本地模型已连通')
+                  ? '本地模型已连通'
+                  : source.text.trim().slice(0, Math.min(8, source.text.trim().length))
+                if (quote !== '') content = JSON.stringify({ answer, citations: [{ ref: String(source.ref), quote }] })
+              }
+            } catch {
+              // 非 JSON 的用户消息仍回合法 OpenAI 形状，方便断言失败面
+            }
+          }
+          sendJson(200, {
+            id: 'chatcmpl-local-test',
+            object: 'chat.completion',
+            choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 12, completion_tokens: 8 },
+          })
+          return
+        }
+        sendJson(404, { error: 'not found' })
+      })
+    })
+    await new Promise((resolve, reject) => {
+      const onError = (e) => reject(e)
+      server.once('error', onError)
+      server.listen(0, '127.0.0.1', () => {
+        server.removeListener('error', onError)
+        resolve()
+      })
+    })
+    servers.push(server)
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('伪造本地服务未拿到监听端口')
+    return { label, port: address.port, baseUrl: `http://127.0.0.1:${address.port}/v1`, requests }
+  }
+  try {
+    page.setDefaultTimeout(8000)
+    const url = page.url()
+    assert(url.startsWith('file://') && url.endsWith('/dist/index.html'), `E27 必须加载 dist 构建产物而不是 dev：${url}`)
+    assert(!url.includes(':5180') && !url.includes('localhost'), `E27 不得连 dev server：${url}`)
+    const shotDir = join(CACHE, 'screenshots')
+    mkdirSync(shotDir, { recursive: true })
+    const shot = (name) => join(shotDir, name)
+
+    const local = await startFake('local', ['local-alpha', 'local-beta'], '笔记说明本地模型已连通，且问答保持只读。')
+    const second = await startFake('second', ['remote-gamma'], '第二服务不应收到旧密钥。')
+    secretKey = randomBytes(24).toString('hex')
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.waitForTimeout(150)
+
+    await page.evaluate(() => {
+      const q = window.__qua
+      const ed = q.__editor
+      const make = (text) => ({
+        id: crypto.randomUUID().replaceAll('-', ''),
+        content: [{ t: 'text', v: text }],
+        props: {},
+        created: Date.now(),
+        modified: Date.now(),
+        children: [],
+      })
+      const notes = [make('验收笔记一 本地模型已连通'), make('验收笔记二 无需密钥')]
+      const owner = q.snapshot().activeId
+      ed.write((tx) => {
+        for (const b of notes) tx.insert(b, owner, 0)
+      })
+      ed.renderAll()
+      const ids = notes.map((b) => b.id)
+      if (!ed.bsel.selectIds(ids, ids[0]) || ed.bsel.blockSelectionIds().length !== 2) throw new Error('选区未建立')
+    })
+    await page.waitForTimeout(150)
+
+    await page.locator('.blk[data-blocksel="1"] > .tx').first().dispatchEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: 240, clientY: 160,
+    })
+    const menu = page.locator('.layer .layer-item')
+    assert((await menu.allTextContents()).some((s) => s.includes('AI')), '右键菜单应有 AI 入口')
+    await menu.filter({ hasText: 'AI' }).first().click()
+    await page.locator('.layer .layer-item').filter({ hasText: '一句话批改选区' }).click()
+    const card = page.locator('.ai-batch')
+    await card.waitFor()
+    await card.getByText('已选 2 个源块', { exact: false }).waitFor()
+
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+    await page.locator('[data-settings="ai"]').waitFor()
+    await page.locator('[data-ai-tab="providers"]').waitFor()
+
+    // 一、真实设置界面添加本机端点；零密钥拉模型
+    await page.locator('[data-ai-add]').click()
+    await page.locator('[data-ai-config]').waitFor()
+    const cfgOneId = await page.evaluate(() => document.querySelector('[data-ai-config]')?.dataset.aiConfig ?? '')
+    assert(cfgOneId !== '', '前置：新配置应有 id')
+    const nameInput = page.locator('[data-ai-field="name"]')
+    await nameInput.fill('本地模型')
+    const baseUrlInput = page.locator('[data-ai-field="baseUrl"]')
+    await baseUrlInput.fill(local.baseUrl)
+    await baseUrlInput.blur()
+    const keyInput = page.locator('[data-ai-secret]')
+    assert(await keyInput.inputValue() === '', '零密钥起点：密钥输入框应为空')
+    const fetchStart = local.requests.length
+    await page.locator('[data-ai-fetch]').click()
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-ai-field="defaultModel"]')
+      return el?.tagName === 'BUTTON' && el.value === 'local-alpha'
+    })
+    const fetchRequests = local.requests.slice(fetchStart)
+    assert(
+      fetchRequests.length === 1 &&
+        fetchRequests[0].method === 'GET' &&
+        fetchRequests[0].path === '/v1/models' &&
+        fetchRequests[0].authPresent === false &&
+        fetchRequests[0].hasTestKey === false,
+      `零密钥拉模型应只发一次无 Authorization 的 GET /v1/models：${JSON.stringify(fetchRequests)}`,
+    )
+    const fetchedUI = await page.evaluate(() => {
+      const btn = document.querySelector('[data-ai-field="defaultModel"]')
+      const sub = document.querySelector('[data-ai-provider] .ai-provider-sub')
+      const secret = document.querySelector('[data-ai-secret-status]')
+      return {
+        tag: btn?.tagName ?? '',
+        value: btn?.value ?? '',
+        text: btn?.textContent ?? '',
+        sub: sub?.textContent ?? '',
+        keyState: secret?.dataset.state ?? '',
+      }
+    })
+    assert(
+      fetchedUI.tag === 'BUTTON' && fetchedUI.value === 'local-alpha' && fetchedUI.text.includes('local-alpha'),
+      `拉取后默认模型应出现 local-alpha：${JSON.stringify(fetchedUI)}`,
+    )
+    assert(fetchedUI.sub.includes('local-alpha') && fetchedUI.keyState === 'missing', `列表中应出现模型且密钥状态为未设置：${JSON.stringify(fetchedUI)}`)
+    const fetchLocalUI = await page.evaluate(() => {
+      const status = document.querySelector('[data-ai-fetch-status]')
+      return {
+        hidden: status ? status.hidden : true,
+        role: status?.getAttribute('role') ?? '',
+        live: status?.getAttribute('aria-live') ?? '',
+        state: status?.dataset.state ?? '',
+        text: status?.textContent ?? '',
+        toasts: [...document.querySelectorAll('.toast')].map((el) => (el.textContent ?? '').trim()),
+      }
+    })
+    assert(
+      !fetchLocalUI.hidden &&
+        fetchLocalUI.role === 'status' &&
+        fetchLocalUI.live === 'polite' &&
+        fetchLocalUI.state === 'ok' &&
+        fetchLocalUI.text.includes('2'),
+      `获取模型结果应在模型选择器下方局部显示：${JSON.stringify(fetchLocalUI)}`,
+    )
+    assert(fetchLocalUI.toasts.length === 0, `获取模型不应弹出全局 toast：${JSON.stringify(fetchLocalUI.toasts)}`)
+    await page.locator('[data-ai-field="defaultModel"]').click()
+    await page.locator('.layer-item').first().waitFor()
+    const modelOptions = await page.locator('.layer-item').evaluateAll((els) => els.map((el) => el.dataset.id ?? el.textContent?.trim() ?? ''))
+    assert(
+      modelOptions.includes('local-alpha') && modelOptions.includes('local-beta'),
+      `模型下拉应包含本地服务返回的全部模型：${JSON.stringify(modelOptions)}`,
+    )
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(100)
+
+    // 二、真实 assistant 问答走真实 IPC + electron/ai/service.ts；零密钥无 Authorization
+    const topAssistant = page.locator('#topbar-pins .pin-btn[aria-label="助手"]')
+    await topAssistant.waitFor()
+    await topAssistant.click()
+    await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === false)
+    const blocksBefore = await page.evaluate(() => JSON.stringify(window.__qua.allBlocks()))
+    const undoBefore = await page.evaluate(() => window.__qua.snapshot().undoDepth)
+    const input = card.locator('textarea')
+    const question = '这些笔记说了什么？'
+    await input.fill(question)
+    const chatStart = local.requests.length
+    await input.press('Enter')
+    await card.locator('.batch-msg-answer').waitFor()
+    await card.locator('.batch-cite').first().waitFor()
+    const chatRequests = local.requests.slice(chatStart)
+    const chatReq = chatRequests.find((r) => r.method === 'POST' && r.path === '/v1/chat/completions')
+    assert(
+      chatReq &&
+        chatReq.authPresent === false &&
+        chatReq.hasTestKey === false &&
+        chatReq.model === 'local-alpha' &&
+        chatReq.userText.includes(question),
+      `真实问答应无 Authorization、走 local-alpha 且带到问题：${JSON.stringify(chatRequests.map(({ method, path, authPresent, hasTestKey, model }) => ({ method, path, authPresent, hasTestKey, model })))}`,
+    )
+    const answerText = await card.locator('.batch-answer-text').innerText()
+    assert(answerText.includes('本地模型已连通'), `回答应显示真实服务响应：${answerText}`)
+    assert(await card.locator('.batch-cite').count() === 1, `应显示 1 条引文，实际 ${await card.locator('.batch-cite').count()}`)
+    assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore, '普通问答不能写入块')
+    assert(await page.evaluate(() => window.__qua.snapshot().undoDepth) === undoBefore, '普通问答不能产生撤销记录')
+    await page.locator('.batch-body').evaluate((el) => { el.scrollTop = el.scrollHeight })
+    await page.waitForTimeout(100)
+    await page.screenshot({ path: shot('e27-01-assistant-real-qa-wide.png') })
+
+    // 三、临时配置 + 伪造随机测试 key，通过界面切换到第二个 loopback 端口
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+    await page.locator('[data-settings="ai"]').waitFor()
+    await page.locator('[data-ai-tab="providers"]').waitFor()
+    await page.locator('[data-ai-add]').click()
+    await page.locator('[data-ai-config]').waitFor()
+    const cfgTwoId = await page.evaluate(() => document.querySelector('[data-ai-config]')?.dataset.aiConfig ?? '')
+    assert(cfgTwoId !== '' && cfgTwoId !== cfgOneId, `第二条配置应是独立临时配置：${cfgTwoId}`)
+    await page.locator('[data-ai-field="name"]').fill('换址示例')
+    await page.locator('[data-ai-field="baseUrl"]').fill(local.baseUrl)
+    await page.locator('[data-ai-field="baseUrl"]').blur()
+    await page.locator('[data-ai-secret]').fill(secretKey)
+    await page.locator('[data-ai-secret]').press('Enter')
+    await page.waitForFunction(() => document.querySelector('[data-ai-secret-status]')?.dataset.state === 'set')
+    assert(await page.locator('[data-ai-secret]').inputValue() === '', '保存后密钥输入框不应回显密钥')
+    const keyTestStart = local.requests.length
+    await page.locator('[data-ai-test]').click()
+    await page.waitForFunction(() => document.querySelector('[data-ai-test-status]')?.dataset.state === 'ok')
+    const keyTestRequests = local.requests.slice(keyTestStart)
+    assert(
+      keyTestRequests.some((r) => r.method === 'GET' && r.path === '/v1/models' && r.authPresent === true && r.hasTestKey === true),
+      `已保存测试密钥的配置连接原端点应携带 Authorization（不输出值）：${JSON.stringify(keyTestRequests.map(({ method, path, authPresent, hasTestKey }) => ({ method, path, authPresent, hasTestKey })))}`,
+    )
+
+    await page.locator('[data-ai-field="baseUrl"]').fill(second.baseUrl)
+    await page.waitForFunction(() => {
+      const hint = document.querySelector('[data-ai-base-guard]')
+      return Boolean(hint && !hint.hidden && hint.dataset.state === 'bound')
+    })
+    const guardText = await page.locator('[data-ai-base-guard]').innerText()
+    assert(guardText.includes('清除密钥'), `换址保护应在表单原位提示先清除密钥：${guardText}`)
+    await page.screenshot({ path: shot('e27-02-settings-endpoint-guard-wide.png') })
+    const blockedStart = second.requests.length
+    await page.locator('[data-ai-test]').click()
+    await page.waitForFunction(() => {
+      const hint = document.querySelector('[data-ai-base-guard]')
+      return Boolean(hint && !hint.hidden && hint.dataset.state === 'bound')
+    })
+    await page.waitForTimeout(250)
+    const blockedToastAudit = await page.evaluate(() =>
+      [...document.querySelectorAll('.toast')].map((el) => (el.textContent ?? '').trim()),
+    )
+    assert(
+      blockedToastAudit.length === 0,
+      `换址拦截只应原位提示，不应弹出全局 toast：${JSON.stringify(blockedToastAudit)}`,
+    )
+    assert(second.requests.length === blockedStart, `旧 key 配置换址被拦截时不得向第二服务发请求：${JSON.stringify(second.requests)}`)
+    assert(await page.locator('[data-ai-test-status]').isHidden(), '被换址保护拦截时不应出现连接结果')
+    const guardStill = await page.locator('[data-ai-base-guard]').evaluate((el) => ({ hidden: el.hidden, state: el.dataset.state ?? '', text: el.textContent ?? '' }))
+    assert(!guardStill.hidden && guardStill.state === 'bound' && guardStill.text.includes('清除密钥'), `拦截后原位提示应保持：${JSON.stringify(guardStill)}`)
+
+    await page.locator('[data-ai-secret-clear]').click()
+    await page.waitForFunction(() => {
+      const secret = document.querySelector('[data-ai-secret-status]')
+      const hint = document.querySelector('[data-ai-base-guard]')
+      return secret?.dataset.state === 'missing' && hint?.hidden === true
+    })
+    const afterClearStart = second.requests.length
+    await page.locator('[data-ai-test]').click()
+    await page.waitForFunction(() => document.querySelector('[data-ai-test-status]')?.dataset.state === 'ok')
+    const afterClearTest = second.requests.slice(afterClearStart)
+    assert(
+      afterClearTest.length === 1 &&
+        afterClearTest[0].method === 'GET' &&
+        afterClearTest[0].path === '/v1/models' &&
+        afterClearTest[0].authPresent === false &&
+        afterClearTest[0].hasTestKey === false,
+      `清除密钥后才应只以无 Authorization 连接第二服务：${JSON.stringify(afterClearTest.map(({ method, path, authPresent, hasTestKey }) => ({ method, path, authPresent, hasTestKey })))}`,
+    )
+    await page.locator('[data-ai-fetch]').click()
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-ai-field="defaultModel"]')
+      return el?.tagName === 'BUTTON' && el.value === 'remote-gamma'
+    })
+    const afterClearAll = second.requests.slice(afterClearStart)
+    assert(
+      afterClearAll.length === 2 && afterClearAll.every((r) => !r.authPresent && !r.hasTestKey && r.method === 'GET' && r.path === '/v1/models'),
+      `清除后连接与拉模型都不得携带 Authorization：${JSON.stringify(afterClearAll.map(({ method, path, authPresent, hasTestKey }) => ({ method, path, authPresent, hasTestKey })))}`,
+    )
+    const secondFetchUI = await page.evaluate(() => {
+      const status = document.querySelector('[data-ai-fetch-status]')
+      return {
+        hidden: status ? status.hidden : true,
+        state: status?.dataset.state ?? '',
+        text: status?.textContent ?? '',
+        toasts: [...document.querySelectorAll('.toast')].map((el) => (el.textContent ?? '').trim()),
+      }
+    })
+    assert(
+      !secondFetchUI.hidden && secondFetchUI.state === 'ok' && secondFetchUI.text.includes('1'),
+      `再次获取模型结果应在表单局部更新：${JSON.stringify(secondFetchUI)}`,
+    )
+    assert(secondFetchUI.toasts.length === 0, `再次获取模型不应弹出全局 toast：${JSON.stringify(secondFetchUI.toasts)}`)
+    const providerList = await page.locator('[data-ai-provider]').evaluateAll((items) =>
+      items.map((item) => ({
+        id: item.dataset.aiProvider ?? '',
+        name: item.querySelector('.ai-provider-name')?.textContent ?? '',
+        sub: item.querySelector('.ai-provider-sub')?.textContent ?? '',
+      })),
+    )
+    assert(
+      providerList.length === 2 &&
+        providerList.some((p) => p.name.includes('本地模型') && p.sub.includes('local-alpha')) &&
+        providerList.some((p) => p.name.includes('换址示例') && p.sub.includes('remote-gamma')),
+      `最终设置界面应有两条示例提供商及各自模型：${JSON.stringify(providerList)}`,
+    )
+    await page.waitForTimeout(100)
+    await page.screenshot({ path: shot('e27-03-settings-two-providers-wide.png') })
+
+    // 四、回到助手 340 窄屏看问答（保留真实问答与引文）
+    const topAssistantFinal = page.locator('#topbar-pins .pin-btn[aria-label="助手"]')
+    await topAssistantFinal.click()
+    await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === false)
+    assert(await card.locator('.batch-msg-answer').count() === 1 && await card.locator('.batch-cite').count() === 1, '切换设置后问答与引文应保留')
+    const switchToastAudit = await page.evaluate(() =>
+      [...document.querySelectorAll('.toast')].map((el) => (el.textContent ?? '').trim()).filter((text) => text !== ''),
+    )
+    assert(
+      switchToastAudit.length === 0,
+      `从设置切回问答后不应遗留全局提供商 toast：${JSON.stringify(switchToastAudit)}`,
+    )
+    await page.setViewportSize({ width: 340, height: 540 })
+    await page.waitForTimeout(200)
+    await page.locator('.batch-body').evaluate((el) => { el.scrollTop = el.scrollHeight })
+    await page.waitForTimeout(50)
+    const narrow = await page.evaluate(() => {
+      const cardEl = document.querySelector('.ai-batch')
+      const r = cardEl.getBoundingClientRect()
+      return {
+        vw: innerWidth,
+        doc: document.documentElement.scrollWidth,
+        body: document.body.scrollWidth,
+        left: r.left,
+        right: r.right,
+        top: r.top,
+      }
+    })
+    assert(narrow.doc <= narrow.vw + 0.5 && narrow.body <= narrow.vw + 0.5, `340 窄屏不应横向溢出：${JSON.stringify(narrow)}`)
+    assert(narrow.left >= -0.5 && narrow.right <= narrow.vw + 0.5 && narrow.top >= -0.5, `340 窄屏问答面板应完整落在视口内：${JSON.stringify(narrow)}`)
+    const occlusionAudit = await page.evaluate(() => {
+      const cardEl = document.querySelector('.ai-batch')
+      const toastEls = [...document.querySelectorAll('.toast')]
+      const targets = [cardEl?.querySelector('textarea'), cardEl?.querySelector('.batch-send')].filter(Boolean)
+      const toasts = toastEls.map((el) => (el.textContent ?? '').trim())
+      const overlaps = toastEls.flatMap((toast) => {
+        const tr = toast.getBoundingClientRect()
+        return targets
+          .filter((target) => {
+            const r = target.getBoundingClientRect()
+            return tr.left < r.right && tr.right > r.left && tr.top < r.bottom && tr.bottom > r.top
+          })
+          .map((target) => ({
+            toast: (toast.textContent ?? '').trim(),
+            target: typeof target.className === 'string' && target.className !== '' ? target.className : target.tagName,
+          }))
+      })
+      const hits = targets.map((target) => {
+        const r = target.getBoundingClientRect()
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return {
+          target: typeof target.className === 'string' && target.className !== '' ? target.className : target.tagName,
+          ok: Boolean(hit && (hit === target || target.contains(hit) || hit.contains(target))),
+        }
+      })
+      return { toasts, overlaps, hits }
+    })
+    assert(occlusionAudit.toasts.length === 0, `340 窄屏切回问答后不应残留全局 toast 文本：${JSON.stringify(occlusionAudit.toasts)}`)
+    assert(occlusionAudit.overlaps.length === 0, `全局 toast 不应遮挡助手输入框或发送按钮：${JSON.stringify(occlusionAudit.overlaps)}`)
+    assert(
+      occlusionAudit.hits.length === 2 && occlusionAudit.hits.every((hit) => hit.ok),
+      `340 窄屏助手输入框与发送按钮应实际命中：${JSON.stringify(occlusionAudit.hits)}`,
+    )
+    await page.screenshot({ path: shot('e27-04-assistant-real-qa-narrow-340.png') })
+
+    assert(second.requests.every((r) => !r.authPresent && !r.hasTestKey), `第二服务全程不得收到 Authorization 或测试密钥：${JSON.stringify(second.requests.map(({ method, path, authPresent, hasTestKey }) => ({ method, path, authPresent, hasTestKey })))}`)
+    assert(!errors.length, errors.join(' | '))
+    return `真实设置界面零密钥拉取本机 ${local.baseUrl} 模型 local-alpha/local-beta（无 Authorization）；真实助手问答 1 次走 local-alpha（无 Authorization、零写入）；临时配置带测试 key 切到 ${second.baseUrl} 时原位提示拦截且第二服务 0 请求；清除密钥后连接并拉取 remote-gamma（无 Authorization）；最终两条示例提供商；截图：${shotDir}`
+  } finally {
+    await app.close().catch(() => {})
+    for (const server of servers) {
+      await new Promise((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections?.()
+      })
+    }
+  }
+})
+
+
+await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块同笔落盘、一次撤销', async () => {
   const { app, page, errors } = await launch('batch-notes')
   try {
     page.setDefaultTimeout(8000)
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('qua:ai/chat')
-      let first = true
+      globalThis.batchCalls = 0
       ipcMain.handle('qua:ai/chat', (_, req) => {
+        globalThis.batchCalls++
         const { blocks, candidates } = JSON.parse(req.user)
         const fields = candidates.fields.map(f => f.id)
         const rows = blocks.map(({ id, text }) => ({
@@ -3362,8 +4138,7 @@ await check('E26 AI 选区批改：中文组字不发送，冲突不写，30 块
           ],
         }))
         const reply = { ok: true, text: JSON.stringify({ fields, rows, missing: ['<img src=x onerror=alert(1)>'] }) }
-        if (!first) return reply
-        first = false
+        if (globalThis.batchCalls > 1) return reply
         return new Promise(resolve => {
           ipcMain.once('qua:ai/cancel', (_, run) => {
             globalThis.cancelledBatch = run === req.runId
@@ -3396,7 +4171,7 @@ await check('E26 AI 选区批改：中文组字不发送，冲突不写，30 块
       })
       ed.renderAll()
       if (!ed.bsel.selectIds(ids, ids[0]) || ed.bsel.blockSelectionIds().length !== 30) throw new Error('选区未建立')
-      return { ids, tag: tag.id, field: defs[0].id }
+      return { ids, owner, tag: tag.id, field: defs[0].id }
     })
     await page.locator('.blk[data-blocksel="1"] > .tx').first().dispatchEvent('contextmenu', {
       bubbles: true, cancelable: true, clientX: 240, clientY: 160,
@@ -3407,9 +4182,11 @@ await check('E26 AI 选区批改：中文组字不发送，冲突不写，30 块
     await page.locator('.layer .layer-item').filter({ hasText: '一句话批改选区' }).click()
     const card = page.locator('.ai-batch')
     await card.getByText('已选 30 个源块', { exact: false }).waitFor()
+    await page.setViewportSize({ width: 340, height: 540 })
     const input = card.locator('textarea')
     await input.fill('挂 #验收镜头，补时长、状态和景别')
     await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+    await input.dispatchEvent('keydown', { key: 'Escape', keyCode: 229 })
     assert(await input.isVisible(), '组字回车不能发出请求')
     await input.press('Enter')
     await card.getByRole('button', { name: '停止生成' }).click()
@@ -3419,6 +4196,17 @@ await check('E26 AI 选区批改：中文组字不发送，冲突不写，30 块
     await apply.waitFor()
     assert(await app.evaluate(() => globalThis.cancelledBatch === true), '停止必须匹配正在生成的请求')
     assert(await card.locator('img').count() === 0, '模型文本不应解析成 HTML')
+    const visibleActions = await card.locator('.icon-proposals-footer button').evaluateAll(actions =>
+      actions.length === 3 && actions.every(b => {
+        const r = b.getBoundingClientRect()
+        return r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
+      }))
+    assert(visibleActions, '窄窗口中所有确认和取消操作都应可达')
+    await card.locator('summary').click()
+    const last = card.locator('section').last()
+    await last.locator('input[type="checkbox"]').uncheck()
+    await card.locator('section').nth(1).locator('input[type="number"]').fill('42')
+    assert((await apply.innerText()).includes('29'), '排除一项应更新计数')
     await page.evaluate(({ ids, field }) => window.__qua.__editor.write(tx => tx.setProp(ids[0], field, 0)), sample)
     await apply.evaluate(b => { b.click(); b.click() })
     await page.locator('.ai-batch[data-state="conflict"]').waitFor()
@@ -3426,6 +4214,12 @@ await check('E26 AI 选区批改：中文组字不发送，冲突不写，30 块
     assert(!(await read()).some(p => p.name === '_tags'), '冲突后不应落下标签')
     await apply.click()
     await page.locator('.ai-batch[data-state="review"]').waitFor()
+    assert(await app.evaluate(() => globalThis.batchCalls === 2), '本地核对不能再次发送材料')
+    await card.locator('summary').click()
+    const include = last.locator('input[type="checkbox"]')
+    assert(!await include.isChecked(), '冲突刷新丢失排除项')
+    await include.check()
+    assert((await apply.innerText()).includes('30'), '重新纳入未生效')
     await apply.focus()
     await page.keyboard.press('Enter')
     await page.locator('.ai-batch[data-state="result"]').waitFor()
@@ -3433,10 +4227,19 @@ await check('E26 AI 选区批改：中文组字不发送，冲突不写，30 块
     assert(saved.length === 120, '字段和标签没有完整落盘 ' + saved.length + ' ' + await card.innerText())
     assert(saved.filter(p => p.name === '_tags' && JSON.parse(p.value) === sample.tag).length === 30, '标签数不符')
     assert(saved.find(p => p.block === sample.ids[0] && p.name === sample.field)?.value === '0', '抢先手填的 0 应保留')
+    assert(saved.find(p => p.block === sample.ids[1] && p.name === sample.field)?.value === '42', '人工修订的时长应保留')
+    const stable = () => page.evaluate(async ({ ids, owner }) => {
+      const { rows } = await window.qua.blocks(ids)
+      return rows.blocks.length === 30 && rows.blocks.every(b => b.parent === owner)
+    }, sample)
+    assert(await stable(), '批改不能改变源块位置')
+    await card.getByRole('button', { name: '定位', exact: true }).click()
+    await page.waitForFunction(id => window.__qua.snapshot().activeId === id, sample.ids[0])
     await card.getByRole('button', { name: '撤销', exact: true }).click()
     await card.getByText('已撤销本批修改').waitFor()
     const after = await read()
     assert(after.length === 1 && after[0].value === '0', '一次撤销必须只保留手填值')
+    assert(await stable(), '撤销不能改变源块位置')
     assert(!errors.length, errors.join(' | '))
     return '受控模型，30 块 × 3 字段，保留手填 0，撤销后查库只剩原值'
   } finally {

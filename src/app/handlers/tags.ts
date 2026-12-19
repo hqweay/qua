@@ -141,11 +141,9 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
   },
   'core.ai/batch': (a, app) => {
     const ids = idsOfThisCall(a, app, { caret: false, allRows: true })
-    if (!ids?.length) {
-      app.toast(t('ui.ai.steps.noSelection'), 'info')
-      return false
-    }
-    app.openAiBatch(ids)
+    const sel = app.ed.sel
+    const single = sel && sel.aBlock === sel.hBlock && sel.aOff !== sel.hOff ? [sel.aBlock] : []
+    app.openAiBatch(ids ?? single)
     return true
   },
   /**
