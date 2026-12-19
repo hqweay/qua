@@ -263,6 +263,8 @@ const qua = {
     stream?: boolean
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
+  /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
+  aiScanSkills: (): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan'),
   /** 写／清一条配置的密钥（空串＝清空）；值只往钥匙串去 */
   aiSetSecret: (configId: string, secret: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/set-secret', configId, secret),

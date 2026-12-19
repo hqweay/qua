@@ -165,6 +165,8 @@ export interface LibraryBridge {
   onAiStream?(cb: (payload: unknown) => void): (() => void) | void
   /** 读取本地附件路径（只回 base64/受控错误，不把任意路径读面直接交渲染层） */
   attachmentReadPath?(path: string): Promise<unknown>
+  /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
+  aiScanSkills?(): Promise<unknown>
   aiSetSecret?(configId: string, secret: string): Promise<unknown>
   aiHasSecret?(configId: string): Promise<unknown>
   syncAssets?(referenced: string[]): Promise<unknown>

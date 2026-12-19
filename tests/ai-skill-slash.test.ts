@@ -1,0 +1,95 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  assistantSkillSlashToken,
+  cleanSkillSlashName,
+  filterSlashSkills,
+  matchSlashSkillTokens,
+  selectedSlashSkills,
+} from '../src/core/ai/skill-slash.ts'
+import {
+  AGENT_SKILL_SOURCE_MSG_IDS,
+  AGENT_SKILL_SOURCE_ORDER,
+  agentSkillSource,
+  type AgentSkill,
+} from '../src/core/ai/skills.ts'
+import { assistantCandidateRows } from '../src/app/retrieval/assistant-rows.ts'
+
+const skills: AgentSkill[] = [
+  { id: 'builtin/agent-skill-author', kind: 'builtin', source: 'builtin', name: '编写 Agent Skill', description: '按 Qua 约定创建技能', body: 'b', enabled: true, declaredEnabled: true },
+  { id: 'block:1', kind: 'block', source: 'block', name: '整理会议纪要', description: '把会议记录整理成结论与待办', body: 'm', enabled: true, declaredEnabled: true, blockId: '0192a0b1c2d3e4f50617283940a5b605' },
+  { id: 'codex:review', kind: 'file', source: 'codex', name: 'review', description: 'Code review and testing checklist', body: 'r', enabled: true, declaredEnabled: true },
+  { id: 'codex:review-code', kind: 'file', source: 'codex', name: 'review-code', description: 'Longer review flow', body: 'rc', enabled: true, declaredEnabled: true },
+  { id: 'opencode:anime-lookup', kind: 'file', source: 'opencode', name: 'anime-lookup', description: '查询番剧详细信息', body: 'a', enabled: true, declaredEnabled: true },
+  { id: 'claude:off', kind: 'file', source: 'claude', name: 'off-skill', description: '被停用的技能', body: 'o', enabled: false, declaredEnabled: true },
+]
+
+test('斜杠命令名与 token：清洗空白/控制字符，空名不产生命令', () => {
+  assert.equal(cleanSkillSlashName('  review \u0000 code  '), 'review code')
+  assert.equal(assistantSkillSlashToken('ego-browser'), '/ego-browser ')
+  assert.equal(assistantSkillSlashToken('  多词   技能 '), '/多词 技能 ')
+  assert.equal(assistantSkillSlashToken('  '), '')
+})
+
+test('过滤已启用技能：名称/描述多词收窄、名称前缀优先、停用项不出现、空查询返回全部启用', () => {
+  assert.deepEqual(filterSlashSkills(skills, '').map((s) => s.id), [
+    'builtin/agent-skill-author', 'block:1', 'codex:review', 'codex:review-code', 'opencode:anime-lookup',
+  ])
+  assert.deepEqual(filterSlashSkills(skills, 'review').map((s) => s.id), [
+    'codex:review', 'codex:review-code',
+  ])
+  assert.deepEqual(filterSlashSkills(skills, 'review flow').map((s) => s.id), ['codex:review-code'])
+  assert.deepEqual(filterSlashSkills(skills, '会议 待办').map((s) => s.id), ['block:1'])
+  assert.deepEqual(filterSlashSkills(skills, '番剧').map((s) => s.id), ['opencode:anime-lookup'])
+  assert.deepEqual(filterSlashSkills(skills, 'off-skill'), [], '停用技能不参与菜单过滤')
+  assert.deepEqual(filterSlashSkills(skills, 'usr'), [], '无命中时返回空（菜单不弹）')
+  assert.deepEqual(filterSlashSkills(skills, 'REVIEW FLOW').map((s) => s.id), ['codex:review-code'])
+})
+
+test('/token 边界：行首/空白后命中、最长名优先、URL/分数/路径不误判、标点可收尾', () => {
+  const names = skills.map((s) => ({ id: s.id, name: s.name }))
+  const matches = matchSlashSkillTokens('/review-code 和 /review，再看 /anime-lookup', names)
+  assert.deepEqual(matches.map((m) => [m.from, m.to, m.name, m.skill.id]), [
+    [0, 12, 'review-code', 'codex:review-code'],
+    [15, 22, 'review', 'codex:review'],
+    [26, 39, 'anime-lookup', 'opencode:anime-lookup'],
+  ])
+  assert.deepEqual(matchSlashSkillTokens('1/review https://x.test/review a/review', names), [])
+  assert.deepEqual(matchSlashSkillTokens('/usr /usr/bin', names), [])
+  assert.deepEqual(matchSlashSkillTokens('前面/review', names), [], '斜杠前不是空白不算命令')
+  assert.deepEqual(matchSlashSkillTokens('前文\n/review', names).map((m) => m.name), ['review'])
+})
+
+test('本轮选中技能：按出现顺序去重、只含已启用、不误选 /usr', () => {
+  assert.deepEqual(selectedSlashSkills('/review 看下 /review-code 和 /review', skills).map((s) => s.id), [
+    'codex:review', 'codex:review-code',
+  ])
+  assert.deepEqual(selectedSlashSkills('/off-skill 试试', skills), [])
+  assert.deepEqual(selectedSlashSkills('/usr/bin 看看', skills), [])
+  assert.deepEqual(selectedSlashSkills('普通问题', skills), [])
+  assert.deepEqual(selectedSlashSkills('/整理会议纪要，给结论', skills).map((s) => s.id), ['block:1'])
+})
+
+test('来源分组与菜单行：设置与斜杠菜单共用来源名，每行带描述与来源标签', () => {
+  for (const source of AGENT_SKILL_SOURCE_ORDER) {
+    assert.ok(AGENT_SKILL_SOURCE_MSG_IDS[source].startsWith('ui.ai.skills.'), source)
+  }
+  assert.equal(agentSkillSource({ kind: 'file', source: 'codex' }), 'codex')
+  assert.equal(agentSkillSource({ kind: 'builtin' }), 'builtin')
+  assert.equal(agentSkillSource({ kind: 'block' }), 'block')
+
+  const deps = { forest: () => [], skills: () => skills }
+  const rows = assistantCandidateRows('/', 'review', deps)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0]!.label, 'review')
+  assert.equal(rows[0]!.description, 'Code review and testing checklist')
+  assert.equal(rows[0]!.badge, 'Codex')
+  assert.equal(rows[0]!.id, 'assistant/skill/codex:review')
+  assert.equal(rows[0]!.pick, undefined)
+  assert.deepEqual(assistantCandidateRows('/', 'usr', deps), [])
+  const builtin = assistantCandidateRows('/', 'Agent Skill', deps)
+  assert.equal(builtin[0]!.badge, '内置')
+  const anime = assistantCandidateRows('/', '番剧', deps)
+  assert.equal(anime[0]!.badge, 'OpenCode')
+  assert.equal(assistantCandidateRows('/', '会议', deps)[0]!.badge, '笔记块')
+})

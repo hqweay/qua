@@ -72,6 +72,7 @@ import { createBossKeyController } from './boss-key.ts'
 import { createThemePluginStore } from './theme-plugins.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, setSecret as aiSetSecret } from './ai/service.ts'
+import { scanLocalAgentSkills } from './ai/skills.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
 import { initCrypto } from './sync/envelope.ts'
@@ -1064,6 +1065,9 @@ function chatImagesFrom(raw: unknown): { mime: string; dataUrl: string }[] | nul
   }
   return out
 }
+
+/** 本机技能目录只读扫描：只回净化后的技能列表与坏条目问题，不带路径 */
+ipcMain.handle('qua:ai/skills/scan', () => scanLocalAgentSkills())
 
 ipcMain.handle('qua:ai/attachment-read-path', (_e, rawPath: unknown) => {
   if (typeof rawPath !== 'string') return { ok: false, error: 'bad-args' }

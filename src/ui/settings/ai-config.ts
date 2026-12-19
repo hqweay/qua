@@ -18,7 +18,12 @@
  * 成功无声——转下一个字段时不该被 toast 打断；失败才就地标红。
  */
 import '../../styles/ai-providers.css'
-import { isAiConfigEnabled, type AiModelPick, type AiPrefs } from '../../core/ai/config.ts'
+import {
+  GLOBAL_SYSTEM_PROMPT_MAX_CHARS, isAiConfigEnabled, normalizeGlobalSystemPrompt,
+  type AiModelPick, type AiPrefs,
+} from '../../core/ai/config.ts'
+import type { AgentSkillsSnapshot } from '../../core/ai/skills.ts'
+import { AiSkillsView, type AiCapabilitiesDeps } from './ai-capabilities.ts'
 import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, enabledAiRecipes, renderAiRecipePrompt, unknownRawVariables, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { pickOne } from '../chrome/pick-one.ts'
@@ -92,20 +97,26 @@ export interface AiConfigDeps extends AiProviderDeps {
   /** 设备侧的问模型确认档（不进库） */
   aiAuthMode: () => AiAuthMode
   saveAiAuthMode: (next: AiAuthMode) => void
+  /** 实时扫描库/属性定义/偏好后的技能快照（含主进程装配层缓存） */
+  skills?: () => AgentSkillsSnapshot
+  refreshSkills?: () => Promise<AgentSkillsSnapshot | void>
+  locateBlock?: (id: string) => void
 }
 
-type AiTab = 'providers' | 'model' | 'recipes'
+type AiTab = 'providers' | 'model' | 'recipes' | 'skills'
 
 const AI_TABS: readonly { tab: AiTab; label: MsgId }[] = [
   { tab: 'providers', label: 'ui.ai.tab.providers' },
   { tab: 'model', label: 'ui.ai.tab.model' },
   { tab: 'recipes', label: 'ui.ai.tab.recipes' },
+  { tab: 'skills', label: 'ui.ai.tab.skills' },
 ]
 
 export class AiConfigPanel {
   readonly root: HTMLElement
   private readonly deps: AiConfigDeps
   private readonly providers: AiProvidersView
+  private readonly skillsView: AiSkillsView
   private readonly tabsEl: HTMLElement
   private readonly bodyEl: HTMLElement
   private readonly tabButtons = new Map<AiTab, HTMLButtonElement>()
@@ -118,6 +129,7 @@ export class AiConfigPanel {
   constructor(deps: AiConfigDeps) {
     this.deps = deps
     this.providers = new AiProvidersView(deps)
+    this.skillsView = new AiSkillsView(deps as AiConfigDeps & AiCapabilitiesDeps)
     this.root = document.createElement('div')
     this.root.className = 'ai-config'
     this.tabsEl = document.createElement('div')
@@ -145,6 +157,7 @@ export class AiConfigPanel {
   dispose(): void {
     this.disposed = true
     this.providers.dispose()
+    this.skillsView.dispose()
     this.root.replaceChildren()
   }
 
@@ -222,6 +235,7 @@ export class AiConfigPanel {
         const sec = document.createElement('section')
         sec.className = 'settings-sec ai-providers-sec'
         sec.dataset.settings = 'ai-configs'
+        sec.append(this.globalPromptCard())
         const host = document.createElement('div')
         host.className = 'ai-providers-host'
         sec.append(host)
@@ -235,8 +249,88 @@ export class AiConfigPanel {
       case 'recipes':
         this.bodyEl.replaceChildren(this.sectionRecipes())
         break
+      case 'skills': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-cap-sec'
+        sec.dataset.settings = 'ai-skills'
+        const host = document.createElement('div')
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.skillsView.mount(host)
+        break
+      }
     }
     this.afterRender()
+  }
+
+  /* ---------------------------------------------------------- 全局系统提示词 */
+
+  private globalPromptCard(): HTMLElement {
+    const ai = this.deps.ai()
+    const card = document.createElement('section')
+    card.className = 'ai-cap-card ai-global-prompt'
+    card.dataset.aiGlobalPrompt = ''
+    const title = document.createElement('h3')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.ai.globalPrompt.title')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.ai.globalPrompt.hint')
+    const label = document.createElement('label')
+    label.className = 'settings-label'
+    label.textContent = t('ui.ai.globalPrompt.label')
+    const textarea = document.createElement('textarea')
+    textarea.className = 'ui-field ai-cap-textarea'
+    textarea.id = 'ai-global-system-prompt'
+    textarea.rows = 4
+    textarea.spellcheck = false
+    textarea.dataset.aiGlobalPromptInput = ''
+    textarea.placeholder = t('ui.ai.globalPrompt.placeholder')
+    textarea.value = ai.globalSystemPrompt ?? ''
+    label.htmlFor = textarea.id
+    const fieldRow = document.createElement('div')
+    fieldRow.className = 'ai-cap-field'
+    fieldRow.append(label, textarea)
+    const meta = document.createElement('p')
+    meta.className = 'settings-hint ai-cap-meta'
+    const syncMeta = (): void => {
+      meta.textContent = t('ui.ai.globalPrompt.count', {
+        n: String(textarea.value.length),
+        max: String(GLOBAL_SYSTEM_PROMPT_MAX_CHARS),
+      })
+    }
+    textarea.addEventListener('input', syncMeta)
+    syncMeta()
+    const actions = document.createElement('div')
+    actions.className = 'ai-cap-actions'
+    const save = document.createElement('button')
+    save.type = 'button'
+    save.className = 'ui-btn sync-primary'
+    save.dataset.aiGlobalPromptSave = ''
+    const icon = document.createElement('span')
+    icon.className = 'ai-cap-btn-icon'
+    renderIcon(icon, 'lucide:circle-check', 'circle-check', 'sm')
+    save.append(icon, document.createTextNode(t('ui.ai.globalPrompt.save')))
+    const persist = (): void => {
+      const clean = normalizeGlobalSystemPrompt(textarea.value)
+      const next: AiPrefs = { ...this.deps.ai() }
+      if (clean !== '') next.globalSystemPrompt = clean
+      else delete next.globalSystemPrompt
+      this.deps.saveAi(next)
+      textarea.value = clean
+      syncMeta()
+      this.deps.toast?.(t('ui.ai.globalPrompt.saved'), 'ok')
+    }
+    save.addEventListener('click', persist)
+    textarea.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault()
+        persist()
+      }
+    })
+    actions.append(save)
+    card.append(title, hint, fieldRow, meta, actions)
+    return card
   }
 
 /* ---------------------------------------------------------- 模型 */

@@ -107,8 +107,13 @@ import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsApiInfo, SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
-import { resolveAiTarget } from './core/ai/config.ts'
+import { prependGlobalSystemPrompt, resolveAiTarget } from './core/ai/config.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
+import {
+  EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
+  type AgentSkillFileScanResult, type AgentSkillsSnapshot,
+} from './core/ai/skills.ts'
+import { sanitizeAgentSkillFileScan } from './core/ai/skill-files.ts'
 import { buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
@@ -2021,6 +2026,12 @@ const aiConfigBase = (): AiConfigDeps => ({
   saveAi: (next) => {
     prefs().ai = next
     scheduleDeviceSave()
+    assistantHolder.current?.refresh()
+  },
+  skills: () => skillsSnapshotNow(),
+  refreshSkills: () => refreshFileSkillScan(),
+  locateBlock: (id) => {
+    app.openBlock(id, 'center')
   },
   hasSecret: async (configId) => {
     let r: unknown
@@ -2203,13 +2214,14 @@ function makeAiChat(
   stream?: boolean,
 ) => Promise<AiChatResult> {
   return async (system, user, json, reasoning, mcpScope, images, stream) => {
+    const ai = prefs().ai
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
       ...(stream === true ? { stream: true } : {}),
       configId: target.config.id,
       baseUrl: target.config.baseUrl,
       model: target.model,
-      system,
+      system: prependGlobalSystemPrompt(ai.globalSystemPrompt, system),
       user,
       json,
       ...(reasoning ? { reasoning } : {}),
@@ -2224,6 +2236,33 @@ function makeAiChat(
       reason: typeof r.reason === 'string' ? r.reason : undefined,
     }
   }
+}
+
+let fileSkillScan: AgentSkillFileScanResult = EMPTY_AGENT_SKILL_FILE_SCAN
+let fileSkillScanInflight: Promise<void> | null = null
+
+/** 实时技能快照：笔记块技能＋本机约定目录扫描缓存；偏好与库变更现读。 */
+function skillsSnapshotNow(): AgentSkillsSnapshot {
+  return agentSkillsSnapshot(ws.blocks, kb.propDefs(), prefs().ai.skills, fileSkillScan)
+}
+
+/** 经主进程桥重扫文件系统技能（web 无桥时只用当前缓存/块技能），返回合并快照。 */
+async function refreshFileSkillScan(): Promise<AgentSkillsSnapshot> {
+  const bridge = LIBRARY_BRIDGE
+  if (bridge?.aiScanSkills) {
+    if (!fileSkillScanInflight) {
+      fileSkillScanInflight = bridge.aiScanSkills()
+        .then((raw) => {
+          fileSkillScan = sanitizeAgentSkillFileScan(raw)
+        })
+        .catch(() => {})
+        .finally(() => {
+          fileSkillScanInflight = null
+        })
+    }
+    await fileSkillScanInflight
+  }
+  return skillsSnapshotNow()
 }
 
 /**
@@ -4995,6 +5034,7 @@ const assistant = batchEntry({
     prefs().assistantSessions = state
     scheduleDeviceSave()
   },
+  skillsSnapshot: () => skillsSnapshotNow(),
   confirm: o => layers.confirm(o),
   readAttachmentPath: async path => {
     const raw = await LIBRARY_BRIDGE?.attachmentReadPath?.(path).catch(() => null)
