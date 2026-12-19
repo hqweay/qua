@@ -3502,7 +3502,12 @@
   height: 20px;
   width: 100%;
   align-items: center;
-  justify-content: space-between;
+  /*
+   * 列几何：图标与属性名成一组贴左，值靠右。`space-between` 会把中间的
+   * 属性名推到整行中央，各栏名字各自居中、左缘永远对不齐；这里让值吃掉
+   * 剩余空间，名字跟在图标后面，全列共用一条左缘线。
+   */
+  justify-content: flex-start;
   /*
    * 给 `⋯` 留槽：它是绝对定位（不能占行，否则估高多一行 ⇒ 滚动条偏小），
    * 而值靠右 ⇒ 不预留的话最末一行必然被压住。**每栏都留**而不是只留末行：
@@ -3510,8 +3515,15 @@
    */
   padding-inline-end: var(--props-mode-slot);
 }
+.blk-props-line[data-props-density='list'] .blk-prop-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .blk-props-line[data-props-density='list'] .blk-prop-value {
   max-width: 60%;
+  margin-inline-start: auto;
   text-align: end;
 }
 /* 待填聚合行与值行同一高（20px ＝ `PROP_LINE_H`，估高按行数算） */

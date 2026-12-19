@@ -42014,6 +42014,30 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
   assert(!expanded.drawer, '+N 不该顺手打开属性抽屉：' + JSON.stringify(expanded))
   assert(expanded.h > summary.h + 40, '四栏应明显高于一行：' + JSON.stringify({ s: summary.h, l: expanded.h }))
 
+  // ②a **列几何**：图标＋属性名贴左成组，全列名字同一左缘；值靠右同一右缘。
+  //     旧实现用 `justify-content: space-between` 排三件，中间的名字被推到整行中央，
+  //     多栏名字各自随值宽度漂、左缘对不齐。
+  const cols = await page.evaluate((id) => {
+    const rows = [...document.querySelectorAll(`.blk[data-block-id="${id}"] > .blk-props-line .blk-prop--row`)]
+    return rows.map((r) => {
+      const ico = r.querySelector('.blk-prop-ico')?.getBoundingClientRect()
+      const name = r.querySelector('.blk-prop-name')?.getBoundingClientRect()
+      const val = r.querySelector('.blk-prop-value')?.getBoundingClientRect()
+      return ico && name && val
+        ? { icoR: ico.right, nameL: name.left, valR: val.right }
+        : null
+    })
+  }, host)
+  assert(cols.length === 4 && cols.every(Boolean), '四栏都应量到图标/名字/值矩形：' + JSON.stringify(cols))
+  const nameLefts = cols.map((c) => c.nameL)
+  const valRights = cols.map((c) => c.valR)
+  assert(Math.max(...nameLefts) - Math.min(...nameLefts) <= 2,
+    `一栏一行时名字应共用同一左缘：${JSON.stringify(nameLefts)}`)
+  assert(cols.every((c) => c.nameL - c.icoR >= 0 && c.nameL - c.icoR <= 24),
+    `名字应跟在自己的图标旁而不是漂到行中间：${JSON.stringify(cols)}`)
+  assert(Math.max(...valRights) - Math.min(...valRights) <= 2,
+    `一栏一行时值应共用同一右缘：${JSON.stringify(valRights)}`)
+
   /**
    * ②b **`⋯` 不许压在值上**（真机报过：一栏一行时两者重叠）。
    *
