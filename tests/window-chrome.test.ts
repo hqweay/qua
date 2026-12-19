@@ -184,8 +184,8 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(shell, /\.topbar-left-tools\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;/, '左区工具容器占满开关之后剩余宽度且可收缩')
   assert.match(
     shell,
-    /--topbar-left-tools-min:\s*calc\(2 \* var\(--ui-row-h\) \+ var\(--ui-gap-2\)\);/,
-    '左区最小宽只算默认后退/前进两格（无添加、无占位），页面缩小或槽最窄时不把默认入口挤进更多',
+    /--topbar-left-tools-min:\s*calc\(2 \* var\(--ui-topbar-btn\) \+ var\(--ui-gap-2\)\);/,
+    '左区最小宽默认后退/前进两格按新的顶栏按钮命中区（--ui-topbar-btn）算，页面缩小或槽最窄时不把默认入口挤进更多',
   )
   assert.match(
     shell,
@@ -195,7 +195,7 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(shell, /body\[data-topbar-drop-active='1'\]\s+\.topbar-pins,\s*body\[data-topbar-drop-active='1'\]\s+\.topbar-right-pins,/, '拖放活跃时下行入口条与上行右端命令条都收指针')
   assert.match(shell, /#dock-left-head\s*\{[^}]*min-width:\s*0;[^}]*padding-inline:\s*var\(--topbar-left-pad\)\s+var\(--ui-gap-4\);/, '左区开头让出原生安全区并贴齐左槽纸面')
   assert.match(shell, /body\[data-dock-left='closed'\]\s+#topbar\s*\{[^}]*minmax\(var\(--topbar-left-min\),\s*max-content\)/, '左槽收起后左区工具按内容留宽，不随槽一起藏掉')
-  assert.match(shell, /\.topbar-tabs\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;/, '第一行页签区占满中部剩余宽度')
+  assert.match(shell, /\.topbar-tabs\s*\{[^}]*height:\s*var\(--ui-tab-h\);/, '第一行页签区高度跟随放大后的 --ui-tab-h')
   assert.match(shell, /#topbar \.center-tab,[\s\S]*?-webkit-app-region:\s*no-drag;/, '页签搬进顶栏后逐个标回 no-drag（空白仍可拖窗）')
   assert.match(shell, /\.topbar-pins,\s*\.topbar-right-pins\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;/, '下行命令条与上行右端命令条都不抢满宽、可收缩')
   assert.match(shell, /\.center-head \.pin-gap\s*\{\s*flex:\s*0 0 0;/, '下行命令条空白带不撑开，左右两段按内容成组靠右')
@@ -219,14 +219,26 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(chrome, /const rightPinsEl = must\('topbar-right-pins'\)/, 'Chrome 构造时自持第一行右端常用命令容器')
 })
 
-test('顶栏图标统一用 --ui-icon-topbar（18px），按钮命中区仍是 --ui-row-h', () => {
+test('顶栏图标统一用 --ui-icon-topbar（20px），按钮命中区走放大的 --ui-topbar-btn', () => {
   const tokens = read('../src/styles/tokens.css')
   const shell = read('../src/styles/shell.css')
-  assert.match(tokens, /--ui-icon-topbar:\s*18px;/, '应声明顶栏统一图标档 token')
+  assert.match(tokens, /--ui-icon-topbar:\s*20px;/, '应声明更大的顶栏统一图标档 token')
+  assert.match(tokens, /--ui-topbar-btn:\s*32px;/, '顶栏/第二行工具按钮命中区应放大到 32px')
+  assert.match(tokens, /--ui-tab-h:\s*34px;/, '页签高度应放大到 34px')
   assert.match(
     shell,
     /#topbar \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-topbar\);[^}]*block-size:\s*var\(--ui-icon-topbar\);/,
     '顶栏所有图标（含 data-size=sm 的入口条图标）统一放大到顶栏档',
+  )
+  assert.match(
+    shell,
+    /#center-head \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-topbar\);[^}]*block-size:\s*var\(--ui-icon-topbar\);/,
+    '第二行编辑器抬头工具图标同样放大到顶栏档',
+  )
+  assert.match(
+    shell,
+    /\.topbar-btn,\s*\.center-filter\s*\{[^}]*width:\s*var\(--ui-topbar-btn\);[^}]*height:\s*var\(--ui-topbar-btn\);/,
+    '顶栏按钮与过滤按钮共用放大的命中区 token',
   )
 })
 

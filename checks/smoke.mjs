@@ -1048,6 +1048,8 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       return el ? el.getBoundingClientRect().top : -1
     }
     const tab = document.querySelector('.center-tab[data-active="1"]')
+    const tabClose = tab?.querySelector('.center-tab-close')
+    const tabTitle = tab?.querySelector('.center-tab-title')
     return {
       count: document.querySelectorAll('#topbar').length,
       height: rect?.height ?? -1,
@@ -1069,6 +1071,13 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       },
       headsInSlots: document.querySelectorAll('#dock-left > .dock-head, #dock-right > .dock-head').length,
       tabBg: tab ? getComputedStyle(tab).backgroundColor : '',
+      tabFont: tab ? parseFloat(getComputedStyle(tab).fontSize) : 0,
+      tabHeight: tab ? tab.getBoundingClientRect().height : 0,
+      tabLeadIcon: tab?.querySelector('.center-tab-icon')?.dataset.icon ?? '',
+      tabCloseInLead: Boolean(tabClose && tabClose.parentElement?.classList.contains('center-tab-lead')),
+      tabCloseBeforeTitle: Boolean(
+        tabClose && tabTitle && (tabClose.compareDocumentPosition(tabTitle) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
       leftToggle: (() => {
         const el = document.getElementById('dock-left-collapse')
         const head = document.getElementById('dock-left-head')
@@ -1122,9 +1131,15 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
     `第一行右端常用命令区默认应只有 … 添加入口：${JSON.stringify(shape.topRightPins)}`,
   )
   assert(shape.headsInSlots === 0, '槽里不再各自抬头（按钮组已上收）')
+  assert(shape.tabFont >= 14, `页签字号应明显调大（至少 14px）：${shape.tabFont}`)
+  assert(Math.abs(shape.tabHeight - 34) <= 1, `页签高度应走 --ui-tab-h（34px）：${shape.tabHeight}`)
   assert(
-    shape.tabBg === 'transparent' || shape.tabBg.startsWith('rgba(0, 0, 0, 0)'),
-    `当前 tab 不该再是一整块药丸底色：${shape.tabBg}`,
+    shape.tabBg !== 'transparent' && !shape.tabBg.startsWith('rgba(0, 0, 0, 0)'),
+    `当前页签应有现代药丸底色：${shape.tabBg}`,
+  )
+  assert(
+    shape.tabLeadIcon.length > 0 && shape.tabCloseInLead && shape.tabCloseBeforeTitle,
+    `页签前部应有真实块标槽且关闭按钮在前：${JSON.stringify({ icon: shape.tabLeadIcon, inLead: shape.tabCloseInLead, beforeTitle: shape.tabCloseBeforeTitle })}`,
   )
   assert(
     shape.leftToggle &&
@@ -37312,6 +37327,7 @@ await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当�
     geom.add[0] === geom.other[0] && geom.add[1] === geom.other[1],
     `「+」的尺寸应和其它顶栏图标一致：${JSON.stringify(geom)}`,
   )
+  assert(geom.add[0] >= 32 && geom.add[1] >= 32, `顶栏按钮命中区应放大到至少 32px：${JSON.stringify(geom)}`)
 
   // ② 冷启动只有今日这一张：按 + 不去重造第二张，但当前 tab 要闪一下
   const before = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
@@ -37338,7 +37354,7 @@ await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当�
   assert(after === onPage + 1, `从页面按 + 应开一张新 tab：${onPage} → ${after}`)
 
   await ctx.close()
-  return `「+」与其它顶栏图标同为 28px；当前屏已开着时闪一下不新增；从页面按 + 新增一张（${onPage}→${after}）`
+  return `「+」与其它顶栏图标同为 32px；当前屏已开着时闪一下不新增；从页面按 + 新增一张（${onPage}→${after}）`
 })
 
 await check('T282h 顶栏 +：紧贴最后一张 tab 右侧（Edge 式），不悬在条尾空白，点击仍新建 tab', async () => {
@@ -37540,23 +37556,28 @@ await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不�
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => {
-    document.querySelector('#center-tabs .center-tab')?.setAttribute('data-probe', 'same')
+    const row = document.querySelector('#center-tabs .center-tab')
+    row?.setAttribute('data-probe', 'same')
+    row?.querySelector('.center-tab-close')?.setAttribute('data-probe', 'same-close')
     window.__tabMut = 0
+    // 只盯 tab 条直接子节点（行不拆建）；行内块标 SVG 随当前页身份变化属正常替换
     new MutationObserver((ms) => {
       for (const m of ms) window.__tabMut += m.addedNodes.length + m.removedNodes.length
-    }).observe(document.getElementById('center-tabs'), { childList: true, subtree: true })
+    }).observe(document.getElementById('center-tabs'), { childList: true })
   })
+  await page.hover('#center-tabs .center-tab')
   await page.click('#center-tabs .center-tab-close')
   await page.waitForTimeout(350)
   const after = await page.evaluate(() => ({
     tabs: document.querySelectorAll('#center-tabs .center-tab').length,
     sameNode: Boolean(document.querySelector('#center-tabs .center-tab[data-probe="same"]')),
+    sameClose: Boolean(document.querySelector('#center-tabs .center-tab [data-probe="same-close"]')),
     mutation: window.__tabMut,
   }))
-  assert(after.tabs === 1 && after.sameNode, `关闭最后一张应就地重置同一行：${JSON.stringify(after)}`)
-  assert(after.mutation === 0, `关闭唯一页签不该拆建 tab 节点（× 会重淡）：${JSON.stringify(after)}`)
+  assert(after.tabs === 1 && after.sameNode && after.sameClose, `关闭最后一张应就地重置同一行与同一颗 ×：${JSON.stringify(after)}`)
+  assert(after.mutation === 0, `关闭唯一页签不该拆建 tab 行或 × 按钮（× 会重淡）：${JSON.stringify(after)}`)
   await ctx.close()
-  return `关闭唯一页签后仍是同一行（mutation=${after.mutation}），× 不再闪`
+  return `关闭唯一页签后仍是同一行与同一颗 ×（mutation=${after.mutation}），× 不再闪`
 })
 
 await check('T282d 页签 ×：占独立一格不盖标题，隐藏时不吃点击', async () => {
@@ -37576,27 +37597,35 @@ await check('T282d 页签 ×：占独立一格不盖标题，隐藏时不吃点�
     page.evaluate((id) => {
       const row = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)
       const close = row.querySelector('.center-tab-close')
+      const lead = row.querySelector('.center-tab-lead')
+      const icon = row.querySelector('.center-tab-icon')
       const c = close.getBoundingClientRect()
       const l = row.querySelector('.center-tab-title').getBoundingClientRect()
       return {
         opacity: getComputedStyle(close).opacity,
         pointerEvents: getComputedStyle(close).pointerEvents,
+        iconOpacity: getComputedStyle(icon).opacity,
+        closeInLead: close.parentElement === lead,
+        closeBeforeTitle: c.right <= l.left + 0.5,
         overlapPx: Math.max(0, Math.round(Math.min(c.right, l.right) - Math.max(c.left, l.left))),
       }
     }, target)
   const idle = await read()
   assert(idle.opacity === '0' && idle.pointerEvents === 'none', `隐藏的 × 不该参与命中：${JSON.stringify(idle)}`)
+  assert(idle.closeInLead && idle.closeBeforeTitle, `× 应放在前部图标槽、位于标题之前：${JSON.stringify(idle)}`)
+  assert(idle.iconOpacity === '1', `默认应显示块标而不是关闭按钮：${JSON.stringify(idle)}`)
   assert(idle.overlapPx === 0, `× 不该盖住标题：${JSON.stringify(idle)}`)
 
   const center = await page.evaluate((id) => {
-    const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`).getBoundingClientRect()
+    const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"] .center-tab-title`).getBoundingClientRect()
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
   }, target)
   await page.mouse.move(center.x, center.y)
   await page.waitForTimeout(220)
   const hovered = await read()
   assert(hovered.opacity === '1' && hovered.pointerEvents === 'auto', `hover 后 × 才显示可点：${JSON.stringify(hovered)}`)
-  assert(hovered.overlapPx === 0, `hover 后 × 也不该盖住标题：${JSON.stringify(hovered)}`)
+  assert(hovered.iconOpacity === '0', `hover 后前部块标应让位成关闭按钮：${JSON.stringify(hovered)}`)
+  assert(hovered.closeBeforeTitle && hovered.overlapPx === 0, `hover 后 × 也不该盖住标题：${JSON.stringify(hovered)}`)
   const before = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
   await page.mouse.click(center.x, center.y)
   await page.waitForTimeout(150)
@@ -37607,7 +37636,7 @@ await check('T282d 页签 ×：占独立一格不盖标题，隐藏时不吃点�
   assert(after.tabs === before && after.active === '1', `点标题中段应切过去，不是关掉：${JSON.stringify(after)}`)
 
   await ctx.close()
-  return `× 独立占格（不盖标题），隐藏时不吃点击；hover 后显示；点标题切屏不误关`
+  return `× 在前部图标槽独立占格（不盖标题），默认显示块标、隐藏时不吃点击；hover 后变 × 可点；点标题切屏不误关`
 })
 
 await check('T282g 页签右键菜单：批量关闭共用一条路径，钉住的页签不参与', async () => {
@@ -37795,6 +37824,187 @@ await check('T282k 页签重命名：右键/双击开输入浮层；自定义名
   return `右键菜单/双击都能开改名浮层（预填并全选）；自定义名覆盖标签/提示/读屏名/全部页签且可按原地址搜到；不改底层页名与别的页签；Esc 取消、清空恢复默认`
 })
 
+await check('T282m 页签现代化：真实块标/表面图标、前部图标 hover 变关闭（含固定 pin）、拖动排序持久且激活与节点复用不变', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1920, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageIds = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i])
+    await page.waitForTimeout(150)
+  }
+  await page.evaluate(() => window.__qua.invoke('core.journal/open', { date: '2026-12-11', place: 'tab' }, 'api'))
+  await page.waitForTimeout(250)
+  const expectedPageIcons = await page.evaluate((ids) => {
+    const blocks = window.__qua.allBlocks()
+    return ids.slice(0, 3).map((id) => blocks.find((b) => b.id === id)?.props?._icon ?? 'lucide:file')
+  }, pageIds)
+  const read = () =>
+    page.evaluate(() => {
+      const strip = document.getElementById('center-tabs')
+      return {
+        ids: [...strip.querySelectorAll('.center-tab')].map((el) => el.dataset.tabId ?? ''),
+        active: strip.querySelector('.center-tab[data-active="1"]')?.dataset.tabId ?? '',
+        tabs: [...strip.querySelectorAll('.center-tab')].map((el) => ({
+          id: el.dataset.tabId ?? '',
+          tip: el.dataset.tip ?? '',
+          icon: el.querySelector('.center-tab-icon')?.dataset.icon ?? '',
+          iconOpacity: getComputedStyle(el.querySelector('.center-tab-icon')).opacity,
+          pinOpacity: getComputedStyle(el.querySelector('.center-tab-pin')).opacity,
+          closeOpacity: getComputedStyle(el.querySelector('.center-tab-close')).opacity,
+          closePointer: getComputedStyle(el.querySelector('.center-tab-close')).pointerEvents,
+          font: parseFloat(getComputedStyle(el).fontSize),
+          height: el.getBoundingClientRect().height,
+          closeBeforeTitle: (() => {
+            const c = el.querySelector('.center-tab-close')?.getBoundingClientRect()
+            const t = el.querySelector('.center-tab-title')?.getBoundingClientRect()
+            return Boolean(c && t && c.right <= t.left + 0.5)
+          })(),
+        })),
+      }
+    })
+  const before = await read()
+  assert(before.ids.length >= 4 && before.active !== '', `前置：应有至少 4 张页签且有当前屏：${JSON.stringify(before)}`)
+  assert(
+    before.tabs.every((t) => t.icon.length > 0 && t.font >= 14 && t.height >= 34 && t.closeBeforeTitle),
+    `每张页签应有真实块标、放大字号/高度与前部关闭槽：${JSON.stringify(before.tabs)}`,
+  )
+  assert(
+    expectedPageIcons.every((icon) => before.tabs.some((t) => t.icon === icon)),
+    `页面页签图标应来自真实块标（_icon/页面默认）：期望 ${JSON.stringify(expectedPageIcons)}，实际 ${JSON.stringify(before.tabs.map((t) => t.icon))}`,
+  )
+  assert(
+    before.tabs.some((t) => t.icon === 'lucide:calendar' && t.tip.includes('12月11日')),
+    `日记页签图标应来自 journal 角色（calendar）：${JSON.stringify(before.tabs)}`,
+  )
+
+  // 拖动最后一张到第二张之前：显示落点、顺序改且激活不变、节点复用、其他状态操作后仍保持
+  const probeId = before.ids[1]
+  const dragId = before.ids[before.ids.length - 1]
+  await page.evaluate((id) => {
+    document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)?.setAttribute('data-probe', 'keep')
+  }, probeId)
+  const dragResult = await page.evaluate(({ dragId, targetId }) => {
+    const src = document.querySelector(`#center-tabs .center-tab[data-tab-id="${dragId}"]`)
+    const dst = document.querySelector(`#center-tabs .center-tab[data-tab-id="${targetId}"]`)
+    if (!src || !dst) return null
+    const r = dst.getBoundingClientRect()
+    const x = r.left + 2
+    const y = r.top + r.height / 2
+    const dt = new DataTransfer()
+    const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+    src.dispatchEvent(ev('dragstart'))
+    dst.dispatchEvent(ev('dragover'))
+    const during = {
+      dragging: src.dataset.dragging ?? '',
+      dropBefore: dst.dataset.dropBefore ?? '',
+      dropAfter: dst.dataset.dropAfter ?? '',
+    }
+    dst.dispatchEvent(ev('drop'))
+    src.dispatchEvent(ev('dragend'))
+    return {
+      during,
+      cleared: {
+        dragging: src.dataset.dragging ?? '',
+        dropBefore: dst.dataset.dropBefore ?? '',
+        dropAfter: dst.dataset.dropAfter ?? '',
+      },
+    }
+  }, { dragId, targetId: probeId })
+  assert(
+    dragResult && dragResult.during.dragging === '1' && dragResult.during.dropBefore === '1' && dragResult.during.dropAfter === '',
+    `拖动页签到目标左侧应显示插入落点：${JSON.stringify(dragResult)}`,
+  )
+  assert(
+    dragResult.cleared.dragging === '' && dragResult.cleared.dropBefore === '' && dragResult.cleared.dropAfter === '',
+    `松手后拖动状态与落点应收干净：${JSON.stringify(dragResult.cleared)}`,
+  )
+  await page.waitForTimeout(250)
+  const after = await read()
+  const expectedOrder = [before.ids[0], dragId, ...before.ids.slice(1, -1)]
+  assert(JSON.stringify(after.ids) === JSON.stringify(expectedOrder), `拖动后页签顺序应变为 ${JSON.stringify(expectedOrder)}：实际 ${JSON.stringify(after.ids)}`)
+  assert(after.active === before.active, `拖动排序不应改变当前激活页签：${before.active} → ${after.active}`)
+  assert(
+    await page.evaluate((id) => Boolean(document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"][data-probe="keep"]`)), probeId),
+    '拖动排序应复用原页签 DOM 节点（data-probe 保留）',
+  )
+
+  const pinId = after.ids[0]
+  await page.evaluate((id) => window.__qua.invoke('core.tab/toggle-pin', { tabId: id }, 'api'), pinId)
+  await page.waitForTimeout(180)
+  const pinned = await read()
+  assert(JSON.stringify(pinned.ids) === JSON.stringify(expectedOrder), `固定页签重画后拖动顺序应保持：${JSON.stringify(pinned.ids)}`)
+  const pinTab = pinned.tabs.find((t) => t.id === pinId)
+  assert(
+    pinTab && pinTab.pinOpacity === '1' && pinTab.iconOpacity === '0' && pinTab.closeOpacity === '0',
+    `固定页签前部默认应显示 pin 代替块标：${JSON.stringify(pinTab)}`,
+  )
+  await page.locator(`#center-tabs .center-tab[data-tab-id="${pinId}"]`).hover()
+  await page.waitForTimeout(200)
+  const pinHover = await page.evaluate((id) => {
+    const el = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)
+    return {
+      pinOpacity: getComputedStyle(el.querySelector('.center-tab-pin')).opacity,
+      closeOpacity: getComputedStyle(el.querySelector('.center-tab-close')).opacity,
+      closePointer: getComputedStyle(el.querySelector('.center-tab-close')).pointerEvents,
+    }
+  }, pinId)
+  assert(
+    pinHover.pinOpacity === '0' && pinHover.closeOpacity === '1' && pinHover.closePointer === 'auto',
+    `固定页签 hover 时前部 pin 应变成关闭按钮：${JSON.stringify(pinHover)}`,
+  )
+
+  const closeId = pinned.ids.find((id) => id !== pinId && id !== pinned.active)
+  const closeSel = `#center-tabs .center-tab[data-tab-id="${closeId}"]`
+  await page.locator(closeSel).hover()
+  await page.waitForTimeout(200)
+  const normalHover = await page.evaluate((sel) => {
+    const el = document.querySelector(sel)
+    const close = el.querySelector('.center-tab-close')
+    const icon = el.querySelector('.center-tab-icon')
+    const title = el.querySelector('.center-tab-title').getBoundingClientRect()
+    const cr = close.getBoundingClientRect()
+    return {
+      iconOpacity: getComputedStyle(icon).opacity,
+      closeOpacity: getComputedStyle(close).opacity,
+      closePointer: getComputedStyle(close).pointerEvents,
+      closeInLead: close.parentElement?.classList.contains('center-tab-lead') ?? false,
+      closeBeforeTitle: cr.right <= title.left + 0.5,
+    }
+  }, closeSel)
+  assert(
+    normalHover.iconOpacity === '0' && normalHover.closeOpacity === '1' && normalHover.closePointer === 'auto' &&
+      normalHover.closeInLead && normalHover.closeBeforeTitle,
+    `普通页签 hover 时前部块标应变成关闭按钮且不盖标题：${JSON.stringify(normalHover)}`,
+  )
+  await page.locator(`${closeSel} .center-tab-close`).click()
+  await page.waitForTimeout(220)
+  const closed = await read()
+  assert(!closed.ids.includes(closeId) && closed.ids.length === after.ids.length - 1, `点前部关闭按钮应关闭该页签：${JSON.stringify(closed.ids)}`)
+  assert(JSON.stringify(closed.ids) === JSON.stringify(after.ids.filter((id) => id !== closeId)), '关掉一张后其余页签顺序应保持')
+
+  await page.locator(`#center-tabs .center-tab[data-tab-id="${pinId}"]`).hover()
+  await page.waitForTimeout(150)
+  await page.locator(`#center-tabs .center-tab[data-tab-id="${pinId}"] .center-tab-close`).click()
+  await page.waitForTimeout(220)
+  const afterPinClose = await read()
+  assert(!afterPinClose.ids.includes(pinId), `固定页签 hover 出现关闭按钮后点击应能关闭：${JSON.stringify(afterPinClose.ids)}`)
+
+  const beforeSettings = afterPinClose.ids
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', {}, 'api'))
+  await page.waitForTimeout(280)
+  const withSettings = await read()
+  const surface = withSettings.tabs.find((t) => t.tip === '设置') ?? withSettings.tabs[withSettings.tabs.length - 1]
+  assert(surface.icon === 'lucide:settings', `设置表面页签图标应来自工具面目录（lucide:settings）：${JSON.stringify(surface)}`)
+  assert(
+    JSON.stringify(withSettings.ids.slice(0, -1)) === JSON.stringify(beforeSettings) && withSettings.ids[withSettings.ids.length - 1] === surface.id,
+    `打开设置表面页签不应打乱已拖动顺序：${JSON.stringify({ beforeSettings, now: withSettings.ids })}`,
+  )
+
+  await ctx.close()
+  return `块标/表面图标来自真实来源；hover/focus 前部块标变关闭按钮（固定页签 pin 同）；拖动排序及固定/关闭/表面页签后顺序保持，激活未变且节点复用`
+})
+
 await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布不靠平滑滚动', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -37807,8 +38017,8 @@ await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布�
   const tabs = await page.evaluate(() => [...document.querySelectorAll('#center-tabs .center-tab')].map((e) => e.dataset.tabId))
   const clickTab = async (id, settle = 180) => {
     const p = await page.evaluate((i) => {
-      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"]`)?.getBoundingClientRect()
-      return r ? { x: r.left + 12, y: r.top + r.height / 2 } : null
+      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"] .center-tab-title`)?.getBoundingClientRect()
+      return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
     }, id)
     if (p) await page.mouse.click(p.x, p.y)
     if (settle) await page.waitForTimeout(settle)
@@ -37853,8 +38063,8 @@ await check('T282f 两本日记互切不淡入：没有滚动断层就不该制�
   assert(journals.length === 2, `前置：要开出两本日记 tab：${JSON.stringify(tabs)}`)
   const click = async (id) => {
     const p = await page.evaluate((i) => {
-      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"]`)?.getBoundingClientRect()
-      return r ? { x: r.left + 12, y: r.top + r.height / 2 } : null
+      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"] .center-tab-title`)?.getBoundingClientRect()
+      return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
     }, id)
     if (p) await page.mouse.click(p.x, p.y)
     await page.waitForTimeout(220)

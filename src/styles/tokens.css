@@ -340,6 +340,9 @@
   /* 贯通顶栏：三槽的抬头都收进这一行，槽内容统一从它下面开始。
      与 electron/window-chrome.ts 的 TITLEBAR_H 同值。 */
   --ui-topbar-h: 42px;
+  /* 顶栏/第二行工具按钮命中区与页签高度：比通用行高更醒目，仍在 42px 窗口带内 */
+  --ui-topbar-btn: 32px;
+  --ui-tab-h: 34px;
   /* 页面缩放补偿变量：preload 按当前 zoomFactor 精确覆盖；先声明 1 作为静态兜底。
      ⚠️ 不能用 env(titlebar-area-height) 反推缩放比：env 按 CSS 像素取整，在 175% 等
      档位会把顶栏放大/偏移（实测 175% 高 43.75 DIP）。 */
@@ -463,8 +466,8 @@
   --ui-icon-sm: 14px;
   --ui-icon-md: 16px;
   --ui-icon-lg: 20px;
-  /* 顶栏按钮图标档：入口条与左右槽抬头按钮统一比正文 md 略大一档，命中区仍是 --ui-row-h */
-  --ui-icon-topbar: 18px;
+  /* 顶栏按钮图标档：入口条、页签与左右槽抬头按钮统一放大一档，命中区是 --ui-topbar-btn */
+  --ui-icon-topbar: 20px;
   /* 块链接悬浮预览浮面的宽（380 在 360–420 的可读带里，够一行正文加缩进；窄视口由浮面求解钳位） */
   --ui-peek-w: 380px;
   /*

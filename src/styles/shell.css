@@ -162,9 +162,9 @@ body {
   /* 左格最小宽＝安全区留白＋固定左槽开关＋与工具容器的缝＋工具区最小宽（默认后退/前进两格）＋收边。
      槽收起或页面缩小/槽拖到最窄时，固定开关与默认后退/前进都必须完整可点，不能挤进「更多」；
      左区不再有添加按钮，最小宽只算两格、不留占位。 */
-  --topbar-left-tools-min: calc(2 * var(--ui-row-h) + var(--ui-gap-2));
+  --topbar-left-tools-min: calc(2 * var(--ui-topbar-btn) + var(--ui-gap-2));
   --topbar-left-min: calc(
-    var(--topbar-left-pad) + var(--ui-row-h) + var(--ui-gap-2) + var(--topbar-left-tools-min) + var(--ui-gap-4)
+    var(--topbar-left-pad) + var(--ui-topbar-btn) + var(--ui-gap-2) + var(--topbar-left-tools-min) + var(--ui-gap-4)
   );
   /* 右格宽＝原生右上控件安全区；不跟右槽宽走，右端固定工具组贴其左侧不漂 */
   --topbar-right-min: var(--topbar-right-pad);
@@ -225,7 +225,7 @@ body[data-dock-left='closed'] #topbar {
   gap: var(--ui-gap-2);
   flex: 1 1 auto;
   min-width: 0;
-  height: var(--ui-row-h);
+  height: var(--ui-tab-h);
 }
 .topbar-tabs > .center-tabs {
   flex: 1 1 auto;
@@ -389,6 +389,10 @@ body[data-menu-open='1'] #topbar {
   inline-size: var(--ui-icon-topbar);
   block-size: var(--ui-icon-topbar);
 }
+#center-head .ico {
+  inline-size: var(--ui-icon-topbar);
+  block-size: var(--ui-icon-topbar);
+}
 /* 顶栏左区的固定槽开关：展开态略深一档（与第一行右槽开关同一条） */
 #topbar .dock-toggle[aria-expanded='true'] {
   color: var(--ui-text-secondary);
@@ -445,10 +449,10 @@ body[data-platform]:not([data-platform='darwin']) {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: var(--ui-row-h);
-  height: var(--ui-row-h);
+  width: var(--ui-topbar-btn);
+  height: var(--ui-topbar-btn);
   padding: 0;
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius-md);
   color: var(--ui-text-tertiary);
   cursor: pointer;
 }

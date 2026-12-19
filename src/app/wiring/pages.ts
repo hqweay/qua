@@ -11,6 +11,7 @@ import {
   canWriteText,
   centerNavPlan,
   displayNameOf,
+  faceOfByFind,
   findInForest,
   findPath,
   hasLiveChildren,
@@ -26,8 +27,10 @@ import {
   mkJournalBlock,
   ownerDataOfBlock,
   cleanTabTitle,
+  reorderTabIds,
   resolveTabTitle,
   sameCenterView,
+  surfaceIconOf,
   surfaceRefKey,
   surfaceTitleOf,
   todayISO,
@@ -37,6 +40,7 @@ import {
   type SecLayout,
   type ShellCol,
   type SurfaceRef,
+  type TabDropPlace,
   type UtilityFaceId,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -136,6 +140,8 @@ export type PagesDeps = {
 export type TabInfo = {
   id: string
   title: string
+  /** 真实块标／表面目录图标（状态层算好，UI 不按标题反推） */
+  icon: string
   /** 块 tab 根块的全部地址（搜索名）：「全部页签」按副别名也要找得到 */
   names?: readonly string[]
   active: boolean
@@ -299,6 +305,13 @@ export function setupPages(deps: PagesDeps) {
     return date !== '' ? journalDateLabel(date) : t('ui.page.untitled')
   }
   const tabTitle = (tab: TabState): string => resolveTabTitle(tab.customTitle, defaultTabTitle(tab))
+  const tabIcon = (tab: TabState): string => {
+    if (tab.kind !== 'block') return surfaceIconOf(surfaceRefOf(tab)) ?? 'lucide:file'
+    const b = kb.get(tab.activeId)
+    if (tab.feed) return b && isJournal(b) ? (iconOf(b) ?? 'lucide:calendar') : 'lucide:calendar'
+    if (!b) return 'lucide:file'
+    return iconOf(b) ?? faceOfByFind(b, (id) => kb.get(id)) ?? 'lucide:file'
+  }
   const listTabs = (): TabInfo[] =>
     tabs.map((tab) => {
       const b = tab.kind === 'block' ? kb.get(tab.activeId) : undefined
@@ -306,6 +319,7 @@ export function setupPages(deps: PagesDeps) {
       return {
         id: tab.id,
         title: tabTitle(tab),
+        icon: tabIcon(tab),
         ...(names.length > 0 ? { names } : {}),
         active: tab.id === activeTabId,
         pinned: tab.pinned === true,
@@ -781,6 +795,17 @@ export function setupPages(deps: PagesDeps) {
     const cleaned = cleanTabTitle(title)
     if (cleaned === undefined) delete tab.customTitle
     else tab.customTitle = cleaned
+    emitTabs()
+    return true
+  }
+
+  /** 页签拖动排序：只改 `tabs` 数组这一份顺序，激活/固定/内容不动；重画时按 id 复用节点 */
+  function moveTab(draggedId: string, targetId: string, place: TabDropPlace): boolean {
+    const ids = tabs.map((t) => t.id)
+    const next = reorderTabIds(ids, draggedId, targetId, place)
+    if (next.every((id, i) => id === ids[i])) return false
+    const byId = new Map(tabs.map((t) => [t.id, t] as const))
+    tabs.splice(0, tabs.length, ...next.map((id) => byId.get(id)!))
     emitTabs()
     return true
   }
@@ -1496,6 +1521,7 @@ export function setupPages(deps: PagesDeps) {
     closeRightTabs: (id?: string) => batchClose(id, 'right'),
     togglePinTab,
     renameTab,
+    moveTab,
     /** 块 tab 的第二个面：打开书／回大纲／问「现在是不是阅读面」 */
     openReader,
     closeReader,

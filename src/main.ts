@@ -4304,7 +4304,7 @@ function materializePendingDay(date: string): void {
 }
 
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   loadDocThen: ensureDocsLoaded,
   warmDerived: warmDerivedHosts,
@@ -4423,6 +4423,9 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
     rename: (id, el) => {
       openTabRenamePrompt(id, el)
     },
+    reorder: (draggedId, targetId, place) => {
+      moveTab(draggedId, targetId, place)
+    },
     /*
      * 「全部页签」集合：顶栏放得下的直接点，放不下的从这里纵览／切换。
      * 同一个块只许有一张 tab（状态层按视图去重）⇒ 名字天然能区分，不必编号。
@@ -4436,8 +4439,8 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
             label: tab.title,
             ...(tab.names !== undefined && tab.names.length > 0 ? { search: tab.names.join(' ') } : {}),
             hint: tab.active ? t('ui.tabs.current') : '',
-            // 图标回答「这是哪种表面」，读状态位；不从标题字符串反推（页面可以叫「日记流」）
-            icon: tab.feed ? 'lucide:calendar' : 'lucide:file',
+            // 图标回答「这是哪种表面」：由状态层从真实块标／表面目录算好，不从标题反推
+            icon: tab.icon,
             group: t('ui.tabs.group'),
           })),
           // 条装满后 `+` 会随 tab 滚出视口，新建入口必须跟着溢出物收进集合。
