@@ -70,7 +70,7 @@ import { createAutomationEngine } from './core/automation/engine.ts'
 import type { TxRun } from './app/commands/types.ts'
 import { choiceUsageIds, prepareChoiceUsage, type LibraryDependents } from './app/choice-usage.ts'
 import { setupPersistence } from './app/wiring/persistence.ts'
-import { batchEntry, type AssistantViewState } from './app/wiring/ai-batch.ts'
+import { batchEntry, type AssistantEntry, type AssistantViewState } from './app/wiring/ai-batch.ts'
 import { setupAssistantDrop } from './ui/overlay/assistant-drop.ts'
 import { setupAssistantCompletion } from './app/wiring/assistant-completion.ts'
 import { structuralOf } from './core/kb/changes.ts'
@@ -3572,6 +3572,9 @@ async function createRegionExcerpt(bookId: string, blob: Blob, locator: CiteLoca
   return true
 }
 
+/** 助手装配晚于表面宿主（编辑器依赖先就位）：用活引用承接中心表面挂载 */
+const assistantHolder: { current: AssistantEntry | null } = { current: null }
+
 const surface = setupSurface({
   kb,
   getRegistry: () => registry,
@@ -3581,6 +3584,7 @@ const surface = setupSurface({
   searchDeps: searchFaceDeps,
   settingsDeps: settingsFaceDeps,
   readerDeps: readerFaceDeps,
+  mountAssistant: host => assistantHolder.current?.mountTab(host) ?? (() => {}),
   playerDeps: () => ({
     title: (id) => {
       const b = kb.get(id)
@@ -4336,6 +4340,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   openPropertiesDrawer: (id) => app.openPropertiesDrawer(id),
   onTabsChanged: (tabs) => {
     renderCenterTabs(tabs)
+    assistantHolder.current?.refresh()
     // 前进/后退已可固定在顶栏或侧槽；历史变了就刷新它们的置灰态
     refreshHistoryState()
     // 表面身体的跟随不在这里：激活时 `show()` 已现算，库变时由 store 订阅去抖入口同拍——
@@ -4343,6 +4348,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   },
   onSurface: (ref) => {
     surface.show(ref)
+    assistantHolder.current?.refresh()
     // 表面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
     outlineFilter?.render()
   },
@@ -4883,6 +4889,18 @@ const fetchLinkTitleRun = createLinkTitleFetcher({
 
 const assistant = batchEntry({
   blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
+  placement: {
+    dockOpen: () => axis.slotOpen('right'),
+    openDock: () => pageDeps.openDock('right'),
+    dockHost: () => document.getElementById('dock-right'),
+    openTab: () => app.openSurface({ kind: 'utility', id: 'assistant' }),
+    closeTab: () => {
+      const tab = listTabs().find(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant')
+      if (tab) closeTab(tab.id)
+    },
+    tabExists: () => listTabs().some(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
+    tabActive: () => listTabs().some(entry => entry.active && entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
+  },
   currentPage: () => {
     if (!isFeedView()) return ws.activeId
     const id = ed.caretBlock()
@@ -4906,8 +4924,13 @@ const assistant = batchEntry({
   },
 })
 
+assistantHolder.current = assistant
+
 const app: App = {
-  openAiBatch: () => assistant(),
+  openAiBatch: place => {
+    if (place === 'tab') assistant.openInTab()
+    else assistant()
+  },
   get ed() {
     return ed
   },
@@ -7046,7 +7069,9 @@ registry = new Registry(
   // dev.* 的声明与处理器都在各自文件里按编译期判据分叉（见 handlers.ts 与
   // decls.ts 的注释）：产品构建里 ALL_COMMANDS 就是基表、dev 处理器被摇出
   // 产物——这里只管把装配面那一份交出去，不再自己过滤一遍。
-  LIBRARY_BRIDGE?.saveReviewed && desktopLibraryId ? ALL_COMMANDS : ALL_COMMANDS.filter(d => d.name !== 'core.ai/batch'),
+  LIBRARY_BRIDGE?.saveReviewed && desktopLibraryId
+    ? ALL_COMMANDS
+    : ALL_COMMANDS.filter(d => d.name !== 'core.ai/batch' && d.name !== 'core.ai/batch-tab'),
 )
 
 /**
@@ -7161,7 +7186,6 @@ function mountAssistantToggle(): void {
   if (!LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return
   const head = document.getElementById('center-head')
   if (!head) return
-  document.body.classList.add('assistant-enabled')
   const toggle = document.createElement('button')
   toggle.type = 'button'
   toggle.id = 'assistant-toggle'
@@ -7181,7 +7205,23 @@ function mountAssistantToggle(): void {
     if (assistant.state().present) assistant.toggle()
     else registry.invoke('core.ai/batch', {}, 'assistant-panel')
   })
+  toggle.addEventListener('contextmenu', e => {
+    e.preventDefault()
+    layers.openMenu({
+      rows: [{ id: 'tab', label: t('cmd.ai.assistantTab'), icon: 'lucide:panels-top-left' }],
+      anchor: toggle.getBoundingClientRect(),
+      width: 'compact',
+      searchable: false,
+      trigger: toggle,
+      onPick: () => assistant.openInTab(),
+    })
+  })
   assistant.subscribe(paint)
+  // 槽开关/档位只改 body[data-dock-right]，订阅它让入口激活态与右槽面板可见性同拍
+  new MutationObserver(() => {
+    assistant.refresh()
+    paint(assistant.state())
+  }).observe(document.body, { attributes: true, attributeFilter: ['data-dock-right'] })
   const pins = document.getElementById('topbar-pins')
   if (pins && pins.parentElement === head) pins.before(toggle)
   else head.prepend(toggle)

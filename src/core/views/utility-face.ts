@@ -11,7 +11,7 @@
  */
 import type { MsgId } from '../infra/msg.ts'
 
-export type UtilityFaceId = 'search' | 'settings'
+export type UtilityFaceId = 'search' | 'settings' | 'assistant'
 
 export interface UtilityFaceDecl {
   id: UtilityFaceId
@@ -29,6 +29,8 @@ export interface UtilityFaceDecl {
 export const UTILITY_FACES: readonly UtilityFaceDecl[] = [
   { id: 'search', icon: 'lucide:search', label: 'ui.surface.search', slot: true },
   { id: 'settings', icon: 'lucide:settings', label: 'ui.surface.settings' },
+  /* 助手住右槽的共享面板，不进组件画廊（没有可拖进槽的卡身）；中心 tab 是同一会话的另一挂载 */
+  { id: 'assistant', icon: 'lucide:sparkles', label: 'cmd.ai.assistant' },
 ]
 
 export function isUtilityFaceId(v: unknown): v is UtilityFaceId {

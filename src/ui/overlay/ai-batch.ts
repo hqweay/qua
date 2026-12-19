@@ -30,6 +30,11 @@ export interface AssistantMaterialChip {
 export interface AssistantControls {
   restart: () => void
   configure: () => void
+  /** 把同一个会话视图迁到右槽共享面板 / 中心标签页（不新建会话） */
+  expand: () => void
+  backToDock: () => void
+  /** 只隐藏视图，保留会话与草稿 */
+  collapse: () => void
   models: () => { value: string; label: string }[]
   selected: () => string
   select: (value: string) => void
@@ -56,16 +61,11 @@ export function forwardAssistantAdd(
   return true
 }
 
-/** 与 overlays.css 的并排断点一致：以下覆盖正文，以上与右槽并排并让 #app 额外缩窄。 */
-const WIDE_MIN_WIDTH = 1280
-const PANEL_DEFAULT_WIDTH = 340
-const PANEL_MIN_WIDTH = 300
-const PANEL_MAX_WIDTH = 560
-/** 三槽网格的最小工作区宽度；助手最宽时也不能把它挤没。 */
-const APP_MIN_WIDTH = 920
+/** 与 overlays.css 的窄窗助手独占列断点一致（max-width 839） */
+const NARROW_MAX_WIDTH = 839
 
-function clampWidth(value: number, min: number, max: number) {
-  return Math.min(Math.max(value, min), Math.max(min, max))
+function narrowLayout(): boolean {
+  return window.innerWidth <= NARROW_MAX_WIDTH
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
@@ -165,7 +165,6 @@ let modelMenuSeq = 0
 
 export class BatchCard {
   private root = el('aside', '', 'ai-batch')
-  private resizeHandle = el('div', '', 'batch-resize')
   private body = el('div', '', 'batch-body')
   private footer = el('div', '', 'icon-proposals-footer')
   private status = el('div', '', 'batch-status')
@@ -213,10 +212,7 @@ export class BatchCard {
   private currentConfigure: (() => void) | undefined
   private stopFn: (() => void) | undefined
   private savedScroll = 0
-  private preferredWidth = PANEL_DEFAULT_WIDTH
-  private stopResize: (() => void) | undefined
   private readonly onViewportResize = () => {
-    this.syncPanelWidth()
     if (this.modelMenuOpen) this.closeModelMenu()
     if (!this.root.hidden) this.autoGrow()
   }
@@ -236,8 +232,18 @@ export class BatchCard {
   constructor(count: number, focusEditor: () => void, locate: (id: string) => void) {
     this.focusEditor = focusEditor
     this.locate = id => {
-      if (this.root.dataset.view === 'expanded') this.setView('sidebar')
-      if (window.innerWidth < WIDE_MIN_WIDTH) this.fold(true)
+      if (this.root.hidden) {
+        locate(id)
+        return
+      }
+      const narrow = narrowLayout()
+      if (this.root.dataset.view === 'tab') {
+        this.controls?.backToDock()
+        if (narrow) this.controls?.collapse()
+      } else if (narrow) {
+        // 窄窗助手独占右槽列：定位原文先收起，让正文那一列回到屏幕上
+        this.controls?.collapse()
+      }
       locate(id)
     }
     this.includedCount = count
@@ -254,26 +260,17 @@ export class BatchCard {
     this.settingsBtn = iconButton('settings', t('ui.ai.assistant.settings'), () => {
       if (!this.isLocked()) this.openConfigure()
     })
-    this.expandBtn = iconButton('maximize-2', t('ui.ai.assistant.expand'), () =>
-      this.setView(this.root.dataset.view === 'expanded' ? 'sidebar' : 'expanded'))
+    this.expandBtn = iconButton('maximize-2', t('ui.ai.assistant.expand'), () => {
+      if (this.root.dataset.view === 'tab') this.controls?.backToDock()
+      else this.controls?.expand()
+    })
     this.expandBtn.setAttribute('aria-expanded', 'false')
-    this.toggle = iconButton('panel-right-close', t('ui.ai.batch.collapse'), () => this.fold(true))
-    this.toggle.setAttribute('aria-expanded', 'true')
+    this.toggle = iconButton('panel-right-close', t('ui.ai.batch.collapse'), () => this.controls?.collapse())
+    this.toggle.setAttribute('aria-expanded', 'false')
     const head = el('header', '', 'batch-head')
     const actions = el('div', '', 'batch-head-actions')
     actions.append(this.newChatBtn, this.settingsBtn, this.expandBtn, this.toggle)
     head.append(titleWrap, actions)
-
-    this.resizeHandle.setAttribute('role', 'separator')
-    this.resizeHandle.setAttribute('aria-orientation', 'vertical')
-    this.resizeHandle.setAttribute('aria-label', t('ui.dock.resize'))
-    this.resizeHandle.dataset.tip = t('ui.dock.resize')
-    this.resizeHandle.addEventListener('mousedown', e => this.startResize(e))
-    this.resizeHandle.addEventListener('dblclick', e => {
-      e.preventDefault()
-      this.preferredWidth = PANEL_DEFAULT_WIDTH
-      this.syncPanelWidth()
-    })
 
     this.buildComposer()
     this.refreshModels()
@@ -281,13 +278,14 @@ export class BatchCard {
     this.status.setAttribute('role', 'status')
     this.status.hidden = true
     this.footer.hidden = true
-    this.root.append(this.resizeHandle, head, this.body, this.status, this.footer, this.composer)
+    this.root.append(head, this.body, this.status, this.footer, this.composer)
     this.root.dataset.state = 'input'
-    this.root.dataset.view = 'sidebar'
+    this.root.dataset.view = 'dock'
+    this.root.hidden = true
     this.root.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-        if (this.root.dataset.view === 'expanded') this.setView('sidebar')
-        else this.fold(true)
+        if (this.root.dataset.view === 'tab') this.controls?.backToDock()
+        else this.controls?.collapse()
       } else if (e.key === 'Tab' && this.covering()) {
         this.trapTab(e)
       }
@@ -299,52 +297,10 @@ export class BatchCard {
     this.refreshAttachments()
     this.refreshPermission()
     window.addEventListener('resize', this.onViewportResize)
-    this.syncPanelWidth()
-  }
-
-  private effectiveWidth() {
-    const max = Math.min(PANEL_MAX_WIDTH, window.innerWidth - APP_MIN_WIDTH)
-    return clampWidth(this.preferredWidth, PANEL_MIN_WIDTH, max)
-  }
-
-  /** 宽屏并排时宽度由面板决定并写回 body，供 #app 的让宽公式读取；覆盖/收起时为 0。 */
-  private syncPanelWidth() {
-    const beside = !this.root.hidden && this.root.dataset.view !== 'expanded' && window.innerWidth >= WIDE_MIN_WIDTH
-    const width = beside ? this.effectiveWidth() : 0
-    document.body.style.setProperty('--assistant-panel-width', CSS.px(width).toString())
-  }
-
-  private startResize(e: MouseEvent) {
-    if (e.button !== 0 || window.innerWidth < WIDE_MIN_WIDTH || this.root.dataset.view === 'expanded') return
-    this.stopResize?.()
-    e.preventDefault()
-    e.stopPropagation()
-    const startX = e.clientX
-    const startWidth = this.effectiveWidth()
-    let moved = false
-    const move = (ev: MouseEvent) => {
-      if (Math.abs(ev.clientX - startX) >= 1) moved = true
-      if (!moved) return
-      const max = Math.min(PANEL_MAX_WIDTH, window.innerWidth - APP_MIN_WIDTH)
-      this.preferredWidth = clampWidth(startWidth + startX - ev.clientX, PANEL_MIN_WIDTH, max)
-      this.syncPanelWidth()
-    }
-    const end = () => this.stopResize?.()
-    this.stopResize = () => {
-      window.removeEventListener('mousemove', move)
-      window.removeEventListener('mouseup', end)
-      window.removeEventListener('blur', end)
-      delete document.body.dataset.assistantResizing
-      this.stopResize = undefined
-    }
-    document.body.dataset.assistantResizing = '1'
-    window.addEventListener('mousemove', move)
-    window.addEventListener('mouseup', end)
-    window.addEventListener('blur', end)
   }
 
   private covering() {
-    return this.root.dataset.view === 'expanded' || window.innerWidth < WIDE_MIN_WIDTH
+    return !this.root.hidden && (this.root.dataset.view === 'tab' || narrowLayout())
   }
 
   private trapTab(e: KeyboardEvent) {
@@ -361,32 +317,56 @@ export class BatchCard {
     }
   }
 
-  private setView(view: 'sidebar' | 'expanded' | 'hidden') {
+  /** 视图挂进右槽或中心表面宿主；同一个实例只搬 DOM，不重建会话。 */
+  mountIn(host: HTMLElement, view: 'dock' | 'tab') {
+    if (this.root.parentElement !== host) host.append(this.root)
+    this.showPlace(view)
+  }
+
+  /** 不显示时停在 body 里（hidden），会话、草稿、等待中的请求都保持原样。 */
+  parkHidden() {
+    if (!this.root.hidden) this.savedScroll = this.body.scrollTop
+    this.closeModelMenu()
+    this.permissionView?.close()
+    this.root.hidden = true
+    this.toggle.setAttribute('aria-expanded', 'false')
+    if (this.root.parentElement !== document.body) document.body.append(this.root)
+  }
+
+  get placed(): 'dock' | 'tab' | 'hidden' {
+    if (this.root.hidden) return 'hidden'
+    return this.root.dataset.view === 'tab' ? 'tab' : 'dock'
+  }
+
+  get rootEl(): HTMLElement {
+    return this.root
+  }
+
+  private showPlace(view: 'dock' | 'tab') {
     const wasHidden = this.root.hidden
-    const wasExpanded = this.root.dataset.view === 'expanded'
-    const expanded = view === 'expanded'
-    const visible = view !== 'hidden'
-    if (!wasHidden && !wasExpanded && view !== 'sidebar') this.savedScroll = this.body.scrollTop
-    if (!visible) {
-      this.closeModelMenu()
-      this.permissionView?.close()
-    }
-    this.root.hidden = !visible
-    this.root.dataset.view = expanded ? 'expanded' : 'sidebar'
-    // 展开（覆盖整页）时也要保留「返回侧栏 + 收起助手」两个出口。
+    this.root.hidden = false
+    this.root.dataset.view = view
     this.toggle.hidden = false
-    this.toggle.setAttribute('aria-expanded', String(visible))
-    if (expanded !== wasExpanded) {
-      const label = t(expanded ? 'ui.ai.assistant.backToSidebar' : 'ui.ai.assistant.expand')
-      this.expandBtn.setAttribute('aria-label', label)
-      this.expandBtn.dataset.tip = label
-      this.expandBtn.setAttribute('aria-expanded', String(expanded))
-      const icon: IconName = expanded ? 'minimize-2' : 'maximize-2'
-      renderIcon(this.expandBtn, `lucide:${icon}`, icon, 'sm')
-    }
-    this.syncPanelWidth()
-    if (visible) this.autoGrow()
-    if ((wasExpanded && !expanded) || (wasHidden && visible)) this.body.scrollTop = this.savedScroll
+    this.toggle.setAttribute('aria-expanded', 'true')
+    const expanded = view === 'tab'
+    const label = t(expanded ? 'ui.ai.assistant.backToSidebar' : 'ui.ai.assistant.expand')
+    this.expandBtn.setAttribute('aria-label', label)
+    this.expandBtn.dataset.tip = label
+    this.expandBtn.setAttribute('aria-expanded', String(expanded))
+    const icon: IconName = expanded ? 'minimize-2' : 'maximize-2'
+    renderIcon(this.expandBtn, `lucide:${icon}`, icon, 'sm')
+    this.refreshModels()
+    this.refreshRecipient()
+    this.refreshControls()
+    this.autoGrow()
+    if (wasHidden) this.body.scrollTop = this.savedScroll
+  }
+
+  focusView() {
+    if (this.root.hidden) return
+    if (this.state === 'input') this.question.focus()
+    else if (this.state === 'generating') this.sendBtn.focus()
+    else this.footer.querySelector<HTMLElement>('button')?.focus()
   }
 
   private buildComposer() {
@@ -919,23 +899,7 @@ export class BatchCard {
     this.refreshControls()
   }
 
-  fold(collapsed: boolean) {
-    if (collapsed) {
-      this.setView('hidden')
-      this.focusEditor()
-      return
-    }
-    this.setView('sidebar')
-    this.refreshModels()
-    this.refreshRecipient()
-    this.refreshControls()
-    this.autoGrow()
-    if (this.state === 'input') this.question.focus()
-    else if (this.state === 'generating') this.sendBtn.focus()
-    else this.footer.querySelector<HTMLElement>('button')?.focus()
-  }
-
-  remove() {
+  remove(focusEditor = true) {
     this.closeModelMenu()
     this.reasoningView?.destroy()
     this.reasoningView = undefined
@@ -945,11 +909,9 @@ export class BatchCard {
     this.permissionView = undefined
     for (const observer of this.slotObservers) observer.disconnect()
     this.slotObservers.length = 0
-    this.stopResize?.()
     window.removeEventListener('resize', this.onViewportResize)
-    document.body.style.setProperty('--assistant-panel-width', CSS.px(0).toString())
     this.root.remove()
-    this.focusEditor()
+    if (focusEditor) this.focusEditor()
   }
 
   answer(question: string, text: string, sources: { id: string; text: string; name?: string }[]) {

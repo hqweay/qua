@@ -26,9 +26,24 @@ import { uuidv7Hex } from '../../core/model/ids.ts'
 import { authoredTextOf } from '../../core/model/model.ts'
 import { batchBudget } from '../../core/ai/recipe.ts'
 import { t } from '../../core/infra/msg.ts'
+import {
+  assistantPlaceAfterTabUnmount, assistantToggleAction, type AssistantPlace,
+} from '../../core/ai/assistant-place.ts'
 import { BatchCard, type AssistantMaterialChip } from '../../ui/overlay/ai-batch.ts'
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
 import { applyBatch, type BatchWriter } from './ai-batch-write.ts'
+
+/** 右槽共享面板与中心标签页的装配接口；会话与视图状态只住本模块。 */
+export interface AssistantPlacement {
+  dockOpen: () => boolean
+  openDock: () => void
+  dockHost: () => HTMLElement | null
+  /** 打开或激活中心的助手表面 tab；由中心表面回挂 `mountTab` 才真正搬视图 */
+  openTab: () => boolean
+  closeTab: () => void
+  tabExists: () => boolean
+  tabActive: () => boolean
+}
 
 interface Deps extends Omit<BatchWriter, 'send'> {
   send?: BatchWriter['send']
@@ -43,6 +58,7 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   focus: () => void
   warn: (message: string) => void
   writable: () => boolean
+  placement: AssistantPlacement
 }
 
 type Phase = { kind: 'input' | 'generating' | 'submitting' | 'result' | 'closed' }
@@ -50,8 +66,7 @@ type Phase = { kind: 'input' | 'generating' | 'submitting' | 'result' | 'closed'
 
 interface Active {
   card: BatchCard
-  fold: (collapsed: boolean) => void
-  close: () => void
+  close: (opts?: { keepTab?: boolean }) => void
 }
 
 type Materials =
@@ -87,28 +102,51 @@ export interface AssistantViewState {
   present: boolean
   open: boolean
   expanded: boolean
+  place: AssistantPlace
 }
 
 export interface AssistantEntry {
   (): void
-  /** 常驻轨道切换：无会话时不动；隐藏时展开原实例，可见（含展开态）时只收起不销毁。 */
+  /** 助手按钮/命令：可见（右槽共享面板或激活的助手 tab）时收起，否则显示/激活同一会话。 */
   toggle: () => void
+  /** 以中心标签页打开（同一会话；无会话时先按当前页建会话）。 */
+  openInTab: () => void
+  /** 中心表面挂载回调：把同一实例搬进宿主，返回卸载（切走/关闭）清理。 */
+  mountTab: (host: HTMLElement) => () => void
+  /** 槽开关/标签页集合变化后重算可见状态，并收拢已失效的 tab 落点。 */
+  refresh: () => void
   state: () => AssistantViewState
   subscribe: (listener: (state: AssistantViewState) => void) => () => void
 }
 
 export function batchEntry(d: Deps): AssistantEntry {
   let current: Active | undefined
+  let place: AssistantPlace = 'hidden'
+  let tabHost: HTMLElement | null = null
+  let mountSeq = 0
   let observer: MutationObserver | undefined
   const listeners = new Set<(state: AssistantViewState) => void>()
-  const rootOf = (): HTMLElement | null =>
-    document.querySelector<HTMLElement>('.ai-batch')
+  const setAssistantDom = (mode: 'dock' | 'tab' | null): void => {
+    const host = d.placement.dockHost()
+    if (host) {
+      if (mode === 'dock') host.dataset.assistant = '1'
+      else delete host.dataset.assistant
+    }
+    if (mode) document.body.dataset.assistant = mode
+    else delete document.body.dataset.assistant
+  }
+  const ensureDockOpen = (): void => {
+    if (!d.placement.dockOpen()) d.placement.openDock()
+  }
   const stateOf = (): AssistantViewState => {
-    const root = rootOf()
+    const shown = current !== undefined && current.card.placed !== 'hidden'
+    const activeTab = place === 'tab' && d.placement.tabActive()
+    const open = shown && (place === 'dock' ? d.placement.dockOpen() : activeTab)
     return {
       present: current !== undefined,
-      open: root !== null && !root.hidden,
-      expanded: root !== null && root.dataset.view === 'expanded',
+      open,
+      expanded: open && activeTab,
+      place,
     }
   }
   const publish = () => {
@@ -122,15 +160,87 @@ export function batchEntry(d: Deps): AssistantEntry {
     observer.observe(root, { attributes: true, attributeFilter: ['hidden', 'data-view'] })
   }
 
-  const entry = () => {
-    if (current) {
-      current.fold(false)
+  function hideView(focus = true): void {
+    const session = current
+    if (!session || place === 'hidden') return
+    const was = place
+    place = 'hidden'
+    setAssistantDom(null)
+    if (was === 'tab') {
+      mountSeq++
+      tabHost = null
+      session.card.parkHidden()
+      d.placement.closeTab()
+    } else {
+      session.card.parkHidden()
+    }
+    if (focus) d.focus()
+    publish()
+  }
+
+  function showDock(): void {
+    const session = current
+    if (!session) return
+    const host = d.placement.dockHost()
+    if (!host) return
+    ensureDockOpen()
+    const wasTab = place === 'tab'
+    place = 'dock'
+    if (wasTab) mountSeq++
+    tabHost = null
+    setAssistantDom('dock')
+    session.card.mountIn(host, 'dock')
+    session.card.focusView()
+    if (wasTab) d.placement.closeTab()
+    publish()
+  }
+
+  function mountTab(host: HTMLElement): () => void {
+    const session = current
+    if (!session) return () => {}
+    const token = ++mountSeq
+    tabHost = host
+    place = 'tab'
+    setAssistantDom('tab')
+    session.card.mountIn(host, 'tab')
+    session.card.focusView()
+    publish()
+    return () => {
+      if (token !== mountSeq) return
+      tabHost = null
+      setAssistantDom(null)
+      if (place !== 'tab' || current !== session) return
+      place = assistantPlaceAfterTabUnmount(place, d.placement.tabExists())
+      session.card.parkHidden()
+      if (place === 'hidden') d.focus()
       publish()
+    }
+  }
+
+  function openInTab(): void {
+    if (!current) {
+      start('tab')
       return
     }
+    if (tabHost && tabHost.isConnected && d.placement.tabActive()) {
+      if (place !== 'tab' || current.card.placed !== 'tab') {
+        setAssistantDom('tab')
+        place = 'tab'
+        mountSeq++
+        current.card.mountIn(tabHost, 'tab')
+        current.card.focusView()
+        publish()
+      } else {
+        current.card.focusView()
+      }
+      return
+    }
+    if (!d.placement.openTab() && place !== 'dock') showDock()
+  }
+
+  function start(target: 'dock' | 'tab'): void {
     const send = d.send
     if (!send || !d.writable() || !d.libraryId) return d.warn(t('ui.ai.batch.changed'))
-
     const pageId = d.currentPage()
     const page = pageId ? d.blocks.find(pageId) : undefined
     let materials: Materials
@@ -153,10 +263,25 @@ export function batchEntry(d: Deps): AssistantEntry {
       }
       materials = { kind: 'page', pageId: page.id, name, scope }
     }
-    open(materials, error)
+    open(materials, error, target)
   }
 
-  function open(initial: Materials, initialError: string) {
+  const entry = () => {
+    if (current) {
+      if (place === 'tab') {
+        if (!d.placement.tabExists()) showDock()
+        else if (!d.placement.tabActive()) openInTab()
+        else current.card.focusView()
+        publish()
+        return
+      }
+      showDock()
+      return
+    }
+    start('dock')
+  }
+
+  function open(initial: Materials, initialError: string, target: 'dock' | 'tab') {
     const send = d.send!
     let materials = initial
     const card = new BatchCard(initial.scope.length, d.focus, d.locate)
@@ -191,15 +316,37 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (current) selectedReasoning = selectReasoningOption(selectedReasoning, value, current.capability)
     }
 
-    const close = () => {
+    const close = (opts?: { keepTab?: boolean }) => {
       if (phase.kind === 'submitting' || current !== session) return
       closed = true
       cancelGenerating = undefined
       phase = { kind: 'closed' }
-      current = undefined
-      observer?.disconnect()
-      observer = undefined
-      card.remove()
+      const keepTab = opts?.keepTab === true && place === 'tab' && tabHost !== null
+      if (place === 'tab') {
+        if (keepTab) {
+          current = undefined
+          observer?.disconnect()
+          observer = undefined
+          card.remove(false)
+        } else {
+          place = 'hidden'
+          mountSeq++
+          tabHost = null
+          setAssistantDom(null)
+          current = undefined
+          observer?.disconnect()
+          observer = undefined
+          card.remove(true)
+          d.placement.closeTab()
+        }
+      } else {
+        if (place === 'dock') setAssistantDom(null)
+        place = 'hidden'
+        current = undefined
+        observer?.disconnect()
+        observer = undefined
+        card.remove(!keepTab)
+      }
       publish()
     }
     const valid = () => !closed && current === session && d.writable() && generation === d.blocks.swapCount
@@ -374,7 +521,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         } else {
           void askQuestion(q)
         }
-      }, () => { card.fold(true); d.configure() }, removeMaterial, error, totalSources)
+      }, () => { hideView(); d.configure() }, removeMaterial, error, totalSources)
     }
 
     function selectPermission(mode: AssistantPermissionMode): void {
@@ -640,19 +787,21 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     const session: Active = {
       card,
-      fold: collapsed => card.fold(collapsed),
-      close: () => close(),
+      close: opts => close(opts),
     }
     current = session
-    const root = rootOf()
-    if (root) observe(root)
+    observe(card.rootEl)
     card.bindAssistant({
       restart: () => {
         if (phase.kind !== 'input' && phase.kind !== 'result') return
-        close()
-        entry()
+        const keep = place === 'tab' && tabHost !== null
+        close({ keepTab: keep })
+        start(keep ? 'tab' : 'dock')
       },
-      configure: () => { card.fold(true); d.configure() },
+      configure: () => { hideView(); d.configure() },
+      expand: () => openInTab(),
+      backToDock: () => showDock(),
+      collapse: () => hideView(),
       models: () => assistantModelChoices(aiNow()).map(({ value, label }) => ({ value, label })),
       selected: () => assistantSelectedValue(aiNow(), selectedModel),
       select: value => {
@@ -676,18 +825,62 @@ export function batchEntry(d: Deps): AssistantEntry {
       invalidateAttachmentSend,
     })
     compose(initialError)
-    publish()
+    if (target === 'tab') {
+      if (tabHost && tabHost.isConnected) {
+        setAssistantDom('tab')
+        place = 'tab'
+        card.mountIn(tabHost, 'tab')
+        card.focusView()
+        publish()
+      } else if (!d.placement.openTab()) {
+        showDock()
+      } else if (place !== 'tab') {
+        showDock()
+      }
+    } else {
+      showDock()
+    }
   }
 
   const toggle = () => {
-    if (!current) return
-    const root = rootOf()
-    current.fold(root !== null && !root.hidden)
+    const action = assistantToggleAction({
+      session: current !== undefined,
+      place,
+      dockOpen: d.placement.dockOpen(),
+      tabExists: d.placement.tabExists(),
+      tabActive: d.placement.tabActive(),
+    })
+    switch (action) {
+      case 'create':
+        start('dock')
+        return
+      case 'collapse':
+        hideView()
+        return
+      case 'show-dock':
+        showDock()
+        return
+      case 'activate-tab':
+        openInTab()
+        return
+    }
+  }
+
+  const refresh = () => {
+    if (current && place === 'tab' && !d.placement.tabExists()) {
+      mountSeq++
+      tabHost = null
+      place = 'hidden'
+      current.card.parkHidden()
+    }
     publish()
   }
 
   return Object.assign(entry, {
     toggle,
+    openInTab,
+    mountTab,
+    refresh,
     state: stateOf,
     subscribe: (listener: (state: AssistantViewState) => void) => {
       listeners.add(listener)

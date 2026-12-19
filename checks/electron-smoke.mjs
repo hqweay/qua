@@ -3080,7 +3080,7 @@ await check('E18c 两行顶栏缩放安全：第一行左开关/红区/页签/�
   await page.waitForTimeout(350)
   await change('1440 助手开')
   // 助手调宽：顶栏仍按窗口整宽绘制，第一行右端组/安全区/左开关不随工作区让宽移动；第二行助手/命令条/过滤仍在界内
-  const handle = page.locator('.ai-batch .batch-resize')
+  const handle = page.locator('#dock-right .dock-resize')
   if ((await handle.count()) && (await handle.isVisible())) {
     const hb = await handle.boundingBox()
     if (hb) {
@@ -3695,7 +3695,7 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
 })
 
 
-await check('E26 助手真实交互：新入口默认当前页、点开收起/展开/宽窄/拖动复位、右槽同时显示、引用与草稿保留、工具栏接线、@/# 材料、真实拖入、340 窄窗与键盘', async () => {
+await check('E26 助手真实交互：新入口默认当前页、右槽共享面板/中心标签页、点开收起/展开/宽度联动复位、引用与草稿保留、工具栏接线、@/# 材料、真实拖入、340 窄窗与键盘', async () => {
   const { app, page, errors } = await launch('assistant-flow')
   try {
     page.setDefaultTimeout(10000)
@@ -3741,6 +3741,11 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
         block: rect(id ? document.querySelector(`#editor .blk[data-block-id="${id}"]`) : null),
         cardCount: document.querySelectorAll('.ai-batch').length,
         parentTag: cardEl?.parentElement?.tagName ?? '', parentIsBody: cardEl?.parentElement === document.body,
+        inDock: Boolean(cardEl && cardEl.parentElement === dock),
+        inCenter: Boolean(cardEl && cardEl.closest('#center-surface')),
+        dockAssistant: dock?.dataset.assistant ?? '',
+        bodyAssistant: document.body.dataset.assistant ?? '',
+        activeTabTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
         sameInstance: Boolean(cardEl && cardEl === window.__e26Card),
         view: cardEl?.dataset.view, hidden: cardEl?.hidden, cardVisible: shown(cardEl),
         answers: cardEl?.querySelectorAll('.batch-msg-answer').length ?? 0,
@@ -3779,7 +3784,6 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
         actions: [...(cardEl?.querySelectorAll('.batch-head-actions button') ?? [])].filter(shown).map((el) => el.getAttribute('aria-label')),
         focusInEditor: Boolean(active && (active === editor || editor?.contains(active))),
         focusInCard: Boolean(active && cardEl && cardEl.contains(active)),
-        panelWidth: getComputedStyle(document.body).getPropertyValue('--assistant-panel-width').trim(),
         toolbar: {
           attachmentSlot: Boolean(slot('attachment')), attachmentAdd: shown(cardEl?.querySelector('.assistant-attachment-add')),
           reasoningSlot: Boolean(slot('reasoning')), reasoningVisible: shown(rsel),
@@ -3887,19 +3891,20 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
     await page.waitForTimeout(150)
     await page.evaluate(() => { window.__e26Card = document.querySelector('.ai-batch') })
     const docked = await readLayout()
-    assert(docked.cardCount === 1 && docked.parentIsBody && docked.sameInstance, `助手应单实例挂在 body 右侧浮层：#${docked.parentTag}/${docked.cardCount}`)
+    assert(docked.cardCount === 1 && docked.inDock && docked.sameInstance
+      && docked.dockAssistant === '1' && docked.bodyAssistant === 'dock',
+      `助手应单实例挂在右槽共享面板内（#dock-right 同一列，不是 body 浮层）：${JSON.stringify({ parent: docked.parentTag, inDock: docked.inDock, cards: docked.cardCount, dockAssistant: docked.dockAssistant, bodyAssistant: docked.bodyAssistant })}`)
     assert(docked.chipCount === 1 && docked.chips[0].kind === 'page' && docked.chips[0].name.includes('验收助手页')
       && docked.countText.includes('3') && docked.countText.includes('30'),
       `新入口默认应取当前页 3 个源块而非 2 个块选区：${JSON.stringify({ chips: docked.chips, count: docked.countText, selection: await page.evaluate(() => window.__qua.snapshot().blockSelectionCount) })}`)
     assert(await page.evaluate(() => window.__qua.snapshot().blockSelectionCount) === 2, '前置：块选区仍应为 2（与当前页 3 块区分）')
-    assert(near(docked.card.top, docked.topbar.bottom) && near(docked.card.right, docked.vw) && near(docked.card.bottom, docked.vh)
-      && near(docked.app.width, docked.vw - docked.card.width) && near(docked.card.left, docked.app.right)
-      && docked.columnCount === 3,
-      `助手停靠应贴窗口右缘、从顶栏下开始并让 #app 让出面板宽而仍为三槽：${JSON.stringify({ card: docked.card, app: docked.app, cols: docked.columnCount })}`)
+    assert(near(docked.card.top, docked.topbar.bottom) && near(docked.card.right, docked.vw) && docked.card.bottom <= docked.vh + 0.5
+      && near(docked.card.left, docked.right.left) && near(docked.card.width, docked.right.width)
+      && near(docked.app.width, docked.vw) && docked.columnCount === 3,
+      `助手应占满右槽同一列（贴右缘、顶栏下、不另占第二列也不缩窄 #app）：${JSON.stringify({ card: docked.card, right: docked.right, app: docked.app, cols: docked.columnCount })}`)
     assert(docked.dockVisibility !== 'hidden' && docked.rightState === 'open' && docked.right.width > 0
-      && docked.right.right <= docked.app.right + 0.5 && near(docked.app.right, docked.card.left)
-      && docked.tabsDisplay !== 'none' && docked.stackDisplay !== 'none' && docked.stackVisible && sameRight(docked),
-      `助手停靠时原右槽应同时显示在其左侧且不改开关/tab/卡片：#${JSON.stringify({ right: docked.right, app: docked.app, state: docked.rightState, tabs: docked.tabsDisplay, stack: docked.stackDisplay })}`)
+      && docked.tabsDisplay === 'none' && docked.stackDisplay === 'none' && sameRight(docked),
+      `助手显示时右槽共享面板只切换内容面（原 tab/卡片/开关偏好保留但不叠在下面）：${JSON.stringify({ right: docked.right, app: docked.app, state: docked.rightState, tabs: docked.tabsDisplay, stack: docked.stackDisplay })}`)
     assert(docked.toggle?.label === '收起助手' && docked.toggle.pressed === 'true' && docked.toggle.expanded === 'true'
       && docked.toggle.active === '1' && docked.expand?.visible && docked.expand.label === '展开助手'
       && docked.collapse?.visible && docked.collapse.label === '收起助手',
@@ -3920,16 +3925,16 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
     const collapsed = await readLayout()
     assert(collapsed.hidden && !collapsed.cardVisible && near(collapsed.app.width, layoutBefore.app.width)
       && near(collapsed.editor.width, layoutBefore.editor.width) && near(collapsed.center.width, layoutBefore.center.width)
-      && near(collapsed.right.width, layoutBefore.right.width) && collapsed.panelWidth === '0px'
+      && near(collapsed.right.width, layoutBefore.right.width) && collapsed.dockAssistant === '' && collapsed.bodyAssistant === ''
       && collapsed.toggle?.label === '助手' && collapsed.toggle.pressed === 'false' && collapsed.toggle.active === ''
       && collapsed.focusInEditor,
-      `顶栏助手开关收起后应隐藏面板、恢复 #app/正文/右槽宽度并把焦点还给正文：${JSON.stringify({ app: collapsed.app, panel: collapsed.panelWidth, toggle: collapsed.toggle, focus: collapsed.focusInEditor })}`)
+      `顶栏助手开关收起后应隐藏视图、右槽恢复原卡片并保持三列宽度与正文焦点：${JSON.stringify({ app: collapsed.app, toggle: collapsed.toggle, focus: collapsed.focusInEditor })}`)
     assert(collapsed.tabsDisplay !== 'none' && collapsed.stackDisplay !== 'none' && collapsed.stackVisible && sameRight(collapsed),
       `收起后原右槽应原样保留：${JSON.stringify({ tabs: collapsed.tabsDisplay, stack: collapsed.stackDisplay })}`)
     await toggle.click()
     await waitHidden(false)
     const reopened = await readLayout()
-    assert(reopened.view === 'sidebar' && reopened.sameInstance && reopened.cardCount === 1
+    assert(reopened.view === 'dock' && reopened.inDock && reopened.sameInstance && reopened.cardCount === 1
       && reopened.chipCount === 1 && reopened.chips[0].kind === 'page' && reopened.questionValue === draft,
       `再次点开应复用同一实例并保留当前页材料与草稿：${JSON.stringify({ view: reopened.view, same: reopened.sameInstance, chips: reopened.chips, draft: reopened.questionValue })}`)
     assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore
@@ -3938,8 +3943,9 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
       '点开/收起/重开不应写块、产生撤销或发请求')
 
     // 宽屏拖动调宽、双击复位
-    const resizeBox = await card.locator('.batch-resize').boundingBox()
-    assert(resizeBox && resizeBox.width >= 4 && resizeBox.height > 200, `助手左缘应可拖宽：${JSON.stringify(resizeBox)}`)
+    const dockResize = page.locator('#dock-right .dock-resize')
+    const resizeBox = await dockResize.boundingBox()
+    assert(resizeBox && resizeBox.width >= 4 && resizeBox.height > 200, `助手宽度应复用右槽左缘手柄：${JSON.stringify(resizeBox)}`)
     const startWidth = docked.card.width
     const rx = resizeBox.x + resizeBox.width / 2
     const ry = resizeBox.y + Math.min(200, resizeBox.height / 2)
@@ -3947,44 +3953,46 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
     await page.mouse.down()
     await page.mouse.move(rx - 120, ry, { steps: 8 })
     const during = await page.evaluate(() => ({
-      resizing: document.body.dataset.assistantResizing,
-      panel: getComputedStyle(document.body).getPropertyValue('--assistant-panel-width').trim(),
+      resizing: document.body.dataset.dockResizing,
       cursor: getComputedStyle(document.body).cursor,
     }))
     await page.mouse.up()
     await page.waitForTimeout(120)
     const resized = await readLayout()
-    assert(during.resizing === '1' && near(parseFloat(during.panel), startWidth + 120, 2) && during.cursor === 'col-resize',
-      `拖动期间应进入调宽态并实时跟随指针：${JSON.stringify({ during, startWidth })}`)
+    assert(during.resizing === '1' && during.cursor === 'col-resize',
+      `拖动右槽手柄期间应进入调宽态：${JSON.stringify({ during, startWidth })}`)
     assert(resized.toggle?.active === '1' && resized.sameInstance && near(resized.card.width, startWidth + 120, 2)
-      && near(resized.app.width, resized.vw - resized.card.width, 2) && near(resized.card.left, resized.app.right, 1)
-      && resized.rightState === 'open' && resized.right.width > 0 && resized.right.right <= resized.card.left + 0.5
-      && sameRight(resized),
-      `拖宽后助手与 #app 应同步让宽且右槽仍在其左侧可见：${JSON.stringify({ card: resized.card, app: resized.app, right: resized.right })}`)
-    const resetBox = await card.locator('.batch-resize').boundingBox()
+      && near(resized.app.width, resized.vw, 2) && near(resized.card.left, resized.vw - resized.card.width, 1)
+      && resized.rightState === 'open' && near(resized.right.width, resized.card.width, 2)
+      && resized.inDock && resized.tabsDisplay === 'none' && resized.stackDisplay === 'none' && sameRight(resized),
+      `拖宽右槽后助手同列跟随、#app 仍为三列：${JSON.stringify({ card: resized.card, app: resized.app, right: resized.right })}`)
+    const resetBox = await dockResize.boundingBox()
     await page.mouse.dblclick(resetBox.x + resetBox.width / 2, resetBox.y + Math.min(200, resetBox.height / 2))
     await page.waitForTimeout(120)
     const reset = await readLayout()
-    assert(near(reset.card.width, 340, 2) && near(reset.app.width, reset.vw - reset.card.width, 2) && reset.panelWidth === '340px',
-      `双击复位应回到默认 340 宽：${JSON.stringify({ card: reset.card, app: reset.app, panel: reset.panelWidth })}`)
+    assert(near(reset.card.width, 360, 2) && near(reset.app.width, reset.vw, 2) && reset.right.width > 0,
+      `双击复位应回到右槽默认 360 宽：${JSON.stringify({ card: reset.card, app: reset.app })}`)
     await page.screenshot({ path: shot('e26-02-assistant-composer-wide-1440.png') })
 
-    // 展开：覆盖顶栏下工作区、居中限宽 800、返回/收起都在、Tab 不出面板
+    // 展开：同一会话搬到中心「助手」标签页（主区域列、居中限宽 800），右槽恢复自己的卡片
     await card.locator('.batch-head-actions [aria-label="展开助手"]').click()
-    await waitView('expanded')
+    await waitView('tab')
     await page.waitForTimeout(120)
     const expanded = await readLayout()
-    assert(expanded.view === 'expanded' && expanded.sameInstance && expanded.cardCount === 1
-      && expanded.card.left >= -0.5 && expanded.card.right <= expanded.vw + 0.5
-      && near(expanded.card.top, expanded.topbar.bottom) && near(expanded.card.left, 0, 0.5)
-      && near(expanded.card.right, expanded.vw, 0.5) && near(expanded.card.bottom, expanded.vh, 0.5)
+    assert(expanded.view === 'tab' && expanded.sameInstance && expanded.cardCount === 1 && expanded.inCenter
+      && expanded.dockAssistant === '' && expanded.bodyAssistant === 'tab' && expanded.activeTabTitle === '助手'
+      && expanded.card.left >= expanded.center.left - 0.5 && expanded.card.right <= expanded.center.right + 0.5
+      && near(expanded.card.top, expanded.head.bottom) && near(expanded.card.bottom, expanded.vh, 0.5)
       && expanded.body.width >= 778 && expanded.body.width <= 842 && expanded.composer.width >= 778 && expanded.composer.width <= 842
-      && near(expanded.body.left, (expanded.vw - expanded.body.width) / 2) && near(expanded.composer.left, (expanded.vw - expanded.composer.width) / 2),
-      `展开助手应铺满顶栏下并把正文/输入居中限宽约 800：${JSON.stringify({ card: expanded.card, body: expanded.body, composer: expanded.composer })}`)
-    assert(expanded.panelWidth === '0px' && expanded.back?.visible && expanded.back.label === '返回侧栏'
+      && near(expanded.body.left + expanded.body.width / 2, (expanded.card.left + expanded.card.right) / 2)
+      && near(expanded.composer.left + expanded.composer.width / 2, (expanded.card.left + expanded.card.right) / 2),
+      `展开助手应打开中心「助手」标签页、在主区域列居中限宽约 800：${JSON.stringify({ card: expanded.card, center: expanded.center, head: expanded.head, body: expanded.body, composer: expanded.composer, tab: expanded.activeTabTitle })}`)
+    assert(expanded.tabsDisplay !== 'none' && expanded.stackDisplay !== 'none' && expanded.stackVisible && sameRight(expanded),
+      `助手迁到标签页后右槽恢复原页签与卡片：${JSON.stringify({ tabs: expanded.tabsDisplay, stack: expanded.stackDisplay })}`)
+    assert(expanded.back?.visible && expanded.back.label === '返回侧栏'
       && expanded.back.expanded === 'true' && expanded.collapse?.visible && expanded.collapse.label === '收起助手'
       && expanded.actions.includes('返回侧栏') && expanded.actions.includes('收起助手'),
-      `展开标题栏应同时显示返回侧栏与收起助手：${JSON.stringify({ actions: expanded.actions, back: expanded.back, collapse: expanded.collapse })}`)
+      `标签页标题栏应同时显示返回侧栏与收起助手：${JSON.stringify({ actions: expanded.actions, back: expanded.back, collapse: expanded.collapse })}`)
     assert(expanded.chipCount === 1 && expanded.questionValue === draft && expanded.toolbar.permissionVisible,
       '展开后材料、草稿与工具栏应保留')
     await page.screenshot({ path: shot('e26-03-assistant-expanded-1440.png') })
@@ -3995,24 +4003,25 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
       assert(inside, `展开时 Tab 不应进入被遮住的正文（第 ${i + 1} 次）`)
     }
     await card.locator('.batch-head-actions [aria-label="返回侧栏"]').click()
-    await waitView('sidebar')
+    await waitView('dock')
     await page.waitForTimeout(120)
     const returned = await readLayout()
-    assert(returned.view === 'sidebar' && returned.sameInstance && near(returned.card.width, 340, 2)
-      && near(returned.card.left, returned.vw - 340, 2) && near(returned.app.width, returned.vw - 340, 2)
+    assert(returned.view === 'dock' && returned.inDock && returned.sameInstance && near(returned.card.width, 360, 2)
+      && near(returned.card.left, returned.vw - returned.card.width, 2) && near(returned.app.width, returned.vw, 2)
+      && returned.activeTabTitle !== '助手' && returned.dockAssistant === '1'
       && returned.chipCount === 1 && returned.questionValue === draft && returned.toolbar.permissionVisible,
-      `返回侧栏应恢复 340 宽与草稿/材料：${JSON.stringify({ card: returned.card, app: returned.app, draft: returned.questionValue })}`)
+      `返回侧栏应关闭助手 tab 并回到右槽共享面板，保留草稿/材料：${JSON.stringify({ card: returned.card, app: returned.app, draft: returned.questionValue, tab: returned.activeTabTitle })}`)
 
     // Esc 分层：展开→侧栏→收起；组字 Esc 忽略
     await card.locator('.batch-head-actions [aria-label="展开助手"]').click()
-    await waitView('expanded')
+    await waitView('tab')
     await input.focus()
     await input.press('Escape')
-    await waitView('sidebar')
-    assert(await page.evaluate(() => document.querySelector('.ai-batch')?.hidden === false), '展开时 Esc 只应返回侧栏而不是收起')
+    await waitView('dock')
+    assert(await page.evaluate(() => document.querySelector('.ai-batch')?.hidden === false), '标签页态 Esc 只应返回右槽面板而不是收起')
     await input.focus()
     await input.dispatchEvent('keydown', { key: 'Escape', keyCode: 229 })
-    assert(await card.evaluate((el) => !el.hidden && el.dataset.view === 'sidebar'), '组字时 Esc 不应收起助手')
+    assert(await card.evaluate((el) => !el.hidden && el.dataset.view === 'dock'), '组字时 Esc 不应收起助手')
     await input.press('Escape')
     await waitHidden(true)
     const escCollapsed = await readLayout()
@@ -4027,6 +4036,55 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
       && await page.evaluate(() => window.__qua.snapshot().undoDepth) === undoBefore,
       'Esc 收起再点开应保留同实例/材料/草稿且零写')
     await page.screenshot({ path: shot('e26-01b-assistant-docked-1440.png') })
+
+    // 右键入口/命令打开中心「助手」标签页；切走不浮出、关闭 tab 保留会话并可回右槽
+    await toggle.click({ button: 'right' })
+    await page.locator('.layer-item').filter({ hasText: '在标签页打开助手' }).click()
+    await waitView('tab')
+    const ctxTab = await readLayout()
+    assert(ctxTab.view === 'tab' && ctxTab.inCenter && ctxTab.sameInstance && ctxTab.activeTabTitle === '助手'
+      && ctxTab.bodyAssistant === 'tab' && ctxTab.dockAssistant === '',
+      `入口右键应把同一会话开到中心「助手」标签页：${JSON.stringify({ view: ctxTab.view, inCenter: ctxTab.inCenter, tab: ctxTab.activeTabTitle, body: ctxTab.bodyAssistant })}`)
+    await page.locator('#center-tabs .center-tab[data-active="1"] .center-tab-close').click()
+    await waitHidden(true)
+    const closedTab = await readLayout()
+    assert(!closedTab.cardVisible && !closedTab.inCenter && closedTab.bodyAssistant === '' && closedTab.toggle?.label === '助手',
+      `关闭助手标签页应收回视图且入口复位：${JSON.stringify({ vis: closedTab.cardVisible, inCenter: closedTab.inCenter, toggle: closedTab.toggle?.label, body: closedTab.bodyAssistant })}`)
+    assert(await page.evaluate(() => Boolean(window.__e26Card && window.__e26Card === document.querySelector('.ai-batch') && window.__e26Card.querySelector('textarea')?.value === '哪些镜头已经完成？')),
+      '关闭助手标签页不得销毁同一会话或清空草稿')
+    await toggle.click()
+    await waitHidden(false)
+    await waitView('dock')
+    const restoredDock = await readLayout()
+    assert(restoredDock.view === 'dock' && restoredDock.inDock && restoredDock.sameInstance
+      && restoredDock.chipCount === 1 && restoredDock.questionValue === draft && restoredDock.toggle?.active === '1',
+      `关闭标签页后点入口应回右槽共享面板恢复同一会话：${JSON.stringify({ view: restoredDock.view, same: restoredDock.sameInstance, chips: restoredDock.chipCount, draft: restoredDock.questionValue })}`)
+    await page.evaluate(() => window.__qua.invoke('core.ai/batch-tab', {}))
+    await waitView('tab')
+    const cmdTab = await readLayout()
+    assert(cmdTab.view === 'tab' && cmdTab.inCenter && cmdTab.sameInstance && cmdTab.activeTabTitle === '助手',
+      `命令 core.ai/batch-tab 应打开/激活同一张助手标签页：${JSON.stringify({ view: cmdTab.view, tab: cmdTab.activeTabTitle })}`)
+    await page.locator('#center-tab-add').click()
+    await page.waitForFunction(() => {
+      const tabEl = document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')
+      return tabEl && tabEl.textContent !== '助手' && document.querySelector('.ai-batch')?.hidden === true
+    })
+    const switchedAway = await readLayout()
+    assert(!switchedAway.cardVisible && switchedAway.bodyAssistant === '' && switchedAway.dockAssistant === ''
+      && switchedAway.activeTabTitle !== '助手',
+      `切到别的标签页时助手只隐藏（不在正文/右槽上浮出）：${JSON.stringify({ vis: switchedAway.cardVisible, body: switchedAway.bodyAssistant, tab: switchedAway.activeTabTitle })}`)
+    await page.getByRole('tab', { name: '助手', exact: true }).click()
+    await waitView('tab')
+    const switchedBack = await readLayout()
+    assert(switchedBack.view === 'tab' && switchedBack.inCenter && switchedBack.sameInstance
+      && switchedBack.questionValue === draft && switchedBack.chipCount === 1,
+      `切回助手标签页应恢复同一会话与草稿：${JSON.stringify({ view: switchedBack.view, same: switchedBack.sameInstance, draft: switchedBack.questionValue })}`)
+    await card.locator('.batch-head-actions [aria-label="返回侧栏"]').click()
+    await waitView('dock')
+    await page.waitForTimeout(120)
+    const backToDock = await readLayout()
+    assert(backToDock.view === 'dock' && backToDock.inDock && backToDock.sameInstance && backToDock.toggle?.active === '1',
+      `从标签页返回应回到右槽共享面板：${JSON.stringify({ view: backToDock.view, inDock: backToDock.inDock })}`)
 
     // 配置模型：设置页填写，点顶栏开关回到草稿；工具栏槽接线保留
     assert(await card.locator('.batch-send').isDisabled(), '配置前草稿不可发送')
@@ -4129,7 +4187,7 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
     await page.locator(`#editor .blk[data-block-id="${sample.ids[1]}"]`).first().waitFor()
     await page.waitForTimeout(150)
     const locatedWide = await readLayout(sample.ids[1])
-    assert(locatedWide.cardVisible && locatedWide.view === 'sidebar' && locatedWide.answers === 1 && locatedWide.cites === 2
+    assert(locatedWide.cardVisible && locatedWide.view === 'dock' && locatedWide.answers === 1 && locatedWide.cites === 2
       && locatedWide.editor.width > 0 && blockOnScreen(locatedWide),
       `宽屏停靠定位应让原笔记可见并保留问答：${JSON.stringify({ view: locatedWide.view, editor: locatedWide.editor, block: locatedWide.block, answers: locatedWide.answers })}`)
     assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore
@@ -4314,7 +4372,7 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
         const cy = b.top + b.height / 2
         const hit = document.elementFromPoint(cx, cy)
         const inView = b.left >= -0.5 && b.top >= -0.5 && b.right <= innerWidth + 0.5 && b.bottom <= innerHeight + 0.5
-        return { label, ok: inView && Boolean(hit && (hit === el || el.contains(hit) || hit.contains(el))), inView, rect: { left: b.left, right: b.right, top: b.top, bottom: b.bottom } }
+        return { label, ok: inView && Boolean(hit && (hit === el || el.contains(hit) || hit.contains(el))), inView, hitDesc: hit ? (hit.id || hit.tagName + '.' + (typeof hit.className === 'string' ? hit.className : '')) : '', rect: { left: b.left, right: b.right, top: b.top, bottom: b.bottom } }
       }
       const controls = [...cardEl.querySelectorAll('button, select, textarea, input')].filter(visible)
       const allControls = controls.map((el) => {
@@ -4394,7 +4452,7 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
       `340 窄窗候选浮层不应越界：${JSON.stringify(narrowPopup)}`)
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.querySelector('.assistant-completion')?.hidden === true)
-    assert(await card.evaluate((el) => !el.hidden && el.dataset.view === 'sidebar'), '窄屏 Esc 应只关候选不收起助手')
+    assert(await card.evaluate((el) => !el.hidden && el.dataset.view === 'dock'), '窄屏 Esc 应只关候选不收起助手')
     await input.fill(draftNarrow)
     await input.focus()
     for (let i = 0; i < 24; i++) {
@@ -4408,13 +4466,13 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
     await input.press('Escape')
     await waitHidden(true)
     const narrowClosed = await readLayout()
-    assert(narrowClosed.focusInEditor && narrowClosed.toggle?.label === '助手' && narrowClosed.panelWidth === '0px',
-      `340 窄屏 Esc 收起应还焦点正文并复位开关：${JSON.stringify({ focus: narrowClosed.focusInEditor, toggle: narrowClosed.toggle, panel: narrowClosed.panelWidth })}`)
+    assert(narrowClosed.focusInEditor && narrowClosed.toggle?.label === '助手' && narrowClosed.dockAssistant === '',
+      `340 窄屏 Esc 收起应还焦点正文并复位开关：${JSON.stringify({ focus: narrowClosed.focusInEditor, toggle: narrowClosed.toggle, dock: narrowClosed.dockAssistant })}`)
     await page.evaluate(() => document.querySelector('#center-head [data-assistant-toggle]')?.focus())
     await page.keyboard.press('Enter')
     await waitHidden(false)
     const keyboardOpen = await readLayout()
-    assert(keyboardOpen.view === 'sidebar' && keyboardOpen.focusInCard && keyboardOpen.questionValue === draftNarrow
+    assert(keyboardOpen.view === 'dock' && keyboardOpen.focusInCard && keyboardOpen.questionValue === draftNarrow
       && keyboardOpen.chipCount === 2 && keyboardOpen.answers === 1 && keyboardOpen.cites === 2
       && keyboardOpen.toolbar.permissionVisible && keyboardOpen.toolbar.reasoningVisible && keyboardOpen.toolbar.attachmentAdd,
       `340 窄屏键盘 Enter 应重新聚焦可操作输入并保留草稿/材料/问答/工具栏：${JSON.stringify({ view: keyboardOpen.view, focus: keyboardOpen.focusInCard, value: keyboardOpen.questionValue, chips: keyboardOpen.chipCount, answers: keyboardOpen.answers, toolbar: keyboardOpen.toolbar })}`)
@@ -4422,7 +4480,7 @@ await check('E26 助手真实交互：新入口默认当前页、点开收起/�
     assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore
       && await page.evaluate(() => window.__qua.snapshot().undoDepth) === undoBefore, '全流程助手交互不得写块或产生撤销')
     assert(!errors.length, errors.join(' | '))
-    return `新入口点开→收起→再点开同实例、默认当前页 3 块（块选区仅 2）、原右槽同时显示且开关/tab 不变；宽屏拖动 340→460 双击复位、展开顶栏下居中 800 且双出口/Tab 限定、Esc 分层与组字忽略；右槽/草稿/材料/问答/引文保留且零写；模型 qa-model 配置返回、键盘菜单、思考 high 进真实 IPC、定位出处回笔记；单/多选真实拖入不移动源块、chip 移除、@页/块与#标签候选、补全标签名；340 窄屏占满无横溢、全部控件可命中、候选不出界、键盘重开；截图：${shotDir}`
+    return `新入口点开→收起→再点开同实例、默认当前页 3 块（块选区仅 2）、右槽共享面板同列不缩 #app 且原 tab/卡片/开关保留；右槽手柄拖动加宽后双击复位 360、展开为中心「助手」标签页居中 800 且双出口/Tab 限定、Esc 分层与组字忽略；右槽/草稿/材料/问答/引文保留且零写；模型 qa-model 配置返回、键盘菜单、思考 high 进真实 IPC、定位出处回笔记；单/多选真实拖入不移动源块、chip 移除、@页/块与#标签候选、补全标签名；340 窄屏占满无横溢、全部控件可命中、候选不出界、键盘重开；截图：${shotDir}`
   } finally {
     await app.close().catch(() => {})
   }

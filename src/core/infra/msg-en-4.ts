@@ -868,6 +868,7 @@ export const EN4 = {
   'cmd.ai.set-icons': 'Pick icons with AI…',
   'cmd.ai.apply-steps': 'Tidy with AI…',
   'cmd.ai.assistant': 'Assistant',
+  'cmd.ai.assistantTab': 'Open assistant in tab',
   'ui.ai.assistant.newChat': 'New chat',
   'ui.ai.assistant.expand': 'Expand assistant',
   'ui.ai.assistant.backToSidebar': 'Back to sidebar',
