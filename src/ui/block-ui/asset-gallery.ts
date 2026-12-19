@@ -5,17 +5,14 @@
  * 值形状——单值永远只有一张（再加就是替换），多值按追加顺序去重。基数只能由用户在
  * 属性定义里显式改，值控件不得顺手改定义。
  */
-import type { Cardinality, FieldRow } from '../../core/index.ts'
-import { assetRefsOf } from '../../core/index.ts'
+import type { Cardinality } from '../../core/index.ts'
+import { assetRefsOf, isImageAssetRow } from '../../core/index.ts'
+
+export { isImageAssetRow }
 
 export interface AssetGalleryValue {
   refs: string[]
   value: string | string[] | undefined
-}
-
-/** `asset` 且图片格式（未写 `_format` 按该 kind 的缺省格式 image 解释） */
-export function isImageAssetRow(row: Pick<FieldRow, 'kind' | 'format'>): boolean {
-  return row.kind === 'asset' && (row.format === undefined || row.format === 'image')
 }
 
 function uniqueRefs(refs: readonly string[]): string[] {

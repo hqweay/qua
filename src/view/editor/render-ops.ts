@@ -53,6 +53,8 @@ import {
   blockTypeOf,
   CODE_TYPE,
   MATH_TYPE,
+  coverDisplayOf,
+  isJournalBlock,
 } from '../../core/index.ts'
 import { type GroupHead } from '../../core/model/model.ts'
 import { nameRowHidden } from '../../core/relations/ref.ts'
@@ -63,8 +65,9 @@ import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
 import { citeChipOf } from '../../core/views/cite-chip.ts'
 import { t } from '../../core/infra/msg.ts'
-import { assetViewOf, markAssetMissing } from '../asset-views.ts'
+import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
+import { coverRowHeightOf } from './cover-dom.ts'
 import { spanAt, offsetAtPoint, rangeAtSpan, paintHits, clearHits } from './hit-paint.ts'
 import type { AnnoHitSpan } from './anno-hover.ts'
 import { inputSession } from './input-session.ts'
@@ -82,6 +85,7 @@ import { tagHasFields, tagChipColor } from './field-affordance.ts'
  * 文本与普通属性由行内逐节点换，不靠整行换回。
  */
 const ROW_CHROME_CLASSES = [
+  'blk-cover',
   'blk-props-manage',
   'blk-view-body',
   'blk-embed-body',
@@ -227,6 +231,7 @@ export class RenderOps {
       (this.ancestors.get(id) ?? []).join(','),
       this.quoteTails.has(id) ? 1 : 0,
       single ? 1 : 0,
+      this.isSubjectRoot(r) ? 1 : 0,
       folded ? 1 : 0,
       bodyFolded ? 1 : 0,
       contextBack ? 1 : 0,
@@ -882,9 +887,9 @@ export class RenderOps {
     for (const cls of ROW_CHROME_CLASSES) {
       if ((a.querySelector(`.${cls}`) !== null) !== (b.querySelector(`.${cls}`) !== null)) return false
     }
-    // 标签 chip 住在正文槽之外：同批事务里给锚点行打了/摘了标签时，旧行没有这些 chip
-    const tagsA = a.querySelector(':scope > .blk-tags')?.innerHTML ?? ''
-    const tagsB = b.querySelector(':scope > .blk-tags')?.innerHTML ?? ''
+    // 标签 chip 住在正文槽之外：单主体屏根行挂进标题行（`.blk-alias > .blk-tags`）
+    const tagsA = a.querySelector(':scope > .blk-tags, :scope > .blk-alias > .blk-tags')?.innerHTML ?? ''
+    const tagsB = b.querySelector(':scope > .blk-tags, :scope > .blk-alias > .blk-tags')?.innerHTML ?? ''
     if (tagsA !== tagsB) return false
     return true
   }
@@ -1319,6 +1324,13 @@ export class RenderOps {
     const el = this.ed.blockEl(id)
     if (!block || !el) return
     /**
+     * **行重画不打断行内控件的键盘焦点**：封面帧/高度手柄按下即改 `_cover`，写回会
+     * 同步重画整行——不把焦点交给新行里的同一控件，方向键连按一次就丢了落点。
+     */
+    const activeEl = document.activeElement
+    const rowFocusKey =
+      activeEl instanceof HTMLElement && el.contains(activeEl) ? (activeEl.dataset.rowFocus ?? '') : ''
+    /**
      * ⚠️ **组合期不重画这一行**（见 `deferWhileComposing`）。这一条比 `renderAll` 更容易踩到：
      *    属性写入（`writeProps` → `repaintBlock`）、改名传播（`renderRefSources`）、
      *    以及 `syncFromDom` 的收尾都会调到它，而它们**都不看组合期**。
@@ -1383,6 +1395,13 @@ export class RenderOps {
     } else {
       el.replaceWith(nextEl)
       this.ed.setRowEl(id, nextEl)
+    }
+    // 行内控件的键盘焦点交给新行里的同一控件（封面方向键每按一次会重画整行）
+    if (rowFocusKey !== '') {
+      this.ed
+        .blockEl(id)
+        ?.querySelector<HTMLElement>(`[data-row-focus="${CSS.escape(rowFocusKey)}"]`)
+        ?.focus({ preventScroll: true })
     }
     /**
      * 这一行的 DOM 刚被换掉：表里那个实测高是**换之前**的（改长／改短都算），
@@ -1699,6 +1718,22 @@ export class RenderOps {
       if (!refMetaCache.has(id)) refMetaCache.set(id, this.refMetaOf(id))
       return refMetaCache.get(id)
     }
+    const subjectRoot = this.isSubjectRoot(r)
+    const cover = subjectRoot
+      ? {
+          find,
+          refView: assetRefView,
+          onAssetError: this.ed.events.onAssetError ?? markAssetMissing,
+          ...(this.ed.events.coverHeight
+            ? { commitHeight: (height: number) => this.ed.events.coverHeight?.(r.block.id, height) }
+            : {}),
+          ...(this.ed.events.coverY ? { commitY: (y: number) => this.ed.events.coverY?.(r.block.id, y) } : {}),
+          ...(this.ed.events.coverConfigure
+            ? { configure: (anchor: HTMLElement) => this.ed.events.coverConfigure?.(r.block.id, anchor) }
+            : {}),
+          ...(this.ed.events.coverClear ? { clear: () => this.ed.events.coverClear?.(r.block.id) } : {}),
+        }
+      : undefined
     const el = makeBlockEl(
       r,
       /**
@@ -1831,6 +1866,7 @@ export class RenderOps {
         ...(this.ed.events.manageProps && this.manageSlotsOf(r.block.id) > 0
           ? { manageProps: (b: Block, into: HTMLElement) => this.ed.embeds.attachManageProps(b, into) }
           : {}),
+        ...(subjectRoot && cover ? { subjectRoot: true, cover } : {}),
       },
     )
     if (trackMounted) this.mounted.add(r.block.id)
@@ -2053,6 +2089,18 @@ export class RenderOps {
     return id === focusRootOf(this.ed.doc.roots)
   }
 
+  /** 这一行是不是主编辑面的单主体屏根行（封面/大标题/估高共用这一份判据；日记日期根不走这一套） */
+  private isSubjectRoot(r: VisibleRow): boolean {
+    return this.ed.focusSurface && r.depth === 0 && this.subjectRootRow(r.block.id) && !isJournalBlock(r.block)
+  }
+
+  /** 单主体屏根行此刻封面的估高（与渲染同一份 `coverDisplayOf` / `coverRowHeightOf`） */
+  private subjectCoverHeight(r: VisibleRow): number {
+    if (!this.isSubjectRoot(r)) return 0
+    const display = coverDisplayOf(r.block, (id) => this.ed.store.find(id), assetRefView)
+    return coverRowHeightOf(display)
+  }
+
   /**
    * **这一行的管理档占几行**（`0` ＝ 不画）。
    *
@@ -2113,6 +2161,10 @@ export class RenderOps {
       blockTypeOf(r.block) === MATH_TYPE &&
         Boolean(this.ed.events.mathBody) &&
         bodyVisible(this.ed.doc, r.block.id),
+      // 封面（含与标题行的间距）；只在单主体屏根行，与渲染同一份判据
+      this.subjectCoverHeight(r),
+      // 单主体屏根行：大标题行高与冗余正文行的隐藏（与渲染层 rootDescriptionHidden 同源）
+      this.isSubjectRoot(r),
       ),
     )
   }

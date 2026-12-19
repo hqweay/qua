@@ -3757,6 +3757,7 @@ const {
   setBlockColor,
   setBlockDye,
   setBlockIcon,
+  setBlockCover,
   setCalloutVariant,
   convertToQuote,
   removeBlockRole,
@@ -5483,6 +5484,7 @@ const app: App = {
   setBlockColor: (blockId, color) => setBlockColor(blockId, color),
   setBlockDye: (blockId, patch) => setBlockDye(blockId, patch),
   setBlockIcon: (blockId, icon) => setBlockIcon(blockId, icon),
+  setBlockCover: (blockId, patch) => setBlockCover(blockId, patch),
   blockText: (blockId) => {
     const b = kb.get(blockId)
     return b ? authoredTextOf(b) : ''

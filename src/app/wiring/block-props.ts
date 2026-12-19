@@ -58,6 +58,7 @@ import {
   COLOR_PROP,
   DYE_PROP,
   dyeConfigOf,
+  applyCoverPatch,
   isDyeScope,
   nextTransparentRef,
   walkForest,
@@ -69,6 +70,7 @@ import {
   type Block,
   type DyeConfig,
   type DyePatch,
+  type CoverPatch,
   type Sel,
 } from '../../core/index.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
@@ -442,6 +444,25 @@ function setBlockDye(target: BlockTarget, patch: DyePatch): boolean {
     if (p) repaintDyeDependents(id, p.prev, p.next)
   }
   return true
+}
+
+/**
+ * **设块封面**（`_cover`）：来源属性切换／清除与高度、垂直位置的固化都走这一口。
+ * 用一份 props 浅拷探一次「有没有真变」——没变不产事务、不占撤销；真变则走
+ * `commitBlockEdits` 的同一笔写（重画、落盘排期、抽屉刷新都在那条路上）。
+ */
+function setBlockCover(target: BlockTarget, patch: CoverPatch): boolean {
+  const ids = targetIdsOf(target)
+  return (
+    commitBlockEdits(ids, (tx, b) => {
+      const probe: Block = { ...b, ...(b.props ? { props: { ...b.props } } : {}) }
+      if (!applyCoverPatch(probe, patch)) return false
+      tx.patch(b.id, (x) => {
+        applyCoverPatch(x, patch)
+      })
+      return true
+    }).length > 0
+  )
 }
 
 /** 设脸（`_icon`）：空串/`null` ＝ 摘（回落角色默认）；值域宽松（lucide 名或字面文本） */
@@ -918,6 +939,7 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
     setBlockColor,
     setBlockDye,
     setBlockIcon,
+    setBlockCover,
     setCalloutVariant,
     removeBlockRole,
     applyBlockType,

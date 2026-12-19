@@ -499,6 +499,12 @@ export function rowVisibleIn(
   return row.sources.some((tag) => !isFieldHidden(tag, row.propId))
 }
 
+/** `asset` 且图片格式（未写 `_format` 按该 kind 的缺省格式 image 解释）——值控件与封面来源共用这一条判据。 */
+export function isImageAssetRow(row: Pick<FieldRow, 'kind' | 'format'>): boolean {
+  return row.kind === 'asset' && (row.format === undefined || row.format === 'image')
+}
+
+
 /** 块下属性行：批级派生（整屏一次扫库，行级只查表） */
 export function belowFieldsFor(
   blocks: readonly Block[],

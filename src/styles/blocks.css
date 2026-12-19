@@ -376,7 +376,7 @@
  */
 .blk .rail-self {
   position: absolute;
-  top: calc(var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
+  top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
   bottom: 0;
   left: calc(var(--ui-blk-gutter) + var(--depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-rail-hit) / 2);
   width: var(--ui-rail-hit);
@@ -977,7 +977,7 @@
   content: '';
   position: absolute;
   /* 让开行首头：面包屑/别名不是引述体（见上一条注释） */
-  top: calc(var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
+  top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
   bottom: 0;
   left: calc(var(--ui-blk-gutter) + var(--quote-depth, var(--depth)) * var(--ui-indent) + var(--ui-marker-slot) + var(--ui-gap-4));
   width: var(--callout-rule, 3px);
@@ -1109,6 +1109,284 @@
 @media (prefers-reduced-motion: reduce) {
   .blk-insert {
     transition: none;
+  }
+}
+/* ---------------------------------------------------------- 单主体屏根行封面
+   只在页／标签／聚焦块的单主体屏根行首占整行（`.blk[data-cover='1']` 折行排）；
+   高度由 `_cover.h` 写进 `.blk-cover` 行内 style，`--cover-h` 是含间距的总占位
+   （`CSS` 的 margin-bottom + row-gap 与 `cover-dom.ts` 的 COVER_GAP_H 同源）。
+   悬停封面底部条（或键盘聚焦它）才浮出居中粗短横线手柄；图片拖拽只走垂直轴。 */
+.blk[data-cover='1'] {
+  --cover-h: 0px;
+  flex-wrap: wrap;
+  row-gap: var(--ui-gap-1);
+}
+.blk-cover {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+  position: relative;
+  margin-bottom: var(--ui-gap-4);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.blk-cover-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-code-bg);
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+}
+.blk-cover-frame:focus-visible {
+  box-shadow: 0 0 0 2px var(--ui-accent);
+}
+.blk-cover[data-cover-dragging='y'] .blk-cover-frame {
+  cursor: grabbing;
+}
+.blk-cover-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 50%;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+.blk-cover-frame[data-state='pending'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.blk-cover-note {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.blk-cover-resize {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--ui-btn-h);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
+  outline: none;
+}
+.blk-cover-resize::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 100%;
+  background: linear-gradient(to top, var(--ui-scrim), transparent);
+  opacity: var(--ui-quiet);
+  pointer-events: none;
+}
+.blk-cover-resize:hover,
+.blk-cover-resize:focus-visible,
+.blk-cover[data-cover-dragging='height'] .blk-cover-resize {
+  opacity: 1;
+}
+.blk-cover-resize-bar {
+  position: relative;
+  width: 48px;
+  height: 4px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-text-inverse);
+  box-shadow: var(--ui-shadow-low);
+}
+.blk-cover-resize:focus-visible .blk-cover-resize-bar {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.blk-cover-fallback {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  height: var(--ui-row-h);
+  padding-inline: var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+}
+.blk-cover-fallback-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.blk-cover-action {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 0 var(--ui-gap-1);
+  border-radius: var(--ui-radius-sm);
+  font: inherit;
+  color: var(--ui-accent);
+  cursor: pointer;
+}
+.blk-cover-action:hover {
+  background: var(--ui-bg-hover);
+}
+.blk-cover-action:focus-visible {
+  outline: var(--ui-sep) solid var(--ui-accent);
+  outline-offset: var(--ui-sep);
+}
+@media (hover: none) {
+  .blk-cover-resize {
+    opacity: var(--ui-soft);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .blk-cover-resize {
+    transition: none;
+  }
+}
+/* ---------------------------------------------------------- 单主体屏根行大标题
+   页／标签／聚焦块的单主体屏根行（`data-subject-root='1'`）有别名时：别名头升级为
+   大标题（`--ui-fs-2xl`、600、单行省略，窄屏降一档），标签 chip 紧跟标题，引用数／
+   冲突徽章对齐标题行最右端。标题行高由 `--subject-title-lh` 定义（`block-dom` 的
+   `SUBJECT_TITLE_HEAD_H` 与 `--head-rows` 纵向公式同源）。
+   与主名重复或为空的根正文行（`data-root-desc-hidden='1'`）不占行：数据不动，光标
+   进入（`data-caret='1'`）时临时叫出；写出不同描述后按副标题行显示。 */
+.blk[data-subject-root='1'][data-alias='1'] {
+  --subject-title-fs: var(--ui-fs-2xl);
+  --subject-title-lh: calc(var(--subject-title-fs) * var(--ui-lh-tight));
+}
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias {
+  flex: 0 0 calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
+  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  height: var(--subject-title-lh);
+  gap: var(--ui-gap-3);
+  font-size: var(--subject-title-fs);
+  line-height: var(--ui-lh-tight);
+  font-weight: var(--ui-fw-medium);
+  color: var(--ui-text);
+}
+.blk[data-subject-root='1'][data-alias='1'] .blk-alias-name {
+  flex: 0 1 auto;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: inherit;
+}
+.blk[data-subject-root='1'][data-alias='1'] .blk-alias-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  flex: 0 0 auto;
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
+}
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-alias-acts {
+  margin-inline-start: auto;
+}
+.blk[data-subject-root='1'][data-alias='1'] .blk-alias:hover .blk-alias-acts,
+.blk[data-subject-root='1'][data-alias='1'] .blk-alias:focus-within .blk-alias-acts {
+  opacity: 1;
+}
+.blk[data-subject-root='1'][data-alias='1'] .blk-alias-acts > .blk-alias-btn {
+  width: var(--ui-btn-h);
+  min-height: var(--ui-btn-h);
+  padding: 0;
+  opacity: 1;
+}
+@media (hover: none) {
+  .blk[data-subject-root='1'][data-alias='1'] .blk-alias-acts {
+    opacity: var(--ui-quiet);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .blk[data-subject-root='1'][data-alias='1'] .blk-alias-acts {
+    transition: none;
+  }
+}
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  min-height: 0;
+  margin-inline-start: 0;
+  align-self: center;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--ui-gap-2);
+  line-height: var(--ui-lh-tight);
+}
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags > .tag-chip {
+  flex: 0 0 auto;
+}
+/* 徽章靠标题行最右缘：有标签/动作时标签仍紧跟标题，只有最后一组徽章吃掉自由空间 */
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags > .ref-badge,
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags > .conflict-badge {
+  margin-inline-start: auto;
+}
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags > .ref-badge + .conflict-badge {
+  margin-inline-start: 0;
+}
+.blk[data-subject-root='1'][data-alias='1'] > .tx {
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-fw-normal);
+  color: var(--blk-tint, var(--ui-text-secondary));
+}
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1']:not([data-caret='1']) > .tx {
+  display: none;
+}
+/* 隐藏冗余正文行后，根块标与小标题同一行（标题仍对齐正文/属性区起笔列） */
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > .left {
+  order: 1;
+  height: var(--subject-title-lh);
+}
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > .blk-alias {
+  order: 2;
+  flex: 1 1 0%;
+  margin-inline-start: 0;
+}
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > .tx {
+  order: 3;
+  flex: 0 0 auto;
+  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
+  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+}
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > :not(.blk-cover):not(.blk-context):not(.blk-alias):not(.left):not(.tx) {
+  order: 4;
+}
+.blk[data-subject-root='1'][data-alias='1'] > .blk-props-manage {
+  margin-top: var(--ui-gap-4);
+}
+/* 行首头纵向公式：根大标题的别名头替换一档 `--ui-head-h`，隐藏正文行时块标上移到标题行 */
+.blk[data-subject-root='1'][data-alias='1'] > .rail-self,
+.blk[data-subject-root='1'][data-alias='1'][data-quote]::before {
+  top: calc(
+    var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)) +
+      (var(--subject-title-lh) - var(--ui-head-h))
+  );
+}
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > .rail-self,
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'][data-quote]::before {
+  top: calc(
+    var(--cover-h, 0px) + (var(--head-rows, 0) - 1) * (var(--ui-head-h) + var(--ui-gap-1))
+  );
+}
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > .rail-self::after {
+  top: calc(var(--subject-title-lh) / 2 + var(--ui-rail-gap));
+}
+@media (max-width: 720px) {
+  .blk[data-subject-root='1'][data-alias='1'] {
+    --subject-title-fs: var(--ui-fs-xl);
+  }
+  .blk[data-subject-root='1'][data-alias='1'] > .blk-alias {
+    gap: var(--ui-gap-2);
   }
 }
 .blk.drag-src {
@@ -2726,15 +3004,26 @@
 }
 /* 染色范围与引用展开策略：按钮几何归 `.ui-btn` 原语，这里只排布并禁止按钮内折字 */
 .dye-scope-seg,
-.ref-expand-seg {
+.ref-expand-seg,
+.cover-source-seg {
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--ui-gap-1);
   justify-content: flex-end;
 }
 .dye-scope-btn,
-.ref-expand-btn {
+.ref-expand-btn,
+.cover-source-btn {
   white-space: nowrap;
+}
+.prop-cover-empty {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.prop-cover-hint {
+  padding-block: var(--ui-gap-1);
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
 }
 /* 2. 块配置段里，轻动作行（脸／露面／显示）贴着标签；富值行（别名／标签／属于）
  *    走 `data-stack`，标签单独一行。
@@ -5883,7 +6172,7 @@ button.blk-auto-chip {
      固定 `top: 0` 会让它压住面包屑那一行（右槽窗口根行实测）。
      公式与 `.rail-self` 同源：`--head-rows` 是行首头个数（结构），
      token 给高度；无头时为 0，与从前一致。 */
-  top: calc(var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
+  top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
   /*
    * **只在“名字行不占位”的静止态才让 `.left` 出流**。一行被聚焦时（`data-caret`）
    * `.tx` 会临时叫出来：此时 `.left` 必须回到流里占住 marker 槽，`.tx` 才会落在
@@ -6419,8 +6708,12 @@ button.blk-auto-chip {
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias {
   height: auto;
-  /* 文档标题与正文同一条文字左缘：别名头从 measure 边缘起排 */
+  /* 文档标题与正文同一条文字左缘：别名头从 measure 边缘起排（不套大纲根行的 marker 槽缩进） */
   padding-left: 0;
+  margin-inline-start: 0;
+}
+#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-alias {
+  flex-basis: 100%;
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias-name {
   font-size: var(--ui-fs-2xl);
@@ -6436,6 +6729,16 @@ button.blk-auto-chip {
    副标题的档算，否则仍按行字号（2xl）算 ⇒ 块标比副标题低一截。 */
 #editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .left {
   font-size: var(--ui-fs-md);
+}
+/* 副标题行：负 margin 会把 `.left` 的外尺寸变负，和 100% 的标题塞进同一 flex 行
+   （块标跑到右边）⇒ 这里把块标改成相对偏移挂到左侧，正文槽用同一负 margin 让回
+   起笔列；隐藏正文行（标题行内含块标）仍走上面的序规则。 */
+#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .left {
+  margin-left: 0;
+  left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
+}
+#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .tx {
+  margin-inline-start: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .marker.bullet::before {
   opacity: 0;

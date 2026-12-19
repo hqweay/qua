@@ -57,6 +57,7 @@ import { repaintGate } from './repaint-gate.ts'
 import { labeledRow, sectionHead, stackedRow, wrapSectionBody } from './props-chrome.ts'
 import { dyeScopeRows } from './dye-scope.ts'
 import { refExpandRows } from './ref-expand.ts'
+import { coverRows } from './cover-config.ts'
 
 /**
  * 资产来源弹窗的请求：上传／链接都只报「拿到一个引用」，
@@ -647,6 +648,8 @@ export class PropertiesPanel {
     section.append(...dyeScopeRows(this.cfg(target)))
     // 引用展开（显示继承）：与染色范围同一层，管属性行与染色是否沿传递型引用下行
     section.append(...refExpandRows(this.cfg(target)))
+    // 封面来源：与块配置弹窗共用同一份行（选 asset 属性作封面，或清除）
+    section.append(...coverRows(this.cfg(target)))
     section.appendChild(this.buildLists(target))
     const display = this.buildDisplay(target)
     if (display) section.appendChild(display)

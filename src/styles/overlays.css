@@ -2387,18 +2387,21 @@
 }
 /* 块配置弹窗里的染色范围与引用展开行：与属性面板共用 .prop-row，弹出壳只补密度 */
 .block-config .dye-scope,
-.block-config .ref-expand {
+.block-config .ref-expand,
+.block-config .cover-config {
   display: flex;
   flex-direction: column;
   margin-top: var(--ui-gap-3);
 }
 .block-config .dye-scope .prop-row,
-.block-config .ref-expand .prop-row {
+.block-config .ref-expand .prop-row,
+.block-config .cover-config .prop-row {
   --ui-row-gap: var(--ui-gap-2);
   padding-block: var(--ui-gap-1);
 }
 .block-config .dye-scope .prop-name,
-.block-config .ref-expand .prop-name {
+.block-config .ref-expand .prop-name,
+.block-config .cover-config .prop-name {
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-secondary);
 }

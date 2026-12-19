@@ -1729,6 +1729,7 @@ export {
   effectiveUnitOf,
   isDurationField,
   isGutterRow,
+  isImageAssetRow,
   targetValueOf,
   manageFieldsOf,
   planManageFields,

@@ -816,6 +816,14 @@ export interface ViewEvents {
    * ⚠️ 不接 ⇒ 撤销改了模型却没进盘（用户关掉应用、重开发现撤销没生效）。
    */
   undoOps?: (ops: readonly Op[]) => void
+  /** 单主体屏根行封面：手势结束／键盘每步提交高度（装配层写回 `_cover.h`） */
+  coverHeight?: (blockId: string, height: number) => void
+  /** 单主体屏根行封面：手势结束／键盘每步提交垂直位置 0–100（装配层写回 `_cover.y`） */
+  coverY?: (blockId: string, y: number) => void
+  /** 封面来源不可用时的「设置封面」入口（装配层打开块配置） */
+  coverConfigure?: (blockId: string, anchor: HTMLElement) => void
+  /** 封面来源不可用时的「移除封面」入口（装配层清除 `_cover`） */
+  coverClear?: (blockId: string) => void
 }
 
 /**

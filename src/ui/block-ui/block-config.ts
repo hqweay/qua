@@ -20,6 +20,7 @@ import {
   primaryAliasOf,
   prop,
   aliasesOf,
+  isJournalBlock,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
@@ -27,6 +28,7 @@ import { identityColorCss } from '../../core/identity/faces.ts'
 import { renderIconPicker } from '../overlay/icon-picker.ts'
 import { dyeScopeRows } from './dye-scope.ts'
 import { refExpandRows } from './ref-expand.ts'
+import { coverConfigContent } from './cover-config.ts'
 import {
   displayContent,
   focusNamesInput,
@@ -176,6 +178,7 @@ export function renderBlockConfig(host: HTMLElement, deps: BlockConfigDeps): voi
   host.appendChild(section(t('ui.alias.title'), namesContent(ctx, host)))
   host.appendChild(section(t('ui.alias.lists'), listsContent(ctx)))
   if (aliasesOf(b).length > 0) host.appendChild(section(t('ui.alias.display'), displayContent(ctx)))
+  if (!isJournalBlock(b)) host.appendChild(section(t('ui.cover.title'), coverConfigContent(ctx)))
   host.appendChild(section(t('ui.props.tagsTitle'), tagsContent(ctx)))
   host.appendChild(section(t('ui.belongs.title'), belongsContent(ctx)))
 
