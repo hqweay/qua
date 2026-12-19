@@ -61,6 +61,11 @@ export interface LibraryBridge {
   bossKeySet?: (key: string) => Promise<unknown>
   /** 后台常驻（设备偏好）：主进程建/收系统托盘；回执 `{ok, enabled}` 或 `{ok:false, reason}` */
   backgroundSet?: (enabled: boolean) => Promise<unknown>
+  /** 主题插件（设置·界面）：约定目录 themes/ 的通用文件 IO（校验在渲染层 core） */
+  themePluginsList?(): Promise<unknown>
+  themePluginsInstall?(input: unknown): Promise<unknown>
+  themePluginsRemove?(sourceKey: string): Promise<unknown>
+  themePluginsReveal?(): Promise<unknown>
   /** 后台发现新版本时推送状态；返回取消订阅 */
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单与更新框的「查看更新说明」：打开设置·关于（`expandNotes` 顺带展开说明） */

@@ -46,6 +46,7 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 | **Journal and dates** | Viewport-sized journal feed with empty-day sections for referenced but unwritten days; date references to unwritten days (hover start preview, explicit write to materialize); calendar dots only mark days with content |
 | **Search and interop** | SQLite full-text search (Chinese segmentation + pinyin + OCR), in-page find `⌘F` (current view + inline atoms + OCR text; non-reflow reveal of hidden fields), command palette, searchable keybindings, Markdown/cross-library link copy, optional link-title fetch on paste, machine API |
 | **Reading, excerpts, and media** | PDF/EPUB reader and excerpts, OCR, local media references and video player, timestamp notes, copy-as-image |
+| **Themes and appearance** | Multiple built-in light/dark themes with Follow system; theme plugins (`manifest.json` + CSS + optional sandboxed JS) install/import/enable/disable/reload/uninstall locally and register into the light/dark selectors without library sync |
 | **Sync and data** | End-to-end encrypted sync to your own S3 bucket, snapshots and asset sync, trash, full-folder backup, manual unused-asset cleanup |
 
 Full details are in **[Features in depth](docs/features.md)**.
@@ -57,6 +58,7 @@ Full details are in **[Features in depth](docs/features.md)**.
 | [Features in depth](docs/features.md) | Detailed usage, screenshots, and boundaries for every capability |
 | [Shortcuts](docs/shortcuts.md) | Common keyboard and mouse actions |
 | [Data and backup](docs/data.md) | Where data lives, upgrades, and sync |
+| [Theme development](docs/主题开发.md) | Theme plugin packaging (manifest/CSS/JS), installation, sandbox boundaries, and local/sync boundary (Chinese with English summary) |
 | [The model: everything is a block](docs/模型-一切皆块.md) | Data model and design tradeoffs (Chinese; optional) |
 | [Machine API](docs/机器接口-API.md) | Loopback HTTP endpoint contract (Chinese) |
 | [Feedback and community](docs/community.md) | How to report issues and get in touch |

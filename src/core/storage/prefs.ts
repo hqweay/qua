@@ -25,6 +25,8 @@ import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
+import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
+import { isThemeId } from '../theme/definition.ts'
 export type { BarPins }
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -106,6 +108,22 @@ export interface SavedSearch {
 export interface Prefs {
   /** 主题三档；设备状态，不入 KB */
   theme: ThemeMode
+  /**
+   * 亮色槽选中的主题 id（内置预设或已启用的本机主题插件）；设备态、不进库/不随同步走。
+   * 主题插件包本身也保存在本机（桌面插件目录/浏览器本机存储），不随库同步。
+   * 缺省＝内置默认亮色（旧设备字节没有这两格时按缺省）。
+   */
+  lightTheme: string
+  /** 暗色槽选中的主题 id；系统模式按 OS 亮暗分别取亮/暗槽 */
+  darkTheme: string
+  /**
+   * **本机信任过的主题插件 JS 指纹**（设备态）：key 是插件 id、value 是
+   * `themeJsFingerprint(js)`。只有指纹与当前插件 JS 完全一致才允许 Worker 运行；
+   * 新导入/重新加载/改过的 JS 都自动变回未信任，必须在本机显式再允许。
+   */
+  themeJsTrust: Record<string, string>
+  /** 本机停用的主题插件 id 集合（设备态）：停用后不注册进主题切换器，也不执行 JS */
+  themePluginsDisabled: Record<string, true>
   /**
    * **界面语言**（设备态）：`null` ＝ 跟系统语言（首次启动自动选），`zh`／`en` ＝ 用户显式选过。
    *
@@ -473,6 +491,10 @@ const sameBarEntries = (a: readonly DockEntry[], b: readonly DockEntry[]): boole
 
 export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
+  lightTheme: DEFAULT_LIGHT_THEME_ID,
+  darkTheme: DEFAULT_DARK_THEME_ID,
+  themeJsTrust: {},
+  themePluginsDisabled: {},
   locale: null,
   journalDateFormat: '',
   feedLayout: 'column',
@@ -881,6 +903,33 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 段排列只认两档（grid 轴未开）：别的值一律回单列，不让坏形状进偏好
     // 语言只认两档＋null（跟系统）；坏值回 null，不让非法档位进字典
     locale: p.locale === 'zh' || p.locale === 'en' ? p.locale : null,
+    // 主题槽：缺省/坏值回该变体内置默认；选中的插件缺失/停用时由主题装配层回退并提示
+    lightTheme: isThemeId(p.lightTheme) ? p.lightTheme : DEFAULT_LIGHT_THEME_ID,
+    darkTheme: isThemeId(p.darkTheme) ? p.darkTheme : DEFAULT_DARK_THEME_ID,
+    // 本机 JS 信任表：只收「插件 id → 非空指纹」，坏格丢掉、有界
+    themeJsTrust: (() => {
+      const out: Record<string, string> = {}
+      const raw = p.themeJsTrust
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [id, fp] of Object.entries(raw)) {
+          if (isThemeId(id) && typeof fp === 'string' && fp !== '') out[id] = fp
+          if (Object.keys(out).length >= 256) break
+        }
+      }
+      return out
+    })(),
+    // 本机停用的插件：只收合法 id 且值为 true 的键，有界
+    themePluginsDisabled: (() => {
+      const out: Record<string, true> = {}
+      const raw = p.themePluginsDisabled
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [id, v] of Object.entries(raw)) {
+          if (isThemeId(id) && v === true) out[id] = true
+          if (Object.keys(out).length >= 256) break
+        }
+      }
+      return out
+    })(),
     // 写法是纯文本：只削外层空白。语法不合法在这里不判死——回显要保留用户那一串，
     // 渲染侧回落到默认写法（设置面据此把错误指出来），而不是悄悄吞掉他敲的东西
     journalDateFormat: typeof p.journalDateFormat === 'string' ? p.journalDateFormat.trim() : '',

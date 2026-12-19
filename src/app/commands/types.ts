@@ -258,6 +258,8 @@ export interface ViewDeps {
   /** 可直接改的偏好（装配层持有；设备状态，不进库） */
   prefs: () => {
     theme: ThemeMode
+    lightTheme: string
+    darkTheme: string
     /** 界面语言（设备态）；null = 跟系统 */
     locale: 'zh' | 'en' | null
     feedLayout: SecLayout

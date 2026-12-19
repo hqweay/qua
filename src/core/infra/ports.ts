@@ -1160,6 +1160,8 @@ export interface App {
   /** 三档直选（菜单用；`toggleTheme` 是给键位/常驻按钮的循环） */
   setTheme(mode: string): void
   toggleTheme(): void
+  /** 设置亮/暗槽选用的主题 id（内置预设或已启用的主题插件）；固定档位与目标变体不符时切到目标变体 */
+  setThemePreset(variant: string, themeId: string): void
   /**
    * 界面语言（设备态）：写偏好、落盘、整页重载。
    * 重载是硬要求——命令表／绑定表在 import 时就取走了文案，就地换档只会让一半界面变语言。

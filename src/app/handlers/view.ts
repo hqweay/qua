@@ -129,6 +129,10 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     app.setTheme(S(a.mode, 'system'))
     return true
   },
+  'core.view/set-theme-preset': (a, app) => {
+    app.setThemePreset(S(a.variant, 'light'), S(a.themeId, ''))
+    return true
+  },
   'core.view/set-locale': (a, app) => {
     app.setLocale(S(a.locale, 'zh'))
     return true

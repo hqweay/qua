@@ -21,6 +21,10 @@ import { datePatternIssue } from '../../core/infra/date-pattern.ts'
 import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { SettingsSection } from '../../core/views/surface.ts'
+import { themeIssueText } from '../../core/infra/theme.ts'
+import type { ThemeIssue, ThemeVariant } from '../../core/theme/definition.ts'
+import { pickOne } from '../chrome/pick-one.ts'
+import type { ThemePluginApi, ThemePluginSnapshot } from '../../core/theme/plugin-api.ts'
 
 /** 同步配置面板的最小接口（`SyncConfigPanel` 结构上满足；设置面不认识它的内部） */
 export interface SettingsSyncPanel {
@@ -134,6 +138,8 @@ export interface SettingsFaceDeps {
   createSyncPanel?: () => SettingsSyncPanel
   /** 造一份 AI 配置面板（装配层给；没有就不画 AI 页） */
   createAiPanel?: () => SettingsAiPanel
+  /** 主题插件（装配层给：插件注册/启停/卸载/载入、JS 运行态；面不碰宿主机/存储/Worker） */
+  themePlugins?: ThemePluginApi
 }
 
 /** 设置面的页：偏好、同步、快捷键、关于各占一页（切法见 `renderBody`） */
@@ -203,6 +209,13 @@ export class SettingsFace {
   private aboutNotesEl: HTMLElement | null = null
   /** 「查看更新说明」带过来的意图：说明一到就展开一次（随后清掉） */
   private wantNotesOpen = false
+  /** 最近一次载入/卸载失败的错误（就地显示；成功后清空） */
+  private themePluginErrors: ThemeIssue[] = []
+  private themePluginsUnsub: (() => void) | null = null
+  /** 上一次渲染时控制器是否仍在加载（初次扫描完成要补画下拉选项） */
+  private themePluginsWasLoading = false
+  /** 插件列表签名：只在不相关运行态变化（如 JS ready/error）时避免重建插件列表 */
+  private themePluginsSig = ''
 
   constructor(deps: SettingsFaceDeps) {
     this.deps = deps
@@ -230,6 +243,7 @@ export class SettingsFace {
     shell.append(nav, this.bodyEl)
     this.root.append(shell)
     this.renderTabs()
+    this.themePluginsUnsub = deps.themePlugins?.subscribe(() => this.onThemePluginsChange()) ?? null
   }
 
   mount(host: HTMLElement): void {
@@ -267,6 +281,10 @@ export class SettingsFace {
     this.confirmConflict = null
     this.capturingBoss = false
     this.confirmBossConflict = null
+    this.themePluginsUnsub?.()
+    this.themePluginsUnsub = null
+    this.themePluginErrors = []
+    this.themePluginsSig = ''
     this.syncPanel?.dispose()
     this.syncPanel = null
     this.aiPanel?.dispose()
@@ -413,6 +431,7 @@ export class SettingsFace {
     switch (this.activeTab) {
       case 'interface':
         page.append(this.pageHead('ui.settings.tab.interface'), this.sectionInterface())
+        if (this.deps.themePlugins) page.append(this.sectionThemePlugins())
         break
       case 'keys':
         page.append(this.pageHead('ui.settings.tab.keys', 'ui.settings.keysHint'), this.bodyKeys())
@@ -528,8 +547,9 @@ export class SettingsFace {
     const sec = document.createElement('section')
     sec.className = 'settings-rows'
     sec.dataset.settings = 'interface'
+    sec.append(this.rowTheme())
+    if (this.deps.themePlugins) sec.append(this.rowThemeSlot('light'), this.rowThemeSlot('dark'))
     sec.append(
-      this.rowTheme(),
       this.rowLanguage(),
       this.rowJournalDate(),
       this.rowPropsLine(),
@@ -585,7 +605,437 @@ export class SettingsFace {
       })
       control.append(b)
     }
-    return this.settingRow('ui.settings.appearance', control, { settings: 'theme' })
+    return this.settingRow('ui.settings.appearance', control, {
+      desc: 'ui.settings.themeModeHint',
+      settings: 'theme',
+    })
+  }
+
+  /** 亮 / 暗槽各选一套主题（内置预设 + 已启用的主题插件） */
+  private rowThemeSlot(variant: ThemeVariant): HTMLElement {
+    const api = this.deps.themePlugins!
+    const snap = api.snapshot()
+    const options = variant === 'light' ? snap.lightOptions : snap.darkOptions
+    const current = variant === 'light' ? snap.lightTheme : snap.darkTheme
+    const found = options.some((o) => o.id === current)
+    const select = pickOne({
+      className: 'settings-theme-select',
+      options: options.map((opt) => ({ value: opt.id, label: opt.name, data: { source: opt.source } })),
+      value: current,
+      ...(found || current === '' ? {} : { placeholder: { value: current, label: current } }),
+      ariaLabel: t(variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark'),
+      onChange: (themeId) => {
+        this.deps.invoke('core.view/set-theme-preset', { variant, themeId })
+        this.render()
+      },
+    })
+    select.dataset.settingsThemeSlot = variant
+    const row = this.settingRow(
+      variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark',
+      select,
+      {
+        desc: variant === 'light' ? 'ui.settings.themeLightHint' : 'ui.settings.themeDarkHint',
+        settings: variant === 'light' ? 'theme-light' : 'theme-dark',
+      },
+    )
+    if (snap.active.fallback && snap.active.variant === variant) {
+      const main = row.querySelector('.settings-row-main')
+      if (main) main.append(this.themeBadgeLine(t(`ui.theme.runtime.fallback.${snap.active.fallback}`)))
+    }
+    return row
+  }
+
+  /* ---------------------------------------------------------- 主题插件 */
+
+  private themeBadgeLine(text: string): HTMLElement {
+    const p = document.createElement('p')
+    p.className = 'settings-hint'
+    p.dataset.bad = '1'
+    p.textContent = text
+    return p
+  }
+
+  private themeRuntimeLines(snap: ThemePluginSnapshot): { text: string; bad: boolean }[] {
+    const lines: { text: string; bad: boolean }[] = []
+    const a = snap.active
+    if (a.fallback) lines.push({ text: t(`ui.theme.runtime.fallback.${a.fallback}` as MsgId), bad: true })
+    if (a.cssError) {
+      lines.push({ text: t('ui.theme.runtime.cssError', { reason: themeIssueText(a.cssError) }), bad: true })
+    }
+    if (a.jsStatus === 'untrusted') lines.push({ text: t('ui.theme.runtime.jsUntrusted'), bad: false })
+    else if (a.jsStatus === 'starting') lines.push({ text: t('ui.theme.runtime.jsStarting'), bad: false })
+    else if (a.jsStatus === 'ready') lines.push({ text: t('ui.theme.runtime.jsReady'), bad: false })
+    else if (a.jsStatus === 'error') {
+      lines.push({
+        text: t('ui.theme.runtime.jsError', { reason: themeIssueText(a.jsError ?? { code: 'unknown' }) }),
+        bad: true,
+      })
+    }
+    return lines
+  }
+
+  private paintThemeRuntime(snap?: ThemePluginSnapshot): void {
+    const api = this.deps.themePlugins
+    if (!api) return
+    const cur = snap ?? api.snapshot()
+    const host = this.root.querySelector<HTMLElement>('[data-settings-theme-runtime]')
+    if (!host) return
+    const lines = this.themeRuntimeLines(cur)
+    host.replaceChildren(
+      ...lines.map((line) => {
+        const p = document.createElement('p')
+        p.className = 'settings-hint'
+        p.textContent = line.text
+        if (line.bad) p.dataset.bad = '1'
+        return p
+      }),
+    )
+    host.hidden = lines.length === 0
+  }
+
+  private pluginSignature(snap: ThemePluginSnapshot): string {
+    const plugins = snap.plugins
+      .map((p) =>
+        [
+          p.id,
+          p.sourceKey,
+          p.origin,
+          p.name,
+          p.variant,
+          p.version ?? '',
+          p.description ?? '',
+          p.author ?? '',
+          p.hasJs ? 'j' : '',
+          p.enabled ? 'e' : '',
+          p.selected ? 's' : '',
+          p.jsTrusted ? 't' : '',
+        ].join('|'),
+      )
+      .join(';')
+    const broken = snap.broken
+      .map((b) => [b.sourceKey, b.origin, b.label, b.name ?? '', b.id ?? '', b.issues.map((i) => i.code).join(',')].join('|'))
+      .join(';')
+    return [
+      snap.hostKind,
+      snap.loading ? '1' : '0',
+      snap.loadError ? `${snap.loadError.code}:${snap.loadError.detail ?? ''}` : '',
+      plugins,
+      broken,
+      snap.pluginsDisabled ? Object.keys(snap.pluginsDisabled).sort().join(',') : '',
+      snap.jsTrust ? Object.keys(snap.jsTrust).sort().join(',') : '',
+    ].join('~')
+  }
+
+  private onThemePluginsChange(): void {
+    if (!this.root.isConnected) return
+    const api = this.deps.themePlugins
+    if (!api) return
+    const snap = api.snapshot()
+    if (this.themePluginsWasLoading && !snap.loading) {
+      this.themePluginsWasLoading = false
+      this.render()
+      return
+    }
+    this.themePluginsWasLoading = snap.loading
+    const host = this.root.querySelector<HTMLElement>('[data-settings-theme-plugins-body]')
+    if (!host) return
+    const sig = this.pluginSignature(snap)
+    if (sig !== this.themePluginsSig) {
+      this.fillThemePluginsBody(host, snap)
+      return
+    }
+    this.paintThemeRuntime(snap)
+  }
+
+  private pluginButton(label: MsgId, onClick: () => void): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'ui-btn'
+    b.textContent = t(label)
+    b.addEventListener('click', onClick)
+    return b
+  }
+
+  private pluginBadge(text: string, kind?: 'muted' | 'accent'): HTMLElement {
+    const el = document.createElement('span')
+    el.className = kind === 'accent' ? 'settings-theme-badge settings-theme-badge--on' : 'settings-theme-badge'
+    if (kind === 'muted') el.dataset.muted = '1'
+    el.textContent = text
+    return el
+  }
+
+  private fillThemePluginsBody(host: HTMLElement, snap: ThemePluginSnapshot): void {
+    const api = this.deps.themePlugins!
+    this.themePluginsSig = this.pluginSignature(snap)
+    host.replaceChildren()
+
+    const runtimeEl = document.createElement('div')
+    runtimeEl.className = 'settings-theme-runtime'
+    runtimeEl.dataset.settingsThemeRuntime = ''
+    const runtimeLines = this.themeRuntimeLines(snap)
+    runtimeEl.replaceChildren(
+      ...runtimeLines.map((line) => {
+        const p = document.createElement('p')
+        p.className = 'settings-hint'
+        p.textContent = line.text
+        if (line.bad) p.dataset.bad = '1'
+        return p
+      }),
+    )
+    runtimeEl.hidden = runtimeLines.length === 0
+    host.append(runtimeEl)
+
+    const actions = document.createElement('div')
+    actions.className = 'settings-theme-actions'
+    const fileInput = document.createElement('input')
+    fileInput.type = 'file'
+    fileInput.accept = '.json,.qua-theme.json,application/json'
+    fileInput.multiple = true
+    fileInput.hidden = true
+    fileInput.dataset.settingsThemePluginFile = ''
+    fileInput.addEventListener('change', () => {
+      void this.onThemePluginFilesPicked(fileInput)
+    })
+    const importBtn = this.pluginButton('ui.theme.plugins.load', () => fileInput.click())
+    importBtn.dataset.settingsThemePluginImport = ''
+    actions.append(fileInput, importBtn)
+    if (snap.hostKind === 'desktop') {
+      const reveal = this.pluginButton('ui.theme.plugins.reveal', () => {
+        void api.reveal().then((ok) => {
+          if (!ok) this.deps.toast?.(t('ui.theme.plugins.revealFailed'), 'warn')
+        })
+      })
+      reveal.dataset.settingsThemePluginReveal = ''
+      actions.append(reveal)
+    }
+    const reload = this.pluginButton('ui.theme.plugins.reload', () => {
+      void this.reloadThemePlugins()
+    })
+    reload.dataset.settingsThemePluginReload = ''
+    reload.disabled = snap.loading
+    actions.append(reload)
+    host.append(actions)
+
+    for (const issue of this.themePluginErrors) {
+      host.append(this.themeBadgeLine(themeIssueText(issue)))
+    }
+    if (snap.loadError) {
+      host.append(
+        this.themeBadgeLine(t('ui.theme.plugins.loadFailed', { reason: themeIssueText(snap.loadError) })),
+      )
+    }
+    if (snap.loading) {
+      const loading = document.createElement('p')
+      loading.className = 'settings-hint'
+      loading.textContent = t('ui.theme.plugins.loading')
+      host.append(loading)
+    }
+
+    const list = document.createElement('div')
+    list.className = 'settings-theme-list'
+    if (!snap.loading && snap.plugins.length === 0 && snap.broken.length === 0) {
+      const empty = document.createElement('p')
+      empty.className = 'settings-hint'
+      empty.textContent = t('ui.theme.plugins.empty')
+      list.append(empty)
+    }
+
+    for (const item of snap.plugins) {
+      const row = document.createElement('div')
+      row.className = 'settings-theme-item'
+      row.dataset.themePluginId = item.id
+      const info = document.createElement('div')
+      info.className = 'settings-theme-item-main'
+      const name = document.createElement('span')
+      name.className = 'settings-name settings-theme-item-name'
+      name.textContent = item.name
+      const badges = document.createElement('span')
+      badges.className = 'settings-theme-badges'
+      badges.append(
+        this.pluginBadge(
+          t(item.variant === 'light' ? 'ui.theme.plugins.variant.light' : 'ui.theme.plugins.variant.dark'),
+        ),
+      )
+      if (item.version !== undefined) badges.append(this.pluginBadge(`v${item.version}`))
+      if (item.hasJs) badges.append(this.pluginBadge(t('ui.theme.plugins.badge.js')))
+      if (item.selected) badges.append(this.pluginBadge(t('ui.theme.plugins.badge.active'), 'accent'))
+      if (!item.enabled) badges.append(this.pluginBadge(t('ui.theme.plugins.badge.disabled'), 'muted'))
+      const meta = document.createElement('div')
+      meta.className = 'settings-theme-plugin-info'
+      meta.append(name, badges)
+      if (item.description !== undefined) {
+        const desc = document.createElement('p')
+        desc.className = 'settings-hint'
+        desc.textContent = item.description
+        meta.append(desc)
+      }
+      info.append(meta)
+
+      const side = document.createElement('div')
+      side.className = 'settings-theme-plugin-side'
+      if (item.hasJs) {
+        const trustRow = document.createElement('label')
+        trustRow.className = 'settings-toggle settings-theme-trust'
+        const trustBox = document.createElement('input')
+        trustBox.type = 'checkbox'
+        trustBox.dataset.settingsThemePluginTrust = ''
+        trustBox.checked = item.jsTrusted
+        trustBox.disabled = !item.enabled
+        trustBox.addEventListener('change', () => {
+          const on = trustBox.checked
+          api.setJsTrust(item.id, on)
+          this.deps.toast?.(t(on ? 'ui.theme.plugins.jsTrusted' : 'ui.theme.plugins.jsUntrusted'), 'info')
+        })
+        const trustText = document.createElement('span')
+        trustText.textContent = t('ui.theme.plugins.trustJs')
+        trustRow.append(trustBox, trustText)
+        side.append(trustRow)
+      }
+      const itemActions = document.createElement('div')
+      itemActions.className = 'settings-theme-item-actions'
+      const toggle = this.pluginButton(
+        item.enabled ? 'ui.theme.plugins.disable' : 'ui.theme.plugins.enable',
+        () => {
+          if (api.setEnabled(item.id, !item.enabled)) {
+            this.themePluginErrors = []
+            this.render()
+          }
+        },
+      )
+      toggle.dataset.settingsThemePluginToggle = ''
+      const reloadOne = this.pluginButton('ui.theme.plugins.reload', () => {
+        void this.reloadThemePlugins()
+      })
+      reloadOne.dataset.settingsThemePluginReloadOne = ''
+      const remove = this.pluginButton('ui.theme.plugins.uninstall', () => {
+        void this.uninstallThemePlugin(item.id)
+      })
+      remove.dataset.settingsThemePluginRemove = ''
+      itemActions.append(toggle, reloadOne, remove)
+      side.append(itemActions)
+      row.append(info, side)
+      list.append(row)
+    }
+
+    for (const b of snap.broken) {
+      const row = document.createElement('div')
+      row.className = 'settings-theme-item settings-theme-item--broken'
+      row.dataset.themePluginSourceKey = b.sourceKey
+      const info = document.createElement('div')
+      info.className = 'settings-theme-item-main'
+      const name = document.createElement('span')
+      name.className = 'settings-name settings-theme-item-name'
+      name.textContent = b.name ?? b.label
+      const badges = document.createElement('span')
+      badges.className = 'settings-theme-badges'
+      badges.append(this.pluginBadge(t('ui.theme.plugins.badge.broken'), 'muted'))
+      const why = document.createElement('p')
+      why.className = 'settings-hint'
+      why.dataset.bad = '1'
+      why.textContent = b.issues.map((i) => themeIssueText(i)).join(' / ')
+      info.append(name, badges, why)
+      const controls = document.createElement('div')
+      controls.className = 'settings-theme-item-actions'
+      const remove = this.pluginButton('ui.theme.plugins.uninstall', () => {
+        void this.uninstallThemePlugin(b.sourceKey)
+      })
+      remove.dataset.settingsThemePluginRemoveBroken = ''
+      controls.append(remove)
+      row.append(info, controls)
+      list.append(row)
+    }
+    host.append(list)
+  }
+
+  private sectionThemePlugins(): HTMLElement {
+    const api = this.deps.themePlugins!
+    const snap = api.snapshot()
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec settings-theme-plugins'
+    sec.dataset.settings = 'theme-plugins'
+
+    const head = document.createElement('div')
+    head.className = 'settings-theme-head'
+    const title = document.createElement('h2')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.theme.plugins.title')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.theme.plugins.hint')
+    const hostHint = document.createElement('p')
+    hostHint.className = 'settings-hint'
+    hostHint.textContent = t(snap.hostKind === 'desktop' ? 'ui.theme.plugins.host.desktop' : 'ui.theme.plugins.host.browser')
+    const risk = document.createElement('p')
+    risk.className = 'settings-hint'
+    risk.textContent = t('ui.theme.plugins.jsWarning')
+    head.append(title, hint, hostHint, risk)
+
+    const body = document.createElement('div')
+    body.className = 'settings-theme-plugins-body'
+    body.dataset.settingsThemePluginsBody = ''
+    this.fillThemePluginsBody(body, snap)
+    this.themePluginsWasLoading = snap.loading
+    sec.append(head, body)
+    return sec
+  }
+
+  private async onThemePluginFilesPicked(input: HTMLInputElement): Promise<void> {
+    const api = this.deps.themePlugins
+    if (!api) return
+    const files = Array.from(input.files ?? [])
+    input.value = ''
+    if (files.length === 0) return
+    const errors: ThemeIssue[] = []
+    const names: string[] = []
+    for (const file of files) {
+      let text = ''
+      try {
+        text = await file.text()
+      } catch {
+        errors.push({ code: 'plugin-parse' })
+        continue
+      }
+      const r = await api.importPluginFile(text)
+      if (r.ok && r.id) names.push(r.name ?? r.id)
+      else errors.push(...(r.issues ?? [{ code: 'plugin-install-failed' as const }]))
+    }
+    this.themePluginErrors = errors
+    if (names.length === 1) {
+      this.deps.toast?.(t('ui.theme.plugins.imported', { name: names[0]! }), 'ok')
+    } else if (names.length > 1) {
+      this.deps.toast?.(
+        t('ui.theme.plugins.importedMany', { count: String(names.length), names: names.join(', ') }),
+        'ok',
+      )
+    }
+    this.render()
+  }
+
+  private async reloadThemePlugins(): Promise<void> {
+    const api = this.deps.themePlugins
+    if (!api) return
+    const ok = await api.reload()
+    if (!ok) {
+      this.deps.toast?.(t('ui.theme.plugins.reloadFailed'), 'warn')
+    } else {
+      this.themePluginErrors = []
+      this.deps.toast?.(t('ui.theme.plugins.reloadDone'), 'info')
+    }
+    this.render()
+  }
+
+  private async uninstallThemePlugin(idOrSourceKey: string): Promise<void> {
+    const api = this.deps.themePlugins
+    if (!api) return
+    const ok = await api.uninstall(idOrSourceKey)
+    if (!ok) {
+      this.themePluginErrors = [{ code: 'plugin-remove-failed' }]
+      this.deps.toast?.(t('ui.theme.plugins.uninstallFailed'), 'warn')
+    } else {
+      this.themePluginErrors = []
+      this.deps.toast?.(t('ui.theme.plugins.uninstalled'), 'info')
+    }
+    this.render()
   }
 
   private rowLanguage(): HTMLElement {

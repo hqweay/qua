@@ -93,6 +93,11 @@ const qua = {
   updatesSetAuto: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:updates/set-auto', enabled),
   /** 老板键（设置·快捷键）：尺寸与校验归主进程，注册失败会如实回 `{ok:false}` */
   bossKeySet: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:boss-key/set', key),
+  /** 主题插件（设置·界面）：约定目录 themes/ 的通用文件 IO；manifest/CSS/JS 校验在渲染层 core */
+  themePluginsList: (): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/list'),
+  themePluginsInstall: (input: unknown): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/install', input),
+  themePluginsRemove: (sourceKey: string): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/remove', sourceKey),
+  themePluginsReveal: (): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/reveal'),
   /** 后台常驻（设置·界面）：设备偏好经主进程建/收系统托盘，回执 `{ok, enabled}` 或 `{ok:false, reason}` */
   backgroundSet: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:background/set', enabled),
   onUpdatesChanged: (cb: (status: unknown) => void): (() => void) => {
