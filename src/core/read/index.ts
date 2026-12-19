@@ -451,6 +451,8 @@ function formatReadValue(v: unknown): string {
 export interface RenderReadTextOptions {
   /** 是否把标签/属性编成独立元数据行（不混进正文 text） */
   meta?: boolean
+  /** 是否给每块加 `- ` 大纲前缀；false 时只按深度缩进，叶块文本与原文逐字一致 */
+  bullets?: boolean
 }
 
 /** 反序压栈的迭代遍历：读树本身已由 readBlockTree 从块树派生，渲染/查文本不再自写递归 */
@@ -470,14 +472,21 @@ export function walkReadNodes(nodes: readonly ReadNode[], visit: (node: ReadNode
  */
 export function renderReadText(nodes: readonly ReadNode[], opts: RenderReadTextOptions = {}): string {
   const meta = opts.meta === true
+  const bullets = opts.bullets !== false
   const lines: string[] = []
   walkReadNodes(nodes, (node, depth) => {
     const pad = '  '.repeat(depth)
     const text = node.view.text
-    if (text === '') lines.push(pad + '-')
-    else {
+    if (bullets) {
+      if (text === '') lines.push(pad + '-')
+      else {
+        const parts = text.split('\n')
+        lines.push(pad + '- ' + parts[0]!)
+        for (const line of parts.slice(1)) lines.push(pad + '  ' + line)
+      }
+    } else if (text !== '') {
       const parts = text.split('\n')
-      lines.push(pad + '- ' + parts[0]!)
+      lines.push(pad + parts[0]!)
       for (const line of parts.slice(1)) lines.push(pad + '  ' + line)
     }
     if (meta) {

@@ -131,8 +131,8 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   /** 回给主进程提问响应（绑定 senderId 校验在主进程） */
   respondQuestion?: (id: string, response: AiQuestionClientResponse) => void
   cancel: (runId: string) => void
-  /** 发送/预览前把树读全（工作集模式）；缺省视为已完整 */
-  loadReadable?: (ids: readonly string[]) => Promise<void>
+  /** 发送/预览前把树读全（工作集模式）；缺省或返回 undefined 视为已完整 */
+  loadReadable?: (ids: readonly string[]) => Promise<void> | void
   failure: (reason?: string) => string
   configure: () => void
   locate: (id: string) => void
@@ -1281,10 +1281,9 @@ export function batchEntry(d: Deps): AssistantEntry {
       const toolAgent = targetNow()?.config.agent !== undefined
       if (intent === 'batch' && !toolAgent) {
         void preview(text, { kind: 'send', previous: options.previous }, options)
-      } else {
-        void askQuestion(text, options)
+        return (phase as Phase).kind === 'generating' ? 'started' : 'rejected'
       }
-      return (phase as Phase).kind === 'generating' ? 'started' : 'rejected'
+      return askQuestion(text, options)
     }
 
     function submitFromInput(question: string): void {
@@ -2107,15 +2106,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         return compose(t('ui.ai.attachments.readOnly'))
       }
       const { previous } = action
-      if (d.loadReadable) {
-        const scopeIds = assistantRefs(materials.scope).map(source => source.id)
-        if (scopeIds.length) {
-          await d.loadReadable(scopeIds)
-          readCache.clear()
-        }
-      }
       if (closed) return
-      if (action.kind === 'send' ? phase.kind !== 'input' : phase.kind !== 'conflict') return
       const target = targetNow()
       if (!target || !valid()) return compose(t('ui.ai.batch.changed'))
       const model = JSON.stringify(target)
@@ -2149,8 +2140,9 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (!included.length) {
         return failRun(t(materialRefs().length ? 'ui.ai.batch.noWritable' : 'ui.ai.batch.scope'), meta)
       }
-      if (d.loadReadable) {
-        await d.loadReadable(included.map(source => source.id))
+      const pendingRead = d.loadReadable ? d.loadReadable(included.map(source => source.id)) : undefined
+      if (pendingRead) {
+        await pendingRead
         readCache.clear()
       }
       if (included.some(source => assistantSourceIssue(d.kb, source, currentPageId()))) {
@@ -2285,12 +2277,18 @@ export function batchEntry(d: Deps): AssistantEntry {
       }
     }
 
-    const askQuestion = async (question: string, options: SendAttemptOptions = {}) => {
-      if (phase.kind !== 'input') return
+    const askQuestion = (question: string, options: SendAttemptOptions = {}): 'started' | 'rejected' => {
+      if (phase.kind !== 'input') return 'rejected'
       const target = targetNow()
-      if (!target || !valid()) return compose(t('ui.ai.batch.changed'))
+      if (!target || !valid()) {
+        compose(t('ui.ai.batch.changed'))
+        return 'rejected'
+      }
       const model = JSON.stringify(target)
-      if (displayedTarget !== model) return compose(t('ui.ai.batch.changed'))
+      if (displayedTarget !== model) {
+        compose(t('ui.ai.batch.changed'))
+        return 'rejected'
+      }
       const revision = assistantPermissionRevision(permission)
       const authorized = () => valid() && assistantPermissionRevisionCurrent(permission, revision)
         && JSON.stringify(targetNow()) === model
@@ -2315,13 +2313,38 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (quoteOwner === 'queue') {
           inflightQuotes = []
           queue = assistantQueueAfterOutcome(queue, { kind: 'failed' })
+        } else {
+          restoreDraftIfEmpty(assistantSteerTurnText(question, steers ?? []))
         }
         compose(message)
       }
 
       const included = assistantRefs(materials.scope)
-      if (d.loadReadable && included.length) {
-        await d.loadReadable(included.map(source => source.id))
+      const intent = assistantIntent(question)
+      if (intent !== 'qa') {
+        if (attachments.length > 0) {
+          compose(t('ui.ai.attachments.readOnly'))
+          return 'rejected'
+        }
+        if (!assistantPermissionAllows(permission, 'batch')) {
+          compose(t('ui.ai.permission.readOnlyBlocked'))
+          return 'rejected'
+        }
+        if (target.config.agent === undefined) {
+          if (intent === 'batch') {
+            void preview(question, { kind: 'send', previous: undefined }, options)
+            return 'started'
+          }
+          compose(t('ui.ai.assistant.editNeedsTools'))
+          return 'rejected'
+        }
+      }
+      const pendingRead = d.loadReadable && included.length
+        ? d.loadReadable(included.map(source => source.id))
+        : undefined
+      const proceed = async (): Promise<void> => {
+      if (pendingRead) {
+        await pendingRead
         readCache.clear()
       }
       if (closed || phase.kind !== 'input') return
@@ -2343,7 +2366,6 @@ export function batchEntry(d: Deps): AssistantEntry {
       const textAttachments = attachments.filter(item => item.kind !== 'image')
       const hasImages = imagePayloads.length > 0
       const hasTextAttachments = textAttachments.length > 0
-      const intent = assistantIntent(question)
       const includedIssues = included.some(source => assistantSourceIssue(d.kb, source, pageId))
       const real = included.map(({ ref, id: sourceId }) => {
         const read = readSource(sourceId)
@@ -2630,6 +2652,9 @@ export function batchEntry(d: Deps): AssistantEntry {
         stopStream()
         if (phase === run) failRun(assistantError(e), meta)
       }
+      }
+      void proceed().catch((e) => failSetup(assistantError(e)))
+      return pendingRead !== undefined || (phase as Phase).kind === 'generating' ? 'started' : 'rejected'
     }
 
     function questionRequested(request: { id: string; runId: string; questions: unknown }): boolean {

@@ -3405,8 +3405,20 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
       ipcMain.handle('qua:ai/chat', (_, req) => {
         const user = JSON.parse(req.user)
         const sources = user.sources
-        const far = sources.find((s) => s.text.includes('远景'))
-        const pending = sources.find((s) => s.text.includes('待拍摄'))
+        const nodeTexts = (s) => {
+          const out = []
+          const walk = (n) => {
+            if (!n) return
+            if (typeof n.view?.text === 'string') out.push(n.view.text)
+            for (const c of n.children ?? []) walk(c)
+          }
+          if (typeof s.text === 'string') out.push(s.text)
+          for (const n of s.nodes ?? []) walk(n)
+          return out
+        }
+        const findSource = (needle) => sources.find((s) => nodeTexts(s).some((t) => t.includes(needle)))
+        const far = findSource('远景')
+        const pending = findSource('待拍摄')
         globalThis.assistantCalls.push({
           question: user.question,
           sourceCount: sources.length,
@@ -3875,16 +3887,29 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
           let content = JSON.stringify({ answer, citations: [] })
           if (userMessage && typeof userMessage.content === 'string') {
             try {
-              const prompt = JSON.parse(userMessage.content)
-              const sources = Array.isArray(prompt.sources) ? prompt.sources : []
-              const source =
-                sources.find((s) => typeof s?.text === 'string' && s.text.includes('本地模型已连通')) ?? sources[0]
-              if (source && typeof source.text === 'string' && source.ref !== undefined) {
-                const quote = source.text.includes('本地模型已连通')
-                  ? '本地模型已连通'
-                  : source.text.trim().slice(0, Math.min(8, source.text.trim().length))
-                if (quote !== '') content = JSON.stringify({ answer, citations: [{ ref: String(source.ref), quote }] })
+            const prompt = JSON.parse(userMessage.content)
+            const sources = Array.isArray(prompt.sources) ? prompt.sources : Array.isArray(prompt.notes) ? prompt.notes : []
+            const textsOf = (s) => {
+              const out = []
+              const walk = (n) => {
+                if (!n) return
+                if (typeof n.view?.text === 'string') out.push(n.view.text)
+                for (const c of n.children ?? []) walk(c)
               }
+              if (typeof s.text === 'string') out.push(s.text)
+              for (const n of s.nodes ?? []) walk(n)
+              return out
+            }
+            const source = sources.find((s) => textsOf(s).some((t) => t.includes('本地模型已连通'))) ?? sources[0]
+            if (source && source.ref !== undefined) {
+              const texts = textsOf(source)
+              const hit = texts.find((t) => t.includes('本地模型已连通'))
+              const fallback = texts.join('\n').trim()
+              const quote = hit
+                ? '本地模型已连通'
+                : fallback.slice(0, Math.min(8, fallback.length))
+              if (quote !== '') content = JSON.stringify({ answer, citations: [{ ref: String(source.ref), quote }] })
+            }
             } catch {
               // 非 JSON 的用户消息仍回合法 OpenAI 形状，方便断言失败面
             }

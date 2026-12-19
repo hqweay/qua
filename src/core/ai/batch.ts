@@ -88,7 +88,7 @@ function readTextOf(kb: Reader, id: string): { text: string; node?: ReadNode } {
   const result = batchReadSource(kb, id)
   const node = result.value[0]
   return {
-    text: renderReadText(result.value, { meta: false }),
+    text: renderReadText(result.value, { meta: false, bullets: false }),
     ...(node ? { node } : {}),
   }
 }

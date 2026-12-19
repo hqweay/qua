@@ -65,6 +65,11 @@ test('读取投影：子树含孙块，标签/属性自然值结构化，空声�
   assert.match(rendered, /  - 子块/)
   assert.match(rendered, /    - 孙块/)
   assert.match(rendered, /props: 状态=待/)
+  assert.equal(
+    renderReadText(result.value, { meta: false, bullets: false }),
+    '父块\n  子块\n    孙块',
+    '纯文本模式保留叶块原文并只按深度缩进',
+  )
 })
 
 test('读取投影：预算截断显式写进节点/结果，不静默丢子块与字符', () => {

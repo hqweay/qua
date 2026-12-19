@@ -1113,6 +1113,21 @@ async function ensureDocComplete(ids: readonly string[]): Promise<void> {
   await run
 }
 
+function readSubtreesComplete(ids: readonly string[]): boolean {
+  const pending = [...ids]
+  const seen = new Set<string>()
+  while (pending.length > 0) {
+    const id = pending.pop()!
+    if (seen.has(id)) continue
+    seen.add(id)
+    if (kb.needsDoc(id)) return false
+    const b = kb.get(id)
+    if (!b || isDeleted(b)) continue
+    for (const child of b.children) if (!isDeleted(child)) pending.push(child.id)
+  }
+  return true
+}
+
 async function loadSubtreesForExport(ids: readonly string[]): Promise<Block[]> {
   const pending = [...ids]
   while (pending.length > 0) {
@@ -2351,8 +2366,7 @@ function aiRecipeFor(recipeId?: string): AiRecipe | null {
 
 function aiRecipeValues(ids: readonly string[], candidates?: AiApplyCandidates, recipe?: AiRecipe): AiRecipeValues {
   const limits: ReadLimits = {
-    maxDepth: recipe?.context.children ? 1 : 0,
-    ...(recipe ? { maxChildren: recipe.budget.maxChildren, maxChars: recipe.budget.maxChars } : {}),
+    maxDepth: recipe?.context.children === false ? 0 : 1,
     maxValues: 50,
   }
   const reads = ids.map((id) => ({
@@ -2379,7 +2393,6 @@ function aiRecipeValues(ids: readonly string[], candidates?: AiApplyCandidates, 
         id,
         text: node?.view.text ?? (block ? authoredTextOf(block) : ''),
         children: node?.children.map((child) => child.view.text) ?? (block?.children ?? []).map((child) => authoredTextOf(child)),
-        ...(node && recipe?.context.children ? { read: node } : {}),
       }
     }),
     candidates: candidates
@@ -5290,7 +5303,7 @@ const runProposalInbox = createRunProposalInbox({
 
  const assistant = batchEntry({
    blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
-   loadReadable: async (ids) => { await loadSubtreesForExport(ids) },
+   loadReadable: (ids) => (readSubtreesComplete(ids) ? undefined : loadSubtreesForExport(ids).then(() => undefined)),
   placement: {
     dockOpen: () => axis.slotOpen('right'),
     setDockOpen: open => setDockOpen('right', open),

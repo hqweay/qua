@@ -10,7 +10,6 @@
 import { t } from '../infra/msg.ts'
 import { allowedCommands, PROPOSABLE_COMMANDS, proposalFormsFor } from '../commands/capabilities.ts'
 import { ASSISTANT_QUOTES_BOUNDARY_RULE, normalizeAssistantQuotes, type AssistantQuote } from './assistant-quotes.ts'
-import type { ReadNode } from '../read/index.ts'
 export interface AiRecipeBudget {
   maxBlocks: number
   maxChildren: number
@@ -64,7 +63,7 @@ export interface AiRecipe {
 }
 
 export interface AiRecipeValues {
-  blocks: readonly { id: string; text: string; children?: readonly string[]; read?: ReadNode }[]
+  blocks: readonly { id: string; text: string; children?: readonly string[] }[]
   candidates?: unknown
   properties?: Readonly<Record<string, unknown>>
 }
@@ -405,8 +404,8 @@ function renderStructured(recipe: AiRecipe, values: AiRecipeValues, envelope: st
   const blocks = values.blocks.slice(0, maxBlocks).map((b) => {
     const own = b.text.slice(0, maxChars)
     const kids = (b.children ?? []).slice(0, maxChildren).map((c) => `  ${c.slice(0, maxChars)}`)
-    const text = recipe.context.children && !b.read ? [own, ...kids].filter((x) => x !== '').join('\n') : own
-    return { id: b.id, ...(recipe.context.blocks ? { text } : {}), ...(b.read ? { read: b.read } : {}) }
+    const text = recipe.context.children ? [own, ...kids].filter((x) => x !== '').join('\n') : own
+    return { id: b.id, ...(recipe.context.blocks ? { text } : {}) }
   })
   const user = JSON.stringify({
     instruction: recipe.instruction,
