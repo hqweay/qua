@@ -1711,6 +1711,10 @@ export class BlockEditor {
      *    走补做（200ms）：远在 `click` 之后，而在用户眼里仍是「立刻」。
      */
     this.reloader.setPointerDown(down)
+    if (!down && this.caretClearPending) {
+      this.caretClearPending = false
+      this.markCaret()
+    }
     if (!down && this.rowFilterRepaintDue && this.rowFilterRepaintTimer === null) this.scheduleRowFilterRepaint()
   }
 
@@ -2588,6 +2592,8 @@ export class BlockEditor {
   /** 焦点变化欠下的行重画（见 `scheduleRowFilterRepaint`） */
   private rowFilterRepaintDue = false
   private rowFilterRepaintTimer: number | null = null
+  /** 指针按下期间的失焦先不撤光标标记：根描述行收起会挪走指针下的按钮（click 丢） */
+  private caretClearPending = false
   /**
    * **当前编辑会话的工作集**：光标链、结构动作前后的落点、刚建/刚动的块。
    * 行筛选把它们当命中，避免 Enter 拆出的另一半／新建块被自己的镜头藏掉；
@@ -4991,7 +4997,10 @@ export class BlockEditor {
         // 焦点进出是编辑会话的边界：新会话从空工作集开始，离开时把所有临时豁免收回
         this.pinned = new Set()
         // 焦点离开本视图 ⇒ 没有活光标了，占位标记要重判（否则空标题的鬼影一直不回）
-        this.markCaret()
+        // 指针按下中的失焦先记账：拔掉 data-caret 会让隐藏的根描述行收起、按钮在
+        // mouseup 前挪走（click 不派发）；松开后、click 之后再由 setPointerDown 补。
+        if (this.reloader.pointerDownNow()) this.caretClearPending = true
+        else this.markCaret()
         this.scheduleRowFilterRepaint()
       },
     })

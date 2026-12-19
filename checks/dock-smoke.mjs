@@ -107,8 +107,6 @@ await check('A13 左右槽是对称实例：同一容器类型、同一 class �
   const shape = await page.evaluate(() => {
     const pick = (id) => {
       const el = document.getElementById(id)
-      // 槽的按钮组已上收到贯通顶栏：按「槽 id + -head」在文档里取，比的是顶栏里那两组
-      const head = document.getElementById(`${id}-head`)
       const stack = el.querySelector(':scope > .dock-stack')
       return {
         tag: el.tagName,
@@ -116,20 +114,27 @@ await check('A13 左右槽是对称实例：同一容器类型、同一 class �
         dock: el.dataset.dock,
         // 直接子元素的骨架（不递归进块内容）
         children: [...el.children].map((c) => `${c.tagName}.${[...c.classList].sort().join('.')}`).join(' | '),
-        headClasses: head ? [...head.classList].sort().join(' ') : '(none)',
-        headChildren: head ? [...head.children].map((c) => c.tagName).join(',') : '(none)',
         stackClasses: stack ? [...stack.classList].sort().join(' ') : '(none)',
       }
     }
-    return { left: pick('dock-left'), right: pick('dock-right') }
+    const chrome = {
+      leftHeadToggle: Boolean(document.querySelector('#dock-left-head #dock-left-collapse')),
+      rightHeadToggle: Boolean(document.querySelector('#dock-right-head #dock-right-collapse')),
+      rightToolsToggle: Boolean(document.querySelector('#topbar-right-tools #dock-right-collapse')),
+      leftHeadHasTools: Boolean(document.querySelector('#dock-left-head #topbar-left-tools')),
+    }
+    return { left: pick('dock-left'), right: pick('dock-right'), chrome }
   })
   assert(shape.left.tag === shape.right.tag, `左右槽标签应一致：${shape.left.tag} vs ${shape.right.tag}`)
   assert(shape.left.classes === shape.right.classes, `左右槽 class 应一致：${shape.left.classes} vs ${shape.right.classes}`)
   assert(shape.left.dock === 'left' && shape.right.dock === 'right', `差异应只在 data-dock：${JSON.stringify(shape)}`)
   assert(shape.left.children === shape.right.children, `槽骨架应一致：\n  ${shape.left.children}\n  ${shape.right.children}`)
-  assert(shape.left.headChildren === shape.right.headChildren, `顶栏里的槽按钮组骨架应一致：${shape.left.headChildren} vs ${shape.right.headChildren}`)
+  assert(
+    shape.chrome.leftHeadToggle && shape.chrome.leftHeadHasTools && shape.chrome.rightToolsToggle && !shape.chrome.rightHeadToggle,
+    `顶栏两端各管一只槽开关（左在左格、右在右端工具组，右格只留窗控安全区）：${JSON.stringify(shape.chrome)}`,
+  )
   await ctx.close()
-  return `同构 ${shape.left.tag}.${shape.left.classes}｜子元素 ${shape.left.children}（data-dock 分别 left/right；槽内块不同属内容差异）`
+  return `同构 ${shape.left.tag}.${shape.left.classes}｜子元素 ${shape.left.children}（data-dock 分别 left/right；槽内块不同属内容差异）；顶栏开关位置已按当前三段口径核对`
 })
 
 /* ---------------------------------------------------------------- A14 */
@@ -2281,10 +2286,10 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
       ?? document.querySelector('#dock-right-stack > .dock-card[data-window="1"]')
     return { quiet: quietCard ? read(quietCard) : null, win: windowCard ? read(windowCard) : null }
   })
-  assert(rest.quiet && rest.quiet.title === 0 && rest.quiet.grip > 0,
-    `自明卡静置应只剩把手标（「日历」不压着月份导航再报一遍名字）：${JSON.stringify(rest.quiet)}`)
-  assert(rest.win && rest.win.title > 0 && rest.win.grip > 0,
-    `窗口卡的路径是正文看不出的上下文，静置应与把手标一起留守：${JSON.stringify(rest.win)}`)
+  assert(rest.quiet && rest.quiet.title === 0 && rest.quiet.grip === 0,
+    `自明卡静置应只剩卡身、标题与把手都收起（「日历」不压着月份导航再报一遍名字）：${JSON.stringify(rest.quiet)}`)
+  assert(rest.win && rest.win.title > 0 && rest.win.grip === 0,
+    `窗口卡的路径是正文看不出的上下文，静置留守标题、把手标随 hover 显：${JSON.stringify(rest.win)}`)
 
   const columns = { left: { close: new Set(), solo: new Set() }, right: { close: new Set(), solo: new Set() } }
   for (const c of m) {
@@ -2355,9 +2360,12 @@ await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留�
   assert(!snap.pinned.includes(ids[0]) && !snap.pinned.includes(ids[1]), `Shift+点开的窗口缺省不 pin：${JSON.stringify(snap.pinned)}`)
 
   // 卡头常驻开关：点第二张窗口卡的 pin，aria-pressed 翻 true、prefs 落键
-  const pinBtn = page.locator(`.dock-card[data-card-id="${ids[1]}"] > .dock-card-head [data-dock-action="pin"]`)
+  const pinCard = page.locator(`.dock-card[data-card-id="${ids[1]}"]`).first()
+  const pinBtn = pinCard.locator(':scope > .dock-card-head [data-dock-action="pin"]')
   assert(await pinBtn.count(), '窗口卡应有常驻开关')
   assert((await pinBtn.getAttribute('aria-pressed')) === 'false', '缺省未 pin')
+  await pinCard.hover()
+  await page.waitForTimeout(120)
   await pinBtn.click()
   await page.waitForTimeout(120)
   assert((await pinBtn.getAttribute('aria-pressed')) === 'true', '点击后应翻成已 pin')
@@ -2371,11 +2379,14 @@ await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留�
   )
   assert(order.indexOf(ids[0]) < order.indexOf(ids[1]), `置顶后 ids[0] 应在 ids[1] 之前：${JSON.stringify(order)}`)
 
-  // 顶栏里的槽按钮组「收起所有卡」：两槽骨架里都有按钮，点右槽的 ⇒ 全部收起 + 退出单卡
-  for (const side of ['left', 'right']) {
-    assert(await page.locator(`#dock-${side}-foldall`).count(), `${side} 槽的顶栏按钮组应有收起全部按钮`)
-  }
-  await page.click('#dock-right-foldall')
+  // 槽空白处右键菜单「收起所有卡」（原槽头按钮已移到槽菜单；键盘命令保留）：右槽当前页签全部收起
+  await page.evaluate(() => {
+    document.querySelector('#dock-right > .dock-stack').dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 600, clientY: 200 }),
+    )
+  })
+  await page.waitForTimeout(180)
+  await page.locator('.layer .layer-item').filter({ hasText: '收起' }).first().click()
   await page.waitForTimeout(120)
   const folded = await page.evaluate(
     () => [...document.querySelectorAll('#dock-right-stack > .dock-card')].filter((c) => c.dataset.collapsed === '1').length,

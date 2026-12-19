@@ -5,8 +5,8 @@ import { setLocale } from '../src/core/infra/msg.ts'
 import {
   propsLineRowsOf,
   propsLineValueSegmentsOf,
-  visibleWindowIndices,
 } from '../src/ui/block-ui/props-line.ts'
+import { visibleWindowIndices } from '../src/ui/block-ui/field-value.ts'
 import { progressVisibleTextOf } from '../src/ui/block-ui/progress-value.ts'
 
 const row = (over: Partial<FieldRow> = {}): FieldRow => ({

@@ -2008,7 +2008,10 @@ export class Layers {
        * 值没变就不写样式：滚动事件每次都会走到这里，不写就不会动布局。
        */
       const contentH = Math.max(boxH, box.scrollHeight)
-      if (contentH > cap && cap > 120) {
+      // ~2px 容差：盒高取整与 maxHeight 小数来回差 1px 时，不夹/夹住两态会每帧互换
+      // （ResizeObserver 再触发 placePopover ⇒ 无限振荡；弹出面板永远「不稳定」）。
+      const clampSlack = 2
+      if (contentH > cap + clampSlack && cap > 120) {
         const v = `${cap}px`
         if (box.style.maxHeight !== v) {
           box.style.maxHeight = v
@@ -2024,7 +2027,7 @@ export class Layers {
           box.style.overscrollBehavior = 'contain'
         }
         boxH = cap
-      } else if (box.style.maxHeight) {
+      } else if (box.style.maxHeight && (cap <= 120 || contentH < cap - clampSlack)) {
         box.style.maxHeight = ''
         box.style.overflowY = ''
         box.style.overflowX = ''

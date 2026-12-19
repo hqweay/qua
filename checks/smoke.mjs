@@ -478,6 +478,14 @@ const pinRootText = (page, side, blockId) =>
 /** 一个块窗口的卡片选择器（断言与点击共用同一条口径） */
 const windowSel = (side, blockId) => `#dock-${side} .dock-card[data-window="1"][data-card-id="${blockId}"]`
 
+/** 卡头动作按钮静息透明且不收指针（hover/focus 才显形）：先悬停留这张卡再点 */
+const clickDockAction = async (page, cardSel, action) => {
+  const card = page.locator(cardSel).first()
+  await card.hover()
+  await page.waitForTimeout(120)
+  await card.locator(`:scope > .dock-card-head [data-dock-action="${action}"]`).first().click()
+}
+
 /** 一个块窗口的**根块标**（窗口里还有子树，不能取第一个 marker） */
 const rootMarker = (side, blockId) =>
   `#dock-${side} .dock-card[data-window="1"][data-card-id="${blockId}"] .blk[data-depth="0"] > .left > .marker`
@@ -3333,7 +3341,10 @@ await check('T5f-avif 图片导入：AVIF 开关默认关，开启后才按 AVIF
   await page.waitForSelector('[data-settings-image-avif]')
   const initial = await page.evaluate(() => {
     const box = document.querySelector('[data-settings-image-avif]')
-    return { checked: box?.checked, label: box?.closest('label')?.textContent ?? '' }
+    return {
+      checked: box?.checked,
+      label: box?.closest('.settings-row')?.textContent ?? box?.getAttribute('aria-label') ?? '',
+    }
   })
   assert(initial.checked === false, `AVIF 开关应默认关：${JSON.stringify(initial)}`)
   assert(initial.label.includes('AVIF'), `开关要有 AVIF 文案：${JSON.stringify(initial)}`)
@@ -5558,7 +5569,22 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
   const jsCss = () => page.evaluate(() => document.querySelector('#qua-theme-js-css')?.textContent ?? '')
   const pluginIds = () => page.evaluate(() => [...document.querySelectorAll('[data-theme-plugin-id]')].map((e) => e.dataset.themePluginId))
   const slotValues = (variant) =>
-    page.evaluate((v) => [...document.querySelectorAll(`[data-settings-theme-slot="${v}"] option`)].map((o) => o.value), variant)
+    page.evaluate(
+      (v) =>
+        [...document.querySelectorAll(`[data-settings-theme-slot-buttons="${v}"] [data-theme-option]`)].map(
+          (b) => b.dataset.themeOption ?? '',
+        ),
+      variant,
+    )
+  const slotCurrent = (variant) =>
+    page.evaluate((v) => {
+      const on = document.querySelector(`[data-settings-theme-slot-buttons="${v}"] [data-theme-option][aria-pressed="true"]`)
+      return on?.dataset.themeOption ?? ''
+    }, variant)
+  const pickSlot = async (variant, id) => {
+    await page.locator(`[data-settings-theme-slot-buttons="${variant}"] [data-theme-option="${id}"]`).click()
+    await page.waitForTimeout(120)
+  }
   const storedPluginKeys = () =>
     page.evaluate(() => {
       const raw = localStorage.getItem('qua.theme-plugins')
@@ -5591,12 +5617,12 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
   assert(await page.locator('[data-settings="theme-plugins"]').innerText(), '应显示主题插件区')
 
   // ① 内置亮/暗预设各自可选；系统模式按 OS 亮暗取对应槽
-  await page.selectOption('[data-settings-theme-slot="light"]', 'paper-light')
+  await pickSlot('light', 'paper-light')
   await page.waitForFunction(() => document.body.dataset.themePreset === 'paper-light')
   eq(await bg(), 'rgb(246, 240, 227)', '暖纸亮色预设生效')
   await page.click('[data-settings-theme="dark"]')
   await page.waitForFunction(() => document.body.dataset.theme === 'dark')
-  await page.selectOption('[data-settings-theme-slot="dark"]', 'midnight-dark')
+  await pickSlot('dark', 'midnight-dark')
   await page.waitForFunction(() => document.body.dataset.themePreset === 'midnight-dark')
   eq(await bg(), 'rgb(14, 22, 34)', '午夜暗色预设生效')
   await page.click('[data-settings-theme="system"]')
@@ -5609,10 +5635,13 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
   await page.emulateMedia({ colorScheme: 'light' })
   await page.click('[data-settings-theme="light"]')
   await page.waitForFunction(() => document.body.dataset.theme === 'light')
-  await page.selectOption('[data-settings-theme-slot="light"]', 'qua-light')
+  await pickSlot('light', 'qua-light')
   await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
-  await page.selectOption('[data-settings-theme-slot="dark"]', 'qua-dark')
-  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
+  // 固定亮档下点暗槽里的主题：切到暗档让效果可见（`setThemePreset` 的既有口径）
+  await pickSlot('dark', 'qua-dark')
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark' && document.body.dataset.theme === 'dark')
+  await page.click('[data-settings-theme="light"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'light' && document.body.dataset.themePreset === 'qua-light')
 
   // ② 坏包导入就地报错，不进入列表、不写本机插件存储
   await importFile('bad.qua-theme.json', '{ not json')
@@ -5630,7 +5659,7 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
     ),
   )
   await page.waitForSelector(`[data-theme-plugin-id="${lightId}"]`)
-  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot="light"] option')].some((o) => o.value === id), lightId)
+  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot-buttons="light"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), lightId)
   assert((await slotValues('light')).includes(lightId), '导入的亮色插件应出现在亮色槽下拉')
   assert(!(await slotValues('dark')).includes(lightId), '亮色插件不应出现在暗色槽下拉')
   deq(await storedPluginKeys(), [lightId], '插件应持久化到当前浏览器本机存储（qua.theme-plugins）')
@@ -5654,12 +5683,12 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
     }
   })
   eq(hasThemeBlock, false, '主题插件不应写进库块 _theme')
-  await page.selectOption('[data-settings-theme-slot="light"]', lightId)
+  await pickSlot('light', lightId)
   await page.waitForFunction((id) => document.body.dataset.themePreset === id && document.body.dataset.themeResolved === 'light', lightId)
   eq(await accent(), 'rgb(12, 34, 56)', '插件静态 CSS 的强调色应真实生效')
   eq(await bg(), 'rgb(240, 244, 248)', '插件静态 CSS 的表面色应真实生效')
   assert((await staticCss()).includes('--ui-accent: rgb(12, 34, 56)'), '插件 CSS 应注入独立样式表 #qua-theme-css')
-  eq(await page.locator('[data-settings-theme-slot="light"]').inputValue(), lightId, '亮色槽应记住选中插件')
+  eq(await slotCurrent('light'), lightId, '亮色槽应记住选中插件')
   // 重复 id：就地报错且不覆盖现有插件、不改当前外观
   await importFile(
     'smoke-light-copy.qua-theme.json',
@@ -5694,12 +5723,12 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
     ),
   )
   await page.waitForSelector(`[data-theme-plugin-id="${darkId}"]`)
-  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot-buttons="dark"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), darkId)
   eq(await page.locator(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`).isChecked(), false, '导入带 JS 的插件默认不信任')
   await page.click('[data-settings-theme="dark"]')
   await page.waitForFunction(() => document.body.dataset.theme === 'dark')
-  await page.waitForSelector('[data-settings-theme-slot="dark"]')
-  await page.selectOption('[data-settings-theme-slot="dark"]', darkId)
+  await page.waitForSelector('[data-settings-theme-slot-buttons="dark"]')
+  await pickSlot('dark', darkId)
   await page.waitForFunction((id) => document.body.dataset.themePreset === id && document.body.dataset.themeResolved === 'dark', darkId)
   eq(await accent(), 'rgb(4, 5, 6)', '暗色插件静态样式生效')
   eq(await bg(), 'rgb(17, 19, 23)', '暗色插件表面色生效')
@@ -5717,18 +5746,18 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
   // ⑤ 停用：从切换器移除、回退默认暗色、终止 Worker 并清空 JS/CSS 覆盖；启用后不偷偷改回选中
   await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-toggle]`)
   await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark')
-  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
-  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot="dark"]')?.value === 'qua-dark')
+  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot-buttons="dark"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), darkId)
+  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot-buttons="dark"] [data-theme-option][aria-pressed="true"]')?.dataset.themeOption === 'qua-dark')
   eq(await token('--ui-probe'), '', '停用插件后 JS 覆盖清空')
   eq(await staticCss(), '', '停用插件后静态样式清空')
   eq(await jsCss(), '', '停用插件后 JS 样式清空')
   assert(await page.locator(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`).isDisabled(), '停用后 JS 信任开关应禁用')
   await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-toggle]`)
-  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
-  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot="dark"]')?.value === 'qua-dark')
+  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot-buttons="dark"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), darkId)
+  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot-buttons="dark"] [data-theme-option][aria-pressed="true"]')?.dataset.themeOption === 'qua-dark')
   eq(await preset(), 'qua-dark', '重新启用不会偷偷改回选中')
   // 重新选中带 JS 插件：本机信任仍在，Worker 自动恢复受控输出；点重新加载后插件仍在且输出不丢
-  await page.selectOption('[data-settings-theme-slot="dark"]', darkId)
+  await pickSlot('dark', darkId)
   await page.waitForFunction((id) => document.body.dataset.themePreset === id, darkId)
   await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok')
   await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-reload-one]`)
@@ -5740,7 +5769,7 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
   await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-remove]`)
   await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) === null, darkId)
   await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark')
-  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot-buttons="dark"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), darkId)
   eq(await token('--ui-probe'), '', '卸载插件后 JS 覆盖清空')
   eq(await staticCss(), '', '卸载插件后静态样式清空')
   eq(await jsCss(), '', '卸载插件后 JS 样式清空')
@@ -5748,13 +5777,13 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
   // ⑦ 卸载选中的亮色插件：回退默认亮色；本机存储清空；设置页无横向溢出
   await page.click('[data-settings-theme="light"]')
   await page.waitForFunction(() => document.body.dataset.theme === 'light')
-  await page.waitForSelector('[data-settings-theme-slot="light"]')
-  await page.selectOption('[data-settings-theme-slot="light"]', lightId)
+  await page.waitForSelector('[data-settings-theme-slot-buttons="light"]')
+  await pickSlot('light', lightId)
   await page.waitForFunction((id) => document.body.dataset.themePreset === id, lightId)
   await page.click(`[data-theme-plugin-id="${lightId}"] [data-settings-theme-plugin-remove]`)
   await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) === null, lightId)
   await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
-  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot="light"] option')].some((o) => o.value === id), lightId)
+  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot-buttons="light"] [data-theme-option]')].some((o) => o.dataset.themeOption === id), lightId)
   eq(await preset(), 'qua-light', '卸载选中的亮色插件后回退默认亮色主题')
   eq(await staticCss(), '', '卸载后静态样式清空')
   assert((await bg()) !== 'rgb(240, 244, 248)', '卸载后默认亮色外观恢复')
@@ -11506,7 +11535,7 @@ await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入
   assert(keptOpen === '1', `已展开的窗口再 reveal 不该强制折回：${keptOpen}`)
 
   // 关闭走卡片 ×
-  await page.locator(`${windowSel('right', picked)} [data-dock-action="close"]`).click()
+  await clickDockAction(page, windowSel('right', picked), 'close')
   await page.waitForTimeout(120)
   const closedByX = await dockState(page)
   assert(!closedByX.pref.right.cards.includes(picked), `× 应把窗口从清单移出：${JSON.stringify(closedByX.pref.right.cards)}`)
@@ -11802,7 +11831,7 @@ await check('T48 祖先和后代都打开 ⇒ 两张窗口都显示（窗口是�
   await page.waitForTimeout(400)
   // 常驻口径：Shift+点开的窗口重启即清——要原样回来就 pin 住（拖进左槽那张已由动作 pin 过）
   for (const wid of [nested.child, nested.parent]) {
-    await page.locator(`.dock-card[data-card-id="${wid}"] > .dock-card-head [data-dock-action="pin"]`).click()
+    await clickDockAction(page, `.dock-card[data-card-id="${wid}"]`, 'pin')
   }
   await page.waitForTimeout(140)
   const saved = await dockState(page)
@@ -11840,7 +11869,7 @@ await check('T49 窗口有 ×：关闭窗口但不删块；左槽清单与 DOM �
   await dragBlockToDock(page, picked.id, 'left')
   await page.waitForTimeout(140)
   const before = await page.evaluate(() => window.__qua.snapshot().topBlocks)
-  await page.locator(`#dock-left .dock-card[data-window="1"][data-card-id="${picked.id}"] [data-dock-action="close"]`).click()
+  await clickDockAction(page, `#dock-left .dock-card[data-window="1"][data-card-id="${picked.id}"]`, 'close')
   await page.waitForTimeout(140)
   const after = await page.evaluate((id) => ({
     dock: window.__qua.snapshot().dock,
@@ -18148,7 +18177,7 @@ await check('T118 卡片收起：只隐藏 body、不销毁窗口编辑器；刷
   await shiftClickMarker(page, id)
   await page.waitForTimeout(120)
 
-  await page.locator('#dock-left .dock-card[data-card-id="belongs"] [data-dock-action="collapse"]').click()
+  await clickDockAction(page, '#dock-left .dock-card[data-card-id="belongs"]', 'collapse')
   await page.waitForTimeout(80)
   const folded = await page.evaluate((id) => ({
     collapsed: document.querySelector('#dock-left .dock-card[data-card-id="belongs"]')?.dataset.collapsed ?? '',
@@ -18176,7 +18205,7 @@ await check('T119 单卡：只留这一张；右槽同样成立；打开新窗�
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
 
-  await page.locator('#dock-left .dock-card[data-card-id="belongs"] [data-dock-action="solo"]').click()
+  await clickDockAction(page, '#dock-left .dock-card[data-card-id="belongs"]', 'solo')
   await page.waitForTimeout(80)
   const leftSolo = await page.evaluate(() => ({
     stack: document.querySelector('#dock-left .dock-stack')?.dataset.solo ?? '',
@@ -18191,7 +18220,7 @@ await check('T119 单卡：只留这一张；右槽同样成立；打开新窗�
   // 右槽同一套：单卡反链卡；「目标不可见自动失效」的产出者是检视卡
   // （按主体收起）——卡退场后没有会自己变看不见的卡，这条面随卡退役，
   // `renderDockStack` 的可见目标守卫保留为结构性兜底。
-  await page.locator('#dock-right .dock-card[data-card-id="trash"] [data-dock-action="solo"]').click()
+  await clickDockAction(page, '#dock-right .dock-card[data-card-id="trash"]', 'solo')
   await page.waitForTimeout(80)
   const rightSolo = await page.evaluate(() => ({
     stack: document.querySelector('#dock-right .dock-stack')?.dataset.solo ?? '',
@@ -21950,7 +21979,7 @@ await check('T149 覆盖层：关掉之后按键仍落在编辑器；浮层开�
 
   /** 真点进正文（合成事件拿不到真实焦点，这条必须用真鼠标） */
   const caret = await page.evaluate(() => {
-    const tx = document.querySelector('#editor .blk .tx')
+    const tx = [...document.querySelectorAll('#editor .blk > .tx')].find((el) => el.getBoundingClientRect().width > 0)
     const r = tx.getBoundingClientRect()
     return { x: r.left + 20, y: r.top + r.height / 2 }
   })
@@ -21978,17 +22007,17 @@ await check('T149 覆盖层：关掉之后按键仍落在编辑器；浮层开�
   assert(closed.inEditor, `关掉之后焦点应回到编辑器，不是掉到 ${closed.active}：${JSON.stringify(closed)}`)
   assert(closed.rangeInTx, `关掉之后插入点应回到正文槽（焦点回来≠能打字）：${JSON.stringify(closed)}`)
 
-  const before = await page.evaluate(() => window.__qua.text()[0] ?? '')
+  const before = await page.evaluate(() => window.__qua.text().join('|'))
   await page.keyboard.type('Z')
   await page.waitForTimeout(250)
-  const after = await page.evaluate(() => window.__qua.text()[0] ?? '')
+  const after = await page.evaluate(() => window.__qua.text().join('|'))
   /**
    * ⚠️ 判据是「多了一个字」而**不是**「开头是 Z」：插入点在刚才点进去的那一处，
    *    不一定是行首（实测落在「产|品设计」中间）。写死开头会把「字进去了」误判成失败。
    */
   assert(
     after.length === before.length + 1 && after.includes('Z'),
-    `关掉浮层后打的字必须进得去：${before.slice(0, 12)} → ${after.slice(0, 12)}`,
+    `关掉浮层后打的字必须进得去：${before.slice(0, 24)} → ${after.slice(0, 24)}`,
   )
 
   // ② 浮层跟着锚点：开着时改视口，必须重新钳位（不许留在窗口外）
@@ -22048,19 +22077,21 @@ await check('T150 派生卡也能关：关掉即离开槽（模型不动）；�
       return {
         left: window.__qua.snapshot().dock.left.cards,
         right: window.__qua.snapshot().dock.right.cards,
-        belongs: visible('#dock-left .dock-card[data-card-id="belongs"]'),
+        belongs: visible('#dock-left .dock-card[data-card-id^="belongs"]'),
         blocks: window.__qua.allBlocks().length,
       }
     })
 
+  const hasBelongs = (ids) =>
+    ids.some((id) => typeof id === 'string' && (id === 'belongs' || id.startsWith('belongs@')))
   const before = await dockState()
-  assert(before.left.includes('belongs') && before.belongs, `前置：默认左槽有归属卡：${JSON.stringify(before)}`)
+  assert(hasBelongs(before.left) && before.belongs, `前置：默认左槽有归属卡：${JSON.stringify(before)}`)
 
   // ① 卡头的 ✕（与窗口卡同一颗按钮、同一条路）：只摘 cards，模型一个字节不动
-  await page.locator('#dock-left .dock-card[data-card-id="belongs"] [data-dock-action="close"]').click()
+  await clickDockAction(page, '#dock-left .dock-card[data-card-id^="belongs"]', 'close')
   await page.waitForTimeout(140)
   const closed = await dockState()
-  assert(!closed.left.includes('belongs'), `关掉后应离开 cards：${JSON.stringify(closed.left)}`)
+  assert(!hasBelongs(closed.left), `关掉后应离开 cards：${JSON.stringify(closed.left)}`)
   assert(!closed.belongs, '关掉后 DOM 里也不该有这张卡')
   assert(closed.blocks === before.blocks, `关掉一张视图卡不该动模型：${before.blocks} → ${closed.blocks}`)
 
@@ -22078,7 +22109,7 @@ await check('T150 派生卡也能关：关掉即离开槽（模型不动）；�
   await page.locator(`.layer-item[data-index="${at}"]`).click()
   await page.waitForTimeout(160)
   const back = await dockState()
-  assert(back.left.includes('belongs') && back.belongs, `加回来应重新出现在槽里：${JSON.stringify(back.left)}`)
+  assert(hasBelongs(back.left) && back.belongs, `加回来应重新出现在槽里：${JSON.stringify(back.left)}`)
   assert(back.blocks === before.blocks, '加回来也不该动模型')
 
   await ctx.close()
@@ -24042,10 +24073,19 @@ await check('T403 行外/行内左空白：按下即落光标，拖出距离成�
   await openFirstPage(page)
   const target = await pickLeaf(page)
   assert(target, '第一页里应有可编辑的内容块')
+  // 让根页有不同于别名的描述：根正文行可见，顶部空带才落在它的行首（不是标题行）
+  await page.evaluate(() => {
+    const rootId = window.__qua.__editor.doc.roots[0].id
+    window.__qua.__editor.insert.setText(rootId, '页的描述')
+  })
+  await page.waitForTimeout(220)
 
   const geom = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
-      .filter((el) => el.querySelector('.tx')?.textContent?.trim())
+      .filter((el) => {
+        const tx = el.querySelector(':scope > .tx')
+        return tx && tx.getBoundingClientRect().height > 0 && tx.textContent.trim()
+      })
       .slice(0, 3)
     const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
     if (!scroll || rows.length < 3) return null
@@ -24241,7 +24281,10 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   await openFirstPage(page)
   const geom = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
-      .filter((el) => el.querySelector('.tx')?.textContent?.trim())
+      .filter((el) => {
+        const tx = el.querySelector(':scope > .tx')
+        return tx && tx.getBoundingClientRect().height > 0 && tx.textContent.trim()
+      })
       .slice(0, 3)
     const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
     if (!scroll || rows.length < 3) return null
@@ -25934,7 +25977,7 @@ await check('T178 local tab：加一栏不建块；切表格；刷新只影响�
   assert(!stillThere, '摘掉之后这一栏应消失')
 
   // ⌘Z 走命令层（认的是活动编辑器）：先把焦点放回正文，别停在刚按过的 × 上
-  await page.locator('#editor .sec .blk .tx').first().click()
+  await page.locator('#editor .blk .tx:visible').first().click()
   await page.keyboard.press(kbd('mod+z'))
   await page.waitForTimeout(450)
   const back = await page.evaluate(
@@ -27364,9 +27407,9 @@ await check('M3c2 设置 AI 助手：唯一标题、子页切换、停用重启�
   await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
   await page.locator('[data-ai-default-model]').click()
   await page.waitForTimeout(150)
-  const modelMenu = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((e) => e.dataset.id ?? ''))
-  assert(modelMenu.includes(`${cfgId}|alpha-1`), `点默认模型控件应列出配置模型：${JSON.stringify(modelMenu)}`)
-  await page.locator(`.layer-item[data-id="${cfgId}|alpha-1"]`).click()
+  const modelMenu = await page.evaluate(() => [...document.querySelectorAll('.batch-model-option')].map((e) => e.dataset.value ?? ''))
+  assert(modelMenu.includes(`${cfgId}:alpha-1`), `点默认模型控件应列出配置模型：${JSON.stringify(modelMenu)}`)
+  await page.locator(`.batch-model-option[data-value="${cfgId}:alpha-1"]`).click()
   await page.waitForTimeout(150)
   const modelLabel = () =>
     page.evaluate(() => ({
@@ -27479,10 +27522,10 @@ await check('M3d AI 配置：拉取模型后默认模型变成下拉（不必先
   await page.locator('[data-ai-field="defaultModel"]').click()
   await page.waitForTimeout(150)
   const modelItems = await page.evaluate(() =>
-    [...document.querySelectorAll('.layer-item')].map((e) => e.dataset.id ?? ''),
+    [...document.querySelectorAll('.batch-model-option')].map((e) => e.dataset.value ?? ''),
   )
   assert(
-    modelItems.includes('alpha-1') && modelItems.includes('beta-2'),
+    modelItems.some((v) => v.endsWith(':alpha-1')) && modelItems.some((v) => v.endsWith(':beta-2')),
     `目录菜单里要有拉到的模型：${JSON.stringify(modelItems)}`,
   )
   await page.keyboard.press('Escape')
@@ -33732,10 +33775,10 @@ await check('T253 搜索的落点：⇧+↵ 右槽窗口打开命中并关浮层
   await page.waitForTimeout(250)
   const docked = await page.evaluate(() => ({
     cards: window.__qua.snapshot().dock.right.cards,
-    card: Boolean(document.querySelector('#dock-right-stack .dock-card[data-card-id="utility:search"]')),
+    card: Boolean(document.querySelector('#dock-right-stack .dock-card[data-card-id^="utility:search"]')),
     input: Boolean(document.querySelector('#dock-right-stack .dock-search-body .search-face-input')),
   }))
-  assert(docked.card && docked.input && docked.cards.includes('utility:search'), `⇧+点小卡应把搜索卡开进右槽：${JSON.stringify(docked)}`)
+  assert(docked.card && docked.input && docked.cards.some((id) => id.startsWith('utility:search')), `⇧+点小卡应把搜索卡开进右槽：${JSON.stringify(docked)}`)
   await page.fill('#dock-right-stack .dock-search-body .search-face-input', '搜索落点探针XYZ')
   await page.waitForFunction(
     () => document.querySelector('#dock-right-stack .dock-search-body .search-row-text')?.textContent?.includes('搜索落点探针XYZ'),
@@ -33750,7 +33793,7 @@ await check('T253 搜索的落点：⇧+↵ 右槽窗口打开命中并关浮层
   await page.waitForTimeout(250)
   const tabbed = await page.evaluate(() => ({
     surface: !document.querySelector('#center-surface[data-face="search"]')?.hidden,
-    card: Boolean(document.querySelector('#dock-right-stack .dock-card[data-card-id="utility:search"]')),
+    card: Boolean(document.querySelector('#dock-right-stack .dock-card[data-card-id^="utility:search"]')),
   }))
   assert(tabbed.surface, '⌘+点小卡应打开中心搜索 tab')
   assert(tabbed.card, '槽里的搜索卡不动（两种挂载并存）')
@@ -36539,11 +36582,16 @@ await check('T265 块下属性行：有值才出现；点一项打开属性面�
     await page.waitForTimeout(350)
     const zoomedActive = await page.evaluate(() => window.__qua.snapshot().activeId)
     const crumb = await page.evaluate(() => {
-      const el = document.querySelector('#crumbs-trail .crumb')
-      return { exists: Boolean(el), label: el?.textContent ?? '' }
+      const trail = document.querySelector('#crumbs-trail')
+      const box = trail?.getBoundingClientRect()
+      const el = [...(trail?.querySelectorAll('.crumb') ?? [])].find((b) => {
+        const r = b.getBoundingClientRect()
+        return box && r.left >= box.left - 0.5 && r.right <= box.right + 0.5
+      })
+      return { exists: Boolean(el), id: el?.dataset.blockId ?? '', label: el?.textContent ?? '' }
     })
     assert(crumb.exists, `前置：zoom 之后面包屑要有一格祖先：${JSON.stringify(crumb)}`)
-    await page.locator('#crumbs-trail .crumb').first().click({ modifiers: ['Alt'] })
+    await page.locator(`#crumbs-trail .crumb[data-block-id="${crumb.id}"]`).click({ modifiers: ['Alt'] })
     await page.waitForTimeout(350)
     const crumbAlt = await page.evaluate(() => ({
       open: Boolean(document.querySelector('.drawer')),
@@ -36981,7 +37029,8 @@ await check('T327 原子独占行：两端锚是真文本盒；方向键一次�
     const inv = (name, args = {}) => window.__qua.invoke(name, args)
     const ed = window.__qua.__editor
     const rows = ed.rows().map((r) => r.block)
-    const h = rows.find((b) => !b.props?._date && !b.props?._query && (b.content ?? []).some((x) => x.t === 'text' && x.v.length > 2))
+    const rootIds = new Set(ed.doc.roots.map((r) => r.id))
+    const h = rows.find((b) => !rootIds.has(b.id) && !b.props?._date && !b.props?._query && (b.content ?? []).some((x) => x.t === 'text' && x.v.length > 2))
     window.__qua.focusBlock(h.id, 0)
     const sib = ed.insert.insertBlockAfter(h.id, '')
     // 后邻块：右缘出行的落点（没有它，右缘向右无处可去是合法行为，断言会假红）
@@ -37504,6 +37553,8 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   const before = await cards()
   const trayIdx = before.findIndex((e) => typeof e === 'object' && e.tray === trayKey)
   const expected = [...before.slice(0, trayIdx), ...before[trayIdx].cards, ...before.slice(trayIdx + 1)]
+  await trayCard.hover()
+  await page.waitForTimeout(120)
   await trayCard.locator(':scope > .dock-card-head [data-dock-action="close"]').click()
   await page.waitForTimeout(200)
   now = await cards()
@@ -38600,6 +38651,8 @@ await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不�
       for (const m of ms) window.__tabMut += m.addedNodes.length + m.removedNodes.length
     }).observe(document.getElementById('center-tabs'), { childList: true, subtree: true })
   })
+  await page.locator('#center-tabs .center-tab').first().hover()
+  await page.waitForTimeout(150)
   await page.click('#center-tabs .center-tab-close')
   await page.waitForTimeout(350)
   const after = await page.evaluate(() => ({
@@ -38850,7 +38903,7 @@ await check('T282k 页签重命名：右键/双击开输入浮层；自定义名
 })
 
 await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布不靠平滑滚动', async () => {
-  const { ctx, page } = await freshPage(browser, base)
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 420 } })
   await page.evaluate(() => window.__qua.quiet(true))
   const ids = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
   for (let i = 0; i < 2; i++) {
@@ -38862,7 +38915,8 @@ await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布�
   const clickTab = async (id, settle = 180) => {
     const p = await page.evaluate((i) => {
       const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"]`)?.getBoundingClientRect()
-      return r ? { x: r.left + 12, y: r.top + r.height / 2 } : null
+      // 点标题区（避开左缘图标槽——hover 后那格是关闭键）
+      return r ? { x: Math.min(r.right - 18, r.left + 72), y: r.top + r.height / 2 } : null
     }, id)
     if (p) await page.mouse.click(p.x, p.y)
     if (settle) await page.waitForTimeout(settle)
@@ -38879,6 +38933,7 @@ await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布�
   await clickTab(tabs[0])
   await page.evaluate(() => { document.getElementById('scroll').scrollTop = 160 })
   await page.waitForTimeout(100)
+  assert((await page.evaluate(() => document.getElementById('scroll').scrollTop)) > 100, '前置：这一页应能滚到 160')
   await clickTab(tabs[1], 0)
   const a = await read()
   assert(a.animation === 'surface-tab-in', `换 tab 应走表面入场，而不是动滚动：${JSON.stringify(a)}`)
@@ -38908,7 +38963,7 @@ await check('T282f 两本日记互切不淡入：没有滚动断层就不该制�
   const click = async (id) => {
     const p = await page.evaluate((i) => {
       const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"]`)?.getBoundingClientRect()
-      return r ? { x: r.left + 12, y: r.top + r.height / 2 } : null
+      return r ? { x: Math.min(r.right - 18, r.left + 72), y: r.top + r.height / 2 } : null
     }, id)
     if (p) await page.mouse.click(p.x, p.y)
     await page.waitForTimeout(220)
@@ -42722,7 +42777,7 @@ await check('T306 自定义色：色盘选 hex 写入并进最近色；chip soft
  * overflow 是 `visible` 时那里命中的是漏出来的格子／网格，夹住之后命中页面本身。
  */
 await check('T306b 矮视口：浮层夹短后卡片内部滚动，内容不出卡片', async () => {
-  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1100, height: 480 } })
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1100, height: 300 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
   const pageId = await page.evaluate(() => window.__qua.pages()[0].id)
@@ -48741,20 +48796,20 @@ await check(
 
     // 镜像：右键 M 徽章（岛内开的菜单）
     const host1 = await hostWith('mirror')
-    const mirrorPos = await page.evaluate(() => {
+    const mirrorPos = () => page.evaluate(() => {
       const m = document.querySelector('.blk-embed-body .blk[data-depth="0"] .left .marker')
       const r = m.getBoundingClientRect()
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
     })
     const a = await live(host1)
-    await rightClick(mirrorPos, 'appearance-insert-below')
+    await rightClick(await mirrorPos(), 'appearance-insert-below')
     const below = await live(host1)
     assert(
       below.kids.length === a.kids.length + 1 && below.kids[0].embed && !below.kids[1].embed,
       `镜像「在下方新建块」应紧挨着壳之后建一块：${JSON.stringify({ before: a, after: below })}`,
     )
     assert(below.sel === below.kids[1].id, `光标应落到新建的那一块：${JSON.stringify(below)}`)
-    await rightClick(mirrorPos, 'appearance-insert-above')
+    await rightClick(await mirrorPos(), 'appearance-insert-above')
     const above = await live(host1)
     assert(
       above.kids.length === below.kids.length + 1 && !above.kids[0].embed && above.kids[1].embed,
@@ -49583,15 +49638,16 @@ await check('T378 代码岛末行 ↓ 有下一行：交回外层并落光标', 
     return { code, below: ed.sel?.aBlock ?? '' }
   })
   assert(fx.code && fx.below, `前置：代码块与下一行：${JSON.stringify(fx)}`)
+  await page.waitForSelector(`.blk[data-block-id="${fx.code}"] .blk-code-host`)
+  await page.waitForTimeout(300)
   const rect = await page.evaluate((id) => {
-    const el = document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
+    const el = document.querySelector(`.blk[data-block-id="${id}"] .blk-code-host`)
     if (!el) return null
     const r = el.getBoundingClientRect()
-    return { x: r.left + 4, y: r.top + r.height / 2 }
+    return r.width > 0 && r.height > 0 ? { x: r.left + 20, y: r.top + r.height / 2 } : null
   }, fx.code)
-  assert(rect, '前置：代码标题可见')
+  assert(rect, '前置：代码身体可见')
   await page.mouse.click(rect.x, rect.y)
-  await page.keyboard.press('ArrowDown')
   await page.waitForTimeout(150)
   await page.keyboard.type('abc')
   await page.keyboard.press('ArrowDown')

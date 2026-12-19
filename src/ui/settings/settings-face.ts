@@ -984,6 +984,24 @@ export class SettingsFace {
 
       const side = document.createElement('div')
       side.className = 'settings-theme-plugin-side'
+      if (item.hasJs) {
+        const trustRow = document.createElement('label')
+        trustRow.className = 'settings-toggle settings-theme-trust'
+        const trustBox = document.createElement('input')
+        trustBox.type = 'checkbox'
+        trustBox.dataset.settingsThemePluginTrust = ''
+        trustBox.checked = item.jsTrusted
+        trustBox.disabled = !item.enabled
+        trustBox.addEventListener('change', () => {
+          const on = trustBox.checked
+          api.setJsTrust(item.id, on)
+          this.deps.toast?.(t(on ? 'ui.theme.plugins.jsTrusted' : 'ui.theme.plugins.jsUntrusted'), 'info')
+        })
+        const trustText = document.createElement('span')
+        trustText.textContent = t('ui.theme.plugins.trustJs')
+        trustRow.append(trustBox, trustText)
+        side.append(trustRow)
+      }
       const toggleLabel = document.createElement('label')
       toggleLabel.className = 'settings-toggle'
       const toggleBox = document.createElement('input')
@@ -1000,11 +1018,15 @@ export class SettingsFace {
       toggleLabel.append(toggleBox)
       const itemActions = document.createElement('div')
       itemActions.className = 'settings-theme-item-actions'
+      const reloadOne = this.pluginButton('ui.theme.plugins.reload', () => {
+        void this.reloadThemePlugins()
+      })
+      reloadOne.dataset.settingsThemePluginReloadOne = ''
       const remove = this.pluginButton('ui.theme.plugins.uninstall', () => {
         void this.uninstallThemePlugin(item.id)
       })
       remove.dataset.settingsThemePluginRemove = ''
-      itemActions.append(toggleLabel, remove)
+      itemActions.append(toggleLabel, reloadOne, remove)
       side.append(itemActions)
       row.append(info, side)
       list.append(row)

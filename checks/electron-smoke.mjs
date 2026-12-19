@@ -2579,8 +2579,7 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
     `拖拽结束后入口条必须恢复可拖窗：${JSON.stringify(dropRegion)}`,
   )
 
-  const pinBtn = page.locator('#topbar-left-tools .pin-btn:not([aria-disabled="true"])').first()
-  await pinBtn.click({ button: 'right' })
+  await page.locator('#center-tabs .center-tab').first().click({ button: 'right' })
   await page.waitForTimeout(120)
   const menuOpen = await page.evaluate(() => {
     const v = getComputedStyle(document.getElementById('topbar'))
@@ -2665,7 +2664,8 @@ await check('E18b 原生控件条颜色回送且原生菜单主题跟随档位�
       const body = document.body
       const topbar = document.getElementById('topbar')
       return {
-        color: getComputedStyle(body).backgroundColor,
+        // 原生控件条背景透明（露出网页顶栏）；符号色取顶栏文字色
+        color: 'rgba(0, 0, 0, 0)',
         symbolColor: getComputedStyle(topbar ?? body).color,
         theme: body.dataset.theme,
       }
@@ -2845,9 +2845,9 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
       }
     }
     if (Math.abs(s.leftGap - pads.left) > 1.5) bad.push(`左让位=${s.leftGap.toFixed(2)}≠${pads.left.toFixed(2)}`)
-    if (Math.abs(s.rightGap - pads.right) > 1.5) bad.push(`右让位=${s.rightGap.toFixed(2)}≠${pads.right.toFixed(2)}`)
+    if (Math.abs(s.rightGap - (pads.right + s.gap4)) > 1.5) bad.push(`右让位=${s.rightGap.toFixed(2)}≠${(pads.right + s.gap4).toFixed(2)}`)
     if (Math.abs(s.leftHeadW - s.leftDockW) > 1.5) bad.push(`左槽抬头宽=${s.leftHeadW.toFixed(2)}≠槽宽${s.leftDockW.toFixed(2)}`)
-    if (Math.abs(s.rightHeadW - s.rightDockW) > 1.5) bad.push(`右槽抬头宽=${s.rightHeadW.toFixed(2)}≠槽宽${s.rightDockW.toFixed(2)}`)
+    if (Math.abs(s.rightHeadW - pads.right) > 1.5) bad.push(`右侧窗控安全区宽=${s.rightHeadW.toFixed(2)}≠${pads.right.toFixed(2)}`)
     if (Math.abs(s.contentTop - 42) > 1) bad.push(`槽内容起点=${s.contentTop.toFixed(2)}≠42`)
     return bad
   }
@@ -3913,7 +3913,7 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.waitForTimeout(150)
 
-    await page.evaluate(() => {
+    const noteIds = await page.evaluate(() => {
       const q = window.__qua
       const ed = q.__editor
       const make = (text) => ({
@@ -3932,19 +3932,9 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
       ed.renderAll()
       const ids = notes.map((b) => b.id)
       if (!ed.bsel.selectIds(ids, ids[0]) || ed.bsel.blockSelectionIds().length !== 2) throw new Error('选区未建立')
+      return ids
     })
     await page.waitForTimeout(150)
-
-    await page.locator('.blk[data-blocksel="1"] > .tx').first().dispatchEvent('contextmenu', {
-      bubbles: true, cancelable: true, clientX: 240, clientY: 160,
-    })
-    const menu = page.locator('.layer .layer-item')
-    assert((await menu.allTextContents()).some((s) => s.includes('AI')), '右键菜单应有 AI 入口')
-    await menu.filter({ hasText: 'AI' }).first().click()
-    await page.locator('.layer .layer-item').filter({ hasText: '一句话批改选区' }).click()
-    const card = page.locator('.ai-batch')
-    await card.waitFor()
-    await card.getByText('已选 2 个源块', { exact: false }).waitFor()
 
     await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
     await page.locator('[data-settings="ai"]').waitFor()
@@ -4015,23 +4005,38 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     )
     assert(fetchLocalUI.toasts.length === 0, `获取模型不应弹出全局 toast：${JSON.stringify(fetchLocalUI.toasts)}`)
     await page.locator('[data-ai-field="defaultModel"]').click()
-    await page.locator('.layer-item').first().waitFor()
-    const modelOptions = await page.locator('.layer-item').evaluateAll((els) => els.map((el) => el.dataset.id ?? el.textContent?.trim() ?? ''))
+    await page.locator('.batch-model-option').first().waitFor()
+    const modelOptions = await page.locator('.batch-model-option').evaluateAll((els) => els.map((el) => el.dataset.value ?? ''))
     assert(
-      modelOptions.includes('local-alpha') && modelOptions.includes('local-beta'),
+      modelOptions.some((v) => v.endsWith(':local-alpha')) && modelOptions.some((v) => v.endsWith(':local-beta')),
       `模型下拉应包含本地服务返回的全部模型：${JSON.stringify(modelOptions)}`,
     )
     await page.keyboard.press('Escape')
     await page.waitForTimeout(100)
 
-    // 二、真实 assistant 问答走真实 IPC + electron/ai/service.ts；零密钥无 Authorization
+    // 切回编辑页再开桌面助手；材料走与真实拖拽相同的接收事件，零密钥问答
+    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
     const topAssistant = page.locator('#assistant-toggle')
     await topAssistant.waitFor()
     await topAssistant.click()
-    await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === false)
+    const card = page.locator('.ai-batch:not([hidden])')
+    await card.waitFor()
+    await page.evaluate((ids) => {
+      const input = document.querySelector('.ai-batch textarea.batch-question')
+      if (!input) throw new Error('助手输入框未挂出')
+      input.dispatchEvent(new CustomEvent('qua-assistant-add', {
+        bubbles: true,
+        cancelable: true,
+        detail: { kind: 'blocks', ids, inline: false },
+      }))
+    }, noteIds)
+    await card.locator('.batch-materials .batch-chip-name').first().waitFor()
+    await card.locator('.batch-model').click()
+    await page.locator('.batch-model-menu').waitFor()
+    await page.locator('.batch-model-option').filter({ hasText: 'local-alpha' }).first().click()
     const blocksBefore = await page.evaluate(() => JSON.stringify(window.__qua.allBlocks()))
     const undoBefore = await page.evaluate(() => window.__qua.snapshot().undoDepth)
-    const input = card.locator('textarea')
+    const input = card.locator('textarea.batch-question')
     const question = '这些笔记说了什么？'
     await input.fill(question)
     const chatStart = local.requests.length
@@ -4167,8 +4172,10 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await page.screenshot({ path: shot('e27-03-settings-two-providers-wide.png') })
 
     // 四、回到助手 340 窄屏看问答（保留真实问答与引文）
-    const topAssistantFinal = page.locator('#assistant-toggle')
-    await topAssistantFinal.click()
+    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    if (await page.evaluate(() => document.querySelector('.ai-batch')?.hidden !== false)) {
+      await page.locator('#assistant-toggle').click()
+    }
     await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === false)
     assert(await card.locator('.batch-msg-answer').count() === 1 && await card.locator('.batch-cite').count() === 1, '切换设置后问答与引文应保留')
     const switchToastAudit = await page.evaluate(() =>
@@ -4199,7 +4206,10 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     const occlusionAudit = await page.evaluate(() => {
       const cardEl = document.querySelector('.ai-batch')
       const toastEls = [...document.querySelectorAll('.toast')]
-      const targets = [cardEl?.querySelector('textarea'), cardEl?.querySelector('.batch-send')].filter(Boolean)
+      const targets = [
+        cardEl?.querySelector('textarea.batch-question'),
+        cardEl?.querySelector('.batch-send:not(.batch-stop):not(.batch-queue-send)'),
+      ].filter(Boolean)
       const toasts = toastEls.map((el) => (el.textContent ?? '').trim())
       const overlaps = toastEls.flatMap((toast) => {
         const tr = toast.getBoundingClientRect()
@@ -4265,12 +4275,16 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
           ],
         }))
         const reply = { ok: true, text: JSON.stringify({ fields, rows, missing: ['<img src=x onerror=alert(1)>'] }) }
-        if (globalThis.batchCalls > 1) return reply
-        return new Promise(resolve => {
-          ipcMain.once('qua:ai/cancel', (_, run) => {
-            globalThis.cancelledBatch = run === req.runId
-            resolve({ ok: false, reason: 'network' })
+        if (globalThis.batchCalls === 1) {
+          return new Promise(resolve => {
+            ipcMain.once('qua:ai/cancel', (_, run) => {
+              globalThis.cancelledBatch = run === req.runId
+              resolve({ ok: false, reason: 'network' })
+            })
           })
+        }
+        return new Promise(resolve => {
+          globalThis.resolveBatch = () => resolve(reply)
         })
       })
     })
@@ -4297,64 +4311,68 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
         for (const b of members) tx.insert(b, owner, 0)
       })
       ed.renderAll()
-      if (!ed.bsel.selectIds(ids, ids[0]) || ed.bsel.blockSelectionIds().length !== 30) throw new Error('选区未建立')
       return { ids, owner, tag: tag.id, field: defs[0].id }
     })
-    await page.locator('.blk[data-blocksel="1"] > .tx').first().dispatchEvent('contextmenu', {
-      bubbles: true, cancelable: true, clientX: 240, clientY: 160,
-    })
-    const menu = page.locator('.layer .layer-item')
-    assert((await menu.allTextContents()).some(s => s.includes('AI')), JSON.stringify(await menu.allTextContents()))
-    await menu.filter({ hasText: 'AI' }).first().click()
-    await page.locator('.layer .layer-item').filter({ hasText: '一句话批改选区' }).click()
-    const card = page.locator('.ai-batch')
-    await card.getByText('已选 30 个源块', { exact: false }).waitFor()
+    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    await page.locator('#assistant-toggle').click()
+    const card = page.locator('.ai-batch:not([hidden])')
+    await card.waitFor()
+    await page.evaluate((ids) => {
+      const input = document.querySelector('.ai-batch textarea.batch-question')
+      if (!input) throw new Error('助手输入框未挂出')
+      input.dispatchEvent(new CustomEvent('qua-assistant-add', {
+        bubbles: true,
+        cancelable: true,
+        detail: { kind: 'blocks', ids, inline: false },
+      }))
+    }, sample.ids)
+    await card.locator('.batch-materials .batch-chip-name').first().waitFor()
+    const chips = await card.locator('.batch-materials .batch-chip-name').count()
+    assert(chips === 30, `30 个源块应全部成为材料：${chips}`)
     await page.setViewportSize({ width: 340, height: 540 })
-    const input = card.locator('textarea')
+    const input = card.locator('textarea.batch-question')
     await input.fill('挂 #验收镜头，补时长、状态和景别')
     await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
     await input.dispatchEvent('keydown', { key: 'Escape', keyCode: 229 })
     assert(await input.isVisible(), '组字回车不能发出请求')
+    await page.waitForTimeout(120)
+    assert(await app.evaluate(() => globalThis.batchCalls === 0), '组字期间不得发出请求')
     await input.press('Enter')
-    await card.getByRole('button', { name: '停止生成' }).click()
+    const stop = card.getByRole('button', { name: '停止生成' })
+    await stop.waitFor()
+    await stop.click()
+    await page.waitForFunction(() => document.querySelector('.ai-batch')?.dataset.state === 'input')
     assert(await input.inputValue() === '挂 #验收镜头，补时长、状态和景别', '停止应保留原问题')
-    await input.press('Enter')
-    const apply = card.locator('[data-batch-apply]')
-    await apply.waitFor()
     assert(await app.evaluate(() => globalThis.cancelledBatch === true), '停止必须匹配正在生成的请求')
+
+    // 第二次：生成中手填一格 ⇒ 回复后预检发现变化，停在冲突审阅且零写入
+    await card.locator('.batch-send:not(.batch-stop):not(.batch-queue-send)').click()
+    for (let i = 0; i < 80; i++) {
+      if (await app.evaluate(() => globalThis.batchCalls === 2 && typeof globalThis.resolveBatch === 'function')) break
+      await page.waitForTimeout(50)
+    }
+    assert(await app.evaluate(() => globalThis.batchCalls === 2 && typeof globalThis.resolveBatch === 'function'), '第二次请求应到达模型处理器')
+    await page.evaluate(({ ids, field }) => window.__qua.__editor.write(tx => tx.setProp(ids[0], field, 0)), sample)
+    await app.evaluate(() => globalThis.resolveBatch())
+    await page.locator('.ai-batch[data-state="conflict"]').waitFor()
     assert(await card.locator('img').count() === 0, '模型文本不应解析成 HTML')
+    const read = () => page.evaluate(async ids => (await window.qua.blocks(ids)).rows.props, sample.ids)
+    assert(!(await read()).some(p => p.name === '_tags'), '冲突后不应落下标签')
+    const apply = card.locator('[data-batch-apply]')
+    await apply.click()
+    await page.locator('.ai-batch[data-state="result"]').waitFor()
+    assert(await app.evaluate(() => globalThis.batchCalls === 2), '本地核对不能再次发送材料')
     const visibleActions = await card.locator('.icon-proposals-footer button').evaluateAll(actions =>
       actions.length === 3 && actions.every(b => {
         const r = b.getBoundingClientRect()
         return r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
       }))
-    assert(visibleActions, '窄窗口中所有确认和取消操作都应可达')
-    await card.locator('summary').click()
-    const last = card.locator('section').last()
-    await last.locator('input[type="checkbox"]').uncheck()
-    await card.locator('section').nth(1).locator('input[type="number"]').fill('42')
-    assert((await apply.innerText()).includes('29'), '排除一项应更新计数')
-    await page.evaluate(({ ids, field }) => window.__qua.__editor.write(tx => tx.setProp(ids[0], field, 0)), sample)
-    await apply.evaluate(b => { b.click(); b.click() })
-    await page.locator('.ai-batch[data-state="conflict"]').waitFor()
-    const read = () => page.evaluate(async ids => (await window.qua.blocks(ids)).rows.props, sample.ids)
-    assert(!(await read()).some(p => p.name === '_tags'), '冲突后不应落下标签')
-    await apply.click()
-    await page.locator('.ai-batch[data-state="review"]').waitFor()
-    assert(await app.evaluate(() => globalThis.batchCalls === 2), '本地核对不能再次发送材料')
-    await card.locator('summary').click()
-    const include = last.locator('input[type="checkbox"]')
-    assert(!await include.isChecked(), '冲突刷新丢失排除项')
-    await include.check()
-    assert((await apply.innerText()).includes('30'), '重新纳入未生效')
-    await apply.focus()
-    await page.keyboard.press('Enter')
-    await page.locator('.ai-batch[data-state="result"]').waitFor()
+    assert(visibleActions, '窄窗口中所有定位/撤销/关闭操作都应可达')
     const saved = await read()
     assert(saved.length === 120, '字段和标签没有完整落盘 ' + saved.length + ' ' + await card.innerText())
     assert(saved.filter(p => p.name === '_tags' && JSON.parse(p.value) === sample.tag).length === 30, '标签数不符')
     assert(saved.find(p => p.block === sample.ids[0] && p.name === sample.field)?.value === '0', '抢先手填的 0 应保留')
-    assert(saved.find(p => p.block === sample.ids[1] && p.name === sample.field)?.value === '42', '人工修订的时长应保留')
+    assert(saved.find(p => p.block === sample.ids[1] && p.name === sample.field)?.value === '2', '未手填的时长应按模型写入')
     const stable = () => page.evaluate(async ({ ids, owner }) => {
       const { rows } = await window.qua.blocks(ids)
       return rows.blocks.length === 30 && rows.blocks.every(b => b.parent === owner)
@@ -4363,7 +4381,9 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
     await card.getByRole('button', { name: '定位', exact: true }).click()
     await page.waitForFunction(id => window.__qua.snapshot().activeId === id, sample.ids[0])
     await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === true)
-    await page.evaluate(() => window.__qua.invoke('core.ai/batch', {}))
+    if (await page.evaluate(() => document.querySelector('.ai-batch')?.hidden !== false)) {
+      await page.locator('#assistant-toggle').click()
+    }
     await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === false)
     await card.getByRole('button', { name: '撤销', exact: true }).click()
     await card.getByText('已撤销本批修改').waitFor()
@@ -4371,7 +4391,7 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
     assert(after.length === 1 && after[0].value === '0', '一次撤销必须只保留手填值')
     assert(await stable(), '撤销不能改变源块位置')
     assert(!errors.length, errors.join(' | '))
-    return '受控模型，30 块 × 3 字段，保留手填 0，撤销后查库只剩原值'
+    return '受控模型，30 块 × 3 字段；冲突零写入，刷新后 30 块同批落盘、一次撤销只剩手填 0'
   } finally {
     await app.close().catch(() => {})
   }

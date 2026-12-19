@@ -9,7 +9,6 @@ import {
   MCP_GUIDE,
   MCP_INSTRUCTIONS,
   MCP_TOOLS,
-  mcpToolsFor,
   processMcpPayload,
   type McpDeps,
   type McpReplyLike,
