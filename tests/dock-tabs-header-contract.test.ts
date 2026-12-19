@@ -63,6 +63,35 @@ test('侧槽胶囊页签：前置图标＋单行标题，不做悬停关闭键�
   assert.match(docks, /function cardTabIcon\(entry: DockEntry\)[\s\S]*?tabIconOf\(block, \{ find: id => kb\.get\(id\) \}\)[\s\S]*?entryView\(entry, viewDeps\)\.icon/, '块用身份/页签图标，命令与快捷卡用入口图标')
 })
 
+test('侧槽页签配置图标：菜单入口复用统一图标选择器，配置/恢复自动都落设备偏好', () => {
+  const tabs = read('src/ui/dock/slot-tabs.ts')
+  const docks = read('src/app/wiring/docks.ts')
+  const model = read('src/core/views/slot-tabs.ts')
+  const dock = read('src/core/views/dock.ts')
+  const prefs = read('src/core/storage/prefs.ts')
+  assert.match(dock, /export interface DockTab \{[\s\S]*?icon\?: string[\s\S]*?cards: DockEntry\[\]/, 'DockTab 带可选显式图标')
+  assert.match(model, /customIcon: boolean[\s\S]*?export interface SlotTabSource \{[\s\S]*?icon\?: string/, '纯模型区分显式图标与内容派生')
+  assert.match(model, /icon: custom !== '' \? custom : dockTabIcon\(tab\.cards, resolveCardIcon\)/, '显式图标优先，空串回落派生')
+  assert.match(prefs, /const icon = typeof o\.icon === 'string' \? o\.icon\.trim\(\) : ''[\s\S]*?\.\.\.\(icon !== '' \? \{ icon \} : \{\}\)/, '归一保留非空图标、缺省不写死字段')
+  assert.match(tabs, /icon\.dataset\.icon !== tab\.icon[\s\S]*?renderIcon\(icon, tab\.icon, 'file-text', 'sm'\)/, '页签图标仍由同一份模型驱动重画')
+  assert.match(
+    docks,
+    /function setTabIcon\(side: 'left' \| 'right', id: string, icon: string\): void \{[\s\S]*?if \(next === ''\) delete tab\.icon[\s\S]*?else tab\.icon = next[\s\S]*?saveTabState\(\)/,
+    '写入口支持配置和清空并走同一保存/重画链',
+  )
+  assert.match(
+    docks,
+    /rows\.push\(\{ id: 'tab\/icon', label: t\('ui\.dock\.tabIcon'\), icon: 'lucide:image' \}\)[\s\S]*?if \(tab\.customIcon\) rows\.push\(\{ id: 'tab\/icon-auto', label: t\('ui\.dock\.tabIconAuto'\), icon: 'lucide:rotate-ccw' \}\)/,
+    '页签对象菜单按是否已配置露出恢复自动图标行',
+  )
+  assert.match(
+    docks,
+    /row\.id === 'tab\/icon'\) \{[\s\S]*?deps\.pickIcon\([\s\S]*?tab\.icon,[\s\S]*?setTabIcon\(side, tab\.id, icon\)[\s\S]*?anchor,?\s*\)/,
+    '换图标复用装配层统一图标选择器并锚在页签',
+  )
+  assert.match(docks, /row\.id === 'tab\/icon-auto'\) \{[\s\S]*?setTabIcon\(side, tab\.id, ''\)/, '恢复自动图标清掉显式配置')
+})
+
 test('+ 添加面板菜单与空态启动器共用同一组真实面板与禁用原因', () => {
   const docks = read('src/app/wiring/docks.ts')
   const panels = read('src/core/views/dock-panels.ts')

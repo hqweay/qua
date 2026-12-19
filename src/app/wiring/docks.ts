@@ -913,6 +913,14 @@ export function setupDocks(deps: DocksDeps) {
     tab.title = title.trim()
     saveTabState()
   }
+  function setTabIcon(side: 'left' | 'right', id: string, icon: string): void {
+    const tab = slotOf(side).tabs.find((t) => t.id === id)
+    if (!tab) return
+    const next = icon.trim()
+    if (next === '') delete tab.icon
+    else tab.icon = next
+    saveTabState()
+  }
   function promptSlotTabRename(
     side: 'left' | 'right',
     id: string,
@@ -933,8 +941,9 @@ export function setupDocks(deps: DocksDeps) {
   function openSlotTabMenu(side: 'left' | 'right', tab: SlotTabModel, anchor: HTMLElement): void {
     const rows: Row[] = []
     if (tab.renamable) rows.push({ id: 'tab/rename', label: t('ui.tabs.rename'), icon: 'lucide:pencil' })
+    rows.push({ id: 'tab/icon', label: t('ui.dock.tabIcon'), icon: 'lucide:image' })
+    if (tab.customIcon) rows.push({ id: 'tab/icon-auto', label: t('ui.dock.tabIconAuto'), icon: 'lucide:rotate-ccw' })
     if (tab.closable) rows.push({ id: 'tab/close', label: t('ui.dock.tabClose'), icon: 'lucide:x' })
-    if (rows.length === 0) return
     deps.layers.openMenu({
       rows,
       anchor: anchor.getBoundingClientRect(),
@@ -952,6 +961,15 @@ export function setupDocks(deps: DocksDeps) {
             tab.title,
             ordinal > 0 ? t('ui.dock.tabUntitledN', { n: String(ordinal) }) : t('ui.dock.tabUntitled'),
           )
+        } else if (row.id === 'tab/icon') {
+          deps.pickIcon(
+            anchor.getBoundingClientRect(),
+            tab.icon,
+            (icon) => setTabIcon(side, tab.id, icon),
+            anchor,
+          )
+        } else if (row.id === 'tab/icon-auto') {
+          setTabIcon(side, tab.id, '')
         } else if (row.id === 'tab/close') {
           closeTab(side, tab.id)
         }
@@ -2340,12 +2358,12 @@ export function setupDocks(deps: DocksDeps) {
     commitBar()
   }
 
-  /** 右键菜单「移到左侧/中间/右侧」：只列当前区之外的另外两区 */
+  /** 右键菜单「移到左侧/中间/右侧」：只列当前区之外的另外两区（方向图标与槽移动分开，避免同菜单两个左/右混淆） */
   function zoneSwitchRows(current: BarZone): Row[] {
     const rows: Row[] = []
-    if (current !== 'leftTools') rows.push({ id: 'bar-zone-leftTools', label: t('ui.pin.toLeft') })
-    if (current !== 'middleTools') rows.push({ id: 'bar-zone-middleTools', label: t('ui.pin.toMiddle') })
-    if (current !== 'rightTools') rows.push({ id: 'bar-zone-rightTools', label: t('ui.pin.toRight') })
+    if (current !== 'leftTools') rows.push({ id: 'bar-zone-leftTools', label: t('ui.pin.toLeft'), icon: 'lucide:arrow-left' })
+    if (current !== 'middleTools') rows.push({ id: 'bar-zone-middleTools', label: t('ui.pin.toMiddle'), icon: 'lucide:align-center' })
+    if (current !== 'rightTools') rows.push({ id: 'bar-zone-rightTools', label: t('ui.pin.toRight'), icon: 'lucide:arrow-right' })
     return rows
   }
 

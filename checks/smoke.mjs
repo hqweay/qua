@@ -1154,6 +1154,90 @@ await check('T557 调试浮窗默认隐藏：设置·界面显式开启才显示
   return '默认隐藏；设置·界面开启才出现调试入口＋状态角标，重开保持；关闭后一起收起'
 })
 
+await check('T558 左右槽页签可配置图标：右键换图标、按槽分别生效并落盘，恢复自动回到内容派生', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  await page.waitForTimeout(250)
+  const tabIcon = (side) => page.locator(`#dock-${side} .dock-tab .dock-tab-icon`).first().getAttribute('data-icon')
+  const menuLabels = async (side) => {
+    await page.locator(`#dock-${side} .dock-tab`).first().click({ button: 'right' })
+    await page.waitForSelector('.layer .layer-item', { timeout: 2000 })
+    return page.evaluate(() => [...document.querySelectorAll('.layer .layer-item .layer-label')].map((e) => e.textContent ?? ''))
+  }
+  const pickTabIcon = async (name) => {
+    await page.locator('.layer-item', { hasText: '换图标…' }).first().click()
+    await page.waitForSelector('.icon-picker .icon-picker-cell', { timeout: 3000 })
+    await page.click('.icon-picker-tabs .icon-picker-tab:nth-child(2)')
+    await page.fill('.icon-picker .icon-picker-search', name)
+    await page.waitForTimeout(120)
+    await page.click(`.icon-picker .icon-picker-cell[data-icon="lucide:${name}"]`)
+  }
+
+  const leftInitial = await tabIcon('left')
+  const rightInitial = await tabIcon('right')
+  assert(leftInitial && leftInitial !== 'lucide:star' && rightInitial && rightInitial !== 'lucide:star', `前置：左右页签应有内容派生图标：${JSON.stringify({ leftInitial, rightInitial })}`)
+
+  const leftMenu = await menuLabels('left')
+  assert(leftMenu.includes('换图标…') && !leftMenu.includes('恢复自动图标'), `未配置图标的页签菜单只给换图标：${JSON.stringify(leftMenu)}`)
+  await pickTabIcon('star')
+  await page.waitForFunction(
+    () => document.querySelector('#dock-left .dock-tab .dock-tab-icon')?.dataset.icon === 'lucide:star',
+    null,
+    { timeout: 2000 },
+  )
+  assert((await tabIcon('left')) === 'lucide:star', '左槽页签换图标后立刻生效')
+  await page.waitForFunction(
+    () => {
+      try {
+        const raw = JSON.parse(localStorage.getItem('qua.device') ?? '{}')
+        const tabs = raw?.data?.prefs?.dock?.left?.tabs ?? []
+        return Array.isArray(tabs) && tabs.some((t) => t && t.icon === 'lucide:star')
+      } catch {
+        return false
+      }
+    },
+    null,
+    { timeout: 3000 },
+  )
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 15_000 })
+  await page.waitForTimeout(200)
+  assert((await tabIcon('left')) === 'lucide:star', '左槽页签图标应随库布局落盘并重开保留')
+
+  const leftAutoMenu = await menuLabels('left')
+  assert(leftAutoMenu.includes('恢复自动图标'), `已配置图标的页签菜单应给恢复自动：${JSON.stringify(leftAutoMenu)}`)
+  await page.locator('.layer-item', { hasText: '恢复自动图标' }).first().click()
+  await page.waitForFunction(
+    (expected) => document.querySelector('#dock-left .dock-tab .dock-tab-icon')?.dataset.icon === expected,
+    leftInitial,
+    { timeout: 2000 },
+  )
+  assert((await tabIcon('left')) === leftInitial, '左槽恢复自动后回到内容派生图标')
+
+  const rightMenu = await menuLabels('right')
+  assert(rightMenu.includes('换图标…'), `右槽页签同样提供换图标入口：${JSON.stringify(rightMenu)}`)
+  await pickTabIcon('heart')
+  await page.waitForFunction(
+    () => document.querySelector('#dock-right .dock-tab .dock-tab-icon')?.dataset.icon === 'lucide:heart',
+    null,
+    { timeout: 2000 },
+  )
+  assert((await tabIcon('right')) === 'lucide:heart', '右槽页签独立配置图标生效')
+  const rightAutoMenu = await menuLabels('right')
+  assert(rightAutoMenu.includes('恢复自动图标'), '右槽已配置后同样可恢复自动')
+  await page.locator('.layer-item', { hasText: '恢复自动图标' }).first().click()
+  await page.waitForFunction(
+    (expected) => document.querySelector('#dock-right .dock-tab .dock-tab-icon')?.dataset.icon === expected,
+    rightInitial,
+    { timeout: 2000 },
+  )
+  assert((await tabIcon('right')) === rightInitial, '右槽恢复自动后回到内容派生图标')
+  await ctx.close()
+  return '左右槽页签右键换图标；各自生效并落盘，重开保留；恢复自动回到内容派生'
+})
+
 await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与漏斗下移中心列、顶栏入口条真的接了命令', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
@@ -2320,9 +2404,21 @@ await check('T3h 顶栏按钮与分组右键「移到左/中/右」：三区互�
   await page.locator(`#topbar-pins .pin-btn[data-pin-id="${middleId}"]`).click({ button: 'right' })
   await page.waitForTimeout(150)
   const midRows = await page.locator('.layer-item').allTextContents()
+  const midRowIcons = await page.evaluate(() =>
+    Object.fromEntries(
+      [...document.querySelectorAll('.layer-item')].map((el) => [
+        el.querySelector('.layer-label')?.textContent ?? '',
+        el.querySelector('.layer-ico')?.dataset.icon ?? '',
+      ]),
+    ),
+  )
   assert(
     midRows.some((s) => s.includes('移到左侧')) && midRows.some((s) => s.includes('移到右侧')),
     `中间区菜单应给移到左侧/右侧：${JSON.stringify(midRows)}`,
+  )
+  assert(
+    midRowIcons['移到左侧'] === 'lucide:arrow-left' && midRowIcons['移到右侧'] === 'lucide:arrow-right',
+    `移到左侧/右侧必须带方向图标：${JSON.stringify(midRowIcons)}`,
   )
   assert(!midRows.some((s) => s.includes('移到中间')), `中间区菜单不该再给移到中间：${JSON.stringify(midRows)}`)
   await page.locator('.layer-item').filter({ hasText: '移到左侧' }).first().click()

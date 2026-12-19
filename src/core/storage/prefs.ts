@@ -594,9 +594,11 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
       const tabCards = canonicalDockEntries(o.cards)
       const rawSolo = o.solo
+      const icon = typeof o.icon === 'string' ? o.icon.trim() : ''
       return {
         id: typeof o.id === 'string' && o.id !== '' ? o.id : `tab-${index + 1}`,
         title: typeof o.title === 'string' ? o.title : '',
+        ...(icon !== '' ? { icon } : {}),
         cards: tabCards,
         solo: typeof rawSolo === 'string' && tabCards.some((e) => dockKey(e) === rawSolo) ? rawSolo : null,
       }

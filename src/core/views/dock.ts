@@ -149,6 +149,8 @@ export interface DockTab {
   id: string
   /** 用户改过的名字；空串＝界面上显示默认名 */
   title: string
+  /** 用户显式配置的页签图标；缺省/空串＝按页签内容派生 */
+  icon?: string
   cards: DockEntry[]
   /** 这一叠里「只看这一张」的扁平 key */
   solo: string | null

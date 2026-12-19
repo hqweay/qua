@@ -232,6 +232,8 @@ export const EN1 = {
   'ui.dock.tabUntitled': 'Untitled tab',
   'ui.dock.tabUntitledN': 'Tab {n}',
   'ui.dock.tabRename': 'Double-click to rename · Right-click for menu',
+  'ui.dock.tabIcon': 'Change icon…',
+  'ui.dock.tabIconAuto': 'Use automatic icon',
   'ui.dock.tabDropCard': 'Drop into this tab',
   'ui.tabs.feed': 'Journal feed',
   'ui.tabs.new': 'New tab',

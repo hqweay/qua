@@ -259,6 +259,8 @@ export const MSG = {
   'ui.dock.tabUntitled': '未命名页签',
   'ui.dock.tabUntitledN': '页签 {n}',
   'ui.dock.tabRename': '双击改名 · 右键菜单',
+  'ui.dock.tabIcon': '换图标…',
+  'ui.dock.tabIconAuto': '恢复自动图标',
   'ui.dock.tabDropCard': '放到这个页签',
   'ui.tabs.feed': '日记流',
   'ui.tabs.new': '新建页签',

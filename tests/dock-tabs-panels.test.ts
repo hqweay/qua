@@ -118,6 +118,38 @@ test('页签条模型：只剩一张页签时不可关（保持原有边界）',
   assert.equal(two.every((t) => t.closable), true)
 })
 
+test('页签图标可显式配置：自定义优先、清空回落内容派生；归一保留非空图标并丢坏值', () => {
+  const custom = [{ id: 'home', title: '', icon: 'lucide:star', cards: [{ kind: 'block' as const, block: 'page' }], solo: null }]
+  const resolve = (entry: DockEntry): string | undefined => (entry.kind === 'block' ? 'lucide:file' : undefined)
+  const models = slotTabsModel(custom, 'home', resolve)
+  assert.equal(models[0]!.icon, 'lucide:star', '显式图标覆盖内容派生图标')
+  assert.equal(models[0]!.customIcon, true, '标记为显式配置')
+  const auto = slotTabsModel([{ ...custom[0]!, icon: '   ' }], 'home', resolve)
+  assert.equal(auto[0]!.icon, 'lucide:file', '空图标回落到内容派生')
+  assert.equal(auto[0]!.customIcon, false)
+  const withIcon = normalizePrefs({
+    dock: {
+      ...DEFAULT_PREFS.dock,
+      left: {
+        ...DEFAULT_PREFS.dock.left,
+        tabs: [{ id: 'home', title: '', icon: 'lucide:star', cards: [], solo: null }],
+      },
+    },
+  } as unknown as Parameters<typeof normalizePrefs>[0])
+  assert.equal(withIcon.dock.left.tabs[0]!.icon, 'lucide:star', '设备/库偏好归一保留页签图标')
+  const bad = normalizePrefs({
+    dock: {
+      ...DEFAULT_PREFS.dock,
+      left: {
+        ...DEFAULT_PREFS.dock.left,
+        tabs: [{ id: 'home', title: '', icon: 42, cards: [], solo: null }],
+      },
+    },
+  } as unknown as Parameters<typeof normalizePrefs>[0])
+  assert.equal('icon' in bad.dock.left.tabs[0]!, false, '非字符串图标直接丢掉，不产生死字段')
+  assert.equal(normalizePrefs(undefined).dock.left.tabs[0]!.icon, undefined, '缺省不写 icon，继续按内容派生')
+})
+
 test('面板候选表：顺序固定为助手/搜索/目录/知识库/日历/回收站/固定块/空白页签，图标来自各自目录', () => {
   const items = dockPanelItems({ assistantAvailable: true, hasBlocks: true })
   assert.deepEqual(
@@ -175,6 +207,8 @@ test('页签/启动器文案键中英齐全', () => {
     'ui.dock.panel.active',
     'ui.dock.tabClose',
     'ui.dock.tabRename',
+    'ui.dock.tabIcon',
+    'ui.dock.tabIconAuto',
     'ui.tabs.rename',
   ]) {
     assert.ok(zh.includes(`'${key}'`), `中文字典包含 ${key}`)

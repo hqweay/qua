@@ -602,8 +602,8 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
           collapsed: [...Object.keys(prefs().dock.collapsedCards)],
           pinned: [...Object.keys(prefs().dock.pinnedCards)],
           tabs: {
-            left: prefs().dock.left.tabs.map((t) => ({ id: t.id, title: t.title, active: t.id === prefs().dock.left.activeTab, cards: t.cards.map(dockEntryKey), solo: t.solo })),
-            right: prefs().dock.right.tabs.map((t) => ({ id: t.id, title: t.title, active: t.id === prefs().dock.right.activeTab, cards: t.cards.map(dockEntryKey), solo: t.solo })),
+            left: prefs().dock.left.tabs.map((t) => ({ id: t.id, title: t.title, icon: t.icon ?? '', active: t.id === prefs().dock.left.activeTab, cards: t.cards.map(dockEntryKey), solo: t.solo })),
+            right: prefs().dock.right.tabs.map((t) => ({ id: t.id, title: t.title, icon: t.icon ?? '', active: t.id === prefs().dock.right.activeTab, cards: t.cards.map(dockEntryKey), solo: t.solo })),
           },
         },
         // 导航历史（不是 undo 栈）：给断言看「能退到哪 / 能进到哪」
