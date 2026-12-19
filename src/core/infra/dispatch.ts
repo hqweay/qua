@@ -158,8 +158,10 @@ export function installKeydown(env: DispatchEnv, opts: { editorEl: HTMLElement }
 
   // ② 其余按键：bubble
   document.addEventListener('keydown', (e) => {
-    // 覆盖层（如备注浮窗的 Esc 收层）已消费的键不再落到下层编辑器的绑定表
-    if (e.defaultPrevented || env.layerOpen()) return // 菜单的 capture 监听器已经处理（↑↓/Enter/Esc）
+    if (env.layerOpen()) return // 菜单的 capture 监听器已经处理（↑↓/Enter/Esc）
+    // 覆盖层（如备注浮窗的 Esc 收层）已消费的键不再落到下层编辑器的绑定表；
+    // 撤销键例外——上面 capture 先 preventDefault 只是拦原生撤销，派发仍在这一次。
+    if (e.defaultPrevented && !isUndoKey(e, env.isMac())) return
     if (dispatchKey(e, env)) e.preventDefault()
   })
 }

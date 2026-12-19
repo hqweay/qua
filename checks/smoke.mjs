@@ -2505,8 +2505,10 @@ await check('T5f-avif 图片导入：AVIF 开关默认关，开启后才按 AVIF
       await new Promise((r) => setTimeout(r, 50))
     }
     for (let i = 0; i < 100; i++) {
+      // 等内容里的每一枚资产都在 DOM 出了图：只等「已有一张图」会拿上一轮的旧图提前退出
+      const want = window.__qua.__editor.store.find(blockId).content.filter((x) => x.t === 'asset').length
       const imgs = [...document.querySelectorAll('#editor .atom-image img')]
-      if (imgs.length > 0 && imgs.every((im) => im.naturalWidth > 0)) break
+      if (imgs.length >= want && imgs.every((im) => im.naturalWidth > 0)) break
       await new Promise((r) => setTimeout(r, 50))
     }
     const content = window.__qua.__editor.store.find(blockId).content
