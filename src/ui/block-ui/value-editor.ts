@@ -434,6 +434,48 @@ function mountImageGallery(
     })
   }
 
+  /**
+   * 拖拽落点归 **strip 容器**，不挂在每枚缩略图上。
+   * 拖动中源节点会移到指针下——继续让源节点接 dragover 且不 preventDefault，
+   * 浏览器会判定不可放置，松手只来 dragend、没有 drop（拖到首位必现）。
+   * 容器一直稳定在场（只换子节点），所以 dragover/drop 都放这里，始终允许放置。
+   */
+  strip.addEventListener('dragover', (e) => {
+    const state = dragState
+    if (!state) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    const others = [...strip.querySelectorAll<HTMLElement>(':scope > .prop-asset-thumb[data-asset-ref]')].filter(
+      (t) => t !== state.el,
+    )
+    let beforeEl: HTMLElement | null = null
+    for (const other of others) {
+      const r = other.getBoundingClientRect()
+      const withinRow = e.clientY >= r.top && e.clientY <= r.bottom
+      if (withinRow ? e.clientX < r.left + r.width / 2 : e.clientY < r.top) {
+        beforeEl = other
+        break
+      }
+    }
+    strip.insertBefore(state.el, beforeEl ?? strip.querySelector<HTMLElement>(':scope > .prop-asset-add'))
+    const first = (strip.firstElementChild as HTMLElement | null)?.dataset.assetRef ?? ''
+    if (ownerId && first) previewCover(ownerId, row.propId, first)
+  })
+  strip.addEventListener('drop', (e) => {
+    const state = dragState
+    if (!state) return
+    e.preventDefault()
+    e.stopPropagation()
+    state.landed = true
+    delete state.el.dataset.assetDragging
+    const thumbs = [...strip.querySelectorAll<HTMLElement>(':scope > .prop-asset-thumb[data-asset-ref]')]
+    const to = thumbs.indexOf(state.el)
+    dragState = null
+    if (to >= 0 && to !== state.from) apply(assetGalleryMove(refs, state.from, to, 'many').value)
+    if (ownerId) previewCover(ownerId, row.propId)
+  })
+
   function paintGallery(): void {
     dragState = null
     const reorderable = isMany && refs.length > 1
@@ -486,33 +528,6 @@ function mountImageGallery(
           if (!state || state.el !== thumb) return
           dragState = null
           if (!state.landed) paintGallery()
-          if (ownerId) previewCover(ownerId, row.propId)
-        })
-        thumb.addEventListener('dragover', (e) => {
-          const state = dragState
-          if (!state || state.el === thumb) return
-          e.preventDefault()
-          e.stopPropagation()
-          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-          const rect = thumb.getBoundingClientRect()
-          const withinRow = e.clientY >= rect.top && e.clientY <= rect.bottom
-          const before = withinRow ? e.clientX < rect.left + rect.width / 2 : e.clientY < rect.top
-          strip.insertBefore(state.el, before ? thumb : thumb.nextSibling)
-          // 拖拽途中就上报预览首图：封面层自己重画，模型不提前写（松手才写回）
-          const first = (strip.firstElementChild as HTMLElement | null)?.dataset.assetRef ?? ''
-          if (ownerId && first) previewCover(ownerId, row.propId, first)
-        })
-        thumb.addEventListener('drop', (e) => {
-          const state = dragState
-          if (!state) return
-          e.preventDefault()
-          e.stopPropagation()
-          state.landed = true
-          delete state.el.dataset.assetDragging
-          const thumbs = [...strip.querySelectorAll<HTMLElement>(':scope > .prop-asset-thumb[data-asset-ref]')]
-          const to = thumbs.indexOf(state.el)
-          dragState = null
-          if (to >= 0 && to !== state.from) apply(assetGalleryMove(refs, state.from, to, 'many').value)
           if (ownerId) previewCover(ownerId, row.propId)
         })
       }
