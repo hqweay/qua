@@ -57021,6 +57021,310 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
   return '画廊封面按图片属性取值；属性行图片值画真缩略图、不露裸地址；多值与块下行同一套 chips＋计数'
 })
 
+/**
+ * **T548：Alt+Enter 插入父级兄弟、块选区删除后的焦点与选区恢复。**
+ *
+ * 真实浏览器键盘链路：Alt+Enter / Ctrl+Shift+D 后焦点必须仍在编辑器容器，
+ * 模型选区与 DOM Range 落在目标可写 `.tx`，继续打字能进该块；删除落点要跳过
+ * 隐藏 `.tx` 的露面（镜像）行，撤销后状态干净。
+ */
+await check('T548 Alt+Enter 与块选区删除后焦点/选区落到可写 .tx，能继续输入，撤销干净', async () => {
+  const MODKEY = process.platform === 'darwin' ? 'Meta' : 'Control'
+
+  // ① Alt+Enter：从孙块在父级兄弟位建块，焦点/选区/输入都进新块
+  {
+    const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1200 } })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const ids = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const rootId = ed.doc.roots[0].id
+      const a = ed.insert.insertBlockAfter(rootId, '焦点父A')
+      const b = ed.insert.insertBlockAfter(a, '焦点子B')
+      ed.struct.indent(b)
+      const c = ed.insert.insertBlockAfter(b, '焦点孙C')
+      ed.struct.indent(c)
+      return { a, b, c }
+    })
+    await page.evaluate((id) => window.__qua.focusBlock(id, 1), ids.c)
+    await page.waitForTimeout(80)
+    await page.keyboard.press('Alt+Enter')
+    await page.waitForTimeout(140)
+    const got = await page.evaluate(({ a, b }) => {
+      const ed = window.__qua.__editor
+      const A = ed.store.find(a)
+      const freshId = A?.children.find((x) => x.id !== b)?.id ?? ''
+      const tx = freshId ? document.querySelector(`#editor .blk[data-block-id="${freshId}"] > .tx`) : null
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const freshDepth = Number(document.querySelector(`#editor .blk[data-block-id="${freshId}"]`)?.dataset.depth ?? -1)
+      const bDepth = Number(document.querySelector(`#editor .blk[data-block-id="${b}"]`)?.dataset.depth ?? -1)
+      return {
+        freshId,
+        active: document.activeElement === ed.container,
+        modelSel: ed.sel,
+        range: dom?.rangeCount ?? -1,
+        anchorInFreshTx: Boolean(tx && el && tx.contains(el)),
+        freshDepth,
+        bDepth,
+      }
+    }, ids)
+    assert(got.freshId !== '', `Alt+Enter 应在父级兄弟位新建块：${JSON.stringify(got)}`)
+    assert(got.active, `Alt+Enter 后焦点应在编辑器容器：${JSON.stringify(got)}`)
+    assert(
+      got.modelSel?.aBlock === got.freshId && got.modelSel?.aOff === 0 && got.range === 1 && got.anchorInFreshTx,
+      `Alt+Enter 后模型选区与 DOM 选区都应落到新块可写 .tx：${JSON.stringify(got)}`,
+    )
+    assert(got.freshDepth === got.bDepth, `新块应与父块同级：${JSON.stringify(got)}`)
+    await page.keyboard.type('ALT-OK')
+    await page.waitForTimeout(100)
+    const text = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.map((r) => r.v ?? '').join('') ?? '', got.freshId)
+    assert(text === 'ALT-OK', `Alt+Enter 后打字应进入新块：${JSON.stringify(text)}`)
+    await ctx.close()
+  }
+
+  // ② Alt+Enter 在虚拟化窗口里目标行原本不在窗口内：先挂载再落焦点与选区
+  {
+    const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1200 } })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const ids = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      ed.setVirtualize(true, 1)
+      const rootId = ed.doc.roots[0].id
+      const p = ed.insert.insertBlockAfter(rootId, '虚拟父P')
+      const b = ed.insert.insertBlockAfter(p, '虚拟子B')
+      ed.struct.indent(b)
+      let cur = ed.insert.insertBlockAfter(b, '虚拟K0')
+      ed.struct.indent(cur)
+      const first = cur
+      for (let i = 1; i < 36; i++) cur = ed.insert.insertBlockAfter(cur, `虚拟K${i}`)
+      return { p, b, first, last: cur }
+    })
+    await page.evaluate((id) => {
+      const ed = window.__qua.__editor
+      ed.applyWindow(id)
+      window.__qua.focusBlock(id, 0)
+    }, ids.first)
+    await page.waitForTimeout(100)
+    await page.keyboard.press('Alt+Enter')
+    await page.waitForTimeout(160)
+    const got = await page.evaluate(({ p, b }) => {
+      const ed = window.__qua.__editor
+      const P = ed.store.find(p)
+      const freshId = P?.children.find((x) => x.id !== b)?.id ?? ''
+      const tx = freshId ? document.querySelector(`#editor .blk[data-block-id="${freshId}"] > .tx`) : null
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      return {
+        freshId,
+        active: document.activeElement === ed.container,
+        modelSel: ed.sel,
+        range: dom?.rangeCount ?? -1,
+        freshMounted: Boolean(tx),
+        anchorInFreshTx: Boolean(tx && el && tx.contains(el)),
+      }
+    }, ids)
+    assert(got.freshId !== '' && got.freshMounted, `虚拟化下新块应先挂载出可写 .tx：${JSON.stringify(got)}`)
+    assert(
+      got.active && got.modelSel?.aBlock === got.freshId && got.range === 1 && got.anchorInFreshTx,
+      `虚拟化下 Alt+Enter 后焦点与选区要落进新块：${JSON.stringify(got)}`,
+    )
+    await page.keyboard.type('V-OK')
+    await page.waitForTimeout(100)
+    const text = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.map((r) => r.v ?? '').join('') ?? '', got.freshId)
+    assert(text === 'V-OK', `虚拟化下 Alt+Enter 后打字应进入新块：${JSON.stringify(text)}`)
+    await page.evaluate(() => window.__qua.__editor.setVirtualize(false))
+    await ctx.close()
+  }
+
+  // ③ 块选区删除末尾两块：删除后相邻行是隐藏 .tx 的镜像行 ⇒ 落点必须跳过它
+  {
+    const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1200 } })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const made = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const root = ed.doc.roots[0]
+      const last = root.children[root.children.length - 1]
+      const x1 = ed.insert.insertBlockAfter(last.id, '删除尾甲')
+      const x2 = ed.insert.insertBlockAfter(x1, '删除尾乙')
+      return { x1, x2 }
+    })
+    await page.waitForTimeout(80)
+    await page.evaluate(({ x1, x2 }) => {
+      const ed = window.__qua.__editor
+      ed.focusSelf()
+      ed.bsel.selectIds([x1, x2], x1)
+    }, made)
+    await page.waitForTimeout(80)
+    await page.keyboard.press(`${MODKEY}+Shift+D`)
+    await page.waitForTimeout(160)
+    const got = await page.evaluate(({ x1, x2 }) => {
+      const ed = window.__qua.__editor
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const tx = el?.closest?.('.tx') ?? null
+      const selBlock = ed.sel?.aBlock ?? ''
+      const blk = tx?.closest?.('.blk')
+      return {
+        active: document.activeElement === ed.container,
+        selCount: ed.sel ? 1 : 0,
+        bsCount: ed.bsel.blockSelectionCount(),
+        deleted: !ed.store.find(x1) && !ed.store.find(x2),
+        modelBlock: selBlock,
+        modelOff: ed.sel?.aOff ?? -1,
+        range: dom?.rangeCount ?? -1,
+        txDisplay: tx ? getComputedStyle(tx).display : '',
+        readonly: Boolean(tx?.closest('[data-readonly]')),
+        anchorInModel: Boolean(tx && blk?.dataset.blockId === selBlock),
+      }
+    }, made)
+    assert(got.deleted && got.bsCount === 0, `多选块删除应删掉两块并清块选区：${JSON.stringify(got)}`)
+    assert(got.active, `删除后焦点应在编辑器容器：${JSON.stringify(got)}`)
+    assert(
+      got.selCount === 1 && got.range === 1 && got.anchorInModel && got.txDisplay !== 'none' && !got.readonly && got.modelOff === 0,
+      `删除后模型选区与 DOM Range 应落到相邻可见可写 .tx（不是隐藏镜像行）：${JSON.stringify(got)}`,
+    )
+    await page.keyboard.type('AFTER-DEL')
+    await page.waitForTimeout(100)
+    const res = await page.evaluate((id) => {
+      const b = window.__qua.__editor.store.find(id)
+      return { text: b?.content?.map((r) => r.v ?? '').join('') ?? '', kids: b?.children?.length ?? -1 }
+    }, got.modelBlock)
+    assert(res.text.startsWith('AFTER-DEL'), `删除后继续打字应写进落点块：${JSON.stringify(res)}`)
+    await ctx.close()
+  }
+
+  // ④ 块选区删除相邻中段、撤销恢复、单块删除/Backspace 原行为
+  {
+    const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1200 } })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const made = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const rootId = ed.doc.roots[0].id
+      const m1 = ed.insert.insertBlockAfter(rootId, '中段甲')
+      const m2 = ed.insert.insertBlockAfter(m1, '中段乙')
+      const m3 = ed.insert.insertBlockAfter(m2, '中段丙')
+      return { m1, m2, m3 }
+    })
+    await page.waitForTimeout(80)
+    await page.evaluate(({ m1, m2 }) => {
+      const ed = window.__qua.__editor
+      ed.focusSelf()
+      ed.bsel.selectIds([m1, m2], m1)
+    }, made)
+    await page.waitForTimeout(60)
+    await page.keyboard.press(`${MODKEY}+Shift+D`)
+    await page.waitForTimeout(150)
+    const mid = await page.evaluate(({ m1, m2, m3 }) => {
+      const ed = window.__qua.__editor
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const tx = el?.closest?.('.tx') ?? null
+      return {
+        active: document.activeElement === ed.container,
+        sel: ed.sel,
+        bs: ed.bsel.blockSelectionCount(),
+        deleted: !ed.store.find(m1) && !ed.store.find(m2),
+        inM3: Boolean(tx && tx.closest('.blk')?.dataset.blockId === m3),
+        expectedM3: m3,
+      }
+    }, made)
+    assert(mid.deleted && mid.bs === 0 && mid.active, `中段多选删除应清选区并留焦点：${JSON.stringify(mid)}`)
+    assert(mid.sel?.aBlock === mid.expectedM3 && mid.inM3, `中段多选删除应落到下一可见可写块：${JSON.stringify(mid)}`)
+
+    // 撤销：两块回来、块选区仍为空、焦点在编辑器、光标回到可写行并能继续打字
+    await page.keyboard.press(`${MODKEY}+Z`)
+    await page.waitForTimeout(180)
+    const undone = await page.evaluate(({ m1, m2 }) => {
+      const ed = window.__qua.__editor
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const tx = el?.closest?.('.tx') ?? null
+      return {
+        back: Boolean(ed.store.find(m1)) && Boolean(ed.store.find(m2)),
+        bs: ed.bsel.blockSelectionCount(),
+        active: document.activeElement === ed.container,
+        sel: ed.sel,
+        range: dom?.rangeCount ?? -1,
+        writableTx: Boolean(tx && getComputedStyle(tx).display !== 'none' && !tx.closest('[data-readonly]')),
+      }
+    }, made)
+    assert(undone.back && undone.bs === 0, `撤销应恢复删除的两块且无块选区：${JSON.stringify(undone)}`)
+    assert(undone.active, `撤销后焦点应在编辑器：${JSON.stringify(undone)}`)
+    assert(
+      undone.sel?.aBlock && undone.range === 1 && undone.writableTx,
+      `撤销后光标应回到恢复块的可写 .tx：${JSON.stringify(undone)}`,
+    )
+    await page.keyboard.type('UNDO-')
+    await page.waitForTimeout(100)
+    const undoText = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.map((r) => r.v ?? '').join('') ?? '', undone.sel.aBlock)
+    assert(undoText.startsWith('UNDO-'), `撤销后继续打字应写进恢复后的落点块：${JSON.stringify(undoText)}`)
+
+    // 单块删除（Ctrl+Shift+D）保持原行为：删当前块，焦点/光标落到相邻可写块
+    const single = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const rootId = ed.doc.roots[0].id
+      const s1 = ed.insert.insertBlockAfter(rootId, '单删甲')
+      const s2 = ed.insert.insertBlockAfter(s1, '单删乙')
+      window.__qua.focusBlock(s1, 0)
+      return { s1, s2 }
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.press(`${MODKEY}+Shift+D`)
+    await page.waitForTimeout(140)
+    const afterSingle = await page.evaluate(({ s1, s2 }) => {
+      const ed = window.__qua.__editor
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const tx = el?.closest?.('.tx') ?? null
+      return {
+        deleted: !ed.store.find(s1),
+        active: document.activeElement === ed.container,
+        onNext: Boolean(tx && tx.closest('.blk')?.dataset.blockId === s2),
+        sel: ed.sel,
+      }
+    }, single)
+    assert(afterSingle.deleted && afterSingle.active, `单块删除应删块并保留焦点：${JSON.stringify(afterSingle)}`)
+    assert(afterSingle.sel?.aBlock === single.s2 && afterSingle.onNext, `单块删除后应落到相邻可写块：${JSON.stringify(afterSingle)}`)
+
+    // Backspace 合并：块首退格仍并进上一块，光标在合并点
+    const merge = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const rootId = ed.doc.roots[0].id
+      const b1 = ed.insert.insertBlockAfter(rootId, '并前')
+      const b2 = ed.insert.insertBlockAfter(b1, '并后')
+      window.__qua.focusBlock(b2, 0)
+      return { b1, b2 }
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(140)
+    const merged = await page.evaluate(({ b1, b2 }) => {
+      const ed = window.__qua.__editor
+      return {
+        gone: !ed.store.find(b2) || Boolean(ed.store.find(b2)?.props?._deletedAt),
+        text: ed.store.find(b1)?.content?.map((r) => r.v ?? '').join('') ?? '',
+        sel: ed.sel,
+        active: document.activeElement === ed.container,
+      }
+    }, merge)
+    assert(merged.gone && merged.text === '并前并后', `Backspace 块首应继续并进上一块：${JSON.stringify(merged)}`)
+    assert(merged.active && merged.sel?.aBlock === merge.b1 && merged.sel?.aOff === 2, `Backspace 合并后光标应在合并点：${JSON.stringify(merged)}`)
+    await ctx.close()
+  }
+
+  return 'Alt+Enter（含虚拟化目标挂载）与多选块删除（含隐藏镜像行跳过）焦点/选区/继续输入/撤销/单块与 Backspace 全部通过'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

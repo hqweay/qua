@@ -1350,7 +1350,7 @@ export class BlockEditor {
    *    在 1↔2 之间往返，`undo.record` 永远不再被调用。自愈会把它当作一条独立
    *    `other` 条目落下（写过的内容仍可撤销），并留一条开发期警告；正常路径不该看到它。
    */
-  beginUndoEntry(): void {
+  beginUndoEntry(entrySel?: Sel | null): void {
     if (this.entryDepth > 0 && this.entryGroupDepth === 0) {
       console.warn('[editor] previous undo entry was not finished; closing it before the next action')
       while (this.entryDepth > 0) this.finishUndoEntry('other')
@@ -1359,7 +1359,8 @@ export class BlockEditor {
     // 内层并入外层：只有最外层能重置捕获袋（否则复合命令会把外层的 before 冲掉）
     if (this.entryDepth > 1) return
     this.entryCap = null
-    this.entrySel = this.sel
+    // 块选区态动作前 `this.sel` 为空（没有文本光标）：调用方可显式给撤销后该还原的落点。
+    this.entrySel = entrySel !== undefined ? entrySel : this.sel
   }
 
   /**
@@ -2704,8 +2705,23 @@ export class BlockEditor {
    * （`takeFocusForCaret`：不抢里层编辑岛、不抢用户正打字别处）。
    */
   placeCaretAndFocus(id: string, offset: number): void {
+    this.ensureCaretRowVisible(id)
     this.takeFocusForCaret(id)
     this.focusAt(id, offset)
+  }
+
+  /**
+   * **落光标前把目标行叫出来**：虚拟化窗口外的行先换窗挂载，视口外的再滚进最近边。
+   * 结构动作可能把新块插到当前子树之外（⌥↵ 落父级兄弟位），行不在窗口里时
+   * `placeCaret` 找不到 `.tx` 会静默落空 —— 焦点与选区停在旧块，用户读作失焦。
+   */
+  private ensureCaretRowVisible(id: string): void {
+    if (!this.blockEl(id) && this.virtualize) this.applyWindow(id)
+    const el = this.blockEl(id)
+    if (!el) return
+    const area = this.blankArea.getBoundingClientRect()
+    const box = el.getBoundingClientRect()
+    if (box.top < area.top || box.bottom > area.bottom) el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 
   /**
@@ -3040,6 +3056,7 @@ export class BlockEditor {
     // 常态布局走 keyed 行对账：只换受影响的可见行，别的行一帧不离档（悬停淡入不重播）。
     if (!this.render.reconcileRows()) this.renderAll()
     if (caret) {
+      this.ensureCaretRowVisible(caret.id)
       this.takeFocusForCaret(caret.id)
       this.placeCaret(caret.id, caret.off)
     }
@@ -3184,7 +3201,13 @@ export class BlockEditor {
    */
   private takeFocusForCaret(targetId: string): void {
     const active = document.activeElement as HTMLElement | null
-    if (active && active !== document.body && !this.container.contains(active)) return
+    if (active && active !== document.body && !this.container.contains(active)) {
+      /**
+       * 不抢**另一处正在编辑的面**（另一台编辑器/输入框）与仍开着的浮层；
+       * 按钮、顶栏等不可编辑 chrome 不算「用户正在打字」，命令产出了光标就该归正文。
+       */
+      if (active.closest?.('input, textarea, select, [contenteditable="true"], .layer, .popover')) return
+    }
     const island = active?.closest?.(`[${EDIT_ISLAND_ATTR}]`)
     // 落点就在这座岛自己的那一行里 ⇒ 焦点归岛（岛内编辑期间外层不抢）
     if (island && this.blockEl(targetId)?.contains(island)) return
@@ -5137,9 +5160,16 @@ export class BlockEditor {
    */
   writableCaretRowId(anchor?: string): string | null {
     const rows = this.rows().filter((r) => !r.hidden)
+    /**
+     * 可落光标＝模型可写且这一格 `.tx` 此刻可见、不是只读。
+     * 只看 `canWriteText` 会把露面（镜像）行的隐藏 `.tx` 当落点：`placeCaret` 能把
+     * Range 写进去，但屏幕上既没有光标也打不进字。
+     */
     const writable = (r: VisibleRow): boolean => {
       const tx = this.txEl(r.block.id)
-      return Boolean(tx && !tx.closest('[data-readonly]') && canWriteText(r.block))
+      if (!tx || tx.closest('[data-readonly]')) return false
+      if (!canWriteText(r.block)) return false
+      return getComputedStyle(tx).display !== 'none'
     }
     const at = anchor ? rows.findIndex((r) => r.block.id === anchor) : -1
     if (at >= 0 && writable(rows[at]!)) return rows[at]!.block.id
