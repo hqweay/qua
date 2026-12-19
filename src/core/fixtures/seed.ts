@@ -1235,8 +1235,10 @@ export function seedDock(): DockPrefs {
     left: { ...d.left, tabs: [{ ...leftTab, cards: [...leftTab.cards.slice(0, at), tray, ...leftTab.cards.slice(at)] }] },
     right: { ...d.right, tabs: [{ ...d.right.tabs[0]!, cards: [...d.right.tabs[0]!.cards] }] },
     topbar: {
+      leftTools: d.topbar.leftTools.map((e) => ({ ...e })),
       left: d.topbar.left.map((e) => ({ ...e })),
       right: d.topbar.right.map((e) => ({ ...e })),
+      rightTools: d.topbar.rightTools.map((e) => ({ ...e })),
     },
     collapsedCards: {},
     pinnedCards: {},

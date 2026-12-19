@@ -22,6 +22,7 @@ import './styles/assistant-attachments.css'
 import './styles/assistant-chat.css'
 import './styles/assistant-quote-editor.css'
 import './styles/assistant-questions.css'
+import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
@@ -32,7 +33,7 @@ import { choicesOf } from './core/props/props.ts'
 import { plainText, sliceRuns } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
-import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
+import { openAxisOf, validSurfaceRef } from './core/index.ts'
 import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
 import type { Op, TxOrigin } from './core/kb/types.ts'
 import { META_KEYS } from './core/identity/library.ts'
@@ -64,6 +65,8 @@ import { SearchCard } from './ui/cards/search-card.ts'
 import type { DirectoryFace } from './ui/cards/belongs-tree.ts'
 import { mountDockSlot } from './ui/dock/dock.ts'
 import { createIcon, hasIconName, searchIconNames } from './view/icons.ts'
+import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
+import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
@@ -1561,7 +1564,19 @@ function warmDerivedHosts(hosts: readonly Block[]): Promise<void> | null {
 }
 
 const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
+  assistantPanel: () => {
+    const entry = assistantHolder.current
+    if (!entry || !LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return null
+    return {
+      active: entry.state().sideOpen,
+      open: () => entry.openSide(),
+      hide: () => entry.hideSide(),
+      close: () => entry.closeSide(),
+    }
+  },
   pinBarEl: () => chrome.pinBarEl,
+  leftToolsEl: () => chrome.leftToolsEl,
+  rightPinsEl: () => chrome.rightPinsEl,
   layers,
   pickBlock: (onPick) => menus.pickShortcutBlock(onPick),
   pickIcon: (anchor, current, onPick, trigger) =>
@@ -1592,24 +1607,24 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
    * 依赖经 `searchFaceDeps()` 现取（引擎/打开/晋升/复制都在装配层）；卡壳状态与关闭
    * 归槽那套（与派生卡同型）。
    */
-  createSearchCard: (side) =>
+  createSearchCard: (side, key) =>
     new SearchCard({
       faceDeps: searchFaceDeps,
       // 扁平 key 由 `dockKey` 一份地算（DOM 属性、收起表、关闭目标同一份身份）
-      id: dockKey({ kind: 'utility', face: 'search' }),
+      id: key,
       title: t('ui.surface.search'),
-      state: () => cardStateFor(side, dockKey({ kind: 'utility', face: 'search' })),
-      onClose: () => closeCard(side, dockKey({ kind: 'utility', face: 'search' })),
+      state: () => cardStateFor(side, key),
+      onClose: () => closeCard(side, key),
     }),
   /**
    * 库卡：读本机注册表，不在库里造块。桥面只在桌面有；web 落到卡里的「桌面版可用」。
    */
-  createLibraryCard: (side) =>
+  createLibraryCard: (side, key) =>
     new LibraryCard({
-      id: dockKey({ kind: 'derived', card: 'library' }),
+      id: key,
       title: t('ui.library.title'),
-      state: () => cardStateFor(side, dockKey({ kind: 'derived', card: 'library' })),
-      onClose: () => closeCard(side, dockKey({ kind: 'derived', card: 'library' })),
+      state: () => cardStateFor(side, key),
+      onClose: () => closeCard(side, key),
       list: () => LIBRARY_BRIDGE?.libraryList?.() ?? Promise.resolve(null),
       info: () => LIBRARY_BRIDGE?.libraryInfo() ?? Promise.resolve(null),
       open: (id) => LIBRARY_BRIDGE?.openLibrary?.(id) ?? Promise.resolve(null),
@@ -4641,28 +4656,16 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
  * 页签重命名浮层：贴着这张页签弹，预填当前显示名。
  * 清空提交＝清除覆盖、回退默认名（`core.tab/rename` 走命令面，只改页签显示）。
  */
-function openTabRenamePrompt(id: string, el: HTMLElement): void {
+function openCenterTabRenamePrompt(id: string, el: HTMLElement): void {
   const tab = listTabs().find((x) => x.id === id)
   if (!tab) return
-  layers.openPopover(
-    (box) =>
-      renderNamePrompt(box, {
-        title: t('ui.tabs.renameTitle'),
-        value: tab.title,
-        placeholder: t('ui.tabs.renamePlaceholder'),
-        submitText: t('ui.tabs.renameApply'),
-        cancelText: t('ui.tabs.renameCancel'),
-        allowEmpty: true,
-        onSubmit: (name) => {
-          layers.closePopover()
-          void registry.invoke('core.tab/rename', { tabId: id, title: name }, 'menu', uiCtx())
-        },
-        onCancel: () => layers.closePopover(),
-      }),
-    () => (el.isConnected ? el.getBoundingClientRect() : null),
-    undefined,
-    { el },
-  )
+  openTabRenamePrompt(layers, el, {
+    value: tab.title,
+    placeholder: t('ui.tabs.renamePlaceholder'),
+    onSubmit: (name) => {
+      void registry.invoke('core.tab/rename', { tabId: id, title: name }, 'menu', uiCtx())
+    },
+  })
 }
 
 /**
@@ -4671,8 +4674,7 @@ function openTabRenamePrompt(id: string, el: HTMLElement): void {
  */
 /** 第二行编辑器抬头整行的唯一可见性开关：只在编辑区（块页签大纲面）出现。 */
 function syncCenterHeadVisibility(): void {
-  const active = listTabs().find((tab) => tab.active)
-  const visible = active !== undefined && active.blockId !== null && active.face === 'outline'
+  const visible = editorFaceActive(listTabs())
   chrome.centerHeadEl.hidden = !visible
   if (assistantToggleEl) assistantToggleEl.hidden = !visible
 }
@@ -4689,7 +4691,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
       newTab()
     },
     rename: (id, el) => {
-      openTabRenamePrompt(id, el)
+      openCenterTabRenamePrompt(id, el)
     },
     reorder: (draggedId, targetId, place) => {
       moveTab(draggedId, targetId, place)
@@ -4763,7 +4765,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
             label: t('ui.tabs.rename'),
             icon: 'lucide:pencil',
             onActivate: () => {
-              openTabRenamePrompt(id, el)
+              openCenterTabRenamePrompt(id, el)
             },
           },
           {
@@ -6906,7 +6908,7 @@ outlineFilter = setupOutlineFilter({
   layers,
   activeId: () => ws.activeId,
   editor: () => mainEd,
-  surfaceShown: () => surface.showing() !== null,
+  nonEditorShown: () => !editorFaceActive(listTabs()),
   revision: () => blocks.revision,
   loadEpoch: () => blocks.loadedCount,
   openConditionEditor: (anchor, current, apply, onClose) => {
@@ -7600,10 +7602,8 @@ function mountAssistantToggle(): void {
     assistant.refresh()
     paint(assistant.state())
   }).observe(document.body, { attributes: true, attributeFilter: ['data-dock-right'] })
-  const pins = document.getElementById('topbar-pins')
-  const filter = head.querySelector('#center-filter')
-  if (filter && filter.parentElement === head) head.insertBefore(toggle, filter)
-  else if (pins && pins.parentElement === head) pins.after(toggle)
+  const filter = chrome.centerFilterEl
+  if (filter.parentElement === head) filter.before(toggle)
   else head.append(toggle)
   syncCenterHeadVisibility()
 }
@@ -7677,24 +7677,14 @@ menus = setupCardMenus({
 const dockLeft = mountDockSlot($('dock-left'), {
   side: 'left',
   title: t('ui.dock.leftTitle'),
-  addLabel: t('ui.dock.addTile'),
-  collapseLabel: t('ui.dock.toggleLeft'),
-  foldAllLabel: t('ui.dock.foldAll'),
   resizeLabel: t('ui.dock.resize'),
-  onAdd: (add) => menus.showWidgetGallery('left', add),
   onCollapse: () => registry.invoke('core.dock/toggle-left', {}, 'dock'),
-  onFoldAll: () => toggleFoldAll('left'),
 })
 const dockRight = mountDockSlot($('dock-right'), {
   side: 'right',
   title: t('ui.dock.rightTitle'),
-  addLabel: t('ui.dock.addTile'),
-  collapseLabel: t('ui.dock.toggleRight'),
-  foldAllLabel: t('ui.dock.foldAll'),
   resizeLabel: t('ui.dock.resize'),
-  onAdd: (add) => menus.showWidgetGallery('right', add),
   onCollapse: () => registry.invoke('core.dock/toggle-right', {}, 'dock'),
-  onFoldAll: () => toggleFoldAll('right'),
 })
 
 dockWindows = {

@@ -25,7 +25,7 @@ import { blockIdentityIconOf } from './pin-bar-model.ts'
 
 export interface DockMenusDeps {
   /* —— 来自 setupDocks 的返回（内部状态的家在那边，这里只消费）—— */
-  cardStateFor: (side: 'left' | 'right', key: string) => DockCardState
+  cardStateFor: (side: 'left' | 'right', key: string, tabId?: string) => DockCardState
   closeCard: (side: 'left' | 'right', key: string) => void
   windowLabel: (blockId: string) => string
   addDockEntry: (side: 'left' | 'right', entry: DockEntry) => boolean
@@ -101,7 +101,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
     const isWindow = entry?.kind === 'block'
     const blockId = b?.id ?? ''
     const windows = tab.cards.filter((e) => e.kind === 'block')
-    const anyExpanded = tab.cards.some((e) => !isCardCollapsed(dock, tab, e))
+    const anyExpanded = tab.cards.some((e) => !isLeafEntry(e) && !isCardCollapsed(dock, tab, e))
     /** 「把其余小卡收进来」给不给：这一槽顶层还裸着几张 */
     const bareTiles = tab.cards.filter((e) => isLeafEntry(e)).length
     /**
@@ -115,28 +115,46 @@ export function setupCardMenus(deps: DockMenusDeps) {
       entry?.kind === 'utility' ||
       (entry?.kind === 'derived' && centerDerivedOpenable(entry.card))
     const rows: Row[] = [
-      { id: 'toggle', label: st.collapsed ? t('ui.dock.expandCard') : t('ui.dock.collapseCard') },
-      { id: 'solo', label: st.solo ? t('ui.dock.unsoloCard') : t('ui.dock.soloCard') },
+      {
+        id: 'toggle',
+        label: st.collapsed ? t('ui.dock.expandCard') : t('ui.dock.collapseCard'),
+        icon: st.collapsed ? 'lucide:chevrons-up' : 'lucide:chevrons-down',
+      },
+      {
+        id: 'solo',
+        label: st.solo ? t('ui.dock.unsoloCard') : t('ui.dock.soloCard'),
+        icon: st.solo ? 'lucide:minimize-2' : 'lucide:maximize-2',
+      },
       ...(isWindow
         ? [
-            { id: 'pin', label: st.pinned ? t('ui.dock.unpinCard') : t('ui.dock.pinCard') },
-            { id: 'top', label: t('cmd.dock.topWindow') },
-            { id: 'focus', label: t('ui.dock.focusInEditor') },
-            { id: 'collapseToShortcut', label: t('ui.dock.collapseToShortcut') },
+            {
+              id: 'pin',
+              label: st.pinned ? t('ui.dock.unpinCard') : t('ui.dock.pinCard'),
+              icon: st.pinned ? 'lucide:pin-off' : 'lucide:pin',
+            },
+            { id: 'top', label: t('cmd.dock.topWindow'), icon: 'lucide:arrow-up-to-line' },
+            { id: 'focus', label: t('ui.dock.focusInEditor'), icon: 'lucide:square-pen' },
+            { id: 'collapseToShortcut', label: t('ui.dock.collapseToShortcut'), icon: 'lucide:pin' },
           ]
         : []),
       ...(tray
         ? [
-            { id: 'trayRename', label: t('ui.dock.trayRename') },
-            { id: 'trayCollect', label: t('ui.dock.trayCollect'), disabled: bareTiles === 0 },
-            { id: 'trayMoveOut', label: t('ui.dock.trayMoveOut') },
+            { id: 'trayRename', label: t('ui.dock.trayRename'), icon: 'lucide:pencil' },
+            { id: 'trayCollect', label: t('ui.dock.trayCollect'), icon: 'lucide:inbox', disabled: bareTiles === 0 },
+            { id: 'trayMoveOut', label: t('ui.dock.trayMoveOut'), icon: 'lucide:package-x' },
           ]
         : []),
-      ...(centerOpenable && !isWindow ? [{ id: 'center', label: t('cmd.surface.open') }] : []),
-      ...(centerOpenable ? [{ id: 'openWide', label: t('ui.dock.openWide') }] : []),
-      { id: 'closeOthers', label: t('ui.dock.closeOtherWindows'), disabled: windows.length <= 1 },
-      { id: 'closeAll', label: t('ui.dock.closeAllWindows'), disabled: windows.length === 0 },
-      { id: 'foldAll', label: anyExpanded ? t('ui.dock.foldAll') : t('ui.dock.unfoldAll') },
+      ...(centerOpenable && !isWindow
+        ? [{ id: 'center', label: t('cmd.surface.open'), icon: 'lucide:external-link' }]
+        : []),
+      ...(centerOpenable ? [{ id: 'openWide', label: t('ui.dock.openWide'), icon: 'lucide:maximize-2' }] : []),
+      { id: 'closeOthers', label: t('ui.dock.closeOtherWindows'), icon: 'lucide:circle-x', disabled: windows.length <= 1 },
+      { id: 'closeAll', label: t('ui.dock.closeAllWindows'), icon: 'lucide:x', disabled: windows.length === 0 },
+      {
+        id: 'foldAll',
+        label: anyExpanded ? t('ui.dock.foldAll') : t('ui.dock.unfoldAll'),
+        icon: anyExpanded ? 'lucide:chevrons-down' : 'lucide:chevrons-up',
+      },
     ]
     /** 派生/工具卡的「在中心打开」：条目里存的是目录 id，这里翻成命令参数 */
     const openSurface = (): void => {
@@ -256,10 +274,12 @@ export function setupCardMenus(deps: DockMenusDeps) {
     const key = dockKey({ kind: 'shortcut', block: blockId })
     const topLevel = activeDockTab(deps.prefs().dock[side]).cards.some((e) => dockKey(e) === key)
     const rows: Row[] = [
-      ...(topLevel ? [{ id: 'trayNew', label: t('ui.dock.trayCreate') }] : []),
-      { id: 'retarget', label: t('ui.dock.retargetShortcut') },
-      ...(alive ? [{ id: 'restore', label: t('ui.dock.restoreWindow'), hint: t('ui.dock.shortcutShiftHint') }] : []),
-      { id: 'remove', label: t('ui.dock.removeShortcutMenu') },
+      ...(topLevel ? [{ id: 'trayNew', label: t('ui.dock.trayCreate'), icon: 'lucide:package-plus' }] : []),
+      { id: 'retarget', label: t('ui.dock.retargetShortcut'), icon: 'lucide:arrow-right-left' },
+      ...(alive
+        ? [{ id: 'restore', label: t('ui.dock.restoreWindow'), icon: 'lucide:panel-right-open', hint: t('ui.dock.shortcutShiftHint') }]
+        : []),
+      { id: 'remove', label: t('ui.dock.removeShortcutMenu'), icon: 'lucide:x' },
     ]
     deps.layers.openMenu({
       rows,
@@ -296,7 +316,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
     const topLevel = activeDockTab(deps.prefs().dock[side]).cards.some((e) => dockKey(e) === key)
     if (!topLevel) return
     deps.layers.openMenu({
-      rows: [{ id: 'trayNew', label: t('ui.dock.trayCreate') }],
+      rows: [{ id: 'trayNew', label: t('ui.dock.trayCreate'), icon: 'lucide:package-plus' }],
       anchor,
       ...(trigger ? { trigger } : {}),
       width: MENU_WIDTHS.compact,
@@ -358,7 +378,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
             keyHint: deps.keyHints().get(item.entry.kind === 'cmd' ? item.entry.command : ''),
           }
         }),
-      ...UTILITY_FACES.filter((d) => d.slot === true && !cards.some((e) => e.kind === 'utility' && e.face === d.id)).map((d) => {
+      ...UTILITY_FACES.filter((d) => d.slot === true).map((d) => {
         const id = `utility:${d.id}`
         utilityRows.set(id, d.id)
         return {
@@ -370,7 +390,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
           keyHint: undefined,
         }
       }),
-      ...DERIVED_CARDS.filter((d) => !cards.some((e) => e.kind === 'derived' && e.card === d.id)).map((d) => {
+      ...DERIVED_CARDS.map((d) => {
         const id = `derived:${d.id}`
         derivedRows.set(id, d.id)
         return {
@@ -465,7 +485,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
       deps.scheduleSave()
       deps.scheduleBadge()
     },
-    cardState: (blockId) => deps.cardStateFor(side, blockId),
+    cardState: (blockId, tabId) => deps.cardStateFor(side, blockId, tabId),
   })
 
   /** 手柄宽度：起拖取**当前渲染宽度**（存的是 null 时也不能让槽先跳一下） */

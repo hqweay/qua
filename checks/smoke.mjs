@@ -202,6 +202,39 @@ const openSeedQuery = async (page) => {
 }
 
 /**
+ * 槽空白右键菜单（旧槽头「+」/「收起全部」按钮已退场）：真实鼠标在槽栈里找一处
+ * 命中槽栈本身的空白点右键，菜单由装配层 `showSlotMenu` 打开。
+ */
+const openSlotMenu = async (page, side) => {
+  const pt = await page.evaluate((side) => {
+    const stack = document.querySelector(`#dock-${side}-stack`)
+    if (!stack) return null
+    stack.scrollTop = stack.scrollHeight
+    const r = stack.getBoundingClientRect()
+    const x = r.left + r.width / 2
+    for (let y = r.bottom - 4; y > r.top + 4; y -= 4) {
+      const el = document.elementFromPoint(x, y)
+      if (!el || el.closest('.dock-card, .dock-tile, .dock-resize')) continue
+      if (el === stack || stack.contains(el)) return { x, y }
+    }
+    return null
+  }, side)
+  assert(pt, `${side} 槽应有可右键的空白区域`)
+  await page.mouse.move(pt.x, pt.y)
+  await page.mouse.click(pt.x, pt.y, { button: 'right' })
+  await page.waitForTimeout(160)
+}
+
+/** 通过槽空白右键菜单的「添加卡片」打开画廊（与用户手动加回同一条路径） */
+const openSlotAdd = async (page, side) => {
+  await openSlotMenu(page, side)
+  const row = page.locator('.layer-list > .layer-item[data-id="add"]')
+  assert((await row.count()) === 1, `${side} 槽空白菜单应有唯一「添加卡片」行`)
+  await row.click()
+  await page.waitForTimeout(160)
+}
+
+/**
  * 保证条件树是展开的：整屏打开查询时默认展开；内联体／挂载栏默认收起（不撑爆结果区），
  * 点一下那条摘要 chip 就地展开。测试不关心这一层几何，只关心树本身。
  */
@@ -1015,6 +1048,8 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       return el ? el.getBoundingClientRect().top : -1
     }
     const tab = document.querySelector('.center-tab[data-active="1"]')
+    const tabClose = tab?.querySelector('.center-tab-close')
+    const tabTitle = tab?.querySelector('.center-tab-title')
     return {
       count: document.querySelectorAll('#topbar').length,
       height: rect?.height ?? -1,
@@ -1023,16 +1058,61 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       tops: ['left', 'center', 'right'].map(contentTop),
       tabsInHead: Boolean(document.querySelector('#dock-center #center-head #center-tabs')),
       filterInHead: Boolean(document.querySelector('#dock-center #center-head #center-filter')),
-      centerPins: Boolean(document.querySelector('#dock-center #center-head #topbar-pins')),
-      tabsInBar: Boolean(document.querySelector('#topbar #center-tabs')),
+      tabsInBar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tabs')),
+      tabAddInBar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tab-add')),
+      tabListInBar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tab-list')),
       filterInBar: Boolean(document.querySelector('#topbar #center-filter')),
+      centerPins: Boolean(document.querySelector('#dock-center #center-head #topbar-pins')),
+      centerHeadKids: [...(document.querySelector('#dock-center #center-head')?.children ?? [])].map((el) => el.id),
+      topRightPins: {
+        exists: Boolean(document.querySelector('#topbar #topbar-right-pins')),
+        addIcon: document.querySelector('#topbar-right-pins .pin-add')?.dataset.icon ?? '',
+        pins: document.querySelectorAll('#topbar-right-pins .pin-btn').length,
+      },
       headsInSlots: document.querySelectorAll('#dock-left > .dock-head, #dock-right > .dock-head').length,
       tabBg: tab ? getComputedStyle(tab).backgroundColor : '',
-      pins: [...document.querySelectorAll('#topbar-pins .pin-btn')].map((el) => ({
+      tabFont: tab ? parseFloat(getComputedStyle(tab).fontSize) : 0,
+      tabHeight: tab ? tab.getBoundingClientRect().height : 0,
+      tabLeadIcon: tab?.querySelector('.center-tab-icon')?.dataset.icon ?? '',
+      tabCloseInLead: Boolean(tabClose && tabClose.parentElement?.classList.contains('center-tab-lead')),
+      tabCloseBeforeTitle: Boolean(
+        tabClose && tabTitle && (tabClose.compareDocumentPosition(tabTitle) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
+      leftToggle: (() => {
+        const el = document.getElementById('dock-left-collapse')
+        const head = document.getElementById('dock-left-head')
+        const tools = document.getElementById('topbar-left-tools')
+        const b = el?.getBoundingClientRect()
+        return el && head
+          ? {
+              parent: el.parentElement?.id ?? '',
+              firstInHead: head.querySelector(':scope > button')?.id === el.id,
+              beforeTools: Boolean(tools && (el.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING)),
+              x: b ? Math.round(b.x) : -1,
+              draggable: el.draggable === true,
+            }
+          : null
+      })(),
+      leftPins: [...document.querySelectorAll('#topbar-left-tools .pin-btn')].map((el) => ({
         id: el.dataset.pinId,
         disabled: el.getAttribute('aria-disabled'),
       })),
+      leftToolsAdd: Boolean(document.querySelector('#topbar-left-tools .pin-add')),
+      leftToolsMore: Boolean(document.querySelector('#topbar-left-tools .pin-more:not([hidden])')),
+      pins: [...document.querySelectorAll('#topbar-pins .pin-btn')].map((el) => ({
+        id: el.dataset.pinId,
+        align: el.dataset.align ?? '',
+        disabled: el.getAttribute('aria-disabled'),
+      })),
       pinAdd: Boolean(document.querySelector('#topbar-pins .pin-add')),
+      tabAdd: Boolean(document.getElementById('center-tab-add')),
+      rightTools: {
+        parent: document.getElementById('topbar-right-tools')?.parentElement?.className ?? '',
+        buttons: [...(document.querySelectorAll('#topbar-right-tools button') ?? [])].map((el) => el.id),
+        assistant: Boolean(document.querySelector('[data-assistant-toggle]')),
+        centerHasToggle: Boolean(document.querySelector('#center-head #dock-right-collapse, #center-head [data-assistant-toggle]')),
+        filterInCenter: Boolean(document.querySelector('#center-head #center-filter')),
+      },
       filterBtn: Boolean(document.getElementById('center-filter')),
       filterOpen: Boolean(document.querySelector('.popover.filterpop')),
     }
@@ -1042,31 +1122,69 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   for (const [i, y] of shape.tops.entries()) {
     assert(Math.abs(y - shape.bottom) <= 1, `第 ${i} 列抬头应从顶栏底边开始：${y} vs ${shape.bottom}`)
   }
-  assert(shape.tabsInBar && shape.filterInHead && shape.centerPins, '真实页签应上移第一行；漏斗与可拖命令条住第二行编辑器抬头')
-  assert(!shape.tabsInHead && !shape.filterInBar, '中心抬头不再放页签，窗口带不放漏斗')
+  assert(shape.tabsInBar && shape.tabAddInBar && shape.tabListInBar, '真实页签（关闭/新建 +）与全部页签入口应在第一行顶栏左对齐')
+  assert(!shape.tabsInHead, '页签已上移第一行，不再住中心列抬头')
+  assert(shape.filterInHead && !shape.filterInBar && shape.centerPins, '过滤留在第二行编辑器抬头最右，可拖命令条也在第二行')
+  assert(shape.centerHeadKids.join(',') === 'topbar-pins,center-filter', `Web 第二行子节点顺序应为命令条→过滤：${JSON.stringify(shape.centerHeadKids)}`)
+  assert(
+    shape.topRightPins.exists && shape.topRightPins.addIcon === 'lucide:ellipsis' && shape.topRightPins.pins === 0,
+    `第一行右端常用命令区默认应只有 … 添加入口：${JSON.stringify(shape.topRightPins)}`,
+  )
   assert(shape.headsInSlots === 0, '槽里不再各自抬头（按钮组已上收）')
+  assert(shape.tabFont >= 14, `页签字号应明显调大（至少 14px）：${shape.tabFont}`)
+  assert(Math.abs(shape.tabHeight - 34) <= 1, `页签高度应走 --ui-tab-h（34px）：${shape.tabHeight}`)
   assert(
     shape.tabBg !== 'transparent' && !shape.tabBg.startsWith('rgba(0, 0, 0, 0)'),
-    `当前 tab 应有现代药丸底色：${shape.tabBg}`,
+    `当前页签应有现代药丸底色：${shape.tabBg}`,
+  )
+  assert(
+    shape.tabLeadIcon.length > 0 && shape.tabCloseInLead && shape.tabCloseBeforeTitle,
+    `页签前部应有真实块标槽且关闭按钮在前：${JSON.stringify({ icon: shape.tabLeadIcon, inLead: shape.tabCloseInLead, beforeTitle: shape.tabCloseBeforeTitle })}`,
+  )
+  assert(
+    shape.leftToggle &&
+      shape.leftToggle.parent === 'dock-left-head' &&
+      shape.leftToggle.firstInHead &&
+      shape.leftToggle.beforeTools &&
+      !shape.leftToggle.draggable &&
+      shape.leftToggle.x >= 0,
+    `左上槽开关应固定在顶栏左区最前、不在入口条排序里：${JSON.stringify(shape.leftToggle)}`,
+  )
+  const leftPinIds = shape.leftPins.map((p) => p.id)
+  for (const id of ['cmd:core.history/back', 'cmd:core.history/forward']) {
+    assert(leftPinIds.includes(id), `红区默认应有 ${id}：${JSON.stringify(shape.leftPins)}`)
+  }
+  assert(shape.leftPins.length === 2, `红区默认应只有后退/前进：${JSON.stringify(shape.leftPins)}`)
+  assert(!shape.leftToolsAdd && !shape.leftToolsMore, `红区不得有添加按钮或可见更多占位：${JSON.stringify({ add: shape.leftToolsAdd, more: shape.leftToolsMore })}`)
+  assert(!shape.pinAdd && shape.tabAdd, '第二行不再有工具 +，页签 + 仍在第一行页签条内')
+  assert(
+    shape.rightTools.parent.includes('topbar-main') &&
+      shape.rightTools.buttons.join(',') === 'dock-right-collapse' &&
+      !shape.rightTools.assistant &&
+      !shape.rightTools.centerHasToggle &&
+      shape.rightTools.filterInCenter,
+    `Web 第一行右端组只应有右槽开关（无助手），过滤留第二行：${JSON.stringify(shape.rightTools)}`,
   )
   const pinIds = shape.pins.map((p) => p.id)
   for (const id of [
-    'cmd:core.history/back',
-    'cmd:core.history/forward',
     'cmd:core.search/open',
     'cmd:core.journal/today',
     'cmd:core.command-palette/show',
     'cmd:core.settings/open',
   ]) {
-    assert(pinIds.includes(id), `默认顶栏入口应有 ${id}：${JSON.stringify(shape.pins)}`)
+    assert(pinIds.includes(id), `绿区默认入口应有 ${id}：${JSON.stringify(shape.pins)}`)
   }
-  const historyPins = shape.pins.filter((p) => p.id.startsWith('cmd:core.history/'))
-  assert(historyPins.length === 2, `默认应有两颗历史入口：${JSON.stringify(shape.pins)}`)
-  const backPin = shape.pins.find((p) => p.id === 'cmd:core.history/back')
-  const forwardPin = shape.pins.find((p) => p.id === 'cmd:core.history/forward')
+  assert(
+    shape.pins.find((p) => p.id === 'cmd:core.settings/open')?.align === 'right',
+    `设置应默认在绿区右段：${JSON.stringify(shape.pins)}`,
+  )
+  const historyPins = shape.leftPins.filter((p) => p.id.startsWith('cmd:core.history/'))
+  assert(historyPins.length === 2, `默认应有两颗历史入口：${JSON.stringify(shape.leftPins)}`)
+  const backPin = shape.leftPins.find((p) => p.id === 'cmd:core.history/back')
+  const forwardPin = shape.leftPins.find((p) => p.id === 'cmd:core.history/forward')
   assert(backPin?.disabled !== 'true', '刚导航过一屏，后退应可用')
   assert(forwardPin?.disabled === 'true', '没有前进历史时前进应置灰')
-  assert(shape.pinAdd, '入口条应有添加入口')
+  assert(!shape.pinAdd, '第二行入口条不应再有 + 添加入口')
   assert(shape.filterBtn && !shape.filterOpen, '漏斗按钮在中心列抬头、浮层默认收起')
 
   // 槽开关是真接线：**真实点击**一下，body 的开关位要翻面（只换图标、handler 没调回调用例逮不到）
@@ -1084,7 +1202,168 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   const rows = await page.evaluate(() => document.querySelectorAll('.layer-item').length)
 
   await ctx.close()
-  return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；点命令面板开出 ${rows} 行`
+  return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；左开关固定 x=${shape.leftToggle.x}、左区后退/前进无添加；第一行页签+…+右槽开关、第二行命令条+过滤（无 +）；点命令面板开出 ${rows} 行`
+})
+
+await check('T547 #center-head 是透明覆盖层：不占内容行高、编辑器在它后面可见可点，命令条/过滤（桌面助手）仍可点击可拖放', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForSelector('#editor .blk', { timeout: 5000 })
+  await page.waitForTimeout(250)
+  const read = ({ scrolled = false } = {}) =>
+    page.evaluate(({ scrolled }) => {
+      const rect = (sel) => {
+        const el = typeof sel === 'string' ? document.querySelector(sel) : sel
+        if (!el) return null
+        const b = el.getBoundingClientRect()
+        return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), t: +b.top.toFixed(1), b: +b.bottom.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1) }
+      }
+      const head = document.getElementById('center-head')
+      const bar = document.getElementById('topbar')
+      const scroll = document.getElementById('scroll')
+      const pins = document.getElementById('topbar-pins')
+      const filter = document.getElementById('center-filter')
+      const hr = head.getBoundingClientRect()
+      const hitAt = (x, y) => {
+        const el = document.elementFromPoint(x, y)
+        return el
+          ? { inHead: head.contains(el), inEditor: Boolean(el.closest('#editor, #scroll')), tag: el.tagName, id: el.id, cls: String(el.className).slice(0, 40) }
+          : null
+      }
+      const centerOf = (el) => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      }
+      const textBlocks = [...document.querySelectorAll('#editor .blk')]
+        .map((el) => ({ el, text: el.querySelector('.tx')?.textContent ?? '', r: el.getBoundingClientRect() }))
+        .filter((b) => b.text.trim() !== '')
+      const under = textBlocks.find((b) => b.r.top < hr.bottom && b.r.bottom > hr.top)
+      const underPoint = under
+        ? {
+            x: Math.max(hr.left + 12, Math.min(hr.right - 12, under.r.left + 24)),
+            y: Math.max(hr.top + 4, Math.min(hr.bottom - 4, (Math.max(under.r.top, hr.top) + Math.min(under.r.bottom, hr.bottom)) / 2)),
+          }
+        : null
+      const cs = getComputedStyle(head)
+      const pinBtn = pins?.querySelector('.pin-btn')
+      const pinPt = centerOf(pinBtn)
+      const filterPt = centerOf(filter)
+      return {
+        bar: rect(bar),
+        head: rect(head),
+        scroll: rect(scroll),
+        doc: rect('#doc'),
+        pins: rect(pins),
+        filter: rect(filter),
+        headStyle: {
+          position: cs.position,
+          bg: cs.backgroundColor,
+          bgImage: cs.backgroundImage,
+          pointerEvents: cs.pointerEvents,
+          zIndex: cs.zIndex,
+          top: cs.top,
+        },
+        scrollTop: scroll.scrollTop,
+        textBlocks: textBlocks.slice(0, 4).map((b) => ({ text: b.text.slice(0, 16), r: { t: +b.r.top.toFixed(1), b: +b.r.bottom.toFixed(1), l: +b.r.left.toFixed(1) } })),
+        under: under ? { text: under.text.slice(0, 16), r: { t: +under.r.top.toFixed(1), b: +under.r.bottom.toFixed(1), l: +under.r.left.toFixed(1) } } : null,
+        underHit: underPoint ? hitAt(underPoint.x, underPoint.y) : null,
+        hitLeft: hitAt(hr.left + 8, hr.top + hr.height / 2),
+        hitBlank: hitAt(Math.max(hr.left + 8, pins.getBoundingClientRect().left - 60), hr.top + hr.height / 2),
+        hitPin: pinPt ? hitAt(pinPt.x, pinPt.y) : null,
+        hitFilter: filter && !filter.hidden && filterPt ? hitAt(filterPt.x, filterPt.y) : null,
+        filterVisible: Boolean(filter && !filter.hidden),
+        centerTabs: Boolean(head?.querySelector('#center-tabs')),
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        scrolled,
+      }
+    }, { scrolled })
+
+  const r = await read()
+  assert(
+    r.headStyle.position === 'absolute' && r.headStyle.pointerEvents === 'none' &&
+      r.headStyle.bgImage === 'none' && r.headStyle.zIndex !== 'auto' &&
+      (r.headStyle.bg === 'transparent' || r.headStyle.bg === 'rgba(0, 0, 0, 0)'),
+    `中心抬头应是绝对定位、无背景遮罩、空区穿透且压在正文之上的透明层：${JSON.stringify(r.headStyle)}`,
+  )
+  assert(
+    Math.abs(r.head.t - r.bar.b) <= 1 && Math.abs(r.scroll.t - r.bar.b) <= 1 && r.scroll.t < r.head.b,
+    `中心抬头不得占内容行高：#scroll 应直接贴顶栏底边（head=${JSON.stringify(r.head)}, scroll=${JSON.stringify(r.scroll)}）`,
+  )
+  assert(
+    r.doc && r.doc.t <= r.head.b + 0.5 && r.textBlocks.length > 0,
+    `编辑器容器应能从覆盖层后面开始：${JSON.stringify({ doc: r.doc, head: r.head, blocks: r.textBlocks })}`,
+  )
+  assert(
+    r.hitLeft && !r.hitLeft.inHead && r.hitLeft.inEditor &&
+      r.hitBlank && !r.hitBlank.inHead && r.hitBlank.inEditor,
+    `中心抬头空白区应把指针/点击穿透给编辑器而不是自己挡住：${JSON.stringify({ left: r.hitLeft, blank: r.hitBlank })}`,
+  )
+  assert(
+    r.hitPin && r.hitPin.inHead && r.filterVisible && r.hitFilter && r.hitFilter.inHead && !r.centerTabs,
+    `命令条与过滤按钮仍应在覆盖层内可命中：${JSON.stringify({ pin: r.hitPin, filter: r.hitFilter, visible: r.filterVisible })}`,
+  )
+
+  // 滚上来让正文文字落在覆盖层后面：仍可见（几何相交）且命中穿透给编辑器
+  await page.evaluate(() => {
+    const s = document.getElementById('scroll')
+    s.scrollTop = 74
+  })
+  await page.waitForTimeout(150)
+  const scrolled = await read({ scrolled: true })
+  assert(scrolled.scrollTop > 0 && scrolled.under, `滚动后应有正文行落在覆盖层后面：${JSON.stringify({ scrollTop: scrolled.scrollTop, blocks: scrolled.textBlocks, head: scrolled.head })}`)
+  assert(
+    scrolled.underHit && !scrolled.underHit.inHead && scrolled.underHit.inEditor,
+    `覆盖层后面的正文文字应可见且指针命中编辑器：${JSON.stringify({ under: scrolled.under, hit: scrolled.underHit })}`,
+  )
+
+  // 过滤按钮真实点击仍开浮层
+  await page.click('#center-filter')
+  await page.waitForSelector('.popover.filterpop', { timeout: 2500 })
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+
+  // 命令入口条仍可拖放：把红区前进拖进下行命令条右端，落点生效
+  const dropped = await page.evaluate(() => {
+    const src = document.querySelector('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/forward"]')
+    const root = document.getElementById('topbar-pins')
+    if (!src || !root) return null
+    const rb = root.getBoundingClientRect()
+    const x = rb.right - 2
+    const y = rb.top + rb.height / 2
+    const dt = new DataTransfer()
+    const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+    src.dispatchEvent(ev('dragstart'))
+    root.dispatchEvent(ev('dragover'))
+    const marked = Boolean(root.querySelector('[data-drop-before="1"], [data-drop-after="1"], [data-drop-end="1"]'))
+    const caret = root.querySelector(':scope > .pin-drop-caret')
+    const caretShown = Boolean(caret && !caret.hidden)
+    root.dispatchEvent(ev('drop'))
+    src.dispatchEvent(ev('dragend'))
+    return { marked, caretShown, activeAfter: document.body.dataset.topbarDropActive ?? '' }
+  })
+  assert(dropped && dropped.marked && dropped.caretShown && dropped.activeAfter === '', `覆盖层内命令条仍应能接拖放并显示插入线：${JSON.stringify(dropped)}`)
+  await page.waitForTimeout(220)
+  const moved = await page.evaluate(() => ({
+    inPins: Boolean(document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.history/forward"]')),
+    inLeft: Boolean(document.querySelector('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/forward"]')),
+  }))
+  assert(moved.inPins && !moved.inLeft, `拖入覆盖层命令条应落到第二行入口条：${JSON.stringify(moved)}`)
+
+  // 窄窗 720：覆盖层不占行高、无横溢、按钮仍命中
+  await page.setViewportSize({ width: 720, height: 700 })
+  await page.waitForTimeout(250)
+  const narrow = await read()
+  assert(
+    narrow.headStyle.position === 'absolute' && narrow.headStyle.pointerEvents === 'none' &&
+      Math.abs(narrow.head.t - narrow.bar.b) <= 1 && Math.abs(narrow.scroll.t - narrow.bar.b) <= 1 &&
+      narrow.hitPin && narrow.hitPin.inHead && narrow.hitFilter && narrow.hitFilter.inHead &&
+      !narrow.overflow,
+    `720 窄窗覆盖层仍应贴顶栏、不占行高、不溢出不挡按钮：${JSON.stringify({ bar: narrow.bar, head: narrow.head, scroll: narrow.scroll, pin: narrow.hitPin, filter: narrow.hitFilter, overflow: narrow.overflow })}`,
+  )
+
+  await ctx.close()
+  return `覆盖层 absolute/穿透透明，scroll 顶=顶栏底=${r.scroll.t}px（不占行高）；正文可见在其后且命中编辑器；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
 })
 
 await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左右槽与顶栏共用可固定目录（含自动化/AI）', async () => {
@@ -1094,11 +1373,12 @@ await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左
   const before = await page.evaluate(() => ({
     glyphs: document.querySelectorAll('#topbar-pins .pin-btn-glyph').length,
     add: Boolean(document.querySelector('#topbar-pins .pin-add')),
+    rightAdd: Boolean(document.querySelector('#topbar-right-pins .pin-add')),
   }))
   assert(before.glyphs === 0, '顶栏入口只画图标，不挂截取文本')
-  assert(before.add, '入口条应有添加入口')
+  assert(!before.add && before.rightAdd, '第二行不再有 + 添加入口，第一行 … 添加入口仍在')
 
-  // 把「设置」拖到入口条右侧：右段对齐并记住
+  // 把「设置」拖到入口条右侧：右段对齐并记住（无工具 +）
   const root = page.locator('#topbar-pins')
   const box = await root.boundingBox()
   await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]').dragTo(root, {
@@ -1110,12 +1390,24 @@ await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左
     const r = pins.getBoundingClientRect()
     const el = pins.querySelector('.pin-btn[data-pin-id="cmd:core.settings/open"]')
     const b = el?.getBoundingClientRect()
-    return { align: el?.dataset.align, rightGap: b ? Math.round(r.right - b.right) : -1, half: Math.round(r.width / 2) }
+    const visible = [...pins.querySelectorAll(':scope > .pin-btn:not([hidden])')]
+    const last = visible[visible.length - 1]
+    const filter = document.getElementById('center-filter')?.getBoundingClientRect()
+    return {
+      align: el?.dataset.align,
+      rightGap: b ? Math.round(r.right - b.right) : -1,
+      isLastVisible: Boolean(el && last === el),
+      lastId: last?.dataset.pinId ?? '',
+      beforeFilter: Boolean(b && filter && b.right <= filter.left + 0.5),
+    }
   })
-  assert(moved.align === 'right' && moved.rightGap <= 24, `拖到右侧应落右段并贴右：${JSON.stringify(moved)}`)
+  assert(
+    moved.align === 'right' && moved.isLastVisible && moved.lastId === 'cmd:core.settings/open' && moved.beforeFilter,
+    `拖到右侧应落右段并成为过滤前最后一颗：${JSON.stringify(moved)}`,
+  )
 
-  // 添加入口：两侧共用可固定目录——命令、手动自动化、AI 配方
-  await page.click('.pin-add')
+  // 添加入口：第一行 … 与两侧共用可固定目录——命令、手动自动化、AI 配方；新命令落第二行
+  await page.click('#topbar-right-pins .pin-add')
   await page.waitForTimeout(150)
   const pinRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
   assert(pinRows.some((s) => s.includes('收尾')), `顶栏选择器应列出自动化：${JSON.stringify(pinRows)}`)
@@ -1128,8 +1420,7 @@ await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左
   })
   assert(added.found && added.glyphs === 0, `固定的自动化调用应成为图标入口：${JSON.stringify(added)}`)
 
-  await page.click('#dock-left-add')
-  await page.waitForTimeout(150)
+  await openSlotAdd(page, 'left')
   const slotRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
   assert(slotRows.some((s) => s.includes('收尾')), `左槽添加卡片应共用同一份可固定目录（含自动化）：${JSON.stringify(slotRows)}`)
   assert(slotRows.some((s) => s.includes('AI')), `左槽添加卡片应列出 AI 配方：${JSON.stringify(slotRows)}`)
@@ -1271,9 +1562,9 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
 
   /** 真 DnD：槽里的卡片/小卡（CARD_MIME）→ 顶栏入口条空白/按钮间隙；返回落点线、提示与对齐 */
   const dragSlotToBar = (o) =>
-    page.evaluate(({ sourceSel, pointer }) => {
+    page.evaluate(({ sourceSel, pointer, rootId }) => {
       const src = document.querySelector(sourceSel)
-      const root = document.getElementById('topbar-pins')
+      const root = document.getElementById(rootId ?? 'topbar-pins')
       if (!src || !root) return { missing: { src: !src, root: !root } }
       const box = root.getBoundingClientRect()
       const rectOf = (id) => {
@@ -1417,7 +1708,7 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
   assert(trayState.popover === 0, '拖出成员后组浮层应收起')
 
   // ②b 已有入口：hover 就说已有、不画落点线；松手仍 toast，且不改两侧清单
-  await page.click('#dock-left-add')
+  await openSlotAdd(page, 'left')
   await page.waitForTimeout(150)
   await page.locator('.layer-item[data-id="cmd/core.history/back"]').click()
   await page.waitForTimeout(200)
@@ -1574,9 +1865,10 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
 
   const backToGap = await dragSlotToBar({
     sourceSel: '#dock-left-stack > .dock-tile[data-card-id="cmd:core.settings/open"]',
+    rootId: 'topbar-left-tools',
     pointer: { kind: 'between', a: 'cmd:core.history/back', b: 'cmd:core.history/forward' },
   })
-  assert(!backToGap.missing, `左槽命令卡与顶栏按钮间隙都要能命中：${JSON.stringify(backToGap)}`)
+  assert(!backToGap.missing, `左槽命令卡与红区按钮间隙都要能命中：${JSON.stringify(backToGap)}`)
   assert(
     backToGap.activeAttr === '1' && backToGap.clearedAttr === '',
     `从按钮间隙拖回时临时落点区也要清干净：${JSON.stringify({ active: backToGap.activeAttr, cleared: backToGap.clearedAttr })}`,
@@ -1586,18 +1878,19 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
       backToGap.mark.dropEnd === '' &&
       backToGap.mark.caretShown &&
       backToGap.mark.hint.includes('顶栏'),
-    `指针落在两颗顶栏按钮之间应按 X 落到后一颗之前并亮线：${JSON.stringify(backToGap.mark)}`,
+    `指针落在红区两颗按钮之间应按 X 落到后一颗之前并亮线：${JSON.stringify(backToGap.mark)}`,
   )
   assert(backToGap.cleared && backToGap.hintGone, `按钮间隙松手后落点线/提示都要收：${JSON.stringify(backToGap)}`)
   const desktopAfterBack = await page.evaluate(() => {
-    const pins = [...document.querySelectorAll('#topbar-pins .pin-btn')]
+    const pins = [...document.querySelectorAll('#topbar-left-tools .pin-btn')]
+    const green = [...document.querySelectorAll('#topbar-pins .pin-btn')]
     const settings = pins.find((b) => b.dataset.pinId === 'cmd:core.settings/open')
     return {
-      left: pins.filter((b) => b.dataset.align === 'left').map((b) => b.dataset.pinId ?? ''),
+      left: pins.map((b) => b.dataset.pinId ?? ''),
+      greenHasSettings: green.some((b) => b.dataset.pinId === 'cmd:core.settings/open'),
       settings: settings
         ? {
-            count: pins.filter((b) => b.dataset.pinId === 'cmd:core.settings/open').length,
-            align: settings.dataset.align ?? '',
+            count: document.querySelectorAll('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.settings/open"]').length,
             kind: settings.dataset.kind ?? '',
           }
         : null,
@@ -1605,16 +1898,16 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
   })
   assert(
     desktopAfterBack.settings?.count === 1 &&
-      desktopAfterBack.settings.align === 'left' &&
-      desktopAfterBack.settings.kind === 'cmd',
-    `命令卡应原样回到顶栏左段（保留 cmd 类型、不重复）：${JSON.stringify(desktopAfterBack)}`,
+      desktopAfterBack.settings.kind === 'cmd' &&
+      !desktopAfterBack.greenHasSettings,
+    `命令卡应原样回到顶栏红区（保留 cmd 类型、不重复、不落绿区）：${JSON.stringify(desktopAfterBack)}`,
   )
   assert(
     desktopAfterBack.left.indexOf('cmd:core.settings/open') ===
       desktopAfterBack.left.indexOf('cmd:core.history/back') + 1 &&
       desktopAfterBack.left.indexOf('cmd:core.history/forward') ===
         desktopAfterBack.left.indexOf('cmd:core.settings/open') + 1,
-    `按钮间隙落点应插在「前进」之前：${JSON.stringify(desktopAfterBack.left)}`,
+    `按钮间隙落点应插在红区「前进」之前：${JSON.stringify(desktopAfterBack.left)}`,
   )
   const leftAfterBack = await dockKeys('left')
   assert(
@@ -18925,7 +19218,7 @@ await check('T136 小卡：点击走命令面；可加/可移；同排可拖序'
   assert(afterClick.date !== '', `翻到前一天后当前对象应是日记：${JSON.stringify(afterClick)}`)
 
   // 右槽加一张：默认右槽没有小卡；画廊只列带 tile 的命令
-  await page.locator('#dock-right-add').click()
+  await openSlotAdd(page, 'right')
   await page.waitForTimeout(120)
   const gallery = await page.evaluate(() => ({
     open: Boolean(document.querySelector('.layer')),
@@ -19024,7 +19317,7 @@ await check('T186 收藏退场：命令面不认 core.collection/*；画廊里�
   )
   assert(rejected?.handled === false, `收藏命令应已退场（handled=false）：${JSON.stringify(rejected)}`)
 
-  await page.locator('#dock-right-add').click()
+  await openSlotAdd(page, 'right')
   await page.waitForTimeout(120)
   const gallery = await page.evaluate(() => ({
     labels: [...document.querySelectorAll('.layer .layer-item')].map((el) => el.textContent ?? ''),
@@ -21263,7 +21556,7 @@ await check('T150 派生卡也能关：关掉即离开槽（模型不动）；�
 
   // ② 回程：「添加组件」画廊里它还在，点了就回来（否则 ✕ 就是单向陷阱）。
   // 「看属性」的落点是属性抽屉（不动槽、不复活任何卡），T1b 已钉。
-  await page.locator('#dock-left-add').click()
+  await openSlotAdd(page, 'left')
   await page.waitForTimeout(160)
   const rows = await layerRows(page)
   assert(
@@ -32910,7 +33203,7 @@ await check('T253 搜索的落点：⇧+↵ 右槽窗口打开命中并关浮层
   assert(afterShift.cards.includes(probeId) && afterShift.win, `⇧+↵ 应把命中开进右槽窗口：${JSON.stringify(afterShift)}`)
 
   // ② 画廊加一张搜索小卡（画廊同时列着命令与工具面卡，选命令那行——hint 是命令名）
-  await page.locator('#dock-right-add').click()
+  await openSlotAdd(page, 'right')
   await page.waitForTimeout(120)
   // 行的挑选在 mousedown（pickActive），locator.click 会派发完整序列
   const picked = await page.locator('.layer .layer-item[data-id="cmd/core.search/open"]').count()
@@ -36428,7 +36721,7 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   // 默认左槽只留两颗命令（其余窗口级命令住顶栏入口条）；本用例要五颗叶子来验建盘/收齐/排序，
   // 先用「添加卡片」把三颗命令补进来（与用户手动加回同一条路径）。
   for (const label of ['回到今日', '命令面板', '设置']) {
-    await page.click('#dock-left-add')
+    await openSlotAdd(page, 'left')
     await page.waitForTimeout(120)
     await page.keyboard.type(label)
     await page.waitForTimeout(120)

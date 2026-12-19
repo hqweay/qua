@@ -168,13 +168,13 @@ body[data-theme-preset='forest-dark'] {
   --c-blue: light-dark(var(--p-blue), var(--p-blue-dark));
   --c-violet: light-dark(var(--p-violet), var(--p-violet-dark));
   --c-gray: light-dark(var(--p-gray), var(--p-gray-dark));
-  --c-red-soft: color-mix(in srgb, var(--c-red) 15%, transparent);
-  --c-orange-soft: color-mix(in srgb, var(--c-orange) 15%, transparent);
-  --c-yellow-soft: light-dark(#ffe58a, #6b5a1e);
-  --c-green-soft: color-mix(in srgb, var(--c-green) 15%, transparent);
-  --c-blue-soft: color-mix(in srgb, var(--c-blue) 15%, transparent);
-  --c-violet-soft: color-mix(in srgb, var(--c-violet) 15%, transparent);
-  --c-gray-soft: color-mix(in srgb, var(--c-gray) 15%, transparent);
+  --c-red-soft: oklch(from var(--c-red) calc(l * 1.2) c h / 0.22);
+  --c-orange-soft: oklch(from var(--c-orange) calc(l * 1.2) c h / 0.22);
+  --c-yellow-soft: oklch(from var(--c-yellow) calc(l * 1.2) c h / 0.22);
+  --c-green-soft: oklch(from var(--c-green) calc(l * 1.2) c h / 0.22);
+  --c-blue-soft: oklch(from var(--c-blue) calc(l * 1.2) c h / 0.22);
+  --c-violet-soft: oklch(from var(--c-violet) calc(l * 1.2) c h / 0.22);
+  --c-gray-soft: oklch(from var(--c-gray) calc(l * 1.2) c h / 0.22);
 
   /*
     **语义色＝颜料的别名**（强调／危险／警告／成功）。亮色侧本来就是这几个值，
@@ -208,9 +208,9 @@ body[data-theme-preset='forest-dark'] {
   --c-id-green-soft: var(--c-green-soft);
   --c-id-blue-soft: var(--c-blue-soft);
   --c-id-purple-soft: var(--c-violet-soft);
-  --c-id-cyan-soft: color-mix(in srgb, var(--c-id-cyan) 15%, transparent);
-  --c-id-pink-soft: color-mix(in srgb, var(--c-id-pink) 15%, transparent);
-  --c-id-yellow-soft: color-mix(in srgb, var(--c-id-yellow) 15%, transparent);
+  --c-id-cyan-soft: oklch(from var(--c-id-cyan) calc(l * 1.2) c h / 0.22);
+  --c-id-pink-soft: oklch(from var(--c-id-pink) calc(l * 1.2) c h / 0.22);
+  --c-id-yellow-soft: oklch(from var(--c-id-yellow) calc(l * 1.2) c h / 0.22);
 
   /* ══════ ② 语义槽 --ui-*（★ 主题插件只填这一层） ══════ */
   /* 表面：三档底色 ＋ 窗口底 */

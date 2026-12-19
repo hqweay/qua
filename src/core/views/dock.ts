@@ -24,7 +24,7 @@
  */
 
 import type { MsgId } from '../infra/msg.ts'
-import { isUtilityFaceId, type UtilityFaceId } from './utility-face.ts'
+import { isUtilityFaceId, UTILITY_FACES, type UtilityFaceId } from './utility-face.ts'
 
 /** 命令小卡的 key 前缀；只有「扁平 key」这一层用它，`DockEntry` 自己不存前缀 */
 export const DOCK_CMD_PREFIX = 'cmd:'
@@ -79,6 +79,9 @@ export function pruneEphemeralWindows(
   })
 }
 
+/** 实体卡（派生卡／工具面卡）实例隔离用的分隔符：实例 key 稳定且可读，旧条目不写它 */
+export const DOCK_INSTANCE_SEP = '@'
+
 /**
  * 宿主现算的派生卡（闭集；画廊、渲染、旧字节解析共用这一份）。
  */
@@ -88,18 +91,21 @@ export type DerivedCardId = 'belongs' | 'trash' | 'calendar' | 'library'
  * `utility` ＝ **工具面住进槽**（如搜索卡）。身份就是工具面目录里的那一个 id：
  * 同一张面在中心 tab 与槽里是同一个东西的两种挂载，不是两个概念。
  * 与派生卡分开的理由同目录的分法：工具面没有拥有者、没有条件，目录各自闭集。
+ *
+ * 派生卡／工具面卡可带 `instance`：同一面可添加多个实例（左右槽、同 tab 都能并存），
+ * 每个实例的状态、视图与 DOM 独立。缺省＝旧落盘条目，沿用原扁平 key（不迁移）。
  */
 export type DockEntry =
   | { kind: 'block'; block: string }
   /** 指向一个块的快捷小卡：与窗口卡是两条独立露面，能同时存在 */
   | { kind: 'shortcut'; block: string }
-  | { kind: 'derived'; card: DerivedCardId }
+  | { kind: 'derived'; card: DerivedCardId; instance?: string }
   /**
    * 一条命令的小卡／顶栏按钮。带参数的是「可完整绑定的调用」：自动化按
    * `automationId`、AI 配方按 `recipeId` —— 固定的是这次调用，不是裸命令名。
    */
   | { kind: 'cmd'; command: string; args?: Record<string, unknown> }
-  | { kind: 'utility'; face: UtilityFaceId }
+  | { kind: 'utility'; face: UtilityFaceId; instance?: string }
   /**
    * 收纳盘：只收叶子小卡（cmd／shortcut）的一张卡——卡头是把手，body 是小卡排。
    *
@@ -120,7 +126,7 @@ export function isBarEntry(entry: DockEntry): boolean {
   return isLeafEntry(entry) || entry.kind === 'tray'
 }
 
-/** 一张卡的扁平身份（DOM 属性／收起表／单卡表／拖拽载荷共用） */
+/** 一张卡的扁平身份（DOM 属性／收起表／单卡表／拖拽载荷共用）；派生/工具实例带实例后缀 */
 export function dockKey(entry: DockEntry): string {
   switch (entry.kind) {
     case 'block':
@@ -128,11 +134,11 @@ export function dockKey(entry: DockEntry): string {
     case 'shortcut':
       return `${DOCK_SHORTCUT_PREFIX}${entry.block}`
     case 'derived':
-      return entry.card
+      return entry.instance ? `${entry.card}${DOCK_INSTANCE_SEP}${entry.instance}` : entry.card
     case 'cmd':
       return `${DOCK_CMD_PREFIX}${entry.command}${cmdArgsKey(entry.args)}`
     case 'utility':
-      return `utility:${entry.face}`
+      return `utility:${entry.face}${entry.instance ? `${DOCK_INSTANCE_SEP}${entry.instance}` : ''}`
     case 'tray':
       return `${DOCK_TRAY_PREFIX}${entry.id}`
   }
@@ -157,13 +163,13 @@ export function activeDockTab(slot: { tabs: DockTab[]; activeTab: string }): Doc
 }
 
 /**
- * 工具卡的收起态键：默认 tab 沿用扁平 key，其它 tab 的派生/工具卡按 tab 分开；
- * 块窗口与小卡的键仍是扁平的（同一块只有一台编辑器、一份状态）。
+ * 工具卡的收起态键：默认 tab 沿用扁平 key，旧落盘（无实例 id）的派生/工具卡在其它 tab
+ * 按 tab 分开；带实例 id 的卡与块/小卡同口径，状态跟着唯一实例 key 走。
  */
 export function cardStateKey(tabId: string, entry: DockEntry): string {
   const key = dockKey(entry)
   if (tabId === DEFAULT_DOCK_TAB_ID) return key
-  if (entry.kind === 'derived' || entry.kind === 'utility') return `${tabId}:${key}`
+  if ((entry.kind === 'derived' || entry.kind === 'utility') && entry.instance === undefined) return `${tabId}:${key}`
   return key
 }
 
@@ -209,23 +215,47 @@ export function findDock(cards: DockEntry[], key: string): { list: DockEntry[]; 
 
 export type BarAlign = 'left' | 'right'
 
-/** 顶栏入口条的两段列表（prefs.dock.topbar 的读写形状） */
+/**
+ * 顶栏有四个可放区：第一行左侧工具区（红区 leftTools）、第一行右端常用命令区（rightTools）、
+ * 第二行编辑器抬头入口条左右两段（left／right，原绿区搬下来）。
+ * 右侧系统控件区不是入口条，不在这四区里。
+ */
+export type BarZone = 'leftTools' | 'rightTools' | BarAlign
+
+const BAR_ZONES: readonly BarZone[] = ['leftTools', 'rightTools', 'left', 'right']
+
+/** 顶栏入口条的四区列表（prefs.dock.topbar 的读写形状；旧字节缺 leftTools/rightTools 时视为空区） */
 export interface BarEntryLists {
+  leftTools?: DockEntry[]
+  rightTools?: DockEntry[]
   left: DockEntry[]
   right: DockEntry[]
+}
+
+/** 落盘形状始终带齐四区 */
+export interface BarPins extends BarEntryLists {
+  leftTools: DockEntry[]
+  rightTools: DockEntry[]
+}
+
+function barZoneList(bar: BarEntryLists, zone: BarZone): DockEntry[] | undefined {
+  if (zone === 'leftTools') return bar.leftTools
+  if (zone === 'rightTools') return bar.rightTools
+  return bar[zone]
 }
 
 export interface BarEntryLocation {
   list: DockEntry[]
   index: number
   tray: Extract<DockEntry, { kind: 'tray' }> | null
-  align: BarAlign
+  align: BarZone
 }
 
 /** 在入口条里按 key 定位条目（顶层或组内一层）；定位与摘除共用这一份下探 */
 export function locateBarEntry(bar: BarEntryLists, id: string): BarEntryLocation | null {
-  for (const align of ['left', 'right'] as const) {
-    const list = bar[align]
+  for (const align of BAR_ZONES) {
+    const list = barZoneList(bar, align)
+    if (!list) continue
     for (let i = 0; i < list.length; i++) {
       const e = list[i]!
       if (dockKey(e) === id) return { list, index: i, tray: null, align }
@@ -244,9 +274,9 @@ export function takeBarEntryFromBar(bar: BarEntryLists, id: string): DockEntry |
   if (!loc) return null
   const [entry] = loc.list.splice(loc.index, 1)
   if (loc.tray && loc.tray.cards.length === 0) {
-    const outer = bar[loc.align]
-    const at = outer.indexOf(loc.tray)
-    if (at >= 0) outer.splice(at, 1)
+    const outer = barZoneList(bar, loc.align)
+    const at = outer?.indexOf(loc.tray) ?? -1
+    if (at >= 0) outer!.splice(at, 1)
   }
   return entry ?? null
 }
@@ -258,17 +288,19 @@ export function isMovableBarLeaf(bar: BarEntryLists, id: string): boolean {
 }
 
 export type BarDropSpot =
-  | { kind: 'order'; align: BarAlign; targetId: string | null; place: 'before' | 'after' }
+  | { kind: 'order'; align: BarZone; targetId: string | null; place: 'before' | 'after' }
   | { kind: 'into'; trayId: string }
 
 export function barTrayOfId(bar: BarEntryLists, id: string): Extract<DockEntry, { kind: 'tray' }> | null {
-  for (const list of [bar.left, bar.right]) {
+  for (const zone of BAR_ZONES) {
+    const list = barZoneList(bar, zone)
+    if (!list) continue
     for (const e of list) if (e.kind === 'tray' && dockKey(e) === id) return e
   }
   return null
 }
 
-/** 把条目插进入口条；调用方先做重/叶子校验，这里只认落点（缺省落左段末尾） */
+/** 把条目插进入口条；调用方先做重/叶子校验，这里只认落点（缺省落绿区左段末尾） */
 export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarDropSpot | null): boolean {
   if (spot?.kind === 'into') {
     const tray = barTrayOfId(bar, spot.trayId)
@@ -276,8 +308,19 @@ export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarD
     tray.cards.push(entry)
     return true
   }
-  const align: BarAlign = spot?.kind === 'order' ? spot.align : 'left'
-  const list = bar[align]
+  const align: BarZone = spot?.kind === 'order' ? spot.align : 'left'
+  let list = barZoneList(bar, align)
+  if (!list) {
+    if (align === 'leftTools' && bar.leftTools === undefined) {
+      bar.leftTools = []
+      list = bar.leftTools
+    } else if (align === 'rightTools' && bar.rightTools === undefined) {
+      bar.rightTools = []
+      list = bar.rightTools
+    } else {
+      return false
+    }
+  }
   let index = list.length
   if (spot?.kind === 'order' && spot.targetId !== null) {
     const ti = list.findIndex((e) => dockKey(e) === spot.targetId)
@@ -285,6 +328,33 @@ export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarD
   }
   list.splice(index, 0, entry)
   return true
+}
+
+/**
+ * 顶栏入口迁移/排序的原子动作：先验落点，再摘出并插入。失败时输入零改动
+ * （不丢项、不重复）；红区、上行右端区、下行左右段之间、区内、进出组都走这一条。
+ */
+export function moveBarEntryInBar(bar: BarEntryLists, id: string, spot: BarDropSpot): boolean {
+  const src = locateBarEntry(bar, id)
+  if (!src) return false
+  const entry = src.list[src.index]!
+  if (spot.kind === 'into') {
+    if (src.tray && dockKey(src.tray) === spot.trayId) return false
+    if (!isLeafEntry(entry)) return false
+    const target = barTrayOfId(bar, spot.trayId)
+    if (!target || target.cards.some((c) => dockKey(c) === id)) return false
+    takeBarEntryFromBar(bar, id)
+    target.cards.push(entry)
+    return true
+  }
+  if (spot.targetId === id) return false
+  if (!barZoneList(bar, spot.align)) return false
+  if (spot.targetId !== null) {
+    const target = locateBarEntry(bar, spot.targetId)
+    if (!target || target.align !== spot.align || target.tray) return false
+  }
+  takeBarEntryFromBar(bar, id)
+  return insertBarEntry(bar, entry, spot)
 }
 
 export type CardToBarPlan =
@@ -428,6 +498,46 @@ export const DERIVED_CARDS: readonly DerivedCardDecl[] = [
 
 export function isDerivedCardId(v: unknown): v is DerivedCardId {
   return typeof v === 'string' && DERIVED_CARDS.some((d) => d.id === v)
+}
+
+/** 读路径判「这一槽里已经有它」：与 `findDock` 同一份顶层＋盘内匹配（不复制下探规则） */
+export function hasDockEntry(cards: readonly DockEntry[], key: string): boolean {
+  return findDock(cards as DockEntry[], key) !== null
+}
+
+/** 单卡的图标解析器：块/命令/快捷卡的身份图标由装配层按当前库与命令表现算 */
+export type DockTabIconResolver = (entry: DockEntry) => string | undefined
+
+/**
+ * 页签前置图标：**从页签内容派生**，不落盘、不改旧 tab 结构。
+ * 空页签给添加入口图标，多卡给分层图标；单卡用该卡自己的图标（派生/工具面查目录，
+ * 块/命令/快捷卡交给解析器按身份与入口图标现算）。
+ */
+export function dockTabIcon(cards: readonly DockEntry[], resolveIcon?: DockTabIconResolver): string {
+  const live = cards.filter((e) =>
+    e.kind === 'tray'
+      ? e.cards.length > 0
+      : e.kind === 'utility'
+        ? UTILITY_FACES.some((d) => d.id === e.face && d.slot === true)
+        : true,
+  )
+  if (live.length === 0) return 'lucide:square-plus'
+  if (live.length > 1) return 'lucide:layers'
+  const only = live[0]!
+  switch (only.kind) {
+    case 'derived':
+      return DERIVED_CARDS.find((d) => d.id === only.card)?.icon ?? 'lucide:layout-grid'
+    case 'utility':
+      return UTILITY_FACES.find((d) => d.id === only.face)?.icon ?? 'lucide:layout-grid'
+    case 'tray':
+      return 'lucide:layers'
+    case 'shortcut':
+      return resolveIcon?.(only)?.trim() || 'lucide:pin'
+    case 'cmd':
+      return resolveIcon?.(only)?.trim() || 'lucide:command'
+    case 'block':
+      return resolveIcon?.(only)?.trim() || 'lucide:file-text'
+  }
 }
 
 /**
@@ -581,7 +691,9 @@ function dockEntryOf(raw: unknown): DockEntry | null {
   }
   if (o.kind === 'derived') {
     // 未知派生卡 id ⇒ 丢掉：它没有渲染器，留着只会是一张看不见、也关不掉的卡
-    return isDerivedCardId(o.card) ? { kind: 'derived', card: o.card } : null
+    if (!isDerivedCardId(o.card)) return null
+    const instance = instanceOf(o.instance)
+    return instance === undefined ? { kind: 'derived', card: o.card } : { kind: 'derived', card: o.card, instance }
   }
   if (o.kind === 'cmd') {
     if (typeof o.command !== 'string' || o.command === '') return null
@@ -593,9 +705,18 @@ function dockEntryOf(raw: unknown): DockEntry | null {
   }
   // 未知工具面 id ⇒ 丢掉（与派生卡同一条理由：没有渲染器，留着就是一张看不见也关不掉的卡）
   if (o.kind === 'utility') {
-    return isUtilityFaceId(o.face) ? { kind: 'utility', face: o.face } : null
+    if (!isUtilityFaceId(o.face)) return null
+    const instance = instanceOf(o.instance)
+    return instance === undefined ? { kind: 'utility', face: o.face } : { kind: 'utility', face: o.face, instance }
   }
   return null
+}
+
+/** 旧落盘没有实例字段；空串/坏形状按缺省处理（同一条条目仍用原扁平 key 稳定读取） */
+function instanceOf(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return trimmed === '' ? undefined : trimmed
 }
 
 /**

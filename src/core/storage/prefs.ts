@@ -22,12 +22,13 @@ import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import type { PageMode } from '../model/model.ts'
-import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, type DockEntry, type DockTab } from '../views/dock.ts'
+import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
+export type { BarPins }
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -328,7 +329,13 @@ export interface Prefs {
    * 正文里的 URL 不触发取标题；这是本机行为偏好，不进库、不参与同步。
    */
   linkTitleOnPaste: boolean
-  /** 链接前显示站点图标（设备态）：默认关，开启后才联网取图标（失败有地球兜底） */
+  /**
+   * **链接前显示站点图标**（设备态）：默认关。
+   *
+   * 桌面版开启后，外链前异步显示站点 favicon（主进程抓取转 data URL），
+   * 成功图标有界缓存、失败/离线显示地球兜底并在下次联网或再次看到时重试；
+   * 只影响显示，不写库、不参与同步。
+   */
   linkFavicons: boolean
   /**
    * **后台常驻**（设备态）：默认关、不随系统自启。
@@ -347,7 +354,11 @@ export interface Prefs {
    * （换机器那条引用就悬空，而悬空引用还躺在会同步的库内容里）。
    */
   ai: AiPrefs
-  /** 助手多会话（设备态）：本地会话列表、活跃会话与草稿/材料/附件/模型选择；不进库、不同步 */
+  /**
+   * **助手多会话**（设备态）：这台机器上的本地工作会话列表、当前活跃会话与各会话
+   * 的稳定输入状态（消息、材料、附件、草稿、模型/权限/思考选择）。只存 `configId:model`
+   * 的选择值，凭据仍只按 configId 住系统钥匙串，不在这份 JSON 里；不进库、不参与同步。
+   */
   assistantSessions: AssistantSessionsState
   /**
    * User-editable AI recipes (library state): prompt templates, selected context
@@ -386,27 +397,24 @@ export interface DockSlotPrefs {
   tabs: DockTab[]
   /** 当前 tab 的稳定 id（找不到时读第一张） */
   activeTab: string
-}
-
-/** 顶栏入口条是两侧对齐的两段：左段贴左、右段贴右；同一条目只在一侧。 */
-export interface BarPins {
-  left: DockEntry[]
-  right: DockEntry[]
+  /** 右槽虚拟「AI 助手」页签在普通页签间的插入位；缺省/越界＝末尾，不写入普通 tabs */
+  assistantTabIndex?: number
 }
 
 export interface DockPrefs {
   left: DockSlotPrefs
   right: DockSlotPrefs
   /**
-   * 顶栏入口条：两段用户排过序的叶子入口（cmd／shortcut／tray），设备布局的一部分。
+   * 顶栏入口条三区：左侧工具区（红区）与中段左/右两段（绿区）。
+   * 用户排过序的叶子入口（cmd／shortcut／tray），设备布局的一部分；
    * 与槽里的小卡共用同一份条目模型；条上没有 tab，也没有窗口卡／派生卡。
    */
   topbar: BarPins
   /**
    * 收起的卡（**只记收起的**，与块的 `folded` 同一口径）。
    *
-   * 按卡片实例 id 存——跨槽移动后状态跟着卡走；不按 `(side,id)`。
-   * 收起只隐藏 body，不销毁编辑器（窗口里可能有正在输入的表单/正文）。
+   * 按卡片实例 id（`cardStateKey`：派生/工具卡含实例后缀）存——跨槽移动后状态跟着卡走；
+   * 不按 `(side,id)`。收起只隐藏 body，不销毁编辑器（窗口里可能有正在输入的表单/正文）。
    */
   collapsedCards: Record<string, true>
   /**
@@ -428,9 +436,10 @@ export interface DockPrefs {
 /**
  * 默认家具卡的播种版本：改动 `DEFAULT_DOCK` 的新卡时加一，老库才会补。
  * 只用于「补一次」，不参与布局判断。
- * v3：桌面助手改住第二行编辑器抬头，旧版顶栏里的助手入口一次性摘除。
+ * v3：桌面助手改住最右常驻轨道，旧版顶栏里的助手入口一次性摘除。
+ * v4：旧默认顶栏六项拆成 左工具区（前进后退）/中段（搜索、今天、面板）/右端（设置）。
  */
-export const DOCK_SEED_VERSION = 3
+export const DOCK_SEED_VERSION = 4
 
 /**
  * 默认槽状态：**左右都开**。
@@ -467,20 +476,35 @@ export const DEFAULT_DOCK: DockPrefs = {
   },
   // 窗口级常驻命令住顶栏入口条；与左槽小卡同一目标只留一个默认家（不再两头各一颗）
   topbar: {
-    left: [
+    leftTools: [
       { kind: 'cmd', command: 'core.history/back' },
       { kind: 'cmd', command: 'core.history/forward' },
+    ],
+    left: [
       { kind: 'cmd', command: 'core.search/open' },
       { kind: 'cmd', command: 'core.journal/today' },
       { kind: 'cmd', command: 'core.command-palette/show' },
-      { kind: 'cmd', command: 'core.settings/open' },
     ],
-    right: [],
+    right: [{ kind: 'cmd', command: 'core.settings/open' }],
+    rightTools: [],
   },
   collapsedCards: {},
   pinnedCards: {},
   seededDefaults: DOCK_SEED_VERSION,
 }
+
+/** 旧默认顶栏：六颗全在中段左段；只在版本位 < 4 且精确匹配时迁一次 */
+const LEGACY_DEFAULT_TOPBAR_LEFT: readonly DockEntry[] = [
+  { kind: 'cmd', command: 'core.history/back' },
+  { kind: 'cmd', command: 'core.history/forward' },
+  { kind: 'cmd', command: 'core.search/open' },
+  { kind: 'cmd', command: 'core.journal/today' },
+  { kind: 'cmd', command: 'core.command-palette/show' },
+  { kind: 'cmd', command: 'core.settings/open' },
+]
+
+const sameBarEntries = (a: readonly DockEntry[], b: readonly DockEntry[]): boolean =>
+  a.length === b.length && a.every((e, i) => dockKey(e) === dockKey(b[i]!))
 
 export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
@@ -594,11 +618,15 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       used.add(tab.id)
     }
     const activeRaw = slot?.activeTab
+    const assistantRaw = side === 'right' && typeof slot?.assistantTabIndex === 'number' && Number.isFinite(slot.assistantTabIndex)
+      ? Math.max(0, Math.floor(slot.assistantTabIndex))
+      : null
     return {
       open: typeof slot?.open === 'boolean' ? slot.open : fallback.open,
       width: typeof slot?.width === 'number' && Number.isFinite(slot.width) ? slot.width : null,
       tabs,
       activeTab: typeof activeRaw === 'string' && used.has(activeRaw) ? activeRaw : tabs[0]!.id,
+      ...(assistantRaw !== null && assistantRaw < tabs.length ? { assistantTabIndex: assistantRaw } : {}),
       // 旧「钉住清单」只在它真的并进 cards 时认（`cards` 一旦存在就只认它）
       legacyPinned: hasCards ? [] : pins,
     }
@@ -607,28 +635,38 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
   const left = pick('left', dock?.left, DEFAULT_DOCK.left, legacyPins(dock?.left))
   const right = pick('right', dock?.right, DEFAULT_DOCK.right, legacyPins(dock?.right))
   /**
-   * 旧布局没有 topbar 这一格 ⇒ 播种一次默认入口；已有形状（哪怕两段皆空）
-   * 就只认用户排过的那份。两段之间同一条目只留先出现的一侧（左先到先得）。
+   * 旧布局没有 topbar 这一格 ⇒ 播种一次默认入口；已有形状（哪怕四区皆空）
+   * 就只认用户排过的那份（旧字节缺 leftTools/rightTools 时对应区为空，其余原样）。
+   * 四区之间同一条目只留先出现的一区（红区 → 上行右端区 → 下行左段 → 下行右段）。
    */
   const topbar: BarPins = (() => {
     const raw = dock?.topbar as unknown
     const read = (v: unknown): DockEntry[] => canonicalBarEntries(v)
+    const rawObj =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as { leftTools?: unknown; rightTools?: unknown; left?: unknown; right?: unknown })
+        : null
+    let leftTools: DockEntry[] = []
+    let rightTools: DockEntry[] = []
     let left: DockEntry[]
     let right: DockEntry[]
     if (Array.isArray(raw)) {
       left = read(raw)
       right = []
-    } else if (raw && typeof raw === 'object') {
-      const o = raw as { left?: unknown; right?: unknown }
-      left = read(o.left)
-      right = read(o.right)
+    } else if (rawObj) {
+      leftTools = read(rawObj.leftTools)
+      rightTools = read(rawObj.rightTools)
+      left = read(rawObj.left)
+      right = read(rawObj.right)
     } else {
+      leftTools = read(DEFAULT_DOCK.topbar.leftTools)
+      rightTools = read(DEFAULT_DOCK.topbar.rightTools)
       left = read(DEFAULT_DOCK.topbar.left)
       right = read(DEFAULT_DOCK.topbar.right)
     }
     const seedVersion = dock?.seededDefaults ?? 0
     /**
-     * 桌面助手改住第二行编辑器抬头后，旧版播种/固定进顶栏的助手入口只摘一次；
+     * 桌面助手改住最右常驻轨道后，旧版播种/固定进顶栏的助手入口只摘一次；
      * 其它入口（含盘内成员）原样保留，Web 路径布局完全不动。
      */
     if (options.desktop && seedVersion < 3) {
@@ -656,16 +694,58 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
         }
         return changed ? out : entries
       }
+      leftTools = stripAssistant(leftTools)
+      rightTools = stripAssistant(rightTools)
       left = stripAssistant(left)
       right = stripAssistant(right)
     }
-    const seen = new Set<string>()
-    for (const e of left) {
-      seen.add(dockKey(e))
-      if (e.kind === 'tray') for (const m of e.cards) seen.add(dockKey(m))
+    /**
+     * 旧默认六项（全挤在绿左段）一次性迁到新默认三区：只认精确匹配且旧字节
+     * 没有 leftTools 这一格；用户自定义与盘、以及迁完后再改回的布局都不再动。
+     */
+    if (
+      seedVersion < 4 &&
+      raw !== undefined &&
+      !(rawObj && rawObj.leftTools !== undefined) &&
+      sameBarEntries(leftTools, []) &&
+      sameBarEntries(left, LEGACY_DEFAULT_TOPBAR_LEFT) &&
+      sameBarEntries(right, [])
+    ) {
+      leftTools = read(DEFAULT_DOCK.topbar.leftTools)
+      rightTools = read(DEFAULT_DOCK.topbar.rightTools)
+      left = read(DEFAULT_DOCK.topbar.left)
+      right = read(DEFAULT_DOCK.topbar.right)
     }
-    right = right.filter((e) => !seen.has(dockKey(e)) && (e.kind !== 'tray' || e.cards.every((m) => !seen.has(dockKey(m)))))
-    return { left, right }
+    const seen = new Set<string>()
+    const keep = (entries: DockEntry[]): DockEntry[] => {
+      const out: DockEntry[] = []
+      for (const e of entries) {
+        if (seen.has(dockKey(e))) continue
+        if (e.kind !== 'tray') {
+          out.push(e)
+          continue
+        }
+        // 盘里只摘跨区重复的成员，不把同盘其它成员连坐丢掉
+        const cards = e.cards.filter((m) => !seen.has(dockKey(m)))
+        if (cards.length === 0) continue
+        out.push(cards.length === e.cards.length ? e : { ...e, cards })
+      }
+      return out
+    }
+    const remember = (entries: DockEntry[]): void => {
+      for (const e of entries) {
+        seen.add(dockKey(e))
+        if (e.kind === 'tray') for (const m of e.cards) seen.add(dockKey(m))
+      }
+    }
+    leftTools = keep(leftTools)
+    remember(leftTools)
+    rightTools = keep(rightTools)
+    remember(rightTools)
+    left = keep(left)
+    remember(left)
+    right = keep(right)
+    return { leftTools, rightTools, left, right }
   })()
   /**
    * 新默认卡只在老布局上补一次。判据是版本位而非「有没有这张卡」：用户主动移出的卡
@@ -680,7 +760,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       tab.cards.splice(at === -1 ? tab.cards.length : at, 0, { kind: 'derived', card: 'library' })
     }
   }
-  // 跨侧仍唯一：同一块/派生卡不留在两边；同一侧的不同 tab 可以各摆一份。
+  // 旧落盘没有实例 id：同一个 key（块／旧派生卡／旧工具面）不留在两边；
+  // 带 instance 的派生卡／工具面按唯一实例 key 区分，左右槽与同 tab 都可并存。
   // `cmd` 没有窗口状态可冲突，两侧都可以有。盘摊平一层参与去重。
   const shared = (e: DockEntry): boolean => e.kind !== 'cmd'
   const leftKeys = new Set<string>()
@@ -887,7 +968,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     imageAvif: typeof p.imageAvif === 'boolean' ? p.imageAvif : false,
     // 布尔偏好只认 true/false：坏值回默认（粘贴链接自动取标题默认关，避免默认联网）
     linkTitleOnPaste: typeof p.linkTitleOnPaste === 'boolean' ? p.linkTitleOnPaste : false,
-    // 链接站点图标默认关：开启后才联网取图标（失败有地球兜底）
+    // 链接站点图标默认关：开启后才联网取图标（失败有地球兜底，缓存只在设备侧）
     linkFavicons: typeof p.linkFavicons === 'boolean' ? p.linkFavicons : false,
     // 后台常驻默认关：必须用户显式开启且托盘可用才隐藏最后窗口
     backgroundResident: typeof p.backgroundResident === 'boolean' ? p.backgroundResident : false,
@@ -976,7 +1057,13 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     dock: {
       // `legacyPinned` 只在归一内部用，不进落盘形状
       left: { open: left.open, width: left.width, tabs: left.tabs, activeTab: left.activeTab },
-      right: { open: right.open, width: right.width, tabs: right.tabs, activeTab: right.activeTab },
+      right: {
+        open: right.open,
+        width: right.width,
+        tabs: right.tabs,
+        activeTab: right.activeTab,
+        ...(typeof right.assistantTabIndex === 'number' ? { assistantTabIndex: right.assistantTabIndex } : {}),
+      },
       topbar,
       collapsedCards,
       pinnedCards,

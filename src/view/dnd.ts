@@ -33,6 +33,9 @@ export const TRASH_MIME = 'application/x-qua-trash-block'
 /** 侧槽卡片载荷的 MIME：只有它能被当成「拖的是一张卡」（移动窗口/排序） */
 export const CARD_MIME = 'application/x-qua-dock-card'
 
+/** 侧槽页签标签载荷的 MIME：拖拽排序（同一侧栏内重排，必要时跨左右栏移动） */
+export const DOCK_TAB_MIME = 'application/x-qua-dock-tab'
+
 /** 顶栏入口载荷的 MIME：只承载入口条内重排／移入分组，不进槽的卡片命名空间 */
 export const PIN_MIME = 'application/x-qua-pin'
 
@@ -294,6 +297,10 @@ export function hasCardPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(CARD_MIME) ?? false
 }
 
+export function hasDockTabPayload(dt: DataTransfer | null): boolean {
+  return dt?.types?.includes(DOCK_TAB_MIME) ?? false
+}
+
 export function hasPinPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(PIN_MIME) ?? false
 }
@@ -309,7 +316,7 @@ export function hasTagPayload(dt: DataTransfer | null): boolean {
 
 /** 内部载荷总判据：任一自家 MIME 在场（悬停期读 `types` 即可） */
 export function hasInternalPayload(dt: DataTransfer | null): boolean {
-  return hasBlockPayload(dt) || hasTrashPayload(dt) || hasCardPayload(dt) || hasPinPayload(dt) || hasTabPayload(dt) || hasTagPayload(dt)
+  return hasBlockPayload(dt) || hasTrashPayload(dt) || hasCardPayload(dt) || hasPinPayload(dt) || hasTabPayload(dt) || hasTagPayload(dt) || hasDockTabPayload(dt)
 }
 
 /**

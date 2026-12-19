@@ -33,12 +33,26 @@ export type IconSize = 'sm' | 'md' | 'lg'
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
 /**
- * 画一个图标。
+ * 应用 chrome 专用字形：只在代码里按 `qua:` 引用名画，不进入 Lucide 图标值空间，
+ * 也不落库、不进图标选择器。与 Lucide 共用 24 网格、2px 圆头圆角、`currentColor`。
  *
- * ⚠️ `innerHTML` 的内容是 **catalog 的静态表**（vendor 的上游 path），不是用户输入；
- *    任何来自属性的值都只经过 `isIconRef` 的白名单查表，不会拼进标记。
+ * 左右槽开关共用同一个与 Lucide 同满框的圆角窗框（18×18 内缩，20px 档约 15px，与邻接图标同视觉尺寸）：
+ * 展开态在槽侧填一根较粗的圆头实心竖条（面板在场），收起态同位置收成一根细竖线
+ * （槽仍以窄边示意，不留空框）；左右互为镜像，图标保留窗框边界、不铺满画布。
  */
-export function createIcon(name: IconName, size: IconSize = 'md'): SVGSVGElement {
+const CHROME_ICON_PATHS = {
+  'qua:dock-left-open':
+    '<rect x="3" y="3" width="18" height="18" rx="3" /><rect x="6.5" y="7" width="3" height="10" rx="1.5" fill="currentColor" stroke="none" />',
+  'qua:dock-right-open':
+    '<rect x="3" y="3" width="18" height="18" rx="3" /><rect x="14.5" y="7" width="3" height="10" rx="1.5" fill="currentColor" stroke="none" />',
+  'qua:dock-left-closed':
+    '<rect x="3" y="3" width="18" height="18" rx="3" /><rect x="7.25" y="7" width="1.5" height="10" rx="0.75" fill="currentColor" stroke="none" />',
+  'qua:dock-right-closed':
+    '<rect x="3" y="3" width="18" height="18" rx="3" /><rect x="15.25" y="7" width="1.5" height="10" rx="0.75" fill="currentColor" stroke="none" />',
+} as const
+export type ChromeIconRef = keyof typeof CHROME_ICON_PATHS
+
+function createSvgShell(size: IconSize): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('viewBox', '0 0 24 24')
   svg.setAttribute('fill', 'none')
@@ -50,8 +64,32 @@ export function createIcon(name: IconName, size: IconSize = 'md'): SVGSVGElement
   svg.setAttribute('focusable', 'false')
   svg.classList.add('ico')
   svg.dataset.size = size
+  return svg
+}
+
+/**
+ * 画一个图标。
+ *
+ * ⚠️ `innerHTML` 的内容是 **catalog 的静态表**（vendor 的上游 path），不是用户输入；
+ *    任何来自属性的值都只经过 `isIconRef` 的白名单查表，不会拼进标记。
+ */
+export function createIcon(name: IconName, size: IconSize = 'md'): SVGSVGElement {
+  const svg = createSvgShell(size)
   svg.innerHTML = ICON_PATHS[name]
   return svg
+}
+
+export function createChromeIcon(ref: ChromeIconRef, size: IconSize = 'md'): SVGSVGElement {
+  const svg = createSvgShell(size)
+  svg.innerHTML = CHROME_ICON_PATHS[ref]
+  return svg
+}
+
+/** 只给应用 chrome 用的图标槽：写 `data-icon` 并换成 `qua:` 私有字形，不认任意字符串。 */
+export function renderChromeIcon(host: HTMLElement, ref: ChromeIconRef, size: IconSize = 'md'): void {
+  host.replaceChildren()
+  host.dataset.icon = ref
+  host.appendChild(createChromeIcon(ref, size))
 }
 
 /** 图标槽的值是不是一个图标引用（只有 `lucide:` 前缀进查表，其余一律当字面文本） */

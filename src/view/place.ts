@@ -14,6 +14,14 @@
  *    因为「读 box 尺寸」必须发生在 box 已经进文档之后，那是调用方的时序问题。
  */
 
+/** 视口坐标系里的一个矩形（避让区等场景复用）。 */
+export interface PlaceRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
 /** 一块浮层相对锚点的落位输入。尺寸由调用方量好传进来，这里不碰 DOM。 */
 export interface Placement {
   /** 浮层尺寸（已量好） */
@@ -36,6 +44,11 @@ export interface Placement {
   gap: number
   /** 与视口边缘的最小留白 */
   pad: number
+  /**
+   * 任何候选位置都不许压到的矩形（原生窗口控件这类系统层）。
+   * 落进去会被系统盖住：先换面，再沿竖向让出避让区；都不行才退回普通夹取。
+   */
+  avoid?: readonly PlaceRect[]
 }
 
 export interface PlacementResult {
@@ -52,6 +65,38 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.min(Math.max(v, lo), Math.max(lo, hi))
 }
 
+/** 浮层矩形是否压进任一避让区（严格相交；贴边不算压） */
+function hitsAvoid(left: number, top: number, boxW: number, boxH: number, avoid: readonly PlaceRect[]): boolean {
+  const right = left + boxW
+  const bottom = top + boxH
+  return avoid.some((r) => left < r.right && right > r.left && top < r.bottom && bottom > r.top)
+}
+
+/**
+ * 同一竖直落点下，绕开与它纵向相交的避让区所需的水平候选（原位置优先，再贴避让区左右两侧）。
+ * 顶栏右端工具紧挨原生窗控区时，提示不能只靠换面/下移，还要能向左让出安全区。
+ */
+function avoidLefts(
+  left: number,
+  top: number,
+  boxW: number,
+  boxH: number,
+  avoid: readonly PlaceRect[],
+  vw: number,
+  pad: number,
+): number[] {
+  const maxLeft = Math.max(pad, vw - boxW - pad)
+  const clampLeft = (x: number): number => Math.min(Math.max(x, pad), maxLeft)
+  const xs = [clampLeft(left)]
+  for (const r of avoid) {
+    if (!(top < r.bottom && top + boxH > r.top)) continue
+    xs.push(clampLeft(r.left - boxW), clampLeft(r.right))
+  }
+  return [...new Set(xs.map((x) => Math.round(x * 1000) / 1000))].sort(
+    (a, b) => Math.abs(a - left) - Math.abs(b - left),
+  )
+}
+
 /**
  * 算出浮层的左上角坐标。
  *
@@ -60,9 +105,10 @@ function clamp(v: number, lo: number, hi: number): number {
  *   2. **竖直**优先放 `side`，放不下就翻面；翻面也放不下就夹进视口；
  *   3. **没有锚点**时水平居中、竖直落在视口上部（`0.16 * vh`）——
  *      命令面板这类「不属于任何一处」的浮层都走这一档。
+ *   传了 `avoid` 时，落位还要绕开系统窗口控件区（先换面，再沿竖向让出，必要时水平让开）。
  */
 export function placeNear(p: Placement): PlacementResult {
-  const { boxW, boxH, vw, vh, anchor, side, align, gap, pad } = p
+  const { boxW, boxH, vw, vh, anchor, side, align, gap, pad, avoid } = p
 
   if (!anchor) {
     return {
@@ -95,6 +141,47 @@ export function placeNear(p: Placement): PlacementResult {
   const secondary = preferBelow ? above : below
   const primaryFits = primary >= pad && primary + boxH <= vh - pad
   const secondaryFits = secondary >= pad && secondary + boxH <= vh - pad
+
+  if (!avoid || avoid.length === 0) {
+    if (primaryFits) return { left, top: primary, flipped: false, clamped: false }
+    if (secondaryFits) return { left, top: secondary, flipped: true, clamped: false }
+    return { left, top: clamp(primary, pad, vh - boxH - pad), flipped: false, clamped: true }
+  }
+
+  // 有避让区：先按主侧/副侧找不压避让区且竖向放得下的位置
+  const sides: Array<{ side: 'below' | 'above'; top: number; fits: boolean }> = preferBelow
+    ? [
+        { side: 'below', top: below, fits: primaryFits },
+        { side: 'above', top: above, fits: secondaryFits },
+      ]
+    : [
+        { side: 'above', top: above, fits: primaryFits },
+        { side: 'below', top: below, fits: secondaryFits },
+      ]
+  for (const s of sides) {
+    if (!s.fits) continue
+    for (const x of avoidLefts(left, s.top, boxW, boxH, avoid, vw, pad)) {
+      if (!hitsAvoid(x, s.top, boxW, boxH, avoid)) {
+        return { left: x, top: s.top, flipped: s.side !== side, clamped: false }
+      }
+    }
+  }
+  // 两侧都被避让区压住：沿当前侧向外推，直到让开水平相交的避让区；必要时再水平让开
+  for (const s of sides) {
+    if (!s.fits) continue
+    let top = s.top
+    for (const r of avoid) {
+      if (!(left < r.right && left + boxW > r.left)) continue
+      if (s.side === 'below' && top < r.bottom) top = r.bottom
+      else if (s.side === 'above' && top + boxH > r.top) top = r.top - boxH
+    }
+    if (top < pad || top + boxH > vh - pad) continue
+    for (const x of avoidLefts(left, top, boxW, boxH, avoid, vw, pad)) {
+      if (!hitsAvoid(x, top, boxW, boxH, avoid)) {
+        return { left: x, top, flipped: s.side !== side, clamped: false }
+      }
+    }
+  }
 
   if (primaryFits) return { left, top: primary, flipped: false, clamped: false }
   if (secondaryFits) return { left, top: secondary, flipped: true, clamped: false }

@@ -7,6 +7,7 @@
  *   · **一行一件事**：快捷键行读成「命令名 …… 键位」，改键位＝点键位、按新的。
  *     捕获期间整份按键归这一行（Esc 取消），别的命令不能被半路触发。
  */
+import '../../styles/settings-mcp.css'
 import {
   eventKeyId,
   keyLabel,
@@ -21,10 +22,8 @@ import { datePatternIssue } from '../../core/infra/date-pattern.ts'
 import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { SettingsSection } from '../../core/views/surface.ts'
-import '../../styles/settings-mcp.css'
 import { themeIssueText } from '../../core/infra/theme.ts'
 import type { ThemeIssue, ThemeVariant } from '../../core/theme/definition.ts'
-import { pickOne } from '../chrome/pick-one.ts'
 import type { ThemePluginApi, ThemePluginSnapshot } from '../../core/theme/plugin-api.ts'
 
 /** 同步配置面板的最小接口（`SyncConfigPanel` 结构上满足；设置面不认识它的内部） */
@@ -204,6 +203,7 @@ export class SettingsFace {
   /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
   /** 本机接口页在途读的序号（离开页面后旧回执不许往已换掉的身体里画） */
   private apiSeq = 0
+  /** MCP 配置复制按钮的「已复制」复位定时器（切页/重画/销毁都要收） */
   private apiMcpCopyTimer: number | null = null
   private aboutToken = 0
   private aboutBusy = false
@@ -283,7 +283,6 @@ export class SettingsFace {
   }
 
   dispose(): void {
-    this.clearApiMcpCopyTimer()
     this.capturingId = null
     this.confirmConflict = null
     this.capturingBoss = false
@@ -296,6 +295,7 @@ export class SettingsFace {
     this.syncPanel = null
     this.aiPanel?.dispose()
     this.aiPanel = null
+    this.clearApiMcpCopyTimer()
     // 关于页的异步回复到此作废（面已经拆了，不能再往里画）
     this.aboutToken += 1
     this.aboutBusy = false
@@ -423,6 +423,7 @@ export class SettingsFace {
   }
 
   private renderBody(): void {
+    this.clearApiMcpCopyTimer()
     // 离开关于页：在途的静默检查/主动检查都不许再往已经换掉的身体里画
     if (this.activeTab !== 'about') {
       this.aboutToken += 1
@@ -462,9 +463,24 @@ export class SettingsFace {
 
   /* ---------------------------------------------------------- 机器接口 */
 
+  private clearApiMcpCopyTimer(): void {
+    if (this.apiMcpCopyTimer === null) return
+    window.clearTimeout(this.apiMcpCopyTimer)
+    this.apiMcpCopyTimer = null
+  }
+
+  private flashApiMcpCopied(button: HTMLButtonElement): void {
+    this.clearApiMcpCopyTimer()
+    button.textContent = t('ui.settings.api.mcpCopied')
+    this.apiMcpCopyTimer = window.setTimeout(() => {
+      this.apiMcpCopyTimer = null
+      button.textContent = t('ui.settings.api.mcpCopy')
+    }, 1500)
+  }
+
   /**
    * 本机 HTTP 接口的端点与令牌：面只读、轮换走桥（令牌住主进程，面拿到的只是显示副本）。
-   * 一行一件事：端点（只读）、令牌（只读＋轮换钮）、运行态（状态行）。
+   * 一行一件事：端点（只读）、令牌（只读＋轮换钮）、MCP 端点（只读＋复制配置）、运行态（状态行）。
    */
   private sectionApi(): HTMLElement {
     const sec = document.createElement('section')
@@ -527,6 +543,7 @@ export class SettingsFace {
     mcpState.dataset.apiMcpState = ''
     mcpState.hidden = true
     mcpMain.append(mcpLabel, mcpHint, mcpMeta, mcpState)
+
     const mcpControl = document.createElement('div')
     mcpControl.className = 'settings-row-control settings-mcp-control'
     const mcpEndpointEl = document.createElement('input')
@@ -629,21 +646,6 @@ export class SettingsFace {
     return sec
   }
 
-  private clearApiMcpCopyTimer(): void {
-    if (this.apiMcpCopyTimer === null) return
-    window.clearTimeout(this.apiMcpCopyTimer)
-    this.apiMcpCopyTimer = null
-  }
-
-  private flashApiMcpCopied(button: HTMLButtonElement): void {
-    this.clearApiMcpCopyTimer()
-    button.textContent = t('ui.settings.api.mcpCopied')
-    this.apiMcpCopyTimer = window.setTimeout(() => {
-      this.apiMcpCopyTimer = null
-      button.textContent = t('ui.settings.api.mcpCopy')
-    }, 1500)
-  }
-
   /* ---------------------------------------------------------- 界面 */
 
   private sectionInterface(): HTMLElement {
@@ -715,31 +717,40 @@ export class SettingsFace {
     })
   }
 
-  /** 亮 / 暗槽各选一套主题（内置预设 + 已启用的主题插件） */
+  /** 亮 / 暗槽主题按钮列表：内置预设与已启用的主题插件都注册成一枚按钮，点一下即切换。 */
   private rowThemeSlot(variant: ThemeVariant): HTMLElement {
     const api = this.deps.themePlugins!
     const snap = api.snapshot()
     const options = variant === 'light' ? snap.lightOptions : snap.darkOptions
     const current = variant === 'light' ? snap.lightTheme : snap.darkTheme
-    const found = options.some((o) => o.id === current)
-    const select = pickOne({
-      className: 'settings-theme-select',
-      options: options.map((opt) => ({ value: opt.id, label: opt.name, data: { source: opt.source } })),
-      value: current,
-      ...(found || current === '' ? {} : { placeholder: { value: current, label: current } }),
-      ariaLabel: t(variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark'),
-      onChange: (themeId) => {
-        this.deps.invoke('core.view/set-theme-preset', { variant, themeId })
+    const control = document.createElement('div')
+    control.className = 'settings-theme settings-theme-options'
+    control.dataset.settingsThemeSlotButtons = variant
+    control.setAttribute('role', 'group')
+    control.setAttribute('aria-label', t(variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark'))
+    for (const opt of options) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ui-btn settings-theme-opt'
+      b.dataset.themeOption = opt.id
+      b.dataset.source = opt.source
+      b.textContent = opt.name
+      const active = opt.id === current
+      b.setAttribute('aria-pressed', String(active))
+      if (active) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => {
+        this.deps.invoke('core.view/set-theme-preset', { variant, themeId: opt.id })
         this.render()
-      },
-    })
-    select.dataset.settingsThemeSlot = variant
+      })
+      control.append(b)
+    }
     const row = this.settingRow(
       variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark',
-      select,
+      control,
       {
         desc: variant === 'light' ? 'ui.settings.themeLightHint' : 'ui.settings.themeDarkHint',
         settings: variant === 'light' ? 'theme-light' : 'theme-dark',
+        modifier: 'settings-row--theme',
       },
     )
     if (snap.active.fallback && snap.active.variant === variant) {
@@ -960,62 +971,35 @@ export class SettingsFace {
           t(item.variant === 'light' ? 'ui.theme.plugins.variant.light' : 'ui.theme.plugins.variant.dark'),
         ),
       )
-      if (item.version !== undefined) badges.append(this.pluginBadge(`v${item.version}`))
-      if (item.hasJs) badges.append(this.pluginBadge(t('ui.theme.plugins.badge.js')))
       if (item.selected) badges.append(this.pluginBadge(t('ui.theme.plugins.badge.active'), 'accent'))
-      if (!item.enabled) badges.append(this.pluginBadge(t('ui.theme.plugins.badge.disabled'), 'muted'))
       const meta = document.createElement('div')
       meta.className = 'settings-theme-plugin-info'
       meta.append(name, badges)
-      if (item.description !== undefined) {
-        const desc = document.createElement('p')
-        desc.className = 'settings-hint'
-        desc.textContent = item.description
-        meta.append(desc)
-      }
       info.append(meta)
 
       const side = document.createElement('div')
       side.className = 'settings-theme-plugin-side'
-      if (item.hasJs) {
-        const trustRow = document.createElement('label')
-        trustRow.className = 'settings-toggle settings-theme-trust'
-        const trustBox = document.createElement('input')
-        trustBox.type = 'checkbox'
-        trustBox.dataset.settingsThemePluginTrust = ''
-        trustBox.checked = item.jsTrusted
-        trustBox.disabled = !item.enabled
-        trustBox.addEventListener('change', () => {
-          const on = trustBox.checked
-          api.setJsTrust(item.id, on)
-          this.deps.toast?.(t(on ? 'ui.theme.plugins.jsTrusted' : 'ui.theme.plugins.jsUntrusted'), 'info')
-        })
-        const trustText = document.createElement('span')
-        trustText.textContent = t('ui.theme.plugins.trustJs')
-        trustRow.append(trustBox, trustText)
-        side.append(trustRow)
-      }
+      const toggleLabel = document.createElement('label')
+      toggleLabel.className = 'settings-toggle'
+      const toggleBox = document.createElement('input')
+      toggleBox.type = 'checkbox'
+      toggleBox.dataset.settingsThemePluginToggle = ''
+      toggleBox.checked = item.enabled
+      toggleBox.setAttribute('aria-label', t(item.enabled ? 'ui.theme.plugins.disable' : 'ui.theme.plugins.enable'))
+      toggleBox.addEventListener('change', () => {
+        if (api.setEnabled(item.id, toggleBox.checked)) {
+          this.themePluginErrors = []
+          this.render()
+        }
+      })
+      toggleLabel.append(toggleBox)
       const itemActions = document.createElement('div')
       itemActions.className = 'settings-theme-item-actions'
-      const toggle = this.pluginButton(
-        item.enabled ? 'ui.theme.plugins.disable' : 'ui.theme.plugins.enable',
-        () => {
-          if (api.setEnabled(item.id, !item.enabled)) {
-            this.themePluginErrors = []
-            this.render()
-          }
-        },
-      )
-      toggle.dataset.settingsThemePluginToggle = ''
-      const reloadOne = this.pluginButton('ui.theme.plugins.reload', () => {
-        void this.reloadThemePlugins()
-      })
-      reloadOne.dataset.settingsThemePluginReloadOne = ''
       const remove = this.pluginButton('ui.theme.plugins.uninstall', () => {
         void this.uninstallThemePlugin(item.id)
       })
       remove.dataset.settingsThemePluginRemove = ''
-      itemActions.append(toggle, reloadOne, remove)
+      itemActions.append(toggleLabel, remove)
       side.append(itemActions)
       row.append(info, side)
       list.append(row)
@@ -1066,13 +1050,7 @@ export class SettingsFace {
     const hint = document.createElement('p')
     hint.className = 'settings-hint'
     hint.textContent = t('ui.theme.plugins.hint')
-    const hostHint = document.createElement('p')
-    hostHint.className = 'settings-hint'
-    hostHint.textContent = t(snap.hostKind === 'desktop' ? 'ui.theme.plugins.host.desktop' : 'ui.theme.plugins.host.browser')
-    const risk = document.createElement('p')
-    risk.className = 'settings-hint'
-    risk.textContent = t('ui.theme.plugins.jsWarning')
-    head.append(title, hint, hostHint, risk)
+    head.append(title, hint)
 
     const body = document.createElement('div')
     body.className = 'settings-theme-plugins-body'
@@ -1301,6 +1279,27 @@ export class SettingsFace {
     })
   }
 
+  /** 设置开关本体：只画胶囊开关，说明归左侧行名/简短 hint，不再重复一段按钮文案。 */
+  private toggleInput(
+    datasetKey: string,
+    checked: boolean,
+    ariaLabel: string,
+    disabled: boolean,
+    onChange: (checked: boolean) => void,
+  ): { label: HTMLLabelElement; input: HTMLInputElement } {
+    const label = document.createElement('label')
+    label.className = 'settings-toggle'
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.dataset[datasetKey] = ''
+    box.checked = checked
+    box.disabled = disabled
+    box.setAttribute('aria-label', ariaLabel)
+    box.addEventListener('change', () => onChange(box.checked))
+    label.append(box)
+    return { label, input: box }
+  }
+
   /* ---------------------------------------------------------- 图片导入 */
 
   /**
@@ -1308,21 +1307,17 @@ export class SettingsFace {
    * 只在导入那一次看这一格；已有图片不回写，关掉也不影响已存 AVIF。
    */
   private rowImageAvif(): HTMLElement {
-    const row = document.createElement('label')
-    row.className = 'settings-toggle'
-    const box = document.createElement('input')
-    box.type = 'checkbox'
-    box.dataset.settingsImageAvif = ''
-    box.checked = this.deps.prefs().imageAvif
-    box.addEventListener('change', () => {
-      this.deps.patchImageAvif(box.checked)
-    })
-    const text = document.createElement('span')
-    text.textContent = t('ui.settings.imageAvifToggle')
-    row.append(box, text)
-    return this.settingRow('ui.settings.imageAvif', row, {
+    const control = this.toggleInput(
+      'settingsImageAvif',
+      this.deps.prefs().imageAvif,
+      t('ui.settings.imageAvif'),
+      false,
+      on => this.deps.patchImageAvif(on),
+    )
+    return this.settingRow('ui.settings.imageAvif', control.label, {
       desc: 'ui.settings.imageAvifHint',
       settings: 'image-avif',
+      modifier: 'settings-row--toggle',
     })
   }
 
@@ -1333,40 +1328,33 @@ export class SettingsFace {
    * 只对「剪贴板本身是一枚链接」生效；正文里的 URL 沿用原有粘贴逻辑。
    */
   private rowLinkTitle(): HTMLElement {
-    const row = document.createElement('label')
-    row.className = 'settings-toggle'
-    const box = document.createElement('input')
-    box.type = 'checkbox'
-    box.dataset.settingsLinkTitle = ''
-    box.checked = this.deps.prefs().linkTitleOnPaste
-    box.addEventListener('change', () => {
-      this.deps.patchLinkTitleOnPaste(box.checked)
-    })
-    const text = document.createElement('span')
-    text.textContent = t('ui.settings.linkTitleToggle')
-    row.append(box, text)
-    return this.settingRow('ui.settings.linkTitle', row, {
+    const control = this.toggleInput(
+      'settingsLinkTitle',
+      this.deps.prefs().linkTitleOnPaste,
+      t('ui.settings.linkTitle'),
+      false,
+      on => this.deps.patchLinkTitleOnPaste(on),
+    )
+    return this.settingRow('ui.settings.linkTitle', control.label, {
       desc: 'ui.settings.linkTitleHint',
       settings: 'link-title',
+      modifier: 'settings-row--toggle',
     })
   }
 
   /** 链接前站点图标（设备态开关）：默认关，开启后异步取图标并显示地球兜底。 */
   private rowLinkFavicons(): HTMLElement {
-    const row = document.createElement('label')
-    row.className = 'settings-toggle'
-    const box = document.createElement('input')
-    box.type = 'checkbox'
-    box.dataset.settingsLinkFavicons = ''
-    box.checked = this.deps.prefs().linkFavicons
-    box.setAttribute('aria-label', t('ui.settings.linkFavicon'))
-    box.addEventListener('change', () => {
-      this.deps.patchLinkFavicons(box.checked)
-    })
-    row.append(box)
-    return this.settingRow('ui.settings.linkFavicon', row, {
+    const control = this.toggleInput(
+      'settingsLinkFavicons',
+      this.deps.prefs().linkFavicons,
+      t('ui.settings.linkFavicon'),
+      false,
+      on => this.deps.patchLinkFavicons(on),
+    )
+    return this.settingRow('ui.settings.linkFavicon', control.label, {
       desc: 'ui.settings.linkFaviconHint',
       settings: 'link-favicons',
+      modifier: 'settings-row--toggle',
     })
   }
 
@@ -1378,28 +1366,27 @@ export class SettingsFace {
    */
   private rowBackgroundResident(): HTMLElement {
     const patch = this.deps.patchBackgroundResident
-    const row = document.createElement('label')
-    row.className = 'settings-toggle'
-    const box = document.createElement('input')
-    box.type = 'checkbox'
-    box.dataset.settingsBackgroundResident = ''
-    box.checked = this.deps.prefs().backgroundResident
-    box.disabled = !patch
-    box.setAttribute('aria-label', t('ui.settings.backgroundResident'))
+    const control = this.toggleInput(
+      'settingsBackgroundResident',
+      this.deps.prefs().backgroundResident,
+      t('ui.settings.backgroundResident'),
+      !patch,
+      () => {},
+    )
     if (patch) {
-      box.addEventListener('change', () => {
-        const want = box.checked
-        box.disabled = true
+      control.input.addEventListener('change', () => {
+        const want = control.input.checked
+        control.input.disabled = true
         void patch(want).then(
           () => this.render(),
           () => this.render(),
         )
       })
     }
-    row.append(box)
-    return this.settingRow('ui.settings.backgroundResident', row, {
+    return this.settingRow('ui.settings.backgroundResident', control.label, {
       desc: patch ? 'ui.settings.backgroundResidentHint' : 'ui.settings.backgroundResidentWeb',
       settings: 'background-resident',
+      modifier: 'settings-row--toggle',
     })
   }
 

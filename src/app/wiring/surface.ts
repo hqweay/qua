@@ -14,7 +14,7 @@
 import { type SettingsSection, type SurfaceRef } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
-import { TrashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { TrashCard, type DockContentDeps } from '../../ui/dock/dock-content.ts'
 import { syncChildren } from '../../view/reconcile.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
@@ -91,12 +91,11 @@ export function setupSurface(deps: SurfaceDeps) {
       void deps.getRegistry().invoke('core.block/restore', { blockId: id }, 'dock')
       // 重画走 store 订阅的派生面去抖入口（apply 已宣布），不在这里补画
     },
-    /** 与侧槽卡同一份依赖形状（口径现值住 `trashScope`，两处天然共用）；重画走 store 订阅，这里不补画 */
+    /** 与侧槽卡同一份依赖形状（口径是每台 TrashCard 的视图状态）；重画走 store 订阅，这里不补画 */
     purgeTrash: (ids) => {
       void deps.getRegistry().invoke('core.trash/purge', { ids: ids.join(',') }, 'dock')
     },
-    onTrashScope: (s) => {
-      trashScope.set(s)
+    onTrashScope: () => {
       deps.renderDocks()
       refreshIfShown()
     },

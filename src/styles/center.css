@@ -60,9 +60,13 @@
 .center-filter[hidden] {
   display: none;
 }
-/* ---------------------------------------------------------- 中心列抬头
-   tabs 与漏斗住中心列自己的夹头（与左右槽的 tab 条同一行高 28px）。
-   它跟着内容列，不再和窗口带抢同一行。 */
+/* ---------------------------------------------------------- 第二行编辑器抬头（overlay）
+   只属于编辑区（页／日记／zoom／块大纲）：装配层按编辑区判据整行 hidden，设置／助手／搜索／
+   阅读／播放等非编辑面不显示这一行（`[hidden]` 全局 display:none !important）。
+   编辑器区靠右依次为：可拖命令入口条 #topbar-pins（左右两段）、AI 助手（桌面版，装配层插在
+   过滤前）、当前屏漏斗。它是**绝对定位透明覆盖层**：不占 #dock-center 的流式行高，
+   #scroll 从顶栏下直接开始，正文可滚到/露在它后面；空区 pointer-events: none 穿透给编辑器。
+   z 与常驻 chrome 同档，低于一切菜单/浮层。 */
 .center-head {
   position: absolute;
   inset-block-start: var(--ui-topbar-inset);
@@ -77,6 +81,8 @@
   background: transparent;
   pointer-events: none;
 }
+/* 命令条占满助手星标左侧整条（窄时仍可收缩），内容靠右成组：拖拽时整条都是落点，
+   空闲时容器本身穿透给编辑器，只有按钮收点击。 */
 .center-head > .topbar-pins {
   flex: 1 1 auto;
   justify-content: flex-end;
@@ -87,6 +93,15 @@
   pointer-events: auto;
 }
 body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
+  pointer-events: auto;
+}
+/* 命令条根缘已不是图标簇左缘：空左段落点由光标线按实际插入处标出，不在窗口左缘画假线 */
+.center-head .topbar-pins[data-drop-end='left'] {
+  box-shadow: none;
+}
+.center-head > .center-filter,
+.center-head > [data-assistant-toggle] {
+  flex: 0 0 auto;
   pointer-events: auto;
 }
 /* ---------------------------------------------------------- tab 条
@@ -221,13 +236,13 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  min-width: 20px;
-  height: 20px;
+  min-width: 24px;
+  height: 24px;
   padding: 0 var(--ui-gap-2);
   border-radius: var(--ui-radius-pill);
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
-  font-size: var(--ui-fs-2xs);
+  font-size: var(--ui-fs-xs);
   line-height: 1;
   cursor: pointer;
 }
@@ -235,12 +250,15 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.center-head > .center-filter,
+/* 助手入口第二行编辑器抬头（紧贴过滤左侧，命令入口条在它左边）；展开态与顶栏开关同一条静默强调 */
 .center-head > [data-assistant-toggle] {
   flex: 0 0 auto;
   pointer-events: auto;
 }
 /* 助手入口回到第二行编辑器抬头；展开态与顶栏开关同一条静默强调 */
+.center-head > [data-assistant-toggle][aria-expanded='true'] {
+  color: var(--ui-text-secondary);
+}
 .center-head > [data-assistant-toggle][aria-expanded='true'] {
   color: var(--ui-text-secondary);
 }
@@ -278,10 +296,7 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.center-tab-add {
-  flex: 0 0 auto;
-}
-/* 「+」是顶栏按钮（.topbar-btn 给 28px 命中/hover 面积）；住在 tab 条内，随最后一张 tab 排开 */
+/* 「+」是顶栏按钮（.topbar-btn 给 --ui-topbar-btn 命中/hover 面积）；住在 tab 条内，随最后一张 tab 排开 */
 .center-tab-add {
   flex: 0 0 auto;
 }
@@ -1149,6 +1164,13 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
   margin-inline: auto;
   display: flex;
   flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: var(--ui-gap-6);
   min-width: 0;
 }
@@ -1226,6 +1248,19 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
   justify-content: flex-end;
   gap: var(--ui-gap-2);
   min-width: 0;
+}
+.settings-row--toggle {
+  padding: var(--ui-gap-4) 0;
+}
+.settings-row--toggle .settings-row-main {
+  gap: var(--ui-gap-1);
+}
+.settings-row--toggle .settings-hint {
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+}
+.settings-row--toggle .settings-toggle {
+  gap: 0;
 }
 .settings-row-control .settings-theme {
   flex-wrap: wrap;
@@ -1381,9 +1416,20 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
   min-width: 180px;
   max-width: 100%;
 }
-/* 主题插件：载入/启停/卸载/信任 JS 的简洁列表（不做编辑工作台，只用普通行与 ui-* 原语） */
+/* 主题按钮列表：内置预设与已导入主题都注册成一排可选按钮 */
+.settings-row--theme .settings-row-main {
+  gap: var(--ui-gap-1);
+}
+.settings-row--theme .settings-row-control {
+  max-width: 100%;
+}
+.settings-theme-options {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+/* 主题集市：导入/刷新动作 + 已导入主题的紧凑列表 */
 .settings-theme-plugins {
-  gap: var(--ui-gap-4);
+  gap: var(--ui-gap-3);
 }
 .settings-theme-head {
   display: flex;

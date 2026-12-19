@@ -154,6 +154,8 @@ export function dirPickButton(args: {
   const span = document.createElement('span')
   span.className = 'ui-dirpick-label'
   span.textContent = args.label
+  b.title = args.label
+  b.dataset.tip = args.label
   b.append(span)
   if (args.chevron === true) {
     const ico = document.createElement('span')
@@ -170,6 +172,8 @@ export function dirPickButton(args: {
 export function setDirPickLabel(btn: HTMLButtonElement, label: string): void {
   const span = btn.querySelector('.ui-dirpick-label')
   if (span) span.textContent = label
+  btn.title = label
+  btn.dataset.tip = label
 }
 
 /**

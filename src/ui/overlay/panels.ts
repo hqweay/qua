@@ -459,11 +459,12 @@ export interface NamePromptDeps {
   value: string
   placeholder: string
   submitText: string
-  cancelText: string
+  /** 省略取消文案/回调时只画提交键（页签重命名等单动作浮层） */
+  cancelText?: string
   /** 空名**默认不提交**；调用方把空名当「清除自定义名、回退默认名」时置 `allowEmpty` */
   allowEmpty?: boolean
   onSubmit: (name: string) => void
-  onCancel: () => void
+  onCancel?: () => void
 }
 
 /**
@@ -474,6 +475,7 @@ export interface NamePromptDeps {
  */
 export function renderNamePrompt(host: HTMLElement, deps: NamePromptDeps): void {
   host.replaceChildren()
+  host.classList.add('name-prompt')
   const h = document.createElement('h4')
   h.textContent = deps.title
   const form = document.createElement('form')
@@ -487,12 +489,8 @@ export function renderNamePrompt(host: HTMLElement, deps: NamePromptDeps): void 
   input.spellcheck = false
   const submit = document.createElement('button')
   submit.type = 'submit'
-  submit.className = 'ui-btn'
+  submit.className = 'ui-btn name-prompt-save'
   submit.textContent = deps.submitText
-  const cancel = document.createElement('button')
-  cancel.type = 'button'
-  cancel.className = 'ui-btn ui-btn--ghost'
-  cancel.textContent = deps.cancelText
   form.addEventListener('submit', (e) => {
     e.preventDefault()
     const name = input.value.trim()
@@ -502,8 +500,15 @@ export function renderNamePrompt(host: HTMLElement, deps: NamePromptDeps): void 
     }
     deps.onSubmit(name)
   })
-  cancel.addEventListener('click', deps.onCancel)
-  form.append(input, submit, cancel)
+  form.append(input, submit)
+  if (deps.cancelText !== undefined && deps.onCancel !== undefined) {
+    const cancel = document.createElement('button')
+    cancel.type = 'button'
+    cancel.className = 'ui-btn ui-btn--ghost name-prompt-cancel'
+    cancel.textContent = deps.cancelText
+    cancel.addEventListener('click', deps.onCancel)
+    form.append(cancel)
+  }
   host.append(h, form)
   queueMicrotask(() => {
     if (!input.isConnected) return

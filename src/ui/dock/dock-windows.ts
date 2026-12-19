@@ -54,6 +54,14 @@ import { EditableBlock } from '../block-ui/editable-block.ts'
 import type { ViewHost } from '../query/query-view.ts'
 import type { MountArea } from '../chrome/mount-area.ts'
 
+export interface DockWindowInstance {
+  /** 实例键：同一块在不同 tab 各摆一份时区分实例（DOM/编辑器互不共享） */
+  key: string
+  blockId: string
+  /** 所属 tab id：卡片状态与回调作用在这一叠上 */
+  tabId?: string
+}
+
 export interface DockWindowsDeps {
   store: BlockStore
   /** 读门面：窗口按 id 解析（在不在、祖先链） */
@@ -63,7 +71,8 @@ export interface DockWindowsDeps {
   /** 卡头标题：这个块的显示名（身份，永远只有这一个） */
   label: (blockId: string) => string
   /** 关闭窗口（**不删块**） */
-  onClose: (blockId: string) => void
+  /** 关窗回调；带 tabId 时只关该 tab 的那一份露面 */
+  onClose: (blockId: string, tabId?: string) => void
   /**
    * **给窗口编辑器接上与正文同一套事件表**（装配层的 `viewEvents` 是唯一一份）。
    *
@@ -75,12 +84,12 @@ export interface DockWindowsDeps {
   onFocus: (editor: BlockEditor) => void
   /** 窗口被拆掉：装配层若正把 `ed` 指着它，要退回正文 */
   onDispose: (editor: BlockEditor) => void
-  /** 窗口编辑器改了模型 */
-  onChange: () => void
+  /** 窗口编辑器改了模型（`kind` 用来区分折叠变化与其他编辑） */
+  onChange: (kind: string) => void
   /** 窗口卡的折叠态与正文同步：读/提交差量/订阅正文变化（实现住装配层） */
   folds: FoldSyncPort
-  /** 这张卡的收起/单卡/拖拽状态（装配层按 prefs 现算） */
-  cardState: (blockId: string) => DockCardState
+  /** 这张卡的收起/单卡/拖拽状态（装配层按 prefs 现算；带 tabId 时按对应 tab） */
+  cardState: (blockId: string, tabId?: string) => DockCardState
   /**
    * **根块的视图体**（与中心同一条规则：`isViewRoot(block)` ⇒ 画它的源视图）。
    *
@@ -98,6 +107,8 @@ export interface DockWindowsDeps {
 export class DockWindows {
   private readonly deps: DockWindowsDeps
   private readonly windows = new Map<string, {
+    blockId: string
+    tabId?: string
     block: EditableBlock
     card: HTMLElement
     view: ViewHost | null
@@ -105,7 +116,7 @@ export class DockWindows {
     /** 这台编辑器上一次对过帐的折叠快照（上下文投影也在内） */
     folds: FoldSnapshot
   }>()
-  /** 每张卡的上下文展开栈（运行时；块 id → 点过的祖先 id，可能嵌套） */
+  /** 每个窗口实例一张上下文展开栈（按实例键：同块在不同 tab 不共享状态） */
   private readonly expandedByCard = new Map<string, Set<string>>()
 
   constructor(deps: DockWindowsDeps) {
@@ -120,27 +131,35 @@ export class DockWindows {
    * · 块已经不在库里 ⇒ 保留编辑器、但不给卡片（撤销把块恢复回来时它自己回来）；
    * · 祖先/后代都打开 ⇒ **两张都画**：窗口是显式的，重复是预期。
    */
-  sync(ids: readonly string[]): Map<string, HTMLElement> {
-    const wanted = new Set(ids)
-    for (const id of [...this.windows.keys()]) if (!wanted.has(id)) this.dispose(id)
+  sync(instances: readonly (DockWindowInstance | string)[]): Map<string, HTMLElement> {
+    const entries: DockWindowInstance[] = instances.map(item =>
+      typeof item === 'string' ? { key: item, blockId: item } : item,
+    )
+    const wanted = new Set(entries.map(entry => entry.key))
+    for (const key of [...this.windows.keys()]) if (!wanted.has(key)) this.dispose(key)
 
     const out = new Map<string, HTMLElement>()
-    for (const id of ids) {
-      const block = this.deps.kb.get(id)
+    for (const entry of entries) {
+      const block = this.deps.kb.get(entry.blockId)
       if (!block) continue
-      const w = this.ensure(id, block)
+      const w = this.ensure(entry.key, entry.blockId, entry.tabId, block)
       // 头＝身份（块名）：改名后跟着走（只改文本，不重建头）
       const title = w.card.querySelector<HTMLElement>('.dock-card-title')
-      const name = this.deps.label(id)
+      const name = this.deps.label(entry.blockId)
       if (title && title.textContent !== name) title.textContent = name
-      applyDockCardState(w.card, this.deps.cardState(id))
-      out.set(id, w.card)
+      applyDockCardState(w.card, this.deps.cardState(entry.blockId, entry.tabId))
+      out.set(entry.key, w.card)
     }
     return out
   }
 
-  private ensure(id: string, block: Block): { block: EditableBlock; card: HTMLElement } {
-    const had = this.windows.get(id)
+  private ensure(
+    instanceKey: string,
+    blockId: string,
+    tabId: string | undefined,
+    block: Block,
+  ): { blockId: string; block: EditableBlock; card: HTMLElement } {
+    const had = this.windows.get(instanceKey)
     if (had) return had
 
     const host = document.createElement('div')
@@ -187,13 +206,13 @@ export class DockWindows {
       // 折叠是视图状态，不进事务（查询身体的收/展走行自己的 `data-folded`，编辑器画）；
       // 窗口卡的折叠与正文同步：自己翻的位交差量，正文翻的位由 `applyFolds` 落回来
       onChange: (kind) => {
-        this.reportFolds(id, kind)
-        this.deps.onChange()
+        this.reportFolds(instanceKey, kind)
+        this.deps.onChange(kind)
       },
       onFocus: (editor) => this.deps.onFocus(editor),
       // 行首 trail：普通点＝就地展开；展开根的「收起上下文」＝逐层退回（与引用同一条机制）
-      onExpandContext: (ancestorId, rowId) => this.expand(id, ancestorId, rowId),
-      onContextBack: (rootId) => this.collapse(id, rootId),
+      onExpandContext: (ancestorId, rowId) => this.expand(instanceKey, ancestorId, rowId),
+      onContextBack: (rootId) => this.collapse(instanceKey, rootId),
     })
     // 窗口建了就有编辑器（roots 构造时就知道，没有「先空着」的阶段）
     win.ensureEditor()
@@ -219,22 +238,30 @@ export class DockWindows {
     body.appendChild(area.root)
     const card = buildDockCard(
       {
-        id,
-        title: this.deps.label(id),
+        id: blockId,
+        title: this.deps.label(blockId),
         body,
         draggable: true,
         // 只有窗口卡有「常驻」开关：派生卡／组件卡／命令小卡是槽的家具，永远保留
         pinnable: true,
-        close: { title: t('ui.dock.closeWindow'), onClick: () => this.deps.onClose(id) },
+        close: { title: t('ui.dock.closeWindow'), onClick: () => this.deps.onClose(blockId, tabId) },
       },
-      this.deps.cardState(id),
+      this.deps.cardState(blockId, tabId),
     )
     card.dataset.window = '1'
 
-    const w = { block: win, card, view, area, folds: foldSnapshotOf(win.ed!.doc) }
-    this.windows.set(id, w)
+    const w = {
+      blockId,
+      ...(tabId !== undefined ? { tabId } : {}),
+      block: win,
+      card,
+      view,
+      area,
+      folds: foldSnapshotOf(win.ed!.doc),
+    }
+    this.windows.set(instanceKey, w)
     // 首装载带上祖先 trail：没有展开时它只是地址，展开后才出现「收起上下文」
-    this.applyPlan(id)
+    this.applyPlan(instanceKey)
     return w
   }
 
@@ -259,7 +286,21 @@ export class DockWindows {
    * 同一条编辑边界判据）。
    */
   focusBlockInCard(cardBlockId: string, blockId: string): boolean {
-    const w = this.windows.get(cardBlockId)
+    let instanceKey = this.windows.has(cardBlockId) ? cardBlockId : null
+    if (instanceKey === null) {
+      let fallback: string | null = null
+      for (const [key, entry] of this.windows) {
+        if (entry.blockId !== cardBlockId) continue
+        fallback ??= key
+        if (entry.card.isConnected) {
+          instanceKey = key
+          break
+        }
+      }
+      instanceKey ??= fallback
+    }
+    if (instanceKey === null) return false
+    const w = this.windows.get(instanceKey)
     if (!w) return false
     const attempt = (left: number): void => {
       const ed = w.block.ed
@@ -282,8 +323,8 @@ export class DockWindows {
     return true
   }
 
-  private dispose(id: string): void {
-    const w = this.windows.get(id)
+  private dispose(instanceKey: string): void {
+    const w = this.windows.get(instanceKey)
     if (!w) return
     for (const ed2 of [w.block.ed, w.area.blockEditor]) if (ed2) this.deps.onDispose(ed2)
     w.view?.dispose()
@@ -291,51 +332,52 @@ export class DockWindows {
     w.area.dispose()
     w.area.root.remove()
     w.card.remove()
-    this.windows.delete(id)
-    this.expandedByCard.delete(id)
+    this.windows.delete(instanceKey)
+    this.expandedByCard.delete(instanceKey)
   }
 
-  /** 当前卡的展开栈（懒建） */
-  private expandedFor(id: string): Set<string> {
-    let set = this.expandedByCard.get(id)
+  /** 当前实例的展开栈（懒建） */
+  private expandedFor(instanceKey: string): Set<string> {
+    let set = this.expandedByCard.get(instanceKey)
     if (!set) {
       set = new Set()
-      this.expandedByCard.set(id, set)
+      this.expandedByCard.set(instanceKey, set)
     }
     return set
   }
 
   /** 点 trail 一格：把那个祖先装成卡的根，中心／历史／`cards` 都不动 */
-  private expand(id: string, ancestorId: string, rowId: string): void {
+  private expand(instanceKey: string, ancestorId: string, rowId: string): void {
     if (!ancestorId) return
-    this.expandedFor(id).add(ancestorId)
-    this.applyPlan(id, rowId || undefined)
+    this.expandedFor(instanceKey).add(ancestorId)
+    this.applyPlan(instanceKey, rowId || undefined)
   }
 
   /** 「收起上下文」：只收这一层；内层还留在栈里，下一次重算会浮出来 */
-  private collapse(id: string, rootId: string): void {
-    const set = this.expandedFor(id)
+  private collapse(instanceKey: string, rootId: string): void {
+    const set = this.expandedFor(instanceKey)
     if (!set.delete(rootId)) return
-    this.applyPlan(id)
+    this.applyPlan(instanceKey)
   }
 
   /**
    * 按当前展开栈重算装载根并换页（`expandContexts` 是纯函数，与挂载区/查询同一份）。
    * 过期的展开 id 在 plan 里被剪掉——「下次再出现同 id 时不该自己又展开」。
    */
-  private applyPlan(id: string, focusHint?: string): void {
-    const entry = this.windows.get(id)
+  private applyPlan(instanceKey: string, focusHint?: string): void {
+    const entry = this.windows.get(instanceKey)
     const ed = entry?.block.ed
-    const block = this.deps.store.find(id)
-    if (!ed || !block || !entry) return
-    const trail = this.deps.kb.pathOf(id).slice(0, -1)
+    const blockId = entry?.blockId
+    const block = blockId !== undefined ? this.deps.store.find(blockId) : undefined
+    if (!ed || !block || blockId === undefined) return
+    const trail = this.deps.kb.pathOf(blockId).slice(0, -1)
     const plan = expandContexts(
-      { roots: [block], contexts: new Map([[id, trail]]) },
-      this.expandedFor(id),
+      { roots: [block], contexts: new Map([[blockId, trail]]) },
+      this.expandedFor(instanceKey),
       (bid) => this.deps.kb.pathOf(bid),
       focusHint,
     )
-    this.expandedByCard.set(id, plan.expanded)
+    this.expandedByCard.set(instanceKey, plan.expanded)
     // 基准永远是正文那份真相；上下文展开只清投影里的路径，不回写正文
     const source = this.deps.folds.read()
     const folded = unfoldForContext(source.folded, plan.covers, (bid) => this.deps.kb.pathOf(bid))
