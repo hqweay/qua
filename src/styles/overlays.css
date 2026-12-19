@@ -2940,7 +2940,7 @@
   height: var(--ui-btn-h);
   color: var(--ui-text-tertiary);
 }
-.ai-batch .batch-material-count, .ai-batch .batch-material-empty {
+.ai-batch .batch-material-count {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
   line-height: var(--ui-lh-tight);
@@ -2973,17 +2973,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.ai-batch .batch-config-guide {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ui-gap-2);
-  padding: 0 var(--ui-gap-1);
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-2xs);
-  line-height: var(--ui-lh-tight);
-}
-.ai-batch .batch-config-link, .ai-batch .batch-config-btn {
+.ai-batch .batch-config-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--ui-gap-1);
@@ -2997,11 +2987,11 @@
   font-size: var(--ui-fs-xs);
   cursor: pointer;
 }
-.ai-batch .batch-config-link:hover:not(:disabled), .ai-batch .batch-config-btn:hover:not(:disabled) {
+.ai-batch .batch-config-btn:hover:not(:disabled) {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.ai-batch .batch-config-link:disabled, .ai-batch .batch-config-btn:disabled { opacity: var(--ui-faint); cursor: default; }
+.ai-batch .batch-config-btn:disabled { opacity: var(--ui-faint); cursor: default; }
 .ai-batch .batch-config-btn {
   flex: 0 1 auto;
   min-width: 0;
