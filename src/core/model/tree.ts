@@ -8,6 +8,7 @@ import {
   ALIASES_PROP,
   ACTIVE_VIEW_PROP,
   CONFLICTS_PROP,
+  DEFAULT_BLOCK_TYPE,
   DEFAULT_DISPLAY_PROPS_PROP,
   DEFAULT_FILTER_PROP,
   DELETED_AT_PROP,
@@ -33,7 +34,7 @@ import {
   type Located,
 } from './model.ts'
 import { canWriteText, isLabelLine, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './types.ts'
-import { isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, textRuns, type Run } from './runs.ts'
+import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, textRuns, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
 import { insertAt, insertManyAt, normalizeSubtreeOrds } from './order.ts'
@@ -875,6 +876,23 @@ export function bodyKindOf(b: Block): BodyKind | null {
  */
 export function hasBody(b: Block): boolean {
   return bodyKindOf(b) !== null
+}
+
+/**
+ * **块标静息隐藏**：普通可写行、没有身份/身体/行样式图例/脸，正文只有空白或零宽字符。
+ *
+ * 块标对那些块回答的是「这是谁／哪类」（标题级别、页/标签的脸、引用徽章），空内容
+ * 也照样要看见；只隐藏默认圆点这一档。尾块、光标行、选中行与悬停的显露由渲染层与
+ * CSS 按既有状态叠回，不在这里再存一份「是否显示」。
+ */
+export function isQuietMarkerRow(
+  b: Block,
+  opts: { markerText?: string; hasFace?: boolean } = {},
+): boolean {
+  if (opts.markerText !== undefined || opts.hasFace === true) return false
+  if (blockTypeOf(b) !== DEFAULT_BLOCK_TYPE) return false
+  if (!canWriteText(b) || hasIdentity(b) || hasBody(b)) return false
+  return isBlankContent(b.content)
 }
 
 /**

@@ -1431,6 +1431,7 @@ export class RenderOps {
      */
     this.forgetHeight(id)
     if (this.ed.virtualize) this.measureRows([id])
+    this.syncTailRowAttr()
     this.repaintOverlays()
     this.noteRowMeta(row, single)
   }
@@ -1636,6 +1637,7 @@ export class RenderOps {
     this.renderedDoc = this.ed.doc
     this.renderedFoldSig = this.foldSig()
     this.renderedWithEvents = this.eventsPresent()
+    this.syncTailRowAttr()
     this.repaintOverlays()
     this.ed.events.mounted?.()
     this.paintAnnoMarks()
@@ -2337,6 +2339,7 @@ export class RenderOps {
      * （见 `scheduleOffscreenMeasure`）。这里只排队，不阻塞这一帧。
      */
     this.scheduleOffscreenMeasure()
+    this.syncTailRowAttr()
     this.repaintOverlays()
     this.ed.events.mounted?.()
     this.probe.applyWindowMs += performance.now() - t0
