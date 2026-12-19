@@ -76,8 +76,8 @@ function stub(
     parent?: (id: string) => Block | undefined
     /** 「这一块是派生面（根＝结果集）此刻的唯一根」：模拟搜索预览/查询结果那一台编辑器 */
     derivedRoot?: (id: string) => boolean
-    /** 「这一块是一天的最后一个可写块」：模拟日期行那一屏 */
-    daySoleBlock?: (id: string) => boolean
+    /** 「这一块是哪一天唯一活着的子块」：模拟日期行那一屏，返回那一天块 */
+    soleDayOf?: (id: string) => Block | null
   } = {},
 ): Stub {
   const log: string[] = []
@@ -132,7 +132,7 @@ function stub(
       return false
     },
     derivedRoot: (id) => opts.derivedRoot?.(id) ?? false,
-    daySoleBlock: (id) => opts.daySoleBlock?.(id) ?? false,
+    soleDayOf: (id) => opts.soleDayOf?.(id) ?? null,
     removeBlock: (id: string) => {
       log.push(`remove:${id}`)
       live = live.filter((b) => b.id !== id)
@@ -268,29 +268,62 @@ test('派生面里的唯一根：库级软删，不摘行、不换落点（删�
   )
 })
 
-test('一天的最后一块：拒绝并说一句（删了写入漏斗会当场补回来）', () => {
+test('一天的最后一块：非今天映射为删除这一天；今天仍拒绝并说一句', () => {
   /**
-   * 日期行只读 ⇒ 一天至少留一个可写的块（`keepWritableSlots`）。照删不拒的结果是
-   * 「删了又回来」：块确实软删了，屏幕上却换了一块长一样的空块。准入改成拒绝，
-   * 并按「说得出口」给一句 toast（键位/API 走同一句；菜单里由那一行提前写明）。
+   * 日期行只读、写入漏斗（`keepWritableSlots`）会在删空后补一块空块 ⇒ 删最后一块
+   * 等价于删掉这一天的 journal 块（与点日期块标删除同一条路径、一步撤销）；
+   * 今天的 journal 本人不许删，所以今天仍拒绝并说清原因。
    */
   const day = mkBlock('', { props: { _date: '2020-01-02' } })
   const only = mkBlock('')
   day.children.push(only)
-  const s = stub([day], { daySoleBlock: (id) => id === only.id })
+  const s = stub([day], { soleDayOf: (id) => (id === only.id ? day : null) })
   const cmds = deleteCommands(s.deps, landing(s))
-  assert.equal(cmds.deleteBlock(only.id), false, '拒绝，不报成功')
-  assert.ok(s.log.some((x) => x.startsWith('toast:')), `拒绝要说得出口：${JSON.stringify(s.log)}`)
-  assert.ok(!s.log.includes(`remove:${only.id}`), `拒绝就不许真删：${JSON.stringify(s.log)}`)
-  assert.ok(!s.log.includes('splice'), `也不许走摘行（摘行会在同一笔里补空块）：${JSON.stringify(s.log)}`)
+  assert.equal(cmds.deleteBlock(only.id), true, '非今天：成功交出去（删整天）')
+  assert.ok(s.log.includes(`remove:${day.id}`), `删的是 journal 天块本身：${JSON.stringify(s.log)}`)
+  assert.ok(!s.log.includes(`remove:${only.id}`), `不是只删子块：${JSON.stringify(s.log)}`)
 
-  // 同一天里还有别的块时照常可删（准入只挡最后一块）
+  const todayDay = mkBlock('', { props: { _date: todayISO() } })
+  const todayOnly = mkBlock('')
+  todayDay.children.push(todayOnly)
+  const st = stub([todayDay], { soleDayOf: (id) => (id === todayOnly.id ? todayDay : null) })
+  const cmdsToday = deleteCommands(st.deps, landing(st))
+  assert.equal(cmdsToday.deleteBlock(todayOnly.id), false, '今天的最后一块仍拒绝，不报成功')
+  assert.ok(st.log.some((x) => x.startsWith('toast:')), `拒绝要说得出口：${JSON.stringify(st.log)}`)
+  assert.ok(!st.log.includes(`remove:${todayDay.id}`), `今天的天不许删：${JSON.stringify(st.log)}`)
+  assert.ok(!st.log.includes(`remove:${todayOnly.id}`), `拒绝就不许真删子块：${JSON.stringify(st.log)}`)
+
+  // 同一天里还有别的块时照常删单块，不把整天带走
   const second = mkBlock('还有别的')
   const day2 = mkBlock('', { props: { _date: '2020-01-02' } })
   const other = mkBlock('')
   day2.children.push(second, other)
-  const s2 = stub([day2], { daySoleBlock: (id) => id === other.id })
+  const s2 = stub([day2], { soleDayOf: (id) => (id === other.id ? day2 : null) })
   assert.equal(deleteCommands(s2.deps, landing(s2)).deleteBlock(second.id), true)
+  assert.ok(s2.log.includes(`remove:${second.id}`), `有别的块时只删目标块：${JSON.stringify(s2.log)}`)
+  assert.ok(!s2.log.includes(`remove:${day2.id}`), `多块的一天不删天：${JSON.stringify(s2.log)}`)
+})
+
+test('批量删除：某天的最后一块同样映射为删这一天，并按目标去重', () => {
+  const day = mkBlock('', { props: { _date: '2020-01-02' } })
+  const only = mkBlock('')
+  day.children.push(only)
+  const leaf = mkBlock('别的叶块')
+  const s = stub([day, leaf], { soleDayOf: (id) => (id === only.id ? day : null) })
+  const cmds = deleteCommands(s.deps, landing(s))
+  assert.equal(cmds.deleteBlocks([only.id, leaf.id, only.id]), true)
+  assert.ok(s.log.includes(`txRemove:${day.id}`), `最后一块换成删除这一天：${JSON.stringify(s.log)}`)
+  assert.ok(!s.log.includes(`txRemove:${only.id}`), `不单独删子块：${JSON.stringify(s.log)}`)
+  assert.ok(s.log.includes(`txRemove:${leaf.id}`), `其它目标照删：${JSON.stringify(s.log)}`)
+
+  // 今天：最后一块跳过、不删天
+  const todayDay = mkBlock('', { props: { _date: todayISO() } })
+  const todayOnly = mkBlock('')
+  todayDay.children.push(todayOnly)
+  const st = stub([todayDay], { soleDayOf: (id) => (id === todayOnly.id ? todayDay : null) })
+  assert.equal(deleteCommands(st.deps, landing(st)).deleteBlocks([todayOnly.id]), false)
+  assert.ok(!st.log.includes(`txRemove:${todayDay.id}`))
+  assert.ok(!st.log.includes(`txRemove:${todayOnly.id}`))
 })
 
 test('批量删除：祖先去重、一笔事务、一次确认', () => {

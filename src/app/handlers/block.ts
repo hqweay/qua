@@ -5,7 +5,22 @@
  * 只经 `App` 门面改状态（`app.ed.*`），不碰 DOM。
  */
 import { t } from '../../core/infra/msg.ts'
-import { checkExternalUrl, isColorMarkValue, isHexColor, isJournalDate, journalDateLabel, journalId, rejectText, resolveRef } from '../../core/index.ts'
+import {
+  checkExternalUrl,
+  hasBody,
+  hasLiveChildren,
+  isBlankContent,
+  isColorMarkValue,
+  isHexColor,
+  isJournalDate,
+  journalDate,
+  journalDateLabel,
+  journalId,
+  plainLen,
+  rejectText,
+  resolveRef,
+  todayISO,
+} from '../../core/index.ts'
 import { CODE_TYPE } from '../../core/index.ts'
 import { MISSING_ASSET_HASH, SEED_ASSET_HASH } from '../../core/fixtures/assets.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
@@ -53,6 +68,21 @@ const atEmbedIslandTop = (app: App): boolean => {
  * （多选菜单会把被右键的那一块灌进来——它命中的是选区）。
  * 显式目标在选区外 ⇒ 单块菜单（打开菜单时选区已被清掉，这条兜底不会误吞）。
  */
+/**
+ * 光标停在「某天唯一活着的空白块」边缘时返回那一天 id（仅非今天的 journal 天）。
+ * 退格/Delete 与删除命令同一条语义：删最后一块＝删这一天；今天保持原行为（不删天）。
+ */
+const soleDeletableDayAtCaret = (app: App, edge: 'back' | 'forward'): string | null => {
+  const s = app.ed.sel
+  if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return null
+  const b = app.ed.store.find(s.aBlock)
+  if (!b || !isBlankContent(b.content) || hasBody(b) || hasLiveChildren(b)) return null
+  if (edge === 'back' ? s.aOff !== 0 : s.aOff !== plainLen(b.content)) return null
+  const day = app.ed.soleDayOf(s.aBlock)
+  if (!day || journalDate(day) === todayISO()) return null
+  return day.id
+}
+
 export const STRUCT_HANDLERS: Record<string, Handler> = {
   /* ---- 结构 ---- */
   'core.editor/split-block': (_a, app) => {
@@ -64,10 +94,22 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   // ⌘A：接管原生全选（系统键归命令表）——见 `view/editor.ts` 的 `selectAll` 注释
   'core.editor/select-all': (_a, app) => app.ed.selectAll(),
   'core.editor/backspace': (_a, app) => {    // 合并成 ⇒ 已处理；没合并 ⇒ **放行给浏览器**（原生删除：命名的威力在于**允许不处理**）
+    const dayId = soleDeletableDayAtCaret(app, 'back')
+    if (dayId) {
+      app.deleteBlock(dayId)
+      return true
+    }
     return app.ed.struct.backspaceAtCaret()
   },
   // 与 ⌫ 同一条口径：块尾才接行；块内还有字时是「删下一个字符」，归原生
-  'core.editor/forward-delete': (_a, app) => app.ed.struct.forwardDeleteAtCaret(),
+  'core.editor/forward-delete': (_a, app) => {
+    const dayId = soleDeletableDayAtCaret(app, 'forward')
+    if (dayId) {
+      app.deleteBlock(dayId)
+      return true
+    }
+    return app.ed.struct.forwardDeleteAtCaret()
+  },
   /**
    * **缩进/反缩进**：一次调用作用于一块还是整组，只由 `idsOfThisCall` 回答。
    * 单块走 `struct`（一步 move、可 unfold），多块走批量（先算全部落点再一笔事务）；
@@ -145,15 +187,23 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.block/delete': (a, app) => {
     const t0 = targetsOfThisCall(a, app)
     if (!t0) return false
-    /** 块选区：装载根不删自己、只删它被选中的孩子（见 `deletionTargets`）——交给选区那一份 */
-    if (t0.from === 'selection') return app.ed.bsel.deleteSelectedBlocks()
-    /** 显式目标集就是当前块选区（选区动作菜单等入口）：仍走一条删除/清选区/落焦点 */
-    if (
-      t0.from === 'explicit' &&
-      app.ed.bsel.hasBlockSelection() &&
-      t0.ids.length > 0 &&
-      t0.ids.every((id) => app.ed.bsel.inBlockSelection(id))
-    ) {
+    /**
+     * 块选区：装载根不删自己、只删它被选中的孩子（见 `deletionTargets`）。
+     * 选区里有某天的唯一活子块时走 App 删除分派（删最后一块＝删这一天，今天仍拒绝）；
+     * 其余选区照旧走选区那一份。
+     */
+    const isSelectionDelete =
+      t0.from === 'selection' ||
+      (t0.from === 'explicit' &&
+        app.ed.bsel.hasBlockSelection() &&
+        t0.ids.length > 0 &&
+        t0.ids.every((id) => app.ed.bsel.inBlockSelection(id)))
+    if (isSelectionDelete) {
+      const ids = app.ed.bsel.selectedDeletionIds()
+      if (ids.some((id) => app.ed.soleDayOf(id) !== null)) {
+        app.ed.bsel.clearBlockSelection()
+        return app.deleteBlocks(ids)
+      }
       return app.ed.bsel.deleteSelectedBlocks()
     }
     if (t0.ids.length === 1) return app.deleteBlock(t0.ids[0]!)

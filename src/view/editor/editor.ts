@@ -5193,21 +5193,21 @@ export class BlockEditor {
   }
 
   /**
-   * 这一块是不是**「一天」的最后一块**——删了，这一天就没有可写的行了。
+   * **这一天唯一活着的子块**所属的 journal 天；不是则 `null`。
    *
    * 判据必须与 `struct.keepWritableSlots` **同源**：那个不变量只在「这一天是**这一台**
    * 的装载根」时补块，所以这里也只认这一台的装载根。日期行是只读投影，一天没有子块就
-   * 没有落点 ⇒ 写入漏斗会在**同一笔**事务里补一块空块，用户看到的是「删了又回来」。
+   * 没有落点 ⇒ 写入漏斗会在**同一笔**事务里补一块空块。
    *
-   * 谁用：删除入口拿它**先拒绝并说清原因**（而不是让写入漏斗静默换一块）；
-   * 块菜单拿它把那行改成「写明原因、点不动」的一行（菜单里对准了就说，不等点完）。
+   * 谁用：删除入口拿它把「删最后一块」等价成删这一天（今天除外，今天本来就不许删）；
+   * 块菜单只在今天保留「写明原因、点不动」的那一行。
    */
-  daySoleBlock(id: string): boolean {
+  soleDayOf(id: string): Block | null {
     const loc = locate(this.doc, id)
-    if (!loc || !loc.parent || !isJournal(loc.parent)) return false
-    if (!this.doc.roots.some((r) => r.id === loc.parent!.id)) return false
+    if (!loc || !loc.parent || !isJournal(loc.parent)) return null
+    if (!this.doc.roots.some((r) => r.id === loc.parent!.id)) return null
     const live = liveChildren(loc.parent)
-    return live.length === 1 && live[0]!.id === id
+    return live.length === 1 && live[0]!.id === id ? loc.parent : null
   }
 
   ctxKeys(): CtxKeys {

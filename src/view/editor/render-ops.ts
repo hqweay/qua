@@ -27,6 +27,7 @@ import {
   locate,
   noteSourceCellsOf,
   quoteTailIds,
+  sectionTailIds,
   refSourcesOf,
   representativeIconOf,
   displayDeriveOf,
@@ -102,10 +103,10 @@ export class RenderOps {
   private quoteTails = new Set<string>()
 
   /**
-   * **这一屏最末尾的可见行**（尾块）：空行也保留块标当写作落点提醒。
+   * **每一段（根）的尾块行**：空行也保留块标当写作落点提醒。
    * 与祖先表同一代全量行算出；行序一变就跟着换，增量路径另按它同步已挂载行。
    */
-  private tailRow = ''
+  private tailRows = new Set<string>()
 
   /** 这一屏已挂载的块 id（宿主 getter 转发给装配层的诊断与徽标） */
   mounted = new Set<string>()
@@ -122,7 +123,7 @@ export class RenderOps {
    * 内容与 props 引用另记在 `rowRefs`——那两格是就地改写的，只能按引用对账。
    */
   private rowKey(r: VisibleRow, single: boolean): string {
-    return `${r.depth}|${r.hasChildren ? 1 : 0}|${r.style ?? ''}|${r.headingLevel ?? 0}|${r.listDepth ?? 0}|${r.listNumber ?? 0}|${(r.listPath ?? []).join('.')}|${(this.ancestors.get(r.block.id) ?? []).join(',')}|${this.quoteTails.has(r.block.id) ? 1 : 0}|${this.tailRow === r.block.id ? 1 : 0}|${single ? 1 : 0}`
+    return `${r.depth}|${r.hasChildren ? 1 : 0}|${r.style ?? ''}|${r.headingLevel ?? 0}|${r.listDepth ?? 0}|${r.listNumber ?? 0}|${(r.listPath ?? []).join('.')}|${(this.ancestors.get(r.block.id) ?? []).join(',')}|${this.quoteTails.has(r.block.id) ? 1 : 0}|${this.tailRows.has(r.block.id) ? 1 : 0}|${single ? 1 : 0}`
   }
 
   private noteRowMeta(r: VisibleRow, single: boolean): void {
@@ -1028,7 +1029,6 @@ export class RenderOps {
    */
   private rebuildAncestors(): void {
     const rows = this.ed.rows()
-    this.tailRow = rows.length > 0 ? rows[rows.length - 1]!.block.id : ''
     /**
      * **同一份行数组不重算**：`rows()` 已经是缓存投影，数组身份就是「这一代可见行」
      * 的身份。虚拟化每换一次窗都会走到这里，而换窗不改变行集合——旧写法会把
@@ -1037,17 +1037,18 @@ export class RenderOps {
     if (this.ancestorsRows === rows) return
     this.ancestors = ancestorsByBlockId(rows)
     this.quoteTails = quoteTailIds(rows)
+    this.tailRows = sectionTailIds(rows)
     this.ancestorsRows = rows
   }
 
   /**
-   * 增量路径只增删/改写部分行时，把 `data-tail-row` 对齐到最新的尾块：
+   * 增量路径只增删/改写部分行时，把 `data-tail-row` 对齐到最新的各段尾块：
    * 新尾块可能来自没重画的旧行（下滚追加、收成单日、段边插入），旧尾块也要摘掉。
    */
   private syncTailRowAttr(): void {
     for (const el of this.ed.ownRowEls()) {
-      const isTail = this.tailRow !== '' && el.dataset.blockId === this.tailRow
-      if (isTail) el.dataset.tailRow = '1'
+      const id = el.dataset.blockId ?? ''
+      if (id !== '' && this.tailRows.has(id)) el.dataset.tailRow = '1'
       else delete el.dataset.tailRow
     }
   }
@@ -1621,7 +1622,7 @@ export class RenderOps {
         ),
       {
         single,
-        tailRow: this.tailRow === r.block.id,
+        tailRow: this.tailRows.has(r.block.id),
         // 这一面接受打字：分割线的空态提示只挂在编辑面的光标锚上（静态投影不挂）。
         editable: true,
         /**
