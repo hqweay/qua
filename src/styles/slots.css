@@ -59,7 +59,7 @@
   white-space: nowrap;
 }
 /*
- * 块卡：用**极淡阴影 + 明亮底色**从侧槽里浮起来（深度 ≥2 不再出现 border/shadow——
+ * 块卡：用**柔和落影 + 明亮底色**从侧槽里浮起来（深度 ≥2 不再出现 border/shadow——
  * 这一层是深度 1，允许一层"面"）。
  */
 /*
@@ -109,7 +109,7 @@
    * 沟宽只有平台量得出（经典滚动条一档、overlay 为 0），由装配层写进 `--dock-sb`。
    * 减到 0 就到头：沟本身至少一档宽，再往下压没有意义（会与滚动条贴死）。
    */
-  padding: var(--ui-gap-4) calc(var(--ui-gap-4) - min(var(--dock-sb, 0px), var(--ui-gap-4))) var(--ui-gap-4) var(--ui-gap-4);
+  padding: var(--ui-gap-5) calc(var(--ui-gap-4) - min(var(--dock-sb, 0px), var(--ui-gap-4))) var(--ui-gap-5) var(--ui-gap-4);
   /*
    * 行必须显式按**内容**取值（max-content），不能用缺省的 auto：
    * 容器定高时，auto 轨道被「塞满容器」的分配行为拿走，卡异步长高（窗口编辑器装载、
@@ -119,10 +119,11 @@
   grid-auto-rows: max-content;
   align-content: start;
   /*
-   * 行间距是**面与面**：4px 只够字↔面的呼吸，盘／日历／目录会读成一整条；
+   * 行间距是**面与面**：10px 只够字↔面的呼吸，盘／日历／目录会读成一整条；
+   * 放宽到 gap-5（默认 16px，紧凑密度随 token 收窄）让卡头色带与柔和落影各有落点。
    * 列间距仍是格内密排（同一排小卡是一组，4px 才读成一组）。
    */
-  row-gap: var(--ui-gap-4);
+  row-gap: var(--ui-gap-5);
   column-gap: var(--ui-gap-2);
 }
 /* 指针进槽即显形（见 `.dock-stack` 的说明）：thumb 回全局规则那一档结构线色 */
@@ -139,14 +140,15 @@
 }
 
 /*
- * 块卡：用**极淡阴影 + 明亮底色**从侧槽里浮起来（深度 ≥2 不再出现 border/shadow——
- * 这一层是深度 1，允许一层"面"）。卡片回到大圆角＋淡影：细描边＋小圆角会把
- * 纸面读成硬盒子，和「一列可以拿起来的小卡」不是同一种材质。
+ * 块卡：用**柔和落影 + 明亮底色**从侧槽里浮起来（深度 ≥2 不再出现 border/shadow——
+ * 这一层是深度 1，允许一层"面"）。卡片回到大圆角＋柔和影：细描边＋小圆角会把
+ * 纸面读成硬盒子，和「一列可以拿起来的小卡」不是同一种材质。卡身不配满强度边框，
+ * 避免与落影叠成双框。
  */
 .dock-card {
   background: var(--ui-surface-raised);
   border-radius: var(--ui-radius-md);
-  box-shadow: var(--ui-shadow-low);
+  box-shadow: var(--ui-shadow-card);
   overflow: hidden;
 }
 /*
@@ -191,7 +193,9 @@
   grid-template-columns: repeat(var(--dock-tile-cols, 1), minmax(var(--ui-tile-min), 1fr));
   grid-auto-rows: max-content;
   align-content: start;
-  gap: var(--ui-gap-3);
+  /* 行距放宽一档；列距收在 6px：236 槽的盘内容盒恰好排 4 列（syncTileCols 读 columnGap） */
+  row-gap: var(--ui-gap-4);
+  column-gap: var(--ui-gap-3);
 }
 /* 拖到**盘头**＝收进去：整头描边（与槽根的落点提示同一条视觉语言） */
 .dock-card-head[data-drop-into='1'] {
@@ -307,8 +311,12 @@
   /*
    * 左右与 body 同一条内边距：静置只剩名字时，名字与正文**共左缘**（不然孤零零一条
    * 小字还往里缩，看着像错位）；右边同理——最右那颗按钮的右缘 ＝ 内容区右缘。
+   * 顶栏独占一条色带（--ui-card-head-bg），底缘一条极淡分隔线把色带与卡身分开；
+   * 线走 inset shadow 不占高度，收起卡的卡头高与展开态保持一致。
    */
-  padding: var(--ui-gap-3) var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-2);
+  padding: var(--ui-gap-3) var(--ui-gap-2);
+  background: var(--ui-card-head-bg);
+  box-shadow: inset 0 calc(-1 * var(--ui-sep)) 0 var(--ui-border-subtle);
   /* 名字用「安静标签」的那一档（与槽空态同口径）：它现在独自代表整条头，太小太重都突兀 */
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
@@ -357,7 +365,7 @@
   flex: 1;
 }
 .dock-card-body {
-  padding: 0 var(--ui-gap-2) var(--ui-gap-3);
+  padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3);
 }
 /*
  * 侧槽窗口 body 尾部的挂载区：块底那台组件原样搬来，样式沿用 `.mount`。
@@ -420,9 +428,9 @@
   box-shadow: inset 0 -2px 0 var(--ui-accent);
 }
 
-/* 打开一个窗口后短暂描边：Shift+点/拖进来必须「看得见」 */
+/* 打开一个窗口后短暂描边：Shift+点/拖进来必须「看得见」；保留落影不塌平面 */
 .dock-card[data-flash='1'] {
-  box-shadow: 0 0 0 2px var(--ui-accent);
+  box-shadow: var(--ui-shadow-card), 0 0 0 2px var(--ui-accent);
 }
 
 /* 窗口的编辑器宿主：与旧 pin-editor 同一条：吃满卡宽，不产生横向溢出 */
