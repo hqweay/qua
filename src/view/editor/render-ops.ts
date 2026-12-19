@@ -33,6 +33,8 @@ import {
   liveRollupFace,
   rowStyleMetaOf,
   listDepthAt,
+  blockLabel,
+  tagIdsOf,
   makeDyeResolver,
   walkForest,
   type Block,
@@ -66,6 +68,7 @@ import { inputSession } from './input-session.ts'
 import type { BlockEditor } from './editor.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
 import { KeyedNodes, syncChildren } from '../reconcile.ts'
+import { tagHasFields, tagChipColor } from './field-affordance.ts'
 
 /**
  * **行上「有/没有就得换一种结构」的件**：锚点旧行换回时的壳判据。
@@ -106,11 +109,11 @@ export class RenderOps {
   mounted = new Set<string>()
 
   /**
-   * 上一次渲染时每行的**外观输入签名**与**内容引用**：增量结构插入的判据。
-   * 只记非虚拟化单列（快路只在这档开）；签名变了 ⇒ 退回整页重画。
+   * 上一次渲染时每行的**外观输入签名**与**内容引用**：keyed 行对账的判据。
+   * 只记非虚拟化（虚拟化仍走旧全量挂载）；签名或内容变了 ⇒ 只重建这一行。
    */
   private rowMeta = new Map<string, string>()
-  private rowRefs = new Map<string, { content: unknown; props: unknown }>()
+  private rowRefs = new Map<string, { content: unknown; props: unknown; propsJson: string }>()
 
   /** 段壳／空天壳／组头 chrome 的 keyed 节点池（`view/reconcile.ts` 对账原语） */
   private readonly secPool = new KeyedNodes<string, HTMLElement>()
@@ -123,10 +126,47 @@ export class RenderOps {
     this.headPool.retain([])
   }
 
+  /** props 的值签名：props 可能被就地改（摘标签等），不能只比对象引用。 */
+  private propsJsonOf(props: unknown): string {
+    return JSON.stringify(props ?? null)
+  }
+
+  /**
+   * 跨块派生**外观**的签名（字段定义／标签块的正文与属性）：这些变了，行上的 gutter
+   * 图标、标签字段三角、颜色与名字都要重算；纯增删普通块不碰它们，行仍可原地复用。
+   */
+  private deriveLooksKey(): string {
+    const store = this.ed.store
+    const c = this.deriveLooksCache
+    if (c !== null && store.matchesDeriveStamp(c.stamp)) return c.key
+    const derive = this.deriveOf()
+    const parts: string[] = []
+    const add = (b: Block): void => {
+      parts.push(`${b.id}:${JSON.stringify(b.props ?? null)}:${plainText(b.content)}`)
+    }
+    for (const b of derive.defs.values()) add(b)
+    for (const b of derive.tags.values()) add(b)
+    parts.sort()
+    const key = parts.join('|')
+    this.deriveLooksCache = { stamp: store.deriveStamp(), key }
+    return key
+  }
+
+  /** 行尾标签 chip 的派生外观（名字／字段三角／配色）：标签块改了这些，宿主行要重建。 */
+  private tagChipsKey(block: Block): string {
+    const ids = tagIdsOf(block)
+    if (ids.length === 0) return ''
+    const find = (id: string) => this.ed.store.find(id)
+    return ids.map((id) => {
+      const tag = find(id)
+      if (!tag) return id
+      return `${id}:${blockLabel(tag, find)}:${tagHasFields(tag) ? 1 : 0}:${tagChipColor(tag) ?? ''}`
+    }).join('|')
+  }
+
   /**
    * 这一行的渲染输入（决定 `.left`／编号／`data-has-children`／引述组尾／单块占位／
-   * 折叠态／上下文与来源说明）。内容与 props 引用另记在 `rowRefs`——那两格是就地
-   * 改写的，只能按引用对账。
+   * 折叠态／上下文与来源说明／跨块派生外观）。内容与 props 引用另记在 `rowRefs`。
    */
   private rowKey(r: VisibleRow, single: boolean): string {
     const id = r.block.id
@@ -163,13 +203,15 @@ export class RenderOps {
       this.ed.layout,
       this.ed.presentation,
       this.ed.docHeadingOffset,
+      this.deriveLooksKey(),
+      this.tagChipsKey(r.block),
     ].join('|')
   }
 
   private noteRowMeta(r: VisibleRow, single: boolean): void {
     if (this.ed.virtualize) return
     this.rowMeta.set(r.block.id, this.rowKey(r, single))
-    this.rowRefs.set(r.block.id, { content: r.block.content, props: r.block.props })
+    this.rowRefs.set(r.block.id, { content: r.block.content, props: r.block.props, propsJson: this.propsJsonOf(r.block.props) })
   }
 
   /**
@@ -187,6 +229,7 @@ export class RenderOps {
    * 失效凭据是 store 的 `deriveStamp`（三代修订号＋索引对象身份），一份判据、不在这里拼。
    */
   private deriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
+  private deriveLooksCache: { stamp: DeriveStamp; key: string } | null = null
 
   /** 正文染色解析器（与 deriveCache 同一失效凭据：属性/结构/装载变了才重建） */
   private dyeCache: { stamp: DeriveStamp; of: (block: Block) => string | undefined } | null = null
@@ -1366,11 +1409,14 @@ export class RenderOps {
       let propsSame = false
       if (!oldEl) mode = 'add'
       else if (forceAll || oldMeta !== key || !ref) mode = 'replace'
-      else if (ref.content !== r.block.content || ref.props !== r.block.props) {
-        propsSame = JSON.stringify(ref.props ?? {}) === JSON.stringify(r.block.props ?? {})
-        const hadBody = oldEl.querySelector(':scope > .blk-view-body') !== null
-        // 与 renderBlock 同一判据：身体有无翻转要重造整行，不能只换正文。
-        mode = propsSame && !(hasLiveChildren(r.block) && hadBody === r.hasChildren) ? 'refresh' : 'replace'
+      else {
+        const propsNow = this.propsJsonOf(r.block.props)
+        if (ref.content !== r.block.content || ref.props !== r.block.props || ref.propsJson !== propsNow) {
+          propsSame = ref.propsJson === propsNow
+          const hadBody = oldEl.querySelector(':scope > .blk-view-body') !== null
+          // 与 renderBlock 同一判据：身体有无翻转要重造整行，不能只换正文。
+          mode = propsSame && !(hasLiveChildren(r.block) && hadBody === r.hasChildren) ? 'refresh' : 'replace'
+        }
       }
       plans.push({ r, id, key, mode, oldEl, propsSame })
     }
@@ -1504,7 +1550,7 @@ export class RenderOps {
       this.ed.setRowEl(p.id, el)
       mounted.add(p.id)
       this.rowMeta.set(p.id, p.key)
-      this.rowRefs.set(p.id, { content: p.r.block.content, props: p.r.block.props })
+      this.rowRefs.set(p.id, { content: p.r.block.content, props: p.r.block.props, propsJson: this.propsJsonOf(p.r.block.props) })
     }
     this.mounted = mounted
     this.winFrom = 0
