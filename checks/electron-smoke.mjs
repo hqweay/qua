@@ -3924,8 +3924,12 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
         return { left, top, right, bottom, width, height }
       }
       const shown = (el) => Boolean(el && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden' && el.getClientRects().length > 0)
-      const cardEl = document.querySelector('.ai-batch')
-      const dock = document.querySelector('#dock-right')
+      const dockEl = document.querySelector('#dock-right')
+      const dockCardEl = document.querySelector('.ai-batch[data-view="dock"]')
+      const dockCardAny = document.querySelector('.ai-batch[data-view="dock"]')
+      const tabCardEl = document.querySelector('#center-surface .ai-batch')
+      const cardEl = dockCardEl?.hidden === false ? dockCardEl : (tabCardEl?.hidden === false ? tabCardEl : (dockCardEl ?? tabCardEl ?? dockCardAny ?? document.querySelector('.ai-batch')))
+      const dock = dockEl
       const editor = document.querySelector('#editor')
       const active = document.activeElement
       const toggleEl = document.querySelector('#center-head [data-assistant-toggle]')
@@ -3950,6 +3954,9 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
         body: rect('.batch-body'), composer: rect('.batch-composer'), topbar: rect('#topbar'), head: rect('#center-head'),
         block: rect(id ? document.querySelector(`#editor .blk[data-block-id="${id}"]`) : null),
         cardCount: document.querySelectorAll('.ai-batch').length,
+        visibleCount: document.querySelectorAll('.ai-batch:not([hidden])').length,
+        dockVisible: shown(dockCardEl), tabVisible: shown(tabCardEl),
+        dockHidden: dockCardAny?.hidden ?? true,
         parentTag: cardEl?.parentElement?.tagName ?? '', parentIsBody: cardEl?.parentElement === document.body,
         inDock: Boolean(cardEl && cardEl.parentElement === dock),
         inCenter: Boolean(cardEl && cardEl.closest('#center-surface')),
@@ -3966,8 +3973,8 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
         emptyText: cardEl?.querySelector('.batch-material-empty')?.textContent ?? '',
         status: cardEl?.querySelector('.batch-status')?.textContent ?? '',
         statusHidden: cardEl?.querySelector('.batch-status')?.hidden ?? true,
-        guideText: cardEl?.querySelector('.batch-config-guide')?.textContent ?? '',
-        guideHidden: cardEl?.querySelector('.batch-config-guide')?.hidden ?? true,
+        hasConfigGuide: Boolean(cardEl?.querySelector('.batch-config-guide')),
+        materialsHidden: cardEl?.querySelector('.batch-materials')?.hidden ?? true,
         recipientText: cardEl?.querySelector('.batch-recipient')?.textContent ?? '',
         recipientHidden: cardEl?.querySelector('.batch-recipient')?.hidden ?? true,
         modelName: cardEl?.querySelector('.batch-model-name')?.textContent ?? '',
@@ -4092,14 +4099,22 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
 
     const toggle = page.locator('#center-head [data-assistant-toggle]')
     await toggle.waitFor()
-    const waitHidden = (hidden) => page.waitForFunction((h) => document.querySelector('.ai-batch')?.hidden === h, hidden)
-    const waitView = (view) => page.waitForFunction((v) => document.querySelector('.ai-batch')?.dataset.view === v, view)
+    const waitHidden = (hidden) => page.waitForFunction((h) => document.querySelector('.ai-batch[data-view="dock"]')?.hidden === h, hidden)
+    const waitTab = () => page.waitForFunction(() => {
+      const el = document.querySelector('#center-surface .ai-batch')
+      return Boolean(el && !el.hidden && el.dataset.view === 'tab')
+    })
+    const waitDock = () => page.waitForFunction(() => {
+      const el = document.querySelector('.ai-batch[data-view="dock"]')
+      return Boolean(el && !el.hidden)
+    })
     await toggle.click()
-    const card = page.locator('.ai-batch')
+    const card = page.locator('.ai-batch[data-view="dock"]')
+    const tabCard = page.locator('#center-surface .ai-batch')
     await card.waitFor()
     await card.locator('.batch-materials .batch-chip').filter({ hasText: '验收助手页' }).waitFor()
     await page.waitForTimeout(150)
-    await page.evaluate(() => { window.__e26Card = document.querySelector('.ai-batch') })
+    await page.evaluate(() => { window.__e26Card = document.querySelector('.ai-batch[data-view="dock"]') })
     const docked = await readLayout()
     assert(docked.cardCount === 1 && docked.inDock && docked.sameInstance
       && docked.dockAssistant === '1' && docked.bodyAssistant === 'dock',
@@ -4126,7 +4141,8 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
     const input = card.locator('textarea')
     const draft = '哪些镜头已经完成？'
     await input.fill(draft)
-    assert(docked.guideHidden === false && docked.guideText.includes('还没有模型配置'), `未配置时应显示设置引导：${docked.guideText}`)
+    assert(docked.hasConfigGuide === false && await card.locator('.batch-config-btn').isVisible(),
+      '未配置时不应显示空态引导文案，但保留配置模型入口')
     assert(await card.locator('.batch-send').isDisabled(), '未配置时只有草稿也不应可发送')
 
     // 顶栏开关：点开后再点收起，再点开保留同一实例、材料与草稿
@@ -4184,21 +4200,22 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
       `双击复位应回到右槽默认 360 宽：${JSON.stringify({ card: reset.card, app: reset.app })}`)
     await page.screenshot({ path: shot('e26-02-assistant-composer-wide-1440.png') })
 
-    // 展开：同一会话搬到中心「助手」标签页（主区域列、居中限宽 800），右槽恢复自己的卡片
+    // 展开：同一会话在中心「助手」标签页呈现（主区域列、居中限宽 800），右槽恢复自己的卡片
     await card.locator('.batch-head-actions [aria-label="展开助手"]').click()
-    await waitView('tab')
+    await waitTab()
     await page.waitForTimeout(120)
     const expanded = await readLayout()
-    assert(expanded.view === 'tab' && expanded.sameInstance && expanded.cardCount === 1 && expanded.inCenter
+    assert(expanded.view === 'tab' && expanded.visibleCount === 1 && expanded.inCenter
+      && expanded.dockHidden === true
       && expanded.dockAssistant === '' && expanded.bodyAssistant === 'tab' && expanded.activeTabTitle === '助手'
       && expanded.card.left >= expanded.center.left - 0.5 && expanded.card.right <= expanded.center.right + 0.5
       && near(expanded.card.top, expanded.head.bottom) && near(expanded.card.bottom, expanded.vh, 0.5)
       && expanded.body.width >= 778 && expanded.body.width <= 842 && expanded.composer.width >= 778 && expanded.composer.width <= 842
       && near(expanded.body.left + expanded.body.width / 2, (expanded.card.left + expanded.card.right) / 2)
       && near(expanded.composer.left + expanded.composer.width / 2, (expanded.card.left + expanded.card.right) / 2),
-      `展开助手应打开中心「助手」标签页、在主区域列居中限宽约 800：${JSON.stringify({ card: expanded.card, center: expanded.center, head: expanded.head, body: expanded.body, composer: expanded.composer, tab: expanded.activeTabTitle })}`)
+      `展开助手应在中心「助手」标签页、主区域列居中限宽约 800，侧面收起：${JSON.stringify({ card: expanded.card, center: expanded.center, head: expanded.head, body: expanded.body, composer: expanded.composer, tab: expanded.activeTabTitle, visible: expanded.visibleCount })}`)
     assert(expanded.tabsDisplay !== 'none' && expanded.stackDisplay !== 'none' && expanded.stackVisible && sameRight(expanded),
-      `助手迁到标签页后右槽恢复原页签与卡片：${JSON.stringify({ tabs: expanded.tabsDisplay, stack: expanded.stackDisplay })}`)
+      `展开为标签页后右槽恢复原页签与卡片：${JSON.stringify({ tabs: expanded.tabsDisplay, stack: expanded.stackDisplay })}`)
     assert(expanded.back?.visible && expanded.back.label === '返回侧栏'
       && expanded.back.expanded === 'true' && expanded.collapse?.visible && expanded.collapse.label === '收起助手'
       && expanded.actions.includes('返回侧栏') && expanded.actions.includes('收起助手'),
@@ -4206,29 +4223,30 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
     assert(expanded.chipCount === 1 && expanded.questionValue === draft && expanded.toolbar.permissionVisible,
       '展开后材料、草稿与工具栏应保留')
     await page.screenshot({ path: shot('e26-03-assistant-expanded-1440.png') })
-    await input.focus()
+    await tabCard.locator('textarea').focus()
     for (let i = 0; i < 16; i++) {
       await page.keyboard.press('Tab')
-      const inside = await page.evaluate(() => Boolean(document.querySelector('.ai-batch')?.contains(document.activeElement) && document.activeElement !== document.body))
+      const inside = await page.evaluate(() => Boolean(document.querySelector('#center-surface .ai-batch')?.contains(document.activeElement) && document.activeElement !== document.body))
       assert(inside, `展开时 Tab 不应进入被遮住的正文（第 ${i + 1} 次）`)
     }
-    await card.locator('.batch-head-actions [aria-label="返回侧栏"]').click()
-    await waitView('dock')
+    await tabCard.locator('.batch-head-actions [aria-label="返回侧栏"]').click()
+    await waitDock()
     await page.waitForTimeout(120)
     const returned = await readLayout()
-    assert(returned.view === 'dock' && returned.inDock && returned.sameInstance && near(returned.card.width, 360, 2)
+    assert(returned.view === 'dock' && returned.inDock && returned.sameInstance && returned.visibleCount === 1
+      && near(returned.card.width, 360, 2)
       && near(returned.card.left, returned.vw - returned.card.width, 2) && near(returned.app.width, returned.vw, 2)
       && returned.activeTabTitle !== '助手' && returned.dockAssistant === '1'
       && returned.chipCount === 1 && returned.questionValue === draft && returned.toolbar.permissionVisible,
       `返回侧栏应关闭助手 tab 并回到右槽共享面板，保留草稿/材料：${JSON.stringify({ card: returned.card, app: returned.app, draft: returned.questionValue, tab: returned.activeTabTitle })}`)
 
-    // Esc 分层：展开→侧栏→收起；组字 Esc 忽略
+    // Esc 分层：标签页→右槽侧面→收起；组字 Esc 忽略
     await card.locator('.batch-head-actions [aria-label="展开助手"]').click()
-    await waitView('tab')
-    await input.focus()
-    await input.press('Escape')
-    await waitView('dock')
-    assert(await page.evaluate(() => document.querySelector('.ai-batch')?.hidden === false), '标签页态 Esc 只应返回右槽面板而不是收起')
+    await waitTab()
+    await tabCard.locator('textarea').focus()
+    await tabCard.locator('textarea').press('Escape')
+    await waitDock()
+    assert(await page.evaluate(() => document.querySelector('.ai-batch[data-view="dock"]')?.hidden === false), '标签页态 Esc 只应返回右槽面板而不是收起')
     await input.focus()
     await input.dispatchEvent('keydown', { key: 'Escape', keyCode: 229 })
     assert(await card.evaluate((el) => !el.hidden && el.dataset.view === 'dock'), '组字时 Esc 不应收起助手')
@@ -4247,55 +4265,117 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
       'Esc 收起再点开应保留同实例/材料/草稿且零写')
     await page.screenshot({ path: shot('e26-01b-assistant-docked-1440.png') })
 
-    // 右键入口/命令打开中心「助手」标签页；切走不浮出、关闭 tab 保留会话并可回右槽
+    // 标签页与右槽侧面独立：右键/命令开中心 tab 时左右可同时显示同一会话，顶栏按钮只切侧面
     await toggle.click({ button: 'right' })
     await page.locator('.layer-item').filter({ hasText: '在标签页打开助手' }).click()
-    await waitView('tab')
-    const ctxTab = await readLayout()
-    assert(ctxTab.view === 'tab' && ctxTab.inCenter && ctxTab.sameInstance && ctxTab.activeTabTitle === '助手'
-      && ctxTab.bodyAssistant === 'tab' && ctxTab.dockAssistant === '',
-      `入口右键应把同一会话开到中心「助手」标签页：${JSON.stringify({ view: ctxTab.view, inCenter: ctxTab.inCenter, tab: ctxTab.activeTabTitle, body: ctxTab.bodyAssistant })}`)
-    await page.locator('#center-tabs .center-tab[data-active="1"]').hover()
-    await page.locator('#center-tabs .center-tab[data-active="1"] .center-tab-close').click()
-    await waitHidden(true)
-    const closedTab = await readLayout()
-    assert(!closedTab.cardVisible && !closedTab.inCenter && closedTab.bodyAssistant === '' && closedTab.toggle?.label === '助手',
-      `关闭助手标签页应收回视图且入口复位：${JSON.stringify({ vis: closedTab.cardVisible, inCenter: closedTab.inCenter, toggle: closedTab.toggle?.label, body: closedTab.bodyAssistant })}`)
-    assert(await page.evaluate(() => Boolean(window.__e26Card && window.__e26Card === document.querySelector('.ai-batch') && window.__e26Card.querySelector('textarea')?.value === '哪些镜头已经完成？')),
-      '关闭助手标签页不得销毁同一会话或清空草稿')
+    await waitTab()
+    await page.waitForTimeout(120)
+    const both = await page.evaluate(() => {
+      const dockEl = document.querySelector('.ai-batch[data-view="dock"]')
+      const tabEl = document.querySelector('#center-surface .ai-batch')
+      return {
+        dockVisible: Boolean(dockEl && !dockEl.hidden),
+        tabVisible: Boolean(tabEl && !tabEl.hidden),
+        dockValue: dockEl?.querySelector('textarea')?.value ?? '',
+        tabValue: tabEl?.querySelector('textarea')?.value ?? '',
+        dockChips: dockEl?.querySelectorAll('.batch-materials .batch-chip').length ?? 0,
+        tabChips: tabEl?.querySelectorAll('.batch-materials .batch-chip').length ?? 0,
+        tabTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+        body: document.body.dataset.assistant ?? '',
+      }
+    })
+    assert(both.dockVisible && both.tabVisible && both.dockValue === draft && both.tabValue === draft
+      && both.dockChips === 1 && both.tabChips === 1 && both.tabTitle === '助手' && both.body === 'tab',
+      `右键在标签页打开助手时右槽侧面不被关掉，两处共享同一会话材料与草稿：${JSON.stringify(both)}`)
+    // 右上角助手按钮只控侧面：收起/展开都不关闭中心助手标签页
     await toggle.click()
-    await waitHidden(false)
-    await waitView('dock')
-    const restoredDock = await readLayout()
-    assert(restoredDock.view === 'dock' && restoredDock.inDock && restoredDock.sameInstance
-      && restoredDock.chipCount === 1 && restoredDock.questionValue === draft && restoredDock.toggle?.active === '1',
-      `关闭标签页后点入口应回右槽共享面板恢复同一会话：${JSON.stringify({ view: restoredDock.view, same: restoredDock.sameInstance, chips: restoredDock.chipCount, draft: restoredDock.questionValue })}`)
+    await page.waitForFunction(() => document.querySelector('.ai-batch[data-view="dock"]')?.hidden === true)
+    await page.waitForTimeout(100)
+    const sideCollapsed = await page.evaluate(() => {
+      const dockEl = document.querySelector('.ai-batch[data-view="dock"]')
+      const tabEl = document.querySelector('#center-surface .ai-batch')
+      const toggleEl = document.querySelector('#center-head [data-assistant-toggle]')
+      return {
+        dockHidden: dockEl?.hidden ?? false,
+        tabVisible: Boolean(tabEl && !tabEl.hidden),
+        tabTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+        tabValue: tabEl?.querySelector('textarea')?.value ?? '',
+        toggleLabel: toggleEl?.getAttribute('aria-label') ?? '',
+        toggleActive: toggleEl?.dataset.active ?? '',
+        tabsDisplay: getComputedStyle(document.querySelector('#dock-right .dock-tabs')).display,
+        stackDisplay: getComputedStyle(document.querySelector('#dock-right .dock-stack')).display,
+      }
+    })
+    assert(sideCollapsed.dockHidden && sideCollapsed.tabVisible && sideCollapsed.tabTitle === '助手'
+      && sideCollapsed.tabValue === draft && sideCollapsed.toggleLabel === '助手' && sideCollapsed.toggleActive === ''
+      && sideCollapsed.tabsDisplay !== 'none' && sideCollapsed.stackDisplay !== 'none',
+      `右上角按钮收起只影响右槽侧面，中心助手标签页保持打开：${JSON.stringify(sideCollapsed)}`)
+    await toggle.click()
+    await waitDock()
+    await page.waitForTimeout(100)
+    const sideReopened = await page.evaluate(() => {
+      const dockEl = document.querySelector('.ai-batch[data-view="dock"]')
+      const tabEl = document.querySelector('#center-surface .ai-batch')
+      const toggleEl = document.querySelector('#center-head [data-assistant-toggle]')
+      return {
+        dockVisible: Boolean(dockEl && !dockEl.hidden),
+        tabVisible: Boolean(tabEl && !tabEl.hidden),
+        dockSame: dockEl === window.__e26Card,
+        dockValue: dockEl?.querySelector('textarea')?.value ?? '',
+        tabTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+        toggleLabel: toggleEl?.getAttribute('aria-label') ?? '',
+        toggleActive: toggleEl?.dataset.active ?? '',
+      }
+    })
+    assert(sideReopened.dockVisible && sideReopened.tabVisible && sideReopened.dockSame
+      && sideReopened.dockValue === draft && sideReopened.tabTitle === '助手'
+      && sideReopened.toggleLabel === '收起助手' && sideReopened.toggleActive === '1',
+      `右上角按钮展开右槽侧面时中心助手标签页仍保持打开且恢复同一会话：${JSON.stringify(sideReopened)}`)
+    // 关闭中心助手 tab 不影响右槽侧面；再从侧面收起后可用命令只开标签页
+    const e26ActiveTab = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '')
+    assert(e26ActiveTab !== '', '前置：应能取到当前激活页签 id')
+    await page.evaluate((tabId) => window.__qua.invoke('core.tab/close', { tabId }), e26ActiveTab)
+    await page.waitForFunction(() => {
+      const title = document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? ''
+      return title !== '助手' && document.querySelector('#center-surface .ai-batch') === null
+    })
+    const closedTab = await readLayout()
+    assert(closedTab.dockVisible && closedTab.view === 'dock' && closedTab.sameInstance
+      && closedTab.chipCount === 1 && closedTab.questionValue === draft && closedTab.activeTabTitle !== '助手'
+      && closedTab.toggle?.active === '1',
+      `关闭助手标签页只移除中心视图，右槽侧面与同一会话原样保留：${JSON.stringify({ dockVisible: closedTab.dockVisible, view: closedTab.view, chips: closedTab.chipCount, draft: closedTab.questionValue, tab: closedTab.activeTabTitle })}`)
+    await toggle.click()
+    await waitHidden(true)
+    assert(await page.evaluate(() => Boolean(window.__e26Card && window.__e26Card === document.querySelector('.ai-batch[data-view="dock"]') && window.__e26Card.querySelector('textarea')?.value === '哪些镜头已经完成？')),
+      '收起右槽侧面不得销毁同一会话或清空草稿')
     await page.evaluate(() => window.__qua.invoke('core.ai/batch-tab', {}))
-    await waitView('tab')
+    await waitTab()
     const cmdTab = await readLayout()
-    assert(cmdTab.view === 'tab' && cmdTab.inCenter && cmdTab.sameInstance && cmdTab.activeTabTitle === '助手',
-      `命令 core.ai/batch-tab 应打开/激活同一张助手标签页：${JSON.stringify({ view: cmdTab.view, tab: cmdTab.activeTabTitle })}`)
+    assert(cmdTab.view === 'tab' && cmdTab.inCenter && cmdTab.visibleCount === 1 && cmdTab.dockHidden
+      && cmdTab.activeTabTitle === '助手' && cmdTab.questionValue === draft && cmdTab.chipCount === 1,
+      `侧面隐藏时命令 core.ai/batch-tab 只打开中心助手标签页并恢复同一会话：${JSON.stringify({ view: cmdTab.view, tab: cmdTab.activeTabTitle, visible: cmdTab.visibleCount, value: cmdTab.questionValue })}`)
     await page.locator('#center-tab-add').click()
     await page.waitForFunction(() => {
       const tabEl = document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')
-      return tabEl && tabEl.textContent !== '助手' && document.querySelector('.ai-batch')?.hidden === true
+      return tabEl && tabEl.textContent !== '助手' && document.querySelector('#center-surface .ai-batch') === null
     })
     const switchedAway = await readLayout()
-    assert(!switchedAway.cardVisible && switchedAway.bodyAssistant === '' && switchedAway.dockAssistant === ''
+    assert(switchedAway.visibleCount === 0 && switchedAway.bodyAssistant === '' && switchedAway.dockAssistant === ''
       && switchedAway.activeTabTitle !== '助手',
-      `切到别的标签页时助手只隐藏（不在正文/右槽上浮出）：${JSON.stringify({ vis: switchedAway.cardVisible, body: switchedAway.bodyAssistant, tab: switchedAway.activeTabTitle })}`)
+      `切到别的标签页时中心助手视图收回且不在正文/右槽浮出：${JSON.stringify({ visible: switchedAway.visibleCount, body: switchedAway.bodyAssistant, tab: switchedAway.activeTabTitle })}`)
     await page.getByRole('tab', { name: '助手', exact: true }).click()
-    await waitView('tab')
+    await waitTab()
     const switchedBack = await readLayout()
-    assert(switchedBack.view === 'tab' && switchedBack.inCenter && switchedBack.sameInstance
-      && switchedBack.questionValue === draft && switchedBack.chipCount === 1,
-      `切回助手标签页应恢复同一会话与草稿：${JSON.stringify({ view: switchedBack.view, same: switchedBack.sameInstance, draft: switchedBack.questionValue })}`)
-    await card.locator('.batch-head-actions [aria-label="返回侧栏"]').click()
-    await waitView('dock')
+    assert(switchedBack.view === 'tab' && switchedBack.inCenter
+      && switchedBack.questionValue === draft && switchedBack.chipCount >= 1,
+      `切回助手标签页应恢复同一会话与草稿：${JSON.stringify({ view: switchedBack.view, draft: switchedBack.questionValue, chips: switchedBack.chipCount })}`)
+    await tabCard.locator('.batch-head-actions [aria-label="返回侧栏"]').click()
+    await waitDock()
     await page.waitForTimeout(120)
     const backToDock = await readLayout()
-    assert(backToDock.view === 'dock' && backToDock.inDock && backToDock.sameInstance && backToDock.toggle?.active === '1',
-      `从标签页返回应回到右槽共享面板：${JSON.stringify({ view: backToDock.view, inDock: backToDock.inDock })}`)
+    assert(backToDock.view === 'dock' && backToDock.inDock && backToDock.visibleCount === 1 && backToDock.toggle?.active === '1'
+      && backToDock.questionValue === draft,
+      `从标签页返回应关闭助手 tab 并回到右槽共享面板：${JSON.stringify({ view: backToDock.view, inDock: backToDock.inDock, visible: backToDock.visibleCount })}`)
 
     // 配置模型：设置页填写，点顶栏开关回到草稿；工具栏槽接线保留
     assert(await card.locator('.batch-send').isDisabled(), '配置前草稿不可发送')
@@ -4317,7 +4397,7 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
     assert(configured.sameInstance && configured.questionValue === draft && configured.chipCount === 1
       && configured.chips[0].kind === 'page' && configured.recipientHidden === false
       && configured.recipientText.includes('qa-model') && configured.recipientText.includes('model.example.test')
-      && configured.modelName === 'qa-model' && configured.guideHidden === true && await card.locator('.batch-send').isEnabled(),
+      && configured.modelName === 'qa-model' && configured.hasConfigGuide === false && await card.locator('.batch-send').isEnabled(),
       `从设置点顶栏开关返回后应保留草稿与原材料并刷新接收方/模型：${JSON.stringify({ draft: configured.questionValue, chips: configured.chips, recipient: configured.recipientText, model: configured.modelName, sendDisabled: configured.sendDisabled })}`)
     assert(configured.toolbar.attachmentSlot && configured.toolbar.attachmentAdd && configured.toolbar.reasoningVisible
       && configured.toolbar.permissionSlot && configured.toolbar.permissionVisible && configured.toolbar.modelVisible
@@ -4518,8 +4598,8 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
       await page.waitForTimeout(80)
     }
     const emptyMaterial = await readLayout()
-    assert(emptyMaterial.chipCount === 0 && emptyMaterial.emptyText.includes('还没有材料') && emptyMaterial.sendDisabled,
-      `移除全部材料后应显示空态且不可发送：${JSON.stringify({ count: emptyMaterial.chipCount, empty: emptyMaterial.emptyText })}`)
+    assert(emptyMaterial.chipCount === 0 && emptyMaterial.countText === '' && emptyMaterial.emptyText === '' && emptyMaterial.sendDisabled,
+      `移除全部材料后不显示空态提示/计数占位且不可发送：${JSON.stringify({ count: emptyMaterial.chipCount, countText: emptyMaterial.countText, empty: emptyMaterial.emptyText, sendDisabled: emptyMaterial.sendDisabled })}`)
     await input.fill('')
     await input.focus()
     await page.keyboard.type('#验收')
@@ -4698,6 +4778,197 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
 })
 
 
+
+await check('T551 助手空态提示清理、标签页与右槽独立、配置模型复用设置标签页不替换助手', async () => {
+  const { app, page, errors } = await launch('assistant-tabs-hints')
+  try {
+    page.setDefaultTimeout(10000)
+    const shotDir = join(CACHE, 'screenshots')
+    mkdirSync(shotDir, { recursive: true })
+    const toggle = page.locator('#center-head [data-assistant-toggle]')
+    const dockCard = page.locator('.ai-batch[data-view="dock"]')
+    const tabCard = page.locator('#center-surface .ai-batch')
+    const readTabs = () => page.evaluate(() => ({
+      tabs: [...document.querySelectorAll('#center-tabs .center-tab')].map((el) => ({
+        id: el.dataset.tabId ?? '',
+        title: el.querySelector('.center-tab-title')?.textContent ?? '',
+        active: el.dataset.active === '1',
+      })),
+      activeTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+      surface: document.getElementById('center-surface')?.dataset.face ?? '',
+    }))
+    const waitTab = () => page.waitForFunction(() => {
+      const el = document.querySelector('#center-surface .ai-batch')
+      return Boolean(el && !el.hidden && el.dataset.view === 'tab')
+    })
+    const closeActiveTab = async () => {
+      const active = (await readTabs()).tabs.find((t) => t.active)
+      assert(active && active.id, `前置：应有激活页签可关闭：${JSON.stringify(await readTabs())}`)
+      await page.evaluate((tabId) => window.__qua.invoke('core.tab/close', { tabId }), active.id)
+    }
+
+    await page.evaluate(() => window.__qua.invoke('core.page/create', { name: 'T551 验收页' }))
+    await page.waitForTimeout(200)
+    await toggle.click()
+    await dockCard.waitFor()
+    await page.waitForTimeout(120)
+    const dockInstance = await page.evaluateHandle(() => document.querySelector('.ai-batch[data-view="dock"]'))
+
+    // 1) 0 材料与未配置模型：不显示空态提示/计数占位，配置入口仍可达
+    while (await dockCard.locator('.batch-materials .batch-chip .batch-remove').count() > 0) {
+      await dockCard.locator('.batch-materials .batch-chip .batch-remove').first().click()
+      await page.waitForTimeout(80)
+    }
+    const empty = await dockCard.evaluate((el) => {
+      const visible = (node) => Boolean(node && getComputedStyle(node).display !== 'none' && !node.hidden)
+      const configs = [...el.querySelectorAll('button')].filter((b) => (b.getAttribute('aria-label') ?? '').includes('配置模型') || (b.textContent ?? '').includes('配置模型'))
+      return {
+        chips: el.querySelectorAll('.batch-materials .batch-chip').length,
+        materialEmpty: el.querySelectorAll('.batch-material-empty').length,
+        materialCount: el.querySelectorAll('.batch-material-count').length,
+        materialsVisible: visible(el.querySelector('.batch-materials')),
+        configGuide: el.querySelectorAll('.batch-config-guide').length,
+        text: el.textContent ?? '',
+        configButtons: configs.filter(visible).map((b) => b.getAttribute('aria-label') || b.textContent || ''),
+        textarea: Boolean(el.querySelector('textarea')),
+        sendDisabled: Boolean(el.querySelector('.batch-send')?.disabled),
+      }
+    })
+    assert(empty.chips === 0 && empty.materialEmpty === 0 && empty.materialCount === 0 && !empty.materialsVisible
+      && empty.configGuide === 0 && empty.textarea && empty.sendDisabled,
+      `0 材料时不应显示材料空态/计数占位或空态引导：${JSON.stringify(empty)}`)
+    assert(!empty.text.includes('还没有材料') && !empty.text.includes('已纳入 0/30') && !empty.text.includes('还没有模型配置'),
+      `助手界面不得出现被删除的空态提示文案：${JSON.stringify(empty.text.slice(0, 240))}`)
+    assert(empty.configButtons.length >= 1, `未配置模型时仍应保留可用的「配置模型」入口：${JSON.stringify(empty.configButtons)}`)
+
+    const draft = 'T551 草稿保留'
+    const dockInput = dockCard.locator('textarea')
+    await dockInput.fill(draft)
+
+    // 2) 右键在标签页打开：右槽侧面与中心助手标签页可同时存在并共享同一草稿
+    await toggle.click({ button: 'right' })
+    await page.locator('.layer-item').filter({ hasText: '在标签页打开助手' }).click()
+    await waitTab()
+    await page.waitForTimeout(100)
+    const both = await page.evaluate(() => {
+      const dockEl = document.querySelector('.ai-batch[data-view="dock"]')
+      const tabEl = document.querySelector('#center-surface .ai-batch')
+      return {
+        dockVisible: Boolean(dockEl && !dockEl.hidden),
+        tabVisible: Boolean(tabEl && !tabEl.hidden),
+        dockValue: dockEl?.querySelector('textarea')?.value ?? '',
+        tabValue: tabEl?.querySelector('textarea')?.value ?? '',
+        activeTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+      }
+    })
+    assert(both.dockVisible && both.tabVisible && both.dockValue === draft && both.tabValue === draft && both.activeTitle === '助手',
+      `右槽侧面与中心助手标签页应独立共存且共享同一会话草稿：${JSON.stringify(both)}`)
+    // 两个视图共享同一会话草稿：任一侧输入实时同步到另一侧
+    await dockCard.locator('textarea').fill('T551 双视图同步')
+    await page.waitForFunction((v) => document.querySelector('#center-surface .ai-batch textarea')?.value === v, 'T551 双视图同步')
+    await tabCard.locator('textarea').fill(draft)
+    await page.waitForFunction((v) => document.querySelector('.ai-batch[data-view="dock"] textarea')?.value === v, draft)
+    // 右上角按钮只收起/展开右槽侧面，不关闭中心助手标签页
+    await toggle.click()
+    await page.waitForFunction(() => document.querySelector('.ai-batch[data-view="dock"]')?.hidden === true)
+    const afterSideCollapse = await page.evaluate(() => {
+      const tabEl = document.querySelector('#center-surface .ai-batch')
+      return {
+        tabVisible: Boolean(tabEl && !tabEl.hidden),
+        activeTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+        toggleLabel: document.querySelector('#center-head [data-assistant-toggle]')?.getAttribute('aria-label') ?? '',
+        toggleActive: document.querySelector('#center-head [data-assistant-toggle]')?.dataset.active ?? '',
+      }
+    })
+    assert(afterSideCollapse.tabVisible && afterSideCollapse.activeTitle === '助手'
+      && afterSideCollapse.toggleLabel === '助手' && afterSideCollapse.toggleActive === '',
+      `右上角按钮收起只隐藏右侧助手，中心助手标签页保持激活：${JSON.stringify(afterSideCollapse)}`)
+    await toggle.click()
+    await page.waitForFunction(() => document.querySelector('.ai-batch[data-view="dock"]')?.hidden === false)
+    const afterSideShow = await page.evaluate(() => {
+      const dockEl = document.querySelector('.ai-batch[data-view="dock"]')
+      const tabEl = document.querySelector('#center-surface .ai-batch')
+      return {
+        dockVisible: Boolean(dockEl && !dockEl.hidden),
+        tabVisible: Boolean(tabEl && !tabEl.hidden),
+        dockValue: dockEl?.querySelector('textarea')?.value ?? '',
+        activeTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+      }
+    })
+    assert(afterSideShow.dockVisible && afterSideShow.tabVisible && afterSideShow.dockValue === draft
+      && afterSideShow.activeTitle === '助手',
+      `右上角按钮展开只显示右侧助手，中心助手标签页仍保持打开：${JSON.stringify(afterSideShow)}`)
+    await toggle.click()
+    await page.waitForFunction(() => document.querySelector('.ai-batch[data-view="dock"]')?.hidden === true)
+    await page.waitForTimeout(80)
+
+    // 3) 仅助手 tab：点配置模型应新开设置标签页，助手 tab 保留且不丢草稿
+    const beforeConfig = await readTabs()
+    assert(beforeConfig.activeTitle === '助手' && beforeConfig.tabs.filter((t) => t.title === '助手').length === 1
+      && !beforeConfig.tabs.some((t) => t.title === '设置'),
+      `前置：仅助手标签页与起始页，尚无设置标签页：${JSON.stringify(beforeConfig)}`)
+    const assistantTabId = beforeConfig.tabs.find((t) => t.title === '助手')?.id ?? ''
+    await tabCard.locator('.batch-config-btn').click()
+    await page.locator('[data-settings="ai"]').waitFor()
+    await page.locator('[data-settings-tab="ai"][data-on="1"]').waitFor()
+    const afterConfig = await readTabs()
+    assert(afterConfig.activeTitle === '设置' && afterConfig.surface === 'settings'
+      && afterConfig.tabs.length === beforeConfig.tabs.length + 1
+      && afterConfig.tabs.some((t) => t.id === assistantTabId && t.title === '助手' && !t.active)
+      && afterConfig.tabs.filter((t) => t.title === '设置').length === 1
+      && afterConfig.tabs.findIndex((t) => t.id === assistantTabId) < afterConfig.tabs.findIndex((t) => t.title === '设置'),
+      `仅助手 tab 点配置模型应新开独立设置标签页并保留助手 tab：${JSON.stringify({ before: beforeConfig, after: afterConfig })}`)
+    await page.screenshot({ path: join(shotDir, 't551-01-assistant-tab-kept.png') })
+
+    // 返回助手 tab：同一会话草稿仍在
+    await page.getByRole('tab', { name: '助手', exact: true }).click()
+    await waitTab()
+    assert(await tabCard.locator('textarea').inputValue() === draft, '从设置返回助手标签页应保留草稿')
+
+    // 关闭助手 tab，再新开助手 tab：此时已有设置 tab，配置模型应复用设置 tab 而非再叠一个
+    await closeActiveTab()
+    await page.waitForFunction(() => {
+      const el = document.querySelector('#center-surface .ai-batch')
+      const title = document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? ''
+      return !el && title !== '助手'
+    })
+    await page.evaluate(() => window.__qua.invoke('core.ai/batch-tab', {}))
+    await waitTab()
+    const beforeSecondConfig = await readTabs()
+    assert(beforeSecondConfig.activeTitle === '助手'
+      && beforeSecondConfig.tabs.filter((t) => t.title === '助手').length === 1
+      && beforeSecondConfig.tabs.filter((t) => t.title === '设置').length === 1
+      && await tabCard.locator('textarea').inputValue() === draft,
+      `已有设置 tab 时新开助手 tab 应保留两者且草稿不丢：${JSON.stringify(beforeSecondConfig)}`)
+    const secondAssistantId = beforeSecondConfig.tabs.find((t) => t.title === '助手')?.id ?? ''
+    await tabCard.locator('.batch-config-btn').click()
+    await page.locator('[data-settings="ai"]').waitFor()
+    await page.locator('[data-settings-tab="ai"][data-on="1"]').waitFor()
+    const afterSecondConfig = await readTabs()
+    assert(afterSecondConfig.activeTitle === '设置' && afterSecondConfig.surface === 'settings'
+      && afterSecondConfig.tabs.length === beforeSecondConfig.tabs.length
+      && JSON.stringify(afterSecondConfig.tabs.map((t) => t.id)) === JSON.stringify(beforeSecondConfig.tabs.map((t) => t.id))
+      && afterSecondConfig.tabs.filter((t) => t.title === '设置').length === 1
+      && afterSecondConfig.tabs.some((t) => t.id === secondAssistantId && t.title === '助手' && !t.active),
+      `已有设置 tab 时配置模型应复用并激活原设置 tab，不新增/合并且助手 tab 保持打开：${JSON.stringify({ before: beforeSecondConfig, after: afterSecondConfig })}`)
+
+    // 关闭设置 tab 后助手 tab 仍在，返回保留会话
+    await closeActiveTab()
+    await page.waitForFunction(() => {
+      const title = document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? ''
+      return title !== '设置'
+    })
+    await page.getByRole('tab', { name: '助手', exact: true }).click()
+    await waitTab()
+    assert(await tabCard.locator('textarea').inputValue() === draft, '关闭设置标签页并返回助手后草稿仍在')
+    assert(await page.evaluate((el) => el === document.querySelector('.ai-batch[data-view="dock"]') && el.hidden === true, dockInstance),
+      '助手中心标签页的配置/关闭流程不应销毁或改写右槽侧面实例')
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    return '0 材料与未配置模型时无空态提示/计数占位且配置入口可达；右上角助手按钮只切右槽侧面，中心助手 tab 保持打开且共享同一草稿；仅助手 tab 配置模型新开设置 tab、已有设置 tab 时复用且不替换/合并且助手 tab 与草稿保留；关闭设置后助手 tab 仍可返回；截图：' + shotDir
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
 
 await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求无 Authorization、模型选择与推理参数、带 key 换址被原位拦截、清除后才可连接', async () => {
   const { app, page, errors } = await launch('ai-local-guard')

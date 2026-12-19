@@ -28,6 +28,7 @@ shots/*.png
 !shots/assistant-e26-dock-1440.png
 !shots/assistant-e26-tab-1440.png
 !shots/assistant-e26-narrow-340.png
+!shots/assistant-t551-tabs-settings.png
 # 探针的明细（尺寸/位置记录）与自检报告：`checks/probe-*.mjs` 的副产物，不入库
 shots/*.json
 shots/*.html

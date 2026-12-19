@@ -1,40 +1,23 @@
 /**
- * 助手的落点状态机：会话是一份，视图同时在**右槽共享面板**或**中心标签页**之一。
+ * 助手的视图开关：同一份会话可以有**两个独立落点**——右槽共享面板与中心「助手」标签页。
  *
- * 单实例视图由装配层搬动，不在两处各造一份；因此位置只能是闭集里的一个值，
- * 「同时挂在侧栏和标签页」「标签页关了位置还指着 tab」都不该能表示。
+ * 两个值互不推导：右上角助手按钮只回答「右槽侧面此刻该展开还是收起」，与中心助手标签页
+ * 是否存在、是否激活无关；标签页开合由中心 tab 状态层（pages）管理，不在这个判据里。
+ * 视图可以同时在两处显示同一会话；关闭一处不得把另一处一并收掉。
  */
-export type AssistantPlace = 'hidden' | 'dock' | 'tab'
+export type AssistantSideAction = 'create' | 'show' | 'collapse'
 
-export type AssistantToggleAction = 'create' | 'collapse' | 'show-dock' | 'activate-tab'
-
-export interface AssistantPlaceFacts {
+export interface AssistantSideFacts {
   session: boolean
-  place: AssistantPlace
-  dockOpen: boolean
-  tabExists: boolean
-  tabActive: boolean
+  /** 右槽共享面板此刻真的可见（会话在、侧面板处于展开意图、右槽槽开着） */
+  sideVisible: boolean
+  /** 中心助手标签页状态；列在这里只为表明判据不消费它（独立于右槽开关） */
+  tabOpen?: boolean
+  tabActive?: boolean
 }
 
-/**
- * 助手按钮/命令的下一步：
- * · 无会话 ⇒ 新建并落右槽；
- * · 右槽可见或助手标签页正激活 ⇒ 收起（只藏视图，不销毁会话）；
- * · 右槽在但被槽开关/档位藏起来 ⇒ 重新打开右槽；
- * · 助手标签页开着但不在前 ⇒ 切到那张 tab。
- */
-export function assistantToggleAction(f: AssistantPlaceFacts): AssistantToggleAction {
+/** 右上角助手按钮/「助手」命令的下一步：无会话先建；侧面可见则收起，否则展开同一会话。 */
+export function assistantSideToggleAction(f: AssistantSideFacts): AssistantSideAction {
   if (!f.session) return 'create'
-  if (f.place === 'dock') return f.dockOpen ? 'collapse' : 'show-dock'
-  if (f.place === 'tab') {
-    if (!f.tabExists) return 'show-dock'
-    return f.tabActive ? 'collapse' : 'activate-tab'
-  }
-  return 'show-dock'
-}
-
-/** 中心表面卸载（切走或关闭）后，助手位置的回退：标签页真的没了才回 hidden，否则留在 tab 等切回。 */
-export function assistantPlaceAfterTabUnmount(place: AssistantPlace, tabExists: boolean): AssistantPlace {
-  if (place !== 'tab') return place
-  return tabExists ? 'tab' : 'hidden'
+  return f.sideVisible ? 'collapse' : 'show'
 }

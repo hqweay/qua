@@ -29,12 +29,15 @@ export interface AssistantMaterialChip {
 
 export interface AssistantControls {
   restart: () => void
-  configure: () => void
-  /** 把同一个会话视图迁到右槽共享面板 / 中心标签页（不新建会话） */
-  expand: () => void
-  backToDock: () => void
-  /** 只隐藏视图，保留会话与草稿 */
-  collapse: () => void
+  configure: (view: 'dock' | 'tab') => void
+  /** 右侧共享面板开关（仅影响右槽侧面，不碰中心助手标签页） */
+  collapseSide: () => void
+  expandToTab: () => void
+  backToSidebar: () => void
+  closeTabView: () => void
+  draft: () => string
+  draftChanged: (value: string) => void
+  history: () => readonly AssistantTurn[]
   models: () => { value: string; label: string }[]
   selected: () => string
   select: (value: string) => void
@@ -149,7 +152,11 @@ function editCell(cell: Extract<Cell, { kind: 'fill' }>, name: string, update: (
   return box
 }
 
-type Turn = { question: string; text: string; sources: { id: string; text: string; name?: string }[] }
+export interface AssistantTurn {
+  question: string
+  text: string
+  sources: { id: string; text: string; name?: string }[]
+}
 type CardState = 'input' | 'generating' | 'review' | 'conflict' | 'submitting' | 'result'
 
 function sourceText(source: { id: string; text: string }) {
@@ -176,9 +183,6 @@ export class BatchCard {
   private sendBtn!: HTMLButtonElement
   private materials = el('div', '', 'batch-materials')
   private recipientLine = el('p', '', 'batch-recipient')
-  private guide = el('div', '', 'batch-config-guide')
-  private guideText = el('span', '', 'batch-guide-text')
-  private guideBtn!: HTMLButtonElement
   private modelConfigBtn!: HTMLButtonElement
   private modelPicker = el('div', '', 'batch-model-picker')
   private modelBtn!: HTMLButtonElement
@@ -201,7 +205,6 @@ export class BatchCard {
   private focusEditor: () => void
   private locate: (id: string) => void
   private controls: AssistantControls | undefined
-  private history: Turn[] = []
   private state: CardState = 'input'
   private modelCount = 0
   private recipientText = ''
@@ -238,11 +241,11 @@ export class BatchCard {
       }
       const narrow = narrowLayout()
       if (this.root.dataset.view === 'tab') {
-        this.controls?.backToDock()
-        if (narrow) this.controls?.collapse()
+        this.controls?.backToSidebar()
+        if (narrow) this.controls?.collapseSide()
       } else if (narrow) {
         // 窄窗助手独占右槽列：定位原文先收起，让正文那一列回到屏幕上
-        this.controls?.collapse()
+        this.controls?.collapseSide()
       }
       locate(id)
     }
@@ -261,11 +264,14 @@ export class BatchCard {
       if (!this.isLocked()) this.openConfigure()
     })
     this.expandBtn = iconButton('maximize-2', t('ui.ai.assistant.expand'), () => {
-      if (this.root.dataset.view === 'tab') this.controls?.backToDock()
-      else this.controls?.expand()
+      if (this.root.dataset.view === 'tab') this.controls?.backToSidebar()
+      else this.controls?.expandToTab()
     })
     this.expandBtn.setAttribute('aria-expanded', 'false')
-    this.toggle = iconButton('panel-right-close', t('ui.ai.batch.collapse'), () => this.controls?.collapse())
+    this.toggle = iconButton('panel-right-close', t('ui.ai.batch.collapse'), () => {
+      if (this.root.dataset.view === 'tab') this.controls?.closeTabView()
+      else this.controls?.collapseSide()
+    })
     this.toggle.setAttribute('aria-expanded', 'false')
     const head = el('header', '', 'batch-head')
     const actions = el('div', '', 'batch-head-actions')
@@ -284,8 +290,8 @@ export class BatchCard {
     this.root.hidden = true
     this.root.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-        if (this.root.dataset.view === 'tab') this.controls?.backToDock()
-        else this.controls?.collapse()
+        if (this.root.dataset.view === 'tab') this.controls?.backToSidebar()
+        else this.controls?.collapseSide()
       } else if (e.key === 'Tab' && this.covering()) {
         this.trapTab(e)
       }
@@ -379,6 +385,7 @@ export class BatchCard {
     this.question.addEventListener('input', () => {
       this.autoGrow()
       this.controls?.invalidateAttachmentSend()
+      this.controls?.draftChanged(this.question.value)
       this.refreshRecipient()
       this.refreshControls()
     })
@@ -397,12 +404,6 @@ export class BatchCard {
     })
 
     this.recipientLine.hidden = true
-    this.guideText.textContent = t('ui.ai.noConfig')
-    this.guideBtn = textIconButton('settings', t('ui.ai.batch.config'), () => {
-      if (!this.isLocked()) this.openConfigure()
-    }, 'batch-config-link')
-    this.guide.hidden = true
-    this.guide.append(this.guideText, this.guideBtn)
 
     this.modelBtn = el('button', '', 'batch-model')
     this.modelBtn.type = 'button'
@@ -461,7 +462,7 @@ export class BatchCard {
     toolsLeft.append(this.attachmentSlot, this.modelPicker, this.modelConfigBtn, this.reasoningSlot, this.permissionSlot)
     const bottom = el('div', '', 'batch-composer-bottom')
     bottom.append(toolsLeft, this.sendBtn)
-    this.composer.append(this.materials, this.question, this.recipientLine, this.guide, bottom)
+    this.composer.append(this.materials, this.question, this.recipientLine, bottom)
     this.setSendButton('send')
   }
 
@@ -676,7 +677,7 @@ export class BatchCard {
 
   private openConfigure() {
     if (this.isLocked()) return
-    if (this.controls) this.controls.configure()
+    if (this.controls) this.controls.configure(this.root.dataset.view === 'tab' ? 'tab' : 'dock')
     else this.currentConfigure?.()
   }
 
@@ -775,12 +776,8 @@ export class BatchCard {
     if (text && hasModels) {
       this.recipientLine.textContent = text
       this.recipientLine.hidden = false
-      this.guide.hidden = true
     } else {
       this.recipientLine.hidden = true
-      this.guideText.textContent = text || t('ui.ai.noConfig')
-      this.guideBtn.hidden = !hasModels
-      this.guide.hidden = false
     }
   }
 
@@ -788,7 +785,6 @@ export class BatchCard {
     const locked = this.isLocked()
     this.newChatBtn.disabled = locked || !this.controls
     this.settingsBtn.disabled = locked || !this.canConfigure()
-    this.guideBtn.disabled = locked || !this.canConfigure()
     this.modelConfigBtn.disabled = locked || !this.canConfigure()
     const editable = this.state === 'input'
     this.refreshReasoning()
@@ -820,6 +816,10 @@ export class BatchCard {
     const q = this.question.value.trim()
     if (!q || this.includedCount <= 0 || !this.recipientText || !this.currentSubmit || this.isLocked()) return
     this.currentSubmit(q)
+  }
+
+  private get history(): readonly AssistantTurn[] {
+    return this.controls?.history() ?? []
   }
 
   private renderMessages() {
@@ -914,26 +914,10 @@ export class BatchCard {
     if (focusEditor) this.focusEditor()
   }
 
-  answer(question: string, text: string, sources: { id: string; text: string; name?: string }[]) {
-    this.history.push({
-      question,
-      text,
-      sources: sources.map(source => ({ id: source.id, text: source.text, ...(source.name ? { name: source.name } : {}) })),
-    })
-    this.question.value = ''
-    this.autoGrow()
-    if (this.state === 'input') {
-      this.renderInputBody()
-      this.scrollBottom()
-    }
-    this.refreshControls()
-  }
-
   private renderMaterials(chips: AssistantMaterialChip[], sourceCount: number, remove: (id: string) => boolean) {
     const box = this.materials
     box.replaceChildren()
     box.setAttribute('aria-label', t('ui.ai.batch.material', { n: sourceCount }))
-    if (!chips.length) box.append(el('span', t('ui.ai.batch.noMaterial'), 'batch-material-empty'))
     for (const chip of chips) {
       const wrap = el('span', '', 'batch-chip')
       wrap.dataset.kind = chip.kind
@@ -947,7 +931,26 @@ export class BatchCard {
       wrap.append(name, close)
       box.append(wrap)
     }
-    box.append(el('span', t('ui.ai.batch.count', { n: sourceCount, max: batchBudget.maxBlocks }), 'batch-material-count'))
+    if (chips.length > 0 && sourceCount > 0) {
+      box.append(el('span', t('ui.ai.batch.count', { n: sourceCount, max: batchBudget.maxBlocks }), 'batch-material-count'))
+    }
+  }
+
+  /** 把当前会话的规范草稿同步到本视图（另一视图输入/回答清空时用） */
+  syncDraft(value: string) {
+    if (this.question.value === value) return
+    this.question.value = value
+    this.autoGrow()
+    this.refreshRecipient()
+    this.refreshControls()
+  }
+
+  /** 模型/权限/思考等会话字段在别处变化后刷新本视图（不重画消息与草稿） */
+  refreshFromControls() {
+    this.refreshModels()
+    this.refreshRecipient()
+    this.refreshControls()
+    this.autoGrow()
   }
 
   compose(chips: AssistantMaterialChip[], sourceCount: number, recipient: (question: string) => string, submit: (q: string) => void,
@@ -962,7 +965,9 @@ export class BatchCard {
     this.footer.replaceChildren()
     this.composer.hidden = false
     this.includedCount = totalSources
-    this.materials.hidden = chips.length === 0 && sourceCount === 0 && totalSources > 0
+    const draft = this.controls?.draft()
+    if (draft !== undefined && this.question.value !== draft) this.question.value = draft
+    this.materials.hidden = chips.length === 0
     this.refreshModels()
     this.refreshRecipient()
     this.renderInputBody()

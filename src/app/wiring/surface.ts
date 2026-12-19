@@ -143,6 +143,12 @@ export function setupSurface(deps: SurfaceDeps) {
     // 每次换面先收回上一张面的挂载：助手只是把同一会话视图挪走，不销毁会话
     assistantCleanup?.()
     assistantCleanup = null
+    // 设置面离开即销毁：否则直接切到助手/其它面时旧实例留在内存里，
+    // 下次 requestSettingsSection 只会改到脱钩的旧实例，重新打开的标签页丢目标页名。
+    if (current?.kind !== 'utility' || current.face !== 'settings') {
+      settingsFace?.dispose()
+      settingsFace = null
+    }
     // 离开阅读面：实例收掉（位置住设备进度，不住实例）
     if (current?.kind !== 'reader') {
       readerFace?.dispose()
