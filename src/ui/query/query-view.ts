@@ -36,7 +36,6 @@ import {
   isEmptyWhere,
   isOwnEdit,
   isQueryBlock,
-  hasChildrenViewBody,
   flatten,
   belowFieldsFor,
   gutterFieldsFor,
@@ -334,8 +333,14 @@ export interface ViewHostDeps {
   onChange: () => void
   /** 焦点进来 ⇒ 装配层把「活动编辑器」切过来（键位走命令层） */
   onFocus: (editor: BlockEditor) => void
-  /** 接上与正文同一套事件（引用跳转、右键菜单、`#` 补全）；第三参递面级身体覆写 */
-  wire: (editor: BlockEditor, change: (kind: string) => void, bodies?: RowBodyOverrides) => void
+  /** 接上与正文同一套事件（引用跳转、右键菜单、`#` 补全） */
+  wire: (editor: BlockEditor, change: (kind: string) => void) => void
+  /**
+   * 给「激活子块的真实位置」用的同一份接线（页签身体；`inlineViewBodies=true`）：
+   * 页签里编辑的是那块的真实内容，查询/视图身体要像正文一样画在自己行下。
+   * `wire` 给结果大纲与单元格——那不是块自己的位置，不挂行内身体。
+   */
+  wireBody: (editor: BlockEditor, change: (kind: string) => void) => void
   /**
    * **读态卡的块下属性行**：装配层给的**同一个**渲染器（编辑器用的那一份）——
    * 密度、「怎么排」入口、显示白名单都在那一层，视图这边不许再配一遍。
@@ -837,7 +842,6 @@ export class ViewHost {
       ...(opts.single ? { viewRootId: block.id } : {}),
       folded: opts.folded,
       bodyFolded: opts.bodyFolded,
-      bodyHosts: hasChildrenViewBody,
       codeBody: (b, into) => this.codeBodiesCache(b, into),
       // 根节点不接内联身体（三个回调任一在场都会让行渲染器造出身体宿主：
       // 空壳会多出一条缝，接上 viewBody 则是同一张导图在节点里自我嵌套）
@@ -2937,7 +2941,7 @@ export class ViewHost {
           // 页签＝直接子块（复用结构派生的那一遍遍历；查询源命中是平的，建不了页签视图）
           tabs: () => this.maskedTabs(),
           view: () => this.view ?? view,
-          wire: (editor, change) => this.deps.wire(editor, change),
+          wire: (editor, change) => this.deps.wireBody(editor, change),
           onChange: () => this.deps.onChange(),
           onFocus: (editor) => this.deps.onFocus(editor),
           openBlock: (id, place) => this.deps.openBlock(id, place),

@@ -1437,9 +1437,12 @@ function viewEvents(
 /**
  * **给任何一台视图编辑器接上与正文同一套事件**（`viewEvents` 是唯一一份）。
  *
- * 挂载区、查询结果、侧槽窗口都走它——事件表按落点挑几支的接法漏接不报错
- * （右键没菜单、`#` 不弹补全、撞名没提示），所以这里不存在「挑几支」的分支。
- */
+   * 挂载区、查询结果、侧槽窗口都走它——事件表按落点挑几支的接法漏接不报错
+   * （右键没菜单、`#` 不弹补全、撞名没提示），所以这里不存在「挑几支」的分支。
+   *
+   * 宿主面的身体覆写取 `editor.rowBodies`（编辑器实例上的构造选项）：不经各宿主
+   * 重写的 `wire` lambda 逐层传参——少写一个可选参就静默丢。
+   */
 function wireViewEditor(
   editor: BlockEditor,
   change: ViewEvents['change'],
@@ -1448,10 +1451,8 @@ function wireViewEditor(
   inlineViewBodies = false,
   /** 编辑岛的装载者（壳在它那台 doc 里）；非岛的表面不传 */
   owner?: BlockEditor,
-  /** 宿主面的身体覆写（卡片岛用宿主面的缓存：读编两态同一批实例） */
-  bodies?: RowBodyOverrides,
 ): void {
-  editor.events = viewEvents(() => editor, change, via, inlineViewBodies, owner, bodies)
+  editor.events = viewEvents(() => editor, change, via, inlineViewBodies, owner, editor.rowBodies)
 }
 
   /**

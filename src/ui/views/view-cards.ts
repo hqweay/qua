@@ -1367,10 +1367,12 @@ export class ViewCards {
       ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
       ...(this.treeFolds.has(r.block.id) ? { folded: this.treeFolds.get(r.block.id) } : {}),
       gutter: (id) => this.gutters.get(id),
-      codeBody: (b, into) => this.deps.codeBody?.(b, into),
-      viewBody: (b, into) => this.deps.viewBody?.(b, into),
-      automationBody: (b, into) => this.deps.automationBody?.(b, into),
-      defBody: (b, into) => this.deps.defBody?.(b, into),
+      ...(this.deps.codeBody ? { codeBody: (b, into) => this.deps.codeBody?.(b, into) } : {}),
+      ...(this.deps.viewBody ? { viewBody: (b, into) => this.deps.viewBody?.(b, into) } : {}),
+      ...(this.deps.automationBody
+        ? { automationBody: (b, into) => this.deps.automationBody?.(b, into) }
+        : {}),
+      ...(this.deps.defBody ? { defBody: (b, into) => this.deps.defBody?.(b, into) } : {}),
       ...(this.deps.codeLangMenu ? { codeLangMenu: this.deps.codeLangMenu } : {}),
       /** 读态的折叠钮必须活：翻**这一张卡**的折表（与编辑期同一张），不进编辑器 */
       bodyAction: (act, blockId) => {

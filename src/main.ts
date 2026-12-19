@@ -6782,8 +6782,8 @@ const {
     }),
   atomClick: (atom, el, mods) => popovers.handleAtomClick(atom, el, mods, 'table'),
   // 挂载区/查询结果接的是**同一份**事件表（差别只在「装载谁」）
-  wireEditor: (editor, change, via, inlineViewBodies, owner, bodies) =>
-    wireViewEditor(editor, change, via, inlineViewBodies, owner, bodies),
+  wireEditor: (editor, change, via, inlineViewBodies, owner) =>
+    wireViewEditor(editor, change, via, inlineViewBodies, owner),
   // 面级身体的编辑器无关挂载（卡片读态与岛共用实例；语言菜单按面绑 via）
   rowBodyMounts,
   // 读态卡的块下属性行：与编辑器同一份渲染器（密度/「怎么排」/白名单一份）

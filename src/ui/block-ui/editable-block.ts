@@ -69,9 +69,9 @@ export interface EditableBlockDeps {
   /**
    * **与正文同一份事件表**（装配层的 `viewEvents`）。必给，不是可选：
    * 各接一半的漏接不报错——点引用不跳、右键没菜单、`#` 不弹补全。
-   * 第三参是**宿主面的身体覆写**（见 `rowBodies`），组件原样递过去。
+   * 宿主面的身体覆写（`rowBodies`）随编辑器实例走（构造选项），不经 `wire` 转手。
    */
-  wire: (ed: BlockEditor, change: (kind: string) => void, bodies?: RowBodyOverrides) => void
+  wire: (ed: BlockEditor, change: (kind: string) => void) => void
   /**
    * **宿主面的身体覆写**（查询/自动化/定义体用宿主面的缓存）。
    *
@@ -300,15 +300,12 @@ export class EditableBlock {
       onExpandContext: this.deps.onExpandContext,
       onContextBack: this.deps.onContextBack,
       onGroupToggle: this.deps.onGroupToggle,
+      ...(this.deps.rowBodies ? { rowBodies: this.deps.rowBodies } : {}),
     })
-    this.deps.wire(
-      ed,
-      (kind) => {
-        // `load` 是装载自己的回声，不是编辑；落盘该跳过它
-        if (kind !== 'load') this.deps.onChange(kind)
-      },
-      this.deps.rowBodies,
-    )
+    this.deps.wire(ed, (kind) => {
+      // `load` 是装载自己的回声，不是编辑；落盘该跳过它
+      if (kind !== 'load') this.deps.onChange(kind)
+    })
     /**
      * 块选区的回声：`wire` 先把 `selChange` 接到角标/菜单上，这里在它之后**包一层**——
      * 不能替换，否则正文那块「选区变了」的既有回声全丢。

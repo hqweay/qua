@@ -48364,12 +48364,27 @@ await check('T385 卡片读态＝编辑态的身体：代码面、折叠钮、�
     q.invoke('core.props/set-value', { blockId: code, propId: '_code', value: 'const a = 1' })
     // 转成代码会把原行文本搬进 _code、标题留空；卡片要有一行可点的标题，补一句作者字。
     q.__editor.write((tx) => tx.patch(code, (b) => { b.content = [{ t: 'text', v: '代码块' }] }))
-    return { pageId: root.id, codeId: code }
+    // 嵌套在卡里的「有激活看法」块：读态与编辑态都要画自己的视图身体（子块行让位）
+    const cardRoot = q.__editor.insert.insertBlockAfter(code, '卡片根', { reuseBlank: false })
+    const holder = cardRoot ? q.__editor.insert.insertChild(cardRoot) : null
+    const leaf = holder ? q.__editor.insert.insertChild(holder) : null
+    if (holder && leaf) {
+      q.__editor.write((tx) => {
+        tx.patch(holder, (b) => { b.content = [{ t: 'text', v: '视图块' }] })
+        tx.patch(leaf, (b) => { b.content = [{ t: 'text', v: '555' }] })
+      })
+    }
+    return { pageId: root.id, codeId: code, cardRootId: cardRoot ?? '', holderId: holder ?? '', leafId: leaf ?? '' }
   })
+  assert(ids.cardRootId && ids.holderId, `前置：嵌套视图卡要建出来：${JSON.stringify(ids)}`)
   await page.waitForTimeout(250)
   await page.evaluate(
     (id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }),
     ids.pageId,
+  )
+  await page.evaluate(
+    (id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }),
+    ids.holderId,
   )
   await page.waitForTimeout(650)
 
@@ -48468,8 +48483,77 @@ await check('T385 卡片读态＝编辑态的身体：代码面、折叠钮、�
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
 
+  // ⑤ 卡里嵌套的视图块（children 源激活看法）：读态画身体，点进卡片编辑仍画同一台身体
+  //（不是被拆成普通子块行；身体实例跨读编是搬家收养不是重建）
+  const nestedRead = await page.evaluate(({ cardRootId, holderId, leafId }) => {
+    const card = document.querySelector(`.vcard[data-block-id="${cardRootId}"]`)
+    const body = card?.querySelector(
+      `.block-rows .blk[data-block-id="${holderId}"] > .blk-view-body .queryview`,
+    )
+    if (body) body.__t385 = 1
+    return {
+      has: Boolean(body),
+      stamped: body?.__t385 ?? 0,
+      // 子块行让位：同一片子树只出现一次（在身体里），不再多画一行普通行
+      leafRows: card?.querySelectorAll(`.blk[data-block-id="${leafId}"]`).length ?? 0,
+    }
+  }, ids)
+  assert(nestedRead.has, `读态：卡里嵌套视图块要画自己的身体：${JSON.stringify(nestedRead)}`)
+  assert(nestedRead.leafRows === 1, `读态：身体在场时子块行让位（不重复画两遍）：${JSON.stringify(nestedRead)}`)
+  const cardTx = await page
+    .locator(`.vcard[data-block-id="${ids.cardRootId}"] .block-rows .blk[data-block-id="${ids.cardRootId}"] > .tx`)
+    .first()
+    .boundingBox()
+  assert(cardTx, '前置：嵌套视图卡根行要有盒子')
+  await page.mouse.click(cardTx.x + 6, cardTx.y + 6)
+  await page.waitForTimeout(450)
+  const nestedEdit = await page.evaluate(({ cardRootId, holderId, leafId }) => {
+    const card = document.querySelector(`.vcard[data-block-id="${cardRootId}"]`)
+    const body = card?.querySelector(
+      `.inline-editor .blk[data-block-id="${holderId}"] > .blk-view-body .queryview`,
+    )
+    return {
+      editor: Boolean(card?.querySelector('.inline-editor')),
+      body: Boolean(body),
+      adopted: body?.__t385 ?? 0,
+      leafRows: card?.querySelectorAll(`.blk[data-block-id="${leafId}"]`).length ?? 0,
+    }
+  }, ids)
+  assert(nestedEdit.editor, `前置：点卡根行进编辑要成功：${JSON.stringify(nestedEdit)}`)
+  assert(nestedEdit.body, `编辑态：卡里嵌套视图块仍要画身体（不能只剩子块行）：${JSON.stringify(nestedEdit)}`)
+  assert(nestedEdit.leafRows === 1, `编辑态：身体在场时子块行让位：${JSON.stringify(nestedEdit)}`)
+  assert(nestedEdit.adopted === nestedRead.stamped, `身体实例应跨读编搬家收养：${JSON.stringify({ nestedRead, nestedEdit })}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(350)
+
+  // ⑥ 页签身体是激活子块的真实位置：嵌套视图块仍像正文一样画在自己行下（不是只剩子块行）
+  await page.evaluate(
+    (id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'tabs' }),
+    ids.pageId,
+  )
+  await page.waitForTimeout(450)
+  await page.evaluate(
+    (cid) => document.querySelector(`.vtab[data-group-key="${cid}"]`)?.click(),
+    ids.cardRootId,
+  )
+  await page.waitForTimeout(450)
+  const tabBody = await page.evaluate(({ cardRootId, holderId, leafId }) => {
+    const body = document.querySelector('.vtabs-body')
+    const holderBody = body?.querySelector(
+      `.blk[data-block-id="${holderId}"] > .blk-view-body .queryview`,
+    )
+    return {
+      active: document.querySelector(`.vtab[data-group-key="${cardRootId}"]`)?.dataset.active ?? '',
+      body: Boolean(holderBody),
+      leafRows: body?.querySelectorAll(`.blk[data-block-id="${leafId}"]`).length ?? 0,
+    }
+  }, ids)
+  assert(tabBody.active === '1', `前置：切到卡片根那一页签：${JSON.stringify(tabBody)}`)
+  assert(tabBody.body, `页签身体：激活页里的嵌套视图块仍要画身体：${JSON.stringify(tabBody)}`)
+  assert(tabBody.leafRows === 1, `页签身体：子块行让位（不重复画两遍）：${JSON.stringify(tabBody)}`)
+
   await ctx.close()
-  return '卡片读态＝编辑态：代码面直画、折叠钮活、徽章在场、折态跨读编、写态仍归岛'
+  return '卡片读态＝编辑态：代码面直画、折叠钮活、徽章在场、折态跨读编、写态仍归岛、嵌套视图身体跨读编搬家、页签身体画行内视图'
 })
 
 /**

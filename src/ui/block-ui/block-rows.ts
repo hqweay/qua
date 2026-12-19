@@ -21,7 +21,7 @@
  * （`data-fold-for`／`data-check-for` 是契约）；块标也是把手，起拖/落点归卡片层。
  * 块标照画（它只是「这一行是谁」，行为归宿主）；身体照画（身体是块的一部分）。
  */
-import { makeDyeResolver, visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
+import { hasChildrenViewBody, makeDyeResolver, visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
 import { EDIT_ISLAND_ATTR, makeBlockEl, quoteCtxOf, type BlockAction } from '../../view/editor/block-dom.ts'
 import { projectFilteredRows, type RowFilterInput } from '../../view/editor/row-projection.ts'
 import { drawMathBody } from '../../view/math-body.ts'
@@ -72,11 +72,6 @@ export interface BlockRowsDeps {
   bodyAction?: (act: BlockAction, blockId: string) => void
   /** 读态图片工具条的“图内文字”：宿主接命令面（复制已识别文本／未识别则开面板） */
   ocrAction?: (blockId: string) => void
-  /**
-   * 子块行让位的宿主判据（与编辑器 `withBody` 同一份，见 `visibleRows` 的 `bodyHosts`）：
-   * 命中的块只画根行，子块由它的视图身体画。缺省＝子块照常成行（卡片读态的老行为）。
-   */
-  bodyHosts?: (block: Block) => boolean
   /** 行筛选输入（与编辑器同一份投影逻辑）：在场 ⇒ 行集先按筛选收窄，再按 `rowsCap` 截断 */
   rowFilter?: RowFilterInput
   /**
@@ -111,12 +106,14 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
     ...(deps.folded !== undefined ? { folded: deps.folded } : {}),
     ...(deps.viewRootId !== undefined ? { viewRootId: deps.viewRootId } : {}),
   }
+  /**
+   * 子块行让位（与编辑器 `withBody` 同一判据）：这一面真接了身体才让位，
+   * 免得调用方各写一遍配对、漏一处就身体与子块行一起画。
+   */
+  const bodyHosts = deps.viewBody || deps.automationBody || deps.defBody ? hasChildrenViewBody : undefined
   const visible = deps.rowFilter
-    ? projectFilteredRows(doc, deps.rowFilter, deps.bodyHosts).rows
-    : visibleRows(
-        doc,
-        deps.bodyHosts !== undefined ? { bodyHosts: deps.bodyHosts } : {},
-      ).filter((r) => !r.hidden)
+    ? projectFilteredRows(doc, deps.rowFilter, bodyHosts).rows
+    : visibleRows(doc, bodyHosts ? { bodyHosts } : {}).filter((r) => !r.hidden)
   const cap = deps.rowsCap === undefined ? ROWS_CAP : deps.rowsCap
   const shown = cap === null ? visible : visible.slice(0, cap)
   const box = document.createElement('div')

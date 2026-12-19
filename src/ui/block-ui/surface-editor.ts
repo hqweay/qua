@@ -165,8 +165,8 @@ export interface SurfaceEditorDeps {
   store: BlockStore
   /** 写入事务入口（撤销条目与落盘归装配层） */
   write: Run
-  /** 与正文**同一份**事件表（引用跳转、右键菜单、`#` 补全都在里面）；第三参递宿主面的身体覆写 */
-  wire: (ed: BlockEditor, change: (kind: string) => void, bodies?: RowBodyOverrides) => void
+  /** 与正文**同一份**事件表（引用跳转、右键菜单、`#` 补全都在里面） */
+  wire: (ed: BlockEditor, change: (kind: string) => void) => void
   /**
    * **宿主面的身体覆写**（查询/自动化/定义体用宿主面的缓存）：只跟**子树编辑**
    * （卡片/大纲的记录面）——单格编辑（`edit`）是一格一块，身体画在别处，

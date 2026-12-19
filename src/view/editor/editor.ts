@@ -366,6 +366,12 @@ export interface ViewOpts {
    * 省略时编辑器自建一个（单视图兼容；测试/独立实例用）。
    */
   store?: BlockStore
+  /**
+   * **宿主面的身体覆写**（见 `RowBodyOverrides`）：跟着编辑器实例走，`wireViewEditor`
+   * 直接从实例读。为什么不做成 `wire(ed, change, bodies)` 的第三参：中间任何一层宿主
+   * 重写 lambda 少写一个可选参，就静默丢（读态身体在、岛里没有）；实例字段绕不开。
+   */
+  rowBodies?: RowBodyOverrides
   /** 冷启动就要带的空天段（引用日期落进流的空天格子；用户还没切换过视图） */
   shells?: readonly ShellCol[]
   /** 是否画段边的插入标记（＋）；反链/查询记录视图设为 false（视图序不是真实兄弟序） */
@@ -850,6 +856,8 @@ export class BlockEditor {
   viewRootIds: string[] = []
   /** 露面岛的宿主块 id（普通编辑器为空）；删除落点判据读它 */
   embedHostId?: string
+  /** 宿主面的身体覆写（构造选项带走；不经各宿主 `wire` lambda 逐层转手） */
+  readonly rowBodies?: RowBodyOverrides
   log = new CommandLog()
   probe: Probe = {
     isComposing: false,
@@ -1114,6 +1122,7 @@ export class BlockEditor {
     this.rowSelection = o.rowSelection
     this.allowRootRemove = o.allowRootRemove !== false
     this.rootRemoveFill = o.rootRemoveFill !== false
+    this.rowBodies = o.rowBodies
     this.structuralScope = o.structuralScope ?? 'document'
     this.noStructure = o.noStructure === true
     // 写入口不再无条件作废字段表：正文写入不碰标签声明/定义，缓存键是修订号＋索引身份

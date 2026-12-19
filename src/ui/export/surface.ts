@@ -13,7 +13,7 @@
  * 纸面口径（与正文同一个读宽）也在这里：内容宽 `--ui-editor-w`、四周 `--ui-doc-pad`，
  * 背景取主题的 surface 色 —— 图是内容，不是编辑器的一帧。
  */
-import { hasChildrenViewBody, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
+import { type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
 import type { RowFilterInput } from '../../view/editor/row-projection.ts'
 import { renderBlockRows } from '../block-ui/block-rows.ts'
 
@@ -94,9 +94,8 @@ export function composeExportSurface(roots: readonly Block[], deps: ExportSurfac
       assetBody: deps.assetBody,
       find: deps.find,
       ...(deps.parentOf ? { parentOf: deps.parentOf } : {}),
-      // 导出是投影：没有交互回调；折叠按调用方快照收起（缺省全展开），激活看法让子块行让位
+      // 导出是投影：没有交互回调；折叠按调用方快照收起（缺省全展开）
       rowsCap: null,
-      bodyHosts: hasChildrenViewBody,
       ...(deps.folded !== undefined ? { folded: deps.folded } : {}),
       ...(deps.bodyFolded !== undefined ? { bodyFolded: deps.bodyFolded } : {}),
       ...(deps.rowFilter !== undefined ? { rowFilter: deps.rowFilter } : {}),

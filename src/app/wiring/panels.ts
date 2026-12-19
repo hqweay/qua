@@ -116,7 +116,7 @@ import { createViewHostEls, openQueryTreeFor, ViewHost } from '../../ui/query/qu
 import { ViewTab } from '../../ui/views/view-tab.ts'
 
 import type { Chrome } from '../../ui/chrome/chrome.ts'
-import type { BlockEditor, RowBodyOverrides } from '../../view/editor/editor.ts'
+import type { BlockEditor } from '../../view/editor/editor.ts'
 import { editorRun } from '../../view/editor/editor-run.ts'
 import { renderAssetSource, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import type { OwnerStore } from './owners.ts'
@@ -168,8 +168,6 @@ export type PanelsDeps = {
     inlineViewBodies?: boolean,
     /** 编辑岛的装载者（壳在它那台 doc 里）；投影抬头里的名字编辑器会用到 */
     owner?: BlockEditor,
-    /** 宿主面的身体覆写（卡片读态与岛共用一份缓存） */
-    bodies?: RowBodyOverrides,
   ) => void
   /**
    * **面级身体的编辑器无关挂载**（`editor-events` 那一份工厂的出口）：
@@ -2065,6 +2063,9 @@ export function setupPanels(deps: PanelsDeps) {
        */
       wire: (editor, change) =>
         deps.wireEditor(editor, change, 'query', false, opts?.source?.() ?? edOfMount(hostId)),
+      // 页签身体是激活子块的真实位置（不是结果大纲/单元格）：行内身体按正文口径
+      wireBody: (editor, change) =>
+        deps.wireEditor(editor, change, 'query', true, opts?.source?.() ?? edOfMount(hostId)),
       // 读态卡的块下属性行：与编辑器同一个渲染器（密度/「怎么排」/白名单一份）
       propsLine: deps.propsLine,
       toast: (text, kind) => app.toast(text, kind),
