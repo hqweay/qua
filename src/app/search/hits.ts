@@ -4,10 +4,12 @@
  * 单独成一份的原因：⌘K 浮层与中心搜索面是**同一份搜索的两个尺寸**——
  * 行怎么说只有这一份答案；两处各拼一遍，高亮口径与「住哪」的兜底迟早分叉。
  */
-import { blockLabel, summaryText, type Block } from '../../core/index.ts'
+import { blockLabel, copyTextOf, type Block } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
+import { tagNamesOf } from '../../core/search/document.ts'
 import { identityFacetOf } from '../../core/search/identity-name.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
+import { termMatchesText } from '../../core/search/pinyin-match.ts'
 import { highlightSnippet, markNameParts, scanTerms, termsMatch } from '../../core/search/query.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
 import type { SearchHit } from './service.ts'
@@ -68,17 +70,15 @@ export function describeHit(
   /**
    * 命中行是**给人读的摘要**，不是机器投影：引用要显示锚文本/目标现算名，
    * 外链要显示文字，图片要显示文件名。`plainText` 有意让原子贡献 0（搜索/引文
-   * 的机器口径），拿它画行会让 `[[同步]]一下` 只剩「一下」。
+   * 的机器口径），拿它画行会让 `[[同步]]一下` 只剩「一下」。用 `copyTextOf` 而不是
+   * `summaryText`：行内 `#标签` 的 `#` 是命中标签时不可缺的可读标记。
    */
-  const text = summaryText(b.content, kbGet)
+  const text = copyTextOf(b.content, kbGet).trim()
   const hasLineHit = term.trim() !== '' && termsMatch(text, term)
   /**
    * 来路：FTS 命中时索引已经告诉我们哪一行命中了；扫描降级没有这一格 ⇒ **按同一份
-   * 来源投影现算**（走读门面的 id 查表，不遍历森林）。
-   *
-   * 来源文本同时是**片段的兜底**：标签归属、属性值、代码身体这类命中的字不在行内
-   * `summaryText` 里，若仍拿行画片段，查询词就没有落点。先看行；行里没有命中，
-   * 才读命中来源自己的文本。别名仍单独走 `matchedNameOf`（它给的是命中名，不是整行）。
+   * 来源投影现算**（走门面的 id 查表，不遍历森林）。多词、混合词与拼音命中都可能
+   * 跨来源，服务层此时不归因到单一行，这里就得把每个贡献词的来源都算出来。
    */
   const needSourceText = term.trim() !== '' && (hit.source === undefined || !hasLineHit)
   const matches = needSourceText ? matchSourcesOf((id) => kb.get(id), b.id, term, ocrTextOf) : []
@@ -93,29 +93,69 @@ export function describeHit(
   addSource(hit.source)
   for (const m of matches) addSource(m.source)
   const source = sources[0]
-  const sourceText = matches.find((x) => x.source === source)?.text ?? matches[0]?.text
   // 别名命中 ⇒ 行显**命中的名字**（高亮落在它上面），不是不含词的正文片段——
   // 用户搜的是这个名字，正文里没有它；「住哪」一栏仍给主名（块名的唯一现算处）。
   const named = source === 'alias' ? matchedNameOf(b, term) : null
   /**
-   * 身体选谁：非 content 来源命中时整句优先——锚文本/链接文本/图片名本来就在
-   * 摘要里（`summaryText` 的逐 run 读法），拿来源碎片当身体会把元素周围的句子
-   * 丢掉。摘要里没有的命中词（链接 URL、引用目标名、属性值、归属标签名、图内文字）
-   * 把来源原文附在句尾，让「为什么命中」仍在行上可见且有落点可标。
-   * 只有 content 来源拿来源原文当身体：那正是代码身体/公式源等不在摘要里的字。
+   * 片段底稿：正文摘要是主句；正文为空时退块名。代码身体/公式源这类不在摘要里的
+   * content 命中把来源原文整句换到前面——否则命中词在行上没有落点。
    */
-  const body = ((): string => {
-    if (text.trim() === '') return sourceText?.trim() || blockLabel(b, kbGet)
-    if (hasLineHit || !sourceText || sourceText.trim() === '') return text
-    if (source !== 'content') {
-      const low = text.toLowerCase()
-      return scanTerms(term).some((t) => low.includes(t)) ? text : `${text} · ${sourceText}`
+  let base = text.trim() !== '' ? text : blockLabel(b, kbGet)
+  const contentMatch = matches.find((m) => m.source === 'content')
+  if (contentMatch) {
+    const hitTerms = [...contentMatch.terms, ...(contentMatch.pinyinTerms ?? [])]
+    if (hitTerms.length > 0 && hitTerms.some((t) => !termMatchesText(base, t)) && contentMatch.text.trim() !== '') {
+      base = contentMatch.text.trim()
     }
-    return sourceText
-  })()
-  const parts = named
-    ? markNameParts(named.text, term)
-    : highlightSnippet(body, term)
+  }
+  /**
+   * 多来源命中的补充片段：某个非正文来源贡献的词在主句里找不到落点时，把它的
+   * 来源原文（标签读成 `#名`）接在句尾并同样打上高亮——否则「经由正文·标签」
+   * 却只显示正文，用户看不出标签为什么算命中。主句已经能解释的词不重复附，
+   * 避免行内 `#标签` 被显示两遍。标签名逐个按 `#名` 拼，不能拿空格拼接的
+   * tag 行原文冒充可读形式。
+   */
+  const contextParts: string[] = []
+  const allTagNames = matches.some((m) => m.source === 'tag') ? tagNamesOf(b, kbGet) : []
+  for (const m of matches) {
+    if (m.source === 'content') continue
+    if (m.source === 'alias' && named !== null) continue
+    const hitTerms = [...new Set([...m.terms, ...(m.pinyinTerms ?? [])])]
+    const unexplained = hitTerms.filter((t) => !termMatchesText(base, t))
+    if (unexplained.length === 0) continue
+    if (m.source === 'tag') {
+      const matched = allTagNames.filter((name) => hitTerms.some((t) => termMatchesText(name, t)))
+      const names = matched.length > 0 ? matched : allTagNames
+      const shown = names.filter((name) => unexplained.some((t) => termMatchesText(name, t)))
+      if (shown.length > 0) contextParts.push(shown.map((name) => `#${name}`).join(' '))
+      continue
+    }
+    if (m.text.trim() !== '') contextParts.push(m.text.trim())
+  }
+  /** 相邻同标态片段并成一段：分来源打的标在行上仍读作一句 */
+  const merged = (input: { text: string; mark?: boolean }[]): { text: string; mark?: boolean }[] => {
+    const out: { text: string; mark?: boolean }[] = []
+    for (const p of input) {
+      if (p.text === '') continue
+      const last = out[out.length - 1]
+      if (last && (last.mark === true) === (p.mark === true)) {
+        last.text += p.text
+      } else {
+        out.push(p.mark === true ? { text: p.text, mark: true } : { text: p.text })
+      }
+    }
+    return out
+  }
+  let rawParts = named ? markNameParts(named.text, term) : highlightSnippet(base, term)
+  for (const ctx of contextParts) {
+    const separator = rawParts.some((p) => p.text !== '') ? ' · ' : ''
+    rawParts = [
+      ...rawParts.filter((p) => p.text !== ''),
+      ...(separator === '' ? [] : [{ text: separator }]),
+      ...highlightSnippet(ctx, term),
+    ]
+  }
+  const parts = merged(rawParts)
   const trail = kb
     .pathOf(b.id)
     .slice(0, -1)
@@ -125,20 +165,21 @@ export function describeHit(
   // 只有行上已经显示块名（名字命中）的顶层页/标签才省掉 hint；正文/属性命中的片段不含名字，仍要报出身份名
   const hint = trail.length > 0 ? trail.join(' › ') : identity && named !== null ? '' : blockLabel(b, kbGet)
   /**
-   * 拼音命中：有索引来路、查询里有拉丁词，而**至少一个查询词**没有任何来源在字面里含它。
-   * 多词可以一个走字面、一个走拼音，查询混汉字也不例外（`日本 rb` 的 rb 只走发音）；
-   * 只要缺词的来源不是「读不到」，缺的那个就是拼音命中的。
-   * 扫描降级没有 `source`，不判——扫描本来就不认拼音，不能给它贴错标签。
+   * 拼音命中：查询里有拉丁词，而**至少一个查询词**只能靠发音命中（字面来源里没有它）。
+   * 多词可以一个走字面、一个走拼音，查询混汉字也不例外（`日本 rb` 的 rb 只走发音；
+   * `sb 712` 的 sb 在标签上按首字母命中）。扫描降级与 FTS 用同一份来源投影判据，
+   * 扫描本来就走同一套发音谓词，不能给它贴相反标签。
    */
   const queryTerms = scanTerms(term)
   const literalTerms = new Set(matches.flatMap((m) => m.terms))
   const missingLiteral = queryTerms.some((t) => !literalTerms.has(t))
+  const hasPinyinHit = matches.some((m) => (m.pinyinTerms?.length ?? 0) > 0)
   const byPinyin =
-    (hit.source !== undefined || hit.fts === true) &&
     queryTerms.length > 0 &&
     /[a-z]/i.test(term) &&
     !hasLineHit &&
-    missingLiteral
+    missingLiteral &&
+    hasPinyinHit
   return {
     blockId: b.id,
     parts,

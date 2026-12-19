@@ -57711,6 +57711,142 @@ await check('T545 空行块标静息隐藏：光标/悬停/选区显露，尾块
   return '空行静息隐藏（空格/零宽同）｜悬停/光标/块选区显露｜尾块常显并随回车接棒｜有内容/有脸/页身份不藏'
 })
 
+/**
+ * **T546：混合查询（中文＋数字、拼音首字母＋数字）在真实搜索框里命中、排序、片段与来源一致。**
+ *
+ * fixture 同时覆盖行内 `#鼠标` 与 `_tags` 的鼠标标签；干扰项只含鼠标或只含数字。
+ * 顺序断言：三个相关块在前、只含一个成分的干扰项不出现；换词复用同一行时旧「拼音」徽标与
+ * 旧片段不残留，#鼠标 与命中高亮始终可读。
+ */
+await check('T546 搜索混合查询：鼠标712／sb 712／鼠标 酷冷 命中相关块，片段带 #鼠标、高亮全、排序不混入宽松命中', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, content, props) => ({
+      id,
+      content,
+      children: [],
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const mouseTag = mk('T546-tag-mouse', [{ t: 'text', v: '鼠标' }], { _aliases: ['鼠标'], _lists: ['tag'] })
+    const personalTag = mk('T546-tag-personal', [{ t: 'text', v: '个人' }], { _aliases: ['个人'], _lists: ['tag'] })
+    const inline = mk(
+      'T546-inline',
+      [
+        { t: 'text', v: '酷冷至尊 MM712 ' },
+        { id: 'T546-ref-inline', t: 'ref', to: 'T546-tag-mouse', flavor: '#', label: '鼠标' },
+      ],
+      { _tags: ['T546-tag-personal'] },
+    )
+    const tagged = mk('T546-tags', [{ t: 'text', v: '酷冷至尊 MM712' }], { _tags: ['T546-tag-personal', 'T546-tag-mouse'] })
+    const mouseOnly = mk('T546-mouse-only', [{ t: 'text', v: '鼠标垫推荐 罗技' }])
+    const numOnly = mk('T546-num-only', [{ t: 'text', v: '散热支架 712' }])
+    const mouse999 = mk('T546-mouse-999', [{ t: 'text', v: '鼠标 999 便宜' }])
+    const coolOnly = mk('T546-cool-only', [{ t: 'text', v: '酷冷至尊 散热器' }])
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(mouseTag, personalTag, mouseOnly, numOnly, coolOnly, mouse999, inline, tagged)
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
+  await page.waitForSelector('.popover.search-overlay .search-face-input', { timeout: 3000 })
+  const rowsNow = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.popover.search-overlay .search-row[data-search-row]')].map((el) => ({
+        id: el.dataset.searchRow ?? '',
+        text: el.querySelector('.search-row-text')?.textContent ?? '',
+        marks: [...el.querySelectorAll('.search-row-text mark')].map((m) => m.textContent ?? ''),
+        via: el.querySelector('.search-row-via')?.textContent ?? '',
+        pinyin: Boolean(el.querySelector('.search-row-pinyin')),
+      })),
+    )
+  /**
+   * 填词后等「这次查询的结果」真的回来：防抖 140ms 内旧行仍在场，只等 rows.length===2
+   * 会立刻命中上一轮的行（假绿）。按本次期望的高亮词与拼音徽标状态等。
+   */
+  const waitRows = (query, wantMarks, wantPinyin) =>
+    page
+      .fill('.popover.search-overlay .search-face-input', query)
+      .then(() =>
+        page.waitForFunction(
+          ({ marks, py }) => {
+            const rows = [...document.querySelectorAll('.popover.search-overlay .search-row[data-search-row]')]
+            if (rows.length !== 2) return false
+            return rows.every((el) => {
+              const text = el.querySelector('.search-row-text')?.textContent ?? ''
+              if (!text.includes('#鼠标')) return false
+              const got = [...el.querySelectorAll('.search-row-text mark')].map((m) => m.textContent ?? '')
+              if (!marks.every((w) => got.includes(w))) return false
+              const hasPinyin = Boolean(el.querySelector('.search-row-pinyin'))
+              return py === null || hasPinyin === py
+            })
+          },
+          { marks: wantMarks, py: wantPinyin },
+          { timeout: 4000 },
+        ),
+      )
+      .then(rowsNow)
+
+  const relevantIds = ['T546-inline', 'T546-tags']
+  for (const q of ['鼠标712', '鼠标 酷冷']) {
+    const want = q.includes('酷冷') ? ['鼠标', '酷冷'] : ['鼠标', '712']
+    const rows = await waitRows(q, want, false)
+    assert(
+      rows.length === 2 && relevantIds.every((id) => rows.some((r) => r.id === id)),
+      `「${q}」只命中两种标签表示的两个相关块：${JSON.stringify(rows)}`,
+    )
+    assert(
+      rows.every((r) => r.text.includes('酷冷至尊 MM712') && r.via.includes('正文') && r.via.includes('标签') && !r.pinyin),
+      `「${q}」片段含正文与 #鼠标、经由正文·标签、无拼音徽标：${JSON.stringify(rows)}`,
+    )
+    assert(
+      rows.every((r) => want.every((w) => r.marks.includes(w))),
+      `「${q}」两个成分都要高亮：${JSON.stringify(rows)}`,
+    )
+    assert(
+      rows.every((r) => !r.text.includes('鼠标垫') && !r.text.includes('散热支架') && !r.text.includes('999')),
+      `「${q}」不混入只含一个成分的干扰项：${JSON.stringify(rows)}`,
+    )
+  }
+
+  // sb 712：拼音首字母命中标签，数字命中正文；两行都要带拼音徽标并显示 #鼠标
+  const sbRows = await waitRows('sb 712', ['鼠标', '712'], true)
+  assert(
+    sbRows.every((r) => r.id === 'T546-inline' || r.id === 'T546-tags') &&
+      sbRows.every((r) => r.pinyin && r.via.includes('正文') && r.via.includes('标签') && r.marks.includes('鼠标') && r.marks.includes('712')),
+    `sb 712 要命中相关块、标拼音并高亮 712 与拼音命中的鼠标：${JSON.stringify(sbRows)}`,
+  )
+  assert(
+    sbRows.every((r) => !r.text.includes('鼠标垫') && !r.text.includes('鼠标 999') && !r.text.includes('散热支架')),
+    `sb 712 不许被宽松 OR 组放宽到只命中鼠标：${JSON.stringify(sbRows)}`,
+  )
+
+  // 换词复用同一行：从 sb 712 换到字面查询，旧「拼音」徽标要摘掉，片段与经由跟着更新
+  const literalRows = await waitRows('鼠标 712', ['712', '鼠标'], false)
+  assert(
+    literalRows.every((r) => !r.pinyin && r.via.includes('标签') && r.text.includes('#鼠标')),
+    `复用行换词后旧拼音徽标不残留：${JSON.stringify(literalRows)}`,
+  )
+
+  // 鼠标999：只命中真正含 999 的块，鼠标块不因只命中鼠标而出现
+  await page.fill('.popover.search-overlay .search-face-input', '鼠标999')
+  await page.waitForFunction(
+    () => {
+      const rows = [...document.querySelectorAll('.popover.search-overlay .search-row[data-search-row]')]
+      return rows.length === 1 && rows[0]?.dataset.searchRow === 'T546-mouse-999'
+    },
+    null,
+    { timeout: 4000 },
+  )
+
+  await page.keyboard.press('Escape')
+  await ctx.close()
+  return '鼠标712／sb 712／鼠标 酷冷／鼠标999：命中、排序、#鼠标 片段、高亮与来源都一致；换词不残留旧徽标'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

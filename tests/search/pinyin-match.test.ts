@@ -109,6 +109,10 @@ test('matchSourcesOf：拼音命中的来源也报得出（terms 仍只报字面
     found.every((x) => x.terms.length === 0),
     'terms 只报字面命中（拼音徽标判据靠它分家，不能把发音词冒充字面）',
   )
+  assert.ok(
+    found.every((x) => (x.pinyinTerms ?? []).includes('zc')),
+    'pinyinTerms 报出只按发音命中的词，供拼音徽标与高亮使用',
+  )
 })
 
 /**
@@ -125,12 +129,14 @@ test('同步块判据与 FTS 命中集一致（同一 fixture 逐查询对照）
 
     const def = mkPropDef('类型', 'text')
     const tag = mkTagBlock('番剧')
+    const mouseTag = mkTagBlock('鼠标')
     const pz = mkBlock('战车椅子', { props: { [def.id]: '日本', _tags: [tag.id] } })
     const jp = mkBlock('日本旅行', { props: { [def.id]: '游玩' } })
     const wx = mkBlock('今天天气很好', { props: { [def.id]: '游玩' } })
     const pm = mkBlock('人口密度很大')
-    const tracked = [pz, jp, wx, pm]
-    const ws: StoredWorkspace = { blocks: [def, tag, ...tracked], activeId: '', savedAt: 1 }
+    const mm = mkBlock('酷冷至尊 MM712', { props: { [def.id]: '鼠标', _tags: [mouseTag.id] } })
+    const tracked = [pz, jp, wx, pm, mm]
+    const ws: StoredWorkspace = { blocks: [def, tag, mouseTag, ...tracked], activeId: '', savedAt: 1 }
     const tokens = new Map<string, TokenizedText>(
       ftsSourceTexts(ws, new Set(tracked.map((b) => b.id))).map((x) => [
         x.key,
@@ -148,7 +154,24 @@ test('同步块判据与 FTS 命中集一致（同一 fixture 逐查询对照）
      * token 后已无差，回归即在此红）。
      */
     const syncWider = new Set<string>()
-    for (const q of ['zc rb', 'zc fj', 'zc', 'rb', 'zhanche', 'riben', 'ri ben', 'rb 游玩', '天气 游玩', 'tianqi', 'koumi']) {
+    for (const q of [
+      'zc rb',
+      'zc fj',
+      'zc',
+      'rb',
+      'zhanche',
+      'riben',
+      'ri ben',
+      'rb 游玩',
+      '天气 游玩',
+      'tianqi',
+      'koumi',
+      '鼠标 712',
+      '鼠标712',
+      '鼠标999',
+      'sb 712',
+      '鼠标 酷冷',
+    ]) {
       const ftsHits = new Set(searchFtsPlan(database, compilePlan(q)!.groups, 20).map((h) => h.blockId))
       for (const b of tracked) {
         const syncHit = blockTermsMatch(b, find, q)
