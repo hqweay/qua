@@ -13,6 +13,7 @@ import './styles.css'
 // 数学式渲染器的样式与字体：只在有数学内容时真正用到字体；KaTeX 的 CSS 引用 dist/fonts，
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
 import 'katex/dist/katex.min.css'
+import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
@@ -1530,6 +1531,8 @@ function warmDerivedHosts(hosts: readonly Block[]): Promise<void> | null {
 
 const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
   pinBarEl: () => chrome.pinBarEl,
+  leftToolsEl: () => chrome.leftToolsEl,
+  rightPinsEl: () => chrome.rightPinsEl,
   layers,
   pickBlock: (onPick) => menus.pickShortcutBlock(onPick),
   pickIcon: (anchor, current, onPick, trigger) =>
@@ -7213,24 +7216,14 @@ menus = setupCardMenus({
 const dockLeft = mountDockSlot($('dock-left'), {
   side: 'left',
   title: t('ui.dock.leftTitle'),
-  addLabel: t('ui.dock.addTile'),
-  collapseLabel: t('ui.dock.toggleLeft'),
-  foldAllLabel: t('ui.dock.foldAll'),
   resizeLabel: t('ui.dock.resize'),
-  onAdd: (add) => menus.showWidgetGallery('left', add),
   onCollapse: () => registry.invoke('core.dock/toggle-left', {}, 'dock'),
-  onFoldAll: () => toggleFoldAll('left'),
 })
 const dockRight = mountDockSlot($('dock-right'), {
   side: 'right',
   title: t('ui.dock.rightTitle'),
-  addLabel: t('ui.dock.addTile'),
-  collapseLabel: t('ui.dock.toggleRight'),
-  foldAllLabel: t('ui.dock.foldAll'),
   resizeLabel: t('ui.dock.resize'),
-  onAdd: (add) => menus.showWidgetGallery('right', add),
   onCollapse: () => registry.invoke('core.dock/toggle-right', {}, 'dock'),
-  onFoldAll: () => toggleFoldAll('right'),
 })
 
 dockWindows = {

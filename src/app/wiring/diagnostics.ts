@@ -601,6 +601,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
           },
           collapsed: [...Object.keys(prefs().dock.collapsedCards)],
           pinned: [...Object.keys(prefs().dock.pinnedCards)],
+          topbar: prefs().dock.topbar,
           tabs: {
             left: prefs().dock.left.tabs.map((t) => ({ id: t.id, title: t.title, active: t.id === prefs().dock.left.activeTab, cards: t.cards.map(dockEntryKey), solo: t.solo })),
             right: prefs().dock.right.tabs.map((t) => ({ id: t.id, title: t.title, active: t.id === prefs().dock.right.activeTab, cards: t.cards.map(dockEntryKey), solo: t.solo })),

@@ -37,10 +37,24 @@ export interface PinBarHandlers {
   dropCard: (cardId: string, spot: PinDropSpot) => void
 }
 
+/** 入口条渲染模式：红区/上行右端单段、下行左右两段；可配添加按钮图标与位置 */
+export interface PinBarOpts {
+  split?: boolean
+  /** 是否渲染添加按钮；缺省 true（红区显式关掉，不留占位、只靠跨区拖入） */
+  add?: boolean
+  /** 添加按钮图标（缺省 lucide:plus；上行右端用 lucide:ellipsis 三点） */
+  addIcon?: string
+  /** 添加按钮在入口条中的位置：middle（旧默认，左段后）/ end（下行工具 + 在所有入口与设置之后） */
+  addAt?: 'middle' | 'end'
+}
+
 interface PinBarState {
   handlers: PinBarHandlers
   items: Map<string, PinBarItem>
   hidden: string[]
+  split: boolean
+  add: boolean
+  addAt: 'middle' | 'end'
 }
 
 const states = new WeakMap<HTMLElement, PinBarState>()
@@ -165,9 +179,9 @@ function paintDropMarks(root: HTMLElement, spot: PinDropSpot): void {
   const el = root.querySelector<HTMLElement>(`.pin-btn[data-pin-id="${CSS.escape(spot.targetId)}"]`)
   if (!el) return
   el.dataset[spot.place === 'before' ? 'dropBefore' : 'dropAfter'] = '1'
-  const rootRect = root.getBoundingClientRect()
-  const r = el.getBoundingClientRect()
-  placeDropCaret(root, (spot.place === 'before' ? r.left : r.right) - rootRect.left)
+  // 线是 root 的子元素（随顶栏 zoom 缩放），用 offsetLeft/offsetWidth 的本地 CSS 坐标；
+  // getBoundingClientRect 是缩放后的视觉坐标，页面 zoom ≠ 100% 时会与 root.clientWidth 错位。
+  placeDropCaret(root, spot.place === 'before' ? el.offsetLeft : el.offsetLeft + el.offsetWidth)
 }
 
 function paintButton(el: HTMLButtonElement, item: PinBarItem): void {
@@ -232,7 +246,7 @@ function fit(root: HTMLElement): void {
   if (!state) return
   const addBtn = root.querySelector<HTMLButtonElement>(':scope > .pin-add')
   const moreBtn = root.querySelector<HTMLButtonElement>(':scope > .pin-more')
-  if (!addBtn || !moreBtn) return
+  if (!moreBtn) return
   const list = itemButtons(root)
   for (const el of list) el.hidden = false
   // 先露出来量宽：隐藏元素的 offsetWidth 是 0（会少留「更多」那一格）
@@ -240,11 +254,47 @@ function fit(root: HTMLElement): void {
   const total = root.clientWidth
   if (total <= 0) return
   const gap = Number.parseFloat(getComputedStyle(root).columnGap) || 0
-  const addW = addBtn.offsetWidth
+  const addW = addBtn ? addBtn.offsetWidth : 0
+  const addCount = addBtn ? 1 : 0
   const moreW = moreBtn.offsetWidth
+  // root.clientWidth / offsetWidth / columnGap 都是顶栏本地 CSS 坐标（顶栏用反向 zoom 抵消页面缩放）；
+  // 按钮宽度必须同单位，不能用 getBoundingClientRect().width（缩放后视觉宽），否则页面 zoom≠100% 时误判溢出。
+  const widthOf = (el: HTMLButtonElement): number => el.offsetWidth
+  const hidden: string[] = []
+  const hide = (el: HTMLButtonElement): void => {
+    el.hidden = true
+    hidden.push(el.dataset.pinId ?? '')
+  }
+  if (!state.split) {
+    // 红区单段：只渲染入口（有 add 时含添加）；放不下时保前缀并收进「更多」，没有空白带可落右段
+    const sum = list.reduce((n, el) => n + widthOf(el), 0)
+    const allGaps = Math.max(0, list.length + addCount - 1)
+    if (sum + addW + gap * allGaps <= total + 0.5) {
+      state.hidden = []
+      moreBtn.hidden = true
+      return
+    }
+    let keep = 0
+    let sumKeep = 0
+    for (const el of list) {
+      const w = widthOf(el)
+      // 可见顺序：保留的前缀项 +（可选 add）+ 更多；缝数 = keep + addCount
+      if (sumKeep + w + addW + moreW + gap * (keep + 1 + addCount) > total + 0.5) break
+      sumKeep += w
+      keep++
+    }
+    for (let i = 0; i < list.length; i++) if (i >= keep) hide(list[i]!)
+    state.hidden = hidden
+    moreBtn.hidden = hidden.length === 0
+    if (hidden.length > 0) {
+      const label = t('ui.pin.more', { n: String(hidden.length) })
+      moreBtn.dataset.tip = label
+      moreBtn.setAttribute('aria-label', label)
+    }
+    return
+  }
   const left = list.filter((el) => (el.dataset.align ?? 'left') === 'left')
   const right = list.filter((el) => el.dataset.align === 'right')
-  const widthOf = (el: HTMLButtonElement): number => el.getBoundingClientRect().width
   const sumL = left.reduce((n, el) => n + widthOf(el), 0)
   const sumR = right.reduce((n, el) => n + widthOf(el), 0)
   // 子序列：左入口 + 更多（可选） + 左入口 + 空白带 + 右入口；add/more 在空白带左侧
@@ -257,12 +307,10 @@ function fit(root: HTMLElement): void {
   // 右段优先保（它贴右缘，是中段收窄时最不该消失的一列）
   let keepR = 0
   let used = addW + moreW + gap * 2 // add、more、空白带各自的一条间缝
-  let sumKeepR = 0
   for (const el of right) {
     const w = widthOf(el)
     if (used + w + gap > total + 0.5) break
     used += w + gap
-    sumKeepR += w
     keepR++
   }
   let keepL = 0
@@ -272,19 +320,8 @@ function fit(root: HTMLElement): void {
     used += w + gap
     keepL++
   }
-  const hidden: string[] = []
-  for (let i = 0; i < left.length; i++) {
-    if (i < keepL) continue
-    const el = left[i]!
-    el.hidden = true
-    hidden.push(el.dataset.pinId ?? '')
-  }
-  for (let i = 0; i < right.length; i++) {
-    if (i < keepR) continue
-    const el = right[i]!
-    el.hidden = true
-    hidden.push(el.dataset.pinId ?? '')
-  }
+  for (let i = 0; i < left.length; i++) if (i >= keepL) hide(left[i]!)
+  for (let i = 0; i < right.length; i++) if (i >= keepR) hide(right[i]!)
   state.hidden = hidden
   moreBtn.hidden = hidden.length === 0
   if (hidden.length === 0) {
@@ -300,12 +337,19 @@ export function renderPinBar(
   root: HTMLElement,
   items: readonly PinBarItem[],
   handlers: PinBarHandlers,
+  opts: PinBarOpts = {},
 ): void {
   ensureWired(root)
+  const split = opts.split !== false
+  const showAdd = opts.add !== false
+  const addAt = opts.addAt === 'end' ? 'end' : 'middle'
   const state: PinBarState = {
     handlers,
     items: new Map(items.map((it) => [it.id, it])),
     hidden: states.get(root)?.hidden ?? [],
+    split,
+    add: showAdd,
+    addAt,
   }
   states.set(root, state)
 
@@ -317,14 +361,25 @@ export function renderPinBar(
   for (const key of pool.keys()) if (!state.items.has(key)) pool.delete(key)
 
   let addBtn = root.querySelector<HTMLButtonElement>(':scope > .pin-add')
-  if (!addBtn) {
+  if (showAdd && !addBtn) {
     addBtn = document.createElement('button')
     addBtn.type = 'button'
     addBtn.className = 'pin-add topbar-btn'
-    renderIcon(addBtn, 'lucide:plus', 'plus')
     addBtn.dataset.tip = t('ui.pin.add')
     addBtn.setAttribute('aria-label', t('ui.pin.add'))
     addBtn.addEventListener('click', () => states.get(root)?.handlers.add(addBtn!))
+  }
+  if (!showAdd && addBtn) {
+    addBtn.remove()
+    addBtn = null
+  }
+  if (addBtn) {
+    const icon = opts.addIcon ?? 'lucide:plus'
+    const fallback = icon === 'lucide:ellipsis' ? 'ellipsis' : 'plus'
+    if (addBtn.dataset.icon !== icon) {
+      addBtn.dataset.icon = icon
+      renderIcon(addBtn, icon, fallback)
+    }
   }
   let moreBtn = root.querySelector<HTMLButtonElement>(':scope > .pin-more')
   if (!moreBtn) {
@@ -340,10 +395,14 @@ export function renderPinBar(
     })
   }
   let gapEl = root.querySelector<HTMLElement>(':scope > .pin-gap')
-  if (!gapEl) {
+  if (split && !gapEl) {
     gapEl = document.createElement('span')
     gapEl.className = 'pin-gap'
     gapEl.setAttribute('aria-hidden', 'true')
+  }
+  if (!split && gapEl) {
+    gapEl.remove()
+    gapEl = null
   }
   let caretEl = root.querySelector<HTMLElement>(':scope > .pin-drop-caret')
   if (!caretEl) {
@@ -363,10 +422,16 @@ export function renderPinBar(
       pool.set(item.id, el)
     }
     paintButton(el, item)
-    if (item.align === 'right') right.push(el)
+    if (split && item.align === 'right') right.push(el)
     else left.push(el)
   }
-  desired.push(...left, addBtn, moreBtn, gapEl, ...right, caretEl)
+  if (split && state.addAt === 'end') {
+    desired.push(...left, gapEl!, ...right, ...(addBtn ? [addBtn] : []), moreBtn, caretEl)
+  } else if (split) {
+    desired.push(...left, ...(addBtn ? [addBtn] : []), moreBtn, gapEl!, ...right, caretEl)
+  } else {
+    desired.push(...left, ...(addBtn ? [addBtn] : []), moreBtn, caretEl)
+  }
   syncChildren(root, desired)
   fit(root)
 }

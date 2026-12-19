@@ -16,7 +16,7 @@
  */
 
 import { t } from '../../core/infra/msg.ts'
-import { renderIcon } from '../../view/icons.ts'
+import { renderIcon, type IconName } from '../../view/icons.ts'
 import { cardNote } from '../chrome/card-parts.ts'
 import { syncChildren } from '../chrome/reconcile.ts'
 
@@ -281,33 +281,32 @@ export interface DockSlotEls {
    */
   resizeEl: HTMLElement
   /**
-   * 槽头的「收起所有卡／展开所有卡」按钮。
-   *
-   * 折叠全部是**作用于整槽**的动作（与「添加组件」同位），所以住槽头不住卡头；
-   * 图标随状态翻面（有展开的卡 ⇒ 收起全部，全收着 ⇒ 展开全部），由装配层在重画时写。
+   * 槽的开合开关：左槽固定住顶栏左区 `#dock-left-head`（不参与入口条排序，槽收起仍可达）；
+   * 右槽住顶栏右端固定工具组 `#topbar-right-tools`（助手入口之后、系统安全区之前）。
+   * 它仍归槽组件持有（图标/标签/点击都从这里绑），不是装配层直接找 DOM 的按钮。
    */
-  foldAllEl: HTMLButtonElement
+  toggleEl: HTMLButtonElement
 }
 
 export function dockSlotEls(root: HTMLElement): DockSlotEls {
   /*
-   * 槽的按钮组已上收到贯通顶栏 ⇒ 按「槽 id + -head」在文档里取。
+   * 槽的抬头与开关都在顶栏/中心栏的贯通抬头里，按「槽 id + 后缀」取；
    * tab 条由这里建、组件自己收：装配层只把当前 tab 列表交给它画。
    */
   const head = document.getElementById(`${root.id}-head`) as HTMLElement | null
   const titleEl = head?.querySelector<HTMLElement>('.dock-title')
   const stack = root.querySelector<HTMLElement>(':scope > .dock-stack')
   const resizeEl = root.querySelector<HTMLElement>(':scope > .dock-resize')
-  const foldAllEl = head?.querySelector<HTMLButtonElement>('.dock-foldall')
+  const toggleEl = document.getElementById(`${root.id}-collapse`) as HTMLButtonElement | null
   const tabsEl = root.querySelector<HTMLElement>(':scope > .dock-tabs') ?? document.createElement('div')
   if (!tabsEl.parentElement) {
     tabsEl.className = 'dock-tabs'
     root.insertBefore(tabsEl, stack)
   }
 
-  if (!head || !titleEl || !stack || !resizeEl || !foldAllEl)
-  throw new Error('dock: incomplete slot skeleton (need topbar head / .dock-title / .dock-stack / .dock-resize / .dock-foldall)')
-  return { root, head, titleEl, stack, tabsEl, resizeEl, foldAllEl }
+  if (!head || !titleEl || !stack || !resizeEl || !toggleEl)
+    throw new Error('dock: incomplete slot skeleton (need topbar head / .dock-title / .dock-stack / .dock-resize / #dock-*-collapse)')
+  return { root, head, titleEl, stack, tabsEl, resizeEl, toggleEl }
 }
 
 const ACTION_ATTR = 'data-dock-action'
@@ -455,13 +454,51 @@ export function decorateDockCard(el: HTMLElement, card: DockCard, state: DockCar
 
 /* ------------------------------------------------------------ 卡片内部 */
 
-/** 把手标：静置时把手条的唯一可见物（不是按钮——它没有自己的动作，整条头都是把手） */
+/** 把手标：静息隐藏的拖拽提示（不是按钮——它没有自己的动作，整条头都是把手） */
 function gripMark(): HTMLElement {
   const grip = document.createElement('span')
   grip.className = 'dock-card-grip'
   grip.setAttribute('aria-hidden', 'true')
   renderIcon(grip, 'lucide:grip-vertical', 'grip-vertical')
   return grip
+}
+
+/**
+ * grip 的 1.2x 感应区（纯显示触发）：指针落在任一张卡 grip 周围 10% 内时给卡挂
+ * `data-grip-near`，离开即摘。只切属性、不造命中节点——真实点击/拖动热区仍是卡头原尺寸，
+ * 邻近空白右键继续由槽接收（伪元素扩感应区会改命中树并吞事件）。
+ */
+function bindGripSense(root: HTMLElement): void {
+  let near: HTMLElement | null = null
+  const clear = (): void => {
+    if (!near) return
+    delete near.dataset.gripNear
+    near = null
+  }
+  root.addEventListener('pointermove', (e) => {
+    let next: HTMLElement | null = null
+    for (const card of root.querySelectorAll<HTMLElement>('.dock-card')) {
+      if (card.hidden) continue
+      const grip = card.querySelector<HTMLElement>(':scope > .dock-card-head > .dock-card-grip')
+      if (!grip) continue
+      const r = grip.getBoundingClientRect()
+      if (r.width <= 0 || r.height <= 0) continue
+      const padX = r.width * 0.1
+      const padY = r.height * 0.1
+      if (e.clientX < r.left - padX || e.clientX > r.right + padX) continue
+      if (e.clientY < r.top - padY || e.clientY > r.bottom + padY) continue
+      next = card
+      break
+    }
+    if (next === near) return
+    clear()
+    if (next) {
+      next.dataset.gripNear = '1'
+      near = next
+    }
+  })
+  root.addEventListener('pointerleave', clear)
+  root.addEventListener('scroll', clear, true)
 }
 
 function collapseButton(): HTMLButtonElement {
@@ -617,40 +654,17 @@ export function mountDockSlot(
   opts: {
     side: 'left' | 'right'
     title: string
-    addLabel: string
-    collapseLabel: string
-    foldAllLabel: string
     resizeLabel: string
-    onAdd: (add: HTMLButtonElement) => void
     onCollapse: () => void
-    onFoldAll: () => void
   },
 ): DockSlotEls {
   const els = dockSlotEls(root)
+  bindGripSense(root)
   els.titleEl.textContent = opts.title
-  const add = els.head.querySelector<HTMLButtonElement>('.dock-add')
-  if (add) {
-    // 「加」动作只留下加号本身：方框在 16px 下多四条边，整排顶栏被读成「一格格按钮」。
-    // 与新建 tab 的 + 相隔一整段，且带 tip / aria-label，语境足以区分。
-    renderIcon(add, 'lucide:plus', 'plus')
-    add.setAttribute('aria-label', opts.addLabel)
-    add.dataset.tip = opts.addLabel
-    add.addEventListener('click', () => opts.onAdd(add))
-  }
-  // 图标与标题随状态翻面（收起全部 ⇄ 展开全部），由装配层在重画时写；这里只绑一次动作
-  // 「收起全部」用同向双箭头：两张卡上下叠，箭头朝下＝把它们压下去。
-  // 不用 `chevrons-down-up`（两张箭头对顶）——16px 下两个尖在中线汇成一团，比同排的
-  // `«` 和 `+` 又窄又密，整组读起来不平衡；同向则是 `«` 的竖向同族，笔画节奏一致。
-  renderIcon(els.foldAllEl, 'lucide:chevrons-down', 'chevrons-down')
-  els.foldAllEl.setAttribute('aria-label', opts.foldAllLabel)
-  els.foldAllEl.dataset.tip = opts.foldAllLabel
-  els.foldAllEl.addEventListener('click', opts.onFoldAll)
-  const btn = els.head.querySelector<HTMLButtonElement>('.dock-collapse')
-  if (btn) {
-    renderIcon(btn, slotCollapseIcon(opts.side, slotOpen(opts.side)), 'chevrons-left')
-    btn.setAttribute('aria-label', opts.collapseLabel)
-    btn.addEventListener('click', opts.onCollapse)
-  }
+  els.toggleEl.dataset.side = opts.side
+  els.toggleEl.setAttribute('aria-controls', root.id)
+  els.toggleEl.addEventListener('click', opts.onCollapse)
+  paintSlotToggle(opts.side, slotOpen(opts.side))
   // 手柄的**位置**（哪条边）由 side 决定，不在装配层写内联样式
   els.resizeEl.dataset.resizeSide = opts.side
   els.resizeEl.setAttribute('role', 'separator')
@@ -660,13 +674,19 @@ export function mountDockSlot(
 }
 
 /**
- * 槽收起按钮的符号随开合翻面，画**点击后的动作**：开着画「推出」，收着画「拉回」。
- * 用**双箭头**而不是单箭头：单箭头是顶栏历史前进/后退的语法位，成双读作「整栏收放」；
- * 也不用 `panel-*`——面板轮廓在 16px 下拉出四条边，和同排的纯线条图标比明显更重。
+ * 开关图标画**点击后的动作**（与 tooltip / aria-label 同义）：
+ * 开着 ＝ panel-*-close（收起），收着 ＝ panel-*-open（展开）。
+ * 用 lucide 的线性面板图标（左右镜像），不再用易读成「前进/后退」的双箭头。
  */
-function slotCollapseIcon(side: 'left' | 'right', open: boolean): string {
-  if (side === 'left') return open ? 'lucide:chevrons-left' : 'lucide:chevrons-right'
-  return open ? 'lucide:chevrons-right' : 'lucide:chevrons-left'
+function slotToggleSpec(side: 'left' | 'right', open: boolean): { icon: string; fallback: IconName } {
+  if (side === 'left') {
+    return open
+      ? { icon: 'lucide:panel-left-close', fallback: 'panel-left-close' }
+      : { icon: 'lucide:panel-left-open', fallback: 'panel-left-open' }
+  }
+  return open
+    ? { icon: 'lucide:panel-right-close', fallback: 'panel-right-close' }
+    : { icon: 'lucide:panel-right-open', fallback: 'panel-right-open' }
 }
 
 /** 槽此刻开还是收：读 `body[data-dock-*]`（`applyDockVisibility` 是唯一写点） */
@@ -675,18 +695,33 @@ function slotOpen(side: 'left' | 'right'): boolean {
   return v !== 'closed'
 }
 
+function slotToggleLabel(side: 'left' | 'right', open: boolean): string {
+  if (side === 'left') return t(open ? 'ui.dock.hideLeft' : 'ui.dock.showLeft')
+  return t(open ? 'ui.dock.hideRight' : 'ui.dock.showRight')
+}
+
+/** 按钮的四格状态一笔写齐：图标、aria-expanded/data-state、tooltip 与 aria-label 同源 */
+function paintSlotToggle(side: 'left' | 'right', open: boolean): void {
+  const btn = document.getElementById(`${side === 'left' ? 'dock-left' : 'dock-right'}-collapse`) as HTMLButtonElement | null
+  if (!btn) return
+  btn.dataset.state = open ? 'open' : 'closed'
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false')
+  const label = slotToggleLabel(side, open)
+  btn.dataset.tip = label
+  btn.setAttribute('aria-label', label)
+  const spec = slotToggleSpec(side, open)
+  if (btn.dataset.icon !== spec.icon) renderIcon(btn, spec.icon, spec.fallback)
+}
+
 /**
  * 槽的开关：把状态写到 `body[data-dock-*]`（样式按它取值，JS 不碰宽度数值），
- *  并让收起按钮的图标跟着翻面 */
+ * 并让左右槽的开关图标与标签跟着翻面（左槽在顶栏左区，右槽在中心列抬头右端）。
+ */
 export function applyDockVisibility(open: { left: boolean; right: boolean }): void {
   document.body.dataset.dockLeft = open.left ? 'open' : 'closed'
   document.body.dataset.dockRight = open.right ? 'open' : 'closed'
-  for (const side of ['left', 'right'] as const) {
-    const btn = document.getElementById(side === 'left' ? 'dock-left-collapse' : 'dock-right-collapse')
-    if (!btn) continue
-    const icon = slotCollapseIcon(side, open[side])
-    if (btn.dataset.icon !== icon) renderIcon(btn, icon, 'chevrons-left')
-  }
+  paintSlotToggle('left', open.left)
+  paintSlotToggle('right', open.right)
 }
 
 /** 压缩区间起点：CSS 的 `@media (max-width: 839px)` 必须与它一致 */

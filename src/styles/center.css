@@ -60,20 +60,26 @@
 .center-filter[hidden] {
   display: none;
 }
-/* ---------------------------------------------------------- 中心列抬头
-   tabs 与漏斗住中心列自己的夹头（与左右槽的 tab 条同一行高 28px）。
-   它跟着内容列，不再和窗口带抢同一行。 */
+/* ---------------------------------------------------------- 第二行编辑器抬头
+   编辑器区靠右依次为：AI 助手（桌面版，装配层插在 #topbar-pins 前）、可拖命令入口条
+   #topbar-pins（原左右两段＋设置＋下行工具 +）、当前屏漏斗。页签已上移到第一行顶栏。 */
 .center-head {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--ui-gap-2);
   height: var(--ui-row-h);
   padding: 0 var(--ui-gap-4);
   background: var(--ui-surface);
 }
-.center-head > .center-tabs {
-  flex: 1 1 auto;
+/* 下行命令条按内容靠右成组，空间不足时收缩进「更多」；不抢满整行 */
+.center-head > .topbar-pins {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.center-head > .center-filter {
+  flex: 0 0 auto;
 }
 /* ---------------------------------------------------------- tab 条
    **能放得下就平铺，放不下才收进集合**：中段既不被一排重复名字挤爆，也不空成
@@ -168,9 +174,6 @@
 .center-tab-list:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
-}
-.center-head > .center-filter {
-  flex: 0 0 auto;
 }
 .center-tab-close {
   display: inline-flex;

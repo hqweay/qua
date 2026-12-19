@@ -21,7 +21,7 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⌘P` / `⌘K` / `⌘F` | command palette / global search / in-page find (current view; inside a code block it stays the code editor's own search) |
 | `⌘T` / `⌘⇧R` | back to today's journal / review the last three days |
 | `⌘⌥1` / `⌘⌥2` | toggle the left / right dock |
-| `⌘⌥⇧1` / `⌘⌥⇧2` | collapse / expand all cards in the left / right dock (same action as the slot-head button) |
+| `⌘⌥⇧1` / `⌘⌥⇧2` | collapse / expand all cards in the left / right dock (same action as the slot's blank-area context menu) |
 | `⌘⇧O` | toggle document mode for the focused root |
 | `⌘⇧L` / `⌘,` | toggle theme / Settings |
 | `⌘⌥B` / `Ctrl+Alt+B` | boss key (global, desktop only): hide all visible Qua windows; press again to restore and focus; change in Settings → Shortcuts |

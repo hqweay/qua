@@ -13,7 +13,6 @@
  */
 import {
   activeDockTab,
-  barTrayOfId,
   belongsToTree,
   blockLabel,
   buildAdjacency,
@@ -29,6 +28,7 @@ import {
   isCardCollapsed,
   isLeafEntry,
   locateBarEntry,
+  moveBarEntryInBar,
   openActionOf,
   parseCardInstanceId,
   pinDefaultFor,
@@ -42,6 +42,7 @@ import {
   type BarAlign,
   type BarEntryLists,
   type BarEntryLocation,
+  type BarZone,
   type DerivedCardId,
   type Block,
   type DockEntry,
@@ -78,7 +79,6 @@ import { monthJumpPicker } from '../../ui/overlay/date-picker.ts'
 import { BelongsTree, type DirectoryFace } from '../../ui/cards/belongs-tree.ts'
 import type { BelongsRow } from '../../core/relations/hierarchy.ts'
 import type { DirectorySort } from '../../core/views/directory-rows.ts'
-import { renderIcon } from '../../view/icons.ts'
 import { bindDropTarget, setDragCard } from '../../view/dnd.ts'
 import { bindWindowDrop } from '../../ui/dock/dock-windows.ts'
 import { renderSlotTabs } from '../../ui/dock/slot-tabs.ts'
@@ -154,8 +154,12 @@ export type DocksDeps = {
   ensureDoc: (ids: readonly string[], then: () => void) => void
   /** 画屏前装齐宿主的派生栏；`null` ＝ 已经齐了（同步提交） */
   warmDerived: (hosts: readonly Block[]) => Promise<void> | null
-  /** 顶栏入口条的容器（`ui/chrome/pin-bar.ts` 画） */
+  /** 顶栏入口条的容器（`ui/chrome/pin-bar.ts` 画；现住第二行编辑器抬头右端） */
   pinBarEl: () => HTMLElement
+  /** 顶栏左区红区工具容器（`#topbar-left-tools`；同一套 `renderPinBar` 单段渲染） */
+  leftToolsEl: () => HTMLElement | null
+  /** 顶栏第一行右端常用命令容器（`#topbar-right-pins`；`…` 添加/可拖命令由同一套 renderPinBar 画） */
+  rightPinsEl: () => HTMLElement | null
   /** 浮层原语：入口分组/重命名/更多都住 `Layers`，不另造一层 */
   layers: Layers
   /** 选一个块（复用侧槽快捷的同一份候选浮层，不在这里再造列表） */
@@ -490,26 +494,86 @@ export function setupDocks(deps: DocksDeps) {
   }
 
   /**
-   * 收起这一槽的**所有卡**（再点＝展开所有）。
-   *
-   * 折叠全部与单卡不能同时成立（「只看一张」和「都收起来」是矛盾态），所以收起时退出单卡。
-   * 只动本槽卡片的键：`collapsedCards` 是全局表，别槽的收起状态不受牵连。
-   * 小卡没有 body，收起对它没有可见效果——键写了也无妨，展开时一并清掉。
+   * 可参与全折叠的只有大卡（派生／窗口／工具面／收纳盘）；小卡没有 body、收起不可见，
+   * 且命令小卡允许两侧各有一张（key 相同）——把它写进 `collapsedCards` 会让一侧的
+   * 全折叠改到另一侧的菜单可用态与收起键。
    */
-  function toggleFoldAll(side: 'left' | 'right'): void {
+  function foldableCards(side: 'left' | 'right'): DockEntry[] {
+    return cardsOf(side).filter((e) => !isLeafEntry(e))
+  }
+
+  /**
+   * 本槽所有大卡**显式**收起／展开。`toggleFoldAll` 与槽空白右键菜单共用这一个写入口：
+   * 只有一个写者，判据仍只住 `collapsedCards`／`isCardCollapsed`，不新增状态位。
+   *
+   * 折叠全部与单卡不能同时成立（「只看一张」和「都收起来」是矛盾态），所以收起时退出单卡；
+   * 展开全部同样退出单卡，否则「所有卡片展开」仍只看得见一张。
+   * 只动本槽大卡的键：`collapsedCards` 是全局表，别槽的收起状态不受牵连。
+   */
+  function setFoldAll(side: 'left' | 'right', collapsed: boolean): void {
     const dock = deps.prefs().dock
     const tab = tabOf(side)
-    const cards = cardsOf(side)
-    const anyExpanded = cards.some((e) => !isCardCollapsed(dock, tab, e))
-    if (anyExpanded) {
-      for (const e of cards) dock.collapsedCards[cardStateKey(tab.id, e)] = true
-      tab.solo = null
-    } else {
-      for (const e of cards) delete dock.collapsedCards[cardStateKey(tab.id, e)]
+    for (const e of foldableCards(side)) {
+      const key = cardStateKey(tab.id, e)
+      if (collapsed) dock.collapsedCards[key] = true
+      else delete dock.collapsedCards[key]
     }
+    tab.solo = null
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
+  }
+
+  /** 切换全部（原槽头按钮的键盘入口仍走这里）：按当前是否有展开的大卡决定方向，再委托 `setFoldAll` */
+  function toggleFoldAll(side: 'left' | 'right'): void {
+    const dock = deps.prefs().dock
+    const tab = tabOf(side)
+    const anyExpanded = foldableCards(side).some((e) => !isCardCollapsed(dock, tab, e))
+    setFoldAll(side, anyExpanded)
+  }
+
+  /**
+   * 槽空白处右键菜单：动作作用于**对应侧**当前 tab。
+   *
+   * 复用 `Layers.openMenu` 与既有动作（添加卡片走命令面 → 组件画廊；收起/展开走 `setFoldAll`），
+   * 不新造动作实现。卡片/小卡有自己的右键菜单（正文里还有块菜单与原生文字菜单），
+   * 所以在绑定处直接跳过它们，不让空白菜单抢走内层右键。
+   */
+  function showSlotMenu(side: 'left' | 'right', anchor: DOMRect): void {
+    const dock = deps.prefs().dock
+    const tab = tabOf(side)
+    const cards = foldableCards(side)
+    const anyExpanded = cards.some((e) => !isCardCollapsed(dock, tab, e))
+    const anyCollapsed = cards.some((e) => isCardCollapsed(dock, tab, e))
+    const rows: Row[] = [
+      { id: 'add', label: t('ui.dock.addTile') },
+      { id: 'collapseAll', label: t('ui.dock.foldAll'), disabled: !anyExpanded },
+      { id: 'expandAll', label: t('ui.dock.unfoldAll'), disabled: !anyCollapsed },
+    ]
+    deps.layers.openMenu({
+      rows,
+      anchor,
+      width: MENU_WIDTHS.compact,
+      searchable: false,
+      onPick: (row) => {
+        if (row.id === 'add') {
+          void deps
+            .getRegistry()
+            .invoke(side === 'left' ? 'core.dock/add-card-left' : 'core.dock/add-card-right', {}, 'dock')
+        } else if (row.id === 'collapseAll') setFoldAll(side, true)
+        else if (row.id === 'expandAll') setFoldAll(side, false)
+      },
+    })
+  }
+
+  function bindSlotMenu(slot: DockSlotEls, side: 'left' | 'right'): void {
+    slot.stack.addEventListener('contextmenu', (e) => {
+      const target = e.target instanceof Element ? e.target : null
+      if (target?.closest('.dock-card, .dock-tile')) return
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      showSlotMenu(side, new DOMRect(e.clientX, e.clientY, 0, 0))
+    })
   }
 
   /**
@@ -760,24 +824,7 @@ export function setupDocks(deps: DocksDeps) {
     docksRendered = true
     renderSlot('left', left)
     renderSlot('right', right)
-    syncFoldAllButton('left')
-    syncFoldAllButton('right')
     renderTopbarPins()
-  }
-
-  /**
-   * 槽头「收起所有／展开所有」的图标随状态翻面：有展开的卡 ⇒ 收起全部，全收着 ⇒ 展开全部。
-   * 单卡下其它卡是隐藏的不是收起的——此时仍然是「收起全部」（点它顺带退出单卡）。
-   */
-  function syncFoldAllButton(side: 'left' | 'right'): void {
-    const dock = deps.prefs().dock
-    const tab = tabOf(side)
-    const anyExpanded = cardsOf(side).some((e) => !isCardCollapsed(dock, tab, e))
-    const el = deps.getSlots()[side].foldAllEl
-    const icon = anyExpanded ? 'lucide:chevrons-down' : 'lucide:chevrons-up'
-    if (el.dataset.icon !== icon) renderIcon(el, icon, 'chevrons-down')
-    el.dataset.tip = anyExpanded ? t('ui.dock.foldAll') : t('ui.dock.unfoldAll')
-    el.setAttribute('aria-label', el.title)
   }
 
   /**
@@ -1254,6 +1301,7 @@ export function setupDocks(deps: DocksDeps) {
       slot.root.addEventListener('dragover', () => clearCardDropMarks(), true)
       bindCardStack(slot.stack, side)
       bindPinDrop(slot, side)
+      bindSlotMenu(slot, side)
     }
     // 拖进来＝钉住（pin 缺省常驻）；Shift+点／命令打开＝看一眼（不 pin，重启即清）
     bindWindowDrop(
@@ -1603,12 +1651,30 @@ export function setupDocks(deps: DocksDeps) {
    * ⚠️ 与 `addDockEntry` 分开：两者落进 `cards` 的 `kind` 不同，混成一个会让
    *    「加回来的是哪一种」取决于字符串前缀。
    */
+  /**
+   * 派生卡／工具面卡跨侧唯一（与 prefs 装载归一化同一条不变量）：加到这一侧前先把
+   * 另一侧同名卡摘掉，避免同 key 同时住两边导致全折叠/单卡串侧、重载时又被静默去重。
+   */
+  function takeSharedFromOtherSide(side: 'left' | 'right', entry: DockEntry): void {
+    const key = dockKey(entry)
+    const other = side === 'left' ? 'right' : 'left'
+    const dock = deps.prefs().dock
+    for (const tab of slotOf(other).tabs) {
+      const found = findDock(tab.cards, key)
+      if (!found) continue
+      found.list.splice(found.index, 1)
+      if (tab.solo === key) tab.solo = null
+      delete dock.collapsedCards[cardStateKey(tab.id, entry)]
+    }
+  }
+
   function addDerived(side: 'left' | 'right', card: DerivedCardId): void {
     const dock = deps.prefs().dock
     const entry: DockEntry = { kind: 'derived', card }
     const key = dockKey(entry)
     const tab = tabOf(side)
     if (tab.cards.some((e) => dockKey(e) === key)) return
+    takeSharedFromOtherSide(side, entry)
     tab.cards.push(entry)
     if (!deps.slotOpen(side)) {
       dock[side].open = true
@@ -1637,6 +1703,7 @@ export function setupDocks(deps: DocksDeps) {
       reveal(side, key)
       return
     }
+    takeSharedFromOtherSide(side, entry)
     tab.cards.push(entry)
     if (!deps.slotOpen(side)) {
       dock[side].open = true
@@ -1791,9 +1858,11 @@ export function setupDocks(deps: DocksDeps) {
     const dock = deps.prefs().dock
     const raw = dock.topbar as unknown
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      dock.topbar = { left: Array.isArray(raw) ? (raw as DockEntry[]) : [], right: [] }
+      dock.topbar = { leftTools: [], rightTools: [], left: Array.isArray(raw) ? (raw as DockEntry[]) : [], right: [] }
     }
     const bar = dock.topbar
+    if (!Array.isArray(bar.leftTools)) bar.leftTools = []
+    if (!Array.isArray(bar.rightTools)) bar.rightTools = []
     if (!Array.isArray(bar.left)) bar.left = []
     if (!Array.isArray(bar.right)) bar.right = []
     return bar
@@ -1801,13 +1870,11 @@ export function setupDocks(deps: DocksDeps) {
 
   function outerListOf(tray: Extract<DockEntry, { kind: 'tray' }>): DockEntry[] | null {
     const bar = barLists()
+    if (bar.leftTools?.includes(tray)) return bar.leftTools
+    if (bar.rightTools?.includes(tray)) return bar.rightTools
     if (bar.left.includes(tray)) return bar.left
     if (bar.right.includes(tray)) return bar.right
     return null
-  }
-
-  function trayOfId(id: string): Extract<DockEntry, { kind: 'tray' }> | null {
-    return barTrayOfId(barLists(), id)
   }
 
   function locateBar(id: string): BarEntryLocation | null {
@@ -1855,10 +1922,49 @@ export function setupDocks(deps: DocksDeps) {
     if (hasInSlots) renderDocks()
   }
 
+  /** 单段根（红区/上行右端区）只有单段：它给的落点一律归到对应区（组内落点保持 into 不变） */
+  function singleZoneSpot(spot: PinDropSpot, zone: BarZone): PinDropSpot {
+    return spot.kind === 'order' ? { ...spot, align: zone } : spot
+  }
+
   function renderTopbarPins(): void {
+    const bar = barLists()
+    const leftRoot = deps.leftToolsEl()
+    if (leftRoot) {
+      const leftItems: PinBarItem[] = []
+      for (const entry of bar.leftTools ?? []) {
+        const item = pinItemOf(entry, 'left')
+        if (item) leftItems.push(item)
+      }
+      renderPinBar(leftRoot, leftItems, {
+        activate: (id, e) => activateBarEntry(id, e),
+        openTray: (id, el) => openBarTray(id, el),
+        menu: (id, anchor, el) => showBarMenu(id, anchor, el),
+        add: (el) => openBarPicker(el, 'leftTools'),
+        more: (ids, el) => openBarMore(ids, el),
+        reorder: (draggedId, spot) => moveBarEntry(draggedId, singleZoneSpot(spot, 'leftTools')),
+        dropCard: (payload, spot) => dropCardOnBar(payload, singleZoneSpot(spot, 'leftTools')),
+      }, { split: false, add: false })
+    }
+    const rightRoot = deps.rightPinsEl()
+    if (rightRoot) {
+      const rightItems: PinBarItem[] = []
+      for (const entry of bar.rightTools ?? []) {
+        const item = pinItemOf(entry, 'left')
+        if (item) rightItems.push(item)
+      }
+      renderPinBar(rightRoot, rightItems, {
+        activate: (id, e) => activateBarEntry(id, e),
+        openTray: (id, el) => openBarTray(id, el),
+        menu: (id, anchor, el) => showBarMenu(id, anchor, el),
+        add: (el) => openBarPicker(el, 'rightTools'),
+        more: (ids, el) => openBarMore(ids, el),
+        reorder: (draggedId, spot) => moveBarEntry(draggedId, singleZoneSpot(spot, 'rightTools')),
+        dropCard: (payload, spot) => dropCardOnBar(payload, singleZoneSpot(spot, 'rightTools')),
+      }, { split: false, add: true, addIcon: 'lucide:ellipsis' })
+    }
     const root = deps.pinBarEl()
     if (!root) return
-    const bar = barLists()
     const items: PinBarItem[] = []
     for (const [align, list] of [['left', bar.left], ['right', bar.right]] as const) {
       for (const entry of list) {
@@ -1870,11 +1976,11 @@ export function setupDocks(deps: DocksDeps) {
       activate: (id, e) => activateBarEntry(id, e),
       openTray: (id, el) => openBarTray(id, el),
       menu: (id, anchor, el) => showBarMenu(id, anchor, el),
-      add: (el) => openBarPicker(el),
+      add: (el) => openBarPicker(el, 'left'),
       more: (ids, el) => openBarMore(ids, el),
       reorder: (draggedId, spot) => moveBarEntry(draggedId, spot),
       dropCard: (payload, spot) => dropCardOnBar(payload, spot),
-    })
+    }, { split: true, addAt: 'end' })
   }
 
   /** 从入口条摘一枚条目（顶层或组内）；组空了连组一起摘 */
@@ -1886,9 +1992,9 @@ export function setupDocks(deps: DocksDeps) {
     return insertBarEntry(barLists(), entry, spot)
   }
 
-  function addBarEntry(entry: DockEntry, spot?: PinDropSpot): boolean {
+  function addBarEntry(entry: DockEntry, zone: BarZone = 'left', spot?: PinDropSpot): boolean {
     if (findInBar(dockKey(entry))) return false
-    return insertIntoBar(entry, spot)
+    return insertIntoBar(entry, spot ?? { kind: 'order', align: zone, targetId: null, place: 'after' })
   }
 
   function activateBarEntry(id: string, e?: MouseEvent): void {
@@ -1923,8 +2029,9 @@ export function setupDocks(deps: DocksDeps) {
     if (!loc) return
     const entry = loc.list[loc.index]!
     if (entry.kind !== 'tray') return
+    const itemAlign: BarAlign = loc.align === 'right' ? 'right' : 'left'
     const items = entry.cards
-      .map((c) => pinItemOf(c, loc.align))
+      .map((c) => pinItemOf(c, itemAlign))
       .filter((x): x is PinBarItem => x !== null)
     if (items.length === 0) return
     const title = entryView(entry, viewDeps).title
@@ -1943,23 +2050,7 @@ export function setupDocks(deps: DocksDeps) {
   }
 
   function moveBarEntry(draggedId: string, spot: PinDropSpot): void {
-    const dragged = locateBar(draggedId)
-    if (!dragged) return
-    const entry = dragged.list[dragged.index]!
-    if (spot.kind === 'into') {
-      if (dragged.tray && dockKey(dragged.tray) === spot.trayId) return
-      if (!isLeafEntry(entry)) return
-      const target = trayOfId(spot.trayId)
-      if (!target || target.cards.some((c) => dockKey(c) === draggedId)) return
-      takeBarEntry(draggedId)
-      target.cards.push(entry)
-      commitBar()
-      return
-    }
-    if (spot.targetId === draggedId) return
-    if (spot.targetId !== null && !locateBar(spot.targetId)) return
-    takeBarEntry(draggedId)
-    insertIntoBar(entry, spot)
+    if (!moveBarEntryInBar(barLists(), draggedId, spot)) return
     commitBar()
   }
 
@@ -2078,7 +2169,7 @@ export function setupDocks(deps: DocksDeps) {
     })
   }
 
-  function openBarPicker(trigger?: HTMLElement): void {
+  function openBarPicker(trigger?: HTMLElement, zone: BarZone = 'left'): void {
     const rows: Row[] = []
     const add = new Map<string, DockEntry>()
     rows.push({
@@ -2105,7 +2196,7 @@ export function setupDocks(deps: DocksDeps) {
       onPick: (row) => {
         if (row.id === 'pin-block/pick') {
           deps.pickBlock((blockId) => {
-            if (!addBarEntry({ kind: 'shortcut', block: blockId })) {
+            if (!addBarEntry({ kind: 'shortcut', block: blockId }, zone)) {
               deps.toast(t('ui.pin.alreadyPinned'), 'info')
               return
             }
@@ -2115,7 +2206,7 @@ export function setupDocks(deps: DocksDeps) {
         }
         const entry = add.get(row.id)
         if (!entry) return
-        if (!addBarEntry(entry)) deps.toast(t('ui.pin.alreadyPinned'), 'info')
+        if (!addBarEntry(entry, zone)) deps.toast(t('ui.pin.alreadyPinned'), 'info')
         else commitBar()
       },
     })

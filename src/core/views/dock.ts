@@ -209,23 +209,47 @@ export function findDock(cards: DockEntry[], key: string): { list: DockEntry[]; 
 
 export type BarAlign = 'left' | 'right'
 
-/** 顶栏入口条的两段列表（prefs.dock.topbar 的读写形状） */
+/**
+ * 顶栏有四个可放区：第一行左侧工具区（红区 leftTools）、第一行右端常用命令区（rightTools）、
+ * 第二行编辑器抬头入口条左右两段（left／right，原绿区搬下来）。
+ * 右侧系统控件区不是入口条，不在这四区里。
+ */
+export type BarZone = 'leftTools' | 'rightTools' | BarAlign
+
+const BAR_ZONES: readonly BarZone[] = ['leftTools', 'rightTools', 'left', 'right']
+
+/** 顶栏入口条的四区列表（prefs.dock.topbar 的读写形状；旧字节缺 leftTools/rightTools 时视为空区） */
 export interface BarEntryLists {
+  leftTools?: DockEntry[]
+  rightTools?: DockEntry[]
   left: DockEntry[]
   right: DockEntry[]
+}
+
+/** 落盘形状始终带齐四区 */
+export interface BarPins extends BarEntryLists {
+  leftTools: DockEntry[]
+  rightTools: DockEntry[]
+}
+
+function barZoneList(bar: BarEntryLists, zone: BarZone): DockEntry[] | undefined {
+  if (zone === 'leftTools') return bar.leftTools
+  if (zone === 'rightTools') return bar.rightTools
+  return bar[zone]
 }
 
 export interface BarEntryLocation {
   list: DockEntry[]
   index: number
   tray: Extract<DockEntry, { kind: 'tray' }> | null
-  align: BarAlign
+  align: BarZone
 }
 
 /** 在入口条里按 key 定位条目（顶层或组内一层）；定位与摘除共用这一份下探 */
 export function locateBarEntry(bar: BarEntryLists, id: string): BarEntryLocation | null {
-  for (const align of ['left', 'right'] as const) {
-    const list = bar[align]
+  for (const align of BAR_ZONES) {
+    const list = barZoneList(bar, align)
+    if (!list) continue
     for (let i = 0; i < list.length; i++) {
       const e = list[i]!
       if (dockKey(e) === id) return { list, index: i, tray: null, align }
@@ -244,9 +268,9 @@ export function takeBarEntryFromBar(bar: BarEntryLists, id: string): DockEntry |
   if (!loc) return null
   const [entry] = loc.list.splice(loc.index, 1)
   if (loc.tray && loc.tray.cards.length === 0) {
-    const outer = bar[loc.align]
-    const at = outer.indexOf(loc.tray)
-    if (at >= 0) outer.splice(at, 1)
+    const outer = barZoneList(bar, loc.align)
+    const at = outer?.indexOf(loc.tray) ?? -1
+    if (at >= 0) outer!.splice(at, 1)
   }
   return entry ?? null
 }
@@ -258,17 +282,19 @@ export function isMovableBarLeaf(bar: BarEntryLists, id: string): boolean {
 }
 
 export type BarDropSpot =
-  | { kind: 'order'; align: BarAlign; targetId: string | null; place: 'before' | 'after' }
+  | { kind: 'order'; align: BarZone; targetId: string | null; place: 'before' | 'after' }
   | { kind: 'into'; trayId: string }
 
 export function barTrayOfId(bar: BarEntryLists, id: string): Extract<DockEntry, { kind: 'tray' }> | null {
-  for (const list of [bar.left, bar.right]) {
+  for (const zone of BAR_ZONES) {
+    const list = barZoneList(bar, zone)
+    if (!list) continue
     for (const e of list) if (e.kind === 'tray' && dockKey(e) === id) return e
   }
   return null
 }
 
-/** 把条目插进入口条；调用方先做重/叶子校验，这里只认落点（缺省落左段末尾） */
+/** 把条目插进入口条；调用方先做重/叶子校验，这里只认落点（缺省落绿区左段末尾） */
 export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarDropSpot | null): boolean {
   if (spot?.kind === 'into') {
     const tray = barTrayOfId(bar, spot.trayId)
@@ -276,8 +302,19 @@ export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarD
     tray.cards.push(entry)
     return true
   }
-  const align: BarAlign = spot?.kind === 'order' ? spot.align : 'left'
-  const list = bar[align]
+  const align: BarZone = spot?.kind === 'order' ? spot.align : 'left'
+  let list = barZoneList(bar, align)
+  if (!list) {
+    if (align === 'leftTools' && bar.leftTools === undefined) {
+      bar.leftTools = []
+      list = bar.leftTools
+    } else if (align === 'rightTools' && bar.rightTools === undefined) {
+      bar.rightTools = []
+      list = bar.rightTools
+    } else {
+      return false
+    }
+  }
   let index = list.length
   if (spot?.kind === 'order' && spot.targetId !== null) {
     const ti = list.findIndex((e) => dockKey(e) === spot.targetId)
@@ -285,6 +322,33 @@ export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarD
   }
   list.splice(index, 0, entry)
   return true
+}
+
+/**
+ * 顶栏入口迁移/排序的原子动作：先验落点，再摘出并插入。失败时输入零改动
+ * （不丢项、不重复）；红区、上行右端区、下行左右段之间、区内、进出组都走这一条。
+ */
+export function moveBarEntryInBar(bar: BarEntryLists, id: string, spot: BarDropSpot): boolean {
+  const src = locateBarEntry(bar, id)
+  if (!src) return false
+  const entry = src.list[src.index]!
+  if (spot.kind === 'into') {
+    if (src.tray && dockKey(src.tray) === spot.trayId) return false
+    if (!isLeafEntry(entry)) return false
+    const target = barTrayOfId(bar, spot.trayId)
+    if (!target || target.cards.some((c) => dockKey(c) === id)) return false
+    takeBarEntryFromBar(bar, id)
+    target.cards.push(entry)
+    return true
+  }
+  if (spot.targetId === id) return false
+  if (!barZoneList(bar, spot.align)) return false
+  if (spot.targetId !== null) {
+    const target = locateBarEntry(bar, spot.targetId)
+    if (!target || target.align !== spot.align || target.tray) return false
+  }
+  takeBarEntryFromBar(bar, id)
+  return insertBarEntry(bar, entry, spot)
 }
 
 export type CardToBarPlan =

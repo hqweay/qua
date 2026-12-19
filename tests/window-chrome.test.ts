@@ -96,9 +96,11 @@ test('顶栏反向补偿与槽让位用同一对 zoom 变量：顶栏反向 zoom
   )
   assert.match(
     shell,
-    /minmax\(var\(--topbar-right-min\),\s*calc\(var\(--dock-right-w\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)/,
-    '顶栏右列宽应跟随缩放后的右槽物理宽',
+    /minmax\(var\(--topbar-left-min\),\s*calc\(var\(--dock-left-w\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)\s*minmax\(0,\s*1fr\)\s*var\(--topbar-right-min\);/,
+    '顶栏右列只留原生窗口控件安全区，不随右槽宽变化（右端齿轮/工具开关左右槽不漂）',
   )
+  const topbarGrid = shell.match(/#topbar\s*\{[\s\S]*?\}/)?.[0] ?? ''
+  assert.doesNotMatch(topbarGrid, /--dock-right-w|--dock-right-fit-w/, '顶栏列宽不得再绑定右槽宽')
   assert.match(shell, /env\(titlebar-area-x,\s*0px\)\s*\*\s*var\(--qua-page-zoom,\s*1\)/, '左让位 env 应换算回物理 DIP')
   assert.match(
     shell,
@@ -109,9 +111,88 @@ test('顶栏反向补偿与槽让位用同一对 zoom 变量：顶栏反向 zoom
   assert.match(slots, /top:\s*var\(--ui-topbar-inset\);/, '槽宽度手柄同样从顶栏下缘开始')
   assert.match(
     shell,
-    /body:not\(\[data-dock-right='closed'\]\)\s*#app\s*\{[^}]*--dock-right-fit-w:\s*max\(\s*var\(--dock-right-w\),\s*calc\(var\(--topbar-right-min\)\s*\*\s*var\(--qua-page-zoom-inv,\s*1\)\)/,
-    '缩小时右槽列宽应不小于固定尺寸的右槽抬头，二者边界不错位',
+    /body:not\(\[data-dock-left='closed'\]\)\s*#app\s*\{[^}]*--dock-left-fit-w:\s*max\(\s*var\(--dock-left-w\),\s*calc\(var\(--topbar-left-min\)\s*\*\s*var\(--qua-page-zoom-inv,\s*1\)\)/,
+    '缩小时左槽列宽应不小于固定尺寸的顶栏左区（开关＋工具容器），左区与左槽边界不错位',
   )
+  assert.doesNotMatch(
+    shell,
+    /--dock-right-fit-w:\s*max\(\s*var\(--dock-right-w\),\s*calc\(var\(--topbar-right-min\)/,
+    '右槽不再为顶栏抬头撑最小宽：右格只留系统窗控安全区',
+  )
+  assert.match(
+    shell,
+    /#topbar\s*\{[\s\S]*?min-inline-size:\s*calc\(100vw\s*\*\s*var\(--qua-page-zoom,\s*1\)\);/,
+    '顶栏宽度以视口为底：助手并排/展开让宽工作区时顶栏不被压窄，右端窗控间距不漂',
+  )
+})
+
+test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；第二行编辑器抬头放可拖命令条与过滤', () => {
+  const html = read('../index.html')
+  const shell = read('../src/styles/shell.css')
+  const center = read('../src/styles/center.css')
+  const chrome = read('../src/ui/chrome/chrome.ts')
+
+  const leftHead = html.slice(html.indexOf('id="dock-left-head"'), html.indexOf('class="topbar-main"'))
+  const leftToggle = leftHead.indexOf('id="dock-left-collapse"')
+  const leftTools = leftHead.indexOf('id="topbar-left-tools"')
+  assert(leftToggle >= 0, '左槽开关应住顶栏左区 #dock-left-head（槽收起仍在顶栏里）')
+  assert(leftTools > leftToggle, '左区工具容器 #topbar-left-tools 应在固定左开关之后')
+  assert(!leftHead.includes('id="topbar-pins"'), '固定左开关与左区容器不混进入口条排序')
+  assert(!leftHead.includes('pin-add'), '左区不再有添加入口（+ 只在第二行入口条）')
+
+  const topbarMain = html.slice(html.indexOf('class="topbar-main"'), html.indexOf('id="dock-right-head"'))
+  const tabs = topbarMain.indexOf('class="topbar-tabs"')
+  const centerTabs = topbarMain.indexOf('id="center-tabs"')
+  const tabAdd = topbarMain.indexOf('id="center-tab-add"')
+  const tabList = topbarMain.indexOf('id="center-tab-list"')
+  const rightPins = topbarMain.indexOf('id="topbar-right-pins"')
+  const rightTools = topbarMain.indexOf('id="topbar-right-tools"')
+  assert(tabs >= 0 && centerTabs > tabs && tabAdd > centerTabs && tabList > centerTabs, '第一行中部应有左对齐真实页签（关闭/新建 + 在条内）与全部页签入口')
+  assert(rightPins > tabList && rightTools > rightPins, '第一行右端顺序：页签 → 上行常用命令区（…）→ 右槽开关')
+  assert(topbarMain.includes('id="dock-right-collapse"'), '右槽开关应留在第一行 #topbar-right-tools')
+  assert(!topbarMain.includes('data-assistant-toggle'), '助手入口应回到第二行，不在第一行')
+  const rightHead = html.slice(html.indexOf('id="dock-right-head"'), html.indexOf('</header>'))
+  assert(!/<button\b|topbar-(pins|left-tools|right-pins|right-tools|sync|update)/.test(rightHead), '最右格只留系统窗控安全区，不放按钮')
+
+  const centerHead = html.slice(html.indexOf('id="center-head"'), html.indexOf('id="scroll"'))
+  assert(centerHead.includes('id="topbar-pins"'), '可拖命令入口条应搬到第二行 #center-head')
+  assert(centerHead.includes('id="center-filter"'), '过滤留在第二行编辑器抬头最右')
+  assert(!centerHead.includes('id="center-tabs"'), '页签已上移第一行，不再住 #center-head')
+  assert(!centerHead.includes('id="dock-right-collapse"'), '右槽开关留在第一行，不再住 #center-head')
+  assert(!centerHead.includes('data-assistant-toggle'), '助手入口由装配层插入 #center-head 的 #topbar-pins 前，不在模板里写死')
+
+  assert.match(
+    shell,
+    /#topbar\s+\.dock-toggle\[aria-expanded='true'\]\s*\{\s*color:\s*var\(--ui-text-secondary\);/,
+    '顶栏左右开关展开态同一条静默状态色',
+  )
+  assert.match(shell, /\.topbar-left-tools\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;/, '左区工具容器占满开关之后剩余宽度且可收缩')
+  assert.match(
+    shell,
+    /--topbar-left-tools-min:\s*calc\(2 \* var\(--ui-row-h\) \+ var\(--ui-gap-2\)\);/,
+    '左区最小宽只算默认后退/前进两格（无添加、无占位），页面缩小或槽最窄时不把默认入口挤进更多',
+  )
+  assert.match(
+    shell,
+    /--topbar-left-min:\s*calc\([^;]*var\(--topbar-left-tools-min\)/,
+    '左格最小宽应含固定开关与左区工具最小宽，左槽收缩时开关与默认后退/前进仍完整可点',
+  )
+  assert.match(shell, /body\[data-topbar-drop-active='1'\]\s+\.topbar-pins,\s*body\[data-topbar-drop-active='1'\]\s+\.topbar-right-pins,/, '拖放活跃时下行入口条与上行右端命令条都收指针')
+  assert.match(shell, /#dock-left-head\s*\{[^}]*min-width:\s*0;[^}]*padding-inline:\s*var\(--topbar-left-pad\)\s+var\(--ui-gap-4\);/, '左区开头让出原生安全区并贴齐左槽纸面')
+  assert.match(shell, /body\[data-dock-left='closed'\]\s+#topbar\s*\{[^}]*minmax\(var\(--topbar-left-min\),\s*max-content\)/, '左槽收起后左区工具按内容留宽，不随槽一起藏掉')
+  assert.match(shell, /\.topbar-tabs\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;/, '第一行页签区占满中部剩余宽度')
+  assert.match(shell, /#topbar \.center-tab,[\s\S]*?-webkit-app-region:\s*no-drag;/, '页签搬进顶栏后逐个标回 no-drag（空白仍可拖窗）')
+  assert.match(shell, /\.topbar-pins,\s*\.topbar-right-pins\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;/, '下行命令条与上行右端命令条都不抢满宽、可收缩')
+  assert.match(shell, /\.center-head \.pin-gap\s*\{\s*flex:\s*0 0 0;/, '下行命令条空白带不撑开，设置与工具 + 成组靠右')
+  assert.match(shell, /\.topbar-right-tools\s*\{[^}]*flex:\s*0 0 auto;[^}]*height:\s*100%;/, '第一行右端右槽开关不参与伸缩、贴安全区左侧')
+  assert.match(center, /\.center-head\s*\{[^}]*justify-content:\s*flex-end;/, '第二行编辑器抬头工具靠右成组')
+  assert.match(center, /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*0 1 auto;/, '下行可拖命令条按内容靠右、不抢满整行')
+  assert.match(center, /\.center-head\s*>\s*\.center-filter\s*\{[^}]*flex:\s*0 0 auto;/, '过滤留在第二行最右')
+  assert.doesNotMatch(center, /\.center-head\s*>\s*\.dock-toggle\s*\{/, '中心列抬头不再管右槽开关')
+  assert.match(chrome, /leftToolsEl:\s*HTMLElement/, 'Chrome 装配接口暴露左区工具容器供装配层填充')
+  assert.match(chrome, /rightPinsEl:\s*HTMLElement/, 'Chrome 装配接口暴露第一行右端常用命令容器')
+  assert.match(chrome, /const leftToolsEl = must\('topbar-left-tools'\)/, 'Chrome 构造时自持左区工具容器')
+  assert.match(chrome, /const rightPinsEl = must\('topbar-right-pins'\)/, 'Chrome 构造时自持第一行右端常用命令容器')
 })
 
 test('顶栏图标统一用 --ui-icon-topbar（18px），按钮命中区仍是 --ui-row-h', () => {

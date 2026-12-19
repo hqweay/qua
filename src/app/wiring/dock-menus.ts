@@ -99,7 +99,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
     const isWindow = entry?.kind === 'block'
     const blockId = b?.id ?? ''
     const windows = tab.cards.filter((e) => e.kind === 'block')
-    const anyExpanded = tab.cards.some((e) => !isCardCollapsed(dock, tab, e))
+    const anyExpanded = tab.cards.some((e) => !isLeafEntry(e) && !isCardCollapsed(dock, tab, e))
     /** 「把其余小卡收进来」给不给：这一槽顶层还裸着几张 */
     const bareTiles = tab.cards.filter((e) => isLeafEntry(e)).length
     /**

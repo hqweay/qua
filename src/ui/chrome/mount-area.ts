@@ -96,6 +96,7 @@ import { bindDropTarget, setDragTab } from '../../view/dnd.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { ViewSelection } from '../query/view-selection.ts'
 import { placeNear } from '../../view/place.ts'
+import { systemControlZones } from '../../view/system-controls.ts'
 import { keepScrollWhile, scrollParentOf } from '../scroll.ts'
 import { armArrivedIn } from '../motion.ts'
 import type { MenuOpts } from '../overlay/layers.ts'
@@ -1548,6 +1549,7 @@ export class MountArea {
       align: 'left',
       gap: 6,
       pad: 8,
+      avoid: systemControlZones(),
     })
     tip.style.left = `${at.left}px`
     tip.style.top = `${at.top}px`

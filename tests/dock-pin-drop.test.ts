@@ -11,6 +11,7 @@ import {
   insertBarEntry,
   isMovableBarLeaf,
   locateBarEntry,
+  moveBarEntryInBar,
   pinSlotInsertIndex,
   planCardToBar,
   planPinToSlot,
@@ -345,4 +346,139 @@ test('槽卡片拖回顶栏计划：叶子与整组都可移回并保留形状�
   )
   const missingTab = planCardToBar(lists, tabs, `left:other:${dockKey(plainShortcut)}`)
   assert.equal(missingTab.kind, 'missing')
+})
+
+/* ---------------- 三区（红区 leftTools / 绿区 left·right）跨区拖放与排序 ---------------- */
+
+const threeBar = (leftTools: DockEntry[], left: DockEntry[], right: DockEntry[] = []) => ({ leftTools, left, right })
+
+test('三区定位/摘除/插入：红区也走同一份条目契约，组内与空红区都可达', () => {
+  const back = cmd('core.history/back')
+  const group = tray('t1', [cmd('core.search/open')])
+  const lists = threeBar([back, group], [cmd('core.journal/today')], [cmd('core.settings/open')])
+
+  const loc = locateBarEntry(lists, dockKey(back))
+  assert.ok(loc)
+  assert.equal(loc.align, 'leftTools')
+  assert.equal(loc.list, lists.leftTools)
+  assert.equal(locateBarEntry(lists, dockKey(group.cards[0]!))?.align, 'leftTools', '红区组内叶子同样定位得到')
+
+  const empty: { leftTools: DockEntry[]; left: DockEntry[]; right: DockEntry[] } = { leftTools: [], left: [], right: [] }
+  assert.equal(insertBarEntry(empty, back, { kind: 'order', align: 'leftTools', targetId: null, place: 'after' }), true)
+  assert.deepEqual(empty.leftTools, [back], '空红区能接住第一颗且不写进绿区')
+  assert.deepEqual(empty.left, [])
+})
+
+test('跨区移动：绿区↔红区双向、区内前后插入、空区落入，全程不丢不重', () => {
+  const back = cmd('back')
+  const forward = cmd('forward')
+  const search = cmd('search')
+  const today = cmd('today')
+  const settings = cmd('settings')
+  const lists = threeBar([back, forward], [search, today], [settings])
+
+  // 绿区搜索拖进红区、插到前进之后
+  assert.equal(moveBarEntryInBar(lists, dockKey(search), {
+    kind: 'order', align: 'leftTools', targetId: dockKey(forward), place: 'after',
+  }), true)
+  assert.deepEqual(lists.leftTools, [back, forward, search])
+  assert.deepEqual(lists.left, [today])
+
+  // 红区后退拖回绿区左段，插到最前
+  assert.equal(moveBarEntryInBar(lists, dockKey(back), {
+    kind: 'order', align: 'left', targetId: dockKey(today), place: 'before',
+  }), true)
+  assert.deepEqual(lists.leftTools, [forward, search])
+  assert.deepEqual(lists.left, [back, today])
+
+  // 绿区左段今天拖到右段设置之后（默认右端仍可继续排）
+  assert.equal(moveBarEntryInBar(lists, dockKey(today), {
+    kind: 'order', align: 'right', targetId: dockKey(settings), place: 'after',
+  }), true)
+  assert.deepEqual(lists.right, [settings, today])
+
+  // 区外拖进空区：把红区最后一颗也拖走后，红区空着仍能再落回来
+  assert.equal(moveBarEntryInBar(lists, dockKey(forward), {
+    kind: 'order', align: 'left', targetId: dockKey(back), place: 'before',
+  }), true)
+  assert.equal(moveBarEntryInBar(lists, dockKey(search), {
+    kind: 'order', align: 'left', targetId: null, place: 'after',
+  }), true)
+  assert.deepEqual(lists.leftTools, [])
+  assert.equal(moveBarEntryInBar(lists, dockKey(back), {
+    kind: 'order', align: 'leftTools', targetId: null, place: 'after',
+  }), true)
+  assert.deepEqual(lists.leftTools, [back], '空区落第一颗')
+
+  const all = [...lists.leftTools, ...lists.left, ...lists.right].map(dockKey).sort()
+  assert.deepEqual(all, [back, forward, search, today, settings].map(dockKey).sort(), '五颗恰好各一份')
+})
+
+test('跨区移动进组/出组：只接叶子、同组拒绝重复；组空了连组摘掉', () => {
+  const a = cmd('a')
+  const b = cmd('b')
+  const group = tray('t1', [a])
+  const lists = threeBar([], [group, b], [])
+
+  assert.equal(moveBarEntryInBar(lists, dockKey(b), { kind: 'into', trayId: dockKey(group) }), true)
+  assert.deepEqual(group.cards, [a, b])
+  assert.deepEqual(lists.left, [group], '顶层 b 进组后从绿左段摘走')
+  assert.equal(moveBarEntryInBar(lists, dockKey(a), { kind: 'into', trayId: dockKey(group) }), false, '同一组内重复落组被拒')
+  assert.equal(moveBarEntryInBar(lists, dockKey(group), { kind: 'into', trayId: dockKey(group) }), false, '组不进组')
+  assert.deepEqual(group.cards, [a, b], '拒绝不改列表')
+
+  assert.equal(moveBarEntryInBar(lists, dockKey(a), {
+    kind: 'order', align: 'leftTools', targetId: null, place: 'after',
+  }), true)
+  assert.deepEqual(lists.leftTools, [a], '组内叶子可拖到红区顶层')
+  assert.deepEqual(group.cards, [b])
+  assert.equal(moveBarEntryInBar(lists, dockKey(b), {
+    kind: 'order', align: 'leftTools', targetId: dockKey(a), place: 'before',
+  }), true)
+  assert.deepEqual(lists.leftTools, [b, a])
+  assert.deepEqual(lists.left, [], '组摘空后连组一起摘掉，不丢成员')
+})
+
+test('非法落点零改动：目标不存在/跨区目标/目标是自己/组内目标都不能摘走原项', () => {
+  const back = cmd('back')
+  const search = cmd('search')
+  const group = tray('t1', [cmd('inner')])
+  const lists = threeBar([back], [search, group], [])
+
+  const badSpots = [
+    { kind: 'order' as const, align: 'leftTools' as const, targetId: 'cmd:gone', place: 'before' as const },
+    { kind: 'order' as const, align: 'leftTools' as const, targetId: dockKey(search), place: 'before' as const },
+    { kind: 'order' as const, align: 'left' as const, targetId: dockKey(back), place: 'after' as const },
+    { kind: 'order' as const, align: 'left' as const, targetId: 'cmd:inner', place: 'before' as const },
+    { kind: 'into' as const, trayId: 'tray:gone' },
+  ]
+  for (const spot of badSpots) {
+    const snapshot = JSON.stringify(lists)
+    assert.equal(moveBarEntryInBar(lists, dockKey(back), spot), false, `应拒绝落点 ${JSON.stringify(spot)}`)
+    assert.equal(JSON.stringify(lists), snapshot, '拒绝时输入必须零改动，不丢项不重复')
+  }
+
+  const selfTarget = { kind: 'order' as const, align: 'leftTools' as const, targetId: dockKey(back), place: 'after' as const }
+  assert.equal(moveBarEntryInBar(lists, dockKey(back), selfTarget), false, '落到自己身上不改列表')
+  assert.equal(moveBarEntryInBar(lists, 'cmd:missing', { kind: 'order', align: 'leftTools', targetId: null, place: 'after' }), false)
+})
+
+test('槽卡片拖进红区：同一份计划可落红区，重复 key 仍判 duplicate 不乱动', () => {
+  const back = cmd('back')
+  const card = shortcut('s1')
+  const tabs = { left: [tab('home', [card])], right: [tab('home', [derived('trash')])] }
+  const lists = threeBar([back], [], [])
+  const plan = planCardToBar(lists, tabs, `left:home:${dockKey(card)}`, {
+    kind: 'order', align: 'leftTools', targetId: dockKey(back), place: 'before',
+  })
+  assert.equal(plan.kind, 'move')
+  if (plan.kind === 'move') {
+    plan.found.list.splice(plan.found.index, 1)
+    assert.equal(insertBarEntry(lists, plan.entry, plan.spot), true)
+  }
+  assert.deepEqual(lists.leftTools, [card, back])
+  assert.deepEqual(tabs.left[0]!.cards, [])
+
+  const dup = planCardToBar(lists, { left: [tab('home', [card])], right: tabs.right }, `left:home:${dockKey(card)}`)
+  assert.equal(dup.kind, 'duplicate', '红区已有同 key 也挡住槽卡重复拖入')
 })

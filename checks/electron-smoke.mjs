@@ -2531,20 +2531,36 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
       height: bar.getBoundingClientRect().height,
       drag: region(bar),
       btnDrag: region(first),
-      // app-region 沿继承走：顶栏整条是拖拽区；按钮逐个标回 no-drag；
-      // 入口条空白处平时继承 drag（可拖窗），只有内部拖拽进行中才临时切 no-drag 接落点。
+      topbarBtnDrags: [...document.querySelectorAll('#topbar button')].map(region),
+      // 第二行入口条已离开顶栏拖窗带（按钮不继承 drag），拖拽进行中仍临时切 no-drag 接落点。
+      pinBarInTopbar: Boolean(document.querySelector('#topbar #topbar-pins')),
       pinBarDrag: region(document.getElementById('topbar-pins')),
       pinBtns: [...document.querySelectorAll('#topbar-pins .pin-btn')].map(region),
       stripDrag: region(document.getElementById('center-tabs')),
+      tabsInTopbar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tabs')),
+      tabClickDrags: [...document.querySelectorAll(
+        '#topbar .center-tab, #topbar .center-tab-close, #topbar .center-tab-list, #topbar .center-tab-add',
+      )].map(region),
       firstX: first.getBoundingClientRect().x,
     }
   })
   assert(dom.platform === win.platform, `壳的平台要同步传到渲染层：${dom.platform} vs ${win.platform}`)
   assert(dom.drag === 'drag', `顶栏整条应可拖窗：${dom.drag}`)
   assert(dom.btnDrag === 'no-drag', '顶栏按钮要标回 no-drag，否则点不动')
-  assert(dom.pinBarDrag !== 'no-drag', `入口条空白处默认可拖窗（不能整块常驻 no-drag）：${dom.pinBarDrag}`)
-  assert(dom.pinBtns.length > 0 && dom.pinBtns.every((v) => v === 'no-drag'), '入口条按钮要标回 no-drag，否则点不动')
-  assert(dom.stripDrag !== 'drag', '中心 tabs 已离开顶栏拖拽区')
+  assert(
+    dom.topbarBtnDrags.length > 0 && dom.topbarBtnDrags.every((v) => v === 'no-drag'),
+    `顶栏按钮要逐个标回 no-drag，否则点不动：${JSON.stringify(dom.topbarBtnDrags)}`,
+  )
+  assert(
+    !dom.pinBarInTopbar && dom.pinBtns.length > 0 && dom.pinBtns.every((v) => v !== 'drag'),
+    `第二行入口条已离开拖窗带，其按钮不得落在 drag 区：${JSON.stringify({ inTopbar: dom.pinBarInTopbar, btns: dom.pinBtns, bar: dom.pinBarDrag })}`,
+  )
+  assert(dom.tabsInTopbar, '真实页签应已搬入顶栏第一行')
+  assert(dom.stripDrag === 'drag', `页签容器空白处应继承拖窗 drag（容器计算值永远是 drag）：${dom.stripDrag}`)
+  assert(
+    dom.tabClickDrags.length > 0 && dom.tabClickDrags.every((v) => v === 'no-drag'),
+    `页签药丸/关闭/集合/新建 + 要逐个标回 no-drag，否则点不动：${JSON.stringify(dom.tabClickDrags)}`,
+  )
 
   const dropRegion = await page.evaluate(() => {
     const pins = document.getElementById('topbar-pins')
@@ -2575,7 +2591,7 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
   )
   assert(
     dropRegion.cleared.attr === '' && dropRegion.cleared.region !== 'no-drag',
-    `拖拽结束后入口条必须恢复可拖窗：${JSON.stringify(dropRegion)}`,
+    `拖拽结束后入口条必须恢复原态：${JSON.stringify(dropRegion)}`,
   )
 
   const pinBtn = page.locator('#topbar-pins .pin-btn:not([aria-disabled="true"])').first()
@@ -2723,10 +2739,13 @@ await check('E18b 原生控件条颜色回送且原生菜单主题跟随档位�
   return `${seenModes.join(' → ')}；重开首帧恢复 dark；颜色与档位均已回送主进程`
 })
 
-/* ═══════════════════════════════════════════════════ E18c 顶栏不随页面缩放变化 */
+/* ═══════════════════════════════════════════════════ E18c 两行顶栏不随页面缩放变化 */
 
-await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按钮·图标·左右让位不变且复位恢复', async () => {
-  const { app, page } = await launch('topbar-zoom')
+await check('E18c 两行顶栏缩放安全：第一行左开关/红区/页签/上行右端组（…+右槽开关+安全区）固定物理尺寸与间距；第二行可拖命令条/设置/工具+/过滤靠右不出界；80/100/125% 及侧栏开合下不漂移', async () => {
+  // 更新红点是条件出现的独立状态（E3g 验它）；这里喂空发布源，避免它出现时挤动上行右端
+  const noUpdateFeed = join(CACHE, 'e18c-no-update-feed.json')
+  writeFileSync(noUpdateFeed, '[]')
+  const { app, page } = await launch('topbar-zoom', { env: { QUA_UPDATE_FEED: noUpdateFeed } })
   const platform = await app.evaluate(({ BrowserWindow }) => {
     globalThis.__chromeOverlayCalls = []
     const proto = BrowserWindow.prototype
@@ -2740,6 +2759,15 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
     }
     return process.platform
   })
+  const resize = async (w, h) => {
+    await app.evaluate(({ BrowserWindow }, [w, h]) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      win.unmaximize()
+      win.setContentSize(w, h)
+    }, [w, h])
+    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [w, h], { timeout: 3000 })
+    await page.waitForTimeout(180)
+  }
   const setZoom = (factor) =>
     app.evaluate(({ BrowserWindow }, f) => {
       BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f)
@@ -2757,13 +2785,40 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
       }
       return globalThis.__chromeOverlayCalls ?? []
     })
-  const readState = (factor) =>
-    page.evaluate((z) => {
-      const bar = document.getElementById('topbar')
-      const leftBtn = document.getElementById('dock-left-collapse')
-      const rightBtn = document.getElementById('dock-right-collapse')
-      const leftDock = document.getElementById('dock-left')
-      const leftContent = leftDock.firstElementChild ?? document.getElementById('dock-left-stack')
+  const readState = (factor, label) =>
+    page.evaluate(({ factor, label }) => {
+      const z = factor
+      const rect = (el) => {
+        if (!el) return null
+        const b = el.getBoundingClientRect()
+        return { l: b.left * z, t: b.top * z, r: b.right * z, b: b.bottom * z, w: b.width * z, h: b.height * z }
+      }
+      const byId = (id) => document.getElementById(id)
+      const bar = byId('topbar')
+      const leftBtn = byId('dock-left-collapse')
+      const rightBtn = byId('dock-right-collapse')
+      const assistantBtn = byId('assistant-toggle')
+      const gear = document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]')
+      const leftTools = byId('topbar-left-tools')
+      const back = leftTools?.querySelector('.pin-btn[data-pin-id="cmd:core.history/back"]')
+      const forward = leftTools?.querySelector('.pin-btn[data-pin-id="cmd:core.history/forward"]')
+      const topRightPins = byId('topbar-right-pins')
+      const topTabs = document.querySelector('.topbar-tabs')
+      const centerTabs = byId('center-tabs')
+      const tabAdd = byId('center-tab-add')
+      const rightTools = byId('topbar-right-tools')
+      const centerHead = byId('center-head')
+      const bottomPins = byId('topbar-pins')
+      const centerFilter = byId('center-filter')
+      const leftDock = byId('dock-left')
+      const rightDock = byId('dock-right')
+      const center = byId('dock-center')
+      const leftHead = byId('dock-left-head')
+      const rightHead = byId('dock-right-head')
+      const panel = document.querySelector('.ai-batch:not([hidden])')
+      const expandBtn = panel?.querySelector(
+        '.batch-head-actions button[aria-label="展开助手"], .batch-head-actions button[aria-label="返回侧栏"]',
+      )
       const probe = document.createElement('div')
       probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none'
       document.body.appendChild(probe)
@@ -2779,106 +2834,344 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
         const n = parseFloat(rootStyle.getPropertyValue(name))
         return Number.isFinite(n) ? n : fallback
       }
-      // window.innerWidth 会把缩放后的分数 CSS 宽度取整；100vw/顶栏宽度按真实布局宽算
       const layoutW = document.documentElement.getBoundingClientRect().width
-      const barRect = bar.getBoundingClientRect()
-      const lr = leftBtn.getBoundingClientRect()
-      const rr = rightBtn.getBoundingClientRect()
-      const rightHeadW = document.getElementById('dock-right-head').getBoundingClientRect().width * z
-      const rightDockW = document.getElementById('dock-right').getBoundingClientRect().width * z
-      const leftHeadW = document.getElementById('dock-left-head').getBoundingClientRect().width * z
-      const leftDockW = document.getElementById('dock-left').getBoundingClientRect().width * z
       const icons = [...document.querySelectorAll('#topbar .ico')]
         .map((el) => el.getBoundingClientRect())
         .filter((r) => r.width > 0 && r.height > 0)
       return {
-        zoomVar: num('--qua-page-zoom', 0),
-        inverseVar: num('--qua-page-zoom-inv', 0),
+        label,
+        zoom: z,
+        platform: document.body.dataset.platform ?? '',
+        vw: innerWidth,
+        vh: innerHeight,
         layoutW,
         envX,
         envW,
         gap4: num('--ui-gap-4', 10),
+        gap3: num('--ui-gap-3', 6),
+        gap2: num('--ui-gap-2', 4),
         rowH: num('--ui-row-h', 28),
         iconToken: num('--ui-icon-topbar', 18),
-        barPhysicalH: barRect.height * z,
-        barPhysicalW: barRect.width * z,
-        barPhysicalX: barRect.left * z,
-        barPhysicalY: barRect.top * z,
-        btnPhysicalW: rr.width * z,
-        btnPhysicalH: rr.height * z,
-        btnCenterOffset: ((rr.top + rr.bottom) / 2 - (barRect.top + barRect.bottom) / 2) * z,
+        bar: rect(bar),
+        leftBtn: rect(leftBtn),
+        rightBtn: rect(rightBtn),
+        assistantBtn: rect(assistantBtn),
+        expandBtn: rect(expandBtn),
+        gear: rect(gear),
+        leftTools: rect(leftTools),
+        back: rect(back),
+        forward: rect(forward),
+        topRightPins: rect(topRightPins),
+        topRightAdd: rect(topRightPins?.querySelector(':scope > .pin-add')),
+        topRightAddIcon: topRightPins?.querySelector(':scope > .pin-add')?.dataset.icon ?? '',
+        topRightButtons: [...(topRightPins?.querySelectorAll('button') ?? [])].map((b) => b.className),
+        topTabs: rect(topTabs),
+        centerTabs: rect(centerTabs),
+        tabAdd: rect(tabAdd),
+        tabAddParent: tabAdd?.parentElement?.id ?? '',
+        rightTools: rect(rightTools),
+        rightToolsButtons: [...(rightTools?.querySelectorAll('button') ?? [])].map((b) => b.id),
+        centerHead: rect(centerHead),
+        centerHeadKids: [...(centerHead?.children ?? [])].map((el) => ({ id: el.id, cls: el.className })),
+        bottomPins: rect(bottomPins),
+        bottomPinsOrder: [...(bottomPins?.children ?? [])].map((el) => el.className.split(' ')[0]),
+        centerFilter: rect(centerFilter),
+        filterParent: centerFilter?.parentElement?.id ?? '',
+        centerHasTabs: Boolean(centerHead?.querySelector('#center-tabs')),
+        topHasAssistant: Boolean(document.querySelector('#topbar [data-assistant-toggle]')),
+        leftAdds: document.querySelectorAll('#topbar-left-tools .pin-add').length,
+        bottomAdds: document.querySelectorAll('#topbar-pins .pin-add').length,
+        leftHead: rect(leftHead),
+        rightHead: rect(rightHead),
+        leftDock: rect(leftDock),
+        rightDock: rect(rightDock),
+        center: rect(center),
+        panel: rect(panel),
         iconSizes: icons.map((r) => [r.width * z, r.height * z]),
-        leftGap: lr.left * z,
-        rightGap: (layoutW - rr.right) * z,
-        rightHeadW,
-        rightDockW,
-        leftHeadW,
-        leftDockW,
-        contentTop: leftContent.getBoundingClientRect().top * z,
+        contentTop: rect(leftDock?.firstElementChild)?.t ?? 0,
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        dockLeft: document.body.dataset.dockLeft,
+        dockRight: document.body.dataset.dockRight,
       }
-    }, factor)
-  const expectedPads = (s, factor) => {
+    }, { factor, label })
+  const near = (a, b, eps = 1.5) => Math.abs(a - b) <= eps
+  const padsOf = (s) => {
     if (platform === 'darwin') return { left: 78, right: s.gap4 }
     return {
-      left: Math.max(s.gap4, s.envX * factor),
-      right: Math.max(s.gap4, (s.layoutW - s.envX - s.envW) * factor),
+      left: Math.max(s.gap4, s.envX * s.zoom),
+      right: Math.max(s.gap4, (s.layoutW - s.envX - s.envW) * s.zoom),
     }
   }
-  const checkState = (s, factor) => {
-    const pads = expectedPads(s, factor)
+  const checkTopbar = (s, factor) => {
+    const pads = padsOf(s)
     const bad = []
-    if (Math.abs(s.zoomVar - factor) > 0.01) bad.push(`zoomVar=${s.zoomVar}`)
-    if (Math.abs(s.inverseVar - 1 / factor) > 0.01) bad.push(`inverseVar=${s.inverseVar}`)
-    if (Math.abs(s.barPhysicalH - 42) > 1) bad.push(`顶栏物理高=${s.barPhysicalH.toFixed(2)}`)
-    if (Math.abs(s.barPhysicalW - s.layoutW * factor) > 1) bad.push(`顶栏物理宽=${s.barPhysicalW.toFixed(2)}≠${(s.layoutW * factor).toFixed(2)}`)
-    if (Math.abs(s.barPhysicalX) > 1 || Math.abs(s.barPhysicalY) > 1) bad.push(`顶栏原点=${s.barPhysicalX.toFixed(2)},${s.barPhysicalY.toFixed(2)}`)
-    if (Math.abs(s.btnPhysicalW - s.rowH) > 1 || Math.abs(s.btnPhysicalH - s.rowH) > 1) {
-      bad.push(`按钮物理尺寸=${s.btnPhysicalW.toFixed(2)}×${s.btnPhysicalH.toFixed(2)}≠${s.rowH}`)
+    const check = (cond, msg) => {
+      if (!cond) bad.push(msg)
     }
-    if (Math.abs(s.btnCenterOffset) > 1) bad.push(`按钮垂直偏移=${s.btnCenterOffset.toFixed(2)}`)
-    if (s.iconSizes.length === 0) bad.push('顶栏无可见图标')
+    check(near(s.zoom, factor, 0.01), `zoom=${s.zoom}`)
+    check(near(s.bar.h, 42, 1), `顶栏物理高=${s.bar.h.toFixed(2)}`)
+    check(near(s.bar.w, s.layoutW * factor, 1), `顶栏物理宽=${s.bar.w.toFixed(2)}≠${(s.layoutW * factor).toFixed(2)}`)
+    check(near(s.bar.l, 0, 1) && near(s.bar.t, 0, 1), `顶栏原点=${s.bar.l.toFixed(2)},${s.bar.t.toFixed(2)}`)
+    // 第一行左：固定槽开关（物理尺寸不随缩放变）+ 红区后退/前进，无添加/占位
+    check(
+      s.leftBtn && near(s.leftBtn.w, s.rowH, 1) && near(s.leftBtn.h, s.rowH, 1),
+      `左开关物理尺寸=${s.leftBtn ? `${s.leftBtn.w.toFixed(2)}×${s.leftBtn.h.toFixed(2)}` : 'missing'}≠${s.rowH}`,
+    )
+    check(s.leftBtn && near(s.leftBtn.l, pads.left, 1.5), `左开关左让位=${s.leftBtn?.l.toFixed(2)}≠${pads.left.toFixed(2)}`)
+    check(s.leftBtn && near((s.leftBtn.t + s.leftBtn.b) / 2 - (s.bar.t + s.bar.b) / 2, 0, 1), '左开关应垂直居中')
+    check(s.leftTools && s.leftBtn && s.leftTools.l >= s.leftBtn.r - 0.5, '红区工具应在左开关之后')
+    check(s.leftAdds === 0, `左区不得有添加入口：${s.leftAdds}`)
+    check(s.back && near(s.back.w, s.rowH, 1) && near(s.back.h, s.rowH, 1), `后退物理尺寸=${s.back ? `${s.back.w.toFixed(2)}×${s.back.h.toFixed(2)}` : 'missing'}≠${s.rowH}`)
+    check(s.forward && near(s.forward.w, s.rowH, 1) && near(s.forward.h, s.rowH, 1), `前进物理尺寸=${s.forward ? `${s.forward.w.toFixed(2)}×${s.forward.h.toFixed(2)}` : 'missing'}≠${s.rowH}`)
+    check(s.back && s.forward && s.back.r <= s.forward.l + 0.5, '后退应在前进之前')
+    // 第一行中：真实页签左对齐在顶栏内，关闭/新建 + 在页签条内
+    check(
+      s.topTabs && s.centerTabs && s.tabAdd && s.leftHead &&
+        s.topTabs.l >= s.leftHead.r - 0.5 && s.topTabs.r <= s.bar.r &&
+        s.centerTabs.l >= s.topTabs.l - 0.5 && s.centerTabs.r <= s.topTabs.r + 0.5 &&
+        s.tabAdd.l >= s.centerTabs.l - 0.5 && s.tabAdd.r <= s.centerTabs.r + 0.5 && s.tabAddParent === 'center-tabs',
+      `第一行真实页签应左对齐在顶栏内且新建 + 在页签条内：${JSON.stringify({ tabs: s.topTabs, centerTabs: s.centerTabs, tabAdd: s.tabAdd, leftHead: s.leftHead })}`,
+    )
+    // 第一行右端：页签 → 上行常用命令区（默认只有 …）→ 右槽开关 → 系统安全区
+    check(
+      s.rightToolsButtons.join(',') === 'dock-right-collapse' && s.topRightAddIcon === 'lucide:ellipsis',
+      `第一行右端应是 … 添加入口与右槽开关：${JSON.stringify({ topRight: s.topRightAddIcon, rightTools: s.rightToolsButtons })}`,
+    )
+    check(s.rightTools && s.rightBtn && near(s.rightBtn.w, s.rowH, 1) && near(s.rightBtn.h, s.rowH, 1), `右槽开关物理尺寸=${s.rightBtn ? `${s.rightBtn.w.toFixed(2)}×${s.rightBtn.h.toFixed(2)}` : 'missing'}≠${s.rowH}`)
+    check(s.rightBtn && near((s.rightBtn.t + s.rightBtn.b) / 2 - (s.bar.t + s.bar.b) / 2, 0, 1), '右槽开关应垂直居中')
+    check(
+      s.topTabs && s.topRightPins && s.rightTools &&
+        s.topTabs.r <= s.topRightPins.l + 0.5 && s.topRightPins.r <= s.rightTools.l + 0.5 &&
+        near(s.rightTools.l - s.topRightPins.r, s.gap3, 1.5),
+      `第一行右端顺序/间距应为页签→…→右槽开关：${JSON.stringify({ tabs: s.topTabs, topPins: s.topRightPins, rightTools: s.rightTools, gap3: s.gap3 })}`,
+    )
+    const groupGap = s.rightHead && s.rightTools ? s.rightHead.l - s.rightTools.r : NaN
+    check(Number.isFinite(groupGap) && near(groupGap, s.gap4, 1.5), `第一行右端组到系统安全区间距=${Number.isFinite(groupGap) ? groupGap.toFixed(2) : 'missing'}≠${s.gap4}`)
+    check(s.rightTools && s.rightTools.r <= s.layoutW * factor + 0.5, '第一行右端组不得越出视口')
+    check(s.rightHead && near(s.rightHead.w, pads.right, 1.5), `右系统安全区宽=${s.rightHead?.w.toFixed(2)}≠${pads.right.toFixed(2)}`)
+    check(s.rightHead && near(s.rightHead.r, s.layoutW * factor, 1), '右系统安全区应贴窗口右缘')
+    if (s.dockLeft !== 'closed') {
+      check(s.leftHead && s.leftDock && near(s.leftHead.w, s.leftDock.w, 1.5), `左抬头宽=${s.leftHead?.w.toFixed(2)}≠槽宽${s.leftDock?.w.toFixed(2)}`)
+    }
+    check(s.iconSizes.length > 0, '顶栏无可见图标')
     for (const [w, h] of s.iconSizes) {
       if (Math.abs(w - s.iconToken) > 0.6 || Math.abs(h - s.iconToken) > 0.6) {
-        bad.push(`图标物理尺寸=${w.toFixed(2)}×${h.toFixed(2)}≠${s.iconToken}`)
+        bad.push(`顶栏图标物理尺寸=${w.toFixed(2)}×${h.toFixed(2)}≠${s.iconToken}`)
         break
       }
     }
-    if (Math.abs(s.leftGap - pads.left) > 1.5) bad.push(`左让位=${s.leftGap.toFixed(2)}≠${pads.left.toFixed(2)}`)
-    if (Math.abs(s.rightGap - pads.right) > 1.5) bad.push(`右让位=${s.rightGap.toFixed(2)}≠${pads.right.toFixed(2)}`)
-    if (Math.abs(s.leftHeadW - s.leftDockW) > 1.5) bad.push(`左槽抬头宽=${s.leftHeadW.toFixed(2)}≠槽宽${s.leftDockW.toFixed(2)}`)
-    if (Math.abs(s.rightHeadW - s.rightDockW) > 1.5) bad.push(`右槽抬头宽=${s.rightHeadW.toFixed(2)}≠槽宽${s.rightDockW.toFixed(2)}`)
-    if (Math.abs(s.contentTop - 42) > 1) bad.push(`槽内容起点=${s.contentTop.toFixed(2)}≠42`)
+    check(near(s.contentTop, 42, 1), `槽内容起点=${s.contentTop.toFixed(2)}≠42`)
+    // 第二行：可拖命令条（含旧助手入口、设置→工具+）→ 过滤，全部靠右留在 #center-head 与视口内
+    check(!s.topHasAssistant && !s.centerHasTabs, '助手入口不得留在第一行；页签不得回第二行')
+    check(
+      s.centerHead && s.bottomPins && s.centerFilter && s.filterParent === 'center-head' &&
+        s.centerHeadKids.map((k) => k.id).join(',') === 'topbar-pins,center-filter',
+      `第二行顺序应为可拖命令条→过滤：${JSON.stringify(s.centerHeadKids)}`,
+    )
+    check(
+      s.centerHead && s.bottomPins && s.centerFilter &&
+        s.bottomPins.l >= s.centerHead.l - 0.5 &&
+        s.bottomPins.r <= s.centerFilter.l + 0.5 && s.centerFilter.r <= s.centerHead.r + 0.5 &&
+        s.centerFilter.r <= s.layoutW * factor + 0.5,
+      `第二行命令条/过滤应依次靠右在编辑区抬头内：${JSON.stringify({ head: s.centerHead, pins: s.bottomPins, filter: s.centerFilter, vw: s.layoutW * factor })}`,
+    )
+    check(
+      s.bottomPinsOrder.join(',') === 'pin-btn,pin-btn,pin-btn,pin-gap,pin-btn,pin-btn,pin-add,pin-more,pin-drop-caret' &&
+        s.gear && s.bottomPins && s.gear.l >= s.bottomPins.l - 0.5 && s.gear.r <= s.bottomPins.r + 0.5,
+      `下行旧助手入口、设置与工具 + 应在过滤之前：${JSON.stringify({ order: s.bottomPinsOrder, gear: s.gear, pins: s.bottomPins })}`,
+    )
+    check(s.bottomAdds === 1, `下行工具 + 应唯一存在：${s.bottomAdds}`)
+    if (s.panel && s.expandBtn) {
+      check(
+        s.expandBtn.l >= s.panel.l - 0.5 && s.expandBtn.r <= s.panel.r + 0.5 && s.expandBtn.r <= s.layoutW * factor + 0.5 && s.expandBtn.b <= s.vh * factor + 0.5,
+        `斜箭头展开按钮应在助手面板与视口内：${JSON.stringify({ expand: s.expandBtn, panel: s.panel, vw: s.layoutW * factor })}`,
+      )
+    }
+    check(!s.overflowX, '页面不应横向溢出')
     return bad
   }
-  const waitStable = async (factor) => {
+  const waitTopbar = async (factor, label) => {
     const t0 = Date.now()
-    let last = null
+    let s = null
     let bad = []
-    while (Date.now() - t0 < 3000) {
-      last = await readState(factor)
-      bad = checkState(last, factor)
-      if (bad.length === 0) return { ok: true, state: last, bad: [] }
+    while (Date.now() - t0 < 2500) {
+      s = await readState(factor, label)
+      bad = checkTopbar(s, factor)
+      if (bad.length === 0) return { ok: true, s, bad: [] }
       await new Promise((r) => setTimeout(r, 50))
     }
-    return { ok: false, state: last, bad }
+    return { ok: false, s, bad }
+  }
+  const sameTopbar = (a, b, ignore = []) => {
+    const fields = ['bar', 'leftBtn', 'back', 'forward', 'topTabs', 'topRightPins', 'topRightAdd', 'rightTools', 'rightBtn', 'rightHead']
+    const bad = []
+    for (const f of fields) {
+      if (ignore.includes(f)) continue
+      const x = a[f]
+      const y = b[f]
+      if (!x || !y) {
+        bad.push(`${f} missing`)
+        continue
+      }
+      for (const k of ['l', 'r', 't', 'b', 'w', 'h']) {
+        if (!near(x[k], y[k], 1.5)) {
+          bad.push(`${f}.${k}=${x[k].toFixed(2)}→${y[k].toFixed(2)}`)
+          break
+        }
+      }
+    }
+    return bad
   }
 
   const results = []
+  await resize(1440, 900)
   for (const [factor, label] of [
-    [1.75, '放大 175%'],
+    [0.8, '缩小 80%'],
+    [1, '100%'],
+    [1.25, '放大 125%'],
     [1.5, '放大 150%'],
+    [1.75, '放大 175%'],
     [0.5, '缩小 50%'],
-    [1, '复位 100%'],
   ]) {
     await setZoom(factor)
     const gotZoom = await currentZoom()
     assert(Math.abs(gotZoom - factor) < 0.01, `${label} 前置：页面 zoomFactor 应为 ${factor}，实际 ${gotZoom}`)
-    const stable = await waitStable(factor)
-    assert(stable.ok, `${label} 后顶栏应保持默认物理尺寸/位置/让位且正文缩放：${stable.bad.join('；')}；实测 ${JSON.stringify(stable.state)}`)
+    const stable = await waitTopbar(factor, label)
+    assert(
+      stable.ok,
+      `${label} 后两行顶栏应保持第一行固定物理尺寸/位置/安全区间距且第二行不出界：${stable.bad.join('；')}；实测 ${JSON.stringify(stable.s)}`,
+    )
     results.push(
-      `${factor}→顶栏${stable.state.barPhysicalH.toFixed(1)}DIP/按钮${stable.state.btnPhysicalW.toFixed(1)}DIP/图标${stable.state.iconSizes[0][0].toFixed(1)}DIP/左让位${stable.state.leftGap.toFixed(1)}·右让位${stable.state.rightGap.toFixed(1)}DIP`,
+      `${factor}→第一行${stable.s.bar.h.toFixed(1)}DIP/左开关${stable.s.leftBtn.w.toFixed(1)}DIP/右端组距安全区${(stable.s.rightHead.l - stable.s.rightTools.r).toFixed(1)}DIP/第二行在界内`,
     )
   }
+
+  // 1440/1668 及侧栏/助手开合调宽：第一行右侧（页签/…/右槽开关/安全区）与左开关/后退前进不漂移；第二行工具仍在编辑区抬头内
+  await setZoom(1)
+  await page.waitForTimeout(300)
+  await resize(1440, 900)
+  const base = await waitTopbar(1, '1440 默认')
+  assert(base.ok, `1440 默认：${base.bad.join('；')}`)
+  const change = async (label, ignore = []) => {
+    const st = await waitTopbar(1, label)
+    assert(st.ok, `${label}：${st.bad.join('；')}`)
+    const drift = sameTopbar(base.s, st.s, ignore)
+    assert(drift.length === 0, `${label} 顶栏第一行关键几何漂移：${drift.join('；')}`)
+    return st.s
+  }
+  await page.locator('#dock-left-collapse').click()
+  await page.waitForFunction(() => document.body.dataset.dockLeft === 'closed')
+  // 左槽收起会改第一列宽：页签区随左区左移（左对齐），但左开关/右端组/安全区不漂
+  let s = await change('1440 左槽收起', ['topTabs'])
+  assert(s.leftBtn.l >= 9 && s.leftBtn.r <= s.leftBtn.l + s.leftBtn.w + 0.5, '左槽收起后左开关仍固定在左上')
+  assert(s.topTabs && s.topTabs.l < base.s.topTabs.l - 10, `左槽收起后页签区应随左区左移：${base.s.topTabs.l}→${s.topTabs?.l}`)
+  await page.locator('#dock-left-collapse').click()
+  await page.waitForFunction(() => document.body.dataset.dockLeft !== 'closed')
+  await page.locator('#dock-right-collapse').click()
+  await page.waitForFunction(() => document.body.dataset.dockRight === 'closed')
+  await change('1440 右槽收起')
+  await page.locator('#dock-right-collapse').click()
+  await page.waitForFunction(() => document.body.dataset.dockRight !== 'closed')
+
+  // 1668 宽：第一行/第二行仍保持整窗宽与右端固定组不漂移
+  await resize(1668, 901)
+  const wide = await waitTopbar(1, '1668 默认')
+  assert(wide.ok, `1668 默认：${wide.bad.join('；')}`)
+  await setZoom(1)
+  await page.waitForTimeout(200)
+  await resize(1440, 900)
+
+  // 窄窗（实际最小窗 720）：第一行右端组与第二行工具仍可操作、不出界
+  await resize(720, 700)
+  const narrow = await waitTopbar(1, '720 窄屏')
+  assert(narrow.ok, `720 窄屏：${narrow.bad.join('；')}`)
+  assert(
+    narrow.s.rightTools && narrow.s.rightBtn && narrow.s.topRightPins &&
+      narrow.s.topRightPins.l >= narrow.s.leftHead.r - 0.5 &&
+      narrow.s.rightTools.r <= narrow.s.rightHead.l - 0.5 &&
+      narrow.s.rightTools.r <= narrow.s.vw + 0.5 &&
+      narrow.s.centerHead && narrow.s.centerFilter &&
+      narrow.s.centerFilter.r <= narrow.s.centerHead.r + 0.5,
+    `720 窄屏第一行右端组与第二行工具应仍完整在视口内：${JSON.stringify({ tabs: narrow.s.topTabs, topPins: narrow.s.topRightPins, tools: narrow.s.rightTools, rightHead: narrow.s.rightHead, head: narrow.s.centerHead, filter: narrow.s.centerFilter })}`,
+  )
+  results.push(`720 窄屏→第一行右端组距安全区${(narrow.s.rightHead.l - narrow.s.rightTools.r).toFixed(1)}DIP/第二行工具在界内`)
+  await resize(1440, 900)
+
+  // 提示不被右上系统控件区遮住：聚焦设置齿轮（第二行）与右槽开关（第一行），80/100/125% 实际缩放
+  for (const [selector, label] of [
+    ['#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]', '设置齿轮'],
+    ['#dock-right-collapse', '右槽开关'],
+  ]) {
+    for (const factor of [0.8, 1, 1.25]) {
+      await setZoom(factor)
+      await page.waitForTimeout(300)
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      })
+      const target = page.locator(selector)
+      const expectedTip = (await target.getAttribute('data-tip')) ?? ''
+      assert(expectedTip.length > 0, `${label} 应有 data-tip`)
+      await target.focus()
+      await page.waitForTimeout(600)
+      const tip = await page.evaluate(() => {
+        const el = document.querySelector('.ui-tip[role="tooltip"]')
+        if (!el) return null
+        const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--qua-page-zoom')) || 1
+        const b = el.getBoundingClientRect()
+        const bar = document.getElementById('topbar').getBoundingClientRect()
+        const probe = document.createElement('div')
+        probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none'
+        document.body.appendChild(probe)
+        const readEnv = (name, fallback) => {
+          probe.style.width = `env(${name}, ${fallback})`
+          return probe.getBoundingClientRect().width
+        }
+        const envX = readEnv('titlebar-area-x', '0px')
+        const envW = readEnv('titlebar-area-width', '100vw')
+        probe.remove()
+        const layoutW = document.documentElement.getBoundingClientRect().width
+        return {
+          text: el.textContent ?? '',
+          opacity: getComputedStyle(el).opacity,
+          activeId: document.activeElement?.id ?? '',
+          activePin: document.activeElement?.getAttribute('data-pin-id') ?? '',
+          activeTip: document.activeElement?.getAttribute('data-tip') ?? '',
+          tips: [...document.querySelectorAll('.ui-tip')].map((t) => ({
+            cls: t.className,
+            role: t.getAttribute('role') ?? '',
+            text: t.textContent ?? '',
+            opacity: getComputedStyle(t).opacity,
+          })),
+          l: b.left * z,
+          r: b.right * z,
+          t: b.top * z,
+          b: b.bottom * z,
+          barBottom: bar.bottom * z,
+          safeLeft: (envX + envW) * z,
+          vw: layoutW * z,
+          vh: innerHeight * z,
+        }
+      })
+      assert(
+        tip && tip.opacity === '1' && tip.text === expectedTip,
+        `${label} ${factor}：聚焦应出提示（期望 ${expectedTip}）：${JSON.stringify(tip)}`,
+      )
+      assert(
+        tip.l >= -0.5 && tip.r <= tip.vw + 0.5 && tip.t >= -0.5 && tip.b <= tip.vh + 0.5,
+        `${label} ${factor}：提示应在视口内：${JSON.stringify(tip)}`,
+      )
+      if (platform !== 'darwin') {
+        const overlaps = tip.l < tip.vw && tip.r > tip.safeLeft && tip.t < tip.barBottom && tip.b > 0
+        assert(!overlaps, `${label} ${factor}：提示不得被右上原生系统控件区遮住：${JSON.stringify(tip)}`)
+      }
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      })
+      await page.waitForTimeout(120)
+    }
+  }
+  await setZoom(1)
+  await page.waitForTimeout(200)
 
   if (platform !== 'darwin') {
     await page.evaluate(() => {
@@ -2896,7 +3189,7 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
   }
 
   await app.close()
-  return `${results.join('；')}；控件条高度固定 42 DIP`
+  return `${results.join('；')}；控件条高度固定 42 DIP；两行顶栏缩放/开合不漂移且提示不被系统控件区遮`
 })
 
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */
