@@ -79,6 +79,7 @@ import { hasTagPayload } from '../dnd.ts'
 import { buildMarker } from './marker.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
 import { makeTaggedChip, wireTagChipDrag } from './field-affordance.ts'
+import { makeBlockCoverEl, type CoverDomHooks } from './cover-dom.ts'
 
 /** 行高：与 CSS 的 `--ui-line-h` 必须一致（虚拟化算占位高度要用） */
 export const LINE_H = 30
@@ -96,6 +97,30 @@ export const LINE_H = 30
  *    所以两处偏了不会让线画错，只会让滚动条估偏——`check:dock` 的 A23 量的是线，管不到这里。
  */
 export const ALIAS_HEAD_H = 18
+
+/**
+ * **单主体屏根行大标题**占的高度估算（只给虚拟化档的窗口外行用）。
+ *
+ * 与 CSS 的 `--subject-title-lh`（`--ui-fs-2xl × --ui-lh-tight` ≈ 33.6）＋ `.blk` 的
+ * row-gap（`--ui-gap-1`）同源，向上取整到 36；改标题字号/行高时两边一起改。
+ */
+export const SUBJECT_TITLE_HEAD_H = 36
+
+/** 大标题与紧随其后的管理档属性区之间的额外间距（＝`--ui-gap-4`，10）；与 CSS 同源 */
+export const SUBJECT_TITLE_GAP_H = 10
+
+/**
+ * **单主体屏根行大标题下的正文行是否冗余**（纯渲染判据，不改数据）。
+ *
+ * 页/标签/命名根默认让 `content` 等于主名，空正文也只是一条空行——两者都会在
+ * 大标题下多占一行；只有作者写出与标题不同的描述时才保留显示。
+ */
+export function rootDescriptionHidden(b: Block): boolean {
+  if (aliasesOf(b).length === 0 || prop<string>(b, DISPLAY_PROP) === 'text') return false
+  const text = plainText(b.content).trim()
+  if (text === '') return true
+  return text === primaryAliasOf(b).trim() || text === displayNameOf(b).trim()
+}
 
 /**
  * **带身体行的占位估算值**（只给虚拟化档的窗口外行用）。
@@ -299,8 +324,14 @@ export function visibleRowHeight(
   codeBody = false,
   /** 数学身体看得见才占高（一行 display 公式的估高；实测会回填） */
   mathBody = false,
+  /** 封面（含与下一行的间距）占的纵向高度；`coverRowHeightOf` 给同一份数 */
+  coverHeight = 0,
+  /** 单主体屏根行（大标题 + 冗余正文行隐藏；与渲染层同一份判据） */
+  subjectRoot = false,
 ): number {
   const aliasHead = aliasesOf(b).length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text' ? 1 : 0
+  const subjectTitle = subjectRoot && aliasHead === 1
+  const subjectDescHidden = subjectTitle && rootDescriptionHidden(b)
   const extra = viewBody ? VIEW_BODY_H + VIEW_BODY_GAP + VIEW_BODY_INSET : 0
   /**
    * 代码身体：盒高（语言对应的封顶值）＋ **同一道底缝**（`VIEW_BODY_INSET`）。
@@ -320,7 +351,11 @@ export function visibleRowHeight(
     extra +
     codeExtra +
     mathExtra +
+    coverHeight +
     (aliasHead + extraHeads) * ALIAS_HEAD_H +
+    (subjectTitle ? SUBJECT_TITLE_HEAD_H - ALIAS_HEAD_H : 0) +
+    (subjectTitle && manageRows > 0 ? SUBJECT_TITLE_GAP_H : 0) -
+    (subjectDescHidden ? LINE_H : 0) +
     propRows * PROP_LINE_H +
     manageRows * MANAGE_ROW_H
   )
@@ -694,6 +729,7 @@ export function makeInsertMark(rootId: string, edge: 'head' | 'tail'): HTMLEleme
  *    不登记就会在收光标时把整段身体删掉（表现为「点一下它，它消失了」）。
  */
 export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
+  'blk-cover',
   'blk-context',
   'blk-alias',
   'rails',
@@ -1125,6 +1161,10 @@ export function makeBlockEl(
      * 所以「深度 1 截断」不靠运行时判 visited（同 `viewBody` 一条纪律）。
      */
     manageProps?: (b: Block, into: HTMLElement) => void
+    /** 单主体屏根行（`focusRootOf`）：只有它允许在行首画封面 */
+    subjectRoot?: boolean
+    /** 封面层的 asset 解析与写回调（装配层给；静态投影不传） */
+    cover?: CoverDomHooks
   },
 ): HTMLElement {
   const b = r.block
@@ -1207,10 +1247,12 @@ export function makeBlockEl(
   const bodyFoldable =
     bodyKind !== null && Boolean(opts[BODY_MOUNT[bodyKind]]) && (bodyKind !== 'embed' || embedKind === 'view')
   const foldable = r.hasChildren || bodyFoldable
+  const subjectRootRow = opts.subjectRoot === true
   const el = document.createElement('div')
   el.className = 'blk'
   el.dataset.blockId = b.id
   el.dataset.depth = String(r.depth)
+  if (subjectRootRow) el.dataset.subjectRoot = '1'
   if (nameHidden) el.dataset.nameHidden = '1'
   // 行样式只写非缺省（`ul` 是今天的外观；p/ol/h 需要 CSS 分派）；标题级别是派生值
   if (rowStyle !== 'ul') el.dataset.style = rowStyle
@@ -1283,6 +1325,22 @@ export function makeBlockEl(
     el.appendChild(makeInsertMark(b.id, 'head'))
   }
   el.style.setProperty('--depth', String(r.depth))
+  /**
+   * **封面**：只在单主体屏根行。行自身是 flex-wrap 容器，封面 `flex: 0 0 100%`
+   * 占第一行；`--cover-h` 供绝对定位的块标/延续段跨过它（与估高同一个数）。
+   */
+  if (opts.subjectRoot && opts.cover) {
+    const hooks: CoverDomHooks = {
+      ...opts.cover,
+      onOuterHeight: (height) => el.style.setProperty('--cover-h', CSS.px(height).toString()),
+    }
+    const cover = makeBlockCoverEl(b, hooks)
+    if (cover) {
+      el.dataset.cover = '1'
+      el.style.setProperty('--cover-h', CSS.px(cover.outerHeight).toString())
+      el.appendChild(cover.el)
+    }
+  }
 
   /**
    * **面包屑**：这一行来自库的哪一条路径（只有 `roots` 里那些行会带）。
@@ -1393,7 +1451,10 @@ export function makeBlockEl(
    *    view 层不认识浮层，也不该向上调用 app。
    */
   const aliasNames = aliasesOf(b)
-  if (aliasNames.length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text') {
+  const aliasShown = aliasNames.length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text'
+  let aliasHead: HTMLElement | null = null
+  let aliasActs: HTMLElement | null = null
+  if (aliasShown) {
     el.dataset.alias = '1'
     const head = document.createElement('div')
     head.className = 'blk-alias'
@@ -1408,23 +1469,38 @@ export function makeBlockEl(
     name.dataset.tip = t('ui.alias.fullName', { name: primaryAliasOf(b) })
     head.appendChild(name)
 
-    const config = document.createElement('button')
-    config.type = 'button'
-    config.className = 'blk-alias-btn'
-    config.dataset.aliasAction = 'config'
-    config.dataset.tip = t('ui.blockConfig.title')
-    config.appendChild(createIcon('sliders-horizontal', 'sm'))
-    head.appendChild(config)
-
-    const props = document.createElement('button')
-    props.type = 'button'
-    props.className = 'blk-alias-btn'
-    props.dataset.aliasAction = 'props'
-    props.dataset.tip = t('ui.block.properties')
-    props.appendChild(createIcon('panel-right', 'sm'))
-    head.appendChild(props)
+    const makeBtn = (
+      action: 'config' | 'props',
+      tip: string,
+      icon: 'sliders-horizontal' | 'panel-right',
+    ): HTMLButtonElement => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'blk-alias-btn'
+      btn.dataset.aliasAction = action
+      btn.dataset.tip = tip
+      btn.appendChild(createIcon(icon, 'sm'))
+      return btn
+    }
+    const config = makeBtn('config', t('ui.blockConfig.title'), 'sliders-horizontal')
+    const props = makeBtn('props', t('ui.block.properties'), 'panel-right')
+    /**
+     * 单主体屏根行：按钮收进 `.blk-alias-acts`（稍后挂进标题行的标签槽，悬停/聚焦显形）；
+     * 普通行保持原结构（两个按钮直接跟在名字后）。
+     */
+    if (subjectRootRow) {
+      const acts = document.createElement('span')
+      acts.className = 'blk-alias-acts'
+      acts.append(config, props)
+      head.appendChild(acts)
+      aliasActs = acts
+    } else {
+      head.append(config, props)
+    }
     el.appendChild(head)
+    aliasHead = head
   }
+  if (subjectRootRow && aliasShown && rootDescriptionHidden(b)) el.dataset.rootDescHidden = '1'
 
   /**
    * **行首头占了几行**（`--head-rows`）：别名头与面包屑各自 `flex: 0 0 100%`，
@@ -2033,6 +2109,22 @@ export function makeBlockEl(
    * 源不在（悬空／坏指针／自指）时没有身体里的源行可承担 ⇒ 宿主身份照常画。
    */
   const hostChrome = embedRes !== null && embedRes.status === 'ok' ? null : tags
+  /**
+   * **单主体屏根行有别名**：标签槽与行尾徽章挂进标题行（DOM 上 `.blk-tags` 不再是
+   * `.blk` 直接子节点，查询按 `.blk-alias > .blk-tags` 认）；动作按钮插在标签 chip
+   * 与徽章之间，不挡标题紧跟 chip、也不占最右端徽章的位置。
+   */
+  const titleHead = subjectRootRow ? aliasHead : null
+  const nestedTitleChrome = titleHead !== null
+  if (titleHead) {
+    if (hostChrome && aliasActs) {
+      const firstExtra = (opts.trailing ?? []).find((x): x is HTMLElement => x !== null) ?? null
+      hostChrome.insertBefore(aliasActs, firstExtra && firstExtra.parentNode === hostChrome ? firstExtra : null)
+      titleHead.appendChild(hostChrome)
+    } else if (aliasActs) {
+      titleHead.appendChild(aliasActs)
+    }
+  }
 
   if (embedBodyEl) {
     /**
@@ -2060,7 +2152,7 @@ export function makeBlockEl(
       if (wantActs && canCarryActs) el.appendChild(actsNode())
     } else {
       if (wantActs && canCarryActs) el.appendChild(actsNode())
-      if (hostChrome) el.appendChild(hostChrome)
+      if (hostChrome && !nestedTitleChrome) el.appendChild(hostChrome)
       el.appendChild(embedBodyEl)
       // 身体接进文档之后再画：岛编辑器／ViewHost 的构造会量 DOM
       embedMount?.()
@@ -2076,7 +2168,7 @@ export function makeBlockEl(
     if (citeChip) el.appendChild(citeChip)
     if (kindBadge) el.appendChild(kindBadge)
     if (wantActs) el.appendChild(actsNode())
-    if (hostChrome) el.appendChild(hostChrome)
+    if (hostChrome && !nestedTitleChrome) el.appendChild(hostChrome)
   }
 
   /**

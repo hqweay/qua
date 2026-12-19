@@ -1,0 +1,95 @@
+/**
+ * **封面来源**（块配置弹窗与属性面板共用的一行）：从这一块已有的 asset 属性里
+ * 选一格当封面来源，或不设封面。
+ *
+ * 判据：来源只认属性定义块 id（`_cover.prop`），值里的第一枚合法 ref 就是主图；
+ * 多图只提示「第一张（主图）用作封面」，不另造选主图的状态。候选来自块自己的
+ * 字段派生（`kb.fieldsOf`），与属性面板看到的是同一批栏；原来源被删时保留一枚
+ * 可见的失效选项，方便直接改选或选「不设封面」。
+ */
+import { applyCoverPatch, coverConfigOf, coverSourceChoices } from '../../core/index.ts'
+import { t } from '../../core/infra/msg.ts'
+import { labeledRow } from './props-chrome.ts'
+import { scopeSegment, type ScopeSegmentOption } from './scope-segment.ts'
+import type { ConfigSectionsCtx } from './config-sections.ts'
+
+function hintSpan(text: string, className: string): HTMLElement {
+  const el = document.createElement('span')
+  el.className = className
+  el.textContent = text
+  return el
+}
+
+export function coverRows(ctx: ConfigSectionsCtx): HTMLElement[] {
+  const b = ctx.block()
+  if (!b) return []
+  const cfg = coverConfigOf(b)
+  const current = cfg?.prop ?? ''
+  const choices = coverSourceChoices(b, ctx.kb.fieldsOf(b.id))
+
+  if (choices.length === 0 && current === '') {
+    const row = labeledRow(
+      'prop-cover',
+      t('ui.cover.source'),
+      hintSpan(t('ui.cover.noImageProp'), 'prop-cover-empty'),
+      'lucide:image',
+    )
+    row.dataset.coverSource = '1'
+    return [row]
+  }
+
+  const options: ScopeSegmentOption[] = [
+    {
+      value: '',
+      label: t('ui.cover.none'),
+      active: current === '',
+      data: { coverChoice: 'none' },
+    },
+    ...choices.map((c) => ({
+      value: c.propId,
+      label: c.label,
+      active: current === c.propId,
+      tip: c.count > 0 ? t('ui.cover.choiceTip', { count: c.count }) : t('ui.cover.choiceEmptyTip'),
+      data: { coverChoice: c.propId },
+    })),
+  ]
+  if (current !== '' && !choices.some((c) => c.propId === current)) {
+    options.push({
+      value: current,
+      label: t('ui.cover.sourceMissing'),
+      active: true,
+      tip: t('ui.cover.sourceMissingHint'),
+      data: { coverChoice: current },
+    })
+  }
+
+  const seg = scopeSegment('cover-source', t('ui.cover.source'), options, (picked) => {
+    const live = ctx.block()
+    if (!live) return
+    const next = picked === '' ? null : picked
+    if ((coverConfigOf(live)?.prop ?? '') === (next ?? '')) return
+    ctx.write(() => {
+      applyCoverPatch(live, { prop: next })
+    })
+  })
+  const row = labeledRow('prop-cover', t('ui.cover.source'), seg, 'lucide:image')
+  row.dataset.coverSource = '1'
+  const out: HTMLElement[] = [row]
+
+  const activeChoice = choices.find((c) => c.propId === current)
+  if (cfg && activeChoice && activeChoice.count > 1) {
+    const hint = document.createElement('div')
+    hint.className = 'prop-cover-hint'
+    hint.dataset.coverHint = 'multi'
+    hint.textContent = t('ui.cover.multiHint', { count: activeChoice.count })
+    out.push(hint)
+  }
+  return out
+}
+
+export function coverConfigContent(ctx: ConfigSectionsCtx): HTMLElement {
+  const box = document.createElement('div')
+  box.className = 'cover-config'
+  box.append(...coverRows(ctx))
+  return box
+}

@@ -151,13 +151,17 @@ const sameTarget = (a: FindTarget, b: FindTarget): boolean => {
 const paintSlotOf = (f: FindField): 'body' | 'tag' | 'prop' =>
   f.target.slot === 'ocr' ? 'prop' : f.target.slot
 
+/** 标签槽：普通行是 `.blk > .blk-tags`，单主体屏根行挂进标题行（`.blk-alias > .blk-tags`） */
+const rowTagsOf = (row: HTMLElement | null): HTMLElement | null =>
+  row?.querySelector<HTMLElement>(':scope > .blk-tags, :scope > .blk-alias > .blk-tags') ?? null
+
 const targetHost = (ed: BlockEditor, blockId: string, target: FindTarget): HTMLElement | null => {
   if (target.slot === 'body') return ed.txEl(blockId)
   if (target.slot === 'ocr') return null
   const row = ed.blockEl(blockId)
   if (!row) return null
   if (target.slot === 'tag') {
-    const chips = row.querySelectorAll<HTMLElement>(':scope > .blk-tags > .tag-chip[data-tag-id]')
+    const chips = rowTagsOf(row)?.querySelectorAll<HTMLElement>(':scope > .tag-chip[data-tag-id]') ?? []
     return Array.from(chips).find((chip) => chip.dataset.tagId === target.tagId) ?? null
   }
   const pairs = row.querySelectorAll<HTMLElement>(':scope > .blk-props-line > .blk-prop')
@@ -582,7 +586,7 @@ export function setupFind(deps: FindDeps): FindController {
     const row = ed.blockEl(f.blockId)
     if (!row) return null
     if (hidden.anchor === 'tag-count') {
-      return row.querySelector(':scope > .blk-tags > .tag-count')
+      return rowTagsOf(row)?.querySelector(':scope > .tag-count') ?? null
     }
     const line = row.querySelector<HTMLElement>(':scope > .blk-props-line')
     if (!line) return null
@@ -639,7 +643,7 @@ export function setupFind(deps: FindDeps): FindController {
     for (const [blockId, count] of hiddenHits.tags) {
       const left = count - (activeHidden?.group === 'tag' && activeBlock === blockId ? 1 : 0)
       if (left <= 0) continue
-      ed.blockEl(blockId)?.querySelector(':scope > .blk-tags > .tag-count')?.setAttribute('data-find-hit', '1')
+      rowTagsOf(ed.blockEl(blockId))?.querySelector(':scope > .tag-count')?.setAttribute('data-find-hit', '1')
     }
     for (const [blockId, count] of hiddenHits.rows) {
       const left = count - (activeHidden?.group === 'row' && activeBlock === blockId ? 1 : 0)

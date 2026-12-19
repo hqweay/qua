@@ -599,6 +599,8 @@ export type SystemPropId =
   | typeof ALIASES_PROP
   | typeof LISTS_PROP
   | typeof DISPLAY_PROP
+  // 单主体屏根行封面配置（见 core/views/cover.ts）：来源属性 + 高度 + 垂直位置
+  | '_cover'
   | '_query'
   // 视图配置（见 `core/view.ts`）：一个块怎么看，与它是什么是两件事
   | typeof VIEWS_PROP

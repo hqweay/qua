@@ -1,20 +1,22 @@
 /**
- * **卡片的脸**：这一块拿哪一张图当封面。
+ * **封面**：画廊卡的脸，也用于单主体屏根行（页／标签／聚焦块）顶部的可选封面横幅。
  *
- * 一块有四个投影：行（`content`）、身体槽（`_asset`）、属性值、子块。画廊卡的脸取
- * **离块最近的那一枚图**：
- *   · 块本身就是一张图（图片块）⇒ 身体槽；那一行是说明，不是脸；
- *   · 说明行里贴了图 ⇒ 行内第一枚；
- *   · 钉了一栏 ⇒ 只认那一栏（多值取第一枚，内态与外链都算）。
+ * 两块口径合成一条：
+ *   · 画廊卡自动取图（`coverAssetOf`）：身体槽 → 行内首图；钉了一栏只认那一栏；
+ *   · 根行封面（`_cover`）：来源是**某一格属性**（属性定义块 id），值里的第一枚合法
+ *     asset 引用（内态 hash 或外链）＝主图；多值属性只取第一枚，不另造「第二套主图」。
  *
- * ⚠️ **子块里的图不在这里找**：工作集模式下子级可能还没装载（启动只装活动页／今日窗口，
- *    查询候选行的 children 也标未知），扫它就是同一张卡「这次有封面、下次没有」——
- *    比没有封面更坏。要页卡自动出图，得先给「视图声明要子级」一条装载维度。
- * ⚠️ 钉的栏空了 ⇒ **没有封面**，不退回自动：退回等于谎称脸来自那一栏。
+ * 封面配置住块自身（系统属性 `_cover`），随普通属性格落盘／同步／撤销：
+ *   `{ prop, h?, y? }` —— `h` 是横幅高度 px，`y` 是 `object-position` 垂直百分比。
+ * 缺省值不落盘（`h: 200`、`y: 50` 读侧补）；坏形状读侧宽容（按缺省/缺席），
+ * 写侧由 `SYSTEM_PROP_CHECKS` 用 `isCoverConfig` 同一份判据把守。
+ *
+ * 来源属性被删／不再是 asset／值空了／图缺失时**不假装有封面**：`coverDisplayOf`
+ * 给出可解释的 fallback 态（界面画一条可恢复的轻提示），不把破图或空图当封面。
  */
-import type { Block } from '../model/model.ts'
-import { assetOf } from '../model/model.ts'
-import { assetRefsOf } from '../props/props.ts'
+import { assetViewUsable, isImageMime, type AssetView } from '../infra/assets.ts'
+import { assetOf, isDeleted, isPropDefBlock, prop, type Block } from '../model/model.ts'
+import { assetRefsOf, propKindOf, propLabel, type FieldRow } from '../props/props.ts'
 
 export function coverAssetOf(block: Block, pin?: string): string {
   if (pin !== undefined && pin !== '') return assetRefsOf(block.props?.[pin])[0] ?? ''
@@ -22,4 +24,282 @@ export function coverAssetOf(block: Block, pin?: string): string {
   if (body !== '') return body
   for (const run of block.content) if (run.t === 'asset') return run.asset
   return ''
+}
+
+/** 块上的封面配置（系统属性）；值域见 `isCoverConfig`／`coverConfigOf`。 */
+export const COVER_PROP = '_cover' as const
+
+export const COVER_MIN_HEIGHT = 80
+export const COVER_MAX_HEIGHT = 480
+export const COVER_DEFAULT_HEIGHT = 200
+export const COVER_MIN_Y = 0
+export const COVER_MAX_Y = 100
+export const COVER_DEFAULT_Y = 50
+export const COVER_HEIGHT_STEP = 16
+export const COVER_Y_STEP = 5
+/** Shift 加速档（键盘一次调四步） */
+export const COVER_KEY_BOOST = 4
+
+export interface CoverConfig {
+  /** 来源属性定义块 id（非空；值里的第一枚合法 asset 引用＝封面） */
+  prop: string
+  /** 横幅高度 px（缺省 200） */
+  h?: number
+  /** object-position 垂直百分比 0–100（缺省 50；0 露顶，100 露底） */
+  y?: number
+}
+
+export interface CoverPatch {
+  /** `null`／空串＝清除整份封面配置（h/y 一起摘）；省略＝不动来源 */
+  prop?: string | null
+  /** `null`＝回到缺省高度；省略＝不动 */
+  height?: number | null
+  /** `null`＝回到缺省位置；省略＝不动 */
+  y?: number | null
+}
+
+/** `_cover` 的写侧/落盘形状判据（与 `SYSTEM_PROP_CHECKS`、`shape.ts` 共用）。 */
+export function isCoverConfig(v: unknown): v is CoverConfig {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const r = v as Record<string, unknown>
+  for (const k of Object.keys(r)) {
+    if (k !== 'prop' && k !== 'h' && k !== 'y') return false
+  }
+  if (typeof r.prop !== 'string' || r.prop.trim() === '') return false
+  if ('h' in r) {
+    if (typeof r.h !== 'number' || !Number.isFinite(r.h) || r.h < COVER_MIN_HEIGHT || r.h > COVER_MAX_HEIGHT) return false
+  }
+  if ('y' in r) {
+    if (typeof r.y !== 'number' || !Number.isFinite(r.y) || r.y < COVER_MIN_Y || r.y > COVER_MAX_Y) return false
+  }
+  return true
+}
+
+export function clampCoverHeight(n: number): number {
+  if (!Number.isFinite(n)) return COVER_DEFAULT_HEIGHT
+  return Math.min(COVER_MAX_HEIGHT, Math.max(COVER_MIN_HEIGHT, Math.round(n)))
+}
+
+export function clampCoverY(n: number): number {
+  if (!Number.isFinite(n)) return COVER_DEFAULT_Y
+  return Math.min(COVER_MAX_Y, Math.max(COVER_MIN_Y, Math.round(n)))
+}
+
+/** 把配置归一化成落盘形状：缺省值不落盘，数值夹进合法区间。 */
+export function canonicalCoverConfig(cfg: CoverConfig | undefined): CoverConfig | undefined {
+  if (!cfg) return undefined
+  const propId = cfg.prop.trim()
+  if (propId === '') return undefined
+  const out: CoverConfig = { prop: propId }
+  if (cfg.h !== undefined) {
+    const h = clampCoverHeight(cfg.h)
+    if (h !== COVER_DEFAULT_HEIGHT) out.h = h
+  }
+  if (cfg.y !== undefined) {
+    const y = clampCoverY(cfg.y)
+    if (y !== COVER_DEFAULT_Y) out.y = y
+  }
+  return out
+}
+
+/** 读侧宽容取法：坏值按缺席处理，数值夹进合法区间，缺省值不返回。 */
+export function coverConfigOf(b: Block | null | undefined): CoverConfig | undefined {
+  const raw = b ? prop<unknown>(b, COVER_PROP) : undefined
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const r = raw as Record<string, unknown>
+  const propId = typeof r.prop === 'string' ? r.prop.trim() : ''
+  if (propId === '') return undefined
+  const out: CoverConfig = { prop: propId }
+  if (typeof r.h === 'number' && Number.isFinite(r.h)) {
+    const h = clampCoverHeight(r.h)
+    if (h !== COVER_DEFAULT_HEIGHT) out.h = h
+  }
+  if (typeof r.y === 'number' && Number.isFinite(r.y)) {
+    const y = clampCoverY(r.y)
+    if (y !== COVER_DEFAULT_Y) out.y = y
+  }
+  return out
+}
+
+export function coverHeightOf(b: Block | null | undefined): number {
+  return coverConfigOf(b)?.h ?? COVER_DEFAULT_HEIGHT
+}
+
+export function coverYOf(b: Block | null | undefined): number {
+  return coverConfigOf(b)?.y ?? COVER_DEFAULT_Y
+}
+
+/**
+ * 把一次补丁写进块的 `_cover`（纯函数、就地改 `props`）。
+ * 返回是否真的变了；没变不写，免得占一格撤销。
+ */
+export function applyCoverPatch(b: Block, patch: CoverPatch): boolean {
+  const before = coverConfigOf(b)
+  let next: CoverConfig | undefined = before ? { ...before } : undefined
+  if ('prop' in patch) {
+    const p = typeof patch.prop === 'string' ? patch.prop.trim() : ''
+    if (p === '') next = undefined
+    else if (next) next.prop = p
+    else next = { prop: p }
+  }
+  if ('height' in patch) {
+    if (patch.height === null) {
+      if (next) delete next.h
+    } else if (typeof patch.height === 'number' && Number.isFinite(patch.height)) {
+      if (next) next.h = clampCoverHeight(patch.height)
+    }
+  }
+  if ('y' in patch) {
+    if (patch.y === null) {
+      if (next) delete next.y
+    } else if (typeof patch.y === 'number' && Number.isFinite(patch.y)) {
+      if (next) next.y = clampCoverY(patch.y)
+    }
+  }
+  const canonical = canonicalCoverConfig(next)
+  const beforeCanonical = canonicalCoverConfig(before)
+  const hadKey = b.props !== undefined && COVER_PROP in (b.props ?? {})
+  if (JSON.stringify(canonical ?? null) === JSON.stringify(beforeCanonical ?? null) && hadKey === (canonical !== undefined)) {
+    return false
+  }
+  const props = { ...(b.props ?? {}) }
+  if (canonical !== undefined) props[COVER_PROP] = canonical
+  else delete props[COVER_PROP]
+  if (Object.keys(props).length === 0) delete b.props
+  else b.props = props
+  return true
+}
+
+/** 拖拽手柄：从起始高度量起，向下拉大、向上缩小，夹进合法区间。 */
+export function coverHeightAfterDrag(startHeight: number, deltaY: number): number {
+  return clampCoverHeight(clampCoverHeight(startHeight) + (Number.isFinite(deltaY) ? deltaY : 0))
+}
+
+/**
+ * 拖拽图片：只改垂直位置（横向位移不参与）。
+ * 向下拉（deltaY > 0）露出图片上部 ⇒ `object-position` 的 Y 减小；向上拉露出下部 ⇒ Y 增大。
+ */
+export function coverYAfterDrag(startY: number, deltaY: number, heightPx: number): number {
+  const base = clampCoverY(startY)
+  if (!Number.isFinite(deltaY) || !Number.isFinite(heightPx) || heightPx <= 0) return base
+  return clampCoverY(base - (deltaY / heightPx) * 100)
+}
+
+/** 键盘调整高度：↑ 收短（手柄上移）、↓ 拉高；Shift 加速。 */
+export function coverHeightAfterKey(startHeight: number, key: string, boost = false): number | null {
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return null
+  const step = COVER_HEIGHT_STEP * (boost ? COVER_KEY_BOOST : 1)
+  return clampCoverHeight(clampCoverHeight(startHeight) + (key === 'ArrowDown' ? step : -step))
+}
+
+/** 键盘调整垂直位置：↑ 看图片上部（Y 减小）、↓ 看下部（Y 增大）；Shift 加速。 */
+export function coverYAfterKey(startY: number, key: string, boost = false): number | null {
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return null
+  const step = COVER_Y_STEP * (boost ? COVER_KEY_BOOST : 1)
+  return clampCoverY(clampCoverY(startY) + (key === 'ArrowDown' ? step : -step))
+}
+
+/** 封面来源候选：块上声明的 asset 类属性（可多值）；显示首图数量与主图引用。 */
+export interface CoverSourceChoice {
+  propId: string
+  label: string
+  count: number
+  ref: string
+}
+
+export function coverSourceChoices(block: Block, rows: readonly FieldRow[]): CoverSourceChoice[] {
+  const out: CoverSourceChoice[] = []
+  for (const row of rows) {
+    if (row.kind !== 'asset') continue
+    if (!row.def || isDeleted(row.def) || !isPropDefBlock(row.def)) continue
+    const refs = assetRefsOf(row.value !== undefined ? row.value : block.props?.[row.propId])
+    out.push({
+      propId: row.propId,
+      label: row.label || propLabel(row.def) || row.propId,
+      count: refs.length,
+      ref: refs[0] ?? '',
+    })
+  }
+  return out
+}
+
+export type CoverFallbackReason = 'dangling' | 'not-asset' | 'empty' | 'not-image' | 'missing' | 'unavailable'
+
+export type CoverDisplay =
+  | { state: 'none' }
+  | {
+      state: 'ready'
+      prop: string
+      label: string
+      ref: string
+      count: number
+      url: string
+      height: number
+      y: number
+    }
+  | {
+      state: 'pending'
+      prop: string
+      label: string
+      ref: string
+      count: number
+      height: number
+      y: number
+    }
+  | {
+      state: 'fallback'
+      reason: CoverFallbackReason
+      prop: string
+      label: string
+      count: number
+      y: number
+    }
+
+/**
+ * 这一块此刻的封面呈现（纯判据）：没有配置＝`none`；来源属性断了／空了／不是图片
+ * 属性、或资产缺失／不可用／不是图片＝`fallback`；同步在途＝`pending`；有地址＝`ready`。
+ *
+ * `find` 必须查得到属性定义块（编辑器传共享 store 的 find）；`refView` 把资产引用
+ * 变成此刻的 `AssetView`（视图层传 `assetRefView`，测试传替身）。
+ */
+export function coverDisplayOf(
+  block: Block,
+  find: (id: string) => Block | undefined,
+  refView: (ref: string) => AssetView,
+): CoverDisplay {
+  const cfg = coverConfigOf(block)
+  if (!cfg) return { state: 'none' }
+  const height = cfg.h ?? COVER_DEFAULT_HEIGHT
+  const y = cfg.y ?? COVER_DEFAULT_Y
+  const def = find(cfg.prop)
+  if (!def || isDeleted(def) || !isPropDefBlock(def)) {
+    return { state: 'fallback', reason: 'dangling', prop: cfg.prop, label: cfg.prop, count: 0, y }
+  }
+  const label = propLabel(def) || cfg.prop
+  if (propKindOf(def) !== 'asset') {
+    return { state: 'fallback', reason: 'not-asset', prop: cfg.prop, label, count: 0, y }
+  }
+  const refs = assetRefsOf(block.props?.[cfg.prop])
+  const ref = refs[0] ?? ''
+  if (ref === '') {
+    return { state: 'fallback', reason: 'empty', prop: cfg.prop, label, count: 0, y }
+  }
+  const view = refView(ref)
+  if (view.state === 'pending') {
+    return { state: 'pending', prop: cfg.prop, label, ref, count: refs.length, height, y }
+  }
+  if (assetViewUsable(view)) {
+    if (view.mime !== undefined && !isImageMime(view.mime)) {
+      return { state: 'fallback', reason: 'not-image', prop: cfg.prop, label, count: refs.length, y }
+    }
+    return { state: 'ready', prop: cfg.prop, label, ref, count: refs.length, url: view.url, height, y }
+  }
+  return {
+    state: 'fallback',
+    reason: view.state === 'missing' ? 'missing' : 'unavailable',
+    prop: cfg.prop,
+    label,
+    count: refs.length,
+    y,
+  }
 }

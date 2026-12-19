@@ -19,6 +19,7 @@ import type { ClipboardTagPayload } from './clipboard-payload.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { RowFilterInput } from '../../view/editor/row-projection.ts'
 import type { ColorAxis, CtxKeys } from '../index.ts'
+import type { CoverPatch } from '../views/cover.ts'
 import type { UndoKind } from '../model/undo.ts'
 import type { DyePatch, FoldState, PageMode } from '../model/model.ts'
 import type { QueryNode, QuerySpec, SortKey } from '../query/query.ts'
@@ -846,6 +847,11 @@ export interface App {
    * `lucide:<name>` 或字面文本都收，读侧画不出的名字降级占位。
    */
   setBlockIcon(blockId: BlockTarget, icon: string | null): boolean
+  /**
+   * **设块封面**（`_cover`）：`prop` 选来源属性（`null`/空串＝清除整份封面配置），
+   * `height`／`y` 只改对应一格（夹进合法区间、缺省值不落盘）；无变化不产事务。
+   */
+  setBlockCover(blockId: BlockTarget, patch: CoverPatch): boolean
   /**
    * **AI 整理**：问一次模型 → 给出一组待审阅步骤 → 人点头后执行或存成规则。
    * 产物是 `AutomationStep[]`，审阅面改的也是它；执行走既有 runner，不是新写通道。

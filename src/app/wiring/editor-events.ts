@@ -1070,6 +1070,22 @@ function viewEvents(
         }
       : {}),
     /**
+     * **单主体屏根行的封面**：拖拽/键盘只报「要写哪个值」，写回、撤销、落盘与重画
+     * 全走 `App.setBlockCover`（与配置弹窗的 `ctx.write` 同一条 `writeProps` 落点）。
+     */
+    coverHeight: (blockId, height) => {
+      getApp().setBlockCover(blockId, { height })
+    },
+    coverY: (blockId, y) => {
+      getApp().setBlockCover(blockId, { y })
+    },
+    coverConfigure: (blockId, anchor) => {
+      getApp().openBlockConfig(blockId, { anchor })
+    },
+    coverClear: (blockId) => {
+      getApp().setBlockCover(blockId, { prop: null })
+    },
+    /**
      * **块下属性区**：值文本、密度与点击都在这一层（`view` 不 import `ui`）。
      *
      * 档位与「这块有没有就地展开」在这里现算（渲染器不认识偏好）：

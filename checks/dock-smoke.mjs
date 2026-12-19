@@ -1262,16 +1262,20 @@ await check('A23 行首带头的块：自己的竖线从块标下方起，不伸
       const lr = el.querySelector(':scope > .left').getBoundingClientRect()
       // 可见线 ＝ 段盒里 `::after` 那一截（`::after` 是 `bottom: 0` ⇒ 终点就是段盒底）
       const visibleTop = sr.top + parseFloat(getComputedStyle(self, '::after').top)
+      const headBottom = heads.length ? +Math.max(...heads.map((h) => h.getBoundingClientRect().bottom)).toFixed(1) : null
       out.push({
         id: el.dataset.blockId.slice(-4),
         depth: Number(el.dataset.depth),
         gap,
         headCount: heads.length,
-        headBottom: heads.length ? +Math.max(...heads.map((h) => h.getBoundingClientRect().bottom)).toFixed(1) : null,
+        headBottom,
         rowTop: +er.top.toFixed(1),
         rowBottom: +er.bottom.toFixed(1),
         // 块标那一行的**顶**：带头时它落在头的下方（中间隔一道 row-gap），不带头时就是行顶
         contentTop: +lr.top.toFixed(1),
+        // 单主体屏根行的大标题与块标同一行（标题行内含标记）：线从标记下方起步仍在标题行内，
+        // 只与标题文字并排、不压字，不算「伸进头里」
+        sharesHeadRow: headBottom !== null && lr.top < headBottom - 0.5,
         startTop: +sr.top.toFixed(1),
         visibleTop: +visibleTop.toFixed(1),
         endBottom: +sr.bottom.toFixed(1),
@@ -1298,8 +1302,8 @@ await check('A23 行首带头的块：自己的竖线从块标下方起，不伸
   const badBox = r.filter((x) => Math.abs(x.startTop - x.contentTop) > 1)
   assert(badBox.length === 0, `命中区应贴块标那一行的顶（带头＝头底＋行距）：${JSON.stringify(badBox)}`)
 
-  // ④ 不伸进头里：起点在块标下方 ⇒ 必在头底之下
-  const inHead = headed.filter((x) => x.visibleTop < x.headBottom - 0.5)
+  // ④ 不伸进头里：起点在块标下方 ⇒ 必在头底之下（标题行内嵌块标的大标题根行除外）
+  const inHead = headed.filter((x) => !x.sharesHeadRow && x.visibleTop < x.headBottom - 0.5)
   assert(inHead.length === 0, `带头的行，线不许伸进头里：${JSON.stringify(inHead)}`)
 
   await ctx.close()

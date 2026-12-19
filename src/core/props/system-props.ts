@@ -108,6 +108,7 @@ import { FORMULA_PROP, isFormulaValue } from './formula.ts'
 import { isActiveViewValue, isViewsValue } from '../views/view.ts'
 import { MOUNTS_PROP, isMountsValue } from '../views/mount.ts'
 import { EMBED_PROP, canonicalViewRef } from '../views/embed.ts'
+import { COVER_PROP, isCoverConfig } from '../views/cover.ts'
 
 /**
  * 键 → 值判据。**这张表就是「系统键总清单」的运行时权威**（与 `model.ts` 的
@@ -160,6 +161,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   // 默认看法的分段键：现阶段只有 'hostPage' 有面（语义校验在命令层，这里只挡形状）
   [DEFAULT_GROUP_PROP]: (v) => typeof v === 'string' && v !== '',
   [EMBED_PROP]: (v) => canonicalViewRef(v) !== null,
+  // 封面配置：来源属性 id + 高度/垂直位置（缺省值可不落）；坏形状写侧拒、读侧降级
+  [COVER_PROP]: isCoverConfig,
   // 字段定义（props.ts）
   _kind: isPropKind,
   [FORMAT_PROP]: isFormatValue,
