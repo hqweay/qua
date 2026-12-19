@@ -203,28 +203,19 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(shell, /\.topbar-right-tools\s*\{[^}]*flex:\s*0 0 auto;[^}]*height:\s*100%;/, '第一行右端右槽开关不参与伸缩、贴安全区左侧')
   assert.match(
     center,
-    /\.center-head\s*\{[^}]*position:\s*absolute;[^}]*inset-block-start:\s*var\(--ui-topbar-inset\);[^}]*z-index:\s*var\(--ui-z-chrome\);[^}]*justify-content:\s*flex-end;[^}]*background:\s*transparent;[^}]*pointer-events:\s*none;/,
-    '第二行编辑器抬头应是不占流式行高、背景透明的绝对覆盖层且空区穿透点击',
+    /\.center-head\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto;[^}]*justify-content:\s*flex-end;[^}]*height:\s*var\(--ui-topbar-btn\);[^}]*background:\s*var\(--ui-surface\);/,
+    '第二行编辑器抬头应是流内 32px 工具行，铺中心槽纸色不透明，正文不与之重叠',
+  )
+  assert.doesNotMatch(center, /\.center-head\s*\{[^}]*pointer-events:\s*none;/, '工具行是正常 chrome，不再穿透给后面的正文')
+  assert.match(
+    center,
+    /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*1 1 auto;[^}]*justify-content:\s*flex-end;[^}]*min-width:\s*0;/,
+    '中间可拖命令条占满助手星标左侧整条、内容靠右成组',
   )
   assert.match(
     center,
-    /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*1 1 auto;[^}]*justify-content:\s*flex-end;[^}]*min-width:\s*0;[^}]*pointer-events:\s*none;/,
-    '下行可拖命令条占满助手星标左侧整条、内容靠右成组，空闲时容器穿透给编辑器',
-  )
-  assert.match(
-    center,
-    /\.center-head\s*>\s*\.topbar-pins\s*>\s*button\s*\{[^}]*pointer-events:\s*auto;/,
-    '入口条按钮自身接收点击与起拖',
-  )
-  assert.match(
-    center,
-    /body\[data-topbar-drop-active='1'\]\s+\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*pointer-events:\s*auto;/,
-    '拖拽进行中整条命令条（含星标左侧空白带）接住落点',
-  )
-  assert.match(
-    center,
-    /\.center-head\s*>\s*\.center-filter,\s*\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{[^}]*flex:\s*0 0 auto;[^}]*pointer-events:\s*auto;/,
-    '过滤与助手按钮留在覆盖层内并单独接收点击',
+    /\.center-head\s*>\s*\.center-filter,\s*\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{[^}]*flex:\s*0 0 auto;/,
+    '过滤与助手按钮留在工具行内并排不收缩',
   )
   assert.match(center, /\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{/, '助手入口回到第二行编辑器抬头')
   assert.match(

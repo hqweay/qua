@@ -1206,7 +1206,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；左开关固定 x=${shape.leftToggle.x}、左区后退/前进无添加；第一行页签+…+右槽开关、第二行命令条+过滤（无 +）；点命令面板开出 ${rows} 行`
 })
 
-await check('T547 #center-head 是透明覆盖层：不占内容行高、编辑器在它后面可见可点，命令条/过滤（桌面助手）仍可点击可拖放', async () => {
+await check('T547 #center-head 是编辑器自带 32px 工具行：铺槽纸色不透字、正文从其下方开始；中间命令条/过滤仍可点击可拖放', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForSelector('#editor .blk', { timeout: 5000 })
@@ -1247,6 +1247,7 @@ await check('T547 #center-head 是透明覆盖层：不占内容行高、编辑�
           }
         : null
       const cs = getComputedStyle(head)
+      const dockBg = getComputedStyle(document.getElementById('dock-center')).backgroundColor
       const pinBtn = pins?.querySelector('.pin-btn')
       const pinPt = centerOf(pinBtn)
       const filterPt = centerOf(filter)
@@ -1257,6 +1258,7 @@ await check('T547 #center-head 是透明覆盖层：不占内容行高、编辑�
         doc: rect('#doc'),
         pins: rect(pins),
         filter: rect(filter),
+        dockBg,
         headStyle: {
           position: cs.position,
           bg: cs.backgroundColor,
@@ -1282,40 +1284,42 @@ await check('T547 #center-head 是透明覆盖层：不占内容行高、编辑�
 
   const r = await read()
   assert(
-    r.headStyle.position === 'absolute' && r.headStyle.pointerEvents === 'none' &&
-      r.headStyle.bgImage === 'none' && r.headStyle.zIndex !== 'auto' &&
-      (r.headStyle.bg === 'transparent' || r.headStyle.bg === 'rgba(0, 0, 0, 0)'),
-    `中心抬头应是绝对定位、无背景遮罩、空区穿透且压在正文之上的透明层：${JSON.stringify(r.headStyle)}`,
+    r.headStyle.position === 'relative' && r.headStyle.pointerEvents !== 'none' &&
+      r.headStyle.bgImage === 'none' && r.headStyle.bg !== 'transparent' && r.headStyle.bg === r.dockBg,
+    `中心抬头应是正常流内工具行、铺与中心槽同一纸色且不透明：${JSON.stringify({ style: r.headStyle, dockBg: r.dockBg })}`,
   )
   assert(
-    Math.abs(r.head.t - r.bar.b) <= 1 && Math.abs(r.scroll.t - r.bar.b) <= 1 && r.scroll.t < r.head.b,
-    `中心抬头不得占内容行高：#scroll 应直接贴顶栏底边（head=${JSON.stringify(r.head)}, scroll=${JSON.stringify(r.scroll)}）`,
+    Math.abs(r.head.t - r.bar.b) <= 1 && Math.abs(r.scroll.t - r.head.b) <= 1 && r.scroll.t > r.bar.b,
+    `工具行应紧贴顶栏下缘并占 32px 行高，#scroll 从其下缘开始（bar=${JSON.stringify(r.bar)}, head=${JSON.stringify(r.head)}, scroll=${JSON.stringify(r.scroll)}）`,
   )
   assert(
-    r.doc && r.doc.t <= r.head.b + 0.5 && r.textBlocks.length > 0,
-    `编辑器容器应能从覆盖层后面开始：${JSON.stringify({ doc: r.doc, head: r.head, blocks: r.textBlocks })}`,
+    r.doc && r.doc.t >= r.head.b && r.textBlocks.length > 0 && r.textBlocks[0].r.t >= r.head.b,
+    `正文必须从工具行下方开始、首行不与按钮重叠：${JSON.stringify({ doc: r.doc, head: r.head, blocks: r.textBlocks })}`,
   )
   assert(
-    r.hitLeft && !r.hitLeft.inHead && r.hitLeft.inEditor &&
-      r.hitBlank && !r.hitBlank.inHead && r.hitBlank.inEditor,
-    `中心抬头空白区应把指针/点击穿透给编辑器而不是自己挡住：${JSON.stringify({ left: r.hitLeft, blank: r.hitBlank })}`,
+    r.hitLeft && r.hitLeft.inHead && !r.hitLeft.inEditor &&
+      r.hitBlank && r.hitBlank.inHead && !r.hitBlank.inEditor,
+    `工具行空白处应属于 chrome 自己，不再把点击漏给后面的正文：${JSON.stringify({ left: r.hitLeft, blank: r.hitBlank })}`,
   )
   assert(
     r.hitPin && r.hitPin.inHead && r.filterVisible && r.hitFilter && r.hitFilter.inHead && !r.centerTabs,
-    `命令条与过滤按钮仍应在覆盖层内可命中：${JSON.stringify({ pin: r.hitPin, filter: r.hitFilter, visible: r.filterVisible })}`,
+    `命令条与过滤按钮应在工具行内可命中：${JSON.stringify({ pin: r.hitPin, filter: r.hitFilter, visible: r.filterVisible })}`,
   )
 
-  // 滚上来让正文文字落在覆盖层后面：仍可见（几何相交）且命中穿透给编辑器
+  // 滚动后正文只在 #scroll 内裁剪（scroll 顶=工具行底），不会穿到工具行后面透字
   await page.evaluate(() => {
     const s = document.getElementById('scroll')
     s.scrollTop = 74
   })
   await page.waitForTimeout(150)
   const scrolled = await read({ scrolled: true })
-  assert(scrolled.scrollTop > 0 && scrolled.under, `滚动后应有正文行落在覆盖层后面：${JSON.stringify({ scrollTop: scrolled.scrollTop, blocks: scrolled.textBlocks, head: scrolled.head })}`)
   assert(
-    scrolled.underHit && !scrolled.underHit.inHead && scrolled.underHit.inEditor,
-    `覆盖层后面的正文文字应可见且指针命中编辑器：${JSON.stringify({ under: scrolled.under, hit: scrolled.underHit })}`,
+    scrolled.scrollTop > 0 && Math.abs(scrolled.scroll.t - scrolled.head.b) <= 1,
+    `滚动不应把裁剪口挪进工具行：#scroll 顶应始终贴工具行底（head=${JSON.stringify(scrolled.head)}, scroll=${JSON.stringify(scrolled.scroll)}）`,
+  )
+  assert(
+    scrolled.underHit && scrolled.underHit.inHead && !scrolled.underHit.inEditor,
+    `滚动到工具行区域的内容被裁剪并由工具行挡住，不应命中或透出：${JSON.stringify({ under: scrolled.under, hit: scrolled.underHit })}`,
   )
 
   // 过滤按钮真实点击仍开浮层
@@ -1343,28 +1347,32 @@ await check('T547 #center-head 是透明覆盖层：不占内容行高、编辑�
     src.dispatchEvent(ev('dragend'))
     return { marked, caretShown, activeAfter: document.body.dataset.topbarDropActive ?? '' }
   })
-  assert(dropped && dropped.marked && dropped.caretShown && dropped.activeAfter === '', `覆盖层内命令条仍应能接拖放并显示插入线：${JSON.stringify(dropped)}`)
+  assert(dropped && dropped.marked && dropped.caretShown && dropped.activeAfter === '', `工具行内命令条应能接拖放并显示插入线：${JSON.stringify(dropped)}`)
   await page.waitForTimeout(220)
   const moved = await page.evaluate(() => ({
     inPins: Boolean(document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.history/forward"]')),
     inLeft: Boolean(document.querySelector('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/forward"]')),
   }))
-  assert(moved.inPins && !moved.inLeft, `拖入覆盖层命令条应落到第二行入口条：${JSON.stringify(moved)}`)
+  assert(moved.inPins && !moved.inLeft, `拖入工具行命令条应落到第二行入口条：${JSON.stringify(moved)}`)
 
-  // 窄窗 720：覆盖层不占行高、无横溢、按钮仍命中
+  // 窄窗 720：工具行仍占 32px、无横溢、按钮仍命中
   await page.setViewportSize({ width: 720, height: 700 })
+  await page.evaluate(() => {
+    document.getElementById('scroll').scrollTop = 0
+  })
   await page.waitForTimeout(250)
   const narrow = await read()
   assert(
-    narrow.headStyle.position === 'absolute' && narrow.headStyle.pointerEvents === 'none' &&
-      Math.abs(narrow.head.t - narrow.bar.b) <= 1 && Math.abs(narrow.scroll.t - narrow.bar.b) <= 1 &&
+    narrow.headStyle.position === 'relative' && narrow.headStyle.bg === narrow.dockBg &&
+      Math.abs(narrow.head.t - narrow.bar.b) <= 1 && Math.abs(narrow.scroll.t - narrow.head.b) <= 1 &&
+      narrow.textBlocks.length > 0 && narrow.textBlocks[0].r.t >= narrow.head.b &&
       narrow.hitPin && narrow.hitPin.inHead && narrow.hitFilter && narrow.hitFilter.inHead &&
       !narrow.overflow,
-    `720 窄窗覆盖层仍应贴顶栏、不占行高、不溢出不挡按钮：${JSON.stringify({ bar: narrow.bar, head: narrow.head, scroll: narrow.scroll, pin: narrow.hitPin, filter: narrow.hitFilter, overflow: narrow.overflow })}`,
+    `720 窄窗工具行仍应铺纸色、正文从其下开始、不溢出不挡按钮：${JSON.stringify({ bar: narrow.bar, head: narrow.head, scroll: narrow.scroll, blocks: narrow.textBlocks, pin: narrow.hitPin, filter: narrow.hitFilter, overflow: narrow.overflow })}`,
   )
 
   await ctx.close()
-  return `覆盖层 absolute/穿透透明，scroll 顶=顶栏底=${r.scroll.t}px（不占行高）；正文可见在其后且命中编辑器；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
+  return `工具行 relative/实底（=中心槽纸色），head=${r.head.t}..${r.head.b}px、scroll 顶=${r.scroll.t}px、首行顶=${r.textBlocks[0].r.t}px；空白区命中工具行不再漏给正文；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
 })
 
 await check('T3e 顶栏入口条：只画图标、第二行中间单段可拖排序落盘、… 选完入口再问放左中右、两侧共用可固定目录（含自动化/AI）', async () => {

@@ -60,40 +60,29 @@
 .center-filter[hidden] {
   display: none;
 }
-/* ---------------------------------------------------------- 第二行编辑器抬头（overlay）
+/* ---------------------------------------------------------- 第二行编辑器抬头（编辑器自带工具行）
    只属于编辑区（页／日记／zoom／块大纲）：装配层按编辑区判据整行 hidden，设置／助手／搜索／
-   阅读／播放等非编辑面不显示这一行（`[hidden]` 全局 display:none !important）。
-   编辑器区靠右依次为：中间命令条 `#topbar-pins`（单段有序列表，自带 `+` 添加）、AI 助手（桌面版，
-   装配层插在过滤前）、当前屏漏斗。它是**绝对定位透明覆盖层**：不占 `#dock-center` 的流式行高，
-   #scroll 从顶栏下直接开始，正文可滚到/露在它后面；空区 pointer-events: none 穿透给编辑器。
-   z 与常驻 chrome 同档，低于一切菜单/浮层。 */
+   阅读／播放等非编辑面不显示这一行（`[hidden]` 全局 display:none !important，不留行高与指针区）。
+   编辑器区靠右依次为：中间命令条 `#topbar-pins`（单段有序列表）、AI 助手（桌面版，装配层插在
+   过滤前）、当前屏漏斗。它是流内的 32px 工具行，铺中心槽纸色（--ui-surface）——
+   不另造色带、不盖在正文上：#scroll 从这一行下缘开始，字号行与按钮永不重叠；
+   它收自己的点击与拖放落点，空白处不再穿透给正文。 */
 .center-head {
-  position: absolute;
-  inset-block-start: var(--ui-topbar-inset);
-  inset-inline: 0;
-  z-index: var(--ui-z-chrome);
+  position: relative;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--ui-gap-2);
   height: var(--ui-topbar-btn);
   padding: 0 var(--ui-gap-4);
-  background: transparent;
-  pointer-events: none;
+  background: var(--ui-surface);
 }
-/* 命令条占满助手星标左侧整条（窄时仍可收缩），内容靠右成组：拖拽时整条都是落点，
-   空闲时容器本身穿透给编辑器，只有按钮收点击。 */
+/* 命令条占满助手星标左侧整条（窄时仍可收缩），内容靠右成组；整条都是拖拽落点 */
 .center-head > .topbar-pins {
   flex: 1 1 auto;
   justify-content: flex-end;
   min-width: 0;
-  pointer-events: none;
-}
-.center-head > .topbar-pins > button {
-  pointer-events: auto;
-}
-body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
-  pointer-events: auto;
 }
 /* 命令条根缘已不是图标簇左缘：空左段落点由光标线按实际插入处标出，不在窗口左缘画假线 */
 .center-head .topbar-pins[data-drop-end='left'] {
@@ -102,7 +91,6 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
 .center-head > .center-filter,
 .center-head > [data-assistant-toggle] {
   flex: 0 0 auto;
-  pointer-events: auto;
 }
 /* ---------------------------------------------------------- tab 条
    **能放得下就平铺，放不下才收进集合**：中段既不被一排重复名字挤爆，也不空成
@@ -251,13 +239,6 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
   color: var(--ui-text);
 }
 /* 助手入口第二行编辑器抬头（紧贴过滤左侧，中间命令条在它左边）；展开态与顶栏开关同一条静默强调 */
-.center-head > [data-assistant-toggle] {
-  flex: 0 0 auto;
-  pointer-events: auto;
-}
-.center-head > [data-assistant-toggle][aria-expanded='true'] {
-  color: var(--ui-text-secondary);
-}
 .center-head > [data-assistant-toggle][aria-expanded='true'] {
   color: var(--ui-text-secondary);
 }
