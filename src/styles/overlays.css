@@ -2785,6 +2785,7 @@
   mask-image: linear-gradient(to right, var(--ui-text) calc(100% - 24px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, var(--ui-text) calc(100% - 24px), transparent 100%);
 }
+/* 头部动作组常驻：入口靠低对比图标自明，不靠 hover 才发现 */
 .ai-batch .batch-head-actions {
   display: flex;
   align-items: center;
@@ -2793,20 +2794,6 @@
   padding: var(--ui-gap-1);
   margin: calc(var(--ui-gap-1) * -1);
   border-radius: var(--ui-radius-md);
-  opacity: 0;
-  pointer-events: auto;
-  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
-}
-.ai-batch .batch-head-actions:hover,
-.ai-batch .batch-head-actions:focus-within,
-.ai-batch .batch-head-actions:has(.batch-sessions-toggle[aria-expanded='true']) {
-  opacity: 1;
-}
-@media (hover: none) {
-  .ai-batch .batch-head-actions { opacity: 1; pointer-events: auto; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ai-batch .batch-head-actions { transition: none; }
 }
 .ai-batch .batch-icon-btn {
   display: inline-flex;
