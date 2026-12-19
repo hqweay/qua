@@ -27,25 +27,21 @@
  * 它是库态、会被分享，键和额度不跟库走。
  */
 
-/** 内置 CLI Agent 工具（设备本机安装，凭据留在各自官方配置里） */
-export const CLI_AGENT_IDS = ['codex', 'claude', 'opencode', 'deepseek-harness'] as const
-export type CliAgentId = (typeof CLI_AGENT_IDS)[number]
-
-export function isCliAgentId(v: unknown): v is CliAgentId {
-  return typeof v === 'string' && (CLI_AGENT_IDS as readonly string[]).includes(v)
-}
-
 /** 每个 CLI Agent 的本机偏好：目前只有手动路径/命令覆盖 */
 export interface CliAgentPref {
   /** 用户填写的可执行文件路径或命令名；空＝自动检测 */
   command?: string
 }
 
+import { CLI_AGENT_IDS, isCliAgentId, type CliAgentId } from './agent-defs.ts'
 import { normalizeAgentSkillsPrefs, type AgentSkillsPrefs } from './skills.ts'
 import { normalizeExternalMcpServersPrefs, type ExternalMcpServer } from './mcp-servers.ts'
 import { normalizeWebPrefs, type AiWebPrefs } from './web.ts'
 import { parseStrictHttpUrl } from './url.ts'
 
+/** 内置 CLI Agent 工具（设备本机安装，凭据留在各自官方配置里） */
+export { CLI_AGENT_IDS, isCliAgentId }
+export type { CliAgentId }
 export type { AgentSkillsPrefs } from './skills.ts'
 export type { ExternalMcpServer } from './mcp-servers.ts'
 export type { AiWebPrefs } from './web.ts'

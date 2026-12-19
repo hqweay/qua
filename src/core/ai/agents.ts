@@ -13,8 +13,8 @@ import {
   parseHttpBaseUrl,
   type AiConfig,
   type AiPrefs,
-  type CliAgentId,
 } from './config.ts'
+import { CLI_AGENTS, agentDefinition, type AgentDefinition, type CliAgentId } from './agent-defs.ts'
 import { isAiQuotaText, isAiTimeoutText, isTransientAiConnectionText, type AiFailure, type AiRunStats } from './provider.ts'
 import { isSafeOpenCodeVariant, openCodeVariantFromOptionId, reasoningCapability } from './reasoning.ts'
 import {
@@ -41,12 +41,8 @@ import {
 
 export { parseCliChatOutput }
 
-export const CLI_AGENTS = [
-  { id: 'codex', name: 'Codex', command: 'codex' },
-  { id: 'claude', name: 'Claude Code', command: 'claude' },
-  { id: 'opencode', name: 'OpenCode', command: 'opencode' },
-  { id: 'deepseek-harness', name: 'DeepSeek Harness', command: 'dsh' },
-] as const
+export { CLI_AGENTS, agentDefinition }
+export type { AgentDefinition }
 
 const AGENT_CONFIG_IDS = Object.fromEntries(
   CLI_AGENTS.map((def, i) => [
@@ -191,10 +187,6 @@ export interface AgentHostOps {
 
 export function agentConfigId(id: CliAgentId): string {
   return AGENT_CONFIG_IDS[id]
-}
-
-export function agentDefinition(id: CliAgentId): (typeof CLI_AGENTS)[number] {
-  return CLI_AGENTS.find((d) => d.id === id) ?? CLI_AGENTS[0]
 }
 
 export function isSafeModelToken(v: string): boolean {
@@ -815,134 +807,108 @@ function safeExists(ops: AgentHostOps, path: string): boolean {
   }
 }
 
-export async function detectAgent(
-  id: CliAgentId,
-  pref: { command?: string } | undefined,
-  ops: AgentHostOps,
-  detectOptions?: AgentDetectOptions,
-): Promise<AgentDetection> {
-  const force = detectOptions?.force === true
-  const runOpts = (timeoutMs: number): AgentRunOptions => ({ timeoutMs, ...(force ? { force: true } : {}) })
-  const def = agentDefinition(id)
-  const override = pref?.command?.trim()
-  const command = sanitizeText(override, 256) ?? def.command
-  const configDir = agentConfigDir(id, ops)
-  const base: AgentDetection = {
-    id,
-    install: 'missing',
-    command,
-    login: 'unknown',
-    models: [],
-    configDir,
-    configFound: false,
+interface AgentDetectContext {
+  id: CliAgentId
+  def: AgentDefinition
+  ops: AgentHostOps
+  file: string
+  version: string | undefined
+  configDir: string
+  ready: AgentDetection
+  runOpts: (timeoutMs: number) => AgentRunOptions
+}
+
+async function detectCodex(ctx: AgentDetectContext): Promise<AgentDetection> {
+  const { ops, file, configDir, ready, runOpts } = ctx
+  const authPath = ops.join(configDir, 'auth.json')
+  const cfgPath = ops.join(configDir, 'config.toml')
+  const cachePath = ops.join(configDir, 'models_cache.json')
+  const authFound = safeExists(ops, authPath)
+  const cfgFound = safeExists(ops, cfgPath)
+  const auth = parseCodexAuth(authFound ? safeRead(ops, authPath) : undefined)
+  const cfg = parseCodexConfig(cfgFound ? safeRead(ops, cfgPath) : undefined)
+  let discovered = parseCodexModels(safeRead(ops, cachePath))
+  if (discovered.length === 0) {
+    const modelsRes = await ops.run(file, ['debug', 'models'], runOpts(15000))
+    if (modelsRes.ok || modelsRes.stdout !== '') discovered = parseCodexModels(modelsRes.stdout)
   }
-
-  const file = ops.resolveExecutable(id, def.command, override || undefined)
-  if (!file) return base
-  const safePath = sanitizeText(file, 1024)
-
-  const versionRes = await ops.run(file, ['--version'], runOpts(5000))
-  if (versionRes.error === 'timeout') return { ...base, path: safePath, install: 'error', error: 'timeout' }
-  if (versionRes.error === 'spawn') return { ...base, path: safePath, install: 'error', error: 'spawn-failed' }
-  if (versionRes.error === 'aborted') return { ...base, path: safePath, install: 'error', error: 'aborted' }
-  const version = parseVersionText(versionRes.stdout) ?? parseVersionText(versionRes.stderr)
-  if (!versionRes.ok && version === undefined) {
-    return { ...base, path: safePath, install: 'error', error: 'spawn-failed' }
+  const ordered = orderModelsWithDefault(discovered, cfg.model)
+  return {
+    ...ready,
+    configFound: authFound || cfgFound,
+    login: auth.loggedIn ? 'logged-in' : 'logged-out',
+    ...(auth.method ? { loginMethod: auth.method } : {}),
+    models: ordered.models,
+    ...(ordered.defaultModel ? { defaultModel: ordered.defaultModel } : {}),
   }
+}
 
-  const ready: AgentDetection = {
-    ...base,
-    install: 'ready',
-    ...(version ? { version } : {}),
-    ...(safePath ? { path: safePath } : {}),
+async function detectClaude(ctx: AgentDetectContext): Promise<AgentDetection> {
+  const { ops, file, version, configDir, ready, runOpts } = ctx
+  const settingsPath = ops.join(configDir, 'settings.json')
+  const settingsFound = safeExists(ops, settingsPath)
+  const localModels = parseClaudeSettings(settingsFound ? safeRead(ops, settingsPath) : undefined).models
+  const manifestModels = claudeManifestModels(version)
+  const models = orderModelsWithDefault([...localModels, ...manifestModels], localModels[0])
+  const status = await ops.run(file, ['auth', 'status'], runOpts(6000))
+  if (status.error === 'timeout') return { ...ready, login: 'error', configFound: settingsFound, models: models.models, ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}), error: 'timeout' }
+  if (status.error === 'spawn') return { ...ready, login: 'error', configFound: settingsFound, models: models.models, ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}), error: 'spawn-failed' }
+  if (status.error === 'aborted') return { ...ready, login: 'error', configFound: settingsFound, models: models.models, ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}), error: 'aborted' }
+  const parsed = parseClaudeStatus(status.stdout)
+  const any = objectOf(status.stdout)
+  if (!any) return { ...ready, login: 'error', configFound: settingsFound, models: models.models, ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}), error: 'bad-output' }
+  return {
+    ...ready,
+    configFound: settingsFound,
+    login: parsed.loggedIn ? 'logged-in' : 'logged-out',
+    ...(parsed.method ? { loginMethod: parsed.method } : {}),
+    models: models.models,
+    ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}),
   }
+}
 
-  if (id === 'codex') {
-    const authPath = ops.join(configDir, 'auth.json')
-    const cfgPath = ops.join(configDir, 'config.toml')
-    const cachePath = ops.join(configDir, 'models_cache.json')
-    const authFound = safeExists(ops, authPath)
-    const cfgFound = safeExists(ops, cfgPath)
-    const auth = parseCodexAuth(authFound ? safeRead(ops, authPath) : undefined)
-    const cfg = parseCodexConfig(cfgFound ? safeRead(ops, cfgPath) : undefined)
-    let discovered = parseCodexModels(safeRead(ops, cachePath))
-    if (discovered.length === 0) {
-      const modelsRes = await ops.run(file, ['debug', 'models'], runOpts(15000))
-      if (modelsRes.ok || modelsRes.stdout !== '') discovered = parseCodexModels(modelsRes.stdout)
-    }
-    const ordered = orderModelsWithDefault(discovered, cfg.model)
-    return {
-      ...ready,
-      configFound: authFound || cfgFound,
-      login: auth.loggedIn ? 'logged-in' : 'logged-out',
-      ...(auth.method ? { loginMethod: auth.method } : {}),
-      models: ordered.models,
-      ...(ordered.defaultModel ? { defaultModel: ordered.defaultModel } : {}),
-    }
+async function detectOpenCode(ctx: AgentDetectContext): Promise<AgentDetection> {
+  const { ops, file, configDir, ready, runOpts } = ctx
+  const cfgPath = ops.join(configDir, 'opencode.json')
+  const authPath = ops.join(openCodeDataDir(ops), 'auth.json')
+  const cfgFound = safeExists(ops, cfgPath)
+  const authFound = safeExists(ops, authPath)
+  const cfg = parseOpenCodeConfig(cfgFound ? safeRead(ops, cfgPath) : undefined)
+  const auth = parseOpenCodeAuth(authFound ? safeRead(ops, authPath) : undefined)
+  // `/api/model` 带逐模型 variants（与 T3 Code 读 OpenCode provider list 同源）；只取 id+variants
+  const apiRes = await ops.run(file, ['api', 'GET', '/api/model'], runOpts(15000))
+  const api = parseOpenCodeApiModels(apiRes.stdout)
+  let discovered = api.models
+  if (discovered.length === 0) {
+    const modelsRes = await ops.run(file, ['models'], runOpts(15000))
+    discovered = modelsRes.stdout === '' && !modelsRes.ok
+      ? []
+      : parseOpenCodeModelsOutput(modelsRes.stdout)
   }
-
-  if (id === 'claude') {
-    const settingsPath = ops.join(configDir, 'settings.json')
-    const settingsFound = safeExists(ops, settingsPath)
-    const localModels = parseClaudeSettings(settingsFound ? safeRead(ops, settingsPath) : undefined).models
-    const manifestModels = claudeManifestModels(version)
-    const models = orderModelsWithDefault([...localModels, ...manifestModels], localModels[0])
-    const status = await ops.run(file, ['auth', 'status'], runOpts(6000))
-    if (status.error === 'timeout') return { ...ready, login: 'error', configFound: settingsFound, models: models.models, ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}), error: 'timeout' }
-    if (status.error === 'spawn') return { ...ready, login: 'error', configFound: settingsFound, models: models.models, ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}), error: 'spawn-failed' }
-    if (status.error === 'aborted') return { ...ready, login: 'error', configFound: settingsFound, models: models.models, ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}), error: 'aborted' }
-    const parsed = parseClaudeStatus(status.stdout)
-    const any = objectOf(status.stdout)
-    if (!any) return { ...ready, login: 'error', configFound: settingsFound, models: models.models, ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}), error: 'bad-output' }
-    return {
-      ...ready,
-      configFound: settingsFound,
-      login: parsed.loggedIn ? 'logged-in' : 'logged-out',
-      ...(parsed.method ? { loginMethod: parsed.method } : {}),
-      models: models.models,
-      ...(models.defaultModel ? { defaultModel: models.defaultModel } : {}),
-    }
+  const configuredModels = discovered.length > 0
+    ? cfg.models.filter(model => !discovered.some(item => item === model || item.endsWith(`/${model}`)))
+    : cfg.models
+  const ordered = orderModelsWithDefault([...discovered, ...configuredModels], cfg.defaultModel)
+  const modelVariants: Record<string, string[]> = {}
+  for (const model of ordered.models) {
+    const fromApi = api.modelVariants[model]
+    const fromCfg = cfg.modelVariants?.[model]
+    const list = fromApi ?? fromCfg
+    if (list !== undefined) modelVariants[model] = [...list]
   }
-
-  if (id === 'opencode') {
-    const cfgPath = ops.join(configDir, 'opencode.json')
-    const authPath = ops.join(openCodeDataDir(ops), 'auth.json')
-    const cfgFound = safeExists(ops, cfgPath)
-    const authFound = safeExists(ops, authPath)
-    const cfg = parseOpenCodeConfig(cfgFound ? safeRead(ops, cfgPath) : undefined)
-    const auth = parseOpenCodeAuth(authFound ? safeRead(ops, authPath) : undefined)
-    // `/api/model` 带逐模型 variants（与 T3 Code 读 OpenCode provider list 同源）；只取 id+variants
-    const apiRes = await ops.run(file, ['api', 'GET', '/api/model'], runOpts(15000))
-    const api = parseOpenCodeApiModels(apiRes.stdout)
-    let discovered = api.models
-    if (discovered.length === 0) {
-      const modelsRes = await ops.run(file, ['models'], runOpts(15000))
-      discovered = modelsRes.stdout === '' && !modelsRes.ok
-        ? []
-        : parseOpenCodeModelsOutput(modelsRes.stdout)
-    }
-    const configuredModels = discovered.length > 0
-      ? cfg.models.filter(model => !discovered.some(item => item === model || item.endsWith(`/${model}`)))
-      : cfg.models
-    const ordered = orderModelsWithDefault([...discovered, ...configuredModels], cfg.defaultModel)
-    const modelVariants: Record<string, string[]> = {}
-    for (const model of ordered.models) {
-      const fromApi = api.modelVariants[model]
-      const fromCfg = cfg.modelVariants?.[model]
-      const list = fromApi ?? fromCfg
-      if (list !== undefined) modelVariants[model] = [...list]
-    }
-    return {
-      ...ready,
-      configFound: cfgFound || authFound,
-      login: auth.loggedIn ? 'logged-in' : 'logged-out',
-      ...(auth.loggedIn ? { loginMethod: 'oauth' as const } : {}),
-      models: ordered.models,
-      ...(ordered.defaultModel ? { defaultModel: ordered.defaultModel } : {}),
-      ...(Object.keys(modelVariants).length > 0 ? { modelVariants } : {}),
-    }
+  return {
+    ...ready,
+    configFound: cfgFound || authFound,
+    login: auth.loggedIn ? 'logged-in' : 'logged-out',
+    ...(auth.loggedIn ? { loginMethod: 'oauth' as const } : {}),
+    models: ordered.models,
+    ...(ordered.defaultModel ? { defaultModel: ordered.defaultModel } : {}),
+    ...(Object.keys(modelVariants).length > 0 ? { modelVariants } : {}),
   }
+}
 
+async function detectDeepSeekHarness(ctx: AgentDetectContext): Promise<AgentDetection> {
+  const { ops, file, configDir, ready } = ctx
   const credPath = ops.join(configDir, '.credentials.yaml')
   const settingsPathImported = ops.join(configDir, 'settings.yaml.imported')
   const settingsPathAlt = ops.join(configDir, 'settings.yaml')
@@ -991,6 +957,77 @@ export async function detectAgent(
   }
 }
 
+interface AgentAdapter {
+  detect: (ctx: AgentDetectContext) => Promise<AgentDetection>
+  chat: (ctx: AgentChatContext) => AgentChatPlan
+  reasoningArgs: (reasoning: string | undefined) => string[]
+}
+
+const AGENT_ADAPTERS: Record<CliAgentId, AgentAdapter> = {
+  codex: { detect: detectCodex, chat: codexChatPlan, reasoningArgs: codexReasoningArgs },
+  claude: { detect: detectClaude, chat: claudeChatPlan, reasoningArgs: claudeReasoningArgs },
+  opencode: { detect: detectOpenCode, chat: openCodeChatPlan, reasoningArgs: noReasoningArgs },
+  'deepseek-harness': {
+    detect: detectDeepSeekHarness,
+    chat: deepSeekHarnessChatPlan,
+    reasoningArgs: noReasoningArgs,
+  },
+}
+
+export async function detectAgent(
+  id: CliAgentId,
+  pref: { command?: string } | undefined,
+  ops: AgentHostOps,
+  detectOptions?: AgentDetectOptions,
+): Promise<AgentDetection> {
+  const force = detectOptions?.force === true
+  const runOpts = (timeoutMs: number): AgentRunOptions => ({ timeoutMs, ...(force ? { force: true } : {}) })
+  const def = agentDefinition(id)
+  const override = pref?.command?.trim()
+  const command = sanitizeText(override, 256) ?? def.command
+  const configDir = agentConfigDir(id, ops)
+  const base: AgentDetection = {
+    id,
+    install: 'missing',
+    command,
+    login: 'unknown',
+    models: [],
+    configDir,
+    configFound: false,
+  }
+
+  const file = ops.resolveExecutable(id, def.command, override || undefined)
+  if (!file) return base
+  const safePath = sanitizeText(file, 1024)
+
+  const versionRes = await ops.run(file, ['--version'], runOpts(5000))
+  if (versionRes.error === 'timeout') return { ...base, path: safePath, install: 'error', error: 'timeout' }
+  if (versionRes.error === 'spawn') return { ...base, path: safePath, install: 'error', error: 'spawn-failed' }
+  if (versionRes.error === 'aborted') return { ...base, path: safePath, install: 'error', error: 'aborted' }
+  const version = parseVersionText(versionRes.stdout) ?? parseVersionText(versionRes.stderr)
+  if (!versionRes.ok && version === undefined) {
+    return { ...base, path: safePath, install: 'error', error: 'spawn-failed' }
+  }
+
+  const ready: AgentDetection = {
+    ...base,
+    install: 'ready',
+    ...(version ? { version } : {}),
+    ...(safePath ? { path: safePath } : {}),
+  }
+
+  return AGENT_ADAPTERS[id].detect({
+    id,
+    def,
+    ops,
+    file,
+    version,
+    configDir,
+    ready,
+    runOpts,
+  })
+}
+
 export async function detectAgents(
   prefs: Partial<Record<CliAgentId, { command?: string }>> | undefined,
   ops: AgentHostOps,
@@ -1020,16 +1057,7 @@ export function sanitizeAgentLoginResult(raw: unknown): AgentLoginResult {
 /* ------------------------------------------------------------ 登录动作 */
 
 export function agentLoginArgs(id: CliAgentId): readonly string[] {
-  switch (id) {
-    case 'codex':
-      return ['login']
-    case 'claude':
-      return ['auth', 'login']
-    case 'opencode':
-      return ['auth', 'login']
-    case 'deepseek-harness':
-      return ['web']
-  }
+  return agentDefinition(id).loginArgs
 }
 
 export async function loginAgent(
@@ -1538,18 +1566,22 @@ function openCodeAcpMcpServers(req: AgentChatRequest): Record<string, unknown>[]
 }
 
 /** 用能力表做白名单：未知/不支持/空档一律不发送 */
-function reasoningArgsFor(agent: CliAgentId, reasoning: string | undefined): string[] {
-  if (reasoning === undefined || reasoning === '') return []
-  const option = reasoningCapability('', '', agent).options.find((o) => o.id === reasoning)
-  if (!option) return []
-  if (agent === 'codex') {
-    const value = option.fields.model_reasoning_effort
-    return typeof value === 'string' ? ['-c', `model_reasoning_effort=${value}`] : []
-  }
-  if (agent === 'claude') {
-    const value = option.fields['--effort']
-    return typeof value === 'string' ? ['--effort', value] : []
-  }
+function cliReasoningOption(agent: CliAgentId, reasoning: string | undefined) {
+  if (reasoning === undefined || reasoning === '') return undefined
+  return reasoningCapability('', '', agent).options.find((o) => o.id === reasoning)
+}
+
+function codexReasoningArgs(reasoning: string | undefined): string[] {
+  const value = cliReasoningOption('codex', reasoning)?.fields.model_reasoning_effort
+  return typeof value === 'string' ? ['-c', `model_reasoning_effort=${value}`] : []
+}
+
+function claudeReasoningArgs(reasoning: string | undefined): string[] {
+  const value = cliReasoningOption('claude', reasoning)?.fields['--effort']
+  return typeof value === 'string' ? ['--effort', value] : []
+}
+
+function noReasoningArgs(): string[] {
   return []
 }
 
@@ -1656,112 +1688,137 @@ export function agentChatArgs(
   const modelArgs = modelToken === 'default' ? [] : ['--model', modelToken]
   const mcp = sanitizeMcp(opts?.mcp)
   const external = sanitizeExternalMcp(opts?.externalMcp)
-  const reasoningArgs = reasoningArgsFor(agent, opts?.reasoning)
   const envBag: Record<string, string> = {}
   if (mcp) envBag[MCP_TOKEN_ENV] = mcp.token
   addExternalEnv(envBag, external)
   const env: Record<string, string> | undefined = Object.keys(envBag).length > 0 ? envBag : undefined
-  switch (agent) {
-    case 'codex': {
-      const codexArgs: string[] = ['-c', 'web_search=disabled']
-      if (mcp) {
-        // 逐键 -c 不出现引号：Windows 走 .cmd 包装时也不会撞上 cmd 引号拒绝
-        codexArgs.push(
-          '-c', `mcp_servers.qua.url=${mcp.url}`,
-          '-c', `mcp_servers.qua.bearer_token_env_var=${MCP_TOKEN_ENV}`,
-          '-c', 'mcp_servers.qua.tool_timeout_sec=900',
-        )
-      }
-      external.forEach((server, index) => {
-        codexArgs.push('-c', `mcp_servers.${server.slug}.url=${server.url}`)
-        if (server.token !== undefined) {
-          codexArgs.push('-c', `mcp_servers.${server.slug}.bearer_token_env_var=${externalTokenEnv(index)}`)
-        }
-        server.headers.forEach((header, headerIndex) => {
-          codexArgs.push(
-            '-c',
-            `mcp_servers.${server.slug}.env_http_headers.${header.name}=${externalHeaderEnv(index, headerIndex)}`,
-          )
-        })
-      })
-      codexArgs.push(...reasoningArgs)
-      return {
-        args: ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--json', ...codexArgs, ...modelArgs, '-'],
-        promptViaStdin: true,
-        ...(env ? { env } : {}),
-      }
+  return AGENT_ADAPTERS[agent].chat({
+    modelToken,
+    modelArgs,
+    options: opts,
+    mcp,
+    external,
+    env,
+    reasoningArgs: AGENT_ADAPTERS[agent].reasoningArgs(opts?.reasoning),
+  })
+
+}
+
+interface AgentChatContext {
+  modelToken: string
+  modelArgs: string[]
+  options: AgentChatOptions | undefined
+  mcp: AgentMcpConfig | null
+  external: readonly SanitizedExternalMcp[]
+  env: Record<string, string> | undefined
+  reasoningArgs: string[]
+}
+
+function codexChatPlan(ctx: AgentChatContext): AgentChatPlan {
+  const { mcp, external, env, reasoningArgs, modelArgs } = ctx
+  const codexArgs: string[] = ['-c', 'web_search=disabled']
+  if (mcp) {
+    // 逐键 -c 不出现引号：Windows 走 .cmd 包装时也不会撞上 cmd 引号拒绝
+    codexArgs.push(
+      '-c', `mcp_servers.qua.url=${mcp.url}`,
+      '-c', `mcp_servers.qua.bearer_token_env_var=${MCP_TOKEN_ENV}`,
+      '-c', 'mcp_servers.qua.tool_timeout_sec=900',
+    )
+  }
+  external.forEach((server, index) => {
+    codexArgs.push('-c', `mcp_servers.${server.slug}.url=${server.url}`)
+    if (server.token !== undefined) {
+      codexArgs.push('-c', `mcp_servers.${server.slug}.bearer_token_env_var=${externalTokenEnv(index)}`)
     }
-    case 'claude': {
-      const claudeBase = [
-        '-p',
-        '--output-format',
-        'stream-json',
-        '--verbose',
-        '--include-partial-messages',
-        '--tools',
-        '',
-        '--disallowedTools',
-        ...CLAUDE_DISALLOWED_BUILTIN_TOOLS,
-      ]
-      const mcpServers: Record<string, unknown> = {}
-      const allowedTools: string[] = []
-      if (mcp) {
-        mcpServers.qua = {
-          type: 'http',
-          url: mcp.url,
-          headers: { Authorization: `Bearer \${${MCP_TOKEN_ENV}}` },
-        }
-        allowedTools.push('mcp__qua__*')
-      }
-      external.forEach((server, index) => {
-        const headers = externalHeadersForClaude(server, index)
-        mcpServers[server.slug] = {
-          type: server.transport === 'sse' ? 'sse' : 'http',
-          url: server.url,
-          ...(Object.keys(headers).length > 0 ? { headers } : {}),
-        }
-        allowedTools.push(`mcp__${server.slug}__*`)
-      })
-      const claudeConfig = JSON.stringify({ mcpServers })
-      return {
-        args: [
-          ...claudeBase,
-          ...modelArgs,
-          ...reasoningArgs,
-          '--strict-mcp-config',
-          ...(allowedTools.length > 0 ? ['--allowedTools', ...allowedTools] : []),
-        ],
-        promptViaStdin: true,
-        ...(env ? { env } : {}),
-        mcpConfig: { prefix: 'qua-claude-mcp', content: claudeConfig },
-      }
+    server.headers.forEach((header, headerIndex) => {
+      codexArgs.push(
+        '-c',
+        `mcp_servers.${server.slug}.env_http_headers.${header.name}=${externalHeaderEnv(index, headerIndex)}`,
+      )
+    })
+  })
+  codexArgs.push(...reasoningArgs)
+  return {
+    args: ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--json', ...codexArgs, ...modelArgs, '-'],
+    promptViaStdin: true,
+    ...(env ? { env } : {}),
+  }
+}
+
+function claudeChatPlan(ctx: AgentChatContext): AgentChatPlan {
+  const { mcp, external, env, reasoningArgs, modelArgs } = ctx
+  const claudeBase = [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--tools',
+    '',
+    '--disallowedTools',
+    ...CLAUDE_DISALLOWED_BUILTIN_TOOLS,
+  ]
+  const mcpServers: Record<string, unknown> = {}
+  const allowedTools: string[] = []
+  if (mcp) {
+    mcpServers.qua = {
+      type: 'http',
+      url: mcp.url,
+      headers: { Authorization: `Bearer \${${MCP_TOKEN_ENV}}` },
     }
-    case 'opencode': {
-      const openCodeArgs = modelToken === 'default' ? [] : ['--model', openCodeModelArg(modelToken, opts?.reasoning)]
-      const incoming: Record<string, unknown> = {}
-      if (mcp) incoming.qua = openCodeMcpEntry(mcp)
-      external.forEach((server, index) => {
-        incoming[server.slug] = openCodeExternalEntry(server, index)
-      })
-      const configContent = mergeOpenCodeConfig(opts?.baseEnv?.OPENCODE_CONFIG_CONTENT, incoming)
-      return {
-        // 后台服务不继承本次 env；--standalone 让本次 invocation 读我们的配置。
-        // --auto 放行未被显式拒绝的工具权限；写权限由 Qua MCP 临时令牌的 read/write 作用域决定（助手不再走逐次审批）。
-        // --thinking 才让 JSONL 输出真实推理块；--format json 才能逐事件送进渲染层。
-        args: ['run', '--standalone', '--auto', '--format', 'json', '--thinking', ...openCodeArgs],
-        promptViaStdin: false,
-        env: { OPENCODE_CONFIG_CONTENT: configContent, ...(env ?? {}) },
-      }
+    allowedTools.push('mcp__qua__*')
+  }
+  external.forEach((server, index) => {
+    const headers = externalHeadersForClaude(server, index)
+    mcpServers[server.slug] = {
+      type: server.transport === 'sse' ? 'sse' : 'http',
+      url: server.url,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
     }
-    case 'deepseek-harness': {
-      const patch = dshInvocationPatch(mcp, modelToken, opts?.reasoning, external)
-      return {
-        args: ['--profile', 'headless', '--json'],
-        promptViaStdin: false,
-        ...(env ? { env } : {}),
-        mcpPatch: patch,
-      }
-    }
+    allowedTools.push(`mcp__${server.slug}__*`)
+  })
+  const claudeConfig = JSON.stringify({ mcpServers })
+  return {
+    args: [
+      ...claudeBase,
+      ...modelArgs,
+      ...reasoningArgs,
+      '--strict-mcp-config',
+      ...(allowedTools.length > 0 ? ['--allowedTools', ...allowedTools] : []),
+    ],
+    promptViaStdin: true,
+    ...(env ? { env } : {}),
+    mcpConfig: { prefix: 'qua-claude-mcp', content: claudeConfig },
+  }
+}
+
+function openCodeChatPlan(ctx: AgentChatContext): AgentChatPlan {
+  const { modelToken, options, mcp, external, env } = ctx
+  const openCodeArgs = modelToken === 'default' ? [] : ['--model', openCodeModelArg(modelToken, options?.reasoning)]
+  const incoming: Record<string, unknown> = {}
+  if (mcp) incoming.qua = openCodeMcpEntry(mcp)
+  external.forEach((server, index) => {
+    incoming[server.slug] = openCodeExternalEntry(server, index)
+  })
+  const configContent = mergeOpenCodeConfig(options?.baseEnv?.OPENCODE_CONFIG_CONTENT, incoming)
+  return {
+    // 后台服务不继承本次 env；--standalone 让本次 invocation 读我们的配置。
+    // --auto 放行未被显式拒绝的工具权限；写权限由 Qua MCP 临时令牌的 read/write 作用域决定（助手不再走逐次审批）。
+    // --thinking 才让 JSONL 输出真实推理块；--format json 才能逐事件送进渲染层。
+    args: ['run', '--standalone', '--auto', '--format', 'json', '--thinking', ...openCodeArgs],
+    promptViaStdin: false,
+    env: { OPENCODE_CONFIG_CONTENT: configContent, ...(env ?? {}) },
+  }
+}
+
+function deepSeekHarnessChatPlan(ctx: AgentChatContext): AgentChatPlan {
+  const { modelToken, options, mcp, external, env } = ctx
+  const patch = dshInvocationPatch(mcp, modelToken, options?.reasoning, external)
+  return {
+    args: ['--profile', 'headless', '--json'],
+    promptViaStdin: false,
+    ...(env ? { env } : {}),
+    mcpPatch: patch,
   }
 }
 

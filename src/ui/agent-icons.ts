@@ -1,4 +1,4 @@
-import type { CliAgentId } from '../core/ai/config.ts'
+import { agentDefinition, type CliAgentId } from '../core/ai/agent-defs.ts'
 
 interface AgentMark {
   viewBox: string
@@ -34,16 +34,7 @@ const AGENT_MARKS: Record<CliAgentId, AgentMark> = {
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
 export function agentBrandLabel(id: CliAgentId): string {
-  switch (id) {
-    case 'codex':
-      return 'Codex'
-    case 'claude':
-      return 'Claude Code'
-    case 'opencode':
-      return 'OpenCode'
-    case 'deepseek-harness':
-      return 'DeepSeek Harness'
-  }
+  return agentDefinition(id).name
 }
 
 /** 在 host 里绘制品牌 mark；颜色/背景由 CSS 的 data-agent 规则控制。 */

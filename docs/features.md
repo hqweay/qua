@@ -94,7 +94,7 @@ An automation is a block that reads "if … then …". Triggers can be manual, a
 
 ## AI
 
-Desktop can talk to your own model service: add a config in Settings → AI assistant → Providers (OpenAI-compatible base URL, model, key). The key goes into the system keychain and is used only in the main process, never returned to the renderer; model configs belong to this machine, not to the library, and never sync. Right-click a block for the AI submenu: **pick icons** (by meaning, falling back to an emoji) and **tidy into reviewable steps**.
+Desktop can talk to your own model service: add a config in Settings → AI assistant → Providers (OpenAI-compatible base URL, model, key). A preset targets a local Magpie gateway at `http://127.0.0.1:3425/v1` (gateway key required, models listed via `/v1/models`) to reuse its subscriptions, account pools, routing groups and Ollama/LM Studio models; this stays an HTTP provider with no MCP tool loop, and CLI-agent runs keep Qua's own per-run model/MCP injection rather than Magpie rewriting their configs. The key goes into the system keychain and is used only in the main process, never returned to the renderer; model configs belong to this machine, not to the library, and never sync. Right-click a block for the AI submenu: **pick icons** (by meaning, falling back to an emoji) and **tidy into reviewable steps**.
 
 ![The AI submenu in the block menu: pick icons or tidy into reviewable steps; nothing is written until you approve](../shots/overlay-AI菜单.png)
 

@@ -41,10 +41,12 @@ export interface AiProviderDeps {
   recentModels: () => readonly string[]
 }
 
+type ProviderPresetId = 'openai' | 'deepseek' | 'ollama' | 'magpie'
+
 interface ProviderPreset {
-  id: string
-  labelId: 'ui.ai.preset.openai' | 'ui.ai.preset.deepseek' | 'ui.ai.preset.ollama'
-  nameId: 'ui.ai.preset.openaiName' | 'ui.ai.preset.deepseekName' | 'ui.ai.preset.ollamaName'
+  id: ProviderPresetId
+  labelId: `ui.ai.preset.${ProviderPresetId}`
+  nameId: `ui.ai.preset.${ProviderPresetId}Name`
   baseUrl: string
 }
 
@@ -53,6 +55,7 @@ const PRESETS: readonly ProviderPreset[] = [
   { id: 'openai', labelId: 'ui.ai.preset.openai', nameId: 'ui.ai.preset.openaiName', baseUrl: 'https://api.openai.com/v1' },
   { id: 'deepseek', labelId: 'ui.ai.preset.deepseek', nameId: 'ui.ai.preset.deepseekName', baseUrl: 'https://api.deepseek.com' },
   { id: 'ollama', labelId: 'ui.ai.preset.ollama', nameId: 'ui.ai.preset.ollamaName', baseUrl: 'http://localhost:11434/v1' },
+  { id: 'magpie', labelId: 'ui.ai.preset.magpie', nameId: 'ui.ai.preset.magpieName', baseUrl: 'http://127.0.0.1:3425/v1' },
 ]
 
 /** 显示名：起过名用名字、否则退到端点；两者都空（刚建、还没填）也要有字 */

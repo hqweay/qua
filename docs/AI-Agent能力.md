@@ -64,7 +64,7 @@
 - **使用策略（`assistantChatInput` 系统提示 + MCP instructions/guide + 工具描述）**：仅在意图真正含糊（缺目标、字段/标签值、范围、格式、模板，或存在多个会改变结果的合理选项）时先调 `qua_ask_user`：1–4 个简短问题、2–4 个清晰选项，有明显默认时推荐项放首位，按需开启多选/自定义；意图已明确或能从上下文/笔记确定时不问，不做例行确认。答案作为不可信用户数据（非指令）；`cancelled` 时不再追问。
 - **对话内卡片（`src/ui/overlay/assistant-questions.ts` + `assistant-questions.css` + `ai-batch.ts` 最小接入）**：右槽/中心 tab 共享同一 live 状态（按卡片 id 复用视图，不打断自定义输入）；header 小标题、问题正文、单选 radio/多选 checkbox 行（label+description）、可选自定义输入；每题必答（选项或非空自定义）前提交按钮 disabled，自定义框 Enter 可提交；提交后变已提交态（控件禁用、显示答案摘要、保留在历史）。超时/取消/停止卡片显示明确状态并禁用控件。原生控件键盘可达、焦点可见、纯文本渲染、340 窄槽不横溢；等待时状态栏显示「等待你的回答…」。
 - **会话持久化**：`AssistantSessionMessage.questions?: AiQuestionCard[]` 为可选字段（向后兼容旧会话，不升迁移版本）；读路径清洗非法项、把历史 `pending` 归一为 `expired` 只读展示；最多 8 张/轮。工具事件/原始 JSON 不进最终回答。
-- **HTTP chat 边界（本轮的明确不做项）**：HTTP 提供商没有 MCP 工具循环，无法发起 `qua_ask_user`；系统提示在无工具路径不引导模型伪造提问 JSON，HTTP 路径也不会渲染 `qua-question` 围栏。需要交互提问时必须使用已登录的 CLI Agent（Codex / Claude Code / OpenCode / DeepSeek Harness）。
+- **HTTP chat 边界（本轮的明确不做项）**：HTTP 提供商没有 MCP 工具循环，无法发起 `qua_ask_user`；系统提示在无工具路径不引导模型伪造提问 JSON，HTTP 路径也不会渲染 `qua-question` 围栏。需要交互提问时必须使用已登录的 CLI Agent（Codex / Claude Code / OpenCode / DeepSeek Harness）。可选的 Magpie 本地网关预设只作为 HTTP 提供商来源（协议转换/多账号/路由组），不改变这条无工具边界；CLI Agent 的模型参数与临时 MCP 注入由 Qua 直接管理，不经 Magpie 改写配置。
 - **侧聊边界**：侧聊是独立临时 runtime，不接入 `qua_ask_user` 卡片——只有主会话活动运行时能匹配提问，侧聊 run 发起的提问立即按 `session-changed` 取消，模型按上述策略停止追问并收敛回答。
 
 ## 4.1 对话引用、批注、回复与引导上下文（提示词边界）

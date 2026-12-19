@@ -7,6 +7,7 @@
  */
 import {
   CLI_AGENTS,
+  agentDefinition,
   agentDetectionUsable,
   reduceAgentAction,
   sanitizeAgentDetections,
@@ -34,30 +35,6 @@ export interface AiAgentsViewDeps extends AiAgentsBridge {
   ai: () => AiPrefs
   saveAi: (next: AiPrefs) => void
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
-}
-
-interface AgentBit {
-  desc: MsgId
-  install: MsgId
-}
-
-const AGENT_BITS: Record<CliAgentId, AgentBit> = {
-  codex: {
-    desc: 'ui.ai.agents.desc.codex',
-    install: 'ui.ai.agents.install.codex',
-  },
-  claude: {
-    desc: 'ui.ai.agents.desc.claude',
-    install: 'ui.ai.agents.install.claude',
-  },
-  opencode: {
-    desc: 'ui.ai.agents.desc.opencode',
-    install: 'ui.ai.agents.install.opencode',
-  },
-  'deepseek-harness': {
-    desc: 'ui.ai.agents.desc.deepseekHarness',
-    install: 'ui.ai.agents.install.deepseekHarness',
-  },
 }
 
 interface AgentCardRefs {
@@ -263,7 +240,6 @@ export class AiAgentsView {
 
   private buildCard(id: CliAgentId): HTMLElement {
     const def = CLI_AGENTS.find((d) => d.id === id) ?? CLI_AGENTS[0]
-    const bit = AGENT_BITS[id]
     const card = document.createElement('article')
     card.className = 'ai-agent-card'
     card.dataset.aiAgent = id
@@ -292,7 +268,7 @@ export class AiAgentsView {
     nameRow.append(name, cliBadge, cmd)
     const desc = document.createElement('p')
     desc.className = 'settings-hint ai-agent-desc'
-    desc.textContent = t(bit.desc)
+    desc.textContent = t(def.desc)
     idBox.append(nameRow, desc)
     top.append(icon, idBox)
 
@@ -576,6 +552,7 @@ export class AiAgentsView {
   private paintCard(id: CliAgentId): void {
     const refs = this.cards.get(id)
     if (!refs) return
+    const def = agentDefinition(id)
     if (!this.loaded) {
       refs.installBadge.dataset.state = 'loading'
       refs.installBadge.textContent = t('ui.ai.agents.checking')
@@ -665,7 +642,7 @@ export class AiAgentsView {
     // 未安装/错误提示
     if (det.install === 'missing') {
       refs.hint.hidden = false
-      refs.hint.textContent = `${t('ui.ai.agents.notInstalledHint')} ${t(AGENT_BITS[id].install)}`
+      refs.hint.textContent = `${t('ui.ai.agents.notInstalledHint')} ${t(def.install)}`
     } else if (det.install === 'error' || det.login === 'error') {
       refs.hint.hidden = false
       refs.hint.textContent = errorText(det.error)
