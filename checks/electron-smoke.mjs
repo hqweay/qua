@@ -2798,8 +2798,8 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
         envX,
         envW,
         gap4: num('--ui-gap-4', 10),
-        rowH: num('--ui-row-h', 28),
-        iconToken: num('--ui-icon-topbar', 18),
+        btnSize: num('--ui-topbar-btn', 32),
+        iconToken: num('--ui-icon-topbar', 20),
         barPhysicalH: barRect.height * z,
         barPhysicalW: barRect.width * z,
         barPhysicalX: barRect.left * z,
@@ -2832,8 +2832,8 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
     if (Math.abs(s.barPhysicalH - 42) > 1) bad.push(`顶栏物理高=${s.barPhysicalH.toFixed(2)}`)
     if (Math.abs(s.barPhysicalW - s.layoutW * factor) > 1) bad.push(`顶栏物理宽=${s.barPhysicalW.toFixed(2)}≠${(s.layoutW * factor).toFixed(2)}`)
     if (Math.abs(s.barPhysicalX) > 1 || Math.abs(s.barPhysicalY) > 1) bad.push(`顶栏原点=${s.barPhysicalX.toFixed(2)},${s.barPhysicalY.toFixed(2)}`)
-    if (Math.abs(s.btnPhysicalW - s.rowH) > 1 || Math.abs(s.btnPhysicalH - s.rowH) > 1) {
-      bad.push(`按钮物理尺寸=${s.btnPhysicalW.toFixed(2)}×${s.btnPhysicalH.toFixed(2)}≠${s.rowH}`)
+    if (Math.abs(s.btnPhysicalW - s.btnSize) > 1 || Math.abs(s.btnPhysicalH - s.btnSize) > 1) {
+      bad.push(`按钮物理尺寸=${s.btnPhysicalW.toFixed(2)}×${s.btnPhysicalH.toFixed(2)}≠${s.btnSize}`)
     }
     if (Math.abs(s.btnCenterOffset) > 1) bad.push(`按钮垂直偏移=${s.btnCenterOffset.toFixed(2)}`)
     if (s.iconSizes.length === 0) bad.push('顶栏无可见图标')

@@ -152,7 +152,7 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
   border-radius: var(--ui-radius-lg);
   transition: background-color var(--ui-dur-1) linear;
   color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-md);
+  font-size: var(--ui-fs-topbar);
   line-height: 1;
   white-space: nowrap;
   cursor: default;

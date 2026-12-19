@@ -430,6 +430,9 @@ body[data-theme-preset='forest-dark'] {
   --ui-fs-lg: 16.5px;
   --ui-fs-xl: 19px;
   --ui-fs-2xl: 24px;
+  /* 顶栏 chrome 字号（页签标题）：与 `--ui-icon-topbar` 同属窗口 chrome 档，不随正文密度变。
+     不搭 `--ui-fs-md`——紧凑密度只改 md，搭它会单缩页签标题而图标/命中区不动。 */
+  --ui-fs-topbar: 14.5px;
   /* 行高 */
   --ui-lh-tight: 1.4;
   --ui-lh-normal: 1.65;

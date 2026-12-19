@@ -273,13 +273,22 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
 test('顶栏图标统一用 --ui-icon-topbar（20px），按钮命中区走放大的 --ui-topbar-btn', () => {
   const tokens = read('../src/styles/tokens.css')
   const shell = read('../src/styles/shell.css')
+  const center = read('../src/styles/center.css')
   assert.match(tokens, /--ui-icon-topbar:\s*20px;/, '应声明更大的顶栏统一图标档 token')
   assert.match(tokens, /--ui-topbar-btn:\s*32px;/, '顶栏/第二行工具按钮命中区应放大到 32px')
   assert.match(tokens, /--ui-tab-h:\s*34px;/, '页签高度应放大到 34px')
+  assert.match(tokens, /--ui-fs-topbar:\s*14\.5px;/, '顶栏 chrome 字号应有独立 token（不搭正文档 --ui-fs-md）')
+  const compact = tokens.match(/body\[data-density='compact'\]\s*\{[^}]*\}/)?.[0] ?? ''
+  assert.doesNotMatch(compact, /--ui-fs-topbar/, '紧凑密度不得缩顶栏 chrome 字号')
+  assert.match(
+    center,
+    /\.center-tab\s*\{[^}]*font-size:\s*var\(--ui-fs-topbar\);/,
+    '页签标题字号走顶栏 chrome 字号 token，不搭 --ui-fs-md',
+  )
   assert.match(
     shell,
     /#topbar \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-topbar\);[^}]*block-size:\s*var\(--ui-icon-topbar\);/,
-    '顶栏所有图标（含 data-size=sm 的入口条图标）统一放大到顶栏档',
+    '顶栏所有图标统一放大到顶栏档（覆盖调用点的局部 data-size）',
   )
   assert.match(
     shell,
