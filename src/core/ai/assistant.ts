@@ -96,7 +96,7 @@ export interface AssistantModelChoice {
 }
 
 function splitAgentModel(agent: CliAgentId | undefined, model: string): { modelName: string; subProvider?: string } {
-  if ((agent === 'opencode' || agent === 'deepseek-harness')) {
+  if (agent === 'opencode' || agent === 'deepseek-harness' || agent === 'pi' || agent === 'oh-my-pi') {
     const slash = model.indexOf('/')
     if (slash > 0) {
       return { subProvider: model.slice(0, slash), modelName: model.slice(slash + 1) }

@@ -429,7 +429,7 @@ export class AiConfigPanel {
       if (cfg.defaultModel !== '' && !models.includes(cfg.defaultModel)) models.unshift(cfg.defaultModel)
       const add = (model: string): void => {
         const slash = model.indexOf('/')
-        const split = (cfg.agent === 'opencode' || cfg.agent === 'deepseek-harness') && slash > 0
+        const split = (cfg.agent === 'opencode' || cfg.agent === 'deepseek-harness' || cfg.agent === 'pi' || cfg.agent === 'oh-my-pi') && slash > 0
           ? { subProvider: model.slice(0, slash), modelName: model.slice(slash + 1) }
           : { modelName: model }
         const name = model !== '' ? model : t('ui.ai.modelUnset')

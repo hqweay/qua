@@ -602,6 +602,9 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   let claudeAssistantText = ''
   let claudeStreamedForMessage = ''
   let claudeThinkingStreamed = ''
+  let piStreamedText = ''
+  let piStreamedThinking = ''
+  let piFinalText: string | null = null
   let toolSeq = 0
   const itemTexts = new Map<string, string>()
   let openCodeMode: 'pending' | 'json' | 'plain' = 'pending'
@@ -881,6 +884,112 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
     }
   }
 
+  const handlePiLike = (o: Record<string, unknown>): void => {
+    const type = typeof o.type === 'string' ? o.type : ''
+    if (type === 'error') {
+      recordCliError(o.error ?? o.message ?? o)
+      failed = true
+      return
+    }
+    if (type === 'message_start') {
+      const message = objectField(o.message)
+      if (message && stringField(message, 'role') === 'assistant') {
+        piStreamedText = ''
+        piStreamedThinking = ''
+      }
+      return
+    }
+    if (type === 'message_update') {
+      const update = objectField(o.assistantMessageEvent)
+      if (!update) return
+      const updateType = typeof update.type === 'string' ? update.type : ''
+      if (updateType === 'text_delta' && typeof update.delta === 'string') {
+        piStreamedText += update.delta
+        emitText(update.delta)
+      } else if (updateType === 'thinking_delta' && typeof update.delta === 'string') {
+        piStreamedThinking += update.delta
+        emitReasoning(update.delta)
+      }
+      return
+    }
+    if (type === 'message_end') {
+      const message = objectField(o.message)
+      if (!message || stringField(message, 'role') !== 'assistant') return
+      const content = Array.isArray(message.content) ? message.content : []
+      let fullText = ''
+      let fullThinking = ''
+      for (const rawBlock of content) {
+        const block = objectField(rawBlock)
+        if (!block) continue
+        if (block.type === 'text' && typeof block.text === 'string') {
+          fullText += block.text
+        } else if (block.type === 'thinking' || block.type === 'reasoning') {
+          const value = typeof block.thinking === 'string' ? block.thinking
+            : typeof block.text === 'string' ? block.text
+              : typeof block.reasoning === 'string' ? block.reasoning : ''
+          if (value !== '') fullThinking += fullThinking === '' ? value : `\n${value}`
+        }
+      }
+      if (fullText !== '') {
+        let delta = ''
+        if (fullText.startsWith(piStreamedText)) delta = fullText.slice(piStreamedText.length)
+        else if (piStreamedText === '') delta = fullText
+        if (delta !== '') emitText(delta)
+        piStreamedText = fullText
+      }
+      if (fullThinking !== '') {
+        let delta = ''
+        if (fullThinking.startsWith(piStreamedThinking)) delta = fullThinking.slice(piStreamedThinking.length)
+        else if (piStreamedThinking === '') delta = fullThinking
+        if (delta !== '') emitReasoning(delta)
+        piStreamedThinking = fullThinking
+      }
+      const stopReason = typeof message.stopReason === 'string' ? message.stopReason : ''
+      const errorMessage = typeof message.errorMessage === 'string' ? message.errorMessage : ''
+      if (stopReason === 'error' || stopReason === 'aborted' || errorMessage !== '') {
+        recordCliError(errorMessage || stopReason || 'error')
+        failed = true
+        return
+      }
+      if (failed) {
+        failed = false
+        terminalErrors.length = 0
+      }
+      piFinalText = fullText
+      return
+    }
+    if (type === 'tool_execution_start' || type === 'tool_execution_update' || type === 'tool_execution_end') {
+      const id = stringField(o, 'toolCallId', 'tool_call_id', 'id') || `tool-${++toolSeq}`
+      const name = stringField(o, 'toolName', 'name') || 'tool'
+      if (type === 'tool_execution_start') {
+        const args = sanitizeToolText(o.args ?? o.input)
+        emitTool({ type: 'tool', id, name, status: 'running', ...(args !== '' ? { args } : {}) })
+      } else if (type === 'tool_execution_update') {
+        const output = toolOutputOf(o.partialResult ?? o.output)
+        if (output !== '') emitTool({ type: 'tool', id, name, status: 'running', output })
+      } else {
+        const failedTool = o.isError === true || o.is_error === true
+        const output = toolOutputOf(o.result ?? o.output)
+        emitTool({
+          type: 'tool',
+          id,
+          name,
+          status: failedTool ? 'failed' : 'success',
+          ...(output !== '' ? { output } : {}),
+        })
+      }
+      return
+    }
+    if (type === 'auto_retry_end' && o.success === false) {
+      recordCliError(o.finalError ?? 'retry failed')
+      failed = true
+      return
+    }
+    if (type === 'notice' && o.level === 'error') {
+      recordCliError(o.message ?? o)
+    }
+  }
+
   const openCodeTextDelta = (kind: 'text' | 'reasoning', id: string, text: string): string => {
     if (text === '') return ''
     if (id === '') return text
@@ -1094,6 +1203,12 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         handleDsh(o)
       }
     }
+    if (agent === 'pi' || agent === 'oh-my-pi') {
+      if (typeof o.type === 'string') {
+        sawStructured = true
+        handlePiLike(o)
+      }
+    }
   }
 
   const processLine = (line: string): void => {
@@ -1188,6 +1303,12 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
       }
       if (agent === 'deepseek-harness') {
         if (explicitFinal !== null) return explicitFinal.trim()
+        if (sawStructured) return streamedAnswer.trim()
+        return cleanRaw
+      }
+      if (agent === 'pi' || agent === 'oh-my-pi') {
+        if (failed) return ''
+        if (piFinalText !== null) return piFinalText.trim()
         if (sawStructured) return streamedAnswer.trim()
         return cleanRaw
       }

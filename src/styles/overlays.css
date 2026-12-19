@@ -3437,6 +3437,12 @@
 .batch-model-badge[data-agent='deepseek-harness'] {
   color: var(--ui-identity-blue);
 }
+.batch-model-badge[data-agent='pi'] {
+  color: var(--ui-identity-purple);
+}
+.batch-model-badge[data-agent='oh-my-pi'] {
+  color: var(--ui-identity-cyan);
+}
 .batch-model-badge[data-placeholder='1'] {
   background: var(--ui-bg-hover);
   color: var(--ui-text-tertiary);
@@ -3663,6 +3669,12 @@
 }
 .batch-provider-badge[data-agent='deepseek-harness'] {
   color: var(--ui-identity-blue);
+}
+.batch-provider-badge[data-agent='pi'] {
+  color: var(--ui-identity-purple);
+}
+.batch-provider-badge[data-agent='oh-my-pi'] {
+  color: var(--ui-identity-cyan);
 }
 .batch-model-pane {
   display: flex;

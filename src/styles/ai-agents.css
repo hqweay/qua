@@ -125,6 +125,16 @@
 .ai-agent-icon[data-agent='opencode'] {
   color: var(--ui-text);
 }
+.ai-agent-icon[data-agent='pi'] {
+  border-color: var(--ui-identity-purple-soft);
+  background: var(--ui-identity-purple-soft);
+  color: var(--ui-identity-purple);
+}
+.ai-agent-icon[data-agent='oh-my-pi'] {
+  border-color: var(--ui-identity-cyan-soft);
+  background: var(--ui-identity-cyan-soft);
+  color: var(--ui-identity-cyan);
+}
 .ai-agent-icon .agent-mark {
   display: block;
   width: 26px;

@@ -298,12 +298,21 @@ test('消毒：渲染层桥返回的未知字段/秘密/非法模型被剔除', 
 })
 
 test('登录：固定 argv 打开官方流程；未安装/打开失败/成功状态封闭可重试', async () => {
-  const { ops, openLog } = makeOps({ execs: { codex: '/opt/codex', claude: '/opt/claude', opencode: '/opt/opencode', 'deepseek-harness': '/opt/dsh' } })
+  const { ops, openLog } = makeOps({
+    execs: {
+      codex: '/opt/codex',
+      claude: '/opt/claude',
+      opencode: '/opt/opencode',
+      'deepseek-harness': '/opt/dsh',
+      pi: '/opt/pi',
+      'oh-my-pi': '/opt/omp',
+    },
+  })
   for (const def of CLI_AGENTS) {
     const res = await loginAgent(def.id, undefined, ops)
     assert.deepEqual(res, { ok: true, state: 'waiting' })
   }
-  assert.deepEqual(openLog.map((l) => l.args), [['login'], ['auth', 'login'], ['auth', 'login'], ['web']])
+  assert.deepEqual(openLog.map((l) => l.args), [['login'], ['auth', 'login'], ['auth', 'login'], ['web'], [], ['login']])
   assert.deepEqual(agentLoginArgs('codex'), ['login'])
 
   const missing = await loginAgent('codex', undefined, makeOps().ops)

@@ -169,6 +169,7 @@ function openRouterCapability(model: string): ReasoningCapability {
 
 const CLI_EFFORT_LEVELS: ReasoningOptionId[] = ['low', 'medium', 'high', 'xhigh', 'max']
 const DSH_EFFORT_LEVELS: ReasoningOptionId[] = ['off', 'low', 'high', 'max']
+const THINKING_FLAG_LEVELS: ReasoningOptionId[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 const OPENCODE_VARIANT_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
 
 /** 变体名会进入 `--model provider/model#variant`：拒绝空值、空白、`#` 与控制字符。 */
@@ -214,7 +215,8 @@ export function openCodeVariantFromOptionId(optionId: string): string | null {
 /**
  * CLI Agent 的真实思考档：Codex 用 `-c model_reasoning_effort=...`，Claude Code 用
  * `--effort ...`，两者都支持 low/medium/high/xhigh/max；DSH 通过 `--patch` 写入
- * `reasoningEffort`（官方 schema 仅接受 off/low/high/max）。OpenCode 的档位是逐模型
+ * `reasoningEffort`（官方 schema 仅接受 off/low/high/max）；Pi / Oh My Pi 用
+ * `--thinking off|minimal|low|medium|high|xhigh|max`。OpenCode 的档位是逐模型
  * 的变体，由本机 OpenCode `/api/model` 读取后经 `--model provider/model#variant` 传入。
  */
 function cliCapability(agent: CliAgentId, variants?: readonly string[]): ReasoningCapability {
@@ -233,6 +235,12 @@ function cliCapability(agent: CliAgentId, variants?: readonly string[]): Reasoni
       return capability('supported', 'deepseek-harness', DSH_EFFORT_LEVELS.map(id => ({
         id,
         fields: { reasoningEffort: id },
+      })))
+    case 'pi':
+    case 'oh-my-pi':
+      return capability('supported', agent, THINKING_FLAG_LEVELS.map(id => ({
+        id,
+        fields: { '--thinking': id },
       })))
     case 'opencode':
       return openCodeReasoningCapability(variants)

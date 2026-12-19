@@ -5,11 +5,11 @@
  * 是固定数组，不拼 shell；笔记/提示通过 stdin 或单个 argv 传给 CLI，不执行。
  * 输出只留在内存里做状态判断，不回传渲染层，也不写日志。
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
-import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, win32 as pathWin32 } from 'node:path'
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep, win32 as pathWin32 } from 'node:path'
 import { spawn } from 'node:child_process'
 import {
   agentDefinition,
@@ -76,6 +76,8 @@ const KNOWN_ENTRIES: Record<CliAgentId, readonly string[]> = {
   claude: ['@anthropic-ai/claude-code/bin/claude.exe', '@anthropic-ai/claude-code/bin/claude'],
   opencode: ['@opencode/cli/bin/opencode.exe', '@opencode/cli/bin/opencode'],
   'deepseek-harness': ['@deepseek-ai/dsh/lib/bin.js'],
+  pi: [],
+  'oh-my-pi': [],
 }
 
 const CODEX_TARGETS: Record<string, { pkg: string; triple: string }> = {
@@ -1038,6 +1040,94 @@ function loginTerminalScript(file: string, args: readonly string[]): string | nu
   return `& $env:QUA_AGENT_CMD ${args.map(psQuote).join(' ')}`.trim()
 }
 
+function shellQuoteSingle(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
+}
+
+function spawnDetachedTerminal(
+  exe: string,
+  argv: readonly string[],
+  env: Record<string, string | undefined>,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (ok: boolean): void => {
+      if (settled) return
+      settled = true
+      resolve(ok)
+    }
+    try {
+      const child = spawn(exe, [...argv], {
+        detached: true,
+        shell: false,
+        windowsHide: false,
+        stdio: 'ignore',
+        env: { ...process.env, ...env } as NodeJS.ProcessEnv,
+      })
+      child.once('error', () => finish(false))
+      child.once('spawn', () => {
+        child.unref()
+        finish(true)
+      })
+    } catch {
+      finish(false)
+    }
+  })
+}
+
+/** 需要 TTY 的登录流程（Pi / Oh My Pi 的交互登录）：在系统终端里启动而不是无终端直接 spawn。 */
+async function openInteractiveTerminal(
+  file: string,
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+  platform: string,
+): Promise<{ ok: boolean; reason?: AgentErrorCode }> {
+  const ext = extname(file).toLowerCase()
+  const terminalNeedsNode = ext === '.js' || ext === '.mjs' || ext === '.cjs'
+  const program = terminalNeedsNode ? process.execPath : file
+  const argv = terminalNeedsNode ? [file, ...args] : [...args]
+  if (platform === 'darwin') {
+    const scriptPath = join(tmpdir(), `qua-agent-login-${randomBytes(12).toString('hex')}.command`)
+    const command = [program, ...argv].map(shellQuoteSingle).join(' ')
+    const script = `#!/bin/sh\n${terminalNeedsNode ? 'export ELECTRON_RUN_AS_NODE=1\n' : ''}exec ${command}\n`
+    try {
+      writeFileSync(scriptPath, script, { encoding: 'utf8', flag: 'wx', mode: 0o700 })
+    } catch {
+      return { ok: false, reason: 'open-terminal-failed' }
+    }
+    const opened = await spawnDetachedTerminal('/usr/bin/open', ['-a', 'Terminal', scriptPath], env)
+    if (!opened) {
+      try {
+        unlinkSync(scriptPath)
+      } catch {
+        /* ignore */
+      }
+      return { ok: false, reason: 'open-terminal-failed' }
+    }
+    const timer = setTimeout(() => {
+      try {
+        unlinkSync(scriptPath)
+      } catch {
+        /* ignore */
+      }
+    }, 30_000)
+    timer.unref()
+    return { ok: true }
+  }
+  const candidates: readonly string[][] = [
+    ['x-terminal-emulator', '-e', program, ...argv],
+    ['gnome-terminal', '--', program, ...argv],
+    ['konsole', '-e', program, ...argv],
+    ['xfce4-terminal', '-x', program, ...argv],
+    ['xterm', '-e', program, ...argv],
+  ]
+  for (const [exe, ...rest] of candidates) {
+    if (!exe) continue
+    if (await spawnDetachedTerminal(exe, rest, env)) return { ok: true }
+  }
+  return { ok: false, reason: 'open-terminal-failed' }
+}
+
 function openTerminal(
   id: CliAgentId,
   file: string,
@@ -1048,6 +1138,9 @@ function openTerminal(
   const terminalFile = findTerminalCommand(id, file, env)
   const terminalExt = extname(terminalFile).toLowerCase()
   const terminalNeedsNode = terminalExt === '.js' || terminalExt === '.mjs' || terminalExt === '.cjs'
+  if (platform !== 'win32' && agentDefinition(id).loginTerminal === true) {
+    return openInteractiveTerminal(terminalFile, args, env, platform)
+  }
   if (platform === 'win32' && !terminalNeedsNode) {
     const script = loginTerminalScript(terminalFile, args)
     if (script === null) return Promise.resolve({ ok: false, reason: 'bad-args' })
@@ -1110,10 +1203,10 @@ function openTerminal(
   })
 }
 
-const TEMP_PREFIXES = ['qua-dsh-mcp', 'qua-claude-mcp'] as const
+const TEMP_PREFIXES = ['qua-dsh-mcp', 'qua-claude-mcp', 'qua-pi-mcp'] as const
 type TempPrefix = (typeof TEMP_PREFIXES)[number]
 
-const TEMP_FILE_RE = /^qua-(?:dsh-mcp-[0-9a-f]{24}\.yml|claude-mcp-[0-9a-f]{24}\.json)$/
+const TEMP_FILE_RE = /^qua-(?:dsh-mcp-[0-9a-f]{24}\.yml|claude-mcp-[0-9a-f]{24}\.json|pi-mcp-[0-9a-f]{24}\.ts)$/
 
 function resolveTempPrefix(prefix: string | undefined): TempPrefix {
   return prefix !== undefined && (TEMP_PREFIXES as readonly string[]).includes(prefix)
@@ -1123,7 +1216,7 @@ function resolveTempPrefix(prefix: string | undefined): TempPrefix {
 
 function writeAgentTempFile(content: string, prefix?: string): string {
   const resolved = resolveTempPrefix(prefix)
-  const ext = resolved === 'qua-claude-mcp' ? '.json' : '.yml'
+  const ext = resolved === 'qua-claude-mcp' ? '.json' : resolved === 'qua-pi-mcp' ? '.ts' : '.yml'
   const path = join(tmpdir(), `${resolved}-${randomBytes(12).toString('hex')}${ext}`)
   // wx 拒绝跟随已存在的同名文件/符号链接；0600 在类 Unix 上只给当前用户读
   writeFileSync(path, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
@@ -1157,6 +1250,21 @@ function removeAgentTempDir(path: string): void {
   }
 }
 
+function writeAgentWorkFile(dir: string, relativePath: string, content: string): boolean {
+  try {
+    const fullDir = resolve(dir)
+    if (dirname(fullDir) !== resolve(tmpdir()) || !basename(fullDir).startsWith(TEMP_WORK_DIR_PREFIX)) return false
+    if (!statSync(fullDir).isDirectory()) return false
+    const target = resolve(fullDir, relativePath)
+    if (target !== fullDir && !target.startsWith(`${fullDir}${sep}`)) return false
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, content, { encoding: 'utf8', mode: 0o600 })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function createAgentHostOps(): AgentHostOps {
   const platform = process.platform
   const env = process.env as Record<string, string | undefined>
@@ -1180,6 +1288,7 @@ export function createAgentHostOps(): AgentHostOps {
     runAcp: (file, args, opts) => runPooledAcp(file, args, opts, env, platform),
     writeTempFile: (content, prefix) => writeAgentTempFile(content, prefix),
     removeTempFile: (path) => removeAgentTempFile(path),
+    writeWorkFile: (dir, relativePath, content) => writeAgentWorkFile(dir, relativePath, content),
     createTempDir: () => writeAgentTempDir(),
     removeTempDir: (path) => removeAgentTempDir(path),
     openTerminal: (id, file, args, extraEnv) => openTerminal(id, file, args, extraEnv ?? env, platform),

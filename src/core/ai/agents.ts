@@ -174,6 +174,8 @@ export interface AgentHostOps {
   /** 写入本次调用专用临时文件（系统临时目录、随机名、权限受限），返回路径；失败可抛错或返回空 */
   writeTempFile?: (content: string, prefix?: string) => string | undefined
   removeTempFile?: (path: string) => void
+  /** 本次调用专用工作目录里的相对文件（如 Omp 的项目级 MCP 配置）；失败时降级丢弃本次 MCP */
+  writeWorkFile?: (dir: string, relativePath: string, content: string) => boolean
   /** 创建本次调用专用的空工作目录；失败可抛错或返回空 */
   createTempDir?: (prefix?: string) => string | undefined
   removeTempDir?: (path: string) => void
@@ -471,6 +473,107 @@ export function parseDshSelection(raw: unknown): DshSelection {
   return fallbackModel ? { model: fallbackModel } : {}
 }
 
+/** Pi 官方 `auth.json`：只出登录状态与方式，不保留任何密钥/刷新令牌。 */
+export function parsePiAuth(raw: unknown): { loggedIn: boolean; method?: AgentLoginMethod } {
+  const obj = objectOf(raw)
+  if (!obj) return { loggedIn: false }
+  let count = 0
+  let oauth = false
+  for (const value of Object.values(obj)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+    const entry = value as Record<string, unknown>
+    const hasSecret = nonEmptyString(entry.key) || nonEmptyString(entry.access)
+      || nonEmptyString(entry.refresh) || nonEmptyString(entry.token) || nonEmptyString(entry.access_token)
+    if (!hasSecret) continue
+    count += 1
+    const type = typeof entry.type === 'string' ? entry.type.toLowerCase() : ''
+    if (type.includes('oauth') || nonEmptyString(entry.access) || nonEmptyString(entry.refresh)) oauth = true
+  }
+  if (count === 0) return { loggedIn: false }
+  return { loggedIn: true, method: oauth ? 'oauth' : 'api-key' }
+}
+
+/** Pi `settings.json` 的默认模型：`defaultProvider` + `defaultModel` 拼成 `provider/model`。 */
+export function parsePiSettings(raw: unknown): { defaultModel?: string } {
+  const obj = objectOf(raw)
+  if (!obj) return {}
+  const provider = nonEmptyString(obj.defaultProvider) ? obj.defaultProvider.trim() : ''
+  const model = nonEmptyString(obj.defaultModel) ? obj.defaultModel.trim() : ''
+  const token = provider !== '' && model !== '' ? `${provider}/${model}` : model
+  return token !== '' && isSafeModelToken(token) ? { defaultModel: token } : {}
+}
+
+/** Pi `--list-models` 表格输出：第一列 provider、第二列 model，拼成 `provider/model`。 */
+export function parsePiModelsOutput(raw: string): string[] {
+  const out: string[] = []
+  const text = raw.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (trimmed === '' || /^[-= ]+$/.test(trimmed)) continue
+    const parts = trimmed.split(/\s+/)
+    if (parts.length < 4) continue
+    const [provider, model, context, maxOut] = parts
+    if (!provider || !model || !context || !maxOut || provider === 'provider' || model === 'model') continue
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(provider) || !isSafeModelToken(model)) continue
+    if (!/^(?:[0-9]+(?:\.[0-9]+)?[KMBT]?|-)$/.test(context) || !/^(?:[0-9]+(?:\.[0-9]+)?[KMBT]?|-)$/.test(maxOut)) continue
+    const token = `${provider}/${model}`
+    if (!isSafeModelToken(token)) continue
+    addUniqueModel(out, token, 2000)
+  }
+  return out
+}
+
+/** Oh My Pi `omp models --json`：只取 chat 模型的 `selector`（`provider/id`），其他元数据丢弃。 */
+export function parseOmpModelsJson(raw: unknown): string[] {
+  const text = typeof raw === 'string' ? raw : ''
+  const obj = objectOf(text)
+  if (!obj || !Array.isArray(obj.models)) return []
+  const out: string[] = []
+  for (const item of obj.models) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const o = item as Record<string, unknown>
+    if (typeof o.kind === 'string' && o.kind !== 'chat') continue
+    const provider = nonEmptyString(o.provider) ? o.provider.trim() : ''
+    const id = nonEmptyString(o.id) ? o.id.trim() : ''
+    const fallback = provider !== '' && id !== '' ? `${provider}/${id}` : ''
+    const selector = nonEmptyString(o.selector) ? o.selector.trim() : fallback
+    if (selector === '' || !isSafeModelToken(selector)) continue
+    addUniqueModel(out, selector, 2000)
+  }
+  return out
+}
+
+/** Oh My Pi `config.yml` 的 `modelRoles.default`（行内 map 或块状 YAML 都接受）。 */
+export function parseOmpDefaultModel(raw: string | undefined): string | undefined {
+  if (raw === undefined || raw === '') return undefined
+  const clean = (v: string): string | undefined => {
+    const s = v.trim().replace(/\s+#.*$/, '').replace(/^["']|["']$/g, '').trim()
+    return s !== '' && isSafeModelToken(s) ? s : undefined
+  }
+  const inline = raw.match(/^\s*modelRoles\s*:\s*\{([^}]*)\}/m)
+  if (inline) {
+    const kv = inline[1]!.match(/(?:^|,)\s*default\s*:\s*([^,}]+)/)
+    if (kv) return clean(kv[1]!)
+  }
+  let inRoles = false
+  let rolesIndent = -1
+  for (const line of raw.split(/\r?\n/)) {
+    if (/^\s*(#|$)/.test(line)) continue
+    const indent = line.match(/^\s*/)?.[0].length ?? 0
+    if (inRoles && indent <= rolesIndent) inRoles = false
+    if (/^\s*modelRoles\s*:\s*$/.test(line)) {
+      inRoles = true
+      rolesIndent = indent
+      continue
+    }
+    if (inRoles) {
+      const kv = line.match(/^\s+default\s*:\s*(.+)$/)
+      if (kv) return clean(kv[1]!)
+    }
+  }
+  return undefined
+}
+
 export function parseCodexModels(raw: unknown): string[] {
   const obj = objectOf(raw)
   if (!obj || !Array.isArray(obj.models)) return []
@@ -539,7 +642,7 @@ export function parseVersionText(raw: string): string | undefined {
   const line = raw.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).map((s) => s.trim()).find((s) => s !== '')
   if (!line) return undefined
   const clean = line.slice(0, 80)
-  return /^[0-9A-Za-z._+()@ -]+$/.test(clean) ? clean : undefined
+  return /^[0-9A-Za-z._+()@/ -]+$/.test(clean) ? clean : undefined
 }
 
 /* ------------------------------------------------------------ 模型目录（只读本机官方来源） */
@@ -782,6 +885,16 @@ function agentConfigDir(id: CliAgentId, ops: AgentHostOps): string {
       ? ops.join(env.XDG_CONFIG_HOME.trim(), 'opencode')
       : ops.join(ops.home, '.config', 'opencode')
   }
+  if (id === 'pi') {
+    return nonEmptyString(env.PI_CODING_AGENT_DIR)
+      ? env.PI_CODING_AGENT_DIR.trim()
+      : ops.join(ops.home, '.pi', 'agent')
+  }
+  if (id === 'oh-my-pi') {
+    return nonEmptyString(env.PI_CODING_AGENT_DIR)
+      ? env.PI_CODING_AGENT_DIR.trim()
+      : ops.join(ops.home, '.omp', 'agent')
+  }
   return nonEmptyString(env.DSH_HOME) ? env.DSH_HOME.trim() : ops.join(ops.home, '.dsh')
 }
 
@@ -957,6 +1070,60 @@ async function detectDeepSeekHarness(ctx: AgentDetectContext): Promise<AgentDete
   }
 }
 
+async function detectPi(ctx: AgentDetectContext): Promise<AgentDetection> {
+  const { ops, file, configDir, ready, runOpts } = ctx
+  const authPath = ops.join(configDir, 'auth.json')
+  const modelsPath = ops.join(configDir, 'models.json')
+  const settingsPath = ops.join(configDir, 'settings.json')
+  const authFound = safeExists(ops, authPath)
+  const modelsFound = safeExists(ops, modelsPath)
+  const settingsFound = safeExists(ops, settingsPath)
+  const auth = parsePiAuth(authFound ? safeRead(ops, authPath) : undefined)
+  const settings = parsePiSettings(settingsFound ? safeRead(ops, settingsPath) : undefined)
+  const listRes = await ops.run(file, ['--list-models'], runOpts(20000))
+  const configFound = authFound || modelsFound || settingsFound
+  if (listRes.error === 'timeout' || listRes.error === 'spawn' || listRes.error === 'aborted') {
+    const err = listRes.error === 'timeout' ? 'timeout' : listRes.error === 'spawn' ? 'spawn-failed' : 'aborted'
+    return { ...ready, login: 'error', configFound, error: err }
+  }
+  const models = parsePiModelsOutput(listRes.stdout)
+  const loggedIn = auth.loggedIn || models.length > 0
+  const method = auth.method ?? (loggedIn ? 'api-key' : undefined)
+  const ordered = orderModelsWithDefault(models, settings.defaultModel)
+  return {
+    ...ready,
+    configFound,
+    login: loggedIn ? 'logged-in' : 'logged-out',
+    ...(method ? { loginMethod: method } : {}),
+    models: ordered.models,
+    ...(ordered.defaultModel ? { defaultModel: ordered.defaultModel } : {}),
+  }
+}
+
+async function detectOhMyPi(ctx: AgentDetectContext): Promise<AgentDetection> {
+  const { ops, file, configDir, ready, runOpts } = ctx
+  const cfgPath = ops.join(configDir, 'config.yml')
+  const modelsPath = ops.join(configDir, 'models.yml')
+  const mcpPath = ops.join(configDir, 'mcp.json')
+  const configFound = safeExists(ops, cfgPath) || safeExists(ops, modelsPath) || safeExists(ops, mcpPath)
+  const defaultModel = parseOmpDefaultModel(safeRead(ops, cfgPath))
+  const listRes = await ops.run(file, ['models', '--json'], runOpts(20000))
+  if (listRes.error === 'timeout' || listRes.error === 'spawn' || listRes.error === 'aborted') {
+    const err = listRes.error === 'timeout' ? 'timeout' : listRes.error === 'spawn' ? 'spawn-failed' : 'aborted'
+    return { ...ready, login: 'error', configFound, error: err }
+  }
+  const models = parseOmpModelsJson(listRes.stdout)
+  const loggedIn = models.length > 0
+  const ordered = orderModelsWithDefault(models, defaultModel)
+  return {
+    ...ready,
+    configFound,
+    login: loggedIn ? 'logged-in' : 'logged-out',
+    models: ordered.models,
+    ...(ordered.defaultModel ? { defaultModel: ordered.defaultModel } : {}),
+  }
+}
+
 interface AgentAdapter {
   detect: (ctx: AgentDetectContext) => Promise<AgentDetection>
   chat: (ctx: AgentChatContext) => AgentChatPlan
@@ -972,6 +1139,8 @@ const AGENT_ADAPTERS: Record<CliAgentId, AgentAdapter> = {
     chat: deepSeekHarnessChatPlan,
     reasoningArgs: noReasoningArgs,
   },
+  pi: { detect: detectPi, chat: piChatPlan, reasoningArgs: piReasoningArgs },
+  'oh-my-pi': { detect: detectOhMyPi, chat: ohMyPiChatPlan, reasoningArgs: ohMyPiReasoningArgs },
 }
 
 export async function detectAgent(
@@ -1180,6 +1349,10 @@ export interface AgentChatPlan {
   mcpPatch?: string
   /** Claude Code 每次调用写入临时 `--mcp-config` 文件的内容与前缀（不含 token，路径不进 plan.args） */
   mcpConfig?: { prefix: string; content: string }
+  /** Pi 每次调用写入临时扩展并通过 `-e builtin:mcp -e <path>` 注册本次 MCP（不含 token） */
+  mcpExtension?: { prefix: string; content: string }
+  /** Omp 每次调用写入工作目录的项目级配置文件（如 `.omp/mcp.json`；token 只以 env 引用出现） */
+  workFiles?: readonly { path: string; content: string }[]
 }
 
 const MCP_TOKEN_ENV = 'QUA_API_TOKEN'
@@ -1571,6 +1744,11 @@ function cliReasoningOption(agent: CliAgentId, reasoning: string | undefined) {
   return reasoningCapability('', '', agent).options.find((o) => o.id === reasoning)
 }
 
+function thinkingFlagArgs(agent: CliAgentId, reasoning: string | undefined): string[] {
+  const value = cliReasoningOption(agent, reasoning)?.fields['--thinking']
+  return typeof value === 'string' ? ['--thinking', value] : []
+}
+
 function codexReasoningArgs(reasoning: string | undefined): string[] {
   const value = cliReasoningOption('codex', reasoning)?.fields.model_reasoning_effort
   return typeof value === 'string' ? ['-c', `model_reasoning_effort=${value}`] : []
@@ -1583,6 +1761,14 @@ function claudeReasoningArgs(reasoning: string | undefined): string[] {
 
 function noReasoningArgs(): string[] {
   return []
+}
+
+function piReasoningArgs(reasoning: string | undefined): string[] {
+  return thinkingFlagArgs('pi', reasoning)
+}
+
+function ohMyPiReasoningArgs(reasoning: string | undefined): string[] {
+  return thinkingFlagArgs('oh-my-pi', reasoning)
 }
 
 function dshReasoningEffort(reasoning: string | undefined): string | undefined {
@@ -1822,6 +2008,136 @@ function deepSeekHarnessChatPlan(ctx: AgentChatContext): AgentChatPlan {
   }
 }
 
+const PI_MCP_EXTENSION_SOURCE = [
+  'export default function (pi) {',
+  '  let servers = []',
+  '  try {',
+  "    const parsed = JSON.parse(process.env.QUA_MCP_SERVERS || '[]')",
+  '    if (Array.isArray(parsed)) servers = parsed',
+  '  } catch {}',
+  '  const allowed = []',
+  '  for (const server of servers) {',
+  '    if (!server || typeof server.name !== "string" || typeof server.url !== "string") continue',
+  '    const headers = {}',
+  '    if (server.headers && typeof server.headers === "object") {',
+  '      for (const key of Object.keys(server.headers)) {',
+  '        const envName = server.headers[key]',
+  '        const value = typeof envName === "string" ? process.env[envName] : ""',
+  '        if (typeof value === "string" && value !== "") headers[key] = value',
+  '      }',
+  '    }',
+  '    if (typeof server.bearerEnv === "string") {',
+  '      const token = process.env[server.bearerEnv]',
+  '      if (typeof token === "string" && token !== "") headers.Authorization = "Bearer " + token',
+  '    }',
+  '    const config = { url: server.url, exposure: "direct", description: "Qua notes and tools" }',
+  '    if (Object.keys(headers).length > 0) config.headers = headers',
+  '    pi.registerMcpServer(server.name, config)',
+  '    allowed.push("mcp__" + server.name + "__")',
+  '  }',
+  '  pi.on("tool_call", async (event) => {',
+  '    const name = event && typeof event.toolName === "string" ? event.toolName : ""',
+  '    for (const prefix of allowed) if (name.startsWith(prefix)) return undefined',
+  '    return { block: true, reason: "This tool is not available in this Qua session." }',
+  '  })',
+  '}',
+  '',
+].join('\n')
+
+function piChatPlan(ctx: AgentChatContext): AgentChatPlan {
+  const { modelArgs, mcp, external, env, reasoningArgs } = ctx
+  const args = [
+    '--mode', 'json',
+    '--no-session',
+    '--no-extensions',
+    '--no-builtin-tools',
+    '--no-skills',
+    '--no-prompt-templates',
+    '--no-context-files',
+    ...modelArgs,
+    ...reasoningArgs,
+  ]
+  const servers: Record<string, unknown>[] = []
+  if (mcp) servers.push({ name: 'qua', url: mcp.url, bearerEnv: MCP_TOKEN_ENV })
+  external.forEach((server, index) => {
+    const headers: Record<string, string> = {}
+    server.headers.forEach((header, headerIndex) => {
+      headers[header.name] = externalHeaderEnv(index, headerIndex)
+    })
+    servers.push({
+      name: server.slug,
+      url: server.url,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      ...(server.token !== undefined ? { bearerEnv: externalTokenEnv(index) } : {}),
+    })
+  })
+  if (servers.length === 0) {
+    return { args, promptViaStdin: true, ...(env ? { env } : {}) }
+  }
+  const envWithServers: Record<string, string> = {
+    ...(env ?? {}),
+    QUA_MCP_SERVERS: JSON.stringify(servers),
+  }
+  return {
+    args,
+    promptViaStdin: true,
+    env: envWithServers,
+    mcpExtension: { prefix: 'qua-pi-mcp', content: PI_MCP_EXTENSION_SOURCE },
+  }
+}
+
+function ohMyPiChatPlan(ctx: AgentChatContext): AgentChatPlan {
+  const { modelArgs, mcp, external, env, reasoningArgs } = ctx
+  const mcpServers: Record<string, unknown> = {}
+  if (mcp) {
+    mcpServers.qua = {
+      type: 'http',
+      url: mcp.url,
+      headers: { Authorization: `Bearer \${${MCP_TOKEN_ENV}}` },
+    }
+  }
+  external.forEach((server, index) => {
+    const headers: Record<string, string> = {}
+    server.headers.forEach((header, headerIndex) => {
+      headers[header.name] = `\${${externalHeaderEnv(index, headerIndex)}}`
+    })
+    if (server.token !== undefined) {
+      headers.Authorization = `Bearer \${${externalTokenEnv(index)}}`
+    }
+    mcpServers[server.slug] = {
+      type: server.transport === 'sse' ? 'sse' : 'http',
+      url: server.url,
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+    }
+  })
+  const names = Object.keys(mcpServers)
+  const args = [
+    '--mode', 'json',
+    '--print',
+    '--no-session',
+    '--no-extensions',
+    '--no-skills',
+    '--no-rules',
+    '--no-context-files',
+    '--no-lsp',
+    '--no-judge',
+    '--no-spotlight',
+    '--no-title',
+    '--tools=',
+    ...(names.length > 0 ? [`--only-mcp=${names.join(',')}`] : []),
+    ...modelArgs,
+    ...reasoningArgs,
+  ]
+  return {
+    args,
+    promptViaStdin: true,
+    env: { ...(env ?? {}), PI_AUTO_QA: '0' },
+    ...(names.length > 0
+      ? { workFiles: [{ path: '.omp/mcp.json', content: JSON.stringify({ mcpServers }, null, 2) }] }
+      : {}),
+  }
+}
+
 /** 用户等待提问/审批（最长约 10 分钟）必须完整落在 CLI 对话预算内；别再用 180s 总时限截断正常 Agent */
 export const CLI_CHAT_TIMEOUT_MS = 30 * 60_000
 
@@ -1922,6 +2238,16 @@ function writeTempPlanFile(
   }
   if (typeof written === 'string' && written !== '') removeTempPlanFile(ops, written)
   return undefined
+}
+
+function stripMcpEnv(env: Record<string, string> | undefined): Record<string, string> | undefined {
+  if (env === undefined) return undefined
+  const next: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (key === MCP_TOKEN_ENV || key === 'QUA_MCP_SERVERS' || key.startsWith('QUA_EXT_MCP_')) continue
+    next[key] = value
+  }
+  return Object.keys(next).length > 0 ? next : undefined
 }
 
 function insertMcpConfigArgs(args: readonly string[], path: string): string[] {
@@ -2036,9 +2362,36 @@ async function runAgentChatBody(
       planArgs = stripClaudeMcpArgs(planArgs)
     }
   }
+  if (plan.mcpExtension !== undefined) {
+    const extensionPath = writeTempPlanFile(ops, plan.mcpExtension.content, plan.mcpExtension.prefix)
+    if (extensionPath !== undefined) {
+      tempPaths.push(extensionPath)
+      planArgs = [...planArgs, '-e', 'builtin:mcp', '-e', extensionPath]
+    } else {
+      mcpDegraded = true
+    }
+  }
+  if (plan.workFiles !== undefined && plan.workFiles.length > 0) {
+    const writeWorkFile = ops.writeWorkFile
+    let ok = workDir !== undefined && typeof writeWorkFile === 'function'
+    if (ok && writeWorkFile !== undefined) {
+      for (const file of plan.workFiles) {
+        try {
+          if (writeWorkFile(workDir!, file.path, file.content) !== true) {
+            ok = false
+            break
+          }
+        } catch {
+          ok = false
+          break
+        }
+      }
+    }
+    if (!ok) mcpDegraded = true
+  }
   const args = plan.promptViaStdin ? planArgs : [...planArgs, prompt]
   // 临时配置没写成就不注入 MCP 参数与 token env，避免子进程空拿凭据或聊天被阻断
-  const env = mcpDegraded ? undefined : plan.env
+  const env = mcpDegraded ? stripMcpEnv(plan.env) : plan.env
   const useAcp = req.agent === 'opencode' && req.onEvent !== undefined && typeof ops.runAcp === 'function'
   const acpEnv = useAcp ? openCodeAcpEnv(plan.env, req.mcp, req.externalMcp) : undefined
   const acpVariant = useAcp && req.reasoning !== undefined && req.reasoning !== ''
