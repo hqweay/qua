@@ -23,7 +23,9 @@ import {
   type AiModelPick, type AiPrefs,
 } from '../../core/ai/config.ts'
 import type { AgentSkillsSnapshot } from '../../core/ai/skills.ts'
-import { AiSkillsView, type AiCapabilitiesDeps } from './ai-capabilities.ts'
+import { AiMcpView, AiSkillsView, AiWebView, type AiCapabilitiesDeps, type McpProbeView } from './ai-capabilities.ts'
+import type { AiWebPrefs, WebSearchOutcome } from '../../core/ai/web.ts'
+import type { ExternalMcpServer } from '../../core/ai/mcp-servers.ts'
 import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, enabledAiRecipes, renderAiRecipePrompt, unknownRawVariables, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { pickOne } from '../chrome/pick-one.ts'
@@ -101,15 +103,19 @@ export interface AiConfigDeps extends AiProviderDeps {
   skills?: () => AgentSkillsSnapshot
   refreshSkills?: () => Promise<AgentSkillsSnapshot | void>
   locateBlock?: (id: string) => void
+  mcpProbe?: (server: ExternalMcpServer) => Promise<McpProbeView>
+  webTest?: (cfg: AiWebPrefs, query: string) => Promise<WebSearchOutcome>
 }
 
-type AiTab = 'providers' | 'model' | 'recipes' | 'skills'
+type AiTab = 'providers' | 'model' | 'recipes' | 'skills' | 'mcp' | 'web'
 
 const AI_TABS: readonly { tab: AiTab; label: MsgId }[] = [
   { tab: 'providers', label: 'ui.ai.tab.providers' },
   { tab: 'model', label: 'ui.ai.tab.model' },
   { tab: 'recipes', label: 'ui.ai.tab.recipes' },
   { tab: 'skills', label: 'ui.ai.tab.skills' },
+  { tab: 'mcp', label: 'ui.ai.tab.mcp' },
+  { tab: 'web', label: 'ui.ai.tab.web' },
 ]
 
 export class AiConfigPanel {
@@ -117,6 +123,8 @@ export class AiConfigPanel {
   private readonly deps: AiConfigDeps
   private readonly providers: AiProvidersView
   private readonly skillsView: AiSkillsView
+  private readonly mcpView: AiMcpView
+  private readonly webView: AiWebView
   private readonly tabsEl: HTMLElement
   private readonly bodyEl: HTMLElement
   private readonly tabButtons = new Map<AiTab, HTMLButtonElement>()
@@ -129,7 +137,10 @@ export class AiConfigPanel {
   constructor(deps: AiConfigDeps) {
     this.deps = deps
     this.providers = new AiProvidersView(deps)
-    this.skillsView = new AiSkillsView(deps as AiConfigDeps & AiCapabilitiesDeps)
+    const capDeps = deps as AiConfigDeps & AiCapabilitiesDeps
+    this.skillsView = new AiSkillsView(capDeps)
+    this.mcpView = new AiMcpView(capDeps)
+    this.webView = new AiWebView(capDeps)
     this.root = document.createElement('div')
     this.root.className = 'ai-config'
     this.tabsEl = document.createElement('div')
@@ -158,6 +169,8 @@ export class AiConfigPanel {
     this.disposed = true
     this.providers.dispose()
     this.skillsView.dispose()
+    this.mcpView.dispose()
+    this.webView.dispose()
     this.root.replaceChildren()
   }
 
@@ -257,6 +270,26 @@ export class AiConfigPanel {
         sec.append(host)
         this.bodyEl.replaceChildren(sec)
         this.skillsView.mount(host)
+        break
+      }
+      case 'mcp': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-cap-sec'
+        sec.dataset.settings = 'ai-mcp'
+        const host = document.createElement('div')
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.mcpView.mount(host)
+        break
+      }
+      case 'web': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-cap-sec'
+        sec.dataset.settings = 'ai-web'
+        const host = document.createElement('div')
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.webView.mount(host)
         break
       }
     }

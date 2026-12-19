@@ -107,6 +107,9 @@ import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsApiInfo, SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
+import type { McpProbeView } from './ui/settings/ai-capabilities.ts'
+import { normalizeExternalMcpServer } from './core/ai/mcp-servers.ts'
+import { normalizeWebPrefs, type WebSearchOutcome, type WebSearchProvider } from './core/ai/web.ts'
 import { prependGlobalSystemPrompt, resolveAiTarget } from './core/ai/config.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
 import {
@@ -2021,17 +2024,110 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
  * 配置住 `prefs.ai`（不含密钥）；密钥走主进程：写入是 `aiSetSecret`，读面只有
  * 「有没有」。于是这个面板**在类型上就拿不到密钥**——不需要靠自觉。
  */
+const AI_MCP_PROBE_STATES = new Set(['ok', 'auth', 'http', 'timeout', 'network', 'bad-response'])
+
+function sanitizeMcpProbe(raw: unknown): McpProbeView {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, state: 'network', message: 'probe failed' }
+  }
+  const o = raw as Record<string, unknown>
+  const state = typeof o.state === 'string' && AI_MCP_PROBE_STATES.has(o.state)
+    ? (o.state as McpProbeView['state'])
+    : 'bad-response'
+  const status = typeof o.status === 'number' && Number.isFinite(o.status) ? Math.trunc(o.status) : undefined
+  const serverName = typeof o.serverName === 'string' && o.serverName.trim() !== '' ? o.serverName.trim().slice(0, 80) : undefined
+  const message = typeof o.message === 'string' && o.message.trim() !== '' ? o.message.trim().slice(0, 240) : undefined
+  return {
+    ok: o.ok === true && state === 'ok',
+    state,
+    ...(status !== undefined ? { status } : {}),
+    ...(serverName !== undefined ? { serverName } : {}),
+    ...(message !== undefined ? { message } : {}),
+  }
+}
+
+const WEB_TOOL_ERROR_CODES = new Set([
+  'not-configured',
+  'no-key',
+  'bad-args',
+  'bad-url',
+  'blocked-host',
+  'unsupported',
+  'timeout',
+  'network',
+  'http',
+  'bad-response',
+  'redirect-limit',
+])
+
+const WEB_SEARCH_PROVIDERS_SET = new Set<WebSearchProvider>(['tavily', 'brave', 'searxng', 'custom'])
+
+function sanitizeWebTestResult(raw: unknown): WebSearchOutcome {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: { code: 'network', message: 'web test failed' } }
+  }
+  const o = raw as Record<string, unknown>
+  if (o.ok === true && Array.isArray(o.results)) {
+    const results: { title: string; url: string; snippet: string }[] = []
+    for (const item of o.results.slice(0, 10)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const r = item as Record<string, unknown>
+      if (typeof r.title !== 'string' || typeof r.url !== 'string') continue
+      results.push({
+        title: r.title.slice(0, 200),
+        url: r.url.slice(0, 2048),
+        snippet: typeof r.snippet === 'string' ? r.snippet.slice(0, 500) : '',
+      })
+    }
+    return {
+      ok: true,
+      provider: typeof o.provider === 'string' && WEB_SEARCH_PROVIDERS_SET.has(o.provider as WebSearchProvider)
+        ? (o.provider as WebSearchProvider)
+        : 'custom',
+      query: typeof o.query === 'string' ? o.query.slice(0, 500) : '',
+      results,
+      untrusted: true,
+    }
+  }
+  const err = o.error && typeof o.error === 'object' && !Array.isArray(o.error)
+    ? (o.error as Record<string, unknown>)
+    : {}
+  const code = typeof err.code === 'string' && WEB_TOOL_ERROR_CODES.has(err.code) ? err.code : 'bad-response'
+  const message = typeof err.message === 'string' ? err.message.slice(0, 300) : 'web test failed'
+  return {
+    ok: false,
+    error: { code: code as Extract<WebSearchOutcome, { ok: false }>['error']['code'], message },
+  }
+}
+
+function syncAiWebConfig(): void {
+  LIBRARY_BRIDGE?.aiWebConfig?.(prefs().ai.web)
+}
+
 const aiConfigBase = (): AiConfigDeps => ({
   ai: () => prefs().ai,
   saveAi: (next) => {
     prefs().ai = next
     scheduleDeviceSave()
     assistantHolder.current?.refresh()
+    LIBRARY_BRIDGE?.aiWebConfig?.(next.web)
   },
   skills: () => skillsSnapshotNow(),
   refreshSkills: () => refreshFileSkillScan(),
   locateBlock: (id) => {
     app.openBlock(id, 'center')
+  },
+  mcpProbe: async (server) => {
+    const clean = normalizeExternalMcpServer(server)
+    if (!clean) return { ok: false, state: 'bad-response', message: 'invalid server config' }
+    const raw = await LIBRARY_BRIDGE?.aiMcpProbe?.(clean).catch(() => null)
+    return sanitizeMcpProbe(raw)
+  },
+  webTest: async (cfg, query) => {
+    const clean = normalizeWebPrefs(cfg)
+    if (!clean) return { ok: false, error: { code: 'bad-args', message: 'invalid web config' } }
+    const raw = await LIBRARY_BRIDGE?.aiWebTest?.({ web: clean, query }).catch(() => null)
+    return sanitizeWebTestResult(raw)
   },
   hasSecret: async (configId) => {
     let r: unknown
@@ -5036,6 +5132,7 @@ const assistant = batchEntry({
   },
   skillsSnapshot: () => skillsSnapshotNow(),
   confirm: o => layers.confirm(o),
+  respondQuestion: (id, response) => LIBRARY_BRIDGE?.respondAiQuestion?.(id, response),
   readAttachmentPath: async path => {
     const raw = await LIBRARY_BRIDGE?.attachmentReadPath?.(path).catch(() => null)
     if (!raw || typeof raw !== 'object') return { ok: false, error: { code: 'unreadable' as const, name: path } }
@@ -5096,6 +5193,7 @@ const assistant = batchEntry({
 
 assistantHolder.current = assistant
 blocks.subscribe(() => assistant.blocksChanged())
+syncAiWebConfig()
 
 const app: App = {
   openAiBatch: place => {
@@ -7639,6 +7737,14 @@ function openLinkedBlock(blockId: string): void {
 // 已开窗口：主进程推块 id。新窗的块 id 随首帧 URL 一起到，没有投递时序问题。
 LIBRARY_BRIDGE?.onOpenBlock?.(openLinkedBlock)
 LIBRARY_BRIDGE?.deepLinkReady?.()
+
+// AI 向用户提问（qua_ask_user）：主进程只推事件；同一会话的右槽/中心 tab 由 batchEntry 共享 live 卡片状态。
+LIBRARY_BRIDGE?.onAiQuestionRequest?.((request) => {
+  assistant.questionRequested(request)
+})
+LIBRARY_BRIDGE?.onAiQuestionResolved?.((event) => {
+  assistant.questionResolved(event.id, event.status, event.reason)
+})
 
 // 老板键：启动即按设备偏好注册（注册失败要提示；设置面也会标出当前键未生效）
 if (LIBRARY_BRIDGE?.bossKeySet) {

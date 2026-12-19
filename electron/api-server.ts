@@ -1,13 +1,16 @@
 /**
  * **本机 HTTP 基座**（主进程，只是传输）：绑 `127.0.0.1`、Host 白名单、Bearer token。
  *
- * 只放行 `POST /v1/invoke` 且命令在 `core.api/*` 命名空间内——命名空间即白名单，
- * 声明侧的 `expose.http` 由渲染层 dispatcher 再核一遍。业务一字不做：信封原样转发给
- * 注入的 `forward`（渲染层经内核端口回执），回执按错误码折成 HTTP 状态。
- * 审计只记时刻/client/命令/成败/错误码/参数指纹，不记内容。
+ * 两条端点：`POST /v1/invoke`（信封原样转发，只放行 `core.api/*` 命名空间）与
+ * `POST /mcp`（无状态 Streamable HTTP JSON-RPC 子集，工具经 `electron/mcp.ts` 映射到
+ * 白名单 `core.api/*` 命令）。声明侧的 `expose.http` 由渲染层 dispatcher 再核一遍。
+ * 业务一字不做：信封转发给注入的 `forward`（渲染层经内核端口回执），回执按错误码折成
+ * HTTP 状态。审计只记时刻/client/命令/成败/错误码/参数指纹，不记内容。
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
+import { processMcpPayload, type McpDeps, type McpScope, type McpWebToolkit } from './mcp.ts'
+import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 
 /** 本机接口端口（固定：设置面与调用方都按这个找；被占用时启动失败、面里如实说） */
 export const API_PORT = 31415
@@ -22,8 +25,15 @@ export type ApiReplyLike =
 export interface ApiServerDeps {
   /** 转发渲染层：返回回执；无渲染层可达 ⇒ `null`（503） */
   forward: (envelope: unknown) => Promise<ApiReplyLike | null>
-  /** 当前 token（主进程设备态持有；设置面可看/轮换） */
+  /** 当前 token（主进程设备态持有；设置面可看/轮换）——全量权限，含 `/v1/invoke` 与 `/mcp` */
   token: () => string
+  /** CLI Agent 单次 run 的临时 MCP token 作用域；只对 `/mcp` 有效，`/v1/invoke` 永不接受 */
+  mcpTokenScope?: (token: string) => McpScope | null
+  approveMcpWrite?: (token: string, info: Parameters<NonNullable<McpDeps['approveWrite']>>[0]) => Promise<boolean>
+  /** 按请求 token 解析网页工具配置（单次 CLI run token 用 run 时配置；全局 token 用设备当前配置） */
+  webTools?: (token: string | undefined) => McpWebToolkit | null
+  /** 交互提问：按请求 token 找绑定的 Qua chat 窗口；全局 token/无窗口返回 unavailable（mcp 折成 renderer-unavailable） */
+  askMcpQuestion?: (token: string | undefined, request: AiQuestionRequest) => Promise<AiQuestionOutcome> | AiQuestionOutcome
   /** 审计落点（缺省打一行结构化日志到主进程 stdout） */
   audit?: (entry: {
     at: number
@@ -49,6 +59,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   'bad-args': 400,
   'invalid-value': 400,
   ambiguous: 400,
+  'alias-conflict': 409,
   'not-found': 404,
   'not-loaded': 409,
   'alias-unchecked': 409,
@@ -114,9 +125,14 @@ const CORS_HEADERS = {
   'access-control-max-age': '86400',
 }
 
-function sendJson(res: import('node:http').ServerResponse, status: number, body: unknown): void {
+function sendJson(
+  res: import('node:http').ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): void {
   const text = JSON.stringify(body)
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...CORS_HEADERS })
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...CORS_HEADERS, ...(extraHeaders ?? {}) })
   res.end(text)
 }
 
@@ -151,8 +167,10 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
 
   const handle = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    if (url.pathname !== '/v1/invoke') {
-      sendJson(res, 404, errorReply('not-found', 'only POST /v1/invoke exists'))
+    const isInvoke = url.pathname === '/v1/invoke'
+    const isMcp = url.pathname === '/mcp'
+    if (!isInvoke && !isMcp) {
+      sendJson(res, 404, errorReply('not-found', 'only POST /v1/invoke and POST /mcp exist'))
       return
     }
     // 预检不带凭据、不触达数据：直接放行（真正的门禁在下面 Host＋token 两关）
@@ -162,7 +180,12 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       return
     }
     if (req.method !== 'POST') {
-      sendJson(res, 405, errorReply('method-not-allowed', 'POST /v1/invoke only'))
+      sendJson(
+        res,
+        405,
+        errorReply('method-not-allowed', isMcp ? 'POST /mcp only' : 'POST /v1/invoke only'),
+        isMcp ? { allow: 'POST, OPTIONS' } : undefined,
+      )
       return
     }
     // Host 白名单先于鉴权：DNS rebinding 的页面 host 不是本机名，token 还不能看时先挡手
@@ -173,7 +196,19 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     }
     const auth = req.headers.authorization
     const bearer = auth?.startsWith('Bearer ') ? auth.slice('Bearer '.length) : undefined
-    if (!tokenOk(bearer, deps.token())) {
+    const globalToken = tokenOk(bearer, deps.token())
+    let mcpScope: McpScope = 'write'
+    if (globalToken) {
+      mcpScope = 'write'
+    } else if (isMcp && bearer) {
+      const scoped = deps.mcpTokenScope?.(bearer)
+      if (scoped !== 'read' && scoped !== 'approval' && scoped !== 'write') {
+        audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
+        sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
+        return
+      }
+      mcpScope = scoped
+    } else {
       audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
       sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
       return
@@ -188,6 +223,49 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       const code = tooLarge ? 'payload-too-large' : 'bad-json'
       audit({ at: Date.now(), clientId: null, command: null, ok: false, error: code, fp: null })
       sendJson(res, tooLarge ? 413 : 400, errorReply(code, tooLarge ? 'request body too large' : 'body is not valid JSON'))
+      return
+    }
+
+    if (isMcp) {
+      let result: Awaited<ReturnType<typeof processMcpPayload>>
+      try {
+        // 只有全局设备 token（外部 /mcp 客户端）能拿到网页工具；CLI Agent 的 per-run token 一律隐藏并拒绝
+        const web = globalToken ? deps.webTools?.(bearer) ?? null : null
+        result = await processMcpPayload(envelope, {
+          forward: deps.forward,
+          scope: mcpScope,
+          allowWeb: globalToken,
+          ...(mcpScope === 'approval' && deps.approveMcpWrite
+            ? { approveWrite: (info) => deps.approveMcpWrite!(bearer ?? '', info) }
+            : {}),
+          ...(deps.askMcpQuestion
+            ? { askUser: (request: AiQuestionRequest) => Promise.resolve(deps.askMcpQuestion!(bearer, request)) }
+            : {}),
+          ...(web ? { web } : {}),
+          onToolCall: (info) => {
+            audit({
+              at: Date.now(),
+              clientId: 'qua-mcp',
+              command: info.command ?? info.tool,
+              ok: info.ok,
+              error: info.error,
+              fp: fingerprintOf(info.envelope),
+              ...(deps.logArgs?.() ? { args: previewArgs(info.args) } : {}),
+            })
+          },
+        })
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e)
+        audit({ at: Date.now(), clientId: 'qua-mcp', command: null, ok: false, error: 'invoke-failed', fp: null })
+        sendJson(res, 500, errorReply('invoke-failed', message))
+        return
+      }
+      if (result.status === 202) {
+        res.writeHead(202, CORS_HEADERS)
+        res.end()
+        return
+      }
+      sendJson(res, result.status, result.body)
       return
     }
 

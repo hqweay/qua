@@ -167,6 +167,17 @@ export interface LibraryBridge {
   attachmentReadPath?(path: string): Promise<unknown>
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
   aiScanSkills?(): Promise<unknown>
+  /** 同步网页工具配置给主进程（整份替换；不含密钥） */
+  aiWebConfig?(cfg: unknown): void
+  /** 设置页测试网页搜索 */
+  aiWebTest?(req: { web?: unknown; query?: string }): Promise<unknown>
+  /** 设置页探测外部 MCP 服务器 */
+  aiMcpProbe?(server: unknown): Promise<unknown>
+  onMcpApprovalRequest?(cb: (request: { id: string; tool: string; args: unknown }) => void): (() => void) | void
+  respondMcpApproval?(id: string, allowed: boolean): void
+  onAiQuestionRequest?(cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) | void
+  onAiQuestionResolved?(cb: (event: { id: string; status: 'cancelled' | 'expired'; reason?: string }) => void): (() => void) | void
+  respondAiQuestion?(id: string, response: unknown): void
   aiSetSecret?(configId: string, secret: string): Promise<unknown>
   aiHasSecret?(configId: string): Promise<unknown>
   syncAssets?(referenced: string[]): Promise<unknown>

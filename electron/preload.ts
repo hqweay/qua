@@ -265,6 +265,53 @@ const qua = {
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
   aiScanSkills: (): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan'),
+  onMcpApprovalRequest: (cb: (request: { id: string; tool: string; args: unknown }) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object') return
+      const r = raw as Record<string, unknown>
+      if (typeof r.id !== 'string' || typeof r.tool !== 'string' || r.id === '') return
+      cb({ id: r.id, tool: r.tool, args: r.args })
+    }
+    ipcRenderer.on('qua:ai/mcp-approval', listener)
+    return () => ipcRenderer.removeListener('qua:ai/mcp-approval', listener)
+  },
+  respondMcpApproval: (id: string, allowed: boolean): void => {
+    ipcRenderer.send('qua:ai/mcp-approval-result', id, allowed === true)
+  },
+  /** 主进程 qua_ask_user 提问卡（绑定发起它的 runId）；渲染层按 runId 归属会话并原样回响应 */
+  onAiQuestionRequest: (cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object') return
+      const r = raw as Record<string, unknown>
+      if (typeof r.id !== 'string' || r.id === '' || typeof r.runId !== 'string' || !Array.isArray(r.questions)) return
+      cb({ id: r.id, runId: r.runId, questions: r.questions })
+    }
+    ipcRenderer.on('qua:ai/question', listener)
+    return () => ipcRenderer.removeListener('qua:ai/question', listener)
+  },
+  /** 主进程侧超时/取消后通知把仍 pending 的卡片落为终态（不误收迟到答案） */
+  onAiQuestionResolved: (cb: (event: { id: string; status: 'cancelled' | 'expired'; reason?: string }) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object') return
+      const r = raw as Record<string, unknown>
+      if (typeof r.id !== 'string' || r.id === '') return
+      if (r.status !== 'cancelled' && r.status !== 'expired') return
+      cb({ id: r.id, status: r.status, ...(typeof r.reason === 'string' && r.reason !== '' ? { reason: r.reason } : {}) })
+    }
+    ipcRenderer.on('qua:ai/question-resolved', listener)
+    return () => ipcRenderer.removeListener('qua:ai/question-resolved', listener)
+  },
+  respondAiQuestion: (id: string, response: unknown): void => {
+    ipcRenderer.send('qua:ai/question-result', id, response)
+  },
+  /** 同步网页工具配置给主进程（整份替换；不含密钥） */
+  aiWebConfig: (cfg: unknown): void => {
+    ipcRenderer.send('qua:ai/web-config', cfg)
+  },
+  /** 设置页测试网页搜索 */
+  aiWebTest: (req: { web?: unknown; query?: string }): Promise<unknown> => ipcRenderer.invoke('qua:web/test', req),
+  /** 设置页探测外部 MCP 服务器 */
+  aiMcpProbe: (server: unknown): Promise<unknown> => ipcRenderer.invoke('qua:ai/mcp-probe', server),
   /** 写／清一条配置的密钥（空串＝清空）；值只往钥匙串去 */
   aiSetSecret: (configId: string, secret: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/set-secret', configId, secret),

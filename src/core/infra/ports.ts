@@ -34,7 +34,21 @@ import type { CalendarMode, CardsPreset, CoverRatio, MindmapDirection, TabsDirec
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { CiteLocator } from '../relations/cite.ts'
-import type { ApiCommandReply, ApiEnsurePropertyResult, ApiFindResult, ApiInsertResult, ApiProposeRunResult } from '../api/types.ts'
+import type {
+  ApiCommandReply,
+  ApiCreatePageResult,
+  ApiCreateQueryResult,
+  ApiDeleteResult,
+  ApiEnsureJournalResult,
+  ApiEnsurePropertyResult,
+  ApiFindResult,
+  ApiGetBlockResult,
+  ApiInsertResult,
+  ApiProposeRunResult,
+  ApiMoveBlockResult,
+  ApiSchemaResult,
+  ApiUpdateResult,
+} from '../api/types.ts'
 import type { MarkdownFormat } from '../markdown/render.ts'
 
 export type Capability = 'read' | 'write' | 'admin' | 'plugin'
@@ -1089,6 +1103,22 @@ export interface App {
    * 不是第二个可被机器调用的入口。
    */
   apiProposeRun(args: Record<string, unknown>): ApiCommandReply<ApiProposeRunResult>
+  /** **机器接口·读单块**（`core.api/get-block`）：块摘要＋自然值属性，可选有界子块摘要。 */
+  apiGetBlock(args: Record<string, unknown>): ApiCommandReply<ApiGetBlockResult>
+  /** **机器接口·改块**（`core.api/update-block`）：text/tags/props/aliases 一笔事务原子写入。 */
+  apiUpdateBlock(args: Record<string, unknown>): ApiCommandReply<ApiUpdateResult>
+  /** **机器接口·删块**（`core.api/delete-block`）：软删到回收站，缺失时幂等返回 exists:false。 */
+  apiDeleteBlock(args: Record<string, unknown>): ApiCommandReply<ApiDeleteResult>
+  /** **机器接口·建页**（`core.api/create-page`）：按名找或建页块（复用地址/补 page 露面）。 */
+  apiCreatePage(args: Record<string, unknown>): ApiCommandReply<ApiCreatePageResult>
+  /** **机器接口·物化日记**（`core.api/ensure-journal`）：复用/软删复活/新建某天日记块。 */
+  apiEnsureJournal(args: Record<string, unknown>): ApiCommandReply<ApiEnsureJournalResult>
+  /** **机器接口·建查询块**（`core.api/create-query`）：验 QuerySpec + canonical 后经 mkQueryBlock 插入。 */
+  apiCreateQuery(args: Record<string, unknown>): ApiCommandReply<ApiCreateQueryResult>
+  /** **机器接口·搬块**（`core.api/move-block`）：tx.move 一条结构 op，含自环/身份守卫。 */
+  apiMoveBlock(args: Record<string, unknown>): ApiCommandReply<ApiMoveBlockResult>
+  /** **机器接口·schema 动作**（`core.api/schema`）：属性定义/标签/选项的轻量管理。 */
+  apiSchema(args: Record<string, unknown>): ApiCommandReply<ApiSchemaResult>
   /** 新 tab（今日）；今日已经开着就切过去 */
   newTab(): boolean
   /** 关 tab（省略 id ＝ 当前）；关掉最后一张会补一张今日 */

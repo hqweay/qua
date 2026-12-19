@@ -27,6 +27,7 @@ import {
   shell,
   type MenuItemConstructorOptions,
   type WebContents,
+  webContents,
 } from 'electron'
 import { createHttpTransports } from './net/transport.ts'
 import { fetchLinkTitle } from './link-title.ts'
@@ -71,8 +72,14 @@ import { LibraryManager } from './library/windows.ts'
 import { createBossKeyController } from './boss-key.ts'
 import { createThemePluginStore } from './theme-plugins.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
-import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, setSecret as aiSetSecret } from './ai/service.ts'
+import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, readSecretForMain, setSecret as aiSetSecret } from './ai/service.ts'
 import { scanLocalAgentSkills } from './ai/skills.ts'
+import { createWebToolkit, probeMcpServer, type WebToolkit } from './ai/web.ts'
+import { normalizeWebPrefs, type AiWebPrefs } from '../src/core/ai/web.ts'
+import { normalizeExternalMcpServer } from '../src/core/ai/mcp-servers.ts'
+import type { McpScope } from './mcp.ts'
+import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
+import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
 import { initCrypto } from './sync/envelope.ts'
@@ -275,6 +282,102 @@ function resolvePendingApi(id: string, reply: unknown): void {
 let apiTokenStore: ApiTokenStore | null = null
 let apiServer: ApiServer | null = null
 let apiRunning = false
+/** 每个 CLI Agent run 的临时 MCP token（只认 `/mcp`，run 结束即删；不暴露网页工具） */
+const aiMcpTokens = new Map<string, { scope: McpScope; senderId: number; runId: string }>()
+/** 渲染层同步来的当前网页搜索/抓取配置（全局 API token 的 MCP 调用用） */
+let aiWebPrefs: AiWebPrefs | undefined
+function questionTimeoutFromEnv(raw: string | undefined): number {
+  const value = raw === undefined || raw.trim() === '' ? NaN : Number(raw)
+  if (!Number.isFinite(value)) return QUESTION_TIMEOUT_DEFAULT_MS
+  return Math.max(250, Math.min(600_000, Math.floor(value)))
+}
+const questionBroker = createQuestionBroker({
+  timeoutMs: questionTimeoutFromEnv(process.env.QUA_QUESTION_TIMEOUT_MS),
+  sendQuestion: (senderId, payload) => {
+    const wc = webContents.fromId(senderId)
+    if (!wc || wc.isDestroyed()) return false
+    try {
+      wc.send('qua:ai/question', payload)
+      return true
+    } catch {
+      return false
+    }
+  },
+  sendResolved: (senderId, payload) => {
+    const wc = webContents.fromId(senderId)
+    if (!wc || wc.isDestroyed()) return
+    try {
+      wc.send('qua:ai/question-resolved', payload)
+    } catch {
+      /* 窗口关闭中 */
+    }
+  },
+})
+function askMcpQuestion(token: string | undefined, request: AiQuestionRequest): Promise<AiQuestionOutcome> {
+  const entry = token !== undefined && token !== '' ? aiMcpTokens.get(token) : undefined
+  if (!entry) {
+    return Promise.resolve({
+      status: 'unavailable',
+      message: 'qua_ask_user is only available from an active Qua assistant chat',
+    })
+  }
+  return questionBroker.ask({ senderId: entry.senderId, token: token ?? '', runId: entry.runId, request })
+}
+ipcMain.on('qua:ai/question-result', (e, id: unknown, raw: unknown) => {
+  if (typeof id !== 'string' || id === '') return
+  questionBroker.respond(e.sender.id, id, raw)
+})
+const pendingMcpApprovals = new Map<string, {
+  senderId: number
+  token: string
+  resolve: (allowed: boolean) => void
+  timer: ReturnType<typeof setTimeout>
+}>()
+function settleMcpApprovals(predicate: (entry: { senderId: number; token: string }) => boolean): void {
+  for (const [id, pending] of [...pendingMcpApprovals]) {
+    if (!predicate(pending)) continue
+    pendingMcpApprovals.delete(id)
+    clearTimeout(pending.timer)
+    pending.resolve(false)
+  }
+}
+ipcMain.on('qua:ai/mcp-approval-result', (e, id: unknown, allowed: unknown) => {
+  if (typeof id !== 'string' || id === '') return
+  const pending = pendingMcpApprovals.get(id)
+  if (!pending || pending.senderId !== e.sender.id) return
+  pendingMcpApprovals.delete(id)
+  clearTimeout(pending.timer)
+  pending.resolve(allowed === true)
+})
+function requestMcpApproval(
+  entry: { scope: McpScope; senderId: number; runId: string },
+  token: string,
+  info: { tool: string; args: Record<string, unknown> },
+): Promise<boolean> {
+  if (entry.scope !== 'approval') return Promise.resolve(entry.scope === 'write')
+  const wc = webContents.fromId(entry.senderId)
+  if (!wc || wc.isDestroyed()) return Promise.resolve(false)
+  const id = randomUUID()
+  const pendingWait = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      const pending = pendingMcpApprovals.get(id)
+      if (!pending) return
+      pendingMcpApprovals.delete(id)
+      pending.resolve(false)
+    }, 120_000)
+    pendingMcpApprovals.set(id, { senderId: entry.senderId, token, resolve, timer })
+    try {
+      wc.send('qua:ai/mcp-approval', { id, tool: info.tool, args: info.args })
+    } catch {
+      if (pendingMcpApprovals.get(id)) {
+        pendingMcpApprovals.delete(id)
+        clearTimeout(timer)
+        resolve(false)
+      }
+    }
+  })
+  return pendingWait
+}
 
 function attachKernel(renderer: WebContents): void {
   const { port1, port2 } = new MessageChannelMain()
@@ -1175,6 +1278,51 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   })
 })
 
+function readSecretSafeForMain(id: string): string | null {
+  try {
+    return readSecretForMain(aiDeps, id)
+  } catch {
+    return null
+  }
+}
+function webToolkitFor(prefs: AiWebPrefs | undefined): WebToolkit {
+  return createWebToolkit({ http: aiDeps.http, readSecret: readSecretSafeForMain }, prefs)
+}
+/** 渲染层在偏好保存/启动时同步网页配置（不含密钥；密钥始终在主进程钥匙串） */
+ipcMain.on('qua:ai/web-config', (_e, raw: unknown) => {
+  aiWebPrefs = normalizeWebPrefs(raw)
+})
+/** 设置页「测试搜索」：只回结果或封闭错误，不把 key/原始报文过桥 */
+ipcMain.handle('qua:web/test', async (_e, req: unknown) => {
+  const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
+  if (!r) return { ok: false, error: { code: 'bad-args', message: 'bad request' } }
+  const prefs = normalizeWebPrefs(r.web) ?? aiWebPrefs
+  const query = typeof r.query === 'string' ? r.query : 'Qua'
+  return webToolkitFor(prefs).search(query, 3)
+})
+/** 外部 MCP 只读探测：发一条 initialize，只回封闭状态，不调用工具也不跟重定向 */
+ipcMain.handle('qua:ai/mcp-probe', async (_e, raw: unknown) => {
+  const server = normalizeExternalMcpServer(raw)
+  if (!server) return { ok: false, state: 'bad-response', message: 'invalid server config' }
+  let token: string | undefined
+  if (server.auth === 'bearer') {
+    const value = readSecretSafeForMain(server.id)
+    if (value === null || value === '') {
+      return { ok: false, state: 'auth', message: 'bearer token is missing' }
+    }
+    token = value
+  }
+  return probeMcpServer(
+    { http: aiDeps.http },
+    {
+      transport: server.transport,
+      url: server.url,
+      ...(server.headers ? { headers: server.headers } : {}),
+      ...(token !== undefined ? { token } : {}),
+    },
+  )
+})
+
 /** 写／清一条配置的密钥（空串＝清空）。值只往钥匙串去，不落别处。 */
 ipcMain.handle('qua:ai/set-secret', (_e, configId: unknown, secret: unknown) => {
   if (typeof configId !== 'string' || typeof secret !== 'string') return { ok: false }
@@ -1629,6 +1777,14 @@ if (!app.requestSingleInstanceLock()) {
     apiTokenStore = createApiTokenStore(join(app.getPath('userData'), 'qua-api.json'))
     apiServer = createApiServer({
       token: () => apiTokenStore!.token(),
+      mcpTokenScope: (token) => aiMcpTokens.get(token)?.scope ?? null,
+      approveMcpWrite: (token, info) => {
+        const entry = aiMcpTokens.get(token)
+        if (!entry) return Promise.resolve(false)
+        return requestMcpApproval(entry, token, info)
+      },
+      webTools: () => webToolkitFor(aiWebPrefs),
+      askMcpQuestion,
       forward: forwardApiInvoke,
       // dev 排障打印入参（审计默认只记指纹不记内容）；正式包关，环境变量可临时打开
       logArgs: () => !app.isPackaged || process.env.QUA_API_LOG_ARGS === '1',
@@ -1676,6 +1832,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     // 全部窗口关掉后注销全局键：macOS 留在 Dock 时也不留一个按了没反应的快捷键
     bossKey.unregister()
+    settleMcpApprovals(() => true)
     // macOS 惯例是留在 Dock 里（`activate` 再开回来）；其它平台直接退
     if (process.platform !== 'darwin') app.quit()
   })
