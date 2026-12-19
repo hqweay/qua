@@ -12,6 +12,7 @@ import {
   assetGalleryMove,
   assetGalleryRemove,
   assetGalleryShape,
+  galleryDropIndex,
   isImageAssetRow,
 } from '../src/ui/block-ui/asset-gallery.ts'
 import { propRowIconOf } from '../src/ui/block-ui/props-chrome.ts'
@@ -62,6 +63,27 @@ test('图片属性拖拽重排：多值按目标下标搬动并保序，单值�
   assert.deepEqual(assetGalleryMove([a, b], 0, 0, 'many'), { refs: [a, b], value: [a, b] })
   assert.deepEqual(assetGalleryMove([a, b], 0, 5, 'many'), { refs: [a, b], value: [a, b] }, '越界是空操作')
   assert.deepEqual(assetGalleryMove([a, b], -1, 0, 'many'), { refs: [a, b], value: [a, b] })
+})
+
+test('拖拽落点：按指针几何算最终下标，同行看中线、换行看上下、两端到首尾', () => {
+  const row = [
+    { left: 0, top: 0, right: 60, bottom: 40 },
+    { left: 64, top: 0, right: 124, bottom: 40 },
+    { left: 128, top: 0, right: 188, bottom: 40 },
+  ]
+  assert.equal(galleryDropIndex(row, { x: 2, y: 20 }, 1), 0, '拖到第一张左半边 → 首位')
+  assert.equal(galleryDropIndex(row, { x: 10, y: 20 }, 2), 0, '第一枚左半边 → 首位')
+  assert.equal(galleryDropIndex(row, { x: 40, y: 20 }, 2), 1, '过第一枚中线后 → 排到第二枚前')
+  assert.equal(galleryDropIndex(row, { x: 180, y: 20 }, 0), 2, '末尾 → 最后一位（源剔除后剩两枚）')
+  assert.equal(galleryDropIndex(row, { x: 150, y: 20 }, 0), 1, '点最后一枚左半边 → 排在它前面')
+  assert.equal(galleryDropIndex(row, { x: 70, y: 20 }, 0), 0, '点第二枚左半边 → 第二枚前，源仍在首位')
+  const wrapped = [
+    { left: 0, top: 0, right: 60, bottom: 40 },
+    { left: 64, top: 0, right: 124, bottom: 40 },
+    { left: 0, top: 44, right: 60, bottom: 84 },
+  ]
+  assert.equal(galleryDropIndex(wrapped, { x: 10, y: 60 }, 1), 1, '换行后指向下一行左半 → 排在它前面（源剔除后第二枚位置）')
+  assert.equal(galleryDropIndex(wrapped, { x: 10, y: 10 }, 2), 0, '指向上方行 → 插到首行前面')
 })
 
 test('图片属性移除：多值摘一张仍写数组，摘空即清值；单值摘掉最后一张回到空', () => {

@@ -53,6 +53,31 @@ export function assetGalleryRemove(
   return assetGalleryShape(next, cardinality)
 }
 
+export interface GalleryDropRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/**
+ * 指针落在缩略图序列里的最终插入下标（`rects` 是当前 DOM 全序，`from` 是拖动源下标）。
+ * 同一行按水平中线判前后，换行后按纵向位置判；返回值是移除源之后插回去的最终下标。
+ */
+export function galleryDropIndex(
+  rects: readonly GalleryDropRect[],
+  pointer: { x: number; y: number },
+  from: number,
+): number {
+  const others = rects.filter((_, i) => i !== from)
+  for (let i = 0; i < others.length; i++) {
+    const r = others[i]!
+    const withinRow = pointer.y >= r.top && pointer.y <= r.bottom
+    if (withinRow ? pointer.x < r.left + (r.right - r.left) / 2 : pointer.y < r.top) return i
+  }
+  return others.length
+}
+
 /** 拖拽重排：只在多值定义下生效；首枚位置变了，封面（读首张）随之改变。 */
 export function assetGalleryMove(
   existing: unknown,

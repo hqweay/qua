@@ -40,7 +40,14 @@ import { EditableBlock } from './editable-block.ts'
 import { chipDel } from './config-sections.ts'
 import { onCommitKeys } from './keys.ts'
 import { assetRefSummary, makeAssetThumb } from './asset-value.ts'
-import { assetGalleryAppend, assetGalleryMove, assetGalleryRemove, isImageAssetRow } from './asset-gallery.ts'
+import {
+  assetGalleryAppend,
+  assetGalleryMove,
+  assetGalleryRemove,
+  galleryDropIndex,
+  isImageAssetRow,
+} from './asset-gallery.ts'
+import { setAssetGalleryDragging } from './asset-drag.ts'
 import { renderComputedValue } from './progress-value.ts'
 import type { FieldRowDeps } from './properties.ts'
 
@@ -446,19 +453,19 @@ function mountImageGallery(
     e.preventDefault()
     e.stopPropagation()
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-    const others = [...strip.querySelectorAll<HTMLElement>(':scope > .prop-asset-thumb[data-asset-ref]')].filter(
-      (t) => t !== state.el,
+    const thumbs = [...strip.querySelectorAll<HTMLElement>(':scope > .prop-asset-thumb[data-asset-ref]')]
+    const from = thumbs.indexOf(state.el)
+    if (from < 0) return
+    const to = galleryDropIndex(
+      thumbs.map((t) => t.getBoundingClientRect()),
+      { x: e.clientX, y: e.clientY },
+      from,
     )
-    let beforeEl: HTMLElement | null = null
-    for (const other of others) {
-      const r = other.getBoundingClientRect()
-      const withinRow = e.clientY >= r.top && e.clientY <= r.bottom
-      if (withinRow ? e.clientX < r.left + r.width / 2 : e.clientY < r.top) {
-        beforeEl = other
-        break
-      }
-    }
-    strip.insertBefore(state.el, beforeEl ?? strip.querySelector<HTMLElement>(':scope > .prop-asset-add'))
+    const others = thumbs.filter((t) => t !== state.el)
+    strip.insertBefore(
+      state.el,
+      others[to] ?? strip.querySelector<HTMLElement>(':scope > .prop-asset-add'),
+    )
     const first = (strip.firstElementChild as HTMLElement | null)?.dataset.assetRef ?? ''
     if (ownerId && first) previewCover(ownerId, row.propId, first)
   })
@@ -472,6 +479,7 @@ function mountImageGallery(
     const thumbs = [...strip.querySelectorAll<HTMLElement>(':scope > .prop-asset-thumb[data-asset-ref]')]
     const to = thumbs.indexOf(state.el)
     dragState = null
+    setAssetGalleryDragging(false)
     if (to >= 0 && to !== state.from) apply(assetGalleryMove(refs, state.from, to, 'many').value)
     if (ownerId) previewCover(ownerId, row.propId)
   })
@@ -517,6 +525,7 @@ function mountImageGallery(
           dragState = { from: index, el: thumb, landed: false }
           ignoreClickUntil = performance.now() + 300
           thumb.dataset.assetDragging = '1'
+          setAssetGalleryDragging(true)
           if (e.dataTransfer) {
             e.dataTransfer.effectAllowed = 'move'
             e.dataTransfer.setData('text/plain', ref)
@@ -524,6 +533,7 @@ function mountImageGallery(
         })
         thumb.addEventListener('dragend', () => {
           delete thumb.dataset.assetDragging
+          setAssetGalleryDragging(false)
           const state = dragState
           if (!state || state.el !== thumb) return
           dragState = null

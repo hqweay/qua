@@ -109,6 +109,7 @@ import { PropertiesPanel, makeCellEditor, type AssetSourceRequest, type Properti
 import { openCalcFlow as openCalcFlowShared } from '../../ui/block-ui/calc-flow.ts'
 import type { ValueExpr } from '../../core/index.ts'
 import { activateAssetRef } from '../../ui/block-ui/asset-value.ts'
+import { isAssetGalleryDragging } from '../../ui/block-ui/asset-drag.ts'
 import { renderBlockConfig, type BlockConfigDeps } from '../../ui/block-ui/block-config.ts'
 import type { ConfigSectionsCtx } from '../../ui/block-ui/config-sections.ts'
 import type { DerivedMode } from '../../ui/query/query-view.ts'
@@ -1502,6 +1503,11 @@ export function setupPanels(deps: PanelsDeps) {
     if (propertyTimer !== null) window.clearTimeout(propertyTimer)
     propertyTimer = window.setTimeout(() => {
       propertyTimer = null
+      // 拖拽中的缩略图节点不能换：抽屉重画会取消原生拖拽，等拖完这一拍再画
+      if (isAssetGalleryDragging()) {
+        scheduleDrawer()
+        return
+      }
       renderDrawer()
     }, 60)
   }
