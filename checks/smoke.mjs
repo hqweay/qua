@@ -56227,6 +56227,192 @@ await check('T546 搜索混合查询：鼠标712／sb 712／鼠标 酷冷 命中
   return '鼠标712／sb 712／鼠标 酷冷／鼠标999：命中、排序、#鼠标 片段、高亮与来源都一致；换词不残留旧徽标'
 })
 
+/**
+ * **T552：页签图标按真实块类型/身份/行样式派生**
+ *
+ * 同一份森林里造出页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学/
+ * 自动化/露面、标签/日记/查询/字段定义/任务（checkbox）与借标签脸，逐个开成页签；
+ * 断言 `data-icon` 与预期一致、每颗都画出匹配的 SVG（不是未知占位），且只有页面用 file。
+ */
+await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-icon 与 SVG、页面 file 不冒充普通块', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1920, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fixture = await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props, children = []) => ({
+      id,
+      content: text === '' ? [] : [{ t: 'text', v: text }],
+      children,
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const seeded = window.__qua.allBlocks()
+    const taskDef = seeded.find(
+      (b) =>
+        b.props?._kind === 'select' &&
+        b.props?._uiPosition === 'block-left' &&
+        b.props?._icon === 'lucide:circle' &&
+        typeof b.props?._default === 'string',
+    )
+    const assetHash =
+      seeded.find((b) => typeof b.props?._asset === 'string' && b.props._asset.length >= 16)?.props._asset ??
+      'a'.repeat(64)
+
+    const taskTag = mk('T552-task-tag', 'T552任务', {
+      _aliases: ['T552任务'],
+      _lists: ['tag'],
+      _icon: 'lucide:check-square',
+    })
+    const flagTag = mk('T552-flag-tag', 'T552旗标', {
+      _aliases: ['T552旗标'],
+      _lists: ['tag'],
+      _icon: 'lucide:flag',
+    })
+    const source = mk('T552-embed-src', 'T552嵌入源', { _style: 'p' })
+    const blocks = [
+      mk('T552-page', 'T552页面', { _aliases: ['T552页面'], _lists: ['page'] }),
+      mk('T552-page-custom', 'T552自定义页', {
+        _aliases: ['T552自定义页'],
+        _lists: ['page'],
+        _icon: 'lucide:book-open',
+      }),
+      mk('T552-ul', 'T552无序'),
+      mk('T552-ol', 'T552有序', { _style: 'ol' }),
+      mk('T552-p', 'T552段落', { _style: 'p' }),
+      mk('T552-h1', 'T552标题', { _style: 'h' }),
+      mk('T552-code', 'T552代码', { _type: 'core/code', _code: 'const n = 1', _lang: 'ts' }),
+      mk('T552-quote', 'T552引用', { _type: 'core/quote' }, [mk('T552-quote-body', '被引用的句子')]),
+      mk('T552-divider', 'T552分割线', { _type: 'core/divider' }),
+      mk('T552-asset', 'T552图片', { _type: 'core/asset', _asset: assetHash }),
+      mk('T552-math', 'T552数学', { _type: 'core/math', _math: 'E = mc^2' }),
+      mk('T552-tag', 'T552标签', { _aliases: ['T552标签'], _lists: ['tag'] }),
+      mk('T552-journal', '', { _date: '2026-12-18' }, [mk('T552-journal-child', 'T552日记正文')]),
+      mk('T552-query', 'T552查询', { _query: { where: { role: 'page' } } }),
+      mk('T552-def', 'T552字段', { _kind: 'text' }),
+      mk('T552-task', 'T552任务块', {
+        _tags: ['T552-task-tag'],
+        ...(taskDef ? { [taskDef.id]: taskDef.props._default } : {}),
+      }),
+      mk('T552-auto', 'T552自动化', {
+        _automation: { enabled: true, triggers: ['manual'], branches: [{ steps: [] }] },
+      }),
+      source,
+      mk('T552-embed', '', { _type: 'core/view-embed', _embed: { block: 'T552-embed-src', view: '' } }),
+      mk('T552-tagged', 'T552借脸', { _tags: ['T552-flag-tag'] }),
+      taskTag,
+      flagTag,
+    ]
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(...blocks)
+    })
+    return {
+      ids: [
+        'T552-page',
+        'T552-page-custom',
+        'T552-ul',
+        'T552-ol',
+        'T552-p',
+        'T552-h1',
+        'T552-code',
+        'T552-quote',
+        'T552-divider',
+        'T552-asset',
+        'T552-math',
+        'T552-tag',
+        'T552-journal',
+        'T552-query',
+        'T552-def',
+        'T552-task',
+        'T552-auto',
+        'T552-embed',
+        'T552-tagged',
+      ],
+      expected: [
+        'lucide:file',
+        'lucide:book-open',
+        'lucide:list',
+        'lucide:list-ordered',
+        'lucide:pilcrow',
+        'lucide:heading-1',
+        'lucide:code',
+        'lucide:quote',
+        'lucide:minus',
+        'lucide:image',
+        'lucide:sigma',
+        'lucide:hash',
+        'lucide:calendar',
+        'lucide:list-filter',
+        'lucide:sliders-horizontal',
+        'lucide:check-square',
+        'lucide:zap',
+        'lucide:layers',
+        'lucide:flag',
+      ],
+    }
+  })
+  await page.waitForTimeout(120)
+  for (let i = 0; i < fixture.ids.length; i++) {
+    await page.evaluate(
+      ({ id, newTab }) =>
+        window.__qua.invoke(
+          newTab ? 'core.block/focus-block' : 'core.page/open',
+          newTab ? { blockId: id, newTab: true } : { pageId: id },
+          'api',
+        ),
+      { id: fixture.ids[i], newTab: i > 0 },
+    )
+    await page.waitForTimeout(90)
+  }
+  await page.waitForTimeout(250)
+  const tabs = await page.evaluate(() =>
+    [...document.querySelectorAll('#center-tabs .center-tab')].map((el) => {
+      const icon = el.querySelector('.center-tab-icon')
+      const svg = icon?.querySelector('svg')
+      const glyph = svg?.querySelector('svg')
+      return {
+        id: el.dataset.tabId ?? '',
+        icon: icon?.dataset.icon ?? '',
+        unknown: Boolean(icon?.hasAttribute('data-tip')),
+        hasSvg: Boolean(svg),
+        glyphClass: glyph?.getAttribute('class') ?? '',
+        shapes: icon?.querySelectorAll('path,rect,circle,line,polyline,polygon,ellipse').length ?? 0,
+        width: svg?.getBoundingClientRect().width ?? 0,
+        height: svg?.getBoundingClientRect().height ?? 0,
+        text: icon?.textContent ?? '',
+        opacity: icon ? getComputedStyle(icon).opacity : '',
+      }
+    }),
+  )
+  assert(tabs.length === fixture.expected.length, `页签数应与夹具一致：期望 ${fixture.expected.length}，实际 ${tabs.length}`)
+  const icons = tabs.map((t) => t.icon)
+  assert(
+    JSON.stringify(icons) === JSON.stringify(fixture.expected),
+    `多类型页签图标应按真实类型派生：期望 ${JSON.stringify(fixture.expected)}，实际 ${JSON.stringify(icons)}`,
+  )
+  for (let i = 0; i < tabs.length; i++) {
+    const t = tabs[i]
+    const want = fixture.expected[i]
+    const name = want.slice('lucide:'.length)
+    assert(
+      t.hasSvg && t.shapes > 0 && t.width > 0 && t.height > 0 && !t.unknown && t.text === '',
+      `第 ${i + 1} 张页签应画出匹配 SVG 而不是占位：${JSON.stringify({ want, tab: t })}`,
+    )
+    assert(
+      t.glyphClass.includes(`lucide-${name}`) && t.opacity !== '0',
+      `第 ${i + 1} 张页签 SVG 应对应 ${want} 且前部图标可见：${JSON.stringify({ want, tab: t })}`,
+    )
+  }
+  assert(
+    icons.filter((x) => x === 'lucide:file').length === 1 && icons.indexOf('lucide:file') === 0,
+    `只有默认页面用 file 图标，普通块/段落/标题不得落 file：${JSON.stringify(icons)}`,
+  )
+  assert(new Set(icons).size === new Set(fixture.expected).size, `不同类型应保留不同图标：${JSON.stringify(icons)}`)
+  await ctx.close()
+  return `${tabs.length} 张页签逐张核对：页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学、标签/日记/查询/定义/任务 checkbox/自动化/露面/借脸；data-icon、SVG class 与可见前部图标一致，普通块不再落 file`
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

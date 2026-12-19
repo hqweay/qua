@@ -11,7 +11,6 @@ import {
   canWriteText,
   centerNavPlan,
   displayNameOf,
-  faceOfByFind,
   findInForest,
   findPath,
   hasLiveChildren,
@@ -33,6 +32,7 @@ import {
   surfaceIconOf,
   surfaceRefKey,
   surfaceTitleOf,
+  tabIconOf,
   todayISO,
   type Block,
   type DerivedCardId,
@@ -305,12 +305,13 @@ export function setupPages(deps: PagesDeps) {
     return date !== '' ? journalDateLabel(date) : t('ui.page.untitled')
   }
   const tabTitle = (tab: TabState): string => resolveTabTitle(tab.customTitle, defaultTabTitle(tab))
+  const tabFind = (id: string) => kb.get(id)
   const tabIcon = (tab: TabState): string => {
     if (tab.kind !== 'block') return surfaceIconOf(surfaceRefOf(tab)) ?? 'lucide:file'
     const b = kb.get(tab.activeId)
-    if (tab.feed) return b && isJournal(b) ? (iconOf(b) ?? 'lucide:calendar') : 'lucide:calendar'
+    if (tab.feed) return b && isJournal(b) ? tabIconOf(b, { doc: tab.doc, find: tabFind }) : 'lucide:calendar'
     if (!b) return 'lucide:file'
-    return iconOf(b) ?? faceOfByFind(b, (id) => kb.get(id)) ?? 'lucide:file'
+    return tabIconOf(b, { doc: tab.doc, find: tabFind })
   }
   const listTabs = (): TabInfo[] =>
     tabs.map((tab) => {
