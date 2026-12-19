@@ -1125,7 +1125,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   assert(shape.tabsInBar && shape.tabAddInBar && shape.tabListInBar, '真实页签（关闭/新建 +）与全部页签入口应在第一行顶栏左对齐')
   assert(!shape.tabsInHead, '页签已上移第一行，不再住中心列抬头')
   assert(shape.filterInHead && !shape.filterInBar && shape.centerPins, '过滤留在第二行编辑器抬头最右，可拖命令条也在第二行')
-  assert(shape.centerHeadKids.join(',') === 'topbar-pins,center-filter', `Web 第二行子节点顺序应为命令条→过滤：${JSON.stringify(shape.centerHeadKids)}`)
+  assert(shape.centerHeadKids.join(',') === 'crumbs-trail,topbar-pins,center-filter', `Web 第二行子节点顺序应为路径→命令条→过滤：${JSON.stringify(shape.centerHeadKids)}`)
   assert(
     shape.topRightPins.exists && shape.topRightPins.addIcon === 'lucide:ellipsis' && shape.topRightPins.pins === 0,
     `第一行右端常用命令区默认应只有 … 添加入口：${JSON.stringify(shape.topRightPins)}`,
@@ -1405,6 +1405,164 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：底色同正�
 
   await ctx.close()
   return `工具行 relative/实底（=正文纸面），head=${r.head.t}..${r.head.b}px、宽=${r.head.w}px 跟随正文 measure=${r.doc.w}px 居中；scroll 顶=${r.scroll.t}px、首行顶=${r.textBlocks[0].r.t}px；空白区命中工具行不再漏给正文；右槽收起后按钮仍贴正文右缘；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
+})
+
+await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点、当前块只读、顶层隐藏；按钮多时路径先让位、入口条仍收进 …', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForSelector('#editor .blk[data-depth="1"]', { timeout: 8000 })
+  await page.waitForTimeout(250)
+
+  const root = await page.evaluate(() => ({
+    activeId: window.__qua.snapshot().activeId,
+    title: document.querySelector('#editor .blk[data-depth="0"] > .tx')?.textContent?.trim() ?? '',
+    children: [...document.querySelectorAll('#editor .blk[data-depth="1"]')].slice(0, 2).map((el) => ({
+      id: el.dataset.blockId ?? '',
+      text: el.querySelector(':scope > .tx')?.textContent?.trim() ?? '',
+    })),
+  }))
+  assert(root.activeId && root.title && root.children.length === 2, `前置：页根与两个子块应在场：${JSON.stringify(root)}`)
+
+  const read = () =>
+    page.evaluate(() => {
+      const t = document.getElementById('crumbs-trail')
+      const rect = (el) => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { l: +r.left.toFixed(1), r: +r.right.toFixed(1), w: +r.width.toFixed(1) }
+      }
+      const head = document.getElementById('center-head')
+      const pins = document.getElementById('topbar-pins')
+      const filter = document.getElementById('center-filter')
+      const hr = head.getBoundingClientRect()
+      const pr = pins.getBoundingClientRect()
+      const fr = filter.getBoundingClientRect()
+      const all = [...pins.querySelectorAll(':scope > .pin-btn')]
+      const visible = all.filter((el) => !el.hidden)
+      const here = t.querySelector('.crumb-here')
+      return {
+        trailHidden: t.hidden,
+        collapsed: t.dataset.collapsed ?? '',
+        display: getComputedStyle(t).display,
+        rect: rect(t),
+        crumbs: [...t.querySelectorAll('.crumb')].map((el) => ({ text: el.textContent ?? '', tag: el.tagName, id: el.dataset.blockId ?? '' })),
+        here: here ? { text: here.textContent ?? '', tag: here.tagName, current: here.getAttribute('aria-current') ?? '' } : null,
+        head: { l: +hr.left.toFixed(1), r: +hr.right.toFixed(1), w: +hr.width.toFixed(1) },
+        pins: { l: +pr.left.toFixed(1), r: +pr.right.toFixed(1), w: +pr.width.toFixed(1) },
+        filter: { l: +fr.left.toFixed(1), r: +fr.right.toFixed(1), w: +fr.width.toFixed(1) },
+        totalPins: all.length,
+        visiblePins: visible.length,
+        hiddenPins: all.filter((el) => el.hidden).length,
+        more: Boolean(pins.querySelector(':scope > .pin-more:not([hidden])')),
+        overlaps: visible.some((el) => {
+          const r = el.getBoundingClientRect()
+          return r.right > fr.left + 0.5 || r.left < pr.left - 0.5
+        }),
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      }
+    })
+
+  // ① 光标在子块：路径 = 页根 › 当前块；祖先可点、当前块只读
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), root.children[0].id)
+  await page.waitForTimeout(260)
+  const first = await read()
+  assert(!first.trailHidden && first.collapsed === '' && first.display !== 'none', `子块光标下路径应显示：${JSON.stringify(first)}`)
+  assert(
+    first.crumbs.length === 1 && first.crumbs[0].text === root.title && first.crumbs[0].tag === 'BUTTON',
+    `祖先段应是可点按钮：${JSON.stringify(first.crumbs)}`,
+  )
+  assert(
+    first.here?.text === root.children[0].text && first.here?.tag === 'SPAN' && first.here?.current === 'location',
+    `当前块应是只读末段（aria-current=location）：${JSON.stringify(first.here)}`,
+  )
+
+  // ② 光标换到另一个子块：路径变更当前块
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), root.children[1].id)
+  await page.waitForTimeout(260)
+  const second = await read()
+  assert(second.here?.text === root.children[1].text, `光标换块后当前段应跟着变：${JSON.stringify(second.here)}`)
+  assert(second.crumbs.length === 1 && second.crumbs[0].text === root.title, `祖先链仍为该页根：${JSON.stringify(second.crumbs)}`)
+
+  // 同一块内打字：只读末段跟着块标题实时更新（不是只在换块时刷）
+  await page.keyboard.press('End')
+  await page.keyboard.type(' q')
+  await page.waitForTimeout(180)
+  const typed = await read()
+  assert(
+    typed.here !== null &&
+      typed.here.text !== second.here?.text &&
+      typed.here.text.replace(' q', '').replace('q', '') === root.children[1].text,
+    `同一块改标题，当前段应跟着变：${JSON.stringify({ before: second.here?.text, after: typed.here?.text })}`,
+  )
+
+  // ③ 光标在顶层页根自身：只有自己、无祖先 ⇒ 整条隐藏
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), root.activeId)
+  await page.waitForTimeout(260)
+  const alone = await read()
+  assert(alone.trailHidden && alone.display === 'none', `顶层单块不应显示路径：${JSON.stringify(alone)}`)
+
+  // 回到子块，准备挤按钮
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), root.children[0].id)
+  await page.waitForTimeout(250)
+  assert(!(await read()).trailHidden, '前置：回到子块路径应重新出现')
+
+  // ④ 多次从第一行 … 添加命令放到中间：17 颗（默认 4＋13）在 760px 行内仍放得下；
+  //    路径应先于按钮让位（按钮不缩、不藏）
+  let added = 0
+  for (let i = 0; i < 13; i++) {
+    await page.click('#topbar-right-pins .pin-add')
+    await page.waitForFunction(() => document.querySelectorAll('.layer-item').length > 0, null, { timeout: 3000 })
+    const items = page.locator('.layer-item')
+    const n = await items.count()
+    let picked = false
+    for (let j = 0; j < n; j++) {
+      const text = (await items.nth(j).textContent()) ?? ''
+      if (text.includes('选一个块')) continue
+      await items.nth(j).click()
+      picked = true
+      break
+    }
+    assert(picked, `第 ${i + 1} 次添加仍应有可固定入口（当前 ${n} 行）`)
+    await page.waitForFunction(() => (document.querySelector('.layer-head')?.textContent ?? '').includes('放到哪里'), null, { timeout: 2500 })
+    await page.locator('.layer-item').filter({ hasText: '放到中间' }).first().click()
+    await page.waitForTimeout(90)
+    added++
+  }
+  assert(added === 13, `应添加 13 颗中间入口：${added}`)
+  await page.waitForTimeout(450)
+  const filled = await read()
+  assert(filled.totalPins === 17, `默认 4＋13 应共 17 颗：${JSON.stringify({ total: filled.totalPins })}`)
+  assert(
+    filled.collapsed === '1' && filled.display === 'none' && filled.rect.w === 0,
+    `按钮多到挤占路径时整条路径应让位（display:none，不占宽）：${JSON.stringify(filled)}`,
+  )
+  assert(
+    filled.hiddenPins === 0 && !filled.more && filled.visiblePins === 17,
+    `760px 行内 17 颗按钮仍应全部显示（路径先让位，不提前把按钮收进 …）：${JSON.stringify(filled)}`,
+  )
+  assert(
+    Math.abs(filled.pins.l - filled.head.l) <= 1 && !filled.overlaps && !filled.docOverflow,
+    `路径让位后入口条应拿满行宽、不重叠不溢出：${JSON.stringify(filled)}`,
+  )
+
+  // ⑤ 收窄到 1280：入口条自己放不下 17 颗 ⇒ 现有 fit() 把尾项收进 …，点 … 能看到隐藏项；路径仍保持让位
+  await page.setViewportSize({ width: 1280, height: 760 })
+  await page.waitForTimeout(450)
+  const narrow = await read()
+  assert(
+    narrow.collapsed === '1' && narrow.display === 'none' && narrow.more && narrow.hiddenPins > 0 && narrow.visiblePins + narrow.hiddenPins === 17,
+    `入口条自身超宽时应收尾进 …，路径保持让位：${JSON.stringify(narrow)}`,
+  )
+  assert(!narrow.overlaps && !narrow.docOverflow, `收进 … 后按钮不得重叠或溢出：${JSON.stringify(narrow)}`)
+  await page.locator('#topbar-pins .pin-more:not([hidden])').click()
+  await page.waitForFunction(() => document.querySelectorAll('.layer-item').length > 0, null, { timeout: 2500 })
+  const moreRows = await page.locator('.layer-item').count()
+  assert(moreRows === narrow.hiddenPins, `… 浮层应列出全部隐藏项（${narrow.hiddenPins}）：${moreRows}`)
+  await page.keyboard.press('Escape')
+
+  await ctx.close()
+  return `路径「${root.title} › ${root.children[0].text.slice(0, 8)}…」祖先按钮/当前只读；换块/顶层隐藏；17 颗入口时路径收起让满宽（按钮全显），1280 窄行由 … 列 ${moreRows} 项`
 })
 
 await check('T3e 顶栏入口条：只画图标、第二行中间单段可拖排序落盘、… 选完入口再问放左中右、两侧共用可固定目录（含自动化/AI）', async () => {

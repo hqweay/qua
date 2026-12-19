@@ -97,6 +97,8 @@ export type PagesDeps = {
   getMainEd: () => BlockEditor
   getRegistry: () => Registry
   getChrome: () => Chrome
+  /** 重画第二行左侧光标路径面包屑（`forceHide` ＝ 非编辑面先收起） */
+  syncCrumbs: (forceHide?: boolean) => void
   /** 槽开关是设备偏好：`openDock` 要先看它，已开就不再触发一次变更 */
   prefs: () => Prefs
   /**
@@ -187,9 +189,6 @@ export function setupPages(deps: PagesDeps) {
   function invalidateWarm(): void {
     navSeq++
   }
-
-  /** 引用解析用（呈现摘要现算名字）：呈现面各处共用这一只箭头 */
-  const kbGet = (id: string) => kb.get(id)
 
   /**
    * **导航历史**（中心槽的「当前对象」先后）。与 undo/redo 是两套：
@@ -505,7 +504,7 @@ export function setupPages(deps: PagesDeps) {
       // 终点面：编辑器保持上一份块视图原样（回来时原位恢复），身体归表面宿主
       deps.onSurface?.(surfaceRefOf(tab))
       enterTabSurface(deps.getChrome().centerSurfaceEl)
-      deps.getChrome().renderTitle(activeBlock(), [], kbGet)
+      deps.syncCrumbs(true)
       deps.renderDocks()
       syncNav()
       emitTabs()
@@ -535,7 +534,7 @@ export function setupPages(deps: PagesDeps) {
     // 只有真的要跨一段滚动位时才需要掩盖这次换面；两屏都在顶部时，
     // 无条件淡入会把「日期几乎一样的两本日记」读成闪一下（实测反馈）
     if (Math.abs(blank.scrollTop - topBefore) > 4) enterTabSurface(blank)
-    deps.getChrome().renderTitle(activeBlock(), activeTrail(), kbGet)
+    deps.syncCrumbs()
     deps.renderDocks()
     deps.scheduleSave()
     deps.scheduleBadge()
@@ -1214,7 +1213,7 @@ export function setupPages(deps: PagesDeps) {
     saveNow,
     scheduleSave,
     refreshList: () => renderDocks(),
-    refreshTitle: () => deps.getChrome().renderTitle(activeBlock(), activeTrail(), kbGet),
+    refreshTitle: () => deps.syncCrumbs(),
     focusFirstBlock: () => {
       /**
        * 本次装载已经恢复了位置 ⇒ 不要再把光标放回首块（那会先闪到顶部，

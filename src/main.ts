@@ -1472,6 +1472,10 @@ function createNewLibrary(anchor: DOMRect, done: () => void): void {
 let ed: BlockEditor
 /** 中心槽的主编辑器；`ed` 是「当前活动编辑器」（正文或反链 footer） */
 let mainEd: BlockEditor
+/** 第二行左侧光标路径：当前页根与上次光标块（换根/换库即失效；只缓存归属，数据现算） */
+let crumbsRootId = ''
+let crumbsCaretId: string | null = null
+let crumbsReady = false
 /** 页内查找（⌘F）；编辑器装配后才赋值，命令入口经可空引用取 */
 let find: FindController | null = null
 /** **这一屏的筛选**（顶栏漏斗）：按当前对象分格的会话状态；编辑器造好之后才装配 */
@@ -2053,7 +2057,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     scheduleDeviceSave()
     mainEd.applyWindow()
     renderDocks()
-    chrome.renderTitle(activeBlock(), activeTrail())
+    syncCrumbs()
     panels?.refreshMountSummaries()
   },
   invoke: (name, args) => {
@@ -4602,6 +4606,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   getMainEd: () => mainEd,
   getRegistry: () => registry,
   getChrome: () => chrome,
+  syncCrumbs: (forceHide) => syncCrumbs(forceHide),
   prefs: () => prefs(),
   dockOpen: (side) => axis.slotOpen(side),
   // 「看属性」承诺的是内容而不是一列空槽：卡被关掉之后由这一条放回来
@@ -4676,6 +4681,39 @@ function syncCenterHeadVisibility(): void {
   const visible = editorFaceActive(listTabs())
   chrome.centerHeadEl.hidden = !visible
   if (assistantToggleEl) assistantToggleEl.hidden = !visible
+}
+
+/**
+ * 第二行左侧光标路径的唯一装配出口：读光标所在块与它的祖先链，交给 Chrome 画。
+ * 路径是派生（`kb.pathOf`，沿 parentOf 向上），不入库；`activeTrail` 只在索引缺链时兜底
+ * （工作集祖先行可能尚未进 Forest）。切换页根/换库清掉上次光标归属，避免把旧页路径带过来；
+ * 非编辑面（表面 tab／阅读／播放／设置等）整条收起。
+ */
+function syncCrumbs(forceHide = false, reset = false): void {
+  if (!crumbsReady) return
+  if (reset) {
+    crumbsRootId = ''
+    crumbsCaretId = null
+  }
+  if (forceHide || !editorFaceActive(listTabs())) {
+    chrome.renderCrumbs([], null, kbGet)
+    return
+  }
+  const active = activeBlock()
+  if (active.id !== crumbsRootId) {
+    crumbsRootId = active.id
+    crumbsCaretId = null
+  }
+  const live = mainEd.caretBlock()
+  if (live !== null) crumbsCaretId = live
+  const targetId = crumbsCaretId ?? active.id
+  const path = kb.pathOf(targetId)
+  if (path.length > 0) {
+    const current = path[path.length - 1]!
+    chrome.renderCrumbs(path.slice(0, -1), current, kbGet)
+    return
+  }
+  chrome.renderCrumbs(activeTrail(), active, kbGet)
 }
 
 function renderCenterTabs(tabs: readonly TabInfo[]): void {
@@ -4868,7 +4906,6 @@ function swapWorkspace(next: Workspace, save: boolean): void {
   applyChrome()
   chrome.renderDebugState()
   renderDocks()
-  chrome.renderTitle(activeBlock(), activeTrail())
   // 演示状态**不强制跳今日**（那是冷启动的行为）：用这个库自己的 activeId，
   // 否则切到「空态 / 稀疏态 / 降级态」时会看不到那几个状态本身。
   // ⚠️ 装载口径必须与**冷启动**同一条规则（那里是 `bootDays ? rootsForMany(bootDays) : rootsFor(bootActive)`）：
@@ -4887,6 +4924,7 @@ function swapWorkspace(next: Workspace, save: boolean): void {
   renderMounts()
   chrome.renderEmptyHint(activeBlock().children)
   initTabs(isJournal(p))
+  syncCrumbs(false, true)
   if (save) saveNow()
   scheduleBadge()
 }
@@ -6857,6 +6895,7 @@ ed = new BlockEditor({
   write: editorRun(run, () => mainEd),
 })
 mainEd = ed
+crumbsReady = true
 find = setupFind({
   layers,
   getEditor: () => ed,
@@ -7025,6 +7064,7 @@ function scheduleDerivedSurfaces(): void {
     derivedTimer = null
     renderDocks()
     surface.refreshIfShown()
+    syncCrumbs()
   }, 60)
 }
 blocks.subscribe(() => {
@@ -7048,6 +7088,7 @@ ed.events = viewEvents(
     const t2 = performance.now()
     scheduleTabs()
     scheduleBadge()
+    syncCrumbs()
     /**
      * **结构变化要重排段与视图宿主**。
      *
@@ -7067,6 +7108,14 @@ ed.events = viewEvents(
   // 正文这一台把查询结果画在自己行下；里层编辑器（`wireViewEditor`）默认不挂
   true,
 )
+// 选区变化同时驱动第二行左侧的光标路径；沿用同一事件表，不另起第二套监听
+{
+  const baseSelChange = ed.events.selChange
+  ed.events.selChange = () => {
+    baseSelChange?.()
+    syncCrumbs()
+  }
+}
 // `outlineFilter.install()` 早于这次 events 赋值；回调必须在最终那份事件表上接
 mainEd.events.clearFilter = () => outlineFilter?.clear()
 // 启动时的第一张 tab ＝ 已经装载好的这一屏；tab 条从这里开始画
@@ -7772,7 +7821,7 @@ renderDocks()
   const ids = dockWindowIds(device)
   if (ids.length > 0) ensureDocsLoaded(ids, () => renderDocks())
 }
-chrome.renderTitle(activeBlock(), activeTrail())
+syncCrumbs()
 chrome.renderEmptyHint(activeBlock().children)
 if (prefs().virtualize) mainEd.setVirtualize(true, prefs().radius)
 if (prefs().badgeOpen) badge.toggle(true)

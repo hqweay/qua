@@ -3,34 +3,57 @@
 /*
   中心槽（2026-11-10 修订）：**顶栏不再属于中心槽**。
   页签与这一屏的筛选漏斗都住进窗口级的 `#topbar`（见 shell.css）；
-  这里只画中心槽自己的内容：面包屑、编辑器、漏斗就地展开的面板、表面宿主。
+  这里只画中心槽自己的内容：编辑器、第二行工具行、漏斗就地展开的面板、表面宿主。
   调试开关与格式命令仍不常驻（调试菜单 / 划选气泡），不因为有了顶栏就回来。
 */
 /*
-  文档头 = **只有面包屑**（去掉「标题」这个概念之后）。
-
-  ⚠️ 这里原先有 `#crumbs`（页图标＋页名）和 `#page-name` —— 它们被撤掉了：
-     · 页 / 日记 / 被 zoom 的块 **一律是正文第一行**（`rootsFor()` 装进编辑器）；
-     · 所以本仓**不存在**「标题」这个位置，也就不需要一个不可编辑的大字号投影。
+  面包屑 = **光标所在块的路径**，住第二行编辑器抬头左侧（不是文档内另一行）。
+  · 祖先段是 `.crumb` 按钮：点它＝聚焦/打开该祖先；当前块是只读 `.crumb-here`（`aria-current`）
+  · 只在有祖先时出现：页根自身（无外部祖先）`hidden`，不占位
+  · 不用框/底色区分层级；路径过长时从左边裁掉最老祖先、保留最近祖先＋当前块，
+    最左缘渐隐；被右侧入口条挤到窄于阈值（`data-collapsed`）时整条隐去，按钮优先
 */
-/*
-  面包屑。
-  · **只在有祖先时出现**（顶层 `hidden`，不占高度）
-  · 层级靠**字重与颜色**，不靠边框/底色（不靠画框表达层级）
-  · 每一格是按钮：点它＝聚焦到该祖先（与 zoom in 同一个命令）
-*/
-#crumbs-trail {
+.center-head > #crumbs-trail {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex: 0 1000 auto;
+  min-inline-size: 0;
+  max-inline-size: min(50%, 380px);
+  height: 100%;
   gap: var(--ui-gap-2);
-  margin: calc(var(--ui-gap-3) * -1) 0 var(--ui-gap-4) var(--ui-blk-gutter);
+  overflow: hidden;
+  white-space: nowrap;
   font-size: var(--ui-fs-sm);
   line-height: var(--ui-lh-tight);
   color: var(--ui-text-tertiary);
 }
 #crumbs-trail[hidden] {
   display: none;
+}
+#crumbs-trail[data-fade='start'] {
+  mask-image: linear-gradient(to right, transparent 0, var(--ui-surface) var(--ui-gap-5));
+}
+#crumbs-trail[data-collapsed='1'] {
+  display: none;
+}
+#crumbs-trail .crumb,
+#crumbs-trail .crumb-here {
+  flex: 0 0 auto;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-secondary);
+}
+#crumbs-trail .crumb {
+  max-width: 12em;
+}
+#crumbs-trail .crumb:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+#crumbs-trail .crumb-here {
+  max-width: 12em;
+  cursor: default;
 }
 .crumb {
   max-width: 24em;

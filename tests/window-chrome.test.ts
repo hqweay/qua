@@ -166,6 +166,11 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   const centerHead = html.slice(html.indexOf('id="center-head"'), html.indexOf('id="scroll"'))
   assert(centerHead.includes('id="topbar-pins"'), '可拖命令入口条应搬到第二行 #center-head')
   assert(centerHead.includes('id="center-filter"'), '过滤留在第二行编辑器抬头最右')
+  const trailAt = centerHead.indexOf('id="crumbs-trail"')
+  const pinAt = centerHead.indexOf('id="topbar-pins"')
+  assert(trailAt >= 0 && trailAt < pinAt, '光标路径面包屑应住在第二行左侧、在命令条之前')
+  const docRegion = html.slice(html.indexOf('id="doc"'), html.indexOf('id="center-surface"'))
+  assert(!docRegion.includes('id="crumbs-trail"'), '旧文档内面包屑行已撤掉：全应用只有第二行这一条')
   assert(/id="center-head"[^>]*\bhidden\b/.test(centerHead), '第二行编辑器抬头模板默认 hidden，只在编辑区由装配层打开')
   assert(!centerHead.includes('id="center-tabs"'), '页签已上移第一行，不再住 #center-head')
   assert(!centerHead.includes('id="dock-right-collapse"'), '右槽开关留在第一行，不再住 #center-head')
@@ -218,6 +223,26 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
     '宽屏档同一条 measure 在 #dock-center 放宽到中心可用宽',
   )
   assert.doesNotMatch(center, /\.center-head\s*\{[^}]*pointer-events:\s*none;/, '工具行是正常 chrome，不再穿透给后面的正文')
+  assert.match(
+    center,
+    /\.center-head\s*>\s*#crumbs-trail\s*\{[^}]*display:\s*flex;[^}]*justify-content:\s*flex-end;[^}]*flex:\s*0 1000 auto;[^}]*min-inline-size:\s*0;[^}]*max-inline-size:\s*min\(50%,\s*380px\);[^}]*overflow:\s*hidden;/,
+    '光标路径只吃右侧入口条之外的剩余宽度，放不下时从左边裁最老祖先',
+  )
+  assert.match(
+    center,
+    /#crumbs-trail\[data-collapsed='1'\]\s*\{\s*display:\s*none;/,
+    '路径被挤到最小可读宽度以下时整条让位（宽度归还入口条）',
+  )
+  assert.match(
+    center,
+    /#crumbs-trail\[data-fade='start'\]\s*\{[^}]*mask-image:/,
+    '裁掉最老祖先时左缘渐隐',
+  )
+  assert.match(
+    center,
+    /#crumbs-trail \.crumb-here\s*\{[^}]*max-width:\s*12em;[^}]*cursor:\s*default;/,
+    '当前块是只读末段（无悬停底色/动作），有上限宽度让祖先也有位置',
+  )
   assert.match(
     center,
     /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*1 1 auto;[^}]*justify-content:\s*flex-end;[^}]*min-width:\s*0;/,
@@ -303,6 +328,28 @@ test('顶栏图标统一用 --ui-icon-topbar（20px），按钮命中区走放�
     '顶栏按钮与过滤按钮共用放大的命中区 token',
   )
 })
+
+test('第二行左侧光标路径面包屑：Chrome 自持/阈值让位 + main 按 caret 派生 + pages 走同一口', () => {
+  const chrome = read('../src/ui/chrome/chrome.ts')
+  const main = read('../src/main.ts')
+  const pages = read('../src/app/wiring/pages.ts')
+  assert.match(chrome, /renderCrumbs: \(ancestors: readonly Block\[\], current: Block \| null, find\?: FindBlock\) => void/, 'Chrome 接口以祖先链＋当前块接收路径')
+  assert.match(chrome, /el\.className = 'crumb-here ui-ellipsis'/, '当前块走只读 span 段')
+  assert.match(chrome, /el\.setAttribute\('aria-current', 'location'\)/, '当前块标 aria-current=location')
+  assert.match(chrome, /ancestors\.length > 0/, '没有祖先（顶层页根自身）整条隐藏')
+  assert.match(chrome, /CRUMB_MIN_VISIBLE_WIDTH = 160/, '挤到最小可读宽度以下整条让位')
+  assert.match(chrome, /new ResizeObserver\(\(\) => syncTrailLayout\(\)\)[\s\S]*?\.observe\(centerHeadEl\)[\s\S]*?\.observe\(pinBarEl\)/, '抬头与入口条尺寸变化时重试路径宽度')
+  assert.match(chrome, /trailEl\.dataset\.collapsed = '1'/, '溢出且过窄时写入 collapsed')
+  assert.match(main, /function syncCrumbs\(forceHide = false, reset = false\): void \{/, 'main 只有一个光标路径同步入口')
+  assert.match(main, /const live = mainEd\.caretBlock\(\)/, '路径以真实光标块为目标')
+  assert.match(main, /const path = kb\.pathOf\(targetId\)/, '祖先链沿 parentOf 派生（不入库）')
+  assert.match(main, /chrome\.renderCrumbs\(path\.slice\(0, -1\), current, kbGet\)/, '祖先可点、当前块只读交给 Chrome')
+  assert.match(main, /ed\.events\.selChange = \(\) => \{[\s\S]*?syncCrumbs\(\)/, '选区变化走既有 selChange 事件表刷新路径')
+  assert.match(main, /crumbsReady = true/, 'mainEd 就绪前不触达 DOM')
+  assert.match(pages, /deps\.syncCrumbs\(true\)/, '表面 tab 装载时收起路径')
+  assert.match(pages, /refreshTitle: \(\) => deps\.syncCrumbs\(\)/, '标题刷新命令统一重画光标路径')
+})
+
 
 test('preload 用 webFrame zoom 写入补偿变量并在 resize（缩放触发）时同步', () => {
   const preload = read('../electron/preload.ts')

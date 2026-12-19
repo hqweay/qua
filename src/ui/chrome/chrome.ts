@@ -1,5 +1,5 @@
 /**
- * 中心槽的 chrome：**面包屑 ＋ 空态提示**；tab 条住顶栏 `#center-tabs`；第二行编辑器抬头 `#center-head` 左侧住中间命令条 `#topbar-pins`、右侧住助手入口与漏斗。
+ * 中心槽的 chrome：**光标路径面包屑 ＋ 空态提示**；tab 条住顶栏 `#center-tabs`；第二行编辑器抬头 `#center-head` 左侧住光标路径 `#crumbs-trail` 与中间命令条 `#topbar-pins`、右侧住助手入口与漏斗。
  *
  * **组件自持 DOM**：组件在构造时把自己要用的元素取一次并收起来，装配层只拿这个对象，
  * 不再出现 `document.getElementById('...')`。两个好处：
@@ -24,15 +24,14 @@ import { t } from '../../core/infra/msg.ts'
 
 export interface Chrome {
   /**
-   * 画面包屑（文档头**唯一**的内容）。
+   * 画面包屑（第二行编辑器抬头左侧的**光标路径**；全应用只有这一条）。
    *
-   * ⚠️ 2026-10-20 起**不再有「标题」**：当前对象（页／日记／被 zoom 的块）是**正文第一行**，
-   *   由 `rootsFor()` 装进编辑器；所以这里只收祖先链。
-   * @param page 当前对象（仅为兼容签名保留；面包屑的文案不需要它）
-   * @param trail 祖先链（不含当前对象自己）；空 ⇒ 整条隐藏
+   * ⚠️ 面包屑是**派生**的（沿 `parentOf` 向上），不入库、不物化、没有返回栈。
+   * @param ancestors 祖先链（从根到父，不含当前块）；空 ⇒ 整条隐藏（只有当前页自身）
+   * @param current 当前光标所在块（末尾只读段）；null ⇒ 整条隐藏（非编辑面/无路径）
    * @param find 按块 id 解析引用目标（呈现摘要要现算引用的名字）；不给 ⇒ 引用退回快照名
    */
-  renderTitle: (page: Block, trail?: Block[], find?: FindBlock) => void
+  renderCrumbs: (ancestors: readonly Block[], current: Block | null, find?: FindBlock) => void
   /**
    * 皮肤/主题**变了**之后要重画的东西。
    *
@@ -108,7 +107,7 @@ function must<T extends HTMLElement>(id: string): T {
 
 export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => void): Chrome {
   // —— 自持的 DOM（装配层不再看得到它们）——
-  /** 面包屑（2026-10-20）：**只有这一条**，不再兼任「页名／标题」 */
+  /** 光标路径面包屑（第二行编辑器抬头左侧）：**只有这一条**，不再兼任「页名／标题」 */
   const trailEl = must('crumbs-trail')
   const scrollEl = must('scroll')
   const editorEl = must('editor')
@@ -131,27 +130,63 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
     noticeEl.hidden = text === null || text === ''
   }
 
+  /** 右侧入口条与路径抢宽时的最小可读宽度：挤到更窄就整条让位（按钮优先）。 */
+  const CRUMB_MIN_VISIBLE_WIDTH = 160
+  let lastTrailSig = ''
+
   /**
-   * 画面包屑（**唯一**的文档头内容）。
-   *
-   * ⚠️ **本仓不存在「标题」这个概念**——
-   *   页 / 日记 / 被 zoom 的块一律是**正文第一行**（由 `rootsFor()` 装进编辑器），
-   *   所以这里不再有 `#crumbs`（页图标＋页名），只留祖先链。
-   * ⚠️ 面包屑是**派生**的（`findPath`），不入库、不物化、没有返回栈。
-   * @param trail 祖先链（不含当前对象自己）；空 ⇒ 整条隐藏
+   * 画面包屑（第二行编辑器抬头左侧的**光标路径**）。
+   * 只在有祖先＋当前块时出现；祖先可点（沿用既有打开路由），当前块只读。
+   * 先算路径签名，光标在同一块内移动/外部重画不重建 DOM；标题文字变了才重画。
    */
-  function renderTrail(trail: Block[], find?: FindBlock): void {
-    trailEl.textContent = ''
-    if (trail.length === 0) {
+  function renderCrumbs(ancestors: readonly Block[], current: Block | null, find?: FindBlock): void {
+    const show = current !== null && ancestors.length > 0
+    const ancestorLabels = show ? ancestors.map((b) => blockLabel(b, find)) : []
+    const currentLabel = show && current ? blockLabel(current, find) : ''
+    const sig =
+      show && current
+        ? `${ancestors.map((b) => b.id).join('\u0000')}\u0001${current.id}\u0001${ancestorLabels.join('\u0000')}\u0001${currentLabel}`
+        : ''
+    if (sig === lastTrailSig) return
+    lastTrailSig = sig
+    delete trailEl.dataset.fade
+    delete trailEl.dataset.collapsed
+    if (!show || !current) {
+      trailEl.replaceChildren()
       trailEl.hidden = true
       return
     }
-    trailEl.hidden = false
-    for (const [i, b] of trail.entries()) {
-      // 分隔符只在**相邻两格之间**：它是路径关系，不是可删的装饰。
-      if (i > 0) trailEl.appendChild(mkSep())
-      trailEl.appendChild(mkCrumb(b, find))
+    const frag = document.createDocumentFragment()
+    for (const [i, b] of ancestors.entries()) {
+      // 分隔符只在相邻格之间（含祖先→当前）：它是路径关系，不是可删的装饰。
+      if (i > 0) frag.appendChild(mkSep())
+      frag.appendChild(mkCrumb(b, ancestorLabels[i]!))
     }
+    frag.appendChild(mkSep())
+    frag.appendChild(mkHere(current, currentLabel))
+    trailEl.replaceChildren(frag)
+    trailEl.hidden = false
+    syncTrailOverflow()
+  }
+
+  /**
+   * 路径在第二行左侧剩余宽度里排：只吃空白，不压右侧入口条；放不下时从左边裁最老祖先，
+   * 左缘渐隐；已被挤到窄于阈值且确实溢出时整条隐去（仍保布局槽，宽度回来由 ResizeObserver 恢复）。
+   */
+  function syncTrailOverflow(): void {
+    if (trailEl.hidden) {
+      delete trailEl.dataset.fade
+      delete trailEl.dataset.collapsed
+      return
+    }
+    const box = trailEl.getBoundingClientRect()
+    const first = trailEl.firstElementChild
+    const clipped = Boolean(first && box.width > 0 && first.getBoundingClientRect().left < box.left - 0.5)
+    const collapsed = clipped && box.width < CRUMB_MIN_VISIBLE_WIDTH
+    if (collapsed) trailEl.dataset.collapsed = '1'
+    else delete trailEl.dataset.collapsed
+    if (clipped && !collapsed) trailEl.dataset.fade = 'start'
+    else delete trailEl.dataset.fade
   }
 
   function mkSep(): HTMLElement {
@@ -162,15 +197,24 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
     return s
   }
 
-  /** 面包屑一格：**可点**（点它＝聚焦到那个祖先 ⇒ 退回） */
-  function mkCrumb(b: Block, find?: FindBlock): HTMLElement {
+  /** 祖先格：**可点**（点它＝聚焦到该祖先／沿用既有打开动作） */
+  function mkCrumb(b: Block, label: string): HTMLElement {
     const el = document.createElement('button')
     el.type = 'button'
     el.className = 'crumb ui-ellipsis'
     el.dataset.blockId = b.id
-    // 呈现摘要：日记是日期投影；其余是主名 > 呈现摘要（引用读目标名、图片读文件名），空则兜底
-    el.textContent = blockLabel(b, find)
+    el.textContent = label
     el.addEventListener('click', (e) => onCrumb?.(b.id, openActionOf(e)))
+    return el
+  }
+
+  /** 当前块：只读末段（`aria-current=location`），不给悬停底色 */
+  function mkHere(b: Block, label: string): HTMLElement {
+    const el = document.createElement('span')
+    el.className = 'crumb-here ui-ellipsis'
+    el.dataset.blockId = b.id
+    el.setAttribute('aria-current', 'location')
+    el.textContent = label
     return el
   }
 
@@ -193,8 +237,29 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
     // 无 chrome 可画（顶栏不放调试开关）；皮肤与主题只影响 CSS 变量与调试菜单的勾选
   }
 
+  /** 窄到阈值以下整条让位（`display:none` 把宽度还给入口条）；空间回来时重试一次。 */
+  function syncTrailLayout(): void {
+    if (trailEl.hidden) return
+    if (trailEl.dataset.collapsed === '1') delete trailEl.dataset.collapsed
+    syncTrailOverflow()
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const trailResize = new ResizeObserver(() => syncTrailLayout())
+    trailResize.observe(centerHeadEl)
+    trailResize.observe(pinBarEl)
+  }
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(() => syncTrailLayout()).observe(pinBarEl, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden'],
+    })
+  }
+
   return {
-    renderTitle: (_block: Block, trail: Block[] = [], find?: FindBlock) => renderTrail(trail, find),
+    renderCrumbs,
     renderDebugState,
     renderEmptyHint,
     showNotice,

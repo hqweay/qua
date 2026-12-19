@@ -58,6 +58,7 @@
               点它用现有命令选择器选入口，再问放到左 / 中间 / 右侧哪一区，可执行/可移除/重启保持）
               与右槽开关 `#topbar-right-tools`；最右格只给原生窗口控件安全区留位，不放按钮。
           · 第二行编辑器抬头 `#center-head` 是编辑器自带的 32px 工具行（底色取正文纸面 `--ui-surface`，宽度取正文 measure 居中，跟随右槽收放；不盖正文；**只在编辑区（块页签大纲面）显示**）：
+            左侧是随光标所在块变化的路径面包屑 `#crumbs-trail`（祖先段可点，当前块只读；不与按钮抢空间）、
             中间命令条 `#topbar-pins`（顶部左右两侧之外的第二套常用按钮，单段有序列表，不摆添加入口）、
               桌面 AI 助手星标（装配层插在过滤左侧）、当前屏漏斗 `#center-filter`（最右）。
             设置／助手／搜索／回收站等表面页签与块页签的阅读／播放面整行 hidden，不留行高与占位。
@@ -106,24 +107,23 @@
       <!--
         中心槽：
           · 第二行编辑器抬头 `#center-head` 是编辑器自带 32px 工具行（底色取正文纸面
-            `--ui-surface`，宽度取正文 measure 居中）：中间命令条 `#topbar-pins`、
-            桌面 AI 助手（装配层插在过滤前）、当前屏漏斗 `#center-filter`；
+            `--ui-surface`，宽度取正文 measure 居中）：左侧光标路径 `#crumbs-trail`、
+            中间命令条 `#topbar-pins`、桌面 AI 助手（装配层插在过滤前）、当前屏漏斗 `#center-filter`；
             只在编辑区（块页签大纲面）显示，设置／助手／搜索／阅读／播放等面整行 hidden；
           · 调试开关仍在调试菜单，格式命令仍由划选气泡承载；
           · 漏斗面板是锚定浮层（`Layers`），不占正文几何；
-          · 文档头仍只剩面包屑：页 / 日记 / 被 zoom 的块一律是正文第一行
-            （`rootsFor()` 装进编辑器），不存在不可编辑的「标题」位置。
+          · 页 / 日记 / 被 zoom 的块一律是正文第一行（`rootsFor()` 装进编辑器），
+            不存在不可编辑的「标题」位置；面包屑只说明光标当前所在块的路径。
       -->
       <main class="dock" id="dock-center" data-dock="center">
-        <!-- 第二行编辑器抬头：编辑器自带 32px 工具行（正文纸色、宽度跟随正文 measure、正文从其下方开始），只在编辑区显示（默认 hidden，装配层按编辑区判据翻转）；中间命令条（不摆添加入口）→ AI 助手（装配层插在过滤前）→ 当前屏漏斗 -->
+        <!-- 第二行编辑器抬头：编辑器自带 32px 工具行（正文纸色、宽度跟随正文 measure、正文从其下方开始），只在编辑区显示（默认 hidden，装配层按编辑区判据翻转）；光标路径面包屑（顶层单块时 hidden）→ 中间命令条（不摆添加入口）→ AI 助手（装配层插在过滤前）→ 当前屏漏斗 -->
         <div id="center-head" class="center-head" hidden>
+          <div id="crumbs-trail" hidden></div>
           <div id="topbar-pins" class="topbar-pins" role="toolbar"></div>
           <button id="center-filter" class="center-filter" type="button" hidden></button>
         </div>
         <div id="scroll">
           <div id="doc">
-            <!-- 面包屑：顶层时 hidden（不占高度）；点一格＝聚焦到该祖先（＝退回） -->
-            <div id="crumbs-trail" hidden></div>
             <div id="editor" spellcheck="false"></div>
             <!--
               块底的挂载区（引用／同类／提及 ＋ 用户配的查询）**不在这里**：
