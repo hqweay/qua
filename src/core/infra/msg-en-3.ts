@@ -842,6 +842,8 @@ export const EN3 = {
 'ui.settings.backgroundResidentHint': 'Keep running in the system tray when the window closes.',
 'ui.settings.backgroundResidentWeb': 'Desktop app only.',
 'ui.settings.backgroundResidentFailed': 'Could not enable Run in background: the system tray is unavailable.',
+'ui.settings.debugOverlay': 'Debug overlay',
+'ui.settings.debugOverlayHint': 'Off by default; shows the debug entry and status diagnostics at the bottom-right when enabled. Stored on this device.',
 'tray.show': 'Show window',
 'tray.quit': 'Quit completely',
 } as const satisfies Partial<Record<MsgId, string>>

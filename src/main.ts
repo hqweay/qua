@@ -2043,6 +2043,12 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
         return true
       }
     : undefined,
+  patchDebugOverlay: (on) => {
+    if (prefs().debugOverlay === on) return
+    prefs().debugOverlay = on
+    applyDebugOverlay()
+    scheduleDeviceSave()
+  },
   // 老板键（设备态）：先让主进程注册成功再写偏好；失败保留旧键并 toast（不静默）
   patchBossKey: LIBRARY_BRIDGE?.bossKeySet
     ? async (key: string) => {
@@ -7708,8 +7714,19 @@ function paintStaticCopy(): void {
     createIcon('sliders-horizontal', 'sm'),
     document.createTextNode(` ${t('ui.debug.button')}`),
   )
-  // 调试入口默认可见：它是**死代码修好后的落点**（皮肤/主题/演示状态全靠它才点得到）
-  stateMenuBtn.hidden = false
+}
+
+/**
+ * 右下角诊断面（调试入口＋状态角标）是**设备态、默认关**的显式工具：
+ * 只在设置或已保存的偏好打开时显示；收起时连调试菜单一起收掉，别留下无触发源的面。
+ */
+function applyDebugOverlay(): void {
+  const on = prefs().debugOverlay
+  stateMenuBtn.hidden = !on
+  if (on) document.body.dataset.debugOverlay = '1'
+  else delete document.body.dataset.debugOverlay
+  badge.setVisible(on)
+  if (!on) layers.closeMenu()
 }
 
 /**
@@ -7867,7 +7884,8 @@ renderDocks()
 syncCrumbs()
 chrome.renderEmptyHint(activeBlock().children)
 if (prefs().virtualize) mainEd.setVirtualize(true, prefs().radius)
-if (prefs().badgeOpen) badge.toggle(true)
+applyDebugOverlay()
+if (prefs().debugOverlay && prefs().badgeOpen) badge.toggle(true)
 badge.update()
 
 /* ------------------------------------------------- 日记流下滚加载（wiring/feed） */

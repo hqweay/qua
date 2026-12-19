@@ -3546,6 +3546,8 @@ export const MSG = {
 'ui.settings.backgroundResidentHint': '关闭窗口时留在系统托盘；可从托盘恢复或退出。',
 'ui.settings.backgroundResidentWeb': '仅桌面版可用。',
 'ui.settings.backgroundResidentFailed': '无法开启后台常驻：系统托盘不可用。',
+'ui.settings.debugOverlay': '调试浮窗',
+'ui.settings.debugOverlayHint': '默认关闭；开启后在右下角显示调试入口与状态诊断浮窗，设置只保存到本机。',
 'tray.show': '显示窗口',
 'tray.quit': '完全退出',
 'ui.asset.reimportIntoLibrary': '找回文件并并入资产库…',

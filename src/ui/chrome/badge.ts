@@ -74,6 +74,8 @@ export interface Badge {
   toggle: (open?: boolean) => void
   /** 面板当前是否展开 */
   isOpen: () => boolean
+  /** 显隐整个诊断面（入口与状态角标一起）；隐藏时面板收起、刷新空转 */
+  setVisible: (visible: boolean) => void
 }
 
 function escapeHtml(s: string): string {
@@ -94,6 +96,9 @@ export function createBadge(host: BadgeHost): Badge {
   if (!el || !panel) throw new Error('badge: missing #badge / #badge-panel')
   const badgeEl: HTMLElement = el
   const panelEl: HTMLElement = panel
+  badgeEl.hidden = true
+  panelEl.hidden = true
+  let visible = false
   let raf = 0
 
   function renderPanel(): void {
@@ -148,6 +153,7 @@ export function createBadge(host: BadgeHost): Badge {
 
   function update(): void {
     raf = 0
+    if (!visible) return
     // 本体只要这七格；全量快照（整库序列化、格式/原子计数）留给面板
     const s = host.summary()
     badgeEl.dataset.composing = s.composing ? '1' : '0'
@@ -168,18 +174,34 @@ export function createBadge(host: BadgeHost): Badge {
   }
 
   function schedule(): void {
-    if (raf) return
+    if (!visible || raf) return
     raf = requestAnimationFrame(update)
   }
 
+  function setVisible(next: boolean): void {
+    if (next === visible) return
+    visible = next
+    badgeEl.hidden = !next
+    if (!next) {
+      panelEl.hidden = true
+      if (raf) {
+        cancelAnimationFrame(raf)
+        raf = 0
+      }
+      return
+    }
+    update()
+  }
+
   function toggle(open?: boolean): void {
+    if (!visible) return
     panelEl.hidden = open === undefined ? !panelEl.hidden : !open
     if (!panelEl.hidden) renderPanel()
   }
 
   badgeEl.addEventListener('click', () => toggle())
 
-  return { schedule, update, toggle, isOpen: () => !panelEl.hidden }
+  return { schedule, update, toggle, isOpen: () => visible && !panelEl.hidden, setVisible }
 }
 
 /** 面板里用到的文案 id（类型检查用，防止 `t()` 传错 key） */

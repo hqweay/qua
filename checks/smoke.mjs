@@ -155,6 +155,37 @@ const openFirstPage = (page) =>
   page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
 
 /**
+ * 调试浮窗默认关；依赖调试入口/诊断角标的既有用例在启动前把设备偏好置为开启，
+ * 走真实 `qua.device` 存储与重载，不靠内部钩子绕过启动闸。设置 UI 的开关本身由 T557 覆盖。
+ */
+const enableDebugOverlay = async (page) => {
+  await page.context().addInitScript(() => {
+    const k = 'qua.device'
+    let env = { backend: 'local-storage', envelope: 1, data: { prefs: {}, folded: {}, bodyFolded: {} } }
+    try {
+      const parsed = JSON.parse(localStorage.getItem(k) ?? 'null')
+      if (parsed && typeof parsed === 'object' && parsed.data && typeof parsed.data === 'object') env = parsed
+    } catch {}
+    const data = env.data
+    const prefs = data.prefs && typeof data.prefs === 'object' ? data.prefs : {}
+    prefs.debugOverlay = true
+    data.prefs = prefs
+    localStorage.setItem(k, JSON.stringify(env))
+  })
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 15_000 })
+  await page.waitForFunction(
+    () => {
+      const btn = document.getElementById('state-menu-btn')
+      const badge = document.getElementById('badge')
+      return Boolean(btn && !btn.hidden && badge && !badge.hidden)
+    },
+    null,
+    { timeout: 3000 },
+  )
+}
+
+/**
  * 打开**属性抽屉**并钉在指定块上（幂等：同一个目标再开一次是收起，先看一眼再决定）。
  *
  * 判据：单主体屏的根行下只有**值段**（行下管理档），身份／露面／分类／脸那些段住在抽屉里
@@ -991,6 +1022,7 @@ await check('T3b-1 划选气泡等松手才浮出：拖选中不画，mouseup �
 
 await check('T3c 主题三档在调试菜单：点得到、改得动；顶栏不因此多出第二条（皮肤已删）', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  await enableDebugOverlay(page)
 
   // ① 调试入口可见（它原来带 hidden 且没人取消 ⇒ 是死入口）
   const btn = page.locator('#state-menu-btn')
@@ -1032,6 +1064,94 @@ await check('T3c 主题三档在调试菜单：点得到、改得动；顶栏不
 
   await ctx.close()
   return `调试菜单 ${rows.length} 项（三档主题，无皮肤）；切到暗后顶栏仍是同一条`
+})
+
+await check('T557 调试浮窗默认隐藏：设置·界面显式开启才显示右下角调试入口与状态角标，并落盘', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const gate = () =>
+    page.evaluate(() => {
+      const btn = document.getElementById('state-menu-btn')
+      const badge = document.getElementById('badge')
+      const panel = document.getElementById('badge-panel')
+      return {
+        btnHidden: btn?.hidden ?? true,
+        badgeHidden: badge?.hidden ?? true,
+        badgeDisplay: badge ? getComputedStyle(badge).display : '',
+        panelHidden: panel?.hidden ?? true,
+        bodyDebug: document.body.dataset.debugOverlay ?? '',
+        inset: getComputedStyle(document.body).getPropertyValue('--ui-corner-inset').trim(),
+        saved: (() => {
+          try { return JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.debugOverlay } catch { return null }
+        })(),
+      }
+    })
+  const initial = await gate()
+  assert(
+    initial.btnHidden && initial.badgeHidden && initial.badgeDisplay === 'none' && initial.panelHidden && initial.bodyDebug === '' && initial.inset === '0px',
+    `默认启动不能出现右下角调试入口与诊断浮窗，也不预留其底边：${JSON.stringify(initial)}`,
+  )
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
+  await page.waitForSelector('[data-settings="debug-overlay"] input[type="checkbox"]', { timeout: 3000 })
+  const row = await page.evaluate(() => {
+    const r = document.querySelector('[data-settings="debug-overlay"]')
+    const box = r?.querySelector('input[type="checkbox"]')
+    return { text: r?.textContent ?? '', checked: box instanceof HTMLInputElement ? box.checked : null }
+  })
+  assert(row.checked === false && row.text.includes('调试浮窗'), `设置·界面要有默认关闭的调试浮窗开关：${JSON.stringify(row)}`)
+
+  await page.locator('[data-settings="debug-overlay"] input[type="checkbox"]').check()
+  await page.waitForFunction(
+    () => {
+      const btn = document.getElementById('state-menu-btn')
+      const badge = document.getElementById('badge')
+      const panel = document.getElementById('badge-panel')
+      const saved = (() => {
+        try { return JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.debugOverlay } catch { return false }
+      })()
+      return Boolean(btn && !btn.hidden && badge && !badge.hidden && getComputedStyle(badge).display !== 'none' && panel?.hidden && saved === true)
+    },
+    null,
+    { timeout: 3000 },
+  )
+  const on = await page.evaluate(() => ({
+    btn: !document.getElementById('state-menu-btn')?.hidden,
+    badge: document.getElementById('badge')?.textContent ?? '',
+    bodyDebug: document.body.dataset.debugOverlay ?? '',
+    inset: getComputedStyle(document.body).getPropertyValue('--ui-corner-inset').trim(),
+  }))
+  assert(on.btn && on.badge.includes('块') && on.bodyDebug === '1' && on.inset === '44px', `开启后调试入口与诊断角标一并显示并恢复底边让位：${JSON.stringify(on)}`)
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 15_000 })
+  const reopened = await gate()
+  assert(
+    !reopened.btnHidden && !reopened.badgeHidden && reopened.badgeDisplay !== 'none' && reopened.panelHidden,
+    `开启状态跨重开保持为显式开启：${JSON.stringify(reopened)}`,
+  )
+
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
+  await page.waitForSelector('[data-settings="debug-overlay"] input[type="checkbox"]', { timeout: 3000 })
+  await page.locator('[data-settings="debug-overlay"] input[type="checkbox"]').uncheck()
+  await page.waitForFunction(
+    () => {
+      const btn = document.getElementById('state-menu-btn')
+      const badge = document.getElementById('badge')
+      const panel = document.getElementById('badge-panel')
+      const saved = (() => {
+        try { return JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.debugOverlay } catch { return true }
+      })()
+      return Boolean(btn?.hidden && badge?.hidden && panel?.hidden && saved === false)
+    },
+    null,
+    { timeout: 3000 },
+  )
+  const off = await gate()
+  assert(
+    off.btnHidden && off.badgeHidden && off.panelHidden && off.badgeDisplay === 'none' && off.bodyDebug === '' && off.inset === '0px',
+    `关闭后调试入口与诊断面板一起收起并收回底边让位：${JSON.stringify(off)}`,
+  )
+  await ctx.close()
+  return '默认隐藏；设置·界面开启才出现调试入口＋状态角标，重开保持；关闭后一起收起'
 })
 
 await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与漏斗下移中心列、顶栏入口条真的接了命令', async () => {
@@ -10667,6 +10787,7 @@ await check('T44 左键点引用直接打开目标；⌥ 看被指块的属性�
 
 await check('T15 角标：块数 / DOM 节点数 / 主题 / composing 都在', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  await enableDebugOverlay(page)
   /**
    * 首屏的行内图片是异步到位的（文件占位 → 真图会换掉几个节点），而角标是**按 rAF 刷新**
    * 的派生读数。判据是「资产落定之后，角标跟得上当前快照」——等它收敛，而不是读一帧快照
@@ -11073,6 +11194,10 @@ await check('T20 过新 / 损坏的库不被覆盖：进入只读演示态并持
   const recoverCtx = await browser.newContext({ viewport: { width: 1200, height: 800 }, locale: 'zh-CN' })
   const recoverPage = await recoverCtx.newPage()
   await recoverPage.addInitScript(([k, v]) => localStorage.setItem(k, v), [KEY, corrupt])
+  await recoverPage.addInitScript(
+    ([k, v]) => localStorage.setItem(k, v),
+    ['qua.device', JSON.stringify({ backend: 'local-storage', envelope: 1, data: { prefs: { debugOverlay: true }, folded: {}, bodyFolded: {} } })],
+  )
   await recoverPage.goto(base, { waitUntil: 'load' })
   await recoverPage.waitForFunction(() => Boolean(window.__qua))
   await recoverPage.locator('#state-menu-btn').click()
@@ -11130,6 +11255,7 @@ await check('T20 过新 / 损坏的库不被覆盖：进入只读演示态并持
 await check('T255 调试菜单「恢复空库」：先备份原库，再清成只有今天一行；重开仍是空库', async () => {
   const KEY = 'qua.workspace'
   const { ctx, page } = await freshPage(browser, base)
+  await enableDebugOverlay(page)
   // 冷启动的种子是**第一次落盘**才写下去的（250ms 防抖）；先做一次会排期落盘的小编辑，
   // 这样后面才有「清空前」的原始字节可比。
   await page.evaluate(() => window.__qua.invoke('core.editor/insert-block'))

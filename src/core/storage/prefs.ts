@@ -206,6 +206,12 @@ export interface Prefs {
   /** 角标默认展开？ */
   badgeOpen: boolean
   /**
+   * **调试浮窗**（设备态，默认关）：右下角的调试入口与状态诊断角标是否显示。
+   * 只在设置里显式开启后出现；关闭时不显示也不刷新诊断面。属于这台机器的诊断器，
+   * 不进库、不参与同步。
+   */
+  debugOverlay: boolean
+  /**
    * 运行期间自动检查更新（设备态：这一台机器怎么用）。
    * 开＝主进程定时检查＋打开关于页时检查；关＝只有手动检查。
    */
@@ -526,6 +532,7 @@ export const DEFAULT_PREFS: Prefs = {
   virtualize: false,
   radius: 12,
   badgeOpen: false,
+  debugOverlay: false,
   updatesAuto: true,
   updatesSeenVersion: '',
   readingProgress: {},
@@ -971,6 +978,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     linkFavicons: typeof p.linkFavicons === 'boolean' ? p.linkFavicons : false,
     // 后台常驻默认关：必须用户显式开启且托盘可用才隐藏最后窗口
     backgroundResident: typeof p.backgroundResident === 'boolean' ? p.backgroundResident : false,
+    // 调试浮窗默认关：只在设置里显式打开；坏值回默认，不把诊断面暴露给普通启动
+    debugOverlay: typeof p.debugOverlay === 'boolean' ? p.debugOverlay : false,
     // 块下属性密度只认两档；坏值回默认（「没选过」与「选了摘要」在这里同义：默认就是摘要）
     propsDensity: p.propsDensity === 'list' ? 'list' : 'summary',
     // 单块覆盖：只收两档之一（坏值丢掉 ⇒ 那一块退回跟随默认，不猜）

@@ -57,6 +57,8 @@ interface SettingsPrefs {
   linkFavicons: boolean
   /** 关闭最后一个窗口时隐藏到系统托盘驻留（设备态；默认关） */
   backgroundResident: boolean
+  /** 右下角调试入口与状态诊断浮窗（设备态；默认关） */
+  debugOverlay: boolean
   keys: Record<string, string | null>
   /** 自动化投影的键位覆盖（库态）；按行的派生归属读写 */
   libraryKeys: Record<string, string | null>
@@ -122,6 +124,8 @@ export interface SettingsFaceDeps {
   patchLinkFavicons: (on: boolean) => void
   /** 写「关闭最后一个窗口时隐藏到系统托盘」（设备态；装配层经主进程建/收托盘，失败保留原值并 toast）；网页版不传 */
   patchBackgroundResident?: (on: boolean) => Promise<boolean>
+  /** 写「调试浮窗」（设备态；装配层现开关右下角调试入口与状态角标并落盘） */
+  patchDebugOverlay: (on: boolean) => void
   /** 关于页显示了一个没看过的版本：清掉顶栏红点（设备态） */
   markUpdateSeen?: (version: string) => void
   /** 命令面（主题直选走既有命令） */
@@ -662,6 +666,7 @@ export class SettingsFace {
       this.rowLinkTitle(),
       this.rowLinkFavicons(),
       this.rowBackgroundResident(),
+      this.rowDebugOverlay(),
     )
     return sec
   }
@@ -1386,6 +1391,27 @@ export class SettingsFace {
     return this.settingRow('ui.settings.backgroundResident', control.label, {
       desc: patch ? 'ui.settings.backgroundResidentHint' : 'ui.settings.backgroundResidentWeb',
       settings: 'background-resident',
+      modifier: 'settings-row--toggle',
+    })
+  }
+
+  /* ---------------------------------------------------------- 调试浮窗 */
+
+  /**
+   * **调试浮窗**（设备态开关）：默认关，显式开启后才挂出右下角的调试入口与诊断状态浮窗。
+   * 设置只留这台机器，不进库、不参与同步；关闭时面板与入口一起收起。
+   */
+  private rowDebugOverlay(): HTMLElement {
+    const control = this.toggleInput(
+      'settingsDebugOverlay',
+      this.deps.prefs().debugOverlay,
+      t('ui.settings.debugOverlay'),
+      false,
+      on => this.deps.patchDebugOverlay(on),
+    )
+    return this.settingRow('ui.settings.debugOverlay', control.label, {
+      desc: 'ui.settings.debugOverlayHint',
+      settings: 'debug-overlay',
       modifier: 'settings-row--toggle',
     })
   }

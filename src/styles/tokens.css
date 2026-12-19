@@ -463,11 +463,10 @@ body[data-theme-preset='forest-dark'] {
   --ui-pane-pad: 16px;
   --ui-doc-pad: 40px;
   /*
-   * 右下角**常驻角标**占掉的那一档（高度＋它自己的下边距）。右槽的滚动区要让出它：
-   * 角标是 fixed 贴在窗口右下、横跨右槽整宽的诊断 chrome ⇒ 不让开时，槽滚到尽头
-   * 那一段内容永远压在他底下，既读不到也点不到。
+   * 右下角**诊断浮窗**的让位高度：只有调试浮窗显式开启（body[data-debug-overlay='1']）
+   * 才让右槽滚动区与助手底部避开它；默认隐藏时收回这一档，不白留空边。
    */
-  --ui-corner-inset: 44px;
+  --ui-corner-inset: 0px;
   --ui-doc-measure: 660px;
   --ui-gutter: 22px;
   /* 三槽宽度 */
@@ -637,6 +636,11 @@ body[data-density='compact'] {
   --ui-fs-lg: 14.5px;
   --ui-pane-pad: 12px;
   --ui-gap-5: 12px;
+}
+
+/* 调试浮窗显式开启时才恢复右下角让位（入口＋角标的实际占高与下边距） */
+body[data-debug-overlay='1'] {
+  --ui-corner-inset: 44px;
 }
 
 /* 主题三档：**跟随系统 / 亮 / 暗**。
