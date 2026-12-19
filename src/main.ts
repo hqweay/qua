@@ -1901,6 +1901,17 @@ async function syncBossKeyToShell(key: string): Promise<boolean> {
   return ok
 }
 
+/**
+ * 后台常驻同步：把设备偏好交给主进程建/收系统托盘。回执必须同时 ok 且 enabled 与请求一致，
+ * 防止并发开关时把旧回执当成成功写进偏好。
+ */
+async function syncBackgroundResidentToShell(enabled: boolean): Promise<boolean> {
+  const apply = LIBRARY_BRIDGE?.backgroundSet
+  if (!apply) return false
+  const r = (await apply(enabled).catch(() => null)) as { ok?: unknown; enabled?: unknown } | null
+  return r?.ok === true && r?.enabled === enabled
+}
+
 /** 设置面的依赖（同搜索面的道理：`run`／`scheduleDeviceSave` 晚于本节 ⇒ 闭包现取） */
 const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
@@ -1928,6 +1939,19 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     prefs().linkTitleOnPaste = on
     scheduleDeviceSave()
   },
+  // 后台常驻（设备态）：先让主进程托盘创建/撤销成功再写偏好；失败保留原值并 toast
+  patchBackgroundResident: LIBRARY_BRIDGE?.backgroundSet
+    ? async (on: boolean) => {
+        const ok = await syncBackgroundResidentToShell(on)
+        if (!ok) {
+          if (on) app.toast(t('ui.settings.backgroundResidentFailed'), 'warn')
+          return false
+        }
+        prefs().backgroundResident = on
+        scheduleDeviceSave()
+        return true
+      }
+    : undefined,
   // 老板键（设备态）：先让主进程注册成功再写偏好；失败保留旧键并 toast（不静默）
   patchBossKey: LIBRARY_BRIDGE?.bossKeySet
     ? async (key: string) => {
@@ -7359,6 +7383,17 @@ LIBRARY_BRIDGE?.deepLinkReady?.()
 if (LIBRARY_BRIDGE?.bossKeySet) {
   void syncBossKeyToShell(prefs().bossKey).then((ok) => {
     if (!ok) app.toast(t('ui.settings.bossKeyFailed', { key: keyLabel(prefs().bossKey, isMac()) }), 'warn')
+  })
+}
+
+// 后台常驻：默认关（主进程初始即关闭，不主动建托盘）；只有偏好显式为 true 才同步开启
+if (LIBRARY_BRIDGE?.backgroundSet && prefs().backgroundResident) {
+  void syncBackgroundResidentToShell(true).then((ok) => {
+    if (!ok) {
+      prefs().backgroundResident = false
+      scheduleDeviceSave()
+      app.toast(t('ui.settings.backgroundResidentFailed'), 'warn')
+    }
   })
 }
 const linkedBlock = new URLSearchParams(location.search).get('block')

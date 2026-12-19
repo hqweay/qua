@@ -59,6 +59,8 @@ export interface LibraryBridge {
   updatesSetAuto?: (enabled: boolean) => Promise<unknown>
   /** 老板键（设备偏好）：主进程注册/换键 globalShortcut；回执 `{ok, reason?}` */
   bossKeySet?: (key: string) => Promise<unknown>
+  /** 后台常驻（设备偏好）：主进程建/收系统托盘；回执 `{ok, enabled}` 或 `{ok:false, reason}` */
+  backgroundSet?: (enabled: boolean) => Promise<unknown>
   /** 后台发现新版本时推送状态；返回取消订阅 */
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单与更新框的「查看更新说明」：打开设置·关于（`expandNotes` 顺带展开说明） */

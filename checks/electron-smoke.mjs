@@ -4366,6 +4366,368 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
   }
 })
 
+/* ═══════════════════════════════════════════════════ E31 后台常驻（系统托盘） */
+
+await check('E31 后台常驻：默认关且关窗退出；设置开→关最后窗驻留保会话→托盘恢复；最小化关闭也驻留；编辑后不等防抖完全退出并重开落盘；多窗口/老板键/关开关不被截', async () => {
+  const until = async (fn, ms = 5000, step = 50) => {
+    const t0 = Date.now()
+    for (;;) {
+      const v = await fn()
+      if (v) return v
+      if (Date.now() - t0 > ms) return null
+      await new Promise((r) => setTimeout(r, step))
+    }
+  }
+  const residentState = (app) => app.evaluate(() => globalThis.__quaResident?.state() ?? null)
+  const winSnap = (app) =>
+    app.evaluate(({ BrowserWindow }) => ({
+      count: BrowserWindow.getAllWindows().length,
+      wins: BrowserWindow.getAllWindows().map((w) => ({
+        id: w.id,
+        visible: w.isVisible(),
+        minimized: w.isMinimized(),
+        destroyed: w.isDestroyed(),
+      })),
+      state: globalThis.__quaResident?.state() ?? null,
+    }))
+  const waitExit = (proc, ms = 15000) =>
+    new Promise((resolve) => {
+      if (proc.exitCode !== null) return resolve({ exited: true, code: proc.exitCode, timedOut: false })
+      let done = false
+      const finish = (timedOut) => {
+        if (done) return
+        done = true
+        resolve({ exited: proc.exitCode !== null, code: proc.exitCode, timedOut })
+      }
+      proc.once('exit', () => finish(false))
+      setTimeout(() => finish(true), ms)
+    })
+  const prefSaved = (page) =>
+    page.evaluate(() => {
+      try {
+        return JSON.parse(localStorage.getItem('qua.device') ?? 'null')?.data?.prefs?.backgroundResident === true
+      } catch {
+        return false
+      }
+    })
+
+  // ① 默认关闭：无托盘、设置未勾选、关最后窗口仍走普通关闭并退出进程
+  {
+    const def = await launch('background-resident-default')
+    const { app, page } = def
+    const proc = app.process()
+    try {
+      const st = await residentState(app)
+      assert(
+        st && st.enabled === false && st.tray === false && st.hidden.length === 0,
+        `默认应关闭且不建托盘：${JSON.stringify(st)}`,
+      )
+      await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
+      const box = page.locator('[data-settings-background-resident]')
+      await box.waitFor()
+      const row = await page.evaluate(() => {
+        const el = document.querySelector('[data-settings-background-resident]')
+        const r = el?.closest('.settings-row')
+        return { checked: el?.checked, settings: r?.dataset.settings ?? null, text: r?.textContent ?? '' }
+      })
+      assert(row.settings === 'background-resident' && row.checked === false, `设置默认行异常：${JSON.stringify(row)}`)
+      assert(row.text.includes('后台常驻'), `设置行应写后台常驻：${row.text}`)
+      assert(!(await box.isDisabled()), '桌面版后台常驻开关应可操作')
+      const closed = page.waitForEvent('close', { timeout: 10000 }).then(() => true, () => false)
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+      assert(await closed, '默认关闭时关最后窗口应走普通关闭')
+      const exit = await waitExit(proc, 12000)
+      assert(exit.exited && exit.code === 0, `默认关闭时关最后窗口后进程应退出：${JSON.stringify(exit)}`)
+      assert(!def.errors.length, def.errors.join(' | '))
+      log('      E31 默认关：state=' + JSON.stringify(st) + '，关最后窗后进程退出 code=' + exit.code)
+    } finally {
+      await app.close().catch(() => {})
+    }
+  }
+
+  // ② 设置开启 → 多窗口普通关闭 → 老板键 → 隐藏/托盘恢复（含最小化关闭）→ 编辑即完全退出 → 重开落盘 → 关开关退出
+  const flow = await launch('background-resident-flow')
+  const { app, page, dir } = flow
+  const proc = app.process()
+  let reopened
+  try {
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
+    const box = page.locator('[data-settings-background-resident]')
+    await box.waitFor()
+    await box.check()
+    const enabled = await until(async () => {
+      const s = await residentState(app)
+      return s && s.enabled === true && s.tray === true && s.hidden.length === 0 ? s : null
+    }, 6000)
+    assert(enabled, `设置开启后应建托盘并保持开启：${JSON.stringify(await residentState(app))}`)
+    assert(await until(() => prefSaved(page), 3000), '设备偏好应写入 backgroundResident=true')
+    assert(await box.isChecked(), '开启后设置开关应保持勾选')
+    log('      E31 设置开启：' + JSON.stringify(enabled))
+
+    await page.evaluate(() => {
+      window.__residentDocProbe = 'same-document'
+    })
+    const libBefore = await page.evaluate(() => window.qua.libraryInfo())
+    assert(
+      libBefore?.status === 'ok' && String(libBefore.dir).startsWith(dir),
+      `隔离库应落在 --user-data-dir 下：${JSON.stringify(libBefore)}`,
+    )
+    const winAId = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].id)
+
+    // 关最后窗口 → 隐藏保进程与会话
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+    const hidden = await until(async () => {
+      const s = await winSnap(app)
+      const w = s.wins[0]
+      return s.count === 1 &&
+        w && w.id === winAId && w.visible === false && w.destroyed === false &&
+        s.state?.enabled === true && s.state?.tray === true && s.state?.hidden?.includes(winAId)
+        ? s
+        : null
+    }, 4000)
+    assert(hidden, `开启后关最后窗口应隐藏驻留：${JSON.stringify(await winSnap(app))}`)
+    assert(proc.exitCode === null, '隐藏驻留时进程必须存活')
+    const libHidden = await page.evaluate(() => window.qua.libraryInfo())
+    assert(
+      libHidden?.status === 'ok' && libHidden.id === libBefore.id && libHidden.dir === libBefore.dir,
+      `隐藏驻留时库会话应保留：${JSON.stringify(libHidden)}`,
+    )
+    assert((await page.evaluate(() => window.__residentDocProbe)) === 'same-document', '隐藏应保留同一渲染会话')
+    log('      E31 关最后窗：驻留 ' + JSON.stringify(hidden.state) + '，会话仍可读')
+
+    // 托盘恢复（actions.show → revealApp）
+    await app.evaluate(() => globalThis.__quaResident?.show())
+    const shown = await until(async () => {
+      const s = await winSnap(app)
+      const w = s.wins[0]
+      return s.count === 1 &&
+        w && w.id === winAId && w.visible === true && w.destroyed === false &&
+        s.state?.hidden?.length === 0
+        ? s
+        : null
+    }, 4000)
+    assert(shown, `__quaResident.show 应恢复隐藏窗口：${JSON.stringify(await winSnap(app))}`)
+    assert((await page.evaluate(() => window.__residentDocProbe)) === 'same-document', '托盘恢复应复用同一会话语档')
+    log('      E31 托盘恢复：' + JSON.stringify(shown.wins[0]))
+
+    // 多窗口：再开一库 B，关 A 应走普通关闭（不隐藏），B 保留
+    const LIB_B_ID = 'cc'.repeat(16)
+    const created = await page.evaluate((id) => window.qua.createLibrary(id, '后台常驻隔离库 B'), LIB_B_ID)
+    assert(created?.status === 'ok', `建第二库失败：${JSON.stringify(created)}`)
+    assert(
+      await until(async () => (await winSnap(app)).count === 2, 8000),
+      `建第二库后应有 2 个窗口：${JSON.stringify(await winSnap(app))}`,
+    )
+    let pageB
+    {
+      const t0 = Date.now()
+      while (Date.now() - t0 < 8000) {
+        pageB = app.windows().find((p) => p !== page)
+        if (pageB) break
+        await new Promise((r) => setTimeout(r, 100))
+      }
+    }
+    assert(pageB, '没找到第二窗口的 Playwright page')
+    await pageB.waitForFunction(() => Boolean(window.__qua))
+    const infoB = await pageB.evaluate(() => window.qua.libraryInfo())
+    assert(infoB?.status === 'ok' && infoB.id === LIB_B_ID, `第二窗口应挂独立隔离库：${JSON.stringify(infoB)}`)
+
+    const aClosed = page.waitForEvent('close', { timeout: 10000 }).then(() => true, () => false)
+    await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.getAllWindows().find((w) => w.id === id)?.close(), winAId)
+    assert(await aClosed, '多窗口下关闭 A 应走普通关闭（页面关闭）')
+    const afterMulti = await until(async () => {
+      const s = await winSnap(app)
+      const w = s.wins[0]
+      return s.count === 1 &&
+        w && w.visible === true && w.destroyed === false &&
+        s.state?.enabled === true && s.state?.tray === true && s.state?.hidden?.length === 0
+        ? s
+        : null
+    }, 8000)
+    assert(afterMulti, `多窗口普通关闭不应被托盘截住：${JSON.stringify(await winSnap(app))}`)
+    assert(proc.exitCode === null, '关闭非最后窗口后进程应存活')
+    const infoB2 = await pageB.evaluate(() => window.qua.libraryInfo())
+    assert(infoB2?.status === 'ok' && infoB2.id === LIB_B_ID, `剩余窗口会话应保留：${JSON.stringify(infoB2)}`)
+    const winBId = afterMulti.wins[0].id
+    log('      E31 多窗口：关 A 正常销毁，B 保留可见 id=' + winBId)
+
+    // 老板键：开启后台常驻时仍 hide→托盘 show 恢复；普通 toggle 仍 hide→restore
+    const bossHide = await app.evaluate(() => globalThis.__quaBossKey?.toggle())
+    const bossHidden = await until(async () => {
+      const s = await winSnap(app)
+      return s.count === 1 && s.wins[0]?.visible === false && s.wins[0]?.destroyed === false && s.state?.hidden?.length === 0
+        ? s
+        : null
+    }, 3000)
+    assert(bossHide === 'hide' && bossHidden, `老板键隐藏失败：${bossHide} ${JSON.stringify(await winSnap(app))}`)
+    await app.evaluate(() => globalThis.__quaResident?.show())
+    const bossShown = await until(async () => {
+      const s = await winSnap(app)
+      return s.count === 1 && s.wins[0]?.visible === true && s.wins[0]?.destroyed === false && s.state?.hidden?.length === 0
+        ? s
+        : null
+    }, 3000)
+    assert(bossShown, `托盘显示应恢复老板键隐藏窗：${JSON.stringify(await winSnap(app))}`)
+    const bossHide2 = await app.evaluate(() => globalThis.__quaBossKey?.toggle())
+    const bossRestore2 = await app.evaluate(() => globalThis.__quaBossKey?.toggle())
+    assert(bossHide2 === 'hide' && bossRestore2 === 'restore', `老板键普通切换应仍 hide→restore：${bossHide2}/${bossRestore2}`)
+    assert(
+      await until(async () => (await winSnap(app)).wins[0]?.visible === true, 2000),
+      '老板键恢复后窗口应可见',
+    )
+    log('      E31 老板键：隐藏→托盘恢复，普通 toggle 仍 hide→restore')
+
+    // 关最后窗口 B → 驻留；老板键恢复驻留隐藏窗（hidden 集合随之清空）
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+    const hiddenB = await until(async () => {
+      const s = await winSnap(app)
+      const w = s.wins[0]
+      return s.count === 1 &&
+        w && w.id === winBId && w.visible === false && w.destroyed === false &&
+        s.state?.hidden?.includes(winBId)
+        ? s
+        : null
+    }, 4000)
+    assert(hiddenB, `关最后窗口 B 应隐藏驻留：${JSON.stringify(await winSnap(app))}`)
+    assert(proc.exitCode === null, 'B 隐藏驻留时进程应存活')
+    const hiddenInfoB = await pageB.evaluate(() => window.qua.libraryInfo())
+    assert(hiddenInfoB?.status === 'ok' && hiddenInfoB.id === LIB_B_ID, 'B 隐藏驻留时会话应保留')
+    const bossFromResident = await app.evaluate(() => globalThis.__quaBossKey?.toggle())
+    const bossResurrect = await until(async () => {
+      const s = await winSnap(app)
+      return s.count === 1 && s.wins[0]?.visible === true && s.wins[0]?.destroyed === false && s.state?.hidden?.length === 0
+        ? s
+        : null
+    }, 3000)
+    assert(
+      bossFromResident === 'restore' && bossResurrect,
+      `老板键应恢复驻留隐藏窗且清空 hidden：${bossFromResident} ${JSON.stringify(await winSnap(app))}`,
+    )
+    log('      E31 老板键恢复驻留隐藏窗：hidden=' + JSON.stringify(bossResurrect.state.hidden))
+
+    // 最小化最后窗口再关闭：Windows isVisible()=false 仍应驻留，托盘恢复后可见且非最小化
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize())
+    const minimized = await until(async () => {
+      const s = await winSnap(app)
+      const w = s.wins[0]
+      return w && w.minimized === true && w.visible === false ? s : null
+    }, 3000)
+    assert(minimized, `最小化状态未生效：${JSON.stringify(await winSnap(app))}`)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+    const hiddenMin = await until(async () => {
+      const s = await winSnap(app)
+      const w = s.wins[0]
+      return s.count === 1 &&
+        w && w.id === winBId && w.visible === false && w.destroyed === false &&
+        s.state?.hidden?.includes(winBId)
+        ? s
+        : null
+    }, 4000)
+    assert(hiddenMin, `最小化最后窗口关闭也应隐藏驻留：${JSON.stringify(await winSnap(app))}`)
+    assert(proc.exitCode === null, '最小化关闭隐藏后进程应存活')
+    await app.evaluate(() => globalThis.__quaResident?.show())
+    const shownMin = await until(async () => {
+      const s = await winSnap(app)
+      const w = s.wins[0]
+      return s.count === 1 &&
+        w && w.id === winBId && w.visible === true && w.destroyed === false && w.minimized === false &&
+        s.state?.hidden?.length === 0
+        ? s
+        : null
+    }, 4000)
+    assert(shownMin, `托盘恢复最小化隐藏窗应可见且退出最小化：${JSON.stringify(await winSnap(app))}`)
+    log('      E31 最小化最后窗关闭→驻留→托盘恢复（可见且非最小化）')
+
+    // 编辑后不等 250ms 防抖，立刻经托盘「完全退出」，重开核实落盘
+    const pages = await pageB.evaluate(() => window.__qua.pages().map((p) => p.id))
+    assert(pages.length > 0, '隔离库应至少有一页')
+    await pageB.evaluate((pid) => window.__qua.invoke('core.page/open', { pageId: pid }), pages[0])
+    await pageB.waitForFunction(() =>
+      [...document.querySelectorAll('#editor .blk[data-block-id]')].some((el) => el.querySelector('.tx')),
+    )
+    await pageB.waitForTimeout(200)
+    const marker = `RESIDENT-E31-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const tEdit0 = Date.now()
+    const inMemory = await pageB.evaluate((mark) => {
+      const blk = [...document.querySelectorAll('#editor .blk[data-block-id]')].find((el) => el.querySelector('.tx'))
+      const id = blk?.dataset.blockId
+      if (!id) return false
+      window.__qua.focusBlock(id, 0)
+      window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: mark })
+      return window.__qua.text().includes(mark)
+    }, marker)
+    assert(inMemory, '编辑应先进入内存模型')
+    const editMs = Date.now() - tEdit0
+    const tQuit = Date.now()
+    await app.evaluate(() => globalThis.__quaResident?.quit())
+    const quitDispatchMs = Date.now() - tQuit
+    assert(quitDispatchMs < 250, `编辑完成后必须立刻请求完全退出（不等防抖）：${quitDispatchMs}ms`)
+    const exit = await waitExit(proc, 15000)
+    assert(exit.exited && exit.code === 0, `托盘完全退出应正常结束进程：${JSON.stringify(exit)}`)
+    log(`      E31 编辑完成（${editMs}ms）后 ${quitDispatchMs}ms 即调 __quaResident.quit()，进程退出 code=${exit.code}`)
+    await app.close().catch(() => {})
+
+    reopened = await launch('background-resident-reopen', { userData: dir })
+    const app2 = reopened.app
+    const page2 = reopened.page
+    try {
+      const proc2 = app2.process()
+      const bootResident = await until(async () => {
+        const s = await residentState(app2)
+        return s && s.enabled === true && s.tray === true && s.hidden.length === 0 ? s : null
+      }, 6000)
+      assert(bootResident, `重开应按设备偏好自动恢复后台常驻：${JSON.stringify(await residentState(app2))}`)
+      assert(await prefSaved(page2), '重开后设备偏好应为 backgroundResident=true')
+      await page2.waitForTimeout(300)
+      await page2.evaluate((pid) => window.__qua.invoke('core.page/open', { pageId: pid }), pages[0])
+      await page2
+        .waitForFunction(() => [...document.querySelectorAll('#editor .blk[data-block-id]')].some((el) => el.querySelector('.tx')), null, {
+          timeout: 5000,
+        })
+        .catch(() => {})
+      await page2.waitForTimeout(300)
+      let text2 = await page2.evaluate(() => window.__qua.text())
+      if (!text2.includes(marker)) {
+        const pages2 = await page2.evaluate(() => window.__qua.pages().map((p) => p.id))
+        for (const pid of pages2) {
+          await page2.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), pid)
+          await page2.waitForTimeout(250)
+          text2 = await page2.evaluate(() => window.__qua.text())
+          if (text2.includes(marker)) break
+        }
+      }
+      assert(text2.includes(marker), `编辑后立即完全退出再重开，内容应已落盘：未找到 ${marker}`)
+      log('      E31 重开：后台常驻自动恢复 ' + JSON.stringify(bootResident) + '，编辑内容已落盘')
+
+      // 从设置关掉后台常驻 → 托盘收起 → 关最后窗口走普通关闭并退出
+      await page2.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
+      const box2 = page2.locator('[data-settings-background-resident]')
+      await box2.waitFor()
+      assert(await box2.isChecked(), '重开后设置开关应为勾选')
+      await box2.uncheck()
+      const disabled = await until(async () => {
+        const s = await residentState(app2)
+        return s && s.enabled === false && s.tray === false && s.hidden.length === 0 ? s : null
+      }, 5000)
+      assert(disabled, `设置关闭后应销毁托盘并变关闭：${JSON.stringify(await residentState(app2))}`)
+      const closed2 = page2.waitForEvent('close', { timeout: 10000 }).then(() => true, () => false)
+      await app2.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+      assert(await closed2, '关闭开关后关最后窗口应走普通关闭')
+      const exit2 = await waitExit(proc2, 12000)
+      assert(exit2.exited && exit2.code === 0, `关闭开关后关最后窗口应退出进程：${JSON.stringify(exit2)}`)
+      assert(!reopened.errors.length, reopened.errors.join(' | '))
+      log('      E31 关开关：state=' + JSON.stringify(disabled) + '，普通关闭后进程退出 code=' + exit2.code)
+    } finally {
+      await app2.close().catch(() => {})
+    }
+    assert(!flow.errors.length, flow.errors.join(' | '))
+  } finally {
+    await app.close().catch(() => {})
+    if (reopened) await reopened.app.close().catch(() => {})
+  }
+  return '默认关闭关窗退出；设置开启→关最后窗驻留保进程/会话→托盘恢复；多窗口普通关闭与老板键不截；最小化关闭也驻留；编辑完成后立即完全退出重开落盘；关开关后普通关闭退出'
+})
+
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length
 log(`\n${passed}/${results.length} 通过\n`)
