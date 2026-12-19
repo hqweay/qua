@@ -404,7 +404,7 @@ function listItemBlockOf(item: ListItem, style: BlockStyle, unsupported: string[
 /** 格内全文（块连同子块逐行拍平）：只服务表格出口 `<br>` 拼接，不作正文投影 */
 function cellLinesOf(b: Block, ctx: WriteCtx): MdInline[][] {
   const lines: MdInline[][] = [inlineToMdast(b.content, ctx)]
-  for (const kid of liveChildren(b)) lines.push(...cellLinesOf(kid, ctx))
+  for (const kid of liveChildren(b, ctx)) lines.push(...cellLinesOf(kid, ctx))
   return lines
 }
 
@@ -447,11 +447,14 @@ export interface WriteOptions {
   spread: boolean
   /** 这一层标题的派生级（1 起；页面导出时内容从 2 起） */
   level: number
+  /** 统一读取投影给出的子块集合；缺省退回块自己的 children（兼容直接调 writer 的测试） */
+  childrenOf?: (blockId: string) => readonly Block[] | undefined
 }
 
 type WriteCtx = WriteOptions
 
-const liveChildren = (b: Block): Block[] => b.children.filter((c) => !isDeleted(c))
+const liveChildren = (b: Block, ctx: WriteCtx): readonly Block[] =>
+  ctx.childrenOf?.(b.id) ?? b.children.filter((c) => !isDeleted(c))
 
 function titleOf(b: Block, find?: FindBlock): string {
   const name = displayTextOf(b).trim()
@@ -561,7 +564,7 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
      * （字不丢；回读成「线 ＋ 段落」两块，形状变了）。与分割线子块「按同级续写」
      * 同一条取舍：宁可丢形状，不生成回读时变成另一棵树、也不静默丢字。
      */
-    const kids = blockNodes(liveChildren(b), ctx)
+    const kids = blockNodes(liveChildren(b, ctx), ctx)
     const caption = inlineToMdast(b.content, ctx)
     return caption.length === 0
       ? [{ type: 'thematicBreak' }, ...kids]
@@ -570,7 +573,7 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
   if (type === CODE_TYPE) {
     const title = inlineToMdast(b.content, ctx)
     const code: Code = { type: 'code', lang: langOf(b), value: codeTextOf(b) }
-    const kids = blockNodes(liveChildren(b), ctx)
+    const kids = blockNodes(liveChildren(b, ctx), ctx)
     if (title.length === 0 && kids.length === 0) return [code]
     return [itemWithChildren([...(title.length > 0 ? [paragraphOf(title)] : []), code], kids, ctx)]
   }
@@ -578,7 +581,7 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     const hash = prop<string>(b, ASSET_PROP) ?? ''
     const caption = inlineToMdast(b.content, ctx)
     const image: MdInline = { type: 'image', url: `qua-asset://${hash}`, alt: plainInlineText(caption), title: null }
-    return [itemWithChildren([paragraphOf([image])], blockNodes(liveChildren(b), ctx), ctx)]
+    return [itemWithChildren([paragraphOf([image])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   if (isMathBlock(b)) {
     /**
@@ -591,7 +594,7 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     const title = inlineToMdast(b.content, ctx)
     if (title.length > 0) parts.push(paragraphOf(title))
     if (body !== '') parts.push(paragraphOf([{ type: 'text', value: `$$${body}$$` }]))
-    const kids = blockNodes(liveChildren(b), ctx)
+    const kids = blockNodes(liveChildren(b, ctx), ctx)
     if (parts.length === 0) return kids.length > 0 ? [itemWithChildren([], kids, ctx)] : [paragraphOf([])]
     if (kids.length === 0 && parts.length === 1) return parts
     return [itemWithChildren(parts, kids, ctx)]
@@ -600,7 +603,7 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     const head = inlineToMdast(b.content, ctx)
     const children: MdBlock[] = []
     if (head.length > 0) children.push(paragraphOf(head))
-    children.push(...blockNodes(liveChildren(b), ctx))
+    children.push(...blockNodes(liveChildren(b, ctx), ctx))
     // 空引文也要留形状（`>` 往返回来仍是引文），不能因为没内容就静默丢掉
     const quote: Blockquote = { type: 'blockquote', children }
     return [quote]
@@ -610,20 +613,20 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     const source = ctx.find ? ctx.find(target) : undefined
     const name = source ? titleOf(source, ctx.find) : titleOf(b, ctx.find)
     const href = ctx.logicalLibraryId ? buildBlockLink(ctx.logicalLibraryId, target) : `qua://block/${target}`
-    return [itemWithChildren([paragraphOf([linkNode(name, href)])], blockNodes(liveChildren(b), ctx), ctx)]
+    return [itemWithChildren([paragraphOf([linkNode(name, href)])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   if (isQueryBlock(b) || isAutomationBlock(b) || isPropDefBlock(b)) {
-    return [itemWithChildren([paragraphOf([blockHref(b, ctx.find, ctx.logicalLibraryId)])], blockNodes(liveChildren(b), ctx), ctx)]
+    return [itemWithChildren([paragraphOf([blockHref(b, ctx.find, ctx.logicalLibraryId)])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   if (hasList(b, 'tag')) {
-    return [itemWithChildren([paragraphOf([{ type: 'text', value: `#${titleOf(b, ctx.find)}` }])], blockNodes(liveChildren(b), ctx), ctx)]
+    return [itemWithChildren([paragraphOf([{ type: 'text', value: `#${titleOf(b, ctx.find)}` }])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   if (isJournal(b)) {
     const date = journalDateLabel(prop<string>(b, '_date') ?? '')
-    return [itemWithChildren([paragraphOf([{ type: 'text', value: date }])], blockNodes(liveChildren(b), ctx), ctx)]
+    return [itemWithChildren([paragraphOf([{ type: 'text', value: date }])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   if (hasList(b, 'page')) {
-    return [itemWithChildren([paragraphOf([blockHref(b, ctx.find, ctx.logicalLibraryId)])], blockNodes(liveChildren(b), ctx), ctx)]
+    return [itemWithChildren([paragraphOf([blockHref(b, ctx.find, ctx.logicalLibraryId)])], blockNodes(liveChildren(b, ctx), ctx), ctx)]
   }
   return null
 }
@@ -663,7 +666,7 @@ function langOf(b: Block): string | null {
 function listNode(run: readonly Block[], style: 'ul' | 'ol', ctx: WriteCtx): List {
   const items: ListItem[] = run.map((b) => {
     const inline = inlineToMdast(b.content, ctx)
-    const kids = blockNodes(liveChildren(b), ctx)
+    const kids = blockNodes(liveChildren(b, ctx), ctx)
     // 空正文＋有子块时**不写空段落**：空段落后跟空行会让子块读回去变成同级
     const children: Array<Paragraph | MdBlock> = inline.length > 0 || kids.length === 0 ? [paragraphOf(inline), ...kids] : kids
     return { type: 'listItem', spread: ctx.spread, children }
@@ -678,7 +681,7 @@ function listNode(run: readonly Block[], style: 'ul' | 'ol', ctx: WriteCtx): Lis
 
 /** 大纲表格容器 → GFM 表节点：列＝直接子块（表头取其正文），行＝各列第 j 项（缺项为空格） */
 function tableNodeOf(b: Block, ctx: WriteCtx): Table | null {
-  const columns = liveChildren(b)
+    const columns = liveChildren(b, ctx)
   if (columns.length === 0) return null
   const cellOf = (kids: readonly Block[], j: number): TableCell => {
     const cell = kids[j]
@@ -691,7 +694,7 @@ function tableNodeOf(b: Block, ctx: WriteCtx): Table | null {
     })
     return { type: 'tableCell', children }
   }
-  const rowCount = Math.max(...columns.map((c) => liveChildren(c).length))
+  const rowCount = Math.max(...columns.map((c) => liveChildren(c, ctx).length))
   const rows: TableRow[] = [
     {
       type: 'tableRow',
@@ -699,7 +702,7 @@ function tableNodeOf(b: Block, ctx: WriteCtx): Table | null {
     },
     ...Array.from({ length: rowCount }, (_, j): TableRow => ({
       type: 'tableRow',
-      children: columns.map((col) => cellOf(liveChildren(col), j)),
+      children: columns.map((col) => cellOf(liveChildren(col, ctx), j)),
     })),
   ]
   return { type: 'table', align: columns.map(() => null), children: rows }
@@ -740,13 +743,13 @@ export function blockNodes(blocks: readonly Block[], ctx: WriteCtx): MdBlock[] {
         children: inlineToMdast(b.content, ctx),
       }
       out.push(heading)
-      out.push(...blockNodes(liveChildren(b), { ...ctx, level: Math.min(7, ctx.level + 1) }))
+      out.push(...blockNodes(liveChildren(b, ctx), { ...ctx, level: Math.min(7, ctx.level + 1) }))
       i++
       continue
     }
     if (style === 'p') {
       out.push(paragraphOf(inlineToMdast(b.content, ctx)))
-      out.push(...blockNodes(liveChildren(b), ctx))
+      out.push(...blockNodes(liveChildren(b, ctx), ctx))
       i++
       continue
     }
@@ -777,7 +780,7 @@ function docRootNodes(root: Block, ctx: WriteCtx): MdBlock[] {
     const description = inlineToMdast(root.content, ctx)
     if (plainInlineText(description).trim() !== '') out.push(paragraphOf(description))
   }
-  out.push(...blockNodes(liveChildren(root), { ...ctx, level: 2 }))
+  out.push(...blockNodes(liveChildren(root, ctx), { ...ctx, level: 2 }))
   return out
 }
 

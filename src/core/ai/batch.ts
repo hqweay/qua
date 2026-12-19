@@ -12,11 +12,14 @@ import { FORMULA_PROP } from '../props/formula.ts'
 import { rowsOfBlock } from '../storage/db-rows.ts'
 import { batchBudget, renderBatchPrompt } from './recipe.ts'
 import { normalizeAssistantQuotes, type AssistantQuote } from './assistant-quotes.ts'
+import { readBlockTree, renderReadText, type ReadLimits, type ReadNode, type ReadResult } from '../read/index.ts'
 import { MAX_SKILLS_PROMPT_CHARS, buildAgentSkillsPrompt, type AgentSkill } from './skills.ts'
 import { selectedSlashSkills } from './skill-slash.ts'
 
 type Reader = Pick<KbClient, 'get' | 'parentOf' | 'resolveAlias'>
+  & Partial<Pick<KbClient, 'fieldsOf' | 'childrenKnown' | 'isLoaded' | 'partial' | 'backrefBlocksOf' | 'refsSettled' | 'pathOf'>>
 type Snapshot = ReturnType<typeof rowsOfBlock>
+const BATCH_READ_LIMITS: ReadLimits = { maxNodes: 60, maxChildren: 20, maxDepth: 6, maxChars: batchBudget.maxChars, maxValues: 20 }
 export type BatchScope = { id: string; via: string[] }[]
 export type BatchInput = {
   scope: BatchScope
@@ -24,6 +27,9 @@ export type BatchInput = {
   defs: Block[]
   targets: Block[]
   before: Map<string, Snapshot>
+  /** 目标块按统一读取投影（含子树/标签/属性/显式截断）得到的文本与节点 */
+  readTexts: Map<string, string>
+  readNodes: Map<string, ReadNode>
   prompt: { system: string; user: string }
 }
 export type Cell = { def: Block } & (
@@ -74,6 +80,19 @@ function copy(block: Block): Block {
   return structuredClone({ ...block, children: [] })
 }
 
+export function batchReadSource(kb: Reader, id: string): ReadResult<ReadNode[]> {
+  return readBlockTree(kb, [id], BATCH_READ_LIMITS)
+}
+
+function readTextOf(kb: Reader, id: string): { text: string; node?: ReadNode } {
+  const result = batchReadSource(kb, id)
+  const node = result.value[0]
+  return {
+    text: renderReadText(result.value, { meta: false }),
+    ...(node ? { node } : {}),
+  }
+}
+
 function writable(def: Block, tag: Block): boolean {
   return isPropDef(def) && canTagUseDef(def, tag.id) && !isFieldHidden(tag, def.id)
     && !def.id.startsWith('_') && def.props?.[FORMULA_PROP] === undefined && def.props?.[ROLLUP_PROP] === undefined
@@ -107,8 +126,16 @@ export function batchInput(
     }
     return remember(b)
   })
-  const blocks = targets.map(b => ({ id: b.id, text: authoredTextOf(b) }))
-  if (blocks.some(b => b.text.length > batchBudget.maxChars)) throw new BatchIssue('limit')
+  const readTexts = new Map<string, string>()
+  const readNodes = new Map<string, ReadNode>()
+  const blocks = targets.map((b) => {
+    const original = kb.get(b.id) ?? b
+    if (authoredTextOf(original).length > batchBudget.maxChars) throw new BatchIssue('limit')
+    const read = readTextOf(kb, b.id)
+    readTexts.set(b.id, read.text)
+    if (read.node) readNodes.set(b.id, read.node)
+    return { id: b.id, text: read.text, ...(read.node ? { read: read.node } : {}) }
+  })
   const defs: Block[] = []
   for (const id of declaredFieldIds(tag)) {
     const def = kb.get(id)
@@ -135,13 +162,16 @@ export function batchInput(
     const block = budget > 0 ? buildAgentSkillsPrompt(skills, budget, selectedIds) : ''
     if (block !== '') prompt = { ...prompt, system: `${prompt.system} ${block}` }
   }
-  return { scope, tag: tagCopy, defs, targets, before, prompt }
+  return { scope, tag: tagCopy, defs, targets, before, readTexts, readNodes, prompt }
 }
 
 export function changedInputs(kb: Reader, input: BatchInput, ids: Iterable<string> = input.before.keys()): string[] {
+  const targets = new Set(input.targets.map(b => b.id))
   return [...ids].filter(id => {
     const block = kb.get(id)
-    return !block || JSON.stringify(batchSnapshot(kb, block)) !== JSON.stringify(input.before.get(id))
+    if (!block || JSON.stringify(batchSnapshot(kb, block)) !== JSON.stringify(input.before.get(id))) return true
+    if (targets.has(id)) return readTextOf(kb, id).text !== input.readTexts.get(id)
+    return false
   })
 }
 
@@ -250,7 +280,7 @@ export function parseBatch(input: BatchInput, text: string): BatchReview {
   const byId = new Map(rows.map(raw => [record(raw).id, record(raw)]))
   const reviewed = input.targets.map((b): BatchRow => {
     const row = byId.get(b.id)
-    const source = authoredTextOf(b)
+    const source = input.readTexts.get(b.id) ?? authoredTextOf(b)
     if (!row || typeof row.match !== 'boolean' || typeof row.quote !== 'string' || !Array.isArray(row.values)
       || (!row.match && row.values.length) || (row.match && (!row.quote.trim() || !source.includes(row.quote)))) {
       throw new BatchIssue('invalid')
@@ -283,7 +313,7 @@ export function refreshBatch(input: BatchInput, previous: BatchReview): BatchRev
   const rows: BatchRow[] = []
   for (const b of input.targets) {
     const row = previous.rows.find(r => r.id === b.id)
-    if (!row || row.text !== authoredTextOf(b)) return null
+    if (!row || row.text !== (input.readTexts.get(b.id) ?? authoredTextOf(b))) return null
     const cells = row.cells.map((cell): Cell => {
       const { def } = cell
       if (Object.hasOwn(b.props ?? {}, def.id)) return { kind: 'keep', def, value: b.props![def.id] }

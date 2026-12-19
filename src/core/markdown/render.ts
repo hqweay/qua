@@ -11,9 +11,10 @@
  * 两者都**只按 `_style:h` 发标题**——不再按「有子块」猜。文档化是一次显式、
  * 可撤销的编辑动作，不是出口的启发式。
  */
-import { codeTextOf, mathBodyOf, type Block } from '../model/model.ts'
+import { type Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
-import { copyTextOf, type FindBlock } from '../relations/ref.ts'
+import { type FindBlock } from '../relations/ref.ts'
+import { blockReadEnv, readBlockTree, walkReadNodes } from '../read/index.ts'
 import type { Content } from '../model/runs.ts'
 import type { MdRoot } from './decode.ts'
 import { inlineToMdast, pageNodes, rootsNodes, type WriteOptions } from './map.ts'
@@ -46,11 +47,35 @@ export function renderMarkdown(format: MarkdownFormat, root: Block, opts: Markdo
   return FORMATS[format](root, opts)
 }
 
-const writeOptions = (opts: MarkdownOptions, spread: boolean, level: number): WriteOptions => ({
+function readChildrenOf(roots: readonly Block[], find?: FindBlock): (blockId: string) => readonly Block[] | undefined {
+  const byId = new Map<string, Block>()
+  walkForest(roots, (block) => {
+    byId.set(block.id, block)
+  })
+  const tree = readBlockTree(blockReadEnv(roots, find ? { find } : {}), roots).value
+  const children = new Map<string, Block[]>()
+  walkReadNodes(tree, (node) => {
+    const kids: Block[] = []
+    for (const child of node.children) {
+      const block = byId.get(child.view.id)
+      if (block) kids.push(block)
+    }
+    children.set(node.view.id, kids)
+  })
+  return (blockId) => children.get(blockId)
+}
+
+const writeOptions = (
+  opts: MarkdownOptions,
+  spread: boolean,
+  level: number,
+  roots?: readonly Block[],
+): WriteOptions => ({
   ...(opts.find ? { find: opts.find } : {}),
   ...(opts.logicalLibraryId ? { logicalLibraryId: opts.logicalLibraryId } : {}),
   spread,
   level,
+  ...(roots ? { childrenOf: readChildrenOf(roots, opts.find) } : {}),
 })
 
 /** 规范书写器收尾会留一个换行；出口投影不带首尾空行（与旧出口逐字一致） */
@@ -68,7 +93,7 @@ export function markdownInlineOf(content: Content, opts: MarkdownOptions = {}): 
 }
 
 export function markdownOutlineOf(root: Block, opts: MarkdownOptions = {}): string {
-  const tree: MdRoot = { type: 'root', children: pageNodes(root, writeOptions(opts, false, 1)) }
+  const tree: MdRoot = { type: 'root', children: pageNodes(root, writeOptions(opts, false, 1, [root])) }
   return tidy(encodeMdast(tree, true))
 }
 
@@ -81,7 +106,7 @@ export function markdownOutlineOf(root: Block, opts: MarkdownOptions = {}): stri
  * 逐行同源。调用方负责先按祖先关系归一到最上层根。
  */
 export function markdownOutlineOfRoots(roots: readonly Block[], opts: MarkdownOptions = {}): string {
-  const tree: MdRoot = { type: 'root', children: rootsNodes(roots, writeOptions(opts, false, 1)) }
+  const tree: MdRoot = { type: 'root', children: rootsNodes(roots, writeOptions(opts, false, 1, roots)) }
   return tidy(encodeMdast(tree, true))
 }
 
@@ -93,17 +118,16 @@ export function markdownOutlineOfRoots(roots: readonly Block[], opts: MarkdownOp
  */
 export function plainOutlineOfRoots(roots: readonly Block[], opts: MarkdownOptions = {}): string {
   const lines: string[] = []
-  walkForest(roots, (b, ctx) => {
-    const text = [copyTextOf(b.content, opts.find), codeTextOf(b), mathBodyOf(b)]
-      .filter((x) => x !== '')
-      .join('\n')
-    lines.push(text === '' ? '' : '  '.repeat(ctx.path.length - 1) + text)
+  const tree = readBlockTree(blockReadEnv(roots, opts.find ? { find: opts.find } : {}), roots).value
+  walkReadNodes(tree, (node, depth) => {
+    const text = node.view.text
+    lines.push(text === '' ? '' : '  '.repeat(depth) + text)
   })
   return lines.join('\n')
 }
 
 /** 松排文档投影：容器与列表项之间空一行；标题仍只由 `_style:h` 决定 */
 export function markdownDocumentOf(root: Block, opts: MarkdownOptions = {}): string {
-  const tree: MdRoot = { type: 'root', children: pageNodes(root, writeOptions(opts, true, 1)) }
+  const tree: MdRoot = { type: 'root', children: pageNodes(root, writeOptions(opts, true, 1, [root])) }
   return tidy(encodeMdast(tree, false))
 }

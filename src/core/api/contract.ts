@@ -144,7 +144,7 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
     capability: 'read',
     version: '1.0',
     description:
-      'Read one block or a batch (block or blocks, max 50) by BlockRef: metadata, aliases, text, type, identities, tags/tagIds, natural props, rawProps, tagFields, schema/choices for property definitions, declaredFields for tag blocks, query spec for query blocks, and optional bounded children tree. Pass tags to resolve those tag blocks and their declaredFields in the same read-only call; unknown names only warn.',
+      'Read one block or a batch (block or blocks, max 50) by BlockRef through the unified read projection: metadata, aliases, own text, type, identities, live tags/tagIds, natural fields/props (headed by fieldRows/readField; hidden fields filtered; no raw props), tagFields, schema/choices for property definitions, declaredFields for tag blocks, query spec for query blocks, and an optional bounded children tree with explicit truncation/incomplete markers. Pass tags to resolve those tag blocks and their declaredFields; includeBacklinks reads referrers from the existing index; format:"text" returns the rendered outline with metadata on separate lines. Unknown names only warn.',
     input: {
       type: 'object',
       properties: {
@@ -156,6 +156,20 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
         },
         includeChildren: bool('Include children summaries (default false).'),
         depth: { type: 'integer', minimum: 0, maximum: 5, description: 'Descendant levels when includeChildren=true (default 1).' },
+        budget: {
+          type: 'object',
+          description: 'Explicit read budget (all optional): maxNodes / maxChildren / maxChars / maxValues / maxDepth. Omitted axes are unbounded except the API child defaults (100/level, 500 total).',
+          properties: {
+            maxNodes: { type: 'integer', minimum: 1, maximum: 5000 },
+            maxChildren: { type: 'integer', minimum: 0, maximum: 1000 },
+            maxChars: { type: 'integer', minimum: 1, maximum: 200000 },
+            maxValues: { type: 'integer', minimum: 0, maximum: 500 },
+            maxDepth: { type: 'integer', minimum: 0, maximum: 5 },
+          },
+          additionalProperties: false,
+        },
+        includeBacklinks: bool('Include referrer blocks from the existing index (default false).'),
+        format: { type: 'string', enum: ['json', 'text'], description: 'Return shape: structured JSON (default) or rendered text projection.' },
       },
       additionalProperties: false,
     },

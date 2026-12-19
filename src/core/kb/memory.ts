@@ -472,6 +472,10 @@ export class MemoryKb implements KbClient {
     return backrefBlocks({ blocks: this.store.blocks, targetId: id, index: this.store.index })
   }
 
+  refsSettled(id: string): boolean {
+    return this.store.refsSettled(id)
+  }
+
   relationsTo(id: string): readonly RelationEdge[] {
     return relationsTo(this.store.index, id)
   }

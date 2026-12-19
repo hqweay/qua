@@ -126,7 +126,7 @@ import {
   type AgentSkillFileScanResult, type AgentSkillsSnapshot,
 } from './core/ai/skills.ts'
 import { sanitizeAgentSkillFileScan } from './core/ai/skill-files.ts'
-import { buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
+import { buildIconRetryPrompt, composePromptText, parseIconProposals, PROMPT_CHILD_LIMIT } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
 import { DECL_BY_NAME } from './core/commands/decls.ts'
@@ -169,7 +169,7 @@ import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
 import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
 import { propValueIssue } from './app/commands/props.ts'
-import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
+import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, readBlockTree, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode, type ReadLimits } from './core/index.ts'
 import { citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, writeAssetSource, type AssetRef, type AssetSource } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
@@ -1099,14 +1099,25 @@ function ensureDocsLoaded(ids: readonly string[], then: () => void): void {
  * 返回的顺序与传入一致（读不到的跳过），交出去之前按 id 再取一次当前对象——
  * 装载会替换块对象。
  */
+async function ensureDocComplete(ids: readonly string[]): Promise<void> {
+  const missing = [...new Set(ids)].filter((id) => kb.needsDoc(id))
+  if (missing.length === 0) return
+  const key = [...missing].sort().join(',')
+  const inflight = pendingDocs.get(key)
+  if (inflight) {
+    await inflight
+    return
+  }
+  const run = loadDocs(missing, () => {}).finally(() => pendingDocs.delete(key))
+  pendingDocs.set(key, run)
+  await run
+}
+
 async function loadSubtreesForExport(ids: readonly string[]): Promise<Block[]> {
   const pending = [...ids]
   while (pending.length > 0) {
     const cur = pending.pop()!
-    if (kb.needsDoc(cur)) {
-      // 装载入口是回调式（同一批 id 的并发装载在这里去重）；这里只把它等成 Promise。
-      await new Promise<void>((resolve) => ensureDocsLoaded([cur], resolve))
-    }
+    if (kb.needsDoc(cur)) await ensureDocComplete([cur])
     const b = kb.get(cur)
     if (!b || isDeleted(b)) continue
     for (const child of b.children) if (!isDeleted(child)) pending.push(child.id)
@@ -2339,12 +2350,21 @@ function aiRecipeFor(recipeId?: string): AiRecipe | null {
 }
 
 function aiRecipeValues(ids: readonly string[], candidates?: AiApplyCandidates, recipe?: AiRecipe): AiRecipeValues {
+  const limits: ReadLimits = {
+    maxDepth: recipe?.context.children ? 1 : 0,
+    ...(recipe ? { maxChildren: recipe.budget.maxChildren, maxChars: recipe.budget.maxChars } : {}),
+    maxValues: 50,
+  }
+  const reads = ids.map((id) => ({
+    id,
+    result: readBlockTree(kb, [id], limits),
+  }))
   const properties: Record<string, unknown> = {}
   for (const id of recipe?.context.properties ?? []) {
-    for (const blockId of ids) {
-      const value = kb.get(blockId)?.props?.[id]
-      if (value !== undefined) {
-        properties[id] = value
+    for (const { result } of reads) {
+      const field = result.value[0]?.view.fields.find((item) => item.propId === id && item.filled)
+      if (field && field.value !== undefined) {
+        properties[id] = field.value
         break
       }
     }
@@ -2352,12 +2372,14 @@ function aiRecipeValues(ids: readonly string[], candidates?: AiApplyCandidates, 
   // 只喂这份配方允许范围需要的候选：图标配方不该看到全库标签表/字段定义
   const sources = capabilitySources(recipe?.allow)
   return {
-    blocks: ids.map((id) => {
+    blocks: reads.map(({ id, result }) => {
+      const node = result.value[0]
       const block = kb.get(id)
       return {
         id,
-        text: block ? authoredTextOf(block) : '',
-        children: (block?.children ?? []).map((child) => authoredTextOf(child)),
+        text: node?.view.text ?? (block ? authoredTextOf(block) : ''),
+        children: node?.children.map((child) => child.view.text) ?? (block?.children ?? []).map((child) => authoredTextOf(child)),
+        ...(node && recipe?.context.children ? { read: node } : {}),
       }
     }),
     candidates: candidates
@@ -5266,8 +5288,9 @@ const runProposalInbox = createRunProposalInbox({
   },
 })
 
-const assistant = batchEntry({
-  blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
+ const assistant = batchEntry({
+   blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
+   loadReadable: async (ids) => { await loadSubtreesForExport(ids) },
   placement: {
     dockOpen: () => axis.slotOpen('right'),
     setDockOpen: open => setDockOpen('right', open),
@@ -6011,8 +6034,13 @@ const app: App = {
   blockPromptText: (blockId) => {
     const b = kb.get(blockId)
     if (!b) return ''
-    const lines = (b.children ?? []).map((c) => authoredTextOf(c))
-    return composePromptText(authoredTextOf(b), lines)
+    const read = readBlockTree(kb, [blockId], {
+      maxNodes: 1 + PROMPT_CHILD_LIMIT,
+      maxChildren: PROMPT_CHILD_LIMIT,
+      maxDepth: 1,
+    }).value[0]
+    if (!read) return ''
+    return composePromptText(read.view.text, read.children.map((child) => child.view.text))
   },
   /**
    * **AI 整理**：模型产出的是一组 `AutomationStep`，审阅面显示的也是这组步骤。
@@ -7582,9 +7610,20 @@ const apiDispatch = createApiDispatcher({
     prefs().apiIdempotency = entries
     scheduleDeviceSave()
   },
-  prepare: async ({ names, ids }) => {
+  prepare: async ({ names, ids, backlinkTargets }) => {
     if (names.length > 0) await kb.prepareAlias(names)
-    if (ids.length > 0) await new Promise<void>((resolve) => pageDeps.loadDocThen(ids, resolve))
+    if (ids.length > 0) await loadSubtreesForExport(ids)
+    if (backlinkTargets?.length) {
+      const targets = new Set<string>()
+      for (const target of backlinkTargets) {
+        const id = kb.get(target) ? target : kb.resolveAlias(target)?.id
+        if (id) targets.add(id)
+      }
+      for (const id of targets) {
+        const host = kb.get(id)
+        if (host) await kickDerivedLoaded(id, 'refs', true, host).catch(() => false)
+      }
+    }
   },
 })
 interface KernelLinkLike {

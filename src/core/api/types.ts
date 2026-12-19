@@ -9,6 +9,7 @@
  * `created` 清单让这件事可观测，id 形态永不漂移）。裸字符串只在 `NameRef` 位接受，
  * 读作 `{name}`：那一格没有第二种合法读法；`BlockRef` 位的字符串有三种读法，一律拒。
  */
+import type { ReadField, ReadIncomplete, ReadTruncated } from '../read/index.ts'
 
 /** 指向一块的三种显式形态，恰一 */
 export type BlockRef = { id: string } | { alias: string } | { date: string }
@@ -34,6 +35,9 @@ export interface ApiInsertResult {
     choices: { prop: string; label: string }[]
   }
 }
+
+/** 读投影里的一条属性行（自然值、空/未填/派生/省略数都在结构化字段里） */
+export type ApiReadField = ReadField
 
 /** 属性定义的 schema 形状。 */
 export interface ApiPropertySchema {
@@ -81,10 +85,10 @@ export interface ApiBlockSummary {
   tags: string[]
   /** 归属标签 id（悬空 id 保留） */
   tagIds: string[]
-  /** 自然值属性（键＝属性显示名；select→选项名，ref→`{id, alias}`） */
+  /** 自然值属性（键＝属性显示名；select→选项名，ref→`{id, alias}`）；由 fields 中有值的项派生 */
   props: Record<string, unknown>
-  /** 落盘原值属性（键＝定义块 id；不含 `_` 系统槽） */
-  rawProps: Record<string, unknown>
+  /** 统一读取投影的属性行（含已声明未填、派生、待定、多值省略数；隐藏字段已过滤） */
+  fields: ApiReadField[]
   /** 日记块的日期（仅日记块有） */
   date?: string
   /** 子块摘要（仅 `includeChildren:true` 且 depth > 0 时出现） */
@@ -93,6 +97,27 @@ export interface ApiBlockSummary {
   childrenCount?: number
   /** 子块因单层/总预算被截断时为真 */
   childrenTruncated?: boolean
+  /** 这一块的子树因预算被截断（显式；不静默截断） */
+  truncated?: ReadTruncated
+  /** 子树未装载/children 未知/定义块未装载（工作集部分装载） */
+  incomplete?: ReadIncomplete
+}
+
+/** `get-block` 可选反链投影：按既有索引选的来源块，复用同一读取视图 */
+export interface ApiBacklinksResult {
+  targetId: string
+  total: number
+  entries: {
+    blockId: string
+    rootId: string
+    path: { id: string; name: string }[]
+    text: string
+    tags: string[]
+    fields: ApiReadField[]
+    count: number
+  }[]
+  truncated?: ReadTruncated
+  incomplete?: ReadIncomplete
 }
 
 /** `core.api/get-block` 的结果：读模式，解析不到是 `{exists:false}` + warnings。 */
@@ -103,6 +128,12 @@ export interface ApiGetBlockResult {
   results?: ApiGetBlockResult[]
   /** 请求里显式点名的标签块（`tags`）解析结果；只读，缺失只在 warnings 报告 */
   tagBlocks?: ApiBlockSummary[]
+  /** `format:'text'` 时的文本读投影（正文大纲；元数据独立行，不混进正文） */
+  text?: string
+  /** `includeBacklinks:true` 时的反链投影 */
+  backlinks?: ApiBacklinksResult
+  truncated?: ReadTruncated
+  incomplete?: ReadIncomplete
   warnings: string[]
 }
 

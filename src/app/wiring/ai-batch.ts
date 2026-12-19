@@ -19,11 +19,12 @@ import {
   type AssistantQuote, type AssistantQuoteAddResult,
 } from '../../core/ai/assistant-quotes.ts'
 import {
-  assistantChatInput, assistantInput, assistantIntent, assistantMaterialKey, assistantModelChoices,
+  ASSISTANT_READ_LIMITS, assistantChatInput, assistantInput, assistantIntent, assistantMaterialKey, assistantModelChoices,
   assistantPreviousRound, assistantRefs, assistantResolveTarget, assistantSelectedValue, assistantSourceIssue,
   assistantTargetKey, parseAssistant, parseAssistantChat, toggleFavoriteModel, withRecentModel,
   type AssistantChatPrompt, type AssistantPrompt, type AssistantRound,
 } from '../../core/ai/assistant.ts'
+import { readBlockTree, renderReadText, type ReadNode, type ReadResult } from '../../core/read/index.ts'
 import {
   assistantPermissionAllows, assistantPermissionGrant, assistantPermissionGrantValid,
   assistantPermissionMcpScope, assistantPermissionRevision, assistantPermissionRevisionCurrent,
@@ -58,7 +59,6 @@ import {
 import { displayNameOf } from '../../core/identity/alias.ts'
 import { uuidv7Hex } from '../../core/model/ids.ts'
 import { authoredTextOf } from '../../core/model/model.ts'
-import { batchBudget } from '../../core/ai/recipe.ts'
 import { agentSkillsSnapshot, enabledAgentSkills, type AgentSkillsSnapshot } from '../../core/ai/skills.ts'
 import { t } from '../../core/infra/msg.ts'
 import {
@@ -131,6 +131,8 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   /** 回给主进程提问响应（绑定 senderId 校验在主进程） */
   respondQuestion?: (id: string, response: AiQuestionClientResponse) => void
   cancel: (runId: string) => void
+  /** 发送/预览前把树读全（工作集模式）；缺省视为已完整 */
+  loadReadable?: (ids: readonly string[]) => Promise<void>
   failure: (reason?: string) => string
   configure: () => void
   locate: (id: string) => void
@@ -1709,16 +1711,24 @@ export function batchEntry(d: Deps): AssistantEntry {
       return '1'
     }
 
-    const realText = (blockId: string) => {
-      const block = d.blocks.find(blockId)
-      return block ? authoredTextOf(block) : undefined
+    const readCache = new Map<string, { revision: number; result: ReadResult<ReadNode[]>; text: string }>()
+    const readSource = (blockId: string) => {
+      const revision = d.blocks.revision
+      const cached = readCache.get(blockId)
+      if (cached && cached.revision === revision) return cached
+      const block = d.kb.get(blockId)
+      if (!block) {
+        readCache.delete(blockId)
+        return undefined
+      }
+      const result = readBlockTree(d.kb, [blockId], ASSISTANT_READ_LIMITS)
+      const entry = { revision, result, text: renderReadText(result.value, { meta: false }) }
+      readCache.set(blockId, entry)
+      return entry
     }
+    const realText = (blockId: string) => readSource(blockId)?.text
     const materialLabelCache = new Map<string, string>()
-    const materialText = (blockId: string) => {
-      const text = realText(blockId)
-      if (text === undefined) return undefined
-      return text.length > batchBudget.maxChars ? t('ui.ai.batch.limit') : text
-    }
+    const materialText = (blockId: string) => realText(blockId)
 
     const sourceName = (blockId: string) => {
       const block = d.kb.get(blockId) ?? d.blocks.find(blockId)
@@ -2097,6 +2107,15 @@ export function batchEntry(d: Deps): AssistantEntry {
         return compose(t('ui.ai.attachments.readOnly'))
       }
       const { previous } = action
+      if (d.loadReadable) {
+        const scopeIds = assistantRefs(materials.scope).map(source => source.id)
+        if (scopeIds.length) {
+          await d.loadReadable(scopeIds)
+          readCache.clear()
+        }
+      }
+      if (closed) return
+      if (action.kind === 'send' ? phase.kind !== 'input' : phase.kind !== 'conflict') return
       const target = targetNow()
       if (!target || !valid()) return compose(t('ui.ai.batch.changed'))
       const model = JSON.stringify(target)
@@ -2126,13 +2145,17 @@ export function batchEntry(d: Deps): AssistantEntry {
       }
       const run = phase = { kind: 'generating', run: meta }
       try {
-        const included = assistantRefs(materials.scope)
-        if (!included.length) {
-          return failRun(t(materialRefs().length ? 'ui.ai.batch.noWritable' : 'ui.ai.batch.scope'), meta)
-        }
-        if (included.some(source => assistantSourceIssue(d.kb, source, currentPageId()))) {
-          return failRun(t('ui.ai.batch.scope'), meta)
-        }
+      const included = assistantRefs(materials.scope)
+      if (!included.length) {
+        return failRun(t(materialRefs().length ? 'ui.ai.batch.noWritable' : 'ui.ai.batch.scope'), meta)
+      }
+      if (d.loadReadable) {
+        await d.loadReadable(included.map(source => source.id))
+        readCache.clear()
+      }
+      if (included.some(source => assistantSourceIssue(d.kb, source, currentPageId()))) {
+        return failRun(t('ui.ai.batch.scope'), meta)
+      }
         round = undefined
         const input = batchInput(d.kb, included, question, previous?.input.tag.id, sentQuotes, skillsNow())
         let review: BatchReview
@@ -2297,6 +2320,11 @@ export function batchEntry(d: Deps): AssistantEntry {
       }
 
       const included = assistantRefs(materials.scope)
+      if (d.loadReadable && included.length) {
+        await d.loadReadable(included.map(source => source.id))
+        readCache.clear()
+      }
+      if (closed || phase.kind !== 'input') return
       const pageId = currentPageId()
       const references = materialRefs()
       const sentMentions: AssistantSessionMention[] = references.map(ref => ({ id: ref.id, kind: ref.kind, name: ref.name }))
@@ -2317,13 +2345,23 @@ export function batchEntry(d: Deps): AssistantEntry {
       const hasTextAttachments = textAttachments.length > 0
       const intent = assistantIntent(question)
       const includedIssues = included.some(source => assistantSourceIssue(d.kb, source, pageId))
-      const real = included.map(({ ref, id: sourceId }) => ({ ref, id: sourceId, text: realText(sourceId) }))
-      const missingText = real.some(source => source.text === undefined)
-      const hasTextNotes = !missingText && real.some(source => (source.text ?? '').trim() !== '')
+      const real = included.map(({ ref, id: sourceId }) => {
+        const read = readSource(sourceId)
+        return {
+          ref,
+          id: sourceId,
+          text: read?.text,
+          nodes: read?.result.value,
+          incomplete: read?.result.incomplete,
+        }
+      })
+      const missingText = real.some(source => source.text === undefined || source.incomplete !== undefined)
+      const hasTextNotes = !missingText && real.some(source => (source.text ?? '').trim() !== '' || (source.nodes?.length ?? 0) > 0)
       const notes = [
-        ...real.filter(source => (source.text ?? '').trim() !== '').map(source => ({
+        ...real.filter(source => (source.text ?? '').trim() !== '' || (source.nodes?.length ?? 0) > 0).map(source => ({
           name: sourceName(source.id) || t('ui.ai.assistant.untitledBlock'),
           text: source.text!,
+          ...(source.nodes?.length ? { nodes: source.nodes } : {}),
         })),
         ...textAttachments.map(item => ({ name: item.name, text: item.text })),
       ]
@@ -2490,7 +2528,12 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (includedIssues) return compose(t('ui.ai.batch.scope'))
         if (missingText) return compose(t('ui.ai.batch.changed'))
         const quotesForSend = beginSend()
-        const noteSources = real.map(({ ref, id: sourceId, text }) => ({ ref, id: sourceId, text: text! }))
+        const noteSources = real.map(({ ref, id: sourceId, text, nodes }) => ({
+          ref,
+          id: sourceId,
+          text: text!,
+          ...(nodes?.length ? { nodes } : {}),
+        }))
         const attachmentSources = textAttachments.map((attachment, index) => ({
           ref: String(noteSources.length + index + 1),
           id: assistantAttachmentSourceId(attachment.id),

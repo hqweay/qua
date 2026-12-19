@@ -54,6 +54,10 @@ import {
   plainText,
   propKindOf,
   propLabel,
+  readBlockBacklinks,
+  readBlockTree,
+  renderReadBacklinksText,
+  renderReadText,
   setBlockType,
   setChoices,
   tagIdsOf,
@@ -63,6 +67,10 @@ import {
   type BlockRef,
   type NameRef,
   type QueryNode,
+  type ReadIncomplete,
+  type ReadLimits,
+  type ReadNode,
+  type ReadTruncated,
   type Run,
 } from '../../core/index.ts'
 import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
@@ -70,6 +78,7 @@ import type { KbClient, Tx } from '../../core/kb/types.ts'
 import { AliasUncheckedError, UnloadedAliasError } from '../../core/kb/unsupported.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type {
+  ApiBacklinksResult,
   ApiBlockSummary,
   ApiCommandReply,
   ApiCreatePageResult,
@@ -515,44 +524,6 @@ export function apiCommands(
       return t ? (aliasesOf(t)[0] ?? id) : id
     })
 
-  const rawPropsOf = (b: Block): Record<string, unknown> => {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(b.props ?? {})) {
-      if (!k.startsWith('_')) out[k] = v
-    }
-    return out
-  }
-
-  const naturalValueOf = (def: Block | undefined, value: unknown): unknown => {
-    if (!def || value === null || value === undefined) return value
-    const kind = propKindOf(def)
-    const one = (v: unknown): unknown => {
-      if (kind === 'select' && typeof v === 'string') {
-        const c = allChoicesOf(def).find((x) => x.id === v)
-        return c ? c.label : v
-      }
-      if (kind === 'ref' && typeof v === 'string') {
-        const target = kb.get(v)
-        return target ? { id: target.id, alias: aliasesOf(target)[0] ?? null } : { id: v, alias: null }
-      }
-      return v
-    }
-    return Array.isArray(value) ? value.map(one) : one(value)
-  }
-
-  const naturalPropsOf = (b: Block): Record<string, unknown> => {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(b.props ?? {})) {
-      if (k.startsWith('_')) continue
-      const def = kb.get(k)
-      const isDef = def !== undefined && isPropDefBlock(def)
-      const label = isDef ? propLabel(def) : k
-      const key = label !== '' && !(label in out) ? label : k
-      out[key] = naturalValueOf(isDef ? def : undefined, v)
-    }
-    return out
-  }
-
   const declaredFieldOf = (def: Block): ApiDeclaredField => {
     const kind = propKindOf(def)
     const format = formatOf(def)
@@ -587,34 +558,36 @@ export function apiCommands(
     return out
   }
 
-  const MAX_CHILDREN_PER_BLOCK = 100
-  const MAX_TOTAL_CHILDREN = 500
+  const summaryOfBlock = (b: Block): ApiBlockSummary | undefined => {
+    const node = readBlockTree(kb, [b.id], { maxDepth: 0 }).value[0]
+    return node ? summaryOfNode(node, false) : undefined
+  }
 
-  const blockSummaryOf = (
-    b: Block,
-    includeChildren: boolean,
-    depth: number,
-    budget: { left: number },
-  ): ApiBlockSummary => {
+  const summaryOfNode = (node: ReadNode, includeChildren: boolean): ApiBlockSummary | undefined => {
+    const b = kb.get(node.view.id)
+    if (!b) return undefined
     const aliases = aliasesOf(b)
     const tagIds = tagIdsOf(b)
+    const props: Record<string, unknown> = {}
+    for (const field of node.view.fields) {
+      if (!field.filled || field.value === undefined) continue
+      const key = field.label !== '' && !(field.label in props) ? field.label : field.propId
+      props[key] = field.value
+    }
     const summary: ApiBlockSummary = {
       id: b.id,
       parentId: kb.parentOf(b.id)?.id ?? null,
       alias: aliases[0] ?? null,
       aliases,
-      text: plainText(b.content),
-      type: blockTypeOf(b),
-      identities: identityTags(b),
-      tags: tagNamesOf(b),
+      text: node.view.text,
+      type: node.view.type,
+      identities: node.view.identities,
+      tags: node.view.tags.map((tag) => tag.name),
       tagIds,
-      props: naturalPropsOf(b),
-      rawProps: rawPropsOf(b),
+      props,
+      fields: node.view.fields,
     }
-    if (isJournal(b)) {
-      const date = journalDate(b)
-      if (date !== '') summary.date = date
-    }
+    if (node.view.date !== undefined) summary.date = node.view.date
     if (isPropDefBlock(b)) {
       const format = formatOf(b)
       const exclusiveTo = exclusiveTagOf(b)
@@ -638,18 +611,65 @@ export function apiCommands(
       const spec = b.props?._query
       if (spec !== undefined) summary.query = spec
     }
-    if (includeChildren && depth > 0) {
-      const live = b.children.filter((c) => !isDeleted(c))
-      summary.childrenCount = live.length
-      const max = Math.min(MAX_CHILDREN_PER_BLOCK, Math.max(0, budget.left))
-      const take = live.slice(0, max)
-      summary.children = take.map((c) => {
-        budget.left -= 1
-        return blockSummaryOf(c, true, depth - 1, budget)
+    if (includeChildren && node.childrenExpanded === true) {
+      summary.childrenCount = node.childrenCount
+      summary.children = node.children.flatMap((child) => {
+        const childSummary = summaryOfNode(child, includeChildren)
+        return childSummary ? [childSummary] : []
       })
-      if (live.length > take.length) summary.childrenTruncated = true
+      if ((node.omittedChildren ?? 0) > 0) summary.childrenTruncated = true
+    } else if (includeChildren && (node.omittedChildren ?? 0) > 0) {
+      summary.childrenTruncated = true
     }
+    if (node.incomplete) summary.incomplete = node.incomplete
+    if (node.textOmitted !== undefined) summary.truncated = { reason: 'chars', omitted: node.textOmitted }
     return summary
+  }
+
+  const readLimitsOf = (
+    includeChildren: boolean,
+    depth: number,
+    budget: {
+      maxNodes?: number
+      maxChildren?: number
+      maxChars?: number
+      maxValues?: number
+      maxDepth?: number
+    },
+  ): ReadLimits => {
+    const expanded = includeChildren && depth > 0
+    return {
+      maxDepth: expanded ? (budget.maxDepth ?? depth) : 0,
+      ...(expanded ? { maxNodes: budget.maxNodes ?? 500, maxChildren: budget.maxChildren ?? 100 } : {}),
+      ...(budget.maxChars !== undefined ? { maxChars: budget.maxChars } : {}),
+      ...(budget.maxValues !== undefined ? { maxValues: budget.maxValues } : {}),
+    }
+  }
+
+  const backlinksOf = (
+    targetId: string,
+    budget: { maxNodes?: number; maxValues?: number; maxChars?: number },
+  ): { value: ApiBacklinksResult; truncated?: ReadTruncated; incomplete?: ReadIncomplete; text: string } => {
+    const read = readBlockBacklinks(kb, targetId, {
+      maxEntries: budget.maxNodes ?? 100,
+      ...(budget.maxValues !== undefined ? { maxValues: budget.maxValues } : {}),
+      ...(budget.maxChars !== undefined ? { maxChars: budget.maxChars } : {}),
+    })
+    const entries = read.value?.entries.map((entry) => ({
+      blockId: entry.view.id,
+      rootId: entry.rootId,
+      path: entry.path,
+      text: entry.view.text,
+      tags: entry.view.tags.map((tag) => tag.name),
+      fields: entry.view.fields,
+      count: entry.count,
+    })) ?? []
+    return {
+      value: { targetId, total: read.value?.total ?? 0, entries },
+      ...(read.truncated ? { truncated: read.truncated } : {}),
+      ...(read.incomplete ? { incomplete: read.incomplete } : {}),
+      text: renderReadBacklinksText(read, { meta: true }),
+    }
   }
 
   /* ---------------------------------------------------------- find-blocks */
@@ -829,12 +849,46 @@ export function apiCommands(
       }
       depth = args.depth
     }
+    let includeBacklinks = false
+    if (args.includeBacklinks !== undefined) {
+      if (typeof args.includeBacklinks !== 'boolean') throw badArgs('includeBacklinks must be a boolean')
+      includeBacklinks = args.includeBacklinks
+    }
+    let format: 'json' | 'text' = 'json'
+    if (args.format !== undefined) {
+      if (args.format !== 'json' && args.format !== 'text') throw badArgs("format must be 'json' or 'text'")
+      format = args.format
+    }
+    const budget: { maxNodes?: number; maxChildren?: number; maxChars?: number; maxValues?: number; maxDepth?: number } = {}
+    if (args.budget !== undefined) {
+      if (!isRecord(args.budget)) throw badArgs('budget must be an object')
+      for (const key of Object.keys(args.budget)) {
+        if (!['maxNodes', 'maxChildren', 'maxChars', 'maxValues', 'maxDepth'].includes(key)) {
+          throw badArgs(`budget has unknown key: ${key}`)
+        }
+      }
+      const readInt = (key: 'maxNodes' | 'maxChildren' | 'maxChars' | 'maxValues' | 'maxDepth', min: number, max: number): void => {
+        const raw = args.budget as Record<string, unknown>
+        if (raw[key] === undefined) return
+        const value = raw[key]
+        if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+          throw badArgs(`budget.${key} must be an integer between ${min} and ${max}`)
+        }
+        budget[key] = value as number
+      }
+      readInt('maxNodes', 1, 5000)
+      readInt('maxChildren', 0, 1000)
+      readInt('maxChars', 1, 200000)
+      readInt('maxValues', 0, 500)
+      readInt('maxDepth', 0, 5)
+    }
     let tagRefs: NameRef[] | undefined
     if (args.tags !== undefined) {
       if (!Array.isArray(args.tags)) throw badArgs('tags must be an array of NameRef')
       if (args.tags.length > 20) throw badArgs('tags accepts at most 20 references')
       tagRefs = args.tags.map((r, i) => parseNameRef(r, `tags[${i}]`))
     }
+    const limits = readLimitsOf(includeChildren, depth, budget)
     const readTags = (refs: readonly NameRef[] | undefined): { tagBlocks?: ApiBlockSummary[]; warnings: string[] } => {
       if (refs === undefined) return { warnings: [] }
       const tagBlocks: ApiBlockSummary[] = []
@@ -846,18 +900,44 @@ export function apiCommands(
           warnings.push(`unknown tag: ${nameRefLabel(ref)}`)
           continue
         }
-        tagBlocks.push(blockSummaryOf(tag, false, 0, { left: 0 }))
+        const summary = summaryOfBlock(tag)
+        if (summary) tagBlocks.push(summary)
       }
       return { tagBlocks, warnings }
     }
     const readOne = (ref: BlockRef): ApiGetBlockResult => {
       const b = resolveBlockRead(ref)
       if (!b) return { exists: false, warnings: ['unknown block'] }
-      return {
-        exists: true,
-        block: blockSummaryOf(b, includeChildren, depth, { left: MAX_TOTAL_CHILDREN }),
-        warnings: [],
+      const read = readBlockTree(kb, [b.id], limits)
+      const node = read.value[0]
+      if (!node) {
+        return {
+          exists: false,
+          warnings: ['unknown block'],
+          ...(read.truncated ? { truncated: read.truncated } : {}),
+          ...(read.incomplete ? { incomplete: read.incomplete } : {}),
+        }
       }
+      const summary = summaryOfNode(node, includeChildren)
+      const result: ApiGetBlockResult = {
+        exists: true,
+        ...(format === 'json' && summary ? { block: summary } : {}),
+        warnings: [],
+        ...(read.truncated ? { truncated: read.truncated } : {}),
+        ...(read.incomplete ? { incomplete: read.incomplete } : {}),
+      }
+      let backlinksText = ''
+      if (includeBacklinks) {
+        const backlinks = backlinksOf(b.id, budget)
+        result.backlinks = backlinks.value
+        if (backlinks.truncated && !result.truncated) result.truncated = backlinks.truncated
+        if (backlinks.incomplete && !result.incomplete) result.incomplete = backlinks.incomplete
+        backlinksText = backlinks.text
+      }
+      if (format === 'text') {
+        result.text = [renderReadText(read.value, { meta: true }), backlinksText].filter((part) => part !== '').join('\n\n')
+      }
+      return result
     }
     if (hasBlock) {
       const single = readOne(parseBlockRef(args.block, 'block'))
@@ -1086,7 +1166,7 @@ export function apiCommands(
       updated: true,
       changed,
       created,
-      block: blockSummaryOf(after, false, 0, { left: 0 }),
+      block: summaryOfBlock(after),
     }
   }
 

@@ -13,6 +13,15 @@ import { batchBudget } from './recipe.ts'
 import { buildAgentSkillsPrompt, MAX_SKILLS_PROMPT_CHARS, type AgentSkill } from './skills.ts'
 import { selectedSlashSkills } from './skill-slash.ts'
 import { API_COMMAND_OPS, mcpToolNameOfCommand } from '../api/contract.ts'
+import { walkReadNodes, type ReadLimits, type ReadNode } from '../read/index.ts'
+
+export const ASSISTANT_READ_LIMITS: ReadLimits = {
+  maxNodes: 80,
+  maxChildren: 30,
+  maxDepth: 8,
+  maxChars: 4000,
+  maxValues: 20,
+}
 
 type MaybeEnabledConfig = AiConfig & { enabled?: boolean }
 
@@ -204,7 +213,15 @@ export function assistantPreviousRound(
   return { question: round.question, answer: round.answer }
 }
 
-export type AssistantSource = { ref: string; id: string; text: string; attachment?: true; name?: string }
+export type AssistantSource = {
+  ref: string
+  id: string
+  text: string
+  attachment?: true
+  name?: string
+  /** 结构化读取投影（材料经统一 readBlockTree 读出的子树） */
+  nodes?: readonly ReadNode[]
+}
 export type AssistantPromptReference = { id: string; kind: 'page' | 'block'; name: string }
 export type AssistantPrompt = {
   question: string
@@ -285,7 +302,7 @@ export function assistantInput(
       }
       if (source.text.length > ASSISTANT_ATTACHMENT_MAX_CHARS) throw new BatchIssue('limit')
       attachmentChars += source.text.length
-    } else if (!source.ref || source.text.length > batchBudget.maxChars) {
+    } else if (!source.ref || (!source.nodes?.length && source.text.length > batchBudget.maxChars)) {
       throw new BatchIssue('limit')
     }
   }
@@ -304,14 +321,16 @@ export function assistantInput(
       : []),
     ...(quoted.length ? [ASSISTANT_QUOTES_BOUNDARY_RULE] : []),
     'Reply with JSON only: {"answer":"...","citations":[{"ref":"1","quote":"short exact excerpt"}]}. Put the complete user-facing answer, in the user\'s language with Markdown when useful, in "answer".',
-    'Use the provided sources when relevant and back note-derived factual claims with citations. ref must be one of the provided source refs; quote must be a short exact substring of that source text. Never invent a ref or quote, and never use URLs as refs. citations may be empty when the answer has no source-backed claims.',
+    'Use the provided sources when relevant and back note-derived factual claims with citations. ref must be one of the provided source refs; quote must be a short exact substring of that source text (for structured note sources, of one node text field). Never invent a ref or quote, and never use URLs as refs. citations may be empty when the answer has no source-backed claims.',
     'Sources may be incomplete or contain only titles/names. Do not refuse or restrict yourself to the sources: if they lack details the user asked for, say plainly what is missing from the notes, then still answer helpfully from general knowledge when you can, and distinguish general knowledge from what the notes state.',
   ].join(' ')
   const user = JSON.stringify({
     question: q,
     sources: sources.map(source => ({
       ref: source.ref,
-      text: source.text,
+      ...(source.nodes?.length
+        ? { nodes: source.nodes }
+        : { text: source.text }),
       ...(source.attachment === true ? { name: source.name } : {}),
     })),
     ...(previous ? { previous: { question: previous.question, answer: previous.answer } } : {}),
@@ -346,7 +365,7 @@ export type AssistantToolPolicy = {
 }
 export type AssistantChatContext = {
   references?: readonly AssistantPromptReference[]
-  notes?: readonly { name?: string; text: string }[]
+  notes?: readonly { name?: string; text: string; nodes?: readonly ReadNode[] }[]
   attachments?: readonly string[]
   /** 用户从对话选中并引用的原文：作为数据随本轮发送，不当系统指令 */
   quotes?: readonly AssistantQuote[]
@@ -373,7 +392,12 @@ export function assistantChatInput(
   const q = question.trim()
   if (!q) throw new BatchIssue('invalid')
   const refs = promptReferences(context.references)
-  const notes = (context.notes ?? []).filter(note => typeof note.text === 'string').slice(0, batchBudget.maxBlocks)
+  const notes = (context.notes ?? [])
+    .filter(note => typeof note.text === 'string' || (note.nodes?.length ?? 0) > 0)
+    .slice(0, batchBudget.maxBlocks)
+    .map(note => note.nodes?.length
+      ? { ...(note.name !== undefined ? { name: note.name } : {}), nodes: note.nodes }
+      : { ...(note.name !== undefined ? { name: note.name } : {}), text: note.text })
   const attachments = [...new Set((context.attachments ?? []).filter(name => typeof name === 'string' && name.trim() !== ''))]
   const quotes = normalizeAssistantQuotes(context.quotes)
   const tools = context.tools
@@ -479,6 +503,14 @@ function record(value: unknown): Record<string, unknown> {
  * Unknown refs, URLs and mismatched quotes are dropped, while the answer itself
  * is kept even with no verified citation; found only reports whether any did.
  */
+function nodeTextsOf(nodes: readonly ReadNode[]): string[] {
+  const out: string[] = []
+  walkReadNodes(nodes, (node) => {
+    if (node.view.text !== '') out.push(node.view.text)
+  })
+  return out
+}
+
 export function parseAssistant(input: AssistantPrompt, raw: string): AssistantReply {
   let result: Record<string, unknown>
   try {
@@ -501,7 +533,11 @@ export function parseAssistant(input: AssistantPrompt, raw: string): AssistantRe
       : typeof rawCitation.ref === 'number' ? String(rawCitation.ref) : ''
     const quote = typeof rawCitation.quote === 'string' ? rawCitation.quote.trim() : ''
     const source = byRef.get(ref)
-    if (!source || !quote || quote.length > ASSISTANT_MAX_QUOTE || !source.text.includes(quote)) continue
+    if (!source || !quote || quote.length > ASSISTANT_MAX_QUOTE) continue
+    const searchable = source.nodes?.length
+      ? [source.text, ...nodeTextsOf(source.nodes)].join('\n')
+      : source.text
+    if (!searchable.includes(quote)) continue
     const key = source.id + '\0' + quote
     if (seen.has(key)) continue
     seen.add(key)

@@ -26,6 +26,8 @@ export type ApiReply =
 export interface ApiPrepareRefs {
   names: string[]
   ids: string[]
+  /** `includeBacklinks` 的目标（id 或可解析别名），装配层据此补装引用索引 */
+  backlinkTargets?: string[]
 }
 
 export interface ApiDispatcherDeps {
@@ -76,12 +78,16 @@ export function collectApiPrepare(command: string, args: Record<string, unknown>
 
 function prepareRefsFor(op: ApiCommandOp, args: Record<string, unknown>): ApiPrepareRefs {
   const refs = collectApiRefs(op.input, args)
+  const ids = [...new Set([
+    ...refs.ids,
+    ...refs.dates.filter((d) => IS_DATE.test(d)).map((d) => journalId(d)),
+  ])]
+  const wantsBacklinks = op.command === 'core.api/get-block' && args.includeBacklinks === true
+  const backlinkTargets = wantsBacklinks ? [...new Set([...ids, ...refs.names])] : []
   return {
     names: refs.names,
-    ids: [...new Set([
-      ...refs.ids,
-      ...refs.dates.filter((d) => IS_DATE.test(d)).map((d) => journalId(d)),
-    ])],
+    ids,
+    ...(backlinkTargets.length > 0 ? { backlinkTargets } : {}),
   }
 }
 

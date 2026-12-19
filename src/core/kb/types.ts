@@ -475,6 +475,8 @@ export interface KbClient {
   backlinksOf(id: string): readonly BackrefSource[]
   /** 引用发生处的**块**（不是按页聚合）——反链 view block 的行；同一块多处引用各算一条 */
   backrefBlocksOf(id: string): readonly BackrefBlock[]
+  /** 引用来源是否已经装齐（工作集模式用来区分「真的没有反链」与「还没查完」） */
+  refsSettled?(id: string): boolean
   /** 指向这一块的全部关系边（引用／属性／嵌入／标签／提及…）；UI 按 kind 过滤 */
   relationsTo(id: string): readonly RelationEdge[]
   /** 这一块发出的全部关系边（出向；关系面板的方向切换用） */

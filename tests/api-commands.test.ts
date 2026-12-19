@@ -17,6 +17,7 @@ import {
   prop,
   setChoices,
   todayISO,
+  writeBlockContent,
 } from '../src/core/index.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
@@ -344,7 +345,11 @@ test('get-block：页面/标签/日记/普通块 + 自然属性 + 有界 childre
   assert.deepEqual(b.identities, [])
   assert.equal(b.props['来源'], 'https://a.b/1')
   assert.equal(b.props['状态'], '待')
-  assert.equal(b.rawProps['def-src'], 'https://a.b/1')
+  assert.equal('rawProps' in b, false, '读取投影不暴露 raw props')
+  assert.deepEqual(
+    Object.fromEntries(b.fields.map((f) => [f.label, [f.filled, f.value]])),
+    { 状态: [true, '待'], 来源: [true, 'https://a.b/1'] },
+  )
   assert.equal(b.children, undefined, '缺省不含子块')
 
   const d1 = cmds.apiGetBlock({ block: { id: rootId }, includeChildren: true })
@@ -1207,4 +1212,53 @@ test('batch/truncated 与 validateOnly：读批量与截断显式可见；预检
   const badFlag = cmds.apiDeleteBlock({ block: { id: aId }, validateOnly: 'yes' })
   assert.equal(badFlag.ok, false)
   if (!badFlag.ok) assert.equal(badFlag.error.code, 'bad-args')
+})
+
+test('get-block：统一读取投影支持 budget 显式截断、反链索引复用与 text 格式', () => {
+  const { cmds, kb } = setup()
+  assert.equal(cmds.apiCreatePage({ name: '关联页' }).ok, true)
+  const target = kb.resolveAlias('关联页')!
+  const parent = cmds.apiInsertMarkdown({ markdown: '父块', parent: { alias: '收件箱' } })
+  assert.equal(parent.ok, true)
+  if (!parent.ok) return
+  const parentId = parent.rootIds[0]!
+  const child = cmds.apiInsertMarkdown({ markdown: '子块', parent: { id: parentId } })
+  assert.equal(child.ok, true)
+  if (!child.ok) return
+  const ref = cmds.apiInsertMarkdown({ markdown: '关联块', parent: { id: parentId } })
+  assert.equal(ref.ok, true)
+  if (!ref.ok) return
+  kb.tx((tx) => tx.patch(ref.rootIds[0]!, (b) => {
+    writeBlockContent(b, [
+      { id: 'r1', t: 'text', text: '见 ', marks: [] },
+      { id: 'r2', t: 'ref', to: target.id, label: '关联页' },
+    ])
+  }))
+  const block = cmds.apiGetBlock({
+    block: { id: parentId }, includeChildren: true, depth: 2, includeBacklinks: true, format: 'text',
+    budget: { maxChildren: 1, maxNodes: 2, maxValues: 1 },
+  })
+  assert.equal(block.ok, true)
+  if (!block.ok) return
+  assert.equal(block.block, undefined, 'text 格式不返回结构化块')
+  assert.match(block.text ?? '', /- 父块/)
+  assert.match(block.text ?? '', /…\(\+\d+\)/)
+  const backlinks = cmds.apiGetBlock({ block: { id: target.id }, includeBacklinks: true })
+  assert.equal(backlinks.ok, true)
+  if (backlinks.ok) {
+    assert.equal(backlinks.backlinks?.targetId, target.id)
+    assert.equal(backlinks.backlinks?.entries.length, 1)
+    assert.equal(backlinks.backlinks?.entries[0]?.path[0]?.name, '收件箱')
+    assert.match(backlinks.backlinks?.entries[0]?.text ?? '', /关联页/)
+  }
+  const bounded = cmds.apiGetBlock({ block: { id: parentId }, includeChildren: true, depth: 2, budget: { maxChildren: 0 } })
+  assert.equal(bounded.ok, true)
+  if (bounded.ok) {
+    assert.equal(bounded.block?.childrenCount, 2)
+    assert.equal(bounded.block?.children?.length, 0)
+    assert.equal(bounded.block?.childrenTruncated, true)
+  }
+  const badBudget = cmds.apiGetBlock({ block: { id: parentId }, budget: { maxNodes: 0 } })
+  assert.equal(badBudget.ok, false)
+  if (!badBudget.ok) assert.equal(badBudget.error.code, 'bad-args')
 })
