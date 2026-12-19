@@ -662,9 +662,16 @@ export class BlockSelection {
   private deleteBlocks(ids: readonly string[]): boolean {
     const targets = this.deletionTargets(ids)
     if (targets.length === 0) return false
+    const targetIds = new Set(targets.map((b) => b.id))
+    const visibleBefore = this.ed.rows().filter((r) => !r.hidden)
+    const firstVisible = visibleBefore.findIndex((r) => targetIds.has(r.block.id))
     const flat = flatten(this.ed.doc)
-    const firstIdx = Math.min(...targets.map((b) => flat.findIndex((x) => x.id === b.id)))
-    this.ed.beginUndoEntry()
+    const firstFlat = Math.min(...targets.map((b) => flat.findIndex((x) => x.id === b.id)))
+    // 块选区态模型没有文本光标：撤销时要还回一个可落光标的点（被删范围开头附近的可写行）。
+    const beforeAnchor = firstVisible >= 0 ? visibleBefore[firstVisible]?.block.id : undefined
+    const undoAnchor = this.ed.writableCaretRowId(beforeAnchor)
+    const undoSel: Sel | null = undoAnchor ? { aBlock: undoAnchor, aOff: 0, hBlock: undoAnchor, hOff: 0 } : null
+    this.ed.beginUndoEntry(undoSel)
     // 每棵子树逐块 `block.delete`（级联是落库实现的事，op 序列要说得清删了哪些块）
     this.ed.write((tx) => {
       for (const b of [...targets].reverse()) tx.remove(b.id)
@@ -675,9 +682,19 @@ export class BlockSelection {
     this.ed.container.classList.remove('blocksel-drag')
     this.paintBlockSel()
     this.ed.renderAll()
-    const after = flatten(this.ed.doc)
-    const caret = after[Math.min(Math.max(0, firstIdx), after.length - 1)]
-    if (caret) this.ed.placeCaret(caret.id, 0)
+    /**
+     * 落点按**可见行序**找：原位置那一行（或已删光时的末尾）附近第一个可落光标的行。
+     * 不能再从 `flatten` 取：它含折叠/隐藏 `.tx`/只读行，会把 Range 写进看不见的格子。
+     */
+    const rowsAfter = this.ed.rows().filter((r) => !r.hidden)
+    let anchorId: string | undefined
+    if (rowsAfter.length > 0) {
+      const at = firstVisible >= 0 ? firstVisible : firstFlat >= 0 ? firstFlat : 0
+      anchorId = rowsAfter[Math.min(Math.max(0, at), rowsAfter.length - 1)]?.block.id
+    }
+    const caretId = this.ed.writableCaretRowId(anchorId)
+    if (caretId) this.ed.placeCaretAndFocus(caretId, 0)
+    else this.ed.focusSelf()
     this.ed.emitChange('struct')
     return true
   }

@@ -147,6 +147,15 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     if (!t0) return false
     /** 块选区：装载根不删自己、只删它被选中的孩子（见 `deletionTargets`）——交给选区那一份 */
     if (t0.from === 'selection') return app.ed.bsel.deleteSelectedBlocks()
+    /** 显式目标集就是当前块选区（选区动作菜单等入口）：仍走一条删除/清选区/落焦点 */
+    if (
+      t0.from === 'explicit' &&
+      app.ed.bsel.hasBlockSelection() &&
+      t0.ids.length > 0 &&
+      t0.ids.every((id) => app.ed.bsel.inBlockSelection(id))
+    ) {
+      return app.ed.bsel.deleteSelectedBlocks()
+    }
     if (t0.ids.length === 1) return app.deleteBlock(t0.ids[0]!)
     return app.deleteBlocks(t0.ids)
   },
