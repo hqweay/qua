@@ -707,7 +707,7 @@ export function splitBlockIntoFirstChild(doc: Doc, id: string, offset: number): 
  * 必须有单测钉着，否则下次又会被悄悄改掉而门禁全绿。
  *
  * 四支：
- *   · **空块且缩进 ≥ 2 层** ⇒ `outdent`（Enter 退化成反缩进，不建新块）
+ *   · **空块且同级末块且缩进 ≥ 2 层** ⇒ `outdent`（Enter 退化成反缩进，不建新块）
  *   · **块中**（offset < 文本长度）⇒ `split`（同级拆：左半成上方新块，原块保 id/右半/子树）
  *   · **块尾 ＋ 有子块且展开** ⇒ `child`（**首个子块**，插在现有子块之前）
  *   · **块尾 ＋ 无子块 / 折叠** ⇒ `sibling`（同级空块）
@@ -716,11 +716,13 @@ export function splitBlockIntoFirstChild(doc: Doc, id: string, offset: number): 
  *    无身份的内容根中间拆成首子块；有身份的根仍插空首子块。本函数只判非根块。
  *
  * `outdent` 的判据：文本**长度 0**（空格不算）＋ **父块不是 section 根**
- * （即 `loc.parent` 自己还有父块）。顶层内容块（父 = 页/天根）不能反缩进，仍走 `sibling`/`child`。
+ * （即 `loc.parent` 自己还有父块）＋ **当前没有后续未删除的同级块**。
+ * 顶层内容块（父 = 页/天根）不能反缩进，仍走 `sibling`/`child`；
+ * 非末尾空块不能反缩进，跳到下一层级会打断同级续写。
  *
  * 规则的四个分支：
  *   · 折叠 ⇒ 同级；
- *   · 空块（有父块）⇒ 反缩进；
+ *   · 空块且同级末块（有父块）⇒ 反缩进；
  *   · 块中 ⇒ 同级拆（左半在上、原块保右半＋子块）；
  *   · 块尾 ＋ 展开有子块 ⇒ 插首个子块；块尾 ＋ 无子块 ⇒ 同级。
  *
@@ -730,7 +732,7 @@ export function enterKind(doc: Doc, id: string, offset: number): 'split' | 'chil
   const loc = locate(doc, id)
   if (!loc) return 'sibling'
   const len = plainLen(loc.block.content)
-  if (len === 0 && canOutdent(doc, loc.parent)) return 'outdent'
+  if (len === 0 && canOutdent(doc, loc.parent) && nextLiveSibling(doc, loc) === null) return 'outdent'
   if (offset < len) return 'split'
   const expandedWithChildren = hasLiveChildren(loc.block) && !isFolded(doc, id)
   return expandedWithChildren ? 'child' : 'sibling'
