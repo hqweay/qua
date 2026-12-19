@@ -3515,12 +3515,6 @@
    */
   padding-inline-end: var(--props-mode-slot);
 }
-.blk-props-line[data-props-density='list'] .blk-prop-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .blk-props-line[data-props-density='list'] .blk-prop-value {
   max-width: 60%;
   margin-inline-start: auto;

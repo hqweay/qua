@@ -226,7 +226,7 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElemen
   ico.setAttribute('aria-hidden', 'true')
   renderIcon(ico, propRowIconOf(row), 'list', 'sm')
   const name = document.createElement('span')
-  name.className = 'blk-prop-name'
+  name.className = 'blk-prop-name ui-ellipsis'
   name.textContent = row.label
   const value = document.createElement('span')
   value.className = 'blk-prop-value ui-ellipsis'
