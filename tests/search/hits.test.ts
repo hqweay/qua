@@ -92,7 +92,7 @@ test('命中行是来源摘要：标签/属性命中显示整句＋来源原文�
 
   const tagView = describeHit(kb, { blockId: tagged.id, score: 0, source: 'tag' }, '标签探针')
   assert.ok(tagView)
-  assert.deepEqual(tagView.parts.map((p) => p.text), ['标签归属行 · ', '标签探针'], '标签命中：整句保留，标签名附在句尾')
+  assert.deepEqual(tagView.parts.map((p) => p.text), ['标签归属行 · #', '标签探针'], '标签命中：整句保留，标签名以 #名 附在句尾')
   assert.deepEqual(tagView.parts.filter((p) => p.mark).map((p) => p.text), ['标签探针'])
 
   const propView = describeHit(kb, { blockId: withProp.id, score: 0, source: 'prop' }, '属性探针')
@@ -187,7 +187,7 @@ test('拼音命中：名字按发音区间标出且带「拼音」标记；字�
 
   const scan = describeHit(kb, { blockId: page.id, score: 0 }, 'rb')
   assert.ok(scan)
-  assert.equal(scan.byPinyin, undefined, '扫描降级不认识拼音，不能贴拼音标记')
+  assert.equal(scan.byPinyin, true, '扫描降级走同一套发音谓词，拼音命中同样标出')
 
   const mixed = describeHit(kb, { blockId: page.id, score: 0, fts: true }, '日本 rb')
   assert.ok(mixed)
@@ -207,7 +207,8 @@ test('跨来源命中：正文与属性各含一个词，来源清单两个都�
   assert.ok(view)
   assert.deepEqual(view.sources, ['content', 'prop'], '两个来源都贡献了这次命中')
   assert.equal(view.source, 'content', '主来源是正文（片段从它取）')
-  assert.deepEqual(view.parts.filter((p) => p.mark).map((p) => p.text), ['天气'])
+  assert.deepEqual(view.parts.filter((p) => p.mark).map((p) => p.text), ['天气', '游玩'], '跨来源的两个命中词都要在片段里标出')
+  assert.equal(view.parts.map((p) => p.text).join(''), '今天天气很好 · 游玩', '来源原文附在句尾解释为什么经由属性')
   assert.equal(view.byPinyin, undefined, '两个词都在字面里找到了，不是拼音命中')
 })
 

@@ -46,6 +46,8 @@ export interface MatchSource {
   text: string
   /** 这一段文本里**具体命中了哪几个查询词**（多词可以分散在多个来源） */
   terms: string[]
+  /** 这一段文本里只按发音命中的查询词（与 `terms` 分家，高亮／拼音徽标靠它；没有省略） */
+  pinyinTerms?: string[]
 }
 
 /**
@@ -67,21 +69,23 @@ export function matchSourcesOf(
   term: string,
   ocrTextOf?: (hash: string) => string | undefined,
 ): MatchSource[] {
-  const terms = term
-    .trim()
-    .split(/\s+/)
-    .map((x) => x.toLowerCase())
-    .filter(Boolean)
+  const terms = scanTerms(term)
   if (terms.length === 0) return []
   const out: MatchSource[] = []
   for (const row of sourceTextsOf([blockId], find, ocrTextOf)) {
     const parsed = parseFtsRowKey(row.key)
     if (!parsed || parsed.blockId !== blockId) continue
     const low = row.text.toLowerCase()
-    /** `terms` 只报**字面**命中的词（高亮与「拼音命中」徽标判据靠它分家）；来源成立可走发音。 */
+    /** `terms` 只报**字面**命中的词；发音命中的单独进 `pinyinTerms`（分家不混）。 */
     const hit = terms.filter((t) => low.includes(t))
-    if (hit.length === 0 && !terms.some((t) => pinyinTermHit(row.text, t))) continue
-    out.push({ source: parsed.source, text: row.text, terms: hit })
+    const pinyinTerms = terms.filter((t) => !hit.includes(t) && pinyinTermHit(row.text, t))
+    if (hit.length === 0 && pinyinTerms.length === 0) continue
+    out.push({
+      source: parsed.source,
+      text: row.text,
+      terms: hit,
+      ...(pinyinTerms.length > 0 ? { pinyinTerms } : {}),
+    })
   }
   return out
 }
