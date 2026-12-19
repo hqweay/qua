@@ -154,7 +154,7 @@ A table turns properties into columns with in-cell editing; an outline table lay
 
 Switching views never rearranges content, and changing a view never touches data. The same block stays visible in the body, in a dock window, and in the mount area—same content, same configuration.
 
-![Mind map: the root sits in the middle and branches spread to both sides; nodes are the blocks themselves, click to jump there](../shots/view-思维导图.png)
+![Mind map: the root sits in the middle and branches spread to both sides; nodes are the blocks themselves, click to edit in place](../shots/view-思维导图.png)
 
 ## Links, references, and hover preview
 
