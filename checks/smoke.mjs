@@ -1206,7 +1206,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；左开关固定 x=${shape.leftToggle.x}、左区后退/前进无添加；第一行页签+…+右槽开关、第二行命令条+过滤（无 +）；点命令面板开出 ${rows} 行`
 })
 
-await check('T547 #center-head 是编辑器自带 32px 工具行：铺 chrome 沉底色不透字、正文从其下方开始；中间命令条/过滤仍可点击可拖放', async () => {
+await check('T547 #center-head 是编辑器自带 32px 工具行：底色同正文纸面、宽度跟随正文 measure 居中、正文从其下方开始；中间命令条/过滤仍可点击可拖放', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForSelector('#editor .blk', { timeout: 5000 })
@@ -1254,8 +1254,10 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：铺 chrome �
       const filterPt = centerOf(filter)
       return {
         bar: rect(bar),
+        center: rect('#dock-center'),
         head: rect(head),
         scroll: rect(scroll),
+        scrollGutter: scroll.offsetWidth - scroll.clientWidth,
         doc: rect('#doc'),
         pins: rect(pins),
         filter: rect(filter),
@@ -1288,8 +1290,13 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：铺 chrome �
   assert(
     r.headStyle.position === 'relative' && r.headStyle.pointerEvents !== 'none' &&
       r.headStyle.bgImage === 'none' && r.headStyle.bg !== 'transparent' &&
-      r.headStyle.bg === r.sunkenBg && r.headStyle.bg !== r.dockBg,
-    `中心抬头应是正常流内工具行、铺 chrome 沉底色（与左右槽纸同一材质）且区别于正文纸面：${JSON.stringify({ style: r.headStyle, dockBg: r.dockBg, sunkenBg: r.sunkenBg })}`,
+      r.headStyle.bg === r.dockBg && r.headStyle.bg !== r.sunkenBg,
+    `中心抬头应是正常流内工具行、底色取正文纸面（与中心槽一致、区别于左右槽沉底）：${JSON.stringify({ style: r.headStyle, dockBg: r.dockBg, sunkenBg: r.sunkenBg })}`,
+  )
+  assert(
+    Math.abs(r.head.w - r.doc.w) <= r.scrollGutter + 1 &&
+      Math.abs((r.head.l + r.head.r) / 2 - (r.doc.l + r.doc.r) / 2) <= r.scrollGutter / 2 + 1.5,
+    `工具行宽度应跟随正文 measure 居中：${JSON.stringify({ head: r.head, doc: r.doc, gutter: r.scrollGutter })}`,
   )
   assert(
     Math.abs(r.head.t - r.bar.b) <= 1 && Math.abs(r.scroll.t - r.head.b) <= 1 && r.scroll.t > r.bar.b,
@@ -1358,6 +1365,28 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：铺 chrome �
   }))
   assert(moved.inPins && !moved.inLeft, `拖入工具行命令条应落到第二行入口条：${JSON.stringify(moved)}`)
 
+  // 右槽收起后：工具行仍与正文同宽居中，按钮不被甩到窗口右边
+  const rightBefore = await page.evaluate(() => document.body.dataset.dockRight ?? '')
+  if (rightBefore !== 'closed') {
+    await page.click('#dock-right-collapse')
+    await page.waitForFunction(() => document.body.dataset.dockRight === 'closed', null, { timeout: 2000 })
+    await page.waitForTimeout(250)
+  }
+  const wide = await read()
+  const gutterTol = wide.scrollGutter / 2 + 1.5
+  assert(
+    Math.abs(wide.head.w - wide.doc.w) <= 1 &&
+      Math.abs((wide.head.l + wide.head.r) / 2 - (wide.doc.l + wide.doc.r) / 2) <= gutterTol &&
+      Math.abs(wide.filter.r - wide.doc.r) <= gutterTol &&
+      wide.filter.r < wide.center.r - 80,
+    `右槽收起后工具行应与正文同宽居中、按钮右缘贴正文右缘而非被甩到窗口右边：${JSON.stringify({ center: wide.head, doc: wide.doc, filter: wide.filter, dock: wide.center, gutter: wide.scrollGutter })}`,
+  )
+  if (rightBefore !== 'closed') {
+    await page.click('#dock-right-collapse')
+    await page.waitForFunction(() => document.body.dataset.dockRight !== 'closed', null, { timeout: 2000 })
+    await page.waitForTimeout(200)
+  }
+
   // 窄窗 720：工具行仍占 32px、无横溢、按钮仍命中
   await page.setViewportSize({ width: 720, height: 700 })
   await page.evaluate(() => {
@@ -1366,16 +1395,16 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：铺 chrome �
   await page.waitForTimeout(250)
   const narrow = await read()
   assert(
-    narrow.headStyle.position === 'relative' && narrow.headStyle.bg === narrow.sunkenBg && narrow.headStyle.bg !== narrow.dockBg &&
+    narrow.headStyle.position === 'relative' && narrow.headStyle.bg === narrow.dockBg && narrow.headStyle.bg !== narrow.sunkenBg &&
       Math.abs(narrow.head.t - narrow.bar.b) <= 1 && Math.abs(narrow.scroll.t - narrow.head.b) <= 1 &&
       narrow.textBlocks.length > 0 && narrow.textBlocks[0].r.t >= narrow.head.b &&
       narrow.hitPin && narrow.hitPin.inHead && narrow.hitFilter && narrow.hitFilter.inHead &&
       !narrow.overflow,
-    `720 窄窗工具行仍应铺沉底色、正文从其下开始、不溢出不挡按钮：${JSON.stringify({ bar: narrow.bar, head: narrow.head, scroll: narrow.scroll, blocks: narrow.textBlocks, pin: narrow.hitPin, filter: narrow.hitFilter, overflow: narrow.overflow })}`,
+    `720 窄窗工具行仍应取正文纸色、正文从其下开始、不溢出不挡按钮：${JSON.stringify({ bar: narrow.bar, head: narrow.head, scroll: narrow.scroll, blocks: narrow.textBlocks, pin: narrow.hitPin, filter: narrow.hitFilter, overflow: narrow.overflow })}`,
   )
 
   await ctx.close()
-  return `工具行 relative/实底（=chrome 沉底色，区别于正文纸面），head=${r.head.t}..${r.head.b}px、scroll 顶=${r.scroll.t}px、首行顶=${r.textBlocks[0].r.t}px；空白区命中工具行不再漏给正文；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
+  return `工具行 relative/实底（=正文纸面），head=${r.head.t}..${r.head.b}px、宽=${r.head.w}px 跟随正文 measure=${r.doc.w}px 居中；scroll 顶=${r.scroll.t}px、首行顶=${r.textBlocks[0].r.t}px；空白区命中工具行不再漏给正文；右槽收起后按钮仍贴正文右缘；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
 })
 
 await check('T3e 顶栏入口条：只画图标、第二行中间单段可拖排序落盘、… 选完入口再问放左中右、两侧共用可固定目录（含自动化/AI）', async () => {

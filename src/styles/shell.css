@@ -157,8 +157,8 @@ input {
    ＋全部页签入口，其后是条件状态、顶部右侧入口区 `#topbar-right-pins`（固定按钮 ＋ `…` 添加）
    与右槽开关 `#topbar-right-tools`，贴原生窗口控件安全区左侧；右格只给系统窗口控件留位
    （mac 交通灯／其它平台右上），不放按钮。第二行编辑器抬头 `#center-head` 是编辑器自带
-   32px 工具行（中间命令条 `#topbar-pins`＋助手星标＋漏斗，只在编辑区显示，铺 chrome
-   沉底色 `--ui-surface-sunken`，与左右槽纸同一材质），见 center.css。 */
+   32px 工具行（中间命令条 `#topbar-pins`＋助手星标＋漏斗，只在编辑区显示，底色取正文纸面
+   `--ui-surface`、宽度取正文 measure 居中），见 center.css。 */
 body {
   --topbar-left-pad: var(--ui-gap-4);
   --topbar-right-pad: var(--ui-gap-4);
@@ -588,9 +588,9 @@ body[data-dock-right='closed'] #dock-right {
 body[data-axis='wide'] {
   --ui-editor-w: var(--ui-editor-w-wide);
 }
-/* 宽屏正文容器（连同正文文字）吃满中心可用宽度，留 doc-pad */
-body[data-axis='wide'] #doc {
-  width: calc(100% - var(--ui-doc-pad) * 2);
+/* 宽屏正文容器（连同正文文字与编辑器抬头）吃满中心可用宽度，留 doc-pad */
+body[data-axis='wide'] #dock-center {
+  --center-doc-w: calc(100% - var(--ui-doc-pad) * 2);
 }
 /* 退出口：档位收起了槽之后，Esc 之外的鼠标回路只有这一颗；落在顶栏之下不遮工具 */
 .axis-exit {

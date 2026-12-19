@@ -60,14 +60,22 @@
 .center-filter[hidden] {
   display: none;
 }
+/* 正文栏与编辑器抬头共用同一条 measure：宽度只在这里算一次（`#doc` 与 `#center-head` 都用它）。
+   横排／网格编辑器吃满中心可用宽，与 `#doc` 的例外保持一致。 */
+#dock-center {
+  --center-doc-w: min(var(--ui-editor-w), 100% - var(--ui-doc-pad) * 2);
+}
+#dock-center:has(#editor[data-layout='row']),
+#dock-center:has(#editor[data-layout='grid']) {
+  --center-doc-w: calc(100% - var(--ui-doc-pad) * 2);
+}
 /* ---------------------------------------------------------- 第二行编辑器抬头（编辑器自带工具行）
    只属于编辑区（页／日记／zoom／块大纲）：装配层按编辑区判据整行 hidden，设置／助手／搜索／
    阅读／播放等非编辑面不显示这一行（`[hidden]` 全局 display:none !important，不留行高与指针区）。
    编辑器区靠右依次为：中间命令条 `#topbar-pins`（单段有序列表）、AI 助手（桌面版，装配层插在
-   过滤前）、当前屏漏斗。它是流内的 32px 工具行，铺 chrome 沉底色（--ui-surface-sunken，
-   与左右槽纸同一材质、区别于中心槽正文纸面）——不另造颜色、不加边线、不盖在正文上：
-   #scroll 从这一行下缘开始，字号行与按钮永不重叠；它收自己的点击与拖放落点，
-   空白处不再穿透给正文。 */
+   过滤前）、当前屏漏斗。它是流内的 32px 工具行，底色取正文纸面（--ui-surface）不另造色带，
+   宽度取正文 measure 居中（`--center-doc-w`）：右槽收放时按钮跟着正文栏右缘，不被甩到窗口右边；
+   #scroll 从这一行下缘开始，字号行与按钮永不重叠；它收自己的点击与拖放落点，空白处不穿透给正文。 */
 .center-head {
   position: relative;
   flex: 0 0 auto;
@@ -75,9 +83,11 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--ui-gap-2);
+  width: var(--center-doc-w);
+  margin-inline: auto;
   height: var(--ui-topbar-btn);
-  padding: 0 var(--ui-gap-4);
-  background: var(--ui-surface-sunken);
+  padding: 0;
+  background: var(--ui-surface);
 }
 /* 命令条占满助手星标左侧整条（窄时仍可收缩），内容靠右成组；整条都是拖拽落点 */
 .center-head > .topbar-pins {
@@ -865,7 +875,7 @@
   （间距所有权在容器）。
 */
 #doc {
-  width: min(var(--ui-editor-w), 100% - var(--ui-doc-pad) * 2);
+  width: var(--center-doc-w);
   margin: 0 auto;
   padding-top: var(--ui-gap-6);
 }
@@ -942,11 +952,7 @@
   font-size: var(--ui-fs-xs);
   font-variant-numeric: tabular-nums;
 }
-#doc:has(> #editor[data-layout='row']),
-#doc:has(> #editor[data-layout='grid']) {
-  /* 横排／网格要吃满一行：measure 收窄是单列流的对齐约束，这里不再适用 */
-  width: calc(100% - var(--ui-doc-pad) * 2);
-}
+/* 横排／网格要吃满一行：measure 收窄是单列流的对齐约束，这里不再适用（例外在 `#dock-center` 上算一次） */
 #editor[data-layout='row'] {
   display: flex;
   align-items: flex-start;
