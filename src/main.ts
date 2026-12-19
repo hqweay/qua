@@ -5410,7 +5410,7 @@ const app: App = {
   insertImageBlock: (blockId) => assets.pickImageBlock(blockId),
   /** 引用本机媒体：只登记来源，不拷贝字节 */
   referenceMedia: (blockId) => assets.pickExternalMediaBlock(blockId),
-  pickAssetValue: (onPick) => assets.pickAssetValue(onPick),
+  pickAssetValue: (onPick, opts) => assets.pickAssetValue(onPick, opts),
   ingestAssetFiles: (files, onPick) => assets.ingestAssetFiles(files, onPick),
   insertAssetBlobs: (files, point) => assets.insertAssetBlobs(files, point),
   retryExternalBlock: (blockId) => assets.retryExternalBlock(blockId),
@@ -6810,8 +6810,10 @@ objFieldDeps = {
   pickRef: pickRefValue,
   pickChoice: pickChoiceValue,
   openDirMenu: (o) => openDirMenu(layers, o),
-  pickAsset: (onPick) => app.pickAssetValue(onPick),
+  pickAsset: (onPick, opts) => app.pickAssetValue(onPick, opts),
   ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
+  setCardinalityMany: (defId) =>
+    void registry.invoke('core.props/set-choice-cardinality', { defId, cardinality: 'many' }, 'popover'),
   toast: (text, kind) => app.toast(text, kind),
   refLabel: (targetId) => {
     const b = kb.get(targetId)

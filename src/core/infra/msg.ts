@@ -373,6 +373,8 @@ export const MSG = {
   'ui.props.tagRemove': '摘掉这个标签（正文里的 #名 不动）',
   'ui.props.add': '添加块属性',
   'ui.props.addShort': '＋ 添加属性',
+  'ui.props.count': '{n} 项',
+  'ui.props.toggleProperties': '收起或展开属性',
   'ui.props.empty': '还没有块属性',
   'ui.props.own': '本块自有',
   /* 系统信息：创建/修改时刻是**块自己的事实**，不是可编辑的数据 ⇒ 只有这一段的**只读**露面。
@@ -593,6 +595,9 @@ export const MSG = {
   'ui.props.assetSourceApply': '应用',
   'ui.props.assetSourceInvalid': '只支持 http(s) 链接或资产地址',
   'ui.props.assetSourceHint': '也可直接拖入格子，或按 ⌘V 粘贴图片',
+  'ui.props.assetPrimary': '主图',
+  'ui.props.assetOpen': '查看这张图片',
+  'ui.props.assetAddCard': '添加图片',
   'ui.props.assetRemove': '移除这一项',
   'ui.props.assetRemoveTitle': '移除这张图片？',
   'ui.props.assetRemoveBody': '只从这一格移除，图片字节仍留在资产库；可以撤销。',

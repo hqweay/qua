@@ -42037,7 +42037,7 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
   return `默认摘要 3+1 ⇒ +N 就地展开 4 栏（空栏不进读投影）⇒ 菜单「一行摘要」⇒ 默认切 list 不变 ⇒「跟随默认」⇒ 默认切回摘要跟着变`
 })
 
-await check('T312 asset 属性值：外链渲染成真图、块下投影同形、编辑面有选文件入口', async () => {
+await check('T312 asset 属性值：外链渲染成真图、块下投影同形、加图卡片追加并升为多值', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const url = 'https://example.com/qua-cover.png'
   /** 真 PNG 由路由给出：不依赖公网，且能验 naturalWidth > 0（CSP 放行外链图片之后） */
@@ -42091,6 +42091,9 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
       inputHidden: box?.querySelector('.prop-asset-input')?.hidden ?? false,
       summary: box?.querySelector('[data-asset-summary]')?.textContent ?? '',
       pick: Boolean(box?.querySelector('[data-asset-pick]')),
+      primary: box?.querySelector('[data-asset-primary]')?.textContent ?? '',
+      thumbs: box?.querySelectorAll('[data-asset-ref]').length ?? 0,
+      addCard: Boolean(box?.querySelector('.prop-asset-add')),
     }
   }, ids.propId)
   assert(editor.found, 'asset 控件落在这一栏上：' + JSON.stringify(editor))
@@ -42099,10 +42102,12 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
   assert(editor.inputHidden, '地址输入框默认收起：' + JSON.stringify(editor))
   assert(editor.summary.includes('example.com'), '默认显示人话摘要而不是完整 URL：' + JSON.stringify(editor))
   assert(editor.pick, '给选本地文件入口：' + JSON.stringify(editor))
+  assert(editor.primary === '主图', '第一张图带「主图」角标：' + JSON.stringify(editor))
+  assert(editor.thumbs === 1 && editor.addCard, '单图也画图库：一张缩略图＋虚线添加卡片：' + JSON.stringify(editor))
 
   // ③ 选本地文件：来源面是**两步**——点来源键弹「上传／链接」菜单，再点上传才弹
   //    filechooser（粘贴／外链／选文件走同一张菜单，同一个入库路径）。
-  //    写进这一格的是内容 hash，不是文件名／链接；地址就绪后这一格变真图
+  //    加图卡片是追加：单值定义里加到第二张时同笔升成多值，写进数组（第一张主图不动）
   await page.click('.props-drawer [data-asset-pick]')
   await page.waitForSelector('.asset-source', { timeout: 4000 })
   const [chooser] = await Promise.all([
@@ -42110,40 +42115,55 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
     page.click('.asset-source-upload'),
   ])
   await chooser.setFiles({ name: '本地封面.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
+  const hash = await page
+    .waitForFunction(
+      ({ host, propId, link }) => {
+        const v = window.__qua.__editor.store.find(host)?.props?.[propId]
+        return Array.isArray(v) && v.length === 2 && v[0] === link && /^[0-9a-f]{64}$/.test(v[1] ?? '') ? v[1] : ''
+      },
+      { host: ids.host, propId: ids.propId, link: url },
+      { timeout: 6000 },
+    )
+    .then((h) => h.jsonValue())
+  // 写值之后抽屉是**延后**重画的：先等控件换成两枚（首张主图仍是外链），再等本地真图解码
   await page.waitForFunction(
-    ({ host, propId }) => {
-      const v = window.__qua.__editor.store.find(host)?.props?.[propId]
-      return typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
+    ({ link, hash }) => {
+      const refs = [...document.querySelectorAll('.props-drawer [data-asset-editor] [data-asset-ref]')].map(
+        (el) => el.getAttribute('data-asset-ref') ?? '',
+      )
+      return refs.length === 2 && refs[0] === link && refs[1] === hash
     },
-    { host: ids.host, propId: ids.propId },
+    { link: url, hash },
     { timeout: 6000 },
   )
-  // 写值之后抽屉是**延后**重画的：先等控件换成 hash 的那一枚，再等本地地址就绪后的真图
   await page.waitForFunction(
-    (link) => {
-      const ref = document.querySelector('.props-drawer [data-asset-editor] [data-asset-ref]')?.getAttribute('data-asset-ref') ?? ''
-      return /^[0-9a-f]{64}$/.test(ref) && ref !== link
-    },
-    url,
-    { timeout: 6000 },
-  )
-  await page.waitForFunction(
-    () => {
-      const img = document.querySelector('.props-drawer [data-asset-editor] img')
+    (h) => {
+      const img = document.querySelector(`.props-drawer [data-asset-editor] [data-asset-ref="${h}"] img`)
       return Boolean(img && img.naturalWidth > 0)
     },
-    null,
+    hash,
     { timeout: 6000 },
   )
-  const local = await page.evaluate(({ host, propId }) => ({
-    value: window.__qua.__editor.store.find(host)?.props?.[propId],
-    src: document.querySelector('.props-drawer [data-asset-editor] img')?.getAttribute('src') ?? '',
-  }), { host: ids.host, propId: ids.propId })
-  assert(/^[0-9a-f]{64}$/.test(local.value ?? ''), '选文件应把内容 hash 写进这一格：' + JSON.stringify(local))
-  assert(local.src !== url, '这一格改画本地资产，不再是外链：' + JSON.stringify(local))
+  const local = await page.evaluate(({ host, propId, hash }) => {
+    const box = document.querySelector('.props-drawer [data-asset-editor]')
+    const thumbs = [...(box?.querySelectorAll('[data-asset-ref]') ?? [])]
+    return {
+      value: window.__qua.__editor.store.find(host)?.props?.[propId],
+      cardinality: window.__qua.__editor.store.find(propId)?.props?._cardinality ?? '',
+      refs: thumbs.map((el) => el.getAttribute('data-asset-ref') ?? ''),
+      primaryOnFirst: thumbs[0]?.querySelector('[data-asset-primary]') !== null,
+      primaryCount: box?.querySelectorAll('[data-asset-primary]').length ?? -1,
+      decoded: (thumbs.find((el) => el.getAttribute('data-asset-ref') === hash)?.querySelector('img')?.naturalWidth ?? 0) > 0,
+    }
+  }, { host: ids.host, propId: ids.propId, hash })
+  assert(Array.isArray(local.value) && local.value[0] === url && local.value[1] === hash, '追加第二张应写数组并保留顺序：' + JSON.stringify(local))
+  assert(local.cardinality === 'many', '追加第二张应把定义切到多值：' + JSON.stringify(local))
+  assert(local.refs.join('|') === [url, hash].join('|'), '两张缩略图按序：' + JSON.stringify(local))
+  assert(local.primaryOnFirst && local.primaryCount === 1, '只有第一张带主图角标：' + JSON.stringify(local))
+  assert(local.decoded, '新追加的本地图也解码成真图：' + JSON.stringify(local))
 
   await ctx.close()
-  return '外链图片在块下投影与属性抽屉都渲染成真图；编辑面保留手填，选本地文件写 hash 并当场变真图'
+  return '外链图片在块下投影与属性抽屉都渲染成真图；加图卡片追加第二张（写数组、升多值、首张保持主图）并当场解码'
 })
 
 await check('T312b asset 属性值：粘贴图片直接入库写 hash，默认显示人话摘要而不是 64 位 id', async () => {
@@ -42910,7 +42930,7 @@ await check('T316 表格的多值格是 chips：一块两值 ⇒ 两枚 chip；�
   return '表格多值格画 chips；摘一枚写回数组、格子跟着重画'
 })
 
-await check('T317 asset 值控件：预览独立成带、地址在下一行，两者不叠压', async () => {
+await check('T317 asset 值控件：紧凑缩略图卡片 + 主图角标，添加卡片独立成列，地址不叠压', async () => {
   const { ctx, page } = await freshPage(browser, base)
   /** 纵向也有内容（240×160）才量得出「预览是一条带，不是 1.6em 的行内小图」 */
   const svg =
@@ -42960,6 +42980,8 @@ await check('T317 asset 值控件：预览独立成带、地址在下一行，�
         : 0
     const thumbs = r('.prop-asset-thumbs')
     const thumb = r('.prop-asset-thumb')
+    const add = box.querySelector('.prop-asset-add')
+    const img = box.querySelector('.prop-asset-thumb .prop-asset-img')
     const address = r('.prop-asset-address')
     const input = r('.prop-asset-input')
     const pick = r('.prop-asset-pick')
@@ -42971,6 +42993,12 @@ await check('T317 asset 值控件：预览独立成带、地址在下一行，�
       thumbsBottom: Math.round(thumbs?.bottom ?? -1),
       thumbW: Math.round(thumb?.width ?? -1),
       thumbH: Math.round(thumb?.height ?? -1),
+      objectFit: img ? getComputedStyle(img).objectFit : '',
+      primary: box.querySelector('[data-asset-primary]')?.textContent ?? '',
+      primaryCount: box.querySelectorAll('[data-asset-primary]').length,
+      addDashed: add ? getComputedStyle(add).borderTopStyle : '',
+      addW: Math.round(add?.getBoundingClientRect().width ?? -1),
+      addH: Math.round(add?.getBoundingClientRect().height ?? -1),
       addrW: Math.round(address?.width ?? -1),
       addrTop: Math.round(address?.top ?? -1),
       inputW: Math.round(input?.width ?? -1),
@@ -42982,10 +43010,13 @@ await check('T317 asset 值控件：预览独立成带、地址在下一行，�
     }
   }, ids.propId)
   assert(geom.found, '管理档里应能找到这一栏的 asset 控件')
-  assert(geom.hits === 0, `预览／地址／选文件键三者不许矩形相交：${JSON.stringify(geom)}`)
-  assert(geom.thumbsW >= geom.thumbW, `单值预览不许被容器裁掉：${JSON.stringify(geom)}`)
-  assert(geom.thumbH >= 60, `预览要是一条带，不是 1.6em 的小缩略图：${JSON.stringify(geom)}`)
-  assert(geom.addrTop >= geom.thumbsBottom + 2, `地址带必须落预览带之下：${JSON.stringify(geom)}`)
+  assert(geom.hits === 0, `缩略图／地址／添加卡片三者不许矩形相交：${JSON.stringify(geom)}`)
+  assert(geom.thumbsW >= geom.thumbW, `单张缩略图不许被容器裁掉：${JSON.stringify(geom)}`)
+  assert(geom.thumbW >= 40 && geom.thumbH >= 32 && geom.thumbH <= 56, `缩略图应是紧凑卡片，不是大预览带：${JSON.stringify(geom)}`)
+  assert(geom.objectFit === 'cover', `缩略图统一比例裁切（cover）：${JSON.stringify(geom)}`)
+  assert(geom.primary === '主图' && geom.primaryCount === 1, `第一张带唯一的主图角标：${JSON.stringify(geom)}`)
+  assert(geom.addDashed === 'dashed' && geom.addW >= 24 && geom.addH >= 32, `添加卡片应是同高虚线卡：${JSON.stringify(geom)}`)
+  assert(geom.addrTop >= geom.thumbsBottom + 2, `地址带必须落缩略图带之下：${JSON.stringify(geom)}`)
   assert(geom.addrW >= geom.inputW, `地址带容纳输入框：${JSON.stringify(geom)}`)
   /**
    * 来源面统一后（6ca13042 同轮口径），面板里输入框默认收起、由只读摘要占位——
@@ -42994,12 +43025,11 @@ await check('T317 asset 值控件：预览独立成带、地址在下一行，�
    */
   assert(geom.summaryW > 0, `摘要占住地址格，不被压到 0 宽：${JSON.stringify(geom)}`)
   assert(geom.value === url, '地址仍可编辑，值没丢：' + JSON.stringify(geom))
-  assert(geom.rowH >= 80, '图与地址分两行之后整行该长高：' + JSON.stringify(geom))
-  assert(geom.pickLabel !== '' && geom.pickIcon, '选文件图标键保留可读名与图形：' + JSON.stringify(geom))
+  assert(geom.rowH >= 50, '缩略图＋地址两行之后整行仍保持紧凑：' + JSON.stringify(geom))
+  assert(geom.pickLabel !== '' && geom.pickIcon, '添加卡片保留可读名与图形：' + JSON.stringify(geom))
 
   /**
-   * 顺带钉住「收成滚动容器」的副作用：缩略图列的 overflow-x 会让 overflow-y 也按
-   * auto 算，挂在盒外的摘除 × 会被上沿裁掉 —— 它必须整枚落在自己那枚图里。
+   * 摘除 × 在 hover 时显形，且整枚落在自己的缩略图卡片内（不被裁掉）。
    */
   await page.hover(`.blk-props-manage .prop-row[data-prop-id="${ids.propId}"] .prop-asset-thumb`)
   await page.waitForTimeout(300)
@@ -43017,7 +43047,7 @@ await check('T317 asset 值控件：预览独立成带、地址在下一行，�
   assert(remove.found && remove.shown && remove.inside, `摘除 × 要显形且不被裁切：${JSON.stringify(remove)}`)
 
   await ctx.close()
-  return `行下管理档：预览 ${geom.thumbW}×${geom.thumbH}px 单独成带（距地址 ${geom.addrTop - geom.thumbsBottom}px）、地址 ${geom.inputW}px；选文件退图标键`
+  return `行下管理档：缩略图 ${geom.thumbW}×${geom.thumbH}px（cover＋主图角标）、虚线添加卡片 ${geom.addW}×${geom.addH}px（距地址 ${geom.addrTop - geom.thumbsBottom}px）、地址 ${geom.inputW}px`
 })
 
 await check('T318 属性抽屉段序：类型专属段紧跟属性值，块配置在后', async () => {
@@ -43147,7 +43177,7 @@ await check('T319 管理档里选本地图：行脸当场换成新图（不等�
   return `管理档选图后行脸当场换成 ${line.ref.slice(0, 8)}… 并画真图；点预览开 lightbox`
 })
 
-await check('T320 asset 多值：计数徽标＋溢出渐隐＋可聚焦横向滚', async () => {
+await check('T320 asset 多值：紧凑缩略图折行不横溢，首张主图＋末尾添加卡片', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="#eee"/><path d="M0 0h240v2H0z" fill="#4c9a6a"/></svg>'
@@ -43167,34 +43197,51 @@ await check('T320 asset 多值：计数徽标＋溢出渐隐＋可聚焦横向�
   }, urls)
   await page.evaluate((host) => window.__qua.invoke('core.block/focus-block', { blockId: host }), ids.host)
   await page.waitForFunction(
-    (propId) => Boolean(document.querySelector(`.blk-props-manage .prop-row[data-prop-id="${propId}"] .prop-asset-count`)),
+    (propId) => {
+      const box = document.querySelector(`.blk-props-manage .prop-row[data-prop-id="${propId}"] [data-asset-editor]`)
+      return box?.querySelectorAll('.prop-asset-thumb').length === 4
+    },
     ids.propId,
     { timeout: 5000 },
   )
-  const affordance = await page.evaluate((propId) => {
+  const affordance = await page.evaluate(({ propId }) => {
     const row = document.querySelector(`.blk-props-manage .prop-row[data-prop-id="${propId}"]`)
-    const preview = row?.querySelector('.prop-asset-preview')
-    const thumbs = row?.querySelector('.prop-asset-thumbs')
-    const scroll = thumbs
-    if (scroll) scroll.scrollLeft = 120
+    const box = row?.querySelector('[data-asset-editor]')
+    const strip = row?.querySelector('.prop-asset-thumbs')
+    const thumbs = [...(row?.querySelectorAll('.prop-asset-thumb') ?? [])]
+    const add = strip?.querySelector('.prop-asset-add')
+    // 窄槽实测：把这一栏压到 340px 槽宽，折行后仍不得横向溢出
+    if (row) row.style.width = '300px'
+    const overflowNarrow = Boolean(strip && strip.scrollWidth > strip.clientWidth + 1)
+    const narrowThumbW = Math.round(thumbs[0]?.getBoundingClientRect().width ?? -1)
+    if (row) row.style.width = ''
     return {
-      count: row?.querySelector('.prop-asset-count')?.textContent ?? '',
-      overflow: preview?.getAttribute('data-overflow') ?? '',
-      scrollable: Boolean(thumbs && thumbs.scrollWidth > thumbs.clientWidth),
-      tabIndex: thumbs?.tabIndex ?? -1,
-      scrolled: (thumbs?.scrollLeft ?? 0) > 0,
-      bar: thumbs ? getComputedStyle(thumbs).scrollbarWidth : '',
+      thumbs: thumbs.length,
+      refs: thumbs.map((t) => t.getAttribute('data-asset-ref') ?? ''),
+      primary: row?.querySelector('[data-asset-primary]')?.textContent ?? '',
+      primaryCount: row?.querySelectorAll('[data-asset-primary]').length ?? -1,
+      primaryOnFirst: thumbs[0]?.querySelector('[data-asset-primary]') !== null,
+      addLast: Boolean(strip && add && strip.lastElementChild === add),
+      addDashed: add ? getComputedStyle(add).borderTopStyle : '',
+      wrap: strip ? getComputedStyle(strip).flexWrap : '',
+      overflowX: strip ? strip.scrollWidth > strip.clientWidth + 1 : true,
+      overflowNarrow,
+      narrowThumbW,
+      cover: thumbs.every((t) => getComputedStyle(t.querySelector('.prop-asset-img')).objectFit === 'cover'),
+      countBadge: Boolean(row?.querySelector('.prop-asset-count')),
+      box: Boolean(box),
     }
-  }, ids.propId)
-  assert(affordance.count.includes('4'), `多值应露出计数徽标：${JSON.stringify(affordance)}`)
-  assert(affordance.overflow === '1', `真的溢出时才画渐隐：${JSON.stringify(affordance)}`)
-  assert(affordance.scrollable, `内容应真的横向溢出：${JSON.stringify(affordance)}`)
-  assert(affordance.tabIndex === 0, `滚动容器应可聚焦（方向键能滚）：${JSON.stringify(affordance)}`)
-  assert(affordance.scrolled, `滚得动（不是画了一条假的滚动条）：${JSON.stringify(affordance)}`)
-  assert(affordance.bar !== 'none', `面板里保留一条细滚动条：${JSON.stringify(affordance)}`)
+  }, { propId: ids.propId })
+  assert(affordance.box && affordance.thumbs === 4, `四张图各占一枚缩略图卡片：${JSON.stringify(affordance)}`)
+  assert(affordance.refs.join('|') === urls.join('|'), `缩略图按值序排列：${JSON.stringify(affordance)}`)
+  assert(affordance.primary === '主图' && affordance.primaryCount === 1 && affordance.primaryOnFirst, `只有第一张带主图角标：${JSON.stringify(affordance)}`)
+  assert(affordance.addLast && affordance.addDashed === 'dashed', `添加卡片排在末尾且是虚线卡：${JSON.stringify(affordance)}`)
+  assert(affordance.wrap === 'wrap' && !affordance.overflowX && !affordance.overflowNarrow, `多图折行、横向不溢出（含窄槽）：${JSON.stringify(affordance)}`)
+  assert(affordance.cover && affordance.narrowThumbW >= 40, `缩略图统一 cover 卡片尺寸：${JSON.stringify(affordance)}`)
+  assert(!affordance.countBadge, `不再画旧的横向滚动计数徽标：${JSON.stringify(affordance)}`)
 
   await ctx.close()
-  return `4 张：徽标「${affordance.count}」、右缘渐隐、容器可聚焦且横向滚得动`
+  return `4 张：紧凑缩略图折行（窄槽 ${affordance.narrowThumbW}px 也不横溢）、首张主图、末尾虚线添加卡片`
 })
 
 await check('T321 管理档的引用值：点名字跳目标，尾键换目标', async () => {

@@ -109,6 +109,8 @@ export interface ObjFieldDeps {
   pickAsset?: FieldRowDeps['pickAsset']
   /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ 只能选文件／手填地址） */
   ingestAssetFiles?: FieldRowDeps['ingestAssetFiles']
+  /** 图片属性追加到第二张时把定义切到多值（与属性卡共用） */
+  setCardinalityMany?: FieldRowDeps['setCardinalityMany']
   /** 单值格收到多张图时的提示（省略 ⇒ 静默取第一张） */
   toast?: FieldRowDeps['toast']
   refLabel: FieldRowDeps['refLabel']
@@ -196,6 +198,7 @@ function renderFieldPanel(
         ...(fields.openDirMenu ? { openDirMenu: fields.openDirMenu } : {}),
         ...(fields.pickAsset ? { pickAsset: fields.pickAsset } : {}),
         ...(fields.ingestAssetFiles ? { ingestAssetFiles: fields.ingestAssetFiles } : {}),
+        ...(fields.setCardinalityMany ? { setCardinalityMany: fields.setCardinalityMany } : {}),
         ...(fields.toast ? { toast: fields.toast } : {}),
         refLabel: fields.refLabel,
         ...(fields.tagName ? { tagName: fields.tagName } : {}),
@@ -516,8 +519,8 @@ export function renderNamePrompt(host: HTMLElement, deps: NamePromptDeps): void 
 export interface AssetSourceDeps {
   many: boolean
   hasValue: boolean
-  pick?: (onPick: (hash: string) => void) => void
-  onAdd: (ref: string) => void
+  pick?: (onPick: (hashes: string[]) => void, opts?: { multiple?: boolean }) => void
+  onAdd: (refs: string[]) => void
   /** 弹窗里直接粘贴/拖入的图片（值控件做单值/多值裁量） */
   onFiles?: (files: File[]) => void
   close: () => void
@@ -547,7 +550,9 @@ export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): voi
       const pick = deps.pick
       if (!pick) return
       deps.close()
-      pick((hash) => deps.onAdd(hash))
+      pick((hashes) => {
+        if (hashes.length > 0) deps.onAdd(hashes)
+      }, { multiple: deps.many })
     })
     host.appendChild(upload)
   }
@@ -576,7 +581,7 @@ export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): voi
       return
     }
     deps.close()
-    deps.onAdd(ref)
+    deps.onAdd([ref])
   })
   form.append(input, apply)
   const hint = document.createElement('div')

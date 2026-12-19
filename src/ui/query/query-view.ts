@@ -434,7 +434,7 @@ export interface ViewHostDeps {
   /** 开放目录取值（镜头面板排序/分组/日期列/封面列与条件树字段词/选项值）：装配层开可搜索菜单 */
   openDirMenu: OpenDirMenu
   /** `asset` 值选本地文件（与属性卡共用；省略 ⇒ 表格里的 asset 格只渲染、不给选文件按钮） */
-  pickAsset?: (onPick: (hash: string) => void) => void
+  pickAsset?: (onPick: (hashes: string[]) => void, opts?: { multiple?: boolean }) => void
   /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ 表格里的 asset 格不接粘贴） */
   ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
   /** `asset` 值的来源弹窗（上传/链接；省略 ⇒ 退回直接选文件） */

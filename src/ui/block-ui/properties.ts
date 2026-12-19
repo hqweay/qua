@@ -54,7 +54,7 @@ import { DeclaredFieldsSection } from './declared-fields-section.ts'
 import { PropsDraftState, toggleDraftForm, type PropsAddFormDeps } from './props-add-form.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { repaintGate } from './repaint-gate.ts'
-import { labeledRow, sectionHead, stackedRow } from './props-chrome.ts'
+import { labeledRow, sectionHead, stackedRow, wrapSectionBody } from './props-chrome.ts'
 import { dyeScopeRows } from './dye-scope.ts'
 import { refExpandRows } from './ref-expand.ts'
 
@@ -67,10 +67,10 @@ export interface AssetSourceRequest {
   trigger: HTMLElement
   many: boolean
   hasValue: boolean
-  /** 选文件（装配层的现有入口）；省略 ⇒ 弹窗只留链接 */
-  pick?: (onPick: (hash: string) => void) => void
-  /** 选好的引用（hash 或 http(s)） */
-  onAdd: (ref: string) => void
+  /** 选文件（装配层的现有入口）；省略 ⇒ 弹窗只留链接。返回零／一／多枚引用 */
+  pick?: (onPick: (hashes: string[]) => void, opts?: { multiple?: boolean }) => void
+  /** 选好的引用（库内 hash 或 http(s)）；一次可选多张，值控件统一裁量追加 */
+  onAdd: (refs: string[]) => void
   /** 弹窗里直接粘贴/拖入的图片：值与单值/多值的裁量都归值控件 */
   onFiles?: (files: File[]) => void
 }
@@ -130,13 +130,13 @@ export interface PropertiesDeps {
   /** `drop`：连自有槽一起删（「删掉这一栏」）；缺省＝只清值 */
   clearValue: (b: Block, propId: string, opts?: { drop?: boolean }) => void
   /**
-   * **`asset` 值选一份本地资源**：入库后把 hash 交给回调，由值控件写进这一格。
+   * **`asset` 值选本地资源**：入库后把内容 hash 列表交给回调，由值控件写进这一格。
    *
    * 为什么不复用正文的 `pickImage`：那条路先取光标落点、入库后往正文插 `AssetRun`；
    * 属性面板没有光标语义，写的是 `props[propId]`。入库是异步的、要碰文件对话框，
-   * 所以能力落在装配层，组件只接一个「选好了」的 hash。
+   * 所以能力落在装配层，组件只接「选好了」的 hash 列表（多选在 `opts.multiple`）。
    */
-  pickAsset?: (onPick: (hash: string) => void) => void
+  pickAsset?: (onPick: (hashes: string[]) => void, opts?: { multiple?: boolean }) => void
   /**
    * **`asset` 值直接粘贴图片**：只入库，把内容 hash 列表交给值控件。
    *
@@ -419,6 +419,7 @@ export class PropertiesPanel {
       form: this.formDeps,
       addOwnProp: this.deps.addOwnProp,
       createOwnDef: this.deps.createOwnDef,
+      setCardinalityMany: (defId: string) => this.deps.choices.setCardinality(defId, 'many'),
       repaint: () => this.render(),
       shortId: this.deps.shortId,
       setValue: this.deps.setValue,
@@ -652,6 +653,7 @@ export class PropertiesPanel {
     if (display) section.appendChild(display)
     section.appendChild(this.buildTags(target))
     section.appendChild(this.buildBelongs(target))
+    wrapSectionBody(section)
     return section
   }
 

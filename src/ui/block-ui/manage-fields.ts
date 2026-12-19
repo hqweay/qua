@@ -66,6 +66,7 @@ export class ManageFieldsSection {
       openDirMenu: deps.openDirMenu,
       pickAsset: deps.pickAsset,
       ingestAssetFiles: deps.ingestAssetFiles,
+      setCardinalityMany: (defId: string) => deps.choices.setCardinality(defId, 'many'),
       toast: deps.toast,
       refLabel: deps.refLabel,
       tagName: deps.tagName,

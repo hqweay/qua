@@ -524,14 +524,15 @@ export interface App {
    */
   ocrTextAction(blockId: string): void
   /**
-   * **给 `asset` 属性值选一份本地资源**：只入库，把内容 hash 交给回调写值。
+   * **给 `asset` 属性值选本地资源**：只入库，把内容 hash 列表交给回调写值。
    *
    * 与 `pickImage` 的分界只有一条：那条路最终往正文插 `AssetRun`（要先有光标落点），
    * 这条路最终写 `props[propId]`（属性面板没有光标语义）。校验、去重、地址登记两条路
-   * 共用同一份实现——拆开会有一边收下另一种格式。
-   * 命令 handler 不碰文件对话框，所以入口仍在装配层；组件只接一个「选好了」的 hash。
+   * 共用同一份实现——拆开会有一边收下另一种格式。`opts.multiple` 打开多选，
+   * 一次选中的全部文件按同一批入库、一次回调（写值仍是一笔）。
+   * 命令 handler 不碰文件对话框，所以入口仍在装配层；组件只接一个「选好了」的 hash 列表。
    */
-  pickAssetValue(onPick: (hash: string) => void): void
+  pickAssetValue(onPick: (hashes: string[]) => void, opts?: { multiple?: boolean }): void
   /**
    * **属性值粘贴图片**：把一次粘贴里的图片全部入库，把内容 hash 列表交给回调。
    *

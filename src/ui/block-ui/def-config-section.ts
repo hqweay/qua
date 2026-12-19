@@ -48,7 +48,7 @@ import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { treeSummary } from '../query/query-tree.ts'
 import { chipDel } from './config-sections.ts'
-import { iconAction, labeledRow, stackedRow } from './props-chrome.ts'
+import { iconAction, labeledRow, stackedRow, wrapSectionBody } from './props-chrome.ts'
 import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
 
 /** 来源段的档：手填（无线索）／统计／比率（皆汇总）／计算（公式）。互斥由写侧维护，读侧汇总先行（与 readField 胜负一致） */
@@ -217,6 +217,7 @@ export class DefConfigSection {
       this.choicesFull.render()
       config.appendChild(this.choicesFull.root)
     }
+    wrapSectionBody(config)
     return config
   }
 

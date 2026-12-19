@@ -7,18 +7,43 @@
  * 每个宿主（抽屉／将来的就地投影）挂段时都要同一套 chrome，
  * 所以独立成档：判据写一份，谁挂段谁就得到同一套形状。
  */
-import type { PropKind } from '../../core/index.ts'
+import type { FieldRow, PropKind } from '../../core/index.ts'
+import { isEngineProp } from '../../core/index.ts'
+import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { isImageAssetRow } from './asset-gallery.ts'
 
 /** 属性 kind 的图标词汇（七种封闭）；类型名走 tooltip。 */
 export const PROP_KIND_ICONS: Readonly<Record<PropKind, string>> = {
   text: 'lucide:type',
   number: 'lucide:hash',
   date: 'lucide:calendar',
-  checkbox: 'lucide:check-square',
+  checkbox: 'lucide:circle-check',
   select: 'lucide:list',
-  ref: 'lucide:link-2',
+  ref: 'lucide:tag',
   asset: 'lucide:paperclip',
+}
+
+/** 属性行左标签的类型／格式语义图标（与字典 kind 词对齐；不新增 kind）。 */
+export function propRowIconOf(row: Pick<FieldRow, 'propId' | 'kind' | 'format'>): string {
+  if (isEngineProp(row.propId)) return 'lucide:clock'
+  if (row.kind === 'asset') return isImageAssetRow(row) ? 'lucide:image' : 'lucide:paperclip'
+  if (row.kind === 'text') {
+    if (row.format === 'url') return 'lucide:link'
+    if (row.format === 'email') return 'lucide:mail'
+    if (row.format === 'phone') return 'lucide:phone'
+    return 'lucide:align-left'
+  }
+  if (row.kind === 'number') return 'lucide:hash'
+  if (row.kind === 'date') return 'lucide:calendar'
+  if (row.kind === 'checkbox') return 'lucide:circle-check'
+  if (row.kind === 'select') return 'lucide:list'
+  return 'lucide:tag'
+}
+
+export interface SectionHeadOptions {
+  /** 可折叠的段头：左侧图标槽变成折叠按钮，点击切起合 */
+  collapsible?: { collapsed: boolean; onToggle: () => void; label: string }
 }
 
 /**
@@ -27,7 +52,7 @@ export const PROP_KIND_ICONS: Readonly<Record<PropKind, string>> = {
  * 段头是「分组」的唯一视觉锚点：一列表单里没有段头，读者只看到一串行；
  * 有了图标与计数，主段与次段在同一视野里各有身份（图标是形状，计数是规模）。
  */
-export function sectionHead(icon: string, title: string, count?: number): HTMLElement {
+export function sectionHead(icon: string, title: string, count?: number, opts: SectionHeadOptions = {}): HTMLElement {
   const head = document.createElement('div')
   head.className = 'props-section-head'
   const ico = document.createElement('span')
@@ -37,14 +62,42 @@ export function sectionHead(icon: string, title: string, count?: number): HTMLEl
   const label = document.createElement('span')
   label.className = 'props-section-title'
   label.textContent = title
-  head.append(ico, label)
+  if (opts.collapsible) {
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'props-section-toggle'
+    toggle.dataset.tip = opts.collapsible.label
+    toggle.setAttribute('aria-label', opts.collapsible.label)
+    toggle.setAttribute('aria-expanded', String(!opts.collapsible.collapsed))
+    toggle.append(ico, label)
+    toggle.addEventListener('click', opts.collapsible.onToggle)
+    head.appendChild(toggle)
+  } else {
+    head.append(ico, label)
+  }
+  const spacer = document.createElement('span')
+  spacer.className = 'props-section-spacer'
+  spacer.setAttribute('aria-hidden', 'true')
+  head.appendChild(spacer)
   if (count !== undefined && count > 0) {
     const badge = document.createElement('span')
     badge.className = 'props-section-count'
-    badge.textContent = String(count)
+    badge.textContent = t('ui.props.count', { n: count })
     head.appendChild(badge)
   }
   return head
+}
+
+/** 段内容归入单个 body（卡片头的底色与圆角只属于头那一带；正文各行自己管间距）。 */
+export function wrapSectionBody(section: HTMLElement): HTMLElement {
+  const body = document.createElement('div')
+  body.className = 'props-section-body'
+  for (const child of [...section.children]) {
+    if (child.classList.contains('props-section-head')) continue
+    body.appendChild(child)
+  }
+  section.appendChild(body)
+  return body
 }
 
 /**
