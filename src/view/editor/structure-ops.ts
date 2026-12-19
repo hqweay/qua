@@ -196,7 +196,7 @@ export class StructOps {
     const kind = cut ? 'split' : enterKind(this.ed.doc, id, offset)
 
     if (kind === 'outdent') {
-      // 空块且同级末块 Enter ⇒ 反缩进：不建新块（与这笔里的转换同一笔）
+      // 空块 Enter ⇒ 反缩进：不建新块（与这笔里的转换同一笔）
       const plan = outdentMove(this.ed.doc, id)
       if (!plan) return { caret: null }
       tx.move(id, plan.parentId, plan.index)
