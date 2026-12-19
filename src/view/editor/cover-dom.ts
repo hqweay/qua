@@ -30,8 +30,8 @@ import { EDIT_ISLAND_ATTR } from './edit-island.ts'
 /**
  * 封面占用的纵向高度（估高与 `--cover-h` 同源）。
  *
- * 12px ＝ `.blk-cover` 的 `margin-bottom: var(--ui-gap-4)`（10）＋
- * `.blk[data-cover='1']` 的 `row-gap: var(--ui-gap-1)`（2）。改 CSS 那两项要一起改。
+ * 12px ＝ `.blk-cover` 的 `margin-bottom: var(--ui-gap-4)` 的 10px ＋
+ * `.blk[data-cover='1']` 的 `row-gap: var(--ui-gap-1)` 的 2px。改 CSS 那两项要一起改。
  */
 export const COVER_GAP_H = 12
 /** fallback 轻提示的固定高度（与 CSS 的 `--ui-row-h` 同源；估高用） */
