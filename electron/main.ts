@@ -38,7 +38,7 @@ import { randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { stat as statAsync } from 'node:fs/promises'
 import { Readable } from 'node:stream'
-import { dirname, join, normalize, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 // 文案字典与 renderer **共用同一份**（`src/core/msg.ts` 是零依赖叶子）。菜单是用户可见文案，
 import { setLocale, t } from '../src/core/infra/msg'
 import { BLOCK_LINK_SCHEME, parseBlockLink } from '../src/core/identity/block-link.ts'
@@ -72,7 +72,7 @@ import { createBossKeyController } from './boss-key.ts'
 import { createThemePluginStore } from './theme-plugins.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, setSecret as aiSetSecret } from './ai/service.ts'
-import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES } from '../src/core/ai/assistant-attachments.ts'
+import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
 import { initCrypto } from './sync/envelope.ts'
 const BOOT_T0 = Date.now()
@@ -1064,6 +1064,41 @@ function chatImagesFrom(raw: unknown): { mime: string; dataUrl: string }[] | nul
   }
   return out
 }
+
+ipcMain.handle('qua:ai/attachment-read-path', (_e, rawPath: unknown) => {
+  if (typeof rawPath !== 'string') return { ok: false, error: 'bad-args' }
+  const path = rawPath.trim()
+  if (path === '' || path.length > 4096 || /[\u0000-\u001f\u007f]/.test(path) || !isAbsolute(path)) {
+    return { ok: false, error: 'bad-args' }
+  }
+  const name = basename(path)
+  const kind = attachmentKindOf(name)
+  if (!kind) return { ok: false, error: 'unsupported', name }
+  let size: number
+  try {
+    const st = statSync(path)
+    if (!st.isFile()) return { ok: false, error: 'unreadable', name }
+    size = st.size
+  } catch {
+    return { ok: false, error: 'unreadable', name }
+  }
+  const max = kind === 'image' ? ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES : ASSISTANT_ATTACHMENT_MAX_BYTES
+  if (size > max) return { ok: false, error: 'too-large', name, size, max }
+  try {
+    const bytes = readFileSync(path)
+    if (bytes.byteLength > max) return { ok: false, error: 'too-large', name, size: bytes.byteLength, max }
+    const mime = kind === 'image' ? assistantImageMime(name) ?? undefined : undefined
+    return {
+      ok: true,
+      name,
+      size: bytes.byteLength,
+      ...(mime ? { mime } : {}),
+      base64: bytes.toString('base64'),
+    }
+  } catch {
+    return { ok: false, error: 'unreadable', name }
+  }
+})
 
 ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null

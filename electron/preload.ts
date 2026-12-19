@@ -262,6 +262,7 @@ const qua = {
     /** 显式请求增量流：主进程通过 `qua:ai/stream` 回推同一 runId 的事件 */
     stream?: boolean
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
+  attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
   /** 写／清一条配置的密钥（空串＝清空）；值只往钥匙串去 */
   aiSetSecret: (configId: string, secret: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/set-secret', configId, secret),

@@ -4996,6 +4996,37 @@ const assistant = batchEntry({
     scheduleDeviceSave()
   },
   confirm: o => layers.confirm(o),
+  readAttachmentPath: async path => {
+    const raw = await LIBRARY_BRIDGE?.attachmentReadPath?.(path).catch(() => null)
+    if (!raw || typeof raw !== 'object') return { ok: false, error: { code: 'unreadable' as const, name: path } }
+    const r = raw as Record<string, unknown>
+    if (r.ok === true && typeof r.name === 'string' && typeof r.base64 === 'string') {
+      try {
+        const binary = atob(r.base64)
+        const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0))
+        return {
+          ok: true as const,
+          raw: {
+            name: r.name,
+            size: typeof r.size === 'number' && Number.isFinite(r.size) ? r.size : bytes.byteLength,
+            bytes,
+            ...(typeof r.mime === 'string' && r.mime !== '' ? { mime: r.mime } : {}),
+          },
+        }
+      } catch {
+        return { ok: false, error: { code: 'unreadable' as const, name: path } }
+      }
+    }
+    if (r.error === 'unsupported' && typeof r.name === 'string') {
+      return { ok: false, error: { code: 'unsupported' as const, name: r.name } }
+    }
+    if (r.error === 'too-large' && typeof r.name === 'string'
+      && typeof r.size === 'number' && typeof r.max === 'number') {
+      return { ok: false, error: { code: 'too-large' as const, name: r.name, size: r.size, maxBytes: r.max } }
+    }
+    const name = typeof r.name === 'string' && r.name !== '' ? r.name : path.split(/[\\/]/).pop() || path
+    return { ok: false, error: { code: 'unreadable' as const, name } }
+  },
   onStream: (runId, listener) => {
     const bridge = LIBRARY_BRIDGE
     if (!bridge?.onAiStream) return () => {}

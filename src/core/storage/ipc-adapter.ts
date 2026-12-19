@@ -163,6 +163,8 @@ export interface LibraryBridge {
   }): Promise<unknown>
   /** 订阅主进程增量流事件；返回取消订阅函数 */
   onAiStream?(cb: (payload: unknown) => void): (() => void) | void
+  /** 读取本地附件路径（只回 base64/受控错误，不把任意路径读面直接交渲染层） */
+  attachmentReadPath?(path: string): Promise<unknown>
   aiSetSecret?(configId: string, secret: string): Promise<unknown>
   aiHasSecret?(configId: string): Promise<unknown>
   syncAssets?(referenced: string[]): Promise<unknown>
