@@ -14,7 +14,6 @@ import {
   COVER_MAX_HEIGHT,
   COVER_MIN_HEIGHT,
   assetRefKindOf,
-  coverDisplayOf,
   coverHeightAfterDrag,
   coverHeightAfterKey,
   coverYAfterDrag,
@@ -25,6 +24,7 @@ import {
 } from '../../core/index.ts'
 import type { AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
+import { coverDisplayForView } from './cover-preview.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
 
 /**
@@ -75,7 +75,7 @@ function fallbackTextOf(reason: CoverFallbackReason): string {
 }
 
 export function makeBlockCoverEl(block: Block, hooks: CoverDomHooks): { el: HTMLElement; outerHeight: number } | null {
-  const display = coverDisplayOf(block, hooks.find, hooks.refView)
+  const display = coverDisplayForView(block, hooks.find, hooks.refView)
   if (display.state === 'none') return null
 
   const root = document.createElement('div')

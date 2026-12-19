@@ -176,6 +176,7 @@ import {
 import { InsertOps } from './insert-ops.ts'
 import { StructOps } from './structure-ops.ts'
 import { RenderOps } from './render-ops.ts'
+import { onCoverPreviewChange } from './cover-preview.ts'
 import { bindEditorEvents, type AtomMenuHit, type RefClickHit, type RefClickMods, type TriggerQuery } from './editor-events.ts'
 
 /**
@@ -261,6 +262,9 @@ let refBadgeFetch: Promise<void> | null = null
 let refBadgeEpoch = 0
 /** 活编辑器登记表：全库口径变了要当场同刷，不能等用户下一次操作撞上重画 */
 const liveEditors = new Set<BlockEditor>()
+
+// 拖拽预览覆盖变了 ⇒ 让画着这块的编辑器重画那一行（封面层自己拥有临时覆盖）
+onCoverPreviewChange((blockId) => repaintBlockInLiveEditors(blockId))
 
 /** 装配层只设一次；闭包读活引用，换库不需要重设 */
 export function setRefBadgeSource(fn: RefBadgeSource): void {

@@ -42207,7 +42207,7 @@ await check('T312d asset 多值定义：文件选择器多选，一次追加两�
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
   const ids = await page.evaluate(() => {
-    const host = window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.length > 2)
+    const host = window.__qua.pages()[0]
     window.__qua.invoke('core.props/create-def', { blockId: host.id, label: '图集', kind: 'asset', target: 'own' })
     const def = window.__qua.propDefs().find((d) => d.label === '图集')
     window.__qua.invoke('core.props/set-choice-cardinality', { defId: def.id, cardinality: 'many' })
@@ -42252,7 +42252,15 @@ await check('T312d asset 多值定义：文件选择器多选，一次追加两�
   assert(after.draggable, '多值缩略图原生可拖：' + JSON.stringify(after))
   assert(after.primaryCount === 1, '多值也只给首张一枚封面角标：' + JSON.stringify(after))
 
-  // 拖第二张到第一张前面：首张换成原来的第二张（封面取首张），数组按新顺序写回
+  // 把这一页的封面绑到图集属性上，然后拖第二张到第一张前面：拖拽途中封面预览先换人，松手写回数组
+  await page.mouse.click(300, 300)
+  await page.evaluate((host) => window.__qua.invoke('core.block/configure', { blockId: host }), ids.host)
+  await page.waitForSelector(`.block-config [data-cover-choice="${ids.propId}"]`, { timeout: 4000 })
+  await page.click(`.block-config [data-cover-choice="${ids.propId}"]`)
+  await page.waitForFunction(() => (document.querySelector('.blk-cover-img')?.naturalWidth ?? 0) > 0, null, { timeout: 5000 })
+  await page.mouse.click(300, 300)
+  await page.evaluate((host) => window.__qua.invoke('core.block/inspect', { blockId: host }), ids.host)
+  await page.waitForSelector('.props-drawer [data-asset-editor] .prop-asset-thumb', { timeout: 4000 })
   const dragged = await page.evaluate(() => {
     const strip = document.querySelector('.props-drawer [data-asset-editor] .prop-asset-thumbs')
     const thumbs = [...(strip?.querySelectorAll('.prop-asset-thumb') ?? [])]
@@ -42265,9 +42273,25 @@ await check('T312d asset 多值定义：文件选择器多选，一次追加两�
     const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, ...at })
     src.dispatchEvent(ev('dragstart'))
     dst.dispatchEvent(ev('dragover'))
-    dst.dispatchEvent(ev('drop'))
-    src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    window.__t312dDrag = { src, dst, dt }
     return { source: src.getAttribute('data-asset-ref'), target: dst.getAttribute('data-asset-ref') }
+  })
+  const live = await page.waitForFunction(
+    ({ host, propId, first }) => {
+      const img = document.querySelector('.blk-cover-img')
+      if (!img || img.naturalWidth !== 1) return null
+      const v = window.__qua.__editor.store.find(host)?.props?.[propId]
+      return Array.isArray(v) && v[0] === first ? { modelStillOld: v[0] === first, w: img.naturalWidth } : null
+    },
+    { host: ids.host, propId: ids.propId, first: written[0] },
+    { timeout: 4000 },
+  ).then((h) => h.jsonValue())
+  assert(live.modelStillOld, '拖拽途中只预览封面、不提前写模型：' + JSON.stringify(live))
+  await page.evaluate(() => {
+    const { src, dst, dt } = window.__t312dDrag
+    dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    delete window.__t312dDrag
   })
   const reordered = await page
     .waitForFunction(
@@ -42293,7 +42317,7 @@ await check('T312d asset 多值定义：文件选择器多选，一次追加两�
   assert(afterDrag.primaryOnFirst && afterDrag.primaryCount === 1, '封面角标跟着新的首张：' + JSON.stringify(afterDrag))
 
   await ctx.close()
-  return '多值定义文件选择器 multiple：一次选两张按序写入数组、定义保持 many、只画首张封面；拖第二张到首张前，数组与封面角标随即换序'
+  return '多值定义文件选择器 multiple：一次选两张按序写入数组、定义保持 many、只画首张封面；拖第二张到首张前，途中封面先预览换人、松手数组与封面角标随即换序'
 })
 
 await check('T312b asset 属性值：粘贴图片直接入库写 hash，默认显示人话摘要而不是 64 位 id', async () => {

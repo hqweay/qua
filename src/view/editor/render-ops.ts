@@ -53,7 +53,6 @@ import {
   blockTypeOf,
   CODE_TYPE,
   MATH_TYPE,
-  coverDisplayOf,
   isJournalBlock,
 } from '../../core/index.ts'
 import { type GroupHead } from '../../core/model/model.ts'
@@ -68,6 +67,7 @@ import { t } from '../../core/infra/msg.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
 import { coverRowHeightOf } from './cover-dom.ts'
+import { coverDisplayForView } from './cover-preview.ts'
 import { spanAt, offsetAtPoint, rangeAtSpan, paintHits, clearHits } from './hit-paint.ts'
 import type { AnnoHitSpan } from './anno-hover.ts'
 import { inputSession } from './input-session.ts'
@@ -2097,7 +2097,7 @@ export class RenderOps {
   /** 单主体屏根行此刻封面的估高（与渲染同一份 `coverDisplayOf` / `coverRowHeightOf`） */
   private subjectCoverHeight(r: VisibleRow): number {
     if (!this.isSubjectRoot(r)) return 0
-    const display = coverDisplayOf(r.block, (id) => this.ed.store.find(id), assetRefView)
+    const display = coverDisplayForView(r.block, (id) => this.ed.store.find(id), assetRefView)
     return coverRowHeightOf(display)
   }
 

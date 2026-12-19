@@ -266,6 +266,8 @@ export function coverDisplayOf(
   block: Block,
   find: (id: string) => Block | undefined,
   refView: (ref: string) => AssetView,
+  /** 临时预览首图（拖拽重排途中）；省略＝按值里的首枚引用。 */
+  firstRefOverride?: string,
 ): CoverDisplay {
   const cfg = coverConfigOf(block)
   if (!cfg) return { state: 'none' }
@@ -280,7 +282,7 @@ export function coverDisplayOf(
     return { state: 'fallback', reason: 'not-asset', prop: cfg.prop, label, count: 0, y }
   }
   const refs = assetRefsOf(block.props?.[cfg.prop])
-  const ref = refs[0] ?? ''
+  const ref = firstRefOverride || refs[0] || ''
   if (ref === '') {
     return { state: 'fallback', reason: 'empty', prop: cfg.prop, label, count: 0, y }
   }

@@ -34,6 +34,7 @@ import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { t } from '../../core/infra/msg.ts'
 import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
+import { previewCover } from '../../view/editor/cover-preview.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { EditableBlock } from './editable-block.ts'
 import { chipDel } from './config-sections.ts'
@@ -291,7 +292,12 @@ export function pasteAssetFiles(cell: HTMLElement, files: File[]): boolean {
  * 卡片：首张带「封面」角标，后面是虚线 `+` 添加卡片；空态是同形的轻量占位。
  * 单值定义永远只有一张：加图是替换；多值定义追加并按值序去重。
  */
-function mountImageGallery(row: FieldRow, send: (v: unknown) => void, deps?: CellEditorDeps): HTMLElement {
+function mountImageGallery(
+  row: FieldRow,
+  send: (v: unknown) => void,
+  deps?: CellEditorDeps,
+  ownerId?: string,
+): HTMLElement {
   const isMany = row.cardinality === 'many' && allowsMany('asset')
   let refs = assetRefsOf(row.value)
   let dragState: { from: number; el: HTMLElement; landed: boolean } | null = null
@@ -480,6 +486,7 @@ function mountImageGallery(row: FieldRow, send: (v: unknown) => void, deps?: Cel
           if (!state || state.el !== thumb) return
           dragState = null
           if (!state.landed) paintGallery()
+          if (ownerId) previewCover(ownerId, row.propId)
         })
         thumb.addEventListener('dragover', (e) => {
           const state = dragState
@@ -491,6 +498,9 @@ function mountImageGallery(row: FieldRow, send: (v: unknown) => void, deps?: Cel
           const withinRow = e.clientY >= rect.top && e.clientY <= rect.bottom
           const before = withinRow ? e.clientX < rect.left + rect.width / 2 : e.clientY < rect.top
           strip.insertBefore(state.el, before ? thumb : thumb.nextSibling)
+          // 拖拽途中就上报预览首图：封面层自己重画，模型不提前写（松手才写回）
+          const first = (strip.firstElementChild as HTMLElement | null)?.dataset.assetRef ?? ''
+          if (ownerId && first) previewCover(ownerId, row.propId, first)
         })
         thumb.addEventListener('drop', (e) => {
           const state = dragState
@@ -503,6 +513,7 @@ function mountImageGallery(row: FieldRow, send: (v: unknown) => void, deps?: Cel
           const to = thumbs.indexOf(state.el)
           dragState = null
           if (to >= 0 && to !== state.from) apply(assetGalleryMove(refs, state.from, to, 'many').value)
+          if (ownerId) previewCover(ownerId, row.propId)
         })
       }
       strip.appendChild(thumb)
@@ -1068,7 +1079,7 @@ export function makeCellEditor(
    */
   if (kind === 'asset') {
     if (surface === 'panel' && isImageAssetRow(row)) {
-      return mountImageGallery(row, send, deps)
+      return mountImageGallery(row, send, deps, owner?.id)
     }
     let refs = assetRefsOf(row.value)
     const box = document.createElement('div')

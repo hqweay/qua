@@ -12,6 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import type { AssetView } from '../src/core/infra/assets.ts'
+import { coverDisplayForView, previewCover } from '../src/view/editor/cover-preview.ts'
 import {
   BlockStore,
   COVER_DEFAULT_HEIGHT,
@@ -42,6 +43,7 @@ import {
   mkBlock,
   mkPropDef,
   type Block,
+  type CoverDisplay,
   type FieldRow,
 } from '../src/core/index.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
@@ -182,6 +184,23 @@ test('封面回退：来源属性被删/非 asset/空值/在途/缺失/不可用
   assert.equal(coverDisplayOf(blockOf('plain'), findOf(def), () => ({ state: 'ready', url: 'u' })).state, 'none')
 })
 
+test('拖拽预览：封面层拥有按块＋属性的临时首图覆盖，值控件只上报与清除', () => {
+  const def = coverDef('p1', '图集')
+  const page = blockOf('b1', { _cover: { prop: 'p1' }, p1: [H1, H2] })
+  const find = findOf(def, page)
+  const refView = (ref: string): AssetView =>
+    ref === H1 ? readyPng('u-a') : ref === H2 ? readyPng('u-b') : { state: 'missing' }
+  const refOf = (d: CoverDisplay): string => (d.state === 'ready' ? d.ref : '')
+  assert.equal(refOf(coverDisplayForView(page, find, refView)), H1)
+  previewCover('b1', 'p1', H2)
+  assert.equal(refOf(coverDisplayForView(page, find, refView)), H2, '预览覆盖注入封面判据')
+  assert.deepEqual(page.props?.p1, [H1, H2], '模型值未被预览改写')
+  previewCover('b1', 'other', undefined)
+  assert.equal(refOf(coverDisplayForView(page, find, refView)), H2, '清别的属性不影响本来源预览')
+  previewCover('b1', 'p1', undefined)
+  assert.equal(refOf(coverDisplayForView(page, find, refView)), H1, '结束后回到模型首张')
+})
+
 test('封面来源候选：只列块上声明的图片 asset 属性（带首图与张数）', () => {
   const def = coverDef()
   const text = textDef()
@@ -300,8 +319,8 @@ test('封面只对单主体屏根行显示：渲染与虚拟化估高同源，�
   assert.match(renderOps, /const subjectRoot = this\.isSubjectRoot\(r\)/, '渲染与估高共用同一份主体根判据')
   assert.match(
     renderOps,
-    /const display = coverDisplayOf\(r\.block, \(id\) => this\.ed\.store\.find\(id\), assetRefView\)\s*\n\s*return coverRowHeightOf\(display\)/,
-    '虚拟化估高与渲染共用 coverDisplayOf/coverRowHeightOf',
+    /const display = coverDisplayForView\(r\.block, \(id\) => this\.ed\.store\.find\(id\), assetRefView\)\s*\n\s*return coverRowHeightOf\(display\)/,
+    '虚拟化估高与渲染共用封面判据/coverRowHeightOf（含拖拽预览覆盖）',
   )
   assert.match(renderOps, /\/\/ 封面（含与标题行的间距）；只在单主体屏根行[\s\S]*?this\.subjectCoverHeight\(r\)/, 'rowHeight 把封面高度算进占位')
   assert.match(renderOps, /'blk-cover'[\s\S]*?ROW_CHROME_CLASSES|ROW_CHROME_CLASSES = \[[\s\S]*?'blk-cover'/, '锚点行换回判据把封面壳算进结构件')
