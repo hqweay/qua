@@ -562,6 +562,31 @@
   opacity: var(--ui-soft);
 }
 /*
+ * **空行块标静息隐藏**：只有空白／零宽字符的普通可写行不再常驻圆点。
+ * 藏的是可见性（opacity）而不是槽位或命中区：行高、缩进与可点范围一个像素不动，
+ * 指针移到行上就能叫出块标与抓手。下列显露状态全部是既有信号，不另存一份开关：
+ *   · 光标所在行（编辑态 `data-caret`／关注焦点 `:focus-within`）；
+ *   · 块选区 `data-blocksel`／跨块文字选区 `data-textsel-block`；
+ *   · 滑过整行 `:hover`（悬停块标本身也包含在内）；
+ *   · 折叠态 `data-collapsed`（环是「还能展开」的常驻信号，不能跟着空行藏掉）；
+ *   · 尾块 `data-tail-row`（页面最末尾那块即使空着也留个落点提醒）。
+ * 身份/标题/引用/身体/有脸的块标不挂 `data-marker-quiet`，空内容也照旧可见。
+ */
+.blk[data-marker-quiet='1'] > .left > .marker {
+  opacity: 0;
+}
+.blk[data-marker-quiet='1']:is(
+  :hover,
+  :focus-within,
+  [data-caret='1'],
+  [data-blocksel='1'],
+  [data-textsel-block='1'],
+  [data-collapsed='1'],
+  [data-tail-row='1']
+) > .left > .marker {
+  opacity: 1;
+}
+/*
  * **大纲里块标常显，样式由槽里的文字回答**：`ul` 圆点、`ol` 序号、`p` 的 `¶`、
  * `h` 的 `H1…H6`。段落与项目符号靠不同记号分开，标题级别常显——不靠悬停才发现。
  *

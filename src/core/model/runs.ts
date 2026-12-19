@@ -352,6 +352,22 @@ export function isEmptyContent(content: Content): boolean {
   return content.length === 0
 }
 
+/** 视觉空白：空白字符与零宽站位字符（空格行在用户眼里仍是空行） */
+const BLANK_TEXT_RE = /^[\s\u200B-\u200D\u2060\uFEFF]*$/u
+
+/**
+ * **视觉上看不见内容**：没有原子，文字只有空白／零宽字符。
+ *
+ * 与 `isEmptyContent` 分开：后者是模型结构空（空格仍是内容，关系/占位仍按它判），
+ * 这条只服务「一眼看过去是不是空行」的呈现判据（块标静息隐藏）。
+ */
+export function isBlankContent(content: Content): boolean {
+  for (const r of content) {
+    if (r.t !== 'text' || !BLANK_TEXT_RE.test(r.v)) return false
+  }
+  return true
+}
+
 /**
  * **这一行只放着一张图**时返回它的 hash，否则 `null`。
  *

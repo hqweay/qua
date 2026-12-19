@@ -55792,6 +55792,144 @@ await check('T544 折叠块下一行行首按 ↑ 回落折叠块行首，不落
   return '折叠块（单行/折行/块选区交回）下一行行首 ↑ 均落折叠块行首 0'
 })
 
+/**
+ * **T545：空行块标静息隐藏，状态/尾块例外**
+ *
+ * 空行（含仅空格/零宽）默认不显示 `.marker`；光标、悬停、块选区会叫回来；
+ * 页面最末尾的尾块即使为空也常显作落点提醒；有内容/有脸的块标不受影响。
+ */
+await check('T545 空行块标静息隐藏：光标/悬停/选区显露，尾块常显，有脸/有内容不藏', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, content, props, children = []) => ({
+      id,
+      content,
+      children,
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const pageBlock = mk(
+      'T545-page',
+      [{ t: 'text', v: 'T545页' }],
+      { _aliases: ['T545页'], _lists: ['page'] },
+      [
+        mk('T545-content', [{ t: 'text', v: '正文' }]),
+        mk('T545-empty', []),
+        mk('T545-ws', [{ t: 'text', v: '   ' }]),
+        mk('T545-zw', [{ t: 'text', v: '\u200B' }]),
+        mk('T545-icon', [], { _icon: 'lucide:star' }),
+        mk('T545-tail', []),
+      ],
+    )
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(pageBlock)
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T545-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="T545-tail"]', { timeout: 3000 })
+  await page.evaluate(() => window.__qua.focusBlock('T545-content', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(200)
+
+  const read = () =>
+    page.evaluate(() => {
+      const markerOf = (id) => {
+        const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+        const marker = row?.querySelector(':scope > .left > .marker')
+        if (!row || !marker) return null
+        return {
+          quiet: row.dataset.markerQuiet ?? '',
+          tail: row.dataset.tailRow ?? '',
+          caret: row.dataset.caret ?? '',
+          blocksel: row.dataset.blocksel ?? '',
+          face: marker.classList.contains('marker-face'),
+          opacity: Number.parseFloat(getComputedStyle(marker).opacity),
+        }
+      }
+      return {
+        page: markerOf('T545-page'),
+        content: markerOf('T545-content'),
+        empty: markerOf('T545-empty'),
+        ws: markerOf('T545-ws'),
+        zw: markerOf('T545-zw'),
+        icon: markerOf('T545-icon'),
+        tail: markerOf('T545-tail'),
+      }
+    })
+
+  const rest = await read()
+  assert(rest.empty && rest.empty.quiet === '1' && rest.empty.opacity < 0.05, `空行块标应静息隐藏：${JSON.stringify(rest.empty)}`)
+  assert(rest.ws && rest.ws.quiet === '1' && rest.ws.opacity < 0.05, `仅空格行块标应静息隐藏：${JSON.stringify(rest.ws)}`)
+  assert(rest.zw && rest.zw.quiet === '1' && rest.zw.opacity < 0.05, `零宽行块标应静息隐藏：${JSON.stringify(rest.zw)}`)
+  assert(rest.tail && rest.tail.tail === '1' && rest.tail.opacity > 0.9, `尾块即使为空也要常显块标：${JSON.stringify(rest.tail)}`)
+  assert(rest.content && rest.content.quiet === '' && rest.content.opacity > 0.9, `有内容的块标不能藏：${JSON.stringify(rest.content)}`)
+  assert(rest.icon && rest.icon.quiet === '' && rest.icon.face && rest.icon.opacity > 0.9, `有脸的块标不能藏：${JSON.stringify(rest.icon)}`)
+  assert(rest.page && rest.page.quiet === '' && rest.page.opacity > 0.9, `页身份行块标不能藏：${JSON.stringify(rest.page)}`)
+
+  await page.locator('#editor .blk[data-block-id="T545-empty"]').hover()
+  await page.waitForTimeout(150)
+  const hovered = await read()
+  assert(hovered.empty && hovered.empty.opacity > 0.9, `悬停空行应显露块标：${JSON.stringify(hovered.empty)}`)
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(150)
+  const unhovered = await read()
+  assert(unhovered.empty && unhovered.empty.opacity < 0.05, `移开悬停应重新隐藏空行块标：${JSON.stringify(unhovered.empty)}`)
+
+  await page.evaluate(() => window.__qua.focusBlock('T545-ws', 0))
+  await page.waitForTimeout(150)
+  const focused = await read()
+  assert(
+    focused.ws && focused.ws.caret === '1' && focused.ws.opacity > 0.9,
+    `光标所在空行应显露块标：${JSON.stringify(focused.ws)}`,
+  )
+  assert(focused.empty && focused.empty.opacity < 0.05, `光标不在其它空行时仍隐藏：${JSON.stringify(focused.empty)}`)
+
+  await page.evaluate(() => window.__qua.__editor.bsel.selectIds(['T545-empty'], 'T545-empty'))
+  await page.waitForTimeout(120)
+  const selected = await read()
+  assert(
+    selected.empty && selected.empty.blocksel === '1' && selected.empty.opacity > 0.9,
+    `块选区选中空行应显露块标：${JSON.stringify(selected.empty)}`,
+  )
+  assert(selected.ws && selected.ws.opacity < 0.05, `离开光标的空行重新藏起：${JSON.stringify(selected.ws)}`)
+  await page.evaluate(() => window.__qua.__editor.bsel.clearBlockSelection())
+  await page.waitForTimeout(120)
+  const cleared = await read()
+  assert(cleared.empty && cleared.empty.opacity < 0.05, `取消选区应重新隐藏空行块标：${JSON.stringify(cleared.empty)}`)
+
+  // 在尾块里打字并回车：新尾块接棒常显；旧尾块有内容后也不再带尾块标记。
+  await page.evaluate(() => window.__qua.focusBlock('T545-tail', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.type('x')
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(250)
+  const moved = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
+    const last = rows[rows.length - 1]
+    const marker = last?.querySelector(':scope > .left > .marker')
+    return {
+      tailCount: document.querySelectorAll('#editor .blk[data-tail-row="1"]').length,
+      lastId: last?.dataset.blockId ?? '',
+      lastQuiet: last?.dataset.markerQuiet ?? '',
+      lastTail: last?.dataset.tailRow ?? '',
+      lastOpacity: marker ? Number.parseFloat(getComputedStyle(marker).opacity) : -1,
+      oldText: document.querySelector('#editor .blk[data-block-id="T545-tail"] > .tx')?.textContent ?? '',
+      oldTail: document.querySelector('#editor .blk[data-block-id="T545-tail"]')?.dataset.tailRow ?? '',
+    }
+  })
+  assert(moved.lastId !== 'T545-tail' && moved.tailCount === 1, `回车后新尾块应接棒且唯一：${JSON.stringify(moved)}`)
+  assert(moved.lastQuiet === '1' && moved.lastTail === '1' && moved.lastOpacity > 0.9, `新空尾块应常显块标：${JSON.stringify(moved)}`)
+  assert(moved.oldText === 'x' && moved.oldTail === '', `旧尾块有内容后不再占尾块标记：${JSON.stringify(moved)}`)
+
+  await ctx.close()
+  return '空行静息隐藏（空格/零宽同）｜悬停/光标/块选区显露｜尾块常显并随回车接棒｜有内容/有脸/页身份不藏'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
