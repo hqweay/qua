@@ -705,6 +705,12 @@ button.ghost.wide {
 .trash-row:hover {
   background: var(--ui-bg-hover);
 }
+.trash-row[draggable='true'] {
+  cursor: grab;
+}
+.trash-row[draggable='true']:active {
+  cursor: grabbing;
+}
 /* 整卡一档：正文与恢复/清空/口径钮同落 --ui-fs-xs，不另立字号档位——
    回收站是待处置区不是阅读区，正文退到次级档，辨认靠摘要不靠字面大小。 */
 .trash-text {

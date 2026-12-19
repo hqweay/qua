@@ -328,6 +328,16 @@ export interface Prefs {
    * 正文里的 URL 不触发取标题；这是本机行为偏好，不进库、不参与同步。
    */
   linkTitleOnPaste: boolean
+  /** 链接前显示站点图标（设备态）：默认关，开启后才联网取图标（失败有地球兜底） */
+  linkFavicons: boolean
+  /**
+   * **后台常驻**（设备态）：默认关、不随系统自启。
+   *
+   * 桌面版显式开启且主进程托盘创建成功后，关闭最后一个窗口改为隐藏到系统托盘驻留，
+   * 托盘点击恢复、菜单显示/完全退出；托盘不可用时不隐藏（关窗照常退出）。
+   * 这是这台机器的窗口行为偏好，不进库、不参与同步。
+   */
+  backgroundResident: boolean
   /**
    * **模型配置**（设备态：这一台机器用谁的额度、哪个模型）。
    *
@@ -511,6 +521,8 @@ export const DEFAULT_PREFS: Prefs = {
   codeNoWrap: {},
   imageAvif: false,
   linkTitleOnPaste: false,
+  linkFavicons: false,
+  backgroundResident: false,
   ai: EMPTY_AI_PREFS,
   assistantSessions: defaultAssistantSessions(),
   aiRecipes: [],
@@ -875,6 +887,10 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     imageAvif: typeof p.imageAvif === 'boolean' ? p.imageAvif : false,
     // 布尔偏好只认 true/false：坏值回默认（粘贴链接自动取标题默认关，避免默认联网）
     linkTitleOnPaste: typeof p.linkTitleOnPaste === 'boolean' ? p.linkTitleOnPaste : false,
+    // 链接站点图标默认关：开启后才联网取图标（失败有地球兜底）
+    linkFavicons: typeof p.linkFavicons === 'boolean' ? p.linkFavicons : false,
+    // 后台常驻默认关：必须用户显式开启且托盘可用才隐藏最后窗口
+    backgroundResident: typeof p.backgroundResident === 'boolean' ? p.backgroundResident : false,
     // 块下属性密度只认两档；坏值回默认（「没选过」与「选了摘要」在这里同义：默认就是摘要）
     propsDensity: p.propsDensity === 'list' ? 'list' : 'summary',
     // 单块覆盖：只收两档之一（坏值丢掉 ⇒ 那一块退回跟随默认，不猜）

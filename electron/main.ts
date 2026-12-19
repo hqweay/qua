@@ -15,11 +15,13 @@ import {
   BrowserWindow,
   Menu,
   MessageChannelMain,
+  Tray,
   app,
   clipboard,
   dialog,
   globalShortcut,
   ipcMain,
+  nativeImage,
   nativeTheme,
   net,
   powerMonitor,
@@ -31,8 +33,9 @@ import {
 } from 'electron'
 import { createHttpTransports } from './net/transport.ts'
 import { fetchLinkTitle } from './link-title.ts'
+import { fetchLinkFavicon } from './link-favicon.ts'
 import { textMenuTemplate } from './context-menu.ts'
-import { parseChromeTheme, TITLEBAR_H } from './window-chrome.ts'
+import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -71,6 +74,7 @@ import type { OpenFailure } from './library/session.ts'
 import { LibraryManager } from './library/windows.ts'
 import { createBossKeyController } from './boss-key.ts'
 import { createThemePluginStore } from './theme-plugins.ts'
+import { createBackgroundResident, residentTrayMenuTemplate } from './background-resident.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, readSecretForMain, setSecret as aiSetSecret } from './ai/service.ts'
 import { scanLocalAgentSkills } from './ai/skills.ts'
@@ -472,7 +476,7 @@ ipcMain.on('qua:window-chrome', (e, payload: unknown) => {
   // 顶栏在页面缩放下由渲染侧反向补偿、保持基准物理高；控件条高度因此固定不变。
   BrowserWindow.fromWebContents(e.sender)?.setTitleBarOverlay({
     height: TITLEBAR_H,
-    color,
+    color: TITLEBAR_OVERLAY_COLOR,
     symbolColor,
   })
 })
@@ -493,6 +497,70 @@ const bossKey = createBossKeyController({
   platform: process.platform,
 })
 ipcMain.handle('qua:boss-key/set', (_e, key: unknown) => bossKey.apply(key))
+
+/* ------------------------------------------------------------ 后台常驻（系统托盘） */
+
+/**
+ * 托盘与隐藏只住壳：设备偏好由 renderer 经 `qua:background/set` 同步过来，
+ * 这里只持有运行期状态（启用 = 托盘已创建成功）。托盘不可用一律回 `unavailable`，
+ * 关窗仍走原关闭握手，绝不隐藏出无法恢复的窗口。
+ */
+async function loadTrayIcon(): Promise<Electron.NativeImage> {
+  const candidates = [
+    join(app.getAppPath(), 'build', 'icon.ico'),
+    join(app.getAppPath(), 'build', 'icon.png'),
+    ...(process.resourcesPath ? [join(process.resourcesPath, 'icon.ico')] : []),
+  ]
+  for (const p of candidates) {
+    if (!existsSync(p)) continue
+    const img = nativeImage.createFromPath(p)
+    if (!img.isEmpty()) return img
+  }
+  try {
+    const icon = await app.getFileIcon(process.execPath, { size: 'small' })
+    if (!icon.isEmpty()) return icon
+  } catch {
+    // 取 exe 图标失败时按不可用处理（由控制器保持关闭）
+  }
+  return nativeImage.createEmpty()
+}
+
+const resident = createBackgroundResident({
+  createTray: async (actions) => {
+    let tray: Tray | null = null
+    try {
+      const icon = await loadTrayIcon()
+      if (icon.isEmpty()) return null
+      tray = new Tray(icon)
+      tray.setToolTip(APP_NAME)
+      tray.setContextMenu(
+        Menu.buildFromTemplate(
+          residentTrayMenuTemplate({ show: t('tray.show'), quit: t('tray.quit') }, actions),
+        ),
+      )
+      tray.on('click', actions.show)
+      const handle = tray
+      return {
+        isDestroyed: () => handle.isDestroyed(),
+        destroy: () => {
+          if (!handle.isDestroyed()) handle.destroy()
+        },
+      }
+    } catch (e) {
+      console.warn('[tray] background resident tray unavailable', e)
+      try {
+        if (tray && !tray.isDestroyed()) tray.destroy()
+      } catch {
+        // 创建失败后的清理失败不覆盖 unavailable 回执
+      }
+      return null
+    }
+  },
+  windows: () => BrowserWindow.getAllWindows(),
+  show: () => revealApp(),
+  quit: () => app.quit(),
+})
+ipcMain.handle('qua:background/set', (_e, enabled: unknown) => resident.apply(enabled))
 
 /* ------------------------------------------------------------ 窗口 */
 
@@ -566,6 +634,8 @@ const ISOLATED = argvUserDataDir !== undefined || argvDataDir !== undefined
 if (ISOLATED) {
   ;(globalThis as typeof globalThis & { __quaBossKey?: ReturnType<typeof createBossKeyController> }).__quaBossKey =
     bossKey
+  ;(globalThis as typeof globalThis & { __quaResident?: ReturnType<typeof createBackgroundResident> }).__quaResident =
+    resident
 }
 /**
  * 建一扇库窗口。`libraryId` 交给 renderer 走 `qua.libraryInfo()` 取（不从 URL 传：
@@ -589,7 +659,10 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
   const windowChrome =
     process.platform === 'darwin'
       ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 16, y: 15 } }
-      : { titleBarStyle: 'hidden' as const, titleBarOverlay: { height: TITLEBAR_H } }
+      : {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: { height: TITLEBAR_H, color: TITLEBAR_OVERLAY_COLOR },
+        }
 
   const w = new BrowserWindow({
     ...windowChrome,
@@ -866,6 +939,7 @@ const manager = new LibraryManager({
   writeBounds: (w) => scheduleWriteState(w),
   userDataDir: app.getPath('userData'),
   http: http.fetch,
+  hideOnClose: (win) => resident.hideOnLastWindowClose(win),
 })
 
 manager.installIpc()
@@ -1493,6 +1567,12 @@ ipcMain.handle('qua:link/fetch-title', (_e, raw: unknown) => {
   return fetchLinkTitle(raw, http.fetch)
 })
 
+/** 链接站点图标：只回受控 data URL 或封闭失败码，不把原始字节/异常带过桥 */
+ipcMain.handle('qua:link/fetch-favicon', (_e, raw: unknown) => {
+  if (typeof raw !== 'string') return { ok: false, reason: 'bad-url' }
+  return fetchLinkFavicon(raw, http.fetch)
+})
+
 /**
  * macOS 浏览器私有剪贴板里的带标题链接（实测 Edge 写入
  * `org.microsoft.titled-hyperlink` / `org.microsoft.link-preview`，标准
@@ -1871,26 +1951,40 @@ function watchRendererCrash(w: BrowserWindow): void {
   })
 }
 
+/** 聚焦最后聚焦的那扇窗口（恢复「上次全部窗口」后置）；没有存活窗口返回 false。 */
+function focusLastAppWindow(): boolean {
+  const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
+  const w = wins[wins.length - 1]
+  if (!w) return false
+  if (w.isMinimized()) w.restore()
+  w.show()
+  w.focus()
+  return true
+}
+
+/** 托盘「显示」入口：先恢复老板键/后台常驻藏起来的窗口，都没有再聚焦最后窗或重开最后库。 */
+function revealApp(): void {
+  const bossRevealed = bossKey.revealHidden()
+  const residentRevealed = resident.restoreHidden()
+  if (bossRevealed || residentRevealed) return
+  if (!focusLastAppWindow() && bootReady) bootLibraries()
+}
+
 // 单实例：第二次从 Finder 双击只是把已有窗口拉到前面（而不是起第二个 app 抢同一份库）
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_e, commandLine) => {
     const link = commandLine.find((a) => a.startsWith(`${BLOCK_LINK_SCHEME}://`))
-    // 老板键藏着的窗口先按快照恢复（保住原来的焦点顺序）；再投块链接
-    const revealed = bossKey.revealHidden()
+    // 老板键/后台常驻藏着的窗口先恢复（保住原来的焦点顺序）；再投块链接
+    const bossRevealed = bossKey.revealHidden()
+    const residentRevealed = resident.restoreHidden()
     if (link) {
       handleBlockLink(link)
       return
     }
-    if (revealed) return
-    // v1：聚焦最后聚焦的那扇窗口（恢复「上次全部窗口」后置）
-    const wins = BrowserWindow.getAllWindows()
-    const w = wins[wins.length - 1]
-    if (!w) return
-    if (w.isMinimized()) w.restore()
-    w.show()
-    w.focus()
+    if (bossRevealed || residentRevealed) return
+    focusLastAppWindow()
   })
 
   void app.whenReady().then(async () => {
@@ -1950,8 +2044,10 @@ if (!app.requestSingleInstanceLock()) {
     if (initial) handleBlockLink(initial)
 
     app.on('activate', () => {
-      // 老板键藏起来的窗口：点 Dock 图标先恢复它们（不另开窗）
-      if (bossKey.revealHidden()) return
+      // 老板键/后台常驻藏起来的窗口：点 Dock 图标先恢复它们（不另开窗）
+      const bossRevealed = bossKey.revealHidden()
+      const residentRevealed = resident.restoreHidden()
+      if (bossRevealed || residentRevealed) return
       // macOS：点 Dock 图标且没有窗口时重开最后库
       if (BrowserWindow.getAllWindows().length === 0) bootLibraries()
     })
@@ -1968,6 +2064,7 @@ if (!app.requestSingleInstanceLock()) {
   let quitting = false
   app.on('before-quit', (e) => {
     bossKey.unregister()
+    resident.dispose()
     if (quitting) return
     e.preventDefault()
     quitting = true
@@ -1987,5 +2084,6 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', () => {
     disposeOpenCodeAcpPool()
     bossKey.unregister()
+    resident.dispose()
   })
 }

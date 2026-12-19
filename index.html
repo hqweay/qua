@@ -75,8 +75,11 @@
           <button class="dock-btn dock-foldall" id="dock-left-foldall" type="button"></button>
         </div>
         <div class="topbar-main">
-          <!-- 用户可排的入口条：左右两段（叶子命令／块快捷与组）；+ 在左段之后，放不下收进「更多」 -->
-          <div id="topbar-pins" class="topbar-pins" role="toolbar"></div>
+          <!-- 第一行中部：左对齐真实页签（关闭/新建 + 在条内）＋全部页签集合 -->
+          <div class="topbar-tabs">
+            <div id="center-tabs" class="center-tabs" role="tablist"><button id="center-tab-add" class="topbar-btn center-tab-add" type="button"></button></div>
+            <button id="center-tab-list" class="center-tab-list" type="button" hidden></button>
+          </div>
           <div class="topbar-status" role="group">
             <!-- 同步/更新是状态，不是入口：固定位置、条件出现、不可移除 -->
             <button id="topbar-sync" class="topbar-btn topbar-sync" type="button" hidden></button>
@@ -108,9 +111,8 @@
       -->
       <main class="dock" id="dock-center" data-dock="center">
         <!-- 中心列自己的抬头：tabs（含紧贴最后一张的 +）、全部、当前屏漏斗；与左右槽的 tab 条同一行高 -->
-        <div id="center-head" class="center-head">
-          <div id="center-tabs" class="center-tabs" role="tablist"><button id="center-tab-add" class="topbar-btn center-tab-add" type="button"></button></div>
-          <button id="center-tab-list" class="center-tab-list" type="button" hidden></button>
+        <div id="center-head" class="center-head" hidden>
+          <div id="topbar-pins" class="topbar-pins" role="toolbar"></div>
           <button id="center-filter" class="center-filter" type="button" hidden></button>
         </div>
         <div id="scroll">

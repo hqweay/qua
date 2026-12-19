@@ -64,16 +64,30 @@
    tabs 与漏斗住中心列自己的夹头（与左右槽的 tab 条同一行高 28px）。
    它跟着内容列，不再和窗口带抢同一行。 */
 .center-head {
-  flex: 0 0 auto;
+  position: absolute;
+  inset-block-start: var(--ui-topbar-inset);
+  inset-inline: 0;
+  z-index: var(--ui-z-chrome);
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--ui-gap-2);
-  height: var(--ui-row-h);
+  height: var(--ui-topbar-btn);
   padding: 0 var(--ui-gap-4);
-  background: var(--ui-surface);
+  background: transparent;
+  pointer-events: none;
 }
-.center-head > .center-tabs {
+.center-head > .topbar-pins {
   flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+  pointer-events: none;
+}
+.center-head > .topbar-pins > button {
+  pointer-events: auto;
+}
+body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
+  pointer-events: auto;
 }
 /* ---------------------------------------------------------- tab 条
    **能放得下就平铺，放不下才收进集合**：中段既不被一排重复名字挤爆，也不空成
@@ -115,36 +129,88 @@
   position: relative;
   display: flex;
   align-items: center;
+  gap: var(--ui-gap-2);
   flex: 0 0 auto;
-  max-width: 220px;
-  height: var(--ui-row-h);
-  padding: 0 var(--ui-gap-3);
+  max-width: 240px;
+  height: var(--ui-tab-h);
+  padding: 0 var(--ui-gap-3) 0 var(--ui-gap-1);
+  border-radius: var(--ui-radius-lg);
   transition: background-color var(--ui-dur-1) linear;
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-md);
+  line-height: 1;
   white-space: nowrap;
   cursor: default;
   user-select: none;
 }
 .center-tab:hover {
-  color: var(--ui-text-secondary);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
 }
 /* 去重命中当前屏时闪一下：按钮收到了，但不再造一张同名 tab */
 .center-tab[data-pulse='1'] {
   background: var(--ui-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 .center-tab[data-active='1'] {
+  background: var(--ui-accent-soft);
   color: var(--ui-text);
   font-weight: var(--ui-fw-medium);
 }
-.center-tab[data-active='1']::after {
+.center-tab[data-active='1']:hover {
+  background: var(--ui-accent-soft);
+}
+.center-tab[data-dragging='1'] {
+  opacity: 0.45;
+}
+/* 拖动排序的插入线：贴目标页签左右缘，不挤动行内几何 */
+.center-tab[data-drop-before='1']::before,
+.center-tab[data-drop-after='1']::after {
   content: '';
   position: absolute;
-  inset-inline: var(--ui-gap-3) calc(var(--ui-icon-md) + var(--ui-gap-3));
-  inset-block-end: 0;
-  height: 2px;
+  inset-block: var(--ui-gap-2);
+  inline-size: 2px;
   border-radius: var(--ui-radius-pill);
   background: var(--ui-accent);
+  pointer-events: none;
+}
+.center-tab[data-drop-before='1']::before {
+  inset-inline-start: calc(-1 * var(--ui-gap-1));
+}
+.center-tab[data-drop-after='1']::after {
+  inset-inline-end: calc(-1 * var(--ui-gap-1));
+}
+/* 页签前部图标槽：默认显示真实块标（固定页签显示 pin）；hover/聚焦时同一格换成关闭按钮 */
+.center-tab-lead {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  inline-size: var(--ui-topbar-btn);
+  block-size: var(--ui-topbar-btn);
+  border-radius: var(--ui-radius-md);
+}
+.center-tab-icon,
+.center-tab-pin {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity var(--ui-dur-1) linear;
+}
+.center-tab-icon {
+  opacity: 1;
+}
+.center-tab-pin {
+  opacity: 0;
+}
+.center-tab[data-pinned='1'] .center-tab-icon {
+  opacity: 0;
+}
+.center-tab[data-pinned='1'] .center-tab-pin {
+  opacity: 1;
 }
 .center-tab-title {
   min-width: 0;
@@ -169,43 +235,32 @@
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.center-head > .center-filter {
-  flex: 0 0 auto;
-}
-/* 助手入口回到第二行编辑器抬头；展开态与顶栏开关同一条静默强调 */
+.center-head > .center-filter,
 .center-head > [data-assistant-toggle] {
   flex: 0 0 auto;
+  pointer-events: auto;
 }
+/* 助手入口回到第二行编辑器抬头；展开态与顶栏开关同一条静默强调 */
 .center-head > [data-assistant-toggle][aria-expanded='true'] {
   color: var(--ui-text-secondary);
 }
 .center-tab-close {
+  position: absolute;
+  inset: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
+  inline-size: 100%;
+  block-size: 100%;
   padding: 0;
   border: 0;
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius-md);
   background: none;
-  color: var(--ui-text-tertiary);
-  cursor: pointer;
-}
-/*
- * × 占自己的一格：浮在标题上时那块底会把字盖掉一截（用户报的「裁切一大块」），
- * 而且 `opacity: 0` 的绝对定位按钮仍参与命中，点标题右端会误关。
- * 常驻占位 + 隐藏时 `pointer-events: none`，显示/可点只由 active、hover、focus 决定。
- */
-.center-tab-close {
-  margin-inline-start: var(--ui-gap-1);
+  color: var(--ui-text-secondary);
   opacity: 0;
   pointer-events: none;
-}
-.center-tab[data-active='1'] .center-tab-close {
-  opacity: var(--ui-quiet);
-  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity var(--ui-dur-1) linear;
 }
 .center-tab:hover .center-tab-close,
 .center-tab:focus-within .center-tab-close,
@@ -213,25 +268,18 @@
   opacity: 1;
   pointer-events: auto;
 }
+.center-tab:hover .center-tab-lead > .center-tab-icon,
+.center-tab:hover .center-tab-lead > .center-tab-pin,
+.center-tab:focus-within .center-tab-lead > .center-tab-icon,
+.center-tab:focus-within .center-tab-lead > .center-tab-pin {
+  opacity: 0;
+}
 .center-tab-close:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 钉住：图钉占名前的格、× 退场（显式关闭只走菜单/⌘⇧W）。压在 hover/active 两条 × 规则之后，靠行序赢同级特异性；
-   不藏名字——页签名是身份，缩成纯图标拿省宽换可读性，批量页签场景不划算 */
-.center-tab-pin {
-  display: none;
-  align-items: center;
+.center-tab-add {
   flex: 0 0 auto;
-  margin-inline-end: var(--ui-gap-1);
-  color: var(--ui-text-tertiary);
-}
-.center-tab[data-pinned='1'] .center-tab-pin {
-  display: inline-flex;
-}
-.center-tab[data-pinned='1'] .center-tab-close {
-  opacity: 0;
-  pointer-events: none;
 }
 /* 「+」是顶栏按钮（.topbar-btn 给 28px 命中/hover 面积）；住在 tab 条内，随最后一张 tab 排开 */
 .center-tab-add {

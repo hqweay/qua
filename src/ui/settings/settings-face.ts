@@ -53,6 +53,10 @@ interface SettingsPrefs {
   imageAvif: boolean
   /** 粘贴链接时自动获取网页标题（设备态） */
   linkTitleOnPaste: boolean
+  /** 链接前显示站点图标（设备态） */
+  linkFavicons: boolean
+  /** 关闭最后一个窗口时隐藏到系统托盘驻留（设备态；默认关） */
+  backgroundResident: boolean
   keys: Record<string, string | null>
   /** 自动化投影的键位覆盖（库态）；按行的派生归属读写 */
   libraryKeys: Record<string, string | null>
@@ -114,6 +118,10 @@ export interface SettingsFaceDeps {
   patchImageAvif: (on: boolean) => void
   /** 写「粘贴链接时自动获取网页标题」（设备态；装配层落盘，下次粘贴生效） */
   patchLinkTitleOnPaste: (on: boolean) => void
+  /** 写「在链接前显示站点图标」（设备态；装配层落盘并立即重扫当前链接） */
+  patchLinkFavicons: (on: boolean) => void
+  /** 写「关闭最后一个窗口时隐藏到系统托盘」（设备态；装配层经主进程建/收托盘，失败保留原值并 toast）；网页版不传 */
+  patchBackgroundResident?: (on: boolean) => Promise<boolean>
   /** 关于页显示了一个没看过的版本：清掉顶栏红点（设备态） */
   markUpdateSeen?: (version: string) => void
   /** 命令面（主题直选走既有命令） */
@@ -551,6 +559,8 @@ export class SettingsFace {
       this.rowPropsLine(),
       this.rowImageAvif(),
       this.rowLinkTitle(),
+      this.rowLinkFavicons(),
+      this.rowBackgroundResident(),
     )
     return sec
   }
@@ -1239,6 +1249,58 @@ export class SettingsFace {
     return this.settingRow('ui.settings.linkTitle', row, {
       desc: 'ui.settings.linkTitleHint',
       settings: 'link-title',
+    })
+  }
+
+  /** 链接前站点图标（设备态开关）：默认关，开启后异步取图标并显示地球兜底。 */
+  private rowLinkFavicons(): HTMLElement {
+    const row = document.createElement('label')
+    row.className = 'settings-toggle'
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.dataset.settingsLinkFavicons = ''
+    box.checked = this.deps.prefs().linkFavicons
+    box.setAttribute('aria-label', t('ui.settings.linkFavicon'))
+    box.addEventListener('change', () => {
+      this.deps.patchLinkFavicons(box.checked)
+    })
+    row.append(box)
+    return this.settingRow('ui.settings.linkFavicon', row, {
+      desc: 'ui.settings.linkFaviconHint',
+      settings: 'link-favicons',
+    })
+  }
+
+  /* ---------------------------------------------------------- 后台常驻 */
+
+  /**
+   * **后台常驻**（设备态开关）：默认关、不随系统自启。
+   * 先让主进程建好系统托盘再写偏好；托盘不可用则保持关闭并由装配层 toast，不静默藏窗。
+   */
+  private rowBackgroundResident(): HTMLElement {
+    const patch = this.deps.patchBackgroundResident
+    const row = document.createElement('label')
+    row.className = 'settings-toggle'
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.dataset.settingsBackgroundResident = ''
+    box.checked = this.deps.prefs().backgroundResident
+    box.disabled = !patch
+    box.setAttribute('aria-label', t('ui.settings.backgroundResident'))
+    if (patch) {
+      box.addEventListener('change', () => {
+        const want = box.checked
+        box.disabled = true
+        void patch(want).then(
+          () => this.render(),
+          () => this.render(),
+        )
+      })
+    }
+    row.append(box)
+    return this.settingRow('ui.settings.backgroundResident', row, {
+      desc: patch ? 'ui.settings.backgroundResidentHint' : 'ui.settings.backgroundResidentWeb',
+      settings: 'background-resident',
     })
   }
 

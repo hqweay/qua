@@ -90,10 +90,12 @@ import { installTooltips } from './ui/overlay/tip.ts'
 import { setupSurface } from './app/wiring/surface.ts'
 import { setupDocks } from './app/wiring/docks.ts'
 import { setupCardMenus } from './app/wiring/dock-menus.ts'
+import { createFoldSync } from './app/wiring/fold-sync.ts'
 import { setupPanels } from './app/wiring/panels.ts'
 import { createProjectionRefMeta } from './app/wiring/projection-ref-meta.ts'
 import { setupAtomPopovers } from './app/wiring/atom-popovers.ts'
 import { createLinkTitleFetcher } from './app/wiring/link-title.ts'
+import { configureLinkFavicons, LINK_FAVICON_CACHE_KEY, syncAllLinkFavicons } from './view/link-favicons.ts'
 import { createRefPeek } from './ui/block-refs/popover.ts'
 import { createBlockPeek } from './ui/block-refs/block-peek.ts'
 import { createRefsReady } from './ui/block-refs/refs-ready.ts'
@@ -221,6 +223,7 @@ import {
 } from './core/infra/workspace.ts'
 import type { DeviceState } from './core/storage/device.ts'
 import { readingFractionOf } from './core/storage/prefs.ts'
+import { readRawSync, writeRawSync } from './core/storage/local-storage.ts'
 import { WORKSPACE_VERSION } from './core/infra/workspace.ts'
 import { createLibraryClient, type LibraryClient, type LibraryReadBridge } from './core/storage/library-client.ts'
 import { createMemoryLibraryClient } from './core/storage/memory-client.ts'
@@ -1517,6 +1520,8 @@ const { keyHints, uiCtx } = setupKeys({
 
 /* ------------------------------------------------------------ 槽内容 */
 
+/** 正文 ↔ 侧槽窗口卡共享的折叠同步（正文的折叠表是唯一真相，窗口卡镜像差量） */
+const foldSync = createFoldSync(() => mainEd)
 /** 卡头菜单／画廊／窗口卡依赖／槽宽拖拽的家什；赋值在 panels/app 之后（见那一节的注释） */
 let menus: ReturnType<typeof setupCardMenus>
 /** 目录行右键菜单（检索层的 showMenu 在 setupRetrieval 之后才就绪，这里用前向引用） */
@@ -1946,6 +1951,17 @@ async function syncBossKeyToShell(key: string): Promise<boolean> {
   return ok
 }
 
+/**
+ * 后台常驻同步：把设备偏好交给主进程建/收系统托盘。回执必须同时 ok 且 enabled 与请求一致，
+ * 防止并发开关时把旧回执当成成功写进偏好。
+ */
+async function syncBackgroundResidentToShell(enabled: boolean): Promise<boolean> {
+  const apply = LIBRARY_BRIDGE?.backgroundSet
+  if (!apply) return false
+  const r = (await apply(enabled).catch(() => null)) as { ok?: unknown; enabled?: unknown } | null
+  return r?.ok === true && r?.enabled === enabled
+}
+
 /** 设置面的依赖（同搜索面的道理：`run`／`scheduleDeviceSave` 晚于本节 ⇒ 闭包现取） */
 const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
@@ -1974,6 +1990,25 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     prefs().linkTitleOnPaste = on
     scheduleDeviceSave()
   },
+  patchLinkFavicons: (on) => {
+    if (prefs().linkFavicons === on) return
+    prefs().linkFavicons = on
+    scheduleDeviceSave()
+    syncAllLinkFavicons()
+  },
+  // 后台常驻（设备态）：先让主进程托盘创建/撤销成功再写偏好；失败保留原值并 toast
+  patchBackgroundResident: LIBRARY_BRIDGE?.backgroundSet
+    ? async (on: boolean) => {
+        const ok = await syncBackgroundResidentToShell(on)
+        if (!ok) {
+          if (on) app.toast(t('ui.settings.backgroundResidentFailed'), 'warn')
+          return false
+        }
+        prefs().backgroundResident = on
+        scheduleDeviceSave()
+        return true
+      }
+    : undefined,
   // 老板键（设备态）：先让主进程注册成功再写偏好；失败保留旧键并 toast（不静默）
   patchBossKey: LIBRARY_BRIDGE?.bossKeySet
     ? async (key: string) => {
@@ -4537,7 +4572,10 @@ function materializePendingDay(date: string): void {
 }
 
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+/** 桌面助手入口按钮（装配层装上后由这里持有）。 */
+let assistantToggleEl: HTMLButtonElement | null = null
+
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   loadDocThen: ensureDocsLoaded,
   warmDerived: warmDerivedHosts,
@@ -4574,6 +4612,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   onTabsChanged: (tabs) => {
     renderCenterTabs(tabs)
     assistantHolder.current?.refresh()
+    syncCenterHeadVisibility()
+    outlineFilter?.render()
     // 前进/后退已可固定在顶栏或侧槽；历史变了就刷新它们的置灰态
     refreshHistoryState()
     // 表面身体的跟随不在这里：激活时 `show()` 已现算，库变时由 store 订阅去抖入口同拍——
@@ -4582,6 +4622,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   onSurface: (ref) => {
     surface.show(ref)
     assistantHolder.current?.refresh()
+    syncCenterHeadVisibility()
     // 表面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
     outlineFilter?.render()
   },
@@ -4642,6 +4683,14 @@ function openTabRenamePrompt(id: string, el: HTMLElement): void {
  * 中心槽的 tab 条：状态在 `pages`，这里只把只读列表画出来。
  * 切 tab / 关闭 / 新建都走同一条 `pages` 入口，UI 不自己改状态。
  */
+/** 第二行编辑器抬头整行的唯一可见性开关：只在编辑区（块页签大纲面）出现。 */
+function syncCenterHeadVisibility(): void {
+  const active = listTabs().find((tab) => tab.active)
+  const visible = active !== undefined && active.blockId !== null && active.face === 'outline'
+  chrome.centerHeadEl.hidden = !visible
+  if (assistantToggleEl) assistantToggleEl.hidden = !visible
+}
+
 function renderCenterTabs(tabs: readonly TabInfo[]): void {
   paintCenterTabs(chrome.centerTabsEl, tabs, {
     activate: (id) => {
@@ -4655,6 +4704,9 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
     },
     rename: (id, el) => {
       openTabRenamePrompt(id, el)
+    },
+    reorder: (draggedId, targetId, place) => {
+      moveTab(draggedId, targetId, place)
     },
     /*
      * 「全部页签」集合：顶栏放得下的直接点，放不下的从这里纵览／切换。
@@ -5249,6 +5301,16 @@ const assistant = batchEntry({
 assistantHolder.current = assistant
 blocks.subscribe(() => assistant.blocksChanged())
 syncAiWebConfig()
+configureLinkFavicons({
+  enabled: () => prefs().linkFavicons && Boolean(LIBRARY_BRIDGE?.fetchLinkFavicon),
+  ...(LIBRARY_BRIDGE?.fetchLinkFavicon
+    ? { fetchFavicon: (url: string) => LIBRARY_BRIDGE!.fetchLinkFavicon!(url) }
+    : {}),
+  readCache: () => readRawSync(LINK_FAVICON_CACHE_KEY),
+  writeCache: (raw: string) => {
+    writeRawSync(LINK_FAVICON_CACHE_KEY, raw)
+  },
+})
 void syncCliAgentsOnBoot()
 
 const app: App = {
@@ -6991,6 +7053,8 @@ ed.events = viewEvents(
     const t0 = performance.now()
     syncSections()
     scheduleSave()
+    // 正文自己翻了折叠（或换页/切 tab 换了 Doc）：把差量推给侧槽窗口卡
+    if (kind !== 'text') foldSync.notifyFromMain()
     chrome.renderEmptyHint(activeBlock().children)
     const t1 = performance.now()
     scheduleDerivedSurfaces() // 块数/名字变了要更新（去抖：不在每键的通知里整叠重排；写的 apply 另有订阅同口）
@@ -7510,14 +7574,14 @@ ed.events.mounted = () => {
 /** 桌面助手入口：住第二行编辑器抬头右端（可拖命令入口条左侧），只切换同一会话的可见性，开新会话仍走命令入口。 */
 function mountAssistantToggle(): void {
   if (!LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return
-  const head = document.getElementById('center-head')
-  if (!head) return
+  const head = chrome.centerHeadEl
   const toggle = document.createElement('button')
   toggle.type = 'button'
   toggle.id = 'assistant-toggle'
   toggle.className = 'topbar-btn assistant-toggle'
   toggle.dataset.assistantToggle = ''
   toggle.append(createIcon('sparkles'))
+  assistantToggleEl = toggle
   const paint = (state: AssistantViewState): void => {
     if (state.open) toggle.dataset.active = '1'
     else delete toggle.dataset.active
@@ -7549,8 +7613,11 @@ function mountAssistantToggle(): void {
     paint(assistant.state())
   }).observe(document.body, { attributes: true, attributeFilter: ['data-dock-right'] })
   const pins = document.getElementById('topbar-pins')
-  if (pins && pins.parentElement === head) pins.before(toggle)
-  else head.prepend(toggle)
+  const filter = head.querySelector('#center-filter')
+  if (filter && filter.parentElement === head) head.insertBefore(toggle, filter)
+  else if (pins && pins.parentElement === head) pins.after(toggle)
+  else head.append(toggle)
+  syncCenterHeadVisibility()
 }
 
 /** `index.html` 里只剩空壳：用户可见文案一律在启动时从字典灌进去 */
@@ -7604,6 +7671,7 @@ menus = setupCardMenus({
   },
   getMainEd: () => mainEd,
   store: blocks,
+  folds: foldSync,
   run,
   wireEditor: wireViewEditor,
   mountViewRoot: panels.mountBlockView,
@@ -7712,6 +7780,7 @@ diag = setupDiagnostics({
 
 paintStaticCopy()
 mountAssistantToggle()
+syncCenterHeadVisibility()
 setupAssistantDrop({ hasBlock: id => Boolean(blocks.find(id)) })
 setupAssistantCompletion({
   forest: () => ws.blocks,
@@ -7806,6 +7875,17 @@ LIBRARY_BRIDGE?.onAiQuestionResolved?.((event) => {
 if (LIBRARY_BRIDGE?.bossKeySet) {
   void syncBossKeyToShell(prefs().bossKey).then((ok) => {
     if (!ok) app.toast(t('ui.settings.bossKeyFailed', { key: keyLabel(prefs().bossKey, isMac()) }), 'warn')
+  })
+}
+
+// 后台常驻：默认关（主进程初始即关闭，不主动建托盘）；只有偏好显式为 true 才同步开启
+if (LIBRARY_BRIDGE?.backgroundSet && prefs().backgroundResident) {
+  void syncBackgroundResidentToShell(true).then((ok) => {
+    if (!ok) {
+      prefs().backgroundResident = false
+      scheduleDeviceSave()
+      app.toast(t('ui.settings.backgroundResidentFailed'), 'warn')
+    }
   })
 }
 const linkedBlock = new URLSearchParams(location.search).get('block')

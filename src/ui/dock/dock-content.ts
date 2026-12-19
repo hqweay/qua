@@ -18,6 +18,7 @@ import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
 import { createIcon } from '../../view/icons.ts'
+import { setDragTrashBlock } from '../../view/dnd.ts'
 import type { DockCard } from './dock.ts'
 import { cardList, cardNote, emptyCardList } from '../chrome/card-parts.ts'
 import { KeyedNodes, syncChildren } from '../../view/reconcile.ts'
@@ -234,6 +235,19 @@ export class TrashCard {
       text.addEventListener('click', () => {
         if (parts.expandable) this.toggleExpanded(id)
       })
+      /**
+       * 行本身是拖源（只有根行在 `syncRow` 里设 `draggable`）；行内按钮各管各的
+       * 展开/冲突/恢复，从按钮起拖先取消，避免把一次点按误当成拖出。
+       */
+      row.addEventListener('dragstart', (e) => {
+        if (!row.draggable) return
+        const target = e.target instanceof Element ? e.target : null
+        if (target?.closest('button')) {
+          e.preventDefault()
+          return
+        }
+        setDragTrashBlock(e.dataTransfer, id)
+      })
       const mark = parts.conflict
       mark.type = 'button'
       mark.className = 'trash-conflict'
@@ -265,6 +279,10 @@ export class TrashCard {
     const { row, toggle, text, conflict } = parts
     const isRoot = kind === 'root'
     row.className = isRoot ? 'trash-row' : isDeleted(block) ? 'trash-child trash-child-deleted' : 'trash-child'
+    // 只有回收站根条目可拖出恢复；预览子行仍只读，不把「继承删除」的后代当独立可恢复块
+    row.draggable = isRoot
+    if (isRoot) row.dataset.tip = t('ui.dock.trashDrag')
+    else delete row.dataset.tip
     // 读数契约：冒烟与探针按这两个属性取「回收站里有哪些块」/「子块有哪些」
     if (isRoot) {
       row.dataset.trashRow = block.id

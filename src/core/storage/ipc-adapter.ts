@@ -59,6 +59,8 @@ export interface LibraryBridge {
   updatesSetAuto?: (enabled: boolean) => Promise<unknown>
   /** 老板键（设备偏好）：主进程注册/换键 globalShortcut；回执 `{ok, reason?}` */
   bossKeySet?: (key: string) => Promise<unknown>
+  /** 后台常驻（设备偏好）：主进程建/收系统托盘；回执 `{ok, enabled}` 或 `{ok:false, reason}` */
+  backgroundSet?: (enabled: boolean) => Promise<unknown>
   /** 主题插件（设置·界面）：约定目录 themes/ 的通用文件 IO（校验在渲染层 core） */
   themePluginsList?(): Promise<unknown>
   themePluginsInstall?(input: unknown): Promise<unknown>
@@ -70,6 +72,8 @@ export interface LibraryBridge {
   onOpenSettings?(cb: (section: string, expandNotes: boolean) => void): void
   /** 取网页标题：桌面壳出站 HTTP 解析 `<title>`（仅显式动作；web 宿主没有这一格） */
   fetchLinkTitle?(url: string): Promise<unknown>
+  /** 取链接站点图标：桌面壳出站 HTTP，回受控 data URL 或封闭失败码 */
+  fetchLinkFavicon?(url: string): Promise<unknown>
   /** macOS 浏览器私有带标题链接格式原样回传（macOS Edge 等；标准 text/html 看不到） */
   clipboardLinkExtras?(): Promise<unknown>
   /** 诊断报告：只含封闭事件的文本，用户手动贴进反馈渠道 */

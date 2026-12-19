@@ -34,6 +34,7 @@ import {
   setBlockStyle,
   unstyledDirectChildren,
   applyDefaultStyle,
+  applyFoldDeltaToDoc,
   styleBlockReason,
   styleOf,
   docModeOf,
@@ -77,6 +78,7 @@ import {
   type BodyKind,
   type CtxKeys,
   type Doc,
+  type FoldDelta,
   type FieldTable,
   type BelowFields,
   type Sel,
@@ -2166,7 +2168,11 @@ export class BlockEditor {
       unfoldBlock(this.doc, ancestor.id)
       unfolded = true
     }
-    if (unfolded) this.renderAll()
+    if (unfolded) {
+      this.renderAll()
+      // 展开是折叠表变化，照常宣布：持久化与窗口卡同步都靠这一个出口
+      this.emitChange('view')
+    }
     const el = this.blockEl(id)
     if (!el) return false
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -3768,6 +3774,18 @@ export class BlockEditor {
   }
 
   /**
+   * 接收另一台同步视图的折叠差量（侧槽窗口卡 ↔ 正文）：落进本 doc 并重画。
+   * 不广播、不落盘：调用方（装配层 `fold-sync`）负责通知另一端与持久化。
+   */
+  applyExternalFoldDelta(delta: FoldDelta): boolean {
+    if (!applyFoldDeltaToDoc(this.doc, delta)) return false
+    // 变化落在本屏的块上才重画：另一页/另一张卡的折叠只更新本 doc 的表，别闪这一屏
+    const ids = new Set([...Object.keys(delta.folded), ...Object.keys(delta.bodyFolded)])
+    if (flatten(this.doc).some((b) => ids.has(b.id))) this.renderAll()
+    return true
+  }
+
+  /**
    * **只折 / 展这一块的身体**（行头那颗按钮的唯一动作）。
    *
    * 与 `toggleCollapse` 的分工（这是「两层」这件事的落点）：
@@ -4786,6 +4804,7 @@ export class BlockEditor {
         // store 里存在即接——自环、类型不许有子块等守卫留在 `dropDrag`／`dropMoveExternal`
         return this.store.find(id) !== undefined
       },
+      acceptTrashDrag: (id) => this.struct.isTrashBlock(id),
       dropRefused: (draggedId, targetId, zone) => dropRefused(this.doc, draggedId, targetId, zone),
       acceptsChildren: (id) => {
         if (id === '') return false
@@ -4816,6 +4835,7 @@ export class BlockEditor {
        * 这样从侧槽／面板／任何组件拖过来的块都能落进正文。
        */
       dropDrag: (draggedId, targetId, zone, asRef) => this.drag.drop(draggedId, targetId, zone, asRef),
+      dropTrashDrag: (draggedId, targetId, zone) => this.drag.dropTrash(draggedId, targetId, zone),
       endDrag: () => this.drag.end(),
 
       /**

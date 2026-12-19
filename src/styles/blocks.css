@@ -4824,6 +4824,27 @@
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
 }
+/* 外链站点图标（设置开关打开时由 view/link-favicons.ts 挂到链接原子前） */
+.atom-link .atom-favicon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--ui-icon-sm);
+  height: var(--ui-icon-sm);
+  margin-right: var(--ui-gap-1);
+  overflow: hidden;
+  border-radius: var(--ui-radius-xs);
+  color: var(--ui-text-tertiary);
+  vertical-align: -0.16em;
+}
+.atom-link .atom-favicon-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
 .mk-ink .atom-link {
   color: inherit;
 }

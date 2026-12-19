@@ -1023,6 +1023,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       tops: ['left', 'center', 'right'].map(contentTop),
       tabsInHead: Boolean(document.querySelector('#dock-center #center-head #center-tabs')),
       filterInHead: Boolean(document.querySelector('#dock-center #center-head #center-filter')),
+      centerPins: Boolean(document.querySelector('#dock-center #center-head #topbar-pins')),
       tabsInBar: Boolean(document.querySelector('#topbar #center-tabs')),
       filterInBar: Boolean(document.querySelector('#topbar #center-filter')),
       headsInSlots: document.querySelectorAll('#dock-left > .dock-head, #dock-right > .dock-head').length,
@@ -1041,12 +1042,12 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   for (const [i, y] of shape.tops.entries()) {
     assert(Math.abs(y - shape.bottom) <= 1, `第 ${i} 列抬头应从顶栏底边开始：${y} vs ${shape.bottom}`)
   }
-  assert(shape.tabsInHead && shape.filterInHead, 'tab 条与这一屏的漏斗都应住在中心列自己的抬头里')
-  assert(!shape.tabsInBar && !shape.filterInBar, '窗口带不再放 tab 与漏斗')
+  assert(shape.tabsInBar && shape.filterInHead && shape.centerPins, '真实页签应上移第一行；漏斗与可拖命令条住第二行编辑器抬头')
+  assert(!shape.tabsInHead && !shape.filterInBar, '中心抬头不再放页签，窗口带不放漏斗')
   assert(shape.headsInSlots === 0, '槽里不再各自抬头（按钮组已上收）')
   assert(
-    shape.tabBg === 'transparent' || shape.tabBg.startsWith('rgba(0, 0, 0, 0)'),
-    `当前 tab 不该再是一整块药丸底色：${shape.tabBg}`,
+    shape.tabBg !== 'transparent' && !shape.tabBg.startsWith('rgba(0, 0, 0, 0)'),
+    `当前 tab 应有现代药丸底色：${shape.tabBg}`,
   )
   const pinIds = shape.pins.map((p) => p.id)
   for (const id of [

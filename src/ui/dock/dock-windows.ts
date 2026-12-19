@@ -29,7 +29,10 @@
  */
 import {
   activeView,
+  diffFoldSnapshots,
   flatten,
+  foldSnapshotOf,
+  hasFoldDelta,
   hasQueryBody,
   hasChildrenViewBody,
   isEmbedBlock,
@@ -37,6 +40,9 @@ import {
   ownerDataOfBlock,
   type Block,
   type BlockStore,
+  type FoldDelta,
+  type FoldSnapshot,
+  type FoldSyncPort,
 } from '../../core/index.ts'
 import { expandContexts, unfoldForContext } from '../../core/views/context-expand.ts'
 import type { KbClient } from '../../core/kb/types.ts'
@@ -71,6 +77,8 @@ export interface DockWindowsDeps {
   onDispose: (editor: BlockEditor) => void
   /** 窗口编辑器改了模型 */
   onChange: () => void
+  /** 窗口卡的折叠态与正文同步：读/提交差量/订阅正文变化（实现住装配层） */
+  folds: FoldSyncPort
   /** 这张卡的收起/单卡/拖拽状态（装配层按 prefs 现算） */
   cardState: (blockId: string) => DockCardState
   /**
@@ -89,12 +97,20 @@ export interface DockWindowsDeps {
 
 export class DockWindows {
   private readonly deps: DockWindowsDeps
-  private readonly windows = new Map<string, { block: EditableBlock; card: HTMLElement; view: ViewHost | null; area: MountArea }>()
+  private readonly windows = new Map<string, {
+    block: EditableBlock
+    card: HTMLElement
+    view: ViewHost | null
+    area: MountArea
+    /** 这台编辑器上一次对过帐的折叠快照（上下文投影也在内） */
+    folds: FoldSnapshot
+  }>()
   /** 每张卡的上下文展开栈（运行时；块 id → 点过的祖先 id，可能嵌套） */
   private readonly expandedByCard = new Map<string, Set<string>>()
 
   constructor(deps: DockWindowsDeps) {
     this.deps = deps
+    deps.folds.subscribe((delta) => this.applyFolds(delta))
   }
 
   /**
@@ -143,6 +159,8 @@ export class DockWindows {
      * 有激活的非大纲视图时不给——那批 children 归视图体画，默认大纲不是这一屏的看法。
      */
     const displayProps = viewRootId ? undefined : ownerDataOfBlock(block).defaultDisplayProps
+    // 初始帧就带正文的折叠态：拖入后不先摊开再折回，重开/多卡实例也读同一份真相
+    const folds = this.deps.folds.read()
 
     const win = new EditableBlock({
       host,
@@ -151,6 +169,8 @@ export class DockWindows {
       // 窗口不是「真实兄弟序」：点空白不建块、删段根不删块（只是同一批块的一个视图）。
       // roots 是「一个块一张卡」，构造时就知道；此后 `load` 只按 id 重取。
       initialRoots: [block],
+      initialFolded: folds.folded,
+      initialBodyFolded: folds.bodyFolded,
       // 窗口的根是钉住的这一块：根不能搬（那会改到它真正的落点）；删除也显式关——
       // 岛与这块绑定，删根＝窗口失去对象，窗口的收尾是关闭不是删除
       structuralScope: 'roots',
@@ -164,8 +184,12 @@ export class DockWindows {
         ed.reloadFromStore()
       },
       wire: (editor, change) => this.deps.wire(editor, change),
-      // 折叠是视图状态，不进事务（查询身体的收/展走行自己的 `data-folded`，编辑器画）
-      onChange: () => this.deps.onChange(),
+      // 折叠是视图状态，不进事务（查询身体的收/展走行自己的 `data-folded`，编辑器画）；
+      // 窗口卡的折叠与正文同步：自己翻的位交差量，正文翻的位由 `applyFolds` 落回来
+      onChange: (kind) => {
+        this.reportFolds(id, kind)
+        this.deps.onChange()
+      },
       onFocus: (editor) => this.deps.onFocus(editor),
       // 行首 trail：普通点＝就地展开；展开根的「收起上下文」＝逐层退回（与引用同一条机制）
       onExpandContext: (ancestorId, rowId) => this.expand(id, ancestorId, rowId),
@@ -207,7 +231,7 @@ export class DockWindows {
     )
     card.dataset.window = '1'
 
-    const w = { block: win, card, view, area }
+    const w = { block: win, card, view, area, folds: foldSnapshotOf(win.ed!.doc) }
     this.windows.set(id, w)
     // 首装载带上祖先 trail：没有展开时它只是地址，展开后才出现「收起上下文」
     this.applyPlan(id)
@@ -300,9 +324,10 @@ export class DockWindows {
    * 过期的展开 id 在 plan 里被剪掉——「下次再出现同 id 时不该自己又展开」。
    */
   private applyPlan(id: string, focusHint?: string): void {
-    const ed = this.windows.get(id)?.block.ed
+    const entry = this.windows.get(id)
+    const ed = entry?.block.ed
     const block = this.deps.store.find(id)
-    if (!ed || !block) return
+    if (!ed || !block || !entry) return
     const trail = this.deps.kb.pathOf(id).slice(0, -1)
     const plan = expandContexts(
       { roots: [block], contexts: new Map([[id, trail]]) },
@@ -311,19 +336,45 @@ export class DockWindows {
       focusHint,
     )
     this.expandedByCard.set(id, plan.expanded)
-    const folded = unfoldForContext(ed.doc.folded, plan.covers, (bid) => this.deps.kb.pathOf(bid))
+    // 基准永远是正文那份真相；上下文展开只清投影里的路径，不回写正文
+    const source = this.deps.folds.read()
+    const folded = unfoldForContext(source.folded, plan.covers, (bid) => this.deps.kb.pathOf(bid))
     // `loadPage` 整份换 doc ⇒ 视图让位与显示白名单要跟着重给（上一份不会自动留下）
     const viewRootId = activeView(block) !== null && !isEmbedBlock(block) ? block.id : undefined
     const displayProps = viewRootId ? undefined : ownerDataOfBlock(block).defaultDisplayProps
     ed.loadPage({
       roots: plan.roots,
       folded,
+      bodyFolded: { ...source.bodyFolded },
       contexts: plan.contexts,
       expandedRoots: plan.contextRoots,
       ...(viewRootId ? { viewRootId } : {}),
       ...(displayProps !== undefined ? { displayProps } : {}),
     })
+    entry.folds = foldSnapshotOf(ed.doc)
     if (plan.focusId) ed.reveal(plan.focusId)
+  }
+
+  /** 窗口卡自己改了折叠（含结构动作顺手展开）：只把变了的位交给同步器 */
+  private reportFolds(instanceKey: string, kind: string): void {
+    if (kind !== 'view' && kind !== 'struct') return
+    const entry = this.windows.get(instanceKey)
+    const ed = entry?.block.ed
+    if (!entry || !ed) return
+    const next = foldSnapshotOf(ed.doc)
+    const delta = diffFoldSnapshots(entry.folds, next)
+    entry.folds = next
+    if (hasFoldDelta(delta)) this.deps.folds.commit(delta)
+  }
+
+  /** 正文（或别的窗口卡）改了折叠：把差量应用到每一张卡并重画 */
+  private applyFolds(delta: FoldDelta): void {
+    for (const entry of this.windows.values()) {
+      const ed = entry.block.ed
+      if (!ed) continue
+      ed.applyExternalFoldDelta(delta)
+      entry.folds = foldSnapshotOf(ed.doc)
+    }
   }
 }
 

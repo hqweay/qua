@@ -1632,6 +1632,46 @@ export function dropMoveExternal(
   return { parentId: tgt.parent.id, index: tgt.index + (pos === 'after' ? 1 : 0) }
 }
 
+/** 含软删的树里找一块当前的落点（同父同层：恢复后移动要扣掉自己摘走后的位移） */
+function placementIncludingDeleted(doc: Doc, id: string): { parentId: string | null; index: number } | null {
+  let hit: { parentId: string | null; index: number } | null = null
+  walkForest(
+    doc.roots,
+    (b, ctx) => {
+      if (b.id !== id) return
+      hit = { parentId: ctx.parent?.id ?? null, index: ctx.index }
+      return false
+    },
+    { includeDeleted: true },
+  )
+  return hit
+}
+
+/**
+ * 回收站拖拽的落点：**先恢复再移到落点**（被拖块此刻在树上、带删除标记）。
+ *
+ * 落点判据与跨容器拖拽共用 `dropMoveExternal`（同一套 before/after/inside、
+ * 自环/子树、占位型类型守卫）；只多两条：
+ *   · 它确实还在回收站里——普通块不能借这条路径，已恢复/已清除的 id 不悄悄退化成移动；
+ *   · 被拖块仍在目标父的兄弟表里（原位软删）：恢复后再 `tx.move` 会先摘掉它，
+ *     同列表且它排在落点前时下标要减一（与 `dropMove` 的 `removed` 同一格）。
+ */
+export function dropRestoreMove(
+  doc: Doc,
+  dragged: Block,
+  targetId: string | null,
+  pos: 'before' | 'after' | 'inside',
+): MovePlan | null {
+  if (!isDeleted(dragged)) return null
+  const plan = dropMoveExternal(doc, dragged, targetId, pos)
+  if (!plan) return null
+  const from = placementIncludingDeleted(doc, dragged.id)
+  if (from && from.parentId === plan.parentId && from.index < plan.index) {
+    return { parentId: plan.parentId, index: plan.index - 1 }
+  }
+  return plan
+}
+
 /** 拖拽挂载：把 id 挂到 target 的 before/after/inside（自带循环守卫） */
 export function moveBlockTo(doc: Doc, id: string, targetId: string, pos: 'before' | 'after' | 'inside'): boolean {
   const plan = dropMove(doc, id, targetId, pos)

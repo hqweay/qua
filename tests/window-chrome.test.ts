@@ -114,10 +114,10 @@ test('顶栏反向补偿与槽让位用同一对 zoom 变量：顶栏反向 zoom
   )
 })
 
-test('顶栏图标统一用 --ui-icon-topbar（18px），按钮命中区仍是 --ui-row-h', () => {
+test('顶栏图标统一用 --ui-icon-topbar（20px），按钮命中区仍是 --ui-row-h', () => {
   const tokens = read('../src/styles/tokens.css')
   const shell = read('../src/styles/shell.css')
-  assert.match(tokens, /--ui-icon-topbar:\s*18px;/, '应声明顶栏统一图标档 token')
+  assert.match(tokens, /--ui-icon-topbar:\s*20px;/, '应声明顶栏统一图标档 token')
   assert.match(
     shell,
     /#topbar \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-topbar\);[^}]*block-size:\s*var\(--ui-icon-topbar\);/,

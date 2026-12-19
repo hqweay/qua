@@ -21,6 +21,12 @@ export function chromePayloadKey(color: string, symbolColor: string, theme: Chro
 /** 网页顶栏与系统控件条同高（DIP）；必须与 `tokens.css` 的 `--ui-topbar-h` 同值 */
 export const TITLEBAR_H = 42
 
+/**
+ * 原生 titleBarOverlay 背景透明（alpha 0）：Windows 右上角最小化/最大化/关闭按钮
+ * 直接透出网页顶栏，随 data-theme/系统外观融合；符号颜色仍由主题顶栏文字色回送。
+ */
+export const TITLEBAR_OVERLAY_COLOR = 'rgba(0, 0, 0, 0)'
+
 /** Electron `setZoomFactor` 允许的缩放范围（0.25–5.0） */
 const MIN_ZOOM = 0.25
 const MAX_ZOOM = 5

@@ -22,7 +22,7 @@
  * ⇒ 这里所有方法都**不带库 id 参数**。
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import { chromePayloadKey, pageZoomCssVars, parseChromeTheme } from './window-chrome.ts'
+import { chromePayloadKey, pageZoomCssVars, parseChromeTheme, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 
 /** 页面侧能看到的通道面（方法都是普通函数 ⇒ `contextBridge` 能搬） */
 export interface KernelLink {
@@ -98,6 +98,8 @@ const qua = {
   themePluginsInstall: (input: unknown): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/install', input),
   themePluginsRemove: (sourceKey: string): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/remove', sourceKey),
   themePluginsReveal: (): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/reveal'),
+  /** 后台常驻（设置·界面）：设备偏好经主进程建/收系统托盘，回执 `{ok, enabled}` 或 `{ok:false, reason}` */
+  backgroundSet: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:background/set', enabled),
   onUpdatesChanged: (cb: (status: unknown) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, status: unknown): void => cb(status)
     ipcRenderer.on('qua:updates/changed', listener)
@@ -144,6 +146,7 @@ const qua = {
 
   /** 取网页标题（显式动作）：渲染层只给 http(s) 地址，主进程读正文解析 title */
   fetchLinkTitle: (url: string): Promise<unknown> => ipcRenderer.invoke('qua:link/fetch-title', url),
+  fetchLinkFavicon: (url: string): Promise<unknown> => ipcRenderer.invoke('qua:link/fetch-favicon', url),
   /** macOS 浏览器私有带标题链接格式（macOS Edge 的 titled-hyperlink / link-preview） */
   clipboardLinkExtras: (): Promise<unknown> => ipcRenderer.invoke('qua:clipboard/link-extras'),
 
@@ -478,9 +481,9 @@ function sendChromeColors(): void {
   const body = document.body
   if (!body) return
   const topbar = document.getElementById('topbar')
-  const color = getComputedStyle(body).backgroundColor
+  const color = TITLEBAR_OVERLAY_COLOR
   const symbolColor = getComputedStyle(topbar ?? body).color
-  if (!color || !symbolColor) return
+  if (!symbolColor) return
   const theme = parseChromeTheme(body.dataset.theme ?? body.dataset.themeMode)
   const key = chromePayloadKey(color, symbolColor, theme)
   if (key === lastChromeKey) return

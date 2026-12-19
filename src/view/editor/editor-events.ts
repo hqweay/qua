@@ -13,7 +13,7 @@
  *   1. **组合期（IME composing）不重渲染该块**——否则会打断输入法，`compositionend` 后才补渲染；
  *   2. **键位一个都不在这里处理**——全部交给绑定表，这里只碰「输入与拖拽」。
  */
-import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, type DropPlace } from '../dnd.ts'
+import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, trashDropHint, type DropPlace } from '../dnd.ts'
 import { clipboardAssetFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
 import { mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
@@ -325,6 +325,11 @@ export interface EditorBridge {
    */
   acceptDrag: (id: string) => boolean
   /**
+   * 这个回收站已删块此刻还能恢复吗（仍在树上且带删除标记）。
+   * 与普通块拖拽分载荷判：已恢复／已清除的 id 不接，避免静默退化成普通移动。
+   */
+  acceptTrashDrag: (id: string) => boolean
+  /**
    * 这个落点（对**这个被拖块**）会不会在落手时被守卫拒绝——悬停期的可落性预告。
    *
    * 为什么 accept 需要它：落手的拒绝是静默的，而提示与高亮已经画出来了；
@@ -352,6 +357,8 @@ export interface EditorBridge {
     zone: 'before' | 'after' | 'inside',
     asRef?: boolean,
   ) => void
+  /** 回收站已删块落手：恢复并移动到落点（单笔事务／一次撤销） */
+  dropTrashDrag: (draggedId: string, targetId: string | null, zone: 'before' | 'after' | 'inside') => void
   /** 结束拖拽（清掉预览）*/
   endDrag: () => void
   /** 当前是否处于组合期 */
@@ -2054,6 +2061,37 @@ export function bindEditorEvents(br: EditorBridge): () => void {
           // 读**最后一次悬停**刷新下来的那一份：提示说的什么，落手就做什么
           isRefDrag(),
         )
+        br.onMounted()
+      },
+    }),
+  )
+  /**
+   * 回收站已删块落进正文：独立载荷 `TRASH_MIME`，普通块落点不认它；
+   * 这里只认「仍在回收站里的块」，落手恢复并移动到同一落点（一次撤销）。
+   * ⌥ 引用语义不接：块还在删除态时不能只插引用，要恢复就得走恢复移动那一笔。
+   */
+  off.push(
+    bindDropTarget(c, {
+      kind: 'trash',
+      attr: 'drop',
+      effect: () => 'move',
+      accept: (id, e) => {
+        if (!br.acceptTrashDrag(id)) return false
+        const at = dropAt(e)
+        return !br.dropRefused(id, at.targetId, at.zone)
+      },
+      targetId: (e) => dropAt(e).targetId,
+      hint: (_id, e) => trashDropHint(dropAt(e).place),
+      mark: (_id, e) => {
+        const at = dropAt(e)
+        const el = at.targetId ? br.rowEl(at.targetId) : null
+        if (el) br.showDropTarget(el, at.zone)
+        else br.showDropTarget(null, null)
+      },
+      unmark: () => br.clearDropTarget(),
+      onDrop: (draggedId, _targetId, e) => {
+        const at = dropAt(e)
+        br.dropTrashDrag(draggedId, at.targetId, at.zone)
         br.onMounted()
       },
     }),

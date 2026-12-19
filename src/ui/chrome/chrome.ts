@@ -55,6 +55,8 @@ export interface Chrome {
    * ⚠️ 空白本身不建块；段边的＋与挂载区都在这一面里，插入由 `insertAtSectionEdge` 接。
    */
   blankAreaEl: HTMLElement
+  /** 第二行编辑器抬头（只属于编辑区；非编辑面由装配层整行 hidden） */
+  centerHeadEl: HTMLElement
   /** 顶栏入口条（纯容器；内容由 `ui/chrome/pin-bar.ts` 画） */
   pinBarEl: HTMLElement
   /** 中心列抬头里的 tab 条（纯容器；内容由 `ui/center-tabs.ts` 画） */
@@ -109,6 +111,7 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
   const topbarEl = must('topbar')
   const emptyHintEl = must('empty-hint')
   const noticeEl = must('boot-notice')
+  const centerHeadEl = must('center-head')
   const pinBarEl = must('topbar-pins')
   const centerTabsEl = must('center-tabs')
   const centerTabAddEl = must<HTMLButtonElement>('center-tab-add')
@@ -196,6 +199,7 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
     editorEl,
     scrollEl,
     blankAreaEl: scrollEl,
+    centerHeadEl,
     pinBarEl,
     centerTabsEl,
     centerTabAddEl,

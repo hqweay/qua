@@ -827,6 +827,11 @@ export const EN3 = {
 
   /* merged from PR #45 */
   'ui.dock.trashDrag': 'Drag into the document to restore and move',
+  'ui.dnd.restoreHere': 'Restore here',
+  'ui.dnd.restoreLevelUp': 'Restore at the previous level',
+  'ui.dnd.restoreLevelDown': 'Restore at the next level',
+  'ui.dnd.restoreEnd': 'Restore at the end',
+  'ui.dnd.restoreInto': 'Restore into this block (as a child)',
 'ui.settings.linkFavicon': 'Link site icons',
 'ui.settings.linkFaviconHint': 'Show site icons before external links, with a globe fallback when unavailable.',
 'ui.settings.backgroundResident': 'Run in background',

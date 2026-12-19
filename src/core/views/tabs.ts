@@ -32,3 +32,23 @@ export function centerNavPlan(active: ActiveCenterTab, target: CenterView): Cent
   if (!active.pinned) return 'current'
   return sameCenterView({ id: active.activeId, feed: active.feed }, target) ? 'current' : 'fork'
 }
+
+export type TabDropPlace = 'before' | 'after'
+
+/**
+ * 页签拖动排序的纯顺序计算：把 draggedId 摘出后按 before/after 落在线性顺序里。
+ * 目标/源不存在或拖到自己 ⇒ 原顺序不变（返回新数组，不改输入）。
+ */
+export function reorderTabIds(
+  ids: readonly string[],
+  draggedId: string,
+  targetId: string,
+  place: TabDropPlace,
+): string[] {
+  if (draggedId === targetId || !ids.includes(draggedId) || !ids.includes(targetId)) return [...ids]
+  const next = ids.filter((id) => id !== draggedId)
+  const targetAt = next.indexOf(targetId)
+  const at = place === 'before' ? targetAt : targetAt + 1
+  next.splice(at, 0, draggedId)
+  return next
+}

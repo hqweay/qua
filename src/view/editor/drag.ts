@@ -168,6 +168,26 @@ export class Drag {
     })
   }
 
+  /**
+   * 回收站块拖进正文：恢复并移动到落点（单笔事务、一次撤销）。
+   * 与单块拖拽共享同一道段落父块闸：段落不装子块时先问一次「转为列表项并继续」。
+   */
+  dropTrash(draggedId: string, targetId: string | null, zone: DropZone): void {
+    if (!this.ed.struct.isTrashBlock(draggedId)) return
+    const tgtLoc = targetId === null ? null : locate(this.ed.doc, targetId)
+    const parent =
+      targetId === null
+        ? (this.ed.doc.roots[this.ed.doc.roots.length - 1] ?? null)
+        : zone === 'inside'
+          ? (tgtLoc?.block ?? null)
+          : (tgtLoc?.parent ?? null)
+    if (parent && styleOf(parent) === 'p') {
+      this.ed.requestParagraphParent(parent, () => this.dropTrash(draggedId, targetId, zone))
+      return
+    }
+    this.ed.struct.restoreFromTrashAt(draggedId, targetId, zone)
+  }
+
   end(): void {
     const ids = this.dragIds
     this.dragId = null

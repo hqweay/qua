@@ -18,7 +18,7 @@ import assert from 'node:assert/strict'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { mkBlock, isDeleted, type Block } from '../src/core/model/model.ts'
-import { isBlankTrashEntry } from '../src/core/index.ts'
+import { dropRestoreMove, isBlankTrashEntry } from '../src/core/index.ts'
 import { trashOf } from '../src/core/model/tree.ts'
 import { type Run } from '../src/core/model/runs.ts'
 import { diff, forestFingerprint, replay } from '../src/core/kb/diff.ts'
@@ -103,6 +103,92 @@ test('② 恢复之后再删、再恢复也成立（不是一次性的状态机�
 test('② 恢复一个不存在的块 ⇒ 明确抛错（不静默成功）', () => {
   const { kb } = fixture()
   assert.throws(() => kb.tx((tx) => tx.restore('nope')), /no deleted block/, '恢复不存在的块必须报错')
+})
+
+/* ------------------------------------------------------ 拖拽恢复：恢复 + 移动到落点 */
+
+test('拖拽恢复：同笔 restoreAt 把块（连同子树）从回收站移到新父新位，旧位不留重复', () => {
+  const { kb } = fixture()
+  kb.tx((tx) => tx.remove('c1'))
+  kb.tx((tx) => tx.restoreAt('c1', 'p2', 0))
+  assert.deepEqual(kb.trash(), [], '恢复之后回收站清空')
+  const p1 = kb.get('p1')!
+  const p2 = kb.get('p2')!
+  assert.deepEqual(p1.children.map((x) => x.id), ['c2'], '原父里不再留下它（也不重复）')
+  assert.deepEqual(p2.children.map((x) => x.id), ['c1'], '新父里出现在指定位置')
+  assert.deepEqual(kb.get('c1')!.children.map((x) => x.id), ['g1'], '子树随根一起恢复')
+})
+
+test('拖拽恢复：一次撤销回到回收站原位（删除态），重做回到新位置', () => {
+  const { kb, store } = fixture()
+  kb.tx((tx) => tx.remove('c1'))
+  const r = kb.tx((tx) => tx.restoreAt('c1', 'p2', 0))
+  store.record(r.undo, null, 'structural', NOW)
+  assert.deepEqual(kb.get('p2')!.children.map((x) => x.id), ['c1'])
+
+  store.undo('me', null)
+  assert.deepEqual(kb.trash().map((x) => x.id), ['c1'], '撤销后块回到回收站')
+  assert.deepEqual(kb.get('p1')!.children.map((x) => x.id), ['c1', 'c2'], '撤销后回到原父原位')
+  assert.deepEqual(kb.get('p2')!.children.map((x) => x.id), [], '新父里不再有它')
+
+  store.redo('me', null)
+  assert.deepEqual(kb.trash(), [], '重做后再次恢复')
+  assert.deepEqual(kb.get('p1')!.children.map((x) => x.id), ['c2'])
+  assert.deepEqual(kb.get('p2')!.children.map((x) => x.id), ['c1'])
+})
+
+test('拖拽恢复：源父也被删（嵌套回收站）时能移到可见目标，撤销仍回原删除态', () => {
+  const store = new BlockStore([b('p1', [b('c1', [b('g1')])]), b('p2')])
+  const kb = new MemoryKb(store, { now: () => NOW })
+  kb.tx((tx) => tx.remove('g1'))
+  kb.tx((tx) => tx.remove('c1'))
+  assert.deepEqual(kb.trash().map((x) => x.id), ['c1', 'g1'])
+
+  const r = kb.tx((tx) => tx.restoreAt('g1', 'p2', 0))
+  assert.deepEqual(kb.get('p2')!.children.map((x) => x.id), ['g1'], '从被删祖先下拖出的块要在新位置可见')
+  assert.deepEqual(store.undoLookup().get('c1')!.children.map((x) => x.id), [], '原已删父不再挂着它')
+  assert.deepEqual(kb.trash().map((x) => x.id), ['c1'], '只剩仍被删的祖先')
+
+  store.record(r.undo, null, 'structural', NOW)
+  store.undo('me', null)
+  assert.deepEqual(store.undoLookup().get('c1')!.children.map((x) => x.id), ['g1'], '撤销后回到原已删父下面')
+  assert.ok(kb.trash().some((x) => x.id === 'g1'), '撤销后它又带删除标记回到回收站')
+  assert.deepEqual(kb.get('p2')!.children.map((x) => x.id), [], '新父清空')
+})
+
+test('拖拽恢复：同父同列表里按落点恢复不缺不偏（原位软删的块挪到兄弟后/前）', () => {
+  const store = new BlockStore([b('p1', [b('c1'), b('c2'), b('c3')])])
+  const kb = new MemoryKb(store, { now: () => NOW })
+  kb.tx((tx) => tx.remove('c1'))
+  const doc = { roots: kb.roots() as Block[] }
+  const dragged = store.undoLookup().get('c1')!
+  const plan = dropRestoreMove(doc, dragged, 'c2', 'after')
+  assert.deepEqual(plan, { parentId: 'p1', index: 1 }, '删掉 c1 后 c2 的 after 就是 c2 与 c3 之间')
+  kb.tx((tx) => tx.restoreAt('c1', plan!.parentId, plan!.index))
+  assert.deepEqual(kb.get('p1')!.children.map((x) => x.id), ['c2', 'c1', 'c3'])
+})
+
+test('拖拽恢复：恢复操作的 op 可重放，与当前森林逐字节相等', () => {
+  const store = new BlockStore([b('p1', [b('c1', [b('g1')]), b('c2')]), b('p2')])
+  const kb = new MemoryKb(store, { now: () => NOW })
+  const ops: Op[] = [...diff([], store.blocks)]
+  ops.push(...kb.tx((tx) => tx.remove('c1')).ops)
+  ops.push(...kb.tx((tx) => tx.restoreAt('c1', 'p2', 0)).ops)
+  assert.equal(
+    forestFingerprint(replay(ops) as never),
+    forestFingerprint(store.blocks as never),
+    '恢复+移动的位置与存在 op 进日志后必须能重放到同一棵树',
+  )
+})
+
+test('拖拽恢复：非删除态 / 不存在的块不能走 restoreAt（已恢复不悄悄退化成 move）', () => {
+  const { kb } = fixture()
+  assert.throws(() => kb.tx((tx) => tx.restoreAt('c1', 'p2', 0)), /no deleted block/)
+  assert.throws(() => kb.tx((tx) => tx.restoreAt('nope', 'p2', 0)), /no deleted block/)
+  kb.tx((tx) => tx.remove('c1'))
+  kb.tx((tx) => tx.restoreAt('c1', 'p2', 0))
+  assert.throws(() => kb.tx((tx) => tx.restoreAt('c1', 'p1', 0)), /no deleted block/)
+  assert.deepEqual(kb.get('p2')!.children.map((x) => x.id), ['c1'], '二次恢复失败不改变现任落点')
 })
 
 /* ------------------------------------------------------------ 派生（每次现算） */

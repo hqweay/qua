@@ -26,11 +26,14 @@ import {
   mkJournalBlock,
   ownerDataOfBlock,
   cleanTabTitle,
+  reorderTabIds,
   resolveTabTitle,
   sameCenterView,
   surfaceRefKey,
+  surfaceIconOf,
   surfaceTitleOf,
   tabIconOf,
+  type TabDropPlace,
   todayISO,
   type Block,
   type DerivedCardId,
@@ -147,6 +150,8 @@ export type TabInfo = {
   blockId: string | null
   /** 日记流页签：标题是表面名，不前缀「哪一天」 */
   feed: boolean
+  /** 块页签当前面（大纲＝编辑区；阅读／播放不是）；表面页签没有面 */
+  face: 'outline' | 'reader' | 'player' | null
   /** 表面页签的身份（派生/工具面）；块页签没有 */
   surface?: SurfaceRef
 }
@@ -323,6 +328,7 @@ export function setupPages(deps: PagesDeps) {
         pinned: tab.pinned === true,
         blockId: tab.kind === 'block' ? tab.activeId : null,
         feed: tab.kind === 'block' && tab.feed,
+        face: tab.kind === 'block' ? tab.face : null,
         ...(tab.kind !== 'block' ? { surface: surfaceRefOf(tab) } : {}),
       }
     })
@@ -793,6 +799,17 @@ export function setupPages(deps: PagesDeps) {
     const cleaned = cleanTabTitle(title)
     if (cleaned === undefined) delete tab.customTitle
     else tab.customTitle = cleaned
+    emitTabs()
+    return true
+  }
+
+  /** 页签拖动排序：只改 `tabs` 数组这一份顺序，激活/固定/内容不动；重画时按 id 复用节点 */
+  function moveTab(draggedId: string, targetId: string, place: TabDropPlace): boolean {
+    const ids = tabs.map((t) => t.id)
+    const next = reorderTabIds(ids, draggedId, targetId, place)
+    if (next.every((id, i) => id === ids[i])) return false
+    const byId = new Map(tabs.map((t) => [t.id, t] as const))
+    tabs.splice(0, tabs.length, ...next.map((id) => byId.get(id)!))
     emitTabs()
     return true
   }
@@ -1512,6 +1529,7 @@ export function setupPages(deps: PagesDeps) {
     closeRightTabs: (id?: string) => batchClose(id, 'right'),
     togglePinTab,
     renameTab,
+    moveTab,
     /** 块 tab 的第二个面：打开书／回大纲／问「现在是不是阅读面」 */
     openReader,
     closeReader,

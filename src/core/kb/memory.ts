@@ -71,6 +71,16 @@ function siblings(store: BlockStore, parentId: string | null): Block[] | undefin
   return p?.children
 }
 
+/**
+ * `Tx.move` 的**源父**兄弟列表：含软删的父也要能摘（从被删祖先下把子块拖出来）。
+ * 目标父仍走可见 `siblings`——不能把块搬进删除态父里。
+ */
+function sourceSiblings(store: BlockStore, parentId: string | null): Block[] | undefined {
+  if (parentId === null) return store.blocks
+  const p = store.undoLookup().get(parentId) ?? findInForest(store.blocks, parentId)
+  return p?.children
+}
+
 /** 子树里的全部块（先序，**含自身**）—— 成环检查用 */
 function subtreeIds(block: Block): string[] {
   const out: string[] = []
@@ -671,6 +681,66 @@ export class MemoryKb implements KbClient {
 
     // `this` 是 **MemoryKb**：事务句柄要同步改内存（`siblings`／`parentOf` 都在外层）
     const self = this
+    /** 摘掉删除标记（恢复的公共体）：`restore` 与 `restoreAt` 同一条口径 */
+    const stripDeleted = (b: Block): void => {
+      touch(b)
+      const props = { ...(b.props ?? {}) }
+      delete props[DELETED_AT_PROP]
+      // 属性袋不留空壳：`{}` 与「没有属性」是两种东西
+      if (Object.keys(props).length === 0) delete b.props
+      else b.props = props
+    }
+    /**
+     * 移动的公共体：`move` 可见块与 `restoreAt` 同笔恢复后搬走共用。
+     * `b` 由调用方取出（`restoreAt` 的块在出口索引更新前按 `require` 还查不到）。
+     */
+    const moveBlock = (b: Block, id: string, parentId: string | null, index: number): void => {
+      if (parentId !== null && subtreeIds(b).includes(parentId)) {
+        throw new Error(`kb: cannot move "${id}" into its own subtree`)
+      }
+      const parentBefore = parentOverride.has(id)
+        ? parentOverride.get(id)!
+        : (self.store.index.parentOfAll.get(id) ?? null)
+      const from = sourceSiblings(self.store, parentBefore)
+      const list = siblings(self.store, parentId)
+      if (!from || !list) throw new Error(`kb: no such parent "${parentId}"`)
+      // 先摘再夹取下标：`index` 是**最终**位置，同列表往后挪时调用方不必自己减一
+      const fromIndex = from.indexOf(b)
+      const beforeOrd = b.ord
+      // 改前落点取**本事务开始前**的邻居：同笔里先前那几次移动可能已经把它挤动了
+      const fromAtStart = snapshotOf(from)
+      snapshotOf(list)
+      const startIndex = fromAtStart.indexOf(id)
+      const beforePlacement: Placement = {
+        parent: parentBefore,
+        prev:
+          startIndex >= 0
+            ? startIndex === 0
+              ? null
+              : (fromAtStart[startIndex - 1] ?? null)
+            : fromIndex === 0
+              ? null
+              : (from[fromIndex - 1]?.id ?? null),
+        ord: beforeOrd,
+      }
+      removeAt(from, fromIndex)
+      const at_ = Math.max(0, Math.min(index, list.length))
+      insertAt(list, b, at_)
+      setChildBaseline(parentBefore, from)
+      setChildBaseline(parentId, list)
+      // 回滚＝放回原位（原父与原下标都记下来；`from` 与 `list` 可能是同一个数组）
+      rollback.push(() => {
+        const i = list.indexOf(b)
+        if (i >= 0) list.splice(i, 1)
+        b.ord = beforeOrd
+        from.splice(fromIndex, 0, b)
+      })
+      const t = touch(b)
+      // 同一块被移动两次：改前落点取第一次，改后落点取最后一次 ⇒ 净变化由 diff 判
+      t.beforePlacement ??= beforePlacement
+      t.afterPlacement = { parent: parentId, prev: at_ === 0 ? null : (list[at_ - 1]?.id ?? null), ord: b.ord }
+      parentOverride.set(id, parentId)
+    }
     return {
       patch(id, fn) {
         const b = require(id)
@@ -752,50 +822,7 @@ export class MemoryKb implements KbClient {
       },
 
       move(id, parentId, index) {
-        const b = require(id)
-        if (parentId !== null && subtreeIds(b).includes(parentId)) {
-          throw new Error(`kb: cannot move "${id}" into its own subtree`)
-        }
-        const parentBefore = parentOverride.has(id) ? parentOverride.get(id)! : (self.parentOf(id)?.id ?? null)
-        const from = siblings(self.store, parentBefore)
-        const list = siblings(self.store, parentId)
-        if (!from || !list) throw new Error(`kb: no such parent "${parentId}"`)
-        // 先摘再夹取下标：`index` 是**最终**位置，同列表往后挪时调用方不必自己减一
-        const fromIndex = from.indexOf(b)
-        const beforeOrd = b.ord
-        // 改前落点取**本事务开始前**的邻居：同笔里先前那几次移动可能已经把它挤动了
-        const fromAtStart = snapshotOf(from)
-        snapshotOf(list)
-        const startIndex = fromAtStart.indexOf(id)
-        const beforePlacement: Placement = {
-          parent: parentBefore,
-          prev:
-            startIndex >= 0
-              ? startIndex === 0
-                ? null
-                : (fromAtStart[startIndex - 1] ?? null)
-              : fromIndex === 0
-                ? null
-                : (from[fromIndex - 1]?.id ?? null),
-          ord: beforeOrd,
-        }
-        removeAt(from, fromIndex)
-        const at_ = Math.max(0, Math.min(index, list.length))
-        insertAt(list, b, at_)
-        setChildBaseline(parentBefore, from)
-        setChildBaseline(parentId, list)
-        // 回滚＝放回原位（原父与原下标都记下来；`from` 与 `list` 可能是同一个数组）
-        rollback.push(() => {
-          const i = list.indexOf(b)
-          if (i >= 0) list.splice(i, 1)
-          b.ord = beforeOrd
-          from.splice(fromIndex, 0, b)
-        })
-        const t = touch(b)
-        // 同一块被移动两次：改前落点取第一次，改后落点取最后一次 ⇒ 净变化由 diff 判
-        t.beforePlacement ??= beforePlacement
-        t.afterPlacement = { parent: parentId, prev: at_ === 0 ? null : (list[at_ - 1]?.id ?? null), ord: b.ord }
-        parentOverride.set(id, parentId)
+        moveBlock(require(id), id, parentId, index)
       },
 
       remove(id) {
@@ -811,12 +838,15 @@ export class MemoryKb implements KbClient {
         // 按含被删块的遍历找（可见遍历看不见它）：摘掉标记，块回到原位
         const b = findIncludingDeleted(self.store.blocks, id)
         if (!b || !isDeleted(b)) throw new Error(`kb: no deleted block "${id}"`)
-        touch(b)
-        const props = { ...(b.props ?? {}) }
-        delete props[DELETED_AT_PROP]
-        // 属性袋不留空壳：`{}` 与「没有属性」是两种东西
-        if (Object.keys(props).length === 0) delete b.props
-        else b.props = props
+        stripDeleted(b)
+      },
+
+      restoreAt(id, parentId, index) {
+        const b = findIncludingDeleted(self.store.blocks, id)
+        if (!b || !isDeleted(b)) throw new Error(`kb: no deleted block "${id}"`)
+        stripDeleted(b)
+        // 恢复与移动同笔：块仍按 deleted 态在树上，索引出口才更新 ⇒ 见的兄弟表与父都走含删口径
+        moveBlock(b, id, parentId, index)
       },
 
       setProp(id, name, value) {
