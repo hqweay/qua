@@ -21,7 +21,7 @@ import { SearchFace, type SearchFaceDeps } from '../search/search-face.ts'
 export interface SearchCardDeps {
   /** 搜索面的依赖（引擎/打开/晋升/复制——全在装配层，面自己不认识 app）。每张卡一份 */
   faceDeps: () => SearchFaceDeps
-  /** 扁平身份（`dockKey`，`utility:search`）：DOM 属性／收起表／关闭目标都用它 */
+  /** 该实例的唯一 key（`dockKey`，含 instance 后缀）：DOM 属性／收起表／关闭目标都用它 */
   id: string
   /** 卡头固定名（与中心 tab 同一个字典 id） */
   title: string

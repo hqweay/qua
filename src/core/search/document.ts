@@ -40,6 +40,27 @@ function allNamesTextOf(b: Block): string {
 }
 
 /**
+ * 一块的标签名清单（`_tags` 归属 ＋ 正文 `#名` 提及，按出现顺序、去重、现算）。
+ * tag 行文本与结果行的 `#标签` 可读片段共用这一份，避免两处各自决定标签读法。
+ */
+export function tagNamesOf(b: Block, get: FindBlock): string[] {
+  const tagNames: string[] = []
+  const seenTagNames = new Set<string>()
+  const pushTagName = (t: Block | undefined): void => {
+    if (!t || isDeleted(t)) return
+    const n = allNamesTextOf(t)
+    if (n.trim() === '' || seenTagNames.has(n)) return
+    seenTagNames.add(n)
+    tagNames.push(n)
+  }
+  for (const tid of new Set(tagIdsOf(b))) pushTagName(get(tid))
+  for (const r of b.content) {
+    if (r.t === 'ref' && r.flavor === '#' && r.to) pushTagName(get(r.to))
+  }
+  return tagNames
+}
+
+/**
  * 一块的检索文档。来源顺序固定（正文在最前，它是默认来路），空来源不产行。
  */
 export function searchSourcesOf(b: Block, get: FindBlock): SearchSourceText[] {
@@ -56,19 +77,7 @@ export function searchSourcesOf(b: Block, get: FindBlock): SearchSourceText[] {
 
   // 标签名：现算（解析不到的悬空 id 不产文本）。两个来源并成一行：
   // `_tags` 的归属 ＋ 正文里 `#名` 的提及（后者不写 `_tags`）。
-  const tagNames: string[] = []
-  const seenTagNames = new Set<string>()
-  const pushTagName = (t: Block | undefined): void => {
-    if (!t || isDeleted(t)) return
-    const n = allNamesTextOf(t)
-    if (n.trim() === '' || seenTagNames.has(n)) return
-    seenTagNames.add(n)
-    tagNames.push(n)
-  }
-  for (const tid of new Set(tagIdsOf(b))) pushTagName(get(tid))
-  for (const r of b.content) {
-    if (r.t === 'ref' && r.flavor === '#' && r.to) pushTagName(get(r.to))
-  }
+  const tagNames = tagNamesOf(b, get)
   if (tagNames.length > 0) out.push({ source: 'tag', text: tagNames.join(' ') })
 
   // 属性值：按定义块的 kind 投影（文本／日期原样、数字转串、选项／引用取现算名、

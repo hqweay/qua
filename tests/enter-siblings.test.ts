@@ -3,11 +3,13 @@
  *
  * 为什么值得单测：这条规则**翻过几次**——最初定成「块尾一律同级」，但实机试下来不对：
  * 「子块展开时在块尾 Enter，新块跨过整棵树不合适，应该是子块」。⇒ 改成「有子块⇒子块」。
- * 随后又定「块中拆」：从「右半成子块」改成**同级拆**；再补「空块 + 深层 ⇒ 反缩进」。
+ * 随后又定「块中拆」：从「右半成子块」改成**同级拆**；再补「空块 + 深层 ⇒ 反缩进」，
+ * 再收紧为**只有同级末块**才反缩进（非末尾空块按 Enter 仍在当前层级续写下一行）。
  * 这种「改了又改」的规则必须有断言钉住，否则下次又被悄悄改掉而门禁全绿。
  *
  * 规则：
  *   · 折叠 ⇒ 同级；无子块 ⇒ 同级；有子块且展开 ⇒ **子块**（插成首个）。
+ *   · 空块 + 深层 + **同级末块**（无后续活兄弟）⇒ **反缩进**。
  *   · 块中 ⇒ **同级拆**：左半进上方新块，原块保 id／右半／子树；值属性随前半走（身份留原块）。
  *   · 块首（offset=0，前半没有字）⇒ 同级拆的退化形：上方**空**块不带属性，值属性原地不动。
  *   · 块尾 + 展开有子块 ⇒ 首个子块；块尾 + 无子块 ⇒ 同级。
@@ -145,10 +147,67 @@ test('Enter 块首拆：前半没有字 ⇒ 属性原地不动，上方空块不
   assert.deepEqual(kept.props, { 'p-task': 'choice-done', _ownProps: ['p-task'], _aliases: ['foo'] }, '属性原地不动，全部留在原块')
 })
 
-test('Enter（第四次修订）空块 + 缩进 ≥ 2 层 ⇒ outdent（Enter 反缩进，不建块）', () => {
+test('Enter（第四次修订）空块 + 缩进 ≥ 2 层 + **同级末块** ⇒ outdent（Enter 反缩进，不建块）', () => {
   const doc = fixture()
-  writeBlockContent(doc.roots[0]!.children[0]!.children[0]!, []) // a11（深度 2）
+  writeBlockContent(doc.roots[0]!.children[0]!.children[0]!, []) // a11（深度 2，且是 a1 的唯一/末块）
   assert.equal(enterKind(doc, 'a11', 0), 'outdent')
+})
+
+/** `a` → `p` → 三个同级子块 `c1` / `c2` / `c3`（都在深度 2，有可反缩进父级） */
+function siblingFixture(): Doc {
+  const c1 = mk('c1', '')
+  const c2 = mk('c2', '')
+  const c3 = mk('c3', '')
+  const p = mk('p', 'p', [c1, c2, c3])
+  const a = mk('a', 'a', [p])
+  return { roots: [a] }
+}
+
+test('Enter 非末尾空块（首块/中间块）⇒ sibling，不反缩进到上一层级', () => {
+  const doc = siblingFixture()
+  assert.equal(enterKind(doc, 'c1', 0), 'sibling', '同级第一个空块按 Enter 应在当前层级新建下一行')
+  assert.equal(enterKind(doc, 'c2', 0), 'sibling', '同级中间空块按 Enter 应在当前层级新建下一行')
+  const b = insertSiblingAfter(doc, 'c1')!
+  assert.equal(locate(doc, b.id)!.parent!.id, 'p', 'sibling 落点应仍在同一父级')
+  assert.equal(locate(doc, b.id)!.index, 1, '新块应紧跟在当前块之后')
+})
+
+test('Enter 同级空块只有末块才 outdent；软删的后继不算末块之后的活兄弟', () => {
+  const doc = siblingFixture()
+  const siblings = doc.roots[0]!.children[0]!.children
+  assert.equal(enterKind(doc, 'c3', 0), 'outdent', '末块空块仍保持反缩进')
+  siblings[2]!.props = { _deletedAt: 1 }
+  assert.equal(enterKind(doc, 'c2', 0), 'outdent', '数组后面有已删块，只要没有活兄弟仍是末块')
+  assert.equal(enterKind(doc, 'c1', 0), 'sibling', 'c2 是活兄弟时 c1 不是末块')
+  siblings[1]!.props = { _deletedAt: 1 }
+  assert.equal(enterKind(doc, 'c1', 0), 'outdent', '后续全软删时首块成为末块')
+})
+
+test('Enter 非末尾/末尾非空块、块首/块中/块尾与折叠语义保持不变', () => {
+  const doc = siblingFixture()
+  const c1 = doc.roots[0]!.children[0]!.children[0]!
+  const c2 = doc.roots[0]!.children[0]!.children[1]!
+  writeBlockContent(c1, textRuns('abcd'))
+  writeBlockContent(c2, textRuns('efgh'))
+
+  assert.equal(enterKind(doc, 'c1', 0), 'split', '非末尾块首仍同级拆（上方空块）')
+  assert.equal(enterKind(doc, 'c1', 2), 'split', '非末尾块中仍同级拆')
+  assert.equal(enterKind(doc, 'c1', 4), 'sibling', '非末尾块尾无子块仍同级建块')
+  assert.equal(enterKind(doc, 'c2', 4), 'sibling', '末块非空无子块仍同级建块')
+
+  c1.children = [mk('c11', 'x')]
+  assert.equal(enterKind(doc, 'c1', 4), 'child', '非末尾块尾展开有子块仍建子块')
+  assert.equal(enterKind(doc, 'c1', 2), 'split', '块中不受子块影响仍同级拆')
+  doc.folded = { c1: true }
+  assert.equal(enterKind(doc, 'c1', 4), 'sibling', '折叠态块尾仍同级')
+})
+
+test('Enter 末块空块带子块时仍按末块反缩进；非末尾空块带子块保留原 child 语义', () => {
+  const doc = siblingFixture()
+  doc.roots[0]!.children[0]!.children[0]!.children = [mk('c11', 'x')]
+  assert.equal(enterKind(doc, 'c1', 0), 'child', '非末尾空块展开有子块：不反缩进，保持 child 语义')
+  doc.roots[0]!.children[0]!.children[2]!.children = [mk('c31', 'x')]
+  assert.equal(enterKind(doc, 'c3', 0), 'outdent', '末块空块即便有子块也仍反缩进')
 })
 
 test('Enter（第四次修订）顶层内容块 / 根块不反缩进；非空块仍走 split', () => {

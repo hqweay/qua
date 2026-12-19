@@ -8,6 +8,7 @@ import {
   ALIASES_PROP,
   ACTIVE_VIEW_PROP,
   CONFLICTS_PROP,
+  DEFAULT_BLOCK_TYPE,
   DEFAULT_DISPLAY_PROPS_PROP,
   DEFAULT_FILTER_PROP,
   DELETED_AT_PROP,
@@ -33,7 +34,7 @@ import {
   type Located,
 } from './model.ts'
 import { canWriteText, isLabelLine, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './types.ts'
-import { isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, textRuns, type Run } from './runs.ts'
+import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, textRuns, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
 import { insertAt, insertManyAt, normalizeSubtreeOrds } from './order.ts'
@@ -332,6 +333,24 @@ export function quoteTailIds(rows: readonly VisibleRow[]): Set<string> {
     last = r.block.id
   }
   if (group !== null && last !== null) out.add(last)
+  return out
+}
+
+/**
+ * **每一段的尾块行**（id 集合）：一个根及其可见子树为一节，节内最后一行是这一节的尾块。
+ *
+ * 页面、日记单日都只有一段；日记流／多根屏按根分段后，**每一段的最后一个块**都该保留
+ * 块标（空行也留写作落点提醒），不能只看全屏最后一行。与 `quoteTailIds` 同一份全量
+ * 可见行口径：虚拟化只切窗口，尾块判定不跟着窗口变。
+ */
+export function sectionTailIds(rows: readonly VisibleRow[]): Set<string> {
+  const out = new Set<string>()
+  let last: string | null = null
+  for (const r of rows) {
+    if (r.depth === 0 && last !== null) out.add(last)
+    last = r.block.id
+  }
+  if (last !== null) out.add(last)
   return out
 }
 
@@ -707,7 +726,7 @@ export function splitBlockIntoFirstChild(doc: Doc, id: string, offset: number): 
  * 必须有单测钉着，否则下次又会被悄悄改掉而门禁全绿。
  *
  * 四支：
- *   · **空块且缩进 ≥ 2 层** ⇒ `outdent`（Enter 退化成反缩进，不建新块）
+ *   · **空块且同级末块且缩进 ≥ 2 层** ⇒ `outdent`（Enter 退化成反缩进，不建新块）
  *   · **块中**（offset < 文本长度）⇒ `split`（同级拆：左半成上方新块，原块保 id/右半/子树）
  *   · **块尾 ＋ 有子块且展开** ⇒ `child`（**首个子块**，插在现有子块之前）
  *   · **块尾 ＋ 无子块 / 折叠** ⇒ `sibling`（同级空块）
@@ -716,11 +735,13 @@ export function splitBlockIntoFirstChild(doc: Doc, id: string, offset: number): 
  *    无身份的内容根中间拆成首子块；有身份的根仍插空首子块。本函数只判非根块。
  *
  * `outdent` 的判据：文本**长度 0**（空格不算）＋ **父块不是 section 根**
- * （即 `loc.parent` 自己还有父块）。顶层内容块（父 = 页/天根）不能反缩进，仍走 `sibling`/`child`。
+ * （即 `loc.parent` 自己还有父块）＋ **当前没有后续未删除的同级块**。
+ * 顶层内容块（父 = 页/天根）不能反缩进，仍走 `sibling`/`child`；
+ * 非末尾空块不能反缩进，跳到下一层级会打断同级续写。
  *
  * 规则的四个分支：
  *   · 折叠 ⇒ 同级；
- *   · 空块（有父块）⇒ 反缩进；
+ *   · 空块且同级末块（有父块）⇒ 反缩进；
  *   · 块中 ⇒ 同级拆（左半在上、原块保右半＋子块）；
  *   · 块尾 ＋ 展开有子块 ⇒ 插首个子块；块尾 ＋ 无子块 ⇒ 同级。
  *
@@ -730,7 +751,7 @@ export function enterKind(doc: Doc, id: string, offset: number): 'split' | 'chil
   const loc = locate(doc, id)
   if (!loc) return 'sibling'
   const len = plainLen(loc.block.content)
-  if (len === 0 && canOutdent(doc, loc.parent)) return 'outdent'
+  if (len === 0 && canOutdent(doc, loc.parent) && nextLiveSibling(doc, loc) === null) return 'outdent'
   if (offset < len) return 'split'
   const expandedWithChildren = hasLiveChildren(loc.block) && !isFolded(doc, id)
   return expandedWithChildren ? 'child' : 'sibling'
@@ -855,6 +876,23 @@ export function bodyKindOf(b: Block): BodyKind | null {
  */
 export function hasBody(b: Block): boolean {
   return bodyKindOf(b) !== null
+}
+
+/**
+ * **块标静息隐藏**：普通可写行、没有身份/身体/行样式图例/脸，正文只有空白或零宽字符。
+ *
+ * 块标对那些块回答的是「这是谁／哪类」（标题级别、页/标签的脸、引用徽章），空内容
+ * 也照样要看见；只隐藏默认圆点这一档。尾块、光标行、选中行与悬停的显露由渲染层与
+ * CSS 按既有状态叠回，不在这里再存一份「是否显示」。
+ */
+export function isQuietMarkerRow(
+  b: Block,
+  opts: { markerText?: string; hasFace?: boolean } = {},
+): boolean {
+  if (opts.markerText !== undefined || opts.hasFace === true) return false
+  if (blockTypeOf(b) !== DEFAULT_BLOCK_TYPE) return false
+  if (!canWriteText(b) || hasIdentity(b) || hasBody(b)) return false
+  return isBlankContent(b.content)
 }
 
 /**
@@ -1594,6 +1632,46 @@ export function dropMoveExternal(
   }
   if (styleOf(tgt.parent) === 'p') return null
   return { parentId: tgt.parent.id, index: tgt.index + (pos === 'after' ? 1 : 0) }
+}
+
+/** 含软删的树里找一块当前的落点（同父同层：恢复后移动要扣掉自己摘走后的位移） */
+function placementIncludingDeleted(doc: Doc, id: string): { parentId: string | null; index: number } | null {
+  let hit: { parentId: string | null; index: number } | null = null
+  walkForest(
+    doc.roots,
+    (b, ctx) => {
+      if (b.id !== id) return
+      hit = { parentId: ctx.parent?.id ?? null, index: ctx.index }
+      return false
+    },
+    { includeDeleted: true },
+  )
+  return hit
+}
+
+/**
+ * 回收站拖拽的落点：**先恢复再移到落点**（被拖块此刻在树上、带删除标记）。
+ *
+ * 落点判据与跨容器拖拽共用 `dropMoveExternal`（同一套 before/after/inside、
+ * 自环/子树、占位型类型守卫）；只多两条：
+ *   · 它确实还在回收站里——普通块不能借这条路径，已恢复/已清除的 id 不悄悄退化成移动；
+ *   · 被拖块仍在目标父的兄弟表里（原位软删）：恢复后再 `tx.move` 会先摘掉它，
+ *     同列表且它排在落点前时下标要减一（与 `dropMove` 的 `removed` 同一格）。
+ */
+export function dropRestoreMove(
+  doc: Doc,
+  dragged: Block,
+  targetId: string | null,
+  pos: 'before' | 'after' | 'inside',
+): MovePlan | null {
+  if (!isDeleted(dragged)) return null
+  const plan = dropMoveExternal(doc, dragged, targetId, pos)
+  if (!plan) return null
+  const from = placementIncludingDeleted(doc, dragged.id)
+  if (from && from.parentId === plan.parentId && from.index < plan.index) {
+    return { parentId: plan.parentId, index: plan.index - 1 }
+  }
+  return plan
 }
 
 /** 拖拽挂载：把 id 挂到 target 的 before/after/inside（自带循环守卫） */

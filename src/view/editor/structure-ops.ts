@@ -22,6 +22,7 @@ import {
   isLabelLine,
   isQuoteContainer,
   isEmbedBlock,
+  isDeleted,
   removableBySplice,
   isJournal,
   locate,
@@ -43,6 +44,7 @@ import {
   siblingMove,
   splitPropsForEnter,
   trashOf,
+  dropRestoreMove,
   typeDeclOf,
   unfoldBlock,
   writeBlockContent,
@@ -196,7 +198,7 @@ export class StructOps {
     const kind = cut ? 'split' : enterKind(this.ed.doc, id, offset)
 
     if (kind === 'outdent') {
-      // 空块 Enter ⇒ 反缩进：不建新块（与这笔里的转换同一笔）
+      // 空块且同级末块 Enter ⇒ 反缩进：不建新块（与这笔里的转换同一笔）
       const plan = outdentMove(this.ed.doc, id)
       if (!plan) return { caret: null }
       tx.move(id, plan.parentId, plan.index)
@@ -667,6 +669,43 @@ export class StructOps {
       tx.restore(id)
     })
     this.ed.structTail()
+    return true
+  }
+
+  /** 回收站拖源此刻仍有效吗：块在树上且带删除标记（已恢复／已清除都拒） */
+  isTrashBlock(id: string): boolean {
+    const b = this.ed.store.loadedObject(id)
+    return b !== undefined && isDeleted(b)
+  }
+
+  /** 拖进正文的「恢复并移动」落点；与普通跨容器拖拽共用 `dropRestoreMove` 的守卫 */
+  private restoreMovePlan(id: string, targetId: string | null, zone: 'before' | 'after' | 'inside'): MovePlan | null {
+    const dragged = this.ed.store.loadedObject(id)
+    if (!dragged) return null
+    const plan = dropRestoreMove(this.ed.doc, dragged, targetId, zone)
+    if (!plan || !this.scopeAllowsMove(id, plan)) return null
+    return plan
+  }
+
+  /**
+   * 回收站块拖进正文：**恢复 + 移动到落点在同一笔事务里**（一次撤销回到回收站原位）。
+   * 落手前重新按当前状态算落点：拖拽期间块被别处恢复/清除或目标变了 ⇒ 静默不写。
+   */
+  restoreFromTrashAt(id: string, targetId: string | null, zone: 'before' | 'after' | 'inside'): boolean {
+    const plan = this.restoreMovePlan(id, targetId, zone)
+    if (!plan) return false
+    this.ed.beginUndoEntry()
+    try {
+      this.ed.write((tx) => {
+        tx.restoreAt(id, plan.parentId, plan.index)
+        tx.patch(id, (x) => (x.modified = Date.now()))
+      })
+    } catch (e) {
+      this.ed.abortUndoEntry()
+      throw e
+    }
+    if (zone === 'inside' && plan.parentId) unfoldBlock(this.ed.doc, plan.parentId)
+    this.ed.structTail({ id, off: 0 })
     return true
   }
 

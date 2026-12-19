@@ -12,6 +12,7 @@
  * ⚠️ 不与浮层系统（layers）混用：说明是被动出现的最低交互层，Esc 归菜单管。
  */
 import { placeNear } from '../../view/place.ts'
+import { systemControlZones } from '../../view/system-controls.ts'
 import { peekModifierHeld } from '../block-refs/peek-intent.ts'
 import { peekTargetOf } from '../block-refs/peek-target.ts'
 
@@ -38,9 +39,20 @@ function layerEl(): HTMLElement {
 function show(target: Element): void {
   const tip = tipOf(target)
   if (!tip) return
+  // 立即显示（键盘聚焦）要取消还在排队的悬停提示：否则旧悬停目标的定时器稍后会把
+  // 当前说明盖成上一个目标的文案（缩放/改窗后指针底下的按钮换了尤其容易撞上）。
+  if (showTimer !== null) {
+    clearTimeout(showTimer)
+    showTimer = null
+  }
   const el = layerEl()
   el.textContent = tip
   el.style.opacity = '0'
+  // 页面 zoom 改变后，元素若停在旧视口外，首次 offsetWidth 可能仍读到旧布局宽（实测 64→28）；
+  // 先挪到原点并强制一次布局，再量盒宽高；opacity 已是 0，这一步不可见。
+  el.style.left = CSS.px(0).toString()
+  el.style.top = CSS.px(0).toString()
+  void el.offsetWidth
   // 先进文档再量（量必须在已挂载之后；落位只算坐标）
   const r = target.getBoundingClientRect()
   const boxW = el.offsetWidth
@@ -55,6 +67,7 @@ function show(target: Element): void {
     align: 'center',
     gap: 6,
     pad: 8,
+    avoid: systemControlZones(),
   })
   el.style.left = `${p.left}px`
   el.style.top = `${p.top}px`

@@ -319,7 +319,8 @@ type LocateResult =
 async function locateExternal(rootId: string, relPath: string): Promise<LocateResult> {
   if (!isSafeAssetRelPath(relPath)) return { status: 'unsafe' }
   const root = loadRoots().find((r) => r.id === rootId)
-  if (!root) return { status: 'offline' }
+  // 这台设备从没授权过这个根（典型：外部引用随库同步到新电脑）：是「缺失」，不是「盘离线」。
+  if (!root) return { status: 'missing' }
   const rs = await probeRoot(root)
   if (rs.state !== 'online') return { status: rs.state }
 

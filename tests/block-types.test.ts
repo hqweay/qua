@@ -72,13 +72,17 @@ test('分割线：一条线可带一句说明——说明是这一行的正文�
   assert.equal(linePlaceholderOf(named, false), t('ui.block.captionAddDivider'))
 })
 
-test('分割线的纵向落点固定在说明末尾：↑/↓ 同读一格；空说明为 0；普通块不规定落点', () => {
+test('分割线的纵向落点固定在说明末尾：上下方向与入口同读一格；空说明为 0；普通块不规定落点', () => {
   assert.equal(isDividerBlock(mkBlock('', { props: { _type: DIVIDER_TYPE } })), true)
   assert.equal(isDividerBlock(mkBlock('正文')), false)
 
   const named = mkBlock('第二部分', { props: { _type: DIVIDER_TYPE } })
-  assert.equal(verticalCaretOffset(named), 4, '有说明：光标停在说明文本之后')
+  assert.equal(verticalCaretOffset(named), 4, '不传方向：有说明停在说明文本之后')
+  assert.equal(verticalCaretOffset(named, { dir: 1 }), 4, '向下进入说明：停在说明文本之后')
+  assert.equal(verticalCaretOffset(named, { dir: -1 }), 4, '从下一块向上回到说明：同样停在说明文本末尾，不落行首')
   assert.equal(verticalCaretOffset(mkBlock('', { props: { _type: DIVIDER_TYPE } })), 0, '空说明：0 既是开头也是末尾')
+  assert.equal(verticalCaretOffset(mkBlock('', { props: { _type: DIVIDER_TYPE } }), { dir: -1 }), 0, '空说明向上也是 0')
+  assert.equal(verticalCaretOffset(mkBlock('', { props: { _type: DIVIDER_TYPE } }), { dir: 1 }), 0, '空说明向下也是 0')
 
   // 加粗等 mark 会把说明拆成多个 run，纵向落点仍是整段 plain 长度（不在 mark 边界停）
   const marked = mkBlock('', { props: { _type: DIVIDER_TYPE } })
@@ -88,6 +92,8 @@ test('分割线的纵向落点固定在说明末尾：↑/↓ 同读一格；空
     { t: 'text', v: '吗' },
   ]
   assert.equal(verticalCaretOffset(marked), 3)
+  assert.equal(verticalCaretOffset(marked, { dir: 1 }), 3)
+  assert.equal(verticalCaretOffset(marked, { dir: -1 }), 3, '带 mark 的说明向上也落 plain 末尾')
 
   // 说明里含原子时按 plain 偏移算（原子占 1 格），与选区/光标坐标系同一口径
   const withAtom = mkBlock('', { props: { _type: DIVIDER_TYPE } })
@@ -97,8 +103,11 @@ test('分割线的纵向落点固定在说明末尾：↑/↓ 同读一格；空
     { t: 'text', v: '后' },
   ]
   assert.equal(verticalCaretOffset(withAtom), 3)
+  assert.equal(verticalCaretOffset(withAtom, { dir: -1 }), 3, '含原子的说明向上也落 plain 末尾')
 
   assert.equal(verticalCaretOffset(mkBlock('普通正文')), null, '普通块保留原规则（浏览器原生列移动/按方向落首尾）')
+  assert.equal(verticalCaretOffset(mkBlock('普通正文'), { dir: -1 }), null, '普通块向上不强制落点')
+  assert.equal(verticalCaretOffset(mkBlock('普通正文'), { dir: 1 }), null, '普通块向下不强制落点')
   assert.equal(verticalCaretOffset(mkBlock('const x = 1', { props: { _type: CODE_TYPE } })), null)
 })
 

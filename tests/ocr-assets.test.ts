@@ -28,7 +28,13 @@ function tmpLibrary(): { db: Db; store: ReturnType<typeof createFolderAssetStore
   return { db: r.db!, store: createFolderAssetStore(r.db!, assets) }
 }
 process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  for (const d of dirs) {
+    try {
+      rmSync(d, { recursive: true, force: true })
+    } catch {
+      /* Windows 上未关闭的 SQLite 句柄会锁住临时目录，退出清理失败不应改变测试结论 */
+    }
+  }
 })
 
 /** 最小 PNG 头：够嗅类型、够读尺寸（不解码） */

@@ -15,30 +15,34 @@ import {
   BrowserWindow,
   Menu,
   MessageChannelMain,
+  Tray,
   app,
   clipboard,
   dialog,
   globalShortcut,
   ipcMain,
+  nativeImage,
   nativeTheme,
   net,
   powerMonitor,
   protocol,
   shell,
+  webContents,
   type MenuItemConstructorOptions,
   type WebContents,
 } from 'electron'
 import { createHttpTransports } from './net/transport.ts'
 import { fetchLinkTitle } from './link-title.ts'
+import { fetchLinkFavicon } from './link-favicon.ts'
 import { textMenuTemplate } from './context-menu.ts'
-import { parseChromeTheme, TITLEBAR_H } from './window-chrome.ts'
+import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { stat as statAsync } from 'node:fs/promises'
 import { Readable } from 'node:stream'
-import { dirname, join, normalize, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path'
 // 文案字典与 renderer **共用同一份**（`src/core/msg.ts` 是零依赖叶子）。菜单是用户可见文案，
 import { setLocale, t } from '../src/core/infra/msg'
 import { BLOCK_LINK_SCHEME, parseBlockLink } from '../src/core/identity/block-link.ts'
@@ -65,12 +69,47 @@ import { DB_SCHEMA_VERSION, libraryId } from '../src/core/identity/library.ts'
 import { isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
 import { loadRegistry } from './library/registry.ts'
 import { restoreFromBackup } from './library/restore.ts'
-import { createRecorder } from './diagnostics/recorder.ts'
+import {
+  aiRunOutcomeOf,
+  createRecorder,
+  type AiRunAgent,
+  type AiRunSurface,
+} from './diagnostics/recorder.ts'
 import type { OpenFailure } from './library/session.ts'
 import { LibraryManager } from './library/windows.ts'
 import { createBossKeyController } from './boss-key.ts'
+import { createThemePluginStore } from './theme-plugins.ts'
+import { createBackgroundResident, residentTrayMenuTemplate } from './background-resident.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
-import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, setSecret as aiSetSecret } from './ai/service.ts'
+import {
+  chat as aiChat,
+  hasSecret as aiHasSecret,
+  probe as aiProbe,
+  readSecretForMain,
+  setSecret as aiSetSecret,
+} from './ai/service.ts'
+import { createWebToolkit, probeMcpServer, type WebToolkit } from './ai/web.ts'
+import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAgentChat } from '../src/core/ai/agents.ts'
+import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
+import {
+  externalMcpForScope,
+  normalizeExternalMcpServer,
+  normalizeExternalMcpServersPrefs,
+  toAgentExternalMcpServers,
+  type AgentExternalMcpServer,
+} from '../src/core/ai/mcp-servers.ts'
+import { normalizeWebPrefs, type AiWebPrefs } from '../src/core/ai/web.ts'
+import {
+  ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES,
+  assistantImageMime, attachmentKindOf,
+} from '../src/core/ai/assistant-attachments.ts'
+import type { McpScope } from './mcp.ts'
+import type { AiStreamEvent } from '../src/core/ai/stream.ts'
+import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp } from './ai/agents.ts'
+import type { AiRunStats } from '../src/core/ai/provider.ts'
+import { scanLocalAgentSkills } from './ai/skills.ts'
+import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
+import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { initCrypto } from './sync/envelope.ts'
 const BOOT_T0 = Date.now()
 
@@ -271,6 +310,109 @@ function resolvePendingApi(id: string, reply: unknown): void {
 let apiTokenStore: ApiTokenStore | null = null
 let apiServer: ApiServer | null = null
 let apiRunning = false
+/** 每个 CLI Agent run 的临时 MCP token（只认 `/mcp`，run 结束即删；不暴露网页工具） */
+const aiMcpTokens = new Map<string, { scope: McpScope; senderId: number; runId: string }>()
+/** 渲染层同步来的当前网页搜索/抓取配置（全局 API token 的 MCP 调用用） */
+let aiWebPrefs: AiWebPrefs | undefined
+function questionTimeoutFromEnv(raw: string | undefined): number {
+  const value = raw === undefined || raw.trim() === '' ? NaN : Number(raw)
+  if (!Number.isFinite(value)) return QUESTION_TIMEOUT_DEFAULT_MS
+  return Math.max(250, Math.min(600_000, Math.floor(value)))
+}
+const questionBroker = createQuestionBroker({
+  timeoutMs: questionTimeoutFromEnv(process.env.QUA_QUESTION_TIMEOUT_MS),
+  sendQuestion: (senderId, payload) => {
+    const wc = webContents.fromId(senderId)
+    if (!wc || wc.isDestroyed()) return false
+    try {
+      wc.send('qua:ai/question', payload)
+      return true
+    } catch {
+      return false
+    }
+  },
+  sendResolved: (senderId, payload) => {
+    const wc = webContents.fromId(senderId)
+    if (!wc || wc.isDestroyed()) return
+    try {
+      wc.send('qua:ai/question-resolved', payload)
+    } catch {
+      /* 窗口关闭中 */
+    }
+  },
+})
+function askMcpQuestion(token: string | undefined, request: AiQuestionRequest): Promise<AiQuestionOutcome> {
+  const entry = token !== undefined && token !== '' ? aiMcpTokens.get(token) : undefined
+  if (!entry) {
+    return Promise.resolve({
+      status: 'unavailable',
+      message: 'qua_ask_user is only available from an active Qua assistant chat',
+    })
+  }
+  // 等待用户回答期间冻结该 CLI run 的执行预算；等待以任何结果结束都在 finally 恢复剩余预算。
+  return pauseAgentRunBudgetDuring(
+    agentRunBudgetKey(entry.senderId, entry.runId),
+    () => questionBroker.ask({ senderId: entry.senderId, token: token ?? '', runId: entry.runId, request }),
+  )
+}
+ipcMain.on('qua:ai/question-result', (e, id: unknown, raw: unknown) => {
+  if (typeof id !== 'string' || id === '') return
+  questionBroker.respond(e.sender.id, id, raw)
+})
+const pendingMcpApprovals = new Map<string, {
+  senderId: number
+  token: string
+  resolve: (allowed: boolean) => void
+  timer: ReturnType<typeof setTimeout>
+}>()
+
+function settleMcpApprovals(predicate: (entry: { senderId: number; token: string }) => boolean): void {
+  for (const [id, pending] of [...pendingMcpApprovals]) {
+    if (!predicate(pending)) continue
+    pendingMcpApprovals.delete(id)
+    clearTimeout(pending.timer)
+    pending.resolve(false)
+  }
+}
+
+ipcMain.on('qua:ai/mcp-approval-result', (e, id: unknown, allowed: unknown) => {
+  if (typeof id !== 'string' || id === '') return
+  const pending = pendingMcpApprovals.get(id)
+  if (!pending || pending.senderId !== e.sender.id) return
+  pendingMcpApprovals.delete(id)
+  clearTimeout(pending.timer)
+  pending.resolve(allowed === true)
+})
+
+function requestMcpApproval(
+  entry: { scope: McpScope; senderId: number; runId: string },
+  token: string,
+  info: { tool: string; args: Record<string, unknown> },
+): Promise<boolean> {
+  if (entry.scope !== 'approval') return Promise.resolve(entry.scope === 'write')
+  const wc = webContents.fromId(entry.senderId)
+  if (!wc || wc.isDestroyed()) return Promise.resolve(false)
+  const id = randomUUID()
+  const pendingWait = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      const pending = pendingMcpApprovals.get(id)
+      if (!pending) return
+      pendingMcpApprovals.delete(id)
+      pending.resolve(false)
+    }, 120_000)
+    pendingMcpApprovals.set(id, { senderId: entry.senderId, token, resolve, timer })
+    try {
+      wc.send('qua:ai/mcp-approval', { id, tool: info.tool, args: info.args })
+    } catch {
+      if (pendingMcpApprovals.get(id)) {
+        pendingMcpApprovals.delete(id)
+        clearTimeout(timer)
+        resolve(false)
+      }
+    }
+  })
+  return pauseAgentRunBudgetDuring(agentRunBudgetKey(entry.senderId, entry.runId), () => pendingWait)
+}
 
 function attachKernel(renderer: WebContents): void {
   const { port1, port2 } = new MessageChannelMain()
@@ -337,8 +479,9 @@ ipcMain.on('kb:locale/set', (_e, locale: unknown) => {
 })
 
 /**
- * 顶栏 token 回送给原生控件条。不设 `color` / `symbolColor` 时，Windows 会在右边缘
- * 画一条自己的灰带，把网页顶栏割成两截；颜色在网页侧现读，壳里不另存调色板。
+ * 顶栏 token 回送给原生控件条。`color` 固定用透明（alpha 0），Windows 不会在右边缘
+ * 画一条自己的灰带，右上角系统按钮背景直接融进网页顶栏；`symbolColor` 在网页侧现读
+ * 顶栏文字色，随主题/系统外观融合，壳里不另存调色板。
  *
  * 同一份载荷还带主题档位，同步到 `nativeTheme.themeSource`：Windows/Linux 上
  * Electron 画的原生菜单（正文选区右键菜单等）按它选亮暗，不同步会与应用暗色主题分叉。
@@ -353,10 +496,10 @@ ipcMain.on('qua:window-chrome', (e, payload: unknown) => {
   if (typeof color !== 'string' || typeof symbolColor !== 'string') return
   if (!cssColor.test(color) || !cssColor.test(symbolColor)) return
   if (process.platform === 'darwin') return
-  // 顶栏在页面缩放下由渲染侧反向补偿、保持基准物理高；控件条高度因此固定不变。
+  // 顶栏在页面缩放下由渲染侧反向补偿、保持基准物理高；控件条高度因此固定不变；背景始终透明。
   BrowserWindow.fromWebContents(e.sender)?.setTitleBarOverlay({
     height: TITLEBAR_H,
-    color,
+    color: TITLEBAR_OVERLAY_COLOR,
     symbolColor,
   })
 })
@@ -377,6 +520,70 @@ const bossKey = createBossKeyController({
   platform: process.platform,
 })
 ipcMain.handle('qua:boss-key/set', (_e, key: unknown) => bossKey.apply(key))
+
+/* ------------------------------------------------------------ 后台常驻（系统托盘） */
+
+/**
+ * 托盘与隐藏只住壳：设备偏好由 renderer 经 `qua:background/set` 同步过来，
+ * 这里只持有运行期状态（启用 = 托盘已创建成功）。托盘不可用一律回 `unavailable`，
+ * 关窗仍走原关闭握手，绝不隐藏出无法恢复的窗口。
+ */
+async function loadTrayIcon(): Promise<Electron.NativeImage> {
+  const candidates = [
+    join(app.getAppPath(), 'build', 'icon.ico'),
+    join(app.getAppPath(), 'build', 'icon.png'),
+    ...(process.resourcesPath ? [join(process.resourcesPath, 'icon.ico')] : []),
+  ]
+  for (const p of candidates) {
+    if (!existsSync(p)) continue
+    const img = nativeImage.createFromPath(p)
+    if (!img.isEmpty()) return img
+  }
+  try {
+    const icon = await app.getFileIcon(process.execPath, { size: 'small' })
+    if (!icon.isEmpty()) return icon
+  } catch {
+    // 取 exe 图标失败时按不可用处理（由控制器保持关闭）
+  }
+  return nativeImage.createEmpty()
+}
+
+const resident = createBackgroundResident({
+  createTray: async (actions) => {
+    let tray: Tray | null = null
+    try {
+      const icon = await loadTrayIcon()
+      if (icon.isEmpty()) return null
+      tray = new Tray(icon)
+      tray.setToolTip(APP_NAME)
+      tray.setContextMenu(
+        Menu.buildFromTemplate(
+          residentTrayMenuTemplate({ show: t('tray.show'), quit: t('tray.quit') }, actions),
+        ),
+      )
+      tray.on('click', actions.show)
+      const handle = tray
+      return {
+        isDestroyed: () => handle.isDestroyed(),
+        destroy: () => {
+          if (!handle.isDestroyed()) handle.destroy()
+        },
+      }
+    } catch (e) {
+      console.warn('[tray] background resident tray unavailable', e)
+      try {
+        if (tray && !tray.isDestroyed()) tray.destroy()
+      } catch {
+        // 创建失败后的清理失败不覆盖 unavailable 回执
+      }
+      return null
+    }
+  },
+  windows: () => BrowserWindow.getAllWindows(),
+  show: () => revealApp(),
+  quit: () => app.quit(),
+})
+ipcMain.handle('qua:background/set', (_e, enabled: unknown) => resident.apply(enabled))
 
 /* ------------------------------------------------------------ 窗口 */
 
@@ -402,6 +609,9 @@ console.log(
 )
 
 const REGISTRY_IO = { file: join(QUA_DATA_ROOT, 'app.json'), reposDir: join(QUA_DATA_ROOT, 'repos') }
+
+/** 主题插件约定目录：`<数据根>/themes/<plugin-id>/`（manifest.json + theme.css + 可选 theme.js）。 */
+const themePluginStore = createThemePluginStore(join(QUA_DATA_ROOT, 'themes'))
 
 /**
  * **恢复启动参数**：`--restore-backup=<快照绝对路径>`（可重复，按出现顺序逐个恢复）。
@@ -429,7 +639,9 @@ const argvRestore = process.argv
  * 拷贝/备份/发给别人都会带走它；诊断数据是这台机器的运行痕迹，不该混进去。
  *
  * ⚠️ 这里**只记形状**（事件种类、封闭枚举、计数、时长）。错误 message、路径、
- *    页面名、笔记正文一律不落盘——判据与负向断言在 `electron/diagnostics/recorder.ts`
+ *    页面名、笔记正文以及 AI 运行的问题/提示词/模型名/工具或 CLI 原始输出一律不落盘；
+ *    每次 `qua:ai/chat` 只写 `ai-run` 安全摘要（surface/agent/outcome/attempts/waited/ms/
+ *    timeoutPhase 等封闭枚举或计数）。判据与负向断言在 `electron/diagnostics/recorder.ts`
  *    的文件头与 `tests/diagnostics.test.ts`。
  */
 const diag = createRecorder({ dir: join(USER_DATA, 'diagnostics') })
@@ -447,6 +659,8 @@ const ISOLATED = argvUserDataDir !== undefined || argvDataDir !== undefined
 if (ISOLATED) {
   ;(globalThis as typeof globalThis & { __quaBossKey?: ReturnType<typeof createBossKeyController> }).__quaBossKey =
     bossKey
+  ;(globalThis as typeof globalThis & { __quaResident?: ReturnType<typeof createBackgroundResident> }).__quaResident =
+    resident
 }
 /**
  * 建一扇库窗口。`libraryId` 交给 renderer 走 `qua.libraryInfo()` 取（不从 URL 传：
@@ -465,12 +679,16 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
    *   `trafficLightPosition` 把它按到我们 42px 顶栏的竖中线上。不用 `frame: false`
    *   加自绘按钮：那会丢掉原生的最大化/全屏语义与无障碍，还要自己处理悬停态。
    * · 其它平台：`hidden` 会连最小化/最大化/关闭一起去掉 ⇒ 必须用
-   *   `titleBarOverlay` 把它们找回来，高度与网页顶栏同高；右侧安全区由 CSS 让出。
+   *   `titleBarOverlay` 把它们找回来，高度与网页顶栏同高；背景透明让系统按钮融进顶栏，
+   *   右侧安全区由 CSS 让出。
    */
   const windowChrome =
     process.platform === 'darwin'
       ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 16, y: 15 } }
-      : { titleBarStyle: 'hidden' as const, titleBarOverlay: { height: TITLEBAR_H } }
+      : {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: { height: TITLEBAR_H, color: TITLEBAR_OVERLAY_COLOR },
+        }
 
   const w = new BrowserWindow({
     ...windowChrome,
@@ -747,6 +965,7 @@ const manager = new LibraryManager({
   writeBounds: (w) => scheduleWriteState(w),
   userDataDir: app.getPath('userData'),
   http: http.fetch,
+  hideOnClose: (win) => resident.hideOnLastWindowClose(win),
 })
 
 manager.installIpc()
@@ -789,6 +1008,17 @@ ipcMain.handle('qua:external/remap', async (e, rootId: unknown) => {
   if (typeof rootId !== 'string' || rootId === '') return { status: 'error', code: 'io' }
   const win = BrowserWindow.fromWebContents(e.sender)
   return remapExternalRootViaDialog(win ?? null, rootId)
+})
+
+/* ------------------------------------------------------------ 主题插件（本机目录） */
+
+ipcMain.handle('qua:theme-plugins/list', () => themePluginStore.list())
+ipcMain.handle('qua:theme-plugins/install', (_e, input: unknown) => themePluginStore.install(input))
+ipcMain.handle('qua:theme-plugins/remove', (_e, sourceKey: unknown) => themePluginStore.remove(sourceKey))
+ipcMain.handle('qua:theme-plugins/reveal', async () => {
+  await themePluginStore.ensureDir()
+  const err = await shell.openPath(themePluginStore.dir)
+  return err === '' ? { ok: true } : { ok: false, reason: 'reveal' }
 })
 
 /* ------------------------------------------------------------ 块链接：外部 deep link */
@@ -1026,26 +1256,378 @@ ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
   })
 })
 
-ipcMain.handle('qua:ai/chat', (_e, req: unknown) => {
+const aiRuns = new Map<string, AbortController>()
+ipcMain.on('qua:ai/cancel', (e, id: unknown) => {
+  if (typeof id === 'string') aiRuns.get(agentRunBudgetKey(e.sender.id, id))?.abort()
+})
+
+function readSecretSafeForMain(id: string): string | null {
+  try {
+    return readSecretForMain(aiDeps, id)
+  } catch {
+    return null
+  }
+}
+
+function webToolkitFor(prefs: AiWebPrefs | undefined): WebToolkit {
+  return createWebToolkit({ http: aiDeps.http, readSecret: readSecretSafeForMain }, prefs)
+}
+
+/** 渲染层在偏好保存/启动时同步网页配置（不含密钥；密钥始终在主进程钥匙串） */
+ipcMain.on('qua:ai/web-config', (_e, raw: unknown) => {
+  aiWebPrefs = normalizeWebPrefs(raw)
+})
+
+/** 设置页「测试搜索」：只回结果或封闭错误，不把 key/原始报文过桥 */
+ipcMain.handle('qua:web/test', async (_e, req: unknown) => {
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
+  if (!r) return { ok: false, error: { code: 'bad-args', message: 'bad request' } }
+  const prefs = normalizeWebPrefs(r.web) ?? aiWebPrefs
+  const query = typeof r.query === 'string' ? r.query : 'Qua'
+  return webToolkitFor(prefs).search(query, 3)
+})
+
+/** 本机技能目录只读扫描：只回净化后的技能列表与坏条目问题，不带路径 */
+ipcMain.handle('qua:ai/skills/scan', () => scanLocalAgentSkills())
+
+/** 外部 MCP 只读探测：发一条 initialize，只回封闭状态，不调用工具也不跟重定向 */
+ipcMain.handle('qua:ai/mcp-probe', async (_e, raw: unknown) => {
+  const server = normalizeExternalMcpServer(raw)
+  if (!server) return { ok: false, state: 'bad-response', message: 'invalid server config' }
+  let token: string | undefined
+  if (server.auth === 'bearer') {
+    const value = readSecretSafeForMain(server.id)
+    if (value === null || value === '') {
+      return { ok: false, state: 'auth', message: 'bearer token is missing' }
+    }
+    token = value
+  }
+  return probeMcpServer(
+    { http: aiDeps.http },
+    {
+      transport: server.transport,
+      url: server.url,
+      ...(server.headers ? { headers: server.headers } : {}),
+      ...(token !== undefined ? { token } : {}),
+    },
+  )
+})
+
+function agentOverridesFrom(raw: unknown): Partial<Record<CliAgentId, { command: string }>> {
+  const out: Partial<Record<CliAgentId, { command: string }>> = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isCliAgentId(id) || typeof value !== 'string') continue
+    const command = value.trim()
+    if (command === '' || command.length > 1024 || /[\u0000-\u001f\u007f]/.test(command)) continue
+    out[id] = { command }
+  }
+  return out
+}
+
+const agentDetectInFlight = new Map<string, Promise<unknown>>()
+const agentDetectCache = new Map<string, { at: number; value: unknown }>()
+const AGENT_DETECT_CACHE_MS = 5000
+
+const CHAT_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/
+const CHAT_IMAGE_DATA_URL_MAX = Math.ceil(ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES / 3) * 4 + 128
+
+function chatImagesFrom(raw: unknown): { mime: string; dataUrl: string }[] | null {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || raw.length > 5) return null
+  const out: { mime: string; dataUrl: string }[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+    const o = item as Record<string, unknown>
+    if (typeof o.mime !== 'string' || typeof o.dataUrl !== 'string') return null
+    if (!CHAT_IMAGE_DATA_URL.test(o.dataUrl) || o.dataUrl.length > CHAT_IMAGE_DATA_URL_MAX) return null
+    if (!o.dataUrl.startsWith(`data:${o.mime};base64,`)) return null
+    out.push({ mime: o.mime, dataUrl: o.dataUrl })
+  }
+  return out
+}
+
+ipcMain.handle('qua:ai/attachment-read-path', (_e, rawPath: unknown) => {
+  if (typeof rawPath !== 'string') return { ok: false, error: 'bad-args' }
+  const path = rawPath.trim()
+  if (path === '' || path.length > 4096 || /[\u0000-\u001f\u007f]/.test(path) || !isAbsolute(path)) {
+    return { ok: false, error: 'bad-args' }
+  }
+  const name = basename(path)
+  const kind = attachmentKindOf(name)
+  if (!kind) return { ok: false, error: 'unsupported', name }
+  let size: number
+  try {
+    const st = statSync(path)
+    if (!st.isFile()) return { ok: false, error: 'unreadable', name }
+    size = st.size
+  } catch {
+    return { ok: false, error: 'unreadable', name }
+  }
+  const max = kind === 'image' ? ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES : ASSISTANT_ATTACHMENT_MAX_BYTES
+  if (size > max) return { ok: false, error: 'too-large', name, size, max }
+  try {
+    const bytes = readFileSync(path)
+    if (bytes.byteLength > max) return { ok: false, error: 'too-large', name, size: bytes.byteLength, max }
+    const mime = kind === 'image' ? assistantImageMime(name) ?? undefined : undefined
+    return {
+      ok: true,
+      name,
+      size: bytes.byteLength,
+      ...(mime ? { mime } : {}),
+      base64: bytes.toString('base64'),
+    }
+  } catch {
+    return { ok: false, error: 'unreadable', name }
+  }
+})
+
+ipcMain.handle('qua:ai/agents/detect', async (_e, rawOverrides: unknown, rawForce: unknown) => {
+  const overrides = agentOverridesFrom(rawOverrides)
+  const force = rawForce === true
+  const key = JSON.stringify(Object.entries(overrides).sort(([a], [b]) => a.localeCompare(b)))
+  const now = Date.now()
+  const cached = agentDetectCache.get(key)
+  if (!force && cached !== undefined && now - cached.at < AGENT_DETECT_CACHE_MS) {
+    return cached.value
+  }
+  const inflight = agentDetectInFlight.get(key)
+  if (inflight !== undefined) return inflight
+  const task = detectCliAgents(overrides, createAgentHostOps(), force ? { force: true } : undefined)
+    .then((value) => {
+      if (agentDetectCache.size >= 16) {
+        const oldest = agentDetectCache.keys().next().value
+        if (oldest !== undefined) agentDetectCache.delete(oldest)
+      }
+      agentDetectCache.set(key, { at: Date.now(), value })
+      return value
+    })
+    .catch(() => [])
+  const tracked = task.finally(() => {
+    if (agentDetectInFlight.get(key) === tracked) agentDetectInFlight.delete(key)
+  })
+  agentDetectInFlight.set(key, tracked)
+  return tracked
+})
+
+ipcMain.handle('qua:ai/agents/login', async (_e, req: unknown) => {
+  const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
+  if (!r || typeof r.id !== 'string' || !isCliAgentId(r.id)) {
+    return { ok: false, state: 'failed', reason: 'bad-args' }
+  }
+  if (r.command !== undefined && (typeof r.command !== 'string' || r.command.length > 1024 || /[\u0000-\u001f\u007f]/.test(r.command))) {
+    return { ok: false, state: 'failed', reason: 'bad-args' }
+  }
+  try {
+    return await loginCliAgent(r.id, typeof r.command === 'string' ? r.command : undefined, createAgentHostOps())
+  } catch {
+    return { ok: false, state: 'failed', reason: 'login-failed' }
+  }
+})
+
+ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
+  const startedAt = Date.now()
+  const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
+  const rawAgentField = r === null ? undefined : r.agent
+  const surface: AiRunSurface = typeof rawAgentField === 'string' ? 'cli' : 'http'
+  const runAgent: AiRunAgent = typeof rawAgentField === 'string' && isCliAgentId(rawAgentField) ? rawAgentField : 'none'
+  let stats: AiRunStats = { attempts: 0 }
+  const onStats = (next: AiRunStats): void => {
+    stats = {
+      attempts: typeof next.attempts === 'number' && Number.isFinite(next.attempts)
+        ? Math.max(0, Math.trunc(next.attempts))
+        : stats.attempts,
+      ...(next.waited === true ? { waited: true } : {}),
+      ...(typeof next.waitedMs === 'number' && Number.isFinite(next.waitedMs) && next.waitedMs > 0
+        ? { waitedMs: next.waitedMs }
+        : {}),
+      ...(next.timeoutPhase !== undefined ? { timeoutPhase: next.timeoutPhase } : {}),
+    }
+  }
+  const recordRun = (outcome: string): void => {
+    const waitedMs = typeof stats.waitedMs === 'number' && Number.isFinite(stats.waitedMs) ? stats.waitedMs : 0
+    diag.aiRun({
+      surface,
+      agent: runAgent,
+      outcome: aiRunOutcomeOf(outcome),
+      attempts: stats.attempts,
+      ms: Date.now() - startedAt,
+      ...(stats.waited === true ? { waited: true } : {}),
+      ...(waitedMs > 0 ? { waitedMs } : {}),
+      ...(stats.timeoutPhase !== undefined ? { timeoutPhase: stats.timeoutPhase } : {}),
+    })
+    diag.flush()
+  }
+  const badArgs = (): { ok: false; reason: 'bad-args' } => {
+    recordRun('bad-args')
+    return { ok: false, reason: 'bad-args' }
+  }
   if (
     !r ||
     typeof r.configId !== 'string' ||
     typeof r.baseUrl !== 'string' ||
     typeof r.model !== 'string' ||
-    typeof r.user !== 'string'
+    typeof r.user !== 'string' ||
+    (r.reasoning !== undefined && typeof r.reasoning !== 'string') ||
+    (r.stream !== undefined && typeof r.stream !== 'boolean')
   ) {
-    return { ok: false, reason: 'bad-args' }
+    return badArgs()
   }
-  return aiChat(aiDeps, {
-    configId: r.configId,
-    baseUrl: r.baseUrl,
-    model: r.model,
-    user: r.user,
-    ...(typeof r.system === 'string' ? { system: r.system } : {}),
-    ...(r.json === true ? { json: true } : {}),
-    ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
-  })
+  const agent = r.agent === undefined ? undefined : isCliAgentId(r.agent) ? r.agent : null
+  if (agent === null) return badArgs()
+  if (
+    r.command !== undefined &&
+    (typeof r.command !== 'string' || r.command.length > 1024 || /[\u0000-\u001f\u007f]/.test(r.command))
+  ) {
+    return badArgs()
+  }
+  const images = chatImagesFrom(r.images)
+  if (images === null) return badArgs()
+  const senderId = e.sender.id
+  const rawRunId = typeof r.runId === 'string' && r.runId.length <= 200 && !/[\u0000-\u001f\u007f]/.test(r.runId)
+    ? r.runId : ''
+  if (r.stream === true && (rawRunId === '' || typeof r.runId !== 'string')) return badArgs()
+  const key = rawRunId !== '' ? agentRunBudgetKey(senderId, rawRunId) : null
+  if (key && aiRuns.has(key)) return badArgs()
+  const controller = new AbortController()
+  let mcpToken: string | null = null
+  const releaseMcpToken = (): void => {
+    const token = mcpToken
+    if (token === null) return
+    mcpToken = null
+    aiMcpTokens.delete(token)
+    settleMcpApprovals(entry => entry.token === token)
+    questionBroker.settle(entry => entry.token === token, 'stopped')
+  }
+  const stop = () => {
+    controller.abort()
+    releaseMcpToken()
+    settleMcpApprovals(entry => entry.senderId === senderId)
+    questionBroker.settle(entry => entry.senderId === senderId, 'stopped')
+  }
+  if (key) {
+    aiRuns.set(key, controller)
+    e.sender.once('destroyed', stop)
+  }
+  // 作用域仅显式请求时生效；缺省/未知一律不注入，避免材料问答等路径意外拿到工具
+  const mcpScope: McpScope | null =
+    agent !== undefined && (r.mcpScope === 'read' || r.mcpScope === 'approval' || r.mcpScope === 'write')
+      && apiRunning && apiTokenStore
+      ? r.mcpScope
+      : null
+  const runMcpToken = mcpScope === null ? null : randomBytes(24).toString('hex')
+  const webPrefs = normalizeWebPrefs(r.web)
+  if (webPrefs !== undefined) aiWebPrefs = webPrefs
+  if (runMcpToken !== null && mcpScope !== null) {
+    mcpToken = runMcpToken
+    aiMcpTokens.set(runMcpToken, {
+      scope: mcpScope,
+      senderId,
+      runId: rawRunId,
+    })
+  }
+  // 外部 MCP 只在完整权限（write）下注入（最小安全控制：只读助手不接外部工具，避免绕过临时令牌作用域）
+  let externalMcp: AgentExternalMcpServer[] = []
+  if (agent !== undefined && mcpScope === 'write') {
+    const servers = normalizeExternalMcpServersPrefs(r.externalMcp) ?? []
+    externalMcp = toAgentExternalMcpServers(
+      externalMcpForScope(mcpScope, servers),
+      (server) => readSecretSafeForMain(server.id),
+    )
+  }
+  const redact = (text: string): string => runMcpToken === null ? text : text.split(runMcpToken).join('***')
+  const streamOnEvent = r.stream === true && rawRunId !== ''
+    ? (event: AiStreamEvent): void => {
+      const sender = e.sender
+      if (sender.isDestroyed()) return
+      const safe: AiStreamEvent = event.type === 'text' || event.type === 'reasoning'
+        ? { type: event.type, delta: redact(event.delta) }
+        : event.type === 'reset'
+          ? { type: 'reset' }
+          : event.type === 'status'
+            ? { type: 'status', state: event.state }
+            : {
+                type: 'tool',
+                id: redact(event.id),
+                ...(event.name !== undefined ? { name: redact(event.name) } : {}),
+                ...(event.args !== undefined ? { args: redact(event.args) } : {}),
+                ...(event.status !== undefined ? { status: event.status } : {}),
+                ...(event.output !== undefined ? { output: redact(event.output) } : {}),
+                ...(event.error !== undefined ? { error: redact(event.error) } : {}),
+              }
+      try {
+        sender.send('qua:ai/stream', { runId: rawRunId, event: safe })
+      } catch {
+        /* 窗口关闭中不再推流 */
+      }
+    }
+    : undefined
+  let task: Promise<unknown>
+  try {
+    task = agent
+      ? runAgentChat(
+          {
+            agent,
+            ...(typeof r.command === 'string' && r.command !== '' ? { command: r.command } : {}),
+            model: r.model,
+            user: r.user,
+            ...(typeof r.system === 'string' ? { system: r.system } : {}),
+            ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+            ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
+            ...(externalMcp.length > 0 ? { externalMcp } : {}),
+            ...(key !== null ? { budgetKey: key } : {}),
+            signal: controller.signal,
+            ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),
+            onStats,
+          },
+          createAgentHostOps(),
+        )
+      : aiChat(
+          aiDeps,
+          {
+            configId: r.configId,
+            baseUrl: r.baseUrl,
+            model: r.model,
+            user: r.user,
+            ...(images.length ? { images } : {}),
+            ...(typeof r.system === 'string' ? { system: r.system } : {}),
+            ...(r.json === true ? { json: true } : {}),
+            ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
+            ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+            onStats,
+          },
+          controller.signal,
+          streamOnEvent,
+        )
+  } catch (err) {
+    releaseMcpToken()
+    if (key) {
+      aiRuns.delete(key)
+      e.sender.removeListener('destroyed', stop)
+    }
+    recordRun('other')
+    throw err
+  }
+  return task
+    .then(
+      (result) => {
+        const ok = result !== null && typeof result === 'object' && (result as { ok?: unknown }).ok === true
+        const reason = result !== null && typeof result === 'object' ? (result as { reason?: unknown }).reason : undefined
+        recordRun(ok ? 'ok' : typeof reason === 'string' ? reason : 'other')
+        return result
+      },
+      (err: unknown) => {
+        recordRun('other')
+        throw err
+      },
+    )
+    .finally(() => {
+      releaseMcpToken()
+      if (key) {
+        aiRuns.delete(key)
+        e.sender.removeListener('destroyed', stop)
+      }
+    })
 })
 
 /** 写／清一条配置的密钥（空串＝清空）。值只往钥匙串去，不落别处。 */
@@ -1057,7 +1639,11 @@ ipcMain.handle('qua:ai/set-secret', (_e, configId: unknown, secret: unknown) => 
 /** 这条配置有没有密钥（表单只显示「有／没有」） */
 ipcMain.handle('qua:ai/has-secret', (_e, configId: unknown) => {
   if (typeof configId !== 'string') return { ok: false, has: false }
-  return { ok: true, has: aiHasSecret(aiDeps, configId) }
+  try {
+    return { ok: true, has: aiHasSecret(aiDeps, configId) }
+  } catch {
+    return { ok: false }
+  }
 })
 
 
@@ -1065,6 +1651,12 @@ ipcMain.handle('qua:ai/has-secret', (_e, configId: unknown) => {
 ipcMain.handle('qua:link/fetch-title', (_e, raw: unknown) => {
   if (typeof raw !== 'string') return { ok: false, reason: 'bad-url' }
   return fetchLinkTitle(raw, http.fetch)
+})
+
+/** 链接站点图标：只回受控 data URL 或封闭失败码，不把原始字节/异常带过桥 */
+ipcMain.handle('qua:link/fetch-favicon', (_e, raw: unknown) => {
+  if (typeof raw !== 'string') return { ok: false, reason: 'bad-url' }
+  return fetchLinkFavicon(raw, http.fetch)
 })
 
 /**
@@ -1445,26 +2037,40 @@ function watchRendererCrash(w: BrowserWindow): void {
   })
 }
 
+/** 聚焦最后聚焦的那扇窗口（恢复「上次全部窗口」后置）；没有存活窗口返回 false。 */
+function focusLastAppWindow(): boolean {
+  const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
+  const w = wins[wins.length - 1]
+  if (!w) return false
+  if (w.isMinimized()) w.restore()
+  w.show()
+  w.focus()
+  return true
+}
+
+/** 托盘「显示」入口：先恢复老板键/后台常驻藏起来的窗口，都没有再聚焦最后窗或重开最后库。 */
+function revealApp(): void {
+  const bossRevealed = bossKey.revealHidden()
+  const residentRevealed = resident.restoreHidden()
+  if (bossRevealed || residentRevealed) return
+  if (!focusLastAppWindow() && bootReady) bootLibraries()
+}
+
 // 单实例：第二次从 Finder 双击只是把已有窗口拉到前面（而不是起第二个 app 抢同一份库）
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_e, commandLine) => {
     const link = commandLine.find((a) => a.startsWith(`${BLOCK_LINK_SCHEME}://`))
-    // 老板键藏着的窗口先按快照恢复（保住原来的焦点顺序）；再投块链接
-    const revealed = bossKey.revealHidden()
+    // 老板键/后台常驻藏着的窗口先恢复（保住原来的焦点顺序）；再投块链接
+    const bossRevealed = bossKey.revealHidden()
+    const residentRevealed = resident.restoreHidden()
     if (link) {
       handleBlockLink(link)
       return
     }
-    if (revealed) return
-    // v1：聚焦最后聚焦的那扇窗口（恢复「上次全部窗口」后置）
-    const wins = BrowserWindow.getAllWindows()
-    const w = wins[wins.length - 1]
-    if (!w) return
-    if (w.isMinimized()) w.restore()
-    w.show()
-    w.focus()
+    if (bossRevealed || residentRevealed) return
+    focusLastAppWindow()
   })
 
   void app.whenReady().then(async () => {
@@ -1494,10 +2100,21 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle(THUMB_SCHEME, serveThumb)
     bootLibraries()
     bootReady = true
+    // 预热 OpenCode ACP 常驻工作进程：首次消息不再等 CLI/提供方目录冷启动
+    setTimeout(() => prewarmOpenCodeAcp(), 600)
+    app.on('will-quit', () => disposeOpenCodeAcpPool())
     // 本机接口基座：绑不上（端口被占用）只记一笔、设置面如实说未运行，不挡开窗
     apiTokenStore = createApiTokenStore(join(app.getPath('userData'), 'qua-api.json'))
     apiServer = createApiServer({
       token: () => apiTokenStore!.token(),
+      mcpTokenScope: (token) => aiMcpTokens.get(token)?.scope ?? null,
+      approveMcpWrite: (token, info) => {
+        const entry = aiMcpTokens.get(token)
+        if (!entry) return Promise.resolve(false)
+        return requestMcpApproval(entry, token, info)
+      },
+      webTools: () => webToolkitFor(aiWebPrefs),
+      askMcpQuestion,
       forward: forwardApiInvoke,
       // dev 排障打印入参（审计默认只记指纹不记内容）；正式包关，环境变量可临时打开
       logArgs: () => !app.isPackaged || process.env.QUA_API_LOG_ARGS === '1',
@@ -1515,8 +2132,10 @@ if (!app.requestSingleInstanceLock()) {
     if (initial) handleBlockLink(initial)
 
     app.on('activate', () => {
-      // 老板键藏起来的窗口：点 Dock 图标先恢复它们（不另开窗）
-      if (bossKey.revealHidden()) return
+      // 老板键/后台常驻藏起来的窗口：点 Dock 图标先恢复它们（不另开窗）
+      const bossRevealed = bossKey.revealHidden()
+      const residentRevealed = resident.restoreHidden()
+      if (bossRevealed || residentRevealed) return
       // macOS：点 Dock 图标且没有窗口时重开最后库
       if (BrowserWindow.getAllWindows().length === 0) bootLibraries()
     })
@@ -1533,6 +2152,7 @@ if (!app.requestSingleInstanceLock()) {
   let quitting = false
   app.on('before-quit', (e) => {
     bossKey.unregister()
+    resident.dispose()
     if (quitting) return
     e.preventDefault()
     quitting = true
@@ -1550,5 +2170,6 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.on('will-quit', () => {
     bossKey.unregister()
+    resident.dispose()
   })
 }

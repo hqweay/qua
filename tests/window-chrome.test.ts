@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   TITLEBAR_H,
+  TITLEBAR_OVERLAY_COLOR,
   chromePayloadKey,
   normalizePageZoom,
   pageZoomCssVars,
@@ -57,9 +58,15 @@ test('非法或越界的缩放值退回 100% / 收进 0.25–5，不产生零或
   assert.equal(normalizePageZoom(10), 5)
 })
 
-test('主进程控件条高度固定为 TITLEBAR_H（不随 zoomFactor 放大）', () => {
+test('主进程控件条高度固定为 TITLEBAR_H（不随 zoomFactor 放大）且背景透明可随主题融合', () => {
   const main = read('../electron/main.ts')
-  assert.match(main, /setTitleBarOverlay\(\{\s*height:\s*TITLEBAR_H,/, '窗口 chrome 回送应把控件条高度固定为 TITLEBAR_H')
+  const preload = read('../electron/preload.ts')
+  const chrome = read('../electron/window-chrome.ts')
+  assert.equal(TITLEBAR_OVERLAY_COLOR, 'rgba(0, 0, 0, 0)')
+  assert.match(chrome, /TITLEBAR_OVERLAY_COLOR\s*=\s*'rgba\(0, 0, 0, 0\)'/, '透明底色常量应 alpha 0')
+  assert.match(main, /setTitleBarOverlay\(\{\s*height:\s*TITLEBAR_H,\s*color:\s*TITLEBAR_OVERLAY_COLOR,/, '窗口 chrome 回送应把控件条高度固定为 TITLEBAR_H 且背景透明')
+  assert.match(main, /titleBarOverlay:\s*\{\s*height:\s*TITLEBAR_H,\s*color:\s*TITLEBAR_OVERLAY_COLOR\s*\}/, '建窗初始 titleBarOverlay 也应背景透明')
+  assert.match(preload, /const color = TITLEBAR_OVERLAY_COLOR/, 'preload 回送透明底色而不是 body 背景色')
   assert.doesNotMatch(main, /titlebarOverlayHeight|height:\s*Math\.(round|ceil)\(/, '控件条高度不应再按 zoomFactor 计算')
 })
 
@@ -96,9 +103,11 @@ test('顶栏反向补偿与槽让位用同一对 zoom 变量：顶栏反向 zoom
   )
   assert.match(
     shell,
-    /minmax\(var\(--topbar-right-min\),\s*calc\(var\(--dock-right-w\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)/,
-    '顶栏右列宽应跟随缩放后的右槽物理宽',
+    /minmax\(var\(--topbar-left-min\),\s*calc\(var\(--dock-left-w\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\)\s*minmax\(0,\s*1fr\)\s*var\(--topbar-right-min\);/,
+    '顶栏右列只留原生窗口控件安全区，不随右槽宽变化（右端齿轮/工具开关左右槽不漂）',
   )
+  const topbarGrid = shell.match(/#topbar\s*\{[\s\S]*?\}/)?.[0] ?? ''
+  assert.doesNotMatch(topbarGrid, /--dock-right-w|--dock-right-fit-w/, '顶栏列宽不得再绑定右槽宽')
   assert.match(shell, /env\(titlebar-area-x,\s*0px\)\s*\*\s*var\(--qua-page-zoom,\s*1\)/, '左让位 env 应换算回物理 DIP')
   assert.match(
     shell,
@@ -109,19 +118,178 @@ test('顶栏反向补偿与槽让位用同一对 zoom 变量：顶栏反向 zoom
   assert.match(slots, /top:\s*var\(--ui-topbar-inset\);/, '槽宽度手柄同样从顶栏下缘开始')
   assert.match(
     shell,
-    /body:not\(\[data-dock-right='closed'\]\)\s*#app\s*\{[^}]*--dock-right-fit-w:\s*max\(\s*var\(--dock-right-w\),\s*calc\(var\(--topbar-right-min\)\s*\*\s*var\(--qua-page-zoom-inv,\s*1\)\)/,
-    '缩小时右槽列宽应不小于固定尺寸的右槽抬头，二者边界不错位',
+    /body:not\(\[data-dock-left='closed'\]\)\s*#app\s*\{[^}]*--dock-left-fit-w:\s*max\(\s*var\(--dock-left-w\),\s*calc\(var\(--topbar-left-min\)\s*\*\s*var\(--qua-page-zoom-inv,\s*1\)\)/,
+    '缩小时左槽列宽应不小于固定尺寸的顶栏左区（开关＋工具容器），左区与左槽边界不错位',
+  )
+  assert.doesNotMatch(
+    shell,
+    /--dock-right-fit-w:\s*max\(\s*var\(--dock-right-w\),\s*calc\(var\(--topbar-right-min\)/,
+    '右槽不再为顶栏抬头撑最小宽：右格只留系统窗控安全区',
+  )
+  assert.match(
+    shell,
+    /#topbar\s*\{[\s\S]*?min-inline-size:\s*calc\(100vw\s*\*\s*var\(--qua-page-zoom,\s*1\)\);/,
+    '顶栏宽度以视口为底：助手切到右槽共享面板/中心标签页时顶栏不被压窄，右端窗控间距不漂',
   )
 })
 
-test('顶栏图标统一用 --ui-icon-topbar（18px），按钮命中区仍是 --ui-row-h', () => {
+test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；第二行编辑器抬头放助手、可拖命令条与过滤', () => {
+  const html = read('../index.html')
+  const shell = read('../src/styles/shell.css')
+  const center = read('../src/styles/center.css')
+  const chrome = read('../src/ui/chrome/chrome.ts')
+  const main = read('../src/main.ts')
+  const assistantRail = read('../src/styles/assistant-rail.css')
+
+  const leftHead = html.slice(html.indexOf('id="dock-left-head"'), html.indexOf('class="topbar-main"'))
+  const leftToggle = leftHead.indexOf('id="dock-left-collapse"')
+  const leftTools = leftHead.indexOf('id="topbar-left-tools"')
+  assert(leftToggle >= 0, '左槽开关应住顶栏左区 #dock-left-head（槽收起仍在顶栏里）')
+  assert(leftTools > leftToggle, '左区工具容器 #topbar-left-tools 应在固定左开关之后')
+  assert(!leftHead.includes('id="topbar-pins"'), '固定左开关与左区容器不混进入口条排序')
+  assert(!leftHead.includes('pin-add'), '左区不再有添加入口（第二行也不留 +，只保留第一行 …）')
+
+  const topbarMain = html.slice(html.indexOf('class="topbar-main"'), html.indexOf('id="dock-right-head"'))
+  const tabs = topbarMain.indexOf('class="topbar-tabs"')
+  const centerTabs = topbarMain.indexOf('id="center-tabs"')
+  const tabAdd = topbarMain.indexOf('id="center-tab-add"')
+  const tabList = topbarMain.indexOf('id="center-tab-list"')
+  const rightPins = topbarMain.indexOf('id="topbar-right-pins"')
+  const rightTools = topbarMain.indexOf('id="topbar-right-tools"')
+  assert(tabs >= 0 && centerTabs > tabs && tabAdd > centerTabs && tabList > centerTabs, '第一行中部应有左对齐真实页签（关闭/新建 + 在条内）与全部页签入口')
+  assert(rightPins > tabList && rightTools > rightPins, '第一行右端顺序：页签 → 上行常用命令区（…）→ 右槽开关')
+  assert(topbarMain.includes('id="dock-right-collapse"'), '右槽开关应留在第一行 #topbar-right-tools')
+  assert(!topbarMain.includes('data-assistant-toggle'), '助手入口应回到第二行，不在第一行')
+  const rightHead = html.slice(html.indexOf('id="dock-right-head"'), html.indexOf('</header>'))
+  assert(!/<button\b|topbar-(pins|left-tools|right-pins|right-tools|sync|update)/.test(rightHead), '最右格只留系统窗控安全区，不放按钮')
+
+  const centerHead = html.slice(html.indexOf('id="center-head"'), html.indexOf('id="scroll"'))
+  assert(centerHead.includes('id="topbar-pins"'), '可拖命令入口条应搬到第二行 #center-head')
+  assert(centerHead.includes('id="center-filter"'), '过滤留在第二行编辑器抬头最右')
+  assert(/id="center-head"[^>]*\bhidden\b/.test(centerHead), '第二行编辑器抬头模板默认 hidden，只在编辑区由装配层打开')
+  assert(!centerHead.includes('id="center-tabs"'), '页签已上移第一行，不再住 #center-head')
+  assert(!centerHead.includes('id="dock-right-collapse"'), '右槽开关留在第一行，不再住 #center-head')
+  assert(!centerHead.includes('data-assistant-toggle'), '助手入口由装配层插入 #center-head 的 #center-filter 前，不在模板里写死')
+  assert(
+    main.includes('chrome.centerHeadEl') &&
+      main.includes('chrome.centerFilterEl') &&
+      main.includes('filter.before(toggle)'),
+    '桌面助手入口应插在 Chrome 自持的 #center-head 的 #center-filter 左侧（命令条在左、星标紧贴过滤；Web 不创建）',
+  )
+
+  assert.match(
+    shell,
+    /#topbar\s+\.dock-toggle\[aria-expanded='true'\]\s*\{\s*color:\s*var\(--ui-text-secondary\);/,
+    '顶栏左右开关展开态同一条静默状态色',
+  )
+  assert.match(shell, /\.topbar-left-tools\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;/, '左区工具容器占满开关之后剩余宽度且可收缩')
+  assert.match(
+    shell,
+    /--topbar-left-tools-min:\s*calc\(2 \* var\(--ui-topbar-btn\) \+ var\(--ui-gap-2\)\);/,
+    '左区最小宽默认后退/前进两格按新的顶栏按钮命中区（--ui-topbar-btn）算，页面缩小或槽最窄时不把默认入口挤进更多',
+  )
+  assert.match(
+    shell,
+    /--topbar-left-min:\s*calc\([^;]*var\(--topbar-left-tools-min\)/,
+    '左格最小宽应含固定开关与左区工具最小宽，左槽收缩时开关与默认后退/前进仍完整可点',
+  )
+  assert.match(shell, /body\[data-topbar-drop-active='1'\]\s+\.topbar-pins,\s*body\[data-topbar-drop-active='1'\]\s+\.topbar-right-pins,/, '拖放活跃时下行入口条与上行右端命令条都收指针')
+  assert.match(shell, /#dock-left-head\s*\{[^}]*min-width:\s*0;[^}]*padding-inline:\s*var\(--topbar-left-pad\)\s+var\(--ui-gap-4\);/, '左区开头让出原生安全区并贴齐左槽纸面')
+  assert.match(shell, /body\[data-dock-left='closed'\]\s+#topbar\s*\{[^}]*minmax\(var\(--topbar-left-min\),\s*max-content\)/, '左槽收起后左区工具按内容留宽，不随槽一起藏掉')
+  assert.match(shell, /\.topbar-tabs\s*\{[^}]*height:\s*var\(--ui-tab-h\);/, '第一行页签区高度跟随放大后的 --ui-tab-h')
+  assert.match(shell, /#topbar \.center-tab,[\s\S]*?-webkit-app-region:\s*no-drag;/, '页签搬进顶栏后逐个标回 no-drag（空白仍可拖窗）')
+  assert.match(shell, /\.topbar-pins,\s*\.topbar-right-pins\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;/, '下行命令条与上行右端命令条都不抢满宽、可收缩')
+  assert.match(shell, /\.center-head \.pin-gap\s*\{\s*flex:\s*0 0 0;/, '下行命令条空白带不撑开，左右两段按内容成组靠右')
+  assert.match(shell, /\.topbar-right-tools\s*\{[^}]*flex:\s*0 0 auto;[^}]*height:\s*100%;/, '第一行右端右槽开关不参与伸缩、贴安全区左侧')
+  assert.match(
+    center,
+    /\.center-head\s*\{[^}]*position:\s*absolute;[^}]*inset-block-start:\s*var\(--ui-topbar-inset\);[^}]*z-index:\s*var\(--ui-z-chrome\);[^}]*justify-content:\s*flex-end;[^}]*background:\s*transparent;[^}]*pointer-events:\s*none;/,
+    '第二行编辑器抬头应是不占流式行高、背景透明的绝对覆盖层且空区穿透点击',
+  )
+  assert.match(
+    center,
+    /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*1 1 auto;[^}]*justify-content:\s*flex-end;[^}]*min-width:\s*0;[^}]*pointer-events:\s*none;/,
+    '下行可拖命令条占满助手星标左侧整条、内容靠右成组，空闲时容器穿透给编辑器',
+  )
+  assert.match(
+    center,
+    /\.center-head\s*>\s*\.topbar-pins\s*>\s*button\s*\{[^}]*pointer-events:\s*auto;/,
+    '入口条按钮自身接收点击与起拖',
+  )
+  assert.match(
+    center,
+    /body\[data-topbar-drop-active='1'\]\s+\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*pointer-events:\s*auto;/,
+    '拖拽进行中整条命令条（含星标左侧空白带）接住落点',
+  )
+  assert.match(
+    center,
+    /\.center-head\s*>\s*\.center-filter,\s*\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{[^}]*flex:\s*0 0 auto;[^}]*pointer-events:\s*auto;/,
+    '过滤与助手按钮留在覆盖层内并单独接收点击',
+  )
+  assert.match(center, /\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{/, '助手入口回到第二行编辑器抬头')
+  assert.match(
+    center,
+    /\.center-surface\s*\{[^}]*padding:\s*0\s+var\(--ui-doc-pad\)\s+var\(--ui-gap-7\);/,
+    '中心表面面体不再为覆盖层预留顶距（抬头只在编辑区，非编辑面整行隐藏）',
+  )
+  assert.doesNotMatch(center, /\.center-head\s*>\s*\.dock-toggle\s*\{/, '中心列抬头不再管右槽开关')
+  assert.match(assistantRail, /#center-head \[data-assistant-toggle\]\[data-active='1'\]/, '助手入口激活态挂第二行编辑器抬头')
+  assert.doesNotMatch(assistantRail, /#topbar \[data-assistant-toggle\]/, '助手入口样式不再挂第一行顶栏')
+  const dockUi = read('../src/ui/dock/dock.ts')
+  const iconsUi = read('../src/view/icons.ts')
+  assert.match(dockUi, /'qua:dock-left-open'/, '左槽展开态用自绘窗框＋左侧实心条')
+  assert.match(dockUi, /'qua:dock-right-open'/, '右槽展开态用自绘窗框＋右侧实心条')
+  assert.match(dockUi, /'qua:dock-left-closed'/, '左槽收起态用同外框＋左侧细竖线表达窄边仍在')
+  assert.match(dockUi, /'qua:dock-right-closed'/, '右槽收起态用同外框＋右侧细竖线表达窄边仍在')
+  assert.doesNotMatch(dockUi, /'qua:dock-empty'/, '槽收起态不再退回空框字形')
+  assert.doesNotMatch(dockUi, /lucide:(?:panel-left|panel-right|square)/, '槽开关不再复用 Lucide 面板/方框图标')
+  const leftOpenAt = iconsUi.indexOf("'qua:dock-left-open'")
+  const rightOpenAt = iconsUi.indexOf("'qua:dock-right-open'")
+  const leftClosedAt = iconsUi.indexOf("'qua:dock-left-closed'")
+  const rightClosedAt = iconsUi.indexOf("'qua:dock-right-closed'")
+  assert.ok(leftOpenAt > 0 && rightOpenAt > leftOpenAt && leftClosedAt > rightOpenAt && rightClosedAt > leftClosedAt, '四个槽开关字形按左右开合顺序排在同表')
+  const leftOpenGlyph = iconsUi.slice(leftOpenAt, rightOpenAt)
+  const rightOpenGlyph = iconsUi.slice(rightOpenAt, leftClosedAt)
+  const leftClosedGlyph = iconsUi.slice(leftClosedAt, rightClosedAt)
+  const rightClosedGlyph = iconsUi.slice(rightClosedAt, iconsUi.indexOf('as const', rightClosedAt))
+  const dockFrame = '<rect x="3" y="3" width="18" height="18" rx="3" />'
+  assert.ok(
+    leftOpenGlyph.includes(dockFrame) &&
+      rightOpenGlyph.includes(dockFrame) &&
+      leftClosedGlyph.includes(dockFrame) &&
+      rightClosedGlyph.includes(dockFrame),
+    '四个槽开关字形共用同一与 Lucide 同满框的圆角窗框',
+  )
+  assert.match(leftOpenGlyph, /<rect x="6\.5" y="7" width="3" height="10" rx="1\.5" fill="currentColor" stroke="none" \/>/, '左槽展开态左内嵌粗圆头实心竖条')
+  assert.match(rightOpenGlyph, /<rect x="14\.5" y="7" width="3" height="10" rx="1\.5" fill="currentColor" stroke="none" \/>/, '右槽展开态右内嵌粗圆头实心竖条（与左镜像）')
+  assert.match(leftClosedGlyph, /<rect x="7\.25" y="7" width="1\.5" height="10" rx="0\.75" fill="currentColor" stroke="none" \/>/, '左槽收起态槽侧细竖线（明显比展开态轻，不留空框）')
+  assert.match(rightClosedGlyph, /<rect x="15\.25" y="7" width="1\.5" height="10" rx="0\.75" fill="currentColor" stroke="none" \/>/, '右槽收起态槽侧细竖线（与左镜像）')
+  assert.match(chrome, /leftToolsEl:\s*HTMLElement/, 'Chrome 装配接口暴露左区工具容器供装配层填充')
+  assert.match(chrome, /rightPinsEl:\s*HTMLElement/, 'Chrome 装配接口暴露第一行右端常用命令容器')
+  assert.match(chrome, /const leftToolsEl = must\('topbar-left-tools'\)/, 'Chrome 构造时自持左区工具容器')
+  assert.match(chrome, /const rightPinsEl = must\('topbar-right-pins'\)/, 'Chrome 构造时自持第一行右端常用命令容器')
+})
+
+test('顶栏图标统一用 --ui-icon-topbar（20px），按钮命中区走放大的 --ui-topbar-btn', () => {
   const tokens = read('../src/styles/tokens.css')
   const shell = read('../src/styles/shell.css')
-  assert.match(tokens, /--ui-icon-topbar:\s*18px;/, '应声明顶栏统一图标档 token')
+  assert.match(tokens, /--ui-icon-topbar:\s*20px;/, '应声明更大的顶栏统一图标档 token')
+  assert.match(tokens, /--ui-topbar-btn:\s*32px;/, '顶栏/第二行工具按钮命中区应放大到 32px')
+  assert.match(tokens, /--ui-tab-h:\s*34px;/, '页签高度应放大到 34px')
   assert.match(
     shell,
     /#topbar \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-topbar\);[^}]*block-size:\s*var\(--ui-icon-topbar\);/,
     '顶栏所有图标（含 data-size=sm 的入口条图标）统一放大到顶栏档',
+  )
+  assert.match(
+    shell,
+    /#center-head \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-topbar\);[^}]*block-size:\s*var\(--ui-icon-topbar\);/,
+    '第二行编辑器抬头工具图标同样放大到顶栏档',
+  )
+  assert.match(
+    shell,
+    /\.topbar-btn,\s*\.center-filter\s*\{[^}]*width:\s*var\(--ui-topbar-btn\);[^}]*height:\s*var\(--ui-topbar-btn\);/,
+    '顶栏按钮与过滤按钮共用放大的命中区 token',
   )
 })
 

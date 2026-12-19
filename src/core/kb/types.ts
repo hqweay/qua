@@ -222,6 +222,14 @@ export interface Tx {
    * 恢复的是操作根：整棵子树随它一起重新可见。
    */
   restore(id: string): void
+  /**
+   * 从回收站恢复一块并**在同一笔事务里**移到新落点（`parentId`/`index` 口径同 `move`）。
+   *
+   * 为什么不用 `restore` + `move` 两步：删除态块在出口更新索引前按可见树读不到
+   * 自己的父（`require` 只认可见块），独立 `move` 会摘错列表；同笔还让「恢复 +
+   * 移动」共享一份撤销捕获（一次撤销回到回收站原位）。
+   */
+  restoreAt(id: string, parentId: string | null, index: number): void
 
   /**
    * 写一个属性槽。**一格一个地址**：`block:<id>.prop:<name>` 这一格现在的值。

@@ -1,0 +1,4 @@
+/* 顶栏左区工具容器（红区）的拖拽末端落点线；容器几何在 shell.css，不在本片重写 */
+:where(#topbar-left-tools, .topbar-left-tools)[data-drop-end='left'] {
+  box-shadow: inset 2px 0 0 var(--ui-accent);
+}

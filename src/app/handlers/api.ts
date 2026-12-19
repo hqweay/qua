@@ -8,4 +8,12 @@ export const API_HANDLERS: Record<string, Handler> = {
   'core.api/insert-markdown': (a, app) => app.apiInsertMarkdown(a),
   'core.api/find-blocks': (a, app) => app.apiFindBlocks(a),
   'core.api/ensure-property': (a, app) => app.apiEnsureProperty(a),
+  'core.api/get-block': (a, app) => app.apiGetBlock(a),
+  'core.api/update-block': (a, app) => app.apiUpdateBlock(a),
+  'core.api/delete-block': (a, app) => app.apiDeleteBlock(a),
+  'core.api/create-page': (a, app) => app.apiCreatePage(a),
+  'core.api/ensure-journal': (a, app) => app.apiEnsureJournal(a),
+  'core.api/create-query': (a, app) => app.apiCreateQuery(a),
+  'core.api/move-block': (a, app) => app.apiMoveBlock(a),
+  'core.api/schema': (a, app) => app.apiSchema(a),
 }

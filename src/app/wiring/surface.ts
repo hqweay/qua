@@ -14,7 +14,7 @@
 import { type SettingsSection, type SurfaceRef } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
-import { TrashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { TrashCard, type DockContentDeps } from '../../ui/dock/dock-content.ts'
 import { syncChildren } from '../../ui/chrome/reconcile.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
@@ -48,6 +48,8 @@ export interface SurfaceDeps {
   readerDeps: () => ReaderFaceDeps
   /** 播放面的依赖（来源地址/标题／回大纲——同样全在装配层） */
   playerDeps: () => PlayerFaceDeps
+  /** 助手的单一会话视图挂到中心表面；返回值在切走/关闭表面时把视图收回隐藏位 */
+  mountAssistant: (host: HTMLElement) => () => void
 }
 
 /** 中心这一刻在前的「面」：表面 tab 之一，或块 tab 的阅读面 */
@@ -68,6 +70,8 @@ export function setupSurface(deps: SurfaceDeps) {
   let searchFace: SearchFace | null = null
   /** 设置面实例：同一条寿命（终点面不保留状态，回来现读偏好） */
   let settingsFace: SettingsFace | null = null
+  /** 助手表面挂载的清理器：表面让位时把同一会话视图收回（会话本身不销毁） */
+  let assistantCleanup: (() => void) | null = null
   /** 从浮层「展开为面板」带过来的词：**随打开带一次**，不做 live 双写 */
   let pendingTerm: string | null = null
   /** 设置面带过来的页名：面没开着就记着，构造时消费（同 `pendingTerm` 的一条路） */
@@ -87,12 +91,11 @@ export function setupSurface(deps: SurfaceDeps) {
       void deps.getRegistry().invoke('core.block/restore', { blockId: id }, 'dock')
       // 重画走 store 订阅的派生面去抖入口（apply 已宣布），不在这里补画
     },
-    /** 与侧槽卡同一份依赖形状（口径现值住 `trashScope`，两处天然共用）；重画走 store 订阅，这里不补画 */
+    /** 与侧槽卡同一份依赖形状（口径是每台 TrashCard 的视图状态）；重画走 store 订阅，这里不补画 */
     purgeTrash: (ids) => {
       void deps.getRegistry().invoke('core.trash/purge', { ids: ids.join(',') }, 'dock')
     },
-    onTrashScope: (s) => {
-      trashScope.set(s)
+    onTrashScope: () => {
       deps.renderDocks()
       refreshIfShown()
     },
@@ -136,6 +139,15 @@ export function setupSurface(deps: SurfaceDeps) {
   function render(): void {
     const chrome = deps.getChrome()
     const el = chrome.centerSurfaceEl
+    // 每次换面先收回上一张面的挂载：助手只是把同一会话视图挪走，不销毁会话
+    assistantCleanup?.()
+    assistantCleanup = null
+    // 设置面离开即销毁：否则直接切到助手/其它面时旧实例留在内存里，
+    // 下次 requestSettingsSection 只会改到脱钩的旧实例，重新打开的标签页丢目标页名。
+    if (current?.kind !== 'utility' || current.face !== 'settings') {
+      settingsFace?.dispose()
+      settingsFace = null
+    }
     // 离开阅读面：实例收掉（位置住设备进度，不住实例）
     if (current?.kind !== 'reader') {
       readerFace?.dispose()
@@ -209,6 +221,17 @@ export function setupSurface(deps: SurfaceDeps) {
       el.hidden = false
       chrome.scrollEl.hidden = true
       face.mount(el)
+      return
+    }
+    if (current.kind === 'utility' && current.face === 'assistant') {
+      el.replaceChildren()
+      el.dataset.face = current.face
+      el.hidden = false
+      chrome.scrollEl.hidden = true
+      const host = document.createElement('div')
+      host.className = 'assistant-face'
+      el.append(host)
+      assistantCleanup = deps.mountAssistant(host)
       return
     }
     if (current.kind === 'utility' && current.face === 'settings') {

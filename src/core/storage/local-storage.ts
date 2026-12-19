@@ -51,6 +51,19 @@ export function readRawSync(key: string): string | null {
   }
 }
 
+/**
+ * 同步写一个**设备侧小键**（非库字节，如图标缓存）——与 `readRawSync` 成对。
+ * 仍只在本文件碰 `localStorage`；写失败（配额满/隐私模式）返回 false，由调用方决定是否只留内存。
+ */
+export function writeRawSync(key: string, raw: string): boolean {
+  try {
+    localStorage.setItem(key, raw)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function createLocalStorageAdapter(key: string): StoragePort {
   /** 串行队列（单写者）：合同见 `queue.ts`，失败由各批 `commit` 自己如实返回 */
   const queue = createSerialQueue()

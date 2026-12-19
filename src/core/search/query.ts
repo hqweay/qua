@@ -44,38 +44,44 @@ function latinSegAlternative(run: string): string {
 }
 
 /**
- * 一个空白分隔的词 → 一组 FTS 子句（OR 关系）。
+ * 一个空白分隔的词 → 若干条 FTS 子句**数组**。
  *
- * 返回 `''` 表示这个词没有可检索内容（全是标点）。
+ * 数组元素之间是 AND（块级按行求交）：同一词里的汉字成分与拉丁／数字成分各自成立
+ * 才算命中——`鼠标712` 要求 `鼠标` 与 `712` 都满足（可跨来源行），不能把数字并进
+ * 汉字那一组的 OR 里让「鼠标999」照样命中。只含一种文字的普通词仍只产一条子句。
  *
- * 拉丁段在**任何**词里都带拼音支（纯拉丁、混合、无空格混合同一口径）：空格在拼音
- * 输入里同时可能是词界与音节界（`zc rb` 是两个词，`ri ben` 是一个词的两个音节），
- * 输入形状分不开这两种读法——词级组按「词界」读（每词字面或发音，各自在块内求交），
- * 整串短语/去空格组按「音节界」读（相邻、同行），两支并存互不替代。只按音节界读会让
- * 跨来源的两个拼音词静默 0 命中。
+ * 单条子句内部是行级 OR（各文字段的字面／逐字／拼音支）。拉丁段在**任何**词里都
+ * 带拼音支（纯拉丁、混合、无空格混合同一口径）：空格在拼音输入里同时可能是词界与
+ * 音节界（`zc rb` 是两个词，`ri ben` 是一个词的两个音节），输入形状分不开这两种
+ * 读法——词级组按「词界」读（每词字面或发音，各自在块内求交），整串短语/去空格组
+ * 按「音节界」读（相邻、同行），两支并存互不替代。
  */
-function compileTerm(term: string): string {
-  const clauses: string[] = []
+function compileTerm(term: string): string[] {
+  const out: string[] = []
 
   // 汉字：整段／二字词级 OR 逐字 phrase
+  const hanClauses: string[] = []
   for (const run of term.match(/\p{Script=Han}+/gu) ?? []) {
-    clauses.push(hanSegAlternatives(run))
+    hanClauses.push(hanSegAlternatives(run))
     const chars = charsOf(run)
-    if (chars !== '') clauses.push(`chars : ${q(chars)}`)
+    if (chars !== '') hanClauses.push(`chars : ${q(chars)}`)
   }
+  if (hanClauses.length > 0) out.push(`(${hanClauses.join(' OR ')})`)
 
-  // 拉丁：原样前缀。英文词在 seg／chars 两列都有；拼音查询在下面单独加一支
+  // 拉丁／数字：原样前缀。英文词在 seg／chars 两列都有；拼音查询单独加一支
   const runs = latinRuns(term)
-  for (const run of runs) {
-    clauses.push(latinSegAlternative(run))
-    clauses.push(`chars : ${q(run)}*`)
-  }
   if (runs.length > 0) {
-    clauses.push(`pinyin : ${q(runs.join('').toLowerCase())}*`)
-    if (runs.length > 1) clauses.push(`pinyin : ${q(runs.join(' ').toLowerCase())}*`)
+    const latinClauses: string[] = []
+    for (const run of runs) {
+      latinClauses.push(latinSegAlternative(run))
+      latinClauses.push(`chars : ${q(run)}*`)
+    }
+    latinClauses.push(`pinyin : ${q(runs.join('').toLowerCase())}*`)
+    if (runs.length > 1) latinClauses.push(`pinyin : ${q(runs.join(' ').toLowerCase())}*`)
+    out.push(`(${latinClauses.join(' OR ')})`)
   }
 
-  return clauses.length === 0 ? '' : `(${clauses.join(' OR ')})`
+  return out
 }
 
 /**
@@ -107,24 +113,25 @@ export function compilePlan(input: string): SearchPlan | null {
   const terms = raw.split(/\s+/).filter(Boolean)
   const hasHanInput = hasHan(raw)
   const clauses: string[] = []
-  for (const term of terms) {
-    const c = compileTerm(term)
-    if (c !== '') clauses.push(c)
-  }
+  for (const term of terms) clauses.push(...compileTerm(term))
   if (clauses.length === 0) return null
 
-  // 词级 AND：每个词一条行级表达式；词与词可以落在不同的来源行
+  // 词级 AND：每个词／成分一条行级表达式；彼此可以落在不同的来源行
   const groups: string[][] = [clauses]
 
   /**
-   * 纯拉丁输入：空格在拼音里不是规范分隔符，必须同时接受两种写法：
+   * 纯拼音输入（全部词都是 ASCII 字母／撇号）：空格在拼音里不是规范分隔符，必须
+   * 同时接受两种写法：
    *   · `ri ben` ⇒ 音节短语 `"ri ben"*`（相邻音节，单行）；
    *   · `riben` / `riben lvxing` / `r b` ⇒ 去空格前缀 `"riben…"*`
    *     （命中词级／整段的拼接与首字母 token，单行）。
    *
-   * 单 chunk 时两者是同一个字符串，只留一条。
+   * 含数字／字母数字混合词（`sb 712`、`mm712`）时**不**加这组：拼音列里没有数字，
+   * 只取 `[a-z]+` 会把查询放宽成只剩字母那一截，数字被 OR 掉、无关块也会命中。
+   * 这类查询只走词级 AND 组，两个成分都必须成立。
    */
-  if (!hasHanInput) {
+  const pinyinOnly = !hasHanInput && terms.every((term) => /^[a-z]+(?:'[a-z]+)*$/.test(term.toLowerCase()))
+  if (pinyinOnly) {
     const chunks = terms
       .flatMap((term) => term.toLowerCase().match(/[a-z]+/g) ?? [])
       .filter((x) => x !== '')

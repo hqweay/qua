@@ -150,26 +150,33 @@ input {
 /* 槽纸铺满整条轨道：内缩在槽自己的内容里（slots.css），这里不再给槽加边。 */
 
 /* ---------------------------------------------------------- 三列抬头
-   一条 absolute 的行，不是 grid 的第一行：三槽的列算法（关槽不塌列、压缩区间
+   一条 absolute 的窗口带，不是 grid 的第一行：三槽的列算法（关槽不塌列、压缩区间
    解除中心保底）与槽的 DOM 起点都不用改，只由三条槽各自让出这一行。
-   行内按**列**分格：左右格是侧槽抬头（与槽同宽同色），中格是中心槽抬头
-   （导航、页签、这一屏的工具）。控件跟着它作用的列走，不按窗口左右分组。 */
+   左格与左槽对齐：最前是固定的左槽开关（不参与工具排序，槽收起仍可达），其后是左区
+   可拖工具容器 `#topbar-left-tools`（只放可拖工具，无添加入口）；中格是窗口带（入口条＋
+   同步/更新状态＋固定右端工具组：助手、右槽开关），右端贴着原生窗口控件安全区；右格只给
+   系统窗口控件留位（mac 交通灯／其它平台右上），不放按钮。 */
 body {
   --topbar-left-pad: var(--ui-gap-4);
   --topbar-right-pad: var(--ui-gap-4);
-  /* 收起时只剩槽开关一颗，开着时是三颗（开关 / 加卡 / 折卡） */
-  --topbar-left-min: calc(var(--topbar-left-pad) + var(--ui-row-h) + var(--ui-gap-4));
-  --topbar-right-min: calc(var(--topbar-right-pad) + var(--ui-row-h) + var(--ui-gap-4));
+  /* 左格最小宽＝安全区留白＋固定左槽开关＋与工具容器的缝＋工具区最小宽（默认后退/前进两格）＋收边。
+     槽收起或页面缩小/槽拖到最窄时，固定开关与默认后退/前进都必须完整可点，不能挤进「更多」；
+     左区不再有添加按钮，最小宽只算两格、不留占位。 */
+  --topbar-left-tools-min: calc(2 * var(--ui-topbar-btn) + var(--ui-gap-2));
+  --topbar-left-min: calc(
+    var(--topbar-left-pad) + var(--ui-topbar-btn) + var(--ui-gap-2) + var(--topbar-left-tools-min) + var(--ui-gap-4)
+  );
+  /* 右格宽＝原生右上控件安全区；不跟右槽宽走，右端固定工具组贴其左侧不漂 */
+  --topbar-right-min: var(--topbar-right-pad);
 }
 #topbar {
   position: absolute;
   inset: 0 auto auto 0;
   z-index: var(--ui-z-chrome);
   /*
-   * 顶栏不是一条共用的白色横条：它是**三列各自的抬头**。左右两格与槽同宽同色，
-   * 中格是中心槽的抬头 —— 这样一张槽纸从窗口顶边一直到底都是同一个底色，
-   * 槽自己的开关也留在自己的抬头里。
-   * 格宽直接读槽宽变量：拖手柄、开合槽时抬头与槽身永远同宽。
+   * 顶栏底色透明，露出的就是底下三槽纸面（左槽 sunken／中槽 surface／右槽 sunken）。
+   * 左格直接读左槽宽变量：拖手柄、开合左槽时左区与左槽永远同宽；
+   * 右格固定为原生窗口控件安全区，不跟右槽宽走，中格因此始终伸到安全区左缘。
    */
   display: grid;
   /*
@@ -179,17 +186,28 @@ body {
    */
   zoom: var(--qua-page-zoom-inv, 1);
   inline-size: calc(100vw * var(--qua-page-zoom, 1));
+  /* 顶栏永远贴满窗口：路由/助手让宽工作区时，右端固定工具组与窗控安全区照样稳 */
+  min-inline-size: calc(100vw * var(--qua-page-zoom, 1));
   grid-template-columns:
     minmax(var(--topbar-left-min), calc(var(--dock-left-w) * var(--qua-page-zoom, 1)))
     minmax(0, 1fr)
-    minmax(var(--topbar-right-min), calc(var(--dock-right-w) * var(--qua-page-zoom, 1)));
+    var(--topbar-right-min);
   height: var(--ui-topbar-h);
   background: transparent;
   color: var(--ui-text-secondary);
 }
+/* 左槽收起后左区没有槽宽可对齐：固定开关与左区工具按内容排开，工具不随槽隐藏 */
+body[data-dock-left='closed'] #topbar {
+  grid-template-columns:
+    minmax(var(--topbar-left-min), max-content)
+    minmax(0, 1fr)
+    var(--topbar-right-min);
+}
 /*
- * 中格：窗口带。左边是历史前进后退（固定），中间是个人入口条（唯一用户可排的区），
- * 右边是同步/更新状态（固定、条件出现）。页签已下移到中心列自己的抬头。
+ * 第一行中格：左对齐真实页签（含关闭与新建 +）＋全部页签集合，随后是条件出现的同步/更新状态、
+ * 上行右端常用命令区（默认只有 … 添加按钮）与右槽开关。上行右端组贴系统安全区左侧，
+ * 不随右槽开合/拖宽/助手让宽移动；第二行编辑器抬头才放可拖命令条、助手与过滤。
+ * 底色透明让右槽开着时也透出槽纸。
  */
 .topbar-main {
   display: flex;
@@ -198,9 +216,39 @@ body {
   min-width: 0;
   height: 100%;
   padding-inline: var(--ui-gap-4);
-  background: var(--ui-surface);
+  background: transparent;
 }
-.topbar-pins {
+/* 第一行中部页签区：占满剩余宽度、内容左对齐；溢出仍由 .center-tabs 渐隐与全部页签集合处理 */
+.topbar-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--ui-tab-h);
+}
+.topbar-tabs > .center-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+}
+.topbar-tabs > .center-tab-list {
+  flex: 0 0 auto;
+}
+/* 入口条公共骨架：第二行可拖命令条与第一行右端常用命令条都不抢满宽，靠右成组、窄时收缩进「更多」 */
+.topbar-pins,
+.topbar-right-pins {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+}
+/* 左区可拖工具容器：固定左槽开关之后的剩余宽度，内部按钮逐个靠 `#topbar button` 标 no-drag */
+.topbar-left-tools {
   display: flex;
   align-items: center;
   gap: var(--ui-gap-2);
@@ -211,21 +259,29 @@ body {
   overflow: hidden;
 }
 /* 平时继承顶栏拖窗区；只有卡片/入口正在拖时才临时收回指针事件，让整条入口条能接落点 */
-body[data-topbar-drop-active='1'] .topbar-pins {
+body[data-topbar-drop-active='1'] .topbar-pins,
+body[data-topbar-drop-active='1'] .topbar-right-pins,
+body[data-topbar-drop-active='1'] .topbar-left-tools {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
-/* 左右两段之间的空白带：既是布局空隙，也是拖拽的「放到右侧」落区 */
+/* 左右两段之间的空白带：既是布局空隙，也是拖拽的「放到右侧」落区；
+   下行命令条与设置挤成靠右一组，空白带不再撑满（落点几何仍读它的边界） */
 .pin-gap {
   flex: 1 1 auto;
   align-self: stretch;
   min-width: 0;
   pointer-events: none;
 }
-.topbar-pins[data-drop-end='right'] {
+.center-head .pin-gap {
+  flex: 0 0 0;
+}
+.topbar-pins[data-drop-end='right'],
+.topbar-right-pins[data-drop-end='right'] {
   box-shadow: inset -2px 0 0 var(--ui-accent);
 }
-.topbar-pins[data-drop-end='left'] {
+.topbar-pins[data-drop-end='left'],
+.topbar-right-pins[data-drop-end='left'] {
   box-shadow: inset 2px 0 0 var(--ui-accent);
 }
 .topbar-status {
@@ -234,35 +290,40 @@ body[data-topbar-drop-active='1'] .topbar-pins {
   gap: var(--ui-gap-2);
   flex: 0 0 auto;
 }
+/* 状态全隐藏时不占 flex 间隙：右端工具组只与入口条留一条缝 */
+.topbar-status:not(:has(> :not([hidden]))) {
+  display: none;
+}
+/* 固定右端：右槽开关（第一行右端；助手入口已回第二行编辑器抬头）；贴安全区左侧，不跟槽宽/助手让宽走 */
+.topbar-right-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 0 0 auto;
+  height: 100%;
+}
+.topbar-right-tools .dock-toggle {
+  flex: 0 0 auto;
+}
 #dock-left-head,
 #dock-right-head {
   height: 100%;
-  padding-inline: var(--ui-gap-4);
   background: var(--ui-surface-sunken);
 }
 #dock-left-head {
-  padding-inline-start: var(--topbar-left-pad);
+  min-width: 0;
+  padding-inline: var(--topbar-left-pad) var(--ui-gap-4);
 }
+/* 最右格只让出系统窗控安全区：不画底（让底下的槽纸透出）、不放按钮 */
 #dock-right-head {
-  justify-content: flex-end;
-  padding-inline-end: var(--topbar-right-pad);
-}
-/* 槽收起后它那一格只剩开关：底色跟着撤掉，红绿灯/窗口控件不再压在一块灰上 */
-body[data-dock-left='closed'] #dock-left-head,
-body[data-dock-right='closed'] #dock-right-head {
+  padding-inline: 0;
   background: transparent;
 }
-/* 槽开着时抬头要放得下三颗按钮；关掉后只剩开关一颗，格子收窄 */
-body:not([data-dock-left='closed']) {
-  --topbar-left-min: calc(
-    var(--topbar-left-pad) + 3 * var(--ui-row-h) + 2 * var(--ui-gap-2) + var(--ui-gap-4)
-  );
+/* 左槽收起后左格只剩固定开关那一截：底色撤掉，红绿灯/窗口控件不压在灰块上 */
+body[data-dock-left='closed'] #dock-left-head {
+  background: transparent;
 }
-body:not([data-dock-right='closed']) {
-  --topbar-right-min: calc(
-    var(--topbar-right-pad) + 3 * var(--ui-row-h) + 2 * var(--ui-gap-2) + var(--ui-gap-4)
-  );
-}
+/* 左槽与顶栏左区同宽：缩小页面时槽列也不能窄于固定尺寸的左区抬头（开关＋工具容器） */
 body:not([data-dock-left='closed']) #app {
   --dock-left-fit-min: max(
     var(--dock-left-min),
@@ -271,16 +332,6 @@ body:not([data-dock-left='closed']) #app {
   --dock-left-fit-w: max(
     var(--dock-left-w),
     calc(var(--topbar-left-min) * var(--qua-page-zoom-inv, 1))
-  );
-}
-body:not([data-dock-right='closed']) #app {
-  --dock-right-fit-min: max(
-    var(--dock-right-min),
-    calc(var(--topbar-right-min) * var(--qua-page-zoom-inv, 1))
-  );
-  --dock-right-fit-w: max(
-    var(--dock-right-w),
-    calc(var(--topbar-right-min) * var(--qua-page-zoom-inv, 1))
   );
 }
 /* 这条顶栏就是窗口标题栏：整条可拖窗，可点的元素逐个标回 no-drag。
@@ -338,6 +389,22 @@ body[data-menu-open='1'] #topbar {
   inline-size: var(--ui-icon-topbar);
   block-size: var(--ui-icon-topbar);
 }
+#center-head .ico {
+  inline-size: var(--ui-icon-topbar);
+  block-size: var(--ui-icon-topbar);
+}
+/* 顶栏左区的固定槽开关：展开态略深一档（与第一行右槽开关同一条） */
+#topbar .dock-toggle[aria-expanded='true'] {
+  color: var(--ui-text-secondary);
+}
+/* 页签搬进顶栏拖窗带：页签主体是 div，不是 button，逐个标回 no-drag（空白处仍可拖窗） */
+#topbar .center-tab,
+#topbar .center-tab-close,
+#topbar .center-tab-list,
+#topbar .center-tab-add {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
 /* 原生窗口控件仍浮在内容上：macOS 红黄绿在左上 ⇒ 顶栏左侧让位；
    其它平台的 titleBarOverlay 控制在右上 ⇒ 右侧让位。
    只在 Electron 宿主（壳写 body[data-platform]）生效：浏览器里没有控件，不留空。 */
@@ -357,6 +424,15 @@ body[data-platform]:not([data-platform='darwin']) {
     calc((100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) * var(--qua-page-zoom, 1))
   );
 }
+/* 量非 mac 右上原生控件占宽用的隐藏探针（`view/system-controls.ts`）：读 env 后立即摘掉 */
+.system-control-probe {
+  position: fixed;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+}
 #app > .dock {
   padding-top: var(--ui-topbar-inset);
 }
@@ -373,10 +449,10 @@ body[data-platform]:not([data-platform='darwin']) {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: var(--ui-row-h);
-  height: var(--ui-row-h);
+  width: var(--ui-topbar-btn);
+  height: var(--ui-topbar-btn);
   padding: 0;
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius-md);
   color: var(--ui-text-tertiary);
   cursor: pointer;
 }
@@ -476,13 +552,6 @@ body[data-platform]:not([data-platform='darwin']) {
   .topbar-sync[data-tone='syncing'] .ico {
     animation: none;
   }
-}
-/* 槽的开关按钮常驻：槽关上之后，鼠标仍能把它叫回来（此前槽头整条随槽隐藏） */
-body[data-dock-left='closed'] #dock-left-head .dock-foldall,
-body[data-dock-left='closed'] #dock-left-head .dock-add,
-body[data-dock-right='closed'] #dock-right-head .dock-foldall,
-body[data-dock-right='closed'] #dock-right-head .dock-add {
-  display: none;
 }
 body[data-dock-left='closed'] #app {
   --dock-left-min: 0px;

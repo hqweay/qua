@@ -13,6 +13,16 @@ import './styles.css'
 // 数学式渲染器的样式与字体：只在有数学内容时真正用到字体；KaTeX 的 CSS 引用 dist/fonts，
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
 import 'katex/dist/katex.min.css'
+import './styles/assistant-rail.css'
+import './styles/assistant-drop.css'
+import './styles/assistant-completion.css'
+import './styles/assistant-reasoning.css'
+import './styles/assistant-permission.css'
+import './styles/assistant-attachments.css'
+import './styles/assistant-chat.css'
+import './styles/assistant-quote-editor.css'
+import './styles/assistant-questions.css'
+import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
@@ -23,7 +33,7 @@ import { choicesOf } from './core/props/props.ts'
 import { plainText, sliceRuns } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
-import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
+import { openAxisOf, validSurfaceRef } from './core/index.ts'
 import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
 import type { Op } from './core/kb/types.ts'
 import { META_KEYS } from './core/identity/library.ts'
@@ -57,12 +67,17 @@ import { mountDockSlot } from './ui/dock/dock.ts'
 import { createIcon, hasIconName, searchIconNames } from './view/icons.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
+import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
+import { editorFaceActive } from './core/views/center-face.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
 import { createAutomationEngine } from './core/automation/engine.ts'
 import type { TxRun } from './app/commands/types.ts'
 import { choiceUsageIds, prepareChoiceUsage, type LibraryDependents } from './app/choice-usage.ts'
 import { setupPersistence } from './app/wiring/persistence.ts'
+import { batchEntry, type AssistantEntry, type AssistantViewState } from './app/wiring/ai-batch.ts'
+import { setupAssistantDrop } from './ui/overlay/assistant-drop.ts'
+import { setupAssistantCompletion } from './app/wiring/assistant-completion.ts'
 import { structuralOf } from './core/kb/changes.ts'
 import { setupAssets } from './app/wiring/assets.ts'
 import { setupBlockProps } from './app/wiring/block-props.ts'
@@ -76,10 +91,12 @@ import { installTooltips } from './ui/overlay/tip.ts'
 import { setupSurface } from './app/wiring/surface.ts'
 import { setupDocks } from './app/wiring/docks.ts'
 import { setupCardMenus } from './app/wiring/dock-menus.ts'
+import { createFoldSync } from './app/wiring/fold-sync.ts'
 import { setupPanels } from './app/wiring/panels.ts'
 import { createProjectionRefMeta } from './app/wiring/projection-ref-meta.ts'
 import { setupAtomPopovers } from './app/wiring/atom-popovers.ts'
 import { createLinkTitleFetcher } from './app/wiring/link-title.ts'
+import { configureLinkFavicons, LINK_FAVICON_CACHE_KEY, syncAllLinkFavicons } from './view/link-favicons.ts'
 import { createRefPeek } from './ui/block-refs/popover.ts'
 import { createBlockPeek } from './ui/block-refs/block-peek.ts'
 import { createRefsReady } from './ui/block-refs/refs-ready.ts'
@@ -93,7 +110,18 @@ import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsApiInfo, SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
-import { resolveAiTarget } from './core/ai/config.ts'
+import type { McpProbeView } from './ui/settings/ai-capabilities.ts'
+import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget } from './core/ai/config.ts'
+import { noteRecentModel } from './core/ai/assistant.ts'
+import { parseAiStreamEnvelope } from './core/ai/stream.ts'
+import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
+import {
+  EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot, enabledAgentSkills,
+  type AgentSkillFileScanResult, type AgentSkillsSnapshot,
+} from './core/ai/skills.ts'
+import { sanitizeAgentSkillFileScan } from './core/ai/skill-files.ts'
+import { normalizeExternalMcpServer } from './core/ai/mcp-servers.ts'
+import { normalizeWebPrefs, type WebSearchOutcome, type WebSearchProvider } from './core/ai/web.ts'
 import { buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
@@ -120,6 +148,9 @@ import { pushDirty, pushFullPass, type ReadFaceDeps } from './app/sync/read-face
 import type { Hlc } from './core/sync/cells.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
+import { setupThemes, type ThemeAppearance, type ThemesController } from './app/wiring/themes.ts'
+import { createBrowserThemePluginHost, createDesktopThemePluginHost, THEME_PLUGIN_STORAGE_KEY } from './app/wiring/theme-plugin-host.ts'
+import { darkQuery, resolveActiveTheme } from './core/infra/theme.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
 import { setupFind, type FindController } from './app/wiring/find.ts'
@@ -165,6 +196,7 @@ import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
 import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, bookKindOf, isImageMime, isVideoMime, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
+import { readRawSync, writeRawSync } from './core/storage/local-storage.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
 import { createSearchService, type SearchService, type SearchSnapshot } from './app/search/service.ts'
@@ -253,6 +285,9 @@ const LIBRARY_BRIDGE: LibraryBridge | null =
     ? (window as unknown as { qua: LibraryBridge }).qua
     : null
 
+/** 本机文件系统技能（Codex / OpenCode / Claude）最近一次扫描结果；块技能仍实时扫内存 */
+let fileSkillScan: AgentSkillFileScanResult = EMPTY_AGENT_SKILL_FILE_SCAN
+
 /**
  * 外部来源探测口：桌面壳才有（web 没有可下探的本机根）。挂上之后，画身体的
  * `ensureSourceProbe` 才会把可见项排进批量请求；不挂则外部引用停在 `unknown`
@@ -330,7 +365,7 @@ const store = createWorkspaceStore(
   {
     // 派生关系行（层 2 第一片）：与行写入同一批。workset 在启动段才建——闭包现取，
     // commit 只发生在装载之后
-    relationWrites: (ops) => workset?.relationWritesFor(ops) ?? [],
+    relationWrites: (ops, staged) => workset?.relationWritesFor(ops, staged) ?? [],
     // 派生位置行（root/path/hidden）：同一批、同一事务。它要读库里的存量段（中点/后继），
     // 所以是异步的——读在 store 的串行队列里，看到的是上一批已落盘的状态。
     // 没有读面的宿主（web 单库）整条不接。
@@ -449,6 +484,7 @@ let worksetBoot: Extract<WorksetBootResult, { status: 'ok' }> | null = null
  * 库可以拷给别人，机器不会。装载时读一次，之后用缓存。
  */
 let syncDeviceId = 'unknown-device'
+let desktopLibraryId = ''
 /**
  * **这个库正在等一份快照恢复**（fork 出来的副本）。
  *
@@ -463,7 +499,7 @@ let boot: LoadedWorkspace
   const info =
     libraryClient && LIBRARY_BRIDGE
       ? ((await LIBRARY_BRIDGE.libraryInfo().catch(() => null)) as
-          | { status?: string; hasContent?: boolean; deviceId?: string; restorePending?: string | null }
+          | { status?: string; id?: string; hasContent?: boolean; deviceId?: string; restorePending?: string | null }
           | null)
       : null
   /**
@@ -473,6 +509,7 @@ let boot: LoadedWorkspace
    * 空工作区照常走下面的「物化今天」——那是可写的落点，不是演示数据。
    */
   restoreAtBoot = typeof info?.restorePending === 'string' && info.restorePending !== ''
+  desktopLibraryId = info?.id ?? ''
   /**
    * **设备 id 从库信息里取**（HLC 的 tie-break 要用它）。
    *
@@ -681,7 +718,7 @@ blocks.setDocLoader(ensureDocsLoaded)
  */
 if (boot.status !== 'ok' && !restoreAtBoot) {
   device.prefs.journalMounts = seedJournalMounts()
-  device.prefs.dock = seedDock()
+  device.prefs.dock = { ...seedDock(), topbar: device.prefs.dock.topbar }
   device.prefs.savedSearches = seedSavedSearches()
 }
 
@@ -1487,6 +1524,8 @@ const { keyHints, uiCtx } = setupKeys({
 
 /* ------------------------------------------------------------ 槽内容 */
 
+/** 正文 ↔ 侧槽窗口卡共享的折叠同步（正文的折叠表是唯一真相，窗口卡镜像差量） */
+const foldSync = createFoldSync(() => mainEd)
 /** 卡头菜单／画廊／窗口卡依赖／槽宽拖拽的家什；赋值在 panels/app 之后（见那一节的注释） */
 let menus: ReturnType<typeof setupCardMenus>
 /** 目录行右键菜单（检索层的 showMenu 在 setupRetrieval 之后才就绪，这里用前向引用） */
@@ -1525,8 +1564,23 @@ function warmDerivedHosts(hosts: readonly Block[]): Promise<void> | null {
   })
 }
 
+/** 助手装配晚于表面宿主（编辑器依赖先就位）：用活引用承接中心表面挂载与右槽助手页签桥 */
+const assistantHolder: { current: AssistantEntry | null } = { current: null }
+
 const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
+  assistantPanel: () => {
+    const entry = assistantHolder.current
+    if (!entry || !LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return null
+    return {
+      active: entry.state().sideOpen,
+      open: () => entry.openSide(),
+      hide: () => entry.hideSide(),
+      close: () => entry.closeSide(),
+    }
+  },
   pinBarEl: () => chrome.pinBarEl,
+  leftToolsEl: () => chrome.leftToolsEl,
+  rightPinsEl: () => chrome.rightPinsEl,
   layers,
   pickBlock: (onPick) => menus.pickShortcutBlock(onPick),
   pickIcon: (anchor, current, onPick, trigger) =>
@@ -1557,24 +1611,24 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
    * 依赖经 `searchFaceDeps()` 现取（引擎/打开/晋升/复制都在装配层）；卡壳状态与关闭
    * 归槽那套（与派生卡同型）。
    */
-  createSearchCard: (side) =>
+  createSearchCard: (side, key) =>
     new SearchCard({
       faceDeps: searchFaceDeps,
-      // 扁平 key 由 `dockKey` 一份地算（DOM 属性、收起表、关闭目标同一份身份）
-      id: dockKey({ kind: 'utility', face: 'search' }),
+      // 每个实例一份 SearchCard：id／状态／关闭都按该实例的唯一 key 走
+      id: key,
       title: t('ui.surface.search'),
-      state: () => cardStateFor(side, dockKey({ kind: 'utility', face: 'search' })),
-      onClose: () => closeCard(side, dockKey({ kind: 'utility', face: 'search' })),
+      state: () => cardStateFor(side, key),
+      onClose: () => closeCard(side, key),
     }),
   /**
    * 库卡：读本机注册表，不在库里造块。桥面只在桌面有；web 落到卡里的「桌面版可用」。
    */
-  createLibraryCard: (side) =>
+  createLibraryCard: (side, key) =>
     new LibraryCard({
-      id: dockKey({ kind: 'derived', card: 'library' }),
+      id: key,
       title: t('ui.library.title'),
-      state: () => cardStateFor(side, dockKey({ kind: 'derived', card: 'library' })),
-      onClose: () => closeCard(side, dockKey({ kind: 'derived', card: 'library' })),
+      state: () => cardStateFor(side, key),
+      onClose: () => closeCard(side, key),
       list: () => LIBRARY_BRIDGE?.libraryList?.() ?? Promise.resolve(null),
       info: () => LIBRARY_BRIDGE?.libraryInfo() ?? Promise.resolve(null),
       open: (id) => LIBRARY_BRIDGE?.openLibrary?.(id) ?? Promise.resolve(null),
@@ -1590,8 +1644,26 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
   warmDerived: warmDerivedHosts,
 })
 
+/** 主题装配在 `runTx` 之后创建；之前（极少数早到的系统外观事件）用默认主题兜底 */
+let themesController: ThemesController | null = null
+const fallbackThemeAppearance = (): ThemeAppearance => {
+  const r = resolveActiveTheme(
+    { mode: prefs().theme, lightTheme: prefs().lightTheme, darkTheme: prefs().darkTheme },
+    darkQuery.matches,
+    [],
+  )
+  return {
+    themeId: r.themeId,
+    variant: r.variant,
+    source: r.source,
+    ...(r.fallback !== undefined ? { fallback: r.fallback } : {}),
+  }
+}
+
 const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, dockMaxWidth, badge, scheduleBadge, markBooted } = setupChrome({
   prefs,
+  themeAppearance: () => themesController?.appearance() ?? fallbackThemeAppearance(),
+  applyThemeAppearance: (appearance) => themesController?.apply(appearance),
   bootNotice,
   shortId,
   uiCtx,
@@ -1898,9 +1970,21 @@ async function syncBossKeyToShell(key: string): Promise<boolean> {
   return ok
 }
 
+/**
+ * 后台常驻同步：把设备偏好交给主进程建/收系统托盘。回执必须同时 ok 且 enabled 与请求一致，
+ * 防止并发开关时把旧回执当成成功写进偏好。
+ */
+async function syncBackgroundResidentToShell(enabled: boolean): Promise<boolean> {
+  const apply = LIBRARY_BRIDGE?.backgroundSet
+  if (!apply) return false
+  const r = (await apply(enabled).catch(() => null)) as { ok?: unknown; enabled?: unknown } | null
+  return r?.ok === true && r?.enabled === enabled
+}
+
 /** 设置面的依赖（同搜索面的道理：`run`／`scheduleDeviceSave` 晚于本节 ⇒ 闭包现取） */
 const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
+  themePlugins,
   // 版本与平台是应用事实：关于页在更新状态回来之前也要有东西可画
   identity: {
     version: __QUA_VERSION__,
@@ -1925,6 +2009,25 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     prefs().linkTitleOnPaste = on
     scheduleDeviceSave()
   },
+  patchLinkFavicons: (on) => {
+    if (prefs().linkFavicons === on) return
+    prefs().linkFavicons = on
+    scheduleDeviceSave()
+    syncAllLinkFavicons()
+  },
+  // 后台常驻（设备态）：先让主进程托盘创建/撤销成功再写偏好；失败保留原值并 toast
+  patchBackgroundResident: LIBRARY_BRIDGE?.backgroundSet
+    ? async (on: boolean) => {
+        const ok = await syncBackgroundResidentToShell(on)
+        if (!ok) {
+          if (on) app.toast(t('ui.settings.backgroundResidentFailed'), 'warn')
+          return false
+        }
+        prefs().backgroundResident = on
+        scheduleDeviceSave()
+        return true
+      }
+    : undefined,
   // 老板键（设备态）：先让主进程注册成功再写偏好；失败保留旧键并 toast（不静默）
   patchBossKey: LIBRARY_BRIDGE?.bossKeySet
     ? async (key: string) => {
@@ -1982,10 +2085,42 @@ const aiConfigBase = (): AiConfigDeps => ({
   saveAi: (next) => {
     prefs().ai = next
     scheduleDeviceSave()
+    LIBRARY_BRIDGE?.aiWebConfig?.(next.web)
+    assistantHolder.current?.refresh()
+  },
+  skills: () => skillsSnapshotNow(),
+  refreshSkills: () => refreshFileSkillScan(),
+  locateBlock: (id) => {
+    app.openBlock(id, 'center')
+  },
+  mcpProbe: async (server) => {
+    const clean = normalizeExternalMcpServer(server)
+    if (!clean) return { ok: false, state: 'bad-response', message: 'invalid server config' }
+    const raw = await LIBRARY_BRIDGE?.aiMcpProbe?.(clean).catch(() => null)
+    return sanitizeMcpProbe(raw)
+  },
+  webTest: async (cfg, query) => {
+    const clean = normalizeWebPrefs(cfg)
+    if (!clean) return { ok: false, error: { code: 'bad-args', message: 'invalid web config' } }
+    const raw = await LIBRARY_BRIDGE?.aiWebTest?.({ web: clean, query }).catch(() => null)
+    return sanitizeWebTestResult(raw)
   },
   hasSecret: async (configId) => {
-    const r = (await LIBRARY_BRIDGE?.aiHasSecret?.(configId).catch(() => null)) as { ok?: boolean; has?: boolean } | null
-    return r?.ok === true && r.has === true
+    let r: unknown
+    try {
+      r = await LIBRARY_BRIDGE?.aiHasSecret?.(configId)
+    } catch {
+      throw new Error('ai-secret-status-unavailable')
+    }
+    if (
+      r !== null &&
+      typeof r === 'object' &&
+      (r as { ok?: unknown }).ok === true &&
+      typeof (r as { has?: unknown }).has === 'boolean'
+    ) {
+      return (r as { has: boolean }).has
+    }
+    throw new Error('ai-secret-status-unavailable')
   },
   setSecret: async (configId, secret) => {
     if (!LIBRARY_BRIDGE?.aiSetSecret) return { ok: false }
@@ -2017,14 +2152,27 @@ const aiConfigBase = (): AiConfigDeps => ({
   saveDefaultModel: (pick) => {
     prefs().ai = { ...prefs().ai, ...(pick === undefined ? {} : { defaultModel: pick }) }
     if (pick === undefined) delete (prefs().ai as { defaultModel?: unknown }).defaultModel
+    if (pick?.model) {
+      prefs().ai = {
+        ...prefs().ai,
+        recentModels: noteRecentModel(prefs().ai.recentModels, `${pick.configId}:${pick.model}`),
+      }
+    }
     scheduleDeviceSave()
   },
+  recentModels: () => prefs().ai.recentModels ?? [],
   recipeModel: (recipeId) => prefs().ai.recipeModels?.[recipeId],
   saveRecipeModel: (recipeId, pick) => {
     const recipeModels = { ...(prefs().ai.recipeModels ?? {}) }
     if (pick === undefined) delete recipeModels[recipeId]
     else recipeModels[recipeId] = pick
-    prefs().ai = { ...prefs().ai, ...(Object.keys(recipeModels).length === 0 ? {} : { recipeModels }) }
+    prefs().ai = {
+      ...prefs().ai,
+      ...(Object.keys(recipeModels).length > 0 ? { recipeModels } : {}),
+      ...(pick?.model
+        ? { recentModels: noteRecentModel(prefs().ai.recentModels, `${pick.configId}:${pick.model}`) }
+        : {}),
+    }
     if (Object.keys(recipeModels).length === 0) delete (prefs().ai as { recipeModels?: unknown }).recipeModels
     scheduleDeviceSave()
   },
@@ -2042,6 +2190,19 @@ const aiConfigBase = (): AiConfigDeps => ({
    * 卡成一个更严的门：宿主只要没有对话口，连配置都填不了，而配置本身不含任何调用。
    */
   available: () => LIBRARY_BRIDGE?.aiProbe !== undefined,
+  agentsSupported: () => LIBRARY_BRIDGE?.aiAgentsDetect !== undefined,
+  detectAgents: async (overrides, options) => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.aiAgentsDetect) return []
+    const raw = await bridge.aiAgentsDetect(overrides ?? {}, options?.force === true).catch(() => null)
+    return sanitizeAgentDetections(raw)
+  },
+  loginAgent: async (id, command) => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.aiAgentLogin) return { ok: false, state: 'failed', reason: 'open-terminal-failed' }
+    const raw = await bridge.aiAgentLogin(id, command).catch(() => null)
+    return sanitizeAgentLoginResult(raw)
+  },
   openMenu: (rows, onPick, title, keepOpen) => {
     layers.openMenu({ rows, title, onPick, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false, keepOpen })
     return { setRows: (next) => layers.setRows(next) }
@@ -2050,6 +2211,130 @@ const aiConfigBase = (): AiConfigDeps => ({
   pickIcon: (anchor, current, onPick, trigger) =>
     panels.propDeps(() => undefined).pickIcon(anchor, current, onPick, trigger),
 })
+const AI_MCP_PROBE_STATES = new Set(['ok', 'auth', 'http', 'timeout', 'network', 'bad-response'])
+
+function sanitizeMcpProbe(raw: unknown): McpProbeView {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, state: 'network', message: 'probe failed' }
+  }
+  const o = raw as Record<string, unknown>
+  const state = typeof o.state === 'string' && AI_MCP_PROBE_STATES.has(o.state)
+    ? (o.state as McpProbeView['state'])
+    : 'bad-response'
+  const status = typeof o.status === 'number' && Number.isFinite(o.status) ? Math.trunc(o.status) : undefined
+  const serverName = typeof o.serverName === 'string' && o.serverName.trim() !== '' ? o.serverName.trim().slice(0, 80) : undefined
+  const message = typeof o.message === 'string' && o.message.trim() !== '' ? o.message.trim().slice(0, 240) : undefined
+  return {
+    ok: o.ok === true && state === 'ok',
+    state,
+    ...(status !== undefined ? { status } : {}),
+    ...(serverName !== undefined ? { serverName } : {}),
+    ...(message !== undefined ? { message } : {}),
+  }
+}
+
+const WEB_TOOL_ERROR_CODES = new Set([
+  'not-configured',
+  'no-key',
+  'bad-args',
+  'bad-url',
+  'blocked-host',
+  'unsupported',
+  'timeout',
+  'network',
+  'http',
+  'bad-response',
+  'redirect-limit',
+])
+
+const WEB_SEARCH_PROVIDERS_SET = new Set<WebSearchProvider>(['tavily', 'brave', 'searxng', 'custom'])
+
+function sanitizeWebTestResult(raw: unknown): WebSearchOutcome {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: { code: 'network', message: 'web test failed' } }
+  }
+  const o = raw as Record<string, unknown>
+  if (o.ok === true && Array.isArray(o.results)) {
+    const results: { title: string; url: string; snippet: string }[] = []
+    for (const item of o.results.slice(0, 10)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const r = item as Record<string, unknown>
+      if (typeof r.title !== 'string' || typeof r.url !== 'string') continue
+      results.push({
+        title: r.title.slice(0, 200),
+        url: r.url.slice(0, 2048),
+        snippet: typeof r.snippet === 'string' ? r.snippet.slice(0, 500) : '',
+      })
+    }
+    return {
+      ok: true,
+      provider: typeof o.provider === 'string' && WEB_SEARCH_PROVIDERS_SET.has(o.provider as WebSearchProvider)
+        ? (o.provider as WebSearchProvider)
+        : 'custom',
+      query: typeof o.query === 'string' ? o.query.slice(0, 500) : '',
+      results,
+      untrusted: true,
+    }
+  }
+  const err = o.error && typeof o.error === 'object' && !Array.isArray(o.error)
+    ? (o.error as Record<string, unknown>)
+    : {}
+  const code = typeof err.code === 'string' && WEB_TOOL_ERROR_CODES.has(err.code) ? err.code : 'bad-response'
+  const message = typeof err.message === 'string' ? err.message.slice(0, 300) : 'web test failed'
+  return {
+    ok: false,
+    error: { code: code as Extract<WebSearchOutcome, { ok: false }>['error']['code'], message },
+  }
+}
+
+function syncAiWebConfig(): void {
+  LIBRARY_BRIDGE?.aiWebConfig?.(prefs().ai.web)
+}
+
+let fileSkillScanInflight: Promise<void> | null = null
+
+function skillsSnapshotNow(): AgentSkillsSnapshot {
+  return agentSkillsSnapshot(ws.blocks, kb.propDefs(), prefs().ai.skills, fileSkillScan)
+}
+
+/** 经主进程桥重扫文件系统技能（web 无桥时只用当前缓存/块技能），返回合并快照 */
+async function refreshFileSkillScan(): Promise<AgentSkillsSnapshot> {
+  const bridge = LIBRARY_BRIDGE
+  if (bridge?.aiScanSkills) {
+    if (!fileSkillScanInflight) {
+      fileSkillScanInflight = bridge.aiScanSkills()
+        .then((raw) => {
+          fileSkillScan = sanitizeAgentSkillFileScan(raw)
+        })
+        .catch(() => {})
+        .finally(() => {
+          fileSkillScanInflight = null
+        })
+    }
+    await fileSkillScanInflight
+  }
+  return skillsSnapshotNow()
+}
+
+let cliAgentBootSynced = false
+/** 启动后后台检测一次 CLI Agent，让助手与默认模型立即看到已登录的 Agent；失败只会清掉旧配置 */
+async function syncCliAgentsOnBoot(): Promise<void> {
+  if (cliAgentBootSynced) return
+  cliAgentBootSynced = true
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.aiAgentsDetect) return
+  const overrides: Record<string, string> = {}
+  for (const [id, pref] of Object.entries(prefs().ai.cliAgents ?? {})) {
+    if (isCliAgentId(id) && pref?.command) overrides[id] = pref.command
+  }
+  const raw = await bridge.aiAgentsDetect(overrides).catch(() => null)
+  const next = syncAgentConfigs(prefs().ai, sanitizeAgentDetections(raw))
+  if (JSON.stringify(next.configs) !== JSON.stringify(prefs().ai.configs)) {
+    prefs().ai = next
+    scheduleDeviceSave()
+    assistantHolder.current?.refresh()
+  }
+}
 function aiRecipeFor(recipeId?: string): AiRecipe | null {
   return resolveAiRecipe(prefs().aiRecipes, recipeId ?? 'builtin/organize')
 }
@@ -2140,15 +2425,36 @@ type AiChatResult = { ok?: boolean; text?: string; reason?: string } | null
 function makeAiChat(
   aiChat: AiChatFn,
   target: NonNullable<ReturnType<typeof resolveAiTarget>>,
-): (system: string, user: string, json: boolean) => Promise<AiChatResult> {
-  return async (system, user, json) => {
+  runId?: string,
+): (
+  system: string,
+  user: string,
+  json: boolean,
+  reasoning?: string,
+  mcpScope?: 'none' | 'read' | 'approval' | 'write',
+  images?: readonly { mime: string; dataUrl: string }[],
+  stream?: boolean,
+) => Promise<AiChatResult> {
+  return async (system, user, json, reasoning, mcpScope, images, stream) => {
+    const agent = target.config.agent
+    const command = agent ? prefs().ai.cliAgents?.[agent]?.command : undefined
+    const ai = prefs().ai
     const raw: unknown = await aiChat({
+      ...(runId ? { runId } : {}),
+      ...(stream === true ? { stream: true } : {}),
       configId: target.config.id,
       baseUrl: target.config.baseUrl,
       model: target.model,
-      system,
+      system: prependGlobalSystemPrompt(ai.globalSystemPrompt, system),
       user,
       json,
+      ...(reasoning ? { reasoning } : {}),
+      ...(agent ? { agent } : {}),
+      ...(command ? { command } : {}),
+      ...(mcpScope ? { mcpScope } : {}),
+      ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
+      ...(ai.web ? { web: ai.web } : {}),
+      ...(ai.mcpServers?.length ? { externalMcp: ai.mcpServers } : {}),
     }).catch(() => null)
     if (raw === null || typeof raw !== 'object') return null
     const r = raw as { ok?: unknown; text?: unknown; reason?: unknown }
@@ -2240,12 +2546,22 @@ function aiReasonText(code: string | undefined): string {
       return t('ui.ai.errBadModel')
     case 'rate-limited':
       return t('ui.ai.errRateLimited')
+    case 'quota':
+      return t('ui.ai.errQuota')
     case 'network':
       return t('ui.ai.errNetwork')
     case 'timeout':
       return t('ui.ai.errTimeout')
+    case 'cancelled':
+      return t('ui.ai.errCancelled')
     case 'bad-response':
       return t('ui.ai.errBadResponse')
+    case 'bad-args':
+      return t('ui.ai.errBadArgs')
+    case 'reasoning-rejected':
+      return t('ui.ai.errReasoningRejected')
+    case 'connection-interrupted':
+      return t('ui.ai.errConnectionInterrupted')
     default:
       return t('ui.ai.errIncomplete')
   }
@@ -2380,6 +2696,27 @@ async function runSyncTracked(record = true): Promise<
   }
 }
 
+/**
+ * **导入后的一轮后台同步**（防抖合批）：只报「字节进库了」，是否已配置/解锁在这里看。
+ * 不同步失败也保持静默：下次启动或手动同步会重试，不把离线当成弹窗打扰。
+ */
+let importSyncTimer: number | null = null
+const IMPORT_SYNC_DELAY_MS = 900
+function scheduleImportSync(): void {
+  if (!LIBRARY_BRIDGE?.syncStatus) return
+  if (importSyncTimer !== null) window.clearTimeout(importSyncTimer)
+  importSyncTimer = window.setTimeout(() => {
+    importSyncTimer = null
+    void (async () => {
+      await refreshSyncStatus()
+      if (!syncStatusCache.s3Complete || !syncStatusCache.unlocked) return
+      if (syncRuntime.busy) return
+      const r = await runSyncTracked(false)
+      if (!r.ok && r.reason !== 'busy') console.info('[sync] post-import sync skipped:', r.reason)
+    })()
+  }, IMPORT_SYNC_DELAY_MS)
+}
+
 /** 加入失败的原因 → 一句人话（未知原因给兜底，不把原始错误码甩给用户） */
 function joinReasonKey(reason: string | undefined): MsgId {
   switch (reason) {
@@ -2410,7 +2747,7 @@ async function joinReset(): Promise<{ ok: true; backupKey: string | null } | { o
   const backupKey = await backupBeforeReplace('ui.toast.joinBackupFailed')
   if (backupKey === false) return { ok: false, message: t('ui.sync.joinBackupFailed') }
   // 换内容之前先把每库视图状态回默认：旧块 id 在新内容里不存在
-  device.prefs.dock = normalizePrefs({}).dock
+  device.prefs.dock = normalizePrefs({}, { desktop: !!librarySettings }).dock
   device.prefs.journalMounts = []
   device.prefs.mountViews = {}
   swapWorkspace(joinWorkspace(), false)
@@ -3247,15 +3584,14 @@ const TRUNCATE_GRACE_MS = 7 * 24 * 60 * 60 * 1000
 /**
  * **这个属性名是不是 asset 类型**（值即资产引用）。
  *
- * 定义块上的 `_kind` 是唯一判据（`core/props/props.ts` 的 kind 表）；没有定义的
- * 属性名（手写进 props 的孤儿值）按「不是」处理——猜错会把任意字符串当 hash 去搬字节。
- *
- * 为什么在这里现算而不是缓存：定义表随库变（新建/删除定义），而一次同步只问一遍；
- * 缓存一处就得管失效，省下的那点遍历不值一条新状态。
+ * 定义块上的 `_kind` 是唯一判据（`core/props/props.ts` 的 kind 表）。
+ * 定义还没装载/已进回收站的名字先按「可能是」收：漏收会让字节永远不上传，而形状
+ * 由 `assetRefKindOf` 再挡一次，只有内态 hash 才会真去搬。
  */
 function isAssetKindProp(name: string): boolean {
-  const def = kb.propDefs().find((d) => d.id === name)
-  return def !== undefined && propKindOf(def) === 'asset'
+  if (name.startsWith('_')) return false
+  const def = kb.propDefs().find((d) => d.id === name) ?? kb.getIncludingDeleted(name)
+  return def === undefined || propKindOf(def) === 'asset'
 }
 
 /** 同步**配置**的半边：S3 字段与钥匙；不含运行状态与动作 */
@@ -3523,6 +3859,7 @@ const surface = setupSurface({
   searchDeps: searchFaceDeps,
   settingsDeps: settingsFaceDeps,
   readerDeps: readerFaceDeps,
+  mountAssistant: host => assistantHolder.current?.mountTab(host) ?? (() => {}),
   playerDeps: () => ({
     title: (id) => {
       const b = kb.get(id)
@@ -3855,41 +4192,6 @@ async function registerExternalPathViaBridge(path: string): Promise<AssetRef | n
   return r.ref
 }
 
-/**
- * **「拷贝入库还是链接」选择器**：开在指针/光标处，两行、数字键 1/2 直选（菜单级数字快捷），
- * 第一行（拷贝入库）默认选中，Enter 即默认路。取消（Esc/点别处）⇒ 整批不放。
- * 菜单自己关时 onClose 也会响：用微任务延后一拍，让同步的 onPick 先落子
- * （pickActive 是先关菜单再回调的，顺序正好反过来）。
- */
-function chooseDropKind(anchor: { x: number; y: number }): Promise<'copy' | 'link' | null> {
-  return new Promise((resolve) => {
-    let settled = false
-    const done = (v: 'copy' | 'link' | null): void => {
-      if (settled) return
-      settled = true
-      resolve(v)
-    }
-    layers.openMenu({
-      rows: [
-        { id: 'copy', label: t('ui.asset.dropChoiceCopy'), icon: 'lucide:copy', keyHint: '1' },
-        {
-          id: 'link',
-          label: t('ui.asset.dropChoiceLink'),
-          icon: 'lucide:link',
-          keyHint: '2',
-          hint: t('ui.asset.dropChoiceLinkHint'),
-        },
-      ],
-      title: t('ui.asset.dropChoiceTitle'),
-      anchor: new DOMRect(anchor.x, anchor.y, 0, 0),
-      width: 'compact',
-      searchable: false,
-      onPick: (row) => done(row.id === 'link' ? 'link' : 'copy'),
-      onClose: () => queueMicrotask(() => done(null)),
-    })
-  })
-}
-
 async function copyIntoLibraryRef(ref: AssetRef): Promise<AssetMeta | null> {
   const bridge = LIBRARY_BRIDGE
   if (!bridge?.assetCopyIntoLibrary) {
@@ -3906,7 +4208,13 @@ async function copyIntoLibraryRef(ref: AssetRef): Promise<AssetMeta | null> {
   const r = (raw && typeof raw === 'object' ? raw : {}) as { status?: unknown; meta?: unknown; code?: unknown }
   if (r.status !== 'ok') {
     app.toast(
-      r.code === 'offline' ? t('ui.asset.sourceOffline') : r.code === 'unreadable' ? t('ui.asset.sourceUnreadable') : t('ui.asset.putFailed'),
+      r.code === 'missing'
+        ? t('ui.asset.sourceMissing')
+        : r.code === 'offline'
+          ? t('ui.asset.sourceOffline')
+          : r.code === 'unreadable'
+            ? t('ui.asset.sourceUnreadable')
+            : t('ui.asset.putFailed'),
       'warn',
     )
     return null
@@ -4009,7 +4317,6 @@ const assets = setupAssets({
   insertAssetBlockAfter: (blockId, source, title) => ed.insert.insertAssetBlockAfter(blockId, source, title),
   pickExternalRef,
   registerExternalPath: LIBRARY_BRIDGE?.externalRegisterPath ? registerExternalPathViaBridge : undefined,
-  chooseDropKind: LIBRARY_BRIDGE?.assetCopyIntoLibrary ? chooseDropKind : undefined,
   copyIntoLibraryRef: LIBRARY_BRIDGE?.assetCopyIntoLibrary ? copyIntoLibraryRef : undefined,
   referenceFromHash: LIBRARY_BRIDGE?.assetReferenceFromHash ? referenceFromHash : undefined,
   openSource: LIBRARY_BRIDGE?.assetOpenSource ? openAssetSource : undefined,
@@ -4018,6 +4325,11 @@ const assets = setupAssets({
   runGroup: <T,>(fn: () => T): T => app.runGroup(fn),
   /** 到达事件①：字节入库（粘贴／选文件／属性值）→ OCR 交互道 */
   ensureOcr: (meta) => ensureOcrForMetas([meta]),
+  /**
+   * 新导入的字节落库后，若已配置并解锁同步，合批跑一轮后台同步（不弹失败 toast，
+   * 失败留给下次启动/手动同步重试）。否则用户导入完直接换电脑会收不到新资产。
+   */
+  onAssetImported: () => scheduleImportSync(),
 })
 
 
@@ -4223,6 +4535,27 @@ const runTx: TxRun = runTxWith(true)
 const runTxNoUndo: TxRun = runTxWith(false)
 
 /**
+ * 主题插件装配：桌面读约定目录（主进程通用文件 IO），浏览器读当前浏览器本机存储
+ * （无本机插件目录的诚实降级）。主题外观的 CSS 注入与 JS Worker 沙箱在这里接到 chrome。
+ * 必须在 `chrome`／设备落盘之后建（它们都是闭包现取），且早于首次 applyChrome。
+ */
+const themePluginHost = LIBRARY_BRIDGE?.themePluginsList
+  ? createDesktopThemePluginHost(LIBRARY_BRIDGE)
+  : createBrowserThemePluginHost(createLocalStorageAdapter(THEME_PLUGIN_STORAGE_KEY))
+themesController = setupThemes({
+  prefs,
+  pluginHost: themePluginHost,
+  scheduleDeviceSave: () => scheduleDeviceSave(),
+  afterChange: () => {
+    applyChrome()
+    chrome.renderDebugState()
+    scheduleBadge()
+  },
+  locale: () => document.documentElement.lang,
+})
+const themePlugins = themesController.api
+
+/**
  * 未创建日期在 hover 预览里被点击写作：一天一块的物化必须和可写首子块同一笔事务
  * （只建日期块会让预览点开却没有可落光标的行）。已存在但缺可写子块时只补子块；
  * 记录存在但尚未装载时不在 hover 里另造第二块，交给正常块装载路径。
@@ -4242,7 +4575,21 @@ function materializePendingDay(date: string): void {
 }
 
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+/** 助手入口按钮（装配层装上后由这里持有）。 */
+let assistantToggleEl: HTMLButtonElement | null = null
+
+/**
+ * 第二行编辑器抬头整行的唯一可见性开关：只在编辑区（块页签大纲面）出现；
+ * 设置／助手／搜索／回收站等表面 tab 与阅读／播放面整行 hidden（不留行高、占位与指针区），
+ * 助手入口与整行同一拍隐藏（既有断言仍读按钮自身的 hidden）。
+ */
+function syncCenterHeadVisibility(): void {
+  const visible = editorFaceActive(listTabs())
+  chrome.centerHeadEl.hidden = !visible
+  if (assistantToggleEl) assistantToggleEl.hidden = !visible
+}
+
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   loadDocThen: ensureDocsLoaded,
   warmDerived: warmDerivedHosts,
@@ -4278,6 +4625,10 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   openPropertiesDrawer: (id) => app.openPropertiesDrawer(id),
   onTabsChanged: (tabs) => {
     renderCenterTabs(tabs)
+    assistantHolder.current?.refresh()
+    syncCenterHeadVisibility()
+    // 换 tab / 初始化 tab 后这一屏是不是编辑区可能变了：漏斗跟着重判
+    outlineFilter?.render()
     // 前进/后退已可固定在顶栏或侧槽；历史变了就刷新它们的置灰态
     refreshHistoryState()
     // 表面身体的跟随不在这里：激活时 `show()` 已现算，库变时由 store 订阅去抖入口同拍——
@@ -4285,6 +4636,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   },
   onSurface: (ref) => {
     surface.show(ref)
+    assistantHolder.current?.refresh()
+    syncCenterHeadVisibility()
     // 表面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
     outlineFilter?.render()
   },
@@ -4297,14 +4650,17 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   onReader: (ref) => {
     if (ref) surface.show({ kind: 'reader', block: ref.blockId, ...(ref.locator ? { locator: ref.locator } : {}) })
     else if (surface.showingReader() !== null) surface.show(null)
+    syncCenterHeadVisibility()
     outlineFilter?.render()
   },
   onPlayer: (ref) => {
     if (ref) surface.show({ kind: 'player', block: ref.blockId, ...(ref.at !== undefined ? { at: ref.at } : {}) })
     else if (surface.showingPlayer() !== null) surface.show(null)
+    syncCenterHeadVisibility()
     outlineFilter?.render()
   },
   onLoaded: () => {
+    syncCenterHeadVisibility()
     outlineFilter?.render()
     // 换到一屏之后也补满：这一屏可能带着筛选（只剩几行），没有滚动条就加载不了更早的天
     fillFeed()
@@ -4314,31 +4670,19 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
 })
 
 /**
- * 页签重命名浮层：贴着这张页签弹，预填当前显示名。
+ * 中心页签重命名：双击或右键都走共享页签重命名浮层，贴着这张页签弹、预填当前显示名。
  * 清空提交＝清除覆盖、回退默认名（`core.tab/rename` 走命令面，只改页签显示）。
  */
-function openTabRenamePrompt(id: string, el: HTMLElement): void {
+function openCenterTabRenamePrompt(id: string, el: HTMLElement): void {
   const tab = listTabs().find((x) => x.id === id)
   if (!tab) return
-  layers.openPopover(
-    (box) =>
-      renderNamePrompt(box, {
-        title: t('ui.tabs.renameTitle'),
-        value: tab.title,
-        placeholder: t('ui.tabs.renamePlaceholder'),
-        submitText: t('ui.tabs.renameApply'),
-        cancelText: t('ui.tabs.renameCancel'),
-        allowEmpty: true,
-        onSubmit: (name) => {
-          layers.closePopover()
-          void registry.invoke('core.tab/rename', { tabId: id, title: name }, 'menu', uiCtx())
-        },
-        onCancel: () => layers.closePopover(),
-      }),
-    () => (el.isConnected ? el.getBoundingClientRect() : null),
-    undefined,
-    { el },
-  )
+  openTabRenamePrompt(layers, el, {
+    value: tab.title,
+    placeholder: t('ui.tabs.renamePlaceholder'),
+    onSubmit: (name) => {
+      void registry.invoke('core.tab/rename', { tabId: id, title: name }, 'menu', uiCtx())
+    },
+  })
 }
 
 /**
@@ -4357,7 +4701,10 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
       newTab()
     },
     rename: (id, el) => {
-      openTabRenamePrompt(id, el)
+      openCenterTabRenamePrompt(id, el)
+    },
+    reorder: (draggedId, targetId, place) => {
+      moveTab(draggedId, targetId, place)
     },
     /*
      * 「全部页签」集合：顶栏放得下的直接点，放不下的从这里纵览／切换。
@@ -4372,8 +4719,8 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
             label: tab.title,
             ...(tab.names !== undefined && tab.names.length > 0 ? { search: tab.names.join(' ') } : {}),
             hint: tab.active ? t('ui.tabs.current') : '',
-            // 图标回答「这是哪种表面」，读状态位；不从标题字符串反推（页面可以叫「日记流」）
-            icon: tab.feed ? 'lucide:calendar' : 'lucide:file',
+            // 图标回答「这是哪种表面」：由状态层从真实块标／表面目录算好，不从标题反推
+            icon: tab.icon,
             group: t('ui.tabs.group'),
           })),
           // 条装满后 `+` 会随 tab 滚出视口，新建入口必须跟着溢出物收进集合。
@@ -4428,7 +4775,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
             label: t('ui.tabs.rename'),
             icon: 'lucide:pencil',
             onActivate: () => {
-              openTabRenamePrompt(id, el)
+              openCenterTabRenamePrompt(id, el)
             },
           },
           {
@@ -4823,7 +5170,121 @@ const fetchLinkTitleRun = createLinkTitleFetcher({
   toast: (text, kind) => app.toast(text, kind),
 })
 
+const assistant = batchEntry({
+  blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
+  placement: {
+    dockOpen: () => axis.slotOpen('right'),
+    openDock: () => pageDeps.openDock('right'),
+    closeDock: () => pageDeps.closeDock('right'),
+    dockHost: () => document.getElementById('dock-right'),
+    openTab: () => app.openSurface({ kind: 'utility', id: 'assistant' }),
+    closeTab: () => {
+      const tab = listTabs().find(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant')
+      if (tab) closeTab(tab.id)
+    },
+    tabExists: () => listTabs().some(entry => entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
+    tabActive: () => listTabs().some(entry => entry.active && entry.surface?.kind === 'utility' && entry.surface.face === 'assistant'),
+  },
+  currentPage: () => {
+    if (!isFeedView()) return ws.activeId
+    const id = ed.caretBlock()
+    let owner = id ? blocks.find(id) : undefined
+    while (owner && !isJournal(owner)) owner = kb.parentOf(owner.id)
+    return owner?.id
+  },
+  send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
+  ai: () => prefs().ai,
+  saveAi: next => {
+    prefs().ai = next
+    scheduleDeviceSave()
+  },
+  skillsSnapshot: () => skillsSnapshotNow(),
+  sessions: () => prefs().assistantSessions,
+  saveSessions: state => {
+    prefs().assistantSessions = state
+    scheduleDeviceSave()
+  },
+  confirm: o => layers.confirm(o),
+  readAttachmentPath: async path => {
+    const raw = await LIBRARY_BRIDGE?.attachmentReadPath?.(path).catch(() => null)
+    if (!raw || typeof raw !== 'object') return { ok: false, error: { code: 'unreadable' as const, name: path } }
+    const r = raw as Record<string, unknown>
+    if (r.ok === true && typeof r.name === 'string' && typeof r.base64 === 'string') {
+      try {
+        const binary = atob(r.base64)
+        const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0))
+        return {
+          ok: true as const,
+          raw: {
+            name: r.name,
+            size: typeof r.size === 'number' && Number.isFinite(r.size) ? r.size : bytes.byteLength,
+            bytes,
+            ...(typeof r.mime === 'string' && r.mime !== '' ? { mime: r.mime } : {}),
+          },
+        }
+      } catch {
+        return { ok: false, error: { code: 'unreadable' as const, name: path } }
+      }
+    }
+    if (r.error === 'unsupported' && typeof r.name === 'string') {
+      return { ok: false, error: { code: 'unsupported' as const, name: r.name } }
+    }
+    if (r.error === 'too-large' && typeof r.name === 'string'
+      && typeof r.size === 'number' && typeof r.max === 'number') {
+      return { ok: false, error: { code: 'too-large' as const, name: r.name, size: r.size, maxBytes: r.max } }
+    }
+    const name = typeof r.name === 'string' && r.name !== '' ? r.name : path.split(/[\\/]/).pop() || path
+    return { ok: false, error: { code: 'unreadable' as const, name } }
+  },
+  onStream: (runId, listener) => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.onAiStream) return () => {}
+    const off = bridge.onAiStream((payload) => {
+      const parsed = parseAiStreamEnvelope(payload)
+      if (parsed && parsed.runId === runId) listener(parsed.event)
+    })
+    return typeof off === 'function' ? off : () => {}
+  },
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream) =>
+    makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(
+      system, user, json ?? true, reasoning, mcpScope, images,
+      Boolean(stream && LIBRARY_BRIDGE?.onAiStream),
+    ),
+  cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
+  respondQuestion: (id, response) => LIBRARY_BRIDGE?.respondAiQuestion?.(id, response),
+  failure: aiReasonText, warn: message => app.toast(message, 'warn'),
+  configure: () => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'ai' }),
+  locate: id => app.openBlock(id, 'center'), focus: () => ed.focusSelf({ preventScroll: true }),
+  selection: () => ed.sel, undo: () => ed.undoStep(),
+  repaint: ids => {
+    ids.forEach(id => repaintBlock(id))
+    repaintRollupDependents(ids)
+    scheduleDrawer()
+    scheduleBadge()
+  },
+})
+
+assistantHolder.current = assistant
+blocks.subscribe(() => assistant.blocksChanged())
+syncAiWebConfig()
+configureLinkFavicons({
+  enabled: () => prefs().linkFavicons && Boolean(LIBRARY_BRIDGE?.fetchLinkFavicon),
+  ...(LIBRARY_BRIDGE?.fetchLinkFavicon
+    ? { fetchFavicon: (url: string) => LIBRARY_BRIDGE!.fetchLinkFavicon!(url) }
+    : {}),
+  readCache: () => readRawSync(LINK_FAVICON_CACHE_KEY),
+  writeCache: (raw: string) => {
+    writeRawSync(LINK_FAVICON_CACHE_KEY, raw)
+  },
+})
+void refreshFileSkillScan()
+void syncCliAgentsOnBoot()
+
 const app: App = {
+  openAiBatch: place => {
+    if (place === 'tab') assistant.openInTab()
+    else assistant()
+  },
   get ed() {
     return ed
   },
@@ -5419,6 +5880,7 @@ const app: App = {
   insertExternalFiles: (files, point) => assets.insertExternalFiles(files, point),
   insertDroppedFiles: (files, point, opts) => assets.insertDroppedFiles(files, point, opts),
   copyAssetIntoLibrary: (blockId) => assets.copyAssetIntoLibrary(blockId),
+  reimportExternalBlock: (blockId) => assets.reimportExternalBlock(blockId),
   referenceAssetLocally: (blockId) => assets.referenceAssetLocally(blockId),
   openAssetFile: (blockId) => assets.openAssetFile(blockId),
   exportAssetFile: (blockId) => assets.exportAssetFile(blockId),
@@ -6283,7 +6745,7 @@ const app: App = {
       const backupKey = await backupBeforeReplace('ui.toast.blankBackupFailed')
       if (backupKey === false) return
       // 换内容之前先把每库视图状态回默认：`swapWorkspace` 只清折叠态，槽与日记栏不会自己回去
-      device.prefs.dock = normalizePrefs({}).dock
+      device.prefs.dock = normalizePrefs({}, { desktop: !!librarySettings }).dock
       device.prefs.journalMounts = []
       device.prefs.mountViews = {}
       let ruleId: string | undefined
@@ -6424,7 +6886,7 @@ outlineFilter = setupOutlineFilter({
   layers,
   activeId: () => ws.activeId,
   editor: () => mainEd,
-  surfaceShown: () => surface.showing() !== null,
+  nonEditorShown: () => !editorFaceActive(listTabs()),
   revision: () => blocks.revision,
   loadEpoch: () => blocks.loadedCount,
   openConditionEditor: (anchor, current, apply, onClose) => {
@@ -6558,6 +7020,8 @@ ed.events = viewEvents(
     const t0 = performance.now()
     syncSections()
     scheduleSave()
+    // 正文自己翻了折叠（或换页/切 tab 换了 Doc）：把差量推给侧槽窗口卡
+    if (kind !== 'text') foldSync.notifyFromMain()
     chrome.renderEmptyHint(activeBlock().children)
     const t1 = performance.now()
     scheduleDerivedSurfaces() // 块数/名字变了要更新（去抖：不在每键的通知里整叠重排；写的 apply 另有订阅同口）
@@ -6731,6 +7195,7 @@ const {
       onOpenVideo: (id) => openPlayer(id),
       onRetry: (id) => app.retryExternalBlock(id),
       onRelink: (id) => void app.relinkExternalBlock(id),
+      onReimport: (id) => void app.reimportExternalBlock(id),
       onRelocateRoot: (id) => void app.relocateRootForBlock(id),
       onCopyIntoLibrary: (id) => void app.copyAssetIntoLibrary(id),
       onReferenceLocally: (id) => void app.referenceAssetLocally(id),
@@ -6962,7 +7427,9 @@ registry = new Registry(
   // dev.* 的声明与处理器都在各自文件里按编译期判据分叉（见 handlers.ts 与
   // decls.ts 的注释）：产品构建里 ALL_COMMANDS 就是基表、dev 处理器被摇出
   // 产物——这里只管把装配面那一份交出去，不再自己过滤一遍。
-  ALL_COMMANDS,
+  LIBRARY_BRIDGE?.saveReviewed && desktopLibraryId
+    ? ALL_COMMANDS
+    : ALL_COMMANDS.filter(d => d.name !== 'core.ai/batch' && d.name !== 'core.ai/batch-tab'),
 )
 
 /**
@@ -6985,8 +7452,16 @@ const apiDispatch = createApiDispatcher({
   },
   prepare: async (args) => {
     const { names, ids } = collectApiPrepare(args)
-    if (names.length > 0) await kb.prepareAlias(names)
-    if (ids.length > 0) await new Promise<void>((resolve) => pageDeps.loadDocThen(ids, resolve))
+    const loadIds = new Set(ids)
+    if (names.length > 0) {
+      await kb.prepareAlias(names)
+      // 核定归属只是问到了目标 id；未装载的别名目标仍要装进工作集，事务里复用才不会报 not-loaded
+      for (const name of names) {
+        const state = kb.aliasState(name)
+        if (state.kind === 'owned' && !state.loaded) loadIds.add(state.id)
+      }
+    }
+    if (loadIds.size > 0) await new Promise<void>((resolve) => pageDeps.loadDocThen([...loadIds], resolve))
   },
 })
 interface KernelLinkLike {
@@ -7072,6 +7547,53 @@ ed.events.mounted = () => {
   renderMounts()
 }
 
+/** 桌面助手入口：住第二行编辑器抬头、紧贴过滤按钮左侧（命令入口条在它左边），只切换同一会话的可见性，开新会话仍走命令入口。 */
+function mountAssistantToggle(): void {
+  if (!LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return
+  const head = chrome.centerHeadEl
+  const toggle = document.createElement('button')
+  toggle.type = 'button'
+  toggle.id = 'assistant-toggle'
+  toggle.className = 'topbar-btn assistant-toggle'
+  toggle.dataset.assistantToggle = ''
+  toggle.append(createIcon('sparkles'))
+  assistantToggleEl = toggle
+  const paint = (state: AssistantViewState): void => {
+    if (state.open) toggle.dataset.active = '1'
+    else delete toggle.dataset.active
+    toggle.setAttribute('aria-pressed', String(state.open))
+    toggle.setAttribute('aria-expanded', String(state.open))
+    const label = t(state.open ? 'ui.ai.batch.collapse' : 'cmd.ai.assistant')
+    toggle.setAttribute('aria-label', label)
+    toggle.dataset.tip = label
+    syncCenterHeadVisibility()
+  }
+  toggle.addEventListener('click', () => {
+    if (assistant.state().present) assistant.toggle()
+    else registry.invoke('core.ai/batch', {}, 'assistant-panel')
+  })
+  toggle.addEventListener('contextmenu', e => {
+    e.preventDefault()
+    layers.openMenu({
+      rows: [{ id: 'tab', label: t('cmd.ai.assistantTab'), icon: 'lucide:panels-top-left' }],
+      anchor: toggle.getBoundingClientRect(),
+      width: 'compact',
+      searchable: false,
+      trigger: toggle,
+      onPick: () => assistant.openInTab(),
+    })
+  })
+  assistant.subscribe(paint)
+  // 槽开关/档位只改 body[data-dock-right]，订阅它让入口激活态与右槽面板可见性同拍
+  new MutationObserver(() => {
+    assistant.refresh()
+    paint(assistant.state())
+  }).observe(document.body, { attributes: true, attributeFilter: ['data-dock-right'] })
+  const filter = chrome.centerFilterEl
+  if (filter.parentElement === head) filter.before(toggle)
+  else head.append(toggle)
+}
+
 /** `index.html` 里只剩空壳：用户可见文案一律在启动时从字典灌进去 */
 function paintStaticCopy(): void {
   document.title = t('app.title')
@@ -7123,6 +7645,7 @@ menus = setupCardMenus({
   },
   getMainEd: () => mainEd,
   store: blocks,
+  folds: foldSync,
   run,
   wireEditor: wireViewEditor,
   mountViewRoot: panels.mountBlockView,
@@ -7140,24 +7663,14 @@ menus = setupCardMenus({
 const dockLeft = mountDockSlot($('dock-left'), {
   side: 'left',
   title: t('ui.dock.leftTitle'),
-  addLabel: t('ui.dock.addTile'),
-  collapseLabel: t('ui.dock.toggleLeft'),
-  foldAllLabel: t('ui.dock.foldAll'),
   resizeLabel: t('ui.dock.resize'),
-  onAdd: (add) => menus.showWidgetGallery('left', add),
   onCollapse: () => registry.invoke('core.dock/toggle-left', {}, 'dock'),
-  onFoldAll: () => toggleFoldAll('left'),
 })
 const dockRight = mountDockSlot($('dock-right'), {
   side: 'right',
   title: t('ui.dock.rightTitle'),
-  addLabel: t('ui.dock.addTile'),
-  collapseLabel: t('ui.dock.toggleRight'),
-  foldAllLabel: t('ui.dock.foldAll'),
   resizeLabel: t('ui.dock.resize'),
-  onAdd: (add) => menus.showWidgetGallery('right', add),
   onCollapse: () => registry.invoke('core.dock/toggle-right', {}, 'dock'),
-  onFoldAll: () => toggleFoldAll('right'),
 })
 
 dockWindows = {
@@ -7230,10 +7743,29 @@ diag = setupDiagnostics({
 })
 
 paintStaticCopy()
+mountAssistantToggle()
+setupAssistantDrop({ hasBlock: id => Boolean(blocks.find(id)) })
+setupAssistantCompletion({
+  forest: () => ws.blocks,
+  recentIds: () => prefs().recentMentions ?? [],
+  refCount: id => inboundRefCount(ed.store.index, id),
+  skills: () => enabledAgentSkills(skillsSnapshotNow().skills),
+})
 installTooltips()
 applyChrome()
 chrome.renderDebugState()
 renderDocks()
+// 助手面板状态变化 → 右槽页签条重画（虚拟助手页签的激活/可关闭随它变）；首帧跳过免得重复
+{
+  let first = true
+  assistant.subscribe(() => {
+    if (first) {
+      first = false
+      return
+    }
+    renderDocks()
+  })
+}
 // 常驻窗口卡：首帧只按 id 拿到块（裸块）时先补子树，装完重画一次卡身
 {
   const ids = dockWindowIds(device)
@@ -7306,10 +7838,29 @@ function openLinkedBlock(blockId: string): void {
 LIBRARY_BRIDGE?.onOpenBlock?.(openLinkedBlock)
 LIBRARY_BRIDGE?.deepLinkReady?.()
 
+// AI 向用户提问（qua_ask_user）：主进程只推事件；同一会话的右槽/中心 tab 由 batchEntry 共享 live 卡片状态。
+LIBRARY_BRIDGE?.onAiQuestionRequest?.((request) => {
+  assistant.questionRequested(request)
+})
+LIBRARY_BRIDGE?.onAiQuestionResolved?.((event) => {
+  assistant.questionResolved(event.id, event.status, event.reason)
+})
+
 // 老板键：启动即按设备偏好注册（注册失败要提示；设置面也会标出当前键未生效）
 if (LIBRARY_BRIDGE?.bossKeySet) {
   void syncBossKeyToShell(prefs().bossKey).then((ok) => {
     if (!ok) app.toast(t('ui.settings.bossKeyFailed', { key: keyLabel(prefs().bossKey, isMac()) }), 'warn')
+  })
+}
+
+// 后台常驻：默认关（主进程初始即关闭，不主动建托盘）；只有偏好显式为 true 才同步开启
+if (LIBRARY_BRIDGE?.backgroundSet && prefs().backgroundResident) {
+  void syncBackgroundResidentToShell(true).then((ok) => {
+    if (!ok) {
+      prefs().backgroundResident = false
+      scheduleDeviceSave()
+      app.toast(t('ui.settings.backgroundResidentFailed'), 'warn')
+    }
   })
 }
 const linkedBlock = new URLSearchParams(location.search).get('block')

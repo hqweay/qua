@@ -35,11 +35,13 @@ import {
   displayNameOf,
   codeTextOf,
   embedBodyOf,
+  faceOfByFind,
   identityTags,
   isJournal,
   isEmbedBlock,
   isMathBlock,
   isPropDefBlock,
+  isQuietMarkerRow,
   propKindOf,
   journalDate,
   journalDateLabel,
@@ -979,6 +981,8 @@ export function makeBlockEl(
     /** 引述容器的变体与深度：抬头与其正文行共用一条竖线、同一档缩进 */
     quoteCtx?: QuoteCtx | null
     folded?: FoldState
+    /** 这一行是这一屏最末尾的可见行（尾块：空行也保留块标当写作落点提醒） */
+    tailRow?: boolean
     gutter?: readonly GutterField[]
     /** 行首选择槽（查询视图的批量面）；省略 ⇒ 不画 checkbox */
     rowSelection?: {
@@ -1149,6 +1153,8 @@ export function makeBlockEl(
   const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
   const listPath = rowStyle === 'ol' ? r.listPath : undefined
   const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })
+  // 空行只藏默认圆点：有脸（用户图标／借标签图标）或行样式图例的块标仍回答「这是谁／哪类」
+  const markerQuiet = isQuietMarkerRow(b, { markerText }) && faceOfByFind(b, opts.find) === undefined
   const folded = opts.folded?.[b.id] === true
   /**
    * **身体自己收起来了没有**（第二张表 `bodyFolded`）。
@@ -1211,6 +1217,8 @@ export function makeBlockEl(
   el.className = 'blk'
   el.dataset.blockId = b.id
   el.dataset.depth = String(r.depth)
+  if (markerQuiet) el.dataset.markerQuiet = '1'
+  if (opts.tailRow === true) el.dataset.tailRow = '1'
   if (nameHidden) el.dataset.nameHidden = '1'
   // 行样式只写非缺省（`ul` 是今天的外观；p/ol/h 需要 CSS 分派）；标题级别是派生值
   if (rowStyle !== 'ul') el.dataset.style = rowStyle

@@ -124,6 +124,27 @@ test('浮层比视口还宽 ⇒ 夹到左边留白，不产生负坐标', () => 
   assert.equal(r.left, 8)
 })
 
+test('avoid 避让区：顶部右端锚点下方的提示会被水平推离系统控件区（贴边不算压）', () => {
+  const safe = { left: 1303, top: 0, right: 1440, bottom: 42 }
+  const anchor = rect(1265, 7, 28, 28)
+  const r = placeNear(
+    base({ boxW: 64, boxH: 24, anchor, side: 'above', align: 'center', gap: 6, avoid: [safe] }),
+  )
+  assert.equal(r.top, 7 + 28 + 6, '上方放不下仍翻到按钮下方')
+  assert.ok(r.left + 64 <= safe.left + 0.001, `提示右缘应让到安全区左缘：${r.left + 64} > ${safe.left}`)
+  assert.equal(r.left, safe.left - 64)
+  assert.equal(r.flipped, true)
+})
+
+test('avoid 避让区：mac 左侧交通灯区把贴左提示推到右侧', () => {
+  const lights = { left: 0, top: 0, right: 78, bottom: 42 }
+  const anchor = rect(80, 7, 28, 28)
+  const r = placeNear(
+    base({ boxW: 60, boxH: 24, anchor, side: 'above', align: 'center', gap: 6, avoid: [lights] }),
+  )
+  assert.ok(r.left >= lights.right - 0.001, `提示左缘应让到灯组右侧：${r.left} < ${lights.right}`)
+})
+
 test('向侧面开：右槽的锚点向左开，右槽那一列不被盖住', () => {
   const r = placeBeside(besideBase({ anchor: rect(VW - 40, 100, 24, 24) }))
   assert.equal(r.left, VW - 40 - 320 - 8)

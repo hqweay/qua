@@ -17,9 +17,27 @@
 import type { CommitBatch, SaveResult, StoragePort } from './port.ts'
 import { createSerialQueue } from './queue.ts'
 import type { RowWrite } from './db-rows.ts'
+import type { ReviewedResult, ReviewedWrite } from './library-reads.ts'
+
+export function sendReviewed(
+  send: NonNullable<LibraryBridge['saveReviewed']>,
+  request: ReviewedWrite,
+): ReviewedResult {
+  for (const checkOnly of [false, true]) {
+    try {
+      const reply = send(request, checkOnly)
+      if (reply?.status === 'committed' && reply.key === request.key) return reply
+      if (!checkOnly && (reply?.status === 'conflict' || reply?.status === 'failed')) return reply
+    } catch {
+      // 丢回执只查同一提交，绝不再发一次写请求。
+    }
+  }
+  return { status: 'unknown' }
+}
 
 /** 主进程那一侧的最小面（`electron/preload.ts` 暴露的同名方法） */
 export interface LibraryBridge {
+  saveReviewed?(request: ReviewedWrite, checkOnly: boolean): ReviewedResult
   /**
    * 壳的平台（同步常量，只在 Electron 里有）：顶栏按它给原生窗口控件让位。
    * 可选是因为测试可以只造一张瘦桥（web 宿主根本没有 `window.qua`）。
@@ -41,12 +59,21 @@ export interface LibraryBridge {
   updatesSetAuto?: (enabled: boolean) => Promise<unknown>
   /** 老板键（设备偏好）：主进程注册/换键 globalShortcut；回执 `{ok, reason?}` */
   bossKeySet?: (key: string) => Promise<unknown>
+  /** 后台常驻（设备偏好）：主进程建/收系统托盘；回执 `{ok, enabled}` 或 `{ok:false, reason}` */
+  backgroundSet?: (enabled: boolean) => Promise<unknown>
+  /** 主题插件（设置·界面）：约定目录 themes/ 的通用文件 IO（校验在渲染层 core） */
+  themePluginsList?(): Promise<unknown>
+  themePluginsInstall?(input: unknown): Promise<unknown>
+  themePluginsRemove?(sourceKey: string): Promise<unknown>
+  themePluginsReveal?(): Promise<unknown>
   /** 后台发现新版本时推送状态；返回取消订阅 */
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单与更新框的「查看更新说明」：打开设置·关于（`expandNotes` 顺带展开说明） */
   onOpenSettings?(cb: (section: string, expandNotes: boolean) => void): void
   /** 取网页标题：桌面壳出站 HTTP 解析 `<title>`（仅显式动作；web 宿主没有这一格） */
   fetchLinkTitle?(url: string): Promise<unknown>
+  /** 取链接站点图标：主进程抓取并转成受控 data URL，缓存与限流在主进程/渲染层各一层 */
+  fetchLinkFavicon?(url: string): Promise<unknown>
   /** macOS 浏览器私有带标题链接格式原样回传（macOS Edge 等；标准 text/html 看不到） */
   clipboardLinkExtras?(): Promise<unknown>
   /** 诊断报告：只含封闭事件的文本，用户手动贴进反馈渠道 */
@@ -120,7 +147,11 @@ export interface LibraryBridge {
    * 密钥从钥匙串进主进程、**不回渲染层**：这里只回「连接正常」或失败原因。
    */
   aiProbe?(cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown>
+  aiCancel?(runId: string): void
+  /** 订阅主进程增量流事件；返回取消订阅函数 */
+  onAiStream?(cb: (payload: unknown) => void): (() => void) | void
   aiChat?(req: {
+    runId?: string
     configId: string
     baseUrl: string
     model: string
@@ -128,9 +159,33 @@ export interface LibraryBridge {
     system?: string
     json?: boolean
     temperature?: number
+    /** 思考档位 option id；缺省/空串不发送扩展参数 */
+    reasoning?: string
+    /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
+    agent?: string
+    command?: string
+    /** 仅 CLI Agent 生效的本次 run MCP 权限；缺省 `none` 不注入，HTTP 提供商忽略 */
+    mcpScope?: 'none' | 'read' | 'approval' | 'write'
+    images?: { mime: string; dataUrl: string }[]
+    /** 显式请求增量流（需同时带 runId） */
+    stream?: boolean
+    web?: unknown
+    externalMcp?: unknown
   }): Promise<unknown>
+  attachmentReadPath?(path: string): Promise<unknown>
+  onMcpApprovalRequest?(cb: (request: { id: string; tool: string; args: unknown }) => void): (() => void) | void
+  respondMcpApproval?(id: string, allowed: boolean): void
+  onAiQuestionRequest?(cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) | void
+  onAiQuestionResolved?(cb: (event: { id: string; status: 'cancelled' | 'expired'; reason?: string }) => void): (() => void) | void
+  respondAiQuestion?(id: string, response: unknown): void
   aiSetSecret?(configId: string, secret: string): Promise<unknown>
   aiHasSecret?(configId: string): Promise<unknown>
+  aiWebConfig?(cfg: unknown): void
+  aiWebTest?(req: { web?: unknown; query?: string }): Promise<unknown>
+  aiMcpProbe?(server: unknown): Promise<unknown>
+  aiScanSkills?(): Promise<unknown>
+  aiAgentsDetect?(overrides?: Record<string, string>, force?: boolean): Promise<unknown>
+  aiAgentLogin?(id: string, command?: string): Promise<unknown>
   syncAssets?(referenced: string[]): Promise<unknown>
   syncReady?(): Promise<unknown>
   syncMarkSynced?(at: number): Promise<unknown>

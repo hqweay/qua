@@ -107,7 +107,6 @@ await check('A13 左右槽是对称实例：同一容器类型、同一 class �
   const shape = await page.evaluate(() => {
     const pick = (id) => {
       const el = document.getElementById(id)
-      // 槽的按钮组已上收到贯通顶栏：按「槽 id + -head」在文档里取，比的是顶栏里那两组
       const head = document.getElementById(`${id}-head`)
       const stack = el.querySelector(':scope > .dock-stack')
       return {
@@ -116,20 +115,95 @@ await check('A13 左右槽是对称实例：同一容器类型、同一 class �
         dock: el.dataset.dock,
         // 直接子元素的骨架（不递归进块内容）
         children: [...el.children].map((c) => `${c.tagName}.${[...c.classList].sort().join('.')}`).join(' | '),
+        headTag: head?.tagName ?? '(none)',
         headClasses: head ? [...head.classList].sort().join(' ') : '(none)',
         headChildren: head ? [...head.children].map((c) => c.tagName).join(',') : '(none)',
         stackClasses: stack ? [...stack.classList].sort().join(' ') : '(none)',
       }
     }
-    return { left: pick('dock-left'), right: pick('dock-right') }
+    const leftHead = document.getElementById('dock-left-head')
+    const rightHead = document.getElementById('dock-right-head')
+    const leftToggle = document.getElementById('dock-left-collapse')
+    const leftTools = document.getElementById('topbar-left-tools')
+    const rightToggle = document.getElementById('dock-right-collapse')
+    const rightTools = document.getElementById('topbar-right-tools')
+    const rightPins = document.getElementById('topbar-right-pins')
+    const tabs = document.querySelector('.topbar-tabs')
+    const centerHead = document.getElementById('center-head')
+    return {
+      left: pick('dock-left'),
+      right: pick('dock-right'),
+      heads: {
+        left: {
+          cls: [...(leftHead?.classList ?? [])].sort().join(' '),
+          firstButton: leftHead?.querySelector(':scope > button')?.id ?? '',
+          toggleBeforeTools: Boolean(leftToggle && leftTools && (leftToggle.compareDocumentPosition(leftTools) & Node.DOCUMENT_POSITION_FOLLOWING)),
+          toolsAdd: Boolean(leftTools?.querySelector('.pin-add')),
+        },
+        right: {
+          cls: [...(rightHead?.classList ?? [])].sort().join(' '),
+          buttons: rightHead?.querySelectorAll('button').length ?? -1,
+        },
+        rightTools: {
+          exists: Boolean(rightTools),
+          parentIsTopbarMain: rightTools?.parentElement?.classList.contains('topbar-main') ?? false,
+          toggleParent: rightToggle?.parentElement?.id ?? '',
+          buttons: [...(rightTools?.querySelectorAll('button') ?? [])].map((b) => b.id),
+          afterTabs: Boolean(tabs && rightTools && (tabs.compareDocumentPosition(rightTools) & Node.DOCUMENT_POSITION_FOLLOWING)),
+          rightPinsBefore: Boolean(rightPins && rightTools && (rightPins.compareDocumentPosition(rightTools) & Node.DOCUMENT_POSITION_FOLLOWING)),
+          rightPinsAdd: Boolean(rightPins?.querySelector('.pin-add')),
+          topbarTabs: Boolean(document.querySelector('#topbar .topbar-tabs #center-tabs #center-tab-add')),
+          topbarTabList: Boolean(document.querySelector('#topbar .topbar-tabs #center-tab-list')),
+        },
+        center: {
+          pins: Boolean(centerHead?.querySelector(':scope > #topbar-pins')),
+          filter: Boolean(centerHead?.querySelector(':scope > #center-filter')),
+          tabs: Boolean(centerHead?.querySelector('#center-tabs')),
+          assistant: Boolean(centerHead?.querySelector('[data-assistant-toggle]')),
+        },
+      },
+    }
   })
   assert(shape.left.tag === shape.right.tag, `左右槽标签应一致：${shape.left.tag} vs ${shape.right.tag}`)
   assert(shape.left.classes === shape.right.classes, `左右槽 class 应一致：${shape.left.classes} vs ${shape.right.classes}`)
   assert(shape.left.dock === 'left' && shape.right.dock === 'right', `差异应只在 data-dock：${JSON.stringify(shape)}`)
   assert(shape.left.children === shape.right.children, `槽骨架应一致：\n  ${shape.left.children}\n  ${shape.right.children}`)
-  assert(shape.left.headChildren === shape.right.headChildren, `顶栏里的槽按钮组骨架应一致：${shape.left.headChildren} vs ${shape.right.headChildren}`)
+  assert(
+    shape.left.headTag === shape.right.headTag && shape.left.headClasses === shape.right.headClasses,
+    `左右抬头仍是同一容器类型：${shape.left.headTag}.${shape.left.headClasses} vs ${shape.right.headTag}.${shape.right.headClasses}`,
+  )
+  assert(
+    shape.heads.left.cls === shape.heads.right.cls &&
+      shape.heads.left.firstButton === 'dock-left-collapse' &&
+      shape.heads.left.toggleBeforeTools &&
+      !shape.heads.left.toolsAdd,
+    `左抬头最前应是固定左槽开关，其后左区工具容器且无添加按钮：${JSON.stringify(shape.heads)}`,
+  )
+  assert(shape.heads.right.buttons === 0, `右抬头只留系统窗控安全区、不放按钮：${JSON.stringify(shape.heads.right)}`)
+  assert(
+    shape.heads.rightTools.exists &&
+      shape.heads.rightTools.parentIsTopbarMain &&
+      shape.heads.rightTools.toggleParent === 'topbar-right-tools' &&
+      shape.heads.rightTools.afterTabs &&
+      shape.heads.rightTools.rightPinsBefore &&
+      shape.heads.rightTools.buttons.join(',') === 'dock-right-collapse',
+    `第一行右端应是页签→上行命令区（…）→右槽开关，Web 无助手：${JSON.stringify(shape.heads.rightTools)}`,
+  )
+  assert(
+    shape.heads.rightTools.topbarTabs &&
+      shape.heads.rightTools.topbarTabList &&
+      shape.heads.rightTools.rightPinsAdd,
+    `第一行应有真实页签/新建 +/全部页签入口，上行右端命令区默认有 … 添加入口：${JSON.stringify(shape.heads.rightTools)}`,
+  )
+  assert(
+    shape.heads.center.pins &&
+      shape.heads.center.filter &&
+      !shape.heads.center.tabs &&
+      !shape.heads.center.assistant,
+    `第二行编辑器抬头应有下行命令条与过滤、无页签、Web 无助手：${JSON.stringify(shape.heads.center)}`,
+  )
   await ctx.close()
-  return `同构 ${shape.left.tag}.${shape.left.classes}｜子元素 ${shape.left.children}（data-dock 分别 left/right；槽内块不同属内容差异）`
+  return `同构 ${shape.left.tag}.${shape.left.classes}｜子元素 ${shape.left.children}（data-dock 分别 left/right；槽内块不同属内容差异）；左抬头固定开关在前＋无添加左区工具，右抬头无按钮；第一行页签/上行命令区/右槽开关，第二行下行命令条/过滤，Web 无助手`
 })
 
 /* ---------------------------------------------------------------- A14 */
@@ -658,7 +732,20 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
 
   await collapseTray()
   assert(await isCollapsed(), '点盘头应收起这只盘')
-  assert((await closeOpacity()) === 1, '收起的卡＝它的头：全键常驻')
+  await page.mouse.move(720, 400)
+  await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur() })
+  await page.waitForTimeout(180)
+  const collapsedHead = await page.evaluate(() => {
+    const head = document.querySelector('#dock-left-stack > .dock-card[data-card-id^="tray:"] > .dock-card-head')
+    const collapse = head?.querySelector('[data-dock-action="collapse"]')
+    const close = head?.querySelector('[data-dock-action="close"]')
+    return {
+      collapse: collapse ? Number(getComputedStyle(collapse).opacity) : -1,
+      close: close ? Number(getComputedStyle(close).opacity) : -1,
+    }
+  })
+  assert(collapsedHead.collapse === 1 && collapsedHead.close === 0,
+    `收起的卡只常驻展开箭头，右侧关闭仍需悬停/聚焦：${JSON.stringify(collapsedHead)}`)
   const h4 = await trayHeight()
 
   // 对照：一张普通卡收起后的高度——盘收起与「一张普通卡头」同构，不新增视觉词汇
@@ -2230,6 +2317,9 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
             w: +r.width.toFixed(1),
           }
         })
+        const gripEl = head.querySelector(':scope > .dock-card-grip')
+        const gripRect = gripEl.getBoundingClientRect()
+        const gripSvg = gripEl.querySelector('svg')?.getBoundingClientRect()
         out.push({
           id: card.dataset.cardId,
           side,
@@ -2237,6 +2327,13 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
           headRight: +hr.right.toFixed(1),
           padR: parseFloat(getComputedStyle(head).paddingRight),
           btns,
+          grip: {
+            transform: getComputedStyle(gripEl).transform,
+            w: +gripRect.width.toFixed(2),
+            h: +gripRect.height.toFixed(2),
+            svgW: gripSvg ? +gripSvg.width.toFixed(2) : 0,
+            svgH: gripSvg ? +gripSvg.height.toFixed(2) : 0,
+          },
         })
       }
     }
@@ -2245,6 +2342,21 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
 
   assert(m.length >= 4, `应至少量到 4 张卡（派生＋窗口）：${JSON.stringify(m.map((c) => c.id))}`)
   assert(new Set(m.map((c) => c.kind)).size >= 2, `应同时量到两种来源的卡：${JSON.stringify(m.map((c) => c.kind))}`)
+  const iconSize = await page.evaluate(() =>
+    Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-icon-md')),
+  )
+  for (const c of m) {
+    // grip 保持图标原尺寸：1.2x 是显示感应区，不是视觉缩放，也不能改布局盒
+    assert(c.grip.transform === 'none', `${c.id}：grip 不应有缩放 transform：${JSON.stringify(c.grip)}`)
+    assert(
+      Math.abs(c.grip.w - iconSize) <= 0.5 && Math.abs(c.grip.h - iconSize) <= 0.5,
+      `${c.id}：grip 渲染盒应为正常图标尺寸 ${iconSize}：${JSON.stringify(c.grip)}`,
+    )
+    assert(
+      Math.abs(c.grip.w - c.grip.svgW) <= 0.5 && Math.abs(c.grip.h - c.grip.svgH) <= 0.5,
+      `${c.id}：grip 外盒应与 svg 同尺寸（未被放大）：${JSON.stringify(c.grip)}`,
+    )
+  }
 
   // 卡头静置**只剩名字**（按钮淡出但永远占位）：几何不受淡显影响，
   // 但「关闭不能靠透明隐藏」这条要在**按钮显形的那一刻**验——悬停每一张卡读一次。
@@ -2258,13 +2370,24 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
       return {
         head: Number(getComputedStyle(head).opacity),
         close: Number(getComputedStyle(head.querySelector('[data-dock-action="close"]')).opacity),
+        grip: Number(getComputedStyle(head.querySelector(':scope > .dock-card-grip')).opacity),
       }
     }, sel)
-    assert(op.head === 1 && op.close > 0, `${c.id}：悬停这张卡应显形按钮，关闭不可见时不得是单颗透明：${JSON.stringify(op)}`)
+    assert(
+      op.head === 1 && op.close > 0 && op.grip > 0.95,
+      `${c.id}：悬停这张卡应显形按钮与 grip，关闭不可见时不得是单颗透明：${JSON.stringify(op)}`,
+    )
   }
 
-  // 静置头的文字只报「正文看不出的上下文」：自明卡（quiet）闭嘴只剩把手标，
-  // 窗口卡的块路径留守——判据看 opacity，不看有没有字
+  // 悬停循环会把指针留在最后一张卡上：静置读数前先真实移开指针并放弃焦点
+  await page.mouse.move(5, 5)
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  })
+  await page.waitForTimeout(200)
+
+  // 静置头的文字只报「正文看不出的上下文」：自明卡（quiet）闭嘴只剩留白，
+  // 窗口卡的块路径留守；grip 静置隐藏（opacity 0），悬停/焦点时才显形
   const rest = await page.evaluate(() => {
     const read = (card) => ({
       title: Number(getComputedStyle(card.querySelector(':scope > .dock-card-head > .dock-card-title')).opacity),
@@ -2277,10 +2400,10 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
       ?? document.querySelector('#dock-right-stack > .dock-card[data-window="1"]')
     return { quiet: quietCard ? read(quietCard) : null, win: windowCard ? read(windowCard) : null }
   })
-  assert(rest.quiet && rest.quiet.title === 0 && rest.quiet.grip > 0,
-    `自明卡静置应只剩把手标（「日历」不压着月份导航再报一遍名字）：${JSON.stringify(rest.quiet)}`)
-  assert(rest.win && rest.win.title > 0 && rest.win.grip > 0,
-    `窗口卡的路径是正文看不出的上下文，静置应与把手标一起留守：${JSON.stringify(rest.win)}`)
+  assert(rest.quiet && rest.quiet.title === 0 && rest.quiet.grip === 0,
+    `自明卡静置应闭嘴且 grip 隐藏（「日历」不压着月份导航再报一遍名字）：${JSON.stringify(rest.quiet)}`)
+  assert(rest.win && rest.win.title > 0 && rest.win.grip === 0,
+    `窗口卡的路径是正文看不出的上下文，静置应留守且 grip 隐藏：${JSON.stringify(rest.win)}`)
 
   const columns = { left: { close: new Set(), solo: new Set() }, right: { close: new Set(), solo: new Set() } }
   for (const c of m) {
@@ -2326,9 +2449,140 @@ await check('A24 卡头右侧同构：每张卡都是「单卡／关闭」两格
   return `${m.length} 张卡（${[...new Set(m.map((c) => c.kind))].join('/')}）：左槽关闭 x=${[...columns.left.close][0]}、右槽 x=${[...columns.right.close][0]}；关闭右缘＝内容区右缘`
 })
 
+/* ---------------------------------------------------------------- A24b */
+
+await check('A24b grip 1.2x 只是显示感应区：真实鼠标移动/几何/命中、键盘焦点、邻近空白右键不被吞', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  const targets = [
+    { side: 'left', id: 'calendar' },
+    { side: 'right', id: 'trash' },
+  ]
+  const readTarget = async (side, id) => {
+    return await page.evaluate(
+      ({ side, id }) => {
+        const card = document.querySelector(`#dock-${side}-stack > .dock-card[data-card-id="${id}"]`)
+        if (!card) return null
+        const head = card.querySelector(':scope > .dock-card-head')
+        const grip = head?.querySelector(':scope > .dock-card-grip')
+        const svg = grip?.querySelector('svg')
+        if (!card || !head || !grip || !svg) return null
+        const cr = card.getBoundingClientRect()
+        const hr = head.getBoundingClientRect()
+        const gr = grip.getBoundingClientRect()
+        const sr = svg.getBoundingClientRect()
+        const out = { x: cr.left - 2, y: gr.top + gr.height / 2 }
+        const hitGrip = document.elementFromPoint(gr.left + gr.width / 2, gr.top + gr.height / 2)
+        const hitOut = document.elementFromPoint(out.x, out.y)
+        return {
+          out,
+          card: { left: cr.left, right: cr.right, top: cr.top, bottom: cr.bottom, w: cr.width, h: cr.height },
+          head: { left: hr.left, right: hr.right, top: hr.top, bottom: hr.bottom },
+          grip: { left: gr.left, right: gr.right, top: gr.top, bottom: gr.bottom, w: gr.width, h: gr.height },
+          svg: { w: sr.width, h: sr.height },
+          opacity: Number(getComputedStyle(grip).opacity),
+          titleOpacity: Number(getComputedStyle(head.querySelector(':scope > .dock-card-title')).opacity),
+          transform: getComputedStyle(grip).transform,
+          near: card.dataset.gripNear ?? '',
+          hitGrip: hitGrip
+            ? `${hitGrip.tagName}.${String(hitGrip.className)}|grip=${!!hitGrip.closest('.dock-card-grip')}|head=${!!hitGrip.closest('.dock-card-head')}`
+            : '(none)',
+          hitOut: hitOut
+            ? `${hitOut.tagName}.${String(hitOut.className)}|card=${!!hitOut.closest('.dock-card')}|stack=${!!hitOut.closest('.dock-stack')}`
+            : '(none)',
+        }
+      },
+      { side, id },
+    )
+  }
+
+  // 静置：无 hover / 无 focus / 无感应
+  await page.mouse.move(5, 5)
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  })
+  await page.waitForTimeout(220)
+
+  for (const { side, id } of targets) {
+    let s = await readTarget(side, id)
+    assert(s, `前置：${side} 槽应有 ${id} 卡`)
+    assert(s.opacity === 0, `${side}/${id}：静置 grip 应隐藏：${s.opacity}`)
+    assert(s.transform === 'none', `${side}/${id}：grip 不得缩放：${s.transform}`)
+    assert(
+      Math.abs(s.grip.w - s.svg.w) <= 0.5 && Math.abs(s.grip.h - s.svg.h) <= 0.5,
+      `${side}/${id}：grip 外盒应等于图标原尺寸：${JSON.stringify({ grip: s.grip, svg: s.svg })}`,
+    )
+    assert(s.hitGrip.includes('grip=false') && s.hitGrip.includes('head=true'), `${side}/${id}：grip 自身不得成为命中目标（pointer-events:none）：${s.hitGrip}`)
+    assert(s.hitOut.includes('card=false') && s.hitOut.includes('stack=true'), `${side}/${id}：卡外邻近空白命中应是槽栈：${s.hitOut}`)
+
+    // 悬停整张卡（真实鼠标移到卡身）→ grip 与自明卡标题进场；移开 → 隐藏
+    const bodyX = s.card.left + s.card.w / 2
+    const bodyY = s.card.top + Math.min(s.card.h / 2, 80)
+    await page.mouse.move(bodyX, bodyY)
+    await page.mouse.move(bodyX + 2, bodyY + 2)
+    await page.waitForTimeout(200)
+    let hov = await readTarget(side, id)
+    assert(hov.opacity > 0.95 && hov.titleOpacity > 0.95, `${side}/${id}：悬停卡片应显示 grip 与标题：${JSON.stringify({ opacity: hov.opacity, title: hov.titleOpacity })}`)
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(220)
+    let away = await readTarget(side, id)
+    assert(away.opacity === 0, `${side}/${id}：鼠标移开应隐藏 grip：${away.opacity}`)
+
+    // 感应区边界：1.2x（各边扩 10%）内挂 data-grip-near，稍微越界即摘；两侧都在卡内以便独立于 hover 验证属性
+    s = await readTarget(side, id)
+    const padX = s.grip.w * 0.1
+    const inZone = { x: s.grip.left - padX * 0.75, y: s.grip.top + s.grip.h / 2 }
+    const outZone = { x: s.grip.left - padX - 0.9, y: s.grip.top + s.grip.h / 2 }
+    assert(inZone.x > s.card.left && outZone.x > s.card.left, `前置：边界测试点应仍在卡内：${JSON.stringify({ inZone, outZone, cardLeft: s.card.left })}`)
+    await page.mouse.move(inZone.x, inZone.y)
+    await page.waitForTimeout(160)
+    const inNear = await readTarget(side, id)
+    assert(inNear.near === '1' && inNear.opacity > 0.95, `${side}/${id}：1.2x 感应区内应显形并标 near：${JSON.stringify({ near: inNear.near, opacity: inNear.opacity })}`)
+    await page.mouse.move(outZone.x, outZone.y)
+    await page.waitForTimeout(160)
+    const outNear = await readTarget(side, id)
+    assert(outNear.near === '' && outNear.opacity > 0.95, `${side}/${id}：感应区外应摘 near（hover 仍可显示）：${JSON.stringify({ near: outNear.near, opacity: outNear.opacity })}`)
+
+    // 键盘焦点进卡：鼠标不在卡上，grip 与标题仍保留显形；失焦后回到隐藏
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(220)
+    const collapseSel = `#dock-${side}-stack > .dock-card[data-card-id="${id}"] > .dock-card-head [data-dock-action="collapse"]`
+    await page.locator(collapseSel).focus()
+    await page.waitForTimeout(180)
+    const focused = await readTarget(side, id)
+    assert(focused.opacity > 0.95 && focused.titleOpacity > 0.95, `${side}/${id}：键盘焦点进卡应保留 grip/标题：${JSON.stringify({ opacity: focused.opacity, title: focused.titleOpacity })}`)
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    })
+    await page.waitForTimeout(220)
+    const blurred = await readTarget(side, id)
+    assert(blurred.opacity === 0, `${side}/${id}：失焦后 grip 应回到隐藏：${blurred.opacity}`)
+
+    // 邻近空白右键（卡外 2px，grip 同一行）不能被 grip/感应区吞掉：必须开槽菜单而非卡片菜单
+    s = await readTarget(side, id)
+    await page.mouse.move(s.out.x, s.out.y)
+    await page.mouse.click(s.out.x, s.out.y, { button: 'right' })
+    await page.waitForTimeout(160)
+    const menu = await page.evaluate(() =>
+      [...document.querySelectorAll('.layer-list > .layer-item')].map((el) => el.dataset.id ?? ''),
+    )
+    assert(
+      menu.join(',') === 'add,collapseAll,expandAll',
+      `${side}/${id}：卡外邻近空白右键应开槽菜单（不被 grip 吞）：${JSON.stringify(menu)}`,
+    )
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(100)
+  }
+
+  await ctx.close()
+  return '双侧静置隐藏、卡 hover/1.2x 感应/键盘焦点显形；grip 原尺寸且零命中扩张；邻近空白右键仍开槽菜单'
+})
+
 /* ---------------------------------------------------------------- A25 */
 
-await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留；置顶移到窗口组最前；槽头有收起全部', async () => {
+await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留；置顶移到窗口组最前；槽空白菜单可收起全部', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -2354,6 +2608,7 @@ await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留�
   const pinBtn = page.locator(`.dock-card[data-card-id="${ids[1]}"] > .dock-card-head [data-dock-action="pin"]`)
   assert(await pinBtn.count(), '窗口卡应有常驻开关')
   assert((await pinBtn.getAttribute('aria-pressed')) === 'false', '缺省未 pin')
+  await page.locator(`.dock-card[data-card-id="${ids[1]}"] > .dock-card-head`).hover()
   await pinBtn.click()
   await page.waitForTimeout(120)
   assert((await pinBtn.getAttribute('aria-pressed')) === 'true', '点击后应翻成已 pin')
@@ -2367,12 +2622,37 @@ await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留�
   )
   assert(order.indexOf(ids[0]) < order.indexOf(ids[1]), `置顶后 ids[0] 应在 ids[1] 之前：${JSON.stringify(order)}`)
 
-  // 顶栏里的槽按钮组「收起所有卡」：两槽骨架里都有按钮，点右槽的 ⇒ 全部收起 + 退出单卡
-  for (const side of ['left', 'right']) {
-    assert(await page.locator(`#dock-${side}-foldall`).count(), `${side} 槽的顶栏按钮组应有收起全部按钮`)
-  }
-  await page.click('#dock-right-foldall')
-  await page.waitForTimeout(120)
+  // 收起所有卡走右槽空白处右键菜单（旧槽头「收起全部」按钮已退场）：
+  // 真实鼠标在槽栈里找一处空白右键 → 菜单有可用「收起所有卡」→ 点后每张卡都收起
+  const blank = await page.evaluate(() => {
+    const stack = document.getElementById('dock-right-stack')
+    if (!stack) return null
+    stack.scrollTop = stack.scrollHeight
+    const r = stack.getBoundingClientRect()
+    const x = r.left + r.width / 2
+    for (let y = r.bottom - 4; y > r.top + 4; y -= 4) {
+      const el = document.elementFromPoint(x, y)
+      if (!el || el.closest('.dock-card, .dock-tile, .dock-resize')) continue
+      if (el === stack || stack.contains(el)) return { x, y }
+    }
+    return null
+  })
+  assert(blank, '右槽应有可右键的空白区域')
+  await page.mouse.move(blank.x, blank.y)
+  await page.mouse.click(blank.x, blank.y, { button: 'right' })
+  await page.waitForTimeout(160)
+  const slotMenu = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-list > .layer-item')].map((el) => ({
+      id: el.dataset.id ?? '',
+      disabled: el instanceof HTMLButtonElement ? el.disabled : false,
+    })),
+  )
+  assert(
+    slotMenu.some((r) => r.id === 'collapseAll' && !r.disabled),
+    `右槽空白右键菜单应有可用的「收起所有卡」：${JSON.stringify(slotMenu)}`,
+  )
+  await page.locator('.layer-list > .layer-item[data-id="collapseAll"]').click()
+  await page.waitForTimeout(220)
   const folded = await page.evaluate(
     () => [...document.querySelectorAll('#dock-right-stack > .dock-card')].filter((c) => c.dataset.collapsed === '1').length,
   )
@@ -2391,7 +2671,7 @@ await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留�
   assert(snap.pinned.includes(ids[1]), `pin 位重启后还在：${JSON.stringify(snap.pinned)}`)
 
   await ctx.close()
-  return `开两窗 → pin 其一 → 置顶另一窗 → 收起全部 → reload：未 pin 消失、pin 保留（${ids[1].slice(0, 6)}…）`
+  return `开两窗 → pin 其一 → 置顶另一窗 → 右槽空白菜单收起全部 → reload：未 pin 消失、pin 保留（${ids[1].slice(0, 6)}…）`
 })
 
 /* ---------------------------------------------------------------- A26 */
@@ -2479,11 +2759,13 @@ await check('A27 单卡期间目标展开、退出回到收着（与中心「聚
   assert((await backrefs.getAttribute('data-collapsed')) === '1', '前置：反链卡应收起')
   const prefFolded = () => page.evaluate(() => window.__qua.snapshot().dock.collapsed)
   assert((await prefFolded()).includes('trash'), '前置：收起态应落在设备状态里')
+  await backrefs.locator('> .dock-card-head').hover()
   await backrefs.locator('> .dock-card-head [data-dock-action="solo"]').click()
   await page.waitForTimeout(100)
   assert(await page.locator('#dock-right-stack[data-solo="1"]').count(), '应进入单卡')
   assert(!(await backrefs.getAttribute('data-collapsed')), '单卡目标应展开（槽里只剩它一张）')
   assert((await prefFolded()).includes('trash'), '单卡不该改落盘的收起表（退出才能恢复）')
+  await backrefs.locator('> .dock-card-head').hover()
   await backrefs.locator('> .dock-card-head [data-dock-action="solo"]').click()
   await page.waitForTimeout(100)
   assert((await backrefs.getAttribute('data-collapsed')) === '1', '退出单卡应回到收着（叠加撤销）')
@@ -2491,6 +2773,7 @@ await check('A27 单卡期间目标展开、退出回到收着（与中心「聚
   /**
    * ①b 单卡期间**自己收起** ⇒ 以这次为准：退出单卡并收起来（不能「点了没反应」）。
    */
+  await backrefs.locator('> .dock-card-head').hover()
   await backrefs.locator('> .dock-card-head [data-dock-action="solo"]').click()
   await page.waitForTimeout(100)
   assert(!(await backrefs.getAttribute('data-collapsed')), '前置：单卡目标展开着')
@@ -2728,14 +3011,35 @@ await check('A31 槽页签关闭键：单页签不画；多页签只在悬停时
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
   })
   await page.mouse.move(sole.x, sole.y)
-  await page.waitForTimeout(120)
+  await page.waitForTimeout(160)
   const soleHover = await read()
   assert(soleHover.closeDisplay === 'none', `单页签悬停也不该冒出关闭键：${JSON.stringify(soleHover)}`)
 
+  // `+` 打开紧凑「添加面板」菜单：候选是 Qua 真实面板，已有/不可用项禁用并说明原因
   await page.locator('#dock-left .dock-tab-add').click()
-  await page.waitForTimeout(180)
+  await page.locator('.layer-item').first().waitFor()
+  const panelMenu = await page.evaluate(() => ({
+    title: document.querySelector('.layer-head')?.textContent ?? '',
+    input: Boolean(document.querySelector('.layer-input')),
+    items: [...document.querySelectorAll('.layer-item')].map((el) => ({
+      label: el.querySelector('.layer-label')?.textContent ?? '',
+      hint: el.querySelector('.layer-hint')?.textContent ?? '',
+      disabled: el.disabled === true,
+    })),
+  }))
+  assert(panelMenu.title === '添加面板' && panelMenu.input === false, `+ 应打开紧凑无搜索的添加面板菜单：${JSON.stringify(panelMenu)}`)
+  const labels = panelMenu.items.map((i) => i.label)
+  assert(['AI 助手', '搜索', '目录 / 所属', '知识库', '日历', '回收站', '固定块 / 页面', '新建空白页签'].every((l) => labels.includes(l)),
+    `添加面板菜单应列齐 Qua 真实面板：${JSON.stringify(labels)}`)
+  assert(panelMenu.items.every((i) => !/浏览器|终端|文件|差异|拉取请求|设备|子智能体/.test(i.label)), `菜单不应出现 Qua 没有的面板：${JSON.stringify(labels)}`)
+  const itemOf = (label) => panelMenu.items.find((i) => i.label === label)
+  assert(itemOf('AI 助手')?.disabled && itemOf('AI 助手')?.hint === '仅桌面版可用', `Web 上助手项禁用并说明原因：${JSON.stringify(itemOf('AI 助手'))}`)
+  assert(itemOf('知识库')?.disabled === false && !itemOf('知识库')?.hint, `已有面板仍可再添加实例：${JSON.stringify(itemOf('知识库'))}`)
+  assert(!itemOf('搜索')?.disabled && !itemOf('回收站')?.disabled && !itemOf('新建空白页签')?.disabled, `未加入/兜底项应可用：${JSON.stringify(panelMenu.items)}`)
+  await page.locator('.layer-item').filter({ hasText: '新建空白页签' }).click()
+  await page.waitForTimeout(220)
   await page.mouse.move(10, 10)
-  await page.waitForTimeout(120)
+  await page.waitForTimeout(160)
   const twoRest = await read()
   assert(twoRest.tabs === 2 && twoRest.single === '0', `加一张后应回到多页签：${JSON.stringify(twoRest)}`)
   assert(
@@ -2744,22 +3048,689 @@ await check('A31 槽页签关闭键：单页签不画；多页签只在悬停时
   )
   assert(Number(twoRest.activeOpacity) < 0.05, `当前页也不能常驻关闭键：${JSON.stringify(twoRest)}`)
 
+  // 空页签显示居中「打开面板」启动器；↑↓ 高亮 + Enter 执行真实加入搜索卡，页签图标随之派生
+  const launcher = await page.evaluate(() => {
+    const el = document.querySelector('#dock-left .dock-launcher')
+    const inner = el?.querySelector('.dock-launcher-inner')?.getBoundingClientRect()
+    const stack = document.querySelector('#dock-left .dock-stack')?.getBoundingClientRect()
+    const icons = [...(el?.querySelectorAll('.dock-tab-icon') ?? [])].map((n) => n.dataset.icon ?? '')
+    const tabs = [...document.querySelectorAll('#dock-left .dock-tab')].map((t) => ({
+      kind: t.dataset.tabKind ?? '', icon: t.querySelector('.dock-tab-icon')?.dataset.icon ?? '',
+      closable: t.dataset.closable ?? '', lead: Boolean(t.querySelector('.dock-tab-lead')),
+    }))
+    return {
+      present: Boolean(el),
+      title: el?.querySelector('.dock-launcher-title')?.textContent ?? '',
+      items: [...(el?.querySelectorAll('.dock-launcher-item') ?? [])].map((b) => ({
+        label: b.querySelector('.dock-launcher-label')?.textContent ?? '',
+        hint: b.querySelector('.dock-launcher-hint')?.textContent ?? '',
+        disabled: b.disabled === true,
+      })),
+      topAligned: Boolean(inner && stack && inner.top - stack.top >= 0 && inner.top - stack.top < 120),
+      tabs, icons,
+    }
+  })
+  assert(launcher.present && launcher.title === '打开面板', `空页签应显示打开面板启动器：${JSON.stringify(launcher)}`)
+  assert(launcher.items.length === 8 && launcher.items.some((i) => i.label === '搜索' && !i.disabled)
+    && launcher.items.some((i) => i.label === 'AI 助手' && i.disabled && i.hint === '仅桌面版可用'),
+    `启动器候选与添加菜单同一份表且禁用项有原因：${JSON.stringify(launcher.items)}`)
+  assert(launcher.topAligned, `启动器应贴近槽顶排布（不再垂直居中留大空区）：${JSON.stringify(launcher)}`)
+  assert(launcher.tabs.length === 2 && launcher.tabs.every((t) => t.lead && t.kind === 'cards'),
+    `胶囊页签带前置图标槽：${JSON.stringify(launcher.tabs)}`)
+  assert(launcher.tabs[1]?.icon === 'lucide:square-plus', `空页签图标为添加提示：${JSON.stringify(launcher.tabs)}`)
+  await page.locator('#dock-left .dock-launcher').focus()
+  await page.keyboard.press('ArrowDown')
+  const highlighted = await page.evaluate(() => ({
+    active: document.querySelector('#dock-left .dock-launcher-item[data-active="1"] .dock-launcher-label')?.textContent ?? '',
+  }))
+  assert(highlighted.active === '搜索', `↓ 应高亮第一项可用面板：${JSON.stringify(highlighted)}`)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => Boolean(document.querySelector('#dock-left .dock-stack > .dock-card[data-card-id^="utility:search"]')))
+  await page.waitForTimeout(160)
+  const afterLauncher = await page.evaluate(() => ({
+    launcher: Boolean(document.querySelector('#dock-left .dock-launcher')),
+    search: Boolean(document.querySelector('#dock-left .dock-stack > .dock-card[data-card-id^="utility:search"]')),
+    activeIcon: document.querySelector('#dock-left .dock-tab[data-active="1"] .dock-tab-icon')?.dataset.icon ?? '',
+  }))
+  assert(!afterLauncher.launcher && afterLauncher.search && afterLauncher.activeIcon === 'lucide:search',
+    `启动器 Enter 应真的加入搜索卡并按单卡派生页签图标：${JSON.stringify(afterLauncher)}`)
+  await page.mouse.move(10, 10)
+  await page.waitForTimeout(160)
+
   const second = await page.evaluate(() => {
     const r = document.querySelectorAll('#dock-left .dock-tab')[1].getBoundingClientRect()
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
   })
   await page.mouse.move(second.x, second.y)
-  await page.waitForTimeout(120)
+  await page.waitForTimeout(180)
   const twoHover = await read()
-  assert(twoHover.opacities[1] > 0.95, `悬停页签才让关闭键出场：${JSON.stringify(twoHover)}`)
+  assert(twoHover.opacities[1] > 0.95, `悬停页签才在图标位切成关闭键：${JSON.stringify(twoHover)}`)
 
   await page.mouse.move(10, 10)
-  await page.waitForTimeout(120)
+  await page.waitForTimeout(180)
   const twoAway = await read()
   assert(twoAway.opacities.every((x) => x < 0.05), `指针离开后关闭键应退场：${JSON.stringify(twoAway)}`)
 
+  // 聚焦页签但指针不在它上面：关闭 × 不得常驻在图标位
+  await page.locator('#dock-left .dock-tab').nth(1).focus()
+  await page.mouse.move(10, 10)
+  await page.waitForTimeout(180)
+  const focusAway = await read()
+  assert(focusAway.opacities.every((x) => x < 0.05), `聚焦页签但未悬停时关闭键不应常驻：${JSON.stringify(focusAway)}`)
+
   await ctx.close()
-  return `单页签 ${one.closeDisplay}（宽 ${one.closeWidth}）；多页签悬停 ${twoHover.opacities[1]} / 离开 ${twoAway.opacities[1]}`
+  return `单页签 ${one.closeDisplay}（宽 ${one.closeWidth}）；多页签悬停 ${twoHover.opacities[1]} / 离开 ${twoAway.opacities[1]} / 聚焦离开 ${focusAway.opacities[1]}；添加面板菜单 8 项；空态启动器贴顶且键盘加搜索卡`
+})
+
+/* ---------------------------------------------------------------- A32 */
+
+await check('A32 双侧槽空白右键菜单：可添加、全折叠/全展开互不串侧；卡片/小卡自身菜单不抢', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  const readMenu = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.layer-list > .layer-item')].map((el) => ({
+        id: el.dataset.id ?? '',
+        label: (el.querySelector('.layer-label')?.textContent ?? '').trim(),
+        disabled: el instanceof HTMLButtonElement ? el.disabled : false,
+      })),
+    )
+  const layerHead = () =>
+    page.evaluate(() => document.querySelector('.layer .layer-head')?.textContent?.trim() ?? '')
+  const escClose = async () => {
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(100)
+  }
+  const rightClickLocator = async (selector) => {
+    const loc = page.locator(selector).first()
+    const n = await loc.count()
+    assert(n > 0, `前置：找不到右键目标 ${selector}`)
+    await loc.scrollIntoViewIfNeeded()
+    const box = await loc.boundingBox()
+    assert(box, `前置：右键目标不可见 ${selector}`)
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.click(x, y, { button: 'right' })
+    await page.waitForTimeout(160)
+  }
+  /** 在槽栈里找一处真实空白：命中必须落在槽栈本身（不在任何卡/小卡/感应区上） */
+  const blankPoint = async (side) => {
+    const pt = await page.evaluate((side) => {
+      const stack = document.querySelector(`#dock-${side}-stack`)
+      if (!stack) return null
+      stack.scrollTop = stack.scrollHeight
+      const r = stack.getBoundingClientRect()
+      const x = r.left + r.width / 2
+      for (let y = r.bottom - 4; y > r.top + 4; y -= 4) {
+        const el = document.elementFromPoint(x, y)
+        if (!el || el.closest('.dock-card, .dock-tile, .dock-resize')) continue
+        if (el === stack || stack.contains(el)) return { x, y, tag: `${el.tagName}.${String(el.className)}` }
+      }
+      return null
+    }, side)
+    assert(pt, `${side} 槽应有可右键的空白区域`)
+    return pt
+  }
+  const openSlotMenu = async (side) => {
+    const pt = await blankPoint(side)
+    await page.mouse.move(pt.x, pt.y)
+    await page.mouse.click(pt.x, pt.y, { button: 'right' })
+    await page.waitForTimeout(160)
+    return { pt, rows: await readMenu() }
+  }
+  const clickMenuRow = async (id) => {
+    const row = page.locator(`.layer-list > .layer-item[data-id="${id}"]`)
+    assert((await row.count()) === 1, `菜单应有唯一一行 ${id}`)
+    await row.click()
+    await page.waitForTimeout(260)
+  }
+  const cardState = () =>
+    page.evaluate(() => {
+      const out = {}
+      for (const side of ['left', 'right']) {
+        out[side] = {
+          ids: [...document.querySelectorAll(`#dock-${side}-stack > [data-card-id]`)].map((el) => el.dataset.cardId),
+          collapsed: Object.fromEntries(
+            [...document.querySelectorAll(`#dock-${side}-stack > .dock-card`)].map((el) => [
+              el.dataset.cardId,
+              el.dataset.collapsed === '1',
+            ]),
+          ),
+        }
+      }
+      return out
+    })
+
+  // 右槽先加一张窗口卡（与默认的回收站卡并存，验证“全折叠”有不止一张大卡）
+  const blockId = await page.evaluate(
+    () => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.todo && x.text.length > 2)?.id ?? '',
+  )
+  assert(blockId, '前置：应有一个可开的块')
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), blockId)
+  await page.locator(`.blk[data-block-id="${blockId}"] > .left > .marker`).click({ modifiers: ['Shift'] })
+  await page.waitForTimeout(240)
+  const hasWindow = await page.evaluate(
+    () => document.querySelectorAll('#dock-right-stack > .dock-card[data-window="1"]').length,
+  )
+  assert(hasWindow === 1, `前置：右槽应开出一张窗口卡：${hasWindow}`)
+
+  // 卡片自身菜单不抢：左卡片头、右卡片头、左侧小卡右键都必须是自己的菜单
+  await rightClickLocator('#dock-left-stack > .dock-card[data-card-id="calendar"] > .dock-card-head .dock-card-title')
+  let rows = await readMenu()
+  let ids = rows.map((r) => r.id)
+  assert(
+    ids.includes('toggle') && ids.includes('solo') && !ids.includes('add') && !ids.includes('collapseAll'),
+    `左卡片头右键应是卡片菜单而非槽菜单：${JSON.stringify(rows)}`,
+  )
+  await escClose()
+
+  await rightClickLocator('#dock-right-stack > .dock-card[data-card-id="trash"] > .dock-card-head .dock-card-title')
+  rows = await readMenu()
+  ids = rows.map((r) => r.id)
+  assert(
+    ids.includes('toggle') && ids.includes('solo') && !ids.includes('add') && !ids.includes('collapseAll'),
+    `右卡片头右键应是卡片菜单而非槽菜单：${JSON.stringify(rows)}`,
+  )
+  await escClose()
+
+  await rightClickLocator('#dock-left-stack > .dock-tile[data-card-id="cmd:core.journal/prev"]')
+  rows = await readMenu()
+  ids = rows.map((r) => r.id)
+  assert(ids.join(',') === 'trayNew', `小卡右键应是它自己的菜单而非槽菜单：${JSON.stringify(rows)}`)
+  await escClose()
+
+  // 左槽空白右键：三行（添加卡片/收起所有卡/展开所有卡），并能打开画廊添加卡片
+  let slot = await openSlotMenu('left')
+  ids = slot.rows.map((r) => r.id)
+  assert(ids.join(',') === 'add,collapseAll,expandAll', `左槽空白右键菜单行不对：${JSON.stringify(slot.rows)}`)
+  assert(
+    slot.rows.every((r) => r.label.length > 0) && slot.rows.find((r) => r.id === 'add')?.disabled === false,
+    `左槽菜单行应有可用的「添加卡片」：${JSON.stringify(slot.rows)}`,
+  )
+  assert(slot.rows.find((r) => r.id === 'expandAll')?.disabled === true, '左槽无收起卡时「展开所有卡」应禁用')
+  await clickMenuRow('add')
+  assert((await layerHead()) === '添加卡片', `点「添加卡片」应打开添加卡片画廊：${await layerHead()}`)
+  await clickMenuRow('cmd/core.page/new-document')
+  let state = await cardState()
+  assert(
+    state.left.ids.includes('cmd:core.page/new-document') && !state.right.ids.includes('cmd:core.page/new-document'),
+    `左槽添加应只落在左槽：${JSON.stringify({ l: state.left.ids, r: state.right.ids })}`,
+  )
+  assert((await page.locator('.layer').count()) === 0, '选完卡片画廊应收起')
+
+  // 右槽空白右键添加：同样只落在右槽
+  slot = await openSlotMenu('right')
+  ids = slot.rows.map((r) => r.id)
+  assert(ids.join(',') === 'add,collapseAll,expandAll', `右槽空白右键菜单行不对：${JSON.stringify(slot.rows)}`)
+  await clickMenuRow('add')
+  assert((await layerHead()) === '添加卡片', `右槽菜单也应打开添加卡片画廊：${await layerHead()}`)
+  await clickMenuRow('cmd/core.sync/open')
+  state = await cardState()
+  assert(
+    state.right.ids.includes('cmd:core.sync/open') && !state.left.ids.includes('cmd:core.sync/open'),
+    `右槽添加应只落在右槽：${JSON.stringify({ l: state.left.ids, r: state.right.ids })}`,
+  )
+
+  // 派生卡多实例：左槽已有日历，从右槽画廊再加应创建新实例，不搬走左边那张
+  slot = await openSlotMenu('right')
+  await clickMenuRow('add')
+  assert((await layerHead()) === '添加卡片', `右槽再次添加也应打开画廊：${await layerHead()}`)
+  await clickMenuRow('derived:calendar')
+  state = await cardState()
+  assert(
+    state.right.ids.some((id) => id === 'calendar' || id.startsWith('calendar@')) && state.left.ids.includes('calendar'),
+    `跨侧派生卡应各自独立并存：${JSON.stringify({ l: state.left.ids, r: state.right.ids })}`,
+  )
+
+  // 先在右槽手动收起回收站（保留右窗口展开），作为“左槽全折叠不应波及对侧”的探针
+  await page.locator('#dock-right-stack > .dock-card[data-card-id="trash"] > .dock-card-head .dock-card-title').click()
+  await page.waitForTimeout(180)
+  state = await cardState()
+  assert(state.right.collapsed.trash === true, `前置：右槽回收站应收起：${JSON.stringify(state.right.collapsed)}`)
+  assert(
+    Object.entries(state.right.collapsed).some(([id, c]) => id !== 'trash' && c === false),
+    `前置：右槽窗口卡应仍展开：${JSON.stringify(state.right.collapsed)}`,
+  )
+
+  // 左槽空白右键 → 收起所有卡：只收左槽；右槽（收起探针＋展开窗口）原封不动
+  slot = await openSlotMenu('left')
+  await clickMenuRow('collapseAll')
+  state = await cardState()
+  assert(
+    Object.keys(state.left.collapsed).length > 0 && Object.values(state.left.collapsed).every(Boolean),
+    `左槽全折叠后每张大卡都应收起：${JSON.stringify(state.left.collapsed)}`,
+  )
+  assert(
+    state.right.collapsed.trash === true &&
+      Object.entries(state.right.collapsed).some(([id, c]) => id !== 'trash' && c === false),
+    `左槽全折叠不得影响右槽：${JSON.stringify(state.right.collapsed)}`,
+  )
+
+  // 左槽空白右键 → 展开所有卡：全展开且右槽仍不变
+  slot = await openSlotMenu('left')
+  rows = slot.rows
+  assert(
+    rows.find((r) => r.id === 'collapseAll')?.disabled === true &&
+      rows.find((r) => r.id === 'expandAll')?.disabled === false,
+    `全收起后菜单应禁用收起、放开展开：${JSON.stringify(rows)}`,
+  )
+  await clickMenuRow('expandAll')
+  state = await cardState()
+  assert(
+    Object.values(state.left.collapsed).every((c) => c === false),
+    `左槽全展开后每张大卡都应展开：${JSON.stringify(state.left.collapsed)}`,
+  )
+  assert(
+    state.right.collapsed.trash === true &&
+      Object.entries(state.right.collapsed).some(([id, c]) => id !== 'trash' && c === false),
+    `左槽全展开不得影响右槽：${JSON.stringify(state.right.collapsed)}`,
+  )
+
+  // 右槽空白右键 → 收起所有卡：右槽全收，左槽全展保持不变
+  slot = await openSlotMenu('right')
+  await clickMenuRow('collapseAll')
+  state = await cardState()
+  assert(
+    Object.values(state.right.collapsed).every(Boolean),
+    `右槽全折叠后每张大卡都应收起：${JSON.stringify(state.right.collapsed)}`,
+  )
+  assert(
+    Object.values(state.left.collapsed).every((c) => c === false),
+    `右槽全折叠不得影响左槽：${JSON.stringify(state.left.collapsed)}`,
+  )
+
+  // 右槽空白右键 → 展开所有卡：右槽全展，左槽仍全展
+  slot = await openSlotMenu('right')
+  rows = slot.rows
+  assert(
+    rows.find((r) => r.id === 'collapseAll')?.disabled === true &&
+      rows.find((r) => r.id === 'expandAll')?.disabled === false,
+    `右槽全收起后菜单应禁用收起、放开展开：${JSON.stringify(rows)}`,
+  )
+  await clickMenuRow('expandAll')
+  state = await cardState()
+  assert(
+    Object.values(state.right.collapsed).every((c) => c === false),
+    `右槽全展开后每张大卡都应展开：${JSON.stringify(state.right.collapsed)}`,
+  )
+  assert(
+    Object.values(state.left.collapsed).every((c) => c === false),
+    `右槽全展开不得影响左槽：${JSON.stringify(state.left.collapsed)}`,
+  )
+  assert(
+    state.left.ids.includes('cmd:core.page/new-document') &&
+      state.right.ids.includes('cmd:core.sync/open') &&
+      state.left.ids.includes('calendar') &&
+      state.right.ids.some((id) => id === 'calendar' || id.startsWith('calendar@')),
+    `添加的卡片折叠/展开后仍留在各自侧：${JSON.stringify({ l: state.left.ids, r: state.right.ids })}`,
+  )
+
+  await ctx.close()
+  return '双侧空白右键三行菜单、画廊添加只落本侧且多实例派生卡并存；全折叠/全展开互不串侧；卡片/小卡自身右键菜单不被抢'
+})
+
+/* ---------------------------------------------------------------- A33 */
+
+await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进；开关不可拖走；红绿双向拖放/排序/重载保持；第一行页签+…+右槽开关，第二行命令条+过滤（Web 无助手）', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(300)
+
+  const read = () =>
+    page.evaluate(() => {
+      const rect = (sel) => {
+        const el = document.querySelector(sel)
+        if (!el) return null
+        const b = el.getBoundingClientRect()
+        return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), t: +b.top.toFixed(1), b: +b.bottom.toFixed(1), w: +b.width.toFixed(1) }
+      }
+      const ids = (sel) => [...document.querySelectorAll(`${sel} > .pin-btn`)].map((b) => b.dataset.pinId ?? '')
+      const toggle = document.getElementById('dock-left-collapse')
+      const rightToggle = document.getElementById('dock-right-collapse')
+      const rightTools = document.getElementById('topbar-right-tools')
+      const rightPins = document.getElementById('topbar-right-pins')
+      const filter = document.getElementById('center-filter')
+      const centerHead = document.getElementById('center-head')
+      return {
+        vw: innerWidth,
+        topbar: rect('#topbar'),
+        toggle: rect('#dock-left-collapse'),
+        toggleParent: toggle?.parentElement?.id ?? '',
+        toggleDraggable: toggle?.draggable === true,
+        leftToggleIcon: toggle?.dataset.icon ?? '',
+        rightToggleIcon: rightToggle?.dataset.icon ?? '',
+        leftTools: rect('#topbar-left-tools'),
+        leftIds: ids('#topbar-left-tools'),
+        leftAdds: document.querySelectorAll('#topbar-left-tools .pin-add').length,
+        leftMores: document.querySelectorAll('#topbar-left-tools .pin-more:not([hidden])').length,
+        greenIds: ids('#topbar-pins'),
+        greenAligns: [...document.querySelectorAll('#topbar-pins > .pin-btn')].map(
+          (b) => `${b.dataset.align ?? ''}:${b.dataset.pinId ?? ''}`,
+        ),
+        greenAdds: document.querySelectorAll('#topbar-pins .pin-add').length,
+        pinOrder: [...(document.querySelector('#topbar-pins')?.children ?? [])].map((el) => el.className.split(' ')[0]),
+        tabs: rect('.topbar-tabs'),
+        tabAdd: rect('#center-tab-add'),
+        tabAddInTopbar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tabs #center-tab-add')),
+        tabListInTopbar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tab-list')),
+        rightPins: rect('#topbar-right-pins'),
+        rightPinsButtons: [...(rightPins?.querySelectorAll('.pin-btn') ?? [])].map((b) => b.dataset.pinId ?? ''),
+        rightPinsAdd: rightPins?.querySelector('.pin-add')?.dataset.icon ?? '',
+        centerHead: rect('#center-head'),
+        centerHeadKids: [...(centerHead?.children ?? [])].map((el) => el.id),
+        centerPins: rect('#topbar-pins'),
+        centerTabs: Boolean(centerHead?.querySelector('#center-tabs')),
+        filter: rect('#center-filter'),
+        filterParent: filter?.parentElement?.id ?? '',
+        rightTools: rect('#topbar-right-tools'),
+        rightToolsParent: rightTools?.parentElement?.className ?? '',
+        rightToolsButtons: [...(rightTools?.querySelectorAll('button') ?? [])].map((b) => b.id),
+        assistantToggle: Boolean(document.querySelector('[data-assistant-toggle]')),
+        rightToggle: rect('#dock-right-collapse'),
+        rightToggleParent: rightToggle?.parentElement?.id ?? '',
+        rightHead: rect('#dock-right-head'),
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      }
+    })
+
+  const dragPin = (sourceSel, rootSel, xFrac) =>
+    page.evaluate(
+      ({ sourceSel, rootSel, xFrac }) => {
+        const src = document.querySelector(sourceSel)
+        const root = document.querySelector(rootSel)
+        if (!src || !root) return { missing: { src: !src, root: !root } }
+        const rb = root.getBoundingClientRect()
+        const x = rb.left + rb.width * xFrac
+        const y = rb.top + rb.height / 2
+        const dt = new DataTransfer()
+        const ev = type =>
+          new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+        src.dispatchEvent(ev('dragstart'))
+        root.dispatchEvent(ev('dragover'))
+        const marked = Boolean(root.querySelector('[data-drop-before="1"], [data-drop-after="1"], [data-drop-end="1"]'))
+        root.dispatchEvent(ev('drop'))
+        src.dispatchEvent(ev('dragend'))
+        return { missing: null, marked, activeAfter: document.body.dataset.topbarDropActive ?? '' }
+      },
+      { sourceSel, rootSel, xFrac },
+    )
+
+  let s = await read()
+  assert(s.toggle && s.toggle.l === 10 && s.toggleParent === 'dock-left-head', `左槽开关应固定在窗口左上（x=10，住 #dock-left-head）：${JSON.stringify(s)}`)
+  assert(!s.toggleDraggable, '左槽开关不得可拖走（不在入口条排序里）')
+  assert(
+    s.leftToggleIcon === 'qua:dock-left-open' && s.rightToggleIcon === 'qua:dock-right-open',
+    `槽展开态应使用自绘左右窗框实心条图标：${JSON.stringify({ left: s.leftToggleIcon, right: s.rightToggleIcon })}`,
+  )
+  assert(
+    s.leftIds[0] === 'cmd:core.history/back' && s.leftIds[1] === 'cmd:core.history/forward',
+    `默认红区应是后退/前进：${JSON.stringify(s.leftIds)}`,
+  )
+  assert(s.leftTools && s.leftTools.l > s.toggle.r, `红区工具容器应在固定开关之后：${JSON.stringify({ toggle: s.toggle, tools: s.leftTools })}`)
+  assert(
+    s.leftAdds === 0 && s.leftMores === 0 && s.greenAdds === 0 && s.tabAddInTopbar && s.tabListInTopbar,
+    `左区不得有添加按钮/占位；第二行不留工具 +；第一行页签+与全部页签入口在场：${JSON.stringify({ leftAdds: s.leftAdds, leftMores: s.leftMores, greenAdds: s.greenAdds, tabAdd: s.tabAddInTopbar, tabList: s.tabListInTopbar })}`,
+  )
+  assert(
+    s.greenAligns.join(',') ===
+      'left:cmd:core.search/open,left:cmd:core.journal/today,left:cmd:core.command-palette/show,right:cmd:core.settings/open',
+    `下行命令条默认应是搜索/今天/面板（左段）＋设置（右段）：${JSON.stringify(s.greenAligns)}`,
+  )
+  assert(
+    s.pinOrder.join(',') === 'pin-btn,pin-btn,pin-btn,pin-gap,pin-btn,pin-more,pin-drop-caret',
+    `第二行命令条无 +、左右两段后只剩更多/落点线：${JSON.stringify(s.pinOrder)}`,
+  )
+  assert(
+    !s.assistantToggle && s.rightPinsButtons.length === 0 && s.rightPinsAdd === 'lucide:ellipsis',
+    `Web 上行右端默认只应有 … 添加入口且不额外显示助手：${JSON.stringify({ pins: s.rightPinsButtons, add: s.rightPinsAdd, assistant: s.assistantToggle })}`,
+  )
+  assert(
+    s.rightToolsButtons.join(',') === 'dock-right-collapse' &&
+      s.rightToggleParent === 'topbar-right-tools' && s.rightToolsParent.includes('topbar-main'),
+    `第一行右端应只有右槽开关（Web 无助手）：${JSON.stringify({ btns: s.rightToolsButtons, parent: s.rightToggleParent, toolsParent: s.rightToolsParent })}`,
+  )
+  assert(
+    s.tabAddInTopbar && s.tabAdd && s.tabs && s.tabs.l >= s.leftTools.l &&
+      s.rightPins && s.tabs.r <= s.rightPins.l + 0.5 && s.rightPins.r <= s.rightTools.l + 0.5,
+    `第一行应左对齐真实页签、右端 … 与右槽开关：${JSON.stringify({ tabs: s.tabs, tabAdd: s.tabAdd, rightPins: s.rightPins, rightTools: s.rightTools })}`,
+  )
+  assert(
+    s.filterParent === 'center-head' && s.filter && s.centerPins && !s.centerTabs &&
+      s.centerHeadKids.join(',') === 'topbar-pins,center-filter' &&
+      s.centerPins.r <= s.filter.l + 0.5,
+    `第二行编辑器抬头应是下行命令条在左、过滤在最右（Web 无助手的子节点顺序）：${JSON.stringify({ parent: s.filterParent, heads: s.centerHeadKids, pins: s.centerPins, filter: s.filter, tabs: s.centerTabs })}`,
+  )
+
+  // 1440 / 1668 / 840：开关仍在左上，第一行右端固定组贴安全区左侧；第二行工具不出编辑区
+  for (const [width, height] of [[1440, 900], [1668, 901], [840, 700], [1440, 900]]) {
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(150)
+    s = await read()
+    assert(s.toggle.l === 10 && s.toggleParent === 'dock-left-head', `${width} 宽：左槽开关应仍固定左上：${JSON.stringify(s.toggle)}`)
+    assert(
+      s.rightToggle && s.rightTools && s.rightHead && s.rightPins && s.tabs &&
+        s.rightToggleParent === 'topbar-right-tools' &&
+        s.rightTools.l >= s.toggle.r && s.rightTools.r <= s.rightHead.l + 0.5 && s.rightTools.r <= s.topbar.r + 0.5 &&
+        s.rightToggle.l >= s.rightTools.l - 0.5 && s.rightToggle.r <= s.rightTools.r + 0.5 &&
+        s.tabs.r <= s.rightPins.l + 0.5 && s.rightPins.r <= s.rightTools.l + 0.5 &&
+        s.topbar.r <= s.vw + 0.5,
+      `${width} 宽：第一行应是页签→上行命令区→右槽开关→安全区且不出界：${JSON.stringify({ tabs: s.tabs, pins: s.rightPins, toggle: s.rightToggle, tools: s.rightTools, rightHead: s.rightHead, topbar: s.topbar, vw: s.vw })}`,
+    )
+    assert(
+      s.centerHead && s.centerPins && s.filter && s.assistantToggle === false &&
+        s.centerHeadKids.join(',') === 'topbar-pins,center-filter' &&
+        s.centerPins.r <= s.centerHead.r + 0.5 && s.filter.l >= s.centerHead.l - 0.5 && s.filter.r <= s.centerHead.r + 0.5 &&
+        s.centerPins.r <= s.filter.l + 0.5,
+      `${width} 宽：第二行下行命令条与过滤应靠右留在编辑区抬头内：${JSON.stringify({ head: s.centerHead, heads: s.centerHeadKids, pins: s.centerPins, filter: s.filter })}`,
+    )
+    assert(!s.overflow, `${width} 宽：顶栏与槽不应横向溢出：${JSON.stringify(s)}`)
+  }
+
+  // 红 → 绿：把绿区「搜索」拖到红区末尾
+  let r = await dragPin('#topbar-pins .pin-btn[data-pin-id="cmd:core.search/open"]', '#topbar-left-tools', 0.98)
+  assert(!r.missing && r.marked && r.activeAfter === '', `绿→红拖放应亮落点并在松手后收干净：${JSON.stringify(r)}`)
+  await page.waitForTimeout(200)
+  s = await read()
+  assert(
+    s.leftIds.join(',') === 'cmd:core.history/back,cmd:core.history/forward,cmd:core.search/open',
+    `绿区搜索应落到红区末尾：${JSON.stringify(s.leftIds)}`,
+  )
+  assert(!s.greenIds.includes('cmd:core.search/open'), `搜索搬走后绿区不应还在：${JSON.stringify(s.greenIds)}`)
+
+  // 红 → 绿：把红区「前进」拖回绿区左段最前（今天之前）
+  r = await dragPin('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/forward"]', '#topbar-pins', 0.001)
+  assert(!r.missing && r.marked && r.activeAfter === '', `红→绿拖放应亮落点并在松手后收干净：${JSON.stringify(r)}`)
+  await page.waitForTimeout(200)
+  s = await read()
+  assert(s.leftIds.join(',') === 'cmd:core.history/back,cmd:core.search/open', `前进搬走后红区应只剩后退/搜索：${JSON.stringify(s.leftIds)}`)
+  assert(
+    s.greenIds.slice(0, 3).join(',') ===
+      'cmd:core.history/forward,cmd:core.journal/today,cmd:core.command-palette/show',
+    `前进应落在绿区左段最前：${JSON.stringify(s.greenIds)}`,
+  )
+
+  // 红区内排序：把搜索拖到后退之前
+  r = await dragPin('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.search/open"]', '#topbar-left-tools', 0.001)
+  assert(!r.missing && r.marked && r.activeAfter === '', `红区内排序应亮落点：${JSON.stringify(r)}`)
+  await page.waitForTimeout(200)
+  s = await read()
+  assert(
+    s.leftIds.join(',') === 'cmd:core.search/open,cmd:core.history/back',
+    `红区内排序应改顺序：${JSON.stringify(s.leftIds)}`,
+  )
+
+  // 不可拖走开关：按钮本身 draggable=false，模拟从它起拖不产生载荷、不改任何列表/位置
+  const beforeAttempt = await read()
+  const attempt = await page.evaluate(() => {
+    const src = document.getElementById('dock-left-collapse')
+    const root = document.getElementById('topbar-pins')
+    if (!src || !root) return null
+    const sb = src.getBoundingClientRect()
+    const rb = root.getBoundingClientRect()
+    const dt = new DataTransfer()
+    const ev = (type, el, x, y) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+    src.dispatchEvent(ev('dragstart', src, sb.left + 5, sb.top + 5))
+    root.dispatchEvent(ev('dragover', root, rb.left + 30, rb.top + 20))
+    root.dispatchEvent(ev('drop', root, rb.left + 30, rb.top + 20))
+    src.dispatchEvent(ev('dragend', src, sb.left + 5, sb.top + 5))
+    return { draggable: src.draggable, types: [...dt.types], active: document.body.dataset.topbarDropActive ?? '' }
+  })
+  assert(attempt && attempt.draggable === false && attempt.types.length === 0 && attempt.active === '', `开关不可拖出：${JSON.stringify(attempt)}`)
+  const afterAttempt = await read()
+  assert(
+    afterAttempt.leftIds.join(',') === beforeAttempt.leftIds.join(',') &&
+      afterAttempt.greenIds.join(',') === beforeAttempt.greenIds.join(',') &&
+      afterAttempt.toggle.l === beforeAttempt.toggle.l,
+    `从开关起拖不得改入口或开关位置：${JSON.stringify({ before: beforeAttempt.leftIds, after: afterAttempt.leftIds })}`,
+  )
+
+  // 重载保持红/绿顺序与默认右段设置
+  await page.waitForTimeout(450)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
+  await page.waitForTimeout(300)
+  s = await read()
+  assert(
+    s.leftIds.join(',') === 'cmd:core.search/open,cmd:core.history/back',
+    `重载后红区顺序应保持：${JSON.stringify(s.leftIds)}`,
+  )
+  assert(
+    s.greenAligns.join(',') ===
+      'left:cmd:core.history/forward,left:cmd:core.journal/today,left:cmd:core.command-palette/show,right:cmd:core.settings/open',
+    `重载后绿区顺序/左右段应保持：${JSON.stringify(s.greenAligns)}`,
+  )
+  assert(s.toggle.l === 10, `重载后左槽开关仍固定在左上：${JSON.stringify(s.toggle)}`)
+
+  // 收起左槽后开关仍可达且不漂移，红区工具不随槽消失
+  await page.click('#dock-left-collapse')
+  await page.waitForFunction(() => document.body.dataset.dockLeft === 'closed', null, { timeout: 2000 })
+  await page.waitForTimeout(150)
+  s = await read()
+  assert(s.toggle.l === 10 && s.leftTools && s.leftTools.w > 0 && s.leftIds.length === 2, `左槽收起后开关与红区工具仍可达：${JSON.stringify(s)}`)
+  assert(s.leftToggleIcon === 'qua:dock-left-closed', `左槽收起态图标应换成同外框＋槽侧细竖线：${s.leftToggleIcon}`)
+  await page.click('#dock-left-collapse')
+  await page.waitForFunction(() => document.body.dataset.dockLeft !== 'closed', null, { timeout: 2000 })
+  await page.waitForTimeout(120)
+  s = await read()
+  assert(s.leftToggleIcon === 'qua:dock-left-open', `左槽重新展开应恢复左侧实心条窗框图标：${s.leftToggleIcon}`)
+
+  await ctx.close()
+  return '左开关固定 x=10 且不可拖；左区无添加且默认后退/前进；红绿（下行命令条）双向拖放、排序、重载保持；1440/1668/840 第一行页签+…+右槽开关贴安全区左侧，第二行命令条+设置在过滤左侧且无工具+，无溢出'
+})
+
+/* ---------------------------------------------------------------- A34 */
+
+await check('A34 第一行右端 … 添加常用命令：落第二行命令条、设置之后过滤左侧、真实可执行、可移除、重启保持；第二行无 +', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(300)
+  const topRoot = '#topbar-right-pins'
+  const bottomRoot = '#topbar-pins'
+  const pin = `${bottomRoot} .pin-btn[data-pin-id="cmd:core.journal/prev"]`
+  assert((await page.locator(`${topRoot} .pin-btn`).count()) === 0, '前置：第一行右端默认没有固定命令')
+  assert((await page.locator(`${topRoot} .pin-add`).getAttribute('data-icon')) === 'lucide:ellipsis', '第一行右端默认应只有 … 添加入口')
+  assert((await page.locator(`${bottomRoot} .pin-add`).count()) === 0, '第二行不应再有工具 + 添加入口')
+  assert((await page.locator('#topbar-left-tools .pin-add').count()) === 0, '左区不应有添加入口')
+
+  // … 点击用现有命令选择器（不是装饰空菜单）
+  await page.locator(`${topRoot} .pin-add`).click()
+  await page.waitForSelector('.layer .layer-list > .layer-item')
+  const picker = await page.evaluate(() => ({
+    title: document.querySelector('.layer .layer-head')?.textContent ?? '',
+    ids: [...document.querySelectorAll('.layer-list > .layer-item')].map((el) => el.dataset.id ?? ''),
+    labels: [...document.querySelectorAll('.layer-list > .layer-item .layer-label')].map((el) => el.textContent ?? ''),
+  }))
+  assert(picker.ids.length > 0 && picker.labels.some((s) => s.includes('前一天')), `… 应打开现有命令选择器并列出可用命令：${JSON.stringify(picker)}`)
+  assert(
+    picker.ids.includes('cmd/core.journal/prev') && !picker.ids.includes('cmd/core.settings/open'),
+    `选择器应列未固定的命令、不重复已在第二行命令条里的设置：${JSON.stringify(picker.ids)}`,
+  )
+  await page.locator('.layer-list > .layer-item[data-id="cmd/core.journal/prev"]').click()
+  await page.waitForTimeout(250)
+  assert((await page.locator(pin).count()) === 1, '添加后第二行命令条应出现真实命令按钮')
+  let snap = await page.evaluate(() => window.__qua.snapshot().dock.topbar)
+  assert(
+    JSON.stringify(snap.right.map((e) => (e.kind === 'cmd' ? e.command : e.kind))) ===
+      JSON.stringify(['core.settings/open', 'core.journal/prev']) &&
+      snap.rightTools.length === 0,
+    `添加应写入 prefs.dock.topbar.right（设置之后）且不写 rightTools：${JSON.stringify(snap)}`,
+  )
+  const order = await page.evaluate(() => {
+    const root = document.getElementById('topbar-pins')
+    const filter = document.getElementById('center-filter')
+    const pinEl = root?.querySelector('.pin-btn[data-pin-id="cmd:core.journal/prev"]')
+    const settingsEl = root?.querySelector('.pin-btn[data-pin-id="cmd:core.settings/open"]')
+    const pr = pinEl?.getBoundingClientRect()
+    const sr = settingsEl?.getBoundingClientRect()
+    const fr = filter?.getBoundingClientRect()
+    const rr = root?.getBoundingClientRect()
+    return {
+      rootBeforeFilter: Boolean(root && filter && (root.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      pinBeforeFilter: Boolean(pinEl && filter && (pinEl.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      afterSettings: Boolean(pr && sr && pr.left >= sr.right - 0.5),
+      insideRoot: Boolean(pr && rr && pr.left >= rr.left - 0.5 && pr.right <= rr.right + 0.5),
+      pinRight: pr?.right ?? -1,
+      filterLeft: fr?.left ?? -1,
+      topPinsCount: document.querySelectorAll('#topbar-right-pins .pin-btn').length,
+    }
+  })
+  assert(
+    order.rootBeforeFilter &&
+      order.pinBeforeFilter &&
+      order.afterSettings &&
+      order.insideRoot &&
+      order.pinRight <= order.filterLeft + 0.5 &&
+      order.topPinsCount === 0,
+    `… 添加命令应落第二行命令条、设置之后、过滤左侧，不混入第一行右端：${JSON.stringify(order)}`,
+  )
+
+  // 真实可执行：点它走 core.journal/prev，日记日期变化
+  const before = await page.evaluate(() => window.__qua.snapshot().journalDate)
+  await page.locator(pin).click()
+  await page.waitForTimeout(260)
+  const ran = await page.evaluate(() => ({ date: window.__qua.snapshot().journalDate, last: window.__qua.snapshot().lastCommand }))
+  assert(ran.last?.name === 'core.journal/prev' && ran.date !== before, `命令应真实执行 core.journal/prev：${JSON.stringify({ before, ran })}`)
+
+  // 重启保持
+  await page.waitForTimeout(450)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
+  await page.waitForTimeout(300)
+  assert((await page.locator(pin).count()) === 1, '重启后第二行命令条添加的命令应保持')
+  const persisted = await page.evaluate(() => window.__qua.snapshot().dock.topbar)
+  assert(
+    JSON.stringify(persisted.right.map((e) => (e.kind === 'cmd' ? e.command : e.kind))) ===
+      JSON.stringify(['core.settings/open', 'core.journal/prev']) &&
+      persisted.rightTools.length === 0,
+    `重启后 right 顺序应保持且 rightTools 仍为空：${JSON.stringify(persisted)}`,
+  )
+
+  // 右键可移除，重载后不复活
+  await page.locator(pin).click({ button: 'right' })
+  await page.waitForTimeout(160)
+  const menu = await page.evaluate(() => [...document.querySelectorAll('.layer-list > .layer-item')].map((el) => el.dataset.id ?? ''))
+  assert(menu.includes('bar-remove'), `命令右键菜单应有移除：${JSON.stringify(menu)}`)
+  await page.locator('.layer-list > .layer-item[data-id="bar-remove"]').click()
+  await page.waitForTimeout(250)
+  assert((await page.locator(`${bottomRoot} .pin-btn[data-pin-id="cmd:core.journal/prev"]`).count()) === 0, '移除后第二行命令条不再有该命令')
+  assert((await page.locator(`${topRoot} .pin-add`).count()) === 1, '移除命令后第一行 … 添加入口仍应在')
+  await page.waitForTimeout(450)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
+  await page.waitForTimeout(250)
+  snap = await page.evaluate(() => window.__qua.snapshot().dock.topbar)
+  assert(
+    !snap.right.some((e) => e.kind === 'cmd' && e.command === 'core.journal/prev') &&
+      JSON.stringify(snap.right.map((e) => (e.kind === 'cmd' ? e.command : e.kind))) === JSON.stringify(['core.settings/open']) &&
+      snap.rightTools.length === 0,
+    `移除应落盘且重载不复活：${JSON.stringify(snap)}`,
+  )
+
+  await ctx.close()
+  return '第一行 … 打开现有选择器→添加 core.journal/prev→写入第二行右段（设置之后、过滤左侧）→真实执行→重载保持→右键移除→重载不复活；第二行无工具 +'
 })
 
 /* ---------------------------------------------------------------- 不适用项 */

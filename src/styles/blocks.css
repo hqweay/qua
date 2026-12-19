@@ -547,6 +547,25 @@
 .marker:hover::before {
   opacity: 0;
 }
+/* 可拖动块标/抓手：悬停即抓手手势，拖动期间保持 grabbing，不显示成可点击 pointer。 */
+.marker.handle,
+.marker[draggable='true'] {
+  cursor: grab;
+}
+.marker.handle .grip,
+.marker[draggable='true'] .grip {
+  cursor: grab;
+}
+.marker.handle:active,
+.marker.handle:active .grip,
+.marker[draggable='true']:active,
+.marker[draggable='true']:active .grip,
+#editor.dragging .blk .marker.handle,
+#editor.dragging .blk .marker.handle .grip,
+.blk.drag-src > .left .marker.handle,
+.blk.drag-src > .left .marker.handle .grip {
+  cursor: grabbing;
+}
 .marker .grip {
   position: absolute;
   z-index: var(--ui-z-rail);
@@ -560,6 +579,31 @@
 }
 .marker:hover .grip {
   opacity: var(--ui-soft);
+}
+/*
+ * **空行块标静息隐藏**：只有空白／零宽字符的普通可写行不再常驻圆点。
+ * 藏的是可见性（opacity）而不是槽位或命中区：行高、缩进与可点范围一个像素不动，
+ * 指针移到行上就能叫出块标与抓手。下列显露状态全部是既有信号，不另存一份开关：
+ *   · 光标所在行（编辑态 `data-caret`／关注焦点 `:focus-within`）；
+ *   · 块选区 `data-blocksel`／跨块文字选区 `data-textsel-block`；
+ *   · 滑过整行 `:hover`（悬停块标本身也包含在内）；
+ *   · 折叠态 `data-collapsed`（环是「还能展开」的常驻信号，不能跟着空行藏掉）；
+ *   · 尾块 `data-tail-row`（页面最末尾那块即使空着也留个落点提醒）。
+ * 身份/标题/引用/身体/有脸的块标不挂 `data-marker-quiet`，空内容也照旧可见。
+ */
+.blk[data-marker-quiet='1'] > .left > .marker {
+  opacity: 0;
+}
+.blk[data-marker-quiet='1']:is(
+  :hover,
+  :focus-within,
+  [data-caret='1'],
+  [data-blocksel='1'],
+  [data-textsel-block='1'],
+  [data-collapsed='1'],
+  [data-tail-row='1']
+) > .left > .marker {
+  opacity: 1;
 }
 /*
  * **大纲里块标常显，样式由槽里的文字回答**：`ul` 圆点、`ol` 序号、`p` 的 `¶`、
@@ -4125,6 +4169,27 @@
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
+}
+/* 外链站点图标（设置开关打开时由 view/link-favicons.ts 挂到链接原子前） */
+.atom-link .atom-favicon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--ui-icon-sm);
+  height: var(--ui-icon-sm);
+  margin-right: var(--ui-gap-1);
+  overflow: hidden;
+  border-radius: var(--ui-radius-xs);
+  color: var(--ui-text-tertiary);
+  vertical-align: -0.16em;
+}
+.atom-link .atom-favicon-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
 }
 .mk-ink .atom-link {
   color: inherit;

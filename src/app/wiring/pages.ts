@@ -26,17 +26,22 @@ import {
   mkJournalBlock,
   ownerDataOfBlock,
   cleanTabTitle,
+  reorderTabIds,
   resolveTabTitle,
   sameCenterView,
+  surfaceIconOf,
   surfaceRefKey,
   surfaceTitleOf,
+  tabIconOf,
   todayISO,
   type Block,
+  type CenterTabFace,
   type DerivedCardId,
   type Doc,
   type SecLayout,
   type ShellCol,
   type SurfaceRef,
+  type TabDropPlace,
   type UtilityFaceId,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -136,6 +141,8 @@ export type PagesDeps = {
 export type TabInfo = {
   id: string
   title: string
+  /** 真实块标／表面目录图标（状态层算好，UI 不按标题反推） */
+  icon: string
   /** 块 tab 根块的全部地址（搜索名）：「全部页签」按副别名也要找得到 */
   names?: readonly string[]
   active: boolean
@@ -144,6 +151,10 @@ export type TabInfo = {
   blockId: string | null
   /** 日记流页签：标题是表面名，不前缀「哪一天」 */
   feed: boolean
+  /** 块页签当前面（大纲＝编辑区；阅读／播放不是）；表面页签没有面 */
+  face: CenterTabFace | null
+  /** 表面页签的身份（派生/工具面）；块页签没有 */
+  surface?: SurfaceRef
 }
 
 export function setupPages(deps: PagesDeps) {
@@ -224,7 +235,7 @@ export function setupPages(deps: PagesDeps) {
      * 面不是新 tab：身份／标题／关闭／历史全复用；`activeId` 一变就回大纲
      * （否则回退一步会拿阅读面盖住别的块）。会话态、不写 prefs。
      */
-    face: 'outline' | 'reader' | 'player'
+    face: CenterTabFace
     /** 进播放面时的一次性跳转（秒）；离开面即清。 */
     playerAt?: number
     doc: Doc
@@ -297,6 +308,14 @@ export function setupPages(deps: PagesDeps) {
     return date !== '' ? journalDateLabel(date) : t('ui.page.untitled')
   }
   const tabTitle = (tab: TabState): string => resolveTabTitle(tab.customTitle, defaultTabTitle(tab))
+  const tabFind = (id: string) => kb.get(id)
+  const tabIcon = (tab: TabState): string => {
+    if (tab.kind !== 'block') return surfaceIconOf(surfaceRefOf(tab)) ?? 'lucide:file'
+    const b = kb.get(tab.activeId)
+    if (tab.feed) return b && isJournal(b) ? tabIconOf(b, { doc: tab.doc, find: tabFind }) : 'lucide:calendar'
+    if (!b) return 'lucide:file'
+    return tabIconOf(b, { doc: tab.doc, find: tabFind })
+  }
   const listTabs = (): TabInfo[] =>
     tabs.map((tab) => {
       const b = tab.kind === 'block' ? kb.get(tab.activeId) : undefined
@@ -304,11 +323,14 @@ export function setupPages(deps: PagesDeps) {
       return {
         id: tab.id,
         title: tabTitle(tab),
+        icon: tabIcon(tab),
         ...(names.length > 0 ? { names } : {}),
         active: tab.id === activeTabId,
         pinned: tab.pinned === true,
         blockId: tab.kind === 'block' ? tab.activeId : null,
         feed: tab.kind === 'block' && tab.feed,
+        face: tab.kind === 'block' ? tab.face : null,
+        ...(tab.kind !== 'block' ? { surface: surfaceRefOf(tab) } : {}),
       }
     })
   const emitTabs = (): void => {
@@ -782,6 +804,17 @@ export function setupPages(deps: PagesDeps) {
     return true
   }
 
+  /** 页签拖动排序：只改 `tabs` 数组这一份顺序，激活/固定/内容不动；重画时按 id 复用节点 */
+  function moveTab(draggedId: string, targetId: string, place: TabDropPlace): boolean {
+    const ids = tabs.map((t) => t.id)
+    const next = reorderTabIds(ids, draggedId, targetId, place)
+    if (next.every((id, i) => id === ids[i])) return false
+    const byId = new Map(tabs.map((t) => [t.id, t] as const))
+    tabs.splice(0, tabs.length, ...next.map((id) => byId.get(id)!))
+    emitTabs()
+    return true
+  }
+
   function cycleTab(dir: -1 | 1): boolean {
     initTabs()
     if (tabs.length < 2) return false
@@ -963,6 +996,16 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /**
+   * 槽开关统一走 `core.dock/toggle-*`：列宽/边框/可见性重画与设备落盘只有那一份。
+   * 判据问「这一侧此刻看得见吗」而不是 prefs（档位强制收起的槽，只看 prefs 会误判）。
+   */
+  const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
+    if (deps.dockOpen(side) === open) return
+    void deps.getRegistry().invoke(side === 'left' ? 'core.dock/toggle-left' : 'core.dock/toggle-right', {}, 'view')
+    deps.scheduleBadge()
+  }
+
+  /**
    * 页与日记**共用同一份依赖**（`PageDeps`）：两者都是「一块 ＋ 一棵子树」，
    * 只是角色不同 ——各给一套依赖就会立刻出现两条分叉的实现路径（要消灭的正是这个）。
    *
@@ -1008,8 +1051,8 @@ export function setupPages(deps: PagesDeps) {
         ed.doc.roots[0]?.id === id
       )
     },
-    /** 判据只有一份：在编辑器上（`daySoleBlock` 与 `keepWritableSlots` 同源） */
-    daySoleBlock: (id) => deps.getEd().daySoleBlock(id),
+    /** 判据只有一份：在编辑器上（`soleDayOf` 与 `keepWritableSlots` 同源） */
+    soleDayOf: (id) => deps.getEd().soleDayOf(id),
     insertBlock: (block, parentId, index) => {
       // 与 `removeBlock` 对称的结构写入口：插一棵子树（含自带的首子块），
       // op 由事务产出——每个后代报它们自己的 parent/index，换库后行行有落点。
@@ -1213,20 +1256,11 @@ export function setupPages(deps: PagesDeps) {
       mainEd.focusAt(blockId, offset)
     },
     /**
-     * 确保侧槽开着：屏幕上已经开着就什么都不做（**不写 prefs**，也就不会把
-     * 「没变化」记成一次设备变更）。
-     *
-     * 判据问的是「这一侧此刻看得见吗」而不是 prefs：档位强制收起的槽在 prefs 里
-     * 可能仍标着开，只看 prefs 会在这里早退（用户要的东西被档位压住，点了没反应）。
-     *
-     * 走命令而不是直接改 `prefs`：开槽要连带 `applyChrome`（列宽/边框/可见性）
-     * 与设备落盘，那是 `core.dock/toggle-*` 那一份的职责，这里再写一遍就会分叉。
+     * 确保侧槽开着/关着：屏幕上已经是目标状态就什么都不做（**不写 prefs**，也就不会把
+     * 「没变化」记成一次设备变更）。走命令的理由见 `setDockOpen`。
      */
-    openDock: (side) => {
-      if (deps.dockOpen(side)) return
-      void deps.getRegistry().invoke(side === 'left' ? 'core.dock/toggle-left' : 'core.dock/toggle-right', {}, 'view')
-      deps.scheduleBadge()
-    },
+    openDock: (side) => setDockOpen(side, true),
+    closeDock: (side) => setDockOpen(side, false),
     ensureDockCard: (side, id) => deps.ensureDockCard(side, id),
     toast: (text, kind) => deps.getApp().toast(text, kind),
     // 后果性操作的确认框：与删除标签确认同一条会话原语（删除页/天是「带走整棵子树」的动作）
@@ -1493,6 +1527,7 @@ export function setupPages(deps: PagesDeps) {
     closeRightTabs: (id?: string) => batchClose(id, 'right'),
     togglePinTab,
     renameTab,
+    moveTab,
     /** 块 tab 的第二个面：打开书／回大纲／问「现在是不是阅读面」 */
     openReader,
     closeReader,

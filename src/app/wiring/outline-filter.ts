@@ -71,8 +71,8 @@ export interface OutlineFilterDeps {
   activeId: () => string
   /** 主编辑器（大纲）——只有它有行筛选接缝 */
   editor: () => BlockEditor
-  /** 中心此刻在放一张面（搜索／设置／派生面）？那几张面不归这个漏斗 */
-  surfaceShown: () => boolean
+  /** 中心此刻不是编辑区（表面页签／阅读面／播放面）？那些面不归这个漏斗 */
+  nonEditorShown: () => boolean
   /** 库的内容修订号：筛选判定走查询引擎，结果要跟着内容变 */
   revision: () => number
   /**
@@ -195,7 +195,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
    * （那一张视图的切片才是它的镜头），中心这里再给一颗只会筛掉那一行本身。
    */
   const canFilter = (): boolean => {
-    if (deps.surfaceShown()) return false
+    if (deps.nonEditorShown()) return false
     const b = deps.kb.get(deps.activeId())
     if (!b) return false
     return !isQueryBlock(b) && !hasQueryBody(b) && !hasChildrenViewBody(b)

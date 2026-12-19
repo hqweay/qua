@@ -1,0 +1,68 @@
+/**
+ * 助手权限：只看笔记 / 完整权限（默认）+ 单调修订号。
+ *
+ * 写授权不是布尔开关——`grant` 在可写模式签发并绑定签发时的修订号。
+ * 任何模式切换都会推进修订号，旧提案、晚到响应和旧授权因此永久失效，
+ * 应用层生成前与真正提交回调都用同一份判断，不能靠提示词或隐藏按钮代替。
+ * 旧数据里的 approval/collab/未知档不再保留：可写默认即完整权限。
+ */
+export type AssistantPermissionMode = 'read' | 'full'
+export type AssistantPromptKind = 'qa' | 'batch'
+/** 可写模式下签发时的修订号；只读模式不签发（null）。 */
+export type AssistantWriteGrant = number
+
+export interface AssistantPermissionState {
+  readonly mode: AssistantPermissionMode
+  readonly revision: number
+}
+
+export const ASSISTANT_PERMISSION_MODES: readonly AssistantPermissionMode[] = ['read', 'full']
+
+/** 旧会话/旧偏好里的 approval、collab 与未知值统一回落完整权限。 */
+export function normalizeAssistantPermissionMode(value: unknown): AssistantPermissionMode {
+  return value === 'read' ? 'read' : 'full'
+}
+
+export function defaultAssistantPermission(): AssistantPermissionState {
+  return { mode: 'full', revision: 0 }
+}
+
+/** 同模式重复选择不推进修订号；切换模式必推进。 */
+export function assistantPermissionSwitch(
+  state: AssistantPermissionState,
+  mode: AssistantPermissionMode,
+): AssistantPermissionState {
+  return state.mode === mode ? state : { mode, revision: state.revision + 1 }
+}
+
+export function assistantPermissionRevision(state: AssistantPermissionState): number {
+  return state.revision
+}
+
+/** 晚到响应拿请求开始时的修订号核对；期间任何模式切换都会让它过期。 */
+export function assistantPermissionRevisionCurrent(state: AssistantPermissionState, revision: number): boolean {
+  return state.revision === revision
+}
+
+/** 只读问答所有模式都允许；批改提案生成前在只读模式就要被拒。 */
+export function assistantPermissionAllows(state: AssistantPermissionState, kind: AssistantPromptKind): boolean {
+  return kind === 'qa' || state.mode !== 'read'
+}
+
+/** 完整权限可签发写授权，并绑定当前修订号；只读模式不签发。 */
+export function assistantPermissionGrant(state: AssistantPermissionState): AssistantWriteGrant | null {
+  return state.mode === 'read' ? null : state.revision
+}
+
+/** 切到只读或修订号变化后，旧 grant 永久失效。 */
+export function assistantPermissionGrantValid(
+  state: AssistantPermissionState,
+  grant: AssistantWriteGrant | null,
+): boolean {
+  return grant !== null && state.mode !== 'read' && state.revision === grant
+}
+
+/** 自由聊天/CLI 的 MCP 临时 token 作用域：只读 / 完整写权限。 */
+export function assistantPermissionMcpScope(mode: AssistantPermissionMode): 'read' | 'write' {
+  return mode === 'read' ? 'read' : 'write'
+}

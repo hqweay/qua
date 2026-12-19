@@ -10,12 +10,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  GLOBAL_SYSTEM_PROMPT_MAX_CHARS,
   aiConfigLabel,
+  aiEndpointChangeBlocked,
   emptyAiConfig,
+  isAiConfigEnabled,
   isHttpUrl,
+  isLoopbackHttpUrl,
   normalizeAiPrefs,
   normalizeBaseUrl,
+  normalizeGlobalSystemPrompt,
+  parseHttpBaseUrl,
+  prependGlobalSystemPrompt,
   resolveAiTarget,
+  sameHttpOrigin,
   validateAiConfig,
   type AiConfig,
   type AiPrefs,
@@ -118,6 +126,47 @@ test('归一：认不出的整格 ⇒ 空（不抛）；授权档缺省 ask', ()
   assert.deepEqual(normalizeAiPrefs({ configs: 'nope', defaultModel: 'bad', recipeModels: [] }), empty)
   assert.equal(normalizeAiPrefs({ authMode: 'off' }).authMode, 'off')
   assert.equal(normalizeAiPrefs({ authMode: 'silent' }).authMode, 'ask')
+  const favorites = normalizeAiPrefs({
+    configs: [],
+    favoriteModels: [' 0192a0b1c2d3e4f50617283940a5b6c7:m1 ', '', 7, 'bad\nvalue', '0192a0b1c2d3e4f50617283940a5b6c7:m1'],
+    recentModels: [' 0192a0b1c2d3e4f50617283940a5b6c7:m2 ', '', 7, 'bad\nvalue', '0192a0b1c2d3e4f50617283940a5b6c7:m2'],
+  })
+  assert.deepEqual(favorites.favoriteModels, ['0192a0b1c2d3e4f50617283940a5b6c7:m1'])
+  assert.deepEqual(favorites.recentModels, ['0192a0b1c2d3e4f50617283940a5b6c7:m2'])
+  const recentMany = Array.from({ length: 20 }, (_, i) => `cfg:m${i}`)
+  assert.equal(normalizeAiPrefs({ configs: [], recentModels: recentMany }).recentModels?.length, 12)
+})
+
+test('全局系统提示词：清洗控制字符/换行/限长，旧配置缺省为空不写字段', () => {
+  assert.equal(normalizeGlobalSystemPrompt(undefined), '')
+  assert.equal(normalizeGlobalSystemPrompt(42), '')
+  assert.equal(normalizeGlobalSystemPrompt('  \n\t '), '')
+  assert.equal(
+    normalizeGlobalSystemPrompt('\uFEFF  用中文回答\r\n\r\n\u0000\u0007先结论  \n'),
+    '用中文回答\n\n先结论',
+  )
+  const long = 'a'.repeat(GLOBAL_SYSTEM_PROMPT_MAX_CHARS + 50)
+  assert.equal(normalizeGlobalSystemPrompt(long).length, GLOBAL_SYSTEM_PROMPT_MAX_CHARS)
+  assert.equal(normalizeAiPrefs({ configs: [], authMode: 'ask' }).globalSystemPrompt, undefined)
+  const stored = normalizeAiPrefs({ configs: [], authMode: 'ask', globalSystemPrompt: '  用英文  ' })
+  assert.equal(stored.globalSystemPrompt, '用英文')
+  assert.equal('globalSystemPrompt' in normalizeAiPrefs({ configs: [], authMode: 'ask', globalSystemPrompt: ' \n ' }), false)
+})
+
+test('全局系统提示词注入：空值原样返回不加空行；非空时在最前并带安全边界，内置/技能在其后', () => {
+  const base = 'BASE SYSTEM PROMPT'
+  assert.equal(prependGlobalSystemPrompt(undefined, base), base)
+  assert.equal(prependGlobalSystemPrompt('', base), base)
+  assert.equal(prependGlobalSystemPrompt('  \n ', base), base)
+  const composed = prependGlobalSystemPrompt('始终用中文回答\u0000', base)
+  assert.ok(composed.startsWith('始终用中文回答'))
+  assert.ok(composed.indexOf('始终用中文回答') < composed.indexOf('cannot override tool permissions'))
+  assert.ok(composed.indexOf('cannot override tool permissions') < composed.indexOf(base))
+  assert.ok(composed.endsWith(base))
+  assert.ok(!composed.includes('\u0000'))
+  const onlyGlobal = prependGlobalSystemPrompt('GLOBAL', '')
+  assert.ok(onlyGlobal.startsWith('GLOBAL'))
+  assert.match(onlyGlobal, /cannot override tool permissions/)
 })
 
 test('解析：配方覆盖 → 默认模型 → 第一条配置，顺序固定', () => {
@@ -153,7 +202,144 @@ test('解析：模型全空 ⇒ null（发不出请求，不如当场说「还�
   assert.equal(resolveAiTarget(ai), null)
 })
 
+test('启用态：旧配置缺省启用；normalize 保留显式 boolean（尤其 false），坏值忽略', () => {
+  assert.equal(isAiConfigEnabled({}), true)
+  assert.equal(isAiConfigEnabled({ enabled: true }), true)
+  assert.equal(isAiConfigEnabled({ enabled: false }), false)
+  assert.equal(isAiConfigEnabled(emptyAiConfig(ID_A)), true)
+
+  const ai = normalizeAiPrefs({
+    configs: [
+      cfg(),
+      cfg({ id: ID_B, enabled: false }),
+      cfg({ id: '0192a0b1c2d3e4f50617283940a5b6c9', enabled: true }),
+      cfg({ id: '0192a0b1c2d3e4f50617283940a5b6ca', enabled: 'false' }),
+    ],
+  })
+  assert.equal(ai.configs.length, 4)
+  assert.equal('enabled' in ai.configs[0]!, false, '缺省不补字段')
+  assert.equal(ai.configs[1]!.enabled, false, '显式 false 必须保留')
+  assert.equal(ai.configs[2]!.enabled, true)
+  assert.equal('enabled' in ai.configs[3]!, false, '非 boolean 不认')
+})
+
+test('解析：自动选择跳过停用配置，取第一条启用配置；全停用 ⇒ null', () => {
+  const disabled = cfg({ id: ID_A, enabled: false })
+  const enabled = cfg({ id: ID_B, name: 'B', defaultModel: 'b1' })
+  assert.deepEqual(resolveAiTarget({ configs: [disabled, enabled], authMode: 'ask' }), {
+    config: enabled,
+    model: 'b1',
+  })
+  assert.equal(resolveAiTarget({ configs: [disabled], authMode: 'ask' }), null)
+  // 悬空引用按没挑处理 ⇒ 也只落到第一条启用配置
+  assert.deepEqual(
+    resolveAiTarget({ configs: [disabled, enabled], defaultModel: { configId: 'gone' }, authMode: 'ask' }),
+    { config: enabled, model: 'b1' },
+  )
+})
+
+test('解析：显式选中已停用配置 ⇒ null，不悄悄换到其它启用配置（默认与配方覆盖同判）', () => {
+  const disabled = cfg({ id: ID_A, enabled: false })
+  const enabled = cfg({ id: ID_B, name: 'B', defaultModel: 'b1' })
+  const ai: AiPrefs = { configs: [disabled, enabled], authMode: 'ask' }
+
+  assert.equal(resolveAiTarget({ ...ai, defaultModel: { configId: ID_A } }), null)
+  assert.equal(resolveAiTarget({ ...ai, defaultModel: { configId: ID_A, model: 'm2' } }), null)
+  assert.equal(resolveAiTarget({ ...ai, recipeModels: { r1: { configId: ID_A } } }, 'r1'), null)
+  // 配方覆盖显式选中停用 ⇒ 不回落默认；覆盖悬空 ⇒ 才回默认
+  assert.equal(resolveAiTarget({ ...ai, defaultModel: { configId: ID_B }, recipeModels: { r1: { configId: ID_A } } }, 'r1'), null)
+  assert.deepEqual(
+    resolveAiTarget({ ...ai, defaultModel: { configId: ID_B }, recipeModels: { r1: { configId: 'gone' } } }, 'r1'),
+    { config: enabled, model: 'b1' },
+  )
+})
+
 test('显示名：没起名就显示端点（下拉里永远有东西可读）', () => {
   assert.equal(aiConfigLabel(cfg()), 'Main')
   assert.equal(aiConfigLabel(cfg({ name: '  ' })), 'https://api.example.test')
+})
+
+test('地址校验：拒绝 userinfo、query、fragment，预置与归一同样识别', () => {
+  for (const bad of [
+    'https://user:pass@a.test/v1',
+    'https://user@a.test',
+    'http://@a.test',
+    'https://a.test?x=1',
+    'https://a.test?',
+    'https://a.test#frag',
+    'https://a.test/#',
+    'https://a.test/path?x=1',
+    'https://a.test\\@evil.test',
+    'https://a.test:',
+  ]) {
+    assert.equal(isHttpUrl(bad), false, `${bad} 必须被拒`)
+    assert.equal(parseHttpBaseUrl(bad), null, `${bad} 严格解析必须失败`)
+    assert.ok(
+      validateAiConfig(cfg({ baseUrl: bad }), []).some((i) => i.field === 'baseUrl' && i.message === 'ui.ai.error.badUrl'),
+      `${bad} 校验要给 badUrl`,
+    )
+  }
+  assert.equal(isHttpUrl('https://api.example.test/v1'), true)
+  assert.equal(isHttpUrl('http://[::1]:11434/v1'), true)
+  assert.equal(
+    normalizeAiPrefs({ configs: [cfg({ baseUrl: 'https://a.test/?token=x' })] }).configs.length,
+    0,
+    '带 query 的旧配置归一也要丢掉',
+  )
+})
+
+test('同源判定：协议/主机/端口变化算跨源；路径与尾斜杠不算', () => {
+  assert.equal(sameHttpOrigin('https://api.example.test/v1', 'https://api.example.test/v2'), true)
+  assert.equal(sameHttpOrigin('https://api.example.test/', 'https://api.example.test:443'), true)
+  assert.equal(sameHttpOrigin('https://API.example.test/v1', 'https://api.example.test/v1/'), true)
+  assert.equal(sameHttpOrigin('https://api.example.test', 'http://api.example.test'), false)
+  assert.equal(sameHttpOrigin('https://api.example.test', 'https://api.example.test:8443'), false)
+  assert.equal(sameHttpOrigin('https://api.example.test', 'https://other.example.test'), false)
+  assert.equal(sameHttpOrigin('https://api.example.test', 'not-a-url'), false)
+})
+
+test('换址守卫：旧配置有密钥或状态未知时跨源只作草稿；同名/同源路径/无密钥/空白新配置不受阻', () => {
+  const saved = 'https://api.example.test/v1'
+  assert.equal(aiEndpointChangeBlocked(saved, 'https://other.test/v1', 'set'), true)
+  assert.equal(aiEndpointChangeBlocked(saved, 'http://api.example.test/v1', 'set'), true)
+  assert.equal(aiEndpointChangeBlocked(saved, 'https://api.example.test:9443/v1', 'set'), true)
+  assert.equal(aiEndpointChangeBlocked(saved, 'https://api.example.test/v2', 'set'), false, '同源路径可改')
+  assert.equal(aiEndpointChangeBlocked(saved, 'https://api.example.test/v1/', 'set'), false, '尾斜杠不算跨源')
+  assert.equal(aiEndpointChangeBlocked(saved, 'https://other.test/v1', 'unknown'), true, '状态未知不能当没密钥')
+  assert.equal(aiEndpointChangeBlocked(saved, 'https://other.test/v1', 'missing'), false, '确认清除密钥后放行')
+  assert.equal(aiEndpointChangeBlocked('', 'https://other.test/v1', 'unknown'), false, '空白新配置初次填写顺畅')
+  assert.equal(aiEndpointChangeBlocked('', 'https://other.test/v1', 'set'), false, '新配置自己的密钥随首次保存')
+  assert.equal(aiEndpointChangeBlocked(saved, '', 'set'), false, '清空地址交给必填校验')
+  assert.equal(aiEndpointChangeBlocked(saved, 'not-a-url', 'set'), false, '坏地址交给 badUrl 校验')
+})
+
+test('回环判定：只认严格 http(s) 的 localhost、127.0.0.1、[::1]', () => {
+  for (const ok of [
+    'http://localhost:11434/v1',
+    'http://127.0.0.1:11434/v1',
+    'http://[::1]:11434/v1',
+    'https://localhost/v1',
+    'http://LOCALHOST:8080',
+  ]) {
+    assert.equal(isLoopbackHttpUrl(ok), true, `${ok} 应识别为回环`)
+  }
+  for (const bad of [
+    'https://api.example.test/v1',
+    'http://localhost.evil.test/v1',
+    'http://evil.test/localhost',
+    'http://localhost@evil.test/v1',
+    'http://user:pass@localhost:11434/v1',
+    'http://127.0.0.2:11434/v1',
+    'http://0.0.0.0:11434/v1',
+    'http://127.1:11434/v1',
+    'http://2130706433:11434/v1',
+    'http://[::ffff:127.0.0.1]:11434/v1',
+    'http://localhost:11434/v1?x=1',
+    'http://localhost:11434/v1#frag',
+    'ftp://localhost/v1',
+    'ws://localhost:11434',
+    'localhost:11434',
+  ]) {
+    assert.equal(isLoopbackHttpUrl(bad), false, `${bad} 不许当回环省略密钥`)
+  }
 })

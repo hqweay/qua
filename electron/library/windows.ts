@@ -70,6 +70,7 @@ import { readMeta } from './meta.ts'
 import { META_KEYS, libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
 import { t } from '../../src/core/infra/msg.ts'
 import { isCandidatePlan } from '../../src/core/storage/library-reads.ts'
+import { commitReviewed, reviewedReceipt } from './reviewed.ts'
 import { isDerivedPath, isDerivedPlan, type DerivedPlan } from '../../src/core/storage/derived-plans.ts'
 import { S3_FIELDS, type S3Values } from '../../src/core/sync/s3-config.ts'
 
@@ -167,6 +168,11 @@ export interface LibraryManagerDeps {
   userDataDir: string
   /** 出站传输（组合根装 trace／夹具）；缺省走真实 `fetch` */
   http?: Transport
+  /**
+   * 后台常驻：关闭请求是否改由隐藏到托盘接管（返回 true ⇒ 保留窗口与会话）。
+   * 仅用户点关窗的路径询问；`quitAll()` 与内部 `remove()` 永远走关闭握手。
+   */
+  hideOnClose?: (win: BrowserWindow) => boolean
 }
 
 export interface OpenedLibrary {
@@ -193,6 +199,10 @@ export class LibraryManager {
   private readonly windows = new Map<string, BrowserWindow>()
   /** 正在关闭的窗口：`close` 里 preventDefault 之后走到这里，避免重入 */
   private readonly closing = new Set<number>()
+  /** 退出流程进行中：所有窗口都必须真关（走握手），不许被后台常驻藏起来 */
+  private quitRequested = false
+  /** 程序性清理关闭（移除库）：本次关闭不走隐藏，仍走握手 */
+  private readonly skipHide = new Set<number>()
 
   constructor(private readonly deps: LibraryManagerDeps) {}
 
@@ -468,7 +478,7 @@ export class LibraryManager {
         this.deps.onRegistryChanged?.()
       }
     } else {
-      const entry: LibraryEntry = { id, name: dir.split('/').pop() ?? id, path: dir }
+      const entry: LibraryEntry = { id, name: dir.split(/[\\/]/).pop() ?? id, path: dir }
       saveRegistry(this.deps.io, {
         ...loaded.registry,
         libraries: [...loaded.registry.libraries, entry],
@@ -514,7 +524,10 @@ export class LibraryManager {
     if (!loaded.registry.libraries.some((l) => l.id === id)) return { status: 'failed', reason: 'not-a-library' }
     saveRegistry(this.deps.io, removeLibrary(loaded.registry, id))
     const win = this.windows.get(id)
-    if (win && !win.isDestroyed()) win.close()
+    if (win && !win.isDestroyed()) {
+      this.skipHide.add(win.webContents.id)
+      win.close()
+    }
     return { status: 'ok' }
   }
 
@@ -529,11 +542,24 @@ export class LibraryManager {
       this.ofContents.delete(wc.id)
       this.deepLinkReady.delete(wc.id)
       this.pendingDeepLinks.delete(wc.id)
+      this.skipHide.delete(wc.id)
       session.windows.delete(wc.id)
     })
 
     win.on('close', (e) => {
       if (this.closing.has(wc.id)) return
+      if (!this.quitRequested && !this.skipHide.has(wc.id)) {
+        let hidden = false
+        try {
+          hidden = this.deps.hideOnClose?.(win) === true
+        } catch (err) {
+          console.warn('[library] hide-on-close failed; closing window', err)
+        }
+        if (hidden) {
+          e.preventDefault()
+          return
+        }
+      }
       e.preventDefault()
       void this.closeWithHandshake(win, session)
     })
@@ -612,6 +638,7 @@ export class LibraryManager {
 
   /** `before-quit`：等所有库 settle 再退出 */
   async quitAll(): Promise<void> {
+    this.quitRequested = true
     const wins = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
     await Promise.all(
       wins.map(
@@ -716,6 +743,16 @@ export class LibraryManager {
      * `replace` 为真 ＝ 整份替换（种子／换库／撤销之后）。**失败必须如实返回**：
      * 假装存上了会让用户以为写进去了。
      */
+    ipcMain.on('qua:storage/reviewed', (e, request, checkOnly) => {
+      const session = sessionOf(e)
+      try {
+        e.returnValue = !session ? { status: 'failed' }
+          : checkOnly ? reviewedReceipt(session, request) : commitReviewed(session, request)
+      } catch {
+        e.returnValue = { status: 'unknown' }
+      }
+    })
+
     ipcMain.handle('qua:storage/save', (e, writes: unknown, opts: unknown) => {
       const s = sessionOf(e)
       if (!s) return { ok: false, error: 'no-library' }

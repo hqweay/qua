@@ -274,7 +274,7 @@ export function openSession(dir: string, opts: { expectId?: string; deviceId?: s
   }
 
   const manifest: LibraryManifest = parsed.manifest
-  const dirName = dir.split('/').pop() ?? ''
+  const dirName = dir.split(/[\\/]/).pop() ?? ''
   const dirId = /^[0-9a-f]{32}$/.test(dirName) ? dirName : undefined
 
   if (opts.expectId && opts.expectId !== manifest.id) {
@@ -416,6 +416,7 @@ export function saveContent(
   session: RepoSession,
   writes: readonly RowWrite[],
   opts: {
+    review?: { beforeWrite: () => void; afterWrite: () => void }
     replace?: boolean
     oplog?: readonly { at: number; opJson: string }[]
     derived?: boolean
@@ -437,6 +438,7 @@ export function saveContent(
   const changed = opts.replace
     ? replaceContentRows(session.db, writes, { deviceId: session.deviceId, oplog: opts.oplog })
     : applyRowWrites(session.db, writes, {
+        review: opts.review,
         deviceId: session.deviceId,
         oplog: opts.oplog,
         plans: opts.plans,

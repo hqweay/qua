@@ -15,14 +15,30 @@ import { pinyin } from 'pinyin-pro'
 import { syllablesOf } from './tokenizer.ts'
 import type { FtsSource } from './sources.ts'
 
-/** 查询词项切法（NFKC → 小写 → 空白切分）：扫描、高亮、候选面共用的一份拆法 */
+/**
+ * 查询词项切法（NFKC → 小写 → 空白切分）：扫描、高亮、候选面共用的一份拆法。
+ *
+ * 同一个空白词里汉字与拉丁／数字混写（`鼠标712`、`日本rb`）拆成各自成分，与 FTS
+ * 词级 AND 同义：`鼠标` 与 `712` 必须在块内各自成立（可落在不同来源行），不能把
+ * 整串当一个字面词（扫描会静默 0），也不能当成 OR（数字输什么都命中）。纯中文或
+ * 纯拉丁/数字词保持原样，标点不拆。
+ */
 export function termsOf(input: string): string[] {
-  return input
+  const raw = input
     .normalize('NFKC')
     .trim()
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
+  const out: string[] = []
+  for (const term of raw) {
+    if (/\p{Script=Han}/u.test(term) && /[a-z0-9_]/.test(term)) {
+      for (const m of term.matchAll(/\p{Script=Han}+|[A-Za-z0-9_]+/gu)) out.push(m[0])
+      continue
+    }
+    out.push(term)
+  }
+  return out
 }
 
 interface PinyinForms {
@@ -190,9 +206,14 @@ export function matchScore(text: string, query: string): number | null {
   return total
 }
 
-/** 一词在一段文本里成立：字面子串或发音命中（二选一，字面先行省掉转拼音的钱）；`fuzzy` 时子序也算 */
+/** 一词在一段文本里严格成立：字面子串或发音命中（二选一，字面先行省掉转拼音的钱） */
+export function termMatchesText(text: string, term: string): boolean {
+  return text.toLowerCase().includes(term) || pinyinTermHit(text, term)
+}
+
+/** 一词在一段文本里成立：严格档之上，`fuzzy` 时子序也算 */
 function termInText(text: string, term: string, fuzzy: boolean): boolean {
-  return text.toLowerCase().includes(term) || pinyinTermHit(text, term) || (fuzzy && fuzzyTermHit(text, term))
+  return termMatchesText(text, term) || (fuzzy && fuzzyTermHit(text, term))
 }
 
 /** 唯一核心：每词在文本集的**任一段**里成立（空查询恒真）。公开谓词都是它的形状，差只在文本集与 fuzzy 档。 */

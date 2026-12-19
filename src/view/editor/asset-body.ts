@@ -71,6 +71,8 @@ export interface AssetBodyHooks {
   onRetry?: (blockId: string) => void
   /** 缺失：选一个本机文件，把这一块的 `_ref` 换过去（一笔撤销）。 */
   onRelink?: (blockId: string) => void
+  /** 缺失/换机：选一份本机文件直接流式拷进库并换来源（owned；一笔撤销）。 */
+  onReimport?: (blockId: string) => void
   /** 离线：这个根换了挂载点 ⇒ 重新定位根（所有相对引用一起恢复）。 */
   onRelocateRoot?: (blockId: string) => void
   /** external→owned：流式复制进库并换来源（一笔撤销）；web 无此能力时点击给明确文案 */
@@ -130,7 +132,14 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
     const image = isImageMime(mime)
     if (externalOnly) {
       const text = t('ui.asset.externalDesktopOnly')
-      into.appendChild(image ? imageStatePlaceholder('file', text) : placeholder('file', text))
+      if (image) {
+        into.appendChild(imageStatePlaceholder('file', text, null, source))
+      } else {
+        const body = document.createElement('span')
+        body.className = 'asset-state-body'
+        body.append(externalBadge(), placeholder('file', text))
+        into.appendChild(body)
+      }
       return
     }
     const stale =
@@ -145,17 +154,20 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
     }
     const actions = recoveryActions(b, source, view, hooks)
     if (image) {
-      into.appendChild(imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view), actions))
+      into.appendChild(imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view), actions, source))
     } else if (assetViewUsable(view)) {
       // 认不出的任意文件：不是占位，是能打开/导出/互转的正经卡（名字/大小/类型三件）
       into.appendChild(fileCard(b, view, source, hooks, mime))
     } else {
       const chip = placeholder(stateIconOf(view.state), stateTextOf(view))
-      if (!actions) into.appendChild(chip)
-      else {
+      if (source.kind !== 'external' && !actions) {
+        into.appendChild(chip)
+      } else {
         const body = document.createElement('span')
         body.className = 'asset-state-body'
-        body.append(chip, actions)
+        if (source.kind === 'external') body.append(externalBadge())
+        body.append(chip)
+        if (actions) body.append(actions)
         into.appendChild(body)
       }
     }
@@ -686,7 +698,9 @@ function staleImageFace(
   img.addEventListener(
     'error',
     () => {
-      fig.replaceWith(imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view)))
+      fig.replaceWith(
+        imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view), recoveryActions(block, source, view, hooks), source),
+      )
     },
     { once: true },
   )
@@ -722,9 +736,17 @@ function recoveryActions(
   } else if (view.state === 'unreadable') {
     if (hooks.onRetry) actions.push(actionButton(retryLabel, true, () => hooks.onRetry!(block.id), checking))
   } else if (view.state === 'missing') {
-    if (hooks.onRelink) actions.push(actionButton(t('ui.asset.relinkFile'), true, () => hooks.onRelink!(block.id)))
+    // 换电脑后最常见：外部链接本机没有原文件。先给「找回并并入资产库」，一步变成随库走的 owned。
+    if (hooks.onReimport) {
+      actions.push(actionButton(t('ui.asset.reimportIntoLibrary'), true, () => hooks.onReimport!(block.id)))
+    }
+    if (hooks.onRelink) {
+      actions.push(actionButton(t('ui.asset.relinkFile'), actions.length === 0, () => hooks.onRelink!(block.id)))
+    }
     // 文件可能只是被外部改回来又被我们上锁过：给一次重试，不用再挑一遍文件
-    if (hooks.onRetry) actions.push(actionButton(retryLabel, false, () => hooks.onRetry!(block.id), checking))
+    if (!hooks.onReimport && hooks.onRetry) {
+      actions.push(actionButton(retryLabel, actions.length === 0, () => hooks.onRetry!(block.id), checking))
+    }
   }
   // 可用态的外部引用多一个出口：并入资产库（跟库走、可同步）；坏状态不给复制半份字节的机会
   if (assetViewUsable(view) && hooks.onCopyIntoLibrary) {
@@ -770,6 +792,7 @@ function imageStatePlaceholder(
   icon: 'image-off' | 'file' | 'clock',
   text: string,
   actions?: HTMLElement | null,
+  source?: AssetSource,
 ): HTMLElement {
   const box = document.createElement('span')
   box.className = 'asset-figure'
@@ -778,6 +801,7 @@ function imageStatePlaceholder(
   box.style.placeItems = 'center'
   const body = document.createElement('span')
   body.className = 'asset-state-body'
+  if (source?.kind === 'external') body.appendChild(externalBadge())
   body.appendChild(placeholder(icon, text))
   if (actions) body.appendChild(actions)
   box.appendChild(body)

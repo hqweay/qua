@@ -22,7 +22,7 @@
  * 它是派生数据的版本，不是库版本：重建读的是当前森林，所以不需要动 `WORKSPACE_VERSION`
  * 或表结构，下次启动发现版本不一致会自己重铺。
  */
-export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v7'
+export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v8'
 
 /**
  * 整段发音只索引前 N 个音节。
@@ -186,13 +186,23 @@ export function tokenizeText(text: string, cut: CutFn, pinyin: PinyinFn): Tokeni
  * 为什么 CJK 逐字、拉丁整段：中文的「两个字」在 `unicode61` 下是**一个** token，
  * 拆开才能用逐字 phrase 找回「词中字」；而 `CodeMirror` 这类拉丁串拆成单字母
  * 既查不动也没意义，整段反而能被前缀查询命中。
+ *
+ * 字母与数字的交界再补一份切分：`MM712` 在 unicode61 下是一个 token，前缀查询
+ * `712*` 永远从 token 开头起算 ⇒ 只搜数字会静默落空。整段保留（`MM712` 仍可前缀
+ * 命中），同时落 `MM`／`712` 两段（`712` 成为独立 token）；这是索引投影口径变化，
+ * `FTS_TOKENIZER_VERSION` 必须一起动（旧索引按版本失配自动重建）。
  */
+function alnumPartsOf(run: string): string[] {
+  const parts = run.match(/[A-Za-z]+|[0-9]+/g) ?? []
+  return parts.length > 1 ? [run, ...parts] : [run]
+}
+
 export function charsOf(text: string): string {
   const out: string[] = []
   let latin = ''
   const flush = (): void => {
     if (latin !== '') {
-      out.push(latin)
+      out.push(...alnumPartsOf(latin))
       latin = ''
     }
   }

@@ -16,6 +16,7 @@ import {
   plainText,
   prop,
   setChoices,
+  todayISO,
 } from '../src/core/index.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
@@ -307,4 +308,908 @@ test('find：props/text/tags/block 编译到 QuerySpec；查不到报 warnings�
   assert.equal(kb.journalRecord('2030-01-01'), undefined, '读模式没有建出 journal')
 
   assert.equal(totalBlocks(), before, 'find 前后零增量')
+})
+
+test('get-block：页面/标签/日记/普通块 + 自然属性 + 有界 children；缺失只读不物化', () => {
+  const { cmds, kb, inbox } = setup()
+  const root = cmds.apiInsertMarkdown({
+    markdown: '甲',
+    parent: { alias: '收件箱' },
+    tags: ['剪藏'],
+    props: { 来源: 'https://a.b/1', 状态: '待' },
+  })
+  assert.equal(root.ok, true)
+  if (!root.ok) return
+  const rootId = root.rootIds[0]!
+  const child = cmds.apiInsertMarkdown({ markdown: '乙', parent: { id: rootId } })
+  assert.equal(child.ok, true)
+  if (!child.ok) return
+  const childId = child.rootIds[0]!
+  const grand = cmds.apiInsertMarkdown({ markdown: '丙', parent: { id: childId } })
+  assert.equal(grand.ok, true)
+  if (!grand.ok) return
+
+  const g = cmds.apiGetBlock({ block: { id: rootId } })
+  assert.equal(g.ok, true)
+  if (!g.ok) return
+  assert.equal(g.exists, true)
+  const b = g.block!
+  assert.equal(b.id, rootId)
+  assert.equal(b.parentId, inbox.id)
+  assert.equal(b.text, '甲')
+  assert.equal(b.type, 'outline')
+  assert.equal(b.alias, null)
+  assert.deepEqual(b.aliases, [])
+  assert.deepEqual(b.tags, ['剪藏'])
+  assert.deepEqual(b.identities, [])
+  assert.equal(b.props['来源'], 'https://a.b/1')
+  assert.equal(b.props['状态'], '待')
+  assert.equal(b.rawProps['def-src'], 'https://a.b/1')
+  assert.equal(b.children, undefined, '缺省不含子块')
+
+  const d1 = cmds.apiGetBlock({ block: { id: rootId }, includeChildren: true })
+  assert.equal(d1.ok, true)
+  if (d1.ok) {
+    assert.equal(d1.block!.childrenCount, 1)
+    assert.equal(d1.block!.children!.length, 1)
+    assert.equal(d1.block!.children![0]!.id, childId)
+    assert.equal(d1.block!.children![0]!.children, undefined)
+    assert.equal(d1.block!.childrenTruncated, undefined)
+  }
+
+  const d2 = cmds.apiGetBlock({ block: { id: rootId }, includeChildren: true, depth: 2 })
+  assert.equal(d2.ok, true)
+  if (d2.ok) {
+    assert.equal(d2.block!.children![0]!.children![0]!.id, grand.rootIds[0])
+  }
+
+  const d0 = cmds.apiGetBlock({ block: { id: rootId }, includeChildren: true, depth: 0 })
+  assert.equal(d0.ok, true)
+  if (d0.ok) assert.equal(d0.block!.children, undefined, 'depth 0 = 不展开子块')
+
+  const badDepth = cmds.apiGetBlock({ block: { id: rootId }, includeChildren: true, depth: 6 })
+  assert.equal(badDepth.ok, false)
+  if (!badDepth.ok) assert.equal(badDepth.error.code, 'bad-args')
+  const badInclude = cmds.apiGetBlock({ block: { id: rootId }, includeChildren: 'yes' })
+  assert.equal(badInclude.ok, false)
+
+  const page = cmds.apiGetBlock({ block: { alias: '收件箱' } })
+  assert.equal(page.ok, true)
+  if (page.ok) {
+    assert.equal(page.exists, true)
+    assert.equal(page.block!.alias, '收件箱')
+    assert.deepEqual(page.block!.aliases, ['收件箱'])
+    assert.ok(page.block!.identities.includes('page'))
+  }
+  const tag = cmds.apiGetBlock({ block: { alias: '剪藏' } })
+  assert.equal(tag.ok, true)
+  if (tag.ok) {
+    assert.equal(tag.block!.alias, '剪藏')
+    assert.ok(tag.block!.identities.includes('tag'))
+  }
+
+  const date = '2026-12-10'
+  assert.equal(cmds.apiInsertMarkdown({ markdown: '日记项', parent: { date } }).ok, true)
+  const journal = cmds.apiGetBlock({ block: { date } })
+  assert.equal(journal.ok, true)
+  if (journal.ok) {
+    assert.equal(journal.exists, true)
+    assert.equal(journal.block!.id, journalId(date))
+    assert.equal(journal.block!.date, date)
+    assert.equal(journal.block!.text, '')
+    assert.ok(journal.block!.identities.includes('journal'))
+  }
+
+  const miss = cmds.apiGetBlock({ block: { id: 'no-such' } })
+  assert.equal(miss.ok, true)
+  if (miss.ok) {
+    assert.equal(miss.exists, false)
+    assert.equal(miss.block, undefined)
+    assert.ok(miss.warnings.includes('unknown block'))
+  }
+  const missDate = cmds.apiGetBlock({ block: { date: '2030-01-01' } })
+  assert.equal(missDate.ok, true)
+  if (missDate.ok) assert.equal(missDate.exists, false)
+  assert.equal(kb.journalRecord('2030-01-01'), undefined, 'get-block 读模式不物化日记')
+  assert.equal(cmds.apiGetBlock({}).ok, false)
+  assert.equal(cmds.apiGetBlock({ block: '收件箱' }).ok, false, 'BlockRef 不接受裸字符串')
+})
+
+test('get-block：标签块投影 declaredFields（标签属性 id/名称/类型/选项；悬空跳过）', () => {
+  const { cmds, clipTag, statusDef, srcDef } = setup()
+  clipTag.props = { ...(clipTag.props ?? {}), _fieldDefs: [statusDef.id, 'dangling-def', srcDef.id] }
+  const got = cmds.apiGetBlock({ block: { alias: '剪藏' } })
+  assert.equal(got.ok, true)
+  if (!got.ok) return
+  assert.deepEqual(got.block!.declaredFields?.map((f) => f.id), [statusDef.id, srcDef.id])
+  const [status, src] = got.block!.declaredFields!
+  assert.equal(status!.label, '状态')
+  assert.deepEqual(status!.schema, { kind: 'select', cardinality: 'one' })
+  assert.deepEqual(status!.choices, [{ id: 'c-todo', label: '待' }])
+  assert.equal(src!.label, '来源')
+  assert.deepEqual(src!.schema, { kind: 'text', cardinality: 'one' })
+  assert.equal(src!.choices, undefined)
+  const plain = cmds.apiGetBlock({ block: { alias: '收件箱' } })
+  assert.equal(plain.ok, true)
+  if (plain.ok) assert.equal(plain.block!.declaredFields, undefined, '页不再声明字段，不投影标签字段')
+})
+
+test('一次 qua_read（tagFields + tags 查 tagBlocks）与一次批量 update-block：目标页加标签并填全部属性', () => {
+  const { cmds, kb } = setup()
+  const created = cmds.apiCreatePage({ name: '冰剑的魔术师将要统一世界' })
+  assert.equal(created.ok, true)
+  if (!created.ok) return
+  const pageId = created.pageId
+  for (const args of [
+    { action: 'ensure_tag', name: '番剧' },
+    { action: 'ensure_property', label: '番剧名', kind: 'text', ownerTag: '番剧' },
+    { action: 'ensure_property', label: '类型', kind: 'select', ownerTag: '番剧' },
+    { action: 'ensure_property', label: '声优', kind: 'text', cardinality: 'many', ownerTag: '番剧' },
+  ]) assert.equal(cmds.apiSchema(args).ok, true, JSON.stringify(args))
+  const typeDef = cmds.apiSchema({ action: 'ensure_property', label: '类型', kind: 'select', ownerTag: '番剧' })
+  assert.equal(typeDef.ok, true)
+  if (!typeDef.ok || typeDef.action !== 'ensure_property') return
+  assert.equal(cmds.apiSchema({ action: 'add_choice', property: typeDef.propId, label: '奇幻' }).ok, true)
+
+  const read = cmds.apiGetBlock({ block: { id: pageId }, tags: ['番剧'] })
+  assert.equal(read.ok, true)
+  if (!read.ok) return
+  assert.deepEqual(read.block?.tags, [])
+  assert.deepEqual(read.block?.props, {})
+  const tagDef = read.tagBlocks?.[0]
+  assert.ok(tagDef, '一次读拿到目标标签块')
+  const labels = tagDef!.declaredFields!.map((f) => f.label)
+  assert.deepEqual(labels, ['番剧名', '类型', '声优'])
+  const typeField = tagDef!.declaredFields!.find((f) => f.label === '类型')!
+  assert.deepEqual(typeField.schema, { kind: 'select', cardinality: 'one', exclusiveTo: tagDef!.id })
+  assert.equal(typeField.choices?.[0]?.label, '奇幻')
+  assert.equal(tagDef!.declaredFields!.find((f) => f.label === '声优')!.schema.cardinality, 'many')
+
+  const updated = cmds.apiUpdateBlock({
+    block: { id: pageId },
+    tags: ['番剧'],
+    props: { 番剧名: '冰剑的魔术师将要统一世界 第二季', 类型: '奇幻', 声优: ['A', 'B'] },
+  })
+  assert.equal(updated.ok, true)
+  if (!updated.ok) return
+  assert.deepEqual(updated.changed, ['tags', 'props'])
+  assert.deepEqual(updated.created, { tags: [], choices: [] })
+  assert.ok(updated.block, 'update 返回写入后的真实摘要，无需为核对再读一次')
+  assert.deepEqual(updated.block!.tags, ['番剧'])
+  assert.deepEqual(updated.block!.props, {
+    番剧名: '冰剑的魔术师将要统一世界 第二季',
+    类型: '奇幻',
+    声优: ['A', 'B'],
+  })
+  assert.deepEqual(updated.block!.tagFields!.map((f) => f.label), ['番剧名', '类型', '声优'])
+  assert.equal(prop(kb.get(pageId)!, '番剧名'), undefined, '属性按定义 id 落盘，不是标签文本')
+
+  // 选中已有选项 ID 也兼容
+  const choiceId = typeField.choices![0]!.id
+  const byId = cmds.apiUpdateBlock({ block: { id: pageId }, props: { 类型: { id: choiceId } } })
+  assert.equal(byId.ok, true)
+  if (byId.ok) assert.equal(byId.block!.props['类型'], '奇幻')
+
+  // 缺失/歧义字段与选项一次给候选
+  const unknown = cmds.apiUpdateBlock({ block: { id: pageId }, props: { 没有这栏: 'x' } })
+  assert.equal(unknown.ok, false)
+  if (!unknown.ok) {
+    assert.equal(unknown.error.code, 'not-found')
+    assert.match(unknown.error.message, /available properties/)
+    assert.match(unknown.error.message, /番剧名/)
+  }
+  const badChoice = cmds.apiUpdateBlock({ block: { id: pageId }, props: { 类型: { id: 'missing-choice' } } })
+  assert.equal(badChoice.ok, false)
+  if (!badChoice.ok) {
+    assert.equal(badChoice.error.code, 'not-found')
+    assert.match(badChoice.error.message, /available choices/)
+    assert.match(badChoice.error.message, /奇幻/)
+  }
+  const ambiguous = cmds.apiUpdateBlock({ block: { id: pageId }, props: { 重名: 'x' } })
+  assert.equal(ambiguous.ok, false)
+  if (!ambiguous.ok) {
+    assert.equal(ambiguous.error.code, 'ambiguous')
+    assert.match(ambiguous.error.message, /def-dup1/)
+    assert.match(ambiguous.error.message, /def-dup2/)
+  }
+  const missingTag = cmds.apiGetBlock({ block: { id: pageId }, tags: ['不存在的标签'] })
+  assert.equal(missingTag.ok, true)
+  if (missingTag.ok) {
+    assert.deepEqual(missingTag.tagBlocks, [])
+    assert.ok(missingTag.warnings.includes('unknown tag: 不存在的标签'))
+  }
+})
+
+test('update-block：text 改正文/描述且保留子块与类型；只读目标与块语法拒', () => {
+  const { cmds, kb, inbox, clipTag, srcDef } = setup()
+  const ins = cmds.apiInsertMarkdown({ markdown: '旧内容', parent: { alias: '收件箱' } })
+  assert.equal(ins.ok, true)
+  if (!ins.ok) return
+  const id = ins.rootIds[0]!
+  const child = cmds.apiInsertMarkdown({ markdown: '子块', parent: { id } })
+  assert.equal(child.ok, true)
+  if (!child.ok) return
+  const childId = child.rootIds[0]!
+
+  const u = cmds.apiUpdateBlock({ block: { id }, text: '新 **粗体** 内容' })
+  assert.equal(u.ok, true)
+  if (u.ok) {
+    assert.equal(u.updated, true)
+    assert.deepEqual(u.changed, ['text'])
+    assert.deepEqual(u.created, { tags: [], choices: [] })
+  }
+  const after = kb.get(id)!
+  assert.equal(plainText(after.content), '新 粗体 内容')
+  assert.equal(after.children[0]!.id, childId, '子块保留')
+  assert.equal(after.type ?? 'outline', 'outline')
+  assert.ok(after.content.some((r) => r.t === 'text' && r.marks?.bold === true), '行内 Markdown 解析成 marks')
+
+  // 页/标签只改正文描述，不碰名字（_aliases）
+  assert.equal(cmds.apiUpdateBlock({ block: { alias: '收件箱' }, text: '页面描述' }).ok, true)
+  assert.equal(plainText(kb.get(inbox.id)!.content), '页面描述')
+  assert.deepEqual(prop(kb.get(inbox.id)!, '_aliases'), ['收件箱'])
+  assert.equal(hasList(kb.get(inbox.id)!, 'page'), true)
+  assert.equal(cmds.apiUpdateBlock({ block: { alias: '剪藏' }, text: '标签描述' }).ok, true)
+  assert.equal(plainText(kb.get(clipTag.id)!.content), '标签描述')
+  assert.deepEqual(prop(kb.get(clipTag.id)!, '_aliases'), ['剪藏'])
+
+  const before = plainText(kb.get(id)!.content)
+  const cases: [Record<string, unknown>, string][] = [
+    [{ block: { id }, text: 'a\nb' }, 'bad-args'],
+    [{ block: { id }, text: '- 列表项' }, 'bad-args'],
+    [{ block: { id: srcDef.id }, text: '改定义' }, 'bad-args'],
+    [{ block: { alias: '收件箱' }, text: 123 }, 'bad-args'],
+    [{ block: { id }, tags: ['剪藏'], props: { 评分: 'bad' } }, 'invalid-value'],
+    [{ block: { id: 'missing' }, text: 'x' }, 'not-found'],
+    [{ block: { id } }, 'bad-args'],
+  ]
+  for (const [args, code] of cases) {
+    const r = cmds.apiUpdateBlock(args)
+    assert.equal(r.ok, false, JSON.stringify(args))
+    if (!r.ok) assert.equal(r.error.code, code, JSON.stringify(args))
+  }
+  assert.equal(plainText(kb.get(id)!.content), before, '失败零写入')
+
+  const date = '2026-12-09'
+  assert.equal(cmds.apiInsertMarkdown({ markdown: '日记项', parent: { date } }).ok, true)
+  const jr = cmds.apiUpdateBlock({ block: { date }, text: '不能写' })
+  assert.equal(jr.ok, false)
+  if (!jr.ok) assert.equal(jr.error.code, 'bad-args')
+
+  const mirror = mkBlock('镜像', { props: { _embed: { block: inbox.id, view: '' } } })
+  mirror.id = 'embed-1'
+  const s2 = setup([mirror])
+  const mr = s2.cmds.apiUpdateBlock({ block: { id: 'embed-1' }, text: '改镜像' })
+  assert.equal(mr.ok, false)
+  if (!mr.ok) assert.equal(mr.error.code, 'bad-args')
+  assert.equal(plainText(s2.kb.get('embed-1')!.content), '镜像')
+})
+
+test('update-block：tags 替换/新建、props 自然值与 null 清除、aliases 改名与冲突保护，失败零写入', () => {
+  const { cmds, kb, inbox, clipTag, statusDef, totalBlocks } = setup()
+  const ins = cmds.apiInsertMarkdown({ markdown: '项', parent: { alias: '收件箱' } })
+  assert.equal(ins.ok, true)
+  if (!ins.ok) return
+  const id = ins.rootIds[0]!
+
+  const u1 = cmds.apiUpdateBlock({
+    block: { id },
+    tags: ['剪藏', '新标签'],
+    props: { 来源: 'https://x', 状态: '新选项', 评分: 3, 关联: { alias: '关联页' } },
+  })
+  assert.equal(u1.ok, true)
+  if (!u1.ok) return
+  assert.deepEqual(u1.changed, ['tags', 'props'])
+  assert.deepEqual(u1.created.tags, ['新标签'])
+  assert.deepEqual(u1.created.choices, [{ prop: '状态', label: '新选项' }])
+  const b = kb.get(id)!
+  const newTag = kb.findTag('新标签')!
+  assert.deepEqual(prop(b, '_tags'), [clipTag.id, newTag.id])
+  assert.equal(prop(b, 'def-src'), 'https://x')
+  const statusId = prop(b, 'def-status') as string
+  assert.equal(choicesOf(kb.get(statusDef.id)!).find((c) => c.id === statusId)?.label, '新选项')
+  assert.equal(prop(b, 'def-num'), 3)
+  const linked = kb.resolveAlias('关联页')!
+  assert.ok(linked)
+  assert.equal(prop(b, 'def-ref'), linked.id)
+  const g = cmds.apiGetBlock({ block: { id }, includeChildren: false })
+  assert.equal(g.ok, true)
+  if (g.ok) {
+    assert.deepEqual(g.block!.props['关联'], { id: linked.id, alias: '关联页' }, 'get-block ref 自然值')
+    assert.equal(g.block!.props['状态'], '新选项')
+  }
+
+  const u2 = cmds.apiUpdateBlock({ block: { id }, props: { 评分: null, 状态: null } })
+  assert.equal(u2.ok, true)
+  if (u2.ok) assert.deepEqual(u2.changed, ['props'])
+  assert.equal(prop(kb.get(id)!, 'def-num'), undefined)
+  assert.equal(prop(kb.get(id)!, 'def-status'), undefined)
+  assert.equal('def-num' in (kb.get(id)!.props ?? {}), false)
+
+  // 标签与属性同笔：提供的 tags 决定专属定义优先；清空 tags 回到全局定义
+  assert.equal(cmds.apiUpdateBlock({ block: { id }, tags: ['剪藏'], props: { 备注: '专属值' } }).ok, true)
+  assert.equal(prop(kb.get(id)!, 'def-note-x'), '专属值')
+  assert.equal(cmds.apiUpdateBlock({ block: { id }, tags: [], props: { 备注: '全局值' } }).ok, true)
+  assert.deepEqual(prop(kb.get(id)!, '_tags'), undefined, 'tags:[] 清空归属')
+  assert.equal(prop(kb.get(id)!, 'def-note-g'), '全局值')
+  const t = cmds.apiUpdateBlock({ block: { id }, tags: ['剪藏'] })
+  assert.equal(t.ok, true)
+  if (t.ok) assert.deepEqual(t.created.tags, [], '已有标签不重复报新建')
+
+  // props 反例 + 整单零写入
+  const before = totalBlocks()
+  const badProps: [Record<string, unknown>, string][] = [
+    [{ 不存在: 'v' }, 'not-found'],
+    [{ 重名: 'v' }, 'ambiguous'],
+    [{ 评分: 'abc' }, 'invalid-value'],
+    [{ 评分: [1, 2] }, 'invalid-value'],
+    [{ 评分: [] }, 'bad-args'],
+    [{ 状态: { id: 'c-missing' } }, 'not-found'],
+  ]
+  for (const [props, code] of badProps) {
+    const r = cmds.apiUpdateBlock({ block: { id }, props })
+    assert.equal(r.ok, false, JSON.stringify(props))
+    if (!r.ok) assert.equal(r.error.code, code, JSON.stringify(props))
+  }
+  const atomic = cmds.apiUpdateBlock({ block: { id }, tags: ['原子新标签'], props: { 评分: 'bad' } })
+  assert.equal(atomic.ok, false)
+  if (!atomic.ok) assert.equal(atomic.error.code, 'invalid-value')
+  assert.equal(kb.findTag('原子新标签'), undefined, '整单零写入：标签不新建')
+  assert.equal(totalBlocks(), before)
+  const badTag = cmds.apiUpdateBlock({ block: { id }, tags: [{ id: 'missing-tag' }] })
+  assert.equal(badTag.ok, false)
+  if (!badTag.ok) assert.equal(badTag.error.code, 'not-found')
+
+  // aliases：页面改名、普通块别名、冲突与空值守卫
+  const rename = cmds.apiUpdateBlock({ block: { alias: '收件箱' }, aliases: ['新收件箱', '别名二'] })
+  assert.equal(rename.ok, true)
+  if (rename.ok) assert.deepEqual(rename.changed, ['aliases'])
+  assert.equal(kb.resolveAlias('收件箱'), undefined)
+  assert.equal(kb.resolveAlias('新收件箱')?.id, inbox.id)
+  assert.deepEqual(prop(kb.get(inbox.id)!, '_aliases'), ['新收件箱', '别名二'])
+  assert.equal(hasList(kb.get(inbox.id)!, 'page'), true)
+
+  const setAlias = cmds.apiUpdateBlock({ block: { id }, aliases: ['临时名'] })
+  assert.equal(setAlias.ok, true)
+  assert.equal(kb.resolveAlias('临时名')?.id, id)
+  assert.equal(cmds.apiUpdateBlock({ block: { id }, aliases: [] }).ok, true)
+  assert.equal(kb.resolveAlias('临时名'), undefined)
+  assert.equal(prop(kb.get(id)!, '_aliases'), undefined)
+
+  const aliasCases: [Record<string, unknown>, string][] = [
+    [{ block: { alias: '新收件箱' }, aliases: [] }, 'bad-args'],
+    [{ block: { alias: '新收件箱' }, aliases: ['A', 'a'] }, 'bad-args'],
+    [{ block: { alias: '新收件箱' }, aliases: [''] }, 'bad-args'],
+    [{ block: { id }, aliases: ['新收件箱'] }, 'alias-conflict'],
+    [{ block: { id }, aliases: ['别名二'] }, 'alias-conflict'],
+  ]
+  for (const [args, code] of aliasCases) {
+    const r = cmds.apiUpdateBlock(args)
+    assert.equal(r.ok, false, JSON.stringify(args))
+    if (!r.ok) assert.equal(r.error.code, code, JSON.stringify(args))
+  }
+  assert.deepEqual(prop(kb.get(inbox.id)!, '_aliases'), ['新收件箱', '别名二'], '冲突不动原别名')
+
+  const date = '2026-12-11'
+  assert.equal(cmds.apiInsertMarkdown({ markdown: '日记项', parent: { date } }).ok, true)
+  const jr = cmds.apiUpdateBlock({ block: { date }, aliases: ['日期别名'] })
+  assert.equal(jr.ok, false)
+  if (!jr.ok) assert.equal(jr.error.code, 'bad-args')
+})
+
+test('find-blocks：kind/parent 新条件与扩展字段；旧 {} 仍 bad-args', () => {
+  const { cmds, kb } = setup()
+  const root = cmds.apiInsertMarkdown({ markdown: '父', parent: { alias: '收件箱' }, tags: ['剪藏'] })
+  assert.equal(root.ok, true)
+  if (!root.ok) return
+  const child = cmds.apiInsertMarkdown({ markdown: '子', parent: { id: root.rootIds[0]! } })
+  assert.equal(child.ok, true)
+  if (!child.ok) return
+  const grand = cmds.apiInsertMarkdown({ markdown: '孙', parent: { id: child.rootIds[0]! } })
+  assert.equal(grand.ok, true)
+  const date = '2026-12-09'
+  assert.equal(cmds.apiInsertMarkdown({ markdown: '日记子', parent: { date } }).ok, true)
+
+  const pages = cmds.apiFindBlocks({ kind: 'page' })
+  assert.equal(pages.ok, true)
+  if (pages.ok) {
+    assert.equal(pages.exists, true)
+    const inbox = pages.matches.find((m) => m.blockId === 'page-inbox')
+    assert.ok(inbox, 'kind:page 命中收件箱')
+    assert.deepEqual(inbox!.aliases, ['收件箱'])
+    assert.ok(inbox!.identities.includes('page'))
+    assert.ok(pages.matches.every((m) => m.identities.includes('page')))
+  }
+  const tags = cmds.apiFindBlocks({ kind: 'tag' })
+  assert.equal(tags.ok, true)
+  if (tags.ok) {
+    assert.ok(tags.exists)
+    assert.ok(tags.matches.some((m) => m.blockId === 'tag-clip'))
+  }
+  const journals = cmds.apiFindBlocks({ kind: 'journal' })
+  assert.equal(journals.ok, true)
+  if (journals.ok) {
+    assert.equal(journals.exists, true)
+    assert.equal(journals.matches.length, 1)
+    assert.equal(journals.matches[0]!.blockId, journalId(date))
+  }
+  const props = cmds.apiFindBlocks({ kind: 'property' })
+  assert.equal(props.ok, true)
+  if (props.ok) {
+    assert.ok(props.exists)
+    assert.ok(props.matches.some((m) => m.blockId === 'def-src'))
+    assert.ok(props.matches.every((m) => m.identities.includes('schema')))
+  }
+  const badKind = cmds.apiFindBlocks({ kind: 'bogus' })
+  assert.equal(badKind.ok, false)
+  if (!badKind.ok) assert.equal(badKind.error.code, 'bad-args')
+
+  const direct = cmds.apiFindBlocks({ parent: { id: root.rootIds[0]! } })
+  assert.equal(direct.ok, true)
+  if (direct.ok) {
+    assert.equal(direct.exists, true)
+    assert.equal(direct.total, 1, 'parent 只命中直接子块（不含孙块）')
+    assert.equal(direct.matches[0]!.blockId, child.rootIds[0])
+    assert.equal(direct.matches[0]!.parentId, root.rootIds[0])
+  }
+  const directByAlias = cmds.apiFindBlocks({ parent: { alias: '收件箱' } })
+  assert.equal(directByAlias.ok, true)
+  if (directByAlias.ok) {
+    assert.ok(directByAlias.matches.some((m) => m.blockId === root.rootIds[0]))
+    assert.ok(directByAlias.matches.every((m) => m.parentId === 'page-inbox'))
+    const rootMatch = directByAlias.matches.find((m) => m.blockId === root.rootIds[0])!
+    assert.deepEqual(rootMatch.tags, ['剪藏'])
+    assert.equal(rootMatch.type, 'outline')
+  }
+  const combo = cmds.apiFindBlocks({ parent: { alias: '收件箱' }, kind: 'page' })
+  assert.equal(combo.ok, true)
+  if (combo.ok) assert.equal(combo.exists, false, 'AND 条件：根块不是 page')
+
+  const unknownParent = cmds.apiFindBlocks({ parent: { id: 'missing' } })
+  assert.equal(unknownParent.ok, true)
+  if (unknownParent.ok) {
+    assert.equal(unknownParent.exists, false)
+    assert.ok(unknownParent.warnings.includes('unknown parent'))
+  }
+  const missDate = cmds.apiFindBlocks({ parent: { date: '2030-02-02' } })
+  assert.equal(missDate.ok, true)
+  assert.equal(kb.journalRecord('2030-02-02'), undefined)
+
+  const empty = cmds.apiFindBlocks({})
+  assert.equal(empty.ok, false)
+  if (!empty.ok) assert.equal(empty.error.code, 'bad-args')
+})
+
+test('delete-block：软删普通块/页面/标签/日记/属性定义；缺失幂等；拒今天日记', () => {
+  const { cmds, kb, inbox, clipTag, srcDef } = setup()
+  const root = cmds.apiInsertMarkdown({ markdown: '待删父块', parent: { alias: '收件箱' } })
+  assert.equal(root.ok, true)
+  if (!root.ok) return
+  const rootId = root.rootIds[0]!
+  const child = cmds.apiInsertMarkdown({ markdown: '待删子块', parent: { id: rootId } })
+  assert.equal(child.ok, true)
+  if (!child.ok) return
+  const childId = child.rootIds[0]!
+
+  const d1 = cmds.apiDeleteBlock({ block: { id: rootId } })
+  assert.equal(d1.ok, true)
+  if (d1.ok) {
+    assert.equal(d1.exists, true)
+    assert.equal(d1.blockId, rootId)
+    assert.equal(d1.deleted, true)
+  }
+  assert.equal(kb.get(rootId), undefined)
+  assert.equal(kb.get(childId), undefined, '子树随根软删不可见')
+  assert.ok(kb.trash().some((b) => b.id === rootId), '进回收站')
+  const g = cmds.apiGetBlock({ block: { id: rootId } })
+  assert.equal(g.ok, true)
+  if (g.ok) assert.equal(g.exists, false)
+
+  const d1again = cmds.apiDeleteBlock({ block: { id: rootId } })
+  assert.equal(d1again.ok, true)
+  if (d1again.ok) {
+    assert.equal(d1again.exists, false)
+    assert.equal(d1again.deleted, false)
+  }
+
+  const dPage = cmds.apiDeleteBlock({ block: { alias: '收件箱' } })
+  assert.equal(dPage.ok, true)
+  if (dPage.ok) {
+    assert.equal(dPage.deleted, true)
+    assert.equal(dPage.blockId, inbox.id)
+  }
+  assert.equal(kb.resolveAlias('收件箱'), undefined)
+  const dPageAgain = cmds.apiDeleteBlock({ block: { alias: '收件箱' } })
+  assert.equal(dPageAgain.ok, true)
+  if (dPageAgain.ok) assert.equal(dPageAgain.exists, false)
+
+  const dTag = cmds.apiDeleteBlock({ block: { alias: '剪藏' } })
+  assert.equal(dTag.ok, true)
+  if (dTag.ok) assert.equal(dTag.blockId, clipTag.id)
+  assert.equal(kb.findTag('剪藏'), undefined)
+
+  const date = '2026-12-09'
+  assert.equal(cmds.apiInsertMarkdown({ markdown: '日记项', parent: { date } }).ok, true)
+  const dDay = cmds.apiDeleteBlock({ block: { date } })
+  assert.equal(dDay.ok, true)
+  if (dDay.ok) assert.equal(dDay.deleted, true)
+  assert.equal(kb.get(journalId(date)), undefined)
+  const dDayAgain = cmds.apiDeleteBlock({ block: { date } })
+  assert.equal(dDayAgain.ok, true)
+  if (dDayAgain.ok) assert.equal(dDayAgain.exists, false)
+
+  const today = todayISO()
+  assert.equal(cmds.apiInsertMarkdown({ markdown: '今日项', parent: { date: today } }).ok, true)
+  const dToday = cmds.apiDeleteBlock({ block: { date: today } })
+  assert.equal(dToday.ok, false)
+  if (!dToday.ok) assert.equal(dToday.error.code, 'bad-args')
+  assert.ok(kb.journalDay(today), '今天日记未被删')
+
+  const dDef = cmds.apiDeleteBlock({ block: { id: srcDef.id } })
+  assert.equal(dDef.ok, true)
+  if (dDef.ok) {
+    assert.equal(dDef.deleted, true)
+    assert.equal(dDef.blockId, srcDef.id)
+  }
+  assert.equal(kb.get(srcDef.id), undefined, '属性定义可软删（与界面同一 tx.remove 语义）')
+
+  const dMiss = cmds.apiDeleteBlock({ block: { id: 'missing-block' } })
+  assert.equal(dMiss.ok, true)
+  if (dMiss.ok) {
+    assert.equal(dMiss.exists, false)
+    assert.equal(dMiss.deleted, false)
+  }
+  assert.equal(cmds.apiDeleteBlock({}).ok, false)
+})
+
+test('create-page / ensure-journal：按名复用地址、兼容兼位块；日记物化幂等与复活', () => {
+  const { cmds, kb } = setup()
+  const p1 = cmds.apiCreatePage({ name: '新页' })
+  assert.equal(p1.ok, true)
+  if (!p1.ok) return
+  assert.equal(p1.created, true)
+  assert.equal(hasList(kb.get(p1.pageId)!, 'page'), true)
+  const p2 = cmds.apiCreatePage({ name: '新页' })
+  assert.equal(p2.ok, true)
+  if (p2.ok) {
+    assert.equal(p2.created, false)
+    assert.equal(p2.pageId, p1.pageId)
+  }
+  const p3 = cmds.apiCreatePage({ name: '收件箱' })
+  assert.equal(p3.ok, true)
+  if (p3.ok) {
+    assert.equal(p3.created, false)
+    assert.equal(p3.pageId, 'page-inbox')
+  }
+  assert.equal(cmds.apiCreatePage({ name: '  ' }).ok, false)
+
+  const addr = mkBlock('已有地址的普通块', { props: { _aliases: ['兼位块'] } })
+  addr.id = 'addr-1'
+  const s2 = setup([addr])
+  const p4 = s2.cmds.apiCreatePage({ name: '兼位块' })
+  assert.equal(p4.ok, true)
+  if (p4.ok) {
+    assert.equal(p4.created, false)
+    assert.equal(p4.pageId, 'addr-1')
+  }
+  assert.equal(hasList(s2.kb.get('addr-1')!, 'page'), true)
+  assert.equal(cmds.apiCreatePage({ name: '' }).ok, false)
+
+  const date = '2026-12-15'
+  const j1 = cmds.apiEnsureJournal({ date })
+  assert.equal(j1.ok, true)
+  if (j1.ok) {
+    assert.equal(j1.created, true)
+    assert.equal(j1.journalId, journalId(date))
+  }
+  const j2 = cmds.apiEnsureJournal({ date })
+  assert.equal(j2.ok, true)
+  if (j2.ok) {
+    assert.equal(j2.created, false)
+    assert.equal(j2.journalId, journalId(date))
+  }
+  assert.equal(prop(kb.get(journalId(date))!, '_date'), date)
+  assert.equal(cmds.apiDeleteBlock({ block: { date } }).ok, true)
+  assert.equal(kb.get(journalId(date)), undefined)
+  const j3 = cmds.apiEnsureJournal({ date })
+  assert.equal(j3.ok, true)
+  if (j3.ok) {
+    assert.equal(j3.created, false, '软删后 ensure 是复活同一块')
+    assert.equal(j3.journalId, journalId(date))
+  }
+  assert.ok(kb.get(journalId(date)), '已复活可见')
+  const bad = cmds.apiEnsureJournal({ date: '2026-13-40' })
+  assert.equal(bad.ok, false)
+  if (!bad.ok) assert.equal(bad.error.code, 'bad-args')
+})
+
+test('create-query：QuerySpec 验形/canonical 后走 mkQueryBlock；get-block 与 find kind=query 可见', () => {
+  const { cmds, kb, inbox } = setup()
+  const badSpec = cmds.apiCreateQuery({ name: '坏查询', spec: {} })
+  assert.equal(badSpec.ok, false)
+  if (!badSpec.ok) assert.equal(badSpec.error.code, 'bad-args')
+  const badWhere = cmds.apiCreateQuery({ name: '坏条件', spec: { where: { bogus: true } } })
+  assert.equal(badWhere.ok, false)
+
+  const r = cmds.apiCreateQuery({
+    name: '全部页面',
+    spec: { where: { role: 'page' }, sort: [{ by: 'core/created', dir: 'desc' }], limit: 5 },
+  })
+  assert.equal(r.ok, true)
+  if (!r.ok) return
+  assert.equal(r.parentId, null)
+  assert.equal(r.parentCreated, false)
+  const b = kb.get(r.blockId)!
+  assert.equal(prop(b, '_query')?.where?.role, 'page')
+  const g = cmds.apiGetBlock({ block: { id: r.blockId } })
+  assert.equal(g.ok, true)
+  if (g.ok) {
+    assert.ok(g.block!.identities.includes('query'))
+    assert.equal((g.block!.query as { where?: { role?: string } }).where?.role, 'page')
+  }
+  const found = cmds.apiFindBlocks({ kind: 'query' })
+  assert.equal(found.ok, true)
+  if (found.ok) {
+    assert.ok(found.exists)
+    assert.ok(found.matches.some((m) => m.blockId === r.blockId))
+  }
+
+  const r2 = cmds.apiCreateQuery({ name: '页内查询', spec: { where: { role: 'tag' } }, parent: { alias: '收件箱' } })
+  assert.equal(r2.ok, true)
+  if (r2.ok) {
+    assert.equal(r2.parentId, inbox.id)
+    assert.equal(r2.parentCreated, false)
+    assert.equal(kb.parentOf(r2.blockId)?.id, inbox.id)
+  }
+
+  const before = flatten({ roots: kb.roots() }).length
+  const badParent = cmds.apiCreateQuery({ name: 'x', spec: { where: { role: 'page' } }, parent: { id: 'missing' } })
+  assert.equal(badParent.ok, false)
+  if (!badParent.ok) assert.equal(badParent.error.code, 'not-found')
+  assert.equal(flatten({ roots: kb.roots() }).length, before, '坏父块不插查询块')
+
+  const r3 = cmds.apiCreateQuery({ name: '新页查询', spec: { where: { role: 'page' } }, parent: { alias: '查询容器页' } })
+  assert.equal(r3.ok, true)
+  if (r3.ok) {
+    assert.equal(r3.parentCreated, true)
+    assert.equal(kb.resolveAlias('查询容器页')?.id, r3.parentId)
+  }
+})
+
+test('move-block：tx.move 搬子树、index 落位、自环/日记/属性定义拒', () => {
+  const { cmds, kb, inbox, srcDef } = setup()
+  const mk = (text: string, parent: unknown) => {
+    const r = cmds.apiInsertMarkdown({ markdown: text, parent })
+    assert.equal(r.ok, true)
+    if (!r.ok) throw new Error('insert failed')
+    return r.rootIds[0]!
+  }
+  const container = mk('容器', { alias: '收件箱' })
+  const block = mk('甲', { alias: '收件箱' })
+  const grand = mk('甲的子', { id: block })
+  const r = cmds.apiMoveBlock({ block: { id: block }, parent: { id: container } })
+  assert.equal(r.ok, true)
+  if (r.ok) {
+    assert.equal(r.blockId, block)
+    assert.equal(r.parentId, container)
+    assert.equal(r.index, 0)
+  }
+  assert.equal(kb.parentOf(block)?.id, container)
+  assert.equal(kb.parentOf(grand)?.id, block, '子树随根搬动')
+
+  const second = mk('乙', { id: container })
+  const reorder = cmds.apiMoveBlock({ block: { id: second }, parent: { id: container }, index: 0 })
+  assert.equal(reorder.ok, true)
+  if (reorder.ok) assert.equal(reorder.index, 0)
+  assert.deepEqual(
+    kb.children(container).map((x) => x.id),
+    [second, block],
+  )
+  const inv = cmds.apiMoveBlock({ block: { id: second }, parent: { id: container }, index: 1 })
+  assert.equal(inv.ok, true)
+  if (inv.ok) assert.equal(inv.index, 1)
+
+  const cycle = cmds.apiMoveBlock({ block: { id: container }, parent: { id: block } })
+  assert.equal(cycle.ok, false)
+  if (!cycle.ok) assert.equal(cycle.error.code, 'bad-args')
+  const self = cmds.apiMoveBlock({ block: { id: container }, parent: { id: container } })
+  assert.equal(self.ok, false)
+  assert.equal(kb.parentOf(container)?.id, inbox.id, '失败零写入')
+
+  const date = '2026-12-09'
+  assert.equal(cmds.apiEnsureJournal({ date }).ok, true)
+  const day = cmds.apiMoveBlock({ block: { date }, parent: { id: container } })
+  assert.equal(day.ok, false)
+  if (!day.ok) assert.equal(day.error.code, 'bad-args')
+  const def = cmds.apiMoveBlock({ block: { id: srcDef.id }, parent: { id: container } })
+  assert.equal(def.ok, false)
+  if (!def.ok) assert.equal(def.error.code, 'bad-args')
+
+  const miss = cmds.apiMoveBlock({ block: { id: 'missing' }, parent: { id: container } })
+  assert.equal(miss.ok, false)
+  if (!miss.ok) assert.equal(miss.error.code, 'not-found')
+  const missParent = cmds.apiMoveBlock({ block: { id: block }, parent: { alias: '不存在父页' } })
+  assert.equal(missParent.ok, false)
+  if (!missParent.ok) assert.equal(missParent.error.code, 'not-found')
+  assert.equal(kb.resolveAlias('不存在父页'), undefined, 'move 不偷偷建父页')
+  const badIndex = cmds.apiMoveBlock({ block: { id: block }, parent: { id: container }, index: -1 })
+  assert.equal(badIndex.ok, false)
+  if (!badIndex.ok) assert.equal(badIndex.error.code, 'bad-args')
+})
+
+test('schema：ensure_tag / add_choice / rename_property / ensure_property 动作与 get-block schema 投影', () => {
+  const { cmds, kb, statusDef, srcDef } = setup()
+  const tag = cmds.apiSchema({ action: 'ensure_tag', name: '读书' })
+  assert.equal(tag.ok, true)
+  if (tag.ok) {
+    assert.equal(tag.action, 'ensure_tag')
+    if (tag.action === 'ensure_tag') {
+      assert.equal(tag.created, true)
+      assert.equal(kb.findTag('读书')?.id, tag.tagId)
+    }
+  }
+  const tag2 = cmds.apiSchema({ action: 'ensure_tag', name: '读书' })
+  assert.equal(tag2.ok, true)
+  if (tag2.ok && tag2.action === 'ensure_tag') assert.equal(tag2.created, false)
+
+  const reuse = cmds.apiSchema({ action: 'ensure_tag', name: '收件箱' })
+  assert.equal(reuse.ok, true)
+  if (reuse.ok && reuse.action === 'ensure_tag') {
+    assert.equal(reuse.tagId, 'page-inbox')
+    assert.equal(reuse.created, false)
+  }
+  assert.equal(hasList(kb.get('page-inbox')!, 'page') && hasList(kb.get('page-inbox')!, 'tag'), true)
+
+  const c1 = cmds.apiSchema({ action: 'add_choice', property: '状态', label: '完成' })
+  assert.equal(c1.ok, true)
+  if (c1.ok && c1.action === 'add_choice') {
+    assert.equal(c1.created, true)
+    assert.equal(c1.propId, statusDef.id)
+    assert.ok(choicesOf(kb.get(statusDef.id)!).some((c) => c.id === c1.choiceId && c.label === '完成'))
+  }
+  const c2 = cmds.apiSchema({ action: 'add_choice', property: '状态', label: '完成' })
+  assert.equal(c2.ok, true)
+  if (c2.ok && c2.action === 'add_choice' && c1.ok && c1.action === 'add_choice') {
+    assert.equal(c2.created, false)
+    assert.equal(c2.choiceId, c1.choiceId)
+  }
+  const c3 = cmds.apiSchema({ action: 'add_choice', property: '状态', label: '待' })
+  assert.equal(c3.ok, true)
+  if (c3.ok && c3.action === 'add_choice') {
+    assert.equal(c3.created, false)
+    assert.equal(c3.choiceId, 'c-todo')
+  }
+  const notSelect = cmds.apiSchema({ action: 'add_choice', property: '来源', label: 'x' })
+  assert.equal(notSelect.ok, false)
+  if (!notSelect.ok) assert.equal(notSelect.error.code, 'bad-args')
+  const noProp = cmds.apiSchema({ action: 'add_choice', property: '不存在', label: 'x' })
+  assert.equal(noProp.ok, false)
+  if (!noProp.ok) assert.equal(noProp.error.code, 'not-found')
+
+  const g0 = cmds.apiGetBlock({ block: { id: statusDef.id } })
+  assert.equal(g0.ok, true)
+  if (g0.ok) {
+    assert.equal(g0.block!.schema?.kind, 'select')
+    assert.equal(g0.block!.schema?.cardinality, 'one')
+    assert.ok(g0.block!.choices!.some((c) => c.label === '完成'))
+  }
+
+  const rn = cmds.apiSchema({ action: 'rename_property', property: '来源', label: '出处' })
+  assert.equal(rn.ok, true)
+  if (rn.ok && rn.action === 'rename_property') {
+    assert.equal(rn.changed, true)
+    assert.equal(rn.propId, srcDef.id)
+    assert.equal(rn.label, '出处')
+  }
+  assert.equal(prop(kb.get(srcDef.id)!, '_kind'), 'text')
+  const g1 = cmds.apiGetBlock({ block: { id: srcDef.id } })
+  assert.equal(g1.ok, true)
+  if (g1.ok) {
+    assert.equal(g1.block!.text, '出处')
+    assert.equal(g1.block!.schema?.kind, 'text')
+  }
+  const rnSame = cmds.apiSchema({ action: 'rename_property', property: '出处', label: '出处' })
+  assert.equal(rnSame.ok, true)
+  if (rnSame.ok && rnSame.action === 'rename_property') assert.equal(rnSame.changed, false)
+
+  const ep = cmds.apiSchema({ action: 'ensure_property', label: '状态', kind: 'select', cardinality: 'one' })
+  assert.equal(ep.ok, true)
+  if (ep.ok && ep.action === 'ensure_property') {
+    assert.equal(ep.created, false)
+    assert.equal(ep.propId, statusDef.id)
+  }
+  assert.equal(cmds.apiSchema({ action: 'bogus' }).ok, false)
+  assert.equal(cmds.apiSchema({}).ok, false)
+})
+
+test('batch/truncated 与 validateOnly：读批量与截断显式可见；预检零写入且仍校验', () => {
+  const { cmds, kb } = setup()
+  const a = cmds.apiInsertMarkdown({ markdown: '甲', parent: { alias: '收件箱' } })
+  const b = cmds.apiInsertMarkdown({ markdown: '乙', parent: { alias: '收件箱' } })
+  assert.equal(a.ok && b.ok, true)
+  if (!a.ok || !b.ok) return
+  const aId = a.rootIds[0]!
+  const bId = b.rootIds[0]!
+
+  const batch = cmds.apiGetBlock({
+    blocks: [{ id: aId }, { id: 'missing' }, { alias: '收件箱' }],
+    includeChildren: false,
+  })
+  assert.equal(batch.ok, true)
+  if (batch.ok) {
+    assert.equal(batch.exists, true)
+    assert.equal(batch.results?.length, 3)
+    assert.equal(batch.results![0]!.exists, true)
+    assert.equal(batch.results![0]!.block!.id, aId)
+    assert.equal(batch.results![1]!.exists, false)
+    assert.ok(batch.results![1]!.warnings.includes('unknown block'))
+    assert.equal(batch.results![2]!.block!.alias, '收件箱')
+  }
+  const both = cmds.apiGetBlock({ block: { id: aId }, blocks: [{ id: aId }] })
+  assert.equal(both.ok, false)
+  if (!both.ok) assert.equal(both.error.code, 'bad-args')
+  const emptyBlocks = cmds.apiGetBlock({ blocks: [] })
+  assert.equal(emptyBlocks.ok, false)
+  const tooMany = cmds.apiGetBlock({ blocks: Array.from({ length: 51 }, () => ({ id: aId })) })
+  assert.equal(tooMany.ok, false)
+  if (!tooMany.ok) assert.equal(tooMany.error.code, 'bad-args')
+
+  const truncated = cmds.apiFindBlocks({ parent: { alias: '收件箱' }, limit: 1 })
+  assert.equal(truncated.ok, true)
+  if (truncated.ok) {
+    assert.equal(truncated.total, 2)
+    assert.equal(truncated.matches.length, 1)
+    assert.equal(truncated.truncated, true)
+  }
+  const full = cmds.apiFindBlocks({ parent: { alias: '收件箱' }, limit: 10 })
+  assert.equal(full.ok, true)
+  if (full.ok) assert.equal(full.truncated, false)
+
+  const uvBad = cmds.apiUpdateBlock({
+    block: { id: aId },
+    text: '不会写',
+    props: { 评分: 'bad' },
+    validateOnly: true,
+  })
+  assert.equal(uvBad.ok, false)
+  if (!uvBad.ok) assert.equal(uvBad.error.code, 'invalid-value')
+  assert.equal(plainText(kb.get(aId)!.content), '甲')
+
+  const uv = cmds.apiUpdateBlock({
+    block: { id: aId },
+    text: '不会写',
+    tags: ['预检标签'],
+    validateOnly: true,
+  })
+  assert.equal(uv.ok, true)
+  if (uv.ok) {
+    assert.equal(uv.updated, false)
+    assert.equal(uv.validatedOnly, true)
+    assert.deepEqual(uv.changed, ['text', 'tags'])
+    assert.deepEqual(uv.created, { tags: [], choices: [] })
+  }
+  assert.equal(plainText(kb.get(aId)!.content), '甲', 'validateOnly 不写正文')
+  assert.equal(kb.findTag('预检标签'), undefined, 'validateOnly 不建标签')
+
+  const dv = cmds.apiDeleteBlock({ block: { id: aId }, validateOnly: true })
+  assert.equal(dv.ok, true)
+  if (dv.ok) {
+    assert.equal(dv.exists, true)
+    assert.equal(dv.deleted, false)
+    assert.equal(dv.validatedOnly, true)
+  }
+  assert.equal(kb.get(aId)?.id, aId, 'validateOnly 不删块')
+
+  const mv = cmds.apiMoveBlock({ block: { id: aId }, parent: { id: bId }, validateOnly: true })
+  assert.equal(mv.ok, true)
+  if (mv.ok) {
+    assert.equal(mv.moved, false)
+    assert.equal(mv.validatedOnly, true)
+    assert.equal(mv.parentId, bId)
+    assert.equal(mv.index, 0)
+  }
+  assert.equal(kb.parentOf(aId)?.id, 'page-inbox', 'validateOnly 不搬块')
+  const badFlag = cmds.apiDeleteBlock({ block: { id: aId }, validateOnly: 'yes' })
+  assert.equal(badFlag.ok, false)
+  if (!badFlag.ok) assert.equal(badFlag.error.code, 'bad-args')
 })

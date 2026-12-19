@@ -34,6 +34,7 @@ import {
   setBlockStyle,
   unstyledDirectChildren,
   applyDefaultStyle,
+  applyFoldDeltaToDoc,
   styleBlockReason,
   styleOf,
   docModeOf,
@@ -77,6 +78,7 @@ import {
   type BodyKind,
   type CtxKeys,
   type Doc,
+  type FoldDelta,
   type FieldTable,
   type BelowFields,
   type Sel,
@@ -1283,7 +1285,7 @@ export class BlockEditor {
    *    在 1↔2 之间往返，`undo.record` 永远不再被调用。自愈会把它当作一条独立
    *    `other` 条目落下（写过的内容仍可撤销），并留一条开发期警告；正常路径不该看到它。
    */
-  beginUndoEntry(): void {
+  beginUndoEntry(entrySel?: Sel | null): void {
     if (this.entryDepth > 0 && this.entryGroupDepth === 0) {
       console.warn('[editor] previous undo entry was not finished; closing it before the next action')
       while (this.entryDepth > 0) this.finishUndoEntry('other')
@@ -1292,7 +1294,8 @@ export class BlockEditor {
     // 内层并入外层：只有最外层能重置捕获袋（否则复合命令会把外层的 before 冲掉）
     if (this.entryDepth > 1) return
     this.entryCap = null
-    this.entrySel = this.sel
+    // 块选区态动作前 `this.sel` 为空（没有文本光标）：调用方可显式给撤销后该还原的落点。
+    this.entrySel = entrySel !== undefined ? entrySel : this.sel
   }
 
   /**
@@ -2088,7 +2091,11 @@ export class BlockEditor {
       unfoldBlock(this.doc, ancestor.id)
       unfolded = true
     }
-    if (unfolded) this.renderAll()
+    if (unfolded) {
+      this.renderAll()
+      // 展开是折叠表变化，照常宣布：持久化与窗口卡同步都靠这一个出口
+      this.emitChange('view')
+    }
     const el = this.blockEl(id)
     if (!el) return false
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -2627,8 +2634,23 @@ export class BlockEditor {
    * （`takeFocusForCaret`：不抢里层编辑岛、不抢用户正打字别处）。
    */
   placeCaretAndFocus(id: string, offset: number): void {
+    this.ensureCaretRowVisible(id)
     this.takeFocusForCaret(id)
     this.focusAt(id, offset)
+  }
+
+  /**
+   * **落光标前把目标行叫出来**：虚拟化窗口外的行先换窗挂载，视口外的再滚进最近边。
+   * 结构动作可能把新块插到当前子树之外（⌥↵ 落父级兄弟位），行不在窗口里时
+   * `placeCaret` 找不到 `.tx` 会静默落空 —— 焦点与选区停在旧块，用户读作失焦。
+   */
+  private ensureCaretRowVisible(id: string): void {
+    if (!this.blockEl(id) && this.virtualize) this.applyWindow(id)
+    const el = this.blockEl(id)
+    if (!el) return
+    const area = this.blankArea.getBoundingClientRect()
+    const box = el.getBoundingClientRect()
+    if (box.top < area.top || box.bottom > area.bottom) el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 
   /**
@@ -2963,6 +2985,7 @@ export class BlockEditor {
     // 只有新增可见行的结构动作就地插行，别的行一帧不离档（悬停淡入不重播）；其余退回整页重画
     if (!this.render.rebuildAddedRows()) this.renderAll()
     if (caret) {
+      this.ensureCaretRowVisible(caret.id)
       this.takeFocusForCaret(caret.id)
       this.placeCaret(caret.id, caret.off)
     }
@@ -3107,7 +3130,13 @@ export class BlockEditor {
    */
   private takeFocusForCaret(targetId: string): void {
     const active = document.activeElement as HTMLElement | null
-    if (active && active !== document.body && !this.container.contains(active)) return
+    if (active && active !== document.body && !this.container.contains(active)) {
+      /**
+       * 不抢**另一处正在编辑的面**（另一台编辑器/输入框）与仍开着的浮层；
+       * 按钮、顶栏等不可编辑 chrome 不算「用户正在打字」，命令产出了光标就该归正文。
+       */
+      if (active.closest?.('input, textarea, select, [contenteditable="true"], .layer, .popover')) return
+    }
     const island = active?.closest?.(`[${EDIT_ISLAND_ATTR}]`)
     // 落点就在这座岛自己的那一行里 ⇒ 焦点归岛（岛内编辑期间外层不抢）
     if (island && this.blockEl(targetId)?.contains(island)) return
@@ -3540,7 +3569,7 @@ export class BlockEditor {
    * Enter 的入口（2026-10-20 第五次修订； 推广到 N 个 section）。
    *
    * 分支判定集中在 `core/tree.ts` 的 `enterKind()`（纯函数、有单测），这里只执行：
-   *   · `outdent` —— 空块且缩进 ≥ 2 层：**反缩进**（Enter 不建块）；
+   *   · `outdent` —— 空块且同级末块且缩进 ≥ 2 层：**反缩进**（Enter 不建块）；
    *   · `split`   —— 块中：**同级拆**（左半插成**上方新块**，原块保 id/右半/子树）；
    *   · `child`   —— 块尾 ＋ 有子块且展开：插**首个子块**；
    *   · `sibling` —— 块尾 ＋ 无子块 / 折叠：建**同级**空块。
@@ -3665,6 +3694,18 @@ export class BlockEditor {
     this.bsel.pruneToVisible()
     if (lostCaret) this.settleCaretAfterFold(id)
     this.emitChange('view')
+  }
+
+  /**
+   * 接收另一台同步视图的折叠差量（侧槽窗口卡 ↔ 正文）：落进本 doc 并重画。
+   * 不广播、不落盘：调用方（装配层 `fold-sync`）负责通知另一端与持久化。
+   */
+  applyExternalFoldDelta(delta: FoldDelta): boolean {
+    if (!applyFoldDeltaToDoc(this.doc, delta)) return false
+    // 变化落在本屏的块上才重画：另一页/另一张卡的折叠只更新本 doc 的表，别闪这一屏
+    const ids = new Set([...Object.keys(delta.folded), ...Object.keys(delta.bodyFolded)])
+    if (flatten(this.doc).some((b) => ids.has(b.id))) this.renderAll()
+    return true
   }
 
   /**
@@ -4710,6 +4751,7 @@ export class BlockEditor {
         // store 里存在即接——自环、类型不许有子块等守卫留在 `dropDrag`／`dropMoveExternal`
         return this.store.find(id) !== undefined
       },
+      acceptTrashDrag: (id) => this.struct.isTrashBlock(id),
       dropRefused: (draggedId, targetId, zone) => dropRefused(this.doc, draggedId, targetId, zone),
       acceptsChildren: (id) => {
         if (id === '') return false
@@ -4738,6 +4780,7 @@ export class BlockEditor {
        * 这样从侧槽／面板／任何组件拖过来的块都能落进正文。
        */
       dropDrag: (draggedId, targetId, zone, asRef) => this.drag.drop(draggedId, targetId, zone, asRef),
+      dropTrashDrag: (draggedId, targetId, zone) => this.drag.dropTrash(draggedId, targetId, zone),
       endDrag: () => this.drag.end(),
 
       /**
@@ -5092,9 +5135,16 @@ export class BlockEditor {
    */
   writableCaretRowId(anchor?: string): string | null {
     const rows = this.rows().filter((r) => !r.hidden)
+    /**
+     * 可落光标＝模型可写且这一格 `.tx` 此刻可见、不是只读。
+     * 只看 `canWriteText` 会把露面（镜像）行的隐藏 `.tx` 当落点：`placeCaret` 能把
+     * Range 写进去，但屏幕上既没有光标也打不进字。
+     */
     const writable = (r: VisibleRow): boolean => {
       const tx = this.txEl(r.block.id)
-      return Boolean(tx && !tx.closest('[data-readonly]') && canWriteText(r.block))
+      if (!tx || tx.closest('[data-readonly]')) return false
+      if (!canWriteText(r.block)) return false
+      return getComputedStyle(tx).display !== 'none'
     }
     const at = anchor ? rows.findIndex((r) => r.block.id === anchor) : -1
     if (at >= 0 && writable(rows[at]!)) return rows[at]!.block.id
@@ -5163,21 +5213,21 @@ export class BlockEditor {
   }
 
   /**
-   * 这一块是不是**「一天」的最后一块**——删了，这一天就没有可写的行了。
+   * **这一天唯一活着的子块**所属的 journal 天；不是则 `null`。
    *
    * 判据必须与 `struct.keepWritableSlots` **同源**：那个不变量只在「这一天是**这一台**
    * 的装载根」时补块，所以这里也只认这一台的装载根。日期行是只读投影，一天没有子块就
-   * 没有落点 ⇒ 写入漏斗会在**同一笔**事务里补一块空块，用户看到的是「删了又回来」。
+   * 没有落点 ⇒ 写入漏斗会在**同一笔**事务里补一块空块。
    *
-   * 谁用：删除入口拿它**先拒绝并说清原因**（而不是让写入漏斗静默换一块）；
-   * 块菜单拿它把那行改成「写明原因、点不动」的一行（菜单里对准了就说，不等点完）。
+   * 谁用：删除入口拿它把「删最后一块」等价成删这一天（今天除外，今天本来就不许删）；
+   * 块菜单只在今天保留「写明原因、点不动」的那一行。
    */
-  daySoleBlock(id: string): boolean {
+  soleDayOf(id: string): Block | null {
     const loc = locate(this.doc, id)
-    if (!loc || !loc.parent || !isJournal(loc.parent)) return false
-    if (!this.doc.roots.some((r) => r.id === loc.parent!.id)) return false
+    if (!loc || !loc.parent || !isJournal(loc.parent)) return null
+    if (!this.doc.roots.some((r) => r.id === loc.parent!.id)) return null
     const live = liveChildren(loc.parent)
-    return live.length === 1 && live[0]!.id === id
+    return live.length === 1 && live[0]!.id === id ? loc.parent : null
   }
 
   ctxKeys(): CtxKeys {

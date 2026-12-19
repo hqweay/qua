@@ -109,7 +109,37 @@ test('prepare 收集：别名、日期块 id、props 里的 ref id 与 parent/bl
   assert.ok(ids.includes(journalId('2026-12-09')))
   assert.ok(ids.includes('block-1'))
   assert.ok(ids.includes('tag-owner'), 'ownerTag 的 id 也要在进事务前装好')
+  assert.ok(ids.includes('tag-x'), 'tags 里的 {id} 也要在进事务前装好')
 
   const bare = collectApiPrepare({ ownerTag: '读书' })
   assert.deepEqual(bare.names, ['读书'], 'ownerTag 裸字符串按名字核定')
+
+  const aliases = collectApiPrepare({ block: { id: 'b1' }, aliases: ['新页名', '别名'], name: '新建页' })
+  assert.deepEqual(aliases.names.sort(), ['别名', '新建页', '新页名'], 'aliases/name 也要提前核定归属')
+})
+
+test('prepare 收集：顶层 date、blocks[].id、tags[].id、property 与普通正文隔离', () => {
+  const journal = collectApiPrepare({ date: '2026-12-18' })
+  assert.deepEqual(journal, { names: [], ids: [journalId('2026-12-18')] }, 'ensure-journal 的顶层 date 也要预载日记块')
+
+  const refs = collectApiPrepare({
+    blocks: [{ id: 'b1' }, { alias: '收件箱' }, { date: '2026-12-10' }],
+    tags: [{ id: 'tag-x' }, { name: '剪藏' }, '读书'],
+    property: 'def-status',
+    parent: { date: '2026-12-11' },
+    block: { alias: '目标页' },
+  })
+  assert.deepEqual(refs.names.sort(), ['剪藏', '收件箱', '目标页', '读书'].sort())
+  for (const id of ['b1', 'tag-x', 'def-status', journalId('2026-12-10'), journalId('2026-12-11')]) {
+    assert.ok(refs.ids.includes(id), id)
+  }
+
+  const prose = collectApiPrepare({
+    markdown: '正文里提到 id block-x 与 2026-12-09',
+    text: 'block-y 2026-12-08',
+    label: '标签',
+    kind: 'select',
+    action: 'ensure_tag',
+  })
+  assert.deepEqual(prose, { names: [], ids: [] }, '正文/标签等普通字符串不得误当 ref 预载')
 })

@@ -35,7 +35,7 @@ function readAll(dir: string, ext: string): Map<string, string> {
     for (const name of readdirSync(d)) {
       const p = join(d, name)
       if (statSync(p).isDirectory()) walk(p)
-      else if (name.endsWith(ext)) out.set(p.slice(ROOT.length + 1), readFileSync(p, 'utf8'))
+      else if (name.endsWith(ext)) out.set(p.slice(ROOT.length + 1).replace(/\\/g, '/'), readFileSync(p, 'utf8'))
     }
   }
   walk(dir)

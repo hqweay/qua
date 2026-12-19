@@ -9,11 +9,10 @@
  *
  * 四个状态轴**正交**（不要互相推导）：
  *   位置 `tabs[].cards` ／ 收起 `collapsedCards` ／ 常驻 `pinnedCards` ／ 单卡 `tabs[].solo`。
- * tab 只换一叠卡；同一块的窗口在同侧两个 tab 里共用一台实例。
- */
+ * tab 只换一叠卡；卡片与窗口实例按「侧别 + tab + 卡 key」隔离：同一块在不同 tab 各一台实例。 */
 import {
+  ASSISTANT_SLOT_TAB_ID,
   activeDockTab,
-  barTrayOfId,
   belongsToTree,
   blockLabel,
   buildAdjacency,
@@ -21,6 +20,7 @@ import {
   cardStateKey,
   dissolveEmptyTrays,
   dockKey,
+  dockPanelItems,
   findDock,
   findInForest,
   findByAlias,
@@ -29,6 +29,7 @@ import {
   isCardCollapsed,
   isLeafEntry,
   locateBarEntry,
+  moveBarEntryInBar,
   openActionOf,
   parseCardInstanceId,
   pinDefaultFor,
@@ -37,14 +38,19 @@ import {
   planPinToSlot,
   plainText,
   pruneEphemeralWindows,
+  reorderSlotTabOrder,
+  slotTabsModel,
   takeBarEntryFromBar,
   uuidv7Hex,
   type BarAlign,
   type BarEntryLists,
   type BarEntryLocation,
+  type BarZone,
   type DerivedCardId,
   type Block,
   type DockEntry,
+  type DockPanelId,
+  type DockPanelItem,
   type DockTab,
   type OpenAction,
   type OpenOpts,
@@ -52,6 +58,7 @@ import {
   type UtilityFaceId,
   type WindowEntryAction,
 } from '../../core/index.ts'
+import { tabIconOf } from '../../core/identity/tab-icon.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -69,18 +76,19 @@ import {
   type DockSlotEls,
   type DockTile,
 } from '../../ui/dock/dock.ts'
-import { TrashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { TrashCard, type DockContentDeps } from '../../ui/dock/dock-content.ts'
 import { syncChildren } from '../../ui/chrome/reconcile.ts'
 import { LibraryCard } from '../../ui/cards/library-card.ts'
 import { SearchCard } from '../../ui/cards/search-card.ts'
 import { CalendarCard } from '../../ui/cards/calendar-card.ts'
 import { monthJumpPicker } from '../../ui/overlay/date-picker.ts'
+import { openTabRenamePrompt } from '../../ui/overlay/tab-rename.ts'
 import { BelongsTree, type DirectoryFace } from '../../ui/cards/belongs-tree.ts'
 import type { BelongsRow } from '../../core/relations/hierarchy.ts'
 import type { DirectorySort } from '../../core/views/directory-rows.ts'
-import { renderIcon } from '../../view/icons.ts'
 import { bindDropTarget, setDragCard } from '../../view/dnd.ts'
 import { bindWindowDrop } from '../../ui/dock/dock-windows.ts'
+import { DockLauncher, type DockLauncherItem } from '../../ui/dock/dock-launcher.ts'
 import { renderSlotTabs } from '../../ui/dock/slot-tabs.ts'
 import { renderPinBar, renderPinGroup, type PinBarItem, type PinDropSpot } from '../../ui/chrome/pin-bar.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
@@ -88,7 +96,21 @@ import { entryView } from './pin-bar-model.ts'
 import { pinnableEntries } from './pin-catalog.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 
+/** 右槽共享助手面板的装配桥（只在桌面版可用；由 `main.ts` 用助手入口闭包提供） */
+export interface DockAssistantPanel {
+  /** 右槽共享面板此刻真的可见（助手页签激活） */
+  active: boolean
+  /** 展开/聚焦助手（不新建右槽页签，助手是虚拟页签） */
+  open: () => void
+  /** 切回普通页签：只隐藏助手，保留右槽打开与助手状态 */
+  hide: () => void
+  /** 收起助手并连同整个右槽一起关闭（助手页签 × / header 收起同一语义） */
+  close: () => void
+}
+
 export type DocksDeps = {
+  /** 右槽助手桥：不可用（Web）返回 null；左槽菜单/启动器也用它决定可否与是否已打开 */
+  assistantPanel?: () => DockAssistantPanel | null
   kb: MemoryKb
   /** 换库会整体替换 `ws`，不能传值 */
   getWs: () => Workspace
@@ -137,10 +159,11 @@ export type DocksDeps = {
   /**
    * 搜索卡（**工具面住进槽**）的工厂：与反链卡同一条理由——编辑器要接活动编辑器、
    * 写事务、事件表，那些在装配顺序里晚于本节；按需建才拿得到。
+   * `key` 是该实例的唯一 key（含 instance 后缀）：多张搜索卡各自独立。
    */
-  createSearchCard: (side: 'left' | 'right') => SearchCard
-  /** 库卡工厂：与搜索卡同型——一台槽一份持久卡壳，回调都从装配层现取 */
-  createLibraryCard: (side: 'left' | 'right') => LibraryCard
+  createSearchCard: (side: 'left' | 'right', key: string) => SearchCard
+  /** 库卡工厂：与搜索卡同型——每个库卡实例一份持久卡壳，回调都从装配层现取 */
+  createLibraryCard: (side: 'left' | 'right', key: string) => LibraryCard
   /**
    * 打开一个块的唯一路由（左槽行、日历日期共用）。
    *
@@ -154,8 +177,12 @@ export type DocksDeps = {
   ensureDoc: (ids: readonly string[], then: () => void) => void
   /** 画屏前装齐宿主的派生栏；`null` ＝ 已经齐了（同步提交） */
   warmDerived: (hosts: readonly Block[]) => Promise<void> | null
-  /** 顶栏入口条的容器（`ui/chrome/pin-bar.ts` 画） */
+  /** 顶栏入口条的容器（`ui/chrome/pin-bar.ts` 画；现住第二行编辑器抬头右端） */
   pinBarEl: () => HTMLElement
+  /** 顶栏左区红区工具容器（`#topbar-left-tools`；同一套 `renderPinBar` 单段渲染） */
+  leftToolsEl: () => HTMLElement | null
+  /** 顶栏第一行右端常用命令容器（`#topbar-right-pins`；`…` 添加/可拖命令由同一套 renderPinBar 画） */
+  rightPinsEl: () => HTMLElement | null
   /** 浮层原语：入口分组/重命名/更多都住 `Layers`，不另造一层 */
   layers: Layers
   /** 选一个块（复用侧槽快捷的同一份候选浮层，不在这里再造列表） */
@@ -182,16 +209,19 @@ export function setupDocks(deps: DocksDeps) {
 
   /* tab 是一份卡片摆放：所有读写都从当前 tab 出发，别在别处再算一遍 */
   const slotOf = (side: 'left' | 'right') => deps.prefs().dock[side]
-  const tabOf = (side: 'left' | 'right') => activeDockTab(slotOf(side))
+  const tabOf = (side: 'left' | 'right', tabId?: string) =>
+    tabId !== undefined
+      ? slotOf(side).tabs.find((t) => t.id === tabId) ?? activeDockTab(slotOf(side))
+      : activeDockTab(slotOf(side))
   const cardsOf = (side: 'left' | 'right') => tabOf(side).cards
-  const allCardsOf = (side: 'left' | 'right') => slotOf(side).tabs.flatMap((t) => t.cards)
   const soloOf = (side: 'left' | 'right') => tabOf(side).solo
 
   const instanceOf = (side: 'left' | 'right', key: string): string => cardInstanceId(side, tabOf(side).id, key)
-  const entryOf = (side: 'left' | 'right', key: string): DockEntry | null => {
-    const found = findDock(cardsOf(side), key)
+  const entryOf = (side: 'left' | 'right', key: string, tabId?: string): DockEntry | null => {
+    const found = findDock(tabOf(side, tabId).cards, key)
     return found ? found.list[found.index]! : null
   }
+  const windowInstanceKey = (tabId: string, blockId: string): string => `${tabId}:${blockId}`
   /** 窗口管理器在槽挂载之后创建；重画早于它就跳过窗口、只画派生卡 */
   let windows: { left: DockWindows; right: DockWindows } | null = null
   let docksRendered = false
@@ -242,71 +272,62 @@ export function setupDocks(deps: DocksDeps) {
 
 
   /**
-   * 搜索卡**每个槽一份**（同一张面可以同时出现在两槽）：懒建、摘卡 dispose，
+   * 搜索卡**按实例一份**（同一张面可同时出现多张，左右／同 tab 均可）：懒建、摘卡 dispose，
    * 判据与反链卡同一份——带输入框/编辑器的卡不能每次重画重建。
    */
-  const searchCards = new Map<'left' | 'right', SearchCard>()
+  const searchCards = new Map<string, SearchCard>()
+  /** 视图实例缓存键：侧别 + tab + 实例卡 key（每张 tab 各自一份，同一张面在两叠里互不共享） */
+  const viewKey = (side: 'left' | 'right', tabId: string, key: string): string => `${side}:${tabId}:${key}`
 
-  function ensureSearch(side: 'left' | 'right'): SearchCard {
-    let inst = searchCards.get(side)
+  function ensureSearch(side: 'left' | 'right', tabId: string, key: string): SearchCard {
+    const id = viewKey(side, tabId, key)
+    let inst = searchCards.get(id)
     if (!inst) {
-      inst = deps.createSearchCard(side)
-      searchCards.set(side, inst)
+      inst = deps.createSearchCard(side, key)
+      searchCards.set(id, inst)
     }
     return inst
   }
 
-  /** 这一槽没有搜索卡了 ⇒ 把面收掉（订阅、预览编辑器、卡壳一起） */
-  function dropSearch(side: 'left' | 'right'): void {
-    const inst = searchCards.get(side)
-    if (!inst) return
-    inst.dispose()
-    searchCards.delete(side)
-  }
-
   /**
-   * 库卡**每个槽一份**：持久卡壳（异步列表 ＋ 焦点刷新），摘卡 dispose。
+   * 库卡**按实例一份**：持久卡壳（异步列表 ＋ 焦点刷新），摘卡 dispose。
    * 与搜索卡同型，不随每次 renderDocks 重建。
    */
-  const libraryCards = new Map<'left' | 'right', LibraryCard>()
+  const libraryCards = new Map<string, LibraryCard>()
 
-  function ensureLibrary(side: 'left' | 'right'): LibraryCard {
-    let inst = libraryCards.get(side)
+  function ensureLibrary(side: 'left' | 'right', tabId: string, key: string): LibraryCard {
+    const id = viewKey(side, tabId, key)
+    let inst = libraryCards.get(id)
     if (!inst) {
-      inst = deps.createLibraryCard(side)
-      libraryCards.set(side, inst)
+      inst = deps.createLibraryCard(side, key)
+      libraryCards.set(id, inst)
     }
     return inst
   }
 
-  function dropLibrary(side: 'left' | 'right'): void {
-    const inst = libraryCards.get(side)
-    if (!inst) return
-    inst.dispose()
-    libraryCards.delete(side)
-  }
-
   /**
-   * 日历卡**每个槽一份**：网格（游标在闭包里）建一次，重画只 `sync()` 刷新标记，
+   * 日历卡**按实例一份**：网格（游标在闭包里）建一次，重画只 `sync()` 刷新标记，
    * 身体与格子都不换节点——现造会让刚点过的日期格闪烁、还会把月份弹回今天。
    * 无订阅与监听要收（格子监听只绑在自己的按钮上），摘卡留着实例即可。
    */
-  const calendarCards = new Map<'left' | 'right', CalendarCard>()
+  const calendarCards = new Map<string, CalendarCard>()
 
-  /** 回收站卡每个槽一份（与日历同一条理由）：展开钮被点着时整片重建即是闪烁 */
-  const trashCards = new Map<'left' | 'right', TrashCard>()
+  /** 回收站卡按实例一份（与日历同一条理由）：展开钮被点着时整片重建即是闪烁 */
+  const trashCards = new Map<string, TrashCard>()
 
-  function ensureTrash(side: 'left' | 'right'): TrashCard {
-    let inst = trashCards.get(side)
+  function ensureTrash(side: 'left' | 'right', tabId: string, key: string): TrashCard {
+    const id = viewKey(side, tabId, key)
+    let inst = trashCards.get(id)
     if (!inst) {
       inst = new TrashCard(dockDeps)
-      trashCards.set(side, inst)
+      trashCards.set(id, inst)
     }
     return inst
   }
 
-  function ensureCalendar(side: 'left' | 'right'): CalendarCard {
-    let inst = calendarCards.get(side)
+  function ensureCalendar(side: 'left' | 'right', tabId: string, key: string): CalendarCard {
+    const id = viewKey(side, tabId, key)
+    let inst = calendarCards.get(id)
     if (!inst) {
       inst = new CalendarCard({
         kb,
@@ -337,7 +358,7 @@ export function setupDocks(deps: DocksDeps) {
           )
         },
       })
-      calendarCards.set(side, inst)
+      calendarCards.set(id, inst)
     }
     return inst
   }
@@ -365,8 +386,7 @@ export function setupDocks(deps: DocksDeps) {
     purgeTrash: (ids) => {
       void deps.getRegistry().invoke('core.trash/purge', { ids: ids.join(',') }, 'dock')
     },
-    onTrashScope: (s) => {
-      trashScope.set(s)
+    onTrashScope: () => {
       renderDocks()
     },
     loadDoc: (id, then) => deps.ensureDoc([id], whenDocLoaded(deps.kb, id, then)),
@@ -387,83 +407,94 @@ export function setupDocks(deps: DocksDeps) {
     return blocks.map((block) => ({ block, depth: 0 }))
   }
 
-  const belongsTree = new BelongsTree({
-    rows: directoryRows,
-    activeId: () => deps.getWs().activeId,
-    open: (id, place) => deps.openBlock(id, place ?? 'center', { center: 'keep' }),
-    find: (id) => kb.get(id),
-    refresh: () => renderDocks(),
-    // 「无同名项」才给新建行：地址块查地址表，定义/自动化按各自身份列表的显示名查
-    hasName: (name) => {
-      const trimmed = name.trim()
-      return (
-        findByAlias(kb.roots(), name) !== undefined ||
-        kb.propDefs().some((b) => plainText(b.content).trim() === trimmed) ||
-        kb.automations().some((b) => plainText(b.content).trim() === trimmed) ||
-        kb.aliasState(name).kind === 'owned'
-      )
-    },
-    create: (face, name) => {
-      const reg = deps.getRegistry()
-      const identity = face === 'schema' ? kb.propDefs() : face === 'automation' ? kb.automations() : null
-      const before = identity === null ? null : new Set(identity.map((b) => b.id))
-      if (face === 'schema') {
-        // 默认 kind 的空壳定义：不挂任何拥有者，建完在定义身体里补全格式/选项
-        reg.invoke('core.props/create-def', { blockId: '', label: name, kind: 'text', target: 'own' }, 'dock')
-      } else if (face === 'automation') {
-        // `createAutomation` 自带空 def，正文里就是「加第一条分支」的补全入口
-        reg.invoke('core.automation/create', { name }, 'dock')
-      } else {
-        const cmd = face === 'page' ? 'core.page/create' : 'core.tag/create'
-        reg.invoke(cmd, { name }, 'dock')
-      }
-      renderDocks()
-      // 定义/自动化块没有地址，按「这一次新增的身份块」找，不按名字找
-      const id =
-        identity === null || before === null
-          ? ''
-          : (face === 'schema' ? kb.propDefs() : kb.automations()).find(
-              (b) => !before.has(b.id) && plainText(b.content).trim() === name.trim(),
-            )?.id ?? ''
-      if (id !== '') reg.invoke('core.block/focus-block', { blockId: id }, 'dock')
-    },
-    link: (childId, parentId) => {
-      void deps.getRegistry().invoke('core.belongs-to/add', { childId, parentId }, 'dock')
-    },
-    sortOf: (face) => deps.prefs().directorySorts[face] ?? 'default',
-    setSort: (face, sort: DirectorySort) => {
-      const sorts = deps.prefs().directorySorts
-      if (sort === 'default') delete sorts[face]
-      else sorts[face] = sort
-      deps.scheduleDeviceSave()
-    },
-    showMenu: deps.showDirectoryMenu,
-  })
+  /** 目录卡**按实例一份**：面/过滤/排序/行缓存都是视图状态，各实例互不串 */
+  const belongsTrees = new Map<string, BelongsTree>()
+
+  function ensureBelongs(side: 'left' | 'right', tabId: string, key: string): BelongsTree {
+    const id = viewKey(side, tabId, key)
+    let inst = belongsTrees.get(id)
+    if (!inst) {
+      inst = new BelongsTree({
+        rows: directoryRows,
+        activeId: () => deps.getWs().activeId,
+        open: (id, place) => deps.openBlock(id, place ?? 'center', { center: 'keep' }),
+        find: (id) => kb.get(id),
+        refresh: () => renderDocks(),
+        // 「无同名项」才给新建行：地址块查地址表，定义/自动化按各自身份列表的显示名查
+        hasName: (name) => {
+          const trimmed = name.trim()
+          return (
+            findByAlias(kb.roots(), name) !== undefined ||
+            kb.propDefs().some((b) => plainText(b.content).trim() === trimmed) ||
+            kb.automations().some((b) => plainText(b.content).trim() === trimmed) ||
+            kb.aliasState(name).kind === 'owned'
+          )
+        },
+        create: (face, name) => {
+          const reg = deps.getRegistry()
+          const identity = face === 'schema' ? kb.propDefs() : face === 'automation' ? kb.automations() : null
+          const before = identity === null ? null : new Set(identity.map((b) => b.id))
+          if (face === 'schema') {
+            // 默认 kind 的空壳定义：不挂任何拥有者，建完在定义身体里补全格式/选项
+            reg.invoke('core.props/create-def', { blockId: '', label: name, kind: 'text', target: 'own' }, 'dock')
+          } else if (face === 'automation') {
+            // `createAutomation` 自带空 def，正文里就是「加第一条分支」的补全入口
+            reg.invoke('core.automation/create', { name }, 'dock')
+          } else {
+            const cmd = face === 'page' ? 'core.page/create' : 'core.tag/create'
+            reg.invoke(cmd, { name }, 'dock')
+          }
+          renderDocks()
+          // 定义/自动化块没有地址，按「这一次新增的身份块」找，不按名字找
+          const id =
+            identity === null || before === null
+              ? ''
+              : (face === 'schema' ? kb.propDefs() : kb.automations()).find(
+                  (b) => !before.has(b.id) && plainText(b.content).trim() === name.trim(),
+                )?.id ?? ''
+          if (id !== '') reg.invoke('core.block/focus-block', { blockId: id }, 'dock')
+        },
+        link: (childId, parentId) => {
+          void deps.getRegistry().invoke('core.belongs-to/add', { childId, parentId }, 'dock')
+        },
+        sortOf: (face) => deps.prefs().directorySorts[face] ?? 'default',
+        setSort: (face, sort: DirectorySort) => {
+          const sorts = deps.prefs().directorySorts
+          if (sort === 'default') delete sorts[face]
+          else sorts[face] = sort
+          deps.scheduleDeviceSave()
+        },
+        showMenu: deps.showDirectoryMenu,
+      })
+      belongsTrees.set(id, inst)
+    }
+    return inst
+  }
 
   /* ------------------------------------------------------------ 状态 */
 
-  function cardStateFor(side: 'left' | 'right', id: string): DockCardState {
+  function cardStateFor(side: 'left' | 'right', id: string, tabId?: string): DockCardState {
     const dock = deps.prefs().dock
-    const tab = tabOf(side)
-    const entry = entryOf(side, id)
+    const tab = tabOf(side, tabId)
+    const entry = entryOf(side, id, tab.id)
     return {
       // 收起状态只有一份判据（单卡目标那一张此刻展开）；见 `isCardCollapsed`
       collapsed: entry ? isCardCollapsed(dock, tab, entry) : false,
       solo: tab.solo === id,
       pinned: dock.pinnedCards[id] === true,
-      onToggleCollapse: () => toggleCollapse(side, id),
-      onToggleSolo: () => toggleSolo(side, id),
+      onToggleCollapse: () => toggleCollapse(side, id, tab.id),
+      onToggleSolo: () => toggleSolo(side, id, tab.id),
       onTogglePin: () => togglePin(id),
       onHeadMenu: (anchor, trigger) => deps.showCardMenu(side, id, anchor, trigger),
       // 载荷带 tab：同一块在两叠各摆一份时，落点才知道搬的是哪一份
-      onDragStart: (e) => setDragCard(e.dataTransfer, instanceOf(side, id)),
+      onDragStart: (e) => setDragCard(e.dataTransfer, cardInstanceId(side, tab.id, id)),
     }
   }
 
-  function toggleCollapse(side: 'left' | 'right', id: string): void {
+  function toggleCollapse(side: 'left' | 'right', id: string, tabId?: string): void {
     const dock = deps.prefs().dock
-    const tab = tabOf(side)
-    const entry = entryOf(side, id)
+    const tab = tabOf(side, tabId)
+    const entry = entryOf(side, id, tab.id)
     if (!entry) return
     /**
      * 取反的是「屏幕上这一张现在收着没有」，不是落盘那一位。
@@ -490,26 +521,86 @@ export function setupDocks(deps: DocksDeps) {
   }
 
   /**
-   * 收起这一槽的**所有卡**（再点＝展开所有）。
-   *
-   * 折叠全部与单卡不能同时成立（「只看一张」和「都收起来」是矛盾态），所以收起时退出单卡。
-   * 只动本槽卡片的键：`collapsedCards` 是全局表，别槽的收起状态不受牵连。
-   * 小卡没有 body，收起对它没有可见效果——键写了也无妨，展开时一并清掉。
+   * 可参与全折叠的只有大卡（派生／窗口／工具面／收纳盘）；小卡没有 body、收起不可见，
+   * 且命令小卡允许两侧各有一张（key 相同）——把它写进 `collapsedCards` 会让一侧的
+   * 全折叠改到另一侧的菜单可用态与收起键。
    */
-  function toggleFoldAll(side: 'left' | 'right'): void {
+  function foldableCards(side: 'left' | 'right'): DockEntry[] {
+    return cardsOf(side).filter((e) => !isLeafEntry(e))
+  }
+
+  /**
+   * 本槽所有大卡**显式**收起／展开。`toggleFoldAll` 与槽空白右键菜单共用这一个写入口：
+   * 只有一个写者，判据仍只住 `collapsedCards`／`isCardCollapsed`，不新增状态位。
+   *
+   * 折叠全部与单卡不能同时成立（「只看一张」和「都收起来」是矛盾态），所以收起时退出单卡；
+   * 展开全部同样退出单卡，否则「所有卡片展开」仍只看得见一张。
+   * 只动本槽大卡的键：`collapsedCards` 是全局表，别槽的收起状态不受牵连。
+   */
+  function setFoldAll(side: 'left' | 'right', collapsed: boolean): void {
     const dock = deps.prefs().dock
     const tab = tabOf(side)
-    const cards = cardsOf(side)
-    const anyExpanded = cards.some((e) => !isCardCollapsed(dock, tab, e))
-    if (anyExpanded) {
-      for (const e of cards) dock.collapsedCards[cardStateKey(tab.id, e)] = true
-      tab.solo = null
-    } else {
-      for (const e of cards) delete dock.collapsedCards[cardStateKey(tab.id, e)]
+    for (const e of foldableCards(side)) {
+      const key = cardStateKey(tab.id, e)
+      if (collapsed) dock.collapsedCards[key] = true
+      else delete dock.collapsedCards[key]
     }
+    tab.solo = null
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
+  }
+
+  /** 切换全部（原槽头按钮的键盘入口仍走这里）：按当前是否有展开的大卡决定方向，再委托 `setFoldAll` */
+  function toggleFoldAll(side: 'left' | 'right'): void {
+    const dock = deps.prefs().dock
+    const tab = tabOf(side)
+    const anyExpanded = foldableCards(side).some((e) => !isCardCollapsed(dock, tab, e))
+    setFoldAll(side, anyExpanded)
+  }
+
+  /**
+   * 槽空白处右键菜单：动作作用于**对应侧**当前 tab。
+   *
+   * 复用 `Layers.openMenu` 与既有动作（添加卡片走命令面 → 组件画廊；收起/展开走 `setFoldAll`），
+   * 不新造动作实现。卡片/小卡有自己的右键菜单（正文里还有块菜单与原生文字菜单），
+   * 所以在绑定处直接跳过它们，不让空白菜单抢走内层右键。
+   */
+  function showSlotMenu(side: 'left' | 'right', anchor: DOMRect): void {
+    const dock = deps.prefs().dock
+    const tab = tabOf(side)
+    const cards = foldableCards(side)
+    const anyExpanded = cards.some((e) => !isCardCollapsed(dock, tab, e))
+    const anyCollapsed = cards.some((e) => isCardCollapsed(dock, tab, e))
+    const rows: Row[] = [
+      { id: 'add', label: t('ui.dock.addTile'), icon: 'lucide:plus' },
+      { id: 'collapseAll', label: t('ui.dock.foldAll'), icon: 'lucide:chevrons-down', disabled: !anyExpanded },
+      { id: 'expandAll', label: t('ui.dock.unfoldAll'), icon: 'lucide:chevrons-up', disabled: !anyCollapsed },
+    ]
+    deps.layers.openMenu({
+      rows,
+      anchor,
+      width: MENU_WIDTHS.compact,
+      searchable: false,
+      onPick: (row) => {
+        if (row.id === 'add') {
+          void deps
+            .getRegistry()
+            .invoke(side === 'left' ? 'core.dock/add-card-left' : 'core.dock/add-card-right', {}, 'dock')
+        } else if (row.id === 'collapseAll') setFoldAll(side, true)
+        else if (row.id === 'expandAll') setFoldAll(side, false)
+      },
+    })
+  }
+
+  function bindSlotMenu(slot: DockSlotEls, side: 'left' | 'right'): void {
+    slot.stack.addEventListener('contextmenu', (e) => {
+      const target = e.target instanceof Element ? e.target : null
+      if (target?.closest('.dock-card, .dock-tile')) return
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      showSlotMenu(side, new DOMRect(e.clientX, e.clientY, 0, 0))
+    })
   }
 
   /**
@@ -522,8 +613,8 @@ export function setupDocks(deps: DocksDeps) {
    * 用户在单卡期间**自己收起它** ⇒ 以这次为准（写进 `collapsedCards`，渲染时
    * 单卡那一层看到「用户要收」就让位），退出单卡后也保持收着。
    */
-  function toggleSolo(side: 'left' | 'right', id: string): void {
-    const tab = tabOf(side)
+  function toggleSolo(side: 'left' | 'right', id: string, tabId?: string): void {
+    const tab = tabOf(side, tabId)
     tab.solo = tab.solo !== id ? id : null
     renderDocks()
     deps.scheduleDeviceSave()
@@ -692,10 +783,10 @@ export function setupDocks(deps: DocksDeps) {
     return -1
   }
 
-  /** 滚到新窗口并短暂描边：Shift+点/拖进来之后必须「看得见」 */
-  function reveal(side: 'left' | 'right', blockId: string): void {
+  /** 滚到新卡并短暂描边：Shift+点/拖进来/添加面板之后必须「看得见」；key 是该卡唯一 dockKey */
+  function reveal(side: 'left' | 'right', key: string): void {
     const stack = deps.getSlots()[side].stack
-    const el = stack.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(blockId)}"]`)
+    const el = stack.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(key)}"]`)
     if (!el) return
     el.scrollIntoView({ block: 'nearest' })
     el.dataset.flash = '1'
@@ -736,48 +827,54 @@ export function setupDocks(deps: DocksDeps) {
     for (const k of removed) delete dock.collapsedCards[k]
     deps.scheduleDeviceSave()
   }
+  /**
+   * 摘掉已经不在任何槽/页签里的视图实例：搜索/库卡 dispose（退订、拆编辑器、还活动编辑器），
+   * 其余实例从缓存表移除即可（无外部订阅，节点随壳退场）。切 tab 不 dispose——实例还在别叠里。
+   */
+  function pruneViewInstances(live: ReadonlySet<string>): void {
+    for (const [k, inst] of [...searchCards]) {
+      if (live.has(k)) continue
+      inst.dispose()
+      searchCards.delete(k)
+    }
+    for (const [k, inst] of [...libraryCards]) {
+      if (live.has(k)) continue
+      inst.dispose()
+      libraryCards.delete(k)
+    }
+    for (const k of [...calendarCards.keys()]) if (!live.has(k)) calendarCards.delete(k)
+    for (const k of [...trashCards.keys()]) if (!live.has(k)) trashCards.delete(k)
+    for (const k of [...belongsTrees.keys()]) if (!live.has(k)) belongsTrees.delete(k)
+  }
+
   function renderDocks(): void {
     pruneOnBoot()
     // 卡被摘掉后清壳缓存：再加回来时才不会复用一个已经离槽的旧壳
     const live = new Set<string>()
     const liveTiles = new Set<string>()
+    const liveViews = new Set<string>()
     for (const side of ['left', 'right'] as const)
       for (const t of slotOf(side).tabs)
         for (const c of t.cards) {
-          if (c.kind === 'derived') live.add(cardInstanceId(side, t.id, c.card))
-          // 收纳盘同样是纯 chrome 的壳（header 只认身份与状态），body 每次现造
-          else if (c.kind === 'tray') live.add(cardInstanceId(side, t.id, dockKey(c)))
+          const key = dockKey(c)
+          // 同一张工具卡在两个 tab 各摆一份（旧无实例条目）⇒ 两份壳；有实例的 key 天然唯一
+          if (c.kind === 'derived' || c.kind === 'tray') live.add(cardInstanceId(side, t.id, key))
           // 小卡不论在顶层还是在盘里，壳都按 key 复用；盘中成员也要算进「还在场」
-          if (c.kind === 'cmd' || c.kind === 'shortcut') liveTiles.add(cardInstanceId(side, t.id, dockKey(c)))
+          if (c.kind === 'cmd' || c.kind === 'shortcut') liveTiles.add(cardInstanceId(side, t.id, key))
           else if (c.kind === 'tray')
             for (const m of c.cards) if (m.kind === 'cmd' || m.kind === 'shortcut') liveTiles.add(cardInstanceId(side, t.id, dockKey(m)))
+          if (c.kind === 'derived' || c.kind === 'utility') liveViews.add(viewKey(side, t.id, key))
         }
     for (const k of cardShells.keys()) if (!live.has(k)) cardShells.delete(k)
     for (const k of tileEls.keys()) if (!liveTiles.has(k)) tileEls.delete(k)
+    pruneViewInstances(liveViews)
     ensureCardDrops()
     ensureTileCols()
     const { left, right } = deps.getSlots()
     docksRendered = true
     renderSlot('left', left)
     renderSlot('right', right)
-    syncFoldAllButton('left')
-    syncFoldAllButton('right')
     renderTopbarPins()
-  }
-
-  /**
-   * 槽头「收起所有／展开所有」的图标随状态翻面：有展开的卡 ⇒ 收起全部，全收着 ⇒ 展开全部。
-   * 单卡下其它卡是隐藏的不是收起的——此时仍然是「收起全部」（点它顺带退出单卡）。
-   */
-  function syncFoldAllButton(side: 'left' | 'right'): void {
-    const dock = deps.prefs().dock
-    const tab = tabOf(side)
-    const anyExpanded = cardsOf(side).some((e) => !isCardCollapsed(dock, tab, e))
-    const el = deps.getSlots()[side].foldAllEl
-    const icon = anyExpanded ? 'lucide:chevrons-down' : 'lucide:chevrons-up'
-    if (el.dataset.icon !== icon) renderIcon(el, icon, 'chevrons-down')
-    el.dataset.tip = anyExpanded ? t('ui.dock.foldAll') : t('ui.dock.unfoldAll')
-    el.setAttribute('aria-label', el.title)
   }
 
   /**
@@ -788,6 +885,21 @@ export function setupDocks(deps: DocksDeps) {
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
+  }
+  const assistantTabPresent = (side: 'left' | 'right'): boolean => side === 'right' && assistantBridge() !== null
+  /** 助手虚拟页签在普通页签间的当前插入位（无助手为 null；缺省/越界按末尾） */
+  function assistantIndexOn(side: 'left' | 'right', tabs: readonly DockTab[]): number | null {
+    if (!assistantTabPresent(side)) return null
+    const raw = side === 'right' ? slotOf('right').assistantTabIndex : undefined
+    return typeof raw === 'number' && Number.isFinite(raw)
+      ? Math.min(Math.max(0, Math.floor(raw)), tabs.length)
+      : tabs.length
+  }
+  function setAssistantIndex(side: 'left' | 'right', index: number): void {
+    if (side !== 'right') return
+    const slot = slotOf('right')
+    if (index >= slot.tabs.length) delete slot.assistantTabIndex
+    else slot.assistantTabIndex = Math.max(0, Math.floor(index))
   }
   function activateTab(side: 'left' | 'right', id: string): void {
     const slot = slotOf(side)
@@ -809,6 +921,10 @@ export function setupDocks(deps: DocksDeps) {
     const i = slot.tabs.findIndex((t) => t.id === id)
     if (i < 0) return
     slot.tabs.splice(i, 1)
+    if (side === 'right' && typeof slot.assistantTabIndex === 'number') {
+      if (i < slot.assistantTabIndex) slot.assistantTabIndex -= 1
+      if (slot.assistantTabIndex >= slot.tabs.length) delete slot.assistantTabIndex
+    }
     if (slot.activeTab === id) slot.activeTab = slot.tabs[Math.min(i, slot.tabs.length - 1)]!.id
     saveTabState()
   }
@@ -818,7 +934,81 @@ export function setupDocks(deps: DocksDeps) {
     tab.title = title.trim()
     saveTabState()
   }
-  /** 拖到别的 tab：同侧＝复制一份摆放，跨侧＝搬家（跨侧仍唯一的口径不变） */
+  /** 拖动页签排序：同侧重排（含右槽虚拟助手页签）；从另一侧拖来则搬页签（源侧至少留一张） */
+  function reorderTab(
+    side: 'left' | 'right',
+    sourceSideRaw: string,
+    sourceTabId: string,
+    targetTabId: string,
+    place: 'before' | 'after',
+  ): void {
+    if (sourceTabId === targetTabId) return
+    const sourceSide: 'left' | 'right' = sourceSideRaw === 'left' || sourceSideRaw === 'right' ? sourceSideRaw : side
+    const sourceAssistant = sourceTabId === ASSISTANT_SLOT_TAB_ID
+    const targetAssistant = targetTabId === ASSISTANT_SLOT_TAB_ID
+    if (sourceAssistant && (!assistantTabPresent(sourceSide) || sourceSide !== side)) return
+    if (targetAssistant && !assistantTabPresent(side)) return
+    const slot = slotOf(side)
+    if (sourceSide === side) {
+      if (sourceAssistant || targetAssistant) {
+        const next = reorderSlotTabOrder(
+          slot.tabs.map((t) => t.id),
+          assistantIndexOn(side, slot.tabs),
+          sourceTabId,
+          targetTabId,
+          place,
+        )
+        if (!next) return
+        if (next.assistantIndex !== null) setAssistantIndex(side, next.assistantIndex)
+        saveTabState()
+        return
+      }
+      const i = slot.tabs.findIndex((t) => t.id === sourceTabId)
+      if (i < 0) return
+      const [tab] = slot.tabs.splice(i, 1)
+      if (!tab) return
+      const ti = slot.tabs.findIndex((t) => t.id === targetTabId)
+      if (ti < 0) {
+        slot.tabs.splice(i, 0, tab)
+        return
+      }
+      slot.tabs.splice(place === 'before' ? ti : ti + 1, 0, tab)
+      saveTabState()
+      return
+    }
+    if (sourceAssistant) return
+    const srcSlot = slotOf(sourceSide)
+    if (srcSlot.tabs.length <= 1) return
+    const srcIndex = srcSlot.tabs.findIndex((t) => t.id === sourceTabId)
+    if (srcIndex < 0) return
+    if (!targetAssistant && !slot.tabs.some((t) => t.id === targetTabId)) return
+    if (targetAssistant && assistantIndexOn(side, slot.tabs) === null) return
+    const [tab] = srcSlot.tabs.splice(srcIndex, 1)
+    if (!tab) return
+    if (srcSlot.activeTab === sourceTabId) {
+      srcSlot.activeTab = srcSlot.tabs[Math.min(srcIndex, srcSlot.tabs.length - 1)]!.id
+    }
+    if (targetAssistant) {
+      const at = assistantIndexOn(side, slot.tabs)!
+      slot.tabs.splice(at, 0, tab)
+      setAssistantIndex(side, place === 'before' ? at + 1 : at)
+    } else {
+      const ti = slot.tabs.findIndex((t) => t.id === targetTabId)
+      const insertAt = place === 'before' ? ti : ti + 1
+      slot.tabs.splice(insertAt, 0, tab)
+      if (side === 'right' && typeof slot.assistantTabIndex === 'number' && insertAt <= slot.assistantTabIndex) {
+        setAssistantIndex(side, slot.assistantTabIndex + 1)
+      }
+    }
+    if (sourceSide === 'right' && typeof srcSlot.assistantTabIndex === 'number') {
+      const next = srcIndex < srcSlot.assistantTabIndex ? srcSlot.assistantTabIndex - 1 : srcSlot.assistantTabIndex
+      if (next >= srcSlot.tabs.length) delete srcSlot.assistantTabIndex
+      else srcSlot.assistantTabIndex = Math.max(0, next)
+    }
+    slot.activeTab = tab.id
+    saveTabState()
+  }
+  /** 拖到别的 tab：同侧＝复制一份摆放，跨侧＝搬家（唯一实例 key 随条目走） */
   function dropCardOnTab(side: 'left' | 'right', tabId: string, payload: string): void {
     const src = parseCardInstanceId(payload)
     if (!src) return
@@ -838,16 +1028,141 @@ export function setupDocks(deps: DocksDeps) {
     saveTabState()
   }
 
+  /* ------------------------------------------------------------ 面板菜单 / 空态启动器 */
+
+  const launchers = new Map<'left' | 'right', DockLauncher>()
+
+  function assistantBridge(): DockAssistantPanel | null {
+    return deps.assistantPanel?.() ?? null
+  }
+
+  function panelItems(): DockPanelItem[] {
+    const bridge = assistantBridge()
+    return dockPanelItems({
+      assistantAvailable: bridge !== null,
+      assistantActive: bridge?.active === true,
+      hasBlocks: deps.kb.roots().length > 0,
+    })
+  }
+
+  function panelViewRows(): Array<DockLauncherItem & { disabled: boolean }> {
+    return panelItems().map((item) => {
+      const reason = item.disabledReason ? t(item.disabledReason) : ''
+      return {
+        id: item.id,
+        label: t(item.label),
+        icon: item.icon,
+        ...(reason !== '' ? { hint: reason } : item.hint ? { hint: t(item.hint) } : {}),
+        disabled: reason !== '',
+      }
+    })
+  }
+
+  /**
+   * 添加面板/空态启动器的唯一执行路由：每项都落到已有的入口
+   * （addUtility/addDerived/addShortcut/助手入口/新建空白页签），不造第二套写路径。
+   * 普通面板落进右槽而助手正占着时，先只隐藏助手（保留右槽与助手状态）再露卡片栈。
+   */
+  function runPanelChoice(side: 'left' | 'right', id: DockPanelId): void {
+    if (id === 'assistant') {
+      assistantBridge()?.open()
+      return
+    }
+    if (side === 'right') {
+      const bridge = assistantBridge()
+      if (bridge?.active) bridge.hide()
+    }
+    switch (id) {
+      case 'search':
+        addUtility(side, 'search')
+        return
+      case 'belongs':
+      case 'library':
+      case 'calendar':
+      case 'trash':
+        addDerived(side, id)
+        return
+      case 'shortcut':
+        deps.pickBlock((blockId) => {
+          addShortcut(side, blockId)
+        })
+        return
+      case 'blank-tab':
+        createTab(side)
+        return
+    }
+  }
+
+  function openAddPanelMenu(side: 'left' | 'right', trigger: HTMLElement): void {
+    const rows: Row[] = panelViewRows().map((item) => ({
+      id: item.id,
+      label: item.label,
+      icon: item.icon,
+      ...(item.hint ? { hint: item.hint } : {}),
+      ...(item.disabled ? { disabled: true } : {}),
+    }))
+    deps.layers.openMenu({
+      rows,
+      anchor: trigger.isConnected ? trigger.getBoundingClientRect() : null,
+      trigger,
+      title: t('ui.dock.addPanel'),
+      width: MENU_WIDTHS.compact,
+      searchable: false,
+      onPick: (row) => runPanelChoice(side, row.id as DockPanelId),
+    })
+  }
+
+  function launcherFor(side: 'left' | 'right'): DockLauncher {
+    const launcher = new DockLauncher()
+    launchers.set(side, launcher)
+    return launcher
+  }
+
+  function syncLauncher(side: 'left' | 'right'): DockLauncher {
+    const launcher = launchers.get(side) ?? launcherFor(side)
+    launcher.sync(panelViewRows(), (id) => runPanelChoice(side, id as DockPanelId))
+    return launcher
+  }
+
+  /** 单卡页签图标：块用身份页签图标，命令/快捷卡用入口图标（与卡身/小卡同一份投影） */
+  function cardTabIcon(entry: DockEntry): string | undefined {
+    if (entry.kind === 'block') {
+      const block = kb.get(entry.block)
+      return block ? tabIconOf(block, { find: id => kb.get(id) }) : undefined
+    }
+    if (entry.kind === 'cmd' || entry.kind === 'shortcut') return entryView(entry, viewDeps).icon
+    return undefined
+  }
+
+  /** 普通页签激活：助手占着右槽时先只隐藏助手、保留右槽打开与助手状态 */
+  function activateSlotCardsTab(side: 'left' | 'right', id: string): void {
+    const slot = slotOf(side)
+    if (!slot.tabs.some((t) => t.id === id)) return
+    if (side === 'right') {
+      const bridge = assistantBridge()
+      if (bridge?.active) {
+        slot.activeTab = id
+        bridge.hide()
+        saveTabState()
+        return
+      }
+    }
+    activateTab(side, id)
+  }
+
   function renderSlot(side: 'left' | 'right', slot: DockSlotEls): void {
-    const cards = cardsOf(side)
-    // 窗口实例按块建、一侧一台：喂它该侧所有 tab 的块，切 tab 才不会重建编辑器
-    const contentIds = [...new Set(allCardsOf(side).flatMap((e) => (e.kind === 'block' ? [e.block] : [])))]
-    const winCards = windows ? windows[side].sync(contentIds) : new Map<string, HTMLElement>()
+    const activeTab = tabOf(side)
+    const cards = activeTab.cards
+    // 窗口实例按「tab + 块」建：同块出现在不同 tab 时各自独立，同 tab 内顺序与键保持稳定
+    const instances: { key: string; blockId: string; tabId: string }[] = []
+    for (const tab of slotOf(side).tabs) {
+      for (const entry of tab.cards) {
+        if (entry.kind !== 'block') continue
+        instances.push({ key: windowInstanceKey(tab.id, entry.block), blockId: entry.block, tabId: tab.id })
+      }
+    }
+    const winCards = windows ? windows[side].sync(instances) : new Map<string, HTMLElement>()
     const entries: DockCardEntry[] = []
-    /** 这一槽里有没有搜索卡（没有就把它那台编辑器收掉） */
-    let hasSearch = false
-    /** 这一槽里有没有库卡（没有就 dispose 持久卡，摘掉焦点订阅） */
-    let hasLibrary = false
     for (const card of cards) {
       // 种类由 `kind` 说，不由字符串形状猜：改 id 生成方案也不会让某种卡整片消失
       const key = dockKey(card)
@@ -861,17 +1176,13 @@ export function setupDocks(deps: DocksDeps) {
         continue
       }
       if (card.kind === 'derived') {
-        if (card.card === 'library') hasLibrary = true
-        entries.push({ ...derivedCard(side, card.card), size: 'large' })
+        entries.push({ ...derivedCard(side, activeTab.id, card), size: 'large' })
         continue
       }
       if (card.kind === 'utility') {
         // 工具面住进槽：与反链卡同型的持久卡（里面有输入框/编辑器）；渲染穷举在 faceCard 里
-        const el = faceCard(side, card.face)
-        if (el) {
-          if (card.face === 'search') hasSearch = true
-          entries.push({ id: key, el, size: 'large' })
-        }
+        const el = faceCard(side, activeTab.id, card)
+        if (el) entries.push({ id: key, el, size: 'large' })
         continue
       }
       if (card.kind === 'tray') {
@@ -880,19 +1191,52 @@ export function setupDocks(deps: DocksDeps) {
         entries.push(trayCard(side, card))
         continue
       }
-      const el = winCards.get(card.block)
+      const el = winCards.get(windowInstanceKey(activeTab.id, card.block))
       if (el) entries.push({ id: key, el, size: 'large' })
     }
-    if (!hasSearch) dropSearch(side)
-    if (!hasLibrary) dropLibrary(side)
-    renderSlotTabs(slot.tabsEl, slotOf(side).tabs.map((t) => ({ id: t.id, title: t.title, active: t.id === slotOf(side).activeTab })), {
-      activate: (id) => activateTab(side, id),
-      create: () => createTab(side),
-      close: (id) => closeTab(side, id),
-      rename: (id, title) => renameTab(side, id, title),
+    const bridge = side === 'right' ? assistantBridge() : null
+    const tabModels = slotTabsModel(
+      slotOf(side).tabs,
+      slotOf(side).activeTab,
+      bridge
+        ? {
+            active: bridge.active,
+            title: t('ui.dock.panel.assistant'),
+            ...(typeof slotOf(side).assistantTabIndex === 'number' ? { index: slotOf(side).assistantTabIndex } : {}),
+          }
+        : null,
+      cardTabIcon,
+    )
+    slot.tabsEl.dataset.dockSide = side
+    renderSlotTabs(slot.tabsEl, tabModels, {
+      activate: (id) => {
+        if (id === ASSISTANT_SLOT_TAB_ID) {
+          assistantBridge()?.open()
+          return
+        }
+        activateSlotCardsTab(side, id)
+      },
+      create: (trigger) => openAddPanelMenu(side, trigger),
+      close: (id) => {
+        if (id === ASSISTANT_SLOT_TAB_ID) {
+          assistantBridge()?.close()
+          return
+        }
+        closeTab(side, id)
+      },
+      rename: (id, anchor, current, placeholder) => {
+        openTabRenamePrompt(deps.layers, anchor, {
+          value: current,
+          placeholder,
+          onSubmit: (title) => renameTab(side, id, title),
+        })
+      },
       dropCard: (id, payload) => dropCardOnTab(side, id, payload),
+      reorderTab: (sourceSide, sourceTabId, targetTabId, place) =>
+        reorderTab(side, sourceSide, sourceTabId, targetTabId, place),
     })
-    renderDockStack(slot.stack, entries, t('ui.dock.empty'), soloOf(side))
+    const launcher = syncLauncher(side)
+    renderDockStack(slot.stack, entries, launcher.el, soloOf(side))
     syncTileCols(slot.stack)
     syncTrayBands(slot.stack)
   }
@@ -963,12 +1307,16 @@ export function setupDocks(deps: DocksDeps) {
    * 一张**工具面卡**的身体。目录（`UTILITY_FACES`）加一个 id、这里没接 ⇒ 编译期红
    * （与派生卡的 `derivedCard` 同一条穷举纪律）。
    */
-  function faceCard(side: 'left' | 'right', face: UtilityFaceId): HTMLElement | null {
-    switch (face) {
+  function faceCard(side: 'left' | 'right', tabId: string, entry: Extract<DockEntry, { kind: 'utility' }>): HTMLElement | null {
+    const key = dockKey(entry)
+    switch (entry.face) {
       case 'search':
-        return ensureSearch(side).sync()
+        return ensureSearch(side, tabId, key).sync()
       case 'settings':
         // 设置不进槽：没有「钉着看设置」的场景，它只住中心（画廊也不给添加行）
+        return null
+      case 'assistant':
+        // 助手不是可拖进槽的卡身：右槽共享面板由装配层的单一会话视图占位（画廊也不给添加行）
         return null
     }
   }
@@ -1210,25 +1558,27 @@ export function setupDocks(deps: DocksDeps) {
    * 「添加组件」画廊能列派生卡（`addDerived`）之后就不成立了。回程既然存在，
    * 就该给去程；否则「我不想看归属树」只能靠拖走或换个槽，而那是另一件事。
    */
-  function derivedCard(side: 'left' | 'right', card: DerivedCardId): DockCardEntry {
-    const close = { title: t('ui.dock.closeCard'), onClick: () => closeCard(side, card) }
-    // 卡的 id／状态键／关闭目标都取 `card` 本身，不从 spec 再读一遍：
+  function derivedCard(side: 'left' | 'right', tabId: string, entry: Extract<DockEntry, { kind: 'derived' }>): DockCardEntry {
+    const card = entry.card
+    const key = dockKey(entry)
+    const close = { title: t('ui.dock.closeCard'), onClick: () => closeCard(side, key) }
+    // 卡的 id／状态键／关闭目标都取该实例的 `dockKey`，不从 spec 再读一遍：
     // 三处各读一个字段，一旦某个 spec 的 id 与目录不一致，就是「点 × 关错卡」。
     // 派生卡全部 quiet：正文自己报得出名字（月历、树、清单），卡头静置不再报第二遍
     const finish = (spec: DockCard): DockCardEntry => ({
-      id: card,
-      el: shellFor(side, card, { ...spec, id: card, close, quietHead: true }),
+      id: key,
+      el: shellFor(side, key, { ...spec, id: key, close, quietHead: true }),
     })
     // 穷举：`DERIVED_CARDS` 加一张、这里没接 ⇒ 编译期红（早先是三元链，漏了只是「点了没反应」）
     switch (card) {
       case 'library':
-        return { id: 'library', el: ensureLibrary(side).sync() }
+        return { id: key, el: ensureLibrary(side, tabId, key).sync() }
       case 'belongs':
-        return finish(belongsTree.card())
+        return finish(ensureBelongs(side, tabId, key).card())
       case 'trash':
-        return finish(ensureTrash(side).sync())
+        return finish(ensureTrash(side, tabId, key).sync())
       case 'calendar':
-        return finish(ensureCalendar(side).sync())
+        return finish(ensureCalendar(side, tabId, key).sync())
     }
   }
 
@@ -1254,6 +1604,7 @@ export function setupDocks(deps: DocksDeps) {
       slot.root.addEventListener('dragover', () => clearCardDropMarks(), true)
       bindCardStack(slot.stack, side)
       bindPinDrop(slot, side)
+      bindSlotMenu(slot, side)
     }
     // 拖进来＝钉住（pin 缺省常驻）；Shift+点／命令打开＝看一眼（不 pin，重启即清）
     bindWindowDrop(
@@ -1596,48 +1947,47 @@ export function setupDocks(deps: DocksDeps) {
   }
 
   /**
-   * 把一张**派生卡**加回槽（`calendar`／`belongs`／`backrefs`／`trash`／`inspect`）。
+   * 把一张**派生卡**加进槽（`calendar`／`belongs`／`trash`／`library`）。
    *
-   * 为什么它必须存在：派生卡的 ✕ 只是把卡从 `cards` 里摘掉（与窗口卡同一条路），
-   * 摘掉之后**加回来只有这一处入口**——「添加组件」画廊。没有它，✕ 就是单向陷阱。
+   * 每次添加都建**新实例**：`instance` 让 key 唯一，左右槽／不同 tab／同 tab
+   * 都可并存且各自独立（状态、视图、关闭都按实例 key 走）。旧落盘无 instance 的条目
+   * 沿用原扁平 key 读取，不迁移。
+   * ✕ 只是把卡从 `cards` 里摘掉（与窗口卡同一条路），加回来走「添加卡片」画廊或面板菜单。
    * ⚠️ 与 `addDockEntry` 分开：两者落进 `cards` 的 `kind` 不同，混成一个会让
    *    「加回来的是哪一种」取决于字符串前缀。
    */
   function addDerived(side: 'left' | 'right', card: DerivedCardId): void {
     const dock = deps.prefs().dock
-    const entry: DockEntry = { kind: 'derived', card }
+    const entry: DockEntry = { kind: 'derived', card, instance: uuidv7Hex() }
     const key = dockKey(entry)
     const tab = tabOf(side)
-    if (tab.cards.some((e) => dockKey(e) === key)) return
     tab.cards.push(entry)
+    // 单卡态只盯旧目标：新加的卡要露脸才能接收 reveal/焦点，退出单卡
+    tab.solo = null
     if (!deps.slotOpen(side)) {
       dock[side].open = true
       deps.noteSlotChanged(side)
       deps.applyChrome()
     }
     renderDocks()
+    reveal(side, key)
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
   }
 
   /**
-   * 把一张**工具面卡**加进槽（现只有搜索）。
-   *
+   * 把一张**工具面卡**加进槽（现只有搜索）。每次添加都建新实例，与 addDerived 同一条；
    * 与 `addDerived` 分开：两者落进 `cards` 的 `kind` 不同，混成一个会让
    * 「加回来的是哪一种」取决于字符串前缀（与上面同一条理由）。
    * 加进的是**右槽还是调用方指定的槽**由调用方说——修饰键只回答「去哪」。
    */
   function addUtility(side: 'left' | 'right', face: UtilityFaceId): void {
     const dock = deps.prefs().dock
-    const entry: DockEntry = { kind: 'utility', face }
+    const entry: DockEntry = { kind: 'utility', face, instance: uuidv7Hex() }
     const key = dockKey(entry)
     const tab = tabOf(side)
-    if (tab.cards.some((e) => dockKey(e) === key)) {
-      // 已在当前 tab：滚到眼前，不在这一叠里 push 第二张
-      reveal(side, key)
-      return
-    }
     tab.cards.push(entry)
+    tab.solo = null
     if (!deps.slotOpen(side)) {
       dock[side].open = true
       deps.noteSlotChanged(side)
@@ -1791,9 +2141,11 @@ export function setupDocks(deps: DocksDeps) {
     const dock = deps.prefs().dock
     const raw = dock.topbar as unknown
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      dock.topbar = { left: Array.isArray(raw) ? (raw as DockEntry[]) : [], right: [] }
+      dock.topbar = { leftTools: [], rightTools: [], left: Array.isArray(raw) ? (raw as DockEntry[]) : [], right: [] }
     }
     const bar = dock.topbar
+    if (!Array.isArray(bar.leftTools)) bar.leftTools = []
+    if (!Array.isArray(bar.rightTools)) bar.rightTools = []
     if (!Array.isArray(bar.left)) bar.left = []
     if (!Array.isArray(bar.right)) bar.right = []
     return bar
@@ -1801,13 +2153,11 @@ export function setupDocks(deps: DocksDeps) {
 
   function outerListOf(tray: Extract<DockEntry, { kind: 'tray' }>): DockEntry[] | null {
     const bar = barLists()
+    if (bar.leftTools?.includes(tray)) return bar.leftTools
+    if (bar.rightTools?.includes(tray)) return bar.rightTools
     if (bar.left.includes(tray)) return bar.left
     if (bar.right.includes(tray)) return bar.right
     return null
-  }
-
-  function trayOfId(id: string): Extract<DockEntry, { kind: 'tray' }> | null {
-    return barTrayOfId(barLists(), id)
   }
 
   function locateBar(id: string): BarEntryLocation | null {
@@ -1855,10 +2205,49 @@ export function setupDocks(deps: DocksDeps) {
     if (hasInSlots) renderDocks()
   }
 
+  /** 单段根（红区/上行右端区）只有单段：它给的落点一律归到对应区（组内落点保持 into 不变） */
+  function singleZoneSpot(spot: PinDropSpot, zone: BarZone): PinDropSpot {
+    return spot.kind === 'order' ? { ...spot, align: zone } : spot
+  }
+
   function renderTopbarPins(): void {
+    const bar = barLists()
+    const leftRoot = deps.leftToolsEl()
+    if (leftRoot) {
+      const leftItems: PinBarItem[] = []
+      for (const entry of bar.leftTools ?? []) {
+        const item = pinItemOf(entry, 'left')
+        if (item) leftItems.push(item)
+      }
+      renderPinBar(leftRoot, leftItems, {
+        activate: (id, e) => activateBarEntry(id, e),
+        openTray: (id, el) => openBarTray(id, el),
+        menu: (id, anchor, el) => showBarMenu(id, anchor, el),
+        add: (el) => openBarPicker(el, 'leftTools'),
+        more: (ids, el) => openBarMore(ids, el),
+        reorder: (draggedId, spot) => moveBarEntry(draggedId, singleZoneSpot(spot, 'leftTools')),
+        dropCard: (payload, spot) => dropCardOnBar(payload, singleZoneSpot(spot, 'leftTools')),
+      }, { split: false, add: false })
+    }
+    const rightRoot = deps.rightPinsEl()
+    if (rightRoot) {
+      const rightItems: PinBarItem[] = []
+      for (const entry of bar.rightTools ?? []) {
+        const item = pinItemOf(entry, 'left')
+        if (item) rightItems.push(item)
+      }
+      renderPinBar(rightRoot, rightItems, {
+        activate: (id, e) => activateBarEntry(id, e),
+        openTray: (id, el) => openBarTray(id, el),
+        menu: (id, anchor, el) => showBarMenu(id, anchor, el),
+        add: (el) => openBarPicker(el, 'right'),
+        more: (ids, el) => openBarMore(ids, el),
+        reorder: (draggedId, spot) => moveBarEntry(draggedId, singleZoneSpot(spot, 'rightTools')),
+        dropCard: (payload, spot) => dropCardOnBar(payload, singleZoneSpot(spot, 'rightTools')),
+      }, { split: false, add: true, addIcon: 'lucide:ellipsis' })
+    }
     const root = deps.pinBarEl()
     if (!root) return
-    const bar = barLists()
     const items: PinBarItem[] = []
     for (const [align, list] of [['left', bar.left], ['right', bar.right]] as const) {
       for (const entry of list) {
@@ -1870,11 +2259,11 @@ export function setupDocks(deps: DocksDeps) {
       activate: (id, e) => activateBarEntry(id, e),
       openTray: (id, el) => openBarTray(id, el),
       menu: (id, anchor, el) => showBarMenu(id, anchor, el),
-      add: (el) => openBarPicker(el),
+      add: (el) => openBarPicker(el, 'right'),
       more: (ids, el) => openBarMore(ids, el),
       reorder: (draggedId, spot) => moveBarEntry(draggedId, spot),
       dropCard: (payload, spot) => dropCardOnBar(payload, spot),
-    })
+    }, { split: true, add: false })
   }
 
   /** 从入口条摘一枚条目（顶层或组内）；组空了连组一起摘 */
@@ -1886,9 +2275,9 @@ export function setupDocks(deps: DocksDeps) {
     return insertBarEntry(barLists(), entry, spot)
   }
 
-  function addBarEntry(entry: DockEntry, spot?: PinDropSpot): boolean {
+  function addBarEntry(entry: DockEntry, zone: BarZone = 'left', spot?: PinDropSpot): boolean {
     if (findInBar(dockKey(entry))) return false
-    return insertIntoBar(entry, spot)
+    return insertIntoBar(entry, spot ?? { kind: 'order', align: zone, targetId: null, place: 'after' })
   }
 
   function activateBarEntry(id: string, e?: MouseEvent): void {
@@ -1923,8 +2312,9 @@ export function setupDocks(deps: DocksDeps) {
     if (!loc) return
     const entry = loc.list[loc.index]!
     if (entry.kind !== 'tray') return
+    const itemAlign: BarAlign = loc.align === 'right' ? 'right' : 'left'
     const items = entry.cards
-      .map((c) => pinItemOf(c, loc.align))
+      .map((c) => pinItemOf(c, itemAlign))
       .filter((x): x is PinBarItem => x !== null)
     if (items.length === 0) return
     const title = entryView(entry, viewDeps).title
@@ -1943,23 +2333,7 @@ export function setupDocks(deps: DocksDeps) {
   }
 
   function moveBarEntry(draggedId: string, spot: PinDropSpot): void {
-    const dragged = locateBar(draggedId)
-    if (!dragged) return
-    const entry = dragged.list[dragged.index]!
-    if (spot.kind === 'into') {
-      if (dragged.tray && dockKey(dragged.tray) === spot.trayId) return
-      if (!isLeafEntry(entry)) return
-      const target = trayOfId(spot.trayId)
-      if (!target || target.cards.some((c) => dockKey(c) === draggedId)) return
-      takeBarEntry(draggedId)
-      target.cards.push(entry)
-      commitBar()
-      return
-    }
-    if (spot.targetId === draggedId) return
-    if (spot.targetId !== null && !locateBar(spot.targetId)) return
-    takeBarEntry(draggedId)
-    insertIntoBar(entry, spot)
+    if (!moveBarEntryInBar(barLists(), draggedId, spot)) return
     commitBar()
   }
 
@@ -2078,7 +2452,7 @@ export function setupDocks(deps: DocksDeps) {
     })
   }
 
-  function openBarPicker(trigger?: HTMLElement): void {
+  function openBarPicker(trigger?: HTMLElement, zone: BarZone = 'left'): void {
     const rows: Row[] = []
     const add = new Map<string, DockEntry>()
     rows.push({
@@ -2105,7 +2479,7 @@ export function setupDocks(deps: DocksDeps) {
       onPick: (row) => {
         if (row.id === 'pin-block/pick') {
           deps.pickBlock((blockId) => {
-            if (!addBarEntry({ kind: 'shortcut', block: blockId })) {
+            if (!addBarEntry({ kind: 'shortcut', block: blockId }, zone)) {
               deps.toast(t('ui.pin.alreadyPinned'), 'info')
               return
             }
@@ -2115,7 +2489,7 @@ export function setupDocks(deps: DocksDeps) {
         }
         const entry = add.get(row.id)
         if (!entry) return
-        if (!addBarEntry(entry)) deps.toast(t('ui.pin.alreadyPinned'), 'info')
+        if (!addBarEntry(entry, zone)) deps.toast(t('ui.pin.alreadyPinned'), 'info')
         else commitBar()
       },
     })
@@ -2186,12 +2560,12 @@ export function setupDocks(deps: DocksDeps) {
     const entry = loc.list[loc.index]!
     if (entry.kind === 'tray') {
       const rows: Row[] = [
-        { id: 'bar-icon', label: t('ui.pin.trayIcon') },
-        ...(entry.icon ? [{ id: 'bar-icon-auto', label: t('ui.pin.trayIconAuto') }] : []),
-        { id: 'bar-rename', label: t('ui.pin.trayRename') },
+        { id: 'bar-icon', label: t('ui.pin.trayIcon'), icon: 'lucide:image' },
+        ...(entry.icon ? [{ id: 'bar-icon-auto', label: t('ui.pin.trayIconAuto'), icon: 'lucide:rotate-ccw' }] : []),
+        { id: 'bar-rename', label: t('ui.pin.trayRename'), icon: 'lucide:pencil' },
         { id: 'bar-switch', label: t(loc.align === 'left' ? 'ui.pin.toRight' : 'ui.pin.toLeft') },
-        { id: 'bar-dissolve', label: t('ui.pin.trayDissolve') },
-        { id: 'bar-tray-remove', label: t('ui.pin.trayRemove') },
+        { id: 'bar-dissolve', label: t('ui.pin.trayDissolve'), icon: 'lucide:package-open' },
+        { id: 'bar-tray-remove', label: t('ui.pin.trayRemove'), icon: 'lucide:trash-2' },
       ]
       deps.layers.openMenu({
         rows,
@@ -2237,11 +2611,13 @@ export function setupDocks(deps: DocksDeps) {
       return
     }
     const rows: Row[] = []
-    if (loc.tray) rows.push({ id: 'bar-ungroup', label: t('ui.pin.trayUngroup') })
-    else rows.push({ id: 'bar-tray-new', label: t('ui.pin.trayCreate') })
+    if (loc.tray) rows.push({ id: 'bar-ungroup', label: t('ui.pin.trayUngroup'), icon: 'lucide:package-open' })
+    else rows.push({ id: 'bar-tray-new', label: t('ui.pin.trayCreate'), icon: 'lucide:package-plus' })
     rows.push(
+      { id: 'bar-left', label: t('ui.pin.moveLeft'), icon: 'lucide:panel-left' },
+      { id: 'bar-right', label: t('ui.pin.moveRight'), icon: 'lucide:panel-right' },
       { id: 'bar-switch', label: t(loc.align === 'left' ? 'ui.pin.toRight' : 'ui.pin.toLeft') },
-      { id: 'bar-remove', label: t('ui.pin.remove') },
+      { id: 'bar-remove', label: t('ui.pin.remove'), icon: 'lucide:x' },
     )
     deps.layers.openMenu({
       rows,
@@ -2273,6 +2649,14 @@ export function setupDocks(deps: DocksDeps) {
           if (tray.cards.length === 0) outer.splice(at, 1, item!)
           else outer.splice(at + 1, 0, item!)
           commitBar()
+          return
+        }
+        if (row.id === 'bar-left') {
+          moveBarEntryToSlot(id, 'left')
+          return
+        }
+        if (row.id === 'bar-right') {
+          moveBarEntryToSlot(id, 'right')
           return
         }
         if (row.id === 'bar-switch') {

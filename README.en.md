@@ -13,11 +13,11 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 ## Why Qua
 
 - **One library, one forest.** Pages, journals, tags, and views are not separate entities—they are identities and readings of the same blocks. No page container locks content inside one page.
-- **Change once, seen everywhere.** Mirrors, dock windows, query results, and references are the same block, editable in place. Deletion is reversible: blocks go to the trash, and restoring brings back names, properties, and incoming references.
+- **Change once, seen everywhere.** Mirrors, dock windows, query results, and references are the same block, editable in place. Deletion is reversible: blocks go to the trash, and restoring brings back names, properties, and incoming references. You can also drag a trash row into the document to restore it at that spot.
 - **Values and categories apart.** Tags categorize, fields hold values. A tag declares fields for its members, and each member fills them independently. Values can be typed or computed from children, ratios, or formulas—computed at read time, never stored twice.
 - **Views and data apart.** The same content reads as an outline, table, outline table, board, gallery, calendar, mind map, or tabs; switching views never rearranges data.
 - **Local-first, no account.** A library is just a folder; sync writes to your own S3-compatible bucket, and copying the folder is always a complete local backup.
-- **AI proposes, never writes directly.** The model produces reviewable steps or copyable text; writes still go through the same commands, transactions, and undo.
+- **AI writes are permission- and transaction-governed.** Recipes still produce reviewable steps or copyable text; assistant writes follow the same commands, transactions, and undo under two permission modes (Notes only / Full access, default Full access), with conflict-free batch edits auto-applying and remaining undoable while changed sources stop at a conflict review.
 
 ## Quick start
 
@@ -41,11 +41,12 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 | **Paste and block kinds** | Structured paste for rich text, Markdown, HTML tables, and TSV; callouts, code (59 languages and Mermaid), math, dividers, images, book cards, any file |
 | **Organization and properties** | Multiple tags, seven property types, option icons and colors, tag-declared fields, inline alias editing/reordering, text dye and reference inheritance |
 | **Computed values and automation** | Rollup/ratio/formula sources; "if… then…" rule blocks, multiple branches, Markdown templates, option cycles, slash menu and palette pins |
-| **AI** | Bring your own model config and keychain-stored key; icon picking, tidy-to-steps; AI recipes control reads, prompts, and budgets; approved proposals write in one transaction |
+| **AI** | Bring your own model config and keychain-stored key; icon picking, tidy-to-steps; AI recipes control reads, prompts, and budgets; approved proposals write in one transaction; two-tier assistant permissions (Notes only / Full access), source-grouped Skills with slash commands, and a global system prompt |
 | **Views and queries** | Eight views, view options, calendar drill-down with month/year quick jump, condition tree, saved searches, filter presets (click an applied preset again to clear), batch actions, scrollable mount tab rows and session summaries |
 | **Journal and dates** | Viewport-sized journal feed with empty-day sections for referenced but unwritten days; date references to unwritten days (hover start preview, explicit write to materialize); calendar dots only mark days with content |
 | **Search and interop** | SQLite full-text search (Chinese segmentation + pinyin + OCR), in-page find `⌘F` (current view + inline atoms + OCR text; non-reflow reveal of hidden fields), command palette, searchable keybindings, Markdown/cross-library link copy, optional link-title fetch on paste, machine API |
 | **Reading, excerpts, and media** | PDF/EPUB reader and excerpts, OCR, local media references and video player, timestamp notes, copy-as-image |
+| **Themes and appearance** | Multiple built-in light/dark themes with Follow system; theme plugins (`manifest.json` + CSS + optional sandboxed JS) install/import/enable/disable/reload/uninstall locally and register into the light/dark selectors without library sync |
 | **Sync and data** | End-to-end encrypted sync to your own S3 bucket, snapshots and asset sync, trash, full-folder backup, manual unused-asset cleanup |
 
 Full details are in **[Features in depth](docs/features.md)**.
@@ -57,6 +58,7 @@ Full details are in **[Features in depth](docs/features.md)**.
 | [Features in depth](docs/features.md) | Detailed usage, screenshots, and boundaries for every capability |
 | [Shortcuts](docs/shortcuts.md) | Common keyboard and mouse actions |
 | [Data and backup](docs/data.md) | Where data lives, upgrades, and sync |
+| [Theme development](docs/主题开发.md) | Theme plugin packaging (manifest/CSS/JS), installation, sandbox boundaries, and local/sync boundary (Chinese with English summary) |
 | [The model: everything is a block](docs/模型-一切皆块.md) | Data model and design tradeoffs (Chinese; optional) |
 | [Machine API](docs/机器接口-API.md) | Loopback HTTP endpoint contract (Chinese) |
 | [Feedback and community](docs/community.md) | How to report issues and get in touch |

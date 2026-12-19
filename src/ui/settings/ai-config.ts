@@ -1,34 +1,55 @@
 /**
- * **设置 · AI**：模型配置（多实例）与「按场景选」。
+ * **设置 · AI**：提供商、默认模型与配方三页签。
  *
- * ## 一行一件事
+ * ## 三页各答一件事
  *
- * 一条配置是一张卡：名字／接口地址／密钥／默认模型，末尾三个动作（拉取模型、测试、删除）。
- * 场景表在卡下面：一行一个场景，没选就是「跟随默认」。不另开「编辑页」——
- * 配置只有四格，多一层反而多一次往返。
+ * 提供商：这台机器能连哪些模型服务（单选列表 ＋ 右侧单编辑区）。
+ * 默认模型：这台机器的默认模型，以及每份配方的模型覆盖。
+ * 配方：AI 看什么、怎么问，以及事件触发授权。
  *
  * ## 面不拥有数据
  *
  * 读 `deps.ai()`（活引用），写全部经 `deps.saveAi`；密钥不进这份偏好，走
- * `deps.setSecret`／`deps.hasSecret`（主进程钥匙串）。于是「保存表单」这个动作
- * **在类型上就碰不到密钥**——这是工具箱那条 `secretRef` 想解决、但用字符串引用
- * 解决得不够干净的问题（引用会悬空，按 id 派生不会）。
+ * `deps.setSecret`／`deps.hasSecret`（主进程钥匙串），输入框永不回显。
  *
  * ## 失焦即整份保存
  *
- * 与同步页同一条：字段失焦就把这一条配置整份写回（配置是整体，端点／模型要一起对）。
+ * 字段失焦就把这一条配置整份写回（配置是整体，端点／模型要一起对）。
  * 成功无声——转下一个字段时不该被 toast 打断；失败才就地标红。
  */
-import { aiConfigLabel, emptyAiConfig, normalizeBaseUrl, validateAiConfig, type AiConfig, type AiField, type AiModelPick, type AiPrefs } from '../../core/ai/config.ts'
+import '../../styles/ai-providers.css'
+import '../../styles/ai-agents.css'
+import {
+  GLOBAL_SYSTEM_PROMPT_MAX_CHARS,
+  isAiConfigEnabled,
+  normalizeGlobalSystemPrompt,
+  type AiModelPick,
+  type AiPrefs,
+} from '../../core/ai/config.ts'
+import { toggleFavoriteModel } from '../../core/ai/assistant.ts'
 import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, enabledAiRecipes, renderAiRecipePrompt, unknownRawVariables, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { pickOne } from '../chrome/pick-one.ts'
-import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
+import { dirPickButton, setDirPickLabel } from '../chrome/dir-pick.ts'
 import { PROPOSABLE_COMMANDS } from '../../core/commands/capabilities.ts'
 import { DECL_BY_NAME } from '../../core/commands/decls.ts'
+import type { AssistantModelChoice } from '../overlay/assistant-model-picker.ts'
 
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { Row } from '../overlay/layers.ts'
+import { AiProvidersView, configTitle, type AiProviderDeps } from './ai-providers.ts'
+import { AiAgentsView, type AiAgentsBridge } from './ai-agents.ts'
+import {
+  AiMcpView,
+  AiSkillsView,
+  AiWebView,
+  type AiCapabilitiesDeps,
+  type McpProbeView,
+} from './ai-capabilities.ts'
+import type { AgentSkillsSnapshot } from '../../core/ai/skills.ts'
+import type { ExternalMcpServer } from '../../core/ai/mcp-servers.ts'
+import type { AiWebPrefs, WebSearchOutcome } from '../../core/ai/web.ts'
+import { openSettingsModelPicker, type SettingsModelPickerHandle } from './model-choice-picker.ts'
 
 type AiAuthMode = 'ask' | 'off'
 type RecipeContextKey = 'blocks' | 'children' | 'candidates'
@@ -46,15 +67,6 @@ const RECIPE_BUDGET_FIELDS: readonly { key: RecipeBudgetKey; label: MsgId }[] = 
   { key: 'maxChars', label: 'ui.ai.recipeBudget.maxChars' },
 ]
 
-/**
- * 折叠态是**这一次会话的界面状态**，不落库也不落设备态。
- *
- * 但它要跟着「离开再回来」走：设置面每次露面都重建一棵（装配层每次 render 新建
- * `SettingsFace`），放进面板实例里会让「折好 → 切走 → 回来」又全部展开。
- * 新建的配置不在表里 ⇒ 默认展开（先填字段的那条路不能多一次点击）。
- */
-const collapsedConfigIds = new Set<string>()
-
 function infoTip(id: MsgId): HTMLElement {
   const el = document.createElement('span')
   el.className = 'ai-info'
@@ -66,6 +78,8 @@ function infoTip(id: MsgId): HTMLElement {
 }
 
 function sectionHead(titleId: MsgId, tipId: MsgId, extra?: HTMLElement): HTMLElement {
+  const wrap = document.createElement('div')
+  wrap.className = 'ai-section-intro'
   const head = document.createElement('div')
   head.className = 'ai-sec-head'
   const title = document.createElement('h2')
@@ -73,27 +87,15 @@ function sectionHead(titleId: MsgId, tipId: MsgId, extra?: HTMLElement): HTMLEle
   title.textContent = t(titleId)
   head.append(title, infoTip(tipId))
   if (extra) head.append(extra)
-  return head
+  const desc = document.createElement('p')
+  desc.className = 'settings-hint ai-section-desc'
+  desc.textContent = t(tipId)
+  wrap.append(head, desc)
+  return wrap
 }
 
-
 /** 面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
-export interface AiConfigDeps {
-  /** 现在的设备偏好（活引用） */
-  ai: () => AiPrefs
-  /** 整份写回（装配层落盘） */
-  saveAi: (next: AiPrefs) => void
-  /** 这条配置有没有密钥 */
-  hasSecret: (configId: string) => Promise<boolean>
-  /** 写／清密钥（空串＝清空） */
-  setSecret: (configId: string, secret: string) => Promise<{ ok: boolean }>
-  /** 探针（主进程发请求）；`models` 是端点报的可用模型 */
-  probe: (cfg: { id: string; baseUrl: string; model?: string }) => Promise<{ ok: boolean; models?: string[]; reason?: string }>
-  toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
-  /** 危险动作确认（删除一条配置）；缺省就直接删 */
-  confirm?: (o: { title: string; body?: string; confirmLabel: string; danger?: boolean; onConfirm: () => void }) => void
-  /** 生成新配置 id（装配层给；组件不造 id） */
-  newId: () => string
+export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge {
   /** 这个宿主能不能调模型（web 没有桥） */
   available?: () => boolean
   /** 现在的自定义配方（内置配方由 allAiRecipes 并入） */
@@ -105,15 +107,10 @@ export interface AiConfigDeps {
   saveAiMenuRecipes: (ids: readonly string[]) => void
   /** 常开多选菜单：勾选即回写，菜单不关（与自动化步骤菜单同一条原语） */
   openMenu: (rows: Row[], onPick: (row: Row) => void, title: string, keepOpen?: boolean) => { setRows(rows: Row[]): void }
-  /** 模型目录（拉取结果／手填清单，随账号增长）：可搜索目录菜单 */
-  openDirMenu: OpenDirMenu
   /** 字段定义（配方「读哪些属性」的多选候选） */
   propertyDefs?: () => readonly { id: string; label: string }[]
   /** 图标选择器（配方自己的脸；与块脸/选项图标同一份目录） */
   pickIcon?: (anchor: DOMRect, current: string, onPick: (icon: string) => void, trigger?: HTMLElement) => void
-  /** 这台机器的默认模型；缺省＝第一条配置 */
-  defaultModel: () => AiModelPick | undefined
-  saveDefaultModel: (pick: AiModelPick | undefined) => void
   /** 配方级模型覆盖（设备态，按库态配方 id 索引） */
   recipeModel: (recipeId: string) => AiModelPick | undefined
   saveRecipeModel: (recipeId: string, pick: AiModelPick | undefined) => void
@@ -122,53 +119,63 @@ export interface AiConfigDeps {
   /** 设备侧的问模型确认档（不进库） */
   aiAuthMode: () => AiAuthMode
   saveAiAuthMode: (next: AiAuthMode) => void
+  /** Agent Skills / 外部 MCP / 网页工具三页的桥（装配层给） */
+  skills?: () => AgentSkillsSnapshot
+  refreshSkills?: () => Promise<AgentSkillsSnapshot | void>
+  locateBlock?: (id: string) => void
+  mcpProbe?: (server: ExternalMcpServer) => Promise<McpProbeView>
+  webTest?: (cfg: AiWebPrefs, query: string) => Promise<WebSearchOutcome>
 }
 
-/** 显示名：起过名用名字、否则退到端点；两者都空（刚建、还没填）也要有字 */
-function configTitle(cfg: AiConfig): string {
-  const label = aiConfigLabel(cfg)
-  return label !== '' ? label : t('ui.ai.configUntitled')
-}
+type AiTab = 'providers' | 'agents' | 'model' | 'recipes' | 'skills' | 'mcp' | 'web'
 
-/** 失败码 → 一句人话 */
-function reasonText(reason: string | undefined): string {
-  switch (reason) {
-    case 'auth':
-      return t('ui.ai.errAuth')
-    case 'no-key':
-      return t('ui.ai.noKey')
-    case 'bad-model':
-      return t('ui.ai.errBadModel')
-    case 'rate-limited':
-      return t('ui.ai.errRateLimited')
-    case 'network':
-      return t('ui.ai.errNetwork')
-    case 'timeout':
-      return t('ui.ai.errTimeout')
-    case 'bad-response':
-      return t('ui.ai.errBadResponse')
-    case 'no-config':
-      return t('ui.ai.noConfig')
-    default:
-      return t('ui.ai.errIncomplete')
-  }
-}
+const AI_TABS: readonly { tab: AiTab; label: MsgId; icon: IconName }[] = [
+  { tab: 'providers', label: 'ui.ai.tab.providers', icon: 'plug' },
+  { tab: 'agents', label: 'ui.ai.tab.agents', icon: 'bot' },
+  { tab: 'model', label: 'ui.ai.tab.model', icon: 'cpu' },
+  { tab: 'recipes', label: 'ui.ai.tab.recipes', icon: 'wand-sparkles' },
+  { tab: 'skills', label: 'ui.ai.tab.skills', icon: 'book-open' },
+  { tab: 'mcp', label: 'ui.ai.tab.mcp', icon: 'server' },
+  { tab: 'web', label: 'ui.ai.tab.web', icon: 'globe' },
+]
 
 export class AiConfigPanel {
   readonly root: HTMLElement
   private readonly deps: AiConfigDeps
-  /** 每条配置的密钥「有没有」（异步问出来的；没问到按没有画） */
-  private readonly hasSecret = new Map<string, boolean>()
+  private readonly providers: AiProvidersView
+  private readonly agents: AiAgentsView
+  private readonly skillsView: AiSkillsView
+  private readonly mcpView: AiMcpView
+  private readonly webView: AiWebView
+  private readonly tabsEl: HTMLElement
+  private readonly bodyEl: HTMLElement
+  private readonly tabButtons = new Map<AiTab, HTMLButtonElement>()
+  private activeTab: AiTab = 'providers'
   /** 当前展开的配方卡（一次只开一台，避免两处同时编辑） */
-  /** Newly created recipe id whose editor should open after render. */
   private newRecipeId: string | null = null
   private openRecipeId: string | null = null
+  private modelPicker: SettingsModelPickerHandle | null = null
   private disposed = false
 
   constructor(deps: AiConfigDeps) {
     this.deps = deps
+    this.providers = new AiProvidersView(deps)
+    this.agents = new AiAgentsView(deps)
+    const capDeps = deps as AiConfigDeps & AiCapabilitiesDeps
+    this.skillsView = new AiSkillsView(capDeps)
+    this.mcpView = new AiMcpView(capDeps)
+    this.webView = new AiWebView(capDeps)
     this.root = document.createElement('div')
     this.root.className = 'ai-config'
+    this.tabsEl = document.createElement('div')
+    this.tabsEl.className = 'ai-config-tabs'
+    this.tabsEl.setAttribute('role', 'tablist')
+    this.tabsEl.setAttribute('aria-label', t('ui.settings.tab.ai'))
+    this.bodyEl = document.createElement('div')
+    this.bodyEl.className = 'ai-config-tab-body'
+    this.bodyEl.id = 'ai-config-tab-body'
+    this.root.append(this.tabsEl, this.bodyEl)
+    this.buildTabs()
   }
 
   mount(host: HTMLElement): void {
@@ -176,24 +183,83 @@ export class AiConfigPanel {
     this.render()
   }
 
-  /** 密钥状态是异步的：先画一帧，问到再重画 */
+  /** 密钥状态是异步的：问到再按 id 更新当前编辑区，不重画整棵树 */
   async refresh(): Promise<void> {
-    const cfgIds = this.deps.ai().configs.map((c) => c.id)
-    await Promise.all(
-      cfgIds.map(async (id) => {
-        const has = await this.deps.hasSecret(id).catch(() => false)
-        this.hasSecret.set(id, has)
-      }),
-    )
-    if (!this.disposed) this.render()
+    if (this.disposed) return
+    await this.providers.refreshSecrets()
   }
 
   dispose(): void {
     this.disposed = true
+    this.closeModelPicker()
+    this.providers.dispose()
+    this.agents.dispose()
+    this.skillsView.dispose()
+    this.mcpView.dispose()
+    this.webView.dispose()
     this.root.replaceChildren()
   }
 
+  private buildTabs(): void {
+    this.tabsEl.replaceChildren()
+    this.tabButtons.clear()
+    for (const { tab, label, icon } of AI_TABS) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ai-config-tab'
+      b.id = `ai-config-tab-${tab}`
+      b.dataset.aiTab = tab
+      b.setAttribute('role', 'tab')
+      b.setAttribute('aria-controls', this.bodyEl.id)
+      const iconEl = document.createElement('span')
+      iconEl.className = 'ai-config-tab-icon'
+      iconEl.setAttribute('aria-hidden', 'true')
+      renderIcon(iconEl, `lucide:${icon}`, icon, 'sm')
+      const labelEl = document.createElement('span')
+      labelEl.className = 'ai-config-tab-label'
+      labelEl.textContent = t(label)
+      b.append(iconEl, labelEl)
+      b.addEventListener('click', () => this.selectTab(tab))
+      b.addEventListener('keydown', (e) => this.onTabKey(e))
+      this.tabsEl.append(b)
+      this.tabButtons.set(tab, b)
+    }
+  }
+
+  private onTabKey(e: KeyboardEvent): void {
+    const index = AI_TABS.findIndex((x) => x.tab === this.activeTab)
+    let next = index
+    if (e.key === 'ArrowRight') next = (index + 1) % AI_TABS.length
+    else if (e.key === 'ArrowLeft') next = (index - 1 + AI_TABS.length) % AI_TABS.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = AI_TABS.length - 1
+    else return
+    e.preventDefault()
+    const target = AI_TABS[next]
+    if (!target) return
+    this.selectTab(target.tab)
+    this.tabButtons.get(target.tab)?.focus()
+  }
+
+  private paintTabs(): void {
+    for (const [tab, b] of this.tabButtons) {
+      const on = tab === this.activeTab
+      if (on) b.dataset.on = '1'
+      else delete b.dataset.on
+      b.setAttribute('aria-selected', String(on))
+      b.tabIndex = on ? 0 : -1
+    }
+  }
+
+  private selectTab(tab: AiTab): void {
+    if (tab === this.activeTab) return
+    this.activeTab = tab
+    this.paintTabs()
+    this.renderBody()
+  }
+
   render(): void {
+    if (this.disposed) return
     if (this.deps.available && !this.deps.available()) {
       const hint = document.createElement('p')
       hint.className = 'sync-hint'
@@ -201,404 +267,260 @@ export class AiConfigPanel {
       this.root.replaceChildren(hint)
       return
     }
-    const ai = this.deps.ai()
-    const parts: HTMLElement[] = [this.sectionConfigs(ai), this.sectionModel(ai), this.sectionRecipes()]
-    this.root.replaceChildren(...parts)
+    if (this.root.childElementCount === 0) this.root.append(this.tabsEl, this.bodyEl)
+    this.paintTabs()
+    this.renderBody()
+    void this.providers.refreshSecrets(true)
+  }
+
+  private renderBody(): void {
+    this.closeModelPicker()
+    this.bodyEl.setAttribute('role', 'tabpanel')
+    this.bodyEl.setAttribute('aria-labelledby', `ai-config-tab-${this.activeTab}`)
+    switch (this.activeTab) {
+      case 'providers': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-providers-sec'
+        sec.dataset.settings = 'ai-configs'
+        // 全局系统提示词放在提供商列表之前：每次对话/Agent 调用都从 system 最前面注入
+        sec.append(this.globalPromptCard(), sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
+        const host = document.createElement('div')
+        host.className = 'ai-providers-host'
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.providers.mount(host)
+        break
+      }
+      case 'model':
+        this.bodyEl.replaceChildren(this.sectionModel(this.deps.ai()))
+        break
+      case 'recipes':
+        this.bodyEl.replaceChildren(this.sectionRecipes())
+        break
+      case 'agents': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-agents-sec'
+        sec.dataset.settings = 'ai-agents'
+        const host = document.createElement('div')
+        host.className = 'ai-agents-host'
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.agents.mount(host)
+        break
+      }
+      case 'skills': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-cap-sec'
+        sec.dataset.settings = 'ai-skills'
+        const host = document.createElement('div')
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.skillsView.mount(host)
+        break
+      }
+      case 'mcp': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-cap-sec'
+        sec.dataset.settings = 'ai-mcp'
+        const host = document.createElement('div')
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.mcpView.mount(host)
+        break
+      }
+      case 'web': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-cap-sec'
+        sec.dataset.settings = 'ai-web'
+        const host = document.createElement('div')
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.webView.mount(host)
+        break
+      }
+    }
     this.afterRender()
-    // 密钥状态可能是第一次进这一页才要知道的
-    void this.refreshIfNeeded()
   }
 
-  private refreshIfNeeded(): void {
-    const missing = this.deps.ai().configs.filter((c) => !this.hasSecret.has(c.id))
-    if (missing.length > 0) void this.refresh()
-  }
+/* ---------------------------------------------------------- 全局系统提示词 */
 
-  /* ---------------------------------------------------------- 配置列表 */
-
-  private sectionConfigs(ai: AiPrefs): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    sec.dataset.settings = 'ai-configs'
-
-    sec.append(sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
-
-    if (ai.configs.length === 0) {
-      const empty = document.createElement('p')
-      empty.className = 'settings-hint'
-      empty.dataset.aiEmpty = ''
-      empty.textContent = t('ui.ai.empty')
-      sec.append(empty)
-    }
-
-    for (const cfg of ai.configs) sec.append(this.configCard(cfg))
-
-    const add = document.createElement('button')
-    add.type = 'button'
-    add.className = 'ui-btn sync-primary'
-    add.dataset.aiAdd = ''
-    add.textContent = t('ui.ai.add')
-    add.addEventListener('click', () => {
-      const next = this.deps.ai()
-      this.deps.saveAi({ ...next, configs: [...next.configs, emptyAiConfig(this.deps.newId())] })
-      this.render()
-    })
-    sec.append(add)
-    return sec
-  }
-
-  private configCard(cfg: AiConfig): HTMLElement {
-    const card = document.createElement('div')
-    card.className = 'ai-card'
-    card.dataset.aiConfig = cfg.id
-
-    const collapsed = collapsedConfigIds.has(cfg.id)
-    if (collapsed) card.dataset.collapsed = ''
-
-    const head = document.createElement('div')
-    head.className = 'ai-config-head'
-    const face = document.createElement('span')
-    face.className = 'ai-config-face'
-    renderIcon(face, 'lucide:cog', 'cog', 'sm')
-    const name = document.createElement('span')
-    name.className = 'settings-name ui-ellipsis ui-ellipsis-grow'
-    name.textContent = configTitle(cfg)
-    const status = document.createElement('span')
-    status.className = 'ai-config-status'
-    status.dataset.key = this.hasSecret.get(cfg.id) === true ? 'set' : 'missing'
-    status.dataset.tip = t(status.dataset.key === 'set' ? 'ui.ai.configKeySet' : 'ui.ai.configKeyMissing')
-    status.setAttribute('aria-label', status.dataset.tip)
-    renderIcon(status, 'lucide:key-round', 'key-round', 'sm')
-    const toggle = document.createElement('button')
-    toggle.type = 'button'
-    toggle.className = 'ui-btn ai-config-toggle'
-    toggle.dataset.aiConfigToggle = ''
-    toggle.dataset.tip = t(collapsed ? 'ui.ai.configExpand' : 'ui.ai.configCollapse')
-    toggle.setAttribute('aria-label', toggle.dataset.tip)
-    toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true')
-    renderIcon(toggle, collapsed ? 'lucide:chevron-right' : 'lucide:chevron-down', 'chevron-right', 'sm')
-    toggle.addEventListener('click', () => {
-      if (collapsedConfigIds.has(cfg.id)) collapsedConfigIds.delete(cfg.id)
-      else collapsedConfigIds.add(cfg.id)
-      this.render()
-    })
-    head.append(face, name, status, toggle)
-    card.append(head)
-
-    const body = document.createElement('div')
-    const bodyInner = document.createElement('div')
-    bodyInner.className = 'ai-config-body-inner'
-    body.append(bodyInner)
-    body.className = 'ai-config-body'
-    card.append(body)
-
-    const inputs = new Map<AiField, HTMLInputElement | HTMLButtonElement>()
-    const rows = new Map<AiField, HTMLElement>()
-    const issues = document.createElement('p')
-    issues.className = 'sync-hint sync-hint--warn'
-    issues.hidden = true
-
-    /** 整份写回这一条（其余配置原样） */
-    const persist = (): boolean => {
-      /**
-       * 现读这一条的模型表（不用渲染时的快照）：同一张卡上「拉取模型」与改名可能先后发生，
-       * 用快照会把刚拉到的模型表写回成旧的那份。
-       */
-      const current = this.deps.ai().configs.find((c) => c.id === cfg.id) ?? cfg
-      const patch: AiConfig = {
-        id: cfg.id,
-        name: inputs.get('name')!.value.trim(),
-        baseUrl: normalizeBaseUrl(inputs.get('baseUrl')!.value),
-        models: current.models,
-        defaultModel: inputs.get('defaultModel')!.value.trim(),
-      }
-      /**
-       * 校验拿 `this.deps.ai().configs`（现读）：同一张卡上两条配置可能刚被改名，
-       * 用渲染时的快照会把「重名」判在已经不存在的旧名字上。
-       */
-      const found = validateAiConfig(patch, this.deps.ai().configs)
-      for (const row of rows.values()) row.classList.remove('sync-row--bad')
-      if (found.length > 0) {
-        for (const i of found) if (i.field) rows.get(i.field)?.classList.add('sync-row--bad')
-        issues.hidden = false
-        issues.textContent = found.map((i) => t(i.message)).join('；')
-        return false
-      }
-      issues.hidden = true
-      const next = this.deps.ai()
-      this.deps.saveAi({ ...next, configs: next.configs.map((c) => (c.id === cfg.id ? patch : c)) })
-      return true
-    }
-
-    /**
-     * **校验不过时按钮也要说话**。
-     *
-     * 只把那一行标红是不够的：红边框在四行里很容易被忽略，用户读到的是「点了没反应」。
-     * 按钮类动作（拉取模型／测试）在返回前给一句汇总，行内红框仍然保留（指出是哪一格）。
-     */
-    const persistOrExplain = (): boolean => {
-      if (persist()) return true
-      const text = issues.textContent ?? ''
-      this.deps.toast?.(text !== '' ? text : t('ui.ai.errIncomplete'), 'warn')
-      return false
-    }
-
-    const field = (
-      key: AiField,
-      label: string,
-      value: string,
-      opts?: { placeholder?: string; password?: boolean },
-    ): HTMLInputElement => {
-      const row = document.createElement('div')
-      row.className = 'sync-row'
-      row.dataset.aiFieldRow = key
-      const lab = document.createElement('label')
-      lab.className = 'settings-label'
-      lab.textContent = label
-      const inp = document.createElement('input')
-      inp.className = 'ui-field'
-      inp.type = opts?.password === true ? 'password' : 'text'
-      inp.value = value
-      inp.dataset.aiField = key
-      if (opts?.placeholder) inp.placeholder = opts.placeholder
-      inp.addEventListener('blur', () => {
-        persist()
+  private globalPromptCard(): HTMLElement {
+    const ai = this.deps.ai()
+    const card = document.createElement('section')
+    card.className = 'ai-cap-card ai-global-prompt'
+    card.dataset.aiGlobalPrompt = ''
+    const title = document.createElement('h3')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.ai.globalPrompt.title')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.ai.globalPrompt.hint')
+    const label = document.createElement('label')
+    label.className = 'settings-label'
+    label.textContent = t('ui.ai.globalPrompt.label')
+    const textarea = document.createElement('textarea')
+    textarea.className = 'ui-field ai-cap-textarea'
+    textarea.id = 'ai-global-system-prompt'
+    textarea.rows = 4
+    textarea.spellcheck = false
+    textarea.dataset.aiGlobalPromptInput = ''
+    textarea.placeholder = t('ui.ai.globalPrompt.placeholder')
+    textarea.value = ai.globalSystemPrompt ?? ''
+    label.htmlFor = textarea.id
+    const fieldRow = document.createElement('div')
+    fieldRow.className = 'ai-cap-field'
+    fieldRow.append(label, textarea)
+    const meta = document.createElement('p')
+    meta.className = 'settings-hint ai-cap-meta'
+    const syncMeta = (): void => {
+      meta.textContent = t('ui.ai.globalPrompt.count', {
+        n: String(textarea.value.length),
+        max: String(GLOBAL_SYSTEM_PROMPT_MAX_CHARS),
       })
-      row.append(lab, inp)
-      rows.set(key, row)
-      inputs.set(key, inp)
-      bodyInner.append(row)
-      return inp
     }
-
-    const nameInput = field('name', t('ui.ai.name'), cfg.name, { placeholder: t('ui.ai.namePlaceholder') })
-    nameInput.addEventListener('input', () => { name.textContent = configTitle({ ...cfg, name: nameInput.value }) })
-    field('baseUrl', t('ui.ai.baseUrl'), cfg.baseUrl, { placeholder: t('ui.ai.baseUrlPlaceholder') })
-    /**
-     * 密钥格：**永不回显**。有值就留占位，输入框永远空着（屏幕上没有明文这个泄漏面）。
-     * 留空 ＝ 不改；换密钥就重新输入一次。
-     *
-     * 它不走 `field()`：密钥不是 `AiConfig` 的一格（不进偏好、不进导出），
-     * 所以没有 `AiField` 这个键——单独一行、单独一条写路径，保存时也不参与整份校验。
-     */
-    const keyRow = document.createElement('div')
-    keyRow.className = 'sync-row'
-    keyRow.dataset.aiFieldRow = 'apiKey'
-    const keyLabel = document.createElement('label')
-    keyLabel.className = 'settings-label'
-    keyLabel.textContent = t('ui.ai.apiKey')
-    const keyInput = document.createElement('input')
-    keyInput.className = 'ui-field'
-    keyInput.type = 'password'
-    keyInput.value = ''
-    keyInput.dataset.aiSecret = ''
-    keyInput.placeholder = this.hasSecret.get(cfg.id) === true ? '••••••••' : t('ui.ai.apiKeyPlaceholder')
-    keyInput.addEventListener('blur', () => {
-      const v = keyInput.value
-      if (v === '') return
-      void this.deps.setSecret(cfg.id, v).then((r) => {
-        if (!r.ok) {
-          this.deps.toast?.(t('ui.ai.saveFailed'), 'warn')
-          return
-        }
-        this.hasSecret.set(cfg.id, true)
-        keyInput.value = ''
-        keyInput.placeholder = '••••••••'
-      })
-    })
-    keyRow.append(keyLabel, keyInput)
-    bodyInner.append(keyRow)
-    /**
-     * **默认模型**：有列表就用下拉，没有就手填。
-     *
-     * 两个都要，不是二选一：`/models` 是便利（省得记名字），但有的端点不提供它，
-     * 或者列表里没有你要的那个（自建别名、刚上线的模型）——那时手填是唯一的路。
-     * 所以「拉取模型」的产出不是「一个值」，是**把这一格换成下拉**。
-     */
-    const modelRow = document.createElement('div')
-    modelRow.className = 'sync-row'
-    modelRow.dataset.aiFieldRow = 'defaultModel'
-    const modelLabel = document.createElement('label')
-    modelLabel.className = 'settings-label'
-    modelLabel.textContent = t('ui.ai.defaultModel')
-    const models = this.deps.ai().configs.find((c) => c.id === cfg.id)?.models ?? cfg.models
-    let modelInput: HTMLInputElement | HTMLButtonElement
-    if (models.length > 0) {
-      const effective = cfg.defaultModel !== '' ? cfg.defaultModel : (models[0] ?? '')
-      const saveModel = (v: string): void => {
-        const next = this.deps.ai()
-        this.deps.saveAi({
-          ...next,
-          configs: next.configs.map((c) => (c.id === cfg.id ? { ...c, defaultModel: v } : c)),
-        })
-      }
-      const btn = dirPickButton({
-        className: 'ui-field',
-        ariaLabel: t('ui.ai.defaultModel'),
-        label: effective,
-        chevron: true,
-        onOpen: (trigger) => {
-          this.deps.openDirMenu({
-            trigger,
-            title: t('ui.ai.defaultModel'),
-            current: effective,
-            options: [
-              ...models.map((m) => ({ id: m, label: m })),
-              // 当前值是手填的、不在列表里 ⇒ 留着它（不静默把用户的输入换成第一个）
-              ...(cfg.defaultModel !== '' && !models.includes(cfg.defaultModel)
-                ? [{ id: cfg.defaultModel, label: cfg.defaultModel }]
-                : []),
-            ],
-            onPick: (v) => {
-              saveModel(v)
-              // persist() 按 inputs 表的 .value 整份写回：按钮的值必须跟手势同步，
-              // 否则下一次 persist 会把旧默认模型写回去
-              btn.value = v
-              setDirPickLabel(btn, v)
-            },
-          })
-        },
-      })
-      btn.value = effective
-      btn.dataset.aiField = 'defaultModel'
-      modelInput = btn
-    } else {
-      const inp = document.createElement('input')
-      inp.className = 'ui-field'
-      inp.type = 'text'
-      inp.value = cfg.defaultModel
-      inp.placeholder = t('ui.ai.defaultModelPlaceholder')
-      inp.dataset.aiField = 'defaultModel'
-      inp.addEventListener('blur', () => {
-        persist()
-      })
-      modelInput = inp
-    }
-    rows.set('defaultModel', modelRow)
-    inputs.set('defaultModel', modelInput)
-    modelRow.append(modelLabel, modelInput)
-    bodyInner.append(modelRow)
-
-    bodyInner.append(issues)
-
+    textarea.addEventListener('input', syncMeta)
+    syncMeta()
     const actions = document.createElement('div')
-    actions.className = 'sync-actions-row'
-
-    const fetchBtn = document.createElement('button')
-    fetchBtn.type = 'button'
-    fetchBtn.className = 'ui-btn'
-    fetchBtn.dataset.aiFetch = ''
-    fetchBtn.textContent = t('ui.ai.fetchModels')
-    fetchBtn.addEventListener('click', () => {
-      if (!persistOrExplain()) return
-      fetchBtn.disabled = true
-      fetchBtn.textContent = t('ui.ai.fetching')
-      const now = this.deps.ai().configs.find((c) => c.id === cfg.id) ?? cfg
-      void this.deps.probe({ id: cfg.id, baseUrl: now.baseUrl, model: now.defaultModel }).then((r) => {
-        fetchBtn.disabled = false
-        fetchBtn.textContent = t('ui.ai.fetchModels')
-        if (!r.ok) {
-          this.deps.toast?.(t('ui.ai.fetchFail', { reason: reasonText(r.reason) }), 'warn')
-          return
-        }
-        const models = r.models ?? []
-        if (models.length === 0) {
-          /**
-           * **端点不提供 `/models`**（不少本地推理服务如此）。这不是失败：探针已经通了，
-           * 只是没有清单可列。这时该说的是「手填模型名」，而不是报一个「拉不到」让用户
-           * 以为配置错了——那会把一条正常的端点判成坏的。
-           */
-          this.deps.toast?.(t('ui.ai.fetchNoList'), 'info')
-          return
-        }
-        const next = this.deps.ai()
-        this.deps.saveAi({
-          ...next,
-          configs: next.configs.map((c) =>
-            c.id === cfg.id
-              ? { ...c, models, defaultModel: c.defaultModel !== '' && models.includes(c.defaultModel) ? c.defaultModel : models[0]! }
-              : c,
-          ),
-        })
-        this.deps.toast?.(t('ui.ai.fetchOk', { n: String(models.length) }), 'ok')
-        // 面板可能在请求期间被切页拆掉：那时不重画（`render` 会往游离树里画）
-        if (!this.disposed) this.render()
-      })
-    })
-
-    const testBtn = document.createElement('button')
-    testBtn.type = 'button'
-    testBtn.className = 'ui-btn'
-    testBtn.dataset.aiTest = ''
-    testBtn.textContent = t('ui.ai.test')
-    testBtn.addEventListener('click', () => {
-      if (!persistOrExplain()) return
-      testBtn.disabled = true
-      testBtn.textContent = t('ui.ai.testing')
-      const now = this.deps.ai().configs.find((c) => c.id === cfg.id) ?? cfg
-      void this.deps.probe({ id: cfg.id, baseUrl: now.baseUrl, model: now.defaultModel }).then((r) => {
-        testBtn.disabled = false
-        testBtn.textContent = t('ui.ai.test')
-        this.deps.toast?.(r.ok ? t('ui.ai.testOk') : t('ui.ai.testFail', { reason: reasonText(r.reason) }), r.ok ? 'ok' : 'warn')
-      })
-    })
-
-    const remove = document.createElement('button')
-    remove.type = 'button'
-    remove.className = 'ui-btn'
-    remove.dataset.aiRemove = ''
-    remove.textContent = t('ui.ai.remove')
-    remove.addEventListener('click', () => {
-      const doRemove = (): void => {
-        void this.deps.setSecret(cfg.id, '').catch(() => undefined)
-        const next = this.deps.ai()
-        const recipeModels = Object.fromEntries(
-          Object.entries(next.recipeModels ?? {}).filter(([, p]) => p.configId !== cfg.id),
-        )
-        this.deps.saveAi({
-          configs: next.configs.filter((c) => c.id !== cfg.id),
-          ...(next.defaultModel && next.defaultModel.configId !== cfg.id ? { defaultModel: next.defaultModel } : {}),
-          ...(Object.keys(recipeModels).length > 0 ? { recipeModels } : {}),
-          authMode: next.authMode,
-        })
-        this.hasSecret.delete(cfg.id)
-        collapsedConfigIds.delete(cfg.id)
-        this.render()
+    actions.className = 'ai-cap-actions'
+    const save = document.createElement('button')
+    save.type = 'button'
+    save.className = 'ui-btn sync-primary'
+    save.dataset.aiGlobalPromptSave = ''
+    const icon = document.createElement('span')
+    icon.className = 'ai-cap-btn-icon'
+    renderIcon(icon, 'lucide:circle-check', 'circle-check', 'sm')
+    save.append(icon, document.createTextNode(t('ui.ai.globalPrompt.save')))
+    const persist = (): void => {
+      const clean = normalizeGlobalSystemPrompt(textarea.value)
+      const next: AiPrefs = { ...this.deps.ai() }
+      if (clean !== '') next.globalSystemPrompt = clean
+      else delete next.globalSystemPrompt
+      this.deps.saveAi(next)
+      textarea.value = clean
+      syncMeta()
+      this.deps.toast?.(t('ui.ai.globalPrompt.saved'), 'ok')
+    }
+    save.addEventListener('click', persist)
+    textarea.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault()
+        persist()
       }
-      if (this.deps.confirm) {
-        this.deps.confirm({
-          title: t('ui.ai.removeConfirm', { name: configTitle(cfg) }),
-          body: t('ui.ai.removeConfirmBody'),
-          confirmLabel: t('ui.ai.remove'),
-          danger: true,
-          onConfirm: doRemove,
-        })
-      } else doRemove()
     })
-
-    actions.append(fetchBtn, testBtn, remove)
-    bodyInner.append(actions)
+    actions.append(save)
+    card.append(title, hint, fieldRow, meta, actions)
     return card
   }
 
-  /* ---------------------------------------------------------- 模型 */
+/* ---------------------------------------------------------- 模型 */
 
-  /** 「配置 × 模型」压成一级选项：读到的是「哪条配置的哪个模型」 */
-  private modelOptions(ai: AiPrefs, autoLabel: string): { value: string; label: string }[] {
-    const options: { value: string; label: string }[] = [{ value: '', label: autoLabel }]
+  private closeModelPicker(): void {
+    this.modelPicker?.destroy()
+    this.modelPicker = null
+  }
+
+  /** 设置页模型候选：按配置分组；停用配置保留但禁用；值统一为 `configId:model`（与收藏/最近同形） */
+  private modelChoices(ai: AiPrefs): AssistantModelChoice[] {
+    const out: AssistantModelChoice[] = []
     for (const cfg of ai.configs) {
-      const label = configTitle(cfg)
-      for (const model of cfg.models.length > 0 ? cfg.models : cfg.defaultModel !== '' ? [cfg.defaultModel] : []) {
-        options.push({ value: `${cfg.id}|${model}`, label: `${label} · ${model}` })
+      const providerName = configTitle(cfg)
+      const enabled = isAiConfigEnabled(cfg)
+      const models = [...cfg.models]
+      if (cfg.defaultModel !== '' && !models.includes(cfg.defaultModel)) models.unshift(cfg.defaultModel)
+      const add = (model: string): void => {
+        const slash = model.indexOf('/')
+        const split = (cfg.agent === 'opencode' || cfg.agent === 'deepseek-harness') && slash > 0
+          ? { subProvider: model.slice(0, slash), modelName: model.slice(slash + 1) }
+          : { modelName: model }
+        const name = model !== '' ? model : t('ui.ai.modelUnset')
+        out.push({
+          value: `${cfg.id}:${model}`,
+          label: `${providerName} · ${name}${enabled ? '' : ` · ${t('ui.ai.providerDisabled')}`}`,
+          providerKey: cfg.id,
+          providerName,
+          modelName: split.modelName,
+          ...(cfg.agent !== undefined ? { agent: cfg.agent } : {}),
+          ...(split.subProvider !== undefined ? { subProvider: split.subProvider } : {}),
+          ...(!enabled ? { disabled: true } : {}),
+          favoriteable: model !== '',
+        })
       }
+      if (models.length === 0) add('')
+      else for (const model of models) add(model)
     }
-    return options
+    return out
   }
 
   private pickFromModelValue(v: string): AiModelPick | undefined {
     if (v === '') return undefined
-    const [configId, model] = v.split('|')
+    const at = v.indexOf(':')
+    if (at <= 0) return undefined
+    const configId = v.slice(0, at)
+    const model = v.slice(at + 1)
     return configId ? { configId, ...(model ? { model } : {}) } : undefined
+  }
+
+  /** 把一条 pick 写成选项值；没写模型的 pick 用该配置的实际默认模型对照 */
+  private modelValueOfPick(ai: AiPrefs, pick: AiModelPick | undefined): string {
+    if (!pick) return ''
+    const cfg = ai.configs.find((c) => c.id === pick.configId)
+    if (!cfg) return ''
+    if (pick.model !== undefined) return `${cfg.id}:${pick.model}`
+    const model = cfg.defaultModel || cfg.models[0] || ''
+    return `${cfg.id}:${model}`
+  }
+
+  /** 触发按钮上的人话：选项表里没有的旧选择（手填模型/停用配置/空模型）也要说真话，不冒充「自动」 */
+  private modelLabelForPick(ai: AiPrefs, pick: AiModelPick | undefined, autoLabel: string): string {
+    if (!pick) return autoLabel
+    const cfg = ai.configs.find((c) => c.id === pick.configId)
+    if (!cfg) return autoLabel
+    const model = pick.model ?? (cfg.defaultModel || cfg.models[0] || t('ui.ai.modelUnset'))
+    return `${configTitle(cfg)} · ${model}${isAiConfigEnabled(cfg) ? '' : ` · ${t('ui.ai.providerDisabled')}`}`
+  }
+
+  private openModelChoicePicker(args: {
+    id: string
+    trigger: HTMLElement
+    autoLabel: string | null
+    selected: string
+    onChoose: (value: string) => void
+  }): void {
+    this.closeModelPicker()
+    const ai = this.deps.ai()
+    const leading: AssistantModelChoice[] = args.autoLabel === null
+      ? []
+      : [{
+          value: '',
+          label: args.autoLabel,
+          providerKey: '__auto__',
+          providerName: t('ui.ai.model'),
+          modelName: args.autoLabel,
+          favoriteable: false,
+        }]
+    this.modelPicker = openSettingsModelPicker({
+      id: args.id,
+      trigger: args.trigger,
+      choices: this.modelChoices(ai),
+      leading,
+      selected: args.selected,
+      favorites: () => this.deps.ai().favoriteModels ?? [],
+      recent: () => this.deps.recentModels(),
+      onChoose: value => {
+        args.onChoose(value)
+      },
+      onToggleFavorite: value => {
+        const cur = this.deps.ai()
+        const favorites = toggleFavoriteModel(cur.favoriteModels, value)
+        const next: AiPrefs = { ...cur }
+        if (favorites.length > 0) next.favoriteModels = favorites
+        else delete next.favoriteModels
+        this.deps.saveAi(next)
+      },
+      onClose: () => {
+        this.modelPicker = null
+      },
+    })
   }
 
   /** 多选原语：一行「标签 ＋ 已选摘要」，点开是常开勾选菜单（不改几何） */
@@ -663,41 +585,83 @@ export class AiConfigPanel {
 
     const row = document.createElement('div')
     row.className = 'sync-row ai-scene-row'
-    const lab = document.createElement('label')
+    const lab = document.createElement('span')
     lab.className = 'settings-label'
     lab.textContent = t('ui.ai.model')
     const pick = ai.defaultModel
-    const current = pick ? `${pick.configId}|${pick.model ?? ''}` : ''
-    const options = this.modelOptions(ai, t('ui.ai.modelAuto'))
+    const autoLabel = t('ui.ai.modelAuto')
+    const current = this.modelValueOfPick(ai, pick)
+    const warning = document.createElement('p')
+    warning.className = 'settings-hint sync-hint--warn'
+    warning.dataset.aiDefaultWarning = ''
+    warning.textContent = t('ui.ai.defaultDisabledHint')
+    const explicitCfg = pick ? ai.configs.find((c) => c.id === pick.configId) : undefined
+    warning.hidden = !(explicitCfg !== undefined && !isAiConfigEnabled(explicitCfg))
+
+    const updateWarning = (nextPick: AiModelPick | undefined): void => {
+      const live = this.deps.ai()
+      const nextCfg = nextPick ? live.configs.find((c) => c.id === nextPick.configId) : undefined
+      warning.hidden = !(nextCfg !== undefined && !isAiConfigEnabled(nextCfg))
+    }
+
     const sel = dirPickButton({
       className: 'ui-field',
       ariaLabel: t('ui.ai.model'),
-      label: options.find((o) => o.value === current)?.label ?? (options[0]?.label ?? ''),
+      label: this.modelLabelForPick(ai, pick, autoLabel),
       chevron: true,
       onOpen: (btn) => {
-        this.deps.openDirMenu({
+        const live = this.deps.ai()
+        this.openModelChoicePicker({
+          id: 'ai-default-model-picker',
           trigger: btn,
-          title: t('ui.ai.model'),
-          current: options.some((o) => o.value === current) ? current : '',
-          options: options.map((o) => ({ id: o.value, label: o.label })),
-          onPick: (v) => {
-            this.deps.saveDefaultModel(this.pickFromModelValue(v))
-            setDirPickLabel(btn, options.find((o) => o.value === v)?.label ?? (options[0]?.label ?? ''))
+          autoLabel,
+          selected: this.modelValueOfPick(live, live.defaultModel),
+          onChoose: (v) => {
+            const nextPick = this.pickFromModelValue(v)
+            this.deps.saveDefaultModel(nextPick)
+            btn.value = v
+            setDirPickLabel(btn, this.modelLabelForPick(this.deps.ai(), nextPick, autoLabel))
+            updateWarning(nextPick)
           },
         })
       },
     })
+    sel.value = current
     sel.dataset.aiDefaultModel = ''
     row.append(lab, sel)
-    sec.append(row)
+    sec.append(row, warning)
 
     if (ai.configs.length === 0) {
       const hint = document.createElement('p')
       hint.className = 'settings-hint'
       hint.textContent = t('ui.ai.modelNoConfig')
       sec.append(hint)
+    } else if (!ai.configs.some((c) => isAiConfigEnabled(c))) {
+      const hint = document.createElement('p')
+      hint.className = 'settings-hint'
+      hint.textContent = t('ui.ai.noEnabled')
+      sec.append(hint)
     }
-    sec.append(this.recipeAuthRow())
+
+    const overrides = document.createElement('div')
+    overrides.className = 'ai-model-overrides'
+    const title = document.createElement('h3')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.ai.recipeOverrides')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.ai.recipeOverridesHint')
+    overrides.append(title, hint)
+    const recipes = allAiRecipes(this.deps.aiRecipes())
+    if (recipes.length === 0) {
+      const empty = document.createElement('p')
+      empty.className = 'settings-hint'
+      empty.textContent = t('ui.ai.recipeEmpty')
+      overrides.append(empty)
+    } else {
+      for (const recipe of recipes) overrides.append(this.recipeOverrideRow(recipe))
+    }
+    sec.append(overrides)
     return sec
   }
 
@@ -708,7 +672,7 @@ export class AiConfigPanel {
     sec.className = 'settings-sec'
     sec.dataset.settings = 'ai-recipes'
 
-    sec.append(sectionHead('ui.ai.recipes', 'ui.ai.recipesHint'), this.recipeCreateRow())
+    sec.append(sectionHead('ui.ai.recipes', 'ui.ai.recipesHint'), this.recipeCreateRow(), this.recipeAuthRow())
 
     const recipes = allAiRecipes(this.deps.aiRecipes())
     if (recipes.length === 0) {
@@ -754,7 +718,7 @@ export class AiConfigPanel {
     this.deps.saveAiRecipes([...this.deps.aiRecipes(), next])
     this.newRecipeId = id
     this.openRecipeId = id
-    this.render()
+    this.renderBody()
   }
 
   private recipeAuthRow(): HTMLElement {
@@ -811,7 +775,7 @@ export class AiConfigPanel {
         .map((r) => r.id)
         .filter((id) => next.has(id))
       this.deps.saveAiMenuRecipes(ordered)
-      this.render()
+      this.renderBody()
     })
     return btn
   }
@@ -865,7 +829,7 @@ export class AiConfigPanel {
 
     const meta = document.createElement('div')
     meta.className = 'ai-recipe-meta'
-    meta.append(actions, this.recipeModelRow(recipe))
+    meta.append(actions)
     identity.append(badges)
     head.append(identity, meta)
     card.append(head)
@@ -873,34 +837,41 @@ export class AiConfigPanel {
     return card
   }
 
-  /** 配方级模型覆盖：设备态，共享配方不带模型（标签写明只在这台机器生效） */
-  private recipeModelRow(recipe: AiRecipe): HTMLElement {
+  /** 配方级模型覆盖：默认模型页列出一份配方一格（设备态，共享配方不带模型） */
+  private recipeOverrideRow(recipe: AiRecipe): HTMLElement {
     const row = document.createElement('div')
-    row.className = 'ai-recipe-model'
-    const lab = document.createElement('label')
-    lab.className = 'settings-label'
-    lab.textContent = t('ui.ai.recipeModel')
+    row.className = 'sync-row ai-scene-row ai-override-row'
+    row.dataset.aiRecipeOverride = recipe.id
+    const lab = document.createElement('span')
+    lab.className = 'settings-label ai-override-name ui-ellipsis'
+    lab.textContent = aiRecipeLabel(recipe)
+    const ai = this.deps.ai()
     const override = this.deps.recipeModel(recipe.id)
-    const current = override ? `${override.configId}|${override.model ?? ''}` : ''
-    const options = this.modelOptions(this.deps.ai(), t('ui.ai.recipeModelAuto'))
+    const autoLabel = t('ui.ai.recipeModelAuto')
+    const current = override ? this.modelValueOfPick(ai, override) : ''
     const sel = dirPickButton({
       className: 'ui-field',
-      ariaLabel: t('ui.ai.recipeModel'),
-      label: options.find((o) => o.value === current)?.label ?? (options[0]?.label ?? ''),
+      ariaLabel: `${t('ui.ai.recipeModel')} · ${aiRecipeLabel(recipe)}`,
+      label: this.modelLabelForPick(ai, override, autoLabel),
       chevron: true,
       onOpen: (btn) => {
-        this.deps.openDirMenu({
+        const live = this.deps.ai()
+        const liveOverride = this.deps.recipeModel(recipe.id)
+        this.openModelChoicePicker({
+          id: `ai-recipe-model-picker-${recipe.id}`,
           trigger: btn,
-          title: t('ui.ai.recipeModel'),
-          current: options.some((o) => o.value === current) ? current : '',
-          options: options.map((o) => ({ id: o.value, label: o.label })),
-          onPick: (v) => {
-            this.deps.saveRecipeModel(recipe.id, this.pickFromModelValue(v))
-            setDirPickLabel(btn, options.find((o) => o.value === v)?.label ?? (options[0]?.label ?? ''))
+          autoLabel,
+          selected: liveOverride ? this.modelValueOfPick(live, liveOverride) : '',
+          onChoose: (v) => {
+            const pick = this.pickFromModelValue(v)
+            this.deps.saveRecipeModel(recipe.id, pick)
+            btn.value = v
+            setDirPickLabel(btn, this.modelLabelForPick(this.deps.ai(), pick, autoLabel))
           },
         })
       },
     })
+    sel.value = current
     sel.dataset.aiRecipeModel = recipe.id
     row.append(lab, sel)
     return row
@@ -941,7 +912,7 @@ export class AiConfigPanel {
         .filter((x) => enabled.has(x)),
     )
     this.openRecipeId = id
-    this.render()
+    this.renderBody()
   }
 
   private deleteRecipe(recipe: AiRecipe): void {
@@ -952,7 +923,7 @@ export class AiConfigPanel {
       // 配方没了，设备态的覆盖也一起清掉（悬空 id 不留在偏好里）
       this.deps.saveRecipeModel(recipe.id, undefined)
       if (this.openRecipeId === recipe.id) this.openRecipeId = null
-      this.render()
+      this.renderBody()
     }
     if (this.deps.confirm) {
       this.deps.confirm({
@@ -1420,7 +1391,7 @@ export class AiConfigPanel {
       this.deps.saveAiRecipes([...this.deps.aiRecipes().filter((r) => r.id !== candidate.id), candidate])
       this.newRecipeId = null
       this.openRecipeId = candidate.id
-      this.render()
+      this.renderBody()
     })
     const cancel = this.recipeAction('ui.ai.recipeCancel', 'cancel', 'x', () => {
       const card = editor.closest<HTMLElement>('.ai-recipe-card')

@@ -31,7 +31,13 @@ function tmpRoot(): string {
   return d
 }
 process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  for (const d of dirs) {
+    try {
+      rmSync(d, { recursive: true, force: true })
+    } catch {
+      /* Windows 上未关闭的 SQLite 句柄会锁住临时目录，退出清理失败不应改变测试结论 */
+    }
+  }
 })
 
 /** 建一个库，往里写一行可辨认的内容，返回 { dir, id } */
@@ -197,7 +203,7 @@ test('listBackups：按时间**倒序**（最近的在最前），且只认 .db'
 
   const list = listBackups(dir)
   assert.deepEqual(
-    list.map((b) => b.file.split('/').pop()),
+    list.map((b) => b.file.split(/[\\/]/).pop()),
     ['3000-c.db', '2000-b.db', '1000-a.db'],
     `应按 epoch 倒序：${JSON.stringify(list.map((b) => b.file))}`,
   )

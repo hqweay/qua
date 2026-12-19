@@ -70,33 +70,58 @@ const IS_DATE = /^\d{4}-\d{2}-\d{2}$/
 export function collectApiPrepare(args: Record<string, unknown>): { names: string[]; ids: string[] } {
   const names: string[] = []
   const ids: string[] = []
-  const walk = (v: unknown, inProps: boolean): void => {
-    if (Array.isArray(v)) {
-      for (const x of v) walk(x, inProps)
+  const addName = (v: unknown): void => {
+    if (typeof v === 'string' && v !== '') names.push(v)
+  }
+  const addId = (v: unknown): void => {
+    if (typeof v === 'string' && v !== '') ids.push(v)
+  }
+  const addDate = (v: unknown): void => {
+    if (typeof v === 'string' && IS_DATE.test(v)) ids.push(journalId(v))
+  }
+  // NameRef：裸字符串读作名字；对象恰有 id 或 name
+  const nameRef = (v: unknown): void => {
+    if (typeof v === 'string') {
+      addName(v)
       return
     }
     if (!isRecord(v)) return
-    if (typeof v.alias === 'string' && v.alias !== '') names.push(v.alias)
-    if (typeof v.name === 'string' && v.name !== '') names.push(v.name)
-    if (typeof v.date === 'string' && IS_DATE.test(v.date)) ids.push(journalId(v.date))
-    if (inProps && typeof v.id === 'string' && v.id !== '') ids.push(v.id)
-    for (const [k, val] of Object.entries(v)) {
-      // 裸字符串只有 `tags` 位读作名字（NameRef 简写）——那一格没有第二种读法
-      if (k === 'tags' && Array.isArray(val)) {
-        for (const item of val) {
-          if (typeof item === 'string' && item !== '') names.push(item)
-          else walk(item, inProps)
-        }
-        continue
-      }
-      walk(val, inProps || k === 'props')
-    }
+    addId(v.id)
+    addName(v.name)
   }
-  walk(args, false)
-  if (typeof args.ownerTag === 'string' && args.ownerTag !== '') names.push(args.ownerTag)
-  if (isRecord(args.ownerTag) && typeof args.ownerTag.id === 'string' && args.ownerTag.id !== '') ids.push(args.ownerTag.id)
-  if (isRecord(args.parent) && typeof args.parent.id === 'string' && args.parent.id !== '') ids.push(args.parent.id)
-  if (isRecord(args.block) && typeof args.block.id === 'string' && args.block.id !== '') ids.push(args.block.id)
+  // BlockRef：{id} | {alias} | {date}
+  const blockRef = (v: unknown): void => {
+    if (!isRecord(v)) return
+    addId(v.id)
+    addName(v.alias)
+    addDate(v.date)
+  }
+  // props 值的形状由属性定义决定（select=NameRef、ref=BlockRef、其余纯量）；按对象里出现的引用键收
+  const propValue = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const item of v) propValue(item)
+      return
+    }
+    if (!isRecord(v)) return
+    addId(v.id)
+    addName(v.alias)
+    addName(v.name)
+    addDate(v.date)
+    for (const item of Object.values(v)) propValue(item)
+  }
+
+  addName(args.name)
+  addDate(args.date)
+  // update-block 的 aliases 是裸字符串数组：要提前核定归属（撞名判据依赖 prepare 过的事实）
+  if (Array.isArray(args.aliases)) for (const item of args.aliases) addName(item)
+  nameRef(args.ownerTag)
+  if (Array.isArray(args.tags)) for (const item of args.tags) nameRef(item)
+  blockRef(args.block)
+  blockRef(args.parent)
+  if (Array.isArray(args.blocks)) for (const item of args.blocks) blockRef(item)
+  if (isRecord(args.props)) for (const item of Object.values(args.props)) propValue(item)
+  // schema(add_choice/rename_property) 的 property 既可是名字也可是定义 id；按候选 id 预载
+  addId(args.property)
   return { names: [...new Set(names)], ids: [...new Set(ids)] }
 }
 

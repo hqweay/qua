@@ -125,7 +125,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | # | 断言 | 落地 | 状态 |
 |---|---|---|---|
 | `[key]` | `localStorage` 键名固定 `qua.workspace`（换键＝静默丢数据） | `arch-check` `[key]` | **跑** |
-| `[3+]` | 主题三档只用 CSS 变量＋`color-scheme` 双轨、不做 JS 切类、首屏有兜底 | `arch-check` `[3+]`＋ smoke T11 | **跑** |
+| `[3+]` | 主题档位只用 CSS 变量＋`color-scheme` 双轨、不做 JS 切类、首屏有兜底（内置预设与插件注册项有 `data-theme-preset`，插件只注入独立样式表/Worker） | `arch-check` `[3+]`＋ smoke T11 / T553 | **跑** |
 | `[18]` | **命令 handler 不得碰 DOM**（`document`／`window`） | `arch-check` `[18]`（反证过：把违规行放回去会红） | **跑** |
 | `[19]` | 组件不得直接引用基础色 `--c-*`（只能用语义槽 `--ui-*`） | `arch-check` `[19]` | **跑** |
 | `[20]` | 持久化收口：`localStorage` 只出现在一个适配器文件里；上层不再 import 同步 save/load | `arch-check` `[20]` | **跑** |
@@ -283,10 +283,14 @@ AST 遍历 `electron/**/*.ts`，按**白名单**判：只放行 `node:*`／`elec
 
 ### `[3+]` 主题双轨
 
-静态查：`src/main.ts` 里有 `prefers-color-scheme` 的 `matchMedia` 监听；`index.html` 有首屏
-`color-scheme` 兜底；JS 里没有「按主题切 class」。**「跟随系统真的变色」是渲染行为**，
-静态查不了 ⇒ 由 smoke T11 用 Playwright 的 `emulateMedia({ colorScheme })` 真跑
-（真 Chrome 里 `data-theme` 恒为 `system`、底色从亮变暗）。
+静态查：`src/core/infra/theme.ts`（re-export 到 `src/main.ts`）里有 `prefers-color-scheme` 的
+`matchMedia` 监听；`index.html` 有首屏 `color-scheme` 兜底；JS 里没有「按主题切 class」。
+多主题仍只动数据属性与 token/CSS：`data-theme` 记档位，`data-theme-preset` 记当前生效的主题 id
+（内置预设覆盖只在 `tokens.css` 的 token 段；主题插件按 id 选中后走独立的 `#qua-theme-css` 样式表与
+受控 Worker 沙箱），`data-theme-resolved` 记解析后的亮暗供预览与系统切换；DOM 形状不变。
+**「跟随系统真的变色」是渲染行为**，静态查不了 ⇒ 由 smoke T11 用
+Playwright 的 `emulateMedia({ colorScheme })` 真跑（真 Chrome 里 `data-theme` 恒为 `system`、
+底色从亮变暗）；主题插件导入/注册/启停/JS 沙箱/卸载回退由 smoke T553 真跑。
 
 ### `[22]` 块树遍历只有一个入口
 

@@ -38,6 +38,7 @@ import {
   isDeleted,
   isFolded,
   isPropDef,
+  journalDate,
   LANG_PROP,
   openAxisOf,
   planManageFields,
@@ -979,8 +980,8 @@ function viewEvents(
       await getApp().insertDroppedFiles(files, point ?? undefined, { anchor: opts?.anchor })
     },
     /**
-     * 拖入文件：落点由事件层松手时捕获。有路径可引用的文件先弹选择器问拷贝还是链接，
-     * 否则直接拷贝（判定在资产装配层）。没接这条路的编辑器才走未支持文案（见视图层）。
+     * 拖入文件：落点由事件层松手时捕获；统一拷贝入库 owned（判定在资产装配层）。
+     * 外部引用只走显式命令，不再在落点询问「拷贝还是链接」。
      */
     onDropFiles: async (files, point, opts) => {
       await getApp().insertDroppedFiles(files, point ?? undefined, { anchor: opts?.anchor })
@@ -1034,6 +1035,7 @@ function viewEvents(
         /** 外部来源不可用时的三个恢复动作（选文件/弹目录归装配层） */
         onRetry: (id) => getApp().retryExternalBlock(id),
         onRelink: (id) => void getApp().relinkExternalBlock(id),
+        onReimport: (id) => void getApp().reimportExternalBlock(id),
         onRelocateRoot: (id) => void getApp().relocateRootForBlock(id),
         /** 来源互转与打开（路径解析归主进程；web 无此能力时按钮不出现） */
         onCopyIntoLibrary: (id) => void getApp().copyAssetIntoLibrary(id),
@@ -1282,6 +1284,7 @@ function viewEvents(
       if (!inTextCoverage) {
         ed.placeCaret(blockId, offset ?? (ed.sel?.aBlock === blockId ? (ed.sel?.aOff ?? 0) : 0))
       }
+      const soleDay = ed.soleDayOf(blockId)
       showMenu({
         kind: 'menu',
         prefix: 'block/',
@@ -1380,7 +1383,7 @@ function viewEvents(
                   },
                 ],
               }
-            : ed.daySoleBlock(blockId) && removableBySplice(blocks.find(blockId))
+            : soleDay && journalDate(soleDay) === todayISO() && removableBySplice(blocks.find(blockId))
               ? {
                   omitCommands: ['core.block/delete'],
                   extraRows: [

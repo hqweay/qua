@@ -173,7 +173,13 @@ test('流式重建：期间有编辑被跳过 ⇒ 自动重试一轮，干净后
 
 const dirs: string[] = []
 process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  for (const d of dirs) {
+    try {
+      rmSync(d, { recursive: true, force: true })
+    } catch {
+      /* Windows 上未关闭的 SQLite 句柄会锁住临时目录，退出清理失败不应改变测试结论 */
+    }
+  }
 })
 
 function freshDb(): { db: Db; dir: string } {

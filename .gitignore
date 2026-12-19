@@ -25,6 +25,19 @@ shots/*.png
 !shots/theme-暗色.png
 !shots/qq-group-qr.png
 !shots/wechat-qr.png
+!shots/assistant-e26-dock-1440.png
+!shots/assistant-e26-tab-1440.png
+!shots/assistant-e26-narrow-340.png
+!shots/assistant-t551-tabs-settings.png
+!shots/assistant-t554-sessions.png
+!shots/assistant-t556-empty-mentions.png
+!shots/assistant-t556-pasted-attachments.png
+!shots/assistant-t556-permission-menu.png
+!shots/assistant-t556-permission-narrow-340.png
+!shots/assistant-t561-settings-model-picker.png
+!shots/assistant-t561-settings-model-picker-narrow-360.png
+!shots/assistant-t561-composer-model-picker.png
+!shots/assistant-t561-composer-model-picker-narrow-340.png
 # 探针的明细（尺寸/位置记录）与自检报告：`checks/probe-*.mjs` 的副产物，不入库
 shots/*.json
 shots/*.html
@@ -34,3 +47,14 @@ shots/*.html
 
 # 失败名单（门禁 only-failed 重跑用，不入库）
 checks/.smoke-failures.json
+
+# 外部参考源码（如 T3 Code）只作本地对照，不随本仓库提交
+/ref/
+!shots/assistant-t560-01-mention-highlight.png
+!shots/assistant-t560-02-composer-token-attachments.png
+!shots/assistant-t560-03-user-message-attachments.png
+!shots/assistant-t560-04-model-permission-menu.png
+!shots/assistant-t560-05-narrow-model-permission.png
+!shots/assistant-t560-06-reopened-history.png
+!shots/ai-capabilities-t568-*.png
+!shots/assistant-t572-*.png

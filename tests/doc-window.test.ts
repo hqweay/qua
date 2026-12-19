@@ -35,7 +35,13 @@ function db(): Db {
   return r.db!
 }
 process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  for (const d of dirs) {
+    try {
+      rmSync(d, { recursive: true, force: true })
+    } catch {
+      /* Windows 上未关闭的 SQLite 句柄会锁住临时目录，退出清理失败不应改变测试结论 */
+    }
+  }
 })
 
 const text = (v: string): string => JSON.stringify([{ t: 'text', v }])

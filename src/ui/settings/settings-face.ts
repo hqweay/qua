@@ -7,6 +7,7 @@
  *   · **一行一件事**：快捷键行读成「命令名 …… 键位」，改键位＝点键位、按新的。
  *     捕获期间整份按键归这一行（Esc 取消），别的命令不能被半路触发。
  */
+import '../../styles/settings-mcp.css'
 import {
   eventKeyId,
   keyLabel,
@@ -19,8 +20,11 @@ import { DEFAULT_BOSS_KEY, validateBossKey } from '../../core/infra/boss-key.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { datePatternIssue } from '../../core/infra/date-pattern.ts'
 import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
-import { renderIcon } from '../../view/icons.ts'
+import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { SettingsSection } from '../../core/views/surface.ts'
+import { themeIssueText } from '../../core/infra/theme.ts'
+import type { ThemeIssue, ThemeVariant } from '../../core/theme/definition.ts'
+import type { ThemePluginApi, ThemePluginSnapshot } from '../../core/theme/plugin-api.ts'
 
 /** 同步配置面板的最小接口（`SyncConfigPanel` 结构上满足；设置面不认识它的内部） */
 export interface SettingsSyncPanel {
@@ -49,6 +53,10 @@ interface SettingsPrefs {
   imageAvif: boolean
   /** 粘贴链接时自动获取网页标题（设备态） */
   linkTitleOnPaste: boolean
+  /** 链接前显示站点图标（设备态） */
+  linkFavicons: boolean
+  /** 关闭最后一个窗口时隐藏到系统托盘驻留（设备态；默认关） */
+  backgroundResident: boolean
   keys: Record<string, string | null>
   /** 自动化投影的键位覆盖（库态）；按行的派生归属读写 */
   libraryKeys: Record<string, string | null>
@@ -110,6 +118,10 @@ export interface SettingsFaceDeps {
   patchImageAvif: (on: boolean) => void
   /** 写「粘贴链接时自动获取网页标题」（设备态；装配层落盘，下次粘贴生效） */
   patchLinkTitleOnPaste: (on: boolean) => void
+  /** 写「在链接前显示站点图标」（设备态；装配层落盘并立即重扫当前链接） */
+  patchLinkFavicons: (on: boolean) => void
+  /** 写「关闭最后一个窗口时隐藏到系统托盘」（设备态；装配层经主进程建/收托盘，失败保留原值并 toast）；网页版不传 */
+  patchBackgroundResident?: (on: boolean) => Promise<boolean>
   /** 关于页显示了一个没看过的版本：清掉顶栏红点（设备态） */
   markUpdateSeen?: (version: string) => void
   /** 命令面（主题直选走既有命令） */
@@ -130,18 +142,20 @@ export interface SettingsFaceDeps {
   createSyncPanel?: () => SettingsSyncPanel
   /** 造一份 AI 配置面板（装配层给；没有就不画 AI 页） */
   createAiPanel?: () => SettingsAiPanel
+  /** 主题插件（装配层给：插件注册/启停/卸载/载入、JS 运行态；面不碰宿主机/存储/Worker） */
+  themePlugins?: ThemePluginApi
 }
 
 /** 设置面的页：偏好、同步、快捷键、关于各占一页（切法见 `renderBody`） */
 export type SettingsTab = SettingsSection
 
-const TABS: readonly { tab: SettingsSection; label: MsgId }[] = [
-  { tab: 'interface', label: 'ui.settings.tab.interface' },
-  { tab: 'sync', label: 'ui.settings.tab.sync' },
-  { tab: 'ai', label: 'ui.settings.tab.ai' },
-  { tab: 'keys', label: 'ui.settings.tab.keys' },
-  { tab: 'api', label: 'ui.settings.tab.api' },
-  { tab: 'about', label: 'ui.settings.tab.about' },
+const TABS: readonly { tab: SettingsSection; label: MsgId; icon: IconName; group: 0 | 1 }[] = [
+  { tab: 'interface', label: 'ui.settings.tab.interface', icon: 'sliders-horizontal', group: 0 },
+  { tab: 'keys', label: 'ui.settings.tab.keys', icon: 'keyboard', group: 0 },
+  { tab: 'ai', label: 'ui.settings.tab.aiAssistant', icon: 'sparkles', group: 0 },
+  { tab: 'sync', label: 'ui.settings.tab.sync', icon: 'cloud-sync', group: 1 },
+  { tab: 'api', label: 'ui.settings.tab.api', icon: 'terminal', group: 1 },
+  { tab: 'about', label: 'ui.settings.tab.about', icon: 'info', group: 1 },
 ]
 
 /** 关于页的来源链接（应用事实，不随库走） */
@@ -178,7 +192,7 @@ export class SettingsFace {
   private readonly isMac = /Mac|iPhone|iPad/.test(navigator.platform)
   /** 当前页：默认「界面」（最常用、最短的一页） */
   private activeTab: SettingsSection = 'interface'
-  /** tab 条固定在上面（不随身体滚）；身体是唯一滚动区 */
+  /** 左侧导航 tablist（紧凑容器下横排滚动）；身体是唯一滚动区 */
   private readonly tabsEl: HTMLElement
   private readonly bodyEl: HTMLElement
   private readonly tabButtons = new Map<SettingsSection, HTMLButtonElement>()
@@ -189,6 +203,8 @@ export class SettingsFace {
   /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
   /** 本机接口页在途读的序号（离开页面后旧回执不许往已换掉的身体里画） */
   private apiSeq = 0
+  /** MCP 配置复制按钮的「已复制」复位定时器（切页/重画/销毁都要收） */
+  private apiMcpCopyTimer: number | null = null
   private aboutToken = 0
   private aboutBusy = false
   /** 更新桥调用失败过：不能让「没查成」读成「还没查」 */
@@ -199,18 +215,41 @@ export class SettingsFace {
   private aboutNotesEl: HTMLElement | null = null
   /** 「查看更新说明」带过来的意图：说明一到就展开一次（随后清掉） */
   private wantNotesOpen = false
+  /** 最近一次载入/卸载失败的错误（就地显示；成功后清空） */
+  private themePluginErrors: ThemeIssue[] = []
+  private themePluginsUnsub: (() => void) | null = null
+  /** 上一次渲染时控制器是否仍在加载（初次扫描完成要补画下拉选项） */
+  private themePluginsWasLoading = false
+  /** 插件列表签名：只在不相关运行态变化（如 JS ready/error）时避免重建插件列表 */
+  private themePluginsSig = ''
 
   constructor(deps: SettingsFaceDeps) {
     this.deps = deps
     this.root = document.createElement('div')
     this.root.className = 'settings-face'
+    const shell = document.createElement('div')
+    shell.className = 'settings-shell'
+    const nav = document.createElement('nav')
+    nav.className = 'settings-nav'
+    const head = document.createElement('div')
+    head.className = 'settings-nav-head'
+    const title = document.createElement('div')
+    title.className = 'settings-nav-title'
+    title.textContent = t('ui.surface.settings')
+    head.append(title)
     this.tabsEl = document.createElement('div')
     this.tabsEl.className = 'settings-tabs'
     this.tabsEl.setAttribute('role', 'tablist')
+    this.tabsEl.setAttribute('aria-orientation', 'vertical')
+    this.tabsEl.addEventListener('keydown', (e) => this.onTabsKeydown(e))
+    nav.append(head, this.tabsEl)
     this.bodyEl = document.createElement('div')
     this.bodyEl.className = 'settings-body'
     this.bodyEl.setAttribute('role', 'tabpanel')
-    this.root.append(this.tabsEl, this.bodyEl)
+    shell.append(nav, this.bodyEl)
+    this.root.append(shell)
+    this.renderTabs()
+    this.themePluginsUnsub = deps.themePlugins?.subscribe(() => this.onThemePluginsChange()) ?? null
   }
 
   mount(host: HTMLElement): void {
@@ -248,10 +287,15 @@ export class SettingsFace {
     this.confirmConflict = null
     this.capturingBoss = false
     this.confirmBossConflict = null
+    this.themePluginsUnsub?.()
+    this.themePluginsUnsub = null
+    this.themePluginErrors = []
+    this.themePluginsSig = ''
     this.syncPanel?.dispose()
     this.syncPanel = null
     this.aiPanel?.dispose()
     this.aiPanel = null
+    this.clearApiMcpCopyTimer()
     // 关于页的异步回复到此作废（面已经拆了，不能再往里画）
     this.aboutToken += 1
     this.aboutBusy = false
@@ -269,18 +313,40 @@ export class SettingsFace {
   }
 
   private renderTabs(): void {
-    this.tabsEl.replaceChildren()
-    this.tabButtons.clear()
-    for (const { tab, label } of TABS) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'settings-tab'
-      b.dataset.settingsTab = tab
-      b.setAttribute('role', 'tab')
-      b.textContent = t(label)
-      b.addEventListener('click', () => this.selectTab(tab))
-      this.tabsEl.append(b)
-      this.tabButtons.set(tab, b)
+    if (this.tabButtons.size === 0) {
+      this.tabsEl.replaceChildren()
+      let groupEl: HTMLElement | null = null
+      let currentGroup: number | null = null
+      for (const def of TABS) {
+        if (currentGroup !== def.group) {
+          if (groupEl) {
+            const sep = document.createElement('div')
+            sep.className = 'settings-nav-sep'
+            sep.setAttribute('role', 'presentation')
+            this.tabsEl.append(sep)
+          }
+          groupEl = document.createElement('div')
+          groupEl.className = 'settings-nav-group'
+          groupEl.setAttribute('role', 'presentation')
+          this.tabsEl.append(groupEl)
+          currentGroup = def.group
+        }
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'settings-tab'
+        b.dataset.settingsTab = def.tab
+        b.setAttribute('role', 'tab')
+        const iconEl = document.createElement('span')
+        iconEl.className = 'settings-tab-icon'
+        renderIcon(iconEl, `lucide:${def.icon}`, def.icon, 'sm')
+        const labelEl = document.createElement('span')
+        labelEl.className = 'settings-tab-label ui-ellipsis'
+        labelEl.textContent = t(def.label)
+        b.append(iconEl, labelEl)
+        b.addEventListener('click', () => this.selectTab(def.tab))
+        groupEl!.append(b)
+        this.tabButtons.set(def.tab, b)
+      }
     }
     this.paintTabs()
   }
@@ -293,6 +359,24 @@ export class SettingsFace {
       b.setAttribute('aria-selected', String(on))
       b.tabIndex = on ? 0 : -1
     }
+    const active = TABS.find((def) => def.tab === this.activeTab)
+    if (active) this.bodyEl.setAttribute('aria-label', t(active.label))
+  }
+
+  private onTabsKeydown(e: KeyboardEvent): void {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    const order = TABS.map((def) => def.tab)
+    const current = order.indexOf(this.activeTab)
+    let next = -1
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (current + 1) % order.length
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (current - 1 + order.length) % order.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = order.length - 1
+    else return
+    e.preventDefault()
+    const tab = order[next]
+    if (tab !== this.activeTab) this.selectTab(tab)
+    this.tabButtons.get(tab)?.focus()
   }
 
   private selectTab(tab: SettingsSection): void {
@@ -301,7 +385,7 @@ export class SettingsFace {
     this.activeTab = tab
     this.capturingBoss = false
     this.confirmBossConflict = null
-    // 只换身体：tab 按钮原地更新，焦点不因切页丢掉
+    // 只换身体：导航按钮原地更新，焦点不因切页丢掉
     this.paintTabs()
     this.renderBody()
     this.bodyEl.scrollTop = 0
@@ -322,7 +406,24 @@ export class SettingsFace {
     }
   }
 
+  private pageHead(title: MsgId, desc?: MsgId): HTMLElement {
+    const head = document.createElement('div')
+    head.className = 'settings-page-head'
+    const h1 = document.createElement('h1')
+    h1.className = 'settings-page-title'
+    h1.textContent = t(title)
+    head.append(h1)
+    if (desc) {
+      const hint = document.createElement('p')
+      hint.className = 'settings-hint'
+      hint.textContent = t(desc)
+      head.append(hint)
+    }
+    return head
+  }
+
   private renderBody(): void {
+    this.clearApiMcpCopyTimer()
     // 离开关于页：在途的静默检查/主动检查都不许再往已经换掉的身体里画
     if (this.activeTab !== 'about') {
       this.aboutToken += 1
@@ -332,52 +433,59 @@ export class SettingsFace {
       this.aboutNotesEl = null
       this.wantNotesOpen = false
     }
+    const page = document.createElement('div')
+    page.className = 'settings-page'
+    page.dataset.settingsPage = this.activeTab
     switch (this.activeTab) {
       case 'interface':
-        this.bodyEl.replaceChildren(
-          this.sectionTheme(),
-          this.sectionLanguage(),
-          this.sectionJournalDate(),
-          this.sectionPropsLine(),
-          this.sectionImageAvif(),
-          this.sectionLinkTitle(),
-        )
-        return
+        page.append(this.pageHead('ui.settings.tab.interface'), this.sectionInterface())
+        if (this.deps.themePlugins) page.append(this.sectionThemePlugins())
+        break
       case 'keys':
-        this.bodyEl.replaceChildren(this.bodyKeys())
-        return
+        page.append(this.pageHead('ui.settings.tab.keys', 'ui.settings.keysHint'), this.bodyKeys())
+        break
       case 'sync':
-        this.bodyEl.replaceChildren(this.sectionSync())
-        return
+        page.append(this.pageHead('ui.settings.tab.sync'), this.sectionSync())
+        break
       case 'ai':
-        this.bodyEl.replaceChildren(this.sectionAi())
-        return
+        page.classList.add('settings-page--ai')
+        page.append(this.pageHead('ui.settings.tab.aiAssistant'), this.sectionAi())
+        break
       case 'api':
-        this.bodyEl.replaceChildren(this.sectionApi())
-        return
+        page.append(this.pageHead('ui.settings.tab.api', 'ui.settings.api.hint'), this.sectionApi())
+        break
       case 'about':
-        this.bodyEl.replaceChildren(this.sectionAbout())
-        return
+        page.append(this.pageHead('ui.settings.tab.about'), this.sectionAbout())
+        break
     }
+    this.bodyEl.replaceChildren(page)
   }
 
   /* ---------------------------------------------------------- 机器接口 */
 
+  private clearApiMcpCopyTimer(): void {
+    if (this.apiMcpCopyTimer === null) return
+    window.clearTimeout(this.apiMcpCopyTimer)
+    this.apiMcpCopyTimer = null
+  }
+
+  private flashApiMcpCopied(button: HTMLButtonElement): void {
+    this.clearApiMcpCopyTimer()
+    button.textContent = t('ui.settings.api.mcpCopied')
+    this.apiMcpCopyTimer = window.setTimeout(() => {
+      this.apiMcpCopyTimer = null
+      button.textContent = t('ui.settings.api.mcpCopy')
+    }, 1500)
+  }
+
   /**
    * 本机 HTTP 接口的端点与令牌：面只读、轮换走桥（令牌住主进程，面拿到的只是显示副本）。
-   * 一行一件事：端点（只读）、令牌（只读＋轮换钮）、运行态（状态行）。
+   * 一行一件事：端点（只读）、令牌（只读＋轮换钮）、MCP 端点（只读＋复制配置）、运行态（状态行）。
    */
   private sectionApi(): HTMLElement {
     const sec = document.createElement('section')
-    sec.className = 'settings-sec'
+    sec.className = 'settings-rows'
     sec.dataset.settings = 'api'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.tab.api')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.api.hint')
-    sec.append(title, hint)
 
     const api = this.deps.api
     if (!api) {
@@ -390,7 +498,7 @@ export class SettingsFace {
 
     const field = (labelKey: 'ui.settings.api.endpoint' | 'ui.settings.api.token', dataset: string): HTMLInputElement => {
       const lab = document.createElement('label')
-      lab.className = 'settings-label'
+      lab.className = 'settings-row-name'
       lab.textContent = t(labelKey)
       const inp = document.createElement('input')
       inp.className = 'ui-field'
@@ -398,11 +506,62 @@ export class SettingsFace {
       inp.readOnly = true
       inp.spellcheck = false
       inp.dataset[dataset] = ''
-      sec.append(lab, inp)
+      const row = document.createElement('div')
+      row.className = 'settings-row settings-row--field'
+      const main = document.createElement('div')
+      main.className = 'settings-row-main'
+      main.append(lab)
+      const control = document.createElement('div')
+      control.className = 'settings-row-control'
+      control.append(inp)
+      row.append(main, control)
+      sec.append(row)
       return inp
     }
     const endpointEl = field('ui.settings.api.endpoint', 'apiEndpoint')
     const tokenEl = field('ui.settings.api.token', 'apiToken')
+
+    const mcpRow = document.createElement('div')
+    mcpRow.className = 'settings-row settings-row--field'
+    const mcpMain = document.createElement('div')
+    mcpMain.className = 'settings-row-main'
+    const mcpLabel = document.createElement('label')
+    mcpLabel.className = 'settings-row-name'
+    mcpLabel.textContent = t('ui.settings.api.mcpLabel')
+    const mcpHint = document.createElement('p')
+    mcpHint.className = 'settings-hint'
+    mcpHint.textContent = t('ui.settings.api.mcpHint')
+    const mcpMeta = document.createElement('div')
+    mcpMeta.className = 'settings-mcp-meta'
+    const mcpAuto = document.createElement('span')
+    mcpAuto.className = 'settings-mcp-pill'
+    mcpAuto.dataset.apiMcpAuto = ''
+    mcpAuto.textContent = t('ui.settings.api.mcpAuto')
+    mcpMeta.append(mcpAuto)
+    const mcpState = document.createElement('p')
+    mcpState.className = 'settings-hint'
+    mcpState.dataset.apiMcpState = ''
+    mcpState.hidden = true
+    mcpMain.append(mcpLabel, mcpHint, mcpMeta, mcpState)
+
+    const mcpControl = document.createElement('div')
+    mcpControl.className = 'settings-row-control settings-mcp-control'
+    const mcpEndpointEl = document.createElement('input')
+    mcpEndpointEl.className = 'ui-field'
+    mcpEndpointEl.type = 'text'
+    mcpEndpointEl.readOnly = true
+    mcpEndpointEl.spellcheck = false
+    mcpEndpointEl.dataset.apiMcpEndpoint = ''
+    mcpEndpointEl.setAttribute('aria-label', t('ui.settings.api.mcpLabel'))
+    const mcpCopy = document.createElement('button')
+    mcpCopy.type = 'button'
+    mcpCopy.className = 'ui-btn settings-mcp-copy'
+    mcpCopy.dataset.apiMcpCopy = ''
+    mcpCopy.textContent = t('ui.settings.api.mcpCopy')
+    mcpCopy.disabled = true
+    mcpControl.append(mcpEndpointEl, mcpCopy)
+    mcpRow.append(mcpMain, mcpControl)
+    sec.append(mcpRow)
 
     const status = document.createElement('p')
     status.className = 'settings-hint'
@@ -413,19 +572,68 @@ export class SettingsFace {
     rotate.className = 'ui-btn'
     rotate.dataset.apiRotate = ''
     rotate.textContent = t('ui.settings.api.rotate')
-    sec.append(status, rotate)
+    const statusRow = document.createElement('div')
+    statusRow.className = 'settings-row'
+    const statusMain = document.createElement('div')
+    statusMain.className = 'settings-row-main'
+    statusMain.append(status)
+    const statusControl = document.createElement('div')
+    statusControl.className = 'settings-row-control'
+    statusControl.append(rotate)
+    statusRow.append(statusMain, statusControl)
+    sec.append(statusRow)
 
+    let current: SettingsApiInfo | null = null
     const seq = ++this.apiSeq
     const fill = (info: SettingsApiInfo | null): void => {
       if (seq !== this.apiSeq) return
+      current = info
       endpointEl.value = info ? `http://127.0.0.1:${info.port}/v1/invoke` : ''
+      mcpEndpointEl.value = info ? `http://127.0.0.1:${info.port}/mcp` : ''
       tokenEl.value = info?.token ?? ''
       status.textContent = info?.running ? t('ui.settings.api.running') : t('ui.settings.api.unavailable')
+      mcpCopy.disabled = !(info?.running && info.token && info.port)
+      if (info?.running) {
+        mcpState.hidden = true
+        mcpState.textContent = ''
+        delete mcpState.dataset.bad
+      } else {
+        mcpState.hidden = false
+        mcpState.dataset.bad = '1'
+        mcpState.textContent = t('ui.settings.api.unavailable')
+      }
     }
     void api
       .info()
       .then(fill)
       .catch(() => fill(null))
+    mcpCopy.addEventListener('click', () => {
+      const token = current?.token
+      const port = current?.port
+      if (!token || !port) return
+      const config = JSON.stringify(
+        {
+          mcpServers: {
+            qua: {
+              type: 'http',
+              url: `http://127.0.0.1:${port}/mcp`,
+              headers: { Authorization: `Bearer ${token}` },
+            },
+          },
+        },
+        null,
+        2,
+      )
+      const clipboard = navigator.clipboard
+      if (!clipboard || typeof clipboard.writeText !== 'function') return
+      void clipboard
+        .writeText(config)
+        .then(() => {
+          if (seq !== this.apiSeq) return
+          this.flashApiMcpCopied(mcpCopy)
+        })
+        .catch(() => {})
+    })
     rotate.addEventListener('click', () => {
       void api
         .rotate()
@@ -438,18 +646,57 @@ export class SettingsFace {
     return sec
   }
 
-  /* ---------------------------------------------------------- 外观 */
+  /* ---------------------------------------------------------- 界面 */
 
-  private sectionTheme(): HTMLElement {
+  private sectionInterface(): HTMLElement {
     const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.appearance')
-    sec.append(title)
+    sec.className = 'settings-rows'
+    sec.dataset.settings = 'interface'
+    sec.append(this.rowTheme())
+    if (this.deps.themePlugins) sec.append(this.rowThemeSlot('light'), this.rowThemeSlot('dark'))
+    sec.append(
+      this.rowLanguage(),
+      this.rowJournalDate(),
+      this.rowPropsLine(),
+      this.rowImageAvif(),
+      this.rowLinkTitle(),
+      this.rowLinkFavicons(),
+      this.rowBackgroundResident(),
+    )
+    return sec
+  }
+
+  /** 普通设置行：左名+说明，右控件；行间由 CSS 的极淡分隔线分开，不套卡片 */
+  private settingRow(
+    name: MsgId,
+    control: HTMLElement,
+    opts?: { desc?: MsgId; settings?: string; modifier?: string },
+  ): HTMLElement {
     const row = document.createElement('div')
-    row.className = 'settings-theme'
-    row.dataset.settings = 'theme'
+    row.className = opts?.modifier ? `settings-row ${opts.modifier}` : 'settings-row'
+    if (opts?.settings) row.dataset.settings = opts.settings
+    const main = document.createElement('div')
+    main.className = 'settings-row-main'
+    const title = document.createElement('h2')
+    title.className = 'settings-row-name'
+    title.textContent = t(name)
+    main.append(title)
+    if (opts?.desc) {
+      const desc = document.createElement('p')
+      desc.className = 'settings-hint'
+      desc.textContent = t(opts.desc)
+      main.append(desc)
+    }
+    const ctrl = document.createElement('div')
+    ctrl.className = 'settings-row-control'
+    ctrl.append(control)
+    row.append(main, ctrl)
+    return row
+  }
+
+  private rowTheme(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
     const current = this.deps.prefs().theme
     for (const m of THEME_MODES) {
       const b = document.createElement('button')
@@ -462,26 +709,420 @@ export class SettingsFace {
         this.deps.invoke('core.view/set-theme', { mode: m.mode })
         this.render()
       })
-      row.append(b)
+      control.append(b)
     }
-    sec.append(row)
+    return this.settingRow('ui.settings.appearance', control, {
+      desc: 'ui.settings.themeModeHint',
+      settings: 'theme',
+    })
+  }
+
+  /** 亮 / 暗槽主题按钮列表：内置预设与已启用的主题插件都注册成一枚按钮，点一下即切换。 */
+  private rowThemeSlot(variant: ThemeVariant): HTMLElement {
+    const api = this.deps.themePlugins!
+    const snap = api.snapshot()
+    const options = variant === 'light' ? snap.lightOptions : snap.darkOptions
+    const current = variant === 'light' ? snap.lightTheme : snap.darkTheme
+    const control = document.createElement('div')
+    control.className = 'settings-theme settings-theme-options'
+    control.dataset.settingsThemeSlotButtons = variant
+    control.setAttribute('role', 'group')
+    control.setAttribute('aria-label', t(variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark'))
+    for (const opt of options) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ui-btn settings-theme-opt'
+      b.dataset.themeOption = opt.id
+      b.dataset.source = opt.source
+      b.textContent = opt.name
+      const active = opt.id === current
+      b.setAttribute('aria-pressed', String(active))
+      if (active) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => {
+        this.deps.invoke('core.view/set-theme-preset', { variant, themeId: opt.id })
+        this.render()
+      })
+      control.append(b)
+    }
+    const row = this.settingRow(
+      variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark',
+      control,
+      {
+        desc: variant === 'light' ? 'ui.settings.themeLightHint' : 'ui.settings.themeDarkHint',
+        settings: variant === 'light' ? 'theme-light' : 'theme-dark',
+        modifier: 'settings-row--theme',
+      },
+    )
+    if (snap.active.fallback && snap.active.variant === variant) {
+      const main = row.querySelector('.settings-row-main')
+      if (main) main.append(this.themeBadgeLine(t(`ui.theme.runtime.fallback.${snap.active.fallback}`)))
+    }
+    return row
+  }
+
+  /* ---------------------------------------------------------- 主题插件 */
+
+  private themeBadgeLine(text: string): HTMLElement {
+    const p = document.createElement('p')
+    p.className = 'settings-hint'
+    p.dataset.bad = '1'
+    p.textContent = text
+    return p
+  }
+
+  private themeRuntimeLines(snap: ThemePluginSnapshot): { text: string; bad: boolean }[] {
+    const lines: { text: string; bad: boolean }[] = []
+    const a = snap.active
+    if (a.fallback) lines.push({ text: t(`ui.theme.runtime.fallback.${a.fallback}` as MsgId), bad: true })
+    if (a.cssError) {
+      lines.push({ text: t('ui.theme.runtime.cssError', { reason: themeIssueText(a.cssError) }), bad: true })
+    }
+    if (a.jsStatus === 'untrusted') lines.push({ text: t('ui.theme.runtime.jsUntrusted'), bad: false })
+    else if (a.jsStatus === 'starting') lines.push({ text: t('ui.theme.runtime.jsStarting'), bad: false })
+    else if (a.jsStatus === 'ready') lines.push({ text: t('ui.theme.runtime.jsReady'), bad: false })
+    else if (a.jsStatus === 'error') {
+      lines.push({
+        text: t('ui.theme.runtime.jsError', { reason: themeIssueText(a.jsError ?? { code: 'unknown' }) }),
+        bad: true,
+      })
+    }
+    return lines
+  }
+
+  private paintThemeRuntime(snap?: ThemePluginSnapshot): void {
+    const api = this.deps.themePlugins
+    if (!api) return
+    const cur = snap ?? api.snapshot()
+    const host = this.root.querySelector<HTMLElement>('[data-settings-theme-runtime]')
+    if (!host) return
+    const lines = this.themeRuntimeLines(cur)
+    host.replaceChildren(
+      ...lines.map((line) => {
+        const p = document.createElement('p')
+        p.className = 'settings-hint'
+        p.textContent = line.text
+        if (line.bad) p.dataset.bad = '1'
+        return p
+      }),
+    )
+    host.hidden = lines.length === 0
+  }
+
+  private pluginSignature(snap: ThemePluginSnapshot): string {
+    const plugins = snap.plugins
+      .map((p) =>
+        [
+          p.id,
+          p.sourceKey,
+          p.origin,
+          p.name,
+          p.variant,
+          p.version ?? '',
+          p.description ?? '',
+          p.author ?? '',
+          p.hasJs ? 'j' : '',
+          p.enabled ? 'e' : '',
+          p.selected ? 's' : '',
+          p.jsTrusted ? 't' : '',
+        ].join('|'),
+      )
+      .join(';')
+    const broken = snap.broken
+      .map((b) => [b.sourceKey, b.origin, b.label, b.name ?? '', b.id ?? '', b.issues.map((i) => i.code).join(',')].join('|'))
+      .join(';')
+    return [
+      snap.hostKind,
+      snap.loading ? '1' : '0',
+      snap.loadError ? `${snap.loadError.code}:${snap.loadError.detail ?? ''}` : '',
+      plugins,
+      broken,
+      snap.pluginsDisabled ? Object.keys(snap.pluginsDisabled).sort().join(',') : '',
+      snap.jsTrust ? Object.keys(snap.jsTrust).sort().join(',') : '',
+    ].join('~')
+  }
+
+  private onThemePluginsChange(): void {
+    if (!this.root.isConnected) return
+    const api = this.deps.themePlugins
+    if (!api) return
+    const snap = api.snapshot()
+    if (this.themePluginsWasLoading && !snap.loading) {
+      this.themePluginsWasLoading = false
+      this.render()
+      return
+    }
+    this.themePluginsWasLoading = snap.loading
+    const host = this.root.querySelector<HTMLElement>('[data-settings-theme-plugins-body]')
+    if (!host) return
+    const sig = this.pluginSignature(snap)
+    if (sig !== this.themePluginsSig) {
+      this.fillThemePluginsBody(host, snap)
+      return
+    }
+    this.paintThemeRuntime(snap)
+  }
+
+  private pluginButton(label: MsgId, onClick: () => void): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'ui-btn'
+    b.textContent = t(label)
+    b.addEventListener('click', onClick)
+    return b
+  }
+
+  private pluginBadge(text: string, kind?: 'muted' | 'accent'): HTMLElement {
+    const el = document.createElement('span')
+    el.className = kind === 'accent' ? 'settings-theme-badge settings-theme-badge--on' : 'settings-theme-badge'
+    if (kind === 'muted') el.dataset.muted = '1'
+    el.textContent = text
+    return el
+  }
+
+  private fillThemePluginsBody(host: HTMLElement, snap: ThemePluginSnapshot): void {
+    const api = this.deps.themePlugins!
+    this.themePluginsSig = this.pluginSignature(snap)
+    host.replaceChildren()
+
+    const runtimeEl = document.createElement('div')
+    runtimeEl.className = 'settings-theme-runtime'
+    runtimeEl.dataset.settingsThemeRuntime = ''
+    const runtimeLines = this.themeRuntimeLines(snap)
+    runtimeEl.replaceChildren(
+      ...runtimeLines.map((line) => {
+        const p = document.createElement('p')
+        p.className = 'settings-hint'
+        p.textContent = line.text
+        if (line.bad) p.dataset.bad = '1'
+        return p
+      }),
+    )
+    runtimeEl.hidden = runtimeLines.length === 0
+    host.append(runtimeEl)
+
+    const actions = document.createElement('div')
+    actions.className = 'settings-theme-actions'
+    const fileInput = document.createElement('input')
+    fileInput.type = 'file'
+    fileInput.accept = '.json,.qua-theme.json,application/json'
+    fileInput.multiple = true
+    fileInput.hidden = true
+    fileInput.dataset.settingsThemePluginFile = ''
+    fileInput.addEventListener('change', () => {
+      void this.onThemePluginFilesPicked(fileInput)
+    })
+    const importBtn = this.pluginButton('ui.theme.plugins.load', () => fileInput.click())
+    importBtn.dataset.settingsThemePluginImport = ''
+    actions.append(fileInput, importBtn)
+    if (snap.hostKind === 'desktop') {
+      const reveal = this.pluginButton('ui.theme.plugins.reveal', () => {
+        void api.reveal().then((ok) => {
+          if (!ok) this.deps.toast?.(t('ui.theme.plugins.revealFailed'), 'warn')
+        })
+      })
+      reveal.dataset.settingsThemePluginReveal = ''
+      actions.append(reveal)
+    }
+    const reload = this.pluginButton('ui.theme.plugins.reload', () => {
+      void this.reloadThemePlugins()
+    })
+    reload.dataset.settingsThemePluginReload = ''
+    reload.disabled = snap.loading
+    actions.append(reload)
+    host.append(actions)
+
+    for (const issue of this.themePluginErrors) {
+      host.append(this.themeBadgeLine(themeIssueText(issue)))
+    }
+    if (snap.loadError) {
+      host.append(
+        this.themeBadgeLine(t('ui.theme.plugins.loadFailed', { reason: themeIssueText(snap.loadError) })),
+      )
+    }
+    if (snap.loading) {
+      const loading = document.createElement('p')
+      loading.className = 'settings-hint'
+      loading.textContent = t('ui.theme.plugins.loading')
+      host.append(loading)
+    }
+
+    const list = document.createElement('div')
+    list.className = 'settings-theme-list'
+    if (!snap.loading && snap.plugins.length === 0 && snap.broken.length === 0) {
+      const empty = document.createElement('p')
+      empty.className = 'settings-hint'
+      empty.textContent = t('ui.theme.plugins.empty')
+      list.append(empty)
+    }
+
+    for (const item of snap.plugins) {
+      const row = document.createElement('div')
+      row.className = 'settings-theme-item'
+      row.dataset.themePluginId = item.id
+      const info = document.createElement('div')
+      info.className = 'settings-theme-item-main'
+      const name = document.createElement('span')
+      name.className = 'settings-name settings-theme-item-name'
+      name.textContent = item.name
+      const badges = document.createElement('span')
+      badges.className = 'settings-theme-badges'
+      badges.append(
+        this.pluginBadge(
+          t(item.variant === 'light' ? 'ui.theme.plugins.variant.light' : 'ui.theme.plugins.variant.dark'),
+        ),
+      )
+      if (item.selected) badges.append(this.pluginBadge(t('ui.theme.plugins.badge.active'), 'accent'))
+      const meta = document.createElement('div')
+      meta.className = 'settings-theme-plugin-info'
+      meta.append(name, badges)
+      info.append(meta)
+
+      const side = document.createElement('div')
+      side.className = 'settings-theme-plugin-side'
+      const toggleLabel = document.createElement('label')
+      toggleLabel.className = 'settings-toggle'
+      const toggleBox = document.createElement('input')
+      toggleBox.type = 'checkbox'
+      toggleBox.dataset.settingsThemePluginToggle = ''
+      toggleBox.checked = item.enabled
+      toggleBox.setAttribute('aria-label', t(item.enabled ? 'ui.theme.plugins.disable' : 'ui.theme.plugins.enable'))
+      toggleBox.addEventListener('change', () => {
+        if (api.setEnabled(item.id, toggleBox.checked)) {
+          this.themePluginErrors = []
+          this.render()
+        }
+      })
+      toggleLabel.append(toggleBox)
+      const itemActions = document.createElement('div')
+      itemActions.className = 'settings-theme-item-actions'
+      const remove = this.pluginButton('ui.theme.plugins.uninstall', () => {
+        void this.uninstallThemePlugin(item.id)
+      })
+      remove.dataset.settingsThemePluginRemove = ''
+      itemActions.append(toggleLabel, remove)
+      side.append(itemActions)
+      row.append(info, side)
+      list.append(row)
+    }
+
+    for (const b of snap.broken) {
+      const row = document.createElement('div')
+      row.className = 'settings-theme-item settings-theme-item--broken'
+      row.dataset.themePluginSourceKey = b.sourceKey
+      const info = document.createElement('div')
+      info.className = 'settings-theme-item-main'
+      const name = document.createElement('span')
+      name.className = 'settings-name settings-theme-item-name'
+      name.textContent = b.name ?? b.label
+      const badges = document.createElement('span')
+      badges.className = 'settings-theme-badges'
+      badges.append(this.pluginBadge(t('ui.theme.plugins.badge.broken'), 'muted'))
+      const why = document.createElement('p')
+      why.className = 'settings-hint'
+      why.dataset.bad = '1'
+      why.textContent = b.issues.map((i) => themeIssueText(i)).join(' / ')
+      info.append(name, badges, why)
+      const controls = document.createElement('div')
+      controls.className = 'settings-theme-item-actions'
+      const remove = this.pluginButton('ui.theme.plugins.uninstall', () => {
+        void this.uninstallThemePlugin(b.sourceKey)
+      })
+      remove.dataset.settingsThemePluginRemoveBroken = ''
+      controls.append(remove)
+      row.append(info, controls)
+      list.append(row)
+    }
+    host.append(list)
+  }
+
+  private sectionThemePlugins(): HTMLElement {
+    const api = this.deps.themePlugins!
+    const snap = api.snapshot()
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec settings-theme-plugins'
+    sec.dataset.settings = 'theme-plugins'
+
+    const head = document.createElement('div')
+    head.className = 'settings-theme-head'
+    const title = document.createElement('h2')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.theme.plugins.title')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.theme.plugins.hint')
+    head.append(title, hint)
+
+    const body = document.createElement('div')
+    body.className = 'settings-theme-plugins-body'
+    body.dataset.settingsThemePluginsBody = ''
+    this.fillThemePluginsBody(body, snap)
+    this.themePluginsWasLoading = snap.loading
+    sec.append(head, body)
     return sec
   }
 
-  /* ---------------------------------------------------------- 界面语言 */
+  private async onThemePluginFilesPicked(input: HTMLInputElement): Promise<void> {
+    const api = this.deps.themePlugins
+    if (!api) return
+    const files = Array.from(input.files ?? [])
+    input.value = ''
+    if (files.length === 0) return
+    const errors: ThemeIssue[] = []
+    const names: string[] = []
+    for (const file of files) {
+      let text = ''
+      try {
+        text = await file.text()
+      } catch {
+        errors.push({ code: 'plugin-parse' })
+        continue
+      }
+      const r = await api.importPluginFile(text)
+      if (r.ok && r.id) names.push(r.name ?? r.id)
+      else errors.push(...(r.issues ?? [{ code: 'plugin-install-failed' as const }]))
+    }
+    this.themePluginErrors = errors
+    if (names.length === 1) {
+      this.deps.toast?.(t('ui.theme.plugins.imported', { name: names[0]! }), 'ok')
+    } else if (names.length > 1) {
+      this.deps.toast?.(
+        t('ui.theme.plugins.importedMany', { count: String(names.length), names: names.join(', ') }),
+        'ok',
+      )
+    }
+    this.render()
+  }
 
-  private sectionLanguage(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.language')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.languageHint')
-    const row = document.createElement('div')
-    row.className = 'settings-theme'
-    row.dataset.settings = 'language'
+  private async reloadThemePlugins(): Promise<void> {
+    const api = this.deps.themePlugins
+    if (!api) return
+    const ok = await api.reload()
+    if (!ok) {
+      this.deps.toast?.(t('ui.theme.plugins.reloadFailed'), 'warn')
+    } else {
+      this.themePluginErrors = []
+      this.deps.toast?.(t('ui.theme.plugins.reloadDone'), 'info')
+    }
+    this.render()
+  }
+
+  private async uninstallThemePlugin(idOrSourceKey: string): Promise<void> {
+    const api = this.deps.themePlugins
+    if (!api) return
+    const ok = await api.uninstall(idOrSourceKey)
+    if (!ok) {
+      this.themePluginErrors = [{ code: 'plugin-remove-failed' }]
+      this.deps.toast?.(t('ui.theme.plugins.uninstallFailed'), 'warn')
+    } else {
+      this.themePluginErrors = []
+      this.deps.toast?.(t('ui.theme.plugins.uninstalled'), 'info')
+    }
+    this.render()
+  }
+
+  private rowLanguage(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
     const current = this.deps.prefs().locale
     const options: readonly { locale: 'zh' | 'en'; label: 'ui.locale.zh' | 'ui.locale.en' }[] = [
       { locale: 'zh', label: 'ui.locale.zh' },
@@ -497,13 +1138,13 @@ export class SettingsFace {
       b.addEventListener('click', () => {
         this.deps.invoke('core.view/set-locale', { locale: opt.locale })
       })
-      row.append(b)
+      control.append(b)
     }
-    sec.append(title, hint, row)
-    return sec
+    return this.settingRow('ui.settings.language', control, {
+      desc: 'ui.settings.languageHint',
+      settings: 'language',
+    })
   }
-
-  /* ---------------------------------------------------------- 日记日期 */
 
   /**
    * **日记日期写法**（设备态）：输入占位符，下面同时给结果，不给「帮助文档」。
@@ -512,13 +1153,21 @@ export class SettingsFace {
    * 所以输入框旁边就是结果，错误也在同一处说；token 表只在提示行里列一次。
    * 落盘走装配层回调（与主题/语言同一类设备偏好，不进库、不进撤销栈）。
    */
-  private sectionJournalDate(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
+  private rowJournalDate(): HTMLElement {
+    const outer = document.createElement('div')
+    outer.className = 'settings-row settings-row--format'
+    const main = document.createElement('div')
+    main.className = 'settings-row-main'
     const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
+    title.className = 'settings-row-name'
     title.textContent = t('ui.settings.journalDate')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.settings.journalDateHint')
+    main.append(title, hint)
 
+    const control = document.createElement('div')
+    control.className = 'settings-row-control'
     const row = document.createElement('div')
     row.className = 'settings-format'
     row.dataset.settings = 'journal-date'
@@ -544,10 +1193,6 @@ export class SettingsFace {
     preview.dataset.settingsJournalDatePreview = ''
     // 输入时结果在变：让读屏也听到，而不是只在视觉上闪
     preview.setAttribute('aria-live', 'polite')
-
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.journalDateHint')
 
     const paint = (): void => {
       const pattern = input.value.trim()
@@ -597,8 +1242,9 @@ export class SettingsFace {
 
     paint()
     row.append(input, reset)
-    sec.append(title, row, preview, hint)
-    return sec
+    control.append(row, preview)
+    outer.append(main, control)
+    return outer
   }
 
   /* ---------------------------------------------------------- 块下属性 */
@@ -610,18 +1256,9 @@ export class SettingsFace {
    * 作用于所有块；放到某条属性的定义上就变成「这条占整行、那条挤半行」的混排，
    * 而且用户要为每一条属性回答同一个排版问题。定义页管的是值与格式。
    */
-  private sectionPropsLine(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.propsLine')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.propsLineHint')
-    const row = document.createElement('div')
-    row.className = 'settings-theme'
-    row.dataset.settings = 'props-line'
+  private rowPropsLine(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
     const current = this.deps.prefs().propsDensity
     for (const opt of DENSITIES) {
       const b = document.createElement('button')
@@ -634,10 +1271,33 @@ export class SettingsFace {
         this.deps.invoke('core.view/set-props-density', { density: opt.density })
         this.render()
       })
-      row.append(b)
+      control.append(b)
     }
-    sec.append(title, hint, row)
-    return sec
+    return this.settingRow('ui.settings.propsLine', control, {
+      desc: 'ui.settings.propsLineHint',
+      settings: 'props-line',
+    })
+  }
+
+  /** 设置开关本体：只画胶囊开关，说明归左侧行名/简短 hint，不再重复一段按钮文案。 */
+  private toggleInput(
+    datasetKey: string,
+    checked: boolean,
+    ariaLabel: string,
+    disabled: boolean,
+    onChange: (checked: boolean) => void,
+  ): { label: HTMLLabelElement; input: HTMLInputElement } {
+    const label = document.createElement('label')
+    label.className = 'settings-toggle'
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.dataset[datasetKey] = ''
+    box.checked = checked
+    box.disabled = disabled
+    box.setAttribute('aria-label', ariaLabel)
+    box.addEventListener('change', () => onChange(box.checked))
+    label.append(box)
+    return { label, input: box }
   }
 
   /* ---------------------------------------------------------- 图片导入 */
@@ -646,30 +1306,19 @@ export class SettingsFace {
    * **导入静态图片压成 AVIF**（设备态开关）：默认关——有损改写字节，必须由用户显式开启。
    * 只在导入那一次看这一格；已有图片不回写，关掉也不影响已存 AVIF。
    */
-  private sectionImageAvif(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    sec.dataset.settings = 'image-avif'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.imageAvif')
-    const row = document.createElement('label')
-    row.className = 'settings-toggle'
-    const box = document.createElement('input')
-    box.type = 'checkbox'
-    box.dataset.settingsImageAvif = ''
-    box.checked = this.deps.prefs().imageAvif
-    box.addEventListener('change', () => {
-      this.deps.patchImageAvif(box.checked)
+  private rowImageAvif(): HTMLElement {
+    const control = this.toggleInput(
+      'settingsImageAvif',
+      this.deps.prefs().imageAvif,
+      t('ui.settings.imageAvif'),
+      false,
+      on => this.deps.patchImageAvif(on),
+    )
+    return this.settingRow('ui.settings.imageAvif', control.label, {
+      desc: 'ui.settings.imageAvifHint',
+      settings: 'image-avif',
+      modifier: 'settings-row--toggle',
     })
-    const text = document.createElement('span')
-    text.textContent = t('ui.settings.imageAvifToggle')
-    row.append(box, text)
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.imageAvifHint')
-    sec.append(title, row, hint)
-    return sec
   }
 
   /* ---------------------------------------------------------- 链接粘贴 */
@@ -678,30 +1327,67 @@ export class SettingsFace {
    * **粘贴链接自动取标题**（设备态开关）：默认关——会发起网络请求并改写显示文字。
    * 只对「剪贴板本身是一枚链接」生效；正文里的 URL 沿用原有粘贴逻辑。
    */
-  private sectionLinkTitle(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    sec.dataset.settings = 'link-title'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.linkTitle')
-    const row = document.createElement('label')
-    row.className = 'settings-toggle'
-    const box = document.createElement('input')
-    box.type = 'checkbox'
-    box.dataset.settingsLinkTitle = ''
-    box.checked = this.deps.prefs().linkTitleOnPaste
-    box.addEventListener('change', () => {
-      this.deps.patchLinkTitleOnPaste(box.checked)
+  private rowLinkTitle(): HTMLElement {
+    const control = this.toggleInput(
+      'settingsLinkTitle',
+      this.deps.prefs().linkTitleOnPaste,
+      t('ui.settings.linkTitle'),
+      false,
+      on => this.deps.patchLinkTitleOnPaste(on),
+    )
+    return this.settingRow('ui.settings.linkTitle', control.label, {
+      desc: 'ui.settings.linkTitleHint',
+      settings: 'link-title',
+      modifier: 'settings-row--toggle',
     })
-    const text = document.createElement('span')
-    text.textContent = t('ui.settings.linkTitleToggle')
-    row.append(box, text)
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.linkTitleHint')
-    sec.append(title, row, hint)
-    return sec
+  }
+
+  /** 链接前站点图标（设备态开关）：默认关，开启后异步取图标并显示地球兜底。 */
+  private rowLinkFavicons(): HTMLElement {
+    const control = this.toggleInput(
+      'settingsLinkFavicons',
+      this.deps.prefs().linkFavicons,
+      t('ui.settings.linkFavicon'),
+      false,
+      on => this.deps.patchLinkFavicons(on),
+    )
+    return this.settingRow('ui.settings.linkFavicon', control.label, {
+      desc: 'ui.settings.linkFaviconHint',
+      settings: 'link-favicons',
+      modifier: 'settings-row--toggle',
+    })
+  }
+
+  /* ---------------------------------------------------------- 后台常驻 */
+
+  /**
+   * **后台常驻**（设备态开关）：默认关、不随系统自启。
+   * 先让主进程建好系统托盘再写偏好；托盘不可用则保持关闭并由装配层 toast，不静默藏窗。
+   */
+  private rowBackgroundResident(): HTMLElement {
+    const patch = this.deps.patchBackgroundResident
+    const control = this.toggleInput(
+      'settingsBackgroundResident',
+      this.deps.prefs().backgroundResident,
+      t('ui.settings.backgroundResident'),
+      !patch,
+      () => {},
+    )
+    if (patch) {
+      control.input.addEventListener('change', () => {
+        const want = control.input.checked
+        control.input.disabled = true
+        void patch(want).then(
+          () => this.render(),
+          () => this.render(),
+        )
+      })
+    }
+    return this.settingRow('ui.settings.backgroundResident', control.label, {
+      desc: patch ? 'ui.settings.backgroundResidentHint' : 'ui.settings.backgroundResidentWeb',
+      settings: 'background-resident',
+      modifier: 'settings-row--toggle',
+    })
   }
 
   /* ---------------------------------------------------------- 老板键（全局） */
@@ -865,13 +1551,8 @@ export class SettingsFace {
     // 自动化可能新建/改名/删掉：打开这一页时重建动作表，清单与解析都跟当前库一致
     this.deps.refreshKeyActions?.()
     const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    // 页名已经叫「快捷键」：正文不再重复一遍标题，只留操作提示
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.settings.keysHint')
-    sec.append(hint)
-
+    sec.className = 'settings-sec settings-keys-section'
+    // 页标题与操作提示由壳画在页头；检索行紧贴清单
     const list = document.createElement('div')
     list.className = 'settings-keys'
     list.dataset.settings = 'keys'
@@ -1191,9 +1872,11 @@ export class SettingsFace {
    */
   private sectionAbout(): HTMLElement {
     const sec = document.createElement('section')
-    sec.className = 'settings-sec'
+    sec.className = 'settings-sec settings-about'
     sec.dataset.settings = 'about'
 
+    const identity = document.createElement('div')
+    identity.className = 'settings-about-group'
     const name = document.createElement('div')
     name.className = 'settings-about-name'
     name.textContent = t('app.name')
@@ -1203,8 +1886,11 @@ export class SettingsFace {
     meta.dataset.aboutMeta = ''
     const arch = this.deps.identity.arch ? ` ${this.deps.identity.arch}` : ''
     meta.textContent = `${t('ui.settings.about.version', { version: this.deps.identity.version })} · ${this.platformLabel()}${arch}`
-    sec.append(name, meta)
+    identity.append(name, meta)
+    sec.append(identity)
 
+    const updateGroup = document.createElement('div')
+    updateGroup.className = 'settings-about-group'
     const update = document.createElement('div')
     update.className = 'settings-about-update'
     const line = document.createElement('p')
@@ -1238,16 +1924,19 @@ export class SettingsFace {
     diag.addEventListener('click', () => this.deps.invoke('core/diagnostics/copy-report', {}))
     update.append(diag)
     this.aboutStatusEl = line
-    sec.append(update)
+    updateGroup.append(update)
 
     const notes = document.createElement('div')
     notes.className = 'settings-about-notes'
     notes.dataset.aboutNotes = ''
     notes.hidden = true
     this.aboutNotesEl = notes
-    sec.append(notes)
+    updateGroup.append(notes)
+    sec.append(updateGroup)
 
     if (this.deps.updates) {
+      const autoGroup = document.createElement('div')
+      autoGroup.className = 'settings-about-group'
       const auto = document.createElement('label')
       auto.className = 'settings-about-auto'
       const box = document.createElement('input')
@@ -1262,11 +1951,11 @@ export class SettingsFace {
       const text = document.createElement('span')
       text.textContent = t('ui.settings.about.autoCheck')
       auto.append(box, text)
-      sec.append(auto)
       const hint = document.createElement('p')
       hint.className = 'settings-hint'
       hint.textContent = t('ui.settings.about.autoHint')
-      sec.append(hint)
+      autoGroup.append(auto, hint)
+      sec.append(autoGroup)
     }
 
     const source = document.createElement('p')

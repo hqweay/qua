@@ -18,6 +18,8 @@ import { renderIcon } from '../../view/icons.ts'
 export interface CenterTabInfo {
   id: string
   title: string
+  /** 状态层算好的真实块标／表面图标（UI 只负责画） */
+  icon: string
   active: boolean
   pinned?: boolean
 }
@@ -30,6 +32,8 @@ export interface CenterTabsHandlers {
   openMenu?: (id: string, el: HTMLElement) => void
   /** 双击页签标题：装配层打开重命名浮层（与右键菜单同一入口） */
   rename?: (id: string, el: HTMLElement) => void
+  /** 拖动页签排序：只把状态层唯一顺序改掉（before/after 目标页签） */
+  reorder?: (draggedId: string, targetId: string, place: 'before' | 'after') => void
   /** 打开「全部页签」集合（装配层用 Layers 列出，回调回来 activate） */
   openList: (trigger: HTMLElement) => void
 }
@@ -41,6 +45,14 @@ const rowWired = new WeakSet<HTMLElement>()
 type RowSpec = { id: string; active: boolean; handlers: CenterTabsHandlers }
 const rowSpecs = new WeakMap<HTMLElement, RowSpec>()
 const pulseTimers = new WeakMap<HTMLElement, number>()
+let draggedTabId: string | null = null
+
+function clearDropMarks(root: HTMLElement): void {
+  for (const row of root.querySelectorAll<HTMLElement>('.center-tab')) {
+    delete row.dataset.dropBefore
+    delete row.dataset.dropAfter
+  }
+}
 
 /** 去重命中当前屏：闪一下那张 tab，让「+」不是看起来没反应 */
 function pulseActive(root: HTMLElement): void {
@@ -108,9 +120,12 @@ function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandle
   if (el.getAttribute('aria-label') !== tab.title) el.setAttribute('aria-label', tab.title)
   const label = el.querySelector<HTMLElement>('.center-tab-title')
   if (label && label.textContent !== tab.title) label.textContent = tab.title
+  const icon = el.querySelector<HTMLElement>('.center-tab-icon')
+  if (icon && icon.dataset.icon !== tab.icon) renderIcon(icon, tab.icon, 'file')
   rowSpecs.set(el, { id: tab.id, active: tab.active, handlers })
   if (rowWired.has(el)) return
   rowWired.add(el)
+  el.draggable = true
   el.addEventListener('click', () => {
     // 已经是当前屏就别再切一次（重复 activate 会白写一次历史）
     const spec = rowSpecs.get(el)
@@ -142,25 +157,90 @@ function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandle
     const spec = rowSpecs.get(el)
     if (spec && el.dataset.pinned !== '1') spec.handlers.close(spec.id)
   })
+  // 页签拖动排序：原生 HTML5 DnD（顶部按钮都在 no-drag 区，事件能正常起）
+  el.addEventListener('dragstart', (e) => {
+    if (e.target instanceof Element && e.target.closest('.center-tab-close')) {
+      e.preventDefault()
+      return
+    }
+    const spec = rowSpecs.get(el)
+    if (!spec) return
+    draggedTabId = spec.id
+    el.dataset.dragging = '1'
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData('text/plain', spec.id)
+    }
+  })
+  el.addEventListener('dragend', () => {
+    draggedTabId = null
+    delete el.dataset.dragging
+    const root = el.parentElement
+    if (root) clearDropMarks(root)
+  })
+  const dropPlaceAt = (e: DragEvent): 'before' | 'after' => {
+    const r = el.getBoundingClientRect()
+    return e.clientX < r.left + r.width / 2 ? 'before' : 'after'
+  }
+  el.addEventListener('dragover', (e) => {
+    if (!draggedTabId || draggedTabId === el.dataset.tabId) return
+    const spec = rowSpecs.get(el)
+    if (!spec?.handlers.reorder) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    const root = el.parentElement
+    if (root) clearDropMarks(root)
+    const place = dropPlaceAt(e)
+    el.dataset[place === 'before' ? 'dropBefore' : 'dropAfter'] = '1'
+  })
+  el.addEventListener('dragleave', (e) => {
+    const next = e.relatedTarget as Node | null
+    if (next && el.contains(next)) return
+    delete el.dataset.dropBefore
+    delete el.dataset.dropAfter
+  })
+  el.addEventListener('drop', (e) => {
+    if (!draggedTabId || draggedTabId === el.dataset.tabId) return
+    const spec = rowSpecs.get(el)
+    if (!spec?.handlers.reorder) return
+    e.preventDefault()
+    const place = dropPlaceAt(e)
+    const from = draggedTabId
+    draggedTabId = null
+    const root = el.parentElement
+    if (root) {
+      clearDropMarks(root)
+      for (const row of root.querySelectorAll<HTMLElement>('.center-tab[data-dragging="1"]')) {
+        delete row.dataset.dragging
+      }
+    }
+    spec.handlers.reorder(from, spec.id, place)
+  })
 }
 
 function makeRow(tab: CenterTabInfo, handlers: CenterTabsHandlers): HTMLElement {
   const el = document.createElement('div')
   el.className = 'center-tab'
   el.setAttribute('role', 'tab')
+  const lead = document.createElement('span')
+  lead.className = 'center-tab-lead'
+  const icon = document.createElement('span')
+  icon.className = 'center-tab-icon'
+  icon.setAttribute('aria-hidden', 'true')
   const pin = document.createElement('span')
   pin.className = 'center-tab-pin'
   pin.setAttribute('aria-hidden', 'true')
   renderIcon(pin, 'lucide:pin', 'pin')
-  const label = document.createElement('span')
-  label.className = 'center-tab-title ui-ellipsis'
   const close = document.createElement('button')
   close.type = 'button'
   close.className = 'center-tab-close'
   close.dataset.tip = t('ui.tabs.close')
   close.setAttribute('aria-label', t('ui.tabs.close'))
   renderIcon(close, 'lucide:x', 'x')
-  el.append(pin, label, close)
+  lead.append(icon, pin, close)
+  const label = document.createElement('span')
+  label.className = 'center-tab-title ui-ellipsis'
+  el.append(lead, label)
   syncRow(el, tab, handlers)
   return el
 }

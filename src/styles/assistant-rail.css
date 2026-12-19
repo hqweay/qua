@@ -1,0 +1,13 @@
+/*
+ * 助手入口回第二行编辑器抬头（`#center-head`，紧贴过滤按钮左侧，可拖命令入口条在左），激活态只表达「当前视图在槽或标签页可见」。
+ * 右槽共享面板的宽度与开关都由右槽自己的槽列/手柄承担，这里不再改 #app 宽度。
+ */
+#center-head [data-assistant-toggle][data-active='1'],
+#center-head [data-assistant-toggle][data-active='1']:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+#center-head [data-assistant-toggle]:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}

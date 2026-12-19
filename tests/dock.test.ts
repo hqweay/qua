@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import {
   canonicalBarEntries,
   canonicalDockEntries,
+  cardStateKey,
   dissolveEmptyTrays,
   dockKey,
   DERIVED_CARDS,
@@ -126,6 +127,46 @@ test('dock: 同一个 key 只留第一份（块/派生卡不能重复露面）',
 
 test('dock: 整格不是数组 ⇒ 空清单（调用方按默认布局兜底）', () => {
   for (const bad of [undefined, null, 'x', 0, {}]) assert.deepEqual(canonicalDockEntries(bad), [])
+})
+
+test('dock: 派生/工具卡实例 key 唯一且稳定；旧无实例条目沿用原扁平 key', () => {
+  assert.equal(dockKey({ kind: 'derived', card: 'belongs' }), 'belongs')
+  assert.equal(dockKey({ kind: 'utility', face: 'search' }), 'utility:search')
+  const a = { kind: 'derived' as const, card: 'belongs' as const, instance: 'i1' }
+  const b = { kind: 'derived' as const, card: 'belongs' as const, instance: 'i2' }
+  assert.equal(dockKey(a), 'belongs@i1')
+  assert.equal(dockKey({ kind: 'utility', face: 'search', instance: 'u1' }), 'utility:search@u1')
+  assert.notEqual(dockKey(a), dockKey(b), '同一面的两个实例不是同一张卡')
+  assert.equal(cardStateKey('home', a), 'belongs@i1', '实例状态键跟随唯一实例')
+  assert.equal(cardStateKey('tab-2', a), 'belongs@i1', '跨 tab 状态跟着实例走')
+  assert.equal(
+    cardStateKey('tab-2', { kind: 'derived', card: 'belongs' }),
+    'tab-2:belongs',
+    '旧无实例条目仍按 tab 分开收起键（兼容旧落盘）',
+  )
+})
+
+test('dock: 同一面多个实例并存；旧字节/空实例仍按旧 key 读取与去重', () => {
+  assert.deepEqual(
+    canonicalDockEntries([
+      { kind: 'derived', card: 'belongs', instance: 'a' },
+      { kind: 'derived', card: 'belongs', instance: 'b' },
+      { kind: 'utility', face: 'search', instance: 'x' },
+      { kind: 'utility', face: 'search', instance: 'y' },
+      { kind: 'utility', face: 'search', instance: 'x' },
+      { kind: 'derived', card: 'belongs' },
+      'trash',
+      { kind: 'derived', card: 'belongs', instance: '  ' },
+    ]),
+    [
+      { kind: 'derived', card: 'belongs', instance: 'a' },
+      { kind: 'derived', card: 'belongs', instance: 'b' },
+      { kind: 'utility', face: 'search', instance: 'x' },
+      { kind: 'utility', face: 'search', instance: 'y' },
+      { kind: 'derived', card: 'belongs' },
+      { kind: 'derived', card: 'trash' },
+    ],
+  )
 })
 
 test('dock: 派生卡目录的 id 唯一（画廊与渲染分支共用这一份）', () => {

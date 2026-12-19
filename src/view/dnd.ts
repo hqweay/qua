@@ -22,8 +22,19 @@ import { t } from '../core/infra/msg.ts'
 /** 块载荷的 MIME：只有它能被当成「拖的是一个块」 */
 export const BLOCK_MIME = 'application/x-qua-block'
 
+/**
+ * 回收站已删块载荷的 MIME：与普通块分开。
+ *
+ * 已删块在可见索引里读不到；借普通块 MIME 会让归属树等只验形状的普通落点接住它，
+ * 这里只给正文落点认领（恢复并移动），普通块落点保持原先的行为。
+ */
+export const TRASH_MIME = 'application/x-qua-trash-block'
+
 /** 侧槽卡片载荷的 MIME：只有它能被当成「拖的是一张卡」（移动窗口/排序） */
 export const CARD_MIME = 'application/x-qua-dock-card'
+
+/** 侧槽页签标签载荷的 MIME：拖拽排序（同一侧栏内重排，必要时跨左右栏移动） */
+export const DOCK_TAB_MIME = 'application/x-qua-dock-tab'
 
 /** 顶栏入口载荷的 MIME：只承载入口条内重排／移入分组，不进槽的卡片命名空间 */
 export const PIN_MIME = 'application/x-qua-pin'
@@ -46,6 +57,10 @@ export function isBlockId(v: unknown): v is string {
 
 /** 此刻正在拖的那个块/那张卡（`dragover` 期间唯一可得的来源） */
 let draggingBlock: string | null = null
+/** 这次块拖拽的整组（多选时为选区最上层根；单选时缺省 `[draggingBlock]`） */
+let draggingBlockIds: readonly string[] = []
+/** 此刻从回收站拖出的已删块（与普通块拖拽分开，悬停期同样只能读记忆） */
+let draggingTrashBlock: string | null = null
 let draggingCard: string | null = null
 let draggingPin: string | null = null
 let draggingTab: string | null = null
@@ -76,6 +91,7 @@ let draggingAsRef = false
  */
 export function setDragBlock(dt: DataTransfer | null, id: string, asRef = false): void {
   draggingBlock = id
+  draggingBlockIds = [id]
   draggingAsRef = asRef
   if (!dt) return
   dt.setData(BLOCK_MIME, id)
@@ -83,6 +99,30 @@ export function setDragBlock(dt: DataTransfer | null, id: string, asRef = false)
   dt.setData(TEXT_MIME, id)
   // 同一个块可以移（正文）、可以建关系（面板）、可以钉住（侧槽）⇒ 三种都允许
   dt.effectAllowed = 'all'
+}
+
+/**
+ * 拖源补上「这一次拖的整组」：多选 / 跨块文字选区的整组语义住在编辑器 `Drag.begin`，
+ * 载荷里仍只有单个块 id（跨组件独立成立），整组只住悬停记忆供落点（如助手材料）读取。
+ * 只在一次块拖拽已由 `setDragBlock` 开始后生效；空组/脏 id 过滤后为空则回落 `[draggingBlock]`。
+ */
+export function setDragBlockGroup(ids: readonly string[]): void {
+  if (draggingBlock === null) return
+  const unique: string[] = []
+  for (const id of ids) {
+    if (isBlockId(id) && !unique.includes(id)) unique.push(id)
+  }
+  draggingBlockIds = unique.length > 0 ? unique : [draggingBlock]
+}
+
+/** 回收站拖源：载荷只有已删块 id，与普通块分开（`TRASH_MIME`） */
+export function setDragTrashBlock(dt: DataTransfer | null, id: string): void {
+  draggingTrashBlock = id
+  draggingAsRef = false
+  if (!dt) return
+  dt.setData(TRASH_MIME, id)
+  dt.setData(TEXT_MIME, id)
+  dt.effectAllowed = 'move'
 }
 
 /**
@@ -158,7 +198,13 @@ export function setDragTag(dt: DataTransfer | null, tagId: string, hostId: strin
 /** 收掉这次的拖拽（`dragend`／`drop` 之后必须调，否则悬停期会读到脏值） */
 export function clearDragBlock(): void {
   draggingBlock = null
+  draggingBlockIds = []
   draggingAsRef = false
+  hideHint()
+}
+
+export function clearDragTrashBlock(): void {
+  draggingTrashBlock = null
   hideHint()
 }
 
@@ -188,6 +234,8 @@ export function clearDragTag(): void {
 /** 全局拖拽结束：三种载荷一起清（`dragend` 可能落在任何地方，甚至不来） */
 export function clearDrag(): void {
   draggingBlock = null
+  draggingBlockIds = []
+  draggingTrashBlock = null
   draggingCard = null
   draggingPin = null
   draggingTab = null
@@ -201,6 +249,16 @@ export function clearDrag(): void {
 
 export function currentDraggedId(): string | null {
   return draggingBlock
+}
+
+/** 此刻从回收站拖出的已删块 id（没有就是 null） */
+export function currentDraggedTrashBlockId(): string | null {
+  return draggingTrashBlock
+}
+
+/** 这一次块拖拽的整组 id（未在拖块时为空；单块为 `[id]`，多选为选区最上层根） */
+export function currentDraggedBlockIds(): readonly string[] {
+  return draggingBlock === null ? [] : draggingBlockIds
 }
 
 export function currentDraggedCardId(): string | null {
@@ -229,9 +287,18 @@ export function hasBlockPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(BLOCK_MIME) ?? false
 }
 
+/** 载荷里是不是回收站已删块（只按 MIME 判，不看内容） */
+export function hasTrashPayload(dt: DataTransfer | null): boolean {
+  return dt?.types?.includes(TRASH_MIME) ?? false
+}
+
 /** 载荷里是不是卡片（只按 MIME 判，不看内容） */
 export function hasCardPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(CARD_MIME) ?? false
+}
+
+export function hasDockTabPayload(dt: DataTransfer | null): boolean {
+  return dt?.types?.includes(DOCK_TAB_MIME) ?? false
 }
 
 export function hasPinPayload(dt: DataTransfer | null): boolean {
@@ -249,7 +316,7 @@ export function hasTagPayload(dt: DataTransfer | null): boolean {
 
 /** 内部载荷总判据：任一自家 MIME 在场（悬停期读 `types` 即可） */
 export function hasInternalPayload(dt: DataTransfer | null): boolean {
-  return hasBlockPayload(dt) || hasCardPayload(dt) || hasPinPayload(dt) || hasTabPayload(dt) || hasTagPayload(dt)
+  return hasBlockPayload(dt) || hasTrashPayload(dt) || hasCardPayload(dt) || hasPinPayload(dt) || hasTabPayload(dt) || hasTagPayload(dt) || hasDockTabPayload(dt)
 }
 
 /**
@@ -260,6 +327,12 @@ export function hasInternalPayload(dt: DataTransfer | null): boolean {
  */
 export function draggedBlockId(dt: DataTransfer | null): string | null {
   const raw = dt?.getData(BLOCK_MIME) ?? ''
+  return isBlockId(raw) ? raw : null
+}
+
+/** 松手期：从载荷里读回收站已删块 id（形状不对一律 null） */
+export function draggedTrashBlockId(dt: DataTransfer | null): string | null {
+  const raw = dt?.getData(TRASH_MIME) ?? ''
   return isBlockId(raw) ? raw : null
 }
 
@@ -330,7 +403,7 @@ export interface DropTargetOpts {
    * 载荷种类：`block`（缺省）＝块 id；`card`＝侧槽卡片实例 id；
    * `tab`＝挂载区那一栏的稳定 id。三种载荷分开判 MIME。
    */
-  kind?: 'block' | 'card' | 'pin' | 'tab' | 'tag'
+  kind?: 'block' | 'trash' | 'card' | 'pin' | 'tab' | 'tag'
   /**
    * 这一刻拖到这儿代表谁（`null` ＝ 不指向具体块）。
    *
@@ -383,6 +456,7 @@ export function bindDropTarget(el: HTMLElement, o: DropTargetOpts): () => void {
   /** 三种载荷各自的四件：悬停期读谁、怎么判载荷、松手期怎么读、事后怎么清（一张表，不写三元链） */
   const KINDS = {
     block: { now: currentDraggedId, has: hasBlockPayload, read: draggedBlockId, clear: clearDragBlock },
+    trash: { now: currentDraggedTrashBlockId, has: hasTrashPayload, read: draggedTrashBlockId, clear: clearDragTrashBlock },
     card: { now: currentDraggedCardId, has: hasCardPayload, read: draggedCardId, clear: clearDragCard },
     pin: { now: currentDraggedPinId, has: hasPinPayload, read: draggedPinId, clear: clearDragPin },
     tab: { now: currentDraggedTabId, has: hasTabPayload, read: draggedTabId, clear: clearDragTab },
@@ -501,6 +575,15 @@ export function zoneHint(zone: 'before' | 'after' | 'inside'): string {
   if (zone === 'before') return t('ui.dnd.moveBefore')
   if (zone === 'after') return t('ui.dnd.moveAfter')
   return t('ui.dnd.moveInto')
+}
+
+/** 回收站已删块拖进正文的提示：悬停就说清是「恢复并移动」，不是普通搬家 */
+export function trashDropHint(place: DropPlace): string {
+  if (place === 'between') return t('ui.dnd.restoreHere')
+  if (place === 'levelUp') return t('ui.dnd.restoreLevelUp')
+  if (place === 'levelDown') return t('ui.dnd.restoreLevelDown')
+  if (place === 'end') return t('ui.dnd.restoreEnd')
+  return t('ui.dnd.restoreInto')
 }
 
 /** 落点在用户语言里是哪一种（提示文案按它分派，不再只说「前/后」） */

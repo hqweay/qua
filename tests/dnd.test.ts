@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BLOCK_MIME, CARD_MIME, TAB_MIME, TAG_MIME, clearDragBlock, clearDragTag, currentDraggedId, currentDraggedTagId, draggedBlockId, draggedTagHostId, draggedTagId, hasBlockPayload, hasInternalPayload, hasTagPayload, isBlockId, resolveDropPlace, setDragBlock, setDragTag } from '../src/view/dnd.ts'
+import { BLOCK_MIME, CARD_MIME, TAB_MIME, TAG_MIME, TRASH_MIME, clearDragBlock, clearDragTag, clearDragTrashBlock, currentDraggedId, currentDraggedTagId, currentDraggedTrashBlockId, draggedBlockId, draggedTagHostId, draggedTagId, draggedTrashBlockId, hasBlockPayload, hasInternalPayload, hasTagPayload, hasTrashPayload, isBlockId, resolveDropPlace, setDragBlock, setDragTag, setDragTrashBlock, trashDropHint } from '../src/view/dnd.ts'
 
 const ID = '0123456789abcdef0123456789abcdef'
 
@@ -37,6 +37,40 @@ test('setDragBlock 之后「现在拖的是谁」是它，载荷里只有块 id�
   assert.equal(dt.effectAllowed, 'all')
   clearDragBlock()
   assert.equal(currentDraggedId(), null)
+})
+
+test('回收站块载荷与普通块 MIME 分开：普通块落点不认它，悬停记忆独立、清拖拽一并清', () => {
+  const dt = fakeDt()
+  setDragTrashBlock(dt, ID)
+  assert.equal(currentDraggedTrashBlockId(), ID)
+  assert.equal(currentDraggedId(), null, '回收站拖拽不应伪装成普通块拖拽')
+  assert.equal(dt.getData(TRASH_MIME), ID)
+  assert.equal(dt.getData('text/plain'), ID, '拖到外部应用时至少有可读内容')
+  assert.equal(dt.effectAllowed, 'move')
+  assert.ok(hasTrashPayload(dt))
+  assert.equal(hasBlockPayload(dt), false, '普通块落点（归属树/卡片/助手）不得接住已删块')
+  assert.equal(draggedBlockId(dt), null)
+  assert.equal(draggedTrashBlockId(dt), ID)
+  assert.ok(hasInternalPayload(dt), '回收站载荷也属内部拖拽，编辑器残余兜底要吞掉它')
+  clearDragTrashBlock()
+  assert.equal(currentDraggedTrashBlockId(), null)
+  assert.equal(draggedTrashBlockId(dt), ID, '载荷内容只在松手期读，记忆清掉不影响已发出的 DataTransfer')
+})
+
+test('draggedTrashBlockId：只认回收站 MIME，形状不对一律 null', () => {
+  const bad = fakeDt()
+  bad.setData(TRASH_MIME, 'not-a-block-id')
+  assert.equal(draggedTrashBlockId(bad), null)
+  const block = fakeDt()
+  block.setData(BLOCK_MIME, ID)
+  assert.equal(draggedTrashBlockId(block), null, '普通块不是回收站载荷')
+  assert.equal(draggedTrashBlockId(null), null)
+})
+
+test('回收站拖拽提示：各落点都说「恢复」，与普通移动提示分开', () => {
+  assert.ok(trashDropHint('between').includes('恢复'))
+  assert.ok(trashDropHint('inside').includes('恢复'))
+  assert.ok(trashDropHint('end').includes('恢复'))
 })
 
 test('draggedBlockId：只认块载荷，且形状不对一律 null（不猜、不兜底）', () => {

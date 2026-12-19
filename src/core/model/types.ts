@@ -134,14 +134,20 @@ export function isDividerBlock(b: Block): boolean {
   return blockTypeOf(b) === DIVIDER_TYPE
 }
 
+export interface VerticalCaretContext {
+  /** 纵向移动方向：-1 向上（从下一行回来），1 向下（从上一行回来） */
+  dir?: -1 | 1
+}
+
 /**
  * 纵向（↑/↓）落到这一行时光标必须去的偏移；`null` ⇒ 不强制落点，仍按调用方原规则。
  *
  * 分割线的正文格是 flex 居中的「线—说明—线」：原生纵移会把插入点落在说明开头或行容器，
- * 空说明时还可能落在零宽锚外。这一行只有一个可写位——说明末尾（空说明即 0）；
- * 上、下两个方向统一读这里，避免同一行因路径不同有两种光标位。
+ * 空说明时还可能落在零宽锚外。说明只有一个可写位——说明末尾（空说明即 0）；
+ * 无论从上一块向下还是从下一块向上（含下一块任意光标位置），都统一落说明末尾，
+ * 不因方向或入口不同产生两种光标位。
  */
-export function verticalCaretOffset(b: Block): number | null {
+export function verticalCaretOffset(b: Block, _ctx: VerticalCaretContext = {}): number | null {
   return isDividerBlock(b) ? plainLen(b.content) : null
 }
 

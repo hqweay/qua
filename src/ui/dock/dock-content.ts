@@ -18,6 +18,7 @@ import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
 import { createIcon } from '../../view/icons.ts'
+import { setDragTrashBlock } from '../../view/dnd.ts'
 import type { DockCard } from './dock.ts'
 import { cardList, cardNote, emptyCardList } from '../chrome/card-parts.ts'
 import { KeyedNodes, syncChildren } from '../chrome/reconcile.ts'
@@ -25,26 +26,6 @@ import { KeyedNodes, syncChildren } from '../chrome/reconcile.ts'
 /** 清空的口径：全部条目，或只有「空块」（判据在 core，`isBlankTrashEntry`） */
 export type TrashScope = 'all' | 'blank'
 
-/**
- * 清空口径的**唯一一份**（视图状态：会话内记忆，不落库——它是「这次在看什么」，
- * 不是配置）。回收站卡有两个宿主（侧槽的卡／中心的面），各自重画都是新 DOM，
- * 状态住任何一家的闭包里都会分叉成两份口径。
- */
-let trashScopeValue: TrashScope = 'all'
-export const trashScope = {
-  get: (): TrashScope => trashScopeValue,
-  set: (s: TrashScope): void => {
-    trashScopeValue = s
-  },
-}
-
-/**
- * **展开预览的集合**（视图状态，会话内记忆）：住址与口径同一条道理——卡有两个
- * 宿主且订阅重画每次都是新 DOM，状态住任何一家的闭包里都会随重画丢掉。
- * 正在补子树的 id 单独记一份防连点（连点两次会翻两遍、净效果变回没展开）。
- */
-const trashExpandedIds = new Set<string>()
-const trashLoadingIds = new Set<string>()
 /** 一层最多列几项；超出收成「还有 N 项」（展开是看成员，不是把整棵树倒出来） */
 const TRASH_CHILD_CAP = 50
 
@@ -79,7 +60,7 @@ export interface DockContentDeps {
    * 永久清除一批操作根（含子树，不可恢复）。同样走命令面：op 要落盘、索引要修补。
    */
   purgeTrash: (ids: readonly string[]) => void
-  /** 切口径（口径现值由本模块的 `trashScope` 持有）：宿主改完状态会重画 */
+  /** 切口径（口径是卡内视图状态）：宿主把重画传出去 */
   onTrashScope: (s: TrashScope) => void
   /**
    * 预览展开前补齐子树（工作集下的裸根只有自己一行）；装配层保证「读全才回调」
@@ -113,13 +94,14 @@ interface TrashRowParts {
 /**
  * **回收站卡**（派生，持久实例）：身体建一次，宿主每次重画只调 `sync()` 对账。
  *
+ * 口径与展开集也住实例：每个回收站视图（多个侧槽实例＋中心面）互不影响。
+ *
  * 为什么不每次现造一棵 DOM：展开钮正被点着的时候整片重建，会让那颗钮的悬停
  * 底色与说明层各闪一次（节点被摘 → 底色掉回透明重淡、tip 淡出后按新节点身份
  * 重新排程浮回来）——这正是「折叠按钮上面的阴影闪烁」。行按块 id 复用
  * （根行／子行同一池，kind 每次现写），展开/收起只在行后插/摘一盒子行，
  * 钮与正文一个节点不动；数据真变了（恢复/清空/别处写库）也只退场消失的行、
- * 就地改还在场的行的字。两个宿主（侧槽／中心面）各持一台本类实例，展开集与
- * 口径仍是模块级那一份，两台天然同步（`sync()` 时现读）。
+ * 就地改还在场的行的字。
  *
  * 五条判据（与旧builder 同；预览是列成员、逐层展开，不是画子树）：
  *   ① 只列**操作根**（`kb.trash()` 已经是这个口径）：删一棵子树只出现一条，
@@ -150,6 +132,12 @@ export class TrashCard {
   private readonly rows = new KeyedNodes<string, TrashRowParts>()
   private readonly boxes = new KeyedNodes<string, HTMLElement>()
   private readonly boxNotes = new Map<string, HTMLElement>()
+  /** 视图状态：清空口径（会话内记忆，不落库） */
+  private scope: TrashScope = 'all'
+  /** 视图状态：展开预览的集合（按块 id）；每个实例独立 */
+  private readonly expandedIds = new Set<string>()
+  /** 正在补子树的 id（防连点：连点两次会翻两遍、净效果变回没展开） */
+  private readonly loadingIds = new Set<string>()
 
   constructor(deps: DockContentDeps) {
     this.deps = deps
@@ -167,7 +155,10 @@ export class TrashCard {
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        if (trashScope.get() !== s) deps.onTrashScope(s)
+        if (this.scope !== s) {
+          this.scope = s
+          deps.onTrashScope(s)
+        }
       })
       this.scopeBtns.set(s, btn)
       this.toolsEl.appendChild(btn)
@@ -200,7 +191,7 @@ export class TrashCard {
   /** 当前口径下的条目（`kb.trash()` 现算；口径只是清空与列表前的一次筛选） */
   private currentEntries(): readonly Block[] {
     const items = this.deps.kb.trash()
-    if (trashScope.get() !== 'blank') return items
+    if (this.scope !== 'blank') return items
     const kbGet = (id: string) => this.deps.kb.get(id)
     return items.filter((b) => isBlankTrashEntry(b, kbGet))
   }
@@ -234,6 +225,19 @@ export class TrashCard {
       text.addEventListener('click', () => {
         if (parts.expandable) this.toggleExpanded(id)
       })
+      /**
+       * 行本身是拖源（只有根行在 `syncRow` 里设 `draggable`）；行内按钮各管各的
+       * 展开/冲突/恢复，从按钮起拖先取消，避免把一次点按误当成拖出。
+       */
+      row.addEventListener('dragstart', (e) => {
+        if (!row.draggable) return
+        const target = e.target instanceof Element ? e.target : null
+        if (target?.closest('button')) {
+          e.preventDefault()
+          return
+        }
+        setDragTrashBlock(e.dataTransfer, id)
+      })
       const mark = parts.conflict
       mark.type = 'button'
       mark.className = 'trash-conflict'
@@ -265,6 +269,10 @@ export class TrashCard {
     const { row, toggle, text, conflict } = parts
     const isRoot = kind === 'root'
     row.className = isRoot ? 'trash-row' : isDeleted(block) ? 'trash-child trash-child-deleted' : 'trash-child'
+    // 只有回收站根条目可拖出恢复；预览子行仍只读，不把「继承删除」的后代当独立可恢复块
+    row.draggable = isRoot
+    if (isRoot) row.dataset.tip = t('ui.dock.trashDrag')
+    else delete row.dataset.tip
     // 读数契约：冒烟与探针按这两个属性取「回收站里有哪些块」/「子块有哪些」
     if (isRoot) {
       row.dataset.trashRow = block.id
@@ -276,12 +284,12 @@ export class TrashCard {
 
     const expandable = trashExpandable(this.deps, block)
     parts.expandable = expandable
-    const expanded = trashExpandedIds.has(block.id)
+    const expanded = this.expandedIds.has(block.id)
     toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false')
     const label = t(expanded ? 'ui.dock.trashCollapse' : 'ui.dock.trashExpand')
     toggle.setAttribute('aria-label', label)
     toggle.dataset.tip = label
-    toggle.disabled = trashLoadingIds.has(block.id)
+    toggle.disabled = this.loadingIds.has(block.id)
 
     const kbGet = (bid: string) => this.deps.kb.get(bid)
     const plain = blockSummary(block, kbGet)
@@ -326,7 +334,7 @@ export class TrashCard {
     const shown = parent.children.slice(0, TRASH_CHILD_CAP)
     for (const child of shown) {
       desired.push(this.syncRow(this.rowFor(child), child, 'child', liveRows))
-      if (trashExpandedIds.has(child.id)) desired.push(this.syncBox(child, liveBoxes, liveRows))
+      if (this.expandedIds.has(child.id)) desired.push(this.syncBox(child, liveBoxes, liveRows))
     }
     if (parent.children.length > shown.length) {
       let note = this.boxNotes.get(parent.id)
@@ -349,25 +357,25 @@ export class TrashCard {
    * （侧槽↔中心面）经它自己的 `sync()` 跟上，本机这台的节点一个不动。
    */
   private toggleExpanded(id: string): void {
-    if (trashExpandedIds.has(id)) {
-      trashExpandedIds.delete(id)
+    if (this.expandedIds.has(id)) {
+      this.expandedIds.delete(id)
       this.sync()
       this.deps.onTrashToggled()
       return
     }
-    if (trashLoadingIds.has(id)) return
+    if (this.loadingIds.has(id)) return
     if (this.deps.kb.needsDoc(id)) {
-      trashLoadingIds.add(id)
+      this.loadingIds.add(id)
       this.sync()
       this.deps.loadDoc(id, () => {
-        trashLoadingIds.delete(id)
-        trashExpandedIds.add(id)
+        this.loadingIds.delete(id)
+        this.expandedIds.add(id)
         this.sync()
         this.deps.onTrashToggled()
       })
       return
     }
-    trashExpandedIds.add(id)
+    this.expandedIds.add(id)
     this.sync()
     this.deps.onTrashToggled()
   }
@@ -377,7 +385,7 @@ export class TrashCard {
     const deps = this.deps
     // 展开集合跟着条目走：已被清掉/恢复的 id 留在集合里只会积灰，顺手 prune。
     // 判据必须含软删（`kb.get` 只看可见集，删掉的根永远查不到，会把刚展开的当场摘掉）。
-    for (const id of [...trashExpandedIds]) if (!deps.kb.getIncludingDeleted(id)) trashExpandedIds.delete(id)
+    for (const id of [...this.expandedIds]) if (!deps.kb.getIncludingDeleted(id)) this.expandedIds.delete(id)
 
     const items = deps.kb.trash()
     const liveRows = new Set<string>()
@@ -392,7 +400,7 @@ export class TrashCard {
     }
 
     const entries = this.currentEntries()
-    for (const [s, btn] of this.scopeBtns) btn.setAttribute('aria-pressed', trashScope.get() === s ? 'true' : 'false')
+    for (const [s, btn] of this.scopeBtns) btn.setAttribute('aria-pressed', this.scope === s ? 'true' : 'false')
     const clearText = `${t('ui.dock.trashClear')} ${entries.length}`
     if (this.clearBtn.textContent !== clearText) this.clearBtn.textContent = clearText
     this.clearBtn.disabled = entries.length === 0
@@ -403,7 +411,7 @@ export class TrashCard {
       const desired: Node[] = []
       for (const b of entries) {
         desired.push(this.syncRow(this.rowFor(b), b, 'root', liveRows))
-        if (trashExpandedIds.has(b.id)) desired.push(this.syncBox(b, liveBoxes, liveRows))
+        if (this.expandedIds.has(b.id)) desired.push(this.syncBox(b, liveBoxes, liveRows))
       }
       syncChildren(this.listEl, desired)
       syncChildren(this.bodyEl, [this.toolsEl, this.listEl])

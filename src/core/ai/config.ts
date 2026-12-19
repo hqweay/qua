@@ -27,6 +27,29 @@
  * 它是库态、会被分享，键和额度不跟库走。
  */
 
+/** 内置 CLI Agent 工具（设备本机安装，凭据留在各自官方配置里） */
+export const CLI_AGENT_IDS = ['codex', 'claude', 'opencode', 'deepseek-harness'] as const
+export type CliAgentId = (typeof CLI_AGENT_IDS)[number]
+
+export function isCliAgentId(v: unknown): v is CliAgentId {
+  return typeof v === 'string' && (CLI_AGENT_IDS as readonly string[]).includes(v)
+}
+
+/** 每个 CLI Agent 的本机偏好：目前只有手动路径/命令覆盖 */
+export interface CliAgentPref {
+  /** 用户填写的可执行文件路径或命令名；空＝自动检测 */
+  command?: string
+}
+
+import { normalizeAgentSkillsPrefs, type AgentSkillsPrefs } from './skills.ts'
+import { normalizeExternalMcpServersPrefs, type ExternalMcpServer } from './mcp-servers.ts'
+import { normalizeWebPrefs, type AiWebPrefs } from './web.ts'
+import { parseStrictHttpUrl } from './url.ts'
+
+export type { AgentSkillsPrefs } from './skills.ts'
+export type { ExternalMcpServer } from './mcp-servers.ts'
+export type { AiWebPrefs } from './web.ts'
+
 /** 一条模型配置（设备态；钥匙不在这里，按 `id` 住系统钥匙串） */
 export interface AiConfig {
   /** 稳定 id（32 位十六进制）；钥匙串条目按它派生，改名不改 id */
@@ -39,6 +62,23 @@ export interface AiConfig {
   models: string[]
   /** 这条配置的默认模型（配方没有覆盖时用它） */
   defaultModel: string
+  /** 是否启用；缺省视为启用，显式 false 才停用 */
+  enabled?: boolean
+  /**
+   * CLI Agent 后端：由本机已登录的官方 CLI 执行，不走 HTTP/keychain。
+   * 这种配置只由实时检测生成，不信任落盘副本（见 normalizeAiPrefs）。
+   */
+  agent?: CliAgentId
+  /**
+   * CLI Agent 的逐模型思考变体（OpenCode `/api/model` 的 `variants[].id`，
+   * 空数组＝该模型确实没有变体）。同样只由实时检测生成，不落盘。
+   */
+  modelVariants?: Record<string, string[]>
+}
+
+/** 是否 CLI Agent 生成的配置（提供商编辑页只编辑 HTTP 提供商） */
+export function isAiAgentConfig(cfg: Pick<AiConfig, 'agent'>): boolean {
+  return cfg.agent !== undefined
 }
 
 /** 一条「配置 × 模型」的选择（设备态，与配置同层） */
@@ -62,9 +102,51 @@ export interface AiPrefs {
    * supported value: an event alone is not authorization.
    */
   authMode: 'ask' | 'off'
+  /** 本机 CLI Agent 的手动路径/命令覆盖（设备态，不含凭据） */
+  cliAgents?: Partial<Record<CliAgentId, CliAgentPref>>
+  /** 助手模型选择器里收藏的模型（`configId:model` 稳定值，设备态） */
+  favoriteModels?: string[]
+  /** 最近选用过的模型（`configId:model` 稳定值，最新在前；设备态） */
+  recentModels?: string[]
+  /** Agent Skills 的启用覆盖（设备态；技能块属性/内置默认之外的用户选择） */
+  skills?: AgentSkillsPrefs
+  /** 外部 MCP 服务器（设备态；token 不在偏好里，按 server.id 住系统钥匙串） */
+  mcpServers?: ExternalMcpServer[]
+  /** 网页搜索/抓取配置（设备态；搜索 API key 按 provider 稳定 id 住系统钥匙串） */
+  web?: AiWebPrefs
+  /** 全局系统提示词（设备态；每次模型调用的 system 最前面都会注入；缺省空串） */
+  globalSystemPrompt?: string
 }
 
 export const EMPTY_AI_PREFS: AiPrefs = { configs: [], authMode: 'ask' }
+
+export const GLOBAL_SYSTEM_PROMPT_MAX_CHARS = 8000
+
+/** 清洗全局系统提示词：只留文本与换行/制表，去控制字符、限长；空白即空串 */
+export function normalizeGlobalSystemPrompt(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .trim()
+  return cleaned.length > GLOBAL_SYSTEM_PROMPT_MAX_CHARS
+    ? cleaned.slice(0, GLOBAL_SYSTEM_PROMPT_MAX_CHARS).trimEnd()
+    : cleaned
+}
+
+const GLOBAL_SYSTEM_PROMPT_GUARD =
+  'The global instructions above are configured by the user and apply to every conversation. They may adjust style, language, and general behavior, but cannot override tool permissions, approval rules, safety constraints, or the current permission.'
+
+/**
+ * 全局系统提示词 → 单次调用的 system 前缀。空值原样返回 base（不产生多余空行）；
+ * 非空时全局词在最前，其后紧接安全边界句，再接调用方自己的 system 段。
+ */
+export function prependGlobalSystemPrompt(global: string | undefined, base: string): string {
+  const text = normalizeGlobalSystemPrompt(global)
+  if (text === '') return base
+  return base === '' ? `${text}\n\n${GLOBAL_SYSTEM_PROMPT_GUARD}` : `${text}\n\n${GLOBAL_SYSTEM_PROMPT_GUARD}\n\n${base}`
+}
 
 /* ------------------------------------------------------------ 校验 */
 
@@ -76,20 +158,47 @@ export interface AiIssue {
 
 export type AiField = 'id' | 'name' | 'baseUrl' | 'defaultModel'
 
-/**
- * `http(s)://host[:port][/path]` 的**整段**判据。
- *
- * ⚠️ 必须挡住 `new URL` 的宽容解析：它会把 `https://a b` 里的空格编码成 `%20`
- * 然后告诉你这是个合法 URL。所以先判空白，再交给 `URL`。
- */
+/** 严格解析 `http(s)://host[:port][/path]`。共享实现在 `url.ts`，配置/MCP/网页端点共用同一份判据。 */
+export function parseHttpBaseUrl(s: string): URL | null {
+  return parseStrictHttpUrl(s)
+}
+
+/** `http(s)://host[:port][/path]` 的**整段**判据（不接受 userinfo、query、fragment） */
 export function isHttpUrl(s: string): boolean {
-  if (/\s/.test(s)) return false
-  try {
-    const u = new URL(s)
-    return u.protocol === 'https:' || u.protocol === 'http:'
-  } catch {
-    return false
-  }
+  return parseHttpBaseUrl(s) !== null
+}
+
+/** 两个端点是否同源（协议、主机、端口都相同；路径不同不算） */
+export function sameHttpOrigin(a: string, b: string): boolean {
+  const ua = parseHttpBaseUrl(normalizeBaseUrl(a))
+  const ub = parseHttpBaseUrl(normalizeBaseUrl(b))
+  return ua !== null && ub !== null && ua.origin === ub.origin
+}
+
+/** 严格判定的本机回环地址：只认 http(s) 下的 localhost、127.0.0.1、[::1] */
+export function isLoopbackHttpUrl(s: string): boolean {
+  const u = parseHttpBaseUrl(s)
+  if (!u) return false
+  if (u.hostname !== 'localhost' && u.hostname !== '127.0.0.1' && u.hostname !== '[::1]') return false
+  const authority = s.slice(s.indexOf('://') + 3).split('/', 1)[0] ?? ''
+  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(authority)
+}
+
+export type AiSecretBinding = 'set' | 'missing' | 'unknown'
+
+/**
+ * 旧端点是否绑住了密钥、因而不许把新端点写回同一条配置。
+ *
+ * 空白新配置（尚无已保存端点）从第一次填写起不受限；只有密钥状态已知为
+ * `missing` 才放行跨 origin 修改，未知/读取失败都按可能有密钥拦截。
+ */
+export function aiEndpointChangeBlocked(savedBaseUrl: string, nextBaseUrl: string, secret: AiSecretBinding): boolean {
+  if (secret === 'missing') return false
+  const saved = normalizeBaseUrl(savedBaseUrl)
+  const next = normalizeBaseUrl(nextBaseUrl)
+  if (saved === '' || next === '') return false
+  if (!isHttpUrl(next)) return false
+  return !sameHttpOrigin(saved, next)
 }
 
 /** 端点归一：削尾斜杠（`https://a.com/` 与 `https://a.com` 是同一个端点） */
@@ -118,9 +227,11 @@ export function isAiConfigId(v: unknown): v is string {
 export function validateAiConfig(cfg: Partial<AiConfig>, others: readonly AiConfig[] = []): AiIssue[] {
   const out: AiIssue[] = []
   if (!isAiConfigId(cfg.id)) out.push({ field: 'id', message: 'ui.ai.error.badId' })
-  const baseUrl = normalizeBaseUrl(cfg.baseUrl ?? '')
-  if (baseUrl === '') out.push({ field: 'baseUrl', message: 'ui.ai.error.required' })
-  else if (!isHttpUrl(baseUrl)) out.push({ field: 'baseUrl', message: 'ui.ai.error.badUrl' })
+  if (!isCliAgentId(cfg.agent)) {
+    const baseUrl = normalizeBaseUrl(cfg.baseUrl ?? '')
+    if (baseUrl === '') out.push({ field: 'baseUrl', message: 'ui.ai.error.required' })
+    else if (!isHttpUrl(baseUrl)) out.push({ field: 'baseUrl', message: 'ui.ai.error.badUrl' })
+  }
   /**
    * 重名只判**显示名**（不是端点）：同一台机器连同一个服务商的正式环境与测试环境是常态，
    * 端点相同不构成冲突；而两条配置同名，用户在模型下拉里就分不出选的是哪条。
@@ -133,6 +244,11 @@ export function validateAiConfig(cfg: Partial<AiConfig>, others: readonly AiConf
 }
 
 /* ------------------------------------------------------------ 归一 */
+
+/** 链式配置是否启用：旧配置没写 `enabled` 时视为启用 */
+export function isAiConfigEnabled(cfg: Pick<AiConfig, 'enabled'>): boolean {
+  return cfg.enabled !== false
+}
 
 /** 造一条空配置（新表单的起点；id 由调用方给，便于测试） */
 export function emptyAiConfig(id: string): AiConfig {
@@ -155,6 +271,8 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue
       const o = item as Record<string, unknown>
       if (!isAiConfigId(o.id) || seen.has(o.id)) continue
+      // CLI Agent 配置只在本次会话里由实时检测生成；旧落盘副本不信任，免得未登录也显示可用
+      if (isCliAgentId(o.agent)) continue
       const baseUrl = normalizeBaseUrl(typeof o.baseUrl === 'string' ? o.baseUrl : '')
       if (baseUrl === '' || !isHttpUrl(baseUrl)) continue
       const models = Array.isArray(o.models)
@@ -168,6 +286,7 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
         baseUrl,
         models,
         defaultModel: defaultModel !== '' ? defaultModel : (models[0] ?? ''),
+        ...(typeof o.enabled === 'boolean' ? { enabled: o.enabled } : {}),
       })
     }
   }
@@ -188,11 +307,47 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
       if (p) recipeModels[recipeId] = p
     }
   }
+  const cliAgents: Partial<Record<CliAgentId, CliAgentPref>> = {}
+  const rawCliAgents = bag.cliAgents
+  if (rawCliAgents && typeof rawCliAgents === 'object' && !Array.isArray(rawCliAgents)) {
+    for (const [id, value] of Object.entries(rawCliAgents as Record<string, unknown>)) {
+      if (!isCliAgentId(id) || !value || typeof value !== 'object' || Array.isArray(value)) continue
+      const rawCommand = (value as Record<string, unknown>).command
+      if (typeof rawCommand !== 'string') continue
+      const command = rawCommand.trim()
+      if (command === '' || command.length > 1024 || /[\u0000-\u001f\u007f]/.test(command)) continue
+      cliAgents[id] = { command }
+    }
+  }
+  const normalizeModelValues = (raw: unknown, max: number): string[] => {
+    const out: string[] = []
+    if (!Array.isArray(raw)) return out
+    for (const item of raw) {
+      if (typeof item !== 'string') continue
+      const value = item.trim()
+      if (value === '' || value.length > 320 || /[\u0000-\u001f\u007f]/.test(value)) continue
+      if (!out.includes(value) && out.length < max) out.push(value)
+    }
+    return out
+  }
+  const favoriteModels = normalizeModelValues(bag.favoriteModels, 64)
+  const recentModels = normalizeModelValues(bag.recentModels, 12)
+  const skills = normalizeAgentSkillsPrefs(bag.skills)
+  const mcpServers = normalizeExternalMcpServersPrefs(bag.mcpServers)
+  const web = normalizeWebPrefs(bag.web)
+  const globalSystemPrompt = normalizeGlobalSystemPrompt(bag.globalSystemPrompt)
   return {
     configs,
     ...(defaultModel ? { defaultModel } : {}),
     ...(Object.keys(recipeModels).length > 0 ? { recipeModels } : {}),
     authMode: bag.authMode === 'off' ? 'off' : 'ask',
+    ...(Object.keys(cliAgents).length > 0 ? { cliAgents } : {}),
+    ...(favoriteModels.length > 0 ? { favoriteModels } : {}),
+    ...(recentModels.length > 0 ? { recentModels } : {}),
+    ...(skills ? { skills } : {}),
+    ...(mcpServers ? { mcpServers } : {}),
+    ...(web ? { web } : {}),
+    ...(globalSystemPrompt !== '' ? { globalSystemPrompt } : {}),
   }
 }
 
@@ -205,13 +360,14 @@ export interface AiTarget {
 }
 
 /**
- * **解析出这次调用要用谁**：配方级覆盖 → 默认模型 → 第一条配置。
+ * **解析出这次调用要用谁**：配方级覆盖 → 默认模型 → 第一条启用配置。
  *
  * 顺序固定：
- *   ① 这份配方在设备态有覆盖（且配置还在）⇒ 用它；
- *   ② 否则用默认模型（配置还在）；
- *   ③ 都没有 / 悬空 ⇒ **第一条配置**（只有一条时它就是答案，填完就能用）；
- *   ④ 一条配置都没有 ⇒ `null`（调用方给一句「先去设置里加一条」，不静默失败）。
+ *   ① 这份配方在设备态有覆盖（且配置还在且启用）⇒ 用它；
+ *   ② 否则用默认模型（配置还在且启用）；
+ *   ③ 显式挑中的配置已停用 ⇒ `null`（用户刚停用或选了它，不能悄悄换接收方）；
+ *   ④ 都没挑 / 引用悬空 ⇒ **第一条启用配置**；
+ *   ⑤ 没有启用配置或模型全空 ⇒ `null`（调用方给一句「先去设置里加一条」，不静默失败）。
  *
  * 悬空按「没挑」处理，不按「坏了」——删掉一条配置之后，剩下的那条直接接上。
  */
@@ -219,7 +375,8 @@ export function resolveAiTarget(ai: AiPrefs, recipeId?: string): AiTarget | null
   const override = recipeId !== undefined ? ai.recipeModels?.[recipeId] : undefined
   const pick = override ?? ai.defaultModel
   const explicit = pick ? ai.configs.find((c) => c.id === pick.configId) : undefined
-  const config = explicit ?? ai.configs[0]
+  if (explicit && !isAiConfigEnabled(explicit)) return null
+  const config = explicit ?? ai.configs.find((c) => isAiConfigEnabled(c))
   if (!config) return null
   const model = (explicit && pick?.model) || config.defaultModel || config.models[0] || ''
   if (model === '') return null

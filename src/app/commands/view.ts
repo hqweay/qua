@@ -15,6 +15,7 @@ export function viewCommands(
   App,
   | 'setTheme'
   | 'toggleTheme'
+  | 'setThemePreset'
   | 'setLocale'
   | 'toggleDock'
   | 'toggleDockFoldAll'
@@ -42,6 +43,20 @@ export function viewCommands(
 
     toggleTheme: () => {
       d.prefs().theme = nextTheme(d.prefs().theme)
+      d.applyChrome()
+      d.renderDebugState()
+      d.scheduleDeviceSave()
+      d.scheduleBadge()
+    },
+
+    setThemePreset: (variant, themeId) => {
+      const v = variant === 'light' ? 'light' : variant === 'dark' ? 'dark' : null
+      if (v === null || themeId === '') return
+      const p = d.prefs()
+      if (v === 'light') p.lightTheme = themeId
+      else p.darkTheme = themeId
+      // 固定亮/暗档位下从设置面点「应用」另一变体的主题：切到它的变体，否则点了看不出变化
+      if (p.theme !== 'system' && p.theme !== v) p.theme = v
       d.applyChrome()
       d.renderDebugState()
       d.scheduleDeviceSave()

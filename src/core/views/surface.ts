@@ -68,6 +68,14 @@ export function surfaceTitleOf(ref: SurfaceRef): MsgId | null {
   return UTILITY_FACES.find((d) => d.id === ref.face)?.label ?? null
 }
 
+/** 表面 tab 的固定图标（与标题同一份目录；块 tab 不走这里，走 iconOf/faceOf） */
+export function surfaceIconOf(ref: SurfaceRef): string | null {
+  if (ref.kind === 'derived') {
+    return DERIVED_CARDS.find((d) => d.id === ref.card)?.icon ?? null
+  }
+  return UTILITY_FACES.find((d) => d.id === ref.face)?.icon ?? null
+}
+
 /**
  * 设置面的**页**：命令带页名进来时用（同步入口落「连接」）。
  * 闭集住 core：命令参数与设置面的 tab 共用同一份，写错一个值在守卫处就被挡下。

@@ -139,6 +139,14 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     app.openAiRecipeSteps(ids, 'builtin/icon')
     return true
   },
+  'core.ai/batch': (a, app) => {
+    app.openAiBatch(a.place === 'tab' || a.place === 'center' ? 'tab' : 'dock')
+    return true
+  },
+  'core.ai/batch-tab': (_a, app) => {
+    app.openAiBatch('tab')
+    return true
+  },
   /**
    * **用 AI 整理**：与配图标同一条目标解析（显式列表 → 块选区 → 单块），
    * 但产物不是图标而是「待执行步骤」。执行或存规则都由审阅面回调决定，

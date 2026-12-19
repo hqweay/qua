@@ -231,7 +231,7 @@ export function identityColorCss(value: string, variant: 'solid' | 'soft' | 'tex
   if (variant === 'text') return `color-mix(in oklab, ${solid} ${TEXT_TINT_IDENTITY_PCT}%, var(--ui-text))`
   if (variant === 'soft') {
     return isHexColor(value)
-      ? `color-mix(in srgb, ${solid} 15%, transparent)`
+      ? `oklch(from ${value} calc(l * 1.2) c h / 0.22)`
       : `var(${IDENTITY_VAR_PREFIX}${value}-soft)`
   }
   return solid

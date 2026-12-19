@@ -202,6 +202,39 @@ const openSeedQuery = async (page) => {
 }
 
 /**
+ * 槽空白右键菜单（旧槽头「+」/「收起全部」按钮已退场）：真实鼠标在槽栈里找一处
+ * 命中槽栈本身的空白点右键，菜单由装配层 `showSlotMenu` 打开。
+ */
+const openSlotMenu = async (page, side) => {
+  const pt = await page.evaluate((side) => {
+    const stack = document.querySelector(`#dock-${side}-stack`)
+    if (!stack) return null
+    stack.scrollTop = stack.scrollHeight
+    const r = stack.getBoundingClientRect()
+    const x = r.left + r.width / 2
+    for (let y = r.bottom - 4; y > r.top + 4; y -= 4) {
+      const el = document.elementFromPoint(x, y)
+      if (!el || el.closest('.dock-card, .dock-tile, .dock-resize')) continue
+      if (el === stack || stack.contains(el)) return { x, y }
+    }
+    return null
+  }, side)
+  assert(pt, `${side} 槽应有可右键的空白区域`)
+  await page.mouse.move(pt.x, pt.y)
+  await page.mouse.click(pt.x, pt.y, { button: 'right' })
+  await page.waitForTimeout(160)
+}
+
+/** 通过槽空白右键菜单的「添加卡片」打开画廊（与用户手动加回同一条路径） */
+const openSlotAdd = async (page, side) => {
+  await openSlotMenu(page, side)
+  const row = page.locator('.layer-list > .layer-item[data-id="add"]')
+  assert((await row.count()) === 1, `${side} 槽空白菜单应有唯一「添加卡片」行`)
+  await row.click()
+  await page.waitForTimeout(160)
+}
+
+/**
  * 保证条件树是展开的：整屏打开查询时默认展开；内联体／挂载栏默认收起（不撑爆结果区），
  * 点一下那条摘要 chip 就地展开。测试不关心这一层几何，只关心树本身。
  */
@@ -1015,6 +1048,8 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       return el ? el.getBoundingClientRect().top : -1
     }
     const tab = document.querySelector('.center-tab[data-active="1"]')
+    const tabClose = tab?.querySelector('.center-tab-close')
+    const tabTitle = tab?.querySelector('.center-tab-title')
     return {
       count: document.querySelectorAll('#topbar').length,
       height: rect?.height ?? -1,
@@ -1023,15 +1058,61 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       tops: ['left', 'center', 'right'].map(contentTop),
       tabsInHead: Boolean(document.querySelector('#dock-center #center-head #center-tabs')),
       filterInHead: Boolean(document.querySelector('#dock-center #center-head #center-filter')),
-      tabsInBar: Boolean(document.querySelector('#topbar #center-tabs')),
+      tabsInBar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tabs')),
+      tabAddInBar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tab-add')),
+      tabListInBar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tab-list')),
       filterInBar: Boolean(document.querySelector('#topbar #center-filter')),
+      centerPins: Boolean(document.querySelector('#dock-center #center-head #topbar-pins')),
+      centerHeadKids: [...(document.querySelector('#dock-center #center-head')?.children ?? [])].map((el) => el.id),
+      topRightPins: {
+        exists: Boolean(document.querySelector('#topbar #topbar-right-pins')),
+        addIcon: document.querySelector('#topbar-right-pins .pin-add')?.dataset.icon ?? '',
+        pins: document.querySelectorAll('#topbar-right-pins .pin-btn').length,
+      },
       headsInSlots: document.querySelectorAll('#dock-left > .dock-head, #dock-right > .dock-head').length,
       tabBg: tab ? getComputedStyle(tab).backgroundColor : '',
-      pins: [...document.querySelectorAll('#topbar-pins .pin-btn')].map((el) => ({
+      tabFont: tab ? parseFloat(getComputedStyle(tab).fontSize) : 0,
+      tabHeight: tab ? tab.getBoundingClientRect().height : 0,
+      tabLeadIcon: tab?.querySelector('.center-tab-icon')?.dataset.icon ?? '',
+      tabCloseInLead: Boolean(tabClose && tabClose.parentElement?.classList.contains('center-tab-lead')),
+      tabCloseBeforeTitle: Boolean(
+        tabClose && tabTitle && (tabClose.compareDocumentPosition(tabTitle) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
+      leftToggle: (() => {
+        const el = document.getElementById('dock-left-collapse')
+        const head = document.getElementById('dock-left-head')
+        const tools = document.getElementById('topbar-left-tools')
+        const b = el?.getBoundingClientRect()
+        return el && head
+          ? {
+              parent: el.parentElement?.id ?? '',
+              firstInHead: head.querySelector(':scope > button')?.id === el.id,
+              beforeTools: Boolean(tools && (el.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING)),
+              x: b ? Math.round(b.x) : -1,
+              draggable: el.draggable === true,
+            }
+          : null
+      })(),
+      leftPins: [...document.querySelectorAll('#topbar-left-tools .pin-btn')].map((el) => ({
         id: el.dataset.pinId,
         disabled: el.getAttribute('aria-disabled'),
       })),
+      leftToolsAdd: Boolean(document.querySelector('#topbar-left-tools .pin-add')),
+      leftToolsMore: Boolean(document.querySelector('#topbar-left-tools .pin-more:not([hidden])')),
+      pins: [...document.querySelectorAll('#topbar-pins .pin-btn')].map((el) => ({
+        id: el.dataset.pinId,
+        align: el.dataset.align ?? '',
+        disabled: el.getAttribute('aria-disabled'),
+      })),
       pinAdd: Boolean(document.querySelector('#topbar-pins .pin-add')),
+      tabAdd: Boolean(document.getElementById('center-tab-add')),
+      rightTools: {
+        parent: document.getElementById('topbar-right-tools')?.parentElement?.className ?? '',
+        buttons: [...(document.querySelectorAll('#topbar-right-tools button') ?? [])].map((el) => el.id),
+        assistant: Boolean(document.querySelector('[data-assistant-toggle]')),
+        centerHasToggle: Boolean(document.querySelector('#center-head #dock-right-collapse, #center-head [data-assistant-toggle]')),
+        filterInCenter: Boolean(document.querySelector('#center-head #center-filter')),
+      },
       filterBtn: Boolean(document.getElementById('center-filter')),
       filterOpen: Boolean(document.querySelector('.popover.filterpop')),
     }
@@ -1041,31 +1122,69 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   for (const [i, y] of shape.tops.entries()) {
     assert(Math.abs(y - shape.bottom) <= 1, `第 ${i} 列抬头应从顶栏底边开始：${y} vs ${shape.bottom}`)
   }
-  assert(shape.tabsInHead && shape.filterInHead, 'tab 条与这一屏的漏斗都应住在中心列自己的抬头里')
-  assert(!shape.tabsInBar && !shape.filterInBar, '窗口带不再放 tab 与漏斗')
-  assert(shape.headsInSlots === 0, '槽里不再各自抬头（按钮组已上收）')
+  assert(shape.tabsInBar && shape.tabAddInBar && shape.tabListInBar, '真实页签（关闭/新建 +）与全部页签入口应在第一行顶栏左对齐')
+  assert(!shape.tabsInHead, '页签已上移第一行，不再住中心列抬头')
+  assert(shape.filterInHead && !shape.filterInBar && shape.centerPins, '过滤留在第二行编辑器抬头最右，可拖命令条也在第二行')
+  assert(shape.centerHeadKids.join(',') === 'topbar-pins,center-filter', `Web 第二行子节点顺序应为命令条→过滤：${JSON.stringify(shape.centerHeadKids)}`)
   assert(
-    shape.tabBg === 'transparent' || shape.tabBg.startsWith('rgba(0, 0, 0, 0)'),
-    `当前 tab 不该再是一整块药丸底色：${shape.tabBg}`,
+    shape.topRightPins.exists && shape.topRightPins.addIcon === 'lucide:ellipsis' && shape.topRightPins.pins === 0,
+    `第一行右端常用命令区默认应只有 … 添加入口：${JSON.stringify(shape.topRightPins)}`,
+  )
+  assert(shape.headsInSlots === 0, '槽里不再各自抬头（按钮组已上收）')
+  assert(shape.tabFont >= 14, `页签字号应明显调大（至少 14px）：${shape.tabFont}`)
+  assert(Math.abs(shape.tabHeight - 34) <= 1, `页签高度应走 --ui-tab-h（34px）：${shape.tabHeight}`)
+  assert(
+    shape.tabBg !== 'transparent' && !shape.tabBg.startsWith('rgba(0, 0, 0, 0)'),
+    `当前页签应有现代药丸底色：${shape.tabBg}`,
+  )
+  assert(
+    shape.tabLeadIcon.length > 0 && shape.tabCloseInLead && shape.tabCloseBeforeTitle,
+    `页签前部应有真实块标槽且关闭按钮在前：${JSON.stringify({ icon: shape.tabLeadIcon, inLead: shape.tabCloseInLead, beforeTitle: shape.tabCloseBeforeTitle })}`,
+  )
+  assert(
+    shape.leftToggle &&
+      shape.leftToggle.parent === 'dock-left-head' &&
+      shape.leftToggle.firstInHead &&
+      shape.leftToggle.beforeTools &&
+      !shape.leftToggle.draggable &&
+      shape.leftToggle.x >= 0,
+    `左上槽开关应固定在顶栏左区最前、不在入口条排序里：${JSON.stringify(shape.leftToggle)}`,
+  )
+  const leftPinIds = shape.leftPins.map((p) => p.id)
+  for (const id of ['cmd:core.history/back', 'cmd:core.history/forward']) {
+    assert(leftPinIds.includes(id), `红区默认应有 ${id}：${JSON.stringify(shape.leftPins)}`)
+  }
+  assert(shape.leftPins.length === 2, `红区默认应只有后退/前进：${JSON.stringify(shape.leftPins)}`)
+  assert(!shape.leftToolsAdd && !shape.leftToolsMore, `红区不得有添加按钮或可见更多占位：${JSON.stringify({ add: shape.leftToolsAdd, more: shape.leftToolsMore })}`)
+  assert(!shape.pinAdd && shape.tabAdd, '第二行不再有工具 +，页签 + 仍在第一行页签条内')
+  assert(
+    shape.rightTools.parent.includes('topbar-main') &&
+      shape.rightTools.buttons.join(',') === 'dock-right-collapse' &&
+      !shape.rightTools.assistant &&
+      !shape.rightTools.centerHasToggle &&
+      shape.rightTools.filterInCenter,
+    `Web 第一行右端组只应有右槽开关（无助手），过滤留第二行：${JSON.stringify(shape.rightTools)}`,
   )
   const pinIds = shape.pins.map((p) => p.id)
   for (const id of [
-    'cmd:core.history/back',
-    'cmd:core.history/forward',
     'cmd:core.search/open',
     'cmd:core.journal/today',
     'cmd:core.command-palette/show',
     'cmd:core.settings/open',
   ]) {
-    assert(pinIds.includes(id), `默认顶栏入口应有 ${id}：${JSON.stringify(shape.pins)}`)
+    assert(pinIds.includes(id), `绿区默认入口应有 ${id}：${JSON.stringify(shape.pins)}`)
   }
-  const historyPins = shape.pins.filter((p) => p.id.startsWith('cmd:core.history/'))
-  assert(historyPins.length === 2, `默认应有两颗历史入口：${JSON.stringify(shape.pins)}`)
-  const backPin = shape.pins.find((p) => p.id === 'cmd:core.history/back')
-  const forwardPin = shape.pins.find((p) => p.id === 'cmd:core.history/forward')
+  assert(
+    shape.pins.find((p) => p.id === 'cmd:core.settings/open')?.align === 'right',
+    `设置应默认在绿区右段：${JSON.stringify(shape.pins)}`,
+  )
+  const historyPins = shape.leftPins.filter((p) => p.id.startsWith('cmd:core.history/'))
+  assert(historyPins.length === 2, `默认应有两颗历史入口：${JSON.stringify(shape.leftPins)}`)
+  const backPin = shape.leftPins.find((p) => p.id === 'cmd:core.history/back')
+  const forwardPin = shape.leftPins.find((p) => p.id === 'cmd:core.history/forward')
   assert(backPin?.disabled !== 'true', '刚导航过一屏，后退应可用')
   assert(forwardPin?.disabled === 'true', '没有前进历史时前进应置灰')
-  assert(shape.pinAdd, '入口条应有添加入口')
+  assert(!shape.pinAdd, '第二行入口条不应再有 + 添加入口')
   assert(shape.filterBtn && !shape.filterOpen, '漏斗按钮在中心列抬头、浮层默认收起')
 
   // 槽开关是真接线：**真实点击**一下，body 的开关位要翻面（只换图标、handler 没调回调用例逮不到）
@@ -1083,7 +1202,168 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   const rows = await page.evaluate(() => document.querySelectorAll('.layer-item').length)
 
   await ctx.close()
-  return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；点命令面板开出 ${rows} 行`
+  return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；左开关固定 x=${shape.leftToggle.x}、左区后退/前进无添加；第一行页签+…+右槽开关、第二行命令条+过滤（无 +）；点命令面板开出 ${rows} 行`
+})
+
+await check('T547 #center-head 是透明覆盖层：不占内容行高、编辑器在它后面可见可点，命令条/过滤（桌面助手）仍可点击可拖放', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForSelector('#editor .blk', { timeout: 5000 })
+  await page.waitForTimeout(250)
+  const read = ({ scrolled = false } = {}) =>
+    page.evaluate(({ scrolled }) => {
+      const rect = (sel) => {
+        const el = typeof sel === 'string' ? document.querySelector(sel) : sel
+        if (!el) return null
+        const b = el.getBoundingClientRect()
+        return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), t: +b.top.toFixed(1), b: +b.bottom.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1) }
+      }
+      const head = document.getElementById('center-head')
+      const bar = document.getElementById('topbar')
+      const scroll = document.getElementById('scroll')
+      const pins = document.getElementById('topbar-pins')
+      const filter = document.getElementById('center-filter')
+      const hr = head.getBoundingClientRect()
+      const hitAt = (x, y) => {
+        const el = document.elementFromPoint(x, y)
+        return el
+          ? { inHead: head.contains(el), inEditor: Boolean(el.closest('#editor, #scroll')), tag: el.tagName, id: el.id, cls: String(el.className).slice(0, 40) }
+          : null
+      }
+      const centerOf = (el) => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      }
+      const textBlocks = [...document.querySelectorAll('#editor .blk')]
+        .map((el) => ({ el, text: el.querySelector('.tx')?.textContent ?? '', r: el.getBoundingClientRect() }))
+        .filter((b) => b.text.trim() !== '')
+      const under = textBlocks.find((b) => b.r.top < hr.bottom && b.r.bottom > hr.top)
+      const underPoint = under
+        ? {
+            x: Math.max(hr.left + 12, Math.min(hr.right - 12, under.r.left + 24)),
+            y: Math.max(hr.top + 4, Math.min(hr.bottom - 4, (Math.max(under.r.top, hr.top) + Math.min(under.r.bottom, hr.bottom)) / 2)),
+          }
+        : null
+      const cs = getComputedStyle(head)
+      const pinBtn = pins?.querySelector('.pin-btn')
+      const pinPt = centerOf(pinBtn)
+      const filterPt = centerOf(filter)
+      return {
+        bar: rect(bar),
+        head: rect(head),
+        scroll: rect(scroll),
+        doc: rect('#doc'),
+        pins: rect(pins),
+        filter: rect(filter),
+        headStyle: {
+          position: cs.position,
+          bg: cs.backgroundColor,
+          bgImage: cs.backgroundImage,
+          pointerEvents: cs.pointerEvents,
+          zIndex: cs.zIndex,
+          top: cs.top,
+        },
+        scrollTop: scroll.scrollTop,
+        textBlocks: textBlocks.slice(0, 4).map((b) => ({ text: b.text.slice(0, 16), r: { t: +b.r.top.toFixed(1), b: +b.r.bottom.toFixed(1), l: +b.r.left.toFixed(1) } })),
+        under: under ? { text: under.text.slice(0, 16), r: { t: +under.r.top.toFixed(1), b: +under.r.bottom.toFixed(1), l: +under.r.left.toFixed(1) } } : null,
+        underHit: underPoint ? hitAt(underPoint.x, underPoint.y) : null,
+        hitLeft: hitAt(hr.left + 8, hr.top + hr.height / 2),
+        hitBlank: hitAt(Math.max(hr.left + 8, pins.getBoundingClientRect().left - 60), hr.top + hr.height / 2),
+        hitPin: pinPt ? hitAt(pinPt.x, pinPt.y) : null,
+        hitFilter: filter && !filter.hidden && filterPt ? hitAt(filterPt.x, filterPt.y) : null,
+        filterVisible: Boolean(filter && !filter.hidden),
+        centerTabs: Boolean(head?.querySelector('#center-tabs')),
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        scrolled,
+      }
+    }, { scrolled })
+
+  const r = await read()
+  assert(
+    r.headStyle.position === 'absolute' && r.headStyle.pointerEvents === 'none' &&
+      r.headStyle.bgImage === 'none' && r.headStyle.zIndex !== 'auto' &&
+      (r.headStyle.bg === 'transparent' || r.headStyle.bg === 'rgba(0, 0, 0, 0)'),
+    `中心抬头应是绝对定位、无背景遮罩、空区穿透且压在正文之上的透明层：${JSON.stringify(r.headStyle)}`,
+  )
+  assert(
+    Math.abs(r.head.t - r.bar.b) <= 1 && Math.abs(r.scroll.t - r.bar.b) <= 1 && r.scroll.t < r.head.b,
+    `中心抬头不得占内容行高：#scroll 应直接贴顶栏底边（head=${JSON.stringify(r.head)}, scroll=${JSON.stringify(r.scroll)}）`,
+  )
+  assert(
+    r.doc && r.doc.t <= r.head.b + 0.5 && r.textBlocks.length > 0,
+    `编辑器容器应能从覆盖层后面开始：${JSON.stringify({ doc: r.doc, head: r.head, blocks: r.textBlocks })}`,
+  )
+  assert(
+    r.hitLeft && !r.hitLeft.inHead && r.hitLeft.inEditor &&
+      r.hitBlank && !r.hitBlank.inHead && r.hitBlank.inEditor,
+    `中心抬头空白区应把指针/点击穿透给编辑器而不是自己挡住：${JSON.stringify({ left: r.hitLeft, blank: r.hitBlank })}`,
+  )
+  assert(
+    r.hitPin && r.hitPin.inHead && r.filterVisible && r.hitFilter && r.hitFilter.inHead && !r.centerTabs,
+    `命令条与过滤按钮仍应在覆盖层内可命中：${JSON.stringify({ pin: r.hitPin, filter: r.hitFilter, visible: r.filterVisible })}`,
+  )
+
+  // 滚上来让正文文字落在覆盖层后面：仍可见（几何相交）且命中穿透给编辑器
+  await page.evaluate(() => {
+    const s = document.getElementById('scroll')
+    s.scrollTop = 74
+  })
+  await page.waitForTimeout(150)
+  const scrolled = await read({ scrolled: true })
+  assert(scrolled.scrollTop > 0 && scrolled.under, `滚动后应有正文行落在覆盖层后面：${JSON.stringify({ scrollTop: scrolled.scrollTop, blocks: scrolled.textBlocks, head: scrolled.head })}`)
+  assert(
+    scrolled.underHit && !scrolled.underHit.inHead && scrolled.underHit.inEditor,
+    `覆盖层后面的正文文字应可见且指针命中编辑器：${JSON.stringify({ under: scrolled.under, hit: scrolled.underHit })}`,
+  )
+
+  // 过滤按钮真实点击仍开浮层
+  await page.click('#center-filter')
+  await page.waitForSelector('.popover.filterpop', { timeout: 2500 })
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+
+  // 命令入口条仍可拖放：把红区前进拖进下行命令条右端，落点生效
+  const dropped = await page.evaluate(() => {
+    const src = document.querySelector('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/forward"]')
+    const root = document.getElementById('topbar-pins')
+    if (!src || !root) return null
+    const rb = root.getBoundingClientRect()
+    const x = rb.right - 2
+    const y = rb.top + rb.height / 2
+    const dt = new DataTransfer()
+    const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+    src.dispatchEvent(ev('dragstart'))
+    root.dispatchEvent(ev('dragover'))
+    const marked = Boolean(root.querySelector('[data-drop-before="1"], [data-drop-after="1"], [data-drop-end="1"]'))
+    const caret = root.querySelector(':scope > .pin-drop-caret')
+    const caretShown = Boolean(caret && !caret.hidden)
+    root.dispatchEvent(ev('drop'))
+    src.dispatchEvent(ev('dragend'))
+    return { marked, caretShown, activeAfter: document.body.dataset.topbarDropActive ?? '' }
+  })
+  assert(dropped && dropped.marked && dropped.caretShown && dropped.activeAfter === '', `覆盖层内命令条仍应能接拖放并显示插入线：${JSON.stringify(dropped)}`)
+  await page.waitForTimeout(220)
+  const moved = await page.evaluate(() => ({
+    inPins: Boolean(document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.history/forward"]')),
+    inLeft: Boolean(document.querySelector('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/forward"]')),
+  }))
+  assert(moved.inPins && !moved.inLeft, `拖入覆盖层命令条应落到第二行入口条：${JSON.stringify(moved)}`)
+
+  // 窄窗 720：覆盖层不占行高、无横溢、按钮仍命中
+  await page.setViewportSize({ width: 720, height: 700 })
+  await page.waitForTimeout(250)
+  const narrow = await read()
+  assert(
+    narrow.headStyle.position === 'absolute' && narrow.headStyle.pointerEvents === 'none' &&
+      Math.abs(narrow.head.t - narrow.bar.b) <= 1 && Math.abs(narrow.scroll.t - narrow.bar.b) <= 1 &&
+      narrow.hitPin && narrow.hitPin.inHead && narrow.hitFilter && narrow.hitFilter.inHead &&
+      !narrow.overflow,
+    `720 窄窗覆盖层仍应贴顶栏、不占行高、不溢出不挡按钮：${JSON.stringify({ bar: narrow.bar, head: narrow.head, scroll: narrow.scroll, pin: narrow.hitPin, filter: narrow.hitFilter, overflow: narrow.overflow })}`,
+  )
+
+  await ctx.close()
+  return `覆盖层 absolute/穿透透明，scroll 顶=顶栏底=${r.scroll.t}px（不占行高）；正文可见在其后且命中编辑器；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
 })
 
 await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左右槽与顶栏共用可固定目录（含自动化/AI）', async () => {
@@ -1093,11 +1373,12 @@ await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左
   const before = await page.evaluate(() => ({
     glyphs: document.querySelectorAll('#topbar-pins .pin-btn-glyph').length,
     add: Boolean(document.querySelector('#topbar-pins .pin-add')),
+    rightAdd: Boolean(document.querySelector('#topbar-right-pins .pin-add')),
   }))
   assert(before.glyphs === 0, '顶栏入口只画图标，不挂截取文本')
-  assert(before.add, '入口条应有添加入口')
+  assert(!before.add && before.rightAdd, '第二行不再有 + 添加入口，第一行 … 添加入口仍在')
 
-  // 把「设置」拖到入口条右侧：右段对齐并记住
+  // 把「设置」拖到入口条右侧：右段对齐并记住（无工具 +）
   const root = page.locator('#topbar-pins')
   const box = await root.boundingBox()
   await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]').dragTo(root, {
@@ -1109,12 +1390,24 @@ await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左
     const r = pins.getBoundingClientRect()
     const el = pins.querySelector('.pin-btn[data-pin-id="cmd:core.settings/open"]')
     const b = el?.getBoundingClientRect()
-    return { align: el?.dataset.align, rightGap: b ? Math.round(r.right - b.right) : -1, half: Math.round(r.width / 2) }
+    const visible = [...pins.querySelectorAll(':scope > .pin-btn:not([hidden])')]
+    const last = visible[visible.length - 1]
+    const filter = document.getElementById('center-filter')?.getBoundingClientRect()
+    return {
+      align: el?.dataset.align,
+      rightGap: b ? Math.round(r.right - b.right) : -1,
+      isLastVisible: Boolean(el && last === el),
+      lastId: last?.dataset.pinId ?? '',
+      beforeFilter: Boolean(b && filter && b.right <= filter.left + 0.5),
+    }
   })
-  assert(moved.align === 'right' && moved.rightGap <= 24, `拖到右侧应落右段并贴右：${JSON.stringify(moved)}`)
+  assert(
+    moved.align === 'right' && moved.isLastVisible && moved.lastId === 'cmd:core.settings/open' && moved.beforeFilter,
+    `拖到右侧应落右段并成为过滤前最后一颗：${JSON.stringify(moved)}`,
+  )
 
-  // 添加入口：两侧共用可固定目录——命令、手动自动化、AI 配方
-  await page.click('.pin-add')
+  // 添加入口：第一行 … 与两侧共用可固定目录——命令、手动自动化、AI 配方；新命令落第二行
+  await page.click('#topbar-right-pins .pin-add')
   await page.waitForTimeout(150)
   const pinRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
   assert(pinRows.some((s) => s.includes('收尾')), `顶栏选择器应列出自动化：${JSON.stringify(pinRows)}`)
@@ -1127,8 +1420,7 @@ await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左
   })
   assert(added.found && added.glyphs === 0, `固定的自动化调用应成为图标入口：${JSON.stringify(added)}`)
 
-  await page.click('#dock-left-add')
-  await page.waitForTimeout(150)
+  await openSlotAdd(page, 'left')
   const slotRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
   assert(slotRows.some((s) => s.includes('收尾')), `左槽添加卡片应共用同一份可固定目录（含自动化）：${JSON.stringify(slotRows)}`)
   assert(slotRows.some((s) => s.includes('AI')), `左槽添加卡片应列出 AI 配方：${JSON.stringify(slotRows)}`)
@@ -1270,9 +1562,9 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
 
   /** 真 DnD：槽里的卡片/小卡（CARD_MIME）→ 顶栏入口条空白/按钮间隙；返回落点线、提示与对齐 */
   const dragSlotToBar = (o) =>
-    page.evaluate(({ sourceSel, pointer }) => {
+    page.evaluate(({ sourceSel, pointer, rootId }) => {
       const src = document.querySelector(sourceSel)
-      const root = document.getElementById('topbar-pins')
+      const root = document.getElementById(rootId ?? 'topbar-pins')
       if (!src || !root) return { missing: { src: !src, root: !root } }
       const box = root.getBoundingClientRect()
       const rectOf = (id) => {
@@ -1573,9 +1865,10 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
 
   const backToGap = await dragSlotToBar({
     sourceSel: '#dock-left-stack > .dock-tile[data-card-id="cmd:core.settings/open"]',
+    rootId: 'topbar-left-tools',
     pointer: { kind: 'between', a: 'cmd:core.history/back', b: 'cmd:core.history/forward' },
   })
-  assert(!backToGap.missing, `左槽命令卡与顶栏按钮间隙都要能命中：${JSON.stringify(backToGap)}`)
+  assert(!backToGap.missing, `左槽命令卡与红区按钮间隙都要能命中：${JSON.stringify(backToGap)}`)
   assert(
     backToGap.activeAttr === '1' && backToGap.clearedAttr === '',
     `从按钮间隙拖回时临时落点区也要清干净：${JSON.stringify({ active: backToGap.activeAttr, cleared: backToGap.clearedAttr })}`,
@@ -1585,18 +1878,19 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
       backToGap.mark.dropEnd === '' &&
       backToGap.mark.caretShown &&
       backToGap.mark.hint.includes('顶栏'),
-    `指针落在两颗顶栏按钮之间应按 X 落到后一颗之前并亮线：${JSON.stringify(backToGap.mark)}`,
+    `指针落在红区两颗按钮之间应按 X 落到后一颗之前并亮线：${JSON.stringify(backToGap.mark)}`,
   )
   assert(backToGap.cleared && backToGap.hintGone, `按钮间隙松手后落点线/提示都要收：${JSON.stringify(backToGap)}`)
   const desktopAfterBack = await page.evaluate(() => {
-    const pins = [...document.querySelectorAll('#topbar-pins .pin-btn')]
+    const pins = [...document.querySelectorAll('#topbar-left-tools .pin-btn')]
+    const green = [...document.querySelectorAll('#topbar-pins .pin-btn')]
     const settings = pins.find((b) => b.dataset.pinId === 'cmd:core.settings/open')
     return {
-      left: pins.filter((b) => b.dataset.align === 'left').map((b) => b.dataset.pinId ?? ''),
+      left: pins.map((b) => b.dataset.pinId ?? ''),
+      greenHasSettings: green.some((b) => b.dataset.pinId === 'cmd:core.settings/open'),
       settings: settings
         ? {
-            count: pins.filter((b) => b.dataset.pinId === 'cmd:core.settings/open').length,
-            align: settings.dataset.align ?? '',
+            count: document.querySelectorAll('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.settings/open"]').length,
             kind: settings.dataset.kind ?? '',
           }
         : null,
@@ -1604,16 +1898,16 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
   })
   assert(
     desktopAfterBack.settings?.count === 1 &&
-      desktopAfterBack.settings.align === 'left' &&
-      desktopAfterBack.settings.kind === 'cmd',
-    `命令卡应原样回到顶栏左段（保留 cmd 类型、不重复）：${JSON.stringify(desktopAfterBack)}`,
+      desktopAfterBack.settings.kind === 'cmd' &&
+      !desktopAfterBack.greenHasSettings,
+    `命令卡应原样回到顶栏红区（保留 cmd 类型、不重复、不落绿区）：${JSON.stringify(desktopAfterBack)}`,
   )
   assert(
     desktopAfterBack.left.indexOf('cmd:core.settings/open') ===
       desktopAfterBack.left.indexOf('cmd:core.history/back') + 1 &&
       desktopAfterBack.left.indexOf('cmd:core.history/forward') ===
         desktopAfterBack.left.indexOf('cmd:core.settings/open') + 1,
-    `按钮间隙落点应插在「前进」之前：${JSON.stringify(desktopAfterBack.left)}`,
+    `按钮间隙落点应插在红区「前进」之前：${JSON.stringify(desktopAfterBack.left)}`,
   )
   const leftAfterBack = await dockKeys('left')
   assert(
@@ -2788,7 +3082,7 @@ await check('T5g 行内资产：选文件走隐藏 input；拖入文件落点入
   assert(fileCard.buttons.includes('打开'), `文件卡应有打开动作：${JSON.stringify(fileCard.buttons)}`)
   assert(fileCard.meta?.includes('ZIP'), `文件卡应标出类型：${JSON.stringify(fileCard.meta)}`)
 
-  // ④ web 没有本机路径 ⇒ 不弹选择器、直接拷贝入库（选择只在真有选择时出现；桌面版同路径弹选择器）
+  // ④ 拖入文件默认直接拷贝入库（桌面端同路径也一样，不再弹「拷贝/链接」选择器）
   const altRowsBefore = await page.evaluate(() => window.__qua.snapshot().assets.rows)
   // 拖拽期间落点行要亮起来（虚线框 = 松手会落的那行），松手后收掉
   const dropZone = await page.evaluate(() => {
@@ -4742,6 +5036,230 @@ await check('T11 主题三档 = 真 token 切换（DOM 形状不变；皮肤已�
     `单一内建样式：缩进 ${a.indent}、块标槽 ${a.markerW}｜亮 ${light.bg} → 暗 ${dark.bg}｜` +
     `跟随系统：亮 ${sysLight.bg} → 暗 ${sysDark.bg}（data-theme 恒为 ${sysLight.theme}/${sysDark.theme}）`
   )
+})
+
+await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切换器、真实应用亮暗、JS 信任与沙箱边界、启停/重载/坏包隔离、卸载回退', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  const deq = (actual, expected, msg) => assert(JSON.stringify(actual) === JSON.stringify(expected), `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
+  await page.waitForSelector('[data-settings="theme-plugins"]')
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  const accent = () => page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--ui-accent').trim())
+  const token = (name) => page.evaluate((n) => getComputedStyle(document.body).getPropertyValue(n).trim(), name)
+  const preset = () => page.evaluate(() => document.body.dataset.themePreset)
+  const staticCss = () => page.evaluate(() => document.querySelector('#qua-theme-css')?.textContent ?? '')
+  const jsCss = () => page.evaluate(() => document.querySelector('#qua-theme-js-css')?.textContent ?? '')
+  const pluginIds = () => page.evaluate(() => [...document.querySelectorAll('[data-theme-plugin-id]')].map((e) => e.dataset.themePluginId))
+  const slotValues = (variant) =>
+    page.evaluate((v) => [...document.querySelectorAll(`[data-settings-theme-slot="${v}"] option`)].map((o) => o.value), variant)
+  const storedPluginKeys = () =>
+    page.evaluate(() => {
+      const raw = localStorage.getItem('qua.theme-plugins')
+      if (!raw) return []
+      try {
+        const env = JSON.parse(raw)
+        return Object.keys(env?.data?.plugins ?? {})
+      } catch {
+        return []
+      }
+    })
+  const pluginBundle = (manifest, css, js) =>
+    JSON.stringify({
+      kind: 'qua-theme-plugin',
+      schema: 1,
+      manifest,
+      css,
+      ...(js !== undefined ? { js } : {}),
+    })
+  const importFile = async (name, text) => {
+    await page.locator('[data-settings-theme-plugin-file]').setInputFiles({
+      name,
+      mimeType: 'application/json',
+      buffer: Buffer.from(text, 'utf8'),
+    })
+  }
+
+  // ⓪ 浏览器宿主诚实降级：没有本机插件目录，不显示「打开插件目录」
+  eq(await page.locator('[data-settings-theme-plugin-reveal]').count(), 0, '浏览器不应显示打开插件目录按钮')
+  assert(await page.locator('[data-settings="theme-plugins"]').innerText(), '应显示主题插件区')
+
+  // ① 内置亮/暗预设各自可选；系统模式按 OS 亮暗取对应槽
+  await page.selectOption('[data-settings-theme-slot="light"]', 'paper-light')
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'paper-light')
+  eq(await bg(), 'rgb(246, 240, 227)', '暖纸亮色预设生效')
+  await page.click('[data-settings-theme="dark"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'dark')
+  await page.selectOption('[data-settings-theme-slot="dark"]', 'midnight-dark')
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'midnight-dark')
+  eq(await bg(), 'rgb(14, 22, 34)', '午夜暗色预设生效')
+  await page.click('[data-settings-theme="system"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'system')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'paper-light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'midnight-dark')
+  eq(await bg(), 'rgb(14, 22, 34)', '系统暗色取暗色槽')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.click('[data-settings-theme="light"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'light')
+  await page.selectOption('[data-settings-theme-slot="light"]', 'qua-light')
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
+  await page.selectOption('[data-settings-theme-slot="dark"]', 'qua-dark')
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
+
+  // ② 坏包导入就地报错，不进入列表、不写本机插件存储
+  await importFile('bad.qua-theme.json', '{ not json')
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-settings="theme-plugins"] [data-bad="1"]')))
+  deq(await pluginIds(), [], '坏包不应出现在插件列表')
+  deq(await storedPluginKeys(), [], '坏包不应写入本机插件存储')
+
+  // ③ 导入单文件亮色插件：出现在亮色槽下拉（不进暗色槽）；选择后真实 CSS 生效并落到独立样式表
+  const lightId = 'smoke-light'
+  await importFile(
+    'smoke-light.qua-theme.json',
+    pluginBundle(
+      { schema: 1, id: lightId, name: 'Smoke Light', variant: 'light', version: '1.0.0', description: 'Smoke light theme' },
+      ':root { --ui-surface: rgb(240, 244, 248); --ui-accent: rgb(12, 34, 56); }',
+    ),
+  )
+  await page.waitForSelector(`[data-theme-plugin-id="${lightId}"]`)
+  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot="light"] option')].some((o) => o.value === id), lightId)
+  assert((await slotValues('light')).includes(lightId), '导入的亮色插件应出现在亮色槽下拉')
+  assert(!(await slotValues('dark')).includes(lightId), '亮色插件不应出现在暗色槽下拉')
+  deq(await storedPluginKeys(), [lightId], '插件应持久化到当前浏览器本机存储（qua.theme-plugins）')
+  const storedState = await page.evaluate(() => {
+    const env = JSON.parse(localStorage.getItem('qua.theme-plugins'))
+    return {
+      manifest: env?.data?.plugins?.['smoke-light']?.manifestText ?? '',
+      css: env?.data?.plugins?.['smoke-light']?.cssText ?? '',
+    }
+  })
+  assert(storedState.manifest.includes('Smoke Light') && storedState.css.includes('--ui-accent'), '本机存储应保存 manifest 与 CSS 文本')
+  const hasThemeBlock = await page.evaluate(() => {
+    const raw = localStorage.getItem('qua.workspace')
+    if (!raw) return false
+    try {
+      const env = JSON.parse(raw)
+      const blocks = env?.data?.blocks ?? []
+      return blocks.some((b) => b?.props?._theme !== undefined)
+    } catch {
+      return false
+    }
+  })
+  eq(hasThemeBlock, false, '主题插件不应写进库块 _theme')
+  await page.selectOption('[data-settings-theme-slot="light"]', lightId)
+  await page.waitForFunction((id) => document.body.dataset.themePreset === id && document.body.dataset.themeResolved === 'light', lightId)
+  eq(await accent(), 'rgb(12, 34, 56)', '插件静态 CSS 的强调色应真实生效')
+  eq(await bg(), 'rgb(240, 244, 248)', '插件静态 CSS 的表面色应真实生效')
+  assert((await staticCss()).includes('--ui-accent: rgb(12, 34, 56)'), '插件 CSS 应注入独立样式表 #qua-theme-css')
+  eq(await page.locator('[data-settings-theme-slot="light"]').inputValue(), lightId, '亮色槽应记住选中插件')
+  // 重复 id：就地报错且不覆盖现有插件、不改当前外观
+  await importFile(
+    'smoke-light-copy.qua-theme.json',
+    pluginBundle({ schema: 1, id: lightId, name: 'Smoke Light Copy', variant: 'light' }, ':root { --ui-accent: red; }'),
+  )
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-settings="theme-plugins"] [data-bad="1"]')))
+  deq(await pluginIds(), [lightId], '重复 id 不应覆盖已有插件')
+  eq(await preset(), lightId, '重复导入失败不应影响当前应用的主题')
+  eq(await accent(), 'rgb(12, 34, 56)', '重复导入失败不应改掉当前静态样式')
+
+  // ④ 导入带 JS 的暗色插件：默认不信任、不起 Worker；信任后真实 Worker 沙箱边界与受控 token 生效
+  const darkId = 'smoke-dark'
+  const probeScript = [
+    'const probes = [',
+    '  typeof self, typeof globalThis, typeof fetch, typeof XMLHttpRequest, typeof WebSocket,',
+    '  typeof importScripts, typeof indexedDB, typeof navigator, typeof location, typeof process,',
+    '  typeof require, typeof electron, typeof localStorage, typeof Function, typeof postMessage,',
+    '  typeof document, typeof window',
+    '];',
+    'const blocked = probes.every((v) => v === "undefined");',
+    'let ctor = "blocked";',
+    'try { (function(){}).constructor("return self")(); ctor = "allowed"; } catch (e) {}',
+    'theme.setTokens({ "--ui-probe": blocked ? "ok" : "leak", "--ui-ctor": ctor });',
+    'theme.setToken("--ui-accent", "rgb(200, 10, 99)");',
+  ].join('\n')
+  await importFile(
+    'smoke-dark.qua-theme.json',
+    pluginBundle(
+      { schema: 1, id: darkId, name: 'Smoke Dark', variant: 'dark' },
+      ':root { --ui-surface: rgb(17, 19, 23); --ui-accent: rgb(4, 5, 6); }',
+      probeScript,
+    ),
+  )
+  await page.waitForSelector(`[data-theme-plugin-id="${darkId}"]`)
+  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  eq(await page.locator(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`).isChecked(), false, '导入带 JS 的插件默认不信任')
+  await page.click('[data-settings-theme="dark"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'dark')
+  await page.waitForSelector('[data-settings-theme-slot="dark"]')
+  await page.selectOption('[data-settings-theme-slot="dark"]', darkId)
+  await page.waitForFunction((id) => document.body.dataset.themePreset === id && document.body.dataset.themeResolved === 'dark', darkId)
+  eq(await accent(), 'rgb(4, 5, 6)', '暗色插件静态样式生效')
+  eq(await bg(), 'rgb(17, 19, 23)', '暗色插件表面色生效')
+  eq(await token('--ui-probe'), '', 'JS 未信任时不得运行 Worker')
+  const untrustedRuntime = await page.evaluate(() => {
+    const el = document.querySelector('[data-settings-theme-runtime]')
+    return { hidden: el?.hidden ?? true, text: el?.textContent ?? '' }
+  })
+  assert(untrustedRuntime.hidden === false && untrustedRuntime.text.length > 0, '应显示 JS 未信任运行态')
+  await page.check(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`)
+  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok', null, { timeout: 5000 })
+  eq(await token('--ui-ctor'), 'blocked', 'CSP 下构造器逃逸应被拒')
+  eq(await accent(), 'rgb(200, 10, 99)', '受控 token API 应改变计算值')
+
+  // ⑤ 停用：从切换器移除、回退默认暗色、终止 Worker 并清空 JS/CSS 覆盖；启用后不偷偷改回选中
+  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-toggle]`)
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark')
+  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot="dark"]')?.value === 'qua-dark')
+  eq(await token('--ui-probe'), '', '停用插件后 JS 覆盖清空')
+  eq(await staticCss(), '', '停用插件后静态样式清空')
+  eq(await jsCss(), '', '停用插件后 JS 样式清空')
+  assert(await page.locator(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`).isDisabled(), '停用后 JS 信任开关应禁用')
+  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-toggle]`)
+  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot="dark"]')?.value === 'qua-dark')
+  eq(await preset(), 'qua-dark', '重新启用不会偷偷改回选中')
+  // 重新选中带 JS 插件：本机信任仍在，Worker 自动恢复受控输出；点重新加载后插件仍在且输出不丢
+  await page.selectOption('[data-settings-theme-slot="dark"]', darkId)
+  await page.waitForFunction((id) => document.body.dataset.themePreset === id, darkId)
+  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok')
+  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-reload-one]`)
+  await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) !== null && document.body.dataset.themePreset === id, darkId)
+  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok')
+  eq(await accent(), 'rgb(200, 10, 99)', '重新加载同内容插件后受控 JS 仍生效')
+
+  // ⑥ 卸载选中的暗色插件：行的条目与下拉选项移除、回退默认暗色、JS/CSS 覆盖清空
+  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-remove]`)
+  await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) === null, darkId)
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark')
+  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  eq(await token('--ui-probe'), '', '卸载插件后 JS 覆盖清空')
+  eq(await staticCss(), '', '卸载插件后静态样式清空')
+  eq(await jsCss(), '', '卸载插件后 JS 样式清空')
+
+  // ⑦ 卸载选中的亮色插件：回退默认亮色；本机存储清空；设置页无横向溢出
+  await page.click('[data-settings-theme="light"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'light')
+  await page.waitForSelector('[data-settings-theme-slot="light"]')
+  await page.selectOption('[data-settings-theme-slot="light"]', lightId)
+  await page.waitForFunction((id) => document.body.dataset.themePreset === id, lightId)
+  await page.click(`[data-theme-plugin-id="${lightId}"] [data-settings-theme-plugin-remove]`)
+  await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) === null, lightId)
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
+  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot="light"] option')].some((o) => o.value === id), lightId)
+  eq(await preset(), 'qua-light', '卸载选中的亮色插件后回退默认亮色主题')
+  eq(await staticCss(), '', '卸载后静态样式清空')
+  assert((await bg()) !== 'rgb(240, 244, 248)', '卸载后默认亮色外观恢复')
+  deq(await storedPluginKeys(), [], '卸载后本机插件存储清空')
+  const overflow = await page.evaluate(() => {
+    const body = document.querySelector('.settings-body')
+    return body ? body.scrollWidth - body.clientWidth : 0
+  })
+  assert(overflow <= 1, `主题插件区不应把设置正文撑出横向滚动：溢出 ${overflow}px`)
+  await ctx.close()
+  return '内置预设切换/系统槽 ✓ · 坏包隔离/重复 id ✓ · 导入插件进切换器并真实改色 ✓ · 本机存储/不写库块 ✓ · JS 默认不信任→信任后 Worker 影子/构造器/受控 token ✓ · 停用/重载/卸载回退并清覆盖 ✓'
 })
 
 await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、刷新按钮才改成员', async () => {
@@ -10476,6 +10994,7 @@ await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入
   assert(keptOpen === '1', `已展开的窗口再 reveal 不该强制折回：${keptOpen}`)
 
   // 关闭走卡片 ×
+  await page.locator(`${windowSel('right', picked)} .dock-card-head`).hover()
   await page.locator(`${windowSel('right', picked)} [data-dock-action="close"]`).click()
   await page.waitForTimeout(120)
   const closedByX = await dockState(page)
@@ -10772,6 +11291,7 @@ await check('T48 祖先和后代都打开 ⇒ 两张窗口都显示（窗口是�
   await page.waitForTimeout(400)
   // 常驻口径：Shift+点开的窗口重启即清——要原样回来就 pin 住（拖进左槽那张已由动作 pin 过）
   for (const wid of [nested.child, nested.parent]) {
+    await page.locator(`.dock-card[data-card-id="${wid}"] > .dock-card-head`).hover()
     await page.locator(`.dock-card[data-card-id="${wid}"] > .dock-card-head [data-dock-action="pin"]`).click()
   }
   await page.waitForTimeout(140)
@@ -10810,6 +11330,7 @@ await check('T49 窗口有 ×：关闭窗口但不删块；左槽清单与 DOM �
   await dragBlockToDock(page, picked.id, 'left')
   await page.waitForTimeout(140)
   const before = await page.evaluate(() => window.__qua.snapshot().topBlocks)
+  await page.locator(`#dock-left .dock-card[data-window="1"][data-card-id="${picked.id}"] > .dock-card-head`).hover()
   await page.locator(`#dock-left .dock-card[data-window="1"][data-card-id="${picked.id}"] [data-dock-action="close"]`).click()
   await page.waitForTimeout(140)
   const after = await page.evaluate((id) => ({
@@ -17118,6 +17639,7 @@ await check('T118 卡片收起：只隐藏 body、不销毁窗口编辑器；刷
   await shiftClickMarker(page, id)
   await page.waitForTimeout(120)
 
+  await page.locator('#dock-left .dock-card[data-card-id="belongs"] > .dock-card-head').hover()
   await page.locator('#dock-left .dock-card[data-card-id="belongs"] [data-dock-action="collapse"]').click()
   await page.waitForTimeout(80)
   const folded = await page.evaluate((id) => ({
@@ -17146,6 +17668,7 @@ await check('T119 单卡：只留这一张；右槽同样成立；打开新窗�
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
 
+  await page.locator('#dock-left .dock-card[data-card-id="belongs"] > .dock-card-head').hover()
   await page.locator('#dock-left .dock-card[data-card-id="belongs"] [data-dock-action="solo"]').click()
   await page.waitForTimeout(80)
   const leftSolo = await page.evaluate(() => ({
@@ -17161,6 +17684,7 @@ await check('T119 单卡：只留这一张；右槽同样成立；打开新窗�
   // 右槽同一套：单卡反链卡；「目标不可见自动失效」的产出者是检视卡
   // （按主体收起）——卡退场后没有会自己变看不见的卡，这条面随卡退役，
   // `renderDockStack` 的可见目标守卫保留为结构性兜底。
+  await page.locator('#dock-right .dock-card[data-card-id="trash"] > .dock-card-head').hover()
   await page.locator('#dock-right .dock-card[data-card-id="trash"] [data-dock-action="solo"]').click()
   await page.waitForTimeout(80)
   const rightSolo = await page.evaluate(() => ({
@@ -18698,7 +19222,7 @@ await check('T136 小卡：点击走命令面；可加/可移；同排可拖序'
   assert(afterClick.date !== '', `翻到前一天后当前对象应是日记：${JSON.stringify(afterClick)}`)
 
   // 右槽加一张：默认右槽没有小卡；画廊只列带 tile 的命令
-  await page.locator('#dock-right-add').click()
+  await openSlotAdd(page, 'right')
   await page.waitForTimeout(120)
   const gallery = await page.evaluate(() => ({
     open: Boolean(document.querySelector('.layer')),
@@ -18797,7 +19321,7 @@ await check('T186 收藏退场：命令面不认 core.collection/*；画廊里�
   )
   assert(rejected?.handled === false, `收藏命令应已退场（handled=false）：${JSON.stringify(rejected)}`)
 
-  await page.locator('#dock-right-add').click()
+  await openSlotAdd(page, 'right')
   await page.waitForTimeout(120)
   const gallery = await page.evaluate(() => ({
     labels: [...document.querySelectorAll('.layer .layer-item')].map((el) => el.textContent ?? ''),
@@ -19122,6 +19646,97 @@ await check('T143 回收站：删掉的块看得见、能一键恢复回原位�
 
   await ctx.close()
   return `回收站卡在右槽；删子树只列 1 条（操作根）；恢复回原位且可撤销；空态有文案`
+})
+
+/* ---------------------------------------------------------------- T573 */
+
+/**
+ * 回收站拖拽恢复：行本身可拖出（按钮不抢起拖）→ 落到正文某行前 →
+ * 同一笔事务恢复并移动；一次撤销回到回收站原位；清空/展开/恢复按钮不退化。
+ */
+await check('T573 回收站拖拽恢复：根行可拖出、正文悬停提示恢复、落点是恢复并移动、一次撤销回回收站原位', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = ed.doc.roots[0].id
+    const a = ed.insert.insertBlockAfter(root, '回收站拖拽A')
+    const b = ed.insert.insertBlockAfter(a, '回收站拖拽B')
+    const target = ed.insert.insertBlockAfter(b, '回收站拖拽目标')
+    ed.struct.remove(a)
+    return { a, b, target }
+  })
+  await page.waitForTimeout(250)
+  assert(ids.a && ids.b && ids.target, `前置：三块都要建出来：${JSON.stringify(ids)}`)
+
+  const dragged = await page.evaluate(({ a, target }) => {
+    const row = document.querySelector(`[data-trash-row="${a}"]`)
+    const tgt = document.querySelector(`.blk[data-block-id="${target}"]`)
+    const restoreBtn = row?.querySelector('.trash-restore')
+    if (!row || !tgt || !restoreBtn) return null
+    // 从恢复按钮起拖不能带出回收站载荷（按钮自己的点击语义不被抢）
+    const buttonDt = new DataTransfer()
+    const buttonEv = new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: buttonDt })
+    restoreBtn.dispatchEvent(buttonEv)
+    const r = tgt.getBoundingClientRect()
+    const dt = new DataTransfer()
+    const ev = (type) =>
+      new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 40, clientY: r.top + 2 })
+    row.dispatchEvent(ev('dragstart'))
+    tgt.dispatchEvent(ev('dragover'))
+    const hint = document.querySelector('.dnd-hint')?.textContent ?? ''
+    const zone = tgt.dataset.drop ?? ''
+    tgt.dispatchEvent(ev('drop'))
+    row.dispatchEvent(ev('dragend'))
+    return {
+      draggable: row.draggable,
+      carried: dt.getData('application/x-qua-trash-block'),
+      plainCarried: dt.getData('application/x-qua-block'),
+      buttonPrevented: buttonEv.defaultPrevented,
+      buttonCarried: buttonDt.getData('application/x-qua-trash-block'),
+      hint,
+      zone,
+    }
+  }, { a: ids.a, target: ids.target })
+  await page.waitForTimeout(250)
+  assert(dragged, '回收站行、恢复按钮与目标正文行都要在')
+  assert(dragged.draggable, '回收站根行应可拖出')
+  assert(dragged.buttonPrevented && dragged.buttonCarried === '', `从恢复按钮起拖应取消且不带载荷：${JSON.stringify(dragged)}`)
+  assert(dragged.carried === ids.a && dragged.plainCarried === '', `拖拽载荷应是回收站 MIME 且不混普通块 MIME：${JSON.stringify(dragged)}`)
+  assert(dragged.hint.includes('恢复'), `悬停提示应说明会恢复：${dragged.hint}`)
+  assert(dragged.zone === 'before', `悬停应亮 before 落点：${dragged.zone}`)
+
+  const afterDrop = await page.evaluate(({ a, b, target }) => {
+    const ed = window.__qua.__editor
+    const found = Boolean(ed.store.find(a))
+    const pid = ed.store.index.parentOf.get(target)
+    const parent = pid ? ed.store.find(pid) : undefined
+    const visible = parent ? parent.children.filter((x) => !x.props?._deletedAt).map((x) => x.id) : []
+    return {
+      found,
+      orderOk: visible.indexOf(a) >= 0 && visible.indexOf(a) + 1 === visible.indexOf(target),
+      trashRows: document.querySelectorAll(`[data-trash-row="${a}"]`).length,
+      b,
+    }
+  }, { a: ids.a, b: ids.b, target: ids.target })
+  assert(afterDrop.found && afterDrop.orderOk, `落手后应恢复到目标行之前：${JSON.stringify(afterDrop)}`)
+  assert(afterDrop.trashRows === 0, `恢复后回收站不该还有它：${JSON.stringify(afterDrop)}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(250)
+  const undone = await page.evaluate((a) => {
+    const ed = window.__qua.__editor
+    return {
+      gone: !ed.store.find(a),
+      trashRows: document.querySelectorAll(`[data-trash-row="${a}"]`).length,
+    }
+  }, ids.a)
+  assert(undone.gone && undone.trashRows === 1, `一次撤销应回到回收站原位：${JSON.stringify(undone)}`)
+
+  await ctx.close()
+  return `回收站根行可拖出；按钮起拖被取消；悬停说恢复；落手恢复并移到目标行前；一次撤销回回收站`
 })
 
 /* --------------------------------------- 行内引用的锚文本（这一处显示什么）与外链 */
@@ -21018,7 +21633,7 @@ await check('T150 派生卡也能关：关掉即离开槽（模型不动）；�
       return {
         left: window.__qua.snapshot().dock.left.cards,
         right: window.__qua.snapshot().dock.right.cards,
-        belongs: visible('#dock-left .dock-card[data-card-id="belongs"]'),
+        belongs: visible('#dock-left .dock-card[data-card-id^="belongs"]'),
         blocks: window.__qua.allBlocks().length,
       }
     })
@@ -21027,6 +21642,7 @@ await check('T150 派生卡也能关：关掉即离开槽（模型不动）；�
   assert(before.left.includes('belongs') && before.belongs, `前置：默认左槽有归属卡：${JSON.stringify(before)}`)
 
   // ① 卡头的 ✕（与窗口卡同一颗按钮、同一条路）：只摘 cards，模型一个字节不动
+  await page.locator('#dock-left .dock-card[data-card-id="belongs"] > .dock-card-head').hover()
   await page.locator('#dock-left .dock-card[data-card-id="belongs"] [data-dock-action="close"]').click()
   await page.waitForTimeout(140)
   const closed = await dockState()
@@ -21036,7 +21652,7 @@ await check('T150 派生卡也能关：关掉即离开槽（模型不动）；�
 
   // ② 回程：「添加组件」画廊里它还在，点了就回来（否则 ✕ 就是单向陷阱）。
   // 「看属性」的落点是属性抽屉（不动槽、不复活任何卡），T1b 已钉。
-  await page.locator('#dock-left-add').click()
+  await openSlotAdd(page, 'left')
   await page.waitForTimeout(160)
   const rows = await layerRows(page)
   assert(
@@ -21048,7 +21664,10 @@ await check('T150 派生卡也能关：关掉即离开槽（模型不动）；�
   await page.locator(`.layer-item[data-index="${at}"]`).click()
   await page.waitForTimeout(160)
   const back = await dockState()
-  assert(back.left.includes('belongs') && back.belongs, `加回来应重新出现在槽里：${JSON.stringify(back.left)}`)
+  assert(
+    back.left.some((id) => typeof id === 'string' && (id === 'belongs' || id.startsWith('belongs@'))) && back.belongs,
+    `加回来应重新出现在槽里：${JSON.stringify(back.left)}`,
+  )
   assert(back.blocks === before.blocks, '加回来也不该动模型')
 
   await ctx.close()
@@ -26233,6 +26852,144 @@ await check('M3c 设置 AI 页：单独一页；web 无桥只说一句；无配�
 })
 
 /**
+ * **设置 · AI 助手衔接**：壳统一页标题只画一份；提供商/默认模型/配方三子页可切；
+ * 显式默认选择在配置停用再启用后保留，不被悄悄改成「自动」。假桥只满足可配置能力，零模型调用。
+ */
+await check('M3c2 设置 AI 助手：唯一标题、子页切换、停用重启用后选择保持', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.__aiCalls = 0
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => {
+        window.__aiCalls += 1
+        return { ok: false, reason: 'network' }
+      },
+      aiChat: async () => {
+        window.__aiCalls += 1
+        return { ok: false, text: '' }
+      },
+      aiHasSecret: async () => ({ ok: true, has: false }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.locator('[data-ai-tab="providers"]').waitFor({ timeout: 5000 })
+
+  const head = await page.evaluate(() => ({
+    page: document.querySelector('[data-settings-page]')?.dataset.settingsPage ?? '',
+    titles: [...document.querySelectorAll('.settings-page .settings-page-title')].map((e) => e.textContent ?? ''),
+    h1s: document.querySelectorAll('.settings-page h1').length,
+  }))
+  assert(head.page === 'ai', `当前应是 AI 设置页：${JSON.stringify(head)}`)
+  assert(
+    head.titles.length === 1 && head.titles[0] === 'AI 助手' && head.h1s === 1,
+    `AI 设置页只应有一个壳页标题：${JSON.stringify(head)}`,
+  )
+
+  const tabState = () =>
+    page.evaluate(() => ({
+      active: document.querySelector('.ai-config-tab[aria-selected="true"]')?.dataset.aiTab ?? '',
+      providers: document.querySelector('[data-settings="ai-configs"]') !== null,
+      model: document.querySelector('[data-settings="ai-model"]') !== null,
+      recipes: document.querySelector('[data-settings="ai-recipes"]') !== null,
+    }))
+  const initial = await tabState()
+  assert(
+    initial.active === 'providers' && initial.providers && !initial.model && !initial.recipes,
+    `AI 设置默认进入提供商子页：${JSON.stringify(initial)}`,
+  )
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  const recipesTab = await tabState()
+  assert(
+    recipesTab.active === 'recipes' && recipesTab.recipes && !recipesTab.providers && !recipesTab.model,
+    `切到配方子页只画配方：${JSON.stringify(recipesTab)}`,
+  )
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-settings="ai-configs"]').waitFor({ timeout: 5000 })
+
+  await page.locator('[data-ai-add]').click()
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="baseUrl"]').blur()
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(250)
+  const cfgId = await page.evaluate(() => document.querySelector('[data-ai-config]')?.dataset.aiConfig ?? '')
+  assert(cfgId !== '', '前置：新建提供商应有配置 id')
+
+  // 进默认模型子页，用目录控件显式选定这条配置的模型
+  await page.locator('[data-ai-tab="model"]').click()
+  await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-default-model]').click()
+  await page.locator('.batch-model-menu').waitFor({ state: 'visible', timeout: 5000 })
+  const modelMenu = await page.evaluate(() => [...document.querySelectorAll('.batch-model-menu .batch-model-option')].map((e) => e.dataset.value ?? ''))
+  assert(modelMenu.includes(`${cfgId}:alpha-1`), `点默认模型控件应列出配置模型：${JSON.stringify(modelMenu)}`)
+  await page.locator(`.batch-model-menu .batch-model-option[data-value="${cfgId}:alpha-1"]`).click()
+  await page.waitForFunction(() => {
+    const menu = document.querySelector('.batch-model-menu')
+    return !menu || menu.hidden === true
+  })
+  const modelLabel = () =>
+    page.evaluate(() => ({
+      label: document.querySelector('[data-ai-default-model]')?.textContent ?? '',
+      warningHidden: document.querySelector('[data-ai-default-warning]')?.hidden ?? null,
+    }))
+  const chosen = await modelLabel()
+  assert(
+    chosen.label.includes('alpha-1') && !chosen.label.includes('已停用') && chosen.warningHidden === true,
+    `默认模型子页应显示选中的模型：${JSON.stringify(chosen)}`,
+  )
+
+  // 停用配置：显式选择仍在，只标记已停用并提示改选
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  await page.locator(`[data-ai-enabled="${cfgId}"]`).click()
+  await page.waitForTimeout(150)
+  const offSwitch = await page.evaluate((id) => document.querySelector(`[data-ai-enabled="${id}"]`)?.dataset.on ?? '', cfgId)
+  assert(offSwitch === '0', `点击开关应停用配置：${offSwitch}`)
+  const offBadge = await page.evaluate(
+    (id) =>
+      [...document.querySelectorAll(`[data-ai-provider="${id}"] .ai-provider-badge`)].some(
+        (e) => e.dataset.state === 'off',
+      ),
+    cfgId,
+  )
+  assert(offBadge, '停用后提供商列表要标已停用')
+  await page.locator('[data-ai-tab="model"]').click()
+  await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+  const afterOff = await modelLabel()
+  assert(
+    afterOff.label.includes('alpha-1') && afterOff.label.includes('已停用') && afterOff.warningHidden === false,
+    `停用后显式选择要保持并提示已停用：${JSON.stringify(afterOff)}`,
+  )
+
+  // 重新启用：选择仍是同一条配置的同一个模型
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  await page.locator(`[data-ai-enabled="${cfgId}"]`).click()
+  await page.waitForTimeout(150)
+  const onSwitch = await page.evaluate((id) => document.querySelector(`[data-ai-enabled="${id}"]`)?.dataset.on ?? '', cfgId)
+  assert(onSwitch === '1', `再点开关应重新启用配置：${onSwitch}`)
+  await page.locator('[data-ai-tab="model"]').click()
+  await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+  const afterOn = await modelLabel()
+  assert(
+    afterOn.label.includes('alpha-1') && !afterOn.label.includes('已停用') && afterOn.warningHidden === true,
+    `重新启用后选择要保持且恢复可用：${JSON.stringify(afterOn)}`,
+  )
+
+  const calls = await page.evaluate(() => window.__aiCalls)
+  assert(calls === 0, `全程不应触发真实模型探测或对话：${calls}`)
+  await ctx.close()
+  return 'AI 设置唯一页标题；提供商/配方/默认模型子页切换；停用与重启用保留显式模型选择；零模型调用'
+})
+
+/**
  * **M3d 拉取模型之后要有列表可选**（回归：这一格曾只是纯文本框，且「默认模型必填」
  * 让「拉取模型」第一道校验就返回——按钮点了没反应，请求一次都没发出去）。
  *
@@ -26286,16 +27043,19 @@ await check('M3d AI 配置：拉取模型后默认模型变成下拉（不必先
   assert(after.tag === 'BUTTON', `拉取之后要变成目录按钮（不是只弹一句 toast）：${JSON.stringify(after)}`)
   assert(after.value === 'alpha-1', `默认模型要落到第一个：${JSON.stringify(after)}`)
   await page.locator('[data-ai-field="defaultModel"]').click()
-  await page.waitForTimeout(150)
+  await page.locator('.batch-model-menu').waitFor({ state: 'visible', timeout: 5000 })
   const modelItems = await page.evaluate(() =>
-    [...document.querySelectorAll('.layer-item')].map((e) => e.dataset.id ?? ''),
+    [...document.querySelectorAll('.batch-model-menu .batch-model-option-name')].map((e) => e.textContent ?? ''),
   )
   assert(
     modelItems.includes('alpha-1') && modelItems.includes('beta-2'),
-    `目录菜单里要有拉到的模型：${JSON.stringify(modelItems)}`,
+    `模型菜单里要有拉到的模型：${JSON.stringify(modelItems)}`,
   )
   await page.keyboard.press('Escape')
-  await page.waitForTimeout(100)
+  await page.waitForFunction(() => {
+    const menu = document.querySelector('.batch-model-menu')
+    return !menu || menu.hidden === true
+  })
 
   await ctx.close()
   return '拉取模型 → 默认模型换成下拉；默认模型留空不拦拉取'
@@ -26345,6 +27105,8 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
   await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
   await page.locator('[data-ai-field="defaultModel"]').blur()
   await page.waitForTimeout(300)
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-ai-recipe-enabled="builtin/organize"]').waitFor({ timeout: 5000 })
   // 右键菜单是配置出来的：配方卡头开关关掉「整理」，子菜单应只剩「配图标」（及默认开的「总结」）
   await page.locator('[data-ai-recipe-enabled="builtin/organize"]').click()
   await page.waitForTimeout(300)
@@ -26817,10 +27579,10 @@ await check('M3i AI 整理：审阅期间值变了，执行前拦住', async () 
 })
 
 /**
- * **M3j AI 配方**：设置页的卡片/提示/折叠/新增/复制保存与授权默认。
- * 说明走 info tip；配置卡可折叠；配方卡用图标动作；新增按场景生成可用配方。
+ * **M3j AI 配方**：设置页的卡片/提示/新增/复制保存与授权默认。
+ * 说明走 info tip；提供商单选一条连接；配方卡用图标动作；新增按场景生成可用配方。
  */
-await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制编辑', async () => {
+await check('M3j AI 配方：提示图标、提供商单选、配方新增与复制编辑', async () => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
   await ctx.addInitScript(() => {
     window.qua = {
@@ -26832,11 +27594,19 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
   })
   const { page } = await openPage(browser, ctx, base)
   await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
-  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
-
-  const tips = await page.evaluate(() =>
+  await page.locator('[data-ai-tab="recipes"]').waitFor({ timeout: 5000 })
+  // 说明信息分布在默认模型与配方两子页：各进一次，合并核对 info tip
+  await page.locator('[data-ai-tab="model"]').click()
+  await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+  const modelTips = await page.evaluate(() =>
     [...document.querySelectorAll('.ai-info')].map((e) => e.dataset.tip ?? ''),
   )
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  const recipeTips = await page.evaluate(() =>
+    [...document.querySelectorAll('.ai-info')].map((e) => e.dataset.tip ?? ''),
+  )
+  const tips = [...modelTips, ...recipeTips]
   assert(tips.length >= 3 && tips.every((x) => x.length > 0), `说明要进 info tip：${JSON.stringify(tips)}`)
 
   const builtins = await page.evaluate(() =>
@@ -26861,27 +27631,56 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
     `内置卡动作要是「复制并编辑」铅笔且无 copy 键：${JSON.stringify(action)}`,
   )
 
-  // 模型配置：新增后默认展开，箭头可折叠/展开，不写盘。
+  // 提供商：单选列表 + 右侧单编辑区（旧长页折叠卡退役）；切走再回来仍保留这一条与单一编辑区
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-settings="ai-configs"]').waitFor({ timeout: 5000 })
   await page.locator('[data-ai-add]').click()
-  await page.locator('[data-ai-config]').first().waitFor({ timeout: 5000 })
-  await page.locator('[data-ai-config-toggle]').click()
-  await page.waitForTimeout(180)
-  const collapsed = await page.evaluate(() => document.querySelectorAll('[data-ai-config][data-collapsed]').length)
-  assert(collapsed === 1, `配置卡要能折叠：${collapsed}`)
-  // 折好之后切走再回来，折叠态还在（设置面每次露面重建一棵，状态得跟着会话走）
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  const providerFirst = await page.evaluate(() => {
+    const active = document.querySelector('[data-ai-provider][data-active="1"]')
+    const editor = document.querySelector('[data-ai-config]')
+    return {
+      providers: document.querySelectorAll('[data-ai-provider]').length,
+      editors: document.querySelectorAll('[data-ai-config]').length,
+      activeId: active?.dataset.aiProvider ?? '',
+      editorId: editor?.dataset.aiConfig ?? '',
+      enabled: editor?.querySelector('[data-ai-enabled]')?.dataset.on ?? '',
+    }
+  })
+  assert(
+    providerFirst.providers === 1 &&
+      providerFirst.editors === 1 &&
+      providerFirst.activeId !== '' &&
+      providerFirst.activeId === providerFirst.editorId &&
+      providerFirst.enabled === '1',
+    `提供商应单选一条且只画一个编辑区：${JSON.stringify(providerFirst)}`,
+  )
+  // 切到配方再回提供商
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  // 离开设置再回来，配置与当前选择还在
   await page.evaluate(() => window.__qua.invoke('core.tab/close', {}))
   await page.waitForTimeout(300)
   await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
-  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
   await page.waitForTimeout(200)
-  const collapsedAfterSwitch = await page.evaluate(
-    () => document.querySelectorAll('[data-ai-config][data-collapsed]').length,
+  const providerAgain = await page.evaluate(() => ({
+    providers: document.querySelectorAll('[data-ai-provider]').length,
+    editors: document.querySelectorAll('[data-ai-config]').length,
+    activeId: document.querySelector('[data-ai-provider][data-active="1"]')?.dataset.aiProvider ?? '',
+    editorId: document.querySelector('[data-ai-config]')?.dataset.aiConfig ?? '',
+  }))
+  assert(
+    providerAgain.providers === 1 &&
+      providerAgain.editors === 1 &&
+      providerAgain.activeId !== '' &&
+      providerAgain.activeId === providerAgain.editorId,
+    `切走再回来配置与当前选择要还在：${JSON.stringify(providerAgain)}`,
   )
-  assert(collapsedAfterSwitch === 1, `切走再回来折叠态要还在：${collapsedAfterSwitch}`)
-  await page.locator('[data-ai-config-toggle]').click()
-  await page.waitForTimeout(180)
-  const expanded = await page.evaluate(() => document.querySelectorAll('[data-ai-config][data-collapsed]').length)
-  assert(expanded === 0, `配置卡要能展开：${expanded}`)
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-ai-recipe="builtin/organize"]').waitFor({ timeout: 5000 })
 
   await page.locator('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="edit"]').click()
   await page.waitForTimeout(200)
@@ -26989,7 +27788,7 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
   assert(names.includes('我的整理') && names.includes('图标配方'), `改名要保存：${JSON.stringify(names)}`)
 
   await ctx.close()
-  return '说明走 info tip；配置可折叠；动作是带 tip 的图标；配方可复制、可新增并保存'
+  return '说明走 info tip；提供商单选一条连接；动作是带 tip 的图标；配方可复制、可新增并保存'
 })
 
 /**
@@ -27223,6 +28022,8 @@ await check('M3m AI 完整提示词：raw 配方端到端替换变量且不发 J
   await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
   await page.locator('[data-ai-field="defaultModel"]').blur()
   await page.waitForTimeout(250)
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-ai-recipe="builtin/summarize"]').waitFor({ timeout: 5000 })
 
   await page.locator('[data-ai-recipe="builtin/summarize"] [data-ai-recipe-action="edit"]').click()
   await page.waitForTimeout(200)
@@ -29773,15 +30574,14 @@ await check('T208 两段式实例选择：⇧↵ 进成员搜索，新实例的�
 })
 
 /**
- * **可写容器至少一格**：journal 的日期行只读，一天没有看得见的子块就**没有地方落光标**
- * （「打得开却打不了字」）。写入漏斗（`keepWritableSlots`）在任何一次写之后补格；
- * 但「删除」是最常见的造出这个状态的入口，静默删了再补 = 「删了又回来」。
- * 所以那一个块**不许删**：删除入口先拒绝并说清原因，库里这一块原样留着、仍能直接打字。
- * T363 钉的是菜单那一行写明原因且点不动、命令拒绝并 toast；本条钉的是「留着的这一格
- * 真的还能写、重开不多补、存量全软删的天打开仍自愈」——三者是同一不变量的三个面。
+ * **可写容器至少一格 ＋ 最后一块删除＝删这一天**：journal 的日期行只读，一天没有
+ * 看得见的子块就没有地方落光标；任何一次写之后 `keepWritableSlots` 会补格。
+ * 非今天的天空块被删时，删除入口把目标换成那一天（和点日期块标删同一条路径、
+ * 一步撤销）；今天仍由 T363 拒绝。本条还钉：留下的格能直接打字、重开不补第二格、
+ * 存量全软删的天打开仍自愈一格。
  */
 await check(
-  'T209 journal 天最后一个子块删不掉：原块留着且能直接打字、不许补第二格；存量「子块全软删」的天打开仍自愈一格',
+  'T209 journal 最后一块删除＝删这一天（确认后整天进回收站、撤销复原）；留下的格能写、重开不补格、存量全删天自愈一格',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -29796,10 +30596,11 @@ await check(
         const day = ed.store.blocks.find((b) => b.props?._date === dt)
         return {
           dayId: day?.id ?? '',
-          kids: (day?.children ?? []).map((b) => ({ id: b.id, deleted: Boolean(b.props?._deletedAt) })),
+          dayDeleted: Boolean(day?.props?._deletedAt),
+          kids: (day?.children ?? []).map((b) => ({ id: b.id, deleted: Boolean(b.props?._deletedAt), text: (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('') })),
           sel: ed.sel?.aBlock ?? '',
           rows: [...document.querySelectorAll('#editor .blk')].map((el) => el.dataset.blockId ?? ''),
-          ops: window.__qua.lastOps().map((o) => ({ e: o.e, op: o.op, parent: o.value?.parent })),
+          ops: window.__qua.lastOps().map((o) => ({ e: o.e, op: o.op, id: o.id ?? '', state: o.state ?? '', parent: o.value?.parent })),
         }
       }, d)
 
@@ -29810,39 +30611,37 @@ await check(
     )
     const only = before.kids[0].id
 
-    // 删掉唯一那一格：命令层拒绝，原块原样留着（不软删、不换块、不补格）
-    await page.evaluate((id) => window.__qua.focusBlock(id, 0), only)
-    const refused = await page.evaluate((id) => window.__qua.invoke('core.block/delete', { blockId: id }), only)
-    await page.waitForTimeout(250)
-    const after = await read(date)
-    assert(refused?.handled === false, `最后一块的删除要被拒绝：${JSON.stringify(refused)}`)
-    assert(
-      after.kids.length === 1 && after.kids[0].id === only && !after.kids[0].deleted,
-      `拒绝就不许动库：原块原样留着（不软删、不补一块新的）：${JSON.stringify(after.kids)}`,
-    )
-    assert(
-      JSON.stringify(after.ops) === JSON.stringify(before.ops),
-      `拒绝走不到写出口，lastOps 停在打开那一笔（不是「删＋补」同笔）：${JSON.stringify({ before: before.ops, after: after.ops })}`,
-    )
-    assert(
-      after.rows.filter((id) => id !== after.dayId).length === 1,
-      `屏幕上仍是一行可写子块（日期行之外）：${JSON.stringify(after.rows)}`,
-    )
-
     // 原块真的能直接打字（不是「看得见、打不进」）
     await page.evaluate((id) => window.__qua.focusBlock(id, 0), only)
     await page.keyboard.type('甲')
     await page.waitForTimeout(250)
-    const typed = await page.evaluate((dt) => {
-      const st = window.__qua.__editor.store
-      const day = st.blocks.find((b) => b.props?._date === dt)
-      return (day?.children ?? [])
-        .filter((b) => !b.props?._deletedAt)
-        .map((b) => (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''))
-    }, date)
-    assert(typed.length === 1 && typed[0] === '甲', `留着的那一格应能直接打字：${JSON.stringify(typed)}`)
+    const typed = await read(date)
+    assert(typed.kids.length === 1 && typed.kids[0].text === '甲', `这一格应能直接打字：${JSON.stringify(typed.kids)}`)
+
+    // 删掉唯一这一块：目标映射为这一天；有内容先确认一次，确认后整天进回收站并回今日流
+    const removed = await page.evaluate((id) => window.__qua.invoke('core.block/delete', { blockId: id }), only)
+    await page.waitForTimeout(250)
+    assert(removed?.handled === true, `非今天删最后一块应交给删除流程（弹确认）：${JSON.stringify(removed)}`)
+    await page.waitForSelector('.confirm .confirm-ok', { timeout: 3000 })
+    await page.locator('.confirm .confirm-ok').click()
+    await page.waitForTimeout(700)
+    const after = await read(date)
+    assert(after.dayDeleted, `确认后应软删 journal 天本身：${JSON.stringify(after)}`)
+    assert(!after.rows.includes(only) && !after.rows.includes(after.dayId), `这一天应退出当前屏：${JSON.stringify(after.rows)}`)
+    assert(
+      after.ops.some((o) => o.e === 'block' && o.op === 'exist' && o.state === 'deleted' && o.id === after.dayId),
+      `删除应真的把这一天软删落事务：${JSON.stringify({ ops: after.ops, dayId: after.dayId })}`,
+    )
+
+    // 一步撤销：天与它的子块一起回来
+    await page.keyboard.press(`${MOD}+z`)
+    await page.waitForTimeout(700)
+    const restored = await read(date)
+    assert(!restored.dayDeleted && restored.kids.length === 1 && restored.kids[0].text === '甲', `撤销应恢复天与内容：${JSON.stringify(restored)}`)
 
     // 重开这一天：已有的活子块 ⇒ 零补格（别每次打开都多一块）
+    await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), date)
+    await page.waitForTimeout(250)
     const beforeReopen = await page.evaluate(() => window.__qua.lastOps())
     await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), date)
     await page.waitForTimeout(250)
@@ -29884,7 +30683,7 @@ await check(
     )
 
     await ctx.close()
-    return '最后一块删不掉：原块留着能直接打字、零事务；重开不补第二格；存量全软删的天打开自愈一格'
+    return '最后一块＝删这一天（确认→软删天→撤销复原）；留下的格能写、重开不补格、存量全软删天自愈一格'
   },
 )
 
@@ -32483,7 +33282,7 @@ await check('T253 搜索的落点：⇧+↵ 右槽窗口打开命中并关浮层
   assert(afterShift.cards.includes(probeId) && afterShift.win, `⇧+↵ 应把命中开进右槽窗口：${JSON.stringify(afterShift)}`)
 
   // ② 画廊加一张搜索小卡（画廊同时列着命令与工具面卡，选命令那行——hint 是命令名）
-  await page.locator('#dock-right-add').click()
+  await openSlotAdd(page, 'right')
   await page.waitForTimeout(120)
   // 行的挑选在 mousedown（pickActive），locator.click 会派发完整序列
   const picked = await page.locator('.layer .layer-item[data-id="cmd/core.search/open"]').count()
@@ -32502,10 +33301,10 @@ await check('T253 搜索的落点：⇧+↵ 右槽窗口打开命中并关浮层
   await page.waitForTimeout(250)
   const docked = await page.evaluate(() => ({
     cards: window.__qua.snapshot().dock.right.cards,
-    card: Boolean(document.querySelector('#dock-right-stack .dock-card[data-card-id="utility:search"]')),
+    card: Boolean(document.querySelector('#dock-right-stack .dock-card[data-card-id^="utility:search"]')),
     input: Boolean(document.querySelector('#dock-right-stack .dock-search-body .search-face-input')),
   }))
-  assert(docked.card && docked.input && docked.cards.includes('utility:search'), `⇧+点小卡应把搜索卡开进右槽：${JSON.stringify(docked)}`)
+  assert(docked.card && docked.input && docked.cards.some((id) => typeof id === 'string' && id.startsWith('utility:search')), `⇧+点小卡应把搜索卡开进右槽：${JSON.stringify(docked)}`)
   await page.fill('#dock-right-stack .dock-search-body .search-face-input', '搜索落点探针XYZ')
   await page.waitForFunction(
     () => document.querySelector('#dock-right-stack .dock-search-body .search-row-text')?.textContent?.includes('搜索落点探针XYZ'),
@@ -32520,7 +33319,7 @@ await check('T253 搜索的落点：⇧+↵ 右槽窗口打开命中并关浮层
   await page.waitForTimeout(250)
   const tabbed = await page.evaluate(() => ({
     surface: !document.querySelector('#center-surface[data-face="search"]')?.hidden,
-    card: Boolean(document.querySelector('#dock-right-stack .dock-card[data-card-id="utility:search"]')),
+    card: Boolean(document.querySelector('#dock-right-stack .dock-card[data-card-id^="utility:search"]')),
   }))
   assert(tabbed.surface, '⌘+点小卡应打开中心搜索 tab')
   assert(tabbed.card, '槽里的搜索卡不动（两种挂载并存）')
@@ -36001,8 +36800,7 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   // 默认左槽只留两颗命令（其余窗口级命令住顶栏入口条）；本用例要五颗叶子来验建盘/收齐/排序，
   // 先用「添加卡片」把三颗命令补进来（与用户手动加回同一条路径）。
   for (const label of ['回到今日', '命令面板', '设置']) {
-    await page.click('#dock-left-add')
-    await page.waitForTimeout(120)
+    await openSlotAdd(page, 'left')
     await page.keyboard.type(label)
     await page.waitForTimeout(120)
     await page.locator('.layer-item').first().click()
@@ -36157,6 +36955,7 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   const before = await cards()
   const trayIdx = before.findIndex((e) => typeof e === 'object' && e.tray === trayKey)
   const expected = [...before.slice(0, trayIdx), ...before[trayIdx].cards, ...before.slice(trayIdx + 1)]
+  await trayCard.locator(':scope > .dock-card-head').hover()
   await trayCard.locator(':scope > .dock-card-head [data-dock-action="close"]').click()
   await page.waitForTimeout(200)
   now = await cards()
@@ -37019,6 +37818,7 @@ await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当�
     geom.add[0] === geom.other[0] && geom.add[1] === geom.other[1],
     `「+」的尺寸应和其它顶栏图标一致：${JSON.stringify(geom)}`,
   )
+  assert(geom.add[0] >= 32 && geom.add[1] >= 32, `顶栏按钮命中区应放大到至少 32px：${JSON.stringify(geom)}`)
 
   // ② 冷启动只有今日这一张：按 + 不去重造第二张，但当前 tab 要闪一下
   const before = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
@@ -37045,7 +37845,7 @@ await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当�
   assert(after === onPage + 1, `从页面按 + 应开一张新 tab：${onPage} → ${after}`)
 
   await ctx.close()
-  return `「+」与其它顶栏图标同为 28px；当前屏已开着时闪一下不新增；从页面按 + 新增一张（${onPage}→${after}）`
+  return `「+」与其它顶栏图标同为 32px；当前屏已开着时闪一下不新增；从页面按 + 新增一张（${onPage}→${after}）`
 })
 
 await check('T282h 顶栏 +：紧贴最后一张 tab 右侧（Edge 式），不悬在条尾空白，点击仍新建 tab', async () => {
@@ -37247,23 +38047,28 @@ await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不�
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => {
-    document.querySelector('#center-tabs .center-tab')?.setAttribute('data-probe', 'same')
+    const row = document.querySelector('#center-tabs .center-tab')
+    row?.setAttribute('data-probe', 'same')
+    row?.querySelector('.center-tab-close')?.setAttribute('data-probe', 'same-close')
     window.__tabMut = 0
+    // 只盯 tab 条直接子节点（行不拆建）；行内块标 SVG 随当前页身份变化属正常替换
     new MutationObserver((ms) => {
       for (const m of ms) window.__tabMut += m.addedNodes.length + m.removedNodes.length
-    }).observe(document.getElementById('center-tabs'), { childList: true, subtree: true })
+    }).observe(document.getElementById('center-tabs'), { childList: true })
   })
+  await page.hover('#center-tabs .center-tab')
   await page.click('#center-tabs .center-tab-close')
   await page.waitForTimeout(350)
   const after = await page.evaluate(() => ({
     tabs: document.querySelectorAll('#center-tabs .center-tab').length,
     sameNode: Boolean(document.querySelector('#center-tabs .center-tab[data-probe="same"]')),
+    sameClose: Boolean(document.querySelector('#center-tabs .center-tab [data-probe="same-close"]')),
     mutation: window.__tabMut,
   }))
-  assert(after.tabs === 1 && after.sameNode, `关闭最后一张应就地重置同一行：${JSON.stringify(after)}`)
-  assert(after.mutation === 0, `关闭唯一页签不该拆建 tab 节点（× 会重淡）：${JSON.stringify(after)}`)
+  assert(after.tabs === 1 && after.sameNode && after.sameClose, `关闭最后一张应就地重置同一行与同一颗 ×：${JSON.stringify(after)}`)
+  assert(after.mutation === 0, `关闭唯一页签不该拆建 tab 行或 × 按钮（× 会重淡）：${JSON.stringify(after)}`)
   await ctx.close()
-  return `关闭唯一页签后仍是同一行（mutation=${after.mutation}），× 不再闪`
+  return `关闭唯一页签后仍是同一行与同一颗 ×（mutation=${after.mutation}），× 不再闪`
 })
 
 await check('T282d 页签 ×：占独立一格不盖标题，隐藏时不吃点击', async () => {
@@ -37283,27 +38088,35 @@ await check('T282d 页签 ×：占独立一格不盖标题，隐藏时不吃点�
     page.evaluate((id) => {
       const row = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)
       const close = row.querySelector('.center-tab-close')
+      const lead = row.querySelector('.center-tab-lead')
+      const icon = row.querySelector('.center-tab-icon')
       const c = close.getBoundingClientRect()
       const l = row.querySelector('.center-tab-title').getBoundingClientRect()
       return {
         opacity: getComputedStyle(close).opacity,
         pointerEvents: getComputedStyle(close).pointerEvents,
+        iconOpacity: getComputedStyle(icon).opacity,
+        closeInLead: close.parentElement === lead,
+        closeBeforeTitle: c.right <= l.left + 0.5,
         overlapPx: Math.max(0, Math.round(Math.min(c.right, l.right) - Math.max(c.left, l.left))),
       }
     }, target)
   const idle = await read()
   assert(idle.opacity === '0' && idle.pointerEvents === 'none', `隐藏的 × 不该参与命中：${JSON.stringify(idle)}`)
+  assert(idle.closeInLead && idle.closeBeforeTitle, `× 应放在前部图标槽、位于标题之前：${JSON.stringify(idle)}`)
+  assert(idle.iconOpacity === '1', `默认应显示块标而不是关闭按钮：${JSON.stringify(idle)}`)
   assert(idle.overlapPx === 0, `× 不该盖住标题：${JSON.stringify(idle)}`)
 
   const center = await page.evaluate((id) => {
-    const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`).getBoundingClientRect()
+    const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"] .center-tab-title`).getBoundingClientRect()
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
   }, target)
   await page.mouse.move(center.x, center.y)
   await page.waitForTimeout(220)
   const hovered = await read()
   assert(hovered.opacity === '1' && hovered.pointerEvents === 'auto', `hover 后 × 才显示可点：${JSON.stringify(hovered)}`)
-  assert(hovered.overlapPx === 0, `hover 后 × 也不该盖住标题：${JSON.stringify(hovered)}`)
+  assert(hovered.iconOpacity === '0', `hover 后前部块标应让位成关闭按钮：${JSON.stringify(hovered)}`)
+  assert(hovered.closeBeforeTitle && hovered.overlapPx === 0, `hover 后 × 也不该盖住标题：${JSON.stringify(hovered)}`)
   const before = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
   await page.mouse.click(center.x, center.y)
   await page.waitForTimeout(150)
@@ -37314,7 +38127,7 @@ await check('T282d 页签 ×：占独立一格不盖标题，隐藏时不吃点�
   assert(after.tabs === before && after.active === '1', `点标题中段应切过去，不是关掉：${JSON.stringify(after)}`)
 
   await ctx.close()
-  return `× 独立占格（不盖标题），隐藏时不吃点击；hover 后显示；点标题切屏不误关`
+  return `× 在前部图标槽独立占格（不盖标题），默认显示块标、隐藏时不吃点击；hover 后变 × 可点；点标题切屏不误关`
 })
 
 await check('T282g 页签右键菜单：批量关闭共用一条路径，钉住的页签不参与', async () => {
@@ -37502,6 +38315,187 @@ await check('T282k 页签重命名：右键/双击开输入浮层；自定义名
   return `右键菜单/双击都能开改名浮层（预填并全选）；自定义名覆盖标签/提示/读屏名/全部页签且可按原地址搜到；不改底层页名与别的页签；Esc 取消、清空恢复默认`
 })
 
+await check('T282m 页签现代化：真实块标/表面图标、前部图标 hover 变关闭（含固定 pin）、拖动排序持久且激活与节点复用不变', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1920, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageIds = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i])
+    await page.waitForTimeout(150)
+  }
+  await page.evaluate(() => window.__qua.invoke('core.journal/open', { date: '2026-12-11', place: 'tab' }, 'api'))
+  await page.waitForTimeout(250)
+  const expectedPageIcons = await page.evaluate((ids) => {
+    const blocks = window.__qua.allBlocks()
+    return ids.slice(0, 3).map((id) => blocks.find((b) => b.id === id)?.props?._icon ?? 'lucide:file')
+  }, pageIds)
+  const read = () =>
+    page.evaluate(() => {
+      const strip = document.getElementById('center-tabs')
+      return {
+        ids: [...strip.querySelectorAll('.center-tab')].map((el) => el.dataset.tabId ?? ''),
+        active: strip.querySelector('.center-tab[data-active="1"]')?.dataset.tabId ?? '',
+        tabs: [...strip.querySelectorAll('.center-tab')].map((el) => ({
+          id: el.dataset.tabId ?? '',
+          tip: el.dataset.tip ?? '',
+          icon: el.querySelector('.center-tab-icon')?.dataset.icon ?? '',
+          iconOpacity: getComputedStyle(el.querySelector('.center-tab-icon')).opacity,
+          pinOpacity: getComputedStyle(el.querySelector('.center-tab-pin')).opacity,
+          closeOpacity: getComputedStyle(el.querySelector('.center-tab-close')).opacity,
+          closePointer: getComputedStyle(el.querySelector('.center-tab-close')).pointerEvents,
+          font: parseFloat(getComputedStyle(el).fontSize),
+          height: el.getBoundingClientRect().height,
+          closeBeforeTitle: (() => {
+            const c = el.querySelector('.center-tab-close')?.getBoundingClientRect()
+            const t = el.querySelector('.center-tab-title')?.getBoundingClientRect()
+            return Boolean(c && t && c.right <= t.left + 0.5)
+          })(),
+        })),
+      }
+    })
+  const before = await read()
+  assert(before.ids.length >= 4 && before.active !== '', `前置：应有至少 4 张页签且有当前屏：${JSON.stringify(before)}`)
+  assert(
+    before.tabs.every((t) => t.icon.length > 0 && t.font >= 14 && t.height >= 34 && t.closeBeforeTitle),
+    `每张页签应有真实块标、放大字号/高度与前部关闭槽：${JSON.stringify(before.tabs)}`,
+  )
+  assert(
+    expectedPageIcons.every((icon) => before.tabs.some((t) => t.icon === icon)),
+    `页面页签图标应来自真实块标（_icon/页面默认）：期望 ${JSON.stringify(expectedPageIcons)}，实际 ${JSON.stringify(before.tabs.map((t) => t.icon))}`,
+  )
+  assert(
+    before.tabs.some((t) => t.icon === 'lucide:calendar' && t.tip.includes('12月11日')),
+    `日记页签图标应来自 journal 角色（calendar）：${JSON.stringify(before.tabs)}`,
+  )
+
+  // 拖动最后一张到第二张之前：显示落点、顺序改且激活不变、节点复用、其他状态操作后仍保持
+  const probeId = before.ids[1]
+  const dragId = before.ids[before.ids.length - 1]
+  await page.evaluate((id) => {
+    document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)?.setAttribute('data-probe', 'keep')
+  }, probeId)
+  const dragResult = await page.evaluate(({ dragId, targetId }) => {
+    const src = document.querySelector(`#center-tabs .center-tab[data-tab-id="${dragId}"]`)
+    const dst = document.querySelector(`#center-tabs .center-tab[data-tab-id="${targetId}"]`)
+    if (!src || !dst) return null
+    const r = dst.getBoundingClientRect()
+    const x = r.left + 2
+    const y = r.top + r.height / 2
+    const dt = new DataTransfer()
+    const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+    src.dispatchEvent(ev('dragstart'))
+    dst.dispatchEvent(ev('dragover'))
+    const during = {
+      dragging: src.dataset.dragging ?? '',
+      dropBefore: dst.dataset.dropBefore ?? '',
+      dropAfter: dst.dataset.dropAfter ?? '',
+    }
+    dst.dispatchEvent(ev('drop'))
+    src.dispatchEvent(ev('dragend'))
+    return {
+      during,
+      cleared: {
+        dragging: src.dataset.dragging ?? '',
+        dropBefore: dst.dataset.dropBefore ?? '',
+        dropAfter: dst.dataset.dropAfter ?? '',
+      },
+    }
+  }, { dragId, targetId: probeId })
+  assert(
+    dragResult && dragResult.during.dragging === '1' && dragResult.during.dropBefore === '1' && dragResult.during.dropAfter === '',
+    `拖动页签到目标左侧应显示插入落点：${JSON.stringify(dragResult)}`,
+  )
+  assert(
+    dragResult.cleared.dragging === '' && dragResult.cleared.dropBefore === '' && dragResult.cleared.dropAfter === '',
+    `松手后拖动状态与落点应收干净：${JSON.stringify(dragResult.cleared)}`,
+  )
+  await page.waitForTimeout(250)
+  const after = await read()
+  const expectedOrder = [before.ids[0], dragId, ...before.ids.slice(1, -1)]
+  assert(JSON.stringify(after.ids) === JSON.stringify(expectedOrder), `拖动后页签顺序应变为 ${JSON.stringify(expectedOrder)}：实际 ${JSON.stringify(after.ids)}`)
+  assert(after.active === before.active, `拖动排序不应改变当前激活页签：${before.active} → ${after.active}`)
+  assert(
+    await page.evaluate((id) => Boolean(document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"][data-probe="keep"]`)), probeId),
+    '拖动排序应复用原页签 DOM 节点（data-probe 保留）',
+  )
+
+  const pinId = after.ids[0]
+  await page.evaluate((id) => window.__qua.invoke('core.tab/toggle-pin', { tabId: id }, 'api'), pinId)
+  await page.waitForTimeout(180)
+  const pinned = await read()
+  assert(JSON.stringify(pinned.ids) === JSON.stringify(expectedOrder), `固定页签重画后拖动顺序应保持：${JSON.stringify(pinned.ids)}`)
+  const pinTab = pinned.tabs.find((t) => t.id === pinId)
+  assert(
+    pinTab && pinTab.pinOpacity === '1' && pinTab.iconOpacity === '0' && pinTab.closeOpacity === '0',
+    `固定页签前部默认应显示 pin 代替块标：${JSON.stringify(pinTab)}`,
+  )
+  await page.locator(`#center-tabs .center-tab[data-tab-id="${pinId}"]`).hover()
+  await page.waitForTimeout(200)
+  const pinHover = await page.evaluate((id) => {
+    const el = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)
+    return {
+      pinOpacity: getComputedStyle(el.querySelector('.center-tab-pin')).opacity,
+      closeOpacity: getComputedStyle(el.querySelector('.center-tab-close')).opacity,
+      closePointer: getComputedStyle(el.querySelector('.center-tab-close')).pointerEvents,
+    }
+  }, pinId)
+  assert(
+    pinHover.pinOpacity === '0' && pinHover.closeOpacity === '1' && pinHover.closePointer === 'auto',
+    `固定页签 hover 时前部 pin 应变成关闭按钮：${JSON.stringify(pinHover)}`,
+  )
+
+  const closeId = pinned.ids.find((id) => id !== pinId && id !== pinned.active)
+  const closeSel = `#center-tabs .center-tab[data-tab-id="${closeId}"]`
+  await page.locator(closeSel).hover()
+  await page.waitForTimeout(200)
+  const normalHover = await page.evaluate((sel) => {
+    const el = document.querySelector(sel)
+    const close = el.querySelector('.center-tab-close')
+    const icon = el.querySelector('.center-tab-icon')
+    const title = el.querySelector('.center-tab-title').getBoundingClientRect()
+    const cr = close.getBoundingClientRect()
+    return {
+      iconOpacity: getComputedStyle(icon).opacity,
+      closeOpacity: getComputedStyle(close).opacity,
+      closePointer: getComputedStyle(close).pointerEvents,
+      closeInLead: close.parentElement?.classList.contains('center-tab-lead') ?? false,
+      closeBeforeTitle: cr.right <= title.left + 0.5,
+    }
+  }, closeSel)
+  assert(
+    normalHover.iconOpacity === '0' && normalHover.closeOpacity === '1' && normalHover.closePointer === 'auto' &&
+      normalHover.closeInLead && normalHover.closeBeforeTitle,
+    `普通页签 hover 时前部块标应变成关闭按钮且不盖标题：${JSON.stringify(normalHover)}`,
+  )
+  await page.locator(`${closeSel} .center-tab-close`).click()
+  await page.waitForTimeout(220)
+  const closed = await read()
+  assert(!closed.ids.includes(closeId) && closed.ids.length === after.ids.length - 1, `点前部关闭按钮应关闭该页签：${JSON.stringify(closed.ids)}`)
+  assert(JSON.stringify(closed.ids) === JSON.stringify(after.ids.filter((id) => id !== closeId)), '关掉一张后其余页签顺序应保持')
+
+  await page.locator(`#center-tabs .center-tab[data-tab-id="${pinId}"]`).hover()
+  await page.waitForTimeout(150)
+  await page.locator(`#center-tabs .center-tab[data-tab-id="${pinId}"] .center-tab-close`).click()
+  await page.waitForTimeout(220)
+  const afterPinClose = await read()
+  assert(!afterPinClose.ids.includes(pinId), `固定页签 hover 出现关闭按钮后点击应能关闭：${JSON.stringify(afterPinClose.ids)}`)
+
+  const beforeSettings = afterPinClose.ids
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', {}, 'api'))
+  await page.waitForTimeout(280)
+  const withSettings = await read()
+  const surface = withSettings.tabs.find((t) => t.tip === '设置') ?? withSettings.tabs[withSettings.tabs.length - 1]
+  assert(surface.icon === 'lucide:settings', `设置表面页签图标应来自工具面目录（lucide:settings）：${JSON.stringify(surface)}`)
+  assert(
+    JSON.stringify(withSettings.ids.slice(0, -1)) === JSON.stringify(beforeSettings) && withSettings.ids[withSettings.ids.length - 1] === surface.id,
+    `打开设置表面页签不应打乱已拖动顺序：${JSON.stringify({ beforeSettings, now: withSettings.ids })}`,
+  )
+
+  await ctx.close()
+  return `块标/表面图标来自真实来源；hover/focus 前部块标变关闭按钮（固定页签 pin 同）；拖动排序及固定/关闭/表面页签后顺序保持，激活未变且节点复用`
+})
+
 await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布不靠平滑滚动', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -37514,8 +38508,8 @@ await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布�
   const tabs = await page.evaluate(() => [...document.querySelectorAll('#center-tabs .center-tab')].map((e) => e.dataset.tabId))
   const clickTab = async (id, settle = 180) => {
     const p = await page.evaluate((i) => {
-      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"]`)?.getBoundingClientRect()
-      return r ? { x: r.left + 12, y: r.top + r.height / 2 } : null
+      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"] .center-tab-title`)?.getBoundingClientRect()
+      return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
     }, id)
     if (p) await page.mouse.click(p.x, p.y)
     if (settle) await page.waitForTimeout(settle)
@@ -37560,8 +38554,8 @@ await check('T282f 两本日记互切不淡入：没有滚动断层就不该制�
   assert(journals.length === 2, `前置：要开出两本日记 tab：${JSON.stringify(tabs)}`)
   const click = async (id) => {
     const p = await page.evaluate((i) => {
-      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"]`)?.getBoundingClientRect()
-      return r ? { x: r.left + 12, y: r.top + r.height / 2 } : null
+      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"] .center-tab-title`)?.getBoundingClientRect()
+      return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
     }, id)
     if (p) await page.mouse.click(p.x, p.y)
     await page.waitForTimeout(220)
@@ -54861,13 +55855,13 @@ await check('T540 页内查找 OCR：图内文字可搜、pending 过渡、贴�
 })
 
 /**
- * **T541：纵向 ↑/↓ 落到分割线，光标固定在说明文本末尾。**
+ * **T541：纵向落到分割线固定在说明末尾：下一块任意位置 ↑ / 上一块 ↓ 都落说明结尾。**
  *
  * 分割线的 `.tx` 是 flex 居中的「线—说明—线」：浏览器原生纵移会把插入点吸到说明开头或行容器，
  * 块选区/岛交回路径按方向落首尾时 ↓ 也会给 0。判据统一在 core 的 `verticalCaretOffset`：
- * 有说明 = plainLen（末尾），空说明 = 0（零宽光标锚内），普通块仍走原生/按方向原规则。
+ * 有说明 = plainLen（末尾，不因 ↑ 落回行首），空说明 = 0（零宽光标锚内），普通块仍走原生/按方向原规则。
  */
-await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ 与块选区交回；空说明落零宽锚内）', async () => {
+await check('T541 分割线纵向落点固定在说明末尾（下一块行首/中间/末尾 ↑、上一块 ↓、块选区交回；空说明落零宽锚内）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const fx = await page.evaluate(() => {
@@ -54891,7 +55885,7 @@ await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ �
       forest.length = 0
       forest.push(pageBlock)
     })
-    return { dividerLen: '分割线说明'.length }
+    return { dividerLen: '分割线说明'.length, belowLen: '下方文字'.length }
   })
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T541-page' }))
   await page.waitForSelector('#editor .blk[data-block-id="T541-div"]', { timeout: 3000 })
@@ -54914,20 +55908,27 @@ await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ �
       }
     }, id)
 
-  // 下方块中间 ↑ → 分割线说明末尾（不是行首 0）
-  await page.evaluate(() => window.__qua.focusBlock('T541-below', 2))
-  await page.waitForTimeout(120)
-  await page.keyboard.press('ArrowUp')
-  await page.waitForTimeout(150)
-  let s = await state('T541-div')
-  assert(
-    s.block === 'T541-div' && s.off === fx.dividerLen && s.blockSel.length === 0,
-    `下方按 ↑ 落到分割线应停在说明末尾：${JSON.stringify(s)}`,
-  )
-  assert(
-    s.inTx && s.domOff === fx.dividerLen,
-    `分割线落点必须在正文格内的文本末尾，不能落在行容器：${JSON.stringify(s)}`,
-  )
+  // 下方块任意位置（行首/中间/末尾）↑ → 分割线说明末尾（不因向上落回行首）
+  let s
+  for (const [label, off] of [
+    ['行首', 0],
+    ['中间', 2],
+    ['末尾', fx.belowLen],
+  ]) {
+    await page.evaluate((off) => window.__qua.focusBlock('T541-below', off), off)
+    await page.waitForTimeout(120)
+    await page.keyboard.press('ArrowUp')
+    await page.waitForTimeout(150)
+    s = await state('T541-div')
+    assert(
+      s.block === 'T541-div' && s.off === fx.dividerLen && s.blockSel.length === 0,
+      `下方块${label}按 ↑ 落到分割线应停在说明末尾 ${fx.dividerLen}：${JSON.stringify(s)}`,
+    )
+    assert(
+      s.inTx && s.domOff === fx.dividerLen,
+      `下方块${label}↑ 落到分割线必须在正文格内的文本末尾，不能落在行容器或行首：${JSON.stringify(s)}`,
+    )
+  }
 
   // 从分割线再 ↑：一次回到上方普通块（普通块之间仍走原生）
   await page.keyboard.press('ArrowUp')
@@ -54971,7 +55972,7 @@ await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ �
     `块选区按 ↓ 交回分割线也应停在说明末尾：${JSON.stringify(s)}`,
   )
 
-  // 块选区交回反向：下方块整块选中后 ↑ 落分割线
+  // 块选区交回反向：下方块整块选中后 ↑ 落分割线，同样固定说明末尾
   await page.evaluate(() => window.__qua.focusBlock('T541-below', 0))
   await page.waitForTimeout(120)
   await page.keyboard.press('Escape')
@@ -54981,7 +55982,7 @@ await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ �
   s = await state('T541-div')
   assert(
     s.block === 'T541-div' && s.off === fx.dividerLen && s.blockSel.length === 0,
-    `块选区按 ↑ 交回分割线也应停在说明末尾：${JSON.stringify(s)}`,
+    `块选区按 ↑ 交回分割线也应停在说明末尾 ${fx.dividerLen}：${JSON.stringify(s)}`,
   )
 
   // 空说明分割线：偏移 0，且插入点落在正文格的零宽光标锚内，不落行容器
@@ -55014,17 +56015,17 @@ await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ �
   )
 
   await ctx.close()
-  return '分割线 ↑/↓ 落点固定在说明末尾（块选区交回同）；空说明落零宽锚内；再按一次离开到相邻普通块（普通块之间仍走原生）'
+  return '分割线下一块行首/中间/末尾 ↑ 与上一块 ↓ 都固定说明末尾（块选区交回同）；空说明落零宽锚内；再按一次离开到相邻普通块（普通块之间仍走原生）'
 })
 
 /**
- * **T542：带 mark 的说明文本，纵向落点仍在末尾且下一次同方向键直接离开分割线。**
+ * **T542：带 mark 的说明文本，↑/↓ 都落说明末尾 3，下一次同方向键直接离开分割线。**
  *
  * 加粗把「你好吗」拆成多个 run；分割线的说明格是 flex，「好」的包装盒成了单独 flex 项。
  * 浏览器原生纵移会把同一行的盒当成上一行，第二键停在加粗「好」前（偏移 1）。判据：
- * 落分割线固定 plainLen=3；再按同方向键一次就离开到相邻普通块，不在 mark 边界停。
+ * 向下与向上都落 plainLen=3；再按同方向键一次就离开到相邻普通块，不在 mark 边界停。
  */
-await check('T542 分割线说明含加粗 mark：↑/↓ 落到说明末尾，下一次同方向键直接离开', async () => {
+await check('T542 分割线说明含加粗 mark：↑/↓ 都落末尾 3，下一次同方向键直接离开', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => {
@@ -55074,8 +56075,8 @@ await check('T542 分割线说明含加粗 mark：↑/↓ 落到说明末尾，�
   const pre = await state('T542-div')
   assert(pre.bold === '好', `前置：分割线说明里的「好」应渲染为加粗包装：${JSON.stringify(pre)}`)
 
-  // 下方块中间 ↑ → 说明末尾（plain 长度 3）；再 ↑ 一次直接离开到上方块
-  await page.evaluate(() => window.__qua.focusBlock('T542-below', 2))
+  // 下方块末尾 ↑ → 说明末尾（plain 长度 3）；再 ↑ 一次直接离开到上方块
+  await page.evaluate(() => window.__qua.focusBlock('T542-below', 4))
   await page.waitForTimeout(120)
   await page.keyboard.press('ArrowUp')
   await page.waitForTimeout(150)
@@ -55124,7 +56125,7 @@ await check('T542 分割线说明含加粗 mark：↑/↓ 落到说明末尾，�
   )
 
   await ctx.close()
-  return '含加粗 mark 的分割线：↑/↓ 落到说明末尾（3），下一次同方向键直接离开；块选区交回同'
+  return '含加粗 mark 的分割线：↑/↓ 都落说明末尾 3，下一次同方向键直接离开；块选区交回同'
 })
 
 /**
@@ -55178,12 +56179,13 @@ await check('T543 折行分割线说明：↑/↓ 先在说明内部按视觉行
     })
 
   const len = longText.length
+  // 从下一块行首 ↑ → 折行说明也固定落说明末尾（末视觉行），再 ↑ 先在视觉行之间走，不能直接跳出块
   await page.evaluate(() => window.__qua.focusBlock('T543-below', 0))
   await page.waitForTimeout(120)
   await page.keyboard.press('ArrowUp')
   await page.waitForTimeout(150)
   let s = await state()
-  assert(s.block === 'T543-div' && s.off === len && s.lines > 1, `前置：↓/↑ 进入折行说明应停在末尾且确实折行：${JSON.stringify(s)}`)
+  assert(s.block === 'T543-div' && s.off === len && s.lines > 1, `从下方块行首 ↑ 进入折行说明应停末尾且确实折行：${JSON.stringify(s)}`)
 
   await page.keyboard.press('ArrowUp')
   await page.waitForTimeout(150)
@@ -55192,6 +56194,14 @@ await check('T543 折行分割线说明：↑/↓ 先在说明内部按视觉行
     s.block === 'T543-div' && s.off < len && s.off >= 0,
     `折行说明末尾按 ↑ 应走到上一视觉行，不能直接跳出块：${JSON.stringify(s)}`,
   )
+
+  // 从上一块 ↓ 进入折行说明：同样落说明末尾（末视觉行）
+  await page.evaluate(() => window.__qua.focusBlock('T543-above', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(s.block === 'T543-div' && s.off === len && s.lines > 1, `从上方块 ↓ 进入折行说明也应停末尾且确实折行：${JSON.stringify(s)}`)
 
   await page.evaluate(() => window.__qua.focusBlock('T543-div', 0))
   await page.waitForTimeout(120)
@@ -55211,8 +56221,1746 @@ await check('T543 折行分割线说明：↑/↓ 先在说明内部按视觉行
   s = await state()
   assert(s.block === 'T543-above', `折行说明首行按 ↑ 应离开到上方块：${JSON.stringify(s)}`)
 
+  // 块选区交回反向：下方块整块选中后 ↑ 交回折行说明，也固定落说明末尾
+  await page.evaluate(() => window.__qua.focusBlock('T543-below', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(
+    s.block === 'T543-div' && s.off === len && s.lines > 1,
+    `块选区从下方块 ↑ 交回折行说明也应停说明末尾 ${len}：${JSON.stringify(s)}`,
+  )
+
   await ctx.close()
-  return '折行说明：↑/↓ 先在视觉行之间走；首/末行才离开'
+  return '折行说明：从下方块行首 ↑、从上方块 ↓、块选区交回都落说明末尾；↑/↓ 先在视觉行之间走；首/末行才离开'
+})
+
+/**
+ * **T545：空行块标静息隐藏，状态/尾块例外**
+ *
+ * 空行（含仅空格/零宽）默认不显示 `.marker`；光标、悬停、块选区会叫回来；
+ * 页面最末尾的尾块即使为空也常显作落点提醒；有内容/有脸的块标不受影响。
+ */
+await check('T545 空行块标静息隐藏：光标/悬停/选区显露，尾块常显，有脸/有内容不藏', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, content, props, children = []) => ({
+      id,
+      content,
+      children,
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const pageBlock = mk(
+      'T545-page',
+      [{ t: 'text', v: 'T545页' }],
+      { _aliases: ['T545页'], _lists: ['page'] },
+      [
+        mk('T545-content', [{ t: 'text', v: '正文' }]),
+        mk('T545-empty', []),
+        mk('T545-ws', [{ t: 'text', v: '   ' }]),
+        mk('T545-zw', [{ t: 'text', v: '\u200B' }]),
+        mk('T545-icon', [], { _icon: 'lucide:star' }),
+        mk('T545-tail', []),
+      ],
+    )
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(pageBlock)
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T545-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="T545-tail"]', { timeout: 3000 })
+  await page.evaluate(() => window.__qua.focusBlock('T545-content', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(200)
+
+  const read = () =>
+    page.evaluate(() => {
+      const markerOf = (id) => {
+        const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+        const marker = row?.querySelector(':scope > .left > .marker')
+        if (!row || !marker) return null
+        return {
+          quiet: row.dataset.markerQuiet ?? '',
+          tail: row.dataset.tailRow ?? '',
+          caret: row.dataset.caret ?? '',
+          blocksel: row.dataset.blocksel ?? '',
+          face: marker.classList.contains('marker-face'),
+          opacity: Number.parseFloat(getComputedStyle(marker).opacity),
+        }
+      }
+      return {
+        page: markerOf('T545-page'),
+        content: markerOf('T545-content'),
+        empty: markerOf('T545-empty'),
+        ws: markerOf('T545-ws'),
+        zw: markerOf('T545-zw'),
+        icon: markerOf('T545-icon'),
+        tail: markerOf('T545-tail'),
+      }
+    })
+
+  const rest = await read()
+  assert(rest.empty && rest.empty.quiet === '1' && rest.empty.opacity < 0.05, `空行块标应静息隐藏：${JSON.stringify(rest.empty)}`)
+  assert(rest.ws && rest.ws.quiet === '1' && rest.ws.opacity < 0.05, `仅空格行块标应静息隐藏：${JSON.stringify(rest.ws)}`)
+  assert(rest.zw && rest.zw.quiet === '1' && rest.zw.opacity < 0.05, `零宽行块标应静息隐藏：${JSON.stringify(rest.zw)}`)
+  assert(rest.tail && rest.tail.tail === '1' && rest.tail.opacity > 0.9, `尾块即使为空也要常显块标：${JSON.stringify(rest.tail)}`)
+  assert(rest.content && rest.content.quiet === '' && rest.content.opacity > 0.9, `有内容的块标不能藏：${JSON.stringify(rest.content)}`)
+  assert(rest.icon && rest.icon.quiet === '' && rest.icon.face && rest.icon.opacity > 0.9, `有脸的块标不能藏：${JSON.stringify(rest.icon)}`)
+  assert(rest.page && rest.page.quiet === '' && rest.page.opacity > 0.9, `页身份行块标不能藏：${JSON.stringify(rest.page)}`)
+
+  await page.locator('#editor .blk[data-block-id="T545-empty"]').hover()
+  await page.waitForTimeout(150)
+  const hovered = await read()
+  assert(hovered.empty && hovered.empty.opacity > 0.9, `悬停空行应显露块标：${JSON.stringify(hovered.empty)}`)
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(150)
+  const unhovered = await read()
+  assert(unhovered.empty && unhovered.empty.opacity < 0.05, `移开悬停应重新隐藏空行块标：${JSON.stringify(unhovered.empty)}`)
+
+  await page.evaluate(() => window.__qua.focusBlock('T545-ws', 0))
+  await page.waitForTimeout(150)
+  const focused = await read()
+  assert(
+    focused.ws && focused.ws.caret === '1' && focused.ws.opacity > 0.9,
+    `光标所在空行应显露块标：${JSON.stringify(focused.ws)}`,
+  )
+  assert(focused.empty && focused.empty.opacity < 0.05, `光标不在其它空行时仍隐藏：${JSON.stringify(focused.empty)}`)
+
+  await page.evaluate(() => window.__qua.__editor.bsel.selectIds(['T545-empty'], 'T545-empty'))
+  await page.waitForTimeout(120)
+  const selected = await read()
+  assert(
+    selected.empty && selected.empty.blocksel === '1' && selected.empty.opacity > 0.9,
+    `块选区选中空行应显露块标：${JSON.stringify(selected.empty)}`,
+  )
+  assert(selected.ws && selected.ws.opacity < 0.05, `离开光标的空行重新藏起：${JSON.stringify(selected.ws)}`)
+  await page.evaluate(() => window.__qua.__editor.bsel.clearBlockSelection())
+  await page.waitForTimeout(120)
+  const cleared = await read()
+  assert(cleared.empty && cleared.empty.opacity < 0.05, `取消选区应重新隐藏空行块标：${JSON.stringify(cleared.empty)}`)
+
+  // 在尾块里打字并回车：新尾块接棒常显；旧尾块有内容后也不再带尾块标记。
+  await page.evaluate(() => window.__qua.focusBlock('T545-tail', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.type('x')
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(250)
+  const moved = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
+    const last = rows[rows.length - 1]
+    const marker = last?.querySelector(':scope > .left > .marker')
+    return {
+      tailCount: document.querySelectorAll('#editor .blk[data-tail-row="1"]').length,
+      lastId: last?.dataset.blockId ?? '',
+      lastQuiet: last?.dataset.markerQuiet ?? '',
+      lastTail: last?.dataset.tailRow ?? '',
+      lastOpacity: marker ? Number.parseFloat(getComputedStyle(marker).opacity) : -1,
+      oldText: document.querySelector('#editor .blk[data-block-id="T545-tail"] > .tx')?.textContent ?? '',
+      oldTail: document.querySelector('#editor .blk[data-block-id="T545-tail"]')?.dataset.tailRow ?? '',
+    }
+  })
+  assert(moved.lastId !== 'T545-tail' && moved.tailCount === 1, `回车后新尾块应接棒且唯一：${JSON.stringify(moved)}`)
+  assert(moved.lastQuiet === '1' && moved.lastTail === '1' && moved.lastOpacity > 0.9, `新空尾块应常显块标：${JSON.stringify(moved)}`)
+  assert(moved.oldText === 'x' && moved.oldTail === '', `旧尾块有内容后不再占尾块标记：${JSON.stringify(moved)}`)
+
+  await ctx.close()
+  return '空行静息隐藏（空格/零宽同）｜悬停/光标/块选区显露｜尾块常显并随回车接棒｜有内容/有脸/页身份不藏'
+})
+
+/**
+ * **T546：混合查询（中文＋数字、拼音首字母＋数字）在真实搜索框里命中、排序、片段与来源一致。**
+ *
+ * fixture 同时覆盖行内 `#鼠标` 与 `_tags` 的鼠标标签；干扰项只含鼠标或只含数字。
+ * 顺序断言：三个相关块在前、只含一个成分的干扰项不出现；换词复用同一行时旧「拼音」徽标与
+ * 旧片段不残留，#鼠标 与命中高亮始终可读。
+ */
+await check('T546 搜索混合查询：鼠标712／sb 712／鼠标 酷冷 命中相关块，片段带 #鼠标、高亮全、排序不混入宽松命中', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, content, props) => ({
+      id,
+      content,
+      children: [],
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const mouseTag = mk('T546-tag-mouse', [{ t: 'text', v: '鼠标' }], { _aliases: ['鼠标'], _lists: ['tag'] })
+    const personalTag = mk('T546-tag-personal', [{ t: 'text', v: '个人' }], { _aliases: ['个人'], _lists: ['tag'] })
+    const inline = mk(
+      'T546-inline',
+      [
+        { t: 'text', v: '酷冷至尊 MM712 ' },
+        { id: 'T546-ref-inline', t: 'ref', to: 'T546-tag-mouse', flavor: '#', label: '鼠标' },
+      ],
+      { _tags: ['T546-tag-personal'] },
+    )
+    const tagged = mk('T546-tags', [{ t: 'text', v: '酷冷至尊 MM712' }], { _tags: ['T546-tag-personal', 'T546-tag-mouse'] })
+    const mouseOnly = mk('T546-mouse-only', [{ t: 'text', v: '鼠标垫推荐 罗技' }])
+    const numOnly = mk('T546-num-only', [{ t: 'text', v: '散热支架 712' }])
+    const mouse999 = mk('T546-mouse-999', [{ t: 'text', v: '鼠标 999 便宜' }])
+    const coolOnly = mk('T546-cool-only', [{ t: 'text', v: '酷冷至尊 散热器' }])
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(mouseTag, personalTag, mouseOnly, numOnly, coolOnly, mouse999, inline, tagged)
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
+  await page.waitForSelector('.popover.search-overlay .search-face-input', { timeout: 3000 })
+  const rowsNow = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.popover.search-overlay .search-row[data-search-row]')].map((el) => ({
+        id: el.dataset.searchRow ?? '',
+        text: el.querySelector('.search-row-text')?.textContent ?? '',
+        marks: [...el.querySelectorAll('.search-row-text mark')].map((m) => m.textContent ?? ''),
+        via: el.querySelector('.search-row-via')?.textContent ?? '',
+        pinyin: Boolean(el.querySelector('.search-row-pinyin')),
+      })),
+    )
+  /**
+   * 填词后等「这次查询的结果」真的回来：防抖 140ms 内旧行仍在场，只等 rows.length===2
+   * 会立刻命中上一轮的行（假绿）。按本次期望的高亮词与拼音徽标状态等。
+   */
+  const waitRows = (query, wantMarks, wantPinyin) =>
+    page
+      .fill('.popover.search-overlay .search-face-input', query)
+      .then(() =>
+        page.waitForFunction(
+          ({ marks, py }) => {
+            const rows = [...document.querySelectorAll('.popover.search-overlay .search-row[data-search-row]')]
+            if (rows.length !== 2) return false
+            return rows.every((el) => {
+              const text = el.querySelector('.search-row-text')?.textContent ?? ''
+              if (!text.includes('#鼠标')) return false
+              const got = [...el.querySelectorAll('.search-row-text mark')].map((m) => m.textContent ?? '')
+              if (!marks.every((w) => got.includes(w))) return false
+              const hasPinyin = Boolean(el.querySelector('.search-row-pinyin'))
+              return py === null || hasPinyin === py
+            })
+          },
+          { marks: wantMarks, py: wantPinyin },
+          { timeout: 4000 },
+        ),
+      )
+      .then(rowsNow)
+
+  const relevantIds = ['T546-inline', 'T546-tags']
+  for (const q of ['鼠标712', '鼠标 酷冷']) {
+    const want = q.includes('酷冷') ? ['鼠标', '酷冷'] : ['鼠标', '712']
+    const rows = await waitRows(q, want, false)
+    assert(
+      rows.length === 2 && relevantIds.every((id) => rows.some((r) => r.id === id)),
+      `「${q}」只命中两种标签表示的两个相关块：${JSON.stringify(rows)}`,
+    )
+    assert(
+      rows.every((r) => r.text.includes('酷冷至尊 MM712') && r.via.includes('正文') && r.via.includes('标签') && !r.pinyin),
+      `「${q}」片段含正文与 #鼠标、经由正文·标签、无拼音徽标：${JSON.stringify(rows)}`,
+    )
+    assert(
+      rows.every((r) => want.every((w) => r.marks.includes(w))),
+      `「${q}」两个成分都要高亮：${JSON.stringify(rows)}`,
+    )
+    assert(
+      rows.every((r) => !r.text.includes('鼠标垫') && !r.text.includes('散热支架') && !r.text.includes('999')),
+      `「${q}」不混入只含一个成分的干扰项：${JSON.stringify(rows)}`,
+    )
+  }
+
+  // sb 712：拼音首字母命中标签，数字命中正文；两行都要带拼音徽标并显示 #鼠标
+  const sbRows = await waitRows('sb 712', ['鼠标', '712'], true)
+  assert(
+    sbRows.every((r) => r.id === 'T546-inline' || r.id === 'T546-tags') &&
+      sbRows.every((r) => r.pinyin && r.via.includes('正文') && r.via.includes('标签') && r.marks.includes('鼠标') && r.marks.includes('712')),
+    `sb 712 要命中相关块、标拼音并高亮 712 与拼音命中的鼠标：${JSON.stringify(sbRows)}`,
+  )
+  assert(
+    sbRows.every((r) => !r.text.includes('鼠标垫') && !r.text.includes('鼠标 999') && !r.text.includes('散热支架')),
+    `sb 712 不许被宽松 OR 组放宽到只命中鼠标：${JSON.stringify(sbRows)}`,
+  )
+
+  // 换词复用同一行：从 sb 712 换到字面查询，旧「拼音」徽标要摘掉，片段与经由跟着更新
+  const literalRows = await waitRows('鼠标 712', ['712', '鼠标'], false)
+  assert(
+    literalRows.every((r) => !r.pinyin && r.via.includes('标签') && r.text.includes('#鼠标')),
+    `复用行换词后旧拼音徽标不残留：${JSON.stringify(literalRows)}`,
+  )
+
+  // 鼠标999：只命中真正含 999 的块，鼠标块不因只命中鼠标而出现
+  await page.fill('.popover.search-overlay .search-face-input', '鼠标999')
+  await page.waitForFunction(
+    () => {
+      const rows = [...document.querySelectorAll('.popover.search-overlay .search-row[data-search-row]')]
+      return rows.length === 1 && rows[0]?.dataset.searchRow === 'T546-mouse-999'
+    },
+    null,
+    { timeout: 4000 },
+  )
+
+  await page.keyboard.press('Escape')
+  await ctx.close()
+  return '鼠标712／sb 712／鼠标 酷冷／鼠标999：命中、排序、#鼠标 片段、高亮与来源都一致；换词不残留旧徽标'
+})
+
+/**
+ * **T552：页签图标按真实块类型/身份/行样式派生**
+ *
+ * 同一份森林里造出页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学/
+ * 自动化/露面、标签/日记/查询/字段定义/任务（checkbox）与借标签脸，逐个开成页签；
+ * 断言 `data-icon` 与预期一致、每颗都画出匹配的 SVG（不是未知占位），且只有页面用 file。
+ */
+await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-icon 与 SVG、页面 file 不冒充普通块', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1920, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fixture = await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props, children = []) => ({
+      id,
+      content: text === '' ? [] : [{ t: 'text', v: text }],
+      children,
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const seeded = window.__qua.allBlocks()
+    const taskDef = seeded.find(
+      (b) =>
+        b.props?._kind === 'select' &&
+        b.props?._uiPosition === 'block-left' &&
+        b.props?._icon === 'lucide:circle' &&
+        typeof b.props?._default === 'string',
+    )
+    const assetHash =
+      seeded.find((b) => typeof b.props?._asset === 'string' && b.props._asset.length >= 16)?.props._asset ??
+      'a'.repeat(64)
+
+    const taskTag = mk('T552-task-tag', 'T552任务', {
+      _aliases: ['T552任务'],
+      _lists: ['tag'],
+      _icon: 'lucide:check-square',
+    })
+    const flagTag = mk('T552-flag-tag', 'T552旗标', {
+      _aliases: ['T552旗标'],
+      _lists: ['tag'],
+      _icon: 'lucide:flag',
+    })
+    const source = mk('T552-embed-src', 'T552嵌入源', { _style: 'p' })
+    const blocks = [
+      mk('T552-page', 'T552页面', { _aliases: ['T552页面'], _lists: ['page'] }),
+      mk('T552-page-custom', 'T552自定义页', {
+        _aliases: ['T552自定义页'],
+        _lists: ['page'],
+        _icon: 'lucide:book-open',
+      }),
+      mk('T552-ul', 'T552无序'),
+      mk('T552-ol', 'T552有序', { _style: 'ol' }),
+      mk('T552-p', 'T552段落', { _style: 'p' }),
+      mk('T552-h1', 'T552标题', { _style: 'h' }),
+      mk('T552-code', 'T552代码', { _type: 'core/code', _code: 'const n = 1', _lang: 'ts' }),
+      mk('T552-quote', 'T552引用', { _type: 'core/quote' }, [mk('T552-quote-body', '被引用的句子')]),
+      mk('T552-divider', 'T552分割线', { _type: 'core/divider' }),
+      mk('T552-asset', 'T552图片', { _type: 'core/asset', _asset: assetHash }),
+      mk('T552-math', 'T552数学', { _type: 'core/math', _math: 'E = mc^2' }),
+      mk('T552-tag', 'T552标签', { _aliases: ['T552标签'], _lists: ['tag'] }),
+      mk('T552-journal', '', { _date: '2026-12-18' }, [mk('T552-journal-child', 'T552日记正文')]),
+      mk('T552-query', 'T552查询', { _query: { where: { role: 'page' } } }),
+      mk('T552-def', 'T552字段', { _kind: 'text' }),
+      mk('T552-task', 'T552任务块', {
+        _tags: ['T552-task-tag'],
+        ...(taskDef ? { [taskDef.id]: taskDef.props._default } : {}),
+      }),
+      mk('T552-auto', 'T552自动化', {
+        _automation: { enabled: true, triggers: ['manual'], branches: [{ steps: [] }] },
+      }),
+      source,
+      mk('T552-embed', '', { _type: 'core/view-embed', _embed: { block: 'T552-embed-src', view: '' } }),
+      mk('T552-tagged', 'T552借脸', { _tags: ['T552-flag-tag'] }),
+      taskTag,
+      flagTag,
+    ]
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(...blocks)
+    })
+    return {
+      ids: [
+        'T552-page',
+        'T552-page-custom',
+        'T552-ul',
+        'T552-ol',
+        'T552-p',
+        'T552-h1',
+        'T552-code',
+        'T552-quote',
+        'T552-divider',
+        'T552-asset',
+        'T552-math',
+        'T552-tag',
+        'T552-journal',
+        'T552-query',
+        'T552-def',
+        'T552-task',
+        'T552-auto',
+        'T552-embed',
+        'T552-tagged',
+      ],
+      expected: [
+        'lucide:file',
+        'lucide:book-open',
+        'lucide:list',
+        'lucide:list-ordered',
+        'lucide:pilcrow',
+        'lucide:heading-1',
+        'lucide:code',
+        'lucide:quote',
+        'lucide:minus',
+        'lucide:image',
+        'lucide:sigma',
+        'lucide:hash',
+        'lucide:calendar',
+        'lucide:list-filter',
+        'lucide:sliders-horizontal',
+        'lucide:check-square',
+        'lucide:zap',
+        'lucide:layers',
+        'lucide:flag',
+      ],
+    }
+  })
+  await page.waitForTimeout(120)
+  for (let i = 0; i < fixture.ids.length; i++) {
+    await page.evaluate(
+      ({ id, newTab }) =>
+        window.__qua.invoke(
+          newTab ? 'core.block/focus-block' : 'core.page/open',
+          newTab ? { blockId: id, newTab: true } : { pageId: id },
+          'api',
+        ),
+      { id: fixture.ids[i], newTab: i > 0 },
+    )
+    await page.waitForTimeout(90)
+  }
+  await page.waitForTimeout(250)
+  const tabs = await page.evaluate(() =>
+    [...document.querySelectorAll('#center-tabs .center-tab')].map((el) => {
+      const icon = el.querySelector('.center-tab-icon')
+      const svg = icon?.querySelector('svg')
+      const glyph = svg?.querySelector('svg')
+      return {
+        id: el.dataset.tabId ?? '',
+        icon: icon?.dataset.icon ?? '',
+        unknown: Boolean(icon?.hasAttribute('data-tip')),
+        hasSvg: Boolean(svg),
+        glyphClass: glyph?.getAttribute('class') ?? '',
+        shapes: icon?.querySelectorAll('path,rect,circle,line,polyline,polygon,ellipse').length ?? 0,
+        width: svg?.getBoundingClientRect().width ?? 0,
+        height: svg?.getBoundingClientRect().height ?? 0,
+        text: icon?.textContent ?? '',
+        opacity: icon ? getComputedStyle(icon).opacity : '',
+      }
+    }),
+  )
+  assert(tabs.length === fixture.expected.length, `页签数应与夹具一致：期望 ${fixture.expected.length}，实际 ${tabs.length}`)
+  const icons = tabs.map((t) => t.icon)
+  assert(
+    JSON.stringify(icons) === JSON.stringify(fixture.expected),
+    `多类型页签图标应按真实类型派生：期望 ${JSON.stringify(fixture.expected)}，实际 ${JSON.stringify(icons)}`,
+  )
+  for (let i = 0; i < tabs.length; i++) {
+    const t = tabs[i]
+    const want = fixture.expected[i]
+    const name = want.slice('lucide:'.length)
+    assert(
+      t.hasSvg && t.shapes > 0 && t.width > 0 && t.height > 0 && !t.unknown && t.text === '',
+      `第 ${i + 1} 张页签应画出匹配 SVG 而不是占位：${JSON.stringify({ want, tab: t })}`,
+    )
+    assert(
+      t.glyphClass.includes(`lucide-${name}`) && t.opacity !== '0',
+      `第 ${i + 1} 张页签 SVG 应对应 ${want} 且前部图标可见：${JSON.stringify({ want, tab: t })}`,
+    )
+  }
+  assert(
+    icons.filter((x) => x === 'lucide:file').length === 1 && icons.indexOf('lucide:file') === 0,
+    `只有默认页面用 file 图标，普通块/段落/标题不得落 file：${JSON.stringify(icons)}`,
+  )
+  assert(new Set(icons).size === new Set(fixture.expected).size, `不同类型应保留不同图标：${JSON.stringify(icons)}`)
+  await ctx.close()
+  return `${tabs.length} 张页签逐张核对：页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学、标签/日记/查询/定义/任务 checkbox/自动化/露面/借脸；data-icon、SVG class 与可见前部图标一致，普通块不再落 file`
+})
+
+/**
+ * **T548：Alt+Enter 插入父级兄弟、块选区删除后的焦点与选区恢复。**
+ *
+ * 真实浏览器键盘链路：Alt+Enter / Ctrl+Shift+D 后焦点必须仍在编辑器容器，
+ * 模型选区与 DOM Range 落在目标可写 `.tx`，继续打字能进该块；删除落点要跳过
+ * 隐藏 `.tx` 的露面（镜像）行，撤销后状态干净。
+ */
+await check('T548 Alt+Enter 与块选区删除后焦点/选区落到可写 .tx，能继续输入，撤销干净', async () => {
+  const MODKEY = process.platform === 'darwin' ? 'Meta' : 'Control'
+
+  // ① Alt+Enter：从孙块在父级兄弟位建块，焦点/选区/输入都进新块
+  {
+    const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1200 } })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const ids = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const rootId = ed.doc.roots[0].id
+      const a = ed.insert.insertBlockAfter(rootId, '焦点父A')
+      const b = ed.insert.insertBlockAfter(a, '焦点子B')
+      ed.struct.indent(b)
+      const c = ed.insert.insertBlockAfter(b, '焦点孙C')
+      ed.struct.indent(c)
+      return { a, b, c }
+    })
+    await page.evaluate((id) => window.__qua.focusBlock(id, 1), ids.c)
+    await page.waitForTimeout(80)
+    await page.keyboard.press('Alt+Enter')
+    await page.waitForTimeout(140)
+    const got = await page.evaluate(({ a, b }) => {
+      const ed = window.__qua.__editor
+      const A = ed.store.find(a)
+      const freshId = A?.children.find((x) => x.id !== b)?.id ?? ''
+      const tx = freshId ? document.querySelector(`#editor .blk[data-block-id="${freshId}"] > .tx`) : null
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const freshDepth = Number(document.querySelector(`#editor .blk[data-block-id="${freshId}"]`)?.dataset.depth ?? -1)
+      const bDepth = Number(document.querySelector(`#editor .blk[data-block-id="${b}"]`)?.dataset.depth ?? -1)
+      return {
+        freshId,
+        active: document.activeElement === ed.container,
+        modelSel: ed.sel,
+        range: dom?.rangeCount ?? -1,
+        anchorInFreshTx: Boolean(tx && el && tx.contains(el)),
+        freshDepth,
+        bDepth,
+      }
+    }, ids)
+    assert(got.freshId !== '', `Alt+Enter 应在父级兄弟位新建块：${JSON.stringify(got)}`)
+    assert(got.active, `Alt+Enter 后焦点应在编辑器容器：${JSON.stringify(got)}`)
+    assert(
+      got.modelSel?.aBlock === got.freshId && got.modelSel?.aOff === 0 && got.range === 1 && got.anchorInFreshTx,
+      `Alt+Enter 后模型选区与 DOM 选区都应落到新块可写 .tx：${JSON.stringify(got)}`,
+    )
+    assert(got.freshDepth === got.bDepth, `新块应与父块同级：${JSON.stringify(got)}`)
+    await page.keyboard.type('ALT-OK')
+    await page.waitForTimeout(100)
+    const text = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.map((r) => r.v ?? '').join('') ?? '', got.freshId)
+    assert(text === 'ALT-OK', `Alt+Enter 后打字应进入新块：${JSON.stringify(text)}`)
+    await ctx.close()
+  }
+
+  // ② Alt+Enter 在虚拟化窗口里目标行原本不在窗口内：先挂载再落焦点与选区
+  {
+    const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1200 } })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const ids = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      ed.setVirtualize(true, 1)
+      const rootId = ed.doc.roots[0].id
+      const p = ed.insert.insertBlockAfter(rootId, '虚拟父P')
+      const b = ed.insert.insertBlockAfter(p, '虚拟子B')
+      ed.struct.indent(b)
+      let cur = ed.insert.insertBlockAfter(b, '虚拟K0')
+      ed.struct.indent(cur)
+      const first = cur
+      for (let i = 1; i < 36; i++) cur = ed.insert.insertBlockAfter(cur, `虚拟K${i}`)
+      return { p, b, first, last: cur }
+    })
+    await page.evaluate((id) => {
+      const ed = window.__qua.__editor
+      ed.applyWindow(id)
+      window.__qua.focusBlock(id, 0)
+    }, ids.first)
+    await page.waitForTimeout(100)
+    await page.keyboard.press('Alt+Enter')
+    await page.waitForTimeout(160)
+    const got = await page.evaluate(({ p, b }) => {
+      const ed = window.__qua.__editor
+      const P = ed.store.find(p)
+      const freshId = P?.children.find((x) => x.id !== b)?.id ?? ''
+      const tx = freshId ? document.querySelector(`#editor .blk[data-block-id="${freshId}"] > .tx`) : null
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      return {
+        freshId,
+        active: document.activeElement === ed.container,
+        modelSel: ed.sel,
+        range: dom?.rangeCount ?? -1,
+        freshMounted: Boolean(tx),
+        anchorInFreshTx: Boolean(tx && el && tx.contains(el)),
+      }
+    }, ids)
+    assert(got.freshId !== '' && got.freshMounted, `虚拟化下新块应先挂载出可写 .tx：${JSON.stringify(got)}`)
+    assert(
+      got.active && got.modelSel?.aBlock === got.freshId && got.range === 1 && got.anchorInFreshTx,
+      `虚拟化下 Alt+Enter 后焦点与选区要落进新块：${JSON.stringify(got)}`,
+    )
+    await page.keyboard.type('V-OK')
+    await page.waitForTimeout(100)
+    const text = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.map((r) => r.v ?? '').join('') ?? '', got.freshId)
+    assert(text === 'V-OK', `虚拟化下 Alt+Enter 后打字应进入新块：${JSON.stringify(text)}`)
+    await page.evaluate(() => window.__qua.__editor.setVirtualize(false))
+    await ctx.close()
+  }
+
+  // ③ 块选区删除末尾两块：删除后相邻行是隐藏 .tx 的镜像行 ⇒ 落点必须跳过它
+  {
+    const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1200 } })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const made = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const root = ed.doc.roots[0]
+      const last = root.children[root.children.length - 1]
+      const x1 = ed.insert.insertBlockAfter(last.id, '删除尾甲')
+      const x2 = ed.insert.insertBlockAfter(x1, '删除尾乙')
+      return { x1, x2 }
+    })
+    await page.waitForTimeout(80)
+    await page.evaluate(({ x1, x2 }) => {
+      const ed = window.__qua.__editor
+      ed.focusSelf()
+      ed.bsel.selectIds([x1, x2], x1)
+    }, made)
+    await page.waitForTimeout(80)
+    await page.keyboard.press(`${MODKEY}+Shift+D`)
+    await page.waitForTimeout(160)
+    const got = await page.evaluate(({ x1, x2 }) => {
+      const ed = window.__qua.__editor
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const tx = el?.closest?.('.tx') ?? null
+      const selBlock = ed.sel?.aBlock ?? ''
+      const blk = tx?.closest?.('.blk')
+      return {
+        active: document.activeElement === ed.container,
+        selCount: ed.sel ? 1 : 0,
+        bsCount: ed.bsel.blockSelectionCount(),
+        deleted: !ed.store.find(x1) && !ed.store.find(x2),
+        modelBlock: selBlock,
+        modelOff: ed.sel?.aOff ?? -1,
+        range: dom?.rangeCount ?? -1,
+        txDisplay: tx ? getComputedStyle(tx).display : '',
+        readonly: Boolean(tx?.closest('[data-readonly]')),
+        anchorInModel: Boolean(tx && blk?.dataset.blockId === selBlock),
+      }
+    }, made)
+    assert(got.deleted && got.bsCount === 0, `多选块删除应删掉两块并清块选区：${JSON.stringify(got)}`)
+    assert(got.active, `删除后焦点应在编辑器容器：${JSON.stringify(got)}`)
+    assert(
+      got.selCount === 1 && got.range === 1 && got.anchorInModel && got.txDisplay !== 'none' && !got.readonly && got.modelOff === 0,
+      `删除后模型选区与 DOM Range 应落到相邻可见可写 .tx（不是隐藏镜像行）：${JSON.stringify(got)}`,
+    )
+    await page.keyboard.type('AFTER-DEL')
+    await page.waitForTimeout(100)
+    const res = await page.evaluate((id) => {
+      const b = window.__qua.__editor.store.find(id)
+      return { text: b?.content?.map((r) => r.v ?? '').join('') ?? '', kids: b?.children?.length ?? -1 }
+    }, got.modelBlock)
+    assert(res.text.startsWith('AFTER-DEL'), `删除后继续打字应写进落点块：${JSON.stringify(res)}`)
+    await ctx.close()
+  }
+
+  // ④ 块选区删除相邻中段、撤销恢复、单块删除/Backspace 原行为
+  {
+    const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1200 } })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const made = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const rootId = ed.doc.roots[0].id
+      const m1 = ed.insert.insertBlockAfter(rootId, '中段甲')
+      const m2 = ed.insert.insertBlockAfter(m1, '中段乙')
+      const m3 = ed.insert.insertBlockAfter(m2, '中段丙')
+      return { m1, m2, m3 }
+    })
+    await page.waitForTimeout(80)
+    await page.evaluate(({ m1, m2 }) => {
+      const ed = window.__qua.__editor
+      ed.focusSelf()
+      ed.bsel.selectIds([m1, m2], m1)
+    }, made)
+    await page.waitForTimeout(60)
+    await page.keyboard.press(`${MODKEY}+Shift+D`)
+    await page.waitForTimeout(150)
+    const mid = await page.evaluate(({ m1, m2, m3 }) => {
+      const ed = window.__qua.__editor
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const tx = el?.closest?.('.tx') ?? null
+      return {
+        active: document.activeElement === ed.container,
+        sel: ed.sel,
+        bs: ed.bsel.blockSelectionCount(),
+        deleted: !ed.store.find(m1) && !ed.store.find(m2),
+        inM3: Boolean(tx && tx.closest('.blk')?.dataset.blockId === m3),
+        expectedM3: m3,
+      }
+    }, made)
+    assert(mid.deleted && mid.bs === 0 && mid.active, `中段多选删除应清选区并留焦点：${JSON.stringify(mid)}`)
+    assert(mid.sel?.aBlock === mid.expectedM3 && mid.inM3, `中段多选删除应落到下一可见可写块：${JSON.stringify(mid)}`)
+
+    // 撤销：两块回来、块选区仍为空、焦点在编辑器、光标回到可写行并能继续打字
+    await page.keyboard.press(`${MODKEY}+Z`)
+    await page.waitForTimeout(180)
+    const undone = await page.evaluate(({ m1, m2 }) => {
+      const ed = window.__qua.__editor
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const tx = el?.closest?.('.tx') ?? null
+      return {
+        back: Boolean(ed.store.find(m1)) && Boolean(ed.store.find(m2)),
+        bs: ed.bsel.blockSelectionCount(),
+        active: document.activeElement === ed.container,
+        sel: ed.sel,
+        range: dom?.rangeCount ?? -1,
+        writableTx: Boolean(tx && getComputedStyle(tx).display !== 'none' && !tx.closest('[data-readonly]')),
+      }
+    }, made)
+    assert(undone.back && undone.bs === 0, `撤销应恢复删除的两块且无块选区：${JSON.stringify(undone)}`)
+    assert(undone.active, `撤销后焦点应在编辑器：${JSON.stringify(undone)}`)
+    assert(
+      undone.sel?.aBlock && undone.range === 1 && undone.writableTx,
+      `撤销后光标应回到恢复块的可写 .tx：${JSON.stringify(undone)}`,
+    )
+    await page.keyboard.type('UNDO-')
+    await page.waitForTimeout(100)
+    const undoText = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.map((r) => r.v ?? '').join('') ?? '', undone.sel.aBlock)
+    assert(undoText.startsWith('UNDO-'), `撤销后继续打字应写进恢复后的落点块：${JSON.stringify(undoText)}`)
+
+    // 单块删除（Ctrl+Shift+D）保持原行为：删当前块，焦点/光标落到相邻可写块
+    const single = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const rootId = ed.doc.roots[0].id
+      const s1 = ed.insert.insertBlockAfter(rootId, '单删甲')
+      const s2 = ed.insert.insertBlockAfter(s1, '单删乙')
+      window.__qua.focusBlock(s1, 0)
+      return { s1, s2 }
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.press(`${MODKEY}+Shift+D`)
+    await page.waitForTimeout(140)
+    const afterSingle = await page.evaluate(({ s1, s2 }) => {
+      const ed = window.__qua.__editor
+      const dom = document.getSelection()
+      const anchor = dom?.anchorNode ?? null
+      const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
+      const tx = el?.closest?.('.tx') ?? null
+      return {
+        deleted: !ed.store.find(s1),
+        active: document.activeElement === ed.container,
+        onNext: Boolean(tx && tx.closest('.blk')?.dataset.blockId === s2),
+        sel: ed.sel,
+      }
+    }, single)
+    assert(afterSingle.deleted && afterSingle.active, `单块删除应删块并保留焦点：${JSON.stringify(afterSingle)}`)
+    assert(afterSingle.sel?.aBlock === single.s2 && afterSingle.onNext, `单块删除后应落到相邻可写块：${JSON.stringify(afterSingle)}`)
+
+    // Backspace 合并：块首退格仍并进上一块，光标在合并点
+    const merge = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const rootId = ed.doc.roots[0].id
+      const b1 = ed.insert.insertBlockAfter(rootId, '并前')
+      const b2 = ed.insert.insertBlockAfter(b1, '并后')
+      window.__qua.focusBlock(b2, 0)
+      return { b1, b2 }
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(140)
+    const merged = await page.evaluate(({ b1, b2 }) => {
+      const ed = window.__qua.__editor
+      return {
+        gone: !ed.store.find(b2) || Boolean(ed.store.find(b2)?.props?._deletedAt),
+        text: ed.store.find(b1)?.content?.map((r) => r.v ?? '').join('') ?? '',
+        sel: ed.sel,
+        active: document.activeElement === ed.container,
+      }
+    }, merge)
+    assert(merged.gone && merged.text === '并前并后', `Backspace 块首应继续并进上一块：${JSON.stringify(merged)}`)
+    assert(merged.active && merged.sel?.aBlock === merge.b1 && merged.sel?.aOff === 2, `Backspace 合并后光标应在合并点：${JSON.stringify(merged)}`)
+    await ctx.close()
+  }
+
+  return 'Alt+Enter（含虚拟化目标挂载）与多选块删除（含隐藏镜像行跳过）焦点/选区/继续输入/撤销/单块与 Backspace 全部通过'
+})
+
+/**
+ * **T549：分割线说明（caption）上下相邻块：下一块末尾按 ↑ 落说明末尾，不落说明行首。**
+ *
+ * 分割线的说明格是 flex 的「线—说明—线」；从下一块（重点块末尾，也覆盖行首/中间）向上
+ * 回到说明时，光标应落在说明文本末尾 plainLen（行尾）；从上一块向下进分割线同样落说明末尾。
+ */
+await check('T549 分割线说明上下相邻：下一块末尾按 ↑ 落说明末尾，不落到说明行首', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await page.evaluate(() => {
+    const at = Date.now()
+    const caption = '分割线备注正文'
+    const mk = (id, text, props) => ({
+      id,
+      content: text ? [{ t: 'text', v: text }] : [],
+      children: [],
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const pageBlock = mk('T549-page', 'T549页', { _aliases: ['T549页'], _lists: ['page'] })
+    const above = mk('T549-above', '上方文字')
+    const divider = mk('T549-div', caption, { _type: 'core/divider' })
+    const below = mk('T549-below', '下方文字')
+    pageBlock.children.push(above, divider, below)
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(pageBlock)
+    })
+    return { captionLen: caption.length, aboveLen: '上方文字'.length, belowLen: '下方文字'.length }
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T549-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="T549-div"]', { timeout: 3000 })
+  await page.waitForTimeout(300)
+
+  const state = () =>
+    page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const row = document.querySelector('#editor .blk[data-block-id="T549-div"]')
+      const tx = row?.querySelector(':scope > .tx')
+      const sel = window.getSelection()
+      const r = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null
+      return {
+        block: ed.sel?.aBlock ?? '',
+        off: ed.sel?.aOff ?? -1,
+        blockSel: [...(ed.bsel.blockSel?.ids ?? [])],
+        inTx: Boolean(tx && r && tx.contains(r.startContainer)),
+        domOff: r && r.startContainer.nodeType === Node.TEXT_NODE ? r.startOffset : -1,
+      }
+    })
+
+  // 真实场景：上一块是带备注的分割线，当前在下一块末尾（也覆盖行首/中间）按 ↑ → 说明末尾
+  let s
+  for (const [label, off] of [
+    ['末尾', fx.belowLen],
+    ['行首', 0],
+    ['中间', 2],
+  ]) {
+    await page.evaluate((off) => window.__qua.focusBlock('T549-below', off), off)
+    await page.waitForTimeout(120)
+    await page.keyboard.press('ArrowUp')
+    await page.waitForTimeout(150)
+    s = await state()
+    assert(
+      s.block === 'T549-div' && s.off === fx.captionLen && s.blockSel.length === 0,
+      `下一块${label}按 ↑ 应落到分割线说明末尾 ${fx.captionLen}，不得落行首 0：${JSON.stringify(s)}`,
+    )
+    assert(
+      s.inTx && s.domOff === fx.captionLen,
+      `下一块${label}↑ 落点必须在分割线正文格内的文本末尾：${JSON.stringify(s)}`,
+    )
+  }
+
+  // 已落说明末尾，再 ↑ 离开到上一块（单行说明在末尾仍属首行，一次离开）
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(s.block === 'T549-above' && s.blockSel.length === 0, `说明末尾再按 ↑ 应离开到上一块：${JSON.stringify(s)}`)
+
+  // 上一块行尾 ↓ 进入分割线：同样落说明末尾（不破坏既有向下规则）
+  await page.evaluate((off) => window.__qua.focusBlock('T549-above', off), fx.aboveLen)
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(
+    s.block === 'T549-div' && s.off === fx.captionLen && s.blockSel.length === 0 && s.inTx,
+    `上一块按 ↓ 进分割线也应落说明末尾 ${fx.captionLen}：${JSON.stringify(s)}`,
+  )
+
+  // 块选区从下一块 ↑ 交回分割线：与普通光标同落点（说明末尾）
+  await page.evaluate(() => window.__qua.focusBlock('T549-below', 0))
+  await page.waitForTimeout(120)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(
+    s.block === 'T549-div' && s.off === fx.captionLen && s.blockSel.length === 0,
+    `块选区按 ↑ 交回分割线也应落说明末尾 ${fx.captionLen}：${JSON.stringify(s)}`,
+  )
+
+  await ctx.close()
+  return '分割线说明上下相邻：下一块末尾/行首/中间 ↑ 都落说明末尾（块选区同），上一块 ↓ 也落说明末尾'
+})
+
+/**
+ * **T550：每一段的尾块常显（页面／日记流／单日／空尾块／追加删除／虚拟化）
+ * ＋ journal 删最后一块＝删这一天（Backspace／Ctrl+Shift+D／块选区；撤销／今天保留）。**
+ */
+await check('T550 尾块常显（页面/日记流/单日/空尾/虚拟化）＋journal 最后一块删除＝删这一天（键盘/选区/撤销）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  // ---- ① 日记流多段：每一天的最后一个块都是尾块，空尾块也常显 ----
+  await page.evaluate(() => window.__qua.invoke('core.journal/review', { days: 3 }))
+  await page.waitForTimeout(600)
+  const feedDays = await page.evaluate(() => window.__qua.__editor.doc.roots.map((r) => r.id))
+  assert(feedDays.length === 3, `前置：复盘流应挂 3 天：${feedDays.length}`)
+  const addedTails = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const lastIds = []
+    let last = ''
+    for (const r of ed.rows()) {
+      if (r.depth === 0) {
+        if (last !== '') lastIds.push(last)
+        last = r.block.id
+      } else {
+        last = r.block.id
+      }
+    }
+    if (last !== '') lastIds.push(last)
+    return lastIds.map((id) => ({ oldId: id, newId: ed.insert.insertBlockAfter(id, '', { reuseBlank: false }) }))
+  })
+  assert(addedTails.length === 3 && addedTails.every((x) => Boolean(x.newId)), `前置：每天应能追一个空尾块：${JSON.stringify(addedTails)}`)
+  await page.waitForTimeout(350)
+  const firstContent = await page.evaluate(() => window.__qua.__editor.rows().find((r) => r.depth > 0)?.block.id ?? '')
+  if (firstContent) {
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), firstContent)
+    await page.mouse.move(0, 0)
+    await page.waitForTimeout(200)
+  }
+  const feedTails = await page.evaluate(() =>
+    [...document.querySelectorAll('#editor > .sec')].map((sec) => {
+      const rows = [...sec.querySelectorAll(':scope > .blk[data-block-id]')]
+      const last = rows[rows.length - 1]
+      const prev = rows[rows.length - 2]
+      const marker = last?.querySelector(':scope > .left > .marker')
+      return {
+        lastId: last?.dataset.blockId ?? '',
+        lastTail: last?.dataset.tailRow ?? '',
+        lastQuiet: last?.dataset.markerQuiet ?? '',
+        lastOpacity: marker ? Number.parseFloat(getComputedStyle(marker).opacity) : -1,
+        prevTail: prev?.dataset.tailRow ?? '',
+      }
+    }),
+  )
+  assert(feedTails.length === 3, `日记流应有 3 段：${JSON.stringify(feedTails)}`)
+  for (let i = 0; i < feedTails.length; i++) {
+    const t = feedTails[i]
+    assert(t.lastId === addedTails[i].newId, `第 ${i + 1} 段最后一行应是新空尾块：${JSON.stringify({ t, want: addedTails[i].newId })}`)
+    assert(t.lastTail === '1' && t.lastQuiet === '1' && t.lastOpacity > 0.9, `每段空尾块都要常显块标：${JSON.stringify(t)}`)
+    assert(t.prevTail === '', `上一行不再是尾块：${JSON.stringify(t)}`)
+  }
+
+  // ---- ② 页面：空/纯空格尾块、追加/删除换尾、虚拟化窗口都常显 ----
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, content, children = []) => ({ id, content, children, created: at, modified: at })
+    const root = mk('T550-page', [{ t: 'text', v: 'T550页' }], [
+      mk('T550-content', [{ t: 'text', v: '正文' }]),
+      mk('T550-empty', []),
+      mk('T550-space', [{ t: 'text', v: '   ' }]),
+      mk('T550-tail', []),
+    ])
+    root.props = { _aliases: ['T550页'], _lists: ['page'] }
+    window.__qua.forceForest((forest) => {
+      forest.push(root)
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T550-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="T550-tail"]', { timeout: 3000 })
+  await page.evaluate(() => window.__qua.focusBlock('T550-content', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(250)
+  const readPage = () =>
+    page.evaluate(() => {
+      const of = (id) => {
+        const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+        const marker = row?.querySelector(':scope > .left > .marker')
+        return row && marker
+          ? {
+              quiet: row.dataset.markerQuiet ?? '',
+              tail: row.dataset.tailRow ?? '',
+              opacity: Number.parseFloat(getComputedStyle(marker).opacity),
+            }
+          : null
+      }
+      return { empty: of('T550-empty'), space: of('T550-space'), tail: of('T550-tail') }
+    })
+  const pageRest = await readPage()
+  assert(pageRest.empty && pageRest.empty.quiet === '1' && pageRest.empty.tail === '' && pageRest.empty.opacity < 0.05, `页面中部空行仍静息隐藏：${JSON.stringify(pageRest.empty)}`)
+  assert(pageRest.space && pageRest.space.quiet === '1' && pageRest.space.opacity < 0.05, `页面中部纯空格行仍静息隐藏：${JSON.stringify(pageRest.space)}`)
+  assert(pageRest.tail && pageRest.tail.quiet === '1' && pageRest.tail.tail === '1' && pageRest.tail.opacity > 0.9, `页面空尾块要常显块标：${JSON.stringify(pageRest.tail)}`)
+
+  // 追加一个空块：新尾块接棒、旧尾块摘标；删掉它：旧尾块重新成为尾块
+  const newTail = await page.evaluate(() => window.__qua.__editor.insert.insertBlockAfter('T550-tail', '', { reuseBlank: false }))
+  assert(newTail, '前置：追加的空尾块应建出')
+  await page.waitForTimeout(300)
+  await page.evaluate(() => window.__qua.focusBlock('T550-content', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(200)
+  const afterAppend = await page.evaluate((id) => {
+    const of = (bid) => {
+      const row = document.querySelector(`#editor .blk[data-block-id="${bid}"]`)
+      const marker = row?.querySelector(':scope > .left > .marker')
+      return row && marker ? { tail: row.dataset.tailRow ?? '', opacity: Number.parseFloat(getComputedStyle(marker).opacity) } : null
+    }
+    return { old: of('T550-tail'), fresh: of(id) }
+  }, newTail)
+  assert(afterAppend.fresh && afterAppend.fresh.tail === '1' && afterAppend.fresh.opacity > 0.9, `追加后新尾块应常显：${JSON.stringify(afterAppend)}`)
+  assert(afterAppend.old && afterAppend.old.tail === '' && afterAppend.old.opacity < 0.05, `追加后旧尾块应退回静息隐藏：${JSON.stringify(afterAppend)}`)
+  await page.evaluate((id) => window.__qua.invoke('core.block/delete', { blockId: id }), newTail)
+  await page.waitForTimeout(400)
+  await page.evaluate(() => window.__qua.focusBlock('T550-content', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(200)
+  const afterDelete = await readPage()
+  assert(afterDelete.tail && afterDelete.tail.tail === '1' && afterDelete.tail.opacity > 0.9, `删掉新尾块后旧尾块应重新常显：${JSON.stringify(afterDelete)}`)
+
+  // 虚拟化：窗口换到尾部时尾块仍带标记且可见
+  await page.evaluate(() => window.__qua.setVirtualize(true, 2))
+  await page.waitForTimeout(200)
+  await page.evaluate(() => window.__qua.focusBlock('T550-tail', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(300)
+  const virt = await page.evaluate(() => {
+    const row = document.querySelector('#editor .blk[data-block-id="T550-tail"]')
+    const marker = row?.querySelector(':scope > .left > .marker')
+    return { mounted: Boolean(row), tail: row?.dataset.tailRow ?? '', opacity: marker ? Number.parseFloat(getComputedStyle(marker).opacity) : -1 }
+  })
+  assert(virt.mounted && virt.tail === '1' && virt.opacity > 0.9, `虚拟化窗口里的空尾块也要常显：${JSON.stringify(virt)}`)
+  await page.evaluate(() => window.__qua.setVirtualize(false))
+  await page.waitForTimeout(200)
+
+  // ---- ③ 空天壳点开物化 → 单日空尾块常显 → 删最后一块＝删这一天 ----
+  const date = '2027-06-02'
+  await page.evaluate((d) => window.__qua.invoke('core.journal/open', { date: d, place: 'center' }), date)
+  await page.waitForSelector('#editor > .sec[data-shell="2027-06-02"]', { timeout: 3000 })
+  await page.locator('#editor .shell-row').click()
+  await page.waitForSelector('#editor .blk[data-role="journal"]', { timeout: 3000 })
+  await page.waitForTimeout(400)
+  const created = await page.evaluate((d) => {
+    const ed = window.__qua.__editor
+    const day = ed.store.blocks.find((b) => b.props?._date === d)
+    const live = (day?.children ?? []).filter((c) => !c.props?._deletedAt)
+    const child = live[0]
+    const row = child ? document.querySelector(`#editor .blk[data-block-id="${child.id}"]`) : null
+    const marker = row?.querySelector(':scope > .left > .marker')
+    const head = document.querySelector('#editor .blk[data-role="journal"] .tx')
+    return {
+      dayId: day?.id ?? '',
+      live: live.length,
+      childId: child?.id ?? '',
+      tail: row?.dataset.tailRow ?? '',
+      quiet: row?.dataset.markerQuiet ?? '',
+      opacity: marker ? Number.parseFloat(getComputedStyle(marker).opacity) : -1,
+      dateReadonly: Boolean(head?.closest('[data-readonly]')),
+    }
+  }, date)
+  assert(created.dayId && created.live === 1 && created.childId, `点空天壳应物化出一天＋一格：${JSON.stringify(created)}`)
+  assert(created.dateReadonly, `日期行仍是只读投影：${JSON.stringify(created)}`)
+  assert(created.tail === '1' && created.quiet === '1' && created.opacity > 0.9, `单日空尾块也要常显：${JSON.stringify(created)}`)
+
+  const openSingle = async () => {
+    await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), date)
+    await page.waitForSelector('#editor .blk[data-role="journal"]', { timeout: 3000 })
+    await page.waitForTimeout(300)
+    return page.evaluate((d) => {
+      const ed = window.__qua.__editor
+      const day = ed.store.blocks.find((b) => b.props?._date === d)
+      const live = (day?.children ?? []).filter((c) => !c.props?._deletedAt)
+      return { dayId: day?.id ?? '', childId: live[0]?.id ?? '', live: live.length }
+    }, date)
+  }
+  const dayState = () =>
+    page.evaluate((d) => {
+      const ed = window.__qua.__editor
+      const day = ed.store.blocks.find((b) => b.props?._date === d)
+      return {
+        deleted: Boolean(day?.props?._deletedAt),
+        live: (day?.children ?? []).filter((c) => !c.props?._deletedAt).length,
+        activeId: window.__qua.snapshot().activeId ?? '',
+        dayId: day?.id ?? '',
+        rows: [...document.querySelectorAll('#editor .blk[data-block-id]')].map((e) => e.dataset.blockId),
+      }
+    }, date)
+  const undo = async () => {
+    await page.keyboard.press(`${MOD}+z`)
+    await page.waitForTimeout(600)
+  }
+  const confirmDelete = async () => {
+    await page.waitForSelector('.confirm .confirm-ok', { timeout: 3000 })
+    await page.locator('.confirm .confirm-ok').click()
+    await page.waitForTimeout(650)
+  }
+
+  // Backspace（空行行首）：删最后一块 → 删这一天（确认）→ 撤销复原
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), created.childId)
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(250)
+  await confirmDelete()
+  let st = await dayState()
+  assert(st.deleted, `Backspace 删最后一块应删掉这一天：${JSON.stringify(st)}`)
+  assert(st.activeId !== st.dayId && !st.rows.includes(created.dayId), `删完应离开这天（回今日流）：${JSON.stringify(st)}`)
+  await undo()
+  st = await dayState()
+  assert(!st.deleted && st.live === 1, `Backspace 删除后撤销应恢复天与子块：${JSON.stringify(st)}`)
+
+  // Ctrl+Shift+D（命令）：同一语义
+  let opened = await openSingle()
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), opened.childId)
+  await page.waitForTimeout(150)
+  await page.keyboard.press(`${MOD}+Shift+D`)
+  await page.waitForTimeout(250)
+  await confirmDelete()
+  st = await dayState()
+  assert(st.deleted, `Ctrl+Shift+D 删最后一块应删掉这一天：${JSON.stringify(st)}`)
+  await undo()
+  st = await dayState()
+  assert(!st.deleted && st.live === 1, `Ctrl+Shift+D 删除后撤销应恢复：${JSON.stringify(st)}`)
+
+  // 块选区 Delete（Esc 块选中 → Delete）：也走删这一天
+  opened = await openSingle()
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), opened.childId)
+  await page.waitForTimeout(120)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  const picked = await page.evaluate((id) => Boolean(document.querySelector(`#editor .blk[data-block-id="${id}"][data-blocksel="1"]`)), opened.childId)
+  assert(picked, `前置：Esc 应块选中那一行`)
+  await page.keyboard.press('Delete')
+  await page.waitForTimeout(250)
+  await confirmDelete()
+  st = await dayState()
+  assert(st.deleted, `块选区 Delete 删最后一块应删掉这一天：${JSON.stringify(st)}`)
+  const selCleared = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount === 0)
+  assert(selCleared, `删除后块选区应清掉`)
+  await undo()
+  st = await dayState()
+  assert(!st.deleted && st.live === 1, `块选区删除后撤销应恢复：${JSON.stringify(st)}`)
+
+  await ctx.close()
+  return '每段空尾块常显（日记流/页面/追加删除/虚拟化/单日）｜Backspace、Ctrl+Shift+D、块选区删除最后一块＝删这一天并可撤销'
+})
+
+/**
+ * **T555 设置 · AI Agent 工具**：现代卡片风格、安装/登录状态、登录反馈、模型同步、
+ * 手动路径覆盖与窄栏可用；假桥数据里塞入 secret 字段，UI 与页面不得泄漏。
+ */
+await check('T555 设置 AI Agent 工具：状态卡片、登录同步模型、手动路径与无密钥泄漏', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.__agentFake = { loggedIn: false, detectCalls: 0, loginCalls: 0, overrides: [] }
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: false, reason: 'network' }),
+      aiChat: async () => ({ ok: false, reason: 'network' }),
+      aiHasSecret: async () => ({ ok: true, has: false }),
+      aiSetSecret: async () => ({ ok: true }),
+      aiAgentsDetect: async (overrides) => {
+        const fake = window.__agentFake
+        fake.detectCalls += 1
+        fake.overrides.push(overrides ?? {})
+        const logged = fake.loggedIn
+        return [
+          {
+            id: 'codex',
+            install: 'ready',
+            version: 'codex-cli 9.9.9',
+            command: 'codex',
+            path: '/fake/bin/codex',
+            login: logged ? 'logged-in' : 'logged-out',
+            loginMethod: 'chatgpt',
+            models: ['fake-codex-model'],
+            configFound: true,
+            secret: 'SHOULD_NOT_LEAK',
+          },
+          { id: 'claude', install: 'missing', command: 'claude', login: 'unknown', models: [], configFound: false },
+          { id: 'opencode', install: 'error', command: 'opencode', login: 'error', error: 'timeout', models: [], configFound: false },
+          {
+            id: 'deepseek-harness',
+            install: 'ready',
+            version: 'dsh 0.2.1',
+            command: 'dsh',
+            path: '/fake/bin/dsh',
+            login: 'logged-out',
+            loginMethod: 'browser',
+            models: ['deepseek-v4'],
+            configFound: true,
+          },
+        ]
+      },
+      aiAgentLogin: async (id, command) => {
+        const fake = window.__agentFake
+        fake.loginCalls += 1
+        if (id === 'codex' && !command) fake.loggedIn = true
+        return { ok: true, state: 'waiting' }
+      },
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.locator('[data-ai-tab="agents"]').waitFor({ timeout: 5000 })
+  const tabMeta = await page.evaluate(() => {
+    const tab = document.querySelector('[data-ai-tab="agents"]')
+    return {
+      icons: document.querySelectorAll('.ai-config-tab svg').length,
+      hasIcon: Boolean(tab?.querySelector('svg')),
+      label: tab?.textContent ?? '',
+    }
+  })
+  assert(tabMeta.hasIcon && tabMeta.icons >= 4 && tabMeta.label.includes('Agent'), `AI 页签要有图标与 Agent 入口：${JSON.stringify(tabMeta)}`)
+
+  await page.locator('[data-ai-tab="agents"]').click()
+  await page.locator('[data-settings="ai-agents"]').waitFor({ timeout: 5000 })
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('[data-ai-agent]').length === 4 &&
+      document.querySelector('[data-ai-agent="codex"]')?.dataset.login === 'logged-out',
+  )
+  const initial = await page.evaluate(() => {
+    const card = (id) => document.querySelector(`[data-ai-agent="${id}"]`)
+    const text = (id) => card(id)?.textContent ?? ''
+    return {
+      cards: [...document.querySelectorAll('[data-ai-agent]')].map((e) => e.dataset.aiAgent ?? ''),
+      codexInstall: card('codex')?.dataset.install ?? '',
+      codexLogin: card('codex')?.dataset.login ?? '',
+      codexText: text('codex'),
+      codexModels: card('codex')?.querySelector('[data-ai-agent-models]')?.textContent ?? '',
+      claudeLogin: card('claude')?.dataset.login ?? '',
+      claudeDisabled: Boolean(card('claude')?.querySelector('[data-ai-agent-login-btn]')?.disabled),
+      opencodeInstall: card('opencode')?.dataset.install ?? '',
+      dshModels: card('deepseek-harness')?.querySelector('[data-ai-agent-models]')?.textContent ?? '',
+      leak: document.body.textContent?.includes('SHOULD_NOT_LEAK') ?? false,
+      icon: Boolean(card('codex')?.querySelector('.ai-agent-icon svg')),
+      iconMarks: [...document.querySelectorAll('[data-ai-agent]')].map((e) => ({
+        id: e.dataset.aiAgent ?? '',
+        mark: e.querySelector('.ai-agent-icon')?.dataset.agent ?? '',
+        path: Boolean(e.querySelector('.ai-agent-icon svg path')),
+        text: (e.querySelector('.ai-agent-icon')?.textContent ?? '').trim(),
+      })),
+      hasLogin: Boolean(card('codex')?.querySelector('[data-ai-agent-login-btn]')),
+    }
+  })
+  assert(
+    initial.cards.join(',') === 'codex,claude,opencode,deepseek-harness' &&
+      initial.codexInstall === 'ready' &&
+      initial.codexLogin === 'logged-out' &&
+      initial.codexText.includes('9.9.9') &&
+      !initial.codexText.includes('fake-codex-model') &&
+      initial.codexModels.includes('登录后') &&
+      initial.claudeLogin === 'unknown' &&
+      initial.claudeDisabled &&
+      initial.opencodeInstall === 'error' &&
+      initial.dshModels.includes('登录后') &&
+      !initial.leak &&
+      initial.icon &&
+      initial.iconMarks.length === 4 &&
+      initial.iconMarks.every((m) => m.path && m.mark === m.id && m.text === '') &&
+      initial.hasLogin,
+    `Agent 卡片初始状态不对或泄漏了桥字段：${JSON.stringify(initial)}`,
+  )
+
+  await page.locator('[data-ai-agent="codex"] [data-ai-agent-login-btn]').click()
+  await page.waitForFunction(() => document.querySelector('[data-ai-agent="codex"]')?.dataset.login === 'logged-in')
+  await page.waitForFunction(
+    () => document.querySelector('[data-ai-agent="codex"] [data-ai-agent-action]')?.dataset.state === 'success',
+  )
+  const afterLogin = await page.evaluate(() => ({
+    loginCalls: window.__agentFake.loginCalls,
+    models: document.querySelector('[data-ai-agent="codex"] [data-ai-agent-models]')?.textContent ?? '',
+    action: document.querySelector('[data-ai-agent="codex"] [data-ai-agent-action]')?.textContent ?? '',
+    leak: document.body.textContent?.includes('SHOULD_NOT_LEAK') ?? false,
+  }))
+  assert(
+    afterLogin.loginCalls === 1 &&
+      afterLogin.models.includes('fake-codex-model') &&
+      afterLogin.action.includes('登录成功') &&
+      !afterLogin.leak,
+    `登录后应显示成功、模型并保持无泄漏：${JSON.stringify(afterLogin)}`,
+  )
+
+  // 登录成功的 Agent 才进入默认模型选择；未登录/错误状态不伪造可选
+  await page.locator('[data-ai-tab="model"]').click()
+  await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-default-model]').click()
+  await page.locator('.batch-model-menu').waitFor({ state: 'visible', timeout: 5000 })
+  const modelIds = await page.evaluate(() => [...document.querySelectorAll('.batch-model-menu .batch-model-option')].map((e) => e.dataset.value ?? ''))
+  const codexConfigId = 'a9e1' + '0'.repeat(26) + '01'
+  assert(
+    modelIds.includes(`${codexConfigId}:fake-codex-model`) &&
+      !modelIds.some((id) => id.startsWith('a9e1') && !id.startsWith(`${codexConfigId}:`)),
+    `模型菜单应只出现已登录 Agent 的模型：${JSON.stringify(modelIds)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => {
+    const menu = document.querySelector('.batch-model-menu')
+    return !menu || menu.hidden === true
+  })
+
+  // 手动路径/命令只保存在设备偏好，下一次检测会带上覆盖
+  await page.locator('[data-ai-tab="agents"]').click()
+  await page.locator('[data-settings="ai-agents"]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-agent="deepseek-harness"] [data-ai-agent-command]').fill('/fake/dsh')
+  await page.locator('[data-ai-agent="deepseek-harness"] [data-ai-agent-command]').press('Enter')
+  await page.waitForFunction(() =>
+    window.__agentFake.overrides.some((o) => o && o['deepseek-harness'] === '/fake/dsh'),
+  )
+  assert(
+    await page.locator('[data-ai-agent="deepseek-harness"] [data-ai-agent-reset]').isVisible(),
+    '保存手动命令后应出现恢复自动按钮',
+  )
+
+  // 窄栏仍可用且不横向溢出
+  await page.setViewportSize({ width: 520, height: 760 })
+  await page.waitForTimeout(250)
+  const narrow = await page.evaluate(() => {
+    const config = document.querySelector('.ai-config')
+    const cards = [...document.querySelectorAll('[data-ai-agent]')].map((e) => e.getBoundingClientRect())
+    return {
+      fits: config ? config.scrollWidth <= config.clientWidth + 1 : false,
+      visible: cards.length === 4 && cards.every((r) => r.width > 0 && r.height > 0),
+      singleCol: cards.length === 4 && cards[1].top >= cards[0].bottom - 1,
+      scrollWidth: config?.scrollWidth ?? 0,
+      clientWidth: config?.clientWidth ?? 0,
+    }
+  })
+  assert(narrow.fits && narrow.visible && narrow.singleCol, `窄栏 Agent 卡片应单列且不溢出：${JSON.stringify(narrow)}`)
+  await page.screenshot({ path: `${SHOTS}t555-ai-agents-520.png` })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.waitForTimeout(150)
+  await page.evaluate(() => {
+    const body = document.querySelector('.settings-body')
+    if (body) body.scrollTop = 0
+  })
+  await page.waitForTimeout(80)
+  await page.screenshot({ path: `${SHOTS}t555-ai-agents-1440.png` })
+
+  await ctx.close()
+  return '卡片检测/登录/模型同步/手动命令/窄栏与无泄漏均通过'
+})
+
+/**
+ * **T559：导入默认 owned／外部链接明确标注不随库同步＋并入入口**。
+ * 浏览器里没有本机路径桥，外部块走 externalOnly 占位；这里钉文案与入口标签，
+ * 外部引用不能静默裂图，且菜单明确区分「不随库同步」与「并入资产库（随库同步）」。
+ */
+await check('T559 导入默认入库：外部链接明确标注不随库同步、缺失给说明与并入资产库入口', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, content, props, children = []) => ({
+      id,
+      content,
+      children,
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    const owned = mk('T559-owned', [{ t: 'text', v: '库内图' }], { _type: 'core/asset', _asset: 'a'.repeat(64) })
+    const external = mk(
+      'T559-ext',
+      [{ t: 'text', v: '外部图' }],
+      {
+        _type: 'core/asset',
+        _ref: { root: 'a1b2c3d4', path: 'media/remote.png', mime: 'image/png', size: 1024, mtime: 1700000000000 },
+      },
+    )
+    const root = mk(
+      'T559-page',
+      [{ t: 'text', v: 'T559页' }],
+      { _aliases: ['T559页'], _lists: ['page'] },
+      [owned, external],
+    )
+    window.__qua.forceForest((forest) => {
+      forest.push(root)
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T559-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="T559-ext"]', { timeout: 3000 })
+  await page.waitForTimeout(250)
+
+  // ① owned 图片块的菜单：改为外部引用写明不随库同步；命令面板里的外部引用入口同样标明
+  const ownedMenu = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const el = document.querySelector('#editor .blk[data-block-id="T559-owned"]')
+    if (!el) return []
+    ed.events.blockMenu?.('T559-owned', el.getBoundingClientRect())
+    return [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent ?? '')
+  })
+  assert(
+    ownedMenu.includes('改为引用本机文件（不随库同步）…'),
+    `改为外部引用应写明不随库同步：${JSON.stringify(ownedMenu)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
+  await page.evaluate(() => window.__qua.focus())
+  await page.keyboard.press(kbd('mod+p'))
+  await page.locator('.layer-input').fill('引用本机文件')
+  await page.waitForTimeout(150)
+  const paletteLabels = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent ?? ''),
+  )
+  assert(
+    paletteLabels.includes('引用本机文件（不随库同步）'),
+    `命令面板的外部引用入口应写明不随库同步：${JSON.stringify(paletteLabels)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
+
+  // ② 外部引用块（换电脑/缺失场景）：徽标、说明、并入资产库入口都在
+  const extView = await page.evaluate(() => {
+    const row = document.querySelector('#editor .blk[data-block-id="T559-ext"]')
+    const badge = row?.querySelector('.asset-source-badge')?.textContent ?? ''
+    const text = row?.querySelector('.asset-state-body')?.textContent ?? ''
+    return { badge, text, imgs: row?.querySelectorAll('img').length ?? 0 }
+  })
+  assert(extView.badge.includes('外部·不同步'), `外部块应带「外部·不同步」徽标：${JSON.stringify(extView)}`)
+  assert(
+    extView.text.includes('不随库同步') && extView.text.includes('外部链接'),
+    `外部占位应说明这是不随库同步的外部链接：${JSON.stringify(extView)}`,
+  )
+  assert(extView.imgs === 0, `缺失/不支持的外部引用不能画成裸裂图：${JSON.stringify(extView)}`)
+
+  const extMenu = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const el = document.querySelector('#editor .blk[data-block-id="T559-ext"]')
+    ed.events.blockMenu?.('T559-ext', el.getBoundingClientRect())
+    return [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent ?? '')
+  })
+  assert(
+    extMenu.includes('并入资产库（随库同步）'),
+    `外部块菜单应提供并入资产库（随库同步）入口：${JSON.stringify(extMenu)}`,
+  )
+  await page.keyboard.press('Escape')
+
+  await ctx.close()
+  return 'owned 菜单标明引用不随库同步；外部块带「外部·不同步」徽标、说明与「并入资产库（随库同步）」入口，无裸裂图'
+})
+
+/**
+ * **T561 模型选择器**：OpenCode 510 个模型不能平铺/截断；验证设置默认模型里的
+ * provider/子 provider 分组、搜索、收藏置顶管理、最近使用、完整名称、键盘与对齐窄栏。
+ */
+await check('T561 模型选择器：510 模型分组/搜索/收藏/最近/完整名称/对齐与窄栏不溢出', async () => {
+  const longModel = 'deepseek-v4.1-flash-extremely-long-model-identifier-for-wrapping-check-1218'
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript((long) => {
+    const models = []
+    const modelVariants = {}
+    const add = (provider, model, variants) => {
+      const key = `${provider}/${model}`
+      models.push(key)
+      modelVariants[key] = variants
+    }
+    for (let i = 0; i < 18; i++) add('9Router', `ag/model-${i}`, [])
+    for (let i = 0; i < 17; i++) add('anthropic', `claude-test-${i}`, ['none', 'low', 'medium', 'high', 'max'])
+    for (let i = 0; i < 473; i++) {
+      add('openrouter', `vendor-${i % 12}/very-long-model-identifier-${i}-with-extra-framework-suffix`, [])
+    }
+    add('opencode-go', long, ['none', 'low', 'high', 'max'])
+    add('opencode', 'custom-variant-model', ['thinking', 'instant'])
+    window.__pickerFake = { models, modelVariants, long: `opencode-go/${long}`, detectCalls: 0 }
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: false, reason: 'network' }),
+      aiChat: async () => ({ ok: false, reason: 'network' }),
+      aiHasSecret: async () => ({ ok: true, has: false }),
+      aiSetSecret: async () => ({ ok: true }),
+      aiAgentsDetect: async () => {
+        const fake = window.__pickerFake
+        fake.detectCalls += 1
+        return [
+          {
+            id: 'opencode',
+            install: 'ready',
+            version: 'opencode v2.6.3',
+            command: 'opencode',
+            path: '/fake/bin/opencode',
+            login: 'logged-in',
+            loginMethod: 'oauth',
+            models: fake.models,
+            defaultModel: fake.long,
+            modelVariants: fake.modelVariants,
+            configFound: true,
+          },
+          { id: 'codex', install: 'missing', command: 'codex', login: 'unknown', models: [], configFound: false },
+          { id: 'claude', install: 'missing', command: 'claude', login: 'unknown', models: [], configFound: false },
+          { id: 'deepseek-harness', install: 'missing', command: 'dsh', login: 'unknown', models: [], configFound: false },
+        ]
+      },
+    }
+  }, longModel)
+  const { page, errors } = await openPage(browser, ctx, base)
+  try {
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+    await page.locator('[data-ai-tab="agents"]').click()
+    await page.waitForFunction(() => window.__pickerFake.detectCalls > 0, undefined, { timeout: 10000 })
+    await page.locator('[data-ai-tab="model"]').click()
+    await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+    await page.waitForFunction(
+      () => (document.querySelector('[data-ai-default-model]')?.textContent ?? '').includes('自动'),
+      undefined,
+      { timeout: 10000 },
+    )
+    assert(await page.evaluate(() => window.__pickerFake.models.length) === 510, '前置：假桥应提供 510 个 OpenCode 模型')
+    const trigger = page.locator('[data-ai-default-model]')
+    await trigger.click()
+    await page.locator('.batch-model-menu').waitFor({ state: 'visible', timeout: 5000 })
+    const opened = await page.evaluate(() => {
+      const menu = document.querySelector('.batch-model-menu')
+      const triggerEl = document.querySelector('[data-ai-default-model]')
+      const search = menu?.querySelector('.batch-model-search-input')
+      const list = menu?.querySelector('.batch-model-list')
+      const options = [...(menu?.querySelectorAll('.batch-model-option') ?? [])]
+      const first = options[0]
+      const sections = [...(menu?.querySelectorAll('.batch-model-section') ?? [])].map((el) => ({
+        name: el.dataset.subProvider ?? '',
+        expanded: el.getAttribute('aria-expanded') ?? '',
+        count: el.querySelector('.batch-model-section-count')?.textContent ?? '',
+      }))
+      const favorite = menu?.querySelector('.batch-provider-favorite')
+      const providers = [...(menu?.querySelectorAll('.batch-provider-btn') ?? [])]
+        .filter((el) => !el.classList.contains('batch-provider-favorite'))
+      const menuRect = menu?.getBoundingClientRect()
+      const triggerRect = triggerEl?.getBoundingClientRect()
+      return {
+        role: menu?.getAttribute('role') ?? '',
+        placement: menu?.dataset.placement ?? '',
+        width: menuRect?.width ?? 0,
+        left: menuRect?.left ?? -1,
+        right: menuRect?.right ?? -1,
+        top: menuRect?.top ?? -1,
+        bottom: menuRect?.bottom ?? -1,
+        vw: innerWidth,
+        vh: innerHeight,
+        triggerTop: triggerRect?.top ?? -1,
+        triggerBottom: triggerRect?.bottom ?? -1,
+        searchFocused: Boolean(search && document.activeElement === search),
+        footer: Boolean(menu?.querySelector('.batch-model-foot')),
+        manageButtons: [...(menu?.querySelectorAll('button') ?? [])].filter((b) => (b.textContent ?? '').includes('管理模型配置')).length,
+        favoritesLabel: favorite?.getAttribute('aria-label') ?? '',
+        providerLabels: providers.map((el) => el.getAttribute('aria-label') ?? ''),
+        firstLeading: first?.dataset.leading === '1' && (first.textContent ?? '').includes('自动'),
+        optionsCount: options.length,
+        sections,
+        listScroll: list ? { scrollHeight: list.scrollHeight, clientHeight: list.clientHeight } : null,
+        listVisible: list ? getComputedStyle(list).overflowY : '',
+      }
+    }, longModel)
+    assert(opened.role === 'dialog' && opened.searchFocused, `设置模型菜单应聚焦搜索框：${JSON.stringify(opened)}`)
+    assert(!opened.footer && opened.manageButtons === 0, `模型菜单仍不得出现管理配置底栏：${JSON.stringify(opened)}`)
+    assert(opened.favoritesLabel.includes('收藏') && opened.providerLabels.length === 1 && opened.providerLabels[0].includes('OpenCode'),
+      `模型菜单应保留收藏/提供方入口：${JSON.stringify(opened)}`)
+    assert(opened.firstLeading && opened.optionsCount === 1, `「自动」应清晰置顶且默认折叠子 provider：${JSON.stringify(opened)}`)
+    assert(opened.sections.some((s) => s.name === 'opencode-go' && s.expanded === 'false')
+      && opened.sections.some((s) => s.name === 'openrouter' && s.count === '473')
+      && opened.sections.some((s) => s.name === 'anthropic' && s.count === '17')
+      && opened.sections.some((s) => s.name === '9Router' && s.count === '18'),
+      `OpenCode 应按子 provider 折叠分组并显示计数：${JSON.stringify(opened.sections)}`)
+    assert(opened.left >= 0 && opened.right <= opened.vw + 0.5 && opened.top >= 0 && opened.bottom <= opened.vh + 0.5,
+      `设置模型菜单不得溢出视口：${JSON.stringify(opened)}`)
+    assert(opened.width <= 480.5 && (opened.placement === 'below'
+      ? Math.abs(opened.top - (opened.triggerBottom + 6)) <= 2
+      : Math.abs(opened.bottom - (opened.triggerTop - 6)) <= 2),
+      `模型菜单应与触发按钮底/上沿对齐：${JSON.stringify(opened)}`)
+    await page.screenshot({ path: `${SHOTS}assistant-t561-settings-model-picker.png` })
+
+    // 展开 opencode-go：长名称完整可见/可换行且带完整 tooltip
+    await page.locator('.batch-model-section[data-sub-provider="opencode-go"]').click()
+    await page.waitForFunction(() => document.querySelectorAll('.batch-model-menu .batch-model-option').length === 2)
+    const longInfo = await page.evaluate((long) => {
+      const option = [...document.querySelectorAll('.batch-model-menu .batch-model-option')]
+        .find((el) => (el.dataset.value ?? '').includes(long))
+      const name = option?.querySelector('.batch-model-option-name')
+      return {
+        full: name?.textContent === long,
+        whiteSpace: name ? getComputedStyle(name).whiteSpace : '',
+        ellipsis: name?.classList.contains('ui-ellipsis') ?? true,
+        title: name?.getAttribute('title') ?? '',
+        optionTitle: option?.getAttribute('title') ?? '',
+      }
+    }, longModel)
+    assert(longInfo.full && longInfo.whiteSpace === 'normal' && !longInfo.ellipsis
+      && longInfo.title.includes(longModel) && longInfo.optionTitle.includes(longModel),
+      `长模型名必须完整可见/可换行且带完整 tooltip：${JSON.stringify(longInfo)}`)
+
+    // 展开 473 个 openrouter 模型：限高滚动而非平铺整页
+    await page.locator('.batch-model-section[data-sub-provider="openrouter"]').click()
+    await page.waitForFunction(() => document.querySelectorAll('.batch-model-menu .batch-model-option').length > 470)
+    const scrolled = await page.evaluate(() => {
+      const menu = document.querySelector('.batch-model-menu')
+      const list = menu?.querySelector('.batch-model-list')
+      const option = [...(menu?.querySelectorAll('.batch-model-option') ?? [])].find((el) => (el.dataset.value ?? '').includes('openrouter/vendor-1/very-long'))
+      const name = option?.querySelector('.batch-model-option-name')
+      const rect = menu?.getBoundingClientRect()
+      return {
+        count: document.querySelectorAll('.batch-model-menu .batch-model-option').length,
+        overflowY: list ? getComputedStyle(list).overflowY : '',
+        scrollHeight: list?.scrollHeight ?? 0,
+        clientHeight: list?.clientHeight ?? 0,
+        menuBottom: rect?.bottom ?? 0,
+        vh: innerHeight,
+        nameFull: Boolean(name && (name.textContent ?? '').includes('very-long-model-identifier')),
+        whiteSpace: name ? getComputedStyle(name).whiteSpace : '',
+      }
+    })
+    assert(scrolled.count > 470 && scrolled.overflowY === 'auto' && scrolled.scrollHeight > scrolled.clientHeight,
+      `大量模型应限高滚动而不是撑开页面：${JSON.stringify(scrolled)}`)
+    assert(scrolled.menuBottom <= scrolled.vh + 0.5 && scrolled.nameFull && scrolled.whiteSpace === 'normal',
+      `滚动列表内长名称仍须完整换行：${JSON.stringify(scrolled)}`)
+
+    // 搜索 + 收藏
+    const search = page.locator('.batch-model-search-input')
+    await search.fill('custom-variant-model')
+    await page.waitForFunction(() => document.querySelectorAll('.batch-model-menu .batch-model-option').length === 1)
+    const searchHit = await page.evaluate(() => {
+      const option = document.querySelector('.batch-model-menu .batch-model-option')
+      return {
+        name: option?.querySelector('.batch-model-option-name')?.textContent ?? '',
+        sub: option?.querySelector('.batch-model-option-sub')?.textContent ?? '',
+        value: option?.dataset.value ?? '',
+      }
+    })
+    assert(searchHit.name === 'custom-variant-model' && searchHit.sub.includes('OpenCode')
+      && searchHit.value.endsWith(':opencode/custom-variant-model'),
+      `跨子 provider 搜索应命中并带来源：${JSON.stringify(searchHit)}`)
+    await page.locator('.batch-model-menu .batch-model-option .batch-model-star').click()
+    await page.waitForFunction(() => document.querySelector('.batch-model-menu .batch-model-option')?.dataset.favorite === '1')
+    await page.locator('.batch-model-menu .batch-model-option').click()
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('.batch-model-menu')
+      return !menu || menu.hidden === true
+    })
+    const chosenLabel = (await trigger.textContent()) ?? ''
+    assert(chosenLabel.includes('custom-variant-model'), `选择后触发按钮应显示完整模型名：${JSON.stringify(chosenLabel)}`)
+
+    // 重开：收藏置顶且可管理；最近使用可选且按最近排序
+    await trigger.click()
+    await page.locator('.batch-model-menu').waitFor({ state: 'visible', timeout: 5000 })
+    const favoritesView = await page.evaluate(() => {
+      const menu = document.querySelector('.batch-model-menu')
+      return {
+        title: menu?.querySelector('.batch-model-view-title')?.textContent ?? '',
+        options: [...(menu?.querySelectorAll('.batch-model-option') ?? [])].map((el) => ({
+          name: el.querySelector('.batch-model-option-name')?.textContent ?? '',
+          favorite: el.dataset.favorite ?? '',
+        })),
+        recent: menu?.querySelector('.batch-provider-recent')?.getAttribute('aria-label') ?? '',
+        favoriteCount: menu?.querySelector('.batch-provider-favorite .batch-provider-count')?.textContent ?? '',
+      }
+    })
+    assert(favoritesView.title === '收藏模型' && favoritesView.options.length === 1
+      && favoritesView.options[0].name === 'custom-variant-model' && favoritesView.options[0].favorite === '1'
+      && favoritesView.recent === '最近使用' && favoritesView.favoriteCount === '1',
+      `收藏区应整洁置顶、可取消且最近入口可选：${JSON.stringify(favoritesView)}`)
+    await page.locator('.batch-provider-recent').click()
+    await page.waitForFunction(() => document.querySelector('.batch-model-view-title')?.textContent === '最近使用')
+    const recentNames = await page.evaluate(() =>
+      [...document.querySelectorAll('.batch-model-menu .batch-model-option-name')].map((el) => el.textContent ?? ''))
+    assert(recentNames.length === 1 && recentNames[0] === 'custom-variant-model',
+      `最近使用应记录刚选模型：${JSON.stringify(recentNames)}`)
+    await page.locator('.batch-provider-favorite').click()
+    await page.waitForFunction(() => document.querySelector('.batch-model-view-title')?.textContent === '收藏模型')
+    await page.locator('.batch-model-menu .batch-model-star').click()
+    await page.waitForFunction(() => {
+      const empty = document.querySelector('.batch-model-menu .batch-model-empty')
+      return Boolean(empty && (empty.textContent ?? '').includes('还没有收藏模型'))
+    })
+    const emptyFav = await page.evaluate(() => ({
+      text: document.querySelector('.batch-model-menu .batch-model-empty')?.textContent ?? '',
+      focusedSearch: document.activeElement === document.querySelector('.batch-model-menu .batch-model-search-input'),
+    }))
+    assert(emptyFav.text.includes('在模型列表点星标即可收藏') && emptyFav.focusedSearch,
+      `取消最后一个收藏后应给洁净空态并回到搜索框：${JSON.stringify(emptyFav)}`)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('.batch-model-menu')
+      return !menu || menu.hidden === true
+    })
+    assert(await page.evaluate(() => document.activeElement === document.querySelector('[data-ai-default-model]')),
+      'Esc 关闭设置模型菜单应回焦触发按钮')
+
+    // 键盘选择 + 最近排序 + 窄栏不溢出
+    await trigger.click()
+    await page.locator('.batch-model-menu').waitFor({ state: 'visible', timeout: 5000 })
+    await page.locator('.batch-model-search-input').fill(longModel)
+    await page.waitForFunction(() => document.querySelectorAll('.batch-model-menu .batch-model-option').length === 1)
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => {
+      const menu = document.querySelector('.batch-model-menu')
+      return !menu || menu.hidden === true
+    })
+    assert(((await trigger.textContent()) ?? '').includes(longModel), '键盘 Enter 应选中长名称模型')
+    await page.setViewportSize({ width: 360, height: 640 })
+    await page.waitForTimeout(200)
+    await page.evaluate(() => window.__qua.invoke('core.dock/toggle-right', {}))
+    await page.waitForFunction(() => document.body.dataset.dockRight === 'closed')
+    await trigger.click()
+    await page.locator('.batch-model-menu').waitFor({ state: 'visible', timeout: 5000 })
+    const narrow = await page.evaluate(() => {
+      const menu = document.querySelector('.batch-model-menu')
+      const rect = menu?.getBoundingClientRect()
+      const list = menu?.querySelector('.batch-model-list')
+      const name = menu?.querySelector('.batch-model-option[data-selected="1"] .batch-model-option-name')
+      const pageEl = document.querySelector('.ai-config')
+      return {
+        left: rect?.left ?? -1,
+        right: rect?.right ?? -1,
+        top: rect?.top ?? -1,
+        bottom: rect?.bottom ?? -1,
+        vw: innerWidth,
+        vh: innerHeight,
+        layout: menu?.dataset.layout ?? '',
+        width: rect?.width ?? 0,
+        docScroll: document.documentElement.scrollWidth,
+        configFits: pageEl ? pageEl.scrollWidth <= pageEl.clientWidth + 1 : false,
+        listFits: list ? list.scrollWidth <= list.clientWidth + 1 : false,
+        selectedName: name?.textContent ?? '',
+        whiteSpace: name ? getComputedStyle(name).whiteSpace : '',
+      }
+    })
+    assert(narrow.left >= 0 && narrow.right <= narrow.vw + 0.5 && narrow.top >= 0 && narrow.bottom <= narrow.vh + 0.5
+      && narrow.width <= narrow.vw - 15.5 && narrow.docScroll <= narrow.vw + 0.5
+      && narrow.configFits && narrow.listFits && narrow.layout === 'stacked',
+      `窄栏 360px 下模型菜单不得溢出且自动避让：${JSON.stringify(narrow)}`)
+    assert(narrow.selectedName === longModel && narrow.whiteSpace === 'normal',
+      `窄栏下选中长模型名仍完整换行：${JSON.stringify(narrow)}`)
+    await page.locator('.batch-provider-recent').click()
+    await page.waitForFunction(() => document.querySelector('.batch-model-view-title')?.textContent === '最近使用')
+    const recentOrder = await page.evaluate(() =>
+      [...document.querySelectorAll('.batch-model-menu .batch-model-option-name')].map((el) => el.textContent ?? ''))
+    assert(recentOrder.length === 2 && recentOrder[0] === longModel && recentOrder[1] === 'custom-variant-model',
+      `最近使用应按最新在前：${JSON.stringify(recentOrder)}`)
+    await page.screenshot({ path: `${SHOTS}assistant-t561-settings-model-picker-narrow-360.png` })
+    await page.keyboard.press('Escape')
+    assert(!errors.length, `页面有报错：${errors.join(' | ')}`)
+    return `510 模型按 provider/subProvider 分组折叠、搜索、收藏置顶/空态/取消、最近使用、长名称换行与 tooltip、键盘、触发按钮对齐、360 窄栏不溢出；截图：${SHOTS}assistant-t561-settings-model-picker.png, ${SHOTS}assistant-t561-settings-model-picker-narrow-360.png`
+  } finally {
+    await ctx.close().catch(() => {})
+  }
 })
 
 const known = results.filter((r) => !r.ok && r.known)
@@ -55252,3 +58000,5 @@ if (!REPORT) {
   console.log(`\n${results.length - known.length - fail}/${results.length} 通过${k}${SHARD ? `（分片 ${SHARD.i + 1}/${SHARD.n}）` : ''}\n`)
 }
 process.exit(fail === 0 ? 0 : 1)
+
+

@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { centerNavPlan, sameCenterView } from '../src/core/views/tabs.ts'
+import { centerNavPlan, reorderTabIds, sameCenterView } from '../src/core/views/tabs.ts'
 
 const block = (activeId: string, feed: boolean, pinned: boolean) => ({ kind: 'block' as const, activeId, feed, pinned })
 
@@ -37,4 +37,19 @@ test('同一视图身份只看（块 id，日记流形态）：id 相同但 feed
   assert.equal(sameCenterView({ id: 'a', feed: true }, { id: 'a' }), false)
   assert.equal(sameCenterView({ id: 'a', feed: true }, { id: 'a', feed: true }), true)
   assert.equal(sameCenterView({ id: 'a' }, { id: 'b' }), false)
+})
+
+test('页签拖动排序：before/after 重排为新数组，不改输入、不丢不重', () => {
+  const ids = ['a', 'b', 'c', 'd']
+  assert.deepEqual(reorderTabIds(ids, 'd', 'b', 'before'), ['a', 'd', 'b', 'c'])
+  assert.deepEqual(reorderTabIds(ids, 'a', 'c', 'after'), ['b', 'c', 'a', 'd'])
+  assert.deepEqual(reorderTabIds(ids, 'b', 'a', 'after'), ['a', 'b', 'c', 'd'], '原位移动保持原序')
+  assert.deepEqual(ids, ['a', 'b', 'c', 'd'], '输入数组不被修改')
+})
+
+test('页签拖动排序：拖到自己或目标/源缺失时原顺序不变', () => {
+  const ids = ['a', 'b', 'c']
+  assert.deepEqual(reorderTabIds(ids, 'b', 'b', 'before'), ids)
+  assert.deepEqual(reorderTabIds(ids, 'gone', 'a', 'before'), ids)
+  assert.deepEqual(reorderTabIds(ids, 'a', 'gone', 'after'), ids)
 })

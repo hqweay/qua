@@ -15,6 +15,7 @@ import { mkBlock, type Block } from '../src/core/model/model.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
 import { assetRefsOfForest } from '../src/core/sync/asset-refs.ts'
 import { blockRefsAsset } from '../src/core/props/props.ts'
+import { coverAssetOf } from '../src/core/views/cover.ts'
 
 const H1 = 'a'.repeat(32)
 const H2 = 'b'.repeat(32)
@@ -84,6 +85,23 @@ test('子树里的块也收（不是只扫顶层）', () => {
   const parent = mkBlock('父')
   parent.children.push(child)
   assert.deepEqual(assetRefsOfForest(forest(parent)), [H2])
+})
+
+test('画廊封面钉在 asset 栏：封面读到的 owned 资产也进同步集合', () => {
+  const card = mkBlock('卡')
+  card.props = { assetField: H3 }
+  assert.equal(coverAssetOf(card, 'assetField'), H3, '封面取钉栏的第一枚引用')
+  assert.deepEqual(assetRefsOfForest(forest(card), { isAssetProp }), [H3])
+})
+
+test('嵌入目标里的资产：目标块在森林里（含子块与软删）就进集合', () => {
+  const target = mkBlock('被嵌入')
+  target.props = { _asset: H1, _deletedAt: 9 }
+  const embed = mkBlock('露面')
+  embed.props = { _embed: { block: target.id, view: '' } }
+  const parent = mkBlock('父')
+  parent.children.push(embed, target)
+  assert.deepEqual(assetRefsOfForest(forest(parent)), [H1])
 })
 
 test('blockRefsAsset：三种露面共用一条判据（身体槽／正文原子／属性值）', () => {

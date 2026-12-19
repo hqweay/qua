@@ -22,7 +22,7 @@
  * ⇒ 这里所有方法都**不带库 id 参数**。
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import { chromePayloadKey, pageZoomCssVars, parseChromeTheme } from './window-chrome.ts'
+import { chromePayloadKey, pageZoomCssVars, parseChromeTheme, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 
 /** 页面侧能看到的通道面（方法都是普通函数 ⇒ `contextBridge` 能搬） */
 export interface KernelLink {
@@ -93,6 +93,13 @@ const qua = {
   updatesSetAuto: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:updates/set-auto', enabled),
   /** 老板键（设置·快捷键）：尺寸与校验归主进程，注册失败会如实回 `{ok:false}` */
   bossKeySet: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:boss-key/set', key),
+  /** 主题插件（设置·界面）：约定目录 themes/ 的通用文件 IO；manifest/CSS/JS 校验在渲染层 core */
+  themePluginsList: (): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/list'),
+  themePluginsInstall: (input: unknown): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/install', input),
+  themePluginsRemove: (sourceKey: string): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/remove', sourceKey),
+  themePluginsReveal: (): Promise<unknown> => ipcRenderer.invoke('qua:theme-plugins/reveal'),
+  /** 后台常驻（设置·界面）：设备偏好经主进程建/收系统托盘，回执 `{ok, enabled}` 或 `{ok:false, reason}` */
+  backgroundSet: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:background/set', enabled),
   onUpdatesChanged: (cb: (status: unknown) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, status: unknown): void => cb(status)
     ipcRenderer.on('qua:updates/changed', listener)
@@ -139,12 +146,17 @@ const qua = {
 
   /** 取网页标题（显式动作）：渲染层只给 http(s) 地址，主进程读正文解析 title */
   fetchLinkTitle: (url: string): Promise<unknown> => ipcRenderer.invoke('qua:link/fetch-title', url),
+  fetchLinkFavicon: (url: string): Promise<unknown> => ipcRenderer.invoke('qua:link/fetch-favicon', url),
   /** macOS 浏览器私有带标题链接格式（macOS Edge 的 titled-hyperlink / link-preview） */
   clipboardLinkExtras: (): Promise<unknown> => ipcRenderer.invoke('qua:clipboard/link-extras'),
 
   /** 本机接口（设置面）：端点/运行态/令牌的看与轮换（令牌住主进程，这里只过桥） */
   apiInfo: (): Promise<unknown> => ipcRenderer.invoke('qua:api/info'),
   apiRotateToken: (): Promise<unknown> => ipcRenderer.invoke('qua:api/rotate'),
+
+  // 索引规划已异步完成。最后的短事务与内存发布之间不能再放行一次编辑。
+  saveReviewed: (request: unknown, checkOnly: boolean): unknown =>
+    ipcRenderer.sendSync('qua:storage/reviewed', request, checkOnly),
 
   /** 落一批行写入（增量或整份替换；编码归渲染层） */
   save: (
@@ -225,7 +237,20 @@ const qua = {
    */
   aiProbe: (cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/probe', cfg),
+  aiCancel: (runId: string) => ipcRenderer.send('qua:ai/cancel', runId),
+  /** 主进程按 `qua:ai/stream` 推来的增量事件（仅含 runId 与事件本体；渲染层再按 runId 归属会话） */
+  onAiStream: (cb: (payload: unknown) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+      const r = raw as Record<string, unknown>
+      if (typeof r.runId !== 'string' || r.runId === '') return
+      cb({ runId: r.runId, event: r.event })
+    }
+    ipcRenderer.on('qua:ai/stream', listener)
+    return () => ipcRenderer.removeListener('qua:ai/stream', listener)
+  },
   aiChat: (req: {
+    runId?: string
     configId: string
     baseUrl: string
     model: string
@@ -233,12 +258,79 @@ const qua = {
     system?: string
     json?: boolean
     temperature?: number
+    reasoning?: string
+    /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
+    agent?: string
+    command?: string
+    /** 仅 CLI Agent 生效的本次 run MCP 权限；缺省 `none` 不注入，HTTP 提供商忽略 */
+    mcpScope?: 'none' | 'read' | 'approval' | 'write'
+    images?: { mime: string; dataUrl: string }[]
+    /** 显式请求增量流：主进程通过 `qua:ai/stream` 回推同一 runId 的事件 */
+    stream?: boolean
+    web?: unknown
+    externalMcp?: unknown
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
+  attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
+  onMcpApprovalRequest: (cb: (request: { id: string; tool: string; args: unknown }) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object') return
+      const r = raw as Record<string, unknown>
+      if (typeof r.id !== 'string' || typeof r.tool !== 'string' || r.id === '') return
+      cb({ id: r.id, tool: r.tool, args: r.args })
+    }
+    ipcRenderer.on('qua:ai/mcp-approval', listener)
+    return () => ipcRenderer.removeListener('qua:ai/mcp-approval', listener)
+  },
+  respondMcpApproval: (id: string, allowed: boolean): void => {
+    ipcRenderer.send('qua:ai/mcp-approval-result', id, allowed === true)
+  },
+  /** 主进程 qua_ask_user 提问卡（绑定发起它的 runId）；渲染层按 runId 归属会话并原样回响应 */
+  onAiQuestionRequest: (cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object') return
+      const r = raw as Record<string, unknown>
+      if (typeof r.id !== 'string' || r.id === '' || typeof r.runId !== 'string' || !Array.isArray(r.questions)) return
+      cb({ id: r.id, runId: r.runId, questions: r.questions })
+    }
+    ipcRenderer.on('qua:ai/question', listener)
+    return () => ipcRenderer.removeListener('qua:ai/question', listener)
+  },
+  /** 主进程侧超时/取消后通知把仍 pending 的卡片落为终态（不误收迟到答案） */
+  onAiQuestionResolved: (cb: (event: { id: string; status: 'cancelled' | 'expired'; reason?: string }) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object') return
+      const r = raw as Record<string, unknown>
+      if (typeof r.id !== 'string' || r.id === '') return
+      if (r.status !== 'cancelled' && r.status !== 'expired') return
+      cb({ id: r.id, status: r.status, ...(typeof r.reason === 'string' && r.reason !== '' ? { reason: r.reason } : {}) })
+    }
+    ipcRenderer.on('qua:ai/question-resolved', listener)
+    return () => ipcRenderer.removeListener('qua:ai/question-resolved', listener)
+  },
+  respondAiQuestion: (id: string, response: unknown): void => {
+    ipcRenderer.send('qua:ai/question-result', id, response)
+  },
   /** 写／清一条配置的密钥（空串＝清空）；值只往钥匙串去 */
   aiSetSecret: (configId: string, secret: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/set-secret', configId, secret),
   /** 这条配置有没有密钥（表单只显示「有／没有」，不回显值） */
   aiHasSecret: (configId: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/has-secret', configId),
+  /** 同步网页工具配置给主进程（整份替换；不含密钥） */
+  aiWebConfig: (cfg: unknown): void => {
+    ipcRenderer.send('qua:ai/web-config', cfg)
+  },
+  /** 设置页测试网页搜索 */
+  aiWebTest: (req: { web?: unknown; query?: string }): Promise<unknown> => ipcRenderer.invoke('qua:web/test', req),
+  /** 设置页探测外部 MCP 服务器 */
+  aiMcpProbe: (server: unknown): Promise<unknown> => ipcRenderer.invoke('qua:ai/mcp-probe', server),
+  /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
+  aiScanSkills: (): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan'),
+  /** 检测本机 CLI Agent（只返回状态/版本/模型名，不返回任何凭据）；force 绕过模型发现缓存 */
+  aiAgentsDetect: (overrides?: Record<string, string>, force?: boolean): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/agents/detect', overrides ?? {}, force === true),
+  /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
+  aiAgentLogin: (id: string, command?: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/agents/login', { id, ...(command !== undefined ? { command } : {}) }),
 
   /**
    * **同步**（钥匙与一次同步）。
@@ -389,9 +481,9 @@ function sendChromeColors(): void {
   const body = document.body
   if (!body) return
   const topbar = document.getElementById('topbar')
-  const color = getComputedStyle(body).backgroundColor
+  const color = TITLEBAR_OVERLAY_COLOR
   const symbolColor = getComputedStyle(topbar ?? body).color
-  if (!color || !symbolColor) return
+  if (!symbolColor) return
   const theme = parseChromeTheme(body.dataset.theme ?? body.dataset.themeMode)
   const key = chromePayloadKey(color, symbolColor, theme)
   if (key === lastChromeKey) return

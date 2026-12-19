@@ -64,6 +64,7 @@ import {
   mergeAssetRefs,
   parsePendingAssets,
   pendingAssetsOf,
+  PENDING_ASSETS_LIMIT,
   PENDING_ASSETS_SETTING,
 } from '../../src/core/sync/pending-assets.ts'
 
@@ -596,6 +597,17 @@ export class SyncService {
      * 就永远不重试。并集让失败变成「下一轮再试」，直到成功或引用被删。
      */
     const pending = parsePendingAssets(this.getSetting(PENDING_ASSETS_SETTING))
+    const wanted = mergeAssetRefs(deps.referenced, pending)
+    /**
+     * 本轮要下载的引用先落一份检查点：若 S3 请求中途抛错（网络/解密/进程退出），
+     * 结果回写永远走不到；块也不会再进下一轮 `referenced`。下次启动拿检查点重试，
+     * 成功后由结果覆盖成只剩真缺口。
+     */
+    const checkpoint = wanted.slice(0, PENDING_ASSETS_LIMIT)
+    const pendingSet = new Set(pending)
+    if (checkpoint.length !== pending.length || checkpoint.some((h) => !pendingSet.has(h))) {
+      this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(checkpoint))
+    }
     const result = await syncAssets({
       deps: {
         store,
@@ -609,7 +621,7 @@ export class SyncService {
         readManifest: (hash) => this.readAssetManifest(store, rk, hash),
         writeManifest: (m) => this.writeAssetManifestTo(store, rk, m),
       },
-      referenced: mergeAssetRefs(deps.referenced, pending),
+      referenced: wanted,
     })
     // 只留这一轮仍然缺的（哪些算缺、为什么「读不出」也重试，见 `pendingAssetsOf`）
     this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(pendingAssetsOf(result)))

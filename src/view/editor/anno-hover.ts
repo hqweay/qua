@@ -15,6 +15,7 @@
  */
 import { offsetAtPoint, rangeAtSpan, spanAt, type PlainSpan } from './hit-paint.ts'
 import { placeNear } from '../place.ts'
+import { systemControlZones } from '../system-controls.ts'
 
 /** 一枚命中：区间 ＋ 它是哪枚 anno（反查备注身份用） */
 export interface AnnoHitSpan extends PlainSpan {
@@ -205,6 +206,7 @@ export class AnnoHover {
       align: 'left',
       gap: 6,
       pad: 8,
+      avoid: systemControlZones(),
     })
     tip.style.left = `${at.left}px`
     tip.style.top = `${at.top}px`

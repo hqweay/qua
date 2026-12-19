@@ -1,0 +1,2851 @@
+import { batchInput, BatchIssue, changedInputs, parseBatch, refreshBatch, type BatchReview } from '../../core/ai/batch.ts'
+import {
+  addAssistantMaterials, pruneAssistantMaterials, removeAssistantMaterial,
+  type AssistantMaterialInput, type AssistantMaterialRef,
+} from '../../core/ai/assistant-material.ts'
+import { assistantMentionPlaceholder, removeAssistantInlinePlaceholder } from '../../core/ai/assistant-tokens.ts'
+import {
+  assistantAttachmentImagePayload, assistantAttachmentSourceId, attachmentConsentKey,
+  attachmentPlaceholderOf, attachmentSummaries,
+  buildAttachmentSendSnapshot, cancelAttachmentConsent, confirmAttachmentConsent, formatAttachmentBytes,
+  IDLE_ATTACHMENT_CONSENT, importAssistantAttachments, invalidateAttachmentConsent, requestAttachmentConsent,
+  type AssistantAttachment, type AssistantAttachmentConsentState, type AssistantAttachmentImportError,
+  type AssistantAttachmentRawFile, type AssistantAttachmentSendSnapshot, type AssistantAttachmentSummary,
+} from '../../core/ai/assistant-attachments.ts'
+import {
+  addAssistantQuote, cloneAssistantQuotes, normalizeAssistantQuoteText, normalizeAssistantQuotes, removeAssistantQuote,
+  setAssistantReplyQuote, updateAssistantQuoteComment,
+  ASSISTANT_QUOTE_COMMENT_MAX_CHARS, ASSISTANT_QUOTE_MAX_CHARS, ASSISTANT_QUOTE_MAX_COUNT,
+  type AssistantQuote, type AssistantQuoteAddResult,
+} from '../../core/ai/assistant-quotes.ts'
+import {
+  assistantChatInput, assistantInput, assistantIntent, assistantMaterialKey, assistantModelChoices,
+  assistantPreviousRound, assistantRefs, assistantResolveTarget, assistantSelectedValue, assistantSourceIssue,
+  assistantTargetKey, parseAssistant, parseAssistantChat, toggleFavoriteModel, withRecentModel,
+  type AssistantChatPrompt, type AssistantPrompt, type AssistantRound,
+} from '../../core/ai/assistant.ts'
+import {
+  assistantPermissionAllows, assistantPermissionGrant, assistantPermissionGrantValid,
+  assistantPermissionMcpScope, assistantPermissionRevision, assistantPermissionRevisionCurrent,
+  assistantPermissionSwitch, defaultAssistantPermission, normalizeAssistantPermissionMode,
+  type AssistantPermissionMode, type AssistantPermissionState,
+} from '../../core/ai/assistant-permission.ts'
+import {
+  assistantQueueAfterOutcome, assistantQueueArm,
+  assistantQueueCancelConfirming, assistantQueueEnqueue, assistantQueueMarkConfirming,
+  assistantQueueReadyHead, assistantQueueRemove, assistantQueueRestoreFront, assistantQueueTake,
+  assistantQueueUpdate, assistantSteerTurnText, assistantTurnQuotes,
+  buildAssistantSteeredChatInput, cloneAssistantQueue, cloneAssistantQueueItem, cloneAssistantSteers,
+  createAssistantQueue, withAssistantSteerPrompt,
+  type AssistantQueueItem, type AssistantQueueState, type AssistantSteerRecord,
+} from '../../core/ai/assistant-queue.ts'
+import {
+  ASSISTANT_SESSION_DRAFT_MAX, ASSISTANT_SESSION_MAX, ASSISTANT_SESSION_MESSAGE_MAX,
+  assistantSessionPreview, assistantSessionTitle, createAssistantSessionRecord,
+  normalizeAssistantSessions, removeAssistantSession, renameAssistantSession, setActiveAssistantSession,
+  sortAssistantSessions, toggleAssistantSessionFavorite,
+  type AssistantSessionMaterials, type AssistantSessionMention, type AssistantSessionMessageAttachment,
+  type AssistantSessionRecord, type AssistantSessionsState,
+} from '../../core/ai/assistant-sessions.ts'
+import type { AiPrefs } from '../../core/ai/config.ts'
+import {
+  reasoningCapability, reasoningSession, selectReasoningOption, type ReasoningSessionState,
+} from '../../core/ai/reasoning.ts'
+import {
+  AI_QUESTION_CARDS_MAX, cloneAiQuestionCard, normalizeAiQuestionAnswers, normalizeAiQuestionRequest,
+  type AiQuestionAnswer, type AiQuestionCard, type AiQuestionClientResponse, type AiQuestionReason,
+} from '../../core/ai/question.ts'
+import { displayNameOf } from '../../core/identity/alias.ts'
+import { uuidv7Hex } from '../../core/model/ids.ts'
+import { authoredTextOf } from '../../core/model/model.ts'
+import { batchBudget } from '../../core/ai/recipe.ts'
+import { agentSkillsSnapshot, enabledAgentSkills, type AgentSkillsSnapshot } from '../../core/ai/skills.ts'
+import { t } from '../../core/infra/msg.ts'
+import { assistantSideToggleAction } from '../../core/ai/assistant-place.ts'
+import {
+  applyAiStreamEvent,
+  createAssistantStreamState,
+  extractStreamingJsonAnswer,
+  normalizeAiStreamEvent,
+  type AiStreamEvent,
+  type AiToolInfo,
+  type AssistantStreamState,
+} from '../../core/ai/stream.ts'
+import {
+  BatchCard, type AssistantControls, type AssistantMaterialChip, type AssistantSessionsView, type AssistantTurn,
+} from '../../ui/overlay/ai-batch.ts'
+import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
+import type { AssistantWorkSnapshot } from '../../ui/overlay/assistant-work.ts'
+import {
+  createAssistantSideChatPanel, type AssistantSideChatPanelHandle,
+} from '../../ui/overlay/assistant-side-chat.ts'
+import { applyBatch, type BatchWriter } from './ai-batch-write.ts'
+
+/** 右槽共享面板与中心助手标签页的装配接口；会话与视图状态只住本模块。 */
+export interface AssistantPlacement {
+  dockOpen: () => boolean
+  openDock: () => void
+  /** 收起整个右侧面板（助手从右槽关闭时不该把普通右槽内容顶出来） */
+  closeDock: () => void
+  dockHost: () => HTMLElement | null
+  /** 打开或激活中心的助手表面 tab；由中心表面回挂 `mountTab` 才挂中心视图 */
+  openTab: () => boolean
+  closeTab: () => void
+  tabExists: () => boolean
+  tabActive: () => boolean
+}
+
+export interface AssistantConfirmOptions {
+  title: string
+  body?: string
+  confirmLabel: string
+  cancelLabel?: string
+  danger?: boolean
+  onConfirm: () => void
+  onCancel?: () => void
+}
+
+interface Deps extends Omit<BatchWriter, 'send'> {
+  send?: BatchWriter['send']
+  libraryId: string
+  currentPage: () => string | undefined
+  ai: () => AiPrefs
+  saveAi: (next: AiPrefs) => void
+  /** 实时技能快照（含主进程扫描的文件系统技能）；缺省只合成本地内置与笔记块 */
+  skillsSnapshot?: () => AgentSkillsSnapshot
+  sessions: () => AssistantSessionsState
+  saveSessions: (state: AssistantSessionsState) => void
+  confirm: (options: AssistantConfirmOptions) => void
+  ask: (
+    target: NonNullable<ReturnType<typeof assistantResolveTarget>>,
+    system: string, user: string, runId: string, reasoning?: string, json?: boolean,
+    mcpScope?: 'none' | 'read' | 'approval' | 'write',
+    images?: readonly { mime: string; dataUrl: string }[],
+    stream?: boolean,
+  ) => Promise<{ ok?: boolean; text?: string; reason?: string } | null>
+  /** 订阅同一 runId 的主进程增量事件；没有流桥时为空操作 */
+  onStream?: (runId: string, listener: (event: unknown) => void) => () => void
+  /** 回给主进程提问响应（绑定 senderId 校验在主进程） */
+  respondQuestion?: (id: string, response: AiQuestionClientResponse) => void
+  cancel: (runId: string) => void
+  failure: (reason?: string) => string
+  configure: () => void
+  locate: (id: string) => void
+  focus: () => void
+  warn: (message: string) => void
+  writable: () => boolean
+  placement: AssistantPlacement
+  readAttachmentPath?: (path: string) => Promise<
+    | { ok: true; raw: AssistantAttachmentRawFile }
+    | { ok: false; error: AssistantAttachmentImportError }
+  >
+}
+
+type GeneratingKind = 'chat' | 'material' | 'batch'
+
+interface GeneratingRunMeta {
+  runId: string
+  kind: GeneratingKind
+  /** 原问题；引导只追加 steers，不顶替它 */
+  question: string
+  /** 原问题附带的引用快照（最终挂在 turn.quotes） */
+  quotes: AssistantQuote[]
+  /** 累积引导（含被中断尝试的部分输出与工具状态） */
+  steers: AssistantSteerRecord[]
+  /** 引用归属：队列条目失败时保留在队列里，不回灌 composer */
+  quoteOwner: 'composer' | 'queue' | 'turn'
+  /** 由队列条目启动的尝试：失败/停止时把该条目放回队首 */
+  originQueueItem?: AssistantQueueItem
+}
+
+interface SendAttemptOptions {
+  quotes?: AssistantQuote[]
+  steers?: readonly AssistantSteerRecord[]
+  quoteOwner?: GeneratingRunMeta['quoteOwner']
+  previous?: BatchReview
+  queueItem?: AssistantQueueItem
+}
+
+type Phase = { kind: 'input' | 'submitting' | 'result' | 'closed' }
+  | { kind: 'review' | 'conflict'; review: BatchReview; meta?: GeneratingRunMeta }
+  | { kind: 'generating'; run: GeneratingRunMeta }
+
+type Materials = AssistantSessionMaterials
+
+type ViewSnapshot =
+  | {
+      kind: 'input'
+      chips: AssistantMaterialChip[]
+      sourceCount: number
+      recipient: (question: string) => string
+      submit: (q: string) => void
+      configure: () => void
+      remove: (id: string) => boolean
+      error: string
+      totalSources: number
+    }
+  | {
+      kind: 'generating'
+      n: number
+      stop: () => void
+      attachmentCount: number
+      question?: string
+      quotes?: AssistantQuote[]
+      steers?: AssistantSteerRecord[]
+    }
+  | {
+      kind: 'review'
+      review: BatchReview
+      excluded: Set<string>
+      changes: string[]
+      apply: () => void
+      refresh: (() => void) | null
+      back: () => void
+      close: () => void
+    }
+  | { kind: 'submitting' }
+  | { kind: 'result'; message: string; close: () => void; id?: string; undo?: () => void }
+
+type AttachmentsSnapshot = ReturnType<AssistantControls['attachments']>
+
+interface LiveWork {
+  stream: AssistantStreamState
+  startedAt: number
+  finishedAt?: number
+  runId: string
+  jsonMode: boolean
+  toolStarts: Map<string, number>
+  toolNameStarts: Map<string, number>
+  cards: AiQuestionCard[]
+  cleanup: () => void
+}
+
+interface SessionRuntime {
+  readonly id: string
+  readonly createdAt: number
+  stable: () => {
+    draft: string
+    messages: AssistantSessionRecord['messages']
+    materials: Materials
+    attachments: AssistantAttachment[]
+    selectedModel: string
+    permission: AssistantPermissionMode
+    reasoningTarget: string
+    reasoningSelected: string
+    quotes: AssistantQuote[]
+  }
+  phase: () => Phase
+  applyToCard: (card: BatchCard) => void
+  workSnapshot: () => AssistantWorkSnapshot | null
+  questionRequested: (request: { id: string; runId: string; questions: unknown }) => boolean
+  questionResolved: (id: string, status: 'cancelled' | 'expired', reason?: string) => boolean
+  answerQuestion: (id: string, answers: readonly AiQuestionAnswer[]) => boolean
+  cancelPendingQuestions: (reason: AiQuestionReason) => void
+  initialize: (error: string) => void
+  draft: () => string
+  draftChanged: (value: string) => void
+  history: () => readonly AssistantTurn[]
+  selectedModel: () => string | undefined
+  selectModel: (value: string) => void
+  addMaterial: (detail: unknown) => boolean
+  removeMaterial: (id: string) => boolean
+  pruneInvalidMaterials: () => boolean
+  reasoning: () => AssistantReasoningState | null
+  selectReasoning: (value: string) => void
+  permission: () => AssistantPermissionState
+  selectPermission: (mode: AssistantPermissionMode) => void
+  attachments: () => AttachmentsSnapshot
+  importAttachments: (files: readonly AssistantAttachmentRawFile[]) => AssistantAttachmentSummary[]
+  importLocalPaths: (paths: readonly string[]) => Promise<AssistantAttachmentSummary[]>
+  removeAttachment: (id: string) => void
+  confirmAttachmentSend: () => void
+  cancelAttachmentSend: () => void
+  invalidateAttachmentSend: () => void
+  quotes: () => readonly AssistantQuote[]
+  addQuote: (text: string) => AssistantQuoteAddResult
+  setReply: (text: string) => AssistantQuoteAddResult
+  updateQuoteComment: (id: string, comment: string) => boolean
+  removeQuote: (id: string) => boolean
+  /** 当前会话的发送队列快照（仅内存；跨 dock/tab 共享同一 runtime） */
+  queue: () => AssistantQueueState
+  /** 生成中把当前草稿+引用加入队列并清空草稿 */
+  enqueueDraft: () => boolean
+  /** 生成中把当前草稿作为引导发送（中断当前轮并带上下文续答） */
+  steerDraft: () => boolean
+  removeQueueItem: (id: string) => void
+  updateQueueItem: (id: string, text: string) => boolean
+  /** 生成中=立即引导；空闲=立即发送；成功后出队，失败保持在队列并暂停 */
+  queueItemNow: (id: string) => boolean
+  /** 恢复暂停队列：空闲时立即发送队首，生成中只重新启用自动推进 */
+  resumeQueue: () => void
+  destroy: () => void
+}
+
+interface RuntimeHost {
+  activeId: () => string | null
+  snapshotChanged: (runtime: SessionRuntime) => void
+  streamChanged: (runtime: SessionRuntime) => void
+  sync: (runtime: SessionRuntime, touch: boolean) => void
+  refreshActive: (runtime: SessionRuntime) => void
+  syncActiveDraft: (runtime: SessionRuntime, value: string) => void
+}
+
+interface SideChatState {
+  runtime: SessionRuntime
+  card: BatchCard
+  panel: AssistantSideChatPanelHandle
+  hostCard: BatchCard
+}
+
+function attachmentImportErrorText(error: AssistantAttachmentImportError): string {
+  switch (error.code) {
+    case 'empty-selection': return t('ui.ai.attachments.err.emptySelection')
+    case 'too-many': return t('ui.ai.attachments.err.tooMany', { count: error.count, max: error.max })
+    case 'unreadable': return t('ui.ai.attachments.err.unreadable', { name: error.name })
+    case 'unsupported': return t('ui.ai.attachments.err.unsupported', { name: error.name })
+    case 'empty-file': return t('ui.ai.attachments.err.emptyFile', { name: error.name })
+    case 'too-large':
+      return t('ui.ai.attachments.err.tooLarge', {
+        name: error.name,
+        size: formatAttachmentBytes(error.size),
+        max: formatAttachmentBytes(error.maxBytes),
+      })
+    case 'not-utf8': return t('ui.ai.attachments.err.notUtf8', { name: error.name })
+    case 'binary': return t('ui.ai.attachments.err.binary', { name: error.name })
+    case 'invalid-json': return t('ui.ai.attachments.err.invalidJson', { name: error.name })
+    case 'too-long':
+      return t('ui.ai.attachments.err.tooLong', {
+        name: error.name, chars: error.chars, max: error.maxChars,
+      })
+    case 'total-too-long':
+      return t('ui.ai.attachments.err.totalTooLong', { chars: error.chars, max: error.maxChars })
+  }
+}
+
+function cloneRefs(refs: readonly AssistantMaterialRef[] | undefined): AssistantMaterialRef[] | undefined {
+  if (!refs) return undefined
+  return refs.map(ref => ({
+    id: ref.id,
+    kind: ref.kind,
+    name: ref.name,
+    scope: ref.scope.map(source => ({ ...source, via: [...source.via] })),
+  }))
+}
+
+function cloneMaterials(materials: Materials): Materials {
+  const scope = materials.scope.map(source => ({ ...source, via: [...source.via] }))
+  const refs = cloneRefs(materials.refs)
+  if (materials.kind === 'page') {
+    return { kind: 'page', pageId: materials.pageId, name: materials.name, scope, ...(refs ? { refs } : {}) }
+  }
+  return { kind: 'explicit', scope, ...(refs ? { refs } : {}) }
+}
+
+function cloneAttachments(attachments: readonly AssistantAttachment[]): AssistantAttachment[] {
+  return attachments.map(item => ({ ...item }))
+}
+
+function cloneTurns(turns: readonly AssistantTurn[]): AssistantTurn[] {
+  return turns.map(turn => ({
+    question: turn.question,
+    text: turn.text,
+    sources: turn.sources.map(source => ({ ...source })),
+    ...(turn.mentions?.length ? { mentions: turn.mentions.map(item => ({ ...item })) } : {}),
+    ...(turn.attachments?.length ? { attachments: turn.attachments.map(item => ({ ...item })) } : {}),
+    ...(turn.reasoning ? { reasoning: turn.reasoning } : {}),
+    ...(turn.tools?.length ? { tools: turn.tools.map(tool => ({ ...tool })) } : {}),
+    ...(turn.workMs !== undefined ? { workMs: turn.workMs } : {}),
+    ...(turn.questions?.length ? { questions: turn.questions.map(cloneAiQuestionCard) } : {}),
+    ...(turn.quotes?.length ? { quotes: cloneAssistantQuotes(turn.quotes) } : {}),
+    ...(turn.steers?.length ? { steers: cloneAssistantSteers(turn.steers) } : {}),
+  }))
+}
+
+export interface AssistantViewState {
+  present: boolean
+  /** 右槽共享面板此刻可见；右上角助手按钮只回答这一个开关 */
+  open: boolean
+  /** 中心「助手」标签页可见 */
+  expanded: boolean
+  sideOpen: boolean
+  tabOpen: boolean
+  tabActive: boolean
+}
+
+export interface AssistantEntry {
+  (): void
+  /** 顶栏助手按钮/命令：只切右槽共享面板，不关闭、不激活中心助手标签页。 */
+  toggle: () => void
+  /** 在中心标签页打开（同一会话；无会话时先按当前页建会话）。 */
+  openInTab: () => void
+  /** 中心表面回挂回调：同一会话的中心 tab 独立视图；收起/关闭只销毁这张视图。 */
+  mountTab: (host: HTMLElement) => () => void
+  /** 笔记块结构变化后剔除已删除/失效的材料并同步移除草稿里的对应 token。 */
+  blocksChanged: () => void
+  /** 展开/聚焦右槽共享面板（助手页签/添加面板/空态启动器入口）。 */
+  openSide: () => void
+  /** 右槽切回普通页签：只隐藏助手面板，保留右槽打开与助手状态（不关槽、不丢草稿）。 */
+  hideSide: () => void
+  /** 收起右槽助手并连同整个右槽一起关闭（助手页签 × / header 收起同一入口）。 */
+  closeSide: () => void
+  /** 槽开关/页签状态变化后重算可见状态与窄屏标记。 */
+  refresh: () => void
+  state: () => AssistantViewState
+  subscribe: (listener: (state: AssistantViewState) => void) => () => void
+  /** AI 提问（qua_ask_user）：按 runId 归属到对应会话的 live 回合；无活动会话立即回取消避免挂死 */
+  questionRequested: (request: { id: string; runId: string; questions: unknown }) => void
+  questionResolved: (id: string, status: 'cancelled' | 'expired', reason?: string) => void
+}
+
+export function batchEntry(d: Deps): AssistantEntry {
+  let state: AssistantSessionsState = normalizeAssistantSessions(d.sessions())
+  let activeId: string | null = state.activeId
+  const runtimes = new Map<string, SessionRuntime>()
+  /** 右槽共享面板是否展开；与中心助手标签页独立 */
+  let dockMode = false
+  let dockCard: BatchCard | null = null
+  let tabCard: BatchCard | null = null
+  let tabHost: HTMLElement | null = null
+  let sideChat: SideChatState | null = null
+  const listeners = new Set<(state: AssistantViewState) => void>()
+
+  const skillsSnapshotNow = () => d.skillsSnapshot
+    ? d.skillsSnapshot()
+    : agentSkillsSnapshot(d.workspace().blocks, d.kb.propDefs(), d.ai().skills)
+  const skillsNow = () => enabledAgentSkills(skillsSnapshotNow().skills)
+
+  const host: RuntimeHost = {
+    activeId: () => activeId,
+    snapshotChanged: runtime => {
+      if (activeId !== runtime.id) return
+      for (const card of allCards()) runtime.applyToCard(card)
+    },
+    streamChanged: runtime => {
+      if (activeId !== runtime.id) return
+      const snapshot = runtime.workSnapshot()
+      for (const card of allCards()) card.stream(snapshot)
+    },
+    sync: (runtime, touch) => syncRuntime(runtime, touch),
+    refreshActive: runtime => {
+      if (activeId !== runtime.id) return
+      for (const card of allCards()) card.refreshFromControls()
+    },
+    syncActiveDraft: (runtime, value) => {
+      if (activeId !== runtime.id) return
+      for (const card of allCards()) card.syncDraft(value)
+    },
+  }
+
+  const allCards = (): BatchCard[] => {
+    const out: BatchCard[] = []
+    if (dockCard) out.push(dockCard)
+    if (tabCard && tabCard !== dockCard) out.push(tabCard)
+    return out
+  }
+
+  const refreshSessionLists = (): void => {
+    for (const card of allCards()) card.refreshSessions()
+  }
+
+  const setDockAssistant = (on: boolean): void => {
+    const hostEl = d.placement.dockHost()
+    if (!hostEl) return
+    if (on) hostEl.dataset.assistant = '1'
+    else delete hostEl.dataset.assistant
+  }
+  const sideVisible = (): boolean => dockMode && d.placement.dockOpen() && dockCard !== null
+  const syncBodyAssistant = (): void => {
+    const centerActive = tabCard !== null && d.placement.tabActive()
+    if (centerActive) document.body.dataset.assistant = 'tab'
+    else if (sideVisible()) document.body.dataset.assistant = 'dock'
+    else delete document.body.dataset.assistant
+  }
+  const stateOf = (): AssistantViewState => {
+    const open = sideVisible()
+    const tabActive = tabCard !== null && d.placement.tabActive()
+    return {
+      present: activeId !== null || state.sessions.length > 0 || dockCard !== null || tabCard !== null,
+      open,
+      expanded: tabActive,
+      sideOpen: open,
+      tabOpen: d.placement.tabExists(),
+      tabActive,
+    }
+  }
+  const publish = () => {
+    if (!listeners.size) return
+    const next = stateOf()
+    for (const listener of [...listeners]) listener(next)
+  }
+  const ensureDockOpen = (): void => {
+    if (!d.placement.dockOpen()) d.placement.openDock()
+  }
+
+  function activeRuntime(): SessionRuntime | undefined {
+    return activeId ? runtimes.get(activeId) : undefined
+  }
+
+  const visibleMainCard = (): BatchCard | null => {
+    if (tabCard && d.placement.tabActive()) return tabCard
+    if (dockCard && sideVisible()) return dockCard
+    return dockCard ?? tabCard
+  }
+
+  function canPromoteSide(): boolean {
+    if (!sideChat) return false
+    return sideChat.runtime.phase().kind === 'input' && sideChat.runtime.history().length > 0
+  }
+
+  function syncSidePanel(): void {
+    if (!sideChat) return
+    sideChat.panel.setPromoteEnabled(canPromoteSide())
+  }
+
+  /** 关闭侧聊：销毁临时运行时并取消在途请求；主对话的消息、草稿、滚动与状态一概不动。 */
+  function closeSideChat(focusMain = true): void {
+    const current = sideChat
+    if (!current) return
+    sideChat = null
+    current.runtime.destroy()
+    current.card.remove(false)
+    current.panel.destroy()
+    if (focusMain) {
+      const main = visibleMainCard()
+      if (main && !main.rootEl.hidden) main.focusView()
+      else d.focus()
+    }
+  }
+
+  function sideControls(runtime: SessionRuntime): AssistantControls {
+    const rememberModel = (value: string) => {
+      const next = withRecentModel(d.ai(), value)
+      if (next !== d.ai()) d.saveAi(next)
+    }
+    const toggleFavoriteValue = (value: string) => {
+      const ai = d.ai()
+      const favorites = toggleFavoriteModel(ai.favoriteModels, value)
+      const next: AiPrefs = { ...ai }
+      if (favorites.length > 0) next.favoriteModels = favorites
+      else delete next.favoriteModels
+      d.saveAi(next)
+      for (const card of allCards()) card.refreshFromControls()
+    }
+    return {
+      newSession: () => {},
+      configure: () => d.configure(),
+      collapseSide: () => closeSideChat(),
+      expandToTab: () => {},
+      backToSidebar: () => {},
+      closeTabView: () => {},
+      draft: () => runtime.draft(),
+      draftChanged: value => runtime.draftChanged(value),
+      history: () => runtime.history(),
+      models: () => assistantModelChoices(d.ai()),
+      selected: () => assistantSelectedValue(d.ai(), runtime.selectedModel()),
+      select: value => {
+        rememberModel(value)
+        runtime.selectModel(value)
+        for (const card of allCards()) card.refreshFromControls()
+      },
+      favoriteModels: () => d.ai().favoriteModels ?? [],
+      recentModels: () => d.ai().recentModels ?? [],
+      toggleFavorite: toggleFavoriteValue,
+      addMaterial: detail => runtime.addMaterial(detail),
+      removeMaterial: id => runtime.removeMaterial(id),
+      reasoning: () => runtime.reasoning(),
+      selectReasoning: value => runtime.selectReasoning(value),
+      permission: () => runtime.permission(),
+      selectPermission: mode => runtime.selectPermission(mode),
+      skills: () => skillsNow(),
+      attachments: () => runtime.attachments(),
+      importAttachments: files => runtime.importAttachments(files),
+      importLocalPaths: paths => runtime.importLocalPaths(paths),
+      removeAttachment: id => runtime.removeAttachment(id),
+      confirmAttachmentSend: () => runtime.confirmAttachmentSend(),
+      cancelAttachmentSend: () => runtime.cancelAttachmentSend(),
+      invalidateAttachmentSend: () => runtime.invalidateAttachmentSend(),
+      quotes: () => runtime.quotes(),
+      addQuote: text => runtime.addQuote(text),
+      setReply: text => runtime.setReply(text),
+      updateQuoteComment: (id, comment) => runtime.updateQuoteComment(id, comment),
+      removeQuote: id => runtime.removeQuote(id),
+      queue: () => runtime.queue(),
+      enqueueDraft: () => runtime.enqueueDraft(),
+      steerDraft: () => runtime.steerDraft(),
+      removeQueueItem: id => runtime.removeQueueItem(id),
+      updateQueueItem: (id, text) => runtime.updateQueueItem(id, text),
+      queueItemNow: id => runtime.queueItemNow(id),
+      resumeQueue: () => runtime.resumeQueue(),
+      sessions: () => ({ activeId: null, items: [] }),
+      selectSession: () => {},
+      renameSession: () => {},
+      toggleFavoriteSession: () => {},
+      deleteSession: () => {},
+      answerQuestion: () => false,
+    }
+  }
+
+  /** 打开独立临时侧聊：不写入 state.sessions/设备偏好，也不碰主会话运行时。 */
+  function openSideChat(hostCard: BatchCard, text: string): boolean {
+    if (sideChat) return false
+    const first = addAssistantQuote([], uuidv7Hex(), text)
+    if (first.status !== 'added' || !first.quotes.length) return false
+    ensureActiveRuntime()
+    const mainRuntime = activeRuntime()
+    const now = Date.now()
+    const id = `side-${uuidv7Hex()}`
+    const base = createAssistantSessionRecord({ id, materials: { kind: 'explicit', scope: [] }, now })
+    const record: AssistantSessionRecord = {
+      ...base,
+      quotes: first.quotes,
+      selectedModel: mainRuntime?.selectedModel() ?? '',
+      permission: mainRuntime?.permission().mode ?? defaultAssistantPermission().mode,
+    }
+    let current: SideChatState | null = null
+    const target: RuntimeHost = {
+      activeId: () => current?.runtime.id ?? null,
+      snapshotChanged: runtime => {
+        if (current?.runtime !== runtime) return
+        runtime.applyToCard(current.card)
+        syncSidePanel()
+      },
+      streamChanged: runtime => {
+        if (current?.runtime !== runtime) return
+        current.card.stream(runtime.workSnapshot())
+      },
+      sync: () => {},
+      refreshActive: runtime => {
+        if (current?.runtime !== runtime) return
+        current.card.refreshFromControls()
+        syncSidePanel()
+      },
+      syncActiveDraft: (runtime, value) => {
+        if (current?.runtime !== runtime) return
+        current.card.syncDraft(value)
+      },
+    }
+    const runtime = createRuntime(record, target)
+    const card = new BatchCard(0, d.focus, d.locate)
+    card.rootEl.dataset.side = '1'
+    card.bindAssistant(sideControls(runtime))
+    const panel = createAssistantSideChatPanel({
+      onClose: () => closeSideChat(),
+      onPromote: () => promoteSideChat(),
+    })
+    hostCard.rootEl.append(panel.root)
+    card.mountIn(panel.cardHost, 'dock')
+    card.rootEl.dataset.side = '1'
+    current = { runtime, card, panel, hostCard }
+    sideChat = current
+    runtime.initialize('')
+    runtime.pruneInvalidMaterials()
+    card.focusView()
+    return true
+  }
+
+  function askInSideChat(text: string): boolean {
+    const clean = normalizeAssistantQuoteText(text)
+    if (clean === '') return false
+    visibleMainCard()?.closeQuoteEditor()
+    if (sideChat) {
+      // 已有侧聊：新选中文本作为追加引用进入侧聊输入区（忙时由运行时拒绝并提示）
+      sideChat.card.closeQuoteEditor()
+      sideChat.runtime.addQuote(clean)
+      sideChat.card.focusView()
+      return true
+    }
+    const hostCard = visibleMainCard()
+    if (!hostCard) return false
+    return openSideChat(hostCard, clean)
+  }
+
+  /** 把临时侧聊的对话另存为一条常规会话（显式保留出口）；关闭侧聊本身是丢弃。 */
+  function promoteSideChat(): void {
+    const current = sideChat
+    if (!current || !canPromoteSide()) return
+    if (!d.send || !d.writable() || !d.libraryId) {
+      d.warn(t('ui.ai.batch.changed'))
+      return
+    }
+    const stable = current.runtime.stable()
+    const now = Date.now()
+    const id = uuidv7Hex()
+    const base = createAssistantSessionRecord({ id, materials: stable.materials, now })
+    const record: AssistantSessionRecord = {
+      ...base,
+      draft: stable.draft,
+      messages: stable.messages,
+      attachments: stable.attachments,
+      selectedModel: stable.selectedModel,
+      permission: stable.permission,
+      reasoningTarget: stable.reasoningTarget,
+      reasoningSelected: stable.reasoningSelected,
+      ...(stable.quotes.length ? { quotes: stable.quotes } : {}),
+    }
+    closeSideChat(false)
+    commitSessionRecord(record)
+    renderActive()
+    publish()
+    const visible = visibleMainCard()
+    if (visible && !visible.rootEl.hidden) visible.focusView()
+    else d.focus()
+  }
+
+  function questionRequested(request: { id: string; runId: string; questions: unknown }): void {
+    if (typeof request.id !== 'string' || request.id === '') return
+    const runtime = activeRuntime()
+    if (runtime && runtime.questionRequested(request)) return
+    // 没有匹配的活动会话/回合（切走、已停止或非法）：立刻取消，CLI Agent 不挂死。
+    d.respondQuestion?.(request.id, { status: 'cancelled', reason: 'session-changed' })
+  }
+
+  function questionResolved(id: string, status: 'cancelled' | 'expired', reason?: string): void {
+    for (const runtime of runtimes.values()) {
+      if (runtime.questionResolved(id, status, reason)) return
+    }
+  }
+
+  function ensureRuntime(id: string, initialError = ''): SessionRuntime | undefined {
+    const existing = runtimes.get(id)
+    if (existing) return existing
+    const record = state.sessions.find(session => session.id === id)
+    if (!record) return undefined
+    const runtime = createRuntime(record)
+    runtimes.set(id, runtime)
+    runtime.initialize(initialError)
+    runtime.pruneInvalidMaterials()
+    return runtime
+  }
+
+  function ensureActiveRuntime(initialError = ''): SessionRuntime | undefined {
+    let record = activeId ? state.sessions.find(session => session.id === activeId) : undefined
+    if (!record) {
+      const sorted = sortAssistantSessions(state.sessions)
+      record = sorted[0]
+      if (!record) {
+        if (activeId !== null) activeId = null
+        return undefined
+      }
+      activeId = record.id
+      state = { ...state, activeId: record.id, sessions: sorted }
+      d.saveSessions(state)
+    }
+    return ensureRuntime(record.id, initialError)
+  }
+
+  function renderActive(): void {
+    closeSideChat(false)
+    const runtime = ensureActiveRuntime()
+    if (!runtime) {
+      for (const card of allCards()) card.showNoSessions()
+      return
+    }
+    for (const card of allCards()) {
+      card.syncDraft(runtime.draft())
+      runtime.applyToCard(card)
+    }
+  }
+
+  function syncRuntime(runtime: SessionRuntime, touch: boolean): void {
+    const record = state.sessions.find(session => session.id === runtime.id)
+    if (!record || runtime.phase().kind === 'closed') return
+    const stable = runtime.stable()
+    const now = Date.now()
+    const updatedAt = touch ? Math.max(now, record.updatedAt) : record.updatedAt
+    const nextRecord: AssistantSessionRecord = {
+      ...record,
+      createdAt: runtime.createdAt,
+      updatedAt,
+      draft: stable.draft,
+      messages: stable.messages,
+      materials: stable.materials,
+      attachments: stable.attachments,
+      selectedModel: stable.selectedModel,
+      permission: stable.permission,
+      reasoningTarget: stable.reasoningTarget,
+      reasoningSelected: stable.reasoningSelected,
+      ...(stable.quotes.length ? { quotes: stable.quotes } : {}),
+    }
+    if (!stable.quotes.length && 'quotes' in nextRecord) delete nextRecord.quotes
+    const sessions = sortAssistantSessions(state.sessions.map(session => session.id === runtime.id ? nextRecord : session))
+    state = { ...state, sessions }
+    d.saveSessions(state)
+    refreshSessionLists()
+  }
+
+  function defaultMaterials(): { materials: Materials; error: string } {
+    // 新会话默认不绑定材料：直接自由聊天，需要时再 @/拖入/加入页面材料。
+    return { materials: { kind: 'explicit', scope: [] }, error: '' }
+  }
+
+  function commitSessionRecord(record: AssistantSessionRecord, error = ''): SessionRuntime | undefined {
+    const id = record.id
+    const sorted = sortAssistantSessions([...state.sessions, record])
+    const dropIds = new Set<string>()
+    let overflow = Math.max(0, sorted.length - ASSISTANT_SESSION_MAX)
+    for (let index = sorted.length - 1; index >= 0 && overflow > 0; index--) {
+      const candidate = sorted[index]!
+      if (candidate.id === id) break
+      const kind = runtimes.get(candidate.id)?.phase().kind
+      // 后台生成与提交中的会话不能被容量淘汰销毁（否则迟到回答无处可归、提交回执丢失）
+      if (kind === 'submitting' || kind === 'generating') continue
+      dropIds.add(candidate.id)
+      overflow--
+    }
+    const sessions = sorted.filter(session => !dropIds.has(session.id))
+    for (const dropId of dropIds) {
+      const runtime = runtimes.get(dropId)
+      if (runtime) {
+        runtime.destroy()
+        runtimes.delete(dropId)
+      }
+    }
+    activeRuntime()?.cancelPendingQuestions('session-changed')
+    activeId = id
+    state = { ...state, activeId: id, sessions }
+    d.saveSessions(state)
+    return ensureRuntime(id, error)
+  }
+
+  function createSessionFromCurrentPage(): SessionRuntime | undefined {
+    if (!d.send || !d.writable() || !d.libraryId) {
+      d.warn(t('ui.ai.batch.changed'))
+      return undefined
+    }
+    const { materials, error } = defaultMaterials()
+    const now = Date.now()
+    const id = uuidv7Hex()
+    return commitSessionRecord(createAssistantSessionRecord({ id, materials, now }), error)
+  }
+
+  function newSession(): void {
+    const runtime = createSessionFromCurrentPage()
+    if (!runtime) return
+    renderActive()
+    publish()
+  }
+
+  function selectSession(id: string): void {
+    if (id === activeId) return
+    if (!state.sessions.some(session => session.id === id)) return
+    activeRuntime()?.cancelPendingQuestions('session-changed')
+    activeId = id
+    state = setActiveAssistantSession(state, id)
+    d.saveSessions(state)
+    ensureRuntime(id)?.pruneInvalidMaterials()
+    renderActive()
+    publish()
+  }
+
+  function renameSession(id: string, title: string): void {
+    if (!state.sessions.some(session => session.id === id)) return
+    const sessions = sortAssistantSessions(renameAssistantSession(state.sessions, id, title, Date.now()))
+    state = { ...state, sessions }
+    d.saveSessions(state)
+    if (activeId) {
+      for (const card of allCards()) card.refreshFromControls()
+    } else {
+      refreshSessionLists()
+    }
+  }
+
+  function toggleFavoriteSession(id: string): void {
+    if (!state.sessions.some(session => session.id === id)) return
+    state = { ...state, sessions: toggleAssistantSessionFavorite(state.sessions, id) }
+    d.saveSessions(state)
+    refreshSessionLists()
+  }
+
+  function removeSessionNow(id: string): void {
+    const runtime = runtimes.get(id)
+    if (runtime?.phase().kind === 'submitting') {
+      d.warn(t('ui.ai.sessions.deleteSubmitting'))
+      return
+    }
+    runtime?.destroy()
+    runtimes.delete(id)
+    const removedActive = activeId === id
+    const result = removeAssistantSession(state, id)
+    if (!result.removed) return
+    state = {
+      ...state,
+      activeId: result.nextActiveId,
+      sessions: sortAssistantSessions(result.state.sessions),
+    }
+    activeId = state.activeId
+    d.saveSessions(state)
+    if (removedActive) {
+      renderActive()
+    } else {
+      refreshSessionLists()
+    }
+    publish()
+  }
+
+  function deleteSession(id: string): void {
+    if (!state.sessions.some(session => session.id === id)) return
+    const runtime = runtimes.get(id)
+    if (runtime?.phase().kind === 'submitting') {
+      d.warn(t('ui.ai.sessions.deleteSubmitting'))
+      return
+    }
+    d.confirm({
+      title: t('ui.ai.sessions.deleteTitle'),
+      body: t('ui.ai.sessions.deleteBody'),
+      confirmLabel: t('ui.ai.sessions.deleteConfirm'),
+      danger: true,
+      onConfirm: () => removeSessionNow(id),
+    })
+  }
+
+  function sessionList(): AssistantSessionsView {
+    return {
+      activeId,
+      items: state.sessions.map(record => {
+        const kind = runtimes.get(record.id)?.phase().kind
+        return {
+          id: record.id,
+          title: assistantSessionTitle(record, t('ui.ai.sessions.untitled')),
+          preview: assistantSessionPreview(record),
+          createdAt: record.createdAt,
+          favorite: record.favorite === true,
+          active: record.id === activeId,
+          busy: kind === 'generating' || kind === 'submitting',
+        }
+      }),
+    }
+  }
+
+  function expandSide(focus = true): void {
+    closeSideChat(false)
+    const hostEl = d.placement.dockHost()
+    if (!hostEl) return
+    ensureDockOpen()
+    ensureActiveRuntime()
+    if (!dockCard) dockCard = createView()
+    dockMode = true
+    setDockAssistant(true)
+    dockCard.mountIn(hostEl, 'dock')
+    syncBodyAssistant()
+    if (focus) dockCard.focusView()
+    publish()
+  }
+
+  /**
+   * 离开右槽共享面板：`dock: 'close'` 收起整个右槽（AI 入口/面板关闭/Esc/配置模型都走这条，
+   * 普通右槽内容留在偏好里不顶替露面）；`dock: 'keep'` 只把助手移去中心标签页，右槽恢复普通内容。
+   */
+  function collapseSide(focus = true, dock: 'keep' | 'close' = 'close'): void {
+    closeSideChat(false)
+    dockMode = false
+    setDockAssistant(false)
+    if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
+    if (dock === 'close') d.placement.closeDock()
+    syncBodyAssistant()
+    if (focus) {
+      if (tabCard && d.placement.tabActive()) tabCard.focusView()
+      else d.focus()
+    }
+    publish()
+  }
+
+  function attachTabCard(hostEl: HTMLElement): BatchCard | null {
+    closeSideChat(false)
+    if (tabCard) {
+      const old = tabCard
+      tabCard = null
+      old.remove(false)
+    }
+    const card = createView()
+    tabCard = card
+    tabHost = hostEl
+    card.mountIn(hostEl, 'tab')
+    syncBodyAssistant()
+    return card
+  }
+
+  function mountTab(hostEl: HTMLElement): () => void {
+    ensureActiveRuntime()
+    const card = attachTabCard(hostEl)
+    if (!card) return () => {}
+    card.focusView()
+    publish()
+    return () => {
+      if (tabCard !== card) return
+      closeSideChat(false)
+      tabCard = null
+      tabHost = null
+      card.remove(false)
+      syncBodyAssistant()
+      publish()
+    }
+  }
+
+  function openInTab(): void {
+    if (activeId === null && state.sessions.length === 0) {
+      start({ tab: true })
+      return
+    }
+    ensureActiveRuntime()
+    if (d.placement.tabActive()) {
+      if (tabCard) {
+        tabCard.focusView()
+        return
+      }
+      if (tabHost && tabHost.isConnected) {
+        const card = attachTabCard(tabHost)
+        if (card) {
+          card.focusView()
+          publish()
+        }
+        return
+      }
+    }
+    if (!d.placement.openTab()) expandSide()
+  }
+
+  function expandToTab(): void {
+    if (activeId === null && state.sessions.length === 0) {
+      start({ tab: true })
+      return
+    }
+    ensureActiveRuntime()
+    if (dockMode) collapseSide(false, 'keep')
+    openInTab()
+  }
+
+  function backToSidebar(): void {
+    expandSide(false)
+    if (d.placement.tabExists()) d.placement.closeTab()
+    dockCard?.focusView()
+    publish()
+  }
+
+  function closeTabView(): void {
+    closeSideChat(false)
+    if (d.placement.tabExists()) {
+      d.placement.closeTab()
+      publish()
+      return
+    }
+    if (tabCard) {
+      const card = tabCard
+      tabCard = null
+      tabHost = null
+      card.remove(false)
+      syncBodyAssistant()
+      publish()
+    }
+  }
+
+  function start(target: { side?: boolean; tab?: boolean }): void {
+    const runtime = createSessionFromCurrentPage()
+    if (!runtime) return
+    const wantSide = target.side === true
+    const wantTab = target.tab === true
+    if (wantSide) expandSide()
+    if (wantTab) {
+      if (tabHost && tabHost.isConnected && d.placement.tabActive()) {
+        if (!tabCard) attachTabCard(tabHost)
+        tabCard?.focusView()
+        publish()
+      } else if (!d.placement.openTab()) {
+        if (!wantSide) expandSide()
+      } else if (!tabCard) {
+        if (tabHost && tabHost.isConnected && d.placement.tabActive()) {
+          attachTabCard(tabHost)?.focusView()
+          publish()
+        } else if (!wantSide) expandSide()
+      }
+    }
+  }
+
+  const entry = () => {
+    if (activeId === null && state.sessions.length === 0) {
+      start({ side: true })
+      return
+    }
+    ensureActiveRuntime()
+    expandSide()
+  }
+
+  function createRuntime(record: AssistantSessionRecord, sink: RuntimeHost = host): SessionRuntime {
+    const id = record.id
+    const createdAt = record.createdAt
+    const send = d.send!
+    const generation = d.blocks.swapCount
+    const excluded = new Set<string>()
+    let phase: Phase = { kind: 'input' }
+    let round: AssistantRound | undefined
+    let closed = false
+    let materials: Materials = cloneMaterials(record.materials)
+    let attachments: AssistantAttachment[] = cloneAttachments(record.attachments)
+    let attachmentError = ''
+    let consent: AssistantAttachmentConsentState = IDLE_ATTACHMENT_CONSENT
+    let permission: AssistantPermissionState = assistantPermissionSwitch(
+      defaultAssistantPermission(),
+      normalizeAssistantPermissionMode(record.permission),
+    )
+    let cancelGenerating: (() => void) | undefined
+    let selectedModel: string | undefined = record.selectedModel || undefined
+    let selectedReasoning: ReasoningSessionState = {
+      target: record.reasoningTarget,
+      selected: record.reasoningSelected,
+    }
+    let displayedTarget: string
+    const turns: AssistantTurn[] = cloneTurns(record.messages)
+    let draft = record.draft.slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+    let quotes: AssistantQuote[] = cloneAssistantQuotes(record.quotes)
+    let inflightQuotes: AssistantQuote[] = []
+    let queue: AssistantQueueState = createAssistantQueue()
+    let materialSnapshot: { id: string; text: string }[] = []
+    let submitRetry: { question: string; review: BatchReview } | undefined
+    let viewSnapshot: ViewSnapshot | null = null
+    let live: LiveWork | null = null
+    let runtimeRef: SessionRuntime | null = null
+
+    function liveSnapshot(): AssistantWorkSnapshot | null {
+      if (!live) return null
+      return {
+        text: live.jsonMode ? extractStreamingJsonAnswer(live.stream.text) : live.stream.text,
+        reasoning: live.stream.reasoning,
+        tools: live.stream.tools,
+        active: true,
+        startedAt: live.startedAt,
+        approvalTool: live.stream.approvalTool,
+        ...(live.stream.notice === 'reconnecting' ? { notice: 'reconnecting' as const } : {}),
+        ...(live.cards.length ? { questionCards: live.cards.map(cloneAiQuestionCard) } : {}),
+      }
+    }
+
+    function cancelLiveCards(owner: LiveWork, reason: AiQuestionReason): AiQuestionCard[] {
+      let changed = false
+      for (const card of owner.cards) {
+        if (card.status !== 'pending') continue
+        card.status = 'cancelled'
+        card.reason = reason
+        changed = true
+        d.respondQuestion?.(card.id, { status: 'cancelled', reason })
+      }
+      if (changed && runtimeRef && live === owner) host.streamChanged(runtimeRef)
+      return owner.cards.map(cloneAiQuestionCard)
+    }
+
+    function stopLive(): void {
+      const current = live
+      if (!current) return
+      cancelLiveCards(current, 'stopped')
+      live = null
+      try {
+        current.cleanup()
+      } catch {
+        /* ignore */
+      }
+    }
+
+    function queueSnapshot(): AssistantQueueState {
+      return cloneAssistantQueue(queue)
+    }
+
+    function refreshQueueViews(): void {
+      if (runtimeRef) sink.refreshActive(runtimeRef)
+    }
+
+    function setQueue(next: AssistantQueueState): void {
+      if (next === queue) return
+      queue = next
+      refreshQueueViews()
+    }
+
+    function clearDraft(): void {
+      if (draft === '') return
+      draft = ''
+      if (runtimeRef) sink.syncActiveDraft(runtimeRef, draft)
+    }
+
+    /** 材料/附件/权限变化让待确认的队列条目失效时，一并清除确认态并保留条目。 */
+    function invalidateConsent(): void {
+      consent = invalidateAttachmentConsent(consent)
+      if (queue.confirming !== undefined) {
+        setQueue(assistantQueueCancelConfirming(queue, 'cancelled'))
+      }
+    }
+
+    function restoreDraftIfEmpty(text: string): void {
+      if (draft !== '' || text.trim() === '') return
+      draft = text.slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+    }
+
+    /** 运行结束后的队列处理：队列来源条目放回队首，其余只按结果暂停。 */
+    function settleQueueAfterRun(meta: GeneratingRunMeta, reason: 'stopped' | 'failed' | 'cancelled' | 'review'): void {
+      if (meta.originQueueItem) {
+        queue = assistantQueueRestoreFront(queue, meta.originQueueItem, reason)
+      } else {
+        queue = assistantQueueAfterOutcome(queue, { kind: reason })
+      }
+      if (meta.quoteOwner === 'queue') inflightQuotes = []
+    }
+
+    /** 停止/失败回到输入态：不清空用户新草稿，只把被中断的原问题+引导放回空输入框。 */
+    function failRun(message: string, meta: GeneratingRunMeta, kind: 'failed' | 'stopped' = 'failed'): void {
+      settleQueueAfterRun(meta, kind)
+      if (meta.quoteOwner !== 'queue') {
+        restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
+      }
+      compose(message)
+      persist()
+    }
+
+    function completeRunSuccess(): void {
+      compose()
+      drainQueue()
+    }
+
+    /** 引导中断时先取消挂起提问卡（respond cancelled）并摘出部分输出/工具/卡片快照。 */
+    function captureInterruptedLive(): { partial: string; tools?: AiToolInfo[]; questions?: AiQuestionCard[] } {
+      const owner = live
+      if (!owner) return { partial: '' }
+      const rawText = owner.stream.text
+      const partial = (owner.jsonMode ? extractStreamingJsonAnswer(rawText) : rawText).trim()
+      const tools = owner.stream.tools.length ? owner.stream.tools.map(tool => ({ ...tool })) : undefined
+      const cards = cancelLiveCards(owner, 'cancelled')
+      stopLive()
+      return {
+        partial,
+        ...(tools ? { tools } : {}),
+        ...(cards.length ? { questions: cards } : {}),
+      }
+    }
+
+    function dispatchQuestion(
+      question: string,
+      options: SendAttemptOptions = {},
+    ): 'started' | 'confirm' | 'rejected' {
+      if (closed || phase.kind !== 'input') return 'rejected'
+      const text = question.trim()
+      if (text === '') return 'rejected'
+      if (materialSnapshot.some(entry => entry.text !== materialText(entry.id))) {
+        invalidateConsent()
+        compose(t('ui.ai.batch.materialChanged'))
+        return 'rejected'
+      }
+      const intent = assistantIntent(text)
+      if (attachments.length > 0) {
+        if (intent !== 'qa') {
+          invalidateConsent()
+          compose(t('ui.ai.attachments.readOnly'))
+          return 'rejected'
+        }
+        const request = makeAttachmentSnapshot(text)
+        if (!request) {
+          compose(t('ui.ai.batch.changed'))
+          return 'rejected'
+        }
+        consent = requestAttachmentConsent(request)
+        compose()
+        return 'confirm'
+      }
+      const toolAgent = targetNow()?.config.agent !== undefined
+      if (intent === 'batch' && !toolAgent) {
+        void preview(text, { kind: 'send', previous: options.previous }, options)
+      } else {
+        void askQuestion(text, options)
+      }
+      return (phase as Phase).kind === 'generating' ? 'started' : 'rejected'
+    }
+
+    function submitFromInput(question: string): void {
+      if (closed || phase.kind !== 'input') return
+      const text = question.trim()
+      if (text === '') return
+      const outcome = dispatchQuestion(text, submitRetry?.question === text ? { previous: submitRetry.review } : {})
+      if (outcome !== 'started') return
+      if (draft.trim() === text) clearDraft()
+      persist()
+    }
+
+    /** 自动推进只在当前轮成功回到输入态后触发；paused 或确认中不自动发射。 */
+    function drainQueue(): void {
+      if (closed || phase.kind !== 'input') return
+      const head = assistantQueueReadyHead(queue)
+      if (!head) return
+      const outcome = dispatchQuestion(head.text, {
+        quotes: cloneAssistantQuotes(head.quotes ?? []),
+        quoteOwner: 'queue',
+        queueItem: head,
+      })
+      if (outcome === 'started') {
+        queue = assistantQueueTake(queue, head.id).state
+        refreshQueueViews()
+      } else if (outcome === 'confirm') {
+        setQueue(assistantQueueMarkConfirming(queue, head.id))
+      } else {
+        setQueue(assistantQueueAfterOutcome(queue, { kind: 'failed' }))
+      }
+    }
+
+    function enqueueDraft(): boolean {
+      if (closed || phase.kind !== 'generating') return false
+      const text = draft.trim()
+      if (text === '') return false
+      const item: AssistantQueueItem = {
+        id: uuidv7Hex(),
+        text,
+        ...(quotes.length ? { quotes: quoteSnapshot() } : {}),
+      }
+      if (quotes.length) quotes = []
+      clearDraft()
+      setQueue(assistantQueueEnqueue(queue, item))
+      persist()
+      return true
+    }
+
+    function startSteer(
+      rawText: string,
+      sourceQuotes: AssistantQuote[],
+      options: { fromDraft: boolean; queueItemId?: string },
+    ): boolean {
+      if (closed || phase.kind !== 'generating') return false
+      const text = rawText.trim()
+      if (text === '') return false
+      if (attachments.length > 0) {
+        d.warn(t('ui.ai.attachments.steerBlocked'))
+        return false
+      }
+      if (!valid()) {
+        d.warn(t('ui.ai.batch.changed'))
+        return false
+      }
+      const target = targetNow()
+      if (!target || displayedTarget !== JSON.stringify(target)) {
+        d.warn(t('ui.ai.batch.changed'))
+        return false
+      }
+      const meta = phase.run
+      const interrupted = captureInterruptedLive()
+      const steer: AssistantSteerRecord = {
+        text,
+        ...(sourceQuotes.length ? { quotes: cloneAssistantQuotes(sourceQuotes) } : {}),
+        ...(interrupted.partial !== '' ? { partial: interrupted.partial } : {}),
+        ...(interrupted.tools ? { tools: interrupted.tools } : {}),
+        ...(interrupted.questions ? { questions: interrupted.questions } : {}),
+      }
+      const steers = [...meta.steers, steer]
+      const turnQuotes = cloneAssistantQuotes(meta.quotes)
+      const oldTurnQuotes = assistantTurnQuotes(meta.quotes, meta.steers)
+      const pendingQuotesBefore = cloneAssistantQuotes(quotes)
+      if (options.fromDraft) {
+        if (quotes.length) quotes = []
+        clearDraft()
+      }
+      cancelGenerating = undefined
+      d.cancel(meta.runId)
+      // 旧 run 的迟到回调按 phase 对象身份忽略；新轮同步启动前先回到可校验的 input 态
+      phase = { kind: 'input' }
+      const outcome = dispatchQuestion(meta.question, { quotes: turnQuotes, steers })
+      if (outcome === 'started') {
+        if (options.queueItemId !== undefined) {
+          queue = assistantQueueTake(queue, options.queueItemId).state
+        }
+        persist()
+        refreshQueueViews()
+        return true
+      }
+      queue = assistantQueueAfterOutcome(queue, { kind: 'failed' })
+      inflightQuotes = []
+      if (options.fromDraft) {
+        restoreDraftIfEmpty(assistantSteerTurnText(meta.question, steers))
+        quotes = normalizeAssistantQuotes([...assistantTurnQuotes(turnQuotes, steers), ...quotes])
+      } else {
+        restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
+        quotes = normalizeAssistantQuotes([...oldTurnQuotes, ...pendingQuotesBefore])
+      }
+      persist()
+      if (runtimeRef) sink.syncActiveDraft(runtimeRef, draft)
+      refreshQueueViews()
+      return false
+    }
+
+    function steerDraft(): boolean {
+      if (closed || phase.kind !== 'generating') return false
+      const text = draft.trim()
+      if (text === '') return false
+      return startSteer(text, quoteSnapshot(), { fromDraft: true })
+    }
+
+    function removeQueueItem(itemId: string): void {
+      if (closed) return
+      const removingConfirming = queue.confirming === itemId
+      const next = assistantQueueRemove(queue, itemId)
+      if (next === queue) return
+      if (removingConfirming) consent = invalidateAttachmentConsent(consent)
+      setQueue(next)
+    }
+
+    function updateQueueItem(itemId: string, text: string): boolean {
+      if (closed) return false
+      const trimmed = text.trim()
+      if (trimmed === '') return false
+      if (!queue.items.some(item => item.id === itemId)) return false
+      const next = assistantQueueUpdate(queue, itemId, trimmed)
+      if (next === queue) return true
+      if (queue.confirming === itemId) {
+        consent = invalidateAttachmentConsent(consent)
+        setQueue(assistantQueueCancelConfirming(next, 'cancelled'))
+      } else {
+        setQueue(next)
+      }
+      return true
+    }
+
+    function queueItemNow(itemId: string): boolean {
+      if (closed || queue.confirming !== undefined) return false
+      const item = queue.items.find(entry => entry.id === itemId)
+      if (!item) return false
+      const itemQuotes = cloneAssistantQuotes(item.quotes ?? [])
+      if (phase.kind === 'generating') {
+        return startSteer(item.text, itemQuotes, { fromDraft: false, queueItemId: itemId })
+      }
+      if (phase.kind !== 'input') return false
+      const outcome = dispatchQuestion(item.text, { quotes: itemQuotes, quoteOwner: 'queue', queueItem: item })
+      if (outcome === 'started') {
+        queue = assistantQueueTake(queue, itemId).state
+        persist()
+        refreshQueueViews()
+        return true
+      }
+      if (outcome === 'confirm') {
+        setQueue(assistantQueueMarkConfirming(queue, itemId))
+        return false
+      }
+      setQueue(assistantQueueAfterOutcome(queue, { kind: 'failed' }))
+      return false
+    }
+
+    function resumeQueue(): void {
+      if (closed || queue.confirming !== undefined || queue.items.length === 0) return
+      if (phase.kind === 'generating') {
+        setQueue(assistantQueueArm(queue))
+        return
+      }
+      if (phase.kind !== 'input') return
+      queue = assistantQueueArm(queue)
+      drainQueue()
+    }
+
+    function toolDurationApply(
+      owner: LiveWork,
+      state: AssistantStreamState,
+      event: Extract<AiStreamEvent, { type: 'tool' }>,
+      now: number,
+    ): AssistantStreamState {
+      if (event.status === undefined || event.status === 'running' || event.status === 'awaiting-approval') return state
+      let changed = false
+      const tools = state.tools.map(tool => {
+        if (tool.id !== event.id || typeof tool.ms === 'number') return tool
+        const started = owner.toolStarts.get(event.id) ?? owner.toolNameStarts.get(tool.name)
+        if (started === undefined) return tool
+        changed = true
+        return { ...tool, ms: Math.max(0, now - started) }
+      })
+      return changed ? { ...state, tools } : state
+    }
+
+    function beginLive(runId: string, jsonMode: boolean, run: Phase): LiveWork {
+      stopLive()
+      let unsubscribe: () => void = () => {}
+      const owner: LiveWork = {
+        stream: createAssistantStreamState(),
+        startedAt: Date.now(),
+        runId,
+        jsonMode,
+        toolStarts: new Map(),
+        toolNameStarts: new Map(),
+        cards: [],
+        cleanup: () => unsubscribe(),
+      }
+      unsubscribe = d.onStream?.(runId, raw => {
+        if (live !== owner || phase !== run) return
+        const event = normalizeAiStreamEvent(raw)
+        if (!event) return
+        const now = Date.now()
+        if (event.type === 'tool') {
+          const status = event.status ?? 'running'
+          if (status === 'running' || status === 'awaiting-approval') {
+            if (!owner.toolStarts.has(event.id)) owner.toolStarts.set(event.id, now)
+            if (event.name && !owner.toolNameStarts.has(event.name)) owner.toolNameStarts.set(event.name, now)
+          }
+        }
+        let next = applyAiStreamEvent(owner.stream, event)
+        if (event.type === 'tool') next = toolDurationApply(owner, next, event, now)
+        owner.stream = next
+        if (runtimeRef) sink.streamChanged(runtimeRef)
+      }) ?? (() => {})
+      live = owner
+      return owner
+    }
+
+    function finishLive(owner: LiveWork): {
+      reasoning?: string
+      tools?: AiToolInfo[]
+      workMs: number
+      questions?: AiQuestionCard[]
+    } {
+      const finishedAt = Date.now()
+      owner.finishedAt = finishedAt
+      const reasoning = owner.stream.reasoning.trim()
+      const tools = owner.stream.tools.map(tool => ({ ...tool }))
+      return {
+        ...(reasoning !== '' ? { reasoning } : {}),
+        ...(tools.length ? { tools } : {}),
+        workMs: Math.max(0, finishedAt - owner.startedAt),
+        ...(owner.cards.length ? { questions: owner.cards.map(cloneAiQuestionCard) } : {}),
+      }
+    }
+
+    function persist(touch = true): void {
+      sink.sync(runtime, touch)
+    }
+
+    function refreshAllViews(): void {
+      sink.refreshActive(runtime)
+    }
+
+    function applySnapshot(card: BatchCard): void {
+      const snapshot = viewSnapshot
+      if (!snapshot) return
+      switch (snapshot.kind) {
+        case 'input':
+          card.compose(snapshot.chips, snapshot.sourceCount, snapshot.recipient, snapshot.submit, snapshot.configure, snapshot.remove, snapshot.error, snapshot.totalSources)
+          break
+        case 'generating':
+          card.generating(
+            snapshot.n, snapshot.stop, snapshot.attachmentCount, snapshot.question, snapshot.quotes,
+            snapshot.steers ? cloneAssistantSteers(snapshot.steers) : [],
+          )
+          card.stream(liveSnapshot())
+          break
+        case 'review':
+          card.review(snapshot.review, snapshot.excluded, snapshot.changes, snapshot.apply, snapshot.refresh, snapshot.back, snapshot.close)
+          break
+        case 'submitting':
+          card.submitting()
+          break
+        case 'result':
+          card.finish(snapshot.message, snapshot.close, snapshot.id, snapshot.undo)
+          break
+      }
+      if (snapshot.kind !== 'generating') card.stream(null)
+    }
+
+    function setViewSnapshot(next: ViewSnapshot): void {
+      viewSnapshot = next
+      sink.snapshotChanged(runtime)
+    }
+
+    function showResult(message: string, done: () => void, idValue?: string, undo?: () => void): void {
+      setViewSnapshot({ kind: 'result', message, close: done, ...(idValue ? { id: idValue } : {}), ...(undo ? { undo } : {}) })
+    }
+
+    const aiNow = () => d.ai()
+    const targetNow = () => assistantResolveTarget(aiNow(), selectedModel)
+    const reasoningNow = (): AssistantReasoningState | null => {
+      const target = targetNow()
+      if (!target) {
+        selectedReasoning = reasoningSession(selectedReasoning, '', null)
+        return null
+      }
+      const capability = reasoningCapability(
+        target.config.baseUrl,
+        target.model,
+        target.config.agent,
+        target.config.modelVariants?.[target.model],
+      )
+      selectedReasoning = reasoningSession(selectedReasoning, assistantTargetKey(target), capability)
+      return { capability, selected: selectedReasoning.selected }
+    }
+    const selectReasoning = (value: string) => {
+      const current = reasoningNow()
+      if (current) selectedReasoning = selectReasoningOption(selectedReasoning, value, current.capability)
+      persist()
+      refreshAllViews()
+    }
+
+    const valid = () => !closed && d.writable() && generation === d.blocks.swapCount
+
+    function quoteSnapshot(): AssistantQuote[] {
+      return quotes.map(quote => ({ ...quote }))
+    }
+
+    const quoteAddFailed: AssistantQuoteAddResult = { ok: false, id: '', created: false }
+
+    function quoteInputAllowed(): boolean {
+      if (closed) return false
+      if (phase.kind !== 'input' && phase.kind !== 'generating') {
+        d.warn(t('ui.ai.batch.locked'))
+        return false
+      }
+      if (!valid()) {
+        d.warn(t('ui.ai.batch.changed'))
+        return false
+      }
+      return true
+    }
+
+    function addQuote(text: string): AssistantQuoteAddResult {
+      if (!quoteInputAllowed()) return quoteAddFailed
+      const result = addAssistantQuote(quotes, uuidv7Hex(), text)
+      if (result.status === 'invalid') {
+        d.warn(t('ui.ai.quotes.invalid', { max: ASSISTANT_QUOTE_MAX_CHARS }))
+        return quoteAddFailed
+      }
+      if (result.status === 'limit') {
+        d.warn(t('ui.ai.quotes.limit', { max: ASSISTANT_QUOTE_MAX_COUNT }))
+        return quoteAddFailed
+      }
+      if (result.status === 'duplicate') {
+        const existing = result.quotes.find(quote =>
+          quote.kind !== 'reply' && quote.text === normalizeAssistantQuoteText(text))
+        return existing ? { ok: true, id: existing.id, created: false } : quoteAddFailed
+      }
+      quotes = result.quotes
+      persist()
+      if (runtimeRef) sink.refreshActive(runtimeRef)
+      const added = quotes[quotes.length - 1]
+      return added ? { ok: true, id: added.id, created: true } : quoteAddFailed
+    }
+
+    function setReply(text: string): AssistantQuoteAddResult {
+      if (!quoteInputAllowed()) return quoteAddFailed
+      const result = setAssistantReplyQuote(quotes, uuidv7Hex(), text)
+      if (result.status === 'invalid') {
+        d.warn(t('ui.ai.quotes.invalid', { max: ASSISTANT_QUOTE_MAX_CHARS }))
+        return quoteAddFailed
+      }
+      if (result.status === 'limit') {
+        d.warn(t('ui.ai.quotes.limit', { max: ASSISTANT_QUOTE_MAX_COUNT }))
+        return quoteAddFailed
+      }
+      quotes = result.quotes
+      persist()
+      if (runtimeRef) sink.refreshActive(runtimeRef)
+      const reply = quotes.find(quote => quote.kind === 'reply')
+      return reply ? { ok: true, id: reply.id, created: result.status === 'added' } : quoteAddFailed
+    }
+
+    function updateQuoteComment(quoteId: string, comment: string): boolean {
+      if (!quoteInputAllowed()) return false
+      const result = updateAssistantQuoteComment(quotes, quoteId, comment)
+      if (result.status === 'missing') return false
+      if (result.status === 'too-long') {
+        d.warn(t('ui.ai.quotes.commentTooLong', { max: ASSISTANT_QUOTE_COMMENT_MAX_CHARS }))
+        return false
+      }
+      if (result.status === 'unchanged') return true
+      quotes = result.quotes
+      persist()
+      if (runtimeRef) sink.refreshActive(runtimeRef)
+      return true
+    }
+
+    function removeQuote(quoteId: string): boolean {
+      if (!quoteInputAllowed()) return false
+      const next = removeAssistantQuote(quotes, quoteId)
+      if (next.length === quotes.length) return false
+      quotes = next
+      persist()
+      if (runtimeRef) sink.refreshActive(runtimeRef)
+      return true
+    }
+
+    /** 发送时把待发引用从 composer 摘出、归到本轮消息；停止/失败时由 compose 原样还回。 */
+    function takeQuotesForSend(): AssistantQuote[] {
+      const sent = quoteSnapshot()
+      quotes = []
+      inflightQuotes = sent
+      persist()
+      return sent
+    }
+
+    // Send-target readiness signal for the composer; the recipient hint line itself is gone.
+    const recipient = () => {
+      const target = targetNow()
+      if (!target) {
+        displayedTarget = ''
+        return ''
+      }
+      displayedTarget = JSON.stringify(target)
+      return '1'
+    }
+
+    const realText = (blockId: string) => {
+      const block = d.blocks.find(blockId)
+      return block ? authoredTextOf(block) : undefined
+    }
+    const materialLabelCache = new Map<string, string>()
+    const materialText = (blockId: string) => {
+      const text = realText(blockId)
+      if (text === undefined) return undefined
+      return text.length > batchBudget.maxChars ? t('ui.ai.batch.limit') : text
+    }
+
+    const sourceName = (blockId: string) => {
+      const block = d.kb.get(blockId) ?? d.blocks.find(blockId)
+      if (!block) return ''
+      const name = displayNameOf(block).replace(/\s+/g, ' ').trim()
+      if (name) return name
+      const text = authoredTextOf(block).replace(/\s+/g, ' ').trim()
+      return text.length > 48 ? text.slice(0, 47) + '…' : text
+    }
+    const refLabel = (ref: AssistantMaterialRef) => {
+      const label = sourceName(ref.id) || ref.name || ref.id || t('ui.ai.assistant.untitledBlock')
+      materialLabelCache.set(ref.kind + '\0' + ref.id, label)
+      return label
+    }
+    const materialRefs = (): { id: string; kind: 'page' | 'block'; name: string }[] => {
+      if (materials.refs?.length) {
+        return materials.refs.map(ref => ({ id: ref.id, kind: ref.kind, name: refLabel(ref) }))
+      }
+      if (materials.kind === 'page') {
+        return [{ id: materials.pageId, kind: 'page', name: materials.name }]
+      }
+      return materials.scope.map(({ id: sourceId }) => ({
+        id: sourceId,
+        kind: 'block' as const,
+        name: sourceName(sourceId) || t('ui.ai.assistant.untitledBlock'),
+      }))
+    }
+    const chipsNow = (): AssistantMaterialChip[] => {
+      if (materials.refs?.length) {
+        return materials.refs.map(ref => {
+          const name = refLabel(ref)
+          return { id: ref.id, kind: ref.kind, name, tip: name }
+        })
+      }
+      if (materials.kind === 'page') {
+        return [{
+          id: materials.pageId,
+          kind: 'page',
+          name: t('ui.ai.batch.currentPage', { name: materials.name }),
+          tip: t('ui.ai.batch.page', { name: materials.name }),
+        }]
+      }
+      return materials.scope.map(({ id: sourceId }) => {
+        const name = sourceName(sourceId) || t('ui.ai.assistant.untitledBlock')
+        return { id: sourceId, kind: 'block', name, tip: name }
+      })
+    }
+    const currentPageId = () => materials.kind === 'page' ? materials.pageId : undefined
+
+    const attachmentRecipient = (target: NonNullable<ReturnType<typeof targetNow>>) => {
+      let hostName: string
+      try {
+        hostName = new URL(target.config.baseUrl).origin
+      } catch {
+        hostName = target.config.baseUrl
+      }
+      return { model: target.model, host: hostName }
+    }
+    const noteKeyNow = () => JSON.stringify({
+      page: currentPageId(),
+      refs: materialRefs().map(ref => [ref.kind, ref.id, ref.name]),
+      sources: materials.scope.map(({ id: sourceId }) => [sourceId, realText(sourceId) ?? '']),
+    })
+    const makeAttachmentSnapshot = (question: string): AssistantAttachmentSendSnapshot | null => {
+      const target = targetNow()
+      if (!target) return null
+      return buildAttachmentSendSnapshot({
+        targetKey: assistantTargetKey(target),
+        recipient: attachmentRecipient(target),
+        question,
+        noteKey: noteKeyNow(),
+        noteCount: materials.scope.length,
+        attachments,
+      })
+    }
+
+    function removeMaterial(blockId: string): boolean {
+      if (closed) return false
+      if (phase.kind !== 'input') {
+        d.warn(t('ui.ai.batch.locked'))
+        return false
+      }
+      if (!valid()) {
+        d.warn(t('ui.ai.batch.changed'))
+        return false
+      }
+      const removed = removeAssistantMaterial(materials, blockId)
+      if (!removed) return false
+      materials = {
+        kind: 'explicit',
+        scope: removed.scope,
+        ...(removed.refs ? { refs: removed.refs } : {}),
+      }
+      invalidateConsent()
+      round = undefined
+      excluded.clear()
+      persist()
+      compose()
+      return true
+    }
+
+    function addMaterial(detail: unknown): boolean {
+      if (closed) return false
+      if (phase.kind !== 'input') {
+        d.warn(t('ui.ai.batch.locked'))
+        return false
+      }
+      if (!valid()) {
+        d.warn(t('ui.ai.batch.changed'))
+        return false
+      }
+      const current: AssistantMaterialInput = materials.kind === 'page' && !materials.refs?.length
+        ? { kind: 'page' }
+        : {
+            kind: 'explicit',
+            scope: materials.scope,
+            ...(materials.refs?.length ? { refs: materials.refs } : {}),
+          }
+      let result: ReturnType<typeof addAssistantMaterials>
+      try {
+        result = addAssistantMaterials(d.kb, current, detail)
+      } catch {
+        compose(t('ui.ai.batch.addInvalid'))
+        return false
+      }
+      if (!result.ok) {
+        const key = result.error === 'limit' ? 'ui.ai.batch.materialLimit'
+          : result.error === 'empty' ? 'ui.ai.batch.addEmpty'
+            : result.error === 'scope' ? 'ui.ai.batch.scope' : 'ui.ai.batch.addInvalid'
+        compose(t(key))
+        return false
+      }
+      materials = { kind: 'explicit', scope: result.scope, refs: result.refs }
+      invalidateConsent()
+      round = undefined
+      excluded.clear()
+      persist()
+      compose()
+      return true
+    }
+
+    const assistantError = (e: unknown) => {
+      if (e instanceof BatchIssue) {
+        if (e.code === 'limit') {
+          return attachments.length > 0 ? t('ui.ai.attachments.sendLimit') : t('ui.ai.batch.limit')
+        }
+        if (e.code === 'scope') return t('ui.ai.batch.scope')
+        if (e.code === 'tag') return t('ui.ai.batch.tag')
+        if (e.code === 'changed') return t('ui.ai.batch.changed')
+      }
+      return t('ui.ai.assistant.invalid')
+    }
+
+    const compose = (error = '', retry?: { question: string; review: BatchReview }) => {
+      if (closed) return
+      if (inflightQuotes.length) {
+        quotes = normalizeAssistantQuotes([...inflightQuotes, ...quotes])
+        inflightQuotes = []
+        persist()
+      }
+      stopLive()
+      cancelGenerating = undefined
+      phase = { kind: 'input' }
+      submitRetry = retry
+      materialSnapshot = materials.scope.map(({ id: sourceId }) => ({ id: sourceId, text: materialText(sourceId) ?? '' }))
+      const totalSources = materials.scope.length + attachments.length
+      setViewSnapshot({
+        kind: 'input',
+        chips: chipsNow(),
+        sourceCount: materials.scope.length,
+        recipient,
+        submit: q => {
+          submitFromInput(q)
+        },
+        configure: () => d.configure(),
+        remove: removeMaterial,
+        error,
+        totalSources,
+      })
+    }
+
+    function selectPermission(mode: AssistantPermissionMode): void {
+      if (mode !== 'read' && mode !== 'full') return
+      // 切换模式会推进修订号，使旧批改提案与晚到响应失效；默认完整权限。
+      if (mode === permission.mode) return
+      // 提交中不切权限：中途提交可能被误判取消失败或执行撤销，回执不再同一权限。
+      if (closed || phase.kind === 'submitting' || phase.kind === 'closed') return
+      permission = assistantPermissionSwitch(permission, mode)
+      invalidateConsent()
+      persist()
+      if (phase.kind === 'review' || phase.kind === 'conflict') {
+        const meta = phase.meta
+        excluded.clear()
+        round = undefined
+        if (meta) restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
+        queue = assistantQueueAfterOutcome(queue, { kind: 'cancelled' })
+        compose(t('ui.ai.permission.invalidated'))
+        return
+      }
+      if (phase.kind === 'generating') {
+        const meta = phase.run
+        const cancel = cancelGenerating
+        cancelGenerating = undefined
+        settleQueueAfterRun(meta, 'cancelled')
+        if (meta.quoteOwner !== 'queue') restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
+        compose(t('ui.ai.permission.invalidated'))
+        persist()
+        cancel?.()
+        return
+      }
+      if (phase.kind === 'input') compose()
+    }
+
+    function importAttachments(files: readonly AssistantAttachmentRawFile[]): AssistantAttachmentSummary[] {
+      if (closed) return []
+      if (phase.kind !== 'input') {
+        d.warn(t('ui.ai.batch.locked'))
+        return []
+      }
+      if (!valid()) {
+        d.warn(t('ui.ai.batch.changed'))
+        return []
+      }
+      invalidateConsent()
+      const before = attachments.length
+      const result = importAssistantAttachments(attachments, files)
+      if (!result.ok) {
+        attachmentError = attachmentImportErrorText(result.error)
+        compose()
+        return []
+      }
+      attachments = result.attachments
+      attachmentError = ''
+      round = undefined
+      excluded.clear()
+      persist()
+      compose()
+      return attachmentSummaries(attachments.slice(before))
+    }
+
+    async function importLocalPaths(paths: readonly string[]): Promise<AssistantAttachmentSummary[]> {
+      if (closed) return []
+      if (phase.kind !== 'input') {
+        d.warn(t('ui.ai.batch.locked'))
+        return []
+      }
+      if (!valid()) {
+        d.warn(t('ui.ai.batch.changed'))
+        return []
+      }
+      if (!d.readAttachmentPath) {
+        attachmentError = t('ui.ai.attachments.err.pathUnavailable')
+        compose()
+        return []
+      }
+      const read = d.readAttachmentPath
+      const raw: AssistantAttachmentRawFile[] = []
+      let firstError: AssistantAttachmentImportError | null = null
+      for (const path of paths) {
+        const result = await read(path).catch(() => ({ ok: false as const, error: { code: 'unreadable' as const, name: path } }))
+        if (result.ok) raw.push(result.raw)
+        else if (!firstError) firstError = result.error
+      }
+      if (closed) return []
+      if (firstError) {
+        attachmentError = attachmentImportErrorText(firstError)
+        compose()
+        return []
+      }
+      return raw.length ? importAttachments(raw) : []
+    }
+
+    function pruneInvalidMaterials(): boolean {
+      if (closed || phase.kind !== 'input' || !materials.refs?.length) return false
+      const input: AssistantMaterialInput = { kind: 'explicit', scope: materials.scope, refs: materials.refs }
+      const pruned = pruneAssistantMaterials(d.kb, input)
+      if (!pruned) return false
+      let nextDraft = draft
+      for (const ref of pruned.removed) {
+        const cached = materialLabelCache.get(ref.kind + '\0' + ref.id)
+        for (const name of new Set([ref.name, cached ?? ''].filter(name => name.trim() !== ''))) {
+          const token = assistantMentionPlaceholder(name)
+          if (token) nextDraft = removeAssistantInlinePlaceholder(nextDraft, token).value
+        }
+        materialLabelCache.delete(ref.kind + '\0' + ref.id)
+      }
+      materials = {
+        kind: 'explicit',
+        scope: pruned.scope,
+        ...(pruned.refs?.length ? { refs: pruned.refs } : {}),
+      }
+      if (nextDraft !== draft) {
+        draft = nextDraft.slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+        sink.syncActiveDraft(runtime, draft)
+      }
+      invalidateConsent()
+      round = undefined
+      excluded.clear()
+      persist()
+      compose()
+      return true
+    }
+
+    function removeAttachment(attachmentId: string): void {
+      if (closed) return
+      if (phase.kind !== 'input') {
+        d.warn(t('ui.ai.batch.locked'))
+        return
+      }
+      if (!valid()) {
+        d.warn(t('ui.ai.batch.changed'))
+        return
+      }
+      const next = attachments.filter(item => item.id !== attachmentId)
+      if (next.length === attachments.length) return
+      attachments = next
+      attachmentError = ''
+      invalidateConsent()
+      round = undefined
+      excluded.clear()
+      persist()
+      compose()
+    }
+
+    function confirmAttachmentSend(): void {
+      if (closed || phase.kind !== 'input' || consent.status !== 'pending') return
+      const snapshot = consent.snapshot
+      const current = makeAttachmentSnapshot(snapshot.question)
+      const result = confirmAttachmentConsent(consent, current ? attachmentConsentKey(current) : '')
+      consent = result.state
+      const confirmingId = queue.confirming
+      if (!result.allowed || !valid()) {
+        if (confirmingId !== undefined) setQueue(assistantQueueCancelConfirming(queue, 'failed'))
+        if (!closed) compose(t('ui.ai.attachments.confirmInvalid'))
+        return
+      }
+      const queued = confirmingId !== undefined ? queue.items.find(item => item.id === confirmingId) : undefined
+      void askQuestion(snapshot.question, confirmingId !== undefined
+        ? { quotes: cloneAssistantQuotes(queued?.quotes ?? []), quoteOwner: 'queue', ...(queued ? { queueItem: queued } : {}) }
+        : {})
+      if ((phase as Phase).kind !== 'generating') {
+        if (confirmingId !== undefined) setQueue(assistantQueueAfterOutcome(queue, { kind: 'failed' }))
+        return
+      }
+      if (confirmingId !== undefined) {
+        queue = assistantQueueArm(assistantQueueTake(queue, confirmingId).state)
+        refreshQueueViews()
+      }
+      if (confirmingId === undefined && draft.trim() === snapshot.question.trim()) clearDraft()
+      persist()
+    }
+
+    function cancelAttachmentSend(): void {
+      if (consent.status === 'idle' && queue.confirming === undefined) return
+      if (consent.status !== 'idle') consent = cancelAttachmentConsent(consent)
+      if (queue.confirming !== undefined) {
+        queue = assistantQueueCancelConfirming(queue, 'cancelled')
+        refreshQueueViews()
+      }
+      if (!closed) compose()
+    }
+
+    function invalidateAttachmentSend(): void {
+      invalidateConsent()
+    }
+
+    const preview = async (question: string, action: { kind: 'send'; previous: BatchReview | undefined }
+      | { kind: 'refresh'; previous: BatchReview }, options: SendAttemptOptions = {}) => {
+      if (action.kind === 'send' ? phase.kind !== 'input' : (phase.kind !== 'conflict' || phase.review !== action.previous)) return
+      const grant = assistantPermissionGrant(permission)
+      if (!assistantPermissionAllows(permission, 'batch') || grant === null) {
+        return compose(t('ui.ai.permission.readOnlyBlocked'))
+      }
+      if (attachments.length > 0) {
+        invalidateConsent()
+        return compose(t('ui.ai.attachments.readOnly'))
+      }
+      const { previous } = action
+      const target = targetNow()
+      if (!target || !valid()) return compose(t('ui.ai.batch.changed'))
+      const model = JSON.stringify(target)
+      if (displayedTarget !== model) return compose(t('ui.ai.batch.changed'))
+      const authorized = () => valid() && assistantPermissionGrantValid(permission, grant)
+        && JSON.stringify(targetNow()) === model
+      const frozenReasoning = action.kind === 'send' ? reasoningNow()?.selected ?? '' : ''
+      const steers = options.steers?.length ? cloneAssistantSteers(options.steers) : undefined
+      const quoteOwner: GeneratingRunMeta['quoteOwner'] = action.kind === 'send'
+        ? (options.quoteOwner ?? (steers?.length ? 'turn' : options.quotes !== undefined ? 'queue' : 'composer'))
+        : 'composer'
+      let sentQuotes: AssistantQuote[] = []
+      if (action.kind === 'send') {
+        if (options.quotes !== undefined || steers?.length) {
+          sentQuotes = cloneAssistantQuotes(options.quotes ?? [])
+          inflightQuotes = assistantTurnQuotes(sentQuotes, steers)
+        } else {
+          sentQuotes = takeQuotesForSend()
+        }
+      }
+      const runId = uuidv7Hex()
+      const meta: GeneratingRunMeta = {
+        runId, kind: 'batch', question,
+        quotes: cloneAssistantQuotes(action.kind === 'send' ? sentQuotes : options.quotes ?? []),
+        steers: steers ?? [], quoteOwner,
+        ...(options.queueItem ? { originQueueItem: cloneAssistantQueueItem(options.queueItem) } : {}),
+      }
+      const run = phase = { kind: 'generating', run: meta }
+      try {
+        const included = assistantRefs(materials.scope)
+        if (!included.length) {
+          return failRun(t(materialRefs().length ? 'ui.ai.batch.noWritable' : 'ui.ai.batch.scope'), meta)
+        }
+        if (included.some(source => assistantSourceIssue(d.kb, source, currentPageId()))) {
+          return failRun(t('ui.ai.batch.scope'), meta)
+        }
+        round = undefined
+        const input = batchInput(d.kb, included, question, previous?.input.tag.id, sentQuotes, skillsNow())
+        let review: BatchReview
+        if (action.kind === 'refresh') {
+          const refreshed = refreshBatch(input, action.previous)
+          if (!refreshed) {
+            restoreDraftIfEmpty(assistantSteerTurnText(question, steers ?? []))
+            queue = assistantQueueAfterOutcome(queue, { kind: 'failed' })
+            return compose(t('ui.ai.batch.reanalyze'), { question, review: action.previous })
+          }
+          review = refreshed
+        } else {
+          const owner = beginLive(runId, true, run)
+          const stopStream = () => {
+            if (live === owner) stopLive()
+          }
+          cancelGenerating = () => {
+            stopStream()
+            d.cancel(runId)
+          }
+          setViewSnapshot({
+            kind: 'generating',
+            n: included.length,
+            stop: () => {
+              if (phase !== run) return
+              cancelGenerating = undefined
+              stopStream()
+              d.cancel(runId)
+              failRun('', meta, 'stopped')
+            },
+            attachmentCount: 0,
+            quotes: cloneAssistantQuotes(sentQuotes),
+            ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
+          })
+          const steeredInput = steers?.length
+            ? withAssistantSteerPrompt(input, steers, 'batch', 65536)
+            : input
+          let reply: { ok?: boolean; text?: string; reason?: string } | null
+          try {
+            reply = await d.ask(
+              target, steeredInput.prompt.system, steeredInput.prompt.user, runId,
+              frozenReasoning || undefined, true, 'none', undefined, Boolean(d.onStream),
+            )
+          } catch (error) {
+            stopStream()
+            throw error
+          }
+          if (phase !== run) return
+          cancelGenerating = undefined
+          stopStream()
+          if (!authorized()) return failRun(t('ui.ai.batch.changed'), meta)
+          if (!reply?.ok || typeof reply.text !== 'string') return failRun(d.failure(reply?.reason), meta)
+          try {
+            review = parseBatch(input, reply.text)
+          } catch (error) {
+            return failRun(t(error instanceof BatchIssue ? `ui.ai.batch.${error.code}` : 'ui.ai.batch.invalid'), meta)
+          }
+          if (previous) {
+            const changed = new Set(changedInputs(d.kb, previous.input))
+            if (!changed.has(input.tag.id) && input.defs.every(def => !changed.has(def.id))) {
+              review.rows = review.rows.map(row => changed.has(row.id) ? row :
+                previous.rows.find(old => old.id === row.id) ?? row)
+            }
+          }
+          // 预览完成后进入审阅/提交：暂停队列，避免在审阅或写事务中自动发射下一条
+          queue = assistantQueueAfterOutcome(queue, { kind: 'review' })
+        }
+        const leaveReview = (): void => {
+          restoreDraftIfEmpty(assistantSteerTurnText(meta.question, steers ?? []))
+          queue = assistantQueueAfterOutcome(queue, { kind: 'cancelled' })
+          compose()
+        }
+        const present = (conflicts: string[], stale = false) => {
+          phase = { kind: conflicts.length ? 'conflict' : 'review', review, meta }
+          setViewSnapshot({
+            kind: 'review',
+            review,
+            excluded,
+            changes: conflicts,
+            apply: () => void submit(),
+            refresh: stale ? null : () => void preview(question, { kind: 'refresh', previous: review }, { steers: meta.steers, quotes: meta.quotes }),
+            back: leaveReview,
+            close: leaveReview,
+          })
+        }
+        const submit = async () => {
+          if (phase.kind !== 'review' || phase.review !== review) return
+          if (!authorized()) return compose(t('ui.ai.batch.changed'))
+          phase = { kind: 'submitting' }
+          setViewSnapshot({ kind: 'submitting' })
+          const result = await applyBatch({ ...d, send }, structuredClone(review), new Set(excluded),
+            d.libraryId, uuidv7Hex(), authorized).catch(() => ({ status: 'unknown' as const }))
+          if (result.status === 'conflict') {
+            if (!authorized()) return compose(t('ui.ai.batch.changed'))
+            const local = changedInputs(d.kb, input, result.ids)
+            return present(result.ids, local.length !== result.ids.length)
+          }
+          phase = { kind: 'result' }
+          inflightQuotes = []
+          if (result.status !== 'applied') {
+            showResult(t(result.status === 'failed' ? 'ui.ai.batch.failed' : 'ui.ai.batch.unknown'), () => {
+              restoreDraftIfEmpty(assistantSteerTurnText(meta.question, steers ?? []))
+              quotes = normalizeAssistantQuotes([...assistantTurnQuotes(meta.quotes, steers), ...quotes])
+              compose()
+            }, review.rows[0]?.id)
+            return
+          }
+          showResult(t('ui.ai.batch.applied', { n: result.ids.length }), () => compose(), result.ids[0], async () => {
+            if (phase.kind !== 'result') return
+            phase = { kind: 'submitting' }
+            setViewSnapshot({ kind: 'submitting' })
+            const ok = await result.undo().catch(() => false)
+            phase = { kind: 'result' }
+            showResult(t(ok ? 'ui.ai.batch.undone' : 'ui.ai.batch.undoUnavailable'), () => compose(), result.ids[0])
+          })
+        }
+        const conflicts = changedInputs(d.kb, input)
+        if (!conflicts.length && permission.mode === 'full') {
+          // Full access auto-applies a conflict-free proposal; conflicts still stop for review.
+          phase = { kind: 'review', review, meta }
+          await submit()
+        } else {
+          present(conflicts)
+        }
+      } catch (e) {
+        if (phase === run) failRun(t(e instanceof BatchIssue ? `ui.ai.batch.${e.code}` : 'ui.ai.batch.invalid'), meta)
+      }
+    }
+
+    const askQuestion = async (question: string, options: SendAttemptOptions = {}) => {
+      if (phase.kind !== 'input') return
+      const target = targetNow()
+      if (!target || !valid()) return compose(t('ui.ai.batch.changed'))
+      const model = JSON.stringify(target)
+      if (displayedTarget !== model) return compose(t('ui.ai.batch.changed'))
+      const revision = assistantPermissionRevision(permission)
+      const authorized = () => valid() && assistantPermissionRevisionCurrent(permission, revision)
+        && JSON.stringify(targetNow()) === model
+      const steers = options.steers?.length ? cloneAssistantSteers(options.steers) : undefined
+      const quoteOwner: GeneratingRunMeta['quoteOwner'] = options.quoteOwner
+        ?? (steers?.length ? 'turn' : options.quotes !== undefined ? 'queue' : 'composer')
+      let sentQuotes: AssistantQuote[] = []
+      let sentTaken = false
+      const beginSend = (): AssistantQuote[] => {
+        if (!sentTaken) {
+          sentTaken = true
+          if (options.quotes !== undefined || steers?.length) {
+            sentQuotes = cloneAssistantQuotes(options.quotes ?? [])
+            inflightQuotes = assistantTurnQuotes(sentQuotes, steers)
+          } else {
+            sentQuotes = takeQuotesForSend()
+          }
+        }
+        return sentQuotes
+      }
+      const failSetup = (message: string): void => {
+        if (quoteOwner === 'queue') {
+          inflightQuotes = []
+          queue = assistantQueueAfterOutcome(queue, { kind: 'failed' })
+        }
+        compose(message)
+      }
+
+      const included = assistantRefs(materials.scope)
+      const pageId = currentPageId()
+      const references = materialRefs()
+      const sentMentions: AssistantSessionMention[] = references.map(ref => ({ id: ref.id, kind: ref.kind, name: ref.name }))
+      const sentAttachments: AssistantSessionMessageAttachment[] = attachments.map(item => ({
+        id: item.id,
+        name: item.name,
+        kind: item.kind,
+        size: item.size,
+        placeholder: attachmentPlaceholderOf(item),
+        ...(item.kind === 'image' && item.mime ? { mime: item.mime } : {}),
+        ...(item.kind === 'image' && item.dataUrl ? { dataUrl: item.dataUrl } : {}),
+      }))
+      const imagePayloads = attachments
+        .map(item => assistantAttachmentImagePayload(item))
+        .filter((item): item is { mime: string; dataUrl: string } => item !== null)
+      const textAttachments = attachments.filter(item => item.kind !== 'image')
+      const hasImages = imagePayloads.length > 0
+      const hasTextAttachments = textAttachments.length > 0
+      const intent = assistantIntent(question)
+      const includedIssues = included.some(source => assistantSourceIssue(d.kb, source, pageId))
+      const real = included.map(({ ref, id: sourceId }) => ({ ref, id: sourceId, text: realText(sourceId) }))
+      const missingText = real.some(source => source.text === undefined)
+      const hasTextNotes = !missingText && real.some(source => (source.text ?? '').trim() !== '')
+      const notes = [
+        ...real.filter(source => (source.text ?? '').trim() !== '').map(source => ({
+          name: sourceName(source.id) || t('ui.ai.assistant.untitledBlock'),
+          text: source.text!,
+        })),
+        ...textAttachments.map(item => ({ name: item.name, text: item.text })),
+      ]
+
+      const runChat = async (
+        chat: AssistantChatPrompt,
+        sourceCount: number,
+        attachmentCount: number,
+        images: readonly { mime: string; dataUrl: string }[],
+        mcpScope: 'read' | 'approval' | 'write',
+      ) => {
+        const frozenReasoning = reasoningNow()?.selected ?? ''
+        const runId = uuidv7Hex()
+        const meta: GeneratingRunMeta = {
+          runId, kind: 'chat', question,
+          quotes: cloneAssistantQuotes(sentQuotes), steers: steers ?? [], quoteOwner,
+          ...(options.queueItem ? { originQueueItem: cloneAssistantQueueItem(options.queueItem) } : {}),
+        }
+        const run = phase = { kind: 'generating', run: meta }
+        const owner = beginLive(runId, false, run)
+        const stopStream = () => {
+          if (live === owner) stopLive()
+        }
+        const stopRun = () => {
+          cancelGenerating = undefined
+          if (live === owner) {
+            cancelLiveCards(owner, 'stopped')
+            if (!closed && owner.cards.length > 0) {
+              const work = finishLive(owner)
+              turns.push({
+                question, text: '', sources: [],
+                ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
+                ...(sentMentions.length ? { mentions: sentMentions } : {}),
+                ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
+                ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
+                ...work,
+              })
+              if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
+              persist()
+            }
+            stopStream()
+          }
+          d.cancel(runId)
+        }
+        cancelGenerating = stopRun
+        setViewSnapshot({
+          kind: 'generating',
+          n: sourceCount,
+          stop: () => {
+            if (phase !== run) return
+            stopRun()
+            failRun('', meta, 'stopped')
+          },
+          attachmentCount,
+          question,
+          quotes: cloneAssistantQuotes(sentQuotes),
+          ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
+        })
+        try {
+          const reply = await d.ask(
+            target, chat.prompt.system, chat.prompt.user, runId, frozenReasoning || undefined,
+            false, mcpScope, images, Boolean(d.onStream),
+          )
+          if (phase !== run) return
+          cancelGenerating = undefined
+          stopStream()
+          if (!authorized()) return failRun(t('ui.ai.batch.changed'), meta)
+          if (!reply?.ok || typeof reply.text !== 'string') return failRun(d.failure(reply?.reason), meta)
+          if (included.some(source => assistantSourceIssue(d.kb, source, pageId))) {
+            return failRun(t('ui.ai.batch.scope'), meta)
+          }
+          const answer = parseAssistantChat(reply.text)
+          const work = finishLive(owner)
+          round = {
+            question,
+            answer,
+            target: assistantTargetKey(target),
+            material: assistantMaterialKey([]),
+          }
+          turns.push({
+            question, text: answer, sources: [],
+            ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
+            ...(sentMentions.length ? { mentions: sentMentions } : {}),
+            ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
+            ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
+            ...work,
+          })
+          if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
+          inflightQuotes = []
+          persist()
+          completeRunSuccess()
+        } catch (e) {
+          stopStream()
+          if (phase === run) failRun(assistantError(e), meta)
+        }
+      }
+
+      if (intent !== 'qa') {
+        if (attachments.length > 0) return compose(t('ui.ai.attachments.readOnly'))
+        if (!assistantPermissionAllows(permission, 'batch')) return compose(t('ui.ai.permission.readOnlyBlocked'))
+        if (target.config.agent === undefined) {
+          if (intent === 'batch') return preview(question, { kind: 'send', previous: undefined }, options)
+          return compose(t('ui.ai.assistant.editNeedsTools'))
+        }
+        if (includedIssues) return compose(t('ui.ai.batch.scope'))
+        if (missingText) return compose(t('ui.ai.batch.changed'))
+        const scope = assistantPermissionMcpScope(permission.mode)
+        const quotesForSend = beginSend()
+        let chat: AssistantChatPrompt
+        try {
+          const context = {
+            references,
+            notes,
+            attachments: attachments.map(item => item.name),
+            quotes: quotesForSend,
+            tools: { scope, edit: true as const },
+            skills: skillsNow(),
+          }
+          chat = steers?.length
+            ? buildAssistantSteeredChatInput(question, turns, context, steers)
+            : assistantChatInput(question, turns, context)
+        } catch (e) {
+          return failSetup(assistantError(e))
+        }
+        await runChat(chat, included.length, 0, [], scope)
+        return
+      }
+
+      const useChat = hasImages || (!hasTextAttachments && !hasTextNotes)
+      if (useChat) {
+        if (includedIssues) return compose(t('ui.ai.batch.scope'))
+        if (missingText) return compose(t('ui.ai.batch.changed'))
+        const quotesForSend = beginSend()
+        let chat: AssistantChatPrompt
+        try {
+          const context = {
+            references,
+            notes,
+            attachments: attachments.map(item => item.name),
+            ...(target.config.agent !== undefined
+              ? { tools: { scope: assistantPermissionMcpScope(permission.mode) } }
+              : {}),
+            quotes: quotesForSend,
+            skills: skillsNow(),
+          }
+          chat = steers?.length
+            ? buildAssistantSteeredChatInput(question, turns, context, steers)
+            : assistantChatInput(question, turns, context)
+        } catch (e) {
+          return failSetup(assistantError(e))
+        }
+        await runChat(
+          chat,
+          hasImages ? imagePayloads.length : included.length,
+          hasImages ? imagePayloads.length : 0,
+          imagePayloads,
+          assistantPermissionMcpScope(permission.mode),
+        )
+        return
+      }
+      let input: AssistantPrompt
+      let askPrompt: { system: string; user: string }
+      try {
+        if (includedIssues) return compose(t('ui.ai.batch.scope'))
+        if (missingText) return compose(t('ui.ai.batch.changed'))
+        const quotesForSend = beginSend()
+        const noteSources = real.map(({ ref, id: sourceId, text }) => ({ ref, id: sourceId, text: text! }))
+        const attachmentSources = textAttachments.map((attachment, index) => ({
+          ref: String(noteSources.length + index + 1),
+          id: assistantAttachmentSourceId(attachment.id),
+          text: attachment.text,
+          name: attachment.name,
+          attachment: true as const,
+        }))
+        const sources = [...noteSources, ...attachmentSources]
+        const material = sources.map(({ id: sourceId, text }) => ({ id: sourceId, text }))
+        const previous = assistantPreviousRound(round, target, material)
+        if (round && !previous) round = undefined
+        input = assistantInput(sources, question, previous, references, quotesForSend, skillsNow())
+        const steeredInput = steers?.length
+          ? withAssistantSteerPrompt(input, steers, 'qa', 65536)
+          : input
+        askPrompt = steeredInput.prompt
+      } catch (e) {
+        return failSetup(assistantError(e))
+      }
+
+      const material = input.sources.map(({ id: sourceId, text }) => ({ id: sourceId, text }))
+      const frozenReasoning = reasoningNow()?.selected ?? ''
+      const runId = uuidv7Hex()
+      const meta: GeneratingRunMeta = {
+        runId, kind: 'material', question,
+        quotes: cloneAssistantQuotes(sentQuotes), steers: steers ?? [], quoteOwner,
+        ...(options.queueItem ? { originQueueItem: cloneAssistantQueueItem(options.queueItem) } : {}),
+      }
+      const run = phase = { kind: 'generating', run: meta }
+      const owner = beginLive(runId, true, run)
+      const stopStream = () => {
+        if (live === owner) stopLive()
+      }
+      cancelGenerating = () => {
+        stopStream()
+        d.cancel(runId)
+      }
+      setViewSnapshot({
+        kind: 'generating',
+        n: input.sources.length,
+        stop: () => {
+          if (phase !== run) return
+          cancelGenerating = undefined
+          stopStream()
+          d.cancel(runId)
+          failRun('', meta, 'stopped')
+        },
+        attachmentCount: input.sources.filter(source => source.attachment === true).length,
+        question,
+        quotes: cloneAssistantQuotes(sentQuotes),
+        ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
+      })
+      try {
+        const reply = await d.ask(
+          target, askPrompt.system, askPrompt.user, runId, frozenReasoning || undefined,
+          true, 'none', undefined, Boolean(d.onStream),
+        )
+        if (phase !== run) return
+        cancelGenerating = undefined
+        stopStream()
+        if (!authorized()) return failRun(t('ui.ai.batch.changed'), meta)
+        if (!reply?.ok || typeof reply.text !== 'string') return failRun(d.failure(reply?.reason), meta)
+        const stale = input.sources.some(source => {
+          if (source.attachment === true) {
+            const currentAttachment = textAttachments.find(item => assistantAttachmentSourceId(item.id) === source.id)
+            return !currentAttachment || currentAttachment.name !== source.name || currentAttachment.text !== source.text
+          }
+          const from = included.find(entry => entry.id === source.id)
+          return !from || assistantSourceIssue(d.kb, from, pageId) !== null || realText(source.id) !== source.text
+        })
+        if (stale) return failRun(t('ui.ai.batch.changed'), meta)
+        const parsed = parseAssistant(input, reply.text)
+        const answer = parsed.answer
+        const work = finishLive(owner)
+        round = {
+          question,
+          answer,
+          target: assistantTargetKey(target),
+          material: assistantMaterialKey(material),
+        }
+        turns.push({
+          question, text: answer, sources: parsed.sources,
+          ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
+          ...(sentMentions.length ? { mentions: sentMentions } : {}),
+          ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
+          ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
+          ...work,
+        })
+        if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
+        inflightQuotes = []
+        persist()
+        completeRunSuccess()
+      } catch (e) {
+        stopStream()
+        if (phase === run) failRun(assistantError(e), meta)
+      }
+    }
+
+    function questionRequested(request: { id: string; runId: string; questions: unknown }): boolean {
+      if (closed || phase.kind !== 'generating' || !live || live.runId !== request.runId) return false
+      if (live.cards.some(card => card.id === request.id)) return true
+      if (live.cards.length >= AI_QUESTION_CARDS_MAX) return false
+      const parsed = normalizeAiQuestionRequest({ questions: request.questions })
+      if (!parsed.ok) return false
+      live.cards.push({
+        id: request.id,
+        questions: parsed.value.questions,
+        status: 'pending',
+        askedAt: Date.now(),
+      })
+      if (runtimeRef) host.streamChanged(runtimeRef)
+      return true
+    }
+
+    function questionResolved(id: string, status: 'cancelled' | 'expired', reason?: string): boolean {
+      if (!live) return false
+      const card = live.cards.find(entry => entry.id === id && entry.status === 'pending')
+      if (!card) return false
+      card.status = status
+      if (reason === 'timeout' || reason === 'cancelled' || reason === 'session-changed' || reason === 'stopped') {
+        card.reason = reason
+      } else if (status === 'cancelled') {
+        card.reason = 'cancelled'
+      } else if (card.reason !== undefined) {
+        delete card.reason
+      }
+      if (runtimeRef) host.streamChanged(runtimeRef)
+      return true
+    }
+
+    function answerQuestion(id: string, answers: readonly AiQuestionAnswer[]): boolean {
+      if (closed || phase.kind !== 'generating' || !live) return false
+      const card = live.cards.find(entry => entry.id === id && entry.status === 'pending')
+      if (!card) return false
+      const parsed = normalizeAiQuestionAnswers(answers, card.questions)
+      if (!parsed.ok) return false
+      card.status = 'answered'
+      card.answers = parsed.value
+      delete card.reason
+      d.respondQuestion?.(id, { status: 'answered', answers: parsed.value })
+      if (runtimeRef) host.streamChanged(runtimeRef)
+      return true
+    }
+
+    function cancelPendingQuestions(reason: AiQuestionReason): void {
+      if (!closed && live) cancelLiveCards(live, reason)
+    }
+
+    const runtime: SessionRuntime = {
+      id,
+      createdAt,
+      stable: () => ({
+        draft: draft.slice(0, ASSISTANT_SESSION_DRAFT_MAX),
+        messages: cloneTurns(turns),
+        materials: cloneMaterials(materials),
+        attachments: cloneAttachments(attachments),
+        selectedModel: selectedModel ?? '',
+        permission: permission.mode,
+        reasoningTarget: selectedReasoning.target,
+        reasoningSelected: selectedReasoning.selected,
+        quotes: quoteSnapshot(),
+      }),
+      phase: () => phase,
+      applyToCard: card => applySnapshot(card),
+      workSnapshot: () => {
+        if (live) return liveSnapshot()
+        const last = turns[turns.length - 1]
+        if (!last || (!last.reasoning && !last.tools?.length && last.workMs === undefined)) return null
+        return {
+          text: last.text,
+          reasoning: last.reasoning ?? '',
+          tools: last.tools ?? [],
+          active: false,
+          ...(last.workMs !== undefined ? { workMs: last.workMs } : {}),
+        }
+      },
+      questionRequested,
+      questionResolved,
+      answerQuestion,
+      cancelPendingQuestions,
+      initialize: error => compose(error),
+      draft: () => draft,
+      draftChanged: value => {
+        draft = value.slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+        persist()
+        sink.syncActiveDraft(runtime, draft)
+      },
+      history: () => turns,
+      selectedModel: () => selectedModel,
+      selectModel: value => {
+        selectedModel = value || undefined
+        invalidateConsent()
+        reasoningNow()
+        persist()
+        refreshAllViews()
+      },
+      addMaterial,
+      removeMaterial,
+      pruneInvalidMaterials,
+      reasoning: reasoningNow,
+      selectReasoning,
+      permission: () => permission,
+      selectPermission,
+      attachments: () => ({
+        items: attachmentSummaries(attachments),
+        error: attachmentError,
+        consent,
+      }),
+      importAttachments,
+      importLocalPaths,
+      removeAttachment,
+      confirmAttachmentSend,
+      cancelAttachmentSend,
+      invalidateAttachmentSend,
+      quotes: () => quoteSnapshot(),
+      addQuote,
+      setReply,
+      updateQuoteComment,
+      removeQuote,
+      queue: () => queueSnapshot(),
+      enqueueDraft: () => enqueueDraft(),
+      steerDraft: () => steerDraft(),
+      removeQueueItem: itemId => removeQueueItem(itemId),
+      updateQueueItem: (itemId, text) => updateQueueItem(itemId, text),
+      queueItemNow: itemId => queueItemNow(itemId),
+      resumeQueue: () => resumeQueue(),
+      destroy: () => {
+        if (closed) return
+        closed = true
+        stopLive()
+        const cancel = cancelGenerating
+        cancelGenerating = undefined
+        cancel?.()
+        queue = createAssistantQueue()
+        phase = { kind: 'closed' }
+        viewSnapshot = null
+      },
+    }
+    runtimeRef = runtime
+    return runtime
+  }
+
+  const emptyAttachments: AttachmentsSnapshot = {
+    items: [],
+    error: '',
+    consent: IDLE_ATTACHMENT_CONSENT,
+  }
+
+  const controls: AssistantControls = {
+    newSession: () => newSession(),
+    configure: view => {
+      if (view === 'dock') collapseSide(false, 'close')
+      d.configure()
+    },
+    collapseSide: () => collapseSide(),
+    expandToTab: () => expandToTab(),
+    backToSidebar: () => backToSidebar(),
+    closeTabView: () => closeTabView(),
+    draft: () => activeRuntime()?.draft() ?? '',
+    draftChanged: value => {
+      activeRuntime()?.draftChanged(value)
+    },
+    history: () => activeRuntime()?.history() ?? [],
+    models: () => assistantModelChoices(d.ai()),
+    selected: () => assistantSelectedValue(d.ai(), activeRuntime()?.selectedModel()),
+    select: value => {
+      const next = withRecentModel(d.ai(), value)
+      if (next !== d.ai()) d.saveAi(next)
+      activeRuntime()?.selectModel(value)
+    },
+    favoriteModels: () => d.ai().favoriteModels ?? [],
+    recentModels: () => d.ai().recentModels ?? [],
+    toggleFavorite: value => {
+      const ai = d.ai()
+      const favorites = toggleFavoriteModel(ai.favoriteModels, value)
+      const next: AiPrefs = { ...ai }
+      if (favorites.length > 0) next.favoriteModels = favorites
+      else delete next.favoriteModels
+      d.saveAi(next)
+      for (const card of allCards()) card.refreshFromControls()
+    },
+    addMaterial: detail => activeRuntime()?.addMaterial(detail) ?? false,
+    removeMaterial: blockId => activeRuntime()?.removeMaterial(blockId) ?? false,
+    reasoning: () => activeRuntime()?.reasoning() ?? null,
+    selectReasoning: value => {
+      activeRuntime()?.selectReasoning(value)
+    },
+    permission: () => activeRuntime()?.permission() ?? defaultAssistantPermission(),
+    selectPermission: mode => {
+      activeRuntime()?.selectPermission(mode)
+    },
+    skills: () => skillsNow(),
+    attachments: () => activeRuntime()?.attachments() ?? emptyAttachments,
+    importAttachments: files => activeRuntime()?.importAttachments(files) ?? [],
+    importLocalPaths: paths => activeRuntime()?.importLocalPaths(paths) ?? Promise.resolve([]),
+    removeAttachment: attachmentId => {
+      activeRuntime()?.removeAttachment(attachmentId)
+    },
+    confirmAttachmentSend: () => {
+      activeRuntime()?.confirmAttachmentSend()
+    },
+    cancelAttachmentSend: () => {
+      activeRuntime()?.cancelAttachmentSend()
+    },
+    invalidateAttachmentSend: () => {
+      activeRuntime()?.invalidateAttachmentSend()
+    },
+    quotes: () => activeRuntime()?.quotes() ?? [],
+    addQuote: text => activeRuntime()?.addQuote(text) ?? { ok: false, id: '', created: false },
+    setReply: text => activeRuntime()?.setReply(text) ?? { ok: false, id: '', created: false },
+    updateQuoteComment: (quoteId, comment) => activeRuntime()?.updateQuoteComment(quoteId, comment) === true,
+    removeQuote: quoteId => activeRuntime()?.removeQuote(quoteId) === true,
+    queue: () => activeRuntime()?.queue() ?? createAssistantQueue(),
+    enqueueDraft: () => activeRuntime()?.enqueueDraft() === true,
+    steerDraft: () => activeRuntime()?.steerDraft() === true,
+    removeQueueItem: sessionItemId => activeRuntime()?.removeQueueItem(sessionItemId),
+    updateQueueItem: (sessionItemId, text) => activeRuntime()?.updateQueueItem(sessionItemId, text) === true,
+    queueItemNow: sessionItemId => activeRuntime()?.queueItemNow(sessionItemId) === true,
+    resumeQueue: () => activeRuntime()?.resumeQueue(),
+    askInSideChat: text => askInSideChat(text),
+    sessions: () => sessionList(),
+    selectSession: sessionId => selectSession(sessionId),
+    renameSession: (sessionId, title) => renameSession(sessionId, title),
+    toggleFavoriteSession: sessionId => toggleFavoriteSession(sessionId),
+    deleteSession: sessionId => deleteSession(sessionId),
+    answerQuestion: (id, answers) => activeRuntime()?.answerQuestion(id, answers) ?? false,
+  }
+
+  function createView(): BatchCard {
+    const card = new BatchCard(0, d.focus, d.locate)
+    card.bindAssistant(controls)
+    const runtime = ensureActiveRuntime()
+    if (runtime) {
+      card.syncDraft(runtime.draft())
+      runtime.applyToCard(card)
+    } else {
+      card.showNoSessions()
+    }
+    return card
+  }
+
+  const toggle = () => {
+    const action = assistantSideToggleAction({
+      session: activeId !== null || state.sessions.length > 0,
+      sideVisible: sideVisible(),
+    })
+    switch (action) {
+      case 'create':
+        start({ side: true })
+        return
+      case 'collapse':
+        collapseSide()
+        return
+      case 'show':
+        ensureActiveRuntime()
+        expandSide()
+        return
+    }
+  }
+
+  const refresh = () => {
+    syncBodyAssistant()
+    publish()
+  }
+
+  const blocksChanged = () => {
+    for (const runtime of runtimes.values()) runtime.pruneInvalidMaterials()
+    sideChat?.runtime.pruneInvalidMaterials()
+  }
+
+  return Object.assign(entry, {
+    toggle,
+    openInTab,
+    openSide: () => entry(),
+    hideSide: () => collapseSide(false, 'keep'),
+    closeSide: () => collapseSide(),
+    mountTab,
+    blocksChanged,
+    refresh,
+    state: stateOf,
+    subscribe: (listener: (state: AssistantViewState) => void) => {
+      listeners.add(listener)
+      listener(stateOf())
+      return () => { listeners.delete(listener) }
+    },
+    questionRequested,
+    questionResolved,
+  })
+}

@@ -12,6 +12,7 @@ import { isHexColor, type AssetRun, type MarkKind, type RunWithId } from '../../
 import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../icons.ts'
+import { attachLinkFavicon } from '../link-favicons.ts'
 import { renderMathInto } from '../math.ts'
 import type { RefSummary } from '../../core/views/ref-sources.ts'
 /**
@@ -229,6 +230,9 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
     const text = document.createElement('span')
     text.className = 'atom-label'
     text.textContent = label
+    // 站点图标是可选呈现（设置页开关）：URL 只留数据属性给异步缓存/刷新，不进入正文或选中文本
+    el.dataset.linkUrl = r.url
+    attachLinkFavicon(el, r.url)
     el.append(text)
   } else if (r.t === 'ref') {
     /**

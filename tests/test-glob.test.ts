@@ -48,7 +48,7 @@ test('仓里确实有子目录下的测试文件（这条断言才有意义）',
     }
   }
   walk(join(ROOT, 'tests'), 0)
-  const inSubdir = nested.filter((p) => p.split('/').length > 2)
+  const inSubdir = nested.filter((p) => p.split(/[\\/]/).length > 2)
   assert.ok(
     inSubdir.length > 0,
     `没有子目录下的测试文件了（${nested.length} 个都在顶层）⇒ 递归 glob 那条失去检验对象，可以一并删掉`,

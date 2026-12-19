@@ -38,7 +38,13 @@ function tmpRoot(): RegistryIo {
   return { file: join(d, 'app.json'), reposDir: join(d, 'repos') }
 }
 process.on('exit', () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  for (const d of dirs) {
+    try {
+      rmSync(d, { recursive: true, force: true })
+    } catch {
+      /* Windows 上未关闭的 SQLite 句柄会锁住临时目录，退出清理失败不应改变测试结论 */
+    }
+  }
 })
 
 /* ------------------------------------------------------------ ① 原子写 */
@@ -199,7 +205,9 @@ test('openSession：manifest 的 id 与注册表说的不一致 ⇒ identity-con
   const real = libraryId()
   const other = libraryId()
   const dir = join(io.reposDir, real)
-  assert.equal(openSession(dir, { expectId: real }).status, 'ok')
+  const initial = openSession(dir, { expectId: real })
+  assert.equal(initial.status, 'ok')
+  if (initial.status === 'ok') initial.session.close()
 
   const r = openSession(dir, { expectId: other })
   assert.equal(r.status, 'failed')
@@ -211,7 +219,9 @@ test('openSession：manifest 与目录名不一致 ⇒ identity-conflict（改�
   const io = tmpRoot()
   const real = libraryId()
   const dir = join(io.reposDir, real)
-  assert.equal(openSession(dir, { expectId: real }).status, 'ok')
+  const initial = openSession(dir, { expectId: real })
+  assert.equal(initial.status, 'ok')
+  if (initial.status === 'ok') initial.session.close()
   // 目录被改成另一个「看起来像 id」的名字
   const renamed = join(io.reposDir, libraryId())
   rmSync(dir, { recursive: true, force: true })
@@ -268,7 +278,9 @@ test('openSession：user_version 偏大 ⇒ too-new，且**不改**它的版本�
   const io = tmpRoot()
   const id = libraryId()
   const dir = join(io.reposDir, id)
-  assert.equal(openSession(dir, { expectId: id }).status, 'ok')
+  const initial = openSession(dir, { expectId: id })
+  assert.equal(initial.status, 'ok')
+  if (initial.status === 'ok') initial.session.close()
 
   // 冒充「更新版写过这个库」
   const db = new DatabaseSync(join(dir, DB_FILE))

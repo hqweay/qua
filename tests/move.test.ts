@@ -17,6 +17,7 @@ import {
   dropMove,
   dropMoveExternal,
   dropRefused,
+  dropRestoreMove,
   flatten,
   indentMove,
   locate,
@@ -363,6 +364,46 @@ test('跨容器拖拽：目标是不许有子块的类型 ⇒ inside 拒绝，be
   const dragged = mkb('out')
   assert.equal(dropMoveExternal(doc, dragged, 'div', 'inside'), null)
   assert.deepEqual(dropMoveExternal(doc, dragged, 'div', 'after'), { parentId: 'card', index: 1 })
+})
+
+test('回收站拖拽落点：仍带删除标记的块才能走恢复移动，落点与跨容器同一份口径', () => {
+  const doc = fixture()
+  const trashed = dead('trashed')
+  assert.deepEqual(dropRestoreMove(doc, trashed, 'c3', 'before'), { parentId: 'p', index: 2 }, '已删块按 before 落点恢复移动')
+  assert.deepEqual(dropRestoreMove(doc, trashed, 'c1', 'inside'), { parentId: 'c1', index: 1 }, 'inside 落到目标子块末尾')
+  assert.deepEqual(dropRestoreMove(doc, trashed, null, 'after'), { parentId: 'x', index: 1 }, '空白处进最后一个根')
+  assert.equal(dropRestoreMove(doc, mk('normal'), 'c3', 'before'), null, '普通块不能借恢复路径走')
+  assert.equal(dropRestoreMove(doc, trashed, '没有这一块', 'inside'), null, '目标不在文档里 ⇒ 拒')
+  assert.equal(dropRestoreMove(doc, { ...trashed, children: [doc.roots[0]!] }, 'p', 'inside'), null, '落进自己的子树 ⇒ 拒')
+})
+
+test('回收站拖拽落点：同父原位软删的块要扣掉自己摘走后的位移（before/after/末尾不偏一格）', () => {
+  const deadC1 = dead('c1')
+  const c2 = mk('c2', '二')
+  const c3 = mk('c3', '三')
+  const p = mk('p', '页', [deadC1, c2, c3])
+  const doc: Doc = { roots: [p] }
+  assert.deepEqual(dropRestoreMove(doc, deadC1, 'c2', 'before'), { parentId: 'p', index: 0 }, 'c2 前（c1 原位就在 c2 前）')
+  assert.deepEqual(dropRestoreMove(doc, deadC1, 'c2', 'after'), { parentId: 'p', index: 1 }, 'c2 后要落在 c2 与 c3 之间，不是跳过 c2')
+  assert.deepEqual(dropRestoreMove(doc, deadC1, 'c3', 'before'), { parentId: 'p', index: 1 }, 'c3 前同样落在 c2 与 c3 之间')
+  assert.deepEqual(dropRestoreMove(doc, deadC1, 'c3', 'after'), { parentId: 'p', index: 2 }, 'c3 后在末尾')
+  assert.deepEqual(dropRestoreMove(doc, deadC1, null, 'after'), { parentId: 'p', index: 2 }, '空白处落到末尾')
+})
+
+test('回收站拖拽落点：段落父块与占位型目标沿用同一套拒绝口径', () => {
+  const doc = fixture()
+  const underPara: Block = { id: 'pk', content: [], children: [], created: 0, modified: 0, props: {} }
+  const para: Block = { ...mk('para', '段落', [underPara]), props: { _style: 'p' } }
+  doc.roots[0]!.children.push(para)
+  const trashed = dead('trashed')
+  assert.equal(dropRestoreMove(doc, trashed, 'para', 'inside'), null, '段落不装子块（入口先问转换）')
+  assert.deepEqual(dropRestoreMove(doc, trashed, 'para', 'before'), { parentId: 'p', index: 3 }, '段落之前落在它的父层')
+  assert.deepEqual(dropRestoreMove(doc, trashed, 'para', 'after'), { parentId: 'p', index: 4 }, '段落之后落在它的父层')
+  assert.equal(dropRestoreMove(doc, trashed, 'pk', 'before'), null, '落点父是段落 ⇒ 拒，不静默塞进去')
+  const div: Block = { id: 'div', content: [], children: [], created: 0, modified: 0, props: { _type: DIVIDER_TYPE } }
+  doc.roots[0]!.children.push(div)
+  assert.equal(dropRestoreMove(doc, trashed, 'div', 'inside'), null, '占位型块不接 inside')
+  assert.ok(dropRestoreMove(doc, trashed, 'div', 'after'), '占位型块的 after 仍可落')
 })
 
 test('结果集/镜像的根不能搬：根不换位，深一层只在根子树内反缩进', () => {

@@ -55,8 +55,14 @@ export interface Chrome {
    * ⚠️ 空白本身不建块；段边的＋与挂载区都在这一面里，插入由 `insertAtSectionEdge` 接。
    */
   blankAreaEl: HTMLElement
+  /** 第二行编辑器抬头（只属于编辑区；非编辑面由装配层整行 hidden） */
+  centerHeadEl: HTMLElement
   /** 顶栏入口条（纯容器；内容由 `ui/chrome/pin-bar.ts` 画） */
   pinBarEl: HTMLElement
+  /** 顶栏左区可拖工具容器（左槽开关之后的 `#topbar-left-tools`；内容由装配层填） */
+  leftToolsEl: HTMLElement
+  /** 顶栏第一行右端常用命令容器（`#topbar-right-pins`；… 添加/可拖命令由装配层填） */
+  rightPinsEl: HTMLElement
   /** 中心列抬头里的 tab 条（纯容器；内容由 `ui/center-tabs.ts` 画） */
   centerTabsEl: HTMLElement
   /** 新建 tab 的 `+`：住在 tab 条内、始终排在最后一张 tab 右侧（无 tab 时落在条首） */
@@ -109,7 +115,10 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
   const topbarEl = must('topbar')
   const emptyHintEl = must('empty-hint')
   const noticeEl = must('boot-notice')
+  const centerHeadEl = must('center-head')
   const pinBarEl = must('topbar-pins')
+  const leftToolsEl = must('topbar-left-tools')
+  const rightPinsEl = must('topbar-right-pins')
   const centerTabsEl = must('center-tabs')
   const centerTabAddEl = must<HTMLButtonElement>('center-tab-add')
   const centerTabListEl = must<HTMLButtonElement>('center-tab-list')
@@ -196,7 +205,10 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
     editorEl,
     scrollEl,
     blankAreaEl: scrollEl,
+    centerHeadEl,
     pinBarEl,
+    leftToolsEl,
+    rightPinsEl,
     centerTabsEl,
     centerTabAddEl,
     centerTabListEl,

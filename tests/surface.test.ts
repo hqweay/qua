@@ -34,12 +34,13 @@ test('中心派生卡守卫：接得住的放行，槽绑定的持久卡与未�
   assert.equal(centerDerivedOpenable('nope'), false)
 })
 
-test('工具面目录是闭集：搜索／设置两行；清单外的 id 一律不认', () => {
-  assert.deepEqual(UTILITY_FACES.map((d) => d.id), ['search', 'settings'])
-  // 槽卡身是逐面声明的：只有搜索能钉进槽（设置是「一次性的动作面」，不钉着看）
+test('工具面目录是闭集：搜索／设置／助手三行；清单外的 id 一律不认', () => {
+  assert.deepEqual(UTILITY_FACES.map((d) => d.id), ['search', 'settings', 'assistant'])
+  // 槽卡身是逐面声明的：只有搜索能钉进槽（设置是「一次性的动作面」，助手住右槽共享面板/中心 tab 的同一会话挂载）
   assert.deepEqual(UTILITY_FACES.filter((d) => d.slot === true).map((d) => d.id), ['search'])
   assert.equal(isUtilityFaceId('search'), true)
   assert.equal(isUtilityFaceId('settings'), true)
+  assert.equal(isUtilityFaceId('assistant'), true)
   // 同步不再是一张工具面：配置住设置·连接页，运行状态住顶栏
   assert.equal(isUtilityFaceId('sync'), false)
   assert.equal(isUtilityFaceId('widgets'), false)
@@ -68,6 +69,7 @@ test('表面 tab 的固定名取自目录（字典 id）；不在目录里的给
   assert.equal(surfaceTitleOf({ kind: 'derived', card: 'trash' }), 'ui.dock.trash')
   assert.equal(surfaceTitleOf({ kind: 'derived', card: 'calendar' }), 'ui.cal.title')
   assert.equal(surfaceTitleOf({ kind: 'utility', face: 'search' }), 'ui.surface.search')
+  assert.equal(surfaceTitleOf({ kind: 'utility', face: 'assistant' }), 'cmd.ai.assistant')
   assert.equal(surfaceTitleOf({ kind: 'utility', face: 'widgets' }), null, '目录外 ⇒ 没有名字可取')
 })
 

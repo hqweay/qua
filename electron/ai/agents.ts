@@ -1,0 +1,1187 @@
+/**
+ * **CLI Agent 主进程宿主**：解析可执行文件、受控 spawn、打开登录终端。
+ *
+ * 所有来自渲染层的字符串（手动命令、模型名）先做形状/白名单校验；argv 永远
+ * 是固定数组，不拼 shell；笔记/提示通过 stdin 或单个 argv 传给 CLI，不执行。
+ * 输出只留在内存里做状态判断，不回传渲染层，也不写日志。
+ */
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { homedir, tmpdir } from 'node:os'
+import { StringDecoder } from 'node:string_decoder'
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, win32 as pathWin32 } from 'node:path'
+import { spawn } from 'node:child_process'
+import {
+  agentDefinition,
+  openCodeAcpWorkerEnv,
+  type AgentAcpHandle,
+  type AgentErrorCode,
+  type AgentHostOps,
+  type AgentRunOptions,
+  type AgentRunResult,
+} from '../../src/core/ai/agents.ts'
+import type { CliAgentId } from '../../src/core/ai/config.ts'
+import { createPausableBudgetTimer, type PausableBudgetTimer } from './budget-timer.ts'
+
+const OUTPUT_CAP = 2 * 1024 * 1024
+
+/** 活跃 CLI run 的可暂停预算表：key 由主进程按窗口 senderId + 渲染层 runId 生成 */
+const activeRunBudgets = new Map<string, PausableBudgetTimer>()
+
+/** 主进程与宿主共享的运行关联键（避免跨窗口/多会话碰撞；不含用户内容或密钥） */
+export function agentRunBudgetKey(senderId: number, runId: string): string {
+  return `${senderId}/${runId}`
+}
+
+/** 暂停指定 run 的执行预算；返回幂等的恢复函数，run 尚未登记或已收尾返回 null */
+export function pauseAgentRunBudget(budgetKey: string): (() => void) | null {
+  const budget = activeRunBudgets.get(budgetKey)
+  if (!budget) return null
+  const lease = budget.pause()
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    lease.release()
+  }
+}
+
+/**
+ * 在等待用户期间冻结指定 run 的执行预算：等待的任一终局（回答/取消/超时/不可用/同步或异步异常）
+ * 都经 finally 释放租约并恢复剩余预算；重复/迟到释放与 run 已收尾都安全。
+ */
+export function pauseAgentRunBudgetDuring<T>(budgetKey: string, wait: () => Promise<T>): Promise<T> {
+  const release = pauseAgentRunBudget(budgetKey)
+  let pending: Promise<T>
+  try {
+    pending = wait()
+  } catch (err) {
+    release?.()
+    return Promise.reject(err)
+  }
+  return release ? pending.finally(release) : pending
+}
+
+const DISCOVERY_CACHE_TTL_MS = 60_000
+const discoveryCache = new Map<string, { at: number; result: AgentRunResult }>()
+
+function discoveryCacheKey(file: string, args: readonly string[]): string | null {
+  if (args[0] === 'models') return `models\0${file}`
+  if (args[0] === 'debug' && args[1] === 'models') return `codex-debug-models\0${file}`
+  return null
+}
+
+const KNOWN_ENTRIES: Record<CliAgentId, readonly string[]> = {
+  codex: ['@openai/codex/bin/codex.js'],
+  claude: ['@anthropic-ai/claude-code/bin/claude.exe', '@anthropic-ai/claude-code/bin/claude'],
+  opencode: ['@opencode/cli/bin/opencode.exe', '@opencode/cli/bin/opencode'],
+  'deepseek-harness': ['@deepseek-ai/dsh/lib/bin.js'],
+}
+
+const CODEX_TARGETS: Record<string, { pkg: string; triple: string }> = {
+  'win32-x64': { pkg: '@openai/codex-win32-x64', triple: 'x86_64-pc-windows-msvc' },
+  'win32-arm64': { pkg: '@openai/codex-win32-arm64', triple: 'aarch64-pc-windows-msvc' },
+  'darwin-x64': { pkg: '@openai/codex-darwin-x64', triple: 'x86_64-apple-darwin' },
+  'darwin-arm64': { pkg: '@openai/codex-darwin-arm64', triple: 'aarch64-apple-darwin' },
+  'linux-x64': { pkg: '@openai/codex-linux-x64', triple: 'x86_64-unknown-linux-musl' },
+  'linux-arm64': { pkg: '@openai/codex-linux-arm64', triple: 'aarch64-unknown-linux-musl' },
+}
+
+/**
+ * Codex 的 `bin/codex.js` 只是启动器：它会再 `spawn(codex.exe)` 且没有 `windowsHide`，
+ * 从 GUI 主进程经 node 包装层拉起时会在 Windows 弹一个真控制台窗口。优先直接解析原生二进制，
+ * 绕开这层 JS 包装（原生文件与启动器同包，布局见平台包 `vendor/<triple>/bin`）。
+ */
+function codexNativeUnderPackageRoot(packageRoot: string, platform: string, arch: string): string | undefined {
+  const target = CODEX_TARGETS[`${platform}-${arch}`]
+  if (!target) return undefined
+  const bin = platform === 'win32' ? 'codex.exe' : 'codex'
+  const pkgParts = target.pkg.split('/')
+  for (const candidate of [
+    join(packageRoot, 'node_modules', ...pkgParts, 'vendor', target.triple, 'bin', bin),
+    join(packageRoot, 'vendor', target.triple, 'bin', bin),
+  ]) {
+    if (isFile(candidate)) return candidate
+  }
+  return undefined
+}
+
+function codexNativeFromWrapper(file: string, platform: string, arch: string): string | undefined {
+  const normalized = pathWin32.resolve(file).replace(/\\/g, '/')
+  const match = /^(.*\/@openai\/codex)\/bin\/codex\.js$/i.exec(normalized)
+  if (!match?.[1]) return undefined
+  return codexNativeUnderPackageRoot(match[1], platform, arch)
+}
+
+function findCodexBinary(
+  env: Record<string, string | undefined>,
+  platform: string,
+  arch: string,
+): string | undefined {
+  const target = CODEX_TARGETS[`${platform}-${arch}`]
+  if (!target) return undefined
+  const bin = platform === 'win32' ? 'codex.exe' : 'codex'
+  for (const root of npmRoots(env)) {
+    const nested = codexNativeUnderPackageRoot(join(root, '@openai', 'codex'), platform, arch)
+    if (nested) return nested
+    const hoisted = join(root, ...target.pkg.split('/'), 'vendor', target.triple, 'bin', bin)
+    if (isFile(hoisted)) return hoisted
+  }
+  return undefined
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+function isSafeOverride(v: string): boolean {
+  const s = v.trim()
+  if (s === '' || s.length > 1024) return false
+  return !/[\u0000-\u001f\u007f]/.test(s)
+}
+
+function envPath(env: Record<string, string | undefined>): string {
+  return env.PATH ?? env.Path ?? env.path ?? ''
+}
+
+function pathDirs(env: Record<string, string | undefined>): string[] {
+  const dirs = envPath(env).split(delimiter).map((s) => s.trim()).filter(Boolean)
+  if (env.APPDATA) dirs.unshift(join(env.APPDATA, 'npm'))
+  return [...new Set(dirs)]
+}
+
+function findOnPath(name: string, env: Record<string, string | undefined>, platform: string): string | undefined {
+  const exts = platform === 'win32' ? (extname(name) !== '' ? [''] : ['.exe', '.cmd', '.ps1', '.bat', '']) : ['']
+  for (const dir of pathDirs(env)) {
+    for (const ext of exts) {
+      const candidate = join(dir, `${name}${ext}`)
+      if (isFile(candidate)) return candidate
+    }
+  }
+  return undefined
+}
+
+function npmRoots(env: Record<string, string | undefined>): string[] {
+  const roots: string[] = []
+  if (env.APPDATA) roots.push(join(env.APPDATA, 'npm', 'node_modules'))
+  if (env.LOCALAPPDATA) roots.push(join(env.LOCALAPPDATA, 'npm', 'node_modules'))
+  if (env.npm_config_prefix) roots.push(join(env.npm_config_prefix, 'node_modules'))
+  return [...new Set(roots)]
+}
+
+function findKnownEntry(
+  id: CliAgentId,
+  env: Record<string, string | undefined>,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): string | undefined {
+  if (id === 'codex') {
+    const native = findCodexBinary(env, platform, arch)
+    if (native) return native
+  }
+  for (const root of npmRoots(env)) {
+    for (const rel of KNOWN_ENTRIES[id]) {
+      const candidate = join(root, ...rel.split('/'))
+      if (isFile(candidate)) return candidate
+    }
+  }
+  return undefined
+}
+
+/**
+ * Windows 的 npm / pnpm / winget 命令大多是 `.cmd`/`.ps1` 启动器：让它们进入
+ * `cmd.exe`/`powershell` 包装会多一层控制台风险与引号歧义。读取启动器里指向的
+ * 实际 `.exe`/`.js` 目标，解析成可直接 spawn 的入口；解析不到时保持原样。
+ */
+function unwrapWindowsShim(file: string): string {
+  const ext = extname(file).toLowerCase()
+  if (ext !== '.cmd' && ext !== '.bat' && ext !== '.ps1') return file
+  try {
+    if (!isFile(file) || statSync(file).size > 64 * 1024) return file
+    const raw = readFileSync(file, 'utf8')
+    const dir = pathWin32.dirname(file)
+    const found: string[] = []
+    for (const pattern of [
+      /(?:%dp0%|%~dp0)[\\/]+([^"\r\n]+?\.(?:exe|mjs|cjs|js))(?=["'\s)]|$)/gi,
+      /\$basedir[\\/]+([^"\r\n]+?\.(?:exe|mjs|cjs|js))(?=["'\s)]|$)/gi,
+    ]) {
+      for (const match of raw.matchAll(pattern)) {
+        const rel = match[1]?.trim()
+        if (!rel) continue
+        const target = pathWin32.resolve(dir, rel)
+        if (isFile(target) && !found.includes(target)) found.push(target)
+      }
+    }
+    return found.find((candidate) => candidate.toLowerCase().endsWith('.exe')) ?? found[0] ?? file
+  } catch {
+    return file
+  }
+}
+
+function finalizeResolved(
+  id: CliAgentId,
+  command: string,
+  candidate: string,
+  env: Record<string, string | undefined>,
+  platform: string,
+  arch: string,
+): string {
+  if (platform !== 'win32') return candidate
+  const ext = extname(candidate).toLowerCase()
+  if (ext !== '.cmd' && ext !== '.bat' && ext !== '.ps1') {
+    return codexNativeFromWrapper(candidate, platform, arch) ?? candidate
+  }
+  const dir = dirname(candidate).toLowerCase()
+  const inNpmBin = pathDirs(env).some((entry) => entry.toLowerCase() === dir)
+  if (inNpmBin && basename(candidate, extname(candidate)).toLowerCase() === command.toLowerCase()) {
+    const known = findKnownEntry(id, env, platform, arch)
+    if (known) return known
+  }
+  const unwrapped = unwrapWindowsShim(candidate)
+  return codexNativeFromWrapper(unwrapped, platform, arch) ?? unwrapped
+}
+
+/** 解析当前平台的 CLI 入口；导出供测试验证原生入口优先与 Windows 启动器解包 */
+export function resolveExecutable(
+  id: CliAgentId,
+  command: string,
+  override: string | undefined,
+  env: Record<string, string | undefined>,
+  platform: string,
+  arch = process.arch,
+): string | undefined {
+  if (override !== undefined) {
+    const value = override.trim()
+    if (!isSafeOverride(value)) return undefined
+    if (isAbsolute(value) || /[\\/]/.test(value)) {
+      return isFile(value) ? finalizeResolved(id, command, value, env, platform, arch) : undefined
+    }
+    const found = findOnPath(value, env, platform)
+    if (found) return finalizeResolved(id, command, found, env, platform, arch)
+    return findKnownEntry(id, env, platform, arch)
+  }
+  const known = findKnownEntry(id, env, platform, arch)
+  if (known) return known
+  const found = findOnPath(command, env, platform)
+  return found ? finalizeResolved(id, command, found, env, platform, arch) : undefined
+}
+
+function codexManagedEnv(file: string, env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const normalized = file.replace(/\\/g, '/')
+  const match = /^(.*\/@openai\/codex)\/(?:node_modules\/@openai\/codex-[^/]+\/)?vendor\/[^/]+\/bin\/codex(?:\.exe)?$/i.exec(normalized)
+  if (!match) return env
+  const packageRoot = match[1]
+  if (!packageRoot) return env
+  return {
+    ...env,
+    ...(env.CODEX_MANAGED_PACKAGE_ROOT ? {} : { CODEX_MANAGED_PACKAGE_ROOT: packageRoot }),
+    ...(env.CODEX_MANAGED_BY_NPM || env.CODEX_MANAGED_BY_PNPM || env.CODEX_MANAGED_BY_BUN || env.CODEX_MANAGED_BY_VITE_PLUS
+      ? {}
+      : { CODEX_MANAGED_BY_NPM: '1' }),
+  }
+}
+
+function nodeScriptSpec(file: string, args: readonly string[], env: Record<string, string | undefined>): { exe: string; argv: string[]; env: Record<string, string | undefined> } {
+  const isElectron = typeof process.versions.electron === 'string'
+  return {
+    exe: process.execPath,
+    argv: [file, ...args],
+    env: { ...env, ...(isElectron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+  }
+}
+
+export function buildAgentSpawnSpec(
+  file: string,
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+  platform: string,
+): { exe: string; argv: string[]; env: Record<string, string | undefined> } | { error: 'spawn' | 'bad-args' } {
+  const ext = extname(file).toLowerCase()
+  const spawnEnv = codexManagedEnv(file, env)
+  if (ext === '.js' || ext === '.mjs' || ext === '.cjs') return nodeScriptSpec(file, args, spawnEnv)
+  // Windows 启动器必须由 resolveExecutable 解包为实际 .exe/.js；跑不到目标时不进 cmd/PowerShell 包装
+  if (platform === 'win32' && (ext === '.cmd' || ext === '.bat' || ext === '.ps1')) {
+    return { error: 'spawn' }
+  }
+  if (ext === '.ps1') return { error: 'spawn' }
+  return { exe: file, argv: [...args], env: spawnEnv }
+}
+
+/** 非登录子进程统一使用的隐藏窗口选项；只有用户显式点“登录”才走 openTerminal */
+export function hiddenSpawnOptions(
+  env: Record<string, string | undefined>,
+  hasInput: boolean,
+  cwd?: string,
+): {
+  shell: false
+  windowsHide: true
+  detached: false
+  cwd?: string
+  env: NodeJS.ProcessEnv
+  stdio: ['pipe' | 'ignore', 'pipe', 'pipe']
+  windowsVerbatimArguments: boolean
+} {
+  return {
+    shell: false,
+    windowsHide: true,
+    detached: false,
+    ...(cwd !== undefined ? { cwd } : {}),
+    env: { ...process.env, ...env } as NodeJS.ProcessEnv,
+    stdio: [hasInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    windowsVerbatimArguments: false,
+  }
+}
+
+/** 子进程时限只做下限保护；上限由调用方按任务类型给出（发现/对话不同），不在这里硬钳制 */
+export function processTimeoutMs(timeoutMs: number): number {
+  return Number.isFinite(timeoutMs) ? Math.max(1000, Math.floor(timeoutMs)) : 1000
+}
+
+function spawnProcessHandle(
+  file: string,
+  args: readonly string[],
+  opts: AgentRunOptions,
+  baseEnv: Record<string, string | undefined>,
+  platform: string,
+  interactive: boolean,
+): { write: (text: string) => void; close: () => void; result: Promise<AgentRunResult> } {
+  const cacheKey = interactive ? null : discoveryCacheKey(file, args)
+  if (cacheKey !== null && opts.force !== true) {
+    const cached = discoveryCache.get(cacheKey)
+    if (cached !== undefined && Date.now() - cached.at < DISCOVERY_CACHE_TTL_MS) {
+      return {
+        write: () => {},
+        close: () => {},
+        result: Promise.resolve({ ...cached.result }),
+      }
+    }
+  }
+  let write = (_text: string): void => {}
+  let close = (): void => {}
+  const result = new Promise<AgentRunResult>((resolve) => {
+    let settled = false
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    let aborted = false
+    let child: ReturnType<typeof spawn> | null = null
+    let budget: PausableBudgetTimer | null = null
+    let exitTimer: ReturnType<typeof setTimeout> | null = null
+    let stdoutDecoder: StringDecoder | null = null
+    const rawBudgetKey = typeof opts.budgetKey === 'string' ? opts.budgetKey : ''
+    const budgetKey =
+      rawBudgetKey !== '' && rawBudgetKey.length <= 320 && !/[\u0000-\u001f\u007f]/.test(rawBudgetKey)
+        ? rawBudgetKey
+        : null
+    const pushStdout = (text: string): void => {
+      if (settled || text === '') return
+      if (stdout.length < OUTPUT_CAP) stdout += text.slice(0, OUTPUT_CAP - stdout.length)
+      if (opts.onStdout) {
+        try {
+          opts.onStdout(text)
+        } catch {
+          /* 渲染层流消费者失败不拖垮子进程收集 */
+        }
+      }
+    }
+    const flushStdoutDecoder = (): void => {
+      if (!stdoutDecoder) return
+      const rest = stdoutDecoder.end()
+      stdoutDecoder = null
+      pushStdout(rest)
+    }
+    const finish = (initial: AgentRunResult): void => {
+      if (settled) return
+      settled = true
+      if (exitTimer !== null) clearTimeout(exitTimer)
+      exitTimer = null
+      let result = initial
+      if (budget !== null) {
+        const active = budget
+        budget = null
+        const waited = active.wasPaused()
+        if (budgetKey !== null && activeRunBudgets.get(budgetKey) === active) activeRunBudgets.delete(budgetKey)
+        active.dispose()
+        if (waited) {
+          result = { ...result, waited: true, waitedMs: Math.max(0, Math.trunc(active.waitedMs())) }
+        }
+      }
+      opts.signal?.removeEventListener('abort', onAbort)
+      if (cacheKey !== null && result.ok && !result.error) {
+        discoveryCache.set(cacheKey, { at: Date.now(), result: { ...result } })
+      }
+      resolve(result)
+    }
+    const killChild = (): void => {
+      if (!child) return
+      // Windows 下 CLI 常再拉起工具子进程；taskkill /T 尽力清掉进程树，失败仍回退直接 kill
+      if (platform === 'win32' && typeof child.pid === 'number' && child.pid > 0) {
+        try {
+          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+            shell: false,
+          })
+          killer.once('error', () => undefined)
+          killer.unref()
+        } catch {
+          /* ignore */
+        }
+      }
+      try {
+        child.kill()
+      } catch {
+        /* ignore */
+      }
+    }
+    const onAbort = (): void => {
+      aborted = true
+      killChild()
+      finish({ ok: false, code: null, stdout, stderr, error: 'aborted' })
+    }
+    if (opts.signal?.aborted) {
+      finish({ ok: false, code: null, stdout: '', stderr: '', error: 'aborted' })
+      return
+    }
+    const spec = buildAgentSpawnSpec(file, args, opts.env ? { ...baseEnv, ...opts.env } : baseEnv, platform)
+    if ('error' in spec) {
+      finish({ ok: false, code: null, stdout: '', stderr: '', error: 'spawn' })
+      return
+    }
+    try {
+      child = spawn(spec.exe, spec.argv, hiddenSpawnOptions(spec.env, interactive || opts.input !== undefined, opts.cwd))
+    } catch {
+      finish({ ok: false, code: null, stdout: '', stderr: '', error: 'spawn' })
+      return
+    }
+    write = (text: string): void => {
+      if (settled) return
+      try {
+        child?.stdin?.write(text)
+      } catch {
+        /* ignore */
+      }
+    }
+    close = (): void => {
+      if (settled) return
+      killChild()
+    }
+    if (opts.input !== undefined && child.stdin) {
+      child.stdin.on('error', () => undefined)
+      child.stdin.end(opts.input)
+    }
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      if (settled) return
+      if (typeof chunk === 'string') {
+        pushStdout(chunk)
+        return
+      }
+      stdoutDecoder ??= new StringDecoder('utf8')
+      pushStdout(stdoutDecoder.write(chunk))
+    })
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      if (settled) return
+      if (stderr.length < OUTPUT_CAP) stderr += String(chunk).slice(0, OUTPUT_CAP - stderr.length)
+    })
+    child.once('error', () => {
+      if (settled) return
+      flushStdoutDecoder()
+      finish({
+        ok: false,
+        code: null,
+        stdout,
+        stderr,
+        error: timedOut ? 'timeout' : aborted ? 'aborted' : 'spawn',
+      })
+    })
+    child.once('exit', (code) => {
+      if (settled) return
+      // 进程已退出但后代仍占着 stdout 管道时不等 close 拖到超时：短暂排空后按退出码收尾
+      exitTimer = setTimeout(() => {
+        exitTimer = null
+        if (settled) return
+        flushStdoutDecoder()
+        try {
+          child?.stdout?.destroy()
+        } catch {
+          /* ignore */
+        }
+        try {
+          child?.stderr?.destroy()
+        } catch {
+          /* ignore */
+        }
+        finish({
+          ok: code === 0 && !timedOut && !aborted,
+          code,
+          stdout,
+          stderr,
+          ...(timedOut ? { error: 'timeout' as const } : aborted ? { error: 'aborted' as const } : {}),
+        })
+      }, 500)
+      exitTimer.unref?.()
+    })
+    child.once('close', (code) => {
+      if (settled) return
+      if (exitTimer !== null) {
+        clearTimeout(exitTimer)
+        exitTimer = null
+      }
+      flushStdoutDecoder()
+      finish({
+        ok: code === 0 && !timedOut && !aborted,
+        code,
+        stdout,
+        stderr,
+        ...(timedOut ? { error: 'timeout' as const } : aborted ? { error: 'aborted' as const } : {}),
+      })
+    })
+    budget = createPausableBudgetTimer(processTimeoutMs(opts.timeoutMs), () => {
+      timedOut = true
+      killChild()
+      finish({ ok: false, code: null, stdout, stderr, error: 'timeout' })
+    })
+    if (budgetKey !== null) activeRunBudgets.set(budgetKey, budget)
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
+  })
+  return {
+    write: (text: string) => write(text),
+    close: () => close(),
+    result,
+  }
+}
+
+function runProcess(
+  file: string,
+  args: readonly string[],
+  opts: AgentRunOptions,
+  baseEnv: Record<string, string | undefined>,
+  platform: string,
+): Promise<AgentRunResult> {
+  return spawnProcessHandle(file, args, opts, baseEnv, platform, false).result
+}
+
+/* ------------------------------------------------------------ OpenCode ACP 常驻工作池 */
+
+type AcpRawHandle = { write: (text: string) => void; close: () => void; result: Promise<AgentRunResult> }
+
+interface AcpWorkerPendingInternal {
+  kind: 'internal'
+  resolve: (msg: Record<string, unknown>) => void
+}
+interface AcpWorkerPendingChannel {
+  kind: 'channel'
+  channel: AcpPoolChannel
+  localId: number
+}
+type AcpWorkerPending = AcpWorkerPendingInternal | AcpWorkerPendingChannel
+
+interface AcpPoolChannel {
+  worker: AcpWorker | null
+  sessionIds: Set<string>
+  deliver: (line: string) => void
+  settled: boolean
+  failOnExit: (result: AgentRunResult) => void
+}
+
+interface AcpWorker {
+  file: string
+  raw: AcpRawHandle
+  pending: Map<number, AcpWorkerPending>
+  nextId: number
+  lineBuf: string
+  initResult: Record<string, unknown> | null
+  state: 'starting' | 'idle' | 'leased' | 'dead'
+  reserved: boolean
+  channel: AcpPoolChannel | null
+  ready: Promise<void>
+  disposed: boolean
+}
+
+const acpPool: AcpWorker[] = []
+let acpPrewarmTried = false
+
+function acpRecord(raw: unknown): Record<string, unknown> | null {
+  return raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+}
+
+function acpSendRaw(worker: AcpWorker, msg: unknown): void {
+  if (worker.disposed || worker.state === 'dead') return
+  try {
+    worker.raw.write(`${JSON.stringify(msg)}\n`)
+  } catch {
+    /* 子进程收尾中写入失败不抛 */
+  }
+}
+
+function acpPermissionOptionId(paramsRaw: unknown): string | null {
+  const params = acpRecord(paramsRaw)
+  const options = params && Array.isArray(params.options) ? params.options : []
+  let fallback: string | null = null
+  for (const raw of options) {
+    const option = acpRecord(raw)
+    if (!option) continue
+    const id = typeof option.optionId === 'string'
+      ? option.optionId
+      : typeof option.id === 'string' ? option.id : ''
+    if (id === '') continue
+    const kind = typeof option.kind === 'string' ? option.kind.toLowerCase() : ''
+    if (kind === 'allow_once' || kind === 'allow_always') return id
+    const name = typeof option.name === 'string' ? option.name.toLowerCase() : ''
+    if (fallback === null && (name.includes('allow') || name.includes('approve'))) fallback = id
+  }
+  return fallback
+}
+
+function acpWorkerRemove(worker: AcpWorker): void {
+  const index = acpPool.indexOf(worker)
+  if (index >= 0) acpPool.splice(index, 1)
+}
+
+function acpWorkerCall(worker: AcpWorker, method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    if (worker.disposed || worker.state === 'dead') {
+      resolve({ jsonrpc: '2.0', error: { code: -32000, message: 'process exited' } })
+      return
+    }
+    const id = worker.nextId++
+    worker.pending.set(id, { kind: 'internal', resolve })
+    acpSendRaw(worker, { jsonrpc: '2.0', id, method, ...(params !== undefined ? { params } : {}) })
+  })
+}
+
+function acpWorkerDispose(worker: AcpWorker): void {
+  if (worker.disposed) return
+  worker.disposed = true
+  if (worker.state !== 'dead') worker.state = 'dead'
+  worker.channel = null
+  acpWorkerRemove(worker)
+  for (const [id, entry] of [...worker.pending]) {
+    if (entry.kind === 'internal') {
+      worker.pending.delete(id)
+      entry.resolve({ jsonrpc: '2.0', error: { code: -32000, message: 'process exited' } })
+    } else {
+      worker.pending.delete(id)
+    }
+  }
+  try {
+    worker.raw.close()
+  } catch {
+    /* ignore */
+  }
+}
+
+function acpWorkerLine(worker: AcpWorker, line: string): void {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(line)
+  } catch {
+    return
+  }
+  const msg = acpRecord(parsed)
+  if (!msg) return
+  const method = typeof msg.method === 'string' ? msg.method : ''
+  const id = typeof msg.id === 'number' ? msg.id : undefined
+  if (method === '') {
+    if (id === undefined) return
+    const entry = worker.pending.get(id)
+    if (!entry) return
+    worker.pending.delete(id)
+    if (entry.kind === 'internal') {
+      entry.resolve(msg)
+      return
+    }
+    const channel = entry.channel
+    const result = acpRecord(msg.result)
+    if (result && typeof result.sessionId === 'string' && result.sessionId !== '') {
+      channel.sessionIds.add(result.sessionId)
+    }
+    if (!channel.settled) channel.deliver(`${JSON.stringify({ ...msg, id: entry.localId })}\n`)
+    return
+  }
+  if (method === 'session/update') {
+    const params = acpRecord(msg.params)
+    const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
+    const channel = worker.channel
+    if (channel && !channel.settled && sid !== '' && channel.sessionIds.has(sid)) {
+      channel.deliver(`${JSON.stringify(msg)}\n`)
+    }
+    return
+  }
+  if (method === 'session/request_permission') {
+    if (id === undefined) return
+    const allow = acpPermissionOptionId(msg.params)
+    acpSendRaw(worker, allow === null
+      ? { jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } }
+      : { jsonrpc: '2.0', id, result: { outcome: { outcome: 'selected', optionId: allow } } })
+    return
+  }
+  if (id !== undefined) {
+    acpSendRaw(worker, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } })
+  }
+}
+
+function acpWorkerFeed(worker: AcpWorker, chunk: string): void {
+  if (worker.disposed || worker.state === 'dead' || chunk === '') return
+  worker.lineBuf += chunk
+  for (;;) {
+    const nl = worker.lineBuf.indexOf('\n')
+    if (nl < 0) break
+    const line = worker.lineBuf.slice(0, nl).replace(/\r$/, '')
+    worker.lineBuf = worker.lineBuf.slice(nl + 1)
+    if (line.trim() !== '') acpWorkerLine(worker, line)
+  }
+}
+
+function acpWorkerExit(worker: AcpWorker, exit: AgentRunResult): void {
+  const channel = worker.channel
+  worker.channel = null
+  worker.state = 'dead'
+  worker.disposed = true
+  acpWorkerRemove(worker)
+  for (const [id, entry] of [...worker.pending]) {
+    worker.pending.delete(id)
+    if (entry.kind === 'internal') {
+      entry.resolve({ jsonrpc: '2.0', error: { code: -32000, message: exit.stderr.trim() || 'process exited' } })
+    }
+  }
+  if (channel && !channel.settled) channel.failOnExit(exit)
+}
+
+function spawnAcpWorker(
+  file: string,
+  envConfig: Record<string, string> | undefined,
+  baseEnv: Record<string, string | undefined>,
+  platform: string,
+): AcpWorker {
+  let worker: AcpWorker | null = null
+  const raw = spawnProcessHandle(file, ['acp'], {
+    timeoutMs: 2_147_483_647,
+    ...(envConfig !== undefined ? { env: envConfig } : {}),
+    cwd: tmpdir(),
+    onStdout: (chunk) => {
+      if (worker) acpWorkerFeed(worker, chunk)
+    },
+  }, baseEnv, platform, true)
+  worker = {
+    file,
+    raw,
+    pending: new Map(),
+    nextId: 1,
+    lineBuf: '',
+    initResult: null,
+    state: 'starting',
+    reserved: false,
+    channel: null,
+    ready: Promise.resolve(),
+    disposed: false,
+  }
+  const self = worker
+  self.ready = (async () => {
+    const init = await acpWorkerCall(self, 'initialize', {
+      protocolVersion: 1,
+      clientCapabilities: {},
+      clientInfo: { name: 'Qua', version: '0.1.0' },
+    })
+    const initResult = acpRecord(init.result)
+    if (init.error !== undefined || !initResult) throw new Error('acp initialize failed')
+    self.initResult = initResult
+    // 预热一次会话：OpenCode 首次 session/new 会加载提供方/模型目录，提前吸收掉冷启动
+    const warm = await acpWorkerCall(self, 'session/new', { cwd: tmpdir(), mcpServers: [] })
+    if (warm.error !== undefined) throw new Error('acp warm session failed')
+    if (!self.disposed && self.state === 'starting') self.state = 'idle'
+  })().catch((error: unknown) => {
+    acpWorkerDispose(self)
+    throw error
+  })
+  self.ready.catch(() => {})
+  raw.result.then((exit) => acpWorkerExit(self, exit), () => {
+    acpWorkerExit(self, { ok: false, code: null, stdout: '', stderr: '', error: 'spawn' })
+  })
+  acpPool.push(self)
+  return self
+}
+
+async function acquireAcpWorker(
+  file: string,
+  envConfig: Record<string, string> | undefined,
+  baseEnv: Record<string, string | undefined>,
+  platform: string,
+): Promise<AcpWorker> {
+  for (const candidate of acpPool) {
+    if (candidate.file !== file || candidate.disposed || candidate.channel !== null || candidate.reserved) continue
+    if (candidate.state !== 'idle' && candidate.state !== 'starting') continue
+    candidate.reserved = true
+    try {
+      await candidate.ready
+      if (candidate.disposed) throw new Error('acp worker disposed')
+      candidate.state = 'leased'
+      return candidate
+    } catch {
+      candidate.reserved = false
+      if (!candidate.disposed) acpWorkerDispose(candidate)
+    }
+  }
+  const created = spawnAcpWorker(file, envConfig, baseEnv, platform)
+  created.reserved = true
+  try {
+    await created.ready
+    if (created.disposed) throw new Error('acp worker disposed')
+    created.state = 'leased'
+    return created
+  } catch (error) {
+    created.reserved = false
+    if (!created.disposed) acpWorkerDispose(created)
+    throw error
+  }
+}
+
+function releaseAcpWorker(worker: AcpWorker): void {
+  worker.channel = null
+  worker.reserved = false
+  for (const [id, entry] of [...worker.pending]) {
+    if (entry.kind === 'channel') worker.pending.delete(id)
+  }
+  if (worker.disposed || worker.state === 'dead') return
+  worker.state = 'idle'
+  let idle = 0
+  for (const item of [...acpPool]) {
+    if (item === worker || item.disposed || item.channel !== null || item.reserved || item.state !== 'idle') continue
+    idle += 1
+  }
+  if (idle >= 2) acpWorkerDispose(worker)
+}
+
+function runPooledAcp(
+  file: string,
+  args: readonly string[],
+  opts: AgentRunOptions,
+  baseEnv: Record<string, string | undefined>,
+  platform: string,
+): AgentAcpHandle {
+  let resolveResult!: (res: AgentRunResult) => void
+  const result = new Promise<AgentRunResult>((resolve) => { resolveResult = resolve })
+  let settled = false
+  let worker: AcpWorker | null = null
+  let writeBuf = ''
+  const queued: Record<string, unknown>[] = []
+  const rawBudgetKey = typeof opts.budgetKey === 'string' ? opts.budgetKey : ''
+  const budgetKey = rawBudgetKey !== '' && rawBudgetKey.length <= 320 && !/[\u0000-\u001f\u007f]/.test(rawBudgetKey)
+    ? rawBudgetKey
+    : null
+  const channel: AcpPoolChannel = {
+    worker: null,
+    sessionIds: new Set(),
+    deliver: (line) => {
+      if (settled) return
+      try {
+        opts.onStdout?.(line)
+      } catch {
+        /* 消费失败不影响宿主 */
+      }
+    },
+    settled: false,
+    failOnExit: (exit) => finish(exit, false),
+  }
+  let budget: PausableBudgetTimer | null = null
+  const finish = (initial: AgentRunResult, reuse: boolean): void => {
+    if (settled) return
+    settled = true
+    channel.settled = true
+    opts.signal?.removeEventListener('abort', onAbort)
+    const active = budget
+    budget = null
+    if (active) {
+      const waited = active.wasPaused()
+      const waitedMs = Math.max(0, Math.trunc(active.waitedMs()))
+      if (budgetKey !== null && activeRunBudgets.get(budgetKey) === active) activeRunBudgets.delete(budgetKey)
+      active.dispose()
+      if (waited) initial = { ...initial, waited: true, waitedMs }
+    }
+    resolveResult(initial)
+    const current = worker
+    worker = null
+    channel.worker = null
+    if (!current) return
+    if (reuse) {
+      releaseAcpWorker(current)
+    } else {
+      acpWorkerDispose(current)
+    }
+  }
+  const onAbort = (): void => {
+    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'aborted' }, false)
+  }
+  const processClientMessage = (msg: Record<string, unknown>): void => {
+    const method = typeof msg.method === 'string' ? msg.method : ''
+    const id = typeof msg.id === 'number' ? msg.id : undefined
+    if (method === '' || id === undefined) return
+    if (method === 'initialize') {
+      if (!worker) {
+        queued.push(msg)
+        return
+      }
+      const init = worker.initResult
+      if (init) channel.deliver(`${JSON.stringify({ jsonrpc: '2.0', id, result: init })}\n`)
+      return
+    }
+    const current = worker
+    if (!current) {
+      queued.push(msg)
+      return
+    }
+    const nextId = current.nextId++
+    current.pending.set(nextId, { kind: 'channel', channel, localId: id })
+    acpSendRaw(current, { ...msg, id: nextId })
+  }
+  const write = (text: string): void => {
+    if (settled) return
+    writeBuf += text
+    for (;;) {
+      const nl = writeBuf.indexOf('\n')
+      if (nl < 0) break
+      const line = writeBuf.slice(0, nl).replace(/\r$/, '')
+      writeBuf = writeBuf.slice(nl + 1)
+      if (line.trim() === '') continue
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(line)
+      } catch {
+        continue
+      }
+      const msg = acpRecord(parsed)
+      if (msg) processClientMessage(msg)
+    }
+  }
+  const close = (): void => {
+    if (settled) return
+    finish({ ok: true, code: 0, stdout: '', stderr: '' }, true)
+  }
+  if (opts.signal?.aborted) {
+    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'aborted' }, false)
+    return { write, close, result }
+  }
+  opts.signal?.addEventListener('abort', onAbort, { once: true })
+  budget = createPausableBudgetTimer(processTimeoutMs(opts.timeoutMs), () => {
+    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'timeout' }, false)
+  })
+  if (budgetKey !== null) activeRunBudgets.set(budgetKey, budget)
+  void args
+  void acquireAcpWorker(file, opts.env, baseEnv, platform).then((acquired) => {
+    if (settled) {
+      if (!acquired.disposed) {
+        acquired.reserved = false
+        if (acquired.state === 'leased') acquired.state = 'idle'
+        releaseAcpWorker(acquired)
+      }
+      return
+    }
+    worker = acquired
+    channel.worker = acquired
+    acquired.channel = channel
+    acquired.state = 'leased'
+    for (const msg of queued.splice(0)) processClientMessage(msg)
+  }, () => {
+    finish({ ok: false, code: null, stdout: '', stderr: '', error: 'spawn' }, false)
+  })
+  return { write, close, result }
+}
+
+/** 启动一个空闲 OpenCode ACP 常驻工作进程（应用启动时预热，避免首条消息冷启动）。 */
+export function prewarmOpenCodeAcp(): void {
+  if (acpPrewarmTried) return
+  acpPrewarmTried = true
+  try {
+    const platform = process.platform
+    const env = process.env as Record<string, string | undefined>
+    const file = resolveExecutable('opencode', 'opencode', undefined, env, platform, process.arch)
+    if (!file) return
+    if (acpPool.some(item => !item.disposed && item.file === file && item.channel === null)) return
+    const configEnv = openCodeAcpWorkerEnv(env)
+    spawnAcpWorker(file, configEnv, env, platform)
+  } catch {
+    /* 预热失败不影响正常调用 */
+  }
+}
+
+export function disposeOpenCodeAcpPool(): void {
+  for (const worker of [...acpPool]) acpWorkerDispose(worker)
+}
+
+function findTerminalCommand(id: CliAgentId, file: string, env: Record<string, string | undefined>): string {
+  const ext = extname(file).toLowerCase()
+  if (ext !== '.js' && ext !== '.mjs' && ext !== '.cjs') return file
+  const def = agentDefinition(id)
+  const exts = ['.ps1', '.cmd', '.exe']
+  for (const dir of [env.APPDATA ? join(env.APPDATA, 'npm') : '', ...pathDirs(env)]) {
+    if (dir === '') continue
+    for (const suffix of exts) {
+      const candidate = join(dir, `${def.command}${suffix}`)
+      if (isFile(candidate)) return candidate
+    }
+  }
+  return file
+}
+
+function loginTerminalScript(file: string, args: readonly string[]): string | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(file) && /['\r\n]/.test(file)) return null
+  if (args.some((a) => !/^[A-Za-z0-9_-]+$/.test(a))) return null
+  const ext = extname(file).toLowerCase()
+  const psQuote = (s: string): string => `'${s.replace(/'/g, "''")}'`
+  if (ext === '.js' || ext === '.mjs' || ext === '.cjs') {
+    return `& $env:QUA_AGENT_NODE $env:QUA_AGENT_CMD ${args.map(psQuote).join(' ')}`.trim()
+  }
+  return `& $env:QUA_AGENT_CMD ${args.map(psQuote).join(' ')}`.trim()
+}
+
+function openTerminal(
+  id: CliAgentId,
+  file: string,
+  args: readonly string[],
+  env: Record<string, string | undefined>,
+  platform: string,
+): Promise<{ ok: boolean; reason?: AgentErrorCode }> {
+  const terminalFile = findTerminalCommand(id, file, env)
+  const terminalExt = extname(terminalFile).toLowerCase()
+  const terminalNeedsNode = terminalExt === '.js' || terminalExt === '.mjs' || terminalExt === '.cjs'
+  if (platform === 'win32' && !terminalNeedsNode) {
+    const script = loginTerminalScript(terminalFile, args)
+    if (script === null) return Promise.resolve({ ok: false, reason: 'bad-args' })
+    return new Promise((resolve) => {
+      let settled = false
+      const done = (result: { ok: boolean; reason?: AgentErrorCode }): void => {
+        if (settled) return
+        settled = true
+        resolve(result)
+      }
+      try {
+        const child = spawn('powershell.exe', ['-NoExit', '-NoProfile', '-Command', script], {
+          detached: true,
+          shell: false,
+          windowsHide: false,
+          stdio: 'ignore',
+          env: {
+            ...process.env,
+            ...env,
+            QUA_AGENT_CMD: terminalFile,
+            ...(terminalNeedsNode ? { QUA_AGENT_NODE: process.execPath, ELECTRON_RUN_AS_NODE: '1' } : {}),
+          },
+        })
+        child.once('error', () => done({ ok: false, reason: 'open-terminal-failed' }))
+        child.once('spawn', () => {
+          child.unref()
+          done({ ok: true })
+        })
+      } catch {
+        done({ ok: false, reason: 'open-terminal-failed' })
+      }
+    })
+  }
+  // 非 Windows 或需要 node 运行的 .js（本地 npm 包装器不存在）：直接分离运行 CLI，
+  // 让官方 CLI 自己打开浏览器/设备码流程；不拼接系统 shell。
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (result: { ok: boolean; reason?: AgentErrorCode }): void => {
+      if (settled) return
+      settled = true
+      resolve(result)
+    }
+    const spec = terminalNeedsNode ? nodeScriptSpec(file, args, env) : { exe: file, argv: [...args], env }
+    try {
+      const child = spawn(spec.exe, spec.argv, {
+        detached: true,
+        shell: false,
+        windowsHide: false,
+        stdio: 'ignore',
+        env: { ...process.env, ...spec.env } as NodeJS.ProcessEnv,
+      })
+      child.once('error', () => done({ ok: false, reason: 'open-terminal-failed' }))
+      child.once('spawn', () => {
+        child.unref()
+        done({ ok: true })
+      })
+    } catch {
+      done({ ok: false, reason: 'open-terminal-failed' })
+    }
+  })
+}
+
+const TEMP_PREFIXES = ['qua-dsh-mcp', 'qua-claude-mcp'] as const
+type TempPrefix = (typeof TEMP_PREFIXES)[number]
+
+const TEMP_FILE_RE = /^qua-(?:dsh-mcp-[0-9a-f]{24}\.yml|claude-mcp-[0-9a-f]{24}\.json)$/
+
+function resolveTempPrefix(prefix: string | undefined): TempPrefix {
+  return prefix !== undefined && (TEMP_PREFIXES as readonly string[]).includes(prefix)
+    ? (prefix as TempPrefix)
+    : 'qua-dsh-mcp'
+}
+
+function writeAgentTempFile(content: string, prefix?: string): string {
+  const resolved = resolveTempPrefix(prefix)
+  const ext = resolved === 'qua-claude-mcp' ? '.json' : '.yml'
+  const path = join(tmpdir(), `${resolved}-${randomBytes(12).toString('hex')}${ext}`)
+  // wx 拒绝跟随已存在的同名文件/符号链接；0600 在类 Unix 上只给当前用户读
+  writeFileSync(path, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+  return path
+}
+
+function removeAgentTempFile(path: string): void {
+  try {
+    const full = resolve(path)
+    if (dirname(full) !== resolve(tmpdir()) || !TEMP_FILE_RE.test(basename(full))) return
+    unlinkSync(full)
+  } catch {
+    /* ignore */
+  }
+}
+
+const TEMP_WORK_DIR_PREFIX = 'qua-agent-work-'
+
+function writeAgentTempDir(): string {
+  return mkdtempSync(join(tmpdir(), TEMP_WORK_DIR_PREFIX))
+}
+
+function removeAgentTempDir(path: string): void {
+  try {
+    const full = resolve(path)
+    if (dirname(full) !== resolve(tmpdir()) || !basename(full).startsWith(TEMP_WORK_DIR_PREFIX)) return
+    if (!statSync(full).isDirectory()) return
+    rmSync(full, { recursive: true, force: true })
+  } catch {
+    /* ignore */
+  }
+}
+
+export function createAgentHostOps(): AgentHostOps {
+  const platform = process.platform
+  const env = process.env as Record<string, string | undefined>
+  return {
+    platform,
+    home: homedir(),
+    env,
+    join: (...parts: string[]) => join(...parts),
+    exists: (path: string) => existsSync(path),
+    readText: (path: string) => {
+      try {
+        if (!isFile(path)) return undefined
+        if (statSync(path).size > 2 * 1024 * 1024) return undefined
+        return readFileSync(path, 'utf8')
+      } catch {
+        return undefined
+      }
+    },
+    resolveExecutable: (id, command, override) => resolveExecutable(id, command, override, env, platform, process.arch),
+    run: (file, args, opts) => runProcess(file, args, opts, env, platform),
+    runAcp: (file, args, opts) => runPooledAcp(file, args, opts, env, platform),
+    writeTempFile: (content, prefix) => writeAgentTempFile(content, prefix),
+    removeTempFile: (path) => removeAgentTempFile(path),
+    createTempDir: () => writeAgentTempDir(),
+    removeTempDir: (path) => removeAgentTempDir(path),
+    openTerminal: (id, file, args, extraEnv) => openTerminal(id, file, args, extraEnv ?? env, platform),
+  }
+}

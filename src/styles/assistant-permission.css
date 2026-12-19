@@ -1,0 +1,162 @@
+/*
+ * 助手输入区权限菜单（两档分段）：只引 --ui-* token；显隐靠 hidden，不做动效。
+ */
+.assistant-permission {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.assistant-permission-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+  height: var(--ui-row-h);
+  padding: 0 var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  outline: none;
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  cursor: pointer;
+}
+.assistant-permission-trigger:hover:not(:disabled),
+.assistant-permission-trigger[aria-expanded='true'] {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.assistant-permission-trigger:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+.assistant-permission-trigger:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+.assistant-permission-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+.assistant-permission-label {
+  min-width: 0;
+  color: inherit;
+  font-weight: var(--ui-fw-medium);
+}
+.assistant-permission-chev {
+  display: none;
+  align-items: center;
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+.assistant-permission-popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--ui-z-popover);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 288px;
+  max-width: calc(100vw - var(--ui-gap-5));
+  max-height: min(360px, 56vh);
+  padding: var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-float);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.assistant-permission-popover[hidden] { display: none; }
+.assistant-permission-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+  outline: none;
+}
+.assistant-permission-heading {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+.assistant-permission-segmented {
+  display: flex;
+  align-items: stretch;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  padding: var(--ui-gap-1);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+}
+.assistant-permission-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  min-width: 0;
+  height: var(--ui-btn-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  outline: none;
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.assistant-permission-option:hover,
+.assistant-permission-option[data-active='1'] {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.assistant-permission-option:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+.assistant-permission-option[aria-checked='true'] {
+  background: var(--ui-surface-raised);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-low);
+}
+.assistant-permission-option-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+.assistant-permission-option[data-active='1'] .assistant-permission-option-icon,
+.assistant-permission-option[aria-checked='true'] .assistant-permission-option-icon {
+  color: var(--ui-text);
+}
+.assistant-permission-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  padding: 0 var(--ui-gap-1);
+}
+.assistant-permission-preview-name {
+  color: var(--ui-text);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+.assistant-permission-option-desc {
+  margin: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

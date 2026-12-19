@@ -24,8 +24,9 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const ROOT = new URL('../src/styles/', import.meta.url).pathname
+const ROOT = fileURLToPath(new URL('../src/styles/', import.meta.url))
 const STRICT = process.argv.includes('--strict')
 
 /**
@@ -173,6 +174,18 @@ const resolveExpr = (expr, theme, seen = new Set()) => {
     if (!origin) return null
     const a = Number(relAlpha[2]) / (relAlpha[3] === '%' ? 100 : 1)
     return [origin[0], origin[1], origin[2], a]
+  }
+  /* `oklch(from <色> calc(l * 倍数) c h / <alpha>)`：提亮后的同色相软底（Tana 式标签底色）。 */
+  const relLiftAlpha = e.match(
+    /^oklch\(\s*from\s+(.+?)\s+calc\(\s*l\s*\*\s*([\d.]+)\s*\)\s+c\s+h\s*\/\s*([\d.]+)(%?)\s*\)$/,
+  )
+  if (relLiftAlpha) {
+    const origin = resolveExpr(relLiftAlpha[1], theme, seen)
+    if (!origin) return null
+    const { L, C, H } = oklchFromRgb(origin)
+    const lifted = Math.min(1, L * Number(relLiftAlpha[2]))
+    const a = Number(relLiftAlpha[3]) / (relLiftAlpha[4] === '%' ? 100 : 1)
+    return [...oklchToRgb(lifted, C, H), a]
   }
   if (/^#[0-9a-fA-F]{6}$/.test(e) || /^#[0-9a-fA-F]{8}$/.test(e)) return parseHex(e)
   return null
