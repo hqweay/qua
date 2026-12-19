@@ -56536,9 +56536,13 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
     window.__qua.invoke('core.props/create-def', { blockId: rec.id, label: '卡片图片', kind: 'asset', target: 'own' })
     const def = window.__qua.propDefs().find((d) => d.label === '卡片图片')
     window.__qua.invoke('core.props/set-value', { blockId: rec.id, propId: def.id, value: link })
+    window.__qua.invoke('core.props/create-def', { blockId: rec.id, label: '卡片多值', kind: 'text', target: 'own' })
+    const many = window.__qua.propDefs().find((d) => d.label === '卡片多值')
+    window.__qua.invoke('core.props/set-choice-cardinality', { defId: many.id, cardinality: 'many' })
+    window.__qua.invoke('core.props/set-value', { blockId: rec.id, propId: many.id, value: ['甲', '乙', '丙'] })
     window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: root.id }, kind: 'cards' })
     const viewId = window.__qua.__editor.store.find(root.id)?.props?._activeView ?? ''
-    return { rootId: root.id, recId: rec.id, defId: def.id, viewId }
+    return { rootId: root.id, recId: rec.id, defId: def.id, manyId: many.id, viewId }
   }, url)
   assert(setup.viewId !== '', '前置：卡片视图应建出')
   await page.evaluate(
@@ -56547,8 +56551,8 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
     setup,
   )
   await page.evaluate(
-    ({ rootId, viewId, defId }) =>
-      window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: rootId }, viewId, props: [defId] }),
+    ({ rootId, viewId, defId, manyId }) =>
+      window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: rootId }, viewId, props: [defId, manyId] }),
     setup,
   )
   await page.evaluate(
@@ -56562,11 +56566,12 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
     { timeout: 6000 },
   )
   const out = await page.evaluate(
-    ({ recId, defId, link }) => {
+    ({ recId, defId, manyId, link }) => {
       const card = document.querySelector(`.vcard-gallery[data-block-id="${recId}"]`)
       const line = card?.querySelector(`.vcard-prop[data-prop-id="${defId}"]`)
       const value = line?.querySelector('.vcard-prop-value')
       const img = value?.querySelector('.prop-asset-img')
+      const manyLine = card?.querySelector(`.vcard-prop[data-prop-id="${manyId}"]`)
       return {
         cover: Boolean(card?.querySelector('.vcard-cover-img')),
         coverFit: card?.querySelector('.vcard-cover-img') ? getComputedStyle(card.querySelector('.vcard-cover-img')).objectFit : '',
@@ -56575,6 +56580,9 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
         text: value?.textContent ?? '',
         rawLeaked: (value?.textContent ?? '').includes(link) || (value?.textContent ?? '').includes(link.slice(-19)),
         tip: value?.getAttribute('data-tip') ?? '',
+        chips: manyLine?.querySelectorAll('.blk-prop-chip').length ?? -1,
+        count: manyLine?.querySelector('.blk-prop-count')?.textContent ?? '',
+        manyJoined: manyLine?.textContent?.includes('甲、乙、丙') ?? false,
       }
     },
     { ...setup, link: url },
@@ -56584,8 +56592,9 @@ await check('T545 画廊卡：封面可按记录/视图的图片属性取图，�
   assert(out.thumbs === 1 && out.imgW > 0, `图片属性值画缩略图而不是文字：${JSON.stringify(out)}`)
   assert(!out.rawLeaked && out.text === '', `不把裸地址/hash 当值展示：${JSON.stringify(out)}`)
   assert(out.tip.includes('example.com'), `原地址留在 tooltip（人话摘要）：${JSON.stringify(out)}`)
+  assert(out.chips === 2 && out.count.includes('3') && !out.manyJoined, `卡片多值走同一套 chips＋计数：${JSON.stringify(out)}`)
   await ctx.close()
-  return '画廊封面按图片属性取值；属性行图片值画真缩略图、不露裸地址'
+  return '画廊封面按图片属性取值；属性行图片值画真缩略图、不露裸地址；多值与块下行同一套 chips＋计数'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

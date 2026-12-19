@@ -37,13 +37,8 @@ import { createFindRevealOverlay } from '../../view/editor/find-reveal.ts'
 import { clearHits, setHighlight, type PlainSpan } from '../../view/editor/hit-paint.ts'
 import { paintFindSpans, rangeAtDisplaySpan, type FindPaintTarget } from '../../view/editor/find-paint.ts'
 import { assetMetaOf, assetViewOf, onAssetsChange } from '../../view/asset-views.ts'
-import {
-  onPropsLineModeChange,
-  propsLineRowsOf,
-  propsLineValueSegmentsOf,
-  PROP_VALUE_ASSETS_SHOWN,
-  PROP_VALUE_CHIPS_SHOWN,
-} from '../../ui/block-ui/props-line.ts'
+import { onPropsLineModeChange, propsLineRowsOf, propsLineValueSegmentsOf } from '../../ui/block-ui/props-line.ts'
+import { PROP_VALUE_ASSETS_SHOWN, PROP_VALUE_CHIPS_SHOWN } from '../../ui/block-ui/field-value.ts'
 import { FindBar, type FindBarUiState, type FindFlagKey } from '../../ui/find/find-bar.ts'
 import type { Layers } from '../../ui/overlay/layers.ts'
 import { t } from '../../core/infra/msg.ts'

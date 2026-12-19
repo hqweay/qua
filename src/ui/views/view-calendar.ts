@@ -38,7 +38,7 @@ import {
   type ViewRecord,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { fieldRowText } from '../block-ui/props-line.ts'
+import { fieldRowText } from '../block-ui/field-value.ts'
 import { viewNote } from './view-note.ts'
 
 export interface ViewCalendarDeps {

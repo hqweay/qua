@@ -33,7 +33,7 @@ import {
   type FieldRow,
 } from '../src/core/index.ts'
 import { textRuns } from '../src/core/model/runs.ts'
-import { PROP_VALUE_CHIPS_SHOWN, valueChipItemsOf } from '../src/ui/block-ui/props-line.ts'
+import { PROP_VALUE_CHIPS_SHOWN, valueChipItemsOf } from '../src/ui/block-ui/field-value.ts'
 
 /* ------------------------------------------------------------ 夹具 */
 

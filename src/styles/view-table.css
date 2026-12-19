@@ -1237,10 +1237,12 @@ button.queryview-chip:hover {
   outline: 1px solid var(--ui-accent);
   outline-offset: -1px;
 }
-.vcard-gallery .vcard-prop-link {
+.vcard-gallery .vcard-prop .blk-prop-ref,
+.vcard-gallery .vcard-prop .blk-prop-url {
   cursor: pointer;
 }
-.vcard-gallery .vcard-prop-link:hover {
+.vcard-gallery .vcard-prop .blk-prop-ref:hover,
+.vcard-gallery .vcard-prop .blk-prop-url:hover {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -1249,16 +1251,21 @@ button.queryview-chip:hover {
   min-width: 0;
   color: var(--ui-text);
 }
-.vcard-gallery .vcard-prop-value--assets {
+.vcard-gallery .vcard-prop-value.blk-prop-multi {
   display: flex;
   align-items: center;
   gap: var(--ui-gap-1);
   overflow: hidden;
 }
-.vcard-gallery .vcard-prop-value--assets .prop-asset-thumb {
+.vcard-gallery .vcard-prop-value.blk-prop-progress {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.vcard-gallery .vcard-prop-value .prop-asset-thumb {
   cursor: pointer;
 }
-.vcard-gallery .vcard-prop-value--assets .blk-prop-assets {
+.vcard-gallery .vcard-prop-value .blk-prop-assets {
   min-width: 0;
 }
 .vcard-gallery .blk-prop-count {
