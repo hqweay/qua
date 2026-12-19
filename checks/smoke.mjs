@@ -43800,7 +43800,7 @@ await check('T316 表格的多值格是 chips：一块两值 ⇒ 两枚 chip；�
   return '表格多值格画 chips；摘一枚写回数组、格子跟着重画'
 })
 
-await check('T317 asset 值控件：紧凑缩略图卡片 + 封面角标，添加卡片独立成列，地址不叠压', async () => {
+await check('T317 asset 值控件：紧凑缩略图卡片 + 封面角标，添加卡片独立成列，来源面收起地址行', async () => {
   const { ctx, page } = await freshPage(browser, base)
   /** 纵向也有内容（240×160）才量得出「预览是一条带，不是 1.6em 的行内小图」 */
   const svg =
@@ -43830,10 +43830,10 @@ await check('T317 asset 值控件：紧凑缩略图卡片 + 封面角标，添�
   )
 
   /**
-   * 判据是**几何**（不是看截图）：预览带在上、地址带在下，两条带不许相交；
-   * 预览必须是「图的值」而不是行内小缩略图（高度足够），地址仍能拿回全文。
-   * 上一版把三者塞进一个框里，图贴着输入框，读不出哪部分是值。
-   * 宿主是主体行下的管理档（值段复用抽屉的 fields-section，控件一个字节没变）。
+   * 判据是**几何**（不是看截图）：预览带独立一行、不与地址/添加键相交；
+   * 预览必须是「图的值」而不是行内小缩略图（高度足够）。
+   * 来源面统一后地址带走弹窗（整条收起，不再露「再加一张……」输入行）；
+   * 宿主是主体行下的管理档，与抽屉共用 fields-section 与同一份依赖映射。
    */
   const geom = await page.evaluate((propId) => {
     const row = document.querySelector(`.blk-props-manage .prop-row[data-prop-id="${propId}"]`)
@@ -43859,6 +43859,7 @@ await check('T317 asset 值控件：紧凑缩略图卡片 + 封面角标，添�
     return {
       found: true,
       rowH: Math.round(row.getBoundingClientRect().height),
+      menu: box.getAttribute('data-asset-menu') ?? '',
       thumbsW: Math.round(thumbs?.width ?? -1),
       thumbsBottom: Math.round(thumbs?.bottom ?? -1),
       thumbW: Math.round(thumb?.width ?? -1),
@@ -43871,7 +43872,11 @@ await check('T317 asset 值控件：紧凑缩略图卡片 + 封面角标，添�
       addH: Math.round(add?.getBoundingClientRect().height ?? -1),
       addrW: Math.round(address?.width ?? -1),
       addrTop: Math.round(address?.top ?? -1),
+      addressDisplay: box.querySelector('.prop-asset-address')
+        ? getComputedStyle(box.querySelector('.prop-asset-address')).display
+        : '',
       inputW: Math.round(input?.width ?? -1),
+      inputHidden: Boolean(box.querySelector('.prop-asset-input')?.hidden),
       summaryW: Math.round(summary?.width ?? -1),
       hits: Math.round(overlap(thumbs, address) + overlap(thumb, input) + overlap(input, pick)),
       value: box.querySelector('.prop-asset-input')?.value ?? '',
@@ -43886,16 +43891,16 @@ await check('T317 asset 值控件：紧凑缩略图卡片 + 封面角标，添�
   assert(geom.objectFit === 'cover', `缩略图统一比例裁切（cover）：${JSON.stringify(geom)}`)
   assert(geom.primary === '封面' && geom.primaryCount === 1, `第一张带唯一的封面角标：${JSON.stringify(geom)}`)
   assert(geom.addDashed === 'dashed' && geom.addW >= 24 && geom.addH >= 32, `添加卡片应是同高虚线卡：${JSON.stringify(geom)}`)
-  assert(geom.addrTop >= geom.thumbsBottom + 2, `地址带必须落缩略图带之下：${JSON.stringify(geom)}`)
-  assert(geom.addrW >= geom.inputW, `地址带容纳输入框：${JSON.stringify(geom)}`)
   /**
-   * 来源面统一后（6ca13042 同轮口径），面板里输入框默认收起、由只读摘要占位——
-   * 地址格的宽度现在由摘要承担（660px ≫ 0），「不能被压到 0 宽」的验收点换宿主：
-   * 量摘要，输入框只在旧装配（无来源弹窗）下出现。
+   * 来源面统一：管理档与抽屉共用 `openAssetSource`，画廊面收起整条地址带
+   * （不再露「再加一张……」输入行），地址编辑走来源弹窗；缩略图一行仍紧凑。
    */
-  assert(geom.summaryW > 0, `摘要占住地址格，不被压到 0 宽：${JSON.stringify(geom)}`)
-  assert(geom.value === url, '地址仍可编辑，值没丢：' + JSON.stringify(geom))
-  assert(geom.rowH >= 50, '缩略图＋地址两行之后整行仍保持紧凑：' + JSON.stringify(geom))
+  assert(
+    geom.menu === '1' && geom.addressDisplay === 'none' && geom.addrW === 0 && geom.inputHidden,
+    `来源面统一后地址带收起（不露再加一张占位行）：${JSON.stringify(geom)}`,
+  )
+  assert(geom.value === url, '地址值没丢（弹窗链接仍可改）：' + JSON.stringify(geom))
+  assert(geom.rowH >= 40 && geom.rowH <= 64, '缩略图一行仍保持紧凑：' + JSON.stringify(geom))
   assert(geom.pickLabel !== '' && geom.pickIcon, '添加卡片保留可读名与图形：' + JSON.stringify(geom))
 
   /**
@@ -43917,7 +43922,7 @@ await check('T317 asset 值控件：紧凑缩略图卡片 + 封面角标，添�
   assert(remove.found && remove.shown && remove.inside, `摘除 × 要显形且不被裁切：${JSON.stringify(remove)}`)
 
   await ctx.close()
-  return `行下管理档：缩略图 ${geom.thumbW}×${geom.thumbH}px（cover＋封面角标）、虚线添加卡片 ${geom.addW}×${geom.addH}px（距地址 ${geom.addrTop - geom.thumbsBottom}px）、地址 ${geom.inputW}px`
+  return `行下管理档：缩略图 ${geom.thumbW}×${geom.thumbH}px（cover＋封面角标）、虚线添加卡片 ${geom.addW}×${geom.addH}px；来源面收起地址行、整行 ${geom.rowH}px`
 })
 
 await check('T318 属性抽屉段序：类型专属段紧跟属性值，块配置在后', async () => {
@@ -43989,9 +43994,32 @@ await check('T319 管理档里选本地图：行脸当场换成新图（不等�
     { timeout: 5000 },
   )
 
+  // 管理档与抽屉同一来源面：地址输入框收起（不露「再加一张……」占位行），点 ＋ 弹来源弹窗
+  const sourceFace = await page.evaluate((propId) => {
+    const box = document.querySelector(`.blk-props-manage .prop-row[data-prop-id="${propId}"] [data-asset-editor]`)
+    const input = box?.querySelector('.prop-asset-input')
+    return {
+      menu: box?.getAttribute('data-asset-menu') ?? '',
+      inputHidden: Boolean(input?.hidden),
+      inputVisible: input ? input.getClientRects().length > 0 : false,
+      placeholder: input?.getAttribute('placeholder') ?? '',
+    }
+  }, ids.propId)
+  assert(
+    sourceFace.menu === '1' && sourceFace.inputHidden && !sourceFace.inputVisible,
+    `管理档应接来源面：地址输入框收起，不露「再加一张……」占位行：${JSON.stringify(sourceFace)}`,
+  )
+
+  await page.click(`.blk-props-manage .prop-row[data-prop-id="${ids.propId}"] [data-asset-pick]`)
+  await page.waitForSelector('.popover.asset-source', { timeout: 5000 })
+  const sourceMenu = await page.evaluate(() => ({
+    upload: Boolean(document.querySelector('.popover.asset-source .asset-source-upload')),
+    link: document.querySelector('.popover.asset-source .popover-anchor-input')?.placeholder ?? '',
+  }))
+  assert(sourceMenu.upload && sourceMenu.link !== '', `点 ＋ 应先弹来源弹窗（上传／链接两条路）：${JSON.stringify(sourceMenu)}`)
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 5000 }),
-    page.click(`.blk-props-manage .prop-row[data-prop-id="${ids.propId}"] [data-asset-pick]`),
+    page.click('.popover.asset-source .asset-source-upload'),
   ])
   await chooser.setFiles({ name: '即时封面.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
   const hash = await page.waitForFunction(
@@ -44110,8 +44138,31 @@ await check('T320 asset 多值：紧凑缩略图折行不横溢，首张封面�
   assert(affordance.cover && affordance.narrowThumbW >= 40, `缩略图统一 cover 卡片尺寸：${JSON.stringify(affordance)}`)
   assert(!affordance.countBadge, `不再画旧的横向滚动计数徽标：${JSON.stringify(affordance)}`)
 
+  // 移除确认与管理档同源：先弹确认框，确认后才写回（漏 confirm 接线会直接删）
+  await page.hover(`.blk-props-manage .prop-row[data-prop-id="${ids.propId}"] .prop-asset-thumb`)
+  await page.waitForTimeout(300)
+  await page.click(`.blk-props-manage .prop-row[data-prop-id="${ids.propId}"] .prop-asset-remove`)
+  await page.waitForSelector('.confirm', { timeout: 4000 })
+  const confirmBox = await page.evaluate(() => ({
+    title: document.querySelector('.confirm-title')?.textContent ?? '',
+    body: document.querySelector('.confirm-body')?.textContent ?? '',
+  }))
+  assert(
+    confirmBox.title !== '' || confirmBox.body !== '',
+    `管理档摘图也要先弹确认框：${JSON.stringify(confirmBox)}`,
+  )
+  await page.locator('.confirm .confirm-ok').click()
+  await page.waitForFunction(
+    ({ host, propId }) => {
+      const v = window.__qua.__editor.store.find(host)?.props?.[propId]
+      return Array.isArray(v) && v.length === 3
+    },
+    { host: ids.host, propId: ids.propId },
+    { timeout: 4000 },
+  )
+
   await ctx.close()
-  return `4 张：紧凑缩略图折行（窄槽 ${affordance.narrowThumbW}px 也不横溢）、首张封面、末尾虚线添加卡片`
+  return `4 张：紧凑缩略图折行（窄槽 ${affordance.narrowThumbW}px 也不横溢）、首张封面、末尾虚线添加卡片；摘图先弹确认`
 })
 
 await check('T321 管理档的引用值：点名字跳目标，尾键换目标', async () => {

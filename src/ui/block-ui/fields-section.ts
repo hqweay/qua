@@ -76,6 +76,78 @@ export interface FieldsSectionDeps extends FieldRowDeps {
   repaint: () => void
 }
 
+/**
+ * **行能力包只从这一处派生**：抽屉与主体行下管理档共用同一份 `PropertiesDeps`，
+ * 两边都经这里拿 `FieldsSectionDeps`，不再各自手抄一份映射。
+ *
+ * ⚠️ 手抄会静默漏掉后加的能力：管理档曾漏 `openAssetSource`／`confirm` 两格，
+ *    于是同一张图片属性在抽屉里弹来源面、在行下退回旧地址行与直接选文件。
+ */
+export function fieldRowDepsOf(
+  deps: PropertiesDeps,
+  opts?: { refIsland?: RefIslandDeps },
+): FieldRowDeps {
+  return {
+    shortId: deps.shortId,
+    setValue: deps.setValue,
+    clearValue: deps.clearValue,
+    pickRef: deps.pickRef,
+    refLabel: deps.refLabel,
+    ...(opts?.refIsland ? { refIsland: opts.refIsland } : {}),
+    ...(deps.pickChoice ? { pickChoice: deps.pickChoice } : {}),
+    ...(deps.openDirMenu ? { openDirMenu: deps.openDirMenu } : {}),
+    ...(deps.pickAsset ? { pickAsset: deps.pickAsset } : {}),
+    ...(deps.ingestAssetFiles ? { ingestAssetFiles: deps.ingestAssetFiles } : {}),
+    ...(deps.openAssetSource ? { openAssetSource: deps.openAssetSource } : {}),
+    ...(deps.confirm ? { confirm: deps.confirm } : {}),
+    ...(deps.toast ? { toast: deps.toast } : {}),
+    ...(deps.tagName ? { tagName: deps.tagName } : {}),
+    ...(deps.openRef ? { openRef: deps.openRef } : {}),
+    ...(deps.activateAsset ? { activateAsset: deps.activateAsset } : {}),
+    ...(deps.refIcon ? { refIcon: deps.refIcon } : {}),
+  }
+}
+
+/** 添加入口共用同一份读上下文：定义／现值行／标签／声明表／标签名／提示／目录菜单 */
+export function propsAddFormDepsOf(deps: PropertiesDeps): PropsAddFormDeps {
+  return {
+    defs: deps.defs,
+    rows: deps.rows,
+    tags: deps.tags,
+    fieldDeclarations: deps.fieldDeclarations,
+    tagName: deps.tagName,
+    toast: deps.toast,
+    openDirMenu: deps.openDirMenu,
+  }
+}
+
+export interface FieldsSectionHost {
+  /** 添加入口（见 `FieldsSectionDeps.add`；不给＝不画） */
+  add?: HTMLButtonElement
+  /** own 草稿行状态（宿主实例持有一份，段内收起/展开不重置） */
+  draft: PropsDraftState
+  /** 写完重画（宿主自己的重画闸门） */
+  repaint: () => void
+  /** ref inline 岛开关（宿主决定；缺省不开，值行仍画 chip） */
+  refIsland?: RefIslandDeps
+}
+
+/** 组装一个值段的能力包：行能力与表单能力都从 `PropertiesDeps` 这一份现取 */
+export function fieldsSectionDepsOf(
+  deps: PropertiesDeps,
+  host: FieldsSectionHost,
+): FieldsSectionDeps {
+  return {
+    ...fieldRowDepsOf(deps, host.refIsland ? { refIsland: host.refIsland } : undefined),
+    ...(host.add ? { add: host.add } : {}),
+    draft: host.draft,
+    form: propsAddFormDepsOf(deps),
+    addOwnProp: deps.addOwnProp,
+    createOwnDef: deps.createOwnDef,
+    repaint: host.repaint,
+  }
+}
+
 export class FieldsSection {
   private readonly deps: FieldsSectionDeps
   /** 属性段折叠态（实例存活期间保留；写回重画不把它弹回展开） */

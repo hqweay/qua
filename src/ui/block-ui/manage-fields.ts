@@ -24,7 +24,7 @@
 import type { Block, ManagePlan } from '../../core/index.ts'
 import { planManageFields, rowVisibleIn } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { FieldsSection } from './fields-section.ts'
+import { FieldsSection, fieldsSectionDepsOf } from './fields-section.ts'
 import { PropsDraftState } from './props-add-form.ts'
 import type { PropertiesDeps } from './properties.ts'
 
@@ -47,38 +47,15 @@ export class ManageFieldsSection {
   constructor(deps: PropertiesDeps, opts: ManageFieldsOpts) {
     this.deps = deps
     this.opts = opts
-    const form = {
-      defs: deps.defs,
-      rows: deps.rows,
-      tags: deps.tags,
-      fieldDeclarations: deps.fieldDeclarations,
-      tagName: deps.tagName,
-      toast: deps.toast,
-      openDirMenu: deps.openDirMenu,
-    }
-    this.fields = new FieldsSection({
-      // `add` 故意不给：行脸不提供 schema 变更的入口（见文件头判据 ②）
-      shortId: deps.shortId,
-      setValue: deps.setValue,
-      clearValue: deps.clearValue,
-      pickRef: deps.pickRef,
-      pickChoice: deps.pickChoice,
-      openDirMenu: deps.openDirMenu,
-      pickAsset: deps.pickAsset,
-      ingestAssetFiles: deps.ingestAssetFiles,
-      toast: deps.toast,
-      refLabel: deps.refLabel,
-      tagName: deps.tagName,
-      openRef: deps.openRef,
-      activateAsset: deps.activateAsset,
-      refIcon: deps.refIcon,
-      // ref 值照旧画引用 chip：这一档是读值面，原地岛先不开（与抽屉同一个默认）
-      draft: new PropsDraftState(),
-      form,
-      addOwnProp: deps.addOwnProp,
-      createOwnDef: deps.createOwnDef,
-      repaint: opts.repaint,
-    })
+    // 能力包与抽屉同源（`fieldsSectionDepsOf`）：写路径、来源面、确认框、显示名都只一份。
+    // `add` 故意不给：行脸不提供 schema 变更的入口（见文件头判据 ②）；
+    // `refIsland` 不传：这一档是值面，原地面板岛不开（与抽屉同一个默认）。
+    this.fields = new FieldsSection(
+      fieldsSectionDepsOf(deps, {
+        draft: new PropsDraftState(),
+        repaint: opts.repaint,
+      }),
+    )
   }
 
   /** 画这一块的这一档；`null` ＝ 这一块没有可画的东西（宿主不挂） */

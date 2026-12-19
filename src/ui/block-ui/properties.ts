@@ -321,7 +321,7 @@ export { makeFieldRow, type FieldRowDeps } from './fields-section.ts'
 export type { CellEditorDeps, CellEditorSurface, RefIslandDeps } from './value-editor.ts'
 import { disposeRefIslandsIn, ensureRefIslandsIn } from './value-editor.ts'
 import type { RefIslandDeps } from './value-editor.ts'
-import { FieldsSection } from './fields-section.ts'
+import { FieldsSection, fieldsSectionDepsOf, propsAddFormDepsOf } from './fields-section.ts'
 import { systemSection } from './system-section.ts'
 
 export interface PropertiesEls {
@@ -391,42 +391,17 @@ export class PropertiesPanel {
         face?: { color: string; onColor: (color: string) => void; recentColors: () => readonly string[] },
       ) => this.deps.pickIcon(anchor, current, onPick, trigger, face),
     }
-    this.formDeps = {
-      defs: this.deps.defs,
-      rows: this.deps.rows,
-      tags: this.deps.tags,
-      fieldDeclarations: this.deps.fieldDeclarations,
-      tagName: this.deps.tagName,
-      toast: this.deps.toast,
-      openDirMenu: this.deps.openDirMenu,
-    }
-    this.fields = new FieldsSection({
-      // ref 值 inline 岛的门在这里：没开岛的面把装配摘掉，ref 值行照旧画引用 chip
-      // （`inlineRefIsland` 是每个面板实例的固定开关，门在装配点判一次即可）
-      refIsland: this.inlineRefIsland ? this.deps.refIsland : undefined,
-      pickChoice: this.deps.pickChoice,
-      openDirMenu: this.deps.openDirMenu,
-      pickAsset: this.deps.pickAsset,
-      ingestAssetFiles: this.deps.ingestAssetFiles,
-      openAssetSource: this.deps.openAssetSource,
-      confirm: this.deps.confirm,
-      toast: this.deps.toast,
-      tagName: this.deps.tagName,
-      openRef: this.deps.openRef,
-      activateAsset: this.deps.activateAsset,
-      refIcon: this.deps.refIcon,
-      add: this.els.add,
-      draft: this.draft,
-      form: this.formDeps,
-      addOwnProp: this.deps.addOwnProp,
-      createOwnDef: this.deps.createOwnDef,
-      repaint: () => this.render(),
-      shortId: this.deps.shortId,
-      setValue: this.deps.setValue,
-      clearValue: this.deps.clearValue,
-      pickRef: this.deps.pickRef,
-      refLabel: this.deps.refLabel,
-    })
+    this.formDeps = propsAddFormDepsOf(this.deps)
+    this.fields = new FieldsSection(
+      fieldsSectionDepsOf(this.deps, {
+        // ref 值 inline 岛的门在这里：没开岛的面把装配摘掉，ref 值行照旧画引用 chip
+        // （`inlineRefIsland` 是每个面板实例的固定开关，门在装配点判一次即可）
+        ...(this.inlineRefIsland && this.deps.refIsland ? { refIsland: this.deps.refIsland } : {}),
+        add: this.els.add,
+        draft: this.draft,
+        repaint: () => this.render(),
+      }),
+    )
     this.defConfig = new DefConfigSection({
       def: () => this.deps.target() ?? undefined,
       repaint: () => this.render(),
