@@ -46,6 +46,8 @@ export function isBlockId(v: unknown): v is string {
 
 /** 此刻正在拖的那个块/那张卡（`dragover` 期间唯一可得的来源） */
 let draggingBlock: string | null = null
+/** 这次块拖拽的整组（多选时为选区最上层根；单选时缺省 `[draggingBlock]`） */
+let draggingBlockIds: readonly string[] = []
 let draggingCard: string | null = null
 let draggingPin: string | null = null
 let draggingTab: string | null = null
@@ -76,6 +78,7 @@ let draggingAsRef = false
  */
 export function setDragBlock(dt: DataTransfer | null, id: string, asRef = false): void {
   draggingBlock = id
+  draggingBlockIds = [id]
   draggingAsRef = asRef
   if (!dt) return
   dt.setData(BLOCK_MIME, id)
@@ -83,6 +86,20 @@ export function setDragBlock(dt: DataTransfer | null, id: string, asRef = false)
   dt.setData(TEXT_MIME, id)
   // 同一个块可以移（正文）、可以建关系（面板）、可以钉住（侧槽）⇒ 三种都允许
   dt.effectAllowed = 'all'
+}
+
+/**
+ * 拖源补上「这一次拖的整组」：多选 / 跨块文字选区的整组语义住在编辑器 `Drag.begin`，
+ * 载荷里仍只有单个块 id（跨组件独立成立），整组只住悬停记忆供落点（如助手材料）读取。
+ * 只在一次块拖拽已由 `setDragBlock` 开始后生效；空组/脏 id 过滤后为空则回落 `[draggingBlock]`。
+ */
+export function setDragBlockGroup(ids: readonly string[]): void {
+  if (draggingBlock === null) return
+  const unique: string[] = []
+  for (const id of ids) {
+    if (isBlockId(id) && !unique.includes(id)) unique.push(id)
+  }
+  draggingBlockIds = unique.length > 0 ? unique : [draggingBlock]
 }
 
 /**
@@ -158,6 +175,7 @@ export function setDragTag(dt: DataTransfer | null, tagId: string, hostId: strin
 /** 收掉这次的拖拽（`dragend`／`drop` 之后必须调，否则悬停期会读到脏值） */
 export function clearDragBlock(): void {
   draggingBlock = null
+  draggingBlockIds = []
   draggingAsRef = false
   hideHint()
 }
@@ -188,6 +206,7 @@ export function clearDragTag(): void {
 /** 全局拖拽结束：三种载荷一起清（`dragend` 可能落在任何地方，甚至不来） */
 export function clearDrag(): void {
   draggingBlock = null
+  draggingBlockIds = []
   draggingCard = null
   draggingPin = null
   draggingTab = null
@@ -201,6 +220,11 @@ export function clearDrag(): void {
 
 export function currentDraggedId(): string | null {
   return draggingBlock
+}
+
+/** 这一次块拖拽的整组 id（未在拖块时为空；单块为 `[id]`，多选为选区最上层根） */
+export function currentDraggedBlockIds(): readonly string[] {
+  return draggingBlock === null ? [] : draggingBlockIds
 }
 
 export function currentDraggedCardId(): string | null {

@@ -13,6 +13,12 @@ import './styles.css'
 // 数学式渲染器的样式与字体：只在有数学内容时真正用到字体；KaTeX 的 CSS 引用 dist/fonts，
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
 import 'katex/dist/katex.min.css'
+import './styles/assistant-rail.css'
+import './styles/assistant-drop.css'
+import './styles/assistant-completion.css'
+import './styles/assistant-reasoning.css'
+import './styles/assistant-permission.css'
+import './styles/assistant-attachments.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
@@ -24,7 +30,7 @@ import { plainText, sliceRuns } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
 import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
-import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace, selectionTargetsOf } from './core/index.ts'
+import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
 import type { Op, TxOrigin } from './core/kb/types.ts'
 import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
@@ -65,7 +71,9 @@ import { createAutomationEngine } from './core/automation/engine.ts'
 import type { TxRun } from './app/commands/types.ts'
 import { choiceUsageIds, prepareChoiceUsage, type LibraryDependents } from './app/choice-usage.ts'
 import { setupPersistence } from './app/wiring/persistence.ts'
-import { batchEntry } from './app/wiring/ai-batch.ts'
+import { batchEntry, type AssistantViewState } from './app/wiring/ai-batch.ts'
+import { setupAssistantDrop } from './ui/overlay/assistant-drop.ts'
+import { setupAssistantCompletion } from './app/wiring/assistant-completion.ts'
 import { structuralOf } from './core/kb/changes.ts'
 import { setupAssets } from './app/wiring/assets.ts'
 import { setupBlockProps } from './app/wiring/block-props.ts'
@@ -2159,8 +2167,8 @@ function makeAiChat(
   aiChat: AiChatFn,
   target: NonNullable<ReturnType<typeof resolveAiTarget>>,
   runId?: string,
-): (system: string, user: string, json: boolean) => Promise<AiChatResult> {
-  return async (system, user, json) => {
+): (system: string, user: string, json: boolean, reasoning?: string) => Promise<AiChatResult> {
+  return async (system, user, json, reasoning) => {
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
       configId: target.config.id,
@@ -2169,6 +2177,7 @@ function makeAiChat(
       system,
       user,
       json,
+      ...(reasoning ? { reasoning } : {}),
     }).catch(() => null)
     if (raw === null || typeof raw !== 'object') return null
     const r = raw as { ok?: unknown; text?: unknown; reason?: unknown }
@@ -2266,6 +2275,10 @@ function aiReasonText(code: string | undefined): string {
       return t('ui.ai.errTimeout')
     case 'bad-response':
       return t('ui.ai.errBadResponse')
+    case 'bad-args':
+      return t('ui.ai.errBadArgs')
+    case 'reasoning-rejected':
+      return t('ui.ai.errReasoningRejected')
     default:
       return t('ui.ai.errIncomplete')
   }
@@ -3642,7 +3655,6 @@ const {
   showSelectionRefPicker,
   toggleColorAxis,
 } = setupRetrieval({
-  batchAvailable: !!LIBRARY_BRIDGE?.saveReviewed && !!desktopLibraryId && !bootState.readOnly,
   ws,
   kb,
   layers,
@@ -4886,37 +4898,33 @@ const runProposalInbox = createRunProposalInbox({
   },
 })
 
+const assistant = batchEntry({
+  blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
+  currentPage: () => {
+    if (!isFeedView()) return ws.activeId
+    const id = ed.caretBlock()
+    let owner = id ? blocks.find(id) : undefined
+    while (owner && !isJournal(owner)) owner = kb.parentOf(owner.id)
+    return owner?.id
+  },
+  send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
+  ai: () => prefs().ai,
+  ask: (target, system, user, runId, reasoning) => makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(system, user, true, reasoning),
+  cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
+  failure: aiReasonText, warn: message => app.toast(message, 'warn'),
+  configure: () => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'ai' }),
+  locate: id => app.openBlock(id, 'center'), focus: () => ed.focusSelf({ preventScroll: true }),
+  selection: () => ed.sel, undo: () => ed.undoStep(),
+  repaint: ids => {
+    ids.forEach(id => repaintBlock(id))
+    repaintRollupDependents(ids)
+    scheduleDrawer()
+    scheduleBadge()
+  },
+})
+
 const app: App = {
-  openAiBatch: batchEntry({
-    blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
-    currentPage: () => {
-      if (!isFeedView()) return ws.activeId
-      const id = ed.caretBlock()
-      let owner = id ? blocks.find(id) : undefined
-      while (owner && !isJournal(owner)) owner = kb.parentOf(owner.id)
-      return owner?.id
-    },
-    selectionIds: () => {
-      const ids = selectionTargetsOf(ed.bsel, '', { allRows: true })?.ids
-      if (ids?.length) return ids
-      const sel = ed.sel
-      return sel && sel.aBlock === sel.hBlock && sel.aOff !== sel.hOff ? [sel.aBlock] : []
-    },
-    send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
-    ai: () => prefs().ai,
-    ask: (target, system, user, runId) => makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(system, user, true),
-    cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
-    failure: aiReasonText, warn: message => app.toast(message, 'warn'),
-    configure: () => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'ai' }),
-    locate: id => app.openBlock(id, 'center'), focus: () => ed.focusSelf({ preventScroll: true }),
-    selection: () => ed.sel, undo: () => ed.undoStep(),
-    repaint: ids => {
-      ids.forEach(id => repaintBlock(id))
-      repaintRollupDependents(ids)
-      scheduleDrawer()
-      scheduleBadge()
-    },
-  }),
+  openAiBatch: () => assistant(),
   get ed() {
     return ed
   },
@@ -7166,6 +7174,37 @@ ed.events.mounted = () => {
   renderMounts()
 }
 
+/** 桌面助手入口：住第二行编辑器抬头右端（可拖命令入口条左侧），只切换同一会话的可见性，开新会话仍走命令入口。 */
+function mountAssistantToggle(): void {
+  if (!LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return
+  const head = document.getElementById('center-head')
+  if (!head) return
+  document.body.classList.add('assistant-enabled')
+  const toggle = document.createElement('button')
+  toggle.type = 'button'
+  toggle.id = 'assistant-toggle'
+  toggle.className = 'topbar-btn assistant-toggle'
+  toggle.dataset.assistantToggle = ''
+  toggle.append(createIcon('sparkles'))
+  const paint = (state: AssistantViewState): void => {
+    if (state.open) toggle.dataset.active = '1'
+    else delete toggle.dataset.active
+    toggle.setAttribute('aria-pressed', String(state.open))
+    toggle.setAttribute('aria-expanded', String(state.open))
+    const label = t(state.open ? 'ui.ai.batch.collapse' : 'cmd.ai.assistant')
+    toggle.setAttribute('aria-label', label)
+    toggle.dataset.tip = label
+  }
+  toggle.addEventListener('click', () => {
+    if (assistant.state().present) assistant.toggle()
+    else registry.invoke('core.ai/batch', {}, 'assistant-panel')
+  })
+  assistant.subscribe(paint)
+  const pins = document.getElementById('topbar-pins')
+  if (pins && pins.parentElement === head) pins.before(toggle)
+  else head.prepend(toggle)
+}
+
 /** `index.html` 里只剩空壳：用户可见文案一律在启动时从字典灌进去 */
 function paintStaticCopy(): void {
   document.title = t('app.title')
@@ -7324,6 +7363,13 @@ diag = setupDiagnostics({
 })
 
 paintStaticCopy()
+mountAssistantToggle()
+setupAssistantDrop({ hasBlock: id => Boolean(blocks.find(id)) })
+setupAssistantCompletion({
+  forest: () => ws.blocks,
+  recentIds: () => prefs().recentMentions ?? [],
+  refCount: id => inboundRefCount(ed.store.index, id),
+})
 installTooltips()
 applyChrome()
 chrome.renderDebugState()

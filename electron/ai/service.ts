@@ -31,6 +31,7 @@ import {
   type AiFailure,
   type AiProbeResult,
 } from '../../src/core/ai/provider.ts'
+import { resolveReasoningSelection } from '../../src/core/ai/reasoning.ts'
 
 /** 单次请求的超时：`fetch` 自己不超时，一个不响应的连接会挂住整轮 */
 const CHAT_TIMEOUT_MS = 60_000
@@ -150,6 +151,8 @@ export async function probe(
 
 /** 一次对话：发一段文字，收一段文字 */
 export async function chat(deps: AiDeps, req: AiCall, signal?: AbortSignal): Promise<AiChatResult> {
+  const reasoning = resolveReasoningSelection(req.baseUrl, req.model, req.reasoning)
+  if (!reasoning.ok) return { ok: false, reason: 'bad-args' }
   const auth = authHeadersFor(deps, req.configId, req.baseUrl)
   if (!auth.ok) return { ok: false, reason: 'no-key' }
   const { configId: _configId, ...body } = req
@@ -163,6 +166,9 @@ export async function chat(deps: AiDeps, req: AiCall, signal?: AbortSignal): Pro
   if (!r.ok) return { ok: false, reason: r.reason, ...(r.detail !== undefined ? { detail: r.detail } : {}) }
   if (r.status !== 200) {
     const detail = typeof r.body === 'string' ? r.body.slice(0, 200) : undefined
+    if (reasoning.fields !== null && (r.status === 400 || r.status === 422)) {
+      return { ok: false, reason: 'reasoning-rejected', ...(detail !== undefined ? { detail } : {}) }
+    }
     return { ok: false, reason: failureOf(r.status, 'chat'), ...(detail !== undefined ? { detail } : {}) }
   }
   const text = readChatText(r.body)

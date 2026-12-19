@@ -56,11 +56,11 @@ export function batchScope(kb: Pick<Reader, 'get'>, ids: readonly string[]): Bat
 
 export function pageBatchScope(page: Block): BatchScope {
   if (embedTargetId(page) || isPropDef(page)) throw new BatchIssue('scope')
-  if (page.children.length > batchBudget.maxBlocks) throw new BatchIssue('limit')
-  return page.children
-    .filter(b => !isDeleted(b) && !embedTargetId(b) && !isPropDef(b)
-      && !hasList(b, 'page') && !hasList(b, 'tag') && authoredTextOf(b).trim() !== '')
-    .map(b => ({ id: b.id, via: [] }))
+  // 编辑器会给页面留可写空行；上限按可纳入的正文块算，空白占位/子页/标签等不算源块
+  const sources = page.children.filter(b => !isDeleted(b) && !embedTargetId(b) && !isPropDef(b)
+    && !hasList(b, 'page') && !hasList(b, 'tag') && authoredTextOf(b).trim() !== '')
+  if (sources.length > batchBudget.maxBlocks) throw new BatchIssue('limit')
+  return sources.map(b => ({ id: b.id, via: [] }))
 }
 
 export function batchSnapshot(kb: Reader, block: Block): Snapshot {

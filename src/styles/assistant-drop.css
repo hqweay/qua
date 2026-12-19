@@ -1,0 +1,15 @@
+/*
+ * 编辑区块拖到助手输入区时的落点反馈。
+ * 属性由 ui/overlay/assistant-drop.ts 在悬停接受期间写到 .batch-composer 上；
+ * 静态状态切换，不做高频动画。
+ */
+.ai-batch .batch-composer[data-assistant-drop='1'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  outline: var(--ui-sep) solid var(--ui-accent);
+  outline-offset: var(--ui-sep);
+  box-shadow: var(--ui-shadow-mid);
+}
+.ai-batch .batch-composer[data-assistant-drop='1'] .batch-question::placeholder {
+  color: var(--ui-accent);
+}

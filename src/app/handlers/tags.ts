@@ -139,11 +139,8 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     app.openAiRecipeSteps(ids, 'builtin/icon')
     return true
   },
-  'core.ai/batch': (a, app) => {
-    const ids = idsOfThisCall(a, app, { caret: false, allRows: true })
-    const sel = app.ed.sel
-    const single = sel && sel.aBlock === sel.hBlock && sel.aOff !== sel.hOff ? [sel.aBlock] : []
-    app.openAiBatch(ids ?? single)
+  'core.ai/batch': (_a, app) => {
+    app.openAiBatch()
     return true
   },
   /**

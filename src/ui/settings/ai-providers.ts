@@ -78,6 +78,10 @@ export function reasonText(reason: string | undefined): string {
       return t('ui.ai.errBadResponse')
     case 'no-config':
       return t('ui.ai.noConfig')
+    case 'bad-args':
+      return t('ui.ai.errBadArgs')
+    case 'reasoning-rejected':
+      return t('ui.ai.errReasoningRejected')
     default:
       return t('ui.ai.errIncomplete')
   }

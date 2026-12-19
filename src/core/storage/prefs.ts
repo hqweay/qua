@@ -397,8 +397,9 @@ export interface DockPrefs {
 /**
  * 默认家具卡的播种版本：改动 `DEFAULT_DOCK` 的新卡时加一，老库才会补。
  * 只用于「补一次」，不参与布局判断。
+ * v3：桌面助手改住第二行编辑器抬头，旧版顶栏里的助手入口一次性摘除。
  */
-export const DOCK_SEED_VERSION = 2
+export const DOCK_SEED_VERSION = 3
 
 /**
  * 默认槽状态：**左右都开**。
@@ -587,6 +588,39 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       left = read(DEFAULT_DOCK.topbar.left)
       right = read(DEFAULT_DOCK.topbar.right)
     }
+    const seedVersion = dock?.seededDefaults ?? 0
+    /**
+     * 桌面助手改住第二行编辑器抬头后，旧版播种/固定进顶栏的助手入口只摘一次；
+     * 其它入口（含盘内成员）原样保留，Web 路径布局完全不动。
+     */
+    if (options.desktop && seedVersion < 3) {
+      const stripAssistant = (entries: DockEntry[]): DockEntry[] => {
+        let changed = false
+        const out: DockEntry[] = []
+        for (const entry of entries) {
+          if (entry.kind === 'cmd' && entry.command === 'core.ai/batch') {
+            changed = true
+            continue
+          }
+          if (entry.kind === 'tray') {
+            const cards = stripAssistant(entry.cards)
+            if (cards.length === 0) {
+              changed = true
+              continue
+            }
+            if (cards !== entry.cards) {
+              changed = true
+              out.push({ ...entry, cards })
+              continue
+            }
+          }
+          out.push(entry)
+        }
+        return changed ? out : entries
+      }
+      left = stripAssistant(left)
+      right = stripAssistant(right)
+    }
     const seen = new Set<string>()
     for (const e of left) {
       seen.add(dockKey(e))
@@ -607,11 +641,6 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       const at = tab.cards.findIndex((e) => e.kind === 'derived')
       tab.cards.splice(at === -1 ? tab.cards.length : at, 0, { kind: 'derived', card: 'library' })
     }
-  }
-  if (options.desktop && (dock?.seededDefaults ?? 0) < 2) {
-    const assistant: DockEntry = { kind: 'cmd', command: 'core.ai/batch' }
-    const key = dockKey(assistant)
-    if (!findDock(topbar.left, key) && !findDock(topbar.right, key)) topbar.right.push(assistant)
   }
   // 跨侧仍唯一：同一块/派生卡不留在两边；同一侧的不同 tab 可以各摆一份。
   // `cmd` 没有窗口状态可冲突，两侧都可以有。盘摊平一层参与去重。

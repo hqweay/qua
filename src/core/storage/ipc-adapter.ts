@@ -148,6 +148,8 @@ export interface LibraryBridge {
     system?: string
     json?: boolean
     temperature?: number
+    /** 思考档位 option id；缺省/空串不发送扩展参数 */
+    reasoning?: string
   }): Promise<unknown>
   aiSetSecret?(configId: string, secret: string): Promise<unknown>
   aiHasSecret?(configId: string): Promise<unknown>
