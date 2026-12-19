@@ -14,9 +14,13 @@
  *
  * | 记 | 不记 |
  * |---|---|
- * | 事件的**种类**（`launch`／`error`／`crash`／`count`／`slow`） | 错误 message、堆栈、SQL |
+ * | 事件的**种类**（`launch`／`error`／`crash`／`count`／`slow`／`ai-run`） | 错误 message、堆栈、SQL |
  * | **封闭枚举**里的值（`family: 'io'`／`process: 'renderer'`） | 文件路径、页面名、笔记正文 |
- * | **计数与时长**（`n: 42`／`ms: 850`） | URL、凭据、查询词 |
+ * | **计数与时长**（`n: 42`／`ms: 850`） | URL、凭据、查询词、模型名、提示词、CLI 原始输出 |
+ *
+ * `ai-run` 只记 AI 运行摘要：`surface`/`agent`/`outcome`/`timeoutPhase` 封闭枚举，
+ * `attempts`/`waitedMs`/`ms` 数字与 `waited` 布尔。主进程只把分类后的结果与安全计数
+ * 传进来，问题、提示词、笔记、工具结果、原始错误/CLI 输出与密钥一律不进本文件。
  *
  * 这条纪律由 `tests/diagnostics.test.ts` 的负向断言钉住：喂含可辨认内容的错误，
  * 断言落盘文件里**搜不到**它。类型允许 `message` 存在，只有断言不许它落地。
@@ -81,6 +85,57 @@ export type CountWhat = 'blocks' | 'windows' | 'libraries' | 'commands' | 'searc
  */
 export type SlowWhere = 'boot' | 'open-library' | 'migrate' | 'fts-rebuild' | 'load-rows' | 'save' | 'query'
 
+/** AI 运行事件的封闭词表（渲染层/主进程外部字符串不得透传）。 */
+export const AI_RUN_SURFACES = ['http', 'cli'] as const
+export type AiRunSurface = (typeof AI_RUN_SURFACES)[number]
+
+export const AI_RUN_AGENTS = ['codex', 'claude', 'opencode', 'deepseek-harness', 'none'] as const
+export type AiRunAgent = (typeof AI_RUN_AGENTS)[number]
+
+export const AI_RUN_OUTCOMES = [
+  'ok',
+  'cancelled',
+  'timeout',
+  'connection-interrupted',
+  'auth',
+  'rate-limited',
+  'quota',
+  'bad-response',
+  'bad-model',
+  'network',
+  'bad-args',
+  'no-config',
+  'no-key',
+  'reasoning-rejected',
+  'other',
+] as const
+export type AiRunOutcome = (typeof AI_RUN_OUTCOMES)[number]
+
+export const AI_RUN_TIMEOUT_PHASES = ['chat', 'connect', 'idle', 'total', 'cli'] as const
+export type AiRunTimeoutPhase = (typeof AI_RUN_TIMEOUT_PHASES)[number]
+
+/** 只含安全枚举/布尔/计数的 AI 运行摘要；不含模型名、URL、提示词、输出或密钥 */
+export interface AiRunSummary {
+  surface: AiRunSurface
+  agent: AiRunAgent
+  outcome: AiRunOutcome
+  attempts: number
+  ms: number
+  waited?: boolean
+  waitedMs?: number
+  timeoutPhase?: AiRunTimeoutPhase
+}
+
+const AI_RUN_SURFACE_SET: ReadonlySet<string> = new Set(AI_RUN_SURFACES)
+const AI_RUN_AGENT_SET: ReadonlySet<string> = new Set(AI_RUN_AGENTS)
+const AI_RUN_OUTCOME_SET: ReadonlySet<string> = new Set(AI_RUN_OUTCOMES)
+const AI_RUN_TIMEOUT_PHASE_SET: ReadonlySet<string> = new Set(AI_RUN_TIMEOUT_PHASES)
+
+/** 把任意失败码/未知值折成封闭 outcome；认不出 ⇒ `other`（绝不透传字符串） */
+export function aiRunOutcomeOf(raw: unknown): AiRunOutcome {
+  return typeof raw === 'string' && AI_RUN_OUTCOME_SET.has(raw) ? (raw as AiRunOutcome) : 'other'
+}
+
 /**
  * 事件的**封闭联合**。加一个成员＝一次显式动作（`push` 的 kind 白名单也要跟着加）。
  *
@@ -94,13 +149,15 @@ export type DiagEvent =
   | { kind: 'crash'; process: CrashProcess; reason: CrashReason }
   | { kind: 'count'; what: CountWhat; n: number }
   | { kind: 'slow'; where: SlowWhere; ms: number }
+  | ({ kind: 'ai-run' } & AiRunSummary)
   | { kind: 'exit'; orderly: true }
   | { kind: 'truncated'; limitBytes: number }
 
 /** 落盘时统一补的三个字段；`runId` 是本次运行的随机短 id（不是设备 id） */
 type Envelope = DiagEvent & { schemaVersion: number; elapsedMs: number; runId: string }
 
-const SCHEMA_VERSION = 2
+/** 3：新增 ai-run 事件；旧 history 按行原样保留读取，无需迁移 */
+const SCHEMA_VERSION = 3
 
 /** 事件种类的白名单（与 `DiagEvent` 的 `kind` 一一对应；漏一个 ⇒ `push` 会拒它）。 */
 const KINDS: ReadonlySet<string> = new Set<DiagEvent['kind']>([
@@ -109,9 +166,48 @@ const KINDS: ReadonlySet<string> = new Set<DiagEvent['kind']>([
   'crash',
   'count',
   'slow',
+  'ai-run',
   'exit',
   'truncated',
 ])
+
+/**
+ * 运行期入口也做一次封闭校验＋白名单重建：类型只在编译期拦住内容字段，
+ * 运行时若有人把外部字符串塞进枚举/计数，直接拒绝落盘，未登记字段一律丢弃。
+ */
+function canonicalAiRunEvent(raw: Record<string, unknown>): ({ kind: 'ai-run' } & AiRunSummary) | null {
+  if (typeof raw.surface !== 'string' || !AI_RUN_SURFACE_SET.has(raw.surface)) return null
+  if (typeof raw.agent !== 'string' || !AI_RUN_AGENT_SET.has(raw.agent)) return null
+  if (typeof raw.outcome !== 'string' || !AI_RUN_OUTCOME_SET.has(raw.outcome)) return null
+  if (typeof raw.attempts !== 'number' || !Number.isFinite(raw.attempts)) return null
+  if (typeof raw.ms !== 'number' || !Number.isFinite(raw.ms)) return null
+  let waited: boolean | undefined
+  if (raw.waited !== undefined) {
+    if (typeof raw.waited !== 'boolean') return null
+    waited = raw.waited
+  }
+  let waitedMs: number | undefined
+  if (raw.waitedMs !== undefined) {
+    if (typeof raw.waitedMs !== 'number' || !Number.isFinite(raw.waitedMs)) return null
+    waitedMs = Math.max(0, Math.trunc(raw.waitedMs))
+  }
+  let timeoutPhase: AiRunTimeoutPhase | undefined
+  if (raw.timeoutPhase !== undefined) {
+    if (typeof raw.timeoutPhase !== 'string' || !AI_RUN_TIMEOUT_PHASE_SET.has(raw.timeoutPhase)) return null
+    timeoutPhase = raw.timeoutPhase as AiRunTimeoutPhase
+  }
+  return {
+    kind: 'ai-run',
+    surface: raw.surface as AiRunSurface,
+    agent: raw.agent as AiRunAgent,
+    outcome: raw.outcome as AiRunOutcome,
+    attempts: Math.min(9999, Math.max(0, Math.trunc(raw.attempts))),
+    ms: Math.max(0, Math.trunc(raw.ms)),
+    ...(waited !== undefined ? { waited } : {}),
+    ...(waitedMs !== undefined ? { waitedMs } : {}),
+    ...(timeoutPhase !== undefined ? { timeoutPhase } : {}),
+  }
+}
 
 
 /**
@@ -144,6 +240,8 @@ export interface Recorder {
   crash(process: CrashProcess, reason: unknown): void
   count(what: CountWhat, n: number): void
   slow(where: SlowWhere, ms: number): void
+  /** AI 运行摘要：只落封闭枚举/计数/布尔，不含请求、笔记、输出或密钥 */
+  aiRun(run: AiRunSummary): void
   /** 正常退出：写一条 `exit` 并删掉 `session-active` */
   orderlyExit(): void
   /** 把内存里的事件写盘（幂等；每次写都是「当前完整的一份」） */
@@ -223,8 +321,14 @@ export function createRecorder(opts: RecorderOptions): Recorder {
 
   const push = (ev: DiagEvent): boolean => {
     if (!KINDS.has(ev.kind)) return false
+    let safeEvent: DiagEvent = ev
+    if (ev.kind === 'ai-run') {
+      const canonical = canonicalAiRunEvent(ev as unknown as Record<string, unknown>)
+      if (canonical === null) return false
+      safeEvent = canonical
+    }
     if (truncated) return true // 已经截断：安静接受，不再追加（状态已诚实登记）
-    const full: Envelope = { ...ev, schemaVersion: SCHEMA_VERSION, elapsedMs: Math.max(0, now() - t0), runId }
+    const full: Envelope = { ...safeEvent, schemaVersion: SCHEMA_VERSION, elapsedMs: Math.max(0, now() - t0), runId }
     const line = serialize(full)
     if (bytes + line.length > DIAG_LIMIT_BYTES) {
       // **诚实标记**：不静默丢，也不让文件无限长
@@ -269,6 +373,9 @@ export function createRecorder(opts: RecorderOptions): Recorder {
     },
     slow(where, ms) {
       push({ kind: 'slow', where, ms: Math.trunc(ms) })
+    },
+    aiRun(run) {
+      push({ kind: 'ai-run', ...run })
     },
     orderlyExit() {
       push({ kind: 'exit', orderly: true })

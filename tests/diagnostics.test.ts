@@ -19,10 +19,19 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, existsSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, existsSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createRecorder, DIAG_LIMIT_BYTES, type DiagEvent } from '../electron/diagnostics/recorder.ts'
+import {
+  AI_RUN_AGENTS,
+  AI_RUN_OUTCOMES,
+  AI_RUN_SURFACES,
+  AI_RUN_TIMEOUT_PHASES,
+  aiRunOutcomeOf,
+  createRecorder,
+  DIAG_LIMIT_BYTES,
+  type DiagEvent,
+} from '../electron/diagnostics/recorder.ts'
 import { familyOf, isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
 
 const dirs: string[] = []
@@ -234,6 +243,108 @@ test('报告：本次＋上次都在，且搜不到喂进错误里的私密正�
   assert.ok(report.includes('"where":"renderer-error"'))
   assert.ok(!report.includes(SECRET), `报告不许带错误 message：${report}`)
   assert.ok(!report.includes('私密日记'), `报告不许带笔记正文：${report}`)
+})
+
+test('AI 运行事件：只落封闭枚举与安全计数，额外字段/外部字符串不落盘', () => {
+  const dir = tmpDir()
+  const r = createRecorder({ dir })
+  const SECRET = '我的私密笔记-问题正文-sk-token'
+  const ok = r.push({
+    kind: 'ai-run',
+    surface: 'cli',
+    agent: 'codex',
+    outcome: 'timeout',
+    attempts: 2,
+    ms: 1234,
+    waited: true,
+    waitedMs: 900,
+    timeoutPhase: 'connect',
+    prompt: SECRET,
+    output: SECRET,
+    model: SECRET,
+  } as unknown as DiagEvent)
+  assert.equal(ok, true)
+  r.aiRun({ surface: 'http', agent: 'none', outcome: 'ok', attempts: 1, ms: 5 })
+  r.flush()
+  const raw = readFileSync(join(dir, 'history.jsonl'), 'utf8')
+  assert.ok(!raw.includes('私密笔记'), `提示词/笔记正文不许进日志：${raw}`)
+  assert.ok(!raw.includes('sk-token'), `密钥不许进日志：${raw}`)
+  assert.ok(!raw.includes('"prompt"'))
+  assert.ok(!raw.includes('"model"'))
+  const events = lines(dir).map((l) => JSON.parse(l) as Record<string, unknown>)
+  assert.equal(events.length, 2)
+  const first = events[0]!
+  assert.equal(first.kind, 'ai-run')
+  assert.equal(first.surface, 'cli')
+  assert.equal(first.agent, 'codex')
+  assert.equal(first.outcome, 'timeout')
+  assert.equal(first.attempts, 2)
+  assert.equal(first.ms, 1234)
+  assert.equal(first.waited, true)
+  assert.equal(first.waitedMs, 900)
+  assert.equal(first.timeoutPhase, 'connect')
+  assert.equal(first.schemaVersion, 3)
+  const allowed = new Set([
+    'kind', 'schemaVersion', 'elapsedMs', 'runId',
+    'surface', 'agent', 'outcome', 'attempts', 'ms', 'waited', 'waitedMs', 'timeoutPhase',
+  ])
+  assert.deepEqual(Object.keys(first).filter((key) => !allowed.has(key)), [])
+})
+
+test('AI 运行事件封闭词表：非法枚举/类型被拒；合法枚举项都能落盘；未知 outcome 折成 other', () => {
+  const dir = tmpDir()
+  const r = createRecorder({ dir })
+  const base = { kind: 'ai-run' as const, surface: 'http' as const, agent: 'none' as const, outcome: 'ok' as const, attempts: 1, ms: 10 }
+  const bads: Record<string, unknown>[] = [
+    { ...base, surface: 'http"; secret' },
+    { ...base, agent: 'gpt-6.3-secret' },
+    { ...base, outcome: 'provider said secret' },
+    { ...base, timeoutPhase: 'secret-phase' },
+    { ...base, attempts: '1' },
+    { ...base, attempts: Number.NaN },
+    { ...base, ms: '10' },
+    { ...base, waited: 'yes' },
+    { ...base, waitedMs: '100' },
+  ]
+  for (const bad of bads) {
+    assert.equal(r.push(bad as unknown as DiagEvent), false, `非法载荷必须被拒：${JSON.stringify(bad)}`)
+  }
+  r.flush()
+  assert.equal(lines(dir).length, 0)
+  for (const outcome of AI_RUN_OUTCOMES) assert.equal(r.push({ ...base, outcome } as DiagEvent), true, outcome)
+  for (const agent of AI_RUN_AGENTS) assert.equal(r.push({ ...base, agent } as DiagEvent), true, agent)
+  for (const surface of AI_RUN_SURFACES) assert.equal(r.push({ ...base, surface } as DiagEvent), true, surface)
+  for (const timeoutPhase of AI_RUN_TIMEOUT_PHASES) {
+    assert.equal(r.push({ ...base, outcome: 'timeout', timeoutPhase } as DiagEvent), true, timeoutPhase)
+  }
+  assert.equal(aiRunOutcomeOf('cancelled'), 'cancelled')
+  assert.equal(aiRunOutcomeOf('secret text'), 'other')
+  assert.equal(aiRunOutcomeOf(undefined), 'other')
+  assert.equal(aiRunOutcomeOf({ toString: () => 'secret' }), 'other')
+  r.flush()
+  const raw = readFileSync(join(dir, 'history.jsonl'), 'utf8')
+  assert.ok(!raw.includes('secret'))
+  assert.ok(!raw.includes('provider said'))
+  assert.equal(lines(dir).length, AI_RUN_OUTCOMES.length + AI_RUN_AGENTS.length + AI_RUN_SURFACES.length + AI_RUN_TIMEOUT_PHASES.length)
+})
+
+test('旧版 history（schemaVersion 2）仍可读入上一次事件，新事件按 schemaVersion 3 落盘', () => {
+  const dir = tmpDir()
+  writeFileSync(join(dir, 'history.jsonl'), `${JSON.stringify({
+    kind: 'count', what: 'blocks', n: 9, schemaVersion: 2, elapsedMs: 12, runId: 'old-run',
+  })}\n`)
+  const r = createRecorder({ dir })
+  const prev = r.previousEvents()
+  assert.equal(prev.length, 1)
+  assert.equal((prev[0] as unknown as { n: number }).n, 9)
+  assert.equal(prev[0]!.schemaVersion, 2)
+  r.aiRun({ surface: 'http', agent: 'none', outcome: 'ok', attempts: 1, ms: 3 })
+  r.flush()
+  const events = lines(dir).map((l) => JSON.parse(l) as Record<string, unknown>)
+  assert.equal(events[0]!.schemaVersion, 3)
+  const report = r.report()
+  assert.ok(report.includes('"n":9'))
+  assert.ok(report.includes('"kind":"ai-run"'))
 })
 
 test('桥面载荷过封闭枚举才落盘：产生端算族、主进程校验、报告里只剩形状', () => {

@@ -69,7 +69,12 @@ import { DB_SCHEMA_VERSION, libraryId } from '../src/core/identity/library.ts'
 import { isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
 import { loadRegistry } from './library/registry.ts'
 import { restoreFromBackup } from './library/restore.ts'
-import { createRecorder } from './diagnostics/recorder.ts'
+import {
+  aiRunOutcomeOf,
+  createRecorder,
+  type AiRunAgent,
+  type AiRunSurface,
+} from './diagnostics/recorder.ts'
 import type { OpenFailure } from './library/session.ts'
 import { LibraryManager } from './library/windows.ts'
 import { createBossKeyController } from './boss-key.ts'
@@ -92,6 +97,7 @@ import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
+import type { AiRunStats } from '../src/core/ai/provider.ts'
 import { initCrypto } from './sync/envelope.ts'
 const BOOT_T0 = Date.now()
 
@@ -1350,7 +1356,42 @@ ipcMain.handle('qua:ai/agents/login', async (_e, req: unknown) => {
 })
 
 ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
+  const startedAt = Date.now()
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
+  const rawAgentField = r === null ? undefined : r.agent
+  const surface: AiRunSurface = typeof rawAgentField === 'string' ? 'cli' : 'http'
+  const runAgent: AiRunAgent = typeof rawAgentField === 'string' && isCliAgentId(rawAgentField) ? rawAgentField : 'none'
+  let stats: AiRunStats = { attempts: 0 }
+  const onStats = (next: AiRunStats): void => {
+    stats = {
+      attempts: typeof next.attempts === 'number' && Number.isFinite(next.attempts)
+        ? Math.max(0, Math.trunc(next.attempts))
+        : stats.attempts,
+      ...(next.waited === true ? { waited: true } : {}),
+      ...(typeof next.waitedMs === 'number' && Number.isFinite(next.waitedMs) && next.waitedMs > 0
+        ? { waitedMs: next.waitedMs }
+        : {}),
+      ...(next.timeoutPhase !== undefined ? { timeoutPhase: next.timeoutPhase } : {}),
+    }
+  }
+  const recordRun = (outcome: string): void => {
+    const waitedMs = typeof stats.waitedMs === 'number' && Number.isFinite(stats.waitedMs) ? stats.waitedMs : 0
+    diag.aiRun({
+      surface,
+      agent: runAgent,
+      outcome: aiRunOutcomeOf(outcome),
+      attempts: stats.attempts,
+      ms: Date.now() - startedAt,
+      ...(stats.waited === true ? { waited: true } : {}),
+      ...(waitedMs > 0 ? { waitedMs } : {}),
+      ...(stats.timeoutPhase !== undefined ? { timeoutPhase: stats.timeoutPhase } : {}),
+    })
+    diag.flush()
+  }
+  const badArgs = (): { ok: false; reason: 'bad-args' } => {
+    recordRun('bad-args')
+    return { ok: false, reason: 'bad-args' }
+  }
   if (
     !r ||
     typeof r.configId !== 'string' ||
@@ -1360,25 +1401,24 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     (r.reasoning !== undefined && typeof r.reasoning !== 'string') ||
     (r.stream !== undefined && typeof r.stream !== 'boolean')
   ) {
-    return { ok: false, reason: 'bad-args' }
+    return badArgs()
   }
   const agent = r.agent === undefined ? undefined : isCliAgentId(r.agent) ? r.agent : null
-  if (agent === null) return { ok: false, reason: 'bad-args' }
+  if (agent === null) return badArgs()
   if (
     r.command !== undefined &&
     (typeof r.command !== 'string' || r.command.length > 1024 || /[\u0000-\u001f\u007f]/.test(r.command))
   ) {
-    return { ok: false, reason: 'bad-args' }
+    return badArgs()
   }
   const images = chatImagesFrom(r.images)
-  if (images === null) return { ok: false, reason: 'bad-args' }
+  if (images === null) return badArgs()
   const senderId = e.sender.id
   const rawRunId = typeof r.runId === 'string' && r.runId.length <= 200 && !/[\u0000-\u001f\u007f]/.test(r.runId)
-    ? r.runId
-    : ''
-  if (r.stream === true && rawRunId === '') return { ok: false, reason: 'bad-args' }
+    ? r.runId : ''
+  if (r.stream === true && (rawRunId === '' || typeof r.runId !== 'string')) return badArgs()
   const key = rawRunId !== '' ? agentRunBudgetKey(senderId, rawRunId) : null
-  if (key && aiRuns.has(key)) return { ok: false, reason: 'bad-args' }
+  if (key && aiRuns.has(key)) return badArgs()
   const controller = new AbortController()
   let mcpToken: string | null = null
   const releaseMcpToken = (): void => {
@@ -1410,8 +1450,13 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   if (webPrefs !== undefined) aiWebPrefs = webPrefs
   if (runMcpToken !== null && mcpScope !== null) {
     mcpToken = runMcpToken
-    aiMcpTokens.set(runMcpToken, { scope: mcpScope, senderId, runId: rawRunId })
+    aiMcpTokens.set(runMcpToken, {
+      scope: mcpScope,
+      senderId,
+      runId: rawRunId,
+    })
   }
+  // 外部 MCP 只在完整权限（write）下注入（最小安全控制：只读助手不接外部工具，避免绕过临时令牌作用域）
   let externalMcp: AgentExternalMcpServer[] = []
   if (agent !== undefined && mcpScope === 'write') {
     const servers = normalizeExternalMcpServersPrefs(r.externalMcp) ?? []
@@ -1421,31 +1466,31 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     )
   }
   const redact = (text: string): string => runMcpToken === null ? text : text.split(runMcpToken).join('***')
-  const streamOnEvent = r.stream === true
+  const streamOnEvent = r.stream === true && rawRunId !== ''
     ? (event: AiStreamEvent): void => {
-        const sender = e.sender
-        if (sender.isDestroyed()) return
-        const safe: AiStreamEvent = event.type === 'text' || event.type === 'reasoning'
-          ? { type: event.type, delta: redact(event.delta) }
-          : event.type === 'reset'
-            ? { type: 'reset' }
-            : event.type === 'status'
-              ? { type: 'status', state: event.state }
-              : {
-                  type: 'tool',
-                  id: redact(event.id),
-                  ...(event.name !== undefined ? { name: redact(event.name) } : {}),
-                  ...(event.args !== undefined ? { args: redact(event.args) } : {}),
-                  ...(event.status !== undefined ? { status: event.status } : {}),
-                  ...(event.output !== undefined ? { output: redact(event.output) } : {}),
-                  ...(event.error !== undefined ? { error: redact(event.error) } : {}),
-                }
-        try {
-          sender.send('qua:ai/stream', { runId: rawRunId, event: safe })
-        } catch {
-          /* 窗口关闭中不再推流 */
-        }
+      const sender = e.sender
+      if (sender.isDestroyed()) return
+      const safe: AiStreamEvent = event.type === 'text' || event.type === 'reasoning'
+        ? { type: event.type, delta: redact(event.delta) }
+        : event.type === 'reset'
+          ? { type: 'reset' }
+          : event.type === 'status'
+            ? { type: 'status', state: event.state }
+            : {
+                type: 'tool',
+                id: redact(event.id),
+                ...(event.name !== undefined ? { name: redact(event.name) } : {}),
+                ...(event.args !== undefined ? { args: redact(event.args) } : {}),
+                ...(event.status !== undefined ? { status: event.status } : {}),
+                ...(event.output !== undefined ? { output: redact(event.output) } : {}),
+                ...(event.error !== undefined ? { error: redact(event.error) } : {}),
+              }
+      try {
+        sender.send('qua:ai/stream', { runId: rawRunId, event: safe })
+      } catch {
+        /* 窗口关闭中不再推流 */
       }
+    }
     : undefined
   let task: Promise<unknown>
   try {
@@ -1458,11 +1503,12 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             user: r.user,
             ...(typeof r.system === 'string' ? { system: r.system } : {}),
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
-            ...(runMcpToken !== null ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
+            ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
             ...(key !== null ? { budgetKey: key } : {}),
             signal: controller.signal,
             ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),
+            onStats,
           },
           createAgentHostOps(),
         )
@@ -1478,6 +1524,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             ...(r.json === true ? { json: true } : {}),
             ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+            onStats,
           },
           controller.signal,
           streamOnEvent,
@@ -1488,15 +1535,29 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       aiRuns.delete(key)
       e.sender.removeListener('destroyed', stop)
     }
+    recordRun('other')
     throw err
   }
-  return task.finally(() => {
-    releaseMcpToken()
-    if (key) {
-      aiRuns.delete(key)
-      e.sender.removeListener('destroyed', stop)
-    }
-  })
+  return task
+    .then(
+      (result) => {
+        const ok = result !== null && typeof result === 'object' && (result as { ok?: unknown }).ok === true
+        const reason = result !== null && typeof result === 'object' ? (result as { reason?: unknown }).reason : undefined
+        recordRun(ok ? 'ok' : typeof reason === 'string' ? reason : 'other')
+        return result
+      },
+      (err: unknown) => {
+        recordRun('other')
+        throw err
+      },
+    )
+    .finally(() => {
+      releaseMcpToken()
+      if (key) {
+        aiRuns.delete(key)
+        e.sender.removeListener('destroyed', stop)
+      }
+    })
 })
 
 function readSecretSafeForMain(id: string): string | null {
