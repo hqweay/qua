@@ -94,11 +94,6 @@ export interface AssetsDeps {
   pickExternalRef: () => Promise<{ ref: AssetRef; name: string } | null>
   /** 已知路径（拖放的 File 经 `pathOfFile`）直接登记成外部引用；Alt 拖放走这条 */
   registerExternalPath?: (path: string) => Promise<AssetRef | null>
-  /**
-   * **拷贝还是链接的选择器**（装配层给的浮层）：只有真能引用（文件有路径且登记口在）
-   * 才会被问；选拷贝＝默认路，选链接＝引用路，取消（Esc/点别处）⇒ 整批不放。
-   */
-  chooseDropKind?: (anchor: { x: number; y: number }) => Promise<'copy' | 'link' | null>
   /** external→owned：主进程流式复制进库，回来交 `replaceAssetSource` 换来源；web ⇒ `null` */
   copyIntoLibraryRef?: (ref: AssetRef) => Promise<AssetMeta | null>
   /** owned→external：拷到用户选的位置并登记成引用；取消 ⇒ `null` */
@@ -109,6 +104,8 @@ export interface AssetsDeps {
   exportSource?: (source: AssetSource, name: string) => Promise<boolean>
   /** **一次粘贴／一次选择里的所有图片，共用一笔撤销**（⌘Z 回到按下之前） */
   runGroup: <T>(fn: () => T) => T
+  /** 新字节落进库后的同步触发：粘贴／拖入／选文件／属性值／并入资产库都在这里汇流 */
+  onAssetImported?: () => void
   /**
    * **字节落库后的到达事件**（OCR）：粘贴／选文件／属性值三条路都在 `putAssetBlob`
    * 汇流 ⇒ 只在这里通知一次。是否该算由装配层用 `eligibleOcr` 判（准入的唯一判据）。
@@ -179,6 +176,7 @@ export function setupAssets(deps: AssetsDeps) {
        * 装配层，与缺口游标的 SQL 同源）；入库失败的路不走到这里。
        */
       deps.ensureOcr?.(enriched)
+      deps.onAssetImported?.()
       return enriched
     } catch (e) {
       // 解码失败（createImageBitmap 读不出尺寸）与配额/权限失败都走这里
@@ -575,23 +573,54 @@ export function setupAssets(deps: AssetsDeps) {
     }
   }
 
+  async function copyRefIntoLibrary(ref: AssetRef, copyRef: NonNullable<AssetsDeps['copyIntoLibraryRef']>): Promise<AssetMeta | null> {
+    let meta: AssetMeta | null = null
+    if (isImageMime(ref.mime) && deps.shouldCompressImages()) {
+      const blob = await fetchExternalImageBlob(ref)
+      // 超过图片上限时不进渲染层内存，也不让 putAssetBlob 先弹一次「太大」再回退成功。
+      if (blob && blob.size <= MAX_IMAGE_BYTES) meta = await putAssetBlob(blob)
+    }
+    if (!meta) meta = await copyRef(ref)
+    return meta
+  }
+
   async function copyAssetIntoLibrary(blockId: string): Promise<boolean> {
     const b = blocks.find(blockId)
     const source = b ? assetSourceOf(b) : null
     if (!source || source.kind !== 'external') return false
     const copyRef = deps.copyIntoLibraryRef
     if (!copyRef) return unsupportedHere()
-    let meta: AssetMeta | null = null
-    if (isImageMime(source.ref.mime) && deps.shouldCompressImages()) {
-      const blob = await fetchExternalImageBlob(source.ref)
-      // 超过图片上限时不进渲染层内存，也不让 putAssetBlob 先弹一次「太大」再回退成功。
-      if (blob && blob.size <= MAX_IMAGE_BYTES) meta = await putAssetBlob(blob)
-    }
-    if (!meta) meta = await copyRef(source.ref)
+    const meta = await copyRefIntoLibrary(source.ref, copyRef)
     if (!meta) return false
     primeAsset(meta)
     clearSourceMissing(source)
-    return deps.replaceAssetSource(blockId, { kind: 'owned', hash: meta.hash })
+    const ok = deps.replaceAssetSource(blockId, { kind: 'owned', hash: meta.hash })
+    if (ok) deps.onAssetImported?.()
+    return ok
+  }
+
+  /**
+   * **缺失/换机后的外部引用：找回一份本机文件，直接拷进库并换来源**（一笔撤销）。
+   * 普通外部引用只能重连路径，换电脑仍会缺；这个入口把「找回」与「随库走」合成一步。
+   */
+  async function reimportExternalBlock(blockId: string): Promise<boolean> {
+    const source = externalSourceOf(blockId)
+    if (!source) return false
+    const copyRef = deps.copyIntoLibraryRef
+    if (!copyRef) return unsupportedHere()
+    const picked = await deps.pickExternalRef()
+    if (!picked) return false
+    if (!isAssetRefValue(picked.ref)) {
+      deps.toast(t('ui.asset.referencePickFailed'), 'warn')
+      return false
+    }
+    const meta = await copyRefIntoLibrary(picked.ref, copyRef)
+    if (!meta) return false
+    primeAsset(meta)
+    clearSourceMissing(source)
+    const ok = deps.replaceAssetSource(blockId, { kind: 'owned', hash: meta.hash })
+    if (ok) deps.onAssetImported?.()
+    return ok
   }
 
   /** **改为引用本机文件**（owned→external）：库内字节拷到用户选的位置并登记引用，一笔撤销 */
@@ -680,26 +709,17 @@ export function setupAssets(deps: AssetsDeps) {
   }
 
   /**
-   * **拖放/粘贴文件落点的总入口**：这批文件里有能引用的（有本机路径且登记口在、
-   * 选择器在）就先弹选择器问「拷贝入库还是链接」；没有可选项就静默拷贝
-   * （剪贴板图片没路径，问了也没得选——选择只在真有选择时出现）。
-   * 取消整批不放：拖进来又反悔是常态，半路落一半才是事故。
+   * **拖放/粘贴文件落点的总入口**：默认一律拷贝入库（owned、内容寻址、随库同步）。
+   *
+   * 不再在落点问「拷贝还是链接」：用户把文件放进笔记，期待的是它跟着库走；
+   * 一次误点「链接」就会让另一台电脑永远缺文件。要外部引用只能走显式命令
+   * 「引用本机文件（不随库同步）」，界面会标明不随库同步并提供「并入资产库」。
    */
   async function insertDroppedFiles(
     files: File[],
     point?: { blockId: string; offset: number },
-    opts?: { anchor?: { x: number; y: number } },
+    _opts?: { anchor?: { x: number; y: number } },
   ): Promise<boolean> {
-    const canLink =
-      deps.chooseDropKind !== undefined &&
-      deps.registerExternalPath !== undefined &&
-      deps.pathOfFile !== undefined &&
-      files.some((f) => deps.pathOfFile!(f))
-    if (canLink && opts?.anchor) {
-      const choice = await deps.chooseDropKind!(opts.anchor)
-      if (choice === null) return false
-      if (choice === 'link') return insertExternalFiles(files, point)
-    }
     return insertAssetBlobs(files, point)
   }
 
@@ -713,6 +733,7 @@ export function setupAssets(deps: AssetsDeps) {
     pickExternalMediaBlock,
     openExternalUrl,
     retryExternalBlock,
+    reimportExternalBlock,
     relinkExternalBlock,
     relocateRootForBlock,
     copyAssetIntoLibrary,

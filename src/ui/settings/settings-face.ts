@@ -21,6 +21,7 @@ import { datePatternIssue } from '../../core/infra/date-pattern.ts'
 import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { SettingsSection } from '../../core/views/surface.ts'
+import '../../styles/settings-mcp.css'
 import { themeIssueText } from '../../core/infra/theme.ts'
 import type { ThemeIssue, ThemeVariant } from '../../core/theme/definition.ts'
 import { pickOne } from '../chrome/pick-one.ts'
@@ -203,6 +204,7 @@ export class SettingsFace {
   /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
   /** 本机接口页在途读的序号（离开页面后旧回执不许往已换掉的身体里画） */
   private apiSeq = 0
+  private apiMcpCopyTimer: number | null = null
   private aboutToken = 0
   private aboutBusy = false
   /** 更新桥调用失败过：不能让「没查成」读成「还没查」 */
@@ -281,6 +283,7 @@ export class SettingsFace {
   }
 
   dispose(): void {
+    this.clearApiMcpCopyTimer()
     this.capturingId = null
     this.confirmConflict = null
     this.capturingBoss = false
@@ -502,6 +505,47 @@ export class SettingsFace {
     const endpointEl = field('ui.settings.api.endpoint', 'apiEndpoint')
     const tokenEl = field('ui.settings.api.token', 'apiToken')
 
+    const mcpRow = document.createElement('div')
+    mcpRow.className = 'settings-row settings-row--field'
+    const mcpMain = document.createElement('div')
+    mcpMain.className = 'settings-row-main'
+    const mcpLabel = document.createElement('label')
+    mcpLabel.className = 'settings-row-name'
+    mcpLabel.textContent = t('ui.settings.api.mcpLabel')
+    const mcpHint = document.createElement('p')
+    mcpHint.className = 'settings-hint'
+    mcpHint.textContent = t('ui.settings.api.mcpHint')
+    const mcpMeta = document.createElement('div')
+    mcpMeta.className = 'settings-mcp-meta'
+    const mcpAuto = document.createElement('span')
+    mcpAuto.className = 'settings-mcp-pill'
+    mcpAuto.dataset.apiMcpAuto = ''
+    mcpAuto.textContent = t('ui.settings.api.mcpAuto')
+    mcpMeta.append(mcpAuto)
+    const mcpState = document.createElement('p')
+    mcpState.className = 'settings-hint'
+    mcpState.dataset.apiMcpState = ''
+    mcpState.hidden = true
+    mcpMain.append(mcpLabel, mcpHint, mcpMeta, mcpState)
+    const mcpControl = document.createElement('div')
+    mcpControl.className = 'settings-row-control settings-mcp-control'
+    const mcpEndpointEl = document.createElement('input')
+    mcpEndpointEl.className = 'ui-field'
+    mcpEndpointEl.type = 'text'
+    mcpEndpointEl.readOnly = true
+    mcpEndpointEl.spellcheck = false
+    mcpEndpointEl.dataset.apiMcpEndpoint = ''
+    mcpEndpointEl.setAttribute('aria-label', t('ui.settings.api.mcpLabel'))
+    const mcpCopy = document.createElement('button')
+    mcpCopy.type = 'button'
+    mcpCopy.className = 'ui-btn settings-mcp-copy'
+    mcpCopy.dataset.apiMcpCopy = ''
+    mcpCopy.textContent = t('ui.settings.api.mcpCopy')
+    mcpCopy.disabled = true
+    mcpControl.append(mcpEndpointEl, mcpCopy)
+    mcpRow.append(mcpMain, mcpControl)
+    sec.append(mcpRow)
+
     const status = document.createElement('p')
     status.className = 'settings-hint'
     status.dataset.apiStatus = ''
@@ -522,17 +566,57 @@ export class SettingsFace {
     statusRow.append(statusMain, statusControl)
     sec.append(statusRow)
 
+    let current: SettingsApiInfo | null = null
     const seq = ++this.apiSeq
     const fill = (info: SettingsApiInfo | null): void => {
       if (seq !== this.apiSeq) return
+      current = info
       endpointEl.value = info ? `http://127.0.0.1:${info.port}/v1/invoke` : ''
+      mcpEndpointEl.value = info ? `http://127.0.0.1:${info.port}/mcp` : ''
       tokenEl.value = info?.token ?? ''
       status.textContent = info?.running ? t('ui.settings.api.running') : t('ui.settings.api.unavailable')
+      mcpCopy.disabled = !(info?.running && info.token && info.port)
+      if (info?.running) {
+        mcpState.hidden = true
+        mcpState.textContent = ''
+        delete mcpState.dataset.bad
+      } else {
+        mcpState.hidden = false
+        mcpState.dataset.bad = '1'
+        mcpState.textContent = t('ui.settings.api.unavailable')
+      }
     }
     void api
       .info()
       .then(fill)
       .catch(() => fill(null))
+    mcpCopy.addEventListener('click', () => {
+      const token = current?.token
+      const port = current?.port
+      if (!token || !port) return
+      const config = JSON.stringify(
+        {
+          mcpServers: {
+            qua: {
+              type: 'http',
+              url: `http://127.0.0.1:${port}/mcp`,
+              headers: { Authorization: `Bearer ${token}` },
+            },
+          },
+        },
+        null,
+        2,
+      )
+      const clipboard = navigator.clipboard
+      if (!clipboard || typeof clipboard.writeText !== 'function') return
+      void clipboard
+        .writeText(config)
+        .then(() => {
+          if (seq !== this.apiSeq) return
+          this.flashApiMcpCopied(mcpCopy)
+        })
+        .catch(() => {})
+    })
     rotate.addEventListener('click', () => {
       void api
         .rotate()
@@ -543,6 +627,21 @@ export class SettingsFace {
         .catch(() => {})
     })
     return sec
+  }
+
+  private clearApiMcpCopyTimer(): void {
+    if (this.apiMcpCopyTimer === null) return
+    window.clearTimeout(this.apiMcpCopyTimer)
+    this.apiMcpCopyTimer = null
+  }
+
+  private flashApiMcpCopied(button: HTMLButtonElement): void {
+    this.clearApiMcpCopyTimer()
+    button.textContent = t('ui.settings.api.mcpCopied')
+    this.apiMcpCopyTimer = window.setTimeout(() => {
+      this.apiMcpCopyTimer = null
+      button.textContent = t('ui.settings.api.mcpCopy')
+    }, 1500)
   }
 
   /* ---------------------------------------------------------- 界面 */

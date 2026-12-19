@@ -1045,6 +1045,7 @@ function viewEvents(
         /** 外部来源不可用时的三个恢复动作（选文件/弹目录归装配层） */
         onRetry: (id) => getApp().retryExternalBlock(id),
         onRelink: (id) => void getApp().relinkExternalBlock(id),
+        onReimport: (id) => void getApp().reimportExternalBlock(id),
         onRelocateRoot: (id) => void getApp().relocateRootForBlock(id),
         /** 来源互转与打开（路径解析归主进程；web 无此能力时按钮不出现） */
         onCopyIntoLibrary: (id) => void getApp().copyAssetIntoLibrary(id),

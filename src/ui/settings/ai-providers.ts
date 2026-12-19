@@ -23,6 +23,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
+import { openSettingsModelPicker, type SettingsModelPickerHandle } from './model-choice-picker.ts'
 
 /** 面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
 export interface AiProviderDeps {
@@ -37,6 +38,7 @@ export interface AiProviderDeps {
   openDirMenu: OpenDirMenu
   defaultModel: () => AiModelPick | undefined
   saveDefaultModel: (pick: AiModelPick | undefined) => void
+  recentModels: () => readonly string[]
 }
 
 interface ProviderPreset {
@@ -70,10 +72,14 @@ export function reasonText(reason: string | undefined): string {
       return t('ui.ai.errBadModel')
     case 'rate-limited':
       return t('ui.ai.errRateLimited')
+    case 'quota':
+      return t('ui.ai.errQuota')
     case 'network':
       return t('ui.ai.errNetwork')
     case 'timeout':
       return t('ui.ai.errTimeout')
+    case 'cancelled':
+      return t('ui.ai.errCancelled')
     case 'bad-response':
       return t('ui.ai.errBadResponse')
     case 'no-config':
@@ -82,6 +88,8 @@ export function reasonText(reason: string | undefined): string {
       return t('ui.ai.errBadArgs')
     case 'reasoning-rejected':
       return t('ui.ai.errReasoningRejected')
+    case 'connection-interrupted':
+      return t('ui.ai.errConnectionInterrupted')
     default:
       return t('ui.ai.errIncomplete')
   }
@@ -149,6 +157,7 @@ export class AiProvidersView {
   private editorHost: HTMLElement | null = null
   private selectedId: string | null = null
   private editor: EditorRefs | null = null
+  private modelPicker: SettingsModelPickerHandle | null = null
   private pendingFocusName: string | null = null
   private runSeq = 0
   private disposed = false
@@ -164,15 +173,31 @@ export class AiProvidersView {
 
   dispose(): void {
     this.disposed = true
+    this.closeModelPicker()
     this.host = null
     this.editorHost = null
     this.editor = null
     this.listItems.clear()
   }
 
+  private closeModelPicker(): void {
+    this.modelPicker?.destroy()
+    this.modelPicker = null
+  }
+
+  /** 只编辑 HTTP 提供商；CLI Agent 生成配置在 Agent 标签页管理 */
+  private providerConfigs(): AiConfig[] {
+    return this.deps.ai().configs.filter((c) => c.agent === undefined)
+  }
+
+  /** 校验重名时只和可见的 HTTP 提供商比较（Agent 配置不在提供商列表里） */
+  private providerConfigsForValidation(): AiConfig[] {
+    return this.providerConfigs()
+  }
+
   /** 密钥状态是异步的：问到再按 id 更新当前编辑区，不重画整棵树 */
   async refreshSecrets(onlyMissing = false): Promise<void> {
-    const ids = this.deps.ai().configs
+    const ids = this.providerConfigs()
       .map((c) => c.id)
       .filter((id) => {
         if (!onlyMissing) return true
@@ -274,8 +299,8 @@ export class AiProvidersView {
   private renderHost(): void {
     const host = this.host
     if (!host || this.disposed) return
-    const ai = this.deps.ai()
-    const configs = ai.configs
+    this.closeModelPicker()
+    const configs = this.providerConfigs()
     this.listItems.clear()
     this.editor = null
     this.editorHost = null
@@ -445,7 +470,7 @@ export class AiProvidersView {
   }
 
   private onListKey(e: KeyboardEvent): void {
-    const ids = this.deps.ai().configs.map((c) => c.id)
+    const ids = this.providerConfigs().map((c) => c.id)
     if (ids.length === 0) return
     let index = this.selectedId === null ? -1 : ids.indexOf(this.selectedId)
     let next = index
@@ -464,6 +489,7 @@ export class AiProvidersView {
   private selectProvider(id: string): void {
     if (!this.currentConfig(id) || this.selectedId === id) return
     this.editor?.persist()
+    this.closeModelPicker()
     this.selectedId = id
     this.updateSelection()
     if (!this.editorHost) return
@@ -488,12 +514,10 @@ export class AiProvidersView {
     const recipeModels = Object.fromEntries(
       Object.entries(next.recipeModels ?? {}).filter(([, p]) => p.configId !== id),
     )
-    const nextAi: AiPrefs = {
-      configs: remaining,
-      ...(next.defaultModel && next.defaultModel.configId !== id ? { defaultModel: next.defaultModel } : {}),
-      ...(Object.keys(recipeModels).length > 0 ? { recipeModels } : {}),
-      authMode: next.authMode,
-    }
+    const nextAi: AiPrefs = { ...next, configs: remaining }
+    if (nextAi.defaultModel && nextAi.defaultModel.configId === id) delete nextAi.defaultModel
+    if (Object.keys(recipeModels).length > 0) nextAi.recipeModels = recipeModels
+    else delete nextAi.recipeModels
     this.deps.saveAi(nextAi)
     this.drafts.delete(id)
     this.secretState.delete(id)
@@ -857,7 +881,7 @@ export class AiProvidersView {
         defaultModel: modelValue.trim(),
       }
       updateBaseUrlGuardUI()
-      const found = validateAiConfig(patch, view.deps.ai().configs)
+      const found = validateAiConfig(patch, view.providerConfigsForValidation())
       if (found.length > 0) {
         paintIssues(found, opts?.explain === true)
         updateBaseUrlGuardUI()
@@ -1029,6 +1053,7 @@ export class AiProvidersView {
     function paintModelControl(opts?: { focusInput?: boolean }): void {
       const cfg = currentCfg()
       const models = cfg.models
+      view.closeModelPicker()
       modelHost.replaceChildren()
       if (models.length > 0 && !manualModel) {
         const effective = effectiveModel()
@@ -1037,19 +1062,41 @@ export class AiProvidersView {
           ariaLabel: t('ui.ai.defaultModel'),
           label: effective !== '' ? effective : t('ui.ai.modelUnset'),
           chevron: true,
-          onOpen: (trigger) => {
-            view.deps.openDirMenu({
-              trigger,
-              title: t('ui.ai.defaultModel'),
-              current: effective,
-              options: [
-                ...models.map((m) => ({ id: m, label: m })),
-                ...(modelValue !== '' && !models.includes(modelValue) ? [{ id: modelValue, label: modelValue }] : []),
-              ],
-              onPick: (v) => {
-                saveModel(v)
-                btn.value = v
-                setDirPickLabel(btn, v)
+          onOpen: () => {
+            const list = models.includes(modelValue) || modelValue === '' ? models : [modelValue, ...models]
+            const choices = list.map((m) => ({
+              value: `${cfgId}:${m}`,
+              label: `${configTitle(cfg)} · ${m}`,
+              providerKey: cfgId,
+              providerName: configTitle(cfg),
+              modelName: m,
+              ...(cfg.agent !== undefined ? { agent: cfg.agent } : {}),
+            }))
+            const selected = effectiveModel() === '' ? '' : `${cfgId}:${effectiveModel()}`
+            view.modelPicker = openSettingsModelPicker({
+              id: `${cfgId}-default-model-picker`,
+              trigger: btn,
+              choices,
+              selected,
+              favorites: () => view.deps.ai().favoriteModels ?? [],
+              recent: () => view.deps.recentModels(),
+              onChoose: (v) => {
+                const model = v.startsWith(`${cfgId}:`) ? v.slice(cfgId.length + 1) : v
+                saveModel(model)
+                btn.value = model
+                setDirPickLabel(btn, model !== '' ? model : t('ui.ai.modelUnset'))
+              },
+              onToggleFavorite: (value) => {
+                const cur = view.deps.ai()
+                const favorites = cur.favoriteModels ?? []
+                const next = favorites.includes(value) ? favorites.filter((x) => x !== value) : [...favorites, value].slice(-64)
+                const nextAi: AiPrefs = { ...cur }
+                if (next.length > 0) nextAi.favoriteModels = next
+                else delete nextAi.favoriteModels
+                view.deps.saveAi(nextAi)
+              },
+              onClose: () => {
+                view.modelPicker = null
               },
             })
           },

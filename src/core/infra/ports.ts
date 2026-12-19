@@ -579,10 +579,11 @@ export interface App {
    */
   retryExternalBlock(blockId: string): void
   relinkExternalBlock(blockId: string): Promise<boolean>
+  reimportExternalBlock(blockId: string): Promise<boolean>
   relocateRootForBlock(blockId: string): Promise<boolean>
   /** Alt 拖放：把这几份本机文件登记为外部引用并落块（不进库）；web 无路径能力⇒明确拒绝 */
   insertExternalFiles(files: File[], point?: { blockId: string; offset: number }): Promise<boolean>
-  /** 拖放/粘贴总入口：有可引用的文件先弹选择器问拷贝还是链接，否则直接拷贝 */
+  /** 拖放/粘贴总入口：默认直接拷贝入库（外部引用只走显式命令/API） */
   insertDroppedFiles(
     files: File[],
     point?: { blockId: string; offset: number },

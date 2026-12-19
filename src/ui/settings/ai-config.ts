@@ -20,24 +20,36 @@
 import '../../styles/ai-providers.css'
 import '../../styles/ai-agents.css'
 import {
-  GLOBAL_SYSTEM_PROMPT_MAX_CHARS, isAiConfigEnabled, normalizeGlobalSystemPrompt,
-  type AiModelPick, type AiPrefs,
+  GLOBAL_SYSTEM_PROMPT_MAX_CHARS,
+  isAiConfigEnabled,
+  normalizeGlobalSystemPrompt,
+  type AiModelPick,
+  type AiPrefs,
 } from '../../core/ai/config.ts'
-import type { AgentSkillsSnapshot } from '../../core/ai/skills.ts'
-import { AiMcpView, AiSkillsView, AiWebView, type AiCapabilitiesDeps, type McpProbeView } from './ai-capabilities.ts'
-import { AiAgentsView, type AiAgentsBridge } from './ai-agents.ts'
-import type { AiWebPrefs, WebSearchOutcome } from '../../core/ai/web.ts'
-import type { ExternalMcpServer } from '../../core/ai/mcp-servers.ts'
+import { toggleFavoriteModel } from '../../core/ai/assistant.ts'
 import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, enabledAiRecipes, renderAiRecipePrompt, unknownRawVariables, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel } from '../chrome/dir-pick.ts'
 import { PROPOSABLE_COMMANDS } from '../../core/commands/capabilities.ts'
 import { DECL_BY_NAME } from '../../core/commands/decls.ts'
+import type { AssistantModelChoice } from '../overlay/assistant-model-picker.ts'
 
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { Row } from '../overlay/layers.ts'
 import { AiProvidersView, configTitle, type AiProviderDeps } from './ai-providers.ts'
+import { AiAgentsView, type AiAgentsBridge } from './ai-agents.ts'
+import {
+  AiMcpView,
+  AiSkillsView,
+  AiWebView,
+  type AiCapabilitiesDeps,
+  type McpProbeView,
+} from './ai-capabilities.ts'
+import type { AgentSkillsSnapshot } from '../../core/ai/skills.ts'
+import type { ExternalMcpServer } from '../../core/ai/mcp-servers.ts'
+import type { AiWebPrefs, WebSearchOutcome } from '../../core/ai/web.ts'
+import { openSettingsModelPicker, type SettingsModelPickerHandle } from './model-choice-picker.ts'
 
 type AiAuthMode = 'ask' | 'off'
 type RecipeContextKey = 'blocks' | 'children' | 'candidates'
@@ -66,6 +78,8 @@ function infoTip(id: MsgId): HTMLElement {
 }
 
 function sectionHead(titleId: MsgId, tipId: MsgId, extra?: HTMLElement): HTMLElement {
+  const wrap = document.createElement('div')
+  wrap.className = 'ai-section-intro'
   const head = document.createElement('div')
   head.className = 'ai-sec-head'
   const title = document.createElement('h2')
@@ -73,7 +87,11 @@ function sectionHead(titleId: MsgId, tipId: MsgId, extra?: HTMLElement): HTMLEle
   title.textContent = t(titleId)
   head.append(title, infoTip(tipId))
   if (extra) head.append(extra)
-  return head
+  const desc = document.createElement('p')
+  desc.className = 'settings-hint ai-section-desc'
+  desc.textContent = t(tipId)
+  wrap.append(head, desc)
+  return wrap
 }
 
 /** 面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
@@ -101,8 +119,7 @@ export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge {
   /** 设备侧的问模型确认档（不进库） */
   aiAuthMode: () => AiAuthMode
   saveAiAuthMode: (next: AiAuthMode) => void
-  recentModels?: () => readonly string[]
-  /** 实时扫描库/属性定义/偏好后的技能快照（含主进程装配层缓存） */
+  /** Agent Skills / 外部 MCP / 网页工具三页的桥（装配层给） */
   skills?: () => AgentSkillsSnapshot
   refreshSkills?: () => Promise<AgentSkillsSnapshot | void>
   locateBlock?: (id: string) => void
@@ -112,14 +129,14 @@ export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge {
 
 type AiTab = 'providers' | 'agents' | 'model' | 'recipes' | 'skills' | 'mcp' | 'web'
 
-const AI_TABS: readonly { tab: AiTab; label: MsgId }[] = [
-  { tab: 'providers', label: 'ui.ai.tab.providers' },
-  { tab: 'agents', label: 'ui.ai.tab.agents' },
-  { tab: 'model', label: 'ui.ai.tab.model' },
-  { tab: 'recipes', label: 'ui.ai.tab.recipes' },
-  { tab: 'skills', label: 'ui.ai.tab.skills' },
-  { tab: 'mcp', label: 'ui.ai.tab.mcp' },
-  { tab: 'web', label: 'ui.ai.tab.web' },
+const AI_TABS: readonly { tab: AiTab; label: MsgId; icon: IconName }[] = [
+  { tab: 'providers', label: 'ui.ai.tab.providers', icon: 'plug' },
+  { tab: 'agents', label: 'ui.ai.tab.agents', icon: 'bot' },
+  { tab: 'model', label: 'ui.ai.tab.model', icon: 'cpu' },
+  { tab: 'recipes', label: 'ui.ai.tab.recipes', icon: 'wand-sparkles' },
+  { tab: 'skills', label: 'ui.ai.tab.skills', icon: 'book-open' },
+  { tab: 'mcp', label: 'ui.ai.tab.mcp', icon: 'server' },
+  { tab: 'web', label: 'ui.ai.tab.web', icon: 'globe' },
 ]
 
 export class AiConfigPanel {
@@ -137,6 +154,7 @@ export class AiConfigPanel {
   /** 当前展开的配方卡（一次只开一台，避免两处同时编辑） */
   private newRecipeId: string | null = null
   private openRecipeId: string | null = null
+  private modelPicker: SettingsModelPickerHandle | null = null
   private disposed = false
 
   constructor(deps: AiConfigDeps) {
@@ -173,6 +191,7 @@ export class AiConfigPanel {
 
   dispose(): void {
     this.disposed = true
+    this.closeModelPicker()
     this.providers.dispose()
     this.agents.dispose()
     this.skillsView.dispose()
@@ -184,7 +203,7 @@ export class AiConfigPanel {
   private buildTabs(): void {
     this.tabsEl.replaceChildren()
     this.tabButtons.clear()
-    for (const { tab, label } of AI_TABS) {
+    for (const { tab, label, icon } of AI_TABS) {
       const b = document.createElement('button')
       b.type = 'button'
       b.className = 'ai-config-tab'
@@ -192,7 +211,14 @@ export class AiConfigPanel {
       b.dataset.aiTab = tab
       b.setAttribute('role', 'tab')
       b.setAttribute('aria-controls', this.bodyEl.id)
-      b.textContent = t(label)
+      const iconEl = document.createElement('span')
+      iconEl.className = 'ai-config-tab-icon'
+      iconEl.setAttribute('aria-hidden', 'true')
+      renderIcon(iconEl, `lucide:${icon}`, icon, 'sm')
+      const labelEl = document.createElement('span')
+      labelEl.className = 'ai-config-tab-label'
+      labelEl.textContent = t(label)
+      b.append(iconEl, labelEl)
       b.addEventListener('click', () => this.selectTab(tab))
       b.addEventListener('keydown', (e) => this.onTabKey(e))
       this.tabsEl.append(b)
@@ -248,6 +274,7 @@ export class AiConfigPanel {
   }
 
   private renderBody(): void {
+    this.closeModelPicker()
     this.bodyEl.setAttribute('role', 'tabpanel')
     this.bodyEl.setAttribute('aria-labelledby', `ai-config-tab-${this.activeTab}`)
     switch (this.activeTab) {
@@ -255,7 +282,8 @@ export class AiConfigPanel {
         const sec = document.createElement('section')
         sec.className = 'settings-sec ai-providers-sec'
         sec.dataset.settings = 'ai-configs'
-        sec.append(this.globalPromptCard())
+        // 全局系统提示词放在提供商列表之前：每次对话/Agent 调用都从 system 最前面注入
+        sec.append(this.globalPromptCard(), sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
         const host = document.createElement('div')
         host.className = 'ai-providers-host'
         sec.append(host)
@@ -263,6 +291,12 @@ export class AiConfigPanel {
         this.providers.mount(host)
         break
       }
+      case 'model':
+        this.bodyEl.replaceChildren(this.sectionModel(this.deps.ai()))
+        break
+      case 'recipes':
+        this.bodyEl.replaceChildren(this.sectionRecipes())
+        break
       case 'agents': {
         const sec = document.createElement('section')
         sec.className = 'settings-sec ai-agents-sec'
@@ -274,12 +308,6 @@ export class AiConfigPanel {
         this.agents.mount(host)
         break
       }
-      case 'model':
-        this.bodyEl.replaceChildren(this.sectionModel(this.deps.ai()))
-        break
-      case 'recipes':
-        this.bodyEl.replaceChildren(this.sectionRecipes())
-        break
       case 'skills': {
         const sec = document.createElement('section')
         sec.className = 'settings-sec ai-cap-sec'
@@ -314,7 +342,7 @@ export class AiConfigPanel {
     this.afterRender()
   }
 
-  /* ---------------------------------------------------------- 全局系统提示词 */
+/* ---------------------------------------------------------- 全局系统提示词 */
 
   private globalPromptCard(): HTMLElement {
     const ai = this.deps.ai()
@@ -386,36 +414,49 @@ export class AiConfigPanel {
 
 /* ---------------------------------------------------------- 模型 */
 
-  /** 「配置 × 模型」压成一级选项：读到的是「哪条配置的哪个模型」；停用配置只读不可选 */
-  private modelOptions(ai: AiPrefs, autoLabel: string): { value: string; label: string; disabled?: boolean }[] {
-    const options: { value: string; label: string; disabled?: boolean }[] = [{ value: '', label: autoLabel }]
+  private closeModelPicker(): void {
+    this.modelPicker?.destroy()
+    this.modelPicker = null
+  }
+
+  /** 设置页模型候选：按配置分组；停用配置保留但禁用；值统一为 `configId:model`（与收藏/最近同形） */
+  private modelChoices(ai: AiPrefs): AssistantModelChoice[] {
+    const out: AssistantModelChoice[] = []
     for (const cfg of ai.configs) {
-      const label = configTitle(cfg)
+      const providerName = configTitle(cfg)
       const enabled = isAiConfigEnabled(cfg)
       const models = [...cfg.models]
       if (cfg.defaultModel !== '' && !models.includes(cfg.defaultModel)) models.unshift(cfg.defaultModel)
-      if (models.length === 0) {
-        options.push({
-          value: `${cfg.id}|`,
-          label: `${label} · ${t('ui.ai.modelUnset')}`,
+      const add = (model: string): void => {
+        const slash = model.indexOf('/')
+        const split = (cfg.agent === 'opencode' || cfg.agent === 'deepseek-harness') && slash > 0
+          ? { subProvider: model.slice(0, slash), modelName: model.slice(slash + 1) }
+          : { modelName: model }
+        const name = model !== '' ? model : t('ui.ai.modelUnset')
+        out.push({
+          value: `${cfg.id}:${model}`,
+          label: `${providerName} · ${name}${enabled ? '' : ` · ${t('ui.ai.providerDisabled')}`}`,
+          providerKey: cfg.id,
+          providerName,
+          modelName: split.modelName,
+          ...(cfg.agent !== undefined ? { agent: cfg.agent } : {}),
+          ...(split.subProvider !== undefined ? { subProvider: split.subProvider } : {}),
           ...(!enabled ? { disabled: true } : {}),
-        })
-        continue
-      }
-      for (const model of models) {
-        options.push({
-          value: `${cfg.id}|${model}`,
-          label: `${label} · ${model}${enabled ? '' : ` · ${t('ui.ai.providerDisabled')}`}`,
-          ...(!enabled ? { disabled: true } : {}),
+          favoriteable: model !== '',
         })
       }
+      if (models.length === 0) add('')
+      else for (const model of models) add(model)
     }
-    return options
+    return out
   }
 
   private pickFromModelValue(v: string): AiModelPick | undefined {
     if (v === '') return undefined
-    const [configId, model] = v.split('|')
+    const at = v.indexOf(':')
+    if (at <= 0) return undefined
+    const configId = v.slice(0, at)
+    const model = v.slice(at + 1)
     return configId ? { configId, ...(model ? { model } : {}) } : undefined
   }
 
@@ -424,25 +465,62 @@ export class AiConfigPanel {
     if (!pick) return ''
     const cfg = ai.configs.find((c) => c.id === pick.configId)
     if (!cfg) return ''
-    if (pick.model !== undefined) return `${cfg.id}|${pick.model}`
+    if (pick.model !== undefined) return `${cfg.id}:${pick.model}`
     const model = cfg.defaultModel || cfg.models[0] || ''
-    return `${cfg.id}|${model}`
+    return `${cfg.id}:${model}`
   }
 
-  /** 选项表里没有的旧选择（手填模型/停用配置/空模型）也要说真话，不冒充「自动」 */
-  private modelLabelForPick(
-    ai: AiPrefs,
-    pick: AiModelPick | undefined,
-    options: readonly { value: string; label: string }[],
-  ): string {
-    const current = this.modelValueOfPick(ai, pick)
-    const found = options.find((o) => o.value === current)
-    if (found) return found.label
-    if (!pick) return options[0]?.label ?? ''
+  /** 触发按钮上的人话：选项表里没有的旧选择（手填模型/停用配置/空模型）也要说真话，不冒充「自动」 */
+  private modelLabelForPick(ai: AiPrefs, pick: AiModelPick | undefined, autoLabel: string): string {
+    if (!pick) return autoLabel
     const cfg = ai.configs.find((c) => c.id === pick.configId)
-    if (!cfg) return options[0]?.label ?? ''
+    if (!cfg) return autoLabel
     const model = pick.model ?? (cfg.defaultModel || cfg.models[0] || t('ui.ai.modelUnset'))
     return `${configTitle(cfg)} · ${model}${isAiConfigEnabled(cfg) ? '' : ` · ${t('ui.ai.providerDisabled')}`}`
+  }
+
+  private openModelChoicePicker(args: {
+    id: string
+    trigger: HTMLElement
+    autoLabel: string | null
+    selected: string
+    onChoose: (value: string) => void
+  }): void {
+    this.closeModelPicker()
+    const ai = this.deps.ai()
+    const leading: AssistantModelChoice[] = args.autoLabel === null
+      ? []
+      : [{
+          value: '',
+          label: args.autoLabel,
+          providerKey: '__auto__',
+          providerName: t('ui.ai.model'),
+          modelName: args.autoLabel,
+          favoriteable: false,
+        }]
+    this.modelPicker = openSettingsModelPicker({
+      id: args.id,
+      trigger: args.trigger,
+      choices: this.modelChoices(ai),
+      leading,
+      selected: args.selected,
+      favorites: () => this.deps.ai().favoriteModels ?? [],
+      recent: () => this.deps.recentModels(),
+      onChoose: value => {
+        args.onChoose(value)
+      },
+      onToggleFavorite: value => {
+        const cur = this.deps.ai()
+        const favorites = toggleFavoriteModel(cur.favoriteModels, value)
+        const next: AiPrefs = { ...cur }
+        if (favorites.length > 0) next.favoriteModels = favorites
+        else delete next.favoriteModels
+        this.deps.saveAi(next)
+      },
+      onClose: () => {
+        this.modelPicker = null
+      },
+    })
   }
 
   /** 多选原语：一行「标签 ＋ 已选摘要」，点开是常开勾选菜单（不改几何） */
@@ -511,8 +589,8 @@ export class AiConfigPanel {
     lab.className = 'settings-label'
     lab.textContent = t('ui.ai.model')
     const pick = ai.defaultModel
+    const autoLabel = t('ui.ai.modelAuto')
     const current = this.modelValueOfPick(ai, pick)
-    const options = this.modelOptions(ai, t('ui.ai.modelAuto'))
     const warning = document.createElement('p')
     warning.className = 'settings-hint sync-hint--warn'
     warning.dataset.aiDefaultWarning = ''
@@ -520,34 +598,35 @@ export class AiConfigPanel {
     const explicitCfg = pick ? ai.configs.find((c) => c.id === pick.configId) : undefined
     warning.hidden = !(explicitCfg !== undefined && !isAiConfigEnabled(explicitCfg))
 
-    const updateWarning = (v: string): void => {
-      const nextPick = this.pickFromModelValue(v)
-      const nextCfg = nextPick ? ai.configs.find((c) => c.id === nextPick.configId) : undefined
+    const updateWarning = (nextPick: AiModelPick | undefined): void => {
+      const live = this.deps.ai()
+      const nextCfg = nextPick ? live.configs.find((c) => c.id === nextPick.configId) : undefined
       warning.hidden = !(nextCfg !== undefined && !isAiConfigEnabled(nextCfg))
     }
 
     const sel = dirPickButton({
       className: 'ui-field',
       ariaLabel: t('ui.ai.model'),
-      label: this.modelLabelForPick(ai, pick, options),
+      label: this.modelLabelForPick(ai, pick, autoLabel),
       chevron: true,
       onOpen: (btn) => {
-        const menuOptions = options.some((o) => o.value === current) || current === ''
-          ? options
-          : [...options, { value: current, label: this.modelLabelForPick(ai, pick, options), disabled: explicitCfg !== undefined && !isAiConfigEnabled(explicitCfg) }]
-        this.deps.openDirMenu({
+        const live = this.deps.ai()
+        this.openModelChoicePicker({
+          id: 'ai-default-model-picker',
           trigger: btn,
-          title: t('ui.ai.model'),
-          current: current === '' ? '' : current,
-          options: menuOptions.map((o) => ({ id: o.value, label: o.label, ...(o.disabled ? { disabled: true } : {}) })),
-          onPick: (v) => {
-            this.deps.saveDefaultModel(this.pickFromModelValue(v))
-            setDirPickLabel(btn, this.modelLabelForPick(ai, this.pickFromModelValue(v), options))
-            updateWarning(v)
+          autoLabel,
+          selected: this.modelValueOfPick(live, live.defaultModel),
+          onChoose: (v) => {
+            const nextPick = this.pickFromModelValue(v)
+            this.deps.saveDefaultModel(nextPick)
+            btn.value = v
+            setDirPickLabel(btn, this.modelLabelForPick(this.deps.ai(), nextPick, autoLabel))
+            updateWarning(nextPick)
           },
         })
       },
     })
+    sel.value = current
     sel.dataset.aiDefaultModel = ''
     row.append(lab, sel)
     sec.append(row, warning)
@@ -768,31 +847,31 @@ export class AiConfigPanel {
     lab.textContent = aiRecipeLabel(recipe)
     const ai = this.deps.ai()
     const override = this.deps.recipeModel(recipe.id)
-    const current = this.modelValueOfPick(ai, override)
-    const options = this.modelOptions(ai, t('ui.ai.recipeModelAuto'))
+    const autoLabel = t('ui.ai.recipeModelAuto')
+    const current = override ? this.modelValueOfPick(ai, override) : ''
     const sel = dirPickButton({
       className: 'ui-field',
       ariaLabel: `${t('ui.ai.recipeModel')} · ${aiRecipeLabel(recipe)}`,
-      label: this.modelLabelForPick(ai, override, options),
+      label: this.modelLabelForPick(ai, override, autoLabel),
       chevron: true,
       onOpen: (btn) => {
-        const overrideCfg = override ? ai.configs.find((c) => c.id === override.configId) : undefined
-        const menuOptions = options.some((o) => o.value === current) || current === ''
-          ? options
-          : [...options, { value: current, label: this.modelLabelForPick(ai, override, options), disabled: overrideCfg !== undefined && !isAiConfigEnabled(overrideCfg) }]
-        this.deps.openDirMenu({
+        const live = this.deps.ai()
+        const liveOverride = this.deps.recipeModel(recipe.id)
+        this.openModelChoicePicker({
+          id: `ai-recipe-model-picker-${recipe.id}`,
           trigger: btn,
-          title: t('ui.ai.recipeModel'),
-          current: current === '' ? '' : current,
-          options: menuOptions.map((o) => ({ id: o.value, label: o.label, ...(o.disabled ? { disabled: true } : {}) })),
-          onPick: (v) => {
+          autoLabel,
+          selected: liveOverride ? this.modelValueOfPick(live, liveOverride) : '',
+          onChoose: (v) => {
             const pick = this.pickFromModelValue(v)
             this.deps.saveRecipeModel(recipe.id, pick)
-            setDirPickLabel(btn, this.modelLabelForPick(ai, pick, options))
+            btn.value = v
+            setDirPickLabel(btn, this.modelLabelForPick(this.deps.ai(), pick, autoLabel))
           },
         })
       },
     })
+    sel.value = current
     sel.dataset.aiRecipeModel = recipe.id
     row.append(lab, sel)
     return row
