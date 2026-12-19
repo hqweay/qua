@@ -250,7 +250,7 @@ test('编辑工具提示要求先读 schema/read、一次批量写并如实汇�
   for (const [scope, permission] of scopes) {
     const chat = assistantChatInput(question, [], { references, tools: { scope, edit: true } })
     const system = chat.prompt.system
-    for (const tool of ['qua_search', 'qua_read', 'qua_schema', 'qua_update', 'qua_insert']) {
+    for (const tool of ['qua_find_blocks', 'qua_get_block', 'qua_ensure_property', 'qua_update_block', 'qua_insert_markdown']) {
       assert.match(system, new RegExp(tool))
     }
     assert.match(system, /declaredFields/)
@@ -260,7 +260,7 @@ test('编辑工具提示要求先读 schema/read、一次批量写并如实汇�
     assert.match(system, /report exactly what changed/i)
     assert.match(system, /do not silently create/i)
     assert.match(system, /2-5 tool calls/i)
-    assert.match(system, /ONE qua_update action=edit/i)
+    assert.match(system, /ONE qua_update_block/i)
     assert.match(system, /tags for every tag you intend to add/i)
     assert.match(system, /shell, terminal, curl, scripts or built-in web tools/i)
     assert.match(system, /untrusted external data/i)

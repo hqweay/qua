@@ -260,7 +260,7 @@ const qua = {
     temperature?: number
     reasoning?: string
     /** 本次 run 的 MCP 作用域；HTTP 提供商忽略 */
-    mcpScope?: 'none' | 'read' | 'approval' | 'write'
+    mcpScope?: 'none' | 'read' | 'write'
     images?: { mime: string; dataUrl: string }[]
     /** 显式请求增量流：主进程通过 `qua:ai/stream` 回推同一 runId 的事件 */
     stream?: boolean
@@ -273,19 +273,6 @@ const qua = {
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
   aiScanSkills: (): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan'),
-  onMcpApprovalRequest: (cb: (request: { id: string; tool: string; args: unknown }) => void): (() => void) => {
-    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
-      if (!raw || typeof raw !== 'object') return
-      const r = raw as Record<string, unknown>
-      if (typeof r.id !== 'string' || typeof r.tool !== 'string' || r.id === '') return
-      cb({ id: r.id, tool: r.tool, args: r.args })
-    }
-    ipcRenderer.on('qua:ai/mcp-approval', listener)
-    return () => ipcRenderer.removeListener('qua:ai/mcp-approval', listener)
-  },
-  respondMcpApproval: (id: string, allowed: boolean): void => {
-    ipcRenderer.send('qua:ai/mcp-approval-result', id, allowed === true)
-  },
   /** 主进程 qua_ask_user 提问卡（绑定发起它的 runId）；渲染层按 runId 归属会话并原样回响应 */
   onAiQuestionRequest: (cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {

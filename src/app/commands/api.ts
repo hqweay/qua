@@ -83,7 +83,9 @@ import type {
   ApiInsertResult,
   ApiMoveBlockResult,
   ApiProposeRunResult,
-  ApiSchemaResult,
+  ApiEnsureTagResult,
+  ApiAddChoiceResult,
+  ApiRenamePropertyResult,
   ApiUpdateResult,
 } from '../../core/api/types.ts'
 import { propValueIssue } from './props.ts'
@@ -179,7 +181,9 @@ export function apiCommands(
   | 'apiEnsureJournal'
   | 'apiCreateQuery'
   | 'apiMoveBlock'
-  | 'apiSchema'
+  | 'apiEnsureTag'
+  | 'apiAddChoice'
+  | 'apiRenameProperty'
 > {
   const kb = d.kb
 
@@ -1292,53 +1296,44 @@ export function apiCommands(
     return { propId: def.id, created: true }
   }
 
-  /* ---------------------------------------------------------- schema */
+  /* ---------------------------------------------------------- ensure-tag / add-choice / rename-property */
 
-  const schema = (args: Record<string, unknown>): ApiSchemaResult => {
-    const action = args.action
-    if (typeof action !== 'string' || action === '') throw badArgs('action is required')
-    if (action === 'ensure_property') {
-      const r = ensureProperty(args)
-      return { action: 'ensure_property', ...r }
-    }
-    if (action === 'ensure_tag') {
-      if (typeof args.name !== 'string' || args.name.trim() === '') throw badArgs('name is required')
-      const name = args.name.trim()
-      const existedTag = kb.findTag(name) !== undefined
-      const existedAlias = kb.resolveAlias(name) !== undefined
-      const block = d.runMachine((tx) => ensureTagInTx(kb, name, tx)).result
-      if (!block) throw badArgs('tag name must not be empty')
-      return { action: 'ensure_tag', tagId: block.id, created: !existedTag && !existedAlias }
-    }
-    if (action === 'add_choice') {
-      if (typeof args.property !== 'string' || args.property.trim() === '') throw badArgs('property is required')
-      if (typeof args.label !== 'string' || args.label.trim() === '') throw badArgs('label is required')
-      const label = args.label.trim()
-      const def = resolveDef(args.property.trim(), [])
-      if (!def) throw notFound(`unknown property: ${args.property}`)
-      if (propKindOf(def) !== 'select') throw badArgs('choices are only supported on select properties')
-      const createdChoices: { prop: string; label: string }[] = []
-      const choiceId = d.runMachine((tx) =>
-        resolveChoiceCreate(def, { name: label }, tx, new Map(), createdChoices),
-      ).result
-      return { action: 'add_choice', propId: def.id, choiceId, label, created: createdChoices.length > 0 }
-    }
-    if (action === 'rename_property') {
-      if (typeof args.property !== 'string' || args.property.trim() === '') throw badArgs('property is required')
-      if (typeof args.label !== 'string' || args.label.trim() === '') throw badArgs('label is required')
-      const def = resolveDef(args.property.trim(), [])
-      if (!def) throw notFound(`unknown property: ${args.property}`)
-      const label = args.label.trim()
-      const old = propLabel(def)
-      if (normalizeAlias(old) === normalizeAlias(label)) {
-        return { action: 'rename_property', propId: def.id, label: old, changed: false }
-      }
-      d.runMachine((tx) => {
-        tx.renameDef(def.id, label)
-      })
-      return { action: 'rename_property', propId: def.id, label, changed: true }
-    }
-    throw badArgs(`unknown action: ${action}`)
+  const ensureTag = (args: Record<string, unknown>): ApiEnsureTagResult => {
+    if (typeof args.name !== 'string' || args.name.trim() === '') throw badArgs('name is required')
+    const name = args.name.trim()
+    const existedTag = kb.findTag(name) !== undefined
+    const existedAlias = kb.resolveAlias(name) !== undefined
+    const block = d.runMachine((tx) => ensureTagInTx(kb, name, tx)).result
+    if (!block) throw badArgs('tag name must not be empty')
+    return { tagId: block.id, created: !existedTag && !existedAlias }
+  }
+
+  const addChoice = (args: Record<string, unknown>): ApiAddChoiceResult => {
+    if (typeof args.property !== 'string' || args.property.trim() === '') throw badArgs('property is required')
+    if (typeof args.label !== 'string' || args.label.trim() === '') throw badArgs('label is required')
+    const label = args.label.trim()
+    const def = resolveDef(args.property.trim(), [])
+    if (!def) throw notFound(`unknown property: ${args.property}`)
+    if (propKindOf(def) !== 'select') throw badArgs('choices are only supported on select properties')
+    const createdChoices: { prop: string; label: string }[] = []
+    const choiceId = d.runMachine((tx) =>
+      resolveChoiceCreate(def, { name: label }, tx, new Map(), createdChoices),
+    ).result
+    return { propId: def.id, choiceId, label, created: createdChoices.length > 0 }
+  }
+
+  const renameProperty = (args: Record<string, unknown>): ApiRenamePropertyResult => {
+    if (typeof args.property !== 'string' || args.property.trim() === '') throw badArgs('property is required')
+    if (typeof args.label !== 'string' || args.label.trim() === '') throw badArgs('label is required')
+    const def = resolveDef(args.property.trim(), [])
+    if (!def) throw notFound(`unknown property: ${args.property}`)
+    const label = args.label.trim()
+    const old = propLabel(def)
+    if (normalizeAlias(old) === normalizeAlias(label)) return { propId: def.id, label: old, changed: false }
+    d.runMachine((tx) => {
+      tx.renameDef(def.id, label)
+    })
+    return { propId: def.id, label, changed: true }
   }
 
   /* ---------------------------------------------------------- 门面（错误码折回执） */
@@ -1370,6 +1365,8 @@ export function apiCommands(
     apiEnsureJournal: (args) => wrap(() => ensureJournal(args)),
     apiCreateQuery: (args) => wrap(() => createQuery(args)),
     apiMoveBlock: (args) => wrap(() => moveBlock(args)),
-    apiSchema: (args) => wrap(() => schema(args)),
+    apiEnsureTag: (args) => wrap(() => ensureTag(args)),
+    apiAddChoice: (args) => wrap(() => addChoice(args)),
+    apiRenameProperty: (args) => wrap(() => renameProperty(args)),
   }
 }

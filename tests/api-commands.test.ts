@@ -434,22 +434,22 @@ test('get-block：标签块投影 declaredFields（标签属性 id/名称/类型
   if (plain.ok) assert.equal(plain.block!.declaredFields, undefined, '页不再声明字段，不投影标签字段')
 })
 
-test('一次 qua_read（tagFields + tags 查 tagBlocks）与一次批量 update-block：目标页加标签并填全部属性', () => {
+test('一次 qua_get_block（tagFields + tags 查 tagBlocks）与一次批量 update-block：目标页加标签并填全部属性', () => {
   const { cmds, kb } = setup()
   const created = cmds.apiCreatePage({ name: '冰剑的魔术师将要统一世界' })
   assert.equal(created.ok, true)
   if (!created.ok) return
   const pageId = created.pageId
+  assert.equal(cmds.apiEnsureTag({ name: '番剧' }).ok, true)
   for (const args of [
-    { action: 'ensure_tag', name: '番剧' },
-    { action: 'ensure_property', label: '番剧名', kind: 'text', ownerTag: '番剧' },
-    { action: 'ensure_property', label: '类型', kind: 'select', ownerTag: '番剧' },
-    { action: 'ensure_property', label: '声优', kind: 'text', cardinality: 'many', ownerTag: '番剧' },
-  ]) assert.equal(cmds.apiSchema(args).ok, true, JSON.stringify(args))
-  const typeDef = cmds.apiSchema({ action: 'ensure_property', label: '类型', kind: 'select', ownerTag: '番剧' })
+    { label: '番剧名', kind: 'text', ownerTag: '番剧' },
+    { label: '类型', kind: 'select', ownerTag: '番剧' },
+    { label: '声优', kind: 'text', cardinality: 'many', ownerTag: '番剧' },
+  ]) assert.equal(cmds.apiEnsureProperty(args).ok, true, JSON.stringify(args))
+  const typeDef = cmds.apiEnsureProperty({ label: '类型', kind: 'select', ownerTag: '番剧' })
   assert.equal(typeDef.ok, true)
-  if (!typeDef.ok || typeDef.action !== 'ensure_property') return
-  assert.equal(cmds.apiSchema({ action: 'add_choice', property: typeDef.propId, label: '奇幻' }).ok, true)
+  if (!typeDef.ok) return
+  assert.equal(cmds.apiAddChoice({ property: typeDef.propId, label: '奇幻' }).ok, true)
 
   const read = cmds.apiGetBlock({ block: { id: pageId }, tags: ['番剧'] })
   assert.equal(read.ok, true)
@@ -1037,52 +1037,49 @@ test('move-block：tx.move 搬子树、index 落位、自环/日记/属性定义
   if (!badIndex.ok) assert.equal(badIndex.error.code, 'bad-args')
 })
 
-test('schema：ensure_tag / add_choice / rename_property / ensure_property 动作与 get-block schema 投影', () => {
+test('schema：ensure-tag / add-choice / rename-property / ensure-property 与 get-block schema 投影', () => {
   const { cmds, kb, statusDef, srcDef } = setup()
-  const tag = cmds.apiSchema({ action: 'ensure_tag', name: '读书' })
+  const tag = cmds.apiEnsureTag({ name: '读书' })
   assert.equal(tag.ok, true)
   if (tag.ok) {
-    assert.equal(tag.action, 'ensure_tag')
-    if (tag.action === 'ensure_tag') {
-      assert.equal(tag.created, true)
-      assert.equal(kb.findTag('读书')?.id, tag.tagId)
-    }
+    assert.equal(tag.created, true)
+    assert.equal(kb.findTag('读书')?.id, tag.tagId)
   }
-  const tag2 = cmds.apiSchema({ action: 'ensure_tag', name: '读书' })
+  const tag2 = cmds.apiEnsureTag({ name: '读书' })
   assert.equal(tag2.ok, true)
-  if (tag2.ok && tag2.action === 'ensure_tag') assert.equal(tag2.created, false)
+  if (tag2.ok) assert.equal(tag2.created, false)
 
-  const reuse = cmds.apiSchema({ action: 'ensure_tag', name: '收件箱' })
+  const reuse = cmds.apiEnsureTag({ name: '收件箱' })
   assert.equal(reuse.ok, true)
-  if (reuse.ok && reuse.action === 'ensure_tag') {
+  if (reuse.ok) {
     assert.equal(reuse.tagId, 'page-inbox')
     assert.equal(reuse.created, false)
   }
   assert.equal(hasList(kb.get('page-inbox')!, 'page') && hasList(kb.get('page-inbox')!, 'tag'), true)
 
-  const c1 = cmds.apiSchema({ action: 'add_choice', property: '状态', label: '完成' })
+  const c1 = cmds.apiAddChoice({ property: '状态', label: '完成' })
   assert.equal(c1.ok, true)
-  if (c1.ok && c1.action === 'add_choice') {
+  if (c1.ok) {
     assert.equal(c1.created, true)
     assert.equal(c1.propId, statusDef.id)
     assert.ok(choicesOf(kb.get(statusDef.id)!).some((c) => c.id === c1.choiceId && c.label === '完成'))
   }
-  const c2 = cmds.apiSchema({ action: 'add_choice', property: '状态', label: '完成' })
+  const c2 = cmds.apiAddChoice({ property: '状态', label: '完成' })
   assert.equal(c2.ok, true)
-  if (c2.ok && c2.action === 'add_choice' && c1.ok && c1.action === 'add_choice') {
+  if (c2.ok && c1.ok) {
     assert.equal(c2.created, false)
     assert.equal(c2.choiceId, c1.choiceId)
   }
-  const c3 = cmds.apiSchema({ action: 'add_choice', property: '状态', label: '待' })
+  const c3 = cmds.apiAddChoice({ property: '状态', label: '待' })
   assert.equal(c3.ok, true)
-  if (c3.ok && c3.action === 'add_choice') {
+  if (c3.ok) {
     assert.equal(c3.created, false)
     assert.equal(c3.choiceId, 'c-todo')
   }
-  const notSelect = cmds.apiSchema({ action: 'add_choice', property: '来源', label: 'x' })
+  const notSelect = cmds.apiAddChoice({ property: '来源', label: 'x' })
   assert.equal(notSelect.ok, false)
   if (!notSelect.ok) assert.equal(notSelect.error.code, 'bad-args')
-  const noProp = cmds.apiSchema({ action: 'add_choice', property: '不存在', label: 'x' })
+  const noProp = cmds.apiAddChoice({ property: '不存在', label: 'x' })
   assert.equal(noProp.ok, false)
   if (!noProp.ok) assert.equal(noProp.error.code, 'not-found')
 
@@ -1094,9 +1091,9 @@ test('schema：ensure_tag / add_choice / rename_property / ensure_property 动�
     assert.ok(g0.block!.choices!.some((c) => c.label === '完成'))
   }
 
-  const rn = cmds.apiSchema({ action: 'rename_property', property: '来源', label: '出处' })
+  const rn = cmds.apiRenameProperty({ property: '来源', label: '出处' })
   assert.equal(rn.ok, true)
-  if (rn.ok && rn.action === 'rename_property') {
+  if (rn.ok) {
     assert.equal(rn.changed, true)
     assert.equal(rn.propId, srcDef.id)
     assert.equal(rn.label, '出处')
@@ -1108,18 +1105,16 @@ test('schema：ensure_tag / add_choice / rename_property / ensure_property 动�
     assert.equal(g1.block!.text, '出处')
     assert.equal(g1.block!.schema?.kind, 'text')
   }
-  const rnSame = cmds.apiSchema({ action: 'rename_property', property: '出处', label: '出处' })
+  const rnSame = cmds.apiRenameProperty({ property: '出处', label: '出处' })
   assert.equal(rnSame.ok, true)
-  if (rnSame.ok && rnSame.action === 'rename_property') assert.equal(rnSame.changed, false)
+  if (rnSame.ok) assert.equal(rnSame.changed, false)
 
-  const ep = cmds.apiSchema({ action: 'ensure_property', label: '状态', kind: 'select', cardinality: 'one' })
+  const ep = cmds.apiEnsureProperty({ label: '状态', kind: 'select', cardinality: 'one' })
   assert.equal(ep.ok, true)
-  if (ep.ok && ep.action === 'ensure_property') {
+  if (ep.ok) {
     assert.equal(ep.created, false)
     assert.equal(ep.propId, statusDef.id)
   }
-  assert.equal(cmds.apiSchema({ action: 'bogus' }).ok, false)
-  assert.equal(cmds.apiSchema({}).ok, false)
 })
 
 test('batch/truncated 与 validateOnly：读批量与截断显式可见；预检零写入且仍校验', () => {

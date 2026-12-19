@@ -163,7 +163,7 @@ import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
-import { collectApiPrepare, createApiDispatcher } from './app/api-dispatch.ts'
+import { createApiDispatcher } from './app/api-dispatch.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
@@ -2429,7 +2429,7 @@ function makeAiChat(
   user: string,
   json: boolean,
   reasoning?: string,
-  mcpScope?: 'none' | 'read' | 'approval' | 'write',
+  mcpScope?: 'none' | 'read' | 'write',
   images?: readonly { mime: string; dataUrl: string }[],
   stream?: boolean,
 ) => Promise<AiChatResult> {
@@ -7561,15 +7561,13 @@ const apiLibraryReady = currentLogicalLibraryId().then((v) => {
 })
 const apiDispatch = createApiDispatcher({
   invoke: (name, args, via) => registry.invoke(name, args, via),
-  decl: (name) => registry.decl(name),
   libraryId: () => apiLibraryId,
   idempotency: () => prefs().apiIdempotency,
   saveIdempotency: (entries) => {
     prefs().apiIdempotency = entries
     scheduleDeviceSave()
   },
-  prepare: async (args) => {
-    const { names, ids } = collectApiPrepare(args)
+  prepare: async ({ names, ids }) => {
     if (names.length > 0) await kb.prepareAlias(names)
     if (ids.length > 0) await new Promise<void>((resolve) => pageDeps.loadDocThen(ids, resolve))
   },

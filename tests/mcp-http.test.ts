@@ -1,6 +1,7 @@
 /**
  * /mcp HTTP 端点传输层验收：同一端口/token/Host 门禁、CORS、202 通知、initialize/
- * tools/list/tools/call 转发与审计、错误折成 MCP isError、未知方法协议错误。
+ * tools/list/tools/call 转发与审计、错误折成 MCP isError、未知方法协议错误、
+ * per-run token 作用域与网页工具可见性、qua_ask_user 提问通道。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -69,8 +70,7 @@ async function withServer(
   fn: (port: number, envelopes: ForwardEnv[], audits: AuditEntry[]) => Promise<void>,
   opts?: {
     logArgs?: boolean
-    mcpTokens?: Record<string, 'read' | 'approval' | 'write'>
-    approveMcpWrite?: (token: string, info: { tool: string; args: Record<string, unknown> }) => Promise<boolean>
+    mcpTokens?: Record<string, 'read' | 'write'>
     askMcpQuestion?: (
       token: string | undefined,
       request: import('../src/core/ai/question.ts').AiQuestionRequest,
@@ -87,7 +87,6 @@ async function withServer(
     token: () => 'test-token',
     audit: (e) => void audits.push(e),
     ...(opts?.mcpTokens ? { mcpTokenScope: (token: string) => opts.mcpTokens?.[token] ?? null } : {}),
-    ...(opts?.approveMcpWrite ? { approveMcpWrite: opts.approveMcpWrite } : {}),
     ...(opts?.webTools ? { webTools: opts.webTools } : {}),
     ...(opts?.askMcpQuestion ? { askMcpQuestion: opts.askMcpQuestion } : {}),
     ...(opts?.logArgs ? { logArgs: () => true } : {}),
@@ -195,8 +194,9 @@ test('initialize / notifications 202 空响应 / tools/list / ping', async () =>
     const list = await call(port, { headers: AUTH, body: rpcBody('tools/list', undefined, 2) })
     assert.equal(list.status, 200)
     const listBody = list.json() as { result: { tools: { name: string; inputSchema: { type: string } }[] } }
-    assert.equal(listBody.result.tools.length, 9)
-    assert.ok(listBody.result.tools.some((t) => t.name === 'qua_search'))
+    assert.equal(listBody.result.tools.length, 16)
+    assert.ok(listBody.result.tools.some((t) => t.name === 'qua_find_blocks'))
+    assert.ok(listBody.result.tools.some((t) => t.name === 'qua_update_block'))
     assert.ok(listBody.result.tools.every((t) => t.inputSchema.type === 'object'))
 
     const ping = await call(port, { headers: AUTH, body: rpcBody('ping', undefined, 3) })
@@ -207,10 +207,10 @@ test('initialize / notifications 202 空响应 / tools/list / ping', async () =>
   })
 })
 
-test('tools/call：动作映射转发 + 统一成功文本 + 审计 clientId=qua-mcp', async () => {
+test('tools/call：一操作一工具直通转发 + 统一成功文本 + 审计 clientId=qua-mcp', async () => {
   await withServer(
     async (port, envelopes, audits) => {
-      const search = await call(port, { headers: AUTH, body: toolBody('qua_search', { kind: 'page' }) })
+      const search = await call(port, { headers: AUTH, body: toolBody('qua_find_blocks', { kind: 'page' }) })
       assert.equal(search.status, 200)
       const sb = search.json() as { result: { isError: boolean; content: { type: string; text: string }[] } }
       assert.equal(sb.result.isError, false)
@@ -220,14 +220,14 @@ test('tools/call：动作映射转发 + 统一成功文本 + 审计 clientId=qua
       assert.equal(envelopes[0]!.clientId, 'qua-mcp')
       assert.deepEqual(envelopes[0]!.args, { kind: 'page' })
 
-      const ins = await call(port, { headers: AUTH, body: toolBody('qua_insert', { action: 'page', name: 'P' }) })
+      const ins = await call(port, { headers: AUTH, body: toolBody('qua_create_page', { name: 'P' }) })
       assert.equal(ins.status, 200)
       assert.equal(envelopes[1]!.command, 'core.api/create-page')
       assert.deepEqual(envelopes[1]!.args, { name: 'P' })
 
       const upd = await call(port, {
         headers: AUTH,
-        body: toolBody('qua_update', { action: 'move', block: { id: 'b1' }, parent: { id: 'p1' } }),
+        body: toolBody('qua_move_block', { block: { id: 'b1' }, parent: { id: 'p1' } }),
       })
       assert.equal(upd.status, 200)
       assert.equal(envelopes[2]!.command, 'core.api/move-block')
@@ -250,7 +250,7 @@ test('tools/call：动作映射转发 + 统一成功文本 + 审计 clientId=qua
 
 test('tools/call：转发错误 / 无渲染层 / 未知工具折成 isError 文本（HTTP 200）并审计', async () => {
   await withServer(async (port, envelopes, audits) => {
-    const nf = await call(port, { headers: AUTH, body: toolBody('qua_read', { block: { id: 'x' }, __err: 'not-found' }) })
+    const nf = await call(port, { headers: AUTH, body: toolBody('qua_get_block', { block: { id: 'x' }, __err: 'not-found' }) })
     assert.equal(nf.status, 200)
     const nfb = nf.json() as { result: { isError: boolean; content: { text: string }[] } }
     assert.equal(nfb.result.isError, true)
@@ -261,139 +261,67 @@ test('tools/call：转发错误 / 无渲染层 / 未知工具折成 isError 文�
     assert.equal(audits[0]!.error, 'not-found')
     assert.equal(audits[0]!.command, 'core.api/get-block')
 
-    const none = await call(port, { headers: AUTH, body: toolBody('qua_read', { block: { id: 'x' }, __null: true }) })
-    assert.equal(none.status, 200)
-    const noneB = none.json() as { result: { isError: boolean; content: { text: string }[] } }
-    assert.equal(noneB.result.isError, true)
-    const noneJson = JSON.parse(noneB.result.content[0]!.text) as { error: { code: string } }
-    assert.equal(noneJson.error.code, 'renderer-unavailable')
+    const none = await call(port, { headers: AUTH, body: toolBody('qua_get_block', { block: { id: 'x' }, __null: true }) })
+    const nb = none.json() as { result: { isError: boolean; content: { text: string }[] } }
+    assert.equal(nb.result.isError, true)
+    assert.equal((JSON.parse(nb.result.content[0]!.text) as { error: { code: string } }).error.code, 'renderer-unavailable')
     assert.equal(audits[1]!.error, 'renderer-unavailable')
 
-    const unknown = await call(port, { headers: AUTH, body: toolBody('no_such_tool') })
+    const unknown = await call(port, { headers: AUTH, body: toolBody('no_such_tool', {}) })
     assert.equal(unknown.status, 200)
-    const uB = unknown.json() as { result: { isError: boolean; content: { text: string }[] } }
-    assert.equal(uB.result.isError, true)
-    assert.equal((JSON.parse(uB.result.content[0]!.text) as { error: { code: string } }).error.code, 'unknown-tool')
+    const ub = unknown.json() as { result: { isError: boolean; content: { text: string }[] } }
+    assert.equal(ub.result.isError, true)
+    assert.equal((JSON.parse(ub.result.content[0]!.text) as { error: { code: string } }).error.code, 'unknown-tool')
     assert.equal(audits[2]!.command, 'no_such_tool')
-    assert.equal(audits[2]!.error, 'unknown-tool')
     assert.equal(envelopes.length, 2, '未知工具不转发')
   })
 })
 
-test('per-run 临时 MCP token：read 只列只读工具并拒写；write 全量；都不能调 /v1/invoke；未知 token 401', async () => {
-  const mcpTokens: Record<string, 'read' | 'write'> = { 'ep-read': 'read', 'ep-write': 'write' }
+test('per-run 临时 MCP token：read 只列只读工具并拒写；write 全量业务工具；都不能调 /v1/invoke；未知 token 401', async () => {
   await withServer(
     async (port, envelopes, audits) => {
-      const readAuth = { authorization: 'Bearer ep-read', 'content-type': 'application/json' }
-      const writeAuth = { authorization: 'Bearer ep-write', 'content-type': 'application/json' }
-      const invokeBody = JSON.stringify({ command: 'core.api/insert-markdown', args: { markdown: 'x' } })
-
-      const readInvoke = await call(port, { path: '/v1/invoke', headers: readAuth, body: invokeBody })
-      assert.equal(readInvoke.status, 401)
-      const writeInvoke = await call(port, { path: '/v1/invoke', headers: writeAuth, body: invokeBody })
-      assert.equal(writeInvoke.status, 401)
-      const unknown = await call(port, { headers: { authorization: 'Bearer ep-unknown' }, body: rpcBody('ping') })
-      assert.equal(unknown.status, 401)
-      assert.equal(envelopes.length, 0)
+      const readAuth = { authorization: 'Bearer run-read', 'content-type': 'application/json' }
+      const writeAuth = { authorization: 'Bearer run-write', 'content-type': 'application/json' }
 
       const readList = await call(port, { headers: readAuth, body: rpcBody('tools/list', undefined, 2) })
-      assert.equal(readList.status, 200)
       const readNames = (readList.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name).sort()
-      assert.deepEqual(readNames, ['qua_ask_user', 'qua_read', 'qua_search'])
+      assert.deepEqual(readNames, ['qua_ask_user', 'qua_find_blocks', 'qua_get_block'])
 
-      const writeList = await call(port, { headers: writeAuth, body: rpcBody('tools/list', undefined, 3) })
-      assert.equal(writeList.status, 200)
-      const writeNames = (writeList.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)
-      assert.equal(writeNames.length, 7)
-      assert.equal(writeNames.includes('qua_web_search'), false)
-      assert.equal(writeNames.includes('qua_web_fetch'), false)
-
-      // per-run token 调网页工具一律 forbidden + 审计，不进 webTools、不转发
-      const webCall = await call(port, { headers: writeAuth, body: toolBody('qua_web_search', { query: 'x' }) })
-      assert.equal(webCall.status, 200)
-      const webBody = webCall.json() as { result: { isError: boolean; content: { text: string }[] } }
-      assert.equal(webBody.result.isError, true)
-      assert.equal((JSON.parse(webBody.result.content[0]!.text) as { error: { code: string } }).error.code, 'forbidden')
-      assert.equal(audits.at(-1)!.command, 'qua_web_search')
-      assert.equal(audits.at(-1)!.error, 'forbidden')
-
-      const auditsBefore = audits.length
-      const forbidden = await call(port, { headers: readAuth, body: toolBody('qua_insert', { action: 'page', name: 'P' }) })
-      assert.equal(forbidden.status, 200)
+      const forbidden = await call(port, { headers: readAuth, body: toolBody('qua_create_page', { name: 'P' }) })
       const fb = forbidden.json() as { result: { isError: boolean; content: { text: string }[] } }
       assert.equal(fb.result.isError, true)
-      assert.deepEqual(JSON.parse(fb.result.content[0]!.text), {
-        ok: false,
-        error: { code: 'forbidden', message: 'read-only MCP token cannot call write tool' },
-      })
-      assert.equal(audits.length, auditsBefore + 1)
-      const forbiddenAudit = audits[auditsBefore]!
-      assert.equal(forbiddenAudit.ok, false)
-      assert.equal(forbiddenAudit.error, 'forbidden')
-      assert.equal(forbiddenAudit.command, 'qua_insert')
-      assert.equal(envelopes.length, 0, '只读 token 不转发写工具')
+      assert.equal((JSON.parse(fb.result.content[0]!.text) as { error: { code: string } }).error.code, 'forbidden')
+      assert.equal(envelopes.length, 0)
+      assert.equal(audits.at(-1)!.ok, false)
+      assert.equal(audits.at(-1)!.error, 'forbidden')
 
-      const readCall = await call(port, { headers: readAuth, body: toolBody('qua_search', { kind: 'page' }) })
+      const readCall = await call(port, { headers: readAuth, body: toolBody('qua_find_blocks', { kind: 'page' }) })
       assert.equal((readCall.json() as { result: { isError: boolean } }).result.isError, false)
       assert.equal(envelopes.length, 1)
 
-      const writeCall = await call(port, { headers: writeAuth, body: toolBody('qua_ensure_bogus') })
-      assert.equal((writeCall.json() as { result: { isError: boolean } }).result.isError, true)
-      const writeInsert = await call(port, { headers: writeAuth, body: toolBody('qua_insert', { action: 'page', name: 'P' }) })
-      assert.equal((writeInsert.json() as { result: { isError: boolean } }).result.isError, false)
-      assert.equal(envelopes.length, 2)
-    },
-    { mcpTokens },
-  )
-})
+      const writeList = await call(port, { headers: writeAuth, body: rpcBody('tools/list', undefined, 3) })
+      const writeNames = (writeList.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)
+      assert.equal(writeNames.length, 14, '13 条业务工具 + qua_ask_user；web 仍被 per-run 隐藏')
+      assert.equal(writeNames.includes('qua_web_search'), false)
+      assert.equal(writeNames.includes('qua_update_block'), true)
+      const writeCall = await call(port, { headers: writeAuth, body: toolBody('qua_create_page', { name: 'P' }) })
+      assert.equal((writeCall.json() as { result: { isError: boolean } }).result.isError, false)
 
-test('per-run 临时 MCP token：approval 全量可见、写工具逐次审批；拒绝 approval-denied 不转发，只读免审且不能调 /v1/invoke', async () => {
-  const approvals: { token: string; info: { tool: string; args: Record<string, unknown> } }[] = []
-  let allow = false
-  const mcpTokens: Record<string, 'read' | 'approval' | 'write'> = { 'ep-approval': 'approval' }
-  await withServer(
-    async (port, envelopes, audits) => {
-      const auth = { authorization: 'Bearer ep-approval', 'content-type': 'application/json' }
-      const invoke = await call(port, {
-        path: '/v1/invoke', headers: auth,
-        body: JSON.stringify({ command: 'core.api/insert-markdown', args: { markdown: 'x' } }),
+      for (const auth of [readAuth, writeAuth]) {
+        const invoke = await call(port, {
+          path: '/v1/invoke',
+          headers: auth,
+          body: JSON.stringify({ command: 'core.api/find-blocks', args: { kind: 'page' } }),
+        })
+        assert.equal(invoke.status, 401, 'per-run token 只对 /mcp 有效')
+      }
+      const unknownToken = await call(port, {
+        headers: { authorization: 'Bearer nope', 'content-type': 'application/json' },
+        body: rpcBody('ping', undefined, 4),
       })
-      assert.equal(invoke.status, 401)
-
-      const list = await call(port, { headers: auth, body: rpcBody('tools/list', undefined, 2) })
-      assert.equal(list.status, 200)
-      const approvalNames = (list.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)
-      assert.equal(approvalNames.length, 7)
-      assert.equal(approvalNames.includes('qua_web_search'), false)
-      assert.equal(approvalNames.includes('qua_web_fetch'), false)
-
-      const read = await call(port, { headers: auth, body: toolBody('qua_search', { kind: 'page' }) })
-      assert.equal((read.json() as { result: { isError: boolean } }).result.isError, false)
-      assert.equal(approvals.length, 0, '只读工具免审')
-      assert.equal(envelopes.length, 1)
-
-      const denied = await call(port, { headers: auth, body: toolBody('qua_insert', { action: 'page', name: 'P' }) })
-      const deniedBody = denied.json() as { result: { isError: boolean; content: { text: string }[] } }
-      assert.equal(deniedBody.result.isError, true)
-      assert.equal((JSON.parse(deniedBody.result.content[0]!.text) as { error: { code: string } }).error.code, 'approval-denied')
-      assert.equal(envelopes.length, 1, '拒绝后不转发')
-      assert.deepEqual(approvals, [{ token: 'ep-approval', info: { tool: 'qua_insert', args: { action: 'page', name: 'P' } } }])
-      assert.equal(audits.at(-1)!.error, 'approval-denied')
-
-      allow = true
-      const allowed = await call(port, { headers: auth, body: toolBody('qua_insert', { action: 'page', name: 'P' }) })
-      assert.equal((allowed.json() as { result: { isError: boolean } }).result.isError, false)
-      assert.equal(envelopes.length, 2)
-      assert.equal(approvals.length, 2)
-      assert.equal(approvals[1]!.token, 'ep-approval')
+      assert.equal(unknownToken.status, 401)
     },
-    {
-      mcpTokens,
-      approveMcpWrite: async (token, info) => {
-        approvals.push({ token, info })
-        return allow
-      },
-    },
+    { mcpTokens: { 'run-read': 'read', 'run-write': 'write' } },
   )
 })
 
@@ -405,14 +333,14 @@ test('/mcp：全局 token 仍可列/调网页工具；per-run token 隐藏且拒
       const runAuth = { authorization: 'Bearer run-write', 'content-type': 'application/json' }
       const globalList = await call(port, { headers: globalAuth, body: rpcBody('tools/list', undefined, 2) })
       const globalNames = (globalList.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)
-      assert.equal(globalNames.length, 9)
+      assert.equal(globalNames.length, 16)
       assert.ok(globalNames.includes('qua_web_search'))
       const globalSearch = await call(port, { headers: globalAuth, body: toolBody('qua_web_search', { query: 'qua' }) })
       assert.equal((globalSearch.json() as { result: { isError: boolean } }).result.isError, false)
 
       const runList = await call(port, { headers: runAuth, body: rpcBody('tools/list', undefined, 3) })
       const runNames = (runList.json() as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)
-      assert.equal(runNames.length, 7)
+      assert.equal(runNames.length, 14)
       assert.equal(runNames.includes('qua_web_search'), false)
       assert.equal(runNames.includes('qua_web_fetch'), false)
       const runFetch = await call(port, { headers: runAuth, body: toolBody('qua_web_fetch', { url: 'https://example.test/' }) })
@@ -447,7 +375,7 @@ test('/mcp：qua_ask_user 走请求 token 的交互提问通道，成功/取消�
   await withServer(
     async (port, envelopes, audits) => {
       const ok = await call(port, {
-        headers: { authorization: 'Bearer run-approval', 'content-type': 'application/json' },
+        headers: { authorization: 'Bearer run-write', 'content-type': 'application/json' },
         body: toolBody('qua_ask_user', {
           questions: [{
             header: '目标',
@@ -467,11 +395,10 @@ test('/mcp：qua_ask_user 走请求 token 的交互提问通道，成功/取消�
         untrusted: true,
         answers: [{ questionIndex: 0, selected: ['A'], custom: '补充' }],
       })
-      assert.deepEqual(tokens, ['run-approval'])
+      assert.deepEqual(tokens, ['run-write'])
       assert.equal(seen[0]!.questions[0]!.header, '目标')
       assert.equal(envelopes.length, 0, '交互提问不转发渲染层命令')
 
-      // 全局 token 走 askMcpQuestion 返回 unavailable（主进程无绑定 chat 窗口）
       const globalCall = await call(port, { headers: AUTH, body: toolBody('qua_ask_user', { question: '继续吗？' }) })
       const gb = globalCall.json() as { result: { isError: boolean; content: { text: string }[] } }
       assert.equal(gb.result.isError, true)
@@ -482,7 +409,7 @@ test('/mcp：qua_ask_user 走请求 token 的交互提问通道，成功/取消�
       assert.equal(audits[1]!.error, 'renderer-unavailable')
     },
     {
-      mcpTokens: { 'run-approval': 'approval' },
+      mcpTokens: { 'run-write': 'write' },
       askMcpQuestion: (token, request) => {
         tokens.push(token)
         if (token === 'test-token') return { status: 'unavailable', message: 'no active chat window' }
@@ -491,7 +418,6 @@ test('/mcp：qua_ask_user 走请求 token 的交互提问通道，成功/取消�
       },
     },
   )
-  // 没配 askMcpQuestion 时直接 renderer-unavailable，不挂起
   await withServer(async (port, envelopes) => {
     const res = await call(port, { headers: AUTH, body: toolBody('qua_ask_user', { question: '继续吗？' }) })
     const body = res.json() as { result: { isError: boolean; content: { text: string }[] } }
@@ -530,7 +456,7 @@ test('未知方法 JSON-RPC error；批量混排；坏 JSON 400；超限 413', a
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name: 'qua_insert', arguments: { action: 'markdown', markdown: 'x'.repeat(2 * 1024 * 1024 + 16) } },
+      params: { name: 'qua_insert_markdown', arguments: { markdown: 'x'.repeat(2 * 1024 * 1024 + 16), parent: { alias: 'P' } } },
     })
     const tooLarge = await call(port, { headers: AUTH, body: big })
     assert.equal(tooLarge.status, 413)

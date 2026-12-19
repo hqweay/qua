@@ -191,3 +191,33 @@ test('体积与坏 JSON：超限 413、解析失败 400', async () => {
     assert.equal(bad.body.error?.code, 'bad-json')
   })
 })
+
+test('GET /v1/commands：需全局 token、返回 http 暴露契约（输入 schema 同源）；非 GET 405', async () => {
+  await withServer(async (port) => {
+    const noAuth = await call(port, { method: 'GET', path: '/v1/commands' })
+    assert.equal(noAuth.status, 401)
+    const post = await call(port, { method: 'POST', path: '/v1/commands', headers: AUTH, body: '{}' })
+    assert.equal(post.status, 405)
+    assert.match(String(post.headers.allow ?? ''), /GET/)
+    const list = await call(port, { method: 'GET', path: '/v1/commands', headers: AUTH })
+    assert.equal(list.status, 200)
+    const body = list.body as unknown as { ok: boolean; result: { apiVersion: string; commands: { name: string; capability: string; version: string; description: string; inputSchema: { type: string; properties: Record<string, unknown> } }[] } }
+    assert.equal(body.ok, true)
+    assert.equal(body.result.apiVersion, '1')
+    const names = body.result.commands.map((c) => c.name)
+    assert.equal(names.length, 14)
+    assert.ok(names.includes('core.api/find-blocks'))
+    assert.ok(names.includes('core.api/propose-run'))
+    assert.ok(names.includes('core.api/ensure-tag'))
+    assert.equal(names.includes('core.api/schema'), false, '动作袋已拆平')
+    for (const c of body.result.commands) {
+      assert.ok(['read', 'write'].includes(c.capability), c.name)
+      assert.equal(typeof c.version, 'string')
+      assert.ok(c.description.length > 10, c.name)
+      assert.equal(c.inputSchema.type, 'object', c.name)
+      assert.equal(typeof c.inputSchema.properties, 'object', c.name)
+    }
+    const pre = await call(port, { method: 'OPTIONS', headers: { origin: 'chrome-extension://abc' } })
+    assert.match(String(pre.headers['access-control-allow-methods'] ?? ''), /GET/)
+  })
+})

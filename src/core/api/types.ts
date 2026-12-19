@@ -183,15 +183,26 @@ export interface ApiMoveBlockResult {
   validatedOnly?: true
 }
 
-/** `core.api/schema` 的动作：定义与选项的轻量管理（值写入走 insert/update）。 */
-export type ApiSchemaAction = 'ensure_property' | 'ensure_tag' | 'add_choice' | 'rename_property'
+/** `core.api/ensure-tag` 的结果：标签块已就位。 */
+export interface ApiEnsureTagResult {
+  tagId: string
+  created: boolean
+}
 
-/** `core.api/schema` 的回执（按 action 判别联合）。 */
-export type ApiSchemaResult =
-  | { action: 'ensure_property'; propId: string; created: boolean }
-  | { action: 'ensure_tag'; tagId: string; created: boolean }
-  | { action: 'add_choice'; propId: string; choiceId: string; label: string; created: boolean }
-  | { action: 'rename_property'; propId: string; label: string; changed: boolean }
+/** `core.api/add-choice` 的结果：选项已添加或复活。 */
+export interface ApiAddChoiceResult {
+  propId: string
+  choiceId: string
+  label: string
+  created: boolean
+}
+
+/** `core.api/rename-property` 的结果：属性定义显示名已就位。 */
+export interface ApiRenamePropertyResult {
+  propId: string
+  label: string
+  changed: boolean
+}
 
 /** `core.api/ensure-property` 的结果：定义已就位（新建与否都说清）。 */
 export interface ApiEnsurePropertyResult {

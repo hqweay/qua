@@ -471,7 +471,7 @@ export function buildAgentSkillsPrompt(
   const catalog = `Skill catalog:\n${catalogLines.join('\n')}${selectedNote}`
   const total = list.length
   const truncNote = (included: number): string =>
-    `\n[Skills truncated: showing ${included} of ${total} skill bodies; ${total - included} omitted. When Qua MCP tools are available, read omitted skill blocks with qua_read using their block ids.]`
+    `\n[Skills truncated: showing ${included} of ${total} skill bodies; ${total - included} omitted. When Qua MCP tools are available, read omitted skill blocks with qua_get_block using their block ids.]`
   const base = `${intro}\n${catalog}`
   const reserve = truncNote(0).length
   if (base.length + reserve > maxChars) {

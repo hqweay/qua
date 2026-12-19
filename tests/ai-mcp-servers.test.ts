@@ -64,11 +64,10 @@ test('外部 MCP 归一清洗非法项、按 id/名称去重，向后兼容旧 A
   assert.equal(normalizeAiPrefs({ configs: [], authMode: 'ask' }).mcpServers, undefined)
 })
 
-test('外部 MCP 作用域：只有完整权限(write)才注入启用服务器；read/approval/none 一律清空', () => {
+test('外部 MCP 作用域：只有完整权限(write)才注入启用服务器；read/none 一律清空', () => {
   const list = [server(), server({ id: ID_B, name: 'Off', enabled: false })]
   assert.deepEqual(externalMcpForScope('write', list).map((s) => s.name), ['My Tool'])
   assert.deepEqual(externalMcpForScope('read', list), [])
-  assert.deepEqual(externalMcpForScope('approval', list), [])
   assert.deepEqual(externalMcpForScope('none', list), [])
   assert.deepEqual(externalMcpForScope(null, list), [])
   const agented = toAgentExternalMcpServers([server({ auth: 'bearer' }), server({ id: ID_B, name: 'NoToken', auth: 'bearer' }), server({ id: '0192a0b1c2d3e4f50617283940a5b703', name: 'Plain' })], (s) => (s.id === ID_A ? 'tok' : null))

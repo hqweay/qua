@@ -160,7 +160,7 @@ export interface LibraryBridge {
     /** 思考档位 option id；缺省/空串不发送扩展参数 */
     reasoning?: string
     /** 本次 run 的 MCP 作用域；HTTP 提供商忽略 */
-    mcpScope?: 'none' | 'read' | 'approval' | 'write'
+    mcpScope?: 'none' | 'read' | 'write'
     images?: { mime: string; dataUrl: string }[]
     /** 显式请求增量流（需同时带 runId） */
     stream?: boolean
@@ -186,8 +186,6 @@ export interface LibraryBridge {
   aiAgentsDetect?(overrides?: Record<string, string>, force?: boolean): Promise<unknown>
   /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
   aiAgentLogin?(id: string, command?: string): Promise<unknown>
-  onMcpApprovalRequest?(cb: (request: { id: string; tool: string; args: unknown }) => void): (() => void) | void
-  respondMcpApproval?(id: string, allowed: boolean): void
   onAiQuestionRequest?(cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) | void
   onAiQuestionResolved?(cb: (event: { id: string; status: 'cancelled' | 'expired'; reason?: string }) => void): (() => void) | void
   respondAiQuestion?(id: string, response: unknown): void

@@ -12,7 +12,7 @@ import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { Registry } from '../src/core/commands/registry.ts'
 import { DECL_BY_NAME } from '../src/core/commands/decls.ts'
-import { createApiDispatcher, collectApiPrepare, type ApiReply } from '../src/app/api-dispatch.ts'
+import { createApiDispatcher, type ApiReply } from '../src/app/api-dispatch.ts'
 import { API_HANDLERS } from '../src/app/handlers/api.ts'
 import { automationCommands } from '../src/app/commands/automation.ts'
 import { apiCommands } from '../src/app/commands/api.ts'
@@ -76,12 +76,11 @@ function setup() {
   const prepared: string[] = []
   const dispatch = createApiDispatcher({
     invoke: (name, args, via) => registry.invoke(name, args, via),
-    decl: (name) => registry.decl(name),
     libraryId: () => 'lib-http',
     idempotency: () => idem,
     saveIdempotency: (entries) => void (idem = entries),
-    prepare: async (args) => {
-      prepared.push(...collectApiPrepare(args).ids)
+    prepare: async (refs) => {
+      prepared.push(...refs.ids)
     },
   })
   return { kb, mark, a, b, rule, reviews, toasts, inbox, prepared, txCalls: () => txCalls, dispatch }

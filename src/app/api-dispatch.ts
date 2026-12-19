@@ -1,16 +1,15 @@
 /**
- * **渲染层机器接口 dispatcher**：信封校验 → 白名单 → 幂等查存 → `Registry.invoke(via='api:http')`。
+ * **渲染层机器网关**：信封校验 → 契约白名单 → 结构校验（schema 单一源）→ 幂等查存
+ * → 按 schema 收集 prepare 引用 → `Registry.invoke(via='api:http')`。
  *
  * 幂等归执行层（不是命令层）：同 `(库, clientId, key)` 同指纹重放上次回执、不重跑；
  * 同键异指纹回 `idempotency_conflict`。只存成功回执——失败不存，否则一次暂时失败
  * 会被重放成永久失败。窗口落设备偏好（`Prefs.apiIdempotency`，有界一百条）。
- *
- * 白名单两道：命名空间 `core.api/*` ＋ 声明带 `expose.http`——主进程那一半只认
- * 命名空间，这里再核声明，两处都过才放行（少任何一道都可能是第二入口）。
  */
 import { journalId } from '../core/index.ts'
+import { apiCommandOp, type ApiCommandOp } from '../core/api/contract.ts'
+import { collectApiRefs, validateApiArgs } from '../core/api/schema.ts'
 import type { InvokeResult } from '../core/commands/registry.ts'
-import type { CommandDecl } from '../core/infra/ports.ts'
 import type { ApiIdempotencyEntry } from '../core/storage/prefs.ts'
 
 export interface ApiEnvelope {
@@ -24,15 +23,19 @@ export type ApiReply =
   | { ok: true; result: unknown }
   | { ok: false; error: { code: string; message: string } }
 
+export interface ApiPrepareRefs {
+  names: string[]
+  ids: string[]
+}
+
 export interface ApiDispatcherDeps {
   invoke: (name: string, args: Record<string, unknown>, via: string) => InvokeResult
-  decl: (name: string) => CommandDecl | undefined
   /** 当前库口径（幂等键的命名空间；权威在宿主，手里这份可能是缓存值） */
   libraryId: () => string
   idempotency: () => readonly ApiIdempotencyEntry[]
   saveIdempotency: (entries: ApiIdempotencyEntry[]) => void
-  /** 进 invoke 前的装载（别名核定＋块装载；宿主注入，失败即整单失败） */
-  prepare?: (args: Record<string, unknown>) => Promise<void>
+  /** 进 invoke 前的装载（别名核定＋块装载；引用由契约 schema 推出） */
+  prepare?: (refs: ApiPrepareRefs) => Promise<void>
 }
 
 const fail = (code: string, message: string): ApiReply => ({ ok: false, error: { code, message } })
@@ -63,71 +66,23 @@ function fingerprint(command: string, args: Record<string, unknown>): string {
 const IS_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 /**
- * 从参数里收集「进事务前要装好」的东西：别名（要核定归属）、日记日期（块 id 直算）、
- * ref 值位与 parent 的块 id（要装进工作集）。多收无害（核定已知的名字是 no-op），
- * 少收就是事务里见到 `unchecked`/未装载而整单失败。
+ * 从参数里按契约 schema 收集「进事务前要装好」的引用：别名、块 id 与日记日期块 id。
+ * 多收无害（核定已知的名字是 no-op），少收就是事务里见到 `unchecked`/未装载而整单失败。
  */
-export function collectApiPrepare(args: Record<string, unknown>): { names: string[]; ids: string[] } {
-  const names: string[] = []
-  const ids: string[] = []
-  const addName = (v: unknown): void => {
-    if (typeof v === 'string' && v !== '') names.push(v)
-  }
-  const addId = (v: unknown): void => {
-    if (typeof v === 'string' && v !== '') ids.push(v)
-  }
-  const addDate = (v: unknown): void => {
-    if (typeof v === 'string' && IS_DATE.test(v)) ids.push(journalId(v))
-  }
-  // NameRef：裸字符串读作名字；对象恰有 id 或 name
-  const nameRef = (v: unknown): void => {
-    if (typeof v === 'string') {
-      addName(v)
-      return
-    }
-    if (!isRecord(v)) return
-    addId(v.id)
-    addName(v.name)
-  }
-  // BlockRef：{id} | {alias} | {date}
-  const blockRef = (v: unknown): void => {
-    if (!isRecord(v)) return
-    addId(v.id)
-    addName(v.alias)
-    addDate(v.date)
-  }
-  // props 值的形状由属性定义决定（select=NameRef、ref=BlockRef、其余纯量）；按对象里出现的引用键收
-  const propValue = (v: unknown): void => {
-    if (Array.isArray(v)) {
-      for (const item of v) propValue(item)
-      return
-    }
-    if (!isRecord(v)) return
-    addId(v.id)
-    addName(v.alias)
-    addName(v.name)
-    addDate(v.date)
-    for (const item of Object.values(v)) propValue(item)
-  }
+export function collectApiPrepare(command: string, args: Record<string, unknown>): ApiPrepareRefs {
+  const op = apiCommandOp(command)
+  return op ? prepareRefsFor(op, args) : { names: [], ids: [] }
+}
 
-  addName(args.name)
-  addDate(args.date)
-  // update-block 的 aliases 是裸字符串数组：要提前核定归属（撞名判据依赖 prepare 过的事实）
-  if (Array.isArray(args.aliases)) for (const item of args.aliases) addName(item)
-  nameRef(args.ownerTag)
-  if (Array.isArray(args.tags)) for (const item of args.tags) nameRef(item)
-  blockRef(args.block)
-  blockRef(args.parent)
-  if (Array.isArray(args.blocks)) for (const item of args.blocks) blockRef(item)
-  if (isRecord(args.props)) for (const item of Object.values(args.props)) propValue(item)
-  // schema(add_choice/rename_property) 的 property 既可是名字也可是定义 id；按候选 id 预载
-  addId(args.property)
-  // propose-run：显式规则 id 与目标块 id 也要提前核定归属
-  if (typeof args.automationId === 'string' && args.automationId !== '') ids.push(args.automationId)
-  if (Array.isArray(args.targetIds)) {
-    for (const id of args.targetIds) if (typeof id === 'string' && id !== '') ids.push(id)
+function prepareRefsFor(op: ApiCommandOp, args: Record<string, unknown>): ApiPrepareRefs {
+  const refs = collectApiRefs(op.input, args)
+  return {
+    names: refs.names,
+    ids: [...new Set([
+      ...refs.ids,
+      ...refs.dates.filter((d) => IS_DATE.test(d)).map((d) => journalId(d)),
+    ])],
   }
-  return { names: [...new Set(names)], ids: [...new Set(ids)] }
 }
 
 export function createApiDispatcher(deps: ApiDispatcherDeps) {
@@ -145,10 +100,11 @@ export function createApiDispatcher(deps: ApiDispatcherDeps) {
       return fail('bad-envelope', 'idempotencyKey must be a string')
     }
 
-    const decl = deps.decl(command)
-    if (!command.startsWith('core.api/') || !decl?.expose?.http) {
-      return fail('forbidden', `command not exposed over http: ${command}`)
-    }
+    const op = apiCommandOp(command)
+    if (!op || !op.expose.http) return fail('forbidden', `command not exposed over http: ${command}`)
+
+    const issue = validateApiArgs(op.input, args)
+    if (issue) return fail('bad-args', issue)
 
     const idemKey = clientId && idempotencyKey ? `${deps.libraryId()}\n${clientId}\n${idempotencyKey}` : undefined
     const fp = idemKey ? fingerprint(command, args) : undefined
@@ -162,7 +118,7 @@ export function createApiDispatcher(deps: ApiDispatcherDeps) {
 
     if (deps.prepare) {
       try {
-        await deps.prepare(args)
+        await deps.prepare(prepareRefsFor(op, args))
       } catch (e) {
         return fail('prepare-failed', e instanceof Error ? e.message : String(e))
       }

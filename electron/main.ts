@@ -346,58 +346,6 @@ ipcMain.on('qua:ai/question-result', (e, id: unknown, raw: unknown) => {
   if (typeof id !== 'string' || id === '') return
   questionBroker.respond(e.sender.id, id, raw)
 })
-const pendingMcpApprovals = new Map<string, {
-  senderId: number
-  token: string
-  resolve: (allowed: boolean) => void
-  timer: ReturnType<typeof setTimeout>
-}>()
-function settleMcpApprovals(predicate: (entry: { senderId: number; token: string }) => boolean): void {
-  for (const [id, pending] of [...pendingMcpApprovals]) {
-    if (!predicate(pending)) continue
-    pendingMcpApprovals.delete(id)
-    clearTimeout(pending.timer)
-    pending.resolve(false)
-  }
-}
-ipcMain.on('qua:ai/mcp-approval-result', (e, id: unknown, allowed: unknown) => {
-  if (typeof id !== 'string' || id === '') return
-  const pending = pendingMcpApprovals.get(id)
-  if (!pending || pending.senderId !== e.sender.id) return
-  pendingMcpApprovals.delete(id)
-  clearTimeout(pending.timer)
-  pending.resolve(allowed === true)
-})
-function requestMcpApproval(
-  entry: { scope: McpScope; senderId: number; runId: string },
-  token: string,
-  info: { tool: string; args: Record<string, unknown> },
-): Promise<boolean> {
-  if (entry.scope !== 'approval') return Promise.resolve(entry.scope === 'write')
-  const wc = webContents.fromId(entry.senderId)
-  if (!wc || wc.isDestroyed()) return Promise.resolve(false)
-  const id = randomUUID()
-  const pendingWait = new Promise<boolean>((resolve) => {
-    const timer = setTimeout(() => {
-      const pending = pendingMcpApprovals.get(id)
-      if (!pending) return
-      pendingMcpApprovals.delete(id)
-      pending.resolve(false)
-    }, 120_000)
-    pendingMcpApprovals.set(id, { senderId: entry.senderId, token, resolve, timer })
-    try {
-      wc.send('qua:ai/mcp-approval', { id, tool: info.tool, args: info.args })
-    } catch {
-      if (pendingMcpApprovals.get(id)) {
-        pendingMcpApprovals.delete(id)
-        clearTimeout(timer)
-        resolve(false)
-      }
-    }
-  })
-  return pauseAgentRunBudgetDuring(agentRunBudgetKey(entry.senderId, entry.runId), () => pendingWait)
-}
-
 function attachKernel(renderer: WebContents): void {
   const { port1, port2 } = new MessageChannelMain()
 
@@ -1426,13 +1374,11 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     if (token === null) return
     mcpToken = null
     aiMcpTokens.delete(token)
-    settleMcpApprovals(entry => entry.token === token)
     questionBroker.settle(entry => entry.token === token, 'stopped')
   }
   const stop = () => {
     controller.abort()
     releaseMcpToken()
-    settleMcpApprovals(entry => entry.senderId === senderId)
     questionBroker.settle(entry => entry.senderId === senderId, 'stopped')
   }
   if (key) {
@@ -1441,7 +1387,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   }
   // 作用域仅显式请求时生效；缺省/未知一律不注入，避免材料问答等路径意外拿到工具
   const mcpScope: McpScope | null =
-    agent !== undefined && (r.mcpScope === 'read' || r.mcpScope === 'approval' || r.mcpScope === 'write')
+    agent !== undefined && (r.mcpScope === 'read' || r.mcpScope === 'write')
       && apiRunning && apiTokenStore
       ? r.mcpScope
       : null
@@ -2081,11 +2027,6 @@ if (!app.requestSingleInstanceLock()) {
     apiServer = createApiServer({
       token: () => apiTokenStore!.token(),
       mcpTokenScope: (token) => aiMcpTokens.get(token)?.scope ?? null,
-      approveMcpWrite: (token, info) => {
-        const entry = aiMcpTokens.get(token)
-        if (!entry) return Promise.resolve(false)
-        return requestMcpApproval(entry, token, info)
-      },
       webTools: () => webToolkitFor(aiWebPrefs),
       askMcpQuestion,
       forward: forwardApiInvoke,
@@ -2138,7 +2079,6 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     // 全部窗口关掉后注销全局键：macOS 留在 Dock 时也不留一个按了没反应的快捷键
     bossKey.unregister()
-    settleMcpApprovals(() => true)
     // macOS 惯例是留在 Dock 里（`activate` 再开回来）；其它平台直接退
     if (process.platform !== 'darwin') app.quit()
   })

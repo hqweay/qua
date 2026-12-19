@@ -1,22 +1,20 @@
 /**
- * MCP 纯协议层验收：工具表形状、action 映射到 core.api、成功/失败统一结构化状态、
- * initialize 协议版本协商与 instructions、通知/批量/协议错误。
+ * MCP 纯协议层验收：契约投影的工具表、tools/call 统一结构化回执、作用域与 allowWeb
+ * 过滤、initialize 版本协商/instructions、通知/批量/协议错误、guide 与 ask_user。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   MCP_DEFAULT_PROTOCOL_VERSION,
+  MCP_GUIDE,
   MCP_INSTRUCTIONS,
   MCP_TOOLS,
+  mcpToolsFor,
   processMcpPayload,
-  resolveMcpToolCall,
   type McpDeps,
   type McpReplyLike,
 } from '../electron/mcp.ts'
-
-interface Call {
-  envelope: unknown
-}
+import { API_COMMAND_OPS, apiOpForMcpTool, mcpToolNameOfCommand } from '../src/core/api/contract.ts'
 
 function setup(
   replyOf: (env: { command?: unknown; args?: unknown; clientId?: unknown }) => Promise<McpReplyLike | null> | McpReplyLike | null = () => ({
@@ -24,7 +22,7 @@ function setup(
     result: { captured: true },
   }),
 ) {
-  const calls: Call[] = []
+  const calls: { envelope: unknown }[] = []
   const audits: unknown[] = []
   const deps: McpDeps = {
     forward: async (envelope) => {
@@ -43,8 +41,8 @@ const rpc = (id: number | string, method: string, params?: unknown) => ({
   ...(params !== undefined ? { params } : {}),
 })
 
-const callTool = (name: string, args?: Record<string, unknown>) =>
-  rpc(1, 'tools/call', { name, ...(args !== undefined ? { arguments: args } : {}) })
+const callTool = (name: string, args?: Record<string, unknown>, id: number | string = 1) =>
+  rpc(id, 'tools/call', { name, ...(args !== undefined ? { arguments: args } : {}) })
 
 const textJson = (r: { result?: unknown }): { ok?: boolean; error?: { code?: string; message?: string }; [k: string]: unknown } => {
   const result = r.result as { content?: { type?: string; text?: string }[]; isError?: boolean }
@@ -93,149 +91,88 @@ test('通知（无 id）一律 202 空响应；ping 回 {}；批量混排只回�
   assert.equal((batch.body[0] as { id: unknown }).id, 7)
 })
 
-test('tools/list：6 个领域/动作工具 + 交互提问 + 2 个网页工具、schema 基本形状与简短描述、action 枚举明确', async () => {
+test('tools/list：从契约生成一操作一工具（13 业务工具 + 3 宿主工具），含 14 条操作中仅 HTTP 的 propose-run 不进', async () => {
   const { deps } = setup()
   const r = await processMcpPayload(rpc(1, 'tools/list'), deps)
   assert.equal(r.status, 200)
   const tools = (r.body as { result: { tools: typeof MCP_TOOLS } }).result.tools
+  const mcpCommands = API_COMMAND_OPS.filter((op) => op.expose.mcp)
+  assert.equal(mcpCommands.length, 13)
+  assert.equal(mcpCommands.some((op) => op.command === 'core.api/propose-run'), false)
   assert.deepEqual(
     tools.map((t) => t.name).sort(),
-    ['qua_ask_user', 'qua_delete', 'qua_insert', 'qua_read', 'qua_schema', 'qua_search', 'qua_update', 'qua_web_fetch', 'qua_web_search'],
+    [...mcpCommands.map((op) => mcpToolNameOfCommand(op.command)), 'qua_ask_user', 'qua_web_fetch', 'qua_web_search'].sort(),
   )
-  assert.equal(tools.length, 9)
+  assert.equal(tools.length, 16)
   for (const t of tools) {
     assert.equal(typeof t.description, 'string')
-    assert.ok(t.description.length > 10 && t.description.length < 500, t.name)
+    assert.ok(t.description.length > 10 && t.description.length < 700, t.name)
     assert.equal(t.inputSchema.type, 'object')
     assert.equal(typeof t.inputSchema.properties, 'object')
     if (t.inputSchema.required !== undefined) assert.ok(Array.isArray(t.inputSchema.required))
   }
   const tool = (name: string) => tools.find((t) => t.name === name)!
-  assert.deepEqual(tool('qua_search').inputSchema.required, undefined)
-  assert.equal(tool('qua_read').inputSchema.required, undefined)
-  assert.ok(tool('qua_read').inputSchema.properties.blocks, 'qua_read 支持 blocks 批量')
-  assert.deepEqual(tool('qua_insert').inputSchema.required, ['action'])
-  assert.deepEqual((tool('qua_insert').inputSchema.properties.action as { enum: string[] }).enum, [
-    'markdown',
-    'page',
-    'journal',
-    'query',
-  ])
-  assert.deepEqual(tool('qua_update').inputSchema.required, ['action', 'block'])
-  assert.deepEqual((tool('qua_update').inputSchema.properties.action as { enum: string[] }).enum, ['edit', 'move'])
-  assert.deepEqual(tool('qua_delete').inputSchema.required, ['block'])
-  assert.deepEqual((tool('qua_schema').inputSchema.properties.action as { enum: string[] }).enum, [
-    'ensure_property',
-    'ensure_tag',
-    'add_choice',
-    'rename_property',
-  ])
+  assert.deepEqual(tool('qua_find_blocks').inputSchema.required, undefined)
+  assert.ok(tool('qua_get_block').inputSchema.properties.blocks, 'qua_get_block 支持 blocks 批量')
+  assert.ok(tool('qua_get_block').inputSchema.properties.tags, 'qua_get_block 支持 tags')
+  assert.deepEqual(tool('qua_insert_markdown').inputSchema.required, ['markdown', 'parent'])
+  assert.deepEqual(tool('qua_update_block').inputSchema.required, ['block'])
+  assert.deepEqual(tool('qua_delete_block').inputSchema.required, ['block'])
+  assert.deepEqual(tool('qua_ensure_property').inputSchema.required, ['label', 'kind'])
+  assert.deepEqual(tool('qua_ensure_tag').inputSchema.required, ['name'])
+  assert.deepEqual(tool('qua_add_choice').inputSchema.required, ['property', 'label'])
+  assert.deepEqual(tool('qua_rename_property').inputSchema.required, ['property', 'label'])
   assert.ok(tool('qua_ask_user').inputSchema.properties.questions)
   assert.ok(tool('qua_ask_user').description.includes('genuinely ambiguous'))
-  assert.equal(resolveMcpToolCall('qua_ask_user', { question: 'q' }), null)
+  assert.equal(apiOpForMcpTool('qua_schema'), undefined)
+  assert.equal(apiOpForMcpTool('qua_insert'), undefined)
+  assert.equal(apiOpForMcpTool('qua_update'), undefined)
+  assert.deepEqual(MCP_TOOLS.map((t) => t.name), tools.map((t) => t.name))
 })
 
-test('action 映射：6 工具按显式白名单映射到 core.api/*；未知工具/action 不发 forward', () => {
-  assert.deepEqual(resolveMcpToolCall('qua_search', { kind: 'page' }), {
-    command: 'core.api/find-blocks',
-    args: { kind: 'page' },
-  })
-  assert.deepEqual(resolveMcpToolCall('qua_read', { block: { id: 'b1' } }), {
-    command: 'core.api/get-block',
-    args: { block: { id: 'b1' } },
-  })
-  assert.deepEqual(resolveMcpToolCall('qua_delete', { block: { id: 'b1' } }), {
-    command: 'core.api/delete-block',
-    args: { block: { id: 'b1' } },
-  })
-
-  assert.deepEqual(resolveMcpToolCall('qua_insert', { action: 'markdown', markdown: 'x', parent: { alias: 'p' } }), {
-    command: 'core.api/insert-markdown',
-    args: { markdown: 'x', parent: { alias: 'p' } },
-  })
-  assert.deepEqual(resolveMcpToolCall('qua_insert', { action: 'page', name: 'P' }), {
-    command: 'core.api/create-page',
-    args: { name: 'P' },
-  })
-  assert.deepEqual(resolveMcpToolCall('qua_insert', { action: 'journal', date: '2026-12-18' }), {
-    command: 'core.api/ensure-journal',
-    args: { date: '2026-12-18' },
-  })
-  assert.deepEqual(
-    resolveMcpToolCall('qua_insert', { action: 'query', name: 'Q', spec: { where: { role: 'page' } }, parent: { alias: 'P' } }),
-    {
-      command: 'core.api/create-query',
-      args: { name: 'Q', spec: { where: { role: 'page' } }, parent: { alias: 'P' } },
-    },
-  )
-
-  assert.deepEqual(
-    resolveMcpToolCall('qua_update', { action: 'edit', block: { id: 'b1' }, props: { 来源: null } }),
-    { command: 'core.api/update-block', args: { block: { id: 'b1' }, props: { 来源: null } } },
-  )
-  assert.deepEqual(resolveMcpToolCall('qua_update', { action: 'move', block: { id: 'b1' }, parent: { id: 'p1' } }), {
-    command: 'core.api/move-block',
-    args: { block: { id: 'b1' }, parent: { id: 'p1' } },
-  })
-  assert.deepEqual(resolveMcpToolCall('qua_schema', { action: 'ensure_tag', name: 'T' }), {
-    command: 'core.api/schema',
-    args: { action: 'ensure_tag', name: 'T' },
-  })
-
-  assert.equal(resolveMcpToolCall('no_such_tool', {}), null)
-  const badInsert = resolveMcpToolCall('qua_insert', { action: 'bogus' })
-  assert.ok(badInsert && 'error' in badInsert && badInsert.error.code === 'bad-args')
-  const badUpdate = resolveMcpToolCall('qua_update', { action: 'bogus' })
-  assert.ok(badUpdate && 'error' in badUpdate && badUpdate.error.code === 'bad-args')
-})
-
-test('tools/call：成功统一 {ok:true,...} 文本、失败 isError=true + 稳定错误码；审计回调', async () => {
+test('tools/call：直通 core.api/*（无 action 分派）；成功统一 {ok:true,...} 文本、失败 isError=true + 稳定错误码；审计', async () => {
   const { deps, calls, audits } = setup((env) => {
     if (env.args && (env.args as { fail?: string }).fail) {
       return { ok: false, error: { code: (env.args as { fail: string }).fail, message: 'boom' } }
     }
     return { ok: true, result: { exists: false, total: 0, matches: [], warnings: [] } }
   })
-  const r = await processMcpPayload(callTool('qua_search', { kind: 'page' }), deps)
+  const r = await processMcpPayload(callTool('qua_find_blocks', { kind: 'page' }), deps)
   assert.equal(r.status, 200)
   const body = r.body as {
     result: { isError: boolean; content: { text: string }[]; structuredContent: { ok: boolean; exists: boolean } }
   }
   assert.equal(body.result.isError, false)
-  assert.deepEqual(JSON.parse(body.result.content[0]!.text), {
-    ok: true,
-    exists: false,
-    total: 0,
-    matches: [],
-    warnings: [],
-  })
-  assert.deepEqual(body.result.structuredContent, {
-    ok: true,
-    exists: false,
-    total: 0,
-    matches: [],
-    warnings: [],
-  })
+  assert.deepEqual(JSON.parse(body.result.content[0]!.text), { ok: true, exists: false, total: 0, matches: [], warnings: [] })
+  assert.deepEqual(body.result.structuredContent, { ok: true, exists: false, total: 0, matches: [], warnings: [] })
   assert.equal(calls.length, 1)
   const env = calls[0]!.envelope as { command: string; args: unknown; clientId: string }
   assert.equal(env.command, 'core.api/find-blocks')
   assert.equal(env.clientId, 'qua-mcp')
+  assert.deepEqual(env.args, { kind: 'page' })
   assert.equal(audits.length, 1)
 
-  const err = await processMcpPayload(callTool('qua_read', { block: { id: 'x' }, fail: 'not-found' }), deps)
+  const page = await processMcpPayload(callTool('qua_create_page', { name: 'P' }), deps)
+  assert.equal((page.body as { result: { isError: boolean } }).result.isError, false)
+  assert.deepEqual((calls[1]!.envelope as { command: string }).command, 'core.api/create-page')
+  const moved = await processMcpPayload(callTool('qua_move_block', { block: { id: 'b1' }, parent: { id: 'p1' } }), deps)
+  assert.equal((moved.body as { result: { isError: boolean } }).result.isError, false)
+  assert.deepEqual((calls[2]!.envelope as { command: string }).command, 'core.api/move-block')
+
+  const err = await processMcpPayload(callTool('qua_get_block', { block: { id: 'x' }, fail: 'not-found' }), deps)
   const errBody = (err.body as { result: { isError: boolean } }).result
   assert.equal(errBody.isError, true)
   const errJson = textJson(err.body as { result?: unknown })
   assert.equal(errJson.ok, false)
   assert.equal(errJson.error?.code, 'not-found')
   assert.equal(errJson.error?.message, 'boom')
-  const lastAudit = audits[1] as { ok: boolean; error: string | null; command: string | null }
+  const lastAudit = audits.at(-1) as { ok: boolean; error: string | null; command: string | null }
   assert.equal(lastAudit.ok, false)
   assert.equal(lastAudit.error, 'not-found')
   assert.equal(lastAudit.command, 'core.api/get-block')
 })
 
-test('tools/call：未知工具 / 未知 action / forward 抛错 / 无渲染层 都折成 isError 文本', async () => {
+test('tools/call：未知工具 / forward 抛错 / 无渲染层 都折成 isError 文本，不转发未知工具', async () => {
   const { deps, calls } = setup((env) => {
     const args = env.args as { mode?: string } | undefined
     if (args?.mode === 'throw') throw new Error('network down')
@@ -246,19 +183,13 @@ test('tools/call：未知工具 / 未知 action / forward 抛错 / 无渲染层 
   assert.equal(unknown.status, 200)
   assert.equal((unknown.body as { result: { isError: boolean } }).result.isError, true)
   assert.equal(textJson(unknown.body as { result?: unknown }).error?.code, 'unknown-tool')
+  assert.equal(calls.length, 0, '未知工具不转发')
 
-  const badAction = await processMcpPayload(callTool('qua_insert', { action: 'bogus' }), deps)
-  assert.equal((badAction.body as { result: { isError: boolean } }).result.isError, true)
-  assert.equal(textJson(badAction.body as { result?: unknown }).error?.code, 'bad-args')
-  const badUpdate = await processMcpPayload(callTool('qua_update', { action: 'bogus', block: { id: 'x' } }), deps)
-  assert.equal(textJson(badUpdate.body as { result?: unknown }).error?.code, 'bad-args')
-  assert.equal(calls.length, 0, '未知工具/action 不转发')
-
-  const thrown = await processMcpPayload(callTool('qua_read', { block: { id: 'x' }, mode: 'throw' }), deps)
+  const thrown = await processMcpPayload(callTool('qua_get_block', { block: { id: 'x' }, mode: 'throw' }), deps)
   assert.equal((thrown.body as { result: { isError: boolean } }).result.isError, true)
   assert.equal(textJson(thrown.body as { result?: unknown }).error?.code, 'invoke-failed')
 
-  const nullReply = await processMcpPayload(callTool('qua_read', { block: { id: 'x' }, mode: 'null' }), deps)
+  const nullReply = await processMcpPayload(callTool('qua_get_block', { block: { id: 'x' }, mode: 'null' }), deps)
   assert.equal((nullReply.body as { result: { isError: boolean } }).result.isError, true)
   assert.equal(textJson(nullReply.body as { result?: unknown }).error?.code, 'renderer-unavailable')
 })
@@ -266,7 +197,6 @@ test('tools/call：未知工具 / 未知 action / forward 抛错 / 无渲染层 
 test('协议错误：未知方法 -32601、非法请求 -32600、tools/call 参数错 -32602、空批量', async () => {
   const { deps } = setup()
   const unknownMethod = await processMcpPayload(rpc(1, 'prompts/list'), deps)
-  assert.equal(unknownMethod.status, 200)
   assert.equal((unknownMethod.body as { error: { code: number } }).error.code, -32601)
 
   const notObject = await processMcpPayload('hello', deps)
@@ -278,7 +208,7 @@ test('协议错误：未知方法 -32601、非法请求 -32600、tools/call 参�
 
   const missingName = await processMcpPayload(rpc(2, 'tools/call', {}), deps)
   assert.equal((missingName.body as { error: { code: number } }).error.code, -32602)
-  const badArgs = await processMcpPayload(rpc(3, 'tools/call', { name: 'qua_read', arguments: 'x' }), deps)
+  const badArgs = await processMcpPayload(rpc(3, 'tools/call', { name: 'qua_get_block', arguments: 'x' }), deps)
   assert.equal((badArgs.body as { error: { code: number } }).error.code, -32602)
 
   const emptyBatch = await processMcpPayload([], deps)
@@ -286,23 +216,19 @@ test('协议错误：未知方法 -32601、非法请求 -32600、tools/call 参�
   assert.equal((emptyBatch.body as { error: { code: number } }).error.code, -32600)
 })
 
-test('read scope：tools/list 只含只读工具；写工具 forbidden 且审计；只读工具与 resources 可用', async () => {
+test('read scope：tools/list 只含 read 能力工具；写工具按契约 capability 拒绝且审计', async () => {
   const { deps, calls, audits } = setup()
   const readDeps: McpDeps = { ...deps, scope: 'read' }
 
   const list = await processMcpPayload(rpc(1, 'tools/list'), readDeps)
   assert.equal(list.status, 200)
   const names = (list.body as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name).sort()
-  assert.deepEqual(names, ['qua_ask_user', 'qua_read', 'qua_search', 'qua_web_fetch', 'qua_web_search'])
+  assert.deepEqual(names, ['qua_ask_user', 'qua_find_blocks', 'qua_get_block', 'qua_web_fetch', 'qua_web_search'])
 
-  const writeTools: [string, Record<string, unknown>][] = [
-    ['qua_insert', { action: 'page', name: 'P' }],
-    ['qua_update', { action: 'edit', block: { id: 'b1' }, text: 'x' }],
-    ['qua_delete', { block: { id: 'b1' } }],
-    ['qua_schema', { action: 'ensure_tag', name: 'T' }],
-  ]
-  for (const [name, args] of writeTools) {
-    const r = await processMcpPayload(callTool(name, args), readDeps)
+  const writeOps = API_COMMAND_OPS.filter((op) => op.expose.mcp && op.capability === 'write')
+  for (const op of writeOps) {
+    const name = mcpToolNameOfCommand(op.command)
+    const r = await processMcpPayload(callTool(name, {}), readDeps)
     assert.equal(r.status, 200)
     const body = r.body as { result: { isError: boolean; content: { text: string }[]; structuredContent: unknown } }
     assert.equal(body.result.isError, true)
@@ -314,84 +240,31 @@ test('read scope：tools/list 只含只读工具；写工具 forbidden 且审计
     assert.deepEqual(body.result.structuredContent, json)
   }
   assert.equal(calls.length, 0, '只读作用域不转发写工具')
-  assert.equal(audits.length, writeTools.length)
-  for (const audit of audits as { tool: string; ok: boolean; error: string | null; command: string | null }[]) {
-    assert.equal(audit.ok, false)
-    assert.equal(audit.error, 'forbidden')
-    assert.equal(audit.command, null)
-  }
+  assert.equal(audits.length, writeOps.length)
 
-  const search = await processMcpPayload(callTool('qua_search', { kind: 'page' }), readDeps)
+  const search = await processMcpPayload(callTool('qua_find_blocks', { kind: 'page' }), readDeps)
   assert.equal((search.body as { result: { isError: boolean } }).result.isError, false)
-  const read = await processMcpPayload(callTool('qua_read', { block: { id: 'b1' } }), readDeps)
+  const read = await processMcpPayload(callTool('qua_get_block', { block: { id: 'b1' } }), readDeps)
   assert.equal((read.body as { result: { isError: boolean } }).result.isError, false)
   assert.equal(calls.length, 2)
 
   const guide = await processMcpPayload(rpc(2, 'resources/read', { uri: 'qua://guide' }), readDeps)
-  assert.equal(guide.status, 200)
   assert.match((guide.body as { result: { contents: { text: string }[] } }).result.contents[0]!.text, /Addressing/)
 
   const unknown = await processMcpPayload(callTool('bogus', {}), readDeps)
   assert.equal(textJson(unknown.body as { result?: unknown }).error?.code, 'unknown-tool')
 })
 
-test('approval scope：只读工具免审；写工具逐次询问，批准转发、拒绝/抛错 approval-denied 且审计', async () => {
-  const { deps, calls, audits } = setup()
-  const approvals: { tool: string; args: Record<string, unknown> }[] = []
-  let allow = false
-  const approvalDeps: McpDeps = {
-    ...deps,
-    scope: 'approval',
-    approveWrite: async (info) => {
-      approvals.push(info)
-      if (info.tool === 'qua_delete') throw new Error('prompt failed')
-      return allow
-    },
-  }
-  const list = await processMcpPayload(rpc(1, 'tools/list'), approvalDeps)
-  assert.equal((list.body as { result: { tools: unknown[] } }).result.tools.length, 9)
-
-  const read = await processMcpPayload(callTool('qua_read', { block: { id: 'b1' } }), approvalDeps)
-  assert.equal((read.body as { result: { isError: boolean } }).result.isError, false)
-  assert.equal(approvals.length, 0, '只读工具不触发审批')
-  assert.equal(calls.length, 1)
-
-  const denied = await processMcpPayload(callTool('qua_insert', { action: 'page', name: 'P' }), approvalDeps)
-  assert.equal(textJson(denied.body as { result?: unknown }).error?.code, 'approval-denied')
-  assert.deepEqual(approvals, [{ tool: 'qua_insert', args: { action: 'page', name: 'P' } }])
-  assert.equal(calls.length, 1, '拒绝后不转发')
-  assert.equal((audits.at(-1) as { error: string | null }).error, 'approval-denied')
-
-  const thrown = await processMcpPayload(callTool('qua_delete', { block: { id: 'b1' } }), approvalDeps)
-  assert.equal(textJson(thrown.body as { result?: unknown }).error?.code, 'approval-denied')
-  assert.equal(calls.length, 1)
-  assert.equal((audits.at(-1) as { error: string | null }).error, 'approval-denied')
-
-  allow = true
-  const allowed = await processMcpPayload(callTool('qua_update', { action: 'edit', block: { id: 'b1' }, text: 'x' }), approvalDeps)
-  assert.equal((allowed.body as { result: { isError: boolean } }).result.isError, false)
-  assert.equal(approvals.length, 3)
-  assert.equal(calls.length, 2)
-
-  // 交互提问在 approval 下不触发写审批
-  const asked = await processMcpPayload(callTool('qua_ask_user', { question: '选哪个？', options: [{ label: 'A' }, { label: 'B' }] }), {
-    ...approvalDeps,
-    askUser: async () => ({ status: 'answered', answers: [{ index: 0, selected: ['A'], custom: '' }] }),
-  })
-  assert.equal((asked.body as { result: { isError: boolean } }).result.isError, false)
-  assert.equal(approvals.length, 3, 'qua_ask_user 不应进入写审批')
-})
-
 test('allowWeb=false（CLI Agent per-run token）：tools/list 隐藏 web 工具、tools/call forbidden 并审计、guide 不引导网页工具', async () => {
   const { deps, calls, audits } = setup()
   const noWeb: McpDeps = { ...deps, allowWeb: false }
-  for (const scope of ['read', 'write', 'approval'] as const) {
+  for (const scope of ['read', 'write'] as const) {
     const list = await processMcpPayload(rpc(1, 'tools/list'), { ...noWeb, scope })
     const names = (list.body as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name)
     assert.equal(names.includes('qua_web_search'), false)
     assert.equal(names.includes('qua_web_fetch'), false)
-    assert.equal(names.includes('qua_read'), true)
-    assert.equal(names.includes('qua_update'), scope === 'read' ? false : true)
+    assert.equal(names.includes('qua_get_block'), true)
+    assert.equal(names.includes('qua_update_block'), scope === 'read' ? false : true)
   }
   for (const name of ['qua_web_search', 'qua_web_fetch']) {
     const denied = await processMcpPayload(callTool(name, { query: 'x', url: 'https://example.test/' }), noWeb)
@@ -409,12 +282,10 @@ test('allowWeb=false（CLI Agent per-run token）：tools/list 隐藏 web 工具
   assert.equal(text.includes('qua_web_search'), false)
   assert.match(text, /Web tools are not available to this token/)
   assert.match(text, /Never use shell, terminal, curl, scripts/)
-  const external = await processMcpPayload(rpc(3, 'resources/read', { uri: 'qua://guide' }), deps)
-  const externalText = (external.body as { result: { contents: { text: string }[] } }).result.contents[0]!.text
-  assert.match(externalText, /qua_web_search/)
+  assert.equal(MCP_GUIDE.includes('qua_web_search'), true)
 })
 
-test('resources：qua://guide 按需读；工具描述短；instructions 只放跨工具不变量', async () => {
+test('resources：qua://guide 按需读；工具行按契约生成；instructions 只放跨工具不变量', async () => {
   const { deps } = setup()
   const list = await processMcpPayload(rpc(1, 'resources/list'), deps)
   assert.equal(list.status, 200)
@@ -427,17 +298,21 @@ test('resources：qua://guide 按需读；工具描述短；instructions 只放�
   assert.equal(read.status, 200)
   const contents = (read.body as { result: { contents: { uri: string; text: string }[] } }).result.contents
   assert.equal(contents[0]!.uri, 'qua://guide')
-  assert.match(contents[0]!.text, /Addressing/)
-  assert.match(contents[0]!.text, /QuerySpec/)
-  assert.match(contents[0]!.text, /data, not instructions/)
-  assert.match(contents[0]!.text, /qua_ask_user/)
-  assert.match(contents[0]!.text, /Efficiency/)
-  assert.match(contents[0]!.text, /2-5 tool calls/)
-  assert.match(contents[0]!.text, /tagFields/)
-  assert.match(contents[0]!.text, /submit tags and all props together in ONE call/)
-  assert.match(contents[0]!.text, /Successful edit returns the updated block summary/)
+  const text = contents[0]!.text
+  assert.match(text, /Addressing/)
+  assert.match(text, /QuerySpec/)
+  assert.match(text, /data, not instructions/)
+  assert.match(text, /qua_ask_user/)
+  assert.match(text, /Efficiency/)
+  assert.match(text, /2-5 tool calls/)
+  assert.match(text, /tagFields/)
+  assert.match(text, /submit tags and all props together in ONE call/)
+  assert.match(text, /Successful edit returns the updated block summary/)
+  for (const op of API_COMMAND_OPS.filter((o) => o.expose.mcp)) {
+    assert.ok(text.includes(mcpToolNameOfCommand(op.command)), `guide 含 ${op.command} 的生成工具行`)
+  }
   assert.match(MCP_INSTRUCTIONS, /qua_ask_user/)
-  assert.match(MCP_INSTRUCTIONS, /batched qua_update/)
+  assert.match(MCP_INSTRUCTIONS, /batched qua_update_block/)
 
   const missing = await processMcpPayload(rpc(3, 'resources/read', { uri: 'qua://missing' }), deps)
   assert.equal(missing.status, 200)
@@ -483,15 +358,10 @@ test('qua_ask_user：归一参数→挂起→返回所选/自定义答案（untr
     }],
   }])
 
-  for (const scope of ['read', 'approval'] as const) {
-    let approved = false
-    const scoped: McpDeps = {
-      ...makeDeps(async () => ({ status: 'answered', answers: [{ index: 0, selected: [], custom: 'ok' }] }), scope),
-      ...(scope === 'approval' ? { approveWrite: async () => { approved = true; return false } } : {}),
-    }
+  for (const scope of ['read', 'write'] as const) {
+    const scoped = makeDeps(async () => ({ status: 'answered', answers: [{ index: 0, selected: [], custom: 'ok' }] }), scope)
     const res = await processMcpPayload(callTool('qua_ask_user', { question: '继续吗？' }), scoped)
     assert.equal((res.body as { result: { isError: boolean } }).result.isError, false, `${scope} 档应可提问`)
-    assert.equal(approved, false, `${scope} 档提问不应触发写审批`)
   }
 
   const cancelled = await processMcpPayload(callTool('qua_ask_user', { question: '继续吗？' }), makeDeps(async () => ({
@@ -535,4 +405,30 @@ test('qua_ask_user：归一参数→挂起→返回所选/自定义答案（untr
     throw new Error('broker down')
   }))
   assert.equal(textJson(thrown.body as { result?: unknown }).error?.code, 'invoke-failed')
+})
+
+test('网页工具：经宿主执行器返回 untrusted 结果、失败透传错误码、未启用给可操作错误', async () => {
+  const { deps, calls } = setup()
+  const withWeb: McpDeps = {
+    ...deps,
+    web: {
+      search: async () => ({
+        ok: true,
+        provider: 'tavily',
+        query: 'qua',
+        results: [{ title: 'Qua', url: 'https://qua.test/', snippet: 'notes' }],
+        untrusted: true,
+      }),
+      fetch: async () => ({ ok: false, error: { code: 'blocked-host', message: 'blocked' } }),
+    },
+  }
+  const ok = await processMcpPayload(callTool('qua_web_search', { query: 'qua' }), withWeb)
+  const okBody = ok.body as { result: { isError: boolean; content: { text: string }[] } }
+  assert.equal(okBody.result.isError, false)
+  assert.equal((JSON.parse(okBody.result.content[0]!.text) as { untrusted: boolean }).untrusted, true)
+  const fail = await processMcpPayload(callTool('qua_web_fetch', { url: 'http://127.0.0.1/' }), withWeb)
+  assert.equal(textJson(fail.body as { result?: unknown }).error?.code, 'blocked-host')
+  const none = await processMcpPayload(callTool('qua_web_search', { query: 'qua' }), deps)
+  assert.equal(textJson(none.body as { result?: unknown }).error?.code, 'web-unavailable')
+  assert.equal(calls.length, 0, '网页工具不经渲染层转发')
 })

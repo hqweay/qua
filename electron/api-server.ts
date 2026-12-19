@@ -9,8 +9,9 @@
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { processMcpPayload, type McpDeps, type McpScope, type McpWebToolkit } from './mcp.ts'
+import { processMcpPayload, type McpScope, type McpWebToolkit } from './mcp.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
+import { apiCommandOpForHttp, apiHttpCommandOps } from '../src/core/api/contract.ts'
 
 /** 本机接口端口（固定：设置面与调用方都按这个找；被占用时启动失败、面里如实说） */
 export const API_PORT = 31415
@@ -29,7 +30,6 @@ export interface ApiServerDeps {
   token: () => string
   /** CLI Agent 单次 run 的临时 MCP token 作用域；只对 `/mcp` 有效，`/v1/invoke` 永不接受 */
   mcpTokenScope?: (token: string) => McpScope | null
-  approveMcpWrite?: (token: string, info: Parameters<NonNullable<McpDeps['approveWrite']>>[0]) => Promise<boolean>
   /** 按请求 token 解析网页工具配置（单次 CLI run token 用 run 时配置；全局 token 用设备当前配置） */
   webTools?: (token: string | undefined) => McpWebToolkit | null
   /** 交互提问：按请求 token 找绑定的 Qua chat 窗口；全局 token/无窗口返回 unavailable（mcp 折成 renderer-unavailable） */
@@ -120,7 +120,7 @@ function fingerprintOf(envelope: unknown): string | null {
  */
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'POST, OPTIONS',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
   'access-control-allow-headers': 'Authorization, Content-Type',
   'access-control-max-age': '86400',
 }
@@ -169,8 +169,9 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     const isInvoke = url.pathname === '/v1/invoke'
     const isMcp = url.pathname === '/mcp'
-    if (!isInvoke && !isMcp) {
-      sendJson(res, 404, errorReply('not-found', 'only POST /v1/invoke and POST /mcp exist'))
+    const isCommands = url.pathname === '/v1/commands'
+    if (!isInvoke && !isMcp && !isCommands) {
+      sendJson(res, 404, errorReply('not-found', 'only POST /v1/invoke, POST /mcp and GET /v1/commands exist'))
       return
     }
     // 预检不带凭据、不触达数据：直接放行（真正的门禁在下面 Host＋token 两关）
@@ -179,7 +180,12 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       res.end()
       return
     }
-    if (req.method !== 'POST') {
+    if (isCommands) {
+      if (req.method !== 'GET') {
+        sendJson(res, 405, errorReply('method-not-allowed', 'GET /v1/commands only'), { allow: 'GET, OPTIONS' })
+        return
+      }
+    } else if (req.method !== 'POST') {
       sendJson(
         res,
         405,
@@ -202,7 +208,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       mcpScope = 'write'
     } else if (isMcp && bearer) {
       const scoped = deps.mcpTokenScope?.(bearer)
-      if (scoped !== 'read' && scoped !== 'approval' && scoped !== 'write') {
+      if (scoped !== 'read' && scoped !== 'write') {
         audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
         sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
         return
@@ -211,6 +217,28 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     } else {
       audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
       sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
+      return
+    }
+
+    if (isCommands) {
+      if (!globalToken) {
+        audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
+        sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
+        return
+      }
+      sendJson(res, 200, {
+        ok: true,
+        result: {
+          apiVersion: '1',
+          commands: apiHttpCommandOps().map((op) => ({
+            name: op.command,
+            capability: op.capability,
+            version: op.version,
+            description: op.description,
+            inputSchema: op.input,
+          })),
+        },
+      })
       return
     }
 
@@ -235,9 +263,6 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
           forward: deps.forward,
           scope: mcpScope,
           allowWeb: globalToken,
-          ...(mcpScope === 'approval' && deps.approveMcpWrite
-            ? { approveWrite: (info) => deps.approveMcpWrite!(bearer ?? '', info) }
-            : {}),
           ...(deps.askMcpQuestion
             ? { askUser: (request: AiQuestionRequest) => Promise.resolve(deps.askMcpQuestion!(bearer, request)) }
             : {}),
@@ -286,8 +311,8 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       sendJson(res, status, reply)
     }
 
-    if (command === null || !command.startsWith('core.api/')) {
-      done(errorReply('forbidden', `command not in core.api namespace: ${command ?? '(none)'}`), 403)
+    if (command === null || env === null || typeof env !== 'object' || !apiCommandOpForHttp(command)) {
+      done(errorReply('forbidden', `command not exposed over http: ${command ?? '(none)'}`), 403)
       return
     }
 

@@ -117,7 +117,7 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   ask: (
     target: NonNullable<ReturnType<typeof assistantResolveTarget>>,
     system: string, user: string, runId: string, reasoning?: string, json?: boolean,
-    mcpScope?: 'none' | 'read' | 'approval' | 'write',
+    mcpScope?: 'none' | 'read' | 'write',
     images?: readonly { mime: string; dataUrl: string }[],
     stream?: boolean,
   ) => Promise<{ ok?: boolean; text?: string; reason?: string } | null>
@@ -2297,7 +2297,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         sourceCount: number,
         attachmentCount: number,
         images: readonly { mime: string; dataUrl: string }[],
-        mcpScope: 'read' | 'approval' | 'write',
+        mcpScope: 'read' | 'write',
       ) => {
         const frozenReasoning = reasoningNow()?.selected ?? ''
         const runId = uuidv7Hex()

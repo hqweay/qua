@@ -15,7 +15,7 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
@@ -406,44 +406,63 @@ function commandDecls() {
 }
 
 /* ═══════════════════════════════════════════════════════╗
-   ║ 9 · expose.http 只有 core.api/* 能带（机器面白名单）║
+   ║ 9 · 机器面契约单源：core.api/* 只在契约表声明且全部走 HTTP ║
    ╚═══════════════════════════════════════════════════════ */
 
 {
-  // 本条自「等内核」激活（HTTP 基座落地）：白名单收在命名空间里，静态可判——
-  // 任何非 core.api 命令挂 expose.http 都等于在 invoke 之外多开一扇门。
-  // 双向核对：core.api/* 命令必须带 expose.http（带了白名单才完整，漏了是清单漂移）。
-  const { decls } = commandDecls()
+  // 机器接口的唯一契约表：命令声明由它投影生成（decls.ts 不再手写 core.api/*），
+  // 传输与 MCP 工具列表都从它读。本条钉住「唯一源」不退化：契约里的每条命令操作必须是
+  // core.api/*、有 http 暴露与 input schema；decls.ts 的字面量里不许再出现 core.api/*。
+  const contract = await import(pathToFileURL(join(ROOT, 'src/core/api/contract.ts')).href)
+  const ops = contract.API_COMMAND_OPS
+  const hostTools = contract.API_HOST_TOOLS
   const hits = []
+  const seenCommands = new Set()
   let exposed = 0
+  for (const op of ops) {
+    if (op.kind !== 'command') hits.push(`contract: 命令操作 kind 不是 command：${op.command ?? '(missing)'}`)
+    if (typeof op.command !== 'string' || !op.command.startsWith('core.api/')) {
+      hits.push(`contract: 命令操作不在 core.api/* 命名空间：${op.command ?? '(missing)'}`)
+    }
+    if (seenCommands.has(op.command)) hits.push(`contract: 命令名重复：${op.command}`)
+    seenCommands.add(op.command)
+    if (op.expose?.http === true) exposed += 1
+    else hits.push(`contract: 命令操作 ${op.command} 没有 expose.http（core.api/* 必须走 HTTP 白名单）`)
+    if (typeof op.version !== 'string' || op.version === '') hits.push(`contract: ${op.command} 缺 version`)
+    if (typeof op.description !== 'string' || op.description === '') hits.push(`contract: ${op.command} 缺 description`)
+    if (!op.input || op.input.type !== 'object' || typeof op.input.properties !== 'object') {
+      hits.push(`contract: ${op.command} 缺 input JSON Schema（type:object + properties）`)
+    }
+  }
+  const seenTools = new Set()
+  for (const tool of hostTools) {
+    if (tool.kind !== 'host') hits.push(`contract: 宿主工具 kind 不是 host：${tool.tool ?? '(missing)'}`)
+    if (typeof tool.tool !== 'string' || tool.tool === '') hits.push('contract: 宿主工具缺 tool 名')
+    if (seenTools.has(tool.tool)) hits.push(`contract: 宿主工具名重复：${tool.tool}`)
+    seenTools.add(tool.tool)
+    if (tool.expose?.http === true) hits.push(`contract: 宿主工具 ${tool.tool} 不应带 expose.http`)
+    if (!tool.input || tool.input.type !== 'object' || typeof tool.input.properties !== 'object') {
+      hits.push(`contract: 宿主工具 ${tool.tool} 缺 input JSON Schema`)
+    }
+  }
+  const { decls } = commandDecls()
   for (const d of decls) {
     const nameNode = d.props.get('name')
     const name = nameNode && ts.isStringLiteral(nameNode) ? nameNode.text : '?'
-    const expose = d.props.get('expose')
-    const hasHttp =
-      expose &&
-      ts.isObjectLiteralExpression(expose) &&
-      expose.properties.some(
-        (p) => ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === 'http',
-      )
-    if (hasHttp) exposed++
-    if (hasHttp && !name.startsWith('core.api/')) {
-      hits.push(`src/core/commands/decls.ts:${d.line} 命令 ${name} 带 expose.http——只有 core.api/* 能挂（机器面白名单）`)
-    }
-    if (!hasHttp && name.startsWith('core.api/')) {
-      hits.push(`src/core/commands/decls.ts:${d.line} 命令 ${name} 是 core.api/* 但没有 expose.http——机器面清单漂移`)
+    if (name.startsWith('core.api/')) {
+      hits.push(`src/core/commands/decls.ts:${d.line} 手写了 ${name}——core.api/* 命令声明只能由契约表投影`)
     }
   }
   add({
     id: 9,
-    title: 'expose.http 只有 `core.api/*` 能带（且 `core.api/*` 必须带）',
-    method: 'AST 扫 COMMANDS/DEV_COMMANDS 的 expose 对象有无 http 键，与命令名命名空间双向对账（挂错命令红、清单漏带也红）',
-    scope: `src/core/commands/decls.ts（${decls.length} 条命令，其中 ${exposed} 条带 expose.http）`,
-    whitelist:
-      '无——旧四条已撤下（依赖光标的 insert-page-ref/insert-link、破坏性 purge-choice、只供内部的 create-choice-and-set）；机器面只认 core.api/*，新命令要进机器面就起 core.api 名',
+    title: '机器面契约单源：`core.api/*` 只在 `src/core/api/contract.ts` 声明且带 input schema/http 暴露（decls 不手写）',
+    method:
+      '动态 import 契约表核对每条命令操作（kind/命名空间/唯一名/version/description/input schema/expose.http）与宿主工具；再 AST 扫 `COMMANDS` 字面量确认没有手写 core.api/* 声明',
+    scope: `src/core/api/contract.ts（${ops.length} 条命令操作，其中 ${exposed} 条带 expose.http；${hostTools.length} 个宿主工具）＋ src/core/commands/decls.ts 字面量（${decls.length} 条手写声明）`,
+    whitelist: '无——新增机器能力只改契约表；decls.ts 里的 core.api/* 声明全部由 `API_COMMAND_OPS` 投影生成',
     hits: hits.length,
     detail: hits,
-    note: '反证两向：给任一非 core.api 命令临时挂 expose.http 必红并报行号；把一条 core.api 命令的 expose.http 摘掉同样红。2026-12-09 自 KERNEL_TODO 激活，计数见 scope',
+    note: '反证两向：在 decls.ts 手写一条 core.api/* 声明必红；从契约里摘掉一条操作的 expose.http 或 input schema 同样红并报名字',
   })
 }
 

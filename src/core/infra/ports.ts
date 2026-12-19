@@ -46,7 +46,9 @@ import type {
   ApiInsertResult,
   ApiProposeRunResult,
   ApiMoveBlockResult,
-  ApiSchemaResult,
+  ApiEnsureTagResult,
+  ApiAddChoiceResult,
+  ApiRenamePropertyResult,
   ApiUpdateResult,
 } from '../api/types.ts'
 import type { MarkdownFormat } from '../markdown/render.ts'
@@ -1118,8 +1120,12 @@ export interface App {
   apiCreateQuery(args: Record<string, unknown>): ApiCommandReply<ApiCreateQueryResult>
   /** **机器接口·搬块**（`core.api/move-block`）：tx.move 一条结构 op，含自环/身份守卫。 */
   apiMoveBlock(args: Record<string, unknown>): ApiCommandReply<ApiMoveBlockResult>
-  /** **机器接口·schema 动作**（`core.api/schema`）：属性定义/标签/选项的轻量管理。 */
-  apiSchema(args: Record<string, unknown>): ApiCommandReply<ApiSchemaResult>
+  /** **机器接口·确保标签**（`core.api/ensure-tag`）：按名找或建标签块。 */
+  apiEnsureTag(args: Record<string, unknown>): ApiCommandReply<ApiEnsureTagResult>
+  /** **机器接口·添加选项**（`core.api/add-choice`）：给 select 属性添加或复活选项。 */
+  apiAddChoice(args: Record<string, unknown>): ApiCommandReply<ApiAddChoiceResult>
+  /** **机器接口·重命名属性**（`core.api/rename-property`）：改属性定义显示名。 */
+  apiRenameProperty(args: Record<string, unknown>): ApiCommandReply<ApiRenamePropertyResult>
   /** 新 tab（今日）；今日已经开着就切过去 */
   newTab(): boolean
   /** 关 tab（省略 id ＝ 当前）；关掉最后一张会补一张今日 */

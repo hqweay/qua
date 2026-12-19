@@ -7,7 +7,7 @@
  *     不进这份偏好——按服务器 id 存系统钥匙串（现有 aiSetSecret/aiHasSecret），这里只留
  *     `auth: 'bearer'` 这个「有没有配 bearer」的标记；
  *   - 外部服务器工具不走 Qua MCP 的审批通道，所以只在助手权限为「完整权限」（scope=write）
- *     时注入 CLI；read/approval 一律不注入（最小安全控制，见 externalMcpForScope）。
+ *     时注入 CLI；read / 无 scope 一律不注入（最小安全控制，见 externalMcpForScope）。
  */
 import { parseStrictHttpUrl } from './url.ts'
 
@@ -190,11 +190,11 @@ export function enabledExternalMcpServers(
   return (servers ?? []).filter(isExternalMcpEnabled)
 }
 
-export type ExternalMcpScope = 'none' | 'read' | 'approval' | 'write' | null | undefined
+export type ExternalMcpScope = 'none' | 'read' | 'write' | null | undefined
 
 /**
  * 最小安全控制：外部 MCP 工具不经 Qua 的逐次审批，只在完整权限（write）下注入；
- * read / approval / 无 scope 一律返回空数组，外部工具不会被悄悄放出去。
+ * read / 无 scope 一律返回空数组，外部工具不会被悄悄放出去。
  */
 export function externalMcpForScope(
   scope: ExternalMcpScope,

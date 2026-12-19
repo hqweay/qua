@@ -16,5 +16,7 @@ export const API_HANDLERS: Record<string, Handler> = {
   'core.api/ensure-journal': (a, app) => app.apiEnsureJournal(a),
   'core.api/create-query': (a, app) => app.apiCreateQuery(a),
   'core.api/move-block': (a, app) => app.apiMoveBlock(a),
-  'core.api/schema': (a, app) => app.apiSchema(a),
+  'core.api/ensure-tag': (a, app) => app.apiEnsureTag(a),
+  'core.api/add-choice': (a, app) => app.apiAddChoice(a),
+  'core.api/rename-property': (a, app) => app.apiRenameProperty(a),
 }
