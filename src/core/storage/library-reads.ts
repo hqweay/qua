@@ -24,7 +24,7 @@
  * 一个参数传任意多个 id，避免 `in (?,?,…)` 的占位符数量与 SQL 缓存随 Doc 大小漂移。
  */
 import { DB_TABLES } from '../identity/library.ts'
-import type { RawLibraryRows } from './db-rows.ts'
+import type { RawLibraryRows, RowWrite } from './db-rows.ts'
 import { PATH_SEGMENT_WIDTH } from './derived-rows.ts'
 import type { BlockIndexRow } from './derived-rows.ts'
 
@@ -38,7 +38,8 @@ export interface ReviewedWrite {
   libraryId: string
   key: string
   before: Pick<RawLibraryRows, 'blocks' | 'props' | 'aliases' | 'lists'>
-  writes: unknown[]
+  after: Pick<RawLibraryRows, 'blocks' | 'props' | 'aliases' | 'lists'>
+  writes: RowWrite[]
   oplog: { at: number; opJson: string }[]
   snapshotRoots: string[]
 }
@@ -47,6 +48,7 @@ export type ReviewedResult =
   | { status: 'committed'; key: string }
   | { status: 'conflict'; ids: string[] }
   | { status: 'failed' | 'unknown' }
+
 /** 派生位置行的形状（`BlockIndex` 四列；增量维护的读面按它回话） */
 export type { BlockIndexRow }
 

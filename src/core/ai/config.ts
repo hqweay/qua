@@ -39,6 +39,8 @@ export interface AiConfig {
   models: string[]
   /** 这条配置的默认模型（配方没有覆盖时用它） */
   defaultModel: string
+  /** 是否启用；缺省视为启用，显式 false 才停用 */
+  enabled?: boolean
 }
 
 /** 一条「配置 × 模型」的选择（设备态，与配置同层） */
@@ -77,19 +79,65 @@ export interface AiIssue {
 export type AiField = 'id' | 'name' | 'baseUrl' | 'defaultModel'
 
 /**
- * `http(s)://host[:port][/path]` 的**整段**判据。
+ * 严格解析 `http(s)://host[:port][/path]`。
  *
  * ⚠️ 必须挡住 `new URL` 的宽容解析：它会把 `https://a b` 里的空格编码成 `%20`
- * 然后告诉你这是个合法 URL。所以先判空白，再交给 `URL`。
+ * 然后告诉你这是个合法 URL。地址只能是纯端点：拒绝 userinfo、query、fragment
+ * 与控制字符，也不收反斜杠（WHATWG 会把它悄悄归一成路径）。
  */
-export function isHttpUrl(s: string): boolean {
-  if (/\s/.test(s)) return false
+export function parseHttpBaseUrl(s: string): URL | null {
+  if (s === '' || /[\s\u0000-\u001f\u007f\\]/.test(s)) return null
+  if (s.includes('?') || s.includes('#')) return null
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) return null
   try {
     const u = new URL(s)
-    return u.protocol === 'https:' || u.protocol === 'http:'
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
+    if (u.username !== '' || u.password !== '') return null
+    if (u.search !== '' || u.hash !== '') return null
+    const authority = s.slice(s.indexOf('://') + 3).split('/', 1)[0] ?? ''
+    if (authority === '' || authority.includes('@') || authority.endsWith(':')) return null
+    return u
   } catch {
-    return false
+    return null
   }
+}
+
+/** `http(s)://host[:port][/path]` 的**整段**判据（不接受 userinfo、query、fragment） */
+export function isHttpUrl(s: string): boolean {
+  return parseHttpBaseUrl(s) !== null
+}
+
+/** 两个端点是否同源（协议、主机、端口都相同；路径不同不算） */
+export function sameHttpOrigin(a: string, b: string): boolean {
+  const ua = parseHttpBaseUrl(normalizeBaseUrl(a))
+  const ub = parseHttpBaseUrl(normalizeBaseUrl(b))
+  return ua !== null && ub !== null && ua.origin === ub.origin
+}
+
+/** 严格判定的本机回环地址：只认 http(s) 下的 localhost、127.0.0.1、[::1] */
+export function isLoopbackHttpUrl(s: string): boolean {
+  const u = parseHttpBaseUrl(s)
+  if (!u) return false
+  if (u.hostname !== 'localhost' && u.hostname !== '127.0.0.1' && u.hostname !== '[::1]') return false
+  const authority = s.slice(s.indexOf('://') + 3).split('/', 1)[0] ?? ''
+  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(authority)
+}
+
+export type AiSecretBinding = 'set' | 'missing' | 'unknown'
+
+/**
+ * 旧端点是否绑住了密钥、因而不许把新端点写回同一条配置。
+ *
+ * 空白新配置（尚无已保存端点）从第一次填写起不受限；只有密钥状态已知为
+ * `missing` 才放行跨 origin 修改，未知/读取失败都按可能有密钥拦截。
+ */
+export function aiEndpointChangeBlocked(savedBaseUrl: string, nextBaseUrl: string, secret: AiSecretBinding): boolean {
+  if (secret === 'missing') return false
+  const saved = normalizeBaseUrl(savedBaseUrl)
+  const next = normalizeBaseUrl(nextBaseUrl)
+  if (saved === '' || next === '') return false
+  if (!isHttpUrl(next)) return false
+  return !sameHttpOrigin(saved, next)
 }
 
 /** 端点归一：削尾斜杠（`https://a.com/` 与 `https://a.com` 是同一个端点） */
@@ -134,6 +182,11 @@ export function validateAiConfig(cfg: Partial<AiConfig>, others: readonly AiConf
 
 /* ------------------------------------------------------------ 归一 */
 
+/** 链式配置是否启用：旧配置没写 `enabled` 时视为启用 */
+export function isAiConfigEnabled(cfg: Pick<AiConfig, 'enabled'>): boolean {
+  return cfg.enabled !== false
+}
+
 /** 造一条空配置（新表单的起点；id 由调用方给，便于测试） */
 export function emptyAiConfig(id: string): AiConfig {
   return { id, name: '', baseUrl: '', models: [], defaultModel: '' }
@@ -168,6 +221,7 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
         baseUrl,
         models,
         defaultModel: defaultModel !== '' ? defaultModel : (models[0] ?? ''),
+        ...(typeof o.enabled === 'boolean' ? { enabled: o.enabled } : {}),
       })
     }
   }
@@ -205,13 +259,14 @@ export interface AiTarget {
 }
 
 /**
- * **解析出这次调用要用谁**：配方级覆盖 → 默认模型 → 第一条配置。
+ * **解析出这次调用要用谁**：配方级覆盖 → 默认模型 → 第一条启用配置。
  *
  * 顺序固定：
- *   ① 这份配方在设备态有覆盖（且配置还在）⇒ 用它；
- *   ② 否则用默认模型（配置还在）；
- *   ③ 都没有 / 悬空 ⇒ **第一条配置**（只有一条时它就是答案，填完就能用）；
- *   ④ 一条配置都没有 ⇒ `null`（调用方给一句「先去设置里加一条」，不静默失败）。
+ *   ① 这份配方在设备态有覆盖（且配置还在且启用）⇒ 用它；
+ *   ② 否则用默认模型（配置还在且启用）；
+ *   ③ 显式挑中的配置已停用 ⇒ `null`（用户刚停用或选了它，不能悄悄换接收方）；
+ *   ④ 都没挑 / 引用悬空 ⇒ **第一条启用配置**；
+ *   ⑤ 没有启用配置或模型全空 ⇒ `null`（调用方给一句「先去设置里加一条」，不静默失败）。
  *
  * 悬空按「没挑」处理，不按「坏了」——删掉一条配置之后，剩下的那条直接接上。
  */
@@ -219,7 +274,8 @@ export function resolveAiTarget(ai: AiPrefs, recipeId?: string): AiTarget | null
   const override = recipeId !== undefined ? ai.recipeModels?.[recipeId] : undefined
   const pick = override ?? ai.defaultModel
   const explicit = pick ? ai.configs.find((c) => c.id === pick.configId) : undefined
-  const config = explicit ?? ai.configs[0]
+  if (explicit && !isAiConfigEnabled(explicit)) return null
+  const config = explicit ?? ai.configs.find((c) => isAiConfigEnabled(c))
   if (!config) return null
   const model = (explicit && pick?.model) || config.defaultModel || config.models[0] || ''
   if (model === '') return null

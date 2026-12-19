@@ -1,4 +1,4 @@
-import { authoredTextOf, hasList, type Block } from '../model/model.ts'
+import { authoredTextOf, hasList, isDeleted, type Block } from '../model/model.ts'
 import { displayNameOf } from '../identity/alias.ts'
 import { hasTag } from '../identity/tags.ts'
 import { embedTargetId } from '../views/embed.ts'
@@ -54,7 +54,16 @@ export function batchScope(kb: Pick<Reader, 'get'>, ids: readonly string[]): Bat
   return [...sources].map(([id, via]) => ({ id, via }))
 }
 
-function snapshot(kb: Reader, block: Block): Snapshot {
+export function pageBatchScope(page: Block): BatchScope {
+  if (embedTargetId(page) || isPropDef(page)) throw new BatchIssue('scope')
+  if (page.children.length > batchBudget.maxBlocks) throw new BatchIssue('limit')
+  return page.children
+    .filter(b => !isDeleted(b) && !embedTargetId(b) && !isPropDef(b)
+      && !hasList(b, 'page') && !hasList(b, 'tag') && authoredTextOf(b).trim() !== '')
+    .map(b => ({ id: b.id, via: [] }))
+}
+
+export function batchSnapshot(kb: Reader, block: Block): Snapshot {
   return rowsOfBlock(block, { parent: kb.parentOf(block.id)?.id ?? null, ord: block.ord ?? block.id })
 }
 
@@ -75,7 +84,7 @@ export function batchInput(kb: Reader, scope: BatchScope, instruction: string, p
   if (!scope.length || scope.length > batchBudget.maxBlocks || instruction.length > 500) throw new BatchIssue('limit')
   const before = new Map<string, Snapshot>()
   const remember = (block: Block) => {
-    before.set(block.id, snapshot(kb, block))
+    before.set(block.id, batchSnapshot(kb, block))
     return copy(block)
   }
   const targets = scope.map(({ id, via }) => {
@@ -114,7 +123,7 @@ export function batchInput(kb: Reader, scope: BatchScope, instruction: string, p
 export function changedInputs(kb: Reader, input: BatchInput, ids: Iterable<string> = input.before.keys()): string[] {
   return [...ids].filter(id => {
     const block = kb.get(id)
-    return !block || JSON.stringify(snapshot(kb, block)) !== JSON.stringify(input.before.get(id))
+    return !block || JSON.stringify(batchSnapshot(kb, block)) !== JSON.stringify(input.before.get(id))
   })
 }
 
@@ -138,36 +147,46 @@ export function validBatchValue(def: Block, value: unknown): value is string | n
   })
 }
 
+// 证据可以只截取值本身，否定和不确定性必须回到原句判定。
+function uncertain(text: string, start: number, end: number): boolean {
+  const before = text.slice(0, start).split(/[，,。！？!?；;\n]/u).at(-1) ?? ''
+  const after = text.slice(end).trimStart()
+  return /(?:无法|不能|未能|尚未|并未|未曾|没有|并非|不是|取消|暂定|待定|可能|不确定|大概|大约|或许|预计范围|\b(?:not|maybe|tentative)\b)/iu.test(before)
+    || /(?:未|无|不|没|否|非|能否|是否)\s*$/u.test(before)
+    || /^(?:[（(【\[]\s*)?(?:[?？]|暂定|待定|待确认|不确定|存疑|左右|上下|前后|以内|以上|以下)/u.test(after)
+}
+
 function numberEvidence(text: string, evidence: string, def: Block, value: number): boolean {
   const unit = String(def.props?.[UNIT_PROP] ?? '').trim()
-  const duration = /^(?:毫秒|秒|分钟|分|小时|ms|s|min|h)$/i.test(unit)
+  const timeUnit = /^(?:毫秒|秒|分钟|分|小时|ms|min|s|h)(?![a-z])/i
+  const duration = timeUnit.exec(unit)?.[0] === unit
   if (/时长|耗时|duration/i.test(propLabel(def)) && !duration) return false
   const numbers = [...text.matchAll(/(?<![\d.+-])[-+]?\d+(?:\.\d+)?/g)]
   const hits = numbers.filter(m => {
     const suffix = text.slice(m.index + m[0].length).trimStart()
-    if (duration) return /^(?:毫秒|秒|分钟|分|小时|ms|min|s|h)(?![a-z])/i.test(suffix)
+    if (duration) return timeUnit.test(suffix)
     return !unit || suffix.startsWith(unit)
   })
   const m = hits[0]
   if (!m || hits.length !== 1 || Number(m[0]) !== value || (duration && value < 0)) return false
   const prefix = text.slice(0, m.index)
   const suffix = text.slice(m.index + m[0].length)
-  if (/(?:\d\s*(?:[-–—~～至到或、/]|,)|大约|约|将近|不超过|至少|不到|预计范围)\s*$/u.test(prefix)) return false
+  if (/(?:\d\s*[-–—~～至到或、/,]|约|将近|接近|超过|超出|多于|不足|大于|小于|少于|至多|至少|最多|最少|不到|[<>≈≤≥~～])\s*$/u.test(prefix)) return false
   const space = suffix.length - suffix.trimStart().length
   const end = m.index + m[0].length + (unit ? space + unit.length : 0)
-  if (!suffix.trimStart().startsWith(unit) || (unit === String.fromCharCode(0x5206) && suffix.trimStart().startsWith(String.fromCharCode(0x5206, 0x949f)))) return false
+  if (duration && timeUnit.exec(suffix.trimStart())?.[0] !== unit) return false
   if (!unit && /^[\p{L}%％]/u.test(suffix.trimStart())) return false
-  if (/(?:[-–—~～至到或、/]\s*\d|左右|以内|以上|以下|半|[%％])/u.test(text.slice(end).trimStart().slice(0, 4))) return false
+  if (uncertain(text, m.index, end) || /^(?:[-–—~～至到或、/]\s*\d|多|半|[%％])/u.test(text.slice(end).trimStart())) return false
   const at = text.indexOf(evidence, Math.max(0, end - evidence.length))
   return at >= 0 && at <= m.index && at + evidence.length >= end
 }
 
 function literal(text: string, value: string): boolean {
-  const pos = text.indexOf(value)
-  if (!value || pos < 0) return false
-  const before = text.slice(0, pos)
-  return !/(?:未|无|不|没|没有|不是|并非|尚未|取消|待定|可能|not)\s*$/i.test(before)
-    && !/^(?:\s*[?？]|待定)/.test(text.slice(pos + value.length))
+  if (!value || !text.includes(value)) return false
+  for (let pos = text.indexOf(value); pos >= 0; pos = text.indexOf(value, pos + value.length)) {
+    if (uncertain(text, pos, pos + value.length)) return false
+  }
+  return true
 }
 
 function supported(def: Block, value: unknown, evidence: string, text: string): boolean {
@@ -183,7 +202,7 @@ function supported(def: Block, value: unknown, evidence: string, text: string): 
   return list.every(v => {
     if (kind === 'number') return typeof v === 'number' && numberEvidence(text, evidence, def, v)
     if (kind === 'checkbox') return evidence.includes(propLabel(def)) && /\b(?:true|false)\b/.exec(evidence)?.[0] === String(v)
-      && (evidence.match(/\b(?:true|false)\b/g) ?? []).length === 1
+      && (text.match(/\b(?:true|false)\b/g) ?? []).length === 1 && literal(text, String(v))
     if (kind === 'date' && (text.match(/\d{4}-\d\d-\d\d/g) ?? []).length !== 1) return false
     return literal(text, String(v)) && evidence.includes(String(v))
   })
@@ -234,6 +253,28 @@ export function parseBatch(input: BatchInput, text: string): BatchReview {
     return { id: b.id, text: source, match: row.match, quote: row.quote, add: row.match && !hasTag(b, input.tag.id), cells }
   })
   return { input, rows: reviewed, missing }
+}
+
+export function refreshBatch(input: BatchInput, previous: BatchReview): BatchReview | null {
+  const old = previous.input
+  if (input.tag.id !== old.tag.id || input.defs.length !== old.defs.length
+    || input.targets.length !== old.targets.length) return null
+  for (const b of [input.tag, ...input.defs]) {
+    if (JSON.stringify(input.before.get(b.id)) !== JSON.stringify(old.before.get(b.id))) return null
+  }
+  const rows: BatchRow[] = []
+  for (const b of input.targets) {
+    const row = previous.rows.find(r => r.id === b.id)
+    if (!row || row.text !== authoredTextOf(b)) return null
+    const cells = row.cells.map((cell): Cell => {
+      const { def } = cell
+      if (Object.hasOwn(b.props ?? {}, def.id)) return { kind: 'keep', def, value: b.props![def.id] }
+      // 已填字段没有经过模型提取，清空后不能把旧值当作建议。
+      return cell.kind === 'keep' ? { kind: 'skip', def } : cell
+    })
+    rows.push({ ...row, add: row.match && !hasTag(b, input.tag.id), cells })
+  }
+  return { input, rows, missing: previous.missing }
 }
 
 export function batchPlan(review: BatchReview, excluded: ReadonlySet<string>) {

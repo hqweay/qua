@@ -1074,7 +1074,11 @@ ipcMain.handle('qua:ai/set-secret', (_e, configId: unknown, secret: unknown) => 
 /** 这条配置有没有密钥（表单只显示「有／没有」） */
 ipcMain.handle('qua:ai/has-secret', (_e, configId: unknown) => {
   if (typeof configId !== 'string') return { ok: false, has: false }
-  return { ok: true, has: aiHasSecret(aiDeps, configId) }
+  try {
+    return { ok: true, has: aiHasSecret(aiDeps, configId) }
+  } catch {
+    return { ok: false }
+  }
 })
 
 

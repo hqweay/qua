@@ -1,4 +1,4 @@
-import { batchPlan, changedInputs, type BatchReview } from '../../core/ai/batch.ts'
+import { batchPlan, batchSnapshot, changedInputs, type BatchReview } from '../../core/ai/batch.ts'
 import { runStepsInTx, stepContextOf } from '../../core/automation/run.ts'
 import { applyOps } from '../../core/kb/diff.ts'
 import { scopedOps } from '../../core/kb/scoped.ts'
@@ -29,6 +29,15 @@ export type ApplyResult = Exclude<ReviewedResult, { status: 'committed' }> | {
   status: 'applied'
   ids: string[]
   undo: () => Promise<boolean>
+}
+
+function collectRows(rows: ReturnType<typeof batchSnapshot>[]): ReviewedWrite['before'] {
+  return {
+    blocks: rows.map(row => row.block),
+    props: rows.flatMap(row => row.props),
+    aliases: rows.flatMap(row => row.aliases),
+    lists: rows.flatMap(row => row.lists),
+  }
 }
 
 export async function applyBatch(
@@ -82,14 +91,8 @@ export async function applyBatch(
     const helper = d.blocks.find(id)
     if (helper && !staged.has(id)) ws.blocks.push({ ...helper, children: [] })
   }
-  const before: ReviewedWrite['before'] = { blocks: [], props: [], aliases: [], lists: [] }
-  for (const id of locks) {
-    const row = input.before.get(id)!
-    before.blocks.push(row.block)
-    before.props.push(...row.props)
-    before.aliases.push(...row.aliases)
-    before.lists.push(...row.lists)
-  }
+  const before = collectRows([...locks].map(id => input.before.get(id)!))
+  const after = collectRows([...staged.values()].map(block => batchSnapshot(d.kb, block)))
   const roots = snapshotRootsOfOps(tx.ops, d.blocks.undoLookup())
   if (roots.all) return { status: 'failed' }
   let result: ApplyResult = { status: 'failed' }
@@ -101,12 +104,14 @@ export async function applyBatch(
         const changed = verify()
         if (changed.length) return result = { status: 'conflict', ids: changed }
         const receipt = sendReviewed(d.send, {
-          key, libraryId, before, writes: batch.writes ?? [],
+          key, libraryId, before, after, writes: batch.writes ?? [],
           oplog: tx.ops.map(op => ({ at: op.at, opJson: JSON.stringify(op) })),
           snapshotRoots: [...roots.roots],
         })
         if (receipt.status !== 'committed') return result = receipt
         result = { status: 'unknown' }
+        const current = d.workspace()
+        current.savedAt = Math.max(current.savedAt, ws.savedAt)
         // 从已落盘的同一批 op 发布，不再排进有自动重试的普通保存队列。
         applyOps(d.blocks.blocks, tx.ops, d.blocks.undoLookup())
         d.blocks.apply(tx.ops)

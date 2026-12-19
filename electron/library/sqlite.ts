@@ -460,6 +460,7 @@ export function searchFtsPlan(
  */
 export interface RowWrite {
   table: 'Block' | 'BlockProperty' | 'BlockAlias' | 'BlockList' | 'meta' | 'BlockFTS' | 'BlockFTSMap' | 'BlockGram'
+    | 'BlockIndex' | 'BlockRelation' | 'BlockDateRef'
   /**
    * `upsert` 这一行可能还不存在（新块、新属性），缺的列必须有默认值或由调用方给全；
    * `update` 这一行**必须已经存在**（改一个已存在块的正文／一格属性）。
@@ -587,9 +588,18 @@ function stmtOf(db: Db, sql: string): ReturnType<Db['prepare']> {
   return s
 }
 
-function runWrite(db: Db, w: RowWrite): number {
+function runWrite(db: Db, w: RowWrite, reviewed = false): number {
   const r = stmtOf(db, sqlOf(w)).run(...argsOf(w))
   const n = Number(r.changes)
+  if (reviewed) {
+    if (w.op === 'delete') {
+      // 允许空删，但不能留下被触发器跳过的旧行。表名和列名已经过 sqlOf 的白名单。
+      const where = Object.keys(w.key).map(c => c + ' = ?').join(' and ')
+      if (stmtOf(db, 'select 1 from ' + w.table + ' where ' + where + ' limit 1').get(...argsOf(w))) {
+        throw new Error('incomplete reviewed delete')
+      }
+    } else if (n !== 1) throw new Error('incomplete reviewed row write')
+  }
   if (w.op === 'update' && n === 0) {
     throw new Error(`row write: update matched no row in ${w.table} (${JSON.stringify(w.key)})`)
   }
@@ -611,7 +621,7 @@ export function applyRowWrites(
   db: Db,
   writes: readonly RowWrite[],
   opts: {
-    beforeWrite?: () => void
+    review?: { beforeWrite: () => void; afterWrite: () => void }
     deviceId?: string
     oplog?: readonly { at: number; opJson: string }[]
     plans?: readonly DerivedPlan[]
@@ -639,8 +649,8 @@ export function applyRowWrites(
   if (writes.length === 0 && plans.length === 0 && purged.length === 0 && ocr.length === 0) return 0
   let changed = 0
   inTransaction(db, () => {
-    opts.beforeWrite?.()
-    for (const w of writes) changed += runWrite(db, w)
+    opts.review?.beforeWrite()
+    for (const w of writes) changed += runWrite(db, w, !!opts.review)
     changed += applyDerivedPlans(db, plans)
     /**
      * **变更流与行写入同一个事务**：分开写会在崩溃时重号（幂等失效）或跳号
@@ -648,7 +658,13 @@ export function applyRowWrites(
      * 所以这里不能把两层事务套起来。
      */
     const oplog = opts.oplog ?? []
-    if (oplog.length > 0 && opts.deviceId) appendLocalOpsInner(db, opts.deviceId, oplog)
+    if (oplog.length > 0 && opts.deviceId) {
+      const start = opts.review ? readSeq(db) : 0
+      const written = appendLocalOpsInner(db, opts.deviceId, oplog)
+      if (opts.review && (written !== oplog.length || readSeq(db) !== start + written)) {
+        throw new Error('incomplete reviewed change log')
+      }
+    } else if (opts.review) throw new Error('missing reviewed change log')
     /**
      * **同步读面：同一事务记「哪些块变过」**。粒度是块——块内的格由同步层用
      * `sync_cell_version` 的按块前缀差集挑出来，写路径不需要知道格编码。
@@ -669,6 +685,7 @@ export function applyRowWrites(
           .run(row.text, row.rev, row.hash).changes,
       )
     }
+    opts.review?.afterWrite()
   })
   return changed
 }

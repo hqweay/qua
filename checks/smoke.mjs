@@ -26261,6 +26261,141 @@ await check('M3c 设置 AI 页：单独一页；web 无桥只说一句；无配�
 })
 
 /**
+ * **设置 · AI 助手衔接**：壳统一页标题只画一份；提供商/默认模型/配方三子页可切；
+ * 显式默认选择在配置停用再启用后保留，不被悄悄改成「自动」。假桥只满足可配置能力，零模型调用。
+ */
+await check('M3c2 设置 AI 助手：唯一标题、子页切换、停用重启用后选择保持', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.__aiCalls = 0
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => {
+        window.__aiCalls += 1
+        return { ok: false, reason: 'network' }
+      },
+      aiChat: async () => {
+        window.__aiCalls += 1
+        return { ok: false, text: '' }
+      },
+      aiHasSecret: async () => ({ ok: true, has: false }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.locator('[data-ai-tab="providers"]').waitFor({ timeout: 5000 })
+
+  const head = await page.evaluate(() => ({
+    page: document.querySelector('[data-settings-page]')?.dataset.settingsPage ?? '',
+    titles: [...document.querySelectorAll('.settings-page .settings-page-title')].map((e) => e.textContent ?? ''),
+    h1s: document.querySelectorAll('.settings-page h1').length,
+  }))
+  assert(head.page === 'ai', `当前应是 AI 设置页：${JSON.stringify(head)}`)
+  assert(
+    head.titles.length === 1 && head.titles[0] === 'AI 助手' && head.h1s === 1,
+    `AI 设置页只应有一个壳页标题：${JSON.stringify(head)}`,
+  )
+
+  const tabState = () =>
+    page.evaluate(() => ({
+      active: document.querySelector('.ai-config-tab[aria-selected="true"]')?.dataset.aiTab ?? '',
+      providers: document.querySelector('[data-settings="ai-configs"]') !== null,
+      model: document.querySelector('[data-settings="ai-model"]') !== null,
+      recipes: document.querySelector('[data-settings="ai-recipes"]') !== null,
+    }))
+  const initial = await tabState()
+  assert(
+    initial.active === 'providers' && initial.providers && !initial.model && !initial.recipes,
+    `AI 设置默认进入提供商子页：${JSON.stringify(initial)}`,
+  )
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  const recipesTab = await tabState()
+  assert(
+    recipesTab.active === 'recipes' && recipesTab.recipes && !recipesTab.providers && !recipesTab.model,
+    `切到配方子页只画配方：${JSON.stringify(recipesTab)}`,
+  )
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-settings="ai-configs"]').waitFor({ timeout: 5000 })
+
+  await page.locator('[data-ai-add]').click()
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="baseUrl"]').blur()
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(250)
+  const cfgId = await page.evaluate(() => document.querySelector('[data-ai-config]')?.dataset.aiConfig ?? '')
+  assert(cfgId !== '', '前置：新建提供商应有配置 id')
+
+  // 进默认模型子页，用目录控件显式选定这条配置的模型
+  await page.locator('[data-ai-tab="model"]').click()
+  await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-default-model]').click()
+  await page.waitForTimeout(150)
+  const modelMenu = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((e) => e.dataset.id ?? ''))
+  assert(modelMenu.includes(`${cfgId}|alpha-1`), `点默认模型控件应列出配置模型：${JSON.stringify(modelMenu)}`)
+  await page.locator(`.layer-item[data-id="${cfgId}|alpha-1"]`).click()
+  await page.waitForTimeout(150)
+  const modelLabel = () =>
+    page.evaluate(() => ({
+      label: document.querySelector('[data-ai-default-model]')?.textContent ?? '',
+      warningHidden: document.querySelector('[data-ai-default-warning]')?.hidden ?? null,
+    }))
+  const chosen = await modelLabel()
+  assert(
+    chosen.label.includes('alpha-1') && !chosen.label.includes('已停用') && chosen.warningHidden === true,
+    `默认模型子页应显示选中的模型：${JSON.stringify(chosen)}`,
+  )
+
+  // 停用配置：显式选择仍在，只标记已停用并提示改选
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  await page.locator(`[data-ai-enabled="${cfgId}"]`).click()
+  await page.waitForTimeout(150)
+  const offSwitch = await page.evaluate((id) => document.querySelector(`[data-ai-enabled="${id}"]`)?.dataset.on ?? '', cfgId)
+  assert(offSwitch === '0', `点击开关应停用配置：${offSwitch}`)
+  const offBadge = await page.evaluate(
+    (id) =>
+      [...document.querySelectorAll(`[data-ai-provider="${id}"] .ai-provider-badge`)].some(
+        (e) => e.dataset.state === 'off',
+      ),
+    cfgId,
+  )
+  assert(offBadge, '停用后提供商列表要标已停用')
+  await page.locator('[data-ai-tab="model"]').click()
+  await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+  const afterOff = await modelLabel()
+  assert(
+    afterOff.label.includes('alpha-1') && afterOff.label.includes('已停用') && afterOff.warningHidden === false,
+    `停用后显式选择要保持并提示已停用：${JSON.stringify(afterOff)}`,
+  )
+
+  // 重新启用：选择仍是同一条配置的同一个模型
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  await page.locator(`[data-ai-enabled="${cfgId}"]`).click()
+  await page.waitForTimeout(150)
+  const onSwitch = await page.evaluate((id) => document.querySelector(`[data-ai-enabled="${id}"]`)?.dataset.on ?? '', cfgId)
+  assert(onSwitch === '1', `再点开关应重新启用配置：${onSwitch}`)
+  await page.locator('[data-ai-tab="model"]').click()
+  await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+  const afterOn = await modelLabel()
+  assert(
+    afterOn.label.includes('alpha-1') && !afterOn.label.includes('已停用') && afterOn.warningHidden === true,
+    `重新启用后选择要保持且恢复可用：${JSON.stringify(afterOn)}`,
+  )
+
+  const calls = await page.evaluate(() => window.__aiCalls)
+  assert(calls === 0, `全程不应触发真实模型探测或对话：${calls}`)
+  await ctx.close()
+  return 'AI 设置唯一页标题；提供商/配方/默认模型子页切换；停用与重启用保留显式模型选择；零模型调用'
+})
+
+/**
  * **M3d 拉取模型之后要有列表可选**（回归：这一格曾只是纯文本框，且「默认模型必填」
  * 让「拉取模型」第一道校验就返回——按钮点了没反应，请求一次都没发出去）。
  *
@@ -26373,6 +26508,8 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
   await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
   await page.locator('[data-ai-field="defaultModel"]').blur()
   await page.waitForTimeout(300)
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-ai-recipe-enabled="builtin/organize"]').waitFor({ timeout: 5000 })
   // 右键菜单是配置出来的：配方卡头开关关掉「整理」，子菜单应只剩「配图标」（及默认开的「总结」）
   await page.locator('[data-ai-recipe-enabled="builtin/organize"]').click()
   await page.waitForTimeout(300)
@@ -26845,10 +26982,10 @@ await check('M3i AI 整理：审阅期间值变了，执行前拦住', async () 
 })
 
 /**
- * **M3j AI 配方**：设置页的卡片/提示/折叠/新增/复制保存与授权默认。
- * 说明走 info tip；配置卡可折叠；配方卡用图标动作；新增按场景生成可用配方。
+ * **M3j AI 配方**：设置页的卡片/提示/新增/复制保存与授权默认。
+ * 说明走 info tip；提供商单选一条连接；配方卡用图标动作；新增按场景生成可用配方。
  */
-await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制编辑', async () => {
+await check('M3j AI 配方：提示图标、提供商单选、配方新增与复制编辑', async () => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
   await ctx.addInitScript(() => {
     window.qua = {
@@ -26860,11 +26997,19 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
   })
   const { page } = await openPage(browser, ctx, base)
   await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
-  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
-
-  const tips = await page.evaluate(() =>
+  await page.locator('[data-ai-tab="recipes"]').waitFor({ timeout: 5000 })
+  // 说明信息分布在默认模型与配方两子页：各进一次，合并核对 info tip
+  await page.locator('[data-ai-tab="model"]').click()
+  await page.locator('[data-settings="ai-model"]').waitFor({ timeout: 5000 })
+  const modelTips = await page.evaluate(() =>
     [...document.querySelectorAll('.ai-info')].map((e) => e.dataset.tip ?? ''),
   )
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  const recipeTips = await page.evaluate(() =>
+    [...document.querySelectorAll('.ai-info')].map((e) => e.dataset.tip ?? ''),
+  )
+  const tips = [...modelTips, ...recipeTips]
   assert(tips.length >= 3 && tips.every((x) => x.length > 0), `说明要进 info tip：${JSON.stringify(tips)}`)
 
   const builtins = await page.evaluate(() =>
@@ -26889,27 +27034,56 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
     `内置卡动作要是「复制并编辑」铅笔且无 copy 键：${JSON.stringify(action)}`,
   )
 
-  // 模型配置：新增后默认展开，箭头可折叠/展开，不写盘。
+  // 提供商：单选列表 + 右侧单编辑区（旧长页折叠卡退役）；切走再回来仍保留这一条与单一编辑区
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-settings="ai-configs"]').waitFor({ timeout: 5000 })
   await page.locator('[data-ai-add]').click()
-  await page.locator('[data-ai-config]').first().waitFor({ timeout: 5000 })
-  await page.locator('[data-ai-config-toggle]').click()
-  await page.waitForTimeout(180)
-  const collapsed = await page.evaluate(() => document.querySelectorAll('[data-ai-config][data-collapsed]').length)
-  assert(collapsed === 1, `配置卡要能折叠：${collapsed}`)
-  // 折好之后切走再回来，折叠态还在（设置面每次露面重建一棵，状态得跟着会话走）
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  const providerFirst = await page.evaluate(() => {
+    const active = document.querySelector('[data-ai-provider][data-active="1"]')
+    const editor = document.querySelector('[data-ai-config]')
+    return {
+      providers: document.querySelectorAll('[data-ai-provider]').length,
+      editors: document.querySelectorAll('[data-ai-config]').length,
+      activeId: active?.dataset.aiProvider ?? '',
+      editorId: editor?.dataset.aiConfig ?? '',
+      enabled: editor?.querySelector('[data-ai-enabled]')?.dataset.on ?? '',
+    }
+  })
+  assert(
+    providerFirst.providers === 1 &&
+      providerFirst.editors === 1 &&
+      providerFirst.activeId !== '' &&
+      providerFirst.activeId === providerFirst.editorId &&
+      providerFirst.enabled === '1',
+    `提供商应单选一条且只画一个编辑区：${JSON.stringify(providerFirst)}`,
+  )
+  // 切到配方再回提供商
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-tab="providers"]').click()
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
+  // 离开设置再回来，配置与当前选择还在
   await page.evaluate(() => window.__qua.invoke('core.tab/close', {}))
   await page.waitForTimeout(300)
   await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
-  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-config]').waitFor({ timeout: 5000 })
   await page.waitForTimeout(200)
-  const collapsedAfterSwitch = await page.evaluate(
-    () => document.querySelectorAll('[data-ai-config][data-collapsed]').length,
+  const providerAgain = await page.evaluate(() => ({
+    providers: document.querySelectorAll('[data-ai-provider]').length,
+    editors: document.querySelectorAll('[data-ai-config]').length,
+    activeId: document.querySelector('[data-ai-provider][data-active="1"]')?.dataset.aiProvider ?? '',
+    editorId: document.querySelector('[data-ai-config]')?.dataset.aiConfig ?? '',
+  }))
+  assert(
+    providerAgain.providers === 1 &&
+      providerAgain.editors === 1 &&
+      providerAgain.activeId !== '' &&
+      providerAgain.activeId === providerAgain.editorId,
+    `切走再回来配置与当前选择要还在：${JSON.stringify(providerAgain)}`,
   )
-  assert(collapsedAfterSwitch === 1, `切走再回来折叠态要还在：${collapsedAfterSwitch}`)
-  await page.locator('[data-ai-config-toggle]').click()
-  await page.waitForTimeout(180)
-  const expanded = await page.evaluate(() => document.querySelectorAll('[data-ai-config][data-collapsed]').length)
-  assert(expanded === 0, `配置卡要能展开：${expanded}`)
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-ai-recipe="builtin/organize"]').waitFor({ timeout: 5000 })
 
   await page.locator('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="edit"]').click()
   await page.waitForTimeout(200)
@@ -27017,7 +27191,7 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
   assert(names.includes('我的整理') && names.includes('图标配方'), `改名要保存：${JSON.stringify(names)}`)
 
   await ctx.close()
-  return '说明走 info tip；配置可折叠；动作是带 tip 的图标；配方可复制、可新增并保存'
+  return '说明走 info tip；提供商单选一条连接；动作是带 tip 的图标；配方可复制、可新增并保存'
 })
 
 /**
@@ -27251,6 +27425,8 @@ await check('M3m AI 完整提示词：raw 配方端到端替换变量且不发 J
   await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
   await page.locator('[data-ai-field="defaultModel"]').blur()
   await page.waitForTimeout(250)
+  await page.locator('[data-ai-tab="recipes"]').click()
+  await page.locator('[data-ai-recipe="builtin/summarize"]').waitFor({ timeout: 5000 })
 
   await page.locator('[data-ai-recipe="builtin/summarize"] [data-ai-recipe-action="edit"]').click()
   await page.waitForTimeout(200)
