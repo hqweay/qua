@@ -139,27 +139,29 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
       return false
     }
     /**
-     * **一天的最后一个块**：拒绝，并说清为什么。
-     *
-     * 日期行是只读投影，一天没有子块就没有可写的行 ⇒ 写入漏斗（`keepWritableSlots`）
-     * 会在同一笔事务里补一块空块。照删不拒的结果是「删了又回来」：块确实软删了，
-     * 但屏幕上换了一块长一样的空块，看起来像没删。与其静默换一块，不如不接这一下——
-     * 和「今天删不掉」同一类准入（删了会回来的入口不给），只是这条走键位/API 时要说出来。
-     *
-     * 只拦**会触发补块**的那一类（内容块）：有身份的块走库级软删，写入漏斗不补块，
-     * 那句「删了会当场补回来」对它不成立，不能拿它挡。
+     * **删的是某一天唯一活着的块**：等价于删这一天（日期行只读，删了最后一块后
+     * 写入漏斗会补回空块，用户看到的是「删了又回来」）。今天仍拒绝——今天本来就
+     * 不许删；其它天把目标换成 day/journal 块，和点日期块标删是同一条路径、一步撤销。
      */
-    if (removableBySplice(b) && d.daySoleBlock(id)) {
-      d.toast(t('ui.toast.dayLastBlock'), 'warn')
-      return false
+    let target = b
+    const soleDay = d.soleDayOf(b.id)
+    if (soleDay) {
+      if (journalDate(soleDay) === todayISO()) {
+        if (removableBySplice(b)) {
+          d.toast(t('ui.toast.dayLastBlock'), 'warn')
+          return false
+        }
+      } else {
+        target = soleDay
+      }
     }
 
-    const cost = deletionCostOf(b, d.kb.roots())
+    const cost = deletionCostOf(target, d.kb.roots())
     const go = (): void => {
-      if (deleteOne(b)) d.toast(t('ui.toast.deleted'))
+      if (deleteOne(target)) d.toast(t('ui.toast.deleted'))
     }
     // 没有看不见的连带就问都不问：删一块能撤销、也在回收站，多问一句只是拦人
-    if (!needsConfirm(b, cost)) {
+    if (!needsConfirm(target, cost)) {
       go()
       return true
     }
@@ -172,8 +174,8 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
     if (cost.members > 0) parts.push(t('ui.confirm.deleteMembers', { count: String(cost.members) }))
     if (cost.declarations > 0) parts.push(t('ui.confirm.deleteDecls', { count: String(cost.declarations) }))
     if (cost.values > 0) parts.push(t('ui.confirm.deleteValues', { count: String(cost.values) }))
-    const name = displayNameOf(b) || plainText(b.content).trim()
-    const named = hasList(b, 'page') || hasList(b, 'tag')
+    const name = displayNameOf(target) || plainText(target.content).trim()
+    const named = hasList(target, 'page') || hasList(target, 'tag')
     d.confirm({
       title: name
         ? named
@@ -205,6 +207,7 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
       return path.length > 0 && !path.slice(0, -1).some((p) => set.has(p.id))
     })
     const allowed: Block[] = []
+    const seen = new Set<string>()
     for (const id of roots) {
       const b = d.kb.get(id)
       if (!b) continue
@@ -212,11 +215,21 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
         d.toast(t('ui.toast.todayUndeletable'), 'warn')
         continue
       }
-      if (removableBySplice(b) && d.daySoleBlock(id)) {
-        d.toast(t('ui.toast.dayLastBlock'), 'warn')
-        continue
+      let target = b
+      const soleDay = d.soleDayOf(b.id)
+      if (soleDay) {
+        if (journalDate(soleDay) === todayISO()) {
+          if (removableBySplice(b)) {
+            d.toast(t('ui.toast.dayLastBlock'), 'warn')
+            continue
+          }
+        } else {
+          target = soleDay
+        }
       }
-      allowed.push(b)
+      if (seen.has(target.id)) continue
+      seen.add(target.id)
+      allowed.push(target)
     }
     if (allowed.length === 0) return false
     const costs = allowed.map((b) => deletionCostOf(b, d.kb.roots()))

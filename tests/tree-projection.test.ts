@@ -20,6 +20,7 @@ import {
   mkTagBlock,
   quoteTailIds,
   rowDeriveOf,
+  sectionTailIds,
   setValue,
   visibleRows,
   QUOTE_TYPE,
@@ -101,4 +102,27 @@ test('③ 引述组尾：只标「下一行不属于同一组」的那一行', (
 
   // 没有引述就没有组尾（普通块相邻不需要缺口）
   assert.deepEqual(tails([mk('x'), mk('y')]), [])
+})
+
+test('段尾：每一段的最后一个可见行都是尾块（页面单段／日记流多段／折叠后）', () => {
+  const ids = (roots: Block[], folded?: Record<string, boolean>): string[] =>
+    [
+      ...sectionTailIds(
+        visibleRows({ roots, ...(folded ? { folded } : {}) }).filter((r) => !r.hidden),
+      ),
+    ].sort()
+  // 单段页面：最后一行是尾块
+  assert.deepEqual(ids([mk('p', [mk('c'), mk('tail')])]), ['tail'])
+  // 多段日记流：每一段（天）各自有尾块，不是只看全屏最后一行
+  assert.deepEqual(
+    ids([mk('today', [mk('t-c'), mk('t-tail')]), mk('past', [mk('p-c'), mk('p-tail')]), mk('old')]),
+    ['old', 'p-tail', 't-tail'],
+  )
+  // 折叠后子行不可见：折叠段的尾块退到根行自己
+  assert.deepEqual(
+    ids([mk('today', [mk('t-c'), mk('t-tail')]), mk('past', [mk('p-c'), mk('p-tail')])], { today: true }),
+    ['p-tail', 'today'],
+  )
+  // 空文档没有尾块
+  assert.deepEqual(ids([]), [])
 })

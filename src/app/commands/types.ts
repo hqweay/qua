@@ -60,13 +60,13 @@ export interface PageDeps {
    */
   derivedRoot: (id: string) => boolean
   /**
-   * 这一块是不是**「一天」的最后一块**（删了这一天就没有可写的行了）。
+   * 这一块若是**某一天唯一活着的子块**，返回那一天块；否则 `null`。
    *
-   * 判据在活动编辑器上（`BlockEditor.daySoleBlock`）：日期行只读，一天没有子块就没有
-   * 落点，写入漏斗会在同一笔里补一块空块——删除入口必须先拒绝并说清原因，
-   * 不能让用户看到「删了又回来」。
+   * 判据在活动编辑器上（`BlockEditor.soleDayOf`，与 `keepWritableSlots` 同源）：
+   * 删最后一块等价于删这一天——今天除外（今天的 journal 本来就不许删）；其它天
+   * 删除入口把目标换成这一天，连最后一块一起进回收站、一步撤销。
    */
-  daySoleBlock: (id: string) => boolean
+  soleDayOf: (id: string) => Block | null
   /**
    * 插一棵子树（`block` 自带 children）——与 `removeBlock` 对称的**结构写入口**。
    *

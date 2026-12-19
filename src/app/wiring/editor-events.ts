@@ -38,6 +38,7 @@ import {
   isDeleted,
   isFolded,
   isPropDef,
+  journalDate,
   LANG_PROP,
   openAxisOf,
   planManageFields,
@@ -1316,6 +1317,7 @@ function viewEvents(
       if (!inTextCoverage) {
         ed.placeCaret(blockId, offset ?? (ed.sel?.aBlock === blockId ? (ed.sel?.aOff ?? 0) : 0))
       }
+      const soleDay = ed.soleDayOf(blockId)
       showMenu({
         kind: 'menu',
         prefix: 'block/',
@@ -1414,7 +1416,7 @@ function viewEvents(
                   },
                 ],
               }
-            : ed.daySoleBlock(blockId) && removableBySplice(blocks.find(blockId))
+            : soleDay && journalDate(soleDay) === todayISO() && removableBySplice(blocks.find(blockId))
               ? {
                   omitCommands: ['core.block/delete'],
                   extraRows: [

@@ -335,6 +335,24 @@ export function quoteTailIds(rows: readonly VisibleRow[]): Set<string> {
   return out
 }
 
+/**
+ * **每一段的尾块行**（id 集合）：一个根及其可见子树为一节，节内最后一行是这一节的尾块。
+ *
+ * 页面、日记单日都只有一段；日记流／多根屏按根分段后，**每一段的最后一个块**都该保留
+ * 块标（空行也留写作落点提醒），不能只看全屏最后一行。与 `quoteTailIds` 同一份全量
+ * 可见行口径：虚拟化只切窗口，尾块判定不跟着窗口变。
+ */
+export function sectionTailIds(rows: readonly VisibleRow[]): Set<string> {
+  const out = new Set<string>()
+  let last: string | null = null
+  for (const r of rows) {
+    if (r.depth === 0 && last !== null) out.add(last)
+    last = r.block.id
+  }
+  if (last !== null) out.add(last)
+  return out
+}
+
 /** 行筛选的三态：`drop` ＝ 这一行**连同整棵子树**一起去掉 */
 export type RowVerdict = 'keep' | 'drop' | 'neutral'
 

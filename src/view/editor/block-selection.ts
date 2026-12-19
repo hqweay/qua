@@ -642,6 +642,11 @@ export class BlockSelection {
     return this.deleteBlocks(this.blockSel?.ids ?? [])
   }
 
+  /** 选区这一下真正会退场的块 id（与 `deleteSelectedBlocks` 同一份 `deletionTargets` 口径） */
+  selectedDeletionIds(): string[] {
+    return this.deletionTargets(this.blockSel?.ids ?? []).map((b) => b.id)
+  }
+
   /**
    * 跨块文本选区**拼不起来**时（跨父块／首块是段根）的回落：
    * 按覆盖的可见行删——那一段本来就是要没掉的，但删除必须走模型。

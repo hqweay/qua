@@ -30201,15 +30201,14 @@ await check('T208 两段式实例选择：⇧↵ 进成员搜索，新实例的�
 })
 
 /**
- * **可写容器至少一格**：journal 的日期行只读，一天没有看得见的子块就**没有地方落光标**
- * （「打得开却打不了字」）。写入漏斗（`keepWritableSlots`）在任何一次写之后补格；
- * 但「删除」是最常见的造出这个状态的入口，静默删了再补 = 「删了又回来」。
- * 所以那一个块**不许删**：删除入口先拒绝并说清原因，库里这一块原样留着、仍能直接打字。
- * T363 钉的是菜单那一行写明原因且点不动、命令拒绝并 toast；本条钉的是「留着的这一格
- * 真的还能写、重开不多补、存量全软删的天打开仍自愈」——三者是同一不变量的三个面。
+ * **可写容器至少一格 ＋ 最后一块删除＝删这一天**：journal 的日期行只读，一天没有
+ * 看得见的子块就没有地方落光标；任何一次写之后 `keepWritableSlots` 会补格。
+ * 非今天的天空块被删时，删除入口把目标换成那一天（和点日期块标删同一条路径、
+ * 一步撤销）；今天仍由 T363 拒绝。本条还钉：留下的格能直接打字、重开不补第二格、
+ * 存量全软删的天打开仍自愈一格。
  */
 await check(
-  'T209 journal 天最后一个子块删不掉：原块留着且能直接打字、不许补第二格；存量「子块全软删」的天打开仍自愈一格',
+  'T209 journal 最后一块删除＝删这一天（确认后整天进回收站、撤销复原）；留下的格能写、重开不补格、存量全删天自愈一格',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -30224,10 +30223,11 @@ await check(
         const day = ed.store.blocks.find((b) => b.props?._date === dt)
         return {
           dayId: day?.id ?? '',
-          kids: (day?.children ?? []).map((b) => ({ id: b.id, deleted: Boolean(b.props?._deletedAt) })),
+          dayDeleted: Boolean(day?.props?._deletedAt),
+          kids: (day?.children ?? []).map((b) => ({ id: b.id, deleted: Boolean(b.props?._deletedAt), text: (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('') })),
           sel: ed.sel?.aBlock ?? '',
           rows: [...document.querySelectorAll('#editor .blk')].map((el) => el.dataset.blockId ?? ''),
-          ops: window.__qua.lastOps().map((o) => ({ e: o.e, op: o.op, parent: o.value?.parent })),
+          ops: window.__qua.lastOps().map((o) => ({ e: o.e, op: o.op, id: o.id ?? '', state: o.state ?? '', parent: o.value?.parent })),
         }
       }, d)
 
@@ -30238,39 +30238,37 @@ await check(
     )
     const only = before.kids[0].id
 
-    // 删掉唯一那一格：命令层拒绝，原块原样留着（不软删、不换块、不补格）
-    await page.evaluate((id) => window.__qua.focusBlock(id, 0), only)
-    const refused = await page.evaluate((id) => window.__qua.invoke('core.block/delete', { blockId: id }), only)
-    await page.waitForTimeout(250)
-    const after = await read(date)
-    assert(refused?.handled === false, `最后一块的删除要被拒绝：${JSON.stringify(refused)}`)
-    assert(
-      after.kids.length === 1 && after.kids[0].id === only && !after.kids[0].deleted,
-      `拒绝就不许动库：原块原样留着（不软删、不补一块新的）：${JSON.stringify(after.kids)}`,
-    )
-    assert(
-      JSON.stringify(after.ops) === JSON.stringify(before.ops),
-      `拒绝走不到写出口，lastOps 停在打开那一笔（不是「删＋补」同笔）：${JSON.stringify({ before: before.ops, after: after.ops })}`,
-    )
-    assert(
-      after.rows.filter((id) => id !== after.dayId).length === 1,
-      `屏幕上仍是一行可写子块（日期行之外）：${JSON.stringify(after.rows)}`,
-    )
-
     // 原块真的能直接打字（不是「看得见、打不进」）
     await page.evaluate((id) => window.__qua.focusBlock(id, 0), only)
     await page.keyboard.type('甲')
     await page.waitForTimeout(250)
-    const typed = await page.evaluate((dt) => {
-      const st = window.__qua.__editor.store
-      const day = st.blocks.find((b) => b.props?._date === dt)
-      return (day?.children ?? [])
-        .filter((b) => !b.props?._deletedAt)
-        .map((b) => (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''))
-    }, date)
-    assert(typed.length === 1 && typed[0] === '甲', `留着的那一格应能直接打字：${JSON.stringify(typed)}`)
+    const typed = await read(date)
+    assert(typed.kids.length === 1 && typed.kids[0].text === '甲', `这一格应能直接打字：${JSON.stringify(typed.kids)}`)
+
+    // 删掉唯一这一块：目标映射为这一天；有内容先确认一次，确认后整天进回收站并回今日流
+    const removed = await page.evaluate((id) => window.__qua.invoke('core.block/delete', { blockId: id }), only)
+    await page.waitForTimeout(250)
+    assert(removed?.handled === true, `非今天删最后一块应交给删除流程（弹确认）：${JSON.stringify(removed)}`)
+    await page.waitForSelector('.confirm .confirm-ok', { timeout: 3000 })
+    await page.locator('.confirm .confirm-ok').click()
+    await page.waitForTimeout(700)
+    const after = await read(date)
+    assert(after.dayDeleted, `确认后应软删 journal 天本身：${JSON.stringify(after)}`)
+    assert(!after.rows.includes(only) && !after.rows.includes(after.dayId), `这一天应退出当前屏：${JSON.stringify(after.rows)}`)
+    assert(
+      after.ops.some((o) => o.e === 'block' && o.op === 'exist' && o.state === 'deleted' && o.id === after.dayId),
+      `删除应真的把这一天软删落事务：${JSON.stringify({ ops: after.ops, dayId: after.dayId })}`,
+    )
+
+    // 一步撤销：天与它的子块一起回来
+    await page.keyboard.press(`${MOD}+z`)
+    await page.waitForTimeout(700)
+    const restored = await read(date)
+    assert(!restored.dayDeleted && restored.kids.length === 1 && restored.kids[0].text === '甲', `撤销应恢复天与内容：${JSON.stringify(restored)}`)
 
     // 重开这一天：已有的活子块 ⇒ 零补格（别每次打开都多一块）
+    await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), date)
+    await page.waitForTimeout(250)
     const beforeReopen = await page.evaluate(() => window.__qua.lastOps())
     await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), date)
     await page.waitForTimeout(250)
@@ -30312,7 +30310,7 @@ await check(
     )
 
     await ctx.close()
-    return '最后一块删不掉：原块留着能直接打字、零事务；重开不补第二格；存量全软删的天打开自愈一格'
+    return '最后一块＝删这一天（确认→软删天→撤销复原）；留下的格能写、重开不补格、存量全软删天自愈一格'
   },
 )
 
@@ -57323,6 +57321,256 @@ await check('T548 Alt+Enter 与块选区删除后焦点/选区落到可写 .tx�
   }
 
   return 'Alt+Enter（含虚拟化目标挂载）与多选块删除（含隐藏镜像行跳过）焦点/选区/继续输入/撤销/单块与 Backspace 全部通过'
+})
+
+/**
+ * **T550：每一段的尾块常显（页面／日记流／单日／空尾块／追加删除／虚拟化）
+ * ＋ journal 删最后一块＝删这一天（Backspace／Ctrl+Shift+D／块选区；撤销／今天保留）。**
+ */
+await check('T550 尾块常显（页面/日记流/单日/空尾/虚拟化）＋journal 最后一块删除＝删这一天（键盘/选区/撤销）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  // ---- ① 日记流多段：每一天的最后一个块都是尾块，空尾块也常显 ----
+  await page.evaluate(() => window.__qua.invoke('core.journal/review', { days: 3 }))
+  await page.waitForTimeout(600)
+  const feedDays = await page.evaluate(() => window.__qua.__editor.doc.roots.map((r) => r.id))
+  assert(feedDays.length === 3, `前置：复盘流应挂 3 天：${feedDays.length}`)
+  const addedTails = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const lastIds = []
+    let last = ''
+    for (const r of ed.rows()) {
+      if (r.depth === 0) {
+        if (last !== '') lastIds.push(last)
+        last = r.block.id
+      } else {
+        last = r.block.id
+      }
+    }
+    if (last !== '') lastIds.push(last)
+    return lastIds.map((id) => ({ oldId: id, newId: ed.insert.insertBlockAfter(id, '', { reuseBlank: false }) }))
+  })
+  assert(addedTails.length === 3 && addedTails.every((x) => Boolean(x.newId)), `前置：每天应能追一个空尾块：${JSON.stringify(addedTails)}`)
+  await page.waitForTimeout(350)
+  const firstContent = await page.evaluate(() => window.__qua.__editor.rows().find((r) => r.depth > 0)?.block.id ?? '')
+  if (firstContent) {
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), firstContent)
+    await page.mouse.move(0, 0)
+    await page.waitForTimeout(200)
+  }
+  const feedTails = await page.evaluate(() =>
+    [...document.querySelectorAll('#editor > .sec')].map((sec) => {
+      const rows = [...sec.querySelectorAll(':scope > .blk[data-block-id]')]
+      const last = rows[rows.length - 1]
+      const prev = rows[rows.length - 2]
+      const marker = last?.querySelector(':scope > .left > .marker')
+      return {
+        lastId: last?.dataset.blockId ?? '',
+        lastTail: last?.dataset.tailRow ?? '',
+        lastQuiet: last?.dataset.markerQuiet ?? '',
+        lastOpacity: marker ? Number.parseFloat(getComputedStyle(marker).opacity) : -1,
+        prevTail: prev?.dataset.tailRow ?? '',
+      }
+    }),
+  )
+  assert(feedTails.length === 3, `日记流应有 3 段：${JSON.stringify(feedTails)}`)
+  for (let i = 0; i < feedTails.length; i++) {
+    const t = feedTails[i]
+    assert(t.lastId === addedTails[i].newId, `第 ${i + 1} 段最后一行应是新空尾块：${JSON.stringify({ t, want: addedTails[i].newId })}`)
+    assert(t.lastTail === '1' && t.lastQuiet === '1' && t.lastOpacity > 0.9, `每段空尾块都要常显块标：${JSON.stringify(t)}`)
+    assert(t.prevTail === '', `上一行不再是尾块：${JSON.stringify(t)}`)
+  }
+
+  // ---- ② 页面：空/纯空格尾块、追加/删除换尾、虚拟化窗口都常显 ----
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, content, children = []) => ({ id, content, children, created: at, modified: at })
+    const root = mk('T550-page', [{ t: 'text', v: 'T550页' }], [
+      mk('T550-content', [{ t: 'text', v: '正文' }]),
+      mk('T550-empty', []),
+      mk('T550-space', [{ t: 'text', v: '   ' }]),
+      mk('T550-tail', []),
+    ])
+    root.props = { _aliases: ['T550页'], _lists: ['page'] }
+    window.__qua.forceForest((forest) => {
+      forest.push(root)
+    })
+  })
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T550-page' }))
+  await page.waitForSelector('#editor .blk[data-block-id="T550-tail"]', { timeout: 3000 })
+  await page.evaluate(() => window.__qua.focusBlock('T550-content', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(250)
+  const readPage = () =>
+    page.evaluate(() => {
+      const of = (id) => {
+        const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+        const marker = row?.querySelector(':scope > .left > .marker')
+        return row && marker
+          ? {
+              quiet: row.dataset.markerQuiet ?? '',
+              tail: row.dataset.tailRow ?? '',
+              opacity: Number.parseFloat(getComputedStyle(marker).opacity),
+            }
+          : null
+      }
+      return { empty: of('T550-empty'), space: of('T550-space'), tail: of('T550-tail') }
+    })
+  const pageRest = await readPage()
+  assert(pageRest.empty && pageRest.empty.quiet === '1' && pageRest.empty.tail === '' && pageRest.empty.opacity < 0.05, `页面中部空行仍静息隐藏：${JSON.stringify(pageRest.empty)}`)
+  assert(pageRest.space && pageRest.space.quiet === '1' && pageRest.space.opacity < 0.05, `页面中部纯空格行仍静息隐藏：${JSON.stringify(pageRest.space)}`)
+  assert(pageRest.tail && pageRest.tail.quiet === '1' && pageRest.tail.tail === '1' && pageRest.tail.opacity > 0.9, `页面空尾块要常显块标：${JSON.stringify(pageRest.tail)}`)
+
+  // 追加一个空块：新尾块接棒、旧尾块摘标；删掉它：旧尾块重新成为尾块
+  const newTail = await page.evaluate(() => window.__qua.__editor.insert.insertBlockAfter('T550-tail', '', { reuseBlank: false }))
+  assert(newTail, '前置：追加的空尾块应建出')
+  await page.waitForTimeout(300)
+  await page.evaluate(() => window.__qua.focusBlock('T550-content', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(200)
+  const afterAppend = await page.evaluate((id) => {
+    const of = (bid) => {
+      const row = document.querySelector(`#editor .blk[data-block-id="${bid}"]`)
+      const marker = row?.querySelector(':scope > .left > .marker')
+      return row && marker ? { tail: row.dataset.tailRow ?? '', opacity: Number.parseFloat(getComputedStyle(marker).opacity) } : null
+    }
+    return { old: of('T550-tail'), fresh: of(id) }
+  }, newTail)
+  assert(afterAppend.fresh && afterAppend.fresh.tail === '1' && afterAppend.fresh.opacity > 0.9, `追加后新尾块应常显：${JSON.stringify(afterAppend)}`)
+  assert(afterAppend.old && afterAppend.old.tail === '' && afterAppend.old.opacity < 0.05, `追加后旧尾块应退回静息隐藏：${JSON.stringify(afterAppend)}`)
+  await page.evaluate((id) => window.__qua.invoke('core.block/delete', { blockId: id }), newTail)
+  await page.waitForTimeout(400)
+  await page.evaluate(() => window.__qua.focusBlock('T550-content', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(200)
+  const afterDelete = await readPage()
+  assert(afterDelete.tail && afterDelete.tail.tail === '1' && afterDelete.tail.opacity > 0.9, `删掉新尾块后旧尾块应重新常显：${JSON.stringify(afterDelete)}`)
+
+  // 虚拟化：窗口换到尾部时尾块仍带标记且可见
+  await page.evaluate(() => window.__qua.setVirtualize(true, 2))
+  await page.waitForTimeout(200)
+  await page.evaluate(() => window.__qua.focusBlock('T550-tail', 0))
+  await page.mouse.move(0, 0)
+  await page.waitForTimeout(300)
+  const virt = await page.evaluate(() => {
+    const row = document.querySelector('#editor .blk[data-block-id="T550-tail"]')
+    const marker = row?.querySelector(':scope > .left > .marker')
+    return { mounted: Boolean(row), tail: row?.dataset.tailRow ?? '', opacity: marker ? Number.parseFloat(getComputedStyle(marker).opacity) : -1 }
+  })
+  assert(virt.mounted && virt.tail === '1' && virt.opacity > 0.9, `虚拟化窗口里的空尾块也要常显：${JSON.stringify(virt)}`)
+  await page.evaluate(() => window.__qua.setVirtualize(false))
+  await page.waitForTimeout(200)
+
+  // ---- ③ 空天壳点开物化 → 单日空尾块常显 → 删最后一块＝删这一天 ----
+  const date = '2027-06-02'
+  await page.evaluate((d) => window.__qua.invoke('core.journal/open', { date: d, place: 'center' }), date)
+  await page.waitForSelector('#editor > .sec[data-shell="2027-06-02"]', { timeout: 3000 })
+  await page.locator('#editor .shell-row').click()
+  await page.waitForSelector('#editor .blk[data-role="journal"]', { timeout: 3000 })
+  await page.waitForTimeout(400)
+  const created = await page.evaluate((d) => {
+    const ed = window.__qua.__editor
+    const day = ed.store.blocks.find((b) => b.props?._date === d)
+    const live = (day?.children ?? []).filter((c) => !c.props?._deletedAt)
+    const child = live[0]
+    const row = child ? document.querySelector(`#editor .blk[data-block-id="${child.id}"]`) : null
+    const marker = row?.querySelector(':scope > .left > .marker')
+    const head = document.querySelector('#editor .blk[data-role="journal"] .tx')
+    return {
+      dayId: day?.id ?? '',
+      live: live.length,
+      childId: child?.id ?? '',
+      tail: row?.dataset.tailRow ?? '',
+      quiet: row?.dataset.markerQuiet ?? '',
+      opacity: marker ? Number.parseFloat(getComputedStyle(marker).opacity) : -1,
+      dateReadonly: Boolean(head?.closest('[data-readonly]')),
+    }
+  }, date)
+  assert(created.dayId && created.live === 1 && created.childId, `点空天壳应物化出一天＋一格：${JSON.stringify(created)}`)
+  assert(created.dateReadonly, `日期行仍是只读投影：${JSON.stringify(created)}`)
+  assert(created.tail === '1' && created.quiet === '1' && created.opacity > 0.9, `单日空尾块也要常显：${JSON.stringify(created)}`)
+
+  const openSingle = async () => {
+    await page.evaluate((d) => window.__qua.invoke('core.journal/today', { date: d }), date)
+    await page.waitForSelector('#editor .blk[data-role="journal"]', { timeout: 3000 })
+    await page.waitForTimeout(300)
+    return page.evaluate((d) => {
+      const ed = window.__qua.__editor
+      const day = ed.store.blocks.find((b) => b.props?._date === d)
+      const live = (day?.children ?? []).filter((c) => !c.props?._deletedAt)
+      return { dayId: day?.id ?? '', childId: live[0]?.id ?? '', live: live.length }
+    }, date)
+  }
+  const dayState = () =>
+    page.evaluate((d) => {
+      const ed = window.__qua.__editor
+      const day = ed.store.blocks.find((b) => b.props?._date === d)
+      return {
+        deleted: Boolean(day?.props?._deletedAt),
+        live: (day?.children ?? []).filter((c) => !c.props?._deletedAt).length,
+        activeId: window.__qua.snapshot().activeId ?? '',
+        dayId: day?.id ?? '',
+        rows: [...document.querySelectorAll('#editor .blk[data-block-id]')].map((e) => e.dataset.blockId),
+      }
+    }, date)
+  const undo = async () => {
+    await page.keyboard.press(`${MOD}+z`)
+    await page.waitForTimeout(600)
+  }
+  const confirmDelete = async () => {
+    await page.waitForSelector('.confirm .confirm-ok', { timeout: 3000 })
+    await page.locator('.confirm .confirm-ok').click()
+    await page.waitForTimeout(650)
+  }
+
+  // Backspace（空行行首）：删最后一块 → 删这一天（确认）→ 撤销复原
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), created.childId)
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(250)
+  await confirmDelete()
+  let st = await dayState()
+  assert(st.deleted, `Backspace 删最后一块应删掉这一天：${JSON.stringify(st)}`)
+  assert(st.activeId !== st.dayId && !st.rows.includes(created.dayId), `删完应离开这天（回今日流）：${JSON.stringify(st)}`)
+  await undo()
+  st = await dayState()
+  assert(!st.deleted && st.live === 1, `Backspace 删除后撤销应恢复天与子块：${JSON.stringify(st)}`)
+
+  // Ctrl+Shift+D（命令）：同一语义
+  let opened = await openSingle()
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), opened.childId)
+  await page.waitForTimeout(150)
+  await page.keyboard.press(`${MOD}+Shift+D`)
+  await page.waitForTimeout(250)
+  await confirmDelete()
+  st = await dayState()
+  assert(st.deleted, `Ctrl+Shift+D 删最后一块应删掉这一天：${JSON.stringify(st)}`)
+  await undo()
+  st = await dayState()
+  assert(!st.deleted && st.live === 1, `Ctrl+Shift+D 删除后撤销应恢复：${JSON.stringify(st)}`)
+
+  // 块选区 Delete（Esc 块选中 → Delete）：也走删这一天
+  opened = await openSingle()
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), opened.childId)
+  await page.waitForTimeout(120)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  const picked = await page.evaluate((id) => Boolean(document.querySelector(`#editor .blk[data-block-id="${id}"][data-blocksel="1"]`)), opened.childId)
+  assert(picked, `前置：Esc 应块选中那一行`)
+  await page.keyboard.press('Delete')
+  await page.waitForTimeout(250)
+  await confirmDelete()
+  st = await dayState()
+  assert(st.deleted, `块选区 Delete 删最后一块应删掉这一天：${JSON.stringify(st)}`)
+  const selCleared = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount === 0)
+  assert(selCleared, `删除后块选区应清掉`)
+  await undo()
+  st = await dayState()
+  assert(!st.deleted && st.live === 1, `块选区删除后撤销应恢复：${JSON.stringify(st)}`)
+
+  await ctx.close()
+  return '每段空尾块常显（日记流/页面/追加删除/虚拟化/单日）｜Backspace、Ctrl+Shift+D、块选区删除最后一块＝删这一天并可撤销'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

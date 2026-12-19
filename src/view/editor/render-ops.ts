@@ -27,6 +27,7 @@ import {
   locate,
   noteSourceCellsOf,
   quoteTailIds,
+  sectionTailIds,
   refSourcesOf,
   representativeIconOf,
   displayDeriveOf,
@@ -112,6 +113,12 @@ export class RenderOps {
    * 组边界的信号（面包屑、日期）会被一条贯穿线抹掉。
    */
   private quoteTails = new Set<string>()
+
+  /**
+   * **每一段（根）的尾块行**：空行也保留块标当写作落点提醒。
+   * 与祖先表同一代全量行算出；行序一变就跟着换，增量路径另按它同步已挂载行。
+   */
+  private tailRows = new Set<string>()
 
   /** 这一屏已挂载的块 id（宿主 getter 转发给装配层的诊断与徽标） */
   mounted = new Set<string>()
@@ -231,6 +238,7 @@ export class RenderOps {
       (r.listPath ?? []).join('.'),
       (this.ancestors.get(id) ?? []).join(','),
       this.quoteTails.has(id) ? 1 : 0,
+      this.tailRows.has(id) ? 1 : 0,
       single ? 1 : 0,
       this.isSubjectRoot(r) ? 1 : 0,
       folded ? 1 : 0,
@@ -1088,7 +1096,20 @@ export class RenderOps {
     if (this.ancestorsRows === rows) return
     this.ancestors = ancestorsByBlockId(rows)
     this.quoteTails = quoteTailIds(rows)
+    this.tailRows = sectionTailIds(rows)
     this.ancestorsRows = rows
+  }
+
+  /**
+   * 增量路径只增删/改写部分行时，把 `data-tail-row` 对齐到最新的各段尾块：
+   * 新尾块可能来自没重画的旧行（下滚追加、收成单日、段边插入），旧尾块也要摘掉。
+   */
+  private syncTailRowAttr(): void {
+    for (const el of this.ed.ownRowEls()) {
+      const id = el.dataset.blockId ?? ''
+      if (id !== '' && this.tailRows.has(id)) el.dataset.tailRow = '1'
+      else delete el.dataset.tailRow
+    }
   }
 
   /** 上次算祖先表用的是哪一份行数组（缓存身份） */
@@ -1744,6 +1765,7 @@ export class RenderOps {
         ),
       {
         single,
+        tailRow: this.tailRows.has(r.block.id),
         // 这一面接受打字：分割线的空态提示只挂在编辑面的光标锚上（静态投影不挂）。
         editable: true,
         /**
