@@ -1,0 +1,103 @@
+.assistant-completion {
+  position: fixed;
+  z-index: var(--ui-z-menu);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100vw;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-float);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  overflow: hidden;
+}
+.assistant-completion[hidden] {
+  display: none;
+}
+.assistant-completion-list {
+  min-height: 0;
+  max-height: min(260px, 40vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--ui-gap-1) 0;
+}
+.assistant-completion-group {
+  padding: var(--ui-gap-3) var(--ui-gap-4) var(--ui-gap-1);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.assistant-completion-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-4);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--ui-gap-4);
+  cursor: pointer;
+  color: var(--ui-text);
+  text-align: left;
+}
+.assistant-completion-item[data-active='1'] {
+  background: var(--ui-accent-soft);
+}
+.assistant-completion-item[aria-disabled='true'] {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+.assistant-completion-ico {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-icon-md);
+  color: var(--ui-text-secondary);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-sm);
+}
+.assistant-completion-label {
+  flex: 1 1 auto;
+}
+.assistant-completion-label mark {
+  background: transparent;
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+.assistant-completion-hint {
+  flex: 0 1 auto;
+  max-width: 58%;
+  color: var(--ui-text-tertiary);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-xs);
+}
+.assistant-completion-key {
+  flex: 0 0 auto;
+  color: var(--ui-text-secondary);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-xs);
+}
+.assistant-completion-empty {
+  padding: var(--ui-gap-5);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+  text-align: center;
+}
+.assistant-completion-foot {
+  padding: var(--ui-gap-2) var(--ui-gap-4);
+  border-top: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .assistant-completion-item {
+    height: 34px;
+  }
+  .assistant-completion-hint {
+    max-width: 46%;
+  }
+}

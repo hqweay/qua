@@ -15,6 +15,7 @@
  * 一家一个适配器是给「差异」付税，而这里的差异（路径前缀、鉴权头）都能用
  * 一条配置表达完。真遇到不兼容的那家，再给它一条分支，而不是先摆一张表。
  */
+import { resolveReasoningSelection } from './reasoning.ts'
 
 /** 一次对话请求（主进程按它发一次 HTTP） */
 export interface AiChatRequest {
@@ -30,6 +31,8 @@ export interface AiChatRequest {
   json?: boolean
   /** 采样温度（缺省不传，交给端点默认） */
   temperature?: number
+  /** 思考档位 option id（缺省/空串不发送任何思考扩展参数） */
+  reasoning?: string
 }
 
 /** 一次对话的结果 */
@@ -43,7 +46,9 @@ export type AiChatResult =
  * 每个都对应一句**能行动**的话：`no-config` 去设置、`auth` 换钥匙、
  * `network` 查网络、`bad-model` 换模型。原始报文另放 `detail`，只给诊断面。
  */
-export type AiFailure = 'no-config' | 'no-key' | 'auth' | 'bad-model' | 'rate-limited' | 'network' | 'bad-response' | 'timeout'
+export type AiFailure =
+  | 'no-config' | 'no-key' | 'auth' | 'bad-model' | 'rate-limited' | 'network' | 'bad-response' | 'timeout'
+  | 'bad-args' | 'reasoning-rejected'
 
 /** 一次探针（设置面的「测试」） */
 export type AiProbeResult =
@@ -67,6 +72,8 @@ export function modelsUrl(baseUrl: string): string {
 
 /** 拼请求体（OpenAI 兼容的 `messages` 形状） */
 export function buildChatBody(req: AiChatRequest): Record<string, unknown> {
+  const reasoning = resolveReasoningSelection(req.baseUrl, req.model, req.reasoning)
+  if (!reasoning.ok) throw new Error('invalid reasoning selection')
   const messages: { role: string; content: string }[] = []
   if (req.system !== undefined && req.system !== '') messages.push({ role: 'system', content: req.system })
   messages.push({ role: 'user', content: req.user })
@@ -75,6 +82,7 @@ export function buildChatBody(req: AiChatRequest): Record<string, unknown> {
     messages,
     ...(req.temperature !== undefined ? { temperature: req.temperature } : {}),
     ...(req.json === true ? { response_format: { type: 'json_object' } } : {}),
+    ...(reasoning.fields ?? {}),
   }
 }
 

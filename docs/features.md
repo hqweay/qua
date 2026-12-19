@@ -92,13 +92,15 @@ An automation is a block that reads "if … then …". Triggers can be manual, a
 
 ## AI
 
-Desktop can talk to your own model service: add a config in Settings → AI (OpenAI-compatible base URL, model, key). The key goes into the system keychain and is used only in the main process, never returned to the renderer; model configs belong to this machine, not to the library, and never sync. Right-click a block for the AI submenu: **pick icons** (by meaning, falling back to an emoji) and **tidy into reviewable steps**.
+Desktop can talk to your own model service: add a config in Settings → AI assistant → Providers (OpenAI-compatible base URL, model, key). The key goes into the system keychain and is used only in the main process, never returned to the renderer; model configs belong to this machine, not to the library, and never sync. Right-click a block for the AI submenu: **pick icons** (by meaning, falling back to an emoji) and **tidy into reviewable steps**.
 
 ![The AI submenu in the block menu: pick icons or tidy into reviewable steps; nothing is written until you approve](../shots/overlay-AI菜单.png)
 
 AI never writes directly. A step proposal is a "current → proposed" table: existing values are kept by default and only overwritten when you check them; right before writing, the same check runs again, and if the library changed without your consent the whole batch is skipped. Once approved, it is still one transaction and one undo. Approved steps can be **saved as an ordinary automation**, which then runs them as written without asking the model again.
 
 An **AI recipe** decides what the model reads and how it is asked. Output splits by consumer: executable steps, or plain text (summaries, rewrites) that you can copy or insert as a trailing child block. You choose which reads to include (body / children / candidate directories), properties, and budget. The prompt can be assembled structurally (role / task / constraints / output) or switched to a **complete prompt** mode with separate system and user parts (`{{blocks}}`, `{{candidates}}`, `{{properties}}` are the closed variable set). Built-in recipes can be copied and edited, and a copy is enabled immediately; event-triggered rules list exactly which blocks and content will be sent and call the model only after you click. With no config you get one actionable hint.
+
+**Desktop assistant.** The assistant button at the right side of the editor's second-row head (`#center-head`, left of the draggable command bar) opens an independent right-edge panel; the command palette's "Assistant" is the same entry. Web builds do not create the assistant button. It starts with the current page's direct body blocks as material; drag a selected block group into the composer or use `@` / `#` to add material. The panel adds session-only reasoning levels, a Notes-only / Collaborative editing permission switch, read-only Q&A attachments with a one-shot external-send confirmation, and single-batch review, apply, and one undo. Clicking the head button again collapses the panel without destroying the session; click again to restore it.
 
 ## Views and queries
 

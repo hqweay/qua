@@ -36,6 +36,7 @@ export const EN2 = {
   'ui.dnd.pin': 'Open here',
   'ui.dnd.moveCard': 'Move card',
   'ui.dnd.moveTab': 'Reposition this tab',
+  'ui.dnd.assistantBlocks': 'Add to assistant · {n} blocks (references only)',
   'ui.belongs.title': 'Belongs to',
   'ui.belongs.treeTitle': 'Directory',
   'ui.belongs.pages': 'Pages',

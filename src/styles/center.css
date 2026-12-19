@@ -175,6 +175,13 @@
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
+/* 助手入口回到第二行编辑器抬头（#topbar-pins 左侧）；展开态与顶栏开关同一条静默强调 */
+.center-head > [data-assistant-toggle] {
+  flex: 0 0 auto;
+}
+.center-head > [data-assistant-toggle][aria-expanded='true'] {
+  color: var(--ui-text-secondary);
+}
 .center-tab-close {
   display: inline-flex;
   align-items: center;

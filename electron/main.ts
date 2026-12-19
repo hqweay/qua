@@ -1107,7 +1107,8 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     typeof r.configId !== 'string' ||
     typeof r.baseUrl !== 'string' ||
     typeof r.model !== 'string' ||
-    typeof r.user !== 'string'
+    typeof r.user !== 'string' ||
+    (r.reasoning !== undefined && typeof r.reasoning !== 'string')
   ) {
     return { ok: false, reason: 'bad-args' }
   }
@@ -1127,6 +1128,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     ...(typeof r.system === 'string' ? { system: r.system } : {}),
     ...(r.json === true ? { json: true } : {}),
     ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
+    ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
   }, controller.signal).finally(() => {
     if (key) {
       aiRuns.delete(key)

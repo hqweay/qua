@@ -126,11 +126,13 @@ test('顶栏反向补偿与槽让位用同一对 zoom 变量：顶栏反向 zoom
   )
 })
 
-test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；第二行编辑器抬头放可拖命令条与过滤', () => {
+test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；第二行编辑器抬头放助手、可拖命令条与过滤', () => {
   const html = read('../index.html')
   const shell = read('../src/styles/shell.css')
   const center = read('../src/styles/center.css')
   const chrome = read('../src/ui/chrome/chrome.ts')
+  const main = read('../src/main.ts')
+  const assistantRail = read('../src/styles/assistant-rail.css')
 
   const leftHead = html.slice(html.indexOf('id="dock-left-head"'), html.indexOf('class="topbar-main"'))
   const leftToggle = leftHead.indexOf('id="dock-left-collapse"')
@@ -160,6 +162,12 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert(!centerHead.includes('id="center-tabs"'), '页签已上移第一行，不再住 #center-head')
   assert(!centerHead.includes('id="dock-right-collapse"'), '右槽开关留在第一行，不再住 #center-head')
   assert(!centerHead.includes('data-assistant-toggle'), '助手入口由装配层插入 #center-head 的 #topbar-pins 前，不在模板里写死')
+  assert(
+    main.includes("document.getElementById('center-head')") &&
+      main.includes("document.getElementById('topbar-pins')") &&
+      main.includes('pins.before(toggle)'),
+    '桌面助手入口应插在第二行 #center-head 的 #topbar-pins 左侧（Web 不创建）',
+  )
 
   assert.match(
     shell,
@@ -188,7 +196,10 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(center, /\.center-head\s*\{[^}]*justify-content:\s*flex-end;/, '第二行编辑器抬头工具靠右成组')
   assert.match(center, /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*0 1 auto;/, '下行可拖命令条按内容靠右、不抢满整行')
   assert.match(center, /\.center-head\s*>\s*\.center-filter\s*\{[^}]*flex:\s*0 0 auto;/, '过滤留在第二行最右')
+  assert.match(center, /\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{/, '助手入口回到第二行编辑器抬头')
   assert.doesNotMatch(center, /\.center-head\s*>\s*\.dock-toggle\s*\{/, '中心列抬头不再管右槽开关')
+  assert.match(assistantRail, /#center-head \[data-assistant-toggle\]\[data-active='1'\]/, '助手入口激活态挂第二行编辑器抬头')
+  assert.doesNotMatch(assistantRail, /#topbar \[data-assistant-toggle\]/, '助手入口样式不再挂第一行顶栏')
   assert.match(chrome, /leftToolsEl:\s*HTMLElement/, 'Chrome 装配接口暴露左区工具容器供装配层填充')
   assert.match(chrome, /rightPinsEl:\s*HTMLElement/, 'Chrome 装配接口暴露第一行右端常用命令容器')
   assert.match(chrome, /const leftToolsEl = must\('topbar-left-tools'\)/, 'Chrome 构造时自持左区工具容器')

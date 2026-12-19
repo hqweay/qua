@@ -1,0 +1,48 @@
+/*
+ * 助手输入区工具行的思考档下拉（独立模块，不占别人的工具栏样式）。
+ * 只读 --ui-* token；能力状态由 data-status 与原生 disabled 表达，不做动效。
+ */
+.assistant-reasoning {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+.assistant-reasoning[hidden] { display: none; }
+.assistant-reasoning-label {
+  flex: none;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  white-space: nowrap;
+}
+.assistant-reasoning-select.ui-pick {
+  min-width: 0;
+  max-width: 100%;
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-1);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  outline: none;
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-2xs);
+  cursor: pointer;
+}
+.assistant-reasoning-select.ui-pick:hover:not(:disabled) {
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+}
+.assistant-reasoning-select.ui-pick:focus-visible {
+  border-color: var(--ui-accent);
+  outline: var(--ui-sep) solid var(--ui-accent);
+}
+.assistant-reasoning-select.ui-pick:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+.assistant-reasoning[data-status='unknown'] .assistant-reasoning-select.ui-pick {
+  border-style: dashed;
+  color: var(--ui-text-tertiary);
+}

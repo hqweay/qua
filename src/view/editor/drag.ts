@@ -6,6 +6,7 @@
  * 是 core 的纯函数，落手统一走 `structuralMove` 一条路，这里不发明第二条。
  */
 import { blockLabel, locate, dropMove, dropMoveExternal, styleOf } from '../../core/index.ts'
+import { setDragBlockGroup } from '../dnd.ts'
 import { DragGhost, dragGhostModel } from './drag-ghost.ts'
 import type { BlockEditor } from './editor.ts'
 
@@ -49,6 +50,8 @@ export class Drag {
     this.dragFromText = fromText
     this.dragId = id
     this.dragIds = roots.length > 0 ? roots : [id]
+    // 整组语义只从这里派给悬停记忆：跨组件落点（助手材料）读同一份，不另算一次选区
+    setDragBlockGroup(this.dragIds)
     this.ed.container.classList.add('dragging')
     for (const x of this.dragIds) this.ed.blockEl(x)?.classList.add('drag-src')
     const cards = dragGhostModel(this.dragIds, origin?.rowId ?? id, (blockId) => {

@@ -401,6 +401,7 @@ export interface DockPrefs {
 /**
  * 默认家具卡的播种版本：改动 `DEFAULT_DOCK` 的新卡时加一，老库才会补。
  * 只用于「补一次」，不参与布局判断。
+ * v3：桌面助手改住最右常驻轨道，旧版顶栏里的助手入口一次性摘除。
  * v4：旧默认顶栏六项拆成 左工具区（前进后退）/中段（搜索、今天、面板）/右端（设置）。
  */
 export const DOCK_SEED_VERSION = 4
@@ -620,24 +621,55 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     }
     const seedVersion = dock?.seededDefaults ?? 0
     /**
-     * 旧默认六项（全挤在绿左段）一次性迁到新默认四区：只认精确匹配且旧字节
-     * 没有 leftTools 这一格；旧桌面已播种的助手入口保留在下行右段最前。
+     * 桌面助手改住最右常驻轨道后，旧版播种/固定进顶栏的助手入口只摘一次；
+     * 其它入口（含盘内成员）原样保留，Web 路径布局完全不动。
      */
-    const legacyAssistantRight =
-      right.length === 1 && right[0]!.kind === 'cmd' && right[0]!.command === 'core.ai/batch'
+    if (options.desktop && seedVersion < 3) {
+      const stripAssistant = (entries: DockEntry[]): DockEntry[] => {
+        let changed = false
+        const out: DockEntry[] = []
+        for (const entry of entries) {
+          if (entry.kind === 'cmd' && entry.command === 'core.ai/batch') {
+            changed = true
+            continue
+          }
+          if (entry.kind === 'tray') {
+            const cards = stripAssistant(entry.cards)
+            if (cards.length === 0) {
+              changed = true
+              continue
+            }
+            if (cards !== entry.cards) {
+              changed = true
+              out.push({ ...entry, cards })
+              continue
+            }
+          }
+          out.push(entry)
+        }
+        return changed ? out : entries
+      }
+      leftTools = stripAssistant(leftTools)
+      rightTools = stripAssistant(rightTools)
+      left = stripAssistant(left)
+      right = stripAssistant(right)
+    }
+    /**
+     * 旧默认六项（全挤在绿左段）一次性迁到新默认三区：只认精确匹配且旧字节
+     * 没有 leftTools 这一格；用户自定义与盘、以及迁完后再改回的布局都不再动。
+     */
     if (
       seedVersion < 4 &&
       raw !== undefined &&
       !(rawObj && rawObj.leftTools !== undefined) &&
       sameBarEntries(leftTools, []) &&
       sameBarEntries(left, LEGACY_DEFAULT_TOPBAR_LEFT) &&
-      (sameBarEntries(right, []) || legacyAssistantRight)
+      sameBarEntries(right, [])
     ) {
       leftTools = read(DEFAULT_DOCK.topbar.leftTools)
       rightTools = read(DEFAULT_DOCK.topbar.rightTools)
       left = read(DEFAULT_DOCK.topbar.left)
       right = read(DEFAULT_DOCK.topbar.right)
-      if (legacyAssistantRight) right.unshift({ kind: 'cmd', command: 'core.ai/batch' })
     }
     const seen = new Set<string>()
     const keep = (entries: DockEntry[]): DockEntry[] => {
@@ -681,18 +713,6 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     if (!has(dockKey({ kind: 'derived', card: 'library' }))) {
       const at = tab.cards.findIndex((e) => e.kind === 'derived')
       tab.cards.splice(at === -1 ? tab.cards.length : at, 0, { kind: 'derived', card: 'library' })
-    }
-  }
-  if (options.desktop && (dock?.seededDefaults ?? 0) < 2) {
-    const assistant: DockEntry = { kind: 'cmd', command: 'core.ai/batch' }
-    const key = dockKey(assistant)
-    if (
-      !findDock(topbar.leftTools, key) &&
-      !findDock(topbar.rightTools, key) &&
-      !findDock(topbar.left, key) &&
-      !findDock(topbar.right, key)
-    ) {
-      topbar.right.unshift(assistant)
     }
   }
   // 跨侧仍唯一：同一块/派生卡不留在两边；同一侧的不同 tab 可以各摆一份。

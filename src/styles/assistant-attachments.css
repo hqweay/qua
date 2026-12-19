@@ -1,0 +1,118 @@
+/*
+ * 助手附件：加号入口在 composer 的 attachment 槽内，chip/错误/本次发送确认
+ * 在输入区旁独立成块。只用 --ui-* token；禁用态走原生 disabled。
+ */
+.assistant-attachments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.assistant-attachments[hidden] { display: none; }
+.assistant-attachments-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.assistant-attachment-chip {
+  max-width: 100%;
+  min-width: 0;
+}
+.assistant-attachment-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-xs);
+}
+.assistant-attachment-meta {
+  flex: none;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  white-space: nowrap;
+}
+.assistant-attachments-error {
+  color: var(--ui-danger);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  overflow-wrap: anywhere;
+}
+.assistant-attachments-error[hidden] { display: none; }
+
+.assistant-attachment-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  padding: var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-accent);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+}
+.assistant-attachment-confirm[hidden] { display: none; }
+.assistant-attachment-confirm-title {
+  margin: 0;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+  overflow-wrap: anywhere;
+}
+.assistant-attachment-confirm-note,
+.assistant-attachment-confirm-hint {
+  margin: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  overflow-wrap: anywhere;
+}
+.assistant-attachment-confirm-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  max-height: calc(var(--ui-row-h) * 5);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.assistant-attachment-confirm-files li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.assistant-attachment-confirm-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.assistant-attachment-confirm-meta {
+  flex: none;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  white-space: nowrap;
+}
+.assistant-attachment-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+
+.ai-batch .batch-cite-attachment {
+  cursor: default;
+}
+.ai-batch .batch-cite-attachment .batch-cite-tag {
+  flex: 0 1 auto;
+  max-width: 50%;
+}
+.ai-batch .batch-cite-attachment:hover {
+  background: var(--ui-surface);
+  color: var(--ui-text-secondary);
+}

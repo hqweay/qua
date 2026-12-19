@@ -54,7 +54,6 @@ export interface TriggerState {
 }
 
 export interface RetrievalDeps {
-  batchAvailable?: boolean
   ws: Workspace
   kb: MemoryKb
   layers: Layers
@@ -895,7 +894,7 @@ function showMenu(req: MenuRequest): void {
           !(b.command && omitted.has(b.command)) &&
           !(b.submenu && omitted.has(b.submenu)) &&
           // 右键菜单的 AI 动作是配置出来的；一条都没启用就不摆这个空组
-          !(b.submenu === 'blockAi/' && !deps.batchAvailable && aiMenuRecipes().length === 0),
+          !(b.submenu === 'blockAi/' && aiMenuRecipes().length === 0),
       ),
       keyHints(),
     )
@@ -979,10 +978,6 @@ function showMenu(req: MenuRequest): void {
               req.target,
             ),
           )
-          if (deps.batchAvailable) recipes.unshift(stampTarget({
-            id: 'ai-batch', label: t('cmd.ai.batch'), icon: 'lucide:list-checks',
-            group: 'blockAi/1', command: 'core.ai/batch', hint: '',
-          }, req.target))
           return recipes
         }
         const sub = resolveBindings('menu', ctx, { prefix: row.submenu }).filter(

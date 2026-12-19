@@ -241,6 +241,7 @@ const qua = {
     system?: string
     json?: boolean
     temperature?: number
+    reasoning?: string
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
   /** 写／清一条配置的密钥（空串＝清空）；值只往钥匙串去 */
   aiSetSecret: (configId: string, secret: string): Promise<unknown> =>

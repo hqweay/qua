@@ -590,14 +590,7 @@ test('device: 旧默认顶栏六项只迁一次到新默认三区；用户自定
       },
     },
   }, { desktop: true })
-  assert.deepEqual(
-    desktopOld.dock.topbar,
-    {
-      ...DEFAULT_DOCK.topbar,
-      right: [{ kind: 'cmd', command: 'core.ai/batch' }, ...DEFAULT_DOCK.topbar.right],
-    },
-    '旧桌面默认迁到新四区并保留旧助手入口',
-  )
+  assert.deepEqual(desktopOld.dock.topbar, DEFAULT_DOCK.topbar, '旧桌面默认（仅播种过助手）摘助手后同样迁到新默认')
   assert.equal(desktopOld.dock.seededDefaults, 4)
 })
 
@@ -760,28 +753,24 @@ test('device: Web 路径布局不变（缺省不播种、旧设备状态与旧�
   )
 })
 
-test('device: 桌面首次加载播种旧助手一次；保存后再开不重复', async () => {
+test('device: 桌面首次加载不再播种助手；保存后再开仍为空', async () => {
   resetMemoryLocalStorage()
   const lib = fakeLibrary()
   const s = createDeviceStore(createLocalStorageAdapter(freshKey()), lib.port)
   const first = await s.load()
-  const expected = {
-    ...DEFAULT_DOCK.topbar,
-    right: [{ kind: 'cmd' as const, command: 'core.ai/batch' }, ...DEFAULT_DOCK.topbar.right],
-  }
-  assert.deepEqual(first.prefs.dock.topbar, expected, '桌面缺省四区顶栏保留下行右段的旧助手入口')
-  assert.equal(assistantEntriesOf(first.prefs.dock).length, 1)
+  assert.deepEqual(first.prefs.dock.topbar, DEFAULT_DOCK.topbar, '桌面缺省顶栏为新默认三区且不播种助手')
+  assert.equal(assistantEntriesOf(first.prefs.dock).length, 0)
   assert.equal(first.prefs.dock.seededDefaults, 4)
 
   assert.equal((await s.save(first)).ok, true)
   const persisted = JSON.parse(lib.map.get(LIBRARY_STATE_KEY)!) as { dock?: { seededDefaults?: unknown } }
   assert.equal(persisted.dock?.seededDefaults, 4, '播种版本随库侧布局落盘')
   const second = await s.load()
-  assert.equal(assistantEntriesOf(second.prefs.dock).length, 1, '再次打开不得重复播种助手')
-  assert.deepEqual(second.prefs.dock.topbar, expected)
+  assert.equal(assistantEntriesOf(second.prefs.dock).length, 0, '再次打开不得出现助手入口')
+  assert.deepEqual(second.prefs.dock.topbar, DEFAULT_DOCK.topbar)
 })
 
-test('device: 桌面版本 1 升级补助手一次；已有用户入口不重复，已删库卡不复活', async () => {
+test('device: 桌面版本 1 升级不补助手、不复活库卡，用户其它入口保持', async () => {
   resetMemoryLocalStorage()
   const lib = fakeLibrary()
   lib.map.set(LIBRARY_STATE_KEY, JSON.stringify({ dock: versionOneDock(), folded: {} }))
@@ -790,32 +779,101 @@ test('device: 桌面版本 1 升级补助手一次；已有用户入口不重复
   assert.equal(
     upgraded.prefs.dock.left.tabs.some((t) => t.cards.some((e) => e.kind === 'derived' && e.card === 'library')),
     false,
-    '版本 1 用户删掉的库卡不得被新版本播种复活',
+    '版本 1 用户删掉的库卡不得被版本 3 播种复活',
   )
-  const expected = {
-    ...DEFAULT_DOCK.topbar,
-    right: [{ kind: 'cmd' as const, command: 'core.ai/batch' }, ...DEFAULT_DOCK.topbar.right],
-  }
-  assert.deepEqual(upgraded.prefs.dock.topbar, expected, '版本 1 默认顶栏升级为新默认四区并补助手一次')
+  assert.deepEqual(upgraded.prefs.dock.topbar, DEFAULT_DOCK.topbar, '版本 1 默认顶栏升级为新默认三区且不补助手')
   assert.equal(upgraded.prefs.dock.seededDefaults, 4)
   assert.equal((await s.save(upgraded)).ok, true)
-  assert.equal(assistantEntriesOf((await s.load()).prefs.dock).length, 1, '升级保存后再开不重复')
+  assert.equal(assistantEntriesOf((await s.load()).prefs.dock).length, 0, '升级保存后再开仍不播种')
 
   resetMemoryLocalStorage()
   const withEntry = fakeLibrary()
-  const assistant = { kind: 'cmd' as const, command: 'core.ai/batch' }
-  const settings = { kind: 'cmd' as const, command: 'core.settings/open' }
-  const search = { kind: 'cmd' as const, command: 'core.search/open' }
   withEntry.map.set(LIBRARY_STATE_KEY, JSON.stringify({
-    dock: versionOneDock({ leftTools: [], rightTools: [], left: [assistant, settings, search], right: [] }),
+    dock: versionOneDock({
+      left: [
+        { kind: 'cmd', command: 'core.ai/batch' },
+        { kind: 'cmd', command: 'core.settings/open' },
+        { kind: 'cmd', command: 'core.search/open' },
+      ],
+      right: [],
+    }),
     folded: {},
   }))
   const existing = await createDeviceStore(createLocalStorageAdapter(freshKey()), withEntry.port).load()
-  assert.deepEqual(existing.prefs.dock.topbar.left, [assistant, settings, search], '用户已有助手入口保持原样')
-  assert.deepEqual(existing.prefs.dock.topbar.leftTools, [], '旧自定义顶栏红区为空')
-  assert.deepEqual(existing.prefs.dock.topbar.rightTools, [], '旧自定义顶栏上行右端为空')
-  assert.deepEqual(existing.prefs.dock.topbar.right, [], '已有助手入口时不得再补一条')
-  assert.equal(assistantEntriesOf(existing.prefs.dock).length, 1)
+  assert.deepEqual(
+    existing.prefs.dock.topbar.left,
+    [{ kind: 'cmd', command: 'core.settings/open' }, { kind: 'cmd', command: 'core.search/open' }],
+    '旧顶栏助手入口一并摘除，用户其它入口保持原顺序',
+  )
+  assert.deepEqual(existing.prefs.dock.topbar.leftTools, [], '旧自定义顶栏红区为空，不被默认迁移搬动')
+  assert.deepEqual(existing.prefs.dock.topbar.right, [], '不再补助手')
+  assert.equal(assistantEntriesOf(existing.prefs.dock).length, 0)
+})
+
+test('device: 桌面旧版本已播种助手只摘一次，盘内与其它布局保留；版本 3 后再固定不被清理', async () => {
+  resetMemoryLocalStorage()
+  const lib = fakeLibrary()
+  const assistant = { kind: 'cmd' as const, command: 'core.ai/batch' }
+  const settings = { kind: 'cmd' as const, command: 'core.settings/open' }
+  const today = { kind: 'cmd' as const, command: 'core.journal/today' }
+  const shortcut = { kind: 'shortcut' as const, block: 'blk1' }
+  lib.map.set(LIBRARY_STATE_KEY, JSON.stringify({
+    dock: {
+      ...DEFAULT_DOCK,
+      seededDefaults: 2,
+      topbar: {
+        left: [shortcut, settings],
+        right: [
+          today,
+          assistant,
+          { kind: 'tray', id: 't1', title: '组', cards: [assistant, { kind: 'cmd', command: 'core.search/open' }] },
+          { kind: 'tray', id: 't2', cards: [assistant] },
+        ],
+      },
+    },
+    folded: {},
+  }))
+  const s = createDeviceStore(createLocalStorageAdapter(freshKey()), lib.port)
+  const upgraded = await s.load()
+  assert.deepEqual(
+    upgraded.prefs.dock.topbar.leftTools,
+    [],
+    '旧自定义顶栏红区为空',
+  )
+  assert.deepEqual(
+    upgraded.prefs.dock.topbar.left,
+    [shortcut, settings],
+    '左段完全保留',
+  )
+  assert.deepEqual(
+    upgraded.prefs.dock.topbar.right,
+    [
+      today,
+      { kind: 'tray', id: 't1', title: '组', cards: [{ kind: 'cmd', command: 'core.search/open' }] },
+    ],
+    '只摘助手条目：右段其它入口、盘内其它成员与非空盘保留，空盘一并收走',
+  )
+  assert.equal(assistantEntriesOf(upgraded.prefs.dock).length, 0)
+  assert.equal(upgraded.prefs.dock.seededDefaults, 4)
+
+  const readded = normalizePrefs({
+    dock: {
+      ...upgraded.prefs.dock,
+      topbar: { ...upgraded.prefs.dock.topbar, right: [...upgraded.prefs.dock.topbar.right, assistant] },
+    },
+  }, { desktop: true })
+  assert.deepEqual(
+    readded.dock.topbar.right,
+    [
+      today,
+      { kind: 'tray', id: 't1', title: '组', cards: [{ kind: 'cmd', command: 'core.search/open' }] },
+      assistant,
+    ],
+    '版本 3 之后用户自行固定助手不再被清理',
+  )
+  assert.equal((await s.save(upgraded)).ok, true)
+  const reopened = await s.load()
+  assert.equal(assistantEntriesOf(reopened.prefs.dock).length, 0, '清理结果保存后不会复活')
 })
 
 test('库侧状态：dock/折叠/露面视图/日记栏**只**从库侧读；qua.device 里的旧值不再被读（孤儿化）', async () => {
