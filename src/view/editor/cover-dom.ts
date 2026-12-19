@@ -51,6 +51,20 @@ export interface CoverDomHooks {
   clear?: () => void
 }
 
+/**
+ * **拖拽预览的局部更新**：只把已有封面里的图源换成预览首图（不改 DOM 结构、不换节点）。
+ * 行内管理档在拖动时，替换行或替换封面节点都会让浏览器中断原生拖拽；改属性不会。
+ * 解析仍走 `coverDisplayForView`，非 `ready` 态不做预览（保持原样，松手后由整行重画收口）。
+ */
+export function previewCoverImageIn(root: HTMLElement, block: Block, hooks: CoverDomHooks): void {
+  const display = coverDisplayForView(block, hooks.find, hooks.refView)
+  if (display.state !== 'ready') return
+  const img = root.querySelector<HTMLImageElement>('.blk-cover-img')
+  if (!img) return
+  if (img.getAttribute('src') !== display.url) img.src = display.url
+  img.style.objectPosition = `50% ${display.y}%`
+}
+
 export function coverRowHeightOf(display: CoverDisplay | null): number {
   if (!display || display.state === 'none') return 0
   if (display.state === 'fallback') return COVER_FALLBACK_H + COVER_GAP_H

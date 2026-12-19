@@ -263,8 +263,10 @@ let refBadgeEpoch = 0
 /** 活编辑器登记表：全库口径变了要当场同刷，不能等用户下一次操作撞上重画 */
 const liveEditors = new Set<BlockEditor>()
 
-// 拖拽预览覆盖变了 ⇒ 让画着这块的编辑器重画那一行（封面层自己拥有临时覆盖）
-onCoverPreviewChange((blockId) => repaintBlockInLiveEditors(blockId))
+// 拖拽预览覆盖变了 ⇒ 让画着这块的编辑器只刷新封面节点（不换整行，行内正在拖的东西不被摘掉）
+onCoverPreviewChange((blockId, propId) => {
+  for (const ed of liveEditors) ed.refreshCoverPreview(blockId, propId)
+})
 
 /** 装配层只设一次；闭包读活引用，换库不需要重设 */
 export function setRefBadgeSource(fn: RefBadgeSource): void {
@@ -1997,6 +1999,11 @@ export class BlockEditor {
     this.render.renderBlock(id, keepGutter)
     // 换行 DOM 后立刻校准：若这一行正持有选区，按模型落点放回去；没有合法落点就不留假光标。
     this.settleCaret()
+  }
+
+  /** 封面拖拽预览：只换这一行的 `.blk-cover`，保留行内其余 DOM（含正在拖的缩略图）。 */
+  refreshCoverPreview(id: string, propId: string): void {
+    this.render.refreshCoverPreview(id, propId)
   }
 
   /** 选择态变了：只改已渲染行的 checkbox，不重排内容（光标/滚动/编辑岛都不动） */

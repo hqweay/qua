@@ -14,10 +14,10 @@ interface CoverPreview {
 }
 
 const previews = new Map<string, CoverPreview>()
-const listeners = new Set<(blockId: string) => void>()
+const listeners = new Set<(blockId: string, propId: string) => void>()
 
-/** 注册预览变更的订阅者（视图层用它重画活跃编辑器里的行）；返回退订。 */
-export function onCoverPreviewChange(fn: (blockId: string) => void): () => void {
+/** 注册预览变更的订阅者（视图层用它局部重画这一块的封面）；返回退订。 */
+export function onCoverPreviewChange(fn: (blockId: string, propId: string) => void): () => void {
   listeners.add(fn)
   return () => listeners.delete(fn)
 }
@@ -32,12 +32,12 @@ export function previewCover(blockId: string, propId: string, ref?: string): voi
   if (ref !== undefined && ref !== '') {
     if (current && current.propId === propId && current.ref === ref) return
     previews.set(blockId, { propId, ref })
-    emit(blockId)
+    emit(blockId, propId)
     return
   }
   if (!current || current.propId !== propId) return
   previews.delete(blockId)
-  emit(blockId)
+  emit(blockId, propId)
 }
 
 /** 这一块、这一属性此刻的预览首图（没有覆盖返回 undefined）。 */
@@ -57,6 +57,6 @@ export function coverDisplayForView(
   return coverDisplayOf(block, find, refView, preview)
 }
 
-function emit(blockId: string): void {
-  for (const fn of listeners) fn(blockId)
+function emit(blockId: string, propId: string): void {
+  for (const fn of listeners) fn(blockId, propId)
 }

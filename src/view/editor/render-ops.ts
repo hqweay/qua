@@ -53,6 +53,7 @@ import {
   blockTypeOf,
   CODE_TYPE,
   MATH_TYPE,
+  coverConfigOf,
   isJournalBlock,
 } from '../../core/index.ts'
 import { type GroupHead } from '../../core/model/model.ts'
@@ -66,7 +67,7 @@ import { citeChipOf } from '../../core/views/cite-chip.ts'
 import { t } from '../../core/infra/msg.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
-import { coverRowHeightOf } from './cover-dom.ts'
+import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
 import { coverDisplayForView } from './cover-preview.ts'
 import { spanAt, offsetAtPoint, rangeAtSpan, paintHits, clearHits } from './hit-paint.ts'
 import type { AnnoHitSpan } from './anno-hover.ts'
@@ -1719,21 +1720,7 @@ export class RenderOps {
       return refMetaCache.get(id)
     }
     const subjectRoot = this.isSubjectRoot(r)
-    const cover = subjectRoot
-      ? {
-          find,
-          refView: assetRefView,
-          onAssetError: this.ed.events.onAssetError ?? markAssetMissing,
-          ...(this.ed.events.coverHeight
-            ? { commitHeight: (height: number) => this.ed.events.coverHeight?.(r.block.id, height) }
-            : {}),
-          ...(this.ed.events.coverY ? { commitY: (y: number) => this.ed.events.coverY?.(r.block.id, y) } : {}),
-          ...(this.ed.events.coverConfigure
-            ? { configure: (anchor: HTMLElement) => this.ed.events.coverConfigure?.(r.block.id, anchor) }
-            : {}),
-          ...(this.ed.events.coverClear ? { clear: () => this.ed.events.coverClear?.(r.block.id) } : {}),
-        }
-      : undefined
+    const cover = subjectRoot ? this.coverHooksOf(r.block.id) : undefined
     const el = makeBlockEl(
       r,
       /**
@@ -2099,6 +2086,38 @@ export class RenderOps {
     if (!this.isSubjectRoot(r)) return 0
     const display = coverDisplayForView(r.block, (id) => this.ed.store.find(id), assetRefView)
     return coverRowHeightOf(display)
+  }
+
+  /** 封面层钩子（整行渲染与预览局部刷新共用一份） */
+  private coverHooksOf(id: string): Omit<CoverDomHooks, 'onOuterHeight'> {
+    return {
+      find: (x) => this.ed.store.find(x),
+      refView: assetRefView,
+      onAssetError: this.ed.events.onAssetError ?? markAssetMissing,
+      ...(this.ed.events.coverHeight
+        ? { commitHeight: (height: number) => this.ed.events.coverHeight?.(id, height) }
+        : {}),
+      ...(this.ed.events.coverY ? { commitY: (y: number) => this.ed.events.coverY?.(id, y) } : {}),
+      ...(this.ed.events.coverConfigure
+        ? { configure: (anchor: HTMLElement) => this.ed.events.coverConfigure?.(id, anchor) }
+        : {}),
+      ...(this.ed.events.coverClear ? { clear: () => this.ed.events.coverClear?.(id) } : {}),
+    }
+  }
+
+  /**
+   * 拖拽预览变化：**原地只改已有封面的图源**，不换行也不换节点。
+   * 行内管理档里正在拖的缩略图就住在这一行里——换行或换兄弟节点都会让浏览器中断原生拖拽。
+   */
+  refreshCoverPreview(id: string, propId: string): void {
+    const block = this.ed.store.find(id)
+    const el = this.ed.blockEl(id)
+    const row = this.ed.rowOf(id)
+    if (!block || !el || !row || !this.isSubjectRoot(row)) return
+    if ((coverConfigOf(block)?.prop ?? '') !== propId) return
+    const old = el.querySelector<HTMLElement>(':scope > .blk-cover')
+    if (!old) return
+    previewCoverImageIn(old, block, this.coverHooksOf(id))
   }
 
   /**
