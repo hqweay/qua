@@ -33,7 +33,7 @@ import {
 import { createHttpTransports } from './net/transport.ts'
 import { fetchLinkTitle } from './link-title.ts'
 import { textMenuTemplate } from './context-menu.ts'
-import { parseChromeTheme, TITLEBAR_H } from './window-chrome.ts'
+import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
 import { randomUUID } from 'node:crypto'
@@ -340,8 +340,9 @@ ipcMain.on('kb:locale/set', (_e, locale: unknown) => {
 })
 
 /**
- * 顶栏 token 回送给原生控件条。不设 `color` / `symbolColor` 时，Windows 会在右边缘
- * 画一条自己的灰带，把网页顶栏割成两截；颜色在网页侧现读，壳里不另存调色板。
+ * 顶栏 token 回送给原生控件条。`color` 固定用透明（alpha 0），Windows 不会在右边缘
+ * 画一条自己的灰带，右上角系统按钮背景直接融进网页顶栏；`symbolColor` 在网页侧现读
+ * 顶栏文字色，随主题/系统外观融合，壳里不另存调色板。
  *
  * 同一份载荷还带主题档位，同步到 `nativeTheme.themeSource`：Windows/Linux 上
  * Electron 画的原生菜单（正文选区右键菜单等）按它选亮暗，不同步会与应用暗色主题分叉。
@@ -356,10 +357,10 @@ ipcMain.on('qua:window-chrome', (e, payload: unknown) => {
   if (typeof color !== 'string' || typeof symbolColor !== 'string') return
   if (!cssColor.test(color) || !cssColor.test(symbolColor)) return
   if (process.platform === 'darwin') return
-  // 顶栏在页面缩放下由渲染侧反向补偿、保持基准物理高；控件条高度因此固定不变。
+  // 顶栏在页面缩放下由渲染侧反向补偿、保持基准物理高；控件条高度因此固定不变；背景始终透明。
   BrowserWindow.fromWebContents(e.sender)?.setTitleBarOverlay({
     height: TITLEBAR_H,
-    color,
+    color: TITLEBAR_OVERLAY_COLOR,
     symbolColor,
   })
 })
@@ -534,12 +535,16 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
    *   `trafficLightPosition` 把它按到我们 42px 顶栏的竖中线上。不用 `frame: false`
    *   加自绘按钮：那会丢掉原生的最大化/全屏语义与无障碍，还要自己处理悬停态。
    * · 其它平台：`hidden` 会连最小化/最大化/关闭一起去掉 ⇒ 必须用
-   *   `titleBarOverlay` 把它们找回来，高度与网页顶栏同高；右侧安全区由 CSS 让出。
+   *   `titleBarOverlay` 把它们找回来，高度与网页顶栏同高；背景透明让系统按钮融进顶栏，
+   *   右侧安全区由 CSS 让出。
    */
   const windowChrome =
     process.platform === 'darwin'
       ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 16, y: 15 } }
-      : { titleBarStyle: 'hidden' as const, titleBarOverlay: { height: TITLEBAR_H } }
+      : {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: { height: TITLEBAR_H, color: TITLEBAR_OVERLAY_COLOR },
+        }
 
   const w = new BrowserWindow({
     ...windowChrome,

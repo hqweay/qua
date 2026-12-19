@@ -3324,6 +3324,7 @@ await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进
         rightPinsButtons: [...(rightPins?.querySelectorAll('.pin-btn') ?? [])].map((b) => b.dataset.pinId ?? ''),
         rightPinsAdd: rightPins?.querySelector('.pin-add')?.dataset.icon ?? '',
         centerHead: rect('#center-head'),
+        centerHeadKids: [...(centerHead?.children ?? [])].map((el) => el.id),
         centerPins: rect('#topbar-pins'),
         centerTabs: Boolean(centerHead?.querySelector('#center-tabs')),
         filter: rect('#center-filter'),
@@ -3370,8 +3371,8 @@ await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进
   )
   assert(s.leftTools && s.leftTools.l > s.toggle.r, `红区工具容器应在固定开关之后：${JSON.stringify({ toggle: s.toggle, tools: s.leftTools })}`)
   assert(
-    s.leftAdds === 0 && s.leftMores === 0 && s.greenAdds === 1 && s.tabAddInTopbar && s.tabListInTopbar,
-    `左区不得有添加按钮/占位；下行工具+唯一；第一行页签+与全部页签入口在场：${JSON.stringify({ leftAdds: s.leftAdds, leftMores: s.leftMores, greenAdds: s.greenAdds, tabAdd: s.tabAddInTopbar, tabList: s.tabListInTopbar })}`,
+    s.leftAdds === 0 && s.leftMores === 0 && s.greenAdds === 0 && s.tabAddInTopbar && s.tabListInTopbar,
+    `左区不得有添加按钮/占位；第二行不留工具 +；第一行页签+与全部页签入口在场：${JSON.stringify({ leftAdds: s.leftAdds, leftMores: s.leftMores, greenAdds: s.greenAdds, tabAdd: s.tabAddInTopbar, tabList: s.tabListInTopbar })}`,
   )
   assert(
     s.greenAligns.join(',') ===
@@ -3379,8 +3380,8 @@ await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进
     `下行命令条默认应是搜索/今天/面板（左段）＋设置（右段）：${JSON.stringify(s.greenAligns)}`,
   )
   assert(
-    s.pinOrder.join(',') === 'pin-btn,pin-btn,pin-btn,pin-gap,pin-btn,pin-add,pin-more,pin-drop-caret',
-    `下行工具 + 应排在设置之后、过滤之前：${JSON.stringify(s.pinOrder)}`,
+    s.pinOrder.join(',') === 'pin-btn,pin-btn,pin-btn,pin-gap,pin-btn,pin-more,pin-drop-caret',
+    `第二行命令条无 +、左右两段后只剩更多/落点线：${JSON.stringify(s.pinOrder)}`,
   )
   assert(
     !s.assistantToggle && s.rightPinsButtons.length === 0 && s.rightPinsAdd === 'lucide:ellipsis',
@@ -3397,8 +3398,10 @@ await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进
     `第一行应左对齐真实页签、右端 … 与右槽开关：${JSON.stringify({ tabs: s.tabs, tabAdd: s.tabAdd, rightPins: s.rightPins, rightTools: s.rightTools })}`,
   )
   assert(
-    s.filterParent === 'center-head' && s.filter && s.centerPins && !s.centerTabs && s.centerPins.r <= s.filter.l + 0.5,
-    `第二行编辑器抬头应是下行命令条在左、过滤在最右：${JSON.stringify({ parent: s.filterParent, pins: s.centerPins, filter: s.filter, tabs: s.centerTabs })}`,
+    s.filterParent === 'center-head' && s.filter && s.centerPins && !s.centerTabs &&
+      s.centerHeadKids.join(',') === 'topbar-pins,center-filter' &&
+      s.centerPins.r <= s.filter.l + 0.5,
+    `第二行编辑器抬头应是下行命令条在左、过滤在最右（Web 无助手的子节点顺序）：${JSON.stringify({ parent: s.filterParent, heads: s.centerHeadKids, pins: s.centerPins, filter: s.filter, tabs: s.centerTabs })}`,
   )
 
   // 1440 / 1668 / 840：开关仍在左上，第一行右端固定组贴安全区左侧；第二行工具不出编辑区
@@ -3417,10 +3420,11 @@ await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进
       `${width} 宽：第一行应是页签→上行命令区→右槽开关→安全区且不出界：${JSON.stringify({ tabs: s.tabs, pins: s.rightPins, toggle: s.rightToggle, tools: s.rightTools, rightHead: s.rightHead, topbar: s.topbar, vw: s.vw })}`,
     )
     assert(
-      s.centerHead && s.centerPins && s.filter &&
+      s.centerHead && s.centerPins && s.filter && s.assistantToggle === false &&
+        s.centerHeadKids.join(',') === 'topbar-pins,center-filter' &&
         s.centerPins.r <= s.centerHead.r + 0.5 && s.filter.l >= s.centerHead.l - 0.5 && s.filter.r <= s.centerHead.r + 0.5 &&
         s.centerPins.r <= s.filter.l + 0.5,
-      `${width} 宽：第二行下行命令条与过滤应靠右留在编辑区抬头内：${JSON.stringify({ head: s.centerHead, pins: s.centerPins, filter: s.filter })}`,
+      `${width} 宽：第二行下行命令条与过滤应靠右留在编辑区抬头内：${JSON.stringify({ head: s.centerHead, heads: s.centerHeadKids, pins: s.centerPins, filter: s.filter })}`,
     )
     assert(!s.overflow, `${width} 宽：顶栏与槽不应横向溢出：${JSON.stringify(s)}`)
   }
@@ -3510,23 +3514,25 @@ await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进
   await page.waitForFunction(() => document.body.dataset.dockLeft !== 'closed', null, { timeout: 2000 })
 
   await ctx.close()
-  return '左开关固定 x=10 且不可拖；左区无添加且默认后退/前进；红绿（下行命令条）双向拖放、排序、重载保持；1440/1668/840 第一行页签+…+右槽开关贴安全区左侧，第二行命令条+设置+工具+在过滤左侧，无溢出'
+  return '左开关固定 x=10 且不可拖；左区无添加且默认后退/前进；红绿（下行命令条）双向拖放、排序、重载保持；1440/1668/840 第一行页签+…+右槽开关贴安全区左侧，第二行命令条+设置在过滤左侧且无工具+，无溢出'
 })
 
 /* ---------------------------------------------------------------- A34 */
 
-await check('A34 第一行右端 … 用现有命令选择器添加常用命令：真实可执行、可移除、重启保持；下行 + 仍给下行工具添加', async () => {
+await check('A34 第一行右端 … 添加常用命令：落第二行命令条、设置之后过滤左侧、真实可执行、可移除、重启保持；第二行无 +', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(300)
-  const root = '#topbar-right-pins'
-  const pin = `${root} .pin-btn[data-pin-id="cmd:core.journal/prev"]`
-  assert((await page.locator(`${root} .pin-btn`).count()) === 0, '前置：上行右端默认没有固定命令')
-  assert((await page.locator(`${root} .pin-add`).getAttribute('data-icon')) === 'lucide:ellipsis', '上行右端默认应只有 … 添加入口')
-  assert((await page.locator('#topbar-pins .pin-add').count()) === 1, '下行仍保留下行工具 +')
+  const topRoot = '#topbar-right-pins'
+  const bottomRoot = '#topbar-pins'
+  const pin = `${bottomRoot} .pin-btn[data-pin-id="cmd:core.journal/prev"]`
+  assert((await page.locator(`${topRoot} .pin-btn`).count()) === 0, '前置：第一行右端默认没有固定命令')
+  assert((await page.locator(`${topRoot} .pin-add`).getAttribute('data-icon')) === 'lucide:ellipsis', '第一行右端默认应只有 … 添加入口')
+  assert((await page.locator(`${bottomRoot} .pin-add`).count()) === 0, '第二行不应再有工具 + 添加入口')
+  assert((await page.locator('#topbar-left-tools .pin-add').count()) === 0, '左区不应有添加入口')
 
   // … 点击用现有命令选择器（不是装饰空菜单）
-  await page.locator(`${root} .pin-add`).click()
+  await page.locator(`${topRoot} .pin-add`).click()
   await page.waitForSelector('.layer .layer-list > .layer-item')
   const picker = await page.evaluate(() => ({
     title: document.querySelector('.layer .layer-head')?.textContent ?? '',
@@ -3536,59 +3542,91 @@ await check('A34 第一行右端 … 用现有命令选择器添加常用命令�
   assert(picker.ids.length > 0 && picker.labels.some((s) => s.includes('前一天')), `… 应打开现有命令选择器并列出可用命令：${JSON.stringify(picker)}`)
   assert(
     picker.ids.includes('cmd/core.journal/prev') && !picker.ids.includes('cmd/core.settings/open'),
-    `选择器应列未固定的命令、不重复已在下行命令条里的设置：${JSON.stringify(picker.ids)}`,
+    `选择器应列未固定的命令、不重复已在第二行命令条里的设置：${JSON.stringify(picker.ids)}`,
   )
   await page.locator('.layer-list > .layer-item[data-id="cmd/core.journal/prev"]').click()
   await page.waitForTimeout(250)
-  assert((await page.locator(pin).count()) === 1, '添加后上行右端应出现真实命令按钮')
+  assert((await page.locator(pin).count()) === 1, '添加后第二行命令条应出现真实命令按钮')
   let snap = await page.evaluate(() => window.__qua.snapshot().dock.topbar)
   assert(
-    JSON.stringify(snap.rightTools.map((e) => e.kind === 'cmd' ? e.command : e.kind)) === JSON.stringify(['core.journal/prev']),
-    `添加应写入 prefs.dock.topbar.rightTools：${JSON.stringify(snap)}`,
+    JSON.stringify(snap.right.map((e) => (e.kind === 'cmd' ? e.command : e.kind))) ===
+      JSON.stringify(['core.settings/open', 'core.journal/prev']) &&
+      snap.rightTools.length === 0,
+    `添加应写入 prefs.dock.topbar.right（设置之后）且不写 rightTools：${JSON.stringify(snap)}`,
   )
-  assert((await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.journal/prev"]').count()) === 0, '上行添加不应混入下行命令条')
+  const order = await page.evaluate(() => {
+    const root = document.getElementById('topbar-pins')
+    const filter = document.getElementById('center-filter')
+    const pinEl = root?.querySelector('.pin-btn[data-pin-id="cmd:core.journal/prev"]')
+    const settingsEl = root?.querySelector('.pin-btn[data-pin-id="cmd:core.settings/open"]')
+    const pr = pinEl?.getBoundingClientRect()
+    const sr = settingsEl?.getBoundingClientRect()
+    const fr = filter?.getBoundingClientRect()
+    const rr = root?.getBoundingClientRect()
+    return {
+      rootBeforeFilter: Boolean(root && filter && (root.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      pinBeforeFilter: Boolean(pinEl && filter && (pinEl.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      afterSettings: Boolean(pr && sr && pr.left >= sr.right - 0.5),
+      insideRoot: Boolean(pr && rr && pr.left >= rr.left - 0.5 && pr.right <= rr.right + 0.5),
+      pinRight: pr?.right ?? -1,
+      filterLeft: fr?.left ?? -1,
+      topPinsCount: document.querySelectorAll('#topbar-right-pins .pin-btn').length,
+    }
+  })
+  assert(
+    order.rootBeforeFilter &&
+      order.pinBeforeFilter &&
+      order.afterSettings &&
+      order.insideRoot &&
+      order.pinRight <= order.filterLeft + 0.5 &&
+      order.topPinsCount === 0,
+    `… 添加命令应落第二行命令条、设置之后、过滤左侧，不混入第一行右端：${JSON.stringify(order)}`,
+  )
 
   // 真实可执行：点它走 core.journal/prev，日记日期变化
   const before = await page.evaluate(() => window.__qua.snapshot().journalDate)
   await page.locator(pin).click()
   await page.waitForTimeout(260)
   const ran = await page.evaluate(() => ({ date: window.__qua.snapshot().journalDate, last: window.__qua.snapshot().lastCommand }))
-  assert(ran.last?.name === 'core.journal/prev' && ran.date !== before, `上行命令应真实执行 core.journal/prev：${JSON.stringify({ before, ran })}`)
+  assert(ran.last?.name === 'core.journal/prev' && ran.date !== before, `命令应真实执行 core.journal/prev：${JSON.stringify({ before, ran })}`)
 
   // 重启保持
   await page.waitForTimeout(450)
   await page.reload({ waitUntil: 'load' })
   await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
   await page.waitForTimeout(300)
-  assert((await page.locator(pin).count()) === 1, '重启后上行右端添加的命令应保持')
-  const persisted = await page.evaluate(() => window.__qua.snapshot().dock.topbar.rightTools.map((e) => e.kind === 'cmd' ? e.command : e.kind))
-  assert(JSON.stringify(persisted) === JSON.stringify(['core.journal/prev']), `重启后 rightTools 应保持：${JSON.stringify(persisted)}`)
+  assert((await page.locator(pin).count()) === 1, '重启后第二行命令条添加的命令应保持')
+  const persisted = await page.evaluate(() => window.__qua.snapshot().dock.topbar)
+  assert(
+    JSON.stringify(persisted.right.map((e) => (e.kind === 'cmd' ? e.command : e.kind))) ===
+      JSON.stringify(['core.settings/open', 'core.journal/prev']) &&
+      persisted.rightTools.length === 0,
+    `重启后 right 顺序应保持且 rightTools 仍为空：${JSON.stringify(persisted)}`,
+  )
 
   // 右键可移除，重载后不复活
   await page.locator(pin).click({ button: 'right' })
   await page.waitForTimeout(160)
   const menu = await page.evaluate(() => [...document.querySelectorAll('.layer-list > .layer-item')].map((el) => el.dataset.id ?? ''))
-  assert(menu.includes('bar-remove'), `上行命令右键菜单应有移除：${JSON.stringify(menu)}`)
+  assert(menu.includes('bar-remove'), `命令右键菜单应有移除：${JSON.stringify(menu)}`)
   await page.locator('.layer-list > .layer-item[data-id="bar-remove"]').click()
   await page.waitForTimeout(250)
-  assert((await page.locator(`${root} .pin-btn`).count()) === 0, '移除后上行右端应只剩 … 添加入口')
-  assert((await page.locator(`${root} .pin-add`).count()) === 1, '移除命令后 … 添加入口仍应在')
+  assert((await page.locator(`${bottomRoot} .pin-btn[data-pin-id="cmd:core.journal/prev"]`).count()) === 0, '移除后第二行命令条不再有该命令')
+  assert((await page.locator(`${topRoot} .pin-add`).count()) === 1, '移除命令后第一行 … 添加入口仍应在')
   await page.waitForTimeout(450)
   await page.reload({ waitUntil: 'load' })
   await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
   await page.waitForTimeout(250)
   snap = await page.evaluate(() => window.__qua.snapshot().dock.topbar)
-  assert((await page.locator(`${root} .pin-btn`).count()) === 0 && snap.rightTools.length === 0, `移除应落盘且重载不复活：${JSON.stringify(snap.rightTools)}`)
-
-  // 下行 + 仍打开下行工具选择器（互不混用）
-  await page.locator('#topbar-pins .pin-add').click()
-  await page.waitForSelector('.layer .layer-list > .layer-item')
-  const bottomPicker = await page.evaluate(() => [...document.querySelectorAll('.layer-list > .layer-item')].map((el) => el.dataset.id ?? ''))
-  assert(bottomPicker.includes('cmd/core.journal/prev'), `下行 + 仍给下行工具添加：${JSON.stringify(bottomPicker)}`)
-  await page.keyboard.press('Escape')
+  assert(
+    !snap.right.some((e) => e.kind === 'cmd' && e.command === 'core.journal/prev') &&
+      JSON.stringify(snap.right.map((e) => (e.kind === 'cmd' ? e.command : e.kind))) === JSON.stringify(['core.settings/open']) &&
+      snap.rightTools.length === 0,
+    `移除应落盘且重载不复活：${JSON.stringify(snap)}`,
+  )
 
   await ctx.close()
-  return '上行 … 打开现有选择器→添加 core.journal/prev→真实执行→重载保持→右键移除→重载不复活；下行 + 仍走下行工具添加'
+  return '第一行 … 打开现有选择器→添加 core.journal/prev→写入第二行右段（设置之后、过滤左侧）→真实执行→重载保持→右键移除→重载不复活；第二行无工具 +'
 })
 
 /* ---------------------------------------------------------------- 不适用项 */

@@ -54,10 +54,10 @@
             排序，左槽收起仍可达），其后是左区可拖工具容器 `#topbar-left-tools`（只放可拖工具，
             无添加入口）；中格左对齐真实页签 `#center-tabs`（含关闭与新建页签 +）与全部页签入口，
             右端是上行常用命令区 `#topbar-right-pins`（默认只有 `…` 添加入口，点击用现有命令选择器
-            往上行右端加常用命令，可执行/可移除/重启保持）和右槽开关；最右格只给原生窗口控件安全区
+            往第二行命令条添加常用命令，可执行/可移除/重启保持）和右槽开关；最右格只给原生窗口控件安全区
             留位，不放按钮。
-          · 第二行编辑器抬头 `#center-head` 只放编辑器区右侧工具：AI 助手（桌面版）、可拖命令入口条
-            `#topbar-pins`（左右两段＋下行工具 +，位于设置之后）与当前屏漏斗（过滤）。
+          · 第二行编辑器抬头 `#center-head` 只放编辑器区右侧工具：可拖命令入口条
+            `#topbar-pins`（左右两段＋设置，位于助手左侧）、AI 助手（桌面版，紧贴过滤左侧）与当前屏漏斗（过滤）。
           · 顶栏绝对定位在 #app 顶部：三槽 DOM 与网格不变，各自 padding-top 让位；
             左格宽直接读左槽宽变量，拖手柄、开合槽时左区与左槽永远同宽。
           · 文案为空壳：按钮的 title/aria-label 由 msg.ts 在装配时灌入。
@@ -110,7 +110,7 @@
             （`rootsFor()` 装进编辑器），不存在不可编辑的「标题」位置。
       -->
       <main class="dock" id="dock-center" data-dock="center">
-        <!-- 第二行编辑器抬头：编辑器区靠右依次为 AI 助手（桌面装配层插在 #topbar-pins 前）、可拖命令入口条（含设置与下行工具 +）、当前屏漏斗 -->
+        <!-- 第二行编辑器抬头：编辑器区靠右依次为可拖命令入口条、AI 助手（桌面装配层插在过滤前）、当前屏漏斗 -->
         <div id="center-head" class="center-head">
           <div id="topbar-pins" class="topbar-pins" role="toolbar"></div>
           <button id="center-filter" class="center-filter" type="button" hidden></button>

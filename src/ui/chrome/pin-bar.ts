@@ -37,15 +37,13 @@ export interface PinBarHandlers {
   dropCard: (cardId: string, spot: PinDropSpot) => void
 }
 
-/** 入口条渲染模式：红区/上行右端单段、下行左右两段；可配添加按钮图标与位置 */
+/** 入口条渲染模式：红区/上行右端单段、下行左右两段；可配添加按钮图标 */
 export interface PinBarOpts {
   split?: boolean
-  /** 是否渲染添加按钮；缺省 true（红区显式关掉，不留占位、只靠跨区拖入） */
+  /** 是否渲染添加按钮；缺省 true（红区/第二行显式关掉，不留占位、只靠第一行 `…` 或跨区拖入） */
   add?: boolean
   /** 添加按钮图标（缺省 lucide:plus；上行右端用 lucide:ellipsis 三点） */
   addIcon?: string
-  /** 添加按钮在入口条中的位置：middle（旧默认，左段后）/ end（下行工具 + 在所有入口与设置之后） */
-  addAt?: 'middle' | 'end'
 }
 
 interface PinBarState {
@@ -54,7 +52,6 @@ interface PinBarState {
   hidden: string[]
   split: boolean
   add: boolean
-  addAt: 'middle' | 'end'
 }
 
 const states = new WeakMap<HTMLElement, PinBarState>()
@@ -135,10 +132,17 @@ function spotOf(root: HTMLElement, e: DragEvent, draggedId: string): PinDropSpot
   }
   const gapEl = root.querySelector<HTMLElement>(':scope > .pin-gap')
   const gr = gapEl?.getBoundingClientRect() ?? null
+  let gap = gr ? { left: gr.left, right: gr.right } : null
+  // 第二行没有 + 按钮后右段为空时整条命令条只剩左段宽；把最后一项右半区仍当作右段落点，
+  // 这样拖到末尾仍能落到右段（助手星标左侧），与有右段项时的右缘语义一致。
+  if (gap && items.length > 0 && !items.some((it) => it.align === 'right')) {
+    const last = items.reduce((a, b) => (b.right > a.right ? b : a))
+    gap = { left: last.left, right: Math.max(gr!.right, last.right) }
+  }
   return resolvePinDropSpot({
     x: e.clientX,
     y: e.clientY,
-    gap: gr ? { left: gr.left, right: gr.right } : null,
+    gap,
     items,
     ...(draggedKind ? { draggedKind } : {}),
   })
@@ -297,8 +301,8 @@ function fit(root: HTMLElement): void {
   const right = list.filter((el) => el.dataset.align === 'right')
   const sumL = left.reduce((n, el) => n + widthOf(el), 0)
   const sumR = right.reduce((n, el) => n + widthOf(el), 0)
-  // 子序列：左入口 + 更多（可选） + 左入口 + 空白带 + 右入口；add/more 在空白带左侧
-  const allWidth = sumL + sumR + addW + gap * (left.length + right.length + 1)
+  // 子序列：左入口 + 空白带 + 右入口 +（可选 add）+ 更多
+  const allWidth = sumL + sumR + addW + gap * (left.length + right.length + addCount)
   if (allWidth <= total + 0.5) {
     state.hidden = []
     moreBtn.hidden = true
@@ -306,7 +310,7 @@ function fit(root: HTMLElement): void {
   }
   // 右段优先保（它贴右缘，是中段收窄时最不该消失的一列）
   let keepR = 0
-  let used = addW + moreW + gap * 2 // add、more、空白带各自的一条间缝
+  let used = addW + moreW + gap * (1 + addCount) // 空白带、可选 add、更多彼此的间缝
   for (const el of right) {
     const w = widthOf(el)
     if (used + w + gap > total + 0.5) break
@@ -342,14 +346,12 @@ export function renderPinBar(
   ensureWired(root)
   const split = opts.split !== false
   const showAdd = opts.add !== false
-  const addAt = opts.addAt === 'end' ? 'end' : 'middle'
   const state: PinBarState = {
     handlers,
     items: new Map(items.map((it) => [it.id, it])),
     hidden: states.get(root)?.hidden ?? [],
     split,
     add: showAdd,
-    addAt,
   }
   states.set(root, state)
 
@@ -425,10 +427,8 @@ export function renderPinBar(
     if (split && item.align === 'right') right.push(el)
     else left.push(el)
   }
-  if (split && state.addAt === 'end') {
+  if (split) {
     desired.push(...left, gapEl!, ...right, ...(addBtn ? [addBtn] : []), moreBtn, caretEl)
-  } else if (split) {
-    desired.push(...left, ...(addBtn ? [addBtn] : []), moreBtn, gapEl!, ...right, caretEl)
   } else {
     desired.push(...left, ...(addBtn ? [addBtn] : []), moreBtn, caretEl)
   }

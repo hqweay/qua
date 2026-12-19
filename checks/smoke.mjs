@@ -1061,6 +1061,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
       tabListInBar: Boolean(document.querySelector('#topbar .topbar-tabs #center-tab-list')),
       filterInBar: Boolean(document.querySelector('#topbar #center-filter')),
       centerPins: Boolean(document.querySelector('#dock-center #center-head #topbar-pins')),
+      centerHeadKids: [...(document.querySelector('#dock-center #center-head')?.children ?? [])].map((el) => el.id),
       topRightPins: {
         exists: Boolean(document.querySelector('#topbar #topbar-right-pins')),
         addIcon: document.querySelector('#topbar-right-pins .pin-add')?.dataset.icon ?? '',
@@ -1115,6 +1116,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   assert(shape.tabsInBar && shape.tabAddInBar && shape.tabListInBar, '真实页签（关闭/新建 +）与全部页签入口应在第一行顶栏左对齐')
   assert(!shape.tabsInHead, '页签已上移第一行，不再住中心列抬头')
   assert(shape.filterInHead && !shape.filterInBar && shape.centerPins, '过滤留在第二行编辑器抬头最右，可拖命令条也在第二行')
+  assert(shape.centerHeadKids.join(',') === 'topbar-pins,center-filter', `Web 第二行子节点顺序应为命令条→过滤：${JSON.stringify(shape.centerHeadKids)}`)
   assert(
     shape.topRightPins.exists && shape.topRightPins.addIcon === 'lucide:ellipsis' && shape.topRightPins.pins === 0,
     `第一行右端常用命令区默认应只有 … 添加入口：${JSON.stringify(shape.topRightPins)}`,
@@ -1139,7 +1141,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   }
   assert(shape.leftPins.length === 2, `红区默认应只有后退/前进：${JSON.stringify(shape.leftPins)}`)
   assert(!shape.leftToolsAdd && !shape.leftToolsMore, `红区不得有添加按钮或可见更多占位：${JSON.stringify({ add: shape.leftToolsAdd, more: shape.leftToolsMore })}`)
-  assert(shape.pinAdd && shape.tabAdd, '下行工具+应留在第二行入口条，页签+在第一行页签条内')
+  assert(!shape.pinAdd && shape.tabAdd, '第二行不再有工具 +，页签 + 仍在第一行页签条内')
   assert(
     shape.rightTools.parent.includes('topbar-main') &&
       shape.rightTools.buttons.join(',') === 'dock-right-collapse' &&
@@ -1167,7 +1169,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   const forwardPin = shape.leftPins.find((p) => p.id === 'cmd:core.history/forward')
   assert(backPin?.disabled !== 'true', '刚导航过一屏，后退应可用')
   assert(forwardPin?.disabled === 'true', '没有前进历史时前进应置灰')
-  assert(shape.pinAdd, '入口条应有添加入口')
+  assert(!shape.pinAdd, '第二行入口条不应再有 + 添加入口')
   assert(shape.filterBtn && !shape.filterOpen, '漏斗按钮在中心列抬头、浮层默认收起')
 
   // 槽开关是真接线：**真实点击**一下，body 的开关位要翻面（只换图标、handler 没调回调用例逮不到）
@@ -1185,7 +1187,7 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   const rows = await page.evaluate(() => document.querySelectorAll('.layer-item').length)
 
   await ctx.close()
-  return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；左开关固定 x=${shape.leftToggle.x}、左区后退/前进无添加；第一行页签+…+右槽开关、第二行命令条+过滤；点命令面板开出 ${rows} 行`
+  return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；左开关固定 x=${shape.leftToggle.x}、左区后退/前进无添加；第一行页签+…+右槽开关、第二行命令条+过滤（无 +）；点命令面板开出 ${rows} 行`
 })
 
 await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左右槽与顶栏共用可固定目录（含自动化/AI）', async () => {
@@ -1195,11 +1197,12 @@ await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左
   const before = await page.evaluate(() => ({
     glyphs: document.querySelectorAll('#topbar-pins .pin-btn-glyph').length,
     add: Boolean(document.querySelector('#topbar-pins .pin-add')),
+    rightAdd: Boolean(document.querySelector('#topbar-right-pins .pin-add')),
   }))
   assert(before.glyphs === 0, '顶栏入口只画图标，不挂截取文本')
-  assert(before.add, '入口条应有添加入口')
+  assert(!before.add && before.rightAdd, '第二行不再有 + 添加入口，第一行 … 添加入口仍在')
 
-  // 把「设置」拖到入口条右侧：右段对齐并记住（下行工具 + 在设置之后）
+  // 把「设置」拖到入口条右侧：右段对齐并记住（无工具 +）
   const root = page.locator('#topbar-pins')
   const box = await root.boundingBox()
   await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]').dragTo(root, {
@@ -1211,21 +1214,24 @@ await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左
     const r = pins.getBoundingClientRect()
     const el = pins.querySelector('.pin-btn[data-pin-id="cmd:core.settings/open"]')
     const b = el?.getBoundingClientRect()
-    const add = pins.querySelector(':scope > .pin-add')?.getBoundingClientRect()
+    const visible = [...pins.querySelectorAll(':scope > .pin-btn:not([hidden])')]
+    const last = visible[visible.length - 1]
+    const filter = document.getElementById('center-filter')?.getBoundingClientRect()
     return {
       align: el?.dataset.align,
       rightGap: b ? Math.round(r.right - b.right) : -1,
-      settingsBeforeAdd: Boolean(b && add && b.right <= add.left + 0.5),
-      addGap: b && add ? Math.round(add.left - b.right) : -1,
+      isLastVisible: Boolean(el && last === el),
+      lastId: last?.dataset.pinId ?? '',
+      beforeFilter: Boolean(b && filter && b.right <= filter.left + 0.5),
     }
   })
   assert(
-    moved.align === 'right' && moved.settingsBeforeAdd && moved.addGap >= 0 && moved.addGap <= 24,
-    `拖到右侧应落右段并排在设置后、下行工具 + 前：${JSON.stringify(moved)}`,
+    moved.align === 'right' && moved.isLastVisible && moved.lastId === 'cmd:core.settings/open' && moved.beforeFilter,
+    `拖到右侧应落右段并成为过滤前最后一颗：${JSON.stringify(moved)}`,
   )
 
-  // 添加入口：两侧共用可固定目录——命令、手动自动化、AI 配方
-  await page.click('#topbar-pins .pin-add')
+  // 添加入口：第一行 … 与两侧共用可固定目录——命令、手动自动化、AI 配方；新命令落第二行
+  await page.click('#topbar-right-pins .pin-add')
   await page.waitForTimeout(150)
   const pinRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
   assert(pinRows.some((s) => s.includes('收尾')), `顶栏选择器应列出自动化：${JSON.stringify(pinRows)}`)

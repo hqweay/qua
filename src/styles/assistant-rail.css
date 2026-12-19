@@ -1,6 +1,8 @@
 /*
- * 助手入口回第二行编辑器抬头（`#center-head`），激活态只表达「当前视图在槽或标签页可见」。
- * 右槽共享面板的宽度与开关都由右槽自己的槽列/手柄承担，这里不再改 #app 宽度。
+ * 助手入口回到第二行编辑器抬头（`#center-head`，紧贴过滤按钮左侧，可拖命令入口条在左边），不再有常驻轨道。
+ * `--assistant-panel-width` 由 `ui/overlay/ai-batch.ts` 写在 body：
+ * 宽屏并排时＝实际面板宽，收起、展开覆盖或窄窗覆盖时为 0px；
+ * `#app` 只让出面板这一段宽，`#topbar` 保持窗口整宽（不缩窄系统窗口控件区）。
  */
 #center-head [data-assistant-toggle][data-active='1'],
 #center-head [data-assistant-toggle][data-active='1']:hover {

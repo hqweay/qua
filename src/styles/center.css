@@ -61,8 +61,8 @@
   display: none;
 }
 /* ---------------------------------------------------------- 第二行编辑器抬头
-   编辑器区靠右依次为：AI 助手（桌面版，装配层插在 #topbar-pins 前）、可拖命令入口条
-   #topbar-pins（原左右两段＋设置＋下行工具 +）、当前屏漏斗。页签已上移到第一行顶栏。 */
+   编辑器区靠右依次为：可拖命令入口条 #topbar-pins（左右两段）、AI 助手（桌面版，装配层插在
+   过滤前）、当前屏漏斗。背景保持透明，不遮住正文纸面。 */
 .center-head {
   flex: 0 0 auto;
   display: flex;
@@ -71,11 +71,12 @@
   gap: var(--ui-gap-2);
   height: var(--ui-row-h);
   padding: 0 var(--ui-gap-4);
-  background: var(--ui-surface);
+  background: transparent;
 }
-/* 下行命令条按内容靠右成组，空间不足时收缩进「更多」；不抢满整行 */
+/* 下行命令条占满助手左侧剩余空间、内容靠右成组：整个星标左侧都是可拖入落点，窄时仍可收缩 */
 .center-head > .topbar-pins {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
+  justify-content: flex-end;
   min-width: 0;
 }
 .center-head > .center-filter {
@@ -175,7 +176,7 @@
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 助手入口回到第二行编辑器抬头（#topbar-pins 左侧）；展开态与顶栏开关同一条静默强调 */
+/* 助手入口第二行编辑器抬头（紧贴过滤左侧，命令入口条在它左边）；展开态与顶栏开关同一条静默强调 */
 .center-head > [data-assistant-toggle] {
   flex: 0 0 auto;
 }

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   TITLEBAR_H,
+  TITLEBAR_OVERLAY_COLOR,
   chromePayloadKey,
   normalizePageZoom,
   pageZoomCssVars,
@@ -57,9 +58,15 @@ test('非法或越界的缩放值退回 100% / 收进 0.25–5，不产生零或
   assert.equal(normalizePageZoom(10), 5)
 })
 
-test('主进程控件条高度固定为 TITLEBAR_H（不随 zoomFactor 放大）', () => {
+test('主进程控件条高度固定为 TITLEBAR_H（不随 zoomFactor 放大）且背景透明可随主题融合', () => {
   const main = read('../electron/main.ts')
-  assert.match(main, /setTitleBarOverlay\(\{\s*height:\s*TITLEBAR_H,/, '窗口 chrome 回送应把控件条高度固定为 TITLEBAR_H')
+  const preload = read('../electron/preload.ts')
+  const chrome = read('../electron/window-chrome.ts')
+  assert.equal(TITLEBAR_OVERLAY_COLOR, 'rgba(0, 0, 0, 0)')
+  assert.match(chrome, /TITLEBAR_OVERLAY_COLOR\s*=\s*'rgba\(0, 0, 0, 0\)'/, '透明底色常量应 alpha 0')
+  assert.match(main, /setTitleBarOverlay\(\{\s*height:\s*TITLEBAR_H,\s*color:\s*TITLEBAR_OVERLAY_COLOR,/, '窗口 chrome 回送应把控件条高度固定为 TITLEBAR_H 且背景透明')
+  assert.match(main, /titleBarOverlay:\s*\{\s*height:\s*TITLEBAR_H,\s*color:\s*TITLEBAR_OVERLAY_COLOR\s*\}/, '建窗初始 titleBarOverlay 也应背景透明')
+  assert.match(preload, /const color = TITLEBAR_OVERLAY_COLOR/, 'preload 回送透明底色而不是 body 背景色')
   assert.doesNotMatch(main, /titlebarOverlayHeight|height:\s*Math\.(round|ceil)\(/, '控件条高度不应再按 zoomFactor 计算')
 })
 
@@ -140,7 +147,7 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert(leftToggle >= 0, '左槽开关应住顶栏左区 #dock-left-head（槽收起仍在顶栏里）')
   assert(leftTools > leftToggle, '左区工具容器 #topbar-left-tools 应在固定左开关之后')
   assert(!leftHead.includes('id="topbar-pins"'), '固定左开关与左区容器不混进入口条排序')
-  assert(!leftHead.includes('pin-add'), '左区不再有添加入口（+ 只在第二行入口条）')
+  assert(!leftHead.includes('pin-add'), '左区不再有添加入口（第二行也不留 +，只保留第一行 …）')
 
   const topbarMain = html.slice(html.indexOf('class="topbar-main"'), html.indexOf('id="dock-right-head"'))
   const tabs = topbarMain.indexOf('class="topbar-tabs"')
@@ -161,12 +168,12 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert(centerHead.includes('id="center-filter"'), '过滤留在第二行编辑器抬头最右')
   assert(!centerHead.includes('id="center-tabs"'), '页签已上移第一行，不再住 #center-head')
   assert(!centerHead.includes('id="dock-right-collapse"'), '右槽开关留在第一行，不再住 #center-head')
-  assert(!centerHead.includes('data-assistant-toggle'), '助手入口由装配层插入 #center-head 的 #topbar-pins 前，不在模板里写死')
+  assert(!centerHead.includes('data-assistant-toggle'), '助手入口由装配层插入 #center-head 的 #center-filter 前，不在模板里写死')
   assert(
     main.includes("document.getElementById('center-head')") &&
-      main.includes("document.getElementById('topbar-pins')") &&
-      main.includes('pins.before(toggle)'),
-    '桌面助手入口应插在第二行 #center-head 的 #topbar-pins 左侧（Web 不创建）',
+      main.includes("document.getElementById('center-filter')") &&
+      main.includes('filter.before(toggle)'),
+    '桌面助手入口应插在第二行 #center-head 的 #center-filter 左侧（命令条在左、星标紧贴过滤；Web 不创建）',
   )
 
   assert.match(
@@ -191,15 +198,21 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(shell, /\.topbar-tabs\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;/, '第一行页签区占满中部剩余宽度')
   assert.match(shell, /#topbar \.center-tab,[\s\S]*?-webkit-app-region:\s*no-drag;/, '页签搬进顶栏后逐个标回 no-drag（空白仍可拖窗）')
   assert.match(shell, /\.topbar-pins,\s*\.topbar-right-pins\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;/, '下行命令条与上行右端命令条都不抢满宽、可收缩')
-  assert.match(shell, /\.center-head \.pin-gap\s*\{\s*flex:\s*0 0 0;/, '下行命令条空白带不撑开，设置与工具 + 成组靠右')
+  assert.match(shell, /\.center-head \.pin-gap\s*\{\s*flex:\s*0 0 0;/, '下行命令条空白带不撑开，左右两段按内容成组靠右')
   assert.match(shell, /\.topbar-right-tools\s*\{[^}]*flex:\s*0 0 auto;[^}]*height:\s*100%;/, '第一行右端右槽开关不参与伸缩、贴安全区左侧')
-  assert.match(center, /\.center-head\s*\{[^}]*justify-content:\s*flex-end;/, '第二行编辑器抬头工具靠右成组')
-  assert.match(center, /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*0 1 auto;/, '下行可拖命令条按内容靠右、不抢满整行')
+  assert.match(center, /\.center-head\s*\{[^}]*justify-content:\s*flex-end;[^}]*background:\s*transparent;/, '第二行编辑器抬头工具靠右成组且背景透明')
+  assert.match(center, /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*1 1 auto;[^}]*justify-content:\s*flex-end;/, '下行可拖命令条占满助手左侧剩余宽度且内容靠右成组')
   assert.match(center, /\.center-head\s*>\s*\.center-filter\s*\{[^}]*flex:\s*0 0 auto;/, '过滤留在第二行最右')
   assert.match(center, /\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{/, '助手入口回到第二行编辑器抬头')
   assert.doesNotMatch(center, /\.center-head\s*>\s*\.dock-toggle\s*\{/, '中心列抬头不再管右槽开关')
   assert.match(assistantRail, /#center-head \[data-assistant-toggle\]\[data-active='1'\]/, '助手入口激活态挂第二行编辑器抬头')
   assert.doesNotMatch(assistantRail, /#topbar \[data-assistant-toggle\]/, '助手入口样式不再挂第一行顶栏')
+  const dockUi = read('../src/ui/dock/dock.ts')
+  assert.match(dockUi, /icon:\s*'lucide:panel-left'/, '左槽展开态用无箭头的实线面板图标')
+  assert.match(dockUi, /icon:\s*'lucide:panel-left-dashed'/, '左槽收起态用无箭头的虚线面板图标')
+  assert.match(dockUi, /icon:\s*'lucide:panel-right'/, '右槽展开态用无箭头的实线面板图标')
+  assert.match(dockUi, /icon:\s*'lucide:panel-right-dashed'/, '右槽收起态用无箭头的虚线面板图标')
+  assert.doesNotMatch(dockUi, /panel-(?:left|right)-(?:close|open)/, '槽开关不再使用带 < / > 箭头的面板图标')
   assert.match(chrome, /leftToolsEl:\s*HTMLElement/, 'Chrome 装配接口暴露左区工具容器供装配层填充')
   assert.match(chrome, /rightPinsEl:\s*HTMLElement/, 'Chrome 装配接口暴露第一行右端常用命令容器')
   assert.match(chrome, /const leftToolsEl = must\('topbar-left-tools'\)/, 'Chrome 构造时自持左区工具容器')

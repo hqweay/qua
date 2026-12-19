@@ -1960,7 +1960,7 @@ export function setupDocks(deps: DocksDeps) {
         activate: (id, e) => activateBarEntry(id, e),
         openTray: (id, el) => openBarTray(id, el),
         menu: (id, anchor, el) => showBarMenu(id, anchor, el),
-        add: (el) => openBarPicker(el, 'rightTools'),
+        add: (el) => openBarPicker(el, 'right'),
         more: (ids, el) => openBarMore(ids, el),
         reorder: (draggedId, spot) => moveBarEntry(draggedId, singleZoneSpot(spot, 'rightTools')),
         dropCard: (payload, spot) => dropCardOnBar(payload, singleZoneSpot(spot, 'rightTools')),
@@ -1979,11 +1979,11 @@ export function setupDocks(deps: DocksDeps) {
       activate: (id, e) => activateBarEntry(id, e),
       openTray: (id, el) => openBarTray(id, el),
       menu: (id, anchor, el) => showBarMenu(id, anchor, el),
-      add: (el) => openBarPicker(el, 'left'),
+      add: (el) => openBarPicker(el, 'right'),
       more: (ids, el) => openBarMore(ids, el),
       reorder: (draggedId, spot) => moveBarEntry(draggedId, spot),
       dropCard: (payload, spot) => dropCardOnBar(payload, spot),
-    }, { split: true, addAt: 'end' })
+    }, { split: true, add: false })
   }
 
   /** 从入口条摘一枚条目（顶层或组内）；组空了连组一起摘 */

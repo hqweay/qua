@@ -675,18 +675,18 @@ export function mountDockSlot(
 
 /**
  * 开关图标画**点击后的动作**（与 tooltip / aria-label 同义）：
- * 开着 ＝ panel-*-close（收起），收着 ＝ panel-*-open（展开）。
- * 用 lucide 的线性面板图标（左右镜像），不再用易读成「前进/后退」的双箭头。
+ * 开着＝实线面板（panel-left/right），收着＝虚线面板（panel-left-dashed/right-dashed）。
+ * 用无箭头的面板剪影，避免读成「前进/后退」的双箭头。
  */
 function slotToggleSpec(side: 'left' | 'right', open: boolean): { icon: string; fallback: IconName } {
   if (side === 'left') {
     return open
-      ? { icon: 'lucide:panel-left-close', fallback: 'panel-left-close' }
-      : { icon: 'lucide:panel-left-open', fallback: 'panel-left-open' }
+      ? { icon: 'lucide:panel-left', fallback: 'panel-left' }
+      : { icon: 'lucide:panel-left-dashed', fallback: 'panel-left-dashed' }
   }
   return open
-    ? { icon: 'lucide:panel-right-close', fallback: 'panel-right-close' }
-    : { icon: 'lucide:panel-right-open', fallback: 'panel-right-open' }
+    ? { icon: 'lucide:panel-right', fallback: 'panel-right' }
+    : { icon: 'lucide:panel-right-dashed', fallback: 'panel-right-dashed' }
 }
 
 /** 槽此刻开还是收：读 `body[data-dock-*]`（`applyDockVisibility` 是唯一写点） */

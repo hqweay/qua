@@ -7181,7 +7181,7 @@ ed.events.mounted = () => {
   renderMounts()
 }
 
-/** 桌面助手入口：住第二行编辑器抬头右端（可拖命令入口条左侧），只切换同一会话的可见性，开新会话仍走命令入口。 */
+/** 桌面助手入口：住第二行编辑器抬头、紧贴过滤按钮左侧（命令入口条在它左边），只切换同一会话的可见性，开新会话仍走命令入口。 */
 function mountAssistantToggle(): void {
   if (!LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return
   const head = document.getElementById('center-head')
@@ -7222,9 +7222,9 @@ function mountAssistantToggle(): void {
     assistant.refresh()
     paint(assistant.state())
   }).observe(document.body, { attributes: true, attributeFilter: ['data-dock-right'] })
-  const pins = document.getElementById('topbar-pins')
-  if (pins && pins.parentElement === head) pins.before(toggle)
-  else head.prepend(toggle)
+  const filter = document.getElementById('center-filter')
+  if (filter && filter.parentElement === head) filter.before(toggle)
+  else head.append(toggle)
 }
 
 /** `index.html` 里只剩空壳：用户可见文案一律在启动时从字典灌进去 */

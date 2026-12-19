@@ -2680,7 +2680,7 @@ await check('E18b 原生控件条颜色回送且原生菜单主题跟随档位�
       const body = document.body
       const topbar = document.getElementById('topbar')
       return {
-        color: getComputedStyle(body).backgroundColor,
+        color: 'rgba(0, 0, 0, 0)',
         symbolColor: getComputedStyle(topbar ?? body).color,
         theme: body.dataset.theme,
       }
@@ -2699,9 +2699,9 @@ await check('E18b 原生控件条颜色回送且原生菜单主题跟随档位�
     }, expected)
     assert(
       seen.ok,
-      `换到 ${mode} 档后应回送解析后的顶栏颜色与档位：期望 ${JSON.stringify(expected)}，实收 ${JSON.stringify(seen.all)}`,
+      `换到 ${mode} 档后应回送透明控件条底色、顶栏符号色与档位：期望 ${JSON.stringify(expected)}，实收 ${JSON.stringify(seen.all)}`,
     )
-    seenModes.push(`${mode}(${expected.color})`)
+    seenModes.push(`${mode}(${expected.symbolColor})`)
   }
 
   // 初始加载：暗色档已落设备偏好时，重开窗口后 preload 首次发送就要把主进程同步成 dark
@@ -2879,8 +2879,17 @@ await check('E18c 两行顶栏缩放安全：第一行左开关/红区/页签/�
         filterParent: centerFilter?.parentElement?.id ?? '',
         centerHasTabs: Boolean(centerHead?.querySelector('#center-tabs')),
         topHasAssistant: Boolean(document.querySelector('#topbar [data-assistant-toggle]')),
+        centerHeadBg: centerHead ? getComputedStyle(centerHead).backgroundColor : '',
         leftAdds: document.querySelectorAll('#topbar-left-tools .pin-add').length,
         bottomAdds: document.querySelectorAll('#topbar-pins .pin-add').length,
+        leftToggleIcon: leftBtn?.dataset.icon ?? '',
+        leftToggleLabel: leftBtn?.getAttribute('aria-label') ?? '',
+        leftToggleTip: leftBtn?.dataset.tip ?? '',
+        leftToggleExpanded: leftBtn?.getAttribute('aria-expanded') ?? '',
+        rightToggleIcon: rightBtn?.dataset.icon ?? '',
+        rightToggleLabel: rightBtn?.getAttribute('aria-label') ?? '',
+        rightToggleTip: rightBtn?.dataset.tip ?? '',
+        rightToggleExpanded: rightBtn?.getAttribute('aria-expanded') ?? '',
         leftHead: rect(leftHead),
         rightHead: rect(rightHead),
         leftDock: rect(leftDock),
@@ -2961,26 +2970,50 @@ await check('E18c 两行顶栏缩放安全：第一行左开关/红区/页签/�
       }
     }
     check(near(s.contentTop, 42, 1), `槽内容起点=${s.contentTop.toFixed(2)}≠42`)
-    // 第二行：助手 → 下行命令条（含设置→工具+）→ 过滤，全部靠右留在 #center-head 与视口内
+    // 第二行：下行命令条（无工具 +）→ 助手 → 过滤，全部靠右留在 #center-head 与视口内
     check(!s.topHasAssistant && !s.centerHasTabs, '助手入口不得留在第一行；页签不得回第二行')
     check(
       s.centerHead && s.bottomPins && s.centerFilter && s.filterParent === 'center-head' &&
-        s.centerHeadKids.map((k) => k.id).join(',') === 'assistant-toggle,topbar-pins,center-filter',
-      `第二行顺序应为助手→可拖命令条→过滤：${JSON.stringify(s.centerHeadKids)}`,
+        s.centerHeadKids.map((k) => k.id).join(',') === 'topbar-pins,assistant-toggle,center-filter',
+      `第二行顺序应为可拖命令条→助手→过滤：${JSON.stringify(s.centerHeadKids)}`,
     )
     check(
       s.centerHead && s.assistantBtn && s.bottomPins && s.centerFilter &&
-        s.assistantBtn.l >= s.centerHead.l - 0.5 && s.bottomPins.l >= s.assistantBtn.r - 0.5 &&
-        s.bottomPins.r <= s.centerFilter.l + 0.5 && s.centerFilter.r <= s.centerHead.r + 0.5 &&
+        s.bottomPins.l >= s.centerHead.l - 0.5 && s.bottomPins.r <= s.assistantBtn.l + 0.5 &&
+        s.assistantBtn.r <= s.centerFilter.l + 0.5 && s.centerFilter.r <= s.centerHead.r + 0.5 &&
         s.centerFilter.r <= s.layoutW * factor + 0.5,
-      `第二行助手/命令条/过滤应依次靠右在编辑区抬头内：${JSON.stringify({ head: s.centerHead, assistant: s.assistantBtn, pins: s.bottomPins, filter: s.centerFilter, vw: s.layoutW * factor })}`,
+      `第二行命令条/助手/过滤应依次靠右在编辑区抬头内：${JSON.stringify({ head: s.centerHead, assistant: s.assistantBtn, pins: s.bottomPins, filter: s.centerFilter, vw: s.layoutW * factor })}`,
     )
     check(
-      s.bottomPinsOrder.join(',') === 'pin-btn,pin-btn,pin-btn,pin-gap,pin-btn,pin-add,pin-more,pin-drop-caret' &&
-        s.gear && s.bottomPins && s.gear.l >= s.bottomPins.l - 0.5 && s.gear.r <= s.bottomPins.r + 0.5,
-      `下行工具 + 应在设置之后、过滤之前：${JSON.stringify({ order: s.bottomPinsOrder, gear: s.gear, pins: s.bottomPins })}`,
+      near(s.assistantBtn.l - s.bottomPins.r, s.gap2 * factor, 1.5) &&
+        near(s.centerFilter.l - s.assistantBtn.r, s.gap2 * factor, 1.5),
+      `助手星标应紧贴命令条右侧与过滤左侧（物理 gap=${s.gap2 * factor}）：${JSON.stringify({ pins: s.bottomPins, assistant: s.assistantBtn, filter: s.centerFilter })}`,
     )
-    check(s.bottomAdds === 1, `下行工具 + 应唯一存在：${s.bottomAdds}`)
+    check(
+      s.bottomPinsOrder.join(',') === 'pin-btn,pin-btn,pin-btn,pin-gap,pin-btn,pin-more,pin-drop-caret' &&
+        s.gear && s.bottomPins && s.gear.l >= s.bottomPins.l - 0.5 && s.gear.r <= s.bottomPins.r + 0.5,
+      `下行命令条无工具 +，设置仍在右段：${JSON.stringify({ order: s.bottomPinsOrder, gear: s.gear, pins: s.bottomPins })}`,
+    )
+    check(s.bottomAdds === 0, `第二行不应再有工具 + 添加入口：${s.bottomAdds}`)
+    check(
+      s.centerHeadBg === 'transparent' || s.centerHeadBg === 'rgba(0, 0, 0, 0)',
+      `第二行编辑器抬头背景应始终透明：${s.centerHeadBg}`,
+    )
+    const leftClosed = s.dockLeft === 'closed'
+    const rightClosed = s.dockRight === 'closed'
+    check(
+      s.leftToggleIcon === (leftClosed ? 'lucide:panel-left-dashed' : 'lucide:panel-left') &&
+        s.rightToggleIcon === (rightClosed ? 'lucide:panel-right-dashed' : 'lucide:panel-right'),
+      `左右槽开关应使用无箭头的面板剪影（开实线/收虚线）：${JSON.stringify({ left: s.leftToggleIcon, right: s.rightToggleIcon, dockLeft: s.dockLeft, dockRight: s.dockRight })}`,
+    )
+    check(
+      [s.leftToggleLabel, s.leftToggleTip, s.rightToggleLabel, s.rightToggleTip].every((x) => x.length > 0) &&
+        s.leftToggleLabel === s.leftToggleTip &&
+        s.rightToggleLabel === s.rightToggleTip &&
+        s.leftToggleExpanded === String(!leftClosed) &&
+        s.rightToggleExpanded === String(!rightClosed),
+      `左右槽开关 aria-label/tip/aria-expanded 应同源并随开合翻面：${JSON.stringify({ left: [s.leftToggleLabel, s.leftToggleTip, s.leftToggleExpanded], right: [s.rightToggleLabel, s.rightToggleTip, s.rightToggleExpanded] })}`,
+    )
     if (s.panel && s.expandBtn) {
       check(
         s.expandBtn.l >= s.panel.l - 0.5 && s.expandBtn.r <= s.panel.r + 0.5 && s.expandBtn.r <= s.layoutW * factor + 0.5 && s.expandBtn.b <= s.vh * factor + 0.5,
@@ -3226,6 +3259,132 @@ await check('E18c 两行顶栏缩放安全：第一行左开关/红区/页签/�
   await setZoom(1)
   await page.waitForTimeout(200)
 
+  // 第一行 … 添加的常用命令落第二行命令条、紧贴助手星标左侧（隔离 Electron 实机几何）
+  await page.locator('#topbar-right-pins .pin-add').click()
+  await page.waitForSelector('.layer .layer-list > .layer-item')
+  assert(
+    (await page.locator('.layer-list > .layer-item[data-id="cmd/core.journal/prev"]').count()) === 1,
+    '第一行 … 应打开现有命令选择器并列出未固定的 core.journal/prev',
+  )
+  await page.locator('.layer-list > .layer-item[data-id="cmd/core.journal/prev"]').click()
+  await page.waitForTimeout(300)
+  const added = await page.evaluate(() => {
+    const root = document.getElementById('topbar-pins')
+    const pin = root?.querySelector('.pin-btn[data-pin-id="cmd:core.journal/prev"]')
+    const settings = root?.querySelector('.pin-btn[data-pin-id="cmd:core.settings/open"]')
+    const assistant = document.getElementById('assistant-toggle')
+    const filter = document.getElementById('center-filter')
+    const pr = pin?.getBoundingClientRect()
+    const sr = settings?.getBoundingClientRect()
+    const ar = assistant?.getBoundingClientRect()
+    const fr = filter?.getBoundingClientRect()
+    return {
+      exists: Boolean(pin),
+      inPins: Boolean(root && pin && root.contains(pin)),
+      afterSettings: Boolean(pr && sr && pr.left >= sr.right - 0.5),
+      beforeAssistant: Boolean(pr && ar && pr.right <= ar.left + 0.5),
+      assistantBeforeFilter: Boolean(ar && fr && ar.right <= fr.left + 0.5),
+      topPinsCount: document.querySelectorAll('#topbar-right-pins .pin-btn').length,
+      order: [...(root?.children ?? [])].map((el) => el.className.split(' ')[0]),
+    }
+  })
+  assert(
+    added.exists &&
+      added.inPins &&
+      added.afterSettings &&
+      added.beforeAssistant &&
+      added.assistantBeforeFilter &&
+      added.topPinsCount === 0,
+    `… 添加命令应落第二行命令条、设置之后、助手星标左侧：${JSON.stringify(added)}`,
+  )
+
+  // 顶部按钮拖到助手星标左侧：整条命中区显示落点提示/插入线，松手落到右段并持久化
+  const dragToAssistant = await page.evaluate(() => {
+    const src = document.querySelector('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/forward"]')
+    const root = document.getElementById('topbar-pins')
+    if (!src || !root) return { missing: { src: !src, root: !root } }
+    const rb = root.getBoundingClientRect()
+    const x = rb.right - 2
+    const y = rb.top + rb.height / 2
+    const dt = new DataTransfer()
+    const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+    src.dispatchEvent(ev('dragstart'))
+    root.dispatchEvent(ev('dragover'))
+    const caret = root.querySelector(':scope > .pin-drop-caret')
+    const cr = caret?.getBoundingClientRect()
+    const during = {
+      active: document.body.dataset.topbarDropActive ?? '',
+      hint: document.querySelector('.dnd-hint')?.textContent ?? '',
+      dropEnd: root.dataset.dropEnd ?? '',
+      markedAfter: [...root.querySelectorAll('.pin-btn[data-drop-after="1"]')].map((el) => el.dataset.pinId ?? ''),
+      caretShown: Boolean(caret && !caret.hidden),
+      caretRight: cr?.right ?? -1,
+      rootRight: rb.right,
+    }
+    root.dispatchEvent(ev('drop'))
+    src.dispatchEvent(ev('dragend'))
+    return {
+      missing: null,
+      during,
+      cleared: {
+        active: document.body.dataset.topbarDropActive ?? '',
+        hintGone: document.querySelector('.dnd-hint') === null,
+        dropEnd: root.dataset.dropEnd ?? '',
+        markedAfter: [...root.querySelectorAll('.pin-btn[data-drop-after="1"]')].map((el) => el.dataset.pinId ?? ''),
+        caretHidden: Boolean(caret?.hidden),
+      },
+    }
+  })
+  assert(!dragToAssistant.missing, `拖动前置：前进按钮与第二行命令条应在场：${JSON.stringify(dragToAssistant)}`)
+  assert(
+    dragToAssistant.during.active === '1' &&
+      dragToAssistant.during.hint.includes('顶栏') &&
+      (dragToAssistant.during.dropEnd === 'right' ||
+        dragToAssistant.during.markedAfter.includes('cmd:core.journal/prev')) &&
+      dragToAssistant.during.caretShown &&
+      Math.abs(dragToAssistant.during.caretRight - dragToAssistant.during.rootRight) <= 2,
+    `拖到助手左侧应出现顶栏落点提示与贴右插入线：${JSON.stringify(dragToAssistant.during)}`,
+  )
+  assert(
+    dragToAssistant.cleared.active === '' &&
+      dragToAssistant.cleared.hintGone &&
+      dragToAssistant.cleared.dropEnd === '' &&
+      dragToAssistant.cleared.markedAfter.length === 0 &&
+      dragToAssistant.cleared.caretHidden,
+    `松手后落点提示/插入线应清干净：${JSON.stringify(dragToAssistant.cleared)}`,
+  )
+  await page.waitForTimeout(300)
+  const dragged = await page.evaluate(() => {
+    const root = document.getElementById('topbar-pins')
+    const assistant = document.getElementById('assistant-toggle')
+    const filter = document.getElementById('center-filter')
+    const forward = root?.querySelector('.pin-btn[data-pin-id="cmd:core.history/forward"]')
+    const pr = forward?.getBoundingClientRect()
+    const ar = assistant?.getBoundingClientRect()
+    const fr = filter?.getBoundingClientRect()
+    const prefs = window.__qua.snapshot().dock.topbar
+    return {
+      leftIds: [...document.querySelectorAll('#topbar-left-tools > .pin-btn')].map((b) => b.dataset.pinId ?? ''),
+      rightIds: [...(root?.querySelectorAll(':scope > .pin-btn[data-align="right"]') ?? [])].map((b) => b.dataset.pinId ?? ''),
+      forwardAlign: forward?.dataset.align ?? '',
+      beforeAssistant: Boolean(pr && ar && pr.right <= ar.left + 0.5),
+      assistantBeforeFilter: Boolean(ar && fr && ar.right <= fr.left + 0.5),
+      prefsRight: prefs.right.map((e) => (e.kind === 'cmd' ? e.command : e.kind)),
+      prefsLeftTools: prefs.leftTools.map((e) => (e.kind === 'cmd' ? e.command : e.kind)),
+      prefsRightTools: prefs.rightTools.length,
+    }
+  })
+  assert(
+    !dragged.leftIds.includes('cmd:core.history/forward') &&
+      dragged.forwardAlign === 'right' &&
+      dragged.rightIds.join(',') === 'cmd:core.settings/open,cmd:core.journal/prev,cmd:core.history/forward' &&
+      dragged.prefsRight.join(',') === 'core.settings/open,core.journal/prev,core.history/forward' &&
+      !dragged.prefsLeftTools.includes('core.history/forward') &&
+      dragged.prefsRightTools === 0,
+    `拖到助手左侧应落第二行右段并持久化顺序：${JSON.stringify(dragged)}`,
+  )
+  assert(dragged.beforeAssistant && dragged.assistantBeforeFilter, `拖入后的命令应位于助手星标左侧、星标紧贴过滤：${JSON.stringify(dragged)}`)
+
   if (platform !== 'darwin') {
     await page.evaluate(() => {
       document.body.dataset.theme = document.body.dataset.theme === 'dark' ? 'light' : 'dark'
@@ -3233,16 +3392,48 @@ await check('E18c 两行顶栏缩放安全：第一行左开关/红区/页签/�
     const calls = await waitOverlayCalls()
     assert(calls.length > 0, '换档后主进程应收到一次控件条设置（用来核对高度固定）')
     assert(
-      calls.every((c) => c?.height === 42),
-      `控件条高度在任何缩放下都应固定 42 DIP：实收 ${JSON.stringify(calls)}`,
+      calls.every((c) => c?.height === 42 && c?.color === 'rgba(0, 0, 0, 0)'),
+      `控件条高度固定 42 DIP 且背景透明：实收 ${JSON.stringify(calls)}`,
     )
   } else {
     const calls = await overlayCalls()
     assert(calls.length === 0, `macOS 走原生红黄绿，不应调用 titleBarOverlay：${JSON.stringify(calls)}`)
   }
 
+  // 重开验证：拖入顺序与助手左侧几何仍保持，第二行背景仍透明
+  await page.waitForTimeout(500)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
+  await page.waitForTimeout(400)
+  const reopened = await page.evaluate(() => {
+    const root = document.getElementById('topbar-pins')
+    const head = document.getElementById('center-head')
+    const assistant = document.getElementById('assistant-toggle')
+    const filter = document.getElementById('center-filter')
+    const forward = root?.querySelector('.pin-btn[data-pin-id="cmd:core.history/forward"]')
+    const pr = forward?.getBoundingClientRect()
+    const ar = assistant?.getBoundingClientRect()
+    const fr = filter?.getBoundingClientRect()
+    const prefs = window.__qua.snapshot().dock.topbar
+    return {
+      rightIds: [...(root?.querySelectorAll(':scope > .pin-btn[data-align="right"]') ?? [])].map((b) => b.dataset.pinId ?? ''),
+      prefsRight: prefs.right.map((e) => (e.kind === 'cmd' ? e.command : e.kind)),
+      beforeAssistant: Boolean(pr && ar && pr.right <= ar.left + 0.5),
+      assistantBeforeFilter: Boolean(ar && fr && ar.right <= fr.left + 0.5),
+      headBg: head ? getComputedStyle(head).backgroundColor : '',
+    }
+  })
+  assert(
+    reopened.rightIds.join(',') === 'cmd:core.settings/open,cmd:core.journal/prev,cmd:core.history/forward' &&
+      reopened.prefsRight.join(',') === 'core.settings/open,core.journal/prev,core.history/forward' &&
+      reopened.beforeAssistant &&
+      reopened.assistantBeforeFilter &&
+      (reopened.headBg === 'transparent' || reopened.headBg === 'rgba(0, 0, 0, 0)'),
+    `重开后拖入顺序与助手左侧几何应保持且第二行背景透明：${JSON.stringify(reopened)}`,
+  )
+
   await app.close()
-  return `${results.join('；')}；控件条高度固定 42 DIP；两行顶栏缩放/开合不漂移且提示不被系统控件区遮`
+  return `${results.join('；')}；控件条高度固定 42 DIP/背景透明；… 与拖入都落助手星标左侧且重开保持；两行顶栏缩放/开合不漂移且提示不被系统控件区遮`
 })
 
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */

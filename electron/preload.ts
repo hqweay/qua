@@ -22,7 +22,7 @@
  * ⇒ 这里所有方法都**不带库 id 参数**。
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import { chromePayloadKey, pageZoomCssVars, parseChromeTheme } from './window-chrome.ts'
+import { chromePayloadKey, pageZoomCssVars, parseChromeTheme, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 
 /** 页面侧能看到的通道面（方法都是普通函数 ⇒ `contextBridge` 能搬） */
 export interface KernelLink {
@@ -398,9 +398,9 @@ function sendChromeColors(): void {
   const body = document.body
   if (!body) return
   const topbar = document.getElementById('topbar')
-  const color = getComputedStyle(body).backgroundColor
+  const color = TITLEBAR_OVERLAY_COLOR
   const symbolColor = getComputedStyle(topbar ?? body).color
-  if (!color || !symbolColor) return
+  if (!symbolColor) return
   const theme = parseChromeTheme(body.dataset.theme ?? body.dataset.themeMode)
   const key = chromePayloadKey(color, symbolColor, theme)
   if (key === lastChromeKey) return
