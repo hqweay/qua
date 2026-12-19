@@ -35,7 +35,7 @@ import { textMenuTemplate } from './context-menu.ts'
 import { parseChromeTheme, TITLEBAR_H } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { stat as statAsync } from 'node:fs/promises'
 import { Readable } from 'node:stream'
@@ -76,7 +76,13 @@ import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, readSecretF
 import { scanLocalAgentSkills } from './ai/skills.ts'
 import { createWebToolkit, probeMcpServer, type WebToolkit } from './ai/web.ts'
 import { normalizeWebPrefs, type AiWebPrefs } from '../src/core/ai/web.ts'
-import { normalizeExternalMcpServer } from '../src/core/ai/mcp-servers.ts'
+import {
+  externalMcpForScope, normalizeExternalMcpServer, normalizeExternalMcpServersPrefs,
+  toAgentExternalMcpServers, type AgentExternalMcpServer,
+} from '../src/core/ai/mcp-servers.ts'
+import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAgentChat } from '../src/core/ai/agents.ts'
+import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
+import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp } from './ai/agents.ts'
 import type { McpScope } from './mcp.ts'
 import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
@@ -321,7 +327,10 @@ function askMcpQuestion(token: string | undefined, request: AiQuestionRequest): 
       message: 'qua_ask_user is only available from an active Qua assistant chat',
     })
   }
-  return questionBroker.ask({ senderId: entry.senderId, token: token ?? '', runId: entry.runId, request })
+  return pauseAgentRunBudgetDuring(
+    agentRunBudgetKey(entry.senderId, entry.runId),
+    () => questionBroker.ask({ senderId: entry.senderId, token: token ?? '', runId: entry.runId, request }),
+  )
 }
 ipcMain.on('qua:ai/question-result', (e, id: unknown, raw: unknown) => {
   if (typeof id !== 'string' || id === '') return
@@ -376,7 +385,7 @@ function requestMcpApproval(
       }
     }
   })
-  return pendingWait
+  return pauseAgentRunBudgetDuring(agentRunBudgetKey(entry.senderId, entry.runId), () => pendingWait)
 }
 
 function attachKernel(renderer: WebContents): void {
@@ -1149,10 +1158,26 @@ ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
 
 const aiRuns = new Map<string, AbortController>()
 ipcMain.on('qua:ai/cancel', (e, id: unknown) => {
-  if (typeof id === 'string') aiRuns.get(e.sender.id + '/' + id)?.abort()
+  if (typeof id === 'string') aiRuns.get(agentRunBudgetKey(e.sender.id, id))?.abort()
 })
 const CHAT_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/
 const CHAT_IMAGE_DATA_URL_MAX = Math.ceil(ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES / 3) * 4 + 128
+
+function agentOverridesFrom(raw: unknown): Partial<Record<CliAgentId, { command: string }>> {
+  const out: Partial<Record<CliAgentId, { command: string }>> = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isCliAgentId(id) || typeof value !== 'string') continue
+    const command = value.trim()
+    if (command === '' || command.length > 1024 || /[\u0000-\u001f\u007f]/.test(command)) continue
+    out[id] = { command }
+  }
+  return out
+}
+
+const agentDetectInFlight = new Map<string, Promise<unknown>>()
+const agentDetectCache = new Map<string, { at: number; value: unknown }>()
+const AGENT_DETECT_CACHE_MS = 5000
 
 function chatImagesFrom(raw: unknown): { mime: string; dataUrl: string }[] | null {
   if (raw === undefined) return []
@@ -1207,6 +1232,49 @@ ipcMain.handle('qua:ai/attachment-read-path', (_e, rawPath: unknown) => {
   }
 })
 
+ipcMain.handle('qua:ai/agents/detect', async (_e, rawOverrides: unknown, rawForce: unknown) => {
+  const overrides = agentOverridesFrom(rawOverrides)
+  const force = rawForce === true
+  const key = JSON.stringify(Object.entries(overrides).sort(([a], [b]) => a.localeCompare(b)))
+  const now = Date.now()
+  const cached = agentDetectCache.get(key)
+  if (!force && cached !== undefined && now - cached.at < AGENT_DETECT_CACHE_MS) {
+    return cached.value
+  }
+  const inflight = agentDetectInFlight.get(key)
+  if (inflight !== undefined) return inflight
+  const task = detectCliAgents(overrides, createAgentHostOps(), force ? { force: true } : undefined)
+    .then((value) => {
+      if (agentDetectCache.size >= 16) {
+        const oldest = agentDetectCache.keys().next().value
+        if (oldest !== undefined) agentDetectCache.delete(oldest)
+      }
+      agentDetectCache.set(key, { at: Date.now(), value })
+      return value
+    })
+    .catch(() => [])
+  const tracked = task.finally(() => {
+    if (agentDetectInFlight.get(key) === tracked) agentDetectInFlight.delete(key)
+  })
+  agentDetectInFlight.set(key, tracked)
+  return tracked
+})
+
+ipcMain.handle('qua:ai/agents/login', async (_e, req: unknown) => {
+  const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
+  if (!r || typeof r.id !== 'string' || !isCliAgentId(r.id)) {
+    return { ok: false, state: 'failed', reason: 'bad-args' }
+  }
+  if (r.command !== undefined && (typeof r.command !== 'string' || r.command.length > 1024 || /[\u0000-\u001f\u007f]/.test(r.command))) {
+    return { ok: false, state: 'failed', reason: 'bad-args' }
+  }
+  try {
+    return await loginCliAgent(r.id, typeof r.command === 'string' ? r.command : undefined, createAgentHostOps())
+  } catch {
+    return { ok: false, state: 'failed', reason: 'login-failed' }
+  }
+})
+
 ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
   if (
@@ -1220,38 +1288,83 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   ) {
     return { ok: false, reason: 'bad-args' }
   }
+  const agent = r.agent === undefined ? undefined : isCliAgentId(r.agent) ? r.agent : null
+  if (agent === null) return { ok: false, reason: 'bad-args' }
+  if (
+    r.command !== undefined &&
+    (typeof r.command !== 'string' || r.command.length > 1024 || /[\u0000-\u001f\u007f]/.test(r.command))
+  ) {
+    return { ok: false, reason: 'bad-args' }
+  }
   const images = chatImagesFrom(r.images)
   if (images === null) return { ok: false, reason: 'bad-args' }
+  const senderId = e.sender.id
   const rawRunId = typeof r.runId === 'string' && r.runId.length <= 200 && !/[\u0000-\u001f\u007f]/.test(r.runId)
     ? r.runId
     : ''
   if (r.stream === true && rawRunId === '') return { ok: false, reason: 'bad-args' }
-  const key = rawRunId !== '' ? e.sender.id + '/' + rawRunId : null
+  const key = rawRunId !== '' ? agentRunBudgetKey(senderId, rawRunId) : null
   if (key && aiRuns.has(key)) return { ok: false, reason: 'bad-args' }
   const controller = new AbortController()
-  const stop = () => controller.abort()
+  let mcpToken: string | null = null
+  const releaseMcpToken = (): void => {
+    const token = mcpToken
+    if (token === null) return
+    mcpToken = null
+    aiMcpTokens.delete(token)
+    settleMcpApprovals(entry => entry.token === token)
+    questionBroker.settle(entry => entry.token === token, 'stopped')
+  }
+  const stop = () => {
+    controller.abort()
+    releaseMcpToken()
+    settleMcpApprovals(entry => entry.senderId === senderId)
+    questionBroker.settle(entry => entry.senderId === senderId, 'stopped')
+  }
   if (key) {
     aiRuns.set(key, controller)
     e.sender.once('destroyed', stop)
   }
+  // 作用域仅显式请求时生效；缺省/未知一律不注入，避免材料问答等路径意外拿到工具
+  const mcpScope: McpScope | null =
+    agent !== undefined && (r.mcpScope === 'read' || r.mcpScope === 'approval' || r.mcpScope === 'write')
+      && apiRunning && apiTokenStore
+      ? r.mcpScope
+      : null
+  const runMcpToken = mcpScope === null ? null : randomBytes(24).toString('hex')
+  const webPrefs = normalizeWebPrefs(r.web)
+  if (webPrefs !== undefined) aiWebPrefs = webPrefs
+  if (runMcpToken !== null && mcpScope !== null) {
+    mcpToken = runMcpToken
+    aiMcpTokens.set(runMcpToken, { scope: mcpScope, senderId, runId: rawRunId })
+  }
+  let externalMcp: AgentExternalMcpServer[] = []
+  if (agent !== undefined && mcpScope === 'write') {
+    const servers = normalizeExternalMcpServersPrefs(r.externalMcp) ?? []
+    externalMcp = toAgentExternalMcpServers(
+      externalMcpForScope(mcpScope, servers),
+      (server) => readSecretSafeForMain(server.id),
+    )
+  }
+  const redact = (text: string): string => runMcpToken === null ? text : text.split(runMcpToken).join('***')
   const streamOnEvent = r.stream === true
     ? (event: AiStreamEvent): void => {
         const sender = e.sender
         if (sender.isDestroyed()) return
         const safe: AiStreamEvent = event.type === 'text' || event.type === 'reasoning'
-          ? { type: event.type, delta: event.delta }
+          ? { type: event.type, delta: redact(event.delta) }
           : event.type === 'reset'
             ? { type: 'reset' }
             : event.type === 'status'
               ? { type: 'status', state: event.state }
               : {
                   type: 'tool',
-                  id: event.id,
-                  ...(event.name !== undefined ? { name: event.name } : {}),
-                  ...(event.args !== undefined ? { args: event.args } : {}),
+                  id: redact(event.id),
+                  ...(event.name !== undefined ? { name: redact(event.name) } : {}),
+                  ...(event.args !== undefined ? { args: redact(event.args) } : {}),
                   ...(event.status !== undefined ? { status: event.status } : {}),
-                  ...(event.output !== undefined ? { output: event.output } : {}),
-                  ...(event.error !== undefined ? { error: event.error } : {}),
+                  ...(event.output !== undefined ? { output: redact(event.output) } : {}),
+                  ...(event.error !== undefined ? { error: redact(event.error) } : {}),
                 }
         try {
           sender.send('qua:ai/stream', { runId: rawRunId, event: safe })
@@ -1260,17 +1373,51 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
         }
       }
     : undefined
-  return aiChat(aiDeps, {
-    configId: r.configId,
-    baseUrl: r.baseUrl,
-    model: r.model,
-    user: r.user,
-    ...(images.length ? { images } : {}),
-    ...(typeof r.system === 'string' ? { system: r.system } : {}),
-    ...(r.json === true ? { json: true } : {}),
-    ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
-    ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
-  }, controller.signal, streamOnEvent).finally(() => {
+  let task: Promise<unknown>
+  try {
+    task = agent
+      ? runAgentChat(
+          {
+            agent,
+            ...(typeof r.command === 'string' && r.command !== '' ? { command: r.command } : {}),
+            model: r.model,
+            user: r.user,
+            ...(typeof r.system === 'string' ? { system: r.system } : {}),
+            ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+            ...(runMcpToken !== null ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
+            ...(externalMcp.length > 0 ? { externalMcp } : {}),
+            ...(key !== null ? { budgetKey: key } : {}),
+            signal: controller.signal,
+            ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),
+          },
+          createAgentHostOps(),
+        )
+      : aiChat(
+          aiDeps,
+          {
+            configId: r.configId,
+            baseUrl: r.baseUrl,
+            model: r.model,
+            user: r.user,
+            ...(images.length ? { images } : {}),
+            ...(typeof r.system === 'string' ? { system: r.system } : {}),
+            ...(r.json === true ? { json: true } : {}),
+            ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
+            ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+          },
+          controller.signal,
+          streamOnEvent,
+        )
+  } catch (err) {
+    releaseMcpToken()
+    if (key) {
+      aiRuns.delete(key)
+      e.sender.removeListener('destroyed', stop)
+    }
+    throw err
+  }
+  return task.finally(() => {
+    releaseMcpToken()
     if (key) {
       aiRuns.delete(key)
       e.sender.removeListener('destroyed', stop)
@@ -1773,6 +1920,7 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle(THUMB_SCHEME, serveThumb)
     bootLibraries()
     bootReady = true
+    setTimeout(() => prewarmOpenCodeAcp(), 600)
     // 本机接口基座：绑不上（端口被占用）只记一笔、设置面如实说未运行，不挡开窗
     apiTokenStore = createApiTokenStore(join(app.getPath('userData'), 'qua-api.json'))
     apiServer = createApiServer({
@@ -1837,6 +1985,7 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') app.quit()
   })
   app.on('will-quit', () => {
+    disposeOpenCodeAcpPool()
     bossKey.unregister()
   })
 }

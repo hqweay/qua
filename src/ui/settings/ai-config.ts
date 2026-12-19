@@ -18,12 +18,14 @@
  * 成功无声——转下一个字段时不该被 toast 打断；失败才就地标红。
  */
 import '../../styles/ai-providers.css'
+import '../../styles/ai-agents.css'
 import {
   GLOBAL_SYSTEM_PROMPT_MAX_CHARS, isAiConfigEnabled, normalizeGlobalSystemPrompt,
   type AiModelPick, type AiPrefs,
 } from '../../core/ai/config.ts'
 import type { AgentSkillsSnapshot } from '../../core/ai/skills.ts'
 import { AiMcpView, AiSkillsView, AiWebView, type AiCapabilitiesDeps, type McpProbeView } from './ai-capabilities.ts'
+import { AiAgentsView, type AiAgentsBridge } from './ai-agents.ts'
 import type { AiWebPrefs, WebSearchOutcome } from '../../core/ai/web.ts'
 import type { ExternalMcpServer } from '../../core/ai/mcp-servers.ts'
 import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, enabledAiRecipes, renderAiRecipePrompt, unknownRawVariables, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
@@ -75,7 +77,7 @@ function sectionHead(titleId: MsgId, tipId: MsgId, extra?: HTMLElement): HTMLEle
 }
 
 /** 面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
-export interface AiConfigDeps extends AiProviderDeps {
+export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge {
   /** 这个宿主能不能调模型（web 没有桥） */
   available?: () => boolean
   /** 现在的自定义配方（内置配方由 allAiRecipes 并入） */
@@ -99,6 +101,7 @@ export interface AiConfigDeps extends AiProviderDeps {
   /** 设备侧的问模型确认档（不进库） */
   aiAuthMode: () => AiAuthMode
   saveAiAuthMode: (next: AiAuthMode) => void
+  recentModels?: () => readonly string[]
   /** 实时扫描库/属性定义/偏好后的技能快照（含主进程装配层缓存） */
   skills?: () => AgentSkillsSnapshot
   refreshSkills?: () => Promise<AgentSkillsSnapshot | void>
@@ -107,10 +110,11 @@ export interface AiConfigDeps extends AiProviderDeps {
   webTest?: (cfg: AiWebPrefs, query: string) => Promise<WebSearchOutcome>
 }
 
-type AiTab = 'providers' | 'model' | 'recipes' | 'skills' | 'mcp' | 'web'
+type AiTab = 'providers' | 'agents' | 'model' | 'recipes' | 'skills' | 'mcp' | 'web'
 
 const AI_TABS: readonly { tab: AiTab; label: MsgId }[] = [
   { tab: 'providers', label: 'ui.ai.tab.providers' },
+  { tab: 'agents', label: 'ui.ai.tab.agents' },
   { tab: 'model', label: 'ui.ai.tab.model' },
   { tab: 'recipes', label: 'ui.ai.tab.recipes' },
   { tab: 'skills', label: 'ui.ai.tab.skills' },
@@ -122,6 +126,7 @@ export class AiConfigPanel {
   readonly root: HTMLElement
   private readonly deps: AiConfigDeps
   private readonly providers: AiProvidersView
+  private readonly agents: AiAgentsView
   private readonly skillsView: AiSkillsView
   private readonly mcpView: AiMcpView
   private readonly webView: AiWebView
@@ -137,6 +142,7 @@ export class AiConfigPanel {
   constructor(deps: AiConfigDeps) {
     this.deps = deps
     this.providers = new AiProvidersView(deps)
+    this.agents = new AiAgentsView(deps)
     const capDeps = deps as AiConfigDeps & AiCapabilitiesDeps
     this.skillsView = new AiSkillsView(capDeps)
     this.mcpView = new AiMcpView(capDeps)
@@ -168,6 +174,7 @@ export class AiConfigPanel {
   dispose(): void {
     this.disposed = true
     this.providers.dispose()
+    this.agents.dispose()
     this.skillsView.dispose()
     this.mcpView.dispose()
     this.webView.dispose()
@@ -254,6 +261,17 @@ export class AiConfigPanel {
         sec.append(host)
         this.bodyEl.replaceChildren(sec)
         this.providers.mount(host)
+        break
+      }
+      case 'agents': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-agents-sec'
+        sec.dataset.settings = 'ai-agents'
+        const host = document.createElement('div')
+        host.className = 'ai-agents-host'
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.agents.mount(host)
         break
       }
       case 'model':

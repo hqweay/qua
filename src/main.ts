@@ -110,7 +110,9 @@ import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import type { McpProbeView } from './ui/settings/ai-capabilities.ts'
 import { normalizeExternalMcpServer } from './core/ai/mcp-servers.ts'
 import { normalizeWebPrefs, type WebSearchOutcome, type WebSearchProvider } from './core/ai/web.ts'
-import { prependGlobalSystemPrompt, resolveAiTarget } from './core/ai/config.ts'
+import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget } from './core/ai/config.ts'
+import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
+import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
 import {
   EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
@@ -2176,14 +2178,28 @@ const aiConfigBase = (): AiConfigDeps => ({
   saveDefaultModel: (pick) => {
     prefs().ai = { ...prefs().ai, ...(pick === undefined ? {} : { defaultModel: pick }) }
     if (pick === undefined) delete (prefs().ai as { defaultModel?: unknown }).defaultModel
+    if (pick?.model) {
+      prefs().ai = {
+        ...prefs().ai,
+        recentModels: noteRecentModel(prefs().ai.recentModels, `${pick.configId}:${pick.model}`),
+      }
+    }
     scheduleDeviceSave()
+    LIBRARY_BRIDGE?.aiWebConfig?.(prefs().ai.web)
   },
+  recentModels: () => prefs().ai.recentModels ?? [],
   recipeModel: (recipeId) => prefs().ai.recipeModels?.[recipeId],
   saveRecipeModel: (recipeId, pick) => {
     const recipeModels = { ...(prefs().ai.recipeModels ?? {}) }
     if (pick === undefined) delete recipeModels[recipeId]
     else recipeModels[recipeId] = pick
-    prefs().ai = { ...prefs().ai, ...(Object.keys(recipeModels).length === 0 ? {} : { recipeModels }) }
+    prefs().ai = {
+      ...prefs().ai,
+      ...(Object.keys(recipeModels).length > 0 ? { recipeModels } : {}),
+      ...(pick?.model
+        ? { recentModels: noteRecentModel(prefs().ai.recentModels, `${pick.configId}:${pick.model}`) }
+        : {}),
+    }
     if (Object.keys(recipeModels).length === 0) delete (prefs().ai as { recipeModels?: unknown }).recipeModels
     scheduleDeviceSave()
   },
@@ -2201,6 +2217,19 @@ const aiConfigBase = (): AiConfigDeps => ({
    * 卡成一个更严的门：宿主只要没有对话口，连配置都填不了，而配置本身不含任何调用。
    */
   available: () => LIBRARY_BRIDGE?.aiProbe !== undefined,
+  agentsSupported: () => LIBRARY_BRIDGE?.aiAgentsDetect !== undefined,
+  detectAgents: async (overrides, options) => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.aiAgentsDetect) return []
+    const raw = await bridge.aiAgentsDetect(overrides ?? {}, options?.force === true).catch(() => null)
+    return sanitizeAgentDetections(raw)
+  },
+  loginAgent: async (id, command) => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.aiAgentLogin) return { ok: false, state: 'failed', reason: 'open-terminal-failed' }
+    const raw = await bridge.aiAgentLogin(id, command).catch(() => null)
+    return sanitizeAgentLoginResult(raw)
+  },
   openMenu: (rows, onPick, title, keepOpen) => {
     layers.openMenu({ rows, title, onPick, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false, keepOpen })
     return { setRows: (next) => layers.setRows(next) }
@@ -2209,6 +2238,26 @@ const aiConfigBase = (): AiConfigDeps => ({
   pickIcon: (anchor, current, onPick, trigger) =>
     panels.propDeps(() => undefined).pickIcon(anchor, current, onPick, trigger),
 })
+let cliAgentBootSynced = false
+/** 启动后后台检测一次 CLI Agent，让助手与默认模型立即看到已登录的 Agent；失败只会清掉旧配置 */
+async function syncCliAgentsOnBoot(): Promise<void> {
+  if (cliAgentBootSynced) return
+  cliAgentBootSynced = true
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.aiAgentsDetect) return
+  const overrides: Record<string, string> = {}
+  for (const [id, pref] of Object.entries(prefs().ai.cliAgents ?? {})) {
+    if (isCliAgentId(id) && pref?.command) overrides[id] = pref.command
+  }
+  const raw = await bridge.aiAgentsDetect(overrides).catch(() => null)
+  const next = syncAgentConfigs(prefs().ai, sanitizeAgentDetections(raw))
+  if (JSON.stringify(next.configs) !== JSON.stringify(prefs().ai.configs)) {
+    prefs().ai = next
+    scheduleDeviceSave()
+    assistantHolder.current?.refresh()
+  }
+}
+
 function aiRecipeFor(recipeId?: string): AiRecipe | null {
   return resolveAiRecipe(prefs().aiRecipes, recipeId ?? 'builtin/organize')
 }
@@ -2323,6 +2372,12 @@ function makeAiChat(
       ...(reasoning ? { reasoning } : {}),
       ...(mcpScope ? { mcpScope } : {}),
       ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
+      ...(target.config.agent ? { agent: target.config.agent } : {}),
+      ...(target.config.agent && ai.cliAgents?.[target.config.agent]?.command
+        ? { command: ai.cliAgents[target.config.agent]!.command }
+        : {}),
+      ...(ai.web ? { web: ai.web } : {}),
+      ...(ai.mcpServers?.length ? { externalMcp: ai.mcpServers } : {}),
     }).catch(() => null)
     if (raw === null || typeof raw !== 'object') return null
     const r = raw as { ok?: unknown; text?: unknown; reason?: unknown }
@@ -5194,6 +5249,7 @@ const assistant = batchEntry({
 assistantHolder.current = assistant
 blocks.subscribe(() => assistant.blocksChanged())
 syncAiWebConfig()
+void syncCliAgentsOnBoot()
 
 const app: App = {
   openAiBatch: place => {

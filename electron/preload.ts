@@ -261,6 +261,11 @@ const qua = {
     images?: { mime: string; dataUrl: string }[]
     /** 显式请求增量流：主进程通过 `qua:ai/stream` 回推同一 runId 的事件 */
     stream?: boolean
+    /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
+    agent?: string
+    command?: string
+    web?: unknown
+    externalMcp?: unknown
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
@@ -312,6 +317,12 @@ const qua = {
   aiWebTest: (req: { web?: unknown; query?: string }): Promise<unknown> => ipcRenderer.invoke('qua:web/test', req),
   /** 设置页探测外部 MCP 服务器 */
   aiMcpProbe: (server: unknown): Promise<unknown> => ipcRenderer.invoke('qua:ai/mcp-probe', server),
+  /** 检测本机 CLI Agent（只返回状态/版本/模型名，不返回任何凭据）；force 绕过模型发现缓存 */
+  aiAgentsDetect: (overrides?: Record<string, string>, force?: boolean): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/agents/detect', overrides ?? {}, force === true),
+  /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
+  aiAgentLogin: (id: string, command?: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/agents/login', { id, ...(command !== undefined ? { command } : {}) }),
   /** 写／清一条配置的密钥（空串＝清空）；值只往钥匙串去 */
   aiSetSecret: (configId: string, secret: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/set-secret', configId, secret),
