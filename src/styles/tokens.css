@@ -5,6 +5,100 @@
    `scripts/arch-check.mjs` 按这对标记切段：段内豁免，段外只许引用 var(--…)；
    门禁 12 的「颜色/间距字面量」就是拿它判的。 */
 
+/*
+  ══════ ⓪ 内置主题预设（只覆盖语义层 --ui-*；组件仍只认 --ui-*） ══════
+  · 每个预设是一个亮/暗变体，由 `body[data-theme-preset='<id>']` 选中（id 表在
+    `core/theme/builtin.ts`）；用户 DIY 主题不命中这些选择器，走默认底 + 注入的 CSS/JS。
+  · 为什么放在 `:root` 之前：下面的对比度/颜料脚本按「同名 token 取最后一个」读 tokens.css；
+    放前面让它们读到的仍是默认主题的值；选择器特异度（body[attr] > :root）保证级联仍生效。
+  · 只动表面/文字/边线/强调色这几组语义槽；危险/警告/成功/身份色仍来自默认颜料板，
+    预设表面与默认底明度相近，对比度档不退化。
+*/
+body[data-theme-preset='paper-light'] {
+  --ui-surface: #f6f0e3;
+  --ui-surface-raised: #fdfaf1;
+  --ui-surface-sunken: #ede4d2;
+  --ui-canvas: #e5dac4;
+  --ui-text: #2c2418;
+  --ui-text-secondary: #574a37;
+  --ui-text-tertiary: #655640;
+  --ui-border: #d6c8ad;
+  --ui-border-subtle: #e6dcc8;
+  --ui-accent: #8f5418;
+  --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.12);
+  --ui-code-type: var(--ui-accent);
+}
+body[data-theme-preset='mint-light'] {
+  --ui-surface: #f0f7f2;
+  --ui-surface-raised: #fbfefc;
+  --ui-surface-sunken: #e5f0e8;
+  --ui-canvas: #d9e8de;
+  --ui-text: #15241c;
+  --ui-text-secondary: #365243;
+  --ui-text-tertiary: #4a6656;
+  --ui-border: #c0d6c9;
+  --ui-border-subtle: #d6e7dc;
+  --ui-accent: #1c7550;
+  --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.12);
+  --ui-code-type: var(--ui-accent);
+}
+body[data-theme-preset='ocean-light'] {
+  --ui-surface: #eef4fb;
+  --ui-surface-raised: #fbfdff;
+  --ui-surface-sunken: #e2ecf7;
+  --ui-canvas: #d4e3f3;
+  --ui-text: #112033;
+  --ui-text-secondary: #314b66;
+  --ui-text-tertiary: #47607d;
+  --ui-border: #b9cfe4;
+  --ui-border-subtle: #d2e1f0;
+  --ui-accent: #2861b0;
+  --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.12);
+  --ui-code-type: var(--ui-accent);
+}
+body[data-theme-preset='midnight-dark'] {
+  --ui-surface: #0e1622;
+  --ui-surface-raised: #142030;
+  --ui-surface-sunken: #0a111b;
+  --ui-canvas: #070d15;
+  --ui-text: #e6eef9;
+  --ui-text-secondary: #b3c4d9;
+  --ui-text-tertiary: #8c9fb8;
+  --ui-border: #26364c;
+  --ui-border-subtle: #18243a;
+  --ui-accent: #6ea8fe;
+  --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.16);
+  --ui-code-type: var(--ui-accent);
+}
+body[data-theme-preset='ember-dark'] {
+  --ui-surface: #1a1410;
+  --ui-surface-raised: #231b15;
+  --ui-surface-sunken: #130f0c;
+  --ui-canvas: #0c0907;
+  --ui-text: #f4eadf;
+  --ui-text-secondary: #cfbca8;
+  --ui-text-tertiary: #a8937e;
+  --ui-border: #3a2c22;
+  --ui-border-subtle: #281e17;
+  --ui-accent: #e09152;
+  --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.16);
+  --ui-code-type: var(--ui-accent);
+}
+body[data-theme-preset='forest-dark'] {
+  --ui-surface: #0f1814;
+  --ui-surface-raised: #15241d;
+  --ui-surface-sunken: #0a110e;
+  --ui-canvas: #070c0a;
+  --ui-text: #e3f0e9;
+  --ui-text-secondary: #b5cabf;
+  --ui-text-tertiary: #8fa79b;
+  --ui-border: #264035;
+  --ui-border-subtle: #1a2c24;
+  --ui-accent: #58c996;
+  --ui-accent-soft: oklch(from var(--ui-accent) l c h / 0.16);
+  --ui-code-type: var(--ui-accent);
+}
+
 :root {
   /* ══════ ① 基础色（core 私有；**组件不得直接引用**，门禁 18） ══════ */
   --c-n-0: light-dark(#ffffff, #1b1d22);
@@ -552,5 +646,16 @@ body[data-theme='dark'] {
   body:not([data-theme='light']) {
     --atom-hover: brightness(1.2);
   }
+}
+/* 解析后的亮暗（JS 只在档位/系统外观/预览变体确定后写这个属性）：
+   · 系统模式由现有 prefers-color-scheme 监听驱动，颜色仍全在 CSS token；
+   · 编辑自定义主题时允许临时预览与档位不同的变体，不靠切类，DOM 形状不变。 */
+body[data-theme-resolved='light'] {
+  color-scheme: light;
+  --atom-hover: brightness(0.96);
+}
+body[data-theme-resolved='dark'] {
+  color-scheme: dark;
+  --atom-hover: brightness(1.2);
 }
 /* @token:end */

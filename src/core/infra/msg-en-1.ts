@@ -184,6 +184,7 @@ export const EN1 = {
   'cmd.journal.feed-layout': 'Set journal feed layout (single column / horizontal)',
   'cmd.view.toggle-theme': 'Toggle light / dark',
   'cmd.view.set-theme': 'Set theme (system / light / dark)',
+  'cmd.view.set-theme-preset': 'Set the theme used by the light / dark slot (built-in preset or theme plugin)',
   'cmd.view.set-props-density': 'Block properties: one-line summary / one per line',
   'cmd.view.set-props-line-mode': "This block's properties: follow default / one line / one per line",
   'cmd.dock.toggle-left': 'Collapse / expand left dock',

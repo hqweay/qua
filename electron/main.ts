@@ -69,6 +69,7 @@ import { createRecorder } from './diagnostics/recorder.ts'
 import type { OpenFailure } from './library/session.ts'
 import { LibraryManager } from './library/windows.ts'
 import { createBossKeyController } from './boss-key.ts'
+import { createThemePluginStore } from './theme-plugins.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, setSecret as aiSetSecret } from './ai/service.ts'
 import { initCrypto } from './sync/envelope.ts'
@@ -402,6 +403,9 @@ console.log(
 )
 
 const REGISTRY_IO = { file: join(QUA_DATA_ROOT, 'app.json'), reposDir: join(QUA_DATA_ROOT, 'repos') }
+
+/** 主题插件约定目录：`<数据根>/themes/<plugin-id>/`（manifest.json + theme.css + 可选 theme.js）。 */
+const themePluginStore = createThemePluginStore(join(QUA_DATA_ROOT, 'themes'))
 
 /**
  * **恢复启动参数**：`--restore-backup=<快照绝对路径>`（可重复，按出现顺序逐个恢复）。
@@ -789,6 +793,17 @@ ipcMain.handle('qua:external/remap', async (e, rootId: unknown) => {
   if (typeof rootId !== 'string' || rootId === '') return { status: 'error', code: 'io' }
   const win = BrowserWindow.fromWebContents(e.sender)
   return remapExternalRootViaDialog(win ?? null, rootId)
+})
+
+/* ------------------------------------------------------------ 主题插件（本机目录） */
+
+ipcMain.handle('qua:theme-plugins/list', () => themePluginStore.list())
+ipcMain.handle('qua:theme-plugins/install', (_e, input: unknown) => themePluginStore.install(input))
+ipcMain.handle('qua:theme-plugins/remove', (_e, sourceKey: unknown) => themePluginStore.remove(sourceKey))
+ipcMain.handle('qua:theme-plugins/reveal', async () => {
+  await themePluginStore.ensureDir()
+  const err = await shell.openPath(themePluginStore.dir)
+  return err === '' ? { ok: true } : { ok: false, reason: 'reveal' }
 })
 
 /* ------------------------------------------------------------ 块链接：外部 deep link */

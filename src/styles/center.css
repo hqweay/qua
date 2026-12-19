@@ -1329,6 +1329,114 @@
   color: var(--ui-accent);
   font-weight: var(--ui-fw-medium);
 }
+.settings-theme-select {
+  min-width: 180px;
+  max-width: 100%;
+}
+/* 主题插件：载入/启停/卸载/信任 JS 的简洁列表（不做编辑工作台，只用普通行与 ui-* 原语） */
+.settings-theme-plugins {
+  gap: var(--ui-gap-4);
+}
+.settings-theme-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+}
+.settings-theme-plugins-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.settings-theme-runtime {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+}
+.settings-theme-runtime .settings-hint {
+  font-size: var(--ui-fs-xs);
+}
+.settings-theme-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.settings-theme-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+}
+.settings-theme-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-gap-3);
+  padding: var(--ui-gap-3) 0;
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.settings-theme-item:last-child {
+  border-bottom: 0;
+}
+.settings-theme-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.settings-theme-item-name {
+  overflow-wrap: anywhere;
+}
+.settings-theme-plugin-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.settings-theme-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
+.settings-theme-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+}
+.settings-theme-badge--on {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.settings-theme-plugin-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.settings-theme-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
+.settings-theme-trust {
+  align-items: flex-start;
+  max-width: 280px;
+  text-align: left;
+}
 /* 日期写法：左边是「怎么写」（等宽，模式串），下面一行是「读出来是什么」。
    错误只改输入框边框与预览色，不另弹一层提示——错的那串就在眼前。 */
 .settings-format {

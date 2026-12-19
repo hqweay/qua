@@ -131,6 +131,9 @@ import { pushDirty, pushFullPass, type ReadFaceDeps } from './app/sync/read-face
 import type { Hlc } from './core/sync/cells.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
+import { setupThemes, type ThemeAppearance, type ThemesController } from './app/wiring/themes.ts'
+import { createBrowserThemePluginHost, createDesktopThemePluginHost, THEME_PLUGIN_STORAGE_KEY } from './app/wiring/theme-plugin-host.ts'
+import { darkQuery, resolveActiveTheme } from './core/infra/theme.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
 import { setupFind, type FindController } from './app/wiring/find.ts'
@@ -1603,8 +1606,26 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
   warmDerived: warmDerivedHosts,
 })
 
+/** 主题装配在 `runTx` 之后创建；之前（极少数早到的系统外观事件）用默认主题兜底 */
+let themesController: ThemesController | null = null
+const fallbackThemeAppearance = (): ThemeAppearance => {
+  const r = resolveActiveTheme(
+    { mode: prefs().theme, lightTheme: prefs().lightTheme, darkTheme: prefs().darkTheme },
+    darkQuery.matches,
+    [],
+  )
+  return {
+    themeId: r.themeId,
+    variant: r.variant,
+    source: r.source,
+    ...(r.fallback !== undefined ? { fallback: r.fallback } : {}),
+  }
+}
+
 const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, dockMaxWidth, badge, scheduleBadge, markBooted } = setupChrome({
   prefs,
+  themeAppearance: () => themesController?.appearance() ?? fallbackThemeAppearance(),
+  applyThemeAppearance: (appearance) => themesController?.apply(appearance),
   bootNotice,
   shortId,
   uiCtx,
@@ -1914,6 +1935,7 @@ async function syncBossKeyToShell(key: string): Promise<boolean> {
 /** 设置面的依赖（同搜索面的道理：`run`／`scheduleDeviceSave` 晚于本节 ⇒ 闭包现取） */
 const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
+  themePlugins,
   // 版本与平台是应用事实：关于页在更新状态回来之前也要有东西可画
   identity: {
     version: __QUA_VERSION__,
@@ -4268,6 +4290,27 @@ const makeTxRun = (origin: TxOrigin): TxRun => (fn, opts) => {
 const runTx: TxRun = makeTxRun('user')
 /** 机器写入入口：不记撤销、不触发自动化（数据只落盘与重画）。 */
 const runTxNoUndo: TxRun = makeTxRun('machine')
+
+/**
+ * 主题插件装配：桌面读约定目录（主进程通用文件 IO），浏览器读当前浏览器本机存储
+ * （无本机插件目录的诚实降级）。主题外观的 CSS 注入与 JS Worker 沙箱在这里接到 chrome。
+ * 必须在 `chrome`／设备落盘之后建（它们都是闭包现取），且早于首次 applyChrome。
+ */
+const themePluginHost = LIBRARY_BRIDGE?.themePluginsList
+  ? createDesktopThemePluginHost(LIBRARY_BRIDGE)
+  : createBrowserThemePluginHost(createLocalStorageAdapter(THEME_PLUGIN_STORAGE_KEY))
+themesController = setupThemes({
+  prefs,
+  pluginHost: themePluginHost,
+  scheduleDeviceSave: () => scheduleDeviceSave(),
+  afterChange: () => {
+    applyChrome()
+    chrome.renderDebugState()
+    scheduleBadge()
+  },
+  locale: () => document.documentElement.lang,
+})
+const themePlugins = themesController.api
 
 /**
  * 未创建日期在 hover 预览里被点击写作：一天一块的物化必须和可写首子块同一笔事务

@@ -17,9 +17,14 @@ import { createBadge, type BadgeSnapshot } from '../../ui/chrome/badge.ts'
 import { createChrome } from '../../ui/chrome/chrome.ts'
 import { applyDockVisibility, applyDockWidth } from '../../ui/dock/dock.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
+import type { ThemeAppearance } from './themes.ts'
 
 export type ChromeDeps = {
   prefs: () => Prefs
+  /** 当前生效主题（档位/OS + 用户选择 + 预览解析后的结果；只含 id/变体/定义，不直接碰 DOM） */
+  themeAppearance: () => ThemeAppearance
+  /** 把生效主题落到 DOM：写 `data-theme-preset`/`data-theme-resolved`、注入用户 CSS、起停 JS 沙箱 */
+  applyThemeAppearance: (appearance: ThemeAppearance) => void
   /** 启动读盘的异常提示（没有异常为 null）；有则挂成常驻告警 */
   bootNotice: string | null
   shortId: (id: string) => string
@@ -74,9 +79,10 @@ export function setupChrome(deps: ChromeDeps) {
   /** 启动完成前不碰 DOM 诊断（`ed` 还没建好） */
   let booted = false
 
-  // **监听系统外观**的缺口）：只同步诊断与按钮文案 ——颜色由 CSS 的
-  // `@media (prefers-color-scheme: dark)` ＋ `light-dark()` 决定，**这里一行切类都不做**。
+  // **监听系统外观**：跟随系统档要按 OS 亮暗换亮/暗槽的主题（可能换 preset、注入的 CSS
+  // 与 JS 沙箱）——只写数据属性/替换样式，不做 class 切换；同时刷新诊断与按钮文案。
   darkQuery.addEventListener('change', () => {
+    applyChrome()
     chrome.renderDebugState()
     if (booted) scheduleBadge()
   })
@@ -92,18 +98,22 @@ export function setupChrome(deps: ChromeDeps) {
    */
   function applyChrome(): void {
     const theme = prefs().theme
+    const appearance = deps.themeAppearance()
     const themeChanged = document.body.dataset.theme !== theme
+    const writeTheme = (): void => {
+      document.body.dataset.theme = theme
+      document.body.dataset.themeMode = theme
+      document.body.dataset.themePreset = appearance.themeId
+      document.body.dataset.themeResolved = appearance.variant
+      deps.applyThemeAppearance(appearance)
+    }
     // 换肤走 View Transitions 交叉溶解：整屏瞬间换色读作闪烁；老环境与
     // 减动效偏好都自动降级成直接写属性（这正是默认路径，不写兼容分支）。
     if (themeChanged && booted && typeof document.startViewTransition === 'function'
       && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      document.startViewTransition(() => {
-        document.body.dataset.theme = theme
-        document.body.dataset.themeMode = theme
-      })
+      document.startViewTransition(writeTheme)
     } else {
-      document.body.dataset.theme = theme
-      document.body.dataset.themeMode = theme
+      writeTheme()
     }
     applyDockVisibility({ left: deps.axisSlotOpen('left'), right: deps.axisSlotOpen('right') })
     const appEl = deps.$('app')

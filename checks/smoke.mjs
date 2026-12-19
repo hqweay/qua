@@ -4746,6 +4746,230 @@ await check('T11 主题三档 = 真 token 切换（DOM 形状不变；皮肤已�
   )
 })
 
+await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切换器、真实应用亮暗、JS 信任与沙箱边界、启停/重载/坏包隔离、卸载回退', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  const deq = (actual, expected, msg) => assert(JSON.stringify(actual) === JSON.stringify(expected), `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
+  await page.waitForSelector('[data-settings="theme-plugins"]')
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  const accent = () => page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--ui-accent').trim())
+  const token = (name) => page.evaluate((n) => getComputedStyle(document.body).getPropertyValue(n).trim(), name)
+  const preset = () => page.evaluate(() => document.body.dataset.themePreset)
+  const staticCss = () => page.evaluate(() => document.querySelector('#qua-theme-css')?.textContent ?? '')
+  const jsCss = () => page.evaluate(() => document.querySelector('#qua-theme-js-css')?.textContent ?? '')
+  const pluginIds = () => page.evaluate(() => [...document.querySelectorAll('[data-theme-plugin-id]')].map((e) => e.dataset.themePluginId))
+  const slotValues = (variant) =>
+    page.evaluate((v) => [...document.querySelectorAll(`[data-settings-theme-slot="${v}"] option`)].map((o) => o.value), variant)
+  const storedPluginKeys = () =>
+    page.evaluate(() => {
+      const raw = localStorage.getItem('qua.theme-plugins')
+      if (!raw) return []
+      try {
+        const env = JSON.parse(raw)
+        return Object.keys(env?.data?.plugins ?? {})
+      } catch {
+        return []
+      }
+    })
+  const pluginBundle = (manifest, css, js) =>
+    JSON.stringify({
+      kind: 'qua-theme-plugin',
+      schema: 1,
+      manifest,
+      css,
+      ...(js !== undefined ? { js } : {}),
+    })
+  const importFile = async (name, text) => {
+    await page.locator('[data-settings-theme-plugin-file]').setInputFiles({
+      name,
+      mimeType: 'application/json',
+      buffer: Buffer.from(text, 'utf8'),
+    })
+  }
+
+  // ⓪ 浏览器宿主诚实降级：没有本机插件目录，不显示「打开插件目录」
+  eq(await page.locator('[data-settings-theme-plugin-reveal]').count(), 0, '浏览器不应显示打开插件目录按钮')
+  assert(await page.locator('[data-settings="theme-plugins"]').innerText(), '应显示主题插件区')
+
+  // ① 内置亮/暗预设各自可选；系统模式按 OS 亮暗取对应槽
+  await page.selectOption('[data-settings-theme-slot="light"]', 'paper-light')
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'paper-light')
+  eq(await bg(), 'rgb(246, 240, 227)', '暖纸亮色预设生效')
+  await page.click('[data-settings-theme="dark"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'dark')
+  await page.selectOption('[data-settings-theme-slot="dark"]', 'midnight-dark')
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'midnight-dark')
+  eq(await bg(), 'rgb(14, 22, 34)', '午夜暗色预设生效')
+  await page.click('[data-settings-theme="system"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'system')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'paper-light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'midnight-dark')
+  eq(await bg(), 'rgb(14, 22, 34)', '系统暗色取暗色槽')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.click('[data-settings-theme="light"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'light')
+  await page.selectOption('[data-settings-theme-slot="light"]', 'qua-light')
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
+  await page.selectOption('[data-settings-theme-slot="dark"]', 'qua-dark')
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
+
+  // ② 坏包导入就地报错，不进入列表、不写本机插件存储
+  await importFile('bad.qua-theme.json', '{ not json')
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-settings="theme-plugins"] [data-bad="1"]')))
+  deq(await pluginIds(), [], '坏包不应出现在插件列表')
+  deq(await storedPluginKeys(), [], '坏包不应写入本机插件存储')
+
+  // ③ 导入单文件亮色插件：出现在亮色槽下拉（不进暗色槽）；选择后真实 CSS 生效并落到独立样式表
+  const lightId = 'smoke-light'
+  await importFile(
+    'smoke-light.qua-theme.json',
+    pluginBundle(
+      { schema: 1, id: lightId, name: 'Smoke Light', variant: 'light', version: '1.0.0', description: 'Smoke light theme' },
+      ':root { --ui-surface: rgb(240, 244, 248); --ui-accent: rgb(12, 34, 56); }',
+    ),
+  )
+  await page.waitForSelector(`[data-theme-plugin-id="${lightId}"]`)
+  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot="light"] option')].some((o) => o.value === id), lightId)
+  assert((await slotValues('light')).includes(lightId), '导入的亮色插件应出现在亮色槽下拉')
+  assert(!(await slotValues('dark')).includes(lightId), '亮色插件不应出现在暗色槽下拉')
+  deq(await storedPluginKeys(), [lightId], '插件应持久化到当前浏览器本机存储（qua.theme-plugins）')
+  const storedState = await page.evaluate(() => {
+    const env = JSON.parse(localStorage.getItem('qua.theme-plugins'))
+    return {
+      manifest: env?.data?.plugins?.['smoke-light']?.manifestText ?? '',
+      css: env?.data?.plugins?.['smoke-light']?.cssText ?? '',
+    }
+  })
+  assert(storedState.manifest.includes('Smoke Light') && storedState.css.includes('--ui-accent'), '本机存储应保存 manifest 与 CSS 文本')
+  const hasThemeBlock = await page.evaluate(() => {
+    const raw = localStorage.getItem('qua.workspace')
+    if (!raw) return false
+    try {
+      const env = JSON.parse(raw)
+      const blocks = env?.data?.blocks ?? []
+      return blocks.some((b) => b?.props?._theme !== undefined)
+    } catch {
+      return false
+    }
+  })
+  eq(hasThemeBlock, false, '主题插件不应写进库块 _theme')
+  await page.selectOption('[data-settings-theme-slot="light"]', lightId)
+  await page.waitForFunction((id) => document.body.dataset.themePreset === id && document.body.dataset.themeResolved === 'light', lightId)
+  eq(await accent(), 'rgb(12, 34, 56)', '插件静态 CSS 的强调色应真实生效')
+  eq(await bg(), 'rgb(240, 244, 248)', '插件静态 CSS 的表面色应真实生效')
+  assert((await staticCss()).includes('--ui-accent: rgb(12, 34, 56)'), '插件 CSS 应注入独立样式表 #qua-theme-css')
+  eq(await page.locator('[data-settings-theme-slot="light"]').inputValue(), lightId, '亮色槽应记住选中插件')
+  // 重复 id：就地报错且不覆盖现有插件、不改当前外观
+  await importFile(
+    'smoke-light-copy.qua-theme.json',
+    pluginBundle({ schema: 1, id: lightId, name: 'Smoke Light Copy', variant: 'light' }, ':root { --ui-accent: red; }'),
+  )
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-settings="theme-plugins"] [data-bad="1"]')))
+  deq(await pluginIds(), [lightId], '重复 id 不应覆盖已有插件')
+  eq(await preset(), lightId, '重复导入失败不应影响当前应用的主题')
+  eq(await accent(), 'rgb(12, 34, 56)', '重复导入失败不应改掉当前静态样式')
+
+  // ④ 导入带 JS 的暗色插件：默认不信任、不起 Worker；信任后真实 Worker 沙箱边界与受控 token 生效
+  const darkId = 'smoke-dark'
+  const probeScript = [
+    'const probes = [',
+    '  typeof self, typeof globalThis, typeof fetch, typeof XMLHttpRequest, typeof WebSocket,',
+    '  typeof importScripts, typeof indexedDB, typeof navigator, typeof location, typeof process,',
+    '  typeof require, typeof electron, typeof localStorage, typeof Function, typeof postMessage,',
+    '  typeof document, typeof window',
+    '];',
+    'const blocked = probes.every((v) => v === "undefined");',
+    'let ctor = "blocked";',
+    'try { (function(){}).constructor("return self")(); ctor = "allowed"; } catch (e) {}',
+    'theme.setTokens({ "--ui-probe": blocked ? "ok" : "leak", "--ui-ctor": ctor });',
+    'theme.setToken("--ui-accent", "rgb(200, 10, 99)");',
+  ].join('\n')
+  await importFile(
+    'smoke-dark.qua-theme.json',
+    pluginBundle(
+      { schema: 1, id: darkId, name: 'Smoke Dark', variant: 'dark' },
+      ':root { --ui-surface: rgb(17, 19, 23); --ui-accent: rgb(4, 5, 6); }',
+      probeScript,
+    ),
+  )
+  await page.waitForSelector(`[data-theme-plugin-id="${darkId}"]`)
+  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  eq(await page.locator(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`).isChecked(), false, '导入带 JS 的插件默认不信任')
+  await page.click('[data-settings-theme="dark"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'dark')
+  await page.waitForSelector('[data-settings-theme-slot="dark"]')
+  await page.selectOption('[data-settings-theme-slot="dark"]', darkId)
+  await page.waitForFunction((id) => document.body.dataset.themePreset === id && document.body.dataset.themeResolved === 'dark', darkId)
+  eq(await accent(), 'rgb(4, 5, 6)', '暗色插件静态样式生效')
+  eq(await bg(), 'rgb(17, 19, 23)', '暗色插件表面色生效')
+  eq(await token('--ui-probe'), '', 'JS 未信任时不得运行 Worker')
+  const untrustedRuntime = await page.evaluate(() => {
+    const el = document.querySelector('[data-settings-theme-runtime]')
+    return { hidden: el?.hidden ?? true, text: el?.textContent ?? '' }
+  })
+  assert(untrustedRuntime.hidden === false && untrustedRuntime.text.length > 0, '应显示 JS 未信任运行态')
+  await page.check(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`)
+  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok', null, { timeout: 5000 })
+  eq(await token('--ui-ctor'), 'blocked', 'CSP 下构造器逃逸应被拒')
+  eq(await accent(), 'rgb(200, 10, 99)', '受控 token API 应改变计算值')
+
+  // ⑤ 停用：从切换器移除、回退默认暗色、终止 Worker 并清空 JS/CSS 覆盖；启用后不偷偷改回选中
+  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-toggle]`)
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark')
+  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot="dark"]')?.value === 'qua-dark')
+  eq(await token('--ui-probe'), '', '停用插件后 JS 覆盖清空')
+  eq(await staticCss(), '', '停用插件后静态样式清空')
+  eq(await jsCss(), '', '停用插件后 JS 样式清空')
+  assert(await page.locator(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-trust]`).isDisabled(), '停用后 JS 信任开关应禁用')
+  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-toggle]`)
+  await page.waitForFunction((id) => [...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  await page.waitForFunction(() => document.querySelector('[data-settings-theme-slot="dark"]')?.value === 'qua-dark')
+  eq(await preset(), 'qua-dark', '重新启用不会偷偷改回选中')
+  // 重新选中带 JS 插件：本机信任仍在，Worker 自动恢复受控输出；点重新加载后插件仍在且输出不丢
+  await page.selectOption('[data-settings-theme-slot="dark"]', darkId)
+  await page.waitForFunction((id) => document.body.dataset.themePreset === id, darkId)
+  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok')
+  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-reload-one]`)
+  await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) !== null && document.body.dataset.themePreset === id, darkId)
+  await page.waitForFunction(() => getComputedStyle(document.body).getPropertyValue('--ui-probe').trim() === 'ok')
+  eq(await accent(), 'rgb(200, 10, 99)', '重新加载同内容插件后受控 JS 仍生效')
+
+  // ⑥ 卸载选中的暗色插件：行的条目与下拉选项移除、回退默认暗色、JS/CSS 覆盖清空
+  await page.click(`[data-theme-plugin-id="${darkId}"] [data-settings-theme-plugin-remove]`)
+  await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) === null, darkId)
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-dark')
+  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot="dark"] option')].some((o) => o.value === id), darkId)
+  eq(await token('--ui-probe'), '', '卸载插件后 JS 覆盖清空')
+  eq(await staticCss(), '', '卸载插件后静态样式清空')
+  eq(await jsCss(), '', '卸载插件后 JS 样式清空')
+
+  // ⑦ 卸载选中的亮色插件：回退默认亮色；本机存储清空；设置页无横向溢出
+  await page.click('[data-settings-theme="light"]')
+  await page.waitForFunction(() => document.body.dataset.theme === 'light')
+  await page.waitForSelector('[data-settings-theme-slot="light"]')
+  await page.selectOption('[data-settings-theme-slot="light"]', lightId)
+  await page.waitForFunction((id) => document.body.dataset.themePreset === id, lightId)
+  await page.click(`[data-theme-plugin-id="${lightId}"] [data-settings-theme-plugin-remove]`)
+  await page.waitForFunction((id) => document.querySelector(`[data-theme-plugin-id="${id}"]`) === null, lightId)
+  await page.waitForFunction(() => document.body.dataset.themePreset === 'qua-light')
+  await page.waitForFunction((id) => ![...document.querySelectorAll('[data-settings-theme-slot="light"] option')].some((o) => o.value === id), lightId)
+  eq(await preset(), 'qua-light', '卸载选中的亮色插件后回退默认亮色主题')
+  eq(await staticCss(), '', '卸载后静态样式清空')
+  assert((await bg()) !== 'rgb(240, 244, 248)', '卸载后默认亮色外观恢复')
+  deq(await storedPluginKeys(), [], '卸载后本机插件存储清空')
+  const overflow = await page.evaluate(() => {
+    const body = document.querySelector('.settings-body')
+    return body ? body.scrollWidth - body.clientWidth : 0
+  })
+  assert(overflow <= 1, `主题插件区不应把设置正文撑出横向滚动：溢出 ${overflow}px`)
+  await ctx.close()
+  return '内置预设切换/系统槽 ✓ · 坏包隔离/重复 id ✓ · 导入插件进切换器并真实改色 ✓ · 本机存储/不写库块 ✓ · JS 默认不信任→信任后 Worker 影子/构造器/受控 token ✓ · 停用/重载/卸载回退并清覆盖 ✓'
+})
+
 await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、刷新按钮才改成员', async () => {
   const { ctx, page } = await freshPage(browser, base)
   /**
