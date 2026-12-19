@@ -2069,6 +2069,13 @@
 .prop-asset--gallery .prop-asset-thumb[data-asset-open='1']:hover {
   border-color: var(--ui-border);
 }
+.prop-asset--gallery[data-asset-reorder='1'] .prop-asset-thumb {
+  cursor: grab;
+}
+.prop-asset--gallery .prop-asset-thumb[data-asset-dragging='1'] {
+  opacity: var(--ui-faint);
+  cursor: grabbing;
+}
 .prop-asset--gallery .prop-asset-img {
   inline-size: 100%;
   block-size: 100%;

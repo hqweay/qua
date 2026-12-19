@@ -42182,6 +42182,7 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
       value: window.__qua.__editor.store.find(host)?.props?.[propId],
       cardinality: window.__qua.__editor.store.find(propId)?.props?._cardinality ?? '',
       refs: thumbs.map((el) => el.getAttribute('data-asset-ref') ?? ''),
+      draggable: thumbs[0]?.draggable ?? false,
       primaryOnFirst: thumbs[0]?.querySelector('[data-asset-primary]') !== null,
       primaryCount: box?.querySelectorAll('[data-asset-primary]').length ?? -1,
       decoded: (thumbs.find((el) => el.getAttribute('data-asset-ref') === hash)?.querySelector('img')?.naturalWidth ?? 0) > 0,
@@ -42190,6 +42191,7 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
   assert(typeof local.value === 'string' && local.value === hash, '单值加图应替换旧值为新 hash 字符串：' + JSON.stringify(local))
   assert(local.cardinality === '', '单值加图不得顺手改定义基数：' + JSON.stringify(local))
   assert(local.refs.join('|') === hash, '替换后只留新图一枚：' + JSON.stringify(local))
+  assert(local.draggable === false, '单值缩略图不可拖排序：' + JSON.stringify(local))
   assert(local.primaryOnFirst && local.primaryCount === 1, '唯一一张带封面角标：' + JSON.stringify(local))
   assert(local.decoded, '替换后的本地图也解码成真图：' + JSON.stringify(local))
 
@@ -42197,7 +42199,7 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
   return '外链图片在块下投影与属性抽屉都渲染成真图；单值加图是替换（写字符串、定义仍单值、只留新图）并当场解码'
 })
 
-await check('T312d asset 多值定义：文件选择器多选，一次追加两张仍保持多值', async () => {
+await check('T312d asset 多值定义：文件选择器多选，一次追加两张仍保持多值；拖拽重排控制封面', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const b64a =
     'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
@@ -42241,15 +42243,57 @@ await check('T312d asset 多值定义：文件选择器多选，一次追加两�
       value: window.__qua.__editor.store.find(host)?.props?.[propId],
       cardinality: window.__qua.__editor.store.find(propId)?.props?._cardinality ?? '',
       refs: thumbs.map((el) => el.getAttribute('data-asset-ref') ?? ''),
+      draggable: thumbs.every((el) => el.draggable === true),
       primaryCount: box?.querySelectorAll('[data-asset-primary]').length ?? -1,
     }
   }, { host: ids.host, propId: ids.propId })
   assert(after.cardinality === 'many', '多选追加应保持已显式设置的多值定义：' + JSON.stringify(after))
   assert(after.refs.join('|') === written.join('|'), '两张图按选中顺序写入并画成两枚：' + JSON.stringify(after))
+  assert(after.draggable, '多值缩略图原生可拖：' + JSON.stringify(after))
   assert(after.primaryCount === 1, '多值也只给首张一枚封面角标：' + JSON.stringify(after))
 
+  // 拖第二张到第一张前面：首张换成原来的第二张（封面取首张），数组按新顺序写回
+  const dragged = await page.evaluate(() => {
+    const strip = document.querySelector('.props-drawer [data-asset-editor] .prop-asset-thumbs')
+    const thumbs = [...(strip?.querySelectorAll('.prop-asset-thumb') ?? [])]
+    const src = thumbs[1]
+    const dst = thumbs[0]
+    if (!strip || !src || !dst) throw new Error('需要至少两枚缩略图')
+    const dt = new DataTransfer()
+    const r = dst.getBoundingClientRect()
+    const at = { clientX: r.left + 2, clientY: r.top + r.height / 2 }
+    const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, ...at })
+    src.dispatchEvent(ev('dragstart'))
+    dst.dispatchEvent(ev('dragover'))
+    dst.dispatchEvent(ev('drop'))
+    src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    return { source: src.getAttribute('data-asset-ref'), target: dst.getAttribute('data-asset-ref') }
+  })
+  const reordered = await page
+    .waitForFunction(
+      ({ host, propId, first, second }) => {
+        const v = window.__qua.__editor.store.find(host)?.props?.[propId]
+        return Array.isArray(v) && v.length === 2 && v[0] === second && v[1] === first ? v : null
+      },
+      { host: ids.host, propId: ids.propId, first: dragged.target, second: dragged.source },
+      { timeout: 6000 },
+    )
+    .then((h) => h.jsonValue())
+  const afterDrag = await page.evaluate(() => {
+    const box = document.querySelector('.props-drawer [data-asset-editor]')
+    const thumbs = [...(box?.querySelectorAll('[data-asset-ref]') ?? [])]
+    return {
+      refs: thumbs.map((el) => el.getAttribute('data-asset-ref') ?? ''),
+      primaryOnFirst: thumbs[0]?.querySelector('[data-asset-primary]') !== null,
+      primaryCount: box?.querySelectorAll('[data-asset-primary]').length ?? -1,
+    }
+  })
+  assert(reordered.join('|') === [dragged.source, dragged.target].join('|'), '拖拽后数组顺序交换：' + JSON.stringify(reordered))
+  assert(afterDrag.refs.join('|') === reordered.join('|'), '缩略图顺序跟随数组：' + JSON.stringify(afterDrag))
+  assert(afterDrag.primaryOnFirst && afterDrag.primaryCount === 1, '封面角标跟着新的首张：' + JSON.stringify(afterDrag))
+
   await ctx.close()
-  return '多值定义文件选择器 multiple：一次选两张按序写入数组、定义保持 many、只画首张封面'
+  return '多值定义文件选择器 multiple：一次选两张按序写入数组、定义保持 many、只画首张封面；拖第二张到首张前，数组与封面角标随即换序'
 })
 
 await check('T312b asset 属性值：粘贴图片直接入库写 hash，默认显示人话摘要而不是 64 位 id', async () => {

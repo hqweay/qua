@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { hasIconName } from '../src/view/icons.ts'
 import {
   assetGalleryAppend,
+  assetGalleryMove,
   assetGalleryRemove,
   assetGalleryShape,
   isImageAssetRow,
@@ -48,6 +49,21 @@ test('形状归一：单值只留一张，多值去重保序', () => {
   assert.deepEqual(assetGalleryShape([], 'many'), { refs: [], value: undefined })
 })
 
+test('图片属性拖拽重排：多值按目标下标搬动并保序，单值定义不动', () => {
+  assert.deepEqual(assetGalleryMove([a, b, c], 1, 0, 'many'), {
+    refs: [b, a, c],
+    value: [b, a, c],
+  })
+  assert.deepEqual(assetGalleryMove([a, b, c], 0, 2, 'many'), {
+    refs: [b, c, a],
+    value: [b, c, a],
+  })
+  assert.deepEqual(assetGalleryMove(a, 0, 1, 'one'), { refs: [a], value: a }, '单值定义不重排')
+  assert.deepEqual(assetGalleryMove([a, b], 0, 0, 'many'), { refs: [a, b], value: [a, b] })
+  assert.deepEqual(assetGalleryMove([a, b], 0, 5, 'many'), { refs: [a, b], value: [a, b] }, '越界是空操作')
+  assert.deepEqual(assetGalleryMove([a, b], -1, 0, 'many'), { refs: [a, b], value: [a, b] })
+})
+
 test('图片属性移除：多值摘一张仍写数组，摘空即清值；单值摘掉最后一张回到空', () => {
   assert.deepEqual(assetGalleryRemove([a, b, c], 1, 'many'), {
     refs: [a, c],
@@ -58,6 +74,7 @@ test('图片属性移除：多值摘一张仍写数组，摘空即清值；单�
   // 旧单值定义里已经躺着两项数组：摘成一项后按单值归一成字符串
   assert.deepEqual(assetGalleryRemove([a, b], 0, 'one'), { refs: [b], value: b })
 })
+
 
 test('属性行图标：按 kind/format 取语义图标且都在图标 catalog 里', () => {
   const kinds = ['text', 'number', 'date', 'checkbox', 'select', 'ref', 'asset'] as const

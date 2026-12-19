@@ -52,3 +52,29 @@ export function assetGalleryRemove(
   const next = refs.filter((_, i) => i !== index)
   return assetGalleryShape(next, cardinality)
 }
+
+/** 拖拽重排：只在多值定义下生效；首枚位置变了，封面（读首张）随之改变。 */
+export function assetGalleryMove(
+  existing: unknown,
+  from: number,
+  to: number,
+  cardinality: Cardinality,
+): AssetGalleryValue {
+  const refs = assetRefsOf(existing)
+  if (cardinality !== 'many') return assetGalleryShape(refs, cardinality)
+  if (
+    !Number.isInteger(from) ||
+    !Number.isInteger(to) ||
+    from === to ||
+    from < 0 ||
+    to < 0 ||
+    from >= refs.length ||
+    to >= refs.length
+  ) {
+    return assetGalleryShape(refs, 'many')
+  }
+  const next = refs.slice()
+  const [moved] = next.splice(from, 1)
+  next.splice(to, 0, moved!)
+  return assetGalleryShape(next, 'many')
+}

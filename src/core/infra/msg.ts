@@ -598,6 +598,7 @@ export const MSG = {
   'ui.props.assetSourceHint': '也可直接拖入格子，或按 ⌘V 粘贴图片',
   'ui.props.assetPrimary': '封面',
   'ui.props.assetOpen': '查看这张图片',
+  'ui.props.assetDragSort': '拖动调整顺序，第一张作封面',
   'ui.props.assetAddCard': '添加图片',
   'ui.props.assetRemove': '移除这一项',
   'ui.props.assetRemoveTitle': '移除这张图片？',

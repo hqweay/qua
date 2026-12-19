@@ -39,7 +39,7 @@ import { EditableBlock } from './editable-block.ts'
 import { chipDel } from './config-sections.ts'
 import { onCommitKeys } from './keys.ts'
 import { assetRefSummary, makeAssetThumb } from './asset-value.ts'
-import { assetGalleryAppend, assetGalleryRemove, isImageAssetRow } from './asset-gallery.ts'
+import { assetGalleryAppend, assetGalleryMove, assetGalleryRemove, isImageAssetRow } from './asset-gallery.ts'
 import { renderComputedValue } from './progress-value.ts'
 import type { FieldRowDeps } from './properties.ts'
 
@@ -294,6 +294,8 @@ export function pasteAssetFiles(cell: HTMLElement, files: File[]): boolean {
 function mountImageGallery(row: FieldRow, send: (v: unknown) => void, deps?: CellEditorDeps): HTMLElement {
   const isMany = row.cardinality === 'many' && allowsMany('asset')
   let refs = assetRefsOf(row.value)
+  let dragState: { from: number; el: HTMLElement; landed: boolean } | null = null
+  let ignoreClickUntil = 0
 
   const box = document.createElement('div')
   box.className = 'prop-asset prop-asset--gallery'
@@ -427,6 +429,9 @@ function mountImageGallery(row: FieldRow, send: (v: unknown) => void, deps?: Cel
   }
 
   function paintGallery(): void {
+    dragState = null
+    const reorderable = isMany && refs.length > 1
+    box.dataset.assetReorder = reorderable ? '1' : '0'
     strip.replaceChildren()
     refs.forEach((ref, index) => {
       const thumb = makeAssetThumb(ref, {
@@ -440,8 +445,12 @@ function mountImageGallery(row: FieldRow, send: (v: unknown) => void, deps?: Cel
         thumb.dataset.assetOpen = '1'
         thumb.tabIndex = 0
         thumb.setAttribute('role', 'button')
-        thumb.setAttribute('aria-label', t('ui.props.assetOpen'))
+        thumb.setAttribute(
+          'aria-label',
+          reorderable ? `${t('ui.props.assetOpen')}；${t('ui.props.assetDragSort')}` : t('ui.props.assetOpen'),
+        )
         const activate = (e: Event): void => {
+          if (performance.now() < ignoreClickUntil) return
           e.stopPropagation()
           deps.activateAsset!(ref, row.label)
         }
@@ -451,6 +460,49 @@ function mountImageGallery(row: FieldRow, send: (v: unknown) => void, deps?: Cel
           if (e.key !== 'Enter' && e.key !== ' ') return
           e.preventDefault()
           activate(e)
+        })
+      }
+      if (reorderable) {
+        thumb.draggable = true
+        thumb.dataset.assetDrag = '1'
+        thumb.addEventListener('dragstart', (e) => {
+          dragState = { from: index, el: thumb, landed: false }
+          ignoreClickUntil = performance.now() + 300
+          thumb.dataset.assetDragging = '1'
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData('text/plain', ref)
+          }
+        })
+        thumb.addEventListener('dragend', () => {
+          delete thumb.dataset.assetDragging
+          const state = dragState
+          if (!state || state.el !== thumb) return
+          dragState = null
+          if (!state.landed) paintGallery()
+        })
+        thumb.addEventListener('dragover', (e) => {
+          const state = dragState
+          if (!state || state.el === thumb) return
+          e.preventDefault()
+          e.stopPropagation()
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+          const rect = thumb.getBoundingClientRect()
+          const withinRow = e.clientY >= rect.top && e.clientY <= rect.bottom
+          const before = withinRow ? e.clientX < rect.left + rect.width / 2 : e.clientY < rect.top
+          strip.insertBefore(state.el, before ? thumb : thumb.nextSibling)
+        })
+        thumb.addEventListener('drop', (e) => {
+          const state = dragState
+          if (!state) return
+          e.preventDefault()
+          e.stopPropagation()
+          state.landed = true
+          delete state.el.dataset.assetDragging
+          const thumbs = [...strip.querySelectorAll<HTMLElement>(':scope > .prop-asset-thumb[data-asset-ref]')]
+          const to = thumbs.indexOf(state.el)
+          dragState = null
+          if (to >= 0 && to !== state.from) apply(assetGalleryMove(refs, state.from, to, 'many').value)
         })
       }
       strip.appendChild(thumb)
