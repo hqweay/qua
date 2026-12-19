@@ -54,6 +54,7 @@ import {
   type OpenAction,
   type OpenOpts,
   type PinSlotAt,
+  type SlotTabModel,
   type UtilityFaceId,
   type WindowEntryAction,
 } from '../../core/index.ts'
@@ -912,6 +913,51 @@ export function setupDocks(deps: DocksDeps) {
     tab.title = title.trim()
     saveTabState()
   }
+  function promptSlotTabRename(
+    side: 'left' | 'right',
+    id: string,
+    anchor: HTMLElement,
+    current: string,
+    placeholder: string,
+  ): void {
+    openTabRenamePrompt(deps.layers, anchor, {
+      value: current,
+      placeholder,
+      onSubmit: (title) => renameTab(side, id, title),
+    })
+  }
+  /**
+   * 侧槽页签的对象菜单：重命名与关闭。关闭只撤这一叠摆放，最后一张不可关
+   * （模型 `closable` 决定，不画点了不动的行）；双击改名与拖排继续走同一批动作。
+   */
+  function openSlotTabMenu(side: 'left' | 'right', tab: SlotTabModel, anchor: HTMLElement): void {
+    const rows: Row[] = []
+    if (tab.renamable) rows.push({ id: 'tab/rename', label: t('ui.tabs.rename'), icon: 'lucide:pencil' })
+    if (tab.closable) rows.push({ id: 'tab/close', label: t('ui.dock.tabClose'), icon: 'lucide:x' })
+    if (rows.length === 0) return
+    deps.layers.openMenu({
+      rows,
+      anchor: anchor.getBoundingClientRect(),
+      trigger: anchor,
+      triggerKey: `dock-tab:${side}:${tab.id}`,
+      width: MENU_WIDTHS.compact,
+      searchable: false,
+      onPick: (row) => {
+        if (row.id === 'tab/rename') {
+          const ordinal = slotOf(side).tabs.findIndex((t) => t.id === tab.id) + 1
+          promptSlotTabRename(
+            side,
+            tab.id,
+            anchor,
+            tab.title,
+            ordinal > 0 ? t('ui.dock.tabUntitledN', { n: String(ordinal) }) : t('ui.dock.tabUntitled'),
+          )
+        } else if (row.id === 'tab/close') {
+          closeTab(side, tab.id)
+        }
+      },
+    })
+  }
   /** 拖动页签排序：同侧重排；从另一侧拖来则搬页签（源侧至少留一张） */
   function reorderTab(
     side: 'left' | 'right',
@@ -1147,13 +1193,10 @@ export function setupDocks(deps: DocksDeps) {
     renderSlotTabs(slot.tabsEl, tabModels, {
       activate: (id) => activateSlotCardsTab(side, id),
       create: (trigger) => openAddPanelMenu(side, trigger),
-      close: (id) => closeTab(side, id),
-      rename: (id, anchor, current, placeholder) => {
-        openTabRenamePrompt(deps.layers, anchor, {
-          value: current,
-          placeholder,
-          onSubmit: (title) => renameTab(side, id, title),
-        })
+      rename: (id, anchor, current, placeholder) => promptSlotTabRename(side, id, anchor, current, placeholder),
+      openMenu: (id, anchor) => {
+        const tab = tabModels.find((t) => t.id === id)
+        if (tab) openSlotTabMenu(side, tab, anchor)
       },
       dropCard: (id, payload) => dropCardOnTab(side, id, payload),
       reorderTab: (sourceSide, sourceTabId, targetTabId, place) =>

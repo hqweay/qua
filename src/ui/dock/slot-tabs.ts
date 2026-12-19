@@ -5,9 +5,9 @@
  * tab nodes are reused by id and every listener is attached exactly once;
  * callbacks are looked up at event time instead of captured from the first render.
  *
- * Leading icon + title, with the icon slot swapping to close on hover
- * (same family as `.center-tab`); focus alone never pins the close × in view.
- * The model decides closable/renamable/droppable.
+ * Leading icon + title only: close/rename are object actions in the right-click
+ * menu, so hovering never swaps the content icon for a destructive ×.
+ * Double-clicking the title stays a rename shortcut.
  */
 import { t } from '../../core/infra/msg.ts'
 import type { SlotTabModel } from '../../core/views/slot-tabs.ts'
@@ -18,9 +18,10 @@ export interface SlotTabsHandlers {
   activate(id: string): void
   /** `+` 打开「添加面板」菜单；触发器用于锚定与再点收起 */
   create(trigger: HTMLElement): void
-  close(id: string): void
   /** 请求改名：装配层弹共享页签重命名浮层，锚在这张页签上 */
   rename(id: string, anchor: HTMLElement, current: string, placeholder: string): void
+  /** 右键页签：装配层开对象菜单（重命名／关闭），锚在这张页签上 */
+  openMenu(id: string, anchor: HTMLElement): void
   dropCard(tabId: string, cardId: string): void
   /** 拖动页签排序/跨侧移动：sourceSide 是拖起页签所在槽，place 相对目标页签 */
   reorderTab?(sourceSide: string, sourceTabId: string, targetTabId: string, place: 'before' | 'after'): void
@@ -64,7 +65,7 @@ const lastActive = new WeakMap<HTMLElement, string>()
  * 为什么不是「未命名标签」：几个无名页签并排时读者需要能分开它们，
  * 而且「标签」已经是库里真正的 tag 实体——同一视野里一个词只能指一件事。
  * 也不写「页签 N」：窄槽里几张 tab 会把它截成「页…」，序号反而读不到；
- * 完整名与「双击改名」一起放在 hover 提示和 aria-label 里。
+ * 完整名与操作提示一起放在 hover 提示和 aria-label 里。
  */
 function displayTitle(title: string, ordinal?: number): string {
   const text = title.trim()
@@ -101,18 +102,21 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string): void {
   boundTabs.add(tabEl)
   tabEl.dataset.tabBound = '1'
   const title = tabEl.querySelector<HTMLElement>(':scope > .dock-tab-title')
-  const close = tabEl.querySelector<HTMLButtonElement>(':scope > .dock-tab-lead > .dock-tab-close')
-  if (!title || !close) return
+  if (!title) return
 
-  tabEl.addEventListener('click', (e) => {
-    const target = e.target as Element
-    if (target.closest('.dock-tab-close')) return
+  tabEl.addEventListener('click', () => {
     handlersOf.get(root)?.activate(id)
   })
   tabEl.addEventListener('keydown', (e) => {
     if (e.target !== tabEl || (e.key !== 'Enter' && e.key !== ' ')) return
     e.preventDefault()
     handlersOf.get(root)?.activate(id)
+  })
+  tabEl.addEventListener('contextmenu', (e) => {
+    const handlers = handlersOf.get(root)
+    if (!handlers?.openMenu) return
+    e.preventDefault()
+    handlers.openMenu(id, tabEl)
   })
   title.addEventListener('dblclick', (e) => {
     e.preventDefault()
@@ -129,11 +133,6 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string): void {
   })
   tabEl.draggable = true
   tabEl.addEventListener('dragstart', (e) => {
-    const targetEl = e.target instanceof Element ? e.target : null
-    if (targetEl?.closest('.dock-tab-close')) {
-      e.preventDefault()
-      return
-    }
     const tabId = tabEl.dataset.tabId ?? id
     if (!tabId || !e.dataTransfer) return
     e.stopPropagation()
@@ -177,10 +176,6 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string): void {
     if (!payload) return
     handlersOf.get(root)?.reorderTab?.(payload.side, payload.id, tabEl.dataset.tabId ?? id, place)
   })
-  close.addEventListener('click', (e) => {
-    e.stopPropagation()
-    handlersOf.get(root)?.close(id)
-  })
 }
 
 function createTab(root: HTMLElement, id: string): HTMLElement {
@@ -189,17 +184,12 @@ function createTab(root: HTMLElement, id: string): HTMLElement {
   el.dataset.tabId = id
   el.setAttribute('role', 'tab')
   el.tabIndex = 0
-  const lead = document.createElement('span')
-  lead.className = 'dock-tab-lead'
   const icon = document.createElement('span')
   icon.className = 'dock-tab-icon'
   icon.setAttribute('aria-hidden', 'true')
-  const close = iconButton('dock-tab-close', t('ui.dock.tabClose'), 'lucide:x', 'x')
-  lead.append(icon, close)
   const title = document.createElement('span')
   title.className = 'dock-tab-title ui-ellipsis'
-  title.dataset.tip = t('ui.dock.tabRename')
-  el.append(lead, title)
+  el.append(icon, title)
   bindTab(root, el, id)
   return el
 }
@@ -209,7 +199,6 @@ function paintTab(el: HTMLElement, tab: SlotTabModel, ordinal?: number): void {
   el.dataset.title = tab.title
   if (ordinal === undefined) delete el.dataset.ordinal
   else el.dataset.ordinal = String(ordinal)
-  el.dataset.closable = tab.closable ? '1' : '0'
   if (tab.active) el.dataset.active = '1'
   else delete el.dataset.active
   el.setAttribute('aria-selected', tab.active ? 'true' : 'false')
@@ -217,7 +206,7 @@ function paintTab(el: HTMLElement, tab: SlotTabModel, ordinal?: number): void {
   el.setAttribute('aria-label', full)
   const tip = `${full} · ${t('ui.dock.tabRename')}`
   if (el.dataset.tip !== tip) el.dataset.tip = tip
-  const icon = el.querySelector<HTMLElement>(':scope > .dock-tab-lead > .dock-tab-icon')
+  const icon = el.querySelector<HTMLElement>(':scope > .dock-tab-icon')
   if (icon && icon.dataset.icon !== tab.icon) {
     renderIcon(icon, tab.icon, 'file-text', 'sm')
   }
@@ -226,12 +215,6 @@ function paintTab(el: HTMLElement, tab: SlotTabModel, ordinal?: number): void {
     const text = displayTitle(tab.title, ordinal)
     if (title.textContent !== text) title.textContent = text
     if (title.dataset.tip !== tip) title.dataset.tip = tip
-  }
-  const close = el.querySelector<HTMLButtonElement>(':scope > .dock-tab-lead > .dock-tab-close')
-  if (close) {
-    const label = t('ui.dock.tabClose')
-    if (close.dataset.tip !== label) close.dataset.tip = label
-    close.setAttribute('aria-label', label)
   }
 }
 
@@ -243,8 +226,6 @@ export function renderSlotTabs(
 ): void {
   handlersOf.set(root, handlers)
   root.classList.add('dock-tabs')
-  // 只有一张页签时没有「关闭」这个动作（状态层也拒绝关掉最后一张）
-  root.dataset.single = tabs.length <= 1 ? '1' : '0'
 
   /*
    * 横向滚动只发生在 tab 视口里：`+` 是槽的入口，不能跟着最后一次滚动滚出视口。

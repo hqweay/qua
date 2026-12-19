@@ -1998,9 +1998,9 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
   assert(empty.stackShadow.includes('0px -2px 0px'), `空槽应画末尾线而不是整槽色：${empty.stackShadow}`)
   const emptyTabId = await page.evaluate(() => window.__qua.snapshot().dock.tabs.left.find((t) => t.active)?.id)
   const emptyTab = page.locator(`#dock-left .dock-tab[data-tab-id="${emptyTabId}"]`)
-  await emptyTab.hover()
-  await page.waitForTimeout(80)
-  await emptyTab.locator('.dock-tab-close').click()
+  await emptyTab.click({ button: 'right' })
+  await page.waitForTimeout(120)
+  await page.locator('.layer-item').filter({ hasText: '关闭这个页签' }).first().click()
   await page.waitForTimeout(150)
 
   // ③ 顶栏菜单给「移到左/中/右区」与「移到左/右槽」；顶栏→槽仍走拖拽（默认进小卡区：最后一张顶层小卡之后）

@@ -231,7 +231,7 @@ export const EN1 = {
   'ui.dock.tabClose': 'Close this tab (removes only this card set)',
   'ui.dock.tabUntitled': 'Untitled tab',
   'ui.dock.tabUntitledN': 'Tab {n}',
-  'ui.dock.tabRename': 'Double-click to rename',
+  'ui.dock.tabRename': 'Double-click to rename · Right-click for menu',
   'ui.dock.tabDropCard': 'Drop into this tab',
   'ui.tabs.feed': 'Journal feed',
   'ui.tabs.new': 'New tab',

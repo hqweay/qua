@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 
-test('侧栏页签拖拽排序：页签标签可拖动、拖起/经过/落下只走 reorderTab，带方向指示且不丢关闭按钮', () => {
+test('侧栏页签拖拽排序：页签标签可拖动，拖起/经过/落下只走 reorderTab，带方向指示', () => {
   const tabs = read('src/ui/dock/slot-tabs.ts')
   const docks = read('src/app/wiring/docks.ts')
   const dnd = read('src/view/dnd.ts')

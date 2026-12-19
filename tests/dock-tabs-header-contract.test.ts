@@ -8,18 +8,21 @@ import { readFileSync } from 'node:fs'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 
-test('侧槽胶囊页签：前置图标＋单行标题，仅悬停图标格切成关闭 ×（聚焦不常驻），+ 排在页签之后', () => {
+test('侧槽胶囊页签：前置图标＋单行标题，不做悬停关闭键；右键菜单给重命名与关闭', () => {
   const tabs = read('src/ui/dock/slot-tabs.ts')
   const docks = read('src/app/wiring/docks.ts')
   const slots = read('src/styles/slots.css')
 
   assert.match(tabs, /import type \{ SlotTabModel \} from '\.\.\/\.\.\/core\/views\/slot-tabs\.ts'/, '页签条直接画纯模型')
-  assert.match(tabs, /lead\.className = 'dock-tab-lead'/, '页签前置图标槽与中心页签同族')
   assert.match(tabs, /icon\.className = 'dock-tab-icon'/, '前置图标节点')
-  assert.match(tabs, /iconButton\('dock-tab-close', t\('ui\.dock\.tabClose'\), 'lucide:x', 'x'\)/, '关闭 × 复用图标按钮')
-  assert.match(tabs, /lead\.append\(icon, close\)/, '图标与关闭键共占同一格')
+  assert.match(tabs, /el\.append\(icon, title\)/, '页签只有内容图标与标题，不画关闭键')
+  assert.doesNotMatch(tabs, /dock-tab-close|dock-tab-lead|iconButton\('dock-tab-close'/, '不再造关闭 × 与悬停换位外壳')
   assert.match(tabs, /renderIcon\(icon, tab\.icon, 'file-text', 'sm'\)/, '页签图标来自派生模型')
-  assert.match(tabs, /el\.dataset\.closable = tab\.closable \? '1' : '0'/, '可关闭态由模型给')
+  assert.match(
+    tabs,
+    /tabEl\.addEventListener\('contextmenu', \(e\) => \{[\s\S]*?e\.preventDefault\(\)[\s\S]*?handlers\.openMenu\(id, tabEl\)/,
+    '右键页签交给装配层开对象菜单',
+  )
   assert.match(tabs, /title\.addEventListener\('dblclick',[\s\S]*?beginRename\(root, tabEl, id\)/, '页签标题双击改名（仍走共享浮层）')
   assert.doesNotMatch(tabs, /assistant|SlotTabKind|draggedAssistantTab/, '页签条不再按种类/助手页签特判')
   assert.doesNotMatch(tabs, /dock-tab-input|insertBefore\(input/, '不再自造行内重命名输入框')
@@ -29,30 +32,28 @@ test('侧槽胶囊页签：前置图标＋单行标题，仅悬停图标格切�
   assert.match(slots, /\.dock-tab \{[\s\S]*?border-radius: var\(--ui-radius-pill\);/, '页签是圆角胶囊')
   assert.match(slots, /\.dock-tab\[data-active='1'\] \{[\s\S]*?background: var\(--ui-accent-soft\);[^}]*color: var\(--ui-accent\);/, '激活态实底强调色')
   assert.match(slots, /\.dock-tab:hover \{[\s\S]*?background: var\(--ui-bg-hover\);/, '悬停轻反馈')
-  assert.match(slots, /\.dock-tab-icon,[\s\S]*?\.dock-tab-close \{[\s\S]*?position: absolute;[^}]*inset: 0;/, '图标与关闭键同格叠放')
-  assert.match(slots, /\.dock-tab-close \{[\s\S]*?opacity: 0;[^}]*pointer-events: none;/, '关闭键静息不占点击')
-  assert.match(
-    slots,
-    /\.dock-tab\[data-closable='1'\]:hover > \.dock-tab-lead > \.dock-tab-icon,\s*\.dock-tab\[data-closable='1'\] > \.dock-tab-lead:has\(> \.dock-tab-close:focus-visible\) > \.dock-tab-icon \{\s*opacity: 0;/,
-    '仅 hover 页签/键盘焦点在关闭键本身时前置图标退场',
-  )
-  assert.match(
-    slots,
-    /\.dock-tab\[data-closable='1'\]:hover > \.dock-tab-lead > \.dock-tab-close,\s*\.dock-tab\[data-closable='1'\] > \.dock-tab-lead > \.dock-tab-close:focus-visible \{\s*opacity: 1;\s*pointer-events: auto;/,
-    'hover/键盘焦点关闭键在同一格出场',
-  )
-  assert.doesNotMatch(slots, /\.dock-tab\[data-closable='1'\]:focus-within/, '页签被点击/聚焦后不得常驻关闭 ×')
-  assert.match(
-    slots,
-    /@media \(hover: none\) \{\s*\.dock-tab\[data-closable='1'\] > \.dock-tab-lead > \.dock-tab-icon \{\s*opacity: 0;\s*\}\s*\.dock-tab\[data-closable='1'\] > \.dock-tab-lead > \.dock-tab-close \{\s*opacity: 1;\s*pointer-events: auto;/,
-    '触屏（hover:none）关闭键常驻可点',
-  )
-  assert.match(slots, /\.dock-tab\[data-closable='0'\] > \.dock-tab-lead > \.dock-tab-close \{\s*display: none;/, '不可关的页签不画关闭键（仅一张页签时）')
+  assert.match(slots, /\.dock-tab-icon \{[\s\S]*?width: 18px;[\s\S]*?height: 18px;/, '前置图标是常驻内容格')
+  assert.doesNotMatch(slots, /\.dock-tab-close|\.dock-tab-lead|data-closable/, '不再有悬停切换关闭 × 的节点与规则')
   assert.match(slots, /\.dock-tab-add \{[\s\S]*?border-radius: var\(--ui-radius-pill\);/, '`+` 与胶囊页签同族')
-  assert.match(slots, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.dock-tab,[\s\S]*?\.dock-tab-close,[\s\S]*?transition: none;/, '减动效时页签过渡关掉')
+  assert.match(slots, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.dock-tab,[\s\S]*?\.dock-tab-add,[\s\S]*?\.dock-launcher-item[\s\S]*?transition: none;/, '减动效时页签过渡关掉')
 
   assert.match(docks, /renderSlotTabs\(slot\.tabsEl, tabModels, \{/, '槽渲染改用统一模型')
   assert.match(docks, /create: \(trigger\) => openAddPanelMenu\(side, trigger\)/, '`+` 打开紧凑添加面板菜单')
+  assert.match(
+    docks,
+    /function openSlotTabMenu\(side: 'left' \| 'right', tab: SlotTabModel, anchor: HTMLElement\): void \{[\s\S]*?if \(tab\.renamable\) rows\.push\(\{ id: 'tab\/rename', label: t\('ui\.tabs\.rename'\), icon: 'lucide:pencil' \}\)[\s\S]*?if \(tab\.closable\) rows\.push\(\{ id: 'tab\/close', label: t\('ui\.dock\.tabClose'\), icon: 'lucide:x' \}\)/,
+    '右键对象菜单按模型给重命名与关闭行（最后一张页签没关闭行）',
+  )
+  assert.match(
+    docks,
+    /deps\.layers\.openMenu\(\{[\s\S]*?trigger: anchor,[\s\S]*?width: MENU_WIDTHS\.compact,[\s\S]*?searchable: false,/,
+    '页签菜单复用 Layers 紧凑对象菜单（锚在页签上）',
+  )
+  assert.match(
+    docks,
+    /openMenu: \(id, anchor\) => \{[\s\S]*?const tab = tabModels\.find\(\(t\) => t\.id === id\)[\s\S]*?if \(tab\) openSlotTabMenu\(side, tab, anchor\)/,
+    '右键回调按当前模型开菜单',
+  )
   assert.match(
     docks,
     /const tabModels = slotTabsModel\(\s*slotOf\(side\)\.tabs,\s*slotOf\(side\)\.activeTab,\s*cardTabIcon,\s*\)/,

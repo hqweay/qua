@@ -1176,9 +1176,9 @@ button.ghost.wide {
 
 /*
  * 一排胶囊页签：紧贴 T3 的右栏页签手感（前图标＋标题，激活实底强调、悬停轻反馈）。
- * 前置图标格在悬停/聚焦时换成关闭 ×（与 `.center-tab` 同族）；只有一个普通页签时
- * 没有可关对象（状态层也拒绝），模型直接给 `closable:false`，不靠这里猜张数。
- * 滚动只发生在 `.dock-tabs-view` 里；`+` 留在视口外右缘，打开添加面板菜单。
+ * 页签上只有内容派生的前置图标与单行标题：关闭与改名住在右键对象菜单，
+ * 不再把前置图标在悬停时换成容易误点的关闭 ×。滚动只发生在 `.dock-tabs-view` 里；
+ * `+` 留在视口外右缘，打开添加面板菜单。
  */
 .dock-tabs {
   display: flex;
@@ -1260,80 +1260,14 @@ button.ghost.wide {
   outline: 2px solid var(--ui-accent);
   outline-offset: -2px;
 }
-.dock-tab-lead {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.dock-tab-icon {
+  display: inline-grid;
+  place-items: center;
   flex: 0 0 auto;
   width: 18px;
   height: 18px;
-  border-radius: var(--ui-radius-pill);
-}
-.dock-tab-icon,
-.dock-tab-close {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-}
-.dock-tab-icon {
   color: currentColor;
-  opacity: 1;
   pointer-events: none;
-  transition: opacity var(--ui-dur-1) linear;
-}
-.dock-tab-close {
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius-pill);
-  background: none;
-  color: var(--ui-text-secondary);
-  font: inherit;
-  opacity: 0;
-  pointer-events: none;
-  cursor: pointer;
-  transition:
-    opacity var(--ui-dur-1) linear,
-    background-color var(--ui-dur-1) linear,
-    color var(--ui-dur-1) linear;
-}
-.dock-tab-close:hover {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
-}
-.dock-tab-close:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
-}
-/* 单页签没有可关对象（可关态由页签模型统一给出） */
-.dock-tab[data-closable='0'] > .dock-tab-lead > .dock-tab-close {
-  display: none;
-}
-/*
- * 只在**指针真的悬停这张页签**时前置图标格才切成关闭 ×；点击后的焦点、键盘 Tab 聚焦
- * 不得让 × 常驻在图标位（用户反馈：聚焦后没悬停也显示 ×）。键盘可达性由关闭按钮
- * 自身的 `:focus-visible` 保证：Tab 到它时同比出场；触屏（无 hover）常驻可点。
- */
-.dock-tab[data-closable='1']:hover > .dock-tab-lead > .dock-tab-icon,
-.dock-tab[data-closable='1'] > .dock-tab-lead:has(> .dock-tab-close:focus-visible) > .dock-tab-icon {
-  opacity: 0;
-}
-.dock-tab[data-closable='1']:hover > .dock-tab-lead > .dock-tab-close,
-.dock-tab[data-closable='1'] > .dock-tab-lead > .dock-tab-close:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (hover: none) {
-  .dock-tab[data-closable='1'] > .dock-tab-lead > .dock-tab-icon {
-    opacity: 0;
-  }
-  .dock-tab[data-closable='1'] > .dock-tab-lead > .dock-tab-close {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 .dock-tab-title {
   flex: 0 1 auto;
@@ -1480,8 +1414,6 @@ button.ghost.wide {
 @media (prefers-reduced-motion: reduce) {
   .dock-tab,
   .dock-tab-add,
-  .dock-tab-icon,
-  .dock-tab-close,
   .dock-launcher-item {
     transition: none;
   }

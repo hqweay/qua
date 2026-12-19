@@ -173,6 +173,9 @@ test('页签/启动器文案键中英齐全', () => {
     'ui.dock.panel.desktopOnly',
     'ui.dock.panel.noBlocks',
     'ui.dock.panel.active',
+    'ui.dock.tabClose',
+    'ui.dock.tabRename',
+    'ui.tabs.rename',
   ]) {
     assert.ok(zh.includes(`'${key}'`), `中文字典包含 ${key}`)
     assert.ok(en.includes(`'${key}'`), `英文字典包含 ${key}`)

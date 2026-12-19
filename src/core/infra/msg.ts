@@ -258,7 +258,7 @@ export const MSG = {
   'ui.dock.tabClose': '关闭这个页签（只撤这一叠卡）',
   'ui.dock.tabUntitled': '未命名页签',
   'ui.dock.tabUntitledN': '页签 {n}',
-  'ui.dock.tabRename': '双击改名',
+  'ui.dock.tabRename': '双击改名 · 右键菜单',
   'ui.dock.tabDropCard': '放到这个页签',
   'ui.tabs.feed': '日记流',
   'ui.tabs.new': '新建页签',
