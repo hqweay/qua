@@ -1,9 +1,11 @@
 import { assistantKind } from '../../core/ai/assistant.ts'
 import type { AssistantAddDetail } from '../../core/ai/assistant-material.ts'
+import { assistantMentionToken } from '../../core/ai/assistant-tokens.ts'
+import { assistantSkillSlashToken } from '../../core/ai/skill-slash.ts'
 import { detectTrigger } from '../../core/infra/trigger.ts'
 import type { Row } from './layers.ts'
 
-export type AssistantTriggerChar = '@' | '#'
+export type AssistantTriggerChar = '@' | '#' | '/'
 
 export interface AssistantTrigger {
   ch: AssistantTriggerChar
@@ -36,8 +38,12 @@ export function assistantTriggerAt(
   const before = value.slice(0, caret)
   const lineStart = before.lastIndexOf('\n') + 1
   const hit = detectTrigger(before.slice(lineStart), { composing: false })
-  if (!hit || (hit.ch !== '@' && hit.ch !== '#')) return null
+  if (!hit || (hit.ch !== '@' && hit.ch !== '#' && hit.ch !== '/')) return null
   const from = lineStart + hit.from
+  if (hit.ch === '/') {
+    // `/技能名` 命令：行首或空白后、查询词内无空白与斜杠；是否弹菜单由调用方看过滤结果
+    return { ch: '/', from, to: caret, query: hit.query, tagAction: false }
+  }
   let tagAction = false
   if (hit.ch === '#') {
     // Put a placeholder tag name in place of what is being typed while keeping
@@ -58,25 +64,38 @@ export function assistantTriggerAt(
 
 export type AssistantPickAction =
   | { kind: 'complete-tag'; replacement: string }
-  | { kind: 'add'; detail: AssistantAddDetail }
+  | { kind: 'complete-skill'; replacement: string }
+  | { kind: 'add'; detail: AssistantAddDetail; replacement: string }
 
 /**
  * What selecting a candidate means. `#` rows in an explicit tagging
- * instruction only complete the tag name in place; they never add material.
+ * instruction only complete the tag name in place; `/` rows insert a readable
+ * `/skill ` command token; material rows add blocks/pages/tags.
  */
 export function assistantPickAction(trigger: AssistantTrigger, row: Row): AssistantPickAction | null {
+  if (trigger.ch === '/') {
+    const replacement = assistantSkillSlashToken(row.label)
+    return replacement === '' ? null : { kind: 'complete-skill', replacement }
+  }
   const pick = row.pick
   if (!pick) return null
+  const mention = (name: string) => assistantMentionToken(name)
   if (trigger.ch === '#') {
     if (pick.kind !== 'tag') return null
     if (trigger.tagAction) {
       const name = pick.name.trim()
       return name ? { kind: 'complete-tag', replacement: '#' + name } : null
     }
-    return pick.id !== '' ? { kind: 'add', detail: { kind: 'tag', ids: [pick.id] } } : null
+    return pick.id !== ''
+      ? { kind: 'add', detail: { kind: 'tag', ids: [pick.id] }, replacement: mention(row.label || pick.name) }
+      : null
   }
-  if (pick.kind === 'page' && pick.id !== '') return { kind: 'add', detail: { kind: 'page', ids: [pick.id] } }
-  if (pick.kind === 'block' && pick.id !== '') return { kind: 'add', detail: { kind: 'blocks', ids: [pick.id] } }
+  if (pick.kind === 'page' && pick.id !== '') {
+    return { kind: 'add', detail: { kind: 'page', ids: [pick.id] }, replacement: mention(row.label || pick.name) }
+  }
+  if (pick.kind === 'block' && pick.id !== '') {
+    return { kind: 'add', detail: { kind: 'blocks', ids: [pick.id] }, replacement: mention(row.label || pick.name) }
+  }
   return null
 }
 
@@ -107,11 +126,11 @@ export function assistantCommit(
 ): { value: string; caret: number } | null {
   const action = assistantPickAction(trigger, row)
   if (!action) return null
-  if (action.kind === 'complete-tag') {
+  if (action.kind === 'complete-tag' || action.kind === 'complete-skill') {
     return assistantReplaceRange(value, trigger.from, trigger.to, action.replacement)
   }
   if (!accepted) return null
-  return assistantReplaceRange(value, trigger.from, trigger.to, '')
+  return assistantReplaceRange(value, trigger.from, trigger.to, action.replacement)
 }
 
 export type AssistantCompletionKey =
@@ -129,12 +148,18 @@ export interface AssistantKeyInput {
   isComposing?: boolean
   keyCode?: number
   shiftKey?: boolean
+  ctrlKey?: boolean
+  metaKey?: boolean
+  altKey?: boolean
 }
 
 /**
  * Candidate key routing for the assistant textarea. IME composition owns every
  * key; Shift+Enter remains a newline; Enter/Tab/arrows/Escape only drive the
  * candidate list and are consumed before the textarea's send handler.
+ * Ctrl/Meta+Enter while the list is open still picks the active candidate
+ * (never queues an unfinished @/# trigger); the user can press it again after
+ * the list closes to queue.
  */
 export function assistantCompletionKey(e: AssistantKeyInput): AssistantCompletionKey {
   if (e.isComposing || e.keyCode === 229) return 'ignore'

@@ -106,7 +106,7 @@ test('qua-assistant-add：cancelable，preventDefault 才算成功，detail 是�
   assert.equal(events.length, 1)
   assert.equal(events[0]!.bubbles, true)
   assert.equal(events[0]!.cancelable, true)
-  assert.deepEqual(seen, [{ kind: 'blocks', ids: [A, B] }])
+  assert.deepEqual(seen, [{ kind: 'blocks', ids: [A, B], inline: true }])
   assert.deepEqual(ids, [A, B], '接收方改 detail 不反改调用方数组')
 
   assert.equal(offerAssistantBlocks(new EventTarget(), [A]), false, '没有接收方 / 未 preventDefault＝失败')

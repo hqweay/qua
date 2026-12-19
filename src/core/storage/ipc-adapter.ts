@@ -155,7 +155,14 @@ export interface LibraryBridge {
     temperature?: number
     /** 思考档位 option id；缺省/空串不发送扩展参数 */
     reasoning?: string
+    /** 本次 run 的 MCP 作用域；HTTP 提供商忽略 */
+    mcpScope?: 'none' | 'read' | 'approval' | 'write'
+    images?: { mime: string; dataUrl: string }[]
+    /** 显式请求增量流（需同时带 runId） */
+    stream?: boolean
   }): Promise<unknown>
+  /** 订阅主进程增量流事件；返回取消订阅函数 */
+  onAiStream?(cb: (payload: unknown) => void): (() => void) | void
   aiSetSecret?(configId: string, secret: string): Promise<unknown>
   aiHasSecret?(configId: string): Promise<unknown>
   syncAssets?(referenced: string[]): Promise<unknown>

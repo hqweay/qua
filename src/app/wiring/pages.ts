@@ -971,6 +971,13 @@ export function setupPages(deps: PagesDeps) {
    *
    * ⚠️ 依赖一律是**读函数**而不是值：库会被 `loadState` 整体替换，传值会拿到过期快照。
    */
+  /** 侧槽开关统一走命令：开槽要连带 `applyChrome` 与设备落盘；已处于目标状态时 no-op */
+  const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
+    if (deps.dockOpen(side) === open) return
+    void deps.getRegistry().invoke(side === 'left' ? 'core.dock/toggle-left' : 'core.dock/toggle-right', {}, 'view')
+    deps.scheduleBadge()
+  }
+
   const pageDeps: PageDeps = {
     kb,
     loadDocThen: deps.loadDocThen,
@@ -1225,11 +1232,8 @@ export function setupPages(deps: PagesDeps) {
      * 走命令而不是直接改 `prefs`：开槽要连带 `applyChrome`（列宽/边框/可见性）
      * 与设备落盘，那是 `core.dock/toggle-*` 那一份的职责，这里再写一遍就会分叉。
      */
-    openDock: (side) => {
-      if (deps.dockOpen(side)) return
-      void deps.getRegistry().invoke(side === 'left' ? 'core.dock/toggle-left' : 'core.dock/toggle-right', {}, 'view')
-      deps.scheduleBadge()
-    },
+    openDock: (side) => setDockOpen(side, true),
+    closeDock: (side) => setDockOpen(side, false),
     ensureDockCard: (side, id) => deps.ensureDockCard(side, id),
     toast: (text, kind) => deps.getApp().toast(text, kind),
     // 后果性操作的确认框：与删除标签确认同一条会话原语（删除页/天是「带走整棵子树」的动作）

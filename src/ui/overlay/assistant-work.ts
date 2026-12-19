@@ -1,0 +1,464 @@
+import { renderAssistantMarkdown, splitMarkdownStreamBlocks } from '../../core/ai/markdown.ts'
+import { t } from '../../core/infra/msg.ts'
+import type { AiToolInfo, AiToolStatus } from '../../core/ai/stream.ts'
+import { renderIcon, type IconName } from '../../view/icons.ts'
+import type { AiQuestionCard } from '../../core/ai/question.ts'
+
+export interface AssistantWorkSnapshot {
+  text: string
+  reasoning: string
+  tools: readonly AiToolInfo[]
+  active: boolean
+  startedAt?: number
+  finishedAt?: number
+  workMs?: number
+  approvalTool?: string | null
+  /** 连接中断重试中的真实状态（不是助手内容） */
+  notice?: 'reconnecting' | null
+  /** 当前运行中的提问卡片（只读快照；交互由 ai-batch 的卡片列表按 id 复用） */
+  questionCards?: readonly AiQuestionCard[]
+}
+
+export function formatWorkDuration(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  if (seconds < 60) return t('ui.ai.work.sec', { s: seconds })
+  const minutes = Math.floor(seconds / 60)
+  return t('ui.ai.work.minSec', { m: minutes, s: seconds % 60 })
+}
+
+function elapsedMs(snapshot: AssistantWorkSnapshot, now: number): number {
+  if (typeof snapshot.workMs === 'number' && Number.isFinite(snapshot.workMs)) return Math.max(0, snapshot.workMs)
+  if (snapshot.active && typeof snapshot.startedAt === 'number') return Math.max(0, now - snapshot.startedAt)
+  if (typeof snapshot.startedAt === 'number' && typeof snapshot.finishedAt === 'number') {
+    return Math.max(0, snapshot.finishedAt - snapshot.startedAt)
+  }
+  return 0
+}
+
+export type AssistantWorkPhase = 'approval' | 'tool' | 'reconnecting' | 'answer' | 'reasoning' | 'thinking'
+
+export function assistantWorkPhase(snapshot: AssistantWorkSnapshot): AssistantWorkPhase {
+  if (snapshot.approvalTool) return 'approval'
+  if (snapshot.tools.some(tool => tool.status === 'running' || tool.status === 'awaiting-approval')) return 'tool'
+  if (snapshot.notice === 'reconnecting') return 'reconnecting'
+  if (snapshot.text.trim() !== '') return 'answer'
+  if (snapshot.reasoning.trim() !== '') return 'reasoning'
+  return 'thinking'
+}
+
+export function assistantWorkSummary(snapshot: AssistantWorkSnapshot, now = Date.now()): string {
+  const elapsed = elapsedMs(snapshot, now)
+  const time = formatWorkDuration(elapsed)
+  const count = snapshot.tools.length
+  if (snapshot.active && snapshot.notice === 'reconnecting') return t('ui.ai.work.reconnecting')
+  if (snapshot.active) {
+    if (count > 0) return t('ui.ai.work.activeTools', { time, n: count })
+    if (elapsed >= 1000) return t('ui.ai.work.thinkingTime', { time })
+    return t('ui.ai.work.thinking')
+  }
+  if (count > 0) {
+    return snapshot.reasoning.trim() !== ''
+      ? t('ui.ai.work.thoughtTools', { time, n: count })
+      : t('ui.ai.work.workedTools', { time, n: count })
+  }
+  if (snapshot.reasoning.trim() !== '') return t('ui.ai.work.thought', { time })
+  return elapsed > 0 ? t('ui.ai.work.worked', { time }) : ''
+}
+
+export function assistantWorkStatusLine(snapshot: AssistantWorkSnapshot, now = Date.now()): string | null {
+  if (snapshot.approvalTool) return t('ui.ai.work.waitingApproval', { tool: snapshot.approvalTool })
+  if (snapshot.notice === 'reconnecting') return t('ui.ai.work.reconnecting')
+  const running = snapshot.tools.find(tool => tool.status === 'running' || tool.status === 'awaiting-approval')
+  if (running) return t('ui.ai.work.callingToolName', { name: running.name })
+  if (snapshot.text.trim() !== '') return t('ui.ai.work.generatingAnswer')
+  if (snapshot.reasoning.trim() !== '') return t('ui.ai.work.thinking')
+  return snapshot.active && now - (snapshot.startedAt ?? now) > 0 ? t('ui.ai.work.thinking') : null
+}
+
+export function toolStatusLabel(status: AiToolStatus): string {
+  switch (status) {
+    case 'running': return t('ui.ai.work.status.running')
+    case 'awaiting-approval': return t('ui.ai.work.status.awaiting')
+    case 'success': return t('ui.ai.work.status.success')
+    case 'failed': return t('ui.ai.work.status.failed')
+    case 'denied': return t('ui.ai.work.status.denied')
+  }
+}
+
+/** 工具行主图标按工具类别选（状态另由颜色/文字表达），命令行固定 terminal。 */
+export function toolIconName(name: string): IconName {
+  const key = name.toLowerCase()
+  if (/(command|exec|shell|bash|terminal|process|run)/.test(key)) return 'terminal'
+  if (/(read|get|view|show|open|list|catalog|schema)/.test(key)) return 'file-text'
+  if (/(search|find|grep|query|web_search)/.test(key)) return 'search'
+  if (/(web|fetch|http|browse|url)/.test(key)) return 'globe'
+  if (/(ask|question|confirm)/.test(key)) return 'message-circle-question'
+  if (/(update|edit|write|insert|delete|apply|create|patch|remove|move)/.test(key)) return 'pencil'
+  return 'wrench'
+}
+
+function workHeaderIcon(snapshot: AssistantWorkSnapshot): IconName {
+  if (snapshot.notice === 'reconnecting') return 'wifi-off'
+  if (snapshot.tools.length > 0) return 'terminal'
+  return 'brain'
+}
+
+/** 真实思考文本按空行分段；段内单换行由 CSS pre-wrap 保留，不解析 HTML/Markdown。 */
+export function splitReasoningParagraphs(text: string): string[] {
+  if (typeof text !== 'string') return []
+  const normalized = text.replace(/\r\n?/g, '\n').trim()
+  if (normalized === '') return []
+  return normalized
+    .split(/\n{2,}/)
+    .map(block => block.replace(/^\n+|\n+$/g, ''))
+    .filter(block => block !== '')
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = ''): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  node.textContent = text
+  node.className = cls
+  return node
+}
+
+export function renderAssistantMarkdownElement(text: string, cls = 'batch-answer-text batch-markdown'): HTMLElement {
+  const box = el('div', '', cls)
+  box.innerHTML = renderAssistantMarkdown(text)
+  return box
+}
+
+export function renderMarkdownInto(box: HTMLElement, text: string): void {
+  const html = renderAssistantMarkdown(text)
+  if (box.innerHTML !== html) box.innerHTML = html
+}
+
+export interface MarkdownStreamRenderer {
+  update(text: string): void
+  reset(): void
+}
+
+/**
+ * T3 式流式 Markdown 容器：已闭合块只追加一次 DOM，未闭合 tail 每次只重渲染自己；
+ * 不回写整段 innerHTML，避免每个 token 反复解析已完成段落与重建已完成节点。
+ */
+export function createMarkdownStreamRenderer(box: HTMLElement): MarkdownStreamRenderer {
+  let finished: string[] = []
+  let tailNodes: Node[] = []
+  let lastTail: string | null = null
+  const clearTail = (): void => {
+    for (const node of tailNodes) node.parentNode?.removeChild(node)
+    tailNodes = []
+    lastTail = null
+  }
+  const reset = (): void => {
+    while (box.firstChild) box.removeChild(box.firstChild)
+    finished = []
+    tailNodes = []
+    lastTail = null
+  }
+  const nodesFor = (text: string): Node[] => {
+    const template = document.createElement('template')
+    template.innerHTML = renderAssistantMarkdown(text)
+    return Array.from(template.content.childNodes)
+  }
+  return {
+    reset,
+    update(text: string): void {
+      const next = splitMarkdownStreamBlocks(text)
+      let continues = next.finished.length >= finished.length
+      if (continues) {
+        for (let index = 0; index < finished.length; index += 1) {
+          if (finished[index] !== next.finished[index]) {
+            continues = false
+            break
+          }
+        }
+      }
+      if (!continues) reset()
+      const tailStart = tailNodes[0] ?? null
+      for (let index = finished.length; index < next.finished.length; index += 1) {
+        for (const node of nodesFor(next.finished[index]!)) box.insertBefore(node, tailStart)
+      }
+      finished = next.finished
+      if (next.tail === lastTail) return
+      clearTail()
+      if (next.tail !== '') {
+        tailNodes = nodesFor(next.tail)
+        for (const node of tailNodes) box.append(node)
+      }
+      lastTail = next.tail
+    },
+  }
+}
+
+export interface AssistantWorkViewOptions {
+  now?: number
+  open?: boolean
+  interactive?: boolean
+  onToggle?: (open: boolean) => void
+}
+
+export interface AssistantWorkView {
+  readonly element: HTMLElement
+  update(snapshot: AssistantWorkSnapshot, options?: { now?: number; open?: boolean }): void
+  isOpen(): boolean
+  setOpen(open: boolean): void
+}
+
+interface ToolRow {
+  el: HTMLDetailsElement
+  ico: HTMLElement
+  name: HTMLElement
+  status: HTMLElement
+  ms: HTMLElement
+  argsRow: HTMLElement
+  argsValue: HTMLElement
+  outputRow: HTMLElement
+  outputValue: HTMLElement
+  empty: HTMLElement
+  iconName: IconName | ''
+  nameText: string
+  msText: string
+  argsText: string
+  outputText: string
+}
+
+let workViewSeq = 0
+
+function createToolRow(): ToolRow {
+  const details = el('details', '', 'batch-tool')
+  details.dataset.toolId = ''
+  details.dataset.status = 'running'
+  const summary = el('summary', '', 'batch-tool-summary')
+  const ico = el('span', '', 'batch-tool-ico')
+  const title = el('span', '', 'batch-tool-title')
+  const name = el('span', '', 'batch-tool-name ui-ellipsis')
+  title.append(name)
+  const meta = el('span', '', 'batch-tool-meta')
+  const status = el('span', '', 'batch-tool-status')
+  const ms = el('span', '', 'batch-tool-ms')
+  ms.hidden = true
+  meta.append(status, ms)
+  summary.append(ico, title, meta)
+  const body = el('div', '', 'batch-tool-body')
+  const argsRow = el('div', '', 'batch-tool-row batch-tool-row-args')
+  const argsValue = el('span', '', 'batch-tool-value')
+  argsRow.append(el('span', t('ui.ai.work.args'), 'batch-tool-label'), argsValue)
+  const outputRow = el('div', '', 'batch-tool-row batch-tool-row-output')
+  const outputValue = el('span', '', 'batch-tool-value')
+  outputRow.append(el('span', t('ui.ai.work.output'), 'batch-tool-label'), outputValue)
+  const empty = el('div', t('ui.ai.work.noOutput'), 'batch-tool-empty')
+  body.append(argsRow, outputRow, empty)
+  details.append(summary, body)
+  return {
+    el: details, ico, name, status, ms, argsRow, argsValue, outputRow, outputValue, empty,
+    iconName: '', nameText: '', msText: '', argsText: '', outputText: '',
+  }
+}
+
+function updateToolRow(row: ToolRow, tool: AiToolInfo): void {
+  row.el.dataset.toolId = tool.id
+  row.el.dataset.status = tool.status
+  const iconName = toolIconName(tool.name)
+  if (row.iconName !== iconName) {
+    renderIcon(row.ico, `lucide:${iconName}`, iconName, 'sm')
+    row.iconName = iconName
+  }
+  if (row.nameText !== tool.name) {
+    row.name.textContent = tool.name
+    row.name.title = tool.name
+    row.name.dataset.tip = tool.name
+    row.nameText = tool.name
+  }
+  const label = toolStatusLabel(tool.status)
+  if (row.status.textContent !== label) row.status.textContent = label
+  row.status.dataset.status = tool.status
+  const msText = typeof tool.ms === 'number' && tool.ms >= 0 ? formatWorkDuration(tool.ms) : ''
+  if (row.msText !== msText) {
+    row.ms.textContent = msText
+    row.ms.hidden = msText === ''
+    row.msText = msText
+  }
+  const args = tool.args.trim()
+  row.argsRow.hidden = args === ''
+  if (row.argsText !== tool.args) {
+    row.argsValue.textContent = tool.args
+    row.argsText = tool.args
+  }
+  const output = tool.output.trim()
+  row.outputRow.hidden = output === ''
+  if (row.outputText !== tool.output) {
+    row.outputValue.textContent = tool.output
+    row.outputText = tool.output
+  }
+  row.empty.hidden = !(output === '' && tool.status !== 'running' && tool.status !== 'awaiting-approval')
+  const tip = output === '' ? tool.name : `${tool.name} · ${t('ui.ai.work.output')}: ${output.slice(0, 120)}`
+  if (row.el.title !== tip) row.el.title = tip
+}
+
+function toolsSignatureOf(tools: readonly AiToolInfo[]): string {
+  return JSON.stringify(tools.map(tool => [
+    tool.id, tool.name, tool.args, tool.status, tool.output, typeof tool.ms === 'number' ? tool.ms : null,
+  ]))
+}
+
+export function createAssistantWorkView(
+  snapshot: AssistantWorkSnapshot,
+  options: AssistantWorkViewOptions = {},
+): AssistantWorkView {
+  const interactive = options.interactive !== false
+  const root = el('div', '', 'batch-work')
+  if (!interactive) root.classList.add('batch-work-static')
+  const head = document.createElement(interactive ? 'button' : 'div')
+  head.className = interactive ? 'batch-work-head' : 'batch-work-head batch-work-head-static'
+  if (interactive && head instanceof HTMLButtonElement) head.type = 'button'
+  const ico = el('span', '', 'batch-work-ico')
+  const text = el('span', '', 'batch-work-text ui-ellipsis')
+  const chev = el('span', '', 'batch-work-chev')
+  renderIcon(chev, 'lucide:chevron-down', 'chevron-down', 'sm')
+  head.append(ico, text, ...(interactive ? [chev] : []))
+  const panel = el('div', '', 'batch-work-panel')
+  panel.id = `batch-work-panel-${++workViewSeq}`
+  if (interactive) head.setAttribute('aria-controls', panel.id)
+  const body = el('div', '', 'batch-work-body')
+  const reasoning = el('div', '', 'batch-work-reasoning')
+  const tools = el('div', '', 'batch-work-tools')
+  reasoning.hidden = true
+  tools.hidden = true
+  body.append(reasoning, tools)
+  panel.append(body)
+  root.append(head, panel)
+
+  let openState = options.open ?? false
+  let summaryText = assistantWorkSummary(snapshot, options.now ?? Date.now())
+  let headerIconName: IconName | '' = ''
+  let lastReasoning = ''
+  let lastToolsKey = ''
+  let hadContent = false
+  let hasContentNow = snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0
+  const reasoningNodes: HTMLParagraphElement[] = []
+  const toolRows = new Map<string, ToolRow>()
+
+  text.textContent = summaryText
+  root.dataset.active = snapshot.active ? '1' : '0'
+  root.dataset.phase = assistantWorkPhase(snapshot)
+  root.dataset.empty = hasContentNow ? '0' : '1'
+
+  const syncHeaderIcon = (next: AssistantWorkSnapshot): void => {
+    const iconName = workHeaderIcon(next)
+    if (headerIconName === iconName) return
+    headerIconName = iconName
+    renderIcon(ico, `lucide:${iconName}`, iconName, 'sm')
+  }
+
+  const syncOpen = (): void => {
+    root.dataset.empty = hasContentNow ? '0' : '1'
+    if (!interactive) {
+      panel.hidden = !hasContentNow
+      return
+    }
+    const expanded = hasContentNow && openState
+    head.setAttribute('aria-expanded', String(expanded))
+    panel.hidden = !expanded
+    chev.hidden = !hasContentNow
+  }
+
+  const updateReasoning = (value: string): void => {
+    const blocks = splitReasoningParagraphs(value)
+    for (let index = 0; index < blocks.length; index += 1) {
+      let node = reasoningNodes[index]
+      if (!node) {
+        node = el('p', '', 'batch-work-reasoning-p')
+        reasoningNodes.push(node)
+        reasoning.append(node)
+      }
+      if (node.textContent !== blocks[index]) node.textContent = blocks[index]!
+    }
+    while (reasoningNodes.length > blocks.length) reasoningNodes.pop()!.remove()
+  }
+
+  const updateTools = (list: readonly AiToolInfo[]): void => {
+    const ordered: AiToolInfo[] = []
+    const seen = new Set<string>()
+    for (const tool of list) {
+      if (seen.has(tool.id)) continue
+      seen.add(tool.id)
+      ordered.push(tool)
+      let row = toolRows.get(tool.id)
+      if (!row) {
+        row = createToolRow()
+        toolRows.set(tool.id, row)
+      }
+      updateToolRow(row, tool)
+    }
+    for (const [id, row] of [...toolRows.entries()]) {
+      if (seen.has(id)) continue
+      row.el.remove()
+      toolRows.delete(id)
+    }
+    for (let index = 0; index < ordered.length; index += 1) {
+      const row = toolRows.get(ordered[index]!.id)!
+      const current = tools.children[index] ?? null
+      if (current !== row.el) tools.insertBefore(row.el, current)
+    }
+  }
+
+  const update = (next: AssistantWorkSnapshot, opts: { now?: number; open?: boolean } = {}): void => {
+    if (opts.open !== undefined) openState = opts.open
+    const now = opts.now ?? Date.now()
+    const hasContent = next.reasoning.trim() !== '' || next.tools.length > 0
+    root.dataset.active = next.active ? '1' : '0'
+    root.dataset.phase = assistantWorkPhase(next)
+    syncHeaderIcon(next)
+    const summary = assistantWorkSummary(next, now)
+    if (summary !== summaryText) {
+      summaryText = summary
+      text.textContent = summary
+    }
+    const panelEl = panel
+    const stick = next.active && hasContent && hadContent
+      ? panelEl.scrollHeight - panelEl.scrollTop - panelEl.clientHeight <= 4
+      : next.active && hasContent && !hadContent
+    let changed = false
+    if (next.reasoning !== lastReasoning) {
+      updateReasoning(next.reasoning)
+      lastReasoning = next.reasoning
+      reasoning.hidden = next.reasoning.trim() === ''
+      changed = true
+    }
+    const toolsKey = toolsSignatureOf(next.tools)
+    if (toolsKey !== lastToolsKey) {
+      updateTools(next.tools)
+      lastToolsKey = toolsKey
+      tools.hidden = next.tools.length === 0
+      changed = true
+    }
+    hasContentNow = hasContent
+    hadContent = hasContent
+    syncOpen()
+    if (changed && next.active && hasContent && openState && panelEl.hidden === false) {
+      if (stick) panelEl.scrollTop = panelEl.scrollHeight
+    }
+  }
+
+  if (interactive) {
+    head.addEventListener('click', () => {
+      if (!hasContentNow) return
+      openState = !openState
+      syncOpen()
+      options.onToggle?.(openState)
+    })
+  }
+
+  update(snapshot, { now: options.now, open: options.open })
+
+  return {
+    element: root,
+    update,
+    isOpen: () => openState,
+    setOpen: (open: boolean) => {
+      openState = open
+      syncOpen()
+    },
+  }
+}

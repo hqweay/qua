@@ -80,6 +80,45 @@
   font-family: var(--ui-font-mono);
   font-size: var(--ui-fs-xs);
 }
+.assistant-completion-item--skill {
+  height: auto;
+  min-height: 44px;
+  padding-top: var(--ui-gap-1);
+  padding-bottom: var(--ui-gap-1);
+}
+.assistant-completion-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+.assistant-completion-main .assistant-completion-label {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ui-text);
+}
+.assistant-completion-desc {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+}
+.assistant-completion-badge {
+  flex: 0 0 auto;
+  max-width: 40%;
+  padding: 0 var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-normal);
+}
 .assistant-completion-empty {
   padding: var(--ui-gap-5);
   color: var(--ui-text-tertiary);

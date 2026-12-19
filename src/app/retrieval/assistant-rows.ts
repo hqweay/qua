@@ -2,6 +2,9 @@ import { aliasLeaf, displayNameOf, normalizeAlias, primaryAliasOf } from '../../
 import { hasList, type Block } from '../../core/model/model.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import { markNameParts } from '../../core/search/query.ts'
+import { AGENT_SKILL_SOURCE_MSG_IDS, agentSkillSource, type AgentSkill } from '../../core/ai/skills.ts'
+import { cleanSkillSlashName, filterSlashSkills } from '../../core/ai/skill-slash.ts'
+import { t } from '../../core/infra/msg.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 import { mentionRows } from './mention-rows.ts'
 import { createNameChoice } from './name-choice.ts'
@@ -11,6 +14,8 @@ export interface AssistantCandidateDeps {
   forest: () => readonly Block[]
   recentIds?: () => readonly string[]
   refCount?: (blockId: string) => number
+  /** 已启用技能（斜杠 `/` 菜单数据源；缺省无技能） */
+  skills?: () => readonly AgentSkill[]
 }
 
 function leafKey(leaf: string): string {
@@ -90,12 +95,37 @@ function tagCandidates(query: string, forest: readonly Block[]): Row[] {
   return choice.rows(query).filter((row) => row.pick?.kind === 'tag' && row.pick.id !== '')
 }
 
-/** Candidate rows for assistant composer completion (`@` blocks/pages, `#` tags). */
+const SKILL_SOURCE_ICON: Record<string, string> = {
+  builtin: 'lucide:book-open',
+  block: 'lucide:file-text',
+  codex: 'lucide:terminal',
+  opencode: 'lucide:sparkles',
+  claude: 'lucide:bot',
+}
+
+function slashSkillCandidates(query: string, deps: AssistantCandidateDeps): Row[] {
+  const skills = deps.skills?.() ?? []
+  return filterSlashSkills(skills, query).map((skill) => {
+    const source = agentSkillSource(skill)
+    const name = cleanSkillSlashName(skill.name) || skill.name
+    return {
+      id: `assistant/skill/${skill.id}`,
+      label: name,
+      description: skill.description,
+      badge: t(AGENT_SKILL_SOURCE_MSG_IDS[source]),
+      icon: SKILL_SOURCE_ICON[source] ?? 'lucide:book-open',
+      search: `${skill.name} ${skill.description}`,
+    } satisfies Row
+  })
+}
+
+/** Candidate rows for assistant composer completion (`@` blocks/pages, `#` tags, `/` enabled skills). */
 export function assistantCandidateRows(
-  ch: '@' | '#',
+  ch: '@' | '#' | '/',
   query: string,
   deps: AssistantCandidateDeps,
 ): Row[] {
+  if (ch === '/') return slashSkillCandidates(query, deps)
   const forest = deps.forest()
   return ch === '@' ? mentionCandidates(query, forest, deps) : tagCandidates(query, forest)
 }

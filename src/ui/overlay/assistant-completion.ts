@@ -10,10 +10,18 @@ import {
   assistantReplaceRange,
   assistantTriggerAt,
   type AssistantTrigger,
+  type AssistantTriggerChar,
 } from './assistant-completion-logic.ts'
 
 export interface AssistantCompletionOptions {
-  source: (ch: '@' | '#', query: string) => Row[]
+  source: (ch: AssistantTriggerChar, query: string) => Row[]
+}
+
+let activeDismiss: (() => void) | null = null
+
+/** 收起当前候补浮层（切会话/切视图/隐藏输入框时由外层调用；不抹掉已完成引用的抑制态）。 */
+export function dismissAssistantCompletion(): void {
+  activeDismiss?.()
 }
 
 type Rect = { left: number; top: number; right: number; bottom: number }
@@ -116,7 +124,14 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
   let current: { el: HTMLTextAreaElement; trigger: AssistantTrigger } | null = null
   let rows: Row[] = []
   let active = 0
-  let dismissed: { el: HTMLTextAreaElement; ch: AssistantTrigger['ch']; from: number } | null = null
+  /** Suppresses the inserted `@name`/`#name` token itself until it is edited or cleared. */
+  let dismissed: {
+    el: HTMLTextAreaElement
+    ch: AssistantTrigger['ch']
+    from: number
+    prefix: string
+    caret: number
+  } | null = null
   let suppressInput: HTMLTextAreaElement | null = null
   const composing = new WeakSet<HTMLTextAreaElement>()
 
@@ -131,9 +146,22 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
 
   function dismissCurrent(): void {
     if (current) {
-      dismissed = { el: current.el, ch: current.trigger.ch, from: current.trigger.from }
+      const { el, trigger } = current
+      dismissed = {
+        el, ch: trigger.ch, from: trigger.from,
+        prefix: el.value.slice(trigger.from, trigger.to), caret: trigger.to,
+      }
+    } else {
+      dismissed = null
     }
     closePopup()
+  }
+
+  function dismissInserted(el: HTMLTextAreaElement, trigger: AssistantTrigger, replacement: string): void {
+    dismissed = {
+      el, ch: trigger.ch, from: trigger.from, prefix: replacement,
+      caret: trigger.from + replacement.length,
+    }
   }
 
   function setActive(index: number): void {
@@ -168,7 +196,9 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
     if (rows.length === 0) {
       const empty = document.createElement('div')
       empty.className = 'assistant-completion-empty'
-      empty.textContent = t(trigger.ch === '#' ? 'ui.ai.complete.tagEmpty' : 'ui.ai.complete.empty')
+      empty.textContent = t(
+        trigger.ch === '#' ? 'ui.ai.complete.tagEmpty' : trigger.ch === '/' ? 'ui.ai.complete.skillEmpty' : 'ui.ai.complete.empty',
+      )
       list.append(empty)
     } else {
       let lastGroup = ''
@@ -197,13 +227,30 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
         } else {
           ico.textContent = '·'
         }
-        const label = document.createElement('span')
-        label.className = 'assistant-completion-label ui-ellipsis'
-        renderLabel(label, row)
-        const hint = document.createElement('span')
-        hint.className = 'assistant-completion-hint ui-ellipsis'
-        hint.textContent = row.hint ?? ''
-        item.append(ico, label, hint)
+        if (row.description !== undefined || row.badge !== undefined) {
+          item.classList.add('assistant-completion-item--skill')
+          const main = document.createElement('span')
+          main.className = 'assistant-completion-main'
+          const label = document.createElement('span')
+          label.className = 'assistant-completion-label ui-ellipsis'
+          renderLabel(label, row)
+          const desc = document.createElement('span')
+          desc.className = 'assistant-completion-desc ui-ellipsis'
+          desc.textContent = row.description ?? ''
+          main.append(label, desc)
+          const badge = document.createElement('span')
+          badge.className = 'assistant-completion-badge ui-ellipsis'
+          badge.textContent = row.badge ?? ''
+          item.append(ico, main, badge)
+        } else {
+          const label = document.createElement('span')
+          label.className = 'assistant-completion-label ui-ellipsis'
+          renderLabel(label, row)
+          const hint = document.createElement('span')
+          hint.className = 'assistant-completion-hint ui-ellipsis'
+          hint.textContent = row.hint ?? ''
+          item.append(ico, label, hint)
+        }
         if (row.keyHint) {
           const key = document.createElement('span')
           key.className = 'assistant-completion-key'
@@ -226,7 +273,11 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
         list.append(item)
       })
     }
-    foot.textContent = t(trigger.ch === '#' && trigger.tagAction ? 'ui.ai.complete.tagHint' : 'ui.ai.complete.hint')
+    foot.textContent = t(
+      trigger.ch === '/'
+        ? 'ui.ai.complete.skillHint'
+        : trigger.ch === '#' && trigger.tagAction ? 'ui.ai.complete.tagHint' : 'ui.ai.complete.hint',
+    )
   }
 
   function positionPopup(el: HTMLTextAreaElement, trigger: AssistantTrigger, box: HTMLElement): void {
@@ -284,28 +335,33 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
     const trigger = state.trigger
     const action = assistantPickAction(trigger, row)
     if (!action) return
-    if (action.kind === 'complete-tag') {
+    if (action.kind === 'complete-tag' || action.kind === 'complete-skill') {
       const next = assistantReplaceRange(el.value, trigger.from, trigger.to, action.replacement)
-      if (!next) return
-      // Keep the completed `#标签名` from immediately re-opening the list while
-      // the user continues typing the batch instruction.
-      dismissed = { el, ch: trigger.ch, from: trigger.from }
+      if (!next) {
+        closePopup()
+        return
+      }
+      // Keep the completed token (`#标签名` / `/技能名`) from immediately re-opening the list while
+      // the user continues typing after it.
+      dismissInserted(el, trigger, action.replacement)
       closePopup()
       applyValue(el, next)
       return
     }
+    // 先收起并标记完成态，再派发添加事件：事件引起的重绘/同步不能在插入后把浮层重新点亮。
     const event = new CustomEvent<AssistantAddDetail>(ASSISTANT_ADD_EVENT, {
       cancelable: true,
       detail: action.detail,
     })
-    el.dispatchEvent(event)
-    if (!event.defaultPrevented) {
-      closePopup()
-      return
-    }
-    const next = assistantReplaceRange(el.value, trigger.from, trigger.to, '')
+    dismissInserted(el, trigger, action.replacement)
     closePopup()
-    if (next) applyValue(el, next)
+    el.dispatchEvent(event)
+    if (!event.defaultPrevented) return
+    const next = assistantReplaceRange(el.value, trigger.from, trigger.to, action.replacement)
+    if (!next) return
+    // Keep the readable @reference in place and do not reopen the candidate list.
+    dismissInserted(el, trigger, action.replacement)
+    applyValue(el, next)
   }
 
   function pickActive(): void {
@@ -334,15 +390,20 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
     }
     const trigger = assistantTriggerAt(el.value, caret, { composing: composing.has(el) })
     if (!trigger) {
-      dismissed = null
+      if (dismissed && (dismissed.el !== el || !el.value.includes(dismissed.prefix))) dismissed = null
       if (current?.el === el) closePopup()
       return
     }
-    if (dismissed && dismissed.el === el && dismissed.ch === trigger.ch && dismissed.from === trigger.from) {
-      closePopup()
-      return
-    }
-    if (dismissed && (dismissed.el !== el || dismissed.ch !== trigger.ch || dismissed.from !== trigger.from)) {
+    if (dismissed) {
+      const rest = el.value.slice(trigger.from)
+      const sameCh = dismissed.el === el && dismissed.ch === trigger.ch
+      const fullToken = sameCh && el.value.startsWith(dismissed.prefix, trigger.from)
+      const partialToken = sameCh && trigger.from === dismissed.from
+        && rest.length < dismissed.prefix.length && dismissed.prefix.startsWith(rest)
+      if (fullToken || partialToken) {
+        closePopup()
+        return
+      }
       dismissed = null
     }
     let nextRows: Row[]
@@ -350,6 +411,12 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
       nextRows = opts.source(trigger.ch, trigger.query)
     } catch {
       nextRows = []
+    }
+    if (trigger.ch === '/' && nextRows.length === 0) {
+      // `/usr` 这类路径片段没有命中技能时不弹空菜单，保持普通正文输入
+      dismissed = null
+      if (current?.el === el) closePopup()
+      return
     }
     const keyChanged =
       !current ||
@@ -390,9 +457,15 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
     if (!isQuestion(e.target)) return
     const el = e.target
     if (!current || current.el !== el || popup.hidden) return
+    if (e.isComposing || composing.has(el) || e.keyCode === 229) return
+    // 空格结束当前候选：让空格正常落进正文，但本段 @ 查询不再重新弹出。
+    if (e.key === ' ' || e.key === 'Spacebar') {
+      dismissCurrent()
+      return
+    }
     const action = assistantCompletionKey({
       key: e.key,
-      isComposing: e.isComposing || composing.has(el),
+      isComposing: false,
       keyCode: e.keyCode,
       shiftKey: e.shiftKey,
     })
@@ -424,15 +497,20 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
     if (!isQuestion(e.target) || !current || current.el !== e.target) return
     const related = e.relatedTarget
     if (related instanceof Node && popup.contains(related)) return
-    closePopup()
+    dismissCurrent()
   }
 
-  const onMouseDown = (e: MouseEvent): void => {
+  const onPointerDown = (e: Event): void => {
     if (!current || popup.hidden) return
     const target = e.target
     if (!(target instanceof Node)) return
-    if (popup.contains(target) || target === current.el) return
+    if (popup.contains(target)) return
+    // 点空白（含 textarea 内空白）先收起并抑制当前触发串，不靠点击/选区事件重新点亮。
     dismissCurrent()
+  }
+
+  const onWindowBlur = (): void => {
+    if (current) dismissCurrent()
   }
 
   const onClick = (e: MouseEvent): void => {
@@ -454,13 +532,13 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
     if (!current || popup.hidden) return
     const target = e.target
     if (target instanceof Node && popup.contains(target)) return
-    if (!current.el.isConnected) closePopup()
+    if (!usable(current.el)) closePopup()
     else positionPopup(current.el, current.trigger, popup)
   }
 
   const onResize = (): void => {
     if (!current || popup.hidden) return
-    if (!current.el.isConnected) closePopup()
+    if (!usable(current.el)) closePopup()
     else positionPopup(current.el, current.trigger, popup)
   }
 
@@ -469,25 +547,31 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
   document.addEventListener('compositionstart', onCompositionStart, true)
   document.addEventListener('compositionend', onCompositionEnd, true)
   document.addEventListener('focusout', onFocusOut, true)
-  document.addEventListener('mousedown', onMouseDown, true)
+  document.addEventListener('pointerdown', onPointerDown, true)
+  document.addEventListener('mousedown', onPointerDown, true)
   document.addEventListener('click', onClick, true)
   document.addEventListener('keyup', onKeyup, true)
   document.addEventListener('selectionchange', onSelectionChange)
   document.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', onResize)
+  window.addEventListener('blur', onWindowBlur)
 
+  activeDismiss = closePopup
   return () => {
     document.removeEventListener('input', onInput, true)
     document.removeEventListener('keydown', onKeydown, true)
     document.removeEventListener('compositionstart', onCompositionStart, true)
     document.removeEventListener('compositionend', onCompositionEnd, true)
     document.removeEventListener('focusout', onFocusOut, true)
-    document.removeEventListener('mousedown', onMouseDown, true)
+    document.removeEventListener('pointerdown', onPointerDown, true)
+    document.removeEventListener('mousedown', onPointerDown, true)
     document.removeEventListener('click', onClick, true)
     document.removeEventListener('keyup', onKeyup, true)
     document.removeEventListener('selectionchange', onSelectionChange)
     document.removeEventListener('scroll', onScroll, true)
     window.removeEventListener('resize', onResize)
+    window.removeEventListener('blur', onWindowBlur)
+    if (activeDismiss === closePopup) activeDismiss = null
     closePopup()
     popup.remove()
     dismissed = null

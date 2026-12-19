@@ -19,6 +19,9 @@ import './styles/assistant-completion.css'
 import './styles/assistant-reasoning.css'
 import './styles/assistant-permission.css'
 import './styles/assistant-attachments.css'
+import './styles/assistant-chat.css'
+import './styles/assistant-quote-editor.css'
+import './styles/assistant-questions.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
@@ -105,6 +108,7 @@ import type { SettingsApiInfo, SettingsFaceDeps, SettingsUpdateStatus } from './
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import { resolveAiTarget } from './core/ai/config.ts'
+import { parseAiStreamEnvelope } from './core/ai/stream.ts'
 import { buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
@@ -2189,10 +2193,19 @@ function makeAiChat(
   aiChat: AiChatFn,
   target: NonNullable<ReturnType<typeof resolveAiTarget>>,
   runId?: string,
-): (system: string, user: string, json: boolean, reasoning?: string) => Promise<AiChatResult> {
-  return async (system, user, json, reasoning) => {
+): (
+  system: string,
+  user: string,
+  json: boolean,
+  reasoning?: string,
+  mcpScope?: 'none' | 'read' | 'approval' | 'write',
+  images?: readonly { mime: string; dataUrl: string }[],
+  stream?: boolean,
+) => Promise<AiChatResult> {
+  return async (system, user, json, reasoning, mcpScope, images, stream) => {
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
+      ...(stream === true ? { stream: true } : {}),
       configId: target.config.id,
       baseUrl: target.config.baseUrl,
       model: target.model,
@@ -2200,6 +2213,8 @@ function makeAiChat(
       user,
       json,
       ...(reasoning ? { reasoning } : {}),
+      ...(mcpScope ? { mcpScope } : {}),
+      ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
     }).catch(() => null)
     if (raw === null || typeof raw !== 'object') return null
     const r = raw as { ok?: unknown; text?: unknown; reason?: unknown }
@@ -4952,6 +4967,7 @@ const assistant = batchEntry({
   placement: {
     dockOpen: () => axis.slotOpen('right'),
     openDock: () => pageDeps.openDock('right'),
+    closeDock: () => pageDeps.closeDock('right'),
     dockHost: () => document.getElementById('dock-right'),
     openTab: () => app.openSurface({ kind: 'utility', id: 'assistant' }),
     closeTab: () => {
@@ -4970,7 +4986,30 @@ const assistant = batchEntry({
   },
   send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
   ai: () => prefs().ai,
-  ask: (target, system, user, runId, reasoning) => makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(system, user, true, reasoning),
+  saveAi: next => {
+    prefs().ai = next
+    scheduleDeviceSave()
+  },
+  sessions: () => prefs().assistantSessions,
+  saveSessions: state => {
+    prefs().assistantSessions = state
+    scheduleDeviceSave()
+  },
+  confirm: o => layers.confirm(o),
+  onStream: (runId, listener) => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.onAiStream) return () => {}
+    const off = bridge.onAiStream((payload) => {
+      const parsed = parseAiStreamEnvelope(payload)
+      if (parsed && parsed.runId === runId) listener(parsed.event)
+    })
+    return typeof off === 'function' ? off : () => {}
+  },
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream) =>
+    makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(
+      system, user, json ?? true, reasoning, mcpScope, images,
+      Boolean(stream && LIBRARY_BRIDGE?.onAiStream),
+    ),
   cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
   failure: aiReasonText, warn: message => app.toast(message, 'warn'),
   configure: () => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'ai' }),
@@ -4985,6 +5024,7 @@ const assistant = batchEntry({
 })
 
 assistantHolder.current = assistant
+blocks.subscribe(() => assistant.blocksChanged())
 
 const app: App = {
   openAiBatch: place => {

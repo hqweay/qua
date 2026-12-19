@@ -21,6 +21,7 @@ export { ASSISTANT_ADD_EVENT }
 export interface AssistantBlocksDetail {
   kind: 'blocks'
   ids: string[]
+  inline: true
 }
 
 export interface AssistantDropDeps {
@@ -61,7 +62,7 @@ export function assistantDropBlocks(o: AssistantDropInput): string[] | null {
  * `ids` 复制一份再交出去，接收方改 detail 不会反过来改拖拽记忆。
  */
 export function offerAssistantBlocks(question: EventTarget, ids: readonly string[]): boolean {
-  const detail: AssistantBlocksDetail = { kind: 'blocks', ids: [...ids] }
+  const detail: AssistantBlocksDetail = { kind: 'blocks', ids: [...ids], inline: true }
   const event = new CustomEvent<AssistantBlocksDetail>(ASSISTANT_ADD_EVENT, {
     cancelable: true,
     bubbles: true,

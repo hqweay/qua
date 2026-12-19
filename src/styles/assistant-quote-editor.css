@@ -1,0 +1,301 @@
+/*
+ * 引用批注编辑框、回复上下文横幅、消息操作栏补充与选区工具条微调。
+ * 只使用 --ui-* 语义 token；窄槽 340px 内不溢出，动效遵守 reduced-motion。
+ */
+
+/* ---------- 选区工具条：T3 式紧凑圆角浮层（几何/宽松度微调，定位与显隐仍归 assistant-chat.css） ---------- */
+.assistant-selbar {
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-1);
+  border-radius: var(--ui-radius-float);
+}
+
+.assistant-selbar-btn {
+  border-radius: var(--ui-radius-md);
+  transition:
+    background-color var(--ui-dur-1) var(--ui-ease-out),
+    color var(--ui-dur-1) var(--ui-ease-out);
+}
+
+.assistant-selbar-btn:active:not(:disabled) {
+  background: var(--ui-bg-hover);
+  color: var(--ui-accent);
+}
+
+/* ---------- 回复上下文横幅（composer 顶部，位于引用 chip 行上方） ---------- */
+.ai-batch .batch-reply {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+
+.ai-batch .batch-reply-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-reply-ico {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-reply-label {
+  flex: none;
+  color: var(--ui-text);
+  font-weight: var(--ui-fw-medium);
+}
+
+.ai-batch .batch-reply-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ui-text-secondary);
+}
+
+.ai-batch .batch-reply-remove {
+  flex: none;
+  width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+}
+
+/* ---------- 引用 chip 的批注标记与铅笔按钮 ---------- */
+.ai-batch .batch-chip-quote .batch-chip-comment {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 12em;
+  padding-left: var(--ui-gap-1);
+  border-left: var(--ui-sep) solid var(--ui-border-subtle);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
+}
+
+.ai-batch .batch-chip-quote .batch-chip-edit {
+  flex: none;
+  width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+  color: var(--ui-text-tertiary);
+}
+
+.ai-batch .batch-chip-quote[data-has-comment='1'] .batch-chip-edit {
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-chip-quote .batch-chip-edit:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+
+/* ---------- 引用批注编辑框（锚定 composer 上方的 popover） ---------- */
+.ai-batch .batch-quote-editor {
+  position: absolute;
+  z-index: var(--ui-z-popover);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  width: min(360px, calc(100% - var(--ui-gap-2) * 2));
+  max-width: calc(100% - var(--ui-gap-2) * 2);
+  max-height: calc(100% - var(--ui-gap-4) * 2);
+  min-width: 0;
+  padding: var(--ui-gap-4);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-float);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ai-batch .batch-quote-editor-quote {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+}
+
+.ai-batch .batch-quote-editor-quote-ico {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-quote-editor-quote-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.ai-batch .batch-quote-editor-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 64px;
+  max-height: 160px;
+  padding: var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-normal);
+  resize: none;
+  overflow-y: auto;
+  outline: none;
+}
+
+.ai-batch .batch-quote-editor-input::placeholder {
+  color: var(--ui-text-tertiary);
+}
+
+.ai-batch .batch-quote-editor-input:focus-visible {
+  border-color: var(--ui-accent);
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.ai-batch .batch-quote-editor-input[aria-invalid='true'] {
+  border-color: var(--ui-danger);
+}
+
+.ai-batch .batch-quote-editor-input[readonly] {
+  opacity: var(--ui-soft);
+  cursor: default;
+}
+
+.ai-batch .batch-quote-editor-hint {
+  margin: 0;
+  color: var(--ui-danger);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  overflow-wrap: anywhere;
+}
+
+.ai-batch .batch-quote-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+
+.ai-batch .batch-quote-editor-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+.ai-batch .batch-quote-editor-btn:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+
+.ai-batch .batch-quote-editor-btn[data-active='1'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-text-inverse);
+}
+
+.ai-batch .batch-chip-quote-name:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+  border-radius: var(--ui-radius-xs);
+}
+
+/* ---------- 已发送用户消息里的引用块：批注与回复上下文标识 ---------- */
+.ai-batch .batch-msg-quote-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+
+.ai-batch .batch-msg-quote-kind {
+  color: var(--ui-accent);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-msg-quote-reply .batch-msg-quote-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.ai-batch .batch-msg-quote-comment {
+  display: block;
+  padding: var(--ui-gap-1) var(--ui-gap-3) var(--ui-gap-2);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 消息操作栏：T3 式轻量按钮组（助手左对齐，窄槽不换行） ---------- */
+.ai-batch .batch-msg-actions {
+  flex-wrap: nowrap;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ai-batch .batch-msg-answer > .batch-msg-actions {
+  justify-content: flex-start;
+  margin-top: var(--ui-gap-1);
+}
+
+.ai-batch .batch-msg-action {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ai-batch .batch-msg-action:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+
+@media (hover: none) {
+  .ai-batch .batch-msg-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-batch .batch-msg-actions,
+  .assistant-selbar-btn {
+    transition: none;
+  }
+}

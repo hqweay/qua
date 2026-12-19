@@ -212,6 +212,8 @@ export interface PageDeps {
    * 不该动它 —— 关掉侧栏是用户明确表态，导航把它拉开等于不认这个表态。
    */
   openDock: (side: 'left' | 'right') => void
+  /** 收起一整侧槽（助手从右槽关闭时用；走同一条开关命令） */
+  closeDock: (side: 'left' | 'right') => void
   /**
    * 确保某张**派生卡**在某个槽里（已经在就是 no-op；被关掉就放回来）。
    *

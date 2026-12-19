@@ -5,8 +5,6 @@ import { renderIcon } from '../../view/icons.ts'
 export interface AssistantPermissionSource {
   state: () => AssistantPermissionState
   select: (mode: AssistantPermissionMode) => void
-  /** 当前选定模型标签；没有时说明文本用通用措辞。 */
-  modelLabel: () => string
 }
 
 export interface AssistantPermissionView {
@@ -16,6 +14,11 @@ export interface AssistantPermissionView {
 }
 
 const MODES: readonly AssistantPermissionMode[] = ['read', 'full']
+
+const MODE_ICON: Record<AssistantPermissionMode, string> = {
+  read: 'lucide:book-open',
+  full: 'lucide:shield-off',
+}
 
 function modeLabel(mode: AssistantPermissionMode): string {
   return t(mode === 'read' ? 'ui.ai.permission.read' : 'ui.ai.permission.full')
@@ -27,7 +30,7 @@ function modeDesc(mode: AssistantPermissionMode): string {
 
 let menuSeq = 0
 
-/** 挂到 BatchCard 预留的 `[data-assistant-slot='permission']`；盾牌菜单自持 DOM 与键盘/外点关闭。 */
+/** 挂到 BatchCard 预留的 `[data-assistant-slot='permission']`；两档权限分段菜单自持 DOM 与键盘/外点关闭。 */
 export function mountAssistantPermission(slot: HTMLElement, source: AssistantPermissionSource): AssistantPermissionView {
   const root = document.createElement('div')
   root.className = 'assistant-permission'
@@ -43,10 +46,10 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
   icon.className = 'assistant-permission-icon'
   const label = document.createElement('span')
   label.className = 'assistant-permission-label ui-ellipsis'
-  const chev = document.createElement('span')
-  chev.className = 'assistant-permission-chev'
-  renderIcon(chev, 'lucide:chevron-down', 'chevron-down', 'sm')
-  trigger.append(icon, label, chev)
+  const chevron = document.createElement('span')
+  chevron.className = 'assistant-permission-chev'
+  renderIcon(chevron, 'lucide:chevron-up', 'chevron-up', 'sm')
+  trigger.append(icon, label, chevron)
 
   const popover = document.createElement('div')
   popover.className = 'assistant-permission-popover'
@@ -59,31 +62,36 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
   menu.setAttribute('aria-label', t('ui.ai.permission.label'))
   menu.tabIndex = -1
 
+  const heading = document.createElement('div')
+  heading.className = 'assistant-permission-heading'
+  heading.textContent = t('ui.ai.permission.label')
+
+  const segmented = document.createElement('div')
+  segmented.className = 'assistant-permission-segmented'
+  segmented.setAttribute('role', 'radiogroup')
+  segmented.setAttribute('aria-label', t('ui.ai.permission.label'))
+
   const options = new Map<AssistantPermissionMode, HTMLButtonElement>()
-  const checks = new Map<AssistantPermissionMode, HTMLElement>()
   for (const mode of MODES) {
     const option = document.createElement('button')
     option.type = 'button'
     option.className = 'assistant-permission-option'
     option.id = `${menuId}-${mode}`
     option.dataset.mode = mode
-    option.setAttribute('role', 'menuitemradio')
+    option.setAttribute('role', 'radio')
     option.setAttribute('aria-checked', 'false')
+    option.setAttribute('aria-label', modeLabel(mode))
+    option.dataset.tip = modeDesc(mode)
     option.tabIndex = -1
-    const check = document.createElement('span')
-    check.className = 'assistant-permission-check'
-    const text = document.createElement('span')
-    text.className = 'assistant-permission-option-text'
-    const name = document.createElement('span')
-    name.className = 'assistant-permission-option-name ui-ellipsis'
-    name.textContent = modeLabel(mode)
-    const desc = document.createElement('span')
-    desc.className = 'assistant-permission-option-desc'
-    desc.textContent = modeDesc(mode)
-    text.append(name, desc)
-    option.append(check, text)
+    const optionIcon = document.createElement('span')
+    optionIcon.className = 'assistant-permission-option-icon'
+    renderIcon(optionIcon, MODE_ICON[mode], 'shield', 'sm')
+    option.append(optionIcon)
     option.addEventListener('mouseenter', () => {
-      if (open) setActive(MODES.indexOf(mode))
+      if (open) {
+        const index = MODES.indexOf(mode)
+        if (index >= 0) setActive(index)
+      }
     })
     option.addEventListener('mousedown', e => e.preventDefault())
     option.addEventListener('click', e => {
@@ -92,23 +100,25 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
       choose(mode)
     })
     options.set(mode, option)
-    checks.set(mode, check)
-    menu.append(option)
+    segmented.append(option)
   }
 
-  const note = document.createElement('p')
-  note.className = 'assistant-permission-note'
-  const keys = document.createElement('p')
-  keys.className = 'assistant-permission-keys'
-  keys.textContent = t('ui.ai.permission.keys')
-  popover.append(menu, note, keys)
+  const preview = document.createElement('div')
+  preview.className = 'assistant-permission-preview'
+  const previewName = document.createElement('div')
+  previewName.className = 'assistant-permission-preview-name'
+  const desc = document.createElement('p')
+  desc.className = 'assistant-permission-option-desc'
+  preview.append(previewName, desc)
+
+  menu.append(heading, segmented, preview)
+  popover.append(menu)
   root.append(trigger, popover)
 
   let open = false
   let locked = false
   let active = -1
   let renderedMode: AssistantPermissionMode | null = null
-  let renderedModel = ''
 
   const onOutside = (e: Event) => {
     if (!open) return
@@ -124,6 +134,12 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
   }
   const onResize = () => {
     if (open) closeMenu(false)
+  }
+
+  function paintPreview(mode: AssistantPermissionMode): void {
+    previewName.textContent = modeLabel(mode)
+    desc.textContent = modeDesc(mode)
+    preview.dataset.mode = mode
   }
 
   function closeMenu(returnFocus = false) {
@@ -154,23 +170,33 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
     const current = items[next]!
     menu.setAttribute('aria-activedescendant', current.id)
     current.scrollIntoView?.({ block: 'nearest' })
+    paintPreview(MODES[next]!)
   }
 
   function positionPopover() {
-    popover.style.left = CSS.px(0).toString()
-    const rect = root.getBoundingClientRect()
-    const composerRect = root.closest('.batch-composer')?.getBoundingClientRect()
-    const hasComposer = composerRect !== undefined && composerRect.width > 0
-    const viewport = window.innerWidth || document.documentElement.clientWidth || 0
+    const rect = trigger.getBoundingClientRect()
+    const viewportW = window.innerWidth || document.documentElement.clientWidth || 0
+    const viewportH = window.innerHeight || document.documentElement.clientHeight || 0
     const margin = 8
-    const available = hasComposer ? composerRect.width - margin * 2 : (viewport || 320) - margin * 2
-    const width = Math.max(200, Math.min(280, available))
+    const gap = 6
+    const composer = trigger.closest('.batch-composer')?.getBoundingClientRect()
+    const viewportWidth = viewportW || 320
+    const viewportHeight = viewportH || 320
+    const composerFits = composer !== undefined && composer.width >= 220
+    const width = Math.min(288, Math.max(0, (composerFits ? composer.width : viewportWidth) - margin * 2))
     popover.style.width = CSS.px(width).toString()
-    const leftBound = hasComposer ? Math.max(margin, composerRect.left + margin) : margin
-    const rightBound = hasComposer ? Math.min(viewport || 340, composerRect.right) : (viewport || 340)
-    const maxLeft = Math.max(leftBound, rightBound - margin - width)
-    const left = Math.min(Math.max(rect.left, leftBound), maxLeft)
-    popover.style.left = CSS.px(Number.isFinite(left - rect.left) ? left - rect.left : 0).toString()
+    const leftBound = composerFits ? Math.max(margin, composer.left + margin) : margin
+    const rightBound = composerFits ? Math.min(viewportWidth - margin, composer.right - margin) : viewportWidth - margin
+    const maxLeft = Math.max(leftBound, rightBound - width)
+    const left = Math.min(Math.max(leftBound, rect.right - width), maxLeft)
+    popover.style.left = CSS.px(left).toString()
+    const ceiling = Math.max(120, viewportHeight - margin * 2)
+    const above = rect.top - gap - margin
+    const maxHeight = Math.max(Math.min(ceiling, 120), Math.min(360, ceiling, above > 0 ? above : ceiling))
+    popover.style.maxHeight = CSS.px(Math.floor(maxHeight)).toString()
+    const height = Math.min(popover.offsetHeight, maxHeight)
+    const top = Math.max(margin, rect.top - gap - height)
+    popover.style.top = CSS.px(Math.floor(top)).toString()
   }
 
   function openMenu(initial: 'selected' | 'last') {
@@ -204,8 +230,8 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
       return
     }
     let next = -1
-    if (e.key === 'ArrowDown') next = active < 0 ? 0 : (active + 1) % MODES.length
-    else if (e.key === 'ArrowUp') next = active < 0 ? MODES.length - 1 : (active - 1 + MODES.length) % MODES.length
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = active < 0 ? 0 : (active + 1) % MODES.length
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = active < 0 ? MODES.length - 1 : (active - 1 + MODES.length) % MODES.length
     else if (e.key === 'Home') next = 0
     else if (e.key === 'End') next = MODES.length - 1
     else if (e.key === 'Enter' || e.key === ' ') {
@@ -257,24 +283,17 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
       renderedMode = mode
       root.dataset.mode = mode
       label.textContent = modeLabel(mode)
-      renderIcon(icon, mode === 'full' ? 'lucide:shield-check' : 'lucide:shield', 'shield', 'sm')
+      renderIcon(icon, MODE_ICON[mode], 'shield', 'md')
       trigger.setAttribute('aria-label', `${t('ui.ai.permission.label')} · ${modeLabel(mode)}`)
-      trigger.dataset.tip = t('ui.ai.permission.tip', { mode: modeLabel(mode) })
+      trigger.dataset.tip = t('ui.ai.permission.triggerTip', { mode: modeLabel(mode), desc: modeDesc(mode) })
       for (const item of MODES) {
         const option = options.get(item)!
         const selected = item === mode
         option.setAttribute('aria-checked', String(selected))
         if (selected) option.dataset.selected = '1'
         else delete option.dataset.selected
-        const check = checks.get(item)!
-        check.replaceChildren()
-        if (selected) renderIcon(check, 'lucide:check', 'check', 'sm')
       }
-    }
-    const model = source.modelLabel().trim()
-    if (model !== renderedModel) {
-      renderedModel = model
-      note.textContent = model ? t('ui.ai.permission.noteModel', { model }) : t('ui.ai.permission.note')
+      if (!open) paintPreview(mode)
     }
   }
 

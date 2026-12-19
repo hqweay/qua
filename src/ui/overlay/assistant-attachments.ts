@@ -1,6 +1,7 @@
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import {
-  ASSISTANT_ATTACHMENT_ACCEPT, ASSISTANT_ATTACHMENT_MAX_BYTES, formatAttachmentBytes,
+  ASSISTANT_ATTACHMENT_ACCEPT, ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES,
+  attachmentKindOf, defaultAttachmentFileName, formatAttachmentBytes,
   type AssistantAttachmentConsentState, type AssistantAttachmentKind, type AssistantAttachmentRawFile,
   type AssistantAttachmentSummary,
 } from '../../core/ai/assistant-attachments.ts'
@@ -39,8 +40,35 @@ const KIND_LABEL: Record<AssistantAttachmentKind, MsgId> = {
   image: 'ui.ai.attachments.kind.image',
 }
 
-function metaText(kind: AssistantAttachmentKind, size: number): string {
-  return `${t(KIND_LABEL[kind])} · ${formatAttachmentBytes(size)}`
+export function assistantAttachmentKindLabel(kind: AssistantAttachmentKind): string {
+  return t(KIND_LABEL[kind])
+}
+
+export function assistantAttachmentMeta(kind: AssistantAttachmentKind, size: number): string {
+  return `${assistantAttachmentKindLabel(kind)} · ${formatAttachmentBytes(size)}`
+}
+
+/** Read user-selected or pasted local files into attachment raw records; no filesystem path leaves here. */
+export async function readAssistantAttachmentFiles(files: readonly File[]): Promise<AssistantAttachmentRawFile[]> {
+  const raw: AssistantAttachmentRawFile[] = []
+  for (const file of files) {
+    const name = defaultAttachmentFileName(file.name, file.type)
+    const mime = typeof file.type === 'string' && file.type !== '' ? file.type : undefined
+    const size = typeof file.size === 'number' && Number.isFinite(file.size) ? file.size : 0
+    const kind = attachmentKindOf(name, mime)
+    const max = kind === 'image' ? ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES : ASSISTANT_ATTACHMENT_MAX_BYTES
+    if (size > max) {
+      raw.push({ name, size, bytes: null, ...(mime ? { mime } : {}) })
+      continue
+    }
+    try {
+      const buffer = await file.arrayBuffer()
+      raw.push({ name, size: buffer.byteLength, bytes: new Uint8Array(buffer), ...(mime ? { mime } : {}) })
+    } catch {
+      raw.push({ name, size, bytes: null, ...(mime ? { mime } : {}) })
+    }
+  }
+  return raw
 }
 
 function childWithClass(parent: HTMLElement, cls: string): HTMLElement | undefined {
@@ -93,7 +121,7 @@ export function mountAssistantAttachments(
   addBtn.className = 'batch-icon-btn assistant-attachment-add'
   addBtn.setAttribute('aria-label', addLabel)
   addBtn.dataset.tip = addLabel
-  renderIcon(addBtn, 'lucide:plus', 'plus', 'sm')
+  renderIcon(addBtn, 'lucide:paperclip', 'paperclip', 'sm')
 
   const input = document.createElement('input')
   input.type = 'file'
@@ -140,7 +168,7 @@ export function mountAssistantAttachments(
       name.textContent = file.name
       const meta = document.createElement('span')
       meta.className = 'assistant-attachment-confirm-meta'
-      meta.textContent = metaText(file.kind, file.size)
+      meta.textContent = assistantAttachmentMeta(file.kind, file.size)
       item.append(name, meta)
       files.append(item)
     }
@@ -179,15 +207,36 @@ export function mountAssistantAttachments(
     if (state.items.length) {
       list.setAttribute('aria-label', t('ui.ai.attachments.list', { n: state.items.length }))
       for (const item of state.items) {
-        const chip = document.createElement('span')
+        const chip = document.createElement('div')
         chip.className = 'batch-chip assistant-attachment-chip'
-        chip.dataset.kind = 'attachment'
+        chip.dataset.kind = item.kind
+        chip.dataset.placeholder = item.placeholder
+        const media = document.createElement('span')
+        media.className = 'assistant-attachment-media'
+        if (item.kind === 'image' && item.dataUrl) {
+          const thumb = document.createElement('img')
+          thumb.className = 'assistant-attachment-thumb'
+          thumb.src = item.dataUrl
+          thumb.alt = ''
+          thumb.draggable = false
+          media.append(thumb)
+        } else {
+          media.className += ' assistant-attachment-ico'
+          renderIcon(media, item.kind === 'image' ? 'lucide:image' : 'lucide:file-text',
+            item.kind === 'image' ? 'image' : 'file-text', 'sm')
+        }
+        const info = document.createElement('span')
+        info.className = 'assistant-attachment-info'
         const name = document.createElement('span')
         name.className = 'assistant-attachment-name ui-ellipsis'
         name.textContent = item.name
         const meta = document.createElement('span')
-        meta.className = 'assistant-attachment-meta'
-        meta.textContent = metaText(item.kind, item.size)
+        meta.className = 'assistant-attachment-meta ui-ellipsis'
+        meta.textContent = assistantAttachmentMeta(item.kind, item.size)
+        const placeholder = document.createElement('span')
+        placeholder.className = 'assistant-attachment-placeholder ui-ellipsis'
+        placeholder.textContent = item.placeholder
+        info.append(name, meta, placeholder)
         const remove = document.createElement('button')
         remove.type = 'button'
         remove.className = 'batch-icon-btn batch-chip-remove batch-remove'
@@ -199,7 +248,7 @@ export function mountAssistantAttachments(
         remove.onclick = () => {
           if (!remove.disabled) source.remove(item.id)
         }
-        chip.append(name, meta, remove)
+        chip.append(media, info, remove)
         list.append(chip)
       }
     }
@@ -221,21 +270,7 @@ export function mountAssistantAttachments(
     reading = true
     paint(source.state(), locked)
     void (async () => {
-      const raw: AssistantAttachmentRawFile[] = []
-      for (const file of files) {
-        const name = file.name
-        const size = file.size
-        if (size > ASSISTANT_ATTACHMENT_MAX_BYTES) {
-          raw.push({ name, size, bytes: null })
-          continue
-        }
-        try {
-          const buffer = await file.arrayBuffer()
-          raw.push({ name, size, bytes: new Uint8Array(buffer) })
-        } catch {
-          raw.push({ name, size, bytes: null })
-        }
-      }
+      const raw = await readAssistantAttachmentFiles(files)
       if (destroyed) return
       reading = false
       source.importFiles(raw)

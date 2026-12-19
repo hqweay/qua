@@ -549,6 +549,25 @@
 .marker:hover::before {
   opacity: 0;
 }
+/* 可拖动块标/抓手：悬停即抓手手势，拖动期间保持 grabbing，不显示成可点击 pointer。 */
+.marker.handle,
+.marker[draggable='true'] {
+  cursor: grab;
+}
+.marker.handle .grip,
+.marker[draggable='true'] .grip {
+  cursor: grab;
+}
+.marker.handle:active,
+.marker.handle:active .grip,
+.marker[draggable='true']:active,
+.marker[draggable='true']:active .grip,
+#editor.dragging .blk .marker.handle,
+#editor.dragging .blk .marker.handle .grip,
+.blk.drag-src > .left .marker.handle,
+.blk.drag-src > .left .marker.handle .grip {
+  cursor: grabbing;
+}
 .marker .grip {
   position: absolute;
   z-index: var(--ui-z-rail);

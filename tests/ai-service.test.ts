@@ -219,6 +219,62 @@ test('/models 不提供模型清单时，回环无密钥退回一次最小对话
   assert.ok(http.calls.every((c) => authOf(c.init) === undefined), '兜底对话也不带认证头')
 })
 
+test('响应格式兼容：纯文本、SSE、内容数组都成功；自由聊天接受截断正文，批改 JSON 仍拒绝截断', async () => {
+  const plainHttp = fakeTransport(() => new Response('plain pong\n', { status: 200, headers: { 'content-type': 'text/plain' } }))
+  const plain = await chat(deps(plainHttp.http, memorySecret(null)), {
+    configId: ID,
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'm1',
+    user: 'ping',
+    json: false,
+  })
+  assert.deepEqual(plain, { ok: true, text: 'plain pong' })
+
+  const sseHttp = fakeTransport(() => new Response(
+    'data: {"choices":[{"delta":{"content":"sse "}}]}\n\ndata: {"choices":[{"delta":{"content":"answer"}}]}\n\ndata: [DONE]\n\n',
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  ))
+  const sse = await chat(deps(sseHttp.http, memorySecret(null)), {
+    configId: ID,
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'm1',
+    user: 'ping',
+    json: false,
+  })
+  assert.deepEqual(sse, { ok: true, text: 'sse answer' })
+
+  const arrayHttp = fakeTransport(() => jsonResponse({
+    choices: [{ message: { content: [{ type: 'text', text: 'array answer' }] } }],
+  }))
+  const array = await chat(deps(arrayHttp.http, memorySecret(null)), {
+    configId: ID,
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'm1',
+    user: 'ping',
+    json: false,
+  })
+  assert.deepEqual(array, { ok: true, text: 'array answer' })
+
+  const truncated = () => jsonResponse({
+    choices: [{ message: { content: 'partial' }, finish_reason: 'length' }],
+  })
+  const chatTruncated = await chat(deps(fakeTransport(truncated).http, memorySecret(null)), {
+    configId: ID,
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'm1',
+    user: 'ping',
+  })
+  assert.deepEqual(chatTruncated, { ok: true, text: 'partial' })
+  const jsonTruncated = await chat(deps(fakeTransport(truncated).http, memorySecret(null)), {
+    configId: ID,
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'm1',
+    user: 'ping',
+    json: true,
+  })
+  assert.deepEqual(jsonTruncated, { ok: false, reason: 'bad-response' })
+})
+
 test('密钥注入缝：setSecret/hasSecret 与写出入一致，不拉起 Electron', () => {
   const secrets = memorySecret(null)
   const d = deps(fakeTransport(() => jsonResponse({})).http, secrets)

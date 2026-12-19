@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { textRuns, type Block } from '../src/core/index.ts'
 import { assistantCandidateRows } from '../src/app/retrieval/assistant-rows.ts'
 import {
@@ -25,7 +26,7 @@ function triggerOf(value: string, caret = value.length): AssistantTrigger {
   return trigger
 }
 
-test('textarea 触发只在当前行认 @/#，沿用边界与组合期规则', () => {
+test('textarea 触发只在当前行认 @/#//，沿用边界与组合期规则', () => {
   assert.deepEqual(assistantTriggerAt('前文 @项目 计划 后文', '前文 @项目 计划'.length), {
     ch: '@', from: 3, to: 9, query: '项目 计划', tagAction: false,
   })
@@ -38,7 +39,14 @@ test('textarea 触发只在当前行认 @/#，沿用边界与组合期规则', (
   assert.equal(assistantTriggerAt('@foo\nbar', '@foo\nbar'.length), null, '换行后不在前一行触发里')
   assert.equal(assistantTriggerAt('a@b.c', 4), null, 'email 不算 @')
   assert.equal(assistantTriggerAt('https://x.dev/#anchor', 20), null, 'URL fragment 不算 #')
-  assert.equal(assistantTriggerAt('/bold', 5), null, '/ 不是助手触发')
+  assert.deepEqual(assistantTriggerAt('/bold', 5), { ch: '/', from: 0, to: 5, query: 'bold', tagAction: false })
+  assert.deepEqual(assistantTriggerAt('前文 /usr', '前文 /usr'.length), {
+    ch: '/', from: 3, to: 7, query: 'usr', tagAction: false,
+  })
+  assert.equal(assistantTriggerAt('1/2', 3), null, '分数/路径中的斜杠不算命令')
+  assert.equal(assistantTriggerAt('https://x', 9), null, 'URL 里的斜杠不算命令')
+  assert.equal(assistantTriggerAt('/usr/bin', 8), null, '多段路径不当命令')
+  assert.equal(assistantTriggerAt('/bold ', 6), null, '空格结束斜杠命令')
   assert.equal(assistantTriggerAt('##', 2), null)
   assert.equal(assistantTriggerAt('#设计', 3, { composing: true }), null, 'IME 组合期不触发')
   assert.deepEqual(assistantTriggerAt('@', 1), { ch: '@', from: 0, to: 1, query: '', tagAction: false })
@@ -104,14 +112,16 @@ test('@ 候选只含块/页，重名页用完整路径区分；# 候选只含已
 test('选中映射：块/页/标签产出事件 detail；明确标签动作只补全标签名', () => {
   const blockTrigger = triggerOf('看 @镜')
   assert.deepEqual(assistantPickAction(blockTrigger, row({ kind: 'block', id: 'b1', name: '镜头 5' })), {
-    kind: 'add', detail: { kind: 'blocks', ids: ['b1'] },
+    kind: 'add', detail: { kind: 'blocks', ids: ['b1'] }, replacement: '@row ',
   })
   assert.deepEqual(assistantPickAction(blockTrigger, row({ kind: 'page', id: 'p1', name: '分镜' })), {
-    kind: 'add', detail: { kind: 'page', ids: ['p1'] },
+    kind: 'add', detail: { kind: 'page', ids: ['p1'] }, replacement: '@row ',
   })
   const tagMaterial = triggerOf('#镜')
-  assert.deepEqual(assistantPickAction(tagMaterial, row({ kind: 'tag', id: 't1', name: '镜头' })), {
-    kind: 'add', detail: { kind: 'tag', ids: ['t1'] },
+  assert.deepEqual(assistantPickAction(tagMaterial, {
+    ...row({ kind: 'tag', id: 't1', name: '镜头' }), label: '#镜头',
+  }), {
+    kind: 'add', detail: { kind: 'tag', ids: ['t1'] }, replacement: '@镜头 ',
   })
   assert.equal(assistantPickAction(tagMaterial, row({ kind: 'block', id: 'b1', name: '镜头' })), null, '普通 # 只接受标签行')
   assert.equal(assistantPickAction(tagMaterial, row({ kind: 'newTag', name: '镜头' })), null)
@@ -121,6 +131,14 @@ test('选中映射：块/页/标签产出事件 detail；明确标签动作只�
     kind: 'complete-tag', replacement: '#镜头',
   })
   assert.equal(assistantPickAction(tagAction, row({ kind: 'block', id: 'b1', name: '镜头' })), null)
+
+  const slashTrigger = triggerOf('/eg')
+  assert.deepEqual(assistantPickAction(slashTrigger, {
+    id: 'assistant/skill/codex:ego-browser', label: 'ego-browser', description: '浏览器', badge: 'Codex',
+  }), { kind: 'complete-skill', replacement: '/ego-browser ' })
+  assert.deepEqual(assistantCommit('/eg 打开页面', slashTrigger, {
+    id: 'assistant/skill/codex:ego-browser', label: 'ego-browser',
+  }, true), { value: '/ego-browser  打开页面', caret: '/ego-browser '.length })
 })
 
 test('清除触发串保留其它输入；事件未 preventDefault 不改文本；标签动作直接插入#名', () => {
@@ -135,7 +153,9 @@ test('清除触发串保留其它输入；事件未 preventDefault 不改文本�
 
   const blockRow = row({ kind: 'block', id: 'b1', name: '镜头 5' })
   assert.equal(assistantCommit(value, trigger, blockRow, false), null, '未被接收 ⇒ 不动文本')
-  assert.deepEqual(assistantCommit(value, trigger, blockRow, true), cleared)
+  assert.deepEqual(assistantCommit(value, trigger, blockRow, true), {
+    value: '前文 @row \n后文保留', caret: '前文 @row '.length,
+  })
 
   const actionValue = '挂 #镜，按正文补状态'
   const actionTrigger = triggerOf(actionValue, '挂 #镜'.length)
@@ -154,7 +174,7 @@ test('清除触发串保留其它输入；事件未 preventDefault 不改文本�
   const trailingTrigger = triggerOf(trailingValue, '前文 #镜'.length)
   assert.equal(trailingTrigger.tagAction, false)
   assert.deepEqual(assistantCommit(trailingValue, trailingTrigger, row({ kind: 'tag', id: 't1', name: '镜头' }), true), {
-    value: '前文  后文', caret: 3,
+    value: '前文 @row  后文', caret: '前文 @row '.length,
   })
 })
 
@@ -173,4 +193,76 @@ test('候选按键：组合期忽略，Esc 只关候选，Enter 选行，Shift+E
   assert.equal(assistantCompletionKey({ key: 'Tab' }), 'tab-next')
   assert.equal(assistantCompletionKey({ key: 'Tab', shiftKey: true }), 'tab-prev')
   assert.equal(assistantCompletionKey({ key: 'a' }), 'pass')
+})
+
+test('@ 选中候选项：在原位置保留可读 @名称引用，供退格删除，不再清空消失', () => {
+  const value = '看看 @验收\n后文'
+  const trigger = triggerOf(value, '看看 @验收'.length)
+  const pageRow: Row = { id: 'row-page', label: '验收助手页', pick: { kind: 'page', id: 'p1', name: '验收助手页' } }
+  assert.deepEqual(assistantPickAction(trigger, pageRow), {
+    kind: 'add',
+    detail: { kind: 'page', ids: ['p1'] },
+    replacement: '@验收助手页 ',
+  })
+  assert.deepEqual(assistantCommit(value, trigger, pageRow, true), {
+    value: '看看 @验收助手页 \n后文',
+    caret: '看看 @验收助手页 '.length,
+  })
+  const blockRow: Row = { id: 'row-block', label: '空镜', pick: { kind: 'block', id: 'b1', name: '空镜' } }
+  assert.deepEqual(assistantCommit('前文 @空', triggerOf('前文 @空'), blockRow, true), {
+    value: '前文 @空镜 ',
+    caret: '前文 @空镜 '.length,
+  })
+  assert.equal(assistantCommit('前文 @空', triggerOf('前文 @空'), blockRow, false), null, '事件未被接收不改文本')
+})
+
+test('补全浮层收起：选中先关闭再派发添加；外点/空格/失焦/切视图收起，已完成引用不复发', () => {
+  const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+  const completion = read('src/ui/overlay/assistant-completion.ts')
+  const ui = read('src/ui/overlay/ai-batch.ts')
+  const chooseAt = completion.indexOf('function choose(')
+  const pickAt = completion.indexOf('function pickActive(')
+  const chooseBody = completion.slice(chooseAt, pickAt)
+  assert.ok(chooseAt >= 0 && pickAt > chooseAt)
+  assert.ok(chooseBody.indexOf('dismissInserted(el, trigger, action.replacement)') < chooseBody.indexOf('el.dispatchEvent(event)'),
+    '选中后先标记完成态/收起再派发添加事件，事件重绘不能重新点亮浮层')
+  assert.ok(chooseBody.indexOf('closePopup()') < chooseBody.indexOf('el.dispatchEvent(event)'),
+    '选中后立即关闭补全浮层')
+  assert.match(completion, /addEventListener\('pointerdown', onPointerDown, true\)/, '外点用 pointerdown 捕获收起')
+  assert.match(completion, /addEventListener\('mousedown', onPointerDown, true\)/, '保留 mousedown 兼容')
+  assert.doesNotMatch(completion, /popup\.contains\(target\) \|\| target === current\.el/, '点 textarea 空白也算外点')
+  assert.match(completion, /if \(e\.key === ' ' \|\| e\.key === 'Spacebar'\) \{\s*dismissCurrent\(\)/, '空格收起当前候选并抑制该触发串')
+  assert.match(completion, /const onFocusOut = \(e: FocusEvent\): void => \{[\s\S]*?dismissCurrent\(\)/, '输入框失焦收起')
+  assert.match(completion, /addEventListener\('focusout', onFocusOut, true\)/, '失焦监听挂载')
+  assert.match(completion, /addEventListener\('blur', onWindowBlur\)/, '窗口失焦收起')
+  assert.match(completion, /export function dismissAssistantCompletion\(\)/, '提供外部收起入口')
+  const dismissCalls = ui.match(/dismissAssistantCompletion\(\)/g) ?? []
+  assert.ok(dismissCalls.length >= 6, `隐藏/切会话/切视图/移除要调用统一收起入口，实际 ${dismissCalls.length}`)
+  assert.match(ui, /parkHidden\(\)[\s\S]*?dismissAssistantCompletion\(\)/, '停车隐藏收起')
+  assert.match(ui, /showPlace\(view: 'dock' \| 'tab'\) \{\s*dismissAssistantCompletion\(\)/, '切视图收起')
+  assert.match(ui, /syncDraft\(value: string\) \{[\s\S]*?dismissAssistantCompletion\(\)/, '会话草稿同步收起')
+  assert.match(ui, /compose\(chips:[\s\S]*?dismissAssistantCompletion\(\)/, '会话切换/重绘收起')
+  assert.match(completion, /dismissed\.prefix\.startsWith\(rest\)/, '已完成的 @引用按前缀保持抑制')
+})
+
+test('消息内 @ 引用是点击/键盘可达跳转按钮；无 id 降级不可点，复制文本不变', () => {
+  const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+  const ui = read('src/ui/overlay/ai-batch.ts')
+  const css = read('src/styles/assistant-chat.css')
+  const zh = read('src/core/infra/msg.ts')
+  const en = read('src/core/infra/msg-en-4.ts')
+
+  assert.match(ui, /const jumpLabel = t\('ui\.ai\.mention\.jump', \{ name: segment\.text \}\)/, '跳转提示文案走字典')
+  assert.match(ui, /const token = el\('button', segment\.text, 'batch-msg-inline-token batch-msg-inline-token-mention batch-msg-mention-link'\)/, '有 id 的 @ mention 渲染为原生按钮（Enter/Space 可用）')
+  assert.match(ui, /token\.type = 'button'/, '按钮不触发表单提交')
+  assert.match(ui, /token\.dataset\.mentionId = id/, '携带 mention id')
+  assert.match(ui, /token\.setAttribute\('aria-label', jumpLabel\)/, '有可读 aria-label')
+  assert.match(ui, /token\.dataset\.tip = jumpLabel/, '有悬浮提示')
+  assert.match(ui, /token\.addEventListener\('click', \(\) => \{\s*this\.locate\(id\)\s*\}\)/, '点击走现有 locate 跳转')
+  assert.match(ui, /const token = el\('span', segment\.text, 'batch-msg-inline-token batch-msg-inline-token-mention'\)\s*\n\s*token\.dataset\.kind = segment\.mentionKind\s*\n\s*content\.append\(token\)/, '无 id 的 mention 降级为不可点 span')
+  assert.match(ui, /const copyText = assistantQuotedMessageText\(turn\.question, turn\.quotes\)/, '复制仍取原文纯文本，不被按钮 DOM 改变')
+  assert.match(css, /\.batch-msg-inline-token-mention\.batch-msg-mention-link:hover\s*\{[^}]*text-decoration:\s*underline;/, '链接有 hover 样式')
+  assert.match(css, /\.batch-msg-inline-token-mention\.batch-msg-mention-link:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ui-accent\);/, '链接有焦点可见样式')
+  assert.ok(zh.includes("'ui.ai.mention.jump'"), '中文跳转提示存在')
+  assert.ok(en.includes("'ui.ai.mention.jump'"), '英文跳转提示存在')
 })

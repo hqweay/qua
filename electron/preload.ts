@@ -235,6 +235,17 @@ const qua = {
   aiProbe: (cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/probe', cfg),
   aiCancel: (runId: string) => ipcRenderer.send('qua:ai/cancel', runId),
+  /** 主进程按 `qua:ai/stream` 推来的增量事件（仅含 runId 与事件本体；渲染层再按 runId 归属会话） */
+  onAiStream: (cb: (payload: unknown) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+      const r = raw as Record<string, unknown>
+      if (typeof r.runId !== 'string' || r.runId === '') return
+      cb({ runId: r.runId, event: r.event })
+    }
+    ipcRenderer.on('qua:ai/stream', listener)
+    return () => ipcRenderer.removeListener('qua:ai/stream', listener)
+  },
   aiChat: (req: {
     runId?: string
     configId: string
@@ -245,6 +256,11 @@ const qua = {
     json?: boolean
     temperature?: number
     reasoning?: string
+    /** 本次 run 的 MCP 作用域；HTTP 提供商忽略 */
+    mcpScope?: 'none' | 'read' | 'approval' | 'write'
+    images?: { mime: string; dataUrl: string }[]
+    /** 显式请求增量流：主进程通过 `qua:ai/stream` 回推同一 runId 的事件 */
+    stream?: boolean
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
   /** 写／清一条配置的密钥（空串＝清空）；值只往钥匙串去 */
   aiSetSecret: (configId: string, secret: string): Promise<unknown> =>

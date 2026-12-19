@@ -263,6 +263,12 @@ body[data-theme-preset='forest-dark'] {
   */
   --ui-find-current-bg: color-mix(in srgb, var(--ui-accent) 28%, transparent);
   /*
+    引用/回复定位后的原文高亮（CSS Custom Highlight）与目标消息淡底：
+    与查找当前命中同一色相档（28%），点击引用后肉眼能立刻找到来源；淡底 7% 只做容器兜底。
+  */
+  --ui-quote-source-bg: color-mix(in srgb, var(--ui-accent) 28%, transparent);
+  --ui-quote-source-soft: color-mix(in srgb, var(--ui-accent) 7%, transparent);
+  /*
     备注区间的常显标记：与命中底色同一色相族但淡一档（10%）——它常驻在正文里，
     是「这里有备注」的背景事实，不是「你刚搜到这里」的瞬间事件；
     与命中同强度会让人把每一段被备注的字误读成搜索命中。

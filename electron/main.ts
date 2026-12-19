@@ -72,6 +72,8 @@ import { createBossKeyController } from './boss-key.ts'
 import { createThemePluginStore } from './theme-plugins.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, setSecret as aiSetSecret } from './ai/service.ts'
+import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES } from '../src/core/ai/assistant-attachments.ts'
+import type { AiStreamEvent } from '../src/core/ai/stream.ts'
 import { initCrypto } from './sync/envelope.ts'
 const BOOT_T0 = Date.now()
 
@@ -1045,6 +1047,24 @@ const aiRuns = new Map<string, AbortController>()
 ipcMain.on('qua:ai/cancel', (e, id: unknown) => {
   if (typeof id === 'string') aiRuns.get(e.sender.id + '/' + id)?.abort()
 })
+const CHAT_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/
+const CHAT_IMAGE_DATA_URL_MAX = Math.ceil(ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES / 3) * 4 + 128
+
+function chatImagesFrom(raw: unknown): { mime: string; dataUrl: string }[] | null {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || raw.length > 5) return null
+  const out: { mime: string; dataUrl: string }[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+    const o = item as Record<string, unknown>
+    if (typeof o.mime !== 'string' || typeof o.dataUrl !== 'string') return null
+    if (!CHAT_IMAGE_DATA_URL.test(o.dataUrl) || o.dataUrl.length > CHAT_IMAGE_DATA_URL_MAX) return null
+    if (!o.dataUrl.startsWith(`data:${o.mime};base64,`)) return null
+    out.push({ mime: o.mime, dataUrl: o.dataUrl })
+  }
+  return out
+}
+
 ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
   if (
@@ -1053,11 +1073,18 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     typeof r.baseUrl !== 'string' ||
     typeof r.model !== 'string' ||
     typeof r.user !== 'string' ||
-    (r.reasoning !== undefined && typeof r.reasoning !== 'string')
+    (r.reasoning !== undefined && typeof r.reasoning !== 'string') ||
+    (r.stream !== undefined && typeof r.stream !== 'boolean')
   ) {
     return { ok: false, reason: 'bad-args' }
   }
-  const key = typeof r.runId === 'string' ? e.sender.id + '/' + r.runId : null
+  const images = chatImagesFrom(r.images)
+  if (images === null) return { ok: false, reason: 'bad-args' }
+  const rawRunId = typeof r.runId === 'string' && r.runId.length <= 200 && !/[\u0000-\u001f\u007f]/.test(r.runId)
+    ? r.runId
+    : ''
+  if (r.stream === true && rawRunId === '') return { ok: false, reason: 'bad-args' }
+  const key = rawRunId !== '' ? e.sender.id + '/' + rawRunId : null
   if (key && aiRuns.has(key)) return { ok: false, reason: 'bad-args' }
   const controller = new AbortController()
   const stop = () => controller.abort()
@@ -1065,16 +1092,43 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     aiRuns.set(key, controller)
     e.sender.once('destroyed', stop)
   }
+  const streamOnEvent = r.stream === true
+    ? (event: AiStreamEvent): void => {
+        const sender = e.sender
+        if (sender.isDestroyed()) return
+        const safe: AiStreamEvent = event.type === 'text' || event.type === 'reasoning'
+          ? { type: event.type, delta: event.delta }
+          : event.type === 'reset'
+            ? { type: 'reset' }
+            : event.type === 'status'
+              ? { type: 'status', state: event.state }
+              : {
+                  type: 'tool',
+                  id: event.id,
+                  ...(event.name !== undefined ? { name: event.name } : {}),
+                  ...(event.args !== undefined ? { args: event.args } : {}),
+                  ...(event.status !== undefined ? { status: event.status } : {}),
+                  ...(event.output !== undefined ? { output: event.output } : {}),
+                  ...(event.error !== undefined ? { error: event.error } : {}),
+                }
+        try {
+          sender.send('qua:ai/stream', { runId: rawRunId, event: safe })
+        } catch {
+          /* 窗口关闭中不再推流 */
+        }
+      }
+    : undefined
   return aiChat(aiDeps, {
     configId: r.configId,
     baseUrl: r.baseUrl,
     model: r.model,
     user: r.user,
+    ...(images.length ? { images } : {}),
     ...(typeof r.system === 'string' ? { system: r.system } : {}),
     ...(r.json === true ? { json: true } : {}),
     ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
     ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
-  }, controller.signal).finally(() => {
+  }, controller.signal, streamOnEvent).finally(() => {
     if (key) {
       aiRuns.delete(key)
       e.sender.removeListener('destroyed', stop)
