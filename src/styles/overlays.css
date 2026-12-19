@@ -2604,42 +2604,77 @@
 }
 
 /*
- * AI 助手：右侧停靠面板。
- * 宽屏给正文真实让宽（只改 #app 的 width，不覆写 dock 状态）；
- * 窄窗贴右覆盖内容，面板始终从顶栏下方开始，不遮顶栏与窗口控件。
+ * AI 助手：右槽的临时内容面（不改原槽 tab / 开合 / 宽度偏好），
+ * 展开时占顶栏下的工作区；窄窗沿用覆盖降级，顶栏与窗口控件始终留在上面。
  */
-@media (min-width: 1180px) {
-  body:has(.ai-batch:not([hidden])) #app {
-    width: calc(100% - clamp(320px, 28vw, 420px));
+body:has(#dock-right > .ai-batch:not([hidden])) {
+  & #dock-right {
+    visibility: visible;
+    overflow: visible;
+  }
+  & #dock-right-head {
+    background: var(--ui-surface);
+  }
+  & :is(#dock-right > .dock-tabs, #dock-right > .dock-stack, #dock-right > .dock-resize, #dock-right-head .dock-btn) {
+    display: none;
+  }
+  @media (min-width: 1180px) {
+    & #app {
+      --dock-right-min: var(--ui-dock-min);
+      --dock-right-w: var(--ui-dock-w-right);
+    }
   }
 }
 .ai-batch {
   box-sizing: border-box;
-  position: fixed;
-  top: var(--ui-topbar-h);
-  right: 0;
-  bottom: 0;
-  z-index: var(--ui-z-chrome);
-  width: clamp(320px, 28vw, 420px);
-  max-width: 100vw;
+  z-index: var(--ui-z-chrome-pop);
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: 0;
   color: var(--ui-text);
   background: var(--ui-surface);
   border-left: var(--ui-sep) solid var(--ui-border);
   font-size: var(--ui-fs-sm);
   overflow-wrap: anywhere;
+  visibility: visible;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+@media (max-width: 1179px) {
+  .ai-batch:not([data-view='expanded']) {
+    position: fixed;
+    top: var(--ui-topbar-inset);
+    right: 0;
+    bottom: 0;
+    z-index: var(--ui-z-chrome-pop);
+    width: clamp(320px, 28vw, 420px);
+    max-width: 100vw;
+  }
+}
 @media (max-width: 420px) {
-  .ai-batch {
+  .ai-batch:not([data-view='expanded']) {
     left: 0;
     right: auto;
     width: 100vw;
     max-width: 100vw;
   }
+}
+.ai-batch[data-view='expanded'] {
+  position: fixed;
+  inset: var(--ui-topbar-inset) 0 0 0;
+  z-index: var(--ui-z-chrome-pop);
+  width: auto;
+  max-width: none;
+  border-left: 0;
+}
+.ai-batch[data-view='expanded'] :is(.batch-body, .batch-composer, .batch-status, .icon-proposals-footer) {
+  width: min(800px, calc(100% - var(--ui-gap-5) * 2));
+  margin-inline: auto;
+}
+.ai-batch[data-view='expanded'] .batch-composer {
+  margin-block: 0 var(--ui-gap-5);
 }
 .ai-batch [hidden] { display: none; }
 .ai-batch header, .batch-edit { display: flex; align-items: center; gap: var(--ui-gap-2); }

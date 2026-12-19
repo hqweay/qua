@@ -14,6 +14,9 @@ export interface AssistantControls {
   select: (value: string) => void
 }
 
+/** 与 overlays.css 的停靠断点一致：以下沿用覆盖降级，以上占右槽。 */
+const WIDE_MIN_WIDTH = 1180
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
   const node = document.createElement(tag)
   node.textContent = text
@@ -110,6 +113,7 @@ export class BatchCard {
   private range = el('span', '', 'batch-scope-count ui-ellipsis')
   private question = el('textarea', '', 'batch-question')
   private toggle: HTMLButtonElement
+  private expandBtn: HTMLButtonElement
   private newChatBtn: HTMLButtonElement
   private settingsBtn: HTMLButtonElement
   private sendBtn!: HTMLButtonElement
@@ -141,10 +145,15 @@ export class BatchCard {
   private currentConfigure: (() => void) | undefined
   private stopFn: (() => void) | undefined
   private selectAll: HTMLInputElement | undefined
+  private savedScroll = 0
 
   constructor(count: number, focusEditor: () => void, locate: (id: string) => void, page?: { id: string; name: string }) {
     this.focusEditor = focusEditor
-    this.locate = locate
+    this.locate = id => {
+      if (this.root.dataset.view === 'expanded') this.setView('sidebar')
+      if (window.innerWidth < WIDE_MIN_WIDTH) this.fold(true)
+      locate(id)
+    }
     this.page = page
     this.materialCount = count
     this.includedCount = count
@@ -161,11 +170,14 @@ export class BatchCard {
     this.settingsBtn = iconButton('settings', t('ui.ai.assistant.settings'), () => {
       if (!this.isBusy()) this.openConfigure()
     })
+    this.expandBtn = iconButton('maximize-2', t('ui.ai.assistant.expand'), () =>
+      this.setView(this.root.dataset.view === 'expanded' ? 'sidebar' : 'expanded'))
+    this.expandBtn.setAttribute('aria-expanded', 'false')
     this.toggle = iconButton('panel-right-close', t('ui.ai.batch.collapse'), () => this.fold(true))
     this.toggle.setAttribute('aria-expanded', 'true')
     const head = el('header', '', 'batch-head')
     const actions = el('div', '', 'batch-head-actions')
-    actions.append(this.newChatBtn, this.settingsBtn, this.toggle)
+    actions.append(this.newChatBtn, this.settingsBtn, this.expandBtn, this.toggle)
     head.append(titleWrap, actions)
 
     this.buildComposer()
@@ -175,12 +187,57 @@ export class BatchCard {
     this.footer.hidden = true
     this.root.append(head, this.body, this.status, this.footer, this.composer)
     this.root.dataset.state = 'input'
+    this.root.dataset.view = 'sidebar'
     this.root.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) this.fold(true)
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+        if (this.root.dataset.view === 'expanded') this.setView('sidebar')
+        else this.fold(true)
+      } else if (e.key === 'Tab' && this.covering()) {
+        this.trapTab(e)
+      }
       e.stopPropagation()
     })
     this.refreshControls()
-    document.body.append(this.root)
+    document.getElementById('dock-right')!.append(this.root)
+  }
+
+  private covering() {
+    return this.root.dataset.view === 'expanded' || window.innerWidth < WIDE_MIN_WIDTH
+  }
+
+  private trapTab(e: KeyboardEvent) {
+    const focusable = [...this.root.querySelectorAll<HTMLElement>('button, select, textarea, input, summary, [tabindex]:not([tabindex="-1"])')]
+      .filter(el => !el.hidden && !el.closest('[hidden]') && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0)
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (!first || !last) return
+    const active = document.activeElement
+    if (e.shiftKey ? active === first || !this.root.contains(active) : active === last || !this.root.contains(active)) {
+      e.preventDefault()
+      const next = e.shiftKey ? last : first
+      next.focus()
+    }
+  }
+
+  private setView(view: 'sidebar' | 'expanded' | 'hidden') {
+    const wasHidden = this.root.hidden
+    const wasExpanded = this.root.dataset.view === 'expanded'
+    const expanded = view === 'expanded'
+    const visible = view !== 'hidden'
+    if (!wasHidden && !wasExpanded && view !== 'sidebar') this.savedScroll = this.body.scrollTop
+    this.root.hidden = !visible
+    this.root.dataset.view = expanded ? 'expanded' : 'sidebar'
+    this.toggle.hidden = expanded
+    this.toggle.setAttribute('aria-expanded', String(visible))
+    if (expanded !== wasExpanded) {
+      const label = t(expanded ? 'ui.ai.assistant.backToSidebar' : 'ui.ai.assistant.expand')
+      this.expandBtn.setAttribute('aria-label', label)
+      this.expandBtn.dataset.tip = label
+      this.expandBtn.setAttribute('aria-expanded', String(expanded))
+      const icon: IconName = expanded ? 'minimize-2' : 'maximize-2'
+      renderIcon(this.expandBtn, `lucide:${icon}`, icon, 'sm')
+    }
+    if ((wasExpanded && !expanded) || (wasHidden && visible)) this.body.scrollTop = this.savedScroll
   }
 
   private buildComposer() {
@@ -450,12 +507,12 @@ export class BatchCard {
   }
 
   fold(collapsed: boolean) {
-    this.root.hidden = collapsed
-    this.toggle.setAttribute('aria-expanded', String(!collapsed))
     if (collapsed) {
+      this.setView('hidden')
       this.focusEditor()
       return
     }
+    this.setView('sidebar')
     this.refreshModels()
     this.refreshRecipient()
     this.refreshControls()
