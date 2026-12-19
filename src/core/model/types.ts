@@ -134,15 +134,27 @@ export function isDividerBlock(b: Block): boolean {
   return blockTypeOf(b) === DIVIDER_TYPE
 }
 
+export interface VerticalCaretContext {
+  /** 目标行处于折叠态（子树收起或只收身体，按生效折叠表判定） */
+  folded?: boolean
+  /** 纵向移动方向：-1 向上（从下一行回来），1 向下（从上一行回来） */
+  dir?: -1 | 1
+}
+
 /**
  * 纵向（↑/↓）落到这一行时光标必须去的偏移；`null` ⇒ 不强制落点，仍按调用方原规则。
  *
  * 分割线的正文格是 flex 居中的「线—说明—线」：原生纵移会把插入点落在说明开头或行容器，
  * 空说明时还可能落在零宽锚外。这一行只有一个可写位——说明末尾（空说明即 0）；
  * 上、下两个方向统一读这里，避免同一行因路径不同有两种光标位。
+ *
+ * 折叠块向上回到它时固定落行首：它下面没有可见子行，上一行就是折叠块自己；
+ * 借原生或“向上落上一行末尾”会把光标甩到正文/备注末尾，而不是用户视线所在的行首。
  */
-export function verticalCaretOffset(b: Block): number | null {
-  return isDividerBlock(b) ? plainLen(b.content) : null
+export function verticalCaretOffset(b: Block, ctx: VerticalCaretContext = {}): number | null {
+  if (isDividerBlock(b)) return plainLen(b.content)
+  if (ctx.folded === true && ctx.dir === -1) return 0
+  return null
 }
 
 /**

@@ -102,6 +102,17 @@ test('分割线的纵向落点固定在说明末尾：↑/↓ 同读一格；空
   assert.equal(verticalCaretOffset(mkBlock('const x = 1', { props: { _type: CODE_TYPE } })), null)
 })
 
+test('折叠块的纵向落点：从下一行按上回行首；向下/普通块/分割线仍按原规则', () => {
+  const folded = mkBlock('折叠块正文')
+  assert.equal(verticalCaretOffset(folded, { folded: true, dir: -1 }), 0, '向上落到折叠块：回行首，不落到末尾')
+  assert.equal(verticalCaretOffset(folded, { folded: true, dir: 1 }), null, '向下进入折叠块不强制，保留原规则')
+  assert.equal(verticalCaretOffset(folded, { folded: false, dir: -1 }), null, '未折叠的普通块不改')
+  assert.equal(verticalCaretOffset(folded), null, '不传上下文时行为与旧接口一致')
+
+  const divider = mkBlock('线说明', { props: { _type: DIVIDER_TYPE } })
+  assert.equal(verticalCaretOffset(divider, { folded: true, dir: -1 }), 3, '分割线固定说明末尾的规则优先且不变')
+})
+
 test('类型声明：untitledKey 要么声明、要么在通用回落名单里表态（新类型不许静默漏）', () => {
   // 通用回落名单：没有稳定类型词可铸造的类型，逐个写理由——
   // outline：名字本就来自作者正文，没有类型信息可传；divider：线本身是这一行，
