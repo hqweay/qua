@@ -1249,6 +1249,23 @@ button.queryview-chip:hover {
   min-width: 0;
   color: var(--ui-text);
 }
+.vcard-gallery .vcard-prop-value--assets {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  overflow: hidden;
+}
+.vcard-gallery .vcard-prop-value--assets .prop-asset-thumb {
+  cursor: pointer;
+}
+.vcard-gallery .vcard-prop-value--assets .blk-prop-assets {
+  min-width: 0;
+}
+.vcard-gallery .blk-prop-count {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--ui-text-tertiary);
+}
 .vcard-gallery .vcard-prop-pending .vcard-prop-value {
   color: var(--ui-text-tertiary);
 }

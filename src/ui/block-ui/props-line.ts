@@ -204,6 +204,51 @@ function appendValueCount(value: HTMLElement, total: number): void {
   value.appendChild(badge)
 }
 
+export interface AssetValueDeps {
+  blockId: string
+  inspect: (blockId: string, propId?: string) => void
+  openUrl: (url: string) => void
+  size?: 'line' | 'card'
+  cap?: number
+}
+
+/**
+ * **asset 属性的读值投影**（块下属性行与卡片属性行共用这一份）。
+ *
+ * 图就是值本身，不是一串地址：图值画缩略图，非图片画文件 chip，缺失/在途画状态 chip；
+ * 点一枚＝这枚资产自己的动作（lightbox／外链／详情），`⌥`＝看宿主块属性，与正文原子
+ * 同一份判据。多值只画前 `cap` 枚，超出的用总数徽章说明；原值留在 `data-tip`。
+ * 返回 false ＝ 这格没有可画的引用，由调用方决定回落文本格式化。
+ */
+export function appendAssetThumbValue(value: HTMLElement, row: FieldRow, deps: AssetValueDeps): boolean {
+  if (row.kind !== 'asset') return false
+  const refs = assetRefsOf(row.value)
+  if (refs.length === 0) return false
+  const cap = deps.cap ?? PROP_VALUE_ASSETS_SHOWN
+  value.classList.remove('ui-ellipsis')
+  value.classList.add('blk-prop-multi')
+  const box = document.createElement('span')
+  box.className = 'blk-prop-assets'
+  const shown = visibleWindowIndices(refs.length, cap)
+  for (const index of shown) {
+    const ref = refs[index]!
+    const thumb = makeAssetThumb(ref, { size: deps.size ?? 'line' })
+    thumb.dataset.valueIndex = String(index)
+    if (index === 0) thumb.dataset.primary = '1'
+    thumb.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const focusColumn = () => deps.inspect(deps.blockId, row.propId)
+      if (e.altKey) focusColumn()
+      else activateAssetRef(ref, { label: row.label, openUrl: deps.openUrl, onDetails: focusColumn })
+    })
+    box.appendChild(thumb)
+  }
+  value.appendChild(box)
+  value.dataset.tip = refs.map((ref) => assetRefSummary(ref)).join('、')
+  if (refs.length > cap) appendValueCount(value, refs.length)
+  return true
+}
+
 /** 这一档此刻真正画出来的行（摘要档按 cap 截，清单档全画）——渲染与查找同一份判据。 */
 export function propsLineRowsOf(
   data: BelowFields,
@@ -406,40 +451,16 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElemen
      * 一枚 1em 高的行内缩略图不改变行高（估高按行数 × 定高，多一行就漏算）。
      * 多值最多画三枚；超出的项由计数徽章报总数，原值留在 `data-tip` 里。
      */
-    const refs = assetRefsOf(row.value)
-    if (refs.length > 0) {
-      value.classList.remove('ui-ellipsis')
-      value.classList.add('blk-prop-multi')
-      const box = document.createElement('span')
-      box.className = 'blk-prop-assets'
-      const shown = visibleWindowIndices(refs.length, PROP_VALUE_ASSETS_SHOWN)
-      for (const index of shown) {
-        const ref = refs[index]!
-        const thumb = makeAssetThumb(ref, { size: 'line' })
-        thumb.dataset.valueIndex = String(index)
-        if (index === 0) thumb.dataset.primary = '1'
-        /**
-         * **点缩略图＝这枚资产自己的默认动作**（lightbox／交系统浏览器／详情），
-         * 不是开面板：值指向什么，动作就跟着指向走（判据与正文原子同一份）。
-         * `⌥` ＝ 看宿主块属性，与正文原子同一份 ⌥ 口径（被指块在 ⇒ 抽屉）。
-         */
-        thumb.addEventListener('click', (e) => {
-          e.stopPropagation()
-          const focusColumn = () => deps.inspect(blockId, row.propId)
-          if (e.altKey) focusColumn()
-          else
-            activateAssetRef(ref, {
-              label: row.label,
-              openUrl: deps.openUrl,
-              onDetails: focusColumn,
-            })
-        })
-        box.appendChild(thumb)
-      }
-      value.appendChild(box)
-      value.dataset.tip = refs.map((ref) => assetRefSummary(ref)).join('、')
-      if (refs.length > PROP_VALUE_ASSETS_SHOWN) appendValueCount(value, refs.length)
-    } else value.textContent = fieldRowText(row, deps.refLabel)
+    if (
+      !appendAssetThumbValue(value, row, {
+        blockId,
+        inspect: deps.inspect,
+        openUrl: deps.openUrl,
+        size: 'line',
+      })
+    ) {
+      value.textContent = fieldRowText(row, deps.refLabel)
+    }
   } else if (manyChips) {
     value.classList.remove('ui-ellipsis')
     value.classList.add('blk-prop-multi')

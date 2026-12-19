@@ -132,9 +132,18 @@ test('封面来源：图片 asset 属性第一枚合法图为封面；坏值跳�
   assert.equal(ready.height, 260)
   assert.equal(ready.y, 30)
 
-  // 既有画廊口径不动
-  assert.equal(coverAssetOf(page, def.id), H1)
-  assert.equal(coverAssetOf(page, 'empty-pin'), '')
+  // 画廊与根行共用同一条来源链：记录自己的 _cover 优先于视图 pin
+  assert.equal(coverAssetOf(page, def.id, findOf(def)), H1)
+  assert.equal(coverAssetOf(page, 'empty-pin', findOf(def)), H1, '块自己的封面来源压过视图钉栏')
+  const plain = blockOf('plain', { [def.id]: H1 })
+  assert.equal(coverAssetOf(plain, def.id, findOf(def)), H1, '记录没设 _cover 时视图钉栏生效')
+  assert.equal(coverAssetOf(plain, 'empty-pin', findOf(def)), '', '视图钉栏为空不回退自动')
+  assert.equal(coverAssetOf(plain, H1, findOf(def)), '', '视图钉栏不是图片属性时不给图')
+  const pdfDef = mkPropDef('附件', 'asset', { _format: 'file' }, 'pdf-cover') as Block
+  const pdfPage = blockOf('pdf', { 'pdf-cover': H1 })
+  assert.equal(coverAssetOf(pdfPage, 'pdf-cover', findOf(pdfDef)), '', '非图片格式的 asset 不作封面来源')
+  const emptyRecord = blockOf('er', { [COVER_PROP]: { prop: 'empty-pin' }, [def.id]: H1, _asset: H2 })
+  assert.equal(coverAssetOf(emptyRecord, def.id, findOf(def)), '', '记录显式选了一栏但该栏空了：不回退视图或自动')
 
   const external = blockOf('p', { [def.id]: EXTERNAL_URL, [COVER_PROP]: { prop: def.id } })
   const ext = layoutDisplay(external, [def], { [EXTERNAL_URL]: { state: 'ready', url: EXTERNAL_URL } })

@@ -19,7 +19,7 @@
  * （`kind:'stamp'` 的时间范围行，值控件是「字段 ＋ 问法 ＋ 日期」，条件里落成毫秒区间）。
  * 混进字段下拉会得到一个「日期填进毫秒」的框——对不上，还不报错。
  */
-import { allPropDefs, propDisplayLabels, propKindOf, cardinalityOf } from '../props/props.ts'
+import { allPropDefs, formatOf, propDisplayLabels, propKindOf, cardinalityOf } from '../props/props.ts'
 import { isEngineProp, SYSTEM_FIELDS } from '../props/fields.ts'
 import { t } from '../infra/msg.ts'
 import type { PropKind } from '../props/props.ts'
@@ -36,6 +36,8 @@ export interface QueryFieldOption {
    */
   names?: readonly string[]
   kind: PropKind
+  /** 字段的格式槽（如 `asset` 的 `image`／`file`）；封面来源等按格式筛的入口读这一格 */
+  format?: string
   cardinality?: Cardinality
   /**
    * **值域开放**：未知值照原文显示，不标「已删除」。
@@ -133,11 +135,13 @@ export function queryFieldsOf(forest: readonly Block[], coverage?: FieldCoverage
     if (isEngineProp(def.id)) continue
     const card = cardinalityOf(def)
     const aliases = aliasesOf(def)
+    const format = formatOf(def)
     defs.push({
       id: def.id,
       label: labels.get(def.id) ?? def.id,
       ...(aliases.length > 0 ? { names: aliases } : {}),
       kind: propKindOf(def),
+      ...(format !== undefined ? { format } : {}),
       ...(card === 'many' ? { cardinality: card } : {}),
     })
   }

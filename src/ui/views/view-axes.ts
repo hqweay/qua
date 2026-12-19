@@ -44,7 +44,7 @@ import type { QueryNode } from '../../core/query/query.ts'
 import type { ViewRecord } from '../../core/views/records.ts'
 import type { SortKey } from '../../core/query/query.ts'
 import { t } from '../../core/infra/msg.ts'
-import { withCoverage } from '../../core/index.ts'
+import { isImageAssetRow, withCoverage } from '../../core/index.ts'
 
 /** 结构分组在分组下拉里的 UI-only 哨兵（落盘的是 `groupByStructure:true`，不是这个值） */
 export const STRUCTURE_GROUP = '\u0000structure'
@@ -97,6 +97,7 @@ export interface ViewAxesDeps {
     id: string
     label: string
     kind?: string
+    format?: string
     count?: number
     total?: number
     names?: readonly string[]
@@ -538,7 +539,9 @@ export class ViewAxesPanel {
 
     if (!coverOn) return
 
-    const assets = this.deps.fields().filter((f) => f.kind === 'asset')
+    const assets = this.deps
+      .fields()
+      .filter((f) => f.kind !== undefined && isImageAssetRow({ kind: f.kind, format: f.format }))
     const coverCurrent = gallery?.coverProp ?? ''
     const pin = dirPickButton({
       className: 'ui-input vopt-field',

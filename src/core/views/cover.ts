@@ -16,10 +16,38 @@
  */
 import { assetViewUsable, isImageMime, type AssetView } from '../infra/assets.ts'
 import { assetOf, isDeleted, isPropDefBlock, prop, type Block } from '../model/model.ts'
-import { assetRefsOf, isImageAssetRow, propKindOf, propLabel, type FieldRow } from '../props/props.ts'
+import { assetRefsOf, formatOf, isImageAssetRow, propKindOf, propLabel, type FieldRow } from '../props/props.ts'
 
-export function coverAssetOf(block: Block, pin?: string): string {
-  if (pin !== undefined && pin !== '') return assetRefsOf(block.props?.[pin])[0] ?? ''
+/** 一块选定的封面来源属性里第一枚合法图片引用；给了 `find` 时顺带校验它确实是图片属性。 */
+function coverRefOfProp(
+  block: Block,
+  propId: string,
+  find?: (id: string) => Block | undefined,
+): string {
+  if (find) {
+    const def = find(propId)
+    if (!def || isDeleted(def) || !isPropDefBlock(def)) return ''
+    if (!isImageAssetRow({ kind: propKindOf(def), format: formatOf(def) })) return ''
+  }
+  return assetRefsOf(block.props?.[propId])[0] ?? ''
+}
+
+/**
+ * 画廊卡的封面取图（**默认值**；设置过 `_cover` 的块按记录自己的来源）。
+ *
+ * 优先级与块根行封面同一条：记录自己的 `_cover.prop` > 视图钉的 `coverProp` > 自动
+ * 身体槽／行内首图。显式选中的来源为空／不是图片属性时不回退自动——那是「按选定的
+ * 那一栏它没有封面」这个事实，换一张图读起来像选错了栏。
+ * `find` 只在视图面给：拿到定义才能把 PDF／附件这类非图片属性挡在来源之外。
+ */
+export function coverAssetOf(
+  block: Block,
+  pin?: string,
+  find?: (id: string) => Block | undefined,
+): string {
+  const recordProp = coverConfigOf(block)?.prop
+  if (recordProp) return coverRefOfProp(block, recordProp, find)
+  if (pin !== undefined && pin !== '') return coverRefOfProp(block, pin, find)
   const body = assetOf(block)
   if (body !== '') return body
   for (const run of block.content) if (run.t === 'asset') return run.asset

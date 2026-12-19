@@ -500,7 +500,7 @@ export function rowVisibleIn(
 }
 
 /** `asset` 且图片格式（未写 `_format` 按该 kind 的缺省格式 image 解释）——值控件与封面来源共用这一条判据。 */
-export function isImageAssetRow(row: Pick<FieldRow, 'kind' | 'format'>): boolean {
+export function isImageAssetRow(row: { kind: string; format?: string }): boolean {
   return row.kind === 'asset' && (row.format === undefined || row.format === 'image')
 }
 

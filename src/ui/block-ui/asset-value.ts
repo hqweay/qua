@@ -18,8 +18,8 @@ import { assetClickActionOf, assetMetaOf, assetRefView, formatBytesOf, markAsset
 import { openImageLightbox } from '../overlay/lightbox.ts'
 import { renderIcon } from '../../view/icons.ts'
 
-/** 两种尺寸：块下属性行贴着文字走（不改行高），面板与表格格子给一枚可缩略图 */
-export type AssetThumbSize = 'line' | 'panel'
+/** 三种尺寸：块下属性行贴着文字走（不改行高），面板给可缩略图，卡片属性行给紧凑小图 */
+export type AssetThumbSize = 'line' | 'panel' | 'card'
 
 type AssetFailedState = Exclude<AssetView['state'], 'ready' | 'changed'>
 

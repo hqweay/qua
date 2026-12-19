@@ -56522,6 +56522,72 @@ await check('T544 值录入契约：非法数字不写且提示、Enter 提交�
   return '非法数字不写+提示+留在原地；Enter 提交并失焦；Esc 先回退草稿、再收抽屉且零写入'
 })
 
+await check('T545 画廊卡：封面可按记录/视图的图片属性取图，图片属性值是缩略图不是裸地址', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="#4c9a6a"/></svg>'
+  const url = 'https://example.com/card-prop.svg'
+  await page.route('**/card-prop.svg', (r) => r.fulfill({ status: 200, contentType: 'image/svg+xml', body: svg }))
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const setup = await page.evaluate((link) => {
+    const root = window.__qua.pages()[0]
+    const rootBlock = window.__qua.__editor.store.find(root.id)
+    const rec = rootBlock.children.find((b) => typeof b.props?._asset !== 'string')
+    window.__qua.invoke('core.props/create-def', { blockId: rec.id, label: '卡片图片', kind: 'asset', target: 'own' })
+    const def = window.__qua.propDefs().find((d) => d.label === '卡片图片')
+    window.__qua.invoke('core.props/set-value', { blockId: rec.id, propId: def.id, value: link })
+    window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: root.id }, kind: 'cards' })
+    const viewId = window.__qua.__editor.store.find(root.id)?.props?._activeView ?? ''
+    return { rootId: root.id, recId: rec.id, defId: def.id, viewId }
+  }, url)
+  assert(setup.viewId !== '', '前置：卡片视图应建出')
+  await page.evaluate(
+    ({ rootId, viewId }) =>
+      window.__qua.invoke('core.view/set-cards-preset', { owner: { kind: 'block', blockId: rootId }, viewId, preset: 'gallery' }),
+    setup,
+  )
+  await page.evaluate(
+    ({ rootId, viewId, defId }) =>
+      window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: rootId }, viewId, props: [defId] }),
+    setup,
+  )
+  await page.evaluate(
+    ({ rootId, viewId, defId }) =>
+      window.__qua.invoke('core.view/set-cover-prop', { owner: { kind: 'block', blockId: rootId }, viewId, propId: defId }),
+    setup,
+  )
+  await page.waitForFunction(
+    ({ recId, defId }) => document.querySelector(`.vcard-gallery[data-block-id="${recId}"] .vcard-prop[data-prop-id="${defId}"] .prop-asset-img`),
+    { recId: setup.recId, defId: setup.defId },
+    { timeout: 6000 },
+  )
+  const out = await page.evaluate(
+    ({ recId, defId, link }) => {
+      const card = document.querySelector(`.vcard-gallery[data-block-id="${recId}"]`)
+      const line = card?.querySelector(`.vcard-prop[data-prop-id="${defId}"]`)
+      const value = line?.querySelector('.vcard-prop-value')
+      const img = value?.querySelector('.prop-asset-img')
+      return {
+        cover: Boolean(card?.querySelector('.vcard-cover-img')),
+        coverFit: card?.querySelector('.vcard-cover-img') ? getComputedStyle(card.querySelector('.vcard-cover-img')).objectFit : '',
+        thumbs: value?.querySelectorAll('.prop-asset-thumb').length ?? -1,
+        imgW: img ? img.naturalWidth : 0,
+        text: value?.textContent ?? '',
+        rawLeaked: (value?.textContent ?? '').includes(link) || (value?.textContent ?? '').includes(link.slice(-19)),
+        tip: value?.getAttribute('data-tip') ?? '',
+      }
+    },
+    { ...setup, link: url },
+  )
+  assert(out.cover, `视图钉了图片属性 ⇒ 卡片从属性取图作封面：${JSON.stringify(out)}`)
+  assert(out.coverFit === 'contain', `卡片封面保持整图不裁：${JSON.stringify(out)}`)
+  assert(out.thumbs === 1 && out.imgW > 0, `图片属性值画缩略图而不是文字：${JSON.stringify(out)}`)
+  assert(!out.rawLeaked && out.text === '', `不把裸地址/hash 当值展示：${JSON.stringify(out)}`)
+  assert(out.tip.includes('example.com'), `原地址留在 tooltip（人话摘要）：${JSON.stringify(out)}`)
+  await ctx.close()
+  return '画廊封面按图片属性取值；属性行图片值画真缩略图、不露裸地址'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

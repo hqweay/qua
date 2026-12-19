@@ -56,7 +56,7 @@ import {
 } from '../../core/index.ts'
 import type { RowFoldSnapshot, SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { renderBlockRows } from '../block-ui/block-rows.ts'
-import { fieldRowText, onPropsLineModeChange } from '../block-ui/props-line.ts'
+import { PROP_VALUE_ASSETS_SHOWN, appendAssetThumbValue, fieldRowText, onPropsLineModeChange } from '../block-ui/props-line.ts'
 import { EDIT_ISLAND_ATTR, makeTagsEl } from '../../view/editor/block-dom.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zoneHint } from '../../view/dnd.ts'
@@ -1206,7 +1206,7 @@ export class ViewCards {
   private galleryPropsOf(r: ViewRecord, view: ViewConfig | null): HTMLElement {
     const props = document.createElement('div')
     props.className = 'vcard-props'
-    const lineOf = (row: FieldRow, text: string): HTMLElement => {
+    const lineOf = (row: FieldRow, pending = false): HTMLElement | null => {
       const line = document.createElement('button')
       line.type = 'button'
       line.className = 'vcard-prop'
@@ -1216,31 +1216,48 @@ export class ViewCards {
       name.textContent = row.label
       const value = document.createElement('span')
       value.className = 'vcard-prop-value ui-ellipsis'
-      value.textContent = text
-      /**
-       * 引用／外链是值自己的动作（与块下属性行同一条判据）：点名字或空白开抽屉，
-       * 点值本身去它指向的地方。多值引用没有唯一落点 ⇒ 整行走抽屉。
-       * 待填行没有值，这两支天然不进。
-       */
-      const refTarget =
-        row.kind === 'ref' && row.cardinality !== 'many' && typeof row.value === 'string' ? row.value : ''
-      const url = row.kind === 'text' && row.format === 'url' && typeof row.value === 'string' ? row.value : ''
-      if (refTarget !== '') {
-        value.dataset.refTo = refTarget
-        value.classList.add('vcard-prop-link')
-        value.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          this.deps.openBlock(refTarget, openActionOf(e))
+      if (pending) {
+        value.textContent = t('ui.props.pending')
+      } else if (
+        appendAssetThumbValue(value, row, {
+          blockId: r.block.id,
+          inspect: this.deps.inspect,
+          openUrl: this.deps.openUrl,
+          size: 'card',
+          cap: PROP_VALUE_ASSETS_SHOWN,
         })
-      } else if (url !== '') {
-        value.dataset.openUrl = url
-        value.classList.add('vcard-prop-link')
-        value.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          this.deps.openUrl(url)
-        })
+      ) {
+        // 图片值是缩略图不是文本：去掉单行省略，让计数徽章与缩略图并排
+        value.classList.add('vcard-prop-value--assets')
+      } else {
+        const text = fieldRowText(row, (id) => this.deps.refLabel(id))
+        if (text === '') return null
+        value.textContent = text
+        /**
+         * 引用／外链是值自己的动作（与块下属性行同一条判据）：点名字或空白开抽屉，
+         * 点值本身去它指向的地方。多值引用没有唯一落点 ⇒ 整行走抽屉。
+         * 待填行没有值，这两支天然不进。
+         */
+        const refTarget =
+          row.kind === 'ref' && row.cardinality !== 'many' && typeof row.value === 'string' ? row.value : ''
+        const url = row.kind === 'text' && row.format === 'url' && typeof row.value === 'string' ? row.value : ''
+        if (refTarget !== '') {
+          value.dataset.refTo = refTarget
+          value.classList.add('vcard-prop-link')
+          value.addEventListener('click', (e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            this.deps.openBlock(refTarget, openActionOf(e))
+          })
+        } else if (url !== '') {
+          value.dataset.openUrl = url
+          value.classList.add('vcard-prop-link')
+          value.addEventListener('click', (e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            this.deps.openUrl(url)
+          })
+        }
       }
       line.addEventListener('click', (e) => {
         e.preventDefault()
@@ -1251,13 +1268,13 @@ export class ViewCards {
       return line
     }
     for (const row of this.below.get(r.block.id)?.rows ?? []) {
-      const text = fieldRowText(row, (id) => this.deps.refLabel(id))
-      if (text === '') continue
-      props.appendChild(lineOf(row, text))
+      const line = lineOf(row)
+      if (line) props.appendChild(line)
     }
     if (view?.displayProps !== undefined) {
       for (const row of this.below.get(r.block.id)?.pendingRows ?? []) {
-        const line = lineOf(row, t('ui.props.pending'))
+        const line = lineOf(row, true)
+        if (!line) continue
         line.dataset.propPending = '1'
         line.classList.add('vcard-prop-pending')
         props.appendChild(line)
@@ -1280,7 +1297,7 @@ export class ViewCards {
     if (g?.cover === 'none') return null
     const box = document.createElement('div')
     box.className = 'vcard-cover'
-    const ref = coverAssetOf(r.block, g?.coverProp)
+    const ref = coverAssetOf(r.block, g?.coverProp, this.kbFind)
     if (ref === '') {
       box.classList.add('vcard-cover-empty')
       return box

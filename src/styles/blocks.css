@@ -1852,6 +1852,21 @@
   border-radius: var(--ui-radius-xs);
   overflow: hidden;
 }
+/* 卡片属性行：能认出是哪张图，又不把一行属性撑成图墙 */
+.prop-asset-thumb--card {
+  height: 28px;
+  border-radius: var(--ui-radius-xs);
+  overflow: hidden;
+}
+.prop-asset-thumb--card .prop-asset-img {
+  height: 100%;
+  width: auto;
+  max-height: none;
+  max-width: 72px;
+  border: 0;
+  border-radius: var(--ui-radius-xs);
+  object-fit: cover;
+}
 .prop-asset-img {
   height: auto;
   width: auto;
