@@ -33,21 +33,21 @@ function coverRefOfProp(
 }
 
 /**
- * 画廊卡的封面取图（**默认值**；设置过 `_cover` 的块按记录自己的来源）。
+ * 画廊卡的封面取图：视图显式选择就是「这张视图按这个字段取图」的指令。
  *
- * 优先级与块根行封面同一条：记录自己的 `_cover.prop` > 视图钉的 `coverProp` > 自动
- * 身体槽／行内首图。显式选中的来源为空／不是图片属性时不回退自动——那是「按选定的
- * 那一栏它没有封面」这个事实，换一张图读起来像选错了栏。
- * `find` 只在视图面给：拿到定义才能把 PDF／附件这类非图片属性挡在来源之外。
+ * 优先级：视图 `coverProp` > 块自己的 `_cover.prop` > 自动身体槽／行内首图。
+ * 视图不选（`''` 或缺省）时沿用块自己的来源，块也没有才自动。
+ * 两种显式来源为空／悬空／非图片属性时都不回退到下一层——那是「按选定的那一栏它
+ * 没有封面」这个事实，换一张图读起来像选错了栏；`find` 把非图片属性挡在来源之外。
  */
 export function coverAssetOf(
   block: Block,
   pin?: string,
   find?: (id: string) => Block | undefined,
 ): string {
+  if (pin !== undefined && pin !== '') return coverRefOfProp(block, pin, find)
   const recordProp = coverConfigOf(block)?.prop
   if (recordProp) return coverRefOfProp(block, recordProp, find)
-  if (pin !== undefined && pin !== '') return coverRefOfProp(block, pin, find)
   const body = assetOf(block)
   if (body !== '') return body
   for (const run of block.content) if (run.t === 'asset') return run.asset
