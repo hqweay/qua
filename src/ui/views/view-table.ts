@@ -152,7 +152,7 @@ export interface ViewTableDeps {
   /** 开放目录菜单（pickChoice 缺席时格内单选走它；省略 ⇒ 回落原生下拉） */
   openDirMenu?: OpenDirMenu
   /** `asset` 值选本地文件（与属性卡共用；省略 ⇒ asset 格不给选文件按钮） */
-  pickAsset?: (onPick: (hash: string) => void) => void
+  pickAsset?: (onPick: (hashes: string[]) => void, opts?: { multiple?: boolean }) => void
   /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ asset 格不接粘贴） */
   ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
   /** `asset` 值的来源弹窗（上传/链接；省略 ⇒ 退回直接选文件） */

@@ -19,6 +19,7 @@ import {
   choiceDisplayLabel,
   choiceColorCss,
   clickModsOf,
+  identityColorCss,
   refViewOf,
   valueItemsOf,
   valueListOf,
@@ -38,6 +39,7 @@ import { EditableBlock } from './editable-block.ts'
 import { chipDel } from './config-sections.ts'
 import { onCommitKeys } from './keys.ts'
 import { assetRefSummary, makeAssetThumb } from './asset-value.ts'
+import { assetGalleryAppend, assetGalleryRemove, isImageAssetRow } from './asset-gallery.ts'
 import { renderComputedValue } from './progress-value.ts'
 import type { FieldRowDeps } from './properties.ts'
 
@@ -64,7 +66,19 @@ function localDateTimeInputValue(raw: string): string {
 export type CellEditorDeps = Partial<
   Pick<
     FieldRowDeps,
-    'pickRef' | 'pickChoice' | 'openDirMenu' | 'pickAsset' | 'ingestAssetFiles' | 'openAssetSource' | 'confirm' | 'toast' | 'refLabel' | 'tagName' | 'openRef' | 'activateAsset' | 'refIcon'
+    | 'pickRef'
+    | 'pickChoice'
+    | 'openDirMenu'
+    | 'pickAsset'
+    | 'ingestAssetFiles'
+    | 'openAssetSource'
+    | 'confirm'
+    | 'toast'
+    | 'refLabel'
+    | 'tagName'
+    | 'openRef'
+    | 'activateAsset'
+    | 'refIcon'
   >
 > & {
   /** ref 值 inline 岛的装配（缺省 ⇒ 该面永远画 chip）；见 `RefIslandDeps` */
@@ -167,7 +181,7 @@ function mountRefValueIsland(deps: RefIslandDeps, area: HTMLElement, targetId: s
  * **绝不 `String(value)`**（那会把 `a,b` 写回去，List 就退化成单值了）。
  */
 function valueChips(
-  items: readonly { text: string; refId?: string; icon?: string; color?: string }[],
+  items: readonly { text: string; refId?: string; icon?: string; color?: string; soft?: string }[],
   onRemove: (index: number) => void,
   opts: { onOpen?: (index: number, e: MouseEvent) => void } = {},
 ): HTMLElement {
@@ -178,6 +192,8 @@ function valueChips(
     const chip = document.createElement('span')
     chip.className = 'prop-chip'
     chip.dataset.chip = '1'
+    if (item.color) chip.style.setProperty('--value-c', item.color)
+    if (item.soft) chip.style.setProperty('--chip-bg', item.soft)
     const body = document.createElement('span')
     body.className = 'prop-chip-text ui-ellipsis'
     if (item.icon !== undefined && item.icon !== '') {
@@ -266,6 +282,276 @@ export function pasteAssetFiles(cell: HTMLElement, files: File[]): boolean {
   if (!paste) return false
   paste(files)
   return true
+}
+
+/**
+ * **图片属性的多图编辑器**（面板／抽屉／行下管理档／字段卡共用）。
+ *
+ * 值仍只有一份（`assetRefsOf` 读取的字符串或字符串数组），界面画成一排紧凑缩略图
+ * 卡片：首张带「封面」角标，后面是虚线 `+` 添加卡片；空态是同形的轻量占位。
+ * 单值定义永远只有一张：加图是替换；多值定义追加并按值序去重。
+ */
+function mountImageGallery(row: FieldRow, send: (v: unknown) => void, deps?: CellEditorDeps): HTMLElement {
+  const isMany = row.cardinality === 'many' && allowsMany('asset')
+  let refs = assetRefsOf(row.value)
+
+  const box = document.createElement('div')
+  box.className = 'prop-asset prop-asset--gallery'
+  box.dataset.assetEditor = '1'
+  box.dataset.assetSurface = 'panel'
+  box.dataset.assetMode = 'gallery'
+  box.dataset.assetMany = isMany ? '1' : '0'
+  const menuFace = deps?.openAssetSource !== undefined
+  box.dataset.assetMenu = menuFace ? '1' : '0'
+  box.tabIndex = -1
+
+  const preview = document.createElement('div')
+  preview.className = 'prop-asset-preview'
+  const strip = document.createElement('div')
+  strip.className = 'prop-asset-thumbs prop-asset-gallery'
+  preview.appendChild(strip)
+
+  const address = document.createElement('div')
+  address.className = 'prop-asset-address'
+  const lead = document.createElement('span')
+  lead.className = 'prop-asset-lead'
+  lead.setAttribute('aria-hidden', 'true')
+
+  const input = document.createElement('input')
+  input.className = 'prop-input prop-asset-input'
+  input.type = 'text'
+  input.spellcheck = false
+  input.setAttribute('aria-label', t('ui.props.assetAddress'))
+
+  const summary = document.createElement(menuFace ? 'span' : 'button') as HTMLElement & { type?: string }
+  if (!menuFace) (summary as HTMLButtonElement).type = 'button'
+  summary.className = 'prop-asset-summary ui-ellipsis ui-ellipsis-grow'
+  summary.dataset.assetSummary = '1'
+  summary.dataset.tip = menuFace ? t('ui.props.assetSourceHint') : t('ui.props.assetEditAddress')
+
+  let editingAddress = false
+
+  const sameRefs = (a: readonly string[], b: readonly string[]): boolean =>
+    a.length === b.length && a.every((x, i) => x === b[i])
+
+  function paintAddress(): void {
+    const has = refs.length > 0
+    summary.textContent = has ? assetRefSummary(refs[0]!) : ''
+    if (!isMany) input.value = refs[0] ?? ''
+    else if (!editingAddress) input.value = ''
+    summary.hidden = !has || isMany || editingAddress
+    input.hidden = menuFace || (!isMany && !editingAddress && has)
+    input.placeholder = t(isMany ? 'ui.props.assetAddPlaceholder' : 'ui.props.assetPlaceholder')
+    renderIcon(lead, refs[0] && assetRefKindOf(refs[0]) === 'internal' ? 'lucide:file' : 'lucide:link', 'link', 'sm')
+  }
+
+  function showEditor(): void {
+    if (menuFace) return
+    editingAddress = true
+    paintAddress()
+    input.focus()
+    input.select()
+  }
+  if (!menuFace) {
+    summary.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      showEditor()
+    })
+  }
+
+  function apply(value: unknown, opts?: { focusSummary?: boolean }): void {
+    if (value === undefined || value === '' || assetRefsOf(value).length > 0) {
+      syncFromModel(value, opts?.focusSummary === true)
+    }
+    send(value)
+  }
+
+  function syncFromModel(value: unknown, focusAfter = false): void {
+    const next = assetRefsOf(value)
+    if (sameRefs(next, refs)) return
+    refs = next
+    paintGallery()
+    paintAddress()
+    if (focusAfter) box.focus()
+  }
+
+  function requestRemove(index: number): void {
+    const remove = (): void => {
+      apply(assetGalleryRemove(refs, index, isMany ? 'many' : 'one').value)
+    }
+    const confirm = deps?.confirm
+    if (!confirm) {
+      remove()
+      return
+    }
+    confirm({
+      title: t('ui.props.assetRemoveTitle'),
+      body: t('ui.props.assetRemoveBody'),
+      confirmLabel: t('ui.props.assetRemoveApply'),
+      danger: true,
+      onConfirm: remove,
+    })
+  }
+
+  function addHashes(hashes: readonly string[]): void {
+    const clean = hashes.filter((ref) => ref !== '')
+    if (clean.length === 0) return
+    apply(assetGalleryAppend(refs, clean, isMany ? 'many' : 'one').value, { focusSummary: true })
+  }
+
+  function addFiles(files: File[]): void {
+    const ingest = deps?.ingestAssetFiles
+    if (!ingest || files.length === 0) return
+    if (!isMany && files.length > 1) deps?.toast?.(t('ui.props.assetSingleOnly'), 'info')
+    const picked = isMany ? files : files.slice(0, 1)
+    ingest(picked, (hashes) => addHashes(hashes))
+  }
+
+  function openSourceAdd(trigger: HTMLElement): void {
+    const open = deps?.openAssetSource
+    if (!open) {
+      const pick = deps?.pickAsset
+      if (pick) pick((hashes) => addHashes(hashes), { multiple: isMany })
+      return
+    }
+    open({
+      anchor: trigger.getBoundingClientRect(),
+      trigger,
+      many: isMany,
+      hasValue: refs.length > 0,
+      ...(deps.pickAsset ? { pick: deps.pickAsset } : {}),
+      ...(deps.ingestAssetFiles ? { onFiles: addFiles } : {}),
+      onAdd: (incoming) => addHashes(incoming),
+    })
+  }
+
+  function paintGallery(): void {
+    strip.replaceChildren()
+    refs.forEach((ref, index) => {
+      const thumb = makeAssetThumb(ref, {
+        size: 'panel',
+        primary: index === 0,
+        onRemove: () => requestRemove(index),
+      })
+      thumb.classList.add('prop-asset-thumb--gallery')
+      thumb.dataset.valueIndex = String(index)
+      if (deps?.activateAsset) {
+        thumb.dataset.assetOpen = '1'
+        thumb.tabIndex = 0
+        thumb.setAttribute('role', 'button')
+        thumb.setAttribute('aria-label', t('ui.props.assetOpen'))
+        const activate = (e: Event): void => {
+          e.stopPropagation()
+          deps.activateAsset!(ref, row.label)
+        }
+        thumb.addEventListener('click', activate)
+        thumb.addEventListener('keydown', (e) => {
+          if (e.target !== thumb) return
+          if (e.key !== 'Enter' && e.key !== ' ') return
+          e.preventDefault()
+          activate(e)
+        })
+      }
+      strip.appendChild(thumb)
+    })
+
+    const add = document.createElement('button')
+    add.type = 'button'
+    add.className = `prop-asset-add prop-asset-pick${refs.length === 0 ? ' prop-asset-add--empty' : ''}`
+    add.dataset.assetPick = '1'
+    const addTip = t(
+      refs.length === 0 ? 'ui.props.assetEmpty' : isMany ? 'ui.props.assetAddCard' : 'ui.props.assetSourceReplace',
+    )
+    add.dataset.tip = addTip
+    add.setAttribute('aria-label', addTip)
+    if (refs.length === 0) {
+      renderIcon(add, 'lucide:image-plus', 'image-plus', 'sm')
+      const label = document.createElement('span')
+      label.className = 'prop-asset-add-label ui-ellipsis'
+      label.textContent = t('ui.props.assetEmpty')
+      add.appendChild(label)
+    } else {
+      renderIcon(add, 'lucide:plus', 'plus', 'sm')
+    }
+    add.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openSourceAdd(add)
+    })
+    strip.appendChild(add)
+  }
+
+  input.addEventListener('change', () => {
+    const next = input.value.trim()
+    if (isMany) {
+      if (next === '') return
+      input.value = ''
+      apply(assetGalleryAppend(refs, [next], 'many').value, { focusSummary: true })
+      return
+    }
+    if (next === '') {
+      apply(undefined)
+      return
+    }
+    editingAddress = false
+    apply(next)
+  })
+  input.addEventListener('blur', () => {
+    if (!editingAddress) return
+    editingAddress = false
+    paintAddress()
+  })
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      input.blur()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      editingAddress = false
+      input.value = isMany ? '' : (refs[0] ?? '')
+      paintAddress()
+    }
+  })
+
+  if (deps?.ingestAssetFiles) {
+    box.addEventListener('paste', (e) => {
+      const files = clipboardAssetFiles(e.clipboardData)
+      if (files.length === 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      addFiles(files)
+    })
+    const filesOnly = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+    box.addEventListener('dragover', (e) => {
+      if (!filesOnly(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+      box.dataset.drop = '1'
+    })
+    box.addEventListener('dragleave', (e) => {
+      const next = e.relatedTarget
+      if (next instanceof Node && box.contains(next)) return
+      delete box.dataset.drop
+    })
+    box.addEventListener('drop', (e) => {
+      if (!filesOnly(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      delete box.dataset.drop
+      const files = Array.from(e.dataTransfer?.files ?? [])
+      if (files.length > 0) addFiles(files)
+    })
+  }
+  ASSET_CELL_SYNCS.set(box, syncFromModel)
+  ASSET_PASTES.set(box, addFiles)
+
+  address.append(lead, summary, input)
+  box.append(preview, address)
+  paintGallery()
+  paintAddress()
+  return box
 }
 
 /**
@@ -523,6 +809,9 @@ export function makeCellEditor(
     const labels = row.currentChoiceLabels ?? []
     const iconOf = new Map((row.choices ?? []).map((c) => [c.id, c.icon]))
     const colorOf = new Map((row.choices ?? []).map((c) => [c.id, choiceColorCss(c)]))
+    const softOf = new Map(
+      (row.choices ?? []).map((c) => [c.id, c.color !== undefined ? identityColorCss(c.color, 'soft') : undefined]),
+    )
     /**
      * 空多选与单选同一副脸：值列里一枚「待填 ▾」按钮点开多选菜单（有值后才换成 chips＋`+`）。
      * 差别只在基数，空态不该是两种语言——裸 `+` 既不说「待填」，也不占值列该占的那一格。
@@ -548,7 +837,12 @@ export function makeCellEditor(
     box.dataset.propMulti = '1'
     box.appendChild(
       valueChips(
-        ids.map((id, i) => ({ text: labels[i] ?? t('ui.props.choice.deleted'), icon: iconOf.get(id), color: colorOf.get(id) })),
+        ids.map((id, i) => ({
+          text: labels[i] ?? t('ui.props.choice.deleted'),
+          icon: iconOf.get(id),
+          color: colorOf.get(id),
+          soft: softOf.get(id),
+        })),
         (i) => {
           const next = ids.filter((_, j) => j !== i)
           send(next.length === 0 ? undefined : next)
@@ -583,6 +877,7 @@ export function makeCellEditor(
       btn.className = 'prop-input prop-select-pick'
       btn.dataset.tip = t('ui.props.pickChoice')
       btn.textContent = currentLabel
+      if (chosen?.color !== undefined) btn.style.setProperty('--chip-bg', identityColorCss(chosen.color, 'soft'))
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         deps.pickChoice!(owner, row.propId, current, (v) => send(v === '' ? undefined : v), btn.getBoundingClientRect(), btn)
@@ -720,6 +1015,9 @@ export function makeCellEditor(
    *    基数开关在定义页的通用段（`def-config-section.ts`，asset 在注册表里 `many: true`）。
    */
   if (kind === 'asset') {
+    if (surface === 'panel' && isImageAssetRow(row)) {
+      return mountImageGallery(row, send, deps)
+    }
     let refs = assetRefsOf(row.value)
     const box = document.createElement('div')
     box.className = 'prop-asset'
@@ -973,9 +1271,14 @@ export function makeCellEditor(
         hasValue: refs.length > 0,
         ...(deps.pickAsset ? { pick: deps.pickAsset } : {}),
         ...(deps.ingestAssetFiles ? { onFiles: addFiles } : {}),
-        onAdd: (ref) => {
-          if (many && refs.includes(ref)) return
-          apply(many ? [...refs, ref] : ref, { focusSummary: true })
+        onAdd: (incoming) => {
+          const clean = incoming.filter((ref) => ref !== '')
+          if (clean.length === 0) return
+          if (many) {
+            const next = [...refs]
+            for (const ref of clean) if (!next.includes(ref)) next.push(ref)
+            apply(next, { focusSummary: true })
+          } else apply(clean[0], { focusSummary: true })
         },
       })
     }
@@ -1072,11 +1375,16 @@ export function makeCellEditor(
           return
         }
         if (!pick) return
-        pick((hash) => {
-          if (many) {
-            if (!refs.includes(hash)) apply([...refs, hash])
-          } else apply(hash)
-        })
+        pick(
+          (hashes) => {
+            const hash = hashes[0]
+            if (!hash) return
+            if (many) {
+              if (!refs.includes(hash)) apply([...refs, hash])
+            } else apply(hash)
+          },
+          { multiple: many },
+        )
       })
       sourceBtn = btn
       address.appendChild(btn)
@@ -1147,6 +1455,41 @@ export function makeCellEditor(
     add.addEventListener('change', submit)
     box.appendChild(add)
     return box
+  }
+  /**
+   * 长文本（面板/抽屉/管理档）换成可折行的 textarea：单行 input 会把整段评论截成
+   * 一条横滚条，值列看起来像被压扁；短文本仍是 input（Enter 失焦提交的既有路径不变）。
+   */
+  if (
+    kind === 'text' &&
+    surface !== 'cell' &&
+    typeof row.value === 'string' &&
+    (row.value.length > 24 || row.value.includes('\n')) &&
+    row.format !== 'url' &&
+    row.format !== 'email' &&
+    row.format !== 'phone'
+  ) {
+    const ta = document.createElement('textarea')
+    ta.className = 'prop-input prop-textarea'
+    ta.rows = 1
+    ta.placeholder = t('ui.props.pending')
+    ta.value = row.value
+    let committed = ta.value
+    const commitText = (): void => {
+      if (ta.value === committed) return
+      committed = ta.value
+      if (ta.value === '') send(undefined)
+      else send(ta.value)
+    }
+    ta.addEventListener('change', commitText)
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        ta.value = committed
+        ta.blur()
+      }
+    })
+    return ta
   }
   const input = document.createElement('input')
   input.className = 'prop-input'

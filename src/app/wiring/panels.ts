@@ -929,7 +929,7 @@ export function setupPanels(deps: PanelsDeps) {
        */
       pickRef: pickRefValue,
       /** `asset` 值选本地文件：只入库拿 hash，写值仍走 `core.props/set-value` */
-      pickAsset: (onPick) => app.pickAssetValue(onPick),
+      pickAsset: (onPick, opts) => app.pickAssetValue(onPick, opts),
       /** `asset` 值直接粘贴图片：同一条入库路径，值控件按单值／多值裁量 */
       ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
       openAssetSource: openAssetSourceMenu,
@@ -2150,7 +2150,7 @@ export function setupPanels(deps: PanelsDeps) {
         }),
       pickRef: (b, propId, current, onPick, anchor, trigger, opts) => pickRefValue(b, propId, current, onPick, anchor, trigger, opts),
       pickChoice: (b: Block, propId: string, current: string | readonly string[], onPick: (next: string | string[]) => void, anchor?: DOMRect, trigger?: HTMLElement) => pickChoiceValue(b, propId, current, onPick, anchor, trigger),
-      pickAsset: (onPick) => app.pickAssetValue(onPick),
+      pickAsset: (onPick, opts) => app.pickAssetValue(onPick, opts),
       ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
       openAssetSource: openAssetSourceMenu,
       activateAsset: activateAssetValue,

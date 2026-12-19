@@ -259,27 +259,45 @@ export function setupAssets(deps: AssetsDeps) {
    * 校验与上限由 `putAssetBlob` 一处回答；accept 只是对话框的默认过滤：「插入图片」
    * 是图片语义就收窄到图与书，属性值是任意文件就放开（用户仍可切所有文件）。
    */
-  function openAssetFileInput(onFile: (file: File) => void, anyFile = false): void {
+  function openAssetFileInput(onFiles: (files: File[]) => void, anyFile = false, multiple = false): void {
     const input = document.createElement('input')
     input.type = 'file'
+    input.multiple = multiple
     input.accept = anyFile ? '' : [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST].join(',')
     input.addEventListener('change', () => {
-      const file = input.files?.[0]
+      const files = [...(input.files ?? [])]
       input.remove()
-      if (file) onFile(file)
+      if (files.length > 0) onFiles(files)
     })
     // 取消选择不派发 change：用 cancel 事件把临时节点收掉（没有也不泄漏，只是留一个游离节点）
     input.addEventListener('cancel', () => input.remove())
     input.click()
   }
 
-  /** **属性值的选文件入口**：只入库，不碰正文光标；拿到 hash 交回调写 `props[propId]` */
-  function pickAssetValue(onPick: (hash: string) => void): void {
-    openAssetFileInput((file) => {
-      void putAssetBlob(file).then((meta) => {
-        if (meta) onPick(meta.hash)
-      })
-    }, true)
+  /** 一批文件同一条校验／去重／登记路径；失败的由 `putAssetBlob` 给 toast，不影响其它张 */
+  async function ingestAssetBlobList(files: readonly File[]): Promise<string[]> {
+    const hashes: string[] = []
+    for (const file of files) {
+      const meta = await putAssetBlob(file)
+      if (meta) hashes.push(meta.hash)
+    }
+    return hashes
+  }
+
+  /** **属性值的选文件入口**：只入库，不碰正文光标；拿到 hash 列表交回调写 `props[propId]` */
+  function pickAssetValue(
+    onPick: (hashes: string[]) => void,
+    opts?: { multiple?: boolean },
+  ): void {
+    openAssetFileInput(
+      (files) => {
+        void ingestAssetBlobList(files).then((hashes) => {
+          if (hashes.length > 0) onPick(hashes)
+        })
+      },
+      true,
+      opts?.multiple === true,
+    )
   }
 
   /**
@@ -290,14 +308,9 @@ export function setupAssets(deps: AssetsDeps) {
    * `putAssetBlob` 给 toast，不影响其它张。
    */
   function ingestAssetFiles(files: File[], onPick: (hashes: string[]) => void): void {
-    void (async () => {
-      const hashes: string[] = []
-      for (const file of files) {
-        const meta = await putAssetBlob(file)
-        if (meta) hashes.push(meta.hash)
-      }
+    void ingestAssetBlobList(files).then((hashes) => {
       if (hashes.length > 0) onPick(hashes)
-    })()
+    })
   }
 
   /**
@@ -311,7 +324,9 @@ export function setupAssets(deps: AssetsDeps) {
       deps.toast(t('ui.asset.needCaret'), 'warn')
       return
     }
-    openAssetFileInput((file) => {
+    openAssetFileInput((files) => {
+      const file = files[0]
+      if (!file) return
       void (async () => {
         const meta = await putAssetBlob(file)
         if (!meta) return
@@ -338,7 +353,9 @@ export function setupAssets(deps: AssetsDeps) {
       deps.toast(t('ui.asset.needCaret'), 'warn')
       return
     }
-    openAssetFileInput((file) => {
+    openAssetFileInput((files) => {
+      const file = files[0]
+      if (!file) return
       void (async () => {
         const meta = await putAssetBlob(file)
         if (!meta) return

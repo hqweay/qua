@@ -664,7 +664,7 @@
   font-size: var(--ui-fs-xs);
 }
 .popover-fields .prop-row:not([data-stack='1']) .prop-label {
-  flex: 0 0 5.6em;
+  flex: 0 0 6.2em;
   min-width: 0;
   overflow: hidden;
 }
@@ -781,13 +781,40 @@
   background: none;
   color: var(--ui-text);
 }
-.popover.popover-obj .popover-fields button.prop-asset-pick {
+.popover.popover-obj .popover-fields button.prop-asset-pick:not(.prop-asset-add) {
   border: 0;
   background: none;
   padding: 0 var(--ui-gap-1);
 }
-.popover.popover-obj .popover-fields button.prop-asset-pick:hover {
+.popover.popover-obj .popover-fields button.prop-asset-pick:not(.prop-asset-add):hover {
   background: none;
+}
+/* 多图画廊的虚线添加卡片与缩略图摘除键在字段卡里保持自己的形状（压过通用 `.popover button` 框） */
+.popover.popover-obj .popover-fields button.prop-asset-add {
+  border: 1px dashed var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  padding: 0;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+}
+.popover.popover-obj .popover-fields button.prop-asset-add:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.popover.popover-obj .popover-fields button.prop-asset-remove {
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 50%;
+  background: var(--ui-surface);
+  padding: 0;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  line-height: 1;
+}
+.popover.popover-obj .popover-fields button.prop-asset-remove:hover {
+  background: var(--ui-surface);
+  color: var(--ui-text);
 }
 .popover-fields .prop-input::placeholder {
   color: var(--ui-text-tertiary);

@@ -9,7 +9,7 @@
 import type { Block } from '../../core/index.ts'
 import { stampTimeMs } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { sectionHead } from './props-chrome.ts'
+import { sectionHead, wrapSectionBody } from './props-chrome.ts'
 
 export function systemSection(target: Block): HTMLElement {
   const box = document.createElement('section')
@@ -30,5 +30,6 @@ export function systemSection(target: Block): HTMLElement {
     value.appendChild(line)
   }
   box.appendChild(value)
+  wrapSectionBody(box)
   return box
 }

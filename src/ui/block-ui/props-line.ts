@@ -22,7 +22,9 @@
 import { t } from '../../core/infra/msg.ts'
 import { assetRefsOf, enginePropText, isEngineProp, propValueText, stampTimeValue, valueItemsOf, valueListOf } from '../../core/index.ts'
 import type { BelowFields, FieldRow, PropsLineDensity } from '../../core/index.ts'
+import { renderIcon } from '../../view/icons.ts'
 import { activateAssetRef, assetRefSummary, assetThumbTextOf, makeAssetThumb } from './asset-value.ts'
+import { propRowIconOf } from './props-chrome.ts'
 import { durationTextOf, isProgressRow, progressTextOf, progressViewOf, progressVisibleTextOf, renderComputedValue } from './progress-value.ts'
 
 export interface PropsLineDeps {
@@ -369,6 +371,10 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElemen
   pair.type = 'button'
   pair.className = 'blk-prop'
   pair.dataset.propId = row.propId
+  const ico = document.createElement('span')
+  ico.className = 'prop-field-ico blk-prop-ico'
+  ico.setAttribute('aria-hidden', 'true')
+  renderIcon(ico, propRowIconOf(row), 'list', 'sm')
   const name = document.createElement('span')
   name.className = 'blk-prop-name'
   name.textContent = row.label
@@ -411,6 +417,7 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElemen
         const ref = refs[index]!
         const thumb = makeAssetThumb(ref, { size: 'line' })
         thumb.dataset.valueIndex = String(index)
+        if (index === 0) thumb.dataset.primary = '1'
         /**
          * **点缩略图＝这枚资产自己的默认动作**（lightbox／交系统浏览器／详情），
          * 不是开面板：值指向什么，动作就跟着指向走（判据与正文原子同一份）。
@@ -477,7 +484,7 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElemen
     value.dataset.openUrl = String(row.value)
     value.classList.add('blk-prop-url')
   }
-  pair.append(name, value)
+  pair.append(ico, name, value)
   pair.addEventListener('click', (e) => {
     const hit = e.target as HTMLElement | null
     // 值那一段是引用：点击归事件层（去目标块），整对按钮不抢这一下

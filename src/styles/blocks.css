@@ -1138,7 +1138,7 @@
 .properties-body {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-4);
 }
 /* 属性段现在是第一段：它上面没有别的内容，分隔线与段间距都不该出现 */
 .properties-body > .props-section:first-child {
@@ -1156,12 +1156,15 @@
 .props-add {
   display: block;
   width: 100%;
-  margin-top: var(--ui-gap-1);
-  padding: var(--ui-gap-1) var(--ui-gap-2);
+  margin-top: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
   border-radius: var(--ui-radius-sm);
   text-align: left;
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
+}
+.prop-fields[data-collapsed='1'] > .props-add {
+  display: none;
 }
 .props-add:hover {
   background: var(--ui-bg-hover);
@@ -1180,7 +1183,7 @@
 }
 .prop-label {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--ui-gap-2);
   min-width: 0;
   flex: 1 1 40%;
@@ -1286,6 +1289,55 @@
   outline: none;
   border-color: var(--ui-accent);
 }
+/* 属性行（面板/抽屉/管理档）的值控件：静息无框、悬停轻底，聚焦才显出输入框；
+   读起来先是「值」，再是「可编辑的格」。 */
+.prop-fields .prop-row[data-prop-id] .prop-value input.prop-input,
+.prop-fields .prop-row[data-prop-id] .prop-value textarea.prop-input {
+  padding-inline: var(--ui-gap-2);
+  border-color: transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+}
+.prop-fields .prop-row[data-prop-id] .prop-value input.prop-input:hover,
+.prop-fields .prop-row[data-prop-id] .prop-value textarea.prop-input:hover {
+  background: var(--ui-bg-hover);
+}
+.prop-fields .prop-row[data-prop-id] .prop-value input.prop-input:focus,
+.prop-fields .prop-row[data-prop-id] .prop-value textarea.prop-input:focus {
+  border-color: var(--ui-accent);
+  background: var(--ui-surface-sunken);
+}
+.prop-textarea {
+  field-sizing: content;
+  min-height: var(--ui-row-h);
+  max-height: 9em;
+  padding-block: var(--ui-gap-1);
+  line-height: var(--ui-lh-normal);
+  resize: none;
+  overflow-y: auto;
+}
+/* 属性行里的单选值读成一枚 chip（仍点开取值浮层）；浮层/表格另有自己的框体 */
+.prop-fields .prop-row[data-prop-id] .prop-select-pick {
+  width: auto;
+  max-width: 100%;
+  min-height: 0;
+  padding: 1px var(--ui-gap-3);
+  border-color: transparent;
+  border-radius: var(--ui-radius-md);
+  background: var(--chip-bg, var(--ui-surface-sunken));
+  color: var(--ui-text);
+  line-height: 1.5;
+}
+.prop-fields .prop-row[data-prop-id] .prop-select-pick::after {
+  inline-size: auto;
+  font-size: var(--ui-fs-2xs);
+}
+.prop-fields .prop-row[data-prop-id] .prop-select-pick:hover {
+  border-color: var(--ui-border-subtle);
+}
+.prop-fields .prop-row[data-prop-id] .prop-select-pick:focus-visible {
+  border-color: var(--ui-accent);
+}
 /* 数值＋单位：后缀贴在输入框外（值仍是裸数），宽度让给输入但不挤没后缀 */
 .prop-number-wrap {
   display: flex;
@@ -1309,6 +1361,11 @@
   display: flex;
   align-items: center;
   gap: var(--ui-gap-1);
+  min-width: 0;
+}
+/* 行尾已有清除键（hover 现形），单选 chip 自带的 × 在属性行里不重复挂 */
+.prop-fields .prop-row[data-prop-id] .prop-pick > .prop-chip-x {
+  display: none;
 }
 .prop-select-pick {
   appearance: none;
@@ -1512,7 +1569,11 @@
 /* 值预览：图上到 120px 高，宽度跟着比例走，不裁掉内容 */
 .prop-asset-thumb--panel { max-height: 120px; }
 /* 块下属性行：1em ＝ 一行文字的高度，估高按「行数 × 定高」算，多一行就漏算 */
-.prop-asset-thumb--line { height: 1em; }
+.prop-asset-thumb--line {
+  height: 1em;
+  border-radius: var(--ui-radius-xs);
+  overflow: hidden;
+}
 .prop-asset-img {
   height: auto;
   width: auto;
@@ -1523,9 +1584,12 @@
   border-radius: var(--ui-radius-sm);
 }
 .prop-asset-thumb--line .prop-asset-img {
+  inline-size: 1.6em;
   height: 100%;
   max-height: none;
-  max-width: 8ch;
+  max-width: 1.6em;
+  border: 0;
+  border-radius: var(--ui-radius-xs);
   object-fit: cover;
 }
 /* 预览带自己已经是一层框；图再画一圈就是双重边框 */
@@ -1683,6 +1747,162 @@
   padding: 0 var(--ui-gap-1);
   white-space: nowrap;
 }
+/* ---- 图片属性多图画廊（抽屉／行下管理档／字段卡共用） ----
+   紧凑缩略图卡片排成可折行的一行：首张带「封面」角标，其后是虚线 `+` 添加卡片；
+   窄槽靠折行而不是横向滚动，宽度不溢出。 */
+.prop-asset--gallery {
+  gap: var(--ui-gap-2);
+}
+.prop-asset--gallery[data-asset-menu='1'] .prop-asset-address {
+  display: none;
+}
+.prop-asset--gallery .prop-asset-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: var(--ui-gap-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  scrollbar-width: auto;
+  scroll-snap-type: none;
+  white-space: normal;
+}
+.prop-asset--gallery .prop-asset-thumb {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  inline-size: 60px;
+  block-size: 40px;
+  max-width: none;
+  max-height: none;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+  overflow: hidden;
+  scroll-snap-align: none;
+}
+.prop-asset--gallery .prop-asset-thumb[data-asset-open='1']:hover {
+  border-color: var(--ui-border);
+}
+.prop-asset--gallery .prop-asset-img {
+  inline-size: 100%;
+  block-size: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  border: 0;
+  border-radius: 0;
+}
+.prop-asset-primary {
+  position: absolute;
+  inset-block-end: var(--ui-gap-1);
+  inset-inline-start: var(--ui-gap-1);
+  z-index: var(--ui-z-rail);
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-tip-bg);
+  color: var(--ui-text-inverse);
+  font-size: var(--ui-fs-2xs);
+  line-height: 1.45;
+  pointer-events: none;
+}
+.prop-asset--gallery .prop-asset-remove {
+  inset-block-start: var(--ui-gap-1);
+  inset-inline-end: var(--ui-gap-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 16px;
+  block-size: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: 1;
+  opacity: 0;
+}
+.prop-asset--gallery .prop-asset-chip {
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 var(--ui-gap-1);
+  overflow: hidden;
+}
+.prop-asset--gallery .prop-asset-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prop-asset--gallery .prop-asset-add {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-1);
+  inline-size: 34px;
+  block-size: 40px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px dashed var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  cursor: pointer;
+}
+.prop-asset--gallery .prop-asset-add:hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-text);
+  background: var(--ui-bg-hover);
+}
+.prop-asset--gallery .prop-asset-add--empty {
+  inline-size: auto;
+  max-width: 100%;
+  padding: 0 var(--ui-gap-3);
+}
+.prop-asset--gallery .prop-asset-add-label {
+  font-size: var(--ui-fs-xs);
+  line-height: 1;
+}
+.prop-asset--gallery .prop-asset-address {
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+}
+.prop-asset--gallery .prop-asset-address:has(.prop-asset-input:not([hidden])) {
+  padding: 0 var(--ui-gap-1);
+  background: var(--ui-surface-sunken);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+}
+.prop-asset--gallery .prop-asset-address:focus-within {
+  border-color: var(--ui-accent);
+}
+.prop-asset--gallery .prop-asset-input {
+  padding: 0;
+  font-size: var(--ui-fs-2xs);
+}
+.prop-asset--gallery[data-drop='1'] {
+  outline: 1px dashed var(--ui-accent);
+  outline-offset: 2px;
+  border-radius: var(--ui-radius-md);
+}
+@media (hover: none) {
+  .prop-asset--gallery .prop-asset-remove {
+    opacity: 1;
+  }
+}
 .blk-prop-assets {
   display: inline-flex;
   align-items: center;
@@ -1714,9 +1934,10 @@
 .blk-prop-chip {
   /* 可缩；截字交给 `.ui-ellipsis`（原语只定义一次，几何不在组件里再写一份） */
   flex: 0 1 auto;
-  padding: 0 3px;
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-sunken);
+  padding: 0 4px;
+  border-radius: var(--ui-radius-md);
+  background: var(--chip-bg, var(--ui-surface-sunken));
+  color: var(--chip-c, inherit);
 }
 /* 属性面板里的标签行：与正文 chip 同一种东西的两个入口（这里是块级入口） */
 .props-tag-value {
@@ -1828,11 +2049,13 @@
   gap: 2px;
   min-width: 0;
   max-width: 100%;
-  padding: 0 2px 0 4px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-sunken);
+  padding: 1px 3px 1px 5px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-md);
+  background: var(--chip-bg, var(--ui-surface-sunken));
+  color: var(--ui-text);
   font-size: var(--ui-fs-xs);
+  line-height: 1.5;
 }
 .prop-chip-ref {
   cursor: pointer;
@@ -2073,14 +2296,19 @@
   padding-top: var(--ui-gap-3);
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
 }
+.props-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+}
 /*
  * **段头是分组的锚点**：图标（形状）＋ 名字（角色）＋ 计数（规模）。
- * 头本身有一条浅底，主段再换成 accent-soft —— 主次不靠字号猜，靠「这一条带」。
+ * 卡片宿主里是一条满宽的头部行（浅底＋细分隔线）；旧宿主保留内嵌药丸式头部。
  */
 .props-section-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: var(--ui-gap-2);
   min-height: 24px;
   padding: var(--ui-gap-1) var(--ui-gap-2);
@@ -2097,28 +2325,116 @@
   font-weight: 600;
   color: var(--ui-text-secondary);
 }
+.props-section-spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .props-section-count {
-  min-width: 1.6em;
-  padding: 0 var(--ui-gap-1);
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-surface);
+  min-width: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
   line-height: 1.6;
-  text-align: center;
+  text-align: end;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.props-section--primary > .props-section-head {
-  background: var(--ui-accent-soft);
+.props-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.props-section-toggle:hover .props-section-title {
+  color: var(--ui-text);
+}
+.props-section-toggle:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+.props-section-toggle .props-section-ico {
+  transition: transform var(--ui-dur-1) ease;
+}
+.props-section[data-collapsed='1'] .props-section-toggle .props-section-ico {
+  transform: rotate(-90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .props-section-toggle .props-section-ico {
+    transition: none;
+  }
+}
+/*
+ * **属性区的卡片表面**：一块圆角边框容器 + 顶部一条浅底头部行。
+ * 主段（属性值）自己带 `.props-card` 包裹头与行，让「＋ 添加属性」落在卡外底部。
+ */
+.props-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  overflow: hidden;
+}
+.props-drawer .properties-body > .props-section {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+  gap: 0;
+}
+.props-drawer .properties-body > .props-section:not(.prop-fields) {
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  overflow: hidden;
+}
+.props-drawer .properties-body > .props-section:not(.prop-fields) > .props-section-body {
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  gap: var(--ui-gap-2);
+}
+.props-drawer .properties-body > .props-section:not(.prop-fields) > .props-section-head,
+.prop-fields > .props-card > .props-section-head {
+  min-height: var(--ui-row-h);
+  padding: var(--ui-gap-2) var(--ui-gap-4);
+  border-radius: 0;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sunken);
+}
+.props-drawer .properties-body > .props-section:not(.prop-fields) > .props-section-head .props-section-title,
+.prop-fields > .props-card > .props-section-head .props-section-title {
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text);
+}
+.prop-fields[data-collapsed='1'] > .props-card > .props-section-body {
+  display: none;
+}
+.prop-fields[data-collapsed='1'] > .props-card > .props-section-head {
+  border-bottom: 0;
+}
+.prop-fields {
+  gap: var(--ui-gap-2);
 }
 .props-section--primary .props-section-ico {
-  color: var(--ui-accent);
+  color: var(--ui-text-tertiary);
 }
 .props-section--primary .props-section-title {
   color: var(--ui-text);
 }
 .props-section--primary .props-section-count {
-  color: var(--ui-accent);
+  color: var(--ui-text-tertiary);
+}
+/* 段头面包屑式的次级文字：卡片头部用统一字重，不抢行内容 */
+.props-section-head .props-section-toggle .props-section-title {
+  font-weight: 600;
 }
 /* 段头／行上的 ⓘ（共用原语 `ui-info`）：解释不占正文宽度——图标在带里、话在 tip 里（悬停/键盘聚焦出） */
 .ui-info {
@@ -2140,10 +2456,13 @@
 }
 /* 字段行之间画分隔线：一列「标签＋值」靠线扫，不靠留白猜 */
 .prop-fields .prop-row[data-prop-id] {
-  padding-block: var(--ui-gap-2);
+  padding: var(--ui-gap-3) var(--ui-gap-4);
 }
 .prop-fields .prop-row[data-prop-id] + .prop-row[data-prop-id] {
   border-top: 1px solid var(--ui-border-subtle);
+}
+.prop-fields .props-section-body > .props-empty {
+  padding: var(--ui-gap-3) var(--ui-gap-4);
 }
 /* 空行上的 × 只在「本块自有字段」时是真动作（删这一栏）；标签声明来的空行
    没有可清的值，画键等于给假动作——但占位要留：`display:none` 会让这一行的值列
@@ -2159,28 +2478,28 @@
   min-block-size: var(--ui-row-h);
   align-items: center;
 }
-/* 抽屉里的字段行是**表单行**：名称是 chrome（退一档），值才是内容。
+/* 字段行是**表单行**：名称是 chrome（退一档），值才是内容。
    名称列按 40% 伸缩会在窄面板里留出一大片空缝，值控件被压在半边——
    定宽后值控件拿回这一截；超长名字截断（共用省略原语），不挤值列。 */
-.props-drawer .prop-fields .prop-label {
+.prop-fields .prop-label {
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
   align-items: center;
 }
-.props-drawer .prop-fields .prop-row:not([data-stack='1']) {
+.prop-fields .prop-row:not([data-stack='1']) {
   flex-wrap: nowrap;
 }
-.props-drawer .prop-fields .prop-row:not([data-stack='1']) .prop-label {
+.prop-fields .prop-row:not([data-stack='1']) .prop-label {
   flex: 0 0 10em;
 }
 /* 名称列定宽：带来源徽章的行也同宽，值列因此始终对齐；名字与徽章超出时
    各自截断，不把值列压成一条缝。 */
-.props-drawer .prop-fields .prop-row:has(.prop-source) .prop-name,
-.props-drawer .prop-fields .prop-row .prop-source {
+.prop-fields .prop-row:has(.prop-source) .prop-name,
+.prop-fields .prop-row .prop-source {
   min-width: 0;
   overflow: hidden;
 }
-.props-drawer .prop-fields .prop-row .prop-source {
+.prop-fields .prop-row .prop-source {
   flex: none;
 }
 /* 多来源另起一行：定宽名称列里并列标签会被静默裁掉，且没有省略号。
@@ -2208,13 +2527,17 @@
   min-width: 0;
   overflow: visible;
 }
-.props-drawer .prop-fields .prop-row:not([data-stack='1']) .prop-value {
+.prop-fields .prop-row:not([data-stack='1']) .prop-value {
   flex: 1 1 0;
   min-width: 0;
   min-block-size: var(--ui-row-h);
   align-items: center;
 }
 /* 块配置段同一条语言：六个字段行靠线扫，不靠留白猜 */
+.props-drawer .prop-config > .props-section-body {
+  gap: 0;
+  padding-block: var(--ui-gap-1);
+}
 .prop-config .prop-row {
   padding-block: var(--ui-gap-2);
 }
@@ -2368,9 +2691,6 @@
   color: var(--ui-accent);
 }
 
-.props-section-add {
-  margin-left: auto;
-}
 .props-def-actions .props-tag-x {
   display: inline-flex;
   align-items: center;
@@ -2847,6 +3167,10 @@
 .blk-props-line .blk-prop-name {
   color: var(--ui-text-secondary);
 }
+.blk-props-line .blk-prop-ico {
+  align-self: center;
+  color: var(--ui-text-tertiary);
+}
 /*
   **一栏一行**（`list` 档与「单块就地展开」）：每栏占一整行、名字靠左值靠右。
 
@@ -3216,8 +3540,19 @@
   顶层行（类型／来源／归属）与组内行对齐同一条值右列：
   组有 1px 边框 ＋ 12px 内距 ⇒ 顶层行补 (12 + 1)px，两处的内容左右缘才精确对齐。
 */
-.prop-def-config > .prop-row {
+.prop-def-config > .props-section-body > .prop-row {
   padding-inline: calc(var(--ui-gap-3) + var(--ui-sep));
+}
+.props-drawer .prop-system > .props-section-body {
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  gap: var(--ui-gap-1);
+}
+.props-drawer .prop-system .prop-system-value {
+  padding-inline: 0;
+}
+.props-drawer .prop-declared > .props-section-body {
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  gap: var(--ui-gap-2);
 }
 .prop-def-config input.prop-input[type='number'] {
   width: 6em;

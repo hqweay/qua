@@ -14,12 +14,13 @@ import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { sectionInfo } from '../../view/info.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
-import { sectionHead } from './props-chrome.ts'
+import { propRowIconOf, sectionHead } from './props-chrome.ts'
 import type { PropsAddFormDeps, PropsDraftState } from './props-add-form.ts'
 import { buildAddForm } from './props-add-form.ts'
 import type { PropertiesDeps } from './properties.ts'
 import { makeCellEditor } from './value-editor.ts'
 import type { RefIslandDeps } from './value-editor.ts'
+import { isImageAssetRow } from './asset-gallery.ts'
 
 /**
  * 一行字段编辑需要的**最小能力**：读写值、解析 / 选择 `ref` 目标。
@@ -77,6 +78,8 @@ export interface FieldsSectionDeps extends FieldRowDeps {
 
 export class FieldsSection {
   private readonly deps: FieldsSectionDeps
+  /** 属性段折叠态（实例存活期间保留；写回重画不把它弹回展开） */
+  private collapsed = false
 
   constructor(deps: FieldsSectionDeps) {
     this.deps = deps
@@ -101,14 +104,28 @@ export class FieldsSection {
   ): HTMLElement {
     const fields = document.createElement('section')
     fields.className = 'props-section prop-fields props-section--primary'
-    const fieldsHead = sectionHead('lucide:list', t('ui.block.properties'), rows.length)
-    fields.appendChild(fieldsHead)
+    fields.dataset.collapsed = this.collapsed ? '1' : '0'
+    const card = document.createElement('div')
+    card.className = 'props-card'
+    const fieldsHead = sectionHead('lucide:chevron-down', t('ui.block.properties'), rows.length, {
+      collapsible: {
+        collapsed: this.collapsed,
+        label: t('ui.props.toggleProperties'),
+        onToggle: () => {
+          this.collapsed = !this.collapsed
+          this.deps.repaint()
+        },
+      },
+    })
+    card.appendChild(fieldsHead)
+    const body = document.createElement('div')
+    body.className = 'props-section-body'
 
     if (rows.length === 0) {
       const empty = document.createElement('p')
       empty.className = 'props-empty'
       empty.textContent = t('ui.props.empty')
-      fields.appendChild(empty)
+      body.appendChild(empty)
     }
 
     // 同名不同 propId 必须能区分（C4）：两行 label 一样时把来源带进显示名
@@ -127,15 +144,15 @@ export class FieldsSection {
         showSource: opts.disambiguateSource ? row.sources.length > 1 : true,
         sourceLine: opts.disambiguateSource && row.sources.length > 1,
       })
-      // 抽屉会把名称列压到定宽：长名走共用的省略原语（不在组件里重写几何）
-      if (opts.disambiguateSource) rowEl.querySelector('.prop-name')?.classList.add('ui-ellipsis')
-      fields.appendChild(rowEl)
+      // 名称列定宽（抽屉／行下管理档同一条）：长名走共用的省略原语
+      rowEl.querySelector('.prop-name')?.classList.add('ui-ellipsis')
+      body.appendChild(rowEl)
     }
     // 草稿行在行清单末尾（新行落点）与追加入口之间；收起时入口独占段尾
-    if (this.deps.add) {
-      if (this.deps.draft.formOpen === 'own') fields.appendChild(this.buildForm(target, labels))
-      fields.appendChild(this.deps.add)
-    }
+    if (this.deps.add && this.deps.draft.formOpen === 'own') body.appendChild(this.buildForm(target, labels))
+    card.appendChild(body)
+    fields.appendChild(card)
+    if (this.deps.add) fields.appendChild(this.deps.add)
     return fields
   }
 
@@ -188,13 +205,14 @@ export function makeFieldRow(
   el.dataset.propId = row.propId
   /**
    * **值的形状（内容）决定行形，不填的属性没有形状**：堆叠只留给内容本身就占两条带的——
-   * `asset` 的预览＋地址（半宽槽里预览会贴到地址输入上）、`ref` 的 inline 岛（一台小编辑器）。
+   * 非图片 `asset` 的预览＋地址、`ref` 的 inline 岛（一台小编辑器）。
+   * 图片属性用紧凑缩略图卡片（可折行），与单行值同走「标签左、值右」。
    * 多值 chips 不是整宽内容：它们在值列里折行即可，按基数堆叠会让空多选／一枚短 chip
    * 也独占下面一整行，与同列单值行错位（值列起点被推回标签列、行高翻倍）。
    * 空值更没有内容可堆——任何 kind 的待填行都保持「标签左、值右」同一行。
    */
   const stacked =
-    (row.kind === 'asset' && row.filled) ||
+    (row.kind === 'asset' && row.filled && !isImageAssetRow(row)) ||
     // inline 看法的值行：岛是一台块编辑器（带块级的行 chrome），半宽槽装不下——
     // 与图同一档：标签单占一行，值整宽落下
     (row.kind === 'ref' && row.filled && deps.refIsland !== undefined && refViewOf(row.def) === 'inline')
@@ -203,6 +221,11 @@ export function makeFieldRow(
 
   const label = document.createElement('label')
   label.className = 'prop-label'
+  const ico = document.createElement('span')
+  ico.className = 'prop-field-ico'
+  ico.setAttribute('aria-hidden', 'true')
+  renderIcon(ico, propRowIconOf(row), 'list', 'sm')
+  label.appendChild(ico)
   const name = document.createElement('span')
   name.className = 'prop-name'
   const source = t('ui.props.own')

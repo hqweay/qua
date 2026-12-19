@@ -133,6 +133,8 @@ export interface AssetThumbOptions {
   size?: AssetThumbSize
   /** 给了就画一枚摘除键；值怎么改由调用方决定（单值清空／多值去掉这一项） */
   onRemove?: () => void
+  /** 第一张图是封面：带一枚角标（封面分支读的也是首张引用） */
+  primary?: boolean
 }
 
 /**
@@ -181,6 +183,14 @@ export function makeAssetThumb(ref: string, opts: AssetThumbOptions = {}): HTMLE
   } else {
     // `ready` 但没有地址（web 的 Blob URL 还没就绪）与「取不到」是同一种显示态
     wrap.appendChild(failedChip(view.state === 'ready' || view.state === 'changed' ? 'missing' : view.state))
+  }
+  if (opts.primary) {
+    wrap.dataset.primary = '1'
+    const badge = document.createElement('span')
+    badge.className = 'prop-asset-primary'
+    badge.dataset.assetPrimary = '1'
+    badge.textContent = t('ui.props.assetPrimary')
+    wrap.appendChild(badge)
   }
   if (opts.onRemove) wrap.appendChild(removeButton(opts.onRemove))
   return wrap

@@ -29,7 +29,7 @@ import { t } from '../../core/infra/msg.ts'
 import { plainText } from '../../core/model/runs.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { PROP_KIND_ICONS, iconAction, sectionHead } from './props-chrome.ts'
+import { PROP_KIND_ICONS, iconAction, sectionHead, wrapSectionBody } from './props-chrome.ts'
 import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
 import { buildAddForm, toggleDraftForm, type PropsAddFormDeps, type PropsDraftState } from './props-add-form.ts'
 
@@ -209,6 +209,7 @@ export class DeclaredFieldsSection {
 
     // 草稿行贴着清单（新声明的落点）；添加入口在段头
     if (this.deps.draft.formOpen === 'declared') section.appendChild(this.buildDeclareForm(target, labels))
+    wrapSectionBody(section)
     return section
   }
 
