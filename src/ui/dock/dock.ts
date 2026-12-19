@@ -675,18 +675,18 @@ export function mountDockSlot(
 
 /**
  * 开关图标画**点击后的动作**（与 tooltip / aria-label 同义）：
- * 开着＝实线面板（panel-left/right），收着＝虚线面板（panel-left-dashed/right-dashed）。
- * 用无箭头的面板剪影，避免读成「前进/后退」的双箭头。
+ * 开着＝实线面板（panel-left/right，面板在视线里）；收着＝空面板框（square，面板已收起/不在场）。
+ * 不画箭头、不用虚线：位置与 aria-label 说明左右，空框比虚线剪影更安静也更清楚。
  */
 function slotToggleSpec(side: 'left' | 'right', open: boolean): { icon: string; fallback: IconName } {
   if (side === 'left') {
     return open
       ? { icon: 'lucide:panel-left', fallback: 'panel-left' }
-      : { icon: 'lucide:panel-left-dashed', fallback: 'panel-left-dashed' }
+      : { icon: 'lucide:square', fallback: 'square' }
   }
   return open
     ? { icon: 'lucide:panel-right', fallback: 'panel-right' }
-    : { icon: 'lucide:panel-right-dashed', fallback: 'panel-right-dashed' }
+    : { icon: 'lucide:square', fallback: 'square' }
 }
 
 /** 槽此刻开还是收：读 `body[data-dock-*]`（`applyDockVisibility` 是唯一写点） */

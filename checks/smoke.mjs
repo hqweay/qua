@@ -1205,6 +1205,167 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
   return `一条 ${shape.height}px 顶栏；三列抬头同起点 ${shape.tops.map((y) => y.toFixed(0)).join('/')}；左开关固定 x=${shape.leftToggle.x}、左区后退/前进无添加；第一行页签+…+右槽开关、第二行命令条+过滤（无 +）；点命令面板开出 ${rows} 行`
 })
 
+await check('T547 #center-head 是透明覆盖层：不占内容行高、编辑器在它后面可见可点，命令条/过滤（桌面助手）仍可点击可拖放', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForSelector('#editor .blk', { timeout: 5000 })
+  await page.waitForTimeout(250)
+  const read = ({ scrolled = false } = {}) =>
+    page.evaluate(({ scrolled }) => {
+      const rect = (sel) => {
+        const el = typeof sel === 'string' ? document.querySelector(sel) : sel
+        if (!el) return null
+        const b = el.getBoundingClientRect()
+        return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), t: +b.top.toFixed(1), b: +b.bottom.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1) }
+      }
+      const head = document.getElementById('center-head')
+      const bar = document.getElementById('topbar')
+      const scroll = document.getElementById('scroll')
+      const pins = document.getElementById('topbar-pins')
+      const filter = document.getElementById('center-filter')
+      const hr = head.getBoundingClientRect()
+      const hitAt = (x, y) => {
+        const el = document.elementFromPoint(x, y)
+        return el
+          ? { inHead: head.contains(el), inEditor: Boolean(el.closest('#editor, #scroll')), tag: el.tagName, id: el.id, cls: String(el.className).slice(0, 40) }
+          : null
+      }
+      const centerOf = (el) => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      }
+      const textBlocks = [...document.querySelectorAll('#editor .blk')]
+        .map((el) => ({ el, text: el.querySelector('.tx')?.textContent ?? '', r: el.getBoundingClientRect() }))
+        .filter((b) => b.text.trim() !== '')
+      const under = textBlocks.find((b) => b.r.top < hr.bottom && b.r.bottom > hr.top)
+      const underPoint = under
+        ? {
+            x: Math.max(hr.left + 12, Math.min(hr.right - 12, under.r.left + 24)),
+            y: Math.max(hr.top + 4, Math.min(hr.bottom - 4, (Math.max(under.r.top, hr.top) + Math.min(under.r.bottom, hr.bottom)) / 2)),
+          }
+        : null
+      const cs = getComputedStyle(head)
+      const pinBtn = pins?.querySelector('.pin-btn')
+      const pinPt = centerOf(pinBtn)
+      const filterPt = centerOf(filter)
+      return {
+        bar: rect(bar),
+        head: rect(head),
+        scroll: rect(scroll),
+        doc: rect('#doc'),
+        pins: rect(pins),
+        filter: rect(filter),
+        headStyle: {
+          position: cs.position,
+          bg: cs.backgroundColor,
+          bgImage: cs.backgroundImage,
+          pointerEvents: cs.pointerEvents,
+          zIndex: cs.zIndex,
+          top: cs.top,
+        },
+        scrollTop: scroll.scrollTop,
+        textBlocks: textBlocks.slice(0, 4).map((b) => ({ text: b.text.slice(0, 16), r: { t: +b.r.top.toFixed(1), b: +b.r.bottom.toFixed(1), l: +b.r.left.toFixed(1) } })),
+        under: under ? { text: under.text.slice(0, 16), r: { t: +under.r.top.toFixed(1), b: +under.r.bottom.toFixed(1), l: +under.r.left.toFixed(1) } } : null,
+        underHit: underPoint ? hitAt(underPoint.x, underPoint.y) : null,
+        hitLeft: hitAt(hr.left + 8, hr.top + hr.height / 2),
+        hitBlank: hitAt(Math.max(hr.left + 8, pins.getBoundingClientRect().left - 60), hr.top + hr.height / 2),
+        hitPin: pinPt ? hitAt(pinPt.x, pinPt.y) : null,
+        hitFilter: filter && !filter.hidden && filterPt ? hitAt(filterPt.x, filterPt.y) : null,
+        filterVisible: Boolean(filter && !filter.hidden),
+        centerTabs: Boolean(head?.querySelector('#center-tabs')),
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        scrolled,
+      }
+    }, { scrolled })
+
+  const r = await read()
+  assert(
+    r.headStyle.position === 'absolute' && r.headStyle.pointerEvents === 'none' &&
+      r.headStyle.bgImage === 'none' && r.headStyle.zIndex !== 'auto' &&
+      (r.headStyle.bg === 'transparent' || r.headStyle.bg === 'rgba(0, 0, 0, 0)'),
+    `中心抬头应是绝对定位、无背景遮罩、空区穿透且压在正文之上的透明层：${JSON.stringify(r.headStyle)}`,
+  )
+  assert(
+    Math.abs(r.head.t - r.bar.b) <= 1 && Math.abs(r.scroll.t - r.bar.b) <= 1 && r.scroll.t < r.head.b,
+    `中心抬头不得占内容行高：#scroll 应直接贴顶栏底边（head=${JSON.stringify(r.head)}, scroll=${JSON.stringify(r.scroll)}）`,
+  )
+  assert(
+    r.doc && r.doc.t <= r.head.b + 0.5 && r.textBlocks.length > 0,
+    `编辑器容器应能从覆盖层后面开始：${JSON.stringify({ doc: r.doc, head: r.head, blocks: r.textBlocks })}`,
+  )
+  assert(
+    r.hitLeft && !r.hitLeft.inHead && r.hitLeft.inEditor &&
+      r.hitBlank && !r.hitBlank.inHead && r.hitBlank.inEditor,
+    `中心抬头空白区应把指针/点击穿透给编辑器而不是自己挡住：${JSON.stringify({ left: r.hitLeft, blank: r.hitBlank })}`,
+  )
+  assert(
+    r.hitPin && r.hitPin.inHead && r.filterVisible && r.hitFilter && r.hitFilter.inHead && !r.centerTabs,
+    `命令条与过滤按钮仍应在覆盖层内可命中：${JSON.stringify({ pin: r.hitPin, filter: r.hitFilter, visible: r.filterVisible })}`,
+  )
+
+  // 滚上来让正文文字落在覆盖层后面：仍可见（几何相交）且命中穿透给编辑器
+  await page.evaluate(() => {
+    const s = document.getElementById('scroll')
+    s.scrollTop = 74
+  })
+  await page.waitForTimeout(150)
+  const scrolled = await read({ scrolled: true })
+  assert(scrolled.scrollTop > 0 && scrolled.under, `滚动后应有正文行落在覆盖层后面：${JSON.stringify({ scrollTop: scrolled.scrollTop, blocks: scrolled.textBlocks, head: scrolled.head })}`)
+  assert(
+    scrolled.underHit && !scrolled.underHit.inHead && scrolled.underHit.inEditor,
+    `覆盖层后面的正文文字应可见且指针命中编辑器：${JSON.stringify({ under: scrolled.under, hit: scrolled.underHit })}`,
+  )
+
+  // 过滤按钮真实点击仍开浮层
+  await page.click('#center-filter')
+  await page.waitForSelector('.popover.filterpop', { timeout: 2500 })
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+
+  // 命令入口条仍可拖放：把红区前进拖进下行命令条右端，落点生效
+  const dropped = await page.evaluate(() => {
+    const src = document.querySelector('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/forward"]')
+    const root = document.getElementById('topbar-pins')
+    if (!src || !root) return null
+    const rb = root.getBoundingClientRect()
+    const x = rb.right - 2
+    const y = rb.top + rb.height / 2
+    const dt = new DataTransfer()
+    const ev = (type) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y })
+    src.dispatchEvent(ev('dragstart'))
+    root.dispatchEvent(ev('dragover'))
+    const marked = Boolean(root.querySelector('[data-drop-before="1"], [data-drop-after="1"], [data-drop-end="1"]'))
+    const caret = root.querySelector(':scope > .pin-drop-caret')
+    const caretShown = Boolean(caret && !caret.hidden)
+    root.dispatchEvent(ev('drop'))
+    src.dispatchEvent(ev('dragend'))
+    return { marked, caretShown, activeAfter: document.body.dataset.topbarDropActive ?? '' }
+  })
+  assert(dropped && dropped.marked && dropped.caretShown && dropped.activeAfter === '', `覆盖层内命令条仍应能接拖放并显示插入线：${JSON.stringify(dropped)}`)
+  await page.waitForTimeout(220)
+  const moved = await page.evaluate(() => ({
+    inPins: Boolean(document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.history/forward"]')),
+    inLeft: Boolean(document.querySelector('#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/forward"]')),
+  }))
+  assert(moved.inPins && !moved.inLeft, `拖入覆盖层命令条应落到第二行入口条：${JSON.stringify(moved)}`)
+
+  // 窄窗 720：覆盖层不占行高、无横溢、按钮仍命中
+  await page.setViewportSize({ width: 720, height: 700 })
+  await page.waitForTimeout(250)
+  const narrow = await read()
+  assert(
+    narrow.headStyle.position === 'absolute' && narrow.headStyle.pointerEvents === 'none' &&
+      Math.abs(narrow.head.t - narrow.bar.b) <= 1 && Math.abs(narrow.scroll.t - narrow.bar.b) <= 1 &&
+      narrow.hitPin && narrow.hitPin.inHead && narrow.hitFilter && narrow.hitFilter.inHead &&
+      !narrow.overflow,
+    `720 窄窗覆盖层仍应贴顶栏、不占行高、不溢出不挡按钮：${JSON.stringify({ bar: narrow.bar, head: narrow.head, scroll: narrow.scroll, pin: narrow.hitPin, filter: narrow.hitFilter, overflow: narrow.overflow })}`,
+  )
+
+  await ctx.close()
+  return `覆盖层 absolute/穿透透明，scroll 顶=顶栏底=${r.scroll.t}px（不占行高）；正文可见在其后且命中编辑器；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
+})
+
 await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左右槽与顶栏共用可固定目录（含自动化/AI）', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))

@@ -200,19 +200,36 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(shell, /\.topbar-pins,\s*\.topbar-right-pins\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;/, '下行命令条与上行右端命令条都不抢满宽、可收缩')
   assert.match(shell, /\.center-head \.pin-gap\s*\{\s*flex:\s*0 0 0;/, '下行命令条空白带不撑开，左右两段按内容成组靠右')
   assert.match(shell, /\.topbar-right-tools\s*\{[^}]*flex:\s*0 0 auto;[^}]*height:\s*100%;/, '第一行右端右槽开关不参与伸缩、贴安全区左侧')
-  assert.match(center, /\.center-head\s*\{[^}]*justify-content:\s*flex-end;[^}]*background:\s*transparent;/, '第二行编辑器抬头工具靠右成组且背景透明')
-  assert.match(center, /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*1 1 auto;[^}]*justify-content:\s*flex-end;/, '下行可拖命令条占满助手左侧剩余宽度且内容靠右成组')
-  assert.match(center, /\.center-head\s*>\s*\.center-filter\s*\{[^}]*flex:\s*0 0 auto;/, '过滤留在第二行最右')
+  assert.match(
+    center,
+    /\.center-head\s*\{[^}]*position:\s*absolute;[^}]*inset-block-start:\s*var\(--ui-topbar-inset\);[^}]*z-index:\s*var\(--ui-z-chrome\);[^}]*justify-content:\s*flex-end;[^}]*background:\s*transparent;[^}]*pointer-events:\s*none;/,
+    '第二行编辑器抬头应是不占流式行高、背景透明的绝对覆盖层且空区穿透点击',
+  )
+  assert.match(
+    center,
+    /\.center-head\s*>\s*\.topbar-pins\s*\{[^}]*flex:\s*0 1 auto;[^}]*justify-content:\s*flex-end;[^}]*pointer-events:\s*auto;/,
+    '下行可拖命令条按内容靠右成组，只有条自身接收指针/拖放',
+  )
+  assert.match(
+    center,
+    /\.center-head\s*>\s*\.center-filter,\s*\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{[^}]*flex:\s*0 0 auto;[^}]*pointer-events:\s*auto;/,
+    '过滤与助手按钮留在覆盖层内并单独接收点击',
+  )
   assert.match(center, /\.center-head\s*>\s*\[data-assistant-toggle\]\s*\{/, '助手入口回到第二行编辑器抬头')
+  assert.match(
+    center,
+    /\.center-surface\s*\{[^}]*padding:\s*var\(--ui-topbar-btn\)\s+var\(--ui-doc-pad\)\s+var\(--ui-gap-7\);/,
+    '中心表面面体仍从覆盖层下缘开始（只在编辑器滚区让正文露到覆盖层后面）',
+  )
   assert.doesNotMatch(center, /\.center-head\s*>\s*\.dock-toggle\s*\{/, '中心列抬头不再管右槽开关')
   assert.match(assistantRail, /#center-head \[data-assistant-toggle\]\[data-active='1'\]/, '助手入口激活态挂第二行编辑器抬头')
   assert.doesNotMatch(assistantRail, /#topbar \[data-assistant-toggle\]/, '助手入口样式不再挂第一行顶栏')
   const dockUi = read('../src/ui/dock/dock.ts')
-  assert.match(dockUi, /icon:\s*'lucide:panel-left'/, '左槽展开态用无箭头的实线面板图标')
-  assert.match(dockUi, /icon:\s*'lucide:panel-left-dashed'/, '左槽收起态用无箭头的虚线面板图标')
-  assert.match(dockUi, /icon:\s*'lucide:panel-right'/, '右槽展开态用无箭头的实线面板图标')
-  assert.match(dockUi, /icon:\s*'lucide:panel-right-dashed'/, '右槽收起态用无箭头的虚线面板图标')
-  assert.doesNotMatch(dockUi, /panel-(?:left|right)-(?:close|open)/, '槽开关不再使用带 < / > 箭头的面板图标')
+  assert.match(dockUi, /icon:\s*'lucide:panel-left'/, '左槽展开态保持无箭头的实线面板图标')
+  assert.match(dockUi, /icon:\s*'lucide:panel-right'/, '右槽展开态保持无箭头的实线面板图标')
+  assert.match(dockUi, /icon:\s*'lucide:square',\s*fallback:\s*'square'/, '槽收起态用空面板框（square）表达面板不在场')
+  assert.doesNotMatch(dockUi, /panel-(?:left|right)-(?:close|open|dashed|inactive)/, '槽开关不再使用箭头或虚线感的面板图标')
+  assert.doesNotMatch(dockUi, /icon:\s*'lucide:panel-left-dashed'|icon:\s*'lucide:panel-right-dashed'/, '收起态不得再使用虚线面板图标')
   assert.match(chrome, /leftToolsEl:\s*HTMLElement/, 'Chrome 装配接口暴露左区工具容器供装配层填充')
   assert.match(chrome, /rightPinsEl:\s*HTMLElement/, 'Chrome 装配接口暴露第一行右端常用命令容器')
   assert.match(chrome, /const leftToolsEl = must\('topbar-left-tools'\)/, 'Chrome 构造时自持左区工具容器')

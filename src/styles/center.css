@@ -60,11 +60,16 @@
 .center-filter[hidden] {
   display: none;
 }
-/* ---------------------------------------------------------- 第二行编辑器抬头
+/* ---------------------------------------------------------- 第二行编辑器抬头（overlay）
    编辑器区靠右依次为：可拖命令入口条 #topbar-pins（左右两段）、AI 助手（桌面版，装配层插在
-   过滤前）、当前屏漏斗。背景保持透明，不遮住正文纸面。 */
+   过滤前）、当前屏漏斗。它是**绝对定位透明覆盖层**：不占 #dock-center 的流式行高，
+   #scroll 从顶栏下直接开始，正文可滚到/露在它后面；空区 pointer-events: none 穿透给编辑器，
+   只有按钮自身收点击/拖放。z 与常驻 chrome 同档，低于一切菜单/浮层。 */
 .center-head {
-  flex: 0 0 auto;
+  position: absolute;
+  inset-block-start: var(--ui-topbar-inset);
+  inset-inline: 0;
+  z-index: var(--ui-z-chrome);
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -72,15 +77,19 @@
   height: var(--ui-topbar-btn);
   padding: 0 var(--ui-gap-4);
   background: transparent;
+  pointer-events: none;
 }
-/* 下行命令条占满助手左侧剩余空间、内容靠右成组：整个星标左侧都是可拖入落点，窄时仍可收缩 */
+/* 下行命令条按内容成组靠右：透明空区让给编辑器，按钮/落点只在条自身宽度内生效 */
 .center-head > .topbar-pins {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   justify-content: flex-end;
   min-width: 0;
+  pointer-events: auto;
 }
-.center-head > .center-filter {
+.center-head > .center-filter,
+.center-head > [data-assistant-toggle] {
   flex: 0 0 auto;
+  pointer-events: auto;
 }
 /* ---------------------------------------------------------- tab 条
    **能放得下就平铺，放不下才收进集合**：中段既不被一排重复名字挤爆，也不空成
@@ -291,7 +300,7 @@
   flex: 1;
   overflow: auto;
   scrollbar-gutter: stable;
-  padding: 0 var(--ui-doc-pad) var(--ui-gap-7);
+  padding: var(--ui-topbar-btn) var(--ui-doc-pad) var(--ui-gap-7);
 }
 /*
   搜索面是**主从布局**：外框不再整面滚，也不带左右留白——
@@ -300,7 +309,7 @@
 */
 #center-surface[data-face='search'] {
   overflow: hidden;
-  padding: 0;
+  padding: var(--ui-topbar-btn) 0 0;
 }
 
 /* ---------------------------------------------------------- 搜索面 */
@@ -1032,7 +1041,7 @@
 */
 #center-surface[data-face='settings'] {
   overflow: hidden;
-  padding: 0;
+  padding: var(--ui-topbar-btn) 0 0;
 }
 .settings-face {
   height: 100%;

@@ -2877,6 +2877,15 @@ await check('E18c 两行顶栏缩放安全：第一行左开关/红区/页签/�
         bottomPinsOrder: [...(bottomPins?.children ?? [])].map((el) => el.className.split(' ')[0]),
         centerFilter: rect(centerFilter),
         filterParent: centerFilter?.parentElement?.id ?? '',
+        scroll: rect(byId('scroll')),
+        centerHeadPosition: centerHead ? getComputedStyle(centerHead).position : '',
+        centerHeadPointer: centerHead ? getComputedStyle(centerHead).pointerEvents : '',
+        centerHeadHitSelf: (() => {
+          if (!centerHead) return false
+          const r = centerHead.getBoundingClientRect()
+          const hit = document.elementFromPoint(r.left + Math.min(8, r.width / 2), r.top + r.height / 2)
+          return Boolean(hit && centerHead.contains(hit))
+        })(),
         centerHasTabs: Boolean(centerHead?.querySelector('#center-tabs')),
         topHasAssistant: Boolean(document.querySelector('#topbar [data-assistant-toggle]')),
         centerHeadBg: centerHead ? getComputedStyle(centerHead).backgroundColor : '',
@@ -2999,12 +3008,22 @@ await check('E18c 两行顶栏缩放安全：第一行左开关/红区/页签/�
       s.centerHeadBg === 'transparent' || s.centerHeadBg === 'rgba(0, 0, 0, 0)',
       `第二行编辑器抬头背景应始终透明：${s.centerHeadBg}`,
     )
+    check(
+      s.centerHeadPosition === 'absolute' && s.centerHeadPointer === 'none',
+      `第二行编辑器抬头应是穿透点击的绝对覆盖层：position=${s.centerHeadPosition} pointer-events=${s.centerHeadPointer}`,
+    )
+    check(
+      s.centerHead && near(s.centerHead.t, s.bar.b, 1.5) &&
+        s.scroll && near(s.scroll.t, s.bar.b, 1.5) &&
+        !s.centerHeadHitSelf,
+      `编辑器滚动起点应直接贴顶栏底边（覆盖层不占行高、空白处不挡正文）：${JSON.stringify({ head: s.centerHead, bar: s.bar, scroll: s.scroll, hitSelf: s.centerHeadHitSelf })}`,
+    )
     const leftClosed = s.dockLeft === 'closed'
     const rightClosed = s.dockRight === 'closed'
     check(
-      s.leftToggleIcon === (leftClosed ? 'lucide:panel-left-dashed' : 'lucide:panel-left') &&
-        s.rightToggleIcon === (rightClosed ? 'lucide:panel-right-dashed' : 'lucide:panel-right'),
-      `左右槽开关应使用无箭头的面板剪影（开实线/收虚线）：${JSON.stringify({ left: s.leftToggleIcon, right: s.rightToggleIcon, dockLeft: s.dockLeft, dockRight: s.dockRight })}`,
+      s.leftToggleIcon === (leftClosed ? 'lucide:square' : 'lucide:panel-left') &&
+        s.rightToggleIcon === (rightClosed ? 'lucide:square' : 'lucide:panel-right'),
+      `槽开关展开用实线面板、收起用空面板框（无箭头/无虚线）：${JSON.stringify({ left: s.leftToggleIcon, right: s.rightToggleIcon, dockLeft: s.dockLeft, dockRight: s.dockRight })}`,
     )
     check(
       [s.leftToggleLabel, s.leftToggleTip, s.rightToggleLabel, s.rightToggleTip].every((x) => x.length > 0) &&
@@ -4236,6 +4255,7 @@ await check('E26 助手真实交互：新入口默认当前页、右槽共享面
     assert(ctxTab.view === 'tab' && ctxTab.inCenter && ctxTab.sameInstance && ctxTab.activeTabTitle === '助手'
       && ctxTab.bodyAssistant === 'tab' && ctxTab.dockAssistant === '',
       `入口右键应把同一会话开到中心「助手」标签页：${JSON.stringify({ view: ctxTab.view, inCenter: ctxTab.inCenter, tab: ctxTab.activeTabTitle, body: ctxTab.bodyAssistant })}`)
+    await page.locator('#center-tabs .center-tab[data-active="1"]').hover()
     await page.locator('#center-tabs .center-tab[data-active="1"] .center-tab-close').click()
     await waitHidden(true)
     const closedTab = await readLayout()

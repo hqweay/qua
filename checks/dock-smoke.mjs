@@ -3306,6 +3306,8 @@ await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进
         toggle: rect('#dock-left-collapse'),
         toggleParent: toggle?.parentElement?.id ?? '',
         toggleDraggable: toggle?.draggable === true,
+        leftToggleIcon: toggle?.dataset.icon ?? '',
+        rightToggleIcon: rightToggle?.dataset.icon ?? '',
         leftTools: rect('#topbar-left-tools'),
         leftIds: ids('#topbar-left-tools'),
         leftAdds: document.querySelectorAll('#topbar-left-tools .pin-add').length,
@@ -3365,6 +3367,10 @@ await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进
   let s = await read()
   assert(s.toggle && s.toggle.l === 10 && s.toggleParent === 'dock-left-head', `左槽开关应固定在窗口左上（x=10，住 #dock-left-head）：${JSON.stringify(s)}`)
   assert(!s.toggleDraggable, '左槽开关不得可拖走（不在入口条排序里）')
+  assert(
+    s.leftToggleIcon === 'lucide:panel-left' && s.rightToggleIcon === 'lucide:panel-right',
+    `槽展开态应保持实线面板图标：${JSON.stringify({ left: s.leftToggleIcon, right: s.rightToggleIcon })}`,
+  )
   assert(
     s.leftIds[0] === 'cmd:core.history/back' && s.leftIds[1] === 'cmd:core.history/forward',
     `默认红区应是后退/前进：${JSON.stringify(s.leftIds)}`,
@@ -3510,8 +3516,12 @@ await check('A33 两行顶栏与红绿区：左区无添加、默认后退前进
   await page.waitForTimeout(150)
   s = await read()
   assert(s.toggle.l === 10 && s.leftTools && s.leftTools.w > 0 && s.leftIds.length === 2, `左槽收起后开关与红区工具仍可达：${JSON.stringify(s)}`)
+  assert(s.leftToggleIcon === 'lucide:square', `左槽收起态图标应换成空面板框：${s.leftToggleIcon}`)
   await page.click('#dock-left-collapse')
   await page.waitForFunction(() => document.body.dataset.dockLeft !== 'closed', null, { timeout: 2000 })
+  await page.waitForTimeout(120)
+  s = await read()
+  assert(s.leftToggleIcon === 'lucide:panel-left', `左槽重新展开应恢复实线面板图标：${s.leftToggleIcon}`)
 
   await ctx.close()
   return '左开关固定 x=10 且不可拖；左区无添加且默认后退/前进；红绿（下行命令条）双向拖放、排序、重载保持；1440/1668/840 第一行页签+…+右槽开关贴安全区左侧，第二行命令条+设置在过滤左侧且无工具+，无溢出'

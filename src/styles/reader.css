@@ -7,7 +7,7 @@
 
 #center-surface[data-face='reader'] {
   overflow: hidden;
-  padding: 0;
+  padding: var(--ui-topbar-btn) 0 0;
 }
 
 .reader-face {
