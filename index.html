@@ -49,18 +49,20 @@
     <div id="boot-notice" class="boot-notice" role="status" hidden></div>
     <div id="app">
       <!--
-        三列抬头 ＋ 三槽
-          · 顶栏是一条 absolute 窗口带：左格与左槽对齐，最前是固定的左槽开关（不参与入口条
-            排序，左槽收起仍可达），其后是左区可拖工具容器 `#topbar-left-tools`（只放可拖工具，
-            无添加入口）；中格左对齐真实页签 `#center-tabs`（含关闭与新建页签 +）与全部页签入口，
-            右端是上行常用命令区 `#topbar-right-pins`（默认只有 `…` 添加入口，点击用现有命令选择器
-            往第二行命令条添加常用命令，可执行/可移除/重启保持）和右槽开关；最右格只给原生窗口控件安全区
-            留位，不放按钮。
-          · 第二行编辑器抬头 `#center-head` 只属于编辑区（块页签大纲面），其余表面整行隐藏；
-            只放编辑器区右侧工具：可拖命令入口条 `#topbar-pins`（左右两段＋设置，位于助手左侧）、
-            AI 助手（桌面版，紧贴过滤左侧）与当前屏漏斗（过滤）。
-          · 顶栏绝对定位在 #app 顶部：三槽 DOM 与网格不变，各自 padding-top 让位；
-            左格宽直接读左槽宽变量，拖手柄、开合槽时左区与左槽永远同宽。
+        窗口带（三列） ＋ 三槽 ＋ 第二行编辑器抬头
+          · 顶栏是一条 absolute 窗口带，按三列分格：
+            – 左格与左槽对齐：固定左槽开关（不参与入口条排序，左槽收起仍可达）＋ 顶部左侧入口区
+              `#topbar-left-tools`（默认后退/前进，可拖入/拖出/排序，无添加入口）；
+            – 中格：左对齐真实页签 `#center-tabs`（含关闭与新建页签 +）与全部页签入口 `#center-tab-list`；
+              其后是条件出现的同步/更新状态、顶部右侧入口区 `#topbar-right-pins`（默认只有 `…` 添加按钮：
+              点它用现有命令选择器选入口，再问放到左 / 中间 / 右侧哪一区，可执行/可移除/重启保持）
+              与右槽开关 `#topbar-right-tools`；最右格只给原生窗口控件安全区留位，不放按钮。
+          · 第二行编辑器抬头 `#center-head` 是透明覆盖层（不占内容行高），**只在编辑区（块页签大纲面）显示**：
+            中间命令条 `#topbar-pins`（顶部左右两侧之外的第二套常用按钮，单段有序列表，不摆添加入口）、
+              桌面 AI 助手星标（装配层插在过滤左侧）、当前屏漏斗 `#center-filter`（最右）。
+            设置／助手／搜索／回收站等表面页签与块页签的阅读／播放面整行 hidden。
+          · 顶栏绝对定位在 #app 顶部：三槽 DOM 与网格不变，各自 padding-top 让位；左格宽直接读左槽
+            宽变量，拖手柄、开合槽时左区与左槽永远同宽。
           · 文案为空壳：按钮的 title/aria-label 由 msg.ts 在装配时灌入。
       -->
       <header id="topbar" class="topbar">
@@ -82,9 +84,9 @@
             <button id="topbar-sync" class="topbar-btn topbar-sync" type="button" hidden></button>
             <button id="topbar-update" class="topbar-btn topbar-update" type="button" hidden></button>
           </div>
-          <!-- 第一行右端常用命令区：默认只有 `…` 添加按钮；添加的命令真实可用/可移除/重启保持 -->
+          <!-- 顶部右侧入口空间：默认只有 `…` 添加入口（点它往顶部右侧放置命令；按钮可拖到顶部左侧或第二行命令条） -->
           <div id="topbar-right-pins" class="topbar-right-pins" role="toolbar"></div>
-          <!-- 第一行右端：右槽开关（助手入口已回到第二行编辑器抬头）；其后是系统安全区 -->
+          <!-- 窗口带右端：右槽开关；其后是系统安全区 -->
           <div id="topbar-right-tools" class="topbar-right-tools" role="group">
             <button id="dock-right-collapse" class="topbar-btn dock-toggle" type="button"></button>
           </div>
@@ -103,15 +105,16 @@
 
       <!--
         中心槽：
-          · 第二行编辑器抬头 `#center-head` 只住编辑器区右端工具（助手、可拖命令入口条、漏斗），
-            只在编辑区（块页签大纲面）显示，设置／助手／搜索／阅读／播放等面整行隐藏；
+          · 第二行编辑器抬头 `#center-head` 是透明覆盖层（不占内容行高）：中间命令条
+            `#topbar-pins`、桌面 AI 助手（装配层插在过滤前）、当前屏漏斗 `#center-filter`；
+            只在编辑区（块页签大纲面）显示，设置／助手／搜索／阅读／播放等面整行 hidden；
           · 调试开关仍在调试菜单，格式命令仍由划选气泡承载；
           · 漏斗面板是锚定浮层（`Layers`），不占正文几何；
           · 文档头仍只剩面包屑：页 / 日记 / 被 zoom 的块一律是正文第一行
             （`rootsFor()` 装进编辑器），不存在不可编辑的「标题」位置。
       -->
       <main class="dock" id="dock-center" data-dock="center">
-        <!-- 第二行编辑器抬头：只在编辑区显示（默认 hidden，装配层按编辑区判据翻转）；靠右依次为可拖命令入口条、AI 助手（桌面装配层插在过滤前）、当前屏漏斗 -->
+        <!-- 第二行编辑器抬头：只在编辑区显示（默认 hidden，装配层按编辑区判据翻转）；中间命令条（不摆添加入口）→ AI 助手（装配层插在过滤前）→ 当前屏漏斗 -->
         <div id="center-head" class="center-head" hidden>
           <div id="topbar-pins" class="topbar-pins" role="toolbar"></div>
           <button id="center-filter" class="center-filter" type="button" hidden></button>

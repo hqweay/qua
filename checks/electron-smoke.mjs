@@ -2532,10 +2532,11 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
       drag: region(bar),
       btnDrag: region(first),
       // app-region 沿继承走：顶栏整条是拖拽区；按钮逐个标回 no-drag；
-      // 入口条空白处平时继承 drag（可拖窗），只有内部拖拽进行中才临时切 no-drag 接落点。
-      pinBarDrag: region(document.getElementById('topbar-pins')),
-      pinBtns: [...document.querySelectorAll('#topbar-pins .pin-btn')].map(region),
-      stripDrag: region(document.getElementById('center-tabs')),
+      // 顶部左侧入口区空白处平时继承 drag（可拖窗），只有内部拖拽进行中才临时切 no-drag 接落点。
+      pinBarDrag: region(document.getElementById('topbar-left-tools')),
+      pinBtns: [...document.querySelectorAll('#topbar-left-tools .pin-btn')].map(region),
+      stripDrag: region(document.querySelector('#center-tabs .center-tab')),
+      stripContainerDrag: region(document.getElementById('center-tabs')),
       firstX: first.getBoundingClientRect().x,
     }
   })
@@ -2544,11 +2545,11 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
   assert(dom.btnDrag === 'no-drag', '顶栏按钮要标回 no-drag，否则点不动')
   assert(dom.pinBarDrag !== 'no-drag', `入口条空白处默认可拖窗（不能整块常驻 no-drag）：${dom.pinBarDrag}`)
   assert(dom.pinBtns.length > 0 && dom.pinBtns.every((v) => v === 'no-drag'), '入口条按钮要标回 no-drag，否则点不动')
-  assert(dom.stripDrag !== 'drag', '中心 tabs 已离开顶栏拖拽区')
+  assert(dom.stripContainerDrag === 'drag' && dom.stripDrag === 'no-drag', '中心页签住窗口带拖拽区：容器继承 drag、药签逐个 no-drag')
 
   const dropRegion = await page.evaluate(() => {
-    const pins = document.getElementById('topbar-pins')
-    const btn = document.querySelector('#topbar-pins .pin-btn')
+    const pins = document.getElementById('topbar-left-tools')
+    const btn = document.querySelector('#topbar-left-tools .pin-btn')
     if (!pins || !btn) return null
     const regionOf = () => {
       const v = getComputedStyle(pins)
@@ -2578,7 +2579,7 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
     `拖拽结束后入口条必须恢复可拖窗：${JSON.stringify(dropRegion)}`,
   )
 
-  const pinBtn = page.locator('#topbar-pins .pin-btn:not([aria-disabled="true"])').first()
+  const pinBtn = page.locator('#topbar-left-tools .pin-btn:not([aria-disabled="true"])').first()
   await pinBtn.click({ button: 'right' })
   await page.waitForTimeout(120)
   const menuOpen = await page.evaluate(() => {
@@ -4032,7 +4033,7 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await page.waitForTimeout(100)
 
     // 二、真实 assistant 问答走真实 IPC + electron/ai/service.ts；零密钥无 Authorization
-    const topAssistant = page.locator('#topbar-pins .pin-btn[aria-label="助手"]')
+    const topAssistant = page.locator('#assistant-toggle')
     await topAssistant.waitFor()
     await topAssistant.click()
     await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === false)
@@ -4174,7 +4175,7 @@ await check('E27 本地模型零密钥与换址保护：真实 IPC/服务请求�
     await page.screenshot({ path: shot('e27-03-settings-two-providers-wide.png') })
 
     // 四、回到助手 340 窄屏看问答（保留真实问答与引文）
-    const topAssistantFinal = page.locator('#topbar-pins .pin-btn[aria-label="助手"]')
+    const topAssistantFinal = page.locator('#assistant-toggle')
     await topAssistantFinal.click()
     await page.waitForFunction(() => document.querySelector('.ai-batch')?.hidden === false)
     assert(await card.locator('.batch-msg-answer').count() === 1 && await card.locator('.batch-cite').count() === 1, '切换设置后问答与引文应保留')

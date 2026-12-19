@@ -63,8 +63,8 @@
 /* ---------------------------------------------------------- 第二行编辑器抬头（overlay）
    只属于编辑区（页／日记／zoom／块大纲）：装配层按编辑区判据整行 hidden，设置／助手／搜索／
    阅读／播放等非编辑面不显示这一行（`[hidden]` 全局 display:none !important）。
-   编辑器区靠右依次为：可拖命令入口条 #topbar-pins（左右两段）、AI 助手（桌面版，装配层插在
-   过滤前）、当前屏漏斗。它是**绝对定位透明覆盖层**：不占 #dock-center 的流式行高，
+   编辑器区靠右依次为：中间命令条 `#topbar-pins`（单段有序列表，自带 `+` 添加）、AI 助手（桌面版，
+   装配层插在过滤前）、当前屏漏斗。它是**绝对定位透明覆盖层**：不占 `#dock-center` 的流式行高，
    #scroll 从顶栏下直接开始，正文可滚到/露在它后面；空区 pointer-events: none 穿透给编辑器。
    z 与常驻 chrome 同档，低于一切菜单/浮层。 */
 .center-head {
@@ -250,12 +250,11 @@ body[data-topbar-drop-active='1'] .center-head > .topbar-pins {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 助手入口第二行编辑器抬头（紧贴过滤左侧，命令入口条在它左边）；展开态与顶栏开关同一条静默强调 */
+/* 助手入口第二行编辑器抬头（紧贴过滤左侧，中间命令条在它左边）；展开态与顶栏开关同一条静默强调 */
 .center-head > [data-assistant-toggle] {
   flex: 0 0 auto;
   pointer-events: auto;
 }
-/* 助手入口回到第二行编辑器抬头；展开态与顶栏开关同一条静默强调 */
 .center-head > [data-assistant-toggle][aria-expanded='true'] {
   color: var(--ui-text-secondary);
 }

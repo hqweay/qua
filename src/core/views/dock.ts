@@ -213,34 +213,33 @@ export function findDock(cards: DockEntry[], key: string): { list: DockEntry[]; 
   return null
 }
 
+/** 入口条单项的视觉左右对齐（单段根统一按左排） */
 export type BarAlign = 'left' | 'right'
 
 /**
- * 顶栏有四个可放区：第一行左侧工具区（红区 leftTools）、第一行右端常用命令区（rightTools）、
- * 第二行编辑器抬头入口条左右两段（left／right，原绿区搬下来）。
- * 右侧系统控件区不是入口条，不在这四区里。
+ * 顶栏入口有三处可放区：窗口带左侧工具区（leftTools）、第二行编辑器抬头的中间命令条
+ * （middleTools，单段有序列表，不再区分左右段）与窗口带右侧入口区（rightTools）。
+ * 右侧系统控件区不是入口条，不在这三区里。
  */
-export type BarZone = 'leftTools' | 'rightTools' | BarAlign
+export type BarZone = 'leftTools' | 'middleTools' | 'rightTools'
 
-const BAR_ZONES: readonly BarZone[] = ['leftTools', 'rightTools', 'left', 'right']
+const BAR_ZONES: readonly BarZone[] = ['leftTools', 'middleTools', 'rightTools']
 
-/** 顶栏入口条的四区列表（prefs.dock.topbar 的读写形状；旧字节缺 leftTools/rightTools 时视为空区） */
+/** 顶栏入口条的三区列表（prefs.dock.topbar 的读写形状；旧字节缺一区时视为空区） */
 export interface BarEntryLists {
   leftTools?: DockEntry[]
+  middleTools?: DockEntry[]
   rightTools?: DockEntry[]
-  left: DockEntry[]
-  right: DockEntry[]
 }
 
-/** 落盘形状始终带齐四区 */
+/** 落盘形状始终带齐三区 */
 export interface BarPins extends BarEntryLists {
   leftTools: DockEntry[]
+  middleTools: DockEntry[]
   rightTools: DockEntry[]
 }
 
 function barZoneList(bar: BarEntryLists, zone: BarZone): DockEntry[] | undefined {
-  if (zone === 'leftTools') return bar.leftTools
-  if (zone === 'rightTools') return bar.rightTools
   return bar[zone]
 }
 
@@ -300,7 +299,7 @@ export function barTrayOfId(bar: BarEntryLists, id: string): Extract<DockEntry, 
   return null
 }
 
-/** 把条目插进入口条；调用方先做重/叶子校验，这里只认落点（缺省落绿区左段末尾） */
+/** 把条目插进入口条；调用方先做重/叶子校验，这里只认落点（缺省落到第二行中间命令条末尾） */
 export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarDropSpot | null): boolean {
   if (spot?.kind === 'into') {
     const tray = barTrayOfId(bar, spot.trayId)
@@ -308,7 +307,7 @@ export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarD
     tray.cards.push(entry)
     return true
   }
-  const align: BarZone = spot?.kind === 'order' ? spot.align : 'left'
+  const align: BarZone = spot?.kind === 'order' ? spot.align : 'middleTools'
   let list = barZoneList(bar, align)
   if (!list) {
     if (align === 'leftTools' && bar.leftTools === undefined) {
@@ -332,7 +331,7 @@ export function insertBarEntry(bar: BarEntryLists, entry: DockEntry, spot?: BarD
 
 /**
  * 顶栏入口迁移/排序的原子动作：先验落点，再摘出并插入。失败时输入零改动
- * （不丢项、不重复）；红区、上行右端区、下行左右段之间、区内、进出组都走这一条。
+ * （不丢项、不重复）；顶部左 / 第二行中间 / 顶部右三区之间、区内、进出组都走这一条。
  */
 export function moveBarEntryInBar(bar: BarEntryLists, id: string, spot: BarDropSpot): boolean {
   const src = locateBarEntry(bar, id)

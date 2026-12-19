@@ -24,7 +24,7 @@ const cmd = (command: string): DockEntry => ({ kind: 'cmd', command })
 const shortcut = (block: string): DockEntry => ({ kind: 'shortcut', block })
 const derived = (card: 'library' | 'trash'): DockEntry => ({ kind: 'derived', card })
 const tray = (id: string, cards: DockEntry[]): DockEntry => ({ kind: 'tray', id, cards })
-const bar = (left: DockEntry[], right: DockEntry[] = []) => ({ left, right })
+const bar = (left: DockEntry[], right: DockEntry[] = []) => ({ leftTools: left, rightTools: right })
 const tab = (id: string, cards: DockEntry[]): DockTab => ({ id, title: '', cards, solo: null })
 const spotItem = (id: string, align: 'left' | 'right', left: number, tray = false): PinSpotItem => ({
   id,
@@ -45,16 +45,16 @@ test('顶栏定位：顶层与组内一层都找得到；组内条目报所在�
 
   const inTray = locateBarEntry(lists, dockKey(search))
   assert.ok(inTray)
-  assert.equal(inTray.align, 'left')
+  assert.equal(inTray.align, 'leftTools')
   assert.equal(inTray.tray, group, '组内条目要能回指自己的组')
   assert.equal(inTray.list, group.cards)
   assert.equal(inTray.index, 0)
 
   const top = locateBarEntry(lists, dockKey(right))
   assert.ok(top)
-  assert.equal(top.align, 'right')
+  assert.equal(top.align, 'rightTools')
   assert.equal(top.tray, null)
-  assert.equal(top.list, lists.right)
+  assert.equal(top.list, lists.rightTools)
   assert.equal(locateBarEntry(lists, 'cmd:nope'), null)
 })
 
@@ -78,20 +78,20 @@ test('摘顶栏条目：摘出组内一枚不散组；摘光最后一枚连组�
 
   assert.equal(takeBarEntryFromBar(lists, dockKey(a)), a)
   assert.deepEqual(group.cards, [b])
-  assert.ok(lists.left.includes(group), '组里还有成员时组不散')
+  assert.ok(lists.leftTools.includes(group), '组里还有成员时组不散')
 
   assert.equal(takeBarEntryFromBar(lists, dockKey(b)), b)
-  assert.equal(lists.left.includes(group), false, '组空了一起摘')
+  assert.equal(lists.leftTools.includes(group), false, '组空了一起摘')
   assert.equal(group.cards.length, 0)
 
   assert.equal(takeBarEntryFromBar(lists, dockKey(top)), top)
-  assert.deepEqual(lists.left, [])
+  assert.deepEqual(lists.leftTools, [])
   assert.equal(takeBarEntryFromBar(lists, 'cmd:nope'), null)
 
   const g2 = tray('t2', [cmd('x')])
   const lists2 = bar([g2])
   assert.equal(takeBarEntryFromBar(lists2, dockKey(g2)), g2, '重排组本身仍走同一份摘除')
-  assert.deepEqual(lists2.left, [])
+  assert.deepEqual(lists2.leftTools, [])
 })
 
 test('插入位置：未指定目标时就放进小卡区（最后一张顶层 cmd/shortcut 之后），不是整槽末尾', () => {
@@ -135,7 +135,7 @@ test('移动计划：不在顶栏→missing；组可整条搬进槽；槽或槽�
     'duplicate',
     '槽里盘内的同 key 也算已有',
   )
-  assert.equal(lists.left.length, 2, '计划只读：不从条里摘走任何东西')
+  assert.equal(lists.leftTools.length, 2, '计划只读：不从条里摘走任何东西')
   assert.equal(group.cards.length, 1)
 })
 
@@ -151,7 +151,7 @@ test('移动计划：顶层叶子与组内叶子都可落进槽；带落点给�
   if (moved.kind === 'move') {
     assert.equal(moved.entry, settings)
     assert.equal(moved.index, 2, '最后一张小卡在 index 1 ⇒ 插到 2')
-    assert.equal(moved.location.align, 'left')
+    assert.equal(moved.location.align, 'leftTools')
     assert.equal(moved.location.tray, null)
   }
 
@@ -165,7 +165,7 @@ test('移动计划：顶层叶子与组内叶子都可落进槽；带落点给�
   }
 
   assert.equal(findDock(slotCards, dockKey(settings)), null, '计划不改目标槽')
-  assert.equal(lists.left.length, 2, '组内移动前组还在顶栏上')
+  assert.equal(lists.leftTools.length, 2, '组内移动前组还在顶栏上')
 })
 
 /* ---------------- 卡片从槽拖回顶栏（含空段/无图标入口） ---------------- */
@@ -247,17 +247,17 @@ test('拖回顶栏：插入落点支持空条/空段/前/后/进组；目标无�
   const a = cmd('a')
   const b = cmd('b')
   const empty = bar([], [])
-  assert.equal(insertBarEntry(empty, a, { kind: 'order', align: 'left', targetId: null, place: 'after' }), true)
-  assert.deepEqual(empty.left, [a], '空顶栏也能接住第一颗')
-  assert.deepEqual(empty.right, [])
+  assert.equal(insertBarEntry(empty, a, { kind: 'order', align: 'leftTools', targetId: null, place: 'after' }), true)
+  assert.deepEqual(empty.leftTools, [a], '空顶栏也能接住第一颗')
+  assert.deepEqual(empty.rightTools, [])
 
   const lists = bar([b], [])
-  assert.equal(insertBarEntry(lists, a, { kind: 'order', align: 'left', targetId: dockKey(b), place: 'before' }), true)
-  assert.deepEqual(lists.left, [a, b], '同段指定目标落在它前面')
-  lists.left.splice(lists.left.indexOf(a), 1)
-  assert.equal(insertBarEntry(lists, a, { kind: 'order', align: 'right', targetId: null, place: 'after' }), true)
-  assert.deepEqual(lists.left, [b], '落到右段空段 ⇒ 写进 right 列表，不碰左段')
-  assert.deepEqual(lists.right, [a], '右段列表顺序按插入位保持')
+  assert.equal(insertBarEntry(lists, a, { kind: 'order', align: 'leftTools', targetId: dockKey(b), place: 'before' }), true)
+  assert.deepEqual(lists.leftTools, [a, b], '同区指定目标落在它前面')
+  lists.leftTools.splice(lists.leftTools.indexOf(a), 1)
+  assert.equal(insertBarEntry(lists, a, { kind: 'order', align: 'rightTools', targetId: null, place: 'after' }), true)
+  assert.deepEqual(lists.leftTools, [b], '落到顶部右侧区 ⇒ 写进 rightTools 列表，不碰左区')
+  assert.deepEqual(lists.rightTools, [a], '右区列表顺序按插入位保持')
 
   const trayEntry = tray('t1', [cmd('x')])
   const withTray = bar([trayEntry])
@@ -265,7 +265,7 @@ test('拖回顶栏：插入落点支持空条/空段/前/后/进组；目标无�
   assert.deepEqual(trayEntry.cards, [cmd('x'), b], '进组追加到组末')
   assert.equal(insertBarEntry(withTray, a, { kind: 'into', trayId: 'tray:gone' }), false, '目标组不在则不收')
   assert.equal(insertBarEntry(withTray, tray('t2', []), { kind: 'into', trayId: dockKey(trayEntry) }), false, '组不入组')
-  assert.deepEqual(withTray.left, [trayEntry], '被拒的落点不改列表')
+  assert.deepEqual(withTray.leftTools, [trayEntry], '被拒的落点不改列表')
 })
 
 test('槽卡片拖回顶栏计划：叶子与整组都可移回并保留形状；已存在给 duplicate；非入口/坏载荷安全', () => {
@@ -279,7 +279,7 @@ test('槽卡片拖回顶栏计划：叶子与整组都可移回并保留形状�
 
   const shortcutPlan = planCardToBar(lists, tabs, `left:home:${dockKey(plainShortcut)}`, {
     kind: 'order',
-    align: 'right',
+    align: 'rightTools',
     targetId: null,
     place: 'after',
   })
@@ -292,12 +292,12 @@ test('槽卡片拖回顶栏计划：叶子与整组都可移回并保留形状�
     insertBarEntry(lists, shortcutPlan.entry, shortcutPlan.spot)
   }
   assert.deepEqual(tabs.left[0]!.cards, [withArgs], '移走的卡片从槽里摘掉，其余不丢')
-  assert.deepEqual(lists.right, [plainShortcut], '无显式图标的卡片也能从槽移回顶栏右段，种类不变成别的')
-  assert.equal(lists.left[0]!.kind, 'cmd', '顶栏原有入口不动')
+  assert.deepEqual(lists.rightTools, [plainShortcut], '无显式图标的卡片也能从槽移回顶栏右段，种类不变成别的')
+  assert.equal(lists.leftTools[0]!.kind, 'cmd', '顶栏原有入口不动')
 
   const cmdPlan = planCardToBar(lists, tabs, `left:home:${dockKey(withArgs)}`, {
     kind: 'order',
-    align: 'left',
+    align: 'leftTools',
     targetId: 'cmd:back',
     place: 'after',
   })
@@ -322,14 +322,14 @@ test('槽卡片拖回顶栏计划：叶子与整组都可移回并保留形状�
   const slotTray = tray('slot-tray', [cmd('x')])
   const trayTabs = { left: [tab('home', [slotTray])], right: [] }
   const trayPlan = planCardToBar(barLists, trayTabs, `left:home:${dockKey(slotTray)}`, {
-    kind: 'order', align: 'right', targetId: null, place: 'after',
+    kind: 'order', align: 'rightTools', targetId: null, place: 'after',
   })
   assert.equal(trayPlan.kind, 'move', '整条收纳盘可直接搬成顶栏组')
   if (trayPlan.kind === 'move') {
     assert.equal(trayPlan.entry, slotTray)
     trayPlan.found.list.splice(trayPlan.found.index, 1)
     assert.equal(insertBarEntry(barLists, trayPlan.entry, trayPlan.spot), true)
-    assert.deepEqual(barLists.right, [slotTray], '组原样落到顶栏右侧，成员不拆')
+    assert.deepEqual(barLists.rightTools, [slotTray], '组原样落到顶栏右侧，成员不拆')
   }
   assert.equal(
     planCardToBar(barLists, trayTabs, `left:home:${dockKey(slotTray)}`, { kind: 'into', trayId: 'tray:back' }).kind,

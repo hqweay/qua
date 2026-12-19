@@ -4,10 +4,11 @@
  * 空白带和空段没有按钮可挂伪元素，命中区也不能只看图标按钮；这里只按 X 比较矩形，
  * DOM 包装负责量尺寸，测试直接喂几何就能覆盖按钮间隙、空白带与无按钮的段。
  */
-import type { BarAlign, BarDropSpot } from '../../core/views/dock.ts'
-
-export type PinAlign = BarAlign
-export type PinDropSpot = BarDropSpot
+/** 几何层只管入口条内部左右对齐（单段根全部按左排） */
+export type PinAlign = 'left' | 'right'
+export type PinDropSpot =
+  | { kind: 'order'; align: PinAlign; targetId: string | null; place: 'before' | 'after' }
+  | { kind: 'into'; trayId: string }
 
 export interface PinSpotItem {
   id: string

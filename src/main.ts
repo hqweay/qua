@@ -7560,7 +7560,7 @@ ed.events.mounted = () => {
   renderMounts()
 }
 
-/** 桌面助手入口：住第二行编辑器抬头右端（可拖命令入口条左侧），只切换同一会话的可见性，开新会话仍走命令入口。 */
+/** 桌面助手入口：住第二行编辑器抬头右端（紧贴过滤按钮左侧），只切换同一会话的可见性，开新会话仍走命令入口。 */
 function mountAssistantToggle(): void {
   if (!LIBRARY_BRIDGE?.saveReviewed || !desktopLibraryId) return
   const head = chrome.centerHeadEl

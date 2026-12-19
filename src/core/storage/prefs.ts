@@ -397,8 +397,6 @@ export interface DockSlotPrefs {
   tabs: DockTab[]
   /** 当前 tab 的稳定 id（找不到时读第一张） */
   activeTab: string
-  /** 右槽虚拟「AI 助手」页签在普通页签间的插入位；缺省/越界＝末尾，不写入普通 tabs */
-  assistantTabIndex?: number
 }
 
 export interface DockPrefs {
@@ -439,7 +437,7 @@ export interface DockPrefs {
  * v3：桌面助手改住最右常驻轨道，旧版顶栏里的助手入口一次性摘除。
  * v4：旧默认顶栏六项拆成 左工具区（前进后退）/中段（搜索、今天、面板）/右端（设置）。
  */
-export const DOCK_SEED_VERSION = 4
+export const DOCK_SEED_VERSION = 5
 
 /**
  * 默认槽状态：**左右都开**。
@@ -474,18 +472,18 @@ export const DEFAULT_DOCK: DockPrefs = {
     tabs: [{ id: DEFAULT_DOCK_TAB_ID, title: '', solo: null, cards: [{ kind: 'derived', card: 'trash' }] }],
     activeTab: DEFAULT_DOCK_TAB_ID,
   },
-  // 窗口级常驻命令住顶栏入口条；与左槽小卡同一目标只留一个默认家（不再两头各一颗）
+  // 窗口级常驻命令住三处入口空间：顶部左侧工具区 / 第二行中间命令条 / 顶部右侧入口区（… 添加入口不占默认项）
   topbar: {
     leftTools: [
       { kind: 'cmd', command: 'core.history/back' },
       { kind: 'cmd', command: 'core.history/forward' },
     ],
-    left: [
+    middleTools: [
       { kind: 'cmd', command: 'core.search/open' },
       { kind: 'cmd', command: 'core.journal/today' },
       { kind: 'cmd', command: 'core.command-palette/show' },
+      { kind: 'cmd', command: 'core.settings/open' },
     ],
-    right: [{ kind: 'cmd', command: 'core.settings/open' }],
     rightTools: [],
   },
   collapsedCards: {},
@@ -618,15 +616,11 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       used.add(tab.id)
     }
     const activeRaw = slot?.activeTab
-    const assistantRaw = side === 'right' && typeof slot?.assistantTabIndex === 'number' && Number.isFinite(slot.assistantTabIndex)
-      ? Math.max(0, Math.floor(slot.assistantTabIndex))
-      : null
     return {
       open: typeof slot?.open === 'boolean' ? slot.open : fallback.open,
       width: typeof slot?.width === 'number' && Number.isFinite(slot.width) ? slot.width : null,
       tabs,
       activeTab: typeof activeRaw === 'string' && used.has(activeRaw) ? activeRaw : tabs[0]!.id,
-      ...(assistantRaw !== null && assistantRaw < tabs.length ? { assistantTabIndex: assistantRaw } : {}),
       // 旧「钉住清单」只在它真的并进 cards 时认（`cards` 一旦存在就只认它）
       legacyPinned: hasCards ? [] : pins,
     }
@@ -635,34 +629,36 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
   const left = pick('left', dock?.left, DEFAULT_DOCK.left, legacyPins(dock?.left))
   const right = pick('right', dock?.right, DEFAULT_DOCK.right, legacyPins(dock?.right))
   /**
-   * 旧布局没有 topbar 这一格 ⇒ 播种一次默认入口；已有形状（哪怕四区皆空）
-   * 就只认用户排过的那份（旧字节缺 leftTools/rightTools 时对应区为空，其余原样）。
-   * 四区之间同一条目只留先出现的一区（红区 → 上行右端区 → 下行左段 → 下行右段）。
+   * 旧布局没有 topbar 这一格 ⇒ 播种一次默认入口；已有形状（哪怕三区皆空）
+   * 就只认用户排过的那份（旧字节缺某区时对应区为空）。
+   * 旧字节里第二行的 `left` / `right` 读数时并进第二行中间命令条 middleTools（不丢用户固定过的入口；
+   * 旧默认六项正好还原成新默认中间四颗），落盘形状只留三区。
+   * 三区之间同一条目只留先出现的一区（顶部左侧区 → 第二行中间区 → 顶部右侧区）。
    */
   const topbar: BarPins = (() => {
     const raw = dock?.topbar as unknown
     const read = (v: unknown): DockEntry[] => canonicalBarEntries(v)
     const rawObj =
       raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as { leftTools?: unknown; rightTools?: unknown; left?: unknown; right?: unknown })
+        ? (raw as { leftTools?: unknown; middleTools?: unknown; rightTools?: unknown; left?: unknown; right?: unknown })
         : null
     let leftTools: DockEntry[] = []
+    let middleTools: DockEntry[] = []
     let rightTools: DockEntry[] = []
-    let left: DockEntry[]
-    let right: DockEntry[]
+    let legacyLeft: DockEntry[] = []
+    let legacyRight: DockEntry[] = []
     if (Array.isArray(raw)) {
-      left = read(raw)
-      right = []
+      legacyLeft = read(raw)
     } else if (rawObj) {
       leftTools = read(rawObj.leftTools)
+      middleTools = read(rawObj.middleTools)
       rightTools = read(rawObj.rightTools)
-      left = read(rawObj.left)
-      right = read(rawObj.right)
+      legacyLeft = read(rawObj.left)
+      legacyRight = read(rawObj.right)
     } else {
       leftTools = read(DEFAULT_DOCK.topbar.leftTools)
+      middleTools = read(DEFAULT_DOCK.topbar.middleTools)
       rightTools = read(DEFAULT_DOCK.topbar.rightTools)
-      left = read(DEFAULT_DOCK.topbar.left)
-      right = read(DEFAULT_DOCK.topbar.right)
     }
     const seedVersion = dock?.seededDefaults ?? 0
     /**
@@ -695,12 +691,13 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
         return changed ? out : entries
       }
       leftTools = stripAssistant(leftTools)
+      middleTools = stripAssistant(middleTools)
       rightTools = stripAssistant(rightTools)
-      left = stripAssistant(left)
-      right = stripAssistant(right)
+      legacyLeft = stripAssistant(legacyLeft)
+      legacyRight = stripAssistant(legacyRight)
     }
     /**
-     * 旧默认六项（全挤在绿左段）一次性迁到新默认三区：只认精确匹配且旧字节
+     * 旧默认六项（全挤在中段左段）一次性迁到新默认三区：只认精确匹配且旧字节
      * 没有 leftTools 这一格；用户自定义与盘、以及迁完后再改回的布局都不再动。
      */
     if (
@@ -708,14 +705,17 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       raw !== undefined &&
       !(rawObj && rawObj.leftTools !== undefined) &&
       sameBarEntries(leftTools, []) &&
-      sameBarEntries(left, LEGACY_DEFAULT_TOPBAR_LEFT) &&
-      sameBarEntries(right, [])
+      sameBarEntries(legacyLeft, LEGACY_DEFAULT_TOPBAR_LEFT) &&
+      sameBarEntries(legacyRight, [])
     ) {
       leftTools = read(DEFAULT_DOCK.topbar.leftTools)
+      middleTools = read(DEFAULT_DOCK.topbar.middleTools)
       rightTools = read(DEFAULT_DOCK.topbar.rightTools)
-      left = read(DEFAULT_DOCK.topbar.left)
-      right = read(DEFAULT_DOCK.topbar.right)
+      legacyLeft = []
+      legacyRight = []
     }
+    // 旧下行两段并进第二行中间命令条：已在中间的在前，再接旧左段 → 旧右段
+    middleTools = [...middleTools, ...legacyLeft, ...legacyRight]
     const seen = new Set<string>()
     const keep = (entries: DockEntry[]): DockEntry[] => {
       const out: DockEntry[] = []
@@ -740,12 +740,11 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     }
     leftTools = keep(leftTools)
     remember(leftTools)
+    middleTools = keep(middleTools)
+    remember(middleTools)
     rightTools = keep(rightTools)
     remember(rightTools)
-    left = keep(left)
-    remember(left)
-    right = keep(right)
-    return { leftTools, rightTools, left, right }
+    return { leftTools, middleTools, rightTools }
   })()
   /**
    * 新默认卡只在老布局上补一次。判据是版本位而非「有没有这张卡」：用户主动移出的卡
@@ -1062,7 +1061,6 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
         width: right.width,
         tabs: right.tabs,
         activeTab: right.activeTab,
-        ...(typeof right.assistantTabIndex === 'number' ? { assistantTabIndex: right.assistantTabIndex } : {}),
       },
       topbar,
       collapsedCards,

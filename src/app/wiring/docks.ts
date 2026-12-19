@@ -11,7 +11,6 @@
  *   位置 `tabs[].cards` ／ 收起 `collapsedCards` ／ 常驻 `pinnedCards` ／ 单卡 `tabs[].solo`。
  * tab 只换一叠卡；卡片与窗口实例按「侧别 + tab + 卡 key」隔离：同一块在不同 tab 各一台实例。 */
 import {
-  ASSISTANT_SLOT_TAB_ID,
   activeDockTab,
   belongsToTree,
   blockLabel,
@@ -38,11 +37,11 @@ import {
   planPinToSlot,
   plainText,
   pruneEphemeralWindows,
-  reorderSlotTabOrder,
   slotTabsModel,
   takeBarEntryFromBar,
   uuidv7Hex,
   type BarAlign,
+  type BarDropSpot,
   type BarEntryLists,
   type BarEntryLocation,
   type BarZone,
@@ -98,14 +97,12 @@ import { whenDocLoaded } from '../doc-load.ts'
 
 /** 右槽共享助手面板的装配桥（只在桌面版可用；由 `main.ts` 用助手入口闭包提供） */
 export interface DockAssistantPanel {
-  /** 右槽共享面板此刻真的可见（助手页签激活） */
+  /** 助手面板此刻真的接管着右槽 */
   active: boolean
-  /** 展开/聚焦助手（不新建右槽页签，助手是虚拟页签） */
+  /** 展开/聚焦助手（接管右槽；新建空会话由入口闭环负责） */
   open: () => void
-  /** 切回普通页签：只隐藏助手，保留右槽打开与助手状态 */
+  /** 退出助手接管：只隐藏助手，保留右槽打开并恢复当前普通页签卡片栈 */
   hide: () => void
-  /** 收起助手回当前普通页签，保留右槽打开（助手页签 × 与头部减号同一语义） */
-  close: () => void
 }
 
 export type DocksDeps = {
@@ -177,11 +174,11 @@ export type DocksDeps = {
   ensureDoc: (ids: readonly string[], then: () => void) => void
   /** 画屏前装齐宿主的派生栏；`null` ＝ 已经齐了（同步提交） */
   warmDerived: (hosts: readonly Block[]) => Promise<void> | null
-  /** 顶栏入口条的容器（`ui/chrome/pin-bar.ts` 画；现住第二行编辑器抬头右端） */
-  pinBarEl: () => HTMLElement
-  /** 顶栏左区红区工具容器（`#topbar-left-tools`；同一套 `renderPinBar` 单段渲染） */
+  /** 第二行中间命令条容器（`#topbar-pins`；单段有序列表，自带 `+` 添加） */
+  pinBarEl: () => HTMLElement | null
+  /** 窗口带左侧入口空间容器（`#topbar-left-tools`；同一套 `renderPinBar` 单段渲染） */
   leftToolsEl: () => HTMLElement | null
-  /** 顶栏第一行右端常用命令容器（`#topbar-right-pins`；`…` 添加/可拖命令由同一套 renderPinBar 画） */
+  /** 窗口带右侧入口空间容器（`#topbar-right-pins`；`…` 添加/可拖命令由同一套 renderPinBar 画） */
   rightPinsEl: () => HTMLElement | null
   /** 浮层原语：入口分组/重命名/更多都住 `Layers`，不另造一层 */
   layers: Layers
@@ -886,21 +883,6 @@ export function setupDocks(deps: DocksDeps) {
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
   }
-  const assistantTabPresent = (side: 'left' | 'right'): boolean => side === 'right' && assistantBridge() !== null
-  /** 助手虚拟页签在普通页签间的当前插入位（无助手为 null；缺省/越界按末尾） */
-  function assistantIndexOn(side: 'left' | 'right', tabs: readonly DockTab[]): number | null {
-    if (!assistantTabPresent(side)) return null
-    const raw = side === 'right' ? slotOf('right').assistantTabIndex : undefined
-    return typeof raw === 'number' && Number.isFinite(raw)
-      ? Math.min(Math.max(0, Math.floor(raw)), tabs.length)
-      : tabs.length
-  }
-  function setAssistantIndex(side: 'left' | 'right', index: number): void {
-    if (side !== 'right') return
-    const slot = slotOf('right')
-    if (index >= slot.tabs.length) delete slot.assistantTabIndex
-    else slot.assistantTabIndex = Math.max(0, Math.floor(index))
-  }
   function activateTab(side: 'left' | 'right', id: string): void {
     const slot = slotOf(side)
     if (!slot.tabs.some((t) => t.id === id)) return
@@ -921,10 +903,6 @@ export function setupDocks(deps: DocksDeps) {
     const i = slot.tabs.findIndex((t) => t.id === id)
     if (i < 0) return
     slot.tabs.splice(i, 1)
-    if (side === 'right' && typeof slot.assistantTabIndex === 'number') {
-      if (i < slot.assistantTabIndex) slot.assistantTabIndex -= 1
-      if (slot.assistantTabIndex >= slot.tabs.length) delete slot.assistantTabIndex
-    }
     if (slot.activeTab === id) slot.activeTab = slot.tabs[Math.min(i, slot.tabs.length - 1)]!.id
     saveTabState()
   }
@@ -934,7 +912,7 @@ export function setupDocks(deps: DocksDeps) {
     tab.title = title.trim()
     saveTabState()
   }
-  /** 拖动页签排序：同侧重排（含右槽虚拟助手页签）；从另一侧拖来则搬页签（源侧至少留一张） */
+  /** 拖动页签排序：同侧重排；从另一侧拖来则搬页签（源侧至少留一张） */
   function reorderTab(
     side: 'left' | 'right',
     sourceSideRaw: string,
@@ -944,25 +922,8 @@ export function setupDocks(deps: DocksDeps) {
   ): void {
     if (sourceTabId === targetTabId) return
     const sourceSide: 'left' | 'right' = sourceSideRaw === 'left' || sourceSideRaw === 'right' ? sourceSideRaw : side
-    const sourceAssistant = sourceTabId === ASSISTANT_SLOT_TAB_ID
-    const targetAssistant = targetTabId === ASSISTANT_SLOT_TAB_ID
-    if (sourceAssistant && (!assistantTabPresent(sourceSide) || sourceSide !== side)) return
-    if (targetAssistant && !assistantTabPresent(side)) return
     const slot = slotOf(side)
     if (sourceSide === side) {
-      if (sourceAssistant || targetAssistant) {
-        const next = reorderSlotTabOrder(
-          slot.tabs.map((t) => t.id),
-          assistantIndexOn(side, slot.tabs),
-          sourceTabId,
-          targetTabId,
-          place,
-        )
-        if (!next) return
-        if (next.assistantIndex !== null) setAssistantIndex(side, next.assistantIndex)
-        saveTabState()
-        return
-      }
       const i = slot.tabs.findIndex((t) => t.id === sourceTabId)
       if (i < 0) return
       const [tab] = slot.tabs.splice(i, 1)
@@ -976,35 +937,18 @@ export function setupDocks(deps: DocksDeps) {
       saveTabState()
       return
     }
-    if (sourceAssistant) return
     const srcSlot = slotOf(sourceSide)
     if (srcSlot.tabs.length <= 1) return
     const srcIndex = srcSlot.tabs.findIndex((t) => t.id === sourceTabId)
     if (srcIndex < 0) return
-    if (!targetAssistant && !slot.tabs.some((t) => t.id === targetTabId)) return
-    if (targetAssistant && assistantIndexOn(side, slot.tabs) === null) return
+    if (!slot.tabs.some((t) => t.id === targetTabId)) return
     const [tab] = srcSlot.tabs.splice(srcIndex, 1)
     if (!tab) return
     if (srcSlot.activeTab === sourceTabId) {
       srcSlot.activeTab = srcSlot.tabs[Math.min(srcIndex, srcSlot.tabs.length - 1)]!.id
     }
-    if (targetAssistant) {
-      const at = assistantIndexOn(side, slot.tabs)!
-      slot.tabs.splice(at, 0, tab)
-      setAssistantIndex(side, place === 'before' ? at + 1 : at)
-    } else {
-      const ti = slot.tabs.findIndex((t) => t.id === targetTabId)
-      const insertAt = place === 'before' ? ti : ti + 1
-      slot.tabs.splice(insertAt, 0, tab)
-      if (side === 'right' && typeof slot.assistantTabIndex === 'number' && insertAt <= slot.assistantTabIndex) {
-        setAssistantIndex(side, slot.assistantTabIndex + 1)
-      }
-    }
-    if (sourceSide === 'right' && typeof srcSlot.assistantTabIndex === 'number') {
-      const next = srcIndex < srcSlot.assistantTabIndex ? srcSlot.assistantTabIndex - 1 : srcSlot.assistantTabIndex
-      if (next >= srcSlot.tabs.length) delete srcSlot.assistantTabIndex
-      else srcSlot.assistantTabIndex = Math.max(0, next)
-    }
+    const ti = slot.tabs.findIndex((t) => t.id === targetTabId)
+    slot.tabs.splice(place === 'before' ? ti : ti + 1, 0, tab)
     slot.activeTab = tab.id
     saveTabState()
   }
@@ -1134,7 +1078,7 @@ export function setupDocks(deps: DocksDeps) {
     return undefined
   }
 
-  /** 普通页签激活：助手占着右槽时先只隐藏助手、保留右槽打开与助手状态 */
+  /** 普通页签激活：助手接管右槽时先退出助手，保留右槽打开与助手状态再切页签 */
   function activateSlotCardsTab(side: 'left' | 'right', id: string): void {
     const slot = slotOf(side)
     if (!slot.tabs.some((t) => t.id === id)) return
@@ -1194,36 +1138,16 @@ export function setupDocks(deps: DocksDeps) {
       const el = winCards.get(windowInstanceKey(activeTab.id, card.block))
       if (el) entries.push({ id: key, el, size: 'large' })
     }
-    const bridge = side === 'right' ? assistantBridge() : null
     const tabModels = slotTabsModel(
       slotOf(side).tabs,
       slotOf(side).activeTab,
-      bridge
-        ? {
-            active: bridge.active,
-            title: t('ui.dock.panel.assistant'),
-            ...(typeof slotOf(side).assistantTabIndex === 'number' ? { index: slotOf(side).assistantTabIndex } : {}),
-          }
-        : null,
       cardTabIcon,
     )
     slot.tabsEl.dataset.dockSide = side
     renderSlotTabs(slot.tabsEl, tabModels, {
-      activate: (id) => {
-        if (id === ASSISTANT_SLOT_TAB_ID) {
-          assistantBridge()?.open()
-          return
-        }
-        activateSlotCardsTab(side, id)
-      },
+      activate: (id) => activateSlotCardsTab(side, id),
       create: (trigger) => openAddPanelMenu(side, trigger),
-      close: (id) => {
-        if (id === ASSISTANT_SLOT_TAB_ID) {
-          assistantBridge()?.close()
-          return
-        }
-        closeTab(side, id)
-      },
+      close: (id) => closeTab(side, id),
       rename: (id, anchor, current, placeholder) => {
         openTabRenamePrompt(deps.layers, anchor, {
           value: current,
@@ -2141,22 +2065,20 @@ export function setupDocks(deps: DocksDeps) {
     const dock = deps.prefs().dock
     const raw = dock.topbar as unknown
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-      dock.topbar = { leftTools: [], rightTools: [], left: Array.isArray(raw) ? (raw as DockEntry[]) : [], right: [] }
+      dock.topbar = { leftTools: [], middleTools: Array.isArray(raw) ? (raw as DockEntry[]) : [], rightTools: [] }
     }
     const bar = dock.topbar
     if (!Array.isArray(bar.leftTools)) bar.leftTools = []
+    if (!Array.isArray(bar.middleTools)) bar.middleTools = []
     if (!Array.isArray(bar.rightTools)) bar.rightTools = []
-    if (!Array.isArray(bar.left)) bar.left = []
-    if (!Array.isArray(bar.right)) bar.right = []
     return bar
   }
 
   function outerListOf(tray: Extract<DockEntry, { kind: 'tray' }>): DockEntry[] | null {
     const bar = barLists()
     if (bar.leftTools?.includes(tray)) return bar.leftTools
+    if (bar.middleTools?.includes(tray)) return bar.middleTools
     if (bar.rightTools?.includes(tray)) return bar.rightTools
-    if (bar.left.includes(tray)) return bar.left
-    if (bar.right.includes(tray)) return bar.right
     return null
   }
 
@@ -2205,8 +2127,8 @@ export function setupDocks(deps: DocksDeps) {
     if (hasInSlots) renderDocks()
   }
 
-  /** 单段根（红区/上行右端区）只有单段：它给的落点一律归到对应区（组内落点保持 into 不变） */
-  function singleZoneSpot(spot: PinDropSpot, zone: BarZone): PinDropSpot {
+  /** 单段根（顶部左区/第二行中间/顶部右区）只有单段：pin-bar 给的落点一律归到对应区（组内落点保持 into 不变） */
+  function singleZoneSpot(spot: PinDropSpot, zone: BarZone): BarDropSpot {
     return spot.kind === 'order' ? { ...spot, align: zone } : spot
   }
 
@@ -2223,7 +2145,7 @@ export function setupDocks(deps: DocksDeps) {
         activate: (id, e) => activateBarEntry(id, e),
         openTray: (id, el) => openBarTray(id, el),
         menu: (id, anchor, el) => showBarMenu(id, anchor, el),
-        add: (el) => openBarPicker(el, 'leftTools'),
+        add: (el) => openBarPicker(el),
         more: (ids, el) => openBarMore(ids, el),
         reorder: (draggedId, spot) => moveBarEntry(draggedId, singleZoneSpot(spot, 'leftTools')),
         dropCard: (payload, spot) => dropCardOnBar(payload, singleZoneSpot(spot, 'leftTools')),
@@ -2240,30 +2162,29 @@ export function setupDocks(deps: DocksDeps) {
         activate: (id, e) => activateBarEntry(id, e),
         openTray: (id, el) => openBarTray(id, el),
         menu: (id, anchor, el) => showBarMenu(id, anchor, el),
-        add: (el) => openBarPicker(el, 'right'),
+        add: (el) => openBarPicker(el),
         more: (ids, el) => openBarMore(ids, el),
         reorder: (draggedId, spot) => moveBarEntry(draggedId, singleZoneSpot(spot, 'rightTools')),
         dropCard: (payload, spot) => dropCardOnBar(payload, singleZoneSpot(spot, 'rightTools')),
       }, { split: false, add: true, addIcon: 'lucide:ellipsis' })
     }
-    const root = deps.pinBarEl()
-    if (!root) return
-    const items: PinBarItem[] = []
-    for (const [align, list] of [['left', bar.left], ['right', bar.right]] as const) {
-      for (const entry of list) {
-        const item = pinItemOf(entry, align)
-        if (item) items.push(item)
+    const middleRoot = deps.pinBarEl()
+    if (middleRoot) {
+      const middleItems: PinBarItem[] = []
+      for (const entry of bar.middleTools ?? []) {
+        const item = pinItemOf(entry, 'left')
+        if (item) middleItems.push(item)
       }
+      renderPinBar(middleRoot, middleItems, {
+        activate: (id, e) => activateBarEntry(id, e),
+        openTray: (id, el) => openBarTray(id, el),
+        menu: (id, anchor, el) => showBarMenu(id, anchor, el),
+        add: (el) => openBarPicker(el),
+        more: (ids, el) => openBarMore(ids, el),
+        reorder: (draggedId, spot) => moveBarEntry(draggedId, singleZoneSpot(spot, 'middleTools')),
+        dropCard: (payload, spot) => dropCardOnBar(payload, singleZoneSpot(spot, 'middleTools')),
+      }, { split: false, add: false })
     }
-    renderPinBar(root, items, {
-      activate: (id, e) => activateBarEntry(id, e),
-      openTray: (id, el) => openBarTray(id, el),
-      menu: (id, anchor, el) => showBarMenu(id, anchor, el),
-      add: (el) => openBarPicker(el, 'right'),
-      more: (ids, el) => openBarMore(ids, el),
-      reorder: (draggedId, spot) => moveBarEntry(draggedId, spot),
-      dropCard: (payload, spot) => dropCardOnBar(payload, spot),
-    }, { split: true, add: false })
   }
 
   /** 从入口条摘一枚条目（顶层或组内）；组空了连组一起摘 */
@@ -2271,11 +2192,11 @@ export function setupDocks(deps: DocksDeps) {
     return takeBarEntryFromBar(barLists(), id)
   }
 
-  function insertIntoBar(entry: DockEntry, spot?: PinDropSpot): boolean {
+  function insertIntoBar(entry: DockEntry, spot?: BarDropSpot): boolean {
     return insertBarEntry(barLists(), entry, spot)
   }
 
-  function addBarEntry(entry: DockEntry, zone: BarZone = 'left', spot?: PinDropSpot): boolean {
+  function addBarEntry(entry: DockEntry, zone: BarZone = 'rightTools', spot?: BarDropSpot): boolean {
     if (findInBar(dockKey(entry))) return false
     return insertIntoBar(entry, spot ?? { kind: 'order', align: zone, targetId: null, place: 'after' })
   }
@@ -2312,7 +2233,7 @@ export function setupDocks(deps: DocksDeps) {
     if (!loc) return
     const entry = loc.list[loc.index]!
     if (entry.kind !== 'tray') return
-    const itemAlign: BarAlign = loc.align === 'right' ? 'right' : 'left'
+    const itemAlign: BarAlign = 'left'
     const items = entry.cards
       .map((c) => pinItemOf(c, itemAlign))
       .filter((x): x is PinBarItem => x !== null)
@@ -2332,12 +2253,12 @@ export function setupDocks(deps: DocksDeps) {
     )
   }
 
-  function moveBarEntry(draggedId: string, spot: PinDropSpot): void {
+  function moveBarEntry(draggedId: string, spot: BarDropSpot): void {
     if (!moveBarEntryInBar(barLists(), draggedId, spot)) return
     commitBar()
   }
 
-  function dropCardOnBar(cardPayload: string, spot: PinDropSpot): void {
+  function dropCardOnBar(cardPayload: string, spot: BarDropSpot): void {
     const plan = planCardToBar(
       barLists(),
       { left: slotOf('left').tabs, right: slotOf('right').tabs },
@@ -2361,19 +2282,28 @@ export function setupDocks(deps: DocksDeps) {
     commitBar()
   }
 
-  /** 顶栏左右段之间搬家：落在另一段末尾；按钮与组走同一条 */
-  function moveBarEntryToOtherSide(id: string): void {
+  /** 顶部左 / 第二行中间 / 顶部右三区之间搬家：落在目标区末尾；按钮与组走同一条 */
+  function moveBarEntryToZone(id: string, zone: BarZone): void {
     const loc = locateBar(id)
-    if (!loc) return
+    if (!loc || loc.align === zone) return
     const entry = takeBarEntry(id)
     if (!entry) return
     insertIntoBar(entry, {
       kind: 'order',
-      align: loc.align === 'left' ? 'right' : 'left',
+      align: zone,
       targetId: null,
       place: 'after',
     })
     commitBar()
+  }
+
+  /** 右键菜单「移到左侧/中间/右侧」：只列当前区之外的另外两区 */
+  function zoneSwitchRows(current: BarZone): Row[] {
+    const rows: Row[] = []
+    if (current !== 'leftTools') rows.push({ id: 'bar-zone-leftTools', label: t('ui.pin.toLeft') })
+    if (current !== 'middleTools') rows.push({ id: 'bar-zone-middleTools', label: t('ui.pin.toMiddle') })
+    if (current !== 'rightTools') rows.push({ id: 'bar-zone-rightTools', label: t('ui.pin.toRight') })
+    return rows
   }
 
   function moveBarEntryToSlot(id: string, side: 'left' | 'right', at: PinSlotAt | null = null): void {
@@ -2452,7 +2382,31 @@ export function setupDocks(deps: DocksDeps) {
     })
   }
 
-  function openBarPicker(trigger?: HTMLElement, zone: BarZone = 'left'): void {
+  /** 选完入口后再问放哪一区：顶部左侧 / 第二行中间 / 顶部右侧；中间命令条自己不摆添加入口 */
+  function addBarEntryWithZonePick(entry: DockEntry, trigger?: HTMLElement): void {
+    const rows: Row[] = [
+      { id: 'place-leftTools', label: t('ui.pin.placeLeft') },
+      { id: 'place-middleTools', label: t('ui.pin.placeMiddle') },
+      { id: 'place-rightTools', label: t('ui.pin.placeRight') },
+    ]
+    deps.layers.openMenu({
+      rows,
+      anchor: null,
+      ...(trigger ? { trigger } : {}),
+      title: t('ui.pin.placeTitle'),
+      searchable: false,
+      onPick: (row) => {
+        const zone = row.id.slice('place-'.length) as BarZone
+        if (!addBarEntry(entry, zone)) {
+          deps.toast(t('ui.pin.alreadyPinned'), 'info')
+          return
+        }
+        commitBar()
+      },
+    })
+  }
+
+  function openBarPicker(trigger?: HTMLElement): void {
     const rows: Row[] = []
     const add = new Map<string, DockEntry>()
     rows.push({
@@ -2478,19 +2432,12 @@ export function setupDocks(deps: DocksDeps) {
       emptyText: t('ui.pin.pickerEmpty'),
       onPick: (row) => {
         if (row.id === 'pin-block/pick') {
-          deps.pickBlock((blockId) => {
-            if (!addBarEntry({ kind: 'shortcut', block: blockId }, zone)) {
-              deps.toast(t('ui.pin.alreadyPinned'), 'info')
-              return
-            }
-            commitBar()
-          })
+          deps.pickBlock((blockId) => addBarEntryWithZonePick({ kind: 'shortcut', block: blockId }, trigger))
           return
         }
         const entry = add.get(row.id)
         if (!entry) return
-        if (!addBarEntry(entry, zone)) deps.toast(t('ui.pin.alreadyPinned'), 'info')
-        else commitBar()
+        addBarEntryWithZonePick(entry, trigger)
       },
     })
   }
@@ -2563,7 +2510,7 @@ export function setupDocks(deps: DocksDeps) {
         { id: 'bar-icon', label: t('ui.pin.trayIcon'), icon: 'lucide:image' },
         ...(entry.icon ? [{ id: 'bar-icon-auto', label: t('ui.pin.trayIconAuto'), icon: 'lucide:rotate-ccw' }] : []),
         { id: 'bar-rename', label: t('ui.pin.trayRename'), icon: 'lucide:pencil' },
-        { id: 'bar-switch', label: t(loc.align === 'left' ? 'ui.pin.toRight' : 'ui.pin.toLeft') },
+        ...zoneSwitchRows(loc.align),
         { id: 'bar-dissolve', label: t('ui.pin.trayDissolve'), icon: 'lucide:package-open' },
         { id: 'bar-tray-remove', label: t('ui.pin.trayRemove'), icon: 'lucide:trash-2' },
       ]
@@ -2592,8 +2539,8 @@ export function setupDocks(deps: DocksDeps) {
             openBarTrayRename(id, el)
             return
           }
-          if (row.id === 'bar-switch') {
-            moveBarEntryToOtherSide(id)
+          if (row.id.startsWith('bar-zone-')) {
+            moveBarEntryToZone(id, row.id.slice('bar-zone-'.length) as BarZone)
             return
           }
           const outer = outerListOf(entry)
@@ -2616,7 +2563,7 @@ export function setupDocks(deps: DocksDeps) {
     rows.push(
       { id: 'bar-left', label: t('ui.pin.moveLeft'), icon: 'lucide:panel-left' },
       { id: 'bar-right', label: t('ui.pin.moveRight'), icon: 'lucide:panel-right' },
-      { id: 'bar-switch', label: t(loc.align === 'left' ? 'ui.pin.toRight' : 'ui.pin.toLeft') },
+      ...zoneSwitchRows(loc.align),
       { id: 'bar-remove', label: t('ui.pin.remove'), icon: 'lucide:x' },
     )
     deps.layers.openMenu({
@@ -2659,8 +2606,8 @@ export function setupDocks(deps: DocksDeps) {
           moveBarEntryToSlot(id, 'right')
           return
         }
-        if (row.id === 'bar-switch') {
-          moveBarEntryToOtherSide(id)
+        if (row.id.startsWith('bar-zone-')) {
+          moveBarEntryToZone(id, row.id.slice('bar-zone-'.length) as BarZone)
           return
         }
         if (row.id === 'bar-remove') {

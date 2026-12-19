@@ -1175,8 +1175,9 @@ await check('T3d 贯通顶栏：只有一条、三列抬头同起点、tab 与�
     assert(pinIds.includes(id), `绿区默认入口应有 ${id}：${JSON.stringify(shape.pins)}`)
   }
   assert(
-    shape.pins.find((p) => p.id === 'cmd:core.settings/open')?.align === 'right',
-    `设置应默认在绿区右段：${JSON.stringify(shape.pins)}`,
+    shape.pins.find((p) => p.id === 'cmd:core.settings/open')?.align === 'left' &&
+      shape.pins.every((p) => p.align === 'left'),
+    `中间命令条是单段有序列表，不再区分左右段：${JSON.stringify(shape.pins)}`,
   )
   const historyPins = shape.leftPins.filter((p) => p.id.startsWith('cmd:core.history/'))
   assert(historyPins.length === 2, `默认应有两颗历史入口：${JSON.stringify(shape.leftPins)}`)
@@ -1366,7 +1367,7 @@ await check('T547 #center-head 是透明覆盖层：不占内容行高、编辑�
   return `覆盖层 absolute/穿透透明，scroll 顶=顶栏底=${r.scroll.t}px（不占行高）；正文可见在其后且命中编辑器；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
 })
 
-await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左右槽与顶栏共用可固定目录（含自动化/AI）', async () => {
+await check('T3e 顶栏入口条：只画图标、第二行中间单段可拖排序落盘、… 选完入口再问放左中右、两侧共用可固定目录（含自动化/AI）', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(300)
@@ -1376,69 +1377,118 @@ await check('T3e 顶栏入口条：只画图标、可拖到右侧并落盘、左
     rightAdd: Boolean(document.querySelector('#topbar-right-pins .pin-add')),
   }))
   assert(before.glyphs === 0, '顶栏入口只画图标，不挂截取文本')
-  assert(!before.add && before.rightAdd, '第二行不再有 + 添加入口，第一行 … 添加入口仍在')
+  assert(!before.add && before.rightAdd, '第二行中间不摆 + 添加入口，第一行 … 添加入口仍在')
 
-  // 把「设置」拖到入口条右侧：右段对齐并记住（无工具 +）
-  const root = page.locator('#topbar-pins')
-  const box = await root.boundingBox()
-  await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]').dragTo(root, {
-    targetPosition: { x: Math.round(box.width - 8), y: 20 },
-  })
-  await page.waitForTimeout(350)
-  const moved = await page.evaluate(() => {
-    const pins = document.getElementById('topbar-pins')
-    const r = pins.getBoundingClientRect()
-    const el = pins.querySelector('.pin-btn[data-pin-id="cmd:core.settings/open"]')
-    const b = el?.getBoundingClientRect()
-    const visible = [...pins.querySelectorAll(':scope > .pin-btn:not([hidden])')]
-    const last = visible[visible.length - 1]
-    const filter = document.getElementById('center-filter')?.getBoundingClientRect()
-    return {
-      align: el?.dataset.align,
-      rightGap: b ? Math.round(r.right - b.right) : -1,
-      isLastVisible: Boolean(el && last === el),
-      lastId: last?.dataset.pinId ?? '',
-      beforeFilter: Boolean(b && filter && b.right <= filter.left + 0.5),
-    }
-  })
-  assert(
-    moved.align === 'right' && moved.isLastVisible && moved.lastId === 'cmd:core.settings/open' && moved.beforeFilter,
-    `拖到右侧应落右段并成为过滤前最后一颗：${JSON.stringify(moved)}`,
-  )
-
-  // 添加入口：第一行 … 与两侧共用可固定目录——命令、手动自动化、AI 配方；新命令落第二行
-  await page.click('#topbar-right-pins .pin-add')
-  await page.waitForTimeout(150)
-  const pinRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
-  assert(pinRows.some((s) => s.includes('收尾')), `顶栏选择器应列出自动化：${JSON.stringify(pinRows)}`)
-  assert(pinRows.some((s) => s.includes('AI')), `顶栏选择器应列出 AI 配方：${JSON.stringify(pinRows)}`)
-  await page.locator('.layer-item').filter({ hasText: '收尾' }).first().click()
-  await page.waitForTimeout(250)
-  const added = await page.evaluate(() => {
-    const el = [...document.querySelectorAll('#topbar-pins .pin-btn')].find((b) => (b.dataset.pinId ?? '').startsWith('cmd:core.automation/run#'))
-    return { found: Boolean(el), glyphs: el?.querySelectorAll('.pin-btn-glyph').length ?? -1 }
-  })
-  assert(added.found && added.glyphs === 0, `固定的自动化调用应成为图标入口：${JSON.stringify(added)}`)
-
+  // 两侧选择器共用可固定目录：命令、手动自动化、AI 配方（在把条目加进顶栏之前读）
   await openSlotAdd(page, 'left')
   const slotRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
   assert(slotRows.some((s) => s.includes('收尾')), `左槽添加卡片应共用同一份可固定目录（含自动化）：${JSON.stringify(slotRows)}`)
   assert(slotRows.some((s) => s.includes('AI')), `左槽添加卡片应列出 AI 配方：${JSON.stringify(slotRows)}`)
   await page.keyboard.press('Escape')
 
-  // 右侧摆放落盘：刷新后仍在右段
+  // 中间命令条是单段有序列表：把「搜索」拖到末尾成为最后一颗并记住
+  const root = page.locator('#topbar-pins')
+  const box = await root.boundingBox()
+  await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.search/open"]').dragTo(root, {
+    targetPosition: { x: Math.round(box.width - 8), y: 20 },
+  })
+  await page.waitForTimeout(350)
+  const moved = await page.evaluate(() => {
+    const pins = document.getElementById('topbar-pins')
+    const visible = [...pins.querySelectorAll(':scope > .pin-btn:not([hidden])')]
+    const last = visible[visible.length - 1]
+    const filter = document.getElementById('center-filter')?.getBoundingClientRect()
+    const lb = last?.getBoundingClientRect()
+    return {
+      ids: visible.map((el) => el.dataset.pinId ?? ''),
+      lastId: last?.dataset.pinId ?? '',
+      aligns: [...new Set(visible.map((el) => el.dataset.align ?? ''))],
+      beforeFilter: Boolean(lb && filter && lb.right <= filter.left + 0.5),
+    }
+  })
+  assert(
+    moved.lastId === 'cmd:core.search/open' &&
+      moved.ids.indexOf('cmd:core.settings/open') < moved.ids.indexOf('cmd:core.search/open') &&
+      moved.aligns.join(',') === 'left' &&
+      moved.beforeFilter,
+    `拖到中间条末尾应成为最后一颗并保持单段左排：${JSON.stringify(moved)}`,
+  )
+
+  // 第一行 … 选择器：选完入口再问放到左/中/右
+  await page.click('#topbar-right-pins .pin-add')
+  await page.waitForTimeout(150)
+  const pinRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
+  assert(pinRows.some((s) => s.includes('收尾')), `顶栏选择器应列出自动化：${JSON.stringify(pinRows)}`)
+  assert(pinRows.some((s) => s.includes('AI')), `顶栏选择器应列出 AI 配方：${JSON.stringify(pinRows)}`)
+  await page.locator('.layer-item').filter({ hasText: '收尾' }).first().click()
+  await page.waitForFunction(() => (document.querySelector('.layer-head')?.textContent ?? '').includes('放到哪里'), null, { timeout: 2500 })
+  const zoneMenu = await page.evaluate(() => ({
+    title: document.querySelector('.layer-head')?.textContent ?? '',
+    rows: [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''),
+  }))
+  assert(
+    zoneMenu.rows.includes('放到左侧') && zoneMenu.rows.includes('放到中间') && zoneMenu.rows.includes('放到右侧'),
+    `选完入口应问放到左中右：${JSON.stringify(zoneMenu)}`,
+  )
+  await page.locator('.layer-item').filter({ hasText: '放到中间' }).first().click()
+  await page.waitForTimeout(250)
+  const added = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('#topbar-pins .pin-btn')].find((b) => (b.dataset.pinId ?? '').startsWith('cmd:core.automation/run#'))
+    return {
+      id: el?.dataset.pinId ?? '',
+      found: Boolean(el),
+      glyphs: el?.querySelectorAll('.pin-btn-glyph').length ?? -1,
+      inRight: Boolean(document.querySelector('#topbar-right-pins .pin-btn')),
+    }
+  })
+  assert(
+    added.found && added.glyphs === 0 && !added.inRight,
+    `自动化入口按选择落到第二行中间，不落顶部右侧：${JSON.stringify(added)}`,
+  )
+
+  // 再添一颗并选「放到右侧」：落第一行顶部右侧入口区
+  await page.click('#topbar-right-pins .pin-add')
+  await page.waitForTimeout(150)
+  await page.locator('.layer-item').filter({ hasText: 'AI' }).first().click()
+  await page.waitForFunction(() => (document.querySelector('.layer-head')?.textContent ?? '').includes('放到哪里'), null, { timeout: 2500 })
+  await page.locator('.layer-item').filter({ hasText: '放到右侧' }).first().click()
+  await page.waitForTimeout(250)
+  const rightAdded = await page.evaluate(() => {
+    const pin = document.querySelector('#topbar-right-pins .pin-btn')
+    return pin
+      ? {
+          id: pin.dataset.pinId ?? '',
+          glyphs: pin.querySelectorAll('.pin-btn-glyph').length,
+          inMiddle: Boolean(document.querySelector('#topbar-pins .pin-btn[data-pin-id="' + CSS.escape(pin.dataset.pinId ?? '') + '"]')),
+        }
+      : null
+  })
+  assert(
+    rightAdded && rightAdded.id !== '' && rightAdded.glyphs === 0 && !rightAdded.inMiddle,
+    `选放到右侧的入口应落顶部右侧入口区：${JSON.stringify(rightAdded)}`,
+  )
+
+  // 刷新后：中间单段顺序、自动化入口在中间、右侧入口在顶部右侧
   await page.waitForTimeout(450)
   await page.reload({ waitUntil: 'load' })
   await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
   await page.waitForTimeout(250)
-  const persisted = await page.evaluate(() => ({
-    align: document.querySelector('#topbar-pins .pin-btn[data-pin-id="cmd:core.settings/open"]')?.dataset.align,
-    auto: [...document.querySelectorAll('#topbar-pins .pin-btn')].some((b) => (b.dataset.pinId ?? '').startsWith('cmd:core.automation/run#')),
-  }))
-  assert(persisted.align === 'right' && persisted.auto, `右侧入口与新增入口应落盘：${JSON.stringify(persisted)}`)
+  const persisted = await page.evaluate(({ autoId, rightId }) => {
+    const mid = [...document.querySelectorAll('#topbar-pins .pin-btn')].map((b) => b.dataset.pinId ?? '')
+    const right = [...document.querySelectorAll('#topbar-right-pins .pin-btn')].map((b) => b.dataset.pinId ?? '')
+    return { mid, right, autoId, rightId, midAdd: Boolean(document.querySelector('#topbar-pins .pin-add')) }
+  }, { autoId: added.id, rightId: rightAdded.id })
+  assert(
+      persisted.mid.indexOf('cmd:core.settings/open') < persisted.mid.indexOf('cmd:core.search/open') &&
+      persisted.mid.indexOf('cmd:core.search/open') < persisted.mid.indexOf(persisted.autoId) &&
+      persisted.right.includes(persisted.rightId) &&
+      !persisted.mid.includes(persisted.rightId) &&
+      !persisted.midAdd,
+    `中间单段顺序、添加去向与无 + 都应落盘：${JSON.stringify(persisted)}`,
+  )
 
   await ctx.close()
-  return `图标入口 ${before.glyphs} 处文本；设置落在右段（距右 ${moved.rightGap}px）；两侧选择器同列自动化/AI；刷新后右段与自动化入口仍在`
+  return `图标入口 ${before.glyphs} 处文本；中间条单段拖到末尾落盘；… 选完入口再问左/中/右，自动化落中间、右侧入口落顶部右侧；刷新后顺序与归区仍在`
 })
 
 await check('T3f 顶栏组按钮：新组用组图标与数量名；换图标并落盘；恢复自动回到组图标', async () => {
@@ -1486,7 +1536,7 @@ await check('T3f 顶栏组按钮：新组用组图标与数量名；换图标并
   return '新组用组图标与数量名；组图标可手动选择并落盘；恢复自动回到组图标'
 })
 
-await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线、按落点插小卡、默认落小卡区、整组与收纳盘双向互转、组内叶子可拖出、重复项 only 提示、空槽保留末尾线、搬移落盘；顶栏菜单不再给移到槽；槽卡片可拖回顶栏', async () => {
+await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线、按落点插小卡、默认落小卡区、整组与收纳盘双向互转、组内叶子可拖出、重复项 only 提示、空槽保留末尾线、搬移落盘；三区菜单与槽互转；槽卡片可拖回顶栏', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(300)
@@ -1714,7 +1764,7 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
   await page.waitForTimeout(200)
   await page.evaluate(() => window.__qua.quiet(false))
   const dup = await dragPinToSlot({
-    sourceSel: '#topbar-pins .pin-btn[data-pin-id="cmd:core.history/back"]',
+    sourceSel: '#topbar-left-tools .pin-btn[data-pin-id="cmd:core.history/back"]',
     side: 'left',
     targetSel: null,
     edge: 'end',
@@ -1736,6 +1786,8 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
   // ②c 空 tab：仍有末尾落点线，不会完全没反馈
   await page.locator('#dock-left .dock-tab-add').click()
   await page.waitForTimeout(150)
+  await page.locator('.layer-item').filter({ hasText: '新建空白页签' }).first().click()
+  await page.waitForTimeout(200)
   const empty = await dragPinToSlot({
     sourceSel: '#topbar-pins .pin-btn[data-pin-id="cmd:core.command-palette/show"]',
     side: 'left',
@@ -1747,14 +1799,26 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
   assert(empty.endMark && empty.marks.length === 0, `空槽应保留末尾落点线：${JSON.stringify(empty)}`)
   assert(empty.stackShadow.includes('0px -2px 0px'), `空槽应画末尾线而不是整槽色：${empty.stackShadow}`)
   const emptyTabId = await page.evaluate(() => window.__qua.snapshot().dock.tabs.left.find((t) => t.active)?.id)
-  await page.locator(`#dock-left .dock-tab[data-tab-id="${emptyTabId}"] .dock-tab-close`).click()
+  const emptyTab = page.locator(`#dock-left .dock-tab[data-tab-id="${emptyTabId}"]`)
+  await emptyTab.hover()
+  await page.waitForTimeout(80)
+  await emptyTab.locator('.dock-tab-close').click()
   await page.waitForTimeout(150)
 
-  // ③ 顶栏菜单不再给「移到左/右槽」；顶栏→槽仍走拖拽（默认进小卡区：最后一张顶层小卡之后）
+  // ③ 顶栏菜单给「移到左/中/右区」与「移到左/右槽」；顶栏→槽仍走拖拽（默认进小卡区：最后一张顶层小卡之后）
   await page.locator('#topbar-pins .pin-btn[data-pin-id="cmd:core.journal/today"]').click({ button: 'right' })
   await page.waitForTimeout(150)
   const barRows = await page.locator('.layer-item').allTextContents()
-  assert(!barRows.some((s) => s.includes('移到左槽') || s.includes('移到右槽')), `顶栏菜单不该再有移到槽：${JSON.stringify(barRows)}`)
+  assert(
+    barRows.some((s) => s.includes('移到左侧')) &&
+      barRows.some((s) => s.includes('移到右侧')) &&
+      !barRows.some((s) => s.includes('移到中间')),
+    `中间命令条右键应给移到顶部左侧/右侧，不给当前区移到中间：${JSON.stringify(barRows)}`,
+  )
+  assert(
+    barRows.some((s) => s.includes('移到左槽')) && barRows.some((s) => s.includes('移到右槽')),
+    `顶栏菜单仍保留移到左右槽：${JSON.stringify(barRows)}`,
+  )
   await page.keyboard.press('Escape')
   await page.waitForTimeout(100)
   const todayToSlot = await dragPinToSlot({
@@ -1812,11 +1876,11 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
     `搬走的入口刷新后不得回到顶栏：${JSON.stringify({ topbar: persisted.topbar, trayId })}`,
   )
 
-  // ⑤ 拖回顶栏：右槽无显式图标的快捷卡 → 顶栏右段空白（无图标/无按钮）；左槽命令卡 → 顶栏按钮间隙
+  // ⑤ 拖回顶部入口：右槽无显式图标的快捷卡 → 顶部右侧入口区（默认空）；左槽命令卡 → 顶部左侧按钮间隙
   const rightEmpty = await page.evaluate(
-    () => document.querySelectorAll('#topbar-pins .pin-btn[data-align="right"]').length === 0,
+    () => document.querySelectorAll('#topbar-right-pins .pin-btn').length === 0,
   )
-  assert(rightEmpty, '前置：拖回前顶栏右段空着（没有图标/按钮）')
+  assert(rightEmpty, '前置：拖回前顶部右侧入口区空着（只有 … 添加入口）')
   const plainId = await page.evaluate(() => {
     const b = window.__qua.allBlocks().find((x) => !x.props?._icon && !x.roles.includes('journal'))
     return b?.id ?? ''
@@ -1833,6 +1897,7 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
 
   const backToRight = await dragSlotToBar({
     sourceSel: `#dock-right-stack > .dock-tile[data-card-id="${shKey}"]`,
+    rootId: 'topbar-right-pins',
     pointer: { kind: 'rightEdge' },
   })
   assert(!backToRight.missing, `槽卡片与顶栏落点都要在：${JSON.stringify(backToRight)}`)
@@ -1841,26 +1906,26 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
     `槽卡片起拖时顶栏入口条应临时切落点区，松手后复原：${JSON.stringify({ active: backToRight.activeAttr, cleared: backToRight.clearedAttr })}`,
   )
   assert(
-    backToRight.mark.dropEnd === 'right' && backToRight.mark.hint.includes('顶栏'),
-    `顶栏右段空时悬停应给右段落点与提示：${JSON.stringify(backToRight.mark)}`,
-  )
-  assert(
-    backToRight.mark.caretShown && Math.abs(backToRight.mark.caretX - (backToRight.rootRight - 2)) <= 1,
-    `空段落点线应贴入口条右缘（不裁掉、不错位）：${JSON.stringify({ mark: backToRight.mark, rootRight: backToRight.rootRight })}`,
+    backToRight.mark.caretShown && backToRight.mark.hint.includes('顶栏'),
+    `顶部右侧入口区为空时悬停应给落点线与提示：${JSON.stringify(backToRight.mark)}`,
   )
   assert(backToRight.cleared && backToRight.hintGone, `拖回松手后落点线/提示都要收：${JSON.stringify(backToRight)}`)
   const afterRightBack = await page.evaluate((key) => {
-    const btn = [...document.querySelectorAll('#topbar-pins .pin-btn')].find((b) => b.dataset.pinId === key)
-    return { align: btn?.dataset.align ?? '', kind: btn?.dataset.kind ?? '', count: document.querySelectorAll(`#topbar-pins .pin-btn[data-pin-id="${CSS.escape(key)}"]`).length }
+    const btn = [...document.querySelectorAll('#topbar-right-pins .pin-btn')].find((b) => b.dataset.pinId === key)
+    return {
+      kind: btn?.dataset.kind ?? '',
+      count: document.querySelectorAll(`#topbar-right-pins .pin-btn[data-pin-id="${CSS.escape(key)}"]`).length,
+      inMiddle: document.querySelector(`#topbar-pins .pin-btn[data-pin-id="${CSS.escape(key)}"]`) !== null,
+    }
   }, shKey)
   assert(
-    afterRightBack.count === 1 && afterRightBack.align === 'right' && afterRightBack.kind === 'shortcut',
-    `无显式图标的快捷卡应原样回到顶栏右段（保留 shortcut 类型、不重复）：${JSON.stringify(afterRightBack)}`,
+    afterRightBack.count === 1 && afterRightBack.kind === 'shortcut' && !afterRightBack.inMiddle,
+    `无显式图标的快捷卡应原样回到顶部右侧入口区（保留 shortcut 类型、不重复、不落中间）：${JSON.stringify(afterRightBack)}`,
   )
   const rightAfterBack = await dockKeys('right')
   assert(
     !rightAfterBack.includes(shKey) && rightAfterBack.includes('cmd:core.search/open') && rightAfterBack.includes('trash'),
-    `拖回顶栏是移动不是复制：右槽只摘走那一颗：${JSON.stringify(rightAfterBack)}`,
+    `拖回顶部右侧是移动不是复制：右槽只摘走那一颗：${JSON.stringify(rightAfterBack)}`,
   )
 
   const backToGap = await dragSlotToBar({
@@ -1919,71 +1984,95 @@ await check('T3g 顶栏入口可拖进左/右槽：悬停有提示与落点线�
   assert((await topbarDropActive()) === '', '全部拖拽结束后顶栏入口条必须恢复默认可拖窗状态')
 
   await ctx.close()
-  return `顶栏设置按落点插到左槽上一天之前；整组↔收纳盘整条互转、组内叶子拖出到右槽小卡区且空组消失；重复项 hover 改口且 no-drop、松手 toast；空槽保留末尾线；顶栏菜单不再给移到槽；刷新后布局仍在；槽卡拖回顶栏落点对齐且移动不丢数据`
+  return `顶栏设置按落点插到左槽上一天之前；整组↔收纳盘整条互转、组内叶子拖出到右槽小卡区且空组消失；重复项 hover 改口且 no-drop、松手 toast；空槽保留末尾线；顶栏菜单给三区与槽选项；刷新后布局仍在；槽卡拖回顶部左右区落点对齐且移动不丢数据`
 })
 
-await check('T3h 顶栏按钮与分组右键按所在侧给「移到另一侧」：按钮两侧互切、分组整条搬家；顶栏菜单不再给移到槽', async () => {
+await check('T3h 顶栏按钮与分组右键「移到左/中/右」：三区互切、分组整条搬家并落盘；当前区不给同区选项', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(300)
 
-  const leftId = await page.evaluate(() => {
-    const b = document.querySelector('#topbar-pins .pin-btn:not([data-tray="1"]):not([aria-disabled="true"])[data-align="left"]')
+  const middleId = await page.evaluate(() => {
+    const b = document.querySelector('#topbar-pins .pin-btn:not([data-tray="1"]):not([aria-disabled="true"])')
     return b?.dataset.pinId ?? ''
   })
-  assert(leftId !== '', '前置：顶栏左段应有按钮')
+  assert(middleId !== '', '前置：第二行中间命令条应有按钮')
 
-  await page.locator(`#topbar-pins .pin-btn[data-pin-id="${leftId}"]`).click({ button: 'right' })
+  // 中间 → 顶部左侧：菜单给左/右两区，不给当前「中间」
+  await page.locator(`#topbar-pins .pin-btn[data-pin-id="${middleId}"]`).click({ button: 'right' })
   await page.waitForTimeout(150)
-  const leftRows = await page.locator('.layer-item').allTextContents()
-  assert(leftRows.some((s) => s.includes('移到右侧')), `左段菜单应给移到右侧：${JSON.stringify(leftRows)}`)
+  const midRows = await page.locator('.layer-item').allTextContents()
   assert(
-    !leftRows.some((s) => s.includes('移到左侧') || s.includes('移到左槽') || s.includes('移到右槽')),
-    `左段菜单不该给反向或移到槽：${JSON.stringify(leftRows)}`,
+    midRows.some((s) => s.includes('移到左侧')) && midRows.some((s) => s.includes('移到右侧')),
+    `中间区菜单应给移到左侧/右侧：${JSON.stringify(midRows)}`,
   )
-  await page.locator('.layer-item').filter({ hasText: '移到右侧' }).first().click()
-  await page.waitForTimeout(300)
-  assert(
-    (await page.locator(`#topbar-pins .pin-btn[data-pin-id="${leftId}"][data-align="right"]`).count()) === 1,
-    '按钮应换到右段',
-  )
-
-  await page.locator(`#topbar-pins .pin-btn[data-pin-id="${leftId}"]`).click({ button: 'right' })
-  await page.waitForTimeout(150)
-  const rightRows = await page.locator('.layer-item').allTextContents()
-  assert(rightRows.some((s) => s.includes('移到左侧')), `右段菜单应给移到左侧：${JSON.stringify(rightRows)}`)
-  assert(!rightRows.some((s) => s.includes('移到右侧')), `右段菜单不该再给移到右侧：${JSON.stringify(rightRows)}`)
+  assert(!midRows.some((s) => s.includes('移到中间')), `中间区菜单不该再给移到中间：${JSON.stringify(midRows)}`)
   await page.locator('.layer-item').filter({ hasText: '移到左侧' }).first().click()
   await page.waitForTimeout(300)
+  const inLeft = await page.evaluate((id) => {
+    const sel = `pin-btn[data-pin-id="${CSS.escape(id)}"]`
+    return {
+      left: Boolean(document.querySelector(`#topbar-left-tools .${sel}`)),
+      middle: Boolean(document.querySelector(`#topbar-pins .${sel}`)),
+    }
+  }, middleId)
+  assert(inLeft.left && !inLeft.middle, `按钮应从第二行中间搬到顶部左侧入口区：${JSON.stringify(inLeft)}`)
+
+  // 顶部左侧 → 顶部右侧
+  await page.locator(`#topbar-left-tools .pin-btn[data-pin-id="${middleId}"]`).click({ button: 'right' })
+  await page.waitForTimeout(150)
+  const leftRows = await page.locator('.layer-item').allTextContents()
   assert(
-    (await page.locator(`#topbar-pins .pin-btn[data-pin-id="${leftId}"][data-align="left"]`).count()) === 1,
-    '按钮应换回左段',
+    leftRows.some((s) => s.includes('移到中间')) && leftRows.some((s) => s.includes('移到右侧')),
+    `顶部左侧菜单应给移到中间/右侧：${JSON.stringify(leftRows)}`,
+  )
+  assert(!leftRows.some((s) => s.includes('移到左侧')), `顶部左侧菜单不该给移到当前位置：${JSON.stringify(leftRows)}`)
+  await page.locator('.layer-item').filter({ hasText: '移到右侧' }).first().click()
+  await page.waitForTimeout(300)
+  const rightBtn = {
+    id: middleId,
+    inRight: (await page.locator(`#topbar-right-pins .pin-btn[data-pin-id="${middleId}"]`).count()) === 1,
+    inLeft: (await page.locator(`#topbar-left-tools .pin-btn[data-pin-id="${middleId}"]`).count()) > 0,
+  }
+  assert(rightBtn.inRight && !rightBtn.inLeft, `按钮应搬到顶部右侧入口区：${JSON.stringify(rightBtn)}`)
+
+  // 顶部右侧 → 搬回中间
+  await page.locator(`#topbar-right-pins .pin-btn[data-pin-id="${middleId}"]`).click({ button: 'right' })
+  await page.waitForTimeout(150)
+  const rightRows = await page.locator('.layer-item').allTextContents()
+  assert(
+    rightRows.some((s) => s.includes('移到左侧')) && rightRows.some((s) => s.includes('移到中间')),
+    `顶部右侧菜单应给移到左侧/中间：${JSON.stringify(rightRows)}`,
+  )
+  assert(!rightRows.some((s) => s.includes('移到右侧')), `顶部右侧菜单不该给移到当前位置：${JSON.stringify(rightRows)}`)
+  await page.locator('.layer-item').filter({ hasText: '移到中间' }).first().click()
+  await page.waitForTimeout(300)
+  assert(
+    (await page.locator(`#topbar-pins .pin-btn[data-pin-id="${middleId}"]`).count()) === 1,
+    '按钮应搬回第二行中间命令条',
   )
 
-  await page.locator(`#topbar-pins .pin-btn[data-pin-id="${leftId}"]`).click({ button: 'right' })
+  // 分组整条搬家：中间收组 → 移到顶部右侧 → 刷新仍在该区
+  await page.locator(`#topbar-pins .pin-btn[data-pin-id="${middleId}"]`).click({ button: 'right' })
   await page.waitForTimeout(150)
   await page.locator('.layer-item').filter({ hasText: '收进新分组' }).first().click()
   await page.waitForTimeout(300)
   const trayId = await page.locator('#topbar-pins .pin-btn[data-tray="1"]').first().getAttribute('data-pin-id')
   assert(trayId !== null, '前置：应建出组按钮')
-  assert(
-    (await page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"]`).getAttribute('data-align')) === 'left',
-    '前置：新组在左段',
-  )
   await page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"]`).click({ button: 'right' })
   await page.waitForTimeout(150)
   const trayRows = await page.locator('.layer-item').allTextContents()
-  assert(trayRows.some((s) => s.includes('移到右侧')), `组菜单应给移到右侧：${JSON.stringify(trayRows)}`)
+  assert(trayRows.some((s) => s.includes('移到右侧')), `组菜单应给移到顶部右侧：${JSON.stringify(trayRows)}`)
   await page.locator('.layer-item').filter({ hasText: '移到右侧' }).first().click()
   await page.waitForTimeout(300)
   assert(
-    (await page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"][data-tray="1"][data-align="right"]`).count()) === 1,
-    '组应整条换到右段',
+    (await page.locator(`#topbar-right-pins .pin-btn[data-pin-id="${trayId}"][data-tray="1"]`).count()) === 1,
+    '组应整条搬到顶部右侧入口区',
   )
-  await page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"]`).click({ button: 'right' })
+  await page.locator(`#topbar-right-pins .pin-btn[data-pin-id="${trayId}"]`).click({ button: 'right' })
   await page.waitForTimeout(150)
   const trayRightRows = await page.locator('.layer-item').allTextContents()
-  assert(trayRightRows.some((s) => s.includes('移到左侧')), `换段后组菜单应给移到左侧：${JSON.stringify(trayRightRows)}`)
+  assert(trayRightRows.some((s) => s.includes('移到中间')), `换区后组菜单应给移到中间：${JSON.stringify(trayRightRows)}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(100)
 
@@ -1991,12 +2080,13 @@ await check('T3h 顶栏按钮与分组右键按所在侧给「移到另一侧」
   await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15_000 })
   await page.waitForTimeout(250)
   assert(
-    (await page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"][data-tray="1"][data-align="right"]`).count()) === 1,
-    '组换段后刷新仍在右段',
+    (await page.locator(`#topbar-right-pins .pin-btn[data-pin-id="${trayId}"][data-tray="1"]`).count()) === 1 &&
+      (await page.locator(`#topbar-pins .pin-btn[data-pin-id="${trayId}"]`).count()) === 0,
+    '组换区后刷新仍在顶部右侧入口区',
   )
 
   await ctx.close()
-  return '顶栏按钮按所在侧给移到另一侧并往返；组整条换段且落盘；顶栏菜单不再给移到槽'
+  return '顶栏按钮三区右键互切（左/中/右，不给当前区）并往返；组整条搬家且落盘'
 })
 
 await check('T4 格式随打字继承：粗体末尾接着敲的字仍是粗体、素段末尾敲的字不带格式', async () => {
