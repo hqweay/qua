@@ -1,25 +1,49 @@
 /**
- * 助手的视图开关：同一份会话可以有**两个独立落点**——右槽共享面板与中心「助手」标签页。
+ * 右槽与 AI 助手的统一状态机（纯判据：不碰 DOM 与偏好）。
  *
- * 两个值互不推导：右上角助手按钮只回答「右槽侧面此刻该展开还是收起」，与中心助手标签页
- * 是否存在、是否激活无关；标签页开合由中心 tab 状态层（pages）管理，不在这个判据里。
- * 视图可以同时在两处显示同一会话；关闭一处不得把另一处一并收掉。
- * 侧面可见时 `collapse` 退出助手接管并恢复当前普通页签，保留右槽打开（整个右槽由顶栏右槽开关控制）。
+ * 右槽只有一张脸：关着（`closed`）或普通卡片（`cards`）；助手不是页签，而是叠在右槽
+ * 底态上的一层面板。进入助手时记下当时右槽的底态，退出助手原样恢复：
+ *   · 从关着的槽点助手按钮 → 退出助手回到关槽（不留下空槽）；
+ *   · 从开着的槽（普通卡片）点助手或从槽内面板菜单进入 → 退出助手回到普通卡片；
+ *   · 右槽槽按钮是普通的开/关切换：关掉时助手让位，再开是普通卡片。
+ * 中心「助手」标签页独立于这个状态机，开关它不改变右槽。
  */
-export type AssistantSideAction = 'create' | 'show' | 'collapse'
+export type AssistantSideBase = 'closed' | 'cards'
 
-export interface AssistantSideFacts {
-  session: boolean
-  /** 右槽共享面板此刻真的可见（会话在、侧面板处于展开意图、右槽槽开着） */
-  sideVisible: boolean
-  /** 中心助手标签页状态；列在这里只为表明判据不消费它（独立于右槽开关） */
-  tabOpen?: boolean
-  tabActive?: boolean
+export type AssistantSideState = { active: false } | { active: true; base: AssistantSideBase }
+
+export type AssistantSideCommand =
+  /** 进入助手（用户入口/槽内面板菜单）：`slotVisible` ＝ 此刻右槽是否可见 */
+  | { type: 'open'; slotVisible: boolean }
+  /** 退出助手（退出键/Esc/助手按钮再次点击/配置模型/展开到中心） */
+  | { type: 'close' }
+  /** 同槽切到普通面板/页签：助手让位，右槽保持打开 */
+  | { type: 'yield' }
+  /** 右槽槽按钮切换：助手让位并翻转右槽可见性 */
+  | { type: 'slot-toggle'; slotVisible: boolean }
+
+export interface AssistantSideTransition {
+  state: AssistantSideState
+  /** 需要施加到右槽可见性上的动作；null ＝ 保持现状 */
+  slot: 'open' | 'close' | null
 }
 
-/** 右上角助手按钮/「助手」命令的下一步：侧面可见退出助手接管回当前普通页签（保留右槽打开）；否则无会话先建，有会话则展开。 */
-export function assistantSideToggleAction(f: AssistantSideFacts): AssistantSideAction {
-  if (f.sideVisible) return 'collapse'
-  if (!f.session) return 'create'
-  return 'show'
+export const assistantSideIdle: AssistantSideState = { active: false }
+
+export function assistantSideReduce(state: AssistantSideState, cmd: AssistantSideCommand): AssistantSideTransition {
+  switch (cmd.type) {
+    case 'open':
+      if (state.active) return { state, slot: cmd.slotVisible ? null : 'open' }
+      return {
+        state: { active: true, base: cmd.slotVisible ? 'cards' : 'closed' },
+        slot: 'open',
+      }
+    case 'close':
+      if (!state.active) return { state, slot: null }
+      return { state: assistantSideIdle, slot: state.base === 'closed' ? 'close' : null }
+    case 'yield':
+      return { state: state.active ? assistantSideIdle : state, slot: null }
+    case 'slot-toggle':
+      return { state: assistantSideIdle, slot: cmd.slotVisible ? 'close' : 'open' }
+  }
 }

@@ -206,18 +206,10 @@ export interface PageDeps {
    */
   focusBlock: (blockId: string, offset?: number) => void
   /**
-   * 确保某个侧槽**开着**（已经开着就是 no-op）。
-   *
-   * 只给「显式视图命令」用（如「看属性」）：导航动作（zoom / 打开页 / 点链接）
-   * 不该动它 —— 关掉侧栏是用户明确表态，导航把它拉开等于不认这个表态。
-   */
-  openDock: (side: 'left' | 'right') => void
-  /**
    * 确保某张**派生卡**在某个槽里（已经在就是 no-op；被关掉就放回来）。
    *
-   * 与 `openDock` 分开：开槽是「看这一列」，放卡是「看这张」。给「看属性」这种
-   * 承诺了**具体内容**的命令用——卡被关掉之后只开槽，会得到一个「打开了一个空列」
-   * 的假成功。
+   * 开槽是「看这一列」，放卡是「看这张」：给「看属性」这种承诺了**具体内容**的命令用
+   * ——卡被关掉之后只开槽，会得到一个「打开了一个空列」的假成功。
    */
   ensureDockCard: (side: 'left' | 'right', id: DerivedCardId) => void
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
@@ -277,8 +269,10 @@ export interface ViewDeps {
    * 开关槽取反的是屏幕上的样子，不是落盘那一位——两者在档位期间会分叉。
    */
   axisSlotOpen: (side: 'left' | 'right') => boolean
-  /** 用户在档位期间手动动了某侧槽 ⇒ 以他为准（这一侧脱离档位的强制收起） */
-  noteSlotChanged: (side: 'left' | 'right') => void
+  /** 侧槽开合的唯一写路径（偏好、档位脱离、重画、落盘）；已处于目标状态时 no-op */
+  setDockOpen: (side: 'left' | 'right', open: boolean) => void
+  /** 右槽开关的用户入口：装配层接助手状态机（助手占着时先让位），整条切换由它完成 */
+  toggleRightDock: () => void
   /**
    * 一侧槽里**所有卡**的收起／展开（槽头那颗按钮的状态与落盘都在装配层）。
    * 命令只按侧转发：收起判据（有展开的卡就全收，否则全展开）只许有一份。

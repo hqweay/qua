@@ -61,7 +61,11 @@ import { authoredTextOf } from '../../core/model/model.ts'
 import { batchBudget } from '../../core/ai/recipe.ts'
 import { agentSkillsSnapshot, enabledAgentSkills, type AgentSkillsSnapshot } from '../../core/ai/skills.ts'
 import { t } from '../../core/infra/msg.ts'
-import { assistantSideToggleAction } from '../../core/ai/assistant-place.ts'
+import {
+  assistantSideIdle,
+  assistantSideReduce,
+  type AssistantSideState,
+} from '../../core/ai/assistant-place.ts'
 import {
   applyAiStreamEvent,
   createAssistantStreamState,
@@ -84,7 +88,8 @@ import { applyBatch, type BatchWriter } from './ai-batch-write.ts'
 /** 右槽共享面板与中心助手标签页的装配接口；会话与视图状态只住本模块。 */
 export interface AssistantPlacement {
   dockOpen: () => boolean
-  openDock: () => void
+  /** 设定右槽可见性（同一写路径：偏好、档位脱离、重画与落盘）；不碰助手状态。 */
+  setDockOpen: (open: boolean) => void
   dockHost: () => HTMLElement | null
   /** 打开或激活中心的助手表面 tab；由中心表面回挂 `mountTab` 才挂中心视图 */
   openTab: () => boolean
@@ -374,6 +379,8 @@ export interface AssistantEntry {
   (): void
   /** 顶栏助手按钮/命令：只切右槽共享面板，不关闭、不激活中心助手标签页。 */
   toggle: () => void
+  /** 右槽槽按钮/命令：统一切换右槽可见性，助手接管时先让位（再开是普通卡片）。 */
+  toggleRightSlot: () => void
   /** 在中心标签页打开（同一会话；无会话时先按当前页建会话）。 */
   openInTab: () => void
   /** 中心表面回挂回调：同一会话的中心 tab 独立视图；收起/关闭只销毁这张视图。 */
@@ -382,7 +389,7 @@ export interface AssistantEntry {
   blocksChanged: () => void
   /** 展开/聚焦右槽助手（入口/添加面板/空态启动器同一入口）。 */
   openSide: () => void
-  /** 退出右槽侧面的助手接管：只隐藏助手面板，保留右槽打开与助手状态（不关槽、不丢草稿）。 */
+  /** 同槽切到普通面板/页签：助手让位、右槽保持打开（不是用户退出助手）。 */
   hideSide: () => void
   /** 槽开关/页签状态变化后重算可见状态与窄屏标记。 */
   refresh: () => void
@@ -397,8 +404,8 @@ export function batchEntry(d: Deps): AssistantEntry {
   let state: AssistantSessionsState = normalizeAssistantSessions(d.sessions())
   let activeId: string | null = state.activeId
   const runtimes = new Map<string, SessionRuntime>()
-  /** 右槽共享面板是否展开；与中心助手标签页独立 */
-  let dockMode = false
+  /** 助手占右槽的状态（纯状态机在 core/ai/assistant-place.ts）；与中心助手标签页独立 */
+  let sideState: AssistantSideState = assistantSideIdle
   let dockCard: BatchCard | null = null
   let tabCard: BatchCard | null = null
   let tabHost: HTMLElement | null = null
@@ -449,7 +456,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     if (on) hostEl.dataset.assistant = '1'
     else delete hostEl.dataset.assistant
   }
-  const sideVisible = (): boolean => dockMode && d.placement.dockOpen() && dockCard !== null
+  const sideVisible = (): boolean => sideState.active && d.placement.dockOpen() && dockCard !== null
   const syncBodyAssistant = (): void => {
     const centerActive = tabCard !== null && d.placement.tabActive()
     if (centerActive) document.body.dataset.assistant = 'tab'
@@ -473,8 +480,9 @@ export function batchEntry(d: Deps): AssistantEntry {
     const next = stateOf()
     for (const listener of [...listeners]) listener(next)
   }
-  const ensureDockOpen = (): void => {
-    if (!d.placement.dockOpen()) d.placement.openDock()
+  const applySlot = (slot: 'open' | 'close' | null): void => {
+    if (slot === null) return
+    d.placement.setDockOpen(slot === 'open')
   }
 
   function activeRuntime(): SessionRuntime | undefined {
@@ -916,10 +924,11 @@ export function batchEntry(d: Deps): AssistantEntry {
     closeSideChat(false)
     const hostEl = d.placement.dockHost()
     if (!hostEl) return
-    ensureDockOpen()
+    const step = assistantSideReduce(sideState, { type: 'open', slotVisible: d.placement.dockOpen() })
+    sideState = step.state
+    applySlot(step.slot)
     ensureActiveRuntime()
     if (!dockCard) dockCard = createView()
-    dockMode = true
     setDockAssistant(true)
     dockCard.mountIn(hostEl, 'dock')
     syncBodyAssistant()
@@ -928,19 +937,46 @@ export function batchEntry(d: Deps): AssistantEntry {
   }
 
   /**
-   * 退出右槽助手接管：只隐藏助手、保留右槽打开并恢复当前普通页签/卡片
-   * （左上角退出键、Esc、配置模型都走这条；不关闭整个右槽）。
+   * 退出右槽助手接管（退出键/Esc/配置模型/展开到中心）：按进入助手时的右槽底态恢复
+   * （从关着的槽进来就关槽，从卡片进来回普通卡片）；右槽原有 tab／卡片数据不动。
    */
   function collapseSide(focus = true): void {
     closeSideChat(false)
-    dockMode = false
+    const step = assistantSideReduce(sideState, { type: 'close' })
+    sideState = step.state
     setDockAssistant(false)
     if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
+    applySlot(step.slot)
     syncBodyAssistant()
     if (focus) {
       if (tabCard && d.placement.tabActive()) tabCard.focusView()
       else d.focus()
     }
+    publish()
+  }
+
+  /** 同槽切到普通面板／页签：助手让位、右槽保持打开（新加的卡／页签要留在可见槽里）。 */
+  function hideSideInPlace(): void {
+    closeSideChat(false)
+    sideState = assistantSideReduce(sideState, { type: 'yield' }).state
+    setDockAssistant(false)
+    if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
+    syncBodyAssistant()
+    publish()
+  }
+
+  /** 右槽槽按钮/命令：助手让位后翻转右槽；关槽后再开是普通卡片，不会回到助手。 */
+  function toggleRightSlot(): void {
+    const wasActive = sideState.active
+    const step = assistantSideReduce(sideState, { type: 'slot-toggle', slotVisible: d.placement.dockOpen() })
+    sideState = step.state
+    if (wasActive) {
+      closeSideChat(false)
+      setDockAssistant(false)
+      if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
+    }
+    applySlot(step.slot)
+    syncBodyAssistant()
     publish()
   }
 
@@ -1005,7 +1041,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       return
     }
     ensureActiveRuntime()
-    if (dockMode) collapseSide(false)
+    if (sideState.active) collapseSide(false)
     openInTab()
   }
 
@@ -2797,22 +2833,16 @@ export function batchEntry(d: Deps): AssistantEntry {
   }
 
   const toggle = () => {
-    const action = assistantSideToggleAction({
-      session: activeId !== null || state.sessions.length > 0,
-      sideVisible: sideVisible(),
-    })
-    switch (action) {
-      case 'create':
-        start({ side: true })
-        return
-      case 'collapse':
-        collapseSide()
-        return
-      case 'show':
-        ensureActiveRuntime()
-        expandSide()
-        return
+    if (sideVisible()) {
+      collapseSide()
+      return
     }
+    if (activeId === null && state.sessions.length === 0) {
+      start({ side: true })
+      return
+    }
+    ensureActiveRuntime()
+    expandSide()
   }
 
   const refresh = () => {
@@ -2827,9 +2857,10 @@ export function batchEntry(d: Deps): AssistantEntry {
 
   return Object.assign(entry, {
     toggle,
+    toggleRightSlot,
     openInTab,
     openSide: () => entry(),
-    hideSide: () => collapseSide(false),
+    hideSide: () => hideSideInPlace(),
     mountTab,
     blocksChanged,
     refresh,

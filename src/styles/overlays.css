@@ -2725,7 +2725,7 @@
     grid-template-columns: 0 minmax(0, 1fr) 0;
   }
 }
-/* 助手接管整个右槽：页签条与卡片栈一起隐藏，只显示助手；退出恢复原页签与卡片栈 */
+/* 助手接管整个右槽：页签条与卡片栈一起隐藏，只显示助手；退出助手一并收起右槽，重开右槽恢复原页签与卡片栈 */
 #dock-right[data-assistant='1'] > .dock-tabs,
 #dock-right[data-assistant='1'] > .dock-stack {
   display: none;

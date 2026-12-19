@@ -1589,6 +1589,7 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
     return {
       active: entry.state().sideOpen,
       open: () => entry.openSide(),
+      // 同槽切换到普通面板/页签：只隐藏助手，保留右槽（不是用户关闭助手）
       hide: () => entry.hideSide(),
     }
   },
@@ -4601,6 +4602,19 @@ function materializePendingDay(date: string): void {
 /** 桌面助手入口按钮（装配层装上后由这里持有）。 */
 let assistantToggleEl: HTMLButtonElement | null = null
 
+/**
+ * 侧槽开合的唯一写路径：偏好、档位脱离、重画、落盘都在这一处。
+ * 调用方先判「屏幕可见性是否已是目标」——已处于目标状态时 no-op，不写无变化的设备偏好。
+ */
+const setDockOpen = (side: 'left' | 'right', open: boolean): void => {
+  if (axis.slotOpen(side) === open) return
+  prefs().dock[side].open = open
+  axis.noteSlotChanged(side)
+  applyChrome()
+  scheduleDeviceSave()
+  scheduleBadge()
+}
+
 const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, isFeedView, feedGeometry, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, renameTab, moveTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   loadDocThen: ensureDocsLoaded,
@@ -4630,7 +4644,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   getChrome: () => chrome,
   syncCrumbs: (forceHide) => syncCrumbs(forceHide),
   prefs: () => prefs(),
-  dockOpen: (side) => axis.slotOpen(side),
+  setDockOpen,
   // 「看属性」承诺的是内容而不是一列空槽：卡被关掉之后由这一条放回来
   ensureDockCard: (side, id) => addDerived(side, id),
   openInDock: (id) => openWindow('right', id),
@@ -5256,7 +5270,7 @@ const assistant = batchEntry({
   blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
   placement: {
     dockOpen: () => axis.slotOpen('right'),
-    openDock: () => pageDeps.openDock('right'),
+    setDockOpen: open => setDockOpen('right', open),
     dockHost: () => document.getElementById('dock-right'),
     openTab: () => app.openSurface({ kind: 'utility', id: 'assistant' }),
     closeTab: () => {
@@ -6355,7 +6369,8 @@ const app: App = {
     prefs: () => prefs(),
     applyChrome,
     axisSlotOpen: (side) => axis.slotOpen(side),
-    noteSlotChanged: (side) => axis.noteSlotChanged(side),
+    setDockOpen,
+    toggleRightDock: () => assistant.toggleRightSlot(),
     // 槽头按钮的键盘入口：状态与落盘的家都是 `toggleFoldAll`，命令只按侧转发
     toggleDockFoldAll: (side) => toggleFoldAll(side),
     openDockGallery: (side) => {

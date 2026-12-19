@@ -102,7 +102,7 @@ export interface DockAssistantPanel {
   active: boolean
   /** 展开/聚焦助手（接管右槽；新建空会话由入口闭环负责） */
   open: () => void
-  /** 退出助手接管：只隐藏助手，保留右槽打开并恢复当前普通页签卡片栈 */
+  /** 同槽切到普通面板／页签：助手让位，保留右槽打开并露卡片栈（用户退出助手按进入时底态恢复右槽） */
   hide: () => void
 }
 
@@ -1142,7 +1142,7 @@ export function setupDocks(deps: DocksDeps) {
     return undefined
   }
 
-  /** 普通页签激活：助手接管右槽时先退出助手，保留右槽打开与助手状态再切页签 */
+  /** 普通页签激活：助手接管右槽时先让位，保留右槽打开与助手状态再切页签 */
   function activateSlotCardsTab(side: 'left' | 'right', id: string): void {
     const slot = slotOf(side)
     if (!slot.tabs.some((t) => t.id === id)) return

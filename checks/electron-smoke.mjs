@@ -3458,6 +3458,8 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     const layoutBefore = await readLayout()
     const sameRight = (l) => l.rightState === layoutBefore.rightState
       && JSON.stringify(l.rightTabs) === JSON.stringify(layoutBefore.rightTabs) && JSON.stringify(l.rightCards) === JSON.stringify(layoutBefore.rightCards)
+    const sameRightContent = (l) => JSON.stringify(l.rightTabs) === JSON.stringify(layoutBefore.rightTabs)
+      && JSON.stringify(l.rightCards) === JSON.stringify(layoutBefore.rightCards)
     assert(layoutBefore.rightState !== 'closed' && layoutBefore.columnCount === 3
       && layoutBefore.rightTabs.length > 0 && layoutBefore.rightCards.length > 0 && layoutBefore.tabsVisible
       && layoutBefore.stackVisible && layoutBefore.rightToggleVisible && layoutBefore.rightToggleExpanded === 'true',
@@ -3634,9 +3636,9 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     const collapsed = await readLayout()
     assert(near(collapsed.app.width, layoutBefore.app.width) && near(collapsed.editor.width, layoutBefore.editor.width) && near(collapsed.center.width, layoutBefore.center.width) && near(collapsed.right.width, layoutBefore.right.width),
       `退出后 #app/正文/中心列/右槽宽度应原样恢复：${JSON.stringify({ app: collapsed.app.width, editor: collapsed.editor.width, center: collapsed.center.width, right: collapsed.right.width, before: { app: layoutBefore.app.width, editor: layoutBefore.editor.width, center: layoutBefore.center.width, right: layoutBefore.right.width } })}`)
-    assert(collapsed.tabsDisplay !== 'none' && collapsed.tabsVisible && collapsed.stackDisplay !== 'none' && collapsed.stackVisible
+    assert(collapsed.rightState === 'open' && collapsed.dockVisibility !== 'hidden' && collapsed.tabsVisible && collapsed.stackVisible
       && collapsed.rightToggleExpanded === 'true' && sameRight(collapsed),
-      'Esc 退出助手后右槽应保持打开、页签条与普通卡片栈恢复原样（不动右槽 tab/卡片/开合状态）')
+      `Esc 退出助手应回到进入前的普通卡片（右槽保持打开、不动 tab/卡片状态）：${JSON.stringify({ state: collapsed.rightState, vis: collapsed.dockVisibility, tabs: collapsed.tabsVisible, stack: collapsed.stackVisible, toggle: collapsed.rightToggleExpanded })}`)
     assert(collapsed.focusInEditor && collapsed.sameInstance && await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore && await app.evaluate(() => globalThis.assistantCalls.length === 1 && globalThis.probeCalls === 0), 'Esc 退出应还焦点正文且不重建实例/写块/发请求')
 
     await topOpen()
@@ -3657,6 +3659,7 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     assert(await body.evaluate((el) => el.scrollTop) === scrollDocked, '展开点击出处返回侧栏应恢复原滚动位置')
     await expectPreserved('展开点击出处返回')
     await exitBtn()
+    assert((await readLayout()).rightState === 'open', '从开着普通卡片的右槽进入助手，退出后应回到普通卡片')
 
     await page.locator('#dock-right-collapse').click()
     await page.waitForFunction(() => document.body.dataset.dockRight === 'closed')
@@ -3678,15 +3681,28 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
 
     await exitBtn()
     const restoredClosed = await readLayout()
-    assert(restoredClosed.rightState === 'open' && restoredClosed.dockVisibility !== 'hidden'
-      && restoredClosed.tabsDisplay !== 'none' && restoredClosed.tabsVisible
-      && restoredClosed.stackDisplay !== 'none' && restoredClosed.stackVisible
-      && restoredClosed.rightToggleExpanded === 'true'
-      && restoredClosed.hidden === true && restoredClosed.view === 'dock',
-      '退出助手后右槽应保持打开、页签条与普通卡片栈恢复（不回到关闭态）')
-    assert(near(restoredClosed.right.width, layoutBefore.right.width) && near(restoredClosed.center.width, layoutBefore.center.width)
-      && near(restoredClosed.app.width, layoutBefore.app.width) && sameRight(restoredClosed),
-      '退出助手后右槽/中心列宽度、原卡片与 tab 应恢复为打开态')
+    assert(restoredClosed.rightState === 'closed' && restoredClosed.dockVisibility === 'hidden'
+      && restoredClosed.rightToggleExpanded === 'false' && !restoredClosed.tabsVisible && !restoredClosed.stackVisible
+      && restoredClosed.hidden === true && restoredClosed.view === 'dock' && sameRightContent(restoredClosed),
+      `退出助手后右槽应一并收起，原页签/卡片数据保留（不恢复为打开态）：${JSON.stringify({ state: restoredClosed.rightState, vis: restoredClosed.dockVisibility, toggle: restoredClosed.rightToggleExpanded, tabs: restoredClosed.tabsVisible, stack: restoredClosed.stackVisible, hidden: restoredClosed.hidden, view: restoredClosed.view, same: sameRightContent(restoredClosed) })}`)
+    assert(near(restoredClosed.center.width, layoutClosed.center.width) && near(restoredClosed.app.width, layoutBefore.app.width),
+      '退出助手收起右槽后中心列宽度回到关闭右槽时的布局')
+
+    // 槽按钮在助手接管时先让助手让位并关槽；再开是普通卡片，不会回到助手
+    await assistantEntry.click()
+    await waitHidden(false)
+    await page.locator('#dock-right-collapse').click()
+    await waitHidden(true)
+    await page.waitForFunction(() => document.body.dataset.dockRight === 'closed')
+    const slotClosed = await readLayout()
+    assert(slotClosed.rightState === 'closed' && slotClosed.dockVisibility === 'hidden' && slotClosed.hidden === true && sameRightContent(slotClosed),
+      '助手接管时点槽按钮应关闭右槽并让助手让位')
+    await page.locator('#dock-right-collapse').click()
+    await page.waitForFunction(() => document.body.dataset.dockRight === 'open')
+    await page.waitForTimeout(80)
+    const slotReopened = await readLayout()
+    assert(slotReopened.rightState === 'open' && slotReopened.tabsVisible && slotReopened.stackVisible && slotReopened.hidden === true && sameRight(slotReopened),
+      '槽按钮再开右槽应显示普通卡片而不是回到助手')
 
     await topOpen()
     await page.setViewportSize({ width: 340, height: 540 })
@@ -3804,7 +3820,7 @@ await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还�
     assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore, '窄窗定位引文仍不能写入块')
     assert(await app.evaluate(() => globalThis.assistantCalls.length === 1 && globalThis.probeCalls === 0), '全流程只允许一次受控问答且不得触发真实探测')
     assert(!errors.length, errors.join(' | '))
-    return `助手接管整个右槽时页签条与卡片栈隐藏、#app 宽 1440 保持、单实例无第四列；展开到中心列限宽 800、返回原位、Esc 分层与 IME 忽略、左上角退出回当前普通页签且右槽保持打开；原右槽已开时保持打开、已关时开助手会经右槽开关重新打开且退出后保持打开；引用/草稿/材料/对话保留且无额外请求或写入；340 窄窗占满可操作、定位出处后原笔记可见；截图：${shotDir}`
+    return `助手接管整个右槽时页签条与卡片栈隐藏、#app 宽 1440 保持、单实例无第四列；展开到中心列限宽 800、返回原位、Esc 分层与 IME 忽略、左上角退出与 Esc 退出助手回到进入前底态（开着普通卡片回卡片、关着槽则关槽）；槽按钮在助手接管时先让助手让位关槽、再开是普通卡片；引用/草稿/材料/对话保留且无额外请求或写入；340 窄窗占满可操作、定位出处后原笔记可见；截图：${shotDir}`
   } finally {
     await app.close().catch(() => {})
   }
