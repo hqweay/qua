@@ -7,6 +7,7 @@
  */
 import {
   blockIdsOf,
+  bodyVisible,
   flatten,
   hasBody,
   isDividerBlock,
@@ -515,9 +516,10 @@ export class BlockSelection {
     if (!next) return 'stop'
     const reachable = this.caretReachable(next)
     const loc = locate(this.ed.doc, next)
-    const forcedOffset = loc ? verticalCaretOffset(loc.block) : null
+    const folded = !bodyVisible(this.ed.doc, next)
+    const forcedOffset = loc ? verticalCaretOffset(loc.block, { folded, dir }) : null
     const handOff = fromIsland || wasSelected
-    // 分割线只有一个可写位（说明末尾）：两个方向、光标/选区交回都落这里，不走原生也不能按方向分首尾
+    // 分割线只有一个可写位（说明末尾）；折叠块向上回行首：所有入口统一读同一份落点，不走原生
     if (forcedOffset !== null && this.caretSlotReady(next)) {
       if (handOff) {
         this.blockSel = null
