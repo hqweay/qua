@@ -45696,7 +45696,7 @@ await check('T357b 导图节点：视图身体／大纲子树／聚焦／标签�
   await page.locator(`${nodeSel(ids.focusNode)} .vm-node-focus`).click()
   await page.waitForTimeout(450)
   const focused = await page.evaluate(
-    ({ id, child, scope }) => {
+    ({ child, scope }) => {
       const root = document.querySelector(scope)
       const roots = [...(root?.querySelectorAll('.vm-node[data-depth="0"]') ?? [])].map((n) => n.dataset.blockId)
       return {
@@ -45705,7 +45705,7 @@ await check('T357b 导图节点：视图身体／大纲子树／聚焦／标签�
         exitHidden: root?.querySelector('.vm-focus-exit')?.hidden ?? null,
       }
     },
-    { id: ids.focusNode, child: ids.focusChild, scope },
+    { child: ids.focusChild, scope },
   )
   assert(focused.roots.length === 1 && focused.roots[0] === ids.focusNode, `聚焦后根应换成被聚焦节点：${JSON.stringify(focused)}`)
   assert(focused.childNode, `聚焦后子块仍按导图节点展示：${JSON.stringify(focused)}`)

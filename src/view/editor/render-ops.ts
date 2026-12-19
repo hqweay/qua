@@ -36,6 +36,9 @@ import {
   blockLabel,
   tagIdsOf,
   makeDyeResolver,
+  resolveRef,
+  resolveEmbed,
+  isEmbedBlock,
   walkForest,
   type Block,
   type DeriveStamp,
@@ -165,6 +168,39 @@ export class RenderOps {
   }
 
   /**
+   * 跨块派生**呈现**的签名：行自己没变，但别处改了会让这一行的 DOM 必须重画——
+   * 引用目标的解析态／名字／色／脸、露面源是否还在、摘录出处、行尾引用数与冲突数。
+   * 只算这一行真正用到的派生（不是全库修订号）：普通行零引用时几乎零成本。
+   */
+  private crossBlockKey(block: Block): string {
+    const find = (id: string) => this.ed.store.find(id)
+    const parts: string[] = []
+    for (const r of block.content) {
+      if (r.t !== 'ref') continue
+      const v = resolveRef(find, r)
+      const meta = v.state === 'resolved' ? this.refMetaOf(r.to ?? '') : undefined
+      parts.push(
+        `r:${r.id}:${v.label}:${v.state}:${v.kind ?? ''}:${v.color ?? ''}:${v.icon ?? ''}:${v.ownIcon ?? ''}:${v.repIcon ?? ''}:${v.fields ? 1 : 0}:${meta?.fields ? 1 : 0}:${meta?.repIcon ?? ''}`,
+      )
+    }
+    if (isEmbedBlock(block)) {
+      const res = resolveEmbed(block, find)
+      parts.push(`e:${res.status}${res.status === 'ok' ? `:${res.target.id}:${blockLabel(res.target, find)}` : ''}`)
+    }
+    const cite = citeChipOf(block, this.ed.store.index)
+    if (cite) parts.push(`c:${cite.blockId}:${cite.label}:${cite.context}:${cite.dangling ? 1 : 0}`)
+    const refs = refSourcesOf(this.ed.badgeSourcesOf(block.id))
+    if (refs.total > 0) {
+      parts.push(
+        `b:${refs.total}:${refs.rows.map((x) => `${x.from}:${x.count}:${x.kinds.join(',')}`).join(';')}`,
+      )
+    }
+    const conflicts = entriesOf(block).length
+    if (conflicts > 0) parts.push(`x:${conflicts}`)
+    return parts.join('|')
+  }
+
+  /**
    * 这一行的渲染输入（决定 `.left`／编号／`data-has-children`／引述组尾／单块占位／
    * 折叠态／上下文与来源说明／跨块派生外观）。内容与 props 引用另记在 `rowRefs`。
    */
@@ -205,6 +241,7 @@ export class RenderOps {
       this.ed.docHeadingOffset,
       this.deriveLooksKey(),
       this.tagChipsKey(r.block),
+      this.crossBlockKey(r.block),
     ].join('|')
   }
 
@@ -1569,15 +1606,18 @@ export class RenderOps {
    * 块标）保持同一个节点，不被摘下来重装；`el` 自己也不离档。
    */
   private adoptRowContent(el: HTMLElement, nextEl: HTMLElement): void {
-    for (const prop of ['--depth', '--quote-depth', '--callout-c']) {
-      const v = nextEl.style.getPropertyValue(prop)
-      if (v) el.style.setProperty(prop, v)
-      else el.style.removeProperty(prop)
+    /**
+     * 行根属性整批跟新鲜行对齐：内容变会翻转的不只正文（空名字图片行会藏起
+     * `data-name-hidden`、`data-row-chrome` 跟着变），写死白名单漏一个就静默停在旧态。
+     * `class` 由外层管理，`data-caret` 由 `markCaret` 每帧按焦点重打。
+     */
+    for (const a of [...el.attributes]) {
+      if (a.name === 'class' || a.name === 'data-caret') continue
+      if (!nextEl.hasAttribute(a.name)) el.removeAttribute(a.name)
     }
-    for (const k of ['data-depth', 'data-quote', 'data-callout', 'data-quote-line', 'data-quote-head', 'data-divider-empty']) {
-      const v = nextEl.getAttribute(k)
-      if (v === null) el.removeAttribute(k)
-      else el.setAttribute(k, v)
+    for (const a of [...nextEl.attributes]) {
+      if (a.name === 'class') continue
+      if (el.getAttribute(a.name) !== a.value) el.setAttribute(a.name, a.value)
     }
     const kept = el.querySelector<HTMLElement>(':scope > .left')
     const nextLeft = nextEl.querySelector<HTMLElement>(':scope > .left')

@@ -811,15 +811,25 @@ function viewEvents(
        * 失败（目标读不到）不重试：否则每次重画都发一批同样的请求。
        */
       const pointer = readEmbed(block)
-      const target = pointer ? blocks.find(pointer.block) : undefined
       const targetId = pointer?.block
-      // 目标还不在内存（或只是裸块）⇒ 先补子树/补块；已删的目标不读
-      if (targetId && !(target && isDeleted(target)) && (!target || !blocks.childrenKnown(targetId))) {
+      // 快照里软删的块已不在可见索引（`find` 返回 undefined）——别把它当成「还没加载」去补读
+      const targetAll = targetId ? blocks.index.all.get(targetId) : undefined
+      const deleted = Boolean(targetAll && isDeleted(targetAll))
+      const loaded = targetId ? blocks.isLoaded(targetId) : false
+      // 整库模式没有「未加载」：索引里没有就是真没有（删了或从未存在），不补读
+      // 工作集模式：目标还不在内存（或只是裸块）⇒ 先补子树/补块
+      if (
+        targetId &&
+        !deleted &&
+        (blocks.partial || loaded) &&
+        (!loaded || !blocks.childrenKnown(targetId))
+      ) {
         const key = `${block.id}\u0000${targetId}`
         if (!embedSubtreeLoads.has(key)) {
           embedSubtreeLoads.add(key)
           deps.loadDocThen([targetId], () => {
-            if (blocks.childrenKnown(targetId)) embedSubtreeLoads.delete(key)
+            // 成功＝已加载且子树读全；失败或目标已删保留标记，不重试（否则回落成无限重画）
+            if (blocks.isLoaded(targetId) && blocks.childrenKnown(targetId)) embedSubtreeLoads.delete(key)
             repaintBlock(block.id)
           })
         }
@@ -1057,16 +1067,20 @@ function viewEvents(
           /** **定义块／标签的正文投影**：与查询体同一扇门、同一缓存纪律（见上面 `defBodies`） */
           defBody: bodies?.defBody ?? ((block: Block, into: HTMLElement) => defBodies(block, into)),
           /**
-           * **主体行下的管理档**：与上面三支**同一扇门**——只有「块的真实位置」挂它，
-           * 镜像／查询结果／挂载区／单元格在构造上就没有这条回调（不是运行时判 visited）。
-           * 「哪一行画」由 `view` 按 `focusRootOf` 判：单主体屏的根行。
+           * **主体行下的管理档**：只给「块的真实位置」（`inlineViewBodies`）。
+           * 卡片子树编辑岛只借了宿主面的身体缓存（`bodies`），它画的是卡片投影的同一份
+           * 行集，不是单主体屏——挂上管理档会退回「声明/自有」整段，卡片高度当场跳。
            */
-          manageProps: (block: Block, into: HTMLElement) => manageBodies(block, into),
-          /**
-           * 管理档的行数（估高）：与挂载那一份同一个 `planManageFields`。
-           * 同一扇门给：内层编辑器没有管理档，就不该按它有来估高。
-           */
-          manageRows: (id: string) => manageRowsOf(id),
+          ...(inlineViewBodies
+            ? {
+                manageProps: (block: Block, into: HTMLElement) => manageBodies(block, into),
+                /**
+                 * 管理档的行数（估高）：与挂载那一份同一个 `planManageFields`。
+                 * 同一扇门给：内层编辑器没有管理档，就不该按它有来估高。
+                 */
+                manageRows: (id: string) => manageRowsOf(id),
+              }
+            : {}),
         }
       : {}),
     /**
