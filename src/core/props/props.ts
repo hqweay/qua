@@ -1351,7 +1351,10 @@ export function declareField(owner: Block, propId: string): boolean {
 export function undeclareField(owner: Block, propId: string): boolean {
   const ids = declaredFieldIds(owner)
   if (!ids.includes(propId)) return false
-  const props: BlockProps = { ...(owner.props ?? {}), [FIELD_DEFS_PROP]: ids.filter((id) => id !== propId) }
+  const props: BlockProps = { ...(owner.props ?? {}) }
+  const nextDefs = ids.filter((id) => id !== propId)
+  if (nextDefs.length === 0) delete props[FIELD_DEFS_PROP]
+  else props[FIELD_DEFS_PROP] = nextDefs
   // 提名跟着声明走：摘掉声明的同一笔把提名一并摘除，不留悬空指针给读方猜
   if (representativeOf(owner) === propId) delete props[REPRESENTATIVE_PROP]
   // 隐藏也跟声明走：声明没了，子集必须一起死；否则重新声明会静默复活一个旧状态
@@ -1762,8 +1765,27 @@ export function setValue(block: Block, propId: string, value: unknown): void {
   // 引擎属性只读：值由引擎记账，写入没有语义（静默 no-op ⇒ 零 op、不进撤销）
   if (isEngineProp(propId)) return
   const prev = block.props?.[propId]
-  block.props = { ...(block.props ?? {}), [propId]: value }
-  if (!sameValue(prev, value)) block.modified = Date.now()
+  let next = value
+  // 自定义多值字段是「值唯一的集合」：元素格以值作身份，重复项无法独立寻址；
+  // 空数组与缺席同形（落盘零行）——两处都收在写入口，模型状态才是元素格的投影。
+  if (
+    !propId.startsWith('_') &&
+    Array.isArray(value) &&
+    value.every((x) => typeof x === 'string' || typeof x === 'number')
+  ) {
+    const uniq = [...new Set(value)]
+    if (uniq.length === 0) {
+      const props = { ...(block.props ?? {}) }
+      delete props[propId]
+      if (Object.keys(props).length === 0) delete block.props
+      else block.props = props
+      if (!sameValue(prev, undefined)) block.modified = Date.now()
+      return
+    }
+    next = uniq
+  }
+  block.props = { ...(block.props ?? {}), [propId]: next }
+  if (!sameValue(prev, next)) block.modified = Date.now()
 }
 
 /**

@@ -25,12 +25,18 @@ import type { Op, BlockPatch } from '../kb/types.ts'
 import { CONFLICTS_PROP } from '../model/model.ts'
 import { canCarryContent } from '../model/types.ts'
 import {
+  PROP_ELEM_SET,
+  RECORD_SET_PROPS,
   applyElemCells,
+  applyRecordElemCells,
   parseElemKey,
   propOfSetName,
+  scalarElemId,
   scalarKey,
   type CellValue,
+  type ElemValue,
 } from './cells.ts'
+import { ordsBetween } from '../model/order.ts'
 import { entriesOf, foldConflictCells, parseConflictKey } from './conflicts.ts'
 import type { ContentValue, PlaceValue } from './pack.ts'
 import { blockIdOf } from './pack.ts'
@@ -45,10 +51,10 @@ export interface LocalBlock {
 export interface Translated {
   ops: Op[]
   /**
-   * 集合属性折回后的新数组（调用方据此更新本地模型／落库）。
-   * 键是 `块 id`，值是 `属性名 → 新数组`。
+   * 集合/多值属性折回后的新值（调用方据此更新本地模型／落库）。
+   * 键是 `块 id`，值是 `属性名 → 新值`。
    */
-  setProps: Map<string, Map<string, string[]>>
+  setProps: Map<string, Map<string, unknown>>
 }
 
 /**
@@ -66,7 +72,7 @@ export function cellsToOps(
   cells: readonly CellValue[],
   lookup: (id: string) => LocalBlock,
 ): Translated {
-  const setProps = new Map<string, Map<string, string[]>>()
+  const setProps = new Map<string, Map<string, unknown>>()
   /** 按块分组，且记住每块先要什么 */
   const byBlock = new Map<string, CellValue[]>()
   for (const c of cells) {
@@ -150,6 +156,8 @@ export function cellsToOps(
 
     /** ④ 属性与集合元素 */
     const sets = new Map<string, CellValue[]>()
+    const dynamic = new Map<string, CellValue[]>()
+    const scalarCells = new Map<string, CellValue>()
     const conflictCells: CellValue[] = []
     for (const c of list) {
       // 冲突格先摘出来：它们不是普通属性格，要按「每条一个元素」折回 `_conflicts` 数组
@@ -159,16 +167,49 @@ export function cellsToOps(
       }
       const elem = parseElemKey(c.key)
       if (elem) {
-        const list = sets.get(elem.setName)
-        if (list) list.push(c)
-        else sets.set(elem.setName, [c])
+        if (elem.setName === PROP_ELEM_SET && elem.prop !== undefined) {
+          const bucket = dynamic.get(elem.prop)
+          if (bucket) bucket.push(c)
+          else dynamic.set(elem.prop, [c])
+        } else {
+          const bucket = sets.get(elem.setName)
+          if (bucket) bucket.push(c)
+          else sets.set(elem.setName, [c])
+        }
         continue
       }
       const name = propNameOf(c.key)
       if (name === null) continue
-      // `p:<name>` 是标量属性；值 `undefined` ＝ 这一格被删
-      if (c.value === undefined) ops.push({ e: 'prop', block: id, name, op: 'delete', at: atOf(c) })
-      else ops.push({ e: 'prop', block: id, name, op: 'set', value: c.value, at: atOf(c) })
+      scalarCells.set(name, c)
+    }
+
+    /** 系统标量格（没有拆成元素格的那些属性）：直接写整值 */
+    for (const [name, c] of scalarCells) {
+      if (!name.startsWith('_')) continue
+      ops.push(propOp(id, name, c.value, atOf(c)))
+    }
+
+    /**
+     * **自定义多值属性折回**：元素格是主形状，标量格是单值/旧形状/并发翻转时的候选。
+     * 两种一起折，规则与到达顺序无关（见 `foldCustomProp`）。
+     */
+    const handledCustom = new Set<string>()
+    for (const [name, c] of scalarCells) {
+      if (name.startsWith('_')) continue
+      handledCustom.add(name)
+      const next = foldCustomProp(block?.props?.[name], dynamic.get(name) ?? [], c)
+      ops.push(propOp(id, name, next, atOf(c)))
+      const perBlock = setProps.get(id)
+      if (perBlock) perBlock.set(name, next)
+      else setProps.set(id, new Map([[name, next]]))
+    }
+    for (const [name, elemCells] of dynamic) {
+      if (handledCustom.has(name)) continue
+      const next = foldCustomProp(block?.props?.[name], elemCells, undefined)
+      ops.push(propOp(id, name, next, latestAt(elemCells)))
+      const perBlock = setProps.get(id)
+      if (perBlock) perBlock.set(name, next)
+      else setProps.set(id, new Map([[name, next]]))
     }
 
     /**
@@ -184,22 +225,133 @@ export function cellsToOps(
     }
 
     /**
-     * **集合元素折回数组**：一格元素在不在，要整组一起折——单独发「加 t2」写不出数组。
+     * **集合／记录元素折回数组**：一格元素在不在，要整组一起折——单独发「加 t2」写不出数组。
      * 这里发的是**整组替换**的 `prop.set`：数组属性在模型里只有一个格，
      * 但同步的粒度是元素格（见 `cells.ts` 的判据）；折回是这条边界的唯一出口。
      */
     for (const [setName, elemCells] of sets) {
       const name = propOfSetName(setName)
       if (name === null) continue
-      const current = readSet(block, name)
-      const next = applyElemCells(current, elemCells)
-      ops.push(foldBackOp(id, name, next, atOf(elemCells[0]!)))
-      const perBlock = setProps.get(id)
-      if (perBlock) perBlock.set(name, next)
-      else setProps.set(id, new Map([[name, next]]))
+      const legacy = legacyArrayOf(scalarCells.get(name))
+      const at = latestAt(legacy ? [...elemCells, scalarCells.get(name)!] : elemCells)
+      if (RECORD_SET_PROPS[name] !== undefined) {
+        const current = Array.isArray(block?.props?.[name]) ? (block.props![name] as unknown[]) : []
+        const next = applyRecordElemCells(name, legacy ? [...current, ...legacy] : current, elemCells)
+        ops.push(foldBackOp(id, name, next, at))
+        recordSetProp(setProps, id, name, next)
+      } else {
+        const current = readSet(block, name)
+        const base = legacy ? [...current, ...legacy.filter((x): x is string => typeof x === 'string')] : current
+        const next = applyElemCells(base, elemCells)
+        ops.push(foldBackOp(id, name, next, at))
+        recordSetProp(setProps, id, name, next)
+      }
     }
   }
   return { ops, setProps }
+}
+
+/** 统一把折回结果写进 `setProps`（调用方据它更新本地模型） */
+function recordSetProp(out: Map<string, Map<string, unknown>>, id: string, name: string, value: unknown): void {
+  const perBlock = out.get(id)
+  if (perBlock) perBlock.set(name, value)
+  else out.set(id, new Map([[name, value]]))
+}
+
+/** 同一批格可能同时含元素与旧形状标量：取最晚的时刻 */
+function latestAt(cells: readonly CellValue[]): number {
+  let at = 0
+  for (const c of cells) {
+    const wall = c.v.hlc.wall
+    if (wall > at) at = wall
+  }
+  return at
+}
+
+/** 旧版本发来的整值数组标量格（只用于迁移期混合批次，不改新形状） */
+function legacyArrayOf(cell: CellValue | undefined): unknown[] | null {
+  return cell !== undefined && Array.isArray(cell.value) ? (cell.value as unknown[]) : null
+}
+
+/**
+ * **自定义多值属性的折回**（唯一出口）：元素格是主形状，标量格是单值／旧形状／
+ * 基数翻转并发时的候选。顺序与到达顺序无关：元素按 `(ord, 身份)` 排，混入的标量值
+ * 固定在最小序位 `'0'`，两边以任意顺序收到同一组格都得到同一份数组。
+ */
+function foldCustomProp(
+  cur: unknown,
+  elemCells: readonly CellValue[],
+  scalarCell: CellValue | undefined,
+): unknown {
+  const curIsArray = Array.isArray(cur)
+  const curArr = curIsArray ? cur : []
+  let legacyArr: unknown[] | null = null
+  let scalarCandidate: unknown
+  let scalarTouched = false
+  if (scalarCell !== undefined) {
+    scalarTouched = true
+    if (Array.isArray(scalarCell.value)) {
+      legacyArr = scalarCell.value as unknown[]
+      if (elemCells.length === 0) return legacyArr.length === 0 ? undefined : legacyArr
+    } else if (scalarCell.value === undefined) {
+      // 旧标量格的删除：没有同批元素格时它就是「整格清掉」；带元素格时是旧形状退场，元素说了算
+      if (elemCells.length === 0) return undefined
+    } else if (scalarCell.value !== null) {
+      scalarCandidate = scalarCell.value
+    }
+  } else if (!curIsArray && cur !== undefined && cur !== null) {
+    scalarCandidate = cur
+  }
+  const live = new Map<string, { item: unknown; ord: string }>()
+  const seed = legacyArr ? [...curArr, ...legacyArr] : curArr
+  const seedOrds = ordsBetween(null, null, seed.length)
+  seed.forEach((item, i) => {
+    const eid = scalarElemId(item)
+    if (!live.has(eid)) live.set(eid, { item, ord: seedOrds[i]! })
+  })
+  for (const c of elemCells) {
+    const parsed = parseElemKey(c.key)
+    if (!parsed) continue
+    const eid = parsed.elem
+    const raw = c.value
+    if (raw === undefined || raw === null) {
+      live.delete(eid)
+      continue
+    }
+    if (typeof raw !== 'object') continue
+    const ev = raw as ElemValue
+    if (ev.present) {
+      let item = ev.item
+      if (item === undefined) {
+        try {
+          item = JSON.parse(eid) as unknown
+        } catch {
+          item = undefined
+        }
+      }
+      if (typeof item !== 'string' && typeof item !== 'number') continue
+      live.set(eid, { item, ord: typeof ev.ord === 'string' && ev.ord !== '' ? ev.ord : eid })
+    } else {
+      live.delete(eid)
+    }
+  }
+  if (scalarCandidate !== undefined) {
+    const eid = scalarElemId(scalarCandidate)
+    if (!live.has(eid)) live.set(eid, { item: scalarCandidate, ord: '0' })
+  }
+  const present = [...live.entries()].sort(([ae, av], [be, bv]) =>
+    av.ord !== bv.ord ? (av.ord < bv.ord ? -1 : 1) : ae < be ? -1 : ae > be ? 1 : 0,
+  )
+  if (present.length === 0) return undefined
+  if (scalarTouched && scalarCandidate !== undefined && present.length === 1) return present[0]![1].item
+  if (!curIsArray && elemCells.length === 0 && present.length === 1) return present[0]![1].item
+  return present.map(([, v]) => v.item)
+}
+
+/** `p:<name>` 的整值写入／删除 */
+function propOp(id: string, name: string, value: unknown, at: number): Op {
+  if (value === undefined) return { e: 'prop', block: id, name, op: 'delete', at }
+  return { e: 'prop', block: id, name, op: 'set', value, at }
 }
 
 /** `b:<id>#p:<name>` → 属性名；不是属性格 ⇒ `null` */
@@ -212,19 +364,16 @@ function propNameOf(key: string): string | null {
 }
 
 /**
- * **折回空集 ⇒ 删键，不写 `[]`**（「整组即事实」那一族属性折回的同一出口）。
+ * **折回空集 ⇒ 删键，不写 `[]`**（属性袋不留空壳：键直接摘掉）。
  *
- * 本地清空走的是 `clearProp` / `setTags([])` 那一族（属性袋不留空壳：键直接摘掉），
- * 而折回若写 `_tags: []`，两台设备的块就一个「键在、值是空数组」、一个「键不在」——
- * **功能等价、指纹不等价**，而指纹是收敛判据。
+ * 本地清空走的是 `clearProp`／`setTags([])`／移除最后一项写 `undefined` 那一族；
+ * 落盘 `propRows` 也把空数组写成零行（重载后键不在）。折回若写 `[]`，两台设备就
+ * 一个「键在、值是空数组」、一个「键不在」——功能等价、指纹不等价。
+ * 实测（2026-12-03）：两台建好基线后，一端 `setTags(id, [])`，另一端拉到的是
+ * `{_tags: []}`，`forestFingerprint` 两边不等。
  *
- * ⚠️ **只对「整组即事实」的属性成立**：`_tags`／`_lists`／`_aliases`／`_conflicts`。
- *    它们的本地写路径把「空」当「没有」，所以空数组与键缺席必须同形。
- *    实测（2026-12-03）：两台建好基线后，一端 `setTags(id, [])`，另一端拉到的是
- *    `{_tags: []}`，`forestFingerprint` 两边不等。
- * ⚠️ **别把这条推广到自定义多值字段**：`tx.setProp(id, propId, [])` 是合法写入，
- *    模型里**允许**存在 `{自定义属性: []}`（实测），那是「有值，值是空列表」。
- *    把它们也删键，等于替用户抹掉一次显式清空。
+ * 自定义多值字段的折回也收进这条规范形（`cellsOfBlock` 的数组值同样不产格）；
+ * 直接 `tx.setProp(id, propId, [])` 只在内存里短暂可存在，落盘即无。
  */
 function foldBackOp(id: string, name: string, next: readonly unknown[], at: number): Op {
   if (next.length === 0) return { e: 'prop', block: id, name, op: 'delete', at }

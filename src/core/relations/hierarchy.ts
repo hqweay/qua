@@ -196,7 +196,11 @@ export function pruneGone(b: Block, adj: Adjacency): number {
   const ids = parentIdsOf(b)
   const alive = ids.filter((id) => adj.byId.has(id) || adj.present.has(id))
   if (alive.length === ids.length) return 0
-  b.props = { ...(b.props ?? {}), [BELONGS_TO_PROP]: alive }
+  const props = { ...(b.props ?? {}) }
+  if (alive.length === 0) delete props[BELONGS_TO_PROP]
+  else props[BELONGS_TO_PROP] = alive
+  if (Object.keys(props).length === 0) delete b.props
+  else b.props = props
   return ids.length - alive.length
 }
 
@@ -209,7 +213,12 @@ export function appendEdge(child: Block, parent: Block): void {
 export function removeEdge(child: Block, parentId: string): boolean {
   const ids = parentIdsOf(child)
   if (!ids.includes(parentId)) return false
-  child.props = { ...(child.props ?? {}), [BELONGS_TO_PROP]: ids.filter((id) => id !== parentId) }
+  const next = ids.filter((id) => id !== parentId)
+  const props = { ...(child.props ?? {}) }
+  if (next.length === 0) delete props[BELONGS_TO_PROP]
+  else props[BELONGS_TO_PROP] = next
+  if (Object.keys(props).length === 0) delete child.props
+  else child.props = props
   return true
 }
 

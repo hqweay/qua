@@ -662,3 +662,88 @@ test('一边删、一边改：两边的编辑都以冲突条目保存，且「�
   assert.equal(entriesOf(forestB.undoLookup().get('b1')!).length, 0, 'B 也清空了')
   assert.equal(isDeleted(forestB.undoLookup().get('b1')!), false, 'B 上这块也回到可见树里')
 })
+
+/* ---------------- 多值属性跨设备收敛 ---------------- */
+
+test('真并发：双端各往同一个多值属性加不同的值，交换后两边都在且无冲突', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 1000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 2000 })
+
+  // 基线（含一个多值属性值）先同步到双方，让两台都有同一个起点与格簿
+  a.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x']))
+  b.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x']))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await b.engine.pull()
+
+  // 两台在看不到对方的情况下各加一个值
+  a.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x', 'a']))
+  b.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x', 'b']))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
+
+  const pulledByA = await a.engine.pull()
+  const pulledByB = await b.engine.pull()
+
+  assert.equal(pulledByA.conflicts.size, 0, '不同元素各自独立，不该判成整数组冲突')
+  assert.equal(pulledByB.conflicts.size, 0)
+  const valA = forestA.undoLookup().get('b1')!.props?.['p-multi'] as string[]
+  const valB = forestB.undoLookup().get('b1')!.props?.['p-multi'] as string[]
+  assert.deepEqual([...valA].sort(), ['a', 'b', 'x'], 'A 上两个新增都在')
+  assert.deepEqual([...valB].sort(), ['a', 'b', 'x'], 'B 上两个新增都在')
+  assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks), '两台必须收敛到同一份')
+})
+
+test('真并发：一台删一个多值、另一台加另一个多值，交换后收敛', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 1000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 2000 })
+
+  a.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x', 'y']))
+  b.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x', 'y']))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await b.engine.pull()
+
+  a.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['y']))
+  b.kb.tx((tx) => tx.setProp('b1', 'p-multi', ['x', 'y', 'z']))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
+  await a.engine.pull()
+  await b.engine.pull()
+
+  assert.deepEqual(forestA.undoLookup().get('b1')!.props?.['p-multi'], ['y', 'z'])
+  assert.deepEqual(forestB.undoLookup().get('b1')!.props?.['p-multi'], ['y', 'z'])
+  assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks))
+})
+
+test('真并发：双端各加一个选项记录，交换后两个选项都在且收敛', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 1000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 2000 })
+
+  a.kb.tx((tx) => tx.setProp('b2', '_choices', [{ id: 'c1', label: '甲' }]))
+  b.kb.tx((tx) => tx.setProp('b2', '_choices', [{ id: 'c1', label: '甲' }]))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await b.engine.pull()
+
+  a.kb.tx((tx) => tx.setProp('b2', '_choices', [{ id: 'c1', label: '甲' }, { id: 'c2', label: '乙' }]))
+  b.kb.tx((tx) => tx.setProp('b2', '_choices', [{ id: 'c1', label: '甲' }, { id: 'c3', label: '丙' }]))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
+  const pulledByA = await a.engine.pull()
+  const pulledByB = await b.engine.pull()
+
+  assert.equal(pulledByA.conflicts.size, 0)
+  assert.equal(pulledByB.conflicts.size, 0)
+  const idsA = ((forestA.undoLookup().get('b2')!.props!._choices as { id: string }[]) ?? []).map((c) => c.id).sort()
+  const idsB = ((forestB.undoLookup().get('b2')!.props!._choices as { id: string }[]) ?? []).map((c) => c.id).sort()
+  assert.deepEqual(idsA, ['c1', 'c2', 'c3'])
+  assert.deepEqual(idsB, ['c1', 'c2', 'c3'])
+  assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks))
+})

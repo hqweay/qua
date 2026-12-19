@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
-import { allowsMany, fieldRows, mkPropDef, setChoices, valueItemsOf, valueListOf } from '../src/core/index.ts'
+import { allowsMany, fieldRows, mkPropDef, setChoices, setValue, valueItemsOf, valueListOf } from '../src/core/index.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 import { propRows } from '../src/core/storage/db-rows.ts'
 
@@ -96,4 +96,19 @@ test('多值 select：值指向已 purge 的选项时，名字位保留「已删
   const row = fieldRows(host, [def, host]).find((r) => r.propId === 'p-multi')!
   assert.equal(row.currentChoiceLabels?.length, 2, '两项都占名字位（缺失项兜底）')
   assert.deepEqual(row.currentChoiceIds, ['c1', 'gone'], 'id 位不许少：少了就摘不掉那个悬空值')
+})
+
+test('写入：自定义多值去重成集合；空数组与缺席同形（删键）', () => {
+  const host: Block = {
+    id: 'h',
+    content: textRuns('宿主'),
+    children: [],
+    created: 1,
+    modified: 1,
+    props: {},
+  }
+  setValue(host, 'p-multi', ['a', 'a', 'b'])
+  assert.deepEqual(host.props?.['p-multi'], ['a', 'b'], '重复项不落模型（元素格以值为身份）')
+  setValue(host, 'p-multi', [])
+  assert.equal('p-multi' in (host.props ?? {}), false, '空数组删键，不留下 `[]` 空壳')
 })

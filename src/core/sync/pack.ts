@@ -29,13 +29,17 @@
  *
  * 零 DOM、零持久化、零 store：能直接单测。
  */
-import { DELETED_AT_PROP, CONFLICTS_PROP, prop, type Block } from '../model/model.ts'
+import { DELETED_AT_PROP, CONFLICTS_PROP, type Block } from '../model/model.ts'
 import { canCarryContent } from '../model/types.ts'
 import type { Run } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import {
+  RECORD_SET_PROPS,
   SET_PROPS,
+  expandRecordSetProp,
+  expandScalarArrayProp,
   expandSetProp,
+  isScalarValueList,
   scalarKey,
   type CellValue,
   type CellVersion,
@@ -222,22 +226,45 @@ export function cellsOfBlock(
     if (NOT_SYNCED.has(name)) continue
     // 冲突记录不在这里展开：它们按「每条一个格」发（见下段），整袋发会变成一格一个数组
     if (name === CONFLICTS_PROP) continue
-    const setName = SET_PROPS[name]
-    if (setName !== undefined) {
-      const before = base ? prop<string[]>(base, name) : undefined
-      const after = Array.isArray(value) ? (value as string[]) : []
+    if (SET_PROPS[name] !== undefined) {
+      const before = base ? stringListOf(baseProps[name]) : undefined
+      const after = stringListOf(value)
       const ords = baseOrds?.get(name)
       out.push(...expandSetProp(id, name, before, after, v, ords))
+      continue
+    }
+    if (RECORD_SET_PROPS[name] !== undefined) {
+      const before = base && Array.isArray(baseProps[name]) ? (baseProps[name] as unknown[]) : undefined
+      const after = Array.isArray(value) ? (value as unknown[]) : undefined
+      out.push(...expandRecordSetProp(id, name, before, after, v, baseOrds?.get(name)))
+      continue
+    }
+    // 自定义多值字段：值是标量数组 ⇒ 元素格（形状判定不查定义表；单值属性仍是标量格）
+    if (!name.startsWith('_') && isScalarValueList(value)) {
+      const before = base && isScalarValueList(baseProps[name]) ? baseProps[name] : undefined
+      out.push(...expandScalarArrayProp(id, name, before, value, v, baseOrds?.get(name)))
       continue
     }
     if (base && sameJsonValue(baseProps[name], value)) continue
     out.push({ key: scalarKey(id, `p:${name}`), value, v })
   }
-  // base 里有、现在没有的属性：整格删掉
+  // base 里有、现在没有的属性：整格删掉（集合/数组发元素 absent；其余发标量删除格）
   if (base) {
     for (const name of Object.keys(baseProps)) {
       if (NOT_SYNCED.has(name) || name === CONFLICTS_PROP || name in props) continue
-      if (SET_PROPS[name] !== undefined) continue // 集合属性走下面那段
+      if (SET_PROPS[name] !== undefined) {
+        out.push(...expandSetProp(id, name, stringListOf(baseProps[name]), [], v, baseOrds?.get(name)))
+        continue
+      }
+      if (RECORD_SET_PROPS[name] !== undefined) {
+        const before = Array.isArray(baseProps[name]) ? (baseProps[name] as unknown[]) : undefined
+        out.push(...expandRecordSetProp(id, name, before, [], v, baseOrds?.get(name)))
+        continue
+      }
+      if (!name.startsWith('_') && isScalarValueList(baseProps[name])) {
+        out.push(...expandScalarArrayProp(id, name, baseProps[name], [], v, baseOrds?.get(name)))
+        continue
+      }
       out.push({ key: scalarKey(id, `p:${name}`), value: undefined, v })
     }
   }
@@ -247,16 +274,12 @@ export function cellsOfBlock(
    * （否则一交换又判成并发，见 `conflicts.ts` 的文件头）。
    */
   out.push(...conflictCellsOfBlock(b, v, base))
-  // base 里有、现在没有的集合属性：元素要发 absent（否则远端永远留着）
-  if (base) {
-    for (const name of Object.keys(SET_PROPS)) {
-      if (name in props) continue
-      const before = prop<string[]>(base, name)
-      if (!before || before.length === 0) continue
-      out.push(...expandSetProp(id, name, before, [], v, baseOrds?.get(name)))
-    }
-  }
   return out
+}
+
+/** 字符串数组读法：坏项过滤掉（不把非字符串送进元素格） */
+function stringListOf(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
 }
 
 /**
