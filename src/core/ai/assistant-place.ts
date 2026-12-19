@@ -4,7 +4,7 @@
  * 两个值互不推导：右上角助手按钮只回答「右槽侧面此刻该展开还是收起」，与中心助手标签页
  * 是否存在、是否激活无关；标签页开合由中心 tab 状态层（pages）管理，不在这个判据里。
  * 视图可以同时在两处显示同一会话；关闭一处不得把另一处一并收掉。
- * 侧面可见时 `collapse` 会连同整个右侧面板一起收起（不能只撤掉助手而露出普通右槽内容）。
+ * 侧面可见时 `collapse` 只隐藏助手回当前普通页签，保留右槽打开（整个右槽由顶栏右槽开关控制）。
  */
 export type AssistantSideAction = 'create' | 'show' | 'collapse'
 
@@ -17,7 +17,7 @@ export interface AssistantSideFacts {
   tabActive?: boolean
 }
 
-/** 右上角助手按钮/「助手」命令的下一步：侧面可见先收起整个右槽（含空会话面板）；否则无会话先建，有会话则展开。 */
+/** 右上角助手按钮/「助手」命令的下一步：侧面可见只隐藏助手回当前普通页签（预留右槽打开）；否则无会话先建，有会话则展开。 */
 export function assistantSideToggleAction(f: AssistantSideFacts): AssistantSideAction {
   if (f.sideVisible) return 'collapse'
   if (!f.session) return 'create'

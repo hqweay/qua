@@ -216,7 +216,7 @@ test('侧聊提问/切换契约：独立 sheet、独立临时运行时、不写�
   assert.match(wiring, /function closeSideChat\(focusMain = true\): void \{[\s\S]*?sideChat = null[\s\S]*?current\.runtime\.destroy\(\)[\s\S]*?current\.card\.remove\(false\)[\s\S]*?current\.panel\.destroy\(\)/, '关闭侧聊销毁临时运行时/卡片/面板并取消在途请求')
   assert.match(wiring, /function closeSideChat\(focusMain = true\): void \{[\s\S]*?if \(main && !main\.rootEl\.hidden\) main\.focusView\(\)/, '关闭后焦点回主对话 composer')
   assert.match(wiring, /function renderActive\(\): void \{\s*\n\s*closeSideChat\(false\)/, '切换/新建/删除会话时关闭侧聊，避免串会话')
-  assert.match(wiring, /function collapseSide\(focus = true, dock: 'keep' \| 'close' = 'close'\): void \{\s*\n\s*closeSideChat\(false\)/, '收起助手面板时关闭侧聊')
+  assert.match(wiring, /function collapseSide\(focus = true\): void \{\s*\n\s*closeSideChat\(false\)/, '收起助手面板时关闭侧聊')
   assert.match(wiring, /collapseSide: \(\) => closeSideChat\(\),/, '侧聊卡片 Esc 走关闭侧聊而不是主面板收起')
   assert.match(wiring, /function promoteSideChat\(\): void \{[\s\S]*?const stable = current\.runtime\.stable\(\)[\s\S]*?commitSessionRecord\(record\)[\s\S]*?renderActive\(\)/, '另存为新会话把侧聊消息/引用/设置落到常规会话并切换过去')
   assert.match(wiring, /askInSideChat: text => askInSideChat\(text\),/, '主控制器暴露侧聊入口；侧聊自己的控制器不提供此动作')

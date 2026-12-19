@@ -104,7 +104,7 @@ export interface DockAssistantPanel {
   open: () => void
   /** 切回普通页签：只隐藏助手，保留右槽打开与助手状态 */
   hide: () => void
-  /** 收起助手并连同整个右槽一起关闭（助手页签 × / header 收起同一语义） */
+  /** 收起助手回当前普通页签，保留右槽打开（助手页签 × 与头部减号同一语义） */
   close: () => void
 }
 

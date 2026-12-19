@@ -85,8 +85,6 @@ import { applyBatch, type BatchWriter } from './ai-batch-write.ts'
 export interface AssistantPlacement {
   dockOpen: () => boolean
   openDock: () => void
-  /** 收起整个右侧面板（助手从右槽关闭时不该把普通右槽内容顶出来） */
-  closeDock: () => void
   dockHost: () => HTMLElement | null
   /** 打开或激活中心的助手表面 tab；由中心表面回挂 `mountTab` 才挂中心视图 */
   openTab: () => boolean
@@ -386,7 +384,7 @@ export interface AssistantEntry {
   openSide: () => void
   /** 右槽切回普通页签：只隐藏助手面板，保留右槽打开与助手状态（不关槽、不丢草稿）。 */
   hideSide: () => void
-  /** 收起右槽助手并连同整个右槽一起关闭（助手页签 × / header 收起同一入口）。 */
+  /** 收起助手回到当前普通页签：只隐藏助手面板，保留右槽打开（助手页签 × / 头部减号 / Esc / 配置模型同一入口）。 */
   closeSide: () => void
   /** 槽开关/页签状态变化后重算可见状态与窄屏标记。 */
   refresh: () => void
@@ -932,15 +930,14 @@ export function batchEntry(d: Deps): AssistantEntry {
   }
 
   /**
-   * 离开右槽共享面板：`dock: 'close'` 收起整个右槽（AI 入口/面板关闭/Esc/配置模型都走这条，
-   * 普通右槽内容留在偏好里不顶替露面）；`dock: 'keep'` 只把助手移去中心标签页，右槽恢复普通内容。
+   * 离开右槽共享面板：只隐藏助手、保留右槽打开并回到当前普通页签/卡片
+   * （助手页签 ×、头部减号、Esc、配置模型都走这条；不关闭整个右槽）。
    */
-  function collapseSide(focus = true, dock: 'keep' | 'close' = 'close'): void {
+  function collapseSide(focus = true): void {
     closeSideChat(false)
     dockMode = false
     setDockAssistant(false)
     if (dockCard && dockCard.placed !== 'hidden') dockCard.parkHidden()
-    if (dock === 'close') d.placement.closeDock()
     syncBodyAssistant()
     if (focus) {
       if (tabCard && d.placement.tabActive()) tabCard.focusView()
@@ -1010,7 +1007,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       return
     }
     ensureActiveRuntime()
-    if (dockMode) collapseSide(false, 'keep')
+    if (dockMode) collapseSide(false)
     openInTab()
   }
 
@@ -2711,7 +2708,7 @@ export function batchEntry(d: Deps): AssistantEntry {
   const controls: AssistantControls = {
     newSession: () => newSession(),
     configure: view => {
-      if (view === 'dock') collapseSide(false, 'close')
+      if (view === 'dock') collapseSide(false)
       d.configure()
     },
     collapseSide: () => collapseSide(),
@@ -2834,7 +2831,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     toggle,
     openInTab,
     openSide: () => entry(),
-    hideSide: () => collapseSide(false, 'keep'),
+    hideSide: () => collapseSide(false),
     closeSide: () => collapseSide(),
     mountTab,
     blocksChanged,

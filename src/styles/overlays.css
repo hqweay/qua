@@ -2712,8 +2712,7 @@
     grid-template-columns: 0 minmax(0, 1fr) 0;
   }
 }
-/* 当前两段布局下助手面板占内容面：普通页签条与卡片栈一起隐藏 */
-#dock-right[data-assistant='1'] > .dock-tabs,
+/* 助手面板驻在右槽页签条下方：页签条保持可见，只隐藏卡片栈 */
 #dock-right[data-assistant='1'] > .dock-stack {
   display: none;
 }

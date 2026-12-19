@@ -5197,7 +5197,6 @@ const assistant = batchEntry({
   placement: {
     dockOpen: () => axis.slotOpen('right'),
     openDock: () => pageDeps.openDock('right'),
-    closeDock: () => pageDeps.closeDock('right'),
     dockHost: () => document.getElementById('dock-right'),
     openTab: () => app.openSurface({ kind: 'utility', id: 'assistant' }),
     closeTab: () => {
