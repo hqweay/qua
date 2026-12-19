@@ -260,6 +260,15 @@
   /* 阴影：极淡（原型 v5 的口径） */
   --ui-shadow-low: 0 1px 2px light-dark(rgba(20, 22, 26, 0.06), rgba(0, 0, 0, 0.45)),
     0 0 0 0.5px light-dark(rgba(20, 22, 26, 0.04), rgba(255, 255, 255, 0.04));
+  /*
+    侧槽大卡的落影：贴边 → 近距柔影 → 远距扩散三层叠出离开槽纸的厚度，
+    顶端的 0.5px 只在暗底补轮廓（与 --ui-shadow-low 同口径）。卡身不配描边，
+    避免「满强度边框 ＋ 阴影」读成双框；比低影更松的模糊让多张卡之间仍有层次。
+  */
+  --ui-shadow-card: 0 1px 2px light-dark(rgba(20, 22, 26, 0.05), rgba(0, 0, 0, 0.42)),
+    0 4px 12px light-dark(rgba(20, 22, 26, 0.06), rgba(0, 0, 0, 0.3)),
+    0 12px 28px -10px light-dark(rgba(20, 22, 26, 0.1), rgba(0, 0, 0, 0.42)),
+    0 0 0 0.5px light-dark(rgba(20, 22, 26, 0.04), rgba(255, 255, 255, 0.04));
   --ui-shadow-mid: 0 4px 14px light-dark(rgba(20, 22, 26, 0.08), rgba(0, 0, 0, 0.55));
   --ui-shadow-pop: 0 12px 36px light-dark(rgba(20, 22, 26, 0.14), rgba(0, 0, 0, 0.5));
   /*
@@ -507,6 +516,12 @@
    槽内容与手柄从它下面开始；落在 body 与顶栏共享同一份继承下来的缩放变量。 */
 body {
   --ui-topbar-inset: calc(var(--ui-topbar-h) * var(--qua-page-zoom-inv, 1));
+  /*
+    侧槽卡片的顶栏底色：卡身表面上叠一档墨色，随亮暗、内置预设与 DIY 主题一起翻。
+    必须在 body 上计算而不是 :root——内置预设对 --ui-* 的覆盖写在 body，
+    若在 :root 上求值，预设会拿到默认亮色的混合结果、与卡身色系对不上。
+  */
+  --ui-card-head-bg: color-mix(in srgb, var(--ui-text) 5%, var(--ui-surface-raised));
 }
 
 /* 紧凑密度：**只改 token**，组件规则一行不动（原型 v5 的实证） */
