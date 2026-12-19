@@ -139,8 +139,12 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     app.openAiRecipeSteps(ids, 'builtin/icon')
     return true
   },
-  'core.ai/batch': (_a, app) => {
-    app.openAiBatch()
+  'core.ai/batch': (a, app) => {
+    app.openAiBatch(a.place === 'tab' || a.place === 'center' ? 'tab' : 'dock')
+    return true
+  },
+  'core.ai/batch-tab': (_a, app) => {
+    app.openAiBatch('tab')
     return true
   },
   /**

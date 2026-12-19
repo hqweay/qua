@@ -1,15 +1,7 @@
 /*
- * 助手入口回到第二行编辑器抬头（`#center-head`，可拖命令入口条左侧），不再有常驻轨道。
- * `--assistant-panel-width` 由 `ui/overlay/ai-batch.ts` 写在 body：
- * 宽屏并排时＝实际面板宽，收起、展开覆盖或窄窗覆盖时为 0px；
- * `#app` 只让出面板这一段宽，`#topbar` 保持窗口整宽（不缩窄系统窗口控件区）。
+ * 助手入口回第二行编辑器抬头（`#center-head`），激活态只表达「当前视图在槽或标签页可见」。
+ * 右槽共享面板的宽度与开关都由右槽自己的槽列/手柄承担，这里不再改 #app 宽度。
  */
-body.assistant-enabled #app {
-  inline-size: calc(100% - var(--assistant-panel-width, 0px));
-  /* 顶栏仍按窗口整宽绘制：让宽后的 #app 不裁掉它 */
-  overflow: visible;
-}
-
 #center-head [data-assistant-toggle][data-active='1'],
 #center-head [data-assistant-toggle][data-active='1']:hover {
   background: var(--ui-accent-soft);
@@ -18,15 +10,4 @@ body.assistant-enabled #app {
 #center-head [data-assistant-toggle]:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: -2px;
-}
-/* 窄窗面板覆盖全宽时工作区仍在原列宽下限之外多出一点；裁掉横向溢出，不留整页横滚 */
-@media (max-width: 420px) {
-  body.assistant-enabled #app {
-    overflow-x: clip;
-  }
-  /* 窄窗三列压到同一段宽时，让助手开关仍在最上层可点 */
-  body.assistant-enabled #center-head {
-    position: relative;
-    z-index: var(--ui-z-chrome);
-  }
 }

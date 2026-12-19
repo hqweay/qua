@@ -970,6 +970,9 @@ export function setupDocks(deps: DocksDeps) {
       case 'settings':
         // 设置不进槽：没有「钉着看设置」的场景，它只住中心（画廊也不给添加行）
         return null
+      case 'assistant':
+        // 助手不是可拖进槽的卡身：右槽共享面板由装配层的单一会话视图占位（画廊也不给添加行）
+        return null
     }
   }
 

@@ -144,6 +144,8 @@ export type TabInfo = {
   blockId: string | null
   /** 日记流页签：标题是表面名，不前缀「哪一天」 */
   feed: boolean
+  /** 表面页签的身份（派生/工具面）；块页签没有 */
+  surface?: SurfaceRef
 }
 
 export function setupPages(deps: PagesDeps) {
@@ -309,6 +311,7 @@ export function setupPages(deps: PagesDeps) {
         pinned: tab.pinned === true,
         blockId: tab.kind === 'block' ? tab.activeId : null,
         feed: tab.kind === 'block' && tab.feed,
+        ...(tab.kind !== 'block' ? { surface: surfaceRefOf(tab) } : {}),
       }
     })
   const emitTabs = (): void => {

@@ -4,30 +4,31 @@
 
 **效果**　用户在笔记旁提问、核对出处或应用整批变更。首次配置模型后能接着写刚才的问题。
 
-**功能**　右侧独立面板承载同一轮的材料、附件、接收方、对话、差异和回执。设备设置管理提供商、默认模型和配方；思考档与助手权限属于当前会话。
+**功能**　助手与右槽共用一个面板（同一列、同一条宽度手柄）；同一会话也可作为中心标签页打开。承载同一轮的材料、附件、接收方、对话、差异和回执。设备设置管理提供商、默认模型和配方；思考档与助手权限属于当前会话。
 
 **保持不变**　沿用块 ID、设备配置 ID、现有凭据存储、配方和事务。选择模型、试连接、回答问题都不批准写入。保留 Web 降级。
 
 ## 入口和布局
 
 - 桌面版在第二行编辑器抬头 `#center-head` 右端（可拖命令入口条左侧）提供助手按钮（命令面板的「助手」是同一入口）。Web 不显示助手。
-- 没有会话时点击：以当前页直属正文为默认材料打开新会话（日记流取光标所在日记）。有会话且可见时再点：收起，只隐藏面板，不销毁会话；收起后再点恢复同一会话，保留草稿、材料、附件、回答与待审阅差异。
-- 面板标题栏有「助手」、新对话、设置、展开／返回与收起。新对话只在输入或结果态可用，关闭旧会话并以当前页重新开始；「设置」收起面板并进入设置，点第二行编辑器抬头的助手按钮即可回到原会话。
+- 没有会话时点击：以当前页直属正文为默认材料打开新会话（日记流取光标所在日记），视图落在右槽共享面板。有会话且可见时再点：收起，只隐藏视图，不销毁会话；收起后再点恢复同一会话，保留草稿、材料、附件、回答与待审阅差异。
+- 面板标题栏有「助手」、新对话、设置、展开／返回与收起。新对话只在输入或结果态可用，关闭旧会话并以当前页重新开始；「设置」收起视图并进入设置，点第二行编辑器抬头的助手按钮即可回到原会话。
+- 同一会话可在中心标签页打开：面板标题栏「展开助手」、命令面板「在标签页打开助手」、中心抬头助手按钮右键菜单，或带 `place: 'center'` 的 `core.ai/batch` 调用，都打开/reuse 唯一的「助手」表面 tab；`core.surface/open`（`{kind:'utility', id:'assistant'}`）同样可达。关闭该 tab 只收回视图，会话与草稿仍可在右槽共享面板恢复；切换 tab 或重启不会复制出第二个会话。
 - 顶栏默认不再固定助手；旧布局里固定的旧助手入口在桌面升级时摘除一次。需要顶栏快捷仍可在桌面版命令面板把「助手」命令固定回入口条，但主入口始终是第二行编辑器抬头右端的助手按钮。
 - 旧右键选区「AI → 一句话批改选区」已删除；块菜单 AI 子菜单不再放选区批改，仍保留配图标、整理成步骤及已启用的 AI 菜单配方。批改改在助手面板里选材料（见下）。
 
 ### 位置与尺寸
 
-- 面板固定在窗口右缘、顶栏下方，不占用也不隐藏右槽的页签、卡片、开关与宽度手柄。
-- 窗口宽度不小于 1280 px 时与正文、右槽并排：面板让出自身宽度，工作区与右槽仍在其左侧可用。面板默认 340 px，拖左缘手柄可在 300～560 px 间调宽，并保证三槽工作区至少 920 px；双击手柄复位到 340 px。收起再打开保留当前宽度，新对话重建面板回到默认宽度。
-- 窗口小于 1280 px 时面板覆盖正文右侧，宽度在 320 px～420 px 之间随视口自适应，不显示调宽手柄。此时点击出处或材料会先收起助手再定位原文。
-- 窗口不超过 420 px 时面板占满宽度，顶栏与收起／返回入口保留，输入框最少两行，聚焦时强调输入区外框。
-- 点「展开助手」后占用顶栏下的工作区，消息与输入框居中，最大宽度 800 px；点「返回侧栏」或按 Esc 回到侧栏，再按 Esc 收起。组字期间 Esc 交给输入法。
+- 助手打开时**替换右槽内容面**（与 Obsidian 侧栏共用一个面板）：在 `#dock-right` 同一列、同一网格位置内显示助手，不额外占第二列、不另造并排面板；右槽原有 tabs、卡片、开关与宽度偏好保持不变，收起助手后原样恢复。
+- 宽度就是右槽宽度（默认 360 px），拖右槽左缘同一条 `.dock-resize` 手柄调宽、双击复位，仍受右槽最小/最大与工作区保底约束。助手所在视图是正常文档流，不再用 `fixed` 浮层或额外 `z-index`，不会盖住顶栏、正文、右槽或浮层。
+- 窄窗（小于 840 px）助手在右槽同一列内独占可见工作区：其余列宽归零、仍在正常网格流中，顶栏保留在上；不是 fixed 覆盖。输入框最少两行，聚焦时强调输入区外框。
+- 点「展开助手」把同一实例移到中心「助手」标签页（#center-surface，占用主区域列，消息与输入框居中、最大宽度 800 px；不覆盖顶栏和两侧槽）。点「返回侧栏」或按 Esc 回到右槽共享面板（关闭该中心标签页并切回相邻标签页），再按 Esc 收起。组字期间 Esc 交给输入法。
+- 助手在标签页里被切走时只把视图停在隐藏位（会话和等待中的请求继续），切回该 tab 恢复；关闭助手标签页则视图回到隐藏位，再点入口在右槽共享面板恢复。切到其它 tab 不会显示悬浮助手。
 - 对话左对齐，用户问题用低对比底色靠右；输入框用一个圆角轮廓包住材料、附件、输入与工具行；主色每个阶段只强调一个下一步动作。设置导航宽 168～184 px、行高 34～36 px，正文上限 880 px；设置容器窄于 700 px 时导航移到上方，窄于 480 px 时说明与控件纵排；提供商区域低于 540 px 时用横向选择器替换左侧列表。
 
 |位置|常驻内容|按需出现|
 |---|---|---|
-|面板标题栏|助手、新对话、设置、展开或返回、收起|展开可返回侧栏，侧栏／覆盖态可收起|
+|面板标题栏|助手、新对话、设置、展开或返回、收起|展开可返回侧栏，右槽／标签页态可收起|
 |对话区|本轮消息、回答与可定位出处|空态给两条可编辑示例；生成中给停止；审阅时展开逐块差异；出处过滤陌生块号与不存在的引文|
 |输入区|材料、附件、问题、模型、思考、权限、接收站点与发送|材料可定位或移除；附件单独列表；未配置时原位进入设置|
 |变更卡底部|应用数量、修改要求、取消|冲突换成本地核对；成功后可定位、撤销一次|
@@ -136,13 +137,15 @@
 
 ## 现有入口走查
 
-- `src/main.ts` 仅在桌面桥具备审阅写入与当前库时，在 `#center-head` 的 `#topbar-pins` 之前挂助手按钮；`src/core/commands/decls.ts` 保留 `core.ai/batch`（桌面版可用、带 `tile`），`src/app/handlers/tags.ts` 把它路由到 `app.openAiBatch()`，不再读取选区。旧块菜单动态批改行已从 `src/app/wiring/retrieval.ts` 移除。
-- `src/app/wiring/ai-batch.ts` 负责会话、材料、附件确认、权限修订号、思考选择、生成与提交；`src/ui/overlay/ai-batch.ts` 负责固定右侧面板、调宽、展开与对话／差异渲染。`src/core/ai/assistant.ts`、`assistant-material.ts`、`assistant-attachments.ts`、`assistant-permission.ts`、`reasoning.ts` 与 `src/ui/overlay/assistant-*.ts`（含 `assistant-completion-logic.ts`、`assistant-completion.ts`、`assistant-drop.ts`）分管对应判据与控件。
+- `src/main.ts` 仅在桌面桥具备审阅写入与当前库时，在 `#center-head` 的 `#topbar-pins` 之前挂助手按钮（左键切换、右键菜单打开标签页）；`src/core/commands/decls.ts` 提供 `core.ai/batch`（桌面版可用、带 `tile`，支持 `place: 'center'`）与 `core.ai/batch-tab`（在标签页打开助手），`src/app/handlers/tags.ts` 把它们路由到 `app.openAiBatch(place)`，不再读取选区。旧块菜单动态批改行已从 `src/app/wiring/retrieval.ts` 移除。
+- `src/app/wiring/ai-batch.ts` 负责会话、落点（右槽共享面板／中心「助手」标签页／隐藏，单一实例搬移，见 `src/core/ai/assistant-place.ts`）、材料、附件确认、权限修订号、思考选择、生成与提交；`src/ui/overlay/ai-batch.ts` 负责对话／差异渲染与随落点切换标题栏动作；`src/app/wiring/surface.ts` 把中心「助手」工具面挂到 `#center-surface`；`src/ui/dock/dock.ts` 的右槽 `.dock-resize` 继续负责调宽。`src/core/ai/assistant.ts`、`assistant-material.ts`、`assistant-attachments.ts`、`assistant-permission.ts`、`reasoning.ts` 与 `src/ui/overlay/assistant-*.ts`（含 `assistant-completion-logic.ts`、`assistant-completion.ts`、`assistant-drop.ts`）分管对应判据与控件。
 - `src/app/wiring/assistant-completion.ts` 与 `src/app/retrieval/assistant-rows.ts` 提供 `@`／`#` 候选；`src/app/wiring/docks.ts`、`src/ui/chrome/pin-bar.ts` 管理顶栏入口条；`src/ui/settings/settings-face.ts`、`ai-providers.ts`、`ai-config.ts` 负责设置分区、提供商表单与模型选择；连接、模型选择和配方边界沿用既有实现。
 - `src/styles/assistant-rail.css`、`assistant-drop.css`、`assistant-completion.css`、`assistant-reasoning.css`、`assistant-permission.css`、`assistant-attachments.css`、`center.css`、`overlays.css`、`shell.css`、`tokens.css` 分管面板定位、控件与主题。沿用这些边界，不另建主题系统。
 
 ## 验证与限制
 
-2026-12-17 的前版验证在 Windows 使用 Node 26.7.0、隔离临时目录和受控模型／回环服务，记录过提供商表单、M3、Electron 选区链路与换址用例；这些记录对应旧的右槽停靠布局和右键选区入口，不覆盖当前的中心列抬头入口、右侧独立面板、拖入与 `@`／`#`、思考档、权限、附件与后台常驻改动。
+2026-12-17 的前版验证在 Windows 使用 Node 26.7.0、隔离临时目录和受控模型／回环服务，记录过提供商表单、M3、Electron 选区链路与换址用例；这些记录对应旧的右槽停靠布局和右键选区入口。当前版本已改为右槽共享面板（修正固定浮层盖住其它面板的问题）并支持中心「助手」标签页同一会话挂载。
+
+2026-12-18 本轮在 Windows 用 Node 26.7.0 构建 `dist`/`dist-electron` 后点射真实 Electron 冒烟：`E26`（右槽共享面板切换、同列不缩 `#app`、原右槽 tab/卡片/开关保留、右槽手柄调宽与双击复位、展开/关闭/切回中心「助手」标签页、入口右键与 `core.ai/batch-tab` 命令、关闭 tab 保留同一会话、340 窄窗占满与 Tab/Esc）、`E27`、`E28`、`E30`、`E18c` 均通过；定向单测（含新增 `assistant-place`、`assistant-layout-contract` 与更新后的 `surface`/`window-chrome`/`command-surface` 等 247 项）、`arch:check`、`typecheck`、`lint` 通过。截图证据：`shots/assistant-e26-dock-1440.png`、`shots/assistant-e26-tab-1440.png`、`shots/assistant-e26-narrow-340.png`。全量 `pnpm gate` 未运行，真实模型质量与实体中文输入法体验仍待实测。
 
 真实模型对拍摄资料的提取准确率和人工节时尚未评估；中文输入法在实体 Windows 上的体验仍待实测（脚本中的组字事件为模拟）。全量 `pnpm gate` 在 Windows 静态阶段停止的既有问题与[基线记录](AI-选区批改.md)一致；本次文档更新未重新执行门禁，也不据此认定当前改动已通过全量回归。

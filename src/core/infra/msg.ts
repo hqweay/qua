@@ -3119,6 +3119,7 @@ export const MSG = {
   'cmd.ai.set-icons': '用 AI 配图标…',
   'cmd.ai.apply-steps': '用 AI 整理…',
   'cmd.ai.assistant': '助手',
+  'cmd.ai.assistantTab': '在标签页打开助手',
   'ui.ai.assistant.newChat': '新对话',
   'ui.ai.assistant.expand': '展开助手',
   'ui.ai.assistant.backToSidebar': '返回侧栏',
