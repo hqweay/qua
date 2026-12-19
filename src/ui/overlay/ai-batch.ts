@@ -1011,9 +1011,9 @@ export class BatchCard {
     const submit = button(t('ui.ai.batch.refresh'), conflict ? refresh ?? close : apply, true)
     submit.dataset.batchApply = ''
     const actions = refresh ? [submit, button(t('ui.ai.batch.back'), back)] : []
-    if (this.controls?.permission().mode === 'collab') {
+    if (this.controls?.permission().mode === 'full') {
       const retract = button(t('ui.ai.permission.retract'), () => {
-        if ((this.state !== 'review' && this.state !== 'conflict') || this.controls?.permission().mode !== 'collab') return
+        if ((this.state !== 'review' && this.state !== 'conflict') || this.controls?.permission().mode !== 'full') return
         this.controls.selectPermission('read')
         this.refreshPermission()
       })

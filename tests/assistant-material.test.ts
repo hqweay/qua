@@ -5,7 +5,8 @@ import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { mkTagBlock, TAGS_PROP } from '../src/core/identity/tags.ts'
 import {
-  addAssistantMaterials, parseAssistantAdd, ASSISTANT_ADD_EVENT, type AssistantMaterialInput,
+  addAssistantMaterials, parseAssistantAdd, pruneAssistantMaterials, removeAssistantMaterial, ASSISTANT_ADD_EVENT,
+  type AssistantMaterialInput,
 } from '../src/core/ai/assistant-material.ts'
 import { forwardAssistantAdd } from '../src/ui/overlay/ai-batch.ts'
 
@@ -99,11 +100,18 @@ test('tag 按标签成员加入，不含标签自身、非成员或无效成员'
   assert.deepEqual(notTag, { ok: false, error: 'scope' })
 })
 
-test('空页/空标签与无效来源都明确报错，失败不改原材料', () => {
+test('空页保留为可读引用、空标签与无效来源明确报错，失败不改原材料', () => {
   const { kb, page, a, tag } = fixture()
   const empty = mkBlock('')
   page.children = [empty]
-  assert.deepEqual(addAssistantMaterials(kb, pageState, { kind: 'page', ids: [page.id] }), { ok: false, error: 'empty' })
+  const emptyPage = addAssistantMaterials(kb, pageState, { kind: 'page', ids: [page.id] })
+  assert.equal(emptyPage.ok, true, '空页应作为可读引用加入')
+  if (emptyPage.ok) {
+    assert.deepEqual(emptyPage.scope, [])
+    assert.equal(emptyPage.refs.length, 1)
+    assert.equal(emptyPage.refs[0]!.id, page.id)
+    assert.equal(emptyPage.refs[0]!.kind, 'page')
+  }
   const noMembers = mkTagBlock('空成员')
   const store = new BlockStore([tag, noMembers, a])
   const kb2 = new MemoryKb(store)
@@ -146,6 +154,34 @@ test('预算上限：超过 30 块或单块超过 800 字整笔拒绝，失败�
   assert.deepEqual(addAssistantMaterials(kbTag, pageState, { kind: 'tag', ids: [tag.id] }), { ok: false, error: 'limit' })
 })
 
+test('失效/已删块材料从 refs 与作用域剔除，返回 removed 供草稿同步移除占位', () => {
+  const page = mkBlock('页面')
+  page.props = { _lists: ['page'], _aliases: ['页面'] }
+  const a = mkBlock('块 A')
+  const b = mkBlock('块 B')
+  const kb = new MemoryKb(new BlockStore([page, a, b]))
+  const pageAdded = addAssistantMaterials(kb, { kind: 'page' }, { kind: 'page', ids: [page.id] })
+  assert.equal(pageAdded.ok, true)
+  if (!pageAdded.ok) return
+  const added = addAssistantMaterials(kb, { kind: 'explicit', scope: pageAdded.scope, refs: pageAdded.refs }, {
+    kind: 'blocks', ids: [a.id, b.id],
+  })
+  assert.equal(added.ok, true)
+  if (!added.ok) return
+  const current: AssistantMaterialInput = { kind: 'explicit', scope: added.scope, refs: added.refs }
+  assert.equal(pruneAssistantMaterials(kb, current), null, '全部有效时不改动材料')
+
+  const removed = removeAssistantMaterial(current, b.id)
+  assert.equal(pruneAssistantMaterials(kb, { kind: 'explicit', scope: removed!.scope, refs: removed!.refs }), null,
+    '正常移除后的材料不重复触发')
+  kb.tx(tx => { tx.remove(b.id) })
+  const pruned = pruneAssistantMaterials(kb, current)
+  assert(pruned)
+  assert.deepEqual(pruned.removed.map(ref => ref.id), [b.id])
+  assert.deepEqual(pruned.refs?.map(ref => ref.id), [page.id, a.id])
+  assert.deepEqual(pruned.scope.map(source => source.id), [a.id])
+})
+
 test('外部事件约定：仅同步成功时 preventDefault，失败不拦', () => {
   let prevented = 0
   const event = { detail: { kind: 'blocks', ids: ['a'] }, preventDefault: () => { prevented += 1 } }
@@ -153,4 +189,72 @@ test('外部事件约定：仅同步成功时 preventDefault，失败不拦', ()
   assert.equal(prevented, 1)
   assert.equal(forwardAssistantAdd(event, () => false), false)
   assert.equal(prevented, 1)
+})
+
+test('空页与空块通过 @ 加入材料：保留名称引用与空作用域，不报空材料错误，批改按实际可写块处理', () => {
+  const page = mkBlock('暗黑灯火')
+  page.props = { _lists: ['page'], _aliases: ['暗黑灯火'] }
+  const emptyBlock = mkBlock('')
+  const namedEmpty = mkBlock('', { props: { _aliases: ['空镜'] } })
+  const writable = mkBlock('可写正文')
+  const withChild = mkBlock('有正文的页')
+  withChild.props = { _lists: ['page'], _aliases: ['有正文的页'] }
+  withChild.children = [writable]
+  const kb = new MemoryKb(new BlockStore([page, emptyBlock, namedEmpty, withChild]))
+
+  const emptyPage = addAssistantMaterials(kb, pageState, { kind: 'page', ids: [page.id] })
+  assert.equal(emptyPage.ok, true, '空页 @ 应成功')
+  if (emptyPage.ok) {
+    assert.deepEqual(emptyPage.scope, [], '空页没有可写正文块')
+    assert.equal(emptyPage.refs.length, 1)
+    assert.equal(emptyPage.refs[0]!.kind, 'page')
+    assert.equal(emptyPage.refs[0]!.id, page.id)
+    assert.equal(emptyPage.refs[0]!.name, '暗黑灯火')
+    assert.deepEqual(emptyPage.refs[0]!.scope, [])
+  }
+
+  const base = emptyPage.ok ? { kind: 'explicit' as const, scope: emptyPage.scope, refs: emptyPage.refs } : pageState
+  const block = addAssistantMaterials(kb, base, { kind: 'blocks', ids: [namedEmpty.id, emptyBlock.id] })
+  assert.equal(block.ok, true, '空块 @ 应成功')
+  if (block.ok) {
+    assert.equal(block.refs.length, 3)
+    assert.ok(block.refs.some(ref => ref.id === namedEmpty.id && ref.kind === 'block' && ref.name === '空镜'))
+    assert.ok(block.refs.some(ref => ref.id === emptyBlock.id && ref.kind === 'block' && ref.name !== ''))
+    assert.deepEqual(block.scope.map(source => source.id), [namedEmpty.id, emptyBlock.id], '空块作为可写块进入作用域')
+  }
+
+  const withText = addAssistantMaterials(kb, pageState, { kind: 'page', ids: [withChild.id] })
+  assert.equal(withText.ok, true)
+  if (withText.ok) {
+    assert.equal(withText.refs.length, 1)
+    assert.equal(withText.refs[0]!.kind, 'page')
+    assert.equal(withText.refs[0]!.name, '有正文的页')
+    assert.deepEqual(withText.scope.map(source => source.id), [writable.id], '批改仍按实际可写正文块展开')
+  }
+})
+
+test('移除引用后按剩余 refs 重算作用域；空页引用可单独移除', () => {
+  const page = mkBlock('')
+  page.props = { _lists: ['page'] }
+  const a = mkBlock('镜头 A')
+  const b = mkBlock('镜头 B')
+  const kb = new MemoryKb(new BlockStore([page, a, b]))
+  const first = addAssistantMaterials(kb, pageState, { kind: 'page', ids: [page.id] })
+  assert.equal(first.ok, true)
+  if (!first.ok) return
+  const next = addAssistantMaterials(kb, { kind: 'explicit', scope: first.scope, refs: first.refs }, {
+    kind: 'blocks', ids: [a.id, b.id],
+  })
+  assert.equal(next.ok, true)
+  if (!next.ok) return
+  assert.deepEqual(next.scope.map(source => source.id), [a.id, b.id])
+  const withoutPage = removeAssistantMaterial({ kind: 'explicit', scope: next.scope, refs: next.refs }, page.id)
+  assert.ok(withoutPage)
+  assert.deepEqual(withoutPage?.refs?.map(ref => ref.id), [a.id, b.id])
+  assert.deepEqual(withoutPage?.scope.map(source => source.id), [a.id, b.id])
+  const withoutA = removeAssistantMaterial({ kind: 'explicit', scope: withoutPage!.scope, refs: withoutPage!.refs }, a.id)
+  assert.ok(withoutA)
+  assert.deepEqual(withoutA?.refs?.map(ref => ref.id), [b.id])
+  assert.deepEqual(withoutA?.scope.map(source => source.id), [b.id])
+  assert.equal(removeAssistantMaterial({ kind: 'explicit', scope: withoutA!.scope, refs: withoutA!.refs }, 'missing'), null)
 })

@@ -1,0 +1,1207 @@
+/**
+ * AI 流式事件契约、增量归并、HTTP SSE 解析与 CLI 结构化事件解码（纯逻辑、零 DOM）。
+ *
+ * 主进程把网络/子进程增量解成同一个事件流；渲染层用同一份判据归并，避免两边各写一套
+ * 「什么是正文、什么是思考、什么是工具事件」。思考与工具事件只来自真实上游事件，
+ * 不在缺数据时补造。
+ */
+import type { CliAgentId } from './config.ts'
+import { extractAiErrorText } from './provider.ts'
+
+export type AiToolStatus = 'running' | 'awaiting-approval' | 'success' | 'failed' | 'denied'
+
+export interface AiToolInfo {
+  id: string
+  name: string
+  args: string
+  status: AiToolStatus
+  output: string
+  /** 真实耗时（毫秒），由调用方在工具状态从运行中落到终态时记录 */
+  ms?: number
+}
+
+export type AiStreamEvent =
+  | { type: 'text'; delta: string }
+  | { type: 'reasoning'; delta: string }
+  | {
+    type: 'tool'
+    id: string
+    name?: string
+    args?: string
+    status?: AiToolStatus
+    output?: string
+    error?: string
+  }
+  | { type: 'reset' }
+  | { type: 'status'; state: 'reconnecting' }
+
+export interface AssistantStreamState {
+  text: string
+  reasoning: string
+  tools: AiToolInfo[]
+  approvalTool: string | null
+  /** 最近一次真实事件种类；未收到任何事件时为 none */
+  lastKind: 'none' | 'text' | 'reasoning' | 'tool'
+  /** 当前尝试因连接中断重试中的真实状态（非助手内容） */
+  notice: 'reconnecting' | null
+}
+
+export const AI_STREAM_TEXT_MAX = 200_000
+export const AI_STREAM_REASONING_MAX = 50_000
+export const AI_STREAM_TOOLS_MAX = 64
+export const AI_TOOL_FIELD_MAX = 600
+
+export function createAssistantStreamState(): AssistantStreamState {
+  return { text: '', reasoning: '', tools: [], approvalTool: null, lastKind: 'none', notice: null }
+}
+
+function clipText(text: string, max: number): string {
+  if (text.length <= max) return text
+  return text.slice(0, max) + '…'
+}
+
+export function sanitizeToolText(value: unknown, max = AI_TOOL_FIELD_MAX): string {
+  if (value === undefined || value === null) return ''
+  let text: string
+  if (typeof value === 'string') text = value
+  else if (typeof value === 'number' || typeof value === 'boolean') text = String(value)
+  else {
+    try {
+      text = JSON.stringify(value)
+    } catch {
+      text = ''
+    }
+  }
+  const clean = text
+    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return clipText(clean, max)
+}
+
+function sanitizeToolEvent(event: Extract<AiStreamEvent, { type: 'tool' }>): Extract<AiStreamEvent, { type: 'tool' }> {
+  const id = typeof event.id === 'string' && event.id.trim() !== '' ? clipText(event.id.trim(), 120) : 'tool'
+  const name = event.name === undefined ? undefined : clipText(sanitizeToolText(event.name, 120), 120)
+  const args = event.args === undefined ? undefined : sanitizeToolText(event.args)
+  const output = event.output === undefined ? undefined : sanitizeToolText(event.output)
+  const error = event.error === undefined ? undefined : sanitizeToolText(event.error)
+  return {
+    type: 'tool',
+    id,
+    ...(name ? { name } : {}),
+    ...(args !== undefined ? { args } : {}),
+    ...(event.status !== undefined ? { status: event.status } : {}),
+    ...(output !== undefined ? { output } : {}),
+    ...(error ? { error } : {}),
+  }
+}
+
+export function normalizeAiStreamEvent(raw: unknown): AiStreamEvent | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  if (o.type === 'reset') return { type: 'reset' }
+  if (o.type === 'status' && o.state === 'reconnecting') return { type: 'status', state: 'reconnecting' }
+  if (o.type === 'text' && typeof o.delta === 'string') {
+    return o.delta === '' ? null : { type: 'text', delta: clipText(o.delta, AI_STREAM_TEXT_MAX) }
+  }
+  if (o.type === 'reasoning' && typeof o.delta === 'string') {
+    return o.delta === '' ? null : { type: 'reasoning', delta: clipText(o.delta, AI_STREAM_REASONING_MAX) }
+  }
+  if (o.type === 'tool' && typeof o.id === 'string' && o.id.trim() !== '') {
+    const status = o.status
+    const validStatus = status === 'running' || status === 'awaiting-approval' || status === 'success'
+      || status === 'failed' || status === 'denied'
+    const base: Extract<AiStreamEvent, { type: 'tool' }> = {
+      type: 'tool',
+      id: o.id,
+      ...(typeof o.name === 'string' ? { name: o.name } : {}),
+      ...(typeof o.args === 'string' ? { args: o.args } : {}),
+      ...(validStatus ? { status } : {}),
+      ...(typeof o.output === 'string' ? { output: o.output } : {}),
+      ...(typeof o.error === 'string' ? { error: o.error } : {}),
+    }
+    return sanitizeToolEvent(base)
+  }
+  return null
+}
+
+export interface AiStreamEnvelope {
+  runId: string
+  event: AiStreamEvent
+}
+
+export function parseAiStreamEnvelope(raw: unknown): AiStreamEnvelope | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  if (typeof o.runId !== 'string' || o.runId === '' || o.runId.length > 200) return null
+  const event = normalizeAiStreamEvent(o.event)
+  return event ? { runId: o.runId, event } : null
+}
+
+export function applyAiStreamEvent(
+  state: AssistantStreamState,
+  raw: AiStreamEvent,
+): AssistantStreamState {
+  const event = normalizeAiStreamEvent(raw)
+  if (!event) return state
+  if (event.type === 'reset') return createAssistantStreamState()
+  if (event.type === 'status') return { ...state, notice: 'reconnecting' }
+  if (event.type === 'text') {
+    return { ...state, text: clipText(state.text + event.delta, AI_STREAM_TEXT_MAX), notice: null, lastKind: 'text' }
+  }
+  if (event.type === 'reasoning') {
+    return { ...state, reasoning: clipText(state.reasoning + event.delta, AI_STREAM_REASONING_MAX), notice: null, lastKind: 'reasoning' }
+  }
+  const tools = [...state.tools]
+  let index = tools.findIndex(tool => tool.id === event.id)
+  if (index < 0) {
+    // 审批钩子可能先用 approval:<id> 建出占位卡；真实工具事件同名到来时就地接管，避免重复两张卡。
+    index = tools.findIndex(tool => tool.id.startsWith('approval:')
+      && event.name !== undefined && tool.name === event.name)
+    if (index >= 0) {
+      tools[index] = { ...tools[index]!, id: event.id }
+    }
+  }
+  if (index >= 0) {
+    const prev = tools[index]!
+    const nextStatus = event.status !== undefined
+      && !(prev.status === 'denied' && event.status === 'failed')
+      ? event.status
+      : prev.status
+    const next: AiToolInfo = {
+      ...prev,
+      ...(event.name !== undefined && event.name !== '' ? { name: event.name } : {}),
+      ...(event.args !== undefined ? { args: event.args } : {}),
+      status: nextStatus,
+      ...(event.output !== undefined ? { output: event.output } : {}),
+    }
+    if (event.error) next.output = next.output ? `${next.output} · ${event.error}` : event.error
+    tools[index] = next
+  } else {
+    if (tools.length >= AI_STREAM_TOOLS_MAX) return { ...state, tools, lastKind: 'tool', notice: null }
+    tools.push({
+      id: event.id,
+      name: event.name ?? 'tool',
+      args: event.args ?? '',
+      status: event.status ?? 'running',
+      output: event.error ?? event.output ?? '',
+    })
+  }
+  const activeApproval = tools.find(tool => tool.status === 'awaiting-approval')?.name ?? null
+  return { ...state, tools, approvalTool: activeApproval, lastKind: 'tool', notice: null }
+}
+
+export function nextToolId(seq: number): string {
+  return `cli-tool-${seq}`
+}
+
+/**
+ * 从证据问答的流式 JSON 原文里提取 `answer` 字符串的已到达前缀。
+ * 只用于流式预览；最终回答仍以完整 JSON 解析与引用核对为准，解析不完整时返回已解出的部分。
+ */
+export function extractStreamingJsonAnswer(raw: string): string {
+  if (typeof raw !== 'string' || raw === '') return ''
+  const key = /"answer"\s*:\s*"/.exec(raw)
+  if (!key) return ''
+  let out = ''
+  for (let i = key.index + key[0].length; i < raw.length; i++) {
+    const ch = raw[i]!
+    if (ch === '"') break
+    if (ch !== '\\') {
+      out += ch
+      continue
+    }
+    const next = raw[i + 1]
+    if (next === undefined) break
+    if (next === 'u') {
+      const hex = raw.slice(i + 2, i + 6)
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) break
+      out += String.fromCharCode(parseInt(hex, 16))
+      i += 5
+      continue
+    }
+    const map: Record<string, string> = {
+      '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t',
+    }
+    if (next in map) {
+      out += map[next]!
+      i += 1
+      continue
+    }
+    break
+  }
+  return out
+}
+
+/* ------------------------------------------------------------ HTTP SSE 解码 */
+
+export interface ChatSseDecoder {
+  push(chunk: string): AiStreamEvent[]
+  end(): AiStreamEvent[]
+  /** 收到终止 error 事件/JSON 时的错误摘要（只供内部分类，不作正文，也不直接上屏） */
+  errorText(): string
+  /** 收到明确的 `[DONE]` 终止标记：外层可停止读取并释放底层响应体 */
+  done(): boolean
+  /** 协议层已完整结束（`[DONE]` 或 finish_reason）；EOF 时据此拒绝半截流 */
+  complete(): boolean
+  result(options?: { allowTruncated?: boolean }): {
+    text: string | null
+    usage?: { input?: number; output?: number }
+  }
+}
+
+function errorTextOf(value: unknown, depth = 0): string {
+  if (typeof value === 'string') return value.trim()
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (depth > 4) return ''
+  if (Array.isArray(value)) {
+    return value.map(item => errorTextOf(item, depth + 1)).filter(Boolean).join(' ').trim()
+  }
+  if (typeof value !== 'object') return ''
+  const o = value as Record<string, unknown>
+  const parts: string[] = []
+  for (const key of ['code', 'type', 'message', 'detail', 'error_description']) {
+    const v = o[key]
+    if (typeof v === 'string' && v.trim() !== '') parts.push(v.trim())
+  }
+  if (o.error !== undefined) {
+    const nested = errorTextOf(o.error, depth + 1)
+    if (nested !== '') parts.push(nested)
+  }
+  if (parts.length > 0) return parts.join(' ').trim()
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return ''
+  }
+}
+
+function textPartsOf(content: unknown): { text: string; reasoning: string } | null {
+  if (typeof content === 'string') return { text: content, reasoning: '' }
+  if (!Array.isArray(content)) return null
+  let text = ''
+  let reasoning = ''
+  let found = false
+  for (const part of content) {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) continue
+    const p = part as Record<string, unknown>
+    const type = typeof p.type === 'string' ? p.type : ''
+    const value = typeof p.text === 'string'
+      ? p.text
+      : p.text && typeof p.text === 'object' && typeof (p.text as { value?: unknown }).value === 'string'
+        ? String((p.text as { value: string }).value)
+        : null
+    if (value === null) continue
+    found = true
+    if (/^(?:reasoning|thinking|redacted_reasoning|analysis)$/i.test(type)) reasoning += value
+    else text += value
+  }
+  return found ? { text, reasoning } : null
+}
+
+function extractReasoningField(obj: Record<string, unknown>): string {
+  for (const key of ['reasoning_content', 'reasoning', 'thinking', 'reasoning_details', 'reasoning_summary', 'analysis']) {
+    const value = obj[key]
+    if (value === undefined || value === null) continue
+    const parts: string[] = []
+    appendNestedText(value, parts)
+    const text = parts.join('')
+    if (text !== '') return text
+  }
+  return ''
+}
+
+export function createChatSseDecoder(): ChatSseDecoder {
+  let buffer = ''
+  let dataLines: string[] = []
+  let seenDone = false
+  let sawFinish = false
+  let sawText = false
+  let sawMessage = false
+  let truncated = false
+  let failed = false
+  let capturedErrorText = ''
+  let text = ''
+  let messageText = ''
+  let usage: { input?: number; output?: number } | undefined
+
+  const noteError = (value: unknown): void => {
+    const raw = errorTextOf(value)
+    if (raw === '') return
+    const next = sanitizeToolText(raw, 2000)
+    if (next === '' || capturedErrorText.includes(next)) return
+    capturedErrorText = capturedErrorText === '' ? next : `${capturedErrorText} ${next}`.slice(0, 4000)
+  }
+
+  const handleObject = (o: Record<string, unknown>, events: AiStreamEvent[]): void => {
+    if (o.type === 'error' || o.type === 'response.failed') {
+      failed = true
+      const response = o.response && typeof o.response === 'object' && !Array.isArray(o.response)
+        ? o.response as Record<string, unknown>
+        : null
+      noteError(o.error ?? response?.error ?? o.message ?? o)
+      return
+    }
+    if (o.error !== undefined && o.choices === undefined) {
+      failed = true
+      noteError(o.error)
+      return
+    }
+    if (failed) return
+    const rawUsage = o.usage
+    if (rawUsage && typeof rawUsage === 'object' && !Array.isArray(rawUsage)) {
+      const u = rawUsage as { prompt_tokens?: unknown; completion_tokens?: unknown }
+      usage = {
+        ...(typeof u.prompt_tokens === 'number' ? { input: u.prompt_tokens } : {}),
+        ...(typeof u.completion_tokens === 'number' ? { output: u.completion_tokens } : {}),
+      }
+    }
+    const choices = o.choices
+    if (!Array.isArray(choices) || choices.length === 0) return
+    const first = choices[0]
+    if (!first || typeof first !== 'object' || Array.isArray(first)) return
+    const choice = first as Record<string, unknown>
+    if (typeof choice.finish_reason === 'string' && choice.finish_reason !== '') sawFinish = true
+    if (choice.finish_reason === 'length' || choice.finish_reason === 'content_filter') truncated = true
+    const delta = choice.delta && typeof choice.delta === 'object' && !Array.isArray(choice.delta)
+      ? choice.delta as Record<string, unknown>
+      : null
+    if (delta) {
+      const parts = textPartsOf(delta.content)
+      const reasoningField = extractReasoningField(delta)
+      const reasoning = `${reasoningField}${parts?.reasoning ?? ''}`
+      if (reasoning !== '') events.push({ type: 'reasoning', delta: reasoning })
+      if (parts !== null) {
+        sawText = true
+        text += parts.text
+        if (parts.text !== '') events.push({ type: 'text', delta: parts.text })
+      }
+    }
+    const message = choice.message && typeof choice.message === 'object' && !Array.isArray(choice.message)
+      ? choice.message as Record<string, unknown>
+      : null
+    if (message) {
+      const parts = textPartsOf(message.content)
+      if (parts !== null) {
+        sawMessage = true
+        messageText = parts.text
+      }
+    } else if (typeof choice.text === 'string') {
+      sawMessage = true
+      messageText = choice.text
+    }
+  }
+
+  const dispatch = (events: AiStreamEvent[]): void => {
+    if (dataLines.length === 0) return
+    const raw = dataLines.join('\n').trim()
+    dataLines = []
+    if (raw === '' || raw === '[DONE]') {
+      if (raw === '[DONE]') seenDone = true
+      return
+    }
+    if (seenDone) return
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      return
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      handleObject(parsed as Record<string, unknown>, events)
+    }
+  }
+
+  const processLine = (line: string, events: AiStreamEvent[]): void => {
+    const clean = line.endsWith('\r') ? line.slice(0, -1) : line
+    if (clean === '') {
+      dispatch(events)
+      return
+    }
+    if (clean.startsWith(':')) return
+    if (clean.startsWith('data:')) {
+      dataLines.push(clean.slice(5).replace(/^ /, ''))
+      return
+    }
+    if (clean.startsWith('event:') || clean.startsWith('id:') || clean.startsWith('retry:')) return
+    // 某些端点在 SSE 流里夹了普通 JSON 行；只有没有待处理 data 时才按一条响应解析。
+    if (dataLines.length === 0 && clean.trimStart().startsWith('{')) {
+      dataLines.push(clean.trim())
+      dispatch(events)
+    }
+  }
+
+  return {
+    push(chunk) {
+      const events: AiStreamEvent[] = []
+      if (seenDone && buffer === '' && dataLines.length === 0) return events
+      buffer += chunk
+      let start = 0
+      for (;;) {
+        const nl = buffer.indexOf('\n', start)
+        if (nl < 0) break
+        processLine(buffer.slice(start, nl), events)
+        start = nl + 1
+      }
+      buffer = buffer.slice(start)
+      return events
+    },
+    end() {
+      const events: AiStreamEvent[] = []
+      if (buffer !== '') {
+        processLine(buffer, events)
+        buffer = ''
+      }
+      dispatch(events)
+      return events
+    },
+    errorText() {
+      return capturedErrorText
+    },
+    done() {
+      return seenDone
+    },
+    complete() {
+      return seenDone || sawFinish
+    },
+    result(options) {
+      if (failed) return { text: null }
+      if (truncated && options?.allowTruncated !== true) return { text: null }
+      const final = sawText ? text : sawMessage ? messageText : null
+      if (final === null) return { text: null }
+      return { text: final, ...(usage ? { usage } : {}) }
+    },
+  }
+}
+
+/* ------------------------------------------------------------ CLI 事件解码 */
+
+export interface CliStreamDecoder {
+  push(chunk: string): AiStreamEvent[]
+  end(): AiStreamEvent[]
+  /** 收尾后的完整回答原文（与旧 parseCliChatOutput 口径一致，失败或只有工具事件时为空串） */
+  text(): string
+  /** 终止错误事件摘要（仅用于失败分类，不直接上屏） */
+  errorText(): string
+}
+
+const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
+
+function parseJsonLine(line: string): Record<string, unknown> | null {
+  const t = line.trim()
+  if (!t.startsWith('{')) return null
+  try {
+    const parsed: unknown = JSON.parse(t)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null
+  } catch {
+    return null
+  }
+}
+
+function objectField(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+function stringField(obj: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = obj[key]
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+  return ''
+}
+
+function appendNestedText(value: unknown, out: string[]): void {
+  if (typeof value === 'string') {
+    if (value !== '') out.push(value)
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) appendNestedText(item, out)
+    return
+  }
+  const obj = objectField(value)
+  if (!obj) return
+  if (typeof obj.text === 'string') {
+    appendNestedText(obj.text, out)
+    return
+  }
+  if (typeof obj.value === 'string') {
+    appendNestedText(obj.value, out)
+    return
+  }
+  if (obj.content !== undefined) appendNestedText(obj.content, out)
+}
+
+/** Codex/Claude 的 reasoning 文本字段随版本变化，按真实字段形态依次提取（不重复拼接）。 */
+function reasoningTextOf(item: Record<string, unknown>): string {
+  const fields = [
+    item.text,
+    item.summary,
+    item.summary_text,
+    item.summaryText,
+    item.content,
+    item.raw_content,
+    item.rawContent,
+    item.reasoning,
+  ]
+  for (const field of fields) {
+    if (field === undefined || field === null) continue
+    const parts: string[] = []
+    appendNestedText(field, parts)
+    const text = parts.join('')
+    if (text.trim() !== '') return text
+  }
+  return ''
+}
+
+function toolOutputOf(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (Array.isArray(value)) return toolOutputText({ content: value })
+  return toolOutputText(value)
+}
+
+function toolOutputText(value: unknown): string {
+  if (typeof value === 'string') return sanitizeToolText(value)
+  const obj = objectField(value)
+  if (!obj) return sanitizeToolText(value)
+  const content = obj.content
+  if (Array.isArray(content)) {
+    const pieces: string[] = []
+    for (const item of content) {
+      const part = objectField(item)
+      if (!part) continue
+      if (typeof part.text === 'string') pieces.push(part.text)
+    }
+    if (pieces.length) return sanitizeToolText(pieces.join(' '))
+  }
+  if (typeof obj.text === 'string') return sanitizeToolText(obj.text)
+  if (typeof obj.message === 'string') return sanitizeToolText(obj.message)
+  return sanitizeToolText(obj)
+}
+
+function toolStatusOf(eventType: string, item: Record<string, unknown>): AiToolStatus {
+  if (item.error || item.status === 'failed' || item.status === 'error' || item.status === 'denied') return 'failed'
+  if (item.status === 'awaiting-approval' || item.status === 'pending') return 'awaiting-approval'
+  if (eventType.includes('started') || eventType.includes('start') || eventType.includes('delta') || eventType.includes('update')) return 'running'
+  if (item.status === 'completed' || eventType.includes('completed') || eventType.includes('done')) return 'success'
+  return 'running'
+}
+
+export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
+  let buffer = ''
+  let raw = ''
+  let mode: 'json' | 'plain' | 'auto' = agent === 'opencode' ? 'json' : agent === 'deepseek-harness' ? 'auto' : 'json'
+  let sawStructured = false
+  let streamedAnswer = ''
+  let explicitFinal: string | null = null
+  let codexLastAgentMessage: string | null = null
+  let claudeAssistantText = ''
+  let claudeStreamedForMessage = ''
+  let claudeThinkingStreamed = ''
+  let toolSeq = 0
+  const itemTexts = new Map<string, string>()
+  let openCodeMode: 'pending' | 'json' | 'plain' = 'pending'
+  let openCodeBuf = ''
+  let openCodeFailed = false
+  let openCodeToolSeq = 0
+  const openCodeParts = new Map<string, { text: string; mode: 'unknown' | 'delta' | 'cumulative' }>()
+  let failed = false
+  const terminalErrors: string[] = []
+  /**
+   * 后续真实回答接管：OpenCode 出现新的非空 text、DSH 出现非空 final 时，清除更早的 error 锁定。
+   * 错误之后没有新回答（或 Codex/Claude 的终止错误）仍按失败处理，不把半截输出当成功。
+   */
+  const recoverCliFailure = (): void => {
+    if (!failed && !openCodeFailed) return
+    failed = false
+    openCodeFailed = false
+    terminalErrors.length = 0
+  }
+  const recordCliError = (raw: unknown, warning = false): void => {
+    if (warning) return
+    const message = sanitizeToolText(extractAiErrorText(raw), 2000)
+    if (message !== '' && !terminalErrors.includes(message) && terminalErrors.length < 4) terminalErrors.push(message)
+  }
+
+  const events: AiStreamEvent[] = []
+
+  const emitText = (delta: string): void => {
+    if (delta === '') return
+    streamedAnswer += delta
+    events.push({ type: 'text', delta })
+  }
+  const emitReasoning = (delta: string): void => {
+    if (delta === '') return
+    events.push({ type: 'reasoning', delta })
+  }
+  const emitTool = (event: Extract<AiStreamEvent, { type: 'tool' }>): void => {
+    events.push(event)
+  }
+  const suffixFor = (key: string, full: string): string => {
+    const prev = itemTexts.get(key) ?? ''
+    if (prev === full) return ''
+    itemTexts.set(key, full)
+    if (full.startsWith(prev)) return full.slice(prev.length)
+    return full
+  }
+
+  const handleCodexItem = (eventType: string, item: Record<string, unknown>): void => {
+    const type = typeof item.type === 'string' ? item.type : ''
+    const id = typeof item.id === 'string' && item.id !== '' ? item.id : `item-${itemTexts.size + 1}`
+    if (type === 'error') {
+      const warning = item.severity === 'warning'
+      recordCliError(item.message ?? item, warning)
+      if (!warning) failed = true
+      return
+    }
+    if (type === 'agent_message') {
+      const value = typeof item.text === 'string' ? item.text : typeof item.message === 'string' ? item.message : null
+      if (value === null) return
+      codexLastAgentMessage = value
+      const delta = suffixFor(`msg:${id}`, value)
+      if (delta !== '') emitText(delta)
+      return
+    }
+    if (type === 'reasoning' || type === 'agent_reasoning') {
+      const value = reasoningTextOf(item)
+      if (value === '') return
+      const delta = suffixFor(`reason:${id}`, value)
+      if (delta !== '') emitReasoning(delta)
+      return
+    }
+    if (type === 'mcp_tool_call' || type === 'command_execution' || type === 'function_call'
+      || type === 'custom_tool_call' || type === 'web_search_call' || type === 'file_change') {
+      const server = typeof item.server === 'string' ? item.server : ''
+      const tool = typeof item.tool === 'string' ? item.tool : ''
+      const name = type === 'mcp_tool_call'
+        ? (tool || 'mcp_tool_call')
+        : type === 'command_execution'
+          ? 'command_execution'
+          : (typeof item.name === 'string' && item.name !== '' ? item.name : type)
+      const args = sanitizeToolText(item.arguments ?? item.args ?? item.input ?? item.command ?? (server && tool ? undefined : item.args))
+      const hasError = item.error !== undefined && item.error !== null
+      const status = toolStatusOf(eventType, item)
+      const output = hasError
+        ? undefined
+        : item.result !== undefined ? toolOutputText(item.result)
+          : item.aggregated_output !== undefined ? toolOutputText(item.aggregated_output)
+            : item.output !== undefined ? toolOutputText(item.output) : undefined
+      emitTool({
+        type: 'tool',
+        id,
+        name,
+        ...(args !== '' ? { args } : {}),
+        status,
+        ...(output !== undefined ? { output } : {}),
+        ...(hasError ? { error: toolOutputText(item.error) } : {}),
+      })
+    }
+  }
+
+  const handleClaude = (o: Record<string, unknown>): void => {
+    const type = typeof o.type === 'string' ? o.type : ''
+    if (type === 'error') {
+      recordCliError(o.error ?? o.message ?? o)
+      failed = true
+      explicitFinal = ''
+      return
+    }
+    if (type === 'stream_event') {
+      const inner = objectField(o.event)
+      if (!inner) return
+      const innerType = typeof inner.type === 'string' ? inner.type : ''
+      if (innerType === 'content_block_delta') {
+        const delta = objectField(inner.delta)
+        if (!delta) return
+        if (delta.type === 'text_delta' && typeof delta.text === 'string') {
+          claudeStreamedForMessage += delta.text
+          emitText(delta.text)
+        } else if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
+          claudeThinkingStreamed += delta.thinking
+          emitReasoning(delta.thinking)
+        } else if (delta.type === 'reasoning_delta') {
+          const value = typeof delta.reasoning === 'string' ? delta.reasoning
+            : typeof delta.text === 'string' ? delta.text
+              : typeof delta.thinking === 'string' ? delta.thinking : ''
+          if (value !== '') {
+            claudeThinkingStreamed += value
+            emitReasoning(value)
+          }
+        }
+      } else if (innerType === 'content_block_start') {
+        const block = objectField(inner.content_block)
+        if (block?.type === 'tool_use') {
+          const id = typeof block.id === 'string' && block.id !== '' ? block.id : `tool-${++toolSeq}`
+          const name = typeof block.name === 'string' ? block.name : 'tool'
+          emitTool({ type: 'tool', id, name, status: 'running', ...(block.input !== undefined ? { args: sanitizeToolText(block.input) } : {}) })
+        }
+      }
+      return
+    }
+    if (type === 'assistant') {
+      const message = objectField(o.message)
+      const content = message && Array.isArray(message.content) ? message.content : []
+      let fullText = ''
+      let fullThinking = ''
+      const toolBlocks: Record<string, unknown>[] = []
+      for (const rawBlock of content) {
+        const block = objectField(rawBlock)
+        if (!block) continue
+        if (block.type === 'text' && typeof block.text === 'string') fullText += block.text
+        else if (block.type === 'thinking' && typeof block.thinking === 'string') fullThinking += block.thinking
+        else if (block.type === 'tool_use') toolBlocks.push(block)
+      }
+      if (fullText !== '') {
+        let delta = ''
+        if (fullText.startsWith(claudeStreamedForMessage)) delta = fullText.slice(claudeStreamedForMessage.length)
+        else if (claudeStreamedForMessage === '') delta = fullText
+        if (delta !== '') emitText(delta)
+        claudeStreamedForMessage = fullText
+        claudeAssistantText += (claudeAssistantText === '' ? '' : '\n') + fullText
+      }
+      if (fullThinking !== '') {
+        let delta = ''
+        if (fullThinking.startsWith(claudeThinkingStreamed)) delta = fullThinking.slice(claudeThinkingStreamed.length)
+        else if (claudeThinkingStreamed === '') delta = fullThinking
+        if (delta !== '') emitReasoning(delta)
+        claudeThinkingStreamed = fullThinking
+      }
+      for (const block of toolBlocks) {
+        const id = typeof block.id === 'string' && block.id !== '' ? block.id : `tool-${++toolSeq}`
+        const name = typeof block.name === 'string' ? block.name : 'tool'
+        emitTool({
+          type: 'tool',
+          id,
+          name,
+          status: 'running',
+          ...(block.input !== undefined ? { args: sanitizeToolText(block.input) } : {}),
+        })
+      }
+      claudeStreamedForMessage = ''
+      claudeThinkingStreamed = ''
+      return
+    }
+    if (type === 'user') {
+      const message = objectField(o.message)
+      const content = message && Array.isArray(message.content) ? message.content : []
+      for (const rawBlock of content) {
+        const block = objectField(rawBlock)
+        if (!block || block.type !== 'tool_result') continue
+        const id = typeof block.tool_use_id === 'string' && block.tool_use_id !== '' ? block.tool_use_id : `tool-${toolSeq}`
+        const output = toolOutputText(block.content ?? block.output)
+        emitTool({
+          type: 'tool',
+          id,
+          status: block.is_error === true ? 'failed' : 'success',
+          ...(output !== '' ? { output } : {}),
+        })
+      }
+      return
+    }
+    if (type === 'result') {
+      const isError = o.is_error === true || (typeof o.subtype === 'string' && /^error/i.test(o.subtype))
+      if (isError) {
+        recordCliError(o.error ?? o.result ?? o.message ?? o)
+        failed = true
+        explicitFinal = ''
+        return
+      }
+      if (typeof o.result === 'string') {
+        explicitFinal = o.result
+        if (streamedAnswer === '') emitText(o.result)
+        else if (o.result.startsWith(streamedAnswer)) {
+          const delta = o.result.slice(streamedAnswer.length)
+          if (delta !== '') emitText(delta)
+        }
+      } else if (o.error !== undefined && o.error !== null) {
+        recordCliError(o.error)
+        failed = true
+        explicitFinal = ''
+      }
+    }
+  }
+
+  const handleDsh = (o: Record<string, unknown>): void => {
+    const type = typeof o.type === 'string' ? o.type : ''
+    if (type === 'error') {
+      recordCliError(o.error ?? o.message ?? o.text ?? o)
+      failed = true
+      explicitFinal = ''
+      return
+    }
+    if (type === 'thinking' || type === 'reasoning') {
+      const value = reasoningTextOf(o)
+      if (value !== '') emitReasoning(value)
+      return
+    }
+    if (type === 'final') {
+      const value = typeof o.text === 'string' ? o.text : typeof o.message === 'string' ? o.message : null
+      if (value === null) return
+      if (value.trim() !== '') recoverCliFailure()
+      explicitFinal = value
+      if (streamedAnswer === '') emitText(value)
+      else if (value.startsWith(streamedAnswer)) {
+        const delta = value.slice(streamedAnswer.length)
+        if (delta !== '') emitText(delta)
+      }
+      return
+    }
+    if (type === 'text') {
+      if (typeof o.text === 'string' && o.text !== '') emitText(o.text)
+      return
+    }
+    if (/(?:delta|chunk|stream)/i.test(type) && !/(?:tool|result)/i.test(type)) {
+      const value = typeof o.text === 'string' ? o.text
+        : typeof o.delta === 'string' ? o.delta
+          : typeof o.content === 'string' ? o.content : ''
+      if (value !== '') emitText(value)
+      return
+    }
+    if (type === 'tool_call' || type === 'tool_use' || type === 'function_call') {
+      const id = stringField(o, 'id', 'call_id', 'callId')
+        || `tool-${++toolSeq}`
+      const name = stringField(o, 'name', 'tool') || 'tool'
+      const args = sanitizeToolText(o.arguments ?? o.input ?? o.args)
+      emitTool({ type: 'tool', id, name, status: 'running', ...(args !== '' ? { args } : {}) })
+      return
+    }
+    if (type === 'tool_result' || type === 'tool_output') {
+      const id = stringField(o, 'tool_use_id', 'callId', 'call_id', 'id')
+        || `tool-${++toolSeq}`
+      const name = stringField(o, 'name', 'tool') || undefined
+      const failed = o.is_error === true || (o.error !== undefined && o.error !== null)
+        || o.status === 'error' || o.status === 'failed'
+      const status: AiToolStatus = failed ? 'failed' : 'success'
+      const output = toolOutputOf(o.output ?? o.result ?? o.content)
+      emitTool({ type: 'tool', id, ...(name ? { name } : {}), status, ...(output !== '' ? { output } : {}) })
+    }
+  }
+
+  const openCodeTextDelta = (kind: 'text' | 'reasoning', id: string, text: string): string => {
+    if (text === '') return ''
+    if (id === '') return text
+    const key = `${kind}\0${id}`
+    const prev = openCodeParts.get(key)
+    if (!prev) {
+      openCodeParts.set(key, { text, mode: 'unknown' })
+      return text
+    }
+    if (prev.mode === 'cumulative') {
+      if (text === prev.text) return ''
+      if (text.startsWith(prev.text)) {
+        const delta = text.slice(prev.text.length)
+        prev.text = text
+        return delta
+      }
+      prev.mode = 'delta'
+      prev.text += text
+      return text
+    }
+    if (prev.mode === 'delta') {
+      prev.text += text
+      return text
+    }
+    if (text.length > prev.text.length && text.startsWith(prev.text)) {
+      const delta = text.slice(prev.text.length)
+      prev.text = text
+      prev.mode = 'cumulative'
+      return delta
+    }
+    prev.mode = 'delta'
+    prev.text += text
+    return text
+  }
+
+  const handleOpenCodeEvent = (o: Record<string, unknown>): void => {
+    const type = typeof o.type === 'string' ? o.type : ''
+    if (type === 'error') {
+      openCodeFailed = true
+      failed = true
+      recordCliError(o.error ?? o.message ?? o)
+      return
+    }
+    if (type === 'retry' || type === 'step_start' || type === 'step_finish'
+      || type === 'background_wait' || type === 'session' || type === 'status') return
+    if (type === 'text' || type === 'reasoning' || type === 'thinking') {
+      const part = objectField(o.part)
+      const partType = part && typeof part.type === 'string' ? part.type : ''
+      const kind: 'text' | 'reasoning' = type === 'reasoning' || type === 'thinking' || partType === 'reasoning'
+        ? 'reasoning' : 'text'
+      let text = ''
+      if (part && typeof part.text === 'string') text = part.text
+      else if (typeof o.text === 'string') text = o.text
+      else if (typeof o.delta === 'string') text = o.delta
+      const id = part && typeof part.id === 'string' ? part.id
+        : typeof o.partID === 'string' ? o.partID : ''
+      const delta = openCodeTextDelta(kind, id, text)
+      if (delta === '') return
+      if (kind === 'reasoning') emitReasoning(delta)
+      else {
+        recoverCliFailure()
+        emitText(delta)
+      }
+      return
+    }
+    if (type === 'tool_use' || type === 'tool_call' || type === 'tool_update' || type === 'tool_result') {
+      const part = objectField(o.part) ?? o
+      const state = objectField(part.state) ?? objectField(o.state) ?? part
+      const id = stringField(part, 'id', 'callID', 'callId', 'partID')
+        || stringField(o, 'id', 'callID', 'callId', 'partID', 'toolCallId')
+        || `oc-tool-${++openCodeToolSeq}`
+      const name = stringField(part, 'tool', 'name', 'toolName')
+        || stringField(o, 'tool', 'name', 'toolName')
+        || 'tool'
+      const rawStatus = typeof state.status === 'string' ? state.status
+        : typeof part.status === 'string' ? part.status
+          : typeof o.status === 'string' ? o.status : ''
+      const statusLower = rawStatus.toLowerCase()
+      let status: AiToolStatus = 'running'
+      if (statusLower === 'completed' || statusLower === 'success' || statusLower === 'succeeded' || statusLower === 'done') status = 'success'
+      else if (statusLower === 'error' || statusLower === 'failed' || statusLower === 'failure') status = 'failed'
+      else if (statusLower === 'denied' || statusLower === 'rejected') status = 'denied'
+      else if (statusLower === 'awaiting-approval' || statusLower === 'awaiting' || statusLower === 'pending' || statusLower === 'approval') status = 'awaiting-approval'
+      else if (type === 'tool_result') status = (o.is_error === true || o.isError === true || o.error !== undefined) ? 'failed' : 'success'
+      const rawArgs = state.input !== undefined ? state.input
+        : part.input !== undefined ? part.input
+          : part.arguments !== undefined ? part.arguments
+            : part.args !== undefined ? part.args
+              : o.input !== undefined ? o.input
+                : o.arguments !== undefined ? o.arguments : o.args
+      const rawOutput = state.output !== undefined ? state.output
+        : part.output !== undefined ? part.output
+          : state.content !== undefined ? state.content
+            : part.content !== undefined ? part.content
+              : o.output !== undefined ? o.output : o.result
+      const rawError = state.error !== undefined ? state.error
+        : part.error !== undefined ? part.error
+          : o.error !== undefined ? o.error : undefined
+      const args = rawArgs === undefined ? '' : sanitizeToolText(rawArgs)
+      let output = toolOutputOf(rawOutput)
+      if (rawError !== undefined && rawError !== null) {
+        const errObj = objectField(rawError)
+        const errText = sanitizeToolText(errObj && errObj.message !== undefined ? errObj.message : rawError)
+        if (errText !== '') output = output === '' ? errText : `${output} · ${errText}`
+      }
+      emitTool({
+        type: 'tool',
+        id,
+        name,
+        status,
+        ...(args !== '' ? { args } : {}),
+        ...(output !== '' ? { output } : {}),
+      })
+    }
+  }
+
+  const isOpenCodeStructuredLine = (line: string): boolean => {
+    const o = parseJsonLine(line)
+    if (!o || typeof o.type !== 'string' || o.type === '') return false
+    // 首行可能只有 type/message（缺 timestamp/part/sessionID）；仍是结构化事件，不能再降级成正文
+    return true
+  }
+
+  const processOpenCodeLine = (line: string): void => {
+    const o = parseJsonLine(line)
+    if (!o) return
+    if (typeof o.type !== 'string') return
+    handleOpenCodeEvent(o)
+  }
+
+  const drainOpenCode = (flush: boolean): void => {
+    if (openCodeMode === 'plain') return
+    if (openCodeMode === 'pending') {
+      if (openCodeBuf === '') return
+      const trimmed = openCodeBuf.trimStart()
+      if (trimmed === '') {
+        if (flush) openCodeBuf = ''
+        return
+      }
+      if (trimmed[0] !== '{') {
+        openCodeMode = 'plain'
+        const text = openCodeBuf
+        openCodeBuf = ''
+        emitText(text)
+        return
+      }
+      const nl = openCodeBuf.indexOf('\n')
+      if (nl < 0 && !flush) return
+      const firstLine = nl >= 0 ? openCodeBuf.slice(0, nl) : openCodeBuf
+      if (!isOpenCodeStructuredLine(firstLine)) {
+        openCodeMode = 'plain'
+        const text = openCodeBuf
+        openCodeBuf = ''
+        emitText(text)
+        return
+      }
+      openCodeMode = 'json'
+      sawStructured = true
+    }
+    for (;;) {
+      const nl = openCodeBuf.indexOf('\n')
+      if (nl < 0) break
+      const line = openCodeBuf.slice(0, nl)
+      openCodeBuf = openCodeBuf.slice(nl + 1)
+      processOpenCodeLine(line)
+    }
+    if (flush && openCodeBuf !== '') {
+      const line = openCodeBuf
+      openCodeBuf = ''
+      processOpenCodeLine(line)
+    }
+  }
+
+  const processJsonLine = (line: string): void => {
+    const o = parseJsonLine(line)
+    if (!o) return
+    if (agent === 'claude') {
+      if (typeof o.type === 'string') {
+        sawStructured = true
+        handleClaude(o)
+      }
+      return
+    }
+    if (agent === 'codex') {
+      const item = objectField(o.item)
+      const eventType = typeof o.type === 'string' ? o.type : ''
+      if (typeof o.type === 'string' || item) sawStructured = true
+      if (eventType === 'error') {
+        const raw = o.message ?? o.error ?? o
+        const message = typeof o.message === 'string' ? o.message.trim() : ''
+        const reconnecting = /^Reconnecting(?:\.\.\.|\b)/i.test(message)
+        recordCliError(raw, reconnecting)
+        if (!reconnecting) failed = true
+        return
+      }
+      if (eventType === 'turn.failed') {
+        recordCliError(o.error ?? o.message ?? o)
+        failed = true
+        return
+      }
+      if (item) handleCodexItem(eventType, item)
+      else if (o.type === 'agent_reasoning' || o.type === 'reasoning') {
+        const value = reasoningTextOf(o)
+        if (value !== '') emitReasoning(value)
+      }
+      return
+    }
+    if (agent === 'deepseek-harness') {
+      if (typeof o.type === 'string') {
+        sawStructured = true
+        handleDsh(o)
+      }
+    }
+  }
+
+  const processLine = (line: string): void => {
+    processJsonLine(line)
+  }
+
+  const drain = (flush: boolean): AiStreamEvent[] => {
+    const out: AiStreamEvent[] = []
+    if (mode === 'plain') return out
+    if (buffer === '') return out
+    if (mode === 'json') {
+      const parts = buffer.split('\n')
+      buffer = flush ? '' : parts.pop() ?? ''
+      for (const line of parts) processLine(line)
+    } else {
+      // auto：等首个非空白字符决定是 JSONL 还是纯文本流；纯文本可以逐块外发。
+      const trimmedLeft = buffer.replace(/^\s+/, '')
+      if (!flush && trimmedLeft === '') return out
+      if (mode === 'auto') {
+        if (trimmedLeft.startsWith('{')) mode = 'json'
+        else {
+          mode = 'plain'
+          if (buffer !== '') {
+            const text = buffer
+            buffer = ''
+            emitText(text)
+          }
+          return out
+        }
+      }
+      const parts = buffer.split('\n')
+      buffer = flush ? '' : parts.pop() ?? ''
+      for (const line of parts) processLine(line)
+    }
+    return out
+  }
+
+  return {
+    push(chunk) {
+      const clean = chunk.replace(ANSI_RE, '')
+      if (clean === '') return []
+      events.length = 0
+      raw += clean
+      if (agent === 'opencode') {
+        if (openCodeMode === 'plain') emitText(clean)
+        else {
+          openCodeBuf += clean
+          drainOpenCode(false)
+        }
+        return events.slice()
+      }
+      if (mode === 'plain') {
+        emitText(clean)
+      } else {
+        buffer += clean
+        drain(false)
+      }
+      return events.slice()
+    },
+    end() {
+      events.length = 0
+      if (agent === 'opencode') {
+        drainOpenCode(true)
+        return events.slice()
+      }
+      if (mode === 'plain') return []
+      if (buffer !== '') drain(true)
+      if (mode === 'auto') {
+        // auto 未决定（全是空白）按纯文本收尾，保持旧 parse 行为
+        mode = 'plain'
+        buffer = ''
+      }
+      return events.slice()
+    },
+    text() {
+      if (failed) return ''
+      const cleanRaw = raw.replace(ANSI_RE, '').trim()
+      if (agent === 'opencode') {
+        if (openCodeFailed) return ''
+        if (openCodeMode === 'json') return streamedAnswer.trim()
+        return cleanRaw
+      }
+      if (agent === 'codex') {
+        if (codexLastAgentMessage !== null) return codexLastAgentMessage.trim()
+        if (sawStructured) return ''
+        return cleanRaw
+      }
+      if (agent === 'claude') {
+        if (explicitFinal !== null) return explicitFinal.trim()
+        if (sawStructured) return claudeAssistantText.trim()
+        return cleanRaw
+      }
+      if (agent === 'deepseek-harness') {
+        if (explicitFinal !== null) return explicitFinal.trim()
+        if (sawStructured) return streamedAnswer.trim()
+        return cleanRaw
+      }
+      return cleanRaw
+    },
+    errorText() {
+      return terminalErrors.join(' ')
+    },
+  }
+}
+
+export function parseCliChatOutput(agent: CliAgentId, stdout: string): string {
+  const decoder = createCliStreamDecoder(agent)
+  decoder.push(stdout)
+  decoder.end()
+  return decoder.text()
+}

@@ -15,14 +15,14 @@ export interface AssistantPermissionView {
   destroy: () => void
 }
 
-const MODES: readonly AssistantPermissionMode[] = ['read', 'collab']
+const MODES: readonly AssistantPermissionMode[] = ['read', 'full']
 
 function modeLabel(mode: AssistantPermissionMode): string {
-  return t(mode === 'read' ? 'ui.ai.permission.read' : 'ui.ai.permission.collab')
+  return t(mode === 'read' ? 'ui.ai.permission.read' : 'ui.ai.permission.full')
 }
 
 function modeDesc(mode: AssistantPermissionMode): string {
-  return t(mode === 'read' ? 'ui.ai.permission.readDesc' : 'ui.ai.permission.collabDesc')
+  return t(mode === 'read' ? 'ui.ai.permission.readDesc' : 'ui.ai.permission.fullDesc')
 }
 
 let menuSeq = 0
@@ -257,7 +257,7 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
       renderedMode = mode
       root.dataset.mode = mode
       label.textContent = modeLabel(mode)
-      renderIcon(icon, mode === 'collab' ? 'lucide:shield-check' : 'lucide:shield', 'shield', 'sm')
+      renderIcon(icon, mode === 'full' ? 'lucide:shield-check' : 'lucide:shield', 'shield', 'sm')
       trigger.setAttribute('aria-label', `${t('ui.ai.permission.label')} · ${modeLabel(mode)}`)
       trigger.dataset.tip = t('ui.ai.permission.tip', { mode: modeLabel(mode) })
       for (const item of MODES) {

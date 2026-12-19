@@ -56,4 +56,9 @@ export const MSG_EN = {
   'ui.asset.externalDesktopOnly': 'External files can only be read in the desktop app',
   'ui.asset.stateDesktopOnly': 'Desktop only',
   'cmd.view.set-locale': 'Set interface language (Chinese / English)',
+
+
+  /* merged from PR #45 */
+  'ui.asset.reimportIntoLibrary': 'Find file and copy into library…',
+'ui.asset.sourceMissing': 'External links are not synced and this file is not on this computer; relink or find the file, then copy it into the library',
 } as const satisfies Record<MsgId, string>

@@ -6,7 +6,11 @@
  * 不产生任何扩展字段，普通配方不受影响。
  */
 
-export type ReasoningOptionId = 'off' | 'low' | 'medium' | 'high' | 'max'
+import type { CliAgentId } from './config.ts'
+
+export type KnownReasoningOptionId = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+/** OpenCode 配置可以定义任意变体名；非标准档位统一编码为 `variant:<name>`。 */
+export type ReasoningOptionId = KnownReasoningOptionId | `variant:${string}`
 
 export type ReasoningStatus = 'supported' | 'unknown' | 'unsupported'
 
@@ -46,7 +50,7 @@ function providerOf(baseUrl: string): Provider {
 
 function capability(
   status: ReasoningStatus,
-  provider: Provider,
+  provider: string,
   options: ReasoningOption[],
 ): ReasoningCapability {
   const params: string[] = []
@@ -163,8 +167,89 @@ function openRouterCapability(model: string): ReasoningCapability {
   return capability(openRouterReasoningModel(model) ? 'supported' : 'unknown', 'openrouter', options)
 }
 
-/** 按端点与模型判定可用思考档；未知能力仍给出可显式选择的兼容参数。 */
-export function reasoningCapability(baseUrl: string, model: string): ReasoningCapability {
+const CLI_EFFORT_LEVELS: ReasoningOptionId[] = ['low', 'medium', 'high', 'xhigh', 'max']
+const DSH_EFFORT_LEVELS: ReasoningOptionId[] = ['off', 'low', 'high', 'max']
+const OPENCODE_VARIANT_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
+
+/** 变体名会进入 `--model provider/model#variant`：拒绝空值、空白、`#` 与控制字符。 */
+export function isSafeOpenCodeVariant(value: string): boolean {
+  return OPENCODE_VARIANT_NAME.test(value) && !value.includes('#') && value !== 'default'
+}
+
+function openCodeOptionId(variant: string): ReasoningOptionId | null {
+  if (variant === 'none') return 'off'
+  if (variant === 'minimal' || variant === 'low' || variant === 'medium' || variant === 'high'
+    || variant === 'xhigh' || variant === 'max') return variant
+  if (!isSafeOpenCodeVariant(variant)) return null
+  return `variant:${variant}`
+}
+
+/** 模型变体名（OpenCode `/api/model` 的 `variants[].id`）→ 可选档位；空数组才是真正不支持。 */
+export function openCodeReasoningCapability(variants: readonly string[] | undefined): ReasoningCapability {
+  if (variants === undefined) return capability('unknown', 'opencode', [])
+  const options: ReasoningOption[] = []
+  const seen = new Set<string>()
+  for (const raw of variants) {
+    const variant = raw.trim()
+    if (variant === '' || variant === 'default' || !isSafeOpenCodeVariant(variant)) continue
+    const id = openCodeOptionId(variant)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    options.push({ id, fields: { variant } })
+  }
+  if (options.length === 0) return capability('unsupported', 'opencode', [])
+  return capability('supported', 'opencode', options)
+}
+
+/** 把会话里的档位 id 还原成传给 OpenCode 的真实变体名；非法/旧值返回 null。 */
+export function openCodeVariantFromOptionId(optionId: string): string | null {
+  if (optionId === 'off') return 'none'
+  if (optionId === 'minimal' || optionId === 'low' || optionId === 'medium' || optionId === 'high'
+    || optionId === 'xhigh' || optionId === 'max') return optionId
+  if (!optionId.startsWith('variant:')) return null
+  const variant = optionId.slice('variant:'.length)
+  return isSafeOpenCodeVariant(variant) ? variant : null
+}
+
+/**
+ * CLI Agent 的真实思考档：Codex 用 `-c model_reasoning_effort=...`，Claude Code 用
+ * `--effort ...`，两者都支持 low/medium/high/xhigh/max；DSH 通过 `--patch` 写入
+ * `reasoningEffort`（官方 schema 仅接受 off/low/high/max）。OpenCode 的档位是逐模型
+ * 的变体，由本机 OpenCode `/api/model` 读取后经 `--model provider/model#variant` 传入。
+ */
+function cliCapability(agent: CliAgentId, variants?: readonly string[]): ReasoningCapability {
+  switch (agent) {
+    case 'codex':
+      return capability('supported', 'codex', CLI_EFFORT_LEVELS.map(id => ({
+        id,
+        fields: { model_reasoning_effort: id },
+      })))
+    case 'claude':
+      return capability('supported', 'claude', CLI_EFFORT_LEVELS.map(id => ({
+        id,
+        fields: { '--effort': id },
+      })))
+    case 'deepseek-harness':
+      return capability('supported', 'deepseek-harness', DSH_EFFORT_LEVELS.map(id => ({
+        id,
+        fields: { reasoningEffort: id },
+      })))
+    case 'opencode':
+      return openCodeReasoningCapability(variants)
+  }
+}
+
+/**
+ * 按端点与模型判定可用思考档；未知能力仍给出可显式选择的兼容参数。
+ * `modelVariants` 只用于 OpenCode：按模型传入本机已发现的变体表（空数组＝不支持，缺省＝未知）。
+ */
+export function reasoningCapability(
+  baseUrl: string,
+  model: string,
+  agent?: CliAgentId,
+  modelVariants?: readonly string[],
+): ReasoningCapability {
+  if (agent !== undefined) return cliCapability(agent, modelVariants)
   const provider = providerOf(baseUrl)
   const m = model.trim().toLowerCase()
   switch (provider) {

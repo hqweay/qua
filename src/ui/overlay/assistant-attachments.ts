@@ -36,6 +36,7 @@ const KIND_LABEL: Record<AssistantAttachmentKind, MsgId> = {
   markdown: 'ui.ai.attachments.kind.markdown',
   csv: 'ui.ai.attachments.kind.csv',
   json: 'ui.ai.attachments.kind.json',
+  image: 'ui.ai.attachments.kind.image',
 }
 
 function metaText(kind: AssistantAttachmentKind, size: number): string {

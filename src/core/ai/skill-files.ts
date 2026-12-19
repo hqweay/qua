@@ -1,0 +1,388 @@
+/**
+ * **文件系统 Agent Skills 的纯解析与扫描**（不碰 `node:fs`）。
+ *
+ * 主进程提供 `SkillFileFs`（只在固定允许根目录下按安全相对片段读 `SKILL.md`，限制体积，
+ * 技能目录可由符号链接/联接挂载但 `SKILL.md` 必须是普通文件），这里负责 frontmatter 解析、
+ * 清洗、坏条目记账与数量上限；输出只有 id/name/description/body 等净化字段，不携带任何
+ * 本机路径。渲染层收到 IPC 结果后还会经 `sanitizeAgentSkillFileScan` 再洗一遍。
+ */
+import {
+  MAX_FILE_SKILLS,
+  MAX_SKILL_BODY_CHARS,
+  MAX_SKILL_DESCRIPTION_CHARS,
+  MAX_SKILL_NAME_CHARS,
+  cleanSkillLine,
+  truncateSkillBody,
+  type AgentSkill,
+  type AgentSkillFileScanResult,
+  type AgentSkillFileSource,
+  type AgentSkillIssue,
+  type AgentSkillIssueCode,
+} from './skills.ts'
+
+const FILE_SOURCES: readonly AgentSkillFileSource[] = ['codex', 'opencode', 'claude']
+const ISSUE_CODES: readonly AgentSkillIssueCode[] = [
+  'missing-name',
+  'missing-description',
+  'duplicate-name',
+  'empty-body',
+  'too-many',
+  'unreadable',
+]
+const MAX_ENTRY_NAME_CHARS = 100
+const MAX_SKILL_ID_CHARS = 140
+
+const CONTROL_GLOBAL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+
+export interface SkillFileEntry {
+  name: string
+  directory: boolean
+  symlink?: boolean
+}
+
+export type SkillFileReadResult =
+  | { kind: 'ok'; text: string }
+  | { kind: 'missing' }
+  | { kind: 'unreadable' }
+
+export interface SkillFileRoot {
+  source: AgentSkillFileSource
+  dir: string
+  scope?: 'user' | 'project' | 'system'
+  /** Codex 的 `.system` 内置技能目录也纳入扫描（其余点开头目录一律跳过） */
+  allowSystem?: boolean
+}
+
+/** 主进程宿主能力：所有路径校验、符号链接拒绝、体积上限都在真实实现里兜底 */
+export interface SkillFileFs {
+  listDir(rootDir: string, relDir: string): readonly SkillFileEntry[]
+  readSkillFile(rootDir: string, relSkillDir: string): SkillFileReadResult
+}
+
+export interface ParsedSkillMarkdown {
+  name: string
+  description: string
+  body: string
+  truncated: boolean
+  totalChars: number
+  hasFrontmatter: boolean
+}
+
+function unescapeDoubleQuoted(raw: string): string {
+  return raw
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\r')
+    .replace(/\\t/g, '\t')
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\')
+}
+
+function foldBlockLines(lines: readonly string[]): string {
+  const out: string[] = []
+  let pendingBlank = false
+  for (const line of lines) {
+    const text = line.trim()
+    if (text === '') {
+      if (out.length > 0) pendingBlank = true
+      continue
+    }
+    if (out.length === 0) out.push(text)
+    else if (pendingBlank) {
+      out.push(`\n${text}`)
+      pendingBlank = false
+    } else out.push(` ${text}`)
+  }
+  return out.join('')
+}
+
+function blockScalarValue(style: '|' | '>', chomp: string, continuation: readonly string[]): string {
+  const nonEmpty = continuation.filter((line) => line.trim() !== '')
+  const indent = nonEmpty.length > 0
+    ? Math.min(...nonEmpty.map((line) => /^[ \t]*/.exec(line)?.[0].length ?? 0))
+    : 0
+  const stripped = continuation.map((line) => line.slice(Math.min(indent, line.length)))
+  let value = style === '>' ? foldBlockLines(stripped) : stripped.join('\n')
+  if (!chomp.includes('-')) value = `${value.replace(/\n+$/, '')}\n`
+  return value
+}
+
+/** 极简 YAML frontmatter 读取：只认顶层 `name` / `description`，支持引号与 | / > 块标量 */
+export function parseSkillFrontmatter(raw: string): {
+  name?: string
+  description?: string
+  body: string
+  hasFrontmatter: boolean
+} {
+  const text = String(raw ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+  let front = ''
+  let body = text
+  let hasFrontmatter = false
+  const match = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text)
+  if (match) {
+    hasFrontmatter = true
+    front = match[1] ?? ''
+    body = text.slice(match[0].length)
+  }
+  let name: string | undefined
+  let description: string | undefined
+  const lines = front.split('\n')
+  let index = 0
+  while (index < lines.length) {
+    const line = lines[index]!
+    if (/^\s*$/.test(line) || /^\s*#/.test(line)) {
+      index += 1
+      continue
+    }
+    const head = /^([A-Za-z0-9_.-]+)[ \t]*:[ \t]*(.*)$/.exec(line)
+    if (!head) {
+      index += 1
+      continue
+    }
+    const key = head[1]!.toLowerCase()
+    const headValue = head[2]!.trim()
+    const continuation: string[] = []
+    index += 1
+    while (index < lines.length) {
+      const next = lines[index]!
+      if (/^[A-Za-z0-9_.-]+[ \t]*:/.test(next)) break
+      if (/^[ \t]+\S/.test(next) || next.trim() === '') {
+        continuation.push(next)
+        index += 1
+        continue
+      }
+      break
+    }
+    let value = ''
+    const block = /^([|>])([+-]?)[0-9]?$/.exec(headValue)
+    if (block) {
+      value = blockScalarValue(block[1] as '|' | '>', block[2] ?? '', continuation)
+    } else if (headValue.length >= 2 && headValue.startsWith('"') && headValue.endsWith('"')) {
+      value = unescapeDoubleQuoted(headValue.slice(1, -1))
+    } else if (headValue.length >= 2 && headValue.startsWith("'") && headValue.endsWith("'")) {
+      value = headValue.slice(1, -1).replace(/''/g, "'")
+    } else {
+      const parts = [headValue, ...continuation.map((part) => part.trim())].filter((part) => part !== '')
+      value = parts.join(' ')
+    }
+    if (key === 'name' && name === undefined) name = value
+    else if (key === 'description' && description === undefined) description = value
+  }
+  return {
+    ...(name !== undefined ? { name } : {}),
+    ...(description !== undefined ? { description } : {}),
+    body,
+    hasFrontmatter,
+  }
+}
+
+/** 解析一份 SKILL.md：名称缺省回退目录名；正文按上限截断并声明总量 */
+export function parseSkillMarkdown(raw: string, fallbackName: string): ParsedSkillMarkdown {
+  const parsed = parseSkillFrontmatter(raw)
+  const name = cleanSkillLine(parsed.name ?? '', MAX_SKILL_NAME_CHARS)
+    || cleanSkillLine(fallbackName, MAX_SKILL_NAME_CHARS)
+  const description = cleanSkillLine(parsed.description ?? '', MAX_SKILL_DESCRIPTION_CHARS)
+  const body = parsed.body.replace(CONTROL_GLOBAL, '').replace(/\r\n?/g, '\n').trim()
+  const truncated = truncateSkillBody(body)
+  return {
+    name,
+    description,
+    body: truncated.body,
+    truncated: truncated.truncated,
+    totalChars: truncated.totalChars,
+    hasFrontmatter: parsed.hasFrontmatter,
+  }
+}
+
+function safeEntryName(name: unknown): name is string {
+  if (typeof name !== 'string') return false
+  if (name === '' || name === '.' || name === '..') return false
+  if (name.length > MAX_ENTRY_NAME_CHARS) return false
+  if (/[\\/\u0000-\u001f\u007f]/.test(name)) return false
+  return name === name.trim()
+}
+
+function isFileSource(v: unknown): v is AgentSkillFileSource {
+  return typeof v === 'string' && (FILE_SOURCES as readonly string[]).includes(v)
+}
+
+function sortedEntries(entries: readonly SkillFileEntry[]): SkillFileEntry[] {
+  // 目录项可由宿主标记为符号链接/联接（Claude、OpenCode 常用这种方式挂载技能目录）；
+  // 宿主只在目标确实是目录时置 directory=true，坏链接/指向文件的链接不进入扫描
+  return entries
+    .filter((entry) => entry && entry.directory === true)
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** 扫描允许根目录下的一层 `SKILL.md`（Codex 额外认 `.system/<skill>`） */
+export function scanSkillFiles(fs: SkillFileFs, roots: readonly SkillFileRoot[]): AgentSkillFileScanResult {
+  const skills: AgentSkill[] = []
+  const issues: AgentSkillIssue[] = []
+  const seen = new Set<string>()
+  let count = 0
+
+  const listSafe = (rootDir: string, relDir: string): SkillFileEntry[] => {
+    try {
+      return sortedEntries(fs.listDir(rootDir, relDir))
+    } catch {
+      return []
+    }
+  }
+
+  const scanOne = (root: SkillFileRoot, relDir: string, fallbackName: string): void => {
+    const id = `${root.source}:${relDir}`
+    if (id.length > MAX_SKILL_ID_CHARS) return
+    let read: SkillFileReadResult
+    try {
+      read = fs.readSkillFile(root.dir, relDir)
+    } catch {
+      read = { kind: 'unreadable' }
+    }
+    if (read.kind === 'missing') return
+    if (read.kind === 'unreadable') {
+      if (!seen.has(id)) {
+        seen.add(id)
+        issues.push({
+          blockId: '',
+          id,
+          source: root.source,
+          name: cleanSkillLine(fallbackName, MAX_SKILL_NAME_CHARS),
+          code: 'unreadable',
+        })
+      }
+      return
+    }
+    if (seen.has(id)) return
+    const parsed = parseSkillMarkdown(read.text, fallbackName)
+    const entryIssues: AgentSkillIssue[] = []
+    if (parsed.name === '') entryIssues.push({ blockId: '', id, source: root.source, name: '', code: 'missing-name' })
+    if (parsed.description === '') {
+      entryIssues.push({ blockId: '', id, source: root.source, name: parsed.name, code: 'missing-description' })
+    }
+    if (parsed.body === '') {
+      entryIssues.push({ blockId: '', id, source: root.source, name: parsed.name, code: 'empty-body' })
+    }
+    seen.add(id)
+    if (entryIssues.length > 0) {
+      issues.push(...entryIssues)
+      return
+    }
+    if (count >= MAX_FILE_SKILLS) {
+      issues.push({ blockId: '', id, source: root.source, name: parsed.name, code: 'too-many' })
+      return
+    }
+    count += 1
+    skills.push({
+      id,
+      kind: 'file',
+      source: root.source,
+      name: parsed.name,
+      description: parsed.description,
+      body: parsed.body,
+      enabled: true,
+      declaredEnabled: true,
+      ...(parsed.truncated ? { truncated: true, totalChars: parsed.totalChars } : {}),
+    })
+  }
+
+  for (const root of roots) {
+    if (!root || !isFileSource(root.source) || typeof root.dir !== 'string' || root.dir === '') continue
+    for (const entry of listSafe(root.dir, '')) {
+      if (!safeEntryName(entry.name)) continue
+      if (entry.name.startsWith('.')) {
+        if (root.source === 'codex' && root.allowSystem === true && root.scope !== 'system' && entry.name === '.system') {
+          for (const child of listSafe(root.dir, '.system')) {
+            if (!safeEntryName(child.name) || child.name.startsWith('.')) continue
+            scanOne(root, `.system/${child.name}`, child.name)
+          }
+        }
+        continue
+      }
+      scanOne(root, entry.name, entry.name)
+    }
+  }
+  return { skills, issues }
+}
+
+function cleanBody(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const cleaned = raw.replace(CONTROL_GLOBAL, '').replace(/\r\n?/g, '\n').trim()
+  if (cleaned.length <= MAX_SKILL_BODY_CHARS + 200) return cleaned
+  return truncateSkillBody(cleaned).body
+}
+
+function safeSkillId(raw: unknown, source: AgentSkillFileSource): string | null {
+  if (typeof raw !== 'string') return null
+  const id = raw.trim()
+  if (id === '' || id.length > MAX_SKILL_ID_CHARS) return null
+  if (!id.startsWith(`${source}:`)) return null
+  if (/[\\\u0000-\u001f\u007f]/.test(id)) return null
+  const rel = id.slice(source.length + 1)
+  if (rel.trim() === '' || rel.startsWith('/') || rel.endsWith('/')) return null
+  const segments = rel.split('/')
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || segment !== segment.trim())) {
+    return null
+  }
+  return id
+}
+
+/** 过桥后的二次净化：只留合法文件技能与已知问题码，拒绝路径/控制字符/超量数据 */
+export function sanitizeAgentSkillFileScan(raw: unknown): AgentSkillFileScanResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { skills: [], issues: [] }
+  const bag = raw as Record<string, unknown>
+  const skills: AgentSkill[] = []
+  const seen = new Set<string>()
+  if (Array.isArray(bag.skills)) {
+    for (const item of bag.skills.slice(0, MAX_FILE_SKILLS * 2)) {
+      if (skills.length >= MAX_FILE_SKILLS) break
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const o = item as Record<string, unknown>
+      if (!isFileSource(o.source)) continue
+      const source = o.source
+      const id = safeSkillId(o.id, source)
+      if (!id || seen.has(id)) continue
+      const name = cleanSkillLine(typeof o.name === 'string' ? o.name : '', MAX_SKILL_NAME_CHARS)
+      const description = cleanSkillLine(typeof o.description === 'string' ? o.description : '', MAX_SKILL_DESCRIPTION_CHARS)
+      const body = cleanBody(o.body)
+      if (name === '' || description === '' || body === '') continue
+      seen.add(id)
+      const total = typeof o.totalChars === 'number' && Number.isFinite(o.totalChars) && o.totalChars > 0
+        ? Math.floor(o.totalChars)
+        : undefined
+      skills.push({
+        id,
+        kind: 'file',
+        source,
+        name,
+        description,
+        body,
+        enabled: true,
+        declaredEnabled: true,
+        ...(o.truncated === true ? { truncated: true, ...(total !== undefined ? { totalChars: total } : {}) } : {}),
+      })
+    }
+  }
+  const issues: AgentSkillIssue[] = []
+  if (Array.isArray(bag.issues)) {
+    for (const item of bag.issues.slice(0, 100)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const o = item as Record<string, unknown>
+      if (typeof o.code !== 'string' || !(ISSUE_CODES as readonly string[]).includes(o.code)) continue
+      const source = isFileSource(o.source) ? o.source : undefined
+      if (!source) continue
+      const id = typeof o.id === 'string' && o.id.length <= MAX_SKILL_ID_CHARS && !/[\\\u0000-\u001f\u007f]/.test(o.id)
+        ? o.id.trim()
+        : undefined
+      if (id !== undefined && !id.startsWith(`${source}:`)) continue
+      const name = cleanSkillLine(typeof o.name === 'string' ? o.name : '', MAX_SKILL_NAME_CHARS)
+      issues.push({
+        blockId: '',
+        name,
+        code: o.code as AgentSkillIssueCode,
+        source,
+        ...(id !== undefined && id !== '' ? { id } : {}),
+      })
+    }
+  }
+  return { skills, issues }
+}

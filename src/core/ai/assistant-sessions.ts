@@ -1,0 +1,666 @@
+/**
+ * 助手多会话的**设备态数据模型**（纯逻辑、可序列化、零 DOM）。
+ *
+ * 归属：会话是「这台机器上我问过什么」的本地工作上下文，跟着设备走（`prefs.assistantSessions`
+ * → `qua.device` / localStorage），不进库内容、不参与同步、不落模型密钥：`selectedModel`
+ * 只存 `configId:model` 的选择值，凭据仍只在系统钥匙串里按 configId 读取。
+ *
+ * 形状兜底：设备状态永远可打开，坏会话/坏字段逐项丢弃或回落，不因一格坏数据让助手打不开。
+ * 运行中的 phase（生成中/审阅/提交）与待审阅差异不持久化：重启后仅恢复消息、材料、附件、草稿、
+ * 模型/权限/思考选择，并以输入态继续；已提交回执不跨重启重放。
+ */
+import type { BatchScope } from './batch.ts'
+import {
+  ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_CHARS, ASSISTANT_ATTACHMENT_MAX_FILES,
+  assistantImageMime, attachmentPlaceholderOf, type AssistantAttachment, type AssistantAttachmentKind,
+} from './assistant-attachments.ts'
+import { normalizeAssistantPermissionMode, type AssistantPermissionMode } from './assistant-permission.ts'
+import type { AssistantMaterialRef } from './assistant-material.ts'
+import { normalizeAssistantQuotes, type AssistantQuote } from './assistant-quotes.ts'
+import { normalizeAssistantSteers, type AssistantSteerRecord } from './assistant-queue.ts'
+import {
+  AI_STREAM_REASONING_MAX, AI_STREAM_TOOLS_MAX, AI_TOOL_FIELD_MAX,
+  sanitizeToolText, type AiToolInfo, type AiToolStatus,
+} from './stream.ts'
+import { normalizePersistedAiQuestionCards, type AiQuestionCard } from './question.ts'
+
+export const ASSISTANT_SESSION_MAX = 50
+export const ASSISTANT_SESSION_DRAFT_MAX = 20000
+export const ASSISTANT_SESSION_MESSAGE_MAX = 200
+const TITLE_MAX = 80
+const SOURCE_MAX = 64
+const PREVIEW_MAX = 96
+
+export interface AssistantSessionSource {
+  id: string
+  text: string
+  name?: string
+}
+
+export interface AssistantSessionMention {
+  id: string
+  kind: 'page' | 'block'
+  name: string
+}
+
+/** Self-contained attachment metadata snapshotted with the sent message. */
+export interface AssistantSessionMessageAttachment {
+  id: string
+  name: string
+  kind: AssistantAttachmentKind
+  size: number
+  placeholder: string
+  mime?: string
+  dataUrl?: string
+}
+
+export interface AssistantSessionMessage {
+  question: string
+  text: string
+  sources: AssistantSessionSource[]
+  mentions?: AssistantSessionMention[]
+  attachments?: AssistantSessionMessageAttachment[]
+  /** 模型真实给出的思考过程（没有则缺省，不补造） */
+  reasoning?: string
+  /** 本轮真实工具调用摘要（名称/参数/状态/输出摘要/耗时） */
+  tools?: AiToolInfo[]
+  /** 本轮真实耗时（毫秒）；旧会话缺省 */
+  workMs?: number
+  /** 本轮 AI 向用户提问的卡片（可选；旧会话缺省，读路径清洗非法项、pending 归一为过期只读） */
+  questions?: AiQuestionCard[]
+  /** 随该条用户消息发送的引用原文（可选；旧会话缺省不补写） */
+  quotes?: AssistantQuote[]
+  /** 同一轮内引导过的用户消息与中断记录（可选；旧会话缺省不补写） */
+  steers?: AssistantSteerRecord[]
+}
+
+export type AssistantSessionMaterials =
+  | { kind: 'page'; pageId: string; name: string; scope: BatchScope; refs?: AssistantMaterialRef[] }
+  | { kind: 'explicit'; scope: BatchScope; refs?: AssistantMaterialRef[] }
+
+export interface AssistantSessionRecord {
+  id: string
+  /** 用户重命名后的标题；空串＝按首条问题 / 草稿 / 材料名回退 */
+  title: string
+  createdAt: number
+  updatedAt: number
+  draft: string
+  messages: AssistantSessionMessage[]
+  materials: AssistantSessionMaterials
+  attachments: AssistantAttachment[]
+  /** `configId:model`；空串＝跟随设备默认 */
+  selectedModel: string
+  permission: AssistantPermissionMode
+  reasoningTarget: string
+  reasoningSelected: string
+  /** 收藏标记（可选；缺省＝未收藏，旧会话数据不用补字段） */
+  favorite?: boolean
+  /** 待发引用（可选；缺省＝无，旧会话数据不用补字段） */
+  quotes?: AssistantQuote[]
+}
+
+export interface AssistantSessionsState {
+  activeId: string | null
+  sessions: AssistantSessionRecord[]
+}
+
+export function defaultAssistantSessions(): AssistantSessionsState {
+  return { activeId: null, sessions: [] }
+}
+
+const ATTACHMENT_KINDS: readonly AssistantAttachmentKind[] = ['text', 'markdown', 'csv', 'json', 'image']
+const IMAGE_DATA_URL_MAX = Math.ceil(ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES / 3) * 4 + 128
+
+function rawObject(raw: unknown): Record<string, unknown> | null {
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+}
+
+function finiteTime(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null
+}
+
+function text(v: unknown): string {
+  return typeof v === 'string' ? v : ''
+}
+
+function normalizeScope(raw: unknown): BatchScope {
+  if (!Array.isArray(raw)) return []
+  const out: BatchScope = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const o = rawObject(item)
+    if (!o) continue
+    const id = typeof o.id === 'string' ? o.id.trim() : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const via = Array.isArray(o.via)
+      ? [...new Set(o.via.filter((x): x is string => typeof x === 'string' && x.trim() !== ''))]
+      : []
+    out.push({ id, via })
+    if (out.length >= SOURCE_MAX) break
+  }
+  return out
+}
+
+function mergeScopes(base: BatchScope, extra: BatchScope): BatchScope {
+  const out = base.map(source => ({ ...source, via: [...source.via] }))
+  const at = new Map(out.map((source, index) => [source.id, index]))
+  for (const source of extra) {
+    const index = at.get(source.id)
+    if (index === undefined) {
+      at.set(source.id, out.length)
+      out.push({ id: source.id, via: [...source.via] })
+      continue
+    }
+    for (const host of source.via) if (!out[index]!.via.includes(host)) out[index]!.via.push(host)
+  }
+  return out
+}
+
+function normalizeRefs(raw: unknown): AssistantMaterialRef[] {
+  if (!Array.isArray(raw)) return []
+  const refs: AssistantMaterialRef[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const o = rawObject(item)
+    if (!o) continue
+    const id = text(o.id).trim()
+    const kind = o.kind === 'page' ? 'page' : o.kind === 'block' ? 'block' : null
+    if (!id || !kind) continue
+    const key = kind + '\0' + id
+    if (seen.has(key)) continue
+    seen.add(key)
+    refs.push({
+      id,
+      kind,
+      name: text(o.name).trim().slice(0, 240),
+      scope: normalizeScope(o.scope),
+    })
+    if (refs.length >= SOURCE_MAX) break
+  }
+  return refs
+}
+
+function normalizeMaterials(raw: unknown): AssistantSessionMaterials {
+  const o = rawObject(raw)
+  if (!o) return { kind: 'explicit', scope: [] }
+  const refs = normalizeRefs(o.refs)
+  const scope = (() => {
+    if (!refs.length) return normalizeScope(o.scope)
+    let out: BatchScope = []
+    for (const ref of refs) out = mergeScopes(out, ref.scope)
+    return out
+  })()
+  if (o.kind === 'page') {
+    const pageId = typeof o.pageId === 'string' ? o.pageId.trim() : ''
+    if (pageId) {
+      return {
+        kind: 'page',
+        pageId,
+        name: text(o.name).trim().slice(0, 240),
+        scope,
+        ...(refs.length ? { refs } : {}),
+      }
+    }
+  }
+  return { kind: 'explicit', scope, ...(refs.length ? { refs } : {}) }
+}
+
+function normalizeMentions(raw: unknown): AssistantSessionMention[] {
+  if (!Array.isArray(raw)) return []
+  const out: AssistantSessionMention[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const o = rawObject(item)
+    if (!o) continue
+    const id = text(o.id).trim()
+    const kind = o.kind === 'page' ? 'page' : o.kind === 'block' ? 'block' : null
+    const name = text(o.name).trim().slice(0, 240)
+    if (!id || !kind || !name || seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, kind, name })
+    if (out.length >= 64) break
+  }
+  return out
+}
+
+function normalizeMessageAttachments(raw: unknown): AssistantSessionMessageAttachment[] {
+  if (!Array.isArray(raw)) return []
+  const out: AssistantSessionMessageAttachment[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const o = rawObject(item)
+    if (!o) continue
+    const id = text(o.id).trim()
+    const name = text(o.name).trim()
+    const kind = o.kind
+    const size = typeof o.size === 'number' && Number.isFinite(o.size) && o.size >= 0 ? Math.floor(o.size) : -1
+    if (!id || seen.has(id) || !name || size < 0) continue
+    if (typeof kind !== 'string' || !ATTACHMENT_KINDS.includes(kind as AssistantAttachmentKind)) continue
+    const placeholder = attachmentPlaceholderOf({
+      kind: kind as AssistantAttachmentKind,
+      name,
+      placeholder: text(o.placeholder).trim().slice(0, 240),
+    })
+    if (kind === 'image') {
+      const mime = assistantImageMime(name, text(o.mime))
+      if (!mime) continue
+      const dataUrl = text(o.dataUrl)
+      const validDataUrl = dataUrl.length > 0 && dataUrl.length <= IMAGE_DATA_URL_MAX
+        && dataUrl.startsWith(`data:${mime};base64,`)
+      seen.add(id)
+      out.push({
+        id, name, kind: 'image', size, placeholder, mime,
+        ...(validDataUrl ? { dataUrl } : {}),
+      })
+    } else {
+      seen.add(id)
+      out.push({ id, name, kind: kind as AssistantAttachmentKind, size, placeholder })
+    }
+    if (out.length >= ASSISTANT_ATTACHMENT_MAX_FILES) break
+  }
+  return out
+}
+
+const TOOL_STATUSES: readonly AiToolStatus[] = ['running', 'awaiting-approval', 'success', 'failed', 'denied']
+
+function normalizeMessageTools(raw: unknown): AiToolInfo[] {
+  if (!Array.isArray(raw)) return []
+  const out: AiToolInfo[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const o = rawObject(item)
+    if (!o) continue
+    const id = text(o.id).trim()
+    const name = text(o.name).trim()
+    const status = typeof o.status === 'string' && TOOL_STATUSES.includes(o.status as AiToolStatus)
+      ? o.status as AiToolStatus
+      : 'running'
+    if (id === '' || name === '' || seen.has(id)) continue
+    seen.add(id)
+    const args = sanitizeToolText(text(o.args))
+    const output = sanitizeToolText(text(o.output))
+    const ms = typeof o.ms === 'number' && Number.isFinite(o.ms) && o.ms >= 0 ? Math.floor(o.ms) : undefined
+    out.push({
+      id: id.slice(0, 120),
+      name: name.slice(0, 120),
+      args: args.slice(0, AI_TOOL_FIELD_MAX),
+      status,
+      output: output.slice(0, AI_TOOL_FIELD_MAX),
+      ...(ms !== undefined ? { ms } : {}),
+    })
+    if (out.length >= AI_STREAM_TOOLS_MAX) break
+  }
+  return out
+}
+
+function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
+  if (!Array.isArray(raw)) return []
+  const out: AssistantSessionMessage[] = []
+  for (const item of raw) {
+    const o = rawObject(item)
+    if (!o) continue
+    const question = text(o.question)
+    const answer = text(o.text)
+    if (question.trim() === '' || typeof o.text !== 'string') continue
+    const sources: AssistantSessionSource[] = []
+    const seenSources = new Set<string>()
+    if (Array.isArray(o.sources)) {
+      for (const rawSource of o.sources) {
+        const s = rawObject(rawSource)
+        if (!s) continue
+        const id = text(s.id)
+        const body = text(s.text)
+        if (id.trim() === '' || seenSources.has(id)) continue
+        seenSources.add(id)
+        sources.push({ id, text: body, ...(typeof s.name === 'string' && s.name !== '' ? { name: s.name } : {}) })
+        if (sources.length >= SOURCE_MAX) break
+      }
+    }
+    const mentions = normalizeMentions(o.mentions)
+    const attachments = normalizeMessageAttachments(o.attachments)
+    const reasoning = typeof o.reasoning === 'string' ? o.reasoning.trim().slice(0, AI_STREAM_REASONING_MAX) : ''
+    const tools = normalizeMessageTools(o.tools)
+    const workMs = typeof o.workMs === 'number' && Number.isFinite(o.workMs) && o.workMs >= 0
+      ? Math.floor(o.workMs) : undefined
+    const questions = normalizePersistedAiQuestionCards(o.questions)
+    const quotes = normalizeAssistantQuotes(o.quotes)
+    const steers = normalizeAssistantSteers(o.steers)
+    out.push({
+      question, text: answer, sources,
+      ...(mentions.length ? { mentions } : {}),
+      ...(attachments.length ? { attachments } : {}),
+      ...(reasoning !== '' ? { reasoning } : {}),
+      ...(tools.length ? { tools } : {}),
+      ...(workMs !== undefined ? { workMs } : {}),
+      ...(questions.length ? { questions } : {}),
+      ...(quotes.length ? { quotes } : {}),
+      ...(steers.length ? { steers } : {}),
+    })
+    if (out.length >= ASSISTANT_SESSION_MESSAGE_MAX) break
+  }
+  return out
+}
+
+function normalizeAttachments(raw: unknown): AssistantAttachment[] {
+  if (!Array.isArray(raw)) return []
+  const out: AssistantAttachment[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const o = rawObject(item)
+    if (!o) continue
+    const id = text(o.id).trim()
+    const name = text(o.name).trim()
+    const kind = o.kind
+    const size = typeof o.size === 'number' && Number.isFinite(o.size) && o.size >= 0 ? Math.floor(o.size) : -1
+    const body = text(o.text)
+    if (id === '' || seen.has(id) || name === '' || size < 0) continue
+    if (typeof kind !== 'string' || !ATTACHMENT_KINDS.includes(kind as AssistantAttachmentKind)) continue
+    if (kind === 'image') {
+      const dataUrl = text(o.dataUrl)
+      const mime = assistantImageMime(name, text(o.mime))
+      if (!mime || dataUrl.length === 0 || dataUrl.length > IMAGE_DATA_URL_MAX
+        || !dataUrl.startsWith(`data:${mime};base64,`)) continue
+      const placeholder = text(o.placeholder).trim().slice(0, 240)
+      seen.add(id)
+      out.push({
+        id, name, kind: 'image', size, text: '', mime, dataUrl,
+        ...(placeholder ? { placeholder } : {}),
+      })
+    } else {
+      if (body.length === 0 || body.length > ASSISTANT_ATTACHMENT_MAX_CHARS) continue
+      const placeholder = text(o.placeholder).trim().slice(0, 240)
+      seen.add(id)
+      out.push({
+        id, name, kind: kind as AssistantAttachmentKind, size, text: body,
+        ...(placeholder ? { placeholder } : {}),
+      })
+    }
+    if (out.length >= ASSISTANT_ATTACHMENT_MAX_FILES) break
+  }
+  return out
+}
+
+function normalizeSession(raw: unknown): AssistantSessionRecord | null {
+  const o = rawObject(raw)
+  if (!o) return null
+  const id = text(o.id).trim()
+  if (id === '') return null
+  const createdAt = finiteTime(o.createdAt) ?? 0
+  const updatedAt = finiteTime(o.updatedAt) ?? createdAt
+  const permission: AssistantPermissionMode = normalizeAssistantPermissionMode(o.permission)
+  const quotes = normalizeAssistantQuotes(o.quotes)
+  return {
+    id,
+    title: text(o.title).trim().slice(0, TITLE_MAX),
+    createdAt,
+    updatedAt,
+    draft: text(o.draft).slice(0, ASSISTANT_SESSION_DRAFT_MAX),
+    messages: normalizeMessages(o.messages),
+    materials: normalizeMaterials(o.materials),
+    attachments: normalizeAttachments(o.attachments),
+    selectedModel: text(o.selectedModel).slice(0, 240),
+    permission,
+    reasoningTarget: text(o.reasoningTarget).slice(0, 240),
+    reasoningSelected: text(o.reasoningSelected).slice(0, 120),
+    ...(o.favorite === true ? { favorite: true } : {}),
+    ...(quotes.length ? { quotes } : {}),
+  }
+}
+
+/** 最近更新在前；同时间按创建时间再按 id 稳定排序。 */
+export function sortAssistantSessions<T extends Pick<AssistantSessionRecord, 'id' | 'createdAt' | 'updatedAt'>>(
+  sessions: readonly T[],
+): T[] {
+  return [...sessions].sort((a, b) =>
+    b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )
+}
+
+/** 读路径归一：坏会话丢弃、重复 id 只留首条、越界集合截到最新上限、悬空 activeId 回到最新一条。 */
+export function normalizeAssistantSessions(raw: unknown): AssistantSessionsState {
+  const o = rawObject(raw)
+  if (!o) return defaultAssistantSessions()
+  const list = Array.isArray(o.sessions) ? o.sessions : []
+  const seen = new Set<string>()
+  const sessions: AssistantSessionRecord[] = []
+  for (const item of list) {
+    const session = normalizeSession(item)
+    if (!session || seen.has(session.id)) continue
+    seen.add(session.id)
+    sessions.push(session)
+  }
+  const sorted = sortAssistantSessions(sessions).slice(0, ASSISTANT_SESSION_MAX)
+  const activeRaw = typeof o.activeId === 'string' ? o.activeId : null
+  const activeId = activeRaw && sorted.some((s) => s.id === activeRaw) ? activeRaw : (sorted[0]?.id ?? null)
+  return { activeId, sessions: sorted }
+}
+
+export interface CreateAssistantSessionInput {
+  id: string
+  materials: AssistantSessionMaterials
+  now?: number
+}
+
+export function createAssistantSessionRecord(input: CreateAssistantSessionInput): AssistantSessionRecord {
+  const now = finiteTime(input.now) ?? Date.now()
+  return {
+    id: input.id,
+    title: '',
+    createdAt: now,
+    updatedAt: now,
+    draft: '',
+    messages: [],
+    materials: input.materials,
+    attachments: [],
+    selectedModel: '',
+    permission: 'full',
+    reasoningTarget: '',
+    reasoningSelected: '',
+  }
+}
+
+function collapseSpace(s: string): string {
+  return s.replace(/\s+/g, ' ').trim()
+}
+
+function clip(s: string, max: number): string {
+  const chars = [...s]
+  return chars.length > max ? chars.slice(0, Math.max(1, max - 1)).join('') + '…' : s
+}
+
+/** 标题：自定义名 → 首条问题 → 草稿 → 当前页材料名 → 兜底（由调用方给本地化字）。 */
+export function assistantSessionTitle(
+  record: Pick<AssistantSessionRecord, 'title' | 'messages' | 'draft' | 'materials'>,
+  fallback: string,
+): string {
+  const custom = collapseSpace(record.title)
+  if (custom) return clip(custom, TITLE_MAX)
+  const firstQ = collapseSpace(record.messages[0]?.question ?? '')
+  if (firstQ) return clip(firstQ, TITLE_MAX)
+  const draft = collapseSpace(record.draft)
+  if (draft) return clip(draft, TITLE_MAX)
+  if (record.materials.kind === 'page') {
+    const page = collapseSpace(record.materials.name)
+    if (page) return clip(page, TITLE_MAX)
+  }
+  return fallback
+}
+
+/** 摘要：最后一条回答/问题 → 草稿 → 当前页材料名 → 空串（用于搜索与悬停提示）。 */
+export function assistantSessionPreview(
+  record: Pick<AssistantSessionRecord, 'messages' | 'draft' | 'materials'>,
+): string {
+  const last = record.messages[record.messages.length - 1]
+  if (last) {
+    const body = collapseSpace(last.text || last.question)
+    if (body) return clip(body, PREVIEW_MAX)
+  }
+  const draft = collapseSpace(record.draft)
+  if (draft) return clip(draft, PREVIEW_MAX)
+  if (record.materials.kind === 'page') {
+    const page = collapseSpace(record.materials.name)
+    if (page) return clip(page, PREVIEW_MAX)
+  }
+  return ''
+}
+
+/** 会话搜索按标题与摘要做大小写不敏感子串过滤；空查询原序返回全部。 */
+export function filterAssistantSessions<T extends { title: string; preview: string }>(
+  items: readonly T[],
+  query: string,
+): T[] {
+  const needle = query.trim().toLocaleLowerCase()
+  if (needle === '') return [...items]
+  return items.filter((item) =>
+    item.title.toLocaleLowerCase().includes(needle) || item.preview.toLocaleLowerCase().includes(needle))
+}
+
+function localDayStart(timestamp: number): number {
+  const d = new Date(timestamp)
+  d.setHours(0, 0, 0, 0)
+  return d.getTime()
+}
+
+/** 设备本地日历日键（YYYY-MM-DD），供日期分组与显示共用。 */
+export function assistantSessionDayKey(timestamp: number): string {
+  const d = new Date(timestamp)
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${month}-${day}`
+}
+
+export type AssistantSessionDayBucket = 'today' | 'yesterday' | 'earlier'
+
+/** 以本地零点为界把会话创建时间划到「今天／昨天／更早」。 */
+export function assistantSessionDayBucket(now: number, timestamp: number): AssistantSessionDayBucket {
+  const todayStart = localDayStart(now)
+  const dayStart = localDayStart(timestamp)
+  if (dayStart >= todayStart) return 'today'
+  const yesterdayStart = new Date(todayStart)
+  yesterdayStart.setDate(yesterdayStart.getDate() - 1)
+  if (dayStart >= yesterdayStart.getTime()) return 'yesterday'
+  return 'earlier'
+}
+
+export type AssistantSessionGroupKind = 'favorite' | 'today' | 'yesterday' | 'date'
+
+export interface AssistantSessionGroup<T> {
+  id: string
+  kind: AssistantSessionGroupKind
+  /** 更早日期组的本地日键 YYYY-MM-DD；今天/昨天/收藏组为空串 */
+  date: string
+  items: T[]
+}
+
+/**
+ * 会话列表分组：收藏置顶单独成组；其余按创建日期落「今天／昨天／具体日期」，
+ * 日期组由新到旧。组内保持传入顺序（列表先按最近更新排好），空组不出现。
+ */
+export function groupAssistantSessions<T extends { createdAt: number; favorite?: boolean }>(
+  items: readonly T[],
+  now: number,
+): AssistantSessionGroup<T>[] {
+  const favorites: T[] = []
+  const today: T[] = []
+  const yesterday: T[] = []
+  const dates = new Map<string, T[]>()
+  for (const item of items) {
+    if (item.favorite === true) {
+      favorites.push(item)
+      continue
+    }
+    const bucket = assistantSessionDayBucket(now, item.createdAt)
+    if (bucket === 'today') today.push(item)
+    else if (bucket === 'yesterday') yesterday.push(item)
+    else {
+      const date = assistantSessionDayKey(item.createdAt)
+      const list = dates.get(date)
+      if (list) list.push(item)
+      else dates.set(date, [item])
+    }
+  }
+  const groups: AssistantSessionGroup<T>[] = []
+  if (favorites.length > 0) groups.push({ id: 'favorite', kind: 'favorite', date: '', items: favorites })
+  if (today.length > 0) groups.push({ id: 'today', kind: 'today', date: '', items: today })
+  if (yesterday.length > 0) groups.push({ id: 'yesterday', kind: 'yesterday', date: '', items: yesterday })
+  for (const date of [...dates.keys()].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))) {
+    groups.push({ id: `date:${date}`, kind: 'date', date, items: dates.get(date)! })
+  }
+  return groups
+}
+
+/** 重命名：title 传空串/空白＝清除自定义名回到派生标题；同时更新 updatedAt。 */
+export function renameAssistantSession(
+  sessions: readonly AssistantSessionRecord[],
+  id: string,
+  title: string,
+  now: number,
+): AssistantSessionRecord[] {
+  const clean = collapseSpace(title).slice(0, TITLE_MAX)
+  let changed = false
+  const next = sessions.map((s) => {
+    if (s.id !== id) return s
+    changed = true
+    return { ...s, title: clean, updatedAt: Math.max(finiteTime(now) ?? 0, s.updatedAt) }
+  })
+  return changed ? next : [...sessions]
+}
+
+/** 收藏/取消收藏：返回新数组，只翻目标会话的 `favorite`，不动活跃会话与更新时间。 */
+export function toggleAssistantSessionFavorite<T extends Pick<AssistantSessionRecord, 'id' | 'favorite'>>(
+  sessions: readonly T[],
+  id: string,
+): T[] {
+  let changed = false
+  const next = sessions.map((session) => {
+    if (session.id !== id) return session
+    changed = true
+    if (session.favorite === true) {
+      const { favorite: _favorite, ...rest } = session
+      return rest as T
+    }
+    return { ...session, favorite: true }
+  })
+  return changed ? next : [...sessions]
+}
+
+export function updateAssistantSessionDraft(
+  state: AssistantSessionsState,
+  id: string,
+  draft: string,
+  now: number,
+): AssistantSessionsState {
+  let touched = false
+  const next = state.sessions.map((s) => {
+    if (s.id !== id) return s
+    touched = true
+    return {
+      ...s,
+      draft: draft.slice(0, ASSISTANT_SESSION_DRAFT_MAX),
+      updatedAt: Math.max(finiteTime(now) ?? 0, s.updatedAt),
+    }
+  })
+  if (!touched) return state
+  return { ...state, sessions: next }
+}
+
+export function setActiveAssistantSession(state: AssistantSessionsState, activeId: string | null): AssistantSessionsState {
+  const valid = activeId !== null && state.sessions.some((s) => s.id === activeId) ? activeId : null
+  return valid === state.activeId ? state : { ...state, activeId: valid }
+}
+
+export interface RemoveSessionResult {
+  state: AssistantSessionsState
+  removed: AssistantSessionRecord | null
+  nextActiveId: string | null
+}
+
+/** 删除会话：删的是当前会话时，安全落点＝剩余里最近更新的一条；空列表落点为 null。 */
+export function removeAssistantSession(state: AssistantSessionsState, id: string): RemoveSessionResult {
+  const removed = state.sessions.find((s) => s.id === id) ?? null
+  if (!removed) return { state, removed: null, nextActiveId: state.activeId }
+  const remaining = state.sessions.filter((s) => s.id !== id)
+  const activeId = state.activeId === id ? (sortAssistantSessions(remaining)[0]?.id ?? null) : state.activeId
+  return { state: { activeId, sessions: remaining }, removed, nextActiveId: activeId }
+}

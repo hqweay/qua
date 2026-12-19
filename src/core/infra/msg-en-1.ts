@@ -672,4 +672,25 @@ export const EN1 = {
   'menu.label.math': 'Equation',
   'menu.label.mathBlock': 'Equation block',
   'menu.kw.math': 'math formula latex tex equation',
+
+
+  /* merged from PR #45 */
+  'ui.dock.hideLeft': 'Hide left dock',
+'ui.dock.showLeft': 'Show left dock',
+'ui.dock.hideRight': 'Hide right dock',
+'ui.dock.showRight': 'Show right dock',
+'ui.dock.addPanel': 'Add panel',
+'ui.dock.launcherTitle': 'Open a panel',
+'ui.dock.panel.assistant': 'AI Assistant',
+'ui.dock.panel.search': 'Search',
+'ui.dock.panel.belongs': 'Directory / Belongs',
+'ui.dock.panel.library': 'Library',
+'ui.dock.panel.calendar': 'Calendar',
+'ui.dock.panel.trash': 'Trash',
+'ui.dock.panel.pin': 'Pin block / page',
+'ui.dock.panel.blankTab': 'New blank tab',
+'ui.dock.panel.existing': 'Already in this tab',
+'ui.dock.panel.desktopOnly': 'Desktop app only',
+'ui.dock.panel.noBlocks': 'No blocks or pages to pin yet',
+'ui.dock.panel.active': 'Open',
 } as const satisfies Partial<Record<MsgId, string>>

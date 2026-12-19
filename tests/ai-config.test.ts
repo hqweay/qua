@@ -10,6 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  GLOBAL_SYSTEM_PROMPT_MAX_CHARS,
   aiConfigLabel,
   aiEndpointChangeBlocked,
   emptyAiConfig,
@@ -18,7 +19,9 @@ import {
   isLoopbackHttpUrl,
   normalizeAiPrefs,
   normalizeBaseUrl,
+  normalizeGlobalSystemPrompt,
   parseHttpBaseUrl,
+  prependGlobalSystemPrompt,
   resolveAiTarget,
   sameHttpOrigin,
   validateAiConfig,
@@ -123,6 +126,47 @@ test('归一：认不出的整格 ⇒ 空（不抛）；授权档缺省 ask', ()
   assert.deepEqual(normalizeAiPrefs({ configs: 'nope', defaultModel: 'bad', recipeModels: [] }), empty)
   assert.equal(normalizeAiPrefs({ authMode: 'off' }).authMode, 'off')
   assert.equal(normalizeAiPrefs({ authMode: 'silent' }).authMode, 'ask')
+  const favorites = normalizeAiPrefs({
+    configs: [],
+    favoriteModels: [' 0192a0b1c2d3e4f50617283940a5b6c7:m1 ', '', 7, 'bad\nvalue', '0192a0b1c2d3e4f50617283940a5b6c7:m1'],
+    recentModels: [' 0192a0b1c2d3e4f50617283940a5b6c7:m2 ', '', 7, 'bad\nvalue', '0192a0b1c2d3e4f50617283940a5b6c7:m2'],
+  })
+  assert.deepEqual(favorites.favoriteModels, ['0192a0b1c2d3e4f50617283940a5b6c7:m1'])
+  assert.deepEqual(favorites.recentModels, ['0192a0b1c2d3e4f50617283940a5b6c7:m2'])
+  const recentMany = Array.from({ length: 20 }, (_, i) => `cfg:m${i}`)
+  assert.equal(normalizeAiPrefs({ configs: [], recentModels: recentMany }).recentModels?.length, 12)
+})
+
+test('全局系统提示词：清洗控制字符/换行/限长，旧配置缺省为空不写字段', () => {
+  assert.equal(normalizeGlobalSystemPrompt(undefined), '')
+  assert.equal(normalizeGlobalSystemPrompt(42), '')
+  assert.equal(normalizeGlobalSystemPrompt('  \n\t '), '')
+  assert.equal(
+    normalizeGlobalSystemPrompt('\uFEFF  用中文回答\r\n\r\n\u0000\u0007先结论  \n'),
+    '用中文回答\n\n先结论',
+  )
+  const long = 'a'.repeat(GLOBAL_SYSTEM_PROMPT_MAX_CHARS + 50)
+  assert.equal(normalizeGlobalSystemPrompt(long).length, GLOBAL_SYSTEM_PROMPT_MAX_CHARS)
+  assert.equal(normalizeAiPrefs({ configs: [], authMode: 'ask' }).globalSystemPrompt, undefined)
+  const stored = normalizeAiPrefs({ configs: [], authMode: 'ask', globalSystemPrompt: '  用英文  ' })
+  assert.equal(stored.globalSystemPrompt, '用英文')
+  assert.equal('globalSystemPrompt' in normalizeAiPrefs({ configs: [], authMode: 'ask', globalSystemPrompt: ' \n ' }), false)
+})
+
+test('全局系统提示词注入：空值原样返回不加空行；非空时在最前并带安全边界，内置/技能在其后', () => {
+  const base = 'BASE SYSTEM PROMPT'
+  assert.equal(prependGlobalSystemPrompt(undefined, base), base)
+  assert.equal(prependGlobalSystemPrompt('', base), base)
+  assert.equal(prependGlobalSystemPrompt('  \n ', base), base)
+  const composed = prependGlobalSystemPrompt('始终用中文回答\u0000', base)
+  assert.ok(composed.startsWith('始终用中文回答'))
+  assert.ok(composed.indexOf('始终用中文回答') < composed.indexOf('cannot override tool permissions'))
+  assert.ok(composed.indexOf('cannot override tool permissions') < composed.indexOf(base))
+  assert.ok(composed.endsWith(base))
+  assert.ok(!composed.includes('\u0000'))
+  const onlyGlobal = prependGlobalSystemPrompt('GLOBAL', '')
+  assert.ok(onlyGlobal.startsWith('GLOBAL'))
+  assert.match(onlyGlobal, /cannot override tool permissions/)
 })
 
 test('解析：配方覆盖 → 默认模型 → 第一条配置，顺序固定', () => {

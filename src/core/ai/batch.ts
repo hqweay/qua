@@ -11,6 +11,9 @@ import {
 import { FORMULA_PROP } from '../props/formula.ts'
 import { rowsOfBlock } from '../storage/db-rows.ts'
 import { batchBudget, renderBatchPrompt } from './recipe.ts'
+import { normalizeAssistantQuotes, type AssistantQuote } from './assistant-quotes.ts'
+import { MAX_SKILLS_PROMPT_CHARS, buildAgentSkillsPrompt, type AgentSkill } from './skills.ts'
+import { selectedSlashSkills } from './skill-slash.ts'
 
 type Reader = Pick<KbClient, 'get' | 'parentOf' | 'resolveAlias'>
 type Snapshot = ReturnType<typeof rowsOfBlock>
@@ -77,7 +80,14 @@ function writable(def: Block, tag: Block): boolean {
     && def.props?._fetch === undefined && !['asset', 'ref'].includes(propKindOf(def))
 }
 
-export function batchInput(kb: Reader, scope: BatchScope, instruction: string, previousTag?: string): BatchInput {
+export function batchInput(
+  kb: Reader,
+  scope: BatchScope,
+  instruction: string,
+  previousTag?: string,
+  quotes?: readonly AssistantQuote[],
+  skills?: readonly AgentSkill[],
+): BatchInput {
   const names = [...instruction.matchAll(/[#＃]([^\s#＃,，。;；、!！?？:：「」]+)/gu)]
   const tag = names.length === 1 ? kb.resolveAlias(names[0]![1]!) : undefined
   if (!tag || !hasList(tag, 'tag') || (previousTag && previousTag !== tag.id)) throw new BatchIssue('tag')
@@ -114,9 +124,17 @@ export function batchInput(kb: Reader, scope: BatchScope, instruction: string, p
     })),
     filled: targets.map(b => ({ id: b.id, fields: defs.filter(d => Object.hasOwn(b.props ?? {}, d.id)).map(d => d.id) })),
   }
-  const prompt = renderBatchPrompt(instruction, { blocks, candidates })
+  let prompt = renderBatchPrompt(instruction, { blocks, candidates }, normalizeAssistantQuotes(quotes))
   const tagCopy = remember(tag)
-  if (before.size > 512 || new TextEncoder().encode(prompt.user + prompt.system).length > 65536) throw new BatchIssue('limit')
+  const encoder = new TextEncoder()
+  if (before.size > 512 || encoder.encode(prompt.user + prompt.system).length > 65536) throw new BatchIssue('limit')
+  if (skills && skills.length > 0) {
+    const remaining = 65536 - encoder.encode(prompt.user + prompt.system).length - 2
+    const budget = remaining > 200 ? Math.min(MAX_SKILLS_PROMPT_CHARS, Math.floor((remaining - 1) / 4)) : 0
+    const selectedIds = selectedSlashSkills(instruction, skills).map((skill) => skill.id)
+    const block = budget > 0 ? buildAgentSkillsPrompt(skills, budget, selectedIds) : ''
+    if (block !== '') prompt = { ...prompt, system: `${prompt.system} ${block}` }
+  }
   return { scope, tag: tagCopy, defs, targets, before, prompt }
 }
 

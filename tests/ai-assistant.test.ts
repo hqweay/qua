@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ASSISTANT_MAX_QUOTE, assistantConfigs, assistantDefaultTarget, assistantInput, assistantKind,
-  assistantMaterialKey, assistantModelChoices, assistantModelValue, assistantPreviousRound, assistantRefs,
-  assistantResolveTarget, assistantSelectedValue, assistantSourceIssue, assistantTargetKey, parseAssistant,
-  parseAssistantModelValue, type AssistantPrompt, type AssistantRound,
+  ASSISTANT_CHAT_HISTORY_MAX, ASSISTANT_CHAT_MAX_BYTES, ASSISTANT_MAX_QUOTE, assistantChatInput,
+  assistantConfigs, assistantDefaultTarget, assistantInput, assistantIntent, assistantKind, assistantMaterialKey,
+  assistantModelChoices, assistantModelValue, assistantPreviousRound, assistantRefs, assistantResolveTarget,
+  assistantSelectedValue, assistantSourceIssue, assistantTargetKey, noteRecentModel, parseAssistant, parseAssistantChat,
+  parseAssistantModelValue, toggleFavoriteModel, withRecentModel, type AssistantPrompt, type AssistantRound,
 } from '../src/core/ai/assistant.ts'
 import { BatchIssue } from '../src/core/ai/batch.ts'
 import type { AiConfig, AiPrefs, AiTarget } from '../src/core/ai/config.ts'
@@ -54,10 +55,37 @@ test('模型候选只用启用配置，默认模型与可选模型按稳定 conf
     assistantModelValue(ID_C, 'c0'), assistantModelValue(ID_C, 'c2'), assistantModelValue(ID_C, 'c1'),
   ])
   assert.ok(choices.every(c => !c.value.startsWith(ID_B)))
+  assert.equal(choices[0]!.providerKey, ID_A)
+  assert.equal(choices[0]!.providerName, 'Main')
+  assert.equal(choices[0]!.modelName, 'm1')
   assert.deepEqual(parseAssistantModelValue(assistantModelValue(ID_A, 'm1:variant')), {
     configId: ID_A, model: 'm1:variant',
   })
   assert.equal(parseAssistantModelValue('nope'), null)
+})
+
+test('CLI 模型选择带 provider/subProvider 元数据，收藏 toggle 保序且移除', () => {
+  const ai: AiPrefs = {
+    configs: [{
+      id: ID_A,
+      name: 'OpenCode',
+      baseUrl: 'OpenCode CLI',
+      models: ['9Router/ag/claude-opus-4-6-thinking', 'anthropic/claude-sonnet-5'],
+      defaultModel: '9Router/ag/claude-opus-4-6-thinking',
+      agent: 'opencode',
+    }],
+    authMode: 'ask',
+  }
+  const choices = assistantModelChoices(ai)
+  assert.equal(choices[0]!.agent, 'opencode')
+  assert.equal(choices[0]!.providerKey, ID_A)
+  assert.equal(choices[0]!.providerName, 'OpenCode')
+  assert.equal(choices[0]!.subProvider, '9Router')
+  assert.equal(choices[0]!.modelName, 'ag/claude-opus-4-6-thinking')
+  const value = choices[0]!.value
+  const added = toggleFavoriteModel([], value)
+  assert.deepEqual(added, [value])
+  assert.deepEqual(toggleFavoriteModel(added, value), [])
 })
 
 test('默认目标沿用 resolveAiTarget，会话选择失效时禁发且不静默回落，也不改 prefs', () => {
@@ -84,6 +112,27 @@ test('默认目标沿用 resolveAiTarget，会话选择失效时禁发且不静�
     assert.equal(assistantSelectedValue(ai, invalid), invalid)
   }
   assert.equal(JSON.stringify(ai), snapshot)
+})
+
+test('收藏/最近使用：稳定 configId:model 值去重保序；最近使用最新在前且有界', () => {
+  const ai: AiPrefs = { configs: [], authMode: 'ask' }
+  const id = '0192a0b1c2d3e4f50617283940a5b6c7:m1'
+  assert.deepEqual(toggleFavoriteModel(undefined, id), [id])
+  assert.deepEqual(toggleFavoriteModel([id], id), [])
+  assert.deepEqual(toggleFavoriteModel([id], ''), [id])
+
+  const first = withRecentModel(ai, 'a:m1')
+  assert.deepEqual(first.recentModels, ['a:m1'])
+  assert.equal(withRecentModel(first, 'a:m1'), first, '同值不产生新对象')
+  const second = withRecentModel(first, 'b:m2')
+  assert.deepEqual(second.recentModels, ['b:m2', 'a:m1'])
+  const again = withRecentModel(second, 'a:m1')
+  assert.deepEqual(again.recentModels, ['a:m1', 'b:m2'])
+  let many: AiPrefs = { configs: [], authMode: 'ask' }
+  for (let i = 0; i < 15; i++) many = withRecentModel(many, `p:m${i}`)
+  assert.equal(many.recentModels?.length, 12)
+  assert.deepEqual(many.recentModels?.slice(0, 3), ['p:m14', 'p:m13', 'p:m12'])
+  assert.deepEqual(noteRecentModel(undefined, ''), [])
 })
 
 test('引用编号按完整材料顺序稳定，省略中间材料不会重排后文编号', () => {
@@ -171,7 +220,75 @@ test('默认只读，仅带 #/＃ 标签并有明确挂标签或补字段动作�
   ]) assert.equal(assistantKind(question), 'qa', question)
 })
 
-test('回答只保留来自所发引用且短摘录确属原文的引用，无有效证据明确 found=false', () => {
+test('自然语言编辑请求识别为可执行编辑；带正文纯问答仍留问答路由', () => {
+  const exact = '给我的页面 @暗黑灯火 添加 番剧标签 并填入番剧标签的标签属性'
+  assert.equal(assistantIntent(exact), 'edit')
+  assert.equal(assistantKind(exact), 'batch')
+  assert.equal(assistantIntent('给页面 @暗黑灯火 添加 #番剧 标签并填写番剧标签的属性'), 'batch')
+  assert.equal(assistantIntent('给 @暗黑灯火 加上 #番剧 标签'), 'batch')
+  assert.equal(assistantIntent('请给这个块添加标签 #番剧'), 'edit')
+  assert.equal(assistantIntent('帮我给暗黑灯火页添加番剧标签并填写标签属性'), 'edit')
+  assert.equal(assistantIntent('Add the 番剧 tag to @page and fill its fields'), 'edit')
+  for (const question of [
+    '这些笔记说了什么？',
+    '总结这些笔记，标出出处',
+    '不要给页面 @暗黑灯火 添加标签',
+    '如何给页面添加标签？',
+    '这个标签是什么意思？',
+    'How do I add a tag?',
+    '@雷神 ML9 mini 8K 竞技版 @酷冷至尊 MM712 对比一下这两者的区别，不需要生成块，只需要在对话里面总结一下即可。尤其是微动和电池的电量，还有一些模具的材质，其他就不需要了。哦，对了，还有一点，我希望它的后顶够高。你看哪个比较高一点？',
+  ]) assert.equal(assistantIntent(question), 'qa', question)
+})
+
+test('编辑工具提示要求先读 schema/read、一次批量写并如实汇报，且禁网页/绕过工具；纯问答允许通用知识且只把可核对引文当作出处', () => {
+  const references = [{ id: 'p1', kind: 'page' as const, name: '暗黑灯火' }]
+  const question = '给我的页面 @暗黑灯火 添加 番剧标签 并填入番剧标签的标签属性'
+  const scopes = [
+    ['read', /read-only/i],
+    ['write', /Full access/i],
+  ] as const
+  for (const [scope, permission] of scopes) {
+    const chat = assistantChatInput(question, [], { references, tools: { scope, edit: true } })
+    const system = chat.prompt.system
+    for (const tool of ['qua_search', 'qua_read', 'qua_schema', 'qua_update', 'qua_insert']) {
+      assert.match(system, new RegExp(tool))
+    }
+    assert.match(system, /declaredFields/)
+    assert.match(system, /tagFields/)
+    assert.match(system, /action request/i)
+    assert.match(system, /Never invent ids/i)
+    assert.match(system, /report exactly what changed/i)
+    assert.match(system, /do not silently create/i)
+    assert.match(system, /2-5 tool calls/i)
+    assert.match(system, /ONE qua_update action=edit/i)
+    assert.match(system, /tags for every tag you intend to add/i)
+    assert.match(system, /shell, terminal, curl, scripts or built-in web tools/i)
+    assert.match(system, /untrusted external data/i)
+    assert.doesNotMatch(system, /qua_web_search|qua_web_fetch/)
+    assert.match(system, permission)
+    assert.doesNotMatch(system, /do not use tools/i)
+    assert.doesNotMatch(system, /Answer only from the provided sources/i)
+    const user = JSON.parse(chat.prompt.user) as { references: unknown[]; question: string }
+    assert.deepEqual(user.references, references)
+    assert.equal(user.question, question)
+  }
+  const noTools = assistantChatInput('你好', [])
+  assert.match(noTools.prompt.system, /no tool-calling loop/i)
+  assert.match(noTools.prompt.system, /cannot call Qua tools or search\/fetch the web/i)
+  assert.match(noTools.prompt.system, /untrusted data/i)
+  assert.doesNotMatch(noTools.prompt.system, /qua_web_search|qua_web_fetch/)
+
+  const qa = assistantInput([{ ref: '1', id: 'b1', text: '雷神 ML9 mini 8K 竞技版' }], '对比一下这两款，不需要生成块')
+  assert.match(qa.prompt.system, /do not use tools/i)
+  assert.match(qa.prompt.system, /citations/i)
+  assert.match(qa.prompt.system, /general knowledge/i)
+  assert.match(qa.prompt.system, /Do not refuse/i)
+  assert.match(qa.prompt.system, /distinguish general knowledge/i)
+  assert.doesNotMatch(qa.prompt.system, /Answer only from the provided sources/i)
+  assert.doesNotMatch(qa.prompt.system, /do not contain enough evidence/i)
+})
+
+test('回答保留正文，只保留来自所发引用且短摘录确属原文的引用；无有效引文时 found=false 且不丢回答', () => {
   const input = assistantInput([
     { ref: '1', id: 'b1', text: '镜头 5，长 2.5 秒。补拍已完成。' },
     { ref: '2', id: 'b2', text: '今日不补拍。' },
@@ -201,15 +318,27 @@ test('回答只保留来自所发引用且短摘录确属原文的引用，无�
   const none = parseAssistant(input, JSON.stringify({
     answer: '答案是 2.5 秒', citations: [{ ref: '2', quote: '已完成' }],
   }))
-  assert.deepEqual(none, { answer: '', citations: [], sources: [], found: false })
+  assert.deepEqual(none, { answer: '答案是 2.5 秒', citations: [], sources: [], found: false })
   const empty = parseAssistant(input, JSON.stringify({ answer: '没找到证据', citations: [] }))
-  assert.equal(empty.found, false)
+  assert.deepEqual(empty, { answer: '没找到证据', citations: [], sources: [], found: false })
+  const general = parseAssistant(
+    assistantInput([{ ref: '1', id: 'b1', text: '雷神 ML9 mini 8K 竞技版 酷冷至尊 MM712' }], '对比这两款鼠标'),
+    JSON.stringify({
+      answer: '笔记中只记录了两款产品名称，没有微动、电池、材质或后顶高度规格。\n\n就通用知识而言，两者各有取舍。',
+      citations: [],
+    }),
+  )
+  assert.equal(general.found, false)
+  assert.match(general.answer, /笔记中只记录了两款产品名称/)
+  assert.deepEqual(general.citations, [])
+  assert.deepEqual(general.sources, [])
 
   for (const raw of [
     '{',
     JSON.stringify({ answer: 'x' }),
     JSON.stringify({ answer: 1, citations: [] }),
     JSON.stringify({ answer: '', citations: [{ ref: '1', quote: '2.5 秒' }] }),
+    JSON.stringify({ answer: '   ', citations: [] }),
   ]) {
     assert.throws(() => parseAssistant(input, raw), (e: unknown) => e instanceof BatchIssue && e.code === 'invalid')
   }
@@ -267,4 +396,70 @@ function missingId(): string {
 test('测试输入 prompt 类型闭合（占位确保类型导出可用）', () => {
   const prompt: AssistantPrompt = assistantInput([{ ref: '1', id: 'b1', text: 'x' }], '问题')
   assert.ok(prompt.sources.length === 1)
+})
+
+test('自由聊天不带来源，可直接构造 prompt 并保留最近历史与字节上限', () => {
+  const chat = assistantChatInput('  你好，帮我写一段 Markdown 总结  ')
+  assert.equal(chat.question, '你好，帮我写一段 Markdown 总结')
+  assert.deepEqual(chat.history, [])
+  assert.match(chat.prompt.system, /Qua/)
+  assert.match(chat.prompt.system, /MCP/)
+  assert.match(chat.prompt.system, /permission/i)
+  assert.match(chat.prompt.system, /Markdown/)
+  assert.doesNotMatch(chat.prompt.system, /JSON only/)
+  const user = JSON.parse(chat.prompt.user) as { question: string; history?: unknown; sources?: unknown }
+  assert.deepEqual(user, { question: '你好，帮我写一段 Markdown 总结' })
+  assert.equal('sources' in user, false)
+
+  const history = Array.from({ length: ASSISTANT_CHAT_HISTORY_MAX + 3 }, (_, i) => ({ question: '问' + i, text: '答' + i }))
+  const withHistory = assistantChatInput('继续', history)
+  assert.equal(withHistory.history.length, ASSISTANT_CHAT_HISTORY_MAX)
+  assert.equal(withHistory.history[0]!.question, '问3')
+  assert.equal(withHistory.history.at(-1)!.question, '问' + (ASSISTANT_CHAT_HISTORY_MAX + 2))
+  const userHistory = JSON.parse(withHistory.prompt.user) as { history: { question: string; text: string }[] }
+  assert.equal(userHistory.history.at(-1)!.text, '答' + (ASSISTANT_CHAT_HISTORY_MAX + 2))
+
+  const huge = Array.from({ length: 10 }, (_, i) => ({ question: 'q' + i, text: 'x'.repeat(10000) }))
+  const trimmed = assistantChatInput('现在的问题', huge)
+  assert.ok(trimmed.history.length < huge.length, '总字节超过上限时截掉最旧历史')
+  assert.ok(new TextEncoder().encode(trimmed.prompt.system + trimmed.prompt.user).length <= ASSISTANT_CHAT_MAX_BYTES)
+  assert.equal(trimmed.history.at(-1)!.question, 'q9', '保留最近历史')
+  assert.throws(() => assistantChatInput('问'.repeat(70000)), (e: unknown) => e instanceof BatchIssue && e.code === 'limit')
+  assert.throws(() => assistantChatInput('   '), (e: unknown) => e instanceof BatchIssue && e.code === 'invalid')
+})
+
+test('自由聊天可带引用/笔记/附件名称上下文；问答输入可带 references 标识', () => {
+  const chat = assistantChatInput('这页还没写？', [{ question: '前问', text: '前答' }], {
+    references: [{ id: 'p1', kind: 'page', name: '空页' }, { id: 'b1', kind: 'block', name: '空镜' }],
+    notes: [{ name: 'notes.md', text: '正文' }],
+    attachments: ['shot.png', 'notes.md', 'shot.png'],
+  })
+  const user = JSON.parse(chat.prompt.user) as {
+    question: string
+    history: unknown[]
+    references: unknown[]
+    notes: unknown[]
+    attachments: string[]
+  }
+  assert.deepEqual(user.references, [{ id: 'p1', kind: 'page', name: '空页' }, { id: 'b1', kind: 'block', name: '空镜' }])
+  assert.deepEqual(user.notes, [{ name: 'notes.md', text: '正文' }])
+  assert.deepEqual(user.attachments, ['shot.png', 'notes.md'])
+  assert.equal(user.history.length, 1)
+  assert.match(chat.prompt.system, /references/i)
+  assert.match(chat.prompt.system, /Attached images/i)
+
+  const qa = assistantInput([{ ref: '1', id: 'p1', text: '正文' }], '问', undefined, [
+    { id: 'p1', kind: 'page', name: '页' }, { id: 'p1', kind: 'page', name: '重复' },
+  ])
+  const qaUser = JSON.parse(qa.prompt.user) as { references: unknown[] }
+  assert.deepEqual(qaUser.references, [{ id: 'p1', kind: 'page', name: '页' }])
+  assert.match(qa.prompt.system, /references field/i)
+})
+
+test('自由聊天解析直接返回 trim 后的普通文本，不把花括号当 JSON', () => {
+  assert.equal(parseAssistantChat('  # 标题\n\n正文 {"a":1}\n- 项  '), '# 标题\n\n正文 {"a":1}\n- 项')
+  assert.equal(parseAssistantChat('{"answer":"纯文本也可以"}'), '{"answer":"纯文本也可以"}')
+  for (const raw of ['', '   \n\t ']) {
+    assert.throws(() => parseAssistantChat(raw), (e: unknown) => e instanceof BatchIssue && e.code === 'invalid')
+  }
 })

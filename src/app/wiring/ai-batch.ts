@@ -633,7 +633,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
 
     function selectPermission(mode: AssistantPermissionMode): void {
-      if (mode !== 'read' && mode !== 'collab') return
+      if (mode !== 'read' && mode !== 'full') return
       if (mode === permission.mode) return
       // 提交中不切换权限：在途提交不能被假取消，已提交回执与撤销继续用同一授权。
       if (closed || phase.kind === 'submitting' || phase.kind === 'closed') return

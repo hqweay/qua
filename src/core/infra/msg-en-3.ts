@@ -823,4 +823,16 @@ export const EN3 = {
   'ui.settings.about.repo': 'Source code',
   'ui.settings.about.releases': 'Releases',
   'ui.settings.about.license': 'License',
+
+
+  /* merged from PR #45 */
+  'ui.dock.trashDrag': 'Drag into the document to restore and move',
+'ui.settings.linkFavicon': 'Link site icons',
+'ui.settings.linkFaviconHint': 'Show site icons before external links, with a globe fallback when unavailable.',
+'ui.settings.backgroundResident': 'Run in background',
+'ui.settings.backgroundResidentHint': 'Keep running in the system tray when the window closes.',
+'ui.settings.backgroundResidentWeb': 'Desktop app only.',
+'ui.settings.backgroundResidentFailed': 'Could not enable Run in background: the system tray is unavailable.',
+'tray.show': 'Show window',
+'tray.quit': 'Quit completely',
 } as const satisfies Partial<Record<MsgId, string>>

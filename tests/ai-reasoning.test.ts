@@ -5,10 +5,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  openCodeReasoningCapability, openCodeVariantFromOptionId,
   reasoningCapability, reasoningSession, resolveReasoningSelection, selectReasoningOption,
   type ReasoningSessionState,
 } from '../src/core/ai/reasoning.ts'
 import { buildChatBody, readChatText } from '../src/core/ai/provider.ts'
+import { t } from '../src/core/infra/msg.ts'
+import { reasoningChoices, reasoningShortLabel } from '../src/ui/overlay/assistant-reasoning.ts'
 import { chat, type AiDeps, type AiSecretAccess } from '../electron/ai/service.ts'
 import type { Transport } from '../electron/net/transport.ts'
 
@@ -343,4 +346,100 @@ test('不暴露思维链：只读 message.content；只有 reasoning_content 时
   })
   assert.deepEqual(result, { ok: true, text: 'answer only' })
   assert.equal(JSON.stringify(result).includes('hidden'), false)
+})
+
+test('CLI 后端思考能力：Codex/Claude/DSH 声明真实档位，OpenCode 按模型变体识别，HTTP 行为不变', () => {
+  const codex = reasoningCapability('Codex CLI', 'default', 'codex')
+  assert.equal(codex.status, 'supported')
+  assert.equal(codex.provider, 'codex')
+  assert.deepEqual(codex.params, ['model_reasoning_effort'])
+  assert.deepEqual(codex.options.map(o => o.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(codex.options.find(o => o.id === 'high')!.fields, { model_reasoning_effort: 'high' })
+  assert.equal(codex.options.some(o => o.id === 'off'), false, 'Codex 无 off 档，不伪造')
+
+  const claude = reasoningCapability('Claude Code CLI', 'default', 'claude')
+  assert.equal(claude.status, 'supported')
+  assert.equal(claude.provider, 'claude')
+  assert.deepEqual(claude.params, ['--effort'])
+  assert.deepEqual(claude.options.map(o => o.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(claude.options.find(o => o.id === 'max')!.fields, { '--effort': 'max' })
+  assert.equal(claude.options.some(o => o.id === 'off'), false, 'Claude 无 off 档，不伪造')
+
+  const opencodeMissing = reasoningCapability('CLI', 'default', 'opencode')
+  assert.equal(opencodeMissing.status, 'unknown')
+  assert.equal(opencodeMissing.provider, 'opencode')
+  assert.deepEqual(opencodeMissing.options, [], '未读到变体表时不伪造档位也不武断说不支持')
+  assert.equal(reasoningCapability(OPENAI, 'gpt-5').provider, 'openai')
+})
+
+test('OpenCode：逐模型 variants 映射成档位；none→关闭、自定义变体保留原名、空表才 unsupported', () => {
+  const levels = openCodeReasoningCapability(['none', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.equal(levels.status, 'supported')
+  assert.equal(levels.provider, 'opencode')
+  assert.deepEqual(levels.params, ['variant'])
+  assert.deepEqual(levels.options.map(o => o.id), ['off', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(levels.options[0]!.fields, { variant: 'none' })
+  assert.deepEqual(levels.options.find(o => o.id === 'high')!.fields, { variant: 'high' })
+
+  const minimal = openCodeReasoningCapability(['minimal', 'high', 'default', 'bad variant', '#bad'])
+  assert.equal(minimal.status, 'supported')
+  assert.deepEqual(minimal.options.map(o => o.id), ['minimal', 'high'])
+
+  const custom = openCodeReasoningCapability(['thinking', 'instant', 'thinking'])
+  assert.equal(custom.status, 'supported')
+  assert.deepEqual(custom.options.map(o => o.id), ['variant:thinking', 'variant:instant'])
+  assert.deepEqual(custom.options[0]!.fields, { variant: 'thinking' })
+  const choices = reasoningChoices({ capability: custom, selected: 'variant:instant' })
+  assert.deepEqual(choices.map(c => c.label), ['默认', 'thinking', 'instant'])
+  assert.equal(reasoningShortLabel({ capability: custom, selected: 'variant:thinking' }), 'thinking')
+  assert.equal(reasoningShortLabel({ capability: custom, selected: '' }), t('ui.ai.reasoning.shortDefault'))
+
+  assert.equal(openCodeReasoningCapability([]).status, 'unsupported')
+  assert.deepEqual(openCodeReasoningCapability([]).options, [])
+  assert.equal(openCodeReasoningCapability(['default']).status, 'unsupported')
+  assert.equal(openCodeReasoningCapability(undefined).status, 'unknown')
+
+  const viaAgent = reasoningCapability('', 'opencode-go/deepseek-v4.1-flash', 'opencode', ['none', 'low', 'high', 'max'])
+  assert.equal(viaAgent.status, 'supported')
+  assert.deepEqual(viaAgent.options.map(o => o.id), ['off', 'low', 'high', 'max'])
+  assert.equal(reasoningCapability('', 'opencode/custom', 'opencode', ['thinking']).options[0]!.id, 'variant:thinking')
+  assert.equal(reasoningCapability('', 'opencode/none', 'opencode', []).status, 'unsupported')
+  assert.equal(reasoningCapability('', 'opencode/missing', 'opencode', undefined).status, 'unknown')
+
+  assert.equal(openCodeVariantFromOptionId('off'), 'none')
+  assert.equal(openCodeVariantFromOptionId('minimal'), 'minimal')
+  assert.equal(openCodeVariantFromOptionId('high'), 'high')
+  assert.equal(openCodeVariantFromOptionId('variant:thinking'), 'thinking')
+  assert.equal(openCodeVariantFromOptionId('variant:bad#x'), null)
+  assert.equal(openCodeVariantFromOptionId('ultra'), null)
+  assert.equal(reasoningShortLabel({ capability: openCodeReasoningCapability(['none', 'high']), selected: 'off' }),
+    t('ui.ai.reasoning.shortOff'))
+})
+
+test('CLI 思考档映射：Codex/Claude 增加 xhigh，DSH 通过补丁暴露 off/low/high/max', () => {
+  const codex = reasoningCapability('Codex CLI', 'default', 'codex')
+  assert.deepEqual(codex.options.map(o => o.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+  const claude = reasoningCapability('Claude Code CLI', 'default', 'claude')
+  assert.deepEqual(claude.options.map(o => o.id), ['low', 'medium', 'high', 'xhigh', 'max'])
+  const dsh = reasoningCapability('DeepSeek Harness CLI', 'default', 'deepseek-harness')
+  assert.equal(dsh.status, 'supported')
+  assert.equal(dsh.provider, 'deepseek-harness')
+  assert.deepEqual(dsh.options.map(o => o.id), ['off', 'low', 'high', 'max'])
+  assert.deepEqual(dsh.options.find(o => o.id === 'high')!.fields, { reasoningEffort: 'high' })
+})
+
+test('触发按钮思考短词：unsupported 留空隐藏，supported/unknown 保留默认与档位短词', () => {
+  assert.equal(reasoningShortLabel({ capability: reasoningCapability(OPENAI, 'gpt-4o'), selected: '' }), '',
+    'unsupported 不再显示「默认」，与选择器无可选档位一致')
+  assert.equal(reasoningShortLabel({ capability: reasoningCapability(OPENAI, 'gpt-5'), selected: '' }),
+    t('ui.ai.reasoning.shortDefault'))
+  assert.equal(reasoningShortLabel({ capability: reasoningCapability(OPENAI, 'gpt-5'), selected: 'high' }),
+    t('ui.ai.reasoning.high'))
+  assert.equal(reasoningShortLabel({ capability: reasoningCapability(DEEPSEEK, 'deepseek-flash'), selected: 'off' }),
+    t('ui.ai.reasoning.shortOff'))
+  assert.equal(reasoningShortLabel({ capability: reasoningCapability(LOCAL, 'qwen3:8b'), selected: '' }),
+    t('ui.ai.reasoning.shortDefault'), 'unknown 仍显示默认')
+  assert.equal(reasoningShortLabel({ capability: reasoningCapability(LOCAL, 'qwen3:8b'), selected: 'high' }),
+    t('ui.ai.reasoning.high'))
+  assert.equal(reasoningShortLabel({ capability: null, selected: '' }), '')
 })

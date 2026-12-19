@@ -635,4 +635,12 @@ export const EN2 = {
   'ui.query.jsonOnly': 'This condition can only be edited as JSON (the tree cannot express it yet)',
   'ui.query.tree.add': 'Add a condition',
   'ui.query.tree.addGroup': 'Add a group',
+
+
+  /* merged from PR #45 */
+  'ui.dnd.restoreHere': 'Restore here',
+'ui.dnd.restoreLevelUp': 'Restore at the same level as the row above',
+'ui.dnd.restoreLevelDown': 'Restore at the same level as the row below',
+'ui.dnd.restoreEnd': 'Restore at the end',
+'ui.dnd.restoreInto': 'Restore into this line (as child block)',
 } as const satisfies Partial<Record<MsgId, string>>

@@ -15,6 +15,7 @@
  */
 import { EMPTY_AI_PREFS, normalizeAiPrefs, type AiPrefs } from '../ai/config.ts'
 import { normalizeAiRecipes, type AiRecipe } from '../ai/recipe.ts'
+import { defaultAssistantSessions, normalizeAssistantSessions, type AssistantSessionsState } from '../ai/assistant-sessions.ts'
 import type { SecLayout } from '../query/feed.ts'
 import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
@@ -336,6 +337,8 @@ export interface Prefs {
    * （换机器那条引用就悬空，而悬空引用还躺在会同步的库内容里）。
    */
   ai: AiPrefs
+  /** 助手多会话（设备态）：本地会话列表、活跃会话与草稿/材料/附件/模型选择；不进库、不同步 */
+  assistantSessions: AssistantSessionsState
   /**
    * User-editable AI recipes (library state): prompt templates, selected context
    * and budget. Built-ins stay in code and are merged for display only.
@@ -509,6 +512,7 @@ export const DEFAULT_PREFS: Prefs = {
   imageAvif: false,
   linkTitleOnPaste: false,
   ai: EMPTY_AI_PREFS,
+  assistantSessions: defaultAssistantSessions(),
   aiRecipes: [],
   bossKey: DEFAULT_BOSS_KEY,
 }
@@ -943,6 +947,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     })(),
     // 模型配置：整格重建（坏项丢掉），密钥不在这一格里
     ai: normalizeAiPrefs(p.ai),
+    assistantSessions: normalizeAssistantSessions(p.assistantSessions),
     aiRecipes: normalizeAiRecipes(p.aiRecipes),
     // 老板键：缺字段/坏键回默认，不让非法加速键进偏好
     bossKey: normalizeBossKey(p.bossKey),

@@ -13,17 +13,22 @@ const facts = (over: Partial<AssistantSideFacts>): AssistantSideFacts => ({
   ...over,
 })
 
-test('右槽助手开关：无会话先建；侧面可见只收起；会话收起后再点恢复侧面', () => {
+test('右槽助手开关：无会话先建；侧面可见收起整个右槽；关闭后再点恢复侧面', () => {
   assert.equal(assistantSideToggleAction(facts({ session: false })), 'create', '首次打开建会话并落右槽')
   assert.equal(
     assistantSideToggleAction(facts({ sideVisible: true })),
     'collapse',
-    '右槽共享面板可见时再点只收起侧面',
+    '右槽共享面板可见时再点收起整个右侧面板（不是露出普通右槽）',
   )
   assert.equal(
     assistantSideToggleAction(facts({ sideVisible: false })),
     'show',
     '侧面隐藏时点入口重新展开同一会话',
+  )
+  assert.equal(
+    assistantSideToggleAction(facts({ session: false, sideVisible: true })),
+    'collapse',
+    '删除最后一个会话后空面板仍可见时，再点入口只收起面板而非立即新建',
   )
 })
 

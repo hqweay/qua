@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ASSISTANT_ATTACHMENT_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_CHARS, ASSISTANT_ATTACHMENT_MAX_FILES,
-  ASSISTANT_ATTACHMENT_MAX_TOTAL_CHARS, assistantAttachmentSourceId, attachmentConsentKey,
-  attachmentKindOf, attachmentMaterialKey, attachmentSummaries, buildAttachmentSendSnapshot,
-  cancelAttachmentConsent, confirmAttachmentConsent, formatAttachmentBytes, IDLE_ATTACHMENT_CONSENT,
-  importAssistantAttachments, invalidateAttachmentConsent, isAttachmentSourceId, requestAttachmentConsent,
-  sanitizeAttachmentName, type AssistantAttachment, type AssistantAttachmentRawFile,
+  ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_CHARS,
+  ASSISTANT_ATTACHMENT_MAX_FILES, ASSISTANT_ATTACHMENT_MAX_TOTAL_CHARS, assistantAttachmentImagePayload,
+  assistantAttachmentSourceId, attachmentConsentKey, attachmentKindOf, attachmentMaterialKey, attachmentSummaries,
+  buildAttachmentSendSnapshot, cancelAttachmentConsent, confirmAttachmentConsent, defaultAttachmentFileName, formatAttachmentBytes,
+  IDLE_ATTACHMENT_CONSENT, importAssistantAttachments, invalidateAttachmentConsent, isAttachmentSourceId,
+  requestAttachmentConsent, sanitizeAttachmentName,
+  type AssistantAttachment, type AssistantAttachmentRawFile,
 } from '../src/core/ai/assistant-attachments.ts'
 import {
   assistantInput, assistantMaterialKey, assistantPreviousRound, assistantResolveTarget, assistantTargetKey,
@@ -46,9 +47,11 @@ test('文件名只保留叶名并拒绝非白名单扩展名，格式按扩展�
   assert.equal(attachmentKindOf('table.csv'), 'csv')
   assert.equal(attachmentKindOf('table.tsv'), 'csv')
   assert.equal(attachmentKindOf('config.JSON'), 'json')
-  for (const name of ['page.html', 'page.htm', 'image.png', 'archive.zip', 'noext', '.json']) {
+  for (const name of ['page.html', 'page.htm', 'archive.zip', 'noext', '.json']) {
     assert.equal(attachmentKindOf(name), null, name)
   }
+  assert.equal(attachmentKindOf('image.png'), 'image')
+  assert.equal(attachmentKindOf('photo', 'image/jpeg'), 'image')
   assert.equal(formatAttachmentBytes(12), '12 B')
   assert.equal(formatAttachmentBytes(1536), '1.5 KB')
   assert.equal(formatAttachmentBytes(1024 * 1024), '1.00 MB')
@@ -161,7 +164,7 @@ test('与会话前确认：待确认需显式确认且一次性消费，换接�
     noteCount: 0,
     attachments: items,
   })
-  assert.deepEqual(snapshot.files, [{ id: 'att-1', name: 'notes.md', kind: 'markdown', size: 6 }])
+  assert.deepEqual(snapshot.files, [{ id: 'att-1', name: 'notes.md', kind: 'markdown', size: 6, placeholder: '[文件 notes.md]' }])
   const pending = requestAttachmentConsent(snapshot)
   assert.equal(pending.status, 'pending')
   assert.deepEqual(cancelAttachmentConsent(pending), IDLE_ATTACHMENT_CONSENT)
@@ -299,6 +302,85 @@ test('附件来源预算与名称校验：最多 5 个、单文件 12000 字、�
   assert.throws(() => assistantInput(Array.from({ length: 31 }, (_, i) => ({
     ref: String(i + 1), id: `b${i}`, text: 'x',
   })), '问'))
+})
+
+test('粘贴图片：按 MIME/扩展识别为 image 附件并生成可确认的 data URL', () => {
+  assert.equal(attachmentKindOf('shot.png'), 'image')
+  assert.equal(attachmentKindOf('image', 'image/png'), 'image')
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+  const imported = importAssistantAttachments([], [{ name: 'shot.png', size: bytes.byteLength, bytes, mime: 'image/png' }])
+  assert.equal(imported.ok, true)
+  if (imported.ok) {
+    assert.equal(imported.attachments.length, 1)
+    assert.equal(imported.attachments[0]!.kind, 'image')
+    assert.equal(imported.attachments[0]!.name, 'shot.png')
+    assert.equal(imported.attachments[0]!.mime, 'image/png')
+    assert.match(imported.attachments[0]!.dataUrl ?? '', /^data:image\/png;base64,/)
+    assert.deepEqual(attachmentSummaries(imported.attachments)[0], {
+      id: imported.attachments[0]!.id, name: 'shot.png', kind: 'image', size: bytes.byteLength,
+      placeholder: '[图片 shot.png]', mime: 'image/png', dataUrl: imported.attachments[0]!.dataUrl,
+    })
+    const payload = assistantAttachmentImagePayload(imported.attachments[0]!)
+    assert.deepEqual(payload, { mime: 'image/png', dataUrl: imported.attachments[0]!.dataUrl })
+    assert.notEqual(attachmentMaterialKey(imported.attachments), attachmentMaterialKey([]))
+  }
+  const fallback = importAssistantAttachments([], [{ name: defaultAttachmentFileName('', 'image/png'), size: bytes.byteLength, bytes, mime: 'image/png' }])
+  assert.equal(fallback.ok, true)
+  if (fallback.ok) {
+    assert.equal(fallback.attachments[0]!.kind, 'image')
+    assert.equal(fallback.attachments[0]!.mime, 'image/png')
+    assert.equal(fallback.attachments[0]!.name, 'image.png')
+    assert.equal(fallback.attachments[0]!.placeholder, '[图片 image.png]')
+  }
+  assert.equal(defaultAttachmentFileName('C:\\Users\\me\\截图 1.png', 'image/png'), '截图 1.png')
+  assert.equal(defaultAttachmentFileName('', 'image/jpeg'), 'image.jpg')
+  assert.equal(defaultAttachmentFileName('file', 'text/markdown'), 'clipboard.md')
+  assert.equal(defaultAttachmentFileName('file', 'text/plain'), 'clipboard.txt')
+  const tooBig = new Uint8Array(ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES + 1)
+  const oversize = importAssistantAttachments([], [{ name: 'huge.jpg', size: tooBig.byteLength, bytes: tooBig, mime: 'image/jpeg' }])
+  assert.equal(oversize.ok, false)
+  if (!oversize.ok) assert.equal(oversize.error.code, 'too-large')
+  const unsupported = importAssistantAttachments([], [{ name: 'photo.bmp', size: 4, bytes: new Uint8Array([1, 2, 3, 4]) }])
+  assert.equal(unsupported.ok, false)
+  if (!unsupported.ok) assert.equal(unsupported.error.code, 'unsupported')
+  assert.equal(assistantAttachmentImagePayload({ kind: 'image', mime: 'image/png', dataUrl: 'https://x.test/a.png' }), null)
+})
+
+test('图片附件生成稳定占位与摘要缩略数据；文本附件按文件名唯一占位', () => {
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+  const first = importAssistantAttachments([], [
+    { name: 'shot.png', size: png.byteLength, bytes: png, mime: 'image/png' },
+  ], idMaker())
+  assert.equal(first.ok, true)
+  if (!first.ok) return
+  assert.equal(first.attachments[0]!.placeholder, '[图片 shot.png]')
+  const second = importAssistantAttachments(first.attachments, [
+    raw('notes.md', 'hello'),
+    { name: 'shot2.jpg', size: png.byteLength, bytes: png, mime: 'image/jpeg' },
+  ], idMaker())
+  assert.equal(second.ok, true)
+  if (!second.ok) return
+  assert.deepEqual(second.attachments.map(item => item.placeholder), ['[图片 shot.png]', '[文件 notes.md]', '[图片 shot2.jpg]'])
+  const summaries = attachmentSummaries(second.attachments)
+  assert.equal(summaries[0]!.placeholder, '[图片 shot.png]')
+  assert.match(summaries[0]!.dataUrl ?? '', /^data:image\/png;base64,/)
+  assert.equal(summaries[1]!.placeholder, '[文件 notes.md]')
+  assert.equal('dataUrl' in summaries[1]!, false)
+  const duplicate = importAssistantAttachments(second.attachments, [raw('notes.md', 'world')], idMaker())
+  assert.equal(duplicate.ok, true)
+  if (!duplicate.ok) return
+  assert.equal(duplicate.attachments[3]!.placeholder, '[文件 notes.md (2)]')
+  const again = importAssistantAttachments(duplicate.attachments, [raw('notes.md', 'again')], idMaker())
+  assert.equal(again.ok, true)
+  if (again.ok) assert.equal(again.attachments[4]!.placeholder, '[文件 notes.md (3)]')
+  const imageDuplicate = importAssistantAttachments(second.attachments, [{
+    name: 'shot.png', size: png.byteLength, bytes: png, mime: 'image/png',
+  }], idMaker())
+  assert.equal(imageDuplicate.ok, true)
+  if (imageDuplicate.ok) {
+    assert.equal(imageDuplicate.attachments[3]!.placeholder, '[图片 shot.png (2)]')
+    assert.ok(imageDuplicate.attachments.every(item => !/\[图片 \d+\]/.test(item.placeholder)), '图片占位不得退回自增编号')
+  }
 })
 
 test('附件材料参与上一轮问答键：移除或换文本后不复用旧轮次', () => {
