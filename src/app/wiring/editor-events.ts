@@ -120,6 +120,8 @@ export interface EditorEventsDeps {
   focusSourceInMain: (blockId: string) => void
   /** 打开/挂载一块前补子树（工作集：裸块的 children 还没读） */
   loadDocThen: (ids: readonly string[], then: () => void) => void
+  /** 面包屑分隔符的同级选择器（第二行光标路径与行首上下文共用这一口） */
+  crumbSiblings?: ViewEvents['crumbSiblings']
   /** 当前中心编辑器是不是只装了这一块且它是内容块（右键删除要提示退出聚焦） */
   isFocusRoot: (id: string) => boolean
   uiCtx: () => CtxKeys
@@ -1196,6 +1198,7 @@ function viewEvents(
      */
     // 块标／面包屑的打开：落点（Shift＝右槽，⌘/Ctrl＝新 tab，普通＝中心）由唯一路由分流
     openBlock: (blockId, place) => getApp().openBlock(blockId, place),
+    ...(deps.crumbSiblings ? { crumbSiblings: deps.crumbSiblings } : {}),
     // 结构动作后光标不可见的兜底：所有编辑器共用同一份实现（判据在 focusSourceInMain）
     focusSource: (blockId) => focusSourceInMain(blockId),
     /**

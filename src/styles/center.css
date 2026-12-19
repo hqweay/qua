@@ -65,12 +65,37 @@
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
-/* 相邻格之间的路径关系；一个共享 class，中心面包屑与块上下文同一套。 */
+/*
+  相邻格之间的路径关系；一个共享 class，中心面包屑与块上下文同一套。
+  它不是装饰：点它打开前一块的直接子块（同级选择器）；按钮盒子按行高撑满，
+  横向只占一枚 `›`，伪元素把命中区左右各扩一档而不改变排版宽度。
+*/
 .crumb-sep {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
   flex: 0 0 auto;
+  inline-size: var(--ui-gap-5);
+  padding: 0;
+  border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
   opacity: var(--ui-quiet);
+  cursor: pointer;
   user-select: none;
+}
+.crumb-sep::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline: calc(var(--ui-gap-1) * -1);
+}
+.crumb-sep:hover,
+.crumb-sep:focus-visible {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+  opacity: 1;
 }
 /* ---------------------------------------------------------- 顶栏里的漏斗
    按钮在顶栏；面板是锚定弹层（`Layers`），不再占正文的几何。

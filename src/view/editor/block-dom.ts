@@ -68,6 +68,7 @@ import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
 import { MARK_KINDS, isEmptyContent, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
 import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
+import { buildCrumbTrail } from '../crumb.ts'
 import {
   blockLabel,
   danglingView,
@@ -1384,28 +1385,17 @@ export function makeBlockEl(
     const ctx = document.createElement('span')
     ctx.className = 'blk-context'
     ctx.contentEditable = 'false'
-    const sep = (): HTMLSpanElement => {
-      const s = document.createElement('span')
-      s.className = 'crumb-sep'
-      s.setAttribute('aria-hidden', 'true')
-      s.textContent = '›'
-      return s
-    }
-    for (const [i, a] of trail.entries()) {
-      // 只在相邻两格之间；与中心面包屑共用 `.crumb-sep`，不另造第二种分隔符。
-      if (i > 0) ctx.appendChild(sep())
-      /**
-       * 一格 ＝ **就地展开上下文**：点一级把那个祖先装成这一栏的根，命中行落进真实子树；
-       * ⌘/Ctrl 点仍是跳转，Shift 点仍是右槽。只是标记，动作由装配层的事件委托处理 ——
-       * `view` 不认识导航，也不认识「这一栏的 root 怎么换」。
-       */
-      const cell = document.createElement('button')
-      cell.type = 'button'
-      cell.className = 'blk-context-cell crumb ui-ellipsis'
-      cell.dataset.crumbFor = a.id
-      cell.dataset.tip = t('ui.crumb.hint')
-      cell.textContent = blockLabel(a, opts.find)
-      ctx.appendChild(cell)
+    if (trail.length > 0) {
+      // 与第二行光标路径共用同一颗面包屑原语：祖先格是 `.blk-context-cell`，分隔符
+      // 是同一个可点的 `›`（同级选择器由装配层接管，view 不认识导航）。
+      ctx.appendChild(
+        buildCrumbTrail({
+          ancestors: trail,
+          find: opts.find,
+          cellClass: 'blk-context-cell',
+          crumbTip: t('ui.crumb.hint'),
+        }),
+      )
     }
     if (opts.contextBack) {
       /**

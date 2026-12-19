@@ -21,6 +21,7 @@
 import { blockLabel, hasLiveChildren, openActionOf, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
 import { isEmptyContent } from '../../core/model/runs.ts'
 import { t } from '../../core/infra/msg.ts'
+import { buildCrumbTrail } from '../../view/crumb.ts'
 
 export interface Chrome {
   /**
@@ -105,7 +106,14 @@ function must<T extends HTMLElement>(id: string): T {
   return el as T
 }
 
-export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => void): Chrome {
+export interface ChromeHandlers {
+  /** 点祖先面包屑：落点由唯一路由分流（普通＝返回；Shift＝右槽；⌘/Ctrl＝新 tab） */
+  onCrumb?: (blockId: string, place: OpenAction) => void
+  /** 点面包屑分隔符：展开前一块的直接子块（同级选择器，锚在分隔符上） */
+  onCrumbSiblings?: (parentId: string, nextId: string, anchor: DOMRect, trigger: HTMLElement) => void
+}
+
+export function createChrome(handlers: ChromeHandlers = {}): Chrome {
   // —— 自持的 DOM（装配层不再看得到它们）——
   /** 光标路径面包屑（第二行编辑器抬头左侧）：**只有这一条**，不再兼任「页名／标题」 */
   const trailEl = must('crumbs-trail')
@@ -156,14 +164,23 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
       trailEl.hidden = true
       return
     }
-    const frag = document.createDocumentFragment()
-    for (const [i, b] of ancestors.entries()) {
-      // 分隔符只在相邻格之间（含祖先→当前）：它是路径关系，不是可删的装饰。
-      if (i > 0) frag.appendChild(mkSep())
-      frag.appendChild(mkCrumb(b, ancestorLabels[i]!))
-    }
-    frag.appendChild(mkSep())
-    frag.appendChild(mkHere(current, currentLabel))
+    const labels = new Map<string, string>()
+    for (const [i, b] of ancestors.entries()) labels.set(b.id, ancestorLabels[i]!)
+    labels.set(current.id, currentLabel)
+    const frag = buildCrumbTrail(
+      {
+        ancestors,
+        current,
+        find,
+        labelOf: (b) => labels.get(b.id) ?? blockLabel(b, find),
+      },
+      {
+        ...(handlers.onCrumb
+          ? { onCrumb: (blockId: string, e: MouseEvent) => handlers.onCrumb?.(blockId, openActionOf(e)) }
+          : {}),
+        ...(handlers.onCrumbSiblings ? { onSiblings: handlers.onCrumbSiblings } : {}),
+      },
+    )
     trailEl.replaceChildren(frag)
     trailEl.hidden = false
     syncTrailOverflow()
@@ -187,35 +204,6 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
     else delete trailEl.dataset.collapsed
     if (clipped && !collapsed) trailEl.dataset.fade = 'start'
     else delete trailEl.dataset.fade
-  }
-
-  function mkSep(): HTMLElement {
-    const s = document.createElement('span')
-    s.className = 'crumb-sep'
-    s.setAttribute('aria-hidden', 'true')
-    s.textContent = '›'
-    return s
-  }
-
-  /** 祖先格：**可点**（点它＝聚焦到该祖先／沿用既有打开动作） */
-  function mkCrumb(b: Block, label: string): HTMLElement {
-    const el = document.createElement('button')
-    el.type = 'button'
-    el.className = 'crumb ui-ellipsis'
-    el.dataset.blockId = b.id
-    el.textContent = label
-    el.addEventListener('click', (e) => onCrumb?.(b.id, openActionOf(e)))
-    return el
-  }
-
-  /** 当前块：只读末段（`aria-current=location`），不给悬停底色 */
-  function mkHere(b: Block, label: string): HTMLElement {
-    const el = document.createElement('span')
-    el.className = 'crumb-here ui-ellipsis'
-    el.dataset.blockId = b.id
-    el.setAttribute('aria-current', 'location')
-    el.textContent = label
-    return el
   }
 
   function renderEmptyHint(roots: Block[]): void {

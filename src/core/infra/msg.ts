@@ -2099,6 +2099,10 @@ export const MSG = {
   'ui.doc.convertAction': '转为文档',
   /* ------------------------------------------------------------ 面包屑 / 上下文 */
   'ui.crumb.hint': '点击展开上下文 · ⌘/Ctrl 点击在新页签打开 · Shift 点击在右槽打开 · ⌘/Ctrl+Shift 点击在宽屏新页签打开',
+  'ui.crumb.siblings': '切换同级块',
+  'ui.crumb.current': '当前',
+  'ui.crumb.noSiblings': '没有同级块',
+  'ui.crumb.loadFailed': '同级块读取失败',
   'ui.context.collapse': '收起上下文',
 
   /* ---------------------------------------------------------------- 顶栏 */

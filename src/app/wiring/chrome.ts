@@ -39,6 +39,8 @@ export type ChromeDeps = {
   getRegistry: () => Registry
   /** 点面包屑：落点由唯一路由分流（普通＝返回；Shift＝右槽；⌘/Ctrl＝新 tab） */
   openBlock: (blockId: string, place: import('../../core/index.ts').OpenAction) => void
+  /** 点面包屑分隔符：展开前一块的直接子块（与行首上下文同一颗 `›` 同一个口） */
+  openCrumbSiblings?: (parentId: string, nextId: string, anchor: DOMRect, trigger: HTMLElement) => void
   /**
    * 这一侧槽**此刻**看得见吗（档位轴的 overlay 判据，纯判据在 core）。
    * 槽的开关与宽度都按它画——档位强制收起的槽，prefs 里仍是开着的也不能露面。
@@ -173,9 +175,10 @@ export function setupChrome(deps: ChromeDeps) {
    * ⚠️ **组件自持 DOM**：装配入口里不再出现那些元素的 `getElementById`。
    * ⚠️ 调试开关（皮肤/明暗）仍不常驻：它们挪进调试菜单，顶栏只放窗口级控件。
    */
-  const chrome = createChrome((blockId, place) => {
+  const chrome = createChrome({
     // 面包屑一格 ＝「回到这个祖先」：普通＝返回上次位置；Shift＝右槽；⌘/Ctrl＝新 tab
-    deps.openBlock(blockId, place)
+    onCrumb: (blockId, place) => deps.openBlock(blockId, place),
+    ...(deps.openCrumbSiblings ? { onCrumbSiblings: deps.openCrumbSiblings } : {}),
   })
 
   const editorEl = chrome.editorEl

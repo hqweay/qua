@@ -678,6 +678,11 @@ export interface ViewEvents {
    */
   openBlock?: (blockId: string, place: OpenAction) => void
   /**
+   * **点面屑分隔符 `›`**：展开前一块的直接子块（同级选择器）。
+   * `nextId` 是分隔符后的那一格（用于在弹出列表里标出当前同级）。
+   */
+  crumbSiblings?: (parentId: string, nextId: string, anchor: DOMRect, trigger: HTMLElement) => void
+  /**
    * **结构动作之后，光标落在了本视图看不见的块上**：把它送到能被看见的地方（源位置）。
    *
    * 判据是**按块**的，不是按表面：新块在当前编辑器的 `doc` 里找得到 ⇒ 留下（本地连续）；
@@ -4946,6 +4951,8 @@ export class BlockEditor {
       // 打开落点（Shift／⌘）由装配层分流；事件层只把 place 交上去
       // ⚠️ 没接就不做事（不再退化成中心 zoom：那会让缺入口看起来像成功）
       openBlock: (id, place) => this.events.openBlock?.(id, place),
+      crumbSiblings: (parentId, nextId, anchor, trigger) =>
+        this.events.crumbSiblings?.(parentId, nextId, anchor, trigger),
       /**
        * 面包屑普通点击 ＝ 这一栏就地展开上下文。也是一次编辑边界（与 focusBlock 同理）：
        * 点击 `contenteditable=false` 的按钮不会派发 `focusout`。

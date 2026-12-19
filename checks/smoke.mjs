@@ -34199,6 +34199,123 @@ await check('T365 搜索预览面包屑：普通点原地展开祖先、收起�
   return `搜索预览面包屑原地展开到父块、收起退回转子块；中心与搜索面都没变`
 })
 
+await check('T556 面包屑分隔符 › 展开同级选择器：第二行光标路径与行首上下文共用同一颗，选中落地', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(250)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const p = ed.doc.roots[0]
+    const parent = p.children[0]
+    const child = parent.children[0]
+    const sibling = parent.children[1]
+    return { parent: parent.id, child: child.id, sibling: sibling.id }
+  })
+  assert(ids.child && ids.sibling, '前置：种子页要有两层子块与同级兄弟')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.child)
+  await page.waitForTimeout(300)
+  const path = await page.evaluate(() => ({
+    crumbs: [...document.querySelectorAll('#crumbs-trail .crumb')].map((e) => e.dataset.blockId ?? ''),
+    here: document.querySelector('#crumbs-trail .crumb-here')?.dataset.blockId ?? '',
+    seps: [...document.querySelectorAll('#crumbs-trail .crumb-sep')].map((e) => ({
+      tag: e.tagName,
+      text: e.textContent ?? '',
+      forId: e.dataset.crumbSepFor ?? '',
+      next: e.dataset.crumbNext ?? '',
+      w: Math.round(e.getBoundingClientRect().width),
+      h: Math.round(e.getBoundingClientRect().height),
+    })),
+  }))
+  assert(
+    path.here === ids.child && path.crumbs.length >= 2 && path.seps.length >= 2,
+    `前置：光标块有两级祖先与两颗可点分隔符：${JSON.stringify(path)}`,
+  )
+  const lastSep = path.seps[path.seps.length - 1]
+  assert(
+    lastSep.tag === 'BUTTON' && lastSep.text === '›' && lastSep.forId === ids.parent && lastSep.next === ids.child && lastSep.w >= 16 && lastSep.h >= 24,
+    `分隔符应为可点的 button（›，按真实矩形锚定）：${JSON.stringify(lastSep)}`,
+  )
+  await page.locator('#crumbs-trail .crumb-sep').last().click()
+  await page.waitForSelector('.layer .layer-item', { timeout: 2000 })
+  const menu = await page.evaluate(() => ({
+    rows: [...document.querySelectorAll('.layer .layer-item')].map((e) => ({
+      id: e.dataset.id ?? '',
+      hint: e.querySelector('.layer-hint')?.textContent ?? '',
+    })),
+  }))
+  assert(
+    menu.rows.length >= 2 && menu.rows.some((r) => r.id === ids.child && r.hint === '当前'),
+    `同级菜单列出父块子块并标记当前项：${JSON.stringify(menu)}`,
+  )
+  assert(menu.rows.some((r) => r.id === ids.sibling), `同级菜单含另一兄弟：${JSON.stringify(menu)}`)
+  await page.locator(`.layer .layer-item[data-id="${ids.sibling}"]`).click()
+  await page.waitForTimeout(300)
+  const moved = await page.evaluate(() => ({
+    layers: document.querySelectorAll('.layer').length,
+    here: document.querySelector('#crumbs-trail .crumb-here')?.dataset.blockId ?? '',
+    sel: window.__qua.__editor.sel?.aBlock ?? '',
+  }))
+  assert(
+    moved.layers === 0 && moved.here === ids.sibling && moved.sel === ids.sibling,
+    `选中同级后落到该块且不换屏：${JSON.stringify(moved)}`,
+  )
+
+  await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
+  await page.waitForSelector('.popover.search-overlay .search-face-input', { timeout: 3000 })
+  await page.fill('.popover.search-overlay .search-face-input', '页名和正文是两件事')
+  await page.waitForFunction(
+    () => document.querySelectorAll('.popover.search-overlay .search-row[data-search-row]').length > 0,
+    null,
+    { timeout: 5000 },
+  )
+  await page.waitForTimeout(300)
+  const preview = await page.evaluate(() => {
+    const sep = document.querySelector('.popover.search-overlay .search-face-preview .blk-context .crumb-sep')
+    const cell = document.querySelector('.popover.search-overlay .search-face-preview .blk-context-cell.crumb')
+    if (!sep) return null
+    const cs = getComputedStyle(sep)
+    return {
+      tag: sep.tagName,
+      text: sep.textContent ?? '',
+      border: cs.borderTopWidth,
+      padding: cs.padding,
+      crumbPad: cell ? getComputedStyle(cell).padding : '',
+      crumbBorder: cell ? getComputedStyle(cell).borderTopWidth : '',
+    }
+  })
+  assert(
+    preview && preview.tag === 'BUTTON' && preview.text === '›' && preview.border === '0px' && preview.padding === '0px',
+    `搜索预览的 › 与普通面包屑同一原语且躲开浮层通用按钮框：${JSON.stringify(preview)}`,
+  )
+  assert(
+    preview.crumbBorder === '0px' && preview.crumbPad === '2px 4px',
+    `同一行路径格仍与普通面包屑同一把尺：${JSON.stringify(preview)}`,
+  )
+  await page.locator('.popover.search-overlay .search-face-preview .blk-context .crumb-sep').first().click()
+  await page.waitForSelector('.layer .layer-item', { timeout: 2000 })
+  const rowMenu = await page.evaluate(() => ({
+    count: document.querySelectorAll('.layer .layer-item').length,
+    cur: [...document.querySelectorAll('.layer .layer-item')].find((e) => e.querySelector('.layer-hint')?.textContent === '当前')?.dataset.id ?? '',
+  }))
+  assert(rowMenu.count >= 2 && rowMenu.cur !== '', `行首上下文同一颗 › 打开同一份同级菜单：${JSON.stringify(rowMenu)}`)
+  const other = await page.evaluate(
+    (cur) => [...document.querySelectorAll('.layer .layer-item')].map((e) => e.dataset.id ?? '').find((id) => id !== '' && id !== cur) ?? '',
+    rowMenu.cur,
+  )
+  assert(other !== '', '同级菜单要有可去的另一块')
+  await page.locator(`.layer .layer-item[data-id="${other}"]`).click()
+  await page.waitForTimeout(400)
+  const landed = await page.evaluate(() => ({
+    overlay: Boolean(document.querySelector('.popover.search-overlay')),
+    sel: window.__qua.__editor.sel?.aBlock ?? '',
+    layers: document.querySelectorAll('.layer').length,
+  }))
+  assert(!landed.overlay && landed.layers === 0 && landed.sel === other, `预览里选同级：收菜单、关搜索面、落到该块：${JSON.stringify(landed)}`)
+  await ctx.close()
+  return '两处宿主用同一颗可点 ›：列同级、标当前、选中落地；预览路径仍守共享尺'
+})
+
 await check('T242 搜索面冻结与刷新：外部改命中块 ⇒ 只点亮 stale 且左右一致；刷新按上一次的词重跑、移除并报条数；最近更新不标 stale', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

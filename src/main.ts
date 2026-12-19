@@ -36,6 +36,7 @@ import { MemoryKb } from './core/kb/memory.ts'
 import { openAxisOf, validSurfaceRef } from './core/index.ts'
 import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
 import type { Op, TxOrigin } from './core/kb/types.ts'
+import type { OpenAction } from './core/index.ts'
 import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
@@ -85,6 +86,7 @@ import { setupAssets } from './app/wiring/assets.ts'
 import { setupBlockProps } from './app/wiring/block-props.ts'
 import { setupRetrieval } from './app/wiring/retrieval.ts'
 import { setupViewMenus } from './app/wiring/view-menus.ts'
+import { setupCrumbMenu } from './app/wiring/crumb-menu.ts'
 import { createEditorEvents } from './app/wiring/editor-events.ts'
 import { setupClipboard } from './app/wiring/clipboard.ts'
 import { setupConflicts } from './app/wiring/conflicts.ts'
@@ -1363,6 +1365,19 @@ if (DEV_SURFACE && LIBRARY_BRIDGE && worksetBoot) {
 
 const layers = new Layers(() => isMac())
 
+/**
+ * 面包屑分隔符的同级选择器（第二行光标路径与行首上下文共用这一颗 `›`）。
+ * 库读面在部分装载时才用到；选中项先试「当前中心已装就就地定位」，否则走既有打开路由。
+ */
+const crumbMenu = setupCrumbMenu({
+  kb,
+  getLibraryClient: () => libraryClient,
+  layers,
+  find: (id) => kb.get(id),
+  goToBlock: (blockId, action) => goToCrumbSibling(blockId, action),
+  toast: (msg, kind) => app.toast(msg, kind),
+})
+
 /** 主进程库动作的统一回执判断（只认 ok；canceled 不算失败） */
 function libraryStatusOf(raw: unknown): string | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('status' in raw)) return null
@@ -1676,6 +1691,7 @@ const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, d
   getRegistry: () => registry,
   axisSlotOpen: (side) => axis.slotOpen(side),
   openBlock: (blockId, place) => app.openBlock(blockId, place, { restore: 'saved' }),
+  openCrumbSiblings: (parentId, nextId, anchor, trigger) => crumbMenu.open(parentId, nextId, anchor, trigger),
   // 顶栏同步指示器：状态与参数都由装配层给（面不认识存储／引擎）
   syncChrome: () => syncChromeFacts(),
   onSyncNow: () => {
@@ -5089,6 +5105,7 @@ const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = 
   refPeek,
   shortId,
   focusSourceInMain,
+  crumbSiblings: (parentId, nextId, anchor, trigger) => crumbMenu.open(parentId, nextId, anchor, trigger),
   getApp: () => app,
   isFocusRoot: (id) => {
     const roots = mainEd.doc.roots
@@ -7005,6 +7022,32 @@ editorEl.addEventListener('focusin', () => {
  * ⚠️ 重入护栏：打开路由自己也会装载编辑器，装载路径上可能再触发一次兜底——
  * 放开就是无限循环。护栏只拦「这一层」的重入，不拦正常的一次跳转。
  */
+/**
+ * 同级选择器的中心落点：**当前中心已装这块时，就地定位**（不重置视图／滚动），
+ * 否则交回既有 `app.openBlock` 打开路由。判据只问「是不是当前 doc 的已装树里的块」，
+ * 不碰视图状态；新增装载根（如右栏／tab）不会把用户从当前中心强拉走。
+ */
+function locateMainBlock(blockId: string): boolean {
+  if (!crumbsReady) return false
+  const roots = mainEd.doc.roots
+  if (roots.length === 0) return false
+  const path = kb.pathOf(blockId)
+  if (!path.some((b) => roots.some((r) => r.id === b.id))) return false
+  mainEd.landInContext(blockId)
+  if (!mainEd.blockEl(blockId)) mainEd.reveal(blockId)
+  if (!mainEd.blockEl(blockId)) return false
+  const prev = mainEd.sel?.aBlock
+  if (prev && prev !== blockId) mainEd.commitEdit(prev)
+  mainEd.focusSelf()
+  mainEd.focusAt(blockId, 0)
+  return true
+}
+
+function goToCrumbSibling(blockId: string, action: OpenAction): void {
+  if (action === 'center' && locateMainBlock(blockId)) return
+  app.openBlock(blockId, action, action === 'center' ? { restore: 'saved' } : undefined)
+}
+
 let seekingSource = false
 function focusSourceInMain(blockId: string): void {
   if (seekingSource) return

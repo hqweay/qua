@@ -1086,6 +1086,19 @@
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
+/* 分隔符 `›` 也是共享面包屑的按钮（同级选择器），同理要躲开浮层通用按钮框；命中区靠伪元素，内距仍为 0。 */
+.popover.search-overlay .search-face-preview .blk-context .crumb-sep {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: var(--ui-radius-sm);
+}
+.popover.search-overlay .search-face-preview .blk-context .crumb-sep:hover,
+.popover.search-overlay .search-face-preview .blk-context .crumb-sep:focus-visible {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+  opacity: 1;
+}
 .popover.search-overlay button.search-face-create {
   border: 1px solid var(--ui-border);
   padding: var(--ui-gap-2) var(--ui-gap-3);

@@ -522,6 +522,8 @@ export interface EditorBridge {
    * 省略 ⇒ 非中心落点什么都不做（与「缺入口就让它看得见地缺」同一条）。
    */
   openBlock?: (blockId: string, place: OpenAction) => void
+  /** 点面包屑分隔符：展开前一块的直接子块（同级选择器；锚点取分隔符真实矩形） */
+  crumbSiblings?: (parentId: string, nextId: string, anchor: DOMRect, trigger: HTMLElement) => void
   /**
    * **面包屑普通点击 ＝ 就地展开上下文**；`rowId` 是这一格所在的行。
    * 省略 ⇒ 事件层退回 `focusBlock`（不是所有编辑器都有「一栏可装载的根」）。
@@ -1326,6 +1328,19 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * **面包屑一格**：普通点＝就地展开上下文；⌘/Ctrl 点＝跳转；Shift 点＝右槽。
      * `rowId` 是这一格所在的行（原始命中或已展开的上下文根），用来算展开后滚到哪。
      */
+    const sepEl = path.find(
+      (n): n is HTMLElement => n instanceof HTMLElement && n.dataset.crumbSepFor !== undefined,
+    )
+    if (sepEl?.dataset.crumbSepFor) {
+      br.crumbSiblings?.(
+        sepEl.dataset.crumbSepFor,
+        sepEl.dataset.crumbNext ?? '',
+        sepEl.getBoundingClientRect(),
+        sepEl,
+      )
+      e.preventDefault()
+      return
+    }
     const crumbEl = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.crumbFor !== undefined)
     if (crumbEl?.dataset.crumbFor) {
       const ancestor = crumbEl.dataset.crumbFor
