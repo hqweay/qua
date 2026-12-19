@@ -13,14 +13,15 @@ test('侧槽胶囊页签：前置图标＋单行标题，仅悬停图标格切�
   const docks = read('src/app/wiring/docks.ts')
   const slots = read('src/styles/slots.css')
 
-  assert.match(tabs, /import type \{ SlotTabKind, SlotTabModel \} from '\.\.\/\.\.\/core\/views\/slot-tabs\.ts'/, '页签条直接画纯模型')
+  assert.match(tabs, /import type \{ SlotTabModel \} from '\.\.\/\.\.\/core\/views\/slot-tabs\.ts'/, '页签条直接画纯模型')
   assert.match(tabs, /lead\.className = 'dock-tab-lead'/, '页签前置图标槽与中心页签同族')
   assert.match(tabs, /icon\.className = 'dock-tab-icon'/, '前置图标节点')
   assert.match(tabs, /iconButton\('dock-tab-close', t\('ui\.dock\.tabClose'\), 'lucide:x', 'x'\)/, '关闭 × 复用图标按钮')
   assert.match(tabs, /lead\.append\(icon, close\)/, '图标与关闭键共占同一格')
-  assert.match(tabs, /renderIcon\(icon, tab\.icon, tab\.kind === 'assistant' \? 'sparkles' : 'file-text', 'sm'\)/, '页签图标来自派生模型')
+  assert.match(tabs, /renderIcon\(icon, tab\.icon, 'file-text', 'sm'\)/, '页签图标来自派生模型')
   assert.match(tabs, /el\.dataset\.closable = tab\.closable \? '1' : '0'/, '可关闭态由模型给')
-  assert.match(tabs, /if \(kind !== 'assistant'\)[\s\S]*?beginRename\(root, tabEl, id\)/, '只有普通卡片页签双击改名（仍走共享浮层）')
+  assert.match(tabs, /title\.addEventListener\('dblclick',[\s\S]*?beginRename\(root, tabEl, id\)/, '页签标题双击改名（仍走共享浮层）')
+  assert.doesNotMatch(tabs, /assistant|SlotTabKind|draggedAssistantTab/, '页签条不再按种类/助手页签特判')
   assert.doesNotMatch(tabs, /dock-tab-input|insertBefore\(input/, '不再自造行内重命名输入框')
   assert.match(tabs, /add\.addEventListener\('click', \(\) => handlersOf\.get\(root\)\?\.create\(add!\)\)/, '`+` 通知装配层打开添加面板菜单')
   assert.match(tabs, /const label = t\('ui\.dock\.addPanel'\)/, '`+` 的提示是添加面板')
@@ -46,7 +47,7 @@ test('侧槽胶囊页签：前置图标＋单行标题，仅悬停图标格切�
     /@media \(hover: none\) \{\s*\.dock-tab\[data-closable='1'\] > \.dock-tab-lead > \.dock-tab-icon \{\s*opacity: 0;\s*\}\s*\.dock-tab\[data-closable='1'\] > \.dock-tab-lead > \.dock-tab-close \{\s*opacity: 1;\s*pointer-events: auto;/,
     '触屏（hover:none）关闭键常驻可点',
   )
-  assert.match(slots, /\.dock-tab\[data-closable='0'\] > \.dock-tab-lead > \.dock-tab-close \{\s*display: none;/, '不可关的页签不画关闭键（含助手未激活/最后一张普通页签）')
+  assert.match(slots, /\.dock-tab\[data-closable='0'\] > \.dock-tab-lead > \.dock-tab-close \{\s*display: none;/, '不可关的页签不画关闭键（仅一张页签时）')
   assert.match(slots, /\.dock-tab-add \{[\s\S]*?border-radius: var\(--ui-radius-pill\);/, '`+` 与胶囊页签同族')
   assert.match(slots, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.dock-tab,[\s\S]*?\.dock-tab-close,[\s\S]*?transition: none;/, '减动效时页签过渡关掉')
 
@@ -54,9 +55,10 @@ test('侧槽胶囊页签：前置图标＋单行标题，仅悬停图标格切�
   assert.match(docks, /create: \(trigger\) => openAddPanelMenu\(side, trigger\)/, '`+` 打开紧凑添加面板菜单')
   assert.match(
     docks,
-    /const tabModels = slotTabsModel\([\s\S]*?bridge\s*\? \{[\s\S]*?active: bridge\.active,[\s\S]*?title: t\('ui\.dock\.panel\.assistant'\)[\s\S]*?index: slotOf\(side\)\.assistantTabIndex[\s\S]*?: null,\s*cardTabIcon,/,
-    '右槽注入 AI 助手虚拟页签、激活态与拖排插入位并带单卡图标解析器',
+    /const tabModels = slotTabsModel\(\s*slotOf\(side\)\.tabs,\s*slotOf\(side\)\.activeTab,\s*cardTabIcon,\s*\)/,
+    '页签条只画普通页签模型并带单卡图标解析器（助手是整槽接管，不是页签）',
   )
+  assert.doesNotMatch(docks, /ASSISTANT_SLOT_TAB_ID|assistantTabIndex|assistantTabPresent|reorderSlotTabOrder/, '装配层不再维护助手虚拟页签/插入位/拖排特例')
   assert.match(docks, /function cardTabIcon\(entry: DockEntry\)[\s\S]*?tabIconOf\(block, \{ find: id => kb\.get\(id\) \}\)[\s\S]*?entryView\(entry, viewDeps\)\.icon/, '块用身份/页签图标，命令与快捷卡用入口图标')
 })
 
@@ -173,19 +175,21 @@ test('多实例派生/工具面板：每次添加新实例、画廊不隐藏已�
   assert.doesNotMatch(menus, /DERIVED_CARDS\.filter\([^)]*cards\.some/, '画廊不再隐藏已在当前页签的派生卡')
 })
 
-test('助手头部精简：减号收起、无设置按钮、标题无 sparkles 前缀，过长单行省略＋渐隐且保留完整名', () => {
+test('助手头部精简：左上角退出接管、无设置按钮、标题无 sparkles 前缀，过长单行省略＋渐隐且保留完整名', () => {
   const ui = read('src/ui/overlay/ai-batch.ts')
   const overlays = read('src/styles/overlays.css')
   const chat = read('src/styles/assistant-chat.css')
 
   assert.match(ui, /private titleText = el\('strong', t\('cmd\.ai\.assistant'\), 'batch-title-text ui-ellipsis'\)/, '标题沿用单行省略原语')
-  assert.match(ui, /this\.toggle = iconButton\('minus', t\('ui\.ai\.batch\.collapse'\), \(\) => \{/, '收起按钮改成减号并保留收起助手语义')
+  assert.match(ui, /this\.exitBtn = iconButton\('arrow-left', t\('ui\.ai\.assistant\.exit'\), \(\) => this\.controls\?\.collapseSide\(\), 'batch-icon-btn batch-exit-btn'\)/, '左上角退出键只退出右槽接管')
+  assert.match(ui, /this\.exitBtn\.hidden = view !== 'dock'/, '退出键只在右槽接管视图显示，中心标签页仍走返回侧栏')
   assert.doesNotMatch(ui, /panel-right-close/, '旧方框带箭头图标移除')
   assert.doesNotMatch(ui, /this\.settingsBtn|iconButton\('settings', t\('ui\.ai\.assistant\.settings'\)/, '头部不再渲染/绑定设置齿轮')
   assert.doesNotMatch(ui, /batch-title-ico|titleIco/, '移除标题前 sparkles 图标节点')
-  assert.match(ui, /actions\.append\(this\.sessionsToggleBtn, this\.newChatBtn, this\.expandBtn, this\.toggle\)/, '头部动作顺序：会话列表、新对话、展开、减号收起')
+  assert.match(ui, /actions\.append\(this\.sessionsToggleBtn, this\.newChatBtn, this\.expandBtn\)/, '头部动作顺序：会话列表、新对话、展开')
+  assert.doesNotMatch(ui, /private toggle:|this\.toggle\b/, '头部不再保留减号收起按钮')
   assert.doesNotMatch(ui, /detailsBtn|detailsPane|batch-details/, '中心标签页不再有工作详情按钮/面板')
-  assert.match(ui, /head\.append\(this\.titleText, actions\)/, '标题直接从头部左缘开始，不占图标位')
+  assert.match(ui, /head\.append\(this\.exitBtn, this\.titleText, actions\)/, '退出键住头部最左，标题随后，动作组靠右')
   assert.match(ui, /this\.titleText\.title = title/, '保留原生 title 全文')
   assert.match(ui, /this\.titleText\.dataset\.tip = title/, '保留 data-tip 全文')
   assert.match(ui, /this\.titleText\.setAttribute\('aria-label', title\)/, '保留 aria-label 全文')
@@ -195,8 +199,9 @@ test('助手头部精简：减号收起、无设置按钮、标题无 sparkles �
   const primitives = read('src/styles/primitives.css')
   assert.match(primitives, /\.ui-ellipsis \{\s*min-width: 0;\s*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/, '单行省略几何由 ui-ellipsis 原语唯一提供')
   assert.match(overlays, /\.ai-batch \.batch-title-text\[data-overflow='1'\] \{[\s\S]*?mask-image: linear-gradient\(to right, var\(--ui-text\) calc\(100% - 24px\), transparent 100%\);/, '过长时右侧逐渐隐去')
-  assert.match(overlays, /\.ai-batch \.batch-head-actions \{[\s\S]*?flex: none;[\s\S]*?opacity: 0;[\s\S]*?pointer-events: auto;/, '动作组不参与收缩，默认透明但保留 4 按钮热区')
-  assert.match(overlays, /\.ai-batch \.batch-head-actions:hover,\s*\.ai-batch \.batch-head-actions:focus-within,\s*\.ai-batch \.batch-head-actions:has\(\.batch-sessions-toggle\[aria-expanded='true'\]\) \{[\s\S]*?opacity: 1;/, '仅在悬浮 4 按钮热区、键盘焦点或菜单展开态显示动作组')
+  assert.match(overlays, /\.ai-batch \.batch-head-actions \{[\s\S]*?flex: none;[\s\S]*?opacity: 0;[\s\S]*?pointer-events: auto;/, '动作组不参与收缩，默认透明但保留按钮热区')
+  assert.match(overlays, /\.ai-batch \.batch-exit-btn \{[^}]*flex: none;/, '退出键不参与收缩')
+  assert.match(overlays, /\.ai-batch \.batch-head-actions:hover,\s*\.ai-batch \.batch-head-actions:focus-within,\s*\.ai-batch \.batch-head-actions:has\(\.batch-sessions-toggle\[aria-expanded='true'\]\) \{[\s\S]*?opacity: 1;/, '仅在悬浮动作组热区、键盘焦点或菜单展开态显示动作组')
   assert.doesNotMatch(overlays, /batch-details-toggle/, '旧详情按钮规则随按钮一起移除')
   assert.match(overlays, /@media \(hover: none\) \{\s*\.ai-batch \.batch-head-actions \{ opacity: 1; pointer-events: auto; \}/, '触屏（无 hover）常驻可点')
   assert.doesNotMatch(overlays, /\.batch-permission-dock/, '输入框外不再保留权限占位')

@@ -8,12 +8,7 @@ import { readFileSync } from 'node:fs'
 import { dockTabIcon, type DockEntry } from '../src/core/views/dock.ts'
 import { dockPanelItems } from '../src/core/views/dock-panels.ts'
 import { DEFAULT_PREFS, normalizePrefs } from '../src/core/infra/workspace.ts'
-import {
-  ASSISTANT_SLOT_TAB_ICON,
-  ASSISTANT_SLOT_TAB_ID,
-  reorderSlotTabOrder,
-  slotTabsModel,
-} from '../src/core/views/slot-tabs.ts'
+import { slotTabsModel } from '../src/core/views/slot-tabs.ts'
 
 const tab = (id: string, cards: DockEntry[], title = '') => ({ id, title, cards })
 
@@ -76,115 +71,50 @@ test('页签前置图标由内容派生：空页签给添加、多卡给分层�
     '两张及以上始终给层级/堆叠图标',
   )
   const tabs = [tab('home', [{ kind: 'block', block: 'page' }]), tab('t2', [])]
-  const models = slotTabsModel(tabs, 'home', null, resolve)
+  const models = slotTabsModel(tabs, 'home', resolve)
   assert.equal(models[0]!.icon, 'lucide:star', '页签模型接入单卡解析器')
   assert.equal(models[1]!.icon, 'lucide:square-plus', '空页签保持 square-plus')
   // 拖入/删除后卡列表变化，重算模型图标随之切换
-  const withMore = slotTabsModel([tab('home', [{ kind: 'block', block: 'page' }, { kind: 'cmd', command: 'x' }])], 'home', null, resolve)
+  const withMore = slotTabsModel([tab('home', [{ kind: 'block', block: 'page' }, { kind: 'cmd', command: 'x' }])], 'home', resolve)
   assert.equal(withMore[0]!.icon, 'lucide:layers')
-  const backToOne = slotTabsModel([tab('home', [{ kind: 'cmd', command: 'x' }])], 'home', null, resolve)
+  const backToOne = slotTabsModel([tab('home', [{ kind: 'cmd', command: 'x' }])], 'home', resolve)
   assert.equal(backToOne[0]!.icon, 'lucide:search')
 })
 
-test('页签条模型：助手作为右槽虚拟页签追加在普通页签后，激活时普通页签失活', () => {
+test('页签条模型：只有普通页签，激活与可关态由 tabs 直接计算', () => {
   const tabs = [tab('home', [{ kind: 'derived', card: 'trash' }]), tab('t2', [])]
-  const cards = slotTabsModel(tabs, 'home', null)
-  assert.deepEqual(cards.map((t) => t.id), ['home', 't2'], '无助手桥时不加虚拟页签')
+  const cards = slotTabsModel(tabs, 'home')
+  assert.deepEqual(cards.map((t) => t.id), ['home', 't2'], '模型不注入助手虚拟页签')
   assert.equal(cards[0]!.active, true)
   assert.equal(cards[1]!.active, false)
-  assert.equal(cards[0]!.closable, true, '多普通页签可关')
+  assert.equal(cards[0]!.closable, true, '多页签可关')
   assert.equal(cards[0]!.icon, 'lucide:trash-2')
   assert.equal(cards[1]!.icon, 'lucide:square-plus', '空页签图标')
   assert.equal(cards[0]!.renamable && cards[0]!.droppable, true)
-
-  const withAssistant = slotTabsModel(tabs, 'home', { active: true, title: 'AI 助手' })
-  assert.equal(withAssistant.length, 3)
-  const assistant = withAssistant[2]!
-  assert.equal(assistant.id, ASSISTANT_SLOT_TAB_ID)
-  assert.equal(assistant.kind, 'assistant')
-  assert.equal(assistant.icon, ASSISTANT_SLOT_TAB_ICON)
-  assert.equal(assistant.title, 'AI 助手')
-  assert.equal(assistant.active, true, '助手可见时助手页签激活')
-  assert.equal(withAssistant[0]!.active, false, '助手激活时普通页签全部失活')
-  assert.equal(withAssistant[1]!.active, false)
-  assert.equal(assistant.closable, true, '助手激活时可从页签关闭（收起助手）')
-  assert.equal(assistant.renamable, false, '助手是系统虚拟页签，不可改名')
-  assert.equal(assistant.droppable, false, '助手不是卡片栈，不接拖卡')
-
-  const hid = slotTabsModel(tabs, 't2', { active: false, title: 'AI 助手' })
-  assert.equal(hid[0]!.active, false)
-  assert.equal(hid[1]!.active, true, '助手不可见时普通 activeTab 生效')
-  assert.equal(hid[2]!.active, false)
-  assert.equal(hid[2]!.closable, false, '助手未激活时页签没有可关的面板')
+  const switched = slotTabsModel(tabs, 't2')
+  assert.equal(switched[0]!.active, false)
+  assert.equal(switched[1]!.active, true, 'activeTab 切换只改变激活态')
+  assert.equal(Object.hasOwn(cards[0]!, 'kind'), false, '普通页签不带种类分支')
 })
 
-test('页签条模型：助手虚拟页签可按 index 插在普通页签之间，缺省/越界回末尾', () => {
-  const tabs = [tab('a', []), tab('b', []), tab('c', [])]
-  assert.deepEqual(slotTabsModel(tabs, 'a', { active: false, title: 'AI 助手', index: 0 }).map((t) => t.id), [
-    ASSISTANT_SLOT_TAB_ID,
-    'a',
-    'b',
-    'c',
-  ])
-  assert.deepEqual(slotTabsModel(tabs, 'a', { active: false, title: 'AI 助手', index: 2 }).map((t) => t.id), [
-    'a',
-    'b',
-    ASSISTANT_SLOT_TAB_ID,
-    'c',
-  ])
-  assert.deepEqual(slotTabsModel(tabs, 'a', { active: false, title: 'AI 助手', index: 99 }).map((t) => t.id), [
-    'a',
-    'b',
-    'c',
-    ASSISTANT_SLOT_TAB_ID,
-  ])
-})
-
-test('页签重排纯逻辑：助手页签与普通页签同侧重排，跨侧搬普通页签保持助手插入位', () => {
-  assert.deepEqual(reorderSlotTabOrder(['a', 'b'], 2, ASSISTANT_SLOT_TAB_ID, 'a', 'before'), {
-    tabs: ['a', 'b'],
-    assistantIndex: 0,
-  })
-  assert.deepEqual(reorderSlotTabOrder(['a', 'b'], 1, 'b', ASSISTANT_SLOT_TAB_ID, 'before'), {
-    tabs: ['a', 'b'],
-    assistantIndex: 2,
-  })
-  assert.deepEqual(reorderSlotTabOrder(['a', 'b'], 1, 'a', 'b', 'after'), {
-    tabs: ['b', 'a'],
-    assistantIndex: 0,
-  })
-  assert.deepEqual(reorderSlotTabOrder(['a', 'b'], null, 'a', 'b', 'after'), {
-    tabs: ['b', 'a'],
-    assistantIndex: null,
-  })
-  assert.equal(reorderSlotTabOrder(['a', 'b'], 1, 'a', 'a', 'before'), null)
-  assert.equal(reorderSlotTabOrder(['a', 'b'], 1, 'x', 'a', 'before'), null)
-})
-
-test('设备偏好：右槽助手页签插入位只存右槽，越界/坏值归一或丢弃', () => {
+test('设备偏好：旧字节里的助手页签插入位归一后丢弃，不再落盘', () => {
   const right = {
     ...DEFAULT_PREFS.dock.right,
     tabs: [...DEFAULT_PREFS.dock.right.tabs, { id: 't2', title: '', cards: [], solo: null }],
+    assistantTabIndex: 1,
   }
-  const withIndex = (assistantTabIndex: unknown) =>
-    normalizePrefs({
-      dock: { ...DEFAULT_PREFS.dock, right: { ...right, assistantTabIndex } },
-    } as unknown as Parameters<typeof normalizePrefs>[0])
-  assert.equal(withIndex(1).dock.right.assistantTabIndex, 1, '中间插入位保留')
-  assert.equal(withIndex(2).dock.right.assistantTabIndex, undefined, '末尾等于默认，不落多余字段')
-  assert.equal(withIndex(-3).dock.right.assistantTabIndex, 0, '负值收束到最前')
-  assert.equal(withIndex('x').dock.right.assistantTabIndex, undefined, '坏值丢弃')
-  const leftOnly = normalizePrefs({
-    dock: { ...DEFAULT_PREFS.dock, left: { ...DEFAULT_PREFS.dock.left, assistantTabIndex: 0 } },
+  const normalized = normalizePrefs({
+    dock: { ...DEFAULT_PREFS.dock, right },
   } as unknown as Parameters<typeof normalizePrefs>[0])
-  assert.equal(leftOnly.dock.left.assistantTabIndex, undefined, '左槽不保存助手页签位')
+  assert.equal('assistantTabIndex' in normalized.dock.right, false, '右槽偏好不保留旧助手页签位')
+  assert.equal('assistantTabIndex' in normalized.dock.left, false, '左槽偏好也不保留助手页签位')
 })
 
-test('页签条模型：只剩一张普通页签时不可关（保持原有边界），助手虚拟页签不计入张数', () => {
-  const one = slotTabsModel([tab('home', [])], 'home', { active: false, title: 'AI 助手' })
+test('页签条模型：只剩一张页签时不可关（保持原有边界）', () => {
+  const one = slotTabsModel([tab('home', [])], 'home')
+  assert.equal(one.length, 1)
   assert.equal(one[0]!.closable, false)
-  assert.equal(one[1]!.closable, false)
-  const two = slotTabsModel([tab('home', []), tab('t2', [])], 'home', null)
+  const two = slotTabsModel([tab('home', []), tab('t2', [])], 'home')
   assert.equal(two.every((t) => t.closable), true)
 })
 

@@ -380,12 +380,10 @@ export interface AssistantEntry {
   mountTab: (host: HTMLElement) => () => void
   /** 笔记块结构变化后剔除已删除/失效的材料并同步移除草稿里的对应 token。 */
   blocksChanged: () => void
-  /** 展开/聚焦右槽共享面板（助手页签/添加面板/空态启动器入口）。 */
+  /** 展开/聚焦右槽助手（入口/添加面板/空态启动器同一入口）。 */
   openSide: () => void
-  /** 右槽切回普通页签：只隐藏助手面板，保留右槽打开与助手状态（不关槽、不丢草稿）。 */
+  /** 退出右槽侧面的助手接管：只隐藏助手面板，保留右槽打开与助手状态（不关槽、不丢草稿）。 */
   hideSide: () => void
-  /** 收起助手回到当前普通页签：只隐藏助手面板，保留右槽打开（助手页签 × / 头部减号 / Esc / 配置模型同一入口）。 */
-  closeSide: () => void
   /** 槽开关/页签状态变化后重算可见状态与窄屏标记。 */
   refresh: () => void
   state: () => AssistantViewState
@@ -930,8 +928,8 @@ export function batchEntry(d: Deps): AssistantEntry {
   }
 
   /**
-   * 离开右槽共享面板：只隐藏助手、保留右槽打开并回到当前普通页签/卡片
-   * （助手页签 ×、头部减号、Esc、配置模型都走这条；不关闭整个右槽）。
+   * 退出右槽助手接管：只隐藏助手、保留右槽打开并恢复当前普通页签/卡片
+   * （左上角退出键、Esc、配置模型都走这条；不关闭整个右槽）。
    */
   function collapseSide(focus = true): void {
     closeSideChat(false)
@@ -2832,7 +2830,6 @@ export function batchEntry(d: Deps): AssistantEntry {
     openInTab,
     openSide: () => entry(),
     hideSide: () => collapseSide(false),
-    closeSide: () => collapseSide(),
     mountTab,
     blocksChanged,
     refresh,

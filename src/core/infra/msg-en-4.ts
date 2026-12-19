@@ -875,6 +875,7 @@ export const EN4 = {
   'ui.ai.assistant.newChat': 'New chat',
   'ui.ai.assistant.expand': 'Expand assistant',
   'ui.ai.assistant.backToSidebar': 'Back to sidebar',
+  'ui.ai.assistant.exit': 'Exit assistant',
   'ui.ai.assistant.modelPlaceholder': 'Select a model',
   'ui.ai.assistant.modelUnavailable': 'The previous model is unavailable. Select another.',
   'ui.ai.assistant.recipient': 'Only this round\'s source text, question and possible previous Q&A are sent to {model} ({host}).',

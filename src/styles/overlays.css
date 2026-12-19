@@ -2712,7 +2712,8 @@
     grid-template-columns: 0 minmax(0, 1fr) 0;
   }
 }
-/* 助手面板驻在右槽页签条下方：页签条保持可见，只隐藏卡片栈 */
+/* 助手接管整个右槽：页签条与卡片栈一起隐藏，只显示助手；退出恢复原页签与卡片栈 */
+#dock-right[data-assistant='1'] > .dock-tabs,
 #dock-right[data-assistant='1'] > .dock-stack {
   display: none;
 }
@@ -2763,8 +2764,12 @@
   height: calc(var(--ui-topbar-h) + var(--ui-gap-1));
   justify-content: space-between;
   min-width: 0;
-  padding: 0 var(--ui-gap-3) 0 var(--ui-gap-5);
+  padding: 0 var(--ui-gap-3);
   border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.ai-batch .batch-exit-btn {
+  flex: none;
+  margin-left: calc(var(--ui-gap-1) * -1);
 }
 .ai-batch .batch-title-text {
   flex: 1 1 auto;

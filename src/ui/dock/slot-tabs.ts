@@ -7,11 +7,10 @@
  *
  * Leading icon + title, with the icon slot swapping to close on hover
  * (same family as `.center-tab`); focus alone never pins the close × in view.
- * The model decides closable/renamable/droppable so the virtual right-slot
- * assistant tab never needs special cases here.
+ * The model decides closable/renamable/droppable.
  */
 import { t } from '../../core/infra/msg.ts'
-import type { SlotTabKind, SlotTabModel } from '../../core/views/slot-tabs.ts'
+import type { SlotTabModel } from '../../core/views/slot-tabs.ts'
 import { bindDropTarget, DOCK_TAB_MIME, hasDockTabPayload } from '../../view/dnd.ts'
 import { renderIcon } from '../../view/icons.ts'
 
@@ -58,8 +57,6 @@ const handlersOf = new WeakMap<HTMLElement, SlotTabsHandlers>()
  * 别的重画（点卡、改字、切卡）不能把用户手动横向滚动的位置抢回去。
  */
 const lastActive = new WeakMap<HTMLElement, string>()
-/** 当前拖起的是不是右槽虚拟助手页签（它只在右槽，不能跨到左槽） */
-let draggedAssistantTab = false
 
 /**
  * 页签**面上**的字：用户起过名就用它；没名字的只留序号。
@@ -99,7 +96,7 @@ function beginRename(root: HTMLElement, tabEl: HTMLElement, id: string): void {
   handlersOf.get(root)?.rename(id, tabEl, current, fullTitle('', ordinal))
 }
 
-function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string, kind: SlotTabKind): void {
+function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string): void {
   if (boundTabs.has(tabEl) || tabEl.dataset.tabBound === '1') return
   boundTabs.add(tabEl)
   tabEl.dataset.tabBound = '1'
@@ -117,21 +114,19 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string, kind: SlotTa
     e.preventDefault()
     handlersOf.get(root)?.activate(id)
   })
-  if (kind !== 'assistant') {
-    title.addEventListener('dblclick', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      beginRename(root, tabEl, id)
-    })
-    bindDropTarget(tabEl, {
-      kind: 'card',
-      effect: 'move', // 载荷只许 move；同侧复制一份摆放是落手处做的事
-      targetId: () => id,
-      accept: () => true,
-      hint: () => t('ui.dock.tabDropCard'),
-      onDrop: (cardId) => handlersOf.get(root)?.dropCard(id, cardId),
-    })
-  }
+  title.addEventListener('dblclick', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    beginRename(root, tabEl, id)
+  })
+  bindDropTarget(tabEl, {
+    kind: 'card',
+    effect: 'move', // 载荷只许 move；同侧复制一份摆放是落手处做的事
+    targetId: () => id,
+    accept: () => true,
+    hint: () => t('ui.dock.tabDropCard'),
+    onDrop: (cardId) => handlersOf.get(root)?.dropCard(id, cardId),
+  })
   tabEl.draggable = true
   tabEl.addEventListener('dragstart', (e) => {
     const targetEl = e.target instanceof Element ? e.target : null
@@ -142,7 +137,6 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string, kind: SlotTa
     const tabId = tabEl.dataset.tabId ?? id
     if (!tabId || !e.dataTransfer) return
     e.stopPropagation()
-    draggedAssistantTab = kind === 'assistant'
     e.dataTransfer.effectAllowed = 'move'
     e.dataTransfer.setData(DOCK_TAB_MIME, JSON.stringify({
       id: tabId,
@@ -152,14 +146,11 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string, kind: SlotTa
     tabEl.dataset.dragging = '1'
   })
   tabEl.addEventListener('dragend', () => {
-    draggedAssistantTab = false
     delete tabEl.dataset.dragging
     clearTabDropMarks(root)
   })
   tabEl.addEventListener('dragover', (e) => {
     if (!hasDockTabPayload(e.dataTransfer)) return
-    // 助手虚拟页签只在右槽；往左槽拖不给落点，避免看起来能移过去却静默失败
-    if (draggedAssistantTab && (root.dataset.dockSide ?? '') !== 'right') return
     e.preventDefault()
     e.stopImmediatePropagation()
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
@@ -177,7 +168,6 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string, kind: SlotTa
   })
   tabEl.addEventListener('drop', (e) => {
     if (!hasDockTabPayload(e.dataTransfer)) return
-    if (draggedAssistantTab && (root.dataset.dockSide ?? '') !== 'right') return
     e.preventDefault()
     e.stopImmediatePropagation()
     const payload = parseTabDragPayload(e.dataTransfer?.getData(DOCK_TAB_MIME) ?? '')
@@ -193,11 +183,10 @@ function bindTab(root: HTMLElement, tabEl: HTMLElement, id: string, kind: SlotTa
   })
 }
 
-function createTab(root: HTMLElement, id: string, kind: SlotTabKind): HTMLElement {
+function createTab(root: HTMLElement, id: string): HTMLElement {
   const el = document.createElement('div')
   el.className = 'dock-tab'
   el.dataset.tabId = id
-  el.dataset.tabKind = kind
   el.setAttribute('role', 'tab')
   el.tabIndex = 0
   const lead = document.createElement('span')
@@ -211,13 +200,12 @@ function createTab(root: HTMLElement, id: string, kind: SlotTabKind): HTMLElemen
   title.className = 'dock-tab-title ui-ellipsis'
   title.dataset.tip = t('ui.dock.tabRename')
   el.append(lead, title)
-  bindTab(root, el, id, kind)
+  bindTab(root, el, id)
   return el
 }
 
 function paintTab(el: HTMLElement, tab: SlotTabModel, ordinal?: number): void {
   el.dataset.tabId = tab.id
-  el.dataset.tabKind = tab.kind
   el.dataset.title = tab.title
   if (ordinal === undefined) delete el.dataset.ordinal
   else el.dataset.ordinal = String(ordinal)
@@ -227,11 +215,11 @@ function paintTab(el: HTMLElement, tab: SlotTabModel, ordinal?: number): void {
   el.setAttribute('aria-selected', tab.active ? 'true' : 'false')
   const full = fullTitle(tab.title, ordinal)
   el.setAttribute('aria-label', full)
-  const tip = tab.kind === 'assistant' ? full : `${full} · ${t('ui.dock.tabRename')}`
+  const tip = `${full} · ${t('ui.dock.tabRename')}`
   if (el.dataset.tip !== tip) el.dataset.tip = tip
   const icon = el.querySelector<HTMLElement>(':scope > .dock-tab-lead > .dock-tab-icon')
   if (icon && icon.dataset.icon !== tab.icon) {
-    renderIcon(icon, tab.icon, tab.kind === 'assistant' ? 'sparkles' : 'file-text', 'sm')
+    renderIcon(icon, tab.icon, 'file-text', 'sm')
   }
   const title = el.querySelector<HTMLElement>(':scope > .dock-tab-title')
   if (title) {
@@ -241,7 +229,7 @@ function paintTab(el: HTMLElement, tab: SlotTabModel, ordinal?: number): void {
   }
   const close = el.querySelector<HTMLButtonElement>(':scope > .dock-tab-lead > .dock-tab-close')
   if (close) {
-    const label = tab.kind === 'assistant' ? t('ui.ai.batch.collapse') : t('ui.dock.tabClose')
+    const label = t('ui.dock.tabClose')
     if (close.dataset.tip !== label) close.dataset.tip = label
     close.setAttribute('aria-label', label)
   }
@@ -255,10 +243,8 @@ export function renderSlotTabs(
 ): void {
   handlersOf.set(root, handlers)
   root.classList.add('dock-tabs')
-  // 只有一个普通页签时没有「关闭」这个动作（状态层也拒绝关掉最后一张）：
-  // 助手虚拟页签不计入普通页签张数，单独按自身 active 决定可关。
-  const cardsCount = tabs.reduce((n, tab) => n + (tab.kind === 'assistant' ? 0 : 1), 0)
-  root.dataset.single = cardsCount <= 1 ? '1' : '0'
+  // 只有一张页签时没有「关闭」这个动作（状态层也拒绝关掉最后一张）
+  root.dataset.single = tabs.length <= 1 ? '1' : '0'
 
   /*
    * 横向滚动只发生在 tab 视口里：`+` 是槽的入口，不能跟着最后一次滚动滚出视口。
@@ -311,9 +297,8 @@ export function renderSlotTabs(
 
   let ordinal = 0
   tabs.forEach((tab, index) => {
-    const tabOrdinal = tab.kind === 'assistant' ? undefined : ++ordinal
-    const el = byId.get(tab.id) ?? createTab(root, tab.id, tab.kind)
-    paintTab(el, tab, tabOrdinal)
+    const el = byId.get(tab.id) ?? createTab(root, tab.id)
+    paintTab(el, tab, ++ordinal)
     const at = viewEl.children[index] ?? null
     if (at !== el) viewEl.insertBefore(el, at)
   })

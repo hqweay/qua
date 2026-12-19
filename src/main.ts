@@ -1571,7 +1571,6 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
       active: entry.state().sideOpen,
       open: () => entry.openSide(),
       hide: () => entry.hideSide(),
-      close: () => entry.closeSide(),
     }
   },
   pinBarEl: () => chrome.pinBarEl,

@@ -285,7 +285,7 @@ export class BatchCard {
   private lastSelection = { start: 0, end: 0 }
   private selectionKnown = false
   private textSyncDepth = 0
-  private toggle: HTMLButtonElement
+  private exitBtn: HTMLButtonElement
   private expandBtn: HTMLButtonElement
   private sessionsToggleBtn: HTMLButtonElement
   private sessionsPanel = el('div', '', 'batch-sessions')
@@ -449,15 +449,11 @@ export class BatchCard {
       else this.controls?.expandToTab()
     })
     this.expandBtn.setAttribute('aria-expanded', 'false')
-    this.toggle = iconButton('minus', t('ui.ai.batch.collapse'), () => {
-      if (this.root.dataset.view === 'tab') this.controls?.closeTabView()
-      else this.controls?.collapseSide()
-    })
-    this.toggle.setAttribute('aria-expanded', 'false')
+    this.exitBtn = iconButton('arrow-left', t('ui.ai.assistant.exit'), () => this.controls?.collapseSide(), 'batch-icon-btn batch-exit-btn')
     const head = el('header', '', 'batch-head')
     const actions = el('div', '', 'batch-head-actions')
-    actions.append(this.sessionsToggleBtn, this.newChatBtn, this.expandBtn, this.toggle)
-    head.append(this.titleText, actions)
+    actions.append(this.sessionsToggleBtn, this.newChatBtn, this.expandBtn)
+    head.append(this.exitBtn, this.titleText, actions)
 
     this.sessionsPanel.id = this.sessionsPanelId
     this.sessionsPanel.hidden = true
@@ -593,7 +589,6 @@ export class BatchCard {
       this.minimapRaf = null
     }
     this.root.hidden = true
-    this.toggle.setAttribute('aria-expanded', 'false')
     if (this.root.parentElement !== document.body) document.body.append(this.root)
   }
 
@@ -1304,8 +1299,7 @@ export class BatchCard {
     if (wasHidden || this.root.dataset.view !== view) this.quoteEditor?.close()
     this.root.hidden = false
     this.root.dataset.view = view
-    this.toggle.hidden = false
-    this.toggle.setAttribute('aria-expanded', 'true')
+    this.exitBtn.hidden = view !== 'dock'
     const expanded = view === 'tab'
     const label = t(expanded ? 'ui.ai.assistant.backToSidebar' : 'ui.ai.assistant.expand')
     this.expandBtn.setAttribute('aria-label', label)
@@ -2573,7 +2567,7 @@ export class BatchCard {
     for (const box of [this.replyRow, this.quoteRow]) {
       for (const control of box.querySelectorAll<HTMLButtonElement>('button')) control.disabled = !composerEditable
     }
-    this.toggle.disabled = false
+    this.exitBtn.disabled = false
     this.quoteEditor?.refresh()
     this.refreshMessageActions()
     if (this.state === 'generating') {

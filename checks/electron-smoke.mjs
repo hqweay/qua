@@ -3350,7 +3350,7 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
 })
 
 
-await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还原、引用与草稿保留、原槽开关不写、340 窄窗', async () => {
+await check('E26 助手真实交互：整槽接管/展开/Esc 分层/退出还原、引用与草稿保留、原槽开关不写、340 窄窗', async () => {
   const { app, page, errors } = await launch('assistant-flow')
   try {
     page.setDefaultTimeout(8000)
@@ -3381,11 +3381,10 @@ await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还�
         columnCount: getComputedStyle(document.querySelector('#app')).gridTemplateColumns.split(' ').length, dockVisibility: getComputedStyle(dock).visibility,
         tabsDisplay: getComputedStyle(dock.querySelector('.dock-tabs')).display, tabsVisible: shown(dock.querySelector('.dock-tabs')),
         stackDisplay: getComputedStyle(dock.querySelector('.dock-stack')).display, stackVisible: shown(dock.querySelector('.dock-stack')),
-        assistantTabActive: Boolean(dock.querySelector('.dock-tab[data-tab-id="slot:assistant"][data-active="1"]')),
         rightToggleExpanded: document.querySelector('#dock-right-collapse')?.getAttribute('aria-expanded'),
         rightToggleVisible: shown(document.querySelector('#dock-right-collapse')),
         rightState: document.body.dataset.dockRight, rightTabs: [...dock.querySelectorAll('.dock-tab')].map((el) => el.dataset.tabId), rightCards: [...dock.querySelectorAll('.dock-stack > .dock-card')].map((el) => el.dataset.cardId),
-        expand: headBtn('展开助手'), back: headBtn('返回侧栏'), collapse: headBtn('收起助手'),
+        expand: headBtn('展开助手'), back: headBtn('返回侧栏'), exit: headBtn('退出助手'),
         actions: [...(cardEl?.querySelectorAll('.batch-head-actions button') ?? [])].filter(shown).map((el) => el.getAttribute('aria-label')),
         focusInEditor: Boolean(active && (active === editor || editor?.contains(active))),
       }
@@ -3464,59 +3463,10 @@ await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还�
       && layoutBefore.stackVisible && layoutBefore.rightToggleVisible && layoutBefore.rightToggleExpanded === 'true',
       `前置：默认右槽应打开、三槽网格且页签条/卡片/右槽开关在位：${JSON.stringify({ state: layoutBefore.rightState, cols: layoutBefore.columnCount, tabs: layoutBefore.rightTabs, cards: layoutBefore.rightCards, tabsVisible: layoutBefore.tabsVisible, stackVisible: layoutBefore.stackVisible, toggle: layoutBefore.rightToggleExpanded })}`)
 
-    await page.locator('.blk[data-blocksel="1"] > .tx').first().dispatchEvent('contextmenu', {
-      bubbles: true, cancelable: true, clientX: 240, clientY: 160,
-    })
-    const menu = page.locator('.layer .layer-item')
-    assert((await menu.allTextContents()).some((s) => s.includes('AI')), '右键菜单应有 AI 入口')
-    await menu.filter({ hasText: 'AI' }).first().click()
-    await page.locator('.layer .layer-item').filter({ hasText: '一句话批改选区' }).click()
-    const card = page.locator('.ai-batch')
-    await card.waitFor()
-    await card.getByText('已选 3 个源块', { exact: false }).waitFor()
-    await page.evaluate(() => { window.__e26Card = document.querySelector('.ai-batch') })
-    const docked = await readLayout()
-    assert(docked.cardCount === 1 && docked.parentId === 'dock-right' && docked.sameInstance, `助手应单实例挂在现有右槽：#${docked.parentId}/${docked.cardCount}`)
-    assert(near(docked.app.width, layoutBefore.app.width) && near(docked.app.right, layoutBefore.app.right) && near(docked.editor.width, layoutBefore.editor.width)
-      && docked.columnCount === 3, `助手停靠时 #app/正文宽应保持且仍为三槽：${JSON.stringify({ before: layoutBefore.app, after: docked.app, editor: docked.editor.width, cols: docked.columnCount })}`)
-    assert(near(docked.card.left, docked.right.left) && near(docked.card.right, docked.right.right) && near(docked.card.right, 1440)
-      && near(docked.center.width, layoutBefore.center.width), `助手应占右槽列且不移动中心列：${JSON.stringify({ card: docked.card, right: docked.right, center: docked.center })}`)
-    assert(docked.dockVisibility !== 'hidden' && docked.tabsDisplay !== 'none' && docked.tabsVisible
-      && docked.stackDisplay === 'none' && !docked.stackVisible && docked.assistantTabActive
-      && docked.rightToggleExpanded === 'true',
-      `助手停靠时应保留右槽页签条与助手页签并只隐藏卡片栈：${JSON.stringify({ v: docked.dockVisibility, tabs: docked.tabsDisplay, tabsVisible: docked.tabsVisible, stack: docked.stackDisplay, stackVisible: docked.stackVisible, assistantActive: docked.assistantTabActive, toggle: docked.rightToggleExpanded })}`)
-    assert(sameRight(docked), '停靠助手不得改动原右槽 tab/开合/卡片状态')
-    assert(docked.expand?.visible && docked.expand.label === '展开助手' && docked.expand.tip === '展开助手'
-      && docked.expand.expanded === 'false' && docked.expand.icon === 'lucide:maximize-2', `停靠标题栏应有展开按钮：${JSON.stringify(docked.expand)}`)
-    assert(docked.collapse?.visible && docked.collapse.label === '收起助手' && docked.collapse.tip === '收起助手'
-      && docked.collapse.expanded === 'true', `停靠标题栏应收起按钮状态一致：${JSON.stringify(docked.collapse)}`)
-
-    const scopeBtn = card.locator('.batch-scope')
-    await scopeBtn.click()
-    const materialRows = () => card.locator('.batch-material-row')
-    const materialTexts = () => card.locator('.batch-material-row .batch-material-source').allTextContents()
-    assert(await materialRows().count() === 3, '展开材料应列出 3 个源块')
-    const beforeMaterial = await materialTexts()
-    assert(
-      beforeMaterial.some((t) => t.includes('镜头一 远景')) &&
-        beforeMaterial.some((t) => t.includes('镜头二 特写')) &&
-        beforeMaterial.some((t) => t.includes('镜头三 中景')),
-      `材料正文不对：${JSON.stringify(beforeMaterial)}`,
-    )
-
-    const input = card.locator('textarea')
-    const draft = '哪些镜头已经完成？'
-    await input.fill(draft)
-    assert((await card.locator('.batch-config-guide').innerText()).includes('还没有模型配置'), '未配置时应显示设置引导')
-    const send = card.locator('.batch-send')
-    assert(await send.isDisabled(), '未配置时只有草稿也不应可发送')
-
-    const configBtn = card.locator('.batch-config-btn')
-    await configBtn.waitFor()
-    await configBtn.click()
+    // 先在设置里添加本地示例模型；机器若自动探测到 CLI Agent，打开助手后再在模型菜单里选它
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
     await page.locator('[data-settings="ai"]').waitFor()
     await page.locator('[data-settings-tab="ai"][data-on="1"]').waitFor()
-
     await page.locator('[data-ai-add]').click()
     const baseUrlInput = page.locator('[data-ai-field="baseUrl"]')
     await baseUrlInput.fill('https://model.example.test')
@@ -3529,29 +3479,69 @@ await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还�
     await page.waitForTimeout(200)
     await page.screenshot({ path: shot('e26-01-settings-ai-wide.png') })
 
-    const dockAssistantTab = page.locator('#dock-right .dock-tab[data-tab-id="slot:assistant"]')
-    await dockAssistantTab.waitFor()
+    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    const editorTabId = await page.locator('#center-tabs .center-tab[data-active="1"]').getAttribute('data-tab-id')
+    const assistantEntry = page.locator('#assistant-toggle')
+    await assistantEntry.waitFor()
+    await assistantEntry.click()
     const waitHidden = (hidden) => page.waitForFunction((h) => document.querySelector('.ai-batch')?.hidden === h, hidden)
+    const card = page.locator('.ai-batch:not([hidden])')
+    await card.waitFor()
+    await waitHidden(false)
+    await page.evaluate((ids) => {
+      const input = document.querySelector('.ai-batch textarea.batch-question')
+      if (!input) throw new Error('助手输入框未挂出')
+      input.dispatchEvent(new CustomEvent('qua-assistant-add', {
+        bubbles: true,
+        cancelable: true,
+        detail: { kind: 'blocks', ids, inline: false },
+      }))
+    }, sample.ids)
+    const materialNames = card.locator('.batch-materials .batch-chip-name')
+    await materialNames.first().waitFor()
+    assert(await materialNames.count() === 3, `加入 3 个源块后材料 chip 应为 3 条：${await materialNames.count()}`)
+    await page.evaluate(() => { window.__e26Card = document.querySelector('.ai-batch') })
+    const docked = await readLayout()
+    assert(docked.cardCount === 1 && docked.parentId === 'dock-right' && docked.sameInstance, `助手应单实例挂在现有右槽：#${docked.parentId}/${docked.cardCount}`)
+    assert(near(docked.app.width, layoutBefore.app.width) && near(docked.app.right, layoutBefore.app.right) && near(docked.editor.width, layoutBefore.editor.width)
+      && docked.columnCount === 3, `助手接管时 #app/正文宽应保持且仍为三槽：${JSON.stringify({ before: layoutBefore.app, after: docked.app, editor: docked.editor.width, cols: docked.columnCount })}`)
+    assert(near(docked.card.left, docked.right.left) && near(docked.card.right, docked.right.right) && near(docked.card.right, 1440)
+      && near(docked.center.width, layoutBefore.center.width), `助手应占右槽列且不移动中心列：${JSON.stringify({ card: docked.card, right: docked.right, center: docked.center })}`)
+    assert(docked.dockVisibility !== 'hidden' && docked.tabsDisplay === 'none' && !docked.tabsVisible
+      && docked.stackDisplay === 'none' && !docked.stackVisible && docked.rightToggleExpanded === 'true',
+      `助手接管整个右槽时应同时隐藏页签条与卡片栈：${JSON.stringify({ v: docked.dockVisibility, tabs: docked.tabsDisplay, tabsVisible: docked.tabsVisible, stack: docked.stackDisplay, stackVisible: docked.stackVisible, toggle: docked.rightToggleExpanded })}`)
+    assert(sameRight(docked), '接管助手不得改动原右槽 tab/开合/卡片状态')
+    assert(docked.expand?.visible && docked.expand.label === '展开助手' && docked.expand.tip === '展开助手'
+      && docked.expand.expanded === 'false' && docked.expand.icon === 'lucide:maximize-2', `停靠标题栏应有展开按钮：${JSON.stringify(docked.expand)}`)
+    assert(docked.exit?.visible && docked.exit.label === '退出助手' && docked.exit.tip === '退出助手'
+      && docked.exit.icon === 'lucide:arrow-left', `接管标题栏左上角应有退出按钮：${JSON.stringify(docked.exit)}`)
+    assert(!docked.actions.includes('退出助手') && !docked.actions.includes('收起助手'), '退出键不混入右侧动作组')
+
+    const beforeMaterial = await materialNames.allTextContents()
+    assert(
+      beforeMaterial.some((t) => t.includes('镜头一 远景')) &&
+        beforeMaterial.some((t) => t.includes('镜头二 特写')) &&
+        beforeMaterial.some((t) => t.includes('镜头三 中景')),
+      `材料正文不对：${JSON.stringify(beforeMaterial)}`,
+    )
+
+    // 本机若自动探测到 CLI Agent，默认模型可能不是刚配置的示例服务：在模型菜单里明确选 qa-model
+    await card.locator('.batch-model').click()
+    await page.locator('.batch-model-menu').waitFor()
+    const modelSearch = page.locator('.batch-model-search-input')
+    if (await modelSearch.isVisible()) await modelSearch.fill('qa-model')
+    await page.locator('.batch-model-option').filter({ hasText: 'qa-model' }).first().click()
+    assert((await card.locator('.batch-model').innerText()).includes('qa-model'), `模型按钮应显示手填模型：${await card.locator('.batch-model').innerText()}`)
+
+    const input = card.locator('textarea.batch-question')
+    const draft = '哪些镜头已经完成？'
+    await input.fill(draft)
+    const send = card.locator('.batch-send:not(.batch-stop):not(.batch-queue-send)')
+    assert(await send.isEnabled(), '配置并选定模型后草稿应可发送')
     const waitView = (view) => page.waitForFunction((v) => document.querySelector('.ai-batch')?.dataset.view === v, view)
-    const topOpen = async () => { await dockAssistantTab.click(); await waitHidden(false) }
-    const collapseBtn = async () => { await card.getByRole('button', { name: '收起助手', exact: true }).click(); await waitHidden(true) }
-    const expandBtn = async () => { await card.getByRole('button', { name: '展开助手', exact: true }).click(); await waitView('expanded') }
-    await topOpen()
-    assert(await input.inputValue() === draft, '从设置返回后草稿应保留')
-    const scopeText = await scopeBtn.innerText()
-    assert(scopeText.includes('3'), `从设置返回后材料数应保留：${scopeText}`)
-    if ((await scopeBtn.getAttribute('aria-expanded')) !== 'true') await scopeBtn.click()
-    assert(await materialRows().count() === 3, '从设置返回后原材料应仍为 3 条')
-    const afterReturnMaterial = await materialTexts()
-    assert(JSON.stringify(afterReturnMaterial) === JSON.stringify(beforeMaterial), '从设置返回后原材料正文应保持不变')
-    await scopeBtn.click()
-    const recipient = card.locator('.batch-recipient')
-    await recipient.waitFor({ state: 'visible' })
-    const recipientText = await recipient.innerText()
-    assert(recipientText.includes('qa-model') && recipientText.includes('model.example.test'), `返回后接收方应刷新为所配模型与站点：${recipientText}`)
-    assert(await send.isEnabled(), '配置后草稿应可发送')
-    const modelOptions = await card.locator('.batch-model option').allTextContents()
-    assert(modelOptions.some((t) => t.includes('qa-model')), `模型下拉应出现手填模型：${JSON.stringify(modelOptions)}`)
+    const topOpen = async () => { await assistantEntry.click(); await waitHidden(false) }
+    const exitBtn = async () => { await card.getByRole('button', { name: '退出助手', exact: true }).click(); await waitHidden(true) }
+    const expandBtn = async () => { await card.getByRole('button', { name: '展开助手', exact: true }).click(); await waitView('tab') }
 
     const blocksBefore = await page.evaluate(() => JSON.stringify(window.__qua.allBlocks()))
     const undoBefore = await page.evaluate(() => window.__qua.snapshot().undoDepth)
@@ -3586,31 +3576,35 @@ await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还�
     assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore, '定位引文不能写入块')
     assert(await page.evaluate(() => window.__qua.snapshot().undoDepth) === undoBefore, '定位引文不能产生撤销记录')
     const locatedWide = await readLayout(sample.ids[1])
-    assert(blockOnScreen(locatedWide) && locatedWide.hidden === false && locatedWide.view === 'sidebar',
+    assert(blockOnScreen(locatedWide) && locatedWide.hidden === false && locatedWide.view === 'dock',
       `宽屏停靠定位应让原笔记可见并保留右槽助手：${JSON.stringify({ block: locatedWide.block, hidden: locatedWide.hidden, view: locatedWide.view })}`)
 
     const draftNext = '展开后保留的草稿'
-    const expectPreserved = async (label) => {
+    const expectPreserved = async (label, viewMode = 'dock') => {
       const l = await readLayout()
-      assert(await input.inputValue() === draftNext && await scopeBtn.getAttribute('aria-expanded') === 'true' && await materialRows().count() === 3 && l.answers === 1 && l.cites === 2, `${label}：草稿、材料、对话与引文应保留`)
-      assert(l.sameInstance && l.cardCount === 1 && await app.evaluate(() => globalThis.assistantCalls.length === 1 && globalThis.probeCalls === 0), `${label}：不应重建实例或发送额外请求`)
+      assert(await input.inputValue() === draftNext && await materialNames.count() === 3 && l.answers === 1 && l.cites === 2, `${label}：草稿、材料、对话与引文应保留`)
+      if (viewMode === 'dock') assert(l.sameInstance && l.cardCount === 1, `${label}：停靠视图应复用同一实例：${JSON.stringify({ same: l.sameInstance, count: l.cardCount })}`)
+      else assert(!l.sameInstance && l.cardCount === 2 && l.view === 'tab', `${label}：中心助手页签应使用独立视图实例且保留停靠实例：${JSON.stringify({ same: l.sameInstance, count: l.cardCount, view: l.view })}`)
+      assert(await app.evaluate(() => globalThis.assistantCalls.length === 1 && globalThis.probeCalls === 0), `${label}：不应发送额外请求或探测`)
       assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore && await page.evaluate(() => window.__qua.snapshot().undoDepth) === undoBefore, `${label}：不应写块或产生撤销记录`)
     }
     await input.fill(draftNext)
-    if ((await scopeBtn.getAttribute('aria-expanded')) !== 'true') await scopeBtn.click()
-    assert(await materialRows().count() === 3, '展开前材料应可见')
+    assert(await materialNames.count() === 3, '展开前材料应可见')
     const scrollDocked = await body.evaluate((el) => el.scrollTop)
     await expandBtn()
     const expanded = await readLayout()
-    assert(expanded.view === 'expanded' && expanded.cardCount === 1, `应进入展开态且单实例：${expanded.view}/${expanded.cardCount}`)
-    assert(expanded.topbar.bottom <= expanded.card.top + 0.5 && near(expanded.card.top, expanded.topbar.bottom) && near(expanded.card.left, 0, 0.5) && near(expanded.card.right, expanded.vw, 0.5) && near(expanded.card.bottom, expanded.vh, 0.5),
-      `展开助手应从顶栏下方占满工作区：${JSON.stringify({ card: expanded.card, topbar: expanded.topbar.bottom, vw: expanded.vw, vh: expanded.vh })}`)
+    assert(expanded.view === 'tab' && expanded.cardCount === 2 && !expanded.sameInstance, `应进入中心助手页签并使用独立视图实例（停靠实例仍保留）：${expanded.view}/${expanded.cardCount}`)
+    assert(near(expanded.card.top, expanded.topbar.bottom) && near(expanded.card.bottom, expanded.vh, 0.5)
+      && near(expanded.card.left, expanded.center.left) && near(expanded.card.right, expanded.center.right),
+      `展开助手应从顶栏下方占满中心列：${JSON.stringify({ card: expanded.card, center: expanded.center, topbar: expanded.topbar.bottom, vh: expanded.vh })}`)
     assert(expanded.card.width > docked.card.width + 300, `展开后宽度应实际变大：${docked.card.width} → ${expanded.card.width}`)
-    assert(expanded.body.width >= 778 && expanded.body.width <= 842 && expanded.composer.width >= 778 && expanded.composer.width <= 842 && near(expanded.body.left, (expanded.vw - expanded.body.width) / 2) && near(expanded.composer.left, (expanded.vw - expanded.composer.width) / 2),
-      `展开正文与输入应居中限宽约 800：${JSON.stringify({ body: expanded.body, composer: expanded.composer })}`)
+    const cardMid = expanded.card.left + expanded.card.width / 2
+    assert(expanded.body.width >= 700 && expanded.body.width <= 801 && expanded.composer.width >= 700 && expanded.composer.width <= 801
+      && near(expanded.body.left, cardMid - expanded.body.width / 2, 1.5) && near(expanded.composer.left, cardMid - expanded.composer.width / 2, 1.5),
+      `展开正文与输入应在中心列居中限宽约 800：${JSON.stringify({ card: expanded.card, body: expanded.body, composer: expanded.composer })}`)
     assert(expanded.back?.visible && expanded.back.label === '返回侧栏' && expanded.back.tip === '返回侧栏' && expanded.back.expanded === 'true' && expanded.back.icon === 'lucide:minimize-2', `展开标题栏应显示返回侧栏：${JSON.stringify(expanded.back)}`)
-    assert(expanded.collapse?.hidden && !expanded.collapse.visible && expanded.actions.includes('返回侧栏') && !expanded.actions.includes('收起助手'), `展开时应隐藏收起且只显示返回按钮：${JSON.stringify(expanded.actions)}`)
-    await expectPreserved('展开')
+    assert(expanded.exit?.hidden && !expanded.exit.visible && expanded.actions.includes('返回侧栏') && !expanded.actions.includes('退出助手') && !expanded.actions.includes('收起助手'), `中心助手页签应隐藏退出键且只显示返回按钮：${JSON.stringify({ exit: expanded.exit, actions: expanded.actions })}`)
+    await expectPreserved('展开', 'tab')
 
     await input.focus()
     for (let i = 0; i < 16; i++) {
@@ -3622,9 +3616,11 @@ await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还�
 
     await input.focus()
     await input.press('Escape')
-    await waitView('sidebar')
+    await waitView('dock')
+    const activeTabId = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '')
+    if (editorTabId && activeTabId !== editorTabId) await page.locator(`#center-tabs .center-tab[data-tab-id="${editorTabId}"]`).click()
     const returned = await readLayout()
-    assert(returned.view === 'sidebar' && near(returned.card.width, docked.card.width) && near(returned.card.left, docked.card.left) && near(returned.app.width, layoutBefore.app.width) && returned.expand?.label === '展开助手' && returned.collapse?.visible,
+    assert(returned.view === 'dock' && near(returned.card.width, docked.card.width) && near(returned.card.left, docked.card.left) && near(returned.app.width, layoutBefore.app.width) && returned.expand?.label === '展开助手' && returned.exit?.visible,
       `Esc 应返回右槽原位并恢复展开/收起按钮：${JSON.stringify({ view: returned.view, card: returned.card, before: docked.card, expand: returned.expand })}`)
     assert(await body.evaluate((el) => el.scrollTop) === scrollDocked, '返回侧栏应恢复展开前滚动位置')
     await expectPreserved('返回侧栏')
@@ -3632,23 +3628,23 @@ await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还�
 
     await input.focus()
     await input.dispatchEvent('keydown', { key: 'Escape', keyCode: 229 })
-    assert(await card.evaluate((el) => !el.hidden && el.dataset.view === 'sidebar'), '组字时 Esc 不应收起助手')
+    assert(await card.evaluate((el) => !el.hidden && el.dataset.view === 'dock'), '组字时 Esc 不应退出助手')
     await input.press('Escape')
     await waitHidden(true)
     const collapsed = await readLayout()
     assert(near(collapsed.app.width, layoutBefore.app.width) && near(collapsed.editor.width, layoutBefore.editor.width) && near(collapsed.center.width, layoutBefore.center.width) && near(collapsed.right.width, layoutBefore.right.width),
-      `收起后 #app/正文/中心列/右槽宽度应原样恢复：${JSON.stringify({ app: collapsed.app.width, editor: collapsed.editor.width, center: collapsed.center.width, right: collapsed.right.width })}`)
+      `退出后 #app/正文/中心列/右槽宽度应原样恢复：${JSON.stringify({ app: collapsed.app.width, editor: collapsed.editor.width, center: collapsed.center.width, right: collapsed.right.width, before: { app: layoutBefore.app.width, editor: layoutBefore.editor.width, center: layoutBefore.center.width, right: layoutBefore.right.width } })}`)
     assert(collapsed.tabsDisplay !== 'none' && collapsed.tabsVisible && collapsed.stackDisplay !== 'none' && collapsed.stackVisible
-      && !collapsed.assistantTabActive && collapsed.rightToggleExpanded === 'true' && sameRight(collapsed),
-      'Esc 收起后右槽应保持打开、页签条与普通卡片栈恢复原样（不动右槽 tab/卡片/开合状态）')
-    assert(collapsed.focusInEditor && collapsed.sameInstance && await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore && await app.evaluate(() => globalThis.assistantCalls.length === 1 && globalThis.probeCalls === 0), 'Esc 收起应还焦点正文且不重建实例/写块/发请求')
+      && collapsed.rightToggleExpanded === 'true' && sameRight(collapsed),
+      'Esc 退出助手后右槽应保持打开、页签条与普通卡片栈恢复原样（不动右槽 tab/卡片/开合状态）')
+    assert(collapsed.focusInEditor && collapsed.sameInstance && await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore && await app.evaluate(() => globalThis.assistantCalls.length === 1 && globalThis.probeCalls === 0), 'Esc 退出应还焦点正文且不重建实例/写块/发请求')
 
     await topOpen()
     const reopened = await readLayout()
-    assert(reopened.view === 'sidebar' && near(reopened.card.left, docked.card.left) && near(reopened.card.width, docked.card.width), '重开应回到停靠侧栏原位')
+    assert(reopened.view === 'dock' && near(reopened.card.left, docked.card.left) && near(reopened.card.width, docked.card.width), '重开应回到停靠侧栏原位')
     assert(await body.evaluate((el) => el.scrollTop) === scrollDocked, '重开应恢复隐藏前滚动位置')
     await expectPreserved('重开')
-    await collapseBtn()
+    await exitBtn()
     assert((await readLayout()).focusInEditor, '点收起按钮后应把焦点交还正文')
 
     await topOpen()
@@ -3656,46 +3652,43 @@ await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还�
     await card.locator('.batch-cite').filter({ hasText: '远景' }).click()
     await page.waitForFunction((id) => window.__qua.snapshot().activeId === id, sample.ids[0])
     const locatedExpanded = await readLayout(sample.ids[0])
-    assert(locatedExpanded.view === 'sidebar' && locatedExpanded.hidden === false && blockOnScreen(locatedExpanded) && locatedExpanded.block.right <= locatedExpanded.card.left + 0.5 && near(locatedExpanded.card.left, locatedExpanded.right.left) && near(locatedExpanded.card.right, locatedExpanded.right.right),
+    assert(locatedExpanded.view === 'dock' && locatedExpanded.hidden === false && blockOnScreen(locatedExpanded) && locatedExpanded.block.right <= locatedExpanded.card.left + 0.5 && near(locatedExpanded.card.left, locatedExpanded.right.left) && near(locatedExpanded.card.right, locatedExpanded.right.right),
       `展开时点出处应先回右槽并定位到可见笔记：${JSON.stringify({ view: locatedExpanded.view, block: locatedExpanded.block, card: locatedExpanded.card })}`)
     assert(await body.evaluate((el) => el.scrollTop) === scrollDocked, '展开点击出处返回侧栏应恢复原滚动位置')
     await expectPreserved('展开点击出处返回')
-    await collapseBtn()
+    await exitBtn()
 
     await page.locator('#dock-right-collapse').click()
     await page.waitForFunction(() => document.body.dataset.dockRight === 'closed')
     const layoutClosed = await readLayout()
     assert(layoutClosed.rightState === 'closed' && layoutClosed.dockVisibility === 'hidden' && layoutClosed.rightToggleExpanded === 'false', '前置：右槽应已关闭且右槽开关收起')
 
-    const assistantEntry = page.locator('#assistant-toggle')
-    await assistantEntry.waitFor()
     await assistantEntry.click()
     await waitHidden(false)
     const dockedClosed = await readLayout()
     assert(dockedClosed.parentId === 'dock-right' && dockedClosed.cardCount === 1 && dockedClosed.sameInstance
       && dockedClosed.rightState === 'open' && dockedClosed.rightToggleExpanded === 'true' && sameRight(dockedClosed),
-      '原右槽关闭时开助手应经右槽开关重新打开右槽（不改偏好以外状态）并单实例挂助手')
-    assert(dockedClosed.dockVisibility !== 'hidden' && dockedClosed.tabsDisplay !== 'none' && dockedClosed.tabsVisible
-      && dockedClosed.stackDisplay === 'none' && dockedClosed.assistantTabActive,
-      `原右槽关闭时开助手应显示页签条与助手页签并只隐藏卡片栈：${JSON.stringify({ v: dockedClosed.dockVisibility, tabs: dockedClosed.tabsDisplay, stack: dockedClosed.stackDisplay, assistantActive: dockedClosed.assistantTabActive })}`)
+      '原右槽关闭时开助手应经右槽开关重新打开右槽并单实例接管助手')
+    assert(dockedClosed.dockVisibility !== 'hidden' && dockedClosed.tabsDisplay === 'none' && !dockedClosed.tabsVisible
+      && dockedClosed.stackDisplay === 'none' && !dockedClosed.stackVisible,
+      `原右槽关闭时开助手也应整槽接管并隐藏页签条与卡片栈：${JSON.stringify({ v: dockedClosed.dockVisibility, tabs: dockedClosed.tabsDisplay, tabsVisible: dockedClosed.tabsVisible, stack: dockedClosed.stackDisplay, stackVisible: dockedClosed.stackVisible })}`)
     assert(dockedClosed.card.width > 300 && near(dockedClosed.card.right, 1440) && near(dockedClosed.card.left, dockedClosed.right.left) && near(dockedClosed.card.right, dockedClosed.right.right), `原本关闭时助手也应完整显示在右槽：${JSON.stringify({ card: dockedClosed.card, right: dockedClosed.right })}`)
     assert(dockedClosed.columnCount === 3 && dockedClosed.center.width <= layoutClosed.center.width - 300, `原本关闭时助手应使用右槽列而非第四列：${JSON.stringify({ cols: dockedClosed.columnCount, center: dockedClosed.center.width, closed: layoutClosed.center.width })}`)
     await expectPreserved('原右槽关闭时')
 
-    await collapseBtn()
+    await exitBtn()
     const restoredClosed = await readLayout()
     assert(restoredClosed.rightState === 'open' && restoredClosed.dockVisibility !== 'hidden'
       && restoredClosed.tabsDisplay !== 'none' && restoredClosed.tabsVisible
       && restoredClosed.stackDisplay !== 'none' && restoredClosed.stackVisible
-      && !restoredClosed.assistantTabActive && restoredClosed.rightToggleExpanded === 'true'
-      && restoredClosed.hidden === true && restoredClosed.view === 'sidebar',
-      '助手收起后右槽应保持打开、页签条与普通卡片栈恢复（不回到关闭态）')
+      && restoredClosed.rightToggleExpanded === 'true'
+      && restoredClosed.hidden === true && restoredClosed.view === 'dock',
+      '退出助手后右槽应保持打开、页签条与普通卡片栈恢复（不回到关闭态）')
     assert(near(restoredClosed.right.width, layoutBefore.right.width) && near(restoredClosed.center.width, layoutBefore.center.width)
       && near(restoredClosed.app.width, layoutBefore.app.width) && sameRight(restoredClosed),
-      '收起助手后右槽/中心列宽度、原卡片与 tab 应恢复为打开态')
+      '退出助手后右槽/中心列宽度、原卡片与 tab 应恢复为打开态')
 
     await topOpen()
-    if ((await scopeBtn.getAttribute('aria-expanded')) === 'true') await scopeBtn.click()
     await page.setViewportSize({ width: 340, height: 540 })
     await page.waitForTimeout(200)
     await body.evaluate((el) => { el.scrollTop = el.scrollHeight })
@@ -3728,14 +3721,16 @@ await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还�
       }
       const controls = [...cardEl.querySelectorAll('button, select, textarea')].filter((el) => !el.closest('.batch-materials'))
       const hits = [
-        hitCheck('textarea', cardEl.querySelector('textarea')),
-        hitCheck('send', cardEl.querySelector('.batch-send')),
-        hitCheck('scope', cardEl.querySelector('.batch-scope')),
+        hitCheck('textarea', cardEl.querySelector('textarea.batch-question')),
+        hitCheck('send', cardEl.querySelector('.batch-send:not(.batch-stop):not(.batch-queue-send)')),
         hitCheck('model', cardEl.querySelector('.batch-model')),
         hitCheck('expand', cardEl.querySelector('[aria-label="展开助手"]')),
-        hitCheck('collapse', cardEl.querySelector('[aria-label="收起助手"]')),
-        hitCheck('settings', cardEl.querySelector('[aria-label="设置"]')),
+        hitCheck('exit', cardEl.querySelector('[aria-label="退出助手"]')),
+        hitCheck('sessions', cardEl.querySelector('.batch-sessions-toggle')),
         hitCheck('new-chat', cardEl.querySelector('[aria-label="新对话"]')),
+        ...cardEl.querySelectorAll('.batch-materials .batch-chip-name').length
+          ? [...cardEl.querySelectorAll('.batch-materials .batch-chip-name')].map((el, i) => hitCheck('material-' + i, el))
+          : [hitCheck('material-missing', null)],
         ...cardEl.querySelectorAll('.batch-cite').length
           ? [...cardEl.querySelectorAll('.batch-cite')].map((el, i) => hitCheck('cite-' + i, el))
           : [hitCheck('cite-missing', null)],
@@ -3789,30 +3784,27 @@ await check('E26 助手真实交互：右槽停靠/展开/Esc 分层/收起还�
 
     await input.click()
     assert(await input.evaluate((el) => document.activeElement === el), '340 窄窗应能点击输入框并聚焦')
-    await scopeBtn.click()
     const narrowMaterial = await page.evaluate(() => {
       const cardEl = document.querySelector('.ai-batch')
-      const rows = [...cardEl.querySelectorAll('.batch-material-row')]
-      return rows.map((row) => {
-        const source = row.querySelector('.batch-material-source').getBoundingClientRect()
-        const remove = row.querySelector('.batch-remove').getBoundingClientRect()
-        const check = row.querySelector('input[type="checkbox"]').getBoundingClientRect()
-        const inside = (b) => b.left >= -0.5 && b.right <= innerWidth + 0.5
-        return { count: rows.length, ok: inside(source) && inside(remove) && inside(check) }
+      const chips = [...cardEl.querySelectorAll('.batch-materials .batch-chip')]
+      return chips.map((chip) => {
+        const name = chip.querySelector('.batch-chip-name')?.getBoundingClientRect()
+        const remove = chip.querySelector('.batch-chip-remove')?.getBoundingClientRect()
+        const inside = (b) => Boolean(b && b.width > 0 && b.height > 0 && b.left >= -0.5 && b.right <= innerWidth + 0.5)
+        return { ok: inside(name) && inside(remove) }
       })
     })
-    assert(narrowMaterial.length === 3 && narrowMaterial.every((r) => r.ok), `340 窄窗材料行操作应可触及：${JSON.stringify(narrowMaterial)}`)
-    await scopeBtn.click()
+    assert(narrowMaterial.length === 3 && narrowMaterial.every((r) => r.ok), `340 窄窗材料 chip 操作应可触及：${JSON.stringify(narrowMaterial)}`)
     await card.locator('.batch-cite').filter({ hasText: '远景' }).click()
     await page.waitForFunction((id) => window.__qua.snapshot().activeId === id, sample.ids[0])
     await page.locator(`#editor .blk[data-block-id="${sample.ids[0]}"]`).first().waitFor()
     const narrowLocated = await readLayout(sample.ids[0])
     assert(narrowLocated.hidden && !narrowLocated.cardVisible && blockInViewport(narrowLocated) && narrowLocated.cardCount === 1,
-      `窄窗定位出处应收起助手并让原笔记在视口内可见：${JSON.stringify({ hidden: narrowLocated.hidden, block: narrowLocated.block })}`)
+      `窄窗定位出处应退出助手并让原笔记在视口内可见：${JSON.stringify({ hidden: narrowLocated.hidden, block: narrowLocated.block })}`)
     assert(await page.evaluate(() => JSON.stringify(window.__qua.allBlocks())) === blocksBefore, '窄窗定位引文仍不能写入块')
     assert(await app.evaluate(() => globalThis.assistantCalls.length === 1 && globalThis.probeCalls === 0), '全流程只允许一次受控问答且不得触发真实探测')
     assert(!errors.length, errors.join(' | '))
-    return `右槽停靠时 #app 宽 1440 保持、页签条可见且助手页签激活、只隐藏卡片栈、单实例无第四列；展开到顶栏下居中 800、返回原位、Esc 分层与 IME 忽略、收起回当前普通页签且右槽保持打开；原右槽已开时保持打开、已关时开助手会经右槽开关重新打开且收起后保持打开；引用/草稿/材料/对话保留且无额外请求或写入；340 窄窗占满可操作、定位出处后原笔记可见；截图：${shotDir}`
+    return `助手接管整个右槽时页签条与卡片栈隐藏、#app 宽 1440 保持、单实例无第四列；展开到中心列限宽 800、返回原位、Esc 分层与 IME 忽略、左上角退出回当前普通页签且右槽保持打开；原右槽已开时保持打开、已关时开助手会经右槽开关重新打开且退出后保持打开；引用/草稿/材料/对话保留且无额外请求或写入；340 窄窗占满可操作、定位出处后原笔记可见；截图：${shotDir}`
   } finally {
     await app.close().catch(() => {})
   }

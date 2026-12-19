@@ -3237,6 +3237,7 @@ export const MSG = {
   'ui.ai.assistant.newChat': '新对话',
   'ui.ai.assistant.expand': '展开助手',
   'ui.ai.assistant.backToSidebar': '返回侧栏',
+  'ui.ai.assistant.exit': '退出助手',
   'ui.ai.assistant.modelPlaceholder': '请选择模型',
   'ui.ai.assistant.modelUnavailable': '原模型不可用，请重新选择',
   'ui.ai.assistant.recipient': '只把本轮原文、问题和可能的上一轮问答发给 {model}（{host}）。',

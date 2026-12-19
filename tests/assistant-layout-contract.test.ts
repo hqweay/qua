@@ -11,21 +11,23 @@ test('助手右槽共享面板与中心标签页各自独立：同列切换内�
   const wiring = read('src/app/wiring/ai-batch.ts')
   const main = read('src/main.ts')
 
-  assert.doesNotMatch(
-    overlays,
-    /#dock-right\[data-assistant='1'\]\s*>\s*\.dock-tabs\b/,
-    '助手激活时右槽页签条保持可见，不隐藏普通页签条',
-  )
   assert.match(
     overlays,
-    /#dock-right\[data-assistant='1'\]\s*>\s*\.dock-stack\s*\{\s*display:\s*none;\s*\}/,
-    '助手面板占内容面时只隐藏卡片栈，不另开第二列',
+    /#dock-right\[data-assistant='1'\]\s*>\s*\.dock-tabs,\s*#dock-right\[data-assistant='1'\]\s*>\s*\.dock-stack\s*\{\s*display:\s*none;\s*\}/,
+    '助手接管整个右槽：页签条与卡片栈一起隐藏，只显示助手',
   )
   assert.match(
     wiring,
-    /openSide: \(\) => entry\(\)[\s\S]*?hideSide: \(\) => collapseSide\(false\)[\s\S]*?closeSide: \(\) => collapseSide\(\)/,
-    '助手入口区分展开、切回普通页签与收起助手回当前普通页签三条语义',
+    /openSide: \(\) => entry\(\)[\s\S]*?hideSide: \(\) => collapseSide\(false\)/,
+    '助手入口负责展开与退出右槽接管（只隐藏助手，不关槽）',
   )
+  assert.doesNotMatch(wiring, /\bcloseSide\b/, '助手入口不再保留整槽关闭入口')
+  const slotTabs = read('src/core/views/slot-tabs.ts')
+  const docks = read('src/app/wiring/docks.ts')
+  const prefs = read('src/core/storage/prefs.ts')
+  assert.doesNotMatch(slotTabs, /ASSISTANT_SLOT_TAB|AssistantSlotTabFacts|reorderSlotTabOrder/, '页签模型不含虚拟助手页签')
+  assert.doesNotMatch(docks, /ASSISTANT_SLOT_TAB_ID|assistantTabIndex|assistantTabPresent|reorderSlotTabOrder/, '右槽装配不再维护助手虚拟页签/插入位/拖排特例')
+  assert.doesNotMatch(prefs, /assistantTabIndex/, '设备偏好不再存助手页签插入位')
   assert.doesNotMatch(
     overlays,
     /#dock-right\[data-assistant='1'\]\s*>\s*\.dock-resize[^{]*\{\s*display:\s*none/,
@@ -87,9 +89,10 @@ test('助手从右槽收起只隐藏助手回当前普通页签，保留右槽�
   )
   assert.match(
     main,
-    /assistantPanel: \(\) => \{[\s\S]*?hide: \(\) => entry\.hideSide\(\),[\s\S]*?close: \(\) => entry\.closeSide\(\),/,
-    '助手桥的 hide/close 统一落到只隐藏助手的入口',
+    /assistantPanel: \(\) => \{[\s\S]*?hide: \(\) => entry\.hideSide\(\),\s*\}/,
+    '助手桥只暴露退出接管入口，统一落到只隐藏助手的实现',
   )
+  assert.doesNotMatch(main, /entry\.closeSide|close: \(\) => entry/, '装配桥不再保留整槽关闭入口')
 })
 
 test('助手多会话列表浮在正文上不挤压输入区，设备级持久化与安全删除有唯一入口', () => {
