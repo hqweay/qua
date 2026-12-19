@@ -30,6 +30,7 @@ import {
   sameCenterView,
   surfaceRefKey,
   surfaceTitleOf,
+  tabIconOf,
   todayISO,
   type Block,
   type DerivedCardId,
@@ -136,6 +137,8 @@ export type PagesDeps = {
 export type TabInfo = {
   id: string
   title: string
+  /** 真实块标／表面目录图标（状态层算好，UI 不按标题反推） */
+  icon: string
   /** 块 tab 根块的全部地址（搜索名）：「全部页签」按副别名也要找得到 */
   names?: readonly string[]
   active: boolean
@@ -299,6 +302,14 @@ export function setupPages(deps: PagesDeps) {
     return date !== '' ? journalDateLabel(date) : t('ui.page.untitled')
   }
   const tabTitle = (tab: TabState): string => resolveTabTitle(tab.customTitle, defaultTabTitle(tab))
+  const tabFind = (id: string) => kb.get(id)
+  const tabIcon = (tab: TabState): string => {
+    if (tab.kind !== 'block') return surfaceIconOf(surfaceRefOf(tab)) ?? 'lucide:file'
+    const b = kb.get(tab.activeId)
+    if (tab.feed) return b && isJournal(b) ? tabIconOf(b, { doc: tab.doc, find: tabFind }) : 'lucide:calendar'
+    if (!b) return 'lucide:file'
+    return tabIconOf(b, { doc: tab.doc, find: tabFind })
+  }
   const listTabs = (): TabInfo[] =>
     tabs.map((tab) => {
       const b = tab.kind === 'block' ? kb.get(tab.activeId) : undefined
@@ -306,6 +317,7 @@ export function setupPages(deps: PagesDeps) {
       return {
         id: tab.id,
         title: tabTitle(tab),
+        icon: tabIcon(tab),
         ...(names.length > 0 ? { names } : {}),
         active: tab.id === activeTabId,
         pinned: tab.pinned === true,
