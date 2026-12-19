@@ -72,7 +72,7 @@ NameRef  = { id: string } | { name: string }                            // 裸�
 | 分类 | 命令 | 说明 |
 |---|---|---|
 | 查询 | `core.api/find-blocks` | 条件查块（只读） |
-| 查询 | `core.api/get-block` | 读单块/批量块详情，可选有界子树 |
+| 查询 | `core.api/get-block` | 读单块/批量块详情：统一读取投影（字段/子块/反链/文本） |
 | 写入 | `core.api/insert-markdown` | 按 Markdown 树插入 |
 | 写入 | `core.api/update-block` | 改 text/tags/props/aliases（支持 `validateOnly`） |
 | 写入 | `core.api/delete-block` | 软删子树到回收站（支持 `validateOnly`） |
@@ -135,6 +135,9 @@ ownerTag 需要两笔事务的特例外，每个写命令是一笔无撤销事�
 | `blocks` | BlockRef[]，批量读取；非空、最多 50 项（超限 `bad-args`） |
 | `includeChildren` | 布尔，是否带子块摘要（缺省 `false`） |
 | `depth` | 整数 0–5（缺省 1）；仅 `includeChildren:true` 时生效，`0` 表示不展开子块 |
+| `budget` | 可选显式读取预算：`maxNodes`／`maxChildren`／`maxChars`／`maxValues`／`maxDepth`；缺省轴不设总预算（子块仍有默认 100/层、500/总上限） |
+| `includeBacklinks` | 布尔，是否带反链投影（缺省 `false`）：复用既有引用索引返回来源块、路径、文本与同一份字段投影 |
+| `format` | `json`（缺省）或 `text`；`text` 返回读取投影渲染的大纲文本（标签/属性独立成行），不返回结构化 `block` |
 | `tags` | NameRef[]（可选，最多 20 项，只读）：在同一次调用解析标签块并返回 `tagBlocks[].declaredFields`；缺失/未找到的标签只在该响应 `warnings` 写 `unknown tag: …`，不建标签、不建块 |
 
 返回（单块）：
@@ -142,16 +145,21 @@ ownerTag 需要两笔事务的特例外，每个写命令是一笔无撤销事�
 ```json
 {
   "exists": true,
-  "block": { "id": "…", "parentId": null, "alias": "收件箱", "aliases": ["收件箱"], "text": "…", "type": "outline", "identities": ["page"], "tags": [], "tagIds": [], "props": {}, "rawProps": {} },
+  "block": {
+    "id": "…", "parentId": null, "alias": "收件箱", "aliases": ["收件箱"], "text": "…", "type": "outline",
+    "identities": ["page"], "tags": [], "tagIds": [], "props": {},
+    "fields": [{ "propId": "…", "label": "状态", "kind": "select", "cardinality": "one", "filled": true, "value": "完成" }]
+  },
   "warnings": []
 }
 ```
 
 批量返回：`{ "exists": <任一命中>, "results": [ <单块结果>… ], "warnings": [] }`；每项 `results[i]` 是 `{ exists, block?, warnings }`，缺失项 `exists:false`、`warnings:["unknown block"]`。带 `tags` 时单块响应在顶层追加 `tagBlocks: [<标签块摘要>…]`（批量同样在顶层返回一次 `tagBlocks` 并合并 `warnings`）；标签块摘要含 `declaredFields: [{ id, label, schema, choices? }]`。
 
-- `block` 摘要包含：`id`、`parentId`（顶层 `null`）、`alias`（主别名，无地址 `null`）、`aliases`、`text`（正文纯文本投影）、`type`、`identities`、`tags`（标签主名，顺序同归属序）、`tagIds`、`props`（自然值：键＝属性显示名；select→选项名，ref→`{id, alias}`，无地址 `alias:null`）、`rawProps`（落盘原值：键＝属性定义 id，不含 `_` 系统槽）；带标签的块额外有 `tagFields`（当前所有标签声明的适用字段投影，按声明顺序去重，含 label/kind/cardinality/choices）。
+- `block` 摘要包含：`id`、`parentId`（顶层 `null`）、`alias`（主别名，无地址 `null`）、`aliases`、`text`（正文纯文本投影）、`type`、`identities`、`tags`（标签主名，顺序同归属序）、`tagIds`、`props`（自然值：键＝属性显示名；由 `fields` 中有值项派生，select→选项名，ref→`{id, alias}`，无地址 `alias:null`）、`fields`（统一读取投影的属性行：含已声明未填、派生值、待定态与多值省略数；隐藏字段已过滤；`_` 系统槽与 raw props 不暴露）；带标签的块额外有 `tagFields`（当前所有标签声明的适用字段投影，按声明顺序去重，含 label/kind/cardinality/choices）。
 - 属性定义块额外有 `schema: { kind, format?, cardinality: "one"|"many", exclusiveTo? }` 与 `choices: [{ id, label }]`（只列活选项，顺序即选项序）；标签块额外有 `declaredFields: [{ id, label, schema, choices? }]`（`_fieldDefs` 的活定义投影，空数组表示未声明标签属性，悬空 ref 跳过）；查询块额外有 `query`（落盘原值 `_query`）；日记块额外有 `date`。
-- 带子块时：`children` 是活的直接子块摘要（递归同形，深度受 `depth` 限制，`depth:0` 不带 `children/childrenCount`）；`childrenCount` 是截断前直接子块总数；每个块单层最多返回 100 个直接子块、整棵顶层读取最多 500 个后代摘要，超出时相应块带 `childrenTruncated:true`。`includeChildren:true` 且 `depth>0` 时即使截断也会给 `childrenCount`。
+- 带子块时：`children` 是活的直接子块摘要（递归同形，由统一读取投影驱动，深度受 `depth`/`budget.maxDepth` 限制，`depth:0` 不带 `children/childrenCount`）；`childrenCount` 是截断前直接子块总数；预算截断时节点/顶层带 `truncated: { reason, omitted }`，部分装载/定义块未装载时带 `incomplete: { at, reason }`，不静默当作空子树。`includeChildren:true` 且 `depth>0` 时即使截断也会给 `childrenCount`。
+- `format:"text"` 返回读取投影的文本大纲（每块经 `renderReadText`，标签/属性作为独立元数据行，预算省略与未装载显式标出）；`includeBacklinks:true` 返回 `backlinks: { targetId, total, entries: [{ blockId, rootId, path, text, tags, fields, count }], truncated?, incomplete? }`。
 
 ## 命令：`core.api/insert-markdown`（插入 Markdown 树）
 
@@ -384,7 +392,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 | 工具 | 映射 | 说明 |
 |---|---|---|
 | `qua_find_blocks` | `core.api/find-blocks` | 条件查块，只读；参数/返回见前文命令小节 |
-| `qua_get_block` | `core.api/get-block` | 单块/批量读（`block` 或 `blocks` ≤50、`tags` ≤20、`includeChildren`+`depth` 0–5） |
+| `qua_get_block` | `core.api/get-block` | 单块/批量读（`block` 或 `blocks` ≤50、`tags` ≤20、`includeChildren`+`depth` 0–5、`budget`、`includeBacklinks`、`format: json|text`） |
 | `qua_insert_markdown` | `core.api/insert-markdown` | 在 `parent` 下插入 Markdown 树，根同笔挂 `tags`/`props` |
 | `qua_update_block` | `core.api/update-block` | 一次提交 `text`/`tags`/`props`/`aliases`（至少一项），支持 `validateOnly`；成功返回写入后的 `block` 摘要、`changed`、`created` |
 | `qua_delete_block` | `core.api/delete-block` | 单块子树软删；缺失幂等 `exists:false`；今天的日记拒绝；支持 `validateOnly` |
@@ -521,7 +529,7 @@ const after = await quaInvoke('core.api/get-block', { block: { id: got.block.id 
 
 - 应用必须运行（桌面版）且有窗口开着、渲染层可达；多库多窗口时请求进**最后 attach 的窗口所属库**（单库自用无此问题；幂等按库隔离不会串）。
 - **无任意命令执行 / 无 raw SQL**：契约表声明 14 条 `core.api/*` 命令操作（全部走 `/v1/invoke` 并可由 `GET /v1/commands` 发现）；`/mcp` 按一操作一工具投影 13 条业务工具 + `qua_ask_user` + 2 个网页工具（网页工具仅全局 token 可见，`propose-run` 仅 HTTP），未知工具拒绝。
-- 写入面只到上面列出的命令：**没有批量 update、批量 delete、批量 move**（一次一个 `block`）；`get-block` 批量读最多 50；`find-blocks` 最多返回 100 条（`total` 仍报截断前总数）；`get-block` 子块单层 100、整棵顶层 500、`depth` 0–5。
+- 写入面只到上面列出的命令：**没有批量 update、批量 delete、批量 move**（一次一个 `block`）；`get-block` 批量读最多 50；`find-blocks` 最多返回 100 条（`total` 仍报截断前总数）；`get-block` 子块缺省单层 100、整棵顶层 500、`depth` 0–5，可用 `budget` 显式收紧并在返回中读到截断状态。
 - 查询面只到 `find-blocks` 的条件筛选与 `create-query` 建块：没有“执行任意查询规格并返回命中”的专用端点，**不能更新已有查询块的 spec**（改条件走界面或新建）。
 - 定义面只到 `ensure-property`/`ensure-tag`/`add-choice`/`rename-property` 四条命令与 `delete-block` 的软删；改 kind/format/cardinality、选项改名/删除/改图标颜色、把全局定义单独声明给某标签、调整标签字段显隐等仍在应用界面完成（扩展不要静默改 schema）。
 - 更新/删除/移动的 `validateOnly` 只做预检、不写库；`insert-markdown`、`ensure-property`、`ensure-tag`、`add-choice`、`rename-property`、`create-page`、`ensure-journal`、`create-query` 没有 `validateOnly`。外部写入不入本地撤销栈；校验失败整单零写入（`ensure-property` 的“新建 ownerTag 标签 + 新建定义”是两笔事务，重试收敛）。
