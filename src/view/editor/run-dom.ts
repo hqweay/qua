@@ -376,7 +376,6 @@ export function applyTagChipColor(el: HTMLElement, color?: string): void {
   if (color === undefined || color === '') return
   el.style.setProperty('--chip-c', identityColorCss(color))
   el.style.setProperty('--chip-bg', identityColorCss(color, 'soft'))
-  el.style.setProperty('--chip-bd', identityColorCss(color, 'border'))
 }
 
 /**

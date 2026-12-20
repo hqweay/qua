@@ -549,12 +549,6 @@ export function fillBlockText(
 }
 
 /**
- * 正文末尾最多画几枚标签 chip（超过的收成 `+N`，点开列出剩余）。
- * 与属性行多值投影同一个数（`PROP_VALUE_CHIPS_SHOWN`）：「少画不少报」的同一套口径。
- */
-export const TAG_CHIPS_SHOWN = 2
-
-/**
  * **标签槽**：块级标签的显示位置 —— 与 `.tx` 同住 `.blk-flow` 这个行内文本流。
  *
  * 标签是**无位点的归属**（`props._tags`），显示在正文末尾只是视觉位置，不是内容位置：
@@ -564,8 +558,7 @@ export const TAG_CHIPS_SHOWN = 2
  *     模型读数只走 `.tx`，标签一个字节都不进正文。
  * 例外行（露面的异常行 / 引述抬头 / 分割线）没有正文流可跟，槽退回 `.blk` 行级。
  *
- * **宽度有界**：最多画两枚 chip，其余收成一枚计数徽章（点开列出被折叠的标签）——
- * 投影可以少画、不可以少报。
+ * 全部标签都画进这条行内流：正文尾部有地方随文本折行，不再折叠成 `+N`。
  *
  * ⚠️ chip 只由归属决定：正文里 `#名` 是一次提及，不写归属，也不影响 chip。
  *    两者指同一个标签时都画 —— 提及是句中的一个位置，归属是整块的一格字段；
@@ -592,9 +585,6 @@ export function makeTagsEl(
   const el = document.createElement('span')
   el.className = 'blk-tags'
   el.contentEditable = 'false'
-  // 最多画两枚：宽度不随枚数线性增长（点开计数徽章看剩余）
-  const shownTags = tags.length > TAG_CHIPS_SHOWN ? tags.slice(0, TAG_CHIPS_SHOWN) : tags
-  const hiddenTags = tags.slice(shownTags.length)
   // 任意一枚块标签都能起拖（载荷是标签身份，拖到别的块＝挂上去）；
   // 只有同宿主≥2 枚且有回调时才接前者那条「重排」落点。
   const reorderable = tags.length >= 2 && onReorder !== undefined
@@ -603,7 +593,7 @@ export function makeTagsEl(
   let homeChip: HTMLElement | null = null
   let homeNext: Node | null = null
   let landed = false
-  for (const tagId of shownTags) {
+  for (const tagId of tags) {
     const tag = find(tagId)!
     const chip = makeTaggedChip(b.id, tag, blockLabel(tag, find))
     // 披露控件统一在**起点**：块折叠在块首，标签字段披露在 chip 首——
@@ -636,22 +626,6 @@ export function makeTagsEl(
       })
     }
     el.appendChild(chip)
-  }
-  /**
-   * **计数徽章**：报剩下的枚数，点开列出被折叠的标签（投影可以少画、不可以少报）。
-   * 它不是标签：没有 `data-tag-id`／`data-ref-to`，`data-tag-count-for` 只报宿主块；
-   * 改/删标签仍住在标签自己的面（字段卡／属性面板）。
-   */
-  if (hiddenTags.length > 0) {
-    const more = document.createElement('span')
-    more.className = 'tag-chip tag-count'
-    more.contentEditable = 'false'
-    more.dataset.tagCountFor = b.id
-    more.textContent = `+${hiddenTags.length}`
-    const names = hiddenTags.map((id) => blockLabel(find(id)!, find)).join('、')
-    more.setAttribute('aria-label', names)
-    more.setAttribute('aria-haspopup', 'dialog')
-    el.appendChild(more)
   }
   // 落下＝按预览序并回全序整笔交回调；判负（集合不一致）由调用方不写，预览随重渲染复原
   if (reorderable) {

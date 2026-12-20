@@ -226,7 +226,7 @@ const inkPairOf = (color: string): string => `light-dark(${color}, ${darkInkOf(c
  */
 export const TEXT_TINT_IDENTITY_PCT = 70
 
-export function identityColorCss(value: string, variant: 'solid' | 'soft' | 'text' | 'border' = 'solid'): string {
+export function identityColorCss(value: string, variant: 'solid' | 'soft' | 'text' = 'solid'): string {
   const solid = isHexColor(value) ? inkPairOf(value) : `var(${IDENTITY_VAR_PREFIX}${value})`
   if (variant === 'text') return `color-mix(in oklab, ${solid} ${TEXT_TINT_IDENTITY_PCT}%, var(--ui-text))`
   if (variant === 'soft') {
@@ -234,8 +234,6 @@ export function identityColorCss(value: string, variant: 'solid' | 'soft' | 'tex
       ? `color-mix(in srgb, ${solid} 15%, transparent)`
       : `var(${IDENTITY_VAR_PREFIX}${value}-soft)`
   }
-  // 有边 token 的描边：身份色与主题边线混，随主题预设/明暗自动换肤
-  if (variant === 'border') return `color-mix(in oklab, ${solid} 38%, var(--ui-border))`
   return solid
 }
 

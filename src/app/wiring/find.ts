@@ -5,8 +5,8 @@
  * 匹配读 `editor.rows()`（与屏幕上画的行同一份投影），所以折叠/筛选改变行集时它跟着变；
  * 虚拟化只影响挂载，不影响行集合——跳转到窗口外的命中先把窗口移过去再画。
  * 每行按**屏幕上读得出来的文字**拆成独立文字段：正文（`inlineVisibleTextOf`）、
- * 块标签、块下属性读投影里的值（含被 `+N`／摘要档收起的项）；段与段不拼词。
- * 被收起的当前命中不改行内渲染，由 fixed 的 `find-reveal` 浮注展示并高亮，
+ * 全部行内块标签、块下属性读投影里的值（摘要档／多值截断收起的项）；段与段不拼词。
+ * 被收起的属性当前命中不改行内渲染，由 fixed 的 `find-reveal` 浮注展示并高亮，
  * 其余隐藏命中只在对应计数徽章上点亮 `data-find-hit`，原可见窗口一个都不动。
  *
  * 高亮不写 DOM：`paintFindSpans` 只给已挂载的行设 `CSS.highlights`，行被重画后靠
@@ -32,7 +32,6 @@ import {
 } from '../../core/index.ts'
 import { eligibleOcr } from '../../core/ocr/gate.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
-import { TAG_CHIPS_SHOWN } from '../../view/editor/block-dom.ts'
 import { rowTagsEl, rowTxEl } from '../../view/editor/row-dom.ts'
 import { createFindRevealOverlay } from '../../view/editor/find-reveal.ts'
 import { clearHits, setHighlight, type PlainSpan } from '../../view/editor/hit-paint.ts'
@@ -90,10 +89,10 @@ interface FindOcr {
 
 interface FindHidden {
   /** 计数徽章命中态按组统计；当前命中所在组会扣掉这一条 */
-  group: 'tag' | 'row' | 'prop'
+  group: 'row' | 'prop'
   propId?: string
   /** 揭示浮注锚到哪一枚计数徽章 */
-  anchor: 'tag-count' | 'prop-more' | 'prop-count'
+  anchor: 'prop-more' | 'prop-count'
   /** 属性名上下文（浮注里以弱色前置） */
   label?: string
 }
@@ -194,7 +193,6 @@ export function setupFind(deps: FindDeps): FindController {
   let syncTimer: number | null = null
   let paintRaf = 0
   let hiddenHits = {
-    tags: new Map<string, number>(),
     rows: new Map<string, number>(),
     props: new Map<string, Map<string, number>>(),
   }
@@ -345,7 +343,7 @@ export function setupFind(deps: FindDeps): FindController {
       }
       const embed = isEmbedBlock(b) ? resolveEmbed(b, findBlock) : null
       if (!(embed && embed.status === 'ok')) {
-        blockTagChipsOf(b, findBlock).forEach((tag, index) => {
+        blockTagChipsOf(b, findBlock).forEach((tag) => {
           if (tag.label === '') return
           out.push({
             blockId: b.id,
@@ -353,7 +351,7 @@ export function setupFind(deps: FindDeps): FindController {
             text: tag.label,
             target: { slot: 'tag', tagId: tag.id },
             ocr: null,
-            hidden: index >= TAG_CHIPS_SHOWN ? { group: 'tag', anchor: 'tag-count' } : null,
+            hidden: null,
           })
         })
       }
@@ -500,16 +498,12 @@ export function setupFind(deps: FindDeps): FindController {
   }
 
   const resetHiddenHits = (): void => {
-    hiddenHits = { tags: new Map(), rows: new Map(), props: new Map() }
+    hiddenHits = { rows: new Map(), props: new Map() }
   }
 
   const recordHidden = (field: FindField): void => {
     const hidden = field.hidden
     if (!hidden) return
-    if (hidden.group === 'tag') {
-      hiddenHits.tags.set(field.blockId, (hiddenHits.tags.get(field.blockId) ?? 0) + 1)
-      return
-    }
     if (hidden.group === 'row') {
       hiddenHits.rows.set(field.blockId, (hiddenHits.rows.get(field.blockId) ?? 0) + 1)
       return
@@ -577,9 +571,6 @@ export function setupFind(deps: FindDeps): FindController {
     if (!hidden) return null
     const row = ed.blockEl(f.blockId)
     if (!row) return null
-    if (hidden.anchor === 'tag-count') {
-      return rowTagsEl(row)?.querySelector(':scope > .tag-count') ?? null
-    }
     const line = row.querySelector<HTMLElement>(':scope > .blk-props-line')
     if (!line) return null
     if (hidden.anchor === 'prop-more') {
@@ -632,11 +623,6 @@ export function setupFind(deps: FindDeps): FindController {
       active >= 0 && matches[active] ? fields[matches[active]!.row] : undefined
     const activeHidden = activeField?.hidden ?? null
     const activeBlock = activeField?.blockId
-    for (const [blockId, count] of hiddenHits.tags) {
-      const left = count - (activeHidden?.group === 'tag' && activeBlock === blockId ? 1 : 0)
-      if (left <= 0) continue
-      rowTagsEl(ed.blockEl(blockId))?.querySelector(':scope > .tag-count')?.setAttribute('data-find-hit', '1')
-    }
     for (const [blockId, count] of hiddenHits.rows) {
       const left = count - (activeHidden?.group === 'row' && activeBlock === blockId ? 1 : 0)
       if (left <= 0) continue
@@ -675,48 +661,6 @@ export function setupFind(deps: FindDeps): FindController {
     }
     for (const child of Array.from(root.childNodes)) walk(child)
     return nodes
-  }
-
-  const tagListRanges = (cur: FindMatch | null): { all: Range[]; current: Range[] } => {
-    const all: Range[] = []
-    const current: Range[] = []
-    if (term === '' || !cur) return { all, current }
-    const compiled = compileFind(term, flags)
-    if (!compiled.ok) return { all, current }
-    const curField = fields[cur.row]
-    const activeTag =
-      curField?.target.slot === 'tag'
-        ? { blockId: curField.blockId, tagId: curField.target.tagId, start: cur.start, end: cur.end }
-        : null
-    for (const list of document.querySelectorAll<HTMLElement>('.tag-list[data-tag-list-for]')) {
-      const hostId = list.dataset.tagListFor
-      for (const chip of list.querySelectorAll<HTMLElement>('.tag-chip[data-tag-id]')) {
-        const nodes = textNodesOf(chip)
-        let base = 0
-        for (const node of nodes) {
-          for (const span of compiled.scan(node.data)) {
-            const range = document.createRange()
-            range.setStart(node, span.start)
-            range.setEnd(node, span.end)
-            const start = base + span.start
-            const end = base + span.end
-            if (
-              activeTag &&
-              hostId === activeTag.blockId &&
-              chip.dataset.tagId === activeTag.tagId &&
-              start === activeTag.start &&
-              end === activeTag.end
-            ) {
-              current.push(range)
-            } else {
-              all.push(range)
-            }
-          }
-          base += node.data.length
-        }
-      }
-    }
-    return { all, current }
   }
 
   const ocrPanelRanges = (cur: FindMatch | null): { all: Range[]; current: Range[] } => {
@@ -783,12 +727,11 @@ export function setupFind(deps: FindDeps): FindController {
       all.push({ el, slot: paintSlotOf(f), spans })
     }
     const cur = activeMatch()
-    const listed = tagListRanges(cur)
     const panel = ocrPanelRanges(cur)
     const allRanges = all.length > 0 ? paintFindSpans(all, FIND_ALL_KEY, { bgVar: '--ui-hit-bg' }) : []
     if (all.length === 0) clearHits(FIND_ALL_KEY)
-    if (listed.all.length > 0 || panel.all.length > 0) {
-      setHighlight(FIND_ALL_KEY, [...allRanges, ...listed.all, ...panel.all], { bgVar: '--ui-hit-bg' })
+    if (panel.all.length > 0) {
+      setHighlight(FIND_ALL_KEY, [...allRanges, ...panel.all], { bgVar: '--ui-hit-bg' })
     }
     const currentRanges: Range[] = []
     let currentAsset: HTMLElement | null = null
@@ -821,28 +764,23 @@ export function setupFind(deps: FindDeps): FindController {
           }
         }
       } else if (f?.hidden) {
-        // 可见的展开面（如 +N 列表）已经承载了当前命中 ⇒ 不再叠浮注，避免两处同讲一件事
-        if (listed.current.length > 0) {
-          revealOverlay.hide()
-        } else {
-          const anchor = hiddenAnchor(ed, f)
-          const range = anchor
-            ? revealOverlay.show(
-                {
-                  text: f.text,
-                  ...(f.hidden.label !== undefined ? { label: f.hidden.label } : {}),
-                  matchStart: cur.start,
-                  matchEnd: cur.end,
-                  kind: f.hidden.group === 'tag' ? 'tag' : 'prop',
-                },
-                anchor,
-                ed.blankArea,
-                bar?.root ?? null,
-              )
-            : null
-          if (range) currentRanges.push(range)
-          else revealOverlay.hide()
-        }
+        const anchor = hiddenAnchor(ed, f)
+        const range = anchor
+          ? revealOverlay.show(
+              {
+                text: f.text,
+                ...(f.hidden.label !== undefined ? { label: f.hidden.label } : {}),
+                matchStart: cur.start,
+                matchEnd: cur.end,
+                kind: 'prop',
+              },
+              anchor,
+              ed.blankArea,
+              bar?.root ?? null,
+            )
+          : null
+        if (range) currentRanges.push(range)
+        else revealOverlay.hide()
       } else {
         revealOverlay.hide()
         const el = f ? fieldHost(ed, f) : null
@@ -852,7 +790,7 @@ export function setupFind(deps: FindDeps): FindController {
     } else {
       revealOverlay.hide()
     }
-    currentRanges.push(...listed.current, ...panel.current)
+    currentRanges.push(...panel.current)
     if (currentAsset) currentAsset.setAttribute('data-find-current-asset', '1')
     if (currentRanges.length > 0) {
       setHighlight(FIND_CURRENT_KEY, currentRanges, {
@@ -1071,9 +1009,6 @@ export function setupFind(deps: FindDeps): FindController {
       scheduleSync()
     })
     watcher.observe(ed.container, { childList: true, subtree: true })
-    // `.tag-list` 浮层直接挂 body（瞬时层），打开/关闭要重画列表内的命中高亮
-    const listWatcher = new MutationObserver(() => schedulePaint())
-    listWatcher.observe(document.body, { childList: true })
     const attrWatcher = new MutationObserver(() => scheduleSync(0))
     attrWatcher.observe(ed.blankArea, { attributes: true, attributeFilter: ['hidden', 'style', 'class'] })
     const host = ed.blankArea.parentElement
@@ -1095,7 +1030,6 @@ export function setupFind(deps: FindDeps): FindController {
       offOcr?.()
       ed.blankArea.removeEventListener('scroll', onScroll)
       watcher.disconnect()
-      listWatcher.disconnect()
       attrWatcher.disconnect()
       resizer?.disconnect()
     }

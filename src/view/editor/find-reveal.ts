@@ -1,7 +1,7 @@
 /**
- * 页内查找的临时揭示浮注：**不回流**地展示被 `+N`／计数徽章收起的当前命中。
+ * 页内查找的临时揭示浮注：**不回流**地展示被摘要档／多值截断收起的当前命中。
  *
- * 原有的可见项（标签前两枚、摘要属性行、多值 chip / 缩略图的可见窗口）一个都不动；
+ * 原有的可见项（摘要属性行、多值 chip / 缩略图的可见窗口）一个都不动；
  * 这层由 `position: fixed` 挂在 badge 旁，不参与任何 flex/行高/换行计算。
  * 只画当前命中，其余隐藏命中由 `data-find-hit` 在计数徽章上预告。
  */
@@ -10,7 +10,7 @@ export interface FindRevealSpec {
   label?: string
   matchStart: number
   matchEnd: number
-  kind: 'tag' | 'prop' | 'ocr'
+  kind: 'prop' | 'ocr'
 }
 
 export interface FindRevealOverlay {

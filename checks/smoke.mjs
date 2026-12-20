@@ -19111,14 +19111,13 @@ await check('T350 块标签字段三角在左侧、token 内无额外 gap；开�
 })
 
 /**
- * T126b｜**标签在正文末尾 inline 流动、最多画两枚 ＋ 计数**。
+ * T126b｜**标签在正文末尾 inline 流动、全部直出（不再 `+N` 折叠）**。
  *
- * 槽与 `.tx` 同处 `.blk-flow` 的行内流：标签紧跟文本末尾、随换行流动；>2 枚只画前 2 枚
- * ＋ 一枚 `+N`（点它列出被折叠的标签）——投影少画不少报。
- * 判据是**标签不占正文槽宽** ＋ **chip 与首行共中线**：
- * 换一种折叠写法（槽内换 grid／别的徽章类名）只要这两条成立就该绿。
+ * 槽与 `.tx` 同处 `.blk-flow` 的行内流：标签紧跟文本末尾、随换行流动；
+ * 7 枚标签全部可见、无计数徽章；视觉低调（无描边、12px、500）且与正文留 10px、
+ * chip 间隔 4px；第 3 枚声明字段后三角直接可用（不再藏在折叠列表里）。
  */
-await check('T126b 标签在正文末尾最多两枚＋计数：不占正文列宽', async () => {
+await check('T126b 标签在正文末尾全部直出、无 +N：低调样式、间距与字段三角', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -19151,170 +19150,89 @@ await check('T126b 标签在正文末尾最多两枚＋计数：不占正文列�
       const box = (el) => el?.getBoundingClientRect() ?? null
       const t = box(tx)
       const l = box(left)
+      const ts = tags ? getComputedStyle(tags) : null
       const chips = [...(tags?.querySelectorAll('.tag-chip[data-tag-id]') ?? [])].map((c) => {
         const b = c.getBoundingClientRect()
-        return { center: +((b.top + b.bottom) / 2).toFixed(1), text: c.textContent ?? '' }
+        const cs = getComputedStyle(c)
+        return {
+          text: c.textContent ?? '',
+          center: +((b.top + b.bottom) / 2).toFixed(1),
+          h: +b.height.toFixed(1),
+          fontSize: cs.fontSize,
+          fontWeight: cs.fontWeight,
+          borderTop: cs.borderTopWidth,
+          marginLeft: cs.marginInlineStart,
+          bg: cs.backgroundColor,
+        }
       })
-      const count = tags?.querySelector('.tag-count')
       return {
         txW: t ? +t.width.toFixed(1) : null,
         lineCenter: l ? +((l.top + l.bottom) / 2).toFixed(1) : null,
+        tagsDisplay: ts?.display ?? '',
+        tagsMarginLeft: ts ? Number.parseFloat(ts.marginInlineStart) : NaN,
+        hasCount: Boolean(tags?.querySelector('.tag-count')),
         chips,
-        count: count?.textContent ?? '',
       }
     }, blockId)
-
-  const baseGeom = await geom()
-  assert(baseGeom.txW !== null, '前置：正文槽要画出来')
 
   const suffix = Date.now().toString(36).slice(-3)
   const names = ['一', '二', '三', '四', '五', '六', '七'].map((c) => `测量${c}${suffix}`)
   const add = (name) =>
     page.evaluate(({ id, name }) => window.__qua.__editor.addTag(id, name), { id: blockId, name })
 
-  // 1 枚：正文末尾、与首行共中线
+  // 1 枚：正文末尾、与首行共中线、无描边低调样式
   await add(names[0])
   await page.waitForTimeout(140)
   const one = await geom()
-  assert(one.chips.length === 1 && one.count === '', `1 枚：只画一枚、不出计数：${JSON.stringify(one)}`)
+  assert(one.chips.length === 1 && !one.hasCount, `1 枚：直出且无计数：${JSON.stringify(one)}`)
   assert(Math.abs(one.chips[0].center - one.lineCenter) <= 0.6, `chip 应与首行共中线：${JSON.stringify(one)}`)
+  assert(one.tagsDisplay === 'inline' && one.tagsMarginLeft >= 10, `标签槽应在行内流且离正文留出间距：${JSON.stringify(one)}`)
+  assert(
+    one.chips[0].fontSize === '12px' &&
+      one.chips[0].fontWeight === '500' &&
+      one.chips[0].borderTop === '0px' &&
+      one.chips[0].bg !== 'rgba(0, 0, 0, 0)',
+    `chip 应低调（12px、500、无描边、非透明底）：${JSON.stringify(one.chips[0])}`,
+  )
 
-  // 2 枚：两枚都在、仍无计数
-  await add(names[1])
-  await page.waitForTimeout(140)
-  const two = await geom()
-  assert(two.chips.length === 2 && two.count === '', `2 枚：两枚都画、不出计数：${JSON.stringify(two)}`)
-
-  // 第 3、4 枚：只画前两枚 ＋ `+2`
-  await add(names[2])
-  await add(names[3])
-  await page.waitForTimeout(160)
-  const four = await geom()
-  assert(four.chips.length === 2, `4 枚：只画前两枚：${JSON.stringify(four)}`)
-  assert(four.count.includes('2'), `4 枚：计数徽章应报剩下的 2 枚：${JSON.stringify(four)}`)
-  assert(four.chips.every((c) => Math.abs(c.center - four.lineCenter) <= 0.6), `chip 仍应贴首行：${JSON.stringify(four)}`)
-
-  // 再加 3 枚（共 7）：计数变 `+5`，槽宽不变（同为一位数计数）⇒ 正文宽度不随 N 增长
-  await add(names[4])
-  await add(names[5])
-  await add(names[6])
-  await page.waitForTimeout(160)
+  // 7 枚：全部直出、按序排列、无 `+N` 计数，行内间隔 4px
+  for (const name of names.slice(1)) await add(name)
+  await page.waitForTimeout(200)
   const seven = await geom()
-  assert(seven.chips.length === 2, `7 枚：仍只画前两枚：${JSON.stringify(seven)}`)
-  assert(seven.count.includes('5'), `7 枚：计数徽章应报 5 枚：${JSON.stringify(seven)}`)
-  assert(Math.abs(seven.txW - four.txW) < 1, `正文宽度不该随标签数增长：4 枚 ${four.txW} → 7 枚 ${seven.txW}`)
+  assert(seven.chips.length === 7, `7 枚标签应全部画在行里：${JSON.stringify(seven.chips.map((c) => c.text))}`)
+  assert(
+    seven.chips.map((c) => c.text).join('|') === names.join('|'),
+    `标签顺序应与归属序一致：${JSON.stringify(seven.chips.map((c) => c.text))}`,
+  )
+  assert(!seven.hasCount, `不应再出现 +N 计数徽章：${JSON.stringify(seven)}`)
+  assert(seven.chips[0].marginLeft === '0px' && seven.chips[1].marginLeft === '4px', `chip 间应隔 4px：${JSON.stringify(seven.chips.slice(0, 2))}`)
+  assert(seven.chips.every((c) => c.h > 0 && c.h === seven.chips[0].h), `chip 框高应一致：${JSON.stringify(seven.chips.map((c) => c.h))}`)
 
-  // 给一枚隐藏标签声明一个字段：折叠展示后，配置属性的入口不能跟着消失
+  // 第 3 枚（原先会被折叠的）声明字段 ⇒ 三角直接在场，点开字段卡
   await page.evaluate(
     (name) => window.__qua.invoke('core.api/ensure-property', { label: '状态', kind: 'text', ownerTag: { name } }),
     names[2],
   )
   await page.waitForTimeout(200)
+  const third = await page.evaluate(({ id, name }) => {
+    const chip = [...document.querySelectorAll(`.blk[data-block-id="${id}"] .blk-tags .tag-chip[data-tag-id]`)].find(
+      (c) => (c.textContent ?? '').trim() === name,
+    )
+    return { present: Boolean(chip), caret: Boolean(chip?.querySelector('.tag-chip-caret')) }
+  }, { id: blockId, name: names[2] })
+  assert(third.present && third.caret, `第 3 枚标签应直接可见且带字段三角：${JSON.stringify(third)}`)
 
-  // 点计数徽章 ⇒ 浮层里是 5 枚与行内同形的 chip（第 3–7 枚）
-  await page.locator(`.blk[data-block-id="${blockId}"] .tag-count`).click()
-  await page.waitForTimeout(200)
-  const listed = await page.evaluate(() =>
-    [...document.querySelectorAll('.tag-list .tag-chip[data-tag-id]')].map((x) => ({
-      text: (x.textContent ?? '').trim(),
-      caret: Boolean(x.querySelector('.tag-chip-caret')),
-    })),
-  )
-  assert(listed.length === 5, `计数徽章应列出 5 枚隐藏标签：${JSON.stringify(listed)}`)
-  assert(listed.some((x) => x.text === names[2]) && listed.some((x) => x.text === names[6]), `列出的应是隐藏的标签：${JSON.stringify(listed)}`)
-  assert(listed.filter((x) => x.caret).length === 1 && listed.find((x) => x.text === names[2])?.caret === true, `声明了字段的标签在列表里也要有三角，且只有它有：${JSON.stringify(listed)}`)
-
-  // 折叠列表里的 chip 也能拖去别的块：落到另一行 ⇒ 目标块挂上这条归属，原块保留、列表不消失
-  const dragged = await page.evaluate(
-    ({ hostId, label }) => {
-      const chip = [...document.querySelectorAll('.tag-list .tag-chip[data-tag-id]')].find(
-        (c) => (c.textContent ?? '').trim() === label,
-      )
-      const targetRow = [...document.querySelectorAll('#editor .blk[data-block-id]')].find((r) => {
-        if (r.dataset.blockId === hostId) return false
-        const rect = r.getBoundingClientRect()
-        return rect.height > 0 && r.querySelector(':scope > .blk-flow > .tx')
-      })
-      if (!chip || !targetRow) return null
-      const tagId = chip.dataset.tagId
-      const targetId = targetRow.dataset.blockId
-      const rect = targetRow.getBoundingClientRect()
-      const dt = new DataTransfer()
-      const ev = (type) =>
-        new DragEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          dataTransfer: dt,
-          clientX: rect.left + 24,
-          clientY: rect.top + 1,
-        })
-      chip.dispatchEvent(ev('dragstart'))
-      targetRow.dispatchEvent(ev('dragover'))
-      targetRow.dispatchEvent(ev('drop'))
-      chip.dispatchEvent(ev('dragend'))
-      const src = window.__qua.__editor.store.find(hostId)?.props?._tags ?? []
-      const dst = window.__qua.__editor.store.find(targetId)?.props?._tags ?? []
-      return {
-        tagId,
-        targetId,
-        src: src.includes(tagId),
-        dst: dst.includes(tagId),
-        list: Boolean(document.querySelector('.tag-list')),
-      }
-    },
-    { hostId: blockId, label: names[4] },
-  )
-  assert(dragged, '应能找到折叠列表里的 chip 与另一条可见块行')
-  assert(dragged.src && dragged.dst, `从折叠列表拖标签到别的块应挂上归属且原块保留：${JSON.stringify(dragged)}`)
-  assert(dragged.list, `拖拽本身不该关掉列表：${JSON.stringify(dragged)}`)
-
-  // 点三角 ⇒ 字段卡（与行内 chip 同一个入口）；列表收起
-  await page.locator('.tag-list .tag-chip', { hasText: names[2] }).locator('.tag-chip-caret').click()
-  await page.waitForTimeout(250)
+  await page.locator(`.blk[data-block-id="${blockId}"] .blk-tags .tag-chip`, { hasText: names[2] }).locator('.tag-chip-caret').click()
+  await page.waitForTimeout(240)
   const fieldsCard = await page.evaluate(() => ({
-    list: Boolean(document.querySelector('.tag-list')),
     rows: document.querySelectorAll('.popover .prop-row[data-prop-id]').length,
     title: document.querySelector('.popover > h4')?.textContent ?? '',
-  }))
-  assert(!fieldsCard.list, `点三角后标签列表应收起：${JSON.stringify(fieldsCard)}`)
-  assert(fieldsCard.rows >= 1, `字段卡要列出这条标签的字段：${JSON.stringify(fieldsCard)}`)
-  assert(fieldsCard.title.includes(names[2]), `字段卡抬头应是这枚标签：${JSON.stringify(fieldsCard)}`)
-
-  // 关掉字段卡，重开列表，右键一枚 chip ⇒ 同一张原子菜单（摘归属可点、真的写回）
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(150)
-  await page.locator(`.blk[data-block-id="${blockId}"] .tag-count`).click()
-  await page.waitForTimeout(200)
-  await page.locator('.tag-list .tag-chip[data-tag-id]').first().click({ button: 'right' })
-  await page.waitForTimeout(200)
-  const menuOnList = await page.evaluate(() => ({
     list: Boolean(document.querySelector('.tag-list')),
-    menu: document.querySelectorAll('.layer-item').length,
   }))
-  assert(menuOnList.list && menuOnList.menu >= 1, `右键列表里的 chip 应出菜单且列表不消失：${JSON.stringify(menuOnList)}`)
-  const removeItem = page.locator('.layer-item', { hasText: '摘除标签' }).first()
-  assert((await removeItem.count()) === 1, '右键列表里的 chip 应出原子菜单（含「摘除标签」）')
-  await removeItem.click()
-  await page.waitForTimeout(250)
-  const leftTags = await page.evaluate(
-    (id) => (window.__qua.__editor.store.find(id)?.props?._tags ?? []).length,
-    blockId,
-  )
-  assert(leftTags === 6, `菜单里摘标签要真的写回归属：${leftTags}`)
-
-  // 重开列表，点一枚的名字 ⇒ 中心换成那个标签块（与 chip 同一条露面路由）
-  await page.locator(`.blk[data-block-id="${blockId}"] .tag-count`).click()
-  await page.waitForTimeout(200)
-  await page.locator('.tag-list .tag-chip[data-tag-id]', { hasText: names[3] }).click()
-  await page.waitForTimeout(250)
-  const openedName = await page.evaluate(() => {
-    const id = window.__qua.snapshot().activeId
-    return window.__qua.allBlocks().find((b) => b.id === id)?.aliases?.[0] ?? ''
-  })
-  assert(openedName === names[3], `点列表里的名字应打开那个标签块：${openedName} ≠ ${names[3]}`)
+  assert(fieldsCard.rows >= 1 && fieldsCard.title.includes(names[2]) && !fieldsCard.list, `点第 3 枚三角应直接开字段卡：${JSON.stringify(fieldsCard)}`)
 
   await ctx.close()
-  return `1/2 枚直出；4 枚画 2＋2、7 枚画 2＋5；+N 里与行内同形：可拖去别的块、三角配属性、右键开菜单不关列表、名字可打开；正文宽度 ${four.txW}px 不随枚数增长`
+  return `7 枚标签全部行内直出、无 +N；12px/500/无描边、正文间距 ≥10px、chip 间隔 4px；第 3 枚字段三角直接可用`
 })
 
 
@@ -57363,12 +57281,12 @@ await check('T538 pending 日期引用 hover 预览可编辑：hover 零写入�
 })
 
 /**
- * **T539：页内查找是持续工作层；+N 子层不拆它，Esc 逐层收，列表内高亮。**
+ * **T539：页内查找直接命中全部行内标签，不再有折叠列表特判。**
  *
- * 查找条与瞬时 popover 分槽：打开 +N 列表只叠一层，不改查询/计数/浮注/徽章命中态；
- * 列表可见时当前命中由列表 chip 承担（浮注让位），列表关闭浮注恢复。
+ * 4 枚标签全部住在正文末尾行内流：查找命中可见 chip、计数为 1/2、两处高亮都走
+ * 可见投影（find-in-page／current），没有 +N／tag-list 浮层、没有徽章命中态。
  */
-await check('T539 页内查找持续层：+N 列表不拆查找、列表内高亮、Esc 逐层收、焦点归还且切页清理', async () => {
+await check('T539 页内查找：全部标签可见并直接高亮，无 +N／列表特判', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const hostId = await page.evaluate(async () => {
@@ -57392,26 +57310,29 @@ await check('T539 页内查找持续层：+N 列表不拆查找、列表内高�
   })
   assert(hostId !== '', '前置：应建出带 4 枚标签的 T539 块')
 
+  const before = await page.evaluate((id) => {
+    const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const tags = row?.querySelector(':scope > .blk-flow > .blk-tags')
+    return {
+      chips: tags?.querySelectorAll(':scope > .tag-chip[data-tag-id]').length ?? 0,
+      count: Boolean(tags?.querySelector('.tag-count')),
+      list: Boolean(document.querySelector('.tag-list')),
+    }
+  }, hostId)
+  assert(before.chips === 4 && !before.count && !before.list, `4 枚标签应全部直出、无 +N/列表：${JSON.stringify(before)}`)
+
   const snap = () =>
     page.evaluate(() => {
-      const ov = document.querySelector('.find-reveal')
-      const hl = (key) =>
-        [...(CSS.highlights.get(key) ?? [])].map((r) => ({
-          text: r.toString(),
-          where: r.startContainer.parentElement?.closest('.tag-list, .find-reveal')?.className ?? '',
-        }))
+      const hl = (key) => [...(CSS.highlights.get(key) ?? [])].map((r) => r.toString())
       return {
         findBars: document.querySelectorAll('.find-bar').length,
         input: document.querySelector('.find-bar-input')?.value ?? null,
         count: document.querySelector('.find-bar-count')?.textContent ?? null,
-        overlay: ov && !ov.hidden ? ov.textContent : null,
+        overlay: Boolean(document.querySelector('.find-reveal')),
         hits: document.querySelectorAll('[data-find-hit]').length,
-        list: document.querySelectorAll('.tag-list').length,
-        listChips: [...document.querySelectorAll('.tag-list .tag-chip')].map((c) => c.textContent),
-        menu: document.querySelectorAll('.layer').length,
-        active: document.activeElement?.className ?? '',
-        cur: hl('find-in-page-current'),
+        list: Boolean(document.querySelector('.tag-list')),
         all: hl('find-in-page'),
+        cur: hl('find-in-page-current'),
       }
     })
 
@@ -57419,88 +57340,20 @@ await check('T539 页内查找持续层：+N 列表不拆查找、列表内高�
   await page.keyboard.press(kbd('mod+f'))
   await page.waitForSelector('.find-bar-input')
   await page.locator('.find-bar-input').fill('T539隐藏')
-  await page.waitForTimeout(140)
-  const initial = await snap()
-  assert(initial.findBars === 1 && initial.count === '1/2', `前缀命中应 1/2：${JSON.stringify(initial)}`)
-  assert(initial.overlay === 'T539隐藏共享甲' && initial.hits === 1, `初始浮注与徽章命中态应在：${JSON.stringify(initial)}`)
-  assert(initial.active === 'find-bar-input', `查找输入框应持焦点：${JSON.stringify(initial)}`)
-
-  await page.locator(`.blk[data-block-id="${hostId}"] .tag-count`).click()
-  await page.waitForSelector('.tag-list-popover .tag-list')
-  await page.waitForTimeout(120)
-  const opened = await snap()
-  assert(opened.findBars === 1 && opened.input === 'T539隐藏' && opened.count === '1/2', `打开 +N 不得拆查找：${JSON.stringify(opened)}`)
-  assert(opened.list === 1 && opened.listChips.length === 2 && opened.hits === 1, `+N 列表应列出 2 枚且保留徽章命中态：${JSON.stringify(opened)}`)
-  assert(opened.overlay === null, `列表展开时当前命中在列表里可见，浮注应让位：${JSON.stringify(opened)}`)
-  const listCur = opened.cur.filter((x) => x.where.includes('tag-list') && x.text === 'T539隐藏')
-  const listAll = opened.all.filter((x) => x.where.includes('tag-list') && x.text === 'T539隐藏')
-  assert(listCur.length === 1 && listAll.length === 1, `列表里当前命中走 current、其余走 all：${JSON.stringify(opened)}`)
-
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(150)
-  const closedList = await snap()
-  assert(closedList.list === 0 && closedList.findBars === 1 && closedList.input === 'T539隐藏' && closedList.count === '1/2', `Esc 第一下只关列表：${JSON.stringify(closedList)}`)
-  assert(closedList.overlay === 'T539隐藏共享甲' && closedList.hits === 1, `列表关闭后浮注与徽章命中态恢复：${JSON.stringify(closedList)}`)
-  assert(closedList.active === 'find-bar-input', `关列表后焦点回查找输入框：${JSON.stringify(closedList)}`)
-
-  await page.keyboard.press('End')
-  await page.keyboard.type('共享甲')
-  await page.waitForTimeout(150)
-  const typed = await snap()
-  assert(typed.input === 'T539隐藏共享甲' && typed.count === '1/1' && typed.overlay === 'T539隐藏共享甲', `焦点归位后可继续输入并更新匹配：${JSON.stringify(typed)}`)
+  await page.waitForTimeout(160)
+  const found = await snap()
+  assert(found.findBars === 1 && found.count === '1/2', `两枚匹配标签应计 1/2：${JSON.stringify(found)}`)
+  assert(found.all.length === 2 && found.all.every((x) => x === 'T539隐藏'), `两处匹配应直接高亮在可见 chip：${JSON.stringify(found)}`)
+  assert(found.cur.length === 1 && found.cur[0] === 'T539隐藏', `当前命中应高亮一枚可见 chip：${JSON.stringify(found)}`)
+  assert(!found.overlay && found.hits === 0 && !found.list, `全部可见时不应再出浮注／徽章命中／tag-list：${JSON.stringify(found)}`)
 
   await page.keyboard.press('Escape')
   await page.waitForTimeout(140)
-  const closedFind = await snap()
-  assert(closedFind.findBars === 0 && closedFind.overlay === null && closedFind.hits === 0 && closedFind.cur.length === 0, `Esc 第二下关闭查找并清理：${JSON.stringify(closedFind)}`)
-
-  await page.locator(`.blk[data-block-id="${hostId}"] > .blk-flow > .tx`).click()
-  await page.keyboard.press(kbd('mod+f'))
-  await page.waitForSelector('.find-bar-input')
-  await page.locator('.find-bar-input').fill('T539隐藏')
-  await page.waitForTimeout(130)
-  await page.locator(`.blk[data-block-id="${hostId}"] .tag-count`).click()
-  await page.waitForSelector('.tag-list-popover .tag-list')
-  await page.waitForTimeout(100)
-  await page.locator(`.blk[data-block-id="${hostId}"] > .blk-flow > .tx`).click()
-  await page.waitForTimeout(140)
-  const outside = await snap()
-  assert(outside.list === 0 && outside.findBars === 1 && outside.input === 'T539隐藏' && outside.overlay === 'T539隐藏共享甲', `外点只关列表、查找保持：${JSON.stringify(outside)}`)
-
-  await page.locator('.find-bar-input').click()
-  await page.keyboard.press('End')
-  await page.keyboard.type('共享乙')
-  await page.waitForTimeout(130)
-  const retyped = await snap()
-  assert(retyped.active === 'find-bar-input' && retyped.input === 'T539隐藏共享乙' && retyped.count === '1/1', `点输入框可继续输入：${JSON.stringify(retyped)}`)
-
-  await page.keyboard.press(kbd('mod+f'))
-  await page.waitForTimeout(90)
-  const again = await snap()
-  assert(again.findBars === 1 && again.input === 'T539隐藏共享乙' && again.active === 'find-bar-input', `再次 ⌘F 只聚焦现有查找条：${JSON.stringify(again)}`)
-
-  await page.locator(`.blk[data-block-id="${hostId}"] > .blk-flow > .tx`).click({ button: 'right' })
-  await page.waitForSelector('.layer')
-  await page.waitForTimeout(100)
-  const menu = await snap()
-  assert(menu.menu === 1 && menu.findBars === 1 && menu.overlay === 'T539隐藏共享乙', `行内菜单也不拆查找：${JSON.stringify(menu)}`)
-  await page.keyboard.press('Escape')
-  await page.waitForTimeout(130)
-  const menuClosed = await snap()
-  assert(menuClosed.menu === 0 && menuClosed.findBars === 1 && menuClosed.active === 'find-bar-input', `Esc 只关菜单并归还焦点：${JSON.stringify(menuClosed)}`)
-
-  await page.locator('.find-bar-input').fill('T539隐藏')
-  await page.waitForTimeout(120)
-  await page.locator(`.blk[data-block-id="${hostId}"] .tag-count`).click()
-  await page.waitForSelector('.tag-list-popover .tag-list')
-  await page.waitForTimeout(100)
-  await page.locator('.tag-list .tag-chip', { hasText: 'T539隐藏共享甲' }).click()
-  await page.waitForTimeout(320)
-  const navigated = await snap()
-  assert(navigated.findBars === 0 && navigated.overlay === null && navigated.hits === 0 && navigated.list === 0, `标签点击导航后旧查找/浮注/命中态应清理：${JSON.stringify(navigated)}`)
+  const closed = await snap()
+  assert(closed.findBars === 0 && closed.all.length === 0 && closed.cur.length === 0, `Esc 关闭查找并清理高亮：${JSON.stringify(closed)}`)
 
   await ctx.close()
-  return `+N 与菜单不拆查找；列表内 current/all 高亮且浮注让位；Esc 逐层收、焦点归位；切页清理`
+  return '4 枚标签全部直出；⌘F 命中 2 个可见 chip 直接高亮，无 +N 列表／浮注／徽章特判；Esc 清理'
 })
 
 /**
