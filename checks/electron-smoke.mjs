@@ -2900,6 +2900,128 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
   return `${results.join('；')}；控件条高度固定 42 DIP`
 })
 
+/* ═══════════════════════════════════════════════════ E18d 第二行抬头不随页面缩放变大 */
+
+await check('E18d 页面缩放：第二行抬头右侧按钮/图标不超出顶栏同类按钮、宽度跟随正文 measure、面包屑不被遮挡', async () => {
+  const { app, page } = await launch('center-head-zoom')
+  const setZoom = (factor) =>
+    app.evaluate(({ BrowserWindow }, f) => {
+      BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(f)
+    }, factor)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.loadState('seed'))
+  await page.waitForSelector('#editor .blk[data-depth="1"]', { timeout: 8000 })
+  await page.waitForFunction(() => !document.getElementById('center-head')?.hidden, null, { timeout: 5000 })
+  // 收起两侧槽腾出中心宽度，保证缩到 175% 时路径也放得下（测的是缩放不放大/不遮挡，不是窄屏让位）
+  for (const id of ['dock-left-collapse', 'dock-right-collapse']) {
+    const was = await page.getAttribute(`#${id}`, 'aria-expanded')
+    if (was === 'true') {
+      await page.click(`#${id}`)
+      await page.waitForTimeout(250)
+    }
+  }
+  const childId = await page.evaluate(() => document.querySelector('#editor .blk[data-depth="1"]')?.dataset.blockId ?? null)
+  assert(childId, '前置：seed 里应有子块用来显示面包屑')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), childId)
+  await page.waitForFunction(() => {
+    const t = document.getElementById('crumbs-trail')
+    return Boolean(t && !t.hidden && getComputedStyle(t).display !== 'none' && t.querySelector('.crumb'))
+  }, null, { timeout: 3000 })
+
+  const readState = (factor) =>
+    page.evaluate((z) => {
+      const phys = (el) => {
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { l: r.left * z, r: r.right * z, t: r.top * z, b: r.bottom * z, w: r.width * z, h: r.height * z }
+      }
+      const head = document.getElementById('center-head')
+      const filter = document.getElementById('center-filter')
+      const toggle = document.getElementById('assistant-toggle')
+      const trail = document.getElementById('crumbs-trail')
+      const pins = document.getElementById('topbar-pins')
+      const topBtn = document.getElementById('dock-right-collapse')
+      const topIcons = [...document.querySelectorAll('#topbar .ico')]
+        .map((el) => phys(el))
+        .filter((r) => r && r.w > 0 && r.h > 0)
+      const centerBtns = [...document.querySelectorAll('#center-head .topbar-btn, #center-head .center-filter')]
+        .filter((el) => el.getClientRects().length > 0)
+        .map((el) => phys(el))
+      const centerIcons = [...document.querySelectorAll('#center-head .ico')]
+        .map((el) => phys(el))
+        .filter((r) => r && r.w > 0 && r.h > 0)
+      return {
+        head: phys(head),
+        doc: phys(document.getElementById('doc')),
+        scroll: phys(document.getElementById('scroll')),
+        gutter: (() => {
+          const s = document.getElementById('scroll')
+          return s ? (s.offsetWidth - s.clientWidth) * z : 0
+        })(),
+        trail: trail && !trail.hidden && getComputedStyle(trail).display !== 'none' ? phys(trail) : null,
+        pins: phys(pins),
+        filter: filter && !filter.hidden ? phys(filter) : null,
+        toggle: toggle && !toggle.hidden ? phys(toggle) : null,
+        topBtn: phys(topBtn),
+        topIconMax: Math.max(...topIcons.map((r) => Math.max(r.w, r.h))),
+        centerBtns,
+        centerIcons,
+        hasToggle: Boolean(toggle && !toggle.hidden),
+      }
+    }, factor)
+
+  const results = []
+  for (const [factor, label] of [
+    [1.75, '放大 175%'],
+    [1.5, '放大 150%'],
+    [0.5, '缩小 50%'],
+    [1, '复位 100%'],
+  ]) {
+    await setZoom(factor)
+    await page.waitForTimeout(120)
+    const s = await readState(factor)
+    const bad = []
+    if (!s.topBtn || s.topBtn.w < 1) bad.push('顶栏基准按钮缺失')
+    if (!s.head) bad.push('第二行抬头缺失')
+    if (!s.filter) bad.push('当前屏漏斗按钮不可见')
+    if (!s.hasToggle) bad.push('助手入口按钮不可见')
+    if (s.head && s.doc && Math.abs(s.head.w - s.doc.w) > s.gutter + 1.5) {
+      bad.push(`抬头宽=${s.head.w.toFixed(2)}≠正文宽${s.doc.w.toFixed(2)}（滚动条沟=${s.gutter.toFixed(2)}）`)
+    }
+    if (s.topBtn) {
+      for (const b of s.centerBtns) {
+        if (b.w > s.topBtn.w + 0.75 || b.h > s.topBtn.h + 0.75) {
+          bad.push(`第二行按钮=${b.w.toFixed(2)}×${b.h.toFixed(2)}超出顶栏按钮${s.topBtn.w.toFixed(2)}×${s.topBtn.h.toFixed(2)}`)
+          break
+        }
+      }
+    }
+    for (const r of s.centerIcons) {
+      if (r.w > s.topIconMax + 0.6 || r.h > s.topIconMax + 0.6) {
+        bad.push(`第二行图标=${r.w.toFixed(2)}×${r.h.toFixed(2)}超出顶栏图标${s.topIconMax.toFixed(2)}`)
+        break
+      }
+    }
+    const rightEdges = [s.toggle, s.filter].filter(Boolean)
+    if (rightEdges.length > 0 && s.head) {
+      const firstRight = Math.min(...rightEdges.map((r) => r.l))
+      if (s.trail && s.trail.r > firstRight + 0.5) {
+        bad.push(`面包屑右缘=${s.trail.r.toFixed(2)}被右侧按钮盖住（按钮左缘=${firstRight.toFixed(2)}）`)
+      }
+      if (s.pins && s.pins.r > firstRight + 0.5) bad.push(`命令条右缘=${s.pins.r.toFixed(2)}越过右侧按钮左缘=${firstRight.toFixed(2)}`)
+      for (const r of rightEdges) {
+        if (r.r > s.head.r + 0.5) bad.push(`右侧按钮右缘=${r.r.toFixed(2)}超出抬头右缘=${s.head.r.toFixed(2)}`)
+      }
+    }
+    assert(bad.length === 0, `${label} 后第二行抬头缩放应保持顶栏同档尺寸且不挡面包屑：${bad.join('；')}；实测 ${JSON.stringify(s)}`)
+    results.push(
+      `${factor}→抬头按钮${s.centerBtns[0]?.w.toFixed(1)}DIP/图标${s.centerIcons[0]?.w.toFixed(1)}DIP/抬头宽${s.head.w.toFixed(1)}DIP=正文${s.doc.w.toFixed(1)}DIP`,
+    )
+  }
+  await app.close()
+  return results.join('；')
+})
+
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */
 
 await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不会复活', async () => {
