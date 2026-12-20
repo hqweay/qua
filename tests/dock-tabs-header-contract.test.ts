@@ -17,7 +17,7 @@ test('侧槽胶囊页签：前置图标＋单行标题，不做悬停关闭键�
   assert.match(tabs, /icon\.className = 'dock-tab-icon'/, '前置图标节点')
   assert.match(tabs, /el\.append\(icon, title\)/, '页签只有内容图标与标题，不画关闭键')
   assert.doesNotMatch(tabs, /dock-tab-close|dock-tab-lead|iconButton\('dock-tab-close'/, '不再造关闭 × 与悬停换位外壳')
-  assert.match(tabs, /renderIcon\(icon, tab\.icon, 'file-text', 'sm'\)/, '页签图标来自派生模型')
+  assert.match(tabs, /renderIcon\(icon, tab\.icon, 'file-text'\)/, '页签图标来自派生模型，走默认的 md 档（与菜单行同层级）')
   assert.match(
     tabs,
     /tabEl\.addEventListener\('contextmenu', \(e\) => \{[\s\S]*?e\.preventDefault\(\)[\s\S]*?handlers\.openMenu\(id, tabEl\)/,
@@ -32,7 +32,7 @@ test('侧槽胶囊页签：前置图标＋单行标题，不做悬停关闭键�
   assert.match(slots, /\.dock-tab \{[\s\S]*?border-radius: var\(--ui-radius-pill\);/, '页签是圆角胶囊')
   assert.match(slots, /\.dock-tab\[data-active='1'\] \{[\s\S]*?background: var\(--ui-accent-soft\);[^}]*color: var\(--ui-accent\);/, '激活态实底强调色')
   assert.match(slots, /\.dock-tab:hover \{[\s\S]*?background: var\(--ui-bg-hover\);/, '悬停轻反馈')
-  assert.match(slots, /\.dock-tab-icon \{[\s\S]*?width: 18px;[\s\S]*?height: 18px;/, '前置图标是常驻内容格')
+  assert.match(slots, /\.dock-tab-icon \{[\s\S]*?width: var\(--ui-icon-md\);[\s\S]*?height: var\(--ui-icon-md\);/, '前置图标槽＝图标本档（md 方槽，与菜单行同层级）')
   assert.doesNotMatch(slots, /\.dock-tab-close|\.dock-tab-lead|data-closable/, '不再有悬停切换关闭 × 的节点与规则')
   assert.match(slots, /\.dock-tab-add \{[\s\S]*?border-radius: var\(--ui-radius-pill\);/, '`+` 与胶囊页签同族')
   assert.match(slots, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.dock-tab,[\s\S]*?\.dock-tab-add,[\s\S]*?\.dock-launcher-item[\s\S]*?transition: none;/, '减动效时页签过渡关掉')
@@ -73,7 +73,7 @@ test('侧槽页签配置图标：菜单入口复用统一图标选择器，配�
   assert.match(model, /customIcon: boolean[\s\S]*?export interface SlotTabSource \{[\s\S]*?icon\?: string/, '纯模型区分显式图标与内容派生')
   assert.match(model, /icon: custom !== '' \? custom : dockTabIcon\(tab\.cards, resolveCardIcon\)/, '显式图标优先，空串回落派生')
   assert.match(prefs, /const icon = typeof o\.icon === 'string' \? o\.icon\.trim\(\) : ''[\s\S]*?\.\.\.\(icon !== '' \? \{ icon \} : \{\}\)/, '归一保留非空图标、缺省不写死字段')
-  assert.match(tabs, /icon\.dataset\.icon !== tab\.icon[\s\S]*?renderIcon\(icon, tab\.icon, 'file-text', 'sm'\)/, '页签图标仍由同一份模型驱动重画')
+  assert.match(tabs, /icon\.dataset\.icon !== tab\.icon[\s\S]*?renderIcon\(icon, tab\.icon, 'file-text'\)/, '页签图标仍由同一份模型驱动重画')
   assert.match(
     docks,
     /function setTabIcon\(side: 'left' \| 'right', id: string, icon: string\): void \{[\s\S]*?if \(next === ''\) delete tab\.icon[\s\S]*?else tab\.icon = next[\s\S]*?saveTabState\(\)/,

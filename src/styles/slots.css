@@ -554,8 +554,10 @@ body[data-dock-resizing='1'] * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  /* 固定图标槽宽：emoji/字面文本与 SVG 混用时页名仍然对齐 */
-  width: var(--ui-icon-lg);
+  /* 图标槽与菜单行前图标同档（md）：emoji/字面文本与 SVG 混用时页名仍然对齐，
+     同层级的行前图标在全界面同一个内缩 */
+  width: var(--ui-icon-md);
+  height: var(--ui-icon-md);
 }
 /* 单行省略 ＋ 占满剩余宽度 */
 .page-item .p-title {
@@ -1213,7 +1215,8 @@ button.ghost.wide {
   min-width: 44px;
   max-width: 132px;
   height: 24px;
-  padding: 0 var(--ui-gap-3) 0 3px;
+  /* 前置图标是 16 方槽，内缩取行前图标那一档：与页列表、菜单行的图标左缘对齐 */
+  padding: 0 var(--ui-gap-3);
   border: 0;
   border-radius: var(--ui-radius-pill);
   background: transparent;
@@ -1264,8 +1267,9 @@ button.ghost.wide {
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
+  /* 图标槽＝图标本档（md）：与菜单行、页列表的行前图标同尺寸同轴 */
+  width: var(--ui-icon-md);
+  height: var(--ui-icon-md);
   color: currentColor;
   pointer-events: none;
 }

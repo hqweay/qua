@@ -2800,7 +2800,8 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
         envW,
         gap4: num('--ui-gap-4', 10),
         btnSize: num('--ui-topbar-btn', 32),
-        iconToken: num('--ui-icon-topbar', 20),
+        // 顶栏图标不另开一档：与侧栏、菜单的同层级图标一样走 md（同层级三处同尺寸）
+        iconToken: num('--ui-icon-md', 16),
         barPhysicalH: barRect.height * z,
         barPhysicalW: barRect.width * z,
         barPhysicalX: barRect.left * z,

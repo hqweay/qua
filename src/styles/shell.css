@@ -386,14 +386,14 @@ body[data-menu-open='1'] #topbar {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
-/* 顶栏图标走独立的统一档（--ui-icon-topbar）：入口条与左右槽抬头按钮同尺寸 */
-#topbar .ico {
-  inline-size: var(--ui-icon-topbar);
-  block-size: var(--ui-icon-topbar);
-}
+/*
+ * 图标三档（--ui-icon-sm|md|lg）是唯一尺寸源：`#topbar` 不整面覆盖 `.ico` 档位，
+ * 否则同一层级（按钮 / 页签前 / 菜单行）的图标在工具栏是 20px、在侧栏与菜单是 16px。
+ * 第二行编辑器抬头 `#center-head` 保持抬头档 20px（与 lg 同值）：它不在这次统一里。
+ */
 #center-head .ico {
-  inline-size: var(--ui-icon-topbar);
-  block-size: var(--ui-icon-topbar);
+  inline-size: var(--ui-icon-lg);
+  block-size: var(--ui-icon-lg);
 }
 /* 顶栏左区的固定槽开关：展开态略深一档（与第一行右槽开关同一条） */
 #topbar .dock-toggle[aria-expanded='true'] {

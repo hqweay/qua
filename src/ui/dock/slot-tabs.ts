@@ -86,7 +86,7 @@ function iconButton(className: string, label: string, icon: string, fallback: 'p
   btn.className = className
   btn.dataset.tip = label
   btn.setAttribute('aria-label', label)
-  renderIcon(btn, icon, fallback, 'sm')
+  renderIcon(btn, icon, fallback)
   return btn
 }
 
@@ -208,7 +208,7 @@ function paintTab(el: HTMLElement, tab: SlotTabModel, ordinal?: number): void {
   if (el.dataset.tip !== tip) el.dataset.tip = tip
   const icon = el.querySelector<HTMLElement>(':scope > .dock-tab-icon')
   if (icon && icon.dataset.icon !== tab.icon) {
-    renderIcon(icon, tab.icon, 'file-text', 'sm')
+    renderIcon(icon, tab.icon, 'file-text')
   }
   const title = el.querySelector<HTMLElement>(':scope > .dock-tab-title')
   if (title) {
