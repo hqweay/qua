@@ -203,6 +203,8 @@ export interface MenuRow {
   args?: unknown
   keyHint?: string
   disabled?: boolean
+  /** 危险动作（删除等）：危险色呈现，与禁用项灰态区分 */
+  danger?: boolean
 }
 
 /**

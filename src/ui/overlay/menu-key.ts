@@ -14,6 +14,32 @@ export interface MenuKeyEvent {
   shiftKey?: boolean
 }
 
+/** 菜单导航只看「这一行能不能选」；行数据本身不进这一层（纯判断可单测） */
+export interface MenuNavRow {
+  disabled?: boolean
+}
+
+/** 第一行可选项；全是禁用项时退回 0（调用方仍会用 disabled 拦住执行） */
+export function firstEnabledIndex(rows: readonly MenuNavRow[]): number {
+  const i = rows.findIndex((r) => !r.disabled)
+  return i >= 0 ? i : 0
+}
+
+/**
+ * 方向键在启用行之间循环移动：跳过禁用项，绝不把选中态停在点不动的行上。
+ * 没有启用行时返回 -1（调用方原地不动）。
+ */
+export function stepEnabledIndex(rows: readonly MenuNavRow[], from: number, delta: number): number {
+  const n = rows.length
+  if (n === 0 || rows.every((r) => r.disabled)) return -1
+  let i = from
+  for (let step = 0; step < n; step++) {
+    i = (i + (delta >= 0 ? 1 : -1) + n) % n
+    if (!rows[i]?.disabled) return i
+  }
+  return -1
+}
+
 export function menuKeyAction(e: MenuKeyEvent): MenuKeyAction {
   /**
    * **组合期的键归输入法**，不管菜单开着没有。

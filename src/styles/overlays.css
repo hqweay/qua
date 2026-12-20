@@ -176,6 +176,21 @@
   opacity: var(--ui-faint);
   cursor: default;
 }
+/* 危险项（删除等）与禁用项分家：危险是红字红底、仍可点；禁用是中性灰、点不动 */
+.layer-item[data-danger='1'] .layer-ico,
+.layer-item[data-danger='1'] .layer-label {
+  color: var(--ui-danger);
+}
+.layer-item[data-danger='1'][data-active='1'] {
+  background: var(--ui-danger-soft);
+}
+.layer-item[disabled] .layer-ico,
+.layer-item[disabled] .layer-label {
+  color: var(--ui-text);
+}
+.layer-item[disabled][data-active='1'] {
+  background: transparent;
+}
 .layer-ico {
   width: var(--ui-icon-md);
   display: inline-flex;

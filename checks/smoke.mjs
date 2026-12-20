@@ -4667,8 +4667,13 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
   // 级联：Esc 先退子菜单、再 Esc 才关整张菜单
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
+  assert(
+    (await page.locator('.layer-sub').count()) === 0 && (await page.locator('.layer:not(.layer-sub)').count()) === 1,
+    'Esc 第一下只退子菜单，父层仍在',
+  )
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
+  assert((await page.locator('.layer').count()) === 0, 'Esc 第二下才关整张菜单')
   // 重开块菜单，后续断言基于顶层行
   await page.evaluate(() => {
     const el = document.querySelector('.blk .handle')
@@ -59059,6 +59064,157 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
   assert(new Set(icons).size === new Set(fixture.expected).size, `不同类型应保留不同图标：${JSON.stringify(icons)}`)
   await ctx.close()
   return `${tabs.length} 张页签逐张核对：页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学、标签/日记/查询/定义/任务 checkbox/自动化/露面/借脸；data-icon、SVG class 与可见前部图标一致，普通块不再落 file`
+})
+
+await check('T559 块菜单：按命令分组、危险与禁用区分、边缘定位、多选目标、Esc 退出', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const a = ed.insert.insertBlockAfter(rootId, 'AAAA')
+    const b = ed.insert.insertBlockAfter(a, 'BBBB')
+    const c = ed.insert.insertBlockAfter(b, 'CCCC')
+    return { a, b, c }
+  })
+  assert(ids.a && ids.b && ids.c, `前置：三块要建出来：${JSON.stringify(ids)}`)
+  await page.waitForFunction(
+    (list) => list.every((id) => document.querySelector(`.blk[data-block-id="${id}"]`)),
+    [ids.a, ids.b, ids.c],
+    { timeout: 3000 },
+  )
+
+  // ① 分组与危险：组标题按命令组序排列，删除是唯一危险行
+  const menuInfo = await page.evaluate(async (bid) => {
+    window.__qua.focusBlock(bid, 0)
+    const el = document.querySelector(`.blk[data-block-id="${bid}"] .handle`)
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await new Promise((r) => setTimeout(r, 80))
+    const rows = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')]
+    const out = {
+      groups: [...document.querySelectorAll('.layer:not(.layer-sub) .layer-group')].map((e) => e.textContent ?? ''),
+      danger: rows.filter((e) => e.dataset.danger === '1').map((e) => e.querySelector('.layer-label')?.textContent ?? ''),
+      labels: rows.map((e) => e.querySelector('.layer-label')?.textContent ?? ''),
+    }
+    window.__qua.invoke('core.layer/close')
+    return out
+  }, ids.a)
+  const groupOrder = ['基础', '结构', '视图与导航', '删除']
+  const at = groupOrder.map((g) => menuInfo.groups.indexOf(g))
+  assert(
+    at.every((i) => i >= 0) && at.every((v, i) => i === 0 || v > at[i - 1]),
+    `块菜单组序应按命令组排列：${JSON.stringify(menuInfo.groups)}`,
+  )
+  assert(
+    menuInfo.danger.length === 1 && menuInfo.danger[0].includes('删除'),
+    `删除行应唯一标危险：${JSON.stringify(menuInfo)}`,
+  )
+  await page.waitForTimeout(60)
+
+  // ② 禁用项：段落块的文档模式行不可用；初始选中与方向键都不停在禁用行
+  await page.evaluate((bid) => window.__qua.invoke('core.block/set-style', { blockId: bid, style: 'p' }), ids.a)
+  const disabledInfo = await page.evaluate(async (bid) => {
+    window.__qua.focusBlock(bid, 0)
+    const el = document.querySelector(`.blk[data-block-id="${bid}"] .handle`)
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await new Promise((r) => setTimeout(r, 80))
+    const rows = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')]
+    const active = rows.find((e) => e.dataset.active === '1')
+    return {
+      disabledLabels: rows.filter((e) => e.disabled).map((e) => e.querySelector('.layer-label')?.textContent ?? ''),
+      activeDisabled: active?.disabled === true,
+    }
+  }, ids.a)
+  assert(disabledInfo.disabledLabels.length > 0, `前置：段落块应有禁用行：${JSON.stringify(disabledInfo)}`)
+  assert(disabledInfo.activeDisabled === false, `初始选中不许落在禁用行：${JSON.stringify(disabledInfo)}`)
+  const seenActive = new Set()
+  for (let i = 0; i < 24; i++) {
+    await page.keyboard.press('ArrowDown')
+    const cur = await page.evaluate(() => {
+      const active = document.querySelector('.layer:not(.layer-sub) .layer-item[data-active="1"]')
+      return { label: active?.querySelector('.layer-label')?.textContent ?? '', disabled: active?.disabled === true }
+    })
+    seenActive.add(cur.label)
+    assert(!cur.disabled, `方向键不应停在禁用行上：${JSON.stringify(cur)}`)
+  }
+  assert(seenActive.size > 1, `方向键应移到别的行：${JSON.stringify([...seenActive])}`)
+  // Esc 退出：关单后页面不残留菜单
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(80)
+  assert((await page.locator('.layer').count()) === 0, 'Esc 应关掉块菜单')
+
+  // ③ 边缘定位：末尾块贴视口底边打开菜单，浮层仍完整留在视口内
+  const edge = await page.evaluate(async (bid) => {
+    const el = document.querySelector(`.blk[data-block-id="${bid}"] .handle`)
+    el.scrollIntoView({ block: 'end' })
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const r = el.getBoundingClientRect()
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await new Promise((r) => setTimeout(r, 80))
+    const box = document.querySelector('.layer:not(.layer-sub)')?.getBoundingClientRect()
+    const out = {
+      anchorBottom: Math.round(r.bottom),
+      vh: window.innerHeight,
+      vw: window.innerWidth,
+      box: box ? { left: box.left, top: box.top, right: box.right, bottom: box.bottom } : null,
+    }
+    window.__qua.invoke('core.layer/close')
+    return out
+  }, ids.c)
+  assert(edge.box !== null, `前置：边缘菜单应打开：${JSON.stringify(edge)}`)
+  assert(
+    edge.box.left >= 0 && edge.box.top >= 0 && edge.box.right <= edge.vw && edge.box.bottom <= edge.vh,
+    `块菜单不得越出视口：${JSON.stringify(edge)}`,
+  )
+  await page.waitForTimeout(60)
+
+  // ④ 多选目标：块选区右键仍保留整组，菜单「复制块」克隆整组而不是被右键那一块
+  const gutter = async (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"]`).getBoundingClientRect()
+      return { x: r.left + 4, y: r.top + r.height / 2 }
+    }, id)
+  const [ga, gc] = await Promise.all([gutter(ids.a), gutter(ids.c)])
+  await page.mouse.move(ga.x, ga.y)
+  await page.mouse.down()
+  await page.mouse.move(gc.x, gc.y, { steps: 8 })
+  await page.mouse.up()
+  const selBefore = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(selBefore === 3, `前置：左侧拖选应选中 3 块：${selBefore}`)
+  await page.evaluate(() => window.__qua.invoke('core.layer/close'))
+  const bHandle = await page.evaluate((id) => {
+    const r = document.querySelector(`.blk[data-block-id="${id}"] .handle`).getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, ids.b)
+  await page.mouse.click(bHandle.x, bHandle.y, { button: 'right' })
+  await page.waitForTimeout(80)
+  const selAfterOpen = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(selAfterOpen === 3, `右键选区内块标不应清掉块选区：${selAfterOpen}`)
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')].find(
+      (el) => el.querySelector('.layer-label')?.textContent === '复制',
+    )
+    row?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(120)
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.layer-sub .layer-item')].find(
+      (el) => el.querySelector('.layer-label')?.textContent === '复制块',
+    )
+    row?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(120)
+  const counts = await page.evaluate(() => {
+    const texts = window.__qua.blocks().map((b) => b.text)
+    return { A: texts.filter((t) => t === 'AAAA').length, B: texts.filter((t) => t === 'BBBB').length, C: texts.filter((t) => t === 'CCCC').length }
+  })
+  assert(
+    counts.A === 2 && counts.B === 2 && counts.C === 2,
+    `多选菜单「复制块」应克隆整组：${JSON.stringify(counts)}`,
+  )
+  await ctx.close()
+  return `组序 ${menuInfo.groups.join('/')}；危险仅删除；禁用 ${disabledInfo.disabledLabels.length} 行被方向键跳过；底边菜单留在视口；三选克隆成 6 块；Esc 关单`
 })
 
 const known = results.filter((r) => !r.ok && r.known)
