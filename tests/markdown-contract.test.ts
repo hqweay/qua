@@ -13,9 +13,9 @@ import { decodeMarkdown, type MdInline } from '../src/core/markdown/decode.ts'
 import { blocksOfParsed } from '../src/core/markdown/build.ts'
 import { markdownDocumentOf, markdownInlineOf, markdownOutlineOf, markdownOutlineOfRoots } from '../src/core/markdown/render.ts'
 import { blockTypeOf, mkBlock, styleOf, type Block } from '../src/core/model/model.ts'
-import { plainText, textRuns } from '../src/core/model/runs.ts'
-import { QUOTE_TYPE } from '../src/core/model/types.ts'
-import { checklistCheckedOf, isChecklistBlock } from '../src/core/props/props.ts'
+import { plainText, textRuns, type Marks, type Run } from '../src/core/model/runs.ts'
+import { CODE_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
+import { checklistCheckedOf, isChecklistBlock, OWN_PROPS_PROP, TODO_CHECK_PROP_ID } from '../src/core/props/props.ts'
 
 const noFind = () => undefined
 const forestOf = (md: string): Block[] => blocksOfParsed(parseMarkdown(md).blocks, { find: noFind })
@@ -98,7 +98,7 @@ test('开关保真（模板字面面）：硬换行、段尾、列表项与 EOF 
 
 test('视觉空块出口就是空块：空白/制表/零宽正文不落成 &#x20; 等字符引用', () => {
   const outline = (b: Block): string => markdownOutlineOfRoots([b], { find: noFind })
-  for (const content of [' ', '  ', '\t', '\n', '\u200b', '\u00a0']) {
+  for (const content of [' ', '  ', '\t', '\n', '\u200b', '\u00a0', '\u3000']) {
     assert.equal(outline(mkBlock(content)), '-', `空块 ${JSON.stringify(content)} 不该带出字符引用`)
     assert.equal(outline(mkBlock(content, { props: { _style: 'p' } })), '', '段落空块出口为空')
     assert.equal(outline(mkBlock(content, { props: { _style: 'h' } })), '#', '标题空块只留井号')
@@ -106,7 +106,7 @@ test('视觉空块出口就是空块：空白/制表/零宽正文不落成 &#x20
   const bold = mkBlock([{ t: 'text', v: ' ', marks: { bold: true } }])
   assert.equal(outline(bold), '-', '只有空白加格式的块也是空块，不留空格式包层')
   assert.equal(markdownInlineOf(textRuns(' ')), '', '行内出口同一口径')
-  // 行内代码是可见记号（反引号包着空格），不是空块：规范例句 `&#9;`/代码段空白仍要往返保真
+  // 行内代码是可见记号（反引号包着空格），不是空块，里面的空白是内容
   const code = mkBlock([{ t: 'text', v: ' ', marks: { code: true } }])
   assert.equal(outline(code), '- ` `')
 })
@@ -114,6 +114,95 @@ test('视觉空块出口就是空块：空白/制表/零宽正文不落成 &#x20
 test('块是一行：文本 run 里混进的换行按空格压平，不切行也不出 &#xA;', () => {
   assert.equal(markdownOutlineOfRoots([mkBlock('a\n\nb')], { find: noFind }), '- a  b')
   assert.equal(markdownOutlineOfRoots([mkBlock('a\r\nb')], { find: noFind }), '- a b')
+})
+
+test('待办项出口：空待办只写记号，不补 GFM 占位空格（不出 &#x20;）', () => {
+  const checklist = (content: string, checked: boolean): Block =>
+    mkBlock(content, {
+      props: { [OWN_PROPS_PROP]: [TODO_CHECK_PROP_ID], ...(checked ? { [TODO_CHECK_PROP_ID]: true } : {}) },
+    })
+  const outline = (b: Block): string => markdownOutlineOfRoots([b], { find: noFind })
+  assert.equal(outline(checklist('', false)), '- [ ]')
+  assert.equal(outline(checklist('', true)), '- [x]')
+  assert.equal(outline(checklist(' ', false)), '- [ ]')
+  assert.equal(outline(checklist('  ', true)), '- [x]')
+  assert.equal(outline(checklist('任务 ', true)), '- [x] 任务')
+  assert.equal(outline(checklist(' 任务', false)), '- [ ] 任务')
+  const page = mkBlock('', { props: { _aliases: ['页面'], _lists: ['page'] } })
+  page.children = [checklist('', false)]
+  assert.equal(markdownDocumentOf(page), '# 页面\n\n- [ ]')
+})
+
+test('格式包层边界空白移到包层外：强调不紧贴空白，邻字不被编码', () => {
+  const outline = (runs: Run[]): string => markdownOutlineOfRoots([mkBlock(runs)], { find: noFind })
+  assert.equal(outline([...textRuns('a'), { t: 'text', v: ' b', marks: { bold: true } }]), '- a **b**')
+  assert.equal(outline([{ t: 'text', v: 'a ', marks: { bold: true } }, ...textRuns('b')]), '- **a** b')
+  assert.equal(
+    outline([...textRuns('x'), { t: 'text', v: ' y ', marks: { italic: true } }, ...textRuns('z')]),
+    '- x *y* z',
+  )
+  assert.equal(outline([{ t: 'text', v: ' a', marks: { bold: true } }]), '- **a**')
+  assert.equal(outline([{ t: 'text', v: ' a ', marks: { bold: true, underline: true } }]), '- <u>**a**</u>')
+  assert.equal(outline([{ t: 'text', v: ' a', marks: { code: true } }]), '- ` a`', '行内代码里的空白保留')
+  const heading = mkBlock([{ t: 'text', v: ' a', marks: { bold: true } }], { props: { _style: 'h' } })
+  assert.equal(markdownOutlineOfRoots([heading], { find: noFind }), '# **a**')
+  // 连续持有同一记号的 run 合成一层包层：嵌套粗体的内部空格留在强调里是合法的
+  const nested: Run[] = [
+    { t: 'text', v: 'bold ', marks: { bold: true } },
+    { t: 'text', v: 'nested', marks: { bold: true, italic: true } },
+    { t: 'text', v: ' bold', marks: { bold: true } },
+  ]
+  assert.equal(outline(nested), '- **bold *nested* bold**')
+})
+
+test('出口规范形不含字符引用（性质）：各块型 × 空/空白/零宽/行边空白/mark 边界/链接/代码', () => {
+  const marked = (v: string, marks: Marks): Run[] => [{ t: 'text', v, marks }]
+  const contents: Run[][] = [
+    ...[' ', '  ', '\t', '\n', '\u200b', '\u00a0', '\u3000', ' a', 'a ', '  a  ', 'a  b', '\ta\t', ' a b '].map((v): Run[] => textRuns(v)),
+    ...[' a', 'a ', ' a ', ' ', 'a  b'].flatMap((v): Run[][] => [
+      marked(v, { bold: true }),
+      marked(v, { italic: true }),
+      marked(v, { strike: true }),
+      marked(v, { underline: true }),
+      marked(v, { bold: true, italic: true }),
+      marked(v, { bold: true, underline: true }),
+    ]),
+    marked(' ', { code: true }),
+    marked(' a ', { code: true }),
+    marked(' a', { bold: true, code: true }),
+    [...textRuns('a'), ...marked(' b', { bold: true })],
+    [...marked('a ', { bold: true }), ...textRuns('b')],
+    [...textRuns('x'), ...marked(' y ', { italic: true }), ...textRuns('z')],
+    [...marked('a ', { bold: true }), ...marked(' b', { italic: true })],
+    [...textRuns('x'), ...marked(' ', { bold: true }), ...textRuns('y')],
+    [
+      { t: 'text', v: 'bold ', marks: { bold: true } },
+      { t: 'text', v: 'nested', marks: { bold: true, italic: true } },
+      { t: 'text', v: ' bold', marks: { bold: true } },
+    ],
+    textRuns('a\n\nb'),
+    [...textRuns('看图 '), { t: 'link', id: 'l1', v: ' 文档 ', url: 'https://example.com' }, ...marked(' x ', { bold: true })],
+  ]
+  const entity = /&#x[0-9A-Fa-f]+;/
+  for (const runs of contents) {
+    const label = JSON.stringify(runs.map((r) => (r.t === 'text' ? { v: r.v, m: r.marks } : r.t)))
+    assert.doesNotMatch(markdownInlineOf(runs), entity, `行内出口落了字符引用：${label}`)
+    for (const style of ['h', 'p'] as const) {
+      const md = markdownOutlineOfRoots([mkBlock(runs, { props: { _style: style } })], { find: noFind })
+      assert.doesNotMatch(md, entity, `${style} 出口落了字符引用：${label} → ${JSON.stringify(md)}`)
+    }
+    assert.doesNotMatch(markdownOutlineOfRoots([mkBlock(runs)], { find: noFind }), entity, `列表出口落了字符引用：${label}`)
+    const quote = mkBlock(runs, { props: { _type: QUOTE_TYPE } })
+    assert.doesNotMatch(markdownOutlineOfRoots([quote], { find: noFind }), entity, `引文出口落了字符引用：${label}`)
+    const code = mkBlock(runs, { props: { _type: CODE_TYPE, _code: 'x' } })
+    assert.doesNotMatch(markdownOutlineOfRoots([code], { find: noFind }), entity, `代码标题落了字符引用：${label}`)
+    const cell = mkBlock(runs)
+    const column = mkBlock('表头')
+    column.children = [cell]
+    const table = mkBlock('', { props: { _views: [{ id: 'v', kind: 'list-table' }], _activeView: 'v' } })
+    table.children = [column, mkBlock('列二')]
+    assert.doesNotMatch(markdownOutlineOfRoots([table], { find: noFind }), entity, `表格出口落了字符引用：${label}`)
+  }
 })
 
 test('全角有序标记粘贴进来是同一份 ol：任意数字/顿号/无空格/混写，起始数落在段首', () => {
@@ -257,15 +346,18 @@ interface SpecExample {
  *   · HTML 先当文字：多行 HTML 的软换行并格；列表项里的 HTML 块降成段落时，
  *     「首段是行还是子块」在 Markdown 里没有区别；
  *   · 畸形链接目标（跨行、`]` 在自动链里）读成字面文字，软换行并格；
- *   · 相邻两个不同分隔符的有序列表合并（已知且暂缓的合并）。
+ *   · 相邻两个不同分隔符的有序列表合并（已知且暂缓的合并）；
+ *   · 出口规范形不再把行边空白/空白上的格式保真成字符引用与包层边界：行边 ASCII
+ *     空白裁掉（第 40、149–191 等 HTML 块行缩进）、空白上的强调格式移到包层外
+ *     （第 37、394 等）——见决策 556（可读 Markdown 出口，不保 1% 病态空白往返）。
  */
-const KNOWN_B = new Set([175, 196, 302, 491, 526, 538, 615, 616, 625, 642, 643])
+const KNOWN_B = new Set([37, 40, 149, 150, 153, 154, 172, 173, 179, 180, 182, 183, 184, 191, 394, 175, 196, 302, 491, 526, 538, 615, 616, 625, 642, 643])
 
 const SPEC = JSON.parse(
   readFileSync(new URL('./fixtures/markdown/commonmark-0.31.2.json', import.meta.url), 'utf8'),
 ) as SpecExample[]
 
-test('CommonMark 652 条例句：A 档逐条往返（B 档 11 条已登记）', () => {
+test('CommonMark 652 条例句：A 档逐条往返（B 档 26 条已登记）', () => {
   const checked: number[] = []
   for (const example of SPEC) {
     if (KNOWN_B.has(example.example)) continue

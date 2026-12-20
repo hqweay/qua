@@ -8,9 +8,9 @@
  * 一个自定义 handler：**外链一律写成 `[文本](<地址>)`**（与旧出口逐字一致）。
  * 默认 handler 会把「文本＝地址」的链接写成自动链接 `<地址>`，改变复制出去的形状。
  */
-import { toMarkdown, type Handlers, type Info, type Options, type State } from 'mdast-util-to-markdown'
+import { defaultHandlers, toMarkdown, type Handlers, type Info, type Options, type State } from 'mdast-util-to-markdown'
 import { gfmToMarkdown } from 'mdast-util-gfm'
-import type { Code, Link, Parents, Root } from 'mdast'
+import type { Code, Link, ListItem, Paragraph, Parents, Root } from 'mdast'
 import type { MdRoot } from './decode.ts'
 
 function linkHandler(node: Link, _parent: Parents | undefined, state: State, info: Info): string {
@@ -52,7 +52,31 @@ function codeHandler(node: Code, _parent: Parents | undefined, state: State, inf
   return value
 }
 
-const HANDLERS: Partial<Handlers> = { link: linkHandler, code: codeHandler }
+/** GFM 扩展认定的“待办项首段”：列表项里第一个非定义子节点是段落。 */
+function firstParagraphOf(item: ListItem): Paragraph | undefined {
+  for (const child of item.children) {
+    if (child.type === 'paragraph') return child
+    if (child.type !== 'definition') return undefined
+  }
+  return undefined
+}
+
+/**
+ * GFM 的待办项段落把空内容补成 `' '` 再交给书写器，于是空待办成了 `- [ ] &#x20;`。
+ * 复选框的 `[ ] ` 前缀由这里自己写：有内容照常写 `[x] ` + 段落，没内容只写记号。
+ */
+function paragraphHandler(node: Paragraph, parent: Parents | undefined, state: State, info: Info): string {
+  const item = parent?.type === 'listItem' && typeof (parent as ListItem).checked === 'boolean' ? (parent as ListItem) : null
+  if (!item || firstParagraphOf(item) !== node) return defaultHandlers.paragraph(node, parent, state, info)
+  const box = item.checked ? '[x]' : '[ ]'
+  if (node.children.length === 0) return box
+  const tracker = state.createTracker(info)
+  const open = box + ' '
+  tracker.move(open)
+  return open + defaultHandlers.paragraph(node, parent, state, { ...info, ...tracker.current() })
+}
+
+const HANDLERS: Partial<Handlers> = { link: linkHandler, code: codeHandler, paragraph: paragraphHandler }
 
 const optionsFor = (tight: boolean): Options => ({
   bullet: '-',

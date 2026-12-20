@@ -493,66 +493,161 @@ function blockHref(b: Block, find: FindBlock | undefined, logicalLibraryId: stri
   return linkNode(titleOf(b, find), href)
 }
 
-/** 标记包层：bold 最内、underline 最外（与旧手动书写器的先后顺序一致） */
-function wrapMarks(node: MdInline, marks: Marks | undefined): MdInline[] {
-  let out: MdInline[] = [node]
-  if (marks?.bold) out = [{ type: 'strong', children: out }]
-  if (marks?.italic) out = [{ type: 'emphasis', children: out }]
-  if (marks?.strike) out = [{ type: 'delete', children: out }]
-  if (marks?.underline) out = [{ type: 'html', value: '<u>' }, ...out, { type: 'html', value: '</u>' }]
+/** 格式包层（wrapMarksOf 按外层→内层顺序给出：underline 最外、bold 最内；code 是叶子） */
+type WrapMark = 'underline' | 'strike' | 'italic' | 'bold'
+
+function wrapMarksOf(r: Run): readonly WrapMark[] {
+  if (r.t === 'asset' || r.t === 'math') return []
+  const m = r.marks
+  if (!m) return []
+  const out: WrapMark[] = []
+  if (m.underline) out.push('underline')
+  if (m.strike) out.push('strike')
+  if (m.italic) out.push('italic')
+  if (m.bold) out.push('bold')
   return out
 }
 
-function runInline(r: Run, ctx: WriteCtx): MdInline[] {
+const EDGE_LEAD = /^[ \t\r\n]+/
+const EDGE_TRAIL = /[ \t\r\n]+$/
+
+function runLeaf(r: Run, ctx: WriteCtx): MdInline {
   if (r.t === 'text') {
     // 块的内容是一行：外部写进来的换行按空格压平（书写器会在换行两侧把空白编码成 &#x20;）
     const line = r.v.replace(/\r\n?|\n/g, ' ')
-    if (r.marks?.code) {
-      const { code: _code, ...rest } = r.marks
-      return wrapMarks({ type: 'inlineCode', value: line }, rest)
-    }
-    return wrapMarks({ type: 'text', value: line }, r.marks)
+    return r.marks?.code ? { type: 'inlineCode', value: line } : { type: 'text', value: line }
   }
   if (r.t === 'ref') {
     const view = ctx.find ? resolveRef(ctx.find, r, 1) : null
     const name = view?.label ?? r.anchor ?? r.label ?? ''
     const withFlavor = r.flavor === '#' && view?.kind !== 'obj' ? `#${name}` : name
-    return wrapMarks({ type: 'text', value: withFlavor }, r.marks)
+    return { type: 'text', value: withFlavor }
   }
   if (r.t === 'link') {
     const text = r.v.trim() === '' ? r.url : r.v
-    return wrapMarks(
-      { type: 'link', url: r.url, title: r.title ?? null, children: [{ type: 'text', value: text }] },
-      r.marks,
-    )
+    return { type: 'link', url: r.url, title: r.title ?? null, children: [{ type: 'text', value: text }] }
   }
-  if (r.t === 'asset') {
-    return [{ type: 'image', url: `qua-asset://${r.asset}`, alt: r.label ?? '', title: null }]
-  }
+  if (r.t === 'asset') return { type: 'image', url: `qua-asset://${r.asset}`, alt: r.label ?? '', title: null }
   if (r.t === 'math') {
     // Markdown 的数学节点是**带定界符的源**：这里先按 text 原样带走，不发明
     // 一种 mdast 不认识的节点。导入端要把它读回 MathRun 时，判据在 decode/map 那一步。
-    return [{ type: 'text', value: r.display === true ? `$$${r.tex}$$` : `$${r.tex}$` }]
+    return { type: 'text', value: r.display === true ? `$$${r.tex}$$` : `$${r.tex}$` }
   }
   const unhandled: never = r
   void unhandled
-  return []
+  return { type: 'text', value: '' }
+}
+
+/** 去掉节点列最左的 ASCII 空白并返回它；只在首节点是文本时动手。 */
+function stripLeading(nodes: MdInline[]): string {
+  const first = nodes[0]
+  if (first?.type !== 'text') return ''
+  const m = EDGE_LEAD.exec(first.value)?.[0] ?? ''
+  if (m === '') return ''
+  const v = first.value.slice(m.length)
+  if (v === '') nodes.shift()
+  else nodes[0] = { ...first, value: v }
+  return m
+}
+
+/** 去掉节点列最右的 ASCII 空白并返回它（与 `stripLeading` 对称）。 */
+function stripTrailing(nodes: MdInline[]): string {
+  const last = nodes[nodes.length - 1]
+  if (last?.type !== 'text') return ''
+  const m = EDGE_TRAIL.exec(last.value)?.[0] ?? ''
+  if (m === '') return ''
+  const v = last.value.slice(0, last.value.length - m.length)
+  if (v === '') nodes.pop()
+  else nodes[nodes.length - 1] = { ...last, value: v }
+  return m
 }
 
 /**
- * 行内内容 → mdast。
+ * 把包层内边界的 ASCII 空白移到包层外：强调记号紧贴空白时 CommonMark 的 flanking
+ * 规则会让记号失效，规范书写器为此会连带把邻字编码成 `&#x20;`／`&#x78;` 等实体。
+ * 内容全是空白时包层直接消失，只留空白文本。
+ */
+function wrapMarkSpan(kind: WrapMark, inner: MdInline[]): MdInline[] {
+  const body = inner.slice()
+  const lead = stripLeading(body)
+  const tail = stripTrailing(body)
+  const out: MdInline[] = []
+  if (lead !== '') out.push({ type: 'text', value: lead })
+  if (body.length > 0) {
+    if (kind === 'underline') out.push({ type: 'html', value: '<u>' }, ...body, { type: 'html', value: '</u>' })
+    else if (kind === 'strike') out.push({ type: 'delete', children: body })
+    else if (kind === 'italic') out.push({ type: 'emphasis', children: body })
+    else out.push({ type: 'strong', children: body })
+  }
+  if (tail !== '') out.push({ type: 'text', value: tail })
+  return out
+}
+
+/**
+ * 行内 run → mdast：**一段连续持有同一记号的 run 合成一层包层**，不再逐 run 各包一次。
  *
- * 视觉上的空块（只有空白/零宽字）出口就是空：CommonMark 没有行边空白的字面写法，
- * 规范书写器会把它们编码成 `&#x20;`／`&#x9;` 字符引用——空块不该复制出实体。
- * 行内代码是可见记号（`` ` ` ``），不算空块，照常写出（规范例句 `&#9;` 等
- * 携带行边空白的原文仍要往返保真，所以非空块的行边空白不在这里裁）。
+ * 逐 run 包层会把 `**a *b* c**` 拆成三段强包层，记号边界贴空白时规范书写器只能
+ * 编码字符引用来保 AST；合并成一层后包层内是完整文本（空格留在强调内部是合法的），
+ * 出口就不需要 `&#x20;`。每层并列时取连续覆盖最长的记号作外层（并列沿用
+ * underline＞strike＞italic＞bold 的旧顺序）。
+ */
+function buildRuns(runs: readonly Run[], consumed: ReadonlySet<WrapMark>, ctx: WriteCtx): MdInline[] {
+  const out: MdInline[] = []
+  let i = 0
+  while (i < runs.length) {
+    const available = wrapMarksOf(runs[i]!).filter((m) => !consumed.has(m))
+    if (available.length === 0) {
+      out.push(runLeaf(runs[i]!, ctx))
+      i++
+      continue
+    }
+    let pick = available[0]!
+    let span = 1
+    for (const m of available) {
+      let j = i
+      while (j < runs.length && wrapMarksOf(runs[j]!).includes(m)) j++
+      if (j - i > span) {
+        pick = m
+        span = j - i
+      }
+    }
+    const next = new Set(consumed)
+    next.add(pick)
+    out.push(...wrapMarkSpan(pick, buildRuns(runs.slice(i, i + span), next, ctx)))
+    i += span
+  }
+  return out
+}
+
+/** 行尾收口：裁掉行首尾 ASCII 空白（与默认读入口径一致），相邻纯文本合并。 */
+function finishLine(nodes: MdInline[]): MdInline[] {
+  const out = nodes.slice()
+  stripLeading(out)
+  stripTrailing(out)
+  const merged: MdInline[] = []
+  for (const n of out) {
+    const prev = merged[merged.length - 1]
+    if (n.type === 'text' && prev?.type === 'text') merged[merged.length - 1] = { ...prev, value: prev.value + n.value }
+    else merged.push(n)
+  }
+  return merged
+}
+
+/**
+ * 行内内容 → mdast（出口规范形）。
+ *
+ * 规范书写器要保 AST 往返，行边空白、强调记号边界空白它只能编码成 `&#x20;` 等字符
+ * 引用；块是一行，出口要的是可读的规范形，不是保真墨迹（代价：放弃行边空白的
+ * 字面保真；需要字面保真的面走自己的开关，如模板的 `preserveTrailingSpaces`）。
+ *   1. 视觉空块（只有空白/零宽字，且无行内代码）→ 无行内；
+ *   2. 格式包层按连续记号合并，边界空白移到包层外；
+ *   3. 行首尾 ASCII 空白裁掉；
+ *   4. 行内代码是可见原子（反引号自带定界），里面的空白原样保留。
  */
 export function inlineToMdast(content: Content, ctx: WriteCtx): MdInline[] {
   const hasCode = content.some((r) => r.t === 'text' && r.marks?.code === true)
   if (!hasCode && isBlankContent(content)) return []
-  const out: MdInline[] = []
-  for (const r of content) out.push(...runInline(r, ctx))
-  return out
+  return finishLine(buildRuns(content, new Set(), ctx))
 }
 
 function existingLinkTarget(b: Block): string | undefined {
