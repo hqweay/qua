@@ -59623,6 +59623,104 @@ await check('T562 日历中心面：卡片右键打开、月/周/年/日切换�
   return '卡片右键→中心日历；月/周/年/日与翻页、快跳、设置深链可用'
 })
 
+await check('T563 编辑属性时点岛内惰性面不抢外层正文焦点：隐藏根标题行不回弹、布局不抖；主动标题编辑仍可叫出', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const fx = await page.evaluate(() => {
+      const pageId = window.__qua.pages()[0].id
+      const inv = (name, args = {}) => window.__qua.invoke(name, args)
+      inv('core.props/create-def', { blockId: pageId, label: '焦点探针', kind: 'text', target: 'own' })
+      inv('core.props/create-def', { blockId: pageId, label: '勾选探针', kind: 'checkbox', target: 'own' })
+      const defs = window.__qua.propDefs()
+      const textDef = defs.find((d) => d.label === '焦点探针')
+      const checkDef = defs.find((d) => d.label === '勾选探针')
+      inv('core.props/set-value', { blockId: pageId, propId: textDef.id, value: '初值' })
+      inv('core.props/set-value', { blockId: pageId, propId: checkDef.id, value: true })
+      return { pageId, text: textDef.id, check: checkDef.id }
+    })
+    await page.waitForTimeout(350)
+    const rowSel = `.blk[data-block-id="${fx.pageId}"]`
+    const read = () =>
+      page.evaluate(
+        ({ pageId, check }) => {
+          const row = document.querySelector(`.blk[data-block-id="${pageId}"]`)
+          const tx = row?.querySelector(':scope > .tx')
+          const active = document.activeElement
+          return {
+            caret: row?.dataset.caret ?? '',
+            hidden: row?.dataset.rootDescHidden ?? '',
+            display: tx ? getComputedStyle(tx).display : '',
+            top: row?.getBoundingClientRect().top ?? -1,
+            height: row?.getBoundingClientRect().height ?? -1,
+            active: active ? `${active.tagName}:${String(active.className || '').split(' ')[0]}` : '',
+            checked: window.__qua.__editor.store.find(pageId)?.props?.[check],
+          }
+        },
+        fx,
+      )
+
+    // 主动标题编辑：光标进根 `.tx` 时重复正文行照旧临时叫出
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), fx.pageId)
+    await page.waitForTimeout(120)
+    const editingTitle = await read()
+    assert(
+      editingTitle.caret === '1' && editingTitle.display !== 'none',
+      `主动把光标放进根标题要叫出描述行：${JSON.stringify(editingTitle)}`,
+    )
+
+    // 点属性输入框：焦点进岛，隐藏的重复行收起
+    await page.locator(`${rowSel} .blk-props-manage .prop-row[data-prop-id="${fx.text}"] input`).click()
+    await page.waitForTimeout(180)
+    const atInput = await read()
+    assert(atInput.caret === '' && atInput.display === 'none', `焦点进属性输入框后重复行应收起：${JSON.stringify(atInput)}`)
+    assert(atInput.active.startsWith('INPUT:'), `属性输入框应持焦：${JSON.stringify(atInput)}`)
+
+    // 点属性行首图标（岛内非控件区）：焦点不被外层 contenteditable 抢走、旧正文光标不投回来
+    await page.locator(`${rowSel} .blk-props-manage .prop-row[data-prop-id="${fx.text}"] .prop-field-ico`).click()
+    await page.waitForTimeout(180)
+    const afterInert = await read()
+    assert(
+      afterInert.caret === '' && afterInert.display === 'none',
+      `点属性卡空白／标签底不该把隐藏标题行叫回来：${JSON.stringify(afterInert)}`,
+    )
+    assert(afterInert.active.startsWith('INPUT:'), `岛内惰性面不抢焦点：${JSON.stringify(afterInert)}`)
+    assert(
+      Math.abs(afterInert.top - atInput.top) < 0.5 && Math.abs(afterInert.height - atInput.height) < 0.5,
+      `行高与位置不因隐藏标题行回弹而抖：${JSON.stringify({ atInput, afterInert })}`,
+    )
+
+    // 属性写入重画这一行后，隐藏标题行仍不回弹（重绘路径）
+    await page.keyboard.press('End')
+    await page.keyboard.type('改')
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(220)
+    const afterRepaint = await read()
+    assert(
+      afterRepaint.caret === '' && afterRepaint.display === 'none',
+      `属性提交重画行后隐藏标题行不回弹：${JSON.stringify(afterRepaint)}`,
+    )
+    assert(
+      Math.abs(afterRepaint.top - atInput.top) < 0.5 && Math.abs(afterRepaint.height - atInput.height) < 0.5,
+      `重画行不引起行高／位置抖动：${JSON.stringify({ atInput, afterRepaint })}`,
+    )
+
+    // 勾选行的包裹 label 文本仍按原生 click 激活（防 mousedown 拦截误伤 label 语义）
+    await page.locator(`${rowSel} .blk-props-manage .prop-row[data-prop-id="${fx.check}"] .prop-check-text`).click()
+    await page.waitForTimeout(200)
+    const afterToggle = await read()
+    assert(afterToggle.checked === false, `点勾选行 label 文本仍要翻转值：${JSON.stringify(afterToggle)}`)
+    assert(afterToggle.caret === '' && afterToggle.display === 'none', `翻转后重复行仍保持隐藏：${JSON.stringify(afterToggle)}`)
+
+    await ctx.close()
+    return '属性管理档惰性面点击不抢外层正文焦点；隐藏根标题行不闪回、行高不抖；主动标题编辑与 label 勾选激活均保留'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

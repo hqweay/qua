@@ -642,6 +642,31 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    */
   off.push(bindPressFreeze(() => br.setPointerDown(true), () => br.setPointerDown(false)))
 
+  /**
+   * **编辑岛的惰性面不吃外层编辑区的焦点**：按下落在岛内非控件区域（属性卡空白、
+   * 标签背景、段头垫片）时，浏览器的默认聚焦会把焦点交给外层 contenteditable
+   * 容器，编辑器随即按模型旧选区把光标投回正文（甚至叫出大标题下隐藏的根描述行，
+   * 行高一变就是布局抖动）。压在默认上：岛内控件（输入框、按钮、嵌套编辑宿主、
+   * 可拖件）照常拿焦点；其余区域的点击不改变焦点，也不延时补。
+   */
+  const ISLAND_CONTROL_SELECTOR =
+    'input, textarea, select, button, a[href], summary, [contenteditable]:not([contenteditable="false"]), [tabindex], [draggable="true"], [data-drag-for]'
+  on(
+    c,
+    'mousedown',
+    (e: MouseEvent) => {
+      if (e.button !== 0) return
+      const target = e.target
+      if (!(target instanceof Element)) return
+      const island = target.closest(`[${EDIT_ISLAND_ATTR}]`)
+      if (!island || island === c.closest(`[${EDIT_ISLAND_ATTR}]`)) return
+      const control = target.closest(ISLAND_CONTROL_SELECTOR)
+      if (control && island.contains(control)) return
+      e.preventDefault()
+    },
+    { foreignOk: true },
+  )
+
   /* ── 选区 ───────────────────────────────────────────── */
   on(document, 'selectionchange', () => {
     const s = document.getSelection()
