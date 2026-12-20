@@ -7,8 +7,14 @@
  * （`structTail` 管光标与重画）；每条「撤销一次全回」的纪律跟着方法走。
  */
 import {
+  CHECKBOX_TYPE,
+  CHECKED_PROP,
   CODE_TYPE,
+  DEFAULT_BLOCK_TYPE,
   canWriteText,
+  checkedOf,
+  setBlockType,
+  setChecked,
   blockTypeOf,
   hasBody,
   cloneSubtree,
@@ -102,6 +108,27 @@ export class StructOps {
      */
     if (tryDividerMarker(this.ed, id, offset)) return
     /**
+     * **复选框块空项回车退出**：空复选框（无子块）按回车退出复选框骨架，回普通正文行；
+     * 与列表样式「空列表项 ↵ 结束列表」同一条直觉。不新建块、原地换骨架。
+     */
+    if (blockTypeOf(loc.block) === CHECKBOX_TYPE && plainLen(loc.block.content) === 0 && !hasLiveChildren(loc.block)) {
+      this.ed.beginUndoEntry()
+      const ok = this.ed.write((tx) => {
+        tx.patch(id, (b) => {
+          writeBlockContent(b, [])
+          setBlockType(b, DEFAULT_BLOCK_TYPE)
+          return true
+        })
+        return true
+      })
+      if (!ok) {
+        this.ed.abortUndoEntry()
+        return
+      }
+      this.ed.structTail({ id, off: 0 }, [id])
+      return
+    }
+    /**
      * **标题不是正文的行不拆标题**：字段定义的名字 / 日记投影（正文不是内容），
      * 以及**有身体的块**（查询/自动化/代码/露面）——后者的那一行是它们的标题，
      * 正文（条件、代码文档、目标）在别的槽里。拆标题要么被内容闸拦下（前者），
@@ -161,6 +188,13 @@ export class StructOps {
   ): { caret: { id: string; off: number } | null } | null {
     const blk = this.ed.store.find(id)
     if (!blk) return null
+    const isCheckbox = blockTypeOf(blk) === CHECKBOX_TYPE
+    const wasChecked = isCheckbox && checkedOf(blk)
+    const markNew = (b: Block): Block => {
+      applyDefaultStyle(b, { op: 'enter', current: blk, document: this.ed.presentation === 'document' })
+      if (isCheckbox) setBlockType(b, CHECKBOX_TYPE)
+      return b
+    }
     // 同块选区先删：只在**内存**里切掉，切点收回到选区起点——
     // 删与拆最终只落**一次**内容写入（两次 patch 会把同一件事记成两段碎账）
     let content = blk.content
@@ -181,13 +215,19 @@ export class StructOps {
         const [left, right] = splitRuns(content, offset)
         tx.patch(id, (b) => writeBlockContent(b, left))
         const rightBlock = mkBlock(right)
-        applyDefaultStyle(rightBlock, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
+        if (isCheckbox) {
+          applyDefaultStyle(rightBlock, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
+          setBlockType(rightBlock, CHECKBOX_TYPE)
+        } else {
+          applyDefaultStyle(rightBlock, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
+        }
         tx.insert(rightBlock, id, 0)
         unfoldBlock(this.ed.doc, id)
         return { caret: { id: rightBlock.id, off: 0 } }
       }
       const child = mkBlock('')
       applyDefaultStyle(child, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
+      if (isCheckbox) setBlockType(child, CHECKBOX_TYPE)
       unfoldBlock(this.ed.doc, id)
       tx.insert(child, id, 0)
       return { caret: { id: child.id, off: 0 } }
@@ -206,16 +246,14 @@ export class StructOps {
     }
 
     if (kind === 'child') {
-      const b = mkBlock('')
-      applyDefaultStyle(b, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
+      const b = markNew(mkBlock(''))
       unfoldBlock(this.ed.doc, id)
       tx.insert(b, id, 0)
       return { caret: { id: b.id, off: 0 } }
     }
 
     if (kind === 'sibling') {
-      const b = mkBlock('')
-      applyDefaultStyle(b, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
+      const b = markNew(mkBlock(''))
       tx.insert(b, parent.id, loc.index + 1)
       return { caret: { id: b.id, off: 0 } }
     }
@@ -236,6 +274,13 @@ export class StructOps {
     if (carryStart) delete rightProps[START_PROP]
     const leftBlock = mkBlock(left, moved ? { props: moved } : {})
     copyStyleToNewBlock(loc.block, leftBlock, carryStart)
+    if (isCheckbox) {
+      setBlockType(leftBlock, CHECKBOX_TYPE)
+      if (wasChecked && offset > 0) {
+        setChecked(leftBlock, true)
+        delete rightProps[CHECKED_PROP]
+      }
+    }
     tx.insert(leftBlock, parent.id, loc.index)
     tx.patch(id, (b) => {
       writeBlockContent(b, right)

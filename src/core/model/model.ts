@@ -256,6 +256,46 @@ export function styleOf(b: Block): BlockStyle {
  */
 export const DOC_MODE_PROP = '_docMode' as const
 
+/**
+ * **复选框块的勾选态**（`core/checkbox` 的完成位）：缺键＝未勾选，只落 `true`。
+ *
+ * 它是这一块自己的数据，不是字段属性：复选框块的语义就是「这一行完成没有」，
+ * 不需要先建一个字段定义再挂到块上。读侧 `checkedOf` 把缺键与 false 归成同一个答案；
+ * 换走复选框骨架时 `setBlockType` 会把它清掉（旧参数不留成没人读的解释）。
+ */
+export const CHECKED_PROP = '_checked' as const
+
+/** `_checked` 的形状判据（写侧 / 收端 / 落盘共用） */
+export function isCheckedValue(v: unknown): boolean {
+  return typeof v === 'boolean'
+}
+
+/** 这一块勾选了吗（缺键＝未勾选） */
+export function checkedOf(b: Block): boolean {
+  return b.props?.[CHECKED_PROP] === true
+}
+
+/**
+ * 写复选框块的勾选态（返回是否真的改了）。
+ *
+ * 未勾选＝删键（不落 `false` 空壳）；换新 props 对象，事务改前快照才不会读到同一引用。
+ */
+export function setChecked(b: Block, checked: boolean): boolean {
+  const raw = b.props?.[CHECKED_PROP]
+  if (checked) {
+    if (raw === true) return false
+  } else if (raw === undefined) {
+    return false
+  }
+  const props = { ...(b.props ?? {}) }
+  if (checked) props[CHECKED_PROP] = true
+  else delete props[CHECKED_PROP]
+  if (Object.keys(props).length === 0) delete b.props
+  else b.props = props
+  b.modified = Date.now()
+  return true
+}
+
 /** 新建页的两种模式（页是文档的特例）；缺省＝大纲 */
 export type PageMode = 'outline' | 'document'
 
@@ -577,6 +617,8 @@ export type SystemPropId =
   // 行样式与有序列表起始数（正文块才有意义；缺省 ul）
   | typeof STYLE_PROP
   | typeof START_PROP
+  // 复选框块的勾选态（缺键＝未勾选，只落 true）
+  | typeof CHECKED_PROP
   // 文档模式（任意内容块；缺省关，只在聚焦面读）
   | typeof DOC_MODE_PROP
   | typeof CALLOUT_PROP

@@ -312,6 +312,8 @@ function isBlock(x: unknown): x is Block {
   if (codeText !== undefined && !isCodeTextValue(codeText)) return false
   const mathText = b.props[MATH_TEXT_PROP]
   if (mathText !== undefined && !isMathTextValue(mathText)) return false
+  const checked = b.props['_checked']
+  if (checked !== undefined && typeof checked !== 'boolean') return false
   /**
    * 外部来源：根 id ＋ 相对路径 ＋ 版本快照。与 `_asset` **至多一个**——
    * 并存时 `sourceOf` 只能选一个，另一个会「改了却不生效」。

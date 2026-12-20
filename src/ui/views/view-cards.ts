@@ -96,6 +96,8 @@ export interface ViewCardsDeps {
   cardinalityOf?: (propId: string) => 'one' | 'many'
   /** 写一格属性（拖卡落点） */
   setValue: (blockId: string, propId: string, value: unknown) => void
+  /** 复选框块的勾选态（命令同编辑器：一次事务一步撤销） */
+  toggleCheckbox?: (blockId: string) => void
   clearValue: (blockId: string, propId: string) => void
   /**
    * **结构分组**（`groupByStructure`）：组＝容器的直接子块、记录＝组里的直接子块。
@@ -638,6 +640,10 @@ export class ViewCards {
     }
     if (act.kind === 'group-fold') {
       this.toggleGroupFold(cardId, act.blockId)
+      return
+    }
+    if (act.kind === 'checkbox') {
+      this.deps.toggleCheckbox?.(act.blockId)
       return
     }
     if (act.kind === 'check') {

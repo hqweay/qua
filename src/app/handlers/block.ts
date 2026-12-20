@@ -269,6 +269,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const opts = a.reuseBlank === false ? { reuseBlank: false as const } : {}
     // 分割线要的是分隔，不是给线起名：插入动作自己负责在它下面留一个落点
     if (type === 'divider') return app.ed.insert.insertDividerAfter(id)
+    if (type === 'checkbox') return app.ed.insert.insertCheckboxAfter(id) !== null
     // 引文是行容器：抬头＋首行两块一笔；代码块仍是单块正文
     if (type === 'quote') {
       return app.ed.insert.insertQuoteAfter(id, S(a.variant, '') || undefined) !== null
@@ -292,6 +293,13 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     if (type !== 'paragraph') return false
     app.ed.insert.insertBlockAfter(id, text, opts)
     return true
+  },
+  /** 勾选/取消勾选复选框块（块菜单、命令面板、卡片读态共用；一次事务一步撤销） */
+  'core.block/toggle-checkbox': (a, app) => {
+    const ids = idsOfThisCall(a, app, { allRows: true })
+    if (!ids) return false
+    const checked = typeof a.checked === 'boolean' ? a.checked : undefined
+    return app.ed.setCheckboxChecked(ids, checked)
   },
   // 缺省目标取光标所在块（curBlock），不是「当前打开的那一屏」——
   // 日记流里 activeId 是第一个根，新块会飞到流顶部而不是光标处

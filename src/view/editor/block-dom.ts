@@ -16,6 +16,8 @@
 import {
   ASSET_TYPE,
   assetOf,
+  CHECKBOX_TYPE,
+  checkedOf,
   CODE_TYPE,
   CALLOUT_PROP,
   calloutTypeOf,
@@ -1694,6 +1696,22 @@ export function makeBlockEl(
   }
 
   /**
+   * **复选框块的行首方框**：它是可点的状态控件（不是块标——块标仍是聚焦/拖动把手）。
+   * 勾选态直接读块自己的 `_checked`，点击由装配层接 `[data-checkbox-for]`。
+   */
+  if (left && blockTypeOf(b) === CHECKBOX_TYPE) {
+    const box = document.createElement('span')
+    const checked = checkedOf(b)
+    box.className = 'identity check-box check-mark'
+    box.dataset.checkboxFor = b.id
+    box.setAttribute('role', 'checkbox')
+    box.setAttribute('aria-checked', String(checked))
+    box.dataset.tip = t(checked ? 'ui.checkbox.uncheckTip' : 'ui.checkbox.checkTip')
+    box.appendChild(createIcon(checked ? 'square-check' : 'square', 'md'))
+    left.appendChild(box)
+  }
+
+  /**
    * **gutter 上的快捷入口＝一列图标**，一条归 gutter 的属性一枚（顺序沿用
    * `gutterFieldsOf`：标签声明在前、自有属性在后）。
    *
@@ -1776,6 +1794,7 @@ export function makeBlockEl(
     // 其余 kind 暂不画：`_uiPosition` 的编辑入口只在 select 上给（见选项编辑器），
     // 但手写数据里出现也不该画一枚点了没反应的图标。
   }
+  if (blockTypeOf(b) === CHECKBOX_TYPE) el.dataset.checked = checkedOf(b) ? '1' : '0'
   const tx = document.createElement('span')
   tx.className = 'tx'
   /**
@@ -1961,6 +1980,12 @@ export function makeBlockEl(
       calloutIcon = chip.icon
       calloutLabel = chip.label
     }
+  } else if (blockTypeOf(b) === CHECKBOX_TYPE) {
+    if (isEmptyContent(b.content)) {
+      const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
+      if (ph !== null) tx.dataset.ph = ph
+    }
+    fill(tx)
   } else {
     // 查询/自动化块的行是名字：与代码/图片同一条「身体可见＝字段提示，收起＝这一块的脸」
     if (isEmptyContent(b.content)) {

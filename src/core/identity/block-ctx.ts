@@ -10,7 +10,7 @@
  */
 import type { Block } from '../model/model.ts'
 import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock, assetSourceOf } from '../model/model.ts'
-import { ASSET_TYPE, canConvertBlockType, CODE_TYPE, isMathBlock, typeDeclOf } from '../model/types.ts'
+import { ASSET_TYPE, CHECKBOX_TYPE, canConvertBlockType, CODE_TYPE, isMathBlock, typeDeclOf } from '../model/types.ts'
 import { canSetBlockStyle } from '../model/style.ts'
 import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
@@ -82,6 +82,8 @@ export function blockMenuCtxOf(
     blockIsCode: blockTypeOf(b) === CODE_TYPE,
     /** 数学块：行是公式；菜单只给它「编辑公式」，不给语言/图片那些没有读者的格子 */
     blockIsMath: isMathBlock(b),
+    /** 复选框块：行首方框的勾选态就是它的数据 */
+    blockIsCheckbox: blockTypeOf(b) === CHECKBOX_TYPE,
     /** 这一行能提成数学块：空行或整行只有一枚数学 run（有字不猜） */
     blockCanBecomeMath:
       !isMathBlock(b) &&

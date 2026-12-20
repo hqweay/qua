@@ -549,6 +549,8 @@ export interface EditorBridge {
   onGroupActivate: (key: string) => void
   /** 普通勾选框（`checkbox` kind）：只翻 on/off；`propId` 防一行多个开关串台 */
   toggleCheck: (blockId: string, propId: string) => void
+  /** 复选框块（`core/checkbox`）：勾选/取消自己的 `_checked` */
+  toggleCheckbox: (blockId: string) => void
   /** 点普通 select 的 gutter 图标：装配层开取值菜单 */
   pickGutterValue: (blockId: string, propId: string, anchor: DOMRect) => void
   /** 任何模型变化 */
@@ -1928,6 +1930,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      *    ⚠️ 它和上面「点块标＝聚焦」互不遮挡：块标上只有 `data-focus-for`，
      *       方框上只有 `data-check-for`，一次点击只可能命中其中一个。
      */
+    /** 复选框块自己的勾选方框 */
+    const blockCheck = target.closest<HTMLElement>('[data-checkbox-for]')
+    if (blockCheck?.dataset.checkboxFor) {
+      e.preventDefault()
+      br.toggleCheckbox(blockCheck.dataset.checkboxFor)
+      return
+    }
     /** 普通勾选框（`checkbox` kind）：只翻自己的布尔值 */
     const check = target.closest<HTMLElement>('[data-check-for]')
     if (check?.dataset.checkFor && check.dataset.propId) {

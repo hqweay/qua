@@ -10,6 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, type Block } from '../../src/core/model/model.ts'
+import { plainText } from '../../src/core/model/runs.ts'
 import { WORKSPACE_VERSION, type Workspace } from '../../src/core/infra/workspace.ts'
 import {
   positionsOf,
@@ -132,6 +133,14 @@ test('往返：查询结果**不在模型里**（派生值落盘会在条件变�
     '结果集不是内容：库里不该出现任何 `*result*` 的格',
   )
   assert.deepEqual(props._query, { where: { text: '待办' } }, '条件仍在（它是内容）')
+})
+
+test('往返：复选框块的类型与勾选态（generic system prop）', () => {
+  const b = mkBlock('买菜', { props: { _type: 'core/checkbox', _checked: true } })
+  const back = roundTrip(ws([b]))
+  assert.equal(back.blocks[0]!.props?._type, 'core/checkbox')
+  assert.equal(back.blocks[0]!.props?._checked, true)
+  assert.equal(plainText(back.blocks[0]!.content), '买菜')
 })
 
 test('往返：软删标记是块上的时刻，不是独立记录', () => {

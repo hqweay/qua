@@ -15,6 +15,7 @@ import {
   ASSET_PROP,
   LANG_PROP,
   blockTypeOf,
+  checkedOf,
   codeTextOf,
   hasList,
   isAutomationBlock,
@@ -27,7 +28,7 @@ import {
   startOf,
   styleOf,
 } from '../model/model.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
+import { ASSET_TYPE, CHECKBOX_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { blockLabel, resolveRef, type FindBlock } from '../relations/ref.ts'
 import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
 import { isJournal, journalDateLabel } from '../identity/journal.ts'
@@ -387,17 +388,30 @@ function listBlocksOf(list: List, unsupported: string[]): ParsedBlock[] {
   return out
 }
 
+function takeTaskMarker(inline: ParsedInline[]): { inline: ParsedInline[]; checked: boolean } | null {
+  const first = inline[0]
+  if (first?.t !== 'text') return null
+  const match = /^(\s*)\[([ xX])\](?:\s+|$)/.exec(first.v)
+  if (!match) return null
+  const rest = first.v.slice(match[0].length)
+  const next = [...inline]
+  if (rest === '') next.shift()
+  else next[0] = { ...first, v: rest }
+  return { inline: next, checked: match[2]!.toLowerCase() === 'x' }
+}
+
 function listItemBlockOf(item: ListItem, style: BlockStyle, unsupported: string[]): ParsedBlock {
   const first = item.children[0]
   let inline: ParsedInline[] = []
   const children: ParsedBlock[] = []
   if (first?.type === 'paragraph') {
     inline = inlineOf(asMdInline(first.children), unsupported)
-    if (/^\[[ xX]\]/.test(inlineTextOf(asMdInline(first.children)).trim())) note(unsupported, 'task')
     children.push(...sectionBlocks(asMdBlock(item.children.slice(1)), unsupported))
   } else {
     children.push(...sectionBlocks(asMdBlock(item.children), unsupported))
   }
+  const task = takeTaskMarker(inline)
+  if (task) return { inline: task.inline, kind: 'checkbox', ...(task.checked ? { checked: true } : {}), children }
   return { inline, style, children }
 }
 
@@ -536,6 +550,7 @@ function isSpecialBlock(b: Block): boolean {
     type === CODE_TYPE ||
     type === ASSET_TYPE ||
     type === MATH_TYPE ||
+    type === CHECKBOX_TYPE ||
     isQuoteContainer(b) ||
     hasList(b, 'page') ||
     hasList(b, 'tag') ||
@@ -716,6 +731,33 @@ export function blockNodes(blocks: readonly Block[], ctx: WriteCtx): MdBlock[] {
     const b = blocks[i]!
     if (isDeleted(b)) {
       i++
+      continue
+    }
+    if (blockTypeOf(b) === CHECKBOX_TYPE) {
+      const run: Block[] = [b]
+      let j = i + 1
+      while (j < blocks.length) {
+        const next = blocks[j]!
+        if (isDeleted(next) || blockTypeOf(next) !== CHECKBOX_TYPE) break
+        run.push(next)
+        j++
+      }
+      const items: ListItem[] = run.map((itemBlock) => {
+        const marker: Paragraph = {
+          type: 'paragraph',
+          children: [
+            { type: 'text', value: checkedOf(itemBlock) ? '[x] ' : '[ ] ' },
+            ...inlineToMdast(itemBlock.content, ctx),
+          ],
+        }
+        return {
+          type: 'listItem',
+          spread: ctx.spread,
+          children: [marker, ...blockNodes(liveChildren(itemBlock, ctx), ctx)],
+        }
+      })
+      out.push({ type: 'list', ordered: false, spread: ctx.spread, children: items })
+      i = j
       continue
     }
     const special = isSpecialBlock(b) ? specialNodes(b, ctx) : null

@@ -73,4 +73,11 @@ export const MSG_EN = {
   /* merged from PR #45 */
   'ui.asset.reimportIntoLibrary': 'Find file and copy into library…',
 'ui.asset.sourceMissing': 'External links are not synced and this file is not on this computer; relink or find the file, then copy it into the library',
+'ui.checkbox.untitled': 'Untitled to-do',
+'ui.checkbox.placeholder': 'To-do item',
+'ui.checkbox.checkTip': 'Mark done',
+'ui.checkbox.uncheckTip': 'Mark not done',
+'cmd.block.toggle-checkbox': 'Toggle checkbox',
+'menu.label.checkbox': 'To-do',
+'menu.kw.checkbox': 'checkbox todo task checklist',
 } as const satisfies Record<MsgId, string>

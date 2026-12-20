@@ -590,6 +590,8 @@ export const EN2 = {
   'ui.query.type.quote': 'Quote',
   'ui.query.type.code': 'Code block',
   'ui.query.type.asset': 'Image / book',
+  'ui.query.type.checkbox': 'Checkbox block',
+  'ui.query.type.math': 'Math block',
   'ui.query.fieldGroup.props': 'Properties',
   'ui.query.fieldGroup.system': 'System',
   'ui.query.refkind.all': 'All references',

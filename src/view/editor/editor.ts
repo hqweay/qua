@@ -52,6 +52,10 @@ import {
   isEmbedBlock,
   isDividerBlock,
   isMathBlock,
+  CHECKBOX_TYPE,
+  checkedOf,
+  setChecked,
+  blockTypeOf,
   MATH_TEXT_PROP,
   mathBodyOf,
   toggleChildrenCollapsed,
@@ -3984,6 +3988,36 @@ export class BlockEditor {
     this.structTail(null, [id])
   }
 
+  /**
+   * **复选框块**的勾选态：点击方框 / 命令共用这一条写入口。
+   * 一次动作一笔事务、一步撤销；`checked` 缺省＝翻转。返回是否真的改了。
+   */
+  setCheckboxChecked(target: string | readonly string[], checked?: boolean): boolean {
+    const ids = typeof target === 'string' ? [target] : [...target]
+    const found = ids
+      .map((id) => locate(this.doc, id)?.block ?? this.store.find(id))
+      .filter((b): b is Block => b !== undefined && blockTypeOf(b) === CHECKBOX_TYPE)
+    if (found.length === 0) return false
+    this.beginUndoEntry()
+    let changed = false
+    const ok = this.write((tx) => {
+      for (const b of found) {
+        const next = checked === undefined ? !checkedOf(b) : checked
+        if (next === checkedOf(b)) continue
+        tx.patch(b.id, (x) => {
+          if (setChecked(x, next)) changed = true
+        })
+      }
+      return true
+    })
+    if (!ok || !changed) {
+      this.abortUndoEntry()
+      return false
+    }
+    this.structTail(null, found.map((b) => b.id))
+    return true
+  }
+
   /* ------------------------------------------------------- 区间格式 */
 
   /**
@@ -5012,6 +5046,7 @@ export class BlockEditor {
        */
       toggleChildrenCollapse: (id) => this.toggleChildrenCollapse(id),
       toggleCheck: (id, propId) => this.toggleCheck(id, propId),
+      toggleCheckbox: (id) => this.setCheckboxChecked(id),
       pickGutterValue: (id, propId, anchor) => this.pickGutterValue(id, propId, anchor),
       blankArea: this.blankArea,
       insertAtSectionEdge: (rootId, side) => this.insertAtSectionEdge(rootId, side),

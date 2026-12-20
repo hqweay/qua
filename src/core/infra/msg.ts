@@ -150,6 +150,7 @@ export const MSG = {
   'cmd.editor.pick-tag': '插入标签（从列表选）',
   'cmd.block.as-page': '标记为页',
   'cmd.block.set-type': '设置块类型',
+  'cmd.block.toggle-checkbox': '勾选 / 取消勾选',
   'cmd.block.set-lang': '设置代码语言',
   'cmd.block.setAssetWidth': '设置图片宽度',
   'cmd.block.setAssetAlign': '设置图片对齐',
@@ -1352,6 +1353,8 @@ export const MSG = {
   'ui.query.type.quote': '引文',
   'ui.query.type.code': '代码块',
   'ui.query.type.asset': '图片／书',
+  'ui.query.type.checkbox': '复选框块',
+  'ui.query.type.math': '数学块',
   /* 字段下拉的两节：「属性」留给用户自己配的定义块；系统槽是块自带的问法，不借它的名字 */
   'ui.query.fieldGroup.props': '属性',
   'ui.query.fieldGroup.system': '系统',
@@ -1845,6 +1848,8 @@ export const MSG = {
   /* ------------------------------------------------- 绑定表 label（menu.label.*） */
   'menu.label.toggleCollapse': '折叠 / 展开',
   'menu.label.divider': '分割线',
+  'menu.label.checkbox': '待办',
+  'menu.kw.checkbox': '复选框 待办 任务 checklist checkbox todo task',
   'menu.label.quote': '引文',
   'menu.label.codeBlock': '代码块',
   'menu.label.turnInto': '转为…',
@@ -3525,6 +3530,10 @@ export const MSG = {
   /* ---- 数学式 ---- */
   'ui.math.add': '添加公式',
   'ui.math.untitled': '未命名数学式',
+  'ui.checkbox.untitled': '未命名待办',
+  'ui.checkbox.placeholder': '待办事项',
+  'ui.checkbox.checkTip': '勾选',
+  'ui.checkbox.uncheckTip': '取消勾选',
   'ui.math.atomTitle': '数学式：{tex}（点击编辑）',
   'ui.math.editTitle': '编辑数学式',
   'ui.math.sourceLabel': 'TeX 源',

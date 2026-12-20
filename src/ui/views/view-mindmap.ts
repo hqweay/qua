@@ -81,6 +81,7 @@ export interface ViewMindmapDeps {
   editingId: () => string | null
   gutter: (blockId: string) => readonly GutterField[] | undefined
   setValue: (blockId: string, propId: string, value: unknown) => void
+  toggleCheckbox?: (blockId: string) => void
   pickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
   blockMenu?: (blockId: string, anchor: DOMRect, trigger?: HTMLElement) => void
   move: (blockId: string, parentId: string | null, index: number) => void
@@ -534,6 +535,10 @@ export class ViewMindmap {
       if (toggleChildrenCollapsed(doc, act.blockId) === null) return
       this.folded = { ...(doc.folded ?? {}) }
       this.render()
+      return
+    }
+    if (act.kind === 'checkbox') {
+      this.deps.toggleCheckbox?.(act.blockId)
       return
     }
     if (act.kind === 'check') {

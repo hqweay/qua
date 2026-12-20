@@ -12,6 +12,7 @@ import {
   CODE_TEXT_PROP,
   CODE_TYPE,
   DEFAULT_BLOCK_TYPE,
+  CHECKBOX_TYPE,
   DIVIDER_TYPE,
   EMBED_TYPE,
   LANG_PROP,
@@ -121,7 +122,7 @@ test('类型声明：untitledKey 要么声明、要么在通用回落名单里�
     assert.ok(decl.untitledKey in MSG, `${decl.id} 的 untitledKey 不在字典里：${decl.untitledKey}`)
   }
   // 呈现与铸造共用同一词汇：空标题身体块的呈现兜底就是声明的词条（漂移即红）
-  for (const type of [MATH_TYPE, CODE_TYPE, ASSET_TYPE]) {
+  for (const type of [MATH_TYPE, CODE_TYPE, ASSET_TYPE, CHECKBOX_TYPE]) {
     const b = mkBlock('', { props: { _type: type } })
     assert.equal(blockLabel(b), t(TYPE_DECLS[type]!.untitledKey as MsgId), `${type} 呈现兜底与声明词条不一致`)
   }

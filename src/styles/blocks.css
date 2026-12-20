@@ -733,6 +733,14 @@
 .blk .identity.check-box:hover {
   color: var(--value-c, var(--ui-text-secondary));
 }
+/* 复选框块：已勾选的行读成完成态（正文弱化并划线，方框用强调色） */
+.blk[data-type='core/checkbox'][data-checked='1'] .tx {
+  color: var(--ui-text-tertiary);
+  text-decoration: line-through;
+}
+.blk[data-type='core/checkbox'][data-checked='1'] > .left > .identity.check-box {
+  color: var(--ui-accent);
+}
 /* 多值属性：一串图标是一个命中区（点任意一枚开同一个多选菜单） */
 .blk .identity.prop-multi {
   gap: 2px;

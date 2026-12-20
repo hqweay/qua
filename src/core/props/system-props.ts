@@ -31,6 +31,7 @@ import {
   ASSET_W_PROP,
   CALLOUT_PROP,
   CALLOUT_TYPES_PROP,
+  CHECKED_PROP,
   CODE_TEXT_PROP,
   MATH_TEXT_PROP,
   isMathTextValue,
@@ -53,7 +54,7 @@ import {
   VIEWS_PROP,
 } from '../model/model.ts'
 import { isAliasesValue } from '../identity/alias.ts'
-import { isAssetAlignValue, isAssetRefValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue } from '../model/model.ts'
+import { isAssetAlignValue, isAssetRefValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCheckedValue, isCodeTextValue, isColorValue, isDisplayValue, isDyeConfig, isIconValue, isListsValue } from '../model/model.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
@@ -132,6 +133,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [CALLOUT_TYPES_PROP]: isChoicesValue,
   [CODE_TEXT_PROP]: isCodeTextValue,
   [MATH_TEXT_PROP]: isMathTextValue,
+  [CHECKED_PROP]: isCheckedValue,
   // 图片块的身体：资产 hash（非空字符串）。字节在资产库，这里只有地址
   [ASSET_PROP]: isAssetSlotValue,
   // 外部来源：根 id ＋ 相对路径 ＋ 引用时版本快照；字节在库外，不随库走

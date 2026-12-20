@@ -2869,6 +2869,7 @@ export class ViewHost {
           cardinalityOf: (id) => this.cardinalityOf(id),
           valueLabel: (propId, raw) => this.groupValueLabel(propId, raw),
           setValue: (blockId, propId, value) => this.deps.invoke('core.props/set-value', { blockId, propId, value }),
+          toggleCheckbox: (blockId) => this.deps.invoke('core.block/toggle-checkbox', { blockId }),
           clearValue: (blockId, propId) => this.deps.invoke('core.props/clear-value', { blockId, propId }),
           // 列尾「新建」的**可用性判据**：children 源的家是真的，永远兑现；
           // 查询源用「出生形态」的假块（只有列值、无引用、无父块）试一遍生效条件——
@@ -3035,6 +3036,7 @@ export class ViewHost {
           },
           setValue: (blockId, propId, value) =>
             this.deps.invoke('core.props/set-value', { blockId, propId, value }),
+          toggleCheckbox: (blockId) => this.deps.invoke('core.block/toggle-checkbox', { blockId }),
           pickGutter: (blockId, propId, anchor) => this.deps.pickGutter(blockId, propId, anchor),
           ...(this.deps.blockMenu
             ? { blockMenu: (id, anchor, trigger) => this.deps.blockMenu!(id, anchor, trigger) }

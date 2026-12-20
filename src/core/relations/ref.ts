@@ -26,7 +26,7 @@ import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, isJournalDate, journalDate, journalDateLabel } from '../identity/journal.ts'
 import { ACTIVE_VIEW_PROP, blockTypeOf, CALLOUT_PROP, codeTextOf, hasIdentity, hasList, ICON_PROP, isAutomationBlock, isQueryBlock, LANG_PROP, prop, assetSourceOf, VIEWS_PROP, type Block } from '../model/model.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
+import { ASSET_TYPE, CHECKBOX_TYPE, CODE_TYPE, DIVIDER_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
@@ -480,6 +480,7 @@ export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: Ass
   // 分割线的说明：说的是这条线、以及后面那一段是什么——与图片说明同族，不借「标题」
   // （类型是线，不是标题；借「标题」会让人先期待一个层级）。
   if (blockTypeOf(b) === DIVIDER_TYPE) return t('ui.block.captionAddDivider')
+  if (blockTypeOf(b) === CHECKBOX_TYPE) return t('ui.checkbox.placeholder')
   const field = nameFieldOf(b, assetKind)
   if (field === null) return null
   if (bodyHidden) {
@@ -542,9 +543,10 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
     if (kind === 'book') return t('ui.asset.bookUntitled')
     return t('ui.asset.unnamed')
   }
+  if (blockTypeOf(b) === CHECKBOX_TYPE) return t('ui.checkbox.untitled')
   if (isQueryBlock(b)) return t('ui.query.untitled')
   if (isAutomationBlock(b)) return t('ui.automation.untitled')
-  // 预置看法容器无名时以看法种类为脸（与查询/代码同族），不落「无标题」
+  // 预置看法容器无名时以用法种类为脸（与查询/代码同族），不落「无标题」
   if (!hasIdentity(b) && !isJournal(b) && activeStoredViewKind(b)) return viewKindLabelOf(b)
   return t('ui.page.untitled')
 }

@@ -10,11 +10,12 @@
  */
 import { blockLabel, refTokensIn } from '../relations/ref.ts'
 import { externalUrlSpans } from '../relations/link.ts'
-import { CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE, setBlockType } from '../model/types.ts'
+import { CHECKBOX_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE, setBlockType } from '../model/types.ts'
 import { normalizeStoredLang } from '../infra/code-lang.ts'
 import { mathRunOf, normalizeRuns, textRuns, type Marks, type Run } from '../model/runs.ts'
 import {
   ACTIVE_VIEW_PROP,
+  CHECKED_PROP,
   CODE_TEXT_PROP,
   MATH_TEXT_PROP,
   DEFAULT_BLOCK_TYPE,
@@ -159,11 +160,14 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps, opts?: ParsedBuildOpt
     return b
   }
   const b = mkBlock(runsOf(node.inline, deps))
-  if (node.kind === 'divider') setBlockType(b, DIVIDER_TYPE)
+  if (node.kind === 'checkbox') {
+    setBlockType(b, CHECKBOX_TYPE)
+    if (node.checked === true) b.props = { ...(b.props ?? {}), [CHECKED_PROP]: true }
+  } else if (node.kind === 'divider') setBlockType(b, DIVIDER_TYPE)
   else setBlockType(b, DEFAULT_BLOCK_TYPE)
   // 行样式只在正文块上有意义：ul 是缺省（不落键），p／ol／h 显式写（段落档 outline 时 p 不落）；
   // 有序列表的起始数只写在第一项（一组一个起始数）。
-  if (node.style !== undefined && node.style !== 'ul' && !(opts?.paragraphStyle === 'outline' && node.style === 'p')) {
+  if (node.kind !== 'checkbox' && node.style !== undefined && node.style !== 'ul' && !(opts?.paragraphStyle === 'outline' && node.style === 'p')) {
     b.props = { ...(b.props ?? {}), [STYLE_PROP]: node.style }
     if (node.style === 'ol' && node.start !== undefined && node.start !== 1) {
       b.props[START_PROP] = node.start
@@ -196,6 +200,8 @@ export function takeoverProps(target: Block, first: Block): Record<string, unkno
   // 数学块的身体也随首块接管：漏了它，粘到空行的 `$$…$$` 会变成空数学块。
   if (first.props?.[MATH_TEXT_PROP] !== undefined) props[MATH_TEXT_PROP] = first.props[MATH_TEXT_PROP]
   else delete props[MATH_TEXT_PROP]
+  if (first.props?.[CHECKED_PROP] !== undefined) props[CHECKED_PROP] = first.props[CHECKED_PROP]
+  else delete props[CHECKED_PROP]
   // 表格容器的看法同理：漏了它，粘到空行的表会散成大纲列树。
   for (const k of [VIEWS_PROP, ACTIVE_VIEW_PROP] as const) {
     if (first.props?.[k] !== undefined) props[k] = first.props[k]

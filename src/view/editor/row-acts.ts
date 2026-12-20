@@ -11,6 +11,7 @@
 export type RowAct =
   | { kind: 'fold'; blockId: string; el: HTMLElement }
   | { kind: 'group-fold'; blockId: string; el: HTMLElement }
+  | { kind: 'checkbox'; blockId: string; el: HTMLElement }
   | { kind: 'check'; blockId: string; propId: string; el: HTMLElement }
   | { kind: 'pick'; blockId: string; propId: string; el: HTMLElement }
 
@@ -26,6 +27,9 @@ export function rowActFrom(target: EventTarget | null): RowAct | null {
   // 可点导轨：折的是那一段祖先的**直接子块**（整组同向，见核心判据）
   const rail = target.closest<HTMLElement>('[data-fold-line-for]')
   if (rail?.dataset.foldLineFor) return { kind: 'group-fold', blockId: rail.dataset.foldLineFor, el: rail }
+
+  const checkbox = target.closest<HTMLElement>('[data-checkbox-for]')
+  if (checkbox?.dataset.checkboxFor) return { kind: 'checkbox', blockId: checkbox.dataset.checkboxFor, el: checkbox }
 
   const check = target.closest<HTMLElement>('[data-check-for]')
   if (check?.dataset.checkFor && check.dataset.propId)

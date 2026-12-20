@@ -15,8 +15,8 @@ export type ParsedInline =
 
 export interface ParsedBlock {
   inline: ParsedInline[]
-  /** `quote` 与 `divider` 落到类型；`fence` 在编辑器面才决定怎么落 */
-  kind?: 'quote' | 'divider' | 'fence' | 'math'
+  /** `quote` / `divider` / `checkbox` 落到类型；`fence` 在编辑器面才决定怎么落 */
+  kind?: 'quote' | 'divider' | 'fence' | 'math' | 'checkbox'
   /** 行样式（正文块才有意义）；缺省由构造侧按 `ul` 落 */
   style?: BlockStyle
   /** 有序列表起始数（只有一组 ol 的第一项有） */
@@ -26,6 +26,8 @@ export interface ParsedBlock {
   lang?: string
   /** 数学块的 TeX 源（`kind:'math'`） */
   math?: string
+  /** 复选框块的勾选态（`kind:'checkbox'`；缺省未勾选） */
+  checked?: boolean
   /**
    * 表格容器：构造侧给它挂上并激活这一种看法（表头＝直接子块、格＝表头的孩子）。
    * 看法是容器形状的一部分，不是贴完再补的命令——写进描述树才能与内容同笔事务落盘。

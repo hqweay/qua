@@ -7,6 +7,7 @@
  */
 import {
   ASSET_TYPE,
+  CHECKBOX_TYPE,
   QUOTE_TYPE,
   CALLOUT_PROP,
   CODE_TEXT_PROP,
@@ -421,6 +422,33 @@ export class InsertOps {
     }
     this.ed.structTail({ id: b.id, off: 0 })
     return b.id
+  }
+
+  /**
+   * 插入一个**复选框块**（空行原地换骨架，有字在下方新建）。
+   * 正文就是事项本身，可写 ⇒ 光标落在新块/原块的 0 位；勾选态默认未勾选。
+   */
+  insertCheckboxAfter(id: string): string | null {
+    const loc = locate(this.ed.doc, id)
+    if (!loc) return null
+    if (isBlankPlaceholder(loc.block)) {
+      this.ed.beginUndoEntry()
+      const ok = this.ed.write((tx) => {
+        tx.patch(loc.block.id, (b) => {
+          setBlockType(b, CHECKBOX_TYPE)
+          writeBlockContent(b, [])
+          return true
+        })
+        return true
+      })
+      if (!ok) {
+        this.ed.abortUndoEntry()
+        return null
+      }
+      this.ed.structTail({ id: loc.block.id, off: 0 }, [loc.block.id])
+      return loc.block.id
+    }
+    return this.insertEditableTypeAfter(id, CHECKBOX_TYPE)
   }
 
   /**

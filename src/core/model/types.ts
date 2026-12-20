@@ -18,6 +18,7 @@ import {
   ASSET_PROP,
   ASSET_W_PROP,
   CALLOUT_PROP,
+  CHECKED_PROP,
   DEFAULT_BLOCK_TYPE,
   REF_PROP,
   blockTypeOf,
@@ -124,6 +125,18 @@ export const ASSET_TYPE = 'core/asset'
  */
 export const MATH_TYPE = 'core/math'
 
+/**
+ * **复选框块**的类型 id：一行勾选事项（正文是事项本身，勾选态住 `_checked`）。
+ *
+ * 与普通大纲行同一条骨架（可写单行、可挂子块），差别只在行首有一个可勾选的方框、
+ * 勾选态是这一块自己的数据；它不是「任务状态」字段属性的别名，也不要求先挂标签。
+ */
+export const CHECKBOX_TYPE = 'core/checkbox'
+
+export function isCheckboxBlock(b: Block): boolean {
+  return blockTypeOf(b) === CHECKBOX_TYPE
+}
+
 /** 这一块是不是数学块（只认骨架；是不是数学内容由 content 的 run 决定） */
 export function isMathBlock(b: Block): boolean {
   return blockTypeOf(b) === MATH_TYPE
@@ -198,6 +211,11 @@ export const TYPE_DECLS: Record<string, TypeDecl> = {
    * 行内 `$x$` 仍是 `MathRun`；块级公式不再住 content（`mathContentHasDisplay` 拦旧形状）。
    */
   [MATH_TYPE]: { id: MATH_TYPE, children: 'content', text: 'editable', untitledKey: 'ui.math.untitled' },
+  /**
+   * **复选框块**：一行可勾选事项。正文就是事项名（走普通正文写路径），
+   * 勾选态住 `_checked`；单行、可挂子块，骨架与普通大纲行一致，只是行首多一个方框。
+   */
+  [CHECKBOX_TYPE]: { id: CHECKBOX_TYPE, children: 'content', text: 'editable', untitledKey: 'ui.checkbox.untitled' },
 }
 
 /**
@@ -308,11 +326,14 @@ export function canRewriteContent(b: Block): boolean {
  *    转回别的骨架时就成了没人读的旧解释；清掉它，撤销仍一步全回。
  */
 export function setBlockType(b: Block, typeId: string): boolean {
-  if (blockTypeOf(b) === typeId) return false
+  const was = blockTypeOf(b)
+  if (was === typeId) return false
   const props = { ...(b.props ?? {}) }
   // 默认类型不落 `_type`：没有这个键就是默认类型，多存一份等于同一件事有两个答案
   if (typeId === DEFAULT_BLOCK_TYPE) delete props._type
   else props._type = typeId
+  // 勾选态只属于复选框骨架：进/出复选框都重起（进时未勾选，出时清掉旧解释）
+  if (typeId !== CHECKBOX_TYPE || was !== CHECKBOX_TYPE) delete props[CHECKED_PROP]
   if (typeId !== CODE_TYPE) delete props._lang
   // 代码文档只对代码骨架有意义；换回普通骨架后它就成了看不见的旧解释
   if (typeId !== CODE_TYPE) delete props._code

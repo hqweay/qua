@@ -313,6 +313,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 10, args: { type: 'outline' }, layer: 'core', label: t('ui.query.type.outline'), actsOn: 'block', icon: 'lucide:text' },
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 20, args: { type: 'core/quote' }, layer: 'core', label: t('menu.label.quote'), actsOn: 'block', icon: 'lucide:quote' },
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 30, args: { type: 'core/code' }, layer: 'core', label: t('menu.label.codeBlock'), actsOn: 'block', icon: 'lucide:code' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 33, args: { type: 'core/checkbox' }, layer: 'core', label: t('menu.label.checkbox'), actsOn: 'block', icon: 'lucide:list-todo' },
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeMath', group: 'blockKind/1', order: 35, args: { type: 'core/math' }, layer: 'core', label: t('menu.label.mathBlock'), actsOn: 'block', icon: 'lucide:sigma' },
   /** 行里只有一张图 ⇒ 可以提成图片块（反向：图片块换「正文」时图回到行里当原子） */
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeImage', group: 'blockKind/1', order: 40, args: { type: 'core/asset' }, layer: 'core', label: t('menu.label.imageBlock'), actsOn: 'block', icon: 'lucide:image' },
@@ -370,6 +371,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.block/untag', kind: 'menu', when: 'blockMenuTarget && blockHasTagRole', group: 'blockRole/1', order: 21, layer: 'core', actsOn: 'block', icon: 'lucide:tag' },
   // 块配置（名字／露面／显示模式／脸）：一个块只有一个配置面，任何聚焦块都能打开
   { command: 'core.block/configure', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 60, layer: 'core', icon: 'lucide:settings-2' },
+  { command: 'core.block/toggle-checkbox', kind: 'menu', when: 'blockMenuTarget && blockIsCheckbox', group: 'block/2-block', order: 12, layer: 'core', label: t('cmd.block.toggle-checkbox'), icon: 'lucide:list-todo', actsOn: 'block' },
   { command: 'core.editor/open-math', kind: 'menu', when: 'blockMenuTarget && blockIsMath', group: 'block/2-block', order: 65, layer: 'core', label: t('ui.math.editTitle'), icon: 'lucide:sigma', actsOn: 'block' },
   { command: 'core.player/open', kind: 'menu', when: 'blockMenuTarget && blockIsVideo', group: 'block/2-block', order: 66, layer: 'core', label: t('ui.asset.videoOpen'), icon: 'lucide:play', actsOn: 'block' },
   // 来源互转：菜单行按来源轴只出现一条——在场本身就是当前状态的声明（外部块看得到「并入」，库内块看得到「改引用」）
@@ -478,6 +480,8 @@ export const BINDINGS: Binding[] = [
      没有「正文块」：插一个普通块就是按 ↵，斜杠里再列一遍等于把同一个动作说两遍。
      折叠与删除不在斜杠：它们回答的是「对这块做什么」，不回答「这里有什么」——
      折叠是视图状态（⌘. 在），删除是块骨架操作（⌘⇧D／⌫ 在）。 */
+  // 复选框块：空行原地换骨架，有字在下方新建；勾选态默认未勾选
+  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 16, layer: 'core', label: t('menu.label.checkbox'), args: { type: 'checkbox' }, keywords: ['todo', 'checkbox', 'task', 'checklist', t('menu.kw.checkbox')], icon: 'lucide:list-todo' },
   // 引文块：可写正文，插完光标就落在这一行（不像只读组件还要补一个空位）
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 17, layer: 'core', label: t('menu.label.quote'), args: { type: 'quote' }, keywords: ['quote', 'blockquote'], icon: 'lucide:quote' },
   // 代码块：空行原地换骨架，语言再走块菜单的「语言…」
