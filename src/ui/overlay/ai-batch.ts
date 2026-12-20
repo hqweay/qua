@@ -10,7 +10,8 @@ import {
   ASSISTANT_MINIMAP_MIN_ITEMS, deriveAssistantMinimapItems, groupAssistantMinimapMarks,
   resolveAssistantMinimapCurrentIndex, resolveAssistantMinimapIndexFromPointer,
   resolveAssistantMinimapMarkCount, resolveAssistantMinimapMarkIndex, resolveAssistantMinimapPreviewTop,
-  resolveAssistantMinimapScrollTop, resolveAssistantMinimapTopPercent, stepAssistantMinimapIndex,
+  resolveAssistantMinimapRailInset, resolveAssistantMinimapScrollTop, resolveAssistantMinimapTopPercent,
+  stepAssistantMinimapIndex,
   type AssistantMinimapItem,
 } from '../../core/ai/assistant-minimap.ts'
 import { truncateAssistantPlainText } from '../../core/ai/markdown.ts'
@@ -386,6 +387,9 @@ export class BatchCard {
   private minimapResizeObserver: ResizeObserver | null = null
   private minimapJumpTimer: number | null = null
   private minimapJumpTarget: HTMLElement | null = null
+  private minimapPointerId: number | null = null
+  private minimapPointerStartY = 0
+  private minimapDragging = false
   private quoteHighlightTimer: number | null = null
   private readonly onViewportResize = () => {
     if (this.modelMenuOpen) this.closeModelMenu()
@@ -893,7 +897,10 @@ export class BatchCard {
     this.scrollEndBtn.addEventListener('click', () => this.scrollToEnd())
     this.scrollEnd.append(this.scrollEndBtn)
     this.chatWrap.append(this.body, this.minimap, this.minimapPreview, this.scrollEnd)
+    this.minimapRail.addEventListener('pointerdown', this.onMinimapPointerDown)
     this.minimapRail.addEventListener('pointermove', this.onMinimapPointerMove)
+    this.minimapRail.addEventListener('pointerup', this.onMinimapPointerUp)
+    this.minimapRail.addEventListener('pointercancel', this.onMinimapPointerCancel)
     this.minimapRail.addEventListener('pointerleave', this.onMinimapPointerLeave)
     this.minimapRail.addEventListener('mousedown', this.onMinimapMouseDown)
     this.minimapRail.addEventListener('click', this.onMinimapClick)
@@ -909,6 +916,7 @@ export class BatchCard {
         this.refreshMinimapLayout()
       })
       this.minimapResizeObserver.observe(this.chatWrap)
+      this.minimapResizeObserver.observe(this.body)
     }
   }
 
@@ -918,6 +926,8 @@ export class BatchCard {
 
   private resetMinimap(): void {
     this.cancelMinimapJump()
+    this.minimapPointerId = null
+    this.minimapDragging = false
     this.clearMinimapPreview()
     if (this.minimapRaf !== null) {
       cancelAnimationFrame(this.minimapRaf)
@@ -972,10 +982,27 @@ export class BatchCard {
     if (this.minimapPreviewIndex !== null) this.showMinimapPreview(this.minimapPreviewIndex)
   }
 
+  private syncMinimapBounds(): void {
+    const chatRect = this.chatWrap.getBoundingClientRect()
+    const bodyRect = this.body.getBoundingClientRect()
+    const top = Math.max(0, Math.round(bodyRect.top - chatRect.top))
+    const bottom = Math.max(0, Math.round(chatRect.bottom - bodyRect.bottom))
+    const topCss = CSS.px(top).toString()
+    const bottomCss = CSS.px(bottom).toString()
+    if (this.minimap.style.top !== topCss) this.minimap.style.top = topCss
+    if (this.minimap.style.bottom !== bottomCss) this.minimap.style.bottom = bottomCss
+  }
+
   private refreshMinimapLayout(): void {
     if (this.root.hidden || this.minimap.hidden) return
     const count = this.minimapItems.length
     if (count < ASSISTANT_MINIMAP_MIN_ITEMS) return
+    this.syncMinimapBounds()
+    const railHeight = this.minimapRail.getBoundingClientRect().height
+    const insetCss = CSS.px(resolveAssistantMinimapRailInset(railHeight)).toString()
+    if (this.minimapRail.style.getPropertyValue('--ui-minimap-rail-inset') !== insetCss) {
+      this.minimapRail.style.setProperty('--ui-minimap-rail-inset', insetCss)
+    }
     const trackHeight = this.minimapTrack.getBoundingClientRect().height
     if (trackHeight <= 0) return
     const markCount = resolveAssistantMinimapMarkCount(count, trackHeight)
@@ -1102,7 +1129,7 @@ export class BatchCard {
     })
   }
 
-  private jumpToMinimapIndex(index: number): void {
+  private jumpToMinimapIndex(index: number, options: { instant?: boolean } = {}): void {
     const item = this.minimapItems[index]
     if (!item) return
     const target = this.body.querySelector<HTMLElement>(`.batch-msg-user[data-turn-index="${item.turnIndex}"]`)
@@ -1115,7 +1142,10 @@ export class BatchCard {
       viewportHeight: this.body.clientHeight,
       scrollHeight: this.body.scrollHeight,
     })
-    this.body.scrollTo({ top, behavior: this.prefersReducedMotion() ? 'auto' : 'smooth' })
+    this.body.scrollTo({
+      top,
+      behavior: options.instant || this.prefersReducedMotion() ? 'auto' : 'smooth',
+    })
     this.setMinimapCurrentIndex(index)
     this.highlightMinimapJump(target)
   }
@@ -1154,15 +1184,80 @@ export class BatchCard {
     else run()
   }
 
+  private readonly onMinimapPointerDown = (event: PointerEvent): void => {
+    if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
+    if (event.button !== 0) return
+    event.preventDefault()
+    this.minimapPointerId = event.pointerId
+    this.minimapPointerStartY = event.clientY
+    this.minimapDragging = false
+    try {
+      this.minimapRail.setPointerCapture(event.pointerId)
+    } catch {
+      // 老环境不支持指针捕获时仍可点击，拖动仅在轨道内生效
+    }
+    const index = this.minimapIndexFromClientY(event.clientY)
+    if (index !== null) this.showMinimapPreview(index)
+  }
+
   private readonly onMinimapPointerMove = (event: PointerEvent): void => {
     if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
+    if (this.minimapPointerId === event.pointerId) {
+      if (!this.minimapDragging && Math.abs(event.clientY - this.minimapPointerStartY) >= 2) {
+        this.minimapDragging = true
+      }
+      if (this.minimapDragging) {
+        const index = this.minimapIndexFromClientY(event.clientY)
+        if (index === null) return
+        this.showMinimapPreview(index)
+        this.jumpToMinimapIndex(index, { instant: true })
+      }
+      return
+    }
     if (event.buttons !== 0) return
     const index = this.minimapIndexFromClientY(event.clientY)
     if (index === null) this.clearMinimapPreview()
     else this.showMinimapPreview(index)
   }
 
+  private readonly onMinimapPointerUp = (event: PointerEvent): void => {
+    if (this.minimapPointerId !== event.pointerId) return
+    const dragging = this.minimapDragging
+    this.minimapPointerId = null
+    this.minimapDragging = false
+    try {
+      if (this.minimapRail.hasPointerCapture(event.pointerId)) {
+        this.minimapRail.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // 指针捕获可能已由浏览器释放
+    }
+    if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
+    const index = this.minimapIndexFromClientY(event.clientY)
+    if (index === null) return
+    this.showMinimapPreview(index)
+    this.jumpToMinimapIndex(index, { instant: dragging })
+    const railRect = this.minimapRail.getBoundingClientRect()
+    const inside = event.clientX >= railRect.left && event.clientX <= railRect.right
+      && event.clientY >= railRect.top && event.clientY <= railRect.bottom
+    if (!inside) this.clearMinimapPreview()
+  }
+
+  private readonly onMinimapPointerCancel = (event: PointerEvent): void => {
+    if (this.minimapPointerId !== event.pointerId) return
+    this.minimapPointerId = null
+    this.minimapDragging = false
+    try {
+      if (this.minimapRail.hasPointerCapture(event.pointerId)) {
+        this.minimapRail.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // 指针捕获可能已由浏览器释放
+    }
+  }
+
   private readonly onMinimapPointerLeave = (): void => {
+    if (this.minimapPointerId !== null) return
     if (this.minimapPreviewIndex !== null) this.clearMinimapPreview()
   }
 
@@ -1172,10 +1267,9 @@ export class BatchCard {
 
   private readonly onMinimapClick = (event: MouseEvent): void => {
     if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    const index = event.detail === 0
-      ? (this.minimapPreviewIndex ?? this.minimapCurrentIndex ?? 0)
-      : this.minimapIndexFromClientY(event.clientY)
-    if (index === null) return
+    // 指针点击由 pointerup 处理，保证点击、拖动与悬停预览使用同一轨道解析；这里只接键盘/辅助技术触发的 click。
+    if (event.detail !== 0) return
+    const index = this.minimapPreviewIndex ?? this.minimapCurrentIndex ?? 0
     this.jumpToMinimapIndex(index)
   }
 
@@ -2280,6 +2374,7 @@ export class BatchCard {
     if (this.scrollEndShown === show) return
     this.scrollEndShown = show
     this.scrollEnd.hidden = !show
+    this.scheduleMinimapLayoutRefresh()
   }
 
   private workOpenKey(index: number): string {

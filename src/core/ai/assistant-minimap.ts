@@ -7,6 +7,10 @@ import { assistantMarkdownPlainText } from './markdown.ts'
 export const ASSISTANT_MINIMAP_MIN_ITEMS = 2
 export const ASSISTANT_MINIMAP_MARK_SPACING = 5
 export const ASSISTANT_MINIMAP_PREVIEW_INSET = 8
+/** 轨道上下对称留白上限；矮窗按轨道高度比例收紧，避免挤没可用轨道 */
+export const ASSISTANT_MINIMAP_RAIL_INSET = 32
+export const ASSISTANT_MINIMAP_RAIL_INSET_RATIO = 0.08
+export const ASSISTANT_MINIMAP_MIN_TRACK_HEIGHT = 48
 
 export interface AssistantMinimapTurnInput {
   readonly question: string
@@ -62,6 +66,14 @@ export function deriveAssistantMinimapItems(
     })
   }
   return items
+}
+
+/** 轨道在轨道按钮内上下对称的留白；矮窗按比例收紧且至少保留最小可用轨道。 */
+export function resolveAssistantMinimapRailInset(railHeight: number): number {
+  if (!Number.isFinite(railHeight) || railHeight <= 0) return 0
+  const preferred = Math.min(ASSISTANT_MINIMAP_RAIL_INSET, railHeight * ASSISTANT_MINIMAP_RAIL_INSET_RATIO)
+  const cap = Math.max(0, (railHeight - ASSISTANT_MINIMAP_MIN_TRACK_HEIGHT) / 2)
+  return Math.max(0, Math.floor(Math.min(preferred, cap)))
 }
 
 /** 条目在轨道上的百分比位置（首 0%，末 100%）。 */

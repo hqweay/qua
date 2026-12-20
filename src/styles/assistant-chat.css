@@ -1040,8 +1040,8 @@
 
 .ai-batch .batch-minimap {
   position: absolute;
-  top: 12px;
-  bottom: 12px;
+  top: 0;
+  bottom: 0;
   left: var(--ui-gap-1);
   z-index: var(--ui-z-rail);
   width: 16px;
@@ -1060,9 +1060,10 @@
   position: absolute;
   inset: 0;
   box-sizing: border-box;
-  display: block;
+  display: flex;
+  align-items: stretch;
   width: 100%;
-  padding: 4px 0;
+  padding: var(--ui-minimap-rail-inset, 32px) 0;
   border: 0;
   border-radius: var(--ui-radius-md);
   background: transparent;
@@ -1079,9 +1080,10 @@
 }
 
 .ai-batch .batch-minimap-track {
-  position: absolute;
-  inset: 4px 0;
+  position: relative;
   display: block;
+  flex: 1 1 auto;
+  min-width: 0;
   pointer-events: none;
 }
 

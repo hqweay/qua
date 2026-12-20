@@ -2,7 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
+  ASSISTANT_MINIMAP_RAIL_INSET,
   ASSISTANT_MINIMAP_MIN_ITEMS,
+  ASSISTANT_MINIMAP_MIN_TRACK_HEIGHT,
   deriveAssistantMinimapItems,
   groupAssistantMinimapMarks,
   resolveAssistantMinimapCurrentIndex,
@@ -10,6 +12,7 @@ import {
   resolveAssistantMinimapMarkCount,
   resolveAssistantMinimapMarkIndex,
   resolveAssistantMinimapPreviewTop,
+  resolveAssistantMinimapRailInset,
   resolveAssistantMinimapScrollTop,
   resolveAssistantMinimapTopPercent,
   stepAssistantMinimapIndex,
@@ -121,6 +124,27 @@ test('minimap 纯文本预览：去 Markdown/链接目标/原始 HTML、压空�
   assert(bounded.length <= 40 && bounded.endsWith('…'), `长回答预览应限长：${bounded.length}`)
 })
 
+test('minimap 轨道上下对称留白：高窗封顶、短窗收紧且始终保留可用轨道', () => {
+  assert.equal(resolveAssistantMinimapRailInset(0), 0)
+  assert.equal(resolveAssistantMinimapRailInset(-100), 0)
+  assert.equal(resolveAssistantMinimapRailInset(Number.NaN), 0)
+  assert.equal(resolveAssistantMinimapRailInset(800), ASSISTANT_MINIMAP_RAIL_INSET)
+  assert.equal(resolveAssistantMinimapRailInset(400), ASSISTANT_MINIMAP_RAIL_INSET)
+  const medium = resolveAssistantMinimapRailInset(200)
+  assert(medium > 0 && medium < ASSISTANT_MINIMAP_RAIL_INSET, '短窗留白应随高度收紧')
+  for (const height of [12, 24, 40, 48, 60, 80, 100, 200, 400, 800]) {
+    const inset = resolveAssistantMinimapRailInset(height)
+    assert(Number.isInteger(inset), '留白落到整像素')
+    assert(inset >= 0 && inset <= height / 2, '上下留白对称且不越界')
+    assert(height - inset * 2 > 0, '留白不能把轨道挤没')
+    if (height >= 60) {
+      assert(height - inset * 2 >= ASSISTANT_MINIMAP_MIN_TRACK_HEIGHT, '可容纳时保留最小可用轨道')
+    }
+  }
+  const short = resolveAssistantMinimapRailInset(24)
+  assert.equal(short, 0, '极矮窗口不再加额外上下留白')
+})
+
 test('minimap 刻度分组：top 百分比、轨道容量合并、索引映射覆盖全部条目', () => {
   assert.equal(resolveAssistantMinimapTopPercent(0, 3), 0)
   assert.equal(resolveAssistantMinimapTopPercent(1, 3), 50)
@@ -226,6 +250,17 @@ test('minimap 静态契约：零 DOM 纯逻辑、token/动效/reduced-motion、�
 
   assert.doesNotMatch(pure, /\bdocument\b|\bwindow\b|querySelector|createElement/, 'minimap 纯逻辑零 DOM')
   assert.match(ui, /import \{[\s\S]*?deriveAssistantMinimapItems[\s\S]*?\} from '\.\.\/\.\.\/core\/ai\/assistant-minimap\.ts'/)
+  assert.match(ui, /resolveAssistantMinimapRailInset/, '轨道留白来自纯函数')
+  assert.match(ui, /syncMinimapBounds\(\)/, '刻度区随对话滚动区范围同步')
+  assert.match(ui, /minimapResizeObserver\.observe\(this\.body\)/, '滚动到底部按钮增减高度时重算轨道')
+  assert.match(ui, /style\.setProperty\('--ui-minimap-rail-inset'/, '上下留白由同一 CSS 变量同时驱动轨道与点击几何')
+  assert.match(ui, /addEventListener\('pointerdown', this\.onMinimapPointerDown\)/, '轨道支持按住拖动')
+  assert.match(ui, /setPointerCapture\(event\.pointerId\)/, '拖出轨道仍能连续定位')
+  assert.match(ui, /this\.minimapDragging[\s\S]*?this\.minimapIndexFromClientY\(event\.clientY\)[\s\S]*?this\.jumpToMinimapIndex\(index, \{ instant: true \}\)/, '拖动与点击共用同一指针解析')
+  assert.match(ui, /const index = this\.minimapIndexFromClientY\(event\.clientY\)[\s\S]*?this\.jumpToMinimapIndex\(index, \{ instant: dragging \}\)/, '释放时按同一轨道定位')
+  assert.match(css, /\.ai-batch \.batch-minimap-rail\s*\{[^}]*padding:\s*var\(--ui-minimap-rail-inset,\s*32px\)\s*0;/, '轨道按钮上下对称留白')
+  assert.match(css, /\.ai-batch \.batch-minimap-track\s*\{[^}]*position:\s*relative;/, '刻度轨道随按钮内容区收缩，首尾位置与留白同步')
+  assert.match(css, /\.ai-batch \.batch-minimap\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;/, '刻度区默认与对话区同高')
   assert.match(ui, /bubble\.dataset\.turnIndex = String\(index\)/, '用户消息 DOM 带稳定 data-turn-index')
   assert.match(ui, /dataset\.jumped = '1'/, '跳转目标短暂标记 data-jumped')
   assert.match(ui, /window\.setTimeout\([\s\S]*?\}, 1500\)/, '高亮 1.5s 后清除')
