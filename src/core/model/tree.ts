@@ -1088,21 +1088,44 @@ export function mergeIntoPrev(doc: Doc, id: string): { kept: string; removed: st
 }
 
 /**
- * Backspace 在**空的分割线**后面：删掉前一块，而不是什么都不发生。
+ * 空行行首退格（紧跟标签行／分割线）：先删光标所在的这条空行，光标回到上一块末尾。
  *
- * 场景：用户插了一条分割线，光标落在它下面的空块里，按退格想删掉那条线。
- * 上面那条合并不成立（分割线不参与合并），于是什么都不发生 —— 而用户的意图
- * 明确得不能再明确：删掉刚插进来的那一块。
+ * 标签行不能并字（`pairMergePlan` 直接判无解），旧路径于是拿 `prevPlaceholder`
+ * 反过来删上一条线——用户回车新起的那行没退，线先没了。一次退格只删这一行；
+ * 有说明的线落在说明末尾，空线落 0。
+ */
+export interface BlankLineBackspacePlan {
+  removed: string
+  caret: { id: string; off: number }
+}
+
+export function blankLineAfterLabelPlan(doc: Doc, id: string): BlankLineBackspacePlan | null {
+  const loc = locate(doc, id)
+  if (!loc || !isBlankPlaceholder(loc.block)) return null
+  const prev = prevVisibleBlock(doc, id)
+  if (!prev || !isLabelLine(prev)) return null
+  return { removed: id, caret: { id: prev.id, off: plainLen(prev.content) } }
+}
+
+/** 空标签行（空分割线）在行首退格：删掉它自己，光标落到上一块末尾 */
+export function emptyLabelSelfBackspacePlan(doc: Doc, id: string): BlankLineBackspacePlan | null {
+  const loc = locate(doc, id)
+  if (!loc || !isLabelLine(loc.block) || !isEmptyContent(loc.block.content)) return null
+  if (typeDeclOf(loc.block).deleteOnBackspace !== true) return null
+  if (!isBlankPlaceholder(loc.block)) return null
+  const prev = prevVisibleBlock(doc, id)
+  if (!prev || !canWriteText(prev)) return null
+  const prevLoc = locate(doc, prev.id)
+  if (!prevLoc || prevLoc.parent === null) return null
+  return { removed: id, caret: { id: prev.id, off: plainLen(prev.content) } }
+}
+
+/**
+ * 旧占位线判据：当前块正文空、前一块也空且声明了 `deleteOnBackspace` 时，返回前一块。
  *
- * 判据是**两块都空**，且前一块**声明了**「可以被邻块退格删掉」：
- *   · 前一块的正文真的是空的（不是「正文在别处」）；有说明的分割线不在此列——
- *     那说明是用户写的字，删除要走显式的删块；
- *   · 当前块也是空的（非空时删前一块会把用户的字一起带走）；
- *   · 前一块的类型声明了 `deleteOnBackspace` —— 只有空分割线该开。
- *     ⚠️ 「空 + 只读」不够：露面与查询块正好长这样，但它们删掉会丢掉一次露面/整个查询。
- *
- * ⚠️ **日记的日期行不在这一支**：它的正文恒空，但「内容」是 `_date` 的投影 ——
- *    那是「正文在别处」，不是「没有正文」。日期行也不声明这个能力。
+ * 常规新空行（紧跟标签行／分割线）已先由 `blankLineAfterLabelPlan` 接走，只删新行、
+ * 不连带删线；本函数只兜底空内容但并非空文本行占位的情形（带子块／身体／只读等）。
+ * 编辑器里它排在两条新判据之后（见 `structure-ops.ts` 的 `mergeBack`）。
  */
 export function prevPlaceholder(doc: Doc, id: string): { removed: string } | null {
   const loc = locate(doc, id)

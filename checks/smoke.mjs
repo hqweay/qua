@@ -59061,6 +59061,96 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
   return `${tabs.length} 张页签逐张核对：页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学、标签/日记/查询/定义/任务 checkbox/自动化/露面/借脸；data-icon、SVG class 与可见前部图标一致，普通块不再落 file`
 })
 
+/**
+ * **T559：分割线回车后新起的空行，退格只删新行，不连带删线。**
+ *
+ * 有说明与无说明两种分割线走同一条：新行退场、线原样保留、光标落回线的说明末尾（空线 0）、
+ * 焦点留在编辑面；一步撤销把新行原样还回来。
+ */
+await check('T559 分割线回车后的新空行：退格只删新行、线保留（有无说明）、焦点回线、一步撤销', async () => {
+  const run = async (caption) => {
+    const { ctx, page } = await freshPage(browser, base)
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    await page.waitForTimeout(250)
+    const ids = await page.evaluate((cap) => {
+      const ed = window.__qua.__editor
+      const root = ed.doc.roots[0]
+      const leaf = root.children.find((b) => !b.children.length && b.content.some((r) => r.t === 'text'))
+      const blank = ed.insert.insertBlockAfter(leaf.id, '', { reuseBlank: false })
+      ed.insert.insertDividerAfter(blank)
+      if (cap) ed.editBlock(blank, 0, 0, cap)
+      ed.placeCaretAndFocus(blank, cap.length)
+      return { divider: blank, leaf: leaf.id }
+    }, caption)
+    await page.waitForTimeout(150)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(250)
+    const entered = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      return { newId: ed.sel?.aBlock ?? '', caret: ed.sel?.aOff ?? -1 }
+    })
+    assert(entered.newId && entered.newId !== ids.divider && entered.caret === 0, `Enter 应把光标落到新空行：${JSON.stringify(entered)}`)
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(250)
+    const expectedOff = caption.length
+    const afterBs = await page.evaluate(
+      ({ divider, newId }) => {
+        const ed = window.__qua.__editor
+        const find = (id) => {
+          const walk = (list) => {
+            for (const b of list) {
+              if (b.id === id) return b
+              const hit = walk(b.children ?? [])
+              if (hit) return hit
+            }
+            return null
+          }
+          return walk(ed.doc.roots)
+        }
+        const d = find(divider)
+        const n = find(newId)
+        return {
+          divider: d ? { deleted: Boolean(d.props?._deletedAt), type: d.props?._type ?? '', text: (d.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('') } : null,
+          fresh: n ? { deleted: Boolean(n.props?._deletedAt) } : null,
+          sel: ed.sel,
+          focused: document.activeElement === ed.container,
+        }
+      },
+      { divider: ids.divider, newId: entered.newId },
+    )
+    assert(afterBs.divider && !afterBs.divider.deleted && afterBs.divider.type === 'core/divider', `退格不得删掉分割线：${JSON.stringify(afterBs)}`)
+    assert(afterBs.divider.text === caption, `有说明时说明原样保留：${JSON.stringify(afterBs)}`)
+    assert(afterBs.fresh && afterBs.fresh.deleted, `这次退格只删新空行：${JSON.stringify(afterBs)}`)
+    assert(afterBs.sel?.aBlock === ids.divider && afterBs.sel?.aOff === expectedOff, `光标应回到分割线说明末尾（${expectedOff}）：${JSON.stringify(afterBs.sel)}`)
+    assert(afterBs.focused, `焦点应留在编辑面：${JSON.stringify(afterBs)}`)
+    await page.keyboard.press(`${MOD}+z`)
+    await page.waitForTimeout(400)
+    const afterUndo = await page.evaluate((newId) => {
+      const ed = window.__qua.__editor
+      const find = (id) => {
+        const walk = (list) => {
+          for (const b of list) {
+            if (b.id === id) return b
+            const hit = walk(b.children ?? [])
+            if (hit) return hit
+          }
+          return null
+        }
+        return walk(ed.doc.roots)
+      }
+      const n = find(newId)
+      return { fresh: n ? { deleted: Boolean(n.props?._deletedAt) } : null, sel: ed.sel }
+    }, entered.newId)
+    assert(afterUndo.fresh && !afterUndo.fresh.deleted, `一步撤销应恢复新空行：${JSON.stringify(afterUndo)}`)
+    assert(afterUndo.sel?.aBlock === entered.newId, `撤销后光标应回到恢复的新空行：${JSON.stringify(afterUndo.sel)}`)
+    await ctx.close()
+  }
+  await run('')
+  await run('第二部分')
+  return '无说明/有说明两条分割线：回车出的新空行一次退格只删新行，线保留、光标回说明末尾、焦点不丢；一步撤销恢复新行'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

@@ -60,7 +60,7 @@ test('分割线：一条线可带一句说明——说明是这一行的正文�
   assert.equal(decl?.children, 'none')
   assert.equal(decl?.text, 'editable', '说明就是这一行的话，走同一条内容写路径')
   assert.equal(decl?.line, 'label', '说明是标签不是段落：不拆、不并、不当替换的落点')
-  assert.equal(decl?.deleteOnBackspace, true, '空的分割线仍可被下一块退格删掉（判据还要正文空）')
+  assert.equal(decl?.deleteOnBackspace, true, '空的分割线可被行首退格自删（判据还要正文空）')
 
   const empty = mkBlock('', { props: { _type: DIVIDER_TYPE } })
   assert.equal(canWriteText(empty), true)
