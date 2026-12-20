@@ -37,6 +37,7 @@ import {
   type AiTimeoutPhase,
 } from '../../src/core/ai/provider.ts'
 import { createChatSseDecoder, normalizeAiStreamEvent, type AiStreamEvent } from '../../src/core/ai/stream.ts'
+import { normalizeAiUsage } from '../../src/core/ai/output-speed.ts'
 import { resolveReasoningSelection } from '../../src/core/ai/reasoning.ts'
 
 /** 模型接口超时预算：分阶段超时，不再用单一总时限截断正常长回答 */
@@ -283,14 +284,7 @@ export async function probe(
 
 function usageOf(value: unknown): { input?: number; output?: number } | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const usage = (value as { usage?: unknown }).usage
-  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return undefined
-  const u = usage as { prompt_tokens?: unknown; completion_tokens?: unknown }
-  const out = {
-    ...(typeof u.prompt_tokens === 'number' ? { input: u.prompt_tokens } : {}),
-    ...(typeof u.completion_tokens === 'number' ? { output: u.completion_tokens } : {}),
-  }
-  return Object.keys(out).length ? out : undefined
+  return normalizeAiUsage((value as { usage?: unknown }).usage)
 }
 
 function chatErrorOf(err: unknown, scope?: AbortScope): AiChatResult {

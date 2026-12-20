@@ -417,6 +417,13 @@
   line-height: var(--ui-lh-normal);
 }
 
+.ai-batch .batch-msg-speed {
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+  font-variant-numeric: tabular-nums;
+}
+
 .ai-batch .batch-msg-actions {
   display: flex;
   align-items: center;

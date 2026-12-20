@@ -1,6 +1,7 @@
 import { renderAssistantMarkdown, splitMarkdownStreamBlocks } from '../../core/ai/markdown.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { AiToolInfo, AiToolStatus } from '../../core/ai/stream.ts'
+import { outputSpeedRate, type AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { AiQuestionCard } from '../../core/ai/question.ts'
 
@@ -24,6 +25,16 @@ export function formatWorkDuration(ms: number): string {
   if (seconds < 60) return t('ui.ai.work.sec', { s: seconds })
   const minutes = Math.floor(seconds / 60)
   return t('ui.ai.work.minSec', { m: minutes, s: seconds % 60 })
+}
+
+/** 输出了多少 tokens/s + 真实统计来源与时间窗口；文本本身写清口径，不靠猜。 */
+export function assistantOutputSpeedText(speed: AiOutputSpeed): string {
+  return t('ui.ai.speed.summary', {
+    rate: outputSpeedRate(speed).toFixed(1),
+    tokens: String(speed.outputTokens),
+    seconds: (speed.durationMs / 1000).toFixed(2),
+    source: speed.source,
+  })
 }
 
 function elapsedMs(snapshot: AssistantWorkSnapshot, now: number): number {

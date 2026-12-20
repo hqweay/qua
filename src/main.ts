@@ -121,6 +121,7 @@ import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget } from './core
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
+import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
 import {
   EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
   type AgentSkillFileScanResult, type AgentSkillsSnapshot,
@@ -2453,7 +2454,7 @@ function renderRecipeOrToast(recipe: AiRecipe, values: AiRecipeValues): { system
 }
 
 type AiChatFn = NonNullable<LibraryBridge['aiChat']>
-type AiChatResult = { ok?: boolean; text?: string; reason?: string } | null
+type AiChatResult = { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null
 
 /** 问模型一次并收成统一形状：步骤管道要 JSON、文本管道要原文，差别只在 `json` 这一个开关 */
 function makeAiChat(
@@ -2491,11 +2492,13 @@ function makeAiChat(
       ...(ai.mcpServers?.length ? { externalMcp: ai.mcpServers } : {}),
     }).catch(() => null)
     if (raw === null || typeof raw !== 'object') return null
-    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown }
+    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown; usage?: unknown }
+    const usage = normalizeAiUsage(r.usage)
     return {
       ok: typeof r.ok === 'boolean' ? r.ok : undefined,
       text: typeof r.text === 'string' ? r.text : undefined,
       reason: typeof r.reason === 'string' ? r.reason : undefined,
+      ...(usage ? { usage } : {}),
     }
   }
 }

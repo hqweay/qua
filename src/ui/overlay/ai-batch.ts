@@ -39,10 +39,12 @@ import { cardinalityOf, choicesForDef, propKindOf, propLabel, UNIT_PROP } from '
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { Block } from '../../core/model/model.ts'
 import type { AiToolInfo } from '../../core/ai/stream.ts'
+import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
-  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer, renderAssistantMarkdownElement,
-  renderMarkdownInto, type AssistantWorkSnapshot, type AssistantWorkView, type MarkdownStreamRenderer,
+  assistantOutputSpeedText, assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer,
+  renderAssistantMarkdownElement, renderMarkdownInto, type AssistantWorkSnapshot, type AssistantWorkView,
+  type MarkdownStreamRenderer,
 } from './assistant-work.ts'
 import { dismissAssistantCompletion } from './assistant-completion.ts'
 import {
@@ -257,6 +259,7 @@ export interface AssistantTurn {
   reasoning?: string
   tools?: AiToolInfo[]
   workMs?: number
+  outputSpeed?: AiOutputSpeed
   questions?: AiQuestionCard[]
   quotes?: AssistantQuote[]
   steers?: AssistantSteerRecord[]
@@ -2934,6 +2937,18 @@ export class BatchCard {
     return row
   }
 
+  private outputSpeedElement(speed: AiOutputSpeed): HTMLElement {
+    const text = assistantOutputSpeedText(speed)
+    const row = el('div', text, 'batch-msg-speed')
+    row.setAttribute('aria-label', text)
+    row.dataset.tip = text
+    row.dataset.outputTokens = String(speed.outputTokens)
+    row.dataset.durationMs = String(speed.durationMs)
+    row.dataset.source = speed.source
+    row.dataset.window = 'first-output-to-finish'
+    return row
+  }
+
   private assistantMessageElement(turn: AssistantTurn, fresh: boolean, index: number): HTMLElement {
     const answer = el('div', '', 'batch-msg batch-msg-answer')
     answer.dataset.role = 'assistant'
@@ -2962,6 +2977,7 @@ export class BatchCard {
       if (cards) answer.append(cards)
     }
     answer.append(renderAssistantMarkdownElement(turn.text))
+    if (turn.outputSpeed) answer.append(this.outputSpeedElement(turn.outputSpeed))
     if (turn.sources.length) {
       const cites = el('div', '', 'batch-sources')
       for (const source of turn.sources) {
