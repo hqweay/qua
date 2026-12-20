@@ -1619,7 +1619,7 @@ await check('T547 #center-head 是编辑器自带 32px 工具行：底色同正�
   return `工具行 relative/实底（=正文纸面），head=${r.head.t}..${r.head.b}px、宽=${r.head.w}px 跟随正文 measure=${r.doc.w}px 居中；scroll 顶=${r.scroll.t}px、首行顶=${r.textBlocks[0].r.t}px；空白区命中工具行不再漏给正文；右槽收起后按钮仍贴正文右缘；过滤点击开浮层、命令条拖放落点正常；720 窄窗仍无溢出`
 })
 
-await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点、当前块只读、顶层隐藏；按钮多时路径先让位、入口条仍收进 …', async () => {
+await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点带图标、当前块不显示、顶层隐藏；按钮多时路径先让位、入口条仍收进 …', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
@@ -1657,8 +1657,17 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点、�
         trailHidden: t.hidden,
         collapsed: t.dataset.collapsed ?? '',
         display: getComputedStyle(t).display,
+        trailFont: parseFloat(getComputedStyle(t).fontSize),
         rect: rect(t),
-        crumbs: [...t.querySelectorAll('.crumb')].map((el) => ({ text: el.textContent ?? '', tag: el.tagName, id: el.dataset.blockId ?? '' })),
+        crumbs: [...t.querySelectorAll('.crumb')].map((el) => ({
+          text: el.textContent ?? '',
+          tag: el.tagName,
+          id: el.dataset.blockId ?? '',
+          icon: el.querySelector(':scope > .crumb-ico')?.dataset.icon ?? '',
+          hasIcon: Boolean(el.querySelector(':scope > .crumb-ico .ico')),
+          iconFirst: el.firstElementChild?.classList.contains('crumb-ico') ?? false,
+          font: parseFloat(getComputedStyle(el).fontSize),
+        })),
         here: here ? { text: here.textContent ?? '', tag: here.tagName, current: here.getAttribute('aria-current') ?? '' } : null,
         head: { l: +hr.left.toFixed(1), r: +hr.right.toFixed(1), w: +hr.width.toFixed(1) },
         pins: { l: +pr.left.toFixed(1), r: +pr.right.toFixed(1), w: +pr.width.toFixed(1) },
@@ -1675,7 +1684,7 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点、�
       }
     })
 
-  // ① 光标在子块：路径 = 页根 › 当前块；祖先可点、当前块只读
+  // ① 光标在子块：路径只显示祖先链（页根），当前选中块自身不进面包屑
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), root.children[0].id)
   await page.waitForTimeout(260)
   const first = await read()
@@ -1685,27 +1694,33 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点、�
     `祖先段应是可点按钮：${JSON.stringify(first.crumbs)}`,
   )
   assert(
-    first.here?.text === root.children[0].text && first.here?.tag === 'SPAN' && first.here?.current === 'location',
-    `当前块应是只读末段（aria-current=location）：${JSON.stringify(first.here)}`,
+    first.crumbs[0].iconFirst && first.crumbs[0].hasIcon && first.crumbs[0].icon.startsWith('lucide:'),
+    `祖先项前应画对应图标：${JSON.stringify(first.crumbs[0])}`,
   )
+  assert(
+    first.crumbs[0].font === first.trailFont && first.trailFont === 13,
+    `面包屑保留 sm 字号（加图标不缩字）：${JSON.stringify({ font: first.crumbs[0].font, trail: first.trailFont })}`,
+  )
+  assert(first.here === null, `当前选中块自身不应显示在面包屑里：${JSON.stringify(first.here)}`)
 
-  // ② 光标换到另一个子块：路径变更当前块
+  // ② 光标换到另一个子块：祖先链不变，当前块仍不显示
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), root.children[1].id)
   await page.waitForTimeout(260)
   const second = await read()
-  assert(second.here?.text === root.children[1].text, `光标换块后当前段应跟着变：${JSON.stringify(second.here)}`)
+  assert(second.here === null, `换块后当前选中块仍不应显示：${JSON.stringify(second.here)}`)
   assert(second.crumbs.length === 1 && second.crumbs[0].text === root.title, `祖先链仍为该页根：${JSON.stringify(second.crumbs)}`)
 
-  // 同一块内打字：只读末段跟着块标题实时更新（不是只在换块时刷）
+  // 同一块内打字：路径不画当前块，祖先链与字号保持不变
   await page.keyboard.press('End')
   await page.keyboard.type(' q')
   await page.waitForTimeout(180)
   const typed = await read()
   assert(
-    typed.here !== null &&
-      typed.here.text !== second.here?.text &&
-      typed.here.text.replace(' q', '').replace('q', '') === root.children[1].text,
-    `同一块改标题，当前段应跟着变：${JSON.stringify({ before: second.here?.text, after: typed.here?.text })}`,
+    typed.here === null &&
+      typed.crumbs.length === 1 &&
+      typed.crumbs[0].text === root.title &&
+      typed.crumbs[0].font === second.crumbs[0].font,
+    `同一块改标题不应让当前块进入面包屑，祖先路径保持不变：${JSON.stringify(typed.crumbs)}`,
   )
 
   // ③ 光标在顶层页根自身：只有自己、无祖先 ⇒ 整条隐藏
@@ -1720,7 +1735,7 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点、�
   assert(!(await read()).trailHidden, '前置：回到子块路径应重新出现')
 
   // ④ 多次从第一行 … 添加命令放到中间：17 颗（默认 4＋13）在 760px 行内仍放得下；
-  //    路径应先于按钮让位（按钮不缩、不藏）
+  //    路径只含祖先链、更窄，与入口条相邻不重叠；挤不下时路径先于按钮让位
   let added = 0
   for (let i = 0; i < 13; i++) {
     await page.click('#topbar-right-pins .pin-add')
@@ -1746,16 +1761,16 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点、�
   const filled = await read()
   assert(filled.totalPins === 17, `默认 4＋13 应共 17 颗：${JSON.stringify({ total: filled.totalPins })}`)
   assert(
-    filled.collapsed === '1' && filled.display === 'none' && filled.rect.w === 0,
-    `按钮多到挤占路径时整条路径应让位（display:none，不占宽）：${JSON.stringify(filled)}`,
+    filled.collapsed === '1' ? filled.rect.w === 0 : filled.rect.r <= filled.pins.l + 0.5,
+    `路径与入口条不得重叠（挤不下时整条让位、display:none 不占宽）：${JSON.stringify(filled)}`,
   )
   assert(
     filled.hiddenPins === 0 && !filled.more && filled.visiblePins === 17,
     `760px 行内 17 颗按钮仍应全部显示（路径先让位，不提前把按钮收进 …）：${JSON.stringify(filled)}`,
   )
   assert(
-    Math.abs(filled.pins.l - filled.head.l) <= 1 && !filled.overlaps && !filled.docOverflow,
-    `路径让位后入口条应拿满行宽、不重叠不溢出：${JSON.stringify(filled)}`,
+    filled.pins.l >= filled.head.l - 0.5 && filled.pins.r <= filled.filter.l + 0.5 && !filled.overlaps && !filled.docOverflow,
+    `路径与入口条不重叠不溢出：${JSON.stringify(filled)}`,
   )
 
   // ⑤ 收窄到 1280：入口条自己放不下 17 颗 ⇒ 现有 fit() 把尾项收进 …，点 … 能看到隐藏项；路径仍保持让位
@@ -1774,7 +1789,7 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点、�
   await page.keyboard.press('Escape')
 
   await ctx.close()
-  return `路径「${root.title} › ${root.children[0].text.slice(0, 8)}…」祖先按钮/当前只读；换块/顶层隐藏；17 颗入口时路径收起让满宽（按钮全显），1280 窄行由 … 列 ${moreRows} 项`
+  return `路径「${root.title}」祖先按钮带图标、当前块不显示；换块/顶层隐藏；17 颗入口时按钮全显不重叠，1280 窄行由 … 列 ${moreRows} 项`
 })
 
 await check('T3e 顶栏入口条：只画图标、第二行中间单段可拖排序落盘、… 选完入口再问放左中右、两侧共用可固定目录（含自动化/AI）', async () => {
@@ -34445,7 +34460,7 @@ await check('T556 面包屑分隔符 › 展开同级选择器：第二行光标
     const parent = p.children[0]
     const child = parent.children[0]
     const sibling = parent.children[1]
-    return { parent: parent.id, child: child.id, sibling: sibling.id }
+    return { root: p.id, parent: parent.id, child: child.id, sibling: sibling.id }
   })
   assert(ids.child && ids.sibling, '前置：种子页要有两层子块与同级兄弟')
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.child)
@@ -34463,12 +34478,12 @@ await check('T556 面包屑分隔符 › 展开同级选择器：第二行光标
     })),
   }))
   assert(
-    path.here === ids.child && path.crumbs.length >= 2 && path.seps.length >= 2,
-    `前置：光标块有两级祖先与两颗可点分隔符：${JSON.stringify(path)}`,
+    path.here === '' && path.crumbs.length === 2 && path.seps.length === 1,
+    `前置：当前选中块不进路径，祖先链两格一颗分隔符：${JSON.stringify(path)}`,
   )
   const lastSep = path.seps[path.seps.length - 1]
   assert(
-    lastSep.tag === 'BUTTON' && lastSep.text === '›' && lastSep.forId === ids.parent && lastSep.next === ids.child && lastSep.w >= 16 && lastSep.h >= 24,
+    lastSep.tag === 'BUTTON' && lastSep.text === '›' && lastSep.forId === ids.root && lastSep.next === ids.parent && lastSep.w >= 16 && lastSep.h >= 24,
     `分隔符应为可点的 button（›，按真实矩形锚定）：${JSON.stringify(lastSep)}`,
   )
   await page.locator('#crumbs-trail .crumb-sep').last().click()
@@ -34480,20 +34495,22 @@ await check('T556 面包屑分隔符 › 展开同级选择器：第二行光标
     })),
   }))
   assert(
-    menu.rows.length >= 2 && menu.rows.some((r) => r.id === ids.child && r.hint === '当前'),
-    `同级菜单列出父块子块并标记当前项：${JSON.stringify(menu)}`,
+    menu.rows.length >= 2 && menu.rows.some((r) => r.id === ids.parent && r.hint === '当前'),
+    `同级菜单列出祖先块的兄弟并标记当前祖先：${JSON.stringify(menu)}`,
   )
-  assert(menu.rows.some((r) => r.id === ids.sibling), `同级菜单含另一兄弟：${JSON.stringify(menu)}`)
-  await page.locator(`.layer .layer-item[data-id="${ids.sibling}"]`).click()
+  const nextSibling = menu.rows.find((r) => r.id !== '' && r.id !== ids.parent)?.id ?? ''
+  assert(nextSibling !== '', `同级菜单要有可去的另一块：${JSON.stringify(menu)}`)
+  await page.locator(`.layer .layer-item[data-id="${nextSibling}"]`).click()
   await page.waitForTimeout(300)
   const moved = await page.evaluate(() => ({
     layers: document.querySelectorAll('.layer').length,
     here: document.querySelector('#crumbs-trail .crumb-here')?.dataset.blockId ?? '',
+    crumbs: [...document.querySelectorAll('#crumbs-trail .crumb')].map((e) => e.dataset.blockId ?? ''),
     sel: window.__qua.__editor.sel?.aBlock ?? '',
   }))
   assert(
-    moved.layers === 0 && moved.here === ids.sibling && moved.sel === ids.sibling,
-    `选中同级后落到该块且不换屏：${JSON.stringify(moved)}`,
+    moved.layers === 0 && moved.here === '' && moved.crumbs.length === 1 && moved.crumbs[0] === ids.root && moved.sel === nextSibling,
+    `选中同级后落到该块且不换屏，当前块仍不进路径：${JSON.stringify(moved)}`,
   )
 
   await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
@@ -34517,12 +34534,14 @@ await check('T556 面包屑分隔符 › 展开同级选择器：第二行光标
       padding: cs.padding,
       crumbPad: cell ? getComputedStyle(cell).padding : '',
       crumbBorder: cell ? getComputedStyle(cell).borderTopWidth : '',
+      crumbIcon: Boolean(cell?.querySelector(':scope > .crumb-ico .ico')),
     }
   })
   assert(
     preview && preview.tag === 'BUTTON' && preview.text === '›' && preview.border === '0px' && preview.padding === '0px',
     `搜索预览的 › 与普通面包屑同一原语且躲开浮层通用按钮框：${JSON.stringify(preview)}`,
   )
+  assert(preview.crumbIcon, `搜索预览的路径项前同样带对应图标：${JSON.stringify(preview)}`)
   assert(
     preview.crumbBorder === '0px' && preview.crumbPad === '2px 4px',
     `同一行路径格仍与普通面包屑同一把尺：${JSON.stringify(preview)}`,

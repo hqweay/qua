@@ -250,8 +250,13 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   )
   assert.match(
     center,
-    /#crumbs-trail \.crumb-here\s*\{[^}]*max-width:\s*12em;[^}]*cursor:\s*default;/,
-    '当前块是只读末段（无悬停底色/动作），有上限宽度让祖先也有位置',
+    /#crumbs-trail \.crumb-ico \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-sm\);[^}]*block-size:\s*var\(--ui-icon-sm\);/,
+    '路径项图标用 sm 档，不跟 #center-head 的顶栏 20px 图标档放大',
+  )
+  assert.match(
+    center,
+    /\.center-head\s*>\s*#crumbs-trail\s*\{[^}]*font-size:\s*var\(--ui-fs-sm\);/,
+    '路径面包屑保持 sm 字号（加图标不缩字）',
   )
   assert.match(
     center,
@@ -344,10 +349,12 @@ test('第二行左侧光标路径面包屑：Chrome 自持/阈值让位 + main �
   const crumb = read('../src/view/crumb.ts')
   const main = read('../src/main.ts')
   const pages = read('../src/app/wiring/pages.ts')
-  assert.match(chrome, /renderCrumbs: \(ancestors: readonly Block\[\], current: Block \| null, find\?: FindBlock\) => void/, 'Chrome 接口以祖先链＋当前块接收路径')
+  assert.match(chrome, /renderCrumbs: \(ancestors: readonly Block\[\], find\?: FindBlock\) => void/, 'Chrome 接口只接收祖先链（当前块自身不进路径）')
   assert.match(chrome, /buildCrumbTrail\(/, 'DOM 形状与分隔符交互由共享面包屑原语给')
-  assert.match(crumb, /el\.className = 'crumb-here ui-ellipsis'/, '当前块走只读 span 段')
-  assert.match(crumb, /el\.setAttribute\('aria-current', 'location'\)/, '当前块标 aria-current=location')
+  assert.match(crumb, /renderIcon\(ico, icon\(b\), 'circle-help', 'sm'\)/, '祖先项前画对应图标')
+  assert.match(crumb, /tabIconOf\(b, \{ find: input\.find \}\)/, '图标走既有 tabIconOf 链（显式 _icon／身份／类型）')
+  assert.doesNotMatch(crumb, /crumb-here/, '当前选中块自身不再进面包屑')
+  assert.match(main, /chrome\.renderCrumbs\(path\.slice\(0, -1\), kbGet\)/, '祖先可点、当前块不显示交给 Chrome')
   assert.match(chrome, /ancestors\.length > 0/, '没有祖先（顶层页根自身）整条隐藏')
   assert.match(chrome, /CRUMB_MIN_VISIBLE_WIDTH = 160/, '挤到最小可读宽度以下整条让位')
   assert.match(chrome, /trailEl\.offsetWidth < CRUMB_MIN_VISIBLE_WIDTH/, '阈值按本地未缩放坐标（物理 DIP）比较，页面缩放不改面包屑让位点')
@@ -356,7 +363,6 @@ test('第二行左侧光标路径面包屑：Chrome 自持/阈值让位 + main �
   assert.match(main, /function syncCrumbs\(forceHide = false, reset = false\): void \{/, 'main 只有一个光标路径同步入口')
   assert.match(main, /const live = mainEd\.caretBlock\(\)/, '路径以真实光标块为目标')
   assert.match(main, /const path = kb\.pathOf\(targetId\)/, '祖先链沿 parentOf 派生（不入库）')
-  assert.match(main, /chrome\.renderCrumbs\(path\.slice\(0, -1\), current, kbGet\)/, '祖先可点、当前块只读交给 Chrome')
   assert.match(main, /ed\.events\.selChange = \(\) => \{[\s\S]*?syncCrumbs\(\)/, '选区变化走既有 selChange 事件表刷新路径')
   assert.match(main, /crumbsReady = true/, 'mainEd 就绪前不触达 DOM')
   assert.match(pages, /deps\.syncCrumbs\(true\)/, '表面 tab 装载时收起路径')
