@@ -27062,11 +27062,11 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
   assert(row.chips.some((c) => c.includes('U')), `捕获后行内要出现新键位：${JSON.stringify(row)}`)
   assert(row.marked === '自定义', `覆盖过的行要有「自定义」标记：${JSON.stringify(row)}`)
 
-  // 保留键：进捕获态按 ⌘W ⇒ 一句实话，捕获不退出
+  // 保留键：进捕获态按 ⇧⌘W ⇒ 一句实话，捕获不退出
   const redoRow = '[data-settings-key="core.history/redo|null"]'
   await page.locator(`${redoRow} .settings-key-chip`).first().click()
   await page.waitForTimeout(200)
-  await page.keyboard.press(`${MOD}+w`)
+  await page.keyboard.press(`${MOD}+Shift+w`)
   await page.waitForTimeout(300)
   const warned = await page.evaluate(() => document.querySelector('.toast')?.textContent ?? '')
   assert(warned.includes('窗口'), `保留键要被拒并说原因：${JSON.stringify(warned)}`)
@@ -27088,7 +27088,7 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
   assert(after.chip.includes('U'), `重启后键位覆盖要还在：${JSON.stringify(after)}`)
 
   // 行为验证（关掉设置面回到正文的可写块）：⌘Z 不再是撤销（打字后按它文字不动），⌘U 才是
-  await reopened.page.keyboard.press(`${MOD}+Shift+w`)
+  await reopened.page.keyboard.press(`${MOD}+w`)
   await reopened.page.waitForTimeout(300)
   await reopened.page.evaluate(() => {
     const b = window.__qua.blocks().find((x) => !x.roles?.includes('journal'))
@@ -27107,7 +27107,7 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
   assert(!newKey.includes('夜班标记甲'), `新键 ⌘U 才是撤销（文字被撤掉）：${JSON.stringify(newKey)}`)
 
   await reopened.ctx.close()
-  return '⌘, 开且去重；主题直选；捕获 ⌘U 即时生效；⌘W 被拒；重启后 ⌘Z 失效、⌘U 撤销'
+  return '⌘, 开且去重；主题直选；捕获 ⌘U 即时生效；⇧⌘W 被拒；⌘W 关设置页签；重启后 ⌘Z 失效、⌘U 撤销'
 })
 
 /**

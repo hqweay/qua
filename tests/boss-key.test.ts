@@ -81,7 +81,7 @@ test('键位校验：归一化顺序与大小写；裸键/仅 Shift/保留键/�
   for (const bad of ['b', 'shift+b', '']) {
     assert.deepEqual(validateBossKey(bad), { ok: false, reason: 'modifier' }, `应判缺主修饰键: ${JSON.stringify(bad)}`)
   }
-  for (const bad of ['mod+q', 'mod+w', 'mod+n', 'alt+f4']) {
+  for (const bad of ['mod+q', 'mod+w', 'mod+shift+w', 'mod+n', 'alt+f4']) {
     assert.deepEqual(validateBossKey(bad), { ok: false, reason: 'reserved' }, `保留键应拒: ${bad}`)
   }
   for (const bad of ['mod+alt+/', 'mod+alt+mod+b', 'mod+alt+', 'mod+alt+a+b', 'mod+alt+f25', 42, null, undefined]) {

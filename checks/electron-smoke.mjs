@@ -121,7 +121,7 @@ const flatMenu = (menu) => {
     for (const s of m.submenu ?? []) {
       out.push(
         `      · ${s.label}${s.role ? `  role=${s.role}` : ''}` +
-          `${s.roleAccel ? `  键等价物=${s.roleAccel}` : ''}${s.enabled === false ? '  (disabled)' : ''}`,
+          `${s.roleAccel ? `  键等价物=${s.roleAccel}` : ''}${s.accel ? `  自定义加速键=${s.accel}` : ''}${s.enabled === false ? '  (disabled)' : ''}`,
       )
     }
   }
@@ -231,7 +231,7 @@ await check('E2 MessageChannelMain 端口中转骨架：renderer 拿到的 port 
 
 /* ═══════════════════════════════════════════════════ E3 应用菜单 */
 
-await check('E3 应用菜单：中文、macOS 规范、⌘Q/⌘W/⌘H/⌘M 的键等价物都挂在 role 上', async () => {
+await check('E3 应用菜单：中文、macOS 规范、⌘Q/⇧⌘W/⌘H/⌘M 的快捷键挂在 role 上（关窗让出 ⌘W 给页签）', async () => {
   const { app } = await launch('menu')
   const menu = await app.evaluate(dumpMenu)
   await app.close()
@@ -247,20 +247,23 @@ await check('E3 应用菜单：中文、macOS 规范、⌘Q/⌘W/⌘H/⌘M 的�
   const devTools = find('视图', '开发者工具')
   assert(devTools?.role === 'toggledevtools', `发布形态缺「视图 › 开发者工具」：${JSON.stringify(devTools)}`)
   // ⚠️ Electron 给 role 的默认加速键写的是 `CommandOrControl+*`（跨平台同一张表）；
-  // 在 macOS 上 `CommandOrControl` 就解析成 ⌘。这里断言的正是**注册给 NSMenu 的那个键等价物**。
+  // 在 macOS 上 `CommandOrControl` 就解析成 ⌘。
   // ⚠️ Electron 给 role 的默认加速键**写法本身不统一**：多数是 `CommandOrControl+*`，
   // 而 `hide` 直接给 `Command+H`。两种在 macOS 上都解析成 ⌘，所以两边都收。
+  // 关闭窗口显式传了 accelerator：实际生效的是 `item.accel`，不是 role 默认的 `CommandOrControl+W`。
   const want = [
-    ['相', '退出 相', ['CommandOrControl+Q']],
-    ['文件', '关闭窗口', ['CommandOrControl+W']],
-    ['相', '隐藏 相', ['Command+H', 'CommandOrControl+H']],
-    ['窗口', '最小化', ['CommandOrControl+M']],
+    ['相', '退出 相', 'roleAccel', ['CommandOrControl+Q']],
+    ['文件', '关闭窗口', 'accel', ['CommandOrControl+Shift+W']],
+    ['相', '隐藏 相', 'roleAccel', ['Command+H', 'CommandOrControl+H']],
+    ['窗口', '最小化', 'roleAccel', ['CommandOrControl+M']],
   ]
-  const got = want.map(([m, i, accs]) => {
+  const got = want.map(([m, i, field, accs]) => {
     const item = find(m, i)
     assert(item, `菜单项不存在：${m} › ${i}`)
-    assert(accs.includes(item.roleAccel), `${m} › ${i} 的键等价物应为 ${accs.join(' 或 ')}，实际 ${item.roleAccel}`)
-    return `${i} = ${item.roleAccel}`
+    const key = field === 'accel' ? item.accel : item.roleAccel
+    assert(accs.includes(key), `${m} › ${i} 的${field === 'accel' ? '加速键' : '键等价物'}应为 ${accs.join(' 或 ')}，实际 ${key}`)
+    if (i === '关闭窗口') assert(item.role === 'close', `关闭窗口仍应是原生 role=close：${item.role}`)
+    return `${i} = ${key}`
   })
   return got.join('；')
 })
@@ -322,14 +325,14 @@ await check('E3b 菜单 role 与它背后的窗口动作（外加一条 Electron
   log(`      item.click({}, w, wc) / item.click() ⇒ isMinimized=${viaClick}`)
   log(`      w.minimize()（role 背后的动作）⇒ isMinimized=${viaApi}`)
   log(`      w.close()（role=close 背后的动作）⇒ 剩余窗口=${closed.windows}，app 仍存活=${appAlive}`)
-  log('      ⚠️ 真实 ⌘Q/⌘W/⌘H/⌘M 的**系统级按键注入**在当前环境不可用：')
+  log('      ⚠️ 真实 ⌘Q/⇧⌘W/⌘H/⌘M 的**系统级按键注入**在当前环境不可用：')
   log('         osascript -e \'tell application "System Events" to keystroke "m" using command down\'')
   log('         ⇒ 报错「System Events 遇到一个错误：发生权限违例 (-10004)」（TCC 未授权辅助功能；当前环境不允许弹授权框）')
   log('         所以这四个快捷键的证据是「role 名 + 注册给 NSMenu 的键等价物」（E3），而不是端到端按键。')
   assert(viaApi === true, 'role=minimize 背后的 w.minimize() 应当有效')
   assert(closed.windows === 0, `关窗后不该还有窗口，实际 ${closed.windows}`)
   assert(appAlive === true, 'macOS 上关掉窗口后 app 不该退出')
-  return `六个关键项里五个是原生 role（${['退出', '关闭窗口', '隐藏', '最小化', '全选'].map((k) => roles[k]).join('/')}）；撤销/重做**已摘 role**（归 app 模型栈）；role 动作经 w.minimize()/w.close() 验证有效（关窗后窗口 0 个、app 仍活）；**实测 MenuItem.click() 对 role 项空转**；真实 ⌘Q/⌘W/⌘H/⌘M 因 TCC 禁止 System Events 而**无法端到端实测**`
+  return `六个关键项里五个是原生 role（${['退出', '关闭窗口', '隐藏', '最小化', '全选'].map((k) => roles[k]).join('/')}）；撤销/重做**已摘 role**（归 app 模型栈）；role 动作经 w.minimize()/w.close() 验证有效（关窗后窗口 0 个、app 仍活）；**实测 MenuItem.click() 对 role 项空转**；真实 ⌘Q/⇧⌘W/⌘H/⌘M 因 TCC 禁止 System Events 而**无法端到端实测**`
 })
 
 /* ═══════════════════════════════════════════════════ E3h 老板键（全局隐藏/恢复） */

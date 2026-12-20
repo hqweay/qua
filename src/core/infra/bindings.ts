@@ -115,7 +115,7 @@ export const BINDINGS: Binding[] = [
   // 导航前进/后退（中心槽走到哪）：与 undo/redo 的撤销栈是两套，键也不同
   { command: 'core.history/back', kind: 'keymap', key: 'mod+[', when: 'canGoBack', layer: 'core' },
   { command: 'core.history/forward', kind: 'keymap', key: 'mod+]', when: 'canGoForward', layer: 'core' },
-  // tab：一个 tab 一份保存的视图。⇧⌘[/] 前后切换；⇧⌘W 关闭（⌘W 是关窗口）；⌘T 归「回今日」
+  // tab：一个 tab 一份保存的视图。⇧⌘[/] 前后切换；⌘W 关闭当前页签（⇧⌘W 是关窗口）；⌘T 归「回今日」
   { command: 'core.tab/prev', kind: 'keymap', key: 'mod+shift+[', when: '', layer: 'core' },
   { command: 'core.tab/next', kind: 'keymap', key: 'mod+shift+]', when: '', layer: 'core' },
   // Ctrl+Tab 切页签是行业惯例。ctrl 只在 mac 出现（⌃Tab），其它平台 Ctrl 归一成 mod；
@@ -124,7 +124,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.tab/next', kind: 'keymap', key: 'mod+tab', when: '', layer: 'core' },
   { command: 'core.tab/prev', kind: 'keymap', key: 'ctrl+shift+tab', when: '', layer: 'core' },
   { command: 'core.tab/prev', kind: 'keymap', key: 'mod+shift+tab', when: '', layer: 'core' },
-  { command: 'core.tab/close', kind: 'keymap', key: 'mod+shift+w', when: '', layer: 'core' },
+  { command: 'core.tab/close', kind: 'keymap', key: 'mod+w', when: '', layer: 'core' },
   // `when` 为空 ⇒ 总是可用：命令面板是键盘可达性的兜底。`⌘P` 是命令面板的行业默认键位。
   { command: 'core.command-palette/show', kind: 'keymap', key: 'mod+p', when: '', layer: 'core' },
   // 全文检索：`⌘K`（同为行业默认）；菜单没有原生 Find／Print role，不会抢。
@@ -696,7 +696,7 @@ export function keyOwnerOf(key: string): string | null {
  * 归宿主与窗口的键：退出／关窗／新窗（浏览器与系统壳的同名动作）。覆盖它们
  * 只会造出「按了没反应」的观感——壳先收到，命令永远不来。
  */
-export const RESERVED_KEYS: readonly string[] = ['mod+q', 'mod+w', 'mod+n']
+export const RESERVED_KEYS: readonly string[] = ['mod+q', 'mod+shift+w', 'mod+n']
 
 /**
  * 设置界面捕获到的键能不能用；合法时给**归一化**的键位。

@@ -26,7 +26,7 @@ src/**               编辑器、命令表、绑定表、存储端口（桌面�
   `main.ts` 的 `attachKernel()`（标了 `TODO(kernel)`），renderer 侧**一行都不用改**。
   现在没有内核 ⇒ 对面是一个明标 `stub: true` 的回声，好让这条通道当场可验证。
 - **窗口尺寸/位置记忆**：`<userData>/window-state.json`（400ms 防抖，记 `getNormalBounds()`）。
-- **菜单是中文的**，按 macOS 规范：`相 / 文件(关闭窗口 ⌘W) / 编辑 / 视图 / 窗口(最小化 ⌘M)`；
+- **菜单是中文的**，按 macOS 规范：`相 / 文件(关闭窗口 ⇧⌘W) / 编辑 / 视图 / 窗口(最小化 ⌘M)`；
   dev 下多「重新加载 / 开发者工具」，打包后自动消失。
 - **数据目录**（**显式钉死，不许出现中文路径**）：
   ```
@@ -88,7 +88,8 @@ src/**               编辑器、命令表、绑定表、存储端口（桌面�
 | `⌘R` / `⇧⌘R` | 刷新 | **dev 才有**（菜单里 `role: reload/forceReload`）；打包后菜单里没有这两项 |
 | `⌥⌘I` / `F12` | 无（或打开浏览器 devtools） | 开发者工具；`F12` 还额外挂了 `before-input-event`（不依赖菜单） |
 | `⌘+` / `⌘-` / `⌘0` | 浏览器缩放整页 | 同样缩放整页（`webContents.setZoomFactor`）——实测 `zoomFactor=1.5` 时 `innerWidth 1400→933`、`devicePixelRatio=2` |
-| `⌘W` | 关标签页 | `role: close` 关窗口（macOS 惯例：窗口关了 app 留在 Dock） |
+| `⌘W` | 关标签页 | **关当前页签**（`core.tab/close`，`mod+w`）；最后一张页签走今日兜底，不关窗口 |
+| `⇧⌘W` | 关窗口 | 文件 › 关闭窗口（`role: close`，显式 `accelerator: CommandOrControl+Shift+W`；macOS 窗口关了 app 留在 Dock） |
 | `⌘Q` / `⌘H` / `⌘M` | 无 | `role: quit/hide/minimize`，键等价物由 NSMenu 注册 |
 | `⌘F` | 浏览器查找栏 | **页内查找**（`core.find/open`，排除 `codeEditorFocus`：代码块里归 CM6 块内搜索；见 ③②）；整库全文搜索在 `⌘K` |
 | `⌘A` | 全选页面 | 编辑器聚焦时绑到 `core.editor/select-all`（见 ③①）；失焦时落给原生全选 |
@@ -501,7 +502,7 @@ page.evaluate: TypeError: port.postMessage is not a function
 - **本机实测**：`⌥⌘I` 之类的**真实系统按键注入不可用**——
   `osascript -e 'tell application "System Events" to keystroke "m" using command down'`
   报 `System Events 遇到一个错误：发生权限违例 (-10004)`（TCC 没给辅助功能权限，当前环境也不允许弹授权框）。
-  ⇒ **`⌘Q` / `⌘W` / `⌘H` / `⌘M` 这四个没有做端到端按键实测**，
+  ⇒ **`⌘Q` / `⇧⌘W` / `⌘H` / `⌘M` 这四个没有做端到端按键实测**（`⌘W` 已归渲染层的关页签绑定，不再是菜单键等价物），
   证据只有「role 名 + 注册给 NSMenu 的键等价物（E3 实测）」＋「role 背后的窗口动作有效（`w.minimize()`/`w.close()` 实测）」。
   **请人工在真机上按一遍这四个键复核。**
 
@@ -635,7 +636,7 @@ guard 放行；主进程未注册 `will-prevent-unload` 处理时，默认即阻
   本地交叉构建出过 `Qua-*-x64.exe`（NSIS 无需 Windows 真机即可打包，但**打包成功 ≠ 运行正常**）。
 - **没做**：CSP（缺口见 4.4）；「编辑 → 撤销/重做」与 app 自己的 `⌘Z` 的冲突（见 1.2.1）；
   深色跟随系统（见 1.5）；页内查找的「替换」那一半（查找已落地，见 1.2／③②）。
-- **没验**：真实**系统输入法**（拼音候选窗）的端到端；`⌘Q/⌘W/⌘H/⌘M` 的真实按键（TCC 挡住，见 4.6）；
+-   **没验**：真实**系统输入法**（拼音候选窗）的端到端；`⌘Q/⇧⌘W/⌘H/⌘M` 的真实按键（TCC 挡住，见 4.6）；
   `prefers-color-scheme` 是否跟随系统（当前环境测不出，见 1.5）；
   `dmg`/`exe` 在 GitHub Release 附件侧的下载表现（中文文件名已绕开，ASCII 未验）；
   **在别的 macOS 版本/别的机器上首次打开**（Gatekeeper 拦截的实际表现）。

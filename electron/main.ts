@@ -861,9 +861,9 @@ function buildMenu(): Menu {
       ],
     },
     {
-      // 这是个只有「关闭窗口」的文档型应用：⌘W 必须有归宿（macOS 惯例在「文件」里）
+      // 关闭窗口走原生 role；加速键让到 ⇧⌘W，把 ⌘W 留给渲染层的「关闭当前页签」
       label: t('menu.bar.file'),
-      submenu: [{ role: 'close', label: t('menu.item.closeWindow') }],
+      submenu: [{ role: 'close', label: t('menu.item.closeWindow'), accelerator: 'CommandOrControl+Shift+W' }],
     },
     {
       label: t('menu.bar.edit'),

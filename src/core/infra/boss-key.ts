@@ -13,7 +13,7 @@ const MOD_ORDER = ['mod', 'ctrl', 'meta', 'alt', 'shift'] as const
 const MOD_SET = new Set<string>(MOD_ORDER)
 const PRIMARY_MODS = ['mod', 'ctrl', 'meta', 'alt'] as const
 /** 这些组合归窗口/系统：全局截走会造出「按键失灵」的观感 */
-const RESERVED = new Set(['mod+q', 'mod+w', 'mod+n', 'alt+f4'])
+const RESERVED = new Set(['mod+q', 'mod+w', 'mod+shift+w', 'mod+n', 'alt+f4'])
 
 const NAMED_KEYS = new Set([
   'space',
