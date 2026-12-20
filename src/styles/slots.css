@@ -569,8 +569,8 @@ body[data-dock-resizing='1'] * {
 }
 .page-item .divider-rule {
   flex: 1;
-  height: var(--ui-sep);
-  background: var(--ui-border);
+  height: 0;
+  border-top: var(--ui-sep) solid var(--ui-border);
 }
 .page-item .divider-caption {
   flex: 0 1 auto;

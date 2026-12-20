@@ -19,6 +19,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { inflateSync } from 'node:zlib'
 import { assert, freshPage, key as kbd, launch, MOD, openPage, reopenPage, resolveBase } from '../scripts/harness.mjs'
 import { seedBookBytes } from '../src/core/fixtures/assets.ts'
 
@@ -54948,8 +54949,8 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
             })()
           : null,
         txH: tx ? tx.getBoundingClientRect().height : null,
-        lineBeforeBg: tx ? getComputedStyle(tx, '::before').backgroundColor : null,
-        lineAfterBg: tx ? getComputedStyle(tx, '::after').backgroundColor : null,
+        lineBeforeBg: tx ? getComputedStyle(tx, '::before').borderTopColor : null,
+        lineAfterBg: tx ? getComputedStyle(tx, '::after').borderTopColor : null,
         lineBeforeMargin: tx ? getComputedStyle(tx, '::before').marginInlineEnd : null,
         lineAfterMargin: tx ? getComputedStyle(tx, '::after').marginInlineStart : null,
         accent,
@@ -56766,10 +56767,10 @@ await check('T533 分割线长说明换行后两段线仍可见（不被正文�
       lines: new Set(rects.map((r) => r.top)).size,
       beforeW: parseFloat(before.width),
       afterW: parseFloat(after.width),
-      beforeH: parseFloat(before.height),
-      afterH: parseFloat(after.height),
-      beforeBg: before.backgroundColor,
-      afterBg: after.backgroundColor,
+      beforeH: parseFloat(before.borderTopWidth),
+      afterH: parseFloat(after.borderTopWidth),
+      beforeBg: before.borderTopColor,
+      afterBg: after.borderTopColor,
       txL: box.left,
       txR: box.right,
       textMinL: Math.min(...rects.map((r) => r.left)),
@@ -59314,10 +59315,12 @@ await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduc
         opacity: ps?.opacity ?? null,
         connector: cb?.opacity ?? null,
         connectorTop: cb?.top ?? null,
+        connectorMarginTop: cb?.marginTop ?? null,
         connectorTransform: cb?.transform ?? null,
-        connectorHeight: cb?.height ?? null,
-        connectorBg: cb?.backgroundColor ?? null,
-        lineBg: txEl ? getComputedStyle(txEl, '::before').backgroundColor : null,
+        connectorHeight: cb?.borderTopWidth ?? null,
+        connectorBg: cb?.borderTopColor ?? null,
+        lineBg: txEl ? getComputedStyle(txEl, '::before').borderTopColor : null,
+        lineWidth: txEl ? getComputedStyle(txEl, '::before').borderTopWidth : null,
         prop: ps?.transitionProperty ?? null,
         dur: ps?.transitionDuration ?? null,
         cprop: cb?.transitionProperty ?? null,
@@ -59340,11 +59343,13 @@ await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduc
     `提示与连线只做短 opacity 过渡：${JSON.stringify(rest)}`,
   )
   const wantTop = (rest.anchor.height - parseFloat(rest.connectorHeight)) / 2
+  const actualTop = parseFloat(rest.connectorTop) + parseFloat(rest.connectorMarginTop)
   assert(
     rest.connectorTransform === 'none' &&
-      Math.abs(parseFloat(rest.connectorTop) - wantTop) < 0.05 &&
+      Math.abs(actualTop - wantTop) < 0.05 &&
+      rest.connectorHeight === rest.lineWidth &&
       rest.connectorBg === rest.lineBg,
-    `静息连线与两段线同色同轴（不靠 transform 降级到半像素偏差）：${JSON.stringify({ rest, wantTop })}`,
+    `静息连线与两段线同宽同色同轴（不靠 transform 降级到半像素偏差）：${JSON.stringify({ rest, wantTop, actualTop })}`,
   )
 
   await center()
@@ -60423,6 +60428,258 @@ await check('T570 日记流里普通块删空后仍保留 .tx 壳并可继续编
     await jctx.close()
     throw e
   }
+})
+
+/**
+ * **同类分割线在多档缩放与连续纵坐标下线宽/明暗一致**：
+ *   · 连续多条空线、带说明线、插在多行段落后的不同亚像素纵坐标线，与侧槽 `.divider-item`，
+ *     全部统一走 `height: 0; border-top: var(--ui-sep) solid ...` 且同一居中基准；
+ *   · 在 dsf=1 的多档缩放（0.9 / 1.0 / 1.1 / 1.25）及 dsf=2、深浅主题下，真实 PNG 像素带厚度
+ *     与最大像素差一致，不出现相邻线 1px/2px 跳变或中段与两端粗细不一。
+ */
+await check('T571 分割线多缩放连续渲染：连续多行、不同纵坐标、空/有说明与槽内线保持同宽同明暗', async () => {
+  const decodePng = (buf) => {
+    let off = 8
+    let w = 0
+    let h = 0
+    let bitDepth = 0
+    let colorType = 0
+    const idats = []
+    while (off < buf.length) {
+      const len = buf.readUInt32BE(off)
+      const type = buf.toString('ascii', off + 4, off + 8)
+      const data = buf.subarray(off + 8, off + 8 + len)
+      if (type === 'IHDR') {
+        w = data.readUInt32BE(0)
+        h = data.readUInt32BE(4)
+        bitDepth = data[8]
+        colorType = data[9]
+      } else if (type === 'IDAT') {
+        idats.push(data)
+      } else if (type === 'IEND') {
+        break
+      }
+      off += 12 + len
+    }
+    const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : 0
+    assert(bpp > 0 && bitDepth === 8, `PNG 格式应为 8-bit RGB/RGBA：colorType=${colorType}, bitDepth=${bitDepth}`)
+    const raw = inflateSync(Buffer.concat(idats))
+    const stride = w * bpp
+    const out = Buffer.alloc(w * h * 4)
+    let prev = Buffer.alloc(stride)
+    for (let y = 0; y < h; y++) {
+      const rowStart = y * (stride + 1)
+      const filter = raw[rowStart]
+      const cur = Buffer.alloc(stride)
+      for (let i = 0; i < stride; i++) {
+        const x = raw[rowStart + 1 + i]
+        const a = i >= bpp ? cur[i - bpp] : 0
+        const b = prev[i]
+        const c = i >= bpp ? prev[i - bpp] : 0
+        let recon = x
+        if (filter === 1) recon = (x + a) & 0xff
+        else if (filter === 2) recon = (x + b) & 0xff
+        else if (filter === 3) recon = (x + ((a + b) >> 1)) & 0xff
+        else if (filter === 4) {
+          const p = a + b - c
+          const pa = Math.abs(p - a)
+          const pb = Math.abs(p - b)
+          const pc = Math.abs(p - c)
+          recon = (x + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xff
+        }
+        cur[i] = recon
+      }
+      for (let x = 0; x < w; x++) {
+        const di = (y * w + x) * 4
+        const si = x * bpp
+        out[di] = cur[si]
+        out[di + 1] = cur[si + 1]
+        out[di + 2] = cur[si + 2]
+        out[di + 3] = bpp === 4 ? cur[si + 3] : 255
+      }
+      prev = cur
+    }
+    return { width: w, height: h, data: out }
+  }
+  const measureCol = (png, dsf, cssX, cssY0, cssY1) => {
+    const px = Math.round(cssX * dsf)
+    const py0 = Math.max(0, Math.floor(cssY0 * dsf))
+    const py1 = Math.min(png.height - 1, Math.ceil(cssY1 * dsf))
+    const bgIdx = (py0 * png.width + px) * 4
+    const bg = [png.data[bgIdx], png.data[bgIdx + 1], png.data[bgIdx + 2]]
+    const rows = []
+    for (let py = py0; py <= py1; py++) {
+      const idx = (py * png.width + px) * 4
+      const diff = Math.abs(png.data[idx] - bg[0]) + Math.abs(png.data[idx + 1] - bg[1]) + Math.abs(png.data[idx + 2] - bg[2])
+      if (diff > 2) rows.push({ py, diff })
+    }
+    return rows
+  }
+
+  const evidence = []
+  const cases = [
+    { dsf: 1, zoom: 0.9, dark: false },
+    { dsf: 1, zoom: 1, dark: false },
+    { dsf: 1, zoom: 1.1, dark: false },
+    { dsf: 1, zoom: 1.25, dark: false },
+    { dsf: 1, zoom: 1.1, dark: true },
+    { dsf: 2, zoom: 1, dark: false },
+  ]
+
+  for (const sc of cases) {
+    const { ctx, page } = await freshPage(browser, base, { dsf: sc.dsf, viewport: { width: 1280, height: 1000 } })
+    if (sc.dark) await page.emulateMedia({ colorScheme: 'dark' })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    await page.waitForSelector('#editor .blk')
+    if (sc.zoom !== 1) await page.evaluate((z) => { document.documentElement.style.zoom = String(z) }, sc.zoom)
+
+    const ids = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const root = ed.doc.roots[0]
+      let curId = root.children[0]?.id ?? root.id
+      const made = []
+      for (let i = 0; i < 6; i++) {
+        const dId = ed.insert.insertBlockAfter(curId, i >= 4 ? `说明${i}` : '', { reuseBlank: false })
+        ed.write((tx) => tx.patch(dId, (b) => { b.props = { ...(b.props ?? {}), _type: 'core/divider' } }))
+        made.push(dId)
+        curId = dId
+        if (i % 2 === 1) {
+          curId = ed.insert.insertBlockAfter(curId, '这是一段用来偏移后续分割线纵坐标的多行段落文本，用来覆盖亚像素边界。'.repeat(2), { reuseBlank: false })
+        }
+      }
+      ed.structTail(null, made)
+      return made
+    })
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(180)
+
+    const geom = await page.evaluate((ids) => {
+      return ids.map((id) => {
+        const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+        const tx = blk?.querySelector(':scope > .blk-flow > .tx') ?? blk?.querySelector(':scope > .tx')
+        const a = blk?.querySelector('.tx-caret-anchor[data-divider-hint]')
+        const tr = tx.getBoundingClientRect()
+        const ar = a?.getBoundingClientRect()
+        const lb = getComputedStyle(tx, '::before')
+        const la = getComputedStyle(tx, '::after')
+        const cb = a ? getComputedStyle(a, '::before') : null
+        return {
+          id,
+          empty: blk.dataset.dividerEmpty ?? null,
+          tx: { x: tr.x, y: tr.y, w: tr.width, h: tr.height },
+          a: ar ? { x: ar.x, w: ar.width, h: ar.height } : null,
+          lbH: lb.height,
+          lbBt: lb.borderTopWidth,
+          lbBc: lb.borderTopColor,
+          laBt: la.borderTopWidth,
+          laBc: la.borderTopColor,
+          cbH: cb?.height ?? null,
+          cbBt: cb?.borderTopWidth ?? null,
+          cbBc: cb?.borderTopColor ?? null,
+        }
+      })
+    }, ids)
+
+    const png = decodePng(await page.screenshot())
+    const heights = new Set()
+    const diffs = new Set()
+    for (const r of geom) {
+      assert(r.lbH === '0px' && r.lbBt === r.laBt && r.lbBc === r.laBc, `两段线应走 border-top 且同宽同色：${JSON.stringify(r)}`)
+      if (r.empty === '1') {
+        assert(r.cbH === '0px' && r.cbBt === r.lbBt && r.cbBc === r.lbBc, `空线中段与两段线应同宽同色：${JSON.stringify(r)}`)
+      }
+      const y0 = r.tx.y + 4
+      const y1 = r.tx.y + r.tx.h - 4
+      if (y0 < 0 || y1 * sc.dsf >= png.height) continue
+      const bands = [
+        measureCol(png, sc.dsf, r.tx.x + 20, y0, y1),
+        measureCol(png, sc.dsf, r.tx.x + r.tx.w - 20, y0, y1),
+      ]
+      if (r.a) bands.push(measureCol(png, sc.dsf, r.a.x + r.a.w / 2, y0, y1))
+      for (const band of bands) {
+        assert(band.length >= 1, `分割线不可消失（dsf=${sc.dsf}, zoom=${sc.zoom}）：${JSON.stringify(r)}`)
+        heights.add(band.length)
+        diffs.add(band.map((p) => p.diff).join('+'))
+      }
+    }
+    assert(
+      heights.size === 1 && diffs.size === 1,
+      `同一缩放与主题下连续多条、空/有说明分割线像素厚度与明暗必须完全一致（dsf=${sc.dsf}, zoom=${sc.zoom}, dark=${sc.dark}）：heights=${JSON.stringify([...heights])}, diffs=${JSON.stringify([...diffs])}`,
+    )
+
+    // 悬停空线：中段提示淡入，左右线段厚度与明暗不变
+    const first = geom[0]
+    await page.mouse.move(first.tx.x + first.tx.w / 2, first.tx.y + first.tx.h / 2)
+    await page.waitForTimeout(220)
+    const hoverPng = decodePng(await page.screenshot())
+    const hoverL = measureCol(hoverPng, sc.dsf, first.tx.x + 20, first.tx.y + 4, first.tx.y + first.tx.h - 4)
+    assert(
+      hoverL.length === [...heights][0] && hoverL.map((p) => p.diff).join('+') === [...diffs][0],
+      `悬停淡入说明期间左右线段像素厚度与明暗不变：${JSON.stringify({ hoverL, expect: [...diffs][0] })}`,
+    )
+
+    // 槽内 .divider-item 也走同一 border-top 基准
+    const slotRule = await page.evaluate(() => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'page-item divider-item'
+      const rule = document.createElement('span')
+      rule.className = 'divider-rule'
+      btn.appendChild(rule)
+      document.body.appendChild(btn)
+      const cs = getComputedStyle(rule)
+      const out = {
+        h: cs.height,
+        rectH: rule.getBoundingClientRect().height,
+        bt: cs.borderTopWidth,
+        bc: cs.borderTopColor,
+        bg: cs.backgroundColor,
+      }
+      btn.remove()
+      return out
+    })
+    assert(
+      slotRule.h === slotRule.bt &&
+        Math.abs(slotRule.rectH - parseFloat(slotRule.bt) * sc.zoom) < 0.05 &&
+        slotRule.bt === geom[0].lbBt &&
+        slotRule.bc === geom[0].lbBc &&
+        slotRule.bg === 'rgba(0, 0, 0, 0)',
+      `槽内分割线应与编辑器分割线共用同一 border-top 基准：${JSON.stringify({ slotRule, zoom: sc.zoom, editorBt: geom[0].lbBt, editorBc: geom[0].lbBc })}`,
+    )
+
+    // 聚焦输入态：线段改亮主题色，厚度与静息/悬停保持一致
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), first.id)
+    await page.waitForTimeout(180)
+    const caretPng = decodePng(await page.screenshot())
+    const caretL = measureCol(caretPng, sc.dsf, first.tx.x + 20, first.tx.y + 4, first.tx.y + first.tx.h - 4)
+    assert(
+      caretL.length === [...heights][0],
+      `聚焦输入态线段厚度应与静息/悬停一致：${JSON.stringify({ caretL, expectHeight: [...heights][0] })}`,
+    )
+
+    // 点击线段整块选中后 Backspace 删除语义保留
+    if (sc.zoom === 1 && !sc.dark) {
+      const clickPt = await page.evaluate((id) => {
+        const tx = document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`) ?? document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
+        const r = tx.getBoundingClientRect()
+        return { x: r.x + r.width * 0.08, y: r.y + r.height / 2 }
+      }, first.id)
+      await page.mouse.click(clickPt.x, clickPt.y)
+      await page.waitForTimeout(150)
+      const selCount = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+      assert(selCount === 1, `点线段应整块选中：${selCount}`)
+      await page.keyboard.press('Backspace')
+      await page.waitForTimeout(180)
+      const alive = await page.evaluate((id) => Boolean(window.__qua.__editor.store.find(id)), first.id)
+      assert(!alive, `选中分割线后 Backspace 应删除该分割线块：${first.id}`)
+    }
+
+    evidence.push(`${sc.dsf}x@${sc.zoom}${sc.dark ? '(dark)' : ''}:${[...heights][0]}px(${[...diffs][0]})`)
+    await ctx.close()
+  }
+
+  return `连续多条/空与有说明/悬停/深浅主题像素线宽与明暗零漂移：${evidence.join(' · ')}`
 })
 
 const known = results.filter((r) => !r.ok && r.known)

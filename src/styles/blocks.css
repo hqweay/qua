@@ -883,11 +883,13 @@
 .blk[data-type='core/divider'] .tx::after {
   content: '';
   /* 长说明的匿名文字格以 max-content 为基准，容器装不下时没有正自由空间 ⇒ 0 基准的线
-     会被压到 0 宽。两段线各留 24px 保底，长说明自己折行让位，换行后线仍在。 */
+     会被压到 0 宽。两段线各留 24px 保底，长说明自己折行让位，换行后线仍在。
+     用 border-top 而非 height+background：非整数 DPI/缩放下，height:1px 的顶底边独立舍入
+     会让相邻线在 1px/2px 间跳变；border-top 宽度先按整物理像素对齐再统一绘制。 */
   flex: 1 1 var(--ui-gap-6);
   min-width: var(--ui-gap-6);
-  height: var(--ui-sep);
-  background: var(--ui-border);
+  height: 0;
+  border-top: var(--ui-sep) solid var(--ui-border);
 }
 /* 有说明 ⇒ 说明与线之间留一口气；空线的气口由提示锚自己的 padding 恒占，悬停不挪线 */
 .blk[data-type='core/divider']:not([data-divider-empty='1']) .tx::before {
@@ -903,7 +905,7 @@
 }
 .blk[data-type='core/divider'][data-caret='1'] .tx::before,
 .blk[data-type='core/divider'][data-caret='1'] .tx::after {
-  background: var(--ui-accent);
+  border-top-color: var(--ui-accent);
 }
 /*
   空分割线的**提示 / 聚焦占位**：挂在零宽光标锚上（它在 flex 中段，提示就落在线的中间）。
@@ -934,10 +936,13 @@
   content: '';
   position: absolute;
   inset-inline: 0;
-  /* 居中不靠 transform：变形后的光栅舍入与 flex 线差半个设备像素，静息线上会凸出一截。 */
-  top: calc(50% - var(--ui-sep) / 2);
-  height: var(--ui-sep);
-  background: var(--ui-border);
+  /* 与外段共用 border-top ＋ 真实线宽居中基准，不靠 transform 也不手减固定 0.5px：
+     DPI/缩放下边框会对齐到整物理像素，margin-block:auto 保证中段与 flex 外段同轴同宽。 */
+  top: 0;
+  bottom: 0;
+  margin-block: auto;
+  height: 0;
+  border-top: var(--ui-sep) solid var(--ui-border);
   opacity: 1;
   pointer-events: none;
   transition: opacity var(--ui-dur-1) ease;
