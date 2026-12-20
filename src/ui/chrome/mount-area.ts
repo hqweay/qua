@@ -70,6 +70,7 @@ import {
   type ContextPlan,
   type DerivedLens,
   type DerivedSource,
+  VIEW_KIND_ICON,
   type DerivedViewKind,
   type GroupHead,
   type MountEntry,
@@ -2150,7 +2151,7 @@ export class MountArea {
       kindBtn.title = current
       const kindIcon = document.createElement('span')
       kindIcon.className = 'qv-view-kind'
-      renderIcon(kindIcon, this.derivedKindIcon(kind), 'circle-help', 'sm')
+      renderIcon(kindIcon, kind === 'outline' ? 'lucide:list' : VIEW_KIND_ICON[kind], 'circle-help', 'sm')
       const label = document.createElement('span')
       label.className = 'qv-view-current-label ui-ellipsis'
       label.textContent = current
@@ -2208,16 +2209,6 @@ export class MountArea {
     return t(labels[kind])
   }
 
-  private derivedKindIcon(kind: DerivedViewKind): string {
-    const icons: Record<DerivedViewKind, string> = {
-      outline: 'lucide:list',
-      table: 'lucide:table',
-      cards: 'lucide:layout-grid',
-      calendar: 'lucide:calendar',
-    }
-    return icons[kind]
-  }
-
   /** 看法下拉的菜单：与查询栏「视图…」同一张菜单渲染器，行只有内置四种 */
   private openDerivedKindMenu(
     host: Block,
@@ -2229,8 +2220,8 @@ export class MountArea {
       rows: DERIVED_VIEW_KINDS.map((k) => ({
         id: k,
         label: this.derivedKindLabel(k),
-        icon: this.derivedKindIcon(k),
-        ...(k === kind ? { keyHint: t('ui.view.current'), selected: true } : {}),
+        icon: k === 'outline' ? 'lucide:list' : VIEW_KIND_ICON[k],
+        ...(k === kind ? { selected: true } : {}),
       })),
       anchor: trigger.getBoundingClientRect(),
       trigger,

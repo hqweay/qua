@@ -67,10 +67,6 @@
   align-items: center;
   color: var(--ui-text-tertiary);
 }
-.qv-view-kind svg {
-  width: 14px;
-  height: 14px;
-}
 .qv-view-current-label {
   max-width: 12rem;
 }
@@ -179,17 +175,9 @@
   display: inline-flex;
   align-items: center;
 }
-.queryview-foldall-ico svg {
-  width: 14px;
-  height: 14px;
-}
 .queryview-newrow-ico {
   display: inline-flex;
   align-items: center;
-}
-.queryview-newrow-ico svg {
-  width: 14px;
-  height: 14px;
 }
 .queryview-refresh:hover,
 .queryview-foldall:hover,
@@ -223,6 +211,14 @@
   }
   .qv-view-current-label {
     max-width: 5rem;
+  }
+}
+@container viewhost (max-width: 220px) {
+  .qv-view-btn.qv-view-current {
+    padding: 0 var(--ui-gap-1);
+  }
+  .qv-view-current-label {
+    max-width: 2.5rem;
   }
 }
 /* 挂载区抬头簇也吃同一套窄宽收缩：tab 条可滚，右侧簇只折行/退文案不顶出容器 */
@@ -848,7 +844,8 @@
 .queryview-chip {
   display: inline-flex;
   align-items: center;
-  max-width: 15rem;
+  min-width: 0;
+  max-width: min(15rem, 100%);
   padding: 0 var(--ui-gap-2);
   border: 0;
   border-radius: var(--ui-radius-pill);

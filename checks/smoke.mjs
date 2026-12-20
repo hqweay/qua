@@ -59074,7 +59074,7 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
 
 /* ---------------------------------------------------------------- T559 */
 
-await check('T563 视图切换选中态、行选中反馈、窄栏不横溢与空态同判据；筛选排序和已保存视图不丢', async () => {
+await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与空态同判据；筛选排序和已保存视图不丢', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const fx = await page.evaluate(async () => {
@@ -59230,6 +59230,8 @@ await check('T563 视图切换选中态、行选中反馈、窄栏不横溢与�
   )
   await page.evaluate((id) => window.__qua.invoke('core.dock/open-block', { blockId: id, side: 'right' }), fx.qid)
   await page.waitForTimeout(650)
+  await page.evaluate(() => document.getElementById('app')?.style.setProperty('--dock-right-w', '180px'))
+  await page.waitForTimeout(200)
   const narrow = async () =>
     page.evaluate((owner) => {
       const card = [...document.querySelectorAll('#dock-right .dock-card')].find((c) =>

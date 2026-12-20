@@ -1578,7 +1578,6 @@ export const MSG = {
   'ui.view.newItemTitle': '在这一列末尾加一项',
   'ui.view.deleteColumn': '删除这一列',
   'ui.view.deleteItem': '删除这一项',
-  'ui.view.current': '当前',
   'ui.view.currentView': '当前视图',
   'ui.view.manage': '管理视图…',
   'ui.view.tabHint': '配置只作用于这张视图；块的查询条件仍在正文里。',

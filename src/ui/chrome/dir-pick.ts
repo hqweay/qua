@@ -126,7 +126,7 @@ function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
           ...(op.tip ? { tip: op.tip } : {}),
           ...(op.group ? { group: op.group } : {}),
           ...(op.disabled ? { disabled: true } : {}),
-          ...(op.id === o.current ? { keyHint: t('ui.view.current'), selected: true } : {}),
+          ...(op.id === o.current ? { selected: true } : {}),
         }
       })
   }

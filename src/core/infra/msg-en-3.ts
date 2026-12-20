@@ -166,7 +166,6 @@ export const EN3 = {
   'ui.view.newItemTitle': 'Add an item at the end of this column',
   'ui.view.deleteColumn': 'Delete this column',
   'ui.view.deleteItem': 'Delete this item',
-  'ui.view.current': 'Current',
   'ui.view.currentView': 'Current view',
   'ui.view.manage': 'Manage views…',
   'ui.view.tabHint': 'Settings apply to this view only; the block\'s query stays in the document.',
