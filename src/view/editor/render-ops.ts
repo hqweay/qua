@@ -20,7 +20,6 @@ import {
   foldStateOf,
   gutterFieldsFor,
   hasAnyFieldOf,
-  hasIdentity,
   hasLiveChildren,
   bodyVisible,
   journalDateLabel,
@@ -66,6 +65,7 @@ import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
 import { citeChipOf } from '../../core/views/cite-chip.ts'
 import { t } from '../../core/infra/msg.ts'
+import { appendTouchesExisting } from './append-guard.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
@@ -803,7 +803,7 @@ export class RenderOps {
       if (addedIds.has(id) || this.ed.blockEl(id)) return false
       addedIds.add(id)
     }
-    if (this.appendTouchesExisting(roots)) return false
+    if (appendTouchesExisting(this.ed.store.index, roots)) return false
     const ancestorsAdd = ancestorsByBlockId(added)
     const quoteAdd = quoteTailIds(added)
     const tailAdd = sectionTailIds(added)
@@ -829,35 +829,6 @@ export class RenderOps {
     if (added.some((r) => (r.block.annos?.length ?? 0) > 0)) this.paintAnnoMarks()
     this.ed.events.mounted?.(roots.map((b) => b.id))
     return true
-  }
-
-  /**
-   * 新追加的根会不会让**已装行**变样：新块有身份（页/标签/定义…）、互相有跨新旧块的
-   * 引用边（已装行的引用数/解析态会变）。有就退回整页重算，不让旧行停在旧值。
-   */
-  private appendTouchesExisting(roots: readonly Block[]): boolean {
-    const index = this.ed.store.index
-    const newIds = new Set<string>()
-    const fresh: Block[] = []
-    for (const root of roots) {
-      walkForest(
-        [root],
-        (b) => {
-          if (newIds.has(b.id)) return
-          newIds.add(b.id)
-          fresh.push(b)
-        },
-        { includeDeleted: true },
-      )
-    }
-    for (const b of fresh) {
-      if (!isJournalBlock(b) && hasIdentity(b)) return true
-      for (const e of index.outgoing.get(b.id) ?? []) if (!newIds.has(e.to)) return true
-    }
-    for (const id of newIds) {
-      for (const e of index.relations.get(id) ?? []) if (!newIds.has(e.from)) return true
-    }
-    return false
   }
 
   /**
