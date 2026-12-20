@@ -628,7 +628,7 @@ export const EN4 = {
   'update.rateLimited': "GitHub's API is rate-limited",
   'update.rateLimitedDetail':
     'Unauthenticated requests are limited to 60 per hour, and this network has used them up. Try again later, or download from the release page directly.',
-  'cmd.view.axisUp': 'Step up a level (wide / normal, cycling)',
+  'cmd.view.axisUp': 'Toggle wide / normal',
   'cmd.view.axisDown': 'Step down a level',
   'cmd.view.axisTo': 'Select a level directly',
   'menu.kw.wide': 'Wide',
