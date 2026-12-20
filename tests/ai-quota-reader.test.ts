@@ -203,7 +203,7 @@ test('Codex 缺失不造数：API key / 自定义端点 / 未登录 / 进程退�
     const script = writeFakeScript(dir, 'fake-codex.mjs', FAKE_CODEX_SOURCE)
     const codexHome = join(dir, '.codex')
     mkdirSync(codexHome, { recursive: true })
-    const run = async (cfg: Record<string, unknown>, account = CODEX_ACCOUNT) => {
+    const run = async (cfg: Record<string, unknown>, _account = CODEX_ACCOUNT) => {
       const ops = makeOps({
         home: dir,
         env: { CODEX_HOME: codexHome, QUA_FAKE_CODEX_CONFIG: JSON.stringify(cfg) },
