@@ -2903,7 +2903,7 @@ await check('E18c 页面缩放只缩放正文：100/150/50% 顶栏物理高·按
 
 /* ═══════════════════════════════════════════════════ E18d 第二行抬头不随页面缩放变大 */
 
-await check('E18d 页面缩放：第二行抬头右侧按钮/图标不超出顶栏同类按钮、宽度跟随正文 measure、面包屑不被遮挡', async () => {
+await check('E18d 页面缩放：第二行抬头按钮不超顶栏、图标保持自身档位不缩放、宽度跟随正文 measure、面包屑不被遮挡', async () => {
   const { app, page } = await launch('center-head-zoom')
   const setZoom = (factor) =>
     app.evaluate(({ BrowserWindow }, f) => {
@@ -2942,9 +2942,7 @@ await check('E18d 页面缩放：第二行抬头右侧按钮/图标不超出顶�
       const trail = document.getElementById('crumbs-trail')
       const pins = document.getElementById('topbar-pins')
       const topBtn = document.getElementById('dock-right-collapse')
-      const topIcons = [...document.querySelectorAll('#topbar .ico')]
-        .map((el) => phys(el))
-        .filter((r) => r && r.w > 0 && r.h > 0)
+      const iconLg = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-icon-lg')) || 0
       const centerBtns = [...document.querySelectorAll('#center-head .topbar-btn, #center-head .center-filter')]
         .filter((el) => el.getClientRects().length > 0)
         .map((el) => phys(el))
@@ -2964,7 +2962,7 @@ await check('E18d 页面缩放：第二行抬头右侧按钮/图标不超出顶�
         filter: filter && !filter.hidden ? phys(filter) : null,
         toggle: toggle && !toggle.hidden ? phys(toggle) : null,
         topBtn: phys(topBtn),
-        topIconMax: Math.max(...topIcons.map((r) => Math.max(r.w, r.h))),
+        iconLg,
         centerBtns,
         centerIcons,
         hasToggle: Boolean(toggle && !toggle.hidden),
@@ -2997,11 +2995,9 @@ await check('E18d 页面缩放：第二行抬头右侧按钮/图标不超出顶�
         }
       }
     }
-    for (const r of s.centerIcons) {
-      if (r.w > s.topIconMax + 0.6 || r.h > s.topIconMax + 0.6) {
-        bad.push(`第二行图标=${r.w.toFixed(2)}×${r.h.toFixed(2)}超出顶栏图标${s.topIconMax.toFixed(2)}`)
-        break
-      }
+    const centerIconMax = Math.max(...s.centerIcons.map((r) => Math.max(r.w, r.h)))
+    if (s.centerIcons.length > 0 && Math.abs(centerIconMax - s.iconLg) > 0.6) {
+      bad.push(`第二行图标最大=${centerIconMax.toFixed(2)}DIP，应保持 --ui-icon-lg=${s.iconLg}DIP 不随缩放变化`)
     }
     const rightEdges = [s.toggle, s.filter].filter(Boolean)
     if (rightEdges.length > 0 && s.head) {
@@ -3014,9 +3010,9 @@ await check('E18d 页面缩放：第二行抬头右侧按钮/图标不超出顶�
         if (r.r > s.head.r + 0.5) bad.push(`右侧按钮右缘=${r.r.toFixed(2)}超出抬头右缘=${s.head.r.toFixed(2)}`)
       }
     }
-    assert(bad.length === 0, `${label} 后第二行抬头缩放应保持顶栏同档尺寸且不挡面包屑：${bad.join('；')}；实测 ${JSON.stringify(s)}`)
+    assert(bad.length === 0, `${label} 后第二行抬头应保持固定图标档与按钮上限且不挡面包屑：${bad.join('；')}；实测 ${JSON.stringify(s)}`)
     results.push(
-      `${factor}→抬头按钮${s.centerBtns[0]?.w.toFixed(1)}DIP/图标${s.centerIcons[0]?.w.toFixed(1)}DIP/抬头宽${s.head.w.toFixed(1)}DIP=正文${s.doc.w.toFixed(1)}DIP`,
+      `${factor}→抬头按钮${s.centerBtns[0]?.w.toFixed(1)}DIP/图标${centerIconMax.toFixed(1)}DIP(--ui-icon-lg=${s.iconLg})/抬头宽${s.head.w.toFixed(1)}DIP=正文${s.doc.w.toFixed(1)}DIP`,
     )
   }
   await app.close()
