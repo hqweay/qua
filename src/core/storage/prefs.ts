@@ -26,6 +26,7 @@ import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
+import { DEFAULT_CALENDAR_DISPLAY, normalizeCalendarDisplay, type CalendarDisplayPrefs } from '../infra/calendar-display.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
 export type { BarPins }
@@ -140,6 +141,11 @@ export interface Prefs {
    * 可以。它只影响显示，日期的身份仍是 `_date`。
    */
   journalDateFormat: string
+  /**
+   * **日历显示偏好**（设备态）：周起始、周数、农历与节日开关。
+   * 与 `journalDateFormat` 同一条：回答「这一台机器怎么读日期」，不进库、不参与同步。
+   */
+  calendar: CalendarDisplayPrefs
   /**
    * 日记流的段排列（设备级视图状态，不进 KB——日记流非块、无 props 可挂，与 dock 开关同位）。
    * 值域首版只认 `column`／`row`（grid 轴已定、入口未做）。
@@ -518,6 +524,7 @@ export const DEFAULT_PREFS: Prefs = {
   themePluginsDisabled: {},
   locale: null,
   journalDateFormat: '',
+  calendar: { ...DEFAULT_CALENDAR_DISPLAY },
   feedLayout: 'column',
   journalMounts: [],
   palettePins: [],
@@ -965,6 +972,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 写法是纯文本：只削外层空白。语法不合法在这里不判死——回显要保留用户那一串，
     // 渲染侧回落到默认写法（设置面据此把错误指出来），而不是悄悄吞掉他敲的东西
     journalDateFormat: typeof p.journalDateFormat === 'string' ? p.journalDateFormat.trim() : '',
+    calendar: normalizeCalendarDisplay(p.calendar),
     // 段排列只认两档（grid 轴未开）：别的值一律回单列，不让坏形状进偏好
     feedLayout: p.feedLayout === 'row' ? 'row' : 'column',
     // 新建页默认模式：只认两档；坏值回大纲，不让非法档位进偏好

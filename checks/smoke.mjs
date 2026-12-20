@@ -47459,6 +47459,17 @@ await check('T357c 导图节点新增子块：抬头退场、节点＋、空态�
     added.kids === 1 && added.newId !== '' && added.editingId === added.newId && added.editor,
     `节点＋要新增子块并直接进入原地编辑：${JSON.stringify(added)}`,
   )
+  const addedPh = await page.evaluate(
+    ({ scope, id }) => {
+      const tx = document.querySelector(`${scope} .vm-node[data-block-id="${id}"] .inline-editor .tx`)
+      return { ph: tx?.getAttribute('data-ph') ?? null, before: tx ? getComputedStyle(tx, '::before').content : null }
+    },
+    { scope, id: added.newId },
+  )
+  assert(
+    addedPh.ph === null && (addedPh.before === 'none' || addedPh.before === 'normal'),
+    `单块空行聚焦不该画「写点什么…」占位：${JSON.stringify(addedPh)}`,
+  )
   await page.keyboard.type('新子块甲')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(260)
@@ -48997,6 +49008,27 @@ await check('T369 主体行下管理档：值全显、块标字段不重复、�
       children: window.__qua.__editor.store.find(host)?.children?.length ?? -1,
     }), fx.host)
     await page.locator(`.blk[data-block-id="${fx.host}"] .blk-manage .prop-row[data-prop-id="${fx.author}"] input`).click()
+    const caret = await page.evaluate(
+      ({ host, author }) => {
+        const input = document.querySelector(
+          `.blk[data-block-id="${host}"] .blk-manage .prop-row[data-prop-id="${author}"] input`,
+        )
+        return {
+          insideEditor: Boolean(input?.closest('#editor')),
+          focused: document.activeElement === input,
+          caretColor: input ? getComputedStyle(input).caretColor : '',
+        }
+      },
+      fx,
+    )
+    assert(
+      caret.insideEditor && caret.focused,
+      `管理档的属性输入框住在 #editor 里且点击后持焦：${JSON.stringify(caret)}`,
+    )
+    assert(
+      caret.caretColor !== 'rgba(0, 0, 0, 0)' && caret.caretColor !== 'transparent',
+      `输入框的插入光标必须可见（#editor 的透明 caret 不能继承进表单控件）：${JSON.stringify(caret)}`,
+    )
     await page.keyboard.press('Enter')
     await page.waitForTimeout(250)
     const afterEnter = await page.evaluate((host) => ({
@@ -54900,9 +54932,21 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
         hintPointer: a ? getComputedStyle(a, '::after').pointerEvents : null,
         hintSelBg: a ? getComputedStyle(a, '::selection').backgroundColor : null,
         hintBg: a ? getComputedStyle(a).backgroundColor : null,
+        hintOpacity: a ? getComputedStyle(a, '::after').opacity : null,
+        hintTransitionProp: a ? getComputedStyle(a, '::after').transitionProperty : null,
+        hintTransitionDur: a ? getComputedStyle(a, '::after').transitionDuration : null,
+        connectorOpacity: a ? getComputedStyle(a, '::before').opacity : null,
+        hintRect: a
+          ? (() => {
+              const r = a.getBoundingClientRect()
+              return { x: r.x, y: r.y, width: r.width, height: r.height }
+            })()
+          : null,
         txH: tx ? tx.getBoundingClientRect().height : null,
         lineBeforeBg: tx ? getComputedStyle(tx, '::before').backgroundColor : null,
         lineAfterBg: tx ? getComputedStyle(tx, '::after').backgroundColor : null,
+        lineBeforeMargin: tx ? getComputedStyle(tx, '::before').marginInlineEnd : null,
+        lineAfterMargin: tx ? getComputedStyle(tx, '::after').marginInlineStart : null,
         accent,
         text: tx?.textContent ?? null,
         caretBlock: ed.sel?.aBlock ?? null,
@@ -54917,7 +54961,10 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   let s = await state()
   assert(s.empty === '1', `空线要标出空态：${JSON.stringify(s)}`)
   assert(s.dot === '0', `空线的块标默认不可见：${JSON.stringify(s)}`)
-  assert(s.hintContent === 'none', `静止不显示提示（空线就是一条线）：${JSON.stringify(s)}`)
+  assert(
+    s.hintContent !== 'none' && s.hintContent !== '""' && s.hintOpacity === '0',
+    `静止提示透明但内容恒在（空线就是一条线）：${JSON.stringify(s)}`,
+  )
   assert(
     s.hintUserSelect === 'none' &&
       s.hintDisplay === 'inline-block' &&
@@ -54927,15 +54974,29 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   )
   const restLine = s.lineBeforeBg
   const restTxH = s.txH
+  const restHintRect = s.hintRect
+  const durMs = (v) => (String(v).endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000)
   assert(restLine && restLine !== s.accent && s.lineAfterBg === restLine, `静息两段线应是中性描边色而不是主题色：${JSON.stringify(s)}`)
+  assert(s.hintOpacity === '0' && s.connectorOpacity === '1', `静息提示透明、中段连线补齐整条线：${JSON.stringify(s)}`)
+  assert(
+    s.hintTransitionProp === 'opacity' && durMs(s.hintTransitionDur) > 0 && durMs(s.hintTransitionDur) <= 200,
+    `提示淡入淡出应是短 opacity 过渡（≤200ms）：${JSON.stringify(s)}`,
+  )
 
-  // 悬停：提示出现（不是常驻）
+  // 悬停：提示淡入（不是常驻）；只换 opacity，行高/水平几何/线留白都不挪
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.waitForTimeout(250)
   s = await state()
   assert(s.hintAttr && s.hintAttr.length > 0, `悬停提示的文案要在数据里：${JSON.stringify(s)}`)
-  assert(s.hintContent !== 'none' && s.hintContent !== '""', `悬停要显示提示：${JSON.stringify(s)}`)
+  assert(s.hintContent !== 'none' && s.hintContent !== '""', `悬停提示内容恒在（只淡入，不重建）：${JSON.stringify(s)}`)
+  assert(s.hintOpacity === '1' && s.connectorOpacity === '0', `悬停提示应完全淡入、连线退场：${JSON.stringify(s)}`)
   assert(Math.abs(s.txH - restTxH) < 0.01, `悬停提示不改变行高：${JSON.stringify({ restTxH, txH: s.txH })}`)
+  assert(
+    JSON.stringify(s.hintRect) === JSON.stringify(restHintRect) &&
+      s.lineBeforeMargin === '0px' &&
+      s.lineAfterMargin === '0px',
+    `悬停不挤布局（锚几何与线段留白不变）：${JSON.stringify({ restHintRect, hintRect: s.hintRect, s })}`,
+  )
 
   // 点线段（远离中段提示格）：点的是「线」这个对象 → 整块选中，不吸进中间备注格
   await page.mouse.click(box.x + box.width * 0.08, box.y + box.height / 2)
@@ -54949,12 +55010,13 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   s = await state()
   assert(s.caret === '1' && s.caretBlock === made.id && s.blocksel === null, `再点应进编辑、退出块选中：${JSON.stringify(s)}`)
   assert(s.hintBg !== 'rgba(0, 0, 0, 0)', `聚焦要给一个看得见的编辑格（只靠 1px 光标不够）：${JSON.stringify(s)}`)
-  assert(s.hintContent !== 'none', `聚焦时提示保留成占位（光标在它前面）：${JSON.stringify(s)}`)
+  assert(s.hintContent !== 'none' && s.hintOpacity === '1', `聚焦时提示保留成占位（光标在它前面）：${JSON.stringify(s)}`)
   assert(
     s.lineBeforeBg === s.accent && s.lineAfterBg === s.accent,
     `光标在场时两段线本身应亮主题色（边缘高亮，不另加整行外框）：${JSON.stringify(s)}`,
   )
   assert(Math.abs(s.txH - restTxH) < 0.01, `聚焦提示格不改变行高：${JSON.stringify({ restTxH, txH: s.txH })}`)
+  assert(JSON.stringify(s.hintRect) === JSON.stringify(restHintRect), `聚焦也不挤布局：${JSON.stringify({ restHintRect, hintRect: s.hintRect })}`)
 
   // 提示与零宽锚必须分簇：选中锚文本的选区不得覆盖提示首字，offset 0/1 都落在提示前同一 x
   const boundary = await page.evaluate((id) => {
@@ -55025,6 +55087,15 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
 
   // 打字：进模型、空态标记撤掉；块标静止点恒藏（有无说明同一画法）
   await page.keyboard.type('第二部分')
+  const immediate = await page.evaluate((id) => {
+    const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const a = blk?.querySelector('.tx-caret-anchor')
+    return { hintAttr: a?.dataset.dividerHint ?? null, hintContent: a ? getComputedStyle(a, '::after').content : null }
+  }, made.id)
+  assert(
+    immediate.hintAttr === null && immediate.hintContent === null,
+    `输入后占位提示应立即隐藏（不等淡出/重绘计时）：${JSON.stringify(immediate)}`,
+  )
   await page.waitForTimeout(400)
   s = await state()
   assert(s.modelText === '第二部分', `打的字要进模型：${JSON.stringify(s)}`)
@@ -59063,7 +59134,7 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
 
 /* ---------------------------------------------------------------- T559 */
 
-await check('T559 视图切换选中态、行选中反馈、窄栏不横溢与空态同判据；筛选排序和已保存视图不丢', async () => {
+await check('T563 视图切换选中态、行选中反馈、窄栏不横溢与空态同判据；筛选排序和已保存视图不丢', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const fx = await page.evaluate(async () => {
@@ -59257,6 +59328,497 @@ await check('T559 视图切换选中态、行选中反馈、窄栏不横溢与�
 
   await ctx.close()
   return '当前视图选中态/图标；行选中反馈；筛选排序/已保存视图不丢；空条件表格+卡片同句且有入口；180px 槽卡片/表格与抬头不横溢，长名省略'
+})
+
+await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduced-motion 瞬切、不挤布局', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '前置：第一页里应有可编辑的内容块')
+  const made = await page.evaluate((tid) => {
+    const ed = window.__qua.__editor
+    ed.insert.insertDividerAfter(tid)
+    const find = (list) => {
+      for (const b of list) {
+        if (b.props?._type === 'core/divider') return b
+        const hit = find(b.children ?? [])
+        if (hit) return hit
+      }
+      return null
+    }
+    const d = find(ed.doc.roots)
+    return d ? { id: d.id } : null
+  }, target.id)
+  assert(made, '前置：分割线应插进模型')
+  const row = `.blk[data-block-id="${made.id}"]`
+  await page.waitForSelector(row)
+  const tx = page.locator(`${row} > .tx`)
+  const box = await tx.boundingBox()
+  assert(box && box.width > 100, `前置：线的行盒量得到：${JSON.stringify(box)}`)
+
+  const probe = () =>
+    page.evaluate((id) => {
+      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const a = blk?.querySelector('.tx-caret-anchor')
+      const ps = a ? getComputedStyle(a, '::after') : null
+      const cb = a ? getComputedStyle(a, '::before') : null
+      const txr = blk?.querySelector(':scope > .tx')?.getBoundingClientRect()
+      const ar = a?.getBoundingClientRect()
+      return {
+        attr: a?.dataset.dividerHint ?? null,
+        content: ps?.content ?? null,
+        opacity: ps?.opacity ?? null,
+        connector: cb?.opacity ?? null,
+        prop: ps?.transitionProperty ?? null,
+        dur: ps?.transitionDuration ?? null,
+        cprop: cb?.transitionProperty ?? null,
+        cdur: cb?.transitionDuration ?? null,
+        tx: txr ? { x: txr.x, y: txr.y, width: txr.width, height: txr.height } : null,
+        anchor: ar ? { x: ar.x, y: ar.y, width: ar.width, height: ar.height } : null,
+      }
+    }, made.id)
+  const durMs = (v) => (String(v).endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000)
+  const center = () => page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  const away = () => page.mouse.move(2, 2)
+
+  const rest = await probe()
+  assert(
+    rest.attr && rest.content !== 'none' && rest.content !== '""' && rest.opacity === '0' && rest.connector === '1',
+    `静息提示透明但内容恒在（不切 content 造重建闪动）、连线在：${JSON.stringify(rest)}`,
+  )
+  assert(
+    rest.prop === 'opacity' && rest.cprop === 'opacity' && durMs(rest.dur) > 0 && durMs(rest.dur) <= 200 && durMs(rest.cdur) <= 200,
+    `提示与连线只做短 opacity 过渡：${JSON.stringify(rest)}`,
+  )
+
+  await center()
+  await page.waitForTimeout(250)
+  const hovered = await probe()
+  assert(hovered.opacity === '1' && hovered.connector === '0', `悬停后提示淡入、连线退场：${JSON.stringify(hovered)}`)
+  assert(
+    JSON.stringify(hovered.tx) === JSON.stringify(rest.tx) && JSON.stringify(hovered.anchor) === JSON.stringify(rest.anchor),
+    `悬停只换 opacity，不挪行盒/锚几何：${JSON.stringify({ rest, hovered })}`,
+  )
+
+  await away()
+  await page.waitForTimeout(250)
+  const left = await probe()
+  assert(left.opacity === '0' && left.connector === '1', `移出后提示淡出、连线回来：${JSON.stringify(left)}`)
+
+  // 快速移入移出：内容/锚始终在原位，不因元素重建闪一下
+  await center()
+  await page.waitForTimeout(30)
+  const midIn = await probe()
+  await away()
+  const midOut = await probe()
+  assert(
+    midIn.attr && midIn.content !== 'none' && midOut.attr && midOut.content !== 'none' &&
+      JSON.stringify(midIn.anchor) === JSON.stringify(rest.anchor) && JSON.stringify(midOut.anchor) === JSON.stringify(rest.anchor),
+    `快速移入移出期间提示元素与锚几何不重建/不跳动：${JSON.stringify({ midIn, midOut, rest })}`,
+  )
+  await page.waitForTimeout(250)
+  const settled = await probe()
+  assert(settled.opacity === '0' && settled.connector === '1', `快速移出后回到静息：${JSON.stringify(settled)}`)
+
+  // reduced-motion：去掉过渡，状态瞬切（保留 opacity 语义）
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const rmRest = await probe()
+  assert(
+    rmRest.prop === 'none' && rmRest.cprop === 'none' && durMs(rmRest.dur) === 0 && durMs(rmRest.cdur) === 0,
+    `reduced-motion 下提示过渡关闭：${JSON.stringify(rmRest)}`,
+  )
+  await center()
+  await page.waitForTimeout(30)
+  const rmHover = await probe()
+  assert(rmHover.opacity === '1' && rmHover.connector === '0', `reduced-motion 下悬停瞬显提示：${JSON.stringify(rmHover)}`)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await away()
+  await page.waitForTimeout(200)
+
+  // 输入即隐：打字当刻提示锚就被重绘撤掉，不等淡出
+  await center()
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(120)
+  await page.keyboard.type('说')
+  const typed = await probe()
+  assert(
+    typed.attr === null && typed.content === null,
+    `开始输入后提示应立即隐藏（不挂淡出）：${JSON.stringify(typed)}`,
+  )
+  await ctx.close()
+  return '静息透明+连线、悬停/移出短 opacity 淡入淡出；快速移入移出不重建不跳几何；reduced-motion 瞬切；输入即隐'
+})
+
+/**
+ * **中文输入法组合期间，空分割线的「添加说明」提示要让位。**
+ *
+ * 判据是真 CDP 输入管线下的提示状态（手搓 compositionend 测不出拼音候选）：
+ *   · `compositionstart` 一起手立即隐藏（不等 preedit 落入 DOM）；
+ *   · 取消候选且块仍为空 ⇒ 提示恢复；
+ *   · 提交中文后 ⇒ 锚换成正文，提示不重现；
+ *   · 普通键入（非 IME）同样只在该空着时显示提示。
+ */
+await check('T560 分割线空说明提示：中文组合起手即藏、取消空块恢复、提交与普通输入后不再现', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '前置：第一页里应有可编辑的内容块')
+
+  const makeDivider = (leafId, seen) =>
+    page.evaluate(({ tid, seen }) => {
+      const ed = window.__qua.__editor
+      ed.insert.insertDividerAfter(tid)
+      const find = (list) => {
+        for (const b of list) {
+          if (b.props?._type === 'core/divider' && !seen.includes(b.id)) return b
+          const hit = find(b.children ?? [])
+          if (hit) return hit
+        }
+        return null
+      }
+      const d = find(ed.doc.roots)
+      return d ? d.id : null
+    }, { tid: leafId, seen })
+
+  const read = (id) =>
+    page.evaluate((id) => {
+      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const a = blk?.querySelector('.tx-caret-anchor[data-divider-hint]')
+      const tx = blk?.querySelector(':scope > .tx')
+      const ed = window.__qua.__editor
+      return {
+        empty: blk?.dataset.dividerEmpty ?? null,
+        caret: blk?.dataset.caret ?? null,
+        composing: ed.probe.isComposing === true,
+        containerComposing: document.querySelector('#editor')?.dataset.composing ?? null,
+        hintAttr: a?.dataset.dividerHint ?? null,
+        hintContent: a ? getComputedStyle(a, '::after').content : null,
+        hintOpacity: a ? getComputedStyle(a, '::after').opacity : null,
+        hasAnchor: Boolean(a),
+        modelText: (ed.store.find(id)?.content ?? [])
+          .filter((r) => r.t === 'text')
+          .map((r) => r.v)
+          .join(''),
+        domText: tx?.textContent ?? null,
+        starts: window.__dividerStarts ?? [],
+      }
+    }, id)
+
+  const d1 = await makeDivider(target.id, [])
+  assert(d1, '前置：第一条空分割线应插进模型')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), d1)
+  await page.waitForTimeout(250)
+
+  // 记录 compositionstart 派发当下（容器处理器已跑完、尚未有 preedit input）的提示状态
+  await page.evaluate((id) => {
+    window.__dividerStarts = []
+    document.addEventListener('compositionstart', () => {
+      const a = document.querySelector(`.blk[data-block-id="${id}"] .tx-caret-anchor[data-divider-hint]`)
+      window.__dividerStarts.push(a ? getComputedStyle(a, '::after').opacity : null)
+    })
+  }, d1)
+
+  let s = await read(d1)
+  assert(s.empty === '1' && s.caret === '1', `前置：空分割线聚焦（caret=1）：${JSON.stringify(s)}`)
+  assert(
+    s.hintAttr && s.hintContent && s.hintContent !== 'none' && s.hintContent !== '""' && s.hintOpacity === '1',
+    `聚焦空说明应显示占位提示：${JSON.stringify(s)}`,
+  )
+  assert(s.containerComposing === null, `静息不该挂组合态：${JSON.stringify(s)}`)
+
+  const cdp = await page.context().newCDPSession(page)
+  for (const text of ['z', 'zh', 'zho', 'zhon', 'zhong']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    await page.waitForTimeout(45)
+    s = await read(d1)
+    assert(s.composing && s.containerComposing === '1', `拼音候选 ${text} 期间应在组合态：${JSON.stringify(s)}`)
+    assert(s.hintContent !== 'none' && s.hintOpacity === '0', `拼音候选 ${text} 期间提示必须隐藏且不拆内容：${JSON.stringify(s)}`)
+  }
+  assert(s.modelText === 'zhong', `拼音候选应真的逐笔进模型：${JSON.stringify(s)}`)
+  assert(
+    s.starts.length >= 1 && s.starts.every((v) => v === '0'),
+    `compositionstart 立即隐藏提示（不等 preedit）：${JSON.stringify(s.starts)}`,
+  )
+
+  // 取消候选：预编辑串收回、块仍为空 ⇒ 提示恢复
+  await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await page.waitForTimeout(300)
+  s = await read(d1)
+  assert(!s.composing && s.containerComposing === null, `取消候选后应退出组合态：${JSON.stringify(s)}`)
+  assert(s.empty === '1' && s.modelText === '', `取消候选且空块应回到空说明：${JSON.stringify(s)}`)
+  assert(s.hasAnchor && s.hintAttr && s.hintContent !== 'none' && s.hintOpacity === '1', `取消候选且为空后提示应恢复：${JSON.stringify(s)}`)
+
+  // 提交中文：正文替换空锚，提示不重现（焦点/悬停也在也不显示）
+  for (const text of ['n', 'ni', 'nih', 'niha', 'nihao']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    await page.waitForTimeout(45)
+  }
+  await cdp.send('Input.insertText', { text: '你好' })
+  s = await read(d1)
+  assert(
+    !s.hasAnchor && s.empty === null && s.hintContent === null && s.modelText === '你好',
+    `提交同一拍锚就应换成正文、不留提示间隙：${JSON.stringify(s)}`,
+  )
+  await page.waitForTimeout(160)
+  s = await read(d1)
+  assert(!s.hasAnchor && s.hintContent === null, `提交后等待期间提示不得冒出：${JSON.stringify(s)}`)
+  await page.keyboard.type('emo')
+  s = await read(d1)
+  assert(
+    s.modelText === '你好emo' && !s.hasAnchor && s.hintContent === null,
+    `提交后立刻普通输入也不出提示：${JSON.stringify(s)}`,
+  )
+  await page.evaluate((id) => window.__qua.focusBlock(id, 2), d1)
+  await page.waitForTimeout(150)
+  s = await read(d1)
+  assert(!s.hasAnchor && s.caret === '1' && s.hintContent === null, `提交后有字再聚焦也不重现提示：${JSON.stringify(s)}`)
+
+  // 普通输入（非 IME）：空着有提示，键入后消失且不再现
+  const d2 = await makeDivider(target.id, [d1])
+  assert(d2, '前置：第二条空分割线应插进模型')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), d2)
+  await page.waitForTimeout(250)
+  s = await read(d2)
+  assert(s.empty === '1' && s.hintContent !== 'none' && s.hintOpacity === '1', `普通输入前空分割线应显示提示：${JSON.stringify(s)}`)
+  await page.keyboard.type('abc')
+  await page.waitForTimeout(300)
+  s = await read(d2)
+  assert(s.modelText === 'abc' && s.empty === null, `普通键入应落成说明正文：${JSON.stringify(s)}`)
+  assert(!s.hasAnchor && s.hintContent === null, `普通输入后提示不再现：${JSON.stringify(s)}`)
+
+  await ctx.close()
+  return `组合起手即藏（starts=${JSON.stringify(s.starts)}）；取消且空恢复；提交中文与普通输入 abc 后不再现`
+})
+
+/**
+ * **日历设置**：卡片右键直达「日历」页；四项偏好驱动月网格并在重开设备状态后保持。
+ *
+ * 判据落在真实界面：右键菜单入口、设置页 tab、日历卡 DOM 的周表头/周数列/农历/节日，
+ * 以及设备偏好重载后仍生效（不是只改内存或被刷新重置）。
+ */
+await check('T561 日历设置：卡片右键直达、周起始/周数/农历/节日开关驱动月网格并跨重载保持', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(350)
+
+  await page.evaluate(() => {
+    const head = document.querySelector('#dock-left .dock-card[data-card-id="calendar"] .dock-card-head')
+    head?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(220)
+  const menuRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((el) => el.textContent ?? ''))
+  assert(menuRows.some((row) => row.includes('日历设置')), `日历卡右键菜单要有「日历设置…」：${JSON.stringify(menuRows)}`)
+  await page.locator('.layer-item', { hasText: '日历设置' }).first().click()
+  await page.waitForTimeout(320)
+
+  const opened = await page.evaluate(() => ({
+    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+    page: Boolean(document.querySelector('[data-settings="calendar"]')),
+    weekStarts: [...document.querySelectorAll('[data-calendar-week-start]')].map((b) => b.dataset.calendarWeekStart),
+    weekNumbers: Boolean(document.querySelector('[data-settings="calendar-week-numbers"] input[type="checkbox"]')),
+    lunar: Boolean(document.querySelector('[data-settings="calendar-lunar"] input[type="checkbox"]')),
+    festivals: Boolean(document.querySelector('[data-settings="calendar-festivals"] input[type="checkbox"]')),
+  }))
+  assert(opened.tab === 'calendar' && opened.page, `卡片右键要落到设置·日历页：${JSON.stringify(opened)}`)
+  assert(
+    opened.weekStarts.join(',') === 'auto,mon,sun' && opened.weekNumbers && opened.lunar && opened.festivals,
+    `日历设置页要有周起始/周数/农历/节日四个控件：${JSON.stringify(opened)}`,
+  )
+
+  const cardState = () =>
+    page.evaluate(() => {
+      const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+      const grid = card?.querySelector('.cal-grid')
+      const kids = [...(grid?.children ?? [])]
+      const firstDateIdx = kids.findIndex((el) => el.matches?.('.cal-cell[data-date]'))
+      const firstDate = firstDateIdx >= 0 ? kids[firstDateIdx].dataset.date ?? '' : ''
+      const lead = kids.slice(0, Math.max(0, firstDateIdx)).filter((el) => el.classList.contains('cal-pad')).length
+      return {
+        weekdays: [...(card?.querySelectorAll('.cal-week:not(.cal-weeknum-head)') ?? [])].map((e) => e.textContent ?? ''),
+        weekNums: grid?.dataset.weeknums ?? null,
+        weekHead: card?.querySelector('.cal-weeknum-head')?.textContent ?? '',
+        weekCells: [...(card?.querySelectorAll('.cal-weeknum') ?? [])].map((e) => e.textContent ?? ''),
+        firstDate,
+        lead,
+        lunar: [...(card?.querySelectorAll('.cal-lunar') ?? [])].map((e) => e.textContent ?? ''),
+        festivals: [...(card?.querySelectorAll('.cal-festival') ?? [])].map((e) => e.textContent ?? ''),
+      }
+    })
+
+  const dayOf = (date) => new Date(`${date}T12:00:00`).getDay()
+  const before = await cardState()
+  assert(before.weekdays.join(',') === '一,二,三,四,五,六,日', `中文默认周一开表头：${JSON.stringify(before)}`)
+  assert(
+    before.weekNums === null && before.weekCells.length === 0 && before.lunar.some((t) => t !== ''),
+    `默认不显示周数、中文显示农历：${JSON.stringify(before)}`,
+  )
+  assert(before.lead === ((dayOf(before.firstDate) + 6) % 7), `默认周一开始：${JSON.stringify(before)}`)
+
+  await page.locator('[data-calendar-week-start="sun"]').click()
+  await page.waitForTimeout(200)
+  let s = await cardState()
+  assert(s.weekdays.join(',') === '日,一,二,三,四,五,六', `切到周日起始后表头要从日开始：${JSON.stringify(s)}`)
+  assert(s.lead === dayOf(s.firstDate), `周日起始的日期列对齐：${JSON.stringify(s)}`)
+
+  await page.locator('[data-settings="calendar-week-numbers"] input[type="checkbox"]').check()
+  await page.waitForTimeout(200)
+  s = await cardState()
+  assert(
+    s.weekNums === '1' && s.weekHead === '周' && s.weekCells.length >= 4 && s.weekCells.every((t) => /^\d+$/.test(t)),
+    `打开周数后月网格出现周数列：${JSON.stringify(s)}`,
+  )
+
+  await page.locator('[data-settings="calendar-lunar"] input[type="checkbox"]').uncheck()
+  await page.locator('[data-settings="calendar-festivals"] input[type="checkbox"]').uncheck()
+  await page.waitForTimeout(200)
+  s = await cardState()
+  assert(s.lunar.every((t) => t === '') && s.festivals.every((t) => t === ''), `关闭农历/节日后日格不再写字：${JSON.stringify(s)}`)
+
+  await page.waitForFunction(
+    () => {
+      try {
+        const c = JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.calendar
+        return c?.weekStart === 'sun' && c?.weekNumbers === true && c?.lunar === false && c?.festivals === false
+      } catch {
+        return false
+      }
+    },
+    null,
+    { timeout: 3000 },
+  )
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 15_000 })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(400)
+  const after = await cardState()
+  assert(
+    after.weekdays.join(',') === '日,一,二,三,四,五,六' &&
+      after.weekNums === '1' &&
+      after.weekCells.length >= 4 &&
+      after.lunar.every((t) => t === '') &&
+      after.festivals.every((t) => t === ''),
+    `设备偏好重载后日历设置仍生效：${JSON.stringify(after)}`,
+  )
+
+  await ctx.close()
+  return '卡片右键→日历设置页；周日起始+周数列+农历/节日关闭即时驱动月网格，并跨重载保持'
+})
+
+/**
+ * **日历中心面**：卡片右键在中心打开，系统日历承载日记与日期块。
+ *
+ * 判据钉在真实界面：卡片菜单入口、中心 tab、月/周/年切换与今天/前后翻、
+ * 日期快跳浮层、日格钻取与「打开这一天」、设置深链，以及自带抬头且不重复内部抬头。
+ */
+await check('T562 日历中心面：卡片右键打开、月/周/年/日切换、今天与快跳、打开这一天、设置深链', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(350)
+
+  await page.evaluate(() => {
+    const head = document.querySelector('#dock-left .dock-card[data-card-id="calendar"] .dock-card-head')
+    head?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(220)
+  const menuRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((el) => el.textContent ?? ''))
+  assert(menuRows.some((row) => row.includes('在中心打开')), `日历卡右键菜单要有「在中心打开」：${JSON.stringify(menuRows)}`)
+  await page.locator('.layer-item', { hasText: '在中心打开' }).first().click()
+  await page.waitForTimeout(350)
+
+  const state = () =>
+    page.evaluate(() => {
+      const surface = document.getElementById('center-surface')
+      const face = surface?.querySelector('.cc-face')
+      const active = [...document.querySelectorAll('.cc-mode')].find((b) => b.dataset.active === '1')
+      return {
+        tab: document.querySelector('.center-tab[data-active="1"]')?.dataset.tip ?? '',
+        surfaceVisible: Boolean(surface && !surface.hidden),
+        scrollVisible: Boolean(document.getElementById('scroll') && !document.getElementById('scroll').hidden),
+        hasFace: Boolean(face),
+        title: face?.querySelector('.cc-title')?.textContent ?? '',
+        activeMode: active?.textContent ?? '',
+        hasInternalHead: Boolean(face?.querySelector('.vc-head')),
+        weekdays: [...(face?.querySelectorAll('.vc-grid > .vc-week:not(.vc-weeknum-head)') ?? [])].map((e) => e.textContent),
+        days: face?.querySelectorAll('.vc-day').length ?? 0,
+        lunar: face?.querySelectorAll('.vc-day-lunar').length ?? 0,
+        items: [...(face?.querySelectorAll('.vc-item') ?? [])].map((e) => e.textContent ?? ''),
+        lanes: Boolean(face?.querySelector('.vc-lanes')),
+        years: Boolean(face?.querySelector('.vc-years')),
+        grid: Boolean(face?.querySelector('.vc-grid')),
+        hasToday: Boolean(face?.querySelector('[data-cc="today"]')),
+        hasOpenDay: Boolean(face?.querySelector('[data-cc="open-day"]')),
+        hasSettings: Boolean(face?.querySelector('[data-cc="settings"]')),
+      }
+    })
+
+  let s = await state()
+  assert(s.surfaceVisible && s.hasFace && s.tab === '日历', `右键要在中心打开日历 tab：${JSON.stringify(s)}`)
+  assert(s.scrollVisible === false, '中心日历在前 ⇒ 编辑器让位')
+  assert(s.activeMode === '月' && s.grid && s.days === 42, `默认月视图 42 格：${JSON.stringify(s)}`)
+  assert(!s.hasInternalHead, '中心日历自带抬头，不重复 ViewCalendar 内部抬头')
+  assert(s.weekdays.join(',') === '一,二,三,四,五,六,日', `中文默认周一开始的星期表头：${JSON.stringify(s)}`)
+  assert(s.lunar > 0, '中文月格要显示农历行')
+  assert(s.items.some((text) => text.includes('日记')), `今日写过的日记应作为记录出现：${JSON.stringify(s.items.slice(0, 5))}`)
+  assert(s.hasToday && s.hasOpenDay && s.hasSettings, '抬头要有今天、打开这一天、设置入口')
+
+  const title0 = s.title
+  await page.locator('[data-cc="next"]').click()
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(s.title !== title0, `下一段要翻到别的月份：${title0} → ${s.title}`)
+  await page.locator('[data-cc="today"]').click()
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(s.title === title0, `今天要回到当前月：${s.title}`)
+
+  await page.locator('.cc-mode', { hasText: '周' }).click()
+  await page.waitForTimeout(180)
+  s = await state()
+  assert(s.activeMode === '周' && s.lanes && !s.grid, `切周：时间轴车道出现：${JSON.stringify(s)}`)
+  await page.locator('.cc-mode', { hasText: '年' }).click()
+  await page.waitForTimeout(180)
+  s = await state()
+  assert(s.activeMode === '年' && s.years && !s.lanes, `切年：热力年格出现：${JSON.stringify(s)}`)
+  await page.locator('.cc-mode', { hasText: '月' }).click()
+  await page.waitForTimeout(180)
+  s = await state()
+  assert(s.activeMode === '月' && s.grid && s.days === 42, `切回月：月网格回来：${JSON.stringify(s)}`)
+
+  await page.locator('.cc-title').click()
+  await page.waitForTimeout(220)
+  const pickerOpen = await page.evaluate(() => Boolean(document.querySelector('.popover .datepick')))
+  assert(pickerOpen, '点标题要开日期快跳浮层')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(160)
+
+  const todayCell = await page.evaluate(() => {
+    const cell = [...document.querySelectorAll('.cc-face .vc-day[data-date]')].find((el) => el.dataset.today === '1')
+    return cell?.dataset.date ?? ''
+  })
+  assert(todayCell !== '', '月网格里应有今天格')
+  await page.locator(`.cc-face .vc-day[data-date="${todayCell}"] .vc-day-num`).click()
+  await page.waitForTimeout(180)
+  s = await state()
+  assert(s.activeMode === '日' && s.lanes, `点日格钻取到日视图：${JSON.stringify(s)}`)
+  await page.locator('[data-cc="open-day"]').click()
+  await page.waitForTimeout(260)
+  s = await state()
+  assert(s.surfaceVisible === false && s.scrollVisible === true, `「打开这一天」要进那天日记：${JSON.stringify(s)}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.surface/open', { kind: 'derived', id: 'calendar' }, 'api'))
+  await page.waitForTimeout(300)
+  await page.locator('[data-cc="settings"]').click()
+  await page.waitForTimeout(260)
+  const settings = await page.evaluate(() => ({
+    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+    page: Boolean(document.querySelector('[data-settings="calendar"]')),
+  }))
+  assert(settings.tab === 'calendar' && settings.page, `日历设置入口要落到设置·日历：${JSON.stringify(settings)}`)
+
+  await ctx.close()
+  return '卡片右键→中心日历；月/周/年/日与翻页、快跳、设置深链可用'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

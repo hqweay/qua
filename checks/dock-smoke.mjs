@@ -9,7 +9,7 @@
  * minW 类型声明」——这些在当前实现里**还不存在**，本文件把它们显式标成 SKIP 并写明理由，
  * 不假装通过（宁可少一条绿，不要一条假绿）。
  */
-import { assert, freshPage, launch, resolveBase } from '../scripts/harness.mjs'
+import { assert, freshPage, launch, openPage, resolveBase } from '../scripts/harness.mjs'
 
 const ONLY = process.env.QUA_SMOKE_ONLY ?? ''
 const results = []
@@ -2071,6 +2071,94 @@ await check('A21 日历卡：一格一天、周一起始、点一格去那天；
 
   await ctx.close()
   return `日历 ${before.label}：${before.cellCount} 格 ＋ ${before.pads} 空位（周一起始）；写过 ${before.written.length} 天；点 ${blank} ⇒ 打开且立刻标为写过；月份标签开年月快跳（12 月 / 10 年格），选 ${wantMonth} 落地、回到本月、再点收起`
+})
+
+/* ---------------------------------------------------------------- A21b */
+
+await check('A21b 日历日格：中文公农历同格、节日随容器宽显隐；英文只公历', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(350)
+
+  // 切到含春节（2026-02-17）的月份：公历数字、农历字、节日都在同一格上
+  await page.locator('#dock-left .dock-card[data-card-id="calendar"] .cal-label').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump', { timeout: 3000 })
+  const hasMonth = await page.evaluate(() =>
+    Boolean(document.querySelector('.cal-jump .datepick-unit[data-date="2026-02-01"]')),
+  )
+  if (!hasMonth) {
+    await page.locator('.cal-jump .cal-jump-year').click()
+    await page.waitForTimeout(120)
+    await page.locator('.cal-jump .datepick-unit[data-date="2026-01-01"]').click()
+    await page.waitForTimeout(120)
+  }
+  await page.locator('.cal-jump .datepick-unit[data-date="2026-02-01"]').click()
+  await page.waitForTimeout(220)
+
+  const probe = () =>
+    page.evaluate(() => {
+      const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+      const cell = card?.querySelector('.cal-cell[data-date="2026-02-17"]')
+      const lunar = cell?.querySelector('.cal-lunar')
+      const festival = cell?.querySelector('.cal-festival')
+      const grid = card?.querySelector('.cal-grid')
+      const visible = (el) => Boolean(el) && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0
+      return {
+        day: cell?.querySelector('.cal-day')?.textContent ?? '',
+        lunar: lunar?.textContent ?? '',
+        lunarVisible: visible(lunar),
+        festival: festival?.textContent ?? '',
+        festivalVisible: visible(festival),
+        gridW: +(grid?.getBoundingClientRect().width ?? 0).toFixed(1),
+        cellW: +(cell?.getBoundingClientRect().width ?? 0).toFixed(1),
+      }
+    })
+  const narrow = await probe()
+  assert(
+    narrow.day === '17' && narrow.lunar === '正月' && narrow.lunarVisible && narrow.festival === '春节',
+    `中文日格应同时有公历 17、农历正月与节日春节：${JSON.stringify(narrow)}`,
+  )
+  assert(!narrow.festivalVisible, `默认窄侧栏放不下第三行时节日应隐藏（农历仍显示）：${JSON.stringify(narrow)}`)
+  assert(narrow.gridW < 320, `前置：默认侧栏网格宽应低于节日显示门槛：${JSON.stringify(narrow)}`)
+
+  // 拖宽侧栏 → 格子变大 → 节日第三行自动出现；再收窄自动隐藏（容器查询，不另开状态）
+  await page.evaluate(() => document.getElementById('app').style.setProperty('--dock-left-w', '420px'))
+  await page.waitForTimeout(220)
+  const wide = await probe()
+  assert(wide.gridW >= 320, `拖宽后网格宽应跨过门槛：${JSON.stringify(wide)}`)
+  assert(wide.festivalVisible, `空间足够时节日应显示：${JSON.stringify(wide)}`)
+  assert(wide.lunar === '正月' && wide.lunarVisible, `变宽不丢农历：${JSON.stringify(wide)}`)
+
+  await page.evaluate(() => document.getElementById('app').style.setProperty('--dock-left-w', '236px'))
+  await page.waitForTimeout(220)
+  const narrowAgain = await probe()
+  assert(!narrowAgain.festivalVisible && narrowAgain.lunarVisible, `再收窄节日应重新隐藏、农历仍在：${JSON.stringify(narrowAgain)}`)
+  await ctx.close()
+
+  // 英文界面：日格只有公历数字，不生成农历/节日节点
+  const enCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
+  const en = await openPage(browser, enCtx, `${base}?locale=en`)
+  await en.page.evaluate(() => window.__qua.quiet(true))
+  await en.page.waitForTimeout(350)
+  const enCells = await en.page.evaluate(() => {
+    const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+    const cells = [...(card?.querySelectorAll('.cal-cell:not(.cal-pad):not(.cal-weekrow)') ?? [])]
+    return {
+      cells: cells.length,
+      lunar: card?.querySelectorAll('.cal-lunar').length ?? 0,
+      festival: card?.querySelectorAll('.cal-festival').length ?? 0,
+      firstChildren: cells[0] ? cells[0].children.length : 0,
+      digitsOnly: cells.every((c) => /^\d+$/.test((c.querySelector('.cal-day')?.textContent ?? '').trim())),
+    }
+  })
+  assert(enCells.cells >= 28, `英文日历应有日格：${JSON.stringify(enCells)}`)
+  assert(
+    enCells.lunar === 0 && enCells.festival === 0 && enCells.firstChildren === 1 && enCells.digitsOnly,
+    `英文日格应只展示公历（无农历/节日节点）：${JSON.stringify(enCells)}`,
+  )
+  await en.ctx.close()
+
+  return `2026-02-17：公历 17 ＋ 农历 ${narrow.lunar}；节日「${narrow.festival}」在 ${narrow.gridW}px 隐藏、${wide.gridW}px 显示、收窄再隐藏；英文格只余公历数字`
 })
 
 /* ---------------------------------------------------------------- A22 */

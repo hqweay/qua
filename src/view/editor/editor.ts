@@ -50,6 +50,7 @@ import {
   isJournal,
   focusRootOf,
   isEmbedBlock,
+  isDividerBlock,
   isMathBlock,
   MATH_TEXT_PROP,
   mathBodyOf,
@@ -3592,7 +3593,14 @@ export class BlockEditor {
     // 这一块的第一笔输入 ＝ 一次编辑期的开始（此刻模型里还是改名前那个值）
     if (this.editBase?.id !== id) this.beginEdit(block)
     const next = this.readRunsOf(id)
-    if (sameRuns(next, block.content)) return
+    if (sameRuns(next, block.content)) {
+      if (reRender && this.contentShapeStale(id, block)) {
+        const caret = this.sel ? this.sel.aOff : null
+        this.renderBlock(id, true)
+        if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(block.content)))
+      }
+      return
+    }
     // 这一块真的落过字 ⇒ 到边界时记一次「块被改过」（时刻只在边界写，见 `stampEdited`）
     this.edited.add(id)
     const prevLen = plainLen(block.content)
@@ -3620,6 +3628,19 @@ export class BlockEditor {
     }
     // 文本改了哪一块是已知的：带上 id，查询视图据此判断「结果里的内容变没变」
     this.emitChange('text', [id])
+  }
+
+  /**
+   * 组合期模型随预编辑串更新、DOM 不重画；结束那一拍 runs 可能已相同，
+   * 但空内容派生的 DOM 形状（分割线零宽锚／空块占位）仍是旧的。
+   * 这种形状差异必须在提示重新显形前换掉，不能等延时的补渲染。
+   */
+  private contentShapeStale(id: string, block: Block): boolean {
+    const el = this.blockEl(id)
+    const tx = this.txEl(id)
+    if (!el || !tx) return false
+    if (isDividerBlock(block)) return (el.dataset.dividerEmpty === '1') !== isEmptyContent(block.content)
+    return !isEmptyContent(block.content) && tx.dataset.ph !== undefined && tx.dataset.phReadonly === undefined
   }
 
   /**
@@ -4868,6 +4889,12 @@ export class BlockEditor {
         if (step === 'start') this.probe.isComposing = true
         if (step === 'end') this.probe.isComposing = false
         if (step === 'start' || step === 'end') inputSession.noteComposition(this, step === 'start')
+        // 组合态接到 DOM（与 data-caret 同一口径）：CSS 据此在预编辑一起手就收起分割线的
+        // 「添加说明」提示；只在起止跳变时写，compositionupdate 不反复动 DOM。
+        if (was !== this.probe.isComposing) {
+          if (this.probe.isComposing) this.container.dataset.composing = '1'
+          else delete this.container.dataset.composing
+        }
         this.probe.compositionSeq.push(step)
         /**
          * **组合结束 ⇒ 把欠下的那次重排补上。**
