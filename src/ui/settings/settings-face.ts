@@ -26,7 +26,6 @@ import { themeIssueText } from '../../core/infra/theme.ts'
 import type { ThemeIssue, ThemeVariant } from '../../core/theme/definition.ts'
 import type { ThemePluginApi, ThemePluginSnapshot } from '../../core/theme/plugin-api.ts'
 import type { SnippetApi } from '../../core/snippets/api.ts'
-import { SnippetsPanel } from './snippets-panel.ts'
 import type { CalendarDisplayPrefs, CalendarWeekStart } from '../../core/infra/calendar-display.ts'
 
 /** 同步配置面板的最小接口（`SyncConfigPanel` 结构上满足；设置面不认识它的内部） */
@@ -155,10 +154,10 @@ export interface SettingsFaceDeps {
   createAiPanel?: () => SettingsAiPanel
   /** 主题插件（装配层给：插件注册/启停/卸载/载入、JS 运行态；面不碰宿主机/存储/Worker） */
   themePlugins?: ThemePluginApi
-  /** 本机代码片段（装配层给：管理/校验/持久化/应用；面只画 UI 与编辑） */
+  /** 本机代码片段（设置入口展示摘要；实际操作走共享管理器弹窗） */
   snippets?: SnippetApi
-  /** Gist 读取通道（仅桌面壳：固定 GitHub API，无凭据；web 不提供） */
-  gistFetch?: (id: string) => Promise<unknown>
+  /** 打开共享代码片段管理器弹窗（装配层注入，设置面不持有实例） */
+  openSnippets?: () => void
 }
 
 /** 设置面的页：偏好、同步、快捷键、关于各占一页（切法见 `renderBody`） */
@@ -224,8 +223,6 @@ export class SettingsFace {
   private syncPanel: SettingsSyncPanel | null = null
   /** AI 配置面板：同上，只在「AI」页活着 */
   private aiPanel: SettingsAiPanel | null = null
-  /** 代码片段面板：只在「代码片段」页活着，离开即销毁（编辑器与实时预览一并收回） */
-  private snippetsPanel: SnippetsPanel | null = null
   /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
   /** 本机接口页在途读的序号（离开页面后旧回执不许往已换掉的身体里画） */
   private apiSeq = 0
@@ -321,8 +318,6 @@ export class SettingsFace {
     this.syncPanel = null
     this.aiPanel?.dispose()
     this.aiPanel = null
-    this.snippetsPanel?.dispose()
-    this.snippetsPanel = null
     this.clearApiMcpCopyTimer()
     // 关于页的异步回复到此作废（面已经拆了，不能再往里画）
     this.aboutToken += 1
@@ -432,10 +427,6 @@ export class SettingsFace {
       this.aiPanel?.dispose()
       this.aiPanel = null
     }
-    if (this.activeTab === 'snippets' && next !== 'snippets') {
-      this.snippetsPanel?.dispose()
-      this.snippetsPanel = null
-    }
   }
 
   private pageHead(title: MsgId, desc?: MsgId): HTMLElement {
@@ -477,7 +468,7 @@ export class SettingsFace {
         page.append(this.pageHead('ui.settings.tab.calendar'), this.sectionCalendar())
         break
       case 'snippets':
-        page.append(this.pageHead('ui.settings.tab.snippets', 'ui.snippets.pageHint'), this.sectionSnippets())
+        page.append(this.pageHead('ui.settings.tab.snippets', 'ui.snippets.settingsLauncherHint'), this.sectionSnippets())
         break
       case 'keys':
         page.append(this.pageHead('ui.settings.tab.keys', 'ui.settings.keysHint'), this.bodyKeys())
@@ -877,22 +868,37 @@ export class SettingsFace {
   /* ---------------------------------------------------------- 代码片段 */
 
   private sectionSnippets(): HTMLElement {
-    this.snippetsPanel?.dispose()
-    this.snippetsPanel = null
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec snippets-settings-launcher'
+    sec.dataset.settings = 'snippets'
     const api = this.deps.snippets
-    if (!api) {
+    const open = this.deps.openSnippets
+    if (!api || !open) {
       const empty = document.createElement('p')
       empty.className = 'settings-hint'
       empty.textContent = t('ui.snippets.unavailable')
-      return empty
+      sec.append(empty)
+      return sec
     }
-    const panel = new SnippetsPanel({
-      snippets: api,
-      ...(this.deps.toast ? { toast: this.deps.toast } : {}),
-      ...(this.deps.gistFetch ? { gistFetch: this.deps.gistFetch } : {}),
+    const snap = api.snapshot()
+    const row = document.createElement('div')
+    row.className = 'snippets-settings-row'
+    const summary = document.createElement('span')
+    summary.className = 'settings-hint snippets-settings-summary'
+    summary.textContent = t('ui.snippets.settingsSummary', {
+      css: String(snap.snippets.filter((s) => s.type === 'css').length),
+      js: String(snap.snippets.filter((s) => s.type === 'js').length),
+      groups: String(snap.groups.length),
     })
-    this.snippetsPanel = panel
-    return panel.root
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'ui-btn snippets-save'
+    btn.dataset.snippetsOpenDialog = ''
+    btn.textContent = t('ui.snippets.openManager')
+    btn.addEventListener('click', () => open())
+    row.append(summary, btn)
+    sec.append(row)
+    return sec
   }
 
   /* ---------------------------------------------------------- 主题插件 */

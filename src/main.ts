@@ -156,6 +156,8 @@ import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge 
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupThemes, type ThemeAppearance, type ThemesController } from './app/wiring/themes.ts'
 import { setupSnippets } from './app/wiring/snippets.ts'
+import { SnippetsManager } from './ui/snippets/snippets-manager.ts'
+import { SnippetsDialog } from './ui/snippets/snippets-dialog.ts'
 import { createBrowserThemePluginHost, createDesktopThemePluginHost, THEME_PLUGIN_STORAGE_KEY } from './app/wiring/theme-plugin-host.ts'
 import { darkQuery, resolveActiveTheme } from './core/infra/theme.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
@@ -1691,6 +1693,8 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
 
 /** 主题装配在 `runTx` 之后创建；之前（极少数早到的系统外观事件）用默认主题兜底 */
 let themesController: ThemesController | null = null
+/** 共享代码片段管理弹窗（底部按钮与设置入口都走它） */
+let openSnippetsDialog: (() => void) | null = null
 const fallbackThemeAppearance = (): ThemeAppearance => {
   const r = resolveActiveTheme(
     { mode: prefs().theme, lightTheme: prefs().lightTheme, darkTheme: prefs().darkTheme },
@@ -1725,6 +1729,7 @@ const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, d
   openCrumbSiblings: (parentId, nextId, anchor, trigger) => crumbMenu.open(parentId, nextId, anchor, trigger),
   // 顶栏同步指示器：状态与参数都由装配层给（面不认识存储／引擎）
   syncChrome: () => syncChromeFacts(),
+  openSnippets: () => openSnippetsDialog?.(),
   onSyncNow: () => {
     void runSyncTracked().then((r) => {
       if (!r.ok && r.reason !== 'busy') app.toast(t('ui.sync.failed', { reason: r.reason }), 'warn')
@@ -2032,7 +2037,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
   themePlugins,
   snippets: snippetsApi,
-  ...(LIBRARY_BRIDGE?.gistFetch ? { gistFetch: (id: string) => LIBRARY_BRIDGE.gistFetch!(id) } : {}),
+  openSnippets: () => openSnippetsDialog?.(),
   // 版本与平台是应用事实：关于页在更新状态回来之前也要有东西可画
   identity: {
     version: __QUA_VERSION__,
@@ -4679,6 +4684,34 @@ const snippetsController = setupSnippets({
   locale: () => document.documentElement.lang,
 })
 const snippetsApi = snippetsController.api
+
+/**
+ * 共享代码片段管理器与独立弹窗：设置入口、底部常驻按钮共用唯一实例，
+ * 避免两份 UI 状态；Gist 读取仍只走桌面壳固定 API 通道。
+ */
+const snippetsManager = new SnippetsManager({
+  snippets: snippetsApi,
+  toast: (text, kind) => app.toast(text, kind),
+  ...(LIBRARY_BRIDGE?.gistFetch ? { gistFetch: (id: string) => LIBRARY_BRIDGE.gistFetch!(id) } : {}),
+  openMenu: (o) => layers.openMenu(o),
+  confirmDiscard: () =>
+    new Promise<boolean>((resolve) => {
+      layers.confirm({
+        title: t('ui.snippets.unsavedTitle'),
+        body: t('ui.snippets.unsavedBody'),
+        confirmLabel: t('ui.snippets.discardChanges'),
+        cancelLabel: t('ui.snippets.keepEditing'),
+        danger: true,
+        onConfirm: () => resolve(true),
+        onCancel: () => resolve(false),
+      })
+    }),
+})
+const snippetsDialog = new SnippetsDialog({
+  manager: snippetsManager,
+  registerEscape: (close) => layers.captureEscape(close),
+})
+openSnippetsDialog = () => snippetsDialog.open()
 
 /**
  * 未创建日期在 hover 预览里被点击写作：一天一块的物化必须和可写首子块同一笔事务

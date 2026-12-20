@@ -5800,9 +5800,11 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
 await check('T554 代码片段：CSS 校验/实时预览/保存注入/启停；JS 本机信任后沙箱输出；持久化重开', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
-  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'snippets' }))
-  await page.waitForSelector('[data-settings="snippets"]')
-  eq(await page.locator('[data-snippets-new]').innerText(), '新建 CSS 片段', '默认新建 CSS 片段')
+  await page.waitForSelector('[data-snippets-launcher]')
+  eq(await page.locator('[data-snippets-launcher]').getAttribute('data-tip'), '代码片段', '底部常驻代码片段按钮 tooltip')
+  await page.locator('[data-snippets-launcher]').click()
+  await page.waitForSelector('[data-snippets-dialog]')
+  eq(await page.locator('[data-snippets-new]').getAttribute('aria-label'), '新建 CSS 片段', '默认新建 CSS 片段')
 
   // 非法 CSS 不落盘、不注入，就地说明原因
   await page.locator('[data-snippets-new]').click()
@@ -5815,6 +5817,9 @@ await check('T554 代码片段：CSS 校验/实时预览/保存注入/启停；J
   eq(await page.locator('.snippets-item').count(), 0, '非法 CSS 不应保存成片段')
   eq(await page.evaluate(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length), 0, '非法 CSS 不应注入')
   await page.locator('[data-snippets-cancel]').click()
+  await page.waitForSelector('.confirm')
+  await page.locator('.confirm-ok').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-name]').length === 0)
 
   // 合法 CSS：编辑时实时预览；保存后独立 style 生效；启停与类型总开关联动
   await page.locator('[data-snippets-new]').click()
@@ -5848,7 +5853,9 @@ await check('T554 代码片段：CSS 校验/实时预览/保存注入/启停；J
   await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 1)
   await page.waitForFunction(() => document.querySelector('.snippets-item [data-snippets-js-status]')?.dataset.snippetsJsStatus === 'untrusted')
   eq(await page.evaluate(() => document.querySelectorAll('style[id^="qua-snippet-js-"]').length), 0, '未信任 JS 不得注入')
-  await page.locator('.snippets-item [data-snippets-trust]').click()
+  await page.locator('.snippets-item [data-snippets-edit]').click()
+  await page.waitForSelector('[data-snippets-trust]')
+  await page.locator('[data-snippets-trust]').click()
   await page.waitForFunction(() => (document.querySelector('style[id^="qua-snippet-js-"]')?.textContent ?? '').includes('--ui-smoke-js'))
   assert((await page.evaluate(() => document.querySelector('style[id^="qua-snippet-js-"]')?.textContent ?? '')).includes('--ui-smoke-js: blue'), '受控沙箱 token 应写入 JS 样式')
   await page.waitForFunction(() => document.querySelector('.snippets-item [data-snippets-js-status]')?.dataset.snippetsJsStatus === 'ready')
@@ -5874,7 +5881,7 @@ await check('T554 代码片段：CSS 校验/实时预览/保存注入/启停；J
   eq(prefsShape.jsTrust, 1, '重开后本机 JS 信任仍在设备偏好')
   eq(prefsShape.leaked, false, '代码片段不应写进库块')
   await reopened.ctx.close()
-  return 'CSS 校验拒绝/实时预览/注入与启停 ✓ · JS 未信任不跑→信任后沙箱 token ✓ · 重开持久化且不写库块 ✓'
+  return '底部直达/弹窗 ✓ · CSS 校验拒绝/实时预览/注入与启停 ✓ · JS 未信任不跑→信任后沙箱 token ✓ · 重开持久化且不写库块 ✓'
 })
 
 await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录选择/ZIP 覆盖备份/Gist API 入口与手动发布', async () => {
@@ -5889,7 +5896,9 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
     }
   })
   await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'snippets' }))
-  await page.waitForSelector('[data-settings="snippets"]')
+  await page.waitForSelector('[data-settings="snippets"] [data-snippets-open-dialog]')
+  await page.locator('[data-snippets-open-dialog]').click()
+  await page.waitForSelector('[data-snippets-dialog]')
 
   const bundle = JSON.stringify({
     kind: 'qua-snippets',
@@ -5910,16 +5919,20 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
   await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 4)
   eq(await page.evaluate(() => window.__fetchCalls), 0, '本地导入不得发网络请求')
 
-  const sortAndCheck = async (mode, expected) => {
-    await page.locator(`[data-snippets-sort="${mode}"]`).click()
-    await page.waitForFunction(({ m, exp }) => {
-      const active = document.querySelector(`[data-snippets-sort="${m}"]`)?.classList.contains('snippets-sort-btn--on')
-      return active && JSON.stringify([...document.querySelectorAll('.snippets-item-title')].map((e) => e.textContent ?? '')) === JSON.stringify(exp)
-    }, { m: mode, exp: expected })
+  const openMoreAction = async (label) => {
+    await page.locator('[data-snippets-more]').click()
+    await page.locator('.layer-item', { hasText: label }).click()
   }
-  await sortAndCheck('nameNaturalAsc', ['a2', 'a10', 'b10', 'messy'])
-  await sortAndCheck('nameAsc', ['a10', 'a2', 'b10', 'messy'])
-  await sortAndCheck('custom', ['b10', 'a2', 'a10', 'messy'])
+  const sortAndCheck = async (label, expected) => {
+    await page.locator('[data-snippets-sort-menu]').click()
+    await page.locator('.layer-item', { hasText: label }).click()
+    await page.waitForFunction((exp) => {
+      return JSON.stringify([...document.querySelectorAll('.snippets-item-title')].map((e) => e.textContent ?? '')) === JSON.stringify(exp)
+    }, expected)
+  }
+  await sortAndCheck('自然 A→Z', ['a2', 'a10', 'b10', 'messy'])
+  await sortAndCheck('名称 A→Z', ['a10', 'a2', 'b10', 'messy'])
+  await sortAndCheck('自定义', ['b10', 'a2', 'a10', 'messy'])
 
   // 拖拽排序（未分组自定义序）：把 a2 拖到 a10 之后
   const dragRowToRow = async (sourceId, targetId, after) => {
@@ -5983,8 +5996,8 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
   await page.locator('[data-snippets-save]').click()
   await page.waitForFunction(() => (document.querySelector('style#qua-snippet-css-snip-fmt-1')?.textContent ?? '').includes('\n  color:blue;'))
 
-  // 覆盖导入前先备份，恢复备份回到原列表
-  await page.locator('[data-snippets-import-overwrite]').check()
+  // 覆盖导入前先备份，恢复备份回到原列表（低频动作走更多菜单）
+  await openMoreAction('覆盖现有片段')
   await page.locator('[data-snippets-import-file]').setInputFiles({
     name: 'over.json',
     mimeType: 'application/json',
@@ -5995,10 +6008,10 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
     }), 'utf8'),
   })
   await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 1)
-  assert(await page.locator('[data-snippets-restore-backup]').isVisible(), '覆盖前应生成备份并可恢复')
-  await page.locator('[data-snippets-restore-backup]').click()
+  await page.waitForTimeout(150)
+  await openMoreAction('恢复备份')
   await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 4)
-  await page.locator('[data-snippets-import-overwrite]').uncheck()
+  await openMoreAction('覆盖现有片段')
 
   // 文件夹监听：用户主动选择（注入假目录句柄），读到内容并应用；可停止
   await page.evaluate(() => {
@@ -6016,6 +6029,8 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
       }),
     })
   })
+  await openMoreAction('文件夹监听')
+  await page.waitForSelector('[data-snippets-folder-choose]')
   await page.locator('[data-snippets-folder-choose]').click()
   await page.waitForFunction(() => (document.querySelector('[data-snippets-folder-status]')?.textContent ?? '').includes('demo-folder'))
   await page.waitForFunction(() => [...document.querySelectorAll('.snippets-item-title')].some((e) => (e.textContent ?? '').includes('dir.css')))
@@ -6023,16 +6038,21 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
   assert((await page.locator('[data-snippets-folder-stop]').isVisible()), '目录监听应显示停止按钮')
   await page.locator('[data-snippets-folder-stop]').click()
   await page.waitForFunction(() => (document.querySelector('[data-snippets-folder-status]')?.textContent ?? '').includes('未选择文件夹'))
+  await page.locator('[data-snippets-back]').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-folder-choose]').length === 0)
 
   // Gist 导入入口：桌面固定 API 通道（web 冒烟显示不可用）；不联网
-  await page.locator('[data-snippets-gist-import-show]').click()
+  await openMoreAction('Gist 导入')
+  await page.waitForSelector('[data-snippets-gist-url]')
   await page.locator('[data-snippets-gist-url]').fill('abcdef0123456789abcdef0123456789')
   await page.locator('[data-snippets-gist-fetch]').click()
   await page.waitForFunction(() => (document.querySelector('[data-snippets-gist-status]')?.textContent ?? '').includes('仅桌面版'))
   eq(await page.evaluate(() => window.__fetchCalls), 0, 'web 无 Gist 读取通道时不得发网络请求')
+  await page.locator('[data-snippets-back]').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-gist-url]').length === 0)
 
   // Gist 发布入口（手动回退）：选片段/选可见性/确认后只复制+打开固定 Gist 新建页
-  await page.locator('[data-snippets-gist-publish-show]').click()
+  await openMoreAction('Gist 发布')
   await page.waitForSelector('[data-snippets-gist-pick]')
   assert(await page.locator('[data-snippets-gist-manual-submit]').isDisabled(), '未选片段不可提交')
   await page.locator('[data-snippets-gist-pick="snip-a-1"]').check()
@@ -6059,6 +6079,136 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
 
   await ctx.close()
   return '多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录监听/ZIP 与备份/Gist API 入口与手动发布 ✓'
+})
+
+await check('T563 代码片段弹窗：底部直达/Esc与遮罩/焦点圈定与归还/重开状态/未保存保护/窄屏分层/低频收进更多菜单', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  const launcher = page.locator('[data-snippets-launcher]')
+  await launcher.waitFor()
+  eq(await launcher.getAttribute('data-tip'), '代码片段', '底部按钮 tooltip')
+  eq(await launcher.getAttribute('aria-label'), '代码片段', '底部按钮可读名')
+  await launcher.click()
+  await page.waitForSelector('[data-snippets-dialog]')
+  const rect = await page.evaluate(() => {
+    const r = document.querySelector('.snippets-dialog').getBoundingClientRect()
+    return { w: r.width, h: r.height }
+  })
+  assert(Math.abs(rect.w - 1000) <= 2, `大屏弹窗宽应约 min(1000px,92vw)=1000：${rect.w}`)
+  assert(Math.abs(rect.h - 0.8 * 900) <= 2, `大屏弹窗高应约 80vh=720：${rect.h}`)
+  eq(await page.evaluate(() => document.querySelector('[data-snippets-dialog]').contains(document.activeElement)), true, '打开后焦点落在弹窗内')
+  eq(await page.locator('[data-snippets-import-file]').isVisible(), false, '低频导入 input 不占弹窗主界面')
+
+  // 更多菜单：低频入口都在，Esc 只收菜单不关弹窗
+  await page.locator('[data-snippets-more]').click()
+  await page.waitForSelector('.layer-item')
+  const menuText = await page.locator('.layer-menu, .layer').first().innerText()
+  for (const word of ['导入', '导出', '覆盖', '文件夹', 'Gist']) assert(menuText.includes(word), `更多菜单应包含「${word}」：${menuText}`)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('.layer-item').length === 0)
+  eq(await page.locator('[data-snippets-dialog]').isVisible(), true, 'Esc 先关菜单，不关闭弹窗')
+
+  // 焦点圈定：尾部 Tab 回到弹窗内；Shift+Tab 从首部反向也留在弹窗
+  await page.locator('[data-snippets-dialog-close]').focus()
+  await page.keyboard.press('Tab')
+  eq(await page.evaluate(() => document.querySelector('[data-snippets-dialog]').contains(document.activeElement)), true, 'Tab 不逃出弹窗')
+  await page.locator('[data-snippets-search]').focus()
+  await page.keyboard.press('Shift+Tab')
+  eq(await page.evaluate(() => document.querySelector('[data-snippets-dialog]').contains(document.activeElement)), true, 'Shift+Tab 不逃出弹窗')
+
+  // Esc 关闭无未保存弹窗并归还焦点
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-dialog]').length === 0)
+  eq(await page.evaluate(() => document.activeElement?.dataset?.snippetsLauncher !== undefined), true, 'Esc 关闭后焦点归还底部按钮')
+
+  // 重开状态：分类与搜索词由共享管理器保留
+  await launcher.click()
+  await page.waitForSelector('[data-snippets-dialog]')
+  await page.locator('[data-snippets-type="js"]').click()
+  await page.locator('[data-snippets-search]').fill('persist-me')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-dialog]').length === 0)
+  await launcher.click()
+  await page.waitForSelector('[data-snippets-dialog]')
+  eq(await page.locator('[data-snippets-type="js"]').evaluate((b) => b.classList.contains('snippets-tab--on')), true, '重开后保留 JS 分类')
+  eq(await page.locator('[data-snippets-search]').inputValue(), 'persist-me', '重开后保留搜索词')
+  await page.locator('[data-snippets-search]').fill('')
+  await page.locator('[data-snippets-type="css"]').click()
+
+  // 未保存保护：关闭先问；继续编辑保留内容；丢弃后重开为空
+  await page.locator('[data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-name]')
+  await page.locator('[data-snippets-name]').fill('UnsavedSmoke')
+  await page.locator('.snippets-cm .cm-content').click()
+  await page.keyboard.type('.u { color: red; }')
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-snippets-dirty]:not([hidden])')))
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.confirm')
+  eq(await page.locator('[data-snippets-dialog]').isVisible(), true, '未保存确认期间弹窗仍在')
+  await page.locator('.confirm .ghost').click()
+  await page.waitForFunction(() => document.querySelectorAll('.confirm').length === 0)
+  eq(await page.locator('[data-snippets-name]').inputValue(), 'UnsavedSmoke', '继续编辑保留名称')
+  assert((await page.locator('.snippets-cm .cm-content').innerText()).includes('.u { color: red; }'), '继续编辑保留内容')
+  await page.locator('[data-snippets-dialog-close]').click()
+  await page.waitForSelector('.confirm')
+  await page.locator('.confirm-ok').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-dialog]').length === 0)
+  eq(await page.evaluate(() => document.activeElement?.dataset?.snippetsLauncher !== undefined), true, '确认丢弃后焦点归还入口')
+  await launcher.click()
+  await page.waitForSelector('[data-snippets-dialog]')
+  eq(await page.locator('[data-snippets-name]').count(), 0, '丢弃未保存后重开不恢复编辑态')
+
+  // 遮罩点击关闭（无未保存）
+  await page.mouse.click(4, 4)
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-dialog]').length === 0)
+
+  // 窄屏：列表与编辑分层，可返回；返回前未保存同样受保护
+  await page.setViewportSize({ width: 520, height: 800 })
+  await launcher.click()
+  await page.waitForSelector('[data-snippets-dialog]')
+  const narrow = await page.evaluate(() => {
+    const dlg = document.querySelector('.snippets-dialog')
+    const main = document.querySelector('.snippets-main')
+    const side = document.querySelector('.snippets-sidebar')
+    const r = dlg.getBoundingClientRect()
+    return {
+      width: r.width,
+      mainHidden: getComputedStyle(main).display === 'none',
+      sideVisible: getComputedStyle(side).display !== 'none',
+    }
+  })
+  assert(narrow.width <= 0.96 * 520 + 1, `窄屏弹窗宽应约 96vw：${narrow.width}`)
+  eq(narrow.mainHidden && narrow.sideVisible, true, '窄屏首屏只露列表层')
+  await page.locator('[data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-back]')
+  const editorLayer = await page.evaluate(() => {
+    const main = document.querySelector('.snippets-main')
+    const side = document.querySelector('.snippets-sidebar')
+    const back = document.querySelector('[data-snippets-back]')
+    return {
+      mainVisible: getComputedStyle(main).display !== 'none',
+      sideHidden: getComputedStyle(side).display === 'none',
+      backVisible: getComputedStyle(back).display !== 'none',
+    }
+  })
+  eq(editorLayer.mainVisible && editorLayer.sideHidden && editorLayer.backVisible, true, '窄屏进入编辑只露编辑层且显示返回')
+  await page.locator('.snippets-cm .cm-content').click()
+  await page.keyboard.type('.narrow {}')
+  await page.locator('[data-snippets-back]').click()
+  await page.waitForSelector('.confirm')
+  await page.locator('.confirm .ghost').click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-dialog]').length === 1)
+  assert(await page.locator('[data-snippets-name]').isVisible(), '窄屏取消丢弃后留在编辑层')
+  await page.locator('[data-snippets-back]').click()
+  await page.waitForSelector('.confirm')
+  await page.locator('.confirm-ok').click()
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.snippets-main')).display === 'none')
+  eq(await page.locator('[data-snippets-dialog]').isVisible(), true, '窄屏丢弃后回到列表层')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-snippets-dialog]').length === 0)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await ctx.close()
+  return '底部直达/尺寸/更多菜单分层/Esc与遮罩/焦点圈定归还/重开状态/未保存保护/窄屏分层返回 ✓'
 })
 
 await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、刷新按钮才改成员', async () => {

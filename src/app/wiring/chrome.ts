@@ -58,6 +58,8 @@ export type ChromeDeps = {
   onOpenSyncSettings: () => void
   /** 浮层原语（与菜单同一份 `Layers`） */
   openMenu: (o: MenuOpts) => void
+  /** 底部代码片段按钮：打开共享管理弹窗（装配层在 snippets 装配后注入） */
+  openSnippets?: () => void
 }
 
 /** 顶栏同步指示器要的一屏事实（纯状态 ＋ 浮层三行） */
@@ -179,6 +181,7 @@ export function setupChrome(deps: ChromeDeps) {
     // 面包屑一格 ＝「回到这个祖先」：普通＝返回上次位置；Shift＝右槽；⌘/Ctrl＝新 tab
     onCrumb: (blockId, place) => deps.openBlock(blockId, place),
     ...(deps.openCrumbSiblings ? { onCrumbSiblings: deps.openCrumbSiblings } : {}),
+    ...(deps.openSnippets ? { onOpenSnippets: deps.openSnippets } : {}),
   })
 
   const editorEl = chrome.editorEl
