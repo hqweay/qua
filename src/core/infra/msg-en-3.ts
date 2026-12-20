@@ -259,6 +259,8 @@ export const EN3 = {
   'ui.cal.nextDecade': 'Next decade',
   'ui.cal.monthLabel': '{y}-{m}',
   'ui.cal.weekdays': 'Mon,Tue,Wed,Thu,Fri,Sat,Sun',
+  'ui.cal.weekNumber': 'Wk',
+  'ui.cal.weekOf': 'Week {n}',
   'ui.cal.dayLabel': 'Open the journal for {date}',
   'ui.datepick.dayLabel': 'Select {date}',
   'ui.datepick.today': 'Today',

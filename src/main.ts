@@ -37,6 +37,7 @@ import { openAxisOf, validSurfaceRef } from './core/index.ts'
 import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
 import type { Op, TxOrigin } from './core/kb/types.ts'
 import type { OpenAction } from './core/index.ts'
+import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
 import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
@@ -407,6 +408,7 @@ useAssetStore(assetStore)
 const device = await deviceStore.load()
 // 日记日期写法是模块级投影状态（与界面语言同一类）：首帧之前定档，渲染路径不必拿偏好
 setJournalDateFormat(device.prefs.journalDateFormat)
+setCalendarDisplayPrefs(device.prefs.calendar)
 
 /**
  * **两条装载路，一份模型**：
@@ -2108,6 +2110,14 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     renderDocks()
     syncCrumbs()
     panels?.refreshMountSummaries()
+  },
+  patchCalendarDisplay: (patch) => {
+    const next = normalizeCalendarDisplay({ ...prefs().calendar, ...patch })
+    if (JSON.stringify(next) === JSON.stringify(prefs().calendar)) return
+    prefs().calendar = next
+    setCalendarDisplayPrefs(next)
+    scheduleDeviceSave()
+    renderDocks()
   },
   invoke: (name, args) => {
     void registry.invoke(name, args, 'settings')

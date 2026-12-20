@@ -1312,6 +1312,17 @@ button.queryview-chip:hover {
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--ui-gap-1);
 }
+.vc-grid[data-weeknums='1'] {
+  grid-template-columns: auto repeat(7, minmax(0, 1fr));
+}
+.vc-weeknum {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--ui-gap-1);
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
 .vc-day {
   display: flex;
   flex-direction: column;

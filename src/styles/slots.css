@@ -1022,6 +1022,9 @@ button.ghost.wide {
   gap: var(--ui-gap-1);
   container-type: inline-size;
 }
+.cal-grid[data-weeknums='1'] {
+  grid-template-columns: auto repeat(7, minmax(0, 1fr));
+}
 .cal-week {
   text-align: center;
   font-size: var(--ui-fs-2xs);
@@ -1062,7 +1065,20 @@ button.ghost.wide {
   line-height: 1.05;
 }
 .cal-lunar { color: var(--ui-text-tertiary); }
+.cal-lunar:empty { display: none; }
 .cal-festival { display: none; color: var(--ui-text-secondary); }
+.cal-weeknum {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.cal-weeknum-head {
+  line-height: 1.6;
+}
 /*
  * 节日第三行需要的高度由格子宽反推：格子是正方，三行约需 36px（12＋11＋11，行高 1.05）
  * 再加数字下预留的点带，格宽 >= ~44px 成立 ⇒ 网格宽 >= 320px（7 格＋6 缝）。
@@ -1166,6 +1182,7 @@ button.ghost.wide {
  * （与日格 hover 同一档：能点的地方才有底色）。行内数字各守其位：月外灰显、今天强调。
  */
 .cal-weekrow { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(7, 1fr); aspect-ratio: auto; padding-bottom: 0; border: 0; background: transparent; cursor: pointer; }
+.cal-grid[data-weeknums='1'] .cal-weekrow { grid-column: 2 / -1; }
 .cal-weekdaynum { text-align: center; padding-block: var(--ui-gap-1); color: var(--ui-text-secondary); font-size: var(--ui-fs-xs); font-variant-numeric: tabular-nums; }
 .cal-weekdaynum[data-out='1'] { color: var(--ui-text-tertiary); }
 .cal-weekdaynum[data-today='1'] { color: var(--ui-accent); font-weight: var(--ui-fw-medium); }

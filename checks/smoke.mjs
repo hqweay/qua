@@ -59394,6 +59394,120 @@ await check('T560 分割线空说明提示：中文组合起手即藏、取消�
   return `组合起手即藏（starts=${JSON.stringify(s.starts)}）；取消且空恢复；提交中文与普通输入 abc 后不再现`
 })
 
+/**
+ * **日历设置**：卡片右键直达「日历」页；四项偏好驱动月网格并在重开设备状态后保持。
+ *
+ * 判据落在真实界面：右键菜单入口、设置页 tab、日历卡 DOM 的周表头/周数列/农历/节日，
+ * 以及设备偏好重载后仍生效（不是只改内存或被刷新重置）。
+ */
+await check('T561 日历设置：卡片右键直达、周起始/周数/农历/节日开关驱动月网格并跨重载保持', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(350)
+
+  await page.evaluate(() => {
+    const head = document.querySelector('#dock-left .dock-card[data-card-id="calendar"] .dock-card-head')
+    head?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(220)
+  const menuRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((el) => el.textContent ?? ''))
+  assert(menuRows.some((row) => row.includes('日历设置')), `日历卡右键菜单要有「日历设置…」：${JSON.stringify(menuRows)}`)
+  await page.locator('.layer-item', { hasText: '日历设置' }).first().click()
+  await page.waitForTimeout(320)
+
+  const opened = await page.evaluate(() => ({
+    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+    page: Boolean(document.querySelector('[data-settings="calendar"]')),
+    weekStarts: [...document.querySelectorAll('[data-calendar-week-start]')].map((b) => b.dataset.calendarWeekStart),
+    weekNumbers: Boolean(document.querySelector('[data-settings="calendar-week-numbers"] input[type="checkbox"]')),
+    lunar: Boolean(document.querySelector('[data-settings="calendar-lunar"] input[type="checkbox"]')),
+    festivals: Boolean(document.querySelector('[data-settings="calendar-festivals"] input[type="checkbox"]')),
+  }))
+  assert(opened.tab === 'calendar' && opened.page, `卡片右键要落到设置·日历页：${JSON.stringify(opened)}`)
+  assert(
+    opened.weekStarts.join(',') === 'auto,mon,sun' && opened.weekNumbers && opened.lunar && opened.festivals,
+    `日历设置页要有周起始/周数/农历/节日四个控件：${JSON.stringify(opened)}`,
+  )
+
+  const cardState = () =>
+    page.evaluate(() => {
+      const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+      const grid = card?.querySelector('.cal-grid')
+      const kids = [...(grid?.children ?? [])]
+      const firstDateIdx = kids.findIndex((el) => el.matches?.('.cal-cell[data-date]'))
+      const firstDate = firstDateIdx >= 0 ? kids[firstDateIdx].dataset.date ?? '' : ''
+      const lead = kids.slice(0, Math.max(0, firstDateIdx)).filter((el) => el.classList.contains('cal-pad')).length
+      return {
+        weekdays: [...(card?.querySelectorAll('.cal-week:not(.cal-weeknum-head)') ?? [])].map((e) => e.textContent ?? ''),
+        weekNums: grid?.dataset.weeknums ?? null,
+        weekHead: card?.querySelector('.cal-weeknum-head')?.textContent ?? '',
+        weekCells: [...(card?.querySelectorAll('.cal-weeknum') ?? [])].map((e) => e.textContent ?? ''),
+        firstDate,
+        lead,
+        lunar: [...(card?.querySelectorAll('.cal-lunar') ?? [])].map((e) => e.textContent ?? ''),
+        festivals: [...(card?.querySelectorAll('.cal-festival') ?? [])].map((e) => e.textContent ?? ''),
+      }
+    })
+
+  const dayOf = (date) => new Date(`${date}T12:00:00`).getDay()
+  const before = await cardState()
+  assert(before.weekdays.join(',') === '一,二,三,四,五,六,日', `中文默认周一开表头：${JSON.stringify(before)}`)
+  assert(
+    before.weekNums === null && before.weekCells.length === 0 && before.lunar.some((t) => t !== ''),
+    `默认不显示周数、中文显示农历：${JSON.stringify(before)}`,
+  )
+  assert(before.lead === ((dayOf(before.firstDate) + 6) % 7), `默认周一开始：${JSON.stringify(before)}`)
+
+  await page.locator('[data-calendar-week-start="sun"]').click()
+  await page.waitForTimeout(200)
+  let s = await cardState()
+  assert(s.weekdays.join(',') === '日,一,二,三,四,五,六', `切到周日起始后表头要从日开始：${JSON.stringify(s)}`)
+  assert(s.lead === dayOf(s.firstDate), `周日起始的日期列对齐：${JSON.stringify(s)}`)
+
+  await page.locator('[data-settings="calendar-week-numbers"] input[type="checkbox"]').check()
+  await page.waitForTimeout(200)
+  s = await cardState()
+  assert(
+    s.weekNums === '1' && s.weekHead === '周' && s.weekCells.length >= 4 && s.weekCells.every((t) => /^\d+$/.test(t)),
+    `打开周数后月网格出现周数列：${JSON.stringify(s)}`,
+  )
+
+  await page.locator('[data-settings="calendar-lunar"] input[type="checkbox"]').uncheck()
+  await page.locator('[data-settings="calendar-festivals"] input[type="checkbox"]').uncheck()
+  await page.waitForTimeout(200)
+  s = await cardState()
+  assert(s.lunar.every((t) => t === '') && s.festivals.every((t) => t === ''), `关闭农历/节日后日格不再写字：${JSON.stringify(s)}`)
+
+  await page.waitForFunction(
+    () => {
+      try {
+        const c = JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.calendar
+        return c?.weekStart === 'sun' && c?.weekNumbers === true && c?.lunar === false && c?.festivals === false
+      } catch {
+        return false
+      }
+    },
+    null,
+    { timeout: 3000 },
+  )
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 15_000 })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(400)
+  const after = await cardState()
+  assert(
+    after.weekdays.join(',') === '日,一,二,三,四,五,六' &&
+      after.weekNums === '1' &&
+      after.weekCells.length >= 4 &&
+      after.lunar.every((t) => t === '') &&
+      after.festivals.every((t) => t === ''),
+    `设备偏好重载后日历设置仍生效：${JSON.stringify(after)}`,
+  )
+
+  await ctx.close()
+  return '卡片右键→日历设置页；周日起始+周数列+农历/节日关闭即时驱动月网格，并跨重载保持'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

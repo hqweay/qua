@@ -19,6 +19,9 @@ import {
   displayDeriveOf,
   liveRollupFace,
   displayRowPropIds,
+  effectiveWeekStart,
+  getCalendarDisplayPrefs,
+  isoWeekNumberForWeek,
   minuteOfDay,
   openActionOf,
   shiftISO,
@@ -231,8 +234,19 @@ export class ViewCalendar {
     const grid = document.createElement('div')
     grid.className = 'vc-grid'
     const month = this.anchor.slice(0, 7)
+    const showWeekNums = getCalendarDisplayPrefs().weekNumbers
+    if (showWeekNums) grid.dataset.weeknums = '1'
     for (let i = 0; i < days.length; i += WEEK) {
-      for (const day of days.slice(i, i + WEEK)) {
+      const row = days.slice(i, i + WEEK)
+      if (showWeekNums) {
+        const n = isoWeekNumberForWeek(row)
+        const wn = document.createElement('span')
+        wn.className = 'vc-weeknum'
+        wn.textContent = String(n)
+        wn.dataset.tip = t('ui.cal.weekOf', { n: String(n) })
+        grid.appendChild(wn)
+      }
+      for (const day of row) {
         const box = document.createElement('div')
         box.className = 'vc-day'
         box.dataset.date = day
@@ -719,11 +733,11 @@ export function dateOf(r: ViewRecord, key: string): string {
 }
 
 /** 一个月的格子（含前后补白，六行封顶）：`YYYY-MM` → 周 × 7 个 `YYYY-MM-DD` */
-export function monthCells(month: string): string[][] {
+export function monthCells(month: string, weekStart: 0 | 1 = effectiveWeekStart()): string[][] {
   const [y, m] = month.split('-').map(Number)
   if (!y || !m) return []
   const first = new Date(y, m - 1, 1)
-  const lead = (first.getDay() + 6) % WEEK
+  const lead = (first.getDay() - weekStart + WEEK) % WEEK
   const start = new Date(y, m - 1, 1 - lead)
   const out: string[][] = []
   for (let w = 0; w < 6; w++) {
@@ -830,15 +844,15 @@ function isAllDay(span: TimeSpan): boolean {
   return span.start.dayOnly || span.end?.dayOnly === true
 }
 
-/** 周一为周首（与月网格同一习惯） */
-export function weekStartOf(day: string): string {
+/** 这一周的第一天：周起始跟日历显示偏好（中文默认周一、英文默认周日） */
+export function weekStartOf(day: string, weekStart: 0 | 1 = effectiveWeekStart()): string {
   const [y, m, d] = day.split('-').map(Number)
   const date = new Date(y!, m! - 1, d!)
-  return shiftISO(day, -((date.getDay() + 6) % WEEK))
+  return shiftISO(day, -((date.getDay() - weekStart + WEEK) % WEEK))
 }
 
-export function weekDays(anchor: string): string[] {
-  const first = weekStartOf(anchor)
+export function weekDays(anchor: string, weekStart: 0 | 1 = effectiveWeekStart()): string[] {
+  const first = weekStartOf(anchor, weekStart)
   return Array.from({ length: WEEK }, (_, i) => shiftISO(first, i))
 }
 

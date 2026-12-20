@@ -15,7 +15,7 @@
  * 这一层不认 `kb`／`registry`：存不存在、点了去哪，都由调用方给（与 `card-parts` 同一口径）。
  * 月份的算术只有一份（`view-calendar` 的 `monthCells`／`shiftMonth`）。
  */
-import { calendarDayLabel, todayISO } from '../../core/index.ts'
+import { calendarDayLabel, effectiveWeekStart, getCalendarDisplayPrefs, isoWeekNumberForWeek, todayISO } from '../../core/index.ts'
 import { getLocale, t } from '../../core/infra/msg.ts'
 import { monthCells, shiftMonth } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
@@ -112,6 +112,18 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       cell.className = 'cal-week'
       return cell
     })
+  const weekNumHead = document.createElement('span')
+  weekNumHead.className = 'cal-week cal-weeknum-head'
+  const weekNumEls: HTMLSpanElement[] = []
+  const weekNumFor = (i: number): HTMLSpanElement => {
+    let el = weekNumEls[i]
+    if (!el) {
+      el = document.createElement('span')
+      el.className = 'cal-weeknum'
+      weekNumEls[i] = el
+    }
+    return el
+  }
   const setFlag = (el: HTMLElement, key: string, on: boolean): void => {
     if (on) {
       if (el.dataset[key] !== '1') el.dataset[key] = '1'
@@ -166,19 +178,42 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
     const monthText = t('ui.cal.monthLabel', { y: String(y), m: String(m) })
     if (label.textContent !== monthText) label.textContent = monthText
 
-    // 表头：周一起始（按位复用，文字locale内恒定）
+    const display = getCalendarDisplayPrefs()
+    const weekStart = effectiveWeekStart(display)
+    const showWeekNums = display.weekNumbers
+    if (showWeekNums) grid.dataset.weeknums = '1'
+    else delete grid.dataset.weeknums
+
+    // 表头与周起始同一份判据：周一起始取原序，周日起始把末尾的「日」提到最前
     const weekdayLabels = t('ui.cal.weekdays').split(',')
+    const orderedWeekdays = weekStart === 1 ? weekdayLabels : [weekdayLabels[6] ?? '', ...weekdayLabels.slice(0, 6)]
     headers.forEach((h, i) => {
-      const w = weekdayLabels[i] ?? ''
+      const w = orderedWeekdays[i] ?? ''
       if (h.textContent !== w) h.textContent = w
     })
-    const desired: Node[] = [...headers]
+    const desired: Node[] = []
+    if (showWeekNums) {
+      weekNumHead.textContent = t('ui.cal.weekNumber')
+      desired.push(weekNumHead)
+    }
+    desired.push(...headers)
 
     const today = todayISO()
     const cells = new Map<string, HTMLButtonElement>()
+    const weeks = monthCells(cursor, weekStart)
+    const pushWeekNum = (i: number, week: string[]): void => {
+      if (!showWeekNums) return
+      const n = isoWeekNumberForWeek(week)
+      const el = weekNumFor(i)
+      const text = String(n)
+      if (el.textContent !== text) el.textContent = text
+      el.dataset.tip = t('ui.cal.weekOf', { n: text })
+      desired.push(el)
+    }
     if (opts.pickWeek) {
-      for (const week of monthCells(cursor)) {
-        const row = weekRowFor(week[0])
+      weeks.forEach((week, wi) => {
+        pushWeekNum(wi, week)
+        const row = weekRowFor(week[0]!)
         // 行内数字各守其位：子树是行内装饰，整行按钮的身份与悬停底色不依赖它们
         const spans: HTMLSpanElement[] = []
         for (const date of week) {
@@ -190,13 +225,14 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
           spans.push(s)
         }
         row.replaceChildren(...spans)
-        cells.set(week[0], row)
+        cells.set(week[0]!, row)
         desired.push(row)
-      }
+      })
       weekRows.retain(cells.keys())
     } else {
       let padIdx = 0
-      for (const week of monthCells(cursor)) {
+      weeks.forEach((week, wi) => {
+        pushWeekNum(wi, week)
         for (const date of week) {
           const out = date.slice(0, 7) !== cursor
           if (out && opts.outOfMonth === 'blank') {
@@ -206,21 +242,24 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
           }
           const cell = cellFor(date)
           if (zh) {
-            const label = calendarDayLabel(date, 'zh')
+            const dayLabel = calendarDayLabel(date, 'zh')
             const lunarEl = cell.querySelector<HTMLElement>('.cal-lunar')
-            if (lunarEl && lunarEl.textContent !== label.lunar) lunarEl.textContent = label.lunar
+            const lunarText = display.lunar ? dayLabel.lunar : ''
+            if (lunarEl && lunarEl.textContent !== lunarText) lunarEl.textContent = lunarText
             const festEl = cell.querySelector<HTMLElement>('.cal-festival')
-            if (festEl && festEl.textContent !== label.festival) festEl.textContent = label.festival
+            const festText = display.festivals ? dayLabel.festival : ''
+            if (festEl && festEl.textContent !== festText) festEl.textContent = festText
           }
           setFlag(cell, 'today', date === today)
           setFlag(cell, 'out', out)
           cells.set(date, cell)
           desired.push(cell)
         }
-      }
+      })
       pads.length = padIdx
       dayCells.retain(cells.keys())
     }
+    weekNumEls.length = weeks.length
     syncChildren(grid, desired)
     opts.mark?.(cells)
     opts.onCursor?.(cursor)
