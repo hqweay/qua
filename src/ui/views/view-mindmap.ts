@@ -44,7 +44,6 @@ import {
 } from '../../core/index.ts'
 import { bindDropTarget, dropZone, setDragBlock, zoneHint } from '../../view/dnd.ts'
 import { routeCellClick, type SurfaceEditor } from '../block-ui/surface-editor.ts'
-import { makeTagsEl } from '../../view/editor/block-dom.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { createIcon, type IconName } from '../../view/icons.ts'
 import type { BlockRows } from '../block-ui/block-rows.ts'
@@ -944,23 +943,6 @@ export class ViewMindmap {
       card.dataset.tier = String(Math.min(n.depth, 2))
       card.style.width = CSS.px(n.w).toString()
 
-      // 卡头块标签（与卡片读态同一形状）：窄节点里标签独立成行；
-      // 根行的 `.blk-tags` 由 CSS 让位给它。
-      const tags = makeTagsEl(n.block, (id) => this.deps.store.find(id))
-      if (tags) {
-        const head = document.createElement('div')
-        head.className = 'vm-node-tags'
-        head.appendChild(tags)
-        head.addEventListener('click', (e) => {
-          const ref = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('[data-ref-to]') : null
-          const id = ref?.dataset.refTo ?? ''
-          if (id === '') return
-          e.preventDefault()
-          e.stopPropagation()
-          this.deps.openBlock(id, openActionOf(clickModsOf(e)))
-        })
-        card.appendChild(head)
-      }
       const body = document.createElement('div')
       body.className = 'vm-node-body'
       const meta: NodeMeta = { mode, single: mode !== 'outline', suppressViewBody: isRoot, isRoot }

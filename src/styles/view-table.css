@@ -1006,25 +1006,8 @@ button.queryview-chip:hover {
 .vcard {
   transition: border-color var(--ui-dur-1) var(--ui-ease-out), box-shadow var(--ui-dur-1) var(--ui-ease-out);
 }
-/*
- * **卡片的分类在卡头**：块标签是这一块的身份；窄卡正文每行很短，
- * 标签跟在正文末尾会挤占最后一行、折行换节奏。卡头只在根块有标签时出现，
- * 并且住在身体**外面**（进编辑替换身体时它不消失）；根行的标签槽由下面那条收起，
- * 子行的标签仍留在自己的行里（那是内容上下文）。
- */
-.vcard-tags {
-  display: flex;
-  padding: var(--ui-gap-4) calc(var(--ui-gap-4) + 2.5rem) 0 var(--ui-gap-3);
-}
-.vcard-tags .blk-tags {
-  /* 行级槽的口径（右对齐、限 40% 宽）在这里不成立：卡头是一整行 */
-  max-width: 100%;
-  margin-inline-start: 0;
-  justify-content: flex-start;
-}
-.vcard-body .blk[data-depth='0'] > .blk-flow > .blk-tags {
-  display: none;
-}
+/* 块标签就在卡片自己的那一行里（与正文同一份行渲染器、同一个 `.blk-flow`）——
+   卡片不再另建卡头标签槽；根行与子行同一口径。 */
 /* 卡角：**一个槽位，两件独立的件**。手柄是手势（静置可见、hover 满亮），选择框是状态
    （hover 才显形、选中就常显）。两件各自声明 `top/right` 会叠在同一格：选择框 z 更高，
    手柄左半边点不动。容器贴右边锚定 ⇒ 最后一枚（手柄）永远贴卡角，选择框只往左长。 */
@@ -1572,16 +1555,7 @@ button.queryview-chip:hover {
   box-shadow: none;
   font-weight: var(--ui-fw-medium);
 }
-/* 节点卡头标签：与卡片同一形状（全宽一行，不挤正文列）；根行的标签槽让位给它 */
-.vm-node-tags {
-  display: flex;
-  padding: var(--ui-gap-2) var(--ui-gap-3) 0;
-}
-.vm-node-tags .blk-tags {
-  max-width: 100%;
-  margin-inline-start: 0;
-  justify-content: flex-start;
-}
+/* 节点标签随节点行一起画（与卡片/大纲同一份行渲染器），根节点不再另起标签头 */
 /* 节点身体＝这一块的行（与卡片读态同一份行渲染器）：读态与编辑态行盒/缩进/块标一致 */
 .vm-node-body {
   --vm-node-gutter: var(--ui-gap-2);
@@ -1595,10 +1569,6 @@ button.queryview-chip:hover {
   padding-left: calc(var(--vm-node-gutter) + var(--depth, 0) * var(--ui-indent));
   column-gap: var(--ui-gap-2);
   --ui-blk-gutter: var(--vm-node-gutter);
-}
-/* 根行的标签在卡头（`.vm-node-tags`）；子树里的子行仍留在各自正文末尾 */
-.vm-node-body .blk[data-depth='0'] > .blk-flow > .blk-tags {
-  display: none;
 }
 .vm-node-body .blk-view-body {
   max-width: 100%;

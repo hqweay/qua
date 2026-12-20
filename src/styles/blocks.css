@@ -2352,13 +2352,17 @@
   font-size: var(--ui-fs-xs);
   white-space: nowrap;
 }
-/* 块标签在属性区的露面：与行尾 `.tag-chip` 同一口径——未配色回落中性，
-   显式配色才染色（`--chip-c/--chip-bg` 由构建方写在行上）。别的 `props-tag`
+/* 块标签在属性区的露面：与行尾 `.tag-chip` 同一口径——同为有边 token，
+   未配色回落中性、显式配色才染色（`--chip-*` 由同一着色器写在行上）。别的 `props-tag`
    （ref 域、声明属性、归属）仍是元数据 chip，不跟标签的色轴。 */
 .props-tag[data-panel-tag-id] {
-  background: var(--chip-bg, var(--ui-bg-hover));
+  border: var(--ui-sep) solid var(--chip-bd, var(--ui-border));
+  border-radius: var(--ui-radius-md);
+  background: var(--chip-bg, var(--ui-surface-sunken));
   color: var(--chip-c, var(--ui-text-secondary));
-  font-weight: 600;
+  padding: var(--ui-sep) var(--ui-gap-2);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
 }
 /* 拖拽重排的进行中态：拖动的那枚压暗（落点预览由 DOM 实时搬位表达，不再加线） */
 .props-tag[data-dragging] {
@@ -4946,7 +4950,22 @@
   line-height: inherit;
 }
 .blk .blk-flow > .blk-tags > .tag-chip {
+  /* 行内流里用 inline-block 让自己的基线取「最后一个行盒」＝标签文字基线：
+     有/无字段三角的 chip 都按文字基线对齐，框顶不会因首个子节点是图标而差 2px */
+  position: relative;
+  display: inline-block;
+  vertical-align: baseline;
   margin-inline-start: var(--ui-gap-1);
+}
+.blk .blk-flow > .blk-tags > .tag-chip:has(> .tag-chip-caret) {
+  /* 三角脱离行盒：行盒高度只由文字决定（有无三角的框同高），三角按 padding box 中线居中 */
+  padding-inline-start: calc(var(--ui-gap-2) + var(--ui-icon-sm));
+}
+.blk .blk-flow > .blk-tags > .tag-chip > .tag-chip-caret {
+  position: absolute;
+  inset-inline-start: var(--ui-gap-2);
+  top: 50%;
+  transform: translateY(-50%);
 }
 .blk .blk-flow > .blk-tags > .tag-chip:first-child {
   margin-inline-start: 0;
@@ -4970,27 +4989,27 @@
 /*
   **标签 chip**：标签是块级的分类字段，这枚 chip 只是把归属显示出来
   —— 挂在标签槽（`.blk-tags`）里、不占正文的位点；最多两枚＋计数。
-  比引用 chip 淡一点：引用是一个可以点开的位置，标签是一个分类。
-  ⚠️ 但**它可点开**：chip 是「指向标签块的一处露面」，与正文里那枚 `#名` 同一口径
-     （左键开中心、Shift+左键开右槽）。能点就必须看得出来 —— 否则「点了没反应」
-     和「点了但看不出来能点」是同一种坏。所以给它 pointer 与悬停反馈。
+  视觉口径：一律是「有边的 token」——中性底（`--ui-surface-sunken`）＋ 主题边线；
+  显式配色才换成 soft 底 ＋ 色字 ＋ 同色描边（`--chip-*` 由唯一着色器写进行上）。
+  去掉旧 opacity 降档：淡一半时与正文/背景糊在一起，配色与未配色都难分辨；
+  chip 的体积与字重自己就是「非正文」的边界，不再叠一层透明度。
+  ⚠️ **垂直对齐按标签文字基线**：行内流里 chip 是 inline-block，基线取自己的最后一行
+     （标签文字）⇒ 有/无字段三角的 chip 框同高共基线；若用 inline-flex，baseline 会被
+     首个子节点（三角图标）带偏 2px，有三角与无三角的 chip 顶边错开。
+  ⚠️ chip 可点开（左键开中心、Shift+左键开右槽）⇒ pointer 与悬停下划线保留。
 */
 .tag-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--ui-gap-2);
-  padding: 0 5px;
-  border-radius: var(--ui-radius-sm);
-  /* chip 染各染各的标签色：soft 底＋solid 字，渲染层把 token 引用写进行上的局部槽；
-     未配色的标签回落**中性**（与正文里那枚 `#名` 同一口径）——色只在用户显式配色时
-     出现，蓝/紫默认色不再替所有标签发言。 */
-  background: var(--chip-bg, var(--ui-bg-hover));
+  gap: 0;
+  padding: var(--ui-sep) var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--chip-bd, var(--ui-border));
+  border-radius: var(--ui-radius-md);
+  background: var(--chip-bg, var(--ui-surface-sunken));
   color: var(--chip-c, var(--ui-text-secondary));
-  opacity: var(--ui-soft);
-  /* 元信息档（与别名头同一档）：标签是分类，比正文字号小一级、比正文安静 */
-  font-size: var(--ui-fs-xs);
-  font-weight: 600;
-  line-height: 1.5;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
   vertical-align: baseline;
   white-space: nowrap;
   user-select: none;
@@ -4998,7 +5017,6 @@
   cursor: pointer;
 }
 .tag-chip:hover {
-  opacity: 1;
   /* 未配色时加深到正文级；配色时保持它自己的色（`--chip-c` 已写进行上） */
   color: var(--chip-c, var(--ui-text));
   text-decoration: underline;
@@ -5010,10 +5028,19 @@
   不导航、不拖拽；改/删标签仍走标签自己的面（字段卡／属性面板）。
 */
 .tag-chip.tag-count {
+  border-color: transparent;
   background: transparent;
   color: var(--ui-text-tertiary);
-  padding-inline: 2px;
+  padding: var(--ui-sep) var(--ui-gap-1);
+  font-size: var(--ui-fs-xs);
   font-variant-numeric: tabular-nums;
+}
+/* 行尾元数据徽章与标签不同族：无描边、更小、保持旧密度（标签才是分类 token） */
+.tag-chip.ref-badge,
+.tag-chip.conflict-badge {
+  border-color: transparent;
+  padding-block: 0;
+  font-size: var(--ui-fs-xs);
 }
 /* 页内查找的当前 OCR 命中：只描资产外轮廓，不改尺寸与布局 */
 .asset-figure[data-find-current-asset],
@@ -5030,14 +5057,9 @@
   border-radius: var(--ui-radius-sm);
   box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
-/*
-  **同一枚 token 的里面，间隙不得大于 token 与 token 之间**：
-  字段三角的 14px 是命中区，不是墨迹；它自身已经有视觉留白。再给它加 flex gap
-  会让「三角｜名字」看起来像两枚东西（尤其是与 `.blk-tags` 的 chip 间距对比时）。
-  把 gap 归零，三角与名字靠命中区边对边，名字的视觉起笔由三角内的空白承担。
-*/
+/* 有字段三角的 chip：框内左边让给命中区，保持名字与无三角 chip 同样的文字留白 */
 .tag-chip:has(> .tag-chip-caret) {
-  gap: 0;
+  padding-inline-start: var(--ui-gap-2);
 }
 /*
   **冲突徽章**：与引用数同槽（`.blk-meta`），走 `.tag-chip` 的几何，只换颜色与手感。
@@ -5075,7 +5097,8 @@
   inline-size: var(--ui-icon-sm);
   block-size: var(--ui-icon-sm);
   flex: 0 0 auto;
-  color: var(--ui-text-tertiary);
+  vertical-align: middle;
+  color: inherit;
   cursor: pointer;
 }
 .tag-chip-caret .ico {
@@ -5094,7 +5117,7 @@
   }
 }
 .tag-chip:hover .tag-chip-caret {
-  color: var(--ui-text-secondary);
+  color: inherit;
 }
 /* 标签 chip 可拖拽重排/跨块挂标签，但悬停保留 `.tag-chip` 本体的可点击指向：
    点开标签是主操作，抓手会把它误说成只能拖。拖动中压暗（落点预览由 DOM 实时搬位）。 */

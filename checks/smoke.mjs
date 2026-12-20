@@ -28764,25 +28764,25 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(gallery.cards > 0, `画廊要画出卡：${JSON.stringify(gallery)}`)
   assert(gallery.rows >= gallery.cards, `每张卡里要有这一块的行：${JSON.stringify(gallery)}`)
   /**
-   * **分类在卡头，不在行尾**：行尾的标签槽是「整行高度的一列」，窄卡里会压窄每一行
-   * （实测 232 宽的卡被吃掉 59px）。卡头住在身体外面（进编辑不消失），根行的槽收起。
-   * 同时保留标签 chip 与正文行同一口径：声明了字段的标签带三角，没声明的不硬造。
+   * **卡片不另建标签头**：块标签就在卡片自己的根行里（与正文同一份行渲染器、
+   * 同一个 `.blk-flow` 行内流），带字段的标签照样带三角。
    */
   const cardChips = await page.evaluate(() => {
-    const header = document.querySelector('.vcard .vcard-tags')
-    const rootTags = document.querySelector('.vcard .vcard-body .blk[data-depth="0"] > .blk-flow > .blk-tags')
-    const chips = [...(header?.querySelectorAll('.tag-chip') ?? [])]
+    const rootRow = document.querySelector('.vcard .vcard-body .blk[data-depth="0"]')
+    const flow = rootRow?.querySelector(':scope > .blk-flow')
+    const tags = flow?.querySelector(':scope > .blk-tags')
+    const chips = [...(tags?.querySelectorAll('.tag-chip[data-tag-id]') ?? [])]
     return {
-      header: Boolean(header),
+      header: Boolean(document.querySelector('.vcard .vcard-tags')),
+      inFlow: Boolean(flow?.querySelector(':scope > .tx') && tags),
       chips: chips.map((chip) => {
         const caret = chip.querySelector('.tag-chip-caret')
         return { caret: !!caret, host: caret?.dataset.tagFieldsFor ?? '', tag: caret?.dataset.tagFieldsTag ?? '' }
       }),
-      rowTagsHidden: rootTags ? getComputedStyle(rootTags).display === 'none' : false,
     }
   })
-  assert(cardChips.header && cardChips.chips.length > 0, `有标签的卡要把分类画在卡头：${JSON.stringify(cardChips)}`)
-  assert(cardChips.rowTagsHidden, `根行的标签槽要收起（别在行尾占一列）：${JSON.stringify(cardChips)}`)
+  assert(!cardChips.header, `卡片不再另建卡头标签槽：${JSON.stringify(cardChips)}`)
+  assert(cardChips.inFlow && cardChips.chips.length > 0, `有标签的卡要在根行 .blk-flow 里画标签：${JSON.stringify(cardChips)}`)
   assert(cardChips.chips.some((c) => c.caret), `带字段的标签在卡片上也该出三角：${JSON.stringify(cardChips)}`)
   assert(
     cardChips.chips.every((c) => !c.caret || (c.host && c.tag)),
@@ -28790,19 +28790,19 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   )
 
   /**
-   * 卡头的 chip 不在身体里，走不到行内那条点击路由；`data-ref-to` 的导航要在卡头自己接上。
-   * 回归：漏接时点标签名会把**这一屏的查询块**打开（而不是标签）。
+   * 卡里的 chip 走同一套行内点击路由（`routeCellClick` → `refClick`）：
+   * 点标签名应导航到标签，而不是进入编辑。
    */
   const chipNav = await page.evaluate(() => {
-    const chip = document.querySelector('.vcard .vcard-tags .tag-chip')
+    const chip = document.querySelector('.vcard .vcard-body .blk[data-depth="0"] > .blk-flow > .blk-tags .tag-chip')
     const r = chip?.getBoundingClientRect()
     return chip?.dataset.refTo && r ? { id: chip.dataset.refTo, x: r.x + r.width * 0.7, y: r.y + r.height / 2 } : null
   })
-  assert(chipNav, '前置：卡头 chip 应带 data-ref-to')
+  assert(chipNav, '前置：卡行 chip 应带 data-ref-to')
   await page.mouse.click(chipNav.x, chipNav.y)
   await page.waitForTimeout(250)
   const nav = await page.evaluate(() => window.__qua.snapshot().activeId)
-  assert(nav === chipNav.id, `卡头点标签名应导航到标签：${JSON.stringify({ want: chipNav.id, got: nav })}`)
+  assert(nav === chipNav.id, `卡行点标签名应导航到标签：${JSON.stringify({ want: chipNav.id, got: nav })}`)
   // 导航换了中心那一屏：回到查询视图，后面的卡片断言继续在它上面跑
   await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), qid)
   await page.waitForTimeout(500)
@@ -47352,15 +47352,22 @@ await check('T357b 导图节点：视图身体／大纲子树／聚焦／标签�
   assert(defaulted.mode === 'nodes' && defaulted.rows === 1, `清掉指针后节点恢复单行分支：${JSON.stringify(defaulted)}`)
   assert(defaulted.childNode, `清掉指针后子块要重新作为导图节点出现：${JSON.stringify(defaulted)}`)
 
-  // ③ 块标签在节点里可见（与卡片读态同一份行渲染）
+  // ③ 块标签在节点行里可见（与卡片同一份行渲染器；不另建节点卡头）
   const tagged = await page.evaluate(
     ({ id, scope }) => {
       const n = document.querySelector(`${scope} .vm-node[data-block-id="${id}"]`)
-      return { text: n?.querySelector('.blk-tags')?.textContent ?? '' }
+      const row = n?.querySelector('.vm-node-body .blk[data-block-id]')
+      const flow = row?.querySelector(':scope > .blk-flow')
+      return {
+        text: flow?.querySelector(':scope > .blk-tags')?.textContent ?? '',
+        inline: Boolean(flow?.querySelector(':scope > .tx') && flow?.querySelector(':scope > .blk-tags')),
+        head: Boolean(n?.querySelector('.vm-node-tags')),
+      }
     },
     { id: ids.focusNode, scope },
   )
-  assert(tagged.text.includes('导图标签'), `节点节点要展示块标签：${JSON.stringify(tagged)}`)
+  assert(tagged.inline && tagged.text.includes('导图标签'), `节点行要展示块标签（与正文同一行内流）：${JSON.stringify(tagged)}`)
+  assert(!tagged.head, `节点不再另建标签头：${JSON.stringify(tagged)}`)
 
   // ④ 聚焦：根换成它，它＋子块仍按导图画；退出回到整张图
   await page.hover(nodeSel(ids.focusNode))
