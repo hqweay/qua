@@ -66,7 +66,7 @@ export const COMMANDS: CommandDecl[] = [
    * 确认按**这次删的连带代价**算（没代价不问）。
    */
   { name: 'core.block/delete', title: t('cmd.block.delete'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['delete', 'remove', 'page', 'tag', 'journal', 'day', 'trash', t('menu.kw.delete')], actsOn: 'block' },
-  { name: 'core.editor/insert-block', title: t('cmd.editor.insert-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { type: { type: 'string', enum: ['paragraph', 'divider', 'quote', 'code'] }, text: { type: 'string' }, lang: { type: 'string' }, variant: { type: 'string' }, reuseBlank: { type: 'boolean' } }, keywords: ['insert', 'new block'] },
+  { name: 'core.editor/insert-block', title: t('cmd.editor.insert-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { type: { type: 'string', enum: ['paragraph', 'divider', 'quote', 'code', 'todo'] }, text: { type: 'string' }, lang: { type: 'string' }, variant: { type: 'string' }, reuseBlank: { type: 'boolean' } }, keywords: ['insert', 'new block'] },
   // 空行按「这一行已经是空块」复用，是斜杠入口的口径；显式「在上下新建块」传 reuseBlank:false，
   // 否则引述里的空首行按一下菜单只会把光标放回原处（用户读到的是按钮坏了）
   { name: 'core.editor/insert-block-before', title: t('cmd.editor.insert-block-before'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { reuseBlank: { type: 'boolean' } }, keywords: ['insert', 'above', 'before', 'new block'] },

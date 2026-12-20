@@ -58,6 +58,8 @@ import type { ClipboardRefs } from './clipboard-flavor.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 import { linkRunOf } from './insert-ops.ts'
 import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
+import { parsedHasChecklist } from '../../core/markdown/parsed.ts'
+import { ensureTodoCheckInTx, todoCheckTrashed } from '../../core/kb/ensure-todo-check.ts'
 import { copySourceIdOf, outlineRootsOf } from './copy-text.ts'
 import type { BlockEditor } from './editor.ts'
 
@@ -219,6 +221,8 @@ export class ClipboardOps {
     }
     const floc = locate({ roots: this.ed.store.blocks } satisfies Doc, targetId)
     if (!floc) return { applied: false, unsupported, refused: true }
+    const hasChecklist = parsedHasChecklist(blocks)
+    if (hasChecklist && todoCheckTrashed(this.ed.store.blocks)) return { applied: false, unsupported, refused: true }
     // 空块且没有子树才让位：否则接管会把已有子块和粘来的节树混成一段
     const takeover = selIds.length === 0 && isBlankPlaceholder(target) && !target.children.some((c) => !isDeleted(c))
 
@@ -226,6 +230,8 @@ export class ClipboardOps {
     const inserted: string[] = []
     try {
       this.ed.write((tx) => {
+        // 清单项的勾选定义与内容同笔落盘，避免值进库而 gutter 认不出属性
+        if (hasChecklist) ensureTodoCheckInTx(this.ed.store.blocks, tx)
         // 解析树 → 块森林的构造只有一份（core），粘贴只管落点与一笔撤销；
         // 段落档随目的地呈现：文档模式根保 `p`，其余落大纲缺省块（与纯文本粘贴的 document 旗标同一输入）
         const forest = blocksOfParsed(

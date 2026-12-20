@@ -40,6 +40,7 @@ import {
   readFormula,
   readRollup,
   refDomainOf,
+  uiPositionOf,
   type RefDomain,
   type RefDomainMode,
 } from '../../core/index.ts'
@@ -207,6 +208,8 @@ export class DefConfigSection {
     for (const row of this.buildRollupSource(def)) config.appendChild(row)
     const card = this.buildDefCardinality(def)
     if (card) config.appendChild(card)
+    const uiPosition = this.buildDefUiPosition(def)
+    if (uiPosition) config.appendChild(uiPosition)
     const fmt = this.buildDefFormat(def)
     if (fmt) config.appendChild(fmt)
     // `ref` 的候选域：只对 ref 定义出现（别的 kind 没有「候选」这回事）
@@ -426,6 +429,28 @@ export class DefConfigSection {
       input.value = next !== null && isTargetValue(next) ? String(next) : isTargetValue(raw) ? String(raw) : ''
     })
     return labeledRow('prop-def-target', t('ui.props.target.label'), input)
+  }
+
+  /**
+   * **快捷入口位置**（`_uiPosition`）：勾上把当前值图标画在块标后（`select`／`checkbox`），
+   * 不勾则留在块下属性行；属性面板两处仍都能改，不是显示开关。
+   */
+  private buildDefUiPosition(def: Block): HTMLElement | null {
+    const kind = propKindOf(def)
+    if (kind !== 'select' && kind !== 'checkbox') return null
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.className = 'prop-check'
+    box.dataset.choiceGutter = '1'
+    box.dataset.defUiPosition = '1'
+    box.checked = uiPositionOf(def) === 'block-left'
+    box.addEventListener('change', () => {
+      this.deps.choices.setUiPosition(def.id, box.checked ? 'block-left' : 'panel')
+      this.deps.repaint()
+    })
+    const row = labeledRow('prop-def-ui-position', t('ui.props.choice.gutter'), box)
+    row.querySelector('.prop-label')?.appendChild(sectionInfo(t('ui.props.choice.gutterTitle')))
+    return row
   }
 
   /**

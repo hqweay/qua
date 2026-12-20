@@ -17,6 +17,7 @@ import { isAutomationBlock, isDeleted, isJournalBlock, isPropDefBlock, mkBlock, 
 import { canWriteText, typeDeclOf } from '../model/types.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
+import { ensureTodoCheckInTx, hasChecklistBlock } from '../kb/ensure-todo-check.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { textRuns } from '../model/runs.ts'
@@ -528,9 +529,16 @@ function applyTemplateInsert(
   ctx: StepRunContext,
   nowMs: number,
 ): void {
+  ensureTemplateChecklist(kb, tx, plan.body)
   const r = writeTemplateInsert(templateHost(kb, tx), plan.blockId, plan.from, plan.to, plan.body, nowMs)
   ctx.caret = r.caret
   ctx.landing = r.landing
+}
+
+/** 模板里带清单项时同笔物化勾选定义；定义在回收站则拒绝本步（事务回滚）。 */
+function ensureTemplateChecklist(kb: AutomationKb, tx: Tx, body: TemplateBody): void {
+  if (!hasChecklistBlock(body.roots)) return
+  if (!ensureTodoCheckInTx(kb.roots(), tx)) throw new Error('automation step: checkbox property is in trash')
 }
 
 /** 事务的五件事（runner 的 `Tx`）——「插到光标处」与「插到目标之下」共用 */
@@ -775,6 +783,7 @@ function runStepInTx(
     }
     case 'core.tree/insert-template': {
       const plan = insertTemplatePlan(kb, step, targetId, ctx)
+      ensureTemplateChecklist(kb, tx, plan.body)
       const r = writeTemplateInsert(templateHost(kb, tx), plan.blockId, 0, 0, plan.body, ctx.nowMs, { plan: 'child' })
       // 手动运行也认这一步的光标落点；事件链不消费 landing（后台不抢光标），同一份返回值够用
       ctx.landing = r.landing

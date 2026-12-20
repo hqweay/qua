@@ -1887,6 +1887,7 @@ export const MSG = {
   /* ------------------------------------------------- 绑定表 label（menu.label.*） */
   'menu.label.toggleCollapse': '折叠 / 展开',
   'menu.label.divider': '分割线',
+  'menu.label.todo': '待办项',
   'menu.label.quote': '引文',
   'menu.label.codeBlock': '代码块',
   'menu.label.turnInto': '转为…',
@@ -2038,6 +2039,7 @@ export const MSG = {
   'menu.kw.background': '背景',
   'menu.kw.command': '命令',
   'menu.kw.divider': '分隔',
+  'menu.kw.todo': '待办任务勾选',
   'menu.label.views': '视图…',
   'menu.kw.views': '视图',
   'menu.delete.focusRoot': '删除并退出聚焦',

@@ -188,7 +188,7 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 }
 ```
 
-- `unsupported` 非致命：不支持的语法（如 `task`、`image`、`html`、`footnote`、非 http(s) 的 `link`、`hardbreak`、`table-truncated`）原文带出并在此列名。**图片行不会被抓取**（只保留原文行）；表格会落成大纲表格容器并激活看法，不再列为 unsupported。
+- `unsupported` 非致命：不支持的语法（如 `image`、`html`、`footnote`、非 http(s) 的 `link`、`hardbreak`、`table-truncated`）原文带出并在此列名。**图片行不会被抓取**（只保留原文行）；表格会落成大纲表格容器并激活看法，GFM 任务列表项（`- [ ]` / `- [x]`）会落成清单项并在同笔事务补齐内置「勾选」属性定义，不再列为 unsupported。
 - 父块是空行（无正文无子块）且 index 缺省/0 时，首棵根接管该行（此时 `rootIds[0]` 是父块 id，接管块不算入 `insertedCount`）。
 - 以 alias 新建的页自带空首行、插入内容在其后；以 date 插入只加子块，日记日期行本身不受影响。`unsupported` 非致命但调用方应检查。
 - `created` 清单让副作用可观测：新建的父页/日记、新建标签名、新建选项（按解析序、去重）。标签被改名后按旧名插入会新建同名标签，能从这里看出来。

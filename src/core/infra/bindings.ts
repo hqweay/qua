@@ -481,6 +481,8 @@ export const BINDINGS: Binding[] = [
      折叠与删除不在斜杠：它们回答的是「对这块做什么」，不回答「这里有什么」——
      折叠是视图状态（⌘. 在），删除是块骨架操作（⌘⇧D／⌫ 在）。 */
   // 引文块：可写正文，插完光标就落在这一行（不像只读组件还要补一个空位）
+  // 待办项：普通正文块带内置勾选框；与任务状态 select 是两套词汇，默认不走任务状态
+  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 16, layer: 'core', label: t('menu.label.todo'), args: { type: 'todo' }, keywords: ['todo', 'task', 'checkbox', 'check', t('menu.kw.todo')], icon: 'lucide:square-check' },
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 17, layer: 'core', label: t('menu.label.quote'), args: { type: 'quote' }, keywords: ['quote', 'blockquote'], icon: 'lucide:quote' },
   // 代码块：空行原地换骨架，语言再走块菜单的「语言…」
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18, layer: 'core', label: t('menu.label.codeBlock'), args: { type: 'code' }, keywords: ['code', 'snippet'], icon: 'lucide:code' },

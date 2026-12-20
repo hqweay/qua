@@ -181,6 +181,14 @@ export function uiPositionOf(def: Block | undefined): UiPosition {
 export const TASK_STATUS_PROP_ID = derivedId('prop', 'core/task-status')
 
 /**
+ * 「勾选」：简单待办的布尔属性定义（与任务状态 select 相互独立）。
+ *
+ * 值直接住 `block.props[TODO_CHECK_PROP_ID]`（true＝已勾，未勾可缺省）；不需要选项记录。
+ * 定义块按确定性 id 首次使用时物化到森林顶层（与任务状态同一条纪律）。
+ */
+export const TODO_CHECK_PROP_ID = derivedId('prop', 'core/todo-check')
+
+/**
  * 任务状态的四个**选项 id**（select 的选项＝定义块 `_choices` 里的记录，值存记录 id）。
  *
  * 选项记录与定义块一样是**核心词汇**：默认 ⌘↵ 的循环与种子查询都要按 id 认「完成」，
@@ -1627,6 +1635,43 @@ export function declareOwnProp(block: Block, propId: string): boolean {
   if (ids.includes(propId)) return false
   block.props = { ...(block.props ?? {}), [OWN_PROPS_PROP]: [...ids, propId] }
   return true
+}
+
+/**
+ * 这一块是不是清单项：自有槽声明了勾选，或手工写进了勾选值（历史/外部写入）。
+ * 判据只看这一块本身，不解析标签声明；清单项是正文行的形状，不靠标签扩散。
+ */
+export function isChecklistBlock(block: Block): boolean {
+  return ownPropIds(block).includes(TODO_CHECK_PROP_ID) || prop<unknown>(block, TODO_CHECK_PROP_ID) !== undefined
+}
+
+/** 清单项是否已勾选（未填/未声明都按未勾）；查询读仍走 `readField`。 */
+export function checklistCheckedOf(block: Block): boolean {
+  return prop<boolean>(block, TODO_CHECK_PROP_ID) === true
+}
+
+/**
+ * 把块设为清单项（幂等）。`checked === false` 时清掉旧值只留自有槽位：
+ * 未勾是缺省态，不落 `false` 占位；勾选态才写布尔值。
+ */
+export function setChecklistState(block: Block, checked: boolean): void {
+  declareOwnProp(block, TODO_CHECK_PROP_ID)
+  const props = { ...(block.props ?? {}) }
+  if (checked) props[TODO_CHECK_PROP_ID] = true
+  else delete props[TODO_CHECK_PROP_ID]
+  if (Object.keys(props).length === 0) delete block.props
+  else block.props = props
+}
+
+/** 退出清单项：勾选槽位与值一起摘掉，块回到普通正文。 */
+export function clearChecklistState(block: Block): void {
+  const ids = ownPropIds(block).filter((id) => id !== TODO_CHECK_PROP_ID)
+  const props = { ...(block.props ?? {}) }
+  if (ids.length === 0) delete props[OWN_PROPS_PROP]
+  else props[OWN_PROPS_PROP] = ids
+  delete props[TODO_CHECK_PROP_ID]
+  if (Object.keys(props).length === 0) delete block.props
+  else block.props = props
 }
 
 /**

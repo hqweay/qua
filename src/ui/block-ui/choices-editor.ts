@@ -22,14 +22,12 @@ import {
   choiceColorCss,
   choicesOf,
   propKindOf,
-  uiPositionOf,
   type Block,
   type PropChoice,
   type UiPosition,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { sectionInfo } from '../../view/info.ts'
 
 /** 写入口（由装配层实现成命令；组件只声明「发生了什么」） */
 export interface ChoiceActions {
@@ -110,38 +108,6 @@ export class ChoicesEditor {
       head.appendChild(hint)
     }
     section.appendChild(head)
-
-    /**
-     * **快捷入口位置**：只在属性定义页给（标签视角改的是全局定义，越权）。
-     *
-     * 勾上 ⇒ 这一条属性在每行的块标后画当前值的图标；不勾 ⇒ 有值时落在**块下属性行**。
-     * 块属性卡里**仍然**能改，三者读同一份行派生、写同一条命令。
-     *
-     * **「允许多个值」不在这里**：基数轴推广到全 kind 之后，那个开关搬去了定义页的
-     * 通用值配置段（`def-config-section.ts`），这一段只管 select 自己的版面。
-     */
-    if (focusTag === '') {
-      const gutter = document.createElement('label')
-      gutter.className = 'choices-gutter'
-      // 文字（含解释 ⓘ）在左、开关在右——与定义页「允许多个值」同一形状（一行一个决定）。
-      const labelText = document.createElement('span')
-      labelText.className = 'choices-gutter-text'
-      labelText.append(
-        document.createTextNode(t('ui.props.choice.gutter')),
-        sectionInfo(t('ui.props.choice.gutterTitle')),
-      )
-      const box = document.createElement('input')
-      box.type = 'checkbox'
-      box.className = 'prop-check'
-      box.dataset.choiceGutter = '1'
-      box.checked = uiPositionOf(def) === 'block-left'
-      box.addEventListener('change', () => {
-        this.deps.write.setUiPosition(def.id, box.checked ? 'block-left' : 'panel')
-        this.render()
-      })
-      gutter.append(labelText, box)
-      section.appendChild(gutter)
-    }
 
     const visible = choicesOf(def)
     if (visible.length === 0) {

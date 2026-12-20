@@ -10,7 +10,10 @@ import {
   CODE_TYPE,
   canWriteText,
   blankLineAfterLabelPlan,
+  clearChecklistState,
   emptyLabelSelfBackspacePlan,
+  isChecklistBlock,
+  setChecklistState,
   blockTypeOf,
   hasBody,
   cloneSubtree,
@@ -177,6 +180,13 @@ export class StructOps {
     const loc = locate(this.ed.doc, id)
     if (!loc) return null
 
+    // 空清单项按 Enter 退出勾选形状（删槽位与值，不造下一项）；有子块的块仍按结构 Enter 处理
+    if (isChecklistBlock(loc.block) && plainLen(content) === 0 && !hasLiveChildren(loc.block)) {
+      tx.patch(id, (b) => clearChecklistState(b))
+      return { caret: { id, off: 0 } }
+    }
+
+    const checklist = isChecklistBlock(loc.block)
     // 段根没有兄弟位（写回按 root id 走）⇒ 右半成首个子块；有身份的根只插空子块
     if (loc.parent === null) {
       if (!hasIdentity(loc.block) && offset > 0 && offset < plainLen(content)) {
@@ -184,12 +194,14 @@ export class StructOps {
         tx.patch(id, (b) => writeBlockContent(b, left))
         const rightBlock = mkBlock(right)
         applyDefaultStyle(rightBlock, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
+        if (checklist) setChecklistState(rightBlock, false)
         tx.insert(rightBlock, id, 0)
         unfoldBlock(this.ed.doc, id)
         return { caret: { id: rightBlock.id, off: 0 } }
       }
       const child = mkBlock('')
       applyDefaultStyle(child, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
+      if (checklist) setChecklistState(child, false)
       unfoldBlock(this.ed.doc, id)
       tx.insert(child, id, 0)
       return { caret: { id: child.id, off: 0 } }
@@ -210,6 +222,7 @@ export class StructOps {
     if (kind === 'child') {
       const b = mkBlock('')
       applyDefaultStyle(b, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
+      if (checklist) setChecklistState(b, false)
       unfoldBlock(this.ed.doc, id)
       tx.insert(b, id, 0)
       return { caret: { id: b.id, off: 0 } }
@@ -218,6 +231,7 @@ export class StructOps {
     if (kind === 'sibling') {
       const b = mkBlock('')
       applyDefaultStyle(b, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
+      if (checklist) setChecklistState(b, false)
       tx.insert(b, parent.id, loc.index + 1)
       return { caret: { id: b.id, off: 0 } }
     }
@@ -243,6 +257,8 @@ export class StructOps {
       writeBlockContent(b, right)
       b.props = rightProps
       if (rightStyle !== curStyle) setBlockStyle(b, rightStyle)
+      // 块中拆分：勾选值随前半（上方新块）走，右半续文仍是一条未勾清单项；块首偏移 0 时留在原块
+      if (checklist && offset > 0) setChecklistState(b, false)
     })
     return { caret: { id: !cut && offset === 0 ? leftBlock.id : id, off: 0 } }
   }

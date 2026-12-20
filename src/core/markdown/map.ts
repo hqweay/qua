@@ -35,6 +35,7 @@ import { readEmbed } from '../views/embed.ts'
 import { activeView } from '../views/view.ts'
 import { tableBlockOf } from './grid.ts'
 import { buildBlockLink } from '../identity/block-link.ts'
+import { checklistCheckedOf, isChecklistBlock } from '../props/props.ts'
 import type { Content, Marks, Run } from '../model/runs.ts'
 import type { DecodedBlock, DecodedInline, MdBlock, MdInline, MdRoot } from './decode.ts'
 import type { MarkdownParse, ParsedBlock, ParsedInline } from './parsed.ts'
@@ -391,14 +392,32 @@ function listItemBlockOf(item: ListItem, style: BlockStyle, unsupported: string[
   const first = item.children[0]
   let inline: ParsedInline[] = []
   const children: ParsedBlock[] = []
+  let checklist: boolean | undefined
   if (first?.type === 'paragraph') {
     inline = inlineOf(asMdInline(first.children), unsupported)
-    if (/^\[[ xX]\]/.test(inlineTextOf(asMdInline(first.children)).trim())) note(unsupported, 'task')
+    const task = stripTaskMarker(inline)
+    if (task) {
+      inline = task.inline
+      checklist = task.checked
+    }
     children.push(...sectionBlocks(asMdBlock(item.children.slice(1)), unsupported))
   } else {
     children.push(...sectionBlocks(asMdBlock(item.children), unsupported))
   }
-  return { inline, style, children }
+  return { inline, style, ...(checklist !== undefined ? { checklist } : {}), children }
+}
+
+/** 去掉行首 GFM 任务记号 `[ ] `／`[x] `；只认第一段纯文本开头。 */
+function stripTaskMarker(inline: readonly ParsedInline[]): { checked: boolean; inline: ParsedInline[] } | null {
+  const first = inline[0]
+  if (!first || first.t !== 'text') return null
+  const m = /^\[([ xX])\](?:[ \t]+|$)/.exec(first.v)
+  if (!m) return null
+  const rest = first.v.slice(m[0].length)
+  const next = inline.slice()
+  if (rest === '') next.shift()
+  else next[0] = { ...first, v: rest }
+  return { checked: m[1] !== ' ', inline: next }
 }
 
 /** 格内全文（块连同子块逐行拍平）：只服务表格出口 `<br>` 拼接，不作正文投影 */
@@ -669,7 +688,8 @@ function listNode(run: readonly Block[], style: 'ul' | 'ol', ctx: WriteCtx): Lis
     const kids = blockNodes(liveChildren(b, ctx), ctx)
     // 空正文＋有子块时**不写空段落**：空段落后跟空行会让子块读回去变成同级
     const children: Array<Paragraph | MdBlock> = inline.length > 0 || kids.length === 0 ? [paragraphOf(inline), ...kids] : kids
-    return { type: 'listItem', spread: ctx.spread, children }
+    const checked = isChecklistBlock(b) ? checklistCheckedOf(b) : undefined
+    return { type: 'listItem', spread: ctx.spread, children, ...(checked !== undefined ? { checked } : {}) }
   })
   const list: List = { type: 'list', ordered: style === 'ol', spread: ctx.spread, children: items }
   if (style === 'ol') {

@@ -21,6 +21,8 @@ export interface ParsedBlock {
   style?: BlockStyle
   /** 有序列表起始数（只有一组 ol 的第一项有） */
   start?: number
+  /** GFM 任务列表项：true＝已勾选，false＝未勾选；存在即表示清单项 */
+  checklist?: boolean
   /** 围栏内的代码（不含围栏行）——有编辑面时直接落成代码块 */
   code?: string
   lang?: string
@@ -40,4 +42,15 @@ export interface MarkdownParse {
   blocks: ParsedBlock[]
   /** 降级成字面（B 档）或原样透传（C 档）的构造种类，只作一次提示用 */
   unsupported: string[]
+}
+
+/** 这棵解析描述树里有没有清单项（决定调用方是否同笔物化内置勾选定义）。 */
+export function parsedHasChecklist(blocks: readonly ParsedBlock[]): boolean {
+  const stack = [...blocks]
+  while (stack.length > 0) {
+    const b = stack.pop()!
+    if (b.checklist !== undefined) return true
+    stack.push(...b.children)
+  }
+  return false
 }

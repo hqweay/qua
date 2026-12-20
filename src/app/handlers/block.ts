@@ -271,6 +271,8 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const type = S(a.type, 'paragraph')
     // 显式「在下方新建块」要真的多一块；斜杠在空行上仍是原地换骨架
     const opts = a.reuseBlank === false ? { reuseBlank: false as const } : {}
+    // 待办项是普通正文块 ＋ 内置勾选属性；不与任务状态 select 耦合
+    if (type === 'todo') return app.ed.insert.insertChecklistAfter(id, text, opts) !== null
     // 分割线要的是分隔，不是给线起名：插入动作自己负责在它下面留一个落点
     if (type === 'divider') return app.ed.insert.insertDividerAfter(id)
     // 引文是行容器：抬头＋首行两块一笔；代码块仍是单块正文

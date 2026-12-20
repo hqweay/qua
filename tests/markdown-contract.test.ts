@@ -15,6 +15,7 @@ import { markdownDocumentOf, markdownOutlineOf, markdownOutlineOfRoots } from '.
 import { blockTypeOf, mkBlock, styleOf, type Block } from '../src/core/model/model.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
 import { QUOTE_TYPE } from '../src/core/model/types.ts'
+import { checklistCheckedOf, isChecklistBlock } from '../src/core/props/props.ts'
 
 const noFind = () => undefined
 const forestOf = (md: string): Block[] => blocksOfParsed(parseMarkdown(md).blocks, { find: noFind })
@@ -29,6 +30,7 @@ const project = (b: Block): unknown => ({
   start: b.props?._start ?? null,
   code: b.props?._code ?? null,
   lang: b.props?._lang ?? null,
+  checklist: isChecklistBlock(b) ? checklistCheckedOf(b) : null,
   text: plainText(b.content),
   runs: b.content.map((r) => {
     if (r.t === 'text') return { t: 'text', v: r.v, marks: r.marks ?? null }

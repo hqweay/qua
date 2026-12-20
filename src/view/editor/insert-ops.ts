@@ -25,6 +25,10 @@ import {
   mkBlock,
   mkQueryBlock,
   applyDefaultStyle,
+  declareOwnProp,
+  ownPropIds,
+  setChecklistState,
+  TODO_CHECK_PROP_ID,
   defaultStyleFor,
   setBlockStyle,
   styleOf,
@@ -69,6 +73,7 @@ import {
 } from '../../core/model/runs.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import { buildTemplateBody, writeTemplateInsert, type TemplateTxHost } from '../../core/automation/template-insert.ts'
+import { ensureTodoCheckInTx, hasChecklistBlock, todoCheckTrashed } from '../../core/kb/ensure-todo-check.ts'
 import { pathTo } from '../../core/model/tree.ts'
 import type { Doc } from '../../core/model/model.ts'
 import type { BlockEditor } from './editor.ts'
@@ -128,6 +133,70 @@ export class InsertOps {
   }
 
   /**
+   * 插入一条清单项（斜杠「待办项」）：普通正文块带内置勾选槽位，定义与块同笔物化。
+   * 空行原地转清单与正文插入同一落点判据；勾选定义在回收站时拒绝落笔（不复活也不造半批）。
+   */
+  insertChecklistAfter(id: string, text = '', opts: { reuseBlank?: boolean } = {}): string | null {
+    const loc = locate(this.ed.doc, id)
+    if (!loc) return null
+    if (todoCheckTrashed(this.ed.store.blocks)) return null
+    this.ed.beginUndoEntry()
+    const blank = opts.reuseBlank === false ? false : isBlankPlaceholder(loc.block)
+    if (blank && text === '') return this.useBlankWithChecklist(loc.block)
+    const b = mkBlock(text)
+    applyDefaultStyle(b, { op: 'insert', current: loc.block, document: this.ed.presentation === 'document' })
+    setChecklistState(b, false)
+    const site = insertSiteOf(loc, { blank: false })
+    if (!site || site.kind === 'replace') {
+      this.ed.abortUndoEntry()
+      return null
+    }
+    const pParent = this.paragraphFirstChild(site)
+    if (pParent) {
+      this.ed.abortUndoEntry()
+      this.ed.requestParagraphParent(pParent, () => this.insertChecklistAfter(id, text, opts))
+      return null
+    }
+    const at = site.kind === 'first-child' ? { parentId: site.parentId, index: 0 } : site
+    const ok = this.ed.write((tx) => {
+      ensureTodoCheckInTx(this.ed.store.blocks, tx)
+      tx.insert(b, at.parentId, at.index)
+      return true
+    })
+    if (!ok) {
+      this.ed.abortUndoEntry()
+      return null
+    }
+    this.ed.structTail({ id: b.id, off: 0 })
+    return b.id
+  }
+
+  private useBlankWithChecklist(b: Block): string | null {
+    const style = defaultStyleFor({ op: 'insert', current: b, document: this.ed.presentation === 'document' })
+    const needsStyle = styleOf(b) !== style
+    const needsSlot = !ownPropIds(b).includes(TODO_CHECK_PROP_ID)
+    if (!needsStyle && !needsSlot) {
+      this.ed.abortUndoEntry()
+      this.ed.placeCaret(b.id, 0)
+      return b.id
+    }
+    const ok = this.ed.write((tx) => {
+      ensureTodoCheckInTx(this.ed.store.blocks, tx)
+      tx.patch(b.id, (x) => {
+        if (needsStyle) setBlockStyle(x, style)
+        if (needsSlot) declareOwnProp(x, TODO_CHECK_PROP_ID)
+      })
+      return true
+    })
+    if (!ok) {
+      this.ed.abortUndoEntry()
+      return null
+    }
+    this.ed.structTail({ id: b.id, off: 0 }, [b.id])
+    return b.id
+  }
+
+  /**
    * 在**当前光标/选区**处插入一段模板：选区被替换、光标落 `{{cursor}}`（缺省落末块末尾）、
    * 一笔撤销。
    *
@@ -154,12 +223,15 @@ export class InsertOps {
       },
     })
     if (body.roots.length === 0) return false
+    const needsChecklist = hasChecklistBlock(body.roots)
+    if (needsChecklist && todoCheckTrashed(this.ed.store.blocks)) return false
     const inserted: string[] = []
     for (const root of body.roots) for (const b of flatten({ roots: [root] })) inserted.push(b.id)
     this.ed.beginUndoEntry()
     let landing: { id: string; off: number } | null = null
     try {
       this.ed.write((tx) => {
+        if (needsChecklist) ensureTodoCheckInTx(this.ed.store.blocks, tx)
         const host: TemplateTxHost = {
           get: (bid) => this.ed.store.find(bid),
           roots: () => this.ed.store.blocks,

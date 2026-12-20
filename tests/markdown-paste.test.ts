@@ -75,12 +75,13 @@ test('引文、分割线与围栏：引文有类型，围栏整段代码', () =>
   assert.equal(r.blocks[2]!.code, 'const x = 1')
 })
 
-test('不支持的块降级成字面并各自提示；任务项的正文是按 Markdown 读的', () => {
+test('任务项是清单形状；其余不支持的块降级成字面并各自提示', () => {
   const r = parseMarkdown(
     '- [ ] 待办 **不转**\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n![图](/x.png)\n\n<div>html</div>\n\n[^1]: 脚注',
   )
-  assert.deepEqual(r.unsupported, ['task', 'image', 'html', 'footnote'])
-  assert.deepEqual(r.blocks.map(body), ['[ ] 待办 不转', '', '![图](/x.png)', '<div>html</div>', '[^1]: 脚注'])
+  assert.equal(r.blocks[0]!.checklist, false, '未勾任务项保留清单标记')
+  assert.deepEqual(r.unsupported, ['image', 'html', 'footnote'])
+  assert.deepEqual(r.blocks.map(body), ['待办 不转', '', '![图](/x.png)', '<div>html</div>', '[^1]: 脚注'])
   const table = r.blocks[1]!
   assert.equal(table.view, 'list-table', '表落成大纲表格容器：表头为直接子块、格为其孩子')
   assert.deepEqual(table.children.map(body), ['a', 'b'])

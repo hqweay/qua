@@ -61233,6 +61233,87 @@ await check('T574 自动化编辑器：添加/查看/移除点击状态图标触
   }
 })
 
+/** T575 待办项：斜杠插入内置勾选定义；左键切换；Enter 续写、空项退出；定义页可配位置 */
+await check('T575 待办项：内置勾选、点击切换、Enter 续写与空项退出、定义页位置开关', async () => {
+  const { ctx, page, errors } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const hostId = await page.evaluate(() => {
+      const spot = window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.trim().length > 1 && !b.tags?.length)
+      return spot?.id ?? ''
+    })
+    assert(hostId !== '', '前置：当前页应有一行普通正文')
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), hostId)
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('/')
+    await page.waitForSelector('.layer .layer-item', { timeout: 3000 })
+    const slashLabels = await page.locator('.layer .layer-item').allInnerTexts()
+    assert(slashLabels.some((t) => t.includes('待办项')), `斜杠菜单应有「待办项」：${JSON.stringify(slashLabels)}`)
+    await page.locator('.layer .layer-item', { hasText: '待办项' }).click()
+    await page.waitForSelector('.blk .check-box', { timeout: 3000 })
+    await page.waitForTimeout(250)
+    const first = await page.evaluate(() => {
+      const store = window.__qua.__editor.store
+      const el = document.querySelector('.blk .check-box')?.closest('.blk')
+      const id = el?.dataset.blockId ?? ''
+      const def = window.__qua.propDefs().find((d) => d.kind === 'checkbox' && d.label === '勾选')
+      const props = store.find(id)?.props ?? {}
+      return { id, defId: def?.id ?? '', own: props._ownProps ?? null }
+    })
+    assert(first.id !== '' && first.defId !== '', `待办项与内置勾选定义应建出来：${JSON.stringify(first)}`)
+    assert(Array.isArray(first.own) && first.own.includes(first.defId), `待办项应带勾选自有槽：${JSON.stringify(first)}`)
+    await page.locator(`.blk[data-block-id="${first.id}"] .check-box`).click()
+    await page.waitForTimeout(220)
+    const checked = await page.evaluate(({ id, defId }) => window.__qua.__editor.store.find(id)?.props?.[defId], first)
+    assert(checked === true, `左键勾选框应写入 true：${String(checked)}`)
+    await page.evaluate((id) => {
+      window.__qua.focusBlock(id, 0)
+      window.__qua.__editor.placeCaret(id, 9999)
+    }, first.id)
+    await page.keyboard.type('第一条')
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(250)
+    const second = await page.evaluate(({ prevId, defId }) => {
+      const store = window.__qua.__editor.store
+      const ids = window.__qua.__editor.rows().map((r) => r.block.id)
+      const nextId = ids[ids.indexOf(prevId) + 1] ?? ''
+      const props = store.find(nextId)?.props ?? {}
+      return { nextId, own: props._ownProps ?? null, checked: props[defId] === true, count: ids.length }
+    }, { prevId: first.id, defId: first.defId })
+    assert(second.nextId !== '' && Array.isArray(second.own) && second.own.includes(first.defId), `Enter 应续写一条清单项：${JSON.stringify(second)}`)
+    assert(second.checked === false, `续写的新清单项应为未勾：${JSON.stringify(second)}`)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(250)
+    const exited = await page.evaluate((id) => {
+      const store = window.__qua.__editor.store
+      const ids = window.__qua.__editor.rows().map((r) => r.block.id)
+      const props = store.find(id)?.props ?? {}
+      return { exists: ids.includes(id), count: ids.length, own: props._ownProps ?? null }
+    }, second.nextId)
+    assert(exited.exists && !(Array.isArray(exited.own) && exited.own.includes(first.defId)), `空清单项 Enter 应退出勾选形状：${JSON.stringify(exited)}`)
+    assert(exited.count === second.count, `空项退出不应多建一块：${second.count} → ${exited.count}`)
+    await page.evaluate((defId) => window.__qua.invoke('core.block/focus-block', { blockId: defId }), first.defId)
+    await page.waitForSelector('.blk-def-body [data-choice-gutter]', { timeout: 3000 })
+    assert(await page.locator('.blk-def-body [data-choice-gutter]').isChecked(), '勾选定义缺省应勾选块标后显示')
+    await page.locator('.blk-def-body [data-choice-gutter]').uncheck()
+    await page.waitForTimeout(250)
+    const panel = await page.evaluate((defId) => window.__qua.__editor.store.find(defId)?.props?._uiPosition, first.defId)
+    assert(panel === undefined, `取消勾选应摘掉 _uiPosition（缺省 panel）：${String(panel)}`)
+    await page.locator('.blk-def-body [data-choice-gutter]').check()
+    await page.waitForTimeout(250)
+    const back = await page.evaluate((defId) => window.__qua.__editor.store.find(defId)?.props?._uiPosition, first.defId)
+    assert(back === 'block-left', `重新勾选应写回 block-left：${String(back)}`)
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    await ctx.close()
+    return '斜杠插入待办项；左键勾选；Enter 续一条未勾项；空项 Enter 退出；定义页可切位置'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

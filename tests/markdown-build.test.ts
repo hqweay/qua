@@ -9,6 +9,7 @@ import { blocksOfParsed, takeoverProps } from '../src/core/markdown/build.ts'
 import { rootsNodes } from '../src/core/markdown/map.ts'
 import { encodeMdast } from '../src/core/markdown/encode.ts'
 import { blockTypeOf, mkBlock, prop } from '../src/core/model/model.ts'
+import { TODO_CHECK_PROP_ID, checklistCheckedOf, isChecklistBlock } from '../src/core/props/props.ts'
 import { mathTextOf, plainText } from '../src/core/model/runs.ts'
 import { CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
 
@@ -142,6 +143,38 @@ test('数学：行内 $…$ 成 MathRun，块级 $$…$$ 成数学块，货币�
   assert.ok(!money[0]!.content.some((r) => r.t === 'math'), '货币记号不是数学')
   const code = blocksOfParsed(parseMarkdown('`$x$`').blocks, { find })
   assert.ok(!code[0]!.content.some((r) => r.t === 'math'), '代码段里的 $ 不解析')
+})
+
+test('清单项：解析去掉记号，构造带勾选槽与值，导出写回 GFM 任务标记', () => {
+  const { blocks, unsupported } = parseMarkdown('- [ ] 待办\n- [x] **完成**')
+  assert.deepEqual(blocks.map((b) => b.checklist), [false, true])
+  assert.deepEqual(blocks.map((b) => b.inline.map((i) => (i.t === 'text' ? i.v : i.t))), [['待办'], ['完成']])
+  assert.equal(unsupported.includes('task'), false)
+  const forest = blocksOfParsed(blocks, { find })
+  assert.equal(isChecklistBlock(forest[0]!), true)
+  assert.equal(checklistCheckedOf(forest[0]!), false)
+  assert.equal(checklistCheckedOf(forest[1]!), true)
+  assert.equal(forest[1]!.props?.[TODO_CHECK_PROP_ID], true)
+  const md = encodeMdast({ type: 'root', children: rootsNodes(forest, { find, spread: false, level: 1 }) }, true)
+  assert.match(md, /\[ \] 待办/)
+  assert.match(md, /\[x\] \*\*完成\*\*/)
+  const back = blocksOfParsed(parseMarkdown(md).blocks, { find })
+  assert.deepEqual(back.map((b) => [isChecklistBlock(b), checklistCheckedOf(b), plainText(b.content)]), [
+    [true, false, '待办'],
+    [true, true, '完成'],
+  ])
+})
+
+test('接管归并：清单槽与勾选值随首块走，普通首块摘下旧清单槽', () => {
+  const { blocks } = parseMarkdown('- [x] 已勾')
+  const checked = blocksOfParsed(blocks, { find })[0]!
+  const merged = takeoverProps(mkBlock(''), checked)!
+  assert.equal(merged[TODO_CHECK_PROP_ID], true)
+  assert.deepEqual(merged._ownProps, [TODO_CHECK_PROP_ID])
+  const plain = mkBlock('普通')
+  const cleared = takeoverProps(checked, plain) ?? {}
+  assert.equal(cleared[TODO_CHECK_PROP_ID], undefined)
+  assert.equal(cleared._ownProps, undefined)
 })
 
 test('数学块导出：带定界符的源能往返成同一形状', () => {

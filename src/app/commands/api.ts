@@ -74,6 +74,8 @@ import {
   type Run,
 } from '../../core/index.ts'
 import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
+import { ensureTodoCheckInTx, todoCheckTrashed } from '../../core/kb/ensure-todo-check.ts'
+import { parsedHasChecklist } from '../../core/markdown/parsed.ts'
 import type { KbClient, Tx } from '../../core/kb/types.ts'
 import { AliasUncheckedError, UnloadedAliasError } from '../../core/kb/unsupported.ts'
 import type { App } from '../../core/infra/ports.ts'
@@ -443,6 +445,7 @@ export function apiCommands(
     }
 
     const created: ApiInsertResult['created'] = { parentCreated: false, tags: [], choices: [] }
+    const hasChecklist = parsedHasChecklist(parsed.blocks)
     const out = d.run((tx) => {
       const parentRes = resolveBlockCreate(parentRef, tx)
       created.parentCreated = parentRes.created
@@ -469,6 +472,10 @@ export function apiCommands(
         storedProps.push({ propId: plan.def.id, value })
       }
 
+      if (hasChecklist) {
+        if (todoCheckTrashed(kb.roots())) throw new ApiCommandError('invalid-state', 'checkbox property is in trash')
+        ensureTodoCheckInTx(kb.roots(), tx)
+      }
       const forest = blocksOfParsed(parsed.blocks, { find: (id) => kb.get(id) }, { paragraphStyle })
       for (const root of forest) {
         const props = { ...(root.props ?? {}) }

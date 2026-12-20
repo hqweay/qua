@@ -28,6 +28,7 @@ import {
 } from '../model/model.ts'
 import { mkViewId } from '../views/view.ts'
 import { uuidv7Hex } from '../model/ids.ts'
+import { OWN_PROPS_PROP, TODO_CHECK_PROP_ID, setChecklistState } from '../props/props.ts'
 import type { ParsedBlock, ParsedInline } from './parse.ts'
 
 export interface ParsedBuildDeps {
@@ -161,6 +162,7 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps, opts?: ParsedBuildOpt
   const b = mkBlock(runsOf(node.inline, deps))
   if (node.kind === 'divider') setBlockType(b, DIVIDER_TYPE)
   else setBlockType(b, DEFAULT_BLOCK_TYPE)
+  if (node.checklist !== undefined) setChecklistState(b, node.checklist)
   // 行样式只在正文块上有意义：ul 是缺省（不落键），p／ol／h 显式写（段落档 outline 时 p 不落）；
   // 有序列表的起始数只写在第一项（一组一个起始数）。
   if (node.style !== undefined && node.style !== 'ul' && !(opts?.paragraphStyle === 'outline' && node.style === 'p')) {
@@ -201,7 +203,24 @@ export function takeoverProps(target: Block, first: Block): Record<string, unkno
     if (first.props?.[k] !== undefined) props[k] = first.props[k]
     else delete props[k]
   }
+  // 清单项的内置勾选槽与值随首块接管；普通块接管时一并摘掉目标旧槽，避免留下方框。
+  const own = Array.isArray(props[OWN_PROPS_PROP]) ? [...(props[OWN_PROPS_PROP] as string[])] : []
+  const nextOwn = own.filter((id) => id !== TODO_CHECK_PROP_ID)
+  if (isChecklistOwn(first.props)) {
+    nextOwn.push(TODO_CHECK_PROP_ID)
+    if (first.props?.[TODO_CHECK_PROP_ID] === true) props[TODO_CHECK_PROP_ID] = true
+    else delete props[TODO_CHECK_PROP_ID]
+  } else {
+    delete props[TODO_CHECK_PROP_ID]
+  }
+  if (nextOwn.length > 0) props[OWN_PROPS_PROP] = nextOwn
+  else delete props[OWN_PROPS_PROP]
   return Object.keys(props).length > 0 ? props : undefined
+}
+
+function isChecklistOwn(props: Readonly<Record<string, unknown>> | undefined): boolean {
+  const own = props?.[OWN_PROPS_PROP]
+  return (Array.isArray(own) && own.includes(TODO_CHECK_PROP_ID)) || props?.[TODO_CHECK_PROP_ID] !== undefined
 }
 
 /** 整段解析结果 → 森林（根序即解析序；子的插入与落点归调用方的一笔事务） */
