@@ -378,7 +378,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       { el, key: `tag-fields:${hostId}:${tagId}` },
       () => {
         clearOpenTagFields(hostId, tagId)
-        // 锚点可能是 chip 上的三角，也可能是折叠列表的计数徽章：两处一起复位
+        // 同款三角可能随重画/镜像/嵌入出现多枚：一起复位
         el.setAttribute('aria-expanded', 'false')
         document
           .querySelectorAll<HTMLElement>(`[data-tag-fields-for="${hostId}"][data-tag-fields-tag="${tagId}"]`)
@@ -416,12 +416,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    * 这三件事在界面上必须是**三个不同的词**；用一个「移除标签」同时兜住，
    * 用户会以为删字摘了标签（模型里没有），或者摘了归属却发现正文里还留着。
    */
-  const handleAtomMenu = (
-    hit: AtomMenuHit,
-    el: HTMLElement,
-    rect: DOMRect,
-    opts?: { onPick?: () => void },
-  ): void => {
+  const handleAtomMenu = (hit: AtomMenuHit, el: HTMLElement, rect: DOMRect): void => {
     const host = findInForest(deps.getWs().blocks, hit.blockId)
     const writable = host !== undefined && canRewriteContent(host)
     // 摘归属只写 props（`_tags`），与正文可写是两件事：判据跟 handler 同源
@@ -440,7 +435,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       /**
        * chip ＝ 归属。本支四行全由身份决定出现：打开/复制（含带值）看 `target` 在场，
        * 摘归属两档看 `canRemoveTag`（与 handler 同源的 `hasTag`）。值况（有没有可带/
-       * 可清的值）只在命令执行与 onPick 预览里现算，建行不预检——预检就是第二份
+       * 可清的值）只在命令执行时现算，建行不预检——预检就是第二份
        * 实现，两份还会漂移（日志块那次两行整段消失即此）。
        */
       const tagId = hit.tagId
@@ -680,8 +675,6 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       title: t('menu.title.atom'),
       extraRows: rows,
       onPick: (row) => {
-        // 调用方可能需要随动作收掉自己的浮层（如折叠列表：动作会改写其内容，静态列表会过期）
-        opts?.onPick?.()
         if (row.id === ATOM_ROW_EDIT_ANCHOR) {
           if (run?.t !== 'ref') return
           // 同一个详情浮层的锚文本行，但焦点直接落进去并全选：用户是来改名字的

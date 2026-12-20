@@ -655,9 +655,7 @@ export function setupFind(deps: FindDeps): FindController {
         return
       }
       if (n.nodeType !== Node.ELEMENT_NODE) return
-      const el = n as HTMLElement
-      if (el.classList.contains('tag-chip-caret')) return
-      for (const child of Array.from(el.childNodes)) walk(child)
+      for (const child of Array.from(n.childNodes)) walk(child)
     }
     for (const child of Array.from(root.childNodes)) walk(child)
     return nodes

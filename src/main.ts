@@ -7600,7 +7600,7 @@ document.addEventListener(
   (e) => {
     /**
      * **浮层里的内容自己分派**（这一层只服务「没有事件表的投影面」）。
-     * 从浮层（如标签折叠列表）里点到的字段三角，由浮层自己的处理器算账：
+     * 从浮层里点到的字段三角，由浮层自己的处理器算账：
      * 这里先认走会把卡锚在**即将被摘掉的节点**上——卡开了立刻又收（实测）。
      */
     if (e.target instanceof Element && e.target.closest('.popover')) return
