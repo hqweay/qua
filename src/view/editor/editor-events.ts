@@ -643,9 +643,22 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * 容器，编辑器随即按模型旧选区把光标投回正文（甚至叫出大标题下隐藏的根描述行，
    * 行高一变就是布局抖动）。压在默认上：岛内控件（输入框、按钮、嵌套编辑宿主、
    * 可拖件）照常拿焦点；其余区域的点击不改变焦点，也不延时补。
+   *
+   * 只压**不可划选的 chrome**（`user-select: none`）：可划选的岛内容（反链、查询结果、
+   * 卡片正文、代码投影等）保持原生 mousedown，拖选复制不受影响；chrome 请用
+   * `user-select: none` 声明自己的边界（仓库既有口径，属性管理档照此标）。
    */
   const ISLAND_CONTROL_SELECTOR =
     'input, textarea, select, button, a[href], summary, [contenteditable]:not([contenteditable="false"]), [tabindex], [draggable="true"], [data-drag-for]'
+  const islandChromeAt = (target: Element, island: Element): boolean => {
+    for (let el: Element | null = target; el && island.contains(el); el = el.parentElement) {
+      const style = getComputedStyle(el)
+      const select = (style.getPropertyValue('user-select') || style.getPropertyValue('-webkit-user-select')).trim()
+      if (select === 'none') return true
+      if (select === 'text' || select === 'all' || select === 'contain') return false
+    }
+    return false
+  }
   on(
     c,
     'mousedown',
@@ -657,6 +670,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       if (!island || island === c.closest(`[${EDIT_ISLAND_ATTR}]`)) return
       const control = target.closest(ISLAND_CONTROL_SELECTOR)
       if (control && island.contains(control)) return
+      if (!islandChromeAt(target, island)) return
       e.preventDefault()
     },
     { foreignOk: true },

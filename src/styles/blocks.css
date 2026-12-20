@@ -3547,6 +3547,17 @@
   /* 与 `PROP_LINE_H` 里的 gap 同源：属性行与正文行之间的缝 */
   row-gap: var(--ui-gap-1);
 }
+/* 属性管理档与属性行是 chrome：不可划选，点空白不把外层正文焦点抢回去（见 editor-events 岛界） */
+.blk-props-manage,
+.blk-props-line {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.blk-props-manage input,
+.blk-props-manage textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
 /*
  * **块下属性行**：有值、且没画成块标后图标的属性（`select`/`checkbox` 有图标就不重复）。
  *

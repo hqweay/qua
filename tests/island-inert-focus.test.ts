@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs'
 
 const src = readFileSync(new URL('../src/view/editor/editor-events.ts', import.meta.url), 'utf8')
 
-test('编辑岛惰性面点击压 mousedown 默认，不延时补也不误伤岛内控件', () => {
+test('编辑岛惰性面点击压 mousedown 默认，不延时补也不误伤岛内控件与可选内容', () => {
   assert.match(src, /const ISLAND_CONTROL_SELECTOR =[\s\S]{0,300}input, textarea, select, button, a\[href\], summary, \[contenteditable\]:not\(\[contenteditable="false"\]\)/, '控件白名单：表单控件、链接、嵌套编辑宿主与可拖件')
   assert.match(
     src,
@@ -23,12 +23,23 @@ test('编辑岛惰性面点击压 mousedown 默认，不延时补也不误伤岛
   )
   assert.match(
     src,
-    /const control = target\.closest\(ISLAND_CONTROL_SELECTOR\)\s*\n\s*if \(control && island\.contains\(control\)\) return\s*\n\s*e\.preventDefault\(\)/,
-    '控件只在岛内含才算（外层 #editor 的 contenteditable 不算），其余压默认',
+    /const control = target\.closest\(ISLAND_CONTROL_SELECTOR\)\s*\n\s*if \(control && island\.contains\(control\)\) return\s*\n\s*if \(!islandChromeAt\(target, island\)\) return\s*\n\s*e\.preventDefault\(\)/,
+    '控件只在岛内含才算（外层 #editor 的 contenteditable 不算）；可划选内容不压默认，只有 chrome 才压',
+  )
+  assert.match(
+    src,
+    /const style = getComputedStyle\(el\)\s*\n\s*const select = \(style\.getPropertyValue\('user-select'\) \|\| style\.getPropertyValue\('-webkit-user-select'\)\)\.trim\(\)\s*\n\s*if \(select === 'none'\) return true\s*\n\s*if \(select === 'text' \|\| select === 'all' \|\| select === 'contain'\) return false/,
+    'chrome 判据走已声明的 user-select（none 才压，text 立即放行）',
   )
   assert.doesNotMatch(
     src.slice(src.indexOf('ISLAND_CONTROL_SELECTOR'), src.indexOf('/* ── 选区')),
     /setTimeout|queueMicrotask/,
     '不能靠延时补来掩盖焦点被抢',
   )
+})
+
+test('属性管理档与属性行标成不可选 chrome，输入框/文本域保留可选', () => {
+  const css = readFileSync(new URL('../src/styles/blocks.css', import.meta.url), 'utf8')
+  assert.match(css, /\.blk-props-manage,\s*\n\.blk-props-line \{\s*\n\s*user-select: none;/, '属性 chrome 必须声明 user-select:none，否则惰性面压默认会误伤可选内容')
+  assert.match(css, /\.blk-props-manage input,\s*\n\.blk-props-manage textarea \{\s*\n\s*user-select: text;/, '输入框/文本域要保留文本选择')
 })
