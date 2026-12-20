@@ -132,6 +132,12 @@ import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './
 import { DECL_BY_NAME } from './core/commands/decls.ts'
 import { capabilitySources } from './core/commands/capabilities.ts'
 import { aiRecipeLabel, rawVariablesIn, resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
+import {
+  normalizeQuotaSnapshot,
+  type QuotaSnapshot,
+  type QuotaUnavailableCode,
+  type QuotaUnavailableReason,
+} from './core/ai/quota.ts'
 import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from './core/ai/step-current.ts'
 import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { openAiTextPending } from './ui/overlay/ai-text.ts'
@@ -2208,6 +2214,20 @@ function syncAiWebConfig(): void {
   LIBRARY_BRIDGE?.aiWebConfig?.(prefs().ai.web)
 }
 
+function quotaFallback(
+  checkedAt: string,
+  reason: QuotaUnavailableReason,
+  code: QuotaUnavailableCode,
+): QuotaSnapshot {
+  return (
+    normalizeQuotaSnapshot({ checkedAt, windows: [], unavailable: { reason, code } }) ?? {
+      checkedAt,
+      windows: [],
+      unavailable: { reason, code },
+    }
+  )
+}
+
 const aiConfigBase = (): AiConfigDeps => ({
   ai: () => prefs().ai,
   saveAi: (next) => {
@@ -2320,6 +2340,25 @@ const aiConfigBase = (): AiConfigDeps => ({
    */
   available: () => LIBRARY_BRIDGE?.aiProbe !== undefined,
   agentsSupported: () => LIBRARY_BRIDGE?.aiAgentsDetect !== undefined,
+  readQuota: async (cfg) => {
+    const nowIso = () => new Date().toISOString()
+    if (cfg.agent === undefined) {
+      return quotaFallback(nowIso(), 'unsupported', 'http-provider')
+    }
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.aiQuotaRead) {
+      return quotaFallback(nowIso(), 'unsupported', 'no-bridge')
+    }
+    const command = prefs().ai.cliAgents?.[cfg.agent]?.command?.trim()
+    const raw = await bridge
+      .aiQuotaRead({
+        configId: cfg.id,
+        agent: cfg.agent,
+        ...(command ? { command } : {}),
+      })
+      .catch(() => null)
+    return normalizeQuotaSnapshot(raw) ?? quotaFallback(nowIso(), 'probeFailed', 'unexpected')
+  },
   detectAgents: async (overrides, options) => {
     const bridge = LIBRARY_BRIDGE
     if (!bridge?.aiAgentsDetect) return []

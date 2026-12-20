@@ -82,6 +82,7 @@ import { createThemePluginStore } from './theme-plugins.ts'
 import { createBackgroundResident, residentTrayMenuTemplate } from './background-resident.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, readSecretForMain, setSecret as aiSetSecret } from './ai/service.ts'
+import { readQuota as readAiQuota } from './ai/quota.ts'
 import { scanLocalAgentSkills } from './ai/skills.ts'
 import { createWebToolkit, probeMcpServer, type WebToolkit } from './ai/web.ts'
 import { normalizeWebPrefs, type AiWebPrefs } from '../src/core/ai/web.ts'
@@ -1257,6 +1258,24 @@ ipcMain.handle('qua:ai/attachment-read-path', (_e, rawPath: unknown) => {
     }
   } catch {
     return { ok: false, error: 'unreadable', name }
+  }
+})
+
+ipcMain.handle('qua:ai/quota/read', async (_e, raw: unknown) => {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  if (!r || typeof r.configId !== 'string' || r.configId.length > 256) {
+    return { checkedAt: new Date().toISOString(), windows: [], unavailable: { reason: 'probeFailed', code: 'unexpected' } }
+  }
+  const agent = typeof r.agent === 'string' ? (isCliAgentId(r.agent) ? r.agent : 'unsupported') : undefined
+  const command = typeof r.command === 'string' ? r.command : undefined
+  try {
+    return await readAiQuota({ ops: createAgentHostOps(), http: http.fetch, now: Date.now }, {
+      configId: r.configId,
+      ...(agent !== undefined ? { agent } : {}),
+      ...(command !== undefined ? { command } : {}),
+    })
+  } catch {
+    return { checkedAt: new Date().toISOString(), windows: [], unavailable: { reason: 'probeFailed', code: 'unexpected' } }
   }
 })
 

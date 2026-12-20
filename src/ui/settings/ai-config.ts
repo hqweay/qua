@@ -19,13 +19,16 @@
  */
 import '../../styles/ai-providers.css'
 import '../../styles/ai-agents.css'
+import '../../styles/ai-quota.css'
 import {
   GLOBAL_SYSTEM_PROMPT_MAX_CHARS,
   isAiConfigEnabled,
   normalizeGlobalSystemPrompt,
+  type AiConfig,
   type AiModelPick,
   type AiPrefs,
 } from '../../core/ai/config.ts'
+import type { QuotaSnapshot } from '../../core/ai/quota.ts'
 import { toggleFavoriteModel } from '../../core/ai/assistant.ts'
 import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, enabledAiRecipes, renderAiRecipePrompt, unknownRawVariables, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
@@ -39,6 +42,7 @@ import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { Row } from '../overlay/layers.ts'
 import { AiProvidersView, configTitle, type AiProviderDeps } from './ai-providers.ts'
 import { AiAgentsView, type AiAgentsBridge } from './ai-agents.ts'
+import { AiQuotaView } from './ai-quota.ts'
 import {
   AiMcpView,
   AiSkillsView,
@@ -119,6 +123,8 @@ export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge {
   /** 设备侧的问模型确认档（不进库） */
   aiAuthMode: () => AiAuthMode
   saveAiAuthMode: (next: AiAuthMode) => void
+  /** 读取一条模型配置的实际额度（装配层走主进程；web 宿主回落为不支持） */
+  readQuota?: (cfg: AiConfig) => Promise<QuotaSnapshot>
   /** Agent Skills / 外部 MCP / 网页工具三页的桥（装配层给） */
   skills?: () => AgentSkillsSnapshot
   refreshSkills?: () => Promise<AgentSkillsSnapshot | void>
@@ -127,11 +133,12 @@ export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge {
   webTest?: (cfg: AiWebPrefs, query: string) => Promise<WebSearchOutcome>
 }
 
-type AiTab = 'providers' | 'agents' | 'model' | 'recipes' | 'skills' | 'mcp' | 'web'
+type AiTab = 'providers' | 'agents' | 'quota' | 'model' | 'recipes' | 'skills' | 'mcp' | 'web'
 
 const AI_TABS: readonly { tab: AiTab; label: MsgId; icon: IconName }[] = [
   { tab: 'providers', label: 'ui.ai.tab.providers', icon: 'plug' },
   { tab: 'agents', label: 'ui.ai.tab.agents', icon: 'bot' },
+  { tab: 'quota', label: 'ui.ai.tab.quota', icon: 'gauge' },
   { tab: 'model', label: 'ui.ai.tab.model', icon: 'cpu' },
   { tab: 'recipes', label: 'ui.ai.tab.recipes', icon: 'wand-sparkles' },
   { tab: 'skills', label: 'ui.ai.tab.skills', icon: 'book-open' },
@@ -144,6 +151,7 @@ export class AiConfigPanel {
   private readonly deps: AiConfigDeps
   private readonly providers: AiProvidersView
   private readonly agents: AiAgentsView
+  private readonly quota: AiQuotaView
   private readonly skillsView: AiSkillsView
   private readonly mcpView: AiMcpView
   private readonly webView: AiWebView
@@ -161,6 +169,7 @@ export class AiConfigPanel {
     this.deps = deps
     this.providers = new AiProvidersView(deps)
     this.agents = new AiAgentsView(deps)
+    this.quota = new AiQuotaView(deps)
     const capDeps = deps as AiConfigDeps & AiCapabilitiesDeps
     this.skillsView = new AiSkillsView(capDeps)
     this.mcpView = new AiMcpView(capDeps)
@@ -194,6 +203,7 @@ export class AiConfigPanel {
     this.closeModelPicker()
     this.providers.dispose()
     this.agents.dispose()
+    this.quota.dispose()
     this.skillsView.dispose()
     this.mcpView.dispose()
     this.webView.dispose()
@@ -306,6 +316,17 @@ export class AiConfigPanel {
         sec.append(host)
         this.bodyEl.replaceChildren(sec)
         this.agents.mount(host)
+        break
+      }
+      case 'quota': {
+        const sec = document.createElement('section')
+        sec.className = 'settings-sec ai-quota-sec'
+        sec.dataset.settings = 'ai-quota'
+        const host = document.createElement('div')
+        host.className = 'ai-quota-host'
+        sec.append(host)
+        this.bodyEl.replaceChildren(sec)
+        this.quota.mount(host)
         break
       }
       case 'skills': {
