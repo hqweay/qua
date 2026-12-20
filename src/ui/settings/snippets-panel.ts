@@ -32,12 +32,16 @@ import {
   type SnippetType,
 } from '../../core/snippets/snippet.ts'
 import { formatSnippetContent } from '../../core/snippets/format.ts'
-import type { SnippetApi, SnippetSnapshot, SnippetView } from '../../core/snippets/api.ts'
+import { GIST_NEW_URL, parseGistId, parseGistResponse, type GistImportPreview } from '../../core/snippets/gist.ts'
+import { createSnippetsZip, parseSnippetsZip, SNIPPETS_ZIP_MAX } from '../../core/snippets/archive.ts'
+import type { SnippetApi, SnippetImportMode, SnippetSnapshot, SnippetView } from '../../core/snippets/api.ts'
 import { codeHighlightStyle } from '../../view/editor/code-highlight.ts'
 
 export interface SnippetsPanelDeps {
   snippets: SnippetApi
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
+  /** 桌面壳的固定 GitHub Gist 读取通道；web 无此格（CSP 禁止外网） */
+  gistFetch?: (id: string) => Promise<unknown>
 }
 
 interface EditState {
@@ -119,6 +123,7 @@ export class SnippetsPanel {
   readonly root: HTMLElement
   private readonly api: SnippetApi
   private readonly toast: SnippetsPanelDeps['toast']
+  private readonly gistFetch: SnippetsPanelDeps['gistFetch']
   private readonly unsubscribe: () => void
   private activeType: SnippetType = 'css'
   private query = ''
@@ -133,6 +138,8 @@ export class SnippetsPanel {
   private readonly groupAddBtn: HTMLButtonElement
   private readonly sortButtons = new Map<SnippetSortMode, HTMLButtonElement>()
   private readonly importInput: HTMLInputElement
+  private readonly importOverwrite: HTMLInputElement
+  private readonly restoreBackupBtn: HTMLButtonElement
   private readonly searchInput: HTMLInputElement
   private readonly listEl: HTMLElement
   private readonly editorEl: HTMLElement
@@ -151,10 +158,14 @@ export class SnippetsPanel {
 
   private readonly gistPanel: HTMLElement
   private gistMode: 'import' | 'publish' | null = null
+  private gistPreview: GistImportPreview | null = null
+  private gistVisibility: 'public' | 'secret' | null = null
+  private gistBusy = false
 
   constructor(deps: SnippetsPanelDeps) {
     this.api = deps.snippets
     this.toast = deps.toast
+    this.gistFetch = deps.gistFetch
     this.root = document.createElement('section')
     this.root.className = 'settings-sec settings-snippets'
     this.root.dataset.settings = 'snippets'
@@ -191,7 +202,7 @@ export class SnippetsPanel {
     this.groupAddBtn.addEventListener('click', () => this.addGroup())
     this.importInput = document.createElement('input')
     this.importInput.type = 'file'
-    this.importInput.accept = '.json,application/json'
+    this.importInput.accept = '.json,.zip,application/json,application/zip'
     this.importInput.hidden = true
     this.importInput.dataset.snippetsImportFile = ''
     this.importInput.addEventListener('change', () => void this.onImportFile())
@@ -201,13 +212,44 @@ export class SnippetsPanel {
     importBtn.dataset.snippetsImport = ''
     importBtn.textContent = t('ui.snippets.import')
     importBtn.addEventListener('click', () => this.importInput.click())
+    const overwriteLabel = document.createElement('label')
+    overwriteLabel.className = 'settings-toggle snippets-import-overwrite'
+    this.importOverwrite = document.createElement('input')
+    this.importOverwrite.type = 'checkbox'
+    this.importOverwrite.dataset.snippetsImportOverwrite = ''
+    const overwriteText = document.createElement('span')
+    overwriteText.textContent = t('ui.snippets.importOverwrite')
+    overwriteLabel.append(this.importOverwrite, overwriteText)
     const exportBtn = document.createElement('button')
     exportBtn.type = 'button'
     exportBtn.className = 'ui-btn'
     exportBtn.dataset.snippetsExport = ''
     exportBtn.textContent = t('ui.snippets.export')
     exportBtn.addEventListener('click', () => this.onExport())
-    actions.append(this.newBtn, this.groupAddBtn, this.importInput, importBtn, exportBtn)
+    const exportZipBtn = document.createElement('button')
+    exportZipBtn.type = 'button'
+    exportZipBtn.className = 'ui-btn'
+    exportZipBtn.dataset.snippetsExportZip = ''
+    exportZipBtn.textContent = t('ui.snippets.exportZip')
+    exportZipBtn.addEventListener('click', () => this.onExportZip())
+    this.restoreBackupBtn = document.createElement('button')
+    this.restoreBackupBtn.type = 'button'
+    this.restoreBackupBtn.className = 'ui-btn'
+    this.restoreBackupBtn.dataset.snippetsRestoreBackup = ''
+    this.restoreBackupBtn.hidden = true
+    this.restoreBackupBtn.addEventListener('click', () => {
+      if (this.api.restoreBackup(0)) this.toast?.(t('ui.snippets.backupRestored'), 'ok')
+    })
+    actions.append(
+      this.newBtn,
+      this.groupAddBtn,
+      this.importInput,
+      importBtn,
+      overwriteLabel,
+      exportBtn,
+      exportZipBtn,
+      this.restoreBackupBtn,
+    )
     toolbar.append(tabs, toggles, actions)
 
     const sortBar = document.createElement('div')
@@ -392,6 +434,8 @@ export class SnippetsPanel {
       b.setAttribute('aria-pressed', String(snap.sort === mode))
     }
     this.newBtn.textContent = t(this.activeType === 'css' ? 'ui.snippets.newCss' : 'ui.snippets.newJs')
+    this.restoreBackupBtn.hidden = snap.backupCount === 0
+    this.restoreBackupBtn.textContent = t('ui.snippets.restoreBackup', { count: String(snap.backupCount) })
   }
 
   private addGroup(): void {
@@ -1048,6 +1092,28 @@ export class SnippetsPanel {
     const file = this.importInput.files?.[0]
     this.importInput.value = ''
     if (!file) return
+    const overwrite = this.importOverwrite.checked
+    const mode: SnippetImportMode = overwrite ? 'overwrite' : 'merge'
+    const lower = file.name.toLowerCase()
+    if (lower.endsWith('.zip') || file.type === 'application/zip' || file.type === 'application/x-zip-compressed') {
+      if (file.size > SNIPPETS_ZIP_MAX) {
+        this.toast?.(`${t('ui.snippets.importFailed')}: ${snippetIssueText({ code: 'zip-size', detail: String(file.size) })}`, 'warn')
+        return
+      }
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        const parsed = await parseSnippetsZip(bytes)
+        if (!parsed.ok) {
+          this.toast?.(`${t('ui.snippets.importFailed')}: ${parsed.issues.map(snippetIssueText).join(' / ')}`, 'warn')
+          return
+        }
+        const r = this.api.importBundle(serializeSnippetsBundle(parsed.snippets), mode, { revokeTrust: true })
+        this.reportImport(r)
+      } catch {
+        this.toast?.(t('ui.snippets.importFailed'), 'warn')
+      }
+      return
+    }
     let text = ''
     try {
       text = await file.text()
@@ -1055,7 +1121,10 @@ export class SnippetsPanel {
       this.toast?.(t('ui.snippets.importFailed'), 'warn')
       return
     }
-    const r = this.api.importBundle(text, 'merge')
+    this.reportImport(this.api.importBundle(text, mode, { revokeTrust: true }))
+  }
+
+  private reportImport(r: ReturnType<SnippetApi['importBundle']>): void {
     if (!r.ok) {
       this.toast?.(
         `${t('ui.snippets.importFailed')}: ${(r.issues ?? []).map(snippetIssueText).join(' / ')}`,
@@ -1063,19 +1132,31 @@ export class SnippetsPanel {
       )
       return
     }
-    this.toast?.(
-      t('ui.snippets.imported', { added: String(r.added ?? 0), updated: String(r.updated ?? 0) }),
-      'ok',
-    )
+    const base = t('ui.snippets.imported', { added: String(r.added ?? 0), updated: String(r.updated ?? 0) })
+    this.toast?.(r.backup ? `${base} · ${t('ui.snippets.backupNotice')}` : base, 'ok')
   }
 
   private onExport(): void {
     const text = this.api.exportBundle()
-    const blob = new Blob([text], { type: 'application/json' })
+    this.download(new Blob([text], { type: 'application/json' }), 'qua-snippets.json')
+  }
+
+  private onExportZip(): void {
+    try {
+      const bytes = createSnippetsZip(this.api.snapshot().snippets)
+      const copy = new Uint8Array(bytes.byteLength)
+      copy.set(bytes)
+      this.download(new Blob([copy], { type: 'application/zip' }), 'qua-snippets.zip')
+    } catch {
+      this.toast?.(t('ui.snippets.exportZipFailed'), 'warn')
+    }
+  }
+
+  private download(blob: Blob, filename: string): void {
     const url = createBlobUrl(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'qua-snippets.json'
+    a.download = filename
     a.click()
     setTimeout(() => revokeBlobUrl(url), 0)
   }
@@ -1241,84 +1322,316 @@ export class SnippetsPanel {
     this.folderStopBtn.hidden = !watching
   }
 
-  /* ------------------------------------------------------------ Gist（仅入口，不联网） */
+  /* ------------------------------------------------------------ Gist */
 
   private showGist(mode: 'import' | 'publish'): void {
     if (this.gistMode === mode) {
       this.gistMode = null
+      this.gistPreview = null
+      this.gistVisibility = null
       this.gistPanel.replaceChildren()
       return
     }
     this.gistMode = mode
+    this.gistPreview = null
+    this.gistVisibility = null
     this.gistPanel.replaceChildren()
+    if (mode === 'import') this.renderGistImport()
+    else this.renderGistPublish()
+  }
+
+  private renderGistImport(): void {
     const hint = document.createElement('p')
     hint.className = 'settings-hint'
-    if (mode === 'import') {
-      hint.textContent = t('ui.snippets.gistImportHint')
-      const input = document.createElement('textarea')
-      input.className = 'ui-field snippets-gist-text'
-      input.rows = 6
-      input.dataset.snippetsGistInput = ''
-      input.placeholder = '{ "kind": "qua-snippets", ... }'
-      const confirm = document.createElement('button')
-      confirm.type = 'button'
-      confirm.className = 'ui-btn snippets-save'
-      confirm.dataset.snippetsGistImportRun = ''
-      confirm.textContent = t('ui.snippets.gistImportConfirm')
-      confirm.addEventListener('click', () => {
-        if (input.value.trim() === '') {
-          this.toast?.(t('ui.snippets.gistEmpty'), 'warn')
+    hint.textContent = t('ui.snippets.gistImportHint')
+    const row = document.createElement('div')
+    row.className = 'snippets-gist-row'
+    const input = document.createElement('input')
+    input.className = 'ui-field'
+    input.type = 'text'
+    input.dataset.snippetsGistUrl = ''
+    input.placeholder = t('ui.snippets.gistUrlPlaceholder')
+    input.setAttribute('aria-label', t('ui.snippets.gistUrlPlaceholder'))
+    const fetchBtn = document.createElement('button')
+    fetchBtn.type = 'button'
+    fetchBtn.className = 'ui-btn'
+    fetchBtn.dataset.snippetsGistFetch = ''
+    fetchBtn.textContent = t('ui.snippets.gistFetch')
+    row.append(input, fetchBtn)
+    const status = document.createElement('p')
+    status.className = 'settings-hint'
+    status.dataset.snippetsGistStatus = ''
+    const previewEl = document.createElement('div')
+    previewEl.className = 'snippets-gist-preview-box'
+    previewEl.dataset.snippetsGistPreview = ''
+    const confirm = document.createElement('button')
+    confirm.type = 'button'
+    confirm.className = 'ui-btn snippets-save'
+    confirm.dataset.snippetsGistImportConfirm = ''
+    confirm.textContent = t('ui.snippets.gistImportConfirm')
+    confirm.disabled = true
+
+    const showError = (text: string): void => {
+      status.dataset.bad = '1'
+      status.textContent = text
+      previewEl.replaceChildren()
+      confirm.disabled = true
+      this.gistPreview = null
+    }
+
+    const fetchNow = async (): Promise<void> => {
+      const gistId = parseGistId(input.value)
+      if (gistId === null) {
+        showError(t('ui.snippets.gistInvalidId'))
+        return
+      }
+      if (!this.gistFetch) {
+        showError(t('ui.snippets.gistUnsupported'))
+        return
+      }
+      if (this.gistBusy) return
+      this.gistBusy = true
+      fetchBtn.disabled = true
+      delete status.dataset.bad
+      status.textContent = t('ui.snippets.gistFetching')
+      try {
+        const raw = await this.gistFetch(gistId)
+        const result = gistFetchOutcome(raw)
+        if (!result.ok) {
+          const keys: Record<string, MsgId> = {
+            'bad-id': 'ui.snippets.gistInvalidId',
+            'not-found': 'ui.snippets.gistNotFound',
+            'rate-limit': 'ui.snippets.gistRateLimit',
+            'too-large': 'ui.snippets.gistTooLarge',
+            timeout: 'ui.snippets.gistTimeout',
+            network: 'ui.snippets.gistNetwork',
+            server: 'ui.snippets.gistServer',
+            unsupported: 'ui.snippets.gistUnsupported',
+          }
+          showError(t(keys[result.code] ?? 'ui.snippets.gistNetwork'))
           return
         }
-        const r = this.api.importBundle(input.value, 'merge')
-        if (!r.ok) {
-          this.toast?.(`${t('ui.snippets.importFailed')}: ${(r.issues ?? []).map(snippetIssueText).join(' / ')}`, 'warn')
+        const parsed = parseGistResponse(result.text, gistId, this.api.snapshot().snippets)
+        if (!parsed.ok) {
+          showError(`${t('ui.snippets.gistParseFailed')}: ${parsed.issues.map(snippetIssueText).join(' / ')}`)
           return
         }
-        this.toast?.(t('ui.snippets.imported', { added: String(r.added ?? 0), updated: String(r.updated ?? 0) }), 'ok')
-        input.value = ''
-      })
-      this.gistPanel.append(hint, input, confirm)
-    } else {
-      hint.textContent = t('ui.snippets.gistPublishHint')
-      const label = document.createElement('label')
-      label.className = 'settings-toggle snippets-gist-confirm'
-      const box = document.createElement('input')
-      box.type = 'checkbox'
-      box.dataset.snippetsGistConfirm = ''
-      const text = document.createElement('span')
-      text.textContent = t('ui.snippets.gistConfirm')
-      label.append(box, text)
-      const output = document.createElement('textarea')
-      output.className = 'ui-field snippets-gist-text'
-      output.rows = 6
-      output.readOnly = true
-      output.dataset.snippetsGistOutput = ''
-      const copy = document.createElement('button')
-      copy.type = 'button'
-      copy.className = 'ui-btn snippets-save'
-      copy.dataset.snippetsGistCopy = ''
-      copy.textContent = t('ui.snippets.gistCopy')
-      copy.disabled = true
-      box.addEventListener('change', () => {
-        copy.disabled = !box.checked
-        if (box.checked) output.value = this.api.exportBundle()
-      })
-      copy.addEventListener('click', () => {
-        if (!box.checked) return
-        const textValue = this.api.exportBundle()
-        output.value = textValue
-        const finish = (ok: boolean): void => {
-          this.toast?.(t(ok ? 'ui.snippets.gistCopied' : 'ui.snippets.gistCopyFailed'), ok ? 'ok' : 'warn')
-        }
-        const clip = navigator.clipboard
-        if (clip && typeof clip.writeText === 'function') {
-          void clip.writeText(textValue).then(() => finish(true), () => finish(false))
-        } else {
-          finish(false)
-        }
-      })
-      this.gistPanel.append(hint, label, output, copy)
+        this.gistPreview = parsed.preview
+        delete status.dataset.bad
+        status.textContent = t('ui.snippets.gistFetched', { count: String(parsed.preview.items.length) })
+        this.paintGistPreview(previewEl, parsed.preview)
+        confirm.disabled = parsed.preview.items.length === 0
+      } catch {
+        showError(t('ui.snippets.gistNetwork'))
+      } finally {
+        this.gistBusy = false
+        fetchBtn.disabled = false
+      }
+    }
+    fetchBtn.addEventListener('click', () => void fetchNow())
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        void fetchNow()
+      }
+    })
+    confirm.addEventListener('click', () => {
+      const preview = this.gistPreview
+      if (!preview || preview.items.length === 0) return
+      const r = this.api.importBundle(serializeSnippetsBundle(preview.snippets), 'merge', { revokeTrust: true })
+      if (!r.ok) {
+        showError(`${t('ui.snippets.importFailed')}: ${(r.issues ?? []).map(snippetIssueText).join(' / ')}`)
+        return
+      }
+      this.toast?.(
+        `${t('ui.snippets.imported', { added: String(r.added ?? 0), updated: String(r.updated ?? 0) })} · ${t('ui.snippets.gistJsUntrusted')}`,
+        'ok',
+      )
+      this.gistPreview = null
+      previewEl.replaceChildren()
+      confirm.disabled = true
+      status.textContent = t('ui.snippets.gistImported')
+    })
+    this.gistPanel.append(hint, row, status, previewEl, confirm)
+  }
+
+  private paintGistPreview(host: HTMLElement, preview: GistImportPreview): void {
+    host.replaceChildren()
+    const summary = document.createElement('p')
+    summary.className = 'settings-hint'
+    const bits = [t('ui.snippets.gistPreviewSummary', {
+      count: String(preview.items.length),
+      skipped: String(preview.skipped.length),
+    })]
+    if (preview.description !== '') bits.push(preview.description)
+    if (preview.public !== undefined) bits.push(t(preview.public ? 'ui.snippets.gistPublic' : 'ui.snippets.gistSecret'))
+    summary.textContent = bits.join(' · ')
+    host.append(summary)
+    for (const item of preview.items) {
+      const row = document.createElement('div')
+      row.className = 'snippets-gist-item'
+      row.dataset.gistItemId = item.id
+      const head = document.createElement('div')
+      head.className = 'snippets-badges'
+      const badge = document.createElement('span')
+      badge.className = 'snippets-badge'
+      badge.textContent = t(item.action === 'update' ? 'ui.snippets.gistActionUpdate' : 'ui.snippets.gistActionNew')
+      const typeBadge = document.createElement('span')
+      typeBadge.className = 'snippets-badge'
+      typeBadge.textContent = item.type.toUpperCase()
+      const name = document.createElement('span')
+      name.className = 'snippets-gist-item-name'
+      name.textContent = `${item.name || t('ui.snippets.untitled')} · ${item.filename}`
+      head.append(badge, typeBadge, name)
+      const pre = document.createElement('pre')
+      pre.className = 'snippets-gist-preview'
+      pre.textContent = item.content.length > 600 ? `${item.content.slice(0, 600)}\n…` : item.content
+      row.append(head, pre)
+      host.append(row)
+    }
+    for (const skip of preview.skipped) {
+      const line = document.createElement('p')
+      line.className = 'settings-hint'
+      line.dataset.bad = '1'
+      const why = skip.issues && skip.issues.length > 0
+        ? skip.issues.map(snippetIssueText).join(' / ')
+        : t(`ui.snippets.gistSkip.${skip.reason}` as MsgId)
+      line.textContent = `${skip.filename}: ${why}`
+      host.append(line)
     }
   }
+
+  private renderGistPublish(): void {
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.snippets.gistPublishHint')
+    const snap = this.api.snapshot()
+    const selected = new Set<string>()
+    const list = document.createElement('div')
+    list.className = 'snippets-gist-pick-list'
+    if (snap.snippets.length === 0) {
+      const empty = document.createElement('p')
+      empty.className = 'settings-hint'
+      empty.textContent = t('ui.snippets.emptyCss')
+      list.append(empty)
+    }
+    for (const s of snap.snippets) {
+      const label = document.createElement('label')
+      label.className = 'settings-toggle snippets-gist-pick'
+      const box = document.createElement('input')
+      box.type = 'checkbox'
+      box.dataset.snippetsGistPick = s.id
+      const text = document.createElement('span')
+      text.textContent = `${s.type.toUpperCase()} · ${snippetTitle(s) || t('ui.snippets.untitled')}`
+      label.append(box, text)
+      list.append(label)
+      box.addEventListener('change', () => {
+        if (box.checked) selected.add(s.id)
+        else selected.delete(s.id)
+        recompute()
+      })
+    }
+
+    const visRow = document.createElement('div')
+    visRow.className = 'snippets-subsec-actions'
+    const visLabel = document.createElement('span')
+    visLabel.className = 'snippets-sort-label'
+    visLabel.textContent = t('ui.snippets.gistVisibility')
+    const visButtons = new Map<'public' | 'secret', HTMLButtonElement>()
+    for (const v of ['public', 'secret'] as const) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ui-btn snippets-sort-btn'
+      b.dataset.snippetsGistVisibility = v
+      b.textContent = t(v === 'public' ? 'ui.snippets.gistPublic' : 'ui.snippets.gistSecret')
+      b.setAttribute('aria-pressed', 'false')
+      b.addEventListener('click', () => {
+        this.gistVisibility = v
+        for (const [key, btn] of visButtons) {
+          btn.classList.toggle('snippets-sort-btn--on', key === v)
+          btn.setAttribute('aria-pressed', String(key === v))
+        }
+        recompute()
+      })
+      visButtons.set(v, b)
+      visRow.append(b)
+    }
+    visRow.prepend(visLabel)
+
+    const summary = document.createElement('p')
+    summary.className = 'settings-hint'
+    summary.dataset.snippetsGistPublishSummary = ''
+    const output = document.createElement('textarea')
+    output.className = 'ui-field snippets-gist-text'
+    output.rows = 7
+    output.readOnly = true
+    output.dataset.snippetsGistOutput = ''
+    const confirmLabel = document.createElement('label')
+    confirmLabel.className = 'settings-toggle snippets-gist-confirm'
+    const confirmBox = document.createElement('input')
+    confirmBox.type = 'checkbox'
+    confirmBox.dataset.snippetsGistConfirm = ''
+    const confirmText = document.createElement('span')
+    confirmText.textContent = t('ui.snippets.gistConfirmManual')
+    confirmLabel.append(confirmBox, confirmText)
+    const submit = document.createElement('button')
+    submit.type = 'button'
+    submit.className = 'ui-btn snippets-save'
+    submit.dataset.snippetsGistManualSubmit = ''
+    submit.textContent = t('ui.snippets.gistManualSubmit')
+    submit.disabled = true
+
+    const recompute = (): void => {
+      const items = snap.snippets.filter((s) => selected.has(s.id))
+      const vis = this.gistVisibility
+      const visText = vis
+        ? t(vis === 'public' ? 'ui.snippets.gistPublic' : 'ui.snippets.gistSecret')
+        : t('ui.snippets.gistVisibilityUnset')
+      summary.textContent = t('ui.snippets.gistPublishSummary', {
+        count: String(items.length),
+        visibility: visText,
+      })
+      output.value = items.length > 0 ? serializeSnippetsBundle(items) : ''
+      submit.disabled = !(items.length > 0 && vis !== null && confirmBox.checked)
+    }
+    confirmBox.addEventListener('change', recompute)
+    submit.addEventListener('click', () => {
+      const textValue = output.value
+      const vis = this.gistVisibility
+      if (textValue === '' || vis === null || !confirmBox.checked) return
+      const open = (): void => {
+        window.open(GIST_NEW_URL, '_blank', 'noopener,noreferrer')
+        this.toast?.(t('ui.snippets.gistManualOpened', {
+          visibility: vis === 'public' ? t('ui.snippets.gistPublic') : t('ui.snippets.gistSecret'),
+        }), 'info')
+      }
+      const clip = navigator.clipboard
+      if (clip && typeof clip.writeText === 'function') {
+        void clip.writeText(textValue).then(
+          () => {
+            this.toast?.(t('ui.snippets.gistCopied'), 'ok')
+            open()
+          },
+          () => {
+            this.toast?.(t('ui.snippets.gistCopyFailed'), 'warn')
+            open()
+          },
+        )
+      } else {
+        this.toast?.(t('ui.snippets.gistCopyFailed'), 'warn')
+        open()
+      }
+    })
+    recompute()
+    this.gistPanel.append(hint, list, visRow, summary, output, confirmLabel, submit)
+  }
+}
+
+function gistFetchOutcome(raw: unknown): { ok: true; text: string } | { ok: false; code: string } {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const r = raw as { ok?: unknown; text?: unknown; code?: unknown }
+    if (r.ok === true && typeof r.text === 'string') return { ok: true, text: r.text }
+    if (r.ok === false) return { ok: false, code: typeof r.code === 'string' ? r.code : 'network' }
+  }
+  return { ok: false, code: 'network' }
 }

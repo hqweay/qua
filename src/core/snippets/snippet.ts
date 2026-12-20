@@ -36,6 +36,15 @@ export type SnippetIssueCode =
   | 'bundle-kind'
   | 'bundle-schema'
   | 'bundle-snippets'
+  | 'gist-id'
+  | 'gist-parse'
+  | 'gist-files'
+  | 'gist-too-large'
+  | 'gist-empty'
+  | 'zip-parse'
+  | 'zip-path'
+  | 'zip-size'
+  | 'zip-no-json'
 
 export interface SnippetIssue {
   code: SnippetIssueCode
@@ -88,6 +97,13 @@ export const SNIPPET_SORT_MODES: readonly SnippetSortMode[] = [
 
 export const SNIPPET_GROUP_NAME_MAX = 80
 export const SNIPPET_GROUP_MAX = 200
+export const SNIPPET_BACKUP_MAX = 2
+
+export interface SnippetBackup {
+  at: number
+  snippets: Snippet[]
+  groups: SnippetGroup[]
+}
 
 export interface SnippetSection {
   /** null ＝ 未分组区段（仅该类型存在真实分组时出现） */
@@ -296,6 +312,21 @@ export function normalizeSnippetCollapsed(raw: unknown): Record<string, true> {
     if (!/^(css|js):(ungrouped|[a-z0-9][a-z0-9-]{1,63})$/.test(key)) continue
     out[key] = true
     if (Object.keys(out).length >= 512) break
+  }
+  return out
+}
+
+/** 覆盖前备份归一：只保留最近几份，片段/分组逐项重建；不携带 JS 信任 */
+export function normalizeSnippetBackups(raw: unknown): SnippetBackup[] {
+  if (!Array.isArray(raw)) return []
+  const out: SnippetBackup[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    if (typeof item.at !== 'number' || !Number.isFinite(item.at)) continue
+    const snippets = normalizeSnippets(item.snippets)
+    const groups = normalizeSnippetGroups(item.groups, snippets)
+    out.push({ at: item.at, snippets, groups })
+    if (out.length >= SNIPPET_BACKUP_MAX) break
   }
   return out
 }

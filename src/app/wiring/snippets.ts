@@ -10,6 +10,7 @@
  */
 import { darkQuery, resolveTheme } from '../../core/infra/theme.ts'
 import {
+  SNIPPET_BACKUP_MAX,
   SNIPPET_COUNT_MAX,
   SNIPPET_GROUP_MAX,
   SNIPPET_GROUP_NAME_MAX,
@@ -19,6 +20,7 @@ import {
   isSnippetType,
   newSnippetGroupId,
   newSnippetId,
+  normalizeSnippetGroups,
   normalizeSnippetName,
   normalizeSnippets,
   parseSnippetsBundle,
@@ -27,6 +29,7 @@ import {
   snippetIssues,
   snippetJsFingerprint,
   type Snippet,
+  type SnippetBackup,
   type SnippetGroup,
   type SnippetIssue,
   type SnippetSortMode,
@@ -34,6 +37,8 @@ import {
 import type {
   SnippetApi,
   SnippetGroupOutcome,
+  SnippetImportMode,
+  SnippetImportOptions,
   SnippetImportOutcome,
   SnippetMutationOutcome,
   SnippetRuntimeError,
@@ -296,11 +301,20 @@ export function setupSnippets(deps: SnippetsWiringDeps): SnippetsController {
       groups: prefs.snippetGroups.map((g) => ({ ...g, snippetIds: g.snippetIds.slice() })),
       sort: prefs.snippetSort,
       collapsed: { ...prefs.snippetCollapsed },
+      backupCount: prefs.snippetBackups.length,
     }
   }
 
   const validate = (input: { type?: unknown; name?: unknown; content?: unknown }): SnippetIssue[] =>
     snippetIssues(input)
+
+  const pruneCollapsed = (prefs: Prefs): void => {
+    const valid = new Set(prefs.snippetGroups.map((g) => snippetCollapsedKey(g.type, g.id)))
+    for (const key of Object.keys(prefs.snippetCollapsed)) {
+      if (key.endsWith(':ungrouped')) continue
+      if (!valid.has(key)) delete prefs.snippetCollapsed[key]
+    }
+  }
 
   const api: SnippetApi = {
     snapshot,
@@ -553,13 +567,43 @@ export function setupSnippets(deps: SnippetsWiringDeps): SnippetsController {
       return true
     },
 
-    importBundle(text: string, mode: 'merge' | 'append' = 'merge'): SnippetImportOutcome {
+    importBundle(text: string, mode: SnippetImportMode = 'merge', opts: SnippetImportOptions = {}): SnippetImportOutcome {
       const parsed = parseSnippetsBundle(text)
       if (!parsed.ok) return { ok: false, issues: parsed.issues }
       const prefs = deps.prefs()
-      const existingIds = new Set(prefs.snippets.map((s) => s.id))
       let added = 0
       let updated = 0
+      let backup = false
+      if (mode === 'overwrite') {
+        if (prefs.snippets.length > 0 || prefs.snippetGroups.length > 0) {
+          const snap: SnippetBackup = {
+            at: now(),
+            snippets: prefs.snippets.map((s) => ({ ...s })),
+            groups: prefs.snippetGroups.map((g) => ({ ...g, snippetIds: g.snippetIds.slice() })),
+          }
+          prefs.snippetBackups = [snap, ...prefs.snippetBackups].slice(0, SNIPPET_BACKUP_MAX)
+          backup = true
+        }
+        const oldIds = new Set(prefs.snippets.map((s) => s.id))
+        const importedIds: string[] = []
+        for (const incoming of parsed.snippets) {
+          if (oldIds.has(incoming.id)) updated++
+          else added++
+          importedIds.push(incoming.id)
+        }
+        prefs.snippets = normalizeSnippets(parsed.snippets.map((s) => ({ ...s })))
+        prefs.snippetGroups = normalizeSnippetGroups(prefs.snippetGroups, prefs.snippets)
+        pruneCollapsed(prefs)
+        for (const id of Object.keys(prefs.snippetJsTrust)) {
+          if (!prefs.snippets.some((s) => s.id === id)) delete prefs.snippetJsTrust[id]
+        }
+        if (opts.revokeTrust) for (const id of importedIds) delete prefs.snippetJsTrust[id]
+        save()
+        apply()
+        return { ok: true, added, updated, ...(backup ? { backup: true } : {}) }
+      }
+      const existingIds = new Set(prefs.snippets.map((s) => s.id))
+      const importedIds: string[] = []
       const next = prefs.snippets.slice()
       for (const incoming of parsed.snippets) {
         const byId = next.findIndex((s) => s.id === incoming.id)
@@ -567,6 +611,7 @@ export function setupSnippets(deps: SnippetsWiringDeps): SnippetsController {
           const old = next[byId]!
           if (old.content !== incoming.content || old.type !== incoming.type) delete prefs.snippetJsTrust[incoming.id]
           next[byId] = { ...incoming, id: old.id }
+          importedIds.push(old.id)
           updated++
           continue
         }
@@ -576,14 +621,17 @@ export function setupSnippets(deps: SnippetsWiringDeps): SnippetsController {
         if (existingIds.has(incoming.id) || next.some((s) => s.id === incoming.id)) {
           const id = newSnippetId(next.map((s) => s.id), now())
           existingIds.add(id)
+          importedIds.push(id)
           next.push({ ...incoming, id })
         } else {
           existingIds.add(incoming.id)
+          importedIds.push(incoming.id)
           next.push(incoming)
         }
         added++
       }
       prefs.snippets = normalizeSnippets(next)
+      if (opts.revokeTrust) for (const id of importedIds) delete prefs.snippetJsTrust[id]
       save()
       apply()
       return { ok: true, added, updated }
@@ -591,6 +639,23 @@ export function setupSnippets(deps: SnippetsWiringDeps): SnippetsController {
 
     exportBundle(): string {
       return serializeSnippetsBundle(deps.prefs().snippets)
+    },
+
+    listBackups(): { at: number; count: number }[] {
+      return deps.prefs().snippetBackups.map((b) => ({ at: b.at, count: b.snippets.length }))
+    },
+
+    restoreBackup(index): boolean {
+      const prefs = deps.prefs()
+      if (!Number.isInteger(index) || index < 0 || index >= prefs.snippetBackups.length) return false
+      const backup = prefs.snippetBackups[index]!
+      prefs.snippets = normalizeSnippets(backup.snippets.map((s) => ({ ...s })))
+      prefs.snippetGroups = normalizeSnippetGroups(backup.groups, prefs.snippets)
+      pruneCollapsed(prefs)
+      prefs.snippetJsTrust = {}
+      save()
+      apply()
+      return true
     },
 
     previewCss(css: string | null): void {

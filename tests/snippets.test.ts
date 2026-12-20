@@ -24,6 +24,9 @@ import {
   type Snippet,
 } from '../src/core/snippets/snippet.ts'
 import { formatSnippetContent } from '../src/core/snippets/format.ts'
+import { createSnippetsZip, encodeStoredZip, parseSnippetsZip, SNIPPETS_ZIP_MAX } from '../src/core/snippets/archive.ts'
+import { GIST_NEW_URL, gistApiUrl, parseGistId, parseGistResponse } from '../src/core/snippets/gist.ts'
+import { fetchGistById } from '../electron/gist.ts'
 import { snippetIssueText } from '../src/core/infra/snippets.ts'
 import { setupSnippets } from '../src/app/wiring/snippets.ts'
 import { createDeviceStore, createLocalStorageAdapter, DEFAULT_PREFS, LIBRARY_STATE_KEY, normalizePrefs, type LibrarySettingsPort } from '../src/core/infra/workspace.ts'
@@ -464,4 +467,165 @@ test('snippet controller：CSS 注入/启停/实时预览/导入导出；JS 未�
 
   ctrl.dispose()
   assert.equal(styles.size, 0)
+})
+
+test('snippets ZIP：往返、路径穿越/坏 zip/超限/无 JSON 拒绝；编码也拒不安全路径', async () => {
+  const list = [cssSnippet(), jsSnippet()]
+  const zip = createSnippetsZip(list)
+  const parsed = await parseSnippetsZip(zip)
+  assert.equal(parsed.ok, true)
+  if (parsed.ok) {
+    assert.equal(parsed.source, 'qua-snippets.json')
+    assert.deepEqual(parsed.snippets.map((s) => [s.id, s.name, s.type, s.content]), [
+      ['snip-css-1', 'Accent', 'css', '.x { color: red; }'],
+      ['snip-js-1', 'Tweak', 'js', "snippet.setToken('--ui-accent', 'red')"],
+    ])
+  }
+  assert.throws(() => encodeStoredZip([{ path: '../evil.json', text: '{}' }]))
+  assert.throws(() => encodeStoredZip([{ path: '/abs.json', text: '{}' }]))
+  const failCodes = async (bytes: Uint8Array) => {
+    const r = await parseSnippetsZip(bytes)
+    return r.ok ? [] : r.issues.map((i) => i.code)
+  }
+  assert.ok((await failCodes(new Uint8Array([1, 2, 3]))).includes('zip-size') || (await failCodes(new Uint8Array([1, 2, 3]))).includes('zip-parse'))
+  assert.ok((await failCodes(new Uint8Array(SNIPPETS_ZIP_MAX + 1))).includes('zip-size'))
+  assert.ok((await failCodes(encodeStoredZip([{ path: 'readme.txt', text: 'hi' }]))).includes('zip-no-json'))
+  // 手工构造带 ../ 路径的 stored ZIP：解析器必须拒绝（不只是导出端拦）
+  const enc = new TextEncoder()
+  const name = enc.encode('../evil.json')
+  const data = enc.encode('{"kind":"qua-snippets","schema":1,"snippets":[]}')
+  const local = new Uint8Array(30 + name.length)
+  const lv = new DataView(local.buffer)
+  lv.setUint32(0, 0x04034b50, true)
+  lv.setUint16(4, 20, true)
+  lv.setUint16(26, name.length, true)
+  local.set(name, 30)
+  const central = new Uint8Array(46 + name.length)
+  const cv = new DataView(central.buffer)
+  cv.setUint32(0, 0x02014b50, true)
+  cv.setUint16(4, 20, true)
+  cv.setUint16(6, 20, true)
+  cv.setUint16(28, name.length, true)
+  cv.setUint32(20, data.length, true)
+  cv.setUint32(24, data.length, true)
+  cv.setUint32(42, 0, true)
+  central.set(name, 46)
+  const eocd = new Uint8Array(22)
+  const ev = new DataView(eocd.buffer)
+  ev.setUint32(0, 0x06054b50, true)
+  ev.setUint16(8, 1, true)
+  ev.setUint16(10, 1, true)
+  ev.setUint32(12, central.length, true)
+  ev.setUint32(16, local.length + data.length, true)
+  const badZip = new Uint8Array(local.length + data.length + central.length + eocd.length)
+  badZip.set(local, 0)
+  badZip.set(data, local.length)
+  badZip.set(central, local.length + data.length)
+  badZip.set(eocd, local.length + data.length + central.length)
+  assert.ok((await failCodes(badZip)).includes('zip-path'))
+})
+
+test('Gist 解析与主进程固定 API 读取（mock，无凭据/无网络）', async () => {
+  assert.equal(parseGistId('https://gist.github.com/user/abcdef0123456789abcdef0123456789'), 'abcdef0123456789abcdef0123456789')
+  assert.equal(parseGistId('abcdef0123456789abcdef0123456789'), 'abcdef0123456789abcdef0123456789')
+  assert.equal(parseGistId('https://gist.github.com/abcdef0123456789abcdef0123456789?x=1'), 'abcdef0123456789abcdef0123456789')
+  assert.equal(parseGistId('https://evil.example/gist/abcdef0123456789abcdef0123456789'), null)
+  assert.equal(parseGistId(''), null)
+  assert.equal(gistApiUrl('abcdef0123456789abcdef0123456789'), 'https://api.github.com/gists/abcdef0123456789abcdef0123456789')
+  assert.equal(GIST_NEW_URL, 'https://gist.github.com/new')
+
+  const gistId = 'abcdef0123456789abcdef0123456789'
+  const body = JSON.stringify({
+    description: 'My snippets',
+    public: true,
+    updated_at: '2026-01-01T00:00:00Z',
+    files: {
+      'Accent 20250813161014-se1mend.css': { content: '.a { color: red; }' },
+      'broken.css': { content: '.b { color: blue; }' },
+      'truncated.js': { truncated: true, content: 'ignored' },
+      'readme.txt': { content: 'ignored' },
+      'bundle.json': { content: serializeSnippetsBundle([cssSnippet({ id: 'snip-bundle-1', name: 'Bundle' })]) },
+    },
+  })
+  const preview = parseGistResponse(body, gistId, [cssSnippet({ id: '20250813161014-se1mend', name: 'Old' })])
+  assert.equal(preview.ok, true)
+  if (!preview.ok) return
+  assert.equal(preview.preview.description, 'My snippets')
+  assert.equal(preview.preview.public, true)
+  assert.deepEqual(preview.preview.items.map((i) => [i.filename, i.action, i.type]), [
+    ['Accent 20250813161014-se1mend.css', 'update', 'css'],
+    ['broken.css', 'new', 'css'],
+    ['bundle.json#snip-bundle-1', 'new', 'css'],
+  ])
+  assert.equal(preview.preview.items[0]!.id, '20250813161014-se1mend')
+  assert.match(preview.preview.items[1]!.id, /^gist-[0-9a-f]{8}$/)
+  assert.equal(preview.preview.items[2]!.id, 'snip-bundle-1')
+  assert.deepEqual(preview.preview.skipped.map((s) => [s.filename, s.reason]), [
+    ['readme.txt', 'unsupported'],
+    ['truncated.js', 'truncated'],
+  ])
+  const bad = parseGistResponse('{nope', gistId)
+  assert.equal(bad.ok, false)
+  if (!bad.ok) assert.equal(bad.issues[0]!.code, 'gist-parse')
+
+  const calls: { url: string; init: RequestInit }[] = []
+  const http = async (input: string | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input)
+    calls.push({ url, init: init ?? {} })
+    if (url.includes('abcdef0123456789abcdef0123456789')) {
+      return new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })
+    }
+    return new Response('not found', { status: 404 })
+  }
+  const ok = await fetchGistById(http, gistId)
+  assert.equal(ok.ok, true)
+  assert.equal(calls[0]!.url, gistApiUrl(gistId))
+  assert.equal(calls[0]!.init.method, 'GET')
+  assert.equal(calls[0]!.init.redirect, 'error')
+  assert.equal((calls[0]!.init.headers as Record<string, string>).Authorization, undefined)
+  assert.equal(await fetchGistById(http, 'bad id').then((r) => !r.ok && r.code), 'bad-id')
+  assert.equal(await fetchGistById(http, 'aaaaaaaabbbbbbbb').then((r) => !r.ok && r.code), 'not-found')
+  const rate = await fetchGistById(async () => new Response('', { status: 403 }), 'aaaaaaaabbbbbbbb')
+  assert.equal(!rate.ok && rate.code, 'rate-limit')
+  const tooLarge = await fetchGistById(async () => new Response('x', { status: 200, headers: { 'content-length': '9999999' } }), 'aaaaaaaabbbbbbbb')
+  assert.equal(!tooLarge.ok && tooLarge.code, 'too-large')
+  const timedOut = await fetchGistById(
+    async (_u, init) => new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))),
+    'aaaaaaaabbbbbbbb',
+    { timeoutMs: 5 },
+  )
+  assert.equal(!timedOut.ok && timedOut.code, 'timeout')
+  const net = await fetchGistById(async () => { throw new Error('offline') }, 'aaaaaaaabbbbbbbb')
+  assert.equal(!net.ok && net.code, 'network')
+})
+
+test('snippet overwrite 备份与导入 JS 默认不信任（恢复备份清空信任）', () => {
+  const prefs = normalizePrefs({})
+  const ctrl = setupSnippets({ prefs: () => prefs, scheduleDeviceSave: () => {}, now: () => 3000, writeStyle: () => {} })
+  const api = ctrl.api
+  const css = api.create({ name: 'OldCss', type: 'css', content: '.old{}' })
+  const js = api.create({ name: 'OldJs', type: 'js', content: "snippet.setCss('.old{}')" })
+  assert.equal(css.ok && js.ok, true)
+  if (!css.ok || !js.ok) return
+  assert.equal(api.setJsTrust(js.snippet.id, true), true)
+  assert.equal(prefs.snippetJsTrust[js.snippet.id] !== undefined, true)
+  const imp = api.importBundle(serializeSnippetsBundle([jsSnippet({ id: 'snip-imp-1', content: "snippet.setCss('.new{}')" })]), 'overwrite', { revokeTrust: true })
+  assert.equal(imp.ok, true)
+  if (!imp.ok) return
+  assert.equal(imp.backup, true)
+  assert.equal(prefs.snippets.length, 1)
+  assert.equal(prefs.snippets[0]!.id, 'snip-imp-1')
+  assert.deepEqual(prefs.snippetJsTrust, {})
+  const backups = api.listBackups()
+  assert.equal(backups.length, 1)
+  assert.equal(backups[0]!.count, 2)
+  assert.equal(api.restoreBackup(0), true)
+  assert.deepEqual(prefs.snippets.map((s) => s.name), ['OldCss', 'OldJs'])
+  assert.deepEqual(prefs.snippetJsTrust, {})
+  // merge 导入同 id 时 revokeTrust 也清掉旧信任
+  assert.equal(api.setJsTrust(js.snippet.id, true), true)
+  const merged = api.importBundle(serializeSnippetsBundle([js.snippet]), 'merge', { revokeTrust: true })
+  assert.equal(merged.ok, true)
+  assert.deepEqual(prefs.snippetJsTrust, {})
+  ctrl.dispose()
 })

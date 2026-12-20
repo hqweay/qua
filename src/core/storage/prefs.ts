@@ -29,6 +29,7 @@ import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
 import {
+  normalizeSnippetBackups,
   normalizeSnippetCollapsed,
   normalizeSnippetGroups,
   normalizeSnippetSort,
@@ -36,6 +37,7 @@ import {
   normalizeSnippetTypeEnabled,
   normalizeSnippets,
   type Snippet,
+  type SnippetBackup,
   type SnippetGroup,
   type SnippetSortMode,
   type SnippetTypeEnabled,
@@ -150,6 +152,8 @@ export interface Prefs {
   snippetSort: SnippetSortMode
   /** 分组折叠状态（设备态）：键为 `type:groupId|ungrouped`，只记折叠为 true */
   snippetCollapsed: Record<string, true>
+  /** 覆盖/替换前备份（设备态，最多保留最近 2 份；不包含 JS 信任） */
+  snippetBackups: SnippetBackup[]
   /**
    * **本机信任过的 JS 片段指纹**（设备态）：key 是片段 id、value 是
    * `snippetJsFingerprint(content)`。内容一改旧信任自动失效。
@@ -551,6 +555,7 @@ export const DEFAULT_PREFS: Prefs = {
   snippetGroups: [],
   snippetSort: 'custom',
   snippetCollapsed: {},
+  snippetBackups: [],
   snippetJsTrust: {},
   locale: null,
   journalDateFormat: '',
@@ -1004,6 +1009,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     snippetGroups: normalizeSnippetGroups(p.snippetGroups, normalizeSnippets(p.snippets)),
     snippetSort: normalizeSnippetSort(p.snippetSort),
     snippetCollapsed: normalizeSnippetCollapsed(p.snippetCollapsed),
+    snippetBackups: normalizeSnippetBackups(p.snippetBackups),
     snippetJsTrust: normalizeSnippetTrust(p.snippetJsTrust),
     // 写法是纯文本：只削外层空白。语法不合法在这里不判死——回显要保留用户那一串，
     // 渲染侧回落到默认写法（设置面据此把错误指出来），而不是悄悄吞掉他敲的东西

@@ -2029,6 +2029,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
   themePlugins,
   snippets: snippetsApi,
+  ...(LIBRARY_BRIDGE?.gistFetch ? { gistFetch: (id: string) => LIBRARY_BRIDGE.gistFetch!(id) } : {}),
   // 版本与平台是应用事实：关于页在更新状态回来之前也要有东西可画
   identity: {
     version: __QUA_VERSION__,

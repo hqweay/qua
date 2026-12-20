@@ -5877,7 +5877,7 @@ await check('T554 代码片段：CSS 校验/实时预览/保存注入/启停；J
   return 'CSS 校验拒绝/实时预览/注入与启停 ✓ · JS 未信任不跑→信任后沙箱 token ✓ · 重开持久化且不写库块 ✓'
 })
 
-await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录选择/Gist 仅本地入口', async () => {
+await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录选择/ZIP 覆盖备份/Gist API 入口与手动发布', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
   await page.evaluate(() => {
@@ -5901,12 +5901,14 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
       { id: 'snip-fmt-1', name: 'messy', type: 'css', content: '.m{color:red;\n color:blue;}', enabled: true },
     ],
   })
-  // Gist 导入入口：只接受粘贴 JSON，不联网
-  await page.locator('[data-snippets-gist-import-show]').click()
-  await page.locator('[data-snippets-gist-input]').fill(bundle)
-  await page.locator('[data-snippets-gist-import-run]').click()
+  // JSON 文件导入（Gist 是独立入口，这里只用常规导入）
+  await page.locator('[data-snippets-import-file]').setInputFiles({
+    name: 'seed.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(bundle, 'utf8'),
+  })
   await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 4)
-  eq(await page.evaluate(() => window.__fetchCalls), 0, 'Gist 导入入口不得发网络请求')
+  eq(await page.evaluate(() => window.__fetchCalls), 0, '本地导入不得发网络请求')
 
   const sortAndCheck = async (mode, expected) => {
     await page.locator(`[data-snippets-sort="${mode}"]`).click()
@@ -5981,6 +5983,23 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
   await page.locator('[data-snippets-save]').click()
   await page.waitForFunction(() => (document.querySelector('style#qua-snippet-css-snip-fmt-1')?.textContent ?? '').includes('\n  color:blue;'))
 
+  // 覆盖导入前先备份，恢复备份回到原列表
+  await page.locator('[data-snippets-import-overwrite]').check()
+  await page.locator('[data-snippets-import-file]').setInputFiles({
+    name: 'over.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      kind: 'qua-snippets',
+      schema: 1,
+      snippets: [{ id: 'snip-over-1', name: 'only', type: 'css', content: '.o{}', enabled: true }],
+    }), 'utf8'),
+  })
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 1)
+  assert(await page.locator('[data-snippets-restore-backup]').isVisible(), '覆盖前应生成备份并可恢复')
+  await page.locator('[data-snippets-restore-backup]').click()
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 4)
+  await page.locator('[data-snippets-import-overwrite]').uncheck()
+
   // 文件夹监听：用户主动选择（注入假目录句柄），读到内容并应用；可停止
   await page.evaluate(() => {
     Object.defineProperty(window, 'showDirectoryPicker', {
@@ -6005,19 +6024,41 @@ await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/�
   await page.locator('[data-snippets-folder-stop]').click()
   await page.waitForFunction(() => (document.querySelector('[data-snippets-folder-status]')?.textContent ?? '').includes('未选择文件夹'))
 
-  // Gist 发布入口：勾选确认后仅生成 JSON，不联网
+  // Gist 导入入口：桌面固定 API 通道（web 冒烟显示不可用）；不联网
+  await page.locator('[data-snippets-gist-import-show]').click()
+  await page.locator('[data-snippets-gist-url]').fill('abcdef0123456789abcdef0123456789')
+  await page.locator('[data-snippets-gist-fetch]').click()
+  await page.waitForFunction(() => (document.querySelector('[data-snippets-gist-status]')?.textContent ?? '').includes('仅桌面版'))
+  eq(await page.evaluate(() => window.__fetchCalls), 0, 'web 无 Gist 读取通道时不得发网络请求')
+
+  // Gist 发布入口（手动回退）：选片段/选可见性/确认后只复制+打开固定 Gist 新建页
   await page.locator('[data-snippets-gist-publish-show]').click()
-  await page.waitForSelector('[data-snippets-gist-confirm]')
-  assert(await page.locator('[data-snippets-gist-copy]').isDisabled(), '未勾选确认前不可复制')
+  await page.waitForSelector('[data-snippets-gist-pick]')
+  assert(await page.locator('[data-snippets-gist-manual-submit]').isDisabled(), '未选片段不可提交')
+  await page.locator('[data-snippets-gist-pick="snip-a-1"]').check()
+  assert(await page.locator('[data-snippets-gist-manual-submit]').isDisabled(), '未选可见性不可提交')
+  await page.locator('[data-snippets-gist-visibility="secret"]').click()
+  assert(await page.locator('[data-snippets-gist-manual-submit]').isDisabled(), '未勾选确认不可提交')
+  const summary = await page.locator('[data-snippets-gist-publish-summary]').innerText()
+  assert(summary.includes('秘密 Gist') && summary.includes('1'), '预览应显示选中数量与明确可见性')
   await page.locator('[data-snippets-gist-confirm]').check()
+  assert(!(await page.locator('[data-snippets-gist-manual-submit]').isDisabled()), '选择/可见性/确认都满足后可提交')
   const out = await page.locator('[data-snippets-gist-output]').inputValue()
-  assert(out.includes('"kind": "qua-snippets"'), '发布入口应生成 qua-snippets JSON')
-  await page.locator('[data-snippets-gist-copy]').click()
-  await page.waitForTimeout(200)
+  assert(out.includes('"snip-a-1"') && !out.includes('"snip-a-2"'), '发布预览只包含用户选中的片段')
+  await page.evaluate(() => {
+    window.__opened = []
+    window.open = (url) => {
+      window.__opened.push(String(url))
+      return null
+    }
+  })
+  await page.locator('[data-snippets-gist-manual-submit]').click()
+  await page.waitForFunction(() => (window.__opened ?? []).includes('https://gist.github.com/new'))
+  await page.waitForTimeout(150)
   eq(await page.evaluate(() => window.__fetchCalls), 0, 'Gist 发布入口不得发网络请求')
 
   await ctx.close()
-  return '多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录监听/Gist 离线入口 ✓'
+  return '多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录监听/ZIP 与备份/Gist API 入口与手动发布 ✓'
 })
 
 await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、刷新按钮才改成员', async () => {

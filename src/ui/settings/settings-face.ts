@@ -152,6 +152,8 @@ export interface SettingsFaceDeps {
   themePlugins?: ThemePluginApi
   /** 本机代码片段（装配层给：管理/校验/持久化/应用；面只画 UI 与编辑） */
   snippets?: SnippetApi
+  /** Gist 读取通道（仅桌面壳：固定 GitHub API，无凭据；web 不提供） */
+  gistFetch?: (id: string) => Promise<unknown>
 }
 
 /** 设置面的页：偏好、同步、快捷键、关于各占一页（切法见 `renderBody`） */
@@ -793,7 +795,11 @@ export class SettingsFace {
       empty.textContent = t('ui.snippets.unavailable')
       return empty
     }
-    const panel = new SnippetsPanel({ snippets: api, ...(this.deps.toast ? { toast: this.deps.toast } : {}) })
+    const panel = new SnippetsPanel({
+      snippets: api,
+      ...(this.deps.toast ? { toast: this.deps.toast } : {}),
+      ...(this.deps.gistFetch ? { gistFetch: this.deps.gistFetch } : {}),
+    })
     this.snippetsPanel = panel
     return panel.root
   }

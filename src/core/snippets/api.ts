@@ -24,17 +24,27 @@ export interface SnippetSnapshot {
   groups: SnippetGroup[]
   sort: SnippetSortMode
   collapsed: Record<string, true>
+  backupCount: number
 }
 
 export type SnippetMutationOutcome =
   | { ok: true; snippet: Snippet }
   | { ok: false; issues: SnippetIssue[] }
 
+export type SnippetImportMode = 'merge' | 'append' | 'overwrite'
+
+export interface SnippetImportOptions {
+  /** 导入的片段默认不信任其 JS：清掉这些 id 已有的本机信任记录 */
+  revokeTrust?: boolean
+}
+
 export type SnippetImportOutcome = {
   ok: boolean
   added?: number
   updated?: number
   issues?: SnippetIssue[]
+  /** 覆盖模式成功时新增的备份份数/是否有备份 */
+  backup?: boolean
 }
 
 export type SnippetGroupOutcome =
@@ -59,9 +69,13 @@ export interface SnippetApi {
   /** 调整真实分组的先后顺序；index 为插入到当前数组的最终下标 */
   moveGroup(id: string, index: number): boolean
   setSort(mode: SnippetSortMode): boolean
-  /** 导入 JSON 包：merge（同 id 覆盖）或 append（重生成冲突 id） */
-  importBundle(text: string, mode?: 'merge' | 'append'): SnippetImportOutcome
+  /** 导入 JSON 包：merge（同 id 覆盖）/ append（重生成冲突 id）/ overwrite（整表替换，先备份） */
+  importBundle(text: string, mode?: SnippetImportMode, opts?: SnippetImportOptions): SnippetImportOutcome
   exportBundle(): string
+  /** 覆盖前备份数量与时间（index 0 为最近一份） */
+  listBackups(): { at: number; count: number }[]
+  /** 恢复第 index 份备份（恢复后不保留 JS 信任） */
+  restoreBackup(index: number): boolean
   /** 编辑器实时预览 CSS（null 清除） */
   previewCss(css: string | null): void
   subscribe(cb: () => void): () => void

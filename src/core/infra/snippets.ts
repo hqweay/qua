@@ -17,6 +17,15 @@ const SNIPPET_ISSUE_MSG: Partial<Record<SnippetIssueCode, MsgId>> = {
   'bundle-kind': 'ui.snippets.issue.bundleKind',
   'bundle-schema': 'ui.snippets.issue.bundleSchema',
   'bundle-snippets': 'ui.snippets.issue.bundleSnippets',
+  'gist-id': 'ui.snippets.issue.gistId',
+  'gist-parse': 'ui.snippets.issue.gistParse',
+  'gist-files': 'ui.snippets.issue.gistFiles',
+  'gist-too-large': 'ui.snippets.issue.gistTooLarge',
+  'gist-empty': 'ui.snippets.issue.gistEmpty',
+  'zip-parse': 'ui.snippets.issue.zipParse',
+  'zip-path': 'ui.snippets.issue.zipPath',
+  'zip-size': 'ui.snippets.issue.zipSize',
+  'zip-no-json': 'ui.snippets.issue.zipNoJson',
 }
 
 export function snippetIssueText(issue: SnippetIssue): string {
