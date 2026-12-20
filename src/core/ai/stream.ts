@@ -7,6 +7,7 @@
  */
 import type { CliAgentId } from './config.ts'
 import { extractAiErrorText } from './provider.ts'
+import { normalizeAiUsage, type AiUsageTokens } from './output-speed.ts'
 
 export type AiToolStatus = 'running' | 'awaiting-approval' | 'success' | 'failed' | 'denied'
 
@@ -352,11 +353,8 @@ export function createChatSseDecoder(): ChatSseDecoder {
     if (failed) return
     const rawUsage = o.usage
     if (rawUsage && typeof rawUsage === 'object' && !Array.isArray(rawUsage)) {
-      const u = rawUsage as { prompt_tokens?: unknown; completion_tokens?: unknown }
-      usage = {
-        ...(typeof u.prompt_tokens === 'number' ? { input: u.prompt_tokens } : {}),
-        ...(typeof u.completion_tokens === 'number' ? { output: u.completion_tokens } : {}),
-      }
+      const next = normalizeAiUsage(rawUsage)
+      if (next) usage = next
     }
     const choices = o.choices
     if (!Array.isArray(choices) || choices.length === 0) return
@@ -483,6 +481,8 @@ export interface CliStreamDecoder {
   end(): AiStreamEvent[]
   /** 收尾后的完整回答原文（与旧 parseCliChatOutput 口径一致，失败或只有工具事件时为空串） */
   text(): string
+  /** 上游真实 usage（只在事件带真实用量时存在；缺省不造数） */
+  usage(): AiUsageTokens | undefined
   /** 终止错误事件摘要（仅用于失败分类，不直接上屏） */
   errorText(): string
 }
@@ -614,6 +614,22 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   const openCodeParts = new Map<string, { text: string; mode: 'unknown' | 'delta' | 'cumulative' }>()
   let failed = false
   const terminalErrors: string[] = []
+  let usage: AiUsageTokens | undefined
+  const recordUsage = (raw: unknown): void => {
+    const next = normalizeAiUsage(raw)
+    if (next) usage = next
+  }
+  const accumulateUsage = (raw: unknown): void => {
+    const next = normalizeAiUsage(raw)
+    if (!next) return
+    const prev = usage
+    const input = prev?.input !== undefined || next.input !== undefined ? (prev?.input ?? 0) + (next.input ?? 0) : undefined
+    const output = prev?.output !== undefined || next.output !== undefined ? (prev?.output ?? 0) + (next.output ?? 0) : undefined
+    usage = {
+      ...(input !== undefined ? { input } : {}),
+      ...(output !== undefined ? { output } : {}),
+    }
+  }
   /**
    * 后续真实回答接管：OpenCode 出现新的非空 text、DSH 出现非空 final 时，清除更早的 error 锁定。
    * 错误之后没有新回答（或 Codex/Claude 的终止错误）仍按失败处理，不把半截输出当成功。
@@ -813,6 +829,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         explicitFinal = ''
         return
       }
+      recordUsage(o.usage)
       if (typeof o.result === 'string') {
         explicitFinal = o.result
         if (streamedAnswer === '') emitText(o.result)
@@ -845,6 +862,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
       const value = typeof o.text === 'string' ? o.text : typeof o.message === 'string' ? o.message : null
       if (value === null) return
       if (value.trim() !== '') recoverCliFailure()
+      recordUsage(o.usage)
       explicitFinal = value
       if (streamedAnswer === '') emitText(value)
       else if (value.startsWith(streamedAnswer)) {
@@ -955,6 +973,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         failed = false
         terminalErrors.length = 0
       }
+      accumulateUsage(message.usage)
       piFinalText = fullText
       return
     }
@@ -1033,7 +1052,12 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
       recordCliError(o.error ?? o.message ?? o)
       return
     }
-    if (type === 'retry' || type === 'step_start' || type === 'step_finish'
+    if (type === 'step_finish') {
+      const part = objectField(o.part)
+      accumulateUsage(part?.tokens ?? o.tokens)
+      return
+    }
+    if (type === 'retry' || type === 'step_start'
       || type === 'background_wait' || type === 'session' || type === 'status') return
     if (type === 'text' || type === 'reasoning' || type === 'thinking') {
       const part = objectField(o.part)
@@ -1190,6 +1214,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         failed = true
         return
       }
+      if (eventType === 'turn.completed') recordUsage(o.usage)
       if (item) handleCodexItem(eventType, item)
       else if (o.type === 'agent_reasoning' || o.type === 'reasoning') {
         const value = reasoningTextOf(o)
@@ -1316,6 +1341,9 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
     },
     errorText() {
       return terminalErrors.join(' ')
+    },
+    usage() {
+      return usage ? { ...usage } : undefined
     },
   }
 }

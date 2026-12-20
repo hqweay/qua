@@ -67,6 +67,7 @@ import { citeChipOf } from '../../core/views/cite-chip.ts'
 import { t } from '../../core/infra/msg.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
+import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
 import { coverDisplayForView } from './cover-preview.ts'
 import { spanAt, offsetAtPoint, rangeAtSpan, paintHits, clearHits } from './hit-paint.ts'
@@ -893,9 +894,8 @@ export class RenderOps {
     for (const cls of ROW_CHROME_CLASSES) {
       if ((a.querySelector(`.${cls}`) !== null) !== (b.querySelector(`.${cls}`) !== null)) return false
     }
-    // 标签 chip 住在正文槽之外：单主体屏根行挂进标题行（`.blk-alias > .blk-tags`）
-    const tagsA = a.querySelector(':scope > .blk-tags, :scope > .blk-alias > .blk-tags')?.innerHTML ?? ''
-    const tagsB = b.querySelector(':scope > .blk-tags, :scope > .blk-alias > .blk-tags')?.innerHTML ?? ''
+    const tagsA = rowTagsEl(a)?.innerHTML ?? ''
+    const tagsB = rowTagsEl(b)?.innerHTML ?? ''
     if (tagsA !== tagsB) return false
     return true
   }
@@ -913,8 +913,8 @@ export class RenderOps {
    * 留新鲜行、由 `restoreSel` 按模型选区重投影——多一次换行，不丢字。
    */
   private sameRowText(a: HTMLElement, b: HTMLElement): boolean {
-    const ta = a.querySelector<HTMLElement>(':scope > .tx')
-    const tb = b.querySelector<HTMLElement>(':scope > .tx')
+    const ta = rowTxEl(a)
+    const tb = rowTxEl(b)
     if (!ta || !tb) return false
     // 正文染色住在 `.tx` 的行内变量上（不在 innerHTML 里）：标签序/色变了而字没变时，
     // 只比 HTML 会把旧色留在屏上——style 一起比，不一致就留新鲜行。
@@ -1076,7 +1076,7 @@ export class RenderOps {
   }
 
   txEl(id: string): HTMLElement | null {
-    return this.ed.blockEl(id)?.querySelector<HTMLElement>('.tx') ?? null
+    return rowTxEl(this.ed.blockEl(id))
   }
 
   /**
@@ -2015,7 +2015,7 @@ export class RenderOps {
     }
     const anno = this.ed.store.find(hit.blockId)?.annos?.find((a) => a.id === hit.annoId)
     const blk = this.ed.container.querySelector<HTMLElement>(`.blk[data-block-id="${hit.blockId}"]`)
-    const tx = blk?.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(blk)
     if (!anno || !tx) {
       clearHits(this.annoHotKey)
       return
@@ -2045,7 +2045,7 @@ export class RenderOps {
     const anno = this.ed.store.find(blockId)?.annos?.find((a) => a.id === annoId)
     if (!anno) return null
     const blk = this.ed.container.querySelector<HTMLElement>(`.blk[data-block-id="${blockId}"]`)
-    const tx = blk?.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(blk)
     if (!tx) return null
     return rangeAtSpan(tx, anno.range)?.getBoundingClientRect() ?? null
   }
@@ -2057,7 +2057,7 @@ export class RenderOps {
     const blk = el?.closest<HTMLElement>('.blk')
     const blockId = blk?.dataset?.['blockId']
     if (!blk || !blockId || !this.ed.container.contains(blk)) return null
-    const tx = blk.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(blk)
     if (!tx) return null
     const offset = offsetAtPoint(tx, x, y)
     if (offset === null) return null

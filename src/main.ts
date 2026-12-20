@@ -124,6 +124,7 @@ import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, type AiConfig
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
+import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
 import {
   EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
   type AgentSkillFileScanResult, type AgentSkillsSnapshot,
@@ -2506,7 +2507,7 @@ function renderRecipeOrToast(recipe: AiRecipe, values: AiRecipeValues): { system
 }
 
 type AiChatFn = NonNullable<LibraryBridge['aiChat']>
-type AiChatResult = { ok?: boolean; text?: string; reason?: string } | null
+type AiChatResult = { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null
 
 /** 问模型一次并收成统一形状：步骤管道要 JSON、文本管道要原文，差别只在 `json` 这一个开关 */
 function makeAiChat(
@@ -2544,11 +2545,13 @@ function makeAiChat(
       ...(ai.mcpServers?.length ? { externalMcp: ai.mcpServers } : {}),
     }).catch(() => null)
     if (raw === null || typeof raw !== 'object') return null
-    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown }
+    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown; usage?: unknown }
+    const usage = normalizeAiUsage(r.usage)
     return {
       ok: typeof r.ok === 'boolean' ? r.ok : undefined,
       text: typeof r.text === 'string' ? r.text : undefined,
       reason: typeof r.reason === 'string' ? r.reason : undefined,
+      ...(usage ? { usage } : {}),
     }
   }
 }
@@ -7643,7 +7646,7 @@ document.addEventListener(
   (e) => {
     /**
      * **浮层里的内容自己分派**（这一层只服务「没有事件表的投影面」）。
-     * 从浮层（如标签折叠列表）里点到的字段三角，由浮层自己的处理器算账：
+     * 从浮层里点到的字段三角，由浮层自己的处理器算账：
      * 这里先认走会把卡锚在**即将被摘掉的节点**上——卡开了立刻又收（实测）。
      */
     if (e.target instanceof Element && e.target.closest('.popover')) return

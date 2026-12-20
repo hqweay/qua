@@ -82,6 +82,7 @@ import { hasTagPayload } from '../dnd.ts'
 import { buildMarker } from './marker.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
 import { makeTaggedChip, wireTagChipDrag } from './field-affordance.ts'
+import { ROW_FLOW_CLASS } from './row-dom.ts'
 import { makeBlockCoverEl, type CoverDomHooks } from './cover-dom.ts'
 
 /** 行高：与 CSS 的 `--ui-line-h` 必须一致（虚拟化算占位高度要用） */
@@ -548,56 +549,42 @@ export function fillBlockText(
 }
 
 /**
- * 行尾最多画几枚标签 chip（超过的收成 `+N`，点开列出剩余）。
- * 与属性行多值投影同一个数（`PROP_VALUE_CHIPS_SHOWN`）：「少画不少报」的同一套口径。
- */
-export const TAG_CHIPS_SHOWN = 2
-
-/**
- * **标签槽**：块级标签的显示位置 —— `.blk` 下、`.tx` 外的一个不可编辑容器。
+ * **标签槽**：块级标签的显示位置 —— 与 `.tx` 同住 `.blk-flow` 这个行内文本流。
  *
- * 为什么是独立槽而不是「拼在正文末尾」：标签是**无位点的归属**（`props._tags`），
- * 正文槽里每个位置都是潜在插入点 —— chip 留在 `.tx` 里，光标就能落到它后面，
- * 打出来的字 DOM 上排在 chip 后、模型里是正文末尾，重画后就「标签跳到文本后面」。
- * 槽是 `.blk` 的 flex 子项（不悬浮不遮挡），插入点物理上进不去，错位从根上不存在。
+ * 标签是**无位点的归属**（`props._tags`），显示在正文末尾只是视觉位置，不是内容位置：
+ * 槽是 `.tx` 的不可编辑兄弟（同在 `.blk-flow` 的 inline flow 里），所以
+ *   · 它紧跟文本末尾、随换行自然流动（正文多行时落在最后一行之后）；
+ *   · 插入点物理上进不了标签槽、也站不到标签后面 —— 唯一可编辑的是 `.tx` 本身，
+ *     模型读数只走 `.tx`，标签一个字节都不进正文。
+ * 例外行（露面的异常行 / 引述抬头 / 分割线）没有正文流可跟，槽退回 `.blk` 行级。
  *
- * **位置只有一种**：永远贴行右端（锚点不随枚数变）；**宽度有界**——最多画两枚 chip，
- * 其余收成一枚计数徽章（点开列出被折叠的标签）。不折叠时槽按枚数吃掉正文
- * （实测 753px 的行 4 枚把正文从 687 压到 386，900px 的行压到 168）。
+ * 全部标签都画进这条行内流：正文尾部有地方随文本折行，不再折叠成 `+N`。
  *
  * ⚠️ chip 只由归属决定：正文里 `#名` 是一次提及，不写归属，也不影响 chip。
  *    两者指同一个标签时都画 —— 提及是句中的一个位置，归属是整块的一格字段；
  *    chip 是归属**唯一**的行级可见信号，藏掉它，「这块到底归没归属」就只剩
- *    打开属性面板才知道（两种露面靠底色／钉行尾区分，见下方视觉口径）。
+ *    打开属性面板才知道。
  * ⚠️ 名字走 `blockLabel`（现算）：标签块改名后 chip 上的字要跟着变，
  *    所以这里不存名字、只认 id。目标块不在 ⇒ 这条归属没有可显示的名字，跳过。
- * ⚠️ **没有标签且没有额外 chip 就不生成这个节点**（同 `.fold` 的口径，不是隐藏）：空槽是纯噪声。
- *
- * `extra` 是同一条槽里的**第二族** chip（引用数徽标）：由调用方现算好再递进来，
- * 排在标签之后。渲染层不认识「引用」是什么，只知道槽里多了一枚不可编辑的 chip。
+ * ⚠️ **没有标签就不生成这个节点**（同 `.fold` 的口径，不是隐藏）：空槽是纯噪声。
  *
  * `onReorder` 给了且标签 ≥2 枚 ⇒ chips 可**拖拽重排**：拖动中实时搬 DOM 预览落点，
  * 落下按 DOM 序并回完整归属序（`mergeTagOrder`——找不到目标块的那几枚保位）整笔交回调。
  * 顺序喂着块标的借形/借色取「第一个」，是用户可编辑的数据，不是打标先打的偶然。
  *
- * @returns 标签槽元素；无标签且无额外 chip 时返回 null
+ * @returns 标签槽元素；无标签时返回 null
  */
 export function makeTagsEl(
   b: Block,
   find?: FindBlock,
-  trailing?: readonly (HTMLElement | null)[],
   onReorder?: (orderedFull: string[]) => void,
 ): HTMLElement | null {
   if (!find) return null
   const tags = [...tagIdsOf(b)].filter((tagId) => find(tagId))
-  const extras = (trailing ?? []).filter((x): x is HTMLElement => x !== null)
-  if (tags.length === 0 && extras.length === 0) return null
+  if (tags.length === 0) return null
   const el = document.createElement('span')
   el.className = 'blk-tags'
   el.contentEditable = 'false'
-  // 行尾最多画两枚：位置固定在行尾，宽度不随枚数线性增长（点开计数徽章看剩余）
-  const shownTags = tags.length > TAG_CHIPS_SHOWN ? tags.slice(0, TAG_CHIPS_SHOWN) : tags
-  const hiddenTags = tags.slice(shownTags.length)
   // 任意一枚块标签都能起拖（载荷是标签身份，拖到别的块＝挂上去）；
   // 只有同宿主≥2 枚且有回调时才接前者那条「重排」落点。
   const reorderable = tags.length >= 2 && onReorder !== undefined
@@ -606,7 +593,7 @@ export function makeTagsEl(
   let homeChip: HTMLElement | null = null
   let homeNext: Node | null = null
   let landed = false
-  for (const tagId of shownTags) {
+  for (const tagId of tags) {
     const tag = find(tagId)!
     const chip = makeTaggedChip(b.id, tag, blockLabel(tag, find))
     // 披露控件统一在**起点**：块折叠在块首，标签字段披露在 chip 首——
@@ -640,22 +627,6 @@ export function makeTagsEl(
     }
     el.appendChild(chip)
   }
-  /**
-   * **计数徽章**：报剩下的枚数，点开列出被折叠的标签（投影可以少画、不可以少报）。
-   * 它不是标签：没有 `data-tag-id`／`data-ref-to`，`data-tag-count-for` 只报宿主块；
-   * 改/删标签仍住在标签自己的面（字段卡／属性面板）。
-   */
-  if (hiddenTags.length > 0) {
-    const more = document.createElement('span')
-    more.className = 'tag-chip tag-count'
-    more.contentEditable = 'false'
-    more.dataset.tagCountFor = b.id
-    more.textContent = `+${hiddenTags.length}`
-    const names = hiddenTags.map((id) => blockLabel(find(id)!, find)).join('、')
-    more.setAttribute('aria-label', names)
-    more.setAttribute('aria-haspopup', 'dialog')
-    el.appendChild(more)
-  }
   // 落下＝按预览序并回全序整笔交回调；判负（集合不一致）由调用方不写，预览随重渲染复原
   if (reorderable) {
     el.addEventListener('dragover', (e) => {
@@ -675,6 +646,22 @@ export function makeTagsEl(
       if (full !== null) onReorder!(full)
     })
   }
+  return el
+}
+
+/**
+ * **行尾徽标槽**：引用数／冲突数这类派生徽章。与标签分开：标签跟着正文末尾走，
+ * 徽标仍是行尾 chrome（同属名字那一行，排在身体之前）。
+ *
+ * 无徽章不生成节点（同 `.fold` 的口径）。必须登记进 `ALLOWED_ROW_CHILDREN`，
+ * 否则第一次收光标会被当游离节点删掉。
+ */
+export function makeMetaEl(trailing?: readonly (HTMLElement | null)[]): HTMLElement | null {
+  const extras = (trailing ?? []).filter((x): x is HTMLElement => x !== null)
+  if (extras.length === 0) return null
+  const el = document.createElement('span')
+  el.className = 'blk-meta'
+  el.contentEditable = 'false'
   for (const x of extras) el.appendChild(x)
   return el
 }
@@ -738,12 +725,14 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'rails',
   'rail-self',
   'left',
+  'blk-flow',
   'tx',
   'blk-insert',
   'blk-kind',
   'blk-doc-badge',
   'blk-callout-label',
   'blk-tags',
+  'blk-meta',
   'blk-code-lang',
   'blk-cite',
   'blk-props-line',
@@ -1035,7 +1024,7 @@ export function makeBlockEl(
       pick: (id: string, extend: boolean) => void
     }
     find?: FindBlock
-    /** 行尾派生徽标（引用数／冲突数…，0 个不画）：与标签 chip 同槽，按顺序排在最右 */
+    /** 行尾派生徽标（引用数／冲突数…，0 个不画）：单独成槽，按顺序排在最右 */
     trailing?: readonly (HTMLElement | null)[]
     /** 标签 chips 拖拽重排的落点（≥2 枚才可拖）：收并回内联位次后的完整归属序，由编辑器写回 */
     onReorderTags?: (blockId: string, orderedIds: string[]) => void
@@ -1779,6 +1768,14 @@ export function makeBlockEl(
   const tx = document.createElement('span')
   tx.className = 'tx'
   /**
+   * **行内文本流**：`.tx` 与 `.blk-tags` 的兄弟容器。`.tx` 仍是唯一可编辑正文槽，
+   * 标签槽作为不可编辑兄弟排在它后面 ⇒ 视觉上紧跟文本末尾、随文本折行流动，
+   * 插入点却物理上进不了标签槽。构造顺序：这里先装 `tx`，标签在下方判定后追加。
+   */
+  const flow = document.createElement('div')
+  flow.className = ROW_FLOW_CLASS
+  flow.appendChild(tx)
+  /**
    * **正文染色**：色已在调用方按唯一判据解析好（`makeDyeResolver`，含祖先与传递型
    * 引用上下文）；这一层只写字，不自己算优先级。强度走 `text` 变体（与正文色混，
    * 保住小字对比）。没有可染的色就不写变量——回落与未染色前逐字节一致。
@@ -2088,26 +2085,23 @@ export function makeBlockEl(
   const canCarryActs = embedChrome !== 'island'
 
   /**
-   * **标签槽**：挂在正文槽**之后**（行右端），是 `.blk` 的直接子节点；
-   * 最多画两枚 chip，其余收成一枚计数徽章。
+   * **标签槽**：普通行挂在 `.blk-flow` 里（`.tx` 之后，同一 inline flow）；单主体屏根行
+   * 挂进标题行。最多画两枚 chip，其余收成一枚计数徽章。
    *
-   * ⚠️ 必须在 `.tx` 之外 —— 见 `makeTagsEl` 的说明：chip 在正文槽里，
-   *    插入点就能落到它后面，那是「标签跳到文本后面」的全部来源。
+   * ⚠️ 空前块的 trailing `<br>` 会把同级的标签槽挤到下一行：换成零宽光标锚，
+   *    `.tx` 仍是一个有文字度量的行盒，标签跟在它后面同一行。
+   * ⚠️ 露面的异常行（源不在）、引述抬头、分割线没有可跟的正文流，槽退回 `.blk`
+   *    行级（与改版前的行尾位置一致）。
    * ⚠️ 无标签不生成节点（`makeTagsEl` 返回 null ⇒ 不留空槽）。
-   * ⚠️ `ALLOWED_ROW_CHILDREN` 已登记 `blk-tags`：漏了它，第一次收光标
-   *    （`reclaimCaret`）就会把这枚槽当游离节点删掉。
-   *
-   * ⚠️ **必须在任何行下身体之前 append**（2026-11-26 修订）：这一格也装着引用数
-   *    徽标，而它属于**名字那一行**。此前它排在身体之后 ⇒ 代码块（身体 `flex-basis:
-   *    100%` 折行）的引用数掉到代码面**下面**；查询块的正文体是同一个坑的下一格。
-   *    判据一句话：**名字那一行里的东西，都排在身体之前**。
+   * ⚠️ `blk-tags` 作为 `.blk` 行级子节点时已登记进 `ALLOWED_ROW_CHILDREN`；
+   *    在 `.blk-flow` 里由 `reclaimCaret` 的流内清理兜住（只许 `.tx` / `.blk-tags`）。
    */
   const tags = makeTagsEl(
     b,
     opts.find,
-    opts.trailing,
     opts.onReorderTags ? (full) => opts.onReorderTags!(b.id, full) : undefined,
   )
+  const meta = makeMetaEl(opts.trailing)
   /**
    * **活的露面行不画宿主自己的标签/引用数**：这一行展示的是**源**（块标、名字、折叠
    * 都绑源），源自己的标签与引用数由身体里的源行/名字行承担。宿主块的身份仍住在
@@ -2115,22 +2109,30 @@ export function makeBlockEl(
    *
    * 源不在（悬空／坏指针／自指）时没有身体里的源行可承担 ⇒ 宿主身份照常画。
    */
-  const hostChrome = embedRes !== null && embedRes.status === 'ok' ? null : tags
+  const embedLive = embedRes !== null && embedRes.status === 'ok'
+  const hostTags = embedLive ? null : tags
+  const hostMeta = embedLive ? null : meta
   /**
-   * **单主体屏根行有别名**：标签槽与行尾徽章挂进标题行（DOM 上 `.blk-tags` 不再是
-   * `.blk` 直接子节点，查询按 `.blk-alias > .blk-tags` 认）；动作按钮插在标签 chip
-   * 与徽章之间，不挡标题紧跟 chip、也不占最右端徽章的位置。
+   * **单主体屏根行有别名**：标签槽与行尾徽章挂进标题行；标题名 → 标签 → 悬停动作 →
+   * 徽章，标签紧跟标题、徽章仍在最右端。
    */
   const titleHead = subjectRootRow ? aliasHead : null
   const nestedTitleChrome = titleHead !== null
   if (titleHead) {
-    if (hostChrome && aliasActs) {
-      const firstExtra = (opts.trailing ?? []).find((x): x is HTMLElement => x !== null) ?? null
-      hostChrome.insertBefore(aliasActs, firstExtra && firstExtra.parentNode === hostChrome ? firstExtra : null)
-      titleHead.appendChild(hostChrome)
-    } else if (aliasActs) {
-      titleHead.appendChild(aliasActs)
+    if (hostTags) titleHead.appendChild(hostTags)
+    if (aliasActs) titleHead.appendChild(aliasActs)
+    if (hostMeta) titleHead.appendChild(hostMeta)
+  }
+  const quoteHeadRow = el.dataset.quoteHead === '1'
+  const dividerRow = blockTypeOf(b) === DIVIDER_TYPE
+  const tagsInFlow = Boolean(hostTags) && !embedBodyEl && !quoteHeadRow && !dividerRow && !nestedTitleChrome
+  if (tagsInFlow && hostTags) {
+    // `<br>` 会让同级的标签槽掉到下一行：空前块换零宽光标锚，标签仍在同一行尾
+    const only = tx.childNodes.length === 1 ? tx.firstChild : null
+    if (only && only.nodeType === Node.ELEMENT_NODE && (only as Element).tagName === 'BR') {
+      tx.replaceChild(makeCaretAnchor(), only)
     }
+    flow.appendChild(hostTags)
   }
 
   if (embedBodyEl) {
@@ -2142,8 +2144,8 @@ export function makeBlockEl(
      *   折叠键排在身体之后（同一行的最右端，不压源自己的标签/引用数）；
      * · 镜像：宿主没有 chrome（岛首行就是这一行，块标列由 CSS 对齐）。
      */
-    if (left) el.append(left, tx)
-    else el.append(tx)
+    if (left) el.append(left, flow)
+    else el.append(flow)
     if (docBadgeEl) el.appendChild(docBadgeEl)
     // 语言徽章在标题行尾、折叠键之前（信息件靠内，鼠标 chrome 靠外）
     if (codeLangChip) el.appendChild(codeLangChip)
@@ -2159,7 +2161,10 @@ export function makeBlockEl(
       if (wantActs && canCarryActs) el.appendChild(actsNode())
     } else {
       if (wantActs && canCarryActs) el.appendChild(actsNode())
-      if (hostChrome && !nestedTitleChrome) el.appendChild(hostChrome)
+      if (!nestedTitleChrome) {
+        if (hostTags && !tagsInFlow) el.appendChild(hostTags)
+        if (hostMeta) el.appendChild(hostMeta)
+      }
       el.appendChild(embedBodyEl)
       // 身体接进文档之后再画：岛编辑器／ViewHost 的构造会量 DOM
       embedMount?.()
@@ -2170,12 +2175,15 @@ export function makeBlockEl(
     el.appendChild(left!)
     // 变体标签进正文列（与正文行的块文本同一列）
     if (calloutLabel) el.appendChild(calloutLabel)
-    el.appendChild(tx)
+    el.appendChild(flow)
     if (docBadgeEl) el.appendChild(docBadgeEl)
     if (citeChip) el.appendChild(citeChip)
     if (kindBadge) el.appendChild(kindBadge)
     if (wantActs) el.appendChild(actsNode())
-    if (hostChrome && !nestedTitleChrome) el.appendChild(hostChrome)
+    if (!nestedTitleChrome) {
+      if (hostTags && !tagsInFlow) el.appendChild(hostTags)
+      if (hostMeta) el.appendChild(hostMeta)
+    }
   }
 
   /**

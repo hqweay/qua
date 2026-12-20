@@ -419,7 +419,7 @@ export class Layers {
   private popPassThrough = false
   /**
    * 持续工作层（页内查找条）：与瞬时 popEl 分开持有自己的生命周期。
-   * 瞬时层（+N 列表、菜单、抽屉等）开在上方但不拆它；关闭瞬时层时只关自己。
+   * 瞬时层（菜单、抽屉等）开在上方但不拆它；关闭瞬时层时只关自己。
    */
   private toolEl: HTMLElement | null = null
   private toolAnchor: (() => DOMRect | null) | null = null

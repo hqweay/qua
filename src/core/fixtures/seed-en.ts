@@ -129,8 +129,8 @@ export const SEED_EN: Record<string, string> = {
     'The "All Books" query asks the asset index directly — no manual tagging per book; the condition is "this block’s body is a book."',
   '字段、排序、分组这些会变长的目录都换成了能打字的选择器，在里面的框里打几个字就能筛到想要的那条，封闭词表仍是原生下拉。':
     'Fields, sorting, and grouping — the lists that grow — are now searchable pickers: type a few letters in the box to narrow to the one you want. Closed vocabularies still use native dropdowns.',
-  '标签多了也不挤正文：行尾最多两枚，其余收成一个计数，点开来就是和行里一样的那枚 chip（能配属性、能摘归属）。':
-    'Many tags no longer squeeze the text: at most two chips sit at the line end, the rest fold into a count — open it and you get the same chips as in the line (fields editable, membership removable).',
+  '标签多了也不挤正文：全部标签紧跟正文末尾、随文本折行，点一枚就是打开标签块（能配属性、能摘归属）。':
+    'Many tags still stay out of the text: every tag follows the text end and wraps across lines; click one to open its tag block (fields editable, membership removable).',
   '⌘Z 一步回：拆块、合并、格式、拖动都能撤销。':
     '⌘Z steps back: splitting, merging, formatting, and dragging are all undoable.',
   '⌘T 回到今日日记；在日记里 ⌘⌥← / ⌘⌥→ 翻日。':
@@ -241,8 +241,8 @@ export const SEED_EN: Record<string, string> = {
   '降级样本 · 超长块：': 'Fallback sample · very long block:',
   '降级样本 · 全英文长行（不该溢出容器）：':
     'Fallback sample · long all-English line (should not overflow its container):',
-  '标签写在正文之外：这一页打了个标签，归属落在行尾 chip 上，正文一个字没动。':
-    'Tags live outside the text: this page has a tag, shown as the chip at the end of the line; the text itself is untouched.',
+  '标签写在正文之外：这一页打了个标签，归属落在正文末尾的 chip 上，正文一个字没动。':
+    'Tags live outside the text: this page has a tag, shown as the chip at the end of the text; the text itself is untouched.',
   '备注是写在字上的批注：下面这句话带了一枚示例备注——选中一段字，从划选气泡里选「备注」就能做到。':
     'A note is a comment on the words: the sentence below carries a sample note — select some text and choose "Note" from the bubble to make one.',
   '写作': 'Writing',
@@ -434,8 +434,8 @@ export const SEED_EN: Record<string, string> = {
     'Menus close on any click outside the stack; view options expand on hover, saving a click.',
   '回收站整卡一档字号，展开就能看子块摘要——清空前先确认自己删的是什么。':
     'Trash cards use one font size and expand to show child summaries — confirm what you are deleting before emptying.',
-  '标签胶囊也能拖：把这行行尾的「写作」拖到别的行上，那一行就有了归属——原块保留，一步撤销。':
-    'Tag chips can be dragged too: drop the "Writing" chip at the end of this row onto another row and that row gains the tag — the source block stays, one undo reverts it.',
+  '标签胶囊也能拖：把这行正文末尾的「写作」拖到别的行上，那一行就有了归属——原块保留，一步撤销。':
+    'Tag chips can be dragged too: drop the "Writing" chip after the text of this row onto another row and that row gains the tag — the source block stays, one undo reverts it.',
   /* ------------------------- 文档模式示例页 */
   '文档模式示例': 'Document Mode Sample',
   '这一块在聚焦时按文档模式排版：正文是段落，标题分节，列表仍有标记。':

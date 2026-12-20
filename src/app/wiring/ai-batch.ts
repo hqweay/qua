@@ -78,6 +78,10 @@ import {
   type AssistantStreamState,
 } from '../../core/ai/stream.ts'
 import {
+  advanceFirstOutputAt, outputSpeedOf, outputSpeedSource,
+  type AiOutputSpeed, type AiUsageTokens,
+} from '../../core/ai/output-speed.ts'
+import {
   BatchCard, type AssistantControls, type AssistantMaterialChip, type AssistantSessionsView, type AssistantTurn,
 } from '../../ui/overlay/ai-batch.ts'
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
@@ -129,7 +133,7 @@ interface Deps extends Omit<BatchWriter, 'send'> {
     mcpScope?: 'none' | 'read' | 'write',
     images?: readonly { mime: string; dataUrl: string }[],
     stream?: boolean,
-  ) => Promise<{ ok?: boolean; text?: string; reason?: string } | null>
+  ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null>
   /** 订阅同一 runId 的主进程增量事件；没有流桥时为空操作 */
   onStream?: (runId: string, listener: (event: unknown) => void) => () => void
   /** 回给主进程提问响应（绑定 senderId 校验在主进程） */
@@ -220,6 +224,8 @@ type AttachmentsSnapshot = ReturnType<AssistantControls['attachments']>
 interface LiveWork {
   stream: AssistantStreamState
   startedAt: number
+  /** 本次尝试首个真实输出事件的时刻；reset 后清空（重试重新计时） */
+  firstOutputAt?: number
   finishedAt?: number
   runId: string
   jsonMode: boolean
@@ -364,6 +370,9 @@ function cloneTurns(turns: readonly AssistantTurn[]): AssistantTurn[] {
     ...(turn.reasoning ? { reasoning: turn.reasoning } : {}),
     ...(turn.tools?.length ? { tools: turn.tools.map(tool => ({ ...tool })) } : {}),
     ...(turn.workMs !== undefined ? { workMs: turn.workMs } : {}),
+    ...(turn.askedAt !== undefined ? { askedAt: turn.askedAt } : {}),
+    ...(turn.answeredAt !== undefined ? { answeredAt: turn.answeredAt } : {}),
+    ...(turn.outputSpeed ? { outputSpeed: { ...turn.outputSpeed } } : {}),
     ...(turn.questions?.length ? { questions: turn.questions.map(cloneAiQuestionCard) } : {}),
     ...(turn.quotes?.length ? { quotes: cloneAssistantQuotes(turn.quotes) } : {}),
     ...(turn.steers?.length ? { steers: cloneAssistantSteers(turn.steers) } : {}),
@@ -1376,6 +1385,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       const interrupted = captureInterruptedLive()
       const steer: AssistantSteerRecord = {
         text,
+        askedAt: Date.now(),
         ...(sourceQuotes.length ? { quotes: cloneAssistantQuotes(sourceQuotes) } : {}),
         ...(interrupted.partial !== '' ? { partial: interrupted.partial } : {}),
         ...(interrupted.tools ? { tools: interrupted.tools } : {}),
@@ -1520,6 +1530,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         const event = normalizeAiStreamEvent(raw)
         if (!event) return
         const now = Date.now()
+        owner.firstOutputAt = advanceFirstOutputAt(owner.firstOutputAt, event, now)
         if (event.type === 'tool') {
           const status = event.status ?? 'running'
           if (status === 'running' || status === 'awaiting-approval') {
@@ -1536,20 +1547,32 @@ export function batchEntry(d: Deps): AssistantEntry {
       return owner
     }
 
-    function finishLive(owner: LiveWork): {
+    function finishLive(
+      owner: LiveWork,
+      usage?: AiUsageTokens,
+      source?: string,
+      finishedAt = Date.now(),
+    ): {
       reasoning?: string
       tools?: AiToolInfo[]
       workMs: number
+      outputSpeed?: AiOutputSpeed
       questions?: AiQuestionCard[]
     } {
-      const finishedAt = Date.now()
       owner.finishedAt = finishedAt
       const reasoning = owner.stream.reasoning.trim()
       const tools = owner.stream.tools.map(tool => ({ ...tool }))
+      const outputSpeed = outputSpeedOf({
+        ...(usage ? { usage } : {}),
+        ...(owner.firstOutputAt !== undefined ? { firstOutputAt: owner.firstOutputAt } : {}),
+        finishedAt,
+        ...(source !== undefined ? { source } : {}),
+      })
       return {
         ...(reasoning !== '' ? { reasoning } : {}),
         ...(tools.length ? { tools } : {}),
         workMs: Math.max(0, finishedAt - owner.startedAt),
+        ...(outputSpeed ? { outputSpeed } : {}),
         ...(owner.cards.length ? { questions: owner.cards.map(cloneAiQuestionCard) } : {}),
       }
     }
@@ -2204,7 +2227,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           const steeredInput = steers?.length
             ? withAssistantSteerPrompt(input, steers, 'batch', 65536)
             : input
-          let reply: { ok?: boolean; text?: string; reason?: string } | null
+          let reply: { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null
           try {
             reply = await d.ask(
               target, steeredInput.prompt.system, steeredInput.prompt.user, runId,
@@ -2297,6 +2320,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
 
     const askQuestion = (question: string, options: SendAttemptOptions = {}): 'started' | 'rejected' => {
+      const askedAt = Date.now()
       if (phase.kind !== 'input') return 'rejected'
       const target = targetNow()
       if (!target || !valid()) {
@@ -2434,6 +2458,7 @@ export function batchEntry(d: Deps): AssistantEntry {
               const work = finishLive(owner)
               turns.push({
                 question, text: '', sources: [],
+                askedAt, answeredAt: Date.now(),
                 ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
                 ...(sentMentions.length ? { mentions: sentMentions } : {}),
                 ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
@@ -2467,6 +2492,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             false, mcpScope, images, Boolean(d.onStream),
           )
           if (phase !== run) return
+          const completedAt = Date.now()
           cancelGenerating = undefined
           stopStream()
           if (!authorized()) return failRun(t('ui.ai.batch.changed'), meta)
@@ -2475,7 +2501,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             return failRun(t('ui.ai.batch.scope'), meta)
           }
           const answer = parseAssistantChat(reply.text)
-          const work = finishLive(owner)
+          const work = finishLive(owner, reply.usage, outputSpeedSource(target.config.agent), completedAt)
           round = {
             question,
             answer,
@@ -2484,6 +2510,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           }
           turns.push({
             question, text: answer, sources: [],
+            askedAt, answeredAt: completedAt,
             ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
             ...(sentMentions.length ? { mentions: sentMentions } : {}),
             ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
@@ -2633,6 +2660,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           true, 'none', undefined, Boolean(d.onStream),
         )
         if (phase !== run) return
+        const completedAt = Date.now()
         cancelGenerating = undefined
         stopStream()
         if (!authorized()) return failRun(t('ui.ai.batch.changed'), meta)
@@ -2648,7 +2676,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (stale) return failRun(t('ui.ai.batch.changed'), meta)
         const parsed = parseAssistant(input, reply.text)
         const answer = parsed.answer
-        const work = finishLive(owner)
+        const work = finishLive(owner, reply.usage, outputSpeedSource(target.config.agent), completedAt)
         round = {
           question,
           answer,
@@ -2657,6 +2685,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         }
         turns.push({
           question, text: answer, sources: parsed.sources,
+          askedAt, answeredAt: completedAt,
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
           ...(sentMentions.length ? { mentions: sentMentions } : {}),
           ...(sentAttachments.length ? { attachments: sentAttachments } : {}),

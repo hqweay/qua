@@ -368,15 +368,25 @@ function assetAtomContent(
 }
 
 /**
+ * 标签 chip 的唯一着色口：solid 字 ＋ soft 底 ＋ 同色描边。行内 block chip 与属性区
+ * `.props-tag[data-panel-tag-id]` 共用同一份，避免同一标签在两面各写一套派生。
+ * 未配色不写变量，回落语义中性 token（随主题/预设换肤）。
+ */
+export function applyTagChipColor(el: HTMLElement, color?: string): void {
+  if (color === undefined || color === '') return
+  el.style.setProperty('--chip-c', identityColorCss(color))
+  el.style.setProperty('--chip-bg', identityColorCss(color, 'soft'))
+}
+
+/**
  * 标签 chip：**标签的归属在块上，这枚 chip 只是把它显示出来**。
  *
  * 形状（`tag-chip` ＋ `data-tag-id` ＋ `data-ref-to`）是渲染契约：主题按它上色，探针按它找标签。
  *
- * ⚠️ 它住在 `.blk` 的**标签槽**（`.blk-tags`）里、**`.tx` 之外**：标签没有位点，
- *    而正文槽里每个 DOM 位置都是潜在的插入点 —— chip 一旦在 `.tx` 里，
- *    光标就能落到它后面，打出来的字在 DOM 里排在 chip 后、模型里却是正文末尾，
- *    重画一次就表现为「标签跳到文本后面」。挪出正文槽后，插入点**物理上**进不去。
- *    读数路径（`view/dom-text.ts`）遇 `data-tag-id` 跳过 —— 这层防御保留。
+ * ⚠️ 它住在 `.blk-flow` 的**标签槽**（`.blk-tags`）里、**`.tx` 之外**：标签没有位点，
+ *    且正文槽里每个 DOM 位置都是潜在插入点 —— chip 若在 `.tx` 里，光标能落到它后面，
+ *    打出来的字 DOM 上排在 chip 后、模型里是正文末尾，重画一次就「标签跳到文本后面」。
+ *    与 `.tx` 同处 `.blk-flow` 的 inline flow 后，插入点物理上进不去，视觉上仍紧跟文本末尾。
  *
  * ⚠️ `data-tag-id`（读数：占 0 格）与 `data-ref-to`（导航：指向标签块）**两格都要有**：
  *    它们是两个事实（「这枚不占正文」与「它指向谁」），合成一格就会让读数或点击其一失效。
@@ -394,18 +404,15 @@ export function makeTagChipEl(tagId: string, name: string, color?: string): HTML
   // 重复的是同一张脸（同一标签出现 N 次），重复而不区分＝噪音，且成员行的块标
   // 已经借了这张脸，再上 chip 是同屏两处重复计数
   el.appendChild(document.createTextNode(name))
-  // **chip 染各染各的标签色**（soft 底＋solid 字）：标签显式配了 `_color` 才染；
-  // 未配色的维持 accent 现状——色是叠加的身份通道，永远不是唯一载体
-  if (color !== undefined && color !== '') {
-    el.style.setProperty('--chip-c', identityColorCss(color))
-    el.style.setProperty('--chip-bg', identityColorCss(color, 'soft'))
-  }
+  // **chip 染各染各的标签色**（soft 底＋solid 字＋同色边）：标签显式配了 `_color` 才染；
+  // 未配色回落中性 token——色是叠加的身份通道，永远不是唯一载体
+  applyTagChipColor(el, color)
   el.dataset.tip = t('ui.chip.tagTitle', { label: name })
   return el
 }
 
 /**
- * **引用数徽标**：与标签 chip 同一条行尾槽，是「这一块被引用了」的唯一常显入口。
+ * **引用数徽标**：住在行尾徽标槽 `.blk-meta`，是「这一块被引用了」的唯一常显入口。
  *
  * 数字取 `RefSummary.total`（引用次数，不是来源块数），0 次不生成节点 —— 同 `.fold`
  * 的口径，不是 hidden：绝大多数块没有引用，留空槽是纯噪声。
@@ -418,7 +425,7 @@ export function makeTagChipEl(tagId: string, name: string, color?: string): HTML
  *   · 不带 `data-ref-to` —— 那是「点了一个指向 X 的露面」的判据，带上会被事件层
  *     抢先接走、直接导航到目标块，而这枚 chip 要做的是就地展开列表；
  *   · 不带 `data-tag-id` —— 那会让右键命中标签 chip 的菜单分支。
- * ⚠️ 住在 `.blk-tags` 里：`ALLOWED_ROW_CHILDREN` 与冒烟 T99 的镜像数组都不用动，
+ * ⚠️ 住在 `.blk-meta` 里：`ALLOWED_ROW_CHILDREN` 与冒烟 T99 的镜像数组都不用动，
  *    插入点也物理上进不去（正文读数只走 `.tx`）。
  */
 export const REF_BADGE_ATTR = 'refCountFor'
@@ -452,7 +459,7 @@ export const CONFLICT_BADGE_ATTR = 'conflictFor'
 /**
  * **冲突徽章**：这一块有并发改动没解决时，行尾常显的一枚记号。
  *
- * 为什么和引用数同槽（`.blk-tags`）而不是新开一格：它属于**名字那一行**，
+ * 为什么和引用数同槽（`.blk-meta`）而不是新开一格：它属于**名字那一行**，
  * 且必须排在身体之前——那条判据与引用数完全同形，槽已经满足，不需要第二种行形。
  *
  * 为什么**必须有图标**：槽里已经有一枚纯数字的引用数，两枚裸数字并排读不出谁是谁。

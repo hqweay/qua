@@ -16,6 +16,7 @@
 import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, trashDropHint, type DropPlace } from '../dnd.ts'
 import { clipboardAssetFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
+import { ROW_FLOW_CLASS, rowTxEl } from './row-dom.ts'
 import { mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ClipboardRefs, ClipboardTagPayload } from './clipboard-flavor.ts'
@@ -391,12 +392,6 @@ export interface EditorBridge {
    * ⚠️ 未接 ⇒ 什么都不做，不退化成落光标（缺入口要看得见地缺）。
    */
   onRefCountClick?: (hostId: string, el: HTMLElement, mods: RefClickMods) => void
-  /**
-   * **点了标签折叠的计数徽章**（`+N`）：就地列出被折叠掉的标签。
-   * 与 `onRefCountClick` 同族：关于本块的一个计数，展开留在原地，不导航。
-   * ⚠️ 未接 ⇒ 什么都不做（缺入口要看得见地缺）。
-   */
-  onTagCountClick?: (hostId: string, el: HTMLElement) => void
   /**
    * **点实例的字段手柄**（脸槽 hover 换手后那一枚 chevron）：打开这条记录的字段卡。
    *
@@ -1152,7 +1147,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   const dropPointOf = (e: DragEvent): { blockId: string; offset: number } | null => {
     const hit = rowAtY(e.clientY)
     if (!hit) return br.caretPoint()
-    const tx = hit.el.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(hit.el)
     if (!tx || !tx.isContentEditable || tx.closest('[data-readonly]')) return br.caretPoint()
     return { blockId: hit.id, offset: offsetAtPoint(tx, e.clientX, e.clientY) ?? 0 }
   }
@@ -1227,7 +1222,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
     const target = rowOfId(plan.id)
     if (!target) return
-    const tx = target.el.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(target.el)
     if (!tx) return
     const tr = tx.getBoundingClientRect()
     if (e.clientX >= tr.left && e.clientX <= tr.right) return
@@ -1410,19 +1405,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
 
     /**
-     * **标签折叠的计数徽章**：就地列出被折叠掉的标签（不导航、不改中心）。
-     * 与引用数徽章同族——关于本块的一个计数，展开在它旁边。
-     */
-    const tagCountEl = path.find(
-      (n): n is HTMLElement => n instanceof HTMLElement && n.dataset.tagCountFor !== undefined,
-    )
-    if (tagCountEl?.dataset.tagCountFor) {
-      br.onTagCountClick?.(tagCountEl.dataset.tagCountFor, tagCountEl)
-      e.preventDefault()
-      return
-    }
-
-    /**
      * **块选区 Shift+点击收尾的 click 豁免**：mousedown 已把端点落到点中行（见正文/
      * 原子/空白/gutter 四支的接管登记），紧随的 click 是收尾不是导航——认领期内
      * 命中同一块就整支放行（认领合同见 `click-claim.ts`）。
@@ -1595,7 +1577,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
           return
         }
         const target = rowOfId(plan.id) ?? hit
-        const tx = target.el.querySelector<HTMLElement>(':scope > .tx')
+        const tx = rowTxEl(target.el)
         if (tx) {
           const tr = tx.getBoundingClientRect()
           if (e.clientX < tr.left || e.clientX > tr.right) {
@@ -1764,7 +1746,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 或量到块首，正文只读投影行（名字／日期）不传，装配层回落块首。
      */
     const hitRow = rowOfId(el.dataset.blockId)
-    const ownTx = el.querySelector<HTMLElement>(':scope > .tx')
+    const ownTx = rowTxEl(el)
     const clickOffset =
       hitRow && ownTx && canWriteText(hitRow.block)
         ? (offsetAtPoint(ownTx, e.clientX, e.clientY) ??
@@ -1850,14 +1832,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       }
     }
 
-    /**
-     * **从行容器 / 左侧 gutter 空白起拖 = 块选区**（与点击落光标同一片区域）。
-     * 只接「直接点在行上」或裸 `.left` 空白；fold／grip／bullet 目标是它们自己的
-     * 子元素，不会进来。`blockIntent` 这一位在这里的含义是「起选位没有可写文本」——
-     * 同一行内拖出距离也能起块选区，而不是等一个永远不会出现的原生选区。
+     /**
+     * **从行容器 / 左侧 gutter / 正文流空白起拖 = 块选区**（与点击落光标同一片区域）。
+     * 只接「直接点在行上、裸 `.left` 空白、`.blk-flow` 空白」；fold／grip／bullet 与
+     * 标签 chip 是它们自己的子元素，不会进来。`blockIntent` 这一位在这里的含义是
+     * 「起选位没有可写文本」——同一行内拖出距离也能起块选区，而不是等一个永远不会出现的原生选区。
      */
     const bareRow = target.closest<HTMLElement>('.blk[data-block-id]')
-    if (bareRow?.dataset.blockId && (target === bareRow || target.classList.contains('left'))) {
+    const bareBlank =
+      target === bareRow || target.classList.contains('left') || target.classList.contains(ROW_FLOW_CLASS)
+    if (bareRow?.dataset.blockId && bareBlank) {
       const hit = rowOfId(bareRow.dataset.blockId)
       const plan = hit ? caretTargetOf(rowHost, hit) : undefined
       /**
@@ -1872,7 +1856,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       }
       if (plan?.kind === 'caret') {
         const target = rowOfId(plan.id)
-        const rowTx = target?.el.querySelector<HTMLElement>(':scope > .tx')
+        const rowTx = rowTxEl(target?.el)
         if (target && rowTx) {
           const tr = rowTx.getBoundingClientRect()
           if (e.clientX < tr.left || e.clientX > tr.right) {

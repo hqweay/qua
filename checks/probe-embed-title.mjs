@@ -104,7 +104,7 @@ const geom = await page.evaluate(() => {
     bodyBlkFont: (() => {
       const q = window.__qua.allBlocks().find((x) => x.props?._query)
       const el = q ? document.querySelector(`.blk[data-block-id="${q.id}"]:not([data-embed])`) : null
-      const tx = el?.querySelector(':scope > .tx')
+      const tx = el?.querySelector(':scope > .blk-flow > .tx')
       return tx ? getComputedStyle(tx).font : ''
     })(),
     txFont: tx ? getComputedStyle(tx).font : '',
@@ -138,7 +138,7 @@ const compare = await page.evaluate((qid) => {
   return {
     body: {
       row: pick(`.blk[data-block-id="${qid}"]:not([data-embed])`),
-      tx: pick(`.blk[data-block-id="${qid}"]:not([data-embed]) > .tx`),
+      tx: pick(`.blk[data-block-id="${qid}"]:not([data-embed]) > .blk-flow > .tx`),
       body: pick(`.blk[data-block-id="${qid}"]:not([data-embed]) > .blk-view-body`),
       view: pick(`.blk[data-block-id="${qid}"]:not([data-embed]) > .blk-view-body > .queryview`),
     },

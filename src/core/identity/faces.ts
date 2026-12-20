@@ -144,7 +144,7 @@ export type IdentityFaceColor =
   | { kind: 'solid'; color: string }
   | { kind: 'ring'; colors: string[] }
 
-/** 块标环是小面积身份信号，不枚举全部标签；更多枚数由行尾 chip 的 +N 报。 */
+/** 块标环是小面积身份信号，不枚举全部标签；其余有色标签在正文末尾 chip 上各显其色。 */
 const RING_COLOR_LIMIT = 4
 
 /**

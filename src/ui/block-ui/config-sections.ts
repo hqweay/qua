@@ -22,7 +22,6 @@ import {
   displayNameOf,
   exclusiveTagOf,
   hasList,
-  identityColorCss,
   normalizeAlias,
   prop,
   removeAlias,
@@ -41,6 +40,7 @@ import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { hasTagPayload } from '../../view/dnd.ts'
 import { wireTagChipDrag } from '../../view/editor/field-affordance.ts'
+import { applyTagChipColor } from '../../view/editor/run-dom.ts'
 import { onCommitKeys } from './keys.ts'
 import type { Layers } from '../overlay/layers.ts'
 
@@ -423,12 +423,8 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
     const chip = document.createElement('span')
     chip.className = 'props-tag'
     chip.dataset.panelTagId = tag.id
-    // 与行尾 chip 同一口径：显式配色才染色，未配色回落中性（见 blocks.css 的 `[data-panel-tag-id]`）
-    const tagColor = prop<string>(tag, COLOR_PROP)
-    if (tagColor !== undefined && tagColor !== '') {
-      chip.style.setProperty('--chip-c', identityColorCss(tagColor))
-      chip.style.setProperty('--chip-bg', identityColorCss(tagColor, 'soft'))
-    }
+    // 与行内块标签 chip 同一口径（同一个着色器）：显式配色才染色，未配色回落中性
+    applyTagChipColor(chip, prop<string>(tag, COLOR_PROP))
     wireTagChipDrag(chip, hostId, tag.id, displayNameOf(tag))
     chip.addEventListener('dragstart', () => {
       homeChip = chip

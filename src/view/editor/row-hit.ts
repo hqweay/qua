@@ -12,6 +12,7 @@
  */
 import { isJournalBlock, isPropDefBlock, type Block } from '../../core/model/model.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
+import { rowTxEl } from './row-dom.ts'
 
 export interface RowHit {
   id: string
@@ -82,7 +83,7 @@ export function rowHitByY(host: RowHost, y: number, mode: RowHitMode = 'any'): R
 }
 
 function writable(row: RowHit): boolean {
-  const tx = row.el.querySelector<HTMLElement>(':scope > .tx')
+  const tx = rowTxEl(row.el)
   return Boolean(tx?.isContentEditable) && !tx?.closest('[data-readonly]')
 }
 

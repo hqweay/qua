@@ -9,6 +9,8 @@
 import {
   CODE_TYPE,
   canWriteText,
+  blankLineAfterLabelPlan,
+  emptyLabelSelfBackspacePlan,
   blockTypeOf,
   hasBody,
   cloneSubtree,
@@ -250,6 +252,22 @@ export class StructOps {
     const i = all.findIndex((b) => b.id === id)
     if (i <= 0) return
     this.ed.beginUndoEntry()
+    /**
+     * 紧跟标签行／分割线的空行：退格只删这条空行，光标收回上一块末尾。
+     * 必须先于 `prevPlaceholder` ——后者会反过来删掉空分割线，新行却没退。
+     */
+    const blankLine = blankLineAfterLabelPlan(this.ed.doc, id)
+    if (blankLine) {
+      this.ed.write((tx) => tx.remove(blankLine.removed))
+      this.ed.structTail(blankLine.caret)
+      return
+    }
+    const emptyLabel = emptyLabelSelfBackspacePlan(this.ed.doc, id)
+    if (emptyLabel) {
+      this.ed.write((tx) => tx.remove(emptyLabel.removed))
+      this.ed.structTail(emptyLabel.caret)
+      return
+    }
     /**
      * 先问「前一块是不是一条没有正文的占位线」：那种情况下这次退格的含义是
      * **删掉它**，而不是「把字并进去」（它没有字可并）。

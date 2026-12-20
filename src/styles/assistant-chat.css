@@ -421,12 +421,28 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-1);
   min-height: var(--ui-btn-h);
   padding-block: var(--ui-gap-1);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--ui-dur-2) var(--ui-ease-out);
+}
+
+.ai-batch .batch-msg-meta {
+  flex: 0 1 auto;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-batch .batch-msg-time {
+  flex-shrink: 1;
+}
+
+.ai-batch .batch-msg-speed {
+  flex-shrink: 10;
 }
 
 .ai-batch .batch-msg:hover .batch-msg-actions,
@@ -443,6 +459,11 @@
   width: var(--ui-btn-h);
   height: var(--ui-btn-h);
   border-radius: var(--ui-radius-sm);
+}
+
+.ai-batch .batch-msg-action .ico {
+  inline-size: var(--ui-icon-sm);
+  block-size: var(--ui-icon-sm);
 }
 
 .ai-batch .batch-msg-action:hover:not(:disabled) {
@@ -1040,20 +1061,37 @@
 
 .ai-batch .batch-minimap {
   position: absolute;
-  top: 12px;
-  bottom: 12px;
-  left: var(--ui-gap-1);
+  top: 0;
+  bottom: 0;
+  left: 0;
   z-index: var(--ui-z-rail);
-  width: 16px;
+  width: 72px;
   pointer-events: none;
+  opacity: 1;
+  transition: opacity 150ms var(--ui-ease-out);
 }
 
 .ai-batch .batch-minimap[hidden] {
   display: none;
 }
 
-.ai-batch[data-view='tab'] .batch-minimap {
-  left: max(var(--ui-gap-1), (100% - 800px) / 2);
+.ai-batch .batch-minimap[data-gutter='narrow'] {
+  opacity: 0;
+}
+
+.ai-batch .batch-minimap[data-gutter='narrow']:hover,
+.ai-batch .batch-minimap[data-gutter='narrow']:focus-within {
+  opacity: 1;
+}
+
+.ai-batch .batch-minimap-stage {
+  position: absolute;
+  top: 50%;
+  left: var(--ui-minimap-hit-left, 0px);
+  width: var(--ui-minimap-hit-width, 8px);
+  height: min(var(--ui-minimap-rail-natural, 8px), max(4rem, calc(100% - 14.75rem)), 100%);
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 
 .ai-batch .batch-minimap-rail {
@@ -1062,7 +1100,8 @@
   box-sizing: border-box;
   display: block;
   width: 100%;
-  padding: 4px 0;
+  height: 100%;
+  padding: 0;
   border: 0;
   border-radius: var(--ui-radius-md);
   background: transparent;
@@ -1075,77 +1114,104 @@
 
 .ai-batch .batch-minimap-rail:focus-visible {
   outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 .ai-batch .batch-minimap-track {
   position: absolute;
-  inset: 4px 0;
+  inset: 0;
   display: block;
   pointer-events: none;
 }
 
-.ai-batch .batch-minimap-track::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: var(--ui-sep);
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-border-subtle);
-  opacity: 0;
-  transform: translateX(-50%);
-  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
-}
-
-.ai-batch .batch-minimap-rail:hover .batch-minimap-track::before,
-.ai-batch .batch-minimap-rail:focus-visible .batch-minimap-track::before {
-  opacity: 1;
-}
-
 .ai-batch .batch-minimap-mark {
   position: absolute;
-  left: 50%;
-  width: 8px;
+  left: 0;
+  width: 24px;
   height: 2px;
   border-radius: var(--ui-radius-pill);
   background: var(--ui-text-secondary);
-  opacity: 0.6;
+  opacity: 0.25;
   pointer-events: none;
-  transform: translate(-50%, -50%) scaleX(0.85);
-  transform-origin: center;
+  transform: translateY(-50%) scaleX(0.3333);
+  transform-origin: left center;
   transition:
-    transform var(--ui-dur-1) var(--ui-ease-out),
-    opacity var(--ui-dur-1) var(--ui-ease-out);
+    transform 150ms var(--ui-ease-out),
+    opacity 150ms var(--ui-ease-out);
+}
+
+.ai-batch .batch-minimap-mark[data-in-view='1'] {
+  background: var(--ui-text);
+  opacity: 0.55;
 }
 
 .ai-batch .batch-minimap-mark[data-current='1'] {
   background: var(--ui-accent);
-  opacity: 1;
-  transform: translate(-50%, -50%) scaleX(1);
+  opacity: 0.6;
 }
 
 .ai-batch .batch-minimap-mark[data-emphasis='2'] {
-  background: var(--ui-text-secondary);
-  opacity: 0.75;
-  transform: translate(-50%, -50%) scaleX(0.85);
+  opacity: 0.4;
+  transform: translateY(-50%) scaleX(0.4167);
 }
 
 .ai-batch .batch-minimap-mark[data-emphasis='1'] {
   background: var(--ui-text);
-  opacity: 0.95;
-  transform: translate(-50%, -50%) scaleX(0.95);
+  opacity: 0.75;
+  transform: translateY(-50%) scaleX(0.6667);
 }
 
 .ai-batch .batch-minimap-mark[data-emphasis='0'] {
   background: var(--ui-accent);
   opacity: 1;
-  transform: translate(-50%, -50%) scaleX(1);
+  transform: translateY(-50%) scaleX(1);
 }
 
-.ai-batch .batch-minimap-rail:hover .batch-minimap-mark[data-emphasis='0'] {
+.ai-batch .batch-minimap-nav {
+  position: absolute;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: auto;
+  transition: opacity 150ms var(--ui-ease-out);
+}
+
+.ai-batch .batch-minimap-nav-prev {
+  bottom: calc(100% + 6px);
+}
+
+.ai-batch .batch-minimap-nav-next {
+  top: calc(100% + 6px);
+}
+
+.ai-batch .batch-minimap:hover .batch-minimap-nav:not(:disabled),
+.ai-batch .batch-minimap:focus-within .batch-minimap-nav:not(:disabled) {
   opacity: 1;
+}
+
+.ai-batch .batch-minimap-nav:hover:not(:disabled) {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+
+.ai-batch .batch-minimap-nav:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.ai-batch .batch-minimap-nav:disabled {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .ai-batch .batch-minimap-preview {
@@ -1156,20 +1222,16 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: 276px;
+  width: 320px;
   max-width: calc(100% - var(--ui-gap-5) - 8px);
   padding: var(--ui-gap-3);
   border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-float);
   background: var(--ui-surface-raised);
   box-shadow: var(--ui-shadow-pop);
+  overflow: hidden;
   pointer-events: none;
   user-select: none;
-}
-
-.ai-batch[data-view='tab'] .batch-minimap-preview {
-  left: calc(max(var(--ui-gap-5), (100% - 800px) / 2) + var(--ui-gap-5));
-  max-width: calc(100% - max(var(--ui-gap-5), (100% - 800px) / 2) - var(--ui-gap-5) - 8px);
 }
 
 .ai-batch .batch-minimap-preview[hidden] {
@@ -1215,6 +1277,8 @@
     animation-name: assistant-session-fade;
   }
 
+  .ai-batch .batch-minimap,
+  .ai-batch .batch-minimap-nav,
   .ai-batch .batch-minimap-mark {
     transition: none;
   }

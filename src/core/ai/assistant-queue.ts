@@ -237,6 +237,8 @@ export const ASSISTANT_STEER_TOOL_TEXT_MAX = 400
 
 export interface AssistantSteerRecord {
   text: string
+  /** 用户发出引导的真实时刻（毫秒）；旧会话缺省 */
+  askedAt?: number
   quotes?: AssistantQuote[]
   /** 发出这条引导前被中断尝试已生成的正文（JSON 问答只取已到达的 answer 前缀） */
   partial?: string
@@ -294,11 +296,14 @@ export function normalizeAssistantSteers(raw: unknown): AssistantSteerRecord[] {
     const text = typeof o.text === 'string' ? clipChars(o.text.trim(), ASSISTANT_STEER_TEXT_MAX) : ''
     if (text === '') continue
     const quotes = normalizeAssistantQuotes(o.quotes)
+    const askedAt = typeof o.askedAt === 'number' && Number.isFinite(o.askedAt) && o.askedAt >= 0
+      ? Math.floor(o.askedAt) : undefined
     const partial = typeof o.partial === 'string' ? clipChars(o.partial.trim(), ASSISTANT_STEER_PARTIAL_MAX) : ''
     const tools = normalizeSteerTools(o.tools)
     const questions = normalizePersistedAiQuestionCards(o.questions)
     out.push({
       text,
+      ...(askedAt !== undefined ? { askedAt } : {}),
       ...(quotes.length ? { quotes } : {}),
       ...(partial !== '' ? { partial } : {}),
       ...(tools ? { tools } : {}),
@@ -314,6 +319,7 @@ export function cloneAssistantSteers(steers: readonly AssistantSteerRecord[] | u
     const quotes = cloneAssistantQuotes(steer.quotes)
     return {
       text: steer.text,
+      ...(steer.askedAt !== undefined ? { askedAt: steer.askedAt } : {}),
       ...(quotes.length ? { quotes } : {}),
       ...(steer.partial ? { partial: steer.partial } : {}),
       ...(steer.tools?.length ? { tools: steer.tools.map(tool => ({ ...tool })) } : {}),

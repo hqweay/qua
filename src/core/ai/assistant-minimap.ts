@@ -6,7 +6,16 @@ import { assistantMarkdownPlainText } from './markdown.ts'
 
 export const ASSISTANT_MINIMAP_MIN_ITEMS = 2
 export const ASSISTANT_MINIMAP_MARK_SPACING = 5
+export const ASSISTANT_MINIMAP_ITEM_SPACING = 8
 export const ASSISTANT_MINIMAP_PREVIEW_INSET = 8
+export const ASSISTANT_MINIMAP_PREVIEW_MAX_WIDTH = 320
+/** 预览卡与刻度命中条左缘的水平间隔 */
+export const ASSISTANT_MINIMAP_PREVIEW_GAP = 32
+export const ASSISTANT_MINIMAP_PERSISTENT_GUTTER = 48
+const ASSISTANT_MINIMAP_HIT_STRIP_LEFT = 32
+const ASSISTANT_MINIMAP_HIT_STRIP_MAX_WIDTH = 40
+const ASSISTANT_MINIMAP_HIT_STRIP_MIN_WIDTH = 8
+const ASSISTANT_MINIMAP_NAVIGATION_REACH = 14
 
 export interface AssistantMinimapTurnInput {
   readonly question: string
@@ -62,6 +71,45 @@ export function deriveAssistantMinimapItems(
     })
   }
   return items
+}
+
+/** 轨道自然高度（首尾条目中心间距）：5 条首尾相距 32px；外层再按可用高度封顶。 */
+export function resolveAssistantMinimapNaturalHeight(itemCount: number): number {
+  return Math.max(1, (Math.max(0, Math.floor(itemCount)) - 1) * ASSISTANT_MINIMAP_ITEM_SPACING)
+}
+
+/** 侧沟够宽时常驻显示刻度；窄侧沟只在悬停/聚焦时显示。 */
+export function resolveAssistantMinimapHasPersistentGutter(sideGutter: number): boolean {
+  return Number.isFinite(sideGutter) && sideGutter >= ASSISTANT_MINIMAP_PERSISTENT_GUTTER
+}
+
+export interface AssistantMinimapHitStrip {
+  readonly left: number
+  readonly width: number
+}
+
+/** 刻度按钮在左侧沟里的命中条：宽沟靠右 32px，窄沟贴左留最小 8px。 */
+export function resolveAssistantMinimapHitStrip(measuredSideGutter: number): AssistantMinimapHitStrip {
+  const sideGutter = Number.isFinite(measuredSideGutter)
+    ? Math.max(0, Math.floor(measuredSideGutter))
+    : 0
+  if (sideGutter < ASSISTANT_MINIMAP_HIT_STRIP_LEFT + ASSISTANT_MINIMAP_NAVIGATION_REACH) {
+    return { left: 0, width: Math.min(ASSISTANT_MINIMAP_HIT_STRIP_MIN_WIDTH, sideGutter) }
+  }
+  return {
+    left: ASSISTANT_MINIMAP_HIT_STRIP_LEFT,
+    width: Math.min(ASSISTANT_MINIMAP_HIT_STRIP_MAX_WIDTH, sideGutter - ASSISTANT_MINIMAP_HIT_STRIP_LEFT),
+  }
+}
+
+/** 预览卡在轨道右侧起点与可用宽度上限（宽上限 320，避开容器右缘）。 */
+export function resolveAssistantMinimapPreviewLeft(hitStripLeft: number): number {
+  return Math.max(0, Math.floor(hitStripLeft)) + ASSISTANT_MINIMAP_PREVIEW_GAP
+}
+
+export function resolveAssistantMinimapPreviewMaxWidth(containerWidth: number, left: number): number {
+  const available = containerWidth - left - ASSISTANT_MINIMAP_PREVIEW_INSET
+  return Math.max(0, Math.min(ASSISTANT_MINIMAP_PREVIEW_MAX_WIDTH, Math.floor(available)))
 }
 
 /** 条目在轨道上的百分比位置（首 0%，末 100%）。 */

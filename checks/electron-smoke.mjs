@@ -2911,17 +2911,17 @@ await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不
   const setup = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const rows = ed.rows().map((r) => r.block)
-    const hasBadge = (id) => Boolean(document.querySelector(`.blk[data-block-id="${id}"] .blk-tags .ref-badge`))
+    const hasBadge = (id) => Boolean(document.querySelector(`.blk[data-block-id="${id}"] .blk-meta .ref-badge`))
     const target = rows.find((b) => !hasBadge(b.id)) ?? rows[0]
     const source = rows.find((b) => b.id !== target?.id && b.content?.some((x) => x.t === 'text'))
     if (!target || !source) return null
     window.__e19 = { target: target.id, source: source.id, n: 0 }
-    return { target: target.id, source: source.id, base: document.querySelector(`.blk[data-block-id="${target.id}"] .blk-tags .ref-badge`)?.textContent ?? '' }
+    return { target: target.id, source: source.id, base: document.querySelector(`.blk[data-block-id="${target.id}"] .blk-meta .ref-badge`)?.textContent ?? '' }
   })
   assert(setup, '前置：当前视图里要有可写的来源块与可被引用的目标块')
   const badge = () =>
     page.evaluate(
-      (t) => document.querySelector(`.blk[data-block-id="${t}"] .blk-tags .ref-badge`)?.textContent ?? '',
+      (t) => document.querySelector(`.blk[data-block-id="${t}"] .blk-meta .ref-badge`)?.textContent ?? '',
       setup.target,
     )
   const runs = () => page.evaluate((s) => window.__qua.__editor.readRunsOf(s).map((r) => r.t), setup.source)
