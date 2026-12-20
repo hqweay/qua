@@ -153,8 +153,8 @@ import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
-import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
-import { rowFlowEl } from './row-dom.ts'
+import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, makeCaretAnchor, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
+import { rowFlowEl, rowTxEl } from './row-dom.ts'
 import { ReloadPolicy } from './reload-policy.ts'
 import { spanAt, type PlainSpan } from './hit-paint.ts'
 import { AnnoHover, type AnnoHitSpan } from './anno-hover.ts'
@@ -2348,11 +2348,42 @@ export class BlockEditor {
 
   /** 读回块内容（DOM → run 序列；原子按 `data-atom-id` 原样带回）。委托 `view/dom-text` */
   readRunsOf(id: string): InlineRun[] {
-    const tx = this.txEl(id)
-    // 索引查表（O(1)）；这在每一笔输入里被调用一次
     const b = this.store.find(id)
+    const el = this.blockEl(id)
+    const tx = this.txEl(id) ?? (el ? this.recoverRowTx(el) : null)
     if (!tx || !b) return b ? b.content : []
     return readRuns(tx, b.content)
+  }
+
+  /**
+   * **正文流缺 `.tx` 壳时就地收回**：Chrome 在删掉 `.tx` 最后一个字符时会把空壳摘掉，
+   * 把 `<br>`／裸文本直接留在 `.blk-flow`。此时如果先让 `reclaimCaret` 清游离节点，
+   * `<br>` 会被清掉、`.tx` 也找不回来；`readRunsOf` 又因为找不到 `.tx` 退回模型旧值，
+   * 模型与 DOM 当场分叉（空行无法编辑/选中）。
+   *
+   * 修复节点形状而不是猜焦点：把流里除标签槽/徽章槽以外的节点收回一个新的 `.tx`，
+   * 让选区锚点仍落在这些节点上（移动节点不改 Range），后续读写仍只认 `.tx`。
+   */
+  private recoverRowTx(blk: HTMLElement): HTMLElement | null {
+    const flow = rowFlowEl(blk)
+    if (!flow) return null
+    const existing = rowTxEl(blk)
+    if (existing) return existing
+    const tx = document.createElement('span')
+    tx.className = 'tx'
+    const tags = flow.querySelector<HTMLElement>(':scope > .blk-tags')
+    const meta = flow.querySelector<HTMLElement>(':scope > .blk-meta')
+    for (const c of Array.from(flow.childNodes)) {
+      if (c === tags || c === meta) continue
+      tx.appendChild(c)
+    }
+    // 空块锚点与渲染层同一份规则：有标签留在同一行时用零宽光标锚，否则用 `<br>`
+    const blank =
+      tx.childNodes.length === 0 ||
+      (tx.childNodes.length === 1 && tx.firstChild?.nodeName === 'BR' && tags !== null)
+    if (blank) tx.replaceChildren(tags !== null ? makeCaretAnchor() : document.createElement('br'))
+    flow.insertBefore(tx, tags ?? meta)
+    return tx
   }
 
   blockOf(node: Node | null): string | null {
@@ -2585,6 +2616,8 @@ export class BlockEditor {
        */
       const flow = rowFlowEl(blk)
       if (flow) {
+        // 先把可能被浏览器摘掉的 `.tx` 壳收回来，再清流内游离节点（否则删空后<br>先被清、壳也丢了）
+        this.recoverRowTx(blk)
         for (const c of Array.from(flow.childNodes)) {
           if (c.nodeType === Node.TEXT_NODE) {
             if ((c.textContent ?? '').trim() !== '') flow.removeChild(c)
