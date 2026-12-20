@@ -88,6 +88,7 @@ import {
 import type { FoldState } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import { onOverlayRootOpen, topOverlayRoot } from '../../view/overlay-roots.ts'
 import { type BlockEditor, type Run } from '../../view/editor/editor.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import { clearHits, offsetAtPoint, paintHits, rangeAtSpan, spanAt, type PlainSpan } from '../../view/editor/hit-paint.ts'
@@ -522,6 +523,7 @@ export class MountArea {
    *    从正文移到提示上要留一点宽限（`tipHideTimer`），否则 `mouseleave` 会先把提示收掉。
    */
   private tipEl: HTMLButtonElement | null = null
+  private readonly offOverlayTip: () => void
   /** 提示此刻指向哪一处命中：它被按下时转的就是这一处（不是「光标现在在哪」） */
   private tipAt: { blockId: string; span: PlainSpan } | null = null
   /** 悬停**停留**一小会儿才浮出：路过命中不算（否则每次划过都闪一下，还可能挡下一次点击） */
@@ -691,6 +693,7 @@ export class MountArea {
     // 捕获阶段听滚动：正文的滚动发生在祖先容器上，冒泡不会经过这一台编辑器
     window.addEventListener('scroll', this.onHitScroll, true)
     this.root.append(this.summaryEl, this.tabsEl, this.bodyEl)
+    this.offOverlayTip = onOverlayRootOpen(() => this.hideTip())
 
     this.render()
   }
@@ -805,6 +808,7 @@ export class MountArea {
     this.editorEl.removeEventListener('mouseleave', this.onHitLeave)
     this.editorEl.removeEventListener('mousedown', this.onHitDown)
     window.removeEventListener('scroll', this.onHitScroll, true)
+    this.offOverlayTip()
     this.hideTip()
     if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame)
     this.block.ed?.setMentionHits(null)
@@ -1418,6 +1422,11 @@ export class MountArea {
       return
     }
     const el = document.elementFromPoint(p.x, p.y)
+    const top = topOverlayRoot()
+    if (top && !(el && top.contains(el))) {
+      this.scheduleHideTip()
+      return
+    }
     /**
      * **指针已经压在提示按钮上**：那正是用户要去点的目标，不是「离开了命中」。
      * 提示是 `position: fixed` 挂在 `body` 上的，但指针往上挪的那几步仍可能落在

@@ -1,6 +1,7 @@
 import { t } from '../../core/infra/msg.ts'
 import { ASSISTANT_ADD_EVENT, type AssistantAddDetail } from '../../core/ai/assistant-material.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 import { placeNear } from '../../view/place.ts'
 import { groupTitle } from './group-titles.ts'
 import type { Row } from './layers.ts'
@@ -434,7 +435,10 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
       active = firstEnabled >= 0 ? firstEnabled : 0
     }
     renderRows(trigger)
-    popup.hidden = false
+    if (popup.hidden) {
+      popup.hidden = false
+      registerOverlayRoot(popup)
+    }
     positionPopup(el, trigger, popup)
   }
 

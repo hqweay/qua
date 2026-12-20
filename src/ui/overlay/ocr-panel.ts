@@ -8,6 +8,7 @@
  *      （计算归 `app/ocr` 的调度器，「重新识别」由调用方给回调）。
  */
 import { t } from '../../core/infra/msg.ts'
+import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 import { dismissFloating } from './overlay-dismiss.ts'
 
 export interface OcrPanelOptions {
@@ -107,6 +108,7 @@ export function openOcrPanel(o: OcrPanelOptions): void {
   }
 
   document.body.appendChild(overlay)
+  registerOverlayRoot(overlay)
   current = overlay
   overlay.focus()
 }

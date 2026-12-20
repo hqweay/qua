@@ -11,6 +11,7 @@
  * ⚠️ 内容是**纯文本**（现在所有 title 都是一句话）；`data-tip` 为空 ⇒ 不浮出。
  * ⚠️ 不与浮层系统（layers）混用：说明是被动出现的最低交互层，Esc 归菜单管。
  */
+import { onOverlayRootOpen, topOverlayRoot } from '../../view/overlay-roots.ts'
 import { placeNear } from '../../view/place.ts'
 import { systemControlZones } from '../../view/system-controls.ts'
 import { peekModifierHeld } from '../block-refs/peek-intent.ts'
@@ -24,6 +25,12 @@ let showTimer: number | null = null
 let shownFor: Element | null = null
 
 const tipOf = (el: Element): string => el.getAttribute('data-tip') ?? ''
+
+/** 浮层开着时只允许浮层内部的说明：旧说明盖在新浮层上就是这一条没守住 */
+function inTopLayer(target: Element): boolean {
+  const top = topOverlayRoot()
+  return top === null || top.contains(target)
+}
 
 function layerEl(): HTMLElement {
   if (layer) return layer
@@ -39,6 +46,10 @@ function layerEl(): HTMLElement {
 function show(target: Element): void {
   const tip = tipOf(target)
   if (!tip) return
+  if (!inTopLayer(target)) {
+    hide()
+    return
+  }
   // 立即显示（键盘聚焦）要取消还在排队的悬停提示：否则旧悬停目标的定时器稍后会把
   // 当前说明盖成上一个目标的文案（缩放/改窗后指针底下的按钮换了尤其容易撞上）。
   if (showTimer !== null) {
@@ -88,11 +99,11 @@ function hide(): void {
 function schedule(target: Element, delay: number): void {
   if (shownFor === target) return
   hide()
-  if (!tipOf(target)) return
+  if (!tipOf(target) || !inTopLayer(target)) return
   if (showTimer !== null) clearTimeout(showTimer)
   showTimer = window.setTimeout(() => {
     showTimer = null
-    if (tipOf(target)) show(target)
+    if (tipOf(target) && inTopLayer(target)) show(target)
   }, delay)
 }
 
@@ -117,9 +128,11 @@ export function installTooltips(): () => void {
     if (leaving(e.relatedTarget instanceof Element ? e.relatedTarget : null)) hide()
   }
   const focus = (e: FocusEvent) => {
-    const t = e.target instanceof Element ? e.target.closest('[data-tip]') : null
-    // 键盘用户没有「路过」可言：聚焦即给，不设意图延迟
-    if (t) show(t)
+    const raw = e.target instanceof Element ? e.target : null
+    const t = raw ? raw.closest('[data-tip]') : null
+    // 键盘聚焦（:focus-visible）才给：指针点击/右键也会让按钮拿到焦点，
+    // 那不是「要看说明」，且往往紧跟着打开菜单/浮层——立即浮出会盖在新开的浮层上。
+    if (t && raw && raw.matches(':focus-visible')) show(t)
     else hide()
   }
   const blur = (e: FocusEvent) => {
@@ -128,6 +141,8 @@ export function installTooltips(): () => void {
   // 任何滚动（含内层滚动容器）都收掉：锚点已经移位，说明会指错地方
   const onScroll = () => hide()
   const onDown = () => hide()
+  // 右键先收：系统原生菜单或随后开的自定义菜单都不该顶着一条旧说明
+  const onContext = () => hide()
   // 按住 ⌘/Ctrl 把当前悬停的引用升级成显式预览：说明层先退，避免两层叠在一起
   const onKey = (e: KeyboardEvent) => {
     if (!peekModifierHeld(e) || !shownFor) return
@@ -140,7 +155,9 @@ export function installTooltips(): () => void {
   document.addEventListener('focusout', blur)
   document.addEventListener('scroll', onScroll, { capture: true, passive: true })
   document.addEventListener('pointerdown', onDown, { capture: true })
+  document.addEventListener('contextmenu', onContext, { capture: true })
   document.addEventListener('keydown', onKey, { capture: true })
+  const offOverlay = onOverlayRootOpen(() => hide())
   return () => {
     document.removeEventListener('mouseover', over)
     document.removeEventListener('mouseout', out)
@@ -148,7 +165,9 @@ export function installTooltips(): () => void {
     document.removeEventListener('focusout', blur)
     document.removeEventListener('scroll', onScroll, { capture: true })
     document.removeEventListener('pointerdown', onDown, { capture: true })
+    document.removeEventListener('contextmenu', onContext, { capture: true })
     document.removeEventListener('keydown', onKey, { capture: true })
+    offOverlay()
     hide()
   }
 }

@@ -18,6 +18,7 @@
  *    更不写公共祖先的 CSS 变量 —— 继承会给整棵子树招来重算。
  */
 import { t } from '../../core/infra/msg.ts'
+import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 import { HolderSet } from './holders.ts'
 import { solve } from './solve.ts'
 import type { Constraint, Rect, Surface, SurfaceSpec } from './types.ts'
@@ -97,6 +98,7 @@ export function createSurface(spec: SurfaceSpec): Surface {
     el.appendChild(foot)
   }
   document.body.appendChild(el)
+  registerOverlayRoot(el)
 
   let placed: Rect | null = null
   let userAt: { x: number; y: number } | null = null

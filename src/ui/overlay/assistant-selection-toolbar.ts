@@ -12,6 +12,7 @@ import {
   resolveAssistantSelectionToolbarMaxWidth, resolveAssistantSelectionToolbarPosition,
 } from '../../core/ai/assistant-selection.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 
 export interface AssistantSelectionToolbarOptions {
   /** 消息滚动容器：只认其中的消息选区 */
@@ -183,7 +184,10 @@ export function bindAssistantSelectionToolbar(options: AssistantSelectionToolbar
       ? t('ui.ai.selection.tooLong', { count: assistantQuoteChars(captured.text), max: ASSISTANT_QUOTE_MAX_CHARS })
       : ''
 
-    el.hidden = false
+    if (el.hidden) {
+      el.hidden = false
+      registerOverlayRoot(el)
+    }
     el.style.left = CSS.px(0).toString()
     el.style.top = CSS.px(0).toString()
     const bodyRect = options.body.getBoundingClientRect()

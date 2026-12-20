@@ -27,6 +27,7 @@ export interface LightboxOptions {
 
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, type IconName } from '../../view/icons.ts'
+import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 import { dismissFloating } from './overlay-dismiss.ts'
 import {
   DRAG_THRESHOLD,
@@ -383,6 +384,7 @@ export function openImageLightbox(o: LightboxOptions): void {
   img.src = o.url
 
   document.body.appendChild(overlay)
+  registerOverlayRoot(overlay)
   current = overlay
   disposeCurrent = (): void => {
     ac.abort()

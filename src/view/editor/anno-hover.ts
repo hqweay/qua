@@ -15,6 +15,7 @@
  */
 import { offsetAtPoint, rangeAtSpan, spanAt, type PlainSpan } from './hit-paint.ts'
 import { rowTxEl } from './row-dom.ts'
+import { onOverlayRootOpen, topOverlayRoot } from '../overlay-roots.ts'
 import { placeNear } from '../place.ts'
 
 /** 一枚命中：区间 ＋ 它是哪枚 anno（反查备注身份用） */
@@ -59,11 +60,13 @@ export class AnnoHover {
     c.addEventListener('mouseleave', this.onLeave)
     document.addEventListener('scroll', this.onScroll, { capture: true })
     document.addEventListener('pointerdown', this.onDown)
+    const offOverlay = onOverlayRootOpen(() => this.hide())
     this.offEvents = () => {
       c.removeEventListener('mousemove', this.onMove)
       c.removeEventListener('mouseleave', this.onLeave)
       document.removeEventListener('scroll', this.onScroll, { capture: true })
       document.removeEventListener('pointerdown', this.onDown)
+      offOverlay()
     }
   }
 
@@ -107,6 +110,11 @@ export class AnnoHover {
       return
     }
     const el = document.elementFromPoint(p.x, p.y)
+    const top = topOverlayRoot()
+    if (top && !(el && top.contains(el))) {
+      this.scheduleHide()
+      return
+    }
     const blk = el?.closest<HTMLElement>('.blk')
     const blockId = blk?.dataset?.['blockId']
     if (!blk || !blockId || !this.deps.container.contains(blk)) {

@@ -11,6 +11,7 @@ import {
   normalizeAssistantQuoteComment, resolveAssistantQuoteEditorKey, type AssistantQuote,
 } from '../../core/ai/assistant-quotes.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 
 export type AssistantQuoteEditorSessionKind = 'create' | 'edit'
 
@@ -200,6 +201,7 @@ export function createAssistantQuoteEditor(options: AssistantQuoteEditorOptions)
       input.value = quote.comment ?? ''
       input.scrollTop = 0
       root.hidden = false
+      registerOverlayRoot(root)
       refresh()
       doc.addEventListener('pointerdown', onDocPointerDown, true)
       input.focus({ preventScroll: true })

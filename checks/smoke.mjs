@@ -59901,6 +59901,78 @@ await check('T565 编辑属性时点岛内惰性面不抢外层正文焦点：�
   }
 })
 
+await check('T566 说明层不盖浮层：右键/点击开浮层即收、浮层开着只允许浮层内部的说明', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const tipOpacity = () => page.evaluate(() => document.querySelector('.ui-tip')?.style.opacity ?? 'none')
+
+  // 右键页签：悬停已浮出的说明必须被收掉（右键会让页签拿到焦点，焦点分支不能把它叫回来）
+  const tab = page.locator('.center-tab').first()
+  const box = await tab.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(600)
+  assert((await tipOpacity()) === '1', '前置：悬停页签说明已浮出')
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' })
+  await page.waitForTimeout(200)
+  assert((await page.locator('.layer').count()) === 1, '右键页签要开菜单')
+  assert((await tipOpacity()) === '0', `右键开菜单后旧说明必须收掉：${await tipOpacity()}`)
+
+  // 菜单开着时再悬停页签（菜单在页签下方，页签仍可命中）：说明不得浮到菜单上
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(600)
+  assert((await tipOpacity()) === '0', '浮层开着时背景元素不得浮出说明')
+
+  // 关掉菜单、重新进入页签：说明照常恢复
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+  await page.mouse.move(5, 300)
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(600)
+  assert((await tipOpacity()) === '1', '浮层关掉后悬停说明要恢复')
+
+  // 左键点击带说明且开菜单的按钮：pointerdown 收起后，指针聚焦不能再把它叫回来
+  const added = await page.evaluate(() => {
+    const active = window.__qua.snapshot?.().activeId
+    const target = window.__qua.blocks().find((b) => b.id !== active)
+    return target ? window.__qua.invoke('core.block/focus-block', { blockId: target.id, newTab: true }) : false
+  })
+  assert(added, '前置：开第二张页签让「全部页签」入口出现')
+  await page.waitForTimeout(250)
+  const list = page.locator('#center-tab-list')
+  assert(await list.isVisible(), '两张页签时集合入口要在场')
+  const lb = await list.boundingBox()
+  await page.mouse.move(lb.x + lb.width / 2, lb.y + lb.height / 2)
+  await page.waitForTimeout(600)
+  assert((await tipOpacity()) === '1', '前置：集合入口的说明已浮出')
+  await page.mouse.click(lb.x + lb.width / 2, lb.y + lb.height / 2)
+  await page.waitForTimeout(200)
+  assert((await page.locator('.layer').count()) === 1, '点击集合入口要开菜单')
+  assert((await tipOpacity()) === '0', `点击开菜单后旧说明必须收掉：${await tipOpacity()}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
+
+  // 浮层内部的说明仍要浮在浮层之上（划选气泡按钮的 data-tip）
+  await page.evaluate(() => {
+    const tx = document.querySelector('#editor .blk .tx')
+    if (!tx) return
+    const r = document.createRange()
+    r.selectNodeContents(tx)
+    const s = document.getSelection()
+    s.removeAllRanges()
+    s.addRange(r)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+  await page.waitForTimeout(250)
+  const selbar = page.locator('.selbar')
+  assert((await selbar.count()) === 1, '前置：划选气泡要在场')
+  await selbar.locator('.sel-btn').first().hover()
+  await page.waitForTimeout(600)
+  assert((await tipOpacity()) === '1', '浮层内部的说明仍要能浮出（且层级高于气泡）')
+
+  await ctx.close()
+  return '右键/点击开浮层即收说明；浮层开着时背景不再浮说明；浮层内部说明照常'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

@@ -1,6 +1,7 @@
 import type { CliAgentId } from '../../core/ai/config.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 import type { AssistantReasoningState } from './assistant-reasoning.ts'
 import { reasoningChoices, reasoningTip } from './assistant-reasoning.ts'
@@ -944,6 +945,7 @@ export function mountAssistantModelPicker(input: {
     } else activeIndex = -1
     open = true
     root.hidden = false
+    registerOverlayRoot(root)
     renderRail()
     renderModels()
     renderReasoning()

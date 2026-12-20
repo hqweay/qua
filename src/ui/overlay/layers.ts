@@ -25,6 +25,7 @@ import { firstEnabledIndex, menuKeyAction, stepEnabledIndex } from './menu-key.t
 import { groupTitle } from './group-titles.ts'
 import { QueryGate } from './query-gate.ts'
 import { anySurfaceOpen } from '../surface/surface.ts'
+import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 
 export interface Row {
   id: string
@@ -941,6 +942,7 @@ export class Layers {
     box.addEventListener('mouseleave', () => this.onPanelLeave(level))
     if (o.animate === false) box.style.animation = 'none'
     document.body.appendChild(box)
+    registerOverlayRoot(box)
     if (level.form) {
       const parent = level.parent?.level ?? null
       const api: ChildFormApi = {
@@ -1839,6 +1841,7 @@ export class Layers {
       row.appendChild(b)
     })
     document.body.appendChild(box)
+    registerOverlayRoot(box)
     /**
      * **只有「从无到有」才走入场上浮**。
      *
@@ -1956,6 +1959,7 @@ export class Layers {
     if (opts?.width !== undefined) box.style.width = `${Math.min(resolveMenuWidth(opts.width), window.innerWidth - 16)}px`
     render(box)
     document.body.appendChild(box)
+    registerOverlayRoot(box)
     this.popEl = box
     this.popDetached = false
     this.popHostsMenus = opts?.hostsMenus === true
@@ -2150,6 +2154,7 @@ export class Layers {
     box.setAttribute('role', 'dialog')
     render(box)
     document.body.appendChild(box)
+    registerOverlayRoot(box)
     this.toolEl = box
     this.toolAnchor = anchor
     this.toolClose = onClose ?? null
@@ -2277,6 +2282,7 @@ export class Layers {
     render(body)
     box.append(head, ...(subhead ? [subhead] : []), body)
     document.body.appendChild(box)
+    registerOverlayRoot(box)
     this.drawerEl = box
     this.drawerOverHost = overHost
     this.drawerCloseCb = opts?.onClose ?? null
@@ -2396,6 +2402,7 @@ export class Layers {
 
     backdrop.appendChild(box)
     document.body.appendChild(backdrop)
+    registerOverlayRoot(backdrop)
     this.confirmEl = backdrop
     this.confirmFocus = captureFocus()
     this.confirmCancel = o.onCancel ?? null

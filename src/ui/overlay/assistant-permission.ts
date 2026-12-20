@@ -1,6 +1,7 @@
 import { t } from '../../core/infra/msg.ts'
 import type { AssistantPermissionMode, AssistantPermissionState } from '../../core/ai/assistant-permission.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { registerOverlayRoot } from '../../view/overlay-roots.ts'
 
 export interface AssistantPermissionSource {
   state: () => AssistantPermissionState
@@ -204,6 +205,7 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
     if (open || locked || trigger.disabled) return
     open = true
     popover.hidden = false
+    registerOverlayRoot(popover)
     root.dataset.open = '1'
     trigger.setAttribute('aria-expanded', 'true')
     positionPopover()
