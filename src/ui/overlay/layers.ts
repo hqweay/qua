@@ -64,6 +64,8 @@ export interface Row {
   children?: Row[]
   args?: unknown
   keyHint?: string
+  /** 当前选中的那一行（目录/视图切换）：画持续高亮，不靠 keyHint 文案兼职状态 */
+  selected?: boolean
   disabled?: boolean
   /**
    * 这一行自己的动作（动态行用）。给了它，就不走打开菜单时传的根 `onPick`。
@@ -1020,6 +1022,10 @@ export class Layers {
       item.dataset.index = String(i)
       item.dataset.id = r.id
       if (i === level.active) item.dataset.active = '1'
+      if (r.selected) {
+        item.dataset.selected = '1'
+        item.setAttribute('aria-current', 'true')
+      }
       if (r.disabled) item.disabled = true
       const ico = document.createElement('span')
       ico.className = 'layer-ico'

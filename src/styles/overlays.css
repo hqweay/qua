@@ -172,6 +172,12 @@
 .layer-item[data-active='1'] {
   background: var(--ui-accent-soft);
 }
+/* 当前选中项靠自己持续高亮（不是 hover 临时底色）：左侧 accent 短线把「当前」与「指针在这」分开 */
+.layer-item[data-selected='1'] {
+  background: var(--ui-accent-soft);
+  box-shadow: inset 2px 0 0 var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
+}
 .layer-item[disabled] {
   opacity: var(--ui-faint);
   cursor: default;
@@ -1551,11 +1557,24 @@
   flex-direction: column;
   gap: var(--ui-gap-3);
 }
+.viewtab {
+  container: viewtab / inline-size;
+}
 .viewtab-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--ui-gap-2);
+  row-gap: var(--ui-gap-1);
   min-width: 0;
+}
+@container viewtab (max-width: 300px) {
+  .viewtab-kicker {
+    flex-basis: 100%;
+  }
+  .viewtab-select {
+    flex: 1 1 8rem;
+  }
 }
 .viewtab-kicker {
   flex: 0 0 auto;

@@ -141,13 +141,13 @@ function embedViewMenuModel(host: Block): { rows: Row[]; pick: (row: Row) => voi
       id: 'embed/follow',
       label: t('ui.embed.followSource', { name: curLabel }),
       icon: 'lucide:link',
-      ...(ref.view === '' ? { keyHint: t('ui.view.current') } : {}),
+      ...(ref.view === '' ? { keyHint: t('ui.view.current'), selected: true } : {}),
     },
     {
       id: 'embed/outline',
       label: t('ui.embed.pinOutline'),
       icon: 'lucide:list',
-      ...(ref.view === OUTLINE_VIEW ? { keyHint: t('ui.view.current') } : {}),
+      ...(ref.view === OUTLINE_VIEW ? { keyHint: t('ui.view.current'), selected: true } : {}),
     },
   ]
   for (const v of data?.views ?? []) {
@@ -156,7 +156,7 @@ function embedViewMenuModel(host: Block): { rows: Row[]; pick: (row: Row) => voi
       label: viewNameOf(v, (k) => t(`ui.view.kind.${k}`)),
       icon: v.kind === 'list-table' ? 'lucide:table-properties' : 'lucide:table',
       group: 'embed/views',
-      ...(ref.view === v.id ? { keyHint: t('ui.view.current') } : {}),
+      ...(ref.view === v.id ? { keyHint: t('ui.view.current'), selected: true } : {}),
     })
   }
   rows.push({ id: 'embed/new', label: t('ui.embed.newView'), icon: 'lucide:plus', group: 'embed/9-new' })
@@ -312,13 +312,13 @@ function viewMenuModel(
       id: 'view//default',
       label: t('ui.view.defaultView'),
       icon: 'lucide:list',
-      ...(choice === '' ? { keyHint: t('ui.view.current') } : {}),
+      ...(choice === '' ? { keyHint: t('ui.view.current'), selected: true } : {}),
     },
     {
       id: 'view//outline',
       label: t('ui.view.outlineTree'),
       icon: 'lucide:list-tree',
-      ...(choice === OUTLINE_VIEW ? { keyHint: t('ui.view.current') } : {}),
+      ...(choice === OUTLINE_VIEW ? { keyHint: t('ui.view.current'), selected: true } : {}),
     },
   ]
   for (const v of data.views) {
@@ -342,7 +342,7 @@ function viewMenuModel(
                 : 'lucide:panel-top'
               : 'lucide:table',
       ...(v.filter ? { hint: t('ui.view.slice') } : {}),
-      ...(active?.id === v.id ? { keyHint: t('ui.view.current') } : {}),
+      ...(active?.id === v.id ? { keyHint: t('ui.view.current'), selected: true } : {}),
     })
   }
   /**
@@ -367,7 +367,7 @@ function viewMenuModel(
           label,
           icon,
           group: 'view/6-layout',
-          ...(current === value ? { keyHint: t('ui.view.current') } : {}),
+          ...(current === value ? { keyHint: t('ui.view.current'), selected: true } : {}),
         })
       }
     }
@@ -383,7 +383,7 @@ function viewMenuModel(
           label,
           icon,
           group: 'view/6-layout',
-          ...(current === value ? { keyHint: t('ui.view.current') } : {}),
+          ...(current === value ? { keyHint: t('ui.view.current'), selected: true } : {}),
         })
       }
     }

@@ -66,6 +66,7 @@ import {
   mergeContextPlans,
   viewsBroken,
   viewNameOf,
+  VIEW_KIND_ICON,
   linePlaceholderOf,
   droppedFrom,
   freezeResult,
@@ -2152,7 +2153,16 @@ export class ViewHost {
      * 文案跟着视图走，不另开按钮。
      */
     const list = view?.kind === 'list-table'
-    this.els.newRow.textContent = list ? t('ui.view.newColumn') : t('ui.view.newRow')
+    const newRowLabel = list ? t('ui.view.newColumn') : t('ui.view.newRow')
+    const newRowIco = document.createElement('span')
+    newRowIco.className = 'queryview-newrow-ico'
+    newRowIco.setAttribute('aria-hidden', 'true')
+    renderIcon(newRowIco, 'lucide:plus', 'plus', 'sm')
+    const newRowText = document.createElement('span')
+    newRowText.className = 'queryview-newrow-label'
+    newRowText.textContent = newRowLabel
+    this.els.newRow.replaceChildren(newRowIco, newRowText)
+    this.els.newRow.setAttribute('aria-label', newRowLabel)
     this.els.newRow.dataset.tip = list ? t('ui.view.newColumnTitle') : t('ui.view.newRowTitle')
     this.paintStale()
     this.paintFilters(b)
@@ -2599,13 +2609,19 @@ export class ViewHost {
     btn.className = 'qv-view-btn qv-view-current'
     btn.dataset.viewCurrent = view?.id ?? ''
     btn.dataset.tip = t('ui.view.switchHint')
+    const kindIcon = document.createElement('span')
+    kindIcon.className = 'qv-view-kind'
+    renderIcon(kindIcon, view === null ? 'lucide:list' : VIEW_KIND_ICON[view.kind], 'circle-help', 'sm')
     const label = document.createElement('span')
-    label.className = 'qv-view-current-label'
+    label.className = 'qv-view-current-label ui-ellipsis'
     label.textContent = current
     const caret = document.createElement('span')
     caret.className = 'qv-view-caret'
     renderIcon(caret, 'lucide:chevron-down', 'chevron-down')
-    btn.append(label, caret)
+    btn.append(kindIcon, label, caret)
+    btn.setAttribute('aria-haspopup', 'menu')
+    btn.setAttribute('aria-label', `${t('ui.view.switchHint')}：${current}`)
+    btn.title = current
     btn.addEventListener('click', () => {
       /**
        * 下拉＝**锚在这颗按钮下面的同一份「视图…」菜单**：大纲／已有视图／新建…
@@ -2789,6 +2805,10 @@ export class ViewHost {
         this.grouped = new ViewGrouped({
           view: () => this.view ?? view,
           records: () => this.records(),
+          empty: () => {
+            const info = this.emptyState()
+            return { text: info.text, ...(info.hint !== undefined ? { hint: info.hint } : {}) }
+          },
           choices: (id) => (id === '_tags' ? this.tagChoices() : this.deps.choices?.(id) ?? []),
           cardinalityOf: (id) => this.cardinalityOf(id),
           valueLabel: (propId, raw) => this.groupValueLabel(propId, raw),
@@ -2848,6 +2868,10 @@ export class ViewHost {
           propsLine: this.deps.propsLine,
           records: () => this.records(),
           view: () => this.view ?? view,
+          empty: () => {
+            const info = this.emptyState()
+            return { text: info.text, ...(info.hint !== undefined ? { hint: info.hint } : {}) }
+          },
           // 读态的身体＝岛的同一批面级实例（收养不重建）；代码壳是这一面养的只读份
           codeBody: (b, into) => this.codeBodiesCache(b, into),
           viewBody: (b, into) => this.viewBodiesCache(b, into),
@@ -3123,6 +3147,16 @@ export class ViewHost {
           sort: dir === '' ? [] : [{ by, dir: dir === 'desc' ? 'desc' : 'asc' }],
         })
       },
+      empty: () => {
+        const info = this.emptyState()
+        return {
+          text: info.text,
+          ...(info.hint !== undefined ? { hint: info.hint } : {}),
+          ...(info.canAdd
+            ? { action: { label: t('ui.query.tree.add'), run: () => this.openTree() } }
+            : {}),
+        }
+      },
       insertRow: () => this.deps.invoke('core.view/new-row', { owner: this.writeOwner }),
       canInsertRow: () => this.source.kind !== 'query' && this.deps.derived === undefined,
       pasteCells: (req) => this.pasteCells(req),
@@ -3384,6 +3418,26 @@ export class ViewHost {
     if (hit) this.paintStale()
   }
 
+  /**
+   * 这一屏零条时要说的实话：查询缺条件／缺宿主／没命中，与 children 空源各说各的下一步。
+   * 记录视图（表格／卡片／分组）与大纲共用这一份，不能换一种看法就说不一样的话。
+   */
+  private emptyState(): { text: string; hint?: string; canAdd: boolean } {
+    if (this.source.kind === 'query') {
+      const spec = this.effective
+      if (!spec || isEmptyWhere(spec.where)) {
+        return { text: t('ui.query.noSpec'), hint: t('ui.query.tree.emptyHint'), canAdd: this.treeAllowed() }
+      }
+      if (usesSelf(spec.where)) return { text: t('ui.mount.needsHost'), canAdd: false }
+      return { text: t('ui.query.empty'), canAdd: false }
+    }
+    if (this.maskIds && this.source.kind === 'children' && this.records().length === 0) {
+      const raw = childrenRecords(this.source.blockId, this.deps.kb).length
+      if (raw > 0) return { text: t('ui.view.emptyQuery'), hint: t('ui.view.hiddenClear'), canAdd: false }
+    }
+    return { text: t('ui.view.empty'), hint: t('ui.view.emptyHint'), canAdd: false }
+  }
+
   /** 按冻结结果渲染**当前活块**（内容不冻） */
   private render(focusHint?: string): void {
     this.settleStructure()
@@ -3394,7 +3448,8 @@ export class ViewHost {
     if (src.kind !== 'query') return
     this.paintStale()
     if (!this.frozen) {
-      this.renderEmpty(t('ui.query.noSpec'), true)
+      const info = this.emptyState()
+      this.renderEmpty(info.text, info.canAdd)
       return
     }
     const rows = resolveFrozen(this.frozen.hits, (id) => this.deps.kb.pathOf(id))
@@ -3430,30 +3485,17 @@ export class ViewHost {
       this.hitSet.clear()
       // 空结果是**状态**不是错误：保留抬头（含刷新按钮），正文给一句实话。
       // 判据用**生效条件**（基础 ∩ 切片）：切片里有 `$self` 时「离开宿主为空」同样成立
-      const spec = this.effective
-      /**
-       * 三种空要说成三句话（用户下一步做的事不同）：
-       *   · 还没有条件 ⇒ 去加一条（新建的查询块一开始正是这样，不默认查全库）；
-       *   · 条件里有 `$self` 但这一处没有宿主 ⇒ 换个地方看；
-       *   · 有条件、只是没命中 ⇒ 这就是结果。
-       * 前两种对用户是同一个状态（都是「还没写条件」），共用一句话与同一颗主动作。
-       */
-      const incomplete = !spec || isEmptyWhere(spec.where)
-      const why = incomplete
-        ? t('ui.query.noSpec')
-        : usesSelf(spec.where)
-          ? t('ui.mount.needsHost')
-          : t('ui.query.empty')
+      const info = this.emptyState()
       // 空结果也保留本视图的折叠态：它记的是「哪些行收着」，不是「这次有几行」
       this.outline?.ed?.loadPage({ roots: [], folded: this.outline.ed.doc.folded })
       const host = this.outlineHost
       if (host) {
         host.dataset.empty = '1'
         // 挂载面不画空态句（布局说话）：条数 0 已在抬头/簇里报空；独立查询块保留一句实话
-        if (this.deps.surface !== 'mount') host.dataset.emptyText = why
+        if (this.deps.surface !== 'mount') host.dataset.emptyText = info.text
         else delete host.dataset.emptyText
       }
-      this.paintEmptyAction(incomplete)
+      this.paintEmptyAction(info.canAdd)
       this.selection?.setFromEditor([])
       return
     }
@@ -3602,7 +3644,15 @@ export class ViewHost {
       this.els.foldAll.replaceChildren()
       renderIcon(this.els.foldAll, expanded ? 'lucide:chevrons-down' : 'lucide:chevrons-up', expanded ? 'chevrons-down' : 'chevrons-up')
     } else {
-      this.els.foldAll.textContent = label
+      const ico = document.createElement('span')
+      ico.className = 'queryview-foldall-ico'
+      ico.setAttribute('aria-hidden', 'true')
+      renderIcon(ico, expanded ? 'lucide:chevrons-down' : 'lucide:chevrons-up', expanded ? 'chevrons-down' : 'chevrons-up', 'sm')
+      const text = document.createElement('span')
+      text.className = 'queryview-foldall-label'
+      text.textContent = label
+      this.els.foldAll.replaceChildren(ico, text)
+      this.els.foldAll.setAttribute('aria-label', label)
     }
   }
 

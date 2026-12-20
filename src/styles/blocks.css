@@ -3131,6 +3131,7 @@
   margin-top: var(--ui-gap-6);
   padding-top: var(--ui-gap-3);
   border-top: 1px solid var(--ui-border-subtle);
+  container: viewhost / inline-size;
 }
 .queryview[hidden] {
   display: none;
@@ -3153,7 +3154,10 @@
 .queryview-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--ui-gap-3);
+  row-gap: var(--ui-gap-1);
+  min-width: 0;
   margin-bottom: var(--ui-gap-2);
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
@@ -3184,6 +3188,11 @@
  */
 .queryview-head {
   min-height: var(--ui-row-h);
+}
+.queryview-head[data-selecting='1'] {
+  background: var(--ui-accent-soft);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: inset 2px 0 0 var(--ui-accent);
 }
 .queryview-head[data-selecting='1'] .queryview-count,
 .queryview-head[data-selecting='1'] .queryview-topcount,
@@ -3244,6 +3253,7 @@
   flex: 1;
   min-width: 0;
   font-variant-numeric: tabular-nums;
+  font-weight: var(--ui-fw-medium);
   color: var(--ui-text);
 }
 .queryview-selops,
@@ -3251,19 +3261,25 @@
   border: 0;
   background: none;
   padding: 0 var(--ui-gap-1);
+  min-width: 24px;
+  height: 24px;
+  border-radius: var(--ui-radius-sm);
   color: inherit;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
 }
 .queryview-selops:hover,
 .queryview-selclear:hover {
+  background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
 .queryview-selall {
   width: 14px;
   height: 14px;
   margin: 0;
+  accent-color: var(--ui-accent);
   cursor: pointer;
 }
 .queryview-title {
@@ -3372,6 +3388,9 @@
   background: none;
   border: 0;
   padding: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
   cursor: pointer;
@@ -4200,6 +4219,7 @@
   margin-inline: var(--ui-blk-gutter) 0;
   padding: var(--ui-gap-3);
   background: var(--ui-surface-sunken);
+  container: mount / inline-size;
   /* 挂载区是正文里的一段 chrome，不是卡片：边界由底色差与竖线对齐承担，不另画框。 */
   border-radius: var(--ui-radius-sm);
   font-size: var(--ui-fs-sm);
@@ -4235,6 +4255,8 @@
   align-items: center;
   gap: var(--ui-gap-1);
   flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 /* tab 横滚槽：栏多时槽内横滚（不换行），右侧簇（.mount-derived-head）不跟着滚走 */
 .mount-tabscroll {
@@ -4344,9 +4366,14 @@
 .mount-derived-head {
   display: flex;
   align-items: center;
-  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
   gap: var(--ui-gap-2);
+  row-gap: var(--ui-gap-1);
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
 }
@@ -4358,7 +4385,9 @@
 .mount-derived-head > .queryview-head {
   margin: 0;
   min-height: 0;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 .mount-derived-count {
   color: var(--ui-text-tertiary);
@@ -4372,8 +4401,13 @@
 .mount-derived-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--ui-gap-2);
+  row-gap: var(--ui-gap-1);
   margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 /* 改指向（反链／成员栏抬头）：与「大纲」同型——有边框的轻按钮。
    独立类名：抬头按钮各是测试锚点，共用类名会让按类名点「第二颗」的用例撞上。 */
@@ -5034,6 +5068,12 @@
 .blk[data-blocksel='1'] {
   background: var(--ui-accent-soft);
   border-radius: var(--ui-radius-sm);
+}
+/* 行选择 checkbox（查询/派生栏的批量面）：与块选区同一套语义色，左侧 accent 短线区分"勾了框" */
+.blk[data-row-selected='1'] {
+  background: var(--ui-accent-soft);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: inset 2px 0 0 var(--ui-accent);
 }
 /* 跨块文字选区触及的每一行：淡底铺满整行到底边，字面高亮仍归 ::selection。
    Tab 搬的是这批行最上层根；行底画全每一行，只为子行不只剩文字底 */

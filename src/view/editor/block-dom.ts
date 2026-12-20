@@ -1268,6 +1268,7 @@ export function makeBlockEl(
   el.className = 'blk'
   el.dataset.blockId = b.id
   el.dataset.depth = String(r.depth)
+  if (opts.rowSelection?.has(b.id)) el.dataset.rowSelected = '1'
   if (subjectRootRow) el.dataset.subjectRoot = '1'
   if (markerQuiet) el.dataset.markerQuiet = '1'
   if (opts.tailRow === true) el.dataset.tailRow = '1'

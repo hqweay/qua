@@ -159,6 +159,8 @@ export interface ViewCardsDeps {
     has: (id: string) => boolean
     pick: (id: string, extend: boolean, order: readonly string[]) => void
   }
+  /** 空态实话（与大纲/表格共用宿主同一份判据；省略回落旧文案） */
+  empty?: () => { text: string; hint?: string }
 }
 
 /** 「未设置」这一列的内部键与分桶口径都住在 `grouping.ts`（表格的分组共用） */
@@ -249,12 +251,14 @@ export class ViewCards {
   private skeletonOf(view: ViewConfig | null): string {
     const layout = cardLayoutOf(view)
     const key = view?.groupBy ?? ''
+    const empty = this.deps.records().length === 0 ? this.deps.empty?.() : undefined
+    const emptySig = empty ? `|empty:${empty.text}|${empty.hint ?? ''}` : ''
     if (layout !== 'columns' || key === '' || groupsByStructure(view)) {
-      return `${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
+      return `${layout}|${this.deps.records().map((r) => r.block.id).join(',')}${emptySig}`
     }
     const o = this.bucketOpts(view)
     const { buckets } = bucketize(this.deps.records(), key, o)
-    return `${layout}|${key}|` + buckets
+    return `${layout}|${key}${emptySig}|` + buckets
       .map((b) => `${b.id}:${b.records.map((r) => r.block.id).join(',')}`)
       .sort()
       .join('|')
@@ -822,7 +826,7 @@ export class ViewCards {
     this.root.dataset.size = view?.cards?.size ?? 'm'
     const records = sortRecords(this.deps.records(), view?.sort)
     if (records.length === 0) {
-      this.root.appendChild(viewNote(t('ui.cards.empty')))
+      this.root.appendChild(this.emptyNote())
       return
     }
     const o = this.cardOpts(view)
@@ -874,6 +878,13 @@ export class ViewCards {
     for (const b of orderBuckets(buckets, order)) {
       this.root.appendChild(this.column(b, key, view, this.cardOpts(view)))
     }
+    if (this.root.childElementCount === 0) this.root.appendChild(this.emptyNote())
+  }
+
+  /** 空态：文案由 ViewHost 按源/条件给；独立实例回落旧句 */
+  private emptyNote(): HTMLElement {
+    const info = this.deps.empty?.()
+    return info ? viewNote(info.text, info.hint) : viewNote(t('ui.cards.empty'))
   }
 
   /** 分桶口径一处声明：choices／组序／基数／值名解析（列头与换列判据同一份，不会各漂各的） */

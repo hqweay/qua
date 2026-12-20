@@ -2018,15 +2018,18 @@ export class BlockEditor {
     this.render.refreshCoverPreview(id, propId)
   }
 
-  /** 选择态变了：只改已渲染行的 checkbox，不重排内容（光标/滚动/编辑岛都不动） */
+  /** 选择态变了：只改已渲染行的 checkbox 与选中底色，不重排内容（光标/滚动/编辑岛都不动） */
   paintRowSelection(): void {
     const sel = this.rowSelection
     if (!sel) return
     for (const el of this.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')) {
       // 只改**这台编辑器自己的行**：行内身体/嵌套岛里的 .blk 属于另一台，别拿这一份选择去覆盖
       if (el.closest('.blk[data-block-id]') !== el) continue
+      const on = sel.has(el.dataset.blockId ?? '')
       const box = el.querySelector<HTMLInputElement>('.blk-sel > input')
-      if (box) box.checked = sel.has(el.dataset.blockId ?? '')
+      if (box) box.checked = on
+      if (on) el.dataset.rowSelected = '1'
+      else delete el.dataset.rowSelected
     }
   }
 

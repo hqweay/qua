@@ -183,6 +183,12 @@ export interface ViewTableDeps {
    * 每个组的表只画自己那一段；没有这一格时表头全选会只选一组，读起来像坏了。
    */
   selectionOrder?: () => readonly string[]
+  /** 空表时的实话（宿主按源/条件给出，与大纲共用同一份；省略回落旧文案） */
+  empty?: () => {
+    text: string
+    hint?: string
+    action?: { label: string; run: () => void }
+  }
 }
 
 /** 一列的绘制参数：键 ＋ 宽度（宽度＝布局元数据，住在 `view.table.widths`） */
@@ -403,7 +409,9 @@ export class ViewTable {
   /** 表尾 ＋ 行：空表时连「怎么开始」一起给；标记只在形态变化时重建 */
   private renderFoot(): void {
     const canInsert = this.deps.canInsertRow?.() ?? true
-    const sig = `${this.rows.length === 0}|${canInsert}`
+    const empty = this.rows.length === 0 ? this.deps.empty?.() : undefined
+    const emptyText = empty?.text ?? t(canInsert ? 'ui.view.emptyHint' : 'ui.view.emptyQuery')
+    const sig = `${this.rows.length === 0}|${canInsert}|${emptyText}|${empty?.hint ?? ''}|${empty?.action?.label ?? ''}`
     if (sig === this.footSig) return
     this.footSig = sig
     this.foot.replaceChildren()
@@ -411,8 +419,22 @@ export class ViewTable {
     if (this.rows.length === 0) {
       const hint = document.createElement('div')
       hint.className = 'tv-empty'
-      hint.textContent = t(canInsert ? 'ui.view.emptyHint' : 'ui.view.emptyQuery')
+      hint.textContent = emptyText
       this.foot.appendChild(hint)
+      if (empty?.hint) {
+        const sub = document.createElement('div')
+        sub.className = 'tv-empty-hint'
+        sub.textContent = empty.hint
+        this.foot.appendChild(sub)
+      }
+      if (!canInsert && empty?.action) {
+        const action = document.createElement('button')
+        action.type = 'button'
+        action.className = 'tv-add-row tv-empty-action'
+        action.textContent = `＋ ${empty.action.label}`
+        action.addEventListener('click', () => empty.action?.run())
+        this.foot.appendChild(action)
+      }
     }
     if (!canInsert) return
     const add = document.createElement('button')
@@ -934,6 +956,7 @@ export class ViewTable {
     row.className = 'tv-row'
     row.dataset.blockId = r.block.id
     row.dataset.depth = '0'
+    row.dataset.selected = this.deps.selection?.has(r.block.id) ? '1' : '0'
 
     if (this.deps.selection) row.appendChild(this.selectionCell(r.block.id))
 

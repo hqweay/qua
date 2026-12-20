@@ -11,6 +11,9 @@
   gap: var(--ui-gap-2);
   /* 视图切换贴着抬头右侧：它是这一栏最常点的东西 */
   margin-left: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 .qv-view-btn {
   background: none;
@@ -42,6 +45,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--ui-gap-1);
+  min-width: 0;
+  max-width: 100%;
   height: 24px;
   padding: 0 var(--ui-gap-2);
   border: 1px solid var(--ui-border-subtle);
@@ -55,6 +60,19 @@
 .mount-derived-view-btn:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
+}
+.qv-view-kind {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--ui-text-tertiary);
+}
+.qv-view-kind svg {
+  width: 14px;
+  height: 14px;
+}
+.qv-view-current-label {
+  max-width: 12rem;
 }
 .qv-view-prefix {
   color: var(--ui-text-tertiary);
@@ -147,9 +165,31 @@
   color: var(--ui-text-secondary);
   cursor: pointer;
 }
+.queryview-newrow,
+.queryview-foldall {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
 .queryview-newrow {
   color: var(--ui-text);
   font-weight: var(--ui-fw-medium);
+}
+.queryview-foldall-ico {
+  display: inline-flex;
+  align-items: center;
+}
+.queryview-foldall-ico svg {
+  width: 14px;
+  height: 14px;
+}
+.queryview-newrow-ico {
+  display: inline-flex;
+  align-items: center;
+}
+.queryview-newrow-ico svg {
+  width: 14px;
+  height: 14px;
 }
 .queryview-refresh:hover,
 .queryview-foldall:hover,
@@ -165,6 +205,49 @@
 .queryview-refresh[hidden],
 .queryview-views[hidden] {
   display: none;
+}
+/* 窄宿主（右槽 180–360）里抬头先让文案退场：图标保留完整点击区与 tip/aria，
+   不再把计数/视图切换/刷新挤成横向滚动条。 */
+@container viewhost (max-width: 420px) {
+  .queryview-head {
+    gap: var(--ui-gap-2);
+  }
+  .qv-view-current-label {
+    max-width: 8rem;
+  }
+}
+@container viewhost (max-width: 260px) {
+  .queryview-newrow-label,
+  .queryview-foldall-label {
+    display: none;
+  }
+  .qv-view-current-label {
+    max-width: 5rem;
+  }
+}
+/* 挂载区抬头簇也吃同一套窄宽收缩：tab 条可滚，右侧簇只折行/退文案不顶出容器 */
+@container mount (max-width: 420px) {
+  .mount-derived-head {
+    gap: var(--ui-gap-1);
+  }
+  .mount-derived-actions {
+    gap: var(--ui-gap-1);
+  }
+  .mount-derived-head .queryview-head {
+    gap: var(--ui-gap-2);
+  }
+  .mount-derived-head .qv-view-current-label {
+    max-width: 8rem;
+  }
+}
+@container mount (max-width: 260px) {
+  .mount-derived-head .queryview-newrow-label,
+  .mount-derived-head .queryview-foldall-label {
+    display: none;
+  }
+  .mount-derived-head .qv-view-current-label {
+    max-width: 5rem;
+  }
 }
 
 /* ---------------------------------------------------------- 平表（div 行 ＋ grid）
@@ -302,6 +385,24 @@
 }
 .tv-row:hover > .tv-gutter {
   background: var(--ui-surface-sunken);
+}
+/* 已选是行的状态，不是 hover 的副产物：中性 hover 与强调色选中分家。
+   钉住的单元格要盖住横向滚过的其他列，所以用 surface 底叠 accent-soft 过渡层（不透明混合）。 */
+.tv-row[data-selected='1'],
+.tv-row[data-selected='1']:hover {
+  background: var(--ui-accent-soft);
+}
+.tv-row[data-selected='1'] > .tv-sel,
+.tv-row[data-selected='1'] > .tv-title,
+.tv-row[data-selected='1'] > .tv-gutter,
+.tv-row[data-selected='1']:hover > .tv-sel,
+.tv-row[data-selected='1']:hover > .tv-title,
+.tv-row[data-selected='1']:hover > .tv-gutter {
+  background-color: var(--ui-surface);
+  background-image: linear-gradient(var(--ui-accent-soft), var(--ui-accent-soft));
+}
+.tv[data-sel='1'] .tv-row[data-selected='1'] > .tv-sel {
+  box-shadow: inset 2px 0 0 var(--ui-accent);
 }
 .tv-head > .tv-h {
   cursor: default;
@@ -466,6 +567,21 @@
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
 }
+.tv-empty-hint {
+  margin-bottom: var(--ui-gap-2);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.tv-empty-action {
+  color: var(--ui-text);
+  opacity: 1;
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+}
+.tv-empty-action:hover {
+  border-color: var(--ui-accent);
+}
 .tv-add-row {
   border: 0;
   background: none;
@@ -484,6 +600,36 @@
   margin: var(--ui-gap-4) 0;
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-tertiary);
+}
+/* 统一的视图空态：一句实话 ＋ 可选的下一步提示；卡片/日历/脑图/页签共用同一个形状 */
+.view-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  margin: var(--ui-gap-4) 0;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
+}
+.vcards[data-layout='grid'] > .view-note {
+  grid-column: 1 / -1;
+}
+.vcards[data-layout='columns'] > .view-note {
+  flex: 1 1 100%;
+}
+.vc > .view-note,
+.vm > .view-note {
+  width: 100%;
+  box-sizing: border-box;
+}
+.view-note-hint {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.view-note > .vm-empty-add {
+  margin-inline-start: 0;
 }
 
 /* ---------------------------------------------------------- 结构映射表（大纲 → 表格）
@@ -824,16 +970,16 @@ button.queryview-chip:hover {
 }
 .vcards[data-layout='grid'] {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
   gap: var(--ui-gap-4);
   /* 同一行的卡等高：一排参差比留白更乱 */
   align-items: stretch;
 }
 .vcards[data-layout='grid'][data-size='s'] {
-  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(8rem, 100%), 1fr));
 }
 .vcards[data-layout='grid'][data-size='l'] {
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
 }
 /* 固定每行张数：精确 N 列；自动（无 data-columns）仍走上面的 auto-fill */
 .vcards[data-layout='grid'][data-columns='1'] { grid-template-columns: minmax(0, 1fr); }
@@ -949,7 +1095,8 @@ button.queryview-chip:hover {
 .vtabs-view[data-direction='vertical'] .vtabs {
   flex-direction: column;
   align-items: stretch;
-  min-width: 9rem;
+  flex: 0 0 clamp(6.5rem, 38%, 9rem);
+  min-width: 0;
   padding-right: var(--ui-gap-2);
   border-right: 1px solid var(--ui-border);
 }
@@ -1076,8 +1223,11 @@ button.queryview-chip:hover {
 }
 /* 选中是**卡自己的状态**，不是 hover 的副产物：底色落 accent-soft，与 hover 的中性反馈分家。
    指针走了、卡被重画了（`repaintCard`）都还在。 */
-.vcard[data-selected='1'] {
+.vcard[data-selected='1'],
+.vcard[data-selected='1']:hover {
   background: var(--ui-accent-soft);
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent), var(--ui-shadow-low);
 }
 /* 卡片的身体＝这一块：行／身体／子树／块下属性行，全由正文那一份行渲染器画
    （`renderBlockRows`）。读态与编辑态同一份行，所以点下去字不挪位。 */
