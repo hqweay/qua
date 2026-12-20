@@ -20,6 +20,7 @@ import {
   foldStateOf,
   gutterFieldsFor,
   hasAnyFieldOf,
+  hasIdentity,
   hasLiveChildren,
   bodyVisible,
   journalDateLabel,
@@ -780,6 +781,84 @@ export class RenderOps {
 
   /** `rebuildWith` 给 `renderRows` 的占位钩子：返回 `null` ＝ 按普通行画 */
   private makePlaceholderFor: ((r: VisibleRow) => HTMLElement | null) | null = null
+
+  /**
+   * **追加根的增量渲染**：只给新增行建 DOM，旧行的节点、签名与尾标原样不动。
+   *
+   * 返回 false ＝ 当前形状不适合增量（虚拟化／筛选／壳／组头／新块牵动已装行的引用
+   * 或身份），调用方退回整页。判据全部是「旧行会不会因此变样」——变了就不该省。
+   */
+  appendRows(prevDoc: object, added: readonly VisibleRow[], roots: readonly Block[]): boolean {
+    if (this.ed.virtualize) return false
+    if (this.renderedDoc !== prevDoc) return false
+    if (this.foldSig() !== this.renderedFoldSig) return false
+    if (this.eventsPresent() !== this.renderedWithEvents) return false
+    if (this.ed.layout !== 'column') return false
+    if (this.ed.shells.length > 0) return false
+    if ((this.ed.doc.groupHeads?.length ?? 0) > 0) return false
+    if (added.length === 0) return false
+    const addedIds = new Set<string>()
+    for (const r of added) {
+      const id = r.block.id
+      if (addedIds.has(id) || this.ed.blockEl(id)) return false
+      addedIds.add(id)
+    }
+    if (this.appendTouchesExisting(roots)) return false
+    const ancestorsAdd = ancestorsByBlockId(added)
+    const quoteAdd = quoteTailIds(added)
+    const tailAdd = sectionTailIds(added)
+    for (const [id, chain] of ancestorsAdd) this.ancestors.set(id, chain)
+    for (const id of quoteAdd) this.quoteTails.add(id)
+    for (const id of tailAdd) this.tailRows.add(id)
+    this.renderRows(added)
+    this.ancestorsRows = null
+    this.winFrom = 0
+    this.winTo = this.ed.rows().length
+    this.renderedDoc = this.ed.doc
+    this.renderedFoldSig = this.foldSig()
+    this.renderedWithEvents = this.eventsPresent()
+    for (const r of added) {
+      const el = this.ed.blockEl(r.block.id)
+      if (!el) continue
+      this.mounted.add(r.block.id)
+      if (this.tailRows.has(r.block.id)) el.dataset.tailRow = '1'
+      else delete el.dataset.tailRow
+    }
+    // 新行不可能已在块选区里：选区漆层只覆盖旧行、原样不动，不扫全屏 .blk
+    // 备注画层是叠加在全文上的：新行没带区间锚就不必重走全屏；带了才重画一次
+    if (added.some((r) => (r.block.annos?.length ?? 0) > 0)) this.paintAnnoMarks()
+    this.ed.events.mounted?.(roots.map((b) => b.id))
+    return true
+  }
+
+  /**
+   * 新追加的根会不会让**已装行**变样：新块有身份（页/标签/定义…）、互相有跨新旧块的
+   * 引用边（已装行的引用数/解析态会变）。有就退回整页重算，不让旧行停在旧值。
+   */
+  private appendTouchesExisting(roots: readonly Block[]): boolean {
+    const index = this.ed.store.index
+    const newIds = new Set<string>()
+    const fresh: Block[] = []
+    for (const root of roots) {
+      walkForest(
+        [root],
+        (b) => {
+          if (newIds.has(b.id)) return
+          newIds.add(b.id)
+          fresh.push(b)
+        },
+        { includeDeleted: true },
+      )
+    }
+    for (const b of fresh) {
+      if (!isJournalBlock(b) && hasIdentity(b)) return true
+      for (const e of index.outgoing.get(b.id) ?? []) if (!newIds.has(e.to)) return true
+    }
+    for (const id of newIds) {
+      for (const e of index.relations.get(id) ?? []) if (!newIds.has(e.from)) return true
+    }
+    return false
+  }
 
   /**
    * **保留行的行内身体接回原位**（按 `inlineBodyKind` 分派，与新画的行同一份判据）。

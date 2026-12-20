@@ -691,8 +691,8 @@ export interface ViewEvents {
    * 只有这里知道「选区到底变了没有」——气泡不能靠猜，否则每次按键都会重建 DOM。
    */
   selChange?: () => void
-  /** 重新挂载窗口后（虚拟化） */
-  mounted?: () => void
+  /** 重新挂载窗口后（虚拟化）：`rootIds` 给出时只是追加了这几段（增量挂载），省略＝整屏重排 */
+  mounted?: (rootIds?: readonly string[]) => void
   /**
    * **正文里露面块（镜像／投影）的身体**：由 UI 层画（`ui/embed-body.ts`）。
    *
@@ -5142,20 +5142,26 @@ export class BlockEditor {
      * 缓存（结构修订号只覆盖经事务的结构变化，下滚加载没有事务）。原地追加会让
      * 「模型多了几天、屏幕还是旧的」——加载循环以为没装满，继续加到上限。
      */
-    this.doc = { ...this.doc, roots: [...this.doc.roots, ...blocks] }
+    const prevDoc = this.doc
+    const nextDoc = { ...prevDoc, roots: [...prevDoc.roots, ...blocks] }
+    this.doc = nextDoc
     this.viewRootIds.push(...blocks.map((b) => b.id))
     // 传入完整壳表 ⇒ 替换（流的尾部空天段要被新追加的根重新锚位，不能机械追加）
     if (shells !== undefined) this.shells = shells
     const scrollTop = this.blankArea.scrollTop
     const focused = this.container.contains(document.activeElement)
     const sel = this.sel
-    this.renderAll()
-    this.blankArea.scrollTop = scrollTop
-    if (focused && sel) {
-      this.sel = sel
-      this.restoreSel()
-      // `placeCaret` 可能把目标滚进视口；用户正在往下滚，保持他原来的位置
+    const added = this.rowsProjection.appendRoots(prevDoc, nextDoc)
+    const inPlace = added !== null && this.render.appendRows(prevDoc, added, blocks)
+    if (!inPlace) {
+      this.renderAll()
       this.blankArea.scrollTop = scrollTop
+      if (focused && sel) {
+        this.sel = sel
+        this.restoreSel()
+        // `placeCaret` 可能把目标滚进视口；用户正在往下滚，保持他原来的位置
+        this.blankArea.scrollTop = scrollTop
+      }
     }
     this.events.change?.('load')
   }

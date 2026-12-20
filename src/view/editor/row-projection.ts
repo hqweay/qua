@@ -25,6 +25,7 @@ import {
   hasChildrenViewBody,
   passThroughRefTarget,
   pathTo,
+  styleOf,
   visibleRows,
   type Block,
   type Doc,
@@ -217,6 +218,57 @@ export class RowProjection {
   rowsAll(): VisibleRow[] {
     if (this.deps.probe) this.deps.probe.rowsAllCalls++
     return this.rawRows()
+  }
+
+  /**
+   * **追加根的增量投影**：只对新追加的根算可见行，已装的天不回扫。
+   *
+   * 前提与全量重算等价：旧根是新根的原样前缀、折叠/聚焦/视图/修订号都没变、
+   * 没有筛选。新根作为独立段追加在末尾，祖先栈与段尾从 depth 0 重置；只有
+   * 根级列表序号（`ol` 延续）会跨根继承——判断不了就退回全量，不猜。
+   *
+   * 返回新增的可见行（非 hidden）；不满足条件返回 null（调用方退回整页）。
+   */
+  appendRoots(prevDoc: Doc, nextDoc: Doc): VisibleRow[] | null {
+    if (this.deps.filter() !== null) return null
+    const c = this.rawCache
+    if (c === null || c.doc !== prevDoc || c.roots !== prevDoc.roots) return null
+    if (nextDoc.roots.length <= prevDoc.roots.length) return null
+    for (let i = 0; i < prevDoc.roots.length; i++) {
+      if (nextDoc.roots[i] !== prevDoc.roots[i]) return null
+    }
+    if (!this.rowIndex || !this.rowPos || this.rowPosFor !== c.rows) return null
+    const revisions = this.deps.revisions()
+    const withBody = this.deps.withBody()
+    if (
+      c.folded !== nextDoc.folded ||
+      c.focusRootId !== nextDoc.focusRootId ||
+      c.focusRootOpen !== nextDoc.focusRootOpen ||
+      c.viewRootId !== nextDoc.viewRootId ||
+      c.structureRev !== revisions.structureRevision ||
+      c.propsRev !== revisions.propsRevision ||
+      c.withBody !== withBody
+    ) {
+      return null
+    }
+    const prevLast = prevDoc.roots[prevDoc.roots.length - 1]
+    const appended = nextDoc.roots.slice(prevDoc.roots.length)
+    if ((prevLast !== undefined && styleOf(prevLast) === 'ol') || appended.some((b) => styleOf(b) === 'ol')) return null
+    const sub: Doc = { ...nextDoc, roots: appended }
+    const all = visibleRows(sub, { ...(withBody ? { bodyHosts: hasChildrenViewBody } : {}) })
+    const added = all.filter((r) => !r.hidden)
+    this.liveBlocks += withBody ? flatten(sub).length : all.length
+    const rows = [...c.rows, ...added]
+    const base = c.rows.length
+    for (let i = 0; i < added.length; i++) {
+      const r = added[i]!
+      this.rowIndex.set(r.block.id, r)
+      this.rowPos.set(r.block.id, base + i)
+    }
+    this.rawCache = { ...c, doc: nextDoc, roots: nextDoc.roots, rows }
+    this.rowPosFor = rows
+    this.filteredCache = null
+    return added
   }
 
   /** 可见行（折叠的子树已排除；有筛选时只留命中行与它们的上下文） */

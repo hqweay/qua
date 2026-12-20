@@ -1825,10 +1825,11 @@ export class MountArea {
     if (this.kickedDerived.has(key)) return
     this.kickedDerived.add(key)
     const kind = this.kindOf(host, entry.source)
-    const before = derivedIdsOf(host, this.deps.kb, entry.source)
     // 待定起点：装载完成后哪怕 ids 没变（本来就全在/真空）也要重画一次——
-    // 待定留白要换成真行/真空态（条数「—」也要换成真数），不然永远停在待定样
+    // 待定留白要换成真行/真空态（条数「—」也要换成真数），不然永远停在待定样。
+    // 待定期间不需要先算一遍旧 ids（那是一次全量求值）；只有已齐时才比变化。
     const wasPending = this.derivedPending(host, entry.source)
+    const before = wasPending ? '' : derivedIdsOf(host, this.deps.kb, entry.source)
     const kickAt = Date.now()
     void load(host, entry.source, kind === 'outline')
       .then((loaded) => {
@@ -1839,7 +1840,7 @@ export class MountArea {
           return
         }
         if (this.hostId !== host.id) return
-        if (derivedIdsOf(host, this.deps.kb, entry.source) === before && !wasPending) return
+        if (!wasPending && derivedIdsOf(host, this.deps.kb, entry.source) === before) return
         this.render()
         // 待定→真值的边沿一次到达淡入（120ms、只动 opacity）：播完即摘类，
         // 否则整页重画把挂载区搬一次家时动画重播，整块面板闪一次。

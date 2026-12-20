@@ -246,3 +246,35 @@ test('返回的行数组只读复用：rowsAll 与 rows 同一代共享同一份
   assert.equal(h.probe.rowsAllCalls, 1)
   assert.equal(h.probe.rowsCalls, 1)
 })
+
+test('追加根的增量投影：新增行与全量重算逐项一致，旧行/位置/活块数一起长', () => {
+  const first = mk('d1', '', [mk('c1', '甲'), mk('c2', '乙', [mk('g1', '孙')])])
+  const second = mk('d2', '', [mk('c3', '丙')])
+  const h = harness([first])
+  const before = h.projection.rows()
+  assert.equal(before.length, 4)
+  assert.equal(h.projection.blockCount, 4)
+
+  const prevDoc = h.currentDoc()
+  const nextDoc: Doc = { roots: [first, second] }
+  h.setDoc(nextDoc)
+  const added = h.projection.appendRoots(prevDoc, nextDoc)
+  assert.ok(added, '纯追加满足增量条件')
+  assert.deepEqual(added.map((r) => r.block.id), ['d2', 'c3'], '只算新增根的可见行')
+  assert.deepEqual(h.projection.rows().map((r) => r.block.id), ['d1', 'c1', 'c2', 'g1', 'd2', 'c3'], '与全量先序一致')
+  assert.equal(h.projection.blockCount, 6)
+  assert.equal(h.projection.rowPosition('c3'), 5)
+  assert.equal(h.projection.rowOf('g1')?.depth, 2)
+
+  // 反向验证：同一份新文档走全量投影，行 id/深度/序号逐项一致
+  const fresh = harness([first, second])
+  assert.deepEqual(
+    h.projection.rows().map((r) => [r.block.id, r.depth, r.listNumber]),
+    fresh.projection.rows().map((r) => [r.block.id, r.depth, r.listNumber]),
+  )
+  assert.equal(h.projection.blockCount, fresh.projection.blockCount)
+
+  // 筛选在场 ⇒ 增量不猜，交给全量
+  h.setFilter(() => 'keep')
+  assert.equal(h.projection.appendRoots(nextDoc, { roots: [first, second, mk('d3')] }), null)
+})

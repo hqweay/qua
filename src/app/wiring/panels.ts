@@ -2837,13 +2837,70 @@ export function setupPanels(deps: PanelsDeps) {
     ;(surface?.refocus ?? refocusAfterMountOp)()
   }
 
+  /** 把一段的挂载区对到当前状态（新建/复用/视图切换/挂回槽里） */
+  function syncMountInSec(sec: HTMLElement, hostId: string, shellDate: string): void {
+    const slot = sec.querySelector<HTMLElement>(':scope > .sec-mount')
+    if (!slot) return
+    const host = blocks.find(hostId) ?? (shellDate !== '' ? mkJournalBlock(shellDate) : undefined)
+    if (!host) return
+    let inst = mountInstances.get(hostId)
+    if (!inst) {
+      // 从会话缓存里叫醒：同一个块回来时复用同一台（激活栏/展开栈都在）
+      const slept = parkedMounts.get(hostId)
+      if (slept) {
+        parkedMounts.delete(hostId)
+        mountInstances.set(hostId, slept)
+        inst = slept
+      }
+    }
+    if (!inst) {
+      inst = createMount(host)
+      mountInstances.set(hostId, inst)
+      // 新实例才装载一次（之后由它自己的 store 订阅跟进）
+      if (inst.view) {
+        inst.viewHostId = hostId
+        inst.view.mount()
+      }
+    } else if (inst.view && !wantsView(host)) {
+      /**
+       * 切回默认看法：**摘掉视图宿主**（连同它订阅的编辑器），别藏一台还在跟着 store 重画的。
+       * 段尾的挂载区留着 —— 它与视图是两件事。
+       */
+      if (inst.view.editor && deps.getEd() === inst.view.editor) deps.setEd(deps.getMainEd())
+      inst.view.dispose()
+      inst.view.root.remove()
+      inst.view = null
+      inst.viewHostId = ''
+    } else if (!inst.view && wantsView(host)) {
+      inst.view = createView({ kind: 'block', blockId: host.id }, host)
+      inst.viewHostId = hostId
+      inst.view.mount()
+    } else {
+      // 已经在位：画法变了（切了视图/增删了行）就换分支，没变只对齐数据
+      inst.view?.sync()
+      /**
+       * **重排栏条**：加/摘一栏、换它的视图、改设备状态里的日记栏，都不会经过
+       * `EditableBlock` 的 store 订阅（那订阅盯的是块，而这几件事写在
+       * `_mounts`／`prefs` 上）。不补这一次，用户会看到「点了加、栏没出来」。
+       */
+      inst.area.refreshEntries()
+    }
+    // 睡着的那一台醒来前先对齐条目（加/摘栏、改名都写在 `_mounts`／`prefs` 上）
+    if (inst.area.isParked()) inst.area.refreshEntries()
+    if (inst.view && inst.view.root.parentElement !== slot) slot.appendChild(inst.view.root)
+    if (inst.area.root.parentElement !== slot) slot.appendChild(inst.area.root)
+    // 挂回文档之后再 resume：重排时量得到真实高度，滚动位才钉得住
+    if (inst.area.isParked()) inst.area.resume()
+  }
+
   /**
    * 按编辑器里**有段根的那些段**建/收实例，并把实例的 DOM 放进那一段的空槽。
    *
    * 只在「装载 / 换库 / 段集合变了」时调：DOM 节点自己带着编辑器与会话状态，
    * 这里做的是**搬**（appendChild 到新段），不是重建。
+   * `rootIds` 给定时只对这几段做对齐（下滚追加的新段），不扫全屏也不 park 别的段。
    */
-  function renderMounts(): void {
+  function renderMounts(rootIds?: readonly string[]): void {
     /**
      * 换库 ⇒ 会话缓存里的块 id 全部失效：整批释放，别把旧库的面板搬到新库的段尾。
      * `ws` 是整体替换的（不是原地 mutate），比较对象身份即可。
@@ -2863,88 +2920,49 @@ export function setupPanels(deps: PanelsDeps) {
     const allow = roots.length <= 1 || roots.every((r) => isJournal(r))
     const shellHostIds = new Set(mainEd.shellCols.map((c) => journalId(c.date)))
     const shellDay = mainEd.shellCols.find((c) => c.kind === 'day' || c.kind === 'trash')
-    const focusedJournalId = roots.length === 1 && isJournal(roots[0]) ? roots[0].id : (shellDay ? journalId(shellDay.date) : null)
-    if (allow) {
-      /**
-       * ⚠️ **只认正文自己的段**（`:scope > .sec`）。
-       *
-       * 裸 `.sec` 会扫进**嵌套编辑岛**里的段：投影抬头那台编辑器、挂载区、查询结果
-       * 都嵌在 `#editor` 里，它们也各自有 `.sec`，而 `data-sec` 是同一套块 id。
-       * 于是「聚焦一个露面块／它的源块」时，这一段会被当成正文的段，把**段尾挂载区
-       * 搬进它自己的身体里** ⇒ `appendChild` 抛「新子节点包含父节点」，整屏只画一半。
-       *
-       * 正文的段永远是 `container` 的直接子节点（`renderRows` 只 append 到 container）；
-       * 岛里的段隔着 `.mount-editor`／`.queryview-editor` 等宿主，不会命中这一条。
-       */
-      for (const sec of mainEd.container.querySelectorAll<HTMLElement>(':scope > .sec')) {
-        const shellDate = sec.dataset.shell ?? ''
-        const hostId = shellDate !== '' ? journalId(shellDate) : (sec.dataset.sec ?? '')
-        if (hostId === '') continue
-        const slot = sec.querySelector<HTMLElement>(':scope > .sec-mount')
-        if (!slot) continue
-        const host = blocks.find(hostId) ?? (shellDate !== '' ? mkJournalBlock(shellDate) : undefined)
-        if (!host) continue
-        let inst = mountInstances.get(hostId)
-        if (!inst) {
-          // 从会话缓存里叫醒：同一个块回来时复用同一台（激活栏/展开栈都在）
-          const slept = parkedMounts.get(hostId)
-          if (slept) {
-            parkedMounts.delete(hostId)
-            mountInstances.set(hostId, slept)
-            inst = slept
-          }
+    if (rootIds !== undefined) {
+      if (allow) {
+        for (const id of rootIds) {
+          const sec = mainEd.blockEl(id)?.parentElement
+          if (!sec || !sec.classList.contains('sec')) continue
+          syncMountInSec(sec, id, '')
+          // 新建的实例 entries 还是空的：首次对齐条目（等价全量路径结尾的 refreshAllMountEntries）
+          mountInstances.get(id)?.area.refreshEntries()
         }
-        if (!inst) {
-          inst = createMount(host)
-          mountInstances.set(hostId, inst)
-          // 新实例才装载一次（之后由它自己的 store 订阅跟进）
-          if (inst.view) {
-            inst.viewHostId = hostId
-            inst.view.mount()
-          }
-        } else if (inst.view && !wantsView(host)) {
-          /**
-           * 切回默认看法：**摘掉视图宿主**（连同它订阅的编辑器），别藏一台还在跟着 store 重画的。
-           * 段尾的挂载区留着 —— 它与视图是两件事。
-           */
-          if (inst.view.editor && deps.getEd() === inst.view.editor) deps.setEd(deps.getMainEd())
-          inst.view.dispose()
-          inst.view.root.remove()
-          inst.view = null
-          inst.viewHostId = ''
-        } else if (!inst.view && wantsView(host)) {
-          inst.view = createView({ kind: 'block', blockId: host.id }, host)
-          inst.viewHostId = hostId
-          inst.view.mount()
-        } else {
-          // 已经在位：画法变了（切了视图/增删了行）就换分支，没变只对齐数据
-          inst.view?.sync()
-          /**
-           * **重排栏条**：加/摘一栏、换它的视图、改设备状态里的日记栏，都不会经过
-           * `EditableBlock` 的 store 订阅（那订阅盯的是块，而这几件事写在
-           * `_mounts`／`prefs` 上）。不补这一次，用户会看到「点了加、栏没出来」。
-           */
-          inst.area.refreshEntries()
-        }
-        // 睡着的那一台醒来前先对齐条目（加/摘栏、改名都写在 `_mounts`／`prefs` 上）
-        if (inst.area.isParked()) inst.area.refreshEntries()
-        if (inst.view && inst.view.root.parentElement !== slot) slot.appendChild(inst.view.root)
-        if (inst.area.root.parentElement !== slot) slot.appendChild(inst.area.root)
-        // 挂回文档之后再 resume：重排时量得到真实高度，滚动位才钉得住
-        if (inst.area.isParked()) inst.area.resume()
       }
+    } else {
+      if (allow) {
+        /**
+         * ⚠️ **只认正文自己的段**（`:scope > .sec`）。
+         *
+         * 裸 `.sec` 会扫进**嵌套编辑岛**里的段：投影抬头那台编辑器、挂载区、查询结果
+         * 都嵌在 `#editor` 里，它们也各自有 `.sec`，而 `data-sec` 是同一套块 id。
+         * 于是「聚焦一个露面块／它的源块」时，这一段会被当成正文的段，把**段尾挂载区
+         * 搬进它自己的身体里** ⇒ `appendChild` 抛「新子节点包含父节点」，整屏只画一半。
+         *
+         * 正文的段永远是 `container` 的直接子节点（`renderRows` 只 append 到 container）；
+         * 岛里的段隔着 `.mount-editor`／`.queryview-editor` 等宿主，不会命中这一条。
+         */
+        for (const sec of mainEd.container.querySelectorAll<HTMLElement>(':scope > .sec')) {
+          const shellDate = sec.dataset.shell ?? ''
+          const hostId = shellDate !== '' ? journalId(shellDate) : (sec.dataset.sec ?? '')
+          if (hostId === '') continue
+          syncMountInSec(sec, hostId, shellDate)
+        }
+      }
+      /**
+       * 离开这一屏的段尾面板**收进会话缓存**，不销毁。判据是**它还是不是这次的段根**，
+       * 不是「这一轮有没有见到」：虚拟化窗口之外、以及导航去的另一块，都是「暂时离开」。
+       * 销毁会把激活栏与撤销栈一起重置，还会让下次回来重查一遍候选装载。
+       */
+      for (const [id, inst] of mountInstances) {
+        if (roots.some((r) => r.id === id) || shellHostIds.has(id)) continue
+        parkMount(id, inst)
+      }
+      // 加/摘/改名/换序写在 `_mounts`／设备状态上，不经过各台的 store 订阅：按注册表对齐
+      refreshAllMountEntries()
     }
-    /**
-     * 离开这一屏的段尾面板**收进会话缓存**，不销毁。判据是**它还是不是这次的段根**，
-     * 不是「这一轮有没有见到」：虚拟化窗口之外、以及导航去的另一块，都是「暂时离开」。
-     * 销毁会把激活栏与撤销栈一起重置，还会让下次回来重查一遍候选装载。
-     */
-    for (const [id, inst] of mountInstances) {
-      if (roots.some((r) => r.id === id) || shellHostIds.has(id)) continue
-      parkMount(id, inst)
-    }
-    // 加/摘/改名/换序写在 `_mounts`／设备状态上，不经过各台的 store 订阅：按注册表对齐
-    refreshAllMountEntries()
+    const focusedJournalId = roots.length === 1 && isJournal(roots[0]) ? roots[0].id : (shellDay ? journalId(shellDay.date) : null)
     /**
      * **进出「只聚焦一整天」时改一次展开档**。
      *

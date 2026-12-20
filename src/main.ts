@@ -7873,11 +7873,11 @@ setKeyActions(buildKeyActions())
 
 
 // 让「块菜单」这类命令也能从面板/键盘走到
-ed.events.mounted = () => {
+ed.events.mounted = (rootIds) => {
   scheduleBadge()
   // 段是每次渲染新建的：挂载区按段根建实例，重挂之后要把实例搬进新的空槽
   // （虚拟化滚出窗口再滚回来也走这一条，所以实例必须复用、不能重建）
-  renderMounts()
+  renderMounts(rootIds)
 }
 
 /** 桌面助手入口：住第二行编辑器抬头右端（紧贴过滤按钮左侧），只切换同一会话的可见性，开新会话仍走命令入口。 */
@@ -8144,7 +8144,6 @@ const feed = setupFeed({
   isFeed: isFeedView,
   loadOlder: loadOlderFeedDays,
   materialize: materializeEditableRoots,
-  afterAppend: () => renderMounts(),
 })
 fillFeed = feed.fill
 

@@ -29,8 +29,6 @@ export interface FeedDeps {
   ) => Promise<{ blocks: Block[]; shells: readonly ShellCol[] }>
   /** 天 → 可编辑根（pages 分片「装载单位」的物化，那里持有编辑器装配的时序） */
   materialize: (days: Block[]) => void
-  /** 段尾挂载区在追加后的新段上重建（装配层把 renderMounts 接进来） */
-  afterAppend?: () => void
 }
 
 export interface Feed {
@@ -95,7 +93,6 @@ export function setupFeed(deps: FeedDeps): Feed {
       nextRoots.map((b) => ({ id: b.id, date: journalDate(b) })),
     )
     mainEd.appendRoots(rootsForMany(more.blocks), nextShells)
-    deps.afterAppend?.()
     return true
   }
 
