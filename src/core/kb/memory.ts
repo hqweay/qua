@@ -20,7 +20,7 @@ import { backrefBlocks, backrefsOf, type BackrefBlock, type BackrefSource } from
 import type { RelationEdge } from '../relations/relations.ts'
 import { aliasesOf, DELETED_AT_PROP, isDeleted, isPropDefBlock, writeBlockContent, type Block } from '../model/model.ts'
 import { findInForest } from '../model/tree.ts'
-import { insertAt, normalizeSubtreeOrds, removeAt } from '../model/order.ts'
+import { insertAtWithReport, normalizeSubtreeOrds, removeAt, type OrdChange } from '../model/order.ts'
 import { walkForest } from '../model/walk.ts'
 import { findTagByName, tagsOf as tagsOfBlock } from '../identity/tags.ts'
 import { findJournalDay } from '../identity/journal.ts'
@@ -695,6 +695,40 @@ export class MemoryKb implements KbClient {
       else b.props = props
     }
     /**
+     * 把因重铺改写过 `ord` 的邻居一并纳入事务的 touched／rollback／撤销捕获／op。
+     * 不这么做的后果：内存看似有序，盘上只写了被插入/被移动的那一块，冷重开后新旧两套
+     * `ord` 交错。必须在主块登记进 `touched` 之后调用，让主块 op 排在依赖它做 `prev` 的邻居前。
+     */
+    const recordNormalized = (
+      list: Block[],
+      listAtStart: readonly string[],
+      parentId: string | null,
+      rewritten: readonly OrdChange[],
+    ): void => {
+      if (rewritten.length === 0) return
+      for (const { block: s, beforeOrd } of rewritten) {
+        const t = touch(s)
+        if (t.before === null) {
+          if (t.afterPlacement) t.afterPlacement.ord = s.ord
+          continue
+        }
+        const startIdx = listAtStart.indexOf(s.id)
+        const nowIdx = list.indexOf(s)
+        const prevAtStart = startIdx > 0 ? (listAtStart[startIdx - 1] ?? null) : null
+        const prevNow = nowIdx > 0 ? (list[nowIdx - 1]?.id ?? null) : null
+        t.beforePlacement ??= { parent: parentId, prev: prevAtStart, ord: beforeOrd }
+        t.afterPlacement = { parent: parentId, prev: prevNow, ord: s.ord }
+      }
+    }
+    const pushOrdRollback = (rewritten: readonly OrdChange[]): void => {
+      if (rewritten.length === 0) return
+      rollback.push(() => {
+        for (let i = rewritten.length - 1; i >= 0; i--) {
+          rewritten[i]!.block.ord = rewritten[i]!.beforeOrd
+        }
+      })
+    }
+    /**
      * 移动的公共体：`move` 可见块与 `restoreAt` 同笔恢复后搬走共用。
      * `b` 由调用方取出（`restoreAt` 的块在出口索引更新前按 `require` 还查不到）。
      */
@@ -713,7 +747,7 @@ export class MemoryKb implements KbClient {
       const beforeOrd = b.ord
       // 改前落点取**本事务开始前**的邻居：同笔里先前那几次移动可能已经把它挤动了
       const fromAtStart = snapshotOf(from)
-      snapshotOf(list)
+      const listAtStart = snapshotOf(list)
       const startIndex = fromAtStart.indexOf(id)
       const beforePlacement: Placement = {
         parent: parentBefore,
@@ -729,9 +763,11 @@ export class MemoryKb implements KbClient {
       }
       removeAt(from, fromIndex)
       const at_ = Math.max(0, Math.min(index, list.length))
-      insertAt(list, b, at_)
+      const rewritten = insertAtWithReport(list, b, at_)
       setChildBaseline(parentBefore, from)
       setChildBaseline(parentId, list)
+      // 逆序回滚：先撤主块移动，再还原被重铺邻居的旧 ord
+      pushOrdRollback(rewritten)
       // 回滚＝放回原位（原父与原下标都记下来；`from` 与 `list` 可能是同一个数组）
       rollback.push(() => {
         const i = list.indexOf(b)
@@ -744,6 +780,7 @@ export class MemoryKb implements KbClient {
       t.beforePlacement ??= beforePlacement
       t.afterPlacement = { parent: parentId, prev: at_ === 0 ? null : (list[at_ - 1]?.id ?? null), ord: b.ord }
       parentOverride.set(id, parentId)
+      recordNormalized(list, listAtStart, parentId, rewritten)
     }
     return {
       patch(id, fn) {
@@ -786,11 +823,13 @@ export class MemoryKb implements KbClient {
         const list = siblings(self.store, parentId)
         if (!list) throw new Error(`kb: no such parent "${parentId}"`)
         const at_ = Math.max(0, Math.min(index, list.length))
-        // 先留改前序：这一层里已有块之后若被移动，它的改前落点仍按插入前的邻居算
-        snapshotOf(list)
-        insertAt(list, block, at_)
+        // 先留改前序：这一层里已有块之后若被移动或重铺，它的改前落点仍按插入前的邻居算
+        const listAtStart = snapshotOf(list)
+        const rewritten = insertAtWithReport(list, block, at_)
         setChildBaseline(parentId, list)
         normalizeSubtreeOrds(block)
+        // 逆序回滚：先摘新块，再还原被重铺邻居的旧 ord
+        pushOrdRollback(rewritten)
         // 回滚＝把它从列表里摘掉（新子树里的块本来就不在树上，摘根即可）
         rollback.push(() => {
           const i = list.indexOf(block)
@@ -815,6 +854,7 @@ export class MemoryKb implements KbClient {
                   : ctx.index === 0
                     ? null
                     : (ctx.parent.children[ctx.index - 1]?.id ?? null),
+              ...(node.ord !== undefined ? { ord: node.ord } : {}),
             }
             touchNew(node, placement)
             // 新块还不在索引里：本事务内若紧接着搬它，`parentOf` 要能答出真父
@@ -823,6 +863,7 @@ export class MemoryKb implements KbClient {
           // 新子树里没有软删的块，但显式写出来：这条路径不该被「看不见的块」影响
           { includeDeleted: true },
         )
+        recordNormalized(list, listAtStart, parentId, rewritten)
       },
 
       move(id, parentId, index) {

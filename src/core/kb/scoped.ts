@@ -181,6 +181,7 @@ function blockOfState(s: TouchedState): Block {
   }
   if (s.cells.props !== undefined) b.props = s.cells.props
   if (s.cells.annos !== undefined) b.annos = s.cells.annos
+  if (s.placement?.ord !== undefined) b.ord = s.placement.ord
   return b
 }
 
