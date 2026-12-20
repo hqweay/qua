@@ -973,12 +973,93 @@ button.ghost.wide {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2);
+  min-width: 0;
+  container-type: inline-size;
 }
 .cal-head {
   display: flex;
   align-items: center;
   gap: var(--ui-gap-2);
+  min-width: 0;
   padding: 0 var(--ui-gap-1);
+}
+/* 卡头：大字日期 ＋ 今天／刷新／翻月；信息格另起一行（窄栏折行而不挤掉导航） */
+.cal-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.cal-head-card {
+  flex-wrap: wrap;
+}
+.cal-title {
+  flex: 1 1 auto;
+  font-size: var(--ui-fs-xl);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
+}
+.cal-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.cal-today {
+  height: 24px;
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cal-today:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.cal-today:focus-visible,
+.cal-refresh:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+.cal-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  padding: 0 var(--ui-gap-1);
+}
+.cal-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  padding: 0 var(--ui-gap-3);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 月份信息格复用 .cal-label 的跳转语义，但尺寸回到信息格（.cal-label 给选择器是整行标签） */
+.cal-chip.cal-label {
+  flex: 0 0 auto;
+  width: auto;
+  text-align: center;
+}
+.cal-chip.cal-label:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.cal-chip.cal-label:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
 }
 .cal-label {
   flex: 1;
@@ -1019,7 +1100,20 @@ button.ghost.wide {
 .cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-items: center;
   gap: var(--ui-gap-1);
+}
+.cal-grid-weeks {
+  grid-template-columns: auto repeat(7, minmax(0, 1fr));
+}
+.cal-weekhead,
+.cal-weeknum {
+  min-width: 1.35rem;
+  text-align: center;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
 }
 .cal-week {
   text-align: center;
@@ -1039,6 +1133,7 @@ button.ghost.wide {
   align-items: center;
   justify-content: center;
   aspect-ratio: 1;
+  min-width: 0;
   padding-bottom: calc(var(--ui-gap-2) + var(--ui-gap-1));
   border-radius: var(--ui-radius-sm);
   font-size: var(--ui-fs-xs);
@@ -1050,37 +1145,39 @@ button.ghost.wide {
   pointer-events: none;
 }
 .cal-cell:not(.cal-pad):hover {
-  background: var(--ui-accent-soft);
+  background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
 .cal-cell:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: -2px;
 }
-/* 今天：底色 + 加重字重（不画边框：边框会让它看起来像「选中」而不是「今天」） */
+/* 今天：强调字色＋细环；选中：实底一档。两者同时成立时选中的软底说话（今天环让位） */
 .cal-cell[data-today='1'] {
+  color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
+}
+.cal-cell[data-today='1']:not([data-selected='1']) {
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+.cal-cell[data-selected='1'] {
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
   font-weight: var(--ui-fw-medium);
 }
 /*
- * 这天写过：数字正下方一颗点（住在格子预留的那条标记带里，见 `.cal-cell`）。
+ * 这天写过：右下角一颗小点（住在格子预留的标记带里，见 `.cal-cell`）。
  *
- * 为什么是点而不是给整格上色：上色与「今天」的底色会撞成两种「有颜色」，
- * 而它们说的是不同的事（今天／写过）。点是小面积、不与底色竞争。
- *
- * ⚠️ **点必须与数字同一个竖中线**（`left: 50%` ＋ 半个自身宽的回退）。
- *    贴着格子右下角时，点与数字中心差 8px 左右：整片格子读起来是
- *    「每个数字右下角各挂了一点」，而不是「这个数字下面有个点」——
- *    点在说数字的事，就得落在数字的轴上。
+ * 为什么是点而不是给整格上色：上色与选中／今天的底色会撞成两种「有颜色」，
+ * 而它们说的是不同的事（选中／今天／写过）。点是小面积、不与底色竞争；
+ * 落在数字右下角而不是整格正中，读起来是「这天角上挂了个记号」，不占数字的轴。
  */
 .cal-dot {
   position: absolute;
-  left: 50%;
+  right: var(--ui-gap-2);
   bottom: var(--ui-gap-1);
   width: 4px;
   height: 4px;
-  transform: translateX(-50%);
   border-radius: var(--ui-radius-pill);
   background: var(--ui-text-tertiary);
 }
@@ -1088,12 +1185,45 @@ button.ghost.wide {
   background: var(--ui-accent);
 }
 /*
- * 月外的格子（日期选择器的 `dim` 档）：灰显但可点。
- * 与导航卡「月外留空」是两种真实策略：选择器要让「跨月的那天」也能选，
- * 但灰必须够淡——它读起来应该是「能点，但不是这个月的故事」。
+ * 月外的格子（`dim` 档）：弱化但可点（导航卡与选择器同一条：跨月那天不该被月界挡住，
+ * 但必须够淡——它读起来应该是「能点，但不是这个月的故事」）。
  */
 .cal-cell[data-out='1'] {
   color: var(--ui-text-tertiary);
+}
+/* 窄面板（侧槽下限 180 附近）：收间距与字号，导航四颗仍在一行并保留全部入口 */
+@container (max-width: 205px) {
+  .cal-head {
+    gap: var(--ui-gap-1);
+  }
+  .cal-title {
+    font-size: var(--ui-fs-sm);
+  }
+  .cal-actions {
+    gap: 0;
+  }
+  .cal-today {
+    padding: 0 var(--ui-gap-1);
+    font-size: var(--ui-fs-2xs);
+  }
+  .cal-chips {
+    gap: var(--ui-gap-1);
+  }
+  .cal-chip {
+    min-height: 20px;
+    padding: 0 var(--ui-gap-2);
+    font-size: var(--ui-fs-2xs);
+  }
+  .cal-grid {
+    gap: 1px;
+  }
+  .cal-weekhead,
+  .cal-weeknum {
+    min-width: 1.1rem;
+  }
+  .cal-cell {
+    font-size: var(--ui-fs-2xs);
+  }
 }
 /* 日期选择器的底部：一个「今日」快捷（选今天不该要求先找到今天那一格） */
 .datepick-foot {

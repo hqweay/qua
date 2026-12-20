@@ -31742,7 +31742,7 @@ await check('T215 Shift+点日历／查询各看法的打开入口 ⇒ 右槽窗
   const blankDate = await page.evaluate(
     () =>
       document.querySelector(
-        '.dock-card[data-card-id="calendar"] .cal-cell:not(.cal-pad):not([data-written="1"]):not([data-today="1"])',
+        '.dock-card[data-card-id="calendar"] .cal-cell:not(.cal-pad):not([data-out="1"]):not([data-written="1"]):not([data-today="1"])',
       )?.dataset.date ?? '',
   )
   assert(blankDate !== '', '前置：日历应有空白天可点')

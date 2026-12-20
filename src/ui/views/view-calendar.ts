@@ -744,6 +744,34 @@ export function shiftMonth(month: string, delta: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
+/** 某天所在的 ISO 周号（周一为一周首；跨年周归入周四所在的年份） */
+export function isoWeekNumber(day: string): number {
+  const [y, m, d] = day.split('-').map(Number)
+  if (!y || !m || !d) return 0
+  const time = Date.UTC(y, m - 1, d)
+  const mondayOffset = (new Date(time).getUTCDay() + 6) % 7
+  const thursday = time + (3 - mondayOffset) * 86_400_000
+  const year = new Date(thursday).getUTCFullYear()
+  const jan4 = Date.UTC(year, 0, 4)
+  const firstThursday = jan4 + (3 - ((new Date(jan4).getUTCDay() + 6) % 7)) * 86_400_000
+  return Math.round((thursday - firstThursday) / (7 * 86_400_000)) + 1
+}
+
+/** 某天所在的季度（1..4） */
+export function quarterOf(day: string): number {
+  const m = Number(day.slice(5, 7))
+  return Number.isFinite(m) && m >= 1 && m <= 12 ? Math.floor((m - 1) / 3) + 1 : 0
+}
+
+/** 保留日号落进目标月（翻月时选中日跟着走；31 号到小月夹到月末） */
+export function dayInMonth(month: string, day: string): string {
+  const [y, m] = month.split('-').map(Number)
+  if (!y || !m) return day
+  const last = new Date(y, m, 0).getDate()
+  const d = Math.min(Math.max(Number(day.slice(8, 10)) || 1, 1), last)
+  return `${month}-${String(d).padStart(2, '0')}`
+}
+
 /** 段覆盖的本地日范围（含端点）；结束是半开区间，所以减 1ms 拿最后一天 */
 export function spanDayRange(span: TimeSpan): { from: string; to: string } {
   const from = dayKeyOf(span.start.at)

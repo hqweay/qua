@@ -17,7 +17,7 @@
  */
 import { todayISO } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { monthCells, shiftMonth } from '../views/view-calendar.ts'
+import { isoWeekNumber, monthCells, shiftMonth } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { KeyedNodes, syncChildren } from '../../view/reconcile.ts'
 
@@ -29,8 +29,8 @@ export interface MonthGridOpts {
    * （回调给周一的日期）。缺省按日格。`mark` 的 map 在此模式以周一为键、值为行按钮。
    */
   pickWeek?: boolean
-  /** 每次重画后报告当前游标月（调用方要在同一弹窗里跨粒度保住浏览位置时用） */
-  onCursor?: (month: string) => void
+  /** 每次重画后报告当前游标月与选中日（调用方在同一弹窗里跨粒度保住浏览位置、或同步抬头时用） */
+  onCursor?: (month: string, selected: string | null) => void
   /** 月标签的提示与读屏名（缺省「回到本月」；给了 `onLabelClick` 时改用「切换年月」） */
   labelTip?: string
   /** 点月标签：给了它则由调用方处理（日历卡开年月快跳）；缺省回本月 */
@@ -42,6 +42,12 @@ export interface MonthGridOpts {
   dayLabel: (date: string) => string
   /** 每次重画后追加的标记（一次拿到全部格子，调用方在这里一次性读「哪几天写过」） */
   mark?: (cells: ReadonlyMap<string, HTMLButtonElement>) => void
+  /** 选中日（`YYYY-MM-DD`）：每次重画按当前游标月求一次，命中的格子带 `data-selected` */
+  selected?: (cursor: string) => string | null
+  /** 左侧加一列 ISO 周号（列头「周」；周一起始，与月网格同一习惯） */
+  weekNumbers?: boolean
+  /** 自定义抬头：给了就沿用调用方的整条抬头，不再造内置 prev/label/next */
+  head?: HTMLElement
 }
 
 export interface MonthGrid {
@@ -50,6 +56,8 @@ export interface MonthGrid {
   refresh: () => void
   /** 跳到某个月（`YYYY-MM`）；从年月快跳回来用，不改变「回本月」等其它入口 */
   goTo: (month: string) => void
+  /** 翻月（±1）：自定义抬头接自己的翻月按钮 */
+  step: (delta: number) => void
 }
 
 /** 本月格子集合：date → 格子（重画时重建；`mark` 与调用方都按它找格子） */
@@ -60,40 +68,47 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
   /** 当前显示的月份（`YYYY-MM`；视图状态，不入库：翻月是本次查看的一部分，不是配置） */
   let cursor = (opts.initial ?? todayISO()).slice(0, 7)
 
-  const head = document.createElement('div')
-  head.className = 'cal-head'
-  const prev = document.createElement('button')
-  prev.type = 'button'
-  prev.className = 'dock-btn cal-nav'
-  prev.dataset.tip = t('ui.cal.prevMonth')
-  prev.setAttribute('aria-label', t('ui.cal.prevMonth'))
-  renderIcon(prev, 'lucide:chevron-left', 'chevron-left')
-  const label = document.createElement('button')
-  label.type = 'button'
-  label.className = 'cal-label'
-  const labelTip = opts.labelTip ?? t('ui.cal.thisMonth')
-  label.dataset.tip = labelTip
-  label.setAttribute('aria-label', labelTip)
-  if (opts.onLabelClick) label.setAttribute('aria-haspopup', 'dialog')
-  label.addEventListener('click', () => {
-    if (opts.onLabelClick) {
-      opts.onLabelClick({ label, head })
-      return
-    }
-    cursor = todayISO().slice(0, 7)
-    paint()
-  })
-  const next = document.createElement('button')
-  next.type = 'button'
-  next.className = 'dock-btn cal-nav'
-  next.dataset.tip = t('ui.cal.nextMonth')
-  next.setAttribute('aria-label', t('ui.cal.nextMonth'))
-  renderIcon(next, 'lucide:chevron-right', 'chevron-right')
-  head.append(prev, label, next)
-  el.appendChild(head)
+  let label: HTMLButtonElement | null = null
+  let prev: HTMLButtonElement | null = null
+  let next: HTMLButtonElement | null = null
+  if (opts.head) {
+    el.appendChild(opts.head)
+  } else {
+    const head = document.createElement('div')
+    head.className = 'cal-head'
+    prev = document.createElement('button')
+    prev.type = 'button'
+    prev.className = 'dock-btn cal-nav'
+    prev.dataset.tip = t('ui.cal.prevMonth')
+    prev.setAttribute('aria-label', t('ui.cal.prevMonth'))
+    renderIcon(prev, 'lucide:chevron-left', 'chevron-left')
+    label = document.createElement('button')
+    label.type = 'button'
+    label.className = 'cal-label'
+    const labelTip = opts.labelTip ?? t('ui.cal.thisMonth')
+    label.dataset.tip = labelTip
+    label.setAttribute('aria-label', labelTip)
+    if (opts.onLabelClick) label.setAttribute('aria-haspopup', 'dialog')
+    label.addEventListener('click', () => {
+      if (opts.onLabelClick) {
+        opts.onLabelClick({ label: label!, head })
+        return
+      }
+      cursor = todayISO().slice(0, 7)
+      paint()
+    })
+    next = document.createElement('button')
+    next.type = 'button'
+    next.className = 'dock-btn cal-nav'
+    next.dataset.tip = t('ui.cal.nextMonth')
+    next.setAttribute('aria-label', t('ui.cal.nextMonth'))
+    renderIcon(next, 'lucide:chevron-right', 'chevron-right')
+    head.append(prev, label, next)
+    el.appendChild(head)
+  }
 
   const grid = document.createElement('div')
-  grid.className = 'cal-grid'
+  grid.className = opts.weekNumbers && !opts.pickWeek ? 'cal-grid cal-grid-weeks' : 'cal-grid'
   el.appendChild(grid)
 
   /**
@@ -112,6 +127,20 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       cell.className = 'cal-week'
       return cell
     })
+  const weekNumsOn = Boolean(opts.weekNumbers) && !opts.pickWeek
+  const weekHead = document.createElement('span')
+  weekHead.className = 'cal-weekhead'
+  weekHead.textContent = t('ui.cal.weekShort')
+  const weekNums: HTMLSpanElement[] = []
+  const weekNumFor = (i: number): HTMLSpanElement => {
+    let el = weekNums[i]
+    if (!el) {
+      el = document.createElement('span')
+      el.className = 'cal-weeknum'
+      weekNums[i] = el
+    }
+    return el
+  }
   const setFlag = (el: HTMLElement, key: string, on: boolean): void => {
     if (on) {
       if (el.dataset[key] !== '1') el.dataset[key] = '1'
@@ -155,8 +184,10 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
 
   const paint = (): void => {
     const [y, m] = cursor.split('-').map(Number)
-    const monthText = t('ui.cal.monthLabel', { y: String(y), m: String(m) })
-    if (label.textContent !== monthText) label.textContent = monthText
+    if (label) {
+      const monthText = t('ui.cal.monthLabel', { y: String(y), m: String(m) })
+      if (label.textContent !== monthText) label.textContent = monthText
+    }
 
     // 表头：周一起始（按位复用，文字locale内恒定）
     const weekdayLabels = t('ui.cal.weekdays').split(',')
@@ -164,9 +195,10 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       const w = weekdayLabels[i] ?? ''
       if (h.textContent !== w) h.textContent = w
     })
-    const desired: Node[] = [...headers]
+    const desired: Node[] = weekNumsOn ? [weekHead, ...headers] : [...headers]
 
     const today = todayISO()
+    const selected = opts.selected?.(cursor) ?? null
     const cells = new Map<string, HTMLButtonElement>()
     if (opts.pickWeek) {
       for (const week of monthCells(cursor)) {
@@ -188,7 +220,16 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       weekRows.retain(cells.keys())
     } else {
       let padIdx = 0
+      let weekIdx = 0
       for (const week of monthCells(cursor)) {
+        if (weekNumsOn) {
+          const weekNum = weekNumFor(weekIdx)
+          const w = String(isoWeekNumber(week[0]!))
+          if (weekNum.textContent !== w) weekNum.textContent = w
+          weekNum.dataset.week = w
+          desired.push(weekNum)
+        }
+        weekIdx++
         for (const date of week) {
           const out = date.slice(0, 7) !== cursor
           if (out && opts.outOfMonth === 'blank') {
@@ -199,6 +240,7 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
           const cell = cellFor(date)
           setFlag(cell, 'today', date === today)
           setFlag(cell, 'out', out)
+          setFlag(cell, 'selected', date === selected)
           cells.set(date, cell)
           desired.push(cell)
         }
@@ -208,17 +250,15 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
     }
     syncChildren(grid, desired)
     opts.mark?.(cells)
-    opts.onCursor?.(cursor)
+    opts.onCursor?.(cursor, selected)
   }
 
-  prev.addEventListener('click', () => {
-    cursor = shiftMonth(cursor, -1)
+  const step = (delta: number): void => {
+    cursor = shiftMonth(cursor, delta)
     paint()
-  })
-  next.addEventListener('click', () => {
-    cursor = shiftMonth(cursor, 1)
-    paint()
-  })
+  }
+  prev?.addEventListener('click', () => step(-1))
+  next?.addEventListener('click', () => step(1))
 
   paint()
 
@@ -228,5 +268,5 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
     paint()
   }
 
-  return { el, refresh: paint, goTo }
+  return { el, refresh: paint, goTo, step }
 }
