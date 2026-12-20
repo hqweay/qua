@@ -369,6 +369,65 @@
   padding: 0;
 }
 
+/* ---------------------------------------------------------- 中心日历面 */
+.cc-face {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-4);
+  padding-top: var(--ui-gap-5);
+  min-width: 0;
+}
+.cc-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.cc-title {
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-fs-xl);
+  font-weight: var(--ui-fw-medium);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.cc-title:hover {
+  background: var(--ui-bg-hover);
+}
+.cc-nav,
+.cc-modes,
+.cc-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
+.cc-modes {
+  margin-left: auto;
+}
+.cc-icon-btn {
+  width: var(--ui-btn-h);
+  padding: 0;
+  justify-content: center;
+}
+.cc-body {
+  min-width: 0;
+}
+.cc-face .vc-day {
+  min-height: 6.75rem;
+}
+.cc-face .vc-day-num {
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+}
+.cc-face .vc-item {
+  min-width: 0;
+}
+
 /* ---------------------------------------------------------- 搜索面 */
 
 /*

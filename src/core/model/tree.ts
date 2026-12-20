@@ -431,28 +431,6 @@ export function pathTo(doc: Doc, id: string): Block[] | null {
 }
 
 /**
- * **这一屏是不是只有一块**（`flatten(doc).length === 1` 的 O(度) 判据）。
- *
- * 为什么不能直接用 `flatten().length`：它被单行渲染路径每画一行问一次，
- * 整页渲染就退化成 O(N²)。这里只回答「会不会超过一块」，看到第二个活块
- * 或第一个活根的第一个活孩子就能收工。
- *
- * 与 `flatten` 同一条口径：软删的块与「软删块下面的子树」都不算
- * （`walkForest` 跳过整棵软删子树），所以判据是「一个活根且没有活孩子」。
- */
-export function hasSingleLiveBlock(doc: Doc): boolean {
-  let liveRoots = 0
-  for (const root of doc.roots) {
-    if (isDeleted(root)) continue
-    if (++liveRoots > 1) return false
-    for (const child of root.children) {
-      if (!isDeleted(child)) return false
-    }
-  }
-  return liveRoots === 1
-}
-
-/**
  * 在**整片森林**里找块：`zoom` 之后「当前对象」可能在任意深度，不能只在顶层找。
  *
  * ⚠️ 返回**活引用**（不是拷贝）：调用方若要改，必须走事务，别原地改。
