@@ -138,7 +138,10 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
     noticeEl.hidden = text === null || text === ''
   }
 
-  /** 右侧入口条与路径抢宽时的最小可读宽度：挤到更窄就整条让位（按钮优先）。 */
+  /**
+   * 右侧入口条与路径抢宽时的最小可读宽度（DIP）：挤到更窄就整条让位（按钮优先）。
+   * 抬头带反向 zoom；offsetWidth 是本地（未缩放）坐标＝物理 DIP，不受页面缩放影响。
+   */
   const CRUMB_MIN_VISIBLE_WIDTH = 160
   let lastTrailSig = ''
 
@@ -199,7 +202,7 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
     const box = trailEl.getBoundingClientRect()
     const first = trailEl.firstElementChild
     const clipped = Boolean(first && box.width > 0 && first.getBoundingClientRect().left < box.left - 0.5)
-    const collapsed = clipped && box.width < CRUMB_MIN_VISIBLE_WIDTH
+    const collapsed = clipped && trailEl.offsetWidth < CRUMB_MIN_VISIBLE_WIDTH
     if (collapsed) trailEl.dataset.collapsed = '1'
     else delete trailEl.dataset.collapsed
     if (clipped && !collapsed) trailEl.dataset.fade = 'start'

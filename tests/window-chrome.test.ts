@@ -208,19 +208,29 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(shell, /\.topbar-right-tools\s*\{[^}]*flex:\s*0 0 auto;[^}]*height:\s*100%;/, '第一行右端右槽开关不参与伸缩、贴安全区左侧')
   assert.match(
     center,
-    /\.center-head\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto;[^}]*justify-content:\s*flex-end;[^}]*width:\s*var\(--center-doc-w\);[^}]*margin-inline:\s*auto;[^}]*height:\s*var\(--ui-topbar-btn\);[^}]*background:\s*var\(--ui-surface\);/,
-    '第二行编辑器抬头应是流内 32px 工具行，底色同正文纸面、宽度取正文 measure 并居中',
+    /\.center-head\s*\{[^}]*position:\s*relative;[^}]*flex:\s*0 0 auto;[^}]*justify-content:\s*flex-end;[^}]*zoom:\s*var\(--qua-page-zoom-inv,\s*1\);[^}]*width:\s*var\(--center-head-w\);[^}]*margin-inline:\s*auto;[^}]*height:\s*var\(--ui-topbar-btn\);[^}]*background:\s*var\(--ui-surface\);/,
+    '第二行编辑器抬头应是流内 32px 工具行，底色同正文纸面、反向 zoom 抵消页面缩放、宽度取乘回缩放的 measure 并居中',
   )
   assert.match(
     center,
     /#dock-center\s*\{[^}]*--center-doc-w:\s*min\(var\(--ui-editor-w\),\s*100%\s*-\s*var\(--ui-doc-pad\)\s*\*\s*2\);/,
     '正文栏与抬头共用一条 measure，宽度只在 #dock-center 算一次',
   )
+  assert.match(
+    center,
+    /#dock-center\s*\{[^}]*--center-head-w:\s*min\(\s*calc\(var\(--ui-editor-w\)\s*\*\s*var\(--qua-page-zoom,\s*1\)\),\s*calc\(100%\s*-\s*var\(--ui-doc-pad\)\s*\*\s*2\s*\*\s*var\(--qua-page-zoom,\s*1\)\)\s*\);/,
+    '抬头宽度按缩放后的 measure 计算，zoom 坐标系下仍与 #doc 同宽',
+  )
   assert.match(center, /#doc\s*\{[^}]*width:\s*var\(--center-doc-w\);/, '#doc 使用同一条正文 measure')
   assert.match(
     shell,
     /body\[data-axis='wide'\]\s+#dock-center\s*\{[^}]*--center-doc-w:\s*calc\(100%\s*-\s*var\(--ui-doc-pad\)\s*\*\s*2\);/,
     '宽屏档同一条 measure 在 #dock-center 放宽到中心可用宽',
+  )
+  assert.match(
+    shell,
+    /body\[data-axis='wide'\]\s+#dock-center\s*\{[^}]*--center-head-w:\s*calc\(100%\s*-\s*var\(--ui-doc-pad\)\s*\*\s*2\s*\*\s*var\(--qua-page-zoom,\s*1\)\);/,
+    '宽屏档抬头宽度同样乘回缩放，zoom 坐标系下仍与宽屏正文同宽',
   )
   assert.doesNotMatch(center, /\.center-head\s*\{[^}]*pointer-events:\s*none;/, '工具行是正常 chrome，不再穿透给后面的正文')
   assert.match(
@@ -340,6 +350,7 @@ test('第二行左侧光标路径面包屑：Chrome 自持/阈值让位 + main �
   assert.match(crumb, /el\.setAttribute\('aria-current', 'location'\)/, '当前块标 aria-current=location')
   assert.match(chrome, /ancestors\.length > 0/, '没有祖先（顶层页根自身）整条隐藏')
   assert.match(chrome, /CRUMB_MIN_VISIBLE_WIDTH = 160/, '挤到最小可读宽度以下整条让位')
+  assert.match(chrome, /trailEl\.offsetWidth < CRUMB_MIN_VISIBLE_WIDTH/, '阈值按本地未缩放坐标（物理 DIP）比较，页面缩放不改面包屑让位点')
   assert.match(chrome, /new ResizeObserver\(\(\) => syncTrailLayout\(\)\)[\s\S]*?\.observe\(centerHeadEl\)[\s\S]*?\.observe\(pinBarEl\)/, '抬头与入口条尺寸变化时重试路径宽度')
   assert.match(chrome, /trailEl\.dataset\.collapsed = '1'/, '溢出且过窄时写入 collapsed')
   assert.match(main, /function syncCrumbs\(forceHide = false, reset = false\): void \{/, 'main 只有一个光标路径同步入口')

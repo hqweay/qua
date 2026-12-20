@@ -109,21 +109,31 @@
   display: none;
 }
 /* 正文栏与编辑器抬头共用同一条 measure：宽度只在这里算一次（`#doc` 与 `#center-head` 都用它）。
-   横排／网格编辑器吃满中心可用宽，与 `#doc` 的例外保持一致。 */
+   横排／网格编辑器吃满中心可用宽，与 `#doc` 的例外保持一致。
+   抬头自身带反向 zoom（见下），它内部的百分比按缩放后的坐标系解析，
+   所以抬头宽另算一份乘回 page zoom 的值；100% 时与 `--center-doc-w` 逐值相同。 */
 #dock-center {
   --center-doc-w: min(var(--ui-editor-w), 100% - var(--ui-doc-pad) * 2);
+  --center-head-w: min(
+    calc(var(--ui-editor-w) * var(--qua-page-zoom, 1)),
+    calc(100% - var(--ui-doc-pad) * 2 * var(--qua-page-zoom, 1))
+  );
 }
 #dock-center:has(#editor[data-layout='row']),
 #dock-center:has(#editor[data-layout='grid']) {
   --center-doc-w: calc(100% - var(--ui-doc-pad) * 2);
+  --center-head-w: calc(100% - var(--ui-doc-pad) * 2 * var(--qua-page-zoom, 1));
 }
 /* ---------------------------------------------------------- 第二行编辑器抬头（编辑器自带工具行）
    只属于编辑区（页／日记／zoom／块大纲）：装配层按编辑区判据整行 hidden，设置／助手／搜索／
    阅读／播放等非编辑面不显示这一行（`[hidden]` 全局 display:none !important，不留行高与指针区）。
    编辑器区靠右依次为：中间命令条 `#topbar-pins`（单段有序列表）、AI 助手（桌面版，装配层插在
    过滤前）、当前屏漏斗。它是流内的 32px 工具行，底色取正文纸面（--ui-surface）不另造色带，
-   宽度取正文 measure 居中（`--center-doc-w`）：右槽收放时按钮跟着正文栏右缘，不被甩到窗口右边；
-   #scroll 从这一行下缘开始，字号行与按钮永不重叠；它收自己的点击与拖放落点，空白处不穿透给正文。 */
+   宽度取正文 measure 居中（`--center-head-w`）：右槽收放时按钮跟着正文栏右缘，不被甩到窗口右边；
+   #scroll 从这一行下缘开始，字号行与按钮永不重叠；它收自己的点击与拖放落点，空白处不穿透给正文。
+   页面缩放只缩放正文：第二行抬头同顶栏一样是窗口 chrome，用反向 zoom 抵回固定 DIP
+   （右侧助手/漏斗按钮与图标与顶栏同类按钮同尺寸；breadcrumb 与命令条也保持物理尺寸，
+   宽度按缩放后的 measure 对齐正文栏，flex 收缩只裁面包屑不压右侧按钮）。 */
 .center-head {
   position: relative;
   flex: 0 0 auto;
@@ -131,7 +141,8 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--ui-gap-2);
-  width: var(--center-doc-w);
+  zoom: var(--qua-page-zoom-inv, 1);
+  width: var(--center-head-w);
   margin-inline: auto;
   height: var(--ui-topbar-btn);
   padding: 0;

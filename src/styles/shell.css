@@ -591,6 +591,7 @@ body[data-axis='wide'] {
 /* 宽屏正文容器（连同正文文字与编辑器抬头）吃满中心可用宽度，留 doc-pad */
 body[data-axis='wide'] #dock-center {
   --center-doc-w: calc(100% - var(--ui-doc-pad) * 2);
+  --center-head-w: calc(100% - var(--ui-doc-pad) * 2 * var(--qua-page-zoom, 1));
 }
 /* 退出口：档位收起了槽之后，Esc 之外的鼠标回路只有这一颗；落在顶栏之下不遮工具 */
 .axis-exit {
