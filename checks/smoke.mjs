@@ -5877,6 +5877,149 @@ await check('T554 代码片段：CSS 校验/实时预览/保存注入/启停；J
   return 'CSS 校验拒绝/实时预览/注入与启停 ✓ · JS 未信任不跑→信任后沙箱 token ✓ · 重开持久化且不写库块 ✓'
 })
 
+await check('T555 代码片段进阶：多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录选择/Gist 仅本地入口', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  await page.evaluate(() => {
+    window.__fetchCalls = 0
+    const orig = window.fetch.bind(window)
+    window.fetch = (...args) => {
+      window.__fetchCalls++
+      return orig(...args)
+    }
+  })
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'snippets' }))
+  await page.waitForSelector('[data-settings="snippets"]')
+
+  const bundle = JSON.stringify({
+    kind: 'qua-snippets',
+    schema: 1,
+    snippets: [
+      { id: 'snip-a-1', name: 'b10', type: 'css', content: '.a { color: red; }', enabled: true },
+      { id: 'snip-a-2', name: 'a2', type: 'css', content: '.b { color: blue; }', enabled: true },
+      { id: 'snip-a-3', name: 'a10', type: 'css', content: '.c { color: green; }', enabled: false },
+      { id: 'snip-fmt-1', name: 'messy', type: 'css', content: '.m{color:red;\n color:blue;}', enabled: true },
+    ],
+  })
+  // Gist 导入入口：只接受粘贴 JSON，不联网
+  await page.locator('[data-snippets-gist-import-show]').click()
+  await page.locator('[data-snippets-gist-input]').fill(bundle)
+  await page.locator('[data-snippets-gist-import-run]').click()
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 4)
+  eq(await page.evaluate(() => window.__fetchCalls), 0, 'Gist 导入入口不得发网络请求')
+
+  const sortAndCheck = async (mode, expected) => {
+    await page.locator(`[data-snippets-sort="${mode}"]`).click()
+    await page.waitForFunction(({ m, exp }) => {
+      const active = document.querySelector(`[data-snippets-sort="${m}"]`)?.classList.contains('snippets-sort-btn--on')
+      return active && JSON.stringify([...document.querySelectorAll('.snippets-item-title')].map((e) => e.textContent ?? '')) === JSON.stringify(exp)
+    }, { m: mode, exp: expected })
+  }
+  await sortAndCheck('nameNaturalAsc', ['a2', 'a10', 'b10', 'messy'])
+  await sortAndCheck('nameAsc', ['a10', 'a2', 'b10', 'messy'])
+  await sortAndCheck('custom', ['b10', 'a2', 'a10', 'messy'])
+
+  // 拖拽排序（未分组自定义序）：把 a2 拖到 a10 之后
+  const dragRowToRow = async (sourceId, targetId, after) => {
+    await page.evaluate(({ src, tgt, aft }) => {
+      const item = document.querySelector(`.snippets-item[data-snippet-id="${src}"]`)
+      const target = document.querySelector(`.snippets-item[data-snippet-id="${tgt}"]`)
+      const dt = new DataTransfer()
+      item.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }))
+      const r = target.getBoundingClientRect()
+      const y = aft ? r.bottom - 2 : r.top + 2
+      target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }))
+      target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }))
+      item.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }))
+    }, { src: sourceId, tgt: targetId, aft: after })
+  }
+  await dragRowToRow('snip-a-2', 'snip-a-3', true)
+  await page.waitForFunction(() => JSON.stringify([...document.querySelectorAll('.snippets-item-title')].map((e) => e.textContent ?? '')) === JSON.stringify(['b10', 'a10', 'a2', 'messy']))
+
+  // 分组：新建、拖入、折叠/展开、重命名
+  await page.locator('[data-snippets-group-add]').click()
+  await page.waitForSelector('.snippets-group-header:not([data-snippets-group="ungrouped"])')
+  const gid = await page.evaluate(() => document.querySelector('.snippets-group-header:not([data-snippets-group="ungrouped"])')?.dataset.snippetsGroup ?? '')
+  assert(gid.startsWith('grp-'), '新建分组 id 应以 grp- 开头')
+  await page.evaluate((groupId) => {
+    const item = document.querySelector('.snippets-item[data-snippet-id="snip-a-1"]')
+    const header = document.querySelector(`.snippets-group-header[data-snippets-group="${groupId}"]`)
+    const dt = new DataTransfer()
+    item.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }))
+    const r = header.getBoundingClientRect()
+    header.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: r.top + r.height / 2 }))
+    header.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: r.top + r.height / 2 }))
+    item.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }))
+  }, gid)
+  await page.waitForFunction((groupId) => document.querySelector('.snippets-item[data-snippet-id="snip-a-1"]')?.dataset.snippetGroup === groupId, gid)
+  await page.locator(`.snippets-group-header[data-snippets-group="${gid}"] [data-snippets-group-toggle]`).click()
+  await page.waitForFunction((groupId) => document.querySelector(`.snippets-group-header[data-snippets-group="${groupId}"]`)?.dataset.collapsed === '1', gid)
+  eq(await page.locator('.snippets-item[data-snippet-id="snip-a-1"]').count(), 0, '折叠后组内片段不渲染')
+  await page.locator(`.snippets-group-header[data-snippets-group="${gid}"] [data-snippets-group-toggle]`).click()
+  await page.waitForFunction((groupId) => document.querySelector(`.snippets-group-header[data-snippets-group="${groupId}"]`)?.dataset.collapsed === '0', gid)
+  eq(await page.locator('.snippets-item[data-snippet-id="snip-a-1"]').count(), 1, '展开后组内片段回来')
+  await page.locator(`.snippets-group-header[data-snippets-group="${gid}"] [data-snippets-group-rename]`).click()
+  await page.locator('[data-snippets-group-rename-input]').fill('Renamed Group')
+  await page.locator('[data-snippets-group-rename-save]').click()
+  await page.waitForFunction((groupId) => (document.querySelector(`.snippets-group-header[data-snippets-group="${groupId}"]`)?.textContent ?? '').includes('Renamed Group'), gid)
+
+  // 键盘导航：↓ 切到下一个可见项；→/← 切类型
+  await page.locator('.snippets-item').first().focus()
+  const firstFocus = await page.evaluate(() => document.activeElement?.dataset?.snippetId ?? '')
+  await page.keyboard.press('ArrowDown')
+  const nextFocus = await page.evaluate(() => document.activeElement?.dataset?.snippetId ?? '')
+  assert(nextFocus !== firstFocus, 'ArrowDown 应移动到下一个可见行')
+  await page.keyboard.press('ArrowRight')
+  await page.waitForFunction(() => document.querySelector('[data-snippets-type="js"]')?.classList.contains('snippets-tab--on'))
+  await page.keyboard.press('ArrowLeft')
+  await page.waitForFunction(() => document.querySelector('[data-snippets-type="css"]')?.classList.contains('snippets-tab--on'))
+
+  // 格式化：编辑态点格式化后保存，CSS 缩进规范化落到注入样式
+  await page.locator('.snippets-item[data-snippet-id="snip-fmt-1"] [data-snippets-edit]').click()
+  await page.waitForSelector('[data-snippets-format]')
+  await page.locator('[data-snippets-format]').click()
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => (document.querySelector('style#qua-snippet-css-snip-fmt-1')?.textContent ?? '').includes('\n  color:blue;'))
+
+  // 文件夹监听：用户主动选择（注入假目录句柄），读到内容并应用；可停止
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'showDirectoryPicker', {
+      configurable: true,
+      value: async () => ({
+        name: 'demo-folder',
+        values: async function* () {
+          yield {
+            kind: 'file',
+            name: 'dir.css',
+            getFile: async () => new File(['.dir { color: rgb(1, 2, 3); }'], 'dir.css', { type: 'text/css' }),
+          }
+        },
+      }),
+    })
+  })
+  await page.locator('[data-snippets-folder-choose]').click()
+  await page.waitForFunction(() => (document.querySelector('[data-snippets-folder-status]')?.textContent ?? '').includes('demo-folder'))
+  await page.waitForFunction(() => [...document.querySelectorAll('.snippets-item-title')].some((e) => (e.textContent ?? '').includes('dir.css')))
+  await page.waitForFunction(() => Boolean(document.querySelector('style[id^="qua-snippet-css-dir-css-"]')))
+  assert((await page.locator('[data-snippets-folder-stop]').isVisible()), '目录监听应显示停止按钮')
+  await page.locator('[data-snippets-folder-stop]').click()
+  await page.waitForFunction(() => (document.querySelector('[data-snippets-folder-status]')?.textContent ?? '').includes('未选择文件夹'))
+
+  // Gist 发布入口：勾选确认后仅生成 JSON，不联网
+  await page.locator('[data-snippets-gist-publish-show]').click()
+  await page.waitForSelector('[data-snippets-gist-confirm]')
+  assert(await page.locator('[data-snippets-gist-copy]').isDisabled(), '未勾选确认前不可复制')
+  await page.locator('[data-snippets-gist-confirm]').check()
+  const out = await page.locator('[data-snippets-gist-output]').inputValue()
+  assert(out.includes('"kind": "qua-snippets"'), '发布入口应生成 qua-snippets JSON')
+  await page.locator('[data-snippets-gist-copy]').click()
+  await page.waitForTimeout(200)
+  eq(await page.evaluate(() => window.__fetchCalls), 0, 'Gist 发布入口不得发网络请求')
+
+  await ctx.close()
+  return '多排序/拖拽/分组折叠重命名/键盘导航/格式化/目录监听/Gist 离线入口 ✓'
+})
+
 await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、刷新按钮才改成员', async () => {
   const { ctx, page } = await freshPage(browser, base)
   /**

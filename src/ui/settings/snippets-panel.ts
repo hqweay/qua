@@ -1,5 +1,6 @@
 /**
- * 设置 → 代码片段：管理、编辑、启停、导入导出与 JS 本机信任。
+ * 设置 → 代码片段：分组/折叠、拖拽排序、多种排序、键盘导航、编辑/格式化/实时预览、
+ * 启停/信任、导入导出、用户主动选择文件夹的监听，以及不联网的 Gist 导入/发布入口。
  *
  * 面只消费 `SnippetApi`（装配层实现）；持久化、安全校验、样式注入与 Worker 沙箱都在装配层。
  */
@@ -10,11 +11,27 @@ import { defaultKeymap, indentWithTab } from '@codemirror/commands'
 import { bracketMatching, indentOnInput, syntaxHighlighting, type LanguageSupport } from '@codemirror/language'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { search, searchKeymap } from '@codemirror/search'
-import { t } from '../../core/infra/msg.ts'
+import { t, type MsgId } from '../../core/infra/msg.ts'
 import { themeIssueText } from '../../core/infra/theme.ts'
 import { createBlobUrl, revokeBlobUrl } from '../../core/infra/blob-url.ts'
 import { snippetIssueText } from '../../core/infra/snippets.ts'
-import { filterSnippets, snippetIssues, snippetTitle, type SnippetIssue, type SnippetType } from '../../core/snippets/snippet.ts'
+import {
+  SNIPPET_CSS_MAX,
+  SNIPPET_JS_MAX,
+  SNIPPET_SORT_MODES,
+  snippetCollapsedKey,
+  snippetFolderId,
+  snippetIssues,
+  snippetSections,
+  snippetTitle,
+  serializeSnippetsBundle,
+  type Snippet,
+  type SnippetGroup,
+  type SnippetIssue,
+  type SnippetSortMode,
+  type SnippetType,
+} from '../../core/snippets/snippet.ts'
+import { formatSnippetContent } from '../../core/snippets/format.ts'
 import type { SnippetApi, SnippetSnapshot, SnippetView } from '../../core/snippets/api.ts'
 import { codeHighlightStyle } from '../../view/editor/code-highlight.ts'
 
@@ -32,6 +49,38 @@ interface EditState {
   enabled: boolean
   issues: SnippetIssue[]
 }
+
+interface FsDirHandle {
+  readonly name: string
+  values(): AsyncIterableIterator<FsHandle>
+}
+interface FsFileHandle {
+  readonly kind: 'file'
+  readonly name: string
+  getFile(): Promise<File>
+}
+interface FsSubDirHandle {
+  readonly kind: 'directory'
+  readonly name: string
+  values(): AsyncIterableIterator<FsHandle>
+}
+type FsHandle = FsFileHandle | FsSubDirHandle
+
+interface FolderScan {
+  items: Snippet[]
+  skipped: number
+}
+
+const SORT_LABEL: Record<SnippetSortMode, MsgId> = {
+  custom: 'ui.snippets.sort.custom',
+  enabled: 'ui.snippets.sort.enabled',
+  nameAsc: 'ui.snippets.sort.nameAsc',
+  nameDesc: 'ui.snippets.sort.nameDesc',
+  nameNaturalAsc: 'ui.snippets.sort.nameNaturalAsc',
+  nameNaturalDesc: 'ui.snippets.sort.nameNaturalDesc',
+  createdAsc: 'ui.snippets.sort.createdAsc',
+  createdDesc: 'ui.snippets.sort.createdDesc',
+} as const
 
 const cmTheme = EditorView.theme({
   '&': {
@@ -81,11 +130,27 @@ export class SnippetsPanel {
   private readonly typeToggles: Record<SnippetType, HTMLInputElement>
   private readonly typeToggleLabels: Record<SnippetType, HTMLElement>
   private readonly newBtn: HTMLButtonElement
+  private readonly groupAddBtn: HTMLButtonElement
+  private readonly sortButtons = new Map<SnippetSortMode, HTMLButtonElement>()
   private readonly importInput: HTMLInputElement
   private readonly searchInput: HTMLInputElement
   private readonly listEl: HTMLElement
   private readonly editorEl: HTMLElement
   private readonly hintEl: HTMLElement
+  private drag: { kind: 'snippet' | 'group'; id: string } | null = null
+  private renamingGroupId: string | null = null
+
+  private readonly folderStatus: HTMLElement
+  private readonly folderStopBtn: HTMLButtonElement
+  private readonly folderInput: HTMLInputElement
+  private folderHandle: FsDirHandle | null = null
+  private folderTimer: number | null = null
+  private folderIds = new Set<string>()
+  private folderName = ''
+  private folderBusy = false
+
+  private readonly gistPanel: HTMLElement
+  private gistMode: 'import' | 'publish' | null = null
 
   constructor(deps: SnippetsPanelDeps) {
     this.api = deps.snippets
@@ -118,6 +183,12 @@ export class SnippetsPanel {
     this.newBtn.className = 'ui-btn'
     this.newBtn.dataset.snippetsNew = ''
     this.newBtn.addEventListener('click', () => this.openEditor(null))
+    this.groupAddBtn = document.createElement('button')
+    this.groupAddBtn.type = 'button'
+    this.groupAddBtn.className = 'ui-btn'
+    this.groupAddBtn.dataset.snippetsGroupAdd = ''
+    this.groupAddBtn.textContent = t('ui.snippets.newGroup')
+    this.groupAddBtn.addEventListener('click', () => this.addGroup())
     this.importInput = document.createElement('input')
     this.importInput.type = 'file'
     this.importInput.accept = '.json,application/json'
@@ -136,9 +207,27 @@ export class SnippetsPanel {
     exportBtn.dataset.snippetsExport = ''
     exportBtn.textContent = t('ui.snippets.export')
     exportBtn.addEventListener('click', () => this.onExport())
-    actions.append(this.newBtn, this.importInput, importBtn, exportBtn)
-
+    actions.append(this.newBtn, this.groupAddBtn, this.importInput, importBtn, exportBtn)
     toolbar.append(tabs, toggles, actions)
+
+    const sortBar = document.createElement('div')
+    sortBar.className = 'snippets-sorts'
+    const sortLabel = document.createElement('span')
+    sortLabel.className = 'snippets-sort-label'
+    sortLabel.textContent = t('ui.snippets.sortLabel')
+    sortBar.append(sortLabel)
+    for (const mode of SNIPPET_SORT_MODES) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ui-btn snippets-sort-btn'
+      b.dataset.snippetsSort = mode
+      b.textContent = t(SORT_LABEL[mode])
+      b.addEventListener('click', () => {
+        this.api.setSort(mode)
+      })
+      this.sortButtons.set(mode, b)
+      sortBar.append(b)
+    }
 
     this.searchInput = document.createElement('input')
     this.searchInput.className = 'ui-field snippets-search'
@@ -151,15 +240,90 @@ export class SnippetsPanel {
       this.renderList()
     })
 
+    const keyboardHint = document.createElement('p')
+    keyboardHint.className = 'settings-hint'
+    keyboardHint.textContent = t('ui.snippets.keyboardHint')
+
     this.listEl = document.createElement('div')
     this.listEl.className = 'snippets-list'
     this.listEl.dataset.snippetsList = ''
+    this.listEl.tabIndex = -1
+    this.listEl.addEventListener('keydown', (e) => this.onListKeydown(e))
 
     this.editorEl = document.createElement('div')
     this.editorEl.className = 'snippets-editor'
     this.editorEl.dataset.snippetsEditor = ''
 
-    this.root.append(this.hintEl, toolbar, this.searchInput, this.listEl, this.editorEl)
+    // 文件夹监听
+    const folderSec = document.createElement('div')
+    folderSec.className = 'snippets-subsec'
+    folderSec.dataset.snippetsFolder = ''
+    const folderTitle = document.createElement('h3')
+    folderTitle.className = 'snippets-subsec-title'
+    folderTitle.textContent = t('ui.snippets.folderTitle')
+    const folderHint = document.createElement('p')
+    folderHint.className = 'settings-hint'
+    folderHint.textContent = t('ui.snippets.folderHint')
+    const folderControls = document.createElement('div')
+    folderControls.className = 'snippets-subsec-actions'
+    const folderChoose = document.createElement('button')
+    folderChoose.type = 'button'
+    folderChoose.className = 'ui-btn'
+    folderChoose.dataset.snippetsFolderChoose = ''
+    folderChoose.textContent = t('ui.snippets.folderChoose')
+    folderChoose.addEventListener('click', () => void this.pickFolder())
+    this.folderStopBtn = document.createElement('button')
+    this.folderStopBtn.type = 'button'
+    this.folderStopBtn.className = 'ui-btn'
+    this.folderStopBtn.dataset.snippetsFolderStop = ''
+    this.folderStopBtn.textContent = t('ui.snippets.folderStop')
+    this.folderStopBtn.hidden = true
+    this.folderStopBtn.addEventListener('click', () => this.stopFolderWatch(true))
+    this.folderInput = document.createElement('input')
+    this.folderInput.type = 'file'
+    this.folderInput.multiple = true
+    ;(this.folderInput as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true
+    this.folderInput.hidden = true
+    this.folderInput.dataset.snippetsFolderInput = ''
+    this.folderInput.addEventListener('change', () => void this.onFolderFilesPicked())
+    folderControls.append(folderChoose, this.folderStopBtn, this.folderInput)
+    this.folderStatus = document.createElement('p')
+    this.folderStatus.className = 'settings-hint snippets-status'
+    this.folderStatus.dataset.snippetsFolderStatus = ''
+    this.folderStatus.textContent = t('ui.snippets.folderNone')
+    folderSec.append(folderTitle, folderHint, folderControls, this.folderStatus)
+
+    // Gist 入口（不联网、不读凭据）
+    const gistSec = document.createElement('div')
+    gistSec.className = 'snippets-subsec'
+    gistSec.dataset.snippetsGist = ''
+    const gistTitle = document.createElement('h3')
+    gistTitle.className = 'snippets-subsec-title'
+    gistTitle.textContent = t('ui.snippets.gistTitle')
+    const gistHint = document.createElement('p')
+    gistHint.className = 'settings-hint'
+    gistHint.textContent = t('ui.snippets.gistHint')
+    const gistControls = document.createElement('div')
+    gistControls.className = 'snippets-subsec-actions'
+    const gistImportBtn = document.createElement('button')
+    gistImportBtn.type = 'button'
+    gistImportBtn.className = 'ui-btn'
+    gistImportBtn.dataset.snippetsGistImportShow = ''
+    gistImportBtn.textContent = t('ui.snippets.gistImport')
+    gistImportBtn.addEventListener('click', () => this.showGist('import'))
+    const gistPublishBtn = document.createElement('button')
+    gistPublishBtn.type = 'button'
+    gistPublishBtn.className = 'ui-btn'
+    gistPublishBtn.dataset.snippetsGistPublishShow = ''
+    gistPublishBtn.textContent = t('ui.snippets.gistPublish')
+    gistPublishBtn.addEventListener('click', () => this.showGist('publish'))
+    gistControls.append(gistImportBtn, gistPublishBtn)
+    this.gistPanel = document.createElement('div')
+    this.gistPanel.className = 'snippets-gist-body'
+    this.gistPanel.dataset.snippetsGistBody = ''
+    gistSec.append(gistTitle, gistHint, gistControls, this.gistPanel)
+
+    this.root.append(this.hintEl, toolbar, sortBar, this.searchInput, keyboardHint, this.listEl, this.editorEl, folderSec, gistSec)
     this.unsubscribe = this.api.subscribe(() => this.renderList())
     this.renderToolbar()
     this.renderList()
@@ -167,8 +331,10 @@ export class SnippetsPanel {
   }
 
   dispose(): void {
+    this.stopFolderWatch(false)
     this.unsubscribe()
     this.closeEditor()
+    this.gistPanel.replaceChildren()
     this.root.replaceChildren()
   }
 
@@ -178,13 +344,21 @@ export class SnippetsPanel {
     b.className = 'ui-btn snippets-tab'
     b.dataset.snippetsType = type
     b.textContent = type.toUpperCase()
-    b.addEventListener('click', () => {
-      if (this.activeType === type) return
-      this.activeType = type
-      this.renderToolbar()
-      this.renderList()
-    })
+    b.addEventListener('click', () => this.switchType(type))
     return b
+  }
+
+  private switchType(type: SnippetType, focusList = false): void {
+    if (this.activeType === type) return
+    this.activeType = type
+    this.renamingGroupId = null
+    this.renderToolbar()
+    this.renderList()
+    if (focusList) {
+      const first = this.listEl.querySelector<HTMLElement>('.snippets-group-header, .snippets-item')
+      if (first) first.focus()
+      else this.listEl.focus()
+    }
   }
 
   private typeToggle(type: SnippetType): HTMLInputElement {
@@ -213,36 +387,235 @@ export class SnippetsPanel {
       box.checked = snap.typeEnabled[type]
       this.typeToggleLabels[type].dataset.on = box.checked ? '1' : '0'
     }
+    for (const [mode, b] of this.sortButtons) {
+      b.classList.toggle('snippets-sort-btn--on', snap.sort === mode)
+      b.setAttribute('aria-pressed', String(snap.sort === mode))
+    }
     this.newBtn.textContent = t(this.activeType === 'css' ? 'ui.snippets.newCss' : 'ui.snippets.newJs')
+  }
+
+  private addGroup(): void {
+    const snap = this.api.snapshot()
+    const n = snap.groups.filter((g) => g.type === this.activeType).length + 1
+    const r = this.api.createGroup(this.activeType, t('ui.snippets.defaultGroupName', { n: String(n) }))
+    if (!r.ok) this.toast?.(r.issues.map(snippetIssueText).join(' / '), 'warn')
   }
 
   private renderList(): void {
     const snap = this.api.snapshot()
     this.renderToolbar()
-    const items = filterSnippets(snap.snippets, { type: this.activeType, query: this.query }) as SnippetView[]
+    const views = new Map(snap.snippets.map((s) => [s.id, s]))
+    const sections = snippetSections(snap.snippets, snap.groups, this.activeType, snap.sort)
+    const hasGroups = snap.groups.some((g) => g.type === this.activeType)
+    const q = this.query.trim().toLowerCase()
+    const matches = (s: Snippet): boolean =>
+      q === '' || s.name.toLowerCase().includes(q) || s.content.toLowerCase().includes(q)
+    const toView = (s: Snippet): SnippetView | undefined => views.get(s.id)
+
     this.listEl.replaceChildren()
-    if (items.length === 0) {
-      const empty = document.createElement('p')
-      empty.className = 'settings-hint'
-      empty.dataset.snippetsEmpty = ''
-      empty.textContent = t(
-        snap.snippets.some((s) => s.type === this.activeType)
-          ? 'ui.snippets.emptyFiltered'
-          : this.activeType === 'css'
-            ? 'ui.snippets.emptyCss'
-            : 'ui.snippets.emptyJs',
-      )
-      this.listEl.append(empty)
+    if (!hasGroups) {
+      const items = (sections[0]?.items ?? []).map(toView).filter((v): v is SnippetView => Boolean(v)).filter(matches)
+      if (items.length === 0) {
+        this.listEl.append(this.emptyLine(snap))
+        return
+      }
+      for (const item of items) this.listEl.append(this.listRow(item, null))
       return
     }
-    for (const item of items) this.listEl.append(this.listRow(item, snap))
+
+    let renderedItems = 0
+    for (const section of sections) {
+      const group = section.group
+      const items = section.items.map(toView).filter((v): v is SnippetView => Boolean(v)).filter(matches)
+      if (q !== '' && items.length === 0) continue
+      const key = snippetCollapsedKey(this.activeType, group?.id ?? null)
+      const collapsed = snap.collapsed[key] === true
+      this.listEl.append(this.groupHeader(group, items.length, collapsed))
+      if (!collapsed) {
+        for (const item of items) {
+          this.listEl.append(this.listRow(item, group?.id ?? null))
+          renderedItems++
+        }
+      }
+    }
+    if (renderedItems === 0 && q !== '' && !this.listEl.querySelector('.snippets-group-header')) {
+      this.listEl.append(this.emptyLine(snap))
+    }
   }
 
-  private listRow(item: SnippetView, snap: SnippetSnapshot): HTMLElement {
+  private emptyLine(snap: SnippetSnapshot): HTMLElement {
+    const empty = document.createElement('p')
+    empty.className = 'settings-hint'
+    empty.dataset.snippetsEmpty = ''
+    empty.textContent = t(
+      snap.snippets.some((s) => s.type === this.activeType)
+        ? 'ui.snippets.emptyFiltered'
+        : this.activeType === 'css'
+          ? 'ui.snippets.emptyCss'
+          : 'ui.snippets.emptyJs',
+    )
+    return empty
+  }
+
+  private groupHeader(group: SnippetGroup | null, count: number, collapsed: boolean): HTMLElement {
+    const header = document.createElement('div')
+    header.className = 'snippets-group-header'
+    header.dataset.snippetsGroup = group?.id ?? 'ungrouped'
+    header.dataset.groupType = this.activeType
+    header.dataset.collapsed = collapsed ? '1' : '0'
+    header.tabIndex = 0
+    header.draggable = group !== null && this.query.trim() === ''
+    const gid = group?.id ?? null
+    const groupName = group
+      ? group.name !== ''
+        ? group.name
+        : t('ui.snippets.unnamedGroup')
+      : t('ui.snippets.ungrouped')
+
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'snippets-group-toggle'
+    toggle.dataset.snippetsGroupToggle = ''
+    toggle.textContent = collapsed ? '▸' : '▾'
+    toggle.setAttribute('aria-label', t(collapsed ? 'ui.snippets.expandGroup' : 'ui.snippets.collapseGroup'))
+    toggle.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.toggleGroup(gid, collapsed)
+    })
+
+    const nameWrap = document.createElement('span')
+    nameWrap.className = 'snippets-group-name'
+    if (group && this.renamingGroupId === group.id) {
+      const input = document.createElement('input')
+      input.className = 'ui-field snippets-group-name-input'
+      input.type = 'text'
+      input.dataset.snippetsGroupRenameInput = ''
+      input.value = group.name
+      const commit = (): void => {
+        const r = this.api.renameGroup(group.id, input.value)
+        if (!r.ok) {
+          this.toast?.(r.issues.map(snippetIssueText).join(' / '), 'warn')
+          return
+        }
+        this.renamingGroupId = null
+        this.renderList()
+      }
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation()
+        if (e.key === 'Enter') commit()
+        else if (e.key === 'Escape') {
+          this.renamingGroupId = null
+          this.renderList()
+        }
+      })
+      const save = document.createElement('button')
+      save.type = 'button'
+      save.className = 'ui-btn'
+      save.dataset.snippetsGroupRenameSave = ''
+      save.textContent = t('ui.snippets.saveGroupName')
+      save.addEventListener('click', (e) => {
+        e.stopPropagation()
+        commit()
+      })
+      nameWrap.append(input, save)
+    } else {
+      nameWrap.textContent = groupName
+    }
+
+    const badge = document.createElement('span')
+    badge.className = 'snippets-group-count'
+    badge.textContent = t('ui.snippets.groupCount', { count: String(count) })
+    header.append(toggle, nameWrap, badge)
+
+    if (group) {
+      const actions = document.createElement('span')
+      actions.className = 'snippets-group-actions'
+      const rename = document.createElement('button')
+      rename.type = 'button'
+      rename.className = 'ui-btn'
+      rename.dataset.snippetsGroupRename = ''
+      rename.textContent = t('ui.snippets.renameGroup')
+      rename.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.renamingGroupId = group.id
+        this.renderList()
+        this.listEl.querySelector<HTMLInputElement>('[data-snippets-group-rename-input]')?.focus()
+      })
+      const del = document.createElement('button')
+      del.type = 'button'
+      del.className = 'ui-btn snippets-danger'
+      del.dataset.snippetsGroupDelete = ''
+      del.textContent = t('ui.snippets.deleteGroup')
+      del.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.api.removeGroup(group.id)
+      })
+      actions.append(rename, del)
+      header.append(actions)
+    }
+
+    header.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button, input')) return
+      this.toggleGroup(gid, collapsed)
+    })
+
+    if (group) {
+      header.addEventListener('dragstart', (e) => {
+        this.drag = { kind: 'group', id: group.id }
+        header.classList.add('snippets-dragging')
+        e.dataTransfer?.setData('text/plain', group.id)
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+      })
+      header.addEventListener('dragend', () => this.clearDrag())
+    }
+    header.addEventListener('dragover', (e) => {
+      if (!this.drag) return
+      if (this.drag.kind === 'group' && !group) return
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+      header.classList.add('snippets-drop')
+    })
+    header.addEventListener('dragleave', () => header.classList.remove('snippets-drop'))
+    header.addEventListener('drop', (e) => {
+      e.preventDefault()
+      header.classList.remove('snippets-drop')
+      const drag = this.drag
+      if (!drag) return
+      if (drag.kind === 'group' && group && drag.id !== group.id) {
+        const snap = this.api.snapshot()
+        const ids = snap.groups.map((g) => g.id)
+        const oldIndex = ids.indexOf(drag.id)
+        const targetIndex = ids.indexOf(group.id)
+        if (oldIndex >= 0 && targetIndex >= 0) {
+          const rect = header.getBoundingClientRect()
+          const before = e.clientY < rect.top + rect.height / 2
+          let at = targetIndex + (before ? 0 : 1)
+          if (oldIndex < at) at--
+          this.api.moveGroup(drag.id, at)
+        }
+      } else if (drag.kind === 'snippet') {
+        const snap = this.api.snapshot()
+        if (snap.sort !== 'custom') this.api.setSort('custom')
+        this.api.moveSnippet(drag.id, gid, Number.MAX_SAFE_INTEGER)
+      }
+      this.clearDrag()
+    })
+    return header
+  }
+
+  private toggleGroup(groupId: string | null, collapsed: boolean): void {
+    this.api.setGroupCollapsed(this.activeType, groupId, !collapsed)
+  }
+
+  private listRow(item: SnippetView, groupId: string | null): HTMLElement {
     const row = document.createElement('div')
     row.className = 'snippets-item'
+    if (groupId !== null) row.classList.add('snippets-item--grouped')
     row.dataset.snippetId = item.id
     row.dataset.snippetType = item.type
+    row.dataset.snippetGroup = groupId ?? 'ungrouped'
+    row.tabIndex = 0
+    row.draggable = this.query.trim() === ''
 
     const toggleLabel = document.createElement('label')
     toggleLabel.className = 'settings-toggle snippets-item-toggle'
@@ -334,8 +707,89 @@ export class SnippetsPanel {
     side.append(actions)
 
     row.append(toggleLabel, main, side)
-    if (snap.typeEnabled[item.type] === false) row.classList.add('snippets-item--muted')
+    row.dataset.snippetGroupId = groupId ?? 'ungrouped'
+    row.addEventListener('dragstart', (e) => {
+      this.drag = { kind: 'snippet', id: item.id }
+      row.classList.add('snippets-dragging')
+      e.dataTransfer?.setData('text/plain', item.id)
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+    })
+    row.addEventListener('dragend', () => this.clearDrag())
+    row.addEventListener('dragover', (e) => {
+      if (this.drag?.kind !== 'snippet') return
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+      row.classList.add('snippets-drop')
+    })
+    row.addEventListener('dragleave', () => row.classList.remove('snippets-drop'))
+    row.addEventListener('drop', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      row.classList.remove('snippets-drop')
+      const drag = this.drag
+      if (!drag || drag.kind !== 'snippet') return
+      const snap = this.api.snapshot()
+      const targetGroup = groupId
+      const sections = snippetSections(snap.snippets, snap.groups, this.activeType, snap.sort)
+      const section = sections.find((sec) => (sec.group?.id ?? null) === targetGroup)
+      const ids = (section?.items ?? []).map((s) => s.id).filter((id) => id !== drag.id)
+      const rect = row.getBoundingClientRect()
+      const after = e.clientY > rect.top + rect.height / 2
+      const at = Math.max(0, ids.indexOf(item.id))
+      const index = at + (after ? 1 : 0)
+      if (snap.sort !== 'custom') this.api.setSort('custom')
+      this.api.moveSnippet(drag.id, targetGroup, index)
+      this.clearDrag()
+    })
+    if (this.api.snapshot().typeEnabled[item.type] === false) row.classList.add('snippets-item--muted')
     return row
+  }
+
+  private clearDrag(): void {
+    this.drag = null
+    for (const el of this.listEl.querySelectorAll('.snippets-dragging, .snippets-drop')) {
+      el.classList.remove('snippets-dragging', 'snippets-drop')
+    }
+  }
+
+  private onListKeydown(e: KeyboardEvent): void {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    const target = e.target as HTMLElement | null
+    if (!target) return
+    if (target.matches('input, textarea')) return
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault()
+      this.switchType(this.activeType === 'css' ? 'js' : 'css', true)
+      return
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const els = [...this.listEl.querySelectorAll<HTMLElement>('.snippets-group-header, .snippets-item')]
+      if (els.length === 0) return
+      const cur = target.closest<HTMLElement>('.snippets-group-header, .snippets-item')
+      const idx = cur ? els.indexOf(cur) : -1
+      const next = e.key === 'ArrowDown' ? (idx + 1) % els.length : (idx - 1 + els.length) % els.length
+      els[next]?.focus()
+      return
+    }
+    if (e.key === 'Enter') {
+      if (target.matches('button')) return
+      const row = target.closest<HTMLElement>('.snippets-item')
+      if (row) {
+        const view = this.api.snapshot().snippets.find((s) => s.id === row.dataset.snippetId)
+        if (view) {
+          e.preventDefault()
+          this.openEditor(view)
+        }
+        return
+      }
+      const header = target.closest<HTMLElement>('.snippets-group-header')
+      if (header) {
+        e.preventDefault()
+        const gid = header.dataset.snippetsGroup === 'ungrouped' ? null : header.dataset.snippetsGroup ?? null
+        this.toggleGroup(gid, header.dataset.collapsed === '1')
+      }
+    }
   }
 
   private actionButton(label: 'ui.snippets.edit' | 'ui.snippets.duplicate' | 'ui.snippets.delete', onClick: () => void, data: string): HTMLButtonElement {
@@ -438,6 +892,21 @@ export class SnippetsPanel {
 
     const actions = document.createElement('div')
     actions.className = 'snippets-editor-actions'
+    const format = document.createElement('button')
+    format.type = 'button'
+    format.className = 'ui-btn'
+    format.dataset.snippetsFormat = ''
+    format.textContent = t('ui.snippets.format')
+    format.addEventListener('click', () => {
+      const formatted = formatSnippetContent(edit.type, edit.text)
+      edit.text = formatted
+      if (this.cm) {
+        this.cm.dispatch({ changes: { from: 0, to: this.cm.state.doc.length, insert: formatted } })
+      }
+      this.refreshIssues()
+      this.applyCssPreview()
+      this.toast?.(t('ui.snippets.formatted'), 'info')
+    })
     const save = document.createElement('button')
     save.type = 'button'
     save.className = 'ui-btn snippets-save'
@@ -453,7 +922,7 @@ export class SnippetsPanel {
       this.closeEditor()
       this.renderEditor()
     })
-    actions.append(save, cancel)
+    actions.append(format, save, cancel)
     if (edit.mode === 'edit' && edit.id) {
       const del = document.createElement('button')
       del.type = 'button'
@@ -610,6 +1079,246 @@ export class SnippetsPanel {
     a.click()
     setTimeout(() => revokeBlobUrl(url), 0)
   }
+
+  /* ------------------------------------------------------------ 文件夹监听 */
+
+  private async pickFolder(): Promise<void> {
+    const picker = (window as unknown as { showDirectoryPicker?: () => Promise<FsDirHandle> }).showDirectoryPicker
+    if (typeof picker === 'function') {
+      try {
+        this.folderStatus.textContent = t('ui.snippets.folderScanning')
+        const handle = await picker()
+        await this.startFolderWatch(handle)
+        return
+      } catch (error) {
+        if ((error as { name?: string } | null)?.name === 'AbortError') return
+        this.toast?.(t('ui.snippets.folderFailed', { reason: String(error) }), 'warn')
+        return
+      }
+    }
+    this.folderInput.click()
+  }
+
+  private async startFolderWatch(handle: FsDirHandle): Promise<void> {
+    this.stopFolderWatch(false)
+    this.folderHandle = handle
+    this.folderName = handle.name
+    this.folderIds = new Set<string>()
+    this.folderStatus.textContent = t('ui.snippets.folderScanning')
+    try {
+      const scan = await this.scanDirHandle(handle, '')
+      this.applyFolderScan(scan, true)
+      this.folderTimer = window.setInterval(() => void this.pollFolder(), 5000)
+      this.folderStopBtn.hidden = false
+    } catch (error) {
+      this.folderStatus.textContent = t('ui.snippets.folderFailed', { reason: String(error) })
+      this.folderStopBtn.hidden = true
+      this.folderHandle = null
+    }
+  }
+
+  private async pollFolder(): Promise<void> {
+    if (!this.folderHandle || this.folderBusy) return
+    this.folderBusy = true
+    try {
+      const scan = await this.scanDirHandle(this.folderHandle, '')
+      this.applyFolderScan(scan, true)
+    } catch (error) {
+      this.folderStatus.textContent = t('ui.snippets.folderFailed', { reason: String(error) })
+    } finally {
+      this.folderBusy = false
+    }
+  }
+
+  private stopFolderWatch(updateStatus: boolean): void {
+    if (this.folderTimer !== null) {
+      window.clearInterval(this.folderTimer)
+      this.folderTimer = null
+    }
+    this.folderHandle = null
+    this.folderBusy = false
+    this.folderStopBtn.hidden = true
+    if (updateStatus) {
+      this.folderIds = new Set<string>()
+      this.folderStatus.textContent = t('ui.snippets.folderNone')
+    }
+  }
+
+  private async scanDirHandle(dir: FsDirHandle, prefix: string): Promise<FolderScan> {
+    const out: FolderScan = { items: [], skipped: 0 }
+    for await (const entry of dir.values()) {
+      if (entry.kind === 'directory') {
+        if (entry.name.startsWith('.')) continue
+        const sub = await this.scanDirHandle(entry, `${prefix}${entry.name}/`)
+        out.items.push(...sub.items)
+        out.skipped += sub.skipped
+        continue
+      }
+      await this.collectFolderFile(entry.name, `${prefix}${entry.name}`, await entry.getFile(), out)
+    }
+    return out
+  }
+
+  private async collectFolderFile(fileName: string, relativePath: string, file: File, out: FolderScan): Promise<void> {
+    const lower = fileName.toLowerCase()
+    const type: SnippetType | null = lower.endsWith('.css') ? 'css' : lower.endsWith('.js') ? 'js' : null
+    if (!type) return
+    if (file.size > (type === 'css' ? SNIPPET_CSS_MAX : SNIPPET_JS_MAX)) {
+      out.skipped++
+      return
+    }
+    try {
+      const content = await file.text()
+      const name = relativePath.slice(0, 120)
+      const issues = snippetIssues({ type, name, content })
+      if (issues.length > 0) {
+        out.skipped++
+        return
+      }
+      out.items.push({
+        id: snippetFolderId(type, relativePath),
+        name,
+        type,
+        content,
+        enabled: true,
+      })
+    } catch {
+      out.skipped++
+    }
+  }
+
+  private async onFolderFilesPicked(): Promise<void> {
+    const files = Array.from(this.folderInput.files ?? [])
+    this.folderInput.value = ''
+    if (files.length === 0) return
+    const out: FolderScan = { items: [], skipped: 0 }
+    this.folderName = files[0]?.webkitRelativePath?.split('/')[0] ?? 'folder'
+    for (const file of files) {
+      const path = file.webkitRelativePath || file.name
+      const lower = file.name.toLowerCase()
+      const type: SnippetType | null = lower.endsWith('.css') ? 'css' : lower.endsWith('.js') ? 'js' : null
+      if (!type) continue
+      if (file.size > (type === 'css' ? SNIPPET_CSS_MAX : SNIPPET_JS_MAX)) {
+        out.skipped++
+        continue
+      }
+      try {
+        const content = await file.text()
+        const name = path.slice(0, 120)
+        const issues = snippetIssues({ type, name, content })
+        if (issues.length > 0) {
+          out.skipped++
+          continue
+        }
+        out.items.push({ id: snippetFolderId(type, path), name, type, content, enabled: true })
+      } catch {
+        out.skipped++
+      }
+    }
+    this.applyFolderScan(out, false)
+  }
+
+  private applyFolderScan(scan: FolderScan, watching: boolean): void {
+    const bundle = serializeSnippetsBundle(scan.items)
+    const result = this.api.importBundle(bundle, 'merge')
+    if (!result.ok) {
+      this.folderStatus.textContent = t('ui.snippets.folderFailed', {
+        reason: (result.issues ?? []).map(snippetIssueText).join(' / '),
+      })
+      return
+    }
+    const nextIds = new Set(scan.items.map((s) => s.id))
+    for (const oldId of this.folderIds) {
+      if (!nextIds.has(oldId)) this.api.remove(oldId)
+    }
+    this.folderIds = nextIds
+    const skipped = scan.skipped > 0 ? t('ui.snippets.folderSkipped', { count: String(scan.skipped) }) : ''
+    this.folderStatus.textContent = t(watching ? 'ui.snippets.folderWatching' : 'ui.snippets.folderSnapshot', {
+      name: this.folderName,
+      count: String(scan.items.length),
+      skipped,
+    })
+    this.folderStopBtn.hidden = !watching
+  }
+
+  /* ------------------------------------------------------------ Gist（仅入口，不联网） */
+
+  private showGist(mode: 'import' | 'publish'): void {
+    if (this.gistMode === mode) {
+      this.gistMode = null
+      this.gistPanel.replaceChildren()
+      return
+    }
+    this.gistMode = mode
+    this.gistPanel.replaceChildren()
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    if (mode === 'import') {
+      hint.textContent = t('ui.snippets.gistImportHint')
+      const input = document.createElement('textarea')
+      input.className = 'ui-field snippets-gist-text'
+      input.rows = 6
+      input.dataset.snippetsGistInput = ''
+      input.placeholder = '{ "kind": "qua-snippets", ... }'
+      const confirm = document.createElement('button')
+      confirm.type = 'button'
+      confirm.className = 'ui-btn snippets-save'
+      confirm.dataset.snippetsGistImportRun = ''
+      confirm.textContent = t('ui.snippets.gistImportConfirm')
+      confirm.addEventListener('click', () => {
+        if (input.value.trim() === '') {
+          this.toast?.(t('ui.snippets.gistEmpty'), 'warn')
+          return
+        }
+        const r = this.api.importBundle(input.value, 'merge')
+        if (!r.ok) {
+          this.toast?.(`${t('ui.snippets.importFailed')}: ${(r.issues ?? []).map(snippetIssueText).join(' / ')}`, 'warn')
+          return
+        }
+        this.toast?.(t('ui.snippets.imported', { added: String(r.added ?? 0), updated: String(r.updated ?? 0) }), 'ok')
+        input.value = ''
+      })
+      this.gistPanel.append(hint, input, confirm)
+    } else {
+      hint.textContent = t('ui.snippets.gistPublishHint')
+      const label = document.createElement('label')
+      label.className = 'settings-toggle snippets-gist-confirm'
+      const box = document.createElement('input')
+      box.type = 'checkbox'
+      box.dataset.snippetsGistConfirm = ''
+      const text = document.createElement('span')
+      text.textContent = t('ui.snippets.gistConfirm')
+      label.append(box, text)
+      const output = document.createElement('textarea')
+      output.className = 'ui-field snippets-gist-text'
+      output.rows = 6
+      output.readOnly = true
+      output.dataset.snippetsGistOutput = ''
+      const copy = document.createElement('button')
+      copy.type = 'button'
+      copy.className = 'ui-btn snippets-save'
+      copy.dataset.snippetsGistCopy = ''
+      copy.textContent = t('ui.snippets.gistCopy')
+      copy.disabled = true
+      box.addEventListener('change', () => {
+        copy.disabled = !box.checked
+        if (box.checked) output.value = this.api.exportBundle()
+      })
+      copy.addEventListener('click', () => {
+        if (!box.checked) return
+        const textValue = this.api.exportBundle()
+        output.value = textValue
+        const finish = (ok: boolean): void => {
+          this.toast?.(t(ok ? 'ui.snippets.gistCopied' : 'ui.snippets.gistCopyFailed'), ok ? 'ok' : 'warn')
+        }
+        const clip = navigator.clipboard
+        if (clip && typeof clip.writeText === 'function') {
+          void clip.writeText(textValue).then(() => finish(true), () => finish(false))
+        } else {
+          finish(false)
+        }
+      })
+      this.gistPanel.append(hint, label, output, copy)
+    }
+  }
 }
-
-

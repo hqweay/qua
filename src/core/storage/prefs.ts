@@ -29,10 +29,15 @@ import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
 import {
+  normalizeSnippetCollapsed,
+  normalizeSnippetGroups,
+  normalizeSnippetSort,
   normalizeSnippetTrust,
   normalizeSnippetTypeEnabled,
   normalizeSnippets,
   type Snippet,
+  type SnippetGroup,
+  type SnippetSortMode,
   type SnippetTypeEnabled,
 } from '../snippets/snippet.ts'
 export type { BarPins }
@@ -139,6 +144,12 @@ export interface Prefs {
   snippets: Snippet[]
   /** 按类型的总开关（设备态）：CSS / JS 片段各自的全局启停 */
   snippetsTypeEnabled: SnippetTypeEnabled
+  /** 片段分组（设备态）：组内 snippetIds 为组内顺序权威；未分组按 snippets 数组序 */
+  snippetGroups: SnippetGroup[]
+  /** 片段排序方式（设备态）：custom 按自身顺序；其它仅影响无用户分组时的平铺/未分组区段 */
+  snippetSort: SnippetSortMode
+  /** 分组折叠状态（设备态）：键为 `type:groupId|ungrouped`，只记折叠为 true */
+  snippetCollapsed: Record<string, true>
   /**
    * **本机信任过的 JS 片段指纹**（设备态）：key 是片段 id、value 是
    * `snippetJsFingerprint(content)`。内容一改旧信任自动失效。
@@ -537,6 +548,9 @@ export const DEFAULT_PREFS: Prefs = {
   themePluginsDisabled: {},
   snippets: [],
   snippetsTypeEnabled: { css: true, js: true },
+  snippetGroups: [],
+  snippetSort: 'custom',
+  snippetCollapsed: {},
   snippetJsTrust: {},
   locale: null,
   journalDateFormat: '',
@@ -987,6 +1001,9 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 本机代码片段：只收形状合法的条目，坏条目丢弃、按 id 去重、有界
     snippets: normalizeSnippets(p.snippets),
     snippetsTypeEnabled: normalizeSnippetTypeEnabled(p.snippetsTypeEnabled),
+    snippetGroups: normalizeSnippetGroups(p.snippetGroups, normalizeSnippets(p.snippets)),
+    snippetSort: normalizeSnippetSort(p.snippetSort),
+    snippetCollapsed: normalizeSnippetCollapsed(p.snippetCollapsed),
     snippetJsTrust: normalizeSnippetTrust(p.snippetJsTrust),
     // 写法是纯文本：只削外层空白。语法不合法在这里不判死——回显要保留用户那一串，
     // 渲染侧回落到默认写法（设置面据此把错误指出来），而不是悄悄吞掉他敲的东西

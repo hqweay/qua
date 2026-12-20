@@ -11,21 +11,29 @@
 import { darkQuery, resolveTheme } from '../../core/infra/theme.ts'
 import {
   SNIPPET_COUNT_MAX,
+  SNIPPET_GROUP_MAX,
+  SNIPPET_GROUP_NAME_MAX,
   SNIPPET_NAME_MAX,
+  SNIPPET_SORT_MODES,
   isSnippetJsTrusted,
   isSnippetType,
+  newSnippetGroupId,
   newSnippetId,
   normalizeSnippetName,
   normalizeSnippets,
   parseSnippetsBundle,
   serializeSnippetsBundle,
+  snippetCollapsedKey,
   snippetIssues,
   snippetJsFingerprint,
   type Snippet,
+  type SnippetGroup,
   type SnippetIssue,
+  type SnippetSortMode,
 } from '../../core/snippets/snippet.ts'
 import type {
   SnippetApi,
+  SnippetGroupOutcome,
   SnippetImportOutcome,
   SnippetMutationOutcome,
   SnippetRuntimeError,
@@ -282,7 +290,13 @@ export function setupSnippets(deps: SnippetsWiringDeps): SnippetsController {
         ...(jsError !== undefined ? { jsError } : {}),
       }
     })
-    return { snippets, typeEnabled: { ...prefs.snippetsTypeEnabled } }
+    return {
+      snippets,
+      typeEnabled: { ...prefs.snippetsTypeEnabled },
+      groups: prefs.snippetGroups.map((g) => ({ ...g, snippetIds: g.snippetIds.slice() })),
+      sort: prefs.snippetSort,
+      collapsed: { ...prefs.snippetCollapsed },
+    }
   }
 
   const validate = (input: { type?: unknown; name?: unknown; content?: unknown }): SnippetIssue[] =>
@@ -359,6 +373,10 @@ export function setupSnippets(deps: SnippetsWiringDeps): SnippetsController {
       if (index < 0) return false
       prefs.snippets.splice(index, 1)
       delete prefs.snippetJsTrust[id]
+      for (const g of prefs.snippetGroups) {
+        const at = g.snippetIds.indexOf(id)
+        if (at >= 0) g.snippetIds.splice(at, 1)
+      }
       save()
       apply()
       return true
@@ -404,6 +422,134 @@ export function setupSnippets(deps: SnippetsWiringDeps): SnippetsController {
         save()
         apply()
       }
+      return true
+    },
+
+    createGroup(type, name = ''): SnippetGroupOutcome {
+      if (!isSnippetType(type)) return { ok: false, issues: [{ code: 'snippet-type', detail: String(type) }] }
+      const normalized = normalizeSnippetName(name)
+      if (normalized.length > SNIPPET_GROUP_NAME_MAX) {
+        return { ok: false, issues: [{ code: 'snippet-name-too-long', detail: String(normalized.length) }] }
+      }
+      const prefs = deps.prefs()
+      if (prefs.snippetGroups.length >= SNIPPET_GROUP_MAX) {
+        return { ok: false, issues: [{ code: 'snippet-count', detail: String(prefs.snippetGroups.length) }] }
+      }
+      const group: SnippetGroup = {
+        id: newSnippetGroupId(prefs.snippetGroups.map((g) => g.id), now()),
+        type,
+        name: normalized,
+        snippetIds: [],
+      }
+      prefs.snippetGroups.push(group)
+      save()
+      notify()
+      return { ok: true, group }
+    },
+
+    renameGroup(id, name): SnippetGroupOutcome {
+      const prefs = deps.prefs()
+      const group = prefs.snippetGroups.find((g) => g.id === id)
+      if (!group) return { ok: false, issues: [{ code: 'snippet-id', detail: id }] }
+      const normalized = normalizeSnippetName(name)
+      if (normalized.length > SNIPPET_GROUP_NAME_MAX) {
+        return { ok: false, issues: [{ code: 'snippet-name-too-long', detail: String(normalized.length) }] }
+      }
+      if (group.name === normalized) return { ok: true, group }
+      group.name = normalized
+      save()
+      notify()
+      return { ok: true, group }
+    },
+
+    removeGroup(id): boolean {
+      const prefs = deps.prefs()
+      const index = prefs.snippetGroups.findIndex((g) => g.id === id)
+      if (index < 0) return false
+      const [removed] = prefs.snippetGroups.splice(index, 1)
+      if (removed) delete prefs.snippetCollapsed[snippetCollapsedKey(removed.type, removed.id)]
+      save()
+      notify()
+      return true
+    },
+
+    setGroupCollapsed(type, groupId, collapsed): boolean {
+      if (!isSnippetType(type)) return false
+      const prefs = deps.prefs()
+      if (groupId !== null) {
+        const group = prefs.snippetGroups.find((g) => g.id === groupId)
+        if (!group || group.type !== type) return false
+      }
+      const key = snippetCollapsedKey(type, groupId)
+      if (collapsed) {
+        if (prefs.snippetCollapsed[key] === true) return true
+        prefs.snippetCollapsed[key] = true
+      } else {
+        if (!(key in prefs.snippetCollapsed)) return true
+        delete prefs.snippetCollapsed[key]
+      }
+      save()
+      notify()
+      return true
+    },
+
+    moveSnippet(id, groupId, index): boolean {
+      const prefs = deps.prefs()
+      const oldIndex = prefs.snippets.findIndex((s) => s.id === id)
+      if (oldIndex < 0) return false
+      const moved = prefs.snippets[oldIndex]!
+      let target: SnippetGroup | null = null
+      if (groupId !== null) {
+        target = prefs.snippetGroups.find((g) => g.id === groupId) ?? null
+        if (!target || target.type !== moved.type) return false
+      }
+      for (const g of prefs.snippetGroups) {
+        const at = g.snippetIds.indexOf(id)
+        if (at >= 0) g.snippetIds.splice(at, 1)
+      }
+      if (target) {
+        const at = Math.max(0, Math.min(Math.trunc(index), target.snippetIds.length))
+        target.snippetIds.splice(at, 0, id)
+      } else {
+        prefs.snippets.splice(oldIndex, 1)
+        const inGroup = new Set(prefs.snippetGroups.flatMap((g) => g.snippetIds))
+        const siblings = prefs.snippets.filter((s) => s.type === moved.type && !inGroup.has(s.id))
+        const at = Math.max(0, Math.min(Math.trunc(index), siblings.length))
+        if (at < siblings.length) {
+          const pos = prefs.snippets.findIndex((s) => s.id === siblings[at]!.id)
+          prefs.snippets.splice(pos < 0 ? prefs.snippets.length : pos, 0, moved)
+        } else if (siblings.length > 0) {
+          const pos = prefs.snippets.findIndex((s) => s.id === siblings[siblings.length - 1]!.id)
+          prefs.snippets.splice(pos < 0 ? prefs.snippets.length : pos + 1, 0, moved)
+        } else {
+          prefs.snippets.push(moved)
+        }
+      }
+      save()
+      notify()
+      return true
+    },
+
+    moveGroup(id, index): boolean {
+      const prefs = deps.prefs()
+      const oldIndex = prefs.snippetGroups.findIndex((g) => g.id === id)
+      if (oldIndex < 0) return false
+      const at = Math.max(0, Math.min(Math.trunc(index), prefs.snippetGroups.length - 1))
+      if (at === oldIndex) return true
+      const [group] = prefs.snippetGroups.splice(oldIndex, 1)
+      prefs.snippetGroups.splice(at, 0, group!)
+      save()
+      notify()
+      return true
+    },
+
+    setSort(mode): boolean {
+      if (!SNIPPET_SORT_MODES.includes(mode as SnippetSortMode)) return false
+      const prefs = deps.prefs()
+      if (prefs.snippetSort === mode) return true
+      prefs.snippetSort = mode
+      save()
+      notify()
       return true
     },
 

@@ -56,6 +56,45 @@ export interface SnippetTypeEnabled {
   js: boolean
 }
 
+/** 分组选择/排序/折叠：均为设备态 UI 配置，不写库 */
+export interface SnippetGroup {
+  id: string
+  type: SnippetType
+  name: string
+  /** 组内顺序的权威列表（只含同类型存在片段 id） */
+  snippetIds: string[]
+}
+
+export type SnippetSortMode =
+  | 'custom'
+  | 'enabled'
+  | 'nameAsc'
+  | 'nameDesc'
+  | 'nameNaturalAsc'
+  | 'nameNaturalDesc'
+  | 'createdAsc'
+  | 'createdDesc'
+
+export const SNIPPET_SORT_MODES: readonly SnippetSortMode[] = [
+  'custom',
+  'enabled',
+  'nameAsc',
+  'nameDesc',
+  'nameNaturalAsc',
+  'nameNaturalDesc',
+  'createdAsc',
+  'createdDesc',
+]
+
+export const SNIPPET_GROUP_NAME_MAX = 80
+export const SNIPPET_GROUP_MAX = 200
+
+export interface SnippetSection {
+  /** null ＝ 未分组区段（仅该类型存在真实分组时出现） */
+  group: SnippetGroup | null
+  items: Snippet[]
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 
 export function isSnippetType(v: unknown): v is SnippetType {
@@ -125,6 +164,138 @@ function dedupeIssues(issues: SnippetIssue[]): SnippetIssue[] {
     if (seen.has(key)) continue
     seen.add(key)
     out.push(issue)
+  }
+  return out
+}
+
+/** 折叠状态键：按类型分区，未分组用固定 `ungrouped` */
+export function snippetCollapsedKey(type: SnippetType, groupId: string | null): string {
+  return `${type}:${groupId ?? 'ungrouped'}`
+}
+
+export function newSnippetGroupId(
+  existing: Iterable<string>,
+  now: number = Date.now(),
+  rand: () => number = Math.random,
+): string {
+  const used = existing instanceof Set ? existing : new Set(existing)
+  const stamp = Math.max(0, Math.trunc(now)).toString(36)
+  for (let i = 0; i < 32; i++) {
+    const n = Math.floor(Math.abs(rand()) * 0x7fffffff).toString(36).padStart(6, '0').slice(0, 6)
+    const id = `grp-${stamp}-${n}`
+    if (!used.has(id) && SNIPPET_ID_RE.test(id)) return id
+  }
+  let n = used.size + 1
+  while (used.has(`grp-${stamp}-${n}`)) n++
+  return `grp-${stamp}-${n}`
+}
+
+/** 从片段 id 取创建时间（id 形如 `snip-<base36 time>-<rand>`；不认识的回 0） */
+export function snippetCreatedAt(id: string): number {
+  const m = /^snip-([0-9a-z]+)-/.exec(id)
+  return m ? Number.parseInt(m[1]!, 36) || 0 : 0
+}
+
+/** 文件夹导入的稳定片段 id（按类型 + 相对路径 hash，重选同一文件得到同一 id） */
+export function snippetFolderId(type: SnippetType, relativePath: string): string {
+  const s = `${type}:${relativePath}`
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return `dir-${type}-${h.toString(16).padStart(8, '0')}`
+}
+
+/** 片段排序（custom 保持原数组顺序；非 custom 返回新数组，不改原数据） */
+export function sortSnippets(snippets: readonly Snippet[], mode: SnippetSortMode): Snippet[] {
+  if (mode === 'custom') return snippets.slice()
+  const list = snippets.slice()
+  const byName = (a: Snippet, b: Snippet, numeric = false): number =>
+    a.name.localeCompare(b.name, undefined, numeric ? { numeric: true } : undefined)
+  const cmp: Record<Exclude<SnippetSortMode, 'custom'>, (a: Snippet, b: Snippet) => number> = {
+    enabled: (a, b) => Number(b.enabled) - Number(a.enabled),
+    nameAsc: (a, b) => byName(a, b),
+    nameDesc: (a, b) => byName(b, a),
+    nameNaturalAsc: (a, b) => byName(a, b, true),
+    nameNaturalDesc: (a, b) => byName(b, a, true),
+    createdAsc: (a, b) => snippetCreatedAt(a.id) - snippetCreatedAt(b.id),
+    createdDesc: (a, b) => snippetCreatedAt(b.id) - snippetCreatedAt(a.id),
+  }
+  list.sort(cmp[mode])
+  return list
+}
+
+/** 某类型的分区视图：无真实分组时平铺；有分组时按组序 + 末尾未分组（组内保留自定义序） */
+export function snippetSections(
+  snippets: readonly Snippet[],
+  groups: readonly SnippetGroup[],
+  type: SnippetType,
+  sort: SnippetSortMode,
+): SnippetSection[] {
+  const ofType = snippets.filter((s) => s.type === type)
+  const typeGroups = groups.filter((g) => g.type === type)
+  if (typeGroups.length === 0) return [{ group: null, items: sortSnippets(ofType, sort) }]
+  const map = new Map(snippets.map((s) => [s.id, s]))
+  const grouped = new Set<string>()
+  const sections: SnippetSection[] = []
+  for (const group of typeGroups) {
+    const items: Snippet[] = []
+    for (const id of group.snippetIds) {
+      const s = map.get(id)
+      if (!s || s.type !== type) continue
+      items.push(s)
+      grouped.add(id)
+    }
+    sections.push({ group, items })
+  }
+  sections.push({ group: null, items: sortSnippets(ofType.filter((s) => !grouped.has(s.id)), sort) })
+  return sections
+}
+
+/** 持久化归一：分组、排序与折叠状态（坏条目丢弃；成员必须存在且同类型） */
+export function normalizeSnippetGroups(raw: unknown, snippets: readonly Snippet[]): SnippetGroup[] {
+  if (!Array.isArray(raw)) return []
+  const valid = new Map(snippets.map((s) => [s.id, s.type]))
+  const seenIds = new Set<string>()
+  const seenMembers = new Set<string>()
+  const out: SnippetGroup[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    if (!isSnippetId(item.id) || seenIds.has(item.id)) continue
+    if (!isSnippetType(item.type)) continue
+    const name = typeof item.name === 'string' ? normalizeSnippetName(item.name) : ''
+    if (name.length > SNIPPET_GROUP_NAME_MAX) continue
+    if (!Array.isArray(item.snippetIds)) continue
+    const snippetIds: string[] = []
+    for (const id of item.snippetIds) {
+      if (!isSnippetId(id) || snippetIds.includes(id)) continue
+      if (seenMembers.has(id)) continue
+      if (valid.get(id) !== item.type) continue
+      snippetIds.push(id)
+      seenMembers.add(id)
+    }
+    seenIds.add(item.id)
+    out.push({ id: item.id, type: item.type, name, snippetIds })
+    if (out.length >= SNIPPET_GROUP_MAX) break
+  }
+  return out
+}
+
+export function normalizeSnippetSort(raw: unknown): SnippetSortMode {
+  return typeof raw === 'string' && (SNIPPET_SORT_MODES as readonly string[]).includes(raw)
+    ? (raw as SnippetSortMode)
+    : 'custom'
+}
+
+export function normalizeSnippetCollapsed(raw: unknown): Record<string, true> {
+  const out: Record<string, true> = {}
+  if (!isRecord(raw)) return out
+  for (const [key, value] of Object.entries(raw)) {
+    if (value !== true) continue
+    if (!/^(css|js):(ungrouped|[a-z0-9][a-z0-9-]{1,63})$/.test(key)) continue
+    out[key] = true
+    if (Object.keys(out).length >= 512) break
   }
   return out
 }

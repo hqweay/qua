@@ -9,14 +9,21 @@ import {
   filterSnippets,
   isSnippetJsTrusted,
   newSnippetId,
+  normalizeSnippetCollapsed,
+  normalizeSnippetGroups,
   normalizeSnippets,
   parseSnippetsBundle,
   serializeSnippetsBundle,
+  snippetCollapsedKey,
+  snippetFolderId,
   snippetIssues,
   snippetJsFingerprint,
+  snippetSections,
   snippetTitle,
+  sortSnippets,
   type Snippet,
 } from '../src/core/snippets/snippet.ts'
+import { formatSnippetContent } from '../src/core/snippets/format.ts'
 import { snippetIssueText } from '../src/core/infra/snippets.ts'
 import { setupSnippets } from '../src/app/wiring/snippets.ts'
 import { createDeviceStore, createLocalStorageAdapter, DEFAULT_PREFS, LIBRARY_STATE_KEY, normalizePrefs, type LibrarySettingsPort } from '../src/core/infra/workspace.ts'
@@ -81,6 +88,43 @@ test('snippet model：标题回退、id 生成、CSS/JS 安全校验与归一', 
   assert.deepEqual(filtered.map((s) => s.id), ['snip-default-enabled'])
   assert.equal(filterSnippets(normalized, { query: 'tweak' }).length, 1)
   assert.equal(filterSnippets(normalized, { type: 'js', query: 'zzz' }).length, 0)
+
+  // 排序与分组/折叠归一/分区
+  const list = [
+    { id: 'snip-1-a', name: 'b10', type: 'css' as const, content: '', enabled: false },
+    { id: 'snip-2-b', name: 'a2', type: 'css' as const, content: '', enabled: true },
+    { id: 'snip-3-c', name: 'a10', type: 'css' as const, content: '', enabled: false },
+  ]
+  assert.deepEqual(sortSnippets(list, 'custom').map((s) => s.id), ['snip-1-a', 'snip-2-b', 'snip-3-c'])
+  assert.deepEqual(sortSnippets(list, 'enabled').map((s) => s.id), ['snip-2-b', 'snip-1-a', 'snip-3-c'])
+  assert.deepEqual(sortSnippets(list, 'nameNaturalAsc').map((s) => s.name), ['a2', 'a10', 'b10'])
+  assert.deepEqual(sortSnippets(list, 'nameAsc').map((s) => s.name), ['a10', 'a2', 'b10'])
+  assert.deepEqual(sortSnippets(list, 'createdAsc').map((s) => s.id), ['snip-1-a', 'snip-2-b', 'snip-3-c'])
+  assert.equal(sortSnippets(list, 'createdDesc')[0]!.id, 'snip-3-c')
+  const groups = normalizeSnippetGroups([
+    { id: 'grp-1-a', type: 'css', name: '  Group  One ', snippetIds: ['snip-1-a', 'snip-2-b', 'missing'] },
+    { id: 'grp-2-b', type: 'css', name: 'Other', snippetIds: ['snip-2-b', 'snip-3-c'] },
+    { id: 'grp-3-c', type: 'js', name: 'Wrong type', snippetIds: ['snip-1-a'] },
+    { id: 'Bad ID', type: 'css', name: 'Bad', snippetIds: [] },
+  ], list)
+  assert.deepEqual(groups.map((g) => g.id), ['grp-1-a', 'grp-2-b', 'grp-3-c'])
+  assert.equal(groups[0]!.name, 'Group One')
+  assert.deepEqual(groups[0]!.snippetIds, ['snip-1-a', 'snip-2-b'])
+  assert.deepEqual(groups[1]!.snippetIds, ['snip-3-c'], '跨组重复成员只归第一组，跨类型成员丢弃')
+  assert.deepEqual(groups[2]!.snippetIds, [])
+  const sections = snippetSections(list, groups, 'css', 'nameAsc')
+  assert.deepEqual(sections.map((s) => [s.group?.id ?? null, s.items.map((i) => i.id)]), [
+    ['grp-1-a', ['snip-1-a', 'snip-2-b']],
+    ['grp-2-b', ['snip-3-c']],
+    [null, []],
+  ])
+  assert.equal(snippetFolderId('css', 'a/b.css'), snippetFolderId('css', 'a/b.css'))
+  assert.notEqual(snippetFolderId('css', 'a/b.css'), snippetFolderId('js', 'a/b.css'))
+  assert.deepEqual(normalizeSnippetCollapsed({ 'css:grp-1-a': true, 'js:ungrouped': true, 'bad': true, 'css:x': false }), {
+    'css:grp-1-a': true,
+    'js:ungrouped': true,
+  })
+  assert.equal(snippetCollapsedKey('css', null), 'css:ungrouped')
 })
 
 test('snippet bundle：往返、坏形状/不安全内容/重复 id 拒绝', () => {
@@ -139,6 +183,17 @@ test('snippet 偏好：缺省/坏值归一；片段与 JS 信任只走设备键�
   assert.deepEqual(p.snippets.map((s) => s.id), ['snip-css-1', 'snip-js-1'])
   assert.deepEqual(p.snippetsTypeEnabled, { css: false, js: true })
   assert.deepEqual(p.snippetJsTrust, { 'snip-js-1': 'fp1' })
+  assert.deepEqual(p.snippetGroups, [])
+  assert.equal(p.snippetSort, 'custom')
+  const p2 = normalizePrefs({
+    snippets: [cssSnippet(), jsSnippet()],
+    snippetGroups: [{ id: 'grp-1-a', type: 'css', name: 'G', snippetIds: ['snip-css-1', 'snip-js-1'] }],
+    snippetSort: 'nameNaturalAsc',
+    snippetCollapsed: { 'css:grp-1-a': true, broken: true },
+  })
+  assert.deepEqual(p2.snippetGroups[0]!.snippetIds, ['snip-css-1'])
+  assert.equal(p2.snippetSort, 'nameNaturalAsc')
+  assert.deepEqual(p2.snippetCollapsed, { 'css:grp-1-a': true })
 
   installMemoryLocalStorage()
   resetMemoryLocalStorage()
@@ -196,6 +251,68 @@ class FakeWorker implements ThemeWorkerLike {
     this.emit('message', { data })
   }
 }
+
+test('snippet formatter：CSS/JS 缩进规范化；字符串/模板/块注释原样保留', () => {
+  assert.equal(formatSnippetContent('css', '  .a{color:red;\n.x {\n color: blue;\n}\n}\n'), '.a{color:red;\n  .x {\n    color: blue;\n  }\n}')
+  assert.equal(
+    formatSnippetContent('js', 'function f(){\nif (x) {\nconst t = `a\n  b`;\nreturn t;\n}\n\n}\n'),
+    'function f(){\n  if (x) {\n    const t = `a\n  b`;\n    return t;\n  }\n\n}',
+  )
+  assert.equal(formatSnippetContent('js', 'const a = "}"; // }\n/* {\n } */\n'), 'const a = "}"; // }\n/* {\n } */')
+  assert.equal(formatSnippetContent('css', '   \n '), '')
+})
+
+test('snippet controller：分组/折叠/拖拽移动/组排序/多排序持久化', () => {
+  const prefs = normalizePrefs({})
+  let saves = 0
+  const ctrl = setupSnippets({
+    prefs: () => prefs,
+    scheduleDeviceSave: () => {
+      saves++
+    },
+    now: () => 2000,
+    writeStyle: () => {},
+  })
+  const api = ctrl.api
+  const a = api.create({ name: 'A', type: 'css', content: '.a{}' })
+  const b = api.create({ name: 'B', type: 'css', content: '.b{}' })
+  const c = api.create({ name: 'C', type: 'css', content: '.c{}' })
+  assert.equal(a.ok && b.ok && c.ok, true)
+  if (!a.ok || !b.ok || !c.ok) return
+  const ga = api.createGroup('css', 'Group A')
+  const gb = api.createGroup('css', 'Group B')
+  assert.equal(ga.ok && gb.ok, true)
+  if (!ga.ok || !gb.ok) return
+  // 拖入组：按给定下标；跨组移动；未分组按全局序
+  assert.equal(api.moveSnippet(a.snippet.id, ga.group.id, 0), true)
+  assert.equal(api.moveSnippet(c.snippet.id, ga.group.id, 1), true)
+  assert.equal(api.moveSnippet(b.snippet.id, ga.group.id, 1), true)
+  assert.deepEqual(api.snapshot().groups.find((g) => g.id === ga.group.id)?.snippetIds, [a.snippet.id, b.snippet.id, c.snippet.id])
+  assert.equal(api.moveSnippet(b.snippet.id, gb.group.id, 0), true)
+  assert.deepEqual(api.snapshot().groups.find((g) => g.id === ga.group.id)?.snippetIds, [a.snippet.id, c.snippet.id])
+  assert.equal(api.moveSnippet(a.snippet.id, null, 0), true)
+  assert.equal(api.moveSnippet(c.snippet.id, null, 0), true)
+  const ungrouped = snippetSections(api.snapshot().snippets, api.snapshot().groups, 'css', 'custom')
+    .find((sec) => sec.group === null)?.items.map((s) => s.id)
+  assert.deepEqual(ungrouped, [c.snippet.id, a.snippet.id])
+  assert.equal(api.moveGroup(gb.group.id, 0), true)
+  assert.deepEqual(api.snapshot().groups.map((g) => g.id), [gb.group.id, ga.group.id])
+  assert.equal(api.setSort('nameDesc'), true)
+  assert.equal(api.snapshot().sort, 'nameDesc')
+  assert.equal(api.setGroupCollapsed('css', ga.group.id, true), true)
+  assert.equal(api.snapshot().collapsed[snippetCollapsedKey('css', ga.group.id)], true)
+  assert.equal(api.setGroupCollapsed('css', null, true), true)
+  assert.equal(api.snapshot().collapsed['css:ungrouped'], true)
+  const renamed = api.renameGroup(ga.group.id, 'Renamed')
+  assert.equal(renamed.ok, true)
+  assert.equal(api.snapshot().groups.find((g) => g.id === ga.group.id)?.name, 'Renamed')
+  assert.equal(api.remove(b.snippet.id), true)
+  assert.deepEqual(api.snapshot().groups.find((g) => g.id === gb.group.id)?.snippetIds, [])
+  assert.equal(api.removeGroup(ga.group.id), true)
+  assert.equal(api.snapshot().collapsed[snippetCollapsedKey('css', ga.group.id)], undefined)
+  assert.ok(saves > 0)
+  ctrl.dispose()
+})
 
 test('snippet controller：CSS 注入/启停/实时预览/导入导出；JS 未信任不跑、信任后沙箱运行、改内容失效', () => {
   const prefs = normalizePrefs({ theme: 'light' })
