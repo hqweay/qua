@@ -4949,23 +4949,11 @@
   line-height: inherit;
 }
 .blk .blk-flow > .blk-tags > .tag-chip {
-  /* 行内流里用 inline-block 让自己的基线取「最后一个行盒」＝标签文字基线：
-     有/无字段三角的 chip 框同高共基线；12px 档基线对齐后框中心比行中线低 1px，
-     抬一枚分隔像素让 chip 中心落在行中线上（不随有无三角变）。 */
-  position: relative;
-  display: inline-block;
-  vertical-align: var(--ui-sep);
+  /* 行内流里保持文字基线对齐（vertical-align: baseline）：基线对齐会把 12px 框的
+     中心留在行中线下方 1px ⇒ 上补 1px、下收 1px（总高不变）把框中心抬回行中线，
+     同时不抬高文字基线。 */
+  padding-block: calc(var(--ui-gap-1) + var(--ui-sep)) calc(var(--ui-gap-1) - var(--ui-sep));
   margin-inline-start: var(--ui-gap-2);
-}
-.blk .blk-flow > .blk-tags > .tag-chip:has(> .tag-chip-caret) {
-  /* 三角脱离行盒：行盒高度只由文字决定（有无三角的框同高），三角按 padding box 中线居中 */
-  padding-inline-start: calc(var(--ui-gap-2) + var(--ui-icon-sm));
-}
-.blk .blk-flow > .blk-tags > .tag-chip > .tag-chip-caret {
-  position: absolute;
-  inset-inline-start: var(--ui-gap-2);
-  top: 50%;
-  transform: translateY(-50%);
 }
 .blk .blk-flow > .blk-tags > .tag-chip:first-child {
   margin-inline-start: 0;
@@ -4998,9 +4986,8 @@
   ⚠️ chip 可点开（左键开中心、Shift+左键开右槽）⇒ pointer 与悬停下划线保留。
 */
 .tag-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
+  position: relative;
+  display: inline-block;
   padding: var(--ui-gap-1) var(--ui-gap-3);
   border-radius: var(--ui-radius-md);
   background: var(--chip-bg, var(--ui-surface-sunken));
@@ -5020,9 +5007,12 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-/* 行尾元数据徽章与标签不同族：无描边、更小、保持旧密度（标签才是分类 token） */
+/* 行尾元数据徽章与标签不同族：无描边、更小、保持旧密度（标签才是分类 token）；
+   它们自身是图标/数字组（gap 与居中），保留 inline-flex，不并入标签的 inline-block 基线排法 */
 .tag-chip.ref-badge,
 .tag-chip.conflict-badge {
+  display: inline-flex;
+  align-items: center;
   padding-block: var(--ui-sep);
   font-size: var(--ui-fs-xs);
   font-weight: var(--ui-fw-medium);
@@ -5036,9 +5026,10 @@
   outline-offset: 2px;
   border-radius: var(--ui-radius-sm);
 }
-/* 有字段三角的 chip：框内左边让给命中区，保持名字与无三角 chip 同样的文字留白 */
+/* 有字段三角的 chip：三角绝对定位在框内左侧、按 padding box 中线居中；
+   文字从固定起点开始，有/无三角的框高与基线都不变 */
 .tag-chip:has(> .tag-chip-caret) {
-  padding-inline-start: var(--ui-gap-2);
+  padding-inline-start: calc(var(--ui-gap-2) + var(--ui-icon-sm));
 }
 /*
   **冲突徽章**：与引用数同槽（`.blk-meta`），走 `.tag-chip` 的几何，只换颜色与手感。
@@ -5070,13 +5061,15 @@
   只有标签声明了字段时才生成（没有 body 就没有披露）。
 */
 .tag-chip-caret {
+  position: absolute;
+  inset-inline-start: var(--ui-gap-2);
+  top: 50%;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   inline-size: var(--ui-icon-sm);
   block-size: var(--ui-icon-sm);
-  flex: 0 0 auto;
-  vertical-align: middle;
   color: inherit;
   cursor: pointer;
 }

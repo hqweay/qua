@@ -404,7 +404,7 @@ export function makeTagChipEl(tagId: string, name: string, color?: string): HTML
   // 重复的是同一张脸（同一标签出现 N 次），重复而不区分＝噪音，且成员行的块标
   // 已经借了这张脸，再上 chip 是同屏两处重复计数
   el.appendChild(document.createTextNode(name))
-  // **chip 染各染各的标签色**（soft 底＋solid 字＋同色边）：标签显式配了 `_color` 才染；
+  // **chip 染各染各的标签色**（soft 底＋solid 字）：标签显式配了 `_color` 才染；
   // 未配色回落中性 token——色是叠加的身份通道，永远不是唯一载体
   applyTagChipColor(el, color)
   el.dataset.tip = t('ui.chip.tagTitle', { label: name })
