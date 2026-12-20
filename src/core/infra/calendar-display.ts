@@ -70,6 +70,31 @@ function parseIsoDate(date: string): { y: number; m: number; d: number } | null 
   return { y, m, d }
 }
 
+function formatUtcIsoDate(ms: number): string {
+  const dt = new Date(ms)
+  return `${String(dt.getUTCFullYear()).padStart(4, '0')}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`
+}
+
+function isoWeek1MondayMs(isoYear: number): number {
+  const jan4 = new Date(Date.UTC(isoYear, 0, 4))
+  const dow = jan4.getUTCDay() || 7
+  return jan4.getTime() - (dow - 1) * 86_400_000
+}
+
+export interface IsoWeekInfo {
+  isoYear: number
+  week: number
+  start: string
+  end: string
+  weekday: number
+}
+
+export interface IsoWeekSpan {
+  week: number
+  start: string
+  end: string
+}
+
 /** ISO-8601 周数（周一起始，含该周周四的年份为周所属年） */
 export function isoWeekNumber(date: string): number {
   const p = parseIsoDate(date)
@@ -79,6 +104,78 @@ export function isoWeekNumber(date: string): number {
   dt.setUTCDate(dt.getUTCDate() + 4 - day)
   const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1))
   return Math.ceil(((dt.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7)
+}
+
+/** 某天所属 ISO 周的完整信息（所属 ISO 年、周号、周一..周日起止、ISO 星期 1..7） */
+export function isoWeekInfo(date: string): IsoWeekInfo | null {
+  const p = parseIsoDate(date)
+  if (!p) return null
+  const ms = Date.UTC(p.y, p.m - 1, p.d)
+  const weekday = new Date(ms).getUTCDay() || 7
+  const thu = new Date(ms + (4 - weekday) * 86_400_000)
+  return {
+    isoYear: thu.getUTCFullYear(),
+    week: isoWeekNumber(date),
+    start: formatUtcIsoDate(ms - (weekday - 1) * 86_400_000),
+    end: formatUtcIsoDate(ms + (7 - weekday) * 86_400_000),
+    weekday,
+  }
+}
+
+/** 指定 ISO 年的全部 ISO 周（52 或 53 周）及其周一..周日范围 */
+export function isoWeeksInYear(isoYear: number): IsoWeekSpan[] {
+  const startMs = isoWeek1MondayMs(isoYear)
+  const nextMs = isoWeek1MondayMs(isoYear + 1)
+  const count = Math.round((nextMs - startMs) / (7 * 86_400_000))
+  const out: IsoWeekSpan[] = []
+  for (let w = 1; w <= count; w++) {
+    const s = startMs + (w - 1) * 7 * 86_400_000
+    out.push({
+      week: w,
+      start: formatUtcIsoDate(s),
+      end: formatUtcIsoDate(s + 6 * 86_400_000),
+    })
+  }
+  return out
+}
+
+/** 保留日号落进目标年月；小月或平年二月夹到月末（如 2/29 → 2/28，31 → 30） */
+export function clampDayToMonth(year: number, month: number, day: number): string {
+  const m = Math.min(Math.max(month, 1), 12)
+  const last = new Date(Date.UTC(year, m, 0)).getUTCDate()
+  const d = Math.min(Math.max(day, 1), last)
+  return `${String(year).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+
+/** 换年份：保持月并夹日（含 2/29 → 平年 2/28） */
+export function dateWithYear(currentDate: string, targetYear: number): string {
+  const p = parseIsoDate(currentDate)
+  return clampDayToMonth(targetYear, p?.m ?? 1, p?.d ?? 1)
+}
+
+/** 换年月：保持日号并夹到目标月月末 */
+export function dateWithMonth(currentDate: string, targetYear: number, targetMonth: number): string {
+  const p = parseIsoDate(currentDate)
+  return clampDayToMonth(targetYear, targetMonth, p?.d ?? 1)
+}
+
+/** 换年与季度：同年同季保持原日；切季度落到目标季首月并夹日 */
+export function dateWithQuarter(currentDate: string, targetYear: number, targetQuarter: number): string {
+  const q = Math.min(Math.max(targetQuarter, 1), 4)
+  const p = parseIsoDate(currentDate)
+  if (p && p.y === targetYear && Math.floor((p.m - 1) / 3) + 1 === q) return currentDate
+  return clampDayToMonth(targetYear, (q - 1) * 3 + 1, p?.d ?? 1)
+}
+
+/** 换 ISO 年与 ISO 周：保留当前星期（周一..周日），第 53 周切到 52 周平年时夹到末周 */
+export function dateWithIsoWeek(currentDate: string, targetIsoYear: number, targetWeek: number): string {
+  const weeks = isoWeeksInYear(targetIsoYear)
+  const info = isoWeekInfo(currentDate)
+  const weekday = info?.weekday ?? 1
+  const w = Math.min(Math.max(targetWeek, 1), weeks.length)
+  const span = weeks[w - 1]!
+  const p = parseIsoDate(span.start)!
+  return formatUtcIsoDate(Date.UTC(p.y, p.m - 1, p.d) + (weekday - 1) * 86_400_000)
 }
 
 /**

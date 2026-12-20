@@ -2047,23 +2047,37 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
   )
 
   /**
-   * ⑤ 翻月之后的年月快跳：月份信息格开浮层（卡头只放卡级控件）；浮层里
-   * 月份格 → 年份开关切十年格 → 选年回月份格 → 选月落地；底部回到本月；
-   * 同一信息格再点＝收起。只验证「能翻月」会漏掉远月到不了（闻不到年格）
-   * 和快跳不落回卡（月网格不跟着变）两段。
+   * ⑤ 五个跳转入口、无边框减块排版、键盘/Esc/外点/焦点返回/窄屏避边：
+   *   1) 顶部大日期（统一日期跳转：选年/月/日 + 今天 + 写过点标记）
+   *   2) 年（十年格 + 闰日夹日 2024-02-29 → 2025-02-28）
+   *   3) 季度（跨年 + Q1..Q4 范围 + 月末夹日 2026-03-31 → 2027-04-30）
+   *   4) 月（12 月格 + 年份切十年格 + 月末夹日 2026-01-31 → 2026-02-28 + 回到本月）
+   *   5) ISO 周（含日期范围 + 跨年周 2026 W53 → 2027-01-03、2026 W01 → 2025-12-29）
    */
   await page.locator('#dock-left .cal-head .cal-nav').last().click()
   await page.locator('#dock-left .cal-head .cal-nav').last().click()
   await page.waitForTimeout(120)
   const far = await page.evaluate(() => {
     const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+    const chips = [...(card?.querySelectorAll('.cal-chip') ?? [])]
     return {
       label: card?.querySelector('.cal-label')?.textContent ?? '',
       heading: card?.querySelector('.cal-title')?.textContent ?? '',
       month: card?.querySelector('.cal-cell[data-date]:not([data-out="1"])')?.dataset.date?.slice(0, 7) ?? '',
+      chipTags: chips.map((c) => c.tagName),
+      chipBg: chips.map((c) => getComputedStyle(c).backgroundColor),
+      titleTag: card?.querySelector('.cal-title')?.tagName ?? '',
     }
   })
   assert(far.label !== before.label && far.month && far.heading !== before.heading, `← → 应真的翻月且日期抬头跟上：${JSON.stringify({ far, was: before })}`)
+  assert(
+    far.titleTag === 'BUTTON' && far.chipTags.every((tag) => tag === 'BUTTON'),
+    `顶部大日期与年/季/月/周四个标签都应是可点击按钮：${JSON.stringify(far)}`,
+  )
+  assert(
+    far.chipBg.every((bg) => bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent'),
+    `年/季/月/周在静置态不应带灰色色块底：${JSON.stringify(far.chipBg)}`,
+  )
   // 去掉刷新按钮：数据变更自动更新已由上面「落笔即补点」验证；卡头只保留今天与翻月
   const noRefresh = await page.evaluate(() => ({
     refresh: document.querySelectorAll('#dock-left .cal-refresh').length,
@@ -2074,26 +2088,27 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
     `不应再有刷新按钮，卡头保留今天/翻月三颗：${JSON.stringify(noRefresh)}`,
   )
 
-  await page.locator('#dock-left .cal-label').click()
-  await page.waitForSelector('.popover.datepick-pop .cal-jump', { timeout: 3000 })
+  // ④a 月份入口：开 12 月格 → 切十年格 → 选年回月格 → 选月落地 → 回到本月 → 再点收起
+  await page.locator('#dock-left .cal-chip-month').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-month', { timeout: 3000 })
   const opened = await page.evaluate(() => {
     const pop = document.querySelector('.popover.datepick-pop')
-    const root = pop?.querySelector('.cal-jump')
-    const units = [...root.querySelectorAll('.datepick-unit')]
+    const root = pop?.querySelector('.cal-jump-month')
+    const units = [...(root?.querySelectorAll('.datepick-unit') ?? [])]
     return {
       months: units.length,
       current: units.filter((u) => u.dataset.current === '1').map((u) => u.dataset.date ?? ''),
-      year: root.querySelector('.cal-jump-year')?.textContent ?? '',
-      aria: root.querySelector('.cal-jump-year')?.getAttribute('aria-expanded') ?? '',
-      foot: root.querySelector('.cal-jump-today')?.textContent ?? '',
+      year: root?.querySelector('.cal-jump-year')?.textContent ?? '',
+      aria: root?.querySelector('.cal-jump-year')?.getAttribute('aria-expanded') ?? '',
+      foot: root?.querySelector('.cal-jump-today')?.textContent ?? '',
       overflow: pop ? pop.scrollWidth > pop.clientWidth : null,
       role: pop?.getAttribute('role') ?? '',
     }
   })
-  assert(opened.role === 'dialog' && opened.months === 12, `月份信息格应开年月快跳（12 个月）：${JSON.stringify(opened)}`)
+  assert(opened.role === 'dialog' && opened.months === 12, `月份入口应开 12 个月格：${JSON.stringify(opened)}`)
   assert(
     opened.current.length === 1 && opened.current[0].startsWith(far.month),
-    `快跳开窗应高亮卡上当前看的月份：${JSON.stringify({ far, opened })}`,
+    `月份浮窗开窗应高亮当前选中月：${JSON.stringify({ far, opened })}`,
   )
   assert(opened.year.includes(far.month.slice(0, 4)) && opened.aria === 'false', `头部应显示当前年并可切年格：${JSON.stringify(opened)}`)
   assert(opened.foot && opened.overflow === false, `底部应有回到本月且不横向溢出：${JSON.stringify(opened)}`)
@@ -2103,13 +2118,13 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
   await page.waitForTimeout(150)
   const yearView = await page.evaluate(() => {
     const root = document.querySelector('.cal-jump')
-    const units = [...root.querySelectorAll('.datepick-unit')]
+    const units = [...(root?.querySelectorAll('.datepick-unit') ?? [])]
     return {
       count: units.length,
       years: units.map((u) => u.textContent ?? ''),
       current: units.find((u) => u.dataset.current === '1')?.textContent ?? '',
-      range: root.querySelector('.cal-jump-year')?.textContent ?? '',
-      aria: root.querySelector('.cal-jump-year')?.getAttribute('aria-expanded') ?? '',
+      range: root?.querySelector('.cal-jump-year')?.textContent ?? '',
+      aria: root?.querySelector('.cal-jump-year')?.getAttribute('aria-expanded') ?? '',
     }
   })
   assert(yearView.count === 10 && yearView.aria === 'true', `年份开关应切十年格（10 个年格）：${JSON.stringify(yearView)}`)
@@ -2129,11 +2144,11 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
     return {
       months: root?.querySelectorAll('.datepick-unit').length ?? 0,
       year: mid?.textContent ?? '',
-      focus: document.activeElement === mid,
+      focusInPop: Boolean(root && document.activeElement && root.contains(document.activeElement)),
     }
   })
-  assert(backMonth.months === 12 && backMonth.year === pickedYear, `选完年应回月份格且头部换成该年：${JSON.stringify(backMonth)}`)
-  assert(backMonth.focus, `选完年焦点应留在年份开关（键盘不丢）：${JSON.stringify(backMonth)}`)
+  assert(backMonth.months === 12 && backMonth.year.includes(pickedYear), `选完年应回月份格且头部换成该年：${JSON.stringify(backMonth)}`)
+  assert(backMonth.focusInPop, `选完年焦点应留在浮窗内（键盘不丢）：${JSON.stringify(backMonth)}`)
 
   const wantMonth = `${pickedYear}-03`
   await page.locator(`.cal-jump .datepick-unit[data-date="${wantMonth}-01"]`).click()
@@ -2144,14 +2159,15 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
       popovers: document.querySelectorAll('.popover.datepick-pop').length,
       label: card?.querySelector('.cal-label')?.textContent ?? '',
       month: card?.querySelector('.cal-cell[data-date]:not([data-out="1"])')?.dataset.date?.slice(0, 7) ?? '',
+      focusBack: document.activeElement === card?.querySelector('.cal-chip-month'),
     }
   })
-  assert(jumped.popovers === 0 && jumped.month === wantMonth, `选月应关浮层并把卡切到该月：${JSON.stringify({ wantMonth, jumped })}`)
+  assert(jumped.popovers === 0 && jumped.month === wantMonth && jumped.focusBack, `选月应关浮层、切月并把焦点还回触发按钮：${JSON.stringify({ wantMonth, jumped })}`)
 
-  // 底部回到本月：翻走后再从快跳底部一键归位
+  // 底部回到本月
   await page.locator('#dock-left .cal-head .cal-nav').last().click()
   await page.waitForTimeout(100)
-  await page.locator('#dock-left .cal-label').click()
+  await page.locator('#dock-left .cal-chip-month').click()
   await page.waitForSelector('.cal-jump-today', { timeout: 3000 })
   await page.locator('.cal-jump-today').click()
   await page.waitForTimeout(180)
@@ -2165,16 +2181,229 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
     `底部回到本月应关闭浮层并把卡切回本月：${JSON.stringify({ before: before.label, todayBack })}`,
   )
 
-  await page.locator('#dock-left .cal-label').click()
-  await page.waitForSelector('.cal-jump', { timeout: 3000 })
-  await page.locator('#dock-left .cal-label').click()
+  // 同触发器再点收起
+  await page.locator('#dock-left .cal-chip-month').click()
+  await page.waitForSelector('.cal-jump-month', { timeout: 3000 })
+  await page.locator('#dock-left .cal-chip-month').click()
   await page.waitForTimeout(150)
-  const toggledOff = await page.evaluate(() => document.querySelectorAll('.popover.datepick-pop').length)
-  assert(toggledOff === 0, `同一月份信息格再点一次应收起快跳：${toggledOff}`)
+  assert((await page.locator('.popover.datepick-pop').count()) === 0, '同一月份按钮再点一次应收起浮窗')
 
-  // 窄面板（800px 视口 ⇒ 两槽锁 180）：三颗导航仍可见、不溢出、不互相压住，42 格仍齐
+  // ④b 统一日期跳转（顶部大日期）：先切到 2024-02-29（闰日），测试顶部大日期选年/月/日与写过点标记
+  const cardState = () =>
+    page.evaluate(() => {
+      const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+      return {
+        heading: card?.querySelector('.cal-title')?.textContent ?? '',
+        chips: [...(card?.querySelectorAll('.cal-chip') ?? [])].map((c) => c.textContent ?? ''),
+        selected: card?.querySelector('.cal-cell[data-selected="1"]')?.dataset.date ?? '',
+        month: card?.querySelector('.cal-cell[data-date]:not([data-out="1"])')?.dataset.date?.slice(0, 7) ?? '',
+      }
+    })
+
+  await page.locator('#dock-left .cal-title').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-date', { timeout: 3000 })
+  const datePop = await page.evaluate(() => {
+    const pop = document.querySelector('.cal-jump-date')
+    return {
+      yearBtn: pop?.querySelector('.cal-jump-year')?.textContent ?? '',
+      monthBtn: pop?.querySelector('.cal-jump-month')?.textContent ?? '',
+      days: pop?.querySelectorAll('.cal-cell:not(.cal-pad)').length ?? 0,
+      dots: pop?.querySelectorAll('.cal-dot').length ?? 0,
+      todayBtn: pop?.querySelector('.cal-jump-today')?.textContent ?? '',
+    }
+  })
+  assert(datePop.yearBtn && datePop.monthBtn && datePop.days === 42 && datePop.dots >= 1 && datePop.todayBtn, `顶部大日期应开统一日期跳转浮窗（含年月/日格/点标记/今天）：${JSON.stringify(datePop)}`)
+
+  // 在统一日期跳转里选 2024 年 → 2 月 → 29 日（闰日）
+  await page.locator('.cal-jump-date .cal-jump-year').click()
+  await page.waitForTimeout(120)
+  await page.locator('.cal-jump-date .datepick-unit[data-date="2024-01-01"]').click()
+  await page.waitForTimeout(120)
+  await page.locator('.cal-jump-date .cal-jump-month').click()
+  await page.waitForTimeout(120)
+  await page.locator('.cal-jump-date .datepick-unit[data-date="2024-02-01"]').click()
+  await page.waitForTimeout(150)
+  await page.locator('.cal-jump-date .cal-cell[data-date="2024-02-29"]').click()
+  await page.waitForTimeout(200)
+  const leapPicked = await cardState()
+  assert(
+    leapPicked.selected === '2024-02-29' && leapPicked.heading === '2月29日' && leapPicked.chips.join('|') === '2024|Q1|2月|第 9 周',
+    `统一日期跳转选中 2024-02-29 应同步标题/网格/目标日期：${JSON.stringify(leapPicked)}`,
+  )
+
+  // ④c 年份入口：2024-02-29 点年份切到 2025 → 闰日夹日到 2025-02-28
+  await page.locator('#dock-left .cal-chip-year').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-year', { timeout: 3000 })
+  const yearCur = await page.evaluate(() => document.querySelector('.cal-jump-year .datepick-unit[data-current="1"]')?.textContent ?? '')
+  assert(yearCur === '2024', `年份浮窗应清楚高亮当前年份 2024：${yearCur}`)
+  await page.locator('.cal-jump-year .datepick-unit[data-date="2025-01-01"]').click()
+  await page.waitForTimeout(200)
+  const clampedLeap = await cardState()
+  assert(
+    clampedLeap.selected === '2025-02-28' && clampedLeap.heading === '2月28日' && clampedLeap.chips.join('|') === '2025|Q1|2月|第 9 周',
+    `闰日 2024-02-29 切 2025 年应夹到 2025-02-28：${JSON.stringify(clampedLeap)}`,
+  )
+
+  // ④d 月份月末夹日 + 季度入口（跨年 + 月末夹日）
+  await page.locator('#dock-left .cal-title').click()
+  await page.waitForSelector('.cal-jump-date', { timeout: 3000 })
+  await page.locator('.cal-jump-date .cal-jump-month').click()
+  await page.waitForTimeout(120)
+  await page.locator('.cal-jump-date .datepick-unit[data-date="2025-03-01"]').click()
+  await page.waitForTimeout(120)
+  await page.locator('.cal-jump-date .cal-cell[data-date="2025-03-31"]').click()
+  await page.waitForTimeout(180)
+  assert((await cardState()).selected === '2025-03-31', '前置：应已选中 2025-03-31')
+
+  await page.locator('#dock-left .cal-chip-quarter').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-quarter', { timeout: 3000 })
+  const qInfo = await page.evaluate(() => ({
+    count: document.querySelectorAll('.cal-jump-quarter .cal-pick-quarter').length,
+    current: document.querySelector('.cal-jump-quarter .cal-pick-quarter[data-current="1"]')?.dataset.quarter ?? '',
+    ranges: [...document.querySelectorAll('.cal-jump-quarter .cal-pick-quarter-range')].map((x) => x.textContent ?? ''),
+  }))
+  assert(qInfo.count === 4 && qInfo.current === '1' && qInfo.ranges[1] === '4–6月', `季度浮窗应展示 Q1..Q4 与月范围并高亮 Q1：${JSON.stringify(qInfo)}`)
+  // 跨年到 2026 并选 Q2（4月）→ 31 号夹到 2026-04-30
+  await page.locator('.cal-jump-quarter .cal-nav').last().click()
+  await page.waitForTimeout(120)
+  await page.locator('.cal-jump-quarter .cal-pick-quarter[data-quarter="2"]').click()
+  await page.waitForTimeout(200)
+  const qJumped = await cardState()
+  assert(
+    qJumped.selected === '2026-04-30' && qJumped.heading === '4月30日' && qJumped.chips.join('|') === '2026|Q2|4月|第 18 周',
+    `跨年选 Q2 应夹日到 2026-04-30：${JSON.stringify(qJumped)}`,
+  )
+
+  // ④e ISO 周入口：含日期范围、跨年周（2026 W53 → 2027-01-03；2026 W01 → 2025-12-29）
+  await page.locator('#dock-left .cal-title').click()
+  await page.waitForSelector('.cal-jump-date', { timeout: 3000 })
+  await page.locator('.cal-jump-date .cal-jump-month').click()
+  await page.waitForTimeout(120)
+  await page.locator('.cal-jump-date .datepick-unit[data-date="2026-12-01"]').click()
+  await page.waitForTimeout(120)
+  await page.locator('.cal-jump-date .cal-cell[data-date="2026-12-20"]').click()
+  await page.waitForTimeout(180)
+  assert((await cardState()).selected === '2026-12-20', '前置：应已选中 2026-12-20（周日）')
+
+  await page.locator('#dock-left .cal-chip-week').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-week', { timeout: 3000 })
+  const wInfo = await page.evaluate(() => ({
+    rows: document.querySelectorAll('.cal-jump-week .cal-weekpick-row').length,
+    current: document.querySelector('.cal-jump-week .cal-weekpick-row[data-current="1"]')?.dataset.week ?? '',
+    w53Range: document.querySelector('.cal-jump-week .cal-weekpick-row[data-week="53"] .cal-weekpick-range')?.textContent ?? '',
+  }))
+  assert(wInfo.rows === 53 && wInfo.current === '51' && wInfo.w53Range.includes('2026-12-28') && wInfo.w53Range.includes('2027-01-03'), `ISO 周浮窗应含 53 周与跨年日期范围：${JSON.stringify(wInfo)}`)
+  await page.locator('.cal-jump-week .cal-weekpick-row[data-week="53"]').click()
+  await page.waitForTimeout(200)
+  const wCross = await cardState()
+  assert(
+    wCross.selected === '2027-01-03' && wCross.heading === '1月3日' && wCross.chips.join('|') === '2027|Q1|1月|第 53 周',
+    `选跨年 ISO 周 W53 应同步为 2027-01-03（年2027、第53周）：${JSON.stringify(wCross)}`,
+  )
+
+  // 反向跨年周：切回 2026-01-05（周一）→ 选 2026 W01（2025-12-29–2026-01-04）→ 落到 2025-12-29（日期年份 2025 + 第 1 周）
+  await page.locator('#dock-left .cal-title').click()
+  await page.waitForSelector('.cal-jump-date', { timeout: 3000 })
+  await page.locator('.cal-jump-date .cal-jump-month').click()
+  await page.waitForTimeout(100)
+  await page.locator('.cal-jump-date .cal-nav').first().click()
+  await page.waitForTimeout(100)
+  await page.locator('.cal-jump-date .datepick-unit[data-date="2026-01-01"]').click()
+  await page.waitForTimeout(100)
+  await page.locator('.cal-jump-date .cal-cell[data-date="2026-01-05"]').click()
+  await page.waitForTimeout(150)
+  await page.locator('#dock-left .cal-chip-week').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-week', { timeout: 3000 })
+  await page.locator('.cal-jump-week .cal-weekpick-row[data-week="1"]').click()
+  await page.waitForTimeout(180)
+  const wBackCross = await cardState()
+  assert(
+    wBackCross.selected === '2025-12-29' && wBackCross.heading === '12月29日' && wBackCross.chips.join('|') === '2025|Q4|12月|第 1 周',
+    `选跨年 ISO 周 2026 W01 应同步为 2025-12-29（日期年份 2025 + 第 1 周）：${JSON.stringify(wBackCross)}`,
+  )
+
+  // 月份月末夹日：2026-01-31 点月份切 2 月 → 夹到 2026-02-28
+  await page.locator('#dock-left .cal-title').click()
+  await page.waitForSelector('.cal-jump-date', { timeout: 3000 })
+  await page.locator('.cal-jump-date .cal-jump-month').click()
+  await page.waitForTimeout(100)
+  await page.locator('.cal-jump-date .cal-nav').last().click()
+  await page.waitForTimeout(100)
+  await page.locator('.cal-jump-date .datepick-unit[data-date="2026-01-01"]').click()
+  await page.waitForTimeout(100)
+  await page.locator('.cal-jump-date .cal-cell[data-date="2026-01-31"]').click()
+  await page.waitForTimeout(150)
+  await page.locator('#dock-left .cal-chip-month').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-month', { timeout: 3000 })
+  await page.locator('.cal-jump-month .datepick-unit[data-date="2026-02-01"]').click()
+  await page.waitForTimeout(180)
+  const mClamped = await cardState()
+  assert(
+    mClamped.selected === '2026-02-28' && mClamped.heading === '2月28日',
+    `月末 2026-01-31 切 2 月应夹日到 2026-02-28：${JSON.stringify(mClamped)}`,
+  )
+
+  // ④f 键盘导航（方向键移动 + Enter 确认 / Esc 取消焦点返回）与外点关闭
+  await page.locator('#dock-left .cal-chip-year').focus()
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-year', { timeout: 3000 })
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const keyPicked = await cardState()
+  const keyFocusBack = await page.evaluate(() => document.activeElement === document.querySelector('#dock-left .cal-chip-year'))
+  assert(keyPicked.selected === '2027-02-28' && keyFocusBack, `键盘方向键+Enter 应选定 2027-02-28 并归还焦点：${JSON.stringify({ keyPicked, keyFocusBack })}`)
+
+  await page.locator('#dock-left .cal-chip-year').focus()
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-year', { timeout: 3000 })
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  const escClosed = await page.evaluate(() => ({
+    popovers: document.querySelectorAll('.popover.datepick-pop').length,
+    focusReturned: document.activeElement === document.querySelector('#dock-left .cal-chip-year'),
+  }))
+  assert(escClosed.popovers === 0 && escClosed.focusReturned, `Esc 应关浮窗并将焦点还回触发按钮：${JSON.stringify(escClosed)}`)
+
+  await page.locator('#dock-left .cal-chip-quarter').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-quarter', { timeout: 3000 })
+  await page.mouse.click(720, 450)
+  await page.waitForTimeout(150)
+  assert((await page.locator('.popover.datepick-pop').count()) === 0, '外点应关闭日历浮窗')
+
+  // 用顶部大日期「今天」一键回到今天
+  await page.locator('#dock-left .cal-title').click()
+  await page.waitForSelector('.cal-jump-date .cal-jump-today', { timeout: 3000 })
+  await page.locator('.cal-jump-date .cal-jump-today').click()
+  await page.waitForTimeout(180)
+  assert((await cardState()).selected === before.today[0], '统一日期跳转「今天」应回到今天')
+
+  // 窄面板（800px 视口 ⇒ 两槽锁 180）：五入口与三颗导航仍可见、不溢出、不互相压住，浮窗避边不越界
   await page.setViewportSize({ width: 800, height: 900 })
   await page.waitForTimeout(250)
+  await page.locator('#dock-left .cal-chip-week').click()
+  await page.waitForSelector('.popover.datepick-pop .cal-jump-week', { timeout: 3000 })
+  const narrowPop = await page.evaluate(() => {
+    const pop = document.querySelector('.popover.datepick-pop')
+    const r = pop?.getBoundingClientRect()
+    return r
+      ? {
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+          vw: window.innerWidth,
+          vh: window.innerHeight,
+          overflow: pop.scrollWidth > pop.clientWidth + 1,
+        }
+      : null
+  })
+  assert(
+    narrowPop && narrowPop.left >= 7.5 && narrowPop.right <= narrowPop.vw - 7.5 && narrowPop.top >= 7.5 && narrowPop.bottom <= narrowPop.vh - 7.5 && !narrowPop.overflow,
+    `窄屏下周浮窗应避边不越界且不横向溢出：${JSON.stringify(narrowPop)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
   const narrow = await page.evaluate(() => {
     const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
     const head = card.querySelector('.cal-head-card')

@@ -975,7 +975,7 @@ button.ghost.wide {
 .cal {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-3);
   min-width: 0;
   container-type: inline-size;
 }
@@ -984,9 +984,9 @@ button.ghost.wide {
   align-items: center;
   gap: var(--ui-gap-2);
   min-width: 0;
-  padding: 0 var(--ui-gap-1);
+  padding: 0;
 }
-/* 卡头：大字日期 ＋ 今天／翻月；信息格另起一行（窄栏折行而不挤掉导航） */
+/* 卡头：大字日期 ＋ 今天／翻月；年季月周四枚入口另起一行（无底框，靠字号与间距分层） */
 .cal-card-head {
   display: flex;
   flex-direction: column;
@@ -997,12 +997,29 @@ button.ghost.wide {
   flex-wrap: wrap;
 }
 .cal-title {
-  flex: 1 1 auto;
-  font-size: var(--ui-fs-xl);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--ui-fs-lg);
   font-weight: var(--ui-fw-medium);
   line-height: var(--ui-lh-tight);
   color: var(--ui-text);
   font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.cal-title:hover {
+  background: var(--ui-bg-hover);
+}
+.cal-title[data-open='1'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.cal-title:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
 }
 .cal-actions {
   display: flex;
@@ -1015,7 +1032,7 @@ button.ghost.wide {
   height: 24px;
   padding: 0 var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
-  color: var(--ui-text-tertiary);
+  color: var(--ui-text-secondary);
   font: inherit;
   font-size: var(--ui-fs-xs);
   white-space: nowrap;
@@ -1033,36 +1050,43 @@ button.ghost.wide {
 .cal-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ui-gap-2);
+  align-items: center;
+  gap: var(--ui-gap-1);
   min-width: 0;
-  padding: 0 var(--ui-gap-1);
+  padding: 0;
 }
 .cal-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: 22px;
-  padding: 0 var(--ui-gap-3);
+  padding: 0 var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-sunken);
+  background: transparent;
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  cursor: pointer;
+}
+.cal-chip:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.cal-chip[data-open='1'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
+}
+.cal-chip:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
 }
 /* 月份信息格复用 .cal-label 的跳转语义，但尺寸回到信息格（.cal-label 给选择器是整行标签） */
 .cal-chip.cal-label {
   flex: 0 0 auto;
   width: auto;
   text-align: center;
-}
-.cal-chip.cal-label:hover {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
-}
-.cal-chip.cal-label:focus-visible {
-  outline: 2px solid var(--ui-accent);
-  outline-offset: -2px;
 }
 .cal-label {
   flex: 1;
@@ -1079,23 +1103,37 @@ button.ghost.wide {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 年月快跳头部：年份本身是开关（点开十年格），数字旁给一枚小箭头提示还有下一层 */
-.cal-jump-year {
+/* 浮窗头部开关：年/月按钮自带小箭头提示可下钻切换 */
+.cal-jump-switchers {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-1);
+}
+.cal-jump-year,
+.cal-jump-month {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--ui-gap-1);
+  flex: 0 1 auto;
+  width: auto;
   min-height: 24px;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
   border: 0;
   background: transparent;
   font: inherit;
   font-size: var(--ui-fs-xs);
-  color: var(--ui-text-secondary);
+  font-weight: var(--ui-fw-medium);
+  color: var(--ui-text);
   cursor: pointer;
 }
 .cal-jump-caret {
   display: inline-flex;
   align-items: center;
+  color: var(--ui-text-tertiary);
 }
 .cal-nav {
   flex: 0 0 auto;
@@ -1104,7 +1142,7 @@ button.ghost.wide {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   align-items: center;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-2) var(--ui-gap-1);
   container-type: inline-size;
 }
 .cal-grid[data-weeknums='1'] {
@@ -1119,6 +1157,7 @@ button.ghost.wide {
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
   line-height: 1.6;
+  padding-bottom: var(--ui-gap-1);
 }
 /*
  * 每格竖向领地：日期一条、可选农历/节日一条、底部点带一条。
@@ -1137,7 +1176,7 @@ button.ghost.wide {
   padding: 0 var(--ui-gap-2) calc(var(--ui-gap-2) + var(--ui-gap-1));
   border-radius: var(--ui-radius-sm);
   font-size: var(--ui-fs-xs);
-  color: var(--ui-text-secondary);
+  color: var(--ui-text);
   font-variant-numeric: tabular-nums;
 }
 .cal-day {
@@ -1221,11 +1260,13 @@ button.ghost.wide {
   justify-content: center;
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
+  opacity: var(--ui-soft);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 .cal-weeknum-head {
   line-height: 1.6;
+  padding-bottom: var(--ui-gap-1);
 }
 .cal-fit-sentinel,
 .cal-fit-measure {
@@ -1241,13 +1282,14 @@ button.ghost.wide {
 .cal-fit-measure {
   display: inline-block;
 }
-/* 窄面板（侧槽下限 180 附近）：收间距与字号，导航三颗仍在一行并保留全部入口 */
+/* 窄面板（侧槽下限 180 附近）：收间距与字号，导航与五个跳转入口仍保留且不溢出 */
 @container (max-width: 205px) {
   .cal-head {
     gap: var(--ui-gap-1);
   }
   .cal-title {
     font-size: var(--ui-fs-sm);
+    padding: var(--ui-gap-1);
   }
   .cal-actions {
     gap: 0;
@@ -1261,11 +1303,11 @@ button.ghost.wide {
   }
   .cal-chip {
     min-height: 20px;
-    padding: 0 var(--ui-gap-2);
+    padding: 0 var(--ui-gap-1);
     font-size: var(--ui-fs-2xs);
   }
   .cal-grid {
-    gap: 1px;
+    gap: var(--ui-gap-1) 1px;
   }
   .cal-cell {
     font-size: var(--ui-fs-2xs);
@@ -1277,7 +1319,7 @@ button.ghost.wide {
   justify-content: flex-start;
   margin-top: var(--ui-gap-2);
   padding-top: var(--ui-gap-2);
-  border-top: 1px solid var(--ui-border);
+  border-top: 1px solid var(--ui-border-subtle);
 }
 .datepick-today {
   font-size: var(--ui-fs-xs);
@@ -1290,16 +1332,17 @@ button.ghost.wide {
   background: var(--ui-accent-soft);
 }
 /*
- * 日期选择弹窗收紧：一屏一个任务面，宽到能滚月网格就行，多一分都是闲置。
+ * 日期选择弹窗收紧：一屏一个任务面，宽到能滚月网格就行，窄视口下贴边夹紧不横溢。
  * 粒度段四格均分（尺度本身是决定，状态走 accent——与选项面板同一副形状）。
  */
-.datepick { width: 12.5rem; }
+.datepick { width: min(13rem, calc(100vw - 32px)); }
+.cal-jump-week { width: min(15rem, calc(100vw - 32px)); }
 /*
  * 快跳弹窗外壳对齐日历卡：卡身是「 raised 底 + 小圆角 + 低影 + body 内边距 8/12」，
  * 弹窗默认壳（240px 最小宽 + 一圈 12px padding）套在同一张月网格上会显得另一副面孔。
- * 这里只收外壳三项（最小宽/内边距），底色圆角仍归 .popover 与卡同一族 token。
+ * 这里只收外壳三项（最小宽/内边距/窄屏上限），底色圆角仍归 .popover 与卡同一族 token。
  */
-.popover.datepick-pop { min-width: 0; padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3); }
+.popover.datepick-pop { min-width: 0; max-width: calc(100vw - 16px); padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3); }
 /* 弹窗内素按钮的边框复位在 overlays.css（紧挨通用规则写，级联顺序才站得住） */
 .datepick .vopt-seg-btn { flex: 1; }
 .datepick-sub { display: flex; flex-direction: column; gap: var(--ui-gap-2); }
@@ -1307,6 +1350,14 @@ button.ghost.wide {
 .datepick-units-years { grid-template-columns: repeat(5, 1fr); }
 /* 月/年格：借 .cal-cell 的格型（hover/焦点同一套），只去掉日格的标记带预留（这里没有点要放） */
 .datepick-unit { aspect-ratio: auto; padding-bottom: 0; min-height: 1.75rem; }
+.cal-pick-quarters { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--ui-gap-2); }
+.cal-pick-quarter { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--ui-gap-1); padding: var(--ui-gap-3) var(--ui-gap-2); min-height: auto; aspect-ratio: auto; border-radius: var(--ui-radius-sm); }
+.cal-pick-quarter-code { font-size: var(--ui-fs-sm); font-weight: var(--ui-fw-medium); }
+.cal-pick-quarter-range { font-size: var(--ui-fs-2xs); color: var(--ui-text-tertiary); }
+.cal-pick-weeks { display: flex; flex-direction: column; gap: var(--ui-gap-1); max-height: 240px; overflow-y: auto; overscroll-behavior: contain; }
+.cal-weekpick-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-gap-3); width: 100%; min-height: var(--ui-row-h); padding: var(--ui-gap-1) var(--ui-gap-2); border-radius: var(--ui-radius-sm); font-size: var(--ui-fs-xs); font-variant-numeric: tabular-nums; color: var(--ui-text); text-align: left; cursor: pointer; }
+.cal-weekpick-num { font-weight: var(--ui-fw-medium); white-space: nowrap; }
+.cal-weekpick-range { font-size: var(--ui-fs-2xs); color: var(--ui-text-tertiary); white-space: nowrap; }
 /* 当前锚月/年的高亮在 overlays.css 的复位块里（权重压过通用规则的 background:none，见彼处注释） */
 /*
  * 周选择行（月网格 pickWeek）：一整周一颗按钮占满七列，hover 整行 accent-soft
