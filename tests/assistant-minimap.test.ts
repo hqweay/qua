@@ -341,7 +341,7 @@ test('minimap 静态契约：零 DOM 纯逻辑、token/动效/reduced-motion、�
   const wheel = read('src/ui/overlay/assistant-minimap-wheel.ts')
   assert.match(wheel, /MOUSE_WHEEL_SCROLL_MS = 150/, '离散滚轮 150ms glide')
   assert.match(wheel, /prefers-reduced-motion: reduce/, '减少动态效果时瞬时滚动')
-  assert.match(wheel, /event\.defaultPrevented \|\| event\.ctrlKey \|\| event\.deltaY === 0 \|\| isHorizontalWheel\(event\)/, '滚轮前置条件与 T3 一致')
+  assert.match(wheel, /event\.defaultPrevented \|\| event\.ctrlKey \|\| event\.deltaY === 0 \|\| isHorizontalWheel\(event\)/, '滚轮前置条件：已处理/ctrl/无位移/横向不接管')
 
   for (const key of ['label', 'jumpTo', 'userMessage', 'previous', 'next']) {
     assert(zh.includes(`'ui.ai.minimap.${key}'`), `中文字典包含 ui.ai.minimap.${key}`)

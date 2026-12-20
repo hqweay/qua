@@ -1,5 +1,5 @@
 /**
- * 助手刻度区的滚轮转发（移植自 T3 timelineMinimapWheel）：精确滚轮/减少动态效果直接滚，
+ * 助手刻度区的滚轮转发：精确滚轮/减少动态效果直接滚，
  * 离散滚轮用 150ms 三次缓出 glide；指针按下或按键立即中断。
  */
 const MOUSE_WHEEL_SCROLL_MS = 150

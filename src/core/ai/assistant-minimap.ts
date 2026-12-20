@@ -9,7 +9,7 @@ export const ASSISTANT_MINIMAP_MARK_SPACING = 5
 export const ASSISTANT_MINIMAP_ITEM_SPACING = 8
 export const ASSISTANT_MINIMAP_PREVIEW_INSET = 8
 export const ASSISTANT_MINIMAP_PREVIEW_MAX_WIDTH = 320
-/** 刻度区距预览卡左缘的水平间隔（与 T3 minimap 的 left-8 一致） */
+/** 预览卡与刻度命中条左缘的水平间隔 */
 export const ASSISTANT_MINIMAP_PREVIEW_GAP = 32
 export const ASSISTANT_MINIMAP_PERSISTENT_GUTTER = 48
 const ASSISTANT_MINIMAP_HIT_STRIP_LEFT = 32
@@ -78,7 +78,7 @@ export function resolveAssistantMinimapNaturalHeight(itemCount: number): number 
   return Math.max(1, (Math.max(0, Math.floor(itemCount)) - 1) * ASSISTANT_MINIMAP_ITEM_SPACING)
 }
 
-/** 侧沟够宽时常驻显示刻度；窄侧沟只在悬停/聚焦时显示（同 T3）。 */
+/** 侧沟够宽时常驻显示刻度；窄侧沟只在悬停/聚焦时显示。 */
 export function resolveAssistantMinimapHasPersistentGutter(sideGutter: number): boolean {
   return Number.isFinite(sideGutter) && sideGutter >= ASSISTANT_MINIMAP_PERSISTENT_GUTTER
 }

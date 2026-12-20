@@ -1032,7 +1032,7 @@ export class BatchCard {
     if (this.minimap.style.bottom !== bottomCss) this.minimap.style.bottom = bottomCss
   }
 
-  /** 左侧沟宽决定刻度常驻还是悬停显示，命中条与预览起点同源（T3 hitStrip）。 */
+  /** 左侧沟宽决定刻度常驻还是悬停显示，命中条与预览起点同源。 */
   private syncMinimapSideGutter(): void {
     const chatRect = this.chatWrap.getBoundingClientRect()
     const bodyRect = this.body.getBoundingClientRect()
