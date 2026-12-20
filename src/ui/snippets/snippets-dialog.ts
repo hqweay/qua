@@ -68,7 +68,7 @@ export class SnippetsDialog {
     more.dataset.snippetsMore = ''
     more.dataset.tip = t('ui.snippets.moreTitle')
     more.setAttribute('aria-label', t('ui.snippets.moreTitle'))
-    renderIcon(more, 'lucide:ellipsis', 'ellipsis', 'sm')
+    renderIcon(more, 'lucide:ellipsis', 'ellipsis', 'md')
     more.addEventListener('click', () => this.deps.manager.openMore(more))
     const close = document.createElement('button')
     close.type = 'button'
@@ -76,7 +76,7 @@ export class SnippetsDialog {
     close.dataset.snippetsDialogClose = ''
     close.dataset.tip = t('ui.snippets.closeDialog')
     close.setAttribute('aria-label', t('ui.snippets.closeDialog'))
-    renderIcon(close, 'lucide:x', 'x', 'sm')
+    renderIcon(close, 'lucide:x', 'x', 'md')
     close.addEventListener('click', () => void this.requestClose())
     actions.append(more, close)
     head.append(title, actions)

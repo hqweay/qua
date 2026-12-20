@@ -105,7 +105,10 @@ export class SnippetsPopover {
     })
     master.append(this.masterSwitch)
 
-    actions.append(this.searchBtn, settingsBtn, refreshBtn, groupBtn, plus, master)
+    const tools = document.createElement('div')
+    tools.className = 'snippets-pop-tools'
+    tools.append(this.searchBtn, settingsBtn, refreshBtn, groupBtn)
+    actions.append(tools, plus, master)
     head.append(tabs, actions)
 
     this.searchRow = document.createElement('div')
@@ -165,7 +168,7 @@ export class SnippetsPopover {
   private typeTab(type: SnippetType): HTMLButtonElement {
     const b = document.createElement('button')
     b.type = 'button'
-    b.className = 'ui-btn snippets-pop-tab'
+    b.className = 'ui-btn snippets-tab snippets-pop-tab'
     b.dataset.snippetsType = type
     const label = document.createElement('span')
     label.textContent = type.toUpperCase()
@@ -184,11 +187,11 @@ export class SnippetsPopover {
   private iconButton(icon: string, fallback: Parameters<typeof renderIcon>[2], tip: string, data: string): HTMLButtonElement {
     const b = document.createElement('button')
     b.type = 'button'
-    b.className = 'snippets-icon-btn'
+    b.className = 'ui-btn snippets-icon-btn'
     b.dataset[data] = ''
     b.dataset.tip = tip
     b.setAttribute('aria-label', tip)
-    renderIcon(b, `lucide:${icon}`, fallback, 'sm')
+    renderIcon(b, `lucide:${icon}`, fallback, 'md')
     return b
   }
 
@@ -198,6 +201,7 @@ export class SnippetsPopover {
       const tab = this.typeTabs[type]
       const count = snap.snippets.filter((s) => s.type === type).length
       this.countEls[type].textContent = String(count)
+      this.countEls[type].classList.toggle('is-zero', count === 0)
       tab.classList.toggle('snippets-tab--on', this.ui.activeType === type)
       tab.setAttribute('aria-pressed', String(this.ui.activeType === type))
     }
@@ -283,7 +287,7 @@ export class SnippetsPopover {
     header.tabIndex = 0
     const toggle = document.createElement('button')
     toggle.type = 'button'
-    toggle.className = 'snippets-group-toggle'
+    toggle.className = 'ui-btn snippets-group-toggle'
     toggle.dataset.snippetsGroupToggle = ''
     toggle.textContent = collapsed ? '▸' : '▾'
     toggle.setAttribute('aria-label', t(collapsed ? 'ui.snippets.expandGroup' : 'ui.snippets.collapseGroup'))
@@ -314,7 +318,7 @@ export class SnippetsPopover {
 
     const title = document.createElement('button')
     title.type = 'button'
-    title.className = 'snippets-item-title ui-ellipsis'
+    title.className = 'ui-btn snippets-item-title ui-ellipsis'
     title.dataset.snippetsEdit = ''
     title.tabIndex = 0
     title.textContent = snippetTitle(item) || t('ui.snippets.untitled')

@@ -107,12 +107,14 @@ const cmTheme = EditorView.theme({
     lineHeight: 'var(--ui-lh-tight)',
     overflow: 'auto',
   },
-  '.cm-content': { padding: 'var(--ui-gap-3) 0' },
+  '.cm-content': { padding: 'var(--ui-gap-4) var(--ui-gap-5)' },
   '.cm-gutters': {
     backgroundColor: 'var(--ui-surface)',
     backgroundImage: 'linear-gradient(var(--ui-code-bg), var(--ui-code-bg))',
     color: 'var(--ui-text-tertiary)',
+    paddingInlineStart: 'var(--ui-gap-2)',
   },
+  '.cm-lineNumbers .cm-gutterElement': { padding: '0 var(--ui-gap-3) 0 var(--ui-gap-3)' },
   '.cm-activeLine': { backgroundColor: 'var(--ui-code-bg)' },
   '.cm-activeLineGutter': { backgroundColor: 'var(--ui-code-bg)' },
   '.cm-cursor': { borderLeftColor: 'var(--ui-accent)' },
@@ -135,7 +137,7 @@ function iconButton(icon: string, fallback: Parameters<typeof renderIcon>[2], ti
   b.dataset[data] = ''
   b.dataset.tip = tip
   b.setAttribute('aria-label', tip)
-  renderIcon(b, `lucide:${icon}`, fallback, 'sm')
+  renderIcon(b, `lucide:${icon}`, fallback, 'md')
   return b
 }
 
@@ -149,11 +151,13 @@ export class SnippetsManager {
   private readonly listEl: HTMLElement
   private readonly editorEl: HTMLElement
   private readonly typeTabs: Record<SnippetType, HTMLButtonElement>
+  private readonly countEls: Record<SnippetType, HTMLElement>
   private readonly typeToggle: HTMLInputElement
   private readonly typeToggleLabel: HTMLElement
   private readonly searchInput: HTMLInputElement
   private readonly newBtn: HTMLButtonElement
   private readonly groupAddBtn: HTMLButtonElement
+  private readonly listHead: HTMLElement
   private readonly sortBtn: HTMLButtonElement
   private readonly listCount: HTMLElement
   private readonly importInput: HTMLInputElement
@@ -211,6 +215,10 @@ export class SnippetsManager {
     const tabs = document.createElement('div')
     tabs.className = 'snippets-tabs'
     this.typeTabs = { css: this.typeTab('css'), js: this.typeTab('js') }
+    this.countEls = {
+      css: this.typeTabs.css.querySelector<HTMLElement>('.snippets-count')!,
+      js: this.typeTabs.js.querySelector<HTMLElement>('.snippets-count')!,
+    }
     tabs.append(this.typeTabs.css, this.typeTabs.js)
     this.typeToggleLabel = document.createElement('label')
     this.typeToggleLabel.className = 'settings-toggle snippets-type-toggle'
@@ -246,6 +254,7 @@ export class SnippetsManager {
 
     const listHead = document.createElement('div')
     listHead.className = 'snippets-list-head'
+    this.listHead = listHead
     this.listCount = document.createElement('span')
     this.listCount.className = 'snippets-list-count'
     this.sortBtn = iconButton('arrow-up-down', 'arrow-up-down', t('ui.snippets.sortLabel'), 'snippetsSortMenu')
@@ -340,7 +349,11 @@ export class SnippetsManager {
     b.type = 'button'
     b.className = 'ui-btn snippets-tab'
     b.dataset.snippetsType = type
-    b.textContent = type.toUpperCase()
+    const label = document.createElement('span')
+    label.textContent = type.toUpperCase()
+    const count = document.createElement('span')
+    count.className = 'snippets-count'
+    b.append(label, count)
     b.addEventListener('click', () => void this.switchType(type))
     return b
   }
@@ -375,7 +388,8 @@ export class SnippetsManager {
     for (const type of ['css', 'js'] as const) {
       const tab = this.typeTabs[type]
       const count = snap.snippets.filter((s) => s.type === type).length
-      tab.textContent = t(type === 'css' ? 'ui.snippets.tabCss' : 'ui.snippets.tabJs', { count: String(count) })
+      this.countEls[type].textContent = String(count)
+      this.countEls[type].classList.toggle('is-zero', count === 0)
       tab.classList.toggle('snippets-tab--on', this.activeType === type)
       tab.setAttribute('aria-pressed', String(this.activeType === type))
     }
@@ -410,14 +424,17 @@ export class SnippetsManager {
       q === '' || s.name.toLowerCase().includes(q) || s.content.toLowerCase().includes(q)
     const toView = (s: Snippet): SnippetView | undefined => views.get(s.id)
     const totalOfType = snap.snippets.filter((s) => s.type === this.activeType).length
-    this.listCount.textContent = t('ui.snippets.listCount', {
-      shown: String(snap.snippets.filter((s) => s.type === this.activeType).length),
-    })
-    this.listCount.dataset.tip = t('ui.snippets.sortLabel') + '：' + t(SORT_LABEL[snap.sort])
+    const sortTip = t('ui.snippets.sortLabel') + '：' + t(SORT_LABEL[snap.sort])
+    let visibleCount = 0
     this.listEl.replaceChildren()
 
     if (!hasGroups) {
       const items = (sections[0]?.items ?? []).map(toView).filter((v): v is SnippetView => Boolean(v)).filter(matches)
+      visibleCount = items.length
+      this.listHead.hidden = visibleCount === 0
+      this.listCount.textContent = t('ui.snippets.listCount', { shown: String(visibleCount) })
+      this.listCount.dataset.tip = sortTip
+      this.sortBtn.dataset.tip = sortTip
       if (items.length === 0) {
         this.listEl.append(this.emptyLine(totalOfType))
         return
@@ -426,21 +443,24 @@ export class SnippetsManager {
       return
     }
 
-    let rendered = 0
     for (const section of sections) {
       const group = section.group
       const items = section.items.map(toView).filter((v): v is SnippetView => Boolean(v)).filter(matches)
       if (q !== '' && items.length === 0) continue
+      visibleCount += items.length
       const collapsed = snap.collapsed[snippetCollapsedKey(this.activeType, group?.id ?? null)] === true
       this.listEl.append(this.groupHeader(group, items.length, collapsed))
       if (!collapsed) {
         for (const item of items) {
           this.listEl.append(this.listRow(item, group?.id ?? null))
-          rendered++
         }
       }
     }
-    if (rendered === 0 && q !== '' && !this.listEl.querySelector('.snippets-group-header')) {
+    this.listHead.hidden = visibleCount === 0
+    this.listCount.textContent = t('ui.snippets.listCount', { shown: String(visibleCount) })
+    this.listCount.dataset.tip = sortTip
+    this.sortBtn.dataset.tip = sortTip
+    if (visibleCount === 0 && (q !== '' || totalOfType === 0)) {
       this.listEl.append(this.emptyLine(totalOfType))
     }
   }
@@ -948,7 +968,13 @@ export class SnippetsManager {
       const text = document.createElement('p')
       text.className = 'settings-hint'
       text.textContent = t('ui.snippets.editorEmpty')
-      empty.append(ico, text)
+      const add = document.createElement('button')
+      add.type = 'button'
+      add.className = 'ui-btn snippets-empty-action'
+      add.dataset.snippetsEmptyNew = ''
+      add.textContent = t(this.activeType === 'css' ? 'ui.snippets.newCss' : 'ui.snippets.newJs')
+      add.addEventListener('click', () => void this.openEditor(null))
+      empty.append(ico, text, add)
       this.editorEl.append(empty)
       return
     }

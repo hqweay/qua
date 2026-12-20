@@ -824,3 +824,482 @@
     padding: var(--ui-gap-3);
   }
 }
+
+/* ---------------------------------------------------------- 视觉精修：统一的按钮、计数、空态与确认框 */
+.ui-btn.snippets-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--ui-btn-h) + var(--ui-gap-2));
+  height: calc(var(--ui-btn-h) + var(--ui-gap-2));
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  box-shadow: none;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+.ui-btn.snippets-icon-btn svg {
+  display: block;
+  margin: 0;
+  flex: 0 0 auto;
+}
+.ui-btn.snippets-icon-btn:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.ui-btn.snippets-icon-btn:active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.ui-btn.snippets-icon-btn:focus-visible {
+  outline: var(--ui-gap-1) solid var(--ui-accent);
+  outline-offset: var(--ui-gap-1);
+}
+.ui-btn.snippets-icon-btn.snippets-icon-btn--on {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.snippets-edit-head .snippets-icon-btn.snippets-danger {
+  color: var(--ui-text-tertiary);
+}
+.snippets-edit-head .snippets-icon-btn.snippets-danger:hover {
+  color: var(--ui-danger);
+  background: var(--ui-bg-hover);
+}
+
+/* 共享类型分段 + 计数徽标 */
+.snippets-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  padding: var(--ui-gap-1);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+  box-sizing: border-box;
+}
+.snippets-tab,
+.snippets-pop-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-2);
+  height: calc(var(--ui-btn-h) + var(--ui-gap-2));
+  padding: 0 var(--ui-gap-4);
+  border: 0;
+  border-radius: var(--ui-radius-pill);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: 1;
+  box-shadow: none;
+  white-space: nowrap;
+}
+.snippets-tab:hover,
+.snippets-pop-tab:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.snippets-tab.snippets-tab--on,
+.snippets-pop-tab.snippets-tab--on {
+  background: var(--ui-surface-raised);
+  border-color: transparent;
+  color: var(--ui-accent);
+  box-shadow: var(--ui-shadow-pop);
+}
+.snippets-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(var(--ui-gap-5) + var(--ui-gap-1));
+  height: calc(var(--ui-gap-5) + var(--ui-gap-1));
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-pill);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+}
+.snippets-tab.snippets-tab--on .snippets-count,
+.snippets-pop-tab.snippets-tab--on .snippets-count {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.snippets-tab:not(.snippets-tab--on) .snippets-count,
+.snippets-pop-tab:not(.snippets-tab--on) .snippets-count {
+  background: transparent;
+  color: var(--ui-text-tertiary);
+}
+.snippets-tab:not(.snippets-tab--on) .snippets-count.is-zero,
+.snippets-pop-tab:not(.snippets-tab--on) .snippets-count.is-zero,
+.snippets-tab.snippets-tab--on .snippets-count.is-zero,
+.snippets-pop-tab.snippets-tab--on .snippets-count.is-zero {
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  opacity: 0.6;
+}
+
+/* 浮窗头部与操作分组 */
+.popover:has(> .snippets-popover) {
+  padding: var(--ui-gap-4) calc(var(--ui-gap-4) + var(--ui-gap-1));
+}
+.snippets-popover {
+  gap: var(--ui-gap-3);
+}
+.snippets-pop-head {
+  flex-wrap: wrap;
+  gap: var(--ui-gap-3);
+}
+.snippets-pop-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-3);
+  margin-inline-start: auto;
+  flex: 0 1 auto;
+}
+.snippets-pop-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 0 0 auto;
+}
+.snippets-pop-actions > .snippets-icon-btn[data-snippets-new] {
+  margin-inline-start: var(--ui-gap-2);
+}
+.snippets-pop-master {
+  margin-inline-start: var(--ui-gap-2);
+  min-height: calc(var(--ui-btn-h) + var(--ui-gap-2));
+}
+.snippets-switch:focus-visible {
+  outline: var(--ui-gap-1) solid var(--ui-accent);
+  outline-offset: var(--ui-gap-1);
+}
+.snippets-pop-list .snippets-empty-list,
+.snippets-list .snippets-empty-list {
+  margin: 0;
+  padding: var(--ui-gap-6) var(--ui-gap-4);
+  text-align: center;
+  font-size: var(--ui-fs-xs);
+  line-height: 1.5;
+  color: var(--ui-text-tertiary);
+}
+
+/* 大编辑弹窗 */
+.snippets-edit-head {
+  gap: var(--ui-gap-4);
+}
+.snippets-edit-name {
+  height: calc(var(--ui-btn-h) + var(--ui-gap-3) + var(--ui-gap-1));
+  padding: 0 var(--ui-gap-4);
+  border-color: var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  font-size: var(--ui-fs-sm);
+  box-sizing: border-box;
+}
+.snippets-edit-head .snippets-badge {
+  height: calc(var(--ui-gap-5) + var(--ui-gap-2));
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--ui-fs-2xs);
+}
+.snippets-edit-switch {
+  min-height: calc(var(--ui-btn-h) + var(--ui-gap-2));
+}
+.snippets-edit-body {
+  margin-top: var(--ui-gap-4);
+}
+.snippets-edit-cm {
+  border-color: var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+}
+.snippets-edit-footer {
+  gap: var(--ui-gap-4);
+  margin-top: var(--ui-gap-4);
+}
+.snippets-edit-footer .snippets-dirty {
+  margin-inline-end: auto;
+}
+.snippets-edit-footer .ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(var(--ui-btn-h) + var(--ui-gap-3) + var(--ui-gap-1));
+  padding: 0 var(--ui-gap-5);
+  border: var(--ui-sep) solid transparent;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: 1;
+  box-sizing: border-box;
+  box-shadow: none;
+}
+.snippets-edit-footer .ui-btn:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.snippets-edit-footer [data-snippets-cancel] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-text-secondary);
+}
+.snippets-edit-footer [data-snippets-format] {
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-text-secondary);
+}
+.snippets-edit-footer .ui-btn.snippets-save {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-surface);
+}
+.snippets-edit-footer .ui-btn.snippets-save:hover {
+  background: var(--ui-accent);
+  color: var(--ui-surface);
+  opacity: 0.9;
+}
+.snippets-edit-footer .ui-btn.snippets-save:active {
+  opacity: 0.82;
+}
+.snippets-edit-footer .ui-btn:focus-visible {
+  outline: var(--ui-gap-1) solid var(--ui-accent);
+  outline-offset: var(--ui-gap-1);
+}
+
+/* 未保存：小点 + 弱文字 */
+.snippets-badge.snippets-dirty {
+  gap: var(--ui-gap-2);
+  padding: 0;
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  font-weight: var(--ui-fw-normal);
+}
+.snippets-badge.snippets-dirty::before {
+  content: '';
+  width: var(--ui-gap-3);
+  height: var(--ui-gap-3);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-warn);
+  flex: 0 0 auto;
+}
+.snippets-dirty[hidden] {
+  display: none;
+}
+
+/* 未保存确认框（仅限代码片段调用传入的 kind） */
+.confirm[data-kind='snippets-unsaved'] {
+  padding: calc(var(--ui-gap-5) + var(--ui-gap-2));
+  border-radius: var(--ui-radius-float);
+}
+.confirm[data-kind='snippets-unsaved'] .confirm-title {
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-fw-medium);
+  line-height: 1.35;
+  color: var(--ui-text);
+}
+.confirm[data-kind='snippets-unsaved'] .confirm-body {
+  margin-top: var(--ui-gap-4);
+  font-size: var(--ui-fs-xs);
+  line-height: 1.55;
+  color: var(--ui-text-secondary);
+}
+.confirm[data-kind='snippets-unsaved'] .confirm-actions {
+  gap: var(--ui-gap-4);
+  margin-top: calc(var(--ui-gap-5) + var(--ui-gap-2));
+}
+.confirm[data-kind='snippets-unsaved'] .confirm-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(var(--ui-btn-h) + var(--ui-gap-3) + var(--ui-gap-1));
+  padding: 0 var(--ui-gap-5);
+  border-radius: var(--ui-radius-md);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: 1;
+  box-sizing: border-box;
+  cursor: pointer;
+  box-shadow: none;
+}
+.confirm[data-kind='snippets-unsaved'] .confirm-actions .ghost {
+  border: var(--ui-sep) solid var(--ui-border);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text);
+}
+.confirm[data-kind='snippets-unsaved'] .confirm-actions .ghost:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.confirm[data-kind='snippets-unsaved'] .confirm-actions .confirm-ok {
+  border: var(--ui-sep) solid var(--ui-danger);
+  background: var(--ui-danger);
+  color: var(--ui-surface);
+}
+.confirm[data-kind='snippets-unsaved'] .confirm-actions .confirm-ok:hover {
+  background: var(--ui-danger);
+  color: var(--ui-surface);
+  opacity: 0.9;
+}
+.confirm[data-kind='snippets-unsaved'] .confirm-actions button:focus-visible {
+  outline: var(--ui-gap-1) solid var(--ui-accent);
+  outline-offset: var(--ui-gap-1);
+}
+
+/* 高级管理器：标题栏、侧栏与空态 */
+.snippets-dialog-head {
+  min-height: calc(var(--ui-gap-6) + var(--ui-gap-5) + var(--ui-gap-2));
+  padding: 0 var(--ui-gap-5);
+  gap: var(--ui-gap-4);
+  box-sizing: border-box;
+}
+.snippets-dialog-title {
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-fw-medium);
+}
+.snippets-dialog-actions {
+  gap: var(--ui-gap-2);
+}
+.snippets-sidebar {
+  gap: var(--ui-gap-4);
+  padding: var(--ui-gap-5);
+  background: var(--ui-surface);
+  border-right-color: var(--ui-border-subtle);
+}
+.snippets-side-head {
+  gap: var(--ui-gap-4);
+}
+.snippets-side-head .snippets-tabs {
+  align-self: flex-start;
+}
+.snippets-type-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  line-height: 1;
+  font-size: var(--ui-fs-xs);
+}
+.snippets-type-toggle input[type='checkbox'] {
+  margin: 0;
+  flex: 0 0 auto;
+}
+.snippets-search-row {
+  gap: var(--ui-gap-3);
+}
+.snippets-search {
+  height: calc(var(--ui-btn-h) + var(--ui-gap-2));
+  padding: 0 var(--ui-gap-4);
+  border-radius: var(--ui-radius-md);
+  font-size: var(--ui-fs-xs);
+  box-sizing: border-box;
+  min-width: 0;
+}
+.snippets-list-head {
+  gap: var(--ui-gap-2);
+}
+.snippets-list-head[hidden] {
+  display: none;
+}
+.snippets-list-count {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.snippets-main-empty {
+  gap: var(--ui-gap-4);
+  padding: var(--ui-gap-6) var(--ui-gap-5);
+}
+.snippets-main-empty .settings-hint {
+  margin: 0;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.snippets-empty-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(var(--ui-btn-h) + var(--ui-gap-3) + var(--ui-gap-1));
+  padding: 0 var(--ui-gap-5);
+  border: var(--ui-sep) solid transparent;
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: 1;
+  box-sizing: border-box;
+}
+.snippets-empty-action:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  border-color: var(--ui-accent);
+}
+.snippets-empty-action:focus-visible {
+  outline: var(--ui-gap-1) solid var(--ui-accent);
+  outline-offset: var(--ui-gap-1);
+}
+
+/* 窄屏：工具组另起一行，不裁切、不挤压 */
+@media (max-width: 520px) {
+  .snippets-pop-head {
+    align-items: flex-start;
+  }
+  .snippets-pop-actions {
+    width: 100%;
+    margin-inline-start: 0;
+    justify-content: flex-end;
+  }
+  .snippets-pop-actions > .snippets-icon-btn[data-snippets-new] {
+    margin-inline-start: 0;
+  }
+}
+
+/* 浮窗行标题与分组折叠键自己定形（避免落进 .popover 通用按钮的框与内距） */
+.snippets-pop-group .snippets-group-toggle {
+  width: calc(var(--ui-gap-4) + var(--ui-gap-2));
+  height: calc(var(--ui-gap-4) + var(--ui-gap-2));
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: 1;
+  box-shadow: none;
+  justify-content: center;
+}
+.snippets-pop-group .snippets-group-toggle:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.snippets-pop-row .snippets-item-title {
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-normal);
+  text-align: left;
+  justify-content: flex-start;
+}
+.snippets-pop-row .snippets-item-title:hover {
+  background: transparent;
+  color: var(--ui-text);
+}
+.snippets-pop-row .snippets-item-title:focus-visible {
+  outline: var(--ui-gap-1) solid var(--ui-accent);
+  outline-offset: var(--ui-gap-1);
+  border-radius: var(--ui-radius-sm);
+}

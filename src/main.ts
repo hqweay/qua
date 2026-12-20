@@ -4695,6 +4695,8 @@ const confirmSnippetsDiscard = (): Promise<boolean> =>
       confirmLabel: t('ui.snippets.discardChanges'),
       cancelLabel: t('ui.snippets.keepEditing'),
       danger: true,
+      kind: 'snippets-unsaved',
+      initialFocus: 'cancel',
       onConfirm: () => resolve(true),
       onCancel: () => resolve(false),
     })
@@ -4764,7 +4766,7 @@ function openSnippetsPopover(trigger?: HTMLElement | null): boolean {
     },
     el ? { el } : undefined,
     'below',
-    { width: 360, align: el ? 'left' : 'center' },
+    { width: 380, align: el ? 'left' : 'center' },
   )
   return true
 }
