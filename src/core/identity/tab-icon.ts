@@ -38,6 +38,14 @@ export interface TabIconContext {
   find?: FindBlock
 }
 
+/**
+ * 日记流页签的图标（视图级，不跟单日日记块走）。
+ *
+ * 日历留给「回到今日」与单日日记；日记流用带日格的日历——同一族图形，
+ * 但一眼能分出「一屏多天」与「回到今天」。
+ */
+export const FEED_TAB_ICON = 'lucide:calendar-days'
+
 /** 一级一名的标题图例（icon-catalog 的封闭集；超过 H6 封顶 H6） */
 const HEADING_ICONS = [
   'lucide:heading-1',

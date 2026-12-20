@@ -11,6 +11,7 @@ import {
   canWriteText,
   centerNavPlan,
   displayNameOf,
+  FEED_TAB_ICON,
   findInForest,
   findPath,
   hasLiveChildren,
@@ -306,7 +307,7 @@ export function setupPages(deps: PagesDeps) {
   const tabIcon = (tab: TabState): string => {
     if (tab.kind !== 'block') return surfaceIconOf(surfaceRefOf(tab)) ?? 'lucide:file'
     const b = kb.get(tab.activeId)
-    if (tab.feed) return b && isJournal(b) ? tabIconOf(b, { doc: tab.doc, find: tabFind }) : 'lucide:calendar'
+    if (tab.feed) return FEED_TAB_ICON
     if (!b) return 'lucide:file'
     return tabIconOf(b, { doc: tab.doc, find: tabFind })
   }

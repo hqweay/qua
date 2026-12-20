@@ -17,6 +17,7 @@ import {
   TASK_STATUS_TODO_ID,
   mkTagBlock,
   tabIconOf,
+  FEED_TAB_ICON,
   type Block,
   type Doc,
 } from '../src/core/index.ts'
@@ -159,4 +160,10 @@ test('tabIconOf：每个默认/级别图标名都在 icon-catalog（未知名会
     assert.ok(icon.startsWith('lucide:'), `默认图标应带 lucide: 前缀：${icon}`)
     assert.ok(Object.hasOwn(ICON_PATHS, icon.slice('lucide:'.length)), `icon-catalog 缺 ${icon}`)
   }
+})
+
+test('FEED_TAB_ICON：日记流页签用带日格的日历，与「回到今日」/单日日记的 calendar 区分开', () => {
+  assert.notEqual(FEED_TAB_ICON, 'lucide:calendar')
+  assert.ok(FEED_TAB_ICON.startsWith('lucide:'))
+  assert.ok(Object.hasOwn(ICON_PATHS, FEED_TAB_ICON.slice('lucide:'.length)))
 })
