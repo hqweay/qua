@@ -125,6 +125,8 @@ export interface ViewCardsDeps {
    * 卡片读态画了图标就接它——不给点了没反应的件。
    */
   pickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
+  /** 左键点取值图标：先走点击自动化，未命中再开取值菜单 */
+  clickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
   /** 这一屏的折态变了（抬头按钮的文案/可见性跟着翻） */
   onFoldChange?: () => void
   /** 块标普通点击＝聚焦/打开（与编辑器同一条命令） */
@@ -651,7 +653,7 @@ export class ViewCards {
       if (next.ok) this.deps.setValue(act.blockId, act.propId, next.value)
       return
     }
-    this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
+    this.deps.clickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
   }
 
   /** 拖拽落点判定读的是整片森林（卡片里的记录在真实树里有真实父子位） */

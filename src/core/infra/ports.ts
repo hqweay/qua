@@ -1477,6 +1477,11 @@ export interface App {
    * 非文本步骤的行为与 `runAutomation` 一致。
    */
   runAutomationAtCaret(automationId: string, targetId?: string): boolean
+  /**
+   * 左键点状态图标：有唯一启用的点击规则且命中就运行（true），否则返回 false
+   * 让调用方打开原来的取值菜单。
+   */
+  runAutomationOnClick(blockId: string, propId: string): boolean
   /** 显式目标集运行（多选）：逐块选分支、整批一步撤销；目标已按 selectedRootIds 去重父子 */
   runAutomationTargets(automationId: string, targetIds: readonly string[]): { ok: number; failed: number } | null
   /**

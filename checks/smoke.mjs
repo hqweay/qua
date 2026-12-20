@@ -61066,6 +61066,173 @@ await check('T571 分割线多缩放连续渲染：连续多行、不同纵坐�
   return `连续多条/空与有说明/悬停/深浅主题像素线宽与明暗零漂移：${evidence.join(' · ')}`
 })
 
+/**
+ * **T573 点击状态图标触发**：在真实编辑器里左键点状态图标必须走唯一规则（一次撤销），
+ * 命中时不开取值菜单；右键始终开完整菜单；规则停用后退回菜单（不是死按钮）。
+ */
+await check('T573 点击状态图标触发：左键运行唯一规则、右键开取值菜单、停用回退菜单', async () => {
+  const { ctx, page, errors } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const setup = await page.evaluate(() => {
+      const host = window.__qua.blocks().find((b) => b.roles.length === 0 && !b.tags?.length && b.text.trim().length > 1)
+      if (!host) return null
+      window.__qua.invoke('core.props/create-def', {
+        blockId: host.id,
+        label: '点击状态',
+        kind: 'select',
+        target: 'own',
+      })
+      const defId = window.__qua.propDefs().find((d) => d.label === '点击状态')?.id ?? ''
+      window.__qua.invoke('core.props/add-choice', { defId, label: '待办' })
+      window.__qua.invoke('core.props/add-choice', { defId, label: '完成' })
+      const row = window.__qua.fields(host.id).find((f) => f.propId === defId)
+      const todoId = row?.choices.find((c) => c.label === '待办')?.id ?? ''
+      const doneId = row?.choices.find((c) => c.label === '完成')?.id ?? ''
+      window.__qua.invoke('core.props/set-ui-position', { defId, position: 'block-left' })
+      window.__qua.invoke('core.props/set-value', { blockId: host.id, propId: defId, value: todoId })
+      const ruleId = '0'.repeat(26) + 'a57301'
+      window.__qua.forceForest((forest) => {
+        forest.push({
+          id: ruleId,
+          content: [{ t: 'text', v: '点状态切完成' }],
+          children: [],
+          created: 1,
+          modified: 1,
+          props: {
+            _automation: {
+              enabled: true,
+              triggers: [{ on: 'click', propId: defId }],
+              branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: defId, value: doneId } }] }],
+            },
+          },
+        })
+      })
+      return { hostId: host.id, defId, todoId, doneId, ruleId }
+    })
+    assert(setup && setup.defId && setup.todoId && setup.doneId, `前置：属性定义和两个选项应建好：${JSON.stringify(setup)}`)
+    await page.evaluate((id) => window.__qua.focusBlock(id), setup.hostId)
+    const markSel = `.blk[data-block-id="${setup.hostId}"] .prop-mark[data-prop-id="${setup.defId}"]`
+    await page.waitForSelector(markSel, { timeout: 3000 })
+    const mark = page.locator(markSel).first()
+
+    await mark.click()
+    await page.waitForTimeout(250)
+    const afterClick = await page.evaluate(({ hostId, defId }) => window.__qua.__editor.store.find(hostId)?.props?.[defId], setup)
+    assert(afterClick === setup.doneId, `左键应运行点击自动化并把值改成完成：${JSON.stringify(afterClick)}`)
+    assert((await page.locator('.layer .layer-item').count()) === 0, '左键命中自动化时不应打开取值菜单')
+
+    await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+    await page.waitForTimeout(200)
+    const afterUndo = await page.evaluate(({ hostId, defId }) => window.__qua.__editor.store.find(hostId)?.props?.[defId], setup)
+    assert(afterUndo === setup.todoId, `一次撤销应整条退回点击前：${JSON.stringify(afterUndo)}`)
+
+    await mark.click({ button: 'right' })
+    await page.waitForSelector('.layer .layer-item', { timeout: 2500 })
+    const menuText = (await page.locator('.layer').innerText()).replace(/\s+/g, ' ')
+    assert(menuText.includes('待办') && menuText.includes('完成'), `右键应打开完整取值菜单：${menuText}`)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(200)
+
+    await page.evaluate((id) => window.__qua.invoke('core.automation/toggle-enabled', { automationId: id, on: false }), setup.ruleId)
+    await page.waitForTimeout(250)
+    await mark.click()
+    await page.waitForSelector('.layer .layer-item', { timeout: 2500 })
+    assert((await page.locator('.layer .layer-item').count()) > 0, '规则停用后左键应退回原取值菜单')
+    await page.keyboard.press('Escape')
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    await ctx.close()
+    return '左键运行唯一规则一步撤销；右键开完整菜单；停用后回退取值菜单'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+/**
+ * **T574 自动化编辑器配置点击状态图标**：从触发菜单选属性、chip 上显示入口、
+ * 同一规则不能再加第二个点击触发；chip 菜单能换目标或移除。
+ */
+await check('T574 自动化编辑器：添加/查看/移除点击状态图标触发', async () => {
+  const { ctx, page, errors } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const setup = await page.evaluate(() => {
+      const host = window.__qua.blocks().find((b) => b.roles.length === 0 && !b.tags?.length && b.text.trim().length > 1)
+      if (!host) return null
+      window.__qua.invoke('core.props/create-def', {
+        blockId: host.id,
+        label: '自动化点击状态',
+        kind: 'select',
+        target: 'own',
+      })
+      const defId = window.__qua.propDefs().find((d) => d.label === '自动化点击状态')?.id ?? ''
+      window.__qua.invoke('core.props/add-choice', { defId, label: '甲' })
+      window.__qua.invoke('core.props/set-ui-position', { defId, position: 'block-left' })
+      const ruleId = '0'.repeat(26) + 'a57401'
+      window.__qua.forceForest((forest) => {
+        forest.push({
+          id: ruleId,
+          content: [{ t: 'text', v: '点击触发探针规则' }],
+          children: [],
+          created: 1,
+          modified: 1,
+          props: {
+            _automation: { enabled: true, triggers: ['manual'], branches: [{ steps: [] }] },
+          },
+        })
+      })
+      return { hostId: host.id, defId, ruleId }
+    })
+    assert(setup && setup.defId, `前置：属性定义与规则应建好：${JSON.stringify(setup)}`)
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), setup.ruleId)
+    await page.waitForTimeout(450)
+    const row = `#editor .blk[data-block-id="${setup.ruleId}"]`
+    await page.locator(`${row} .blk-auto-sec[data-sec="when"] .blk-auto-chip.is-edit`).click()
+    await page.waitForSelector('.layer .layer-item', { timeout: 2500 })
+    const addRows = await page.locator('.layer .layer-item').allInnerTexts()
+    assert(addRows.some((t) => t.includes('点击状态图标')), `加触发菜单应有点击状态图标：${JSON.stringify(addRows)}`)
+    await page.locator('.layer .layer-item', { hasText: '点击状态图标' }).click()
+    await page.waitForSelector('.layer .layer-item', { timeout: 2500 })
+    const propRows = await page.locator('.layer .layer-item').allInnerTexts()
+    assert(propRows.some((t) => t.includes('自动化点击状态')), `属性选择器应列显示状态图标的选项属性：${JSON.stringify(propRows)}`)
+    await page.locator('.layer .layer-item', { hasText: '自动化点击状态' }).click()
+    await page.waitForTimeout(350)
+    const stored = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._automation, setup.ruleId)
+    assert(
+      stored?.triggers?.some((tr) => tr?.on === 'click' && tr?.propId === setup.defId),
+      `点击触发应写入定义：${JSON.stringify(stored?.triggers)}`,
+    )
+    const chipText = await page.locator(`${row} .blk-auto-chip[data-trigger="click"]`).innerText()
+    assert(chipText.includes('点击状态图标'), `触发 chip 应显示点击状态图标入口：${chipText}`)
+    await page.locator(`${row} .blk-auto-sec[data-sec="when"] .blk-auto-chip.is-edit`).click()
+    await page.waitForSelector('.layer .layer-item', { timeout: 2500 })
+    const secondAdd = await page.locator('.layer .layer-item').allInnerTexts()
+    assert(!secondAdd.some((t) => t.includes('点击状态图标')), `已有点击触发时不应再列添加项：${JSON.stringify(secondAdd)}`)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(150)
+    await page.locator(`${row} .blk-auto-chip[data-trigger="click"]`).click()
+    await page.waitForSelector('.layer .layer-item', { timeout: 2500 })
+    const menuRows = await page.locator('.layer .layer-item').allInnerTexts()
+    assert(menuRows.some((t) => t.includes('换一个状态图标')), `点击 chip 菜单应能换目标：${JSON.stringify(menuRows)}`)
+    await page.locator('.layer .layer-item', { hasText: '去掉这个触发' }).click()
+    await page.waitForTimeout(300)
+    const after = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._automation, setup.ruleId)
+    assert(
+      (after?.triggers ?? []).some((tr) => tr === 'manual') && !(after?.triggers ?? []).some((tr) => tr?.on === 'click'),
+      `移除后应只剩手动触发：${JSON.stringify(after?.triggers)}`,
+    )
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    await ctx.close()
+    return '触发菜单可选属性并落盘；chip 显示点击入口；可移除；不出现第二个点击触发'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

@@ -81,6 +81,7 @@ export interface ViewMindmapDeps {
   gutter: (blockId: string) => readonly GutterField[] | undefined
   setValue: (blockId: string, propId: string, value: unknown) => void
   pickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
+  clickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
   blockMenu?: (blockId: string, anchor: DOMRect, trigger?: HTMLElement) => void
   move: (blockId: string, parentId: string | null, index: number) => void
   setDirection: (direction: 'both' | 'right') => void
@@ -542,7 +543,7 @@ export class ViewMindmap {
       if (next.ok) this.deps.setValue(act.blockId, act.propId, next.value)
       return
     }
-    this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
+    this.deps.clickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
   }
 
   private focusBtn(blockId: string): HTMLButtonElement {

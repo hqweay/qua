@@ -21,15 +21,19 @@ import { visitTriggerQuery, type TriggerOn } from './trigger-query.ts'
 /* ------------------------------------------------------------ 形状 */
 
 /**
- * 触发器。**手动与事件是同一条自动化的两种触发**，不是两种东西。
- *
- * `manual` 是字符串档：它没有参数，存对象反而让「有没有手动触发」多一问。
+ * 触发器的调用入口与事件轴。`manual` 是用户显式调用；`click` 是块标后状态图标的左键入口
+ * （有明确目标属性，一个属性最多一条启用的点击规则）；事件触发器按数据状态边沿开火。
  *
  * ⚠️ 旧的三种 kind（prop/tag/child.added）**不是合法形状**——读判给 `broken`
  * （灰态可跳转），不存在兼容分支；旧规则由用户在界面上按新形状重建。
  */
-export type AutomationTrigger =
-  | 'manual'
+export interface ClickTrigger {
+  on: 'click'
+  /** 被点击状态图标的属性定义块 id（点特定图标才能落到唯一入口） */
+  propId: string
+}
+
+export interface EventTrigger {
   /**
    * 对统一条件语言（TriggerQuery）声明一次迁移——`entered`（不满足→满足）／
    * `left`（满足→不满足）／`changed`（前后均满足且引用原子真变）。`birth: true` 把
@@ -41,7 +45,14 @@ export type AutomationTrigger =
    * 「看」可以默认还原意图（显示继承默认穿），「写」必须保守：规则不该因为一行引用
    * 把写入落到别处。只落 `true`，关＝删键（与既有的「开回默认＝删格」同口径）。
    */
-  | { on: TriggerOn; query: QueryNode; birth?: true; followRefs?: true; directOnly?: true }
+  on: TriggerOn
+  query: QueryNode
+  birth?: true
+  followRefs?: true
+  directOnly?: true
+}
+
+export type AutomationTrigger = 'manual' | ClickTrigger | EventTrigger
 
 /**
  * 值表达式的类型、类型表与验形住在 `core/props/value-expr.ts`（叶子核）：
@@ -135,7 +146,11 @@ export function isAutomationTrigger(v: unknown): v is AutomationTrigger {
   if (!v || typeof v !== 'object') return false
   // 旧三种 kind（带 kind 槽）一律非法：读不出定义 ⇒ broken 灰态，不做兼容分支
   if ('kind' in v) return false
-  const t = v as { on?: unknown; query?: unknown; birth?: unknown; followRefs?: unknown; directOnly?: unknown }
+  const t = v as { on?: unknown; query?: unknown; birth?: unknown; followRefs?: unknown; directOnly?: unknown; propId?: unknown }
+  if (t.on === 'click') {
+    const keys = Object.keys(v)
+    return keys.every((k) => k === 'on' || k === 'propId') && typeof t.propId === 'string' && t.propId !== ''
+  }
   if (t.on !== 'entered' && t.on !== 'left' && t.on !== 'changed') return false
   if (!(typeof t.query === 'object' && t.query !== null && isQueryNode(t.query))) return false
   // 只有「打开」需要落盘；`false` 不是合法值（关＝删键，读侧按缺省关）
@@ -175,6 +190,7 @@ export function isAutomationDef(v: unknown): v is AutomationDef {
   if (typeof d.enabled !== 'boolean') return false
   if (!Array.isArray(d.triggers) || d.triggers.length === 0) return false
   if (!d.triggers.every(isAutomationTrigger)) return false
+  if (d.triggers.filter(isClickTrigger).length > 1) return false
   if (!Array.isArray(d.branches) || d.branches.length === 0) return false
   if (!d.branches.every(isBranch)) return false
   // 兜底分支只能在最后；旧的扁平 when/steps/shortcut 一律不读（旧定义非法）
@@ -201,8 +217,19 @@ export function readAutomation(b: Block): AutomationDef | null {
  * 只有一个读法：引擎判定与面板展示都问它（「这一格现在开没开」与「链怎么走」
  * 不许各算一遍）。缺省关——「写」的默认保守，见触发器的 `followRefs` 注释。
  */
+export function isClickTrigger(tr: AutomationTrigger | undefined): tr is ClickTrigger {
+  return tr !== undefined && typeof tr === 'object' && tr.on === 'click'
+}
+
+/** 点击状态图标入口（唯一一条）、或 undefined（这条规则没有点击入口） */
+export function clickPropOf(def: AutomationDef | null | undefined): string | undefined {
+  if (!def) return undefined
+  const tr = def.triggers.find(isClickTrigger)
+  return tr?.propId
+}
+
 export function followsRefs(tr: AutomationTrigger): boolean {
-  return tr !== 'manual' && tr.followRefs === true
+  return tr !== 'manual' && !isClickTrigger(tr) && tr.followRefs === true
 }
 
 /**
@@ -211,7 +238,7 @@ export function followsRefs(tr: AutomationTrigger): boolean {
  * 所以两格同开时按目标判定，不需要另立形状。
  */
 export function isDirectOnly(tr: AutomationTrigger): boolean {
-  return tr !== 'manual' && tr.directOnly === true
+  return tr !== 'manual' && !isClickTrigger(tr) && tr.directOnly === true
 }
 
 /** 有没有手动触发（决定它进不进命令面板投影；事件-only 的规则不进面板） */
@@ -290,17 +317,17 @@ export function mentionsContentAtoms(node: QueryNode): boolean {
  * （`{ref}` 与字面量在 JSON 里本来就有别），只修键序。
  */
 export function canonicalAutomation(def: AutomationDef): AutomationDef {
-  const triggers: AutomationTrigger[] = def.triggers.map((tr) =>
-    tr === 'manual'
-      ? 'manual'
-      : {
-          on: tr.on,
-          query: canonicalNode(tr.query),
-          ...(tr.birth === true ? { birth: true as const } : {}),
-          ...(tr.followRefs === true ? { followRefs: true as const } : {}),
-          ...(tr.directOnly === true ? { directOnly: true as const } : {}),
-        },
-  )
+  const triggers: AutomationTrigger[] = def.triggers.map((tr): AutomationTrigger => {
+    if (tr === 'manual') return 'manual'
+    if (isClickTrigger(tr)) return { on: 'click', propId: tr.propId }
+    return {
+      on: tr.on,
+      query: canonicalNode(tr.query),
+      ...(tr.birth === true ? { birth: true as const } : {}),
+      ...(tr.followRefs === true ? { followRefs: true as const } : {}),
+      ...(tr.directOnly === true ? { directOnly: true as const } : {}),
+    }
+  })
   const branches: AutomationBranch[] = def.branches.map((b) => {
     const recipeId = typeof b.recipeId === 'string' && b.recipeId !== '' ? b.recipeId : undefined
     return {

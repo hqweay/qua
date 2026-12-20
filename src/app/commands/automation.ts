@@ -9,7 +9,7 @@
  *    撤销记账、按 changes 重画的唯一通道——绕过它（裸 `kb.tx`）的写内存里看得见、
  *    盘上没有，重开就丢。
  */
-import { choicesOf, cycleRefusal, isAutomationBlock, mkBlock, isAutomationDef, todayISO, type Block, type QuerySpec } from '../../core/index.ts'
+import { choicesOf, cycleRefusal, isAutomationBlock, isPropDefBlock, mkBlock, isAutomationDef, todayISO, type Block, type QuerySpec } from '../../core/index.ts'
 import type { Op } from '../../core/kb/types.ts'
 import { textRuns } from '../../core/model/runs.ts'
 import type { Tx as KbTx } from '../../core/kb/types.ts'
@@ -22,8 +22,10 @@ import {
   type AutomationBranch,
   type AutomationDef,
 } from '../../core/automation/automation.ts'
+import { clickRuleConflict, clickRuleFor } from '../../core/automation/click.ts'
 import {
   batchRunGuards,
+  clickRunGuards,
   explicitTargetsGuards,
   manualRunGuards,
   matchesAutomationWhen,
@@ -263,6 +265,36 @@ export function automationCommands(d: AutomationDeps) {
   }
 
   /**
+   * 状态图标左键的唯一执行入口：无规则或未命中返回 false（调用方打开原取值菜单），
+   * 真正运行（含 AI 提案与运行期失败提示）返回 true，避免把同一次点击再当菜单处理。
+   */
+  const runAutomationOnClick = (blockId: string, propId: string): boolean => {
+    const targetBlock = d.kb.get(blockId)
+    const propDef = d.kb.get(propId)
+    if (!targetBlock || !propDef || !isPropDefBlock(propDef)) return false
+    const lookup = clickRuleFor(d.kb.automations(), propId)
+    if (lookup.kind === 'none') return false
+    if (lookup.kind === 'conflict') {
+      d.toast(t('ui.automation.clickConflictMultiple'), 'warn')
+      return false
+    }
+    const ruleBlock = d.kb.get(lookup.rule.ruleId)
+    if (!ruleBlock) return false
+    const def = lookup.rule.def
+    const branch = firstMatchingBranch(def.branches, (when) =>
+      matchesAutomationWhen(d.kb, when, targetBlock, { today: todayISO() }),
+    )
+    const guard = clickRunGuards(def, branch, lookup.rule.ruleId, blockId, propId)
+    if (!branch || !guard.ok) return false
+    if (branch.recipeId !== undefined) {
+      d.proposeAiRecipe(branch.recipeId, [blockId])
+      return true
+    }
+    executeAutomationRun(ruleBlock, blockId, branch, { nowMs: Date.now() })
+    return true
+  }
+
+  /**
    * 手动运行（光标路径）：面板/键位/块菜单都从这里进。
    *
    * 先定格输入包（now／光标／选区），只有选中分支真的含 `{{clipboard}}` 才读系统剪贴板；
@@ -373,6 +405,13 @@ export function automationCommands(d: AutomationDeps) {
     const cur = readAutomation(block)
     if (!cur) return false
     const next = on ?? !cur.enabled
+    if (next) {
+      const conflict = clickRuleConflict(d.kb.automations(), automationId, { ...cur, enabled: true })
+      if (conflict !== null) {
+        d.toast(t('ui.automation.clickConflict', { name: automationName(block) }), 'warn')
+        return false
+      }
+    }
     let changed = false
     // 只改身体读的 _automation：身体订阅 store 自己重画，行的 chrome 输入没变——
     // 整行 replaceWith 会把行头那颗折叠键摘下重挂，hover 淡入从头播（读作闪）
@@ -512,6 +551,12 @@ export function automationCommands(d: AutomationDeps) {
       return false
     }
     if (!isAutomationDef(def)) return false
+    const conflict = clickRuleConflict(d.kb.automations(), automationId, def)
+    if (conflict !== null) {
+      const other = d.kb.get(conflict)
+      d.toast(t('ui.automation.clickConflict', { name: other ? automationName(other) : conflict }), 'warn')
+      return false
+    }
     /**
      * **步骤参数的保存闸**：
      *   · 循环：多值／非 select-checkbox 的属性不能循环（空格放行，步骤刚加进来时参数不全）；
@@ -606,6 +651,7 @@ export function automationCommands(d: AutomationDeps) {
     createAutomation,
     runAutomationTargets,
     runAutomation,
+    runAutomationOnClick,
     runAutomationAtCaret,
     runAutomationBatch,
     confirmRunProposal,

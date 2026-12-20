@@ -44,6 +44,12 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
    *   （面板能跑多选、⌘↵ 只跑当前块，写进的数据还都是对的——测试也抓不到）。
    *   判据住在 `shared.ts` 的 `targetBlock` 产地，别为每个入口各造一条命令。
    */
+  'core.automation/run-click': (a, app) => {
+    const blockId = S(a.blockId)
+    const propId = S(a.propId)
+    if (blockId === '' || propId === '') return false
+    return app.runAutomationOnClick(blockId, propId)
+  },
   'core.automation/run': (a, app) => {
     const automationId = S(a.automationId)
     if (automationId === '') return false

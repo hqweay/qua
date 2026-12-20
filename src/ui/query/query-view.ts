@@ -435,6 +435,8 @@ export interface ViewHostDeps {
    * 卡片读态把它画出来的图标交给这一条——画了就必须能点。
    */
   pickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
+  /** 左键点状态图标：先走点击自动化，未命中再开取值菜单 */
+  clickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
   /** select 的选值浮层（与属性卡共用；省略 ⇒ 该列只读） */
   pickChoice?: (
     owner: Block,
@@ -2882,6 +2884,7 @@ export class ViewHost {
           inspect: (blockId, propId) =>
             this.deps.invoke('core.block/inspect', { blockId, ...(propId ? { propId } : {}) }),
           pickGutter: this.deps.pickGutter,
+          clickGutter: this.deps.clickGutter,
           onFoldChange: () => this.syncFoldAll(),
           focusBlock: (blockId) => this.deps.invoke('core.block/focus-block', { blockId }),
           ...(this.deps.blockMenu ? { blockMenu: this.deps.blockMenu } : {}),
@@ -3060,6 +3063,7 @@ export class ViewHost {
           setValue: (blockId, propId, value) =>
             this.deps.invoke('core.props/set-value', { blockId, propId, value }),
           pickGutter: (blockId, propId, anchor) => this.deps.pickGutter(blockId, propId, anchor),
+          clickGutter: (blockId, propId, anchor) => this.deps.clickGutter(blockId, propId, anchor),
           ...(this.deps.blockMenu
             ? { blockMenu: (id, anchor, trigger) => this.deps.blockMenu!(id, anchor, trigger) }
             : {}),

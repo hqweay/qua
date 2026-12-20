@@ -21,7 +21,7 @@ import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { textRuns } from '../model/runs.ts'
 import { evaluateValueExpr, foldTypedValue, type ValueExprDeps } from '../props/value-expr.ts'
-import type { AutomationBranch, AutomationDef, AutomationStep } from './automation.ts'
+import { isClickTrigger, type AutomationBranch, type AutomationDef, type AutomationStep } from './automation.ts'
 import { exprResultKind, firstMatchingBranch, foldAccepts, valueExprOf } from './automation.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
@@ -61,6 +61,7 @@ export function matchesAutomationWhen(
 export type AutomationBlockReason =
   | 'disabled'
   | 'noManual'
+  | 'noClick'
   | 'noTarget'
   | 'selfTarget'
   | 'whenFailed'
@@ -81,6 +82,28 @@ export interface AutomationGuards {
   reason?: AutomationBlockReason
 }
 
+/** 入口触发之后共用的分支/目标守卫：manual 与 click 只在「有没有本入口的触发」上分叉 */
+function branchRunGuards(
+  def: AutomationDef,
+  branch: AutomationBranch | undefined,
+  automationId: string,
+  targetId: string | undefined,
+  caret?: { blockId: string } | null,
+): AutomationGuards {
+  if (!def.enabled) return { ok: false, reason: 'disabled' }
+  if (targetId === undefined || targetId === '') return { ok: false, reason: 'noTarget' }
+  // 防自改：规则改自己的定义（enabled／branches）没有任何合理读法，还会自我递归
+  if (targetId === automationId) return { ok: false, reason: 'selfTarget' }
+  if (branch === undefined) return { ok: false, reason: 'whenFailed' }
+  // AI 分支的动作是「问模型出步骤」：没有 step 也能跑，但绝不能再落回固定步骤
+  if (branch.recipeId !== undefined) return { ok: true }
+  if (branch.steps.length === 0) return { ok: false, reason: 'noSteps' }
+  if (branchNeedsCaret(branch) && (caret === undefined || caret === null || caret.blockId !== targetId)) {
+    return { ok: false, reason: 'noCaret' }
+  }
+  return { ok: true }
+}
+
 /**
  * 手动链的**准入守卫**。面板投影（灰掉并说明）与运行前拦截共用这一份——
  * 两个答案迟早分叉的地方只允许有一份判据。目标先判（没目标时条件无从求值），
@@ -96,17 +119,26 @@ export function manualRunGuards(
   if (!def) return { ok: false, reason: 'noManual' }
   if (!def.enabled) return { ok: false, reason: 'disabled' }
   if (!def.triggers.some((tr) => tr === 'manual')) return { ok: false, reason: 'noManual' }
-  if (targetId === undefined || targetId === '') return { ok: false, reason: 'noTarget' }
-  // 防自改：规则改自己的定义（enabled／branches）没有任何合理读法，还会自我递归
-  if (targetId === automationId) return { ok: false, reason: 'selfTarget' }
-  if (branch === undefined) return { ok: false, reason: 'whenFailed' }
-  // AI 分支的动作是「问模型出步骤」：没有 step 也能跑，但绝不能再落回固定步骤
-  if (branch.recipeId !== undefined) return { ok: true }
-  if (branch.steps.length === 0) return { ok: false, reason: 'noSteps' }
-  if (branchNeedsCaret(branch) && (caret === undefined || caret === null || caret.blockId !== targetId)) {
-    return { ok: false, reason: 'noCaret' }
+  return branchRunGuards(def, branch, automationId, targetId, caret)
+}
+
+/**
+ * 状态图标点击入口的准入守卫。点击不保证正文光标，因此需要光标/剪贴板的步骤
+ * 在形状层已被拒；这里仍与手动链共用同一份分支判定（含 AI 分支与自改拦截）。
+ */
+export function clickRunGuards(
+  def: AutomationDef | null,
+  branch: AutomationBranch | undefined,
+  automationId: string,
+  targetId: string | undefined,
+  propId: string,
+): AutomationGuards {
+  if (!def) return { ok: false, reason: 'noClick' }
+  if (!def.enabled) return { ok: false, reason: 'disabled' }
+  if (!def.triggers.some((tr) => isClickTrigger(tr) && tr.propId === propId)) {
+    return { ok: false, reason: 'noClick' }
   }
-  return { ok: true }
+  return branchRunGuards(def, branch, automationId, targetId)
 }
 
 /** 这条分支里有没有「要光标」的步骤（词表来自能力注册表，不在这里再列一遍命令名） */

@@ -345,7 +345,7 @@ export function setupPanels(deps: PanelsDeps) {
   /**
    * **gutter 上普通 select 的取值菜单**：与正文编辑器同一份浮层与写回。
    *
-   * 卡片读态画出的状态/取值图标走这里（编辑器那边是同一段逻辑的旧入口）；
+   * 右键与「左键没有命中点击自动化」的兜底走这里；
    * 推迟到本轮事件之后开，避免浮层的「点别处关」监听把刚开的菜单关掉。
    * 用宏任务而不是微任务：Chromium 会在同一个 mousedown 的监听器之间清微任务，
    * 微任务仍早于 document 上的关闭监听（实测点了没反应）。
@@ -373,6 +373,13 @@ export function setupPanels(deps: PanelsDeps) {
         },
       }),
     )
+  }
+
+  /** 左键点状态图标：唯一的点击自动化先处理；没处理才落到原取值菜单 */
+  const clickGutterValue = (blockId: string, propId: string, anchor: DOMRect): void => {
+    const r = deps.getRegistry().invoke('core.automation/run-click', { blockId, propId }, 'ui')
+    if (r.handled) return
+    pickGutterValue(blockId, propId, anchor)
   }
 
   const pickRefValue = (
@@ -2121,6 +2128,7 @@ export function setupPanels(deps: PanelsDeps) {
       project: (b, into) => deps.project(b, into),
       assetBody: (b, into) => deps.assetBody(b, into),
       pickGutter: (blockId, propId, anchor) => pickGutterValue(blockId, propId, anchor),
+      clickGutter: (blockId, propId, anchor) => clickGutterValue(blockId, propId, anchor),
       // 行内查询体＝嵌一台 ViewHost（与正文行内体同一扇门；source 按此刻解析）
       mountViewBody: (b, into, source) => {
         const vh = mountBlockView(b, into, source, 'inline')

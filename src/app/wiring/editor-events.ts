@@ -890,6 +890,43 @@ function viewEvents(
       ].join(':')
     },
   )
+  /**
+   * **gutter 取值菜单的共用打开器**：右键入口与左键未命中自动化的兜底共用。
+   * 行由装配层现画（选项身份/作用域只有库读得准），选中后走 `core.props/set-value`。
+   *
+   * **推迟到本轮事件之后开**：gutter 的入口走 `mousedown`（避免先挪光标），
+   * 而浮层的「点别处关」监听也挂在 `document` 的 `mousedown` 上 —— 同步开会
+   * 让同一个事件在冒泡到 `document` 时把刚开的菜单关掉（表现为「点了没反应」）。
+   * 必须用**宏任务**：Chromium 在同一个 mousedown 的各监听器之间会清微任务，
+   * `queueMicrotask` 仍早于 document 那个监听器（实测点了没反应）。
+   */
+  const openGutterMenu = (blockId: string, propId: string, anchor: DOMRect): void => {
+    const block = kb.get(blockId)
+    const def = kb.get(propId)
+    if (!block || !def) return
+    const current =
+      cardinalityOf(def) === 'many'
+        ? valueListOf(block.props?.[propId])
+        : singleValueOf(block.props?.[propId])
+    setTimeout(() =>
+      openChoicePicker({
+        layers,
+        def,
+        choices: choicesFor(propId, kb.roots()),
+        current,
+        anchor,
+        labelOf: (c) => choiceDisplayLabel(c, def),
+        onCreate: (label) => {
+          void getRegistry().invoke('core.props/create-choice-and-set', { blockId, propId, label }, via)
+          return allChoicesOf(kb.get(propId) ?? def).find((c) => c.label.trim() === label.trim())?.id ?? ''
+        },
+        onPick: (next) => {
+          void getRegistry().invoke('core.props/set-value', { blockId, propId, value: next }, via)
+        },
+      }),
+    )
+  }
+
   return {
     change,
     /**
@@ -1151,44 +1188,13 @@ function viewEvents(
     // **左键点块标 ＝ 聚焦/zoom**。与面包屑那一格同一条命令，
     // 所以「点块标进去」与「点面包屑出来」共用一套语义，没有第二种入口。
     focusBlock: (blockId) => void getRegistry().invoke('core.block/focus-block', { blockId }, via),
-    /**
-     * **gutter 上普通 select 的取值菜单**：贴着那枚图标弹出。
-     *
-     * 行由装配层现画（选项身份/作用域只有库读得准），选中后走
-     * `core.props/set-value` —— 与属性面板、表格同一条写命令。
-     */
-    pickChoice: (blockId, propId, anchor) => {
-      const block = kb.get(blockId)
-      const def = kb.get(propId)
-      if (!block || !def) return
-      const current =
-        cardinalityOf(def) === 'many'
-          ? valueListOf(block.props?.[propId])
-          : singleValueOf(block.props?.[propId])
-      /**
-       * **推迟到本轮事件之后开**：gutter 的入口走 `mousedown`（避免先挪光标），
-       * 而浮层的「点别处关」监听也挂在 `document` 的 `mousedown` 上 —— 同步开会
-       * 让同一个事件在冒泡到 `document` 时把刚开的菜单关掉（表现为「点了没反应」）。
-       * 必须用**宏任务**：Chromium 在同一个 mousedown 的各监听器之间会清微任务，
-       * `queueMicrotask` 仍早于 document 那个监听器（实测点了没反应）。
-       */
-      setTimeout(() =>
-        openChoicePicker({
-          layers,
-          def,
-          choices: choicesFor(propId, kb.roots()),
-          current,
-          anchor,
-          labelOf: (c) => choiceDisplayLabel(c, def),
-          onCreate: (label) => {
-            void getRegistry().invoke('core.props/create-choice-and-set', { blockId, propId, label }, via)
-            return allChoicesOf(kb.get(propId) ?? def).find((c) => c.label.trim() === label.trim())?.id ?? ''
-          },
-          onPick: (next) => {
-            void getRegistry().invoke('core.props/set-value', { blockId, propId, value: next }, via)
-          },
-        }),
-      )
+    /** 右键点普通 select 的 gutter 图标：总是开取值菜单 */
+    pickChoice: (blockId, propId, anchor) => openGutterMenu(blockId, propId, anchor),
+    /** 左键点普通 select 的 gutter 图标：先让唯一点击自动化处理，没命中才开菜单 */
+    clickGutter: (blockId, propId, anchor) => {
+      const r = getRegistry().invoke('core.automation/run-click', { blockId, propId }, via)
+      if (r.handled) return
+      openGutterMenu(blockId, propId, anchor)
     },
     /**
      * 点导轨段不再走命令层：折叠表是**每台编辑器一份**的视图实例态，

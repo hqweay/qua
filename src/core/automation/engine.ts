@@ -40,7 +40,7 @@ import type { QueryNode } from '../query/query.ts'
 import type { TagLookup } from '../kb/ensure-tag.ts'
 import type { Tx, TxOrigin } from '../kb/types.ts'
 import type { TouchedBlock } from '../kb/diff.ts'
-import { firstMatchingBranch, readAutomation, followsRefs, isDirectOnly, type AutomationBranch, type AutomationDef, type AutomationTrigger } from './automation.ts'
+import { firstMatchingBranch, readAutomation, followsRefs, isDirectOnly, isClickTrigger, type AutomationBranch, type AutomationDef, type AutomationTrigger, type EventTrigger } from './automation.ts'
 import { triggerDeps, type TriggerDeps } from './trigger-query.ts'
 import { checkStepsInTx, matchesAutomationWhen, runStepsInTx, stepContextOf, type AutomationKb } from './run.ts'
 import { todayISO } from '../identity/journal.ts'
@@ -56,7 +56,7 @@ interface IndexedRule {
 
 /** 编译好的触发器：up 拆成容纳链上的条件，self 部分留整树；依赖一次提取 */
 interface CompiledTrigger {
-  tr: Exclude<AutomationTrigger, 'manual'>
+  tr: EventTrigger
   /** 去掉 up 之后剩的 self 条件（整条都是 placement 时为 null） */
   self: QueryNode | null
   /** up 的内部条件（合法形状只在顶层或顶层 all 的直接成员位；诞生时刻对容纳链求值） */
@@ -148,7 +148,7 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
         hasEntered: false,
       }
       for (const tr of def.triggers) {
-        if (tr === 'manual') continue
+        if (tr === 'manual' || isClickTrigger(tr)) continue
         const { self, placement } = compileTriggerQuery(tr.query)
         const compiled: CompiledTrigger = { tr, self, placement, deps: triggerDeps(tr.query) }
         rule.triggers.push(compiled)
@@ -389,14 +389,15 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
   }
 }
 
-/** 触发器是不是事件类（UI 显示与测试用；manual 之外全是） */
-export function isEventTrigger(tr: AutomationTrigger): tr is Exclude<AutomationTrigger, 'manual'> {
-  return tr !== 'manual'
+/** 触发器是不是事件类（点击与手动是调用入口；只有事件查询参与 tx 出口的求值） */
+export function isEventTrigger(tr: AutomationTrigger): tr is EventTrigger {
+  return tr !== 'manual' && !isClickTrigger(tr)
 }
 
 /** 引擎需要的触发器上下文取值（诊断用） */
 export function triggerKey(tr: AutomationTrigger): string {
   if (tr === 'manual') return 'manual'
+  if (isClickTrigger(tr)) return `click:${tr.propId}`
   const axis = tr.on === 'changed' ? 'changed' : tr.birth === true ? `${tr.on}@birth` : tr.on
   return `${axis}:${JSON.stringify(tr.query)}${followsRefs(tr) ? ':refs' : ''}${isDirectOnly(tr) ? ':direct' : ''}`
 }

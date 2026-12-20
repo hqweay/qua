@@ -20,6 +20,7 @@ import {
   isPropDefBlock,
   propKindOf,
   propLabel,
+  uiPositionOf,
   queryNodeOfTree,
   treeOfSpec,
   type AutomationDef,
@@ -43,7 +44,7 @@ import { uuidv7Hex } from '../../core/model/ids.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import { plainText } from '../../core/model/runs.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
-import { calcAvailable, canonicalAutomation, foldAccepts, followsRefs, isDirectOnly, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr } from '../../core/automation/automation.ts'
+import { automationName, calcAvailable, canonicalAutomation, foldAccepts, followsRefs, isClickTrigger, isDirectOnly, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr } from '../../core/automation/automation.ts'
 import { journalScopeOf, topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import { actionIdOf, keyLabel, onKeysChanged } from '../../core/infra/bindings.ts'
@@ -85,6 +86,7 @@ export interface AutomationBodyDeps {
     propDefs(): readonly Block[]
     tags(): readonly Block[]
     pages(): readonly Block[]
+    automations(): readonly Block[]
     get(id: string): Block | undefined
   }
   /** 本块的 id（重画时按 id 现取——undo 可能换块对象，活引用会过期） */
@@ -484,6 +486,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
 
   const triggerBaseText = (tr: AutomationTrigger): string => {
     if (tr === 'manual') return t('ui.automation.trigger.manual')
+    if (isClickTrigger(tr)) return t('ui.automation.trigger.clickIcon', { prop: labelOfProp(tr.propId) })
     // 日记时间口径：`{today}`（指定日）／`_date ≥ 今天`（今天及以后，未来日记提前建也算）
     const scope = tr.birth === true ? journalScopeOf(tr.query) : null
     if (scope === 'today') return t('ui.automation.trigger.todayJournal')
@@ -558,20 +561,22 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       }
       first = false
       // 点已有的触发器 ⇒ 改／删它（菜单在装配层）。手动是触发器之一，不是隐含底：
-      // 它在，就说明「这块是手动动作」（块菜单/面板可列）；摘掉它，就只剩事件。
+      // 它在，就说明「这块是手动动作」（块菜单/面板可列）；摘掉它，就只剩事件/点击。
+      const clickHint = isClickTrigger(tr) ? clickTriggerHint(tr.propId) : undefined
       const c = chip(
         triggerText(tr),
         'is-trigger',
         () => openTriggerMenu(def, i),
-        tr !== 'manual' && tr.birth === true
-          ? journalScopeOf(tr.query) === 'fromToday'
-            ? t('ui.automation.trigger.journalSinceTodayHint')
-            : journalScopeOf(tr.query) === 'today'
-              ? t('ui.automation.trigger.todayJournalHint')
-              : undefined
-          : undefined,
+        clickHint ??
+          (!isClickTrigger(tr) && tr !== 'manual' && tr.birth === true
+            ? journalScopeOf(tr.query) === 'fromToday'
+              ? t('ui.automation.trigger.journalSinceTodayHint')
+              : journalScopeOf(tr.query) === 'today'
+                ? t('ui.automation.trigger.todayJournalHint')
+                : undefined
+            : undefined),
       )
-      c.dataset.trigger = tr === 'manual' ? 'manual' : 'event'
+      c.dataset.trigger = tr === 'manual' ? 'manual' : isClickTrigger(tr) ? 'click' : 'event'
       line.appendChild(c)
     })
     line.appendChild(chip(t('ui.automation.addTrigger'), 'is-edit', () => openTriggerAddMenu(def)))
@@ -579,10 +584,44 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     return rows
   }
 
+  const clickTriggerHint = (propId: string): string | undefined => {
+    const propDef = deps.kb.propDefs().find((d) => d.id === propId)
+    if (!propDef) return t('ui.automation.trigger.clickPropMissing')
+    if (propKindOf(propDef) !== 'select' || uiPositionOf(propDef) !== 'block-left') {
+      return t('ui.automation.trigger.clickPropHidden')
+    }
+    return undefined
+  }
+
   /** 已有触发器的菜单：删除；`child.added` 另给「改父块筛选」与「引用窗口」开关 */
   const openTriggerMenu = (def: AutomationDef, at: number): void => {
     const tr = def.triggers[at]
     if (tr === undefined) return
+    if (isClickTrigger(tr)) {
+      const only = def.triggers.length <= 1
+      deps.openMenu(
+        [
+          { id: 'trigger/change-click-prop', label: t('ui.automation.trigger.changeClickProp'), group: 'trigger/1' },
+          {
+            id: 'trigger/remove',
+            label: t('ui.automation.removeTrigger'),
+            hint: only ? t('ui.automation.trigger.keepOne') : '',
+            group: 'trigger/1',
+            disabled: only,
+          },
+        ],
+        (row) => {
+          if (row.id === 'trigger/change-click-prop') {
+            pickPropForClickTrigger(def, at)
+            return
+          }
+          if (row.id !== 'trigger/remove' || only) return
+          write({ ...def, triggers: def.triggers.filter((_, i) => i !== at) })
+        },
+        triggerText(tr),
+      )
+      return
+    }
     if (tr === 'manual') {
       // 手动是语义「是不是手动动作」的控制：摘掉它 = 块菜单/面板不再列这条。
       // 但定义至少要有一个触发（形状判据），只剩它时不给摘。
@@ -639,14 +678,14 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       }
       if (row.id === 'trigger/pickparent') {
         deps.pickBlock(t('ui.automation.trigger.pickParentTitle'), (parentId) => {
-          write({ ...def, triggers: def.triggers.map((x, i) => (i === at && x !== 'manual' && x.birth === true ? { ...x, query: withUp(x.query, { is: parentId }) } : x)) })
+          write({ ...def, triggers: def.triggers.map((x, i) => (i === at && x !== 'manual' && !isClickTrigger(x) && x.birth === true ? { ...x, query: withUp(x.query, { is: parentId }) } : x)) })
         })
         return
       }
       if (row.id === 'trigger/clearparent') {
         const whenQuery = def.branches[0]?.when !== undefined ? triggerQueryFromWhen(def.branches[0].when) : null
         if (!whenQuery) return
-        write({ ...def, triggers: def.triggers.map((x, i) => (i === at && x !== 'manual' && x.birth === true ? { ...x, query: whenQuery } : x)) })
+        write({ ...def, triggers: def.triggers.map((x, i) => (i === at && x !== 'manual' && !isClickTrigger(x) && x.birth === true ? { ...x, query: whenQuery } : x)) })
         return
       }
       if (row.id === 'trigger/followrefs') {
@@ -654,7 +693,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         write({
           ...def,
           triggers: def.triggers.map((x, i) => {
-            if (i !== at || x === 'manual' || x.birth !== true) return x
+            if (i !== at || x === 'manual' || isClickTrigger(x) || x.birth !== true) return x
             // 关＝删键（与「开回默认＝删格」同口径：只有打开才落盘）
             const { followRefs: _drop, ...rest } = x
             return next ? { ...rest, followRefs: true as const } : rest
@@ -667,7 +706,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         write({
           ...def,
           triggers: def.triggers.map((x, i): AutomationTrigger => {
-            if (i !== at || x === 'manual' || x.birth !== true) return x
+            if (i !== at || x === 'manual' || isClickTrigger(x) || x.birth !== true) return x
             const { directOnly: _drop, ...rest } = x
             return next ? { ...rest, directOnly: true as const } : rest
           }),
@@ -694,9 +733,17 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       { id: 'add/tagOff', label: t('ui.automation.trigger.addTagOff'), group: 'trigger/1' },
       { id: 'add/child', label: t('ui.automation.trigger.addChild'), group: 'trigger/1' },
     )
+    if (!def.triggers.some(isClickTrigger)) {
+      rows.push({
+        id: 'add/click',
+        label: t('ui.automation.trigger.addClickIcon'),
+        hint: t('ui.automation.trigger.addClickIconHint'),
+        group: 'trigger/1',
+      })
+    }
     // 「今天及以后的日记出现时」＝一次点击的最佳实践，不是新事件种类：机器形状就是
     // birth ＋ `_date ≥ 今天`（相对日期界）；未来提前建的日记因此也算。已经有一条就不重复列。
-    if (!def.triggers.some((tr) => tr !== 'manual' && tr.birth === true && journalScopeOf(tr.query) !== null)) {
+    if (!def.triggers.some((tr) => !isClickTrigger(tr) && tr !== 'manual' && tr.birth === true && journalScopeOf(tr.query) !== null)) {
       rows.push({
         id: 'add/journalFromToday',
         label: t('ui.automation.trigger.addJournalSinceToday'),
@@ -719,6 +766,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         })
         return
       }
+      if (row.id === 'add/click') {
+        pickPropForClickTrigger(def)
+        return
+      }
       if (row.id === 'add/prop') {
         pickPropForTrigger(def)
         return
@@ -733,6 +784,43 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         return
       }
     }, t('ui.automation.addTriggerTitle'))
+  }
+
+  /** 点击状态图标触发器：目标必须是当前显示块标旁图标的单值/多值 select 属性定义 */
+  const pickPropForClickTrigger = (def: AutomationDef, replaceAt?: number): void => {
+    const candidates = deps.kb.propDefs().filter((d) => propKindOf(d) === 'select' && uiPositionOf(d) === 'block-left')
+    if (candidates.length === 0) {
+      deps.toast(t('ui.automation.trigger.noClickProps'), 'warn')
+      return
+    }
+    const usedBy = new Map<string, string>()
+    for (const auto of deps.kb.automations()) {
+      if (auto.id === deps.blockId) continue
+      const other = readAutomation(auto)
+      if (!other?.enabled) continue
+      const click = other.triggers.find(isClickTrigger)
+      if (click) usedBy.set(click.propId, automationName(auto) || auto.id)
+    }
+    deps.openMenu(
+      candidates.map((d) => {
+        const owner = usedBy.get(d.id)
+        return {
+          id: d.id,
+          label: propLabel(d) || d.id,
+          group: 'trigger/clickProp',
+          ...(owner ? { disabled: true, hint: t('ui.automation.trigger.clickPropInUse', { name: owner }) } : {}),
+        }
+      }),
+      (row) => {
+        if (usedBy.has(row.id)) return
+        const trigger: AutomationTrigger = { on: 'click', propId: row.id }
+        const triggers = replaceAt === undefined
+          ? [...def.triggers, trigger]
+          : def.triggers.map((tr, i) => (i === replaceAt ? trigger : tr))
+        write({ ...def, triggers })
+      },
+      t('ui.automation.trigger.pickClickPropTitle'),
+    )
   }
 
   /** 属性变化触发器：先选字段，再选「变成什么」（select 给选项，checkbox 给两态，其余＝任何变化） */
@@ -884,7 +972,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       line.appendChild(chip(t('ui.automation.branchPending'), 'is-empty', edit, t('ui.automation.branchPendingHint')))
     } else {
       const warns = condWarnOf(when)
-      const hasFresh = def.triggers.some((tr) => tr !== 'manual' && tr.birth === true)
+      const hasFresh = def.triggers.some((tr) => !isClickTrigger(tr) && tr !== 'manual' && tr.birth === true)
       const texts = condChips(when)
       texts.forEach((text, i) => {
         const c = chip(text, 'is-cond', edit, t('ui.automation.condChipHint'))

@@ -70,7 +70,7 @@ import {
   systemFieldChoices,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { readAutomation, withBranchWhen, type AutomationDef, type AutomationTrigger } from '../../core/automation/automation.ts'
+import { isClickTrigger, readAutomation, withBranchWhen, type AutomationDef, type EventTrigger } from '../../core/automation/automation.ts'
 import { isParentSlotTrigger, topUpOf, triggerQueryFromWhen, validateTriggerQuery, withUp } from '../../core/automation/trigger-query.ts'
 import type { App, ViewOptionsMount } from '../../core/infra/ports.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
@@ -1000,7 +1000,7 @@ function showTagPicker(targetIds: readonly string[]): void {
         }
         // 「任意父块」的诞生触发器（父块槽空态）条件跟着首支的「如果」走——这里是唯一的同步点
         const emptySlotBirth =
-          branchIndex === 0 && def.triggers.some((tr) => tr !== 'manual' && isParentSlotTrigger(tr))
+          branchIndex === 0 && def.triggers.some((tr) => tr !== 'manual' && !isClickTrigger(tr) && isParentSlotTrigger(tr))
         if (empty) {
           if (emptySlotBirth) {
             toast(t('ui.automation.whenGuardEmptySlots'), 'warn')
@@ -1022,7 +1022,7 @@ function showTagPicker(targetIds: readonly string[]): void {
         const next: AutomationDef = {
           ...withBranchWhen(def, branchIndex, newWhen),
           triggers: def.triggers.map((tr) =>
-            tr !== 'manual' && isParentSlotTrigger(tr) ? { ...tr, query: newWhen } : tr,
+            tr !== 'manual' && !isClickTrigger(tr) && isParentSlotTrigger(tr) ? { ...tr, query: newWhen } : tr,
           ),
         }
         void getRegistry().invoke('core.automation/set-def', { automationId, def: next }, 'builder')
@@ -1038,11 +1038,11 @@ function showTagPicker(targetIds: readonly string[]): void {
    * 就拒（「任意父块＋无条件」＝每笔新建都触发，语言层保护性拒绝）。
    */
   function openAutomationParentBuilder(automationId: string, triggerIndex: number): void {
-    const readTrigger = (): Exclude<AutomationTrigger, 'manual'> | null => {
+    const readTrigger = (): EventTrigger | null => {
       const block = kb.get(automationId)
       const def = block ? readAutomation(block) : null
       const tr = def?.triggers[triggerIndex]
-      return !tr || tr === 'manual' ? null : tr
+      return !tr || tr === 'manual' || isClickTrigger(tr) ? null : tr
     }
     const readParent = (): QueryNode | undefined => {
       const tr = readTrigger()
@@ -1081,7 +1081,7 @@ function showTagPicker(targetIds: readonly string[]): void {
         }
         const next: AutomationDef = {
           ...def,
-          triggers: def.triggers.map((tr, i) => (i === triggerIndex && tr !== 'manual' ? { ...tr, query } : tr)),
+          triggers: def.triggers.map((tr, i) => (i === triggerIndex && tr !== 'manual' && !isClickTrigger(tr) ? { ...tr, query } : tr)),
         }
         void getRegistry().invoke('core.automation/set-def', { automationId, def: next }, 'builder')
         layers.closePopover()

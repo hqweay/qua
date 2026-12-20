@@ -661,6 +661,8 @@ export interface ViewEvents {
    * ⚠️ 未接 ⇒ 什么都不做；不静默退化成「聚焦这一行」。
    */
   pickChoice?: (blockId: string, propId: string, anchor: DOMRect) => void
+  /** 左键点普通 select 的 gutter 图标：先试点击自动化，未处理再走取值菜单 */
+  clickGutter?: (blockId: string, propId: string, anchor: DOMRect) => void
   /**
    * **左键点块标**：聚焦/zoom 到这个块。
    * 装配层把它接到 `core.block/focus-block`（面包屑那一格是同一个命令）。
@@ -4018,12 +4020,18 @@ export class BlockEditor {
   }
 
   /**
-   * **gutter 上 select 类图标的取值菜单**：把锚点交给装配层开选项菜单。
-   * 入口有两条：左键点普通 select、右键点任何 select 类图标。
+   * **gutter 上 select 类图标的取值菜单**：右键与兜底入口（总是开菜单）。
    */
   pickGutterValue(id: string, propId: string, anchor: DOMRect): void {
     if (!locate(this.doc, id)) return
     this.events.pickChoice?.(id, propId, anchor)
+  }
+
+  /** 左键点普通 select 图标：装配层先问点击自动化，没处理才打开取值菜单 */
+  clickGutterValue(id: string, propId: string, anchor: DOMRect): void {
+    if (!locate(this.doc, id)) return
+    if (this.events.clickGutter) this.events.clickGutter(id, propId, anchor)
+    else this.pickGutterValue(id, propId, anchor)
   }
 
   /**
@@ -5064,6 +5072,7 @@ export class BlockEditor {
       toggleChildrenCollapse: (id) => this.toggleChildrenCollapse(id),
       toggleCheck: (id, propId) => this.toggleCheck(id, propId),
       pickGutterValue: (id, propId, anchor) => this.pickGutterValue(id, propId, anchor),
+      clickGutterValue: (id, propId, anchor) => this.clickGutterValue(id, propId, anchor),
       blankArea: this.blankArea,
       insertAtSectionEdge: (rootId, side) => this.insertAtSectionEdge(rootId, side),
       onChange: () => this.emitChange('text'),

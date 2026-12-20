@@ -544,8 +544,10 @@ export interface EditorBridge {
   onGroupActivate: (key: string) => void
   /** 普通勾选框（`checkbox` kind）：只翻 on/off；`propId` 防一行多个开关串台 */
   toggleCheck: (blockId: string, propId: string) => void
-  /** 点普通 select 的 gutter 图标：装配层开取值菜单 */
+  /** 点普通 select 的 gutter 图标：右键开取值菜单 */
   pickGutterValue: (blockId: string, propId: string, anchor: DOMRect) => void
+  /** 左键点普通 select 的 gutter 图标：先试点击自动化，未处理再开取值菜单 */
+  clickGutterValue: (blockId: string, propId: string, anchor: DOMRect) => void
   /** 任何模型变化 */
   onChange: () => void
   /** 重挂载窗口后 */
@@ -1968,7 +1970,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const gutterProp = target.closest<HTMLElement>('[data-prop-for]')
     if (gutterProp?.dataset.propFor && gutterProp.dataset.propId) {
       e.preventDefault()
-      br.pickGutterValue(gutterProp.dataset.propFor, gutterProp.dataset.propId, gutterProp.getBoundingClientRect())
+      br.clickGutterValue(gutterProp.dataset.propFor, gutterProp.dataset.propId, gutterProp.getBoundingClientRect())
     }
   })
 
