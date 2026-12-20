@@ -950,6 +950,15 @@
 .blk[data-type='core/divider'][data-caret='1'] .tx-caret-anchor[data-divider-hint]::after {
   opacity: 1;
 }
+/*
+ * 组合期提示让位：预编辑串从 compositionstart 起就占着这一格，不能把「添加说明」叠在候选字旁。
+ * 组合结束属性即摘——取消且仍空时提示自然回来；提交后锚已换正文，不再重现。
+ * 只关 opacity、不动 content（内容恒在是提示不重建、不挤布局的前提），组合起手瞬藏。
+ */
+[data-composing='1'] .blk[data-type='core/divider'] .tx-caret-anchor[data-divider-hint]::after {
+  opacity: 0;
+  transition: none;
+}
 .blk[data-type='core/divider'][data-caret='1'] .tx-caret-anchor[data-divider-hint] {
   background: var(--ui-bg-hover);
   border-radius: var(--ui-radius-sm);
