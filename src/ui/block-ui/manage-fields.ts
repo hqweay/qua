@@ -37,6 +37,8 @@ export interface ManageFieldsOpts {
   onTogglePending: () => void
   /** 写完谁重画（段内的写回调经它回到宿主） */
   repaint: () => void
+  /** 折叠态变了：重测主体根行高（虚拟化占位跟着新高度走） */
+  onCollapsedChange?: () => void
 }
 
 export class ManageFieldsSection {
@@ -54,6 +56,7 @@ export class ManageFieldsSection {
       fieldsSectionDepsOf(deps, {
         draft: new PropsDraftState(),
         repaint: opts.repaint,
+        ...(opts.onCollapsedChange ? { onCollapsedChange: opts.onCollapsedChange } : {}),
       }),
     )
   }
@@ -84,7 +87,9 @@ export class ManageFieldsSection {
       e.stopPropagation()
     })
     if (plan.rows.length > 0) {
-      root.appendChild(this.fields.render(target, plan.rows, this.deps.propLabels()))
+      root.appendChild(
+        this.fields.render(target, plan.rows, this.deps.propLabels(), { disambiguateSource: true }),
+      )
     }
     if (plan.pendingTotal > 0) root.appendChild(this.pendingLine(target.id, plan))
     return root

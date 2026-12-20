@@ -1642,13 +1642,19 @@
 .prop-fields .prop-row[data-prop-id] .prop-select-pick {
   width: auto;
   max-width: 100%;
+  min-width: 0;
   min-height: 0;
-  padding: 1px var(--ui-gap-3);
+  padding: 1px var(--ui-gap-2);
+  overflow: hidden;
   border-color: transparent;
   border-radius: var(--ui-radius-md);
   background: var(--chip-bg, var(--ui-surface-sunken));
   color: var(--ui-text);
   line-height: 1.5;
+}
+.prop-select-pick .prop-select-label {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 .prop-fields .prop-row[data-prop-id] .prop-select-pick::after {
   inline-size: auto;
@@ -1693,6 +1699,7 @@
   appearance: none;
   text-align: start;
   min-height: var(--ui-row-h);
+  min-width: 0;
   cursor: pointer;
   /* 值的形状自己说「点开有候选」：文字后一枚 ▾。没有它，单选值和文本值长得一样，
      用户得先点一次才知道是选择器（抽屉/表格/浮层共用这一条）。 */
@@ -1700,6 +1707,7 @@
   align-items: center;
   gap: var(--ui-gap-2);
   justify-content: flex-start;
+  overflow: hidden;
 }
 .prop-select-pick::after {
   content: '▾';
@@ -2293,6 +2301,8 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 4px;
   border-radius: var(--ui-radius-sm);
   background: var(--ui-accent-soft);
@@ -2324,6 +2334,7 @@
   text-underline-offset: 2px;
 }
 .props-tag-x {
+  flex: none;
   background: none;
   border: 0;
   padding: 0;
@@ -2464,6 +2475,7 @@
   white-space: nowrap;
 }
 .prop-clear {
+  flex: none;
   background: none;
   border: 0;
   padding: 0 var(--ui-gap-1);
@@ -2685,34 +2697,31 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.props-section-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  min-width: 0;
-  padding: 0;
+/* 可折叠段头整条就是按钮：点空白也收起/展开，焦点环包住整条 */
+.props-section-head--collapsible {
+  appearance: none;
+  width: 100%;
   border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: none;
   color: inherit;
   font: inherit;
+  text-align: start;
   cursor: pointer;
 }
-.props-section-toggle:hover .props-section-title {
+.props-section-head--collapsible:hover .props-section-title {
   color: var(--ui-text);
 }
-.props-section-toggle:focus-visible {
+.props-section-head--collapsible:focus-visible {
   outline: 2px solid var(--ui-accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
-.props-section-toggle .props-section-ico {
+.props-section-head--collapsible .props-section-ico {
   transition: transform var(--ui-dur-1) ease;
 }
-.props-section[data-collapsed='1'] .props-section-toggle .props-section-ico {
+.props-section[data-collapsed='1'] .props-section-head--collapsible .props-section-ico {
   transform: rotate(-90deg);
 }
 @media (prefers-reduced-motion: reduce) {
-  .props-section-toggle .props-section-ico {
+  .props-section-head--collapsible .props-section-ico {
     transition: none;
   }
 }
@@ -2777,7 +2786,7 @@
   color: var(--ui-text-tertiary);
 }
 /* 段头面包屑式的次级文字：卡片头部用统一字重，不抢行内容 */
-.props-section-head .props-section-toggle .props-section-title {
+.props-section-head--collapsible .props-section-title {
   font-weight: 600;
 }
 /* 段头／行上的 ⓘ（共用原语 `ui-info`）：解释不占正文宽度——图标在带里、话在 tip 里（悬停/键盘聚焦出） */
@@ -2824,49 +2833,62 @@
 }
 /* 字段行是**表单行**：名称是 chrome（退一档），值才是内容。
    名称列按 40% 伸缩会在窄面板里留出一大片空缝，值控件被压在半边——
-   定宽后值控件拿回这一截；超长名字截断（共用省略原语），不挤值列。 */
+   定宽后值控件拿回这一截；超长名字截断（共用省略原语），不挤值列。
+   宽度用容器百分比夹在上下限之间：宽面给长名留够（不被来源徽章挤成省略号），
+   窄面自动收窄给值列让路；同一列所有行解析出同一个值，值列始终是对齐的。 */
+.prop-fields {
+  --prop-label-w: clamp(calc(6.5 * var(--ui-fs-xs)), 28%, calc(16 * var(--ui-fs-xs)));
+}
 .prop-fields .prop-label {
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
   align-items: center;
+  overflow: hidden;
 }
 .prop-fields .prop-row:not([data-stack='1']) {
   flex-wrap: nowrap;
 }
 .prop-fields .prop-row:not([data-stack='1']) .prop-label {
-  flex: 0 0 10em;
+  flex: 0 0 var(--prop-label-w);
 }
 /* 名称列定宽：带来源徽章的行也同宽，值列因此始终对齐；名字与徽章超出时
    各自截断，不把值列压成一条缝。 */
-.prop-fields .prop-row:has(.prop-source) .prop-name,
+.prop-fields .prop-row .prop-name,
 .prop-fields .prop-row .prop-source {
   min-width: 0;
   overflow: hidden;
 }
 .prop-fields .prop-row .prop-source {
-  flex: none;
+  flex: 0 1 auto;
+}
+.prop-fields .prop-row .prop-source-tag {
+  min-width: 0;
+  max-width: 100%;
+}
+.prop-fields .prop-row .prop-source-name {
+  flex: 0 1 auto;
 }
 /* 多来源另起一行：定宽名称列里并列标签会被静默裁掉，且没有省略号。
-   这一行整宽可折，每一枚仍是原来那枚可点的标签入口。
-   首列按标签字号算：grid 的 em 取行字号，会和普通 flex 行的 10em 差一档。 */
-.props-drawer .prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) {
+   这一行整宽可折，每一枚仍是原来那枚可点的标签入口；
+   首列与普通行共用同一个 `--prop-label-w`，抽屉与行下管理档同一条几何。 */
+.prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) {
   display: grid;
-  grid-template-columns: calc(10 * var(--ui-fs-xs)) minmax(0, 1fr) auto;
+  grid-template-columns: var(--prop-label-w) minmax(0, 1fr) auto;
   align-items: center;
   row-gap: var(--ui-gap-1);
 }
-.props-drawer .prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) .prop-label {
+.prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) .prop-label {
   grid-area: 1 / 1;
   flex: none;
 }
-.props-drawer .prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) .prop-value {
+.prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) .prop-value {
   grid-area: 1 / 2;
   min-width: 0;
 }
-.props-drawer .prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) .prop-clear {
+.prop-fields .prop-row[data-source-line='1']:not([data-stack='1']) .prop-clear {
   grid-area: 1 / 3;
 }
-.props-drawer .prop-fields .prop-row[data-source-line='1'] .prop-source {
+.prop-fields .prop-row[data-source-line='1'] .prop-source {
   grid-area: 2 / 1 / 3 / -1;
   min-width: 0;
   overflow: visible;
@@ -2876,6 +2898,12 @@
   min-width: 0;
   min-block-size: var(--ui-row-h);
   align-items: center;
+  overflow: hidden;
+}
+/* 值列里的控件都能被压到列宽以内：输入框/日期/引用/单选/资产都不撑破行 */
+.prop-fields .prop-row:not([data-stack='1']) .prop-value > * {
+  min-width: 0;
+  max-width: 100%;
 }
 /* 块配置段同一条语言：六个字段行靠线扫，不靠留白猜 */
 .props-drawer .prop-config > .props-section-body {

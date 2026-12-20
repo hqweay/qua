@@ -74,6 +74,8 @@ export interface FieldsSectionDeps extends FieldRowDeps {
   createOwnDef: (b: Block, label: string, kind: PropKind, mode?: PropCreateMode, format?: string) => void
   /** 写完谁重画（ctx 带）：宿主接自己的重画（抽屉＝整面板重画） */
   repaint: () => void
+  /** 折叠态变了（行下管理档用它重测行高；抽屉原地切完即可，不需要重画） */
+  onCollapsedChange?: () => void
 }
 
 /**
@@ -128,6 +130,8 @@ export interface FieldsSectionHost {
   draft: PropsDraftState
   /** 写完重画（宿主自己的重画闸门） */
   repaint: () => void
+  /** 折叠态变了（行下管理档用它重测行高；抽屉省略） */
+  onCollapsedChange?: () => void
   /** ref inline 岛开关（宿主决定；缺省不开，值行仍画 chip） */
   refIsland?: RefIslandDeps
 }
@@ -145,6 +149,7 @@ export function fieldsSectionDepsOf(
     addOwnProp: deps.addOwnProp,
     createOwnDef: deps.createOwnDef,
     repaint: host.repaint,
+    ...(host.onCollapsedChange ? { onCollapsedChange: host.onCollapsedChange } : {}),
   }
 }
 
@@ -185,7 +190,10 @@ export class FieldsSection {
         label: t('ui.props.toggleProperties'),
         onToggle: () => {
           this.collapsed = !this.collapsed
-          this.deps.repaint()
+          // 原地切显示，不重建整卡：键盘焦点留在段头上，输入中的行不会被打断
+          fields.dataset.collapsed = this.collapsed ? '1' : '0'
+          fieldsHead.setAttribute('aria-expanded', String(!this.collapsed))
+          this.deps.onCollapsedChange?.()
         },
       },
     })
@@ -337,6 +345,7 @@ export function makeFieldRow(
         const c = prop<string>(tag, COLOR_PROP)
         if (c !== undefined && isColorValue(c)) dot.style.setProperty('--identity-c', identityColorCss(c))
         const nm = document.createElement('span')
+        nm.className = 'prop-source-name ui-ellipsis'
         nm.textContent = `#${displayNameOf(tag)}`
         item.append(dot, nm)
         if (deps.openRef) {
