@@ -38,15 +38,64 @@ export function compareOrd(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-/** 这一层是否已经是「每个都有 ord，且严格递增」 */
+/** `ord` 是否是非空字符串（空串与缺失一样不能当顺序键） */
+export function isValidOrd(ord: unknown): ord is string {
+  return typeof ord === 'string' && ord.length > 0
+}
+
+/** 这一层是否已经是「每个都有非空 ord，且严格递增」 */
 export function listHasOrder(list: readonly Block[]): boolean {
   let prev: string | undefined
   for (const b of list) {
-    if (typeof b.ord !== 'string' || b.ord.length === 0) return false
+    if (!isValidOrd(b.ord)) return false
     if (prev !== undefined && !(prev < b.ord)) return false
     prev = b.ord
   }
   return true
+}
+
+/**
+ * 这一层是否已按 `(ord, id)` 升序排列（允许合法的并发同键）。
+ * 只要全员有非空 `ord` 且顺序与 SQL `order by ord collate binary, id` 一致，
+ * 在有严格间隔的槽位插入就不必重写邻居。
+ */
+export function listIsSortedByOrdId(list: readonly Block[]): boolean {
+  let prev: Block | undefined
+  for (const b of list) {
+    if (!isValidOrd(b.ord)) return false
+    if (prev !== undefined) {
+      const po = prev.ord!
+      if (po > b.ord || (po === b.ord && !(prev.id < b.id))) return false
+    }
+    prev = b
+  }
+  return true
+}
+
+/** 一次重铺中 `ord` 实际发生变化的邻居记录 */
+export interface OrdChange {
+  block: Block
+  beforeOrd: string | undefined
+}
+
+/**
+ * 把一层重新铺成严格递增的 `ord`，返回所有 `ord` 发生变化的块及旧值。
+ * 调用方在事务路径里必须把这些块一并纳入 touched／rollback／ops，
+ * 否则内存与盘上会出现两套 `ord` 交错。
+ */
+export function normalizeListChanges(list: Block[]): OrdChange[] {
+  if (list.length === 0 || listHasOrder(list)) return []
+  const keys = ordsBetween(null, null, list.length)
+  const changed: OrdChange[] = []
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i]!
+    const next = keys[i]!
+    if (b.ord !== next) {
+      changed.push({ block: b, beforeOrd: b.ord })
+      b.ord = next
+    }
+  }
+  return changed
 }
 
 /**
@@ -56,9 +105,7 @@ export function listHasOrder(list: readonly Block[]): boolean {
  * 只给新块一个 key，不动邻居。归一化重铺整层，所以不要放在热写路径上。
  */
 export function normalizeList(list: Block[]): void {
-  if (list.length === 0 || listHasOrder(list)) return
-  const keys = ordsBetween(null, null, list.length)
-  for (let i = 0; i < list.length; i++) list[i]!.ord = keys[i]!
+  normalizeListChanges(list)
 }
 
 /** 递归归一化一片森林（含每层的 children） */
@@ -89,26 +136,42 @@ export function normalizeSubtreeOrds(root: Block): void {
   )
 }
 
+function needsNormalizeForSlot(list: readonly Block[], at: number): boolean {
+  if (!listIsSortedByOrdId(list)) return true
+  const prev = at > 0 ? list[at - 1]?.ord : undefined
+  const next = at < list.length ? list[at]?.ord : undefined
+  // 正插在两个并发同键块中间时 `generateKeyBetween(a, a)` 无解，必须重铺整层。
+  return prev !== undefined && next !== undefined && !(prev < next)
+}
+
 /**
- * 在 `list` 的 `index` 处插入一块：只给新块一个 ord，邻居的 ord 不动。
+ * 在 `list` 的 `index` 处插入一块，返回因重铺而改了 `ord` 的邻居（正常路径为空数组）。
  *
  * 调用方负责先把块从旧列表摘掉（`Tx.move` 就是这么做的）；这里假定它不在 list 里。
- * 若 list 里已有块缺 ord／乱序，先整层归一化（装载后的旧形状兜底）。
+ * 并发同键且按 `(ord, id)` 有序、并且插入槽两侧有严格间隔时，绝不重写邻居。
  */
-export function insertAt(list: Block[], block: Block, index: number): void {
-  if (!listHasOrder(list)) normalizeList(list)
+export function insertAtWithReport(list: Block[], block: Block, index: number): OrdChange[] {
   const at = Math.max(0, Math.min(index, list.length))
+  const rewritten = needsNormalizeForSlot(list, at) ? normalizeListChanges(list) : []
   const prev = at > 0 ? (list[at - 1]?.ord ?? null) : null
   const next = at < list.length ? (list[at]?.ord ?? null) : null
   block.ord = ordBetween(prev, next)
   list.splice(at, 0, block)
+  return rewritten
+}
+
+/**
+ * 在 `list` 的 `index` 处插入一块：只给新块一个 ord，邻居的 ord 不动。
+ */
+export function insertAt(list: Block[], block: Block, index: number): void {
+  insertAtWithReport(list, block, index)
 }
 
 /** 一次插入多块（粘贴／合并子树）：一批 key 一次分配，键更短、顺序稳定 */
 export function insertManyAt(list: Block[], blocks: readonly Block[], index: number): void {
   if (blocks.length === 0) return
-  if (!listHasOrder(list)) normalizeList(list)
   const at = Math.max(0, Math.min(index, list.length))
+  if (needsNormalizeForSlot(list, at)) normalizeList(list)
   const prev = at > 0 ? (list[at - 1]?.ord ?? null) : null
   const next = at < list.length ? (list[at]?.ord ?? null) : null
   const keys = ordsBetween(prev, next, blocks.length)

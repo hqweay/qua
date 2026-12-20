@@ -70,6 +70,7 @@ import {
   type ContextPlan,
   type DerivedLens,
   type DerivedSource,
+  VIEW_KIND_ICON,
   type DerivedViewKind,
   type GroupHead,
   type MountEntry,
@@ -2153,14 +2154,21 @@ export class MountArea {
       const kindBtn = document.createElement('button')
       kindBtn.type = 'button'
       kindBtn.className = 'qv-view-btn mount-derived-view-btn'
+      const current = this.derivedKindLabel(kind)
       kindBtn.dataset.tip = t('ui.view.switchHint')
+      kindBtn.setAttribute('aria-haspopup', 'menu')
+      kindBtn.setAttribute('aria-label', `${t('ui.view.switchHint')}：${current}`)
+      kindBtn.title = current
+      const kindIcon = document.createElement('span')
+      kindIcon.className = 'qv-view-kind'
+      renderIcon(kindIcon, kind === 'outline' ? 'lucide:list' : VIEW_KIND_ICON[kind], 'circle-help', 'sm')
       const label = document.createElement('span')
-      label.className = 'qv-view-current-label'
-      label.textContent = this.derivedKindLabel(kind)
+      label.className = 'qv-view-current-label ui-ellipsis'
+      label.textContent = current
       const caret = document.createElement('span')
       caret.className = 'qv-view-caret'
       renderIcon(caret, 'lucide:chevron-down', 'chevron-down')
-      kindBtn.append(label, caret)
+      kindBtn.append(kindIcon, label, caret)
       kindBtn.addEventListener('click', () => this.openDerivedKindMenu(host, entry, kind, kindBtn))
       actions.appendChild(kindBtn)
     }
@@ -2218,18 +2226,12 @@ export class MountArea {
     kind: DerivedViewKind,
     trigger: HTMLElement,
   ): void {
-    const icons: Record<DerivedViewKind, string> = {
-      outline: 'lucide:list',
-      table: 'lucide:table',
-      cards: 'lucide:layout-grid',
-      calendar: 'lucide:calendar-days',
-    }
     this.deps.openMenu?.({
       rows: DERIVED_VIEW_KINDS.map((k) => ({
         id: k,
         label: this.derivedKindLabel(k),
-        icon: icons[k],
-        ...(k === kind ? { keyHint: t('ui.view.current') } : {}),
+        icon: k === 'outline' ? 'lucide:list' : VIEW_KIND_ICON[k],
+        ...(k === kind ? { selected: true } : {}),
       })),
       anchor: trigger.getBoundingClientRect(),
       trigger,

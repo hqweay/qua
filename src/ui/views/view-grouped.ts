@@ -11,6 +11,7 @@
  * 「拖去某组写值」的动作，fan-out 展示没有歧义（看板禁多值是拖卡语义逼的）。
  */
 import { type ViewConfig, type ViewRecord } from '../../core/index.ts'
+import { viewNote } from './view-note.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, type BucketizeOptions, type GroupBucket } from './grouping.ts'
 
 export interface ViewGroupedDeps {
@@ -21,6 +22,8 @@ export interface ViewGroupedDeps {
   cardinalityOf?: (propId: string) => 'one' | 'many'
   /** **段头的值名解析**（ref 等值是块 id 的字段）：段头不露裸 id（判据见 grouping.ts） */
   valueLabel?: (propId: string, raw: unknown) => string | undefined
+  /** 一组都没有时的实话（与大纲/表格同一份判据） */
+  empty?: () => { text: string; hint?: string }
   /** 造一个装某组记录的段身（宿主决定用哪台渲染器） */
   makeBody: (records: () => ViewRecord[]) => {
     root: HTMLElement
@@ -42,6 +45,8 @@ export class ViewGrouped {
   private readonly deps: ViewGroupedDeps
   /** 组 id → 段（跨 render 复用；组消失才 dispose） */
   private readonly slots = new Map<string, Slot>()
+  private emptyEl: HTMLElement | null = null
+  private emptySig = ''
 
   constructor(deps: ViewGroupedDeps) {
     this.deps = deps
@@ -85,6 +90,20 @@ export class ViewGrouped {
       slot.body.render()
     }
     this.root.dataset.empty = ordered.length === 0 ? '1' : '0'
+    if (ordered.length === 0) {
+      const info = this.deps.empty?.()
+      const sig = `${info?.text ?? ''}|${info?.hint ?? ''}`
+      if (!this.emptyEl || this.emptySig !== sig) {
+        this.emptyEl?.remove()
+        this.emptyEl = viewNote(info?.text ?? '', info?.hint)
+        this.emptySig = sig
+      }
+      if (this.emptyEl.parentElement !== this.root) this.root.appendChild(this.emptyEl)
+    } else {
+      this.emptyEl?.remove()
+      this.emptyEl = null
+      this.emptySig = ''
+    }
   }
 
   /** 段头文案：与看板列头同一份解析（块 id 值翻译成名字） */

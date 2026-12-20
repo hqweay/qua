@@ -4560,6 +4560,136 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
   }
 })
 
+/* ═══════════════════════════════════════════════════ E29 助手刻度常驻/热区/导航/离开清理 */
+
+await check('E29 助手刻度：两轮后常驻可见、热区不压正文、悬停预览、上下导航定向显现、离开清 zone 与预览', async () => {
+  const { app, page, errors } = await launch('assistant-minimap')
+  try {
+    page.setDefaultTimeout(8000)
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('qua:ai/probe')
+      ipcMain.removeHandler('qua:ai/chat')
+      globalThis.minimapChatCalls = 0
+      ipcMain.handle('qua:ai/probe', () => ({ ok: false, reason: 'network' }))
+      ipcMain.handle('qua:ai/chat', () => {
+        globalThis.minimapChatCalls++
+        return { ok: true, text: JSON.stringify({ answer: `第 ${globalThis.minimapChatCalls} 轮回答`, citations: [] }) }
+      })
+    })
+    await page.setViewportSize({ width: 1200, height: 800 })
+    await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+    await page.locator('[data-settings="ai"]').waitFor()
+    await page.locator('[data-ai-add]').click()
+    await page.locator('[data-ai-field="baseUrl"]').fill('https://minimap.example.test')
+    await page.locator('[data-ai-field="name"]').fill('刻度探针')
+    await page.locator('[data-ai-field="defaultModel"]').fill('qa-model')
+    await page.locator('[data-ai-field="defaultModel"]').press('Enter')
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-ai-provider] .ai-provider-sub')].some((el) => (el.textContent ?? '').includes('qa-model')))
+    await page.locator('#center-tabs .center-tab:not([data-active="1"])').first().click()
+    const materialId = await page.evaluate(() => {
+      const q = window.__qua
+      const ed = q.__editor
+      const id = crypto.randomUUID().replaceAll('-', '')
+      const owner = q.snapshot().activeId
+      ed.write((tx) => tx.insert({
+        id,
+        content: [{ t: 'text', v: '刻度探针材料' }],
+        props: {},
+        created: Date.now(),
+        modified: Date.now(),
+        children: [],
+      }, owner, 0))
+      ed.renderAll()
+      return id
+    })
+    await page.locator('#assistant-toggle').click()
+    const card = page.locator('.ai-batch:not([hidden])')
+    await card.waitFor()
+    await page.evaluate((ids) => {
+      const input = document.querySelector('.ai-batch textarea.batch-question')
+      if (!input) throw new Error('助手输入框未挂出')
+      input.dispatchEvent(new CustomEvent('qua-assistant-add', {
+        bubbles: true,
+        cancelable: true,
+        detail: { kind: 'blocks', ids, inline: false },
+      }))
+    }, [materialId])
+    await card.locator('.batch-materials .batch-chip-name').first().waitFor()
+    await card.locator('.batch-model').click()
+    await page.locator('.batch-model-menu').waitFor()
+    const search = page.locator('.batch-model-search-input')
+    if (await search.isVisible()) await search.fill('qa-model')
+    await page.locator('.batch-model-option').filter({ hasText: 'qa-model' }).first().click()
+    const input = card.locator('textarea.batch-question')
+    for (let n = 1; n <= 2; n += 1) {
+      await input.fill(`第${n}轮刻度问题`)
+      await input.press('Enter')
+      await page.waitForFunction((count) => document.querySelectorAll('.ai-batch .batch-msg-answer').length >= count, n)
+      await page.waitForTimeout(250)
+    }
+    await page.waitForFunction(() => {
+      const mm = document.querySelector('.ai-batch .batch-minimap')
+      return Boolean(mm && !mm.hidden && mm.querySelectorAll('.batch-minimap-mark').length >= 2)
+    })
+    const layout = await page.evaluate(() => {
+      const cardEl = document.querySelector('.ai-batch')
+      const mm = cardEl.querySelector('.batch-minimap')
+      const stage = cardEl.querySelector('.batch-minimap-stage')
+      const track = cardEl.querySelector('.batch-minimap-track')
+      const rail = cardEl.querySelector('.batch-minimap-rail')
+      const body = cardEl.querySelector('.batch-body')
+      const rect = (el) => {
+        const r = el.getBoundingClientRect()
+        return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }
+      }
+      return {
+        opacity: getComputedStyle(mm).opacity,
+        marks: mm.querySelectorAll('.batch-minimap-mark').length,
+        stage: rect(stage),
+        track: rect(track),
+        rail: rect(rail),
+        body: rect(body),
+        bodyPadLeft: parseFloat(getComputedStyle(body).paddingLeft) || 0,
+        zone: mm.dataset.zone,
+        previewHidden: cardEl.querySelector('.batch-minimap-preview')?.hidden ?? null,
+      }
+    })
+    assert(layout.opacity === '1' && layout.marks >= 2, `两轮后刻度应常驻可见：${JSON.stringify(layout)}`)
+    assert(layout.rail.w >= 24 && layout.rail.h > layout.track.h, `热区应覆盖展开条并纵向扩出轨道：${JSON.stringify(layout)}`)
+    assert(layout.rail.x >= -0.5 && layout.rail.right <= layout.body.x + layout.bodyPadLeft + 1, `热区不得越左缘或压正文：${JSON.stringify(layout)}`)
+
+    const cx = layout.track.x + 4
+    await page.mouse.move(cx, layout.track.y + layout.track.h / 2)
+    await page.waitForFunction(() => document.querySelector('.ai-batch .batch-minimap')?.dataset.zone === 'track')
+    await page.waitForFunction(() => document.querySelector('.ai-batch .batch-minimap-preview')?.hidden === false)
+    await page.mouse.move(cx, layout.track.y - 16)
+    await page.waitForFunction(() => document.querySelector('.ai-batch .batch-minimap')?.dataset.zone === 'prev')
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.ai-batch .batch-minimap-nav-prev')).opacity === '1')
+    const prevHover = await page.evaluate(() => ({
+      previewHidden: document.querySelector('.ai-batch .batch-minimap-preview')?.hidden ?? null,
+      prevOpacity: getComputedStyle(document.querySelector('.ai-batch .batch-minimap-nav-prev')).opacity,
+      nextOpacity: getComputedStyle(document.querySelector('.ai-batch .batch-minimap-nav-next')).opacity,
+    }))
+    assert(prevHover.previewHidden === true && prevHover.prevOpacity === '1' && prevHover.nextOpacity === '0', `导航区只显对应箭头并收起预览：${JSON.stringify(prevHover)}`)
+    const cardBox = await card.boundingBox()
+    await page.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2)
+    await page.waitForFunction(() => document.querySelector('.ai-batch .batch-minimap')?.dataset.zone === 'none')
+    const left = await page.evaluate(() => ({
+      zone: document.querySelector('.ai-batch .batch-minimap')?.dataset.zone ?? '',
+      previewHidden: document.querySelector('.ai-batch .batch-minimap-preview')?.hidden ?? null,
+      marks: document.querySelectorAll('.ai-batch .batch-minimap-mark').length,
+      opacity: getComputedStyle(document.querySelector('.ai-batch .batch-minimap')).opacity,
+    }))
+    assert(left.zone === 'none' && left.previewHidden === true && left.marks >= 2 && left.opacity === '1', `离开后清 zone/预览但刻度常驻：${JSON.stringify(left)}`)
+    const calls = await app.evaluate(() => globalThis.minimapChatCalls)
+    assert(calls === 2, `两轮问答应各发一次受控请求：${calls}`)
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    return `两轮后刻度常驻 ${left.marks} 条；rail 热区 ${layout.rail.w}×${layout.rail.h} 不压正文；悬停预览/上方导航 ${prevHover.prevOpacity}/${prevHover.nextOpacity}；移出清 zone 与预览`
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length
 log(`\n${passed}/${results.length} 通过\n`)

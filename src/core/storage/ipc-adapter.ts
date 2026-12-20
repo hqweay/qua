@@ -147,6 +147,8 @@ export interface LibraryBridge {
    * 密钥从钥匙串进主进程、**不回渲染层**：这里只回「连接正常」或失败原因。
    */
   aiProbe?(cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown>
+  /** 读取 CLI Agent 的实际额度（主进程读官方 CLI/凭据；只回窗口与失败码） */
+  aiQuotaRead?(req: { configId: string; agent?: string; command?: string }): Promise<unknown>
   aiCancel?(runId: string): void
   aiChat?(req: {
     runId?: string

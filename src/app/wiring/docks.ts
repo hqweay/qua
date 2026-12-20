@@ -81,7 +81,7 @@ import { syncChildren } from '../../view/reconcile.ts'
 import { LibraryCard } from '../../ui/cards/library-card.ts'
 import { SearchCard } from '../../ui/cards/search-card.ts'
 import { CalendarCard } from '../../ui/cards/calendar-card.ts'
-import { monthJumpPicker } from '../../ui/overlay/date-picker.ts'
+import { calendarNavPicker } from '../../ui/overlay/date-picker.ts'
 import { openTabRenamePrompt } from '../../ui/overlay/tab-rename.ts'
 import { BelongsTree, type DirectoryFace } from '../../ui/cards/belongs-tree.ts'
 import type { BelongsRow } from '../../core/relations/hierarchy.ts'
@@ -331,26 +331,33 @@ export function setupDocks(deps: DocksDeps) {
         kb,
         openDate: (date, place) =>
           void deps.getRegistry().invoke('core.journal/open', { date, place: place ?? 'center' }, 'dock'),
-        openMonthPicker: ({ anchor, trigger, current, onPick }) => {
+        openPicker: ({ kind, trigger, selected, onPick, mark, onClose }) => {
+          let pickerDispose: (() => void) | null = null
           deps.layers.openPopover(
             (host) => {
               host.classList.add('datepick-pop')
-              host.appendChild(
-                monthJumpPicker({
-                  initial: current,
-                  onPick: (month) => {
-                    onPick(month)
-                    deps.layers.closePopover()
-                  },
-                }),
-              )
+              const picker = calendarNavPicker({
+                kind,
+                selected,
+                ...(mark ? { mark } : {}),
+                onPick: (date) => {
+                  onPick(date)
+                  deps.layers.closePopover()
+                },
+              })
+              pickerDispose = picker.dispose
+              host.appendChild(picker.el)
             },
             () => {
-              if (!anchor.isConnected) return null
-              const r = anchor.getBoundingClientRect()
+              if (!trigger.isConnected) return null
+              const r = trigger.getBoundingClientRect()
               return r.width > 0 && r.height > 0 ? r : null
             },
-            undefined,
+            () => {
+              pickerDispose?.()
+              pickerDispose = null
+              onClose?.()
+            },
             { el: trigger },
             'below',
           )

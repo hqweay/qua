@@ -26,9 +26,12 @@ import { isoWeekNumber, openActionOf, todayISO, type OpenAction } from '../../co
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { monthGrid, type MonthGrid } from '../chrome/month-grid.ts'
+import type { CalendarPickerKind } from '../overlay/date-picker.ts'
 import { dayInMonth, quarterOf } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { DockCard } from '../dock/dock.ts'
+
+export type { CalendarPickerKind }
 
 export interface CalendarDeps {
   /** 读门面：只用来问「库里存在哪几天」 */
@@ -40,12 +43,14 @@ export interface CalendarDeps {
    *    日历不自己拼 `journalId` —— 否则会出现第二份「哪天是哪个块」的答案。
    */
   openDate: (date: string, place?: OpenAction) => void
-  /** 开年月快跳浮层：`anchor` 是整条卡头、`trigger` 是月信息格（再点收起）；只接回落 */
-  openMonthPicker: (opts: {
-    anchor: HTMLElement
+  /** 开日历跳转浮窗（顶部大日期统一跳转，或年/季/月/ISO周各自锚定）：只接回落与收起回调 */
+  openPicker: (opts: {
+    kind: CalendarPickerKind
     trigger: HTMLElement
-    current: string
-    onPick: (month: string) => void
+    selected: string
+    onPick: (date: string) => void
+    mark?: (cells: ReadonlyMap<string, HTMLButtonElement>) => void
+    onClose?: () => void
   }) => void
 }
 
@@ -57,21 +62,23 @@ export interface CalendarDeps {
  * 住在网格闭包里，现造即重置回今天——用户翻到别的月、切一次槽就被弹回今天。
  * 同型于库卡：每个槽一份实例，摘卡不销毁（无订阅要收，DOM 跟着壳走）。
  *
- * 卡头（大字日期＋今天/刷新/翻月＋年季月周信息格）由卡自己持有：
- * 日期标题与信息格跟着选中日走，`monthGrid` 只管月网格与游标，那里只留
+ * 卡头（大字日期＋今天/翻月＋年季月周四个跳转按钮）由卡自己持有：
+ * 日期标题与四按钮跟着选中日走，`monthGrid` 只管月网格与游标，那里只留
  * 共享的默认月标签抬头给日期选择器用。
  */
 export class CalendarCard {
+  private readonly deps: CalendarDeps
   private readonly grid: MonthGrid
   private cursor = ''
   private selected = ''
-  private readonly titleEl: HTMLElement
-  private readonly chipYearEl: HTMLElement
-  private readonly chipQuarterEl: HTMLElement
+  private readonly titleEl: HTMLButtonElement
+  private readonly chipYearEl: HTMLButtonElement
+  private readonly chipQuarterEl: HTMLButtonElement
   private readonly chipMonthEl: HTMLButtonElement
-  private readonly chipWeekEl: HTMLElement
+  private readonly chipWeekEl: HTMLButtonElement
 
   constructor(deps: CalendarDeps) {
+    this.deps = deps
     const today = todayISO()
     this.cursor = today.slice(0, 7)
     this.selected = today
@@ -80,8 +87,7 @@ export class CalendarCard {
     head.className = 'cal-card-head'
     const row = document.createElement('div')
     row.className = 'cal-head cal-head-card'
-    this.titleEl = document.createElement('div')
-    this.titleEl.className = 'cal-title ui-ellipsis'
+    this.titleEl = this.makePickerBtn('cal-title cal-head-btn ui-ellipsis', t('ui.cal.pickDate'), 'date')
     row.appendChild(this.titleEl)
 
     const actions = document.createElement('div')
@@ -112,26 +118,10 @@ export class CalendarCard {
 
     const chips = document.createElement('div')
     chips.className = 'cal-chips'
-    this.chipYearEl = document.createElement('span')
-    this.chipYearEl.className = 'cal-chip cal-chip-year'
-    this.chipQuarterEl = document.createElement('span')
-    this.chipQuarterEl.className = 'cal-chip cal-chip-quarter'
-    this.chipMonthEl = document.createElement('button')
-    this.chipMonthEl.type = 'button'
-    this.chipMonthEl.className = 'cal-chip cal-chip-month cal-label'
-    this.chipMonthEl.dataset.tip = t('ui.cal.pickMonth')
-    this.chipMonthEl.setAttribute('aria-label', t('ui.cal.pickMonth'))
-    this.chipMonthEl.setAttribute('aria-haspopup', 'dialog')
-    this.chipMonthEl.addEventListener('click', () => {
-      deps.openMonthPicker({
-        anchor: head,
-        trigger: this.chipMonthEl,
-        current: this.cursor,
-        onPick: (month) => this.grid.goTo(month),
-      })
-    })
-    this.chipWeekEl = document.createElement('span')
-    this.chipWeekEl.className = 'cal-chip cal-chip-week'
+    this.chipYearEl = this.makePickerBtn('cal-chip cal-chip-year', t('ui.cal.pickYear'), 'year')
+    this.chipQuarterEl = this.makePickerBtn('cal-chip cal-chip-quarter', t('ui.cal.pickQuarter'), 'quarter')
+    this.chipMonthEl = this.makePickerBtn('cal-chip cal-chip-month cal-label', t('ui.cal.pickMonth'), 'month')
+    this.chipWeekEl = this.makePickerBtn('cal-chip cal-chip-week', t('ui.cal.pickWeek'), 'week')
     chips.append(this.chipYearEl, this.chipQuarterEl, this.chipMonthEl, this.chipWeekEl)
     head.append(row, chips)
 
@@ -159,53 +149,87 @@ export class CalendarCard {
         this.paintHead(this.selected)
       },
       onPick: (date, e) => {
-        this.selected = date
-        if (date.slice(0, 7) !== this.cursor) this.grid.goTo(date.slice(0, 7))
-        else this.grid.refresh()
+        this.goToDate(date)
         deps.openDate(date, openActionOf(e))
       },
       dayLabel: (date) => t('ui.cal.dayLabel', { date }),
-      mark: (cells) => {
-        const written = new Set(deps.kb.journalWrittenDates())
-        for (const [date, cell] of cells) {
-          const dot = cell.querySelector('.cal-dot')
-          if (!written.has(date)) {
-            cell.dataset.tip = t('ui.cal.openBlank')
-            if (cell.dataset.written !== undefined) delete cell.dataset.written
-            dot?.remove()
-            continue
-          }
-          cell.dataset.written = '1'
-          cell.dataset.tip = t('ui.cal.openWritten')
-          // 有内容：一颗小点。只画数字等于「这天写过」看不出来，而那是日历一半的用处
-          if (!dot) {
-            const fresh = document.createElement('span')
-            fresh.className = 'cal-dot'
-            cell.appendChild(fresh)
-          }
-        }
+      mark: (cells) => this.markWrittenCells(cells),
+    })
+  }
+
+  private makePickerBtn(className: string, tip: string, kind: CalendarPickerKind): HTMLButtonElement {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = className
+    btn.dataset.tip = tip
+    btn.setAttribute('aria-label', tip)
+    btn.setAttribute('aria-haspopup', 'dialog')
+    btn.setAttribute('aria-expanded', 'false')
+    btn.addEventListener('click', () => this.openTriggerPicker(kind, btn))
+    return btn
+  }
+
+  private openTriggerPicker(kind: CalendarPickerKind, trigger: HTMLButtonElement): void {
+    if (document.activeElement === document.body) trigger.focus({ preventScroll: true })
+    trigger.setAttribute('aria-expanded', 'true')
+    trigger.dataset.open = '1'
+    this.deps.openPicker({
+      kind,
+      trigger,
+      selected: this.selected,
+      ...(kind === 'date' ? { mark: (cells) => this.markWrittenCells(cells) } : {}),
+      onPick: (date) => this.goToDate(date),
+      onClose: () => {
+        trigger.setAttribute('aria-expanded', 'false')
+        delete trigger.dataset.open
       },
     })
   }
 
-  private goToday(): void {
-    const today = todayISO()
-    this.selected = today
-    const month = today.slice(0, 7)
+  private markWrittenCells(cells: ReadonlyMap<string, HTMLButtonElement>): void {
+    const written = new Set(this.deps.kb.journalWrittenDates())
+    for (const [date, cell] of cells) {
+      const dot = cell.querySelector('.cal-dot')
+      if (!written.has(date)) {
+        cell.dataset.tip = t('ui.cal.openBlank')
+        if (cell.dataset.written !== undefined) delete cell.dataset.written
+        dot?.remove()
+        continue
+      }
+      cell.dataset.written = '1'
+      cell.dataset.tip = t('ui.cal.openWritten')
+      // 有内容：一颗小点。只画数字等于「这天写过」看不出来，而那是日历一半的用处
+      if (!dot) {
+        const fresh = document.createElement('span')
+        fresh.className = 'cal-dot'
+        cell.appendChild(fresh)
+      }
+    }
+  }
+
+  /** 五个跳转入口与今天按钮共用的唯一导航落点：同步目标日、网格月、标题与四枚标签 */
+  private goToDate(date: string): void {
+    this.selected = date
+    const month = date.slice(0, 7)
     if (this.cursor === month) this.grid.refresh()
     else this.grid.goTo(month)
+  }
+
+  private goToday(): void {
+    this.goToDate(todayISO())
   }
 
   private paintHead(day: string): void {
     const m = Number(day.slice(5, 7))
     const d = Number(day.slice(8, 10))
+    const monthsShort = t('ui.cal.monthsShort').split(',')
     const set = (el: HTMLElement, text: string): void => {
       if (el.textContent !== text) el.textContent = text
     }
     set(this.titleEl, t('ui.cal.dayTitle', { m: String(m), d: String(d) }))
     set(this.chipYearEl, String(Number(day.slice(0, 4))))
     set(this.chipQuarterEl, t('ui.cal.quarterChip', { q: String(quarterOf(day)) }))
-    set(this.chipMonthEl, t('ui.cal.monthChip', { m: String(m) }))
+    set(this.chipMonthEl, monthsShort[m - 1] ?? t('ui.cal.monthChip', { m: String(m) }))
     set(this.chipWeekEl, t('ui.cal.weekChip', { w: String(isoWeekNumber(day)) }))
   }
 

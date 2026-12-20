@@ -22,6 +22,7 @@ import './styles/assistant-attachments.css'
 import './styles/assistant-chat.css'
 import './styles/assistant-quote-editor.css'
 import './styles/assistant-questions.css'
+import './styles/assistant-quota.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
@@ -120,7 +121,7 @@ import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import type { McpProbeView } from './ui/settings/ai-capabilities.ts'
 import { normalizeExternalMcpServer } from './core/ai/mcp-servers.ts'
 import { normalizeWebPrefs, type WebSearchOutcome, type WebSearchProvider } from './core/ai/web.ts'
-import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget } from './core/ai/config.ts'
+import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, type AiConfig } from './core/ai/config.ts'
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
@@ -136,6 +137,12 @@ import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './
 import { DECL_BY_NAME } from './core/commands/decls.ts'
 import { capabilitySources } from './core/commands/capabilities.ts'
 import { aiRecipeLabel, rawVariablesIn, resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
+import {
+  normalizeQuotaSnapshot,
+  type QuotaSnapshot,
+  type QuotaUnavailableCode,
+  type QuotaUnavailableReason,
+} from './core/ai/quota.ts'
 import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from './core/ai/step-current.ts'
 import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { openAiTextPending } from './ui/overlay/ai-text.ts'
@@ -2248,6 +2255,40 @@ function syncAiWebConfig(): void {
   LIBRARY_BRIDGE?.aiWebConfig?.(prefs().ai.web)
 }
 
+function quotaFallback(
+  checkedAt: string,
+  reason: QuotaUnavailableReason,
+  code: QuotaUnavailableCode,
+): QuotaSnapshot {
+  return (
+    normalizeQuotaSnapshot({ checkedAt, windows: [], unavailable: { reason, code } }) ?? {
+      checkedAt,
+      windows: [],
+      unavailable: { reason, code },
+    }
+  )
+}
+
+async function readQuotaForConfig(cfg: AiConfig): Promise<QuotaSnapshot> {
+  const nowIso = () => new Date().toISOString()
+  if (cfg.agent === undefined) {
+    return quotaFallback(nowIso(), 'unsupported', 'http-provider')
+  }
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.aiQuotaRead) {
+    return quotaFallback(nowIso(), 'unsupported', 'no-bridge')
+  }
+  const command = prefs().ai.cliAgents?.[cfg.agent]?.command?.trim()
+  const raw = await bridge
+    .aiQuotaRead({
+      configId: cfg.id,
+      agent: cfg.agent,
+      ...(command ? { command } : {}),
+    })
+    .catch(() => null)
+  return normalizeQuotaSnapshot(raw) ?? quotaFallback(nowIso(), 'probeFailed', 'unexpected')
+}
+
 const aiConfigBase = (): AiConfigDeps => ({
   ai: () => prefs().ai,
   saveAi: (next) => {
@@ -2360,6 +2401,7 @@ const aiConfigBase = (): AiConfigDeps => ({
    */
   available: () => LIBRARY_BRIDGE?.aiProbe !== undefined,
   agentsSupported: () => LIBRARY_BRIDGE?.aiAgentsDetect !== undefined,
+  readQuota: readQuotaForConfig,
   detectAgents: async (overrides, options) => {
     const bridge = LIBRARY_BRIDGE
     if (!bridge?.aiAgentsDetect) return []
@@ -5506,6 +5548,7 @@ const runProposalInbox = createRunProposalInbox({
     prefs().ai = next
     scheduleDeviceSave()
   },
+  readQuota: readQuotaForConfig,
   sessions: () => prefs().assistantSessions,
   saveSessions: state => {
     prefs().assistantSessions = state

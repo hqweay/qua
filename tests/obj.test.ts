@@ -13,6 +13,7 @@ import { aliasesOf, listsOf, tagIdsOf } from '../src/core/index.ts'
 import { createObjRecordDirect, createObjRecordInTx, mkObjRecord } from '../src/core/identity/obj.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
+import { normalizeOrds } from '../src/core/model/order.ts'
 import { journalId, mkJournalBlock } from '../src/core/identity/journal.ts'
 import { plainText } from '../src/core/model/runs.ts'
 
@@ -40,7 +41,9 @@ test('createObjRecordInTx：记录落在森林顶层；不为了它先物化一�
 })
 
 test('createObjRecordInTx：森林已有别的根 ⇒ 记录接在末尾（前兄弟是最后一个根）', () => {
-  const store = new BlockStore([mkJournalBlock('2026-10-25')])
+  const forest = [mkJournalBlock('2026-10-25')]
+  normalizeOrds(forest)
+  const store = new BlockStore(forest)
   const kb = new MemoryKb(store)
   const { result, ops } = kb.tx((tx) => createObjRecordInTx(tx, store.blocks, '咖啡', 'tag-1'))
 

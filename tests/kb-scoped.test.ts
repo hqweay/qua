@@ -11,6 +11,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
+import { normalizeOrds } from '../src/core/model/order.ts'
 import { writeBlockContent, type Block } from '../src/core/model/model.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 import { applyOps, forestFingerprint, newBlockOps } from '../src/core/kb/diff.ts'
@@ -28,7 +29,9 @@ function fixture() {
   const a = mk('a', '甲', { children: [a1] })
   const b = mk('b', '乙')
   const c = mk('c', '丙')
-  return [a, b, c]
+  const forest = [a, b, c]
+  normalizeOrds(forest)
+  return forest
 }
 
 function clone<T>(v: T): T {

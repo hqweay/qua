@@ -14,6 +14,7 @@ import type { Block } from '../src/core/index.ts'
 import type { Op } from '../src/core/kb/types.ts'
 import { BlockStore, ensureIndexLists, fingerprint, indexFieldTable, mkBlock, mkPropDef, mkTagBlock, rebuild, setValue, TASK_STATUS_PROP_ID, writeBlockContent } from '../src/core/index.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
+import { normalizeOrds } from '../src/core/model/order.ts'
 import { seedWorkspace } from '../src/core/infra/seed.ts'
 import { plainText, textRuns, type Anno, type RefRun } from '../src/core/model/runs.ts'
 import { assertDerivedCaches } from './cache-probe.ts'
@@ -44,7 +45,9 @@ function fixture(p1RefTo?: string) {
   })
   if (p1RefTo) p1.content.push(refRun('a1', p1RefTo))
   const p2 = b('p2', '页面二', { props: { _aliases: ['页面二'], _lists: ['page'] } })
-  const store = new BlockStore([p1, p2, t1])
+  const forest = [p1, p2, t1]
+  normalizeOrds(forest)
+  const store = new BlockStore(forest)
   // 固定的时钟：`at` 可断言，也不会让「同一毫秒内两次写」变成抖动源
   const kb = new MemoryKb(store, { now: () => 1000 })
   return { store, kb, p1, p2, t1 }

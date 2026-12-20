@@ -19,6 +19,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { inflateSync } from 'node:zlib'
 import { assert, freshPage, key as kbd, launch, MOD, openPage, reopenPage, resolveBase } from '../scripts/harness.mjs'
 import { seedBookBytes } from '../src/core/fixtures/assets.ts'
 
@@ -55241,8 +55242,8 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
             })()
           : null,
         txH: tx ? tx.getBoundingClientRect().height : null,
-        lineBeforeBg: tx ? getComputedStyle(tx, '::before').backgroundColor : null,
-        lineAfterBg: tx ? getComputedStyle(tx, '::after').backgroundColor : null,
+        lineBeforeBg: tx ? getComputedStyle(tx, '::before').borderTopColor : null,
+        lineAfterBg: tx ? getComputedStyle(tx, '::after').borderTopColor : null,
         lineBeforeMargin: tx ? getComputedStyle(tx, '::before').marginInlineEnd : null,
         lineAfterMargin: tx ? getComputedStyle(tx, '::after').marginInlineStart : null,
         accent,
@@ -57059,10 +57060,10 @@ await check('T533 分割线长说明换行后两段线仍可见（不被正文�
       lines: new Set(rects.map((r) => r.top)).size,
       beforeW: parseFloat(before.width),
       afterW: parseFloat(after.width),
-      beforeH: parseFloat(before.height),
-      afterH: parseFloat(after.height),
-      beforeBg: before.backgroundColor,
-      afterBg: after.backgroundColor,
+      beforeH: parseFloat(before.borderTopWidth),
+      afterH: parseFloat(after.borderTopWidth),
+      beforeBg: before.borderTopColor,
+      afterBg: after.borderTopColor,
       txL: box.left,
       txR: box.right,
       textMinL: Math.min(...rects.map((r) => r.left)),
@@ -59365,6 +59366,206 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
   return `${tabs.length} 张页签逐张核对：页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学、标签/日记/查询/定义/任务 checkbox/自动化/露面/借脸；data-icon、SVG class 与可见前部图标一致，普通块不再落 file`
 })
 
+/* ---------------------------------------------------------------- T559 */
+
+await check('T566 视图切换选中态、行选中反馈、窄栏不横溢与空态同判据；筛选排序和已保存视图不丢', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await page.evaluate(async () => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const p = q.pages()[0]
+    q.invoke('core.page/open', { pageId: p.id })
+    await wait(150)
+    const before = new Set(q.allBlocks().map((b) => b.id))
+    q.invoke('core.query/create', {
+      name: '体验探针查询',
+      spec: { where: { any: [{ text: '的' }] } },
+      parentId: p.id,
+    })
+    const qid = q.allBlocks().find((b) => b.text === '体验探针查询' && !before.has(b.id))?.id ?? ''
+    const owner = { kind: 'block', blockId: qid }
+    q.invoke('core.view/add', { owner, kind: 'table' })
+    q.invoke('core.view/add', { owner, kind: 'cards' })
+    const views = q.allBlocks().find((b) => b.id === qid)?.props?._views ?? []
+    const tableId = views.find((v) => v.kind === 'table')?.id ?? ''
+    const cardsId = views.find((v) => v.kind === 'cards')?.id ?? ''
+    q.invoke('core.view/set-active', { owner, viewId: tableId })
+    q.invoke('core.view/set-filter', { owner, viewId: tableId, filter: { text: '的' } })
+    q.invoke('core.view/set-sort', { owner, viewId: tableId, sort: [{ by: 'modified', dir: 'desc' }] })
+    q.invoke('core.view/set-active', { owner, viewId: cardsId })
+    q.invoke('core.view/rename', { owner, name: '卡片视图超长名字用于窄栏省略验证' })
+    const beforeEmpty = new Set(q.allBlocks().map((b) => b.id))
+    q.invoke('core.query/create', {
+      name: '空条件探针查询',
+      spec: { where: { any: [] } },
+      parentId: p.id,
+    })
+    const emptyId = q.allBlocks().find((b) => b.text === '空条件探针查询' && !beforeEmpty.has(b.id))?.id ?? ''
+    const ownerEmpty = { kind: 'block', blockId: emptyId }
+    q.invoke('core.view/add', { owner: ownerEmpty, kind: 'table' })
+    return { qid, tableId, cardsId, emptyId }
+  })
+  assert(fx.qid && fx.tableId && fx.cardsId && fx.emptyId, `前置：查询与两张视图应建出来：${JSON.stringify(fx)}`)
+
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), fx.qid)
+  await page.waitForTimeout(450)
+  const qsel = `.queryview[data-view-owner="b:${fx.qid}"]`
+  assert((await page.locator(qsel).count()) === 1, '前置：查询块应有一台 ViewHost')
+
+  // ① 视图切换：当前项持续高亮、带视图图标，且当前态不靠 keyHint 文案兼职
+  await page.locator(`${qsel} .qv-view-current`).first().click()
+  await page.waitForTimeout(220)
+  const menu = await page.evaluate((name) => {
+    const items = [...document.querySelectorAll('.layer-item')]
+    const cur = items.find((e) => e.querySelector('.layer-label')?.textContent === name)
+    return {
+      current: cur?.dataset.selected ?? '',
+      aria: cur?.getAttribute('aria-current') ?? '',
+      defSelected: items.find((e) => e.dataset.id === 'view//default')?.dataset.selected ?? '',
+      icon: Boolean(cur?.querySelector('.layer-ico svg')),
+    }
+  }, '卡片视图超长名字用于窄栏省略验证')
+  assert(
+    menu.current === '1' && menu.aria === 'true' && menu.defSelected === '' && menu.icon,
+    `当前视图行应有持续选中态与图标：${JSON.stringify(menu)}`,
+  )
+  await page.locator(`.layer .layer-item[data-id="view//${fx.tableId}"]`).click()
+  await page.waitForTimeout(450)
+
+  // ② 选中反馈：行 data-selected ＋ 强调底；抬头选择态换内容，但不藏视图切换（切看法仍可达）
+  await page.locator(`${qsel} .queryview-selall`).click()
+  await page.waitForTimeout(250)
+  const selected = await page.evaluate((sel) => {
+    const q = [...document.querySelectorAll(sel)].find((el) => !el.hidden && el.getClientRects().length > 0) ?? document.querySelector(sel)
+    const rows = [...(q?.querySelectorAll('.tv-row') ?? [])]
+    const checked = rows.filter((r) => r.dataset.selected === '1')
+    return {
+      rows: rows.length,
+      checked: checked.length,
+      bg: checked[0] ? getComputedStyle(checked[0]).backgroundColor : '',
+      headSelecting: q?.querySelector('.queryview-head')?.dataset.selecting ?? '',
+      headBg: q?.querySelector('.queryview-head') ? getComputedStyle(q.querySelector('.queryview-head')).backgroundColor : '',
+      viewBtnVisible: q?.querySelector('.qv-view-current') ? getComputedStyle(q.querySelector('.qv-view-current')).display !== 'none' : false,
+    }
+  }, qsel)
+  assert(
+    selected.rows > 0 &&
+      selected.checked === selected.rows &&
+      selected.bg !== '' &&
+      selected.bg !== 'rgba(0, 0, 0, 0)' &&
+      selected.headSelecting === '1' &&
+      selected.viewBtnVisible,
+    `选中行与抬头要有可见反馈且仍能切视图：${JSON.stringify(selected)}`,
+  )
+  await page.locator(`${qsel} .queryview-selclear`).click()
+  await page.waitForTimeout(220)
+
+  // ③ 筛选、排序与命名视图配置在来回切换后原样保留
+  const saved = await page.evaluate((id) => {
+    const b = window.__qua.__editor.store.find(id)
+    const views = b?.props?._views ?? []
+    const table = views.find((v) => v.kind === 'table')
+    const cards = views.find((v) => v.kind === 'cards')
+    return {
+      filter: table?.filter ?? null,
+      sort: table?.sort ?? null,
+      cardsName: cards?.name ?? '',
+    }
+  }, fx.qid)
+  assert(
+    saved.filter && saved.filter.text === '的' &&
+      saved.sort && saved.sort[0]?.by === 'modified' && saved.sort[0]?.dir === 'desc' &&
+      saved.cardsName.includes('超长'),
+    `切视图不应丢筛选/排序/已保存视图名：${JSON.stringify(saved)}`,
+  )
+
+  // ④ 空态同判据：无条件的查询在表格与卡片里都说「还没有条件」；表格给可点的加条件入口
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), fx.emptyId)
+  await page.waitForTimeout(450)
+  const emptySel = `.queryview[data-view-owner="b:${fx.emptyId}"]`
+  const emptyTable = await page.evaluate((sel) => {
+    const q = [...document.querySelectorAll(sel)].find((el) => !el.hidden && el.getClientRects().length > 0) ?? document.querySelector(sel)
+    return {
+      text: q?.querySelector('.tv-empty')?.textContent ?? '',
+      hint: q?.querySelector('.tv-empty-hint')?.textContent ?? '',
+      action: q?.querySelector('.tv-empty-action')?.textContent ?? '',
+    }
+  }, emptySel)
+  assert(
+    emptyTable.text.includes('还没有条件') && emptyTable.hint.includes('加一条条件') && emptyTable.action.includes('加一条条件'),
+    `查询表格空态应与大纲同一句实话，并给加条件入口：${JSON.stringify(emptyTable)}`,
+  )
+  await page.locator(`${emptySel} .tv-empty-action`).first().click()
+  await page.waitForTimeout(250)
+  const treeOpen = await page.evaluate((sel) => {
+    const q = [...document.querySelectorAll(sel)].find((el) => !el.hidden && el.getClientRects().length > 0) ?? document.querySelector(sel)
+    return q?.querySelector('.queryview-tree')?.hidden === false
+  }, emptySel)
+  assert(treeOpen, '表格空态的「加一条条件」应直接展开条件树')
+  await page.evaluate((id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }), fx.emptyId)
+  await page.waitForTimeout(450)
+  const emptyCards = await page.evaluate((sel) => {
+    const q = [...document.querySelectorAll(sel)].find((el) => !el.hidden && el.getClientRects().length > 0) ?? document.querySelector(sel)
+    const note = q?.querySelector('.view-note')
+    return { text: note?.textContent ?? '', visible: Boolean(note && getComputedStyle(note).display !== 'none') }
+  }, emptySel)
+  assert(
+    emptyCards.visible && emptyCards.text.includes('还没有条件') && emptyCards.text.includes('加一条条件'),
+    `卡片空态也应复用同一份判据：${JSON.stringify(emptyCards)}`,
+  )
+
+  // ⑤ 窄面板不横向溢出：180px 槽里长视图名省略、卡片网格不撑出容器、表格切回也不顶宽
+  await page.setViewportSize({ width: 900, height: 800 })
+  await page.waitForTimeout(200)
+  await page.evaluate(({ id, viewId }) =>
+    window.__qua.invoke('core.view/set-active', { owner: { kind: 'block', blockId: id }, viewId }),
+    { id: fx.qid, viewId: fx.cardsId },
+  )
+  await page.evaluate((id) => window.__qua.invoke('core.dock/open-block', { blockId: id, side: 'right' }), fx.qid)
+  await page.waitForTimeout(650)
+  await page.evaluate(() => document.getElementById('app')?.style.setProperty('--dock-right-w', '180px'))
+  await page.waitForTimeout(200)
+  const narrow = async () =>
+    page.evaluate((owner) => {
+      const card = [...document.querySelectorAll('#dock-right .dock-card')].find((c) =>
+        c.querySelector(`.queryview[data-view-owner="${owner}"]`),
+      )
+      const view = card?.querySelector(`.queryview[data-view-owner="${owner}"]`)
+      const head = view?.querySelector('.queryview-head')
+      const label = view?.querySelector('.qv-view-current-label')
+      return {
+        viewSw: view?.scrollWidth ?? -1,
+        viewCw: view?.clientWidth ?? -1,
+        headSw: head?.scrollWidth ?? -1,
+        headCw: head?.clientWidth ?? -1,
+        labelOverflow: label ? label.scrollWidth > label.clientWidth : false,
+        labelEllipsis: label ? getComputedStyle(label).textOverflow : '',
+      }
+    }, `b:${fx.qid}`)
+  const cardsNarrow = await narrow()
+  assert(
+    cardsNarrow.viewSw <= cardsNarrow.viewCw + 1 &&
+      cardsNarrow.headSw <= cardsNarrow.headCw + 1 &&
+      cardsNarrow.labelOverflow &&
+      cardsNarrow.labelEllipsis === 'ellipsis',
+    `窄槽卡片视图不应横向溢出，长视图名应省略：${JSON.stringify(cardsNarrow)}`,
+  )
+  await page.evaluate(({ id, viewId }) =>
+    window.__qua.invoke('core.view/set-active', { owner: { kind: 'block', blockId: id }, viewId }),
+    { id: fx.qid, viewId: fx.tableId },
+  )
+  await page.waitForTimeout(500)
+  const tableNarrow = await narrow()
+  assert(
+    tableNarrow.viewSw <= tableNarrow.viewCw + 1 && tableNarrow.headSw <= tableNarrow.headCw + 1,
+    `窄槽表格视图：表内可横滚，外壳与抬头不许被撑宽：${JSON.stringify(tableNarrow)}`,
+  )
+
+  await ctx.close()
+  return '当前视图选中态/图标；行选中反馈；筛选排序/已保存视图不丢；空条件表格+卡片同句且有入口；180px 槽卡片/表格与抬头不横溢，长名省略'
+})
+
 await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduced-motion 瞬切、不挤布局', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -59398,13 +59599,21 @@ await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduc
       const a = blk?.querySelector('.tx-caret-anchor')
       const ps = a ? getComputedStyle(a, '::after') : null
       const cb = a ? getComputedStyle(a, '::before') : null
-      const txr = blk?.querySelector(':scope > .blk-flow > .tx')?.getBoundingClientRect()
+      const txEl = blk?.querySelector(':scope > .blk-flow > .tx')
+      const txr = txEl?.getBoundingClientRect()
       const ar = a?.getBoundingClientRect()
       return {
         attr: a?.dataset.dividerHint ?? null,
         content: ps?.content ?? null,
         opacity: ps?.opacity ?? null,
         connector: cb?.opacity ?? null,
+        connectorTop: cb?.top ?? null,
+        connectorMarginTop: cb?.marginTop ?? null,
+        connectorTransform: cb?.transform ?? null,
+        connectorHeight: cb?.borderTopWidth ?? null,
+        connectorBg: cb?.borderTopColor ?? null,
+        lineBg: txEl ? getComputedStyle(txEl, '::before').borderTopColor : null,
+        lineWidth: txEl ? getComputedStyle(txEl, '::before').borderTopWidth : null,
         prop: ps?.transitionProperty ?? null,
         dur: ps?.transitionDuration ?? null,
         cprop: cb?.transitionProperty ?? null,
@@ -59425,6 +59634,15 @@ await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduc
   assert(
     rest.prop === 'opacity' && rest.cprop === 'opacity' && durMs(rest.dur) > 0 && durMs(rest.dur) <= 200 && durMs(rest.cdur) <= 200,
     `提示与连线只做短 opacity 过渡：${JSON.stringify(rest)}`,
+  )
+  const wantTop = (rest.anchor.height - parseFloat(rest.connectorHeight)) / 2
+  const actualTop = parseFloat(rest.connectorTop) + parseFloat(rest.connectorMarginTop)
+  assert(
+    rest.connectorTransform === 'none' &&
+      Math.abs(actualTop - wantTop) < 0.05 &&
+      rest.connectorHeight === rest.lineWidth &&
+      rest.connectorBg === rest.lineBg,
+    `静息连线与两段线同宽同色同轴（不靠 transform 降级到半像素偏差）：${JSON.stringify({ rest, wantTop, actualTop })}`,
   )
 
   await center()
@@ -60119,12 +60337,13 @@ await check('T565 编辑属性时点岛内惰性面不抢外层正文焦点：�
       page.evaluate(
         ({ pageId, check }) => {
           const row = document.querySelector(`.blk[data-block-id="${pageId}"]`)
-          const tx = row?.querySelector(':scope > .tx')
+          const tx = row?.querySelector(':scope > .blk-flow > .tx') ?? row?.querySelector(':scope > .tx')
+          const host = tx?.closest('.blk-flow') ?? tx
           const active = document.activeElement
           return {
             caret: row?.dataset.caret ?? '',
             hidden: row?.dataset.rootDescHidden ?? '',
-            display: tx ? getComputedStyle(tx).display : '',
+            display: host ? getComputedStyle(host).display : '',
             top: row?.getBoundingClientRect().top ?? -1,
             height: row?.getBoundingClientRect().height ?? -1,
             active: active ? `${active.tagName}:${String(active.className || '').split(' ')[0]}` : '',
@@ -60194,7 +60413,7 @@ await check('T565 编辑属性时点岛内惰性面不抢外层正文焦点：�
   }
 })
 
-await check('T566 说明层不盖浮层：右键/点击开浮层即收、浮层开着只允许浮层内部的说明', async () => {
+await check('T572 说明层不盖浮层：右键/点击开浮层即收、浮层开着只允许浮层内部的说明', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const tipOpacity = () => page.evaluate(() => document.querySelector('.ui-tip')?.style.opacity ?? 'none')
@@ -60264,6 +60483,568 @@ await check('T566 说明层不盖浮层：右键/点击开浮层即收、浮层�
 
   await ctx.close()
   return '右键/点击开浮层即收说明；浮层开着时背景不再浮说明；浮层内部说明照常'
+})
+
+await check('T567 空行删空后 .tx 壳恢复：原位键入、点别处再单点、双击侧空白整块选中后单击恢复编辑', async () => {
+  const { ctx, page, errors } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet?.(true))
+    await openFirstPage(page)
+    const target = await page.evaluate(
+      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.children === 0 && b.text.length > 3)?.id ?? '',
+    )
+    assert(target !== '', '前置：首页应有普通文本块')
+    const newId = await page.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), target)
+    assert(newId !== '' && newId !== target, `应能在普通块后建出新空块：${JSON.stringify({ target, newId })}`)
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), newId)
+    await page.waitForTimeout(120)
+
+    await page.keyboard.type('123')
+    await page.waitForTimeout(100)
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('Backspace')
+      await page.waitForTimeout(90)
+    }
+    const read = () =>
+      page.evaluate((id) => {
+        const ed = window.__qua.__editor
+        const row = ed.blockEl(id)
+        const tx = row?.querySelector(':scope > .blk-flow > .tx') ?? null
+        const flow = row?.querySelector(':scope > .blk-flow') ?? null
+        const b = ed.store.find(id)
+        const text = b?.content?.map((r) => (r.t === 'text' ? r.v : '')).join('') ?? null
+        const s = document.getSelection()
+        const sel = window.__qua.snapshot().selection
+        const an = s?.anchorNode
+        const aEl = an?.nodeType === 1 ? an : an?.parentElement
+        const r = row?.getBoundingClientRect()
+        const tr = tx?.getBoundingClientRect()
+        return {
+          tx: Boolean(tx),
+          txHtml: tx?.innerHTML ?? null,
+          flowHtml: flow?.innerHTML ?? null,
+          model: text,
+          sel,
+          blockSel: window.__qua.snapshot().blockSelection,
+          anchorInTx: Boolean(aEl?.closest?.('.tx')),
+          anchorOffset: s?.anchorOffset ?? -1,
+          row: r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null,
+          txRect: tr ? [Math.round(tr.x), Math.round(tr.y), Math.round(tr.width), Math.round(tr.height)] : null,
+        }
+      }, newId)
+
+    const cleared = await read()
+    assert(
+      cleared.tx && cleared.txHtml === '<br>' && cleared.model === '',
+      `最后一个字符删空后应保留 .tx 空壳与 <br>，模型同步为空：${JSON.stringify(cleared)}`,
+    )
+    assert(
+      cleared.sel?.aBlock === newId && cleared.sel.aOff === 0 && cleared.anchorInTx && cleared.anchorOffset === 0,
+      `删空后模型/ DOM 选区都应落在 .tx offset 0：${JSON.stringify(cleared)}`,
+    )
+
+    await page.keyboard.type('x')
+    await page.waitForTimeout(120)
+    const typedInPlace = await read()
+    assert(typedInPlace.model === 'x' && typedInPlace.txHtml === 'x', `删空后原位再键入要能写进模型：${JSON.stringify(typedInPlace)}`)
+
+    await page.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).click()
+    await page.waitForTimeout(100)
+    const beforeClick = await read()
+    await page.mouse.click(beforeClick.row[0] + beforeClick.row[2] - 20, beforeClick.row[1] + beforeClick.row[3] / 2)
+    await page.waitForTimeout(140)
+    const afterClick = await read()
+    assert(
+      afterClick.sel?.aBlock === newId && afterClick.sel.aOff === 1 && afterClick.anchorInTx && !afterClick.blockSel,
+      `点别处再单击该空行，应把光标落回 .tx 尾（沿空白命中）：${JSON.stringify(afterClick)}`,
+    )
+    await page.keyboard.type('y')
+    await page.waitForTimeout(120)
+    const typedAfterClick = await read()
+    assert(typedAfterClick.model === 'xy', `单击恢复编辑后应能继续追加：${JSON.stringify(typedAfterClick)}`)
+
+    await page.mouse.dblclick(afterClick.row[0] + 4, afterClick.row[1] + afterClick.row[3] / 2)
+    await page.waitForTimeout(160)
+    const selected = await read()
+    assert(selected.blockSel === true, `双击行侧空白仍应整块选中：${JSON.stringify(selected)}`)
+    await page.mouse.click(selected.txRect[0] + 3, selected.txRect[1] + selected.txRect[3] / 2)
+    await page.waitForTimeout(140)
+    const restored = await read()
+    assert(
+      restored.blockSel === false && restored.sel?.aBlock === newId && restored.anchorInTx,
+      `块选区后单击该块应恢复文本编辑（不是只能删块）：${JSON.stringify(restored)}`,
+    )
+    await page.keyboard.type('z')
+    await page.waitForTimeout(120)
+    const afterRestoreType = await read()
+    assert((afterRestoreType.model ?? '').includes('z'), `恢复编辑后应能继续打字：${JSON.stringify(afterRestoreType)}`)
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    await ctx.close()
+    return '删空末字后 .tx/<br>/模型/选区同源；原位键入、点别处再单点、双击侧空白整块选中后单击恢复编辑均可继续输入'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+await check('T568 全选删除与鼠标划选删除删空后，空行仍保留 .tx 壳并可继续编辑', async () => {
+  const { ctx, page, errors } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet?.(true))
+    await openFirstPage(page)
+    const target = await page.evaluate(
+      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.children === 0 && b.text.length > 3)?.id ?? '',
+    )
+    assert(target !== '', '前置：首页应有普通文本块')
+    const enterEmpty = async () => {
+      const id = await page.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), target)
+      await page.evaluate((tid) => window.__qua.focusBlock(tid, 0), id)
+      await page.waitForTimeout(120)
+      return id
+    }
+    const read = (id) =>
+      page.evaluate((id) => {
+        const ed = window.__qua.__editor
+        const row = ed.blockEl(id)
+        const tx = row?.querySelector(':scope > .blk-flow > .tx') ?? null
+        const b = ed.store.find(id)
+        return {
+          tx: Boolean(tx),
+          txHtml: tx?.innerHTML ?? null,
+          model: b?.content?.map((r) => (r.t === 'text' ? r.v : '')).join('') ?? null,
+          sel: window.__qua.snapshot().selection,
+        }
+      }, id)
+
+    const id1 = await enterEmpty()
+    await page.keyboard.type('123')
+    await page.waitForTimeout(90)
+    await page.keyboard.press(kbd('mod+a'))
+    await page.waitForTimeout(100)
+    assert((await page.evaluate(() => document.getSelection()?.toString() ?? '')) === '123', '前置：首次 ⌘A 应选中本行 123')
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(140)
+    const delAll = await read(id1)
+    assert(delAll.tx && delAll.txHtml === '<br>' && delAll.model === '', `全选删除后应保留 .tx 空壳：${JSON.stringify(delAll)}`)
+    await page.keyboard.type('a')
+    await page.waitForTimeout(110)
+    assert((await read(id1)).model === 'a', '全选删空后应能继续键入')
+
+    const id2 = await enterEmpty()
+    await page.keyboard.type('123')
+    await page.waitForTimeout(100)
+    const tr = await page.evaluate((id) => {
+      const r = window.__qua.__editor.blockEl(id)?.querySelector(':scope > .blk-flow > .tx')?.getBoundingClientRect()
+      return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null
+    }, id2)
+    assert(tr !== null && tr[2] > 0, `前置：新块文字应有可划选矩形：${JSON.stringify(tr)}`)
+    await page.mouse.move(tr[0] + tr[2] - 1, tr[1] + tr[3] / 2)
+    await page.mouse.down()
+    await page.mouse.move(tr[0] + 1, tr[1] + tr[3] / 2, { steps: 5 })
+    await page.mouse.up()
+    await page.waitForTimeout(100)
+    assert((await page.evaluate(() => document.getSelection()?.toString() ?? '')) === '123', '前置：鼠标拖选应选中 123')
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(140)
+    const dragged = await read(id2)
+    assert(dragged.tx && dragged.txHtml === '<br>' && dragged.model === '', `划选删除后应保留 .tx 空壳：${JSON.stringify(dragged)}`)
+    await page.keyboard.type('b')
+    await page.waitForTimeout(110)
+    assert((await read(id2)).model === 'b', '划选删空后应能继续键入')
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    await ctx.close()
+    return '⌘A 全选删除、鼠标拖选删除删空后都保留 .tx 空壳与空选区，并能马上继续输入'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+await check('T569 空行删空后中文 IME、日记流与带标签空行仍可编辑', async () => {
+  const { ctx, page, errors } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet?.(true))
+    await openFirstPage(page)
+    const target = await page.evaluate(
+      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.children === 0 && b.text.length > 3)?.id ?? '',
+    )
+    assert(target !== '', '前置：首页应有普通文本块')
+    const enterEmpty = async () => {
+      const id = await page.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), target)
+      await page.evaluate((tid) => window.__qua.focusBlock(tid, 0), id)
+      await page.waitForTimeout(120)
+      return id
+    }
+    const read = (id) =>
+      page.evaluate((id) => {
+        const ed = window.__qua.__editor
+        const row = ed.blockEl(id)
+        const flow = row?.querySelector(':scope > .blk-flow') ?? null
+        const tx = flow?.querySelector(':scope > .tx') ?? null
+        const b = ed.store.find(id)
+        const tag = flow?.querySelector(':scope > .blk-tags')
+        return {
+          tx: Boolean(tx),
+          txHtml: tx?.innerHTML ?? null,
+          flowHtml: flow?.innerHTML ?? null,
+          model: b?.content?.map((r) => (r.t === 'text' ? r.v : '')).join('') ?? null,
+          sel: window.__qua.snapshot().selection,
+          tags: tag?.textContent ?? null,
+          rowH: Math.round(row?.getBoundingClientRect().height ?? -1),
+        }
+      }, id)
+    const emptyOut = async (id) => {
+      await page.keyboard.type('123')
+      await page.waitForTimeout(90)
+      for (let i = 0; i < 3; i++) {
+        await page.keyboard.press('Backspace')
+        await page.waitForTimeout(85)
+      }
+      const out = await read(id)
+      assert(out.tx && out.model === '' && out.sel?.aOff === 0, `前置：该块应删空且保持可编辑：${JSON.stringify(out)}`)
+      return out
+    }
+
+    const id1 = await enterEmpty()
+    await emptyOut(id1)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Input.imeSetComposition', { text: 'nihao', selectionStart: 5, selectionEnd: 5 })
+    await page.waitForTimeout(60)
+    await cdp.send('Input.insertText', { text: '你好' })
+    await page.waitForTimeout(120)
+    const zh = await read(id1)
+    assert(zh.model === '你好' && zh.txHtml === '你好', `删空后中文输入应正常落入模型与 DOM：${JSON.stringify(zh)}`)
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(80)
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(120)
+    const zhEmpty = await read(id1)
+    assert(zhEmpty.tx && zhEmpty.txHtml === '<br>' && zhEmpty.model === '', `中文删空后应仍保留 .tx 壳：${JSON.stringify(zhEmpty)}`)
+    await page.keyboard.type('z')
+    await page.waitForTimeout(110)
+    assert((await read(id1)).model === 'z', '中文删空后应能继续输入')
+
+    const id2 = await enterEmpty()
+    await page.evaluate((id) => window.__qua.invoke('core.tags/add', { blockId: id, name: '删空保留标签' }), id2)
+    await page.waitForTimeout(280)
+    const tagged = await read(id2)
+    assert(tagged.tags === '删空保留标签' && tagged.tx, `前置：新块应挂上标签并保留 .tx：${JSON.stringify(tagged)}`)
+    const rb = await page.evaluate((id) => {
+      const r = window.__qua.__editor.blockEl(id)?.getBoundingClientRect()
+      return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null
+    }, id2)
+    await page.mouse.click(rb[0] + 80, rb[1] + rb[3] / 2)
+    await page.waitForTimeout(100)
+    await emptyOut(id2)
+    const taggedEmpty = await read(id2)
+    assert(
+      taggedEmpty.tx && taggedEmpty.tags === '删空保留标签' && taggedEmpty.rowH === tagged.rowH,
+      `带标签空行删空后标签与行高都应保留：${JSON.stringify({ tagged, taggedEmpty })}`,
+    )
+    await page.keyboard.type('t')
+    await page.waitForTimeout(110)
+    assert((await read(id2)).model === 't', '带标签空行删空后应能继续打字')
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    await ctx.close()
+    return '删空后中文 IME 输入/删空、带标签空行与行高保持、继续打字均正常'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+await check('T570 日记流里普通块删空后仍保留 .tx 壳并可继续编辑', async () => {
+  const { ctx: jctx, page: jpage, errors: jerrors } = await freshPage(browser, base)
+  try {
+    await jpage.evaluate(() => window.__qua.quiet?.(true))
+    const target = await jpage.evaluate(
+      () => window.__qua.blocks().find((b) => !b.roles.includes('journal') && b.children === 0 && b.text.length > 0)?.id ?? '',
+    )
+    assert(target !== '', '前置：日记流应有一条可编辑内容块')
+    const newId = await jpage.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), target)
+    assert(newId !== '' && newId !== target, '前置：日记流应能建出新空块')
+    await jpage.evaluate((id) => window.__qua.focusBlock(id, 0), newId)
+    await jpage.waitForTimeout(120)
+    await jpage.keyboard.type('123')
+    await jpage.waitForTimeout(90)
+    for (let i = 0; i < 3; i++) {
+      await jpage.keyboard.press('Backspace')
+      await jpage.waitForTimeout(85)
+    }
+    const state = await jpage.evaluate((id) => {
+      const ed = window.__qua.__editor
+      const tx = ed.blockEl(id)?.querySelector(':scope > .blk-flow > .tx') ?? null
+      return {
+        tx: Boolean(tx),
+        txHtml: tx?.innerHTML ?? null,
+        model: ed.store.find(id)?.content?.map((r) => (r.t === 'text' ? r.v : '')).join('') ?? null,
+        sel: window.__qua.snapshot().selection,
+      }
+    }, newId)
+    assert(state.tx && state.txHtml === '<br>' && state.model === '' && state.sel?.aOff === 0, `日记流空行删空后应保留 .tx：${JSON.stringify(state)}`)
+    await jpage.keyboard.type('j')
+    await jpage.waitForTimeout(110)
+    const after = await jpage.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.map((r) => (r.t === 'text' ? r.v : '')).join(''), newId)
+    assert(after === 'j', `日记流删空后应能继续键入：${JSON.stringify(after)}`)
+    assert(!jerrors.length, `日记流页面报错：${jerrors.join(' | ')}`)
+    await jctx.close()
+    return '日记流普通块删空后保留 .tx/<br> 与光标，原位继续输入正常'
+  } catch (e) {
+    await jctx.close()
+    throw e
+  }
+})
+
+/**
+ * **同类分割线在多档缩放与连续纵坐标下线宽/明暗一致**：
+ *   · 连续多条空线、带说明线、插在多行段落后的不同亚像素纵坐标线，与侧槽 `.divider-item`，
+ *     全部统一走 `height: 0; border-top: var(--ui-sep) solid ...` 且同一居中基准；
+ *   · 在 dsf=1 的多档缩放（0.9 / 1.0 / 1.1 / 1.25）及 dsf=2、深浅主题下，真实 PNG 像素带厚度
+ *     与最大像素差一致，不出现相邻线 1px/2px 跳变或中段与两端粗细不一。
+ */
+await check('T571 分割线多缩放连续渲染：连续多行、不同纵坐标、空/有说明与槽内线保持同宽同明暗', async () => {
+  const decodePng = (buf) => {
+    let off = 8
+    let w = 0
+    let h = 0
+    let bitDepth = 0
+    let colorType = 0
+    const idats = []
+    while (off < buf.length) {
+      const len = buf.readUInt32BE(off)
+      const type = buf.toString('ascii', off + 4, off + 8)
+      const data = buf.subarray(off + 8, off + 8 + len)
+      if (type === 'IHDR') {
+        w = data.readUInt32BE(0)
+        h = data.readUInt32BE(4)
+        bitDepth = data[8]
+        colorType = data[9]
+      } else if (type === 'IDAT') {
+        idats.push(data)
+      } else if (type === 'IEND') {
+        break
+      }
+      off += 12 + len
+    }
+    const bpp = colorType === 6 ? 4 : colorType === 2 ? 3 : 0
+    assert(bpp > 0 && bitDepth === 8, `PNG 格式应为 8-bit RGB/RGBA：colorType=${colorType}, bitDepth=${bitDepth}`)
+    const raw = inflateSync(Buffer.concat(idats))
+    const stride = w * bpp
+    const out = Buffer.alloc(w * h * 4)
+    let prev = Buffer.alloc(stride)
+    for (let y = 0; y < h; y++) {
+      const rowStart = y * (stride + 1)
+      const filter = raw[rowStart]
+      const cur = Buffer.alloc(stride)
+      for (let i = 0; i < stride; i++) {
+        const x = raw[rowStart + 1 + i]
+        const a = i >= bpp ? cur[i - bpp] : 0
+        const b = prev[i]
+        const c = i >= bpp ? prev[i - bpp] : 0
+        let recon = x
+        if (filter === 1) recon = (x + a) & 0xff
+        else if (filter === 2) recon = (x + b) & 0xff
+        else if (filter === 3) recon = (x + ((a + b) >> 1)) & 0xff
+        else if (filter === 4) {
+          const p = a + b - c
+          const pa = Math.abs(p - a)
+          const pb = Math.abs(p - b)
+          const pc = Math.abs(p - c)
+          recon = (x + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xff
+        }
+        cur[i] = recon
+      }
+      for (let x = 0; x < w; x++) {
+        const di = (y * w + x) * 4
+        const si = x * bpp
+        out[di] = cur[si]
+        out[di + 1] = cur[si + 1]
+        out[di + 2] = cur[si + 2]
+        out[di + 3] = bpp === 4 ? cur[si + 3] : 255
+      }
+      prev = cur
+    }
+    return { width: w, height: h, data: out }
+  }
+  const measureCol = (png, dsf, cssX, cssY0, cssY1) => {
+    const px = Math.round(cssX * dsf)
+    const py0 = Math.max(0, Math.floor(cssY0 * dsf))
+    const py1 = Math.min(png.height - 1, Math.ceil(cssY1 * dsf))
+    const bgIdx = (py0 * png.width + px) * 4
+    const bg = [png.data[bgIdx], png.data[bgIdx + 1], png.data[bgIdx + 2]]
+    const rows = []
+    for (let py = py0; py <= py1; py++) {
+      const idx = (py * png.width + px) * 4
+      const diff = Math.abs(png.data[idx] - bg[0]) + Math.abs(png.data[idx + 1] - bg[1]) + Math.abs(png.data[idx + 2] - bg[2])
+      if (diff > 2) rows.push({ py, diff })
+    }
+    return rows
+  }
+
+  const evidence = []
+  const cases = [
+    { dsf: 1, zoom: 0.9, dark: false },
+    { dsf: 1, zoom: 1, dark: false },
+    { dsf: 1, zoom: 1.1, dark: false },
+    { dsf: 1, zoom: 1.25, dark: false },
+    { dsf: 1, zoom: 1.1, dark: true },
+    { dsf: 2, zoom: 1, dark: false },
+  ]
+
+  for (const sc of cases) {
+    const { ctx, page } = await freshPage(browser, base, { dsf: sc.dsf, viewport: { width: 1280, height: 1000 } })
+    if (sc.dark) await page.emulateMedia({ colorScheme: 'dark' })
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    await page.waitForSelector('#editor .blk')
+    if (sc.zoom !== 1) await page.evaluate((z) => { document.documentElement.style.zoom = String(z) }, sc.zoom)
+
+    const ids = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const root = ed.doc.roots[0]
+      let curId = root.children[0]?.id ?? root.id
+      const made = []
+      for (let i = 0; i < 6; i++) {
+        const dId = ed.insert.insertBlockAfter(curId, i >= 4 ? `说明${i}` : '', { reuseBlank: false })
+        ed.write((tx) => tx.patch(dId, (b) => { b.props = { ...(b.props ?? {}), _type: 'core/divider' } }))
+        made.push(dId)
+        curId = dId
+        if (i % 2 === 1) {
+          curId = ed.insert.insertBlockAfter(curId, '这是一段用来偏移后续分割线纵坐标的多行段落文本，用来覆盖亚像素边界。'.repeat(2), { reuseBlank: false })
+        }
+      }
+      ed.structTail(null, made)
+      return made
+    })
+    await page.mouse.move(5, 5)
+    await page.waitForTimeout(180)
+
+    const geom = await page.evaluate((ids) => {
+      return ids.map((id) => {
+        const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+        const tx = blk?.querySelector(':scope > .blk-flow > .tx') ?? blk?.querySelector(':scope > .tx')
+        const a = blk?.querySelector('.tx-caret-anchor[data-divider-hint]')
+        const tr = tx.getBoundingClientRect()
+        const ar = a?.getBoundingClientRect()
+        const lb = getComputedStyle(tx, '::before')
+        const la = getComputedStyle(tx, '::after')
+        const cb = a ? getComputedStyle(a, '::before') : null
+        return {
+          id,
+          empty: blk.dataset.dividerEmpty ?? null,
+          tx: { x: tr.x, y: tr.y, w: tr.width, h: tr.height },
+          a: ar ? { x: ar.x, w: ar.width, h: ar.height } : null,
+          lbH: lb.height,
+          lbBt: lb.borderTopWidth,
+          lbBc: lb.borderTopColor,
+          laBt: la.borderTopWidth,
+          laBc: la.borderTopColor,
+          cbH: cb?.height ?? null,
+          cbBt: cb?.borderTopWidth ?? null,
+          cbBc: cb?.borderTopColor ?? null,
+        }
+      })
+    }, ids)
+
+    const png = decodePng(await page.screenshot())
+    const heights = new Set()
+    const diffs = new Set()
+    for (const r of geom) {
+      assert(r.lbH === '0px' && r.lbBt === r.laBt && r.lbBc === r.laBc, `两段线应走 border-top 且同宽同色：${JSON.stringify(r)}`)
+      if (r.empty === '1') {
+        assert(r.cbH === '0px' && r.cbBt === r.lbBt && r.cbBc === r.lbBc, `空线中段与两段线应同宽同色：${JSON.stringify(r)}`)
+      }
+      const y0 = r.tx.y + 4
+      const y1 = r.tx.y + r.tx.h - 4
+      if (y0 < 0 || y1 * sc.dsf >= png.height) continue
+      const bands = [
+        measureCol(png, sc.dsf, r.tx.x + 20, y0, y1),
+        measureCol(png, sc.dsf, r.tx.x + r.tx.w - 20, y0, y1),
+      ]
+      if (r.a) bands.push(measureCol(png, sc.dsf, r.a.x + r.a.w / 2, y0, y1))
+      for (const band of bands) {
+        assert(band.length >= 1, `分割线不可消失（dsf=${sc.dsf}, zoom=${sc.zoom}）：${JSON.stringify(r)}`)
+        heights.add(band.length)
+        diffs.add(band.map((p) => p.diff).join('+'))
+      }
+    }
+    assert(
+      heights.size === 1 && diffs.size === 1,
+      `同一缩放与主题下连续多条、空/有说明分割线像素厚度与明暗必须完全一致（dsf=${sc.dsf}, zoom=${sc.zoom}, dark=${sc.dark}）：heights=${JSON.stringify([...heights])}, diffs=${JSON.stringify([...diffs])}`,
+    )
+
+    // 悬停空线：中段提示淡入，左右线段厚度与明暗不变
+    const first = geom[0]
+    await page.mouse.move(first.tx.x + first.tx.w / 2, first.tx.y + first.tx.h / 2)
+    await page.waitForTimeout(220)
+    const hoverPng = decodePng(await page.screenshot())
+    const hoverL = measureCol(hoverPng, sc.dsf, first.tx.x + 20, first.tx.y + 4, first.tx.y + first.tx.h - 4)
+    assert(
+      hoverL.length === [...heights][0] && hoverL.map((p) => p.diff).join('+') === [...diffs][0],
+      `悬停淡入说明期间左右线段像素厚度与明暗不变：${JSON.stringify({ hoverL, expect: [...diffs][0] })}`,
+    )
+
+    // 槽内 .divider-item 也走同一 border-top 基准
+    const slotRule = await page.evaluate(() => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'page-item divider-item'
+      const rule = document.createElement('span')
+      rule.className = 'divider-rule'
+      btn.appendChild(rule)
+      document.body.appendChild(btn)
+      const cs = getComputedStyle(rule)
+      const out = {
+        h: cs.height,
+        rectH: rule.getBoundingClientRect().height,
+        bt: cs.borderTopWidth,
+        bc: cs.borderTopColor,
+        bg: cs.backgroundColor,
+      }
+      btn.remove()
+      return out
+    })
+    assert(
+      slotRule.h === slotRule.bt &&
+        Math.abs(slotRule.rectH - parseFloat(slotRule.bt) * sc.zoom) < 0.05 &&
+        slotRule.bt === geom[0].lbBt &&
+        slotRule.bc === geom[0].lbBc &&
+        slotRule.bg === 'rgba(0, 0, 0, 0)',
+      `槽内分割线应与编辑器分割线共用同一 border-top 基准：${JSON.stringify({ slotRule, zoom: sc.zoom, editorBt: geom[0].lbBt, editorBc: geom[0].lbBc })}`,
+    )
+
+    // 聚焦输入态：线段改亮主题色，厚度与静息/悬停保持一致
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), first.id)
+    await page.waitForTimeout(180)
+    const caretPng = decodePng(await page.screenshot())
+    const caretL = measureCol(caretPng, sc.dsf, first.tx.x + 20, first.tx.y + 4, first.tx.y + first.tx.h - 4)
+    assert(
+      caretL.length === [...heights][0],
+      `聚焦输入态线段厚度应与静息/悬停一致：${JSON.stringify({ caretL, expectHeight: [...heights][0] })}`,
+    )
+
+    // 点击线段整块选中后 Backspace 删除语义保留
+    if (sc.zoom === 1 && !sc.dark) {
+      const clickPt = await page.evaluate((id) => {
+        const tx = document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`) ?? document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
+        const r = tx.getBoundingClientRect()
+        return { x: r.x + r.width * 0.08, y: r.y + r.height / 2 }
+      }, first.id)
+      await page.mouse.click(clickPt.x, clickPt.y)
+      await page.waitForTimeout(150)
+      const selCount = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+      assert(selCount === 1, `点线段应整块选中：${selCount}`)
+      await page.keyboard.press('Backspace')
+      await page.waitForTimeout(180)
+      const alive = await page.evaluate((id) => Boolean(window.__qua.__editor.store.find(id)), first.id)
+      assert(!alive, `选中分割线后 Backspace 应删除该分割线块：${first.id}`)
+    }
+
+    evidence.push(`${sc.dsf}x@${sc.zoom}${sc.dark ? '(dark)' : ''}:${[...heights][0]}px(${[...diffs][0]})`)
+    await ctx.close()
+  }
+
+  return `连续多条/空与有说明/悬停/深浅主题像素线宽与明暗零漂移：${evidence.join(' · ')}`
 })
 
 const known = results.filter((r) => !r.ok && r.known)

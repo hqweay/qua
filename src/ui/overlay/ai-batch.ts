@@ -1,5 +1,5 @@
 import { t } from '../../core/infra/msg.ts'
-import { assistantIntent } from '../../core/ai/assistant.ts'
+import { assistantIntent, parseAssistantModelValue } from '../../core/ai/assistant.ts'
 import { ASSISTANT_ADD_EVENT } from '../../core/ai/assistant-material.ts'
 import { assistantLocalPathsFromPaste } from '../../core/ai/assistant-paste.ts'
 import {
@@ -7,12 +7,13 @@ import {
   type AssistantSessionGroupKind, type AssistantSessionMention, type AssistantSessionMessageAttachment,
 } from '../../core/ai/assistant-sessions.ts'
 import {
-  ASSISTANT_MINIMAP_MIN_ITEMS, ASSISTANT_MINIMAP_PREVIEW_INSET,
+  ASSISTANT_MINIMAP_HIT_TOLERANCE, ASSISTANT_MINIMAP_MIN_ITEMS,
+  ASSISTANT_MINIMAP_NAV_REACH, ASSISTANT_MINIMAP_PREVIEW_INSET,
   deriveAssistantMinimapItems, groupAssistantMinimapMarks,
-  resolveAssistantMinimapCurrentIndex, resolveAssistantMinimapHasPersistentGutter,
-  resolveAssistantMinimapHitStrip, resolveAssistantMinimapIndexFromPointer,
+  resolveAssistantMinimapCurrentIndex, resolveAssistantMinimapGeometry,
+  resolveAssistantMinimapIndexFromPointer,
   resolveAssistantMinimapMarkCount, resolveAssistantMinimapMarkIndex,
-  resolveAssistantMinimapNaturalHeight, resolveAssistantMinimapPreviewLeft,
+  resolveAssistantMinimapNaturalHeight,
   resolveAssistantMinimapPreviewMaxWidth, resolveAssistantMinimapPreviewTop,
   resolveAssistantMinimapScrollTop, resolveAssistantMinimapTopPercent, stepAssistantMinimapIndex,
   type AssistantMinimapItem,
@@ -61,6 +62,9 @@ import {
   assistantModelGroups, assistantProviderInitials, assistantProviderTone, mountAssistantModelPicker,
   splitModelLabel, type AssistantModelChoice, type AssistantModelGroup, type AssistantModelPickerHandle,
 } from './assistant-model-picker.ts'
+import { AssistantQuotaPopover } from './assistant-quota-popover.ts'
+import type { QuotaSnapshot } from '../../core/ai/quota.ts'
+import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 import {
   assistantAttachmentMeta, EMPTY_ASSISTANT_ATTACHMENTS_VIEW, mountAssistantAttachments,
@@ -113,6 +117,10 @@ export interface AssistantControls {
   models: () => readonly AssistantModelChoice[]
   selected: () => string
   select: (value: string) => void
+  /** 全部已配置提供商的稳定目标清单（额度弹窗汇总；空数组显示空态） */
+  quotaTargets?: () => readonly QuotaProviderTarget[]
+  /** 读取当前选中模型所属配置的实际额度（共享设置页读取；缺省显示不支持） */
+  readQuota?: (configId: string) => Promise<QuotaSnapshot>
   favoriteModels: () => readonly string[]
   recentModels: () => readonly string[]
   toggleFavorite: (value: string) => void
@@ -281,6 +289,7 @@ function sourceText(source: { id: string; text: string }) {
 
 let modelMenuSeq = 0
 let sessionsPanelSeq = 0
+let quotaPopoverSeq = 0
 
 export class BatchCard {
   private root = el('aside', '', 'ai-batch')
@@ -346,6 +355,9 @@ export class BatchCard {
   private modelSelected = ''
   private modelMenuOpen = false
   private readonly modelMenuId = `batch-model-menu-${++modelMenuSeq}`
+  private quotaBtn!: HTMLButtonElement
+  private quotaPopover: AssistantQuotaPopover | null = null
+  private readonly quotaPopoverId = `batch-quota-pop-${++quotaPopoverSeq}`
   private modelPermissionFooter = el('div', '', 'batch-model-permission')
   private readonly attachmentSlot = el('div', '', 'batch-slot')
   private readonly reasoningSlot = el('div', '', 'batch-slot')
@@ -397,7 +409,7 @@ export class BatchCard {
   private minimapCurrentIndex: number | null = null
   private minimapAtEnd = false
   private minimapVisibleItems = new Set<number>()
-  private minimapHitLeft = 0
+  private minimapPreviewLeft = 0
   private minimapSessionId: string | null | undefined = undefined
   private minimapRaf: number | null = null
   private minimapLayoutRaf: number | null = null
@@ -522,6 +534,7 @@ export class BatchCard {
     this.status.hidden = true
     this.footer.hidden = true
     this.root.append(head, this.sessionsPanel, this.chatWrap, this.status, this.footer, this.composer)
+    if (this.quotaPopover) this.root.append(this.quotaPopover.element)
     this.quoteEditor = createAssistantQuoteEditor({
       onSave: (quote, comment) => this.saveQuoteComment(quote, comment),
       onCancel: (quote, kind) => this.cancelQuoteEdit(quote, kind),
@@ -603,6 +616,7 @@ export class BatchCard {
     dismissAssistantCompletion()
     this.stopWorkTimer()
     this.closeModelMenu()
+    this.quotaPopover?.close(false)
     this.permissionView?.close()
     this.clearMinimapPreview()
     if (this.minimapRaf !== null) {
@@ -894,6 +908,7 @@ export class BatchCard {
 
   private buildMinimap(): void {
     this.minimap.dataset.minimap = '1'
+    this.minimap.dataset.zone = 'none'
     this.minimap.hidden = true
     this.minimapTrack.setAttribute('aria-hidden', 'true')
     this.minimapPreview.hidden = true
@@ -901,7 +916,6 @@ export class BatchCard {
     this.minimapPreview.append(this.minimapPreviewQuestion, this.minimapPreviewAnswer)
     this.minimapRail.type = 'button'
     this.minimapRail.setAttribute('aria-label', t('ui.ai.minimap.label'))
-    this.minimapRail.append(this.minimapTrack)
     const setupNav = (button: HTMLButtonElement, direction: 'previous' | 'next', icon: 'chevron-up' | 'chevron-down') => {
       button.type = 'button'
       const label = t(direction === 'previous' ? 'ui.ai.minimap.previous' : 'ui.ai.minimap.next')
@@ -912,7 +926,7 @@ export class BatchCard {
     }
     setupNav(this.minimapPrev, 'previous', 'chevron-up')
     setupNav(this.minimapNext, 'next', 'chevron-down')
-    this.minimapStage.append(this.minimapPrev, this.minimapRail, this.minimapNext)
+    this.minimapStage.append(this.minimapTrack, this.minimapRail, this.minimapPrev, this.minimapNext)
     this.minimap.append(this.minimapStage)
     const scrollEndLabel = t('ui.ai.chat.scrollToEnd')
     this.scrollEnd.hidden = true
@@ -926,15 +940,15 @@ export class BatchCard {
     this.scrollEnd.append(this.scrollEndBtn)
     this.chatWrap.append(this.body, this.minimap, this.minimapPreview, this.scrollEnd)
     this.minimapRail.addEventListener('pointerdown', this.onMinimapPointerDown)
-    this.minimapRail.addEventListener('pointermove', this.onMinimapPointerMove)
     this.minimapRail.addEventListener('pointerup', this.onMinimapPointerUp)
     this.minimapRail.addEventListener('pointercancel', this.onMinimapPointerCancel)
-    this.minimapRail.addEventListener('pointerleave', this.onMinimapPointerLeave)
     this.minimapRail.addEventListener('mousedown', this.onMinimapMouseDown)
     this.minimapRail.addEventListener('click', this.onMinimapClick)
     this.minimapRail.addEventListener('keydown', this.onMinimapKeyDown)
     this.minimapRail.addEventListener('focus', this.onMinimapFocus)
     this.minimapRail.addEventListener('blur', this.onMinimapBlur)
+    this.minimap.addEventListener('pointermove', this.onMinimapPointerMove)
+    this.minimap.addEventListener('pointerleave', this.onMinimapPointerLeave)
     this.minimap.addEventListener('wheel', this.onMinimapWheel, { passive: false })
     this.body.addEventListener('scroll', this.onMinimapScroll, { passive: true })
     this.body.addEventListener('scroll', this.onChatScroll, { passive: true })
@@ -957,6 +971,7 @@ export class BatchCard {
     this.cancelMinimapJump()
     this.minimapPointerId = null
     this.minimapDragging = false
+    this.setMinimapZone('none')
     stopAssistantMinimapWheel(this.body)
     this.clearMinimapPreview()
     if (this.minimapRaf !== null) {
@@ -1001,6 +1016,7 @@ export class BatchCard {
       this.minimapAtEnd = false
       this.minimapVisibleItems = new Set()
       this.minimap.hidden = true
+      this.setMinimapZone('none')
       this.refreshMinimapNav()
       return
     }
@@ -1014,6 +1030,7 @@ export class BatchCard {
       this.minimapCurrentIndex = null
       this.minimapAtEnd = false
       this.minimapVisibleItems = new Set()
+      this.setMinimapZone('none')
       this.refreshMinimapNav()
       return
     }
@@ -1033,24 +1050,24 @@ export class BatchCard {
     if (this.minimap.style.bottom !== bottomCss) this.minimap.style.bottom = bottomCss
   }
 
-  /** 左侧沟宽决定刻度常驻还是悬停显示，命中条与预览起点同源。 */
-  private syncMinimapSideGutter(): void {
+  private setMinimapCssVar(name: string, value: number): void {
+    const css = CSS.px(value).toString()
+    if (this.minimap.style.getPropertyValue(name) !== css) this.minimap.style.setProperty(name, css)
+  }
+
+  /** 左侧沟只决定几何（窄沟整体内缩、热区贴合可用沟宽），不再控制刻度显隐。 */
+  private syncMinimapGeometry(): void {
     const chatRect = this.chatWrap.getBoundingClientRect()
     const bodyRect = this.body.getBoundingClientRect()
     const paddingLeft = Number.parseFloat(getComputedStyle(this.body).paddingLeft) || 0
     const sideGutter = Math.max(0, bodyRect.left + paddingLeft - chatRect.left)
-    const hitStrip = resolveAssistantMinimapHitStrip(sideGutter)
-    this.minimapHitLeft = hitStrip.left
-    const gutter = resolveAssistantMinimapHasPersistentGutter(sideGutter) ? 'wide' : 'narrow'
-    if (this.minimap.dataset.gutter !== gutter) this.minimap.dataset.gutter = gutter
-    const leftCss = CSS.px(hitStrip.left).toString()
-    const widthCss = CSS.px(hitStrip.width).toString()
-    if (this.minimap.style.getPropertyValue('--ui-minimap-hit-left') !== leftCss) {
-      this.minimap.style.setProperty('--ui-minimap-hit-left', leftCss)
-    }
-    if (this.minimap.style.getPropertyValue('--ui-minimap-hit-width') !== widthCss) {
-      this.minimap.style.setProperty('--ui-minimap-hit-width', widthCss)
-    }
+    const geometry = resolveAssistantMinimapGeometry(sideGutter)
+    this.minimapPreviewLeft = geometry.previewLeft
+    this.setMinimapCssVar('--ui-minimap-rail-left', geometry.railLeft)
+    this.setMinimapCssVar('--ui-minimap-strip-width', geometry.stripWidth)
+    this.setMinimapCssVar('--ui-minimap-hit-offset-left', geometry.hotOffsetLeft)
+    this.setMinimapCssVar('--ui-minimap-hit-width', geometry.hotWidth)
+    this.setMinimapCssVar('--ui-minimap-nav-left', geometry.navOffsetLeft)
   }
 
   private refreshMinimapLayout(): void {
@@ -1058,11 +1075,8 @@ export class BatchCard {
     const count = this.minimapItems.length
     if (count < ASSISTANT_MINIMAP_MIN_ITEMS) return
     this.syncMinimapBounds()
-    this.syncMinimapSideGutter()
-    const naturalCss = CSS.px(resolveAssistantMinimapNaturalHeight(count)).toString()
-    if (this.minimap.style.getPropertyValue('--ui-minimap-rail-natural') !== naturalCss) {
-      this.minimap.style.setProperty('--ui-minimap-rail-natural', naturalCss)
-    }
+    this.syncMinimapGeometry()
+    this.setMinimapCssVar('--ui-minimap-rail-natural', resolveAssistantMinimapNaturalHeight(count))
     const trackHeight = this.minimapTrack.getBoundingClientRect().height
     if (trackHeight <= 0) {
       this.refreshMinimapNav()
@@ -1165,8 +1179,22 @@ export class BatchCard {
     const current = this.minimapCurrentIndex
     const prevIndex = current === null ? null : current - 1
     const nextIndex = current === null || this.minimapAtEnd ? null : current + 1
-    this.minimapPrev.disabled = prevIndex === null || prevIndex < 0 || prevIndex >= count
-    this.minimapNext.disabled = nextIndex === null || nextIndex < 0 || nextIndex >= count
+    const prevDisabled = prevIndex === null || prevIndex < 0 || prevIndex >= count
+    const nextDisabled = nextIndex === null || nextIndex < 0 || nextIndex >= count
+    this.minimapPrev.disabled = prevDisabled
+    this.minimapNext.disabled = nextDisabled
+    this.setMinimapCssVar(
+      '--ui-minimap-hit-extend-top',
+      prevDisabled ? ASSISTANT_MINIMAP_HIT_TOLERANCE : ASSISTANT_MINIMAP_NAV_REACH,
+    )
+    this.setMinimapCssVar(
+      '--ui-minimap-hit-extend-bottom',
+      nextDisabled ? ASSISTANT_MINIMAP_HIT_TOLERANCE : ASSISTANT_MINIMAP_NAV_REACH,
+    )
+    const zone = this.minimap.dataset.zone
+    if ((prevDisabled && zone === 'prev') || (nextDisabled && zone === 'next')) {
+      this.setMinimapZone('none')
+    }
   }
 
   private stepMinimap(direction: -1 | 1): void {
@@ -1198,7 +1226,7 @@ export class BatchCard {
     const trackRect = this.minimapTrack.getBoundingClientRect()
     const chatRect = this.chatWrap.getBoundingClientRect()
     const bodyRect = this.body.getBoundingClientRect()
-    const left = resolveAssistantMinimapPreviewLeft(this.minimapHitLeft)
+    const left = this.minimapPreviewLeft
     const maxWidth = resolveAssistantMinimapPreviewMaxWidth(chatRect.width, left)
     this.minimapPreview.style.left = CSS.px(Math.round(left)).toString()
     this.minimapPreview.style.maxWidth = CSS.px(Math.round(maxWidth)).toString()
@@ -1297,10 +1325,44 @@ export class BatchCard {
     else run()
   }
 
+  private minimapZoneFromClientY(clientY: number): 'track' | 'prev' | 'next' | 'none' {
+    const rect = this.minimapTrack.getBoundingClientRect()
+    if (rect.height <= 0) return 'none'
+    if (clientY >= rect.top - ASSISTANT_MINIMAP_HIT_TOLERANCE && clientY <= rect.bottom + ASSISTANT_MINIMAP_HIT_TOLERANCE) {
+      return 'track'
+    }
+    if (clientY < rect.top - ASSISTANT_MINIMAP_HIT_TOLERANCE) {
+      return this.minimapPrev.disabled ? 'none' : 'prev'
+    }
+    return this.minimapNext.disabled ? 'none' : 'next'
+  }
+
+  private setMinimapZone(zone: 'track' | 'prev' | 'next' | 'none'): void {
+    if (this.minimap.dataset.zone !== zone) this.minimap.dataset.zone = zone
+  }
+
+  private updateMinimapHover(clientY: number): void {
+    const zone = this.minimapZoneFromClientY(clientY)
+    this.setMinimapZone(zone)
+    if (zone === 'track') {
+      const index = this.minimapIndexFromClientY(clientY)
+      if (index === null) this.clearMinimapPreview()
+      else this.showMinimapPreview(index)
+    } else if (this.minimapPreviewIndex !== null) {
+      this.clearMinimapPreview()
+    }
+  }
+
   private readonly onMinimapPointerDown = (event: PointerEvent): void => {
     if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
     if (event.button !== 0) return
+    const zone = this.minimapZoneFromClientY(event.clientY)
+    if (zone !== 'track') {
+      event.preventDefault()
+      return
+    }
     event.preventDefault()
+    this.setMinimapZone('track')
     this.minimapPointerId = event.pointerId
     this.minimapPointerStartY = event.clientY
     this.minimapDragging = false
@@ -1320,6 +1382,7 @@ export class BatchCard {
         this.minimapDragging = true
       }
       if (this.minimapDragging) {
+        this.setMinimapZone('track')
         const index = this.minimapIndexFromClientY(event.clientY)
         if (index === null) return
         this.showMinimapPreview(index)
@@ -1328,9 +1391,7 @@ export class BatchCard {
       return
     }
     if (event.buttons !== 0) return
-    const index = this.minimapIndexFromClientY(event.clientY)
-    if (index === null) this.clearMinimapPreview()
-    else this.showMinimapPreview(index)
+    this.updateMinimapHover(event.clientY)
   }
 
   private readonly onMinimapPointerUp = (event: PointerEvent): void => {
@@ -1350,10 +1411,12 @@ export class BatchCard {
     if (index === null) return
     this.showMinimapPreview(index)
     this.jumpToMinimapIndex(index, { instant: dragging })
-    const railRect = this.minimapRail.getBoundingClientRect()
-    const inside = event.clientX >= railRect.left && event.clientX <= railRect.right
-      && event.clientY >= railRect.top && event.clientY <= railRect.bottom
-    if (!inside) this.clearMinimapPreview()
+    if (this.minimapZoneFromClientY(event.clientY) !== 'track') {
+      this.setMinimapZone('none')
+      this.clearMinimapPreview()
+    } else {
+      this.setMinimapZone('track')
+    }
   }
 
   private readonly onMinimapPointerCancel = (event: PointerEvent): void => {
@@ -1367,11 +1430,13 @@ export class BatchCard {
     } catch {
       // 指针捕获可能已由浏览器释放
     }
+    this.setMinimapZone('none')
     this.clearMinimapPreview()
   }
 
   private readonly onMinimapPointerLeave = (): void => {
     if (this.minimapPointerId !== null) return
+    this.setMinimapZone('none')
     if (this.minimapPreviewIndex !== null) this.clearMinimapPreview()
   }
 
@@ -1455,6 +1520,7 @@ export class BatchCard {
   showNoSessions(): void {
     this.selectionToolbar?.dismiss()
     this.quoteEditor?.close()
+    this.quotaPopover?.close(false)
     dismissAssistantCompletion()
     this.pendingQuotes = []
     this.pendingSteers = []
@@ -1673,6 +1739,29 @@ export class BatchCard {
     this.modelPicker.append(this.modelBtn, this.modelPickerView.element)
     this.modelPickerView.element.append(this.modelPermissionFooter)
 
+    this.quotaBtn = iconButton('gauge', t('ui.ai.assistant.quota.open'), () => {
+      if (this.quotaPopover?.isOpen()) this.quotaPopover.close(true)
+      else this.openQuotaPopover()
+    }, 'batch-icon-btn batch-quota-btn')
+    this.quotaBtn.hidden = true
+    this.quotaBtn.setAttribute('aria-haspopup', 'dialog')
+    this.quotaBtn.setAttribute('aria-expanded', 'false')
+    this.quotaBtn.setAttribute('aria-controls', this.quotaPopoverId)
+    this.quotaPopover = new AssistantQuotaPopover({
+      trigger: () => this.quotaBtn,
+      targets: () => this.controls?.quotaTargets?.() ?? [],
+      currentConfigId: () => this.quotaCurrentConfigId(),
+      readQuota: configId => this.controls?.readQuota?.(configId),
+      onClose: returnFocus => {
+        this.quotaBtn.setAttribute('aria-expanded', 'false')
+        delete this.quotaBtn.dataset.open
+        if (returnFocus && !this.quotaBtn.hidden && !this.root.hidden && this.quotaBtn.isConnected) {
+          this.quotaBtn.focus({ preventScroll: true })
+        }
+      },
+    })
+    this.quotaPopover.element.id = this.quotaPopoverId
+
     this.modelConfigBtn = textIconButton('settings', t('ui.ai.batch.config'), () => {
       if (!this.isLocked()) this.openConfigure()
     }, 'batch-config-btn')
@@ -1714,7 +1803,7 @@ export class BatchCard {
     this.modelPermissionFooter.append(this.permissionSlot)
     this.permissionSlot.hidden = false
     const toolsLeft = el('div', '', 'batch-tools-left')
-    toolsLeft.append(this.attachmentSlot)
+    toolsLeft.append(this.attachmentSlot, this.quotaBtn)
     const toolsRight = el('div', '', 'batch-tools-right')
     toolsRight.append(this.modelPicker, this.modelConfigBtn, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
     const bottom = el('div', '', 'batch-composer-bottom')
@@ -2394,6 +2483,7 @@ export class BatchCard {
 
   private openModelMenu(initial: 'selected' | 'last') {
     if (this.modelMenuOpen || this.modelChoices.length === 0 || !this.modelMenuAllowed()) return
+    if (this.quotaPopover?.isOpen()) this.quotaPopover.close(false)
     this.permissionView?.close()
     this.modelMenuOpen = true
     this.modelPicker.dataset.open = '1'
@@ -2746,6 +2836,28 @@ export class BatchCard {
     }
     this.updateModelAriaLabel()
     if (this.modelMenuOpen) this.modelPickerView?.refresh()
+    this.syncQuotaContext()
+  }
+
+  private quotaCurrentConfigId(): string | null {
+    const controls = this.controls
+    if (!controls) return null
+    const parsed = parseAssistantModelValue(controls.selected())
+    return parsed?.configId ?? null
+  }
+
+  private syncQuotaContext(): void {
+    if (!this.quotaBtn) return
+    this.quotaBtn.hidden = !this.controls
+    this.quotaPopover?.syncSources()
+  }
+
+  private openQuotaPopover(): void {
+    if (!this.quotaPopover) return
+    this.closeModelMenu(false)
+    this.quotaBtn.setAttribute('aria-expanded', 'true')
+    this.quotaBtn.dataset.open = '1'
+    this.quotaPopover.open()
   }
 
   private refreshRecipient() {
@@ -3376,6 +3488,8 @@ export class BatchCard {
       this.minimapLayoutRaf = null
     }
     this.closeModelMenu()
+    this.quotaPopover?.dispose()
+    this.quotaPopover = null
     this.modelPickerView?.destroy()
     this.modelPickerView = undefined
     this.reasoningView?.destroy()
@@ -3578,6 +3692,7 @@ export class BatchCard {
   review(review: BatchReview, excluded: Set<string>, changes: string[], apply: () => void,
     refresh: (() => void) | null, back: () => void, close: () => void) {
     this.quoteEditor?.close()
+    this.quotaPopover?.close(false)
     this.resetStreamState()
     const { input, rows } = review
     const conflict = changes.length > 0
@@ -3752,6 +3867,7 @@ export class BatchCard {
 
   submitting() {
     this.quoteEditor?.close()
+    this.quotaPopover?.close(false)
     this.resetStreamState()
     this.state = 'submitting'
     this.pendingQuestion = ''
@@ -3772,6 +3888,7 @@ export class BatchCard {
 
   finish(message: string, close: () => void, id?: string, undo?: () => void) {
     this.quoteEditor?.close()
+    this.quotaPopover?.close(false)
     this.resetStreamState()
     this.state = 'result'
     this.pendingQuestion = ''
