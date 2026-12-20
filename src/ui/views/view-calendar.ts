@@ -43,6 +43,7 @@ import {
 } from '../../core/index.ts'
 import { getLocale, t } from '../../core/infra/msg.ts'
 import { fieldRowText } from '../block-ui/field-value.ts'
+import { CalendarFitter } from '../chrome/calendar-fit.ts'
 import { viewNote } from './view-note.ts'
 
 export interface ViewCalendarDeps {
@@ -105,6 +106,8 @@ export class ViewCalendar {
   private deriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
   /** 快跳弹窗的点标记源：本视图记录的日期段（每次 render 重算；弹窗按格现判覆盖） */
   private markSpans: { from: string; to: string }[] = []
+  /** 月网格自适应裁决（周号/农历/节日按实际格宽高显隐）；非月视图或重画时收掉 */
+  private fitter: CalendarFitter | null = null
 
   constructor(deps: ViewCalendarDeps) {
     this.deps = deps
@@ -112,11 +115,16 @@ export class ViewCalendar {
     this.root.className = 'vc'
   }
 
-  dispose(): void {}
+  dispose(): void {
+    this.fitter?.dispose()
+    this.fitter = null
+  }
 
   render(): void {
     const view = this.deps.view()
     const cfg = view?.calendar
+    this.fitter?.dispose()
+    this.fitter = null
     this.root.replaceChildren()
     if (!cfg || cfg.dateBy === '') {
       this.root.appendChild(viewNote(t('ui.calendar.needsDate')))
@@ -240,10 +248,9 @@ export class ViewCalendar {
     grid.className = 'vc-grid'
     const month = this.anchor.slice(0, 7)
     const display = getCalendarDisplayPrefs()
-    const showWeekNums = display.weekNumbers
+    const showWeekNums = display.weekNumbers !== 'off'
     const weekStart = effectiveWeekStart(display)
     const zh = getLocale() === 'zh'
-    if (showWeekNums) grid.dataset.weeknums = '1'
     if (showWeekNums) {
       const head = document.createElement('span')
       head.className = 'vc-week vc-weeknum-head'
@@ -282,13 +289,13 @@ export class ViewCalendar {
           const dayLabel = calendarDayLabel(day, 'zh')
           if (display.lunar && dayLabel.lunar !== '') {
             const lunar = document.createElement('span')
-            lunar.className = 'vc-day-lunar ui-ellipsis'
+            lunar.className = 'vc-day-lunar'
             lunar.textContent = dayLabel.lunar
             box.appendChild(lunar)
           }
           if (display.festivals && dayLabel.festival !== '') {
             const festival = document.createElement('span')
-            festival.className = 'vc-day-festival ui-ellipsis'
+            festival.className = 'vc-day-festival'
             festival.textContent = dayLabel.festival
             box.appendChild(festival)
           }
@@ -321,6 +328,28 @@ export class ViewCalendar {
       }
     }
     this.root.appendChild(grid)
+    this.fitter = new CalendarFitter({
+      grid,
+      host: this.root,
+      selectors: {
+        cell: '.vc-day',
+        weekHead: '.vc-weeknum-head',
+        weekNum: '.vc-weeknum',
+        day: '.vc-day-num',
+        lunar: '.vc-day-lunar',
+        festival: '.vc-day-festival',
+      },
+      prefs: () => {
+        const d = getCalendarDisplayPrefs()
+        return {
+          weekNumbers: d.weekNumbers !== 'off',
+          lunar: d.lunar,
+          festivals: d.festivals,
+          zh: getLocale() === 'zh',
+        }
+      },
+    })
+    this.fitter.fit()
   }
 
   /**
@@ -797,6 +826,21 @@ export function shiftMonth(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number)
   const d = new Date(y!, (m ?? 1) - 1 + delta, 1)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** 某天所在的季度（1..4） */
+export function quarterOf(day: string): number {
+  const m = Number(day.slice(5, 7))
+  return Number.isFinite(m) && m >= 1 && m <= 12 ? Math.floor((m - 1) / 3) + 1 : 0
+}
+
+/** 保留日号落进目标月（翻月时选中日跟着走；31 号到小月夹到月末） */
+export function dayInMonth(month: string, day: string): string {
+  const [y, m] = month.split('-').map(Number)
+  if (!y || !m) return day
+  const last = new Date(y, m, 0).getDate()
+  const d = Math.min(Math.max(Number(day.slice(8, 10)) || 1, 1), last)
+  return `${month}-${String(d).padStart(2, '0')}`
 }
 
 /** 段覆盖的本地日范围（含端点）；结束是半开区间，所以减 1ms 拿最后一天 */

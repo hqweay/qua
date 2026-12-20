@@ -1296,6 +1296,10 @@ button.queryview-chip:hover {
 .vc-grid[data-weeknums='1'] {
   grid-template-columns: auto repeat(7, minmax(0, 1fr));
 }
+.vc-grid:not([data-weeknums='1']) > .vc-weeknum,
+.vc-grid:not([data-weeknums='1']) > .vc-weeknum-head {
+  display: none;
+}
 .vc-weeknum {
   display: flex;
   justify-content: center;
@@ -1342,19 +1346,24 @@ button.queryview-chip:hover {
 }
 .vc-day-lunar,
 .vc-day-festival {
-  max-width: 100%;
+  display: none;
   font-size: var(--ui-fs-2xs);
   line-height: 1.05;
+  white-space: nowrap;
   color: var(--ui-text-tertiary);
 }
 .vc-day-festival {
   color: var(--ui-text-secondary);
 }
-@container (max-width: 340px) {
-  .vc-day-lunar,
-  .vc-day-festival {
-    display: none;
-  }
+.vc-grid[data-lunar-line='1'] .vc-day-lunar,
+.vc-grid[data-festival-line='1'] .vc-day-festival {
+  display: block;
+}
+.vc-grid[data-lunar-line='1'] .vc-day-lunar {
+  min-height: 1.05em;
+}
+.vc-grid[data-festival-line='1'] .vc-day-festival {
+  min-height: 1.05em;
 }
 .vc-item {
   display: flex;

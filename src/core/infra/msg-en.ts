@@ -29,7 +29,7 @@ export const MSG_EN = {
   'ui.settings.calendarWeekStart.mon': 'Monday',
   'ui.settings.calendarWeekStart.sun': 'Sunday',
   'ui.settings.calendarWeekNumbers': 'Show week numbers',
-  'ui.settings.calendarWeekNumbersHint': 'Show ISO week numbers beside the month grid.',
+  'ui.settings.calendarWeekNumbersHint': 'Show ISO week numbers beside the month grid at normal width; collapses the column when cells are too narrow.',
   'ui.settings.calendarLunar': 'Show lunar dates',
   'ui.settings.calendarLunarHint': 'Show lunar dates under Gregorian numbers in Chinese; English stays Gregorian only.',
   'ui.settings.calendarFestivals': 'Show festivals',

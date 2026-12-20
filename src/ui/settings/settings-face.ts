@@ -719,10 +719,10 @@ export class SettingsFace {
     )
     const weekNumbers = this.toggleInput(
       'settingsCalendarWeekNumbers',
-      this.deps.prefs().calendar.weekNumbers,
+      this.deps.prefs().calendar.weekNumbers !== 'off',
       t('ui.settings.calendarWeekNumbers'),
       false,
-      (on) => this.deps.patchCalendarDisplay({ weekNumbers: on }),
+      (on) => this.deps.patchCalendarDisplay({ weekNumbers: on ? 'auto' : 'off' }),
     )
     sec.append(
       this.settingRow('ui.settings.calendarWeekNumbers', weekNumbers.label, {

@@ -1,0 +1,308 @@
+/**
+ * **月网格自适应裁决**：周号列与农历/节日第二行按实际可用格宽高、字体与缩放显隐。
+ *
+ * 为什么不是纯 CSS 容器查询：
+ *   · 「整版每个实际字串都能完整容纳」取决于当月实际出现的农历/节日字串宽度，
+ *     不是固定阈值；字体随密度/主题变、缩放随窗口变，阈值必须用实测像素算。
+ *   · 容器查询里显隐会反过来改高度，临界宽度上容易来回抖；这里先量无第二行的
+ *     基础高度、再做带滞回的一锤裁决，内容显隐不改被测尺寸。
+ *
+ * 优先级固定：公历日期（7 列不动）→ 周号列（用户明确关闭则永不出）→ 农历/节日。
+ * 节日字串放不下先降为农历；农历仍放不下整版隐藏，不截断不省略不重叠。
+ */
+export type CalendarFitState = {
+  weekNumbers: boolean
+  lunar: boolean
+  festival: boolean
+}
+
+export interface WeekColumnFitInput {
+  width: number
+  gap: number
+  /** 单个日格至少需要的宽度（公历数字实测 + 格内横向留白） */
+  dayMinWidth: number
+  /** 周号列内容实测宽度（「周」与周号取最宽） */
+  weekWidth: number
+  /** 用户偏好允许显示（明确关闭时直接不出） */
+  allowed: boolean
+  prev: boolean | null
+  hysteresis?: number
+}
+
+export interface SecondLinesFitInput {
+  /** 日格内容区可用宽（已扣格内横向 padding） */
+  contentWidth: number
+  /** 隐藏第二行后，日格里除第二行外的剩余竖向空间 */
+  freeHeight: number
+  lunarWidth: number
+  festivalWidth: number
+  lunarLineHeight: number
+  festivalLineHeight: number
+  /** 行与行之间的 gap（含第二行与基础内容的间隔） */
+  gapY: number
+  baseHasChildren: boolean
+  lunarAllowed: boolean
+  festivalsAllowed: boolean
+  hasLunar: boolean
+  hasFestival: boolean
+  prev: { lunar: boolean; festival: boolean } | null
+  hysteresis?: number
+}
+
+export const CALENDAR_FIT_HYSTERESIS = 0.5
+
+function fits(have: number, need: number, was: boolean | null, hysteresis: number): boolean {
+  if (was === null) return have >= need
+  return was ? have >= need - hysteresis : have >= need + hysteresis
+}
+
+export function decideWeekColumn(input: WeekColumnFitInput): boolean {
+  if (!input.allowed) return false
+  if (input.width <= 0) return false
+  const need = input.weekWidth + 7 * input.dayMinWidth + 7 * input.gap
+  return fits(input.width, need, input.prev, input.hysteresis ?? CALENDAR_FIT_HYSTERESIS)
+}
+
+export function decideSecondLines(input: SecondLinesFitInput): { lunar: boolean; festival: boolean } {
+  const hysteresis = input.hysteresis ?? CALENDAR_FIT_HYSTERESIS
+  const gap = input.baseHasChildren ? input.gapY : 0
+  const prevLunar = input.prev?.lunar ?? null
+  const prevFestival = input.prev?.festival ?? null
+  const lunarAllowed = input.lunarAllowed && input.hasLunar
+  const lunar =
+    lunarAllowed &&
+    fits(input.contentWidth, input.lunarWidth, prevLunar, hysteresis) &&
+    fits(input.freeHeight, gap + input.lunarLineHeight, prevLunar, hysteresis)
+  // 「节日长放不下先降为农历，农历仍不够整版隐藏」：农历偏好开着但农历都放不下时，
+  // 节日跟着整版隐藏；农历偏好关闭时节日可独自成第二行。
+  const blockedByLunar = input.lunarAllowed && input.hasLunar && !lunar
+  const festivalAllowed = input.festivalsAllowed && input.hasFestival
+  const festivalHeight =
+    gap + input.festivalLineHeight + (lunar ? gap + input.lunarLineHeight : 0)
+  const festival =
+    festivalAllowed &&
+    !blockedByLunar &&
+    fits(input.contentWidth, input.festivalWidth, prevFestival, hysteresis) &&
+    fits(input.freeHeight, festivalHeight, prevFestival, hysteresis)
+  return { lunar, festival }
+}
+
+import { t } from '../../core/infra/msg.ts'
+
+export interface CalendarFitSelectors {
+  cell: string
+  weekHead: string
+  weekNum: string
+  day: string
+  lunar: string
+  festival: string
+}
+
+export interface CalendarFitPrefs {
+  weekNumbers: boolean
+  lunar: boolean
+  festivals: boolean
+  zh: boolean
+}
+
+export interface CalendarFitterOptions {
+  grid: HTMLElement
+  host: HTMLElement
+  selectors: CalendarFitSelectors
+  prefs: () => CalendarFitPrefs
+}
+
+/**
+ * 把一个 grid 的显隐裁决绑到实测 DOM：写 `data-weeknums` / `data-lunar-line` /
+ * `data-festival-line` 三个属性，CSS 只按属性显隐（不自己猜阈值）。
+ * 观察 grid 与一枚只管字体的探针：拖槽、缩放、字体/密度变化都会重裁。
+ */
+export class CalendarFitter {
+  private readonly grid: HTMLElement
+  private readonly host: HTMLElement
+  private readonly selectors: CalendarFitSelectors
+  private readonly prefs: () => CalendarFitPrefs
+  private readonly sentinel: HTMLElement
+  private readonly measure: HTMLElement
+  private observer: ResizeObserver | null = null
+  private raf = 0
+  private disposed = false
+  private last: CalendarFitState | null = null
+
+  constructor(opts: CalendarFitterOptions) {
+    this.grid = opts.grid
+    this.host = opts.host
+    this.selectors = opts.selectors
+    this.prefs = opts.prefs
+    this.sentinel = document.createElement('span')
+    this.sentinel.className = 'cal-fit-sentinel'
+    this.sentinel.setAttribute('aria-hidden', 'true')
+    this.sentinel.textContent = t('ui.cal.weekNumber')
+    this.measure = document.createElement('span')
+    this.measure.className = 'cal-fit-measure'
+    this.measure.setAttribute('aria-hidden', 'true')
+    this.host.append(this.sentinel, this.measure)
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer = new ResizeObserver(() => this.schedule())
+      this.observer.observe(this.grid)
+      this.observer.observe(this.sentinel)
+    }
+    // 构造时网格往往还没入 DOM（宽 0）：下一拍再裁一次，挂上后无需等第一次 resize
+    this.schedule()
+  }
+
+  get state(): CalendarFitState | null {
+    return this.last
+  }
+
+  fit(): void {
+    if (this.disposed) return
+    const grid = this.grid
+    const width = grid.getBoundingClientRect().width
+    if (width <= 0) return
+    const prefs = this.prefs()
+    const gridStyle = getComputedStyle(grid)
+    const gap = this.lengthOf(gridStyle.columnGap)
+
+    const cells = [...grid.querySelectorAll<HTMLElement>(this.selectors.cell)]
+    const firstCell = cells[0]
+    const cellStyle = firstCell ? getComputedStyle(firstCell) : null
+    const padX = cellStyle ? this.lengthOf(cellStyle.paddingLeft) + this.lengthOf(cellStyle.paddingRight) : 0
+    const gapY = cellStyle ? this.lengthOf(cellStyle.rowGap) : 0
+
+    const dayEls = [...grid.querySelectorAll<HTMLElement>(this.selectors.day)]
+    let dayMaxWidth = 0
+    for (const el of dayEls) {
+      const style = getComputedStyle(el)
+      dayMaxWidth = Math.max(dayMaxWidth, this.textSize(el.textContent ?? '', style).width)
+    }
+
+    const weekEls = [...grid.querySelectorAll<HTMLElement>(`${this.selectors.weekHead}, ${this.selectors.weekNum}`)]
+    let weekWidth = 0
+    for (const el of weekEls) {
+      const style = getComputedStyle(el)
+      const pad = this.lengthOf(style.paddingLeft) + this.lengthOf(style.paddingRight)
+      weekWidth = Math.max(weekWidth, this.textSize(el.textContent ?? '', style).width + pad)
+    }
+    const weekAllowed = prefs.weekNumbers && weekEls.length > 0
+    const weekNumbers = decideWeekColumn({
+      width,
+      gap,
+      dayMinWidth: dayMaxWidth > 0 ? dayMaxWidth + padX + 1 : 0,
+      weekWidth,
+      allowed: weekAllowed,
+      prev: this.last?.weekNumbers ?? null,
+    })
+    if (weekNumbers) grid.dataset.weeknums = '1'
+    else delete grid.dataset.weeknums
+
+    const lineAttrs = ['lunarLine', 'festivalLine'] as const
+    for (const key of lineAttrs) delete grid.dataset[key]
+
+    const lunarEls = [...grid.querySelectorAll<HTMLElement>(this.selectors.lunar)]
+    const festivalEls = [...grid.querySelectorAll<HTMLElement>(this.selectors.festival)]
+    const lunarStyle = lunarEls[0] ? getComputedStyle(lunarEls[0]) : null
+    const festivalStyle = festivalEls[0] ? getComputedStyle(festivalEls[0]) : null
+    let lunarWidth = 0
+    for (const el of lunarEls) {
+      const text = (el.textContent ?? '').trim()
+      if (text !== '' && lunarStyle) lunarWidth = Math.max(lunarWidth, this.textSize(text, lunarStyle).width)
+    }
+    let festivalWidth = 0
+    for (const el of festivalEls) {
+      const text = (el.textContent ?? '').trim()
+      if (text !== '' && festivalStyle) {
+        festivalWidth = Math.max(festivalWidth, this.textSize(text, festivalStyle).width)
+      }
+    }
+    const hasLunar = prefs.zh && prefs.lunar && lunarWidth > 0
+    const hasFestival = prefs.zh && prefs.festivals && festivalWidth > 0
+
+    let contentWidth = Infinity
+    let freeHeight = Infinity
+    let baseHasChildren = false
+    const lineSel = `${this.selectors.lunar}, ${this.selectors.festival}, .cal-dot`
+    for (const cell of cells) {
+      const rect = cell.getBoundingClientRect()
+      const style = getComputedStyle(cell)
+      contentWidth = Math.min(
+        contentWidth,
+        rect.width - this.lengthOf(style.paddingLeft) - this.lengthOf(style.paddingRight),
+      )
+      const children = [...cell.children].filter((el) => !el.matches(lineSel))
+      let contentHeight = 0
+      if (children.length > 0) baseHasChildren = true
+      for (const child of children) contentHeight += child.getBoundingClientRect().height
+      if (children.length > 1) contentHeight += this.lengthOf(style.rowGap) * (children.length - 1)
+      freeHeight = Math.min(
+        freeHeight,
+        rect.height - this.lengthOf(style.paddingTop) - this.lengthOf(style.paddingBottom) - contentHeight,
+      )
+    }
+    if (!Number.isFinite(contentWidth)) contentWidth = 0
+    if (!Number.isFinite(freeHeight)) freeHeight = 0
+
+    const next = decideSecondLines({
+      contentWidth,
+      freeHeight,
+      lunarWidth,
+      festivalWidth,
+      lunarLineHeight: lunarStyle ? this.lineHeightOf(lunarStyle) : 0,
+      festivalLineHeight: festivalStyle ? this.lineHeightOf(festivalStyle) : 0,
+      gapY,
+      baseHasChildren,
+      lunarAllowed: prefs.zh && prefs.lunar,
+      festivalsAllowed: prefs.zh && prefs.festivals,
+      hasLunar,
+      hasFestival,
+      prev: this.last ? { lunar: this.last.lunar, festival: this.last.festival } : null,
+    })
+    if (next.lunar) grid.dataset.lunarLine = '1'
+    if (next.festival) grid.dataset.festivalLine = '1'
+    this.last = { weekNumbers, lunar: next.lunar, festival: next.festival }
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    if (this.raf !== 0) cancelAnimationFrame(this.raf)
+    this.raf = 0
+    this.observer?.disconnect()
+    this.observer = null
+    this.sentinel.remove()
+    this.measure.remove()
+  }
+
+  private schedule(): void {
+    if (this.disposed || this.raf !== 0) return
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0
+      if (this.disposed) return
+      this.fit()
+    })
+  }
+
+  private lengthOf(value: string): number {
+    const n = Number.parseFloat(value)
+    return Number.isFinite(n) ? n : 0
+  }
+
+  private lineHeightOf(style: CSSStyleDeclaration): number {
+    // 用同一枚探针量行盒高度：字体大小/缩放与格子坐标同一套（computed lineHeight 在缩放/流体字号下未必同单位）
+    return this.textSize(t('ui.cal.weekNumber'), style).height
+  }
+
+  private textSize(text: string, style: CSSStyleDeclaration): { width: number; height: number } {
+    const probe = this.measure
+    probe.textContent = text
+    probe.style.fontFamily = style.fontFamily
+    probe.style.fontSize = style.fontSize
+    probe.style.fontWeight = style.fontWeight
+    probe.style.fontStyle = style.fontStyle
+    probe.style.letterSpacing = style.letterSpacing
+    probe.style.lineHeight = style.lineHeight
+    probe.style.fontVariantNumeric = style.fontVariantNumeric
+    const rect = probe.getBoundingClientRect()
+    return { width: rect.width, height: rect.height }
+  }
+}

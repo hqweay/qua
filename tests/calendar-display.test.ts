@@ -9,14 +9,18 @@ import {
 } from '../src/core/infra/calendar-display.ts'
 import { monthCells, weekDays } from '../src/ui/views/view-calendar.ts'
 
-test('日历显示偏好归一：坏形状回默认、显式 false 保留', () => {
+test('日历显示偏好归一：周号默认 auto；旧布尔 false 迁到 auto；显式 off 保留', () => {
+  assert.equal(DEFAULT_CALENDAR_DISPLAY.weekNumbers, 'auto')
   assert.deepEqual(normalizeCalendarDisplay(undefined), DEFAULT_CALENDAR_DISPLAY)
-  assert.deepEqual(normalizeCalendarDisplay({ weekStart: 'sun', weekNumbers: true, lunar: false, festivals: false }), {
+  assert.deepEqual(normalizeCalendarDisplay({ weekStart: 'sun', weekNumbers: 'off', lunar: false, festivals: false }), {
     weekStart: 'sun',
-    weekNumbers: true,
+    weekNumbers: 'off',
     lunar: false,
     festivals: false,
   })
+  // 旧版本 boolean（true/false）没有「用户显式关闭」信号，统一迁到新默认 auto
+  assert.equal(normalizeCalendarDisplay({ weekNumbers: false }).weekNumbers, 'auto')
+  assert.equal(normalizeCalendarDisplay({ weekNumbers: true }).weekNumbers, 'auto')
   assert.deepEqual(normalizeCalendarDisplay({ weekStart: 'nope', weekNumbers: 'yes' }), DEFAULT_CALENDAR_DISPLAY)
 })
 

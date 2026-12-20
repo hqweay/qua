@@ -8,12 +8,14 @@
 import { getLocale, type Locale } from './msg.ts'
 
 export type CalendarWeekStart = 'auto' | 'mon' | 'sun'
+/** 周号列：`auto` 正常宽度显示、窄格自动隐藏；`off` 用户明确关闭（永不出） */
+export type CalendarWeekNumbers = 'auto' | 'off'
 
 export interface CalendarDisplayPrefs {
   /** 周起始：`auto` 跟界面语言（中文周一、英文周日） */
   weekStart: CalendarWeekStart
-  /** 月网格/月视图是否显示 ISO 周数列 */
-  weekNumbers: boolean
+  /** 月网格/月视图是否显示 ISO 周数列（`off` 才藏；正常宽度默认显示，窄格自动整列收起） */
+  weekNumbers: CalendarWeekNumbers
   /** 中文日历是否显示农历行 */
   lunar: boolean
   /** 中文日历是否显示节日行 */
@@ -22,7 +24,7 @@ export interface CalendarDisplayPrefs {
 
 export const DEFAULT_CALENDAR_DISPLAY: CalendarDisplayPrefs = {
   weekStart: 'auto',
-  weekNumbers: false,
+  weekNumbers: 'auto',
   lunar: true,
   festivals: true,
 }
@@ -33,7 +35,13 @@ export function normalizeCalendarDisplay(raw: unknown): CalendarDisplayPrefs {
     p.weekStart === 'mon' || p.weekStart === 'sun' || p.weekStart === 'auto' ? p.weekStart : DEFAULT_CALENDAR_DISPLAY.weekStart
   return {
     weekStart,
-    weekNumbers: typeof p.weekNumbers === 'boolean' ? p.weekNumbers : DEFAULT_CALENDAR_DISPLAY.weekNumbers,
+    // 旧数据的布尔 false 来自旧默认（默认就是关），按新默认 auto 迁移；显式关闭用 'off' 持久化
+    weekNumbers:
+      p.weekNumbers === 'off' || p.weekNumbers === 'auto' || typeof p.weekNumbers === 'boolean'
+        ? p.weekNumbers === 'off'
+          ? 'off'
+          : 'auto'
+        : DEFAULT_CALENDAR_DISPLAY.weekNumbers,
     lunar: typeof p.lunar === 'boolean' ? p.lunar : DEFAULT_CALENDAR_DISPLAY.lunar,
     festivals: typeof p.festivals === 'boolean' ? p.festivals : DEFAULT_CALENDAR_DISPLAY.festivals,
   }

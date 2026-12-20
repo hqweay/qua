@@ -31727,7 +31727,7 @@ await check('T215 Shift+点日历／查询各看法的打开入口 ⇒ 右槽窗
   const blankDate = await page.evaluate(
     () =>
       document.querySelector(
-        '.dock-card[data-card-id="calendar"] .cal-cell:not(.cal-pad):not([data-written="1"]):not([data-today="1"])',
+        '.dock-card[data-card-id="calendar"] .cal-cell:not(.cal-pad):not([data-out="1"]):not([data-written="1"]):not([data-today="1"])',
       )?.dataset.date ?? '',
   )
   assert(blankDate !== '', '前置：日历应有空白天可点')
@@ -59351,12 +59351,13 @@ await check('T561 日历设置：卡片右键直达、周起始/周数/农历/�
     page: Boolean(document.querySelector('[data-settings="calendar"]')),
     weekStarts: [...document.querySelectorAll('[data-calendar-week-start]')].map((b) => b.dataset.calendarWeekStart),
     weekNumbers: Boolean(document.querySelector('[data-settings="calendar-week-numbers"] input[type="checkbox"]')),
+    weekNumbersChecked: document.querySelector('[data-settings="calendar-week-numbers"] input[type="checkbox"]')?.checked ?? null,
     lunar: Boolean(document.querySelector('[data-settings="calendar-lunar"] input[type="checkbox"]')),
     festivals: Boolean(document.querySelector('[data-settings="calendar-festivals"] input[type="checkbox"]')),
   }))
   assert(opened.tab === 'calendar' && opened.page, `卡片右键要落到设置·日历页：${JSON.stringify(opened)}`)
   assert(
-    opened.weekStarts.join(',') === 'auto,mon,sun' && opened.weekNumbers && opened.lunar && opened.festivals,
+    opened.weekStarts.join(',') === 'auto,mon,sun' && opened.weekNumbers && opened.weekNumbersChecked && opened.lunar && opened.festivals,
     `日历设置页要有周起始/周数/农历/节日四个控件：${JSON.stringify(opened)}`,
   )
 
@@ -59384,8 +59385,8 @@ await check('T561 日历设置：卡片右键直达、周起始/周数/农历/�
   const before = await cardState()
   assert(before.weekdays.join(',') === '一,二,三,四,五,六,日', `中文默认周一开表头：${JSON.stringify(before)}`)
   assert(
-    before.weekNums === null && before.weekCells.length === 0 && before.lunar.some((t) => t !== ''),
-    `默认不显示周数、中文显示农历：${JSON.stringify(before)}`,
+    before.weekNums === '1' && before.weekCells.length >= 4 && before.lunar.some((t) => t !== ''),
+    `正常宽度默认显示周数与农历：${JSON.stringify(before)}`,
   )
   assert(before.lead === ((dayOf(before.firstDate) + 6) % 7), `默认周一开始：${JSON.stringify(before)}`)
 
@@ -59395,13 +59396,11 @@ await check('T561 日历设置：卡片右键直达、周起始/周数/农历/�
   assert(s.weekdays.join(',') === '日,一,二,三,四,五,六', `切到周日起始后表头要从日开始：${JSON.stringify(s)}`)
   assert(s.lead === dayOf(s.firstDate), `周日起始的日期列对齐：${JSON.stringify(s)}`)
 
-  await page.locator('[data-settings="calendar-week-numbers"] input[type="checkbox"]').check()
+  // 用户明确关闭：周号整列收起（偏好持久化 off），不是只隐藏数字
+  await page.locator('[data-settings="calendar-week-numbers"] input[type="checkbox"]').uncheck()
   await page.waitForTimeout(200)
   s = await cardState()
-  assert(
-    s.weekNums === '1' && s.weekHead === '周' && s.weekCells.length >= 4 && s.weekCells.every((t) => /^\d+$/.test(t)),
-    `打开周数后月网格出现周数列：${JSON.stringify(s)}`,
-  )
+  assert(s.weekNums === null && s.weekCells.length === 0, `明确关闭周数后整列收起：${JSON.stringify(s)}`)
 
   await page.locator('[data-settings="calendar-lunar"] input[type="checkbox"]').uncheck()
   await page.locator('[data-settings="calendar-festivals"] input[type="checkbox"]').uncheck()
@@ -59413,7 +59412,7 @@ await check('T561 日历设置：卡片右键直达、周起始/周数/农历/�
     () => {
       try {
         const c = JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.calendar
-        return c?.weekStart === 'sun' && c?.weekNumbers === true && c?.lunar === false && c?.festivals === false
+        return c?.weekStart === 'sun' && c?.weekNumbers === 'off' && c?.lunar === false && c?.festivals === false
       } catch {
         return false
       }
@@ -59428,15 +59427,15 @@ await check('T561 日历设置：卡片右键直达、周起始/周数/农历/�
   const after = await cardState()
   assert(
     after.weekdays.join(',') === '日,一,二,三,四,五,六' &&
-      after.weekNums === '1' &&
-      after.weekCells.length >= 4 &&
+      after.weekNums === null &&
+      after.weekCells.length === 0 &&
       after.lunar.every((t) => t === '') &&
       after.festivals.every((t) => t === ''),
     `设备偏好重载后日历设置仍生效：${JSON.stringify(after)}`,
   )
 
   await ctx.close()
-  return '卡片右键→日历设置页；周日起始+周数列+农历/节日关闭即时驱动月网格，并跨重载保持'
+  return '卡片右键→日历设置页；正常宽度默认周数+农历；周日起始+周数明确关闭+农历/节日关闭即时驱动并跨重载保持'
 })
 
 /**
