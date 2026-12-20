@@ -23,6 +23,7 @@ import type { BlockEditor } from './editor.ts'
 import { enterCodeBody } from './code-body.ts'
 import { offsetAtPoint } from './hit-paint.ts'
 import { rowHitById, rowHitByY, rowSelectable, type RowHost } from './row-hit.ts'
+import { rowTxEl } from './row-dom.ts'
 import { planBlockExpansion } from './select-all-plan.ts'
 
 /** 块选区从哪来：Esc 退出时要还原的那一格，或跨块划字的整段（`ed.sel` 在选区态为空，别处拿不到） */
@@ -354,7 +355,7 @@ export class BlockSelection {
 
   /** 邻行的 `.tx` 是否就绪可承接程序落光标（可编辑且可见） */
   private caretSlotReady(id: string): boolean {
-    const tx = this.ed.blockEl(id)?.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(this.ed.blockEl(id))
     return Boolean(tx && tx.isContentEditable && getComputedStyle(tx).display !== 'none')
   }
 
@@ -401,7 +402,7 @@ export class BlockSelection {
   private caretOffsetLeavingDivider(id: string, dir: -1 | 1): number {
     const loc = locate(this.ed.doc, id)
     const fallback = dir > 0 ? 0 : loc ? plainLen(loc.block.content) : 0
-    const tx = this.ed.blockEl(id)?.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(this.ed.blockEl(id))
     const caret = this.ed.caretRect()
     if (!tx || !caret) return fallback
     const range = document.createRange()
@@ -822,7 +823,7 @@ export class BlockSelection {
     const picks: { blk: HTMLElement; id: string; tx: HTMLElement }[] = []
     for (const id of rows) {
       const blk = this.ed.blockEl(id)
-      const tx = blk?.querySelector<HTMLElement>(':scope > .tx')
+      const tx = rowTxEl(blk)
       if (blk && tx) picks.push({ blk, id, tx })
     }
     const boxes = picks.map(({ blk, tx }) => this.sheetBox(blk, tx))
@@ -836,7 +837,7 @@ export class BlockSelection {
       this.placeSheet(sheet, box)
       sheet.addEventListener('click', (e) => {
         if (this.forwardPropsClick(e, sheet)) return
-        const tx = p.blk.querySelector<HTMLElement>(':scope > .tx')
+        const tx = rowTxEl(p.blk)
         if (tx) this.caretFromTextSheet(e, p.id, tx)
       })
       p.blk.appendChild(sheet)
@@ -926,7 +927,7 @@ export class BlockSelection {
       const id = el.dataset.blockId
       if (id && sel.has(id)) {
         el.dataset.blocksel = '1'
-        const tx = el.querySelector<HTMLElement>(':scope > .tx')
+        const tx = rowTxEl(el)
         if (tx) picks.push({ blk: el, id, tx })
         else el.querySelector(':scope > .blocksel-sheet')?.remove()
       } else {
@@ -1003,7 +1004,7 @@ export class BlockSelection {
   /** 点选区薄片 ＝ 退出整块选区、把光标落到点到的字上（与点正文同一效果） */
   private caretFromSheet(e: MouseEvent, id: string, sheet: HTMLElement): void {
     // 用**被点的那一片**所属的行量坐标（镜像里也点得到）；光标仍落在本编辑器的那一块。
-    const tx = sheet.closest<HTMLElement>('.blk')?.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(sheet.closest<HTMLElement>('.blk'))
     if (!tx) return
     e.preventDefault()
     e.stopPropagation()

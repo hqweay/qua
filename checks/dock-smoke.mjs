@@ -966,17 +966,20 @@ await check('A16 每一行的块标与正文首行共中线（含子块；跨字
     page.evaluate(() => {
       const out = []
       for (const el of document.querySelectorAll('#editor .blk')) {
-        const tx = el.querySelector(':scope > .tx')
+        const flow = el.querySelector(':scope > .blk-flow')
+        const tx = flow?.querySelector(':scope > .tx')
         const mk = el.querySelector(':scope > .left > .marker')
-        if (!tx || !mk) continue
+        if (!flow || !tx || !mk) continue
         const cs = getComputedStyle(tx)
         const lh = parseFloat(cs.lineHeight)
-        const t = tx.getBoundingClientRect()
+        // `.tx` 是行内文本流里的 inline 元素，它的 rect 是字形盒；行盒顶来自承载它的块容器。
+        const fcs = getComputedStyle(flow)
+        const boxTop = flow.getBoundingClientRect().top + parseFloat(fcs.borderTopWidth) + parseFloat(fcs.paddingTop)
         const m = mk.getBoundingClientRect()
         const rule = tx.querySelector(':scope > .divider-rule')
         // 分割线没有字：它的「行」就是那条线本身
         const ref = rule ? (r) => (r.top + r.bottom) / 2 : null
-        const lineCenter = rule ? ref(rule.getBoundingClientRect()) : t.top + lh / 2
+        const lineCenter = rule ? ref(rule.getBoundingClientRect()) : boxTop + lh / 2
         out.push({
           depth: Number(el.dataset.depth),
           role: el.dataset.role ?? '',
@@ -1073,7 +1076,7 @@ await check('A29 行首旁注件与首行共中线，且「行下身体的面」
     for (const el of ownRows) {
       const line = bx(el.querySelector(':scope > .left'))
       if (!line) continue
-      const chip = bx(el.querySelector(':scope > .blk-tags .tag-chip[data-tag-id]'))
+      const chip = bx(el.querySelector(':scope > .blk-flow > .blk-tags .tag-chip[data-tag-id]'))
       const kind = bx(el.querySelector(':scope > .blk-kind'))
       const id = el.dataset.blockId
       if (chip) offs.push({ id, part: 'chip', off: +(chip.center - line.center).toFixed(2) })
@@ -1091,7 +1094,7 @@ await check('A29 行首旁注件与首行共中线，且「行下身体的面」
       ['a29-embed', '.embed-panel', 'a29-c4'],
     ]) {
       const face = bx(own(host)?.querySelector(hostSel))
-      const chip = bx(own(next)?.querySelector(':scope > .blk-tags .tag-chip[data-tag-id]'))
+      const chip = bx(own(next)?.querySelector(':scope > .blk-flow > .blk-tags .tag-chip[data-tag-id]'))
       if (!face || !chip) {
         gaps.push({ host, gap: null, missing: true })
         continue
@@ -1182,7 +1185,7 @@ await check('A17 父块的竖线在本行换行后不断：自身延续段 ＋ �
     return {
       gap: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-rail-gap')),
       visibleTop: self ? self.getBoundingClientRect().top + parseFloat(after.top) : null,
-      lines: Math.round((el.querySelector(':scope > .tx').getBoundingClientRect().height) / parseFloat(getComputedStyle(el.querySelector(':scope > .tx')).lineHeight)),
+      lines: Math.round((el.querySelector(':scope > .blk-flow > .tx').getBoundingClientRect().height) / parseFloat(getComputedStyle(el.querySelector(':scope > .blk-flow > .tx')).lineHeight)),
       rowH: +rowRect.height.toFixed(1),
       hasSelf: Boolean(self),
       segCount: segs.length,
@@ -2747,7 +2750,7 @@ await check('A28 日记段与面板有可见的分层：段间留白/分隔线�
       radius: parseFloat(cs.borderTopLeftRadius),
       padTop: parseFloat(cs.paddingTop),
       padInline: parseFloat(cs.paddingLeft),
-      rowOutside: !v.contains(document.querySelector(`.blk[data-block-id="${id}"] > .tx`)),
+      rowOutside: !v.contains(document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)),
     }
   }, qid)
   assert(isPanel(inline), `内联查询体应是一块面板（底色/圆角/内边距）：${JSON.stringify(inline)}`)

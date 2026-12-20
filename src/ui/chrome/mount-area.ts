@@ -91,6 +91,7 @@ import { t, type MsgId } from '../../core/infra/msg.ts'
 import { type BlockEditor, type Run } from '../../view/editor/editor.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import { clearHits, offsetAtPoint, paintHits, rangeAtSpan, spanAt, type PlainSpan } from '../../view/editor/hit-paint.ts'
+import { rowTxEl } from '../../view/editor/row-dom.ts'
 import { claimHighlightKey, releaseHighlightKey } from '../search/highlight-key.ts'
 import { bindDropTarget, setDragTab } from '../../view/dnd.ts'
 import { renderIcon } from '../../view/icons.ts'
@@ -1359,7 +1360,7 @@ export class MountArea {
     const blk = target?.closest<HTMLElement>('.blk')
     const blockId = blk?.dataset?.['blockId']
     if (!blk || !blockId || !this.editorEl.contains(blk)) return
-    const tx = blk.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(blk)
     if (!tx) return
     const offset = offsetAtPoint(tx, e.clientX, e.clientY)
     // 没命中就**原样放行**：光标照常落下，一个字节都不写
@@ -1432,7 +1433,7 @@ export class MountArea {
       this.scheduleHideTip()
       return
     }
-    const tx = blk.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(blk)
     if (!tx) {
       this.scheduleHideTip()
       return

@@ -154,6 +154,7 @@ import { AliasClaimError } from '../../core/kb/unsupported.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
 import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
+import { rowFlowEl } from './row-dom.ts'
 import { ReloadPolicy } from './reload-policy.ts'
 import { spanAt, type PlainSpan } from './hit-paint.ts'
 import { AnnoHover, type AnnoHitSpan } from './anno-hover.ts'
@@ -2579,6 +2580,24 @@ export class BlockEditor {
          */
         if ([...(c as HTMLElement).classList].some((k) => ALLOWED_ROW_CHILDREN.has(k))) continue
         blk.removeChild(c)
+      }
+      /**
+       * **行内文本流里也只许 `.tx` 与 `.blk-tags`**：插入点被浏览器放到流容器里
+       * （标签之后的空白）时，字会以裸文本挂在 `.blk-flow` 上；清理 `.blk` 直接子节点
+       * 拦不到它。判据与 `.blk` 白名单同一条：渲染层自己放的那几种之外都清掉。
+       */
+      const flow = rowFlowEl(blk)
+      if (flow) {
+        for (const c of Array.from(flow.childNodes)) {
+          if (c.nodeType === Node.TEXT_NODE) {
+            if ((c.textContent ?? '').trim() !== '') flow.removeChild(c)
+            continue
+          }
+          if (c.nodeType !== Node.ELEMENT_NODE) continue
+          const cl = c as HTMLElement
+          if (cl.classList.contains('tx') || cl.classList.contains('blk-tags')) continue
+          flow.removeChild(c)
+        }
       }
     }
     // ② 光标按模型选区放回去

@@ -23,7 +23,7 @@ function el(top: number, bottom: number, writable = false): HTMLElement {
   }
   return {
     getBoundingClientRect: () => ({ top, bottom, left: 0, right: 100 }),
-    querySelector: (selector: string) => (selector === ':scope > .tx' ? tx : null),
+    querySelector: (selector: string) => (selector === ':scope > .blk-flow > .tx' ? tx : null),
   } as unknown as HTMLElement
 }
 

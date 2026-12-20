@@ -944,8 +944,8 @@ export class ViewMindmap {
       card.dataset.tier = String(Math.min(n.depth, 2))
       card.style.width = CSS.px(n.w).toString()
 
-      // 卡头块标签（与卡片读态同一形状）：行尾标签槽在窄节点里会吃掉整行宽度
-      // （实测 200px 节点正文只剩 5 个字/行）；根行的 `.blk-tags` 由 CSS 让位给它。
+      // 卡头块标签（与卡片读态同一形状）：窄节点里标签独立成行；
+      // 根行的 `.blk-tags` 由 CSS 让位给它。
       const tags = makeTagsEl(n.block, (id) => this.deps.store.find(id))
       if (tags) {
         const head = document.createElement('div')

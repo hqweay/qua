@@ -19,6 +19,7 @@ import { plainLen } from '../../core/model/runs.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor, RowBodyOverrides, Run } from '../../view/editor/editor.ts'
 import { offsetIn } from '../../view/editor/dom-text.ts'
+import { rowTxEl } from '../../view/editor/row-dom.ts'
 import { EditableBlock } from './editable-block.ts'
 
 export interface RefHit {
@@ -376,7 +377,7 @@ export class SurfaceEditor {
      * 键盘事件仍打在原来那个编辑器上（实测：浮层开着，字母进了正文那一行）。
      */
     ed.focusSelf({ preventScroll: true })
-    const textEl = host.querySelector<HTMLElement>(`.blk[data-block-id="${blockId}"] > .tx`)
+    const textEl = rowTxEl(host.querySelector<HTMLElement>(`.blk[data-block-id="${blockId}"]`))
     const off = point && textEl ? caretOffsetAt(this.deps.store, blockId, textEl, point) : plainLen(block.content)
     ed.focusAt(blockId, off)
   }
@@ -490,7 +491,7 @@ export class SurfaceEditor {
     ed.focusSelf({ preventScroll: true })
     const targetId = at?.blockId && this.deps.store.find(at.blockId) ? at.blockId : rootId
     const target = this.deps.store.find(targetId)
-    const textEl = host.querySelector<HTMLElement>(`.blk[data-block-id="${targetId}"] > .tx`)
+    const textEl = rowTxEl(host.querySelector<HTMLElement>(`.blk[data-block-id="${targetId}"]`))
     const off = at?.point && textEl ? caretOffsetAt(this.deps.store, targetId, textEl, at.point) : plainLen(target?.content ?? [])
     ed.focusAt(targetId, off)
   }

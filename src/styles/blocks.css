@@ -214,13 +214,13 @@
    引述抬头的正文槽是 display:none，它说的话是变体徽章 ⇒ 徽章就是这一行的正文投影。
    露面行的正文槽也是 display:none，可见的是整个身体（编辑岛）⇒ 只抖身体这一格。
    选择器一律收**直接子代**：后代写法会抖到岛里每一条源行，读成源树在动、不是这一行被抓。 */
-.blk[data-pulse='1'] > :is(.tx, .blk-callout-label, .blk-embed-body),
+.blk[data-pulse='1'] > :is(.blk-flow, .blk-callout-label, .blk-embed-body),
 .blk[data-pulse='1'] > .left > .blk-callout-ico {
   animation: blk-pulse calc(var(--ui-dur-2) * 2) ease-in-out;
 }
 /* 减少动态下不抖：可达性反馈由门面退回那句提示，不在这里硬造一个静态标记 */
 @media (prefers-reduced-motion: reduce) {
-  .blk[data-pulse='1'] > :is(.tx, .blk-callout-label, .blk-embed-body),
+  .blk[data-pulse='1'] > :is(.blk-flow, .blk-callout-label, .blk-embed-body),
   .blk[data-pulse='1'] > .left > .blk-callout-ico {
     animation: none;
   }
@@ -768,9 +768,18 @@
 #editor [contenteditable='true']:not(#editor) {
   caret-color: auto;
 }
-.blk .tx {
+/*
+ * **行内文本流**：`.tx`（唯一可编辑正文槽）与 `.blk-tags`（不可编辑标签槽）的兄弟容器。
+ * `.tx` 是 `display:inline`，两者同处一个 inline formatting context ⇒ 标签紧跟文本末尾、
+ * 随正文折行自然流动（正文多行时落在最后一行之后）。`.tx` 仍是唯一可编辑面，
+ * 插入点进不了标签槽也站不到它后面；`.blk-flow` 只承担行内排布与 flex 占位。
+ */
+.blk .blk-flow {
   flex: 1;
   min-width: 0;
+}
+.blk .tx {
+  display: inline;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   outline: none;
@@ -1076,7 +1085,7 @@
 .blk[data-quote-tail='1']::before {
   bottom: calc(var(--ui-gap-2) + var(--ui-gap-1));
 }
-.blk[data-quote-head] > .tx {
+.blk[data-quote-head] > .blk-flow {
   display: none;
 }
 /*
@@ -1409,20 +1418,24 @@
 .blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags > .tag-chip {
   flex: 0 0 auto;
 }
-/* 徽章靠标题行最右缘：有标签/动作时标签仍紧跟标题，只有最后一组徽章吃掉自由空间 */
-.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags > .ref-badge,
-.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags > .conflict-badge {
-  margin-inline-start: auto;
-}
-.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-tags > .ref-badge + .conflict-badge {
+/* 徽章靠标题行最右缘：标签槽吃掉剩余宽度，动作组与徽章槽依次贴在右端 */
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-meta {
+  flex: 0 0 auto;
+  min-height: 0;
   margin-inline-start: 0;
+  align-self: center;
+  gap: var(--ui-gap-2);
+  line-height: var(--ui-lh-tight);
 }
-.blk[data-subject-root='1'][data-alias='1'] > .tx {
+.blk[data-subject-root='1'][data-alias='1'] > .blk-alias > .blk-meta > .tag-chip {
+  flex: 0 0 auto;
+}
+.blk[data-subject-root='1'][data-alias='1'] > .blk-flow > .tx {
   font-size: var(--ui-fs-md);
   font-weight: var(--ui-fw-normal);
   color: var(--blk-tint, var(--ui-text-secondary));
 }
-.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1']:not([data-caret='1']) > .tx {
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1']:not([data-caret='1']) > .blk-flow {
   display: none;
 }
 /* 隐藏冗余正文行后，根块标与小标题同一行（标题仍对齐正文/属性区起笔列） */
@@ -1435,13 +1448,13 @@
   flex: 1 1 0%;
   margin-inline-start: 0;
 }
-.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > .tx {
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > .blk-flow {
   order: 3;
   flex: 0 0 auto;
   width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
   margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
 }
-.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > :not(.blk-cover):not(.blk-context):not(.blk-alias):not(.left):not(.tx) {
+.blk[data-subject-root='1'][data-alias='1'][data-root-desc-hidden='1'] > :not(.blk-cover):not(.blk-context):not(.blk-alias):not(.left):not(.blk-flow) {
   order: 4;
 }
 .blk[data-subject-root='1'][data-alias='1'] > .blk-props-manage {
@@ -4894,27 +4907,19 @@
 }
 
 /*
-  **标签槽**：块级标签的挂载位置 —— `.blk` 下、`.tx` 外的一个不可编辑容器。
-  `.tx` 是 `flex:1` ⇒ 槽自然靠到行右端；`align-self:flex-start` 让多枚 chip 换行时贴着首行。
-  槽不在正文槽里 ⇒ 插入点进不去，「光标落到标签后面打字」从根上不存在。
+  **标签槽**：块级标签的挂载位置 —— 不可编辑容器；与 `.tx` 同住 `.blk-flow` 的
+  inline flow，所以标签紧跟正文文本末尾、随换行自然流动；插入点进不了槽内。
   名字 `blk-tags` 与 `tag-chip` 同属渲染契约：主题按它们上色，探针按它们找标签。
   颜色只用语义槽（主题换肤才改得动）。
 
-  **位置只有一种**（2026-12-10）：无论几枚都贴行右端，锚点不随枚数变（位置是信息）。
   **宽度有界**：>2 枚只画前 2 枚 ＋ 一枚计数徽章（`.tag-count`），点徽章列出被折叠的
-  标签——投影可以少画、不可以少报。不折叠时槽按枚数吃掉正文（实测 753px 的行
-  4 枚从 687 压到 386，900px 的行压到 168），折叠后正文只让出固定的两枚。
-  代价：看全名要点一下；改/删标签仍走标签自己的面（字段卡／属性面板）。
+  标签——投影可以少画、不可以少报。代价：看全名要点一下；改/删标签仍走标签自己的面。
 
-  ⚠️ **`min-height: var(--blk-lh)` 是「与首行共中线」的唯一出处**：槽自身的高度只有 chip
-     那么高（xs 档 18px 级），而这一行的行盒是 26.8px。不补满行盒，槽就贴着行顶，
-     chip 的中心比正文中线**高 3.3px**——扫一列时每枚 chip 都浮起来半档，
-     而且行顶就是上一行的行底 ⇒ chip 与上一块的身体面板之间一个像素的缝都没有。
-     `align-self: flex-start` ＋ 补满行盒 ＋ 内部居中＝「贴首行，且在首行里居中」；
-     槽内换行成多行时 chip 仍在各自那一行里居中（不改成 `center`：那样多行正文的 chip
-     会掉到整行的中间）。
-     ⚠️ 用 `var(--blk-lh)` 而不是 `1lh`：`1lh` 在**本元素**上求值，而槽里是 xs 档的字，
-     算出来比行盒矮（`--blk-lh` 在 `.blk` 上按行字号算一次，见那里的说明）。
+  基座样式仍是一格行级 flex 槽（单主体屏根行标题里、卡片/导图卡头、以及没有正文流
+  可跟的行级退路都用它）；普通行里由 `.blk-flow > .blk-tags` 覆盖成 inline，
+  贴进文本流（见上方 `.blk-flow` 的口径）。
+  `min-height: var(--blk-lh)` 是行级槽「与首行共中线」的出处：槽自身只有 chip 那么高，
+  不补满行盒就贴着行顶（`--blk-lh` 在 `.blk` 上按行字号算一次，别用 1lh）。
 */
 .blk-tags {
   flex: 0 0 auto;
@@ -4931,9 +4936,40 @@
   user-select: none;
   -webkit-user-select: none;
 }
+/* 普通行：标签槽与 `.tx` 同处行内文本流 ⇒ inline，紧跟文本末尾、随文本折行 */
+.blk .blk-flow > .blk-tags {
+  display: inline;
+  flex: initial;
+  max-width: none;
+  min-height: 0;
+  margin-inline-start: var(--ui-gap-2);
+  line-height: inherit;
+}
+.blk .blk-flow > .blk-tags > .tag-chip {
+  margin-inline-start: var(--ui-gap-1);
+}
+.blk .blk-flow > .blk-tags > .tag-chip:first-child {
+  margin-inline-start: 0;
+}
+/*
+  **行尾徽标槽**：引用数／冲突数这类派生徽章。与标签槽分开：标签跟着正文末尾流，
+  徽标仍是行尾 chrome（同属名字那一行，排在身体之前）。
+*/
+.blk-meta {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-height: var(--blk-lh);
+  margin-inline-start: var(--ui-gap-2);
+  line-height: var(--ui-lh-relaxed);
+  user-select: none;
+  -webkit-user-select: none;
+}
 /*
   **标签 chip**：标签是块级的分类字段，这枚 chip 只是把归属显示出来
-  —— 挂在行的标签槽里（`.blk-tags`），不占正文的位点；宽度由槽封顶（最多两枚＋计数）。
+  —— 挂在标签槽（`.blk-tags`）里、不占正文的位点；最多两枚＋计数。
   比引用 chip 淡一点：引用是一个可以点开的位置，标签是一个分类。
   ⚠️ 但**它可点开**：chip 是「指向标签块的一处露面」，与正文里那枚 `#名` 同一口径
      （左键开中心、Shift+左键开右槽）。能点就必须看得出来 —— 否则「点了没反应」
@@ -5004,7 +5040,7 @@
   gap: 0;
 }
 /*
-  **冲突徽章**：与引用数同槽（`.blk-tags`），走 `.tag-chip` 的几何，只换颜色与手感。
+  **冲突徽章**：与引用数同槽（`.blk-meta`），走 `.tag-chip` 的几何，只换颜色与手感。
   色走 `--ui-warn`（两版并存是「要你看一眼」，不是错误也不是危险）；
   悬停不要下划线——它不导航，点开的是本块的对照浮层。
   ⚠️ 数字走中性字、警告色只留给底与图标：同色实字压同色 45% 底只有约 2.2:1，
@@ -5028,7 +5064,7 @@
 }
 
 /*
-  **块标签 chip 的字段三角**：0-cell 的行尾 chrome，不占正文 ⇒ 常驻。
+  **块标签 chip 的字段三角**：chip 内的 0-cell 披露件，不占正文 ⇒ 常驻。
   chip 本体仍走 109 打开标签类；三角是内部独立命中区，开宿主块在这枚标签下的字段卡。
   只有标签声明了字段时才生成（没有 body 就没有披露）。
 */
@@ -5236,7 +5272,7 @@
  * 里面那台编辑器再按自己的缩进画源块。于是「同一块在别处出现」在结构上就是
  * 「这一行里住着另一份装载」，不是把 `.blk` 套进 `.tx`。
  */
-.blk[data-embed='1'] > .tx {
+.blk[data-embed='1'] > .blk-flow {
   display: none;
 }
 /*
@@ -6280,7 +6316,10 @@ button.blk-auto-chip {
  * 焦点（`data-caret`）临时把行叫出来：光标需要落点；这也是“点一下加说明”的
  * 最后一步（先叫出行、再落光标）。CSS 不做判据，只读渲染层给的两个属性。
  */
-.blk[data-name-hidden='1']:not([data-caret='1']) > .tx {
+.blk[data-name-hidden='1']:not([data-caret='1']) > .blk-flow:not(:has(> .blk-tags)) {
+  display: none;
+}
+.blk[data-name-hidden='1']:not([data-caret='1']) > .blk-flow > .tx {
   display: none;
 }
 /*
@@ -6327,8 +6366,8 @@ button.blk-auto-chip {
   opacity: var(--ui-soft);
 }
 /* 收起态的代码块用一种「合上的盒子」读法：标题就是盒面（`.tx`），正文不占位 */
-.blk[data-collapsed='1'][data-code='1'] > .tx,
-.blk[data-body-collapsed='1'][data-code='1'] > .tx {
+.blk[data-collapsed='1'][data-code='1'] > .blk-flow,
+.blk[data-body-collapsed='1'][data-code='1'] > .blk-flow {
   padding: var(--ui-gap-2) var(--ui-gap-4);
   /* 与展开态身体的底缝同一条：代码盒的下沿永远离下一块一格（面与面不咬合） */
   margin-block-end: var(--ui-gap-2);
@@ -6338,7 +6377,7 @@ button.blk-auto-chip {
   font-family: var(--ui-font-mono);
 }
 /* 代码块的标题行读作代码文档的一行（等宽），与身体同一条视觉语言 */
-.blk[data-code='1'] > .tx {
+.blk[data-code='1'] > .blk-flow {
   font-family: var(--ui-font-mono);
 }
 /*
@@ -6352,8 +6391,8 @@ button.blk-auto-chip {
  * 行内块而不是块级：空标题槽里有一个编辑器留下的 `<br>`，占位一旦独占一行，它就跟着多撑一行。
  * 顶对齐：`overflow` 不是 `visible` 的行内块基线在底边，不对齐占位文字会比正文浮起一截。
  */
-.blk[data-collapsed='1'][data-code='1'] > .tx[data-ph]::before,
-.blk[data-body-collapsed='1'][data-code='1'] > .tx[data-ph]::before {
+.blk[data-collapsed='1'][data-code='1'] > .blk-flow > .tx[data-ph]::before,
+.blk[data-body-collapsed='1'][data-code='1'] > .blk-flow > .tx[data-ph]::before {
   display: inline-block;
   vertical-align: top;
   max-width: 100%;
@@ -6852,7 +6891,7 @@ button.blk-auto-chip {
   font-weight: 600;
 }
 /* 页根/有名字的根的正文是副标题，不跟标题一起放大 */
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .tx {
+#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .blk-flow > .tx {
   font-size: var(--ui-fs-md);
   font-weight: 400;
   color: var(--ui-text-secondary);
@@ -6869,7 +6908,7 @@ button.blk-auto-chip {
   margin-left: 0;
   left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
 }
-#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .tx {
+#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1']:not([data-root-desc-hidden='1']) > .blk-flow {
   margin-inline-start: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .marker.bullet::before {

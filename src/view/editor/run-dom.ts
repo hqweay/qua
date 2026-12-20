@@ -405,7 +405,7 @@ export function makeTagChipEl(tagId: string, name: string, color?: string): HTML
 }
 
 /**
- * **引用数徽标**：与标签 chip 同一条行尾槽，是「这一块被引用了」的唯一常显入口。
+ * **引用数徽标**：住在行尾徽标槽 `.blk-meta`，是「这一块被引用了」的唯一常显入口。
  *
  * 数字取 `RefSummary.total`（引用次数，不是来源块数），0 次不生成节点 —— 同 `.fold`
  * 的口径，不是 hidden：绝大多数块没有引用，留空槽是纯噪声。
@@ -418,7 +418,7 @@ export function makeTagChipEl(tagId: string, name: string, color?: string): HTML
  *   · 不带 `data-ref-to` —— 那是「点了一个指向 X 的露面」的判据，带上会被事件层
  *     抢先接走、直接导航到目标块，而这枚 chip 要做的是就地展开列表；
  *   · 不带 `data-tag-id` —— 那会让右键命中标签 chip 的菜单分支。
- * ⚠️ 住在 `.blk-tags` 里：`ALLOWED_ROW_CHILDREN` 与冒烟 T99 的镜像数组都不用动，
+ * ⚠️ 住在 `.blk-meta` 里：`ALLOWED_ROW_CHILDREN` 与冒烟 T99 的镜像数组都不用动，
  *    插入点也物理上进不去（正文读数只走 `.tx`）。
  */
 export const REF_BADGE_ATTR = 'refCountFor'
@@ -452,7 +452,7 @@ export const CONFLICT_BADGE_ATTR = 'conflictFor'
 /**
  * **冲突徽章**：这一块有并发改动没解决时，行尾常显的一枚记号。
  *
- * 为什么和引用数同槽（`.blk-tags`）而不是新开一格：它属于**名字那一行**，
+ * 为什么和引用数同槽（`.blk-meta`）而不是新开一格：它属于**名字那一行**，
  * 且必须排在身体之前——那条判据与引用数完全同形，槽已经满足，不需要第二种行形。
  *
  * 为什么**必须有图标**：槽里已经有一枚纯数字的引用数，两枚裸数字并排读不出谁是谁。

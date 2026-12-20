@@ -17,6 +17,7 @@
  */
 
 import { offsetIn } from './dom-text.ts'
+import { ROW_FLOW_CLASS } from './row-dom.ts'
 
 /** 一个块正文里的命中区间：plain 偏移（文本段按字符数，原子占 1 格） */
 export interface PlainSpan {
@@ -119,8 +120,8 @@ function pointAt(segments: readonly Segment[], off: number): { node: Text; offse
  */
 function txById(host: HTMLElement): Map<string, HTMLElement> {
   const out = new Map<string, HTMLElement>()
-  for (const tx of host.querySelectorAll<HTMLElement>('.blk[data-block-id] > .tx')) {
-    const id = tx.parentElement?.dataset?.['blockId']
+  for (const tx of host.querySelectorAll<HTMLElement>(`.blk[data-block-id] > .${ROW_FLOW_CLASS} > .tx`)) {
+    const id = tx.closest<HTMLElement>('.blk')?.dataset?.['blockId']
     // 同一个块在这一屏只认第一行：镜像/多处露面时后一份是同一段文字的第二次投影
     if (id && !out.has(id)) out.set(id, tx)
   }

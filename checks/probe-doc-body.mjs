@@ -57,7 +57,7 @@ const measure = () =>
       const row = document.querySelector(`.blk[data-block-id="${id}"]`)
       if (!row) return { missing: true }
       const marker = row.querySelector('.marker')
-      const tx = row.querySelector(':scope > .tx')
+      const tx = row.querySelector(':scope > .blk-flow > .tx')
       const host = hostSel ? row.querySelector(hostSel) : null
       const cs = getComputedStyle(row)
       const r = (el) => (el ? el.getBoundingClientRect() : null)

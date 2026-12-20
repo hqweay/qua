@@ -1007,24 +1007,22 @@ button.queryview-chip:hover {
   transition: border-color var(--ui-dur-1) var(--ui-ease-out), box-shadow var(--ui-dur-1) var(--ui-ease-out);
 }
 /*
- * **卡片的分类在卡头**：块标签是这一块的身份，不是正文行的一截。
- *
- * 行尾那一格（`.blk-tags`）只占第一行的高度，却按列吃掉每一行的宽度
- * （实测 232 宽的卡：51px 标签 ＋ 两侧 gap ＝ 59px，文本只剩 101）。
- * 卡头只在根块有标签时出现，并且住在身体**外面**（进编辑替换身体时它不消失）；
- * 根行的标签槽由下面那条收起，子行的标签仍留在自己的行里（那是内容上下文）。
+ * **卡片的分类在卡头**：块标签是这一块的身份；窄卡正文每行很短，
+ * 标签跟在正文末尾会挤占最后一行、折行换节奏。卡头只在根块有标签时出现，
+ * 并且住在身体**外面**（进编辑替换身体时它不消失）；根行的标签槽由下面那条收起，
+ * 子行的标签仍留在自己的行里（那是内容上下文）。
  */
 .vcard-tags {
   display: flex;
   padding: var(--ui-gap-4) calc(var(--ui-gap-4) + 2.5rem) 0 var(--ui-gap-3);
 }
 .vcard-tags .blk-tags {
-  /* 行尾槽的口径（右对齐、限 40% 宽）在这里不成立：卡头是一整行 */
+  /* 行级槽的口径（右对齐、限 40% 宽）在这里不成立：卡头是一整行 */
   max-width: 100%;
   margin-inline-start: 0;
   justify-content: flex-start;
 }
-.vcard-body .blk[data-depth='0'] > .blk-tags {
+.vcard-body .blk[data-depth='0'] > .blk-flow > .blk-tags {
   display: none;
 }
 /* 卡角：**一个槽位，两件独立的件**。手柄是手势（静置可见、hover 满亮），选择框是状态
@@ -1574,7 +1572,7 @@ button.queryview-chip:hover {
   box-shadow: none;
   font-weight: var(--ui-fw-medium);
 }
-/* 节点卡头标签：与卡片同一形状（全宽一行，不挤正文列）；根行的行尾标签槽让位给它 */
+/* 节点卡头标签：与卡片同一形状（全宽一行，不挤正文列）；根行的标签槽让位给它 */
 .vm-node-tags {
   display: flex;
   padding: var(--ui-gap-2) var(--ui-gap-3) 0;
@@ -1598,8 +1596,8 @@ button.queryview-chip:hover {
   column-gap: var(--ui-gap-2);
   --ui-blk-gutter: var(--vm-node-gutter);
 }
-/* 根行的标签在卡头（`.vm-node-tags`）；子树里的子行仍留在各自行尾 */
-.vm-node-body .blk[data-depth='0'] > .blk-tags {
+/* 根行的标签在卡头（`.vm-node-tags`）；子树里的子行仍留在各自正文末尾 */
+.vm-node-body .blk[data-depth='0'] > .blk-flow > .blk-tags {
   display: none;
 }
 .vm-node-body .blk-view-body {

@@ -470,7 +470,7 @@ const pinRootText = (page, side, blockId) =>
   page.evaluate(
     ({ side, id }) =>
       document.querySelector(
-        `#dock-${side} .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .tx`,
+        `#dock-${side} .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .blk-flow > .tx`,
       )?.textContent ?? '',
     { side, id: blockId },
   )
@@ -520,7 +520,7 @@ await check('T1 冷启动不抢光标；点块才聚焦；管理档跟着「这�
   assert(cold.manageRows === 0, `日记流（多根）没有单一主体 ⇒ 行下不出管理档：${JSON.stringify(cold)}`)
 
   // 真点一下那一行：光标进编辑器（**不是**换当前对象）
-  await page.locator(`.blk[data-block-id="${cold.id}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${cold.id}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(120)
   const clicked = await page.evaluate(() => {
     const editor = document.getElementById('editor')
@@ -615,12 +615,12 @@ await check('T1b 管理档跟「当前对象」走：聚焦换主体、光标移
   assert(onPage.rows === 1, `页自己的那条属性画在页根行下：${JSON.stringify(onPage)}`)
 
   // ① 光标在页里的某块上动来动去 ⇒ 主体不变（这是本口径最要紧的一条）
-  await page.locator(`.blk[data-block-id="${a}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${a}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(120)
   const atA = await state()
   assert(atA.forId === pageId, `光标点进块 A，管理档仍挂在页根行下（不是 A）：${JSON.stringify(atA)}`)
 
-  await page.locator(`.blk[data-block-id="${b}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${b}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(120)
   const atB = await state()
   assert(atB.forId === pageId, `光标换到块 B，管理档依然不变：${JSON.stringify(atB)}`)
@@ -640,10 +640,10 @@ await check('T1b 管理档跟「当前对象」走：聚焦换主体、光标移
         rows: [...(host?.querySelectorAll('.prop-row[data-prop-id]') ?? [])].map((x) => x.dataset.propId ?? ''),
       }
     })
-  await page.locator(`.blk[data-block-id="${a}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${a}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(120)
   const geoA = await geometry()
-  await page.locator(`.blk[data-block-id="${b}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${b}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(120)
   const geoB = await geometry()
   assert(
@@ -798,7 +798,7 @@ await check('T1b 管理档跟「当前对象」走：聚焦换主体、光标移
   // 要盯着一块常驻看是侧槽窗口的家，不归抽屉。唯一的例外是原入口（下面单独钉）。
   await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), b)
   await page.waitForSelector('.props-drawer')
-  await page.locator(`.blk[data-block-id="${b}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${b}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(150)
   assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '点正文关抽屉（抽屉外任意一处）')
   // 原入口 toggle（真鼠标）：点页根行的属性按钮开抽屉、再点一次收起。
@@ -1628,10 +1628,10 @@ await check('T547b 第二行左侧路径面包屑跟随光标：祖先可点、�
 
   const root = await page.evaluate(() => ({
     activeId: window.__qua.snapshot().activeId,
-    title: document.querySelector('#editor .blk[data-depth="0"] > .tx')?.textContent?.trim() ?? '',
+    title: document.querySelector('#editor .blk[data-depth="0"] > .blk-flow > .tx')?.textContent?.trim() ?? '',
     children: [...document.querySelectorAll('#editor .blk[data-depth="1"]')].slice(0, 2).map((el) => ({
       id: el.dataset.blockId ?? '',
-      text: el.querySelector(':scope > .tx')?.textContent?.trim() ?? '',
+      text: el.querySelector(':scope > .blk-flow > .tx')?.textContent?.trim() ?? '',
     })),
   }))
   assert(root.activeId && root.title && root.children.length === 2, `前置：页根与两个子块应在场：${JSON.stringify(root)}`)
@@ -3907,7 +3907,7 @@ await check(
     const rowSel = `#editor .blk[data-block-id="${id}"]`
     const initial = await page.evaluate(({ sel, leafId }) => {
       const row = document.querySelector(sel)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       const body = row?.querySelector(':scope > .blk-asset-body')
       const prev = document.querySelector(`#editor .blk[data-block-id="${leafId}"]`)
       const left = row?.querySelector(':scope > .left')
@@ -3942,7 +3942,7 @@ await check(
     await page.waitForTimeout(180)
     const editing = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       const body = row?.querySelector(':scope > .blk-asset-body')
       const acts = row?.querySelector(':scope > .blk-acts')
       const s = document.getSelection()
@@ -3979,7 +3979,7 @@ await check(
     await page.waitForTimeout(200)
     const authored = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       return { hidden: row?.dataset.nameHidden === '1', txDisplay: tx ? getComputedStyle(tx).display : '', text: tx?.textContent ?? '' }
     }, rowSel)
     assert(!authored.hidden && authored.txDisplay !== 'none', `写完说明失焦后应常显：${JSON.stringify(authored)}`)
@@ -3995,7 +3995,7 @@ await check(
     await page.waitForTimeout(200)
     const cleared = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       const acts = row?.querySelector(':scope > .blk-acts')
       return {
         hidden: row?.dataset.nameHidden === '1',
@@ -4011,7 +4011,7 @@ await check(
     await page.waitForTimeout(150)
     const folded = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       return { folded: row?.dataset.bodyCollapsed === '1', txDisplay: tx ? getComputedStyle(tx).display : '', ph: tx?.dataset.ph ?? '' }
     }, rowSel)
     assert(folded.folded && folded.txDisplay !== 'none', `收起态名字行应是唯一的脸：${JSON.stringify(folded)}`)
@@ -4023,7 +4023,7 @@ await check(
     await page.waitForTimeout(150)
     const back = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       return { hidden: row?.dataset.nameHidden === '1', txDisplay: tx ? getComputedStyle(tx).display : '' }
     }, rowSel)
     assert(back.hidden && back.txDisplay === 'none', `展开后名字行应重新藏起：${JSON.stringify(back)}`)
@@ -4035,7 +4035,7 @@ await check(
     await page.waitForTimeout(220)
     const nav = await page.evaluate((imgId) => {
       const row = document.querySelector(`#editor .blk[data-block-id="${imgId}"]`)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       return {
         caret: window.__qua.__editor.sel?.aBlock ?? '',
         txDisplay: tx ? getComputedStyle(tx).display : '',
@@ -4081,7 +4081,7 @@ await check(
     await page.waitForTimeout(300)
     const code = await page.evaluate((id) => {
       const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       const lang = row?.querySelector(':scope > .blk-code-lang')
       const host = row?.querySelector(':scope > .blk-code-host')
       const acts = row?.querySelector(':scope > .blk-acts')
@@ -4107,7 +4107,7 @@ await check(
     await page.waitForTimeout(350)
     const query = await page.evaluate((id) => {
       const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       const body = row?.querySelector(':scope > .blk-view-body')
       const acts = row?.querySelector(':scope > .blk-acts')
       return {
@@ -4129,7 +4129,7 @@ await check(
       const row = document.querySelector(`#editor .blk[data-block-id="${qid}"]`)
       const body = row?.querySelector(':scope > .blk-view-body')
       const acts = row?.querySelector(':scope > .blk-acts')
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       const br = body?.getBoundingClientRect()
       const ar = acts?.getBoundingClientRect()
       const sel = document.getSelection()
@@ -4160,7 +4160,7 @@ await check('T6e 书块（PDF/EPUB）不套图片的动作：行尾有折叠、�
     const card = document.querySelector('#editor .asset-book')
     const row = card?.closest('.blk[data-block-id]')
     if (!row) return null
-    const tx = row.querySelector(':scope > .tx')
+    const tx = row.querySelector(':scope > .blk-flow > .tx')
     const acts = row.querySelector(':scope > .blk-acts')
     return {
       id: row.dataset.blockId,
@@ -4190,7 +4190,7 @@ await check('T6e 书块（PDF/EPUB）不套图片的动作：行尾有折叠、�
   await page.waitForTimeout(300)
   const emptyBook = await page.evaluate((id) => {
     const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
-    const tx = row?.querySelector(':scope > .tx')
+    const tx = row?.querySelector(':scope > .blk-flow > .tx')
     return {
       hidden: row?.dataset.nameHidden === '1',
       txDisplay: tx ? getComputedStyle(tx).display : '',
@@ -4251,7 +4251,7 @@ await check('T6f 加入 EPUB 自动写书名到行（读 OPF，不靠文件名�
       const b = stack.shift()
       if (!seen.has(b.id) && b.props?._type === 'core/asset') {
         const row = document.querySelector(`#editor .blk[data-block-id="${b.id}"]`)
-        const tx = row?.querySelector(':scope > .tx')
+        const tx = row?.querySelector(':scope > .blk-flow > .tx')
         return {
           id: b.id,
           text: (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
@@ -7483,7 +7483,7 @@ await check('T238 查询块标题的行内编辑与普通块同档：划选加�
     })
 
   /* ── 正文行：划选 ⇒ 气泡 ⇒ 加粗落进内容 ── */
-  const bodyRow = `#editor .blk[data-block-id="${fx.qid}"]:not([data-embed]) > .tx`
+  const bodyRow = `#editor .blk[data-block-id="${fx.qid}"]:not([data-embed]) > .blk-flow > .tx`
   await dblclickRow(bodyRow)
   const bar1 = await page.evaluate(() => ({
     open: Boolean(document.querySelector('body > .selbar')),
@@ -7589,7 +7589,7 @@ await check('T238 查询块标题的行内编辑与普通块同档：划选加�
   await page.waitForTimeout(300)
   const titleHtml = await page.evaluate(() => document.querySelector('.blk[data-embed="1"] .embed-title-row .tx')?.innerHTML ?? '')
   const bodyHtml = await page.evaluate((id) => {
-    const tx = [...document.querySelectorAll(`.blk[data-block-id="${id}"] > .tx`)].find((el) => !el.closest('.blk-embed-body'))
+    const tx = [...document.querySelectorAll(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)].find((el) => !el.closest('.blk-embed-body'))
     return tx?.innerHTML ?? ''
   }, fx.qid)
   assert(titleHtml.includes('mk-bold') && bodyHtml.includes('mk-bold'), `抬头加粗后，正文行与抬头两处同时变（一份正文，不是两份名字）：${JSON.stringify({ titleHtml, bodyHtml })}`)
@@ -7810,7 +7810,7 @@ await check('T39 显示名 = 主别名：改正文＝改描述；别名编辑器
   return `「${before}」→ 改描述不改名 → 别名编辑器设主名后「${propagated}」→ 同视图当场「${liveLabel}」→ 删除后 dangling，兜底名「${dead.label}」`
 })
 
-await check('T40 标签＝块级归属：写进块上、渲染成行尾 chip、成员可见', async () => {
+await check('T40 标签＝块级归属：写进块上、渲染成正文末尾 chip、成员可见', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
@@ -7841,13 +7841,17 @@ await check('T40 标签＝块级归属：写进块上、渲染成行尾 chip、�
   assert(it.tag.text === '回归标签', `标签名字就是它的正文，且不带 #：${JSON.stringify(it.tag)}`)
   assert(!it.text.includes('#回归标签'), `标签归属不占正文（投影不含 #名）：${JSON.stringify(it.text)}`)
 
-  // ② 呈现：标签槽里一枚「名」chip（位置即归属，不再带 #），**槽在正文槽之外**，且 chip 不参与读数
+  // ② 呈现：标签槽里一枚「名」chip（位置即归属，不再带 #）；槽与正文同住 .blk-flow，仍在正文槽之外
   const shown = await page.evaluate(
     ({ blockId, tagId }) => {
-      const chip = document.querySelector(`.blk[data-block-id="${blockId}"] .blk-tags .tag-chip[data-tag-id="${tagId}"]`)
+      const row = document.querySelector(`.blk[data-block-id="${blockId}"]`)
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
+      const tags = row?.querySelector(':scope > .blk-flow > .blk-tags')
+      const chip = tags?.querySelector(`.tag-chip[data-tag-id="${tagId}"]`)
       return {
         chip: chip?.textContent ?? '',
         inTx: Boolean(chip?.closest('.tx')),
+        inFlow: Boolean(tx && tags && (tx.compareDocumentPosition(tags) & Node.DOCUMENT_POSITION_FOLLOWING)),
         read: window.__qua.__editor.readRunsOf(blockId).filter((r) => r.t === 'text').map((r) => r.v).join(''),
       }
     },
@@ -7855,7 +7859,52 @@ await check('T40 标签＝块级归属：写进块上、渲染成行尾 chip、�
   )
   assert(shown.chip === '回归标签', `标签应只显示名字（位置即归属；行内提及才带 #）：${JSON.stringify(shown)}`)
   assert(!shown.inTx, `chip 应住在标签槽（.blk-tags）里，不该在正文槽里：${JSON.stringify(shown)}`)
+  assert(shown.inFlow, `标签槽应紧跟正文槽排在同一个 .blk-flow 里：${JSON.stringify(shown)}`)
   assert(shown.read === it.text, `chip 不属于正文：读数应仍是原正文 —— ${JSON.stringify(shown)}`)
+
+  // ②b 光标物理上进不了标签之后：点正文流右侧空白再打字 ⇒ 字进正文末尾、标签仍在字后
+  const rowLoc = page.locator(`.blk[data-block-id="${it.blockId}"]`)
+  await rowLoc.scrollIntoViewIfNeeded()
+  const flowBox = await rowLoc.locator(':scope > .blk-flow').boundingBox()
+  assert(flowBox, '前置：正文流容器的行盒量得到')
+  await page.mouse.click(flowBox.x + flowBox.width - 4, flowBox.y + flowBox.height / 2)
+  await page.waitForTimeout(120)
+  const caretSide = await page.evaluate(
+    (id) => {
+      const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
+      const s = document.getSelection()
+      return { inTx: Boolean(s?.anchorNode && tx?.contains(s.anchorNode)) }
+    },
+    it.blockId,
+  )
+  assert(caretSide.inTx, `点标签右侧空白应把光标落回正文槽（站不到标签后面）：${JSON.stringify(caretSide)}`)
+  await page.keyboard.type('尾')
+  await page.waitForTimeout(100)
+  await page.keyboard.press('End')
+  await page.keyboard.type('末')
+  await page.waitForTimeout(180)
+  const afterTagTyping = await page.evaluate(
+    (id) => {
+      const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const flow = row?.querySelector(':scope > .blk-flow')
+      const tx = flow?.querySelector(':scope > .tx')
+      const tags = flow?.querySelector(':scope > .blk-tags')
+      return {
+        model: window.__qua.blocks().find((x) => x.id === id)?.text ?? '',
+        dom: tx?.textContent ?? '',
+        order: Boolean(tx && tags && (tx.compareDocumentPosition(tags) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        stray: [...(flow?.childNodes ?? [])].filter((n) => n.nodeType === 3 && (n.data ?? '').trim() !== '').length,
+      }
+    },
+    it.blockId,
+  )
+  assert(afterTagTyping.order, `打字后标签仍在正文槽之后：${JSON.stringify(afterTagTyping)}`)
+  assert(afterTagTyping.stray === 0, `标签之后不该出现游离文本：${JSON.stringify(afterTagTyping)}`)
+  assert(
+    afterTagTyping.model.endsWith('尾末') && afterTagTyping.dom.endsWith('尾末'),
+    `点标签后空白 / End 后打字都应落进正文末尾（标签之前）：${JSON.stringify(afterTagTyping)}`,
+  )
 
   // ③ **打标签 ⇒ 成员里出现这个块**（成员从块上的归属派生）
   const members = await page.evaluate((tagId) => window.__qua.tagMembers(tagId), it.tag.id)
@@ -10661,7 +10710,7 @@ await check('T42 冷启动后在反链 footer 编辑，不会把正文重载成�
    * 点 `.tx` 的左侧文字区：这一行末尾就是刚插入的原子，点正中会命中原子（＝打开引用），
    * 这里要的是「在 footer 里改文字」。
    */
-  await page.locator(`#editor .mount .mount-editor .blk[data-block-id="${ids.src}"] > .tx`).first().click({ position: { x: 6, y: 6 } })
+  await page.locator(`#editor .mount .mount-editor .blk[data-block-id="${ids.src}"] > .blk-flow > .tx`).first().click({ position: { x: 6, y: 6 } })
   await page.keyboard.press('End')
   await page.keyboard.type('Y')
   await page.waitForTimeout(150)
@@ -10670,7 +10719,7 @@ await check('T42 冷启动后在反链 footer 编辑，不会把正文重载成�
     rows: document.querySelectorAll('#editor .blk').length,
     texts: window.__qua.text(),
     firstId: document.querySelector('#editor .blk')?.dataset.blockId ?? '',
-    footer: document.querySelector(`#editor .mount .mount-editor .blk[data-block-id="${id}"] > .tx`)?.textContent ?? '',
+    footer: document.querySelector(`#editor .mount .mount-editor .blk[data-block-id="${id}"] > .blk-flow > .tx`)?.textContent ?? '',
   }), ids.src)
   assert(after.rows > 0, `footer 编辑后正文被清空了：${before.rows} 行 → ${after.rows} 行`)
   // 点击 footer 会把 #scroll 带到底部，日记流可能追加更早的天 ⇒ 只许变多，不许变少
@@ -10701,7 +10750,7 @@ await check('T43 任务状态是普通 select：点图标开取值菜单、⌘�
       ({ id, pid }) => {
         const row = document.querySelector(`#editor > .sec > .blk[data-block-id="${id}"]`)
         const mark = row?.querySelector(`:scope > .left > .prop-mark[data-prop-id="${pid}"]`)
-        const tx = row?.querySelector(':scope > .tx')
+        const tx = row?.querySelector(':scope > .blk-flow > .tx')
         return {
           mark: Boolean(mark),
           icon: mark?.getAttribute('data-icon') ?? '',
@@ -11019,8 +11068,8 @@ await check('T19 zoom in：进子树、面包屑可退回、顶层时面包屑�
       return el ? parseFloat(getComputedStyle(el).fontSize) : 0
     }
     return {
-      head: fs('#editor .blk[data-depth="0"][data-role~="journal"] > .tx'),
-      child: fs('#editor .blk[data-depth="1"] > .tx'),
+      head: fs('#editor .blk[data-depth="0"][data-role~="journal"] > .blk-flow > .tx'),
+      child: fs('#editor .blk[data-depth="1"] > .blk-flow > .tx'),
     }
   })
   assert(journalFonts.head > journalFonts.child, `日记日期行应比子块大一档：${JSON.stringify(journalFonts)}`)
@@ -11063,8 +11112,8 @@ await check('T19 zoom in：进子树、面包屑可退回、顶层时面包屑�
    */
   const fontsBefore = await page.evaluate((id) => {
     const fs = (el) => (el ? parseFloat(getComputedStyle(el).fontSize) : 0)
-    const target = document.querySelector(`#editor .blk[data-block-id="${id}"] > .tx`)
-    const pageRoot = document.querySelector('#editor .blk[data-depth="0"] > .tx')
+    const target = document.querySelector(`#editor .blk[data-block-id="${id}"] > .blk-flow > .tx`)
+    const pageRoot = document.querySelector('#editor .blk[data-depth="0"] > .blk-flow > .tx')
     return { target: fs(target), page: fs(pageRoot) }
   }, target.id)
   assert(fontsBefore.page === fontsBefore.target, `页根应与子块同字号（页名靠字重）：${JSON.stringify(fontsBefore)}`)
@@ -11073,7 +11122,7 @@ await check('T19 zoom in：进子树、面包屑可退回、顶层时面包屑�
   const zoomed = await st()
   const fontsAfter = await page.evaluate((id) => {
     const el = document.querySelector(`#editor .blk[data-block-id="${id}"][data-depth="0"]`)
-    const tx = el?.querySelector(':scope > .tx')
+    const tx = el?.querySelector(':scope > .blk-flow > .tx')
     return tx ? { fs: parseFloat(getComputedStyle(tx).fontSize), role: el.dataset.role ?? '' } : null
   }, target.id)
   assert(fontsAfter, `聚焦后目标块应在第一行：${target.id}`)
@@ -11588,14 +11637,14 @@ await check('T46 从正文块标拖进左槽 ⇒ 钉住并渲染；在槽里编�
   assert(afterDrag.rows.left.includes(id), `左槽应渲染该块：${JSON.stringify(afterDrag.rows.left)}`)
 
   // 在槽里（它的第一个实例）打字 ⇒ 正文同一个块（同一 store 对象）应同步
-  const sel = `#dock-left .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .tx`
+  const sel = `#dock-left .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .blk-flow > .tx`
   await page.locator(sel).click()
   await page.keyboard.press('End')
   await page.keyboard.type('槽内附加')
   await page.waitForTimeout(200)
   const fromSlot = await page.evaluate((id) => ({
     main: window.__qua.blocks().find((b) => b.id === id)?.text ?? '',
-    dom: document.querySelector(`#editor .blk[data-block-id="${id}"] > .tx`)?.textContent ?? '',
+    dom: document.querySelector(`#editor .blk[data-block-id="${id}"] > .blk-flow > .tx`)?.textContent ?? '',
   }), id)
   const pinText = await pinRootText(page, 'left', id)
   assert(fromSlot.main.includes('槽内附加'), `槽内编辑应写进共享 store：${JSON.stringify(fromSlot.main)}`)
@@ -11758,7 +11807,7 @@ await check('T47 槽内连续输入不被整槽重画打断；⌘Z 在槽里回�
   assert((drag?.marks ?? 0) > 0 || drag?.endMark, '拖进左槽应画落点线')
   await page.waitForTimeout(140)
 
-  const sel = `#dock-left .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .tx`
+  const sel = `#dock-left .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .blk-flow > .tx`
   await page.locator(sel).click()
   await page.keyboard.press('End')
   // 逐键输入：若每键都整槽重画，光标会被重置，最终文本不会是一段连续的串
@@ -15137,7 +15186,7 @@ await check(
           tx.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
           return 'ok'
         },
-        { sel: `.blk[data-block-id="${target.id}"] > .tx`, text, offset, len: len ?? null },
+        { sel: `.blk[data-block-id="${target.id}"] > .blk-flow > .tx`, text, offset, len: len ?? null },
       )
 
     await page.evaluate((t) => window.__qua.__editor.clip.pasteAt(t.id, 0, '你好世界'), target)
@@ -15455,7 +15504,7 @@ await check('T91b 属性定义行：块标是属性图标（滑杆）、正文�
   const before = await page.evaluate(() => {
     const row = (id) => document.querySelector(`#editor .blk[data-block-id="${id}"]`)
     const def = row('prop-def-row')
-    const tx = def.querySelector(':scope > .tx')
+    const tx = def.querySelector(':scope > .blk-flow > .tx')
     const marker = def.querySelector(':scope > .left .marker')
     const r = tx.getBoundingClientRect()
     return {
@@ -15925,7 +15974,7 @@ await check(
     const shape = () =>
       page.evaluate((i) => {
         const el = document.querySelector(`.blk[data-block-id="${i}"]`)
-        const tx = el?.querySelector(':scope > .tx')
+        const tx = el?.querySelector(':scope > .blk-flow > .tx')
         return {
           left: Boolean(el?.querySelector(':scope > .left')),
           tx: Boolean(tx),
@@ -15966,7 +16015,7 @@ await check(
 )
 
 await check(
-  'T95 槽内钉住行的 DOM 契约：行里有 .sec 包裹，正文在 .sec > .blk > .tx（选择器别按直接子元素写）',
+  'T95 槽内钉住行的 DOM 契约：行里有 .sec 包裹，正文在 .sec > .blk > .blk-flow > .tx（选择器别按直接子元素写）',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -15991,11 +16040,11 @@ await check(
         host: Boolean(host),
         // 契约：正文行在 host 的后代里（不是直接子元素），并且 `.tx` 在那一行里
         blkAnywhere: Boolean(host?.querySelector('.blk[data-depth="0"]')),
-        txAnywhere: Boolean(host?.querySelector('.blk[data-depth="0"] > .tx')),
+        txAnywhere: Boolean(host?.querySelector('.blk[data-depth="0"] > .blk-flow > .tx')),
         // 反证：按**直接子元素**写会等不到（这就是当初那条选择器挂掉的原因）
         blkDirectChild: Boolean(host?.querySelector(':scope > .blk')),
         secWrapped: Boolean(host?.querySelector(':scope > .sec')),
-        text: host?.querySelector('.blk[data-depth="0"] > .tx')?.textContent ?? '',
+        text: host?.querySelector('.blk[data-depth="0"] > .blk-flow > .tx')?.textContent ?? '',
       }
     }, id)
     assert(shape.row && shape.host, `钉住行与编辑器宿主都该在：${JSON.stringify(shape)}`)
@@ -16158,7 +16207,7 @@ await check(
             id: b.dataset.blockId?.slice(0, 6) ?? '?',
             text: [...b.childNodes].filter((n) => n.nodeType === 3 && (n.data ?? '').trim() !== '').map((n) => n.data),
             extra: [...b.childNodes]
-              .filter((n) => n.nodeType === 1 && !['blk-alias', 'rails', 'rail-self', 'left', 'tx', 'blk-kind', 'blk-tags', 'blk-code-lang', 'blk-insert'].includes(n.classList[0] ?? ''))
+              .filter((n) => n.nodeType === 1 && !['blk-alias', 'rails', 'rail-self', 'left', 'blk-flow', 'tx', 'blk-kind', 'blk-tags', 'blk-meta', 'blk-code-lang', 'blk-insert'].includes(n.classList[0] ?? ''))
               .map((n) => n.nodeName),
           }))
           .filter((o) => o.text.length > 0 || o.extra.length > 0),
@@ -16188,7 +16237,7 @@ await check(
     const points = await page.evaluate(() => {
       const row = document.querySelector('#editor .blk[data-role~="journal"]')
       const marker = row.querySelector('.marker').getBoundingClientRect()
-      const tx = row.querySelector(':scope > .tx').getBoundingClientRect()
+      const tx = row.querySelector(':scope > .blk-flow > .tx').getBoundingClientRect()
       return {
         notch: { x: Math.round(marker.left + 1), y: Math.round(marker.bottom - 2) },
         gap: { x: Math.round(tx.left - 4), y: Math.round(tx.top + tx.height / 2) },
@@ -18294,7 +18343,7 @@ await check('T120 卡片拖拽：槽内排序、跨槽移动、一个块只留�
   await dragCard(page, { from: 'right', to: 'left', id: ids.b, before: 'belongs' })
   const backLeft = await page.evaluate((id) => ({
     cards: window.__qua.snapshot().dock.left.cards,
-    text: document.querySelector(`#dock-left .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .tx`)?.textContent ?? '',
+    text: document.querySelector(`#dock-left .dock-card[data-window="1"][data-card-id="${id}"] .dock-window-editor .blk[data-depth="0"] > .blk-flow > .tx`)?.textContent ?? '',
   }), ids.b)
   assert(backLeft.cards.includes(ids.b), `拖回左槽应成功：${JSON.stringify(backLeft.cards)}`)
   assert(backLeft.text.length > 0, `拖回后窗口正文应可读：${JSON.stringify(backLeft)}`)
@@ -18360,7 +18409,7 @@ await check('T121 块窗口 body 的挂载区引用栏与正文同一种东西�
    * **窗口 body 里直接编辑**（不是点开某个页面）：点这一行的文本、在行尾敲一个字。
    */
   const src = rows[0]
-  const rowTx = `${card} .blk[data-block-id="${src.id}"] > .tx`
+  const rowTx = `${card} .blk[data-block-id="${src.id}"] > .blk-flow > .tx`
   await page.locator(rowTx).click({ position: { x: 12, y: 10 } })
   await page.keyboard.press('End')
   await page.keyboard.type('W')
@@ -18830,7 +18879,7 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
  *   · 属性区的标签名左键 ⇒ 同样打开；点 `×` **只摘标签、不导航**；
  *   · 点 chip 前后正文读数不变（chip 仍是 0 格装饰）。
  */
-await check('T126 行尾 chip / 属性区标签名点名字 ⇒ 打开标签块；Shift ⇒ 右槽；`×` 只摘不导航', async () => {
+await check('T126 块标签 chip / 属性区标签名点名字 ⇒ 打开标签块；Shift ⇒ 右槽；`×` 只摘不导航', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -19062,16 +19111,14 @@ await check('T350 块标签字段三角在左侧、token 内无额外 gap；开�
 })
 
 /**
- * T126b｜**标签固定在行尾、最多画两枚 ＋ 计数**（位置不随枚数变，宽度有界）。
+ * T126b｜**标签在正文末尾 inline 流动、最多画两枚 ＋ 计数**。
  *
- * 旧形状：槽与正文并排、宽度随内容长（`max-width:40%`）——标签一多，正文列被压窄
- * （实测 753px 的行 4 枚把正文从 687 压到 386；900px 的行压到 168——不设上限的行尾就是这个形状）。
- * 新形状：>2 枚只画前 2 枚 ＋ 一枚 `+N`（点它列出被折叠的标签）——
- * 位置永远是行尾，正文只让出固定的两枚。
- * 判据是**正文宽度不随标签数增长** ＋ **chip 始终贴首行**，不是「槽画在哪儿」：
+ * 槽与 `.tx` 同处 `.blk-flow` 的行内流：标签紧跟文本末尾、随换行流动；>2 枚只画前 2 枚
+ * ＋ 一枚 `+N`（点它列出被折叠的标签）——投影少画不少报。
+ * 判据是**标签不占正文槽宽** ＋ **chip 与首行共中线**：
  * 换一种折叠写法（槽内换 grid／别的徽章类名）只要这两条成立就该绿。
  */
-await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签数增长', async () => {
+await check('T126b 标签在正文末尾最多两枚＋计数：不占正文列宽', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -19081,14 +19128,14 @@ await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签�
     const rows = [...document.querySelectorAll('#editor .blk')]
     return (
       rows.find((r) => {
-        const tx = r.querySelector(':scope > .tx')
+        const tx = r.querySelector(':scope > .blk-flow > .tx')
         const left = r.querySelector(':scope > .left')
         return (
           tx &&
           left &&
           left.getBoundingClientRect().width <= 21 &&
           (tx.textContent ?? '').trim().length >= 12 &&
-          !r.querySelector(':scope > .blk-tags')
+          !r.querySelector(':scope > .blk-flow > .blk-tags')
         )
       })?.dataset.blockId ?? ''
     )
@@ -19098,8 +19145,8 @@ await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签�
   const geom = () =>
     page.evaluate((id) => {
       const r = document.querySelector(`.blk[data-block-id="${id}"]`)
-      const tx = r?.querySelector(':scope > .tx')
-      const tags = r?.querySelector(':scope > .blk-tags')
+      const tx = r?.querySelector(':scope > .blk-flow > .tx')
+      const tags = r?.querySelector(':scope > .blk-flow > .blk-tags')
       const left = r?.querySelector(':scope > .left')
       const box = (el) => el?.getBoundingClientRect() ?? null
       const t = box(tx)
@@ -19125,7 +19172,7 @@ await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签�
   const add = (name) =>
     page.evaluate(({ id, name }) => window.__qua.__editor.addTag(id, name), { id: blockId, name })
 
-  // 1 枚：行尾、与首行共中线
+  // 1 枚：正文末尾、与首行共中线
   await add(names[0])
   await page.waitForTimeout(140)
   const one = await geom()
@@ -19186,7 +19233,7 @@ await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签�
       const targetRow = [...document.querySelectorAll('#editor .blk[data-block-id]')].find((r) => {
         if (r.dataset.blockId === hostId) return false
         const rect = r.getBoundingClientRect()
-        return rect.height > 0 && r.querySelector(':scope > .tx')
+        return rect.height > 0 && r.querySelector(':scope > .blk-flow > .tx')
       })
       if (!chip || !targetRow) return null
       const tagId = chip.dataset.tagId
@@ -19716,9 +19763,9 @@ await check('T135 挂载区与正文**同一套手势**：点引用跳、块标�
    * ⚠️ 先把行滚进视口中部再量落点：引用栏的栏身带镜头行，行可能正压在视口下缘，
    *    裸 mouse.click 打在视口外＝点了个空。与 T34 的滚动配方同一条教训。
    */
-  await page.locator(`${panel} > .tx`).first().evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await page.locator(`${panel} > .blk-flow > .tx`).first().evaluate((el) => el.scrollIntoView({ block: 'center' }))
   await page.waitForTimeout(150)
-  const rowBox = await page.locator(`${panel} > .tx`).first().boundingBox()
+  const rowBox = await page.locator(`${panel} > .blk-flow > .tx`).first().boundingBox()
   assert(rowBox, '前置：挂载区那一行应能量到尺寸')
   await page.mouse.click(rowBox.x + rowBox.width - 4, rowBox.y + rowBox.height / 2)
   // ⚠️ `#` 后面要跟一个字才成边（与正文同一个判据：光一个 `#` 不算触发完）
@@ -21909,11 +21956,11 @@ await check('T148 一源三视：挂载区里改字 ⇒ 正文与右槽窗口都
   const readThree = () =>
     page.evaluate((b) => {
       // #editor 里同名行有两份：正文那一份，与段尾槽里挂载区的那一份
-      const main = [...document.querySelectorAll(`#editor .blk[data-block-id="${b}"] > .tx`)].find((e) => !e.closest('.mount, .queryview'))?.textContent ?? ''
+      const main = [...document.querySelectorAll(`#editor .blk[data-block-id="${b}"] > .blk-flow > .tx`)].find((e) => !e.closest('.mount, .queryview'))?.textContent ?? ''
       return {
         main,
         mount: document.querySelector(`#editor .mount .mount-editor .blk[data-block-id="${b}"] .tx`)?.textContent ?? '',
-        dock: document.querySelector(`#dock-right .dock-card[data-window="1"][data-card-id="${b}"] .dock-window-editor .blk[data-depth="0"] > .tx`)?.textContent ?? '',
+        dock: document.querySelector(`#dock-right .dock-card[data-window="1"][data-card-id="${b}"] .dock-window-editor .blk[data-depth="0"] > .blk-flow > .tx`)?.textContent ?? '',
       }
     }, ids.b)
 
@@ -21979,7 +22026,7 @@ await check('T149 覆盖层：关掉之后按键仍落在编辑器；浮层开�
 
   /** 真点进正文（合成事件拿不到真实焦点，这条必须用真鼠标） */
   const caret = await page.evaluate(() => {
-    const tx = [...document.querySelectorAll('#editor .blk > .tx')].find((el) => el.getBoundingClientRect().width > 0)
+    const tx = [...document.querySelectorAll('#editor .blk > .blk-flow > .tx')].find((el) => el.getBoundingClientRect().width > 0)
     const r = tx.getBoundingClientRect()
     return { x: r.left + 20, y: r.top + r.height / 2 }
   })
@@ -24083,7 +24130,7 @@ await check('T403 行外/行内左空白：按下即落光标，拖出距离成�
   const geom = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
       .filter((el) => {
-        const tx = el.querySelector(':scope > .tx')
+        const tx = el.querySelector(':scope > .blk-flow > .tx')
         return tx && tx.getBoundingClientRect().height > 0 && tx.textContent.trim()
       })
       .slice(0, 3)
@@ -24221,7 +24268,7 @@ await check('T405 无子内容的属性定义块聚焦：标题与左侧空白�
   const geom = await page.evaluate(() => {
     const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
     const row = document.querySelector('#editor .blk[data-block-id]')
-    const tx = row?.querySelector(':scope > .tx')
+    const tx = row?.querySelector(':scope > .blk-flow > .tx')
     if (!scroll || !row || !tx) return null
     const tr = tx.getBoundingClientRect()
     return {
@@ -24282,7 +24329,7 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   const geom = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
       .filter((el) => {
-        const tx = el.querySelector(':scope > .tx')
+        const tx = el.querySelector(':scope > .blk-flow > .tx')
         return tx && tx.getBoundingClientRect().height > 0 && tx.textContent.trim()
       })
       .slice(0, 3)
@@ -24292,7 +24339,7 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
       const r = rows[i].getBoundingClientRect()
       return (r.top + r.bottom) / 2
     }
-    const tx = rows[1].querySelector(':scope > .tx').getBoundingClientRect()
+    const tx = rows[1].querySelector(':scope > .blk-flow > .tx').getBoundingClientRect()
     return {
       second: rows[1].dataset.blockId,
       outerX: scroll.left + 8,
@@ -24398,7 +24445,7 @@ await check('T413 折叠把光标所在行藏起来：光标回收进可见可�
     const day = rows.find((el) => el.dataset.role === 'journal')
     const self = day?.querySelector(':scope > .rail-self')
     const r = self?.getBoundingClientRect()
-    const deep = rows.find((el) => Number(el.dataset.depth) === 2 && el.querySelector(':scope > .tx')?.textContent?.trim())
+    const deep = rows.find((el) => Number(el.dataset.depth) === 2 && el.querySelector(':scope > .blk-flow > .tx')?.textContent?.trim())
     return day && r && deep ? { x: r.left + r.width / 2, y: r.top + r.height - 10, deepId: deep.dataset.blockId, ids: rows.filter((el) => Number(el.dataset.depth) >= 1).map((el) => el.dataset.blockId) } : null
   })
   assert(geom, '前置：需要日记行最外层线与一行深 2 的内容块')
@@ -24482,7 +24529,7 @@ await check('T406 拖选越过末行下方：选区夹在末行，不缩回起�
     const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
     if (!scroll || rows.length < 2) return null
     const rFirst = rows[0].getBoundingClientRect()
-    const txLast = rows[rows.length - 1].querySelector(':scope > .tx')?.getBoundingClientRect()
+    const txLast = rows[rows.length - 1].querySelector(':scope > .blk-flow > .tx')?.getBoundingClientRect()
     const rLast = rows[rows.length - 1].getBoundingClientRect()
     if (!txLast) return null
     return {
@@ -28723,7 +28770,7 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
    */
   const cardChips = await page.evaluate(() => {
     const header = document.querySelector('.vcard .vcard-tags')
-    const rootTags = document.querySelector('.vcard .vcard-body .blk[data-depth="0"] > .blk-tags')
+    const rootTags = document.querySelector('.vcard .vcard-body .blk[data-depth="0"] > .blk-flow > .blk-tags')
     const chips = [...(header?.querySelectorAll('.tag-chip') ?? [])]
     return {
       header: Boolean(header),
@@ -28771,14 +28818,14 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
       border: cs.borderTopWidth,
       shadow: cs.boxShadow,
       row: Boolean(el.querySelector('.block-rows > .blk[data-block-id]')),
-      tx: Boolean(el.querySelector('.blk[data-block-id] > .tx')),
+      tx: Boolean(el.querySelector('.blk[data-block-id] > .blk-flow > .tx')),
     }
   })
   assert(
     cardLook && cardLook.border !== '0px' && cardLook.shadow !== 'none',
     `卡片默认要有边框与投影：${JSON.stringify(cardLook)}`,
   )
-  assert(cardLook.row && cardLook.tx, `卡片的身体是块的行（.blk > .tx）：${JSON.stringify(cardLook)}`)
+  assert(cardLook.row && cardLook.tx, `卡片的身体是块的行（.blk > .blk-flow > .tx）：${JSON.stringify(cardLook)}`)
 
   /**
    * **卡片的身体＝块的投影 ＋ 块下属性行**：有值的属性直接在卡里可读（点它开面板），
@@ -29626,7 +29673,7 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
       return walk(window.__qua.__editor.store.blocks)
     }, gid)
   const before = await kidsOf(fx.rows[1])
-  await page.locator(`.vtabs-body .blk[data-block-id="${fx.rows[1]}"] > .tx`).click()
+  await page.locator(`.vtabs-body .blk[data-block-id="${fx.rows[1]}"] > .blk-flow > .tx`).click()
   await page.keyboard.press('Enter')
   await page.waitForTimeout(400)
   assert((await kidsOf(fx.rows[1])) === before + 1, `页签里的 Enter 建子块：${before} → ${await kidsOf(fx.rows[1])}`)
@@ -29712,7 +29759,7 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
     () => [...document.querySelectorAll('.blk[data-embed="1"]')].map((el) => el.dataset.blockId).pop() ?? '',
   )
   // 真实点击把光标放进岛里的源行（右键菜单的命令落点＝活动编辑器的光标块）
-  await page.locator(`.blk-embed-body .blk[data-block-id="${fx.rows[1]}"] > .tx`).click()
+  await page.locator(`.blk-embed-body .blk[data-block-id="${fx.rows[1]}"] > .blk-flow > .tx`).click()
   await page.evaluate((id) => {
     const el = [...document.querySelectorAll(`.blk[data-block-id="${id}"]`)].find((x) => x.closest('.blk-embed-body'))
     el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
@@ -30426,7 +30473,7 @@ await check('T381 代码身体默认读态：加载零 CM6，点进写态，失�
   const rect = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const id = ed.sel?.aBlock
-    const el = document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
+    const el = document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)
     if (!el) return null
     const r = el.getBoundingClientRect()
     return { x: r.left + 4, y: r.top + r.height / 2 }
@@ -30468,7 +30515,7 @@ await check('T382 点击映射：读态点哪一行，进写态光标就落在�
   // 点标题行把焦点带出岛：失焦即卸 → 读态
   const title = await page.evaluate(() => {
     const ed = window.__qua.__editor
-    const el = document.querySelector(`.blk[data-block-id="${ed.sel?.aBlock}"] > .tx`)
+    const el = document.querySelector(`.blk[data-block-id="${ed.sel?.aBlock}"] > .blk-flow > .tx`)
     if (!el) return null
     const r = el.getBoundingClientRect()
     return { x: r.left + 4, y: r.top + r.height / 2 }
@@ -30837,7 +30884,7 @@ await check('T206 右键块标开菜单：菜单项打在**块标绑定的那一
 
   /** 两行正文块：A 放光标，B 右键它的块标 */
   const ids = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('#editor .blk')].filter((r) => r.querySelector(':scope > .tx'))
+    const rows = [...document.querySelectorAll('#editor .blk')].filter((r) => r.querySelector(':scope > .blk-flow > .tx'))
     return { A: rows[2]?.dataset.blockId ?? '', B: rows[5]?.dataset.blockId ?? '' }
   })
   assert(ids.A !== '' && ids.B !== '', `前置：应有两行正文块：${JSON.stringify(ids)}`)
@@ -31658,14 +31705,14 @@ await check('T214 结果面字号：引用栏／查询块里的正文行与正�
   })
   await page.waitForTimeout(350)
   const bodyFs = await page.evaluate(() => {
-    const tx = document.querySelector('#editor .blk[data-depth="1"] > .tx')
+    const tx = document.querySelector('#editor .blk[data-depth="1"] > .blk-flow > .tx')
     return tx ? getComputedStyle(tx).fontSize : ''
   })
   assert(bodyFs, '前置：正文里应有子块行可测')
 
   await mountTab(page, 'refs')
   const refs = await page.evaluate(() => {
-    const tx = document.querySelector('#editor .mount .mount-editor .blk[data-depth="0"] > .tx')
+    const tx = document.querySelector('#editor .mount .mount-editor .blk[data-depth="0"] > .blk-flow > .tx')
     return tx ? { fs: getComputedStyle(tx).fontSize, text: (tx.textContent ?? '').trim().slice(0, 20) } : null
   })
   assert(refs, '前置：引用栏应有结果行')
@@ -31679,7 +31726,7 @@ await check('T214 结果面字号：引用栏／查询块里的正文行与正�
   )
   await page.waitForTimeout(500)
   const query = await page.evaluate(() => {
-    const tx = document.querySelector('.queryview .blk[data-depth="0"] > .tx')
+    const tx = document.querySelector('.queryview .blk[data-depth="0"] > .blk-flow > .tx')
     return tx ? { fs: getComputedStyle(tx).fontSize, text: (tx.textContent ?? '').trim().slice(0, 20) } : null
   })
   assert(query, '前置：查询块应有结果行')
@@ -33236,7 +33283,7 @@ await check('T231 档位轴两档：进一档常规→宽屏→常规循环；�
 
   // 文字行跟容器一起宽（正文里内嵌看板时两种宽度会割裂）
   const textW = await page.evaluate(() =>
-    Math.round(document.querySelector('#editor .blk > .tx')?.getBoundingClientRect().width ?? 0))
+    Math.round(document.querySelector('#editor .blk > .blk-flow > .tx')?.getBoundingClientRect().width ?? 0))
   assert(textW > 718, `宽屏正文文字跟着容器变宽：${textW}`)
 
   // 抬头与 tab 条不再随宽度档隐藏（纵向 chrome 的沉浸档已撤）：与进入前逐项比对
@@ -35663,7 +35710,7 @@ await check('T260 转引用守卫：受保护块 toast 不写库；块菜单只�
   const wordRect = (id, word) =>
     page.evaluate((a) => {
       const blk = document.querySelector(`#editor .mount-editor .blk[data-block-id="${a.id}"]`)
-      const tx = blk?.querySelector(':scope > .tx')
+      const tx = blk?.querySelector(':scope > .blk-flow > .tx')
       if (!tx) return null
       const walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT)
       while (walker.nextNode()) {
@@ -35815,7 +35862,7 @@ await check('T262 提及命中 hover 提示：点提示才转换；点命中字�
   const wordRect = (id, word) =>
     page.evaluate((a) => {
       const blk = document.querySelector(`#editor .mount-editor .blk[data-block-id="${a.id}"]`)
-      const tx = blk?.querySelector(':scope > .tx')
+      const tx = blk?.querySelector(':scope > .blk-flow > .tx')
       if (!tx) return null
       const walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT)
       while (walker.nextNode()) {
@@ -36395,7 +36442,7 @@ await check('T264 ⌘+点属性区标签名 ⇒ 新页签；块菜单有「在�
       const cur = window.__qua.snapshot().activeId
       return (
         [...document.querySelectorAll('#editor .blk')]
-          .filter((r) => r.querySelector(':scope > .tx') && r.dataset.blockId !== host)
+          .filter((r) => r.querySelector(':scope > .blk-flow > .tx') && r.dataset.blockId !== host)
           .map((r) => r.dataset.blockId ?? '')
           .find((x) => x !== '' && x !== cur) ?? ''
       )
@@ -36494,7 +36541,7 @@ await check('T265 块下属性行：有值才出现；点一项打开属性面�
      */
     const geo = await page.evaluate((h) => {
       const row = document.querySelector(`.blk[data-block-id="${h}"]`)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       const el = row?.querySelector(':scope > .blk-props-line')
       const rect = (x) => (x ? { left: x.getBoundingClientRect().left, h: x.getBoundingClientRect().height } : null)
       return { tx: rect(tx), line: rect(el) }
@@ -36693,7 +36740,7 @@ await check(
     assert(statusId !== '', '库里应自带「任务状态」定义')
 
     // 先点一下正文（编辑态焦点落在编辑器容器上——真机出事的形状），再把状态图标挪到视口 40% 处
-    await page.locator(`.blk[data-block-id="${fx.host}"] > .tx`).click()
+    await page.locator(`.blk[data-block-id="${fx.host}"] > .blk-flow > .tx`).click()
     const icon = page.locator(`.blk[data-block-id="${fx.host}"] .left > .prop-mark[data-prop-id="${statusId}"]`)
     await icon.scrollIntoViewIfNeeded()
     await page.evaluate(({ host, pid }) => {
@@ -36733,7 +36780,7 @@ await check(
     await icon.click({ button: 'right' })
     await page.waitForSelector('.layer', { timeout: 3000 })
     const top3 = await topOf()
-    await page.locator(`.blk[data-block-id="${fx.host}"] > .tx`).click()
+    await page.locator(`.blk[data-block-id="${fx.host}"] > .blk-flow > .tx`).click()
     await page.waitForTimeout(200)
     assert((await page.locator('.layer').count()) === 0, '点正文应关掉取值菜单')
     const top4 = await topOf()
@@ -40069,7 +40116,7 @@ await check('T296 备注 hover：标记上浮出只读 tip（备注文本），�
   // 移到未标记的字上：tip 收掉
   const miss = await page.evaluate((bid) => {
     const blk = document.querySelector(`#editor .blk[data-block-id="${bid}"]`)
-    const tx = blk?.querySelector(':scope > .tx')
+    const tx = blk?.querySelector(':scope > .blk-flow > .tx')
     if (!tx) return null
     const walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT)
     while (walker.nextNode()) {
@@ -40974,7 +41021,7 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
 
   // 正文染色默认关：标签配了色但没开染色 ⇒ 正文不染（染色是标签主人的选择）
   const tintOff = await page.evaluate((blockId) => {
-    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)
     return tx?.style.getPropertyValue('--blk-tint') ?? ''
   }, info.blockId)
   assert(tintOff === '', `未开染色的标签不应染正文：${JSON.stringify(tintOff)}`)
@@ -40983,7 +41030,7 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
 
   // 正文染色：取第一个开了染色的标签的色（红），混过一档后计算色偏离正文色
   const tinted = await page.evaluate((blockId) => {
-    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)
     const probe = document.createElement('span')
     probe.style.color = 'var(--ui-text)'
     document.body.appendChild(probe)
@@ -41009,7 +41056,7 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
   const chipPlain = await chipOf()
   assert(chipPlain.bg === chipBase.bg && chipPlain.fg === chipBase.fg, `chip 应回落 accent 现状：${JSON.stringify({ plain: chipPlain, base: chipBase })}`)
   const tintPlain = await page.evaluate((blockId) => {
-    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)
     const probe = document.createElement('span')
     probe.style.color = 'var(--ui-text)'
     document.body.appendChild(probe)
@@ -41118,7 +41165,7 @@ await check('T303b 标签拖拽重排写回模型序；正文染色本地优先�
           liveKids.length > 0 &&
           b.id !== ed.doc.roots[0]?.id &&
           !(b.props?._tags?.length) &&
-          document.querySelector(`.blk[data-block-id="${liveKids[0].id}"] > .tx`)
+          document.querySelector(`.blk[data-block-id="${liveKids[0].id}"] > .blk-flow > .tx`)
         )
           return { parent: b, child: liveKids[0] }
         const hit = walk(b.children ?? [])
@@ -41148,7 +41195,7 @@ await check('T303b 标签拖拽重排写回模型序；正文染色本地优先�
   await page.waitForTimeout(250)
 
   const tintOf = (id) =>
-    page.evaluate((blockId) => document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)?.style.getPropertyValue('--blk-tint') ?? '', id)
+    page.evaluate((blockId) => document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)?.style.getPropertyValue('--blk-tint') ?? '', id)
   const orderOf = () =>
     page.evaluate((pid) => {
       const b = window.__qua.__editor.store.find(pid)
@@ -41257,7 +41304,7 @@ await check('T303c 正文染色穿过传递型引用：源默认/引用覆盖可
   await page.waitForTimeout(400)
 
   const tintOf = (id) =>
-    page.evaluate((blockId) => document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)?.style.getPropertyValue('--blk-tint') ?? '', id)
+    page.evaluate((blockId) => document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)?.style.getPropertyValue('--blk-tint') ?? '', id)
 
   await page.evaluate(async ({ tgt }) => {
     await window.__qua.invoke('core.block/set-color', { blockId: tgt, color: 'red' })
@@ -41637,7 +41684,7 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
   await page.waitForTimeout(400)
 
   const dom = await page.evaluate((s) => {
-    const chip = document.querySelector(`.blk[data-block-id="${s.host}"] .blk-tags .ref-badge`)
+    const chip = document.querySelector(`.blk[data-block-id="${s.host}"] .blk-meta .ref-badge`)
     return {
       text: chip?.textContent?.trim() ?? '',
       host: chip?.dataset.refCountFor ?? '',
@@ -41645,7 +41692,7 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
       inTx: Boolean(chip?.closest('.tx')),
       tip: chip?.dataset.tip ?? '',
       aria: chip?.getAttribute('aria-label') ?? '',
-      plainChip: Boolean(document.querySelector(`.blk[data-block-id="${s.plain}"] .blk-tags .ref-badge`)),
+      plainChip: Boolean(document.querySelector(`.blk[data-block-id="${s.plain}"] .blk-meta .ref-badge`)),
       read: window.__qua.__editor.readRunsOf(s.plain).filter((r) => r.t === 'text').map((r) => r.v).join(''),
     }
   }, setup)
@@ -41655,7 +41702,7 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
   assert(dom.tip === '', 'hover 已有浮层，徽标不该再挂 data-tip 叠两层说明')
   assert(!dom.plainChip && dom.read === '没人引用我', `0 次不画徽标，chip 不污染正文读数：${JSON.stringify(dom)}`)
 
-  const badge = page.locator(`.blk[data-block-id="${setup.host}"] .blk-tags .ref-badge`)
+  const badge = page.locator(`.blk[data-block-id="${setup.host}"] .blk-meta .ref-badge`)
 
   // ① hover ⇒ 浮层里是一列真正的可编辑块（第三个 MountSurface），不是只读摘要
   await badge.hover()
@@ -41810,7 +41857,7 @@ await check('T407 引用数徽标：页宿主的 hover 与点击都落在反链�
   await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), pageId)
   await page.waitForTimeout(400)
 
-  const badge = page.locator(`.blk[data-block-id="${pageId}"] .blk-tags .ref-badge`)
+  const badge = page.locator(`.blk[data-block-id="${pageId}"] .blk-meta .ref-badge`)
   assert(await badge.count(), '前置：页块应有引用数徽标')
   await badge.hover()
   await page.waitForSelector('.surface.ref-peek', { timeout: 3000 })
@@ -42542,7 +42589,7 @@ await check('T398 删掉引用：目标角标立刻消失', async () => {
 
   const badgeOf = (id) =>
     page.evaluate(
-      (x) => document.querySelector(`.blk[data-block-id="${x}"] .blk-tags .ref-badge`)?.textContent ?? '',
+      (x) => document.querySelector(`.blk[data-block-id="${x}"] .blk-meta .ref-badge`)?.textContent ?? '',
       id,
     )
   assert((await badgeOf(setup.host)) === '1', '前置：目标行尾应显示 1 处引用')
@@ -42555,7 +42602,7 @@ await check('T398 删掉引用：目标角标立刻消失', async () => {
   const after = await page.evaluate(
     (s) => ({
       runs: window.__qua.__editor.readRunsOf(s.source).map((r) => r.t),
-      badge: document.querySelector(`.blk[data-block-id="${s.host}"] .blk-tags .ref-badge`)?.textContent ?? '',
+      badge: document.querySelector(`.blk[data-block-id="${s.host}"] .blk-meta .ref-badge`)?.textContent ?? '',
     }),
     setup,
   )
@@ -42606,7 +42653,7 @@ await check('T308 浮面：拖动加 at 约束；滚动不回弹；锚点消失�
   assert(setup, '前置：要有一个可当引用目标的叶子块')
   await page.waitForTimeout(400)
 
-  const badge = page.locator(`.blk[data-block-id="${setup.host}"] .blk-tags .ref-badge`)
+  const badge = page.locator(`.blk[data-block-id="${setup.host}"] .blk-meta .ref-badge`)
   await badge.hover()
   await page.waitForSelector('.surface.ref-peek', { timeout: 3000 })
   const readRect = () =>
@@ -42847,7 +42894,7 @@ await check('T329 行内替身染目标身份色：有色 #名 染字；无色�
 
   const atomEl = (sel) =>
     page.evaluate(({ blockId, text }) => {
-      const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+      const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)
       const atoms = [...tx.querySelectorAll('.atom')]
       const el = text ? atoms.find((a) => a.textContent.includes(text)) : atoms[atoms.length - 1]
       return { cls: el?.className ?? '', color: el ? getComputedStyle(el).color : '' }
@@ -42862,7 +42909,7 @@ await check('T329 行内替身染目标身份色：有色 #名 染字；无色�
    * 标签＝粗体＋中性 token 底。三者靠形状分，不靠默认色。
    */
   const shapes = await page.evaluate((blockId) => {
-    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)
     const ref = [...tx.querySelectorAll('.atom-page')].find((a) => a.textContent.includes('染字引用页'))
     const tag = [...tx.querySelectorAll('.atom-tag')].find((a) => a.textContent.includes('染字签'))
     const weight = (el) => (el ? Number(getComputedStyle(el).fontWeight) : 0)
@@ -42898,7 +42945,7 @@ await check('T329 行内替身染目标身份色：有色 #名 染字；无色�
 
   // ③ 显式 ink 赢字：框选染字签那枚原子 → set-ink → 字色归 marks，身份色退出
   await page.evaluate(({ blockId, slot }) => {
-    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)
     const atom = [...tx.querySelectorAll('.atom')].find((a) => a.textContent.includes('染字签'))
     const kids = [...tx.childNodes]
     const wrap = atom.parentElement.classList.contains('mk') ? atom.parentElement : atom
@@ -42914,7 +42961,7 @@ await check('T329 行内替身染目标身份色：有色 #名 染字；无色�
   }, { blockId: info.blockId, slot: 'blue' })
   await page.waitForTimeout(200)
   const inked = await page.evaluate((blockId) => {
-    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)
     const atom = [...tx.querySelectorAll('.atom')].find((a) => a.textContent.includes('染字签'))
     const wrap = atom.closest('.mk-ink')
     return {
@@ -42934,7 +42981,7 @@ await check('T329 行内替身染目标身份色：有色 #名 染字；无色�
   await page.evaluate((tagId) => window.__qua.invoke('core.block/set-icon', { blockId: tagId, icon: '🚀' }), info.tag)
   await page.waitForTimeout(150)
   const faced = await page.evaluate((blockId) => {
-    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .blk-flow > .tx`)
     const atom = [...tx.querySelectorAll('.atom')].find((a) => a.textContent.includes('染字签'))
     return { icoCount: atom.querySelectorAll('.atom-ico').length, bodyHasUndefined: (tx.textContent ?? '').includes('undefined') }
   }, info.blockId)
@@ -44913,7 +44960,7 @@ await check('T325 卡片是块的容器：行用正文那一份渲染器；点�
     const card = document.querySelector('.vcard[data-block-id]')
     if (!card) return null
     const row = card.querySelector('.block-rows > .blk[data-block-id]')
-    const text = row?.querySelector(':scope > .tx')
+    const text = row?.querySelector(':scope > .blk-flow > .tx')
     return {
       id: card.dataset.blockId ?? '',
       rows: card.querySelectorAll('.block-rows > .blk[data-block-id]').length,
@@ -44952,7 +44999,7 @@ await check('T325 卡片是块的容器：行用正文那一份渲染器；点�
     const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
     const row = card?.querySelector('.inline-editor .blk[data-block-id]')
     const l = row?.querySelector(':scope > .left')
-    const tx = row?.querySelector(':scope > .tx')
+    const tx = row?.querySelector(':scope > .blk-flow > .tx')
     const cs = row ? getComputedStyle(row) : null
     return row && cs
       ? {
@@ -45440,7 +45487,7 @@ await check(
       const ed = window.__qua.__editor
       const plain = (b) => b.content.filter((r) => r.t === 'text').map((r) => r.v).join('')
       window.__qua.focusBlock(jid, 0)
-      const tx = document.querySelector(`.blk[data-block-id="${jid}"] > .tx`)
+      const tx = document.querySelector(`.blk[data-block-id="${jid}"] > .blk-flow > .tx`)
       if (!tx) return { noTx: true }
       const dt = new DataTransfer()
       dt.setData('text/plain', '事件粘贴')
@@ -46368,7 +46415,7 @@ await check('T344 镜像岛里按 ⌘⇧D＝删聚焦的源块，露面不动；
   assert(embedId !== '', `前置：镜像已插入：${embedId}`)
 
   // 真点击把光标放进岛里的源行，再按 ⌘⇧D。读活动编辑器的光标：镜像岛是另一台编辑器
-  await page.locator(`.blk-embed-body .blk[data-block-id="${fx.rows[1]}"] > .tx`).click()
+  await page.locator(`.blk-embed-body .blk[data-block-id="${fx.rows[1]}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(150)
   const focused = await page.evaluate(() => window.__qua.snapshot().activeSelection?.aBlock ?? '')
   assert(focused === fx.rows[1], `前置：光标在镜像岛的源行上：${focused}`)
@@ -46904,7 +46951,7 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
     if (!vm) return { err: '没有 .vm' }
     const nodes = [...vm.querySelectorAll('.vm-node')].map((el) => {
       const r = el.getBoundingClientRect()
-      // 节点现在由卡片读态行画（renderBlockRows）：文字在 `.blk > .tx`，不是旧的自绘 span
+      // 节点现在由卡片读态行画（renderBlockRows）：文字在 `.blk > .blk-flow > .tx`，不是旧的自绘 span
       const text = el.querySelector('.vm-node-body .blk .tx')
       return {
         id: el.dataset.blockId,
@@ -47814,13 +47861,13 @@ await check('T357e 正文：退格删除空块时父行折叠三角与焦点不�
   await page.waitForTimeout(500)
   const pRow = `#editor .blk[data-block-id="${ids.P}"]`
   const c1Row = `#editor .blk[data-block-id="${ids.C1}"]`
-  await page.locator(`${c1Row} > .tx`).click()
+  await page.locator(`${c1Row} > .blk-flow > .tx`).click()
   await page.waitForTimeout(150)
   await page.keyboard.press('End')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(400)
   // 指针悬停父行（三角显形），光标停在刚建的空子行
-  await page.locator(`${pRow} > .tx`).hover()
+  await page.locator(`${pRow} > .blk-flow > .tx`).hover()
   await page.waitForTimeout(250)
   const before = await page.evaluate(
     ({ pRow }) => {
@@ -48871,7 +48918,7 @@ await check('T368 引述空行上的「在上下新建块」真的多一块：�
     page.evaluate((qid) => window.__qua.__editor.store.find(qid)?.children?.length ?? 0, fx.quote)
   const menuInsert = async (label) => {
     await page.evaluate((id) => {
-      const el = [...document.querySelectorAll(`.blk[data-block-id="${id}"] > .tx`)][0]
+      const el = [...document.querySelectorAll(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)][0]
       el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     }, fx.line)
     await page.waitForTimeout(150)
@@ -49381,7 +49428,7 @@ await check('T371 镜像岛里 ⇧↑ 越界选中宿主：复制引用落源 id
   assert(fx.src && fx.host, `前置：镜像宿主与源：${JSON.stringify(fx)}`)
 
   const rect = await page.evaluate((id) => {
-    const el = [...document.querySelectorAll(`.blk-embed-body .blk[data-block-id="${id}"] > .tx`)][0]
+    const el = [...document.querySelectorAll(`.blk-embed-body .blk[data-block-id="${id}"] > .blk-flow > .tx`)][0]
     if (!el) return null
     const r = el.getBoundingClientRect()
     return { x: r.left + Math.min(20, r.width / 2), y: r.top + r.height / 2 }
@@ -49482,7 +49529,7 @@ await check('T373 镜像岛纯 ↑ 越界也选中宿主（不只 ⇧↑）', as
   )
   assert(fx.src && host, `前置：镜像源与宿主：${JSON.stringify({ src: fx.src, host })}`)
   const rect = await page.evaluate((id) => {
-    const el = [...document.querySelectorAll(`.blk-embed-body .blk[data-block-id="${id}"] > .tx`)][0]
+    const el = [...document.querySelectorAll(`.blk-embed-body .blk[data-block-id="${id}"] > .blk-flow > .tx`)][0]
     if (!el) return null
     const r = el.getBoundingClientRect()
     return { x: r.left + Math.min(20, r.width / 2), y: r.top + r.height / 2 }
@@ -50158,7 +50205,7 @@ await check('T385 卡片读态＝编辑态的身体：代码面、折叠钮、�
   assert(nestedRead.has, `读态：卡里嵌套视图块要画自己的身体：${JSON.stringify(nestedRead)}`)
   assert(nestedRead.leafRows === 1, `读态：身体在场时子块行让位（不重复画两遍）：${JSON.stringify(nestedRead)}`)
   const cardTx = await page
-    .locator(`.vcard[data-block-id="${ids.cardRootId}"] .block-rows .blk[data-block-id="${ids.cardRootId}"] > .tx`)
+    .locator(`.vcard[data-block-id="${ids.cardRootId}"] .block-rows .blk[data-block-id="${ids.cardRootId}"] > .blk-flow > .tx`)
     .first()
     .boundingBox()
   assert(cardTx, '前置：嵌套视图卡根行要有盒子')
@@ -50880,7 +50927,7 @@ await check('T390 块选区整组上移/下移 + 正文薄片拖拽 + 点薄片�
   assert(n2b === 2, `前置：B..C 应选中 2 块，实际 ${n2b}`)
   const rb = await rect(ids.b)
   await page.evaluate(({ x, y }) => {
-    const tx = document.querySelector('.blk[data-blocksel="1"] > .tx')
+    const tx = document.querySelector('.blk[data-blocksel="1"] > .blk-flow > .tx')
     tx.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
   }, rb)
   await page.waitForSelector('.layer .layer-item')
@@ -51379,7 +51426,7 @@ await check('T396 页根行打字：别名头仍在正文那一行之上，块�
       order: [...el.children].map((c) => c.className.split(' ')[0]),
       alias: box(el.querySelector(':scope > .blk-alias')),
       left: box(el.querySelector(':scope > .left')),
-      tx: box(el.querySelector(':scope > .tx')),
+      tx: box(el.querySelector(':scope > .blk-flow > .tx')),
     }
   }, pageId)
   assert(geom && geom.alias && geom.left && geom.tx, `页根行应同时有别名头、块标、正文：${JSON.stringify(geom)}`)
@@ -51445,7 +51492,7 @@ await check('T409 代码块折行：缺省读写一致；徽章菜单切成横�
   const w1 = await write()
   assert(w1 && w1.editors === 1 && w1.wrapped && !w1.overflow, `写态缺省应折行且没有横向溢出：${JSON.stringify(w1)}`)
   const title = await page.evaluate((id) => {
-    const r = document.querySelector(`.blk[data-block-id="${id}"] > .tx`).getBoundingClientRect()
+    const r = document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`).getBoundingClientRect()
     return { x: r.left + 4, y: r.top + r.height / 2 }
   }, codeId)
   await page.mouse.click(title.x, title.y)
@@ -51581,9 +51628,9 @@ await check('T411 代码盒的下沿与下一块之间有一格缝（展开/收�
       aBody: box(`.blk[data-block-id="${ids.a}"] .blk-code-body`),
       aRow: row(ids.a),
       bRow: row(ids.b),
-      bFace: box(`.blk[data-block-id="${ids.b}"] > .tx`),
+      bFace: box(`.blk[data-block-id="${ids.b}"] > .blk-flow > .tx`),
       cRow: row(ids.c),
-      cFace: box(`.blk[data-block-id="${ids.c}"] > .tx`),
+      cFace: box(`.blk[data-block-id="${ids.c}"] > .blk-flow > .tx`),
       blockPadding: `${cs.paddingTop}/${cs.paddingBottom}`,
       blockMargin: `${cs.marginTop}/${cs.marginBottom}`,
     }
@@ -51636,7 +51683,7 @@ await check('T427 收起态的代码面是一行：代码首行再长也不折�
   await page.waitForTimeout(650)
   const geom = await page.evaluate((ids) => {
     const face = (id) => {
-      const tx = document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
+      const tx = document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)
       if (!tx) return null
       const cs = getComputedStyle(tx)
       const px = (v) => parseFloat(v)
@@ -54904,7 +54951,7 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   assert(made, '前置：分割线应插进模型')
   const row = `.blk[data-block-id="${made.id}"]`
   await page.waitForSelector(row)
-  const tx = page.locator(`${row} > .tx`)
+  const tx = page.locator(`${row} > .blk-flow > .tx`)
   const box = await tx.boundingBox()
   assert(box && box.width > 100, `前置：线的行盒量得到：${JSON.stringify(box)}`)
 
@@ -54912,7 +54959,7 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
     page.evaluate((id) => {
       const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
       const a = blk?.querySelector('.tx-caret-anchor')
-      const tx = blk?.querySelector(':scope > .tx')
+      const tx = blk?.querySelector(':scope > .blk-flow > .tx')
       const ed = window.__qua.__editor
       const probe = document.createElement('span')
       probe.style.backgroundColor = 'var(--ui-accent)'
@@ -55108,7 +55155,7 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   )
   // 真实说明文字仍是正文：鼠标拖选能选出它（与占位提示不可选相反）
   const captionBox = await page.evaluate((id) => {
-    const tx = document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
+    const tx = document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)
     const textNode = [...(tx?.childNodes ?? [])].find(
       (n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '',
     )
@@ -56745,7 +56792,7 @@ await check('T533 分割线长说明换行后两段线仍可见（不被正文�
   await page.waitForTimeout(450)
 
   const measured = await page.evaluate(() => {
-    const tx = document.querySelector('.blk[data-block-id="T533-div"] > .tx')
+    const tx = document.querySelector('.blk[data-block-id="T533-div"] > .blk-flow > .tx')
     if (!tx) return null
     const box = tx.getBoundingClientRect()
     const before = getComputedStyle(tx, '::before')
@@ -57361,7 +57408,7 @@ await check('T539 页内查找持续层：+N 列表不拆查找、列表内高�
       }
     })
 
-  await page.locator(`.blk[data-block-id="${hostId}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${hostId}"] > .blk-flow > .tx`).click()
   await page.keyboard.press(kbd('mod+f'))
   await page.waitForSelector('.find-bar-input')
   await page.locator('.find-bar-input').fill('T539隐藏')
@@ -57400,7 +57447,7 @@ await check('T539 页内查找持续层：+N 列表不拆查找、列表内高�
   const closedFind = await snap()
   assert(closedFind.findBars === 0 && closedFind.overlay === null && closedFind.hits === 0 && closedFind.cur.length === 0, `Esc 第二下关闭查找并清理：${JSON.stringify(closedFind)}`)
 
-  await page.locator(`.blk[data-block-id="${hostId}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${hostId}"] > .blk-flow > .tx`).click()
   await page.keyboard.press(kbd('mod+f'))
   await page.waitForSelector('.find-bar-input')
   await page.locator('.find-bar-input').fill('T539隐藏')
@@ -57408,7 +57455,7 @@ await check('T539 页内查找持续层：+N 列表不拆查找、列表内高�
   await page.locator(`.blk[data-block-id="${hostId}"] .tag-count`).click()
   await page.waitForSelector('.tag-list-popover .tag-list')
   await page.waitForTimeout(100)
-  await page.locator(`.blk[data-block-id="${hostId}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${hostId}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(140)
   const outside = await snap()
   assert(outside.list === 0 && outside.findBars === 1 && outside.input === 'T539隐藏' && outside.overlay === 'T539隐藏共享甲', `外点只关列表、查找保持：${JSON.stringify(outside)}`)
@@ -57425,7 +57472,7 @@ await check('T539 页内查找持续层：+N 列表不拆查找、列表内高�
   const again = await snap()
   assert(again.findBars === 1 && again.input === 'T539隐藏共享乙' && again.active === 'find-bar-input', `再次 ⌘F 只聚焦现有查找条：${JSON.stringify(again)}`)
 
-  await page.locator(`.blk[data-block-id="${hostId}"] > .tx`).click({ button: 'right' })
+  await page.locator(`.blk[data-block-id="${hostId}"] > .blk-flow > .tx`).click({ button: 'right' })
   await page.waitForSelector('.layer')
   await page.waitForTimeout(100)
   const menu = await snap()
@@ -57485,11 +57532,11 @@ await check('T540 页内查找 OCR：图内文字可搜、pending 过渡、贴�
       const r = el.getBoundingClientRect()
       return [r.left, r.top, r.width, r.height].map((n) => Math.round(n * 100) / 100)
     }
-    return { row: rect(row), atom: rect(atom), tx: rect(row?.querySelector(':scope > .tx')) }
+    return { row: rect(row), atom: rect(atom), tx: rect(row?.querySelector(':scope > .blk-flow > .tx')) }
   }, prep.id)
 
   await page.evaluate((h) => window.__qua.ocrTest.setPending([h]), prep.hash)
-  await page.locator(`.blk[data-block-id="${prep.id}"] > .tx`).click()
+  await page.locator(`.blk[data-block-id="${prep.id}"] > .blk-flow > .tx`).click()
   await page.keyboard.press(kbd('mod+f'))
   await page.waitForSelector('.find-bar-input')
   await page.locator('.find-bar-input').fill('T540唯一词')
@@ -57522,7 +57569,7 @@ await check('T540 页内查找 OCR：图内文字可搜、pending 过渡、贴�
       cur: [...(CSS.highlights.get('find-in-page-current') ?? [])].map((r) => r.toString()),
       asset: asset ? { cls: asset.className, outline: getComputedStyle(asset).outlineStyle } : null,
       row: rect(row),
-      tx: rect(row?.querySelector(':scope > .tx')),
+      tx: rect(row?.querySelector(':scope > .blk-flow > .tx')),
       atom: rect(row?.querySelector('.atom[data-asset-hash]')),
     }
   }, prep.id)
@@ -57656,7 +57703,7 @@ await check('T541 分割线纵向落点固定在说明末尾（普通 ↑/↓ �
     page.evaluate((id) => {
       const ed = window.__qua.__editor
       const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       const sel = window.getSelection()
       const r = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null
       return {
@@ -57814,7 +57861,7 @@ await check('T542 分割线说明含加粗 mark：↑/↓ 落到说明末尾，�
     page.evaluate((id) => {
       const ed = window.__qua.__editor
       const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
-      const tx = row?.querySelector(':scope > .tx')
+      const tx = row?.querySelector(':scope > .blk-flow > .tx')
       const sel = window.getSelection()
       const r = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null
       return {
@@ -57918,7 +57965,7 @@ await check('T543 折行分割线说明：↑/↓ 先在说明内部按视觉行
   const state = () =>
     page.evaluate(() => {
       const ed = window.__qua.__editor
-      const tx = document.querySelector('#editor .blk[data-block-id="T543-div"] > .tx')
+      const tx = document.querySelector('#editor .blk[data-block-id="T543-div"] > .blk-flow > .tx')
       const range = document.createRange()
       if (tx) range.selectNodeContents(tx)
       const lines = tx
@@ -58151,7 +58198,7 @@ await check('T548 Alt+Enter 与块选区删除后焦点/选区落到可写 .tx�
       const ed = window.__qua.__editor
       const A = ed.store.find(a)
       const freshId = A?.children.find((x) => x.id !== b)?.id ?? ''
-      const tx = freshId ? document.querySelector(`#editor .blk[data-block-id="${freshId}"] > .tx`) : null
+      const tx = freshId ? document.querySelector(`#editor .blk[data-block-id="${freshId}"] > .blk-flow > .tx`) : null
       const dom = document.getSelection()
       const anchor = dom?.anchorNode ?? null
       const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
@@ -58211,7 +58258,7 @@ await check('T548 Alt+Enter 与块选区删除后焦点/选区落到可写 .tx�
       const ed = window.__qua.__editor
       const P = ed.store.find(p)
       const freshId = P?.children.find((x) => x.id !== b)?.id ?? ''
-      const tx = freshId ? document.querySelector(`#editor .blk[data-block-id="${freshId}"] > .tx`) : null
+      const tx = freshId ? document.querySelector(`#editor .blk[data-block-id="${freshId}"] > .blk-flow > .tx`) : null
       const dom = document.getSelection()
       const anchor = dom?.anchorNode ?? null
       const el = anchor?.nodeType === 1 ? anchor : anchor?.parentElement
@@ -58798,7 +58845,7 @@ await check('T545 空行块标静息隐藏：光标/悬停/选区显露，尾块
       lastQuiet: last?.dataset.markerQuiet ?? '',
       lastTail: last?.dataset.tailRow ?? '',
       lastOpacity: marker ? Number.parseFloat(getComputedStyle(marker).opacity) : -1,
-      oldText: document.querySelector('#editor .blk[data-block-id="T545-tail"] > .tx')?.textContent ?? '',
+      oldText: document.querySelector('#editor .blk[data-block-id="T545-tail"] > .blk-flow > .tx')?.textContent ?? '',
       oldTail: document.querySelector('#editor .blk[data-block-id="T545-tail"]')?.dataset.tailRow ?? '',
     }
   })
@@ -59155,7 +59202,7 @@ await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduc
   assert(made, '前置：分割线应插进模型')
   const row = `.blk[data-block-id="${made.id}"]`
   await page.waitForSelector(row)
-  const tx = page.locator(`${row} > .tx`)
+  const tx = page.locator(`${row} > .blk-flow > .tx`)
   const box = await tx.boundingBox()
   assert(box && box.width > 100, `前置：线的行盒量得到：${JSON.stringify(box)}`)
 
@@ -59165,7 +59212,7 @@ await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduc
       const a = blk?.querySelector('.tx-caret-anchor')
       const ps = a ? getComputedStyle(a, '::after') : null
       const cb = a ? getComputedStyle(a, '::before') : null
-      const txr = blk?.querySelector(':scope > .tx')?.getBoundingClientRect()
+      const txr = blk?.querySelector(':scope > .blk-flow > .tx')?.getBoundingClientRect()
       const ar = a?.getBoundingClientRect()
       return {
         attr: a?.dataset.dividerHint ?? null,
@@ -59288,7 +59335,7 @@ await check('T560 分割线空说明提示：中文组合起手即藏、取消�
     page.evaluate((id) => {
       const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
       const a = blk?.querySelector('.tx-caret-anchor[data-divider-hint]')
-      const tx = blk?.querySelector(':scope > .tx')
+      const tx = blk?.querySelector(':scope > .blk-flow > .tx')
       const ed = window.__qua.__editor
       return {
         empty: blk?.dataset.dividerEmpty ?? null,

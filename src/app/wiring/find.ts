@@ -33,6 +33,7 @@ import {
 import { eligibleOcr } from '../../core/ocr/gate.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import { TAG_CHIPS_SHOWN } from '../../view/editor/block-dom.ts'
+import { rowTagsEl, rowTxEl } from '../../view/editor/row-dom.ts'
 import { createFindRevealOverlay } from '../../view/editor/find-reveal.ts'
 import { clearHits, setHighlight, type PlainSpan } from '../../view/editor/hit-paint.ts'
 import { paintFindSpans, rangeAtDisplaySpan, type FindPaintTarget } from '../../view/editor/find-paint.ts'
@@ -146,17 +147,13 @@ const sameTarget = (a: FindTarget, b: FindTarget): boolean => {
 const paintSlotOf = (f: FindField): 'body' | 'tag' | 'prop' =>
   f.target.slot === 'ocr' ? 'prop' : f.target.slot
 
-/** 标签槽：普通行是 `.blk > .blk-tags`，单主体屏根行挂进标题行（`.blk-alias > .blk-tags`） */
-const rowTagsOf = (row: HTMLElement | null): HTMLElement | null =>
-  row?.querySelector<HTMLElement>(':scope > .blk-tags, :scope > .blk-alias > .blk-tags') ?? null
-
 const targetHost = (ed: BlockEditor, blockId: string, target: FindTarget): HTMLElement | null => {
   if (target.slot === 'body') return ed.txEl(blockId)
   if (target.slot === 'ocr') return null
   const row = ed.blockEl(blockId)
   if (!row) return null
   if (target.slot === 'tag') {
-    const chips = rowTagsOf(row)?.querySelectorAll<HTMLElement>(':scope > .tag-chip[data-tag-id]') ?? []
+    const chips = rowTagsEl(row)?.querySelectorAll<HTMLElement>(':scope > .tag-chip[data-tag-id]') ?? []
     return Array.from(chips).find((chip) => chip.dataset.tagId === target.tagId) ?? null
   }
   const pairs = row.querySelectorAll<HTMLElement>(':scope > .blk-props-line > .blk-prop')
@@ -581,7 +578,7 @@ export function setupFind(deps: FindDeps): FindController {
     const row = ed.blockEl(f.blockId)
     if (!row) return null
     if (hidden.anchor === 'tag-count') {
-      return rowTagsOf(row)?.querySelector(':scope > .tag-count') ?? null
+      return rowTagsEl(row)?.querySelector(':scope > .tag-count') ?? null
     }
     const line = row.querySelector<HTMLElement>(':scope > .blk-props-line')
     if (!line) return null
@@ -610,7 +607,7 @@ export function setupFind(deps: FindDeps): FindController {
       )
     }
     if (anchor.kind === 'asset-run') {
-      const atoms = row.querySelectorAll<HTMLElement>(':scope > .tx .atom[data-asset-hash]')
+      const atoms = rowTxEl(row)?.querySelectorAll<HTMLElement>('.atom[data-asset-hash]') ?? []
       return Array.from(atoms).find((atom) => atom.dataset.atomId === anchor.runId) ?? null
     }
     const pairs = Array.from(row.querySelectorAll<HTMLElement>(':scope > .blk-props-line > .blk-prop'))
@@ -638,7 +635,7 @@ export function setupFind(deps: FindDeps): FindController {
     for (const [blockId, count] of hiddenHits.tags) {
       const left = count - (activeHidden?.group === 'tag' && activeBlock === blockId ? 1 : 0)
       if (left <= 0) continue
-      rowTagsOf(ed.blockEl(blockId))?.querySelector(':scope > .tag-count')?.setAttribute('data-find-hit', '1')
+      rowTagsEl(ed.blockEl(blockId))?.querySelector(':scope > .tag-count')?.setAttribute('data-find-hit', '1')
     }
     for (const [blockId, count] of hiddenHits.rows) {
       const left = count - (activeHidden?.group === 'row' && activeBlock === blockId ? 1 : 0)

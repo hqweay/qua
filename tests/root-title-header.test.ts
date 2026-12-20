@@ -3,7 +3,8 @@
  *
  * 判据：
  *   · 页/标签/命名根把别名头排成大标题；正文与主名重复或是空才隐藏，数据一字不动；
- *   · 标签 chip 紧跟标题，引用数/冲突徽章在标题行最右端（同一 .blk-tags 契约）；
+ *   · 标签 chip 紧跟标题，引用数/冲突徽章在标题行最右端（标签槽 .blk-tags 与行尾徽标槽 .blk-meta 分工）；
+ *   · 普通行的标签槽与 .tx 同处 .blk-flow 行内流，徽标仍住行尾 .blk-meta；
  *   · 封面在标题上方，`--head-rows`/rail/估高与标题行高同源；窄屏降一档且不横溢；
  *   · 普通行/非单主体屏不受影响。
  */
@@ -112,27 +113,28 @@ test('DOM 契约：大标题/按钮收进标题行、标签槽挂入标题行、
     '根行把配置/属性按钮收进 .blk-alias-acts（悬停显形）',
   )
   assert.match(blockDom, /\} else \{\s*\n\s*head\.append\(config, props\)\s*\n\s*\}/, '普通行按钮仍直接排在名字后')
-  assert.match(blockDom, /hostChrome\.insertBefore\(aliasActs,/, '动作组插在标签 chip 与引用/冲突徽章之间')
-  assert.match(blockDom, /titleHead\.appendChild\(hostChrome\)/, '根行标签槽（含引用/冲突徽章）挂进标题行')
-  assert.match(blockDom, /if \(hostChrome && !nestedTitleChrome\) el\.appendChild\(hostChrome\)/, '非根行仍把标签槽挂在 .blk 下')
   assert.match(
     blockDom,
-    /ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set\(\[[\s\S]*?'blk-alias'[\s\S]*?'blk-tags'/,
-    'DOM 白名单仍登记 blk-alias / blk-tags',
+    /if \(hostTags\) titleHead\.appendChild\(hostTags\)\s*\n\s*if \(aliasActs\) titleHead\.appendChild\(aliasActs\)\s*\n\s*if \(hostMeta\) titleHead\.appendChild\(hostMeta\)/,
+    '根行标题行按 标签 → 动作 → 徽章 排',
+  )
+  assert.match(blockDom, /if \(hostTags && !tagsInFlow\) el\.appendChild\(hostTags\)/, '无正文流的异常行退回行级标签槽')
+  assert.match(blockDom, /if \(hostMeta\) el\.appendChild\(hostMeta\)/, '行尾徽章槽挂在行级')
+  assert.match(blockDom, /flow\.appendChild\(hostTags\)/, '普通行把标签槽挂进 .blk-flow 文本流')
+  assert.match(
+    blockDom,
+    /ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set\(\[[\s\S]*?'blk-alias'[\s\S]*?'blk-flow'[\s\S]*?'blk-tags'[\s\S]*?'blk-meta'/,
+    'DOM 白名单登记 blk-alias / blk-flow / blk-tags / blk-meta',
   )
   assert.match(renderOps, /makeRefBadgeEl\(r\.block\.id, refSourcesOf\(this\.ed\.badgeSourcesOf\(r\.block\.id\)\)\)/, '引用数徽章仍由 makeRefBadgeEl 生成')
-  assert.match(renderOps, /makeConflictBadgeEl\(r\.block\.id, entriesOf\(r\.block\)\.length/, '冲突徽章仍同槽生成')
-  assert.match(
-    renderOps,
-    /a\.querySelector\(':scope > \.blk-tags, :scope > \.blk-alias > \.blk-tags'\)/,
-    '锚点行复用判据同时认普通行与根行标题里的标签槽',
-  )
+  assert.match(renderOps, /makeConflictBadgeEl\(r\.block\.id, entriesOf\(r\.block\)\.length/, '冲突徽章仍同由 makeConflictBadgeEl 生成')
+  assert.match(renderOps, /rowTagsEl\(a\)\?\.innerHTML/, '锚点行复用判据走共享的标签槽 helper')
   assert.match(
     renderOps,
     /private adoptRowContent\(el: HTMLElement, nextEl: HTMLElement\): void \{[\s\S]*?for \(const a of \[\.\.\.nextEl\.attributes\]\)[\s\S]*?el\.setAttribute\(a\.name, a\.value\)[\s\S]*?\n  \}/,
     '单行 io 重画（保留 .left 的快路）整批同步行根属性（含 data-root-desc-hidden），描述写出/清空时布局立即切换',
   )
-  assert.match(find, /:scope > \.blk-tags, :scope > \.blk-alias > \.blk-tags/, '页内查找认两种标签槽位置')
+  assert.match(find, /rowTagsEl\(row\)/, '页内查找走共享的标签槽 helper')
 })
 
 test('CSS 契约：大标题字号/换行、标签与徽章同排右侧、隐藏正文行、覆盖与轨线几何', () => {
@@ -159,18 +161,17 @@ test('CSS 契约：大标题字号/换行、标签与徽章同排右侧、隐藏
   )
   assert.match(
     section,
-    /\.blk-tags > \.ref-badge,\s*\n\.blk\[data-subject-root='1'\]\[data-alias='1'\] > \.blk-alias > \.blk-tags > \.conflict-badge\s*\{[^}]*margin-inline-start:\s*auto;/,
-    '引用数/冲突徽章贴标题行最右端',
+    /\.blk\[data-subject-root='1'\]\[data-alias='1'\] > \.blk-alias > \.blk-meta\s*\{[^}]*flex:\s*0 0 auto;[^}]*margin-inline-start:\s*0;/,
+    '引用数/冲突徽章独占行尾徽标槽，贴在标题行最右端',
   )
-  assert.match(section, /\.ref-badge \+ \.conflict-badge\s*\{[^}]*margin-inline-start:\s*0;/, '两枚徽章并排时只在第一枚吃自由空间')
   assert.match(
     section,
-    /\.blk\[data-subject-root='1'\]\[data-alias='1'\]\[data-root-desc-hidden='1'\]:not\(\[data-caret='1'\]\) > \.tx\s*\{\s*display:\s*none;/,
+    /\.blk\[data-subject-root='1'\]\[data-alias='1'\]\[data-root-desc-hidden='1'\]:not\(\[data-caret='1'\]\) > \.blk-flow\s*\{\s*display:\s*none;/,
     '冗余正文行隐藏但光标进入时由 data-caret 叫出（不丢编辑入口）',
   )
   assert.match(
     section,
-    /\.blk\[data-subject-root='1'\]\[data-alias='1'\] > \.tx\s*\{[^}]*font-size:\s*var\(--ui-fs-md\);[^}]*font-weight:\s*var\(--ui-fw-normal\);/,
+    /\.blk\[data-subject-root='1'\]\[data-alias='1'\] > \.blk-flow > \.tx\s*\{[^}]*font-size:\s*var\(--ui-fs-md\);[^}]*font-weight:\s*var\(--ui-fw-normal\);/,
     '真实描述作为副标题显示',
   )
   assert.match(
@@ -206,7 +207,7 @@ test('CSS 契约：大标题字号/换行、标签与徽章同排右侧、隐藏
     /#editor\[data-presentation='document'\] \.blk\[data-doc-root='1'\]\[data-alias='1'\]:not\(\[data-root-desc-hidden='1'\]\) > \.left\s*\{[^}]*margin-left:\s*0;[^}]*left:\s*calc\(-1 \* \(var\(--ui-marker-slot\) \+ var\(--ui-gap-4\)\)\);/,
     '文档模式副标题行：块标悬挂不把标题挤出行',
   )
-  // 非根普通行仍走原有小头与行尾标签槽
+  // 非根普通行仍走原有小头；标签槽在正文流里 inline（不再吃行宽）
   assert.match(css, /\.blk-alias\s*\{[^}]*height:\s*var\(--ui-head-h\);[^}]*color:\s*var\(--ui-text-secondary\);/, '普通别名头高度口径不变')
-  assert.match(css, /\.blk-tags\s*\{[^}]*max-width:\s*40%;/, '普通行标签槽仍受 40% 封顶')
+  assert.match(css, /\.blk \.blk-flow > \.blk-tags\s*\{[^}]*display:\s*inline;[^}]*max-width:\s*none;/, '普通行标签槽与正文同处 inline 流')
 })

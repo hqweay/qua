@@ -14,6 +14,7 @@
  *    抽共享 helper 挂起——等第三个消费者出现再抽，现在抽是把猜测固化成接口。
  */
 import { offsetAtPoint, rangeAtSpan, spanAt, type PlainSpan } from './hit-paint.ts'
+import { rowTxEl } from './row-dom.ts'
 import { placeNear } from '../place.ts'
 
 /** 一枚命中：区间 ＋ 它是哪枚 anno（反查备注身份用） */
@@ -112,7 +113,7 @@ export class AnnoHover {
       this.scheduleHide()
       return
     }
-    const tx = blk.querySelector<HTMLElement>(':scope > .tx')
+    const tx = rowTxEl(blk)
     if (!tx) {
       this.scheduleHide()
       return
