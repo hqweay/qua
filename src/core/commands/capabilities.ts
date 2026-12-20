@@ -104,7 +104,6 @@ export const CAPABILITIES: readonly Capability[] = [
     },
   },
   // 树类：可执行；「移/建到哪」的落点候选还没进通道，暂不可提案
-  { cmd: 'core.tree/insert-child', execute: true },
   // 在目标**之下**插入一段 Markdown 模板：无光标（事件/批量可用），模板与「插入文本」同一台编译器
   { cmd: 'core.tree/insert-template', execute: true },
   { cmd: 'core.tree/move', execute: true },

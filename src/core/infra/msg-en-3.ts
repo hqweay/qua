@@ -350,7 +350,6 @@ export const EN3 = {
   'cmd.automation.runBatch': 'Run automations in batch',
   'cmd.automation.toggle': 'Enable / disable automation',
   'cmd.automation.setDef': 'Edit automation definition',
-  'cmd.tree.insertChild': 'Insert child block',
   'cmd.tree.insertTemplate': 'Insert template under target',
   'cmd.tree.move': 'Move block',
   'cmd.view.add': 'New view',

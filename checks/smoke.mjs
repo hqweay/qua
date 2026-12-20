@@ -20,11 +20,36 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { inflateSync } from 'node:zlib'
-import { assert, freshPage, key as kbd, launch, MOD, openPage, reopenPage, resolveBase } from '../scripts/harness.mjs'
+import { assert, freshPage as baseFreshPage, key as kbd, launch, MOD, openPage, reopenPage, resolveBase } from '../scripts/harness.mjs'
 import { seedBookBytes } from '../src/core/fixtures/assets.ts'
 
 const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url))
 const results = []
+
+/** 冒烟夹具：往父块末尾追加一块纯文本子块（显式 id、尾位、纯文本） */
+const appendChildHelper = () => {
+  window.__smokeAddChild = (parentId, text) => {
+    const ed = window.__qua.__editor
+    const now = Date.now()
+    const block = {
+      id: crypto.randomUUID().replace(/-/g, ''),
+      content: text === '' ? [] : [{ t: 'text', v: text }],
+      children: [],
+      created: now,
+      modified: now,
+    }
+    ed.write((tx) => {
+      tx.insert(block, parentId, Number.MAX_SAFE_INTEGER)
+    })
+    ed.renderAll()
+    return block.id
+  }
+}
+const freshPage = async (...args) => {
+  const out = await baseFreshPage(...args)
+  await out.page.evaluate(appendChildHelper)
+  return out
+}
 
 /**
  * **分片**：这份用例集可以被 N 个进程切片跑（`pnpm gate` 把墙钟时间摊到多核上）。
@@ -5096,8 +5121,8 @@ await check('T9d 级联菜单：视图选项悬停即开展开表单层（点击
   const id = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '视图选项悬停测试块')
-    const r = window.__qua.invoke('core.tree/insert-child', { parentId: made, text: '子块' })
-    if (!r?.ok) throw new Error('前置：给测试块加子块失败 ' + JSON.stringify(r))
+    const child = window.__smokeAddChild(made, '子块')
+    if (!child) throw new Error('前置：给测试块加子块失败')
     window.__qua.focusBlock(made, 0)
     return made
   })
@@ -5173,8 +5198,8 @@ await check('T9f 视图选项二级层：自定义预览可切回按声明显示
   const id = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '视图选项回切测试块')
-    const r = window.__qua.invoke('core.tree/insert-child', { parentId: made, text: '子块' })
-    if (!r?.ok) throw new Error('前置：给测试块加子块失败 ' + JSON.stringify(r))
+    const child = window.__smokeAddChild(made, '子块')
+    if (!child) throw new Error('前置：给测试块加子块失败')
     window.__qua.focusBlock(made, 0)
     return made
   })
@@ -5301,7 +5326,7 @@ await check('T9g 块配置弹窗：点开图标与颜色后外壳宽与左缘不
   const bid = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '脸面板几何探针块')
-    window.__qua.invoke('core.tree/insert-child', { parentId: made, text: '子块' })
+    window.__smokeAddChild(made, '子块')
     window.__qua.focusBlock(made, 0)
     return made
   })
@@ -41540,10 +41565,9 @@ await check('T303c 正文染色穿过传递型引用：源默认/引用覆盖可
   const fx = await page.evaluate(() => {
     const q = window.__qua
     const ed = q.__editor
-    const inv = (name, args) => q.invoke(name, args)
     const pageId = ed.rows()[0].block.id
-    inv('core.tree/insert-child', { parentId: pageId, text: 'T303CTGT' })
-    inv('core.tree/insert-child', { parentId: pageId, text: 'T303CREF' })
+    window.__smokeAddChild(pageId, 'T303CTGT')
+    window.__smokeAddChild(pageId, 'T303CREF')
     const textOf = (b) => (b.content ?? []).map((r) => (r.t === 'text' ? r.v : '')).join('')
     const kids = ed.store.find(pageId)?.children ?? []
     const tgt = kids.find((b) => textOf(b) === 'T303CTGT')
@@ -41554,7 +41578,7 @@ await check('T303c 正文染色穿过传递型引用：源默认/引用覆盖可
         b.content = [{ id: 't303c-ref', t: 'ref', to: tgt.id }]
       }),
     )
-    inv('core.tree/insert-child', { parentId: ref.id, text: 'T303CCHILD' })
+    window.__smokeAddChild(ref.id, 'T303CCHILD')
     const child = (ed.store.find(ref.id)?.children ?? []).find((b) => textOf(b) === 'T303CCHILD')
     if (!child) throw new Error('前置：引用子块没建出来')
     ed.renderAll()
@@ -46276,8 +46300,8 @@ await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且�
     const inv = (name, args) => q.invoke(name, args)
     const pageId = ed.rows()[0].block.id
     // 目标块：带一条显示声明；引用块：正文只有一枚指向它的引用（＝传递型引用）
-    inv('core.tree/insert-child', { parentId: pageId, text: 'T340TGT' })
-    inv('core.tree/insert-child', { parentId: pageId, text: 'T340REF' })
+    window.__smokeAddChild(pageId, 'T340TGT')
+    window.__smokeAddChild(pageId, 'T340REF')
     const textOf = (b) => (b.content ?? []).map((r) => (r.t === 'text' ? r.v : '')).join('')
     const kids = ed.store.find(pageId)?.children ?? []
     const tgt = kids.find((b) => textOf(b) === 'T340TGT')
@@ -46351,8 +46375,8 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
     const ed = q.__editor
     const inv = (name, args) => q.invoke(name, args)
     const pageId = ed.rows()[0].block.id
-    inv('core.tree/insert-child', { parentId: pageId, text: 'T341TGT' })
-    inv('core.tree/insert-child', { parentId: pageId, text: 'T341REF' })
+    window.__smokeAddChild(pageId, 'T341TGT')
+    window.__smokeAddChild(pageId, 'T341REF')
     const textOf = (b) => (b.content ?? []).map((r) => (r.t === 'text' ? r.v : '')).join('')
     const kids = ed.store.find(pageId)?.children ?? []
     const tgt = kids.find((b) => textOf(b) === 'T341TGT')
@@ -46364,7 +46388,7 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
         b.content = [{ id: 't341-ref', t: 'ref', to: tgt.id }]
       }),
     )
-    inv('core.tree/insert-child', { parentId: ref.id, text: 'T341CHILD' })
+    window.__smokeAddChild(ref.id, 'T341CHILD')
     const child = (ed.store.find(ref.id)?.children ?? []).find((b) => textOf(b) === 'T341CHILD')
     if (!child) throw new Error('前置：引用子块没建出来')
     ed.renderAll()
@@ -46636,7 +46660,7 @@ await check('T343 露面卡片成员实时刷新：给源块新增子块，投�
   assert(before.length === 2, `前置：卡片＝源的两个直接子块：${JSON.stringify(before)}`)
 
   // 给源块新增一个子块；不聚焦、不重开、不手动刷新
-  await page.evaluate((sid) => window.__qua.invoke('core.tree/insert-child', { parentId: sid, text: '子三' }), fx.src)
+  await page.evaluate((sid) => window.__smokeAddChild(sid, '子三'), fx.src)
   await page.waitForTimeout(200)
   const after = await cardIds()
   assert(
@@ -47194,10 +47218,7 @@ await check('T355 思维导图：连线两端贴住节点边、长句在卡片�
     // 长句：节点要按卡片宽度折行（旧版 nowrap ＋ 内联省略，整段文字溢出卡片）
     // 顺带验「往可见的导图里加子块会当场重画」——视图宿主的逐块通知每种 kind 一行，
     // 漏接时节点数停在旧值（配置写进去了、屏幕不动）。
-    await q.invoke('core.tree/insert-child', {
-      parentId: owner.id,
-      text: '这是一句很长的标题，用来验证节点文字在卡片宽度内折行而不是溢出到卡片外面',
-    })
+    window.__smokeAddChild(owner.id, '这是一句很长的标题，用来验证节点文字在卡片宽度内折行而不是溢出到卡片外面')
     const raw = q.__editor.store.find(owner.id)
     return { id: owner.id, kids: raw?.children.length ?? 0 }
   })
@@ -47370,10 +47391,7 @@ await check('T357a 导图节点：单击进单块完整编辑（不建子块）�
     if (!owner) return { err: '「每周复盘」里没有「候选功能」块' }
     await q.invoke('core.view/add', { owner: { kind: 'block', blockId: owner.id }, kind: 'mindmap' })
     // 造两个子块：一个用来编辑、一个当拖拽目标
-    await q.invoke('core.tree/insert-child', { parentId: owner.id, text: '甲节点' })
-    await q.invoke('core.tree/insert-child', { parentId: owner.id, text: '乙节点' })
-    const kids = q.__editor.store.find(owner.id)?.children ?? []
-    return { mapId: owner.id, kids: kids.slice(-2).map((b) => (typeof b === 'string' ? b : b.id)) }
+    return { mapId: owner.id, kids: ['甲节点', '乙节点'].map((text) => window.__smokeAddChild(owner.id, text)) }
   })
   assert(!setup.err, `前置：${setup.err ?? ''}`)
   assert(setup.kids.length >= 2, `导图容器要至少两个子块：${JSON.stringify(setup)}`)
@@ -47515,12 +47533,9 @@ await check('T357b 导图节点：视图身体／大纲子树／聚焦／标签�
     const owner = q.allBlocks().find((b) => (b.text ?? '').trim() === '候选功能')
     await q.invoke('core.view/add', { owner: { kind: 'block', blockId: owner.id }, kind: 'mindmap' })
     const child = async (parentId, text) => {
-      await q.invoke('core.tree/insert-child', { parentId, text })
+      const id = window.__smokeAddChild(parentId, text)
       await wait(120)
-      const b = (q.__editor.store.find(parentId)?.children ?? []).find(
-        (c) => (c.content ?? []).some((r) => r.t === 'text' && r.v === text),
-      )
-      return b?.id ?? ''
+      return id
     }
     const viewNode = await child(owner.id, '视图节点')
     const viewChild = await child(viewNode, '视图子块')
@@ -47703,11 +47718,9 @@ await check('T357c 导图节点新增子块：抬头退场、节点＋、空态�
     await q.invoke('core.view/add', { owner: { kind: 'block', blockId: owner.id }, kind: 'mindmap' })
     await wait(300)
     const child = async (parentId, text) => {
-      await q.invoke('core.tree/insert-child', { parentId, text })
+      const id = window.__smokeAddChild(parentId, text)
       await wait(120)
-      return (q.__editor.store.find(parentId)?.children ?? []).find(
-        (c) => (c.content ?? []).some((r) => r.t === 'text' && r.v === text),
-      )?.id ?? ''
+      return id
     }
     const parent = await child(owner.id, '加子块父')
     const viewParent = await child(owner.id, '视图父')
@@ -47718,9 +47731,8 @@ await check('T357c 导图节点新增子块：抬头退场、节点＋、空态�
     await q.invoke('core.view/set-active', { owner: { kind: 'block', blockId: outlineParent }, viewId: 'outline' })
     const emptyParent = await child(owner.id, '空图节点')
     await q.invoke('core.view/add', { owner: { kind: 'block', blockId: emptyParent }, kind: 'mindmap' })
-    await q.invoke('core.tree/insert-child', { parentId: owner.id, text: '' })
+    const codeNode = window.__smokeAddChild(owner.id, '')
     await wait(150)
-    const codeNode = (q.__editor.store.find(owner.id)?.children ?? []).at(-1)?.id ?? ''
     await q.invoke('core.block/set-type', { blockId: codeNode, type: 'core/code', lang: 'plain' })
     await q.invoke('core.props/set-value', {
       blockId: codeNode,
@@ -47978,11 +47990,10 @@ await check('T357d 导图大纲节点：折叠三角只跟自己那一行 hover�
     await q.invoke('core.page/create')
     await wait(300)
     const pageId = q.pages().find((p) => !before.has(p.id)).id
-    const kids = (id) => (q.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted)
     const add = async (parentId, text) => {
-      await q.invoke('core.tree/insert-child', { parentId, text })
+      const id = window.__smokeAddChild(parentId, text)
       await wait(100)
-      return kids(parentId).find((c) => (c.content ?? []).some((r) => r.t === 'text' && r.v === text))?.id ?? ''
+      return id
     }
     const owner = await add(pageId, '地图主')
     const A = await add(owner, '父节点')
@@ -48114,11 +48125,10 @@ await check('T357e 正文：退格删除空块时父行折叠三角与焦点不�
     await q.invoke('core.page/create')
     await wait(300)
     const pageId = q.pages().find((p) => !before.has(p.id)).id
-    const kids = (id) => (q.__editor.store.find(id)?.children ?? []).filter((c) => !c.deleted)
     const add = async (parentId, text) => {
-      await q.invoke('core.tree/insert-child', { parentId, text })
+      const id = window.__smokeAddChild(parentId, text)
       await wait(120)
-      return kids(parentId).find((c) => (c.content ?? []).some((r) => r.t === 'text' && r.v === text))?.id ?? ''
+      return id
     }
     const P = await add(pageId, '父块')
     const C1 = await add(P, '子一')
@@ -48370,12 +48380,10 @@ await check('T358 在父块中打开：子块 ⇒ 中心换成父块，目标行
     if (found) return found
     const root = ed.doc.roots[0]
     if (!root) return null
-    await window.__qua.invoke('core.tree/insert-child', { parentId: root.id, text: '父块定位探针' })
-    const mid = window.__qua.allBlocks().find((b) => b.text === '父块定位探针')?.id
-    if (!mid) return null
-    await window.__qua.invoke('core.tree/insert-child', { parentId: mid, text: '子块定位探针' })
-    const child = window.__qua.allBlocks().find((b) => b.text === '子块定位探针')?.id
-    return child ? { parent: mid, child } : null
+    const midId = window.__smokeAddChild(root.id, '父块定位探针')
+    if (!midId) return null
+    const childId = window.__smokeAddChild(midId, '子块定位探针')
+    return childId ? { parent: midId, child: childId } : null
   })
   assert(pair, `前置：应能拿到一对父子块：${JSON.stringify(pair)}`)
 
@@ -48451,14 +48459,12 @@ await check('T359 删聚焦空块：菜单预告退出聚焦，删完软删并�
     const ed = window.__qua.__editor
     const root = ed.doc.roots[0]
     if (!root) return null
-    await window.__qua.invoke('core.tree/insert-child', { parentId: root.id, text: '删除落点父块' })
-    const parent = window.__qua.allBlocks().find((b) => b.text === '删除落点父块')?.id
-    if (!parent) return null
-    await window.__qua.invoke('core.tree/insert-child', { parentId: parent, text: '聚焦待删' })
-    const child = window.__qua.allBlocks().find((b) => b.text === '聚焦待删')?.id
-    if (!child) return null
-    window.__qua.invoke('core.block/focus-block', { blockId: child })
-    return { parent, child }
+    const parentId = window.__smokeAddChild(root.id, '删除落点父块')
+    if (!parentId) return null
+    const childId = window.__smokeAddChild(parentId, '聚焦待删')
+    if (!childId) return null
+    window.__qua.invoke('core.block/focus-block', { blockId: childId })
+    return { parent: parentId, child: childId }
   })
   assert(pair, `前置：应造出父子块并聚焦子块：${JSON.stringify(pair)}`)
   await page.waitForTimeout(250)
@@ -48543,7 +48549,7 @@ await check('T360 搜索浮层里删页：确认框压在浮层之上、Esc 先�
   const probeId = await plantProbe(page, '删除确认探针ZZZ')
   assert(probeId, '前置：探针块要建出来')
   const built = await page.evaluate(async (pid) => {
-    await window.__qua.invoke('core.tree/insert-child', { parentId: pid, text: '子块ZZZ' })
+    window.__smokeAddChild(pid, '子块ZZZ')
     const asPage = window.__qua.invoke('core.block/as-page', { blockId: pid })
     const b = window.__qua.__editor.store.find(pid)
     return { asPage: asPage?.ok ?? null, children: b?.children.length ?? -1 }

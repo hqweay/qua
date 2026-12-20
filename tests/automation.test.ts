@@ -570,7 +570,8 @@ test('值表达式：时长再加数按 unit 累加（（结束−开始）+2天
 })
 
 test('闭集：投影命令（automation/<id>）与未知命令都不是可引用的步骤', () => {
-  assert.ok(STEP_COMMANDS.includes('core.tree/insert-child'))
+  assert.ok(STEP_COMMANDS.includes('core.tree/insert-template'))
+  assert.ok(!STEP_COMMANDS.includes('core.tree/insert-child'), '插入子块已退场：统一走在目标下插入模板')
   assert.ok(STEP_COMMANDS.includes('core.editor/insert-text'), '文本动作是能力注册表里的步骤')
   assert.ok(!STEP_COMMANDS.some((c) => c.startsWith('automation/')), '投影命令不打准入标记，天然防递归')
   const target = mkBlock('目标块')
@@ -595,13 +596,13 @@ test('remove-tag：只摘归属；正文里的 `#名` 是提及，不动（同�
   assert.equal(after.content.some((x) => 'to' in x && x.to === tag.id), true, '正文里的 `#名` 是提及，留着不动')
 })
 
-test('insert-child 与 move：建子块纯文本、移动受「不能进自己子树」约束', () => {
+test('insert-template 与 move：在目标下插模板建子块、移动受「不能进自己子树」约束', () => {
   const parent = mkBlock('收集箱')
   const stray = mkBlock('走失的块')
   const { kb } = fixture([parent, stray])
 
   const steps: AutomationStep[] = [
-    { cmd: 'core.tree/insert-child', args: { text: '按模板建的一行' } },
+    { cmd: 'core.tree/insert-template', args: { text: '按模板建的一行' } },
     { cmd: 'core.tree/move', args: { blockId: stray.id, parentId: parent.id, position: 0 } },
   ]
   const r = runAutomationSteps(kb, parent.id, steps)
@@ -609,7 +610,7 @@ test('insert-child 与 move：建子块纯文本、移动受「不能进自己�
   const after = kb.get(parent.id)!
   assert.equal(after.children.length, 2, '建了一个子块，stray 也搬了进来')
   assert.equal(after.children[0]!.id, stray.id, 'position 0：stray 在最前')
-  assert.deepEqual(after.children[1]!.content.map((x) => ('v' in x ? x.v : '')), ['按模板建的一行'], '建子块是纯文本')
+  assert.deepEqual(after.children[1]!.content.map((x) => ('v' in x ? x.v : '')), ['按模板建的一行'], '建子块是模板文本')
 })
 
 /* ------------------------------------------------------------ 投影 */
@@ -711,7 +712,7 @@ test('批量运行：目标集由「如果」圈定；每块独立失败、互�
 test('批量运行：没有「如果」就拒跑（没有选择器就是全库）', () => {
   const rule = mkAutomationBlock({
     name: '无条件规则',
-    def: { enabled: true, triggers: ['manual'], branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: 'x' } }] }] },
+    def: { enabled: true, triggers: ['manual'], branches: [{ steps: [{ cmd: 'core.tree/insert-template', args: { text: 'x' } }] }] },
   })
   const plain = mkBlock('随便一块')
   const { kb } = fixture([rule, plain])

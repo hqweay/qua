@@ -31,7 +31,7 @@ const setNum = (propId: string, value: ArgValue): AutomationStep => ({
   args: { propId, value },
 })
 
-const insertNote = (): AutomationStep => ({ cmd: 'core.tree/insert-child', args: { text: '跑过' } })
+const insertNote = (): AutomationStep => ({ cmd: 'core.tree/insert-template', args: { text: '跑过' } })
 
 function branchRule(opts: {
   name: string

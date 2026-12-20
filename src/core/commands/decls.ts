@@ -510,7 +510,6 @@ export const COMMANDS: CommandDecl[] = [
   /** 定义写回（块身体的编辑面落点）：整份 canonical 定义一次写入；机器面与身体共用 */
   { name: 'core.automation/set-def', title: t('cmd.automation.setDef'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, def: {} }, hidden: true },
   /* ---- id 绑定的树结构（自动化步骤的机器形状；core.editor/insert-block 绑光标） ---- */
-  { name: 'core.tree/insert-child', title: t('cmd.tree.insertChild'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['parentId'], parentId: { type: 'string', ref: 'block' }, text: { type: 'string' } }, hidden: true, automation: true },
   // 「在目标之下插入模板」：无光标（事件/批量可用），模板体是 Markdown（与粘贴同一台编译器）
   { name: 'core.tree/insert-template', title: t('cmd.tree.insertTemplate'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['text'], text: { type: 'string', description: 'markdown template' }, parentId: { type: 'string', ref: 'block' } }, hidden: true, automation: true },
   { name: 'core.tree/move', title: t('cmd.tree.move'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['blockId'], blockId: { type: 'string', ref: 'block' }, parentId: { type: 'string', ref: 'block' }, position: { type: 'integer' } }, hidden: true, automation: true },

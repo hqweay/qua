@@ -13,14 +13,13 @@
  * ⚠️ 失败的报错是**开发者面**的英文（console/throw 不走 msg）；调用方（app 层）
  *    负责把它变成 toast 与撤销记账。
  */
-import { isAutomationBlock, isDeleted, isJournalBlock, isPropDefBlock, mkBlock, type Block } from '../model/model.ts'
+import { isAutomationBlock, isDeleted, isJournalBlock, isPropDefBlock, type Block } from '../model/model.ts'
 import { canWriteText, typeDeclOf } from '../model/types.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { ensureTodoCheckInTx, hasChecklistBlock } from '../kb/ensure-todo-check.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
-import { textRuns } from '../model/runs.ts'
 import { evaluateValueExpr, foldTypedValue, type ValueExprDeps } from '../props/value-expr.ts'
 import { isClickTrigger, type AutomationBranch, type AutomationDef, type AutomationStep } from './automation.ts'
 import { exprResultKind, firstMatchingBranch, foldAccepts, valueExprOf } from './automation.ts'
@@ -675,10 +674,6 @@ function stepGuard(
       }
       return
     }
-    case 'core.tree/insert-child': {
-      presentStepTarget(kb, targetId, a.parentId)
-      return
-    }
     case 'core.tree/insert-template': {
       insertTemplatePlan(kb, step, targetId, ctx)
       return
@@ -772,13 +767,6 @@ function runStepInTx(
       if (!b) throw new Error(`automation step: no such block "${blockId}"`)
       // 只摘归属；正文里的 `#名` 是内容里的提及，不随标签归注销掉。
       if (hasTag(b, tagId)) tx.setTags(blockId, tagIdsOf(b).filter((t) => t !== tagId))
-      return
-    }
-    case 'core.tree/insert-child': {
-      const parentId = stepTarget(kb, targetId, a.parentId)
-      const text = String(resolveArg(a.text, ctx) ?? '')
-      // 一次 run 的所有写入共享同一格时间戳（与 `{ref:'now'}` 定格同一纪律）
-      tx.insert(mkBlock(textRuns(text), { created: ctx.nowMs, modified: ctx.nowMs }), parentId, Number.MAX_SAFE_INTEGER)
       return
     }
     case 'core.tree/insert-template': {

@@ -1778,7 +1778,6 @@ export const MSG = {
   'cmd.automation.runBatch': '批量运行自动化',
   'cmd.automation.toggle': '启用／停用自动化',
   'cmd.automation.setDef': '写自动化定义',
-  'cmd.tree.insertChild': '插入子块',
   'cmd.tree.insertTemplate': '在目标下插入模板',
   'cmd.tree.move': '移动块',
   'cmd.view.add': '新建视图',

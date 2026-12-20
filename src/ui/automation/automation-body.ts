@@ -1103,10 +1103,6 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         cells.push(tagCell(step))
         break
       }
-      case 'core.tree/insert-child': {
-        cells.push(textCell(step, 'text'))
-        break
-      }
       case 'core.editor/insert-text': {
         cells.push(templateCell(step))
         break
@@ -1464,12 +1460,6 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         t('ui.automation.pickTagTitle'),
       )
     })
-  }
-
-  const textCell = (step: AutomationStep, key: string): HTMLElement => {
-    const cur = typeof step.args[key] === 'string' ? (step.args[key] as string) : ''
-    const cell = argCell(key, cur, t('ui.automation.enterText'), () => openValueInput(step, 'text'))
-    return cell
   }
 
   /** 模板问题的一句话（编辑面与保存闸同一份映射，保存闸在 app 层再拦一次） */

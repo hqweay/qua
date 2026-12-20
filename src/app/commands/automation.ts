@@ -9,9 +9,8 @@
  *    撤销记账、按 changes 重画的唯一通道——绕过它（裸 `kb.tx`）的写内存里看得见、
  *    盘上没有，重开就丢。
  */
-import { choicesOf, cycleRefusal, isAutomationBlock, isPropDefBlock, mkBlock, isAutomationDef, todayISO, type Block, type QuerySpec } from '../../core/index.ts'
+import { choicesOf, cycleRefusal, isAutomationBlock, isPropDefBlock, isAutomationDef, todayISO, type Block, type QuerySpec } from '../../core/index.ts'
 import type { Op } from '../../core/kb/types.ts'
-import { textRuns } from '../../core/model/runs.ts'
 import type { Tx as KbTx } from '../../core/kb/types.ts'
 import {
   automationName,
@@ -613,21 +612,6 @@ export function automationCommands(d: AutomationDeps) {
     return true
   }
 
-  /**
-   * `core.tree/insert-child {parentId, text}` 的落点：**id 绑定**的插块
-   * （`core.editor/insert-block` 绑光标，不可当步骤用）。
-   * 建子块是纯文本；与 runner 的原语同一判据，只是这里自己开一笔事务。
-   */
-  const treeInsertChild = (parentId: string, text: string): string => {
-    if (parentId === '' || !d.kb.get(parentId)) return ''
-    const block = mkBlock(textRuns(text))
-    d.tx((tx) => {
-      tx.insert(block, parentId, Number.MAX_SAFE_INTEGER)
-    })
-    d.repaintBlocks([parentId])
-    return block.id
-  }
-
   /** `core.tree/move {blockId, parentId, position}` 的落点（身份约束与 runner 同一份） */
   const treeMove = (blockId: string, parentId: string | null, position?: number): boolean => {
     if (blockId === '') return false
@@ -657,7 +641,6 @@ export function automationCommands(d: AutomationDeps) {
     confirmRunProposal,
     toggleAutomation,
     setAutomationDef,
-    treeInsertChild,
     treeMove,
   }
 }

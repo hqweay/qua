@@ -29,7 +29,7 @@ function fixture(blocks: Block[] = []): { kb: MemoryKb; store: BlockStore } {
   return { kb, store }
 }
 
-function clickDef(propId: string, steps: AutomationStep[] = [{ cmd: 'core.tree/insert-child', args: { text: '子项' } }]): AutomationDef {
+function clickDef(propId: string, steps: AutomationStep[] = [{ cmd: 'core.tree/insert-template', args: { text: '子项' } }]): AutomationDef {
   return {
     enabled: true,
     triggers: [{ on: 'click', propId }],
@@ -114,7 +114,7 @@ test('点击规则解析：只看启用规则；同图标多条启用 = conflict
 
 test('clickRunGuards：与手动链共用分支判定，点击不提供光标', () => {
   const propId = 'prop-status'
-  const branch = { steps: [{ cmd: 'core.tree/insert-child', args: { text: 'x' } }] }
+  const branch = { steps: [{ cmd: 'core.tree/insert-template', args: { text: 'x' } }] }
   const def = clickDef(propId, branch.steps)
   assert.deepEqual(clickRunGuards(def, branch, 'auto', 'target', propId), { ok: true })
   assert.equal(clickRunGuards(null, branch, 'auto', 'target', propId).reason, 'noClick')
@@ -153,7 +153,7 @@ test('runAutomationOnClick：命中运行、未命中/停用/无分支返回 fal
   const disabled = mkAutomationBlock({ name: '停用规则', def: { ...clickDef(prop2.id), enabled: false } })
   const skipped = mkAutomationBlock({
     name: '条件不命中',
-    def: { ...clickDef(prop2.id), branches: [{ when: { is: 'missing-block' }, steps: [{ cmd: 'core.tree/insert-child', args: { text: '不该写' } }] }] },
+    def: { ...clickDef(prop2.id), branches: [{ when: { is: 'missing-block' }, steps: [{ cmd: 'core.tree/insert-template', args: { text: '不该写' } }] }] },
   })
   const second = commandFixture([prop2, target2, disabled, skipped])
   assert.equal(second.cmd.runAutomationOnClick(target2.id, prop2.id), false, '停用或无分支不执行')

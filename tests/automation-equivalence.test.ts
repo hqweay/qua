@@ -32,7 +32,7 @@
  *     present、remove-tag 允许已删标签（有意清理路径）。跨笔已删一律已拒（索引删除即摘出
  *     可见表）；**同笔窗口仍放行**（索引在事务出口才修补）——统一 present 守卫翻转
  *     【有意变更⑥，U6 落地】
- * 12. 规则块边界：set/clear 拒 `_automation` 与一切 `_` 槽；insert-child 造普通块；
+ * 12. 规则块边界：set/clear 拒 `_automation` 与一切 `_` 槽；insert-template 造普通块；
  *     move 搬规则块被拒；规则块的普通属性与标签可写（它仍是普通用户块）
  */
 import { test } from 'node:test'
@@ -102,16 +102,16 @@ function findIncludingDeleted(kb: MemoryKb, id: string): Block | undefined {
   return hit
 }
 
-/** 事件链规则的最小形状：一支触发器 ＋ 一个 insert-child（跑没跑数子块） */
+/** 事件链规则的最小形状：一支触发器 ＋ 一个 insert-template（跑没跑数子块） */
 function birthRule(trigger: AutomationTrigger): AutomationDef {
   return {
     enabled: true,
     triggers: [trigger],
-    branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }],
+    branches: [{ steps: [{ cmd: 'core.tree/insert-template', args: { text: '反应' } }] }],
   }
 }
 
-/** 目标块的反应子块数（insert-child 每跑一次多一个；吃块对象——软删的块 `kb.get` 看不见） */
+/** 目标块的反应子块数（insert-template 每跑一次多一个；吃块对象——软删的块 `kb.get` 看不见） */
 function reactionCount(target: Block): number {
   return target.children.filter((c) => c.children.length === 0 && c.content.some((r) => 'v' in r && r.v === '反应')).length
 }
@@ -187,7 +187,7 @@ test('等式②：值变开火（changed 腿）；置空开火（left 腿）；�
   const rule = mkAutomationBlock({ name: '数量动一次数一次', def: birthRule({ on: 'changed', query: hasProp(numDef.id) }) })
   const edgeRule = mkAutomationBlock({
     name: '进入与离开',
-    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }, { on: 'left', query: hasProp(numDef.id) }], branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }] },
+    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }, { on: 'left', query: hasProp(numDef.id) }], branches: [{ steps: [{ cmd: 'core.tree/insert-template', args: { text: '反应' } }] }] },
   })
   const { kb } = engineFixture([numDef, fresh, rule, edgeRule])
 
@@ -361,7 +361,7 @@ test('等式⑤：when 对 after 求值——触发器命中但条件看的是�
     def: {
       enabled: true,
       triggers: propAny(flag.id),
-      branches: [{ when: { prop: { id: state.id, eq: 'c-doing' } }, steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }],
+      branches: [{ when: { prop: { id: state.id, eq: 'c-doing' } }, steps: [{ cmd: 'core.tree/insert-template', args: { text: '反应' } }] }],
     },
   })
   const { kb } = engineFixture([flag, state, target, rule])
@@ -393,7 +393,7 @@ test('等式⑥：同 tx 同规则同目标一次——多支触发器同时命�
         { on: 'changed', query: hasProp(state.id) },
         { on: 'entered', query: { prop: { id: state.id, eq: 'c-done' } } },
       ],
-      branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }],
+      branches: [{ steps: [{ cmd: 'core.tree/insert-template', args: { text: '反应' } }] }],
     },
   })
   const { kb } = engineFixture([state, target, rule])
@@ -505,7 +505,7 @@ test('等式⑨：旧三种 kind 不是合法形状——读不出定义 → 投
 test('等式⑩：纯删除／纯恢复静默；恢复＋同笔修改按真实原子判定', () => {
   const numDef = mkPropDef('数量', 'number')
   const target = mkBlock('目标')
-  const rule = mkAutomationBlock({ name: '规则', def: { enabled: true, triggers: propAny(numDef.id), branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }] } })
+  const rule = mkAutomationBlock({ name: '规则', def: { enabled: true, triggers: propAny(numDef.id), branches: [{ steps: [{ cmd: 'core.tree/insert-template', args: { text: '反应' } }] }] } })
   const { kb } = engineFixture([numDef, target, rule])
 
   kb.tx((tx) => tx.setProp(target.id, numDef.id, 1))
@@ -566,7 +566,7 @@ test('等式⑪：写入对象必须 present（跨笔）——显式目标／ins
     }
   }
   assert.match(String(run({ cmd: 'core.props/set-value', args: { propId: numDef.id, blockId: victim.id, value: 7 } })), /no such block/, '显式目标已删：拒')
-  assert.match(String(run({ cmd: 'core.tree/insert-child', args: { parentId: victim.id, text: 'x' } })), /no such block/, 'insert 父已删：拒')
+  assert.match(String(run({ cmd: 'core.tree/insert-template', args: { parentId: victim.id, text: 'x' } })), /no such block/, 'insert 父已删：拒')
   assert.match(String(run({ cmd: 'core.tree/move', args: { blockId: mover.id, parentId: parent.id } })), /no such parent/, 'move 目的地父已删：拒')
   assert.match(String(run({ cmd: 'core.tags/add', args: { tagId: tag.id } })), /no such tag/, 'add-tag 标签已删（跨笔）：拒——索引删除即摘出可见表')
   assert.equal(run({ cmd: 'core.tags/remove', args: { tagId: tag.id } }, holder.id), null, 'remove-tag 允许已删标签：清理旧引用是合法路径')
@@ -594,7 +594,7 @@ test('等式⑪【有意变更⑥，已翻转】：同笔窗口——同一笔 t
 
 /* ------------------------------------------------------------ 等式⑫：规则块边界 */
 
-test('等式⑫：规则块边界——set/clear 拒 _automation 与一切 _ 槽；insert-child 造普通块；move 搬规则块被拒；规则块普通属性可写', () => {
+test('等式⑫：规则块边界——set/clear 拒 _automation 与一切 _ 槽；insert-template 造普通块；move 搬规则块被拒；规则块普通属性可写', () => {
   const numDef = mkPropDef('数量', 'number')
   const iconDef = mkPropDef('图标名', 'text')
   const target = mkBlock('目标')
@@ -614,9 +614,9 @@ test('等式⑫：规则块边界——set/clear 拒 _automation 与一切 _ 槽
   assert.match(String(run({ cmd: 'core.props/clear-value', args: { propId: '_automation' } })), /system slot/, 'clear 同样过闸')
   assert.match(String(run({ cmd: 'core.props/set-value', args: { propId: '_icon', value: 'x' } })), /system slot/, '一切 _ 槽都不许（不止 _automation）')
 
-  assert.equal(run({ cmd: 'core.tree/insert-child', args: { text: '规则造的子块' } }), null)
+  assert.equal(run({ cmd: 'core.tree/insert-template', args: { text: '规则造的子块' } }), null)
   const child = kb.get(target.id)!.children[0]!
-  assert.equal(isAutomationBlock(child), false, 'insert-child 造的是普通块')
+  assert.equal(isAutomationBlock(child), false, 'insert-template 造的是普通块')
   assert.equal(child.props?._automation, undefined, '不产出自动化配置')
 
   assert.match(String(run({ cmd: 'core.tree/move', args: { blockId: rule.id, parentId: target.id } })), /identity block/, 'move 拒搬规则块（身份块住顶层）')

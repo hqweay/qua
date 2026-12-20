@@ -33,7 +33,7 @@ test('可提案 ⊆ 可执行，且候选面两半都非空', () => {
 })
 
 test('候选面不齐的能力只可执行：循环/树类不可提案', () => {
-  for (const cmd of ['core.props/cycle', 'core.tree/insert-child', 'core.tree/move']) {
+  for (const cmd of ['core.props/cycle', 'core.tree/insert-template', 'core.tree/move']) {
     assert.ok(STEP_COMMANDS.includes(cmd), `${cmd} must stay executable`)
     assert.ok(!PROPOSABLE.some((c) => c.cmd === cmd), `${cmd} must not be proposable yet`)
   }

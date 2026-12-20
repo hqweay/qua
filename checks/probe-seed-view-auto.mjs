@@ -48,11 +48,22 @@ console.log('① 候选功能:', JSON.stringify({ id: view.id, hasTable: view.ha
 /** ② 自动化：在「候选功能」下新建一行，看它有没有被打上「功能」标签 */
 const auto = await page.evaluate(async () => {
   const q = window.__qua
-  const inv = (n, a = {}) => q.invoke(n, a)
   const backlog = q.allBlocks().find((b) => b.text.trim() === '候选功能')
   if (!backlog) return { err: 'no backlog' }
   const before = q.allBlocks().length
-  await inv('core.tree/insert-child', { parentId: backlog.id, text: '探针新建的一行' })
+  const ed = q.__editor
+  const now = Date.now()
+  const block = {
+    id: crypto.randomUUID().replace(/-/g, ''),
+    content: [{ t: 'text', v: '探针新建的一行' }],
+    children: [],
+    created: now,
+    modified: now,
+  }
+  ed.write((tx) => {
+    tx.insert(block, backlog.id, Number.MAX_SAFE_INTEGER)
+  })
+  ed.renderAll()
   await new Promise((r) => setTimeout(r, 400))
   const fresh = q.allBlocks().find((b) => b.text.trim() === '探针新建的一行')
   const tag = q.allBlocks().find((b) => b.lists?.includes('tag') && (b.aliases?.[0] ?? b.text) === '功能')
