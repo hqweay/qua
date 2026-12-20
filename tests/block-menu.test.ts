@@ -84,6 +84,16 @@ test('块级 ctx：嵌套的页也只留「删页」——身份决定，不按�
   assert.equal(ctx.blockHasPageRole, true)
 })
 
+test('块菜单的删除行带危险标记，其余顶层行不误标', () => {
+  const menu = BINDINGS.filter((b) => b.kind === 'menu' && (b.group ?? '').startsWith('block/'))
+  assert.equal(menu.find((b) => b.command === 'core.block/delete')?.danger, true, '删除是危险项')
+  assert.deepEqual(
+    menu.filter((b) => b.danger).map((b) => b.command),
+    ['core.block/delete'],
+    '顶层只有删除标危险：危险色不许撒到普通编辑动作上',
+  )
+})
+
 test('块菜单的子菜单是行数据：没有命令、必须自己声明作用域', () => {
   const menu = BINDINGS.filter((b) => b.kind === 'menu' && (b.group ?? '').startsWith('block/'))
   for (const b of menu) {

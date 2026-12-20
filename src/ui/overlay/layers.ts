@@ -21,7 +21,7 @@ import { SelectionBarOwner } from './selection-bar-owner.ts'
 import { captureFocus, type FocusReturn } from './focus-return.ts'
 import { placeBeside, placeNear } from '../../view/place.ts'
 import { dismissFloating } from './overlay-dismiss.ts'
-import { menuKeyAction } from './menu-key.ts'
+import { firstEnabledIndex, menuKeyAction, stepEnabledIndex } from './menu-key.ts'
 import { groupTitle } from './group-titles.ts'
 import { QueryGate } from './query-gate.ts'
 import { anySurfaceOpen } from '../surface/surface.ts'
@@ -65,6 +65,8 @@ export interface Row {
   args?: unknown
   keyHint?: string
   disabled?: boolean
+  /** 危险动作（删除等）：危险色与危险底，与禁用项的灰态区分 */
+  danger?: boolean
   /**
    * 这一行自己的动作（动态行用）。给了它，就不走打开菜单时传的根 `onPick`。
    * 例：批量条的「加标签」行在根菜单里打开一个**子菜单**，动作属于这一行，
@@ -188,6 +190,7 @@ export function rowsFromBindings(
       submenu: b.submenu,
       args: b.args,
       keyHint: b.key ? keyLabel(b.key) : b.command ? keyHints.get(b.command) : undefined,
+      ...(b.danger ? { danger: true } : {}),
       ...(b.axis ? { axis: b.axis } : {}),
     }
   })
@@ -814,7 +817,8 @@ export class Layers {
     if (!this.open || !root) return
     root.allRows = rows
     root.rows = rows
-    root.active = Math.min(root.active, Math.max(0, rows.length - 1))
+    const at = Math.min(root.active, Math.max(0, rows.length - 1))
+    root.active = rows[at] && !rows[at]!.disabled ? at : firstEnabledIndex(rows)
     if (query !== undefined && root.inputEl) root.inputEl.value = query
     this.renderRows(root)
   }
@@ -904,7 +908,7 @@ export class Layers {
       inputEl: input,
       rows: o.rows,
       allRows: o.rows,
-      active: 0,
+      active: firstEnabledIndex(o.rows),
       gate: new QueryGate(),
       child: null,
       parent: o.parent,
@@ -984,7 +988,7 @@ export class Layers {
       s === ''
         ? level.allRows
         : level.allRows.filter((r) => fieldsTermsMatch([r.label, r.hint ?? '', r.command ?? '', r.search ?? ''], q))
-    level.active = 0
+    level.active = firstEnabledIndex(level.rows)
     this.renderRows(level)
   }
 
@@ -1021,6 +1025,7 @@ export class Layers {
       item.dataset.id = r.id
       if (i === level.active) item.dataset.active = '1'
       if (r.disabled) item.disabled = true
+      if (r.danger) item.dataset.danger = '1'
       const ico = document.createElement('span')
       ico.className = 'layer-ico'
       // 三档：有图标 → 画；**空串 → 空白但占位**（候选行的普通块——页/块的区分
@@ -1072,13 +1077,15 @@ export class Layers {
         item.appendChild(chev)
       }
       item.addEventListener('mouseenter', () => {
+        if (r.disabled) return
         this.clearHoverTimers()
         level.active = i
         this.renderActive(level)
-        if (!r.disabled) this.onRowEnter(level, r, item)
+        this.onRowEnter(level, r, item)
       })
       item.addEventListener('mouseleave', () => this.onRowLeave(level, r))
       item.addEventListener('mousedown', (e) => {
+        if (r.disabled) return
         e.preventDefault()
         e.stopPropagation()
         this.closeDeeper(level)
@@ -1106,7 +1113,9 @@ export class Layers {
   private move(delta: number): void {
     const level = this.topLevel()
     if (!level || level.rows.length === 0) return
-    level.active = (level.active + delta + level.rows.length) % level.rows.length
+    const next = stepEnabledIndex(level.rows, level.active, delta)
+    if (next < 0) return
+    level.active = next
     this.renderActive(level)
     this.scrollActiveIntoView(level)
   }
@@ -1324,7 +1333,8 @@ export class Layers {
     if (!this.open || !level || level.form) return
     level.allRows = rows
     level.rows = rows
-    level.active = Math.min(level.active, Math.max(0, rows.length - 1))
+    const at = Math.min(level.active, Math.max(0, rows.length - 1))
+    level.active = rows[at] && !rows[at]!.disabled ? at : firstEnabledIndex(rows)
     if (query !== undefined && level.inputEl) level.inputEl.value = query
     this.renderRows(level)
   }
@@ -1448,6 +1458,12 @@ export class Layers {
 
   /** 子面板落位：贴着父行右侧；放不下就翻左（`placeBeside` 同一份判据） */
   private placeSub(box: HTMLElement, rowEl: HTMLElement): void {
+    const pad = 8
+    const viewportCap = Math.max(0, window.innerHeight - pad * 2)
+    if (box.offsetHeight > viewportCap && viewportCap > 0) {
+      box.style.maxHeight = `${viewportCap}px`
+      box.style.overflowY = 'auto'
+    }
     const rowRect = rowEl.getBoundingClientRect()
     const at = placeBeside({
       boxW: box.offsetWidth,
@@ -1458,7 +1474,7 @@ export class Layers {
       side: 'right',
       align: 'start',
       gap: 6,
-      pad: 8,
+      pad,
     })
     box.style.left = `${at.left}px`
     box.style.top = `${at.top}px`
@@ -1489,15 +1505,18 @@ export class Layers {
     if (anchor) {
       // 两侧都放不下这块浮层时把浮层本身夹短到较大的一侧（内部滚动），
       // 宁可短一点也不要盖住触发它的那颗按钮——盖住 = 点它收不回、自动化也点不到，
-      // 只剩 Esc 一条路。夹取只在真放不下时动 maxHeight，正常落位一个字节不改。
+      // 只剩 Esc 一条路。视口本身比菜单还矮时也要夹（否则会溢出下缘），
+      // 正常落位一个字节不改。
       const gap = 6
-      const cap = Math.max(window.innerHeight - anchor.bottom - gap - pad, anchor.top - gap - pad)
-      if (boxH > cap && cap > 120) {
+      const viewportCap = Math.max(0, window.innerHeight - pad * 2)
+      const sideCap = Math.max(window.innerHeight - anchor.bottom - gap - pad, anchor.top - gap - pad)
+      const cap = Math.min(viewportCap, sideCap > 0 ? sideCap : viewportCap)
+      if (boxH > cap && cap > 0) {
         box.style.maxHeight = `${cap}px`
         // 与浮层同一条：夹短 ⇔ 内容比盒子高，必须能滚到（`.layer` 的 overflow
         // 是 hidden，不放开就只有「画不出来也够不着」的那几行）
         box.style.overflowY = 'auto'
-        boxH = cap
+        boxH = box.offsetHeight
       }
     }
     const at = placeNear({

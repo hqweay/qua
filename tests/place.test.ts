@@ -148,3 +148,17 @@ test('向侧面开：两侧都放不下 ⇒ 夹进视口，并如实标出 clamp
   assert.equal(r.left, 8)
   assert.equal(r.clamped, true)
 })
+
+test('右下角锚点：菜单翻到上方且右边夹回视口（两个方向同时贴边也不越界）', () => {
+  const r = placeNear(base({ anchor: rect(VW - 40, VH - 40, 0, 20) }))
+  assert.equal(r.flipped, true)
+  assert.equal(r.top, VH - 40 - 200 - 8)
+  assert.equal(r.left, VW - 240 - 8)
+  assert.ok(r.left >= 8 && r.left + 240 <= VW && r.top >= 8 && r.top + 200 <= VH)
+})
+
+test('向侧面开：浮层比视口还高 ⇒ 顶贴留白（坐标不越出上缘）', () => {
+  const r = placeBeside(besideBase({ boxH: VH + 200, anchor: rect(600, 100, 24, 24) }))
+  assert.equal(r.top, 8)
+  assert.equal(r.clamped, true)
+})

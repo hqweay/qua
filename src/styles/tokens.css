@@ -289,6 +289,8 @@ body[data-theme-preset='forest-dark'] {
   /* 警告记号的弱描边：同一条混合纪律（组件不写 color-mix，只引用这里） */
   --ui-warn-border: color-mix(in srgb, var(--ui-warn) 45%, transparent);
   --ui-danger-border: color-mix(in srgb, var(--ui-danger) 45%, transparent);
+  /* 危险菜单项的悬停/激活底：与强调色 soft 分家，删除类动作扫一眼可辨 */
+  --ui-danger-soft: color-mix(in srgb, var(--ui-danger) 12%, transparent);
   --ui-ok: var(--c-ok);
   --ui-code-bg: var(--c-code);
   --ui-code-max-h: 60vh;

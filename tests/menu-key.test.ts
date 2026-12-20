@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { menuKeyAction } from '../src/ui/overlay/menu-key.ts'
+import { firstEnabledIndex, menuKeyAction, stepEnabledIndex } from '../src/ui/overlay/menu-key.ts'
 
 test('输入法组词期：`↵` 归输入法，不当作「选中这一行」', () => {
   assert.equal(menuKeyAction({ key: 'Enter', isComposing: true }), 'ignore', '组合期 ↵ 是在确认候选')
@@ -30,4 +30,14 @@ test('不组合时：菜单自己的四个键一支不差', () => {
 test('认不出的键放过去：菜单不开时不抢键，开着也不吃', () => {
   assert.equal(menuKeyAction({ key: 'a' }), 'pass')
   assert.equal(menuKeyAction({ key: 'Backspace' }), 'pass')
+})
+
+test('禁用项跳过：方向键不在点不动的行上停；首行选中也从不落到禁用项', () => {
+  const rows = [{ disabled: true }, {}, { disabled: true }, {}]
+  assert.equal(firstEnabledIndex(rows), 1, '首行禁用 ⇒ 从第一条可用行起步')
+  assert.equal(stepEnabledIndex(rows, 1, 1), 3, '向下跳过中间禁用行')
+  assert.equal(stepEnabledIndex(rows, 3, 1), 1, '循环回来仍跳过首行禁用')
+  assert.equal(stepEnabledIndex(rows, 1, -1), 3, '向上同样跳过禁用')
+  assert.equal(firstEnabledIndex([{ disabled: true }]), 0, '全禁用时退回 0（执行仍被 disabled 拦住）')
+  assert.equal(stepEnabledIndex([{ disabled: true }], 0, 1), -1, '全禁用时原地不动')
 })

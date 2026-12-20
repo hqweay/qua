@@ -39,6 +39,8 @@ export interface Binding {
   /** 菜单/工具栏分组，如 `block/1-basic` */
   group?: string
   order?: number
+  /** 危险动作（删除等）：菜单行按危险色呈现，与「不可用」的灰态区分 */
+  danger?: boolean
   layer: Layer
   /** 菜单/斜杠/工具栏的显示名（省略则用命令 title） */
   label?: string
@@ -442,7 +444,7 @@ export const BINDINGS: Binding[] = [
    *
    * 确认不在绑定层：它按**这次删的连带代价**算，没代价就不问 —— 见命令 handler。
    */
-  { command: 'core.block/delete', kind: 'menu', when: 'blockMenuTarget && blockCanDelete', group: 'block/6-delete', order: 10, layer: 'core', keywords: [t('menu.kw.delete'), 'page', 'tag', 'journal'], icon: 'lucide:trash-2' },
+  { command: 'core.block/delete', kind: 'menu', when: 'blockMenuTarget && blockCanDelete', group: 'block/6-delete', order: 10, layer: 'core', keywords: [t('menu.kw.delete'), 'page', 'tag', 'journal'], icon: 'lucide:trash-2', danger: true },
 
   /* ---- AI：发外部请求的动作单独成组（见 group-titles 的 block/7-ai） ---- */
   /**

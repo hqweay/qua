@@ -21,6 +21,7 @@ import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
 import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
+import { mergeMenuRows } from '../retrieval/menu-rows.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
 import { assetMetaOf } from '../../view/asset-views.ts'
@@ -917,28 +918,12 @@ function showMenu(req: MenuRequest): void {
         r.command === 'core.automation/menu' ? { ...r, children: automationRows(req.target?.blockId) } : r,
       )
     /**
-     * 带 `group` 的 extraRows 归到**同组绑定行的末尾**（视图/删除这类有组标题的行），
-     * 无 `group` 的仍 append（原子/备注菜单整份都是这种，行为不变）。
-     * 归到末尾而不是 append 到整表之后：否则它会继承最后一组的标题（分组标题只在
-     * `group` 变化时画一次），「露面看法」就会被误收进「删除」组。
+     * 带 `group` 的 extraRows 归到**同组的末尾**；绑定表里还没有的这个组按组号插到
+     * 正确位置（露面行的 `block/3-appearance` 不再掉到菜单最底）；无 `group` 的仍
+     * append（原子/备注菜单整份都是这种，行为不变）。
      */
     const extra = (req.extraRows ?? []).map((r) => stampTarget(r, req.target))
-    const rows: Row[] = [...bound]
-    for (const r of extra) {
-      if (!r.group) {
-        rows.push(r)
-        continue
-      }
-      let at = -1
-      for (let i = rows.length - 1; i >= 0; i--) {
-        if (rows[i]!.group === r.group) {
-          at = i
-          break
-        }
-      }
-      if (at >= 0) rows.splice(at + 1, 0, r)
-      else rows.push(r)
-    }
+    const rows: Row[] = mergeMenuRows(bound, extra)
     const finalRows = (() => {
       const targetBlock = req.target?.blockId ? kb.get(req.target.blockId) : undefined
       const marked = markDocModeRows(rows, targetBlock)

@@ -162,9 +162,11 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return true
   },
   'core.editor/duplicate-block': (a, app) => {
-    const id = targetBlock(a, app)
-    if (!id) return false
-    if (!app.duplicateBlock(id)) return false
+    const ids = idsOfThisCall(a, app)
+    if (!ids) return false
+    let duplicated = false
+    for (const id of ids) if (app.duplicateBlock(id)) duplicated = true
+    if (!duplicated) return false
     app.toast(t('ui.toast.blockDuplicated'))
     return true
   },
