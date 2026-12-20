@@ -148,7 +148,6 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
     const gutter = deps.gutter?.(r.block.id)
     box.appendChild(
       makeBlockEl(r, (tx) => deps.project(r.block, tx), {
-        single: false,
         find: deps.find,
         dyeColor,
         assetBody: deps.assetBody,

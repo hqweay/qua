@@ -13,12 +13,16 @@
 import {
   belowFieldsFor,
   blockLabel,
+  calendarDayLabel,
   constrainBelowFields,
   dayKeyOf,
   dayStartMs,
   displayDeriveOf,
   liveRollupFace,
   displayRowPropIds,
+  effectiveWeekStart,
+  getCalendarDisplayPrefs,
+  isoWeekNumberForWeek,
   minuteOfDay,
   openActionOf,
   shiftISO,
@@ -37,7 +41,7 @@ import {
   type ViewConfig,
   type ViewRecord,
 } from '../../core/index.ts'
-import { t } from '../../core/infra/msg.ts'
+import { getLocale, t } from '../../core/infra/msg.ts'
 import { fieldRowText } from '../block-ui/field-value.ts'
 import { viewNote } from './view-note.ts'
 
@@ -46,6 +50,10 @@ export interface ViewCalendarDeps {
   records: () => ViewRecord[]
   view: () => ViewConfig | null
   projectTitle: (record: ViewRecord, into: HTMLElement) => void
+  /** 标题投影（可选）：系统日历把日记显示成「日记」而不是长日期；缺省走 blockLabel */
+  labelOf?: (record: ViewRecord) => string
+  /** 由宿主画抬头（中心日历自带粒度/今天/设置工具栏）；省掉内部 `vc-head` */
+  headless?: boolean
   openBlock: (blockId: string, place?: OpenAction) => void
   /** 热力格里点一天 → 落锚并切到日视图（配置写口在装配层；派生栏写镜头，见 QueryView 的 setMode 分支） */
   setMode: (mode: CalendarMode) => void
@@ -141,7 +149,7 @@ export class ViewCalendar {
       }
     }
 
-    this.root.appendChild(this.head(mode))
+    if (!this.deps.headless) this.root.appendChild(this.head(mode))
     const showUndated = undated.length > 0 && cfg.showUndated !== false
     // 一段空白网格加上「下面还有很多条」是最难读懂的局面：先把无日期的记录摆到眼前
     if (byDay.size === 0 && showUndated) {
@@ -231,8 +239,36 @@ export class ViewCalendar {
     const grid = document.createElement('div')
     grid.className = 'vc-grid'
     const month = this.anchor.slice(0, 7)
+    const display = getCalendarDisplayPrefs()
+    const showWeekNums = display.weekNumbers
+    const weekStart = effectiveWeekStart(display)
+    const zh = getLocale() === 'zh'
+    if (showWeekNums) grid.dataset.weeknums = '1'
+    if (showWeekNums) {
+      const head = document.createElement('span')
+      head.className = 'vc-week vc-weeknum-head'
+      head.textContent = t('ui.cal.weekNumber')
+      grid.appendChild(head)
+    }
+    const weekdayLabels = t('ui.cal.weekdays').split(',')
+    const orderedWeekdays = weekStart === 1 ? weekdayLabels : [weekdayLabels[6] ?? '', ...weekdayLabels.slice(0, 6)]
+    for (const day of orderedWeekdays) {
+      const head = document.createElement('span')
+      head.className = 'vc-week'
+      head.textContent = day
+      grid.appendChild(head)
+    }
     for (let i = 0; i < days.length; i += WEEK) {
-      for (const day of days.slice(i, i + WEEK)) {
+      const row = days.slice(i, i + WEEK)
+      if (showWeekNums) {
+        const n = isoWeekNumberForWeek(row)
+        const wn = document.createElement('span')
+        wn.className = 'vc-weeknum'
+        wn.textContent = String(n)
+        wn.dataset.tip = t('ui.cal.weekOf', { n: String(n) })
+        grid.appendChild(wn)
+      }
+      for (const day of row) {
         const box = document.createElement('div')
         box.className = 'vc-day'
         box.dataset.date = day
@@ -242,6 +278,21 @@ export class ViewCalendar {
         num.className = 'vc-day-num'
         num.textContent = String(Number(day.slice(8, 10)))
         box.appendChild(num)
+        if (zh) {
+          const dayLabel = calendarDayLabel(day, 'zh')
+          if (display.lunar && dayLabel.lunar !== '') {
+            const lunar = document.createElement('span')
+            lunar.className = 'vc-day-lunar ui-ellipsis'
+            lunar.textContent = dayLabel.lunar
+            box.appendChild(lunar)
+          }
+          if (display.festivals && dayLabel.festival !== '') {
+            const festival = document.createElement('span')
+            festival.className = 'vc-day-festival ui-ellipsis'
+            festival.textContent = dayLabel.festival
+            box.appendChild(festival)
+          }
+        }
         // 点格子背景/日期数 → 落锚该日进日视图（梯子：月→日）。
         // 格内条目（开记录）与「+N 更多」是按钮、走各自的 click，这里只接非按钮落点——
         // 此前只有 >3 条的日子有路进日视图，1–3 条与空日子都是死路。
@@ -471,7 +522,7 @@ export class ViewCalendar {
       }
       const titleEl = document.createElement('span')
       titleEl.className = 'vc-bar-title ui-ellipsis'
-      titleEl.textContent = blockLabel(item.record.block, (id) => this.deps.store.find(id))
+      titleEl.textContent = this.labelOf(item.record)
       bar.appendChild(titleEl)
       bar.addEventListener('click', (e) => this.deps.openBlock(item.record.block.id, openActionOf(e)))
       alldays.appendChild(bar)
@@ -541,7 +592,7 @@ export class ViewCalendar {
     if (item.span.end) el.style.height = `${Math.max(height, 0.5)}%`
     el.dataset.tip = this.tipOf(item)
     el.dataset.refTo = item.record.block.id
-    const title = blockLabel(item.record.block, (id) => this.deps.store.find(id))
+    const title = this.labelOf(item.record)
     const label = spanTimeLabel(item.span)
     el.setAttribute('aria-label', label ? `${title} ${label}` : title)
     if (label) el.dataset.peekContext = label
@@ -567,8 +618,12 @@ export class ViewCalendar {
   }
 
 
+  private labelOf(record: ViewRecord): string {
+    return this.deps.labelOf?.(record) ?? blockLabel(record.block, (id) => this.deps.store.find(id))
+  }
+
   private tipOf(item: DayItem): string {
-    const title = blockLabel(item.record.block, (id) => this.deps.store.find(id))
+    const title = this.labelOf(item.record)
     const label = spanTimeLabel(item.span)
     const head = label ? `${title}\n${label}` : title
     return item.span.invalidEnd === true ? `${head} · ${t('ui.calendar.invalidEnd')}` : head
@@ -611,7 +666,7 @@ export class ViewCalendar {
     chip.type = 'button'
     chip.className = 'vc-item'
     chip.dataset.blockId = r.block.id
-    const title = blockLabel(r.block, (id) => this.deps.store.find(id))
+    const title = this.labelOf(r)
     // 月格的位置已经答了「哪天」，格标签只报位置答不出的「多久」；起止时刻留给提示层
     const cellLabel = span ? monthCellTimeLabel(span) : ''
     if (cellLabel) {
@@ -719,11 +774,11 @@ export function dateOf(r: ViewRecord, key: string): string {
 }
 
 /** 一个月的格子（含前后补白，六行封顶）：`YYYY-MM` → 周 × 7 个 `YYYY-MM-DD` */
-export function monthCells(month: string): string[][] {
+export function monthCells(month: string, weekStart: 0 | 1 = effectiveWeekStart()): string[][] {
   const [y, m] = month.split('-').map(Number)
   if (!y || !m) return []
   const first = new Date(y, m - 1, 1)
-  const lead = (first.getDay() + 6) % WEEK
+  const lead = (first.getDay() - weekStart + WEEK) % WEEK
   const start = new Date(y, m - 1, 1 - lead)
   const out: string[][] = []
   for (let w = 0; w < 6; w++) {
@@ -830,15 +885,15 @@ function isAllDay(span: TimeSpan): boolean {
   return span.start.dayOnly || span.end?.dayOnly === true
 }
 
-/** 周一为周首（与月网格同一习惯） */
-export function weekStartOf(day: string): string {
+/** 这一周的第一天：周起始跟日历显示偏好（中文默认周一、英文默认周日） */
+export function weekStartOf(day: string, weekStart: 0 | 1 = effectiveWeekStart()): string {
   const [y, m, d] = day.split('-').map(Number)
   const date = new Date(y!, m! - 1, d!)
-  return shiftISO(day, -((date.getDay() + 6) % WEEK))
+  return shiftISO(day, -((date.getDay() - weekStart + WEEK) % WEEK))
 }
 
-export function weekDays(anchor: string): string[] {
-  const first = weekStartOf(anchor)
+export function weekDays(anchor: string, weekStart: 0 | 1 = effectiveWeekStart()): string[] {
+  const first = weekStartOf(anchor, weekStart)
   return Array.from({ length: WEEK }, (_, i) => shiftISO(first, i))
 }
 
