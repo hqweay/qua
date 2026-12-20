@@ -50,7 +50,7 @@ function setup(extra: Block[] = []) {
   const kb = new MemoryKb(store)
   const cmds = apiCommands({
     kb,
-    runMachine: (fn) => {
+    run: (fn) => {
       const r = kb.tx(fn)
       return { ops: r.ops, result: r.result }
     },

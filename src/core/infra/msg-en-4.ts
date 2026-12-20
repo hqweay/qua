@@ -1389,7 +1389,7 @@ export const EN4 = {
 'ui.ai.reasoning.minimal': 'Minimal',
 'ui.ai.reasoning.xhigh': 'Extra High',
 'ui.ai.permission.full': 'Full access',
-'ui.ai.permission.fullDesc': 'Allow the assistant and CLI to write notes directly without asking each time.',
+'ui.ai.permission.fullDesc': 'Allow the assistant and CLI to write notes directly without asking each time; each run can still be undone as one step.',
 'ui.ai.permission.triggerTip': 'Permissions: {mode}. {desc}',
 'ui.ai.mention.jump': 'Jump to {name}',
 'ui.ai.complete.skillEmpty': 'No matching skills',

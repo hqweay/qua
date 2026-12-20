@@ -1083,6 +1083,16 @@ export class BlockStore {
     return this.undoStack.record(capture, sel, kind, at, opts)
   }
 
+  /** 把一笔写并进命名动作的撤销袋（跨异步动作）；见 `UndoStack.absorbAction`。 */
+  absorbAction(action: string, capture: UndoCapture, sel: Sel | null): void {
+    this.undoStack.absorbAction(action, capture, sel)
+  }
+
+  /** 动作边界：袋里的写收成一条撤销条目；见 `UndoStack.finishAction`。 */
+  finishAction(action: string, kind?: UndoKind, at?: number): boolean {
+    return this.undoStack.finishAction(action, kind, at)
+  }
+
   /** 记一笔**设备步**（不碰块的配置改动，如日记宿主的挂载栏）：栈只存闭包，调用在 undo/redo。 */
   recordDevice(step: DeviceUndoStep): boolean {
     return this.undoStack.recordDevice(step)

@@ -7,7 +7,7 @@
  */
 import type { Sel } from './selection.ts'
 import type { UndoCapture } from '../kb/scoped.ts'
-import { mergeStates } from '../kb/scoped.ts'
+import { mergeCapture, mergeStates } from '../kb/scoped.ts'
 
 export type UndoKind = 'insert' | 'delete' | 'structural' | 'mark' | 'other'
 
@@ -58,6 +58,12 @@ export interface UndoEntry extends UndoCapture {
 export class UndoStack {
   private past: UndoEntry[] = []
   private future: UndoEntry[] = []
+  /**
+   * 跨异步动作的写袋（一个动作跨多笔事务与等待，如应用内 CLI Agent 的一轮）。
+   * 归属由每笔写**声明** action id，不是时间窗口——动作还没结束时用户自己的编辑照常各自成条目，
+   * 不会被并进这一条。
+   */
+  private actions = new Map<string, { capture: UndoCapture; sel: Sel | null }>()
   /** 连续同类编辑的合并窗口（1200ms） */
   mergeWindowMs = 1200
 
@@ -73,6 +79,7 @@ export class UndoStack {
   clear(): void {
     this.past = []
     this.future = []
+    this.actions.clear()
   }
 
   /**
@@ -115,6 +122,28 @@ export class UndoStack {
     this.past.push({ ...capture, sel, kind, at, ...(opts.standalone === true ? { standalone: true } : {}) })
     if (this.past.length > 500) this.past.shift()
     return true
+  }
+
+  /**
+   * 把一笔写并进命名动作的写袋（同一动作的多笔捕获按首/尾状态合并）；
+   * 动作结束由 `finishAction` 收成一条，不经过这里就不会进撤销栈。
+   */
+  absorbAction(action: string, capture: UndoCapture, sel: Sel | null): void {
+    const bag = this.actions.get(action)
+    this.actions.set(action, bag
+      ? { capture: mergeCapture(bag.capture, capture), sel: bag.sel }
+      : { capture, sel })
+  }
+
+  /**
+   * 动作边界（如一轮 Agent run 结束）：袋里的写合成一条独立条目（不参与连续编辑合并）。
+   * 袋为空 ⇒ 不建条目、也不切断 redo（与 `record(null)` 同口径）。
+   */
+  finishAction(action: string, kind: UndoKind = 'other', at = Date.now()): boolean {
+    const bag = this.actions.get(action)
+    if (!bag) return false
+    this.actions.delete(action)
+    return this.record(bag.capture, bag.sel, kind, at, { standalone: true })
   }
 
   /**

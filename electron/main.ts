@@ -269,7 +269,7 @@ let kernelPort: Electron.MessagePortMain | null = null
  */
 const pendingApi = new Map<string, { resolve: (reply: unknown) => void; timer: NodeJS.Timeout }>()
 
-function forwardApiInvoke(envelope: unknown): Promise<ApiReplyLike | null> {
+function forwardApiInvoke(envelope: unknown, action?: string): Promise<ApiReplyLike | null> {
   const port = kernelPort
   if (!port) return Promise.resolve(null)
   const id = randomUUID()
@@ -280,7 +280,7 @@ function forwardApiInvoke(envelope: unknown): Promise<ApiReplyLike | null> {
     }, 30_000)
     timer.unref?.()
     pendingApi.set(id, { resolve: (reply) => resolve(reply as ApiReplyLike), timer })
-    port.postMessage({ type: 'qua/api/invoke', id, envelope })
+    port.postMessage({ type: 'qua/api/invoke', id, envelope, ...(action !== undefined && action !== '' ? { action } : {}) })
   })
 }
 
@@ -2026,7 +2026,11 @@ if (!app.requestSingleInstanceLock()) {
     apiTokenStore = createApiTokenStore(join(app.getPath('userData'), 'qua-api.json'))
     apiServer = createApiServer({
       token: () => apiTokenStore!.token(),
-      mcpTokenScope: (token) => aiMcpTokens.get(token)?.scope ?? null,
+      mcpToken: (token) => {
+        const hit = aiMcpTokens.get(token)
+        if (!hit) return null
+        return { scope: hit.scope, ...(hit.runId !== '' ? { action: hit.runId } : {}) }
+      },
       webTools: () => webToolkitFor(aiWebPrefs),
       askMcpQuestion,
       forward: forwardApiInvoke,

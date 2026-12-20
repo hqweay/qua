@@ -2478,6 +2478,9 @@ export function batchEntry(d: Deps): AssistantEntry {
         } catch (e) {
           stopStream()
           if (phase === run) failRun(assistantError(e), meta)
+        } finally {
+          // 一轮结束（成功/失败/停止）：把本轮的写收成一条撤销条目；没写过则无操作
+          d.blocks.finishAction(runId)
         }
       }
 

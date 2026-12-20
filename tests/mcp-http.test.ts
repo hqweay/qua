@@ -67,10 +67,10 @@ interface ForwardEnv {
 }
 
 async function withServer(
-  fn: (port: number, envelopes: ForwardEnv[], audits: AuditEntry[]) => Promise<void>,
+  fn: (port: number, envelopes: ForwardEnv[], audits: AuditEntry[], actions: (string | undefined)[]) => Promise<void>,
   opts?: {
     logArgs?: boolean
-    mcpTokens?: Record<string, 'read' | 'write'>
+    mcpTokens?: Record<string, 'read' | 'write' | { scope: 'read' | 'write'; action?: string }>
     askMcpQuestion?: (
       token: string | undefined,
       request: import('../src/core/ai/question.ts').AiQuestionRequest,
@@ -83,16 +83,26 @@ async function withServer(
 ): Promise<void> {
   const envelopes: ForwardEnv[] = []
   const audits: AuditEntry[] = []
+  const actions: (string | undefined)[] = []
   const server = createApiServer({
     token: () => 'test-token',
     audit: (e) => void audits.push(e),
-    ...(opts?.mcpTokens ? { mcpTokenScope: (token: string) => opts.mcpTokens?.[token] ?? null } : {}),
+    ...(opts?.mcpTokens
+      ? {
+          mcpToken: (token: string) => {
+            const v = opts.mcpTokens?.[token]
+            if (v === undefined) return null
+            return typeof v === 'string' ? { scope: v } : v
+          },
+        }
+      : {}),
     ...(opts?.webTools ? { webTools: opts.webTools } : {}),
     ...(opts?.askMcpQuestion ? { askMcpQuestion: opts.askMcpQuestion } : {}),
     ...(opts?.logArgs ? { logArgs: () => true } : {}),
-    forward: async (envelope): Promise<ApiReplyLike | null> => {
+    forward: async (envelope, action): Promise<ApiReplyLike | null> => {
       const env = envelope as ForwardEnv
       envelopes.push(env)
+      actions.push(action)
       const args = env.args ?? {}
       if (args.__null) return null
       if (typeof args.__err === 'string') return { ok: false, error: { code: args.__err, message: 'm' } }
@@ -101,7 +111,7 @@ async function withServer(
   })
   const port = await server.listen(0)
   try {
-    await fn(port, envelopes, audits)
+    await fn(port, envelopes, audits, actions)
   } finally {
     await server.close()
   }
@@ -322,6 +332,26 @@ test('per-run 临时 MCP token：read 只列只读工具并拒写；write 全量
       assert.equal(unknownToken.status, 401)
     },
     { mcpTokens: { 'run-read': 'read', 'run-write': 'write' } },
+  )
+})
+
+test('/mcp：per-run token 的 run 是本次写的撤销动作（随转发带给渲染层）；guide 口径为本轮一条撤销', async () => {
+  await withServer(
+    async (port, envelopes, _audits, actions) => {
+      const auth = { authorization: 'Bearer run-write', 'content-type': 'application/json' }
+      const find = await call(port, { headers: auth, body: toolBody('qua_find_blocks', { kind: 'page' }) })
+      assert.equal((find.json() as { result: { isError: boolean } }).result.isError, false)
+      assert.equal(envelopes.length, 1)
+      assert.deepEqual(actions, ['run-42'])
+      const guide = await call(port, { headers: auth, body: rpcBody('resources/read', { uri: 'qua://guide' }, 2) })
+      const guideBody = guide.json() as { result?: { contents?: { text?: string }[] } }
+      assert.match(guideBody.result?.contents?.[0]?.text ?? '', /all writes in this run form one undo entry in the app/)
+      const ext = await call(port, { headers: AUTH, body: rpcBody('resources/read', { uri: 'qua://guide' }, 2) })
+      const extBody = ext.json() as { result?: { contents?: { text?: string }[] } }
+      assert.match(extBody.result?.contents?.[0]?.text ?? '', /not added to Qua's local undo stack/)
+      assert.deepEqual(actions, ['run-42'], '读 guide 不转发')
+    },
+    { mcpTokens: { 'run-write': { scope: 'write', action: 'run-42' } } },
   )
 })
 

@@ -59,7 +59,7 @@ function setup() {
   })
   const api = apiCommands({
     kb,
-    runMachine: (fn) => {
+    run: (fn) => {
       const r = kb.tx(fn, { origin: 'machine' })
       return { ops: r.ops, result: r.result }
     },

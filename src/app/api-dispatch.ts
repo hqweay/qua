@@ -31,7 +31,8 @@ export interface ApiPrepareRefs {
 }
 
 export interface ApiDispatcherDeps {
-  invoke: (name: string, args: Record<string, unknown>, via: string) => InvokeResult
+  /** `action`：应用内调用（CLI Agent 某轮）的撤销动作 id；外部调用缺省 */
+  invoke: (name: string, args: Record<string, unknown>, via: string, action?: string) => InvokeResult
   /** 当前库口径（幂等键的命名空间；权威在宿主，手里这份可能是缓存值） */
   libraryId: () => string
   idempotency: () => readonly ApiIdempotencyEntry[]
@@ -92,7 +93,8 @@ function prepareRefsFor(op: ApiCommandOp, args: Record<string, unknown>): ApiPre
 }
 
 export function createApiDispatcher(deps: ApiDispatcherDeps) {
-  return async (env: unknown): Promise<ApiReply> => {
+  /** 第二参 `action` 是该请求所属的应用内撤销动作（per-run token 的 runId）；外部调用无 */
+  return async (env: unknown, action?: string): Promise<ApiReply> => {
     if (!isRecord(env)) return fail('bad-envelope', 'envelope must be an object')
     const command = env.command
     if (typeof command !== 'string' || command === '') return fail('bad-envelope', 'command is required')
@@ -130,7 +132,7 @@ export function createApiDispatcher(deps: ApiDispatcherDeps) {
       }
     }
 
-    const r = deps.invoke(command, args, 'api:http')
+    const r = deps.invoke(command, args, 'api:http', action)
     let reply: ApiReply
     if (!r.ok) {
       reply = fail('invoke-failed', r.error ?? 'invoke failed')

@@ -102,8 +102,11 @@ import type { TxRun } from './types.ts'
 
 export interface ApiDeps {
   kb: KbClient
-  /** 机器来源事务入口（装配层 `runTx` 变体）：op/落盘/重画不变，不进撤销栈、不触发自动化 */
-  runMachine: TxRun
+  /**
+   * API 命令的事务入口：装配层按来源分派——外部调用走机器写（不进撤销栈、不触发自动化），
+   * 应用内 CLI Agent 的一轮并进该轮的撤销袋（结束后一条条目）。
+   */
+  run: TxRun
   /** 提案收口（装配层 `createRunProposalInbox`）：建 pending 并交给用户审阅，库零写入。 */
   proposeRun: (automationId: string, targetIds: readonly string[]) => ApiCommandReply<ApiProposeRunResult>
 }
@@ -440,7 +443,7 @@ export function apiCommands(
     }
 
     const created: ApiInsertResult['created'] = { parentCreated: false, tags: [], choices: [] }
-    const out = d.runMachine((tx) => {
+    const out = d.run((tx) => {
       const parentRes = resolveBlockCreate(parentRef, tx)
       created.parentCreated = parentRes.created
       const parent = parentRes.block
@@ -1125,7 +1128,7 @@ export function apiCommands(
       }
     }
     const created: ApiUpdateResult['created'] = { tags: [], choices: [] }
-    d.runMachine((tx) => {
+    d.run((tx) => {
       if (textContent !== undefined) {
         tx.patch(target.id, (b) => writeBlockContent(b, textContent))
       }
@@ -1186,7 +1189,7 @@ export function apiCommands(
       throw badArgs("today's journal block cannot be deleted")
     }
     if (validateOnly) return { exists: true, blockId: b.id, deleted: false, validatedOnly: true }
-    d.runMachine((tx) => {
+    d.run((tx) => {
       tx.remove(b.id)
     })
     return { exists: true, blockId: b.id, deleted: true }
@@ -1198,7 +1201,7 @@ export function apiCommands(
     if (typeof args.name !== 'string' || args.name.trim() === '') throw badArgs('name is required')
     const name = args.name.trim()
     const existed = kb.resolveAlias(name) !== undefined
-    const block = d.runMachine((tx) => ensurePageInTx(kb, name, tx)).result
+    const block = d.run((tx) => ensurePageInTx(kb, name, tx)).result
     if (!block) throw badArgs('name must not be empty')
     return { pageId: block.id, created: !existed }
   }
@@ -1206,7 +1209,7 @@ export function apiCommands(
   const ensureJournal = (args: Record<string, unknown>): ApiEnsureJournalResult => {
     if (typeof args.date !== 'string' || !isDateStr(args.date)) throw badArgs('date must be YYYY-MM-DD')
     const date = args.date
-    const res = d.runMachine((tx) => ensureJournalInTx(date, tx)).result
+    const res = d.run((tx) => ensureJournalInTx(date, tx)).result
     return { journalId: res.block.id, created: res.created }
   }
 
@@ -1220,7 +1223,7 @@ export function apiCommands(
     const block = mkQueryBlock({ name: args.name.trim(), spec, icon: 'lucide:list-filter' })
     let parentId: string | null = null
     let parentCreated = false
-    d.runMachine((tx) => {
+    d.run((tx) => {
       if (parentRef === undefined) {
         tx.insert(block, null, kb.roots().length)
       } else {
@@ -1267,7 +1270,7 @@ export function apiCommands(
       const predicted = Math.min(at, siblings.length)
       return { blockId: target.id, parentId: parent.id, index: predicted, moved: false, validatedOnly: true }
     }
-    d.runMachine((tx) => {
+    d.run((tx) => {
       tx.move(target.id, parent.id, at)
     })
     const after = kb.get(parent.id)?.children.findIndex((c) => c.id === target.id) ?? -1
@@ -1338,7 +1341,7 @@ export function apiCommands(
       const def = matches[0]!
       // 专属定义复用时若还没声明到 owner 上（半批残留）⇒ 补声明；已声明 ⇒ 零事务
       if (ownerReadId !== undefined && !declaredFieldIds(kb.get(ownerReadId)!).includes(def.id)) {
-        d.runMachine((tx) => tx.patch(ownerReadId, (b) => void declareField(b, def.id)))
+        d.run((tx) => tx.patch(ownerReadId, (b) => void declareField(b, def.id)))
       }
       return { propId: def.id, created: false }
     }
@@ -1361,14 +1364,14 @@ export function apiCommands(
       // 标签要新建时分两笔：同笔事务里 patch 不到刚 insert 的块（tx 守卫），
       // 硬绕（绕过 patch 直接改活块）对已存在块会漏发 op。先建标签、再建定义+声明；
       // 中间的半批（有标签没定义）是良性中间态，重试即收敛，不冒充原子性。
-      const owner = d.runMachine((tx) => resolveTagCreate(ownerRef!, tx)).result
+      const owner = d.run((tx) => resolveTagCreate(ownerRef!, tx)).result
       def.props = { ...(def.props ?? {}), [EXCLUSIVE_TO_PROP]: owner.id }
-      d.runMachine((tx) => {
+      d.run((tx) => {
         tx.insert(def, null, kb.roots().length)
         tx.patch(owner.id, (b) => void declareField(b, def.id))
       })
     } else {
-      d.runMachine((tx) => {
+      d.run((tx) => {
         tx.insert(def, null, kb.roots().length)
         if (ownerReadId !== undefined) tx.patch(ownerReadId, (b) => void declareField(b, def.id))
       })
@@ -1383,7 +1386,7 @@ export function apiCommands(
     const name = args.name.trim()
     const existedTag = kb.findTag(name) !== undefined
     const existedAlias = kb.resolveAlias(name) !== undefined
-    const block = d.runMachine((tx) => ensureTagInTx(kb, name, tx)).result
+    const block = d.run((tx) => ensureTagInTx(kb, name, tx)).result
     if (!block) throw badArgs('tag name must not be empty')
     return { tagId: block.id, created: !existedTag && !existedAlias }
   }
@@ -1396,7 +1399,7 @@ export function apiCommands(
     if (!def) throw notFound(`unknown property: ${args.property}`)
     if (propKindOf(def) !== 'select') throw badArgs('choices are only supported on select properties')
     const createdChoices: { prop: string; label: string }[] = []
-    const choiceId = d.runMachine((tx) =>
+    const choiceId = d.run((tx) =>
       resolveChoiceCreate(def, { name: label }, tx, new Map(), createdChoices),
     ).result
     return { propId: def.id, choiceId, label, created: createdChoices.length > 0 }
@@ -1410,7 +1413,7 @@ export function apiCommands(
     const label = args.label.trim()
     const old = propLabel(def)
     if (normalizeAlias(old) === normalizeAlias(label)) return { propId: def.id, label: old, changed: false }
-    d.runMachine((tx) => {
+    d.run((tx) => {
       tx.renameDef(def.id, label)
     })
     return { propId: def.id, label, changed: true }

@@ -178,15 +178,18 @@ export interface Change {
   id: string
 }
 
-/** 事务发起者：用户动作（缺省）或机器/外部数据写入。 */
+/**
+ * 事务来源：用户动作（缺省）或机器/外部数据写入——只决定自动化反应是否响应（`machine` 静默）。
+ * 撤销归属不从这里派生：它由装配层写入口的策略决定（见 `UndoStack.absorbAction`）。
+ */
 export type TxOrigin = 'user' | 'machine'
 
 /** `tx` 的调用选项：谁发起的（写路径的诊断标签；不改变哪一格可写） */
 export interface TxOpts {
   source?: unknown
   /**
-   * 写入来源轴：`machine` 只落数据、不算用户动作——不进撤销栈、不触发自动化；
-   * 缺省 `user`。`source` 回答通知给谁，`origin` 回答这是不是用户干的。
+   * 自动化来源轴：`machine` 只落数据、不触发自动化；缺省 `user`。
+   * `source` 回答通知给谁，`origin` 回答自动化要不要响应。
    */
   origin?: TxOrigin
 }

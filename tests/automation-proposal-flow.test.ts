@@ -51,7 +51,7 @@ function harness() {
   })
   const api = apiCommands({
     kb,
-    runMachine: (fn) => {
+    run: (fn) => {
       const r = kb.tx(fn, { origin: 'machine' })
       return { ops: r.ops, result: r.result }
     },
@@ -201,7 +201,7 @@ test('确认执行失败整批回滚：两块目标共用一笔事务，前一�
   })
   const api = apiCommands({
     kb,
-    runMachine: (fn) => {
+    run: (fn) => {
       const r = kb.tx(fn, { origin: 'machine' })
       return { ops: r.ops, result: r.result }
     },
