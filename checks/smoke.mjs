@@ -59061,6 +59061,132 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
   return `${tabs.length} 张页签逐张核对：页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学、标签/日记/查询/定义/任务 checkbox/自动化/露面/借脸；data-icon、SVG class 与可见前部图标一致，普通块不再落 file`
 })
 
+/**
+ * **中文输入法组合期间，空分割线的「添加说明」提示要让位。**
+ *
+ * 判据是 CSS 生成内容的计算值（真 CDP 输入管线，手搓 compositionend 测不出拼音候选）：
+ *   · `compositionstart` 一起手立即隐藏（不等 preedit 落入 DOM）；
+ *   · 取消候选且块仍为空 ⇒ 提示恢复；
+ *   · 提交中文后 ⇒ 锚换成正文，提示不重现；
+ *   · 普通键入（非 IME）同样只在该空着时显示提示。
+ */
+await check('T559 分割线空说明提示：中文组合起手即藏、取消空块恢复、提交与普通输入后不再现', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '前置：第一页里应有可编辑的内容块')
+
+  const makeDivider = (leafId, seen) =>
+    page.evaluate(({ tid, seen }) => {
+      const ed = window.__qua.__editor
+      ed.insert.insertDividerAfter(tid)
+      const find = (list) => {
+        for (const b of list) {
+          if (b.props?._type === 'core/divider' && !seen.includes(b.id)) return b
+          const hit = find(b.children ?? [])
+          if (hit) return hit
+        }
+        return null
+      }
+      const d = find(ed.doc.roots)
+      return d ? d.id : null
+    }, { tid: leafId, seen })
+
+  const read = (id) =>
+    page.evaluate((id) => {
+      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const a = blk?.querySelector('.tx-caret-anchor[data-divider-hint]')
+      const tx = blk?.querySelector(':scope > .tx')
+      const ed = window.__qua.__editor
+      return {
+        empty: blk?.dataset.dividerEmpty ?? null,
+        caret: blk?.dataset.caret ?? null,
+        composing: ed.probe.isComposing === true,
+        containerComposing: document.querySelector('#editor')?.dataset.composing ?? null,
+        hintAttr: a?.dataset.dividerHint ?? null,
+        hintContent: a ? getComputedStyle(a, '::after').content : null,
+        hasAnchor: Boolean(a),
+        modelText: (ed.store.find(id)?.content ?? [])
+          .filter((r) => r.t === 'text')
+          .map((r) => r.v)
+          .join(''),
+        domText: tx?.textContent ?? null,
+        starts: window.__dividerStarts ?? [],
+      }
+    }, id)
+
+  const d1 = await makeDivider(target.id, [])
+  assert(d1, '前置：第一条空分割线应插进模型')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), d1)
+  await page.waitForTimeout(250)
+
+  // 记录 compositionstart 派发当下（容器处理器已跑完、尚未有 preedit input）的提示状态
+  await page.evaluate((id) => {
+    window.__dividerStarts = []
+    document.addEventListener('compositionstart', () => {
+      const a = document.querySelector(`.blk[data-block-id="${id}"] .tx-caret-anchor[data-divider-hint]`)
+      window.__dividerStarts.push(a ? getComputedStyle(a, '::after').content : null)
+    })
+  }, d1)
+
+  let s = await read(d1)
+  assert(s.empty === '1' && s.caret === '1', `前置：空分割线聚焦（caret=1）：${JSON.stringify(s)}`)
+  assert(s.hintAttr && s.hintContent && s.hintContent !== 'none' && s.hintContent !== '""', `聚焦空说明应显示占位提示：${JSON.stringify(s)}`)
+  assert(s.containerComposing === null, `静息不该挂组合态：${JSON.stringify(s)}`)
+
+  const cdp = await page.context().newCDPSession(page)
+  for (const text of ['z', 'zh', 'zho', 'zhon', 'zhong']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    await page.waitForTimeout(45)
+    s = await read(d1)
+    assert(s.composing && s.containerComposing === '1', `拼音候选 ${text} 期间应在组合态：${JSON.stringify(s)}`)
+    assert(s.hintContent === 'none', `拼音候选 ${text} 期间提示必须隐藏：${JSON.stringify(s)}`)
+  }
+  assert(s.modelText === 'zhong', `拼音候选应真的逐笔进模型：${JSON.stringify(s)}`)
+  assert(s.starts.length >= 1 && s.starts.every((v) => v === 'none'), `compositionstart 立即隐藏提示（不等 preedit）：${JSON.stringify(s.starts)}`)
+
+  // 取消候选：预编辑串收回、块仍为空 ⇒ 提示恢复
+  await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await page.waitForTimeout(300)
+  s = await read(d1)
+  assert(!s.composing && s.containerComposing === null, `取消候选后应退出组合态：${JSON.stringify(s)}`)
+  assert(s.empty === '1' && s.modelText === '', `取消候选且空块应回到空说明：${JSON.stringify(s)}`)
+  assert(s.hasAnchor && s.hintAttr && s.hintContent !== 'none', `取消候选且为空后提示应恢复：${JSON.stringify(s)}`)
+
+  // 提交中文：正文替换空锚，提示不重现（焦点/悬停也在也不显示）
+  for (const text of ['n', 'ni', 'nih', 'niha', 'nihao']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    await page.waitForTimeout(45)
+  }
+  await cdp.send('Input.insertText', { text: '你好' })
+  await page.waitForTimeout(300)
+  s = await read(d1)
+  assert(!s.composing && s.containerComposing === null, `中文提交后应退出组合态：${JSON.stringify(s)}`)
+  assert(s.modelText === '你好' && s.empty === null, `中文提交应落成说明正文：${JSON.stringify(s)}`)
+  assert(!s.hasAnchor && s.hintContent === null, `提交后提示不得重现（锚已换正文）：${JSON.stringify(s)}`)
+  await page.evaluate((id) => window.__qua.focusBlock(id, 2), d1)
+  await page.waitForTimeout(150)
+  s = await read(d1)
+  assert(!s.hasAnchor && s.caret === '1' && s.hintContent === null, `提交后有字再聚焦也不重现提示：${JSON.stringify(s)}`)
+
+  // 普通输入（非 IME）：空着有提示，键入后消失且不再现
+  const d2 = await makeDivider(target.id, [d1])
+  assert(d2, '前置：第二条空分割线应插进模型')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), d2)
+  await page.waitForTimeout(250)
+  s = await read(d2)
+  assert(s.empty === '1' && s.hintContent !== 'none' && s.hintContent !== '""', `普通输入前空分割线应显示提示：${JSON.stringify(s)}`)
+  await page.keyboard.type('abc')
+  await page.waitForTimeout(300)
+  s = await read(d2)
+  assert(s.modelText === 'abc' && s.empty === null, `普通键入应落成说明正文：${JSON.stringify(s)}`)
+  assert(!s.hasAnchor && s.hintContent === null, `普通输入后提示不再现：${JSON.stringify(s)}`)
+
+  await ctx.close()
+  return `组合起手即藏（starts=${JSON.stringify(s.starts)}）；取消且空恢复；提交中文与普通输入 abc 后不再现`
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

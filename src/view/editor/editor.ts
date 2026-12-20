@@ -4865,6 +4865,12 @@ export class BlockEditor {
         if (step === 'start') this.probe.isComposing = true
         if (step === 'end') this.probe.isComposing = false
         if (step === 'start' || step === 'end') inputSession.noteComposition(this, step === 'start')
+        // 组合态接到 DOM（与 data-caret 同一口径）：CSS 据此在预编辑一起手就收起分割线的
+        // 「添加说明」提示；只在起止跳变时写，compositionupdate 不反复动 DOM。
+        if (was !== this.probe.isComposing) {
+          if (this.probe.isComposing) this.container.dataset.composing = '1'
+          else delete this.container.dataset.composing
+        }
         this.probe.compositionSeq.push(step)
         /**
          * **组合结束 ⇒ 把欠下的那次重排补上。**
