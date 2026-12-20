@@ -1,48 +1,48 @@
 /**
- * **助手输入区的额度弹窗**：锚定在工具栏仪表盘按钮旁，按当前会话/配置/模型读一份额度。
+ * **助手输入区「全部额度」弹窗**：锚定在附件按钮旁的仪表盘按钮旁。
  *
- * 与设置页额度共用 `readQuota` 主进程读取、归一与 `quota-display` 展示口径：
- *   · 首次打开才读取；同上下文关闭再开复用上次结果，刷新按钮重新读；
- *   · 切换会话/配置/模型即清掉旧快照（在途结果按序号丢弃），不让上一账户/模型留屏；
- *   · 邮箱默认遮蔽，点击显隐；悬停/聚焦窗口行显示精确重置日期时间与已用百分比；
- *   · 打开时每 30s 只改倒计时文本，不重建 DOM、不抢焦点；
- *   · 点击外部或 Esc 关闭，Esc/点击触发钮回焦；窄视口由锚定几何夹在边内。
+ * 一点显示全部已配置提供商/账号，不按当前会话/模型过滤：
+ *   · 汇总逻辑在 `core/ai/quota-aggregate.ts`：当前选中模型所在配置的组最前，其余按配置顺序稳定；
+ *     同 provider + 同已确认账户才合并，相同窗口去重取最新读取，不跨账户混合；
+ *   · 每组独立加载/失败/空态短提示；首开读取全部（并发上限 + 在途去重），刷新重读；
+ *   · 组标题显示提供商/套餐/当前标记/停用标记；账号邮箱默认遮蔽，点击显隐；
+ *   · 每个窗口直接列出周期（含模型作用域）＋剩余百分比＋剩余进度条＋重置倒计时，
+ *     悬停/聚焦显示精确重置日期时间与已用百分比；
+ *   · 打开期间每 30s 只更新倒计时文本；窄屏锚定避边，限高后仅内容区滚动；
+ *   · 点击外部或 Esc 关闭，Esc/触发钮回焦。
  */
 import {
-  filterQuotaWindowsForModel,
+  makeUnavailableQuota,
   maskQuotaEmail,
-  normalizeQuotaSnapshot,
   quotaShortNotice,
   type QuotaSnapshot,
-  type QuotaUnavailableCode,
-  type QuotaUnavailableReason,
   type QuotaWindow,
 } from '../../core/ai/quota.ts'
+import {
+  aggregateQuotaGroups,
+  QuotaLoadQueue,
+  type QuotaAggregateGroup,
+  type QuotaProviderTarget,
+} from '../../core/ai/quota-aggregate.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import {
   createQuotaProgressBar,
   quotaWindowCompactResetText,
-  quotaWindowPeriodLabel,
+  quotaWindowPeriodBaseLabel,
   quotaWindowRemainingText,
   quotaWindowTooltipText,
 } from '../quota-display.ts'
 import { resolveAssistantPickerPosition } from './assistant-model-picker.ts'
 
-export interface AssistantQuotaContext {
-  /** 会话 + 配置实例 + 模型 的稳定上下文键 */
-  key: string
-  configId: string
-  model: string
-  providerName: string
-  modelName: string
-  read?: () => Promise<QuotaSnapshot>
-}
-
 export interface AssistantQuotaPopoverDeps {
   trigger: () => HTMLElement
-  context: () => AssistantQuotaContext | null
-  /** 关闭时通知宿主同步触发钮 aria-expanded；returnFocus 只在键盘关闭时要求回焦 */
+  /** 全部已配置提供商目标（稳定配置顺序） */
+  targets: () => readonly QuotaProviderTarget[]
+  /** 当前会话选中的模型所属配置（用于当前组优先；不做过滤） */
+  currentConfigId: () => string | null
+  /** 复用设置页主进程读取；缺省返回 undefined 视为不支持 */
+  readQuota: (configId: string) => Promise<QuotaSnapshot> | undefined
   onClose?: (returnFocus: boolean) => void
 }
 
@@ -55,18 +55,11 @@ interface CountdownRow {
 }
 
 const COUNTDOWN_TICK_MS = 30_000
-const POPOVER_MAX_WIDTH = 360
-const POPOVER_MAX_HEIGHT = 460
+const MAX_CONCURRENT_QUOTA_READS = 3
+const POPOVER_MAX_WIDTH = 380
+const POPOVER_MAX_HEIGHT = 480
 const POPOVER_GAP = 8
 const POPOVER_MARGIN = 8
-
-function fallbackSnapshot(reason: QuotaUnavailableReason, code: QuotaUnavailableCode): QuotaSnapshot {
-  return {
-    checkedAt: new Date().toISOString(),
-    windows: [],
-    unavailable: { reason, code },
-  }
-}
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag)
@@ -78,25 +71,18 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
 export class AssistantQuotaPopover {
   readonly element: HTMLDivElement
   private readonly deps: AssistantQuotaPopoverDeps
-  private readonly nameEl: HTMLSpanElement
-  private readonly planEl: HTMLSpanElement
-  private readonly modelEl: HTMLSpanElement
-  private readonly emailBtn: HTMLButtonElement
-  private readonly accountLabel: HTMLSpanElement
   private readonly refreshBtn: HTMLButtonElement
   private readonly body: HTMLDivElement
+  private readonly queue: QuotaLoadQueue
   private readonly onRefreshClick: () => void
-  private readonly onEmailClick: () => void
 
   private openState = false
   private disposed = false
-  private contextKey = ''
-  private renderingContext: AssistantQuotaContext | null = null
-  private phase: 'idle' | 'loading' | 'done' = 'idle'
-  private snapshot: QuotaSnapshot | null = null
-  private seq = 0
+  private targets: QuotaProviderTarget[] = []
+  private sourceKey = ''
   private timer: number | null = null
-  private emailRevealed = false
+  private readonly revealed = new Set<string>()
+  private emailButtons = new Map<string, HTMLButtonElement>()
   private countdownRows: CountdownRow[] = []
 
   private readonly onDocPointerDown = (e: Event): void => {
@@ -132,92 +118,62 @@ export class AssistantQuotaPopover {
     this.element.tabIndex = -1
     this.element.setAttribute('role', 'dialog')
     this.element.setAttribute('aria-modal', 'false')
+    this.element.setAttribute('aria-label', t('ui.ai.assistant.quota'))
     this.element.dataset.aiQuotaPopover = ''
 
     const head = el('div', 'ai-quota-pop-head')
-    const idBox = el('div', 'ai-quota-pop-id')
-    this.nameEl = el('span', 'ai-quota-pop-name')
-    this.planEl = el('span', 'ai-quota-pop-plan')
-    this.planEl.hidden = true
-    idBox.append(this.nameEl, this.planEl)
+    const titleEl = el('span', 'ai-quota-pop-title', t('ui.ai.assistant.quota'))
     this.refreshBtn = el('button', 'ai-quota-pop-refresh')
     this.refreshBtn.type = 'button'
     this.refreshBtn.setAttribute('aria-label', t('ui.ai.assistant.quota.refresh'))
     this.refreshBtn.dataset.tip = t('ui.ai.assistant.quota.refresh')
     renderIcon(this.refreshBtn, 'lucide:refresh-cw', 'refresh-cw', 'sm')
-    this.onRefreshClick = () => this.refresh()
+    this.onRefreshClick = () => this.refreshAll()
     this.refreshBtn.addEventListener('click', this.onRefreshClick)
-    head.append(idBox, this.refreshBtn)
-
-    const sub = el('div', 'ai-quota-pop-sub')
-    this.modelEl = el('span', 'ai-quota-pop-model ui-ellipsis')
-    this.emailBtn = el('button', 'ai-quota-pop-email ui-ellipsis')
-    this.emailBtn.type = 'button'
-    this.emailBtn.hidden = true
-    this.onEmailClick = () => {
-      this.emailRevealed = !this.emailRevealed
-      this.paintAccount(this.snapshot)
-    }
-    this.emailBtn.addEventListener('click', this.onEmailClick)
-    this.accountLabel = el('span', 'ai-quota-pop-account ui-ellipsis')
-    this.accountLabel.hidden = true
-    sub.append(this.modelEl, this.emailBtn, this.accountLabel)
+    head.append(titleEl, this.refreshBtn)
 
     this.body = el('div', 'ai-quota-pop-body')
-    this.element.append(head, sub, this.body)
+    this.element.append(head, this.body)
+
+    this.queue = new QuotaLoadQueue({
+      limit: MAX_CONCURRENT_QUOTA_READS,
+      load: (configId) => {
+        const pending = this.deps.readQuota(configId)
+        return pending ?? makeUnavailableQuota(new Date().toISOString(), 'unsupported', 'no-bridge')
+      },
+      onChange: () => {
+        if (this.disposed || !this.openState) return
+        this.paint()
+        this.position()
+      },
+    })
   }
 
   isOpen(): boolean {
     return this.openState
   }
 
-  /** 宿主刷新模型/会话时调用：上下文变了就丢弃旧快照；打开中则立刻按新上下文重读。 */
-  syncContext(): void {
+  /** 宿主配置或当前模型变化时调用：同步目标清单/当前组，不重复请求已完成项。 */
+  syncSources(): void {
     if (this.disposed) return
-    const ctx = this.deps.context()
-    const key = ctx?.key ?? ''
-    if (key === this.contextKey) {
-      if (this.openState && ctx) this.renderingContext = ctx
-      return
-    }
-    this.contextKey = key
-    this.renderingContext = ctx
-    this.seq += 1
-    this.phase = 'idle'
-    this.snapshot = null
-    this.emailRevealed = false
-    this.countdownRows = []
+    if (!this.applySources()) return
     if (!this.openState) return
-    if (!ctx) {
-      this.close(false)
-      return
-    }
-    void this.load(ctx)
+    this.queue.ensureLoaded()
+    this.paint()
+    this.position()
   }
 
   open(): void {
     if (this.disposed || this.openState) return
-    const ctx = this.deps.context()
-    if (!ctx) return
-    const changed = ctx.key !== this.contextKey
-    if (changed) {
-      this.contextKey = ctx.key
-      this.seq += 1
-      this.phase = 'idle'
-      this.snapshot = null
-      this.emailRevealed = false
-    }
-    this.renderingContext = ctx
+    this.applySources()
     this.openState = true
     this.element.hidden = false
+    this.revealed.clear()
     this.addListeners()
     this.startTimer()
-    if (changed || this.phase === 'idle') {
-      void this.load(ctx)
-    } else {
-      this.paint()
-      this.position()
-    }
+    this.queue.ensureLoaded()
+    this.paint()
+    this.position()
     this.element.focus({ preventScroll: true })
   }
 
@@ -227,32 +183,24 @@ export class AssistantQuotaPopover {
       return
     }
     this.openState = false
-    this.seq += 1
-    if (this.phase === 'loading') {
-      this.phase = 'idle'
-      this.snapshot = null
-    }
-    this.emailRevealed = false
     this.stopTimer()
     this.removeListeners()
     this.element.hidden = true
     this.element.removeAttribute('aria-busy')
+    this.revealed.clear()
+    this.emailButtons.clear()
+    this.countdownRows = []
     this.deps.onClose?.(returnFocus)
   }
 
-  refresh(): void {
-    if (!this.openState) return
-    const ctx = this.deps.context()
-    if (!ctx) {
-      this.close(false)
-      return
-    }
-    if (ctx.key !== this.contextKey) {
-      this.contextKey = ctx.key
-      this.emailRevealed = false
-    }
-    this.renderingContext = ctx
-    void this.load(ctx)
+  /** 刷新全部：跳过正在读取/已排队项（避免重复请求）；其余清旧快照重读。 */
+  refreshAll(): void {
+    if (this.disposed || !this.openState) return
+    this.revealed.clear()
+    this.emailButtons.clear()
+    this.queue.refreshAll()
+    this.paint()
+    this.position()
   }
 
   position(): void {
@@ -264,7 +212,7 @@ export class AssistantQuotaPopover {
       maxWidth: POPOVER_MAX_WIDTH,
       maxHeight: POPOVER_MAX_HEIGHT,
       prefer: 'above' as const,
-      align: 'end' as const,
+      align: 'start' as const,
       gap: POPOVER_GAP,
       margin: POPOVER_MARGIN,
     }
@@ -293,44 +241,28 @@ export class AssistantQuotaPopover {
     if (this.disposed) return
     this.close(false)
     this.disposed = true
+    this.queue.dispose()
     this.removeListeners()
     this.stopTimer()
     this.refreshBtn.removeEventListener('click', this.onRefreshClick)
-    this.emailBtn.removeEventListener('click', this.onEmailClick)
     this.element.remove()
   }
 
-  private async load(ctx: AssistantQuotaContext): Promise<void> {
-    const seq = ++this.seq
-    this.renderingContext = ctx
-    this.phase = 'loading'
-    this.snapshot = null
-    this.emailRevealed = false
-    this.paint()
-    this.position()
-    let raw: unknown
-    try {
-      const pending = ctx.read?.()
-      raw = pending ? await pending : null
-    } catch {
-      raw = null
-    }
-    if (this.disposed || !this.openState || seq !== this.seq) return
-    const current = this.deps.context()
-    if (!current || current.key !== this.contextKey) {
-      this.syncContext()
-      return
-    }
-    this.renderingContext = current
-    const clean = normalizeQuotaSnapshot(raw)
-    this.snapshot =
-      clean ??
-      (raw === null && !ctx.read
-        ? fallbackSnapshot('unsupported', 'no-bridge')
-        : fallbackSnapshot('probeFailed', 'unexpected'))
-    this.phase = 'done'
-    this.paint()
-    this.position()
+  private applySources(): boolean {
+    const nextTargets = [...this.deps.targets()]
+    const current = this.deps.currentConfigId() ?? ''
+    const signature =
+      `${current}\u0000` +
+      nextTargets
+        .map((target) =>
+          `${target.configId}\u0000${target.providerName}\u0000${target.providerKey}\u0000${target.disabled === true ? '1' : '0'}`,
+        )
+        .join('\u0001')
+    if (signature === this.sourceKey) return false
+    this.sourceKey = signature
+    this.targets = nextTargets
+    this.queue.setTargets(nextTargets.map((target) => target.configId))
+    return true
   }
 
   private addListeners(): void {
@@ -361,7 +293,7 @@ export class AssistantQuotaPopover {
   }
 
   private tick(): void {
-    if (!this.openState || this.phase !== 'done') return
+    if (!this.openState) return
     const now = Date.now()
     for (const item of this.countdownRows) {
       const text = quotaWindowCompactResetText(item.window, now)
@@ -374,91 +306,125 @@ export class AssistantQuotaPopover {
     }
   }
 
-  private paintHeader(ctx: AssistantQuotaContext): void {
-    const provider = ctx.providerName.trim() || t('ui.ai.assistant.model')
-    this.nameEl.textContent = provider
-    this.modelEl.textContent = ctx.modelName
-    this.element.setAttribute('aria-label', `${t('ui.ai.assistant.quota')} · ${provider}`)
-    this.planEl.hidden = true
-    this.planEl.textContent = ''
-    this.paintAccount(this.snapshot)
-  }
-
-  private paintAccount(snapshot: QuotaSnapshot | null): void {
-    const account = snapshot?.account
-    if (!account) {
-      this.emailBtn.hidden = true
-      this.accountLabel.hidden = true
-      this.accountLabel.textContent = ''
-      return
-    }
-    if (account.plan) {
-      this.planEl.hidden = false
-      this.planEl.textContent = account.plan
-    } else {
-      this.planEl.hidden = true
-      this.planEl.textContent = ''
-    }
-    if (account.email) {
-      this.emailBtn.hidden = false
-      this.accountLabel.hidden = true
-      this.emailBtn.textContent = this.emailRevealed
-        ? account.email
-        : maskQuotaEmail(account.email)
-      const tip = t(this.emailRevealed
-        ? 'ui.ai.assistant.quota.hideEmail'
-        : 'ui.ai.assistant.quota.revealEmail')
-      this.emailBtn.dataset.tip = tip
-      this.emailBtn.setAttribute('aria-label', `${t('ui.ai.assistant.quota.emailAria')} · ${tip}`)
-      this.emailBtn.setAttribute('aria-pressed', String(this.emailRevealed))
-      this.emailBtn.dataset.revealed = this.emailRevealed ? '1' : '0'
-      return
-    }
-    this.emailBtn.hidden = true
-    const provider = this.nameEl.textContent ?? ''
-    if (account.label && account.label !== provider) {
-      this.accountLabel.hidden = false
-      this.accountLabel.textContent = account.label
-    } else {
-      this.accountLabel.hidden = true
-      this.accountLabel.textContent = ''
-    }
-  }
-
   private paint(): void {
-    const ctx = this.renderingContext
-    if (ctx) this.paintHeader(ctx)
-    this.body.replaceChildren()
+    if (this.disposed) return
+    this.emailButtons.clear()
     this.countdownRows = []
-    this.element.setAttribute('aria-busy', this.phase === 'loading' ? 'true' : 'false')
-    if (this.phase === 'loading') {
-      const loading = el('p', 'ai-quota-pop-notice', t('ui.ai.assistant.quota.loading'))
-      loading.dataset.aiQuotaPopState = 'loading'
-      this.body.append(loading)
+    this.element.setAttribute('aria-busy', this.queue.isLoading() ? 'true' : 'false')
+    this.refreshBtn.disabled = this.targets.length === 0
+    this.body.replaceChildren()
+    if (this.targets.length === 0) {
+      const empty = el('p', 'ai-quota-pop-notice', t('ui.ai.assistant.quota.noProviders'))
+      empty.dataset.aiQuotaPopState = 'empty'
+      this.body.append(empty)
       return
     }
-    if (this.phase !== 'done' || !this.snapshot) return
-    const filtered = filterQuotaWindowsForModel(this.snapshot, ctx?.model)
-    const notice = quotaShortNotice(filtered)
-    if (notice) {
-      const note = el('p', 'ai-quota-pop-notice', t(notice.msgId))
-      note.dataset.aiQuotaPopState = notice.state
-      this.body.append(note)
-      return
-    }
-    const list = el('div', 'ai-quota-pop-list')
-    const now = Date.now()
-    for (const window of filtered.windows) list.append(this.windowRow(window, now))
+    const groups = aggregateQuotaGroups(
+      this.queue.entriesFor(this.targets),
+      this.deps.currentConfigId(),
+    )
+    const list = el('div', 'ai-quota-pop-groups')
+    for (const group of groups) list.append(this.groupSection(group))
     this.body.append(list)
   }
 
+  private groupSection(group: QuotaAggregateGroup): HTMLElement {
+    const section = el('section', 'ai-quota-pop-group')
+    section.dataset.aiQuotaGroup = group.key
+    if (group.current) section.dataset.current = '1'
+    if (group.disabled) section.dataset.disabled = '1'
+
+    const head = el('header', 'ai-quota-pop-group-head')
+    const idRow = el('div', 'ai-quota-pop-group-id')
+    idRow.append(el('span', 'ai-quota-pop-name', group.providerName || t('ui.ai.assistant.model')))
+    if (group.current) {
+      idRow.append(el('span', 'ai-quota-pop-current', t('ui.ai.assistant.quota.current')))
+    }
+    if (group.disabled) {
+      idRow.append(el('span', 'ai-quota-pop-disabled', t('ui.ai.providerDisabled')))
+    }
+    const plan = group.snapshot?.account?.plan
+    if (plan) idRow.append(el('span', 'ai-quota-pop-plan', plan))
+    head.append(idRow)
+
+    const sub = el('div', 'ai-quota-pop-sub')
+    const account = group.snapshot?.account
+    if (account?.email) {
+      const btn = el('button', 'ai-quota-pop-email ui-ellipsis')
+      btn.type = 'button'
+      const revealed = this.revealed.has(group.key)
+      btn.textContent = revealed ? account.email : maskQuotaEmail(account.email)
+      const tip = t(revealed
+        ? 'ui.ai.assistant.quota.hideEmail'
+        : 'ui.ai.assistant.quota.revealEmail')
+      btn.dataset.tip = tip
+      btn.setAttribute('aria-label', `${t('ui.ai.assistant.quota.emailAria')} · ${tip}`)
+      btn.setAttribute('aria-pressed', String(revealed))
+      btn.dataset.revealed = revealed ? '1' : '0'
+      btn.addEventListener('click', () => {
+        if (this.revealed.has(group.key)) this.revealed.delete(group.key)
+        else this.revealed.add(group.key)
+        this.paint()
+        this.position()
+        this.emailButtons.get(group.key)?.focus({ preventScroll: true })
+      })
+      this.emailButtons.set(group.key, btn)
+      sub.append(btn)
+    } else if (account?.label && account.label !== group.providerName) {
+      sub.append(el('span', 'ai-quota-pop-account ui-ellipsis', account.label))
+    } else if (account?.workspaceId) {
+      sub.append(el(
+        'span',
+        'ai-quota-pop-account ui-ellipsis',
+        t('ui.ai.quota.workspace', { id: account.workspaceId.slice(0, 8) }),
+      ))
+    }
+    if (sub.childElementCount > 0) head.append(sub)
+    section.append(head)
+
+    const body = el('div', 'ai-quota-pop-group-body')
+    this.paintGroupBody(body, group)
+    section.append(body)
+    return section
+  }
+
+  private paintGroupBody(body: HTMLElement, group: QuotaAggregateGroup): void {
+    if (group.phase !== 'done') {
+      const loading = el('p', 'ai-quota-pop-notice', t('ui.ai.assistant.quota.loading'))
+      loading.dataset.aiQuotaPopState = group.phase === 'idle' ? 'idle' : 'loading'
+      body.append(loading)
+      return
+    }
+    if (group.windows.length > 0) {
+      const list = el('div', 'ai-quota-pop-list')
+      const now = Date.now()
+      for (const window of group.windows) list.append(this.windowRow(window, now))
+      body.append(list)
+      return
+    }
+    const snapshot = group.snapshot
+    const notice = snapshot
+      ? quotaShortNotice(snapshot)
+      : { state: 'empty' as const, msgId: 'ui.ai.assistant.quota.empty' as const }
+    const note = el(
+      'p',
+      'ai-quota-pop-notice',
+      t((notice ?? { state: 'empty', msgId: 'ui.ai.assistant.quota.empty' }).msgId),
+    )
+    note.dataset.aiQuotaPopState = (notice ?? { state: 'empty' }).state
+    body.append(note)
+  }
+
   private windowRow(window: QuotaWindow, nowMs: number): HTMLElement {
-    const label = quotaWindowPeriodLabel(window)
+    const period = quotaWindowPeriodBaseLabel(window)
+    const scope = window.scope
+    const label = scope ? `${scope} · ${period}` : period
     const remainingText = quotaWindowRemainingText(window)
     const remainingPercent = 100 - window.usedPercent
     const resetText = quotaWindowCompactResetText(window, nowMs)
     const row = el('div', 'ai-quota-pop-row')
     row.dataset.aiQuotaPopRow = window.id
+    if (scope) row.dataset.aiQuotaScope = scope
     row.tabIndex = 0
     row.dataset.tip = quotaWindowTooltipText(window)
     row.setAttribute(
@@ -467,9 +433,11 @@ export class AssistantQuotaPopover {
     )
 
     const labelBox = el('span', 'ai-quota-pop-label')
-    const periodEl = el('span', 'ai-quota-pop-period ui-ellipsis', label)
-    const pctEl = el('span', 'ai-quota-pop-pct', remainingText)
-    labelBox.append(periodEl, pctEl)
+    if (scope) labelBox.append(el('span', 'ai-quota-pop-scope ui-ellipsis', scope))
+    labelBox.append(
+      el('span', 'ai-quota-pop-period ui-ellipsis', period),
+      el('span', 'ai-quota-pop-pct', remainingText),
+    )
 
     const bar = createQuotaProgressBar({
       barClass: 'ai-quota-pop-bar',
