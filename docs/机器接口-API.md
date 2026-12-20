@@ -65,7 +65,7 @@ NameRef  = { id: string } | { name: string }                            // 裸�
 - `alias` = 页地址名（如 `"收件箱"`）；`date` = 那一天的日记块；`id` = 块 id。
 - 写入模式（`insert-markdown`、`create-query` 的 parent、`update-block` 的 props.ref 等）：alias 不存在 → **新建页**；date 不存在 → **物化那天**；标签 name 不存在 → **新建标签块**；select 的 name 不存在 → **新建/复活选项**。id 指向不存在的东西 → 整单报错、零写入。
 - 读取/定位模式（`find-blocks`、`get-block`、`update-block`/`delete-block` 的目标、`move-block` 的 block/parent、`ensure-property` 的 ownerTag id）：**什么都不建**，解析不到 → 回执 `warnings` / `exists:false` 或 `not-found`。
-- **共同纪律**（适用于全部 `core.api/*` 写入）：外部写入（全局令牌 / `/v1/invoke`）不进应用本地的撤销栈（用户按 ⌘Z 不会撤掉外部写入）；应用内 CLI Agent 用 per-run 临时令牌的写属于该轮对话动作：整轮合成**一条**撤销条目（`/mcp` 的 `undoAction` 即该轮 runId，外部缺省无此键）；校验失败整单零写入；写入不读 UI 光标/剪贴板，参数必须显式给全。
+- **共同纪律**（适用于全部 `core.api/*` 写入）：外部写入（全局令牌 / `/v1/invoke`）不进应用本地的撤销栈（用户按 ⌘Z 不会撤掉外部写入）；应用内 CLI Agent 用 per-run 临时令牌的写属于该轮对话动作：整轮合成**一条**撤销条目（`/mcp` 的 `undoAction` 即该轮 runId，外部缺省无此键）；需同意档的 per-run 令牌带 `proposal` 标记，写工具落入本轮草稿提案、结束时由用户审阅「应用」才一次提交（丢弃/停止/失败零写入）；校验失败整单零写入；写入不读 UI 光标/剪贴板，参数必须显式给全。
 
 ## `core.api/*` 命令总览
 
@@ -440,7 +440,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 
 **Qua 内置 CLI Agent 的自动接入**：在设置 → AI → **Agent 工具** 页检测/登录本机 CLI（Codex、Claude Code、OpenCode、DeepSeek Harness、Pi、Oh My Pi）后，在助手/模型选择里使用该 CLI 作为对话后端时，Qua **每次调用**自动把当前 MCP 端点注入给子进程（仅当本机接口正在运行且有 token），**不写用户的全局 MCP 配置**；token 一律经环境变量 `QUA_API_TOKEN` 传入，不进命令行参数和仓库/全局配置。每次 CLI 对话由主进程签发**仅对该次运行有效**的临时 MCP token（只对 `/mcp` 有效、不能调 `/v1/invoke`），结束时清理。CLI 运行使用空临时目录作为 cwd 并禁用内置联网/终端/文件工具（Codex `web_search=disabled` + read-only sandbox；Claude `--tools ""`/`--disallowedTools`/`--strict-mcp-config`；OpenCode permission deny 内置工具；DSH `--patch` 禁用 web/bash/pwsh/fs/jobs/子代理/工作流等；Pi `--no-extensions --no-builtin-tools --no-skills --no-prompt-templates --no-context-files` + 临时 MCP 扩展白名单；Oh My Pi `--no-extensions --no-skills --no-rules --no-context-files --no-lsp --no-judge --no-spotlight --no-title --tools=` + 临时 `.omp/mcp.json`/`--only-mcp`，详见 [AI-Agent能力](AI-Agent能力.md)）。
 
-- **唯一作用域**：带笔记材料/附件的只读问答与结构化批改 **不注入 MCP**（`mcpScope:'none'`），只靠本轮材料回答；**自由聊天**按助手权限两档注入——「只看笔记」用 `read` 作用域，「完整权限」用 `write` 作用域；外部 MCP 只在 `write` 作用域注入。per-run token 一律 `allowWeb=false`，`tools/list` 隐藏网页工具。
+- **唯一作用域**：带笔记材料/附件的只读问答与结构化批改 **不注入 MCP**（`mcpScope:'none'`），只靠本轮材料回答；**自由聊天**按助手权限注入——「只看笔记」用 `read` 作用域，「需同意」与「自动档」用 `write` 作用域（需同意档另带 `proposal` 标记，写工具落草稿提案、结束审阅后一次应用）；外部 MCP 只在自动档注入。per-run token 一律 `allowWeb=false`，`tools/list` 隐藏网页工具。
 - **Codex**：追加逐键 `-c mcp_servers.qua.url=<url> -c mcp_servers.qua.bearer_token_env_var=QUA_API_TOKEN`，token 放环境变量；
 - **Claude Code**：不把可执行配置放进命令行，而是每次调用写一个临时 JSON 文件（`qua-claude-mcp-*.json`，`mcpServers.qua` 的 `type:"http"`、`url`、`Authorization` 用 `${QUA_API_TOKEN}` 占位，文件**不含 token**），追加 `--mcp-config <临时文件>` 与 `--allowedTools mcp__qua`，调用结束即删除；临时文件写失败时降级为本次不带 MCP（也不注入 token env）；
 - **OpenCode**：本次调用通过环境变量 `OPENCODE_CONFIG_CONTENT` 注入 `mcp.servers.qua`（`type:"remote"`、`url`、`Authorization: Bearer {env:QUA_API_TOKEN}`、`enabled:true`）；若已有合法的 `OPENCODE_CONFIG_CONTENT` 对象则合并其他顶层字段/`mcp`/`mcp.servers`，不覆盖用户既有配置；并用 `--standalone` 让本次 invocation 读取该配置，token 放环境变量；
@@ -450,7 +450,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 
 设置 → 机器接口页展示 MCP 端点并可复制标准配置；设置 → AI → Agent 工具页有提示说明自动接入并指向机器接口页查看/复制配置。自动注入仅发生在 Qua 发起 CLI Agent 对话这条路径；从终端直接运行 CLI 的外部会话仍需按上面的 JSON 手动配置。
 
-**MCP 令牌作用域**：设置页显示的全局令牌对 `/v1/invoke`、`/mcp` 与 `/v1/commands` 都有全量权限（`write`，供外部客户端使用），且 `allowWeb=true` 可调用网页工具；主进程为单次 CLI 对话开启的临时令牌仅对 `/mcp` 有效，按助手权限两档签发：只看笔记→`read`、完整权限→`write`（`assistantPermissionMcpScope`）；`/v1/invoke` 与 `/v1/commands` 拒绝临时令牌（401）。per-run 临时令牌一律 `allowWeb=false`：`tools/list` 隐藏 `qua_web_search`/`qua_web_fetch`，`tools/call` 调用网页工具返回 `isError:true` 的 `forbidden`（HTTP 200）并写审计；`read` 作用域按契约 `capability` 只返回只读工具（`qua_find_blocks`/`qua_get_block`/`qua_ask_user`），写工具调用返回 `forbidden` 并写审计；`write` 作用域返回 13 条业务工具 + `qua_ask_user`（网页工具仍按 `allowWeb=false` 隐藏）。
+**MCP 令牌作用域**：设置页显示的全局令牌对 `/v1/invoke`、`/mcp` 与 `/v1/commands` 都有全量权限（`write`，供外部客户端使用），且 `allowWeb=true` 可调用网页工具；主进程为单次 CLI 对话开启的临时令牌仅对 `/mcp` 有效，按助手权限签发：只看笔记→`read`、需同意/自动档→`write`（`assistantPermissionMcpScope`；需同意档带 `proposal` 标记）；`/v1/invoke` 与 `/v1/commands` 拒绝临时令牌（401）。per-run 临时令牌一律 `allowWeb=false`：`tools/list` 隐藏 `qua_web_search`/`qua_web_fetch`，`tools/call` 调用网页工具返回 `isError:true` 的 `forbidden`（HTTP 200）并写审计；`read` 作用域按契约 `capability` 只返回只读工具（`qua_find_blocks`/`qua_get_block`/`qua_ask_user`），写工具调用返回 `forbidden` 并写审计；`write` 作用域返回 13 条业务工具 + `qua_ask_user`（网页工具仍按 `allowWeb=false` 隐藏）。
 
 ## 错误码 → HTTP 状态（`/v1/invoke` 与 MCP 传输层）
 
@@ -532,6 +532,6 @@ const after = await quaInvoke('core.api/get-block', { block: { id: got.block.id 
 - 写入面只到上面列出的命令：**没有批量 update、批量 delete、批量 move**（一次一个 `block`）；`get-block` 批量读最多 50；`find-blocks` 最多返回 100 条（`total` 仍报截断前总数）；`get-block` 子块缺省单层 100、整棵顶层 500、`depth` 0–5，可用 `budget` 显式收紧并在返回中读到截断状态。
 - 查询面只到 `find-blocks` 的条件筛选与 `create-query` 建块：没有“执行任意查询规格并返回命中”的专用端点，**不能更新已有查询块的 spec**（改条件走界面或新建）。
 - 定义面只到 `ensure-property`/`ensure-tag`/`add-choice`/`rename-property` 四条命令与 `delete-block` 的软删；改 kind/format/cardinality、选项改名/删除/改图标颜色、把全局定义单独声明给某标签、调整标签字段显隐等仍在应用界面完成（扩展不要静默改 schema）。
-- 更新/删除/移动的 `validateOnly` 只做预检、不写库；`insert-markdown`、`ensure-property`、`ensure-tag`、`add-choice`、`rename-property`、`create-page`、`ensure-journal`、`create-query` 没有 `validateOnly`。外部写入不入本地撤销栈（应用内 CLI Agent 一轮合为一条）；校验失败整单零写入（`ensure-property` 的“新建 ownerTag 标签 + 新建定义”是两笔事务，重试收敛）。
+- 更新/删除/移动的 `validateOnly` 只做预检、不写库；`insert-markdown`、`ensure-property`、`ensure-tag`、`add-choice`、`rename-property`、`create-page`、`ensure-journal`、`create-query` 没有 `validateOnly`。外部写入不入本地撤销栈（应用内 CLI Agent 一轮合为一条；需同意档为审阅后一次应用）；校验失败整单零写入（`ensure-property` 的“新建 ownerTag 标签 + 新建定义”是两笔事务，重试收敛）。
 - 日记：读模式 `find-blocks`/`get-block` 不物化缺失的日期；`delete-block` 拒绝今天；`update-block` 不写日记正文/别名；`move-block` 拒绝以日记为目标；`ensure-journal` 对存在但未装载的日记返回 `not-loaded`。
-- 图片在 `insert-markdown` 中不抓取；附件类属性值请勿传。本地回环单机口径：设置页全局令牌即外部客户端全部凭据，无多用户；CLI 对话使用每次运行签发的临时令牌，仅对 `/mcp` 有效并按助手两档权限分 `read`/`write`（带材料问答与批改不注入 MCP；per-run token 隐藏网页工具）；MCP 无 session/SSE，`tools/call` 不参与 `/v1/invoke` 的幂等键去重；CLI Agent 自动注入仅覆盖 Qua 发起的 CLI 对话调用。
+- 图片在 `insert-markdown` 中不抓取；附件类属性值请勿传。本地回环单机口径：设置页全局令牌即外部客户端全部凭据，无多用户；CLI 对话使用每次运行签发的临时令牌，仅对 `/mcp` 有效并按助手权限分：只看笔记 `read`、需同意/自动档 `write`（需同意档另带 `proposal` 标记，写工具产出本轮提案、审阅后应用；带材料问答与批改不注入 MCP；per-run token 隐藏网页工具）；MCP 无 session/SSE，`tools/call` 不参与 `/v1/invoke` 的幂等键去重；CLI Agent 自动注入仅覆盖 Qua 发起的 CLI 对话调用。

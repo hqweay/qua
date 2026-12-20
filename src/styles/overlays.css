@@ -4199,6 +4199,27 @@
 .ai-batch .batch-review { display: flex; flex-direction: column; gap: var(--ui-gap-2); min-width: 0; }
 .ai-batch .batch-review > * + * { margin-top: 0; }
 .ai-batch .batch-review details > summary { cursor: pointer; }
+.ai-batch .batch-proposal > p { margin: 0; color: var(--ui-text-secondary); }
+.ai-batch .batch-proposal-row > header { align-items: baseline; gap: var(--ui-gap-2); }
+.ai-batch .batch-proposal-kind {
+  flex: 0 0 auto;
+  padding: 0 var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-secondary);
+}
+.ai-batch .batch-proposal-label { min-width: 0; overflow-wrap: anywhere; }
+.ai-batch .batch-proposal-diff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-gap-2);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ai-batch .batch-proposal-before { color: var(--ui-text-secondary); text-decoration: line-through; }
+.ai-batch .batch-proposal-arrow { color: var(--ui-text-tertiary); }
+.ai-batch .batch-proposal-after { color: var(--ui-text); }
 .ai-batch .batch-edit { min-width: 0; flex-wrap: wrap; }
 .ai-batch small, .ai-batch q { color: var(--ui-text-secondary); display: block; }
 .ai-batch section { padding-block: var(--ui-gap-2); border-top: var(--ui-sep) solid var(--ui-border-subtle); }

@@ -284,3 +284,43 @@ test('设备步不与块条目合并：记完设备步，⌘Z 一次只撤设备
   store.undo('me', null)
   assert.equal(plainText(a.content), '甲', '再一次才撤到块编辑')
 })
+
+test('动作袋：新块插入后再改字仍能重做（合并保留落点）', () => {
+  const { a, store, kb } = fixture()
+  const fp0 = forestFingerprint(store.blocks)
+  const r1 = kb.tx((tx) => tx.insert(mkBlock('新'), a.id, 0))
+  const created = r1.undo.after.find((state) =>
+    r1.undo.before.some((before) => before.id === state.id && !before.present))
+  assert.ok(created)
+  store.absorbAction('act', r1.undo, null)
+  const r2 = kb.tx((tx) => tx.patch(created.id, (x) => {
+    writeBlockContent(x, textRuns('新改'))
+    x.modified = 6000
+  }))
+  store.absorbAction('act', r2.undo, null)
+  store.finishAction('act')
+  const fp1 = forestFingerprint(store.blocks)
+  assert.ok(store.undo('me', null))
+  assert.equal(forestFingerprint(store.blocks), fp0)
+  assert.ok(store.redo('me', null))
+  assert.equal(forestFingerprint(store.blocks), fp1)
+})
+
+test('动作袋：移动后再改字仍能撤销回原父（合并保留移动前落点）', () => {
+  const { a, b, store, kb } = fixture()
+  const fp0 = forestFingerprint(store.blocks)
+  const r1 = kb.tx((tx) => tx.move(b.id, a.id, 0))
+  store.absorbAction('act', r1.undo, null)
+  const r2 = kb.tx((tx) => tx.patch(b.id, (x) => {
+    writeBlockContent(x, textRuns('乙改'))
+    x.modified = 6000
+  }))
+  store.absorbAction('act', r2.undo, null)
+  store.finishAction('act')
+  const fp1 = forestFingerprint(store.blocks)
+  assert.ok(store.undo('me', null))
+  assert.equal(forestFingerprint(store.blocks), fp0)
+  assert.equal(store.find(b.id)?.content.length, 1)
+  assert.ok(store.redo('me', null))
+  assert.equal(forestFingerprint(store.blocks), fp1)
+})

@@ -300,7 +300,7 @@ let apiTokenStore: ApiTokenStore | null = null
 let apiServer: ApiServer | null = null
 let apiRunning = false
 /** 每个 CLI Agent run 的临时 MCP token（只认 `/mcp`，run 结束即删；不暴露网页工具） */
-const aiMcpTokens = new Map<string, { scope: McpScope; senderId: number; runId: string }>()
+const aiMcpTokens = new Map<string, { scope: McpScope; senderId: number; runId: string; proposal?: boolean }>()
 /** 渲染层同步来的当前网页搜索/抓取配置（全局 API token 的 MCP 调用用） */
 let aiWebPrefs: AiWebPrefs | undefined
 function questionTimeoutFromEnv(raw: string | undefined): number {
@@ -1374,7 +1374,8 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     typeof r.model !== 'string' ||
     typeof r.user !== 'string' ||
     (r.reasoning !== undefined && typeof r.reasoning !== 'string') ||
-    (r.stream !== undefined && typeof r.stream !== 'boolean')
+    (r.stream !== undefined && typeof r.stream !== 'boolean') ||
+    (r.proposal !== undefined && typeof r.proposal !== 'boolean')
   ) {
     return badArgs()
   }
@@ -1427,11 +1428,12 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       scope: mcpScope,
       senderId,
       runId: rawRunId,
+      ...(r.proposal === true ? { proposal: true } : {}),
     })
   }
-  // 外部 MCP 只在完整权限（write）下注入（最小安全控制：只读助手不接外部工具，避免绕过临时令牌作用域）
+  // 外部 MCP 只在自动档注入：外部工具的动作立即发生、不能进本轮提案草稿，需同意档不注入
   let externalMcp: AgentExternalMcpServer[] = []
-  if (agent !== undefined && mcpScope === 'write') {
+  if (agent !== undefined && mcpScope === 'write' && r.proposal !== true) {
     const servers = normalizeExternalMcpServersPrefs(r.externalMcp) ?? []
     externalMcp = toAgentExternalMcpServers(
       externalMcpForScope(mcpScope, servers),
@@ -2056,7 +2058,11 @@ if (!app.requestSingleInstanceLock()) {
       mcpToken: (token) => {
         const hit = aiMcpTokens.get(token)
         if (!hit) return null
-        return { scope: hit.scope, ...(hit.runId !== '' ? { action: hit.runId } : {}) }
+        return {
+          scope: hit.scope,
+          ...(hit.runId !== '' ? { action: hit.runId } : {}),
+          ...(hit.proposal === true ? { proposal: true } : {}),
+        }
       },
       webTools: () => webToolkitFor(aiWebPrefs),
       askMcpQuestion,

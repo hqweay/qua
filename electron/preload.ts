@@ -261,6 +261,8 @@ const qua = {
     reasoning?: string
     /** 本次 run 的 MCP 作用域；HTTP 提供商忽略 */
     mcpScope?: 'none' | 'read' | 'write'
+    /** 需同意档：本轮写工具产出提案（草稿），结束时由用户审阅后应用 */
+    proposal?: boolean
     images?: { mime: string; dataUrl: string }[]
     /** 显式请求增量流：主进程通过 `qua:ai/stream` 回推同一 runId 的事件 */
     stream?: boolean

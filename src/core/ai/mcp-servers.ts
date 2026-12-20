@@ -6,7 +6,7 @@
  *   - 静态 headers 会上车 CLI 注入（校验后夹进 env/临时配置，不进 argv 日志）；敏感 token
  *     不进这份偏好——按服务器 id 存系统钥匙串（现有 aiSetSecret/aiHasSecret），这里只留
  *     `auth: 'bearer'` 这个「有没有配 bearer」的标记；
- *   - 外部服务器工具不走 Qua MCP 的审批通道，所以只在助手权限为「完整权限」（scope=write）
+ *   - 外部服务器工具不走 Qua MCP 的审批通道，所以只在自动档（scope=write 且非需同意提案档）
  *     时注入 CLI；read / 无 scope 一律不注入（最小安全控制，见 externalMcpForScope）。
  */
 import { parseStrictHttpUrl } from './url.ts'
@@ -193,8 +193,8 @@ export function enabledExternalMcpServers(
 export type ExternalMcpScope = 'none' | 'read' | 'write' | null | undefined
 
 /**
- * 最小安全控制：外部 MCP 工具不经 Qua 的逐次审批，只在完整权限（write）下注入；
- * read / 无 scope 一律返回空数组，外部工具不会被悄悄放出去。
+ * 最小安全控制：外部 MCP 工具不经 Qua 的逐次审批，只在自动档（write 且非提案档）注入；
+ * 本函数挡 read/无 scope，提案档由调用方（主进程 AIChat）另挡；外部工具不会被悄悄放出去。
  */
 export function externalMcpForScope(
   scope: ExternalMcpScope,

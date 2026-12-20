@@ -1,12 +1,15 @@
 /**
- * 助手权限：只看笔记 / 完整权限（默认）+ 单调修订号。
+ * 助手权限三档：只看笔记 / 需同意（默认）/ 自动档 + 单调修订号。
+ *
+ * 写只有两档：需同意（写工具先产出本轮提案，结束时人工审阅、一次应用）、自动档（直接写）。
+ * 只看笔记是不写开关：所有写类能力（批改提案、写工具）都拒。
  *
  * 写授权不是布尔开关——`grant` 在可写模式签发并绑定签发时的修订号。
  * 任何模式切换都会推进修订号，旧提案、晚到响应和旧授权因此永久失效，
  * 应用层生成前与真正提交回调都用同一份判断，不能靠提示词或隐藏按钮代替。
- * 旧数据里的 approval/collab/未知档不再保留：可写默认即完整权限。
+ * 旧数据里的 collab/approval 都指「写入前需确认」，归一到需同意；未知值回默认需同意。
  */
-export type AssistantPermissionMode = 'read' | 'full'
+export type AssistantPermissionMode = 'read' | 'approval' | 'full'
 export type AssistantPromptKind = 'qa' | 'batch'
 /** 可写模式下签发时的修订号；只读模式不签发（null）。 */
 export type AssistantWriteGrant = number
@@ -16,15 +19,18 @@ export interface AssistantPermissionState {
   readonly revision: number
 }
 
-export const ASSISTANT_PERMISSION_MODES: readonly AssistantPermissionMode[] = ['read', 'full']
+export const ASSISTANT_PERMISSION_MODES: readonly AssistantPermissionMode[] = ['read', 'approval', 'full']
+export const DEFAULT_ASSISTANT_PERMISSION_MODE: AssistantPermissionMode = 'approval'
 
-/** 旧会话/旧偏好里的 approval、collab 与未知值统一回落完整权限。 */
+/** 旧会话/旧偏好：collab 与 approval 都表示写入前需确认，归一到需同意；未知值回默认。 */
 export function normalizeAssistantPermissionMode(value: unknown): AssistantPermissionMode {
-  return value === 'read' ? 'read' : 'full'
+  if (value === 'read') return 'read'
+  if (value === 'full') return 'full'
+  return DEFAULT_ASSISTANT_PERMISSION_MODE
 }
 
 export function defaultAssistantPermission(): AssistantPermissionState {
-  return { mode: 'full', revision: 0 }
+  return { mode: DEFAULT_ASSISTANT_PERMISSION_MODE, revision: 0 }
 }
 
 /** 同模式重复选择不推进修订号；切换模式必推进。 */
@@ -49,7 +55,7 @@ export function assistantPermissionAllows(state: AssistantPermissionState, kind:
   return kind === 'qa' || state.mode !== 'read'
 }
 
-/** 完整权限可签发写授权，并绑定当前修订号；只读模式不签发。 */
+/** 可写模式（需同意／自动档）可签发写授权，并绑定当前修订号；只读模式不签发。 */
 export function assistantPermissionGrant(state: AssistantPermissionState): AssistantWriteGrant | null {
   return state.mode === 'read' ? null : state.revision
 }
@@ -62,7 +68,12 @@ export function assistantPermissionGrantValid(
   return grant !== null && state.mode !== 'read' && state.revision === grant
 }
 
-/** 自由聊天/CLI 的 MCP 临时 token 作用域：只读 / 完整写权限。 */
+/** 自由聊天/CLI 的 MCP 临时 token 作用域：只读 / 可写（需同意档的暂存由渲染层按 run 分派）。 */
 export function assistantPermissionMcpScope(mode: AssistantPermissionMode): 'read' | 'write' {
   return mode === 'read' ? 'read' : 'write'
+}
+
+/** 写工具是否先产出本轮提案（需同意）：只有需同意档走暂存＋审阅，自动档直写。 */
+export function assistantPermissionProposesWrites(mode: AssistantPermissionMode): boolean {
+  return mode === 'approval'
 }

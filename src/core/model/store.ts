@@ -1024,6 +1024,38 @@ export class BlockStore {
   }
 
   /**
+   * **草稿分叉**（需同意档的提案沙箱）：深拷森林，并带上读面赖以一致的工作集成员、
+   * 别名已知事实与 catalog 摘要；不复制订阅者、撤销栈与装载回调。
+   *
+   * 为什么不能只 `new BlockStore(structuredClone(blocks))`：工作集模式下别名归属与
+   * 「未装载」判据都读这些私有格——漏拷会让草稿把库里已有的名字判成可用。
+   */
+  fork(): BlockStore {
+    const copy = new BlockStore(structuredClone(this.blocks))
+    copy.workset = {
+      loaded: this.workset.loaded === null ? null : new Set(this.workset.loaded),
+      pinned: new Set(this.workset.pinned),
+      order: new Map(this.workset.order),
+      tick: this.workset.tick,
+      childrenKnown: new Set(this.workset.childrenKnown),
+    }
+    copy.worksetProbe.merges = this.worksetProbe.merges
+    copy.worksetProbe.evictions = this.worksetProbe.evictions
+    copy.worksetProbe.loaded = this.worksetProbe.loaded
+    copy.worksetProbe.pinned = this.worksetProbe.pinned
+    copy.catalogJournals = this.catalogJournals === null
+      ? null
+      : new Map([...this.catalogJournals].map(([id, rec]) => [id, { ...rec }]))
+    copy.catalogDateRefs = this.catalogDateRefs === null ? null : this.catalogDateRefs.map(rec => ({ ...rec }))
+    copy.dirtyDateRefSources = new Set(this.dirtyDateRefSources)
+    copy.aliasFacts = new Map(this.aliasFacts)
+    copy.aliasResolver = this.aliasResolver
+    copy.refsSettledIds = new Set(this.refsSettledIds)
+    copy.derivedSettledIds = new Set(this.derivedSettledIds)
+    return copy
+  }
+
+  /**
    * 整体换库：换数组引用，清 undo，通知所有视图（source 不传）。
    *
    * ⚠️ 这是**今天唯一**还会「整片换掉森林」的路径 —— 而它天然跨库，不产 op 是对的

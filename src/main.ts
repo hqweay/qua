@@ -144,6 +144,9 @@ import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
 import type { S3Values } from './core/sync/s3-config.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps, diff } from './core/kb/diff.ts'
+import { scopedOps } from './core/kb/scoped.ts'
+import { ProposalBook, createProposalKb } from './app/wiring/proposal.ts'
+import type { ProposalApplyResult } from './core/ai/proposal.ts'
 import { migrateMathBlocks } from './core/model/math-migration.ts'
 import { currentLibraryIdOf, DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
@@ -431,10 +434,11 @@ const kb = new MemoryKb(blocks)
  * 没有就绪的行 ⇒ `null`（不知道）：查询不命中，不把「字节还没到」说成「不是书」。
  * 代价：资产索引未就绪时的 `{asset}` 条件是空的（与书卡同一份依赖）。
  */
-kb.setAssetKindOf((hash) => {
+const assetKindOfFor = (hash: string) => {
   const view = assetViewOf(hash)
   return view.state === 'ready' ? assetKindOf(view.mime) : null
-})
+}
+kb.setAssetKindOf(assetKindOfFor)
 const aiRecipeHitQueue: { ruleId: string; recipeId: string; targetIds: string[] }[] = []
 let aiRecipeHitTimer: number | null = null
 /**
@@ -2480,8 +2484,9 @@ function makeAiChat(
   mcpScope?: 'none' | 'read' | 'write',
   images?: readonly { mime: string; dataUrl: string }[],
   stream?: boolean,
+  proposal?: boolean,
 ) => Promise<AiChatResult> {
-  return async (system, user, json, reasoning, mcpScope, images, stream) => {
+  return async (system, user, json, reasoning, mcpScope, images, stream, proposal) => {
     const ai = prefs().ai
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
@@ -2494,6 +2499,7 @@ function makeAiChat(
       json,
       ...(reasoning ? { reasoning } : {}),
       ...(mcpScope ? { mcpScope } : {}),
+      ...(proposal === true ? { proposal: true } : {}),
       ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
       ...(target.config.agent ? { agent: target.config.agent } : {}),
       ...(target.config.agent && ai.cliAgents?.[target.config.agent]?.command
@@ -4668,9 +4674,63 @@ const withApiAction = <T>(action: string | null, fn: () => T): T => {
     apiAction = prev
   }
 }
-/** API 命令的写入口：应用内一轮并进该动作的撤销袋；外部调用仍是机器写。 */
-const apiRun: TxRun = (fn, opts) =>
-  runTxPolicy('machine', apiAction === null ? 'none' : { action: apiAction }, fn, opts)
+/** 需同意档的提案簿：写工具在草稿分叉上执行，结束时审阅后一次应用（不直接落主库）。 */
+const proposalBook = new ProposalBook({ store: blocks, kb, assetKindOf: assetKindOfFor, now: () => Date.now() })
+/** API 命令的按轮读面：提案轮在草稿存在后读草稿，其余读主库。 */
+const apiKb = createProposalKb(proposalBook, () => apiAction)
+/** API 命令的写入口：提案轮写草稿；应用内一轮并进该动作的撤销袋；外部调用仍是机器写。 */
+const apiRun: TxRun = (fn, opts) => {
+  const action = apiAction
+  if (action !== null && proposalBook.has(action)) {
+    const r = proposalBook.write(action, fn)
+    return { ops: r.ops, result: r.result }
+  }
+  return runTxPolicy('machine', action === null ? 'none' : { action }, fn, opts)
+}
+
+/** 应用一轮提案：重验冲突 → 一次 op 批 → 一条撤销条目；与一次普通写同一条应用/落盘/重画路径。 */
+async function applyProposalRun(runId: string): Promise<ProposalApplyResult> {
+  const plan = await proposalBook.planApply(runId)
+  if (plan.status === 'conflict') return { status: 'conflict', ids: plan.conflicts ?? [] }
+  if (plan.status === 'empty' || !plan.ops || !plan.capture) {
+    proposalBook.discard(runId)
+    return { status: 'failed' }
+  }
+  const ops = plan.ops
+  const capture = plan.capture
+  const lookup = blocks.undoLookup()
+  applyOps(blocks.blocks, ops, lookup)
+  blocks.apply(ops, mainEd)
+  blocks.record(capture, null, 'other', Date.now(), { standalone: true })
+  addOps(ops)
+  scheduleSave()
+  if (structuralOf(ops)) {
+    mainEd.reloadFromStore(true, undefined, true)
+  } else {
+    const changed: string[] = []
+    for (const op of ops) {
+      const id = op.e === 'block' ? op.id : op.block
+      if (!changed.includes(id)) changed.push(id)
+    }
+    for (const id of changed) repaintBlock(id)
+    repaintRollupDependents(changed)
+  }
+  scheduleDrawer()
+  scheduleBadge()
+  proposalBook.discard(runId)
+  const ids = plan.ids ?? []
+  return {
+    status: 'applied',
+    count: ids.length,
+    ids,
+    undo: async () => {
+      if (!blocks.undoStack.isLatest(capture)) return false
+      if (scopedOps(blocks.undoLookup(), capture.after).length > 0) return false
+      mainEd.undoStep()
+      return !blocks.undoStack.isLatest(capture)
+    },
+  }
+}
 
 /**
  * 主题插件装配：桌面读约定目录（主进程通用文件 IO），浏览器读当前浏览器本机存储
@@ -5382,6 +5442,12 @@ const runProposalInbox = createRunProposalInbox({
  const assistant = batchEntry({
    blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
    loadReadable: (ids) => (readSubtreesComplete(ids) ? undefined : loadSubtreesForExport(ids).then(() => undefined)),
+   proposals: {
+     begin: (runId) => proposalBook.begin(runId),
+     seal: (runId) => proposalBook.seal(runId),
+     discard: (runId) => proposalBook.discard(runId),
+     apply: (runId) => applyProposalRun(runId),
+   },
   placement: {
     dockOpen: () => axis.slotOpen('right'),
     setDockOpen: open => setDockOpen('right', open),
@@ -5455,10 +5521,10 @@ const runProposalInbox = createRunProposalInbox({
     })
     return typeof off === 'function' ? off : () => {}
   },
-  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream) =>
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal) =>
     makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(
       system, user, json ?? true, reasoning, mcpScope, images,
-      Boolean(stream && LIBRARY_BRIDGE?.onAiStream),
+      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal,
     ),
   cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
   failure: aiReasonText, warn: message => app.toast(message, 'warn'),
@@ -5846,8 +5912,8 @@ const app: App = {
     toast: (text, kind) => app.toast(text, kind),
     choiceUsageIds: (id) => choiceUsageIds(kb, id),
   }),
-  // 机器接口：外部来源写机器事务（不进本地撤销栈）；应用内 run 并进该轮的撤销袋；提案交界面审阅后才写
-  ...apiCommands({ kb, run: apiRun, proposeRun: runProposalInbox.propose }),
+  // 机器接口：外部来源写机器事务（不进本地撤销栈）；应用内 run 并进该轮的撤销袋；需同意档写草稿提案
+  ...apiCommands({ kb: apiKb, run: apiRun, proposeRun: runProposalInbox.propose }),
   ...calloutTypeCommands({
     kb,
     run: runTx,
@@ -7694,16 +7760,27 @@ const apiLibraryReady = currentLogicalLibraryId().then((v) => {
   if (v) apiLibraryId = v
 })
 const apiDispatch = createApiDispatcher({
-  invoke: (name, args, via, action) =>
-    withApiAction(action ?? null, () => registry.invoke(name, args, via)),
+  invoke: (name, args, via, action) => {
+    const proposalAction = action !== undefined && proposalBook.has(action) ? action : null
+    const checkpoint = proposalAction !== null ? proposalBook.checkpoint(proposalAction) : null
+    const r = withApiAction(action ?? null, () => registry.invoke(name, args, via))
+    const failedReply = r.ok && typeof r.result === 'object' && r.result !== null
+      && 'ok' in r.result && r.result.ok === false
+    if (proposalAction !== null && (!r.ok || failedReply)) proposalBook.restore(proposalAction, checkpoint)
+    return r
+  },
   libraryId: () => apiLibraryId,
   idempotency: () => prefs().apiIdempotency,
   saveIdempotency: (entries) => {
     prefs().apiIdempotency = entries
     scheduleDeviceSave()
   },
-  prepare: async ({ names, ids, backlinkTargets }) => {
-    if (names.length > 0) await kb.prepareAlias(names)
+  prepare: async ({ names, ids, backlinkTargets }, action) => {
+    const proposalAction = action !== undefined && proposalBook.has(action) ? action : null
+    if (names.length > 0) {
+      await kb.prepareAlias(names)
+      if (proposalAction !== null) await proposalBook.prepareAlias(proposalAction, names)
+    }
     if (ids.length > 0) await loadSubtreesForExport(ids)
     if (backlinkTargets?.length) {
       const targets = new Set<string>()
@@ -7716,6 +7793,7 @@ const apiDispatch = createApiDispatcher({
         if (host) await kickDerivedLoaded(id, 'refs', true, host).catch(() => false)
       }
     }
+    if (proposalAction !== null) proposalBook.syncLoaded(proposalAction)
   },
 })
 interface KernelLinkLike {

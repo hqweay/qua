@@ -13,19 +13,20 @@ export interface AssistantPermissionView {
   destroy: () => void
 }
 
-const MODES: readonly AssistantPermissionMode[] = ['read', 'full']
+const MODES: readonly AssistantPermissionMode[] = ['read', 'approval', 'full']
 
 const MODE_ICON: Record<AssistantPermissionMode, string> = {
   read: 'lucide:book-open',
+  approval: 'lucide:shield',
   full: 'lucide:shield-off',
 }
 
 function modeLabel(mode: AssistantPermissionMode): string {
-  return t(mode === 'read' ? 'ui.ai.permission.read' : 'ui.ai.permission.full')
+  return t(mode === 'read' ? 'ui.ai.permission.read' : mode === 'approval' ? 'ui.ai.permission.approval' : 'ui.ai.permission.full')
 }
 
 function modeDesc(mode: AssistantPermissionMode): string {
-  return t(mode === 'read' ? 'ui.ai.permission.readDesc' : 'ui.ai.permission.fullDesc')
+  return t(mode === 'read' ? 'ui.ai.permission.readDesc' : mode === 'approval' ? 'ui.ai.permission.approvalDesc' : 'ui.ai.permission.fullDesc')
 }
 
 let menuSeq = 0

@@ -362,6 +362,8 @@ export type AssistantToolPolicy = {
   scope: 'read' | 'write'
   /** 用户要求改笔记（而不是纯问答）：工具循环必须先读后写并如实回报。 */
   edit?: boolean
+  /** 需同意档：写工具先产出本轮提案，结束时由用户审阅、一次应用。 */
+  proposal?: boolean
 }
 export type AssistantChatContext = {
   references?: readonly AssistantPromptReference[]
@@ -404,7 +406,9 @@ export function assistantChatInput(
   const permissionLine = tools
     ? tools.scope === 'read'
       ? 'Current permission is notes-only (read-only): MCP write tools are disabled. If the user asks for a change, explain that it was not performed and must switch permission; read tools may still be used when needed.'
-      : 'Current permission is Full access: allowed MCP write tool calls execute directly without a per-call prompt; still make only the changes the user asked for.'
+      : tools.proposal === true
+        ? 'Current permission requires user approval: MCP write tool calls are staged as one proposal for this run and are not applied to the notes until the user reviews and approves them at the end. Your own later reads and writes in this run see the staged changes. Do not claim the changes are applied to the user\'s notes; report what you proposed and that it awaits approval.'
+        : 'Current permission is Full access: allowed MCP write tool calls execute directly without a per-call prompt; still make only the changes the user asked for.'
     : 'If Qua MCP tools are available in this environment, you may use them to read or update the user\'s notes when the request calls for it, but write operations must respect the current permission and the user\'s explicit intent, and you must not claim a note change succeeded unless the tool call succeeded.'
   const toolLine = tools
     ? `Qua MCP tools are available in this environment: ${API_COMMAND_OPS.filter((op) => op.expose.mcp).map((op) => mcpToolNameOfCommand(op.command)).join(', ')} and qua_ask_user.`

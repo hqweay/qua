@@ -41,7 +41,7 @@ test('会话记录默认形状、标题/摘要回退', () => {
   assert.equal(fresh.updatedAt, 1000)
   assert.equal(fresh.draft, '')
   assert.deepEqual(fresh.messages, [])
-  assert.equal(fresh.permission, 'full')
+  assert.equal(fresh.permission, 'approval')
   assert.equal(fresh.selectedModel, '')
   assert.equal(assistantSessionTitle(fresh, '未命名'), '贴纸页', '无问题/草稿时标题回退材料页名')
   assert.equal(assistantSessionPreview(fresh), '贴纸页')
@@ -240,7 +240,7 @@ test('损坏数据降级：坏会话/重复 id/坏字段逐项丢弃，截断上
   assert.equal(good.createdAt, 0, '负时间回落到 0')
   assert.equal(good.updatedAt, 0, '坏时间回落到创建时间')
   assert.equal(good.draft.length, ASSISTANT_SESSION_DRAFT_MAX, '草稿按上限截断')
-  assert.equal(good.permission, 'full', '未知权限回落默认完整权限')
+  assert.equal(good.permission, 'approval', '未知权限回落默认需同意')
   assert.equal(good.selectedModel, 'cfg:model')
   assert.equal(good.messages.length, ASSISTANT_SESSION_MESSAGE_MAX, '消息条数封顶')
   assert.equal(good.messages[0]!.question, '问', '空问题消息被丢弃、重复出处清洗后保留')
@@ -306,7 +306,7 @@ test('消息内联引用与附件快照随会话归一与设备持久化往返',
   assert.deepEqual(pref.assistantSessions.sessions[0]!.messages[0], message)
 })
 
-test('旧 collab/approval 归一为完整权限；refs 与图片附件归一保留，坏图片丢弃', () => {
+test('旧 collab/approval 归一为需同意；refs 与图片附件归一保留，坏图片丢弃', () => {
   const normalized = normalizeAssistantSessions({
     activeId: 'legacy',
     sessions: [
@@ -335,8 +335,8 @@ test('旧 collab/approval 归一为完整权限；refs 与图片附件归一保�
     ],
   })
   const legacy = normalized.sessions.find(s => s.id === 'legacy')!
-  assert.equal(legacy.permission, 'full')
-  assert.equal(normalized.sessions.find(s => s.id === 'legacy-approval')!.permission, 'full')
+  assert.equal(legacy.permission, 'approval')
+  assert.equal(normalized.sessions.find(s => s.id === 'legacy-approval')!.permission, 'approval')
   assert.equal(normalized.sessions.find(s => s.id === 'full')!.permission, 'full')
   assert.equal(normalized.sessions.find(s => s.id === 'read')!.permission, 'read')
   assert.equal(legacy.materials.refs?.length, 2)

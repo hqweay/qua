@@ -32,6 +32,7 @@ import {
   defaultAssistantPermission, type AssistantPermissionMode, type AssistantPermissionState,
 } from '../../core/ai/assistant-permission.ts'
 import { batchPlan, validBatchValue, type BatchReview, type Cell } from '../../core/ai/batch.ts'
+import type { ProposalReview } from '../../core/ai/proposal.ts'
 import {
   assistantQuotePreview, assistantQuotedMessageText, assistantResponseQuoteText, normalizeAssistantQuoteText,
   splitAssistantQuotes, type AssistantQuote, type AssistantQuoteAddResult,
@@ -272,7 +273,7 @@ export interface AssistantTurn {
   quotes?: AssistantQuote[]
   steers?: AssistantSteerRecord[]
 }
-type CardState = 'input' | 'generating' | 'review' | 'conflict' | 'submitting' | 'result' | 'empty'
+type CardState = 'input' | 'generating' | 'review' | 'conflict' | 'proposal' | 'submitting' | 'result' | 'empty'
 
 function sourceText(source: { id: string; text: string }) {
   return source.text.replace(/\s+/g, ' ').trim() || source.id
@@ -3676,6 +3677,76 @@ export class BatchCard {
     this.refreshControls()
     if (this.history.length) content.scrollIntoView({ block: 'start' })
     if (this.root.contains(document.activeElement) || document.activeElement === document.body) details.querySelector('summary')?.focus()
+    this.syncScrollEndButton()
+  }
+
+  proposal(review: ProposalReview, conflict: boolean, apply: () => void, discard: () => void) {
+    this.quoteEditor?.close()
+    this.resetStreamState()
+    this.state = 'proposal'
+    this.pendingQuestion = ''
+    this.pendingSteers = []
+    this.stopFn = undefined
+    this.currentSubmit = undefined
+    this.root.dataset.state = 'proposal'
+    this.composer.hidden = true
+    this.footer.hidden = false
+    this.body.replaceChildren()
+    this.renderMessages()
+    const content = el('div', '', 'batch-review batch-proposal')
+    content.append(el('strong', t('ui.ai.proposal.title')))
+    content.append(el('p', t('ui.ai.proposal.summary', { n: review.rows.length })))
+    if (conflict) content.append(el('small', t('ui.ai.proposal.conflict')))
+    for (const row of review.rows) {
+      const line = el('section', 'batch-proposal-row')
+      const head = el('header')
+      const kindLabel = row.kind === 'create' ? t('ui.ai.proposal.kind.create')
+        : row.kind === 'update' ? t('ui.ai.proposal.kind.update')
+          : row.kind === 'delete' ? t('ui.ai.proposal.kind.delete')
+            : t('ui.ai.proposal.kind.move')
+      const kind = el('span', kindLabel, 'batch-proposal-kind')
+      kind.dataset.kind = row.kind
+      if (row.kind === 'create') {
+        head.append(kind, el('span', row.label, 'batch-proposal-label'))
+      } else {
+        const source = button(row.label, () => this.locate(row.id))
+        source.className = 'batch-source'
+        head.append(kind, source)
+      }
+      line.append(head)
+      if ((row.kind === 'create' || row.kind === 'delete') && row.beforeText !== row.afterText) {
+        const text = row.kind === 'create' ? row.afterText : row.beforeText
+        if (text !== '') line.append(el('small', text))
+      } else if (row.beforeText !== row.afterText) {
+        const diff = el('div', '', 'batch-proposal-diff')
+        diff.append(
+          el('span', row.beforeText !== '' ? row.beforeText : '—', 'batch-proposal-before'),
+          el('span', '→', 'batch-proposal-arrow'),
+          el('span', row.afterText !== '' ? row.afterText : '—', 'batch-proposal-after'),
+        )
+        line.append(diff)
+      } else if (row.beforeText !== '') {
+        line.append(el('small', row.beforeText))
+      }
+      if (row.fields.length > 0) line.append(el('small', t('ui.ai.proposal.fields', { fields: row.fields.join(' · ') })))
+      if (row.moveFrom !== undefined && row.moveTo !== undefined) {
+        line.append(el('small', t('ui.ai.proposal.move', { from: row.moveFrom, to: row.moveTo })))
+      }
+      content.append(line)
+    }
+    this.body.append(content)
+    const applyBtn = button(t('ui.ai.proposal.apply', { n: review.rows.length }), apply, true)
+    applyBtn.dataset.proposalApply = ''
+    applyBtn.disabled = conflict
+    const discardBtn = button(t('ui.ai.proposal.discard'), discard)
+    discardBtn.dataset.proposalDiscard = ''
+    this.footer.replaceChildren(applyBtn, discardBtn)
+    this.refreshMinimap({ reset: true })
+    this.refreshControls()
+    if (this.history.length > 0) content.scrollIntoView({ block: 'start' })
+    if (this.root.contains(document.activeElement) || document.activeElement === document.body) {
+      (conflict ? discardBtn : applyBtn).focus({ preventScroll: true })
+    }
     this.syncScrollEndButton()
   }
 

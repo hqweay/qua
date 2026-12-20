@@ -467,7 +467,7 @@ export function createAssistantSessionRecord(input: CreateAssistantSessionInput)
     materials: input.materials,
     attachments: [],
     selectedModel: '',
-    permission: 'full',
+    permission: 'approval',
     reasoningTarget: '',
     reasoningSelected: '',
   }

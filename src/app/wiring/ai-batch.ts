@@ -27,10 +27,11 @@ import {
 import { readBlockTree, renderReadText, type ReadNode, type ReadResult } from '../../core/read/index.ts'
 import {
   assistantPermissionAllows, assistantPermissionGrant, assistantPermissionGrantValid,
-  assistantPermissionMcpScope, assistantPermissionRevision, assistantPermissionRevisionCurrent,
-  assistantPermissionSwitch, defaultAssistantPermission, normalizeAssistantPermissionMode,
-  type AssistantPermissionMode, type AssistantPermissionState,
+  assistantPermissionMcpScope, assistantPermissionProposesWrites, assistantPermissionRevision,
+  assistantPermissionRevisionCurrent, assistantPermissionSwitch, defaultAssistantPermission,
+  normalizeAssistantPermissionMode, type AssistantPermissionMode, type AssistantPermissionState,
 } from '../../core/ai/assistant-permission.ts'
+import type { ProposalBookApi, ProposalReview } from '../../core/ai/proposal.ts'
 import {
   assistantQueueAfterOutcome, assistantQueueArm,
   assistantQueueCancelConfirming, assistantQueueEnqueue, assistantQueueMarkConfirming,
@@ -129,7 +130,10 @@ interface Deps extends Omit<BatchWriter, 'send'> {
     mcpScope?: 'none' | 'read' | 'write',
     images?: readonly { mime: string; dataUrl: string }[],
     stream?: boolean,
+    proposal?: boolean,
   ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null>
+  /** 需同意档提案簿（装配层注入）；缺省时写工具按自动档直写 */
+  proposals?: ProposalBookApi
   /** 订阅同一 runId 的主进程增量事件；没有流桥时为空操作 */
   onStream?: (runId: string, listener: (event: unknown) => void) => () => void
   /** 回给主进程提问响应（绑定 senderId 校验在主进程） */
@@ -177,6 +181,7 @@ interface SendAttemptOptions {
 
 type Phase = { kind: 'input' | 'submitting' | 'result' | 'closed' }
   | { kind: 'review' | 'conflict'; review: BatchReview; meta?: GeneratingRunMeta }
+  | { kind: 'proposal'; review: ProposalReview; meta?: GeneratingRunMeta; conflict?: boolean }
   | { kind: 'generating'; run: GeneratingRunMeta }
 
 type Materials = AssistantSessionMaterials
@@ -211,6 +216,13 @@ type ViewSnapshot =
       refresh: (() => void) | null
       back: () => void
       close: () => void
+    }
+  | {
+      kind: 'proposal'
+      review: ProposalReview
+      conflict: boolean
+      apply: () => void
+      discard: () => void
     }
   | { kind: 'submitting' }
   | { kind: 'result'; message: string; close: () => void; id?: string; undo?: () => void }
@@ -1583,6 +1595,9 @@ export function batchEntry(d: Deps): AssistantEntry {
         case 'review':
           card.review(snapshot.review, snapshot.excluded, snapshot.changes, snapshot.apply, snapshot.refresh, snapshot.back, snapshot.close)
           break
+        case 'proposal':
+          card.proposal(snapshot.review, snapshot.conflict, snapshot.apply, snapshot.discard)
+          break
         case 'submitting':
           card.submitting()
           break
@@ -1933,14 +1948,22 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
 
     function selectPermission(mode: AssistantPermissionMode): void {
-      if (mode !== 'read' && mode !== 'full') return
-      // 切换模式会推进修订号，使旧批改提案与晚到响应失效；默认完整权限。
+      if (mode !== 'read' && mode !== 'approval' && mode !== 'full') return
+      // 切换模式会推进修订号，使旧批改提案、提案草稿与晚到响应失效；默认需同意。
       if (mode === permission.mode) return
       // 提交中不切权限：中途提交可能被误判取消失败或执行撤销，回执不再同一权限。
       if (closed || phase.kind === 'submitting' || phase.kind === 'closed') return
       permission = assistantPermissionSwitch(permission, mode)
       invalidateConsent()
       persist()
+      if (phase.kind === 'proposal') {
+        const meta = phase.meta
+        d.proposals?.discard(phase.review.runId)
+        if (meta) restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
+        queue = assistantQueueAfterOutcome(queue, { kind: 'cancelled' })
+        compose(t('ui.ai.permission.invalidated'))
+        return
+      }
       if (phase.kind === 'review' || phase.kind === 'conflict') {
         const meta = phase.meta
         excluded.clear()
@@ -2418,6 +2441,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         attachmentCount: number,
         images: readonly { mime: string; dataUrl: string }[],
         mcpScope: 'read' | 'write',
+        proposal = false,
       ) => {
         const frozenReasoning = reasoningNow()?.selected ?? ''
         const runId = uuidv7Hex()
@@ -2427,7 +2451,55 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(options.queueItem ? { originQueueItem: cloneAssistantQueueItem(options.queueItem) } : {}),
         }
         const run = phase = { kind: 'generating', run: meta }
+        if (proposal) d.proposals?.begin(runId)
+        let proposalHandedOff = false
         const owner = beginLive(runId, false, run)
+
+        function showProposal(review: ProposalReview, conflict = false): void {
+          phase = { kind: 'proposal', review, meta, ...(conflict ? { conflict: true } : {}) }
+          setViewSnapshot({
+            kind: 'proposal',
+            review,
+            conflict,
+            apply: () => { void submitProposal(review) },
+            discard: () => discardProposal(review),
+          })
+        }
+
+        function discardProposal(review: ProposalReview): void {
+          if (phase.kind !== 'proposal' || phase.review !== review) return
+          d.proposals?.discard(review.runId)
+          phase = { kind: 'result' }
+          showResult(t('ui.ai.proposal.discarded', { n: review.count }), () => compose())
+        }
+
+        async function submitProposal(review: ProposalReview): Promise<void> {
+          if (phase.kind !== 'proposal' || phase.review !== review) return
+          phase = { kind: 'submitting' }
+          setViewSnapshot({ kind: 'submitting' })
+          const result = d.proposals ? await d.proposals.apply(review.runId).catch(() => null) : null
+          if (!result) {
+            phase = { kind: 'result' }
+            showResult(t('ui.ai.batch.failed'), () => compose())
+            return
+          }
+          if (result.status === 'conflict') {
+            showProposal(review, true)
+            return
+          }
+          if (result.status !== 'applied') {
+            phase = { kind: 'result' }
+            showResult(t('ui.ai.batch.failed'), () => compose())
+            return
+          }
+          phase = { kind: 'result' }
+          showResult(t('ui.ai.proposal.applied', { n: review.count }), () => compose(), result.ids[0], async () => {
+            if (phase.kind !== 'result') return
+            const ok = await result.undo().catch(() => false)
+            phase = { kind: 'result' }
+            showResult(t(ok ? 'ui.ai.batch.undone' : 'ui.ai.batch.undoUnavailable'), () => compose(), result.ids[0])
+          })
+        }
         const stopStream = () => {
           if (live === owner) stopLive()
         }
@@ -2470,7 +2542,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         try {
           const reply = await d.ask(
             target, chat.prompt.system, chat.prompt.user, runId, frozenReasoning || undefined,
-            false, mcpScope, images, Boolean(d.onStream),
+            false, mcpScope, images, Boolean(d.onStream), proposal,
           )
           if (phase !== run) return
           const completedAt = Date.now()
@@ -2501,11 +2573,21 @@ export function batchEntry(d: Deps): AssistantEntry {
           if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
           inflightQuotes = []
           persist()
+          if (proposal) {
+            const review = d.proposals?.seal(runId) ?? null
+            if (review && review.rows.length > 0) {
+              proposalHandedOff = true
+              queue = assistantQueueAfterOutcome(queue, { kind: 'review' })
+              showProposal(review)
+              return
+            }
+          }
           completeRunSuccess()
         } catch (e) {
           stopStream()
           if (phase === run) failRun(assistantError(e), meta)
         } finally {
+          if (proposal && !proposalHandedOff) d.proposals?.discard(runId)
           // 一轮结束（成功/失败/停止）：把本轮的写收成一条撤销条目；没写过则无操作
           d.blocks.finishAction(runId)
         }
@@ -2521,6 +2603,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (includedIssues) return compose(t('ui.ai.batch.scope'))
         if (missingText) return compose(t('ui.ai.batch.changed'))
         const scope = assistantPermissionMcpScope(permission.mode)
+        const proposal = assistantPermissionProposesWrites(permission.mode)
         const quotesForSend = beginSend()
         let chat: AssistantChatPrompt
         try {
@@ -2529,7 +2612,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             notes,
             attachments: attachments.map(item => item.name),
             quotes: quotesForSend,
-            tools: { scope, edit: true as const },
+            tools: { scope, edit: true as const, ...(proposal ? { proposal: true } : {}) },
             skills: skillsNow(),
           }
           chat = steers?.length
@@ -2538,7 +2621,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         } catch (e) {
           return failSetup(assistantError(e))
         }
-        await runChat(chat, included.length, 0, [], scope)
+        await runChat(chat, included.length, 0, [], scope, proposal)
         return
       }
 
@@ -2547,6 +2630,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (includedIssues) return compose(t('ui.ai.batch.scope'))
         if (missingText) return compose(t('ui.ai.batch.changed'))
         const quotesForSend = beginSend()
+        const scope = assistantPermissionMcpScope(permission.mode)
+        const proposal = target.config.agent !== undefined && assistantPermissionProposesWrites(permission.mode)
         let chat: AssistantChatPrompt
         try {
           const context = {
@@ -2554,7 +2639,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             notes,
             attachments: attachments.map(item => item.name),
             ...(target.config.agent !== undefined
-              ? { tools: { scope: assistantPermissionMcpScope(permission.mode) } }
+              ? { tools: { scope, ...(proposal ? { proposal: true } : {}) } }
               : {}),
             quotes: quotesForSend,
             skills: skillsNow(),
@@ -2570,7 +2655,8 @@ export function batchEntry(d: Deps): AssistantEntry {
           hasImages ? imagePayloads.length : included.length,
           hasImages ? imagePayloads.length : 0,
           imagePayloads,
-          assistantPermissionMcpScope(permission.mode),
+          scope,
+          proposal,
         )
         return
       }
@@ -2820,6 +2906,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       destroy: () => {
         if (closed) return
         closed = true
+        if (phase.kind === 'proposal') d.proposals?.discard(phase.review.runId)
         stopLive()
         const cancel = cancelGenerating
         cancelGenerating = undefined

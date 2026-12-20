@@ -29,7 +29,7 @@ export interface ApiServerDeps {
   /** 当前 token（主进程设备态持有；设置面可看/轮换）——全量权限，含 `/v1/invoke` 与 `/mcp` */
   token: () => string
   /** CLI Agent 单次 run 的临时 MCP token：作用域与该轮的撤销动作 id；只对 `/mcp` 有效，`/v1/invoke` 永不接受 */
-  mcpToken?: (token: string) => { scope: McpScope; action?: string } | null
+  mcpToken?: (token: string) => { scope: McpScope; action?: string; proposal?: boolean } | null
   /** 按请求 token 解析网页工具配置（单次 CLI run token 用 run 时配置；全局 token 用设备当前配置） */
   webTools?: (token: string | undefined) => McpWebToolkit | null
   /** 交互提问：按请求 token 找绑定的 Qua chat 窗口；全局 token/无窗口返回 unavailable（mcp 折成 renderer-unavailable） */
@@ -205,6 +205,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     const globalToken = tokenOk(bearer, deps.token())
     let mcpScope: McpScope = 'write'
     let mcpAction: string | undefined
+    let mcpProposal = false
     if (globalToken) {
       mcpScope = 'write'
     } else if (isMcp && bearer) {
@@ -216,6 +217,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       }
       mcpScope = info.scope
       mcpAction = typeof info.action === 'string' && info.action !== '' ? info.action : undefined
+      mcpProposal = info.proposal === true
     } else {
       audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
       sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
@@ -265,6 +267,7 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
           forward: deps.forward,
           scope: mcpScope,
           ...(mcpAction !== undefined ? { undoAction: mcpAction } : {}),
+          ...(mcpProposal ? { proposal: true } : {}),
           allowWeb: globalToken,
           ...(deps.askMcpQuestion
             ? { askUser: (request: AiQuestionRequest) => Promise.resolve(deps.askMcpQuestion!(bearer, request)) }

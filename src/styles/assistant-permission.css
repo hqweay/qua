@@ -1,5 +1,5 @@
 /*
- * 助手输入区权限菜单（两档分段）：只引 --ui-* token；显隐靠 hidden，不做动效。
+ * 助手输入区权限菜单（三档分段）：只引 --ui-* token；显隐靠 hidden，不做动效。
  */
 .assistant-permission {
   position: relative;

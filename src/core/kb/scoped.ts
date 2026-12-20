@@ -109,6 +109,11 @@ function copyCells(c: BlockCells): BlockCells {
  * 合并两侧状态：`before` 留**第一次**（撤销回到开始之前），`after` 用**最后一次**
  * （重做回到停手那一刻）。同 id 只留一条；新 id 追加在后面（顺序由 `scopedOps` 按树深再排）。
  *
+ * 落点不随「谁后写谁赢」丢：`placement` 只在本笔真的插入／移动时才出现——插入后再改字、
+ * 移动后再改字，后一笔的同一块不带落点，整条替换会把前面记下的落点抹掉
+ * （`after` 丢落点 ⇒ 重做新块没有 genesis 落点；`before` 丢落点 ⇒ 撤销移动回不去）。
+ * 所以：`after` 沿用更早侧记下的落点，`before` 补上更晚侧第一次移动记下的前落点。
+ *
  * 导出给「一次动作拆成多笔写」的收集器用（编辑器／装配层），不给撤销栈之外的消费方。
  */
 export function mergeStates(
@@ -116,9 +121,21 @@ export function mergeStates(
   next: readonly TouchedState[],
   keep: 'first' | 'last',
 ): TouchedState[] {
-  const out = new Map(prev.map((s) => [s.id, s]))
+  const out = new Map<string, TouchedState>()
+  for (const s of prev) out.set(s.id, { ...s })
   for (const s of next) {
-    if (keep === 'last' || !out.has(s.id)) out.set(s.id, s)
+    const existing = out.get(s.id)
+    if (!existing) {
+      out.set(s.id, { ...s })
+      continue
+    }
+    const base = keep === 'last' ? s : existing
+    const other = keep === 'last' ? existing : s
+    const merged: TouchedState = { ...base }
+    if (merged.present && !merged.placement && other.present && other.placement) {
+      merged.placement = { ...other.placement }
+    }
+    out.set(s.id, merged)
   }
   return [...out.values()]
 }

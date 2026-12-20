@@ -244,11 +244,12 @@ test('编辑工具提示要求先读 schema/read、一次批量写并如实汇�
   const references = [{ id: 'p1', kind: 'page' as const, name: '暗黑灯火' }]
   const question = '给我的页面 @暗黑灯火 添加 番剧标签 并填入番剧标签的标签属性'
   const scopes = [
-    ['read', /read-only/i],
-    ['write', /Full access/i],
+    [{ scope: 'read', edit: true } as const, /read-only/i],
+    [{ scope: 'write', edit: true, proposal: true } as const, /requires user approval/i],
+    [{ scope: 'write', edit: true } as const, /Full access/i],
   ] as const
-  for (const [scope, permission] of scopes) {
-    const chat = assistantChatInput(question, [], { references, tools: { scope, edit: true } })
+  for (const [tools, permission] of scopes) {
+    const chat = assistantChatInput(question, [], { references, tools })
     const system = chat.prompt.system
     for (const tool of ['qua_find_blocks', 'qua_get_block', 'qua_ensure_property', 'qua_update_block', 'qua_insert_markdown']) {
       assert.match(system, new RegExp(tool))

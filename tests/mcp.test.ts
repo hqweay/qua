@@ -307,6 +307,25 @@ test('undoAction（应用内 CLI Agent 一轮）：guide 说本轮的写合成�
   assert.match(extBody.result?.contents?.[0]?.text ?? '', /not added to Qua's local undo stack/)
 })
 
+test('proposal（需同意档）：guide 说明本轮写为提案，forward 仍带 action', async () => {
+  const calls: { envelope: unknown; action?: string }[] = []
+  const deps: McpDeps = {
+    forward: async (envelope, action) => {
+      calls.push({ envelope, action })
+      return { ok: true, result: { exists: true, total: 0, matches: [], warnings: [] } }
+    },
+    undoAction: 'run-7',
+    proposal: true,
+  }
+  const guide = await processMcpPayload(rpc(2, 'resources/read', { uri: 'qua://guide' }), deps)
+  const body = guide.body as { result?: { contents?: { text?: string }[] } }
+  assert.match(body.result?.contents?.[0]?.text ?? '', /staged as one proposal for this run/)
+  const find = await processMcpPayload(callTool('qua_find_blocks', { kind: 'page' }), deps)
+  assert.equal((find.body as { result?: { isError?: boolean } }).result?.isError, false)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]?.action, 'run-7')
+})
+
 test('resources：qua://guide 按需读；工具行按契约生成；instructions 只放跨工具不变量', async () => {
   const { deps } = setup()
   const list = await processMcpPayload(rpc(1, 'resources/list'), deps)

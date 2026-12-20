@@ -70,7 +70,7 @@ async function withServer(
   fn: (port: number, envelopes: ForwardEnv[], audits: AuditEntry[], actions: (string | undefined)[]) => Promise<void>,
   opts?: {
     logArgs?: boolean
-    mcpTokens?: Record<string, 'read' | 'write' | { scope: 'read' | 'write'; action?: string }>
+    mcpTokens?: Record<string, 'read' | 'write' | { scope: 'read' | 'write'; action?: string; proposal?: boolean }>
     askMcpQuestion?: (
       token: string | undefined,
       request: import('../src/core/ai/question.ts').AiQuestionRequest,
@@ -352,6 +352,22 @@ test('/mcp：per-run token 的 run 是本次写的撤销动作（随转发带给
       assert.deepEqual(actions, ['run-42'], '读 guide 不转发')
     },
     { mcpTokens: { 'run-write': { scope: 'write', action: 'run-42' } } },
+  )
+})
+
+test('/mcp：需同意档 token 的 guide 说明本轮写为提案（待用户审阅后应用）', async () => {
+  await withServer(
+    async (port, envelopes, _audits, actions) => {
+      const auth = { authorization: 'Bearer run-propose', 'content-type': 'application/json' }
+      const guide = await call(port, { headers: auth, body: rpcBody('resources/read', { uri: 'qua://guide' }, 1) })
+      const body = guide.json() as { result?: { contents?: { text?: string }[] } }
+      assert.match(body.result?.contents?.[0]?.text ?? '', /staged as one proposal for this run/)
+      const find = await call(port, { headers: auth, body: toolBody('qua_find_blocks', { kind: 'page' }) })
+      assert.equal((find.json() as { result?: { isError?: boolean } }).result?.isError, false)
+      assert.equal(envelopes.length, 1)
+      assert.deepEqual(actions, ['run-p'])
+    },
+    { mcpTokens: { 'run-propose': { scope: 'write', action: 'run-p', proposal: true } } },
   )
 })
 

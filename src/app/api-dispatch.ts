@@ -38,7 +38,7 @@ export interface ApiDispatcherDeps {
   idempotency: () => readonly ApiIdempotencyEntry[]
   saveIdempotency: (entries: ApiIdempotencyEntry[]) => void
   /** 进 invoke 前的装载（别名核定＋块装载；引用由契约 schema 推出） */
-  prepare?: (refs: ApiPrepareRefs) => Promise<void>
+  prepare?: (refs: ApiPrepareRefs, action?: string) => Promise<void> | void
 }
 
 const fail = (code: string, message: string): ApiReply => ({ ok: false, error: { code, message } })
@@ -126,7 +126,7 @@ export function createApiDispatcher(deps: ApiDispatcherDeps) {
 
     if (deps.prepare) {
       try {
-        await deps.prepare(prepareRefsFor(op, args))
+        await deps.prepare(prepareRefsFor(op, args), action)
       } catch (e) {
         return fail('prepare-failed', e instanceof Error ? e.message : String(e))
       }

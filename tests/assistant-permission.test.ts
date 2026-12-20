@@ -16,8 +16,9 @@ import {
 } from '../src/core/ai/assistant.ts'
 import {
   assistantPermissionAllows, assistantPermissionGrant, assistantPermissionGrantValid,
-  assistantPermissionMcpScope, assistantPermissionRevision, assistantPermissionRevisionCurrent,
-  assistantPermissionSwitch, defaultAssistantPermission, normalizeAssistantPermissionMode,
+  assistantPermissionMcpScope, assistantPermissionProposesWrites, assistantPermissionRevision,
+  assistantPermissionRevisionCurrent, assistantPermissionSwitch, defaultAssistantPermission,
+  normalizeAssistantPermissionMode,
 } from '../src/core/ai/assistant-permission.ts'
 import { applyBatch, type BatchWriter } from '../src/app/wiring/ai-batch-write.ts'
 import { workspaceToRowWrites, rowWritesFor, rowsToWorkspace } from '../src/core/storage/db-rows.ts'
@@ -80,7 +81,7 @@ function fixture(t: TestContext) {
   }
 }
 
-test('只看笔记保留只读问答，批改在生成前被拒；默认完整权限可用且无自动授权', () => {
+test('只看笔记保留只读问答，批改在生成前被拒；默认需同意且无自动授权', () => {
   const read = assistantPermissionSwitch(defaultAssistantPermission(), 'read')
   assert.equal(assistantPermissionAllows(read, 'qa'), true)
   assert.equal(assistantPermissionAllows(read, 'batch'), false)
@@ -91,30 +92,35 @@ test('只看笔记保留只读问答，批改在生成前被拒；默认完整�
   const prompt = assistantInput([{ ref: '1', id: 'b1', text: '镜头 1 已完成' }], '哪些已完成？')
   assert.match(prompt.prompt.system, /read-only/i)
 
-  const full = defaultAssistantPermission()
-  assert.deepEqual(full, { mode: 'full', revision: 0 })
-  assert.equal(assistantPermissionAllows(full, 'qa'), true)
-  assert.equal(assistantPermissionAllows(full, 'batch'), true)
-  assert.equal(assistantPermissionGrantValid(full, assistantPermissionGrant(full)), true)
-  assert.equal(assistantPermissionGrantValid(full, null), false)
-  assert.equal(assistantPermissionSwitch(full, 'full'), full)
-  assert.equal(normalizeAssistantPermissionMode('approval'), 'full', '旧审批档按完整权限处理')
-  assert.equal(normalizeAssistantPermissionMode('collab'), 'full', '旧 collab 档按完整权限处理')
-  assert.equal(normalizeAssistantPermissionMode('weird'), 'full', '未知档按完整权限处理')
+  const fallback = defaultAssistantPermission()
+  assert.deepEqual(fallback, { mode: 'approval', revision: 0 })
+  assert.equal(assistantPermissionAllows(fallback, 'qa'), true)
+  assert.equal(assistantPermissionAllows(fallback, 'batch'), true)
+  assert.equal(assistantPermissionGrantValid(fallback, assistantPermissionGrant(fallback)), true)
+  assert.equal(assistantPermissionGrantValid(fallback, null), false)
+  assert.equal(assistantPermissionSwitch(fallback, 'approval'), fallback)
+  assert.equal(normalizeAssistantPermissionMode('approval'), 'approval', '旧审批档归为需同意')
+  assert.equal(normalizeAssistantPermissionMode('collab'), 'approval', '旧 collab 档归为需同意')
+  assert.equal(normalizeAssistantPermissionMode('weird'), 'approval', '未知档回默认需同意')
   assert.equal(normalizeAssistantPermissionMode('read'), 'read')
+  assert.equal(normalizeAssistantPermissionMode('full'), 'full')
 })
 
-test('两档权限：完整权限签发 grant、只读不签发，MCP 作用域映射 read/write', () => {
+test('写两档：需同意与自动档签发 grant、只读不签发，MCP 作用域映射 read/write', () => {
   const read = assistantPermissionSwitch(defaultAssistantPermission(), 'read')
-  const full = defaultAssistantPermission()
-  assert.equal(assistantPermissionAllows(full, 'batch'), true)
-  assert.equal(assistantPermissionGrantValid(full, assistantPermissionGrant(full)), true)
+  const approval = defaultAssistantPermission()
+  const full = assistantPermissionSwitch(approval, 'full')
+  for (const mode of [approval, full]) {
+    assert.equal(assistantPermissionAllows(mode, 'batch'), true)
+    assert.equal(assistantPermissionGrantValid(mode, assistantPermissionGrant(mode)), true)
+  }
   assert.equal(assistantPermissionGrantValid(full, assistantPermissionGrant(read)), false)
   assert.equal(assistantPermissionMcpScope('read'), 'read')
+  assert.equal(assistantPermissionMcpScope('approval'), 'write')
   assert.equal(assistantPermissionMcpScope('full'), 'write')
 })
 
-test('切到只读使旧提案与晚到响应失效，切回完整权限不复活旧批准', async () => {
+test('切到只读使旧提案与晚到响应失效，切回可写档不复活旧批准', async () => {
   let state = defaultAssistantPermission()
   const revision = assistantPermissionRevision(state)
   const oldGrant = assistantPermissionGrant(state)
@@ -221,7 +227,7 @@ test('完整权限提交回执与撤销可用；撤回后已提交回执仍在�
   assert.equal(g.itemOnDisk()?.props?.[g.duration.id], 2.5)
 })
 
-test('权限 UI 只留两档且不出现审批分支/确认流程/旧文案', () => {
+test('权限 UI 三档（只看笔记/需同意/自动档）且无逐次弹窗审批分支', () => {
   const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
   const core = read('src/core/ai/assistant-permission.ts')
   const ui = read('src/ui/overlay/assistant-permission.ts')
@@ -230,19 +236,23 @@ test('权限 UI 只留两档且不出现审批分支/确认流程/旧文案', ()
   const prompt = read('src/core/ai/assistant.ts')
   const zh = read('src/core/infra/msg.ts')
   const en = read('src/core/infra/msg-en-4.ts')
-  assert.match(core, /export type AssistantPermissionMode = 'read' \| 'full'/, '核心权限只剩两档')
-  assert.doesNotMatch(core, /'approval'/, '核心权限不含 approval 模式')
-  assert.match(ui, /const MODES: readonly AssistantPermissionMode\[\] = \['read', 'full'\]/, 'UI 分段只有两档')
-  assert.doesNotMatch(ui, /approval/, 'UI 无审批档选项/图标/文案')
-  assert.doesNotMatch(prompt, /per-call approval|Ask before writing/, '提示词无审批分支')
-  assert.doesNotMatch(wiring, /approvalRequested|approvalResolved|approvals\b/, '装配层移除审批挂起/回执流程')
-  assert.doesNotMatch(main, /onMcpApprovalRequest|approvalRequested|approvalResolved/, '渲染入口移除审批确认弹窗流程')
-  for (const key of ['approval', 'approvalDesc', 'approvalTitle', 'approvalBody', 'approvalAllow', 'approvalDeny']) {
-    assert.ok(!zh.includes(`'ui.ai.permission.${key}'`), `中文字典仍含审批文案 ui.ai.permission.${key}`)
-    assert.ok(!en.includes(`'ui.ai.permission.${key}'`), `英文字典仍含审批文案 ui.ai.permission.${key}`)
+  assert.match(core, /export type AssistantPermissionMode = 'read' \| 'approval' \| 'full'/, '核心权限三档')
+  assert.match(core, /DEFAULT_ASSISTANT_PERMISSION_MODE: AssistantPermissionMode = 'approval'/, '默认需同意')
+  assert.equal(assistantPermissionProposesWrites('approval'), true)
+  assert.equal(assistantPermissionProposesWrites('full'), false)
+  assert.equal(assistantPermissionProposesWrites('read'), false)
+  assert.match(ui, /const MODES: readonly AssistantPermissionMode\[\] = \['read', 'approval', 'full'\]/, 'UI 分段三档')
+  assert.doesNotMatch(prompt, /per-call approval/i, '提示词无逐次审批分支')
+  assert.doesNotMatch(wiring, /approvalRequested|approvalResolved|approvals\b/, '装配层无逐次审批挂起/回执流程')
+  assert.doesNotMatch(main, /onMcpApprovalRequest|approvalRequested|approvalResolved/, '渲染入口无逐次审批弹窗流程')
+  for (const key of ['approvalTitle', 'approvalBody', 'approvalAllow', 'approvalDeny']) {
+    assert.ok(!zh.includes(`'ui.ai.permission.${key}'`), `中文字典仍含逐次审批文案 ui.ai.permission.${key}`)
+    assert.ok(!en.includes(`'ui.ai.permission.${key}'`), `英文字典仍含逐次审批文案 ui.ai.permission.${key}`)
   }
+  assert.match(prompt, /requires user approval/i, '提示词含需同意档口径')
+  assert.ok(zh.includes("'ui.ai.permission.approval'") && zh.includes("'ui.ai.permission.approvalDesc'"), '需同意文案齐全')
+  assert.ok(en.includes("'ui.ai.permission.approval'") && en.includes("'ui.ai.permission.approvalDesc'"), '英文需同意文案齐全')
+  assert.ok(zh.includes("'ui.ai.permission.full'") && zh.includes("'ui.ai.permission.read'"), '其余档文案齐全')
+  assert.ok(en.includes("'ui.ai.permission.full'") && en.includes("'ui.ai.permission.read'"), '英文其余档文案齐全')
   assert.ok(!zh.includes('需要我审批'), '中文权限文案不再出现需要我审批')
-  assert.ok(!en.includes('Ask before writing'), '英文权限文案不再出现 Ask before writing')
-  assert.ok(zh.includes("'ui.ai.permission.full'") && zh.includes("'ui.ai.permission.read'"), '两档文案齐全')
-  assert.ok(en.includes("'ui.ai.permission.full'") && en.includes("'ui.ai.permission.read'"), '英文两档文案齐全')
 })
