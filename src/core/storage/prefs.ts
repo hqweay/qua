@@ -27,6 +27,7 @@ import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
 import { DEFAULT_CALENDAR_DISPLAY, normalizeCalendarDisplay, type CalendarDisplayPrefs } from '../infra/calendar-display.ts'
+import { migratePrefs } from './migrations.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
 export type { BarPins }
@@ -566,7 +567,8 @@ export const DEFAULT_PREFS: Prefs = {
 }
 
 /**
- * 偏好归一：只做**形状兜底**（缺字段补默认），**不做旧库迁移**（原型不需要兼容）。
+ * 偏好归一：先过 `migrations.ts` 的显式旧形状迁移（一次性步骤，旧数据淘汰后整文件删掉），
+ * 再只做**形状兜底**（缺字段补默认），**不做旧库迁移**（原型不需要兼容）。
  *
  * 设备状态例外地保留一条**读时并入**：老设备状态里只有 `pins`（旧钉住清单），
  * 没有 `cards`。它不落盘版本、不作废旧库；一次性把 `pins` 接进 `cards` 即可，
@@ -574,7 +576,7 @@ export const DEFAULT_PREFS: Prefs = {
  */
 
 export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { desktop?: boolean } = {}): Prefs {
-  const p = raw ?? {}
+  const p = (migratePrefs(raw) ?? {}) as Partial<Prefs>
   const dock = p.dock as
     | (Partial<DockPrefs> & {
         left?: Partial<DockSlotPrefs> & { pins?: unknown; cards?: unknown }

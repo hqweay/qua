@@ -8,7 +8,7 @@
 import { getLocale, type Locale } from './msg.ts'
 
 export type CalendarWeekStart = 'auto' | 'mon' | 'sun'
-/** 周号列：`auto` 正常宽度显示、窄格自动隐藏；`off` 用户明确关闭（永不出） */
+/** 周号列：`auto` 正常宽度显示、窄格自动隐藏；`off` 用户显式关闭（永不出） */
 export type CalendarWeekNumbers = 'auto' | 'off'
 
 export interface CalendarDisplayPrefs {
@@ -35,13 +35,7 @@ export function normalizeCalendarDisplay(raw: unknown): CalendarDisplayPrefs {
     p.weekStart === 'mon' || p.weekStart === 'sun' || p.weekStart === 'auto' ? p.weekStart : DEFAULT_CALENDAR_DISPLAY.weekStart
   return {
     weekStart,
-    // 旧数据的布尔 false 来自旧默认（默认就是关），按新默认 auto 迁移；显式关闭用 'off' 持久化
-    weekNumbers:
-      p.weekNumbers === 'off' || p.weekNumbers === 'auto' || typeof p.weekNumbers === 'boolean'
-        ? p.weekNumbers === 'off'
-          ? 'off'
-          : 'auto'
-        : DEFAULT_CALENDAR_DISPLAY.weekNumbers,
+    weekNumbers: p.weekNumbers === 'auto' || p.weekNumbers === 'off' ? p.weekNumbers : DEFAULT_CALENDAR_DISPLAY.weekNumbers,
     lunar: typeof p.lunar === 'boolean' ? p.lunar : DEFAULT_CALENDAR_DISPLAY.lunar,
     festivals: typeof p.festivals === 'boolean' ? p.festivals : DEFAULT_CALENDAR_DISPLAY.festivals,
   }
