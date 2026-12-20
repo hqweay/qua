@@ -153,6 +153,7 @@ import type { Hlc } from './core/sync/cells.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupThemes, type ThemeAppearance, type ThemesController } from './app/wiring/themes.ts'
+import { setupSnippets } from './app/wiring/snippets.ts'
 import { createBrowserThemePluginHost, createDesktopThemePluginHost, THEME_PLUGIN_STORAGE_KEY } from './app/wiring/theme-plugin-host.ts'
 import { darkQuery, resolveActiveTheme } from './core/infra/theme.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
@@ -2027,6 +2028,7 @@ async function syncBackgroundResidentToShell(enabled: boolean): Promise<boolean>
 const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
   themePlugins,
+  snippets: snippetsApi,
   // 版本与平台是应用事实：关于页在更新状态回来之前也要有东西可画
   identity: {
     version: __QUA_VERSION__,
@@ -4613,6 +4615,17 @@ themesController = setupThemes({
   locale: () => document.documentElement.lang,
 })
 const themePlugins = themesController.api
+
+/**
+ * 本机代码片段装配：管理/校验/持久化与样式注入、JS Worker 沙箱。
+ * 与主题插件同一条本机边界（设备偏好，不进库、不随 S3 同步）。
+ */
+const snippetsController = setupSnippets({
+  prefs,
+  scheduleDeviceSave: () => scheduleDeviceSave(),
+  locale: () => document.documentElement.lang,
+})
+const snippetsApi = snippetsController.api
 
 /**
  * 未创建日期在 hover 预览里被点击写作：一天一块的物化必须和可写首子块同一笔事务

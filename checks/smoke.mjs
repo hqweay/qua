@@ -5797,6 +5797,86 @@ await check('T553 主题插件：预设/系统亮暗槽、导入包注册进切�
   return '内置预设切换/系统槽 ✓ · 坏包隔离/重复 id ✓ · 导入插件进切换器并真实改色 ✓ · 本机存储/不写库块 ✓ · JS 默认不信任→信任后 Worker 影子/构造器/受控 token ✓ · 停用/重载/卸载回退并清覆盖 ✓'
 })
 
+await check('T554 代码片段：CSS 校验/实时预览/保存注入/启停；JS 本机信任后沙箱输出；持久化重开', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const eq = (actual, expected, msg) => assert(actual === expected, `${msg}（实际=${JSON.stringify(actual)} 期望=${JSON.stringify(expected)}）`)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'snippets' }))
+  await page.waitForSelector('[data-settings="snippets"]')
+  eq(await page.locator('[data-snippets-new]').innerText(), '新建 CSS 片段', '默认新建 CSS 片段')
+
+  // 非法 CSS 不落盘、不注入，就地说明原因
+  await page.locator('[data-snippets-new]').click()
+  await page.waitForSelector('[data-snippets-name]')
+  await page.locator('[data-snippets-name]').fill('BadCss')
+  await page.locator('.snippets-cm .cm-content').click()
+  await page.keyboard.type('@import url(x.css);')
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => Boolean(document.querySelector('[data-snippets-issues] [data-bad="1"]')))
+  eq(await page.locator('.snippets-item').count(), 0, '非法 CSS 不应保存成片段')
+  eq(await page.evaluate(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length), 0, '非法 CSS 不应注入')
+  await page.locator('[data-snippets-cancel]').click()
+
+  // 合法 CSS：编辑时实时预览；保存后独立 style 生效；启停与类型总开关联动
+  await page.locator('[data-snippets-new]').click()
+  await page.locator('[data-snippets-name]').fill('AccentSmoke')
+  await page.locator('.snippets-cm .cm-content').click()
+  await page.keyboard.type('body { --ui-smoke: red; } .smoke-probe { outline: 1px solid red; }')
+  await page.waitForFunction(() => (document.getElementById('qua-snippet-preview')?.textContent ?? '').includes('--ui-smoke'))
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 1)
+  eq(await page.evaluate(() => document.getElementById('qua-snippet-preview')?.textContent ?? null), null, '保存后关闭实时预览')
+  const cssStyle = () => page.evaluate(() => [...document.querySelectorAll('style[id^="qua-snippet-css-"]')].map((s) => s.textContent ?? ''))
+  eq((await cssStyle()).length, 1, '保存后注入一条 CSS 样式')
+  assert((await cssStyle())[0].includes('--ui-smoke'), 'CSS 样式内容与保存一致')
+  eq(await page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--ui-smoke').trim()), 'red', 'CSS 片段真实生效')
+  await page.locator('.snippets-item [data-snippets-toggle]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 0)
+  await page.locator('.snippets-item [data-snippets-toggle]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 1)
+  await page.locator('[data-snippets-type-toggle="css"]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 0)
+  await page.locator('[data-snippets-type-toggle="css"]').click()
+  await page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 1)
+
+  // JS：未信任不起沙箱/不注入；勾选本机信任后 Worker 受控 token 输出到独立样式
+  await page.locator('[data-snippets-type="js"]').click()
+  await page.locator('[data-snippets-new]').click()
+  await page.locator('[data-snippets-name]').fill('JsSmoke')
+  await page.locator('.snippets-cm .cm-content').click()
+  await page.keyboard.type("snippet.setToken('--ui-smoke-js', 'blue')")
+  await page.locator('[data-snippets-save]').click()
+  await page.waitForFunction(() => document.querySelectorAll('.snippets-item').length === 1)
+  await page.waitForFunction(() => document.querySelector('.snippets-item [data-snippets-js-status]')?.dataset.snippetsJsStatus === 'untrusted')
+  eq(await page.evaluate(() => document.querySelectorAll('style[id^="qua-snippet-js-"]').length), 0, '未信任 JS 不得注入')
+  await page.locator('.snippets-item [data-snippets-trust]').click()
+  await page.waitForFunction(() => (document.querySelector('style[id^="qua-snippet-js-"]')?.textContent ?? '').includes('--ui-smoke-js'))
+  assert((await page.evaluate(() => document.querySelector('style[id^="qua-snippet-js-"]')?.textContent ?? '')).includes('--ui-smoke-js: blue'), '受控沙箱 token 应写入 JS 样式')
+  await page.waitForFunction(() => document.querySelector('.snippets-item [data-snippets-js-status]')?.dataset.snippetsJsStatus === 'ready')
+  await page.waitForTimeout(450)
+
+  // 关页重开：片段、启用状态、本机 JS 信任与注入都恢复（设备态，不写库块）
+  const reopened = await reopenPage(browser, ctx, base, page)
+  await reopened.page.waitForFunction(() => document.querySelectorAll('style[id^="qua-snippet-css-"]').length === 1 && document.querySelectorAll('style[id^="qua-snippet-js-"]').length === 1)
+  assert((await reopened.page.evaluate(() => document.querySelector('style[id^="qua-snippet-css-"]')?.textContent ?? '')).includes('--ui-smoke'), '重开后 CSS 片段重新应用')
+  assert((await reopened.page.evaluate(() => document.querySelector('style[id^="qua-snippet-js-"]')?.textContent ?? '')).includes('--ui-smoke-js'), '重开后信任过的 JS 片段重新应用')
+  const prefsShape = await reopened.page.evaluate(() => {
+    const raw = JSON.parse(localStorage.getItem('qua.device') || '{}')
+    const state = raw?.data ?? raw
+    const workspace = JSON.parse(localStorage.getItem('qua.workspace') || '{}')
+    const blocks = workspace?.data?.blocks ?? []
+    return {
+      snippets: state?.prefs?.snippets?.length ?? -1,
+      jsTrust: Object.keys(state?.prefs?.snippetJsTrust ?? {}).length,
+      leaked: blocks.some((b) => b?.props?._snippet !== undefined),
+    }
+  })
+  eq(prefsShape.snippets, 2, '重开后两条片段仍在设备偏好')
+  eq(prefsShape.jsTrust, 1, '重开后本机 JS 信任仍在设备偏好')
+  eq(prefsShape.leaked, false, '代码片段不应写进库块')
+  await reopened.ctx.close()
+  return 'CSS 校验拒绝/实时预览/注入与启停 ✓ · JS 未信任不跑→信任后沙箱 token ✓ · 重开持久化且不写库块 ✓'
+})
+
 await check('T38 查询视图：冻结成员与顺序、内容按 id 实时、刷新按钮才改成员', async () => {
   const { ctx, page } = await freshPage(browser, base)
   /**

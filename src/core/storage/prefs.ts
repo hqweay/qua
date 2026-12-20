@@ -28,6 +28,13 @@ import type { PropsLineDensity } from '../props/props.ts'
 import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
 import { DEFAULT_DARK_THEME_ID, DEFAULT_LIGHT_THEME_ID } from '../theme/builtin.ts'
 import { isThemeId } from '../theme/definition.ts'
+import {
+  normalizeSnippetTrust,
+  normalizeSnippetTypeEnabled,
+  normalizeSnippets,
+  type Snippet,
+  type SnippetTypeEnabled,
+} from '../snippets/snippet.ts'
 export type { BarPins }
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -125,6 +132,18 @@ export interface Prefs {
   themeJsTrust: Record<string, string>
   /** 本机停用的主题插件 id 集合（设备态）：停用后不注册进主题切换器，也不执行 JS */
   themePluginsDisabled: Record<string, true>
+  /**
+   * **本机代码片段**（设备态）：CSS / JS 片段列表。与主题插件同一条本机边界：
+   * 不写进库、不随 S3 同步；换机器需要导入/导出 JSON 包。
+   */
+  snippets: Snippet[]
+  /** 按类型的总开关（设备态）：CSS / JS 片段各自的全局启停 */
+  snippetsTypeEnabled: SnippetTypeEnabled
+  /**
+   * **本机信任过的 JS 片段指纹**（设备态）：key 是片段 id、value 是
+   * `snippetJsFingerprint(content)`。内容一改旧信任自动失效。
+   */
+  snippetJsTrust: Record<string, string>
   /**
    * **界面语言**（设备态）：`null` ＝ 跟系统语言（首次启动自动选），`zh`／`en` ＝ 用户显式选过。
    *
@@ -516,6 +535,9 @@ export const DEFAULT_PREFS: Prefs = {
   darkTheme: DEFAULT_DARK_THEME_ID,
   themeJsTrust: {},
   themePluginsDisabled: {},
+  snippets: [],
+  snippetsTypeEnabled: { css: true, js: true },
+  snippetJsTrust: {},
   locale: null,
   journalDateFormat: '',
   feedLayout: 'column',
@@ -962,6 +984,10 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       }
       return out
     })(),
+    // 本机代码片段：只收形状合法的条目，坏条目丢弃、按 id 去重、有界
+    snippets: normalizeSnippets(p.snippets),
+    snippetsTypeEnabled: normalizeSnippetTypeEnabled(p.snippetsTypeEnabled),
+    snippetJsTrust: normalizeSnippetTrust(p.snippetJsTrust),
     // 写法是纯文本：只削外层空白。语法不合法在这里不判死——回显要保留用户那一串，
     // 渲染侧回落到默认写法（设置面据此把错误指出来），而不是悄悄吞掉他敲的东西
     journalDateFormat: typeof p.journalDateFormat === 'string' ? p.journalDateFormat.trim() : '',
