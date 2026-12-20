@@ -37,6 +37,7 @@
  * ⚠️ 本文件零 DOM、零持久化、零 store：它只吃森林与 op，所以能直接单测。
  */
 import { DELETED_AT_PROP, type Block } from '../model/model.ts'
+import { isValidOrd } from '../model/order.ts'
 import { walkForest } from '../model/walk.ts'
 import type { Anno } from '../model/runs.ts'
 import { canCarryContent, isMathBlock, mathContentHasDisplay } from '../model/types.ts'
@@ -558,21 +559,24 @@ function buildFromEmpty(forest: Block[], ops: readonly Op[]): void {
     detach(block.id)
     const list = kids.get(parent) ?? []
     kids.set(parent, list)
-    if (ord !== undefined && list.every((s) => s.ord !== undefined)) {
+    if (isValidOrd(ord) && list.every((s) => isValidOrd(s.ord))) {
       // 可合并落点：按 (ord,id) 插入，与本地兄弟集的内容无关
       block.ord = ord
       let i = 0
       while (i < list.length && comparePlacement(list[i]!.ord, list[i]!.id, ord, block.id) < 0) i++
       list.splice(i, 0, block)
-    } else if (prev === null) {
-      list.unshift(block)
-    } else if (lastOf.get(parent) === prev) {
-      // 目标先序里「接在最后一个孩子后面」是最常见的一支：O(1)
-      list.push(block)
     } else {
-      const i = list.findIndex((x) => x.id === prev)
-      if (i < 0) list.unshift(block)
-      else list.splice(i + 1, 0, block)
+      if (isValidOrd(ord)) block.ord = ord
+      if (prev === null) {
+        list.unshift(block)
+      } else if (lastOf.get(parent) === prev) {
+        // 目标先序里「接在最后一个孩子后面」是最常见的一支：O(1)
+        list.push(block)
+      } else {
+        const i = list.findIndex((x) => x.id === prev)
+        if (i < 0) list.unshift(block)
+        else list.splice(i + 1, 0, block)
+      }
     }
     lastOf.set(parent, list.at(-1)?.id ?? null)
     parentOf.set(block.id, parent)
@@ -763,19 +767,23 @@ function placeAt(
   }
   const siblings: Block[] = parent ? parent.children : forest
 
-  // 只有整层都有 ord 时它才是合法的顺序键；混着缺键的旧层仍以 prev 为准
-  if (ord !== undefined && siblings.every((s) => s.ord !== undefined)) {
+  // 只有整层都有非空 ord 时它才是合法的顺序键；混着缺键的旧层仍以 prev 为准，
+  // 但回退分支仍须同步 op 携带的有效 ord，避免块保留旧位置的过期键
+  if (isValidOrd(ord) && siblings.every((s) => isValidOrd(s.ord))) {
     // 可合并落点：按 (ord,id) 插入；本地兄弟集不同也落到同一个键位置
     block.ord = ord
     let i = 0
     while (i < siblings.length && comparePlacement(siblings[i]!.ord, siblings[i]!.id, ord, block.id) < 0) i++
     siblings.splice(i, 0, block)
-  } else if (prev === null) {
-    siblings.unshift(block)
   } else {
-    const i = siblings.findIndex((b) => b.id === prev)
-    // 前兄弟不在了 ⇒ 落该层首位，与 `BlockPatch.prev` 同一条口径
-    siblings.splice(i < 0 ? 0 : i + 1, 0, block)
+    if (isValidOrd(ord)) block.ord = ord
+    if (prev === null) {
+      siblings.unshift(block)
+    } else {
+      const i = siblings.findIndex((b) => b.id === prev)
+      // 前兄弟不在了 ⇒ 落该层首位，与 `BlockPatch.prev` 同一条口径
+      siblings.splice(i < 0 ? 0 : i + 1, 0, block)
+    }
   }
   local?.placed.set(block.id, parentId)
 }

@@ -37,7 +37,7 @@ import { canWriteText, isLabelLine, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './
 import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, textRuns, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
-import { insertAt, insertManyAt, normalizeSubtreeOrds } from './order.ts'
+import { insertAt, insertManyAt, normalizeSubtreeOrds, removeAt } from './order.ts'
 import { cloneMountEntries, MOUNTS_PROP } from '../views/mount.ts'
 import { isEmbedBlock } from '../views/embed.ts'
 import { hasChildrenViewBody, hasQueryBody } from '../views/view.ts'
@@ -1282,9 +1282,9 @@ export function applyMove(doc: Doc, id: string, plan: MovePlan): boolean {
   if (plan.parentId !== null && !parent) return false
   if (parent && (parent.id === id || hasDescendant(doc, id, parent.id))) return false
   const from = siblingsOf(doc, loc.parent)
-  from.splice(loc.index, 1)
+  removeAt(from, loc.index)
   const to = parent ? parent.children : doc.roots
-  to.splice(Math.max(0, Math.min(plan.index, to.length)), 0, loc.block)
+  insertAt(to, loc.block, plan.index)
   return true
 }
 

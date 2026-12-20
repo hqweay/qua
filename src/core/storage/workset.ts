@@ -319,7 +319,7 @@ export class Workset {
       moved.add(id)
     }
 
-    // 4) 片段内的父子：新块直接取片段的孩子；已装父块只补缺（新孩子接在末尾）
+    // 4) 片段内的父子：新块直接取片段的孩子；已装父块按 (ord,id) 补缺
     for (const [id, info] of frag) {
       const target = obj.get(id)!
       const kids = info.block.children.map((c) => obj.get(c.id)!)
@@ -329,7 +329,7 @@ export class Workset {
       }
       if (kids.length === 0) continue
       const have = new Set(target.children.map((c) => c.id))
-      for (const kid of kids) if (!have.has(kid.id)) target.children.push(kid)
+      for (const kid of kids) if (!have.has(kid.id)) insertByOrder(target.children, kid)
     }
 
     // 5) 落位：被摘下来的 ＋ 还没在树上的片段根，按 `ord` 插进兄弟序
@@ -356,15 +356,7 @@ export class Workset {
        * 老对象的 `ord` 已经是持久值；新对象从行里带进来。
        */
       for (const id of slot) {
-        const b = obj.get(id)!
-        let lo = 0
-        let hi = list.length
-        while (lo < hi) {
-          const mid = (lo + hi) >>> 1
-          if (compareOrder(list[mid]!, b) < 0) lo = mid + 1
-          else hi = mid
-        }
-        list.splice(lo, 0, b)
+        insertByOrder(list, obj.get(id)!)
       }
     }
     for (const [id] of frag) {
@@ -386,6 +378,18 @@ export class Workset {
     this.store.announceLoaded(fresh.length > 0 || moved.size > 0 ? [...fresh, ...moved] : [])
   }
 
+}
+
+/** 按 `(ord,id)` 二分插进已装兄弟列表（片段补缺与根落位共用） */
+function insertByOrder(list: Block[], b: Block): void {
+  let lo = 0
+  let hi = list.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (compareOrder(list[mid]!, b) < 0) lo = mid + 1
+    else hi = mid
+  }
+  list.splice(lo, 0, b)
 }
 
 /** 同层兄弟序：`(ord,id)`；缺 `ord` 的旧夹具退回 id，保证确定性 */
