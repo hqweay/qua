@@ -68,6 +68,7 @@ import type { DirectoryFace } from './ui/cards/belongs-tree.ts'
 import { mountDockSlot } from './ui/dock/dock.ts'
 import { createIcon, hasIconName, searchIconNames } from './view/icons.ts'
 import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
+import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
@@ -3956,6 +3957,47 @@ const surface = setupSurface({
     onExit: () => void closePlayer(),
   }),
   confirm: (o) => layers.confirm(o),
+  calendarDeps: () => ({
+    kb,
+    store: blocks,
+    today: () => todayISO(),
+    refLabel: (id) => {
+      const b = kb.get(id)
+      return b ? blockLabel(b, (mid) => kb.get(mid)) : ''
+    },
+    openDate: (date, place) => {
+      void registry.invoke('core.journal/open', { date, place: place ?? 'center' }, 'calendar')
+    },
+    openBlock: (id, place) => app.openBlock(id, place ?? 'center'),
+    openCalendarSettings: () => {
+      void registry.invoke('core.settings/open', { section: 'calendar' }, 'calendar')
+    },
+    openDatePicker: (anchorEl, initial, mode, onPick, mark) => {
+      layers.openPopover(
+        (host) => {
+          host.classList.add('datepick-pop')
+          host.appendChild(
+            datePicker({
+              initial,
+              scale: mode,
+              onPick: (date, pickedMode) => {
+                onPick(date, pickedMode ?? mode)
+                layers.closePopover()
+              },
+              ...(mark ? { mark } : {}),
+            }),
+          )
+        },
+        () => {
+          const r = anchorEl.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 ? r : null
+        },
+        undefined,
+        { el: anchorEl },
+        'below',
+      )
+    },
+  }),
 })
 
 /**
