@@ -421,12 +421,28 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-1);
   min-height: var(--ui-btn-h);
   padding-block: var(--ui-gap-1);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--ui-dur-2) var(--ui-ease-out);
+}
+
+.ai-batch .batch-msg-meta {
+  flex: 0 1 auto;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-batch .batch-msg-time {
+  flex-shrink: 1;
+}
+
+.ai-batch .batch-msg-speed {
+  flex-shrink: 10;
 }
 
 .ai-batch .batch-msg:hover .batch-msg-actions,
@@ -443,6 +459,11 @@
   width: var(--ui-btn-h);
   height: var(--ui-btn-h);
   border-radius: var(--ui-radius-sm);
+}
+
+.ai-batch .batch-msg-action .ico {
+  inline-size: var(--ui-icon-sm);
+  block-size: var(--ui-icon-sm);
 }
 
 .ai-batch .batch-msg-action:hover:not(:disabled) {

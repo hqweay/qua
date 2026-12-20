@@ -27,11 +27,8 @@ import {
   parseAcpLine,
   parseAcpObject,
 } from './acp.ts'
-import {
-  createCliStreamDecoder,
-  parseCliChatOutput,
-  type AiStreamEvent,
-} from './stream.ts'
+import { createCliStreamDecoder, parseCliChatOutput, type AiStreamEvent } from './stream.ts'
+import type { AiUsageTokens } from './output-speed.ts'
 import {
   externalMcpSlug,
   normalizeExternalMcpHeaders,
@@ -2301,7 +2298,7 @@ interface AgentChatStatsAccumulator {
 export async function runAgentChat(
   req: AgentChatRequest,
   ops: AgentHostOps,
-): Promise<{ ok: true; text: string } | { ok: false; reason: AiFailure }> {
+): Promise<{ ok: true; text: string; usage?: AiUsageTokens } | { ok: false; reason: AiFailure }> {
   const stats: AgentChatStatsAccumulator = { attempts: 0, waited: false, waitedMs: 0 }
   try {
     return await runAgentChatBody(req, ops, stats)
@@ -2325,7 +2322,7 @@ async function runAgentChatBody(
   req: AgentChatRequest,
   ops: AgentHostOps,
   stats: AgentChatStatsAccumulator,
-): Promise<{ ok: true; text: string } | { ok: false; reason: AiFailure }> {
+): Promise<{ ok: true; text: string; usage?: AiUsageTokens } | { ok: false; reason: AiFailure }> {
   if (req.signal?.aborted) return { ok: false, reason: 'cancelled' }
   const def = agentDefinition(req.agent)
   const plan = agentChatArgs(req.agent, req.model, {
@@ -2409,6 +2406,7 @@ async function runAgentChatBody(
     text: string
     failureText: string
     toolSeen: boolean
+    usage?: AiUsageTokens
     failure?: AiFailure
   }
   const runAcpAttempt = async (): Promise<AttemptResult> => {
@@ -2673,6 +2671,7 @@ async function runAgentChatBody(
       text: decoder.text().slice(0, 200000),
       failureText: decoder.errorText(),
       toolSeen,
+      ...(decoder.usage() ? { usage: decoder.usage() } : {}),
     }
   }
   try {
@@ -2692,7 +2691,13 @@ async function runAgentChatBody(
         else if (!res.ok) failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
         else if (current.text === '') failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
       }
-      if (failure === null) return { ok: true, text: current.text }
+      if (failure === null) {
+        return {
+          ok: true,
+          text: current.text,
+          ...(current.usage ? { usage: current.usage } : {}),
+        }
+      }
       if (req.signal?.aborted) return { ok: false, reason: 'cancelled' }
       const canRetry = attempt === 0
         && failure === 'connection-interrupted'

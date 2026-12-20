@@ -39,10 +39,13 @@ import { cardinalityOf, choicesForDef, propKindOf, propLabel, UNIT_PROP } from '
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { Block } from '../../core/model/model.ts'
 import type { AiToolInfo } from '../../core/ai/stream.ts'
+import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
-  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer, renderAssistantMarkdownElement,
-  renderMarkdownInto, type AssistantWorkSnapshot, type AssistantWorkView, type MarkdownStreamRenderer,
+  assistantMessageClock, assistantMessageDateTime, assistantOutputSpeedLabel, assistantOutputSpeedText,
+  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer,
+  renderAssistantMarkdownElement, renderMarkdownInto, type AssistantWorkSnapshot, type AssistantWorkView,
+  type MarkdownStreamRenderer,
 } from './assistant-work.ts'
 import { dismissAssistantCompletion } from './assistant-completion.ts'
 import {
@@ -257,6 +260,9 @@ export interface AssistantTurn {
   reasoning?: string
   tools?: AiToolInfo[]
   workMs?: number
+  askedAt?: number
+  answeredAt?: number
+  outputSpeed?: AiOutputSpeed
   questions?: AiQuestionCard[]
   quotes?: AssistantQuote[]
   steers?: AssistantSteerRecord[]
@@ -2791,7 +2797,10 @@ export class BatchCard {
     if (!hasInlineTokens) {
       content.classList.add('batch-markdown')
       renderMarkdownInto(content, turn.question)
-      bubble.append(content, this.messageActions(copyText, { from: 'user' }))
+      bubble.append(content, this.messageActions(copyText, {
+        from: 'user',
+        ...(turn.askedAt !== undefined ? { time: turn.askedAt } : {}),
+      }))
       return bubble
     }
     const snapshots = turn.attachments ?? []
@@ -2846,7 +2855,10 @@ export class BatchCard {
       for (const snapshot of leftovers) row.append(this.renderMessageAttachment(snapshot))
       bubble.append(row)
     }
-    bubble.append(this.messageActions(copyText, { from: 'user' }))
+    bubble.append(this.messageActions(copyText, {
+      from: 'user',
+      ...(turn.askedAt !== undefined ? { time: turn.askedAt } : {}),
+    }))
     return bubble
   }
 
@@ -2896,32 +2908,40 @@ export class BatchCard {
     this.focusQuestionIfEditable()
   }
 
-  private messageActions(text: string, options: { from: 'user' | 'assistant'; answerText?: string }): HTMLElement {
+  private messageActions(text: string, options: {
+    from: 'user' | 'assistant'
+    answerText?: string
+    time?: number
+    speed?: AiOutputSpeed
+  }): HTMLElement {
     const assistant = options.from === 'assistant'
     const actions = el('div', '', assistant ? 'batch-msg-actions batch-msg-actions-assistant' : 'batch-msg-actions batch-msg-actions-user')
     const copy = iconButton('copy', t('ui.ai.assistant.copy'), () => this.copyMessage(copy, text), 'batch-icon-btn batch-msg-action')
     copy.dataset.msgAction = 'copy'
     actions.append(copy)
-    if (!assistant) return actions
     const answer = options.answerText ?? text
-    if (answer.trim() === '') return actions
-    const quote = iconButton('quote', t('ui.ai.assistant.quoteResponse'), () => this.quoteAssistantResponse(answer), 'batch-icon-btn batch-msg-action')
-    quote.dataset.msgAction = 'quote'
-    quote.dataset.msgLockable = '1'
-    quote.dataset.actionLabel = t('ui.ai.assistant.quoteResponse')
-    quote.dataset.actionTip = t('ui.ai.assistant.quoteResponseTip')
-    const reply = iconButton('reply', t('ui.ai.assistant.replyResponse'), () => this.replyToAssistantResponse(answer), 'batch-icon-btn batch-msg-action')
-    reply.dataset.msgAction = 'reply'
-    reply.dataset.msgLockable = '1'
-    reply.dataset.actionLabel = t('ui.ai.assistant.replyResponse')
-    reply.dataset.actionTip = t('ui.ai.assistant.replyResponse')
-    actions.append(quote, reply)
-    for (const btn of [quote, reply]) this.applyMessageActionState(btn)
+    if (assistant && answer.trim() !== '') {
+      const quote = iconButton('quote', t('ui.ai.assistant.quoteResponse'), () => this.quoteAssistantResponse(answer), 'batch-icon-btn batch-msg-action')
+      quote.dataset.msgAction = 'quote'
+      quote.dataset.msgLockable = '1'
+      quote.dataset.actionLabel = t('ui.ai.assistant.quoteResponse')
+      quote.dataset.actionTip = t('ui.ai.assistant.quoteResponseTip')
+      const reply = iconButton('reply', t('ui.ai.assistant.replyResponse'), () => this.replyToAssistantResponse(answer), 'batch-icon-btn batch-msg-action')
+      reply.dataset.msgAction = 'reply'
+      reply.dataset.msgLockable = '1'
+      reply.dataset.actionLabel = t('ui.ai.assistant.replyResponse')
+      reply.dataset.actionTip = t('ui.ai.assistant.replyResponse')
+      actions.append(quote, reply)
+      for (const btn of [quote, reply]) this.applyMessageActionState(btn)
+    }
+    if (options.time !== undefined) actions.append(this.messageTimeElement(options.time))
+    if (assistant && options.speed) actions.append(this.outputSpeedElement(options.speed))
     return actions
   }
 
   private userMessageElement(
     text: string, fresh: boolean, pending: boolean, index: number, quotes: readonly AssistantQuote[] = [],
+    askedAt?: number,
   ): HTMLElement {
     const row = el('div', '', 'batch-msg batch-msg-user')
     row.dataset.role = 'user'
@@ -2930,8 +2950,37 @@ export class BatchCard {
     if (pending) row.classList.add('batch-msg-pending')
     const quoteBlocks = this.renderUserQuoteBlocks(quotes)
     if (quoteBlocks) row.append(quoteBlocks)
-    row.append(el('div', text, 'batch-user-bubble batch-msg-user-content'), this.messageActions(assistantQuotedMessageText(text, quotes), { from: 'user' }))
+    row.append(
+      el('div', text, 'batch-user-bubble batch-msg-user-content'),
+      this.messageActions(assistantQuotedMessageText(text, quotes), {
+        from: 'user',
+        ...(askedAt !== undefined ? { time: askedAt } : {}),
+      }),
+    )
     return row
+  }
+
+  private messageTimeElement(timestamp: number): HTMLElement {
+    const lang = document.documentElement.lang || undefined
+    const clock = assistantMessageClock(timestamp, lang)
+    const full = assistantMessageDateTime(timestamp, lang)
+    const item = el('span', clock, 'batch-msg-meta batch-msg-time ui-ellipsis')
+    item.dataset.messageTime = String(timestamp)
+    item.dataset.tip = full
+    item.setAttribute('aria-label', full)
+    return item
+  }
+
+  private outputSpeedElement(speed: AiOutputSpeed): HTMLElement {
+    const detail = assistantOutputSpeedText(speed)
+    const item = el('span', assistantOutputSpeedLabel(speed), 'batch-msg-meta batch-msg-speed ui-ellipsis')
+    item.setAttribute('aria-label', detail)
+    item.dataset.tip = detail
+    item.dataset.outputTokens = String(speed.outputTokens)
+    item.dataset.durationMs = String(speed.durationMs)
+    item.dataset.source = speed.source
+    item.dataset.window = 'first-output-to-finish'
+    return item
   }
 
   private assistantMessageElement(turn: AssistantTurn, fresh: boolean, index: number): HTMLElement {
@@ -2990,7 +3039,11 @@ export class BatchCard {
       }
       answer.append(cites)
     }
-    answer.append(this.messageActions(turn.text, { from: 'assistant', answerText: turn.text }))
+    answer.append(this.messageActions(turn.text, {
+      from: 'assistant', answerText: turn.text,
+      ...(turn.answeredAt !== undefined ? { time: turn.answeredAt } : {}),
+      ...(turn.outputSpeed ? { speed: turn.outputSpeed } : {}),
+    }))
     return answer
   }
 
@@ -3024,7 +3077,7 @@ export class BatchCard {
   private appendSteerMessage(list: HTMLElement, steer: AssistantSteerRecord, index: number, pending: boolean): void {
     const interrupted = this.steerInterruptedElement(steer)
     if (interrupted) list.append(interrupted)
-    const bubble = this.userMessageElement(steer.text, false, pending, index, steer.quotes)
+    const bubble = this.userMessageElement(steer.text, false, pending, index, steer.quotes, steer.askedAt)
     bubble.dataset.steer = '1'
     bubble.classList.add('batch-msg-steer')
     list.append(bubble)
