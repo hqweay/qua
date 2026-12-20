@@ -48997,6 +48997,27 @@ await check('T369 主体行下管理档：值全显、块标字段不重复、�
       children: window.__qua.__editor.store.find(host)?.children?.length ?? -1,
     }), fx.host)
     await page.locator(`.blk[data-block-id="${fx.host}"] .blk-manage .prop-row[data-prop-id="${fx.author}"] input`).click()
+    const caret = await page.evaluate(
+      ({ host, author }) => {
+        const input = document.querySelector(
+          `.blk[data-block-id="${host}"] .blk-manage .prop-row[data-prop-id="${author}"] input`,
+        )
+        return {
+          insideEditor: Boolean(input?.closest('#editor')),
+          focused: document.activeElement === input,
+          caretColor: input ? getComputedStyle(input).caretColor : '',
+        }
+      },
+      fx,
+    )
+    assert(
+      caret.insideEditor && caret.focused,
+      `管理档的属性输入框住在 #editor 里且点击后持焦：${JSON.stringify(caret)}`,
+    )
+    assert(
+      caret.caretColor !== 'rgba(0, 0, 0, 0)' && caret.caretColor !== 'transparent',
+      `输入框的插入光标必须可见（#editor 的透明 caret 不能继承进表单控件）：${JSON.stringify(caret)}`,
+    )
     await page.keyboard.press('Enter')
     await page.waitForTimeout(250)
     const afterEnter = await page.evaluate((host) => ({

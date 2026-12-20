@@ -752,7 +752,9 @@
  * **非正文位置的插入点不显形**：`#editor` 是整片 contenteditable，选区若一度塌到
  * 容器/段/行壳上，浏览器会按首行行高画一条原生假光标（日期图标上那类）。
  * 机制上 `BlockEditor.settleCaret` 已把焦点期的 DOM 选区钉在可写 `.tx` 或清空；
- * 这里只做视觉兜底：正文槽之外的 caret 透明，嵌套编辑宿主恢复默认。
+ * 这里只做视觉兜底：正文槽之外的 caret 透明，表单控件与嵌套编辑宿主恢复默认
+ * （属性值控件长在行下管理档／表格里，同样住在 `#editor` 内；caret-color 会继承，
+ * 不对它们复位就是「点进去能输入但看不见插入点」）。
  */
 #editor {
   caret-color: transparent;
@@ -760,6 +762,9 @@
 #editor .tx {
   caret-color: var(--ui-text);
 }
+#editor input,
+#editor textarea,
+#editor select,
 #editor [contenteditable='true']:not(#editor) {
   caret-color: auto;
 }
