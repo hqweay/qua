@@ -1020,6 +1020,7 @@ button.ghost.wide {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--ui-gap-1);
+  container-type: inline-size;
 }
 .cal-week {
   text-align: center;
@@ -1036,14 +1037,39 @@ button.ghost.wide {
 .cal-cell {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   aspect-ratio: 1;
+  min-width: 0;
   padding-bottom: calc(var(--ui-gap-2) + var(--ui-gap-1));
   border-radius: var(--ui-radius-sm);
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+/*
+ * 中文日历日格的两行小字：公历数字下叠农历，空间足够再多一行节日（见下方容器查询）。
+ * 字号随格子宽流体收缩并在 2xs 封顶：3 字的「闰六月／国庆节」在默认侧栏窄格里也放得下。
+ */
+.cal-day {
+  line-height: 1.05;
+}
+.cal-lunar,
+.cal-festival {
+  max-width: 100%;
+  font-size: min(var(--ui-fs-2xs), 4cqw);
+  line-height: 1.05;
+}
+.cal-lunar { color: var(--ui-text-tertiary); }
+.cal-festival { display: none; color: var(--ui-text-secondary); }
+/*
+ * 节日第三行需要的高度由格子宽反推：格子是正方，三行约需 36px（12＋11＋11，行高 1.05）
+ * 再加数字下预留的点带，格宽 >= ~44px 成立 ⇒ 网格宽 >= 320px（7 格＋6 缝）。
+ * 容器查询让拖动侧栏／页面缩放时自动显隐，不另开 JS 量宽状态。
+ */
+@container (min-width: 320px) {
+  .cal-festival:not(:empty) { display: block; }
 }
 /* 月外的空格：不可点、不画数字（它只是占位，让 1 号落在正确的星期几） */
 .cal-pad {
@@ -1093,6 +1119,9 @@ button.ghost.wide {
  * 但灰必须够淡——它读起来应该是「能点，但不是这个月的故事」。
  */
 .cal-cell[data-out='1'] {
+  color: var(--ui-text-tertiary);
+}
+.cal-cell[data-out='1'] .cal-festival {
   color: var(--ui-text-tertiary);
 }
 /* 日期选择器的底部：一个「今日」快捷（选今天不该要求先找到今天那一格） */

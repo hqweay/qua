@@ -15,8 +15,8 @@
  * 这一层不认 `kb`／`registry`：存不存在、点了去哪，都由调用方给（与 `card-parts` 同一口径）。
  * 月份的算术只有一份（`view-calendar` 的 `monthCells`／`shiftMonth`）。
  */
-import { todayISO } from '../../core/index.ts'
-import { t } from '../../core/infra/msg.ts'
+import { calendarDayLabel, todayISO } from '../../core/index.ts'
+import { getLocale, t } from '../../core/infra/msg.ts'
 import { monthCells, shiftMonth } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { KeyedNodes, syncChildren } from '../../view/reconcile.ts'
@@ -117,6 +117,7 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       if (el.dataset[key] !== '1') el.dataset[key] = '1'
     } else if (el.dataset[key] !== undefined) delete el.dataset[key]
   }
+  const zh = getLocale() === 'zh'
   const cellFor = (date: string): HTMLButtonElement =>
     dayCells.take(date, () => {
       const cell = document.createElement('button')
@@ -129,6 +130,13 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       num.className = 'cal-day'
       num.textContent = String(Number(date.slice(8, 10)))
       cell.appendChild(num)
+      if (zh) {
+        const lunar = document.createElement('span')
+        lunar.className = 'cal-lunar ui-ellipsis'
+        const festival = document.createElement('span')
+        festival.className = 'cal-festival ui-ellipsis'
+        cell.append(lunar, festival)
+      }
       cell.addEventListener('click', (e) => opts.onPick(date, e))
       return cell
     })
@@ -197,6 +205,13 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
             continue
           }
           const cell = cellFor(date)
+          if (zh) {
+            const label = calendarDayLabel(date, 'zh')
+            const lunarEl = cell.querySelector<HTMLElement>('.cal-lunar')
+            if (lunarEl && lunarEl.textContent !== label.lunar) lunarEl.textContent = label.lunar
+            const festEl = cell.querySelector<HTMLElement>('.cal-festival')
+            if (festEl && festEl.textContent !== label.festival) festEl.textContent = label.festival
+          }
           setFlag(cell, 'today', date === today)
           setFlag(cell, 'out', out)
           cells.set(date, cell)
