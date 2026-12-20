@@ -59358,11 +59358,20 @@ await check('T560 分割线空说明提示：中文组合起手即藏、取消�
     await page.waitForTimeout(45)
   }
   await cdp.send('Input.insertText', { text: '你好' })
-  await page.waitForTimeout(300)
   s = await read(d1)
-  assert(!s.composing && s.containerComposing === null, `中文提交后应退出组合态：${JSON.stringify(s)}`)
-  assert(s.modelText === '你好' && s.empty === null, `中文提交应落成说明正文：${JSON.stringify(s)}`)
-  assert(!s.hasAnchor && s.hintContent === null, `提交后提示不得重现（锚已换正文）：${JSON.stringify(s)}`)
+  assert(
+    !s.hasAnchor && s.empty === null && s.hintContent === null && s.modelText === '你好',
+    `提交同一拍锚就应换成正文、不留提示间隙：${JSON.stringify(s)}`,
+  )
+  await page.waitForTimeout(160)
+  s = await read(d1)
+  assert(!s.hasAnchor && s.hintContent === null, `提交后等待期间提示不得冒出：${JSON.stringify(s)}`)
+  await page.keyboard.type('emo')
+  s = await read(d1)
+  assert(
+    s.modelText === '你好emo' && !s.hasAnchor && s.hintContent === null,
+    `提交后立刻普通输入也不出提示：${JSON.stringify(s)}`,
+  )
   await page.evaluate((id) => window.__qua.focusBlock(id, 2), d1)
   await page.waitForTimeout(150)
   s = await read(d1)
