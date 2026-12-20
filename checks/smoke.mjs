@@ -59508,6 +59508,121 @@ await check('T561 日历设置：卡片右键直达、周起始/周数/农历/�
   return '卡片右键→日历设置页；周日起始+周数列+农历/节日关闭即时驱动月网格，并跨重载保持'
 })
 
+/**
+ * **日历中心面**：卡片右键在中心打开，系统日历承载日记与日期块。
+ *
+ * 判据钉在真实界面：卡片菜单入口、中心 tab、月/周/年切换与今天/前后翻、
+ * 日期快跳浮层、日格钻取与「打开这一天」、设置深链，以及自带抬头且不重复内部抬头。
+ */
+await check('T562 日历中心面：卡片右键打开、月/周/年/日切换、今天与快跳、打开这一天、设置深链', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(350)
+
+  await page.evaluate(() => {
+    const head = document.querySelector('#dock-left .dock-card[data-card-id="calendar"] .dock-card-head')
+    head?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(220)
+  const menuRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((el) => el.textContent ?? ''))
+  assert(menuRows.some((row) => row.includes('在中心打开')), `日历卡右键菜单要有「在中心打开」：${JSON.stringify(menuRows)}`)
+  await page.locator('.layer-item', { hasText: '在中心打开' }).first().click()
+  await page.waitForTimeout(350)
+
+  const state = () =>
+    page.evaluate(() => {
+      const surface = document.getElementById('center-surface')
+      const face = surface?.querySelector('.cc-face')
+      const active = [...document.querySelectorAll('.cc-mode')].find((b) => b.dataset.active === '1')
+      return {
+        tab: document.querySelector('.center-tab[data-active="1"]')?.dataset.tip ?? '',
+        surfaceVisible: Boolean(surface && !surface.hidden),
+        scrollVisible: Boolean(document.getElementById('scroll') && !document.getElementById('scroll').hidden),
+        hasFace: Boolean(face),
+        title: face?.querySelector('.cc-title')?.textContent ?? '',
+        activeMode: active?.textContent ?? '',
+        hasInternalHead: Boolean(face?.querySelector('.vc-head')),
+        weekdays: [...(face?.querySelectorAll('.vc-grid > .vc-week:not(.vc-weeknum-head)') ?? [])].map((e) => e.textContent),
+        days: face?.querySelectorAll('.vc-day').length ?? 0,
+        lunar: face?.querySelectorAll('.vc-day-lunar').length ?? 0,
+        items: [...(face?.querySelectorAll('.vc-item') ?? [])].map((e) => e.textContent ?? ''),
+        lanes: Boolean(face?.querySelector('.vc-lanes')),
+        years: Boolean(face?.querySelector('.vc-years')),
+        grid: Boolean(face?.querySelector('.vc-grid')),
+        hasToday: Boolean(face?.querySelector('[data-cc="today"]')),
+        hasOpenDay: Boolean(face?.querySelector('[data-cc="open-day"]')),
+        hasSettings: Boolean(face?.querySelector('[data-cc="settings"]')),
+      }
+    })
+
+  let s = await state()
+  assert(s.surfaceVisible && s.hasFace && s.tab === '日历', `右键要在中心打开日历 tab：${JSON.stringify(s)}`)
+  assert(s.scrollVisible === false, '中心日历在前 ⇒ 编辑器让位')
+  assert(s.activeMode === '月' && s.grid && s.days === 42, `默认月视图 42 格：${JSON.stringify(s)}`)
+  assert(!s.hasInternalHead, '中心日历自带抬头，不重复 ViewCalendar 内部抬头')
+  assert(s.weekdays.join(',') === '一,二,三,四,五,六,日', `中文默认周一开始的星期表头：${JSON.stringify(s)}`)
+  assert(s.lunar > 0, '中文月格要显示农历行')
+  assert(s.items.some((text) => text.includes('日记')), `今日写过的日记应作为记录出现：${JSON.stringify(s.items.slice(0, 5))}`)
+  assert(s.hasToday && s.hasOpenDay && s.hasSettings, '抬头要有今天、打开这一天、设置入口')
+
+  const title0 = s.title
+  await page.locator('[data-cc="next"]').click()
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(s.title !== title0, `下一段要翻到别的月份：${title0} → ${s.title}`)
+  await page.locator('[data-cc="today"]').click()
+  await page.waitForTimeout(150)
+  s = await state()
+  assert(s.title === title0, `今天要回到当前月：${s.title}`)
+
+  await page.locator('.cc-mode', { hasText: '周' }).click()
+  await page.waitForTimeout(180)
+  s = await state()
+  assert(s.activeMode === '周' && s.lanes && !s.grid, `切周：时间轴车道出现：${JSON.stringify(s)}`)
+  await page.locator('.cc-mode', { hasText: '年' }).click()
+  await page.waitForTimeout(180)
+  s = await state()
+  assert(s.activeMode === '年' && s.years && !s.lanes, `切年：热力年格出现：${JSON.stringify(s)}`)
+  await page.locator('.cc-mode', { hasText: '月' }).click()
+  await page.waitForTimeout(180)
+  s = await state()
+  assert(s.activeMode === '月' && s.grid && s.days === 42, `切回月：月网格回来：${JSON.stringify(s)}`)
+
+  await page.locator('.cc-title').click()
+  await page.waitForTimeout(220)
+  const pickerOpen = await page.evaluate(() => Boolean(document.querySelector('.popover .datepick')))
+  assert(pickerOpen, '点标题要开日期快跳浮层')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(160)
+
+  const todayCell = await page.evaluate(() => {
+    const cell = [...document.querySelectorAll('.cc-face .vc-day[data-date]')].find((el) => el.dataset.today === '1')
+    return cell?.dataset.date ?? ''
+  })
+  assert(todayCell !== '', '月网格里应有今天格')
+  await page.locator(`.cc-face .vc-day[data-date="${todayCell}"] .vc-day-num`).click()
+  await page.waitForTimeout(180)
+  s = await state()
+  assert(s.activeMode === '日' && s.lanes, `点日格钻取到日视图：${JSON.stringify(s)}`)
+  await page.locator('[data-cc="open-day"]').click()
+  await page.waitForTimeout(260)
+  s = await state()
+  assert(s.surfaceVisible === false && s.scrollVisible === true, `「打开这一天」要进那天日记：${JSON.stringify(s)}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.surface/open', { kind: 'derived', id: 'calendar' }, 'api'))
+  await page.waitForTimeout(300)
+  await page.locator('[data-cc="settings"]').click()
+  await page.waitForTimeout(260)
+  const settings = await page.evaluate(() => ({
+    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+    page: Boolean(document.querySelector('[data-settings="calendar"]')),
+  }))
+  assert(settings.tab === 'calendar' && settings.page, `日历设置入口要落到设置·日历：${JSON.stringify(settings)}`)
+
+  await ctx.close()
+  return '卡片右键→中心日历；月/周/年/日与翻页、快跳、设置深链可用'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

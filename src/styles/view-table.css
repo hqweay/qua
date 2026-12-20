@@ -1323,6 +1323,17 @@ button.queryview-chip:hover {
   color: var(--ui-text-tertiary);
   font-variant-numeric: tabular-nums;
 }
+.vc-week {
+  padding-block: var(--ui-gap-1);
+  text-align: center;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+}
+.vc-weeknum-head {
+  text-align: center;
+  padding-top: 0;
+  line-height: 1.6;
+}
 .vc-day {
   display: flex;
   flex-direction: column;
@@ -1347,6 +1358,22 @@ button.queryview-chip:hover {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
   font-variant-numeric: tabular-nums;
+}
+.vc-day-lunar,
+.vc-day-festival {
+  max-width: 100%;
+  font-size: var(--ui-fs-2xs);
+  line-height: 1.05;
+  color: var(--ui-text-tertiary);
+}
+.vc-day-festival {
+  color: var(--ui-text-secondary);
+}
+@container (max-width: 340px) {
+  .vc-day-lunar,
+  .vc-day-festival {
+    display: none;
+  }
 }
 .vc-item {
   display: flex;
