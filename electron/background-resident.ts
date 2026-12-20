@@ -88,9 +88,12 @@ function trayGone(tray: ResidentTray): boolean {
 
 export function createBackgroundResident(deps: BackgroundResidentDeps): BackgroundResidentController {
   let enabled = false
+  let desired = false
   let tray: ResidentTray | null = null
   const hidden = new Set<number>()
   let opSeq = 0
+  /** 同一时刻只允许一次托盘创建在途：并发 apply(true) 复用同一次，绝不并行 new 出第二颗图标 */
+  let inflight: { gen: number; promise: Promise<BackgroundResidentApplyResult> } | null = null
 
   const actions: ResidentTrayActions = {
     show: () => deps.show(),
@@ -138,51 +141,76 @@ export function createBackgroundResident(deps: BackgroundResidentDeps): Backgrou
     return true
   }
 
-  const apply = async (raw: unknown): Promise<BackgroundResidentApplyResult> => {
-    if (typeof raw !== 'boolean') return { ok: false, reason: 'bad-args' }
-    const seq = ++opSeq
+  const apply = (raw: unknown): Promise<BackgroundResidentApplyResult> => {
+    if (typeof raw !== 'boolean') return Promise.resolve({ ok: false, reason: 'bad-args' })
     if (!raw) {
+      desired = false
+      opSeq += 1
       // 先叫回被隐藏的窗口再收托盘：任何时刻都不存在「无托盘 + 隐藏窗口」
       restoreHidden()
       destroyTray()
       enabled = false
-      return { ok: true, enabled: false }
+      return Promise.resolve({ ok: true, enabled: false })
     }
-    if (enabled && trayUsable()) return { ok: true, enabled: true }
-    if (tray) destroyTray()
-    enabled = false
+    if (enabled && trayUsable()) return Promise.resolve({ ok: true, enabled: true })
+    if (inflight && desired) return inflight.promise
 
-    let created: ResidentTray | null = null
-    try {
-      created = await deps.createTray(actions)
-    } catch {
-      created = null
-    }
-    if (seq !== opSeq) {
-      // 被更新的 apply/dispose 取代：新托盘当场销毁，不让图标与状态分叉
-      if (created && !trayGone(created)) {
+    desired = true
+    const gen = ++opSeq
+    const previous = inflight
+    const run = async (): Promise<BackgroundResidentApplyResult> => {
+      if (previous) {
         try {
-          created.destroy()
+          await previous.promise
         } catch {
-          // 竞态下已失败的托盘无需再补救
+          // 旧创建失败不影响本次重试
         }
       }
-      return { ok: true, enabled }
-    }
-    if (!created || trayGone(created)) {
-      if (created && !trayGone(created)) {
-        try {
-          created.destroy()
-        } catch {
-          // 同上
-        }
+      if (gen !== opSeq) return { ok: true, enabled }
+      if (enabled && trayUsable()) return { ok: true, enabled: true }
+      if (tray) destroyTray()
+      enabled = false
+
+      let created: ResidentTray | null = null
+      try {
+        created = await deps.createTray(actions)
+      } catch {
+        created = null
       }
-      tray = null
-      return { ok: false, reason: 'unavailable' }
+      if (gen !== opSeq) {
+        // 被更新的停用/dispose 取代：新托盘当场销毁，不让图标与状态分叉
+        if (created && !trayGone(created)) {
+          try {
+            created.destroy()
+          } catch {
+            // 竞态下已失败的托盘无需再补救
+          }
+        }
+        return { ok: true, enabled }
+      }
+      if (!created || trayGone(created)) {
+        if (created && !trayGone(created)) {
+          try {
+            created.destroy()
+          } catch {
+            // 同上
+          }
+        }
+        tray = null
+        enabled = false
+        return { ok: false, reason: 'unavailable' }
+      }
+      tray = created
+      enabled = true
+      return { ok: true, enabled: true }
     }
-    tray = created
-    enabled = true
-    return { ok: true, enabled: true }
+    const promise = run()
+    inflight = { gen, promise }
+    const clear = (): void => {
+      if (inflight?.promise === promise) inflight = null
+    }
+    promise.then(clear, clear)
+    return promise
   }
 
   const hideOnLastWindowClose = (win: ResidentWindow): boolean => {
@@ -208,6 +236,7 @@ export function createBackgroundResident(deps: BackgroundResidentDeps): Backgrou
 
   const dispose = (): void => {
     opSeq += 1
+    desired = false
     enabled = false
     hidden.clear()
     destroyTray()

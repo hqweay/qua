@@ -269,6 +269,57 @@ test('退出 dispose：销毁托盘、取消在途创建，不把旧托盘留给
   assert.deepEqual(h2.controller.state(), { enabled: false, tray: false, hidden: [] })
 })
 
+test('并发开启只允许一次托盘创建在途：不并行造出重复图标', async () => {
+  let release!: (t: ResidentTray) => void
+  const created = fakeTray()
+  const h = harness({
+    windows: [],
+    createTray: () =>
+      new Promise<ResidentTray>((resolve) => {
+        release = resolve
+      }),
+  })
+  const p1 = h.controller.apply(true)
+  const p2 = h.controller.apply(true)
+  assert.equal(h.trayCreates(), 1, '同一次开启的并发同步只应建一个托盘')
+  release(created.tray)
+  const [r1, r2] = await Promise.all([p1, p2])
+  assert.deepEqual(r1, { ok: true, enabled: true })
+  assert.deepEqual(r2, { ok: true, enabled: true })
+  assert.equal(h.trayCreates(), 1)
+  assert.equal(created.state().destroyed, false)
+  assert.deepEqual(h.controller.state(), { enabled: true, tray: true, hidden: [] })
+})
+
+test('停用发生在托盘创建途中：旧托盘落地即销毁，重开后串行重建不叠图标', async () => {
+  let releaseFirst!: (t: ResidentTray) => void
+  const first = fakeTray([], 'first')
+  const second = fakeTray([], 'second')
+  let calls = 0
+  const h = harness({
+    windows: [],
+    createTray: () => {
+      calls += 1
+      if (calls === 1) {
+        return new Promise<ResidentTray>((resolve) => {
+          releaseFirst = resolve
+        })
+      }
+      return second.tray
+    },
+  })
+  const pending = h.controller.apply(true)
+  assert.deepEqual(await h.controller.apply(false), { ok: true, enabled: false })
+  const reopen = h.controller.apply(true)
+  releaseFirst(first.tray)
+  assert.deepEqual(await pending, { ok: true, enabled: false })
+  assert.equal(first.state().destroyed, true, '被停用取代的旧托盘落地后必须销毁')
+  assert.deepEqual(await reopen, { ok: true, enabled: true })
+  assert.equal(calls, 2)
+  assert.equal(second.state().destroyed, false)
+  assert.deepEqual(h.controller.state(), { enabled: true, tray: true, hidden: [] })
+})
+
 test('已不可见的窗口不再接管关闭（避免关不掉的幽灵窗）', async () => {
   const a = fakeWindow(1, { visible: false })
   const h = harness({ windows: [a.win] })

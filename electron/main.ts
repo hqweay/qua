@@ -80,6 +80,7 @@ import { LibraryManager } from './library/windows.ts'
 import { createBossKeyController } from './boss-key.ts'
 import { createThemePluginStore } from './theme-plugins.ts'
 import { createBackgroundResident, residentTrayMenuTemplate } from './background-resident.ts'
+import { trayIconCandidates, trayIconRepresentations } from './tray-icon.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, readSecretForMain, setSecret as aiSetSecret } from './ai/service.ts'
 import { scanLocalAgentSkills } from './ai/skills.ts'
@@ -459,20 +460,46 @@ ipcMain.handle('qua:boss-key/set', (_e, key: unknown) => bossKey.apply(key))
  * 这里只持有运行期状态（启用 = 托盘已创建成功）。托盘不可用一律回 `unavailable`，
  * 关窗仍走原关闭握手，绝不隐藏出无法恢复的窗口。
  */
+/** 托盘只收小图标：源图按平台 DPI 档缩出多份 representation，避免 256/512 大图被系统硬缩放。 */
+function scaleTrayIcon(source: Electron.NativeImage): Electron.NativeImage {
+  if (source.isEmpty()) return source
+  const out = nativeImage.createEmpty()
+  for (const rep of trayIconRepresentations(process.platform)) {
+    try {
+      const resized = source.resize({ width: rep.size, height: rep.size, quality: 'best' })
+      if (resized.isEmpty()) continue
+      const size = resized.getSize()
+      out.addRepresentation({
+        scaleFactor: rep.scaleFactor,
+        width: size.width,
+        height: size.height,
+        buffer: resized.toPNG(),
+      })
+    } catch {
+      // 单个缩放档失败不拖垮整个托盘，其它档仍在
+    }
+  }
+  return out.isEmpty() ? source : out
+}
+
 async function loadTrayIcon(): Promise<Electron.NativeImage> {
-  const candidates = [
-    join(app.getAppPath(), 'build', 'icon.ico'),
-    join(app.getAppPath(), 'build', 'icon.png'),
-    ...(process.resourcesPath ? [join(process.resourcesPath, 'icon.ico')] : []),
-  ]
-  for (const p of candidates) {
+  for (const p of trayIconCandidates({
+    platform: process.platform,
+    appPath: app.getAppPath(),
+    resourcesPath: process.resourcesPath,
+  })) {
     if (!existsSync(p)) continue
     const img = nativeImage.createFromPath(p)
-    if (!img.isEmpty()) return img
+    if (img.isEmpty()) continue
+    const sized = scaleTrayIcon(img)
+    if (!sized.isEmpty()) return sized
   }
   try {
-    const icon = await app.getFileIcon(process.execPath, { size: 'small' })
-    if (!icon.isEmpty()) return icon
+    const icon = await app.getFileIcon(process.execPath, { size: 'normal' })
+    if (!icon.isEmpty()) {
+      const sized = scaleTrayIcon(icon)
+      if (!sized.isEmpty()) return sized
+    }
   } catch {
     // 取 exe 图标失败时按不可用处理（由控制器保持关闭）
   }
