@@ -165,7 +165,9 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
     let duplicated = false
-    for (const id of ids) if (app.duplicateBlock(id)) duplicated = true
+    app.runGroup(() => {
+      for (const id of ids) if (app.duplicateBlock(id)) duplicated = true
+    }, 'structural')
     if (!duplicated) return false
     app.toast(t('ui.toast.blockDuplicated'))
     return true
