@@ -871,7 +871,7 @@ export function sanitizeAgentDetections(raw: unknown): AgentDetection[] {
   return out
 }
 
-function agentConfigDir(id: CliAgentId, ops: AgentHostOps): string {
+export function agentConfigDir(id: CliAgentId, ops: AgentHostOps): string {
   const env = ops.env
   if (id === 'codex') return nonEmptyString(env.CODEX_HOME) ? env.CODEX_HOME.trim() : ops.join(ops.home, '.codex')
   if (id === 'claude') {
@@ -895,7 +895,7 @@ function agentConfigDir(id: CliAgentId, ops: AgentHostOps): string {
   return nonEmptyString(env.DSH_HOME) ? env.DSH_HOME.trim() : ops.join(ops.home, '.dsh')
 }
 
-function openCodeDataDir(ops: AgentHostOps): string {
+export function openCodeDataDir(ops: AgentHostOps): string {
   const env = ops.env
   if (nonEmptyString(env.XDG_DATA_HOME)) return ops.join(env.XDG_DATA_HOME.trim(), 'opencode')
   return ops.join(ops.home, '.local', 'share', 'opencode')

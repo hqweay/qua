@@ -310,6 +310,9 @@ const qua = {
   /** 检测本机 CLI Agent（只返回状态/版本/模型名，不返回任何凭据）；force 绕过模型发现缓存 */
   aiAgentsDetect: (overrides?: Record<string, string>, force?: boolean): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/agents/detect', overrides ?? {}, force === true),
+  /** 读取 CLI Agent 的实际额度（只回额度窗口/账户标签/失败码；不含凭据） */
+  aiQuotaRead: (req: { configId: string; agent?: string; command?: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/quota/read', req),
   /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
   aiAgentLogin: (id: string, command?: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/agents/login', { id, ...(command !== undefined ? { command } : {}) }),
