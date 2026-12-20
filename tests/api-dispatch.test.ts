@@ -9,13 +9,13 @@ import { createApiDispatcher, collectApiPrepare, type ApiDispatcherDeps, type Ap
 import type { ApiIdempotencyEntry } from '../src/core/storage/prefs.ts'
 
 function setup(prepare?: (refs: ApiPrepareRefs) => Promise<void> | void) {
-  const calls: { name: string; args: Record<string, unknown>; via: string }[] = []
+  const calls: { name: string; args: Record<string, unknown>; via: string; action?: string }[] = []
   let store: ApiIdempotencyEntry[] = []
   let library = 'lib-a'
   let failNext = false
   const deps: ApiDispatcherDeps = {
-    invoke: (name, args, via) => {
-      calls.push({ name, args, via })
+    invoke: (name, args, via, action) => {
+      calls.push({ name, args, via, ...(action !== undefined ? { action } : {}) })
       if (failNext) {
         failNext = false
         return { ok: false, handled: false, error: 'boom' }
@@ -37,6 +37,13 @@ function setup(prepare?: (refs: ApiPrepareRefs) => Promise<void> | void) {
 }
 
 const validArgs = { markdown: 'x', parent: { alias: '收件箱' } }
+
+test('动作 id：应用内 run 的 action 随请求透传给 invoke；外部调用缺省', async () => {
+  const { dispatch, calls } = setup()
+  assert.equal((await dispatch({ command: 'core.api/insert-markdown', args: validArgs }, 'run-1')).ok, true)
+  assert.equal((await dispatch({ command: 'core.api/insert-markdown', args: validArgs })).ok, true)
+  assert.deepEqual(calls.map((c) => c.action), ['run-1', undefined])
+})
 
 test('白名单：非 api 命令、未知 api 命令与宿主工具名都拒，不进 invoke', async () => {
   const { dispatch, calls } = setup()

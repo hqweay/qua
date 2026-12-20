@@ -284,6 +284,29 @@ test('allowWeb=false（CLI Agent per-run token）：tools/list 隐藏 web 工具
   assert.equal(MCP_GUIDE.includes('qua_web_search'), true)
 })
 
+test('undoAction（应用内 CLI Agent 一轮）：guide 说本轮的写合成一条撤销；forward 带 action', async () => {
+  const calls: { envelope: unknown; action?: string }[] = []
+  const deps: McpDeps = {
+    forward: async (envelope, action) => {
+      calls.push({ envelope, action })
+      return { ok: true, result: { exists: true, total: 0, matches: [], warnings: [] } }
+    },
+    undoAction: 'run-9',
+  }
+  const guide = await processMcpPayload(rpc(2, 'resources/read', { uri: 'qua://guide' }), deps)
+  const guideBody = guide.body as { result?: { contents?: { text?: string }[] } }
+  assert.match(guideBody.result?.contents?.[0]?.text ?? '', /all writes in this run form one undo entry in the app/)
+  const find = await processMcpPayload(callTool('qua_find_blocks', { kind: 'page' }), deps)
+  const findBody = find.body as { result?: { isError?: boolean } }
+  assert.equal(findBody.result?.isError, false)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]!.action, 'run-9')
+  const external = setup()
+  const extGuide = await processMcpPayload(rpc(2, 'resources/read', { uri: 'qua://guide' }), external.deps)
+  const extBody = extGuide.body as { result?: { contents?: { text?: string }[] } }
+  assert.match(extBody.result?.contents?.[0]?.text ?? '', /not added to Qua's local undo stack/)
+})
+
 test('resources：qua://guide 按需读；工具行按契约生成；instructions 只放跨工具不变量', async () => {
   const { deps } = setup()
   const list = await processMcpPayload(rpc(1, 'resources/list'), deps)

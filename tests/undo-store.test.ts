@@ -215,6 +215,59 @@ test('设备步：undo/redo 各调各的闭包；块森林零 op、指纹不动'
   void kb
 })
 
+test('动作袋：跨多笔写合成一条撤销（回到第一笔之前、重做到最后一笔之后）', () => {
+  const { a, b, store, kb } = fixture()
+  const r1 = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('一'))))
+  store.absorbAction('run-1', r1.undo, null)
+  const r2 = kb.tx((tx) => tx.patch(b.id, (x) => writeBlockContent(x, textRuns('二'))))
+  store.absorbAction('run-1', r2.undo, null)
+  assert.equal(store.undoStack.depth(), 0, '动作未完成前不进撤销栈')
+  assert.equal(store.finishAction('run-1'), true)
+  assert.equal(store.undoStack.depth(), 1, '整轮是一条')
+
+  store.undo('me', null)
+  assert.equal(plainText(a.content), '甲')
+  assert.equal(plainText(b.content), '乙')
+  store.redo('me', null)
+  assert.equal(plainText(a.content), '一')
+  assert.equal(plainText(b.content), '二')
+})
+
+test('动作袋：同一动作的写就首尾状态；动作期间用户的写不被卷进该动作', () => {
+  const { a, b, store, kb } = fixture()
+  const r1 = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('助一'))))
+  store.absorbAction('run-1', r1.undo, null)
+  // 同时发生的用户编辑：自己成条，不进动作袋
+  edit(kb, store, 'other', (tx) => tx.patch(b.id, (x) => writeBlockContent(x, textRuns('我一'))), 1000)
+  const r2 = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('助二'))))
+  store.absorbAction('run-1', r2.undo, null)
+  store.finishAction('run-1')
+  assert.equal(store.undoStack.depth(), 2, '用户自己的编辑另占一条')
+
+  store.undo('me', null)
+  assert.equal(plainText(a.content), '甲', '先撤整轮动作（栈顶）')
+  assert.equal(plainText(b.content), '我一', '不碰用户那条')
+  store.undo('me', null)
+  assert.equal(plainText(b.content), '乙')
+  assert.equal(plainText(a.content), '甲')
+})
+
+test('动作袋：清栈一并清袋；没写过的动作完成是 no-op 且不切断 redo', () => {
+  const { a, store, kb } = fixture()
+  const r = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('改'))))
+  store.record(r.undo, null, 'other', 1)
+  store.undo('me', null)
+  assert.equal(store.undoStack.redoDepth(), 1)
+  assert.equal(store.finishAction('never-written'), false)
+  assert.equal(store.undoStack.redoDepth(), 1, '空动作不动 redo')
+
+  const r2 = kb.tx((tx) => tx.patch(a.id, (x) => writeBlockContent(x, textRuns('挂起'))))
+  store.absorbAction('run-x', r2.undo, null)
+  store.undoStack.clear()
+  assert.equal(store.finishAction('run-x'), false, '换库清栈后旧动作袋不落条目')
+  assert.equal(store.undoStack.depth(), 0)
+})
+
 test('设备步不与块条目合并：记完设备步，⌘Z 一次只撤设备步', () => {
   const { a, store, kb } = fixture()
   edit(kb, store, 'insert', (tx) =>

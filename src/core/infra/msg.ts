@@ -3858,7 +3858,7 @@ export const MSG = {
 'ui.ai.reasoning.minimal': '极低',
 'ui.ai.reasoning.xhigh': '超高',
 'ui.ai.permission.full': '完整权限',
-'ui.ai.permission.fullDesc': '允许助手与 CLI 直接写入笔记，不再逐次确认。',
+'ui.ai.permission.fullDesc': '允许助手与 CLI 直接写入笔记，不逐次确认；每轮改动仍可一次撤回。',
 'ui.ai.permission.triggerTip': '权限：{mode}。{desc}',
 'ui.ai.mention.jump': '定位到 {name}',
 'ui.ai.complete.skillEmpty': '没有匹配的技能',

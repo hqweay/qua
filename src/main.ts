@@ -35,7 +35,7 @@ import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
 import { openAxisOf, validSurfaceRef } from './core/index.ts'
 import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
-import type { Op, TxOrigin } from './core/kb/types.ts'
+import type { Op, Tx, TxOrigin } from './core/kb/types.ts'
 import type { OpenAction } from './core/index.ts'
 import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
 import { META_KEYS } from './core/identity/library.ts'
@@ -4617,17 +4617,25 @@ const dispatchEnv = installDispatch({
  * 判据只看 op 形状（`structuralOf`），不看「谁调用的」：调用方不必各自记得补画。
  *
  * 为什么在装配层：撤销条目与「重画哪一行」都需要 `ed`／`blocks`／`repaintBlock`，
- * 而命令层只声明「发生了什么」。
+ * 而命令层只声明「发生了什么」。撤销归属与自动化是两根独立的轴：`trail` 声明前者，
+ * `origin` 声明后者——外部机器写两样都不做，应用内 Agent 的一轮并进该轮的撤销袋。
  */
-/**
- * 命令层事务入口的两个来源：用户动作记撤销并触发自动化；机器写入（`core.api/*`）
- * 只落数据，两样都不做——外部直写不是用户动作，要跑规则走显式运行请求。
- */
-const makeTxRun = (origin: TxOrigin): TxRun => (fn, opts) => {
+type UndoTrail = 'entry' | 'none' | { action: string }
+
+function runTxPolicy<R>(
+  origin: TxOrigin,
+  trail: UndoTrail,
+  fn: (tx: Tx) => R,
+  opts?: { repaint?: boolean },
+): { ops: readonly Op[]; result: R } {
   const sel = ed.sel
   const r = txRun(fn, mainEd, { origin })
-  if (origin === 'user' && r.ops.length > 0 && !ed.absorbGroupedCapture(r.undo)) {
-    blocks.record(r.undo, sel, 'other', Date.now())
+  if (r.ops.length > 0) {
+    if (trail === 'entry') {
+      if (!ed.absorbGroupedCapture(r.undo)) blocks.record(r.undo, sel, 'other', Date.now())
+    } else if (trail !== 'none') {
+      blocks.absorbAction(trail.action, r.undo, sel)
+    }
   }
   if (structuralOf(r.ops)) {
     // 结构变化：行集合变了，按 id 换几行挂不上新行；保留锚点整页重画
@@ -4644,9 +4652,25 @@ const makeTxRun = (origin: TxOrigin): TxRun => (fn, opts) => {
   return r
 }
 
-const runTx: TxRun = makeTxRun('user')
-/** 机器写入入口：不记撤销、不触发自动化（数据只落盘与重画）。 */
-const runTxNoUndo: TxRun = makeTxRun('machine')
+const runTx: TxRun = (fn, opts) => runTxPolicy('user', 'entry', fn, opts)
+
+/**
+ * 当前同步执行的 API 调用所归属的应用内动作（CLI Agent 某轮的 runId）；外部调用为 null。
+ * 只在 `registry.invoke` 外围设，invoke 内部同步，所以并发请求不会串扰。
+ */
+let apiAction: string | null = null
+const withApiAction = <T>(action: string | null, fn: () => T): T => {
+  const prev = apiAction
+  apiAction = action
+  try {
+    return fn()
+  } finally {
+    apiAction = prev
+  }
+}
+/** API 命令的写入口：应用内一轮并进该动作的撤销袋；外部调用仍是机器写。 */
+const apiRun: TxRun = (fn, opts) =>
+  runTxPolicy('machine', apiAction === null ? 'none' : { action: apiAction }, fn, opts)
 
 /**
  * 主题插件装配：桌面读约定目录（主进程通用文件 IO），浏览器读当前浏览器本机存储
@@ -5822,8 +5846,8 @@ const app: App = {
     toast: (text, kind) => app.toast(text, kind),
     choiceUsageIds: (id) => choiceUsageIds(kb, id),
   }),
-  // 机器接口：写入走不记步事务（外部来源不进本地撤销栈）；提案交界面审阅后才写
-  ...apiCommands({ kb, runMachine: runTxNoUndo, proposeRun: runProposalInbox.propose }),
+  // 机器接口：外部来源写机器事务（不进本地撤销栈）；应用内 run 并进该轮的撤销袋；提案交界面审阅后才写
+  ...apiCommands({ kb, run: apiRun, proposeRun: runProposalInbox.propose }),
   ...calloutTypeCommands({
     kb,
     run: runTx,
@@ -7670,7 +7694,8 @@ const apiLibraryReady = currentLogicalLibraryId().then((v) => {
   if (v) apiLibraryId = v
 })
 const apiDispatch = createApiDispatcher({
-  invoke: (name, args, via) => registry.invoke(name, args, via),
+  invoke: (name, args, via, action) =>
+    withApiAction(action ?? null, () => registry.invoke(name, args, via)),
   libraryId: () => apiLibraryId,
   idempotency: () => prefs().apiIdempotency,
   saveIdempotency: (entries) => {
@@ -7706,9 +7731,10 @@ void kernelBridge
     await apiLibraryReady
     link.onMessage((data) => {
       if (!data || typeof data !== 'object') return
-      const m = data as { type?: unknown; id?: unknown; envelope?: unknown }
+      const m = data as { type?: unknown; id?: unknown; envelope?: unknown; action?: unknown }
       if (m.type !== 'qua/api/invoke' || typeof m.id !== 'string') return
-      void apiDispatch(m.envelope).then((reply) => link.post({ type: 'qua/api/result', id: m.id, reply }))
+      const action = typeof m.action === 'string' && m.action !== '' ? m.action : undefined
+      void apiDispatch(m.envelope, action).then((reply) => link.post({ type: 'qua/api/result', id: m.id, reply }))
     })
   })
   .catch(() => {})

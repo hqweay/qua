@@ -65,7 +65,7 @@ NameRef  = { id: string } | { name: string }                            // 裸�
 - `alias` = 页地址名（如 `"收件箱"`）；`date` = 那一天的日记块；`id` = 块 id。
 - 写入模式（`insert-markdown`、`create-query` 的 parent、`update-block` 的 props.ref 等）：alias 不存在 → **新建页**；date 不存在 → **物化那天**；标签 name 不存在 → **新建标签块**；select 的 name 不存在 → **新建/复活选项**。id 指向不存在的东西 → 整单报错、零写入。
 - 读取/定位模式（`find-blocks`、`get-block`、`update-block`/`delete-block` 的目标、`move-block` 的 block/parent、`ensure-property` 的 ownerTag id）：**什么都不建**，解析不到 → 回执 `warnings` / `exists:false` 或 `not-found`。
-- **共同纪律**（适用于全部 `core.api/*` 写入）：外部写入不进应用本地的撤销栈（用户按 ⌘Z 不会撤掉外部写入）；校验失败整单零写入；写入不读 UI 光标/剪贴板，参数必须显式给全。
+- **共同纪律**（适用于全部 `core.api/*` 写入）：外部写入（全局令牌 / `/v1/invoke`）不进应用本地的撤销栈（用户按 ⌘Z 不会撤掉外部写入）；应用内 CLI Agent 用 per-run 临时令牌的写属于该轮对话动作：整轮合成**一条**撤销条目（`/mcp` 的 `undoAction` 即该轮 runId，外部缺省无此键）；校验失败整单零写入；写入不读 UI 光标/剪贴板，参数必须显式给全。
 
 ## `core.api/*` 命令总览
 
@@ -408,7 +408,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 | `qua_web_search` | 主进程网页搜索执行器（不经 `core.api`） | 仅全局设备 token（`allowWeb=true`）可见；需在设置 → AI → 网页启用搜索并配置 provider/key；返回 `{ok:true, results:[{title,url,snippet}], untrusted:true}` 或带稳定错误码的失败，不伪造结果 |
 | `qua_web_fetch` | 主进程网页抓取执行器（不经 `core.api`） | 仅全局设备 token（`allowWeb=true`）可见；需启用抓取；只收 http(s)、默认拦截内网/回环并校验 DNS、逐跳限制重定向、按上限截断响应并声明；结果带 `untrusted:true`；CLI per-run token 调用返回 `forbidden` 并写审计 |
 
-未知工具 → 工具结果 `isError:true`、错误码 `unknown-tool`（不转发、不抛 JSON-RPC error）。写工具都不会进应用撤销栈；`insert-markdown` 与 `schema` 拆分出的四条命令等创建/属性操作没有 `validateOnly`（破坏性场景先 `qua_get_block` 确认）。
+未知工具 → 工具结果 `isError:true`、错误码 `unknown-tool`（不转发、不抛 JSON-RPC error）。外部令牌的写工具不进应用撤销栈；应用内 CLI Agent 的 per-run 令牌写按该轮合成一条撤销条目（该轮 `runId` 作为撤销动作 id 随转发带给渲染层）；`insert-markdown` 与 `schema` 拆分出的四条命令等创建/属性操作没有 `validateOnly`（破坏性场景先 `qua_get_block` 确认）。
 
 ### 统一返回
 
@@ -532,6 +532,6 @@ const after = await quaInvoke('core.api/get-block', { block: { id: got.block.id 
 - 写入面只到上面列出的命令：**没有批量 update、批量 delete、批量 move**（一次一个 `block`）；`get-block` 批量读最多 50；`find-blocks` 最多返回 100 条（`total` 仍报截断前总数）；`get-block` 子块缺省单层 100、整棵顶层 500、`depth` 0–5，可用 `budget` 显式收紧并在返回中读到截断状态。
 - 查询面只到 `find-blocks` 的条件筛选与 `create-query` 建块：没有“执行任意查询规格并返回命中”的专用端点，**不能更新已有查询块的 spec**（改条件走界面或新建）。
 - 定义面只到 `ensure-property`/`ensure-tag`/`add-choice`/`rename-property` 四条命令与 `delete-block` 的软删；改 kind/format/cardinality、选项改名/删除/改图标颜色、把全局定义单独声明给某标签、调整标签字段显隐等仍在应用界面完成（扩展不要静默改 schema）。
-- 更新/删除/移动的 `validateOnly` 只做预检、不写库；`insert-markdown`、`ensure-property`、`ensure-tag`、`add-choice`、`rename-property`、`create-page`、`ensure-journal`、`create-query` 没有 `validateOnly`。外部写入不入本地撤销栈；校验失败整单零写入（`ensure-property` 的“新建 ownerTag 标签 + 新建定义”是两笔事务，重试收敛）。
+- 更新/删除/移动的 `validateOnly` 只做预检、不写库；`insert-markdown`、`ensure-property`、`ensure-tag`、`add-choice`、`rename-property`、`create-page`、`ensure-journal`、`create-query` 没有 `validateOnly`。外部写入不入本地撤销栈（应用内 CLI Agent 一轮合为一条）；校验失败整单零写入（`ensure-property` 的“新建 ownerTag 标签 + 新建定义”是两笔事务，重试收敛）。
 - 日记：读模式 `find-blocks`/`get-block` 不物化缺失的日期；`delete-block` 拒绝今天；`update-block` 不写日记正文/别名；`move-block` 拒绝以日记为目标；`ensure-journal` 对存在但未装载的日记返回 `not-loaded`。
 - 图片在 `insert-markdown` 中不抓取；附件类属性值请勿传。本地回环单机口径：设置页全局令牌即外部客户端全部凭据，无多用户；CLI 对话使用每次运行签发的临时令牌，仅对 `/mcp` 有效并按助手两档权限分 `read`/`write`（带材料问答与批改不注入 MCP；per-run token 隐藏网页工具）；MCP 无 session/SSE，`tools/call` 不参与 `/v1/invoke` 的幂等键去重；CLI Agent 自动注入仅覆盖 Qua 发起的 CLI 对话调用。

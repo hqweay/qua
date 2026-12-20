@@ -19058,6 +19058,11 @@ await check('T350 块标签字段三角在左侧、token 内无额外 gap；开�
   const rest = await page.evaluate((sel) => {
     const chip = document.querySelector(sel)
     const caret = chip?.querySelector('.tag-chip-caret')
+    const textNode = [...(chip?.childNodes ?? [])].find((n) => n.nodeType === Node.TEXT_NODE)
+    const textRange = textNode ? document.createRange() : null
+    if (textRange && textNode) textRange.selectNodeContents(textNode)
+    const caretRect = caret?.getBoundingClientRect()
+    const textRect = textRange?.getBoundingClientRect()
     const probe = (v) => {
       const p = document.createElement('span')
       p.style.color = `var(${v})`
@@ -19071,7 +19076,10 @@ await check('T350 块标签字段三角在左侧、token 内无额外 gap；开�
       caret: Boolean(caret),
       caretFirst: chip ? chip.firstElementChild === caret : false,
       text: chip?.textContent ?? '',
-      gap: chip ? Number.parseFloat(getComputedStyle(chip).gap) : NaN,
+      gap: caretRect && textRect ? +(textRect.left - caretRect.right).toFixed(1) : NaN,
+      caretCentered: chip && caretRect
+        ? Math.abs((caretRect.top + caretRect.bottom) / 2 - ((chip.getBoundingClientRect().top + chip.getBoundingClientRect().bottom) / 2)) <= 0.6
+        : false,
       expanded: caret?.getAttribute('aria-expanded') ?? null,
       transform: caret ? getComputedStyle(caret.querySelector('.ico')).transform : '',
       color: chip ? getComputedStyle(chip).color : '',
@@ -19083,7 +19091,8 @@ await check('T350 块标签字段三角在左侧、token 内无额外 gap；开�
   assert(rest.chip && rest.caret, `前置：声明了字段的标签 chip 要有字段三角：${JSON.stringify(rest)}`)
   assert(rest.caretFirst, `三角应在名字左侧（披露控件统一在起点）：${JSON.stringify(rest)}`)
   assert(rest.text === tagName, `三角是控件，不是名字的一部分：chip 只显示标签名：${JSON.stringify(rest)}`)
-  assert(rest.gap === 0, `三角命中区自带留白，token 内部不再加 gap（否则读成两枚）：${JSON.stringify(rest)}`)
+  assert(Math.abs(rest.gap) <= 0.5, `三角命中区紧贴名字、不另加间隙（否则读成两枚）：${JSON.stringify(rest)}`)
+  assert(rest.caretCentered, `三角应按 chip 框中线垂直居中：${JSON.stringify(rest)}`)
   // 未配色的标签默认中性：不是 accent，也没有行上的 `--chip-c`
   assert(rest.chipC === '' && rest.color === rest.secondary && rest.color !== rest.accent, `未配色 chip 应回落中性：${JSON.stringify(rest)}`)
   assert(!rest.expanded || rest.expanded === 'false', `静息态不是展开：${JSON.stringify(rest)}`)
