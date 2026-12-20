@@ -28,6 +28,7 @@ test('中心接得住的派生卡是派生卡目录的子集（目录唯一一�
 
 test('中心派生卡守卫：接得住的放行，槽绑定的持久卡与未知 id 拒绝', () => {
   assert.equal(centerDerivedOpenable('trash'), true, '回收站的身体是纯派生 DOM ⇒ 中心接得住')
+  assert.equal(centerDerivedOpenable('calendar'), true, '系统日历的身体是纯派生 DOM ⇒ 中心接得住')
   // 属性检视卡已退场（属性贴在块上：行下管理档／抽屉），目录里不再有它——
   // 拿一个不存在的 id 当「拒绝」的样本只会重复 `'nope'`，所以这里只留真正槽绑定的那一张。
   assert.equal(centerDerivedOpenable('mount'), false, '挂载区卡是每槽一台的编辑器')
@@ -49,7 +50,7 @@ test('工具面目录是闭集：搜索／设置／助手三行；清单外的 i
 
 test('表面守卫返回规范形态：派生＝card、工具＝face；不过与坏形状给 null', () => {
   assert.deepEqual(validSurfaceRef({ kind: 'derived', id: 'trash' }), { kind: 'derived', card: 'trash' })
-  assert.equal(validSurfaceRef({ kind: 'derived', id: 'calendar' }), null, '中心接不住的卡不放行')
+  assert.deepEqual(validSurfaceRef({ kind: 'derived', id: 'calendar' }), { kind: 'derived', card: 'calendar' })
   assert.deepEqual(validSurfaceRef({ kind: 'utility', id: 'search' }), { kind: 'utility', face: 'search' })
   assert.equal(validSurfaceRef({ kind: 'utility', id: 'widgets' }), null, '目录外的工具面不放行')
   assert.equal(validSurfaceRef({ kind: 'widget', id: 'x' }), null)
@@ -73,9 +74,10 @@ test('表面 tab 的固定名取自目录（字典 id）；不在目录里的给
   assert.equal(surfaceTitleOf({ kind: 'utility', face: 'widgets' }), null, '目录外 ⇒ 没有名字可取')
 })
 
-test('设置页是闭集：七页放行（界面/代码片段/快捷键/同步/AI/机器接口/关于），别的值在守卫处挡下', () => {
+test('设置页是闭集：八页放行（界面/日历/代码片段/快捷键/同步/AI/机器接口/关于），别的值在守卫处挡下', () => {
   for (const s of SETTINGS_SECTIONS) assert.equal(isSettingsSection(s), true)
-  assert.equal(SETTINGS_SECTIONS.length, 7)
+  assert.equal(SETTINGS_SECTIONS.length, 8)
+  assert.equal(isSettingsSection('calendar'), true)
   assert.equal(isSettingsSection('snippets'), true)
   assert.equal(isSettingsSection('api'), true)
   assert.equal(isSettingsSection('nope'), false)

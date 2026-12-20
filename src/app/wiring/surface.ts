@@ -15,6 +15,7 @@ import { type SettingsSection, type SurfaceRef } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { TrashCard, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { CenterCalendarFace, type CenterCalendarDeps } from '../../ui/views/calendar-face.ts'
 import { syncChildren } from '../../view/reconcile.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
@@ -48,6 +49,8 @@ export interface SurfaceDeps {
   readerDeps: () => ReaderFaceDeps
   /** 播放面的依赖（来源地址/标题／回大纲——同样全在装配层） */
   playerDeps: () => PlayerFaceDeps
+  /** 中心日历面的依赖（系统日历记录/打开/日期选择/设置入口） */
+  calendarDeps: () => CenterCalendarDeps
   /** 助手的单一会话视图挂到中心表面；返回值在切走/关闭表面时把视图收回隐藏位 */
   mountAssistant: (host: HTMLElement) => () => void
 }
@@ -81,6 +84,8 @@ export function setupSurface(deps: SurfaceDeps) {
   /** 回收站面实例：与侧槽卡同一类、各自一份身体（两个宿主不能共用一个 DOM）；
    *  面内重画只 sync 对账——现造身体会让正被点的折叠钮闪烁 */
   let trashFace: TrashCard | null = null
+  /** 中心日历面：同一张面在前期间保住锚日/粒度；离开即收掉 */
+  let calendarFace: CenterCalendarFace | null = null
   /** 深链到快捷键页的意图（自动化卡键位格）：查询词＋目标行，随打开带一次 */
   let pendingKeysQuery: string | undefined = undefined
   let pendingKeysActionId: string | undefined = undefined
@@ -129,6 +134,10 @@ export function setupSurface(deps: SurfaceDeps) {
         case 'trash':
           trashFace ??= new TrashCard(dockDeps)
           return trashFace.sync().body
+        case 'calendar':
+          if (!calendarFace) calendarFace = new CenterCalendarFace(deps.calendarDeps())
+          else calendarFace.refresh()
+          return calendarFace.root
       }
       return null
     }
@@ -158,6 +167,10 @@ export function setupSurface(deps: SurfaceDeps) {
       playerFace?.dispose()
       playerFace = null
       playerBlock = ''
+    }
+    if (!(current?.kind === 'derived' && current.card === 'calendar')) {
+      calendarFace?.dispose()
+      calendarFace = null
     }
     if (!current) {
       searchFace?.dispose()
