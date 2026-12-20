@@ -53,8 +53,19 @@ export interface SectionHeadOptions {
  * 有了图标与计数，主段与次段在同一视野里各有身份（图标是形状，计数是规模）。
  */
 export function sectionHead(icon: string, title: string, count?: number, opts: SectionHeadOptions = {}): HTMLElement {
-  const head = document.createElement('div')
-  head.className = 'props-section-head'
+  // 可折叠段头整条都是按钮：标题与计数都在命中区里，空白处点一下也收起/展开
+  const head = document.createElement(opts.collapsible ? 'button' : 'div')
+  head.className = opts.collapsible
+    ? 'props-section-head props-section-head--collapsible'
+    : 'props-section-head'
+  if (opts.collapsible) {
+    const toggle = head as HTMLButtonElement
+    toggle.type = 'button'
+    toggle.dataset.tip = opts.collapsible.label
+    toggle.setAttribute('aria-label', opts.collapsible.label)
+    toggle.setAttribute('aria-expanded', String(!opts.collapsible.collapsed))
+    toggle.addEventListener('click', opts.collapsible.onToggle)
+  }
   const ico = document.createElement('span')
   ico.className = 'props-section-ico'
   ico.setAttribute('aria-hidden', 'true')
@@ -62,19 +73,7 @@ export function sectionHead(icon: string, title: string, count?: number, opts: S
   const label = document.createElement('span')
   label.className = 'props-section-title'
   label.textContent = title
-  if (opts.collapsible) {
-    const toggle = document.createElement('button')
-    toggle.type = 'button'
-    toggle.className = 'props-section-toggle'
-    toggle.dataset.tip = opts.collapsible.label
-    toggle.setAttribute('aria-label', opts.collapsible.label)
-    toggle.setAttribute('aria-expanded', String(!opts.collapsible.collapsed))
-    toggle.append(ico, label)
-    toggle.addEventListener('click', opts.collapsible.onToggle)
-    head.appendChild(toggle)
-  } else {
-    head.append(ico, label)
-  }
+  head.append(ico, label)
   const spacer = document.createElement('span')
   spacer.className = 'props-section-spacer'
   spacer.setAttribute('aria-hidden', 'true')

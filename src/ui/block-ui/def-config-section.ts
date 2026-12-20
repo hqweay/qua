@@ -1107,7 +1107,7 @@ export class DefConfigSection {
       chip.className = 'props-tag'
       chip.dataset.refDomainTarget = id
       const name = document.createElement('span')
-      name.className = 'props-tag-name'
+      name.className = 'props-tag-name ui-ellipsis'
       name.textContent = labelOf(id)
       if (live) {
         name.dataset.refTo = id
@@ -1140,7 +1140,7 @@ export class DefConfigSection {
         chip.className = 'props-tag'
         chip.dataset.refTag = id
         const name = document.createElement('span')
-        name.className = 'props-tag-name'
+        name.className = 'props-tag-name ui-ellipsis'
         name.textContent = tag ? `#${blockLabel(tag, (x) => this.deps.blockById(x))}` : `#${this.deps.shortId(id)}`
         if (tag) {
           name.dataset.refTo = id

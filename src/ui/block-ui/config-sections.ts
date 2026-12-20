@@ -457,7 +457,7 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
      * 契约与正文 chip 相同（`data-ref-to`），所以「点名字＝打开它」只有一句话。
      */
     text.dataset.refTo = tag.id
-    text.className = 'props-tag-name'
+    text.className = 'props-tag-name ui-ellipsis'
     text.dataset.tip = t('ui.chip.tagTitle', { label: name })
     text.addEventListener('click', (e) => ctx.openRef(tag.id, clickModsOf(e)))
     const del = chipDel(t('ui.props.tagRemove'), () => ctx.removeTag(tag.id))
@@ -512,10 +512,11 @@ export function belongsContent(ctx: ConfigSectionsCtx): HTMLElement {
     const t0 = document.createElement('span')
     t0.textContent = text
     t0.dataset.tip = title
+    t0.className = 'ui-ellipsis'
     // 在场的上级才可点（名字＝打开它，与标签 chip 同一契约）；悬空的打不开，给说明就够
     if (!dangling) {
       t0.dataset.refTo = id
-      t0.className = 'props-tag-name'
+      t0.classList.add('props-tag-name')
       t0.addEventListener('click', (e) => ctx.openRef(id, clickModsOf(e)))
     }
     const del = chipDel(t('ui.belongs.remove'), () => ctx.removeBelong(id))

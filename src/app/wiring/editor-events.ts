@@ -13,7 +13,7 @@ import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { drawMathBody } from '../../view/math-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
-import type { BlockEditor, RowBodyOverrides, ViewEvents } from '../../view/editor/editor.ts'
+import { remeasureBlockInLiveEditors, type BlockEditor, type RowBodyOverrides, type ViewEvents } from '../../view/editor/editor.ts'
 import { assetViewOf, formatBytesOf, sourceViewOf } from '../../view/asset-views.ts'
 import { assetViewUsable, isImageMime } from '../../core/infra/assets.ts'
 import {
@@ -759,6 +759,8 @@ function viewEvents(
         repaintBlock(block.id)
       },
       repaint: () => render(),
+      // 折叠/展开改变根行高度：原位重测并回写占位（不换 DOM，段头焦点不丢）
+      onCollapsedChange: () => remeasureBlockInLiveEditors(block.id),
     })
     const paint = (): void => {
       const b = kb.get(block.id)

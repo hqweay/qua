@@ -912,7 +912,10 @@ export function makeCellEditor(
       btn.type = 'button'
       btn.className = 'prop-input prop-select-pick'
       btn.dataset.tip = t('ui.props.pickChoiceMulti')
-      btn.textContent = t('ui.props.pending')
+      const emptyLabel = document.createElement('span')
+      emptyLabel.className = 'prop-select-label ui-ellipsis'
+      emptyLabel.textContent = t('ui.props.pending')
+      btn.appendChild(emptyLabel)
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         pick(owner, row.propId, ids, (next) => send(next.length === 0 ? undefined : next), btn.getBoundingClientRect())
@@ -964,7 +967,10 @@ export function makeCellEditor(
       btn.type = 'button'
       btn.className = 'prop-input prop-select-pick'
       btn.dataset.tip = t('ui.props.pickChoice')
-      btn.textContent = currentLabel
+      const label = document.createElement('span')
+      label.className = 'prop-select-label ui-ellipsis'
+      label.textContent = currentLabel
+      btn.appendChild(label)
       if (chosen?.color !== undefined) btn.style.setProperty('--chip-bg', identityColorCss(chosen.color, 'soft'))
       btn.addEventListener('click', (e) => {
         e.preventDefault()
