@@ -922,34 +922,78 @@
  */
 .popover.datepick-pop button:not(.ui-btn):not(.prop-clear) {
   border: 0;
-  padding: var(--ui-gap-1) 0 calc(var(--ui-gap-2) + var(--ui-gap-1));
+  padding: 0;
   background: none;
   color: inherit;
   font: inherit;
 }
-.popover.datepick-pop button.cal-cell:hover {
-  background: var(--ui-accent-soft);
+.popover.datepick-pop button.cal-cell:not(.datepick-unit):not(.cal-weekrow) {
+  padding: var(--ui-gap-1) 0 calc(var(--ui-gap-2) + var(--ui-gap-1));
+}
+.popover.datepick-pop button.cal-nav {
+  padding: var(--ui-gap-1);
+}
+.popover.datepick-pop button.cal-nav:hover {
+  background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.popover.datepick-pop button.cal-label.cal-jump-year {
+.popover.datepick-pop button.cal-cell:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.popover.datepick-pop button.cal-cell[data-selected='1'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
+}
+.popover.datepick-pop button.cal-label.cal-jump-year,
+.popover.datepick-pop button.cal-label.cal-jump-month {
   padding: var(--ui-gap-1) var(--ui-gap-2);
   font-size: var(--ui-fs-xs);
-  color: var(--ui-text-secondary);
+  color: var(--ui-text);
 }
-.popover.datepick-pop button.cal-label.cal-jump-year:hover {
+.popover.datepick-pop button.cal-label.cal-jump-year:hover,
+.popover.datepick-pop button.cal-label.cal-jump-month:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
 .popover.datepick-pop button.cal-cell.datepick-unit {
-  padding-bottom: 0;
+  padding: 0 var(--ui-gap-1);
 }
-.popover.datepick-pop button.datepick-unit[data-current='1'] {
-  background: var(--ui-heat-2);
+.popover.datepick-pop button.cal-cell.cal-pick-quarter {
+  padding: var(--ui-gap-3) var(--ui-gap-2);
+}
+.popover.datepick-pop button.cal-weekpick-row {
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+}
+.popover.datepick-pop button.cal-weekpick-row:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.popover.datepick-pop button.datepick-unit[data-today='1']:not([data-current='1']),
+.popover.datepick-pop button.cal-weekpick-row[data-today='1']:not([data-current='1']) {
   color: var(--ui-accent);
   font-weight: var(--ui-fw-medium);
 }
+.popover.datepick-pop button.datepick-unit[data-current='1'],
+.popover.datepick-pop button.cal-weekpick-row[data-current='1'],
+.popover.datepick-pop button.datepick-unit[data-current='1']:hover,
+.popover.datepick-pop button.cal-weekpick-row[data-current='1']:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
+}
+.popover.datepick-pop button.cal-weekpick-row[data-current='1'] .cal-weekpick-range,
+.popover.datepick-pop button.datepick-unit[data-current='1'] .cal-pick-quarter-range {
+  color: var(--ui-accent);
+}
+.popover.datepick-pop button:not(.ui-btn):not(.prop-clear):focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
 .popover.datepick-pop button.datepick-today {
   padding: var(--ui-gap-1) var(--ui-gap-2);
+  color: var(--ui-accent);
 }
 .popover.datepick-pop button.datepick-today:hover {
   background: var(--ui-accent-soft);
