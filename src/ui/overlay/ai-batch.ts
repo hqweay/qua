@@ -1,5 +1,5 @@
 import { t } from '../../core/infra/msg.ts'
-import { assistantIntent } from '../../core/ai/assistant.ts'
+import { assistantIntent, parseAssistantModelValue } from '../../core/ai/assistant.ts'
 import { ASSISTANT_ADD_EVENT } from '../../core/ai/assistant-material.ts'
 import { assistantLocalPathsFromPaste } from '../../core/ai/assistant-paste.ts'
 import {
@@ -52,6 +52,8 @@ import {
   assistantModelGroups, assistantProviderInitials, assistantProviderTone, mountAssistantModelPicker,
   splitModelLabel, type AssistantModelChoice, type AssistantModelGroup, type AssistantModelPickerHandle,
 } from './assistant-model-picker.ts'
+import { AssistantQuotaPopover, type AssistantQuotaContext } from './assistant-quota-popover.ts'
+import type { QuotaSnapshot } from '../../core/ai/quota.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 import {
   assistantAttachmentMeta, EMPTY_ASSISTANT_ATTACHMENTS_VIEW, mountAssistantAttachments,
@@ -104,6 +106,8 @@ export interface AssistantControls {
   models: () => readonly AssistantModelChoice[]
   selected: () => string
   select: (value: string) => void
+  /** 读取当前选中模型所属配置的实际额度（共享设置页读取；缺省显示不支持） */
+  readQuota?: (configId: string) => Promise<QuotaSnapshot>
   favoriteModels: () => readonly string[]
   recentModels: () => readonly string[]
   toggleFavorite: (value: string) => void
@@ -269,6 +273,7 @@ function sourceText(source: { id: string; text: string }) {
 
 let modelMenuSeq = 0
 let sessionsPanelSeq = 0
+let quotaPopoverSeq = 0
 
 export class BatchCard {
   private root = el('aside', '', 'ai-batch')
@@ -334,6 +339,9 @@ export class BatchCard {
   private modelSelected = ''
   private modelMenuOpen = false
   private readonly modelMenuId = `batch-model-menu-${++modelMenuSeq}`
+  private quotaBtn!: HTMLButtonElement
+  private quotaPopover: AssistantQuotaPopover | null = null
+  private readonly quotaPopoverId = `batch-quota-pop-${++quotaPopoverSeq}`
   private modelPermissionFooter = el('div', '', 'batch-model-permission')
   private readonly attachmentSlot = el('div', '', 'batch-slot')
   private readonly reasoningSlot = el('div', '', 'batch-slot')
@@ -501,6 +509,7 @@ export class BatchCard {
     this.status.hidden = true
     this.footer.hidden = true
     this.root.append(head, this.sessionsPanel, this.chatWrap, this.status, this.footer, this.composer)
+    if (this.quotaPopover) this.root.append(this.quotaPopover.element)
     this.quoteEditor = createAssistantQuoteEditor({
       onSave: (quote, comment) => this.saveQuoteComment(quote, comment),
       onCancel: (quote, kind) => this.cancelQuoteEdit(quote, kind),
@@ -582,6 +591,7 @@ export class BatchCard {
     dismissAssistantCompletion()
     this.stopWorkTimer()
     this.closeModelMenu()
+    this.quotaPopover?.close(false)
     this.permissionView?.close()
     this.clearMinimapPreview()
     if (this.minimapRaf !== null) {
@@ -1251,6 +1261,7 @@ export class BatchCard {
   showNoSessions(): void {
     this.selectionToolbar?.dismiss()
     this.quoteEditor?.close()
+    this.quotaPopover?.close(false)
     dismissAssistantCompletion()
     this.pendingQuotes = []
     this.pendingSteers = []
@@ -1469,6 +1480,27 @@ export class BatchCard {
     this.modelPicker.append(this.modelBtn, this.modelPickerView.element)
     this.modelPickerView.element.append(this.modelPermissionFooter)
 
+    this.quotaBtn = iconButton('gauge', t('ui.ai.assistant.quota.open'), () => {
+      if (this.quotaPopover?.isOpen()) this.quotaPopover.close(true)
+      else this.openQuotaPopover()
+    }, 'batch-icon-btn batch-quota-btn')
+    this.quotaBtn.hidden = true
+    this.quotaBtn.setAttribute('aria-haspopup', 'dialog')
+    this.quotaBtn.setAttribute('aria-expanded', 'false')
+    this.quotaBtn.setAttribute('aria-controls', this.quotaPopoverId)
+    this.quotaPopover = new AssistantQuotaPopover({
+      trigger: () => this.quotaBtn,
+      context: () => this.quotaContext(),
+      onClose: returnFocus => {
+        this.quotaBtn.setAttribute('aria-expanded', 'false')
+        delete this.quotaBtn.dataset.open
+        if (returnFocus && !this.quotaBtn.hidden && !this.root.hidden && this.quotaBtn.isConnected) {
+          this.quotaBtn.focus({ preventScroll: true })
+        }
+      },
+    })
+    this.quotaPopover.element.id = this.quotaPopoverId
+
     this.modelConfigBtn = textIconButton('settings', t('ui.ai.batch.config'), () => {
       if (!this.isLocked()) this.openConfigure()
     }, 'batch-config-btn')
@@ -1512,7 +1544,7 @@ export class BatchCard {
     const toolsLeft = el('div', '', 'batch-tools-left')
     toolsLeft.append(this.attachmentSlot)
     const toolsRight = el('div', '', 'batch-tools-right')
-    toolsRight.append(this.modelPicker, this.modelConfigBtn, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
+    toolsRight.append(this.modelPicker, this.quotaBtn, this.modelConfigBtn, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
     const bottom = el('div', '', 'batch-composer-bottom')
     bottom.append(toolsLeft, toolsRight)
     this.queueBox.hidden = true
@@ -2190,6 +2222,7 @@ export class BatchCard {
 
   private openModelMenu(initial: 'selected' | 'last') {
     if (this.modelMenuOpen || this.modelChoices.length === 0 || !this.modelMenuAllowed()) return
+    if (this.quotaPopover?.isOpen()) this.quotaPopover.close(false)
     this.permissionView?.close()
     this.modelMenuOpen = true
     this.modelPicker.dataset.open = '1'
@@ -2541,6 +2574,42 @@ export class BatchCard {
     }
     this.updateModelAriaLabel()
     if (this.modelMenuOpen) this.modelPickerView?.refresh()
+    this.syncQuotaContext()
+  }
+
+  private quotaContext(): AssistantQuotaContext | null {
+    const controls = this.controls
+    if (!controls || this.modelCount === 0) return null
+    const selected = controls.selected()
+    const parsed = parseAssistantModelValue(selected)
+    if (!parsed) return null
+    const item = this.modelChoices.find(entry => entry.value === selected)
+    const sessionId = controls.sessions().activeId ?? ''
+    const readQuota = controls.readQuota
+    return {
+      key: `${sessionId}\u0000${parsed.configId}\u0000${parsed.model}`,
+      configId: parsed.configId,
+      model: parsed.model,
+      providerName: item?.providerName ?? '',
+      modelName: item?.modelName ?? parsed.model,
+      ...(readQuota ? { read: () => readQuota(parsed.configId) } : {}),
+    }
+  }
+
+  private syncQuotaContext(): void {
+    if (!this.quotaBtn) return
+    const ctx = this.quotaContext()
+    this.quotaBtn.hidden = ctx === null
+    if (ctx === null && this.quotaPopover?.isOpen()) this.quotaPopover.close(false)
+    this.quotaPopover?.syncContext()
+  }
+
+  private openQuotaPopover(): void {
+    if (!this.quotaContext() || !this.quotaPopover) return
+    this.closeModelMenu(false)
+    this.quotaBtn.setAttribute('aria-expanded', 'true')
+    this.quotaBtn.dataset.open = '1'
+    this.quotaPopover.open()
   }
 
   private refreshRecipient() {
@@ -3124,6 +3193,8 @@ export class BatchCard {
       this.minimapLayoutRaf = null
     }
     this.closeModelMenu()
+    this.quotaPopover?.dispose()
+    this.quotaPopover = null
     this.modelPickerView?.destroy()
     this.modelPickerView = undefined
     this.reasoningView?.destroy()
@@ -3326,6 +3397,7 @@ export class BatchCard {
   review(review: BatchReview, excluded: Set<string>, changes: string[], apply: () => void,
     refresh: (() => void) | null, back: () => void, close: () => void) {
     this.quoteEditor?.close()
+    this.quotaPopover?.close(false)
     this.resetStreamState()
     const { input, rows } = review
     const conflict = changes.length > 0
@@ -3430,6 +3502,7 @@ export class BatchCard {
 
   submitting() {
     this.quoteEditor?.close()
+    this.quotaPopover?.close(false)
     this.resetStreamState()
     this.state = 'submitting'
     this.pendingQuestion = ''
@@ -3450,6 +3523,7 @@ export class BatchCard {
 
   finish(message: string, close: () => void, id?: string, undo?: () => void) {
     this.quoteEditor?.close()
+    this.quotaPopover?.close(false)
     this.resetStreamState()
     this.state = 'result'
     this.pendingQuestion = ''

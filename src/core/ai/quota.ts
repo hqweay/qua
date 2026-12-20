@@ -261,6 +261,45 @@ export function quotaAccountsDiffer(a: QuotaSnapshot, b: QuotaSnapshot): boolean
   return left !== null && right !== null && left !== right
 }
 
+function modelScopeToken(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+}
+
+/** 模型作用域窗口只在当前模型命中该作用域时展示；普通账户级窗口始终保留。 */
+export function filterQuotaWindowsForModel(
+  snapshot: QuotaSnapshot,
+  model: string | null | undefined,
+): QuotaSnapshot {
+  const hasScoped = snapshot.windows.some((window) => window.scope !== undefined)
+  if (!hasScoped) return snapshot
+  const modelToken = modelScopeToken(model ?? '')
+  const windows = snapshot.windows.filter((window) => {
+    if (window.scope === undefined) return true
+    const scopeToken = modelScopeToken(window.scope)
+    return scopeToken !== '' && modelToken.includes(scopeToken)
+  })
+  return windows.length === snapshot.windows.length ? snapshot : { ...snapshot, windows }
+}
+
+/** 邮箱类账户文本的确定性遮蔽（保留 @ . - _ 分隔，其余字符按原文长度换字母）。 */
+const MASK_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
+export function maskQuotaEmail(value: string): string {
+  if (typeof value !== 'string' || value === '') return ''
+  let state = 0x811c9dc5
+  for (let index = 0; index < value.length; index += 1) {
+    state ^= value.charCodeAt(index)
+    state = Math.imul(state, 0x01000193)
+  }
+  const next = (): string => {
+    state = Math.imul(state ^ (state >>> 13), 0x85ebca6b)
+    state = Math.imul(state ^ (state >>> 16), 0xc2b2ae35)
+    return MASK_ALPHABET[Math.abs(state) % MASK_ALPHABET.length] ?? 'x'
+  }
+  return Array.from(value, (char) =>
+    char === '@' || char === '.' || char === '-' || char === '_' ? char : next(),
+  ).join('')
+}
+
 const NOTICE_BY_REASON: Record<QuotaUnavailableReason, MsgId> = {
   unsupported: 'ui.ai.quota.notice.unsupported',
   probeFailed: 'ui.ai.quota.notice.probeFailed',
@@ -291,6 +330,41 @@ export function quotaNoticeMsgId(snapshot: QuotaSnapshot): MsgId | null {
     return NOTICE_BY_REASON[snapshot.unavailable.reason]
   }
   return snapshot.windows.length === 0 ? 'ui.ai.quota.notice.empty' : null
+}
+
+export type QuotaShortNoticeState =
+  | 'no-subscription'
+  | 'unsupported'
+  | 'error'
+  | 'not-logged-in'
+  | 'account-changed'
+  | 'empty'
+
+export interface QuotaShortNotice {
+  state: QuotaShortNoticeState
+  msgId: MsgId
+}
+
+/** 助手额度弹窗的短提示：加载独立由调用方画，其余按无订阅/不支持/错误分类。 */
+export function quotaShortNotice(snapshot: QuotaSnapshot): QuotaShortNotice | null {
+  if (snapshot.unavailable) {
+    const { reason, code } = snapshot.unavailable
+    if (reason === 'unsupported') {
+      return code === 'claude-no-subscription' || code === 'opencode-no-go'
+        ? { state: 'no-subscription', msgId: 'ui.ai.assistant.quota.noSubscription' }
+        : { state: 'unsupported', msgId: 'ui.ai.assistant.quota.unsupported' }
+    }
+    if (reason === 'not-logged-in') {
+      return { state: 'not-logged-in', msgId: 'ui.ai.assistant.quota.notLoggedIn' }
+    }
+    if (reason === 'account-changed') {
+      return { state: 'account-changed', msgId: 'ui.ai.assistant.quota.accountChanged' }
+    }
+    return { state: 'error', msgId: 'ui.ai.assistant.quota.error' }
+  }
+  return snapshot.windows.length === 0
+    ? { state: 'empty', msgId: 'ui.ai.assistant.quota.empty' }
+    : null
 }
 
 export interface QuotaPeriod {

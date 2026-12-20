@@ -48,7 +48,8 @@ import {
   type AssistantSessionMaterials, type AssistantSessionMention, type AssistantSessionMessageAttachment,
   type AssistantSessionRecord, type AssistantSessionsState,
 } from '../../core/ai/assistant-sessions.ts'
-import type { AiPrefs } from '../../core/ai/config.ts'
+import type { AiConfig, AiPrefs } from '../../core/ai/config.ts'
+import { makeUnavailableQuota, type QuotaSnapshot } from '../../core/ai/quota.ts'
 import {
   reasoningCapability, reasoningSession, selectReasoningOption, type ReasoningSessionState,
 } from '../../core/ai/reasoning.ts'
@@ -114,6 +115,8 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   currentPage: () => string | undefined
   ai: () => AiPrefs
   saveAi: (next: AiPrefs) => void
+  /** 读取一条模型配置的实际额度（助手工具栏额度弹窗复用设置页读取） */
+  readQuota?: (cfg: AiConfig) => Promise<QuotaSnapshot>
   /** 实时技能快照（含主进程扫描的文件系统技能）；缺省只合成本地内置与笔记块 */
   skillsSnapshot?: () => AgentSkillsSnapshot
   sessions: () => AssistantSessionsState
@@ -418,6 +421,12 @@ export function batchEntry(d: Deps): AssistantEntry {
     ? d.skillsSnapshot()
     : agentSkillsSnapshot(d.workspace().blocks, d.kb.propDefs(), d.ai().skills)
   const skillsNow = () => enabledAgentSkills(skillsSnapshotNow().skills)
+  const readQuotaById = (configId: string): Promise<QuotaSnapshot> => {
+    const cfg = d.ai().configs.find(config => config.id === configId)
+    if (!cfg) return Promise.resolve(makeUnavailableQuota(new Date().toISOString(), 'probeFailed', 'unexpected'))
+    if (!d.readQuota) return Promise.resolve(makeUnavailableQuota(new Date().toISOString(), 'unsupported', 'no-bridge'))
+    return d.readQuota(cfg)
+  }
 
   const host: RuntimeHost = {
     activeId: () => activeId,
@@ -548,6 +557,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       history: () => runtime.history(),
       models: () => assistantModelChoices(d.ai()),
       selected: () => assistantSelectedValue(d.ai(), runtime.selectedModel()),
+      readQuota: readQuotaById,
       select: value => {
         rememberModel(value)
         runtime.selectModel(value)
@@ -2824,6 +2834,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     history: () => activeRuntime()?.history() ?? [],
     models: () => assistantModelChoices(d.ai()),
     selected: () => assistantSelectedValue(d.ai(), activeRuntime()?.selectedModel()),
+    readQuota: readQuotaById,
     select: value => {
       const next = withRecentModel(d.ai(), value)
       if (next !== d.ai()) d.saveAi(next)

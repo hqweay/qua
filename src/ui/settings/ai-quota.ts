@@ -7,19 +7,17 @@
  */
 import { agentDefinition } from '../../core/ai/agents.ts'
 import { isAiConfigEnabled, type AiConfig, type AiPrefs } from '../../core/ai/config.ts'
-import {
-  quotaDurationParts,
-  quotaNoticeMsgId,
-  quotaPeriodOf,
-  quotaResetCountdown,
-  type QuotaPeriod,
-  type QuotaSnapshot,
-  type QuotaWindow,
-  type QuotaWindowKind,
-} from '../../core/ai/quota.ts'
+import { quotaNoticeMsgId, type QuotaSnapshot, type QuotaWindow } from '../../core/ai/quota.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { configTitle } from './ai-providers.ts'
+import {
+  createQuotaProgressBar,
+  formatQuotaLocalTime,
+  quotaWindowPeriodLabel,
+  quotaWindowResetText,
+  quotaWindowUsedRemainingText,
+} from '../quota-display.ts'
 
 export interface AiQuotaDeps {
   ai: () => AiPrefs
@@ -49,72 +47,6 @@ function unavailableSnapshot(): QuotaSnapshot {
     windows: [],
     unavailable: { reason: 'unsupported', code: 'no-bridge' },
   }
-}
-
-const PERIOD_KEYS: Record<QuotaPeriod['unit'], 'ui.ai.quota.period.minutes' | 'ui.ai.quota.period.hours' | 'ui.ai.quota.period.days'> = {
-  minutes: 'ui.ai.quota.period.minutes',
-  hours: 'ui.ai.quota.period.hours',
-  days: 'ui.ai.quota.period.days',
-}
-
-const KIND_KEYS: Record<QuotaWindowKind, 'ui.ai.quota.kind.session' | 'ui.ai.quota.kind.weekly' | 'ui.ai.quota.kind.monthly' | 'ui.ai.quota.kind.other'> = {
-  session: 'ui.ai.quota.kind.session',
-  weekly: 'ui.ai.quota.kind.weekly',
-  monthly: 'ui.ai.quota.kind.monthly',
-  other: 'ui.ai.quota.kind.other',
-}
-
-function formatPercent(value: number): string {
-  const clamped = Math.max(0, Math.min(100, value))
-  const rounded = Math.round(clamped * 10) / 10
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
-}
-
-function formatLocalTime(iso: string): string {
-  const date = new Date(iso)
-  if (!Number.isFinite(date.getTime())) return ''
-  return date.toLocaleString()
-}
-
-function formatDurationMs(ms: number): string {
-  const parts = quotaDurationParts(ms)
-  if (parts.days > 0) {
-    return t('ui.ai.quota.dur.daysHours', {
-      days: String(parts.days),
-      hours: String(parts.hours),
-    })
-  }
-  if (parts.hours > 0) {
-    return t('ui.ai.quota.dur.hoursMinutes', {
-      hours: String(parts.hours),
-      minutes: String(parts.minutes),
-    })
-  }
-  return t('ui.ai.quota.dur.minutes', { minutes: String(Math.max(1, parts.minutes)) })
-}
-
-function windowLabel(window: QuotaWindow): string {
-  const period = quotaPeriodOf(window)
-  const base =
-    'unit' in period
-      ? t(PERIOD_KEYS[period.unit], { n: String(period.value) })
-      : t(KIND_KEYS[period.kind])
-  return window.scope ? `${window.scope} · ${base}` : base
-}
-
-function resetText(window: QuotaWindow, nowMs: number): string {
-  if (!window.resetsAt) return ''
-  const local = formatLocalTime(window.resetsAt)
-  if (local === '') return ''
-  const countdown = quotaResetCountdown(window.resetsAt, nowMs)
-  if (!countdown) return t('ui.ai.quota.resetAt', { time: local })
-  if (countdown.kind === 'now') {
-    return `${t('ui.ai.quota.resetAt', { time: local })} · ${t('ui.ai.quota.resetNow')}`
-  }
-  if (countdown.kind === 'soon') {
-    return `${t('ui.ai.quota.resetAt', { time: local })} · ${t('ui.ai.quota.resetSoon')}`
-  }
-  return t('ui.ai.quota.resetAtIn', { time: local, duration: formatDurationMs(countdown.ms) })
 }
 
 export class AiQuotaView {
@@ -384,7 +316,7 @@ export class AiQuotaView {
       refs.body.append(windows)
     }
 
-    const checkedAt = formatLocalTime(snapshot.checkedAt)
+    const checkedAt = formatQuotaLocalTime(snapshot.checkedAt)
     if (checkedAt !== '') {
       refs.meta.hidden = false
       refs.meta.textContent = t('ui.ai.quota.checkedAt', { time: checkedAt })
@@ -413,10 +345,8 @@ export class AiQuotaView {
     const row = document.createElement('div')
     row.className = 'ai-quota-window'
     row.dataset.aiQuotaWindow = window.id
-    const label = windowLabel(window)
-    const used = formatPercent(window.usedPercent)
-    const remaining = formatPercent(100 - window.usedPercent)
-    const percentageText = t('ui.ai.quota.usedRemaining', { used, remaining })
+    const label = quotaWindowPeriodLabel(window)
+    const percentageText = quotaWindowUsedRemainingText(window)
 
     const head = document.createElement('div')
     head.className = 'ai-quota-window-head'
@@ -428,20 +358,15 @@ export class AiQuotaView {
     pctEl.textContent = percentageText
     head.append(labelEl, pctEl)
 
-    const bar = document.createElement('div')
-    bar.className = 'ai-quota-bar'
-    bar.setAttribute('role', 'progressbar')
-    bar.setAttribute('aria-valuemin', '0')
-    bar.setAttribute('aria-valuemax', '100')
-    bar.setAttribute('aria-valuenow', used)
-    bar.setAttribute('aria-label', `${label} · ${percentageText}`)
-    const fill = document.createElement('span')
-    fill.className = 'ai-quota-fill'
-    fill.style.width = `${Math.max(0, Math.min(100, window.usedPercent))}%`
-    bar.append(fill)
+    const bar = createQuotaProgressBar({
+      barClass: 'ai-quota-bar',
+      fillClass: 'ai-quota-fill',
+      fillPercent: window.usedPercent,
+      ariaLabel: `${label} · ${percentageText}`,
+    })
 
     row.append(head, bar)
-    const reset = resetText(window, nowMs)
+    const reset = quotaWindowResetText(window, nowMs)
     if (reset !== '') {
       const resetEl = document.createElement('span')
       resetEl.className = 'ai-quota-reset'

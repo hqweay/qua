@@ -8,7 +8,9 @@ import {
   codexAuthAccountHint,
   codexQuotaFromRateLimits,
   codexRoutesSpendNativeQuota,
+  filterQuotaWindowsForModel,
   makeUnavailableQuota,
+  maskQuotaEmail,
   normalizeQuotaSnapshot,
   openCodeQuotaFromUsage,
   quotaAccountKey,
@@ -17,6 +19,7 @@ import {
   quotaNoticeMsgId,
   quotaPeriodOf,
   quotaResetCountdown,
+  quotaShortNotice,
   type QuotaSnapshot,
   type QuotaWindow,
 } from '../src/core/ai/quota.ts'
@@ -346,6 +349,84 @@ test('Codex auth.json 账户提示只取不透明 id，不透出 token 原文', 
   assert.equal(codexAuthAccountHint(undefined), null)
 })
 
+test('按当前模型过滤额度窗口：模型作用域窗口只给命中的模型，普通窗口始终保留', () => {
+  const snapshot: QuotaSnapshot = {
+    checkedAt: CHECKED,
+    windows: [
+      { id: 'five_hour', kind: 'session', usedPercent: 10 },
+      { id: 'seven_day', kind: 'weekly', usedPercent: 20 },
+      { id: 'seven_day_fable', kind: 'weekly', scope: 'Fable', usedPercent: 30 },
+    ],
+  }
+  assert.deepEqual(
+    filterQuotaWindowsForModel(snapshot, 'claude-fable-5-1').windows.map((w) => w.id),
+    ['five_hour', 'seven_day', 'seven_day_fable'],
+  )
+  assert.deepEqual(
+    filterQuotaWindowsForModel(snapshot, 'claude-sonnet-4-6').windows.map((w) => w.id),
+    ['five_hour', 'seven_day'],
+  )
+  assert.deepEqual(
+    filterQuotaWindowsForModel(snapshot, null).windows.map((w) => w.id),
+    ['five_hour', 'seven_day'],
+  )
+  const plain: QuotaSnapshot = {
+    checkedAt: CHECKED,
+    windows: [{ id: 'primary', kind: 'session', usedPercent: 10 }],
+  }
+  assert.equal(filterQuotaWindowsForModel(plain, 'gpt-x'), plain, '无作用域窗口时不重建')
+})
+
+test('邮箱默认遮蔽：确定性替换字母且保留 @ . - _ 结构，与原文不同', () => {
+  const email = 'alice.smith+tag@example-domain.co'
+  const masked = maskQuotaEmail(email)
+  assert.equal(masked.length, email.length)
+  assert.equal(masked === email, false)
+  assert.equal(masked.includes('alice'), false)
+  for (let i = 0; i < email.length; i += 1) {
+    if ('@.-_'.includes(email[i]!)) assert.equal(masked[i], email[i])
+  }
+  assert.equal(maskQuotaEmail(email), masked, '同一输入稳定遮蔽')
+  assert.equal(maskQuotaEmail(''), '')
+})
+
+test('助手额度短提示：加载外的无订阅/不支持/错误分别映射，有窗口不提示', () => {
+  const of = (snapshot: QuotaSnapshot) => quotaShortNotice(snapshot)
+  assert.deepEqual(of(makeUnavailableQuota(CHECKED, 'unsupported', 'claude-no-subscription')), {
+    state: 'no-subscription',
+    msgId: 'ui.ai.assistant.quota.noSubscription',
+  })
+  assert.deepEqual(of(makeUnavailableQuota(CHECKED, 'unsupported', 'opencode-no-go')), {
+    state: 'no-subscription',
+    msgId: 'ui.ai.assistant.quota.noSubscription',
+  })
+  assert.deepEqual(of(makeUnavailableQuota(CHECKED, 'unsupported', 'http-provider')), {
+    state: 'unsupported',
+    msgId: 'ui.ai.assistant.quota.unsupported',
+  })
+  assert.deepEqual(of(makeUnavailableQuota(CHECKED, 'unsupported', 'agent-unsupported')), {
+    state: 'unsupported',
+    msgId: 'ui.ai.assistant.quota.unsupported',
+  })
+  assert.deepEqual(of(makeUnavailableQuota(CHECKED, 'probeFailed', 'timeout')), {
+    state: 'error',
+    msgId: 'ui.ai.assistant.quota.error',
+  })
+  assert.deepEqual(of(makeUnavailableQuota(CHECKED, 'not-logged-in', 'no-credentials')), {
+    state: 'not-logged-in',
+    msgId: 'ui.ai.assistant.quota.notLoggedIn',
+  })
+  assert.deepEqual(of(makeUnavailableQuota(CHECKED, 'account-changed')), {
+    state: 'account-changed',
+    msgId: 'ui.ai.assistant.quota.accountChanged',
+  })
+  assert.deepEqual(of({ checkedAt: CHECKED, windows: [] }), {
+    state: 'empty',
+    msgId: 'ui.ai.assistant.quota.empty',
+  })
+  assert.equal(of({ checkedAt: CHECKED, windows: [{ id: 'w', kind: 'session', usedPercent: 1 }] }), null)
+})
+
 test('文案：额度页与所有失败提示中英文齐全（不留半截字典）', () => {
   const ids = new Set<string>([
     'ui.ai.tab.quota',
@@ -373,6 +454,28 @@ test('文案：额度页与所有失败提示中英文齐全（不留半截字�
     'ui.ai.quota.workspace',
     'ui.ai.quota.empty',
     'ui.ai.quota.notice.empty',
+    'ui.ai.assistant.quota',
+    'ui.ai.assistant.quota.open',
+    'ui.ai.assistant.quota.refresh',
+    'ui.ai.assistant.quota.loading',
+    'ui.ai.assistant.quota.noSubscription',
+    'ui.ai.assistant.quota.unsupported',
+    'ui.ai.assistant.quota.error',
+    'ui.ai.assistant.quota.notLoggedIn',
+    'ui.ai.assistant.quota.accountChanged',
+    'ui.ai.assistant.quota.empty',
+    'ui.ai.assistant.quota.remaining',
+    'ui.ai.assistant.quota.resetsIn',
+    'ui.ai.assistant.quota.resetsNow',
+    'ui.ai.assistant.quota.resetsSoon',
+    'ui.ai.assistant.quota.dur.daysHours',
+    'ui.ai.assistant.quota.dur.hoursMinutes',
+    'ui.ai.assistant.quota.dur.minutes',
+    'ui.ai.assistant.quota.tooltip',
+    'ui.ai.assistant.quota.tooltipNoReset',
+    'ui.ai.assistant.quota.revealEmail',
+    'ui.ai.assistant.quota.hideEmail',
+    'ui.ai.assistant.quota.emailAria',
   ])
   const reasons = ['unsupported', 'probeFailed', 'not-logged-in', 'account-changed'] as const
   const codes = [
