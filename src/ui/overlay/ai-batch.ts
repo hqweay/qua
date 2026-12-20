@@ -7,13 +7,17 @@ import {
   type AssistantSessionGroupKind, type AssistantSessionMention, type AssistantSessionMessageAttachment,
 } from '../../core/ai/assistant-sessions.ts'
 import {
-  ASSISTANT_MINIMAP_MIN_ITEMS, deriveAssistantMinimapItems, groupAssistantMinimapMarks,
-  resolveAssistantMinimapCurrentIndex, resolveAssistantMinimapIndexFromPointer,
-  resolveAssistantMinimapMarkCount, resolveAssistantMinimapMarkIndex, resolveAssistantMinimapPreviewTop,
-  resolveAssistantMinimapRailInset, resolveAssistantMinimapScrollTop, resolveAssistantMinimapTopPercent,
-  stepAssistantMinimapIndex,
+  ASSISTANT_MINIMAP_MIN_ITEMS, ASSISTANT_MINIMAP_PREVIEW_INSET,
+  deriveAssistantMinimapItems, groupAssistantMinimapMarks,
+  resolveAssistantMinimapCurrentIndex, resolveAssistantMinimapHasPersistentGutter,
+  resolveAssistantMinimapHitStrip, resolveAssistantMinimapIndexFromPointer,
+  resolveAssistantMinimapMarkCount, resolveAssistantMinimapMarkIndex,
+  resolveAssistantMinimapNaturalHeight, resolveAssistantMinimapPreviewLeft,
+  resolveAssistantMinimapPreviewMaxWidth, resolveAssistantMinimapPreviewTop,
+  resolveAssistantMinimapScrollTop, resolveAssistantMinimapTopPercent, stepAssistantMinimapIndex,
   type AssistantMinimapItem,
 } from '../../core/ai/assistant-minimap.ts'
+import { forwardAssistantMinimapWheel, stopAssistantMinimapWheel } from './assistant-minimap-wheel.ts'
 import { truncateAssistantPlainText } from '../../core/ai/markdown.ts'
 import {
   isAttachmentSourceId,
@@ -371,6 +375,9 @@ export class BatchCard {
   private scrollEndBtn = el('button', '', 'batch-scroll-end-btn')
   private scrollEndShown = false
   private minimap = el('div', '', 'batch-minimap')
+  private minimapStage = el('div', '', 'batch-minimap-stage')
+  private minimapPrev = el('button', '', 'batch-minimap-nav batch-minimap-nav-prev')
+  private minimapNext = el('button', '', 'batch-minimap-nav batch-minimap-nav-next')
   private minimapRail = el('button', '', 'batch-minimap-rail')
   private minimapTrack = el('span', '', 'batch-minimap-track')
   private minimapPreview = el('div', '', 'batch-minimap-preview')
@@ -381,6 +388,9 @@ export class BatchCard {
   private minimapMarkCount = 0
   private minimapPreviewIndex: number | null = null
   private minimapCurrentIndex: number | null = null
+  private minimapAtEnd = false
+  private minimapVisibleItems = new Set<number>()
+  private minimapHitLeft = 0
   private minimapSessionId: string | null | undefined = undefined
   private minimapRaf: number | null = null
   private minimapLayoutRaf: number | null = null
@@ -885,7 +895,18 @@ export class BatchCard {
     this.minimapRail.type = 'button'
     this.minimapRail.setAttribute('aria-label', t('ui.ai.minimap.label'))
     this.minimapRail.append(this.minimapTrack)
-    this.minimap.append(this.minimapRail)
+    const setupNav = (button: HTMLButtonElement, direction: 'previous' | 'next', icon: 'chevron-up' | 'chevron-down') => {
+      button.type = 'button'
+      const label = t(direction === 'previous' ? 'ui.ai.minimap.previous' : 'ui.ai.minimap.next')
+      button.setAttribute('aria-label', label)
+      button.dataset.tip = label
+      renderIcon(button, `lucide:${icon}`, icon, 'sm')
+      button.addEventListener('click', () => this.stepMinimap(direction === 'previous' ? -1 : 1))
+    }
+    setupNav(this.minimapPrev, 'previous', 'chevron-up')
+    setupNav(this.minimapNext, 'next', 'chevron-down')
+    this.minimapStage.append(this.minimapPrev, this.minimapRail, this.minimapNext)
+    this.minimap.append(this.minimapStage)
     const scrollEndLabel = t('ui.ai.chat.scrollToEnd')
     this.scrollEnd.hidden = true
     this.scrollEndBtn.type = 'button'
@@ -907,13 +928,14 @@ export class BatchCard {
     this.minimapRail.addEventListener('keydown', this.onMinimapKeyDown)
     this.minimapRail.addEventListener('focus', this.onMinimapFocus)
     this.minimapRail.addEventListener('blur', this.onMinimapBlur)
-    this.minimapRail.addEventListener('wheel', this.onMinimapWheel, { passive: false })
+    this.minimap.addEventListener('wheel', this.onMinimapWheel, { passive: false })
     this.body.addEventListener('scroll', this.onMinimapScroll, { passive: true })
     this.body.addEventListener('scroll', this.onChatScroll, { passive: true })
     if (typeof ResizeObserver === 'function') {
       this.minimapResizeObserver = new ResizeObserver(() => {
         if (this.root.hidden || this.minimap.hidden) return
         this.refreshMinimapLayout()
+        this.syncMinimapCurrentIndex()
       })
       this.minimapResizeObserver.observe(this.chatWrap)
       this.minimapResizeObserver.observe(this.body)
@@ -928,6 +950,7 @@ export class BatchCard {
     this.cancelMinimapJump()
     this.minimapPointerId = null
     this.minimapDragging = false
+    stopAssistantMinimapWheel(this.body)
     this.clearMinimapPreview()
     if (this.minimapRaf !== null) {
       cancelAnimationFrame(this.minimapRaf)
@@ -936,6 +959,8 @@ export class BatchCard {
     this.minimapItems = []
     this.minimapMarkCount = 0
     this.minimapMarksKey = ''
+    this.minimapVisibleItems = new Set()
+    this.minimapAtEnd = false
     this.minimapTrack.replaceChildren()
     this.minimap.hidden = true
     this.minimapCurrentIndex = null
@@ -954,6 +979,8 @@ export class BatchCard {
       this.cancelMinimapJump()
       this.clearMinimapPreview()
       this.minimapCurrentIndex = null
+      this.minimapAtEnd = false
+      this.minimapVisibleItems = new Set()
     }
     const pending = this.state === 'generating' ? this.pendingQuestion : ''
     this.minimapItems = deriveAssistantMinimapItems(this.history, pending)
@@ -964,7 +991,10 @@ export class BatchCard {
       this.minimapMarksKey = ''
       this.minimapMarkCount = 0
       this.minimapCurrentIndex = null
+      this.minimapAtEnd = false
+      this.minimapVisibleItems = new Set()
       this.minimap.hidden = true
+      this.refreshMinimapNav()
       return
     }
     const show = this.minimapItems.length >= ASSISTANT_MINIMAP_MIN_ITEMS
@@ -975,6 +1005,9 @@ export class BatchCard {
       this.minimapMarksKey = ''
       this.minimapMarkCount = 0
       this.minimapCurrentIndex = null
+      this.minimapAtEnd = false
+      this.minimapVisibleItems = new Set()
+      this.refreshMinimapNav()
       return
     }
     this.refreshMinimapLayout()
@@ -993,18 +1026,41 @@ export class BatchCard {
     if (this.minimap.style.bottom !== bottomCss) this.minimap.style.bottom = bottomCss
   }
 
+  /** 左侧沟宽决定刻度常驻还是悬停显示，命中条与预览起点同源（T3 hitStrip）。 */
+  private syncMinimapSideGutter(): void {
+    const chatRect = this.chatWrap.getBoundingClientRect()
+    const bodyRect = this.body.getBoundingClientRect()
+    const paddingLeft = Number.parseFloat(getComputedStyle(this.body).paddingLeft) || 0
+    const sideGutter = Math.max(0, bodyRect.left + paddingLeft - chatRect.left)
+    const hitStrip = resolveAssistantMinimapHitStrip(sideGutter)
+    this.minimapHitLeft = hitStrip.left
+    const gutter = resolveAssistantMinimapHasPersistentGutter(sideGutter) ? 'wide' : 'narrow'
+    if (this.minimap.dataset.gutter !== gutter) this.minimap.dataset.gutter = gutter
+    const leftCss = CSS.px(hitStrip.left).toString()
+    const widthCss = CSS.px(hitStrip.width).toString()
+    if (this.minimap.style.getPropertyValue('--ui-minimap-hit-left') !== leftCss) {
+      this.minimap.style.setProperty('--ui-minimap-hit-left', leftCss)
+    }
+    if (this.minimap.style.getPropertyValue('--ui-minimap-hit-width') !== widthCss) {
+      this.minimap.style.setProperty('--ui-minimap-hit-width', widthCss)
+    }
+  }
+
   private refreshMinimapLayout(): void {
     if (this.root.hidden || this.minimap.hidden) return
     const count = this.minimapItems.length
     if (count < ASSISTANT_MINIMAP_MIN_ITEMS) return
     this.syncMinimapBounds()
-    const railHeight = this.minimapRail.getBoundingClientRect().height
-    const insetCss = CSS.px(resolveAssistantMinimapRailInset(railHeight)).toString()
-    if (this.minimapRail.style.getPropertyValue('--ui-minimap-rail-inset') !== insetCss) {
-      this.minimapRail.style.setProperty('--ui-minimap-rail-inset', insetCss)
+    this.syncMinimapSideGutter()
+    const naturalCss = CSS.px(resolveAssistantMinimapNaturalHeight(count)).toString()
+    if (this.minimap.style.getPropertyValue('--ui-minimap-rail-natural') !== naturalCss) {
+      this.minimap.style.setProperty('--ui-minimap-rail-natural', naturalCss)
     }
     const trackHeight = this.minimapTrack.getBoundingClientRect().height
-    if (trackHeight <= 0) return
+    if (trackHeight <= 0) {
+      this.refreshMinimapNav()
+      return
+    }
     const markCount = resolveAssistantMinimapMarkCount(count, trackHeight)
     this.minimapMarkCount = markCount
     const key = `${count}:${markCount}`
@@ -1021,6 +1077,7 @@ export class BatchCard {
       this.minimapTrack.replaceChildren(fragment)
     }
     this.applyMinimapEmphasis()
+    this.refreshMinimapNav()
   }
 
   private applyMinimapEmphasis(): void {
@@ -1032,11 +1089,19 @@ export class BatchCard {
     const currentMark = this.minimapCurrentIndex === null || markCount <= 0
       ? null
       : resolveAssistantMinimapMarkIndex(this.minimapCurrentIndex, count, markCount)
+    const visibleMarks = new Set<number>()
+    if (markCount > 0) {
+      for (const itemIndex of this.minimapVisibleItems) {
+        visibleMarks.add(resolveAssistantMinimapMarkIndex(itemIndex, count, markCount))
+      }
+    }
     for (const child of Array.from(this.minimapTrack.children)) {
       const mark = child as HTMLElement
       const markIndex = Number(mark.dataset.markIndex)
       if (markIndex === currentMark) mark.dataset.current = '1'
       else delete mark.dataset.current
+      if (visibleMarks.has(markIndex)) mark.dataset.inView = '1'
+      else delete mark.dataset.inView
       if (activeMark === null) {
         delete mark.dataset.emphasis
         continue
@@ -1049,6 +1114,8 @@ export class BatchCard {
 
   private syncMinimapCurrentIndex(): void {
     if (this.minimapItems.length === 0) {
+      this.minimapVisibleItems = new Set()
+      this.minimapAtEnd = false
       this.setMinimapCurrentIndex(null)
       return
     }
@@ -1062,7 +1129,16 @@ export class BatchCard {
       const el = elements.get(String(item.turnIndex))
       return el ? el.getBoundingClientRect().top : bodyRect.bottom + 100000
     })
+    const visible = new Set<number>()
+    for (let index = 0; index < itemTops.length; index += 1) {
+      const startTop = itemTops[index] ?? bodyRect.bottom + 100000
+      const nextTop = itemTops[index + 1] ?? bodyRect.bottom + 100000
+      // 一轮从用户消息到下一轮用户消息，视区内露出任意一段就算在视区。
+      if (startTop < bodyRect.bottom && nextTop > bodyRect.top) visible.add(index)
+    }
+    this.minimapVisibleItems = visible
     const atEnd = this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight <= 1
+    this.minimapAtEnd = atEnd
     this.setMinimapCurrentIndex(resolveAssistantMinimapCurrentIndex({
       itemTops,
       viewportCenter: bodyRect.top + this.body.clientHeight / 2,
@@ -1072,9 +1148,29 @@ export class BatchCard {
 
   private setMinimapCurrentIndex(index: number | null): void {
     const next = index !== null && index >= 0 && index < this.minimapItems.length ? index : null
-    if (this.minimapCurrentIndex === next) return
     this.minimapCurrentIndex = next
     this.applyMinimapEmphasis()
+    this.refreshMinimapNav()
+  }
+
+  private refreshMinimapNav(): void {
+    const count = this.minimapItems.length
+    const current = this.minimapCurrentIndex
+    const prevIndex = current === null ? null : current - 1
+    const nextIndex = current === null || this.minimapAtEnd ? null : current + 1
+    this.minimapPrev.disabled = prevIndex === null || prevIndex < 0 || prevIndex >= count
+    this.minimapNext.disabled = nextIndex === null || nextIndex < 0 || nextIndex >= count
+  }
+
+  private stepMinimap(direction: -1 | 1): void {
+    const count = this.minimapItems.length
+    if (count < ASSISTANT_MINIMAP_MIN_ITEMS) return
+    const current = this.minimapCurrentIndex
+    if (current === null) return
+    if (direction > 0 && this.minimapAtEnd) return
+    const next = current + direction
+    if (next < 0 || next >= count) return
+    this.jumpToMinimapIndex(next)
   }
 
   private showMinimapPreview(index: number): void {
@@ -1094,14 +1190,23 @@ export class BatchCard {
     }))
     const trackRect = this.minimapTrack.getBoundingClientRect()
     const chatRect = this.chatWrap.getBoundingClientRect()
+    const bodyRect = this.body.getBoundingClientRect()
+    const left = resolveAssistantMinimapPreviewLeft(this.minimapHitLeft)
+    const maxWidth = resolveAssistantMinimapPreviewMaxWidth(chatRect.width, left)
+    this.minimapPreview.style.left = CSS.px(Math.round(left)).toString()
+    this.minimapPreview.style.maxWidth = CSS.px(Math.round(maxWidth)).toString()
+    const boundsTop = Math.max(bodyRect.top, 0)
+    const boundsBottom = Math.min(bodyRect.bottom, window.innerHeight)
+    const maxHeight = Math.max(0, boundsBottom - boundsTop - ASSISTANT_MINIMAP_PREVIEW_INSET * 2)
+    this.minimapPreview.style.maxHeight = CSS.px(Math.round(maxHeight)).toString()
     const anchorY = trackRect.top
       + (resolveAssistantMinimapTopPercent(index, this.minimapItems.length) / 100) * trackRect.height
     const previewHeight = this.minimapPreview.offsetHeight
     const top = resolveAssistantMinimapPreviewTop({
       anchorY,
       previewHeight,
-      boundsTop: Math.max(chatRect.top, 0),
-      boundsBottom: Math.min(chatRect.bottom, window.innerHeight),
+      boundsTop,
+      boundsBottom,
     })
     this.minimapPreview.style.top = CSS.px(Math.round(top - chatRect.top)).toString()
     this.applyMinimapEmphasis()
@@ -1178,6 +1283,7 @@ export class BatchCard {
       this.minimapLayoutRaf = null
       if (this.root.hidden || this.minimap.hidden) return
       this.refreshMinimapLayout()
+      this.syncMinimapCurrentIndex()
       if (this.minimapPreviewIndex !== null) this.showMinimapPreview(this.minimapPreviewIndex)
     }
     if (typeof requestAnimationFrame === 'function') this.minimapLayoutRaf = requestAnimationFrame(run)
@@ -1254,6 +1360,7 @@ export class BatchCard {
     } catch {
       // 指针捕获可能已由浏览器释放
     }
+    this.clearMinimapPreview()
   }
 
   private readonly onMinimapPointerLeave = (): void => {
@@ -1310,11 +1417,7 @@ export class BatchCard {
 
   private readonly onMinimapWheel = (event: WheelEvent): void => {
     if (this.minimapItems.length < ASSISTANT_MINIMAP_MIN_ITEMS) return
-    if (event.ctrlKey || event.deltaY === 0) return
-    if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
-    event.preventDefault()
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.body.clientHeight : 1
-    this.body.scrollBy({ top: event.deltaY * unit })
+    forwardAssistantMinimapWheel(event, this.body)
   }
 
   private readonly onChatScroll = (): void => {

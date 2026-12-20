@@ -1221,6 +1221,8 @@ export const EN4 = {
 'ui.ai.minimap.label': 'Conversation quick jump',
 'ui.ai.minimap.jumpTo': 'Jump to message: {text}',
 'ui.ai.minimap.userMessage': 'User message',
+'ui.ai.minimap.previous': 'Previous turn',
+'ui.ai.minimap.next': 'Next turn',
 'ui.ai.assistant.copied': 'Copied',
 'ui.ai.chat.scrollToEnd': 'Scroll to bottom',
 'ui.ai.assistant.editNeedsTools': 'This model cannot call Qua MCP tools, so it cannot edit notes directly. Switch to a signed-in CLI agent (Codex, Claude Code, OpenCode or DeepSeek Harness), or include an existing #tag and material to generate a reviewable edit proposal.',

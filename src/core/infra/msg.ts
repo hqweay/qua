@@ -3679,6 +3679,8 @@ export const MSG = {
 'ui.ai.minimap.label': '对话快速跳转',
 'ui.ai.minimap.jumpTo': '跳转到消息：{text}',
 'ui.ai.minimap.userMessage': '用户消息',
+'ui.ai.minimap.previous': '上一轮',
+'ui.ai.minimap.next': '下一轮',
 'ui.ai.assistant.copied': '已复制',
 'ui.ai.chat.scrollToEnd': '滚动到底部',
 'ui.ai.assistant.editNeedsTools': '当前模型不能调用 Qua MCP 工具，无法直接修改笔记。请切换到已登录的 CLI Agent（如 Codex / Claude Code / OpenCode / DeepSeek Harness），或在指令中写明一个已存在的 #标签 与材料以生成可审阅的批改提案。',

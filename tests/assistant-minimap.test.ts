@@ -2,17 +2,21 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  ASSISTANT_MINIMAP_RAIL_INSET,
   ASSISTANT_MINIMAP_MIN_ITEMS,
-  ASSISTANT_MINIMAP_MIN_TRACK_HEIGHT,
+  ASSISTANT_MINIMAP_PERSISTENT_GUTTER,
+  ASSISTANT_MINIMAP_PREVIEW_MAX_WIDTH,
   deriveAssistantMinimapItems,
   groupAssistantMinimapMarks,
   resolveAssistantMinimapCurrentIndex,
+  resolveAssistantMinimapHasPersistentGutter,
+  resolveAssistantMinimapHitStrip,
   resolveAssistantMinimapIndexFromPointer,
   resolveAssistantMinimapMarkCount,
   resolveAssistantMinimapMarkIndex,
+  resolveAssistantMinimapNaturalHeight,
+  resolveAssistantMinimapPreviewLeft,
+  resolveAssistantMinimapPreviewMaxWidth,
   resolveAssistantMinimapPreviewTop,
-  resolveAssistantMinimapRailInset,
   resolveAssistantMinimapScrollTop,
   resolveAssistantMinimapTopPercent,
   stepAssistantMinimapIndex,
@@ -124,25 +128,52 @@ test('minimap 纯文本预览：去 Markdown/链接目标/原始 HTML、压空�
   assert(bounded.length <= 40 && bounded.endsWith('…'), `长回答预览应限长：${bounded.length}`)
 })
 
-test('minimap 轨道上下对称留白：高窗封顶、短窗收紧且始终保留可用轨道', () => {
-  assert.equal(resolveAssistantMinimapRailInset(0), 0)
-  assert.equal(resolveAssistantMinimapRailInset(-100), 0)
-  assert.equal(resolveAssistantMinimapRailInset(Number.NaN), 0)
-  assert.equal(resolveAssistantMinimapRailInset(800), ASSISTANT_MINIMAP_RAIL_INSET)
-  assert.equal(resolveAssistantMinimapRailInset(400), ASSISTANT_MINIMAP_RAIL_INSET)
-  const medium = resolveAssistantMinimapRailInset(200)
-  assert(medium > 0 && medium < ASSISTANT_MINIMAP_RAIL_INSET, '短窗留白应随高度收紧')
-  for (const height of [12, 24, 40, 48, 60, 80, 100, 200, 400, 800]) {
-    const inset = resolveAssistantMinimapRailInset(height)
-    assert(Number.isInteger(inset), '留白落到整像素')
-    assert(inset >= 0 && inset <= height / 2, '上下留白对称且不越界')
-    assert(height - inset * 2 > 0, '留白不能把轨道挤没')
-    if (height >= 60) {
-      assert(height - inset * 2 >= ASSISTANT_MINIMAP_MIN_TRACK_HEIGHT, '可容纳时保留最小可用轨道')
-    }
+test('minimap 轨道高度与侧沟：自然高度 8px 间距、5 条首尾 32px、宽窄沟命中条与预览卡上限', () => {
+  assert.equal(resolveAssistantMinimapNaturalHeight(0), 1)
+  assert.equal(resolveAssistantMinimapNaturalHeight(1), 1)
+  assert.equal(resolveAssistantMinimapNaturalHeight(2), 8)
+  assert.equal(resolveAssistantMinimapNaturalHeight(5), 32)
+  assert.equal(resolveAssistantMinimapNaturalHeight(12), 88)
+
+  const count = 5
+  const naturalHeight = resolveAssistantMinimapNaturalHeight(count)
+  const first = resolveAssistantMinimapTopPercent(0, count) / 100 * naturalHeight
+  const last = resolveAssistantMinimapTopPercent(count - 1, count) / 100 * naturalHeight
+  assert.equal(last - first, 32, '5 条首尾相距 32px')
+
+  // 间距不足 5px 时按同一轨道高度分桶，指针仍映射到具体条目。
+  assert.equal(resolveAssistantMinimapMarkCount(12, 20), 5)
+  assert.equal(resolveAssistantMinimapMarkIndex(0, 12, 5), 0)
+  assert.equal(resolveAssistantMinimapMarkIndex(11, 12, 5), 4)
+  const groupedItems = new Set<number>()
+  for (const group of groupAssistantMinimapMarks(12, 5)) {
+    for (const itemIndex of group.itemIndices) groupedItems.add(itemIndex)
   }
-  const short = resolveAssistantMinimapRailInset(24)
-  assert.equal(short, 0, '极矮窗口不再加额外上下留白')
+  assert.equal(groupedItems.size, 12)
+  for (const progress of [0, 0.25, 0.5, 0.75, 1]) {
+    const pointerIndex = resolveAssistantMinimapIndexFromPointer({
+      itemCount: 12,
+      railTop: 50,
+      railHeight: 20,
+      pointerY: 50 + 20 * progress,
+    })
+    assert.equal(pointerIndex, Math.round(progress * 11), '点击/悬停仍解析到具体条目')
+  }
+
+  assert.equal(resolveAssistantMinimapHasPersistentGutter(ASSISTANT_MINIMAP_PERSISTENT_GUTTER - 1), false)
+  assert.equal(resolveAssistantMinimapHasPersistentGutter(ASSISTANT_MINIMAP_PERSISTENT_GUTTER), true)
+  assert.deepEqual(resolveAssistantMinimapHitStrip(0), { left: 0, width: 0 })
+  assert.deepEqual(resolveAssistantMinimapHitStrip(28), { left: 0, width: 8 })
+  assert.deepEqual(resolveAssistantMinimapHitStrip(45), { left: 0, width: 8 })
+  assert.deepEqual(resolveAssistantMinimapHitStrip(50), { left: 32, width: 18 })
+  assert.deepEqual(resolveAssistantMinimapHitStrip(344), { left: 32, width: 40 })
+
+  assert.equal(resolveAssistantMinimapPreviewLeft(0), 32)
+  assert.equal(resolveAssistantMinimapPreviewLeft(32), 64)
+  assert.equal(resolveAssistantMinimapPreviewMaxWidth(360, 32), 320)
+  assert.equal(resolveAssistantMinimapPreviewMaxWidth(340, 32), 300)
+  assert.equal(resolveAssistantMinimapPreviewMaxWidth(1440, 64), ASSISTANT_MINIMAP_PREVIEW_MAX_WIDTH)
+  assert.equal(resolveAssistantMinimapPreviewMaxWidth(100, 32), 60)
 })
 
 test('minimap 刻度分组：top 百分比、轨道容量合并、索引映射覆盖全部条目', () => {
@@ -250,24 +281,31 @@ test('minimap 静态契约：零 DOM 纯逻辑、token/动效/reduced-motion、�
 
   assert.doesNotMatch(pure, /\bdocument\b|\bwindow\b|querySelector|createElement/, 'minimap 纯逻辑零 DOM')
   assert.match(ui, /import \{[\s\S]*?deriveAssistantMinimapItems[\s\S]*?\} from '\.\.\/\.\.\/core\/ai\/assistant-minimap\.ts'/)
-  assert.match(ui, /resolveAssistantMinimapRailInset/, '轨道留白来自纯函数')
+  assert.match(ui, /resolveAssistantMinimapNaturalHeight/, '轨道高度按条目自然间距派生')
+  assert.match(ui, /resolveAssistantMinimapHitStrip/, '宽窄侧沟命中条来自纯函数')
+  assert.match(ui, /resolveAssistantMinimapHasPersistentGutter/, '宽侧沟常驻/窄侧沟悬停显隐')
   assert.match(ui, /syncMinimapBounds\(\)/, '刻度区随对话滚动区范围同步')
+  assert.match(ui, /syncMinimapSideGutter\(\)/, '侧沟宽度驱动刻度命中条与预览起点')
+  assert.match(ui, /minimap\.dataset\.gutter = gutter/, '侧沟宽度写入显隐模式')
+  assert.match(ui, /style\.setProperty\('--ui-minimap-hit-left'/, '命中条左缘进入 CSS 变量')
+  assert.match(ui, /style\.setProperty\('--ui-minimap-rail-natural'/, '轨道自然高度进入 CSS 变量')
   assert.match(ui, /minimapResizeObserver\.observe\(this\.body\)/, '滚动到底部按钮增减高度时重算轨道')
-  assert.match(ui, /style\.setProperty\('--ui-minimap-rail-inset'/, '上下留白由同一 CSS 变量同时驱动轨道与点击几何')
   assert.match(ui, /addEventListener\('pointerdown', this\.onMinimapPointerDown\)/, '轨道支持按住拖动')
   assert.match(ui, /setPointerCapture\(event\.pointerId\)/, '拖出轨道仍能连续定位')
   assert.match(ui, /this\.minimapDragging[\s\S]*?this\.minimapIndexFromClientY\(event\.clientY\)[\s\S]*?this\.jumpToMinimapIndex\(index, \{ instant: true \}\)/, '拖动与点击共用同一指针解析')
   assert.match(ui, /const index = this\.minimapIndexFromClientY\(event\.clientY\)[\s\S]*?this\.jumpToMinimapIndex\(index, \{ instant: dragging \}\)/, '释放时按同一轨道定位')
-  assert.match(css, /\.ai-batch \.batch-minimap-rail\s*\{[^}]*padding:\s*var\(--ui-minimap-rail-inset,\s*32px\)\s*0;/, '轨道按钮上下对称留白')
-  assert.match(css, /\.ai-batch \.batch-minimap-track\s*\{[^}]*position:\s*relative;/, '刻度轨道随按钮内容区收缩，首尾位置与留白同步')
-  assert.match(css, /\.ai-batch \.batch-minimap\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;/, '刻度区默认与对话区同高')
+  assert.match(ui, /resolveAssistantMinimapPreviewLeft/, '预览卡水平起点来自同一条命中几何')
+  assert.match(ui, /resolveAssistantMinimapPreviewMaxWidth/, '预览卡宽度上限 320 并避开右缘')
+  assert.match(ui, /forwardAssistantMinimapWheel\(event, this\.body\)/, '刻度区滚轮转发到对话滚动容器')
+  assert.match(ui, /setupNav\(this\.minimapPrev, 'previous', 'chevron-up'\)/, '轨道上方有上一轮导航')
+  assert.match(ui, /setupNav\(this\.minimapNext, 'next', 'chevron-down'\)/, '轨道下方有下一轮导航')
+  assert.match(ui, /resolveAssistantMinimapHasPersistentGutter/, '宽窄侧沟显隐')
   assert.match(ui, /bubble\.dataset\.turnIndex = String\(index\)/, '用户消息 DOM 带稳定 data-turn-index')
   assert.match(ui, /dataset\.jumped = '1'/, '跳转目标短暂标记 data-jumped')
   assert.match(ui, /window\.setTimeout\([\s\S]*?\}, 1500\)/, '高亮 1.5s 后清除')
   assert.match(ui, /minimapPreviewQuestion\.textContent = title/, '预览标题只用 textContent')
   assert.match(ui, /minimapPreviewAnswer\.textContent = item\.assistantText \?\? ''/, '预览摘要只用 textContent')
   assert.doesNotMatch(ui, /insertAdjacentHTML|\.innerHTML\s*=/, 'minimap 不拼未经转义的 HTML')
-  assert.match(ui, /event\.preventDefault\(\)[\s\S]*?this\.body\.scrollBy\(\{ top/, '滚轮在刻度区上 preventDefault 后 scrollBy 对话')
   assert.match(ui, /aria-label', t\('ui\.ai\.minimap\.label'\)/, '刻度区有可读标签')
   assert.match(ui, /t\('ui\.ai\.minimap\.jumpTo', \{/, '悬浮/聚焦时 aria-label 报出跳转目标')
   assert.match(ui, /event\.key === 'ArrowDown'[\s\S]*?event\.key === 'ArrowUp'[\s\S]*?event\.key === 'Home'[\s\S]*?event\.key === 'End'/, '键盘方向键/Home/End 切换条目')
@@ -276,21 +314,36 @@ test('minimap 静态契约：零 DOM 纯逻辑、token/动效/reduced-motion、�
   assert.match(ui, /state === 'generating' \? this\.pendingQuestion : ''/, '待答轮次来自当前待答问题')
 
   assert.match(css, /\.ai-batch \.batch-minimap-preview\s*\{[^}]*pointer-events:\s*none;/, '预览卡不拦截正文点击')
-  assert.match(css, /\.ai-batch\[data-view='tab'\] \.batch-minimap\s*\{[^}]*left:\s*max\(var\(--ui-gap-1\), \(100% - 800px\) \/ 2\);/, '中心标签页刻度对齐 800px 居中正文列')
+  assert.match(css, /\.ai-batch \.batch-minimap-preview\s*\{[^}]*width:\s*320px;/, '预览卡宽上限 320')
+  assert.match(css, /\.ai-batch \.batch-minimap\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;[^}]*left:\s*0;/, '刻度区铺在可用聊天高度内')
+  assert.match(css, /\.ai-batch \.batch-minimap-stage\s*\{[^}]*top:\s*50%;[^}]*left:\s*var\(--ui-minimap-hit-left, 0px\);[^}]*width:\s*var\(--ui-minimap-hit-width, 8px\);[^}]*height:\s*min\(var\(--ui-minimap-rail-natural, 8px\),\s*max\(4rem,\s*calc\(100% - 14\.75rem\)\),\s*100%\);[^}]*transform:\s*translateY\(-50%\);/, '轨道按自然高度垂直居中并在超短容器封顶 100%')
+  assert.match(css, /\.ai-batch \.batch-minimap\s*\{[^}]*opacity:\s*1;[^}]*transition:\s*opacity 150ms/, '宽侧沟常驻可见且显隐用 150ms')
+  assert.match(css, /\.ai-batch \.batch-minimap\[data-gutter='narrow'\]\s*\{\s*opacity:\s*0;/, '窄侧沟默认隐藏')
+  assert.match(css, /\.ai-batch \.batch-minimap\[data-gutter='narrow'\]:hover,[\s\S]*?\.ai-batch \.batch-minimap\[data-gutter='narrow'\]:focus-within\s*\{\s*opacity:\s*1;/, '窄侧沟悬停/聚焦显示')
   assert.match(css, /\.ai-batch \.batch-minimap-rail\s*\{[^}]*pointer-events:\s*auto;/, '刻度区可交互')
   assert.match(css, /\.ai-batch \.batch-minimap-rail:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ui-accent\);/, '刻度区有 focus-visible 轮廓')
+  assert.match(css, /\.ai-batch \.batch-minimap-nav-prev\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*6px\);/, '上方导航贴在轨道上方')
+  assert.match(css, /\.ai-batch \.batch-minimap-nav-next\s*\{[^}]*top:\s*calc\(100%\s*\+\s*6px\);/, '下方导航贴在轨道下方')
   assert.match(ui, /batch-minimap-preview-question ui-ellipsis/, '问题复用单行省略原语')
   assert.match(css, /\.ai-batch \.batch-minimap-preview-question\s*\{[^}]*font-weight:\s*var\(--ui-fw-medium\);/, '问题粗体标题')
   assert.match(css, /\.ai-batch \.batch-minimap-preview-answer\s*\{[^}]*-webkit-line-clamp:\s*3;/, '回答最多三行省略')
-  assert.match(css, /\.ai-batch \.batch-minimap-track::before\s*\{[^}]*background:\s*var\(--ui-border-subtle\);[^}]*opacity:\s*0;/, '刻度轨道细线默认隐藏，悬停/聚焦才显形，不抢正文')
-  assert.match(css, /\.ai-batch \.batch-minimap-mark\s*\{[^}]*width:\s*8px;[^}]*opacity:\s*0\.6;[^}]*transform:\s*translate\(-50%, -50%\) scaleX\(0\.85\)/, '刻度短而清晰，默认不越界')
-  assert.match(css, /\.ai-batch \.batch-minimap-mark\s*\{[^}]*transition:\s*\n?\s*transform var\(--ui-dur-1\)[^;]*,\s*\n?\s*opacity var\(--ui-dur-1\)/, '刻度 fisheye 只动 transform/opacity 且用 token')
+  assert.match(css, /\.ai-batch \.batch-minimap-mark\s*\{[^}]*left:\s*0;[^}]*width:\s*24px;[^}]*height:\s*2px;[^}]*transform:\s*translateY\(-50%\) scaleX\(0\.3333\);[^}]*transform-origin:\s*left center;/, '左对齐 2px 圆条，默认 8px')
+  assert.match(css, /\.ai-batch \.batch-minimap-mark\[data-emphasis='0'\]\s*\{[^}]*scaleX\(1\);/, '悬停当前 24px')
+  assert.match(css, /\.ai-batch \.batch-minimap-mark\[data-emphasis='1'\]\s*\{[^}]*scaleX\(0\.6667\);/, '相邻 16px')
+  assert.match(css, /\.ai-batch \.batch-minimap-mark\[data-emphasis='2'\]\s*\{[^}]*scaleX\(0\.4167\);/, '再邻 10px')
+  assert.match(css, /\.ai-batch \.batch-minimap-mark\s*\{[^}]*transition:[\s\S]*?transform 150ms[^;]*,[\s\S]*?opacity 150ms/, '刻度 fisheye 150ms transform/opacity')
+  assert.match(css, /\.ai-batch \.batch-minimap-mark\[data-in-view='1'\]\s*\{[^}]*background:\s*var\(--ui-text\);[^}]*opacity:\s*0\.55;/, '视区内的刻度加深')
   assert.doesNotMatch(css, /transition:\s*all/, '禁止 transition: all')
   assert.doesNotMatch(css, /var\(--c-/, '只能使用 --ui-* token')
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.ai-batch \.batch-minimap-mark\s*\{\s*transition:\s*none;/, 'reduced-motion 关闭刻度过渡')
   assert.match(css, /\.ai-batch \.batch-msg-user\[data-jumped='1'\] \.batch-user-bubble\s*\{[^}]*outline:\s*2px solid var\(--ui-accent\);/, '跳转目标用语义 token 高亮')
 
-  for (const key of ['label', 'jumpTo', 'userMessage']) {
+  const wheel = read('src/ui/overlay/assistant-minimap-wheel.ts')
+  assert.match(wheel, /MOUSE_WHEEL_SCROLL_MS = 150/, '离散滚轮 150ms glide')
+  assert.match(wheel, /prefers-reduced-motion: reduce/, '减少动态效果时瞬时滚动')
+  assert.match(wheel, /event\.defaultPrevented \|\| event\.ctrlKey \|\| event\.deltaY === 0 \|\| isHorizontalWheel\(event\)/, '滚轮前置条件与 T3 一致')
+
+  for (const key of ['label', 'jumpTo', 'userMessage', 'previous', 'next']) {
     assert(zh.includes(`'ui.ai.minimap.${key}'`), `中文字典包含 ui.ai.minimap.${key}`)
     assert(en.includes(`'ui.ai.minimap.${key}'`), `英文字典包含 ui.ai.minimap.${key}`)
   }
