@@ -23,6 +23,11 @@ export function onOverlayRootOpen(fn: () => void): () => void {
   }
 }
 
+/** 浮层开始退场（加了 is-out，但节点还在动画）：让依赖「谁在最上层」的读者重算 */
+export function notifyOverlayRootsChanged(): void {
+  for (const fn of [...listeners]) fn()
+}
+
 export function topOverlayRoot(): HTMLElement | null {
   let top: HTMLElement | null = null
   let topZ = -Infinity

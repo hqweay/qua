@@ -154,7 +154,7 @@ import { AliasClaimError } from '../../core/kb/unsupported.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
 import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, makeCaretAnchor, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
-import { rowFlowEl, rowTxEl } from './row-dom.ts'
+import { rowFlowEl, rowTxEl, txShown } from './row-dom.ts'
 import { ReloadPolicy } from './reload-policy.ts'
 import { spanAt, type PlainSpan } from './hit-paint.ts'
 import { AnnoHover, type AnnoHitSpan } from './anno-hover.ts'
@@ -2582,6 +2582,8 @@ export class BlockEditor {
     if (active instanceof HTMLElement && active.closest('input, textarea, select')) return false
     const s = document.getSelection()
     if (!s || s.rangeCount === 0) return false
+    /** 非折叠范围是文本选区，不是跑丢的插入点：保留原生扩选（收起会吞掉 Shift+方向键） */
+    if (!s.isCollapsed) return false
     const node = s.anchorNode
     if (!node || !this.container.contains(node)) return false
     if (this.caretInWritableTx()) return false
@@ -2690,6 +2692,11 @@ export class BlockEditor {
     const s = document.getSelection()
     if (!s || s.rangeCount === 0) return null
     const r = s.getRangeAt(0).cloneRange()
+    /**
+     * 选区在编辑器外（弹窗/模态关闭后焦点掉回 body）：不能拿整片滚动容器当锚点——
+     * 几万像素高的矩形会把菜单夹成顶部一条缝并算错落位。
+     */
+    if (!this.container.contains(r.startContainer)) return null
     r.collapse(true)
     let rect = r.getBoundingClientRect()
     if (!rect || (rect.width === 0 && rect.height === 0)) {
@@ -5280,9 +5287,7 @@ export class BlockEditor {
      */
     const writable = (r: VisibleRow): boolean => {
       const tx = this.txEl(r.block.id)
-      if (!tx || tx.closest('[data-readonly]')) return false
-      if (!canWriteText(r.block)) return false
-      return getComputedStyle(tx).display !== 'none'
+      return canWriteText(r.block) && txShown(tx)
     }
     const at = anchor ? rows.findIndex((r) => r.block.id === anchor) : -1
     if (at >= 0 && writable(rows[at]!)) return rows[at]!.block.id

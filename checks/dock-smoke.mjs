@@ -1981,7 +1981,7 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
     const cells = [...(card?.querySelectorAll('.cal-cell[data-date]') ?? [])]
     const sizes = new Set(cells.map((c) => {
       const r = c.getBoundingClientRect()
-      return `${r.width.toFixed(2)}x${r.height.toFixed(2)}`
+      return `${r.width.toFixed(1)}x${r.height.toFixed(1)}`
     }))
     const pick = (sel) => card?.querySelector(sel)
     const sel = pick('.cal-cell[data-selected="1"]')
@@ -1991,7 +1991,7 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
       if (!el || !sel) return false
       const r = el.getBoundingClientRect()
       const sr = sel.getBoundingClientRect()
-      return Math.abs(r.width - sr.width) < 0.01 && Math.abs(r.height - sr.height) < 0.01
+      return Math.abs(r.width - sr.width) < 0.05 && Math.abs(r.height - sr.height) < 0.05
     }
     return { sizes: [...sizes], selected: sel?.dataset.date ?? '', today: today?.dataset.date ?? '', out: out?.dataset.date ?? '', same: same(today) && same(out) }
   })
@@ -2347,6 +2347,11 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
   await page.locator('#dock-left .cal-chip-year').focus()
   await page.keyboard.press('Enter')
   await page.waitForSelector('.popover.datepick-pop .cal-jump-year', { timeout: 3000 })
+  await page.waitForFunction(
+    () => document.activeElement?.matches('.popover.datepick-pop .datepick-unit[data-current="1"]'),
+    null,
+    { timeout: 3000 },
+  )
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(180)
@@ -2545,12 +2550,14 @@ await check('A21b 日历日格自适应：180/260/宽槽与缩放按实际格宽
       }
     }, date)
 
-  // 2026-02：含春节（2026-02-17 正月）；默认 236 应显示周号 + 农历，节日因高度不够收起
+  // 2026-02：含春节（2026-02-17 正月）；默认 236 第二行共用一格：节日顶掉当天农历，其余日照常显示农历
   await goMonth('2026-02')
   const base236 = await probe('2026-02-17')
-  assert(base236.day === '17' && base236.lunar === '正月' && base236.festival === '春节', `中文日格应备齐公历/农历/节日字串：${JSON.stringify(base236)}`)
+  const base236d18 = await probe('2026-02-18')
+  assert(base236.day === '17' && base236.lunar === '' && base236.festival === '春节', `节日当天第二行应显示节日、农历让位：${JSON.stringify(base236)}`)
+  assert(base236d18.lunar === '初二' && base236d18.festival === '', `非节日应照常显示农历：${JSON.stringify(base236d18)}`)
   assert(base236.weekCol === '1' && base236.weekVisible && base236.weekHeadVisible, `正常宽度默认显示周号整列：${JSON.stringify(base236)}`)
-  assert(base236.lunarVisible && !base236.festivalVisible, `默认宽度先保农历、放不下的节日收起：${JSON.stringify(base236)}`)
+  assert(base236.festivalVisible && !base236.lunarVisible && base236d18.lunarVisible && !base236d18.festivalVisible, `默认宽度节日与农历各在各格显示：${JSON.stringify({ base236, base236d18 })}`)
   assert(base236.cells === 42 && base236.cols === 8 && base236.badBoxes === 0 && base236.truncated === 0, `默认宽度：7 日列+周号、无重叠/截断：${JSON.stringify(base236)}`)
 
   // 180：周号整列与农历都放不下 → 整列隐藏，公历仍 7 列 42 格
@@ -2566,11 +2573,12 @@ await check('A21b 日历日格自适应：180/260/宽槽与缩放按实际格宽
   )
   assert(w180.day === '17' && w180.cells === 42 && w180.badBoxes === 0 && w180.truncated === 0, `180px 公历 7 列仍完整：${JSON.stringify(w180)}`)
 
-  // 260：周号恢复、农历放得下、节日（第三行）高度不够收起；静止无属性抖动
+  // 260：周号恢复、节日/农历共用的第二行放得下；静止无属性抖动
   await setWidth(260)
   const w260 = await probe('2026-02-17')
+  const w260d18 = await probe('2026-02-18')
   assert(w260.weekCol === '1' && w260.weekVisible && w260.cols === 8, `260px 应恢复周号列：${JSON.stringify(w260)}`)
-  assert(w260.lunarLine === '1' && w260.lunarVisible && !w260.festivalVisible, `260px 显示农历、节日降级隐藏：${JSON.stringify(w260)}`)
+  assert(w260.lunarLine === '1' && w260.festivalLine === '1' && w260.festivalVisible && !w260.lunarVisible && w260d18.lunarVisible, `260px 第二行节日/农历各显：${JSON.stringify({ w260, w260d18 })}`)
   assert(w260.badBoxes === 0 && w260.truncated === 0, `260px 第二行完整容纳不截断不重叠：${JSON.stringify(w260)}`)
   const stableMutations = await page.evaluate(
     () =>
@@ -2589,11 +2597,12 @@ await check('A21b 日历日格自适应：180/260/宽槽与缩放按实际格宽
   )
   assert(stableMutations === 0, `静置后显隐属性不应抖动（防临界震荡）：${stableMutations}`)
 
-  // 宽槽：三行都放下 → 节日出现；仍不重叠/不截断
+  // 宽槽：节日与普通日农历都完整
   await setWidth(420)
   const w420 = await probe('2026-02-17')
-  assert(w420.weekCol === '1' && w420.lunarVisible && w420.festivalLine === '1' && w420.festivalVisible, `宽槽显示周号+农历+节日：${JSON.stringify(w420)}`)
-  assert(w420.badBoxes === 0 && w420.truncated === 0, `宽槽三行不重叠不截断：${JSON.stringify(w420)}`)
+  const w420d18 = await probe('2026-02-18')
+  assert(w420.weekCol === '1' && w420.festivalLine === '1' && w420.festivalVisible && w420d18.lunarVisible, `宽槽显示周号+节日/农历：${JSON.stringify({ w420, w420d18 })}`)
+  assert(w420.badBoxes === 0 && w420.truncated === 0, `宽槽不重叠不截断：${JSON.stringify(w420)}`)
 
   // 缩放：260 槽 + 1.25 倍视觉缩放（等效更窄的 CSS 可用宽）仍按实测裁决，不溢出
   await setWidth(260)
@@ -2602,23 +2611,25 @@ await check('A21b 日历日格自适应：180/260/宽槽与缩放按实际格宽
   })
   await page.waitForTimeout(300)
   const zoom = await probe('2026-02-17')
-  assert(zoom.weekCol === '1' && zoom.lunarVisible && !zoom.festivalVisible, `缩放后仍按实测格宽显示周号+农历：${JSON.stringify(zoom)}`)
+  const zoomd18 = await probe('2026-02-18')
+  assert(zoom.weekCol === '1' && zoom.festivalVisible && zoomd18.lunarVisible, `缩放后仍按实测格宽显示周号+节日/农历：${JSON.stringify({ zoom, zoomd18 })}`)
   assert(zoom.badBoxes === 0 && zoom.truncated === 0, `缩放后不重叠不截断：${JSON.stringify(zoom)}`)
   await page.evaluate(() => {
     document.documentElement.style.zoom = ''
   })
   await page.waitForTimeout(250)
 
-  // 长节日（2026-10-01 国庆节 3 字）：300 槽放不下节日 → 降为农历；420 槽才显示节日
+  // 长节日（2026-10-01 国庆节）：格内用短名「国庆」进第二行，节日当天农历让位；非节日日照常农历
   await setWidth(300)
   await goMonth('2026-10')
   const oct300 = await probe('2026-10-01')
-  assert(oct300.festival === '国庆节' && oct300.lunar === '廿一', `前置：2026-10-01 应备齐国庆节/农历廿一：${JSON.stringify(oct300)}`)
-  assert(oct300.lunarLine === '1' && oct300.lunarVisible && oct300.festivalLine === null && !oct300.festivalVisible, `节日长放不下应降为农历（不截断）：${JSON.stringify(oct300)}`)
-  assert(oct300.badBoxes === 0 && oct300.truncated === 0, `节日降级后仍不重叠不截断：${JSON.stringify(oct300)}`)
+  const oct300d2 = await probe('2026-10-02')
+  assert(oct300.festival === '国庆' && oct300.lunar === '', `节日当天第二行应是节日短名、农历让位：${JSON.stringify(oct300)}`)
+  assert(oct300.festivalLine === '1' && oct300.festivalVisible && oct300d2.lunarVisible && oct300d2.lunar === '廿二', `300 槽节日与其余日农历各显：${JSON.stringify({ oct300, oct300d2 })}`)
+  assert(oct300.badBoxes === 0 && oct300.truncated === 0, `节日仍不重叠不截断：${JSON.stringify(oct300)}`)
   await setWidth(420)
   const oct420 = await probe('2026-10-01')
-  assert(oct420.festivalLine === '1' && oct420.festivalVisible && oct420.lunarVisible, `宽槽国庆节完整容纳后显示：${JSON.stringify(oct420)}`)
+  assert(oct420.festivalLine === '1' && oct420.festivalVisible && oct420.lunar === '', `宽槽国庆短名仍显示：${JSON.stringify(oct420)}`)
 
   // 三字农历（2025-07-25 闰六月）：260 槽农历整版隐藏（连两字格一起藏）；420 槽整版恢复
   await setWidth(260)

@@ -23,7 +23,7 @@ import type { BlockEditor } from './editor.ts'
 import { enterCodeBody } from './code-body.ts'
 import { offsetAtPoint } from './hit-paint.ts'
 import { rowHitById, rowHitByY, rowSelectable, type RowHost } from './row-hit.ts'
-import { rowTxEl } from './row-dom.ts'
+import { rowFlowEl, rowTxEl, txShown } from './row-dom.ts'
 import { planBlockExpansion } from './select-all-plan.ts'
 
 /** 块选区从哪来：Esc 退出时要还原的那一格，或跨块划字的整段（`ed.sel` 在选区态为空，别处拿不到） */
@@ -356,7 +356,7 @@ export class BlockSelection {
   /** 邻行的 `.tx` 是否就绪可承接程序落光标（可编辑且可见） */
   private caretSlotReady(id: string): boolean {
     const tx = rowTxEl(this.ed.blockEl(id))
-    return Boolean(tx && tx.isContentEditable && getComputedStyle(tx).display !== 'none')
+    return Boolean(tx && tx.isContentEditable && txShown(tx))
   }
 
   /** 相邻行是纯正文行、且不是装载根 ⇒ 浏览器能把光标落进去，方向键仍归原生 */
@@ -381,7 +381,7 @@ export class BlockSelection {
     const loc = locate(this.ed.doc, s.aBlock)
     if (!loc) return false
     const tx = this.ed.txEl(s.aBlock)
-    if (!tx || !tx.isContentEditable || getComputedStyle(tx).display === 'none') return false
+    if (!tx || !tx.isContentEditable || !txShown(tx)) return false
     const len = plainLen(loc.block.content)
     if (dir < 0 ? s.aOff !== 0 : s.aOff !== len) return false
     const ids = this.ed.rows().filter((r) => !r.hidden).map((r) => r.block.id)
@@ -854,10 +854,12 @@ export class BlockSelection {
    * 不并 `.blk-props-manage`：那是可编辑表单，不是块下读投影行。
    */
   private sheetBox(blk: HTMLElement, tx: HTMLElement): { left: number; top: number; width: number; height: number } {
-    let left = tx.offsetLeft
-    let top = tx.offsetTop
-    let right = left + tx.offsetWidth
-    let bottom = top + tx.offsetHeight
+    // `.tx` 是行内槽：它的盒子只跟文字，薄片要盖整条正文流（行宽），否则正文右侧空白起不了拖
+    const face = rowFlowEl(blk) ?? tx
+    let left = face.offsetLeft
+    let top = face.offsetTop
+    let right = left + face.offsetWidth
+    let bottom = top + face.offsetHeight
     const props = blk.querySelector<HTMLElement>(':scope > .blk-props-line')
     if (props) {
       left = Math.min(left, props.offsetLeft)

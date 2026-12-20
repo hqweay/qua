@@ -803,6 +803,9 @@ await check('T1b 管理档跟「当前对象」走：聚焦换主体、光标移
   await page.waitForTimeout(150)
   assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '点正文关抽屉（抽屉外任意一处）')
   // 原入口 toggle（真鼠标）：点页根行的属性按钮开抽屉、再点一次收起。
+  // 宽屏下右抽屉不盖页根行头（默认 1440 右抽屉压住右端动作组），再验真鼠标 toggle。
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await page.waitForTimeout(120)
   // ⚠️ 必须真鼠标坐标点：走 evaluate 的 click() 只发 click、不发 mousedown，
   // 测不出「mousedown 抢在 click 前把抽屉关掉、toggle 判据落空成关了又开」那条回归。
   const entryBox = await page.evaluate((id) => {
@@ -818,6 +821,8 @@ await check('T1b 管理档跟「当前对象」走：聚焦换主体、光标移
   await page.mouse.click(entryBox.x, entryBox.y)
   await page.waitForTimeout(250)
   assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '再点原入口收起（toggle 不被外点关闭抢关）')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.waitForTimeout(120)
   // 点别的表面同样关
   await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), b)
   await page.waitForSelector('.props-drawer')
@@ -6202,8 +6207,7 @@ await check('T193 面板查询与查询块解耦：local 栏用 $self 出结果�
   )
   assert(childId !== '', '前置：应能加一个子块')
   await page.waitForTimeout(250)
-  await page.locator(`#editor .blk[data-block-id="${childId}"] .tx`).first().click()
-  await page.keyboard.press('End')
+  await page.locator(`#editor .blk[data-block-id="${childId}"] > .blk-flow`).first().click()
   await page.keyboard.type(host.text)
   await page.waitForTimeout(400)
 
@@ -12218,7 +12222,7 @@ await check('T51 属性区：定义的独立块 / 平铺一行 / 来源标注 / 
   assert(panel.rows.length === 1, `管理档只有「状态」一行（任务状态归块标，不进行下）：${JSON.stringify(panel)}`)
   assert(new Set(panel.rows).size === panel.rows.length, `同一 propId 只显示一行：${JSON.stringify(panel)}`)
   assert(panel.label === '状态' && panel.value.includes('已完成'), JSON.stringify(panel))
-  assert(panel.source.includes('#任务'), `来源应标出标签：${JSON.stringify(panel)}`)
+  assert(panel.source === '', `单一来源不重复画来源徽章（只在多来源消歧时并列）：${JSON.stringify(panel)}`)
 
   /**
    * ⑤ **摘标签的入口暂时不在**（归属的摘除交互还没接），
@@ -32698,8 +32702,11 @@ await check('T226 多露面的结构传播：镜像里建块，源当场长出�
 
   // ③ 可见路径：在镜像的投影里给 C1 按回车建 D（C1 在投影里是根 ⇒ 新块是它的首个子块）
   const tx = page.locator(`.blk[data-block-id="${ids.B}"] .queryview-editor .blk[data-block-id="T226C1"] .tx`).first()
-  await tx.click()
-  await page.keyboard.press('End')
+  await tx.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(100)
+  const txBox = await tx.boundingBox()
+  assert(txBox, '前置：投影行正文应有几何')
+  await page.mouse.click(txBox.x + txBox.width - 1, txBox.y + txBox.height / 2)
   await page.keyboard.press('Enter')
   await page.keyboard.type('D')
   await page.waitForTimeout(450)
@@ -32750,8 +32757,11 @@ await check('T226 多露面的结构传播：镜像里建块，源当场长出�
     )
   })
   const tx2 = page.locator(`.blk[data-block-id="${ids.B}"] .queryview-editor .blk[data-block-id="T226C1"] .tx`).first()
-  await tx2.click()
-  await page.keyboard.press('End')
+  await tx2.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(100)
+  const tx2Box = await tx2.boundingBox()
+  assert(tx2Box, '前置：投影行正文应有几何（追加）')
+  await page.mouse.click(tx2Box.x + tx2Box.width - 1, tx2Box.y + tx2Box.height / 2)
   await page.keyboard.type('X')
   await page.waitForTimeout(500)
   const after = await page.evaluate((C1) => {
@@ -33294,9 +33304,9 @@ await check('T231 档位轴两档：进一档常规→宽屏→常规循环；�
   const wideW = now.docW
   assert(now.exitHidden === false, '宽屏给退出口')
 
-  // 文字行跟容器一起宽（正文里内嵌看板时两种宽度会割裂）
+  // 文字行跟容器一起宽（正文里内嵌看板时两种宽度会割裂）；`.tx` 是 inline，量它所在的流容器
   const textW = await page.evaluate(() =>
-    Math.round(document.querySelector('#editor .blk > .blk-flow > .tx')?.getBoundingClientRect().width ?? 0))
+    Math.round(document.querySelector('#editor .blk > .blk-flow')?.getBoundingClientRect().width ?? 0))
   assert(textW > 718, `宽屏正文文字跟着容器变宽：${textW}`)
 
   // 抬头与 tab 条不再随宽度档隐藏（纵向 chrome 的沉浸档已撤）：与进入前逐项比对
@@ -35106,9 +35116,10 @@ await check('T248 浮层右列可编辑：宿主可编辑、真键盘打字进�
   assert(before.readOnly === '', `浮层预览不再是只读（宿主不挂守卫）：${JSON.stringify(before)}`)
   assert(before.editable === 'true', `宿主可编辑：${JSON.stringify(before)}`)
 
-  // 真键盘：点进预览、光标到行尾、打字 ⇒ 模型跟着变（不是只改了 DOM）
-  await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] .tx`)
-  await page.keyboard.press('End')
+  // 真键盘：点进预览、点正文末尾、打字 ⇒ 模型跟着变（不是只改了 DOM）
+  const previewTx = await page.locator(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] .tx`).boundingBox()
+  assert(previewTx, '前置：预览正文应有几何')
+  await page.mouse.click(previewTx.x + previewTx.width - 1, previewTx.y + previewTx.height / 2)
   const suffix = '已编辑'
   await page.keyboard.type(suffix)
   await page.waitForFunction(
@@ -40311,6 +40322,9 @@ await check('T296 备注 hover：标记上浮出只读 tip（备注文本），�
   // 焦点已在浮窗的备注行：写正文，tip 才有东西可显示
   await page.keyboard.type('这是备注内容')
   await page.waitForTimeout(200)
+  // 备注浮窗还开着时说明层只许指向最上层浮层内部；先收掉它再验正文标记上的 hover
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
 
   // 标记亮起后从画层反算命中矩形（Custom Highlight 无元素，照 T262 的路子）
   await page.waitForFunction(
@@ -47368,7 +47382,7 @@ await check('T357a 导图节点：单击进单块完整编辑（不建子块）�
   // ① 单击一个非根节点 → 完整编辑器在场（subtree 模式、块标可见）、节点进入编辑态
   const target = setup.kids[0]
   const node = page.locator(`.vm-node[data-block-id="${target}"]`)
-  await node.click()
+  await node.locator('.tx').first().click()
   await page.waitForTimeout(150)
   const editing = await page.evaluate(
     (id) => {
@@ -47437,7 +47451,7 @@ await check('T357a 导图节点：单击进单块完整编辑（不建子块）�
   assert(after.actsShown, `失焦/收编辑后动作钮仍在（同一组不闪）：${JSON.stringify(after)}`)
 
   // ③ 有子块的根节点也只画这一块（子块归导图别的节点，不画进编辑器）
-  await page.locator(`.vm-node[data-block-id="${setup.mapId}"]`).click()
+  await page.locator(`.vm-node[data-block-id="${setup.mapId}"] .tx`).first().click()
   await page.waitForTimeout(150)
   const rootEdit = await page.evaluate(
     (id) => {
@@ -48543,7 +48557,7 @@ await check('T360 搜索浮层里删页：确认框压在浮层之上、Esc 先�
     probeId,
     { timeout: 3000 },
   )
-  await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] .tx`, { button: 'right' })
+  await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] > .blk-flow`, { button: 'right' })
   await page.waitForSelector('.layer [data-id^="core.block/delete"]', { timeout: 3000 })
   await page.click('.layer [data-id^="core.block/delete"]')
   await page.waitForSelector('.confirm-backdrop', { timeout: 3000 })
@@ -48611,7 +48625,7 @@ await check('T361 搜索浮层里删唯一一块：库体量减一、不补空�
     empties: window.__qua.allBlocks().filter((b) => b.text.trim() === '' && b.roles.length === 0).map((b) => b.id),
   }))
 
-  await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] .tx`, { button: 'right' })
+  await page.click(`.popover.search-overlay .search-face-preview .blk[data-block-id="${probeId}"] > .blk-flow`, { button: 'right' })
   await page.waitForSelector('.layer [data-id^="core.block/delete"]', { timeout: 3000 })
   await page.click('.layer [data-id^="core.block/delete"]')
   await page.waitForTimeout(500)
@@ -51678,10 +51692,11 @@ await check('T396 页根行打字：别名头仍在正文那一行之上，块�
       order: [...el.children].map((c) => c.className.split(' ')[0]),
       alias: box(el.querySelector(':scope > .blk-alias')),
       left: box(el.querySelector(':scope > .left')),
-      tx: box(el.querySelector(':scope > .blk-flow > .tx')),
+      flow: box(el.querySelector(':scope > .blk-flow')),
+      tx: Boolean(el.querySelector(':scope > .blk-flow > .tx')),
     }
   }, pageId)
-  assert(geom && geom.alias && geom.left && geom.tx, `页根行应同时有别名头、块标、正文：${JSON.stringify(geom)}`)
+  assert(geom && geom.alias && geom.left && geom.flow && geom.tx, `页根行应同时有别名头、块标、正文：${JSON.stringify(geom)}`)
   assert(
     geom.order.indexOf('blk-alias') < geom.order.indexOf('left'),
     `别名头必须排在块标之前（DOM 序决定折行位置）：${JSON.stringify(geom.order)}`,
@@ -51690,7 +51705,7 @@ await check('T396 页根行打字：别名头仍在正文那一行之上，块�
     geom.alias.y + geom.alias.h <= geom.left.y,
     `别名头应整行在块标之上：${JSON.stringify(geom)}`,
   )
-  assert(geom.left.y === geom.tx.y, `块标与正文必须同一行（折行就是错位）：${JSON.stringify(geom)}`)
+  assert(geom.left.y === geom.flow.y, `块标与正文必须同一行（折行就是错位）：${JSON.stringify(geom)}`)
 
   await ctx.close()
   return `打字后序=${geom.order.join('>')}；头底 ${geom.alias.y + geom.alias.h} ≤ 块标顶 ${geom.left.y}；正文与块标同行`
@@ -51935,13 +51950,15 @@ await check('T427 收起态的代码面是一行：代码首行再长也不折�
   await page.waitForTimeout(650)
   const geom = await page.evaluate((ids) => {
     const face = (id) => {
-      const tx = document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)
-      if (!tx) return null
-      const cs = getComputedStyle(tx)
+      const flow = document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow`)
+      const tx = flow?.querySelector(':scope > .tx')
+      if (!flow || !tx) return null
+      const cs = getComputedStyle(flow)
+      const tcs = getComputedStyle(tx)
       const px = (v) => parseFloat(v)
       return {
-        h: tx.getBoundingClientRect().height,
-        oneLine: px(cs.lineHeight) + px(cs.paddingTop) + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth),
+        h: flow.getBoundingClientRect().height,
+        oneLine: px(tcs.lineHeight) + px(cs.paddingTop) + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth),
         phLen: (tx.dataset.ph ?? '').length,
       }
     }
@@ -52818,6 +52835,9 @@ await check('T423 派生成员大纲：行首 checkbox/抬头三态/批量属性
       { ids: headSel.ids, propId },
     )
   const before = await values()
+  // 先离开根标题编辑（聚焦根行时重复描述行临时展开；点选择框本就会失焦收起它）
+  await page.evaluate(() => document.activeElement?.blur())
+  await page.waitForTimeout(150)
   /** 选择态＝抬头换内容：选不选都不推下面的行（槽位不在身体里，行高在进入时钉住）。 */
   const rowY0 = await page.evaluate(
     () => document.querySelector('.mount-editor .blk[data-block-id]')?.getBoundingClientRect().y ?? 0,
@@ -53022,7 +53042,7 @@ await check(
         viewHidden: document.querySelector('.drawer-pane-view') instanceof HTMLElement ? document.querySelector('.drawer-pane-view').hidden : true,
         vopt: Boolean(document.querySelector('.viewtab .vopt')),
         opts: items.map((e) => e.dataset.id ?? ''),
-        active: items.find((e) => (e.textContent ?? '').includes('当前'))?.dataset.id ?? '',
+        active: items.find((e) => e.dataset.selected === '1')?.dataset.id ?? '',
       }
     })
     assert(view.propsHidden && !view.viewHidden && view.vopt, `切到视图页：属性隐藏、视图可见、轴面板已挂：${JSON.stringify(view)}`)
@@ -60384,7 +60404,6 @@ await check('T565 编辑属性时点岛内惰性面不抢外层正文焦点：�
     )
 
     // 属性写入重画这一行后，隐藏标题行仍不回弹（重绘路径）
-    await page.keyboard.press('End')
     await page.keyboard.type('改')
     await page.keyboard.press('Enter')
     await page.waitForTimeout(220)

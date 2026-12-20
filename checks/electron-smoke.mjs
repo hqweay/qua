@@ -4522,7 +4522,10 @@ await check('E28 AI 选区批改：中文组字不发送，冲突不写，30 块
     const read = () => page.evaluate(async ids => (await window.qua.blocks(ids)).rows.props, sample.ids)
     assert(!(await read()).some(p => p.name === '_tags'), '冲突后不应落下标签')
     const apply = card.locator('[data-batch-apply]')
+    // 默认需同意档：冲突点「重新核对」只把库里的手填值并回提案（state=review），再点一次应用才落盘
     await apply.click()
+    await page.locator('.ai-batch[data-state="review"]').waitFor()
+    await card.locator('[data-batch-apply]').click()
     await page.locator('.ai-batch[data-state="result"]').waitFor()
     assert(await app.evaluate(() => globalThis.batchCalls === 2), '本地核对不能再次发送材料')
     const visibleActions = await card.locator('.icon-proposals-footer button').evaluateAll(actions =>

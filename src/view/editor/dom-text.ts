@@ -91,6 +91,20 @@ export function nodeLen(n: Node): number {
 
 /** 某个 DOM 位置（node + offset）在 `.tx` 里等于第几个字符 */
 export function offsetIn(root: HTMLElement, node: Node, off: number): number {
+  /**
+   * 选区端点常落在 `.tx` 外的行边界（`.blk` / `.blk-flow` / `.sec`）：
+   * 包含本槽的祖先按「边界在槽前还是槽后」算；槽外节点按文档序分前后。
+   * 停在槽外不能一律回落到 `nodeLen(root)`（`.blk` offset0 会被读成正文末尾）。
+   */
+  if (node !== root && !root.contains(node)) {
+    let cur: Node = root
+    while (cur.parentNode && cur.parentNode !== node) cur = cur.parentNode
+    if (cur.parentNode === node) {
+      const idx = Array.prototype.indexOf.call(node.childNodes, cur)
+      return off <= idx ? 0 : nodeLen(root)
+    }
+    return node.compareDocumentPosition(root) & Node.DOCUMENT_POSITION_FOLLOWING ? 0 : nodeLen(root)
+  }
   let count = 0
   const walk = (n: Node): boolean => {
     if (n === node) {

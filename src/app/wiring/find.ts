@@ -32,6 +32,7 @@ import {
 } from '../../core/index.ts'
 import { eligibleOcr } from '../../core/ocr/gate.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
+import { onOverlayRootOpen } from '../../view/overlay-roots.ts'
 import { rowTagsEl, rowTxEl } from '../../view/editor/row-dom.ts'
 import { createFindRevealOverlay } from '../../view/editor/find-reveal.ts'
 import { clearHits, setHighlight, type PlainSpan } from '../../view/editor/hit-paint.ts'
@@ -981,8 +982,11 @@ export function setupFind(deps: FindDeps): FindController {
       if (!open || !target) return
       const active = deps.getEditor()
       if (active && active !== target) close()
+      schedulePaint()
     }
     document.addEventListener('focusin', onFocusIn)
+    // 浮层开合会改变命中该画在面板里还是浮注里（OCR 面板不在编辑器的 DOM 观察范围）
+    const offOverlayRoots = onOverlayRootOpen(() => schedulePaint())
     // 资产状态（同步中／缺失／就绪）会改变芯片上显示的字，不走 store 版本号
     const offAssets = onAssetsChange(() => {
       forceRecompute = true
@@ -1023,6 +1027,7 @@ export function setupFind(deps: FindDeps): FindController {
       offStore()
       offView()
       document.removeEventListener('focusin', onFocusIn)
+      offOverlayRoots()
       offAssets()
       offPropsMode()
       offOcr?.()

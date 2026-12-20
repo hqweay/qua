@@ -235,6 +235,9 @@ export const LONG_EN = [
  *    `qua.device`（`storage/device.ts`）。
  */
 export function forest(blocks: Block[], _built: BuiltPage[]): Workspace {
+  // 顶层兄弟与子树一样必须有 ord：缺键的层在首次插入时会被整层重铺并连同邻居落 op，
+  // 种子不带 ord 会让新库第一次写多出一整层 ord 更新。
+  normalizeOrds(blocks)
   return {
     version: WORKSPACE_VERSION,
     blocks,

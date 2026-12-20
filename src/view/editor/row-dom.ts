@@ -20,6 +20,14 @@ export function rowTxEl(row: ParentNode | null | undefined): HTMLElement | null 
   return row?.querySelector<HTMLElement>(`:scope > .${ROW_FLOW_CLASS} > .tx`) ?? null
 }
 
+/** `.tx` 此刻真的看得见（自身与其行内流都不被隐藏；镜像/只读/收起态不能接光标） */
+export function txShown(tx: HTMLElement | null): boolean {
+  if (!tx || tx.closest('[data-readonly]')) return false
+  if (getComputedStyle(tx).display === 'none') return false
+  const flow = tx.closest<HTMLElement>(`.${ROW_FLOW_CLASS}`)
+  return !flow || getComputedStyle(flow).display !== 'none'
+}
+
 /**
  * 这一行的标签槽：
  *   · 普通行 / 代码块等：`.blk-flow > .blk-tags`（文本末尾）；
