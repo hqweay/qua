@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { feedDayIds, journalId, mkBlock, mkJournalBlock, type Block, type JournalFeedEntry } from '../src/core/index.ts'
-import { feedEstimateHeight, feedTargetHeight, loadFeedWindow, pickFeedWindow, type FeedGeometry, type FeedWindowResult, type FeedWindowSource } from '../src/app/feed-window.ts'
+import { feedAheadGap, feedEstimateHeight, feedTargetHeight, loadFeedWindow, pickFeedWindow, type FeedGeometry, type FeedWindowResult, type FeedWindowSource } from '../src/app/feed-window.ts'
 
 const day = (date: string, children: number): Block => {
   const root = mkJournalBlock(date)
@@ -69,6 +69,17 @@ test('异步逐天装：首次铺满，下一次带 skip 追加更早的天且�
   assert.ok(next.blocks.length > 0, '追加要取到更早的天')
   assert.ok(next.blocks.every((b) => !skip.has(b.id)), '追加不重复已装的天')
   assert.ok(dateOf(next.blocks[0]!) < dateOf(first.blocks[first.blocks.length - 1]!), '追加的是连续更早的天')
+})
+
+test('下滚预读：视口下方常驻一屏缓冲，缺口按还差多少算', () => {
+  // 视口 600、文档 1200、滚到顶：视口下方刚好一屏 ⇒ 不用再取
+  assert.equal(feedAheadGap({ viewport: 600, scrollTop: 0, scrollHeight: 1200 }), 0)
+  // 还差 1px 就开始取；最小一批交给调用方兜底
+  assert.equal(feedAheadGap({ viewport: 600, scrollTop: 0, scrollHeight: 1199 }), 1)
+  // 往下滚走多少，缺口就增长多少（预读跟着视口走）
+  assert.equal(feedAheadGap({ viewport: 600, scrollTop: 300, scrollHeight: 1200 }), 300)
+  // 页比视口短（没有滚动条）：缺口包含「先把视口铺满」那一段
+  assert.equal(feedAheadGap({ viewport: 600, scrollTop: 0, scrollHeight: 200 }), 1000)
 })
 
 test('固定 N 天（复盘）走同一条候选口径；未来天不占名额', () => {

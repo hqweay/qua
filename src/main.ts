@@ -8121,7 +8121,7 @@ badge.update()
 function loadOlderFeedDays(
   loaded: ReadonlySet<string>,
   needHeight: number,
-): Promise<{ blocks: Block[]; shells: readonly ShellCol[]; visible: readonly Block[] }> {
+): Promise<{ blocks: Block[]; shells: readonly ShellCol[] }> {
   return new Promise((resolve) => {
     loadFeedWindow(
       {
@@ -8131,7 +8131,7 @@ function loadOlderFeedDays(
         geometry: feedGeometry,
       },
       { anchor: todayISO(), skip: loaded, minHeight: needHeight },
-      (r) => resolve({ blocks: r.blocks, shells: r.shells, visible: r.visible }),
+      (r) => resolve({ blocks: r.blocks, shells: r.shells }),
     )
   })
 }
@@ -8144,7 +8144,6 @@ const feed = setupFeed({
   isFeed: isFeedView,
   loadOlder: loadOlderFeedDays,
   materialize: materializeEditableRoots,
-  warmDerived: warmDerivedHosts,
   afterAppend: () => renderMounts(),
 })
 fillFeed = feed.fill

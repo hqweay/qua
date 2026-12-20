@@ -1,11 +1,12 @@
 /**
- * 日记流的下滚加载：滚到接近底部 ⇒ 追加更早的**存在的**日记天。
+ * 日记流的下滚加载：视口下方的预读缓冲不足一屏 ⇒ 追加更早的**存在的**日记天。
  *
- * 窗口按视口高度补，不设固定天数上限；只对**日记流**生效（单日聚焦不加载）。
+ * 缓冲是高度不变量（`feedAheadGap`），不是「滚到底」事件：加载是异步的，
+ * 等滚到底才开始已经晚了一段。只对**日记流**生效（单日聚焦不加载）。
  * 视图状态（加载到第几屏）不入库；用「已加载的 root id 集合」判断，避免索引漂移。
  */
 import { isJournal, journalDate, journalId, type Block, type ShellCol } from '../../core/index.ts'
-import { anchorFeedShells } from '../../app/feed-window.ts'
+import { anchorFeedShells, feedAheadGap } from '../../app/feed-window.ts'
 import { rootsForMany } from '../../app/commands/roots.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 
@@ -25,35 +26,39 @@ export interface FeedDeps {
   loadOlder: (
     loaded: ReadonlySet<string>,
     needHeight: number,
-  ) => Promise<{ blocks: Block[]; shells: readonly ShellCol[]; visible: readonly Block[] }>
+  ) => Promise<{ blocks: Block[]; shells: readonly ShellCol[] }>
   /** 天 → 可编辑根（pages 分片「装载单位」的物化，那里持有编辑器装配的时序） */
   materialize: (days: Block[]) => void
-  /** 追加到屏前的派生栏预热（只等要追加的这一批） */
-  warmDerived?: (hosts: readonly Block[]) => Promise<void> | null
   /** 段尾挂载区在追加后的新段上重建（装配层把 renderMounts 接进来） */
   afterAppend?: () => void
 }
 
 export interface Feed {
   /**
-   * **把视口补满**：反复追加更早的天，直到能滚动或到上限。
+   * **把视口下方的预读缓冲补满**：反复追加更早的天，直到缺口为 0 或到上限。
    *
    * 为什么要公开它：筛选会把行整个藏掉——筛完只剩今天时 `scrollHeight == clientHeight`，
-   * 滚动条消失 ⇒ 下滚加载的触发条件（滚动）永远不成立，更早那些**满足条件的天**
-   * 就再也加载不出来。所以「补满视口」不能只做在启动那一拍，筛选条件一变就要再做。
+   * 缺口恒大于 0 而滚动事件可能不再发生，更早那些**满足条件的天**就再也加载不出来。
+   * 所以「补满缓冲」不能只做在启动那一拍，筛选条件一变就要再做。
    */
   fill: () => void
 }
 
 export function setupFeed(deps: FeedDeps): Feed {
   const { blankAreaEl, markBooted, getMainEd, activeBlock, materialize } = deps
+  const aheadGap = (): number =>
+    feedAheadGap({
+      viewport: blankAreaEl.clientHeight,
+      scrollTop: blankAreaEl.scrollTop,
+      scrollHeight: blankAreaEl.scrollHeight,
+    })
 
   /**
-   * 滚到接近底部 ⇒ 追加一批**存在的**更早日记；不造空天，窗口按视野高度算。
+   * 视口下方缓冲不足 ⇒ 追加一批**存在的**更早日记；不造空天，窗口按缺口高度算。
    *
    * ⚠️ **组合期不追加**（与 `appendRoots` 的守卫同一条理由）：这里必须在 `materializeEditableRoots`
    *    **之前**返回——那一步会物化根并改模型，而渲染会被 `appendRoots` 推迟，两者就分叉了。
-   *    推迟到组合结束：用户下一次滚到底会再触发一次。
+   *    推迟到组合结束：用户下一次滚动会再触发一次。
    */
   const appendMoreFeed = async (): Promise<boolean> => {
     const mainEd = getMainEd()
@@ -64,24 +69,17 @@ export function setupFeed(deps: FeedDeps): Feed {
     if (!deps.isFeed()) return false
     if (roots.length === 0 || !roots.every((r) => isJournal(r))) return false
     if (!isJournal(activeBlock())) return false
+    const gap = aheadGap()
+    if (gap <= 0) return false
     const loaded = new Set([
       ...roots.map((r) => r.id),
       ...mainEd.shellCols.filter((c) => c.kind === 'feed').map((c) => journalId(c.date)),
     ])
-    const viewport = blankAreaEl.clientHeight || 720
-    const overflowing = blankAreaEl.scrollHeight > blankAreaEl.clientHeight
-    /**
-     * 已经能滚（视口铺满）⇒ 只要预读半屏，追加在折叠线下不可见；
-     * 还短于视口（筛选后剩得很少）⇒ 补到能盖住视口 ＋ 一点富余，避免一段段在眼前冒。
-     */
-    const needHeight = overflowing
-      ? Math.max(200, Math.round(viewport * 0.5))
-      : Math.max(200, viewport - blankAreaEl.scrollHeight + Math.round(viewport * 0.15))
+    const needHeight = Math.max(200, Math.ceil(gap))
     // 更早的天按目录取（全库的日期表），未装载的先装再给——不再扫内存森林
     const more = await deps.loadOlder(loaded, needHeight)
     if (more.blocks.length === 0 && more.shells.length === 0) return false
-    const waiting = deps.warmDerived?.(more.visible)
-    if (waiting) await waiting
+    // 追加在折叠线下：派生栏由新段的挂载区自己装，不拿预热阻塞内容上屏
     // 等待期间可能开始组合或换了屏：不要在别的屏上追加这几天
     if (mainEd.probe.isComposing || !deps.isFeed()) return false
     const now = mainEd.doc.roots
@@ -102,7 +100,7 @@ export function setupFeed(deps: FeedDeps): Feed {
   }
 
   /**
-   * **追加的一把闸**：滚到底与「补满视口」可能同时想追加。
+   * **追加的一把闸**：滚动与补满缓冲可能同时想追加。
    *
    * 两边各建一个布尔闸不够：它们只在**各自的入口**互斥，两个入口之间仍会并发。
    * 并发后果不是慢，是错：两次 `loadOlder` 拿同一份「已装载」快照，算出同一批天，
@@ -120,18 +118,15 @@ export function setupFeed(deps: FeedDeps): Feed {
   }
 
   /**
-   * **还停在底部吗**（离底 120px 内）。
+   * 视口下方还差预读缓冲吗。
    *
-   * 这一个判据同时覆盖两种「要更多」：页面比视口短（没有滚动条时它恒为真）、
-   * 页面够长但用户已经滚到底。**不要**换成「页面比视口短」——那样在
-   * 「页面很长、用户停在底部、追加的一批又被筛选整批藏掉」时会死：追加不改变
-   * 高度，滚动位置也不再变化，没有新的滚动事件可发，用户永远停在底部。
+   * 同一个判据覆盖：页面比视口短（缺口包含先铺满视口那一段）、页面够长但用户已滚近底、
+   * 追加的一批被筛选整批藏掉（缺口不变、没有新滚动事件可发）。
    */
-  const atBottom = (): boolean =>
-    blankAreaEl.scrollTop + blankAreaEl.clientHeight >= blankAreaEl.scrollHeight - 120
+  const needsMore = (): boolean => aheadGap() > 0
 
   /**
-   * 补满视口的唯一实现（启动那一拍、滚到底、筛选变了都调它）。
+   * 补满预读缓冲的唯一实现（启动那一拍、滚动、筛选变了都调它）。
    *
    * 三个必须一起处理的点：
    * ① **串行**：上一次还没补完时再来一次只置欠账，不并发追加（两次 `loadOlder`
@@ -151,9 +146,9 @@ export function setupFeed(deps: FeedDeps): Feed {
     requestAnimationFrame(() => {
       void (async () => {
         try {
-          // `i` 只是兜底，真正的停止条件是「不再停在底部」或「没有更早的天 / 到上限」
+          // `i` 只是兜底，真正的停止条件是「缓冲够了」或「没有更早的天 / 到上限」
           for (let i = 0; i < 12; i++) {
-            if (!atBottom()) break
+            if (!needsMore()) break
             if (!(await appendOnce())) break
           }
         } finally {
@@ -170,15 +165,14 @@ export function setupFeed(deps: FeedDeps): Feed {
   blankAreaEl.addEventListener(
     'scroll',
     () => {
-      if (atBottom()) fill()
+      if (needsMore()) fill()
     },
     { passive: true },
   )
 
   markBooted()
 
-  // 首屏填满：如果 3 天还撑不满视口（短日记），补到能滚为止 —— 否则「下滚加载」没有触发条件。
-  // 教训：初始只装 1 条连第一屏都撑不满，用户不会去「加载更多」。
+  // 首屏铺满并留一屏预读：短日记能在首屏后就接上更早的天
   fill()
 
   return { fill }

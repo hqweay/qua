@@ -146,6 +146,25 @@ export function feedTargetHeight(height: number): number {
   return h + Math.max(160, Math.round(h * 0.15))
 }
 
+/** 视口下方常驻的预读高度（屏数）：不足这一屏就开始取更早的天，而不是等用户滚到底 */
+const FEED_LOOKAHEAD_SCREENS = 1
+
+/**
+ * **下滚预读的缺口**：视口底到文档底还差多少像素才够一屏缓冲。
+ *
+ * 为什么量缓冲而不是等「滚到底」：加载是异步的，等看到底再开始已经晚了一整段；
+ * 只要视口下方还有一屏已装内容，用户滚到那里之前新的一批就已经接上。
+ * 页比视口短时 `ahead` 为负，缺口自动包含「先把视口铺满」那一段。
+ *
+ * 返回 0 ＝ 缓冲已够；返回值＝这次该向库要的估算高度。
+ */
+export function feedAheadGap(scroll: { viewport: number; scrollTop: number; scrollHeight: number }): number {
+  const viewport = scroll.viewport > 0 ? scroll.viewport : DEFAULT_HEIGHT
+  const target = Math.max(200, Math.round(viewport * FEED_LOOKAHEAD_SCREENS))
+  const ahead = scroll.scrollHeight - (scroll.scrollTop + viewport)
+  return Math.max(0, target - ahead)
+}
+
 function textWidthOf(text: string): number {
   let px = 0
   for (const ch of text) {
@@ -220,6 +239,7 @@ export function pickFeedWindow(days: readonly Block[], geom: FeedGeometry): Feed
 
 /**
  * **装一屏日记流**：从返回的第 1 天开始，一天一天装，直到估算高度盖住视口 ＋ 预读。
+ * （下滚追加按 `minHeight` 给的高度算。）
  *
  * `days` 给定时（复盘 N 天）是固定窗口，直接按日期降序装前 N 天；否则按视口。
  * `skip` 给定时跳过已装的天（下滚追加用），`minHeight` 是这次至少要新装出的估算高度。
