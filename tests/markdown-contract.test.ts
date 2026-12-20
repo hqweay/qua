@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { parseMarkdown } from '../src/core/markdown/parse.ts'
 import { decodeMarkdown, type MdInline } from '../src/core/markdown/decode.ts'
 import { blocksOfParsed } from '../src/core/markdown/build.ts'
-import { markdownDocumentOf, markdownOutlineOf, markdownOutlineOfRoots } from '../src/core/markdown/render.ts'
+import { markdownDocumentOf, markdownInlineOf, markdownOutlineOf, markdownOutlineOfRoots } from '../src/core/markdown/render.ts'
 import { blockTypeOf, mkBlock, styleOf, type Block } from '../src/core/model/model.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
 import { QUOTE_TYPE } from '../src/core/model/types.ts'
@@ -94,6 +94,26 @@ test('开关保真（模板字面面）：硬换行、段尾、列表项与 EOF 
   assert.equal(body(items[1]!), 'two ')
   assert.equal(body(forestPreservedOf('alpha   ')[0]!), 'alpha   ')
   assert.equal(body(forestPreservedOf('你好 \n世界')[0]!), '你好 世界', '模板里手敲的分隔空格不被并格规则吃掉')
+})
+
+test('视觉空块出口就是空块：空白/制表/零宽正文不落成 &#x20; 等字符引用', () => {
+  const outline = (b: Block): string => markdownOutlineOfRoots([b], { find: noFind })
+  for (const content of [' ', '  ', '\t', '\n', '\u200b', '\u00a0']) {
+    assert.equal(outline(mkBlock(content)), '-', `空块 ${JSON.stringify(content)} 不该带出字符引用`)
+    assert.equal(outline(mkBlock(content, { props: { _style: 'p' } })), '', '段落空块出口为空')
+    assert.equal(outline(mkBlock(content, { props: { _style: 'h' } })), '#', '标题空块只留井号')
+  }
+  const bold = mkBlock([{ t: 'text', v: ' ', marks: { bold: true } }])
+  assert.equal(outline(bold), '-', '只有空白加格式的块也是空块，不留空格式包层')
+  assert.equal(markdownInlineOf(textRuns(' ')), '', '行内出口同一口径')
+  // 行内代码是可见记号（反引号包着空格），不是空块：规范例句 `&#9;`/代码段空白仍要往返保真
+  const code = mkBlock([{ t: 'text', v: ' ', marks: { code: true } }])
+  assert.equal(outline(code), '- ` `')
+})
+
+test('块是一行：文本 run 里混进的换行按空格压平，不切行也不出 &#xA;', () => {
+  assert.equal(markdownOutlineOfRoots([mkBlock('a\n\nb')], { find: noFind }), '- a  b')
+  assert.equal(markdownOutlineOfRoots([mkBlock('a\r\nb')], { find: noFind }), '- a b')
 })
 
 test('全角有序标记粘贴进来是同一份 ol：任意数字/顿号/无空格/混写，起始数落在段首', () => {

@@ -36,7 +36,7 @@ import { activeView } from '../views/view.ts'
 import { tableBlockOf } from './grid.ts'
 import { buildBlockLink } from '../identity/block-link.ts'
 import { checklistCheckedOf, isChecklistBlock } from '../props/props.ts'
-import type { Content, Marks, Run } from '../model/runs.ts'
+import { isBlankContent, type Content, type Marks, type Run } from '../model/runs.ts'
 import type { DecodedBlock, DecodedInline, MdBlock, MdInline, MdRoot } from './decode.ts'
 import type { MarkdownParse, ParsedBlock, ParsedInline } from './parsed.ts'
 
@@ -505,11 +505,13 @@ function wrapMarks(node: MdInline, marks: Marks | undefined): MdInline[] {
 
 function runInline(r: Run, ctx: WriteCtx): MdInline[] {
   if (r.t === 'text') {
+    // 块的内容是一行：外部写进来的换行按空格压平（书写器会在换行两侧把空白编码成 &#x20;）
+    const line = r.v.replace(/\r\n?|\n/g, ' ')
     if (r.marks?.code) {
       const { code: _code, ...rest } = r.marks
-      return wrapMarks({ type: 'inlineCode', value: r.v.replace(/\n/g, ' ') }, rest)
+      return wrapMarks({ type: 'inlineCode', value: line }, rest)
     }
-    return wrapMarks({ type: 'text', value: r.v }, r.marks)
+    return wrapMarks({ type: 'text', value: line }, r.marks)
   }
   if (r.t === 'ref') {
     const view = ctx.find ? resolveRef(ctx.find, r, 1) : null
@@ -537,7 +539,17 @@ function runInline(r: Run, ctx: WriteCtx): MdInline[] {
   return []
 }
 
+/**
+ * 行内内容 → mdast。
+ *
+ * 视觉上的空块（只有空白/零宽字）出口就是空：CommonMark 没有行边空白的字面写法，
+ * 规范书写器会把它们编码成 `&#x20;`／`&#x9;` 字符引用——空块不该复制出实体。
+ * 行内代码是可见记号（`` ` ` ``），不算空块，照常写出（规范例句 `&#9;` 等
+ * 携带行边空白的原文仍要往返保真，所以非空块的行边空白不在这里裁）。
+ */
 export function inlineToMdast(content: Content, ctx: WriteCtx): MdInline[] {
+  const hasCode = content.some((r) => r.t === 'text' && r.marks?.code === true)
+  if (!hasCode && isBlankContent(content)) return []
   const out: MdInline[] = []
   for (const r of content) out.push(...runInline(r, ctx))
   return out
