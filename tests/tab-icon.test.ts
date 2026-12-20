@@ -9,12 +9,14 @@ import assert from 'node:assert/strict'
 import {
   ASSET_TYPE,
   CODE_TYPE,
+  DERIVED_CARDS,
   DIVIDER_TYPE,
   EMBED_TYPE,
   MATH_TYPE,
   QUOTE_TYPE,
   TASK_STATUS_PROP_ID,
   TASK_STATUS_TODO_ID,
+  VIEW_KIND_ICON,
   mkTagBlock,
   tabIconOf,
   FEED_TAB_ICON,
@@ -162,8 +164,12 @@ test('tabIconOf：每个默认/级别图标名都在 icon-catalog（未知名会
   }
 })
 
-test('FEED_TAB_ICON：日记流页签用带日格的日历，与「回到今日」/单日日记的 calendar 区分开', () => {
-  assert.notEqual(FEED_TAB_ICON, 'lucide:calendar')
-  assert.ok(FEED_TAB_ICON.startsWith('lucide:'))
-  assert.ok(Object.hasOwn(ICON_PATHS, FEED_TAB_ICON.slice('lucide:'.length)))
+test('日历与日记流换脸：日记流单枚日历，日历视图/派生卡带日格', () => {
+  assert.equal(FEED_TAB_ICON, 'lucide:calendar')
+  assert.equal(VIEW_KIND_ICON.calendar, 'lucide:calendar-days')
+  assert.equal(DERIVED_CARDS.find((d) => d.id === 'calendar')?.icon, 'lucide:calendar-days')
+  for (const icon of [FEED_TAB_ICON, VIEW_KIND_ICON.calendar]) {
+    assert.ok(icon.startsWith('lucide:'))
+    assert.ok(Object.hasOwn(ICON_PATHS, icon.slice('lucide:'.length)))
+  }
 })

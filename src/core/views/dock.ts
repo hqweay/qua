@@ -492,7 +492,7 @@ export interface DerivedCardDecl {
  */
 export const DERIVED_CARDS: readonly DerivedCardDecl[] = [
   { id: 'library', icon: 'lucide:library', label: 'ui.library.title' },
-  { id: 'calendar', icon: 'lucide:calendar', label: 'ui.cal.title' },
+  { id: 'calendar', icon: 'lucide:calendar-days', label: 'ui.cal.title' },
   { id: 'belongs', icon: 'lucide:list-tree', label: 'ui.belongs.treeTitle' },
   { id: 'trash', icon: 'lucide:trash-2', label: 'ui.dock.trash' },
 ]

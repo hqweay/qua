@@ -2222,7 +2222,7 @@ export class MountArea {
       outline: 'lucide:list',
       table: 'lucide:table',
       cards: 'lucide:layout-grid',
-      calendar: 'lucide:calendar',
+      calendar: 'lucide:calendar-days',
     }
     this.deps.openMenu?.({
       rows: DERIVED_VIEW_KINDS.map((k) => ({

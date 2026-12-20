@@ -201,7 +201,7 @@ export const VIEW_KIND_ICON: Record<StoredViewKind, string> = {
   table: 'lucide:table',
   'list-table': 'lucide:table-properties',
   cards: 'lucide:layout-grid',
-  calendar: 'lucide:calendar',
+  calendar: 'lucide:calendar-days',
   mindmap: 'lucide:git-fork',
   tabs: 'lucide:panel-top',
 }
