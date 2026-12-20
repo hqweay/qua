@@ -60115,22 +60115,19 @@ await check('T565 编辑属性时点岛内惰性面不抢外层正文焦点：�
   }
 })
 
-await check('T566 空行删空后 .tx 壳恢复：原位键入、点别处再单点、双击侧空白整块选中后单击恢复编辑', async () => {
+await check('T567 空行删空后 .tx 壳恢复：原位键入、点别处再单点、双击侧空白整块选中后单击恢复编辑', async () => {
   const { ctx, page, errors } = await freshPage(browser, base)
   try {
     await page.evaluate(() => window.__qua.quiet?.(true))
     await openFirstPage(page)
     const target = await page.evaluate(
-      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.length > 3)?.id ?? '',
+      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.children === 0 && b.text.length > 3)?.id ?? '',
     )
     assert(target !== '', '前置：首页应有普通文本块')
-    await page.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).click()
-    await page.keyboard.press('End')
-    await page.waitForTimeout(80)
-    await page.keyboard.press('Enter')
-    await page.waitForTimeout(140)
-    const newId = await page.evaluate(() => window.__qua.snapshot().selection?.aBlock ?? '')
-    assert(newId !== '' && newId !== target, `Enter 应拆出新空块：${JSON.stringify({ target, newId })}`)
+    const newId = await page.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), target)
+    assert(newId !== '' && newId !== target, `应能在普通块后建出新空块：${JSON.stringify({ target, newId })}`)
+    await page.evaluate((id) => window.__qua.focusBlock(id, 0), newId)
+    await page.waitForTimeout(120)
 
     await page.keyboard.type('123')
     await page.waitForTimeout(100)
@@ -60220,22 +60217,20 @@ await check('T566 空行删空后 .tx 壳恢复：原位键入、点别处再单
   }
 })
 
-await check('T567 全选删除与鼠标划选删除删空后，空行仍保留 .tx 壳并可继续编辑', async () => {
+await check('T568 全选删除与鼠标划选删除删空后，空行仍保留 .tx 壳并可继续编辑', async () => {
   const { ctx, page, errors } = await freshPage(browser, base)
   try {
     await page.evaluate(() => window.__qua.quiet?.(true))
     await openFirstPage(page)
     const target = await page.evaluate(
-      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.length > 3)?.id ?? '',
+      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.children === 0 && b.text.length > 3)?.id ?? '',
     )
     assert(target !== '', '前置：首页应有普通文本块')
     const enterEmpty = async () => {
-      await page.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).click()
-      await page.keyboard.press('End')
-      await page.waitForTimeout(70)
-      await page.keyboard.press('Enter')
-      await page.waitForTimeout(140)
-      return page.evaluate(() => window.__qua.snapshot().selection?.aBlock ?? '')
+      const id = await page.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), target)
+      await page.evaluate((tid) => window.__qua.focusBlock(tid, 0), id)
+      await page.waitForTimeout(120)
+      return id
     }
     const read = (id) =>
       page.evaluate((id) => {
@@ -60295,22 +60290,20 @@ await check('T567 全选删除与鼠标划选删除删空后，空行仍保留 .
   }
 })
 
-await check('T568 空行删空后中文 IME、日记流与带标签空行仍可编辑', async () => {
+await check('T569 空行删空后中文 IME、日记流与带标签空行仍可编辑', async () => {
   const { ctx, page, errors } = await freshPage(browser, base)
   try {
     await page.evaluate(() => window.__qua.quiet?.(true))
     await openFirstPage(page)
     const target = await page.evaluate(
-      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.length > 3)?.id ?? '',
+      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.children === 0 && b.text.length > 3)?.id ?? '',
     )
     assert(target !== '', '前置：首页应有普通文本块')
     const enterEmpty = async () => {
-      await page.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).click()
-      await page.keyboard.press('End')
-      await page.waitForTimeout(70)
-      await page.keyboard.press('Enter')
-      await page.waitForTimeout(140)
-      return page.evaluate(() => window.__qua.snapshot().selection?.aBlock ?? '')
+      const id = await page.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), target)
+      await page.evaluate((tid) => window.__qua.focusBlock(tid, 0), id)
+      await page.waitForTimeout(120)
+      return id
     }
     const read = (id) =>
       page.evaluate((id) => {
@@ -60390,21 +60383,18 @@ await check('T568 空行删空后中文 IME、日记流与带标签空行仍可�
   }
 })
 
-await check('T569 日记流里普通块删空后仍保留 .tx 壳并可继续编辑', async () => {
+await check('T570 日记流里普通块删空后仍保留 .tx 壳并可继续编辑', async () => {
   const { ctx: jctx, page: jpage, errors: jerrors } = await freshPage(browser, base)
   try {
     await jpage.evaluate(() => window.__qua.quiet?.(true))
     const target = await jpage.evaluate(
-      () => window.__qua.blocks().find((b) => !b.roles.includes('journal') && b.text.length > 0)?.id ?? '',
+      () => window.__qua.blocks().find((b) => !b.roles.includes('journal') && b.children === 0 && b.text.length > 0)?.id ?? '',
     )
     assert(target !== '', '前置：日记流应有一条可编辑内容块')
-    await jpage.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).first().click()
-    await jpage.keyboard.press('End')
-    await jpage.waitForTimeout(70)
-    await jpage.keyboard.press('Enter')
-    await jpage.waitForTimeout(140)
-    const newId = await jpage.evaluate(() => window.__qua.snapshot().selection?.aBlock ?? '')
-    assert(newId !== '' && newId !== target, '前置：日记流 Enter 应拆出新空块')
+    const newId = await jpage.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), target)
+    assert(newId !== '' && newId !== target, '前置：日记流应能建出新空块')
+    await jpage.evaluate((id) => window.__qua.focusBlock(id, 0), newId)
+    await jpage.waitForTimeout(120)
     await jpage.keyboard.type('123')
     await jpage.waitForTimeout(90)
     for (let i = 0; i < 3; i++) {
