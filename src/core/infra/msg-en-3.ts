@@ -276,6 +276,8 @@ export const EN3 = {
   'ui.cal.dayLabel': 'Open the journal for {date}',
   'ui.datepick.dayLabel': 'Select {date}',
   'ui.datepick.today': 'Today',
+  'ui.datepick.yesterday': 'Yesterday',
+  'ui.datepick.tomorrow': 'Tomorrow',
   'ui.cal.openWritten': 'There is an entry for this day: click to open',
   'ui.cal.openBlank': 'No journal for this day yet: click to open',
   'ui.cal.lunar.months': 'First month,Second month,Third month,Fourth month,Fifth month,Sixth month,Seventh month,Eighth month,Ninth month,Tenth month,Eleventh month,Twelfth month',

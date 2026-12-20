@@ -6,20 +6,21 @@
  * 两者共用同一个月网格原语（`chrome/month-grid`），差异只剩策略参数：
  * 选择器的月外格子**灰显可点**（「引用下月 3 号」不该被月界挡住）。
  *
- * 给了 `scale` 才带粒度段，快跳时四个 tab 各是真选择器（不是同一个月网格换落点）：
- *   · 日＝月网格选日格；周＝月网格选整行（一周一格，点行落锚周一）；
- *   · 月＝年网格选月（12 格）；年＝十年网格选年（10 格，十年一页翻）。
- * 不给 `scale`（斜杠插日期）只渲染日格面，行为与旧版逐字一致。
+ * 粒度段按用途分：给了 `scale`（跳视图）才有周档，四档各是真选择器；
+ * 不给 `scale`（选日期：斜杠插日期、属性日期格）只给日/月/年——选的是某一天，
+ * 周档返回周一是语义错位。月/年面可从抬头互跳，抬头同时是导航。
+ * 选中日有高亮，底部快捷给昨天/今天/明天，键盘方向键移日、PgUp/PgDn 翻月、Enter 确认。
  *
  * 点格/点「今日」都只回调 `onPick(date, mode)`：**物化与插引用不在这里**——
  * 那是命令路径的事（`core.editor/insert-date-ref` 带日期），选择器只回答日期（与尺度）。
  * 粒度只是跳转语义（落到哪个尺度看），选择器不替调用方决定跳法。
  */
-import { todayISO, type CalendarMode } from '../../core/index.ts'
+import { shiftISO, todayISO, type CalendarMode } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../../view/icons.ts'
 import { monthGrid, type MonthGrid } from '../chrome/month-grid.ts'
 import { CALENDAR_MODES } from '../views/calendar-time.ts'
+import { shiftMonth } from '../views/view-calendar.ts'
 
 export interface DatePickerOpts {
   /** 初始显示的日期（`YYYY-MM-DD`）；缺省本月。快跳从当前锚月/年开窗，不从今天开 */
@@ -88,44 +89,39 @@ function yearUnits(
 export function datePicker(opts: DatePickerOpts): HTMLElement {
   const root = document.createElement('div')
   root.className = 'cal datepick'
-  let scale: CalendarMode | undefined = opts.scale
   const anchorDate = opts.initial ?? todayISO()
+  /** 选日期（无 scale）不给周档：它要的是某一天，周档返回周一是语义错位 */
+  const modes: readonly CalendarMode[] = opts.scale === undefined ? ['day', 'month', 'year'] : CALENDAR_MODES
+  let view: CalendarMode = opts.scale ?? 'day'
+  let picked = anchorDate
   /** 日/周共用的浏览游标月：切粒度不丢浏览位置（月/年各有年游标，互不干扰） */
   let cursorMonth = anchorDate.slice(0, 7)
   let cursorYear = Number(anchorDate.slice(0, 4)) || Number(todayISO().slice(0, 4))
 
-  if (opts.scale !== undefined) {
-    // 粒度段先行（先定尺度再选日子，与选项面板的粒度段同一副形状、同一份升序）
-    const seg = document.createElement('div')
-    seg.className = 'vopt-seg'
-    for (const value of CALENDAR_MODES) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn vopt-seg-btn'
-      b.textContent = t(`ui.calendar.mode.${value}`)
-      b.setAttribute('aria-label', t(`ui.calendar.mode.${value}`))
-      if (scale === value) b.dataset.active = '1'
-      b.addEventListener('click', () => {
-        scale = value
-        seg.querySelectorAll('.vopt-seg-btn').forEach((x) => {
-          delete (x as HTMLElement).dataset.active
-        })
-        b.dataset.active = '1'
-        paintBody()
-      })
-      seg.appendChild(b)
-    }
-    root.appendChild(seg)
+  const seg = document.createElement('div')
+  seg.className = 'vopt-seg'
+  for (const value of modes) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'ui-btn vopt-seg-btn'
+    b.textContent = t(`ui.calendar.mode.${value}`)
+    b.setAttribute('aria-label', t(`ui.calendar.mode.${value}`))
+    b.addEventListener('click', () => {
+      view = value
+      render()
+    })
+    seg.appendChild(b)
   }
+  root.appendChild(seg)
 
   const body = document.createElement('div')
   body.className = 'datepick-body'
   root.appendChild(body)
 
-  const pick = (date: string): void => opts.onPick(date, scale)
+  const pick = (date: string): void => opts.onPick(date, view)
 
-  /** 与月网格同一副头（‹ label ›）：月份/年份网格的翻页共用 */
-  const navHead = (label: string, onPrev: () => void, onNext: () => void): HTMLElement => {
+  /** 与月网格同一副头（‹ label ›）：月份/年份网格翻页共用，标签本身是上一层的入口 */
+  const navHead = (label: string, onPrev: () => void, onNext: () => void, onLabel?: () => void): HTMLElement => {
     const head = document.createElement('div')
     head.className = 'cal-head'
     const prev = document.createElement('button')
@@ -133,9 +129,11 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
     prev.className = 'dock-btn cal-nav'
     renderIcon(prev, 'lucide:chevron-left', 'chevron-left')
     prev.addEventListener('click', onPrev)
-    const mid = document.createElement('span')
+    const mid = document.createElement('button')
+    mid.type = 'button'
     mid.className = 'cal-label'
     mid.textContent = label
+    if (onLabel) mid.addEventListener('click', onLabel)
     const next = document.createElement('button')
     next.type = 'button'
     next.className = 'dock-btn cal-nav'
@@ -154,15 +152,19 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
         String(cursorYear),
         () => {
           cursorYear--
-          paintBody()
+          render()
         },
         () => {
           cursorYear++
-          paintBody()
+          render()
+        },
+        () => {
+          view = 'year'
+          render()
         },
       ),
     )
-    el.appendChild(monthUnits(cursorYear, anchorDate.slice(0, 7), pick))
+    el.appendChild(monthUnits(cursorYear, picked.slice(0, 7), pick))
     return el
   }
 
@@ -176,15 +178,19 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
         `${start}–${start + 9}`,
         () => {
           cursorYear -= 10
-          paintBody()
+          render()
         },
         () => {
           cursorYear += 10
-          paintBody()
+          render()
+        },
+        () => {
+          view = 'month'
+          render()
         },
       ),
     )
-    el.appendChild(yearUnits(start, Number(anchorDate.slice(0, 4)), pick))
+    el.appendChild(yearUnits(start, Number(picked.slice(0, 4)), pick))
     return el
   }
 
@@ -193,38 +199,84 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
     dayGrid?.dispose()
     dayGrid = null
     body.replaceChildren()
-    if (scale === 'month') {
+    if (view === 'month') {
       body.appendChild(monthBody())
       return
     }
-    if (scale === 'year') {
+    if (view === 'year') {
       body.appendChild(yearBody())
       return
     }
     dayGrid = monthGrid({
       initial: cursorMonth,
-      ...(scale === 'week' ? { pickWeek: true } : {}),
-      ...(scale === 'day' && opts.mark ? { mark: opts.mark } : {}),
+      ...(view === 'week' ? { pickWeek: true } : {}),
+      ...(view === 'day' && opts.mark ? { mark: opts.mark } : {}),
       outOfMonth: 'dim',
+      selected: () => picked,
       onCursor: (m) => {
         cursorMonth = m
       },
-      onPick: (date) => pick(date),
+      onPick: (date) => {
+        picked = date
+        pick(date)
+      },
       dayLabel: (date) => t('ui.datepick.dayLabel', { date }),
     })
     body.appendChild(dayGrid.el)
   }
-  paintBody()
+  function render(): void {
+    seg.querySelectorAll<HTMLButtonElement>('.vopt-seg-btn').forEach((b, i) => {
+      if (modes[i] === view) b.dataset.active = '1'
+      else delete b.dataset.active
+    })
+    paintBody()
+  }
+  render()
 
   const foot = document.createElement('div')
   foot.className = 'datepick-foot'
-  const today = document.createElement('button')
-  today.type = 'button'
-  today.className = 'datepick-today'
-  today.textContent = t('ui.datepick.today')
-  today.addEventListener('click', () => opts.onPick(todayISO(), scale))
-  foot.appendChild(today)
+  for (const [label, days] of [
+    [t('ui.datepick.yesterday'), -1],
+    [t('ui.datepick.today'), 0],
+    [t('ui.datepick.tomorrow'), 1],
+  ] as const) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'datepick-today datepick-preset'
+    b.textContent = label
+    b.addEventListener('click', () => {
+      const date = shiftISO(todayISO(), days)
+      picked = date
+      pick(date)
+    })
+    foot.appendChild(b)
+  }
   root.appendChild(foot)
+
+  root.addEventListener('keydown', (e) => {
+    const steps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
+    const step = steps[e.key]
+    if (step !== undefined && (view === 'day' || view === 'week')) {
+      e.preventDefault()
+      const date = shiftISO(picked, step)
+      picked = date
+      cursorMonth = date.slice(0, 7)
+      cursorYear = Number(date.slice(0, 4)) || cursorYear
+      render()
+      return
+    }
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+      e.preventDefault()
+      cursorMonth = shiftMonth(cursorMonth, e.key === 'PageUp' ? -1 : 1)
+      cursorYear = Number(cursorMonth.slice(0, 4)) || cursorYear
+      render()
+      return
+    }
+    if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault()
+      pick(picked)
+    }
+  })
 
   return root
 }

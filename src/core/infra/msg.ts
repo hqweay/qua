@@ -1690,6 +1690,8 @@ export const MSG = {
   'ui.cal.dayLabel': '打开 {date} 的日记',
   'ui.datepick.dayLabel': '选择 {date}',
   'ui.datepick.today': '今日',
+  'ui.datepick.yesterday': '昨天',
+  'ui.datepick.tomorrow': '明天',
   'ui.cal.openWritten': '这天写过：点开去写',
   'ui.cal.openBlank': '这天还没有日记：点开查看',
   'ui.cal.lunar.months': '正月,二月,三月,四月,五月,六月,七月,八月,九月,十月,冬月,腊月',
