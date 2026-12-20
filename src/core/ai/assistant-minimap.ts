@@ -9,9 +9,14 @@ export const ASSISTANT_MINIMAP_MARK_SPACING = 5
 export const ASSISTANT_MINIMAP_ITEM_SPACING = 8
 export const ASSISTANT_MINIMAP_PREVIEW_INSET = 8
 export const ASSISTANT_MINIMAP_PREVIEW_MAX_WIDTH = 320
-/** 预览卡与刻度命中条左缘的水平间隔 */
+/** 预览卡与轨道左缘的水平间隔 */
 export const ASSISTANT_MINIMAP_PREVIEW_GAP = 32
-export const ASSISTANT_MINIMAP_PERSISTENT_GUTTER = 48
+export const ASSISTANT_MINIMAP_DEFAULT_MARK_WIDTH = 8
+export const ASSISTANT_MINIMAP_EXPANDED_MARK_WIDTH = 24
+export const ASSISTANT_MINIMAP_NAV_SIZE = 20
+export const ASSISTANT_MINIMAP_NAV_GAP = 6
+export const ASSISTANT_MINIMAP_NAV_REACH = ASSISTANT_MINIMAP_NAV_SIZE + ASSISTANT_MINIMAP_NAV_GAP
+export const ASSISTANT_MINIMAP_HIT_TOLERANCE = 4
 const ASSISTANT_MINIMAP_HIT_STRIP_LEFT = 32
 const ASSISTANT_MINIMAP_HIT_STRIP_MAX_WIDTH = 40
 const ASSISTANT_MINIMAP_HIT_STRIP_MIN_WIDTH = 8
@@ -78,17 +83,24 @@ export function resolveAssistantMinimapNaturalHeight(itemCount: number): number 
   return Math.max(1, (Math.max(0, Math.floor(itemCount)) - 1) * ASSISTANT_MINIMAP_ITEM_SPACING)
 }
 
-/** 侧沟够宽时常驻显示刻度；窄侧沟只在悬停/聚焦时显示。 */
-export function resolveAssistantMinimapHasPersistentGutter(sideGutter: number): boolean {
-  return Number.isFinite(sideGutter) && sideGutter >= ASSISTANT_MINIMAP_PERSISTENT_GUTTER
-}
-
 export interface AssistantMinimapHitStrip {
   readonly left: number
   readonly width: number
 }
 
-/** 刻度按钮在左侧沟里的命中条：宽沟靠右 32px，窄沟贴左留最小 8px。 */
+export interface AssistantMinimapGeometry {
+  readonly strip: AssistantMinimapHitStrip
+  /** 轨道左缘；窄沟时整体右移，让居中的导航钮不越左边界。 */
+  readonly railLeft: number
+  readonly stripWidth: number
+  /** 热区左缘与宽度（全局坐标，按可用左侧沟夹取，不压正文）。 */
+  readonly hotLeft: number
+  readonly hotWidth: number
+  readonly hotOffsetLeft: number
+  readonly previewLeft: number
+}
+
+/** 刻度带在左侧沟里的基准位置：宽沟靠右 32px，窄沟贴左留最小 8px。 */
 export function resolveAssistantMinimapHitStrip(measuredSideGutter: number): AssistantMinimapHitStrip {
   const sideGutter = Number.isFinite(measuredSideGutter)
     ? Math.max(0, Math.floor(measuredSideGutter))
@@ -102,9 +114,37 @@ export function resolveAssistantMinimapHitStrip(measuredSideGutter: number): Ass
   }
 }
 
+/**
+ * 视觉轨道与稳定热区分离：热区横向覆盖展开条并留左右容错，纵向另按首尾 +4px 与导航区裁；
+ * 横向只占可用左侧沟，正文选择优先。
+ */
+export function resolveAssistantMinimapGeometry(measuredSideGutter: number): AssistantMinimapGeometry {
+  const sideGutter = Number.isFinite(measuredSideGutter)
+    ? Math.max(0, Math.floor(measuredSideGutter))
+    : 0
+  const strip = resolveAssistantMinimapHitStrip(sideGutter)
+  const navCenterFromRailLeft = ASSISTANT_MINIMAP_NAV_SIZE / 2
+    - ASSISTANT_MINIMAP_DEFAULT_MARK_WIDTH / 2
+  const railLeft = Math.min(Math.max(strip.left, navCenterFromRailLeft), sideGutter)
+  const hotLeft = Math.max(0, railLeft - ASSISTANT_MINIMAP_HIT_TOLERANCE)
+  const hotRight = Math.min(
+    sideGutter,
+    railLeft + ASSISTANT_MINIMAP_EXPANDED_MARK_WIDTH + ASSISTANT_MINIMAP_HIT_TOLERANCE,
+  )
+  return {
+    strip,
+    railLeft,
+    stripWidth: strip.width,
+    hotLeft,
+    hotWidth: Math.max(0, hotRight - hotLeft),
+    hotOffsetLeft: hotLeft - railLeft,
+    previewLeft: resolveAssistantMinimapPreviewLeft(railLeft),
+  }
+}
+
 /** 预览卡在轨道右侧起点与可用宽度上限（宽上限 320，避开容器右缘）。 */
-export function resolveAssistantMinimapPreviewLeft(hitStripLeft: number): number {
-  return Math.max(0, Math.floor(hitStripLeft)) + ASSISTANT_MINIMAP_PREVIEW_GAP
+export function resolveAssistantMinimapPreviewLeft(railLeft: number): number {
+  return Math.max(0, Math.floor(railLeft)) + ASSISTANT_MINIMAP_PREVIEW_GAP
 }
 
 export function resolveAssistantMinimapPreviewMaxWidth(containerWidth: number, left: number): number {
