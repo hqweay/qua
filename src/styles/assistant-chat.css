@@ -445,6 +445,10 @@
   flex-shrink: 10;
 }
 
+.ai-batch .batch-msg-time + .batch-msg-speed {
+  margin-inline-start: var(--ui-gap-4);
+}
+
 .ai-batch .batch-msg:hover .batch-msg-actions,
 .ai-batch .batch-msg:focus-within .batch-msg-actions {
   opacity: 1;
