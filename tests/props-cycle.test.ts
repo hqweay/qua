@@ -15,6 +15,8 @@ import {
   mkPropDef,
   nextCycleValue,
   setChoices,
+  TASK_STATUS_PROP_ID,
+  TASK_STATUS_TODO_ID,
   type AutomationDef,
   type Block,
 } from '../src/core/index.ts'
@@ -114,6 +116,21 @@ function writeHarness(blocks: Block[]) {
   }
   return { cmds: propsCommands(deps), kb, toasts }
 }
+
+test('命令：任务状态缺定义时同笔物化；定义在回收站时拒绝写值并提示', () => {
+  const host = mkBlock('任务状态目标')
+  const { cmds, kb, toasts } = writeHarness([host])
+  assert.equal(cmds.cyclePropValue(host.id, TASK_STATUS_PROP_ID), true)
+  assert.equal(kb.get(host.id)?.props?.[TASK_STATUS_PROP_ID], TASK_STATUS_TODO_ID, '首次循环写入缺省待办')
+  assert.ok(kb.propDefs().some((d) => d.id === TASK_STATUS_PROP_ID), '定义与首值同笔物化')
+
+  kb.tx((tx) => tx.remove(TASK_STATUS_PROP_ID))
+  const before = JSON.stringify(kb.get(host.id)?.props)
+  const toastCount = toasts.length
+  assert.equal(cmds.cyclePropValue(host.id, TASK_STATUS_PROP_ID), false)
+  assert.equal(JSON.stringify(kb.get(host.id)?.props), before, '定义在回收站时不落半批值')
+  assert.ok(toasts.length > toastCount && toasts[toasts.length - 1]?.includes('回收站'), '拒绝要说明原因')
+})
 
 test('命令：select 与 checkbox 都写值；多值拒绝并提示，值不动', () => {
   const def = selectDef(['c1', 'c2', 'c3'])

@@ -47,15 +47,16 @@ function findByIdInclDeleted(forest: readonly Block[], id: string): Block | unde
 /**
  * 保证「任务状态」定义块（连选项）在森林顶层、值域里每个选项都在，
  * **写路径全部走 `tx`**。已在 ⇒ 只补缺的选项；全在 ⇒ 一条 op 都不发。幂等。
+ * 返回 `false` 表示定义在回收站（不插第二份，调用方不得继续写值）。
  */
-export function ensureTaskStatusInTx(forest: readonly Block[], tx: Tx): void {
+export function ensureTaskStatusInTx(forest: readonly Block[], tx: Tx): boolean {
   const def = findByIdInclDeleted(forest, TASK_STATUS_PROP_ID)
   if (!def) {
     tx.insert(taskStatusVocabulary(), null, forest.length)
-    return
+    return true
   }
   // 软删的定义块占着 id：不往回收站里的块补选项，也不插第二份
-  if (isDeleted(def)) return
+  if (isDeleted(def)) return false
   /**
    * 值域补齐：`_choices` 里没有的那几条追加到末尾。
    *
@@ -68,7 +69,7 @@ export function ensureTaskStatusInTx(forest: readonly Block[], tx: Tx): void {
   const missing = TASK_STATUS_CHOICE_IDS.filter((id) => !have.has(id))
     .map((id) => wanted.get(id))
     .filter((c): c is NonNullable<typeof c> => c !== undefined)
-  if (missing.length === 0) return
-  tx.patch(def.id, (b) => setChoices(b, [...allChoicesOf(b), ...missing]))
+  if (missing.length > 0) tx.patch(def.id, (b) => setChoices(b, [...allChoicesOf(b), ...missing]))
+  return true
 }
 

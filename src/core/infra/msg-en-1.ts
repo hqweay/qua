@@ -376,6 +376,7 @@ export const EN1 = {
   'ui.props.choice.unavailable': "The current value is not in this property's choices (the value is kept)",
   'ui.props.cycleBlocked': 'Only checkbox or single-value select can cycle',
   'ui.props.cycleNoChoices': 'This property has no choices yet',
+  'ui.props.definitionDeleted': 'The property definition is in the trash — restore it first',
   'ui.props.choice.title': 'Choices',
   'ui.props.choice.empty': 'This property has no choices yet',
   'ui.props.choice.name': 'Choice name',

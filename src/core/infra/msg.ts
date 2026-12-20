@@ -455,6 +455,7 @@ export const MSG = {
   'ui.props.choice.unavailable': '当前值不在这个属性的选项里（值仍保留）',
   'ui.props.cycleBlocked': '只有勾选框或单值选项可以循环',
   'ui.props.cycleNoChoices': '这个属性还没有选项',
+  'ui.props.definitionDeleted': '属性定义在回收站，先在回收站恢复它',
   'ui.props.choice.title': '选项',
   'ui.props.choice.empty': '这个属性还没有选项',
   'ui.props.choice.name': '选项名',

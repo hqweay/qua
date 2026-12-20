@@ -419,10 +419,15 @@ export function propsCommands(
        * 撤销与落盘会把这件事拆成两半。
        */
       if (propId === TASK_STATUS_PROP_ID && def === undefined) {
+        let ensured = false
         d.run((tx) => {
-          ensureTaskStatusInTx(d.kb.roots(), tx)
-          tx.patch(blockId, (blk) => setValue(blk, propId, TASK_STATUS_TODO_ID))
+          ensured = ensureTaskStatusInTx(d.kb.roots(), tx)
+          if (ensured) tx.patch(blockId, (blk) => setValue(blk, propId, TASK_STATUS_TODO_ID))
         })
+        if (!ensured) {
+          d.toast(t('ui.props.definitionDeleted'), 'warn')
+          return false
+        }
         d.repaintBlocks([blockId])
         return true
       }

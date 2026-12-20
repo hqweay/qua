@@ -81,7 +81,9 @@ test('按需物化：幂等 —— 已在（含软删）就一条 op 都不发�
   const store = new BlockStore(ws.blocks)
   const kb = new MemoryKb(store)
 
-  kb.tx((tx) => ensureTaskStatusInTx(store.blocks, tx))
+  let ensured = false
+  kb.tx((tx) => { ensured = ensureTaskStatusInTx(store.blocks, tx) })
+  assert.equal(ensured, true, '新建定义返回成功')
   const countIds = (): number => {
     let n = 0
     walkForest(store.blocks, (b) => {
@@ -90,7 +92,8 @@ test('按需物化：幂等 —— 已在（含软删）就一条 op 都不发�
     return n
   }
   assert.equal(countIds(), 1)
-  kb.tx((tx) => ensureTaskStatusInTx(store.blocks, tx))
+  kb.tx((tx) => { ensured = ensureTaskStatusInTx(store.blocks, tx) })
+  assert.equal(ensured, true, '定义已在也返回可写')
   assert.equal(countIds(), 1, '第二次触发是空操作')
 
   // 软删的定义块还占着确定性 id：再插一份就是两块同 id，宁可不插
@@ -105,10 +108,11 @@ test('按需物化：幂等 —— 已在（含软删）就一条 op 都不发�
   assert.ok(deleted, 'remove 落的是软删')
   let extraOps = -1
   const r = kb.tx((tx) => {
-    ensureTaskStatusInTx(store.blocks, tx)
+    ensured = ensureTaskStatusInTx(store.blocks, tx)
     return true
   })
   extraOps = r.ops.length
+  assert.equal(ensured, false, '软删占着 id：ensure 返回不可写（不静默复活）')
   assert.equal(extraOps, 0, '软删的定义块占着 id ⇒ 不插第二份')
 })
 
