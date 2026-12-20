@@ -59072,6 +59072,204 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
   return `${tabs.length} 张页签逐张核对：页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学、标签/日记/查询/定义/任务 checkbox/自动化/露面/借脸；data-icon、SVG class 与可见前部图标一致，普通块不再落 file`
 })
 
+/* ---------------------------------------------------------------- T559 */
+
+await check('T563 视图切换选中态、行选中反馈、窄栏不横溢与空态同判据；筛选排序和已保存视图不丢', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await page.evaluate(async () => {
+    const q = window.__qua
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const p = q.pages()[0]
+    q.invoke('core.page/open', { pageId: p.id })
+    await wait(150)
+    const before = new Set(q.allBlocks().map((b) => b.id))
+    q.invoke('core.query/create', {
+      name: '体验探针查询',
+      spec: { where: { any: [{ text: '的' }] } },
+      parentId: p.id,
+    })
+    const qid = q.allBlocks().find((b) => b.text === '体验探针查询' && !before.has(b.id))?.id ?? ''
+    const owner = { kind: 'block', blockId: qid }
+    q.invoke('core.view/add', { owner, kind: 'table' })
+    q.invoke('core.view/add', { owner, kind: 'cards' })
+    const views = q.allBlocks().find((b) => b.id === qid)?.props?._views ?? []
+    const tableId = views.find((v) => v.kind === 'table')?.id ?? ''
+    const cardsId = views.find((v) => v.kind === 'cards')?.id ?? ''
+    q.invoke('core.view/set-active', { owner, viewId: tableId })
+    q.invoke('core.view/set-filter', { owner, viewId: tableId, filter: { text: '的' } })
+    q.invoke('core.view/set-sort', { owner, viewId: tableId, sort: [{ by: 'modified', dir: 'desc' }] })
+    q.invoke('core.view/set-active', { owner, viewId: cardsId })
+    q.invoke('core.view/rename', { owner, name: '卡片视图超长名字用于窄栏省略验证' })
+    const beforeEmpty = new Set(q.allBlocks().map((b) => b.id))
+    q.invoke('core.query/create', {
+      name: '空条件探针查询',
+      spec: { where: { any: [] } },
+      parentId: p.id,
+    })
+    const emptyId = q.allBlocks().find((b) => b.text === '空条件探针查询' && !beforeEmpty.has(b.id))?.id ?? ''
+    const ownerEmpty = { kind: 'block', blockId: emptyId }
+    q.invoke('core.view/add', { owner: ownerEmpty, kind: 'table' })
+    return { qid, tableId, cardsId, emptyId }
+  })
+  assert(fx.qid && fx.tableId && fx.cardsId && fx.emptyId, `前置：查询与两张视图应建出来：${JSON.stringify(fx)}`)
+
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), fx.qid)
+  await page.waitForTimeout(450)
+  const qsel = `.queryview[data-view-owner="b:${fx.qid}"]`
+  assert((await page.locator(qsel).count()) === 1, '前置：查询块应有一台 ViewHost')
+
+  // ① 视图切换：当前项持续高亮、带视图图标，且当前态不靠 keyHint 文案兼职
+  await page.locator(`${qsel} .qv-view-current`).first().click()
+  await page.waitForTimeout(220)
+  const menu = await page.evaluate((name) => {
+    const items = [...document.querySelectorAll('.layer-item')]
+    const cur = items.find((e) => e.querySelector('.layer-label')?.textContent === name)
+    return {
+      current: cur?.dataset.selected ?? '',
+      aria: cur?.getAttribute('aria-current') ?? '',
+      defSelected: items.find((e) => e.dataset.id === 'view//default')?.dataset.selected ?? '',
+      icon: Boolean(cur?.querySelector('.layer-ico svg')),
+    }
+  }, '卡片视图超长名字用于窄栏省略验证')
+  assert(
+    menu.current === '1' && menu.aria === 'true' && menu.defSelected === '' && menu.icon,
+    `当前视图行应有持续选中态与图标：${JSON.stringify(menu)}`,
+  )
+  await page.locator(`.layer .layer-item[data-id="view//${fx.tableId}"]`).click()
+  await page.waitForTimeout(450)
+
+  // ② 选中反馈：行 data-selected ＋ 强调底；抬头选择态换内容，但不藏视图切换（切看法仍可达）
+  await page.locator(`${qsel} .queryview-selall`).click()
+  await page.waitForTimeout(250)
+  const selected = await page.evaluate((sel) => {
+    const q = [...document.querySelectorAll(sel)].find((el) => !el.hidden && el.getClientRects().length > 0) ?? document.querySelector(sel)
+    const rows = [...(q?.querySelectorAll('.tv-row') ?? [])]
+    const checked = rows.filter((r) => r.dataset.selected === '1')
+    return {
+      rows: rows.length,
+      checked: checked.length,
+      bg: checked[0] ? getComputedStyle(checked[0]).backgroundColor : '',
+      headSelecting: q?.querySelector('.queryview-head')?.dataset.selecting ?? '',
+      headBg: q?.querySelector('.queryview-head') ? getComputedStyle(q.querySelector('.queryview-head')).backgroundColor : '',
+      viewBtnVisible: q?.querySelector('.qv-view-current') ? getComputedStyle(q.querySelector('.qv-view-current')).display !== 'none' : false,
+    }
+  }, qsel)
+  assert(
+    selected.rows > 0 &&
+      selected.checked === selected.rows &&
+      selected.bg !== '' &&
+      selected.bg !== 'rgba(0, 0, 0, 0)' &&
+      selected.headSelecting === '1' &&
+      selected.viewBtnVisible,
+    `选中行与抬头要有可见反馈且仍能切视图：${JSON.stringify(selected)}`,
+  )
+  await page.locator(`${qsel} .queryview-selclear`).click()
+  await page.waitForTimeout(220)
+
+  // ③ 筛选、排序与命名视图配置在来回切换后原样保留
+  const saved = await page.evaluate((id) => {
+    const b = window.__qua.__editor.store.find(id)
+    const views = b?.props?._views ?? []
+    const table = views.find((v) => v.kind === 'table')
+    const cards = views.find((v) => v.kind === 'cards')
+    return {
+      filter: table?.filter ?? null,
+      sort: table?.sort ?? null,
+      cardsName: cards?.name ?? '',
+    }
+  }, fx.qid)
+  assert(
+    saved.filter && saved.filter.text === '的' &&
+      saved.sort && saved.sort[0]?.by === 'modified' && saved.sort[0]?.dir === 'desc' &&
+      saved.cardsName.includes('超长'),
+    `切视图不应丢筛选/排序/已保存视图名：${JSON.stringify(saved)}`,
+  )
+
+  // ④ 空态同判据：无条件的查询在表格与卡片里都说「还没有条件」；表格给可点的加条件入口
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), fx.emptyId)
+  await page.waitForTimeout(450)
+  const emptySel = `.queryview[data-view-owner="b:${fx.emptyId}"]`
+  const emptyTable = await page.evaluate((sel) => {
+    const q = [...document.querySelectorAll(sel)].find((el) => !el.hidden && el.getClientRects().length > 0) ?? document.querySelector(sel)
+    return {
+      text: q?.querySelector('.tv-empty')?.textContent ?? '',
+      hint: q?.querySelector('.tv-empty-hint')?.textContent ?? '',
+      action: q?.querySelector('.tv-empty-action')?.textContent ?? '',
+    }
+  }, emptySel)
+  assert(
+    emptyTable.text.includes('还没有条件') && emptyTable.hint.includes('加一条条件') && emptyTable.action.includes('加一条条件'),
+    `查询表格空态应与大纲同一句实话，并给加条件入口：${JSON.stringify(emptyTable)}`,
+  )
+  await page.locator(`${emptySel} .tv-empty-action`).first().click()
+  await page.waitForTimeout(250)
+  const treeOpen = await page.evaluate((sel) => {
+    const q = [...document.querySelectorAll(sel)].find((el) => !el.hidden && el.getClientRects().length > 0) ?? document.querySelector(sel)
+    return q?.querySelector('.queryview-tree')?.hidden === false
+  }, emptySel)
+  assert(treeOpen, '表格空态的「加一条条件」应直接展开条件树')
+  await page.evaluate((id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }), fx.emptyId)
+  await page.waitForTimeout(450)
+  const emptyCards = await page.evaluate((sel) => {
+    const q = [...document.querySelectorAll(sel)].find((el) => !el.hidden && el.getClientRects().length > 0) ?? document.querySelector(sel)
+    const note = q?.querySelector('.view-note')
+    return { text: note?.textContent ?? '', visible: Boolean(note && getComputedStyle(note).display !== 'none') }
+  }, emptySel)
+  assert(
+    emptyCards.visible && emptyCards.text.includes('还没有条件') && emptyCards.text.includes('加一条条件'),
+    `卡片空态也应复用同一份判据：${JSON.stringify(emptyCards)}`,
+  )
+
+  // ⑤ 窄面板不横向溢出：180px 槽里长视图名省略、卡片网格不撑出容器、表格切回也不顶宽
+  await page.setViewportSize({ width: 900, height: 800 })
+  await page.waitForTimeout(200)
+  await page.evaluate(({ id, viewId }) =>
+    window.__qua.invoke('core.view/set-active', { owner: { kind: 'block', blockId: id }, viewId }),
+    { id: fx.qid, viewId: fx.cardsId },
+  )
+  await page.evaluate((id) => window.__qua.invoke('core.dock/open-block', { blockId: id, side: 'right' }), fx.qid)
+  await page.waitForTimeout(650)
+  const narrow = async () =>
+    page.evaluate((owner) => {
+      const card = [...document.querySelectorAll('#dock-right .dock-card')].find((c) =>
+        c.querySelector(`.queryview[data-view-owner="${owner}"]`),
+      )
+      const view = card?.querySelector(`.queryview[data-view-owner="${owner}"]`)
+      const head = view?.querySelector('.queryview-head')
+      const label = view?.querySelector('.qv-view-current-label')
+      return {
+        viewSw: view?.scrollWidth ?? -1,
+        viewCw: view?.clientWidth ?? -1,
+        headSw: head?.scrollWidth ?? -1,
+        headCw: head?.clientWidth ?? -1,
+        labelOverflow: label ? label.scrollWidth > label.clientWidth : false,
+        labelEllipsis: label ? getComputedStyle(label).textOverflow : '',
+      }
+    }, `b:${fx.qid}`)
+  const cardsNarrow = await narrow()
+  assert(
+    cardsNarrow.viewSw <= cardsNarrow.viewCw + 1 &&
+      cardsNarrow.headSw <= cardsNarrow.headCw + 1 &&
+      cardsNarrow.labelOverflow &&
+      cardsNarrow.labelEllipsis === 'ellipsis',
+    `窄槽卡片视图不应横向溢出，长视图名应省略：${JSON.stringify(cardsNarrow)}`,
+  )
+  await page.evaluate(({ id, viewId }) =>
+    window.__qua.invoke('core.view/set-active', { owner: { kind: 'block', blockId: id }, viewId }),
+    { id: fx.qid, viewId: fx.tableId },
+  )
+  await page.waitForTimeout(500)
+  const tableNarrow = await narrow()
+  assert(
+    tableNarrow.viewSw <= tableNarrow.viewCw + 1 && tableNarrow.headSw <= tableNarrow.headCw + 1,
+    `窄槽表格视图：表内可横滚，外壳与抬头不许被撑宽：${JSON.stringify(tableNarrow)}`,
+  )
+
+  await ctx.close()
+  return '当前视图选中态/图标；行选中反馈；筛选排序/已保存视图不丢；空条件表格+卡片同句且有入口；180px 槽卡片/表格与抬头不横溢，长名省略'
+})
+
 await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduced-motion 瞬切、不挤布局', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
