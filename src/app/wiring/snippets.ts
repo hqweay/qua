@@ -671,6 +671,11 @@ export function setupSnippets(deps: SnippetsWiringDeps): SnippetsController {
       writeStyle(PREVIEW_STYLE_ID, css)
     },
 
+    refresh(): void {
+      apply()
+      notify()
+    },
+
     subscribe(cb) {
       listeners.add(cb)
       return () => listeners.delete(cb)

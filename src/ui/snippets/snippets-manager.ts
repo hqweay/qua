@@ -38,6 +38,7 @@ import type { SnippetApi, SnippetImportMode, SnippetView } from '../../core/snip
 import { codeHighlightStyle } from '../../view/editor/code-highlight.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { MenuOpts, Row } from '../overlay/layers.ts'
+import { createSnippetsUiState, type SnippetsUiState } from './ui-state.ts'
 
 export interface SnippetsManagerDeps {
   snippets: SnippetApi
@@ -45,6 +46,8 @@ export interface SnippetsManagerDeps {
   gistFetch?: (id: string) => Promise<unknown>
   openMenu?: (opts: MenuOpts) => void
   confirmDiscard?: () => Promise<boolean>
+  /** 与浮窗/编辑弹窗共享的分类与搜索状态 */
+  uiState?: SnippetsUiState
 }
 
 interface EditState {
@@ -157,8 +160,19 @@ export class SnippetsManager {
   private readonly folderInput: HTMLInputElement
   private readonly unsubscribe: () => void
 
-  private activeType: SnippetType = 'css'
-  private query = ''
+  private readonly ui: SnippetsUiState
+  private get activeType(): SnippetType {
+    return this.ui.activeType
+  }
+  private set activeType(value: SnippetType) {
+    this.ui.activeType = value
+  }
+  private get query(): string {
+    return this.ui.query
+  }
+  private set query(value: string) {
+    this.ui.query = value
+  }
   private editing: EditState | null = null
   private cm: EditorView | null = null
   private cmDisposed = false
@@ -182,6 +196,7 @@ export class SnippetsManager {
   constructor(deps: SnippetsManagerDeps) {
     this.deps = deps
     this.api = deps.snippets
+    this.ui = deps.uiState ?? createSnippetsUiState()
     this.root = document.createElement('div')
     this.root.className = 'snippets-manager'
     this.root.dataset.pane = 'list'

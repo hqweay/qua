@@ -21,7 +21,6 @@
 import { blockLabel, hasLiveChildren, openActionOf, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
 import { isEmptyContent } from '../../core/model/runs.ts'
 import { t } from '../../core/infra/msg.ts'
-import { renderIcon } from '../../view/icons.ts'
 import { buildCrumbTrail } from '../../view/crumb.ts'
 
 export interface Chrome {
@@ -112,8 +111,6 @@ export interface ChromeHandlers {
   onCrumb?: (blockId: string, place: OpenAction) => void
   /** 点面包屑分隔符：展开前一块的直接子块（同级选择器，锚在分隔符上） */
   onCrumbSiblings?: (parentId: string, nextId: string, anchor: DOMRect, trigger: HTMLElement) => void
-  /** 底部状态/工具区的代码片段按钮：打开共享管理弹窗 */
-  onOpenSnippets?: () => void
 }
 
 export function createChrome(handlers: ChromeHandlers = {}): Chrome {
@@ -135,17 +132,6 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
   const centerFilterEl = must<HTMLButtonElement>('center-filter')
   const centerSurfaceEl = must('center-surface')
   const dockRightStackEl = must('dock-right-stack')
-  const statusToolsEl = must('status-tools')
-  const snippetsLauncher = document.createElement('button')
-  snippetsLauncher.type = 'button'
-  snippetsLauncher.id = 'snippets-launcher'
-  snippetsLauncher.className = 'status-tool-btn'
-  snippetsLauncher.dataset.snippetsLauncher = ''
-  snippetsLauncher.dataset.tip = t('ui.snippets.open')
-  snippetsLauncher.setAttribute('aria-label', t('ui.snippets.open'))
-  renderIcon(snippetsLauncher, 'lucide:braces', 'braces', 'sm')
-  snippetsLauncher.addEventListener('click', () => handlers.onOpenSnippets?.())
-  statusToolsEl.append(snippetsLauncher)
 
   function showNotice(text: string | null): void {
     noticeEl.textContent = text ?? ''

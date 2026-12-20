@@ -158,6 +158,9 @@ import { setupThemes, type ThemeAppearance, type ThemesController } from './app/
 import { setupSnippets } from './app/wiring/snippets.ts'
 import { SnippetsManager } from './ui/snippets/snippets-manager.ts'
 import { SnippetsDialog } from './ui/snippets/snippets-dialog.ts'
+import { SnippetsPopover } from './ui/snippets/snippets-popover.ts'
+import { SnippetsEditDialog } from './ui/snippets/snippets-edit-dialog.ts'
+import { createSnippetsUiState } from './ui/snippets/ui-state.ts'
 import { createBrowserThemePluginHost, createDesktopThemePluginHost, THEME_PLUGIN_STORAGE_KEY } from './app/wiring/theme-plugin-host.ts'
 import { darkQuery, resolveActiveTheme } from './core/infra/theme.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
@@ -1693,7 +1696,7 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
 
 /** 主题装配在 `runTx` 之后创建；之前（极少数早到的系统外观事件）用默认主题兜底 */
 let themesController: ThemesController | null = null
-/** 共享代码片段管理弹窗（底部按钮与设置入口都走它） */
+/** 共享代码片段管理弹窗（设置入口的高级管理走它；标准命令 `core.snippets/open` 开小浮窗） */
 let openSnippetsDialog: (() => void) | null = null
 const fallbackThemeAppearance = (): ThemeAppearance => {
   const r = resolveActiveTheme(
@@ -1729,7 +1732,6 @@ const { chrome, editorEl, applyChrome, paintSync, resolvedTheme, dockMinWidth, d
   openCrumbSiblings: (parentId, nextId, anchor, trigger) => crumbMenu.open(parentId, nextId, anchor, trigger),
   // 顶栏同步指示器：状态与参数都由装配层给（面不认识存储／引擎）
   syncChrome: () => syncChromeFacts(),
-  openSnippets: () => openSnippetsDialog?.(),
   onSyncNow: () => {
     void runSyncTracked().then((r) => {
       if (!r.ok && r.reason !== 'busy') app.toast(t('ui.sync.failed', { reason: r.reason }), 'warn')
@@ -4684,34 +4686,88 @@ const snippetsController = setupSnippets({
   locale: () => document.documentElement.lang,
 })
 const snippetsApi = snippetsController.api
+const snippetsUiState = createSnippetsUiState()
+const confirmSnippetsDiscard = (): Promise<boolean> =>
+  new Promise<boolean>((resolve) => {
+    layers.confirm({
+      title: t('ui.snippets.unsavedTitle'),
+      body: t('ui.snippets.unsavedBody'),
+      confirmLabel: t('ui.snippets.discardChanges'),
+      cancelLabel: t('ui.snippets.keepEditing'),
+      danger: true,
+      onConfirm: () => resolve(true),
+      onCancel: () => resolve(false),
+    })
+  })
 
 /**
- * 共享代码片段管理器与独立弹窗：设置入口、底部常驻按钮共用唯一实例，
- * 避免两份 UI 状态；Gist 读取仍只走桌面壳固定 API 通道。
+ * 高级管理器（分组/导入导出/备份/Gist/文件夹）：设置入口与浮窗「设置」按钮共用。
+ * 小浮窗与大编辑弹窗共用同一 `SnippetApi` 与 `snippetsUiState`（分类/搜索）。
  */
 const snippetsManager = new SnippetsManager({
   snippets: snippetsApi,
+  uiState: snippetsUiState,
   toast: (text, kind) => app.toast(text, kind),
   ...(LIBRARY_BRIDGE?.gistFetch ? { gistFetch: (id: string) => LIBRARY_BRIDGE.gistFetch!(id) } : {}),
   openMenu: (o) => layers.openMenu(o),
-  confirmDiscard: () =>
-    new Promise<boolean>((resolve) => {
-      layers.confirm({
-        title: t('ui.snippets.unsavedTitle'),
-        body: t('ui.snippets.unsavedBody'),
-        confirmLabel: t('ui.snippets.discardChanges'),
-        cancelLabel: t('ui.snippets.keepEditing'),
-        danger: true,
-        onConfirm: () => resolve(true),
-        onCancel: () => resolve(false),
-      })
-    }),
+  confirmDiscard: confirmSnippetsDiscard,
 })
 const snippetsDialog = new SnippetsDialog({
   manager: snippetsManager,
   registerEscape: (close) => layers.captureEscape(close),
 })
 openSnippetsDialog = () => snippetsDialog.open()
+const snippetsEditDialog = new SnippetsEditDialog({
+  snippets: snippetsApi,
+  toast: (text, kind) => app.toast(text, kind),
+  confirmDiscard: confirmSnippetsDiscard,
+  registerEscape: (close) => layers.captureEscape(close),
+})
+
+let snippetsPopoverLive: SnippetsPopover | null = null
+
+/**
+ * 代码片段小浮窗：顶栏命令按钮触发时贴近按钮；命令面板/快捷键等非按钮入口
+ * 附着当前活动块或视口上部居中锚点。
+ */
+function openSnippetsPopover(trigger?: HTMLElement | null): boolean {
+  const el = trigger instanceof HTMLElement && trigger.isConnected ? trigger : null
+  const fallbackAnchor = (): DOMRect => {
+    const active = activeBlock()
+    const row = active ? mainEd.blockEl(active.id) : null
+    if (row && row.isConnected) {
+      const r = row.getBoundingClientRect()
+      if (r.width > 0 || r.height > 0) return r
+    }
+    const w = window.innerWidth
+    const h = window.innerHeight
+    return new DOMRect(w / 2, Math.max(48, h * 0.18), 0, 0)
+  }
+  const anchor = el ? (): DOMRect | null => (el.isConnected ? el.getBoundingClientRect() : null) : fallbackAnchor
+  layers.openPopover(
+    (host) => {
+      const pop = new SnippetsPopover({
+        snippets: snippetsApi,
+        uiState: snippetsUiState,
+        toast: (text, kind) => app.toast(text, kind),
+        closePopover: () => layers.closePopover(),
+        openAdvanced: () => snippetsDialog.open(),
+        openEdit: (snippet, type, onClosed) => snippetsEditDialog.open(snippet, { type, onClosed }),
+      })
+      snippetsPopoverLive = pop
+      pop.mount(host)
+    },
+    anchor,
+    () => {
+      snippetsPopoverLive?.dispose()
+      snippetsPopoverLive = null
+    },
+    el ? { el } : undefined,
+    'below',
+    { width: 360, align: el ? 'left' : 'center' },
+  )
+  return true
+}
 
 /**
  * 未创建日期在 hover 预览里被点击写作：一天一块的物化必须和可写首子块同一笔事务
@@ -5600,6 +5656,9 @@ const app: App = {
 
   /** 冲突浮层：内容与落点都归 `app/wiring/conflicts.ts`，这里只是门面转发（命令 handler 不碰 DOM） */
   openConflictPopover: (blockId, trigger) => conflicts.open(blockId, trigger),
+
+  /** 代码片段命令：按钮触发贴近按钮，非按钮入口附着活动块/视口上部 */
+  openSnippets: (trigger) => openSnippetsPopover(trigger),
 
   /**
    * **一步撤销**（命令分组 API 的历史语义）：组内所有写入共用一个撤销条目。
@@ -7580,8 +7639,9 @@ document.addEventListener('mousedown', (e) => {
   if ((target as HTMLElement).closest?.('.atom')) return
   // 按在触发元素上不算「点到外面」：同触发器再点一次＝toggle，判据在 `openPopover`
   if (layers.popoverTriggerContains(target)) return
-  // 从浮层里打开的引用选择器（`.layer`）不算「点到外面」：选完还要回浮层继续改
-  if ((target as HTMLElement).closest?.('.layer')) return
+  // 从浮层里打开的引用选择器（`.layer`）、片段大编辑弹窗与确认框不算「点到外面」：
+  // 它们压在浮窗之上，操作完还要回浮窗继续用
+  if ((target as HTMLElement).closest?.('.layer, .snippets-edit-backdrop, .confirm-backdrop')) return
   layers.closePopover()
 })
 

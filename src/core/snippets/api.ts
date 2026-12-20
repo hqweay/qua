@@ -78,5 +78,7 @@ export interface SnippetApi {
   restoreBackup(index: number): boolean
   /** 编辑器实时预览 CSS（null 清除） */
   previewCss(css: string | null): void
+  /** 重新应用当前启用片段并刷新快照（浮窗刷新按钮） */
+  refresh(): void
   subscribe(cb: () => void): () => void
 }

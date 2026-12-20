@@ -1,33 +1,4 @@
-/* 代码片段：底部常驻入口、独立管理弹窗与两栏共享管理器。只引 --ui-* 语义 token。 */
-
-/* ---------------------------------------------------------- 底部状态/工具区 */
-.status-tools {
-  position: fixed;
-  left: var(--ui-gap-4);
-  bottom: var(--ui-gap-4);
-  z-index: var(--ui-z-chrome);
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-}
-.status-tool-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--ui-topbar-btn);
-  height: var(--ui-topbar-btn);
-  padding: 0;
-  border: var(--ui-sep) solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-surface-raised);
-  color: var(--ui-text-secondary);
-  box-shadow: var(--ui-shadow-pop);
-  cursor: pointer;
-}
-.status-tool-btn:hover {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
-}
+/* 代码片段：标准命令顶栏小浮窗、大编辑弹窗与高级管理器。只引 --ui-* 语义 token。 */
 
 /* ---------------------------------------------------------- 弹窗外壳 */
 .snippets-backdrop {
@@ -582,5 +553,274 @@
   .snippets-dialog {
     width: 96vw;
     height: 86vh;
+  }
+}
+
+/* ---------------------------------------------------------- 顶栏命令小浮窗（图1） */
+.popover:has(> .snippets-popover) {
+  padding: var(--ui-gap-3);
+}
+.snippets-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.snippets-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.snippets-pop-tabs {
+  gap: 0;
+  padding: var(--ui-gap-1);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+}
+.snippets-pop-tab {
+  border: 0;
+  border-radius: var(--ui-radius-pill);
+  background: transparent;
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-2);
+  gap: var(--ui-gap-1);
+}
+.snippets-pop-tab.snippets-tab--on {
+  background: var(--ui-surface-raised);
+  color: var(--ui-accent);
+  box-shadow: var(--ui-shadow-pop);
+}
+.snippets-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-1);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent);
+  color: var(--ui-surface);
+  font-size: var(--ui-fs-2xs);
+  line-height: 1;
+}
+.snippets-pop-tab:not(.snippets-tab--on) .snippets-count {
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-tertiary);
+}
+.snippets-pop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  flex: 0 0 auto;
+}
+.snippets-pop-actions .snippets-icon-btn {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ui-text-tertiary);
+}
+.snippets-pop-actions .snippets-icon-btn:hover,
+.snippets-icon-btn--on {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.snippets-pop-master {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: var(--ui-gap-2);
+}
+.snippets-switch {
+  appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 18px;
+  margin: 0;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-border);
+  cursor: pointer;
+  transition: background var(--ui-dur-1) var(--ui-ease-out);
+}
+.snippets-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-pop);
+  transition: transform var(--ui-dur-1) var(--ui-ease-out);
+}
+.snippets-switch:checked {
+  background: var(--ui-accent);
+}
+.snippets-switch:checked::after {
+  transform: translateX(16px);
+}
+.snippets-switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.snippets-pop-searchrow {
+  display: flex;
+}
+.snippets-pop-searchrow[hidden] {
+  display: none;
+}
+.snippets-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  max-height: min(52vh, 360px);
+  overflow: auto;
+  padding-inline-end: var(--ui-gap-1);
+}
+.snippets-pop-group {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-1) var(--ui-gap-1);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+.snippets-pop-group:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-secondary);
+}
+.snippets-pop-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  min-width: 0;
+}
+.snippets-pop-row:hover {
+  background: var(--ui-bg-hover);
+}
+.snippets-pop-row--grouped {
+  padding-inline-start: var(--ui-gap-4);
+}
+.snippets-pop-row[data-bad='1'] .snippets-item-title {
+  color: var(--ui-danger);
+}
+.snippets-pop-row .snippets-item-title {
+  flex: 1 1 auto;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-normal);
+}
+.snippets-pop-row-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 0 0 auto;
+}
+.snippets-row-switch {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ---------------------------------------------------------- 大编辑弹窗（图2） */
+.snippets-edit-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-dialog);
+  display: grid;
+  place-items: center;
+  background: var(--ui-scrim);
+  animation: overlay-in var(--ui-dur-1) var(--ui-ease-out);
+}
+.snippets-edit-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, 92vw);
+  height: 80vh;
+  min-height: 0;
+  padding: var(--ui-gap-4) var(--ui-gap-5);
+  box-sizing: border-box;
+  background: var(--ui-surface-raised);
+  border-radius: var(--ui-radius-float);
+  box-shadow: var(--ui-shadow-float);
+  outline: none;
+}
+.snippets-edit-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.snippets-edit-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--ui-fs-md);
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  box-sizing: border-box;
+}
+.snippets-edit-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.snippets-edit-issues {
+  margin-top: var(--ui-gap-2);
+  max-height: 22%;
+  overflow: auto;
+}
+.snippets-edit-issues:empty {
+  display: none;
+}
+.snippets-edit-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  margin-top: var(--ui-gap-3);
+}
+.snippets-edit-cm {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  overflow: hidden;
+}
+.snippets-edit-cm .cm-editor {
+  height: 100%;
+}
+.snippets-edit-cm .cm-editor.cm-focused {
+  outline: none;
+}
+.snippets-edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-gap-2);
+  flex: 0 0 auto;
+  margin-top: var(--ui-gap-3);
+}
+.snippets-edit-footer .snippets-dirty {
+  margin-inline-end: auto;
+}
+.snippets-edit-footer .ui-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ui-accent);
+  height: var(--ui-btn-h);
+}
+.snippets-edit-footer .snippets-save {
+  color: var(--ui-accent);
+  background: transparent;
+}
+@media (max-width: 760px) {
+  .snippets-edit-dialog {
+    width: 96vw;
+    height: 86vh;
+    padding: var(--ui-gap-3);
   }
 }
