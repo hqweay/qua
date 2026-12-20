@@ -1353,7 +1353,8 @@ button.queryview-chip:hover {
   color: var(--ui-text-tertiary);
 }
 .vc-day-festival {
-  color: var(--ui-text-secondary);
+  color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
 }
 .vc-grid[data-lunar-line='1'] .vc-day-lunar,
 .vc-grid[data-festival-line='1'] .vc-day-festival {

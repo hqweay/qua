@@ -7,8 +7,9 @@
  *   · 容器查询里显隐会反过来改高度，临界宽度上容易来回抖；这里先量无第二行的
  *     基础高度、再做带滞回的一锤裁决，内容显隐不改被测尺寸。
  *
- * 优先级固定：公历日期（7 列不动）→ 周号列（用户明确关闭则永不出）→ 农历/节日。
- * 节日字串放不下先降为农历；农历仍放不下整版隐藏，不截断不省略不重叠。
+ * 优先级固定：公历日期（7 列不动）→ 周号列（用户明确关闭则永不出）→ 第二行。
+ * 第二行农历与节日共用一行：有节日的格由节日顶掉农历，其余格照常显示农历；
+ * 各自按实际字串裁决，都放不下才隐藏，不截断不省略不重叠。
  */
 export type CalendarFitState = {
   weekNumbers: boolean
@@ -68,23 +69,19 @@ export function decideSecondLines(input: SecondLinesFitInput): { lunar: boolean;
   const gap = input.baseHasChildren ? input.gapY : 0
   const prevLunar = input.prev?.lunar ?? null
   const prevFestival = input.prev?.festival ?? null
-  const lunarAllowed = input.lunarAllowed && input.hasLunar
-  const lunar =
-    lunarAllowed &&
+  const lunarFits =
+    input.lunarAllowed &&
+    input.hasLunar &&
     fits(input.contentWidth, input.lunarWidth, prevLunar, hysteresis) &&
     fits(input.freeHeight, gap + input.lunarLineHeight, prevLunar, hysteresis)
-  // 「节日长放不下先降为农历，农历仍不够整版隐藏」：农历偏好开着但农历都放不下时，
-  // 节日跟着整版隐藏；农历偏好关闭时节日可独自成第二行。
-  const blockedByLunar = input.lunarAllowed && input.hasLunar && !lunar
-  const festivalAllowed = input.festivalsAllowed && input.hasFestival
-  const festivalHeight =
-    gap + input.festivalLineHeight + (lunar ? gap + input.lunarLineHeight : 0)
-  const festival =
-    festivalAllowed &&
-    !blockedByLunar &&
+  const festivalFits =
+    input.festivalsAllowed &&
+    input.hasFestival &&
     fits(input.contentWidth, input.festivalWidth, prevFestival, hysteresis) &&
-    fits(input.freeHeight, festivalHeight, prevFestival, hysteresis)
-  return { lunar, festival }
+    fits(input.freeHeight, gap + input.festivalLineHeight, prevFestival, hysteresis)
+  // 农历与节日共用**同一行**第二行：有节日的那格显示节日，其余格显示农历。
+  // 整版各自裁决宽度/高度即可，不再要求两行同时放得下（那会把窄格里的节日整月藏掉）。
+  return { lunar: lunarFits, festival: festivalFits }
 }
 
 import { t } from '../../core/infra/msg.ts'

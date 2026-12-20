@@ -1159,13 +1159,12 @@ button.ghost.wide {
   color: var(--ui-text-tertiary);
 }
 .cal-festival {
-  color: var(--ui-text-secondary);
+  color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
 }
-.cal-grid[data-lunar-line='1'] .cal-lunar {
-  display: block;
-  min-height: 1.05em;
-}
-.cal-grid[data-festival-line='1'] .cal-festival {
+/* 农历与节日共用同一行：有字的那位出面，空的那位不占高（节日格只写节日） */
+.cal-grid[data-lunar-line='1'] .cal-lunar:not(:empty),
+.cal-grid[data-festival-line='1'] .cal-festival:not(:empty) {
   display: block;
   min-height: 1.05em;
 }
@@ -1211,19 +1210,33 @@ button.ghost.wide {
 .cal-cell[data-out='1'] {
   color: var(--ui-text-tertiary);
 }
-.cal-cell[data-out='1'] .cal-festival {
-  color: var(--ui-text-tertiary);
-}
 /* 周号列 / 实测探针 */
+/*
+ * 周号与日格同构：整行拉伸、同一套底部点带留白，并补一行与第二行同高的占位。
+ * 日数字因第二行而偏上，周号没有这行就会低半个行高；占位让两者同轴。
+ */
 .cal-weeknum {
+  align-self: stretch;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  padding: 0 0 calc(var(--ui-gap-2) + var(--ui-gap-1));
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  line-height: 1.05;
 }
+.cal-weeknum::after {
+  content: '';
+  display: block;
+  flex: 0 0 auto;
+  height: 0;
+  font-size: min(var(--ui-fs-2xs), 4cqw);
+  line-height: 1.05;
+}
+.cal-grid[data-lunar-line='1'] .cal-weeknum::after,
+.cal-grid[data-festival-line='1'] .cal-weeknum::after { height: 1.05em; }
 .cal-weeknum-head {
   line-height: 1.6;
 }

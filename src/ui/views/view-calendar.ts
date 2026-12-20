@@ -17,6 +17,7 @@ import {
   constrainBelowFields,
   dayKeyOf,
   dayStartMs,
+  festivalShortOf,
   displayDeriveOf,
   liveRollupFace,
   displayRowPropIds,
@@ -287,16 +288,18 @@ export class ViewCalendar {
         box.appendChild(num)
         if (zh) {
           const dayLabel = calendarDayLabel(day, 'zh')
-          if (display.lunar && dayLabel.lunar !== '') {
+          const festText = display.festivals ? festivalShortOf(dayLabel.festival) : ''
+          // 第二行同一格只出一位：有节日那天由节日顶掉农历，其余日子照常显示农历
+          if (display.lunar && dayLabel.lunar !== '' && festText === '') {
             const lunar = document.createElement('span')
             lunar.className = 'vc-day-lunar'
             lunar.textContent = dayLabel.lunar
             box.appendChild(lunar)
           }
-          if (display.festivals && dayLabel.festival !== '') {
+          if (festText !== '') {
             const festival = document.createElement('span')
             festival.className = 'vc-day-festival'
-            festival.textContent = dayLabel.festival
+            festival.textContent = festText
             box.appendChild(festival)
           }
         }

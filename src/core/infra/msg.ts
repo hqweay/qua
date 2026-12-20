@@ -1707,6 +1707,14 @@ export const MSG = {
   'ui.cal.festival.newYearDay': '元旦',
   'ui.cal.festival.laborDay': '劳动节',
   'ui.cal.festival.nationalDay': '国庆节',
+  'ui.cal.festival.short.lantern': '元宵',
+  'ui.cal.festival.short.qingming': '清明',
+  'ui.cal.festival.short.dragonBoat': '端午',
+  'ui.cal.festival.short.midAutumn': '中秋',
+  'ui.cal.festival.short.doubleNinth': '重阳',
+  'ui.cal.festival.short.laba': '腊八',
+  'ui.cal.festival.short.laborDay': '劳动',
+  'ui.cal.festival.short.nationalDay': '国庆',
   'cmd.block.restore': '恢复（从回收站回到原位）',
   'ui.toast.blockRestored': '已恢复',
   'cmd.trash.purge': '永久清除回收站条目（不可恢复）',
@@ -3041,7 +3049,7 @@ export const MSG = {
   'update.failedDetail': '连不上发布源，或者发布源返回了读不懂的内容。稍后再试一次。',
 
   /* ------------------------------------------------------ 档位轴（常规／宽屏，两档循环） */
-  'cmd.view.axisUp': '进一档（宽屏 / 常规，循环）',
+  'cmd.view.axisUp': '宽屏 / 常规切换',
   'cmd.view.axisDown': '退一档',
   'cmd.view.axisTo': '直选档位',
   'menu.kw.wide': '宽屏',

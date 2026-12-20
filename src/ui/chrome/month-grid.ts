@@ -19,6 +19,7 @@
 import {
   calendarDayLabel,
   effectiveWeekStart,
+  festivalShortOf,
   getCalendarDisplayPrefs,
   isoWeekNumberForWeek,
   todayISO,
@@ -288,12 +289,17 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
           const cell = cellFor(date)
           if (zh) {
             const dayLabel = calendarDayLabel(date, 'zh')
+            const festFull = display.festivals ? dayLabel.festival : ''
+            const festText = festivalShortOf(festFull)
             const lunarEl = cell.querySelector<HTMLElement>('.cal-lunar')
-            const lunarText = display.lunar ? dayLabel.lunar : ''
+            // 第二行只留一位：节日优先，农历让位（整版由 CalendarFitter 一锤定）
+            const lunarText = display.lunar && festText === '' ? dayLabel.lunar : ''
             if (lunarEl && lunarEl.textContent !== lunarText) lunarEl.textContent = lunarText
             const festEl = cell.querySelector<HTMLElement>('.cal-festival')
-            const festText = display.festivals ? dayLabel.festival : ''
             if (festEl && festEl.textContent !== festText) festEl.textContent = festText
+            const baseLabel = opts.dayLabel(date)
+            const ariaLabel = festFull === '' ? baseLabel : `${baseLabel} · ${festFull}`
+            if (cell.getAttribute('aria-label') !== ariaLabel) cell.setAttribute('aria-label', ariaLabel)
           }
           setFlag(cell, 'today', date === today)
           setFlag(cell, 'out', out)

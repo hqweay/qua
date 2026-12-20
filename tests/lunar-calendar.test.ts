@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { calendarDayLabel, lunarDateOf } from '../src/core/infra/lunar-calendar.ts'
+import { calendarDayLabel, festivalShortOf, lunarDateOf } from '../src/core/infra/lunar-calendar.ts'
 
 test('春节与除夕：正月初一与农历年末最后一天', () => {
   for (const date of ['2024-02-10', '2025-01-29', '2026-02-17']) {
@@ -107,4 +107,18 @@ test('英文只公历：日格农历字与节日都为空', () => {
   assert.deepEqual(calendarDayLabel('2025-07-25', 'en'), { lunar: '', festival: '' })
   assert.deepEqual(calendarDayLabel('not-a-date', 'zh'), { lunar: '', festival: '' })
   assert.equal(lunarDateOf('2026-02-31'), null)
+})
+
+test('festivalShortOf：三字节日缩成两字给窄格，全名与两字名原样通过', () => {
+  assert.equal(festivalShortOf('元宵节'), '元宵')
+  assert.equal(festivalShortOf('清明节'), '清明')
+  assert.equal(festivalShortOf('端午节'), '端午')
+  assert.equal(festivalShortOf('中秋节'), '中秋')
+  assert.equal(festivalShortOf('重阳节'), '重阳')
+  assert.equal(festivalShortOf('腊八节'), '腊八')
+  assert.equal(festivalShortOf('劳动节'), '劳动')
+  assert.equal(festivalShortOf('国庆节'), '国庆')
+  assert.equal(festivalShortOf('春节'), '春节')
+  assert.equal(festivalShortOf('元旦'), '元旦')
+  assert.equal(festivalShortOf(''), '')
 })

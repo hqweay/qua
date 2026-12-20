@@ -180,3 +180,22 @@ export function calendarDayLabel(date: string, locale: 'zh' | 'en'): CalendarDay
     festival: info.festival,
   }
 }
+
+/**
+ * 日格里的短节日名：三字节缩成两字，窄格也能整串显示；全名仍留给读屏名。
+ * 映射只按节日全名查表，不改 `calendarDayLabel` 的返回形状（其它消费者拿到的仍是全名）。
+ */
+const SHORT_FESTIVAL_BY_FULL: Record<string, string> = {
+  [MSG['ui.cal.festival.lantern']]: MSG['ui.cal.festival.short.lantern'],
+  [MSG['ui.cal.festival.qingming']]: MSG['ui.cal.festival.short.qingming'],
+  [MSG['ui.cal.festival.dragonBoat']]: MSG['ui.cal.festival.short.dragonBoat'],
+  [MSG['ui.cal.festival.midAutumn']]: MSG['ui.cal.festival.short.midAutumn'],
+  [MSG['ui.cal.festival.doubleNinth']]: MSG['ui.cal.festival.short.doubleNinth'],
+  [MSG['ui.cal.festival.laba']]: MSG['ui.cal.festival.short.laba'],
+  [MSG['ui.cal.festival.laborDay']]: MSG['ui.cal.festival.short.laborDay'],
+  [MSG['ui.cal.festival.nationalDay']]: MSG['ui.cal.festival.short.nationalDay'],
+}
+
+export function festivalShortOf(festival: string): string {
+  return SHORT_FESTIVAL_BY_FULL[festival] ?? festival
+}
