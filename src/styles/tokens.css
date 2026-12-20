@@ -432,7 +432,7 @@ body[data-theme-preset='forest-dark'] {
   --ui-fs-lg: 16.5px;
   --ui-fs-xl: 19px;
   --ui-fs-2xl: 24px;
-  /* 顶栏 chrome 字号（页签标题）：与 `--ui-icon-topbar` 同属窗口 chrome 档，不随正文密度变。
+  /* 顶栏 chrome 字号（页签标题）：属窗口 chrome 档，不随正文密度变。
      不搭 `--ui-fs-md`——紧凑密度只改 md，搭它会单缩页签标题而图标/命中区不动。 */
   --ui-fs-topbar: 14.5px;
   /* 行高 */
@@ -575,12 +575,12 @@ body[data-theme-preset='forest-dark'] {
   --ui-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
   /* 图标尺寸（view/icons.ts 的内联 SVG 只认这三档；颜色一律 currentColor）。
      与字阶同拍长大：24 网格 2px 描边缩到 12px 只剩 1px（发丝线），
-     14/16/20 下描边 1.17/1.33/1.67px，配 11/12/13/14.5/16.5 的字阶不再偏细 */
+     14/16/20 下描边 1.17/1.33/1.67px，配 11/12/13/14.5/16.5 的字阶不再偏细。
+     ⚠️ 三档是**唯一尺寸源**：工具栏、侧栏、菜单里同一层级的图标都是 md（16px）；
+        容器不得整面覆盖 `.ico` 档位，扩大要放大的是 **命中区**（--ui-topbar-btn 等），不是图标。 */
   --ui-icon-sm: 14px;
   --ui-icon-md: 16px;
   --ui-icon-lg: 20px;
-  /* 顶栏按钮图标档：入口条、页签与左右槽抬头按钮统一放大一档，命中区是 --ui-topbar-btn */
-  --ui-icon-topbar: 20px;
   /* 块链接悬浮预览浮面的宽（380 在 360–420 的可读带里，够一行正文加缩进；窄视口由浮面求解钳位） */
   --ui-peek-w: 380px;
   /*

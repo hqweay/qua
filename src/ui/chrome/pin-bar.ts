@@ -215,7 +215,7 @@ function paintButton(el: HTMLButtonElement, item: PinBarItem): void {
   const iconEl = el.querySelector<HTMLElement>(':scope > .pin-btn-icon')
   if (iconEl && el.dataset.icon !== icon) {
     el.dataset.icon = icon
-    // 顶栏图标由容器规则统一定档（--ui-icon-topbar），调用点不传局部档位（传了也会被覆盖）
+    // 入口条图标跟三档 token 走（同层级 md）；尺寸不靠容器整面覆盖，命中区由 .topbar-btn 给
     renderIcon(iconEl, icon, 'circle-help')
   }
 }

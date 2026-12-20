@@ -1,6 +1,6 @@
 /**
  * 窗口 chrome：顶栏在页面缩放下反向补偿回固定 DIP，控件条高度不随缩放变化；
- * 图标档位统一走 --ui-icon-topbar；载荷还带主题档位供原生菜单跟随。
+ * 图标尺寸只走三档 token（同层级都是 md）；载荷还带主题档位供原生菜单跟随。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -312,11 +312,12 @@ test('两行顶栏：第一行左开关＋左区工具/页签/上行右端组；
   assert.match(chrome, /const rightPinsEl = must\('topbar-right-pins'\)/, 'Chrome 构造时自持第一行右端常用命令容器')
 })
 
-test('顶栏图标统一用 --ui-icon-topbar（20px），按钮命中区走放大的 --ui-topbar-btn', () => {
+test('顶栏图标不另开一档：三档 token 是唯一尺寸源，命中区仍走放大的 --ui-topbar-btn', () => {
   const tokens = read('../src/styles/tokens.css')
   const shell = read('../src/styles/shell.css')
   const center = read('../src/styles/center.css')
-  assert.match(tokens, /--ui-icon-topbar:\s*20px;/, '应声明更大的顶栏统一图标档 token')
+  assert.match(tokens, /--ui-icon-md:\s*16px;/, '同层级图标走 md 档（16px）')
+  assert.doesNotMatch(tokens, /--ui-icon-topbar/, '不再有覆盖三档的容器图标档 token（第二真相）')
   assert.match(tokens, /--ui-topbar-btn:\s*32px;/, '顶栏/第二行工具按钮命中区应放大到 32px')
   assert.match(tokens, /--ui-tab-h:\s*34px;/, '页签高度应放大到 34px')
   assert.match(tokens, /--ui-fs-topbar:\s*14\.5px;/, '顶栏 chrome 字号应有独立 token（不搭正文档 --ui-fs-md）')
@@ -327,15 +328,15 @@ test('顶栏图标统一用 --ui-icon-topbar（20px），按钮命中区走放�
     /\.center-tab\s*\{[^}]*font-size:\s*var\(--ui-fs-topbar\);/,
     '页签标题字号走顶栏 chrome 字号 token，不搭 --ui-fs-md',
   )
-  assert.match(
+  assert.doesNotMatch(
     shell,
-    /#topbar \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-topbar\);[^}]*block-size:\s*var\(--ui-icon-topbar\);/,
-    '顶栏所有图标统一放大到顶栏档（覆盖调用点的局部 data-size）',
+    /#topbar \.ico\s*\{/,
+    '工具栏不得整面覆盖 `.ico` 档位：否则同层级图标在顶栏 20px、在侧栏与菜单 16px',
   )
   assert.match(
     shell,
-    /#center-head \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-topbar\);[^}]*block-size:\s*var\(--ui-icon-topbar\);/,
-    '第二行编辑器抬头工具图标同样放大到顶栏档',
+    /#center-head \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-lg\);[^}]*block-size:\s*var\(--ui-icon-lg\);/,
+    '第二行编辑器抬头（本轮明确排除）仍钉在 20px 抬头档',
   )
   assert.match(
     shell,
