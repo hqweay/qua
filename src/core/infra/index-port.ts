@@ -233,6 +233,63 @@ function emptyIndex(): Index {
   }
 }
 
+/**
+ * **派生索引的浅分叉**（草稿分叉用）：把 `blocks`/`all`/列表里对块的引用
+ * 换成 `blocksById` 指向的那份拷贝，其余表按不可变值浅拷（关系边对象只读、共享；
+ * 数组复制，增量修补只替换数组/表项）。`fields` 是只读派生缓存，共享它；
+ * 草稿改了 schema 时增量修补会把指针置空。
+ */
+export function cloneIndex(index: Index, blocksById: ReadonlyMap<string, Block>): Index {
+  const blocks = new Map<string, Block>()
+  for (const [id, b] of index.blocks) {
+    const next = blocksById.get(b.id)
+    if (next) blocks.set(id, next)
+  }
+  const all = new Map<string, Block>()
+  for (const [id, b] of index.all) {
+    const next = blocksById.get(b.id)
+    if (next) all.set(id, next)
+  }
+  const listsOf = (list: Block[] | null): Block[] | null =>
+    list === null ? null : list.map((b) => blocksById.get(b.id) ?? b)
+  const relations = new Map<string, RelationEdge[]>()
+  for (const [id, edges] of index.relations) relations.set(id, edges.slice())
+  const outgoing = new Map<string, RelationEdge[]>()
+  for (const [id, edges] of index.outgoing) outgoing.set(id, edges.slice())
+  const annos = new Map<string, { hostId: string; anno: Anno }>()
+  for (const [id, rec] of index.annos) {
+    const host = all.get(rec.hostId) ?? blocks.get(rec.hostId)
+    annos.set(id, { hostId: rec.hostId, anno: host?.annos?.find((a) => a.id === id) ?? rec.anno })
+  }
+  return {
+    blocks,
+    relations,
+    outgoing,
+    relationsResetRevision: index.relationsResetRevision,
+    propKinds: new Map(index.propKinds),
+    tagClassIds: new Set(index.tagClassIds),
+    tags: new Map(index.tags),
+    aliases: new Map(index.aliases),
+    journals: new Map(index.journals),
+    rootOf: new Map(index.rootOf),
+    parentOf: new Map(index.parentOf),
+    order: new Map(index.order),
+    all,
+    parentOfAll: new Map(index.parentOfAll),
+    annos,
+    lists: {
+      pages: listsOf(index.lists.pages),
+      tags: listsOf(index.lists.tags),
+      propDefs: listsOf(index.lists.propDefs),
+      trash: listsOf(index.lists.trash),
+      journals: listsOf(index.lists.journals),
+      automations: listsOf(index.lists.automations),
+    },
+    fields: index.fields,
+    cacheProbe: { ...index.cacheProbe },
+  }
+}
+
 /* ------------------------------------------------------------ 构建 */
 
 /**

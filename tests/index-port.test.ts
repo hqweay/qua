@@ -714,3 +714,31 @@ test('日记：_date 写入/清除后，日期表与全部日记块列表都跟�
   assert.deepEqual(ensureIndexLists(cur, store.blocks).journals.map((x) => x.id), ['b'])
   assert.deepEqual(journalDays(store.blocks).map((x) => x.id), ['b'], '索引与扫描同口径')
 })
+
+test('fork：深拷块与已建索引浅分叉，草稿增量仍与全量重建一致且不污染主库', () => {
+  const { forest } = fixture()
+  const a = (forest[1] as Block).children[0] as Block
+  a.annos = [{ id: 'an0', range: { start: 0, end: 1 } }]
+  const store = new BlockStore(forest)
+  ensureIndexLists(store.index, store.blocks)
+  const mainBefore = fingerprint(store.index)
+
+  const fork = store.fork()
+  assert.equal(fingerprint(fork.index), fingerprint(rebuild(fork.blocks)), 'fork 索引与全量重建一致')
+  assert.equal(fork.index.blocks.get('p1'), fork.find('p1'), '索引里的块是草稿拷贝')
+  assert.notEqual(fork.index.blocks.get('p1'), store.index.blocks.get('p1'), '不是主库块对象')
+  assert.equal(ensureIndexLists(fork.index, fork.blocks).pages[0], fork.find('p1'), '派生列表也指向草稿拷贝')
+  assert.equal(fork.index.annos.get('an0')?.anno, fork.find('a')?.annos?.[0], 'anno 反查表指向草稿拷贝')
+
+  const kb = new MemoryKb(fork)
+  kb.tx((tx) => tx.patch('a', (b) => {
+    writeBlockContent(b, textRuns('改'))
+    b.props = { _tags: ['t2'] }
+  }))
+  assert.equal(fingerprint(fork.index), fingerprint(rebuild(fork.blocks)), '草稿增量后仍与全量重建一致')
+  assert.equal(fingerprint(store.index), mainBefore, '主库索引未被污染')
+  assert.equal(plainText(store.find('a')!.content), '甲', '主库块内容不变')
+  assert.equal(plainText(fork.find('a')!.content), '改')
+  assert.deepEqual(fork.find('a')?.props, { _tags: ['t2'] })
+  assert.deepEqual(store.find('a')?.props, { _tags: ['t1'] }, '主库属性不变')
+})
