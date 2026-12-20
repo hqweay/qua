@@ -925,9 +925,9 @@
   content: '';
   position: absolute;
   inset-inline: 0;
-  top: 50%;
+  /* 居中不靠 transform：变形后的光栅舍入与 flex 线差半个设备像素，静息线上会凸出一截。 */
+  top: calc(50% - var(--ui-sep) / 2);
   height: var(--ui-sep);
-  transform: translateY(-50%);
   background: var(--ui-border);
   opacity: 1;
   pointer-events: none;

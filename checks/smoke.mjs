@@ -59165,13 +59165,19 @@ await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduc
       const a = blk?.querySelector('.tx-caret-anchor')
       const ps = a ? getComputedStyle(a, '::after') : null
       const cb = a ? getComputedStyle(a, '::before') : null
-      const txr = blk?.querySelector(':scope > .tx')?.getBoundingClientRect()
+      const txEl = blk?.querySelector(':scope > .tx')
+      const txr = txEl?.getBoundingClientRect()
       const ar = a?.getBoundingClientRect()
       return {
         attr: a?.dataset.dividerHint ?? null,
         content: ps?.content ?? null,
         opacity: ps?.opacity ?? null,
         connector: cb?.opacity ?? null,
+        connectorTop: cb?.top ?? null,
+        connectorTransform: cb?.transform ?? null,
+        connectorHeight: cb?.height ?? null,
+        connectorBg: cb?.backgroundColor ?? null,
+        lineBg: txEl ? getComputedStyle(txEl, '::before').backgroundColor : null,
         prop: ps?.transitionProperty ?? null,
         dur: ps?.transitionDuration ?? null,
         cprop: cb?.transitionProperty ?? null,
@@ -59192,6 +59198,13 @@ await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduc
   assert(
     rest.prop === 'opacity' && rest.cprop === 'opacity' && durMs(rest.dur) > 0 && durMs(rest.dur) <= 200 && durMs(rest.cdur) <= 200,
     `提示与连线只做短 opacity 过渡：${JSON.stringify(rest)}`,
+  )
+  const wantTop = (rest.anchor.height - parseFloat(rest.connectorHeight)) / 2
+  assert(
+    rest.connectorTransform === 'none' &&
+      Math.abs(parseFloat(rest.connectorTop) - wantTop) < 0.05 &&
+      rest.connectorBg === rest.lineBg,
+    `静息连线与两段线同色同轴（不靠 transform 降级到半像素偏差）：${JSON.stringify({ rest, wantTop })}`,
   )
 
   await center()
