@@ -1168,7 +1168,7 @@
 
 .ai-batch .batch-minimap-nav {
   position: absolute;
-  left: 4px;
+  left: var(--ui-minimap-nav-left, 4px);
   display: inline-flex;
   align-items: center;
   justify-content: center;

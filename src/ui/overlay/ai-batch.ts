@@ -1063,6 +1063,7 @@ export class BatchCard {
     this.setMinimapCssVar('--ui-minimap-strip-width', geometry.stripWidth)
     this.setMinimapCssVar('--ui-minimap-hit-offset-left', geometry.hotOffsetLeft)
     this.setMinimapCssVar('--ui-minimap-hit-width', geometry.hotWidth)
+    this.setMinimapCssVar('--ui-minimap-nav-left', geometry.navOffsetLeft)
   }
 
   private refreshMinimapLayout(): void {

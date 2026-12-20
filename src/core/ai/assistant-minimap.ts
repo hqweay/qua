@@ -97,6 +97,8 @@ export interface AssistantMinimapGeometry {
   readonly hotLeft: number
   readonly hotWidth: number
   readonly hotOffsetLeft: number
+  /** 导航钮相对轨道左缘的中心偏移（窄/零沟时右移，保证 20px 按钮左缘不越 0）。 */
+  readonly navOffsetLeft: number
   readonly previewLeft: number
 }
 
@@ -138,6 +140,10 @@ export function resolveAssistantMinimapGeometry(measuredSideGutter: number): Ass
     hotLeft,
     hotWidth: Math.max(0, hotRight - hotLeft),
     hotOffsetLeft: hotLeft - railLeft,
+    navOffsetLeft: Math.max(
+      ASSISTANT_MINIMAP_DEFAULT_MARK_WIDTH / 2,
+      ASSISTANT_MINIMAP_NAV_SIZE / 2 - railLeft,
+    ),
     previewLeft: resolveAssistantMinimapPreviewLeft(railLeft),
   }
 }

@@ -176,6 +176,7 @@ test('minimap 轨道高度与侧沟：自然高度 8px 间距、5 条首尾 32px
   assert.equal(narrow.hotLeft, 2)
   assert.equal(narrow.hotWidth, 26)
   assert.equal(narrow.hotOffsetLeft, -4)
+  assert.equal(narrow.navOffsetLeft, 4)
   assert.equal(narrow.previewLeft, 38)
   const narrowBarCenter = narrow.railLeft + ASSISTANT_MINIMAP_DEFAULT_MARK_WIDTH / 2
   assert(narrowBarCenter >= ASSISTANT_MINIMAP_NAV_SIZE / 2, '窄沟整体内缩后 20px 导航钮不越左缘')
@@ -200,6 +201,8 @@ test('minimap 轨道高度与侧沟：自然高度 8px 间距、5 条首尾 32px
   const empty = resolveAssistantMinimapGeometry(0)
   assert.equal(empty.railLeft, 0)
   assert.equal(empty.hotWidth, 0)
+  assert.equal(empty.navOffsetLeft, ASSISTANT_MINIMAP_NAV_SIZE / 2)
+  assert(empty.railLeft + empty.navOffsetLeft - ASSISTANT_MINIMAP_NAV_SIZE / 2 >= 0, '零沟时导航钮左缘也不越 0')
   assert.equal(ASSISTANT_MINIMAP_HIT_TOLERANCE, 4)
   assert.equal(ASSISTANT_MINIMAP_NAV_REACH, ASSISTANT_MINIMAP_NAV_SIZE + 6)
 
@@ -324,6 +327,7 @@ test('minimap 静态契约：零 DOM 纯逻辑、token/动效/reduced-motion、�
   assert.match(ui, /setMinimapCssVar\('--ui-minimap-strip-width'/, '轨道带宽度进入 CSS 变量')
   assert.match(ui, /setMinimapCssVar\('--ui-minimap-hit-offset-left'/, '热区相对轨道偏移进入 CSS 变量')
   assert.match(ui, /setMinimapCssVar\('--ui-minimap-hit-width'/, '热区宽度进入 CSS 变量')
+  assert.match(ui, /setMinimapCssVar\('--ui-minimap-nav-left'/, '导航钮偏移进入 CSS 变量')
   assert.match(ui, /setMinimapCssVar\('--ui-minimap-rail-natural'/, '轨道自然高度进入 CSS 变量')
   assert.match(ui, /minimapResizeObserver\.observe\(this\.body\)/, '滚动到底部按钮增减高度时重算轨道')
   assert.match(ui, /addEventListener\('pointerdown', this\.onMinimapPointerDown\)/, '轨道支持按住拖动')
@@ -360,7 +364,7 @@ test('minimap 静态契约：零 DOM 纯逻辑、token/动效/reduced-motion、�
   assert.doesNotMatch(css, /\.batch-minimap:hover \.batch-minimap-nav/, '悬停任意刻度不再让上下箭头全亮')
   assert.match(css, /\.ai-batch \.batch-minimap-rail\s*\{[^}]*top:\s*calc\(-1 \* var\(--ui-minimap-hit-extend-top, 26px\)\);[^}]*bottom:\s*calc\(-1 \* var\(--ui-minimap-hit-extend-bottom, 26px\)\);[^}]*left:\s*var\(--ui-minimap-hit-offset-left, -4px\);[^}]*width:\s*var\(--ui-minimap-hit-width, 24px\);[^}]*pointer-events:\s*auto;/, '热区与视觉轨道分离，按上下延伸与可用沟宽定位')
   assert.match(css, /\.ai-batch \.batch-minimap-stage:has\(\.batch-minimap-rail:focus-visible\) \.batch-minimap-track\s*\{[^}]*outline:\s*2px solid var\(--ui-accent\);/, '刻度区键盘聚焦轮廓画在可见轨道上')
-  assert.match(css, /\.ai-batch \.batch-minimap-nav\s*\{[^}]*left:\s*4px;[^}]*width:\s*20px;[^}]*height:\s*20px;[^}]*transform:\s*translateX\(-50%\);/, '20px 导航钮中心对准静止 8px 短条中线')
+  assert.match(css, /\.ai-batch \.batch-minimap-nav\s*\{[^}]*left:\s*var\(--ui-minimap-nav-left, 4px\);[^}]*width:\s*20px;[^}]*height:\s*20px;[^}]*transform:\s*translateX\(-50%\);/, '20px 导航钮中心对准静止 8px 短条中线（零沟时由 nav-left 右移夹到 0）')
   assert.match(css, /\.ai-batch \.batch-minimap-nav-prev\s*\{[^}]*bottom:\s*calc\(100% \+ 6px\);/, '上方导航贴在轨道上方')
   assert.match(css, /\.ai-batch \.batch-minimap-nav-next\s*\{[^}]*top:\s*calc\(100% \+ 6px\);/, '下方导航贴在轨道下方')
   assert.match(css, /\.ai-batch \.batch-minimap\[data-zone='prev'\] \.batch-minimap-nav-prev:not\(:disabled\),[\s\S]*?\.ai-batch \.batch-minimap\[data-zone='next'\] \.batch-minimap-nav-next:not\(:disabled\),/, '仅在对应导航区显对应箭头')
