@@ -1010,9 +1010,7 @@ export function makeBlockEl(
    * 不传 ⇒ 不画标签槽（没有森林可查的投影容忍没有 chip）。
    */
   opts: {
-    /** 这一屏只有这一块：空块的占位文案换成「第一句」的口径 */
-    single: boolean
-    /** 空块占位（给了就盖过默认那两句；见 `ViewOpts.placeholder`） */
+    /** 空块占位（给了就盖过默认那句；见 `ViewOpts.placeholder`） */
     placeholder?: string
     /**
      * **这一面接受打字**（`.tx` 落在编辑宿主里）：只有编辑器面传。
@@ -2018,13 +2016,12 @@ export function makeBlockEl(
     blockTypeOf(b) !== DIVIDER_TYPE &&
     isEmptyContent(b.content) &&
     tx.dataset.ph === undefined &&
-    (opts.placeholder || opts.single || (docRoot && el.dataset.alias !== '1'))
+    (opts.placeholder || (docRoot && el.dataset.alias !== '1'))
   ) {
     // 空块的幽灵占位：CSS 生成内容，**不进 DOM 文本**。
-    // 普通空块不再给文案——空行本身已读作「可以写」，占位字反而要处理打字后的隐藏；
-    // 占位只留给单块屏（空页第一句）与调用方显式给的（抬头等名字格子）。
-    // 文档根即使有子块也要一句占位：根是全篇唯一 H1，空着时不能读成「没有标题」。
-    tx.dataset.ph = opts.placeholder ?? t(docRoot && el.dataset.alias !== '1' ? 'ui.doc.untitled' : 'ui.block.placeholderFirst')
+    // 空行本身已读作「可以写」——默认不挂文案；
+    // 占位只留给调用方显式给的（抬头等名字格子）与空文档根（全篇唯一 H1）。
+    tx.dataset.ph = opts.placeholder ?? t('ui.doc.untitled')
   }
 
   /**

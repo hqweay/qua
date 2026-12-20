@@ -21,7 +21,6 @@ import {
   gutterFieldsFor,
   hasAnyFieldOf,
   hasLiveChildren,
-  hasSingleLiveBlock,
   bodyVisible,
   journalDateLabel,
   locate,
@@ -216,7 +215,7 @@ export class RenderOps {
    * 这一行的渲染输入（决定 `.left`／编号／`data-has-children`／引述组尾／单块占位／
    * 折叠态／上下文与来源说明／跨块派生外观）。内容与 props 引用另记在 `rowRefs`。
    */
-  private rowKey(r: VisibleRow, single: boolean): string {
+  private rowKey(r: VisibleRow): string {
     const id = r.block.id
     const doc = this.ed.doc
     const trail = r.depth === 0 && doc.paths !== false ? (doc.contexts?.get(id) ?? []) : []
@@ -239,7 +238,6 @@ export class RenderOps {
       (this.ancestors.get(id) ?? []).join(','),
       this.quoteTails.has(id) ? 1 : 0,
       this.tailRows.has(id) ? 1 : 0,
-      single ? 1 : 0,
       this.isSubjectRoot(r) ? 1 : 0,
       folded ? 1 : 0,
       bodyFolded ? 1 : 0,
@@ -259,9 +257,9 @@ export class RenderOps {
     ].join('|')
   }
 
-  private noteRowMeta(r: VisibleRow, single: boolean): void {
+  private noteRowMeta(r: VisibleRow): void {
     if (this.ed.virtualize) return
-    this.rowMeta.set(r.block.id, this.rowKey(r, single))
+    this.rowMeta.set(r.block.id, this.rowKey(r))
     this.rowRefs.set(r.block.id, { content: r.block.content, props: r.block.props, propsJson: this.propsJsonOf(r.block.props) })
   }
 
@@ -504,7 +502,6 @@ export class RenderOps {
     const derive = this.deriveOf()
     const gutters = gutterFieldsFor(batchBlocks, this.ed.store.blocks, derive)
     const below = this.belowOf(batchBlocks, derive)
-    const single = hasSingleLiveBlock(this.ed.doc)
     const made: { id: string; el: HTMLElement }[] = []
     /**
      * ⚠️ **必须绕开 `makePlaceholderFor`**：那是同构重装给 `rebuildWith` 用的钩子，
@@ -515,7 +512,7 @@ export class RenderOps {
     this.makePlaceholderFor = null
     try {
       for (const r of batch) {
-        const el = this.makeBlockEl(r, gutters.get(r.block.id), below.get(r.block.id), single, false)
+        const el = this.makeBlockEl(r, gutters.get(r.block.id), below.get(r.block.id), false)
         sec.appendChild(el)
         made.push({ id: r.block.id, el })
       }
@@ -1294,7 +1291,6 @@ export class RenderOps {
     const gutters = gutterFieldsFor(blocks, this.ed.store.blocks, derive)
     const below = this.belowOf(blocks, derive)
     // 「这一屏只有一块」是整批的事实：在循环外算一次，别每行走一遍树
-    const single = hasSingleLiveBlock(this.ed.doc)
     let sec: HTMLElement | null = null
     /** 给上一段收尾：追加那个空槽（只给有段根的行段） */
     const closeSec = (): void => {
@@ -1319,8 +1315,8 @@ export class RenderOps {
         sec.dataset.sec = r.depth === 0 ? r.block.id : ''
         this.ed.container.appendChild(sec)
       }
-      const rowEl = this.makeBlockEl(r, gutters.get(r.block.id), below.get(r.block.id), single)
-      this.noteRowMeta(r, single)
+      const rowEl = this.makeBlockEl(r, gutters.get(r.block.id), below.get(r.block.id))
+      this.noteRowMeta(r)
       sec.appendChild(rowEl)
       // 行表只收真行：占位节点没有 `data-block-id`（rebuildWith 随后会换回真行并登记）
       if (rowEl.dataset.blockId === r.block.id) this.ed.setRowEl(r.block.id, rowEl)
@@ -1396,13 +1392,11 @@ export class RenderOps {
     }
     // 单行重画也是「一批」：gutter 与块下行共用一份扫库结果
     const derive = this.deriveOf()
-    const single = hasSingleLiveBlock(this.ed.doc)
     this.ed.embeds.disposeRow(id)
     const nextEl = this.makeBlockEl(
       row,
       gutterFieldsFor([row.block], this.ed.store.blocks, derive).get(row.block.id),
       this.belowOf([row.block], derive).get(row.block.id),
-      single,
     )
     /**
      * 打字只改 content，gutter 的输入（属性／结构／折叠／身份）一个没变。
@@ -1433,7 +1427,7 @@ export class RenderOps {
     if (this.ed.virtualize) this.measureRows([id])
     this.syncTailRowAttr()
     this.repaintOverlays()
-    this.noteRowMeta(row, single)
+    this.noteRowMeta(row)
   }
   /**
    * **行渲染的唯一 keyed 对账入口**（`view/reconcile.ts` 的 `syncChildren` ＋ keyed 池）。
@@ -1466,7 +1460,6 @@ export class RenderOps {
       seenIds.add(id)
     }
     this.rebuildAncestors()
-    const single = hasSingleLiveBlock(this.ed.doc)
     const forceAll = this.eventsPresent() !== this.renderedWithEvents
     type RowMode = 'keep' | 'refresh' | 'replace' | 'add'
     interface RowPlan {
@@ -1480,7 +1473,7 @@ export class RenderOps {
     const plans: RowPlan[] = []
     for (const r of rows) {
       const id = r.block.id
-      const key = this.rowKey(r, single)
+      const key = this.rowKey(r)
       const oldEl = oldById.get(id) ?? null
       const oldMeta = this.rowMeta.get(id)
       const ref = this.rowRefs.get(id)
@@ -1524,7 +1517,7 @@ export class RenderOps {
     const rowElById = new Map<string, HTMLElement>()
     for (const p of plans) if (p.mode === 'keep' && p.oldEl) rowElById.set(p.id, p.oldEl)
     for (const p of buildPlans) {
-      const nextEl = this.makeBlockEl(p.r, gutters.get(p.id), below.get(p.id), single)
+      const nextEl = this.makeBlockEl(p.r, gutters.get(p.id), below.get(p.id))
       if (p.mode === 'refresh' && p.oldEl) {
         this.adoptRowContent(p.oldEl, nextEl)
         rowElById.set(p.id, p.oldEl)
@@ -1718,8 +1711,6 @@ export class RenderOps {
     r: VisibleRow,
     gutter: readonly GutterField[] | undefined,
     below: BelowFields | undefined,
-    /** 「这一屏只有这一块」——**批级事实，由调用方算一次**（逐行 `flatten()` 会退化成 O(N²)） */
-    single: boolean,
     /**
      * 这一行是不是**真挂进这一屏**：只有真挂载才记 `mounted`。
      * 离屏预量也用这个函数建行（同一套 CSS/父链），但它挂在文档外的临时容器里——
@@ -1766,7 +1757,6 @@ export class RenderOps {
           refMeta,
         ),
       {
-        single,
         tailRow: this.tailRows.has(r.block.id),
         // 这一面接受打字：分割线的空态提示只挂在编辑面的光标锚上（静态投影不挂）。
         editable: true,

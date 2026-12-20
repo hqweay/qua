@@ -47459,6 +47459,17 @@ await check('T357c 导图节点新增子块：抬头退场、节点＋、空态�
     added.kids === 1 && added.newId !== '' && added.editingId === added.newId && added.editor,
     `节点＋要新增子块并直接进入原地编辑：${JSON.stringify(added)}`,
   )
+  const addedPh = await page.evaluate(
+    ({ scope, id }) => {
+      const tx = document.querySelector(`${scope} .vm-node[data-block-id="${id}"] .inline-editor .tx`)
+      return { ph: tx?.getAttribute('data-ph') ?? null, before: tx ? getComputedStyle(tx, '::before').content : null }
+    },
+    { scope, id: added.newId },
+  )
+  assert(
+    addedPh.ph === null && (addedPh.before === 'none' || addedPh.before === 'normal'),
+    `单块空行聚焦不该画「写点什么…」占位：${JSON.stringify(addedPh)}`,
+  )
   await page.keyboard.type('新子块甲')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(260)

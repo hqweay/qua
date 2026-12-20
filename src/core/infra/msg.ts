@@ -2620,7 +2620,6 @@ export const MSG = {
   'ui.block.schemaHint': '属性定义（正文是定义名，不能在行内改）· 点击聚焦 · 拖动移动 · 右键打开菜单',
   'ui.block.menuHint': '右键打开块菜单',
   'ui.block.handleHint': '拖拽重排 · 右键打开块菜单',
-  'ui.block.placeholderFirst': '写点什么…（按 / 呼出命令）',
   'ui.tag.mark': '标签',
   'ui.atom.unknown': '未知引用',
   // 资产 run 没带文件名快照时（老数据/异常形状）的摘要占位：它仍是内容，不许读成「无标题」
