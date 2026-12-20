@@ -59826,12 +59826,13 @@ await check('T565 编辑属性时点岛内惰性面不抢外层正文焦点：�
       page.evaluate(
         ({ pageId, check }) => {
           const row = document.querySelector(`.blk[data-block-id="${pageId}"]`)
-          const tx = row?.querySelector(':scope > .tx')
+          const tx = row?.querySelector(':scope > .blk-flow > .tx') ?? row?.querySelector(':scope > .tx')
+          const host = tx?.closest('.blk-flow') ?? tx
           const active = document.activeElement
           return {
             caret: row?.dataset.caret ?? '',
             hidden: row?.dataset.rootDescHidden ?? '',
-            display: tx ? getComputedStyle(tx).display : '',
+            display: host ? getComputedStyle(host).display : '',
             top: row?.getBoundingClientRect().top ?? -1,
             height: row?.getBoundingClientRect().height ?? -1,
             active: active ? `${active.tagName}:${String(active.className || '').split(' ')[0]}` : '',
@@ -59897,6 +59898,326 @@ await check('T565 编辑属性时点岛内惰性面不抢外层正文焦点：�
     return '属性管理档惰性面点击不抢外层正文焦点；隐藏根标题行不闪回、行高不抖；主动标题编辑与 label 勾选激活均保留'
   } catch (e) {
     await ctx.close()
+    throw e
+  }
+})
+
+await check('T566 空行删空后 .tx 壳恢复：原位键入、点别处再单点、双击侧空白整块选中后单击恢复编辑', async () => {
+  const { ctx, page, errors } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet?.(true))
+    await openFirstPage(page)
+    const target = await page.evaluate(
+      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.length > 3)?.id ?? '',
+    )
+    assert(target !== '', '前置：首页应有普通文本块')
+    await page.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).click()
+    await page.keyboard.press('End')
+    await page.waitForTimeout(80)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(140)
+    const newId = await page.evaluate(() => window.__qua.snapshot().selection?.aBlock ?? '')
+    assert(newId !== '' && newId !== target, `Enter 应拆出新空块：${JSON.stringify({ target, newId })}`)
+
+    await page.keyboard.type('123')
+    await page.waitForTimeout(100)
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press('Backspace')
+      await page.waitForTimeout(90)
+    }
+    const read = () =>
+      page.evaluate((id) => {
+        const ed = window.__qua.__editor
+        const row = ed.blockEl(id)
+        const tx = row?.querySelector(':scope > .blk-flow > .tx') ?? null
+        const flow = row?.querySelector(':scope > .blk-flow') ?? null
+        const b = ed.store.find(id)
+        const text = b?.content?.map((r) => (r.t === 'text' ? r.v : '')).join('') ?? null
+        const s = document.getSelection()
+        const sel = window.__qua.snapshot().selection
+        const an = s?.anchorNode
+        const aEl = an?.nodeType === 1 ? an : an?.parentElement
+        const r = row?.getBoundingClientRect()
+        const tr = tx?.getBoundingClientRect()
+        return {
+          tx: Boolean(tx),
+          txHtml: tx?.innerHTML ?? null,
+          flowHtml: flow?.innerHTML ?? null,
+          model: text,
+          sel,
+          blockSel: window.__qua.snapshot().blockSelection,
+          anchorInTx: Boolean(aEl?.closest?.('.tx')),
+          anchorOffset: s?.anchorOffset ?? -1,
+          row: r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null,
+          txRect: tr ? [Math.round(tr.x), Math.round(tr.y), Math.round(tr.width), Math.round(tr.height)] : null,
+        }
+      }, newId)
+
+    const cleared = await read()
+    assert(
+      cleared.tx && cleared.txHtml === '<br>' && cleared.model === '',
+      `最后一个字符删空后应保留 .tx 空壳与 <br>，模型同步为空：${JSON.stringify(cleared)}`,
+    )
+    assert(
+      cleared.sel?.aBlock === newId && cleared.sel.aOff === 0 && cleared.anchorInTx && cleared.anchorOffset === 0,
+      `删空后模型/ DOM 选区都应落在 .tx offset 0：${JSON.stringify(cleared)}`,
+    )
+
+    await page.keyboard.type('x')
+    await page.waitForTimeout(120)
+    const typedInPlace = await read()
+    assert(typedInPlace.model === 'x' && typedInPlace.txHtml === 'x', `删空后原位再键入要能写进模型：${JSON.stringify(typedInPlace)}`)
+
+    await page.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).click()
+    await page.waitForTimeout(100)
+    const beforeClick = await read()
+    await page.mouse.click(beforeClick.row[0] + beforeClick.row[2] - 20, beforeClick.row[1] + beforeClick.row[3] / 2)
+    await page.waitForTimeout(140)
+    const afterClick = await read()
+    assert(
+      afterClick.sel?.aBlock === newId && afterClick.sel.aOff === 1 && afterClick.anchorInTx && !afterClick.blockSel,
+      `点别处再单击该空行，应把光标落回 .tx 尾（沿空白命中）：${JSON.stringify(afterClick)}`,
+    )
+    await page.keyboard.type('y')
+    await page.waitForTimeout(120)
+    const typedAfterClick = await read()
+    assert(typedAfterClick.model === 'xy', `单击恢复编辑后应能继续追加：${JSON.stringify(typedAfterClick)}`)
+
+    await page.mouse.dblclick(afterClick.row[0] + 4, afterClick.row[1] + afterClick.row[3] / 2)
+    await page.waitForTimeout(160)
+    const selected = await read()
+    assert(selected.blockSel === true, `双击行侧空白仍应整块选中：${JSON.stringify(selected)}`)
+    await page.mouse.click(selected.txRect[0] + 3, selected.txRect[1] + selected.txRect[3] / 2)
+    await page.waitForTimeout(140)
+    const restored = await read()
+    assert(
+      restored.blockSel === false && restored.sel?.aBlock === newId && restored.anchorInTx,
+      `块选区后单击该块应恢复文本编辑（不是只能删块）：${JSON.stringify(restored)}`,
+    )
+    await page.keyboard.type('z')
+    await page.waitForTimeout(120)
+    const afterRestoreType = await read()
+    assert((afterRestoreType.model ?? '').includes('z'), `恢复编辑后应能继续打字：${JSON.stringify(afterRestoreType)}`)
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    await ctx.close()
+    return '删空末字后 .tx/<br>/模型/选区同源；原位键入、点别处再单点、双击侧空白整块选中后单击恢复编辑均可继续输入'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+await check('T567 全选删除与鼠标划选删除删空后，空行仍保留 .tx 壳并可继续编辑', async () => {
+  const { ctx, page, errors } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet?.(true))
+    await openFirstPage(page)
+    const target = await page.evaluate(
+      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.length > 3)?.id ?? '',
+    )
+    assert(target !== '', '前置：首页应有普通文本块')
+    const enterEmpty = async () => {
+      await page.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).click()
+      await page.keyboard.press('End')
+      await page.waitForTimeout(70)
+      await page.keyboard.press('Enter')
+      await page.waitForTimeout(140)
+      return page.evaluate(() => window.__qua.snapshot().selection?.aBlock ?? '')
+    }
+    const read = (id) =>
+      page.evaluate((id) => {
+        const ed = window.__qua.__editor
+        const row = ed.blockEl(id)
+        const tx = row?.querySelector(':scope > .blk-flow > .tx') ?? null
+        const b = ed.store.find(id)
+        return {
+          tx: Boolean(tx),
+          txHtml: tx?.innerHTML ?? null,
+          model: b?.content?.map((r) => (r.t === 'text' ? r.v : '')).join('') ?? null,
+          sel: window.__qua.snapshot().selection,
+        }
+      }, id)
+
+    const id1 = await enterEmpty()
+    await page.keyboard.type('123')
+    await page.waitForTimeout(90)
+    await page.keyboard.press(kbd('mod+a'))
+    await page.waitForTimeout(100)
+    assert((await page.evaluate(() => document.getSelection()?.toString() ?? '')) === '123', '前置：首次 ⌘A 应选中本行 123')
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(140)
+    const delAll = await read(id1)
+    assert(delAll.tx && delAll.txHtml === '<br>' && delAll.model === '', `全选删除后应保留 .tx 空壳：${JSON.stringify(delAll)}`)
+    await page.keyboard.type('a')
+    await page.waitForTimeout(110)
+    assert((await read(id1)).model === 'a', '全选删空后应能继续键入')
+
+    const id2 = await enterEmpty()
+    await page.keyboard.type('123')
+    await page.waitForTimeout(100)
+    const tr = await page.evaluate((id) => {
+      const r = window.__qua.__editor.blockEl(id)?.querySelector(':scope > .blk-flow > .tx')?.getBoundingClientRect()
+      return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null
+    }, id2)
+    assert(tr !== null && tr[2] > 0, `前置：新块文字应有可划选矩形：${JSON.stringify(tr)}`)
+    await page.mouse.move(tr[0] + tr[2] - 1, tr[1] + tr[3] / 2)
+    await page.mouse.down()
+    await page.mouse.move(tr[0] + 1, tr[1] + tr[3] / 2, { steps: 5 })
+    await page.mouse.up()
+    await page.waitForTimeout(100)
+    assert((await page.evaluate(() => document.getSelection()?.toString() ?? '')) === '123', '前置：鼠标拖选应选中 123')
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(140)
+    const dragged = await read(id2)
+    assert(dragged.tx && dragged.txHtml === '<br>' && dragged.model === '', `划选删除后应保留 .tx 空壳：${JSON.stringify(dragged)}`)
+    await page.keyboard.type('b')
+    await page.waitForTimeout(110)
+    assert((await read(id2)).model === 'b', '划选删空后应能继续键入')
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    await ctx.close()
+    return '⌘A 全选删除、鼠标拖选删除删空后都保留 .tx 空壳与空选区，并能马上继续输入'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+await check('T568 空行删空后中文 IME、日记流与带标签空行仍可编辑', async () => {
+  const { ctx, page, errors } = await freshPage(browser, base)
+  try {
+    await page.evaluate(() => window.__qua.quiet?.(true))
+    await openFirstPage(page)
+    const target = await page.evaluate(
+      () => window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.length > 3)?.id ?? '',
+    )
+    assert(target !== '', '前置：首页应有普通文本块')
+    const enterEmpty = async () => {
+      await page.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).click()
+      await page.keyboard.press('End')
+      await page.waitForTimeout(70)
+      await page.keyboard.press('Enter')
+      await page.waitForTimeout(140)
+      return page.evaluate(() => window.__qua.snapshot().selection?.aBlock ?? '')
+    }
+    const read = (id) =>
+      page.evaluate((id) => {
+        const ed = window.__qua.__editor
+        const row = ed.blockEl(id)
+        const flow = row?.querySelector(':scope > .blk-flow') ?? null
+        const tx = flow?.querySelector(':scope > .tx') ?? null
+        const b = ed.store.find(id)
+        const tag = flow?.querySelector(':scope > .blk-tags')
+        return {
+          tx: Boolean(tx),
+          txHtml: tx?.innerHTML ?? null,
+          flowHtml: flow?.innerHTML ?? null,
+          model: b?.content?.map((r) => (r.t === 'text' ? r.v : '')).join('') ?? null,
+          sel: window.__qua.snapshot().selection,
+          tags: tag?.textContent ?? null,
+          rowH: Math.round(row?.getBoundingClientRect().height ?? -1),
+        }
+      }, id)
+    const emptyOut = async (id) => {
+      await page.keyboard.type('123')
+      await page.waitForTimeout(90)
+      for (let i = 0; i < 3; i++) {
+        await page.keyboard.press('Backspace')
+        await page.waitForTimeout(85)
+      }
+      const out = await read(id)
+      assert(out.tx && out.model === '' && out.sel?.aOff === 0, `前置：该块应删空且保持可编辑：${JSON.stringify(out)}`)
+      return out
+    }
+
+    const id1 = await enterEmpty()
+    await emptyOut(id1)
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Input.imeSetComposition', { text: 'nihao', selectionStart: 5, selectionEnd: 5 })
+    await page.waitForTimeout(60)
+    await cdp.send('Input.insertText', { text: '你好' })
+    await page.waitForTimeout(120)
+    const zh = await read(id1)
+    assert(zh.model === '你好' && zh.txHtml === '你好', `删空后中文输入应正常落入模型与 DOM：${JSON.stringify(zh)}`)
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(80)
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(120)
+    const zhEmpty = await read(id1)
+    assert(zhEmpty.tx && zhEmpty.txHtml === '<br>' && zhEmpty.model === '', `中文删空后应仍保留 .tx 壳：${JSON.stringify(zhEmpty)}`)
+    await page.keyboard.type('z')
+    await page.waitForTimeout(110)
+    assert((await read(id1)).model === 'z', '中文删空后应能继续输入')
+
+    const id2 = await enterEmpty()
+    await page.evaluate((id) => window.__qua.invoke('core.tags/add', { blockId: id, name: '删空保留标签' }), id2)
+    await page.waitForTimeout(280)
+    const tagged = await read(id2)
+    assert(tagged.tags === '删空保留标签' && tagged.tx, `前置：新块应挂上标签并保留 .tx：${JSON.stringify(tagged)}`)
+    const rb = await page.evaluate((id) => {
+      const r = window.__qua.__editor.blockEl(id)?.getBoundingClientRect()
+      return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : null
+    }, id2)
+    await page.mouse.click(rb[0] + 80, rb[1] + rb[3] / 2)
+    await page.waitForTimeout(100)
+    await emptyOut(id2)
+    const taggedEmpty = await read(id2)
+    assert(
+      taggedEmpty.tx && taggedEmpty.tags === '删空保留标签' && taggedEmpty.rowH === tagged.rowH,
+      `带标签空行删空后标签与行高都应保留：${JSON.stringify({ tagged, taggedEmpty })}`,
+    )
+    await page.keyboard.type('t')
+    await page.waitForTimeout(110)
+    assert((await read(id2)).model === 't', '带标签空行删空后应能继续打字')
+    assert(!errors.length, `页面报错：${errors.join(' | ')}`)
+    await ctx.close()
+    return '删空后中文 IME 输入/删空、带标签空行与行高保持、继续打字均正常'
+  } catch (e) {
+    await ctx.close()
+    throw e
+  }
+})
+
+await check('T569 日记流里普通块删空后仍保留 .tx 壳并可继续编辑', async () => {
+  const { ctx: jctx, page: jpage, errors: jerrors } = await freshPage(browser, base)
+  try {
+    await jpage.evaluate(() => window.__qua.quiet?.(true))
+    const target = await jpage.evaluate(
+      () => window.__qua.blocks().find((b) => !b.roles.includes('journal') && b.text.length > 0)?.id ?? '',
+    )
+    assert(target !== '', '前置：日记流应有一条可编辑内容块')
+    await jpage.locator(`.blk[data-block-id="${target}"] .blk-flow > .tx`).first().click()
+    await jpage.keyboard.press('End')
+    await jpage.waitForTimeout(70)
+    await jpage.keyboard.press('Enter')
+    await jpage.waitForTimeout(140)
+    const newId = await jpage.evaluate(() => window.__qua.snapshot().selection?.aBlock ?? '')
+    assert(newId !== '' && newId !== target, '前置：日记流 Enter 应拆出新空块')
+    await jpage.keyboard.type('123')
+    await jpage.waitForTimeout(90)
+    for (let i = 0; i < 3; i++) {
+      await jpage.keyboard.press('Backspace')
+      await jpage.waitForTimeout(85)
+    }
+    const state = await jpage.evaluate((id) => {
+      const ed = window.__qua.__editor
+      const tx = ed.blockEl(id)?.querySelector(':scope > .blk-flow > .tx') ?? null
+      return {
+        tx: Boolean(tx),
+        txHtml: tx?.innerHTML ?? null,
+        model: ed.store.find(id)?.content?.map((r) => (r.t === 'text' ? r.v : '')).join('') ?? null,
+        sel: window.__qua.snapshot().selection,
+      }
+    }, newId)
+    assert(state.tx && state.txHtml === '<br>' && state.model === '' && state.sel?.aOff === 0, `日记流空行删空后应保留 .tx：${JSON.stringify(state)}`)
+    await jpage.keyboard.type('j')
+    await jpage.waitForTimeout(110)
+    const after = await jpage.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.map((r) => (r.t === 'text' ? r.v : '')).join(''), newId)
+    assert(after === 'j', `日记流删空后应能继续键入：${JSON.stringify(after)}`)
+    assert(!jerrors.length, `日记流页面报错：${jerrors.join(' | ')}`)
+    await jctx.close()
+    return '日记流普通块删空后保留 .tx/<br> 与光标，原位继续输入正常'
+  } catch (e) {
+    await jctx.close()
     throw e
   }
 })
