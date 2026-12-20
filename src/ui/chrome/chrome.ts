@@ -18,7 +18,7 @@
  * ⇒ 这个组件**仍不需要任何宿主能力**（没有按钮要 invoke、没有档位要读），
  *   构造参数也随之为空。
  */
-import { blockLabel, hasLiveChildren, openActionOf, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
+import { blockLabel, hasLiveChildren, openActionOf, tabIconOf, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
 import { isEmptyContent } from '../../core/model/runs.ts'
 import { t } from '../../core/infra/msg.ts'
 import { buildCrumbTrail } from '../../view/crumb.ts'
@@ -28,11 +28,11 @@ export interface Chrome {
    * 画面包屑（第二行编辑器抬头左侧的**光标路径**；全应用只有这一条）。
    *
    * ⚠️ 面包屑是**派生**的（沿 `parentOf` 向上），不入库、不物化、没有返回栈。
+   * 只画祖先链，不画当前选中块自身（正文那一行已经显示它）。
    * @param ancestors 祖先链（从根到父，不含当前块）；空 ⇒ 整条隐藏（只有当前页自身）
-   * @param current 当前光标所在块（末尾只读段）；null ⇒ 整条隐藏（非编辑面/无路径）
    * @param find 按块 id 解析引用目标（呈现摘要要现算引用的名字）；不给 ⇒ 引用退回快照名
    */
-  renderCrumbs: (ancestors: readonly Block[], current: Block | null, find?: FindBlock) => void
+  renderCrumbs: (ancestors: readonly Block[], find?: FindBlock) => void
   /**
    * 皮肤/主题**变了**之后要重画的东西。
    *
@@ -143,36 +143,36 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
   let lastTrailSig = ''
 
   /**
-   * 画面包屑（第二行编辑器抬头左侧的**光标路径**）。
-   * 只在有祖先＋当前块时出现；祖先可点（沿用既有打开路由），当前块只读。
-   * 先算路径签名，光标在同一块内移动/外部重画不重建 DOM；标题文字变了才重画。
+   * 画面包屑（第二行编辑器抬头左侧的**祖先路径**）。
+   * 只在有祖先时出现；祖先可点（沿用既有打开路由），当前选中块自身不进路径。
+   * 先算路径签名，光标在同一块内移动/外部重画不重建 DOM；祖先文字或图标变了才重画。
    */
-  function renderCrumbs(ancestors: readonly Block[], current: Block | null, find?: FindBlock): void {
-    const show = current !== null && ancestors.length > 0
+  function renderCrumbs(ancestors: readonly Block[], find?: FindBlock): void {
+    const show = ancestors.length > 0
     const ancestorLabels = show ? ancestors.map((b) => blockLabel(b, find)) : []
-    const currentLabel = show && current ? blockLabel(current, find) : ''
-    const sig =
-      show && current
-        ? `${ancestors.map((b) => b.id).join('\u0000')}\u0001${current.id}\u0001${ancestorLabels.join('\u0000')}\u0001${currentLabel}`
-        : ''
+    const ancestorIcons = show ? ancestors.map((b) => tabIconOf(b, { find })) : []
+    const sig = show
+      ? `${ancestors.map((b) => b.id).join('\u0000')}\u0001${ancestorLabels.join('\u0000')}\u0001${ancestorIcons.join('\u0000')}`
+      : ''
     if (sig === lastTrailSig) return
     lastTrailSig = sig
     delete trailEl.dataset.fade
     delete trailEl.dataset.collapsed
-    if (!show || !current) {
+    if (!show) {
       trailEl.replaceChildren()
       trailEl.hidden = true
       return
     }
     const labels = new Map<string, string>()
     for (const [i, b] of ancestors.entries()) labels.set(b.id, ancestorLabels[i]!)
-    labels.set(current.id, currentLabel)
+    const icons = new Map<string, string>()
+    for (const [i, b] of ancestors.entries()) icons.set(b.id, ancestorIcons[i]!)
     const frag = buildCrumbTrail(
       {
         ancestors,
-        current,
         find,
         labelOf: (b) => labels.get(b.id) ?? blockLabel(b, find),
+        iconOf: (b) => icons.get(b.id) ?? tabIconOf(b, { find }),
       },
       {
         ...(handlers.onCrumb

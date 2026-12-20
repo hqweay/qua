@@ -4767,7 +4767,7 @@ function syncCrumbs(forceHide = false, reset = false): void {
     crumbsCaretId = null
   }
   if (forceHide || !editorFaceActive(listTabs())) {
-    chrome.renderCrumbs([], null, kbGet)
+    chrome.renderCrumbs([], kbGet)
     return
   }
   const active = activeBlock()
@@ -4780,11 +4780,10 @@ function syncCrumbs(forceHide = false, reset = false): void {
   const targetId = crumbsCaretId ?? active.id
   const path = kb.pathOf(targetId)
   if (path.length > 0) {
-    const current = path[path.length - 1]!
-    chrome.renderCrumbs(path.slice(0, -1), current, kbGet)
+    chrome.renderCrumbs(path.slice(0, -1), kbGet)
     return
   }
-  chrome.renderCrumbs(activeTrail(), active, kbGet)
+  chrome.renderCrumbs(activeTrail(), kbGet)
 }
 
 function renderCenterTabs(tabs: readonly TabInfo[]): void {

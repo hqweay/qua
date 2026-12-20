@@ -7,11 +7,12 @@
   调试开关与格式命令仍不常驻（调试菜单 / 划选气泡），不因为有了顶栏就回来。
 */
 /*
-  面包屑 = **光标所在块的路径**，住第二行编辑器抬头左侧（不是文档内另一行）。
-  · 祖先段是 `.crumb` 按钮：点它＝聚焦/打开该祖先；当前块是只读 `.crumb-here`（`aria-current`）
+  面包屑 = **光标所在块的祖先路径**，住第二行编辑器抬头左侧（不是文档内另一行）。
+  · 祖先项是 `.crumb` 按钮：项前画对应块图标，点它＝聚焦/打开该祖先；
+    当前选中块自身不进路径（正文那一行已经显示它）
   · 只在有祖先时出现：页根自身（无外部祖先）`hidden`，不占位
-  · 不用框/底色区分层级；路径过长时从左边裁掉最老祖先、保留最近祖先＋当前块，
-    最左缘渐隐；被右侧入口条挤到窄于阈值（`data-collapsed`）时整条隐去，按钮优先
+  · 不用框/底色区分层级；字号保持 --ui-fs-sm；路径过长时从左边裁掉最老祖先、
+    保留最近祖先，最左缘渐隐；被右侧入口条挤到窄于阈值（`data-collapsed`）时整条隐去，按钮优先
 */
 .center-head > #crumbs-trail {
   display: flex;
@@ -37,29 +38,42 @@
 #crumbs-trail[data-collapsed='1'] {
   display: none;
 }
-#crumbs-trail .crumb,
-#crumbs-trail .crumb-here {
+#crumbs-trail .crumb {
   flex: 0 0 auto;
+  max-width: 12em;
   padding: var(--ui-gap-1) var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-secondary);
-}
-#crumbs-trail .crumb {
-  max-width: 12em;
 }
 #crumbs-trail .crumb:hover {
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
-#crumbs-trail .crumb-here {
-  max-width: 12em;
-  cursor: default;
-}
 .crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
   max-width: 24em;
   padding: var(--ui-gap-1) var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-secondary);
+}
+.crumb-ico {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+.crumb-ico .ico {
+  inline-size: var(--ui-icon-sm);
+  block-size: var(--ui-icon-sm);
+}
+/* #center-head 的通用图标档是顶栏 20px；路径格字号保持 sm 档，图标跟它同拍 */
+#crumbs-trail .crumb-ico .ico {
+  inline-size: var(--ui-icon-sm);
+  block-size: var(--ui-icon-sm);
+}
+.crumb-label {
+  flex: 0 1 auto;
 }
 .crumb:hover {
   background: var(--ui-accent-soft);
