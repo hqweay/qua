@@ -31,8 +31,9 @@ export interface Chrome {
    * 只画祖先链，不画当前选中块自身（正文那一行已经显示它）。
    * @param ancestors 祖先链（从根到父，不含当前块）；空 ⇒ 整条隐藏（只有当前页自身）
    * @param find 按块 id 解析引用目标（呈现摘要要现算引用的名字）；不给 ⇒ 引用退回快照名
+   * @param current 当前块：不进可见路径，只留给读屏的 aria-current 位置标记
    */
-  renderCrumbs: (ancestors: readonly Block[], find?: FindBlock) => void
+  renderCrumbs: (ancestors: readonly Block[], find?: FindBlock, current?: Block | null) => void
   /**
    * 皮肤/主题**变了**之后要重画的东西。
    *
@@ -150,12 +151,13 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
    * 只在有祖先时出现；祖先可点（沿用既有打开路由），当前选中块自身不进路径。
    * 先算路径签名，光标在同一块内移动/外部重画不重建 DOM；祖先文字或图标变了才重画。
    */
-  function renderCrumbs(ancestors: readonly Block[], find?: FindBlock): void {
+  function renderCrumbs(ancestors: readonly Block[], find?: FindBlock, current: Block | null = null): void {
     const show = ancestors.length > 0
     const ancestorLabels = show ? ancestors.map((b) => blockLabel(b, find)) : []
     const ancestorIcons = show ? ancestors.map((b) => tabIconOf(b, { find })) : []
+    const currentLabel = show && current ? blockLabel(current, find) : ''
     const sig = show
-      ? `${ancestors.map((b) => b.id).join('\u0000')}\u0001${ancestorLabels.join('\u0000')}\u0001${ancestorIcons.join('\u0000')}`
+      ? `${ancestors.map((b) => b.id).join('\u0000')}\u0001${ancestorLabels.join('\u0000')}\u0001${ancestorIcons.join('\u0000')}\u0001${current?.id ?? ''}\u0001${currentLabel}`
       : ''
     if (sig === lastTrailSig) return
     lastTrailSig = sig
@@ -168,11 +170,13 @@ export function createChrome(handlers: ChromeHandlers = {}): Chrome {
     }
     const labels = new Map<string, string>()
     for (const [i, b] of ancestors.entries()) labels.set(b.id, ancestorLabels[i]!)
+    if (current) labels.set(current.id, currentLabel)
     const icons = new Map<string, string>()
     for (const [i, b] of ancestors.entries()) icons.set(b.id, ancestorIcons[i]!)
     const frag = buildCrumbTrail(
       {
         ancestors,
+        ...(current ? { current } : {}),
         find,
         labelOf: (b) => labels.get(b.id) ?? blockLabel(b, find),
         iconOf: (b) => icons.get(b.id) ?? tabIconOf(b, { find }),

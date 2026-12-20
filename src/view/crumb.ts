@@ -12,6 +12,8 @@ import { renderIcon } from './icons.ts'
 export interface CrumbTrailInput {
   /** 从根到父的祖先链（不含当前块） */
   ancestors: readonly Block[]
+  /** 当前块：不进可见路径，只作为读屏的当前位置标记（aria-current） */
+  current?: Block | null
   /** 引用目标的显示名解析器（`blockLabel` 用） */
   find?: FindBlock
   /** 祖先格额外宿主类（例如行首上下文格 `blk-context-cell`） */
@@ -80,6 +82,15 @@ export function buildCrumbTrail(input: CrumbTrailInput, handlers: CrumbTrailHand
       el.addEventListener('click', (e) => onCrumb(b.id, e))
     }
     fragment.appendChild(el)
+  }
+
+  if (input.current) {
+    const here = document.createElement('span')
+    here.className = 'crumb-sr'
+    here.dataset.blockId = input.current.id
+    here.setAttribute('aria-current', 'location')
+    here.textContent = label(input.current)
+    fragment.appendChild(here)
   }
 
   return fragment

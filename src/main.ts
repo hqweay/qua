@@ -4835,10 +4835,10 @@ function syncCrumbs(forceHide = false, reset = false): void {
   const targetId = crumbsCaretId ?? active.id
   const path = kb.pathOf(targetId)
   if (path.length > 0) {
-    chrome.renderCrumbs(path.slice(0, -1), kbGet)
+    chrome.renderCrumbs(path.slice(0, -1), kbGet, path[path.length - 1]!)
     return
   }
-  chrome.renderCrumbs(activeTrail(), kbGet)
+  chrome.renderCrumbs(activeTrail(), kbGet, active)
 }
 
 function renderCenterTabs(tabs: readonly TabInfo[]): void {
