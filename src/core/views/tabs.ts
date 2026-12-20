@@ -18,17 +18,22 @@ export function sameCenterView(a: CenterView, b: CenterView): boolean {
 export type ActiveCenterTab =
   | { kind: 'block'; activeId: string; feed: boolean; pinned: boolean }
   | { kind: 'surface'; pinned: boolean }
+  /** 空白页签：没有内容、没有状态，只是一个还没去任何地方的落点 */
+  | { kind: 'blank' }
 
 export type CenterNavPlan =
   /** 在当前页签里导航（未钉住；或钉住页签的目标就是它自己 ＝ 同块刷新/定位） */
   | 'current'
+  /** 空白页签没有状态：目标直接占用这一格（把空白换成目标视图，不另开也不丢弃） */
+  | 'replace'
   /** 未钉住的表面页签是终点面：摘掉它，导航落到相邻页签再判 */
   | 'detach'
   /** 当前页签被钉住且目标不是它自己：原页签不动，目标切到已有页签或另开一张新页签 */
   | 'fork'
 
 export function centerNavPlan(active: ActiveCenterTab, target: CenterView): CenterNavPlan {
-  if (active.kind !== 'block') return active.pinned ? 'fork' : 'detach'
+  if (active.kind === 'blank') return 'replace'
+  if (active.kind === 'surface') return active.pinned ? 'fork' : 'detach'
   if (!active.pinned) return 'current'
   return sameCenterView({ id: active.activeId, feed: active.feed }, target) ? 'current' : 'fork'
 }

@@ -42,4 +42,5 @@ test('编辑区判据：设置/助手/搜索等表面页签与回收站派生面
 test('编辑区判据：缺 face 的事实不当作大纲面（防止只凭 blockId 误判）', () => {
   assert.equal(editorFaceActive([{ active: true, blockId: 'b1' }]), false, '没有 face 不是大纲面')
   assert.equal(editorFaceActive([{ active: true, blockId: 'b1', surface: { kind: 'utility', face: 'search' }, face: 'outline' }]), false, '带表面身份的不算编辑区')
+  assert.equal(editorFaceActive([{ active: true, blank: true, blockId: null, face: null }]), false, '空白页签不是编辑区')
 })

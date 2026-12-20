@@ -25,6 +25,12 @@ export type SurfaceRef =
   | { kind: 'utility'; face: UtilityFaceId }
 
 /**
+ * 中心表面宿主能收的一格：表面 tab（派生/工具）或空白页签的起步面。
+ * 阅读/播放是块页签的另外两面，走各自通道，不在这里。
+ */
+export type CenterBodyRef = SurfaceRef | { kind: 'newtab' }
+
+/**
  * 一张表面 tab 的**去重键**：派生/工具按 kind——同一张面全局只有一张 tab，
  * 再开＝切过去。判据只答「同 kind 同 id 是同一张」；「这个 id 存不存在」归
  * 两张目录各自的守卫（入口先过守卫才到这里）。

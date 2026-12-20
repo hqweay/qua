@@ -32,6 +32,11 @@ test('表面页签：未钉住沿用先摘掉再落到相邻页签；钉住则�
   assert.equal(centerNavPlan({ kind: 'surface', pinned: true }, { id: 'page-a', feed: false }), 'fork')
 })
 
+test('空白页签：没有状态，任何导航目标都原地占这一格（replace）', () => {
+  assert.equal(centerNavPlan({ kind: 'blank' }, { id: 'page-a', feed: false }), 'replace')
+  assert.equal(centerNavPlan({ kind: 'blank' }, { id: 'today', feed: true }), 'replace')
+})
+
 test('同一视图身份只看（块 id，日记流形态）：id 相同但 feed 不同不算同一个视图', () => {
   assert.equal(sameCenterView({ id: 'a' }, { id: 'a', feed: false }), true)
   assert.equal(sameCenterView({ id: 'a', feed: true }, { id: 'a' }), false)

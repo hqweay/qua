@@ -268,6 +268,7 @@ export const MSG = {
   'ui.dock.tabDropCard': '放到这个页签',
   'ui.tabs.feed': '日记流',
   'ui.tabs.new': '新建页签',
+  'ui.tabs.blankTitle': '新页签',
   'ui.tabs.close': '关闭页签',
   'ui.tabs.all': '{n} 个页签',
   'ui.tabs.group': '全部页签',

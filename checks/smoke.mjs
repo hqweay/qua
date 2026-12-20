@@ -30711,12 +30711,20 @@ await check('T204 tab：新建/切换/关闭；每个 tab 各自的位置与历�
       })),
     }))
 
-  // ① 新建 tab（今日）：当前 tab 的位置被存档，新 tab 从自己的顶部开始
+  // ① 新建 tab：先开一张空白新页签（不换当前视图），再让它落到今日日记流占这一格；
+  //    当前 tab 的位置被存档，新 tab 从自己的顶部开始
   await page.evaluate(() => window.__qua.invoke('core.tab/new', {}))
+  await page.waitForTimeout(250)
+  const blank = await tabState()
+  assert(
+    blank.tabs.length === 2 && blank.tabs[1].active && blank.tabs[1].title === '新页签' && blank.activeId === aid,
+    `新建 tab 应先出现空白新页签并成为活跃（不写库、不换视图）：${JSON.stringify(blank)}`,
+  )
+  await page.evaluate(() => window.__qua.invoke('core.journal/today', {}))
   await page.waitForTimeout(400)
   const fresh = await tabState()
-  assert(fresh.tabs.length === 2 && fresh.tabs[1].active, `新建 tab 应出现并成为活跃：${JSON.stringify(fresh)}`)
-  assert(fresh.activeId !== aid, `新 tab 不应该是同一个视图：${JSON.stringify(fresh)}`)
+  assert(fresh.tabs.length === 2 && fresh.tabs[1].active, `空白页签落地应仍占同一格：${JSON.stringify(fresh)}`)
+  assert(fresh.activeId !== aid, `落成今日日记流后不应该是同一个视图：${JSON.stringify(fresh)}`)
   assert(fresh.scrollTop === 0, `新 tab 从自己的顶部开始：${JSON.stringify(fresh)}`)
 
   // ② 切回 tab 1：它自己的位置/光标原样回来
@@ -38362,9 +38370,12 @@ await check('T281f 全局筛选且／或切换：包含多处条件可切且/或
 await check('T282 页签：同一块不重复打开；放得下就平铺、放不下交给集合入口', async () => {
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1920, height: 800 } })
   const pageIds = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
-  for (let i = 0; i < 5; i++) {
+  assert(pageIds.length >= 5, `前置：种子里至少要有五个不同页可用（开五张不同视图）：${pageIds.length}`)
+  // 第一张 tab 先落到 pageIds[0]；其余四张各用「+ 开空白新页签 → 落成目标页」占一格
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[0])
+  for (let i = 1; i < 5; i++) {
     await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
-    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i % pageIds.length])
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i])
   }
   await page.waitForTimeout(150)
   const shape = await page.evaluate(() => {
@@ -38427,7 +38438,7 @@ await check('T282 页签：同一块不重复打开；放得下就平铺、放�
   assert(now.title === wanted, `从集合切过去后顶栏应显示那一屏：${now.title} vs ${wanted}`)
   assert(now.list === '5', '切屏不该改变 tab 总数')
 
-  // 同一个块不重复打开：先按一次 + 把今日那张开出来，之后连按都不该再新增
+  // 空白新页签只留一张：先按一次 + 开出一张空白新页签（+1），之后连按都不该再新增
   await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
   await page.waitForTimeout(120)
   const before = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
@@ -38444,14 +38455,14 @@ await check('T282 页签：同一块不重复打开；放得下就平铺、放�
       list: document.getElementById('center-tab-list').textContent,
     }
   })
-  assert(dup.total === before, `同一个块再按 + 不该新增 tab：${before} → ${dup.total}`)
-  assert(new Set(dup.titles).size === dup.titles.length, `每张 tab 应指向不同的块：${JSON.stringify(dup.titles)}`)
+  assert(dup.total === before, `空白页签已开着，再按 + 不该新增 tab：${before} → ${dup.total}`)
+  assert(new Set(dup.titles).size === dup.titles.length, `每张 tab 名字应各不相同（同一视图只开一张，空白只留一张）：${JSON.stringify(dup.titles)}`)
   assert(dup.scrollbar === 'none' && dup.list === String(dup.total), `去重后顶栏仍不该露滚动条：${JSON.stringify(dup)}`)
   await ctx.close()
   return `${shape.total} 张不同名 tab 全平铺；重复按 + 不新增（${dup.total} 张不变）；集合 ${rows.length} 行可切换`
 })
 
-await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当前屏时闪一下而不是没反应', async () => {
+await check('T282b 顶栏 +：开出一张空白新页签（不写库）；空白只留一张，已开着时闪一下', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
 
@@ -38473,32 +38484,231 @@ await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当�
     `「+」的尺寸应和其它顶栏图标一致：${JSON.stringify(geom)}`,
   )
 
-  // ② 冷启动只有今日这一张：按 + 不去重造第二张，但当前 tab 要闪一下
+  // ② 冷启动只有今日这一张：按 + 开出一张空白新页签（不是今日日记流、不写库）
+  const beforeBlocks = await page.evaluate(() => window.__qua.blocks().length)
   const before = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
   assert(before === 1, `前置：冷启动应只有一张 tab：${before}`)
+  await page.click('#center-tab-add')
+  await page.waitForTimeout(220)
+  const opened = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    activeTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+    activeIcon: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-icon')?.dataset.icon ?? '',
+    face: document.getElementById('center-surface')?.dataset.face ?? '',
+    surfaceHidden: Boolean(document.getElementById('center-surface')?.hidden),
+    scrollHidden: Boolean(document.getElementById('scroll')?.hidden),
+    headHidden: Boolean(document.getElementById('center-head')?.hidden),
+    actions: [...document.querySelectorAll('.newtab-face .dock-launcher-item')].map((el) => ({
+      action: el.dataset.action ?? '',
+      label: el.querySelector('.dock-launcher-label')?.textContent ?? '',
+      key: el.querySelector('.dock-launcher-key')?.textContent ?? '',
+    })),
+    focusedAction: document.activeElement?.dataset?.action ?? '',
+    blocks: window.__qua.blocks().length,
+  }))
+  assert(opened.tabs === before + 1, `按 + 应开出一张新页签：${before} → ${opened.tabs}`)
+  assert(opened.activeTitle === '新页签' && opened.activeIcon === 'lucide:square-plus', `新页签标题与图标：${JSON.stringify(opened)}`)
+  assert(
+    opened.face === 'newtab' && !opened.surfaceHidden && opened.scrollHidden && opened.headHidden,
+    `空白页签应显示起步面（不是编辑器／不是日记流）：${JSON.stringify(opened)}`,
+  )
+  assert(opened.blocks === beforeBlocks, `按 + 不写库：${beforeBlocks} → ${opened.blocks}`)
+  assert(
+    opened.actions.map((a) => a.label).join('/') === '新建页面/回到今日/搜索/命令面板',
+    `起步面四行应是既有命令：${JSON.stringify(opened.actions)}`,
+  )
+  assert(
+    opened.actions.map((a) => a.action).join('/') === 'core.page/new/core.journal/today/core.search/open/core.command-palette/show',
+    `四行动作 id 应固定：${JSON.stringify(opened.actions)}`,
+  )
+  assert(opened.actions.every((a) => a.key !== ''), `四行都带真实键位提示：${JSON.stringify(opened.actions)}`)
+  assert(opened.focusedAction === 'core.page/new', `空白页签出现时焦点应落第一行：${JSON.stringify(opened)}`)
+
+  // ③ 空白页签只留一张：当前已是它，再按 + 不新增且闪一下
   await page.click('#center-tab-add')
   const pulsed = await page.evaluate(() => ({
     tabs: document.querySelectorAll('#center-tabs .center-tab').length,
     pulse: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.pulse ?? '',
   }))
-  assert(pulsed.tabs === before, `视图已开着就不该新增同名 tab：${before} → ${pulsed.tabs}`)
+  assert(pulsed.tabs === opened.tabs, `空白页签已开着就不该再新增：${opened.tabs} → ${pulsed.tabs}`)
   assert(pulsed.pulse === '1', `按了 + 却没有任何可见反馈：${JSON.stringify(pulsed)}`)
   await page.waitForTimeout(350)
   const cleared = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.pulse ?? '')
   assert(cleared === '', '闪光要自己收掉，不该常驻高亮')
 
-  // ③ 从一张页面按 +：真的开出今日那张
+  // ④ 从空白页签落成页面：占同一格；再从页面按 + 会再开一张空白新页签
   const pages = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
   await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pages[0])
-  await page.waitForTimeout(120)
-  const onPage = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
-  await page.click('#center-tab-add')
   await page.waitForTimeout(200)
-  const after = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
-  assert(after === onPage + 1, `从页面按 + 应开一张新 tab：${onPage} → ${after}`)
+  const onPage = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    faceBlank: Boolean(document.querySelector('.newtab-face')),
+    scrollHidden: Boolean(document.getElementById('scroll')?.hidden),
+    activeTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+  }))
+  assert(
+    onPage.tabs === opened.tabs && !onPage.faceBlank && !onPage.scrollHidden && onPage.activeTitle !== '新页签',
+    `从空白页签落到页面应占同一格（不新增）：${JSON.stringify(onPage)}`,
+  )
+  await page.click('#center-tab-add')
+  await page.waitForTimeout(220)
+  const after = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    activeTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+  }))
+  assert(after.tabs === onPage.tabs + 1 && after.activeTitle === '新页签', `从页面按 + 应再开一张空白页签：${JSON.stringify(after)}`)
 
   await ctx.close()
-  return `「+」与其它顶栏图标同为 28px；当前屏已开着时闪一下不新增；从页面按 + 新增一张（${onPage}→${after}）`
+  return `「+」与其它顶栏图标同为 28px；按 + 开出空白新页签（不写库、四行动作、焦点落第一行）；已开着闪一下不新增；落成页后按 + 再开一张`
+})
+
+await check('T282m 空白新页签的起步面：四行动作走既有命令、落地占同一格；右键只有关闭类行', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const labels = () =>
+    page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''))
+  const invoke = (name, args = {}) =>
+    page.evaluate(({ name, args }) => window.__qua.invoke(name, args, 'api'), { name, args })
+
+  // ① 按 + 开空白新页签：焦点默认第一行，↑/↓ 在四行之间移动
+  await page.click('#center-tab-add')
+  await page.waitForTimeout(220)
+  const blankTabId = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '')
+  assert(blankTabId !== '', '前置：空白新页签应是当前页签')
+  const focusNow = () => page.evaluate(() => document.activeElement?.dataset?.action ?? '')
+  assert((await focusNow()) === 'core.page/new', `前置：焦点在「新建页面」行：${await focusNow()}`)
+  await page.keyboard.press('ArrowDown')
+  assert((await focusNow()) === 'core.journal/today', `↓ 应移到下一行：${await focusNow()}`)
+  await page.keyboard.press('ArrowUp')
+  assert((await focusNow()) === 'core.page/new', `↑ 应移回上一行：${await focusNow()}`)
+
+  // ② 右键只有关闭类行（无重命名/钉住/复制/右槽打开）
+  const bx = await page.evaluate((id) => {
+    const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)?.getBoundingClientRect()
+    return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
+  }, blankTabId)
+  assert(bx, '空白页签要有几何')
+  await page.mouse.click(bx.x, bx.y, { button: 'right' })
+  await page.waitForFunction(() => document.querySelectorAll('.layer-item').length >= 1, null, { timeout: 2000 })
+  const tabMenu = await labels()
+  assert(tabMenu.includes('关闭当前页签'), `空白页签右键要有「关闭当前页签」：${JSON.stringify(tabMenu)}`)
+  for (const hidden of ['重命名页签…', '钉住页签', '复制', '在右槽打开']) {
+    assert(!tabMenu.includes(hidden), `空白页签没有对象可${hidden}，右键不该有这一行：${JSON.stringify(tabMenu)}`)
+  }
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+
+  // ③ 点「新建页面」→ 既有页候选浮层（先问名字）→ 建页并打开，占同一格
+  await page.locator('.newtab-face .dock-launcher-item[data-action="core.page/new"]').click()
+  await page.waitForSelector('.layer .layer-input', { timeout: 3000 })
+  await page.waitForFunction(() => document.activeElement?.classList?.contains('layer-input') === true, null, { timeout: 2000 })
+  const picker = await page.evaluate(() => document.querySelector('.layer .layer-input')?.getAttribute('placeholder') ?? '')
+  assert(picker === '找页，或输入新名字', `新建页面应走既有页候选浮层：${picker}`)
+  await page.keyboard.type('空白页签起步页甲')
+  await page.waitForTimeout(220)
+  const pickerState = await page.evaluate(() => ({
+    value: document.querySelector('.layer .layer-input')?.value ?? '',
+    rows: [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent ?? ''),
+  }))
+  assert(
+    pickerState.value === '空白页签起步页甲' && pickerState.rows.some((r) => r.includes('新建页面「空白页签起步页甲」') || r.includes('一个空白页签起步页甲')),
+    `页候选输入应生效并给出新建行：${JSON.stringify(pickerState)}`,
+  )
+  await page.locator('.layer-item', { hasText: '空白页签起步页甲' }).click()
+  await page.waitForTimeout(320)
+  const afterPage = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    activeTabId: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '',
+    title: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+    faceBlank: Boolean(document.querySelector('.newtab-face')),
+    surfaceHidden: Boolean(document.getElementById('center-surface')?.hidden),
+    scrollHidden: Boolean(document.getElementById('scroll')?.hidden),
+    headHidden: Boolean(document.getElementById('center-head')?.hidden),
+    pages: window.__qua.pages().map((p) => p.title),
+  }))
+  assert(afterPage.pages.includes('空白页签起步页甲'), `应真的建出页面：${JSON.stringify(afterPage.pages)}`)
+  assert(
+    afterPage.faceBlank === false && afterPage.surfaceHidden && !afterPage.scrollHidden && !afterPage.headHidden,
+    `落成页面后应回到编辑器：${JSON.stringify(afterPage)}`,
+  )
+  assert(
+    afterPage.tabs === 2 && afterPage.activeTabId === blankTabId && afterPage.title === '空白页签起步页甲',
+    `从空白页签出发应占同一格（tab id 不变）：${JSON.stringify(afterPage)}`,
+  )
+
+  // ④ 从页面按 + 再开空白 → 点「搜索」⇒ 既有 ⌘K 搜索浮层（不换 tab，不新页面）
+  await page.click('#center-tab-add')
+  await page.waitForTimeout(220)
+  const blank2 = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '')
+  assert(blank2 !== '', '前置：应有第二张空白新页签')
+  await page.locator('.newtab-face .dock-launcher-item[data-action="core.search/open"]').click()
+  await page.waitForSelector('.search-overlay', { timeout: 3000 })
+  const searchOverlay = await page.evaluate(() => ({
+    open: Boolean(document.querySelector('.search-overlay')),
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    activeTabId: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '',
+  }))
+  assert(
+    searchOverlay.open && searchOverlay.tabs === 3 && searchOverlay.activeTabId === blank2,
+    `搜索应打开既有 ⌘K 浮层（空白页签原地留着）：${JSON.stringify(searchOverlay)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  assert(!(await page.evaluate(() => Boolean(document.querySelector('.search-overlay')))), 'Esc 应收起搜索浮层')
+
+  // ⑤ 从空白点「回到今日」：日记流已在第一张页签开着 ⇒ 收掉空白、切回那张
+  const firstTabId = await page.evaluate(() => document.querySelector('#center-tabs .center-tab')?.dataset.tabId ?? '')
+  await page.locator('.newtab-face .dock-launcher-item[data-action="core.journal/today"]').click()
+  await page.waitForTimeout(320)
+  const afterToday = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    activeTabId: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '',
+    title: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+    faceBlank: Boolean(document.querySelector('.newtab-face')),
+  }))
+  assert(
+    afterToday.tabs === 2 && afterToday.activeTabId === firstTabId && afterToday.title === '日记流' && !afterToday.faceBlank,
+    `回到今日：日记流已开着 ⇒ 收掉空白并切回既存页签（不造第二份、不丢原页签）：${JSON.stringify({ firstTabId, afterToday })}`,
+  )
+
+  // ⑥ 从日记流按 + 开空白 → 点「命令面板」⇒ 既有命令面板浮层；表面命令则占空白同一格
+  await page.click('#center-tab-add')
+  await page.waitForTimeout(220)
+  const blank3 = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '')
+  await page.locator('.newtab-face .dock-launcher-item[data-action="core.command-palette/show"]').click()
+  await page.waitForSelector('.layer .layer-input', { timeout: 3000 })
+  const palette = await page.evaluate(() => ({
+    placeholder: document.querySelector('.layer .layer-input')?.getAttribute('placeholder') ?? '',
+    blankStillThere: Boolean(document.querySelector('.newtab-face')),
+  }))
+  assert(
+    palette.placeholder === '搜索命令…' && palette.blankStillThere,
+    `命令面板应打开既有命令面板浮层（空白页签原地留着）：${JSON.stringify(palette)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  await invoke('core.settings/open')
+  await page.waitForTimeout(300)
+  const afterSurface = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    activeTabId: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '',
+    title: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+    face: document.getElementById('center-surface')?.dataset.face ?? '',
+    faceBlank: Boolean(document.querySelector('.newtab-face')),
+  }))
+  assert(
+    afterSurface.tabs === 3 &&
+      afterSurface.activeTabId === blank3 &&
+      afterSurface.title === '设置' &&
+      afterSurface.face === 'settings' &&
+      !afterSurface.faceBlank,
+    `表面命令应占空白页签同一格（tab id 不变）：${JSON.stringify(afterSurface)}`,
+  )
+  await invoke('core.tab/close')
+  await page.waitForTimeout(200)
+
+  await ctx.close()
+  return '空白页签右键只有关闭类行；↑↓ 四行可达；新建页面/搜索/回到今日/命令面板各走既有命令；落地占同一格或切回已开页签'
 })
 
 await check('T282h 顶栏 +：紧贴最后一张 tab 右侧（Edge 式），不悬在条尾空白，点击仍新建 tab', async () => {
@@ -38626,44 +38836,64 @@ await check('T282j 同一视图只开一张 tab：未钉住导航到既开视图
   const invoke = (name, args = {}) =>
     page.evaluate(({ name, args }) => window.__qua.invoke(name, args, 'api'), { name, args })
 
-  // ① 未钉住页签里打开已开在另一张 tab 的页：切回既有页签，不把当前页签改成同一视图
+  // ① 空白页签是「还没去哪」的一格：
+  //    目标已开着 ⇒ 收掉空白、切回既存页签；目标没开 ⇒ 原地占这一格（tab id 不变）
   await invoke('core.page/open', { pageId: pageIds[0] })
   await page.waitForTimeout(150)
   const aTitle = await page.evaluate(() => document.querySelector('#center-tabs .center-tab')?.dataset.tip ?? '')
   await invoke('core.tab/new')
   await page.waitForTimeout(180)
   const before = await snap()
-  assert(before.length === 2 && before[1].active && before[0].tip === aTitle, `前置：应有两张 tab 且当前是今日：${JSON.stringify(before)}`)
+  assert(
+    before.length === 2 && before[1].active && before[0].tip === aTitle && before[1].tip === '新页签',
+    `前置：+ 应开出一张空白新页签：${JSON.stringify(before)}`,
+  )
   await invoke('core.page/open', { pageId: pageIds[0] })
   await page.waitForTimeout(220)
   const after = await snap()
-  assert(after.length === 2, `打开已开视图不该新增 tab：${JSON.stringify(after)}`)
+  assert(after.length === 1, `从空白页签打开已开视图不该留两张 tab：${JSON.stringify(after)}`)
   assert(
     after[0].active && after[0].tip === aTitle && after.filter((t) => t.tip === aTitle).length === 1,
-    `应切回已开的 A 页签且只留一张：${JSON.stringify(after)}`,
+    `从空白页签打开已开的 A 应收掉空白、切回 A 且只留一张：${JSON.stringify(after)}`,
   )
-
-  // ② 钉住 A 后打开 B ⇒ 新开未钉住 B；切回钉住的 A 再打开已开的 B ⇒ 切过去，不新增
-  await invoke('core.tab/toggle-pin')
-  await page.waitForTimeout(100)
+  await invoke('core.tab/new')
+  await page.waitForTimeout(180)
+  const blank2Id = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '')
   await invoke('core.page/open', { pageId: pageIds[1] })
   await page.waitForTimeout(200)
-  const bTitle = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tip ?? '')
+  const occupied = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    id: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tabId ?? '',
+    tip: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tip ?? '',
+  }))
+  assert(
+    occupied.tabs === 2 && occupied.id === blank2Id && occupied.tip !== '新页签',
+    `从空白页签打开没开的 B 应原地占同一格（tab id 不变）：${JSON.stringify({ blank2Id, occupied })}`,
+  )
+
+  // ② 钉住 A 后打开新页 C ⇒ 新开未钉住 C；切回钉住的 A 再打开已开的 C ⇒ 切过去，不新增
+  await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab')[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
+  await page.waitForTimeout(160)
+  await invoke('core.tab/toggle-pin')
+  await page.waitForTimeout(100)
+  await invoke('core.page/open', { pageId: pageIds[2] })
+  await page.waitForTimeout(200)
+  const cTitle = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tip ?? '')
   const pinnedBefore = await snap()
   assert(
     pinnedBefore.length === 3 && pinnedBefore[0].pinned && pinnedBefore[0].tip === aTitle && pinnedBefore[2].active && !pinnedBefore[2].pinned,
-    `前置：钉住 A 后打开 B 应新开未钉住 B：${JSON.stringify(pinnedBefore)}`,
+    `前置：钉住 A 后打开新页 C 应新开未钉住 C：${JSON.stringify(pinnedBefore)}`,
   )
   await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab')[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   await page.waitForTimeout(180)
-  await invoke('core.page/open', { pageId: pageIds[1] })
+  await invoke('core.page/open', { pageId: pageIds[2] })
   await page.waitForTimeout(200)
   const pinnedAfter = await snap()
   assert(
     pinnedAfter.length === 3 &&
-      pinnedAfter.filter((t) => t.tip === bTitle).length === 1 &&
-      pinnedAfter.some((t) => t.tip === bTitle && t.active && !t.pinned),
-    `从钉住 A 打开已开的 B 应切到既有 B：${JSON.stringify(pinnedAfter)}`,
+      pinnedAfter.filter((t) => t.tip === cTitle).length === 1 &&
+      pinnedAfter.some((t) => t.tip === cTitle && t.active && !t.pinned),
+    `从钉住 A 打开已开的 C 应切到既有 C：${JSON.stringify(pinnedAfter)}`,
   )
 
   // ③ 表面页签让位到已开的 A：摘掉表面、激活 A，不新增/不重装
@@ -38683,6 +38913,12 @@ await check('T282j 同一视图只开一张 tab：未钉住导航到既开视图
   )
 
   // ④ 复盘落到已在后台的日记流页签：切过去且仍应用复盘窗口/横排布局
+  await invoke('core.tab/new')
+  await page.waitForTimeout(180)
+  await invoke('core.journal/today')
+  await page.waitForTimeout(320)
+  const withFeed = await snap()
+  assert(withFeed.length === final.length + 1 && withFeed[withFeed.length - 1].tip === '日记流', `前置：应有一张日记流页签：${JSON.stringify(withFeed)}`)
   await invoke('core.journal/review', { days: 7 })
   await page.waitForTimeout(400)
   const review = await page.evaluate(() => ({
@@ -38690,10 +38926,10 @@ await check('T282j 同一视图只开一张 tab：未钉住导航到既开视图
     active: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.tip ?? '',
     layout: window.__qua.__editor.layout ?? document.getElementById('editor')?.dataset.layout ?? '',
   }))
-  assert(review.tabs === final.length, `复盘切到既有日记流页签不该新增 tab：${JSON.stringify({ final, review })}`)
+  assert(review.tabs === withFeed.length, `复盘切到既有日记流页签不该新增 tab：${JSON.stringify({ withFeed, review })}`)
   assert(review.active === '日记流' && review.layout === 'row', `复盘应切到日记流页签并切横排布局：${JSON.stringify(review)}`)
   await ctx.close()
-  return `未钉住打开已开页签不重复；钉住 A 打开已开 B 切过去；设置表面让位到已开 A 不重装；复盘切既有日记流而非重复建`
+  return `空白页签打开已开视图收掉空白、未开视图原地占格；钉住 A 打开已开 C 切过去；设置表面让位到已开 A 不重装；复盘切既有日记流而非重复建`
 })
 
 await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不拆建', async () => {

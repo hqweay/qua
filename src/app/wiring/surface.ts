@@ -11,11 +11,12 @@
  * 工具面（搜索）的身体是**有状态的组件**，
  * 只有当前在前的那一份活着；离开就收掉（终点面没有位置恢复），回到词为空的空态。
  */
-import { type SettingsSection, type SurfaceRef } from '../../core/index.ts'
+import { type CenterBodyRef, type SettingsSection, type SurfaceRef } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { TrashCard, type DockContentDeps } from '../../ui/dock/dock-content.ts'
 import { CenterCalendarFace, type CenterCalendarDeps } from '../../ui/views/calendar-face.ts'
+import { NewTabFace, type NewTabFaceDeps } from '../../ui/views/newtab-face.ts'
 import { syncChildren } from '../../view/reconcile.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
@@ -51,13 +52,15 @@ export interface SurfaceDeps {
   playerDeps: () => PlayerFaceDeps
   /** 中心日历面的依赖（系统日历记录/打开/日期选择/设置入口） */
   calendarDeps: () => CenterCalendarDeps
+  /** 空白页签起步面的依赖（动作表与执行全在装配层） */
+  newTabDeps: () => NewTabFaceDeps
   /** 助手的单一会话视图挂到中心表面；返回值在切走/关闭表面时把视图收回隐藏位 */
   mountAssistant: (host: HTMLElement) => () => void
 }
 
-/** 中心这一刻在前的「面」：表面 tab 之一，或块 tab 的阅读面 */
+/** 中心这一刻在前的「面」：表面 tab、空白页签的起步面，或块 tab 的阅读／播放面 */
 type CenterFace =
-  | SurfaceRef
+  | CenterBodyRef
   | { kind: 'reader'; block: string; locator?: CiteLocator }
   | { kind: 'player'; block: string; at?: number }
 
@@ -86,6 +89,8 @@ export function setupSurface(deps: SurfaceDeps) {
   let trashFace: TrashCard | null = null
   /** 中心日历面：同一张面在前期间保住锚日/粒度；离开即收掉 */
   let calendarFace: CenterCalendarFace | null = null
+  /** 空白页签起步面：每次进入现造（无状态），离开即弃 */
+  let newTabFace: NewTabFace | null = null
   /** 深链到快捷键页的意图（自动化卡键位格）：查询词＋目标行，随打开带一次 */
   let pendingKeysQuery: string | undefined = undefined
   let pendingKeysActionId: string | undefined = undefined
@@ -172,6 +177,7 @@ export function setupSurface(deps: SurfaceDeps) {
       calendarFace?.dispose()
       calendarFace = null
     }
+    if (current?.kind !== 'newtab') newTabFace = null
     if (!current) {
       searchFace?.dispose()
       searchFace = null
@@ -247,6 +253,19 @@ export function setupSurface(deps: SurfaceDeps) {
       assistantCleanup = deps.mountAssistant(host)
       return
     }
+    /**
+     * **空白页签的起步面**：无状态列表，进这一面才造；焦点不落进来，
+     * 隐藏正文留着的焦点就会让方向键／回车改到看不见的行。
+     */
+    if (current.kind === 'newtab') {
+      if (!newTabFace) newTabFace = new NewTabFace(deps.newTabDeps())
+      if (newTabFace.root.parentElement !== el) el.replaceChildren(newTabFace.root)
+      el.dataset.face = 'newtab'
+      el.hidden = false
+      chrome.scrollEl.hidden = true
+      if (!newTabFace.root.contains(document.activeElement)) newTabFace.focus()
+      return
+    }
     if (current.kind === 'utility' && current.face === 'settings') {
       settingsFace?.dispose()
       const face = new SettingsFace(deps.settingsDeps())
@@ -303,6 +322,8 @@ export function setupSurface(deps: SurfaceDeps) {
       return
     }
     if (current.kind === 'player') return
+    // 空白页签的起步动作是固定命令表：库变化不改它，更不能重画抢走焦点
+    if (current.kind === 'newtab') return
     // 工具面是**有状态的组件**，库变化不重画：搜索面重跑会打断输入（重画归面上的显式动作），
     // 设置面读的是偏好不是库——内容变了它也不该动
     if (current.kind === 'utility') return
@@ -334,9 +355,11 @@ export function setupSurface(deps: SurfaceDeps) {
       }
     },
     refreshIfShown,
-    /** 现在前面是不是一张**表面 tab**（tab 状态层与诊断用；阅读面不算表面） */
+    /** 现在前面是不是一张**表面 tab**（tab 状态层与诊断用；阅读／播放／空白起步面不算表面） */
     showing(): SurfaceRef | null {
-      return current && current.kind !== 'reader' && current.kind !== 'player' ? current : null
+      return current && current.kind !== 'reader' && current.kind !== 'player' && current.kind !== 'newtab'
+        ? current
+        : null
     },
     /** 现在前面是不是某本书的阅读面（Esc 的 `when` 用）；不是 ⇒ `null` */
     showingReader(): string | null {

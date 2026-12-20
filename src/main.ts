@@ -33,7 +33,7 @@ import { choicesOf } from './core/props/props.ts'
 import { plainText, sliceRuns } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
-import { openAxisOf, validSurfaceRef } from './core/index.ts'
+import { NEW_TAB_ACTIONS, openAxisOf, validSurfaceRef } from './core/index.ts'
 import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
 import type { Op, Tx, TxOrigin } from './core/kb/types.ts'
 import type { OpenAction } from './core/index.ts'
@@ -95,6 +95,7 @@ import { setupConflicts } from './app/wiring/conflicts.ts'
 import { setupAxis } from './app/wiring/axis.ts'
 import { installTooltips } from './ui/overlay/tip.ts'
 import { setupSurface } from './app/wiring/surface.ts'
+import type { NewTabActionItem, NewTabFaceDeps } from './ui/views/newtab-face.ts'
 import { setupDocks } from './app/wiring/docks.ts'
 import { setupCardMenus } from './app/wiring/dock-menus.ts'
 import { createFoldSync } from './app/wiring/fold-sync.ts'
@@ -2029,6 +2030,29 @@ async function syncBackgroundResidentToShell(enabled: boolean): Promise<boolean>
   if (!apply) return false
   const r = (await apply(enabled).catch(() => null)) as { ok?: unknown; enabled?: unknown } | null
   return r?.ok === true && r?.enabled === enabled
+}
+
+/** 空白页签起步动作：命令表在 core，名字／图标读命令声明、键位提示读绑定表（不抄第二份） */
+const newTabDeps = (): NewTabFaceDeps => {
+  const hints = keyHints()
+  const actions: NewTabActionItem[] = []
+  for (const command of NEW_TAB_ACTIONS) {
+    const decl = registry.decl(command)
+    if (!decl) continue
+    const keyHint = hints.get(command)
+    actions.push({
+      id: command,
+      label: decl.title,
+      icon: decl.tile?.icon ?? 'lucide:circle-help',
+      ...(keyHint !== undefined ? { keyHint } : {}),
+    })
+  }
+  return {
+    actions,
+    choose: (id) => {
+      void registry.invoke(id, {}, 'newtab', uiCtx())
+    },
+  }
 }
 
 /** 设置面的依赖（同搜索面的道理：`run`／`scheduleDeviceSave` 晚于本节 ⇒ 闭包现取） */
@@ -3966,6 +3990,7 @@ const surface = setupSurface({
     onExit: () => void closePlayer(),
   }),
   confirm: (o) => layers.confirm(o),
+  newTabDeps,
   calendarDeps: () => ({
     kb,
     store: blocks,
@@ -4872,7 +4897,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
  */
 function openCenterTabRenamePrompt(id: string, el: HTMLElement): void {
   const tab = listTabs().find((x) => x.id === id)
-  if (!tab) return
+  if (!tab || tab.blank) return
   openTabRenamePrompt(layers, el, {
     value: tab.title,
     placeholder: t('ui.tabs.renamePlaceholder'),
@@ -5006,14 +5031,18 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
       })
       layers.openMenu({
         rows: [
-          {
-            id: 'tab/rename',
-            label: t('ui.tabs.rename'),
-            icon: 'lucide:pencil',
-            onActivate: () => {
-              openCenterTabRenamePrompt(id, el)
-            },
-          },
+          ...(tab.blank
+            ? []
+            : [
+                {
+                  id: 'tab/rename',
+                  label: t('ui.tabs.rename'),
+                  icon: 'lucide:pencil',
+                  onActivate: () => {
+                    openCenterTabRenamePrompt(id, el)
+                  },
+                },
+              ]),
           {
             id: 'tab/close',
             label: t('cmd.tab.close'),
@@ -5040,13 +5069,17 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
                 },
               ]
             : []),
-          {
-            id: 'tab/pin',
-            label: tab.pinned ? t('ui.tabs.unpin') : t('ui.tabs.pin'),
-            icon: 'lucide:pin',
-            command: 'core.tab/toggle-pin',
-            args: { tabId: id },
-          },
+          ...(tab.blank
+            ? []
+            : [
+                {
+                  id: 'tab/pin',
+                  label: tab.pinned ? t('ui.tabs.unpin') : t('ui.tabs.pin'),
+                  icon: 'lucide:pin',
+                  command: 'core.tab/toggle-pin',
+                  args: { tabId: id },
+                },
+              ]),
           ...(tab.blockId
             ? [
                 {

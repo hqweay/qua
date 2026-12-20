@@ -397,6 +397,20 @@
   padding: 0 var(--ui-doc-pad) var(--ui-gap-7);
 }
 /*
+  新页签（空白页签）的起步面：一列居中动作。
+  行视觉直接复用侧槽启动器的 `.dock-launcher-*` 行类（slots.css）——这里只管居中与宽度，
+  无标题、无装饰：页签名已经说了这是哪儿。
+*/
+#center-surface[data-face='newtab'] {
+  display: flex;
+  padding-block: var(--ui-gap-7);
+}
+.newtab-face {
+  margin: auto;
+  width: min(280px, 100%);
+  min-width: 0;
+}
+/*
   搜索面是**主从布局**：外框不再整面滚，也不带左右留白——
   滚动与留白归左右两列各自所有（见 `.search-face`／`.search-face-list`）。
   外框继续滚的话，左列表滚到一半、右预览也跟着整面走，「两列各自滚」就不成立。

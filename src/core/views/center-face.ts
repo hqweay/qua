@@ -15,6 +15,8 @@ export interface CenterFaceFacts {
   face?: CenterTabFace | null
   /** 表面页签身份；有它就不是编辑区 */
   surface?: unknown
+  /** 空白页签（新页签）：没有块也没有面，不是编辑区 */
+  blank?: boolean
 }
 
 /** 当前激活页签是不是可编辑的大纲面：编辑器抬头、助手入口与漏斗共用这一条判据。 */
@@ -22,6 +24,7 @@ export function editorFaceActive(tabs: readonly CenterFaceFacts[]): boolean {
   const active = tabs.find((tab) => tab.active)
   return (
     active !== undefined &&
+    active.blank !== true &&
     active.surface === undefined &&
     active.face === 'outline' &&
     typeof active.blockId === 'string' &&

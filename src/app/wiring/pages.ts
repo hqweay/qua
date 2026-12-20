@@ -37,6 +37,7 @@ import {
   type TabDropPlace,
   todayISO,
   type Block,
+  type CenterBodyRef,
   type DerivedCardId,
   type Doc,
   type SecLayout,
@@ -112,10 +113,11 @@ export type PagesDeps = {
   /** tab 条是 UI：状态变化时把「有哪些 tab／哪个活跃／叫什么」交给装配层重画 */
   onTabsChanged?: (tabs: readonly TabInfo[]) => void
   /**
-   * 中心前面现在是哪张**表面**（null ＝ 块编辑器）。表面 tab 的身体归表面宿主，
-   * tab 状态层只说「谁在前」；切回块 tab 时必须通知（编辑器重新可见）。
+   * 中心前面现在是哪张**表面**（null ＝ 块编辑器；`{kind:'newtab'}` ＝ 空白页签的起步面）。
+   * 表面 tab 与空白页签的身体都归表面宿主，tab 状态层只说「谁在前」；
+   * 切回块 tab 时必须通知（编辑器重新可见）。
    */
-  onSurface?: (ref: SurfaceRef | null) => void
+  onSurface?: (ref: CenterBodyRef | null) => void
   /**
    * 块 tab 的**第二个面**：阅读面（`{blockId}`）或回到大纲（`null`）。
    *
@@ -153,6 +155,8 @@ export type TabInfo = {
   face: 'outline' | 'reader' | 'player' | null
   /** 表面页签的身份（派生/工具面）；块页签没有 */
   surface?: SurfaceRef
+  /** 空白页签（新页签）：没有块也没有表面，尚未去任何地方 */
+  blank: boolean
 }
 
 export function setupPages(deps: PagesDeps) {
@@ -245,7 +249,9 @@ export function setupPages(deps: PagesDeps) {
       | { kind: 'derived'; card: DerivedCardId }
       | { kind: 'utility'; face: UtilityFaceId }
     )
-  type TabState = BlockTabState | SurfaceTabState
+  /** 空白页签：无块、无表面、无 doc／位置／历史；只是「还没决定去哪」的一格 */
+  type BlankTabState = TabCommon & { kind: 'blank' }
+  type TabState = BlockTabState | SurfaceTabState | BlankTabState
   const emptyViewState = (): ViewState => ({ scroll: null, sel: null })
   const tabs: TabState[] = []
   let activeTabId = ''
@@ -284,17 +290,20 @@ export function setupPages(deps: PagesDeps) {
     return out
   }
 
-  /** 一张表面 tab 的身份（读出口按 kind 分派；块 tab 不用它） */
+  /** 一张表面 tab 的身份（读出口按 kind 分派；块 tab／空白页签不用它） */
   const surfaceRefOf = (tab: SurfaceTabState): SurfaceRef =>
     tab.kind === 'derived' ? { kind: 'derived', card: tab.card } : { kind: 'utility', face: tab.face }
+  const isSurfaceTab = (tab: TabState): tab is SurfaceTabState => tab.kind === 'derived' || tab.kind === 'utility'
+  const isBlankTab = (tab: TabState): tab is BlankTabState => tab.kind === 'blank'
 
   const tabShellDate = (tab: TabState): string => {
     if (tab.kind !== 'block' || tab.feed) return ''
     return tab.shells.find((c) => journalId(c.date) === tab.activeId)?.date ?? ''
   }
   const defaultTabTitle = (tab: TabState): string => {
+    if (tab.kind === 'blank') return t('ui.tabs.blankTitle')
     // 表面 tab 的名字是目录里的**字典 id**（固定名）：这里取字；不在目录里才兜底
-    if (tab.kind !== 'block') return t(surfaceTitleOf(surfaceRefOf(tab)) ?? 'ui.page.untitled')
+    if (isSurfaceTab(tab)) return t(surfaceTitleOf(surfaceRefOf(tab)) ?? 'ui.page.untitled')
     // 页签是**表面**的名字：日记流就是「日记流」，日期是这一屏的内容，不写进标题
     if (tab.feed) return t('ui.tabs.feed')
     const b = kb.get(tab.activeId)
@@ -305,7 +314,8 @@ export function setupPages(deps: PagesDeps) {
   const tabTitle = (tab: TabState): string => resolveTabTitle(tab.customTitle, defaultTabTitle(tab))
   const tabFind = (id: string) => kb.get(id)
   const tabIcon = (tab: TabState): string => {
-    if (tab.kind !== 'block') return surfaceIconOf(surfaceRefOf(tab)) ?? 'lucide:file'
+    if (tab.kind === 'blank') return 'lucide:square-plus'
+    if (isSurfaceTab(tab)) return surfaceIconOf(surfaceRefOf(tab)) ?? 'lucide:file'
     const b = kb.get(tab.activeId)
     if (tab.feed) return FEED_TAB_ICON
     if (!b) return 'lucide:file'
@@ -325,7 +335,8 @@ export function setupPages(deps: PagesDeps) {
         blockId: tab.kind === 'block' ? tab.activeId : null,
         feed: tab.kind === 'block' && tab.feed,
         face: tab.kind === 'block' ? tab.face : null,
-        ...(tab.kind !== 'block' ? { surface: surfaceRefOf(tab) } : {}),
+        blank: tab.kind === 'blank',
+        ...(isSurfaceTab(tab) ? { surface: surfaceRefOf(tab) } : {}),
       }
     })
   const emitTabs = (): void => {
@@ -343,10 +354,13 @@ export function setupPages(deps: PagesDeps) {
     nav.forward = tab.nav.forward
   }
 
-  /** 当前中心视图是不是「日记流入口」：按 tab 的视图形态，不再靠根数（视口窗口可能只有 1 天） */
+  /**
+   * 当前中心视图是不是「日记流入口」：按 tab 的视图形态，不再靠根数（视口窗口可能只有 1 天）。
+   * 表面／空白页签不是块视图 ⇒ 恒 false（隐藏编辑器里的上一份文档不作数）。
+   */
   function isFeedView(): boolean {
     const tab = currentTab()
-    if (tab && tab.kind === 'block') return tab.feed
+    if (tab) return tab.kind === 'block' && tab.feed
     const mainEd = deps.getMainEd()
     if (!mainEd) return false
     const roots = mainEd.doc.roots
@@ -447,12 +461,13 @@ export function setupPages(deps: PagesDeps) {
   /**
    * 新开一张未钉住的目标块页签：只搭骨架，根、空天格子与位置交给紧随其后的
    * `loadRoots`（命令层的 `setActiveId` 与 `loadPage` 总在同一条同步路径里）。
+   * `keepId` 只给「空白页签原地转成块页签」一处用（保留那张页签的 id／格子）。
    */
-  function makePendingTab(id: string, feed: boolean): BlockTabState {
+  function makePendingTab(id: string, feed: boolean, keepId?: string): BlockTabState {
     const mainEd = deps.getMainEd()
     return {
       kind: 'block',
-      id: `tab-${++tabSeq}`,
+      id: keepId ?? `tab-${++tabSeq}`,
       activeId: id,
       feed,
       face: 'outline',
@@ -498,8 +513,8 @@ export function setupPages(deps: PagesDeps) {
     const mainEd = deps.getMainEd()
     deps.setEd(mainEd)
     if (tab.kind !== 'block') {
-      // 终点面：编辑器保持上一份块视图原样（回来时原位恢复），身体归表面宿主
-      deps.onSurface?.(surfaceRefOf(tab))
+      // 终点面／起步面：编辑器保持上一份块视图原样（回来时原位恢复），身体归表面宿主
+      deps.onSurface?.(tab.kind === 'blank' ? { kind: 'newtab' } : surfaceRefOf(tab))
       enterTabSurface(deps.getChrome().centerSurfaceEl)
       deps.syncCrumbs(true)
       deps.renderDocks()
@@ -625,6 +640,32 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /**
+   * 空白页签被目标消费的唯一落点（块视图导航与表面打开共用）：
+   *   · 目标已由别的页签承载 ⇒ 摘掉空白（零状态可留）并切过去，返回 `switched`；
+   *   · 否则把这一格（同一 tab id、原位置）换成 `make` 造的目标页签，返回 `replaced`。
+   * `replaced` 不在这里装载：块视图由 `setActiveId` 的调用方随后 `loadPage`，表面由 `openSurfaceTab` `loadTab`。
+   */
+  function consumeBlankTab(
+    blank: BlankTabState,
+    existing: TabState | undefined,
+    make: (tabId: string) => TabState,
+  ): { kind: 'switched' } | { kind: 'replaced'; tab: TabState } {
+    const at = tabs.indexOf(blank)
+    if (existing) {
+      if (at >= 0) tabs.splice(at, 1)
+      activeTabId = ''
+      activateTab(existing.id)
+      return { kind: 'switched' }
+    }
+    const tab = make(blank.id)
+    if (at >= 0) tabs[at] = tab
+    else tabs.push(tab)
+    activeTabId = tab.id
+    syncNav()
+    return { kind: 'replaced', tab }
+  }
+
+  /**
    * 打开一张**表面 tab**（派生/工具面）。按 kind 去重：同一张面全局只有一张，
    * 已经开着 ⇒ 切过去。终点面：没有历史、没有位置，关闭即回。
    * 能不能开由目录守卫（`isValidSurfaceRef`）说了算；这里不再验第二遍。
@@ -632,7 +673,17 @@ export function setupPages(deps: PagesDeps) {
   function openSurfaceTab(ref: SurfaceRef): boolean {
     initTabs()
     const key = surfaceRefKey(ref)
-    const existing = tabs.find((tab) => tab.kind !== 'block' && surfaceRefKey(surfaceRefOf(tab)) === key)
+    const existing = tabs.find((tab) => isSurfaceTab(tab) && surfaceRefKey(surfaceRefOf(tab)) === key)
+    const cur = currentTab()
+    if (cur && isBlankTab(cur)) {
+      const take = consumeBlankTab(cur, existing, (tabId): SurfaceTabState =>
+        ref.kind === 'derived'
+          ? { kind: 'derived', id: tabId, card: ref.card }
+          : { kind: 'utility', id: tabId, face: ref.face },
+      )
+      if (take.kind === 'replaced') loadTab(take.tab)
+      return true
+    }
     if (existing) return activateTab(existing.id)
     captureActive()
     const tab: SurfaceTabState =
@@ -647,24 +698,26 @@ export function setupPages(deps: PagesDeps) {
   }
 
   /**
-   * `+`：**同一个视图只开一张 tab**。
+   * `+`：开一张**空白页签**（没有块、不写库）。
    *
-   * 从前这里无条件 `makeTab`，连按 `+` 就造出同一个「今日日记流」的 N 份状态——
-   * 名字相同、内容相同，只有各自的滚动位置／历史不同，顶栏却要为它们平铺 N 格。
-   * 现在与 `⌘+点`（`openInNewTab`）走同一条去重：已开着就切过去，不制造第二份状态。
-   * ⚠️ `openInNewTab` 返回 true 也包含「已经开着且就是当前」的情形（T277），
-   *    别拿这个布尔判断「有没有新造一张」。
+   * 空白页签没有状态（零滚动／光标／历史），所以全局只留一张：已开着就切过去
+   * （已是当前 ⇒ 由 UI 闪一下）；从它出发的任何落地占用这一格（见 `setActiveId`／`openSurfaceTab`）。
    */
   function newTab(): boolean {
     initTabs()
-    const today = journalId(todayISO())
-    const todayBlock = kb.get(today)
-    const cur = currentTab()
-    const blockTab = cur?.kind === 'block' ? cur : undefined
-    const targetId = todayBlock ? today : (blockTab?.activeId ?? '')
-    const targetFeed = todayBlock ? true : Boolean(blockTab?.feed)
-    if (!targetId) return false
-    return openInNewTab(targetId, targetFeed)
+    if (!deps.getMainEd()) return false
+    const existing = tabs.find(isBlankTab)
+    if (existing) {
+      if (existing.id !== activeTabId) activateTab(existing.id)
+      return true
+    }
+    captureActive()
+    const tab: BlankTabState = { kind: 'blank', id: `tab-${++tabSeq}` }
+    tabs.push(tab)
+    activeTabId = tab.id
+    syncNav()
+    loadTab(tab)
+    return true
   }
 
   /** 一张不剩时的收尾：补一张今日并保住被关那张的 id（顶栏按 id 对账，hover 中的行原地更新） */
@@ -781,7 +834,7 @@ export function setupPages(deps: PagesDeps) {
   function togglePinTab(id?: string): boolean {
     initTabs()
     const tab = tabs.find((x) => x.id === (id ?? activeTabId))
-    if (!tab) return false
+    if (!tab || isBlankTab(tab)) return false
     tab.pinned = tab.pinned !== true
     emitTabs()
     return true
@@ -791,7 +844,7 @@ export function setupPages(deps: PagesDeps) {
   function renameTab(id: string | undefined, title: string): boolean {
     initTabs()
     const tab = tabs.find((x) => x.id === (id ?? activeTabId))
-    if (!tab) return false
+    if (!tab || isBlankTab(tab)) return false
     const cleaned = cleanTabTitle(title)
     if (cleaned === undefined) delete tab.customTitle
     else tab.customTitle = cleaned
@@ -1082,6 +1135,7 @@ export function setupPages(deps: PagesDeps) {
       /**
        * 中心导航的唯一落点判据（`centerNavPlan`）：
        *   · 目标视图已在别的页签开着 ⇒ 切过去，当前页签原样留在后台（一个视图只有一张 tab）；
+       *   · 空白页签 ⇒ 目标原地占这一格（同一 id；空白没有状态可留），目标已开着则收掉空白再切过去；
        *   · 未钉住的块 tab／目标就是钉住页签自己 ⇒ 在当前页签里换内容或刷新；
        *   · 未钉住的表面 tab 是终点面 ⇒ 摘掉它，落到相邻页签再判（历史与位置不保留）；
        *   · 当前页签被钉住且目标不是它自己 ⇒ 原页签文档/位置/历史原样不动，
@@ -1103,10 +1157,19 @@ export function setupPages(deps: PagesDeps) {
         const plan = centerNavPlan(
           active.kind === 'block'
             ? { kind: 'block' as const, activeId: active.activeId, feed: active.feed, pinned: active.pinned === true }
-            : { kind: 'surface' as const, pinned: active.pinned === true },
+            : active.kind === 'blank'
+              ? { kind: 'blank' as const }
+              : { kind: 'surface' as const, pinned: active.pinned === true },
           { id, feed },
         )
         if (plan === 'current') break
+        if (plan === 'replace' && active.kind === 'blank') {
+          // 空白页签：目标已开着 ⇒ 收掉空白切过去；否则原地转成块页签（同一 id／同一格），后续流程只填内容
+          const existing = tabs.find((tab) => tabShowsView(tab, id, feed))
+          const take = consumeBlankTab(active, existing, (tabId) => makePendingTab(id, feed, tabId))
+          if (take.kind === 'switched') return false
+          break
+        }
         if (plan === 'fork') {
           const existing = tabs.find((tab) => tabShowsView(tab, id, feed))
           if (existing) {
@@ -1165,7 +1228,12 @@ export function setupPages(deps: PagesDeps) {
       emitTabs()
       return true
     },
-    rootIds: () => deps.getMainEd().doc.roots.map((b) => b.id),
+    // 表面／空白页签不是块视图：隐藏编辑器里的上一份根不作数（否则「聚焦同一块」会早退成没反应）
+    rootIds: () => {
+      const cur = currentTab()
+      if (cur && cur.kind !== 'block') return []
+      return deps.getMainEd().doc.roots.map((b) => b.id)
+    },
     // 日记流装载的视图配置：偏好只读（写入走 core.journal/feed-layout），编辑器由装配层持有
     feedLayoutPref: () => deps.prefs().feedLayout,
     applyLayout: (mode) => {

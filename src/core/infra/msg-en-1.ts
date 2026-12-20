@@ -241,6 +241,7 @@ export const EN1 = {
   'ui.dock.tabDropCard': 'Drop into this tab',
   'ui.tabs.feed': 'Journal feed',
   'ui.tabs.new': 'New tab',
+  'ui.tabs.blankTitle': 'New tab',
   'ui.tabs.close': 'Close tab',
   'ui.tabs.all': '{n} tabs',
   'ui.tabs.group': 'All tabs',
