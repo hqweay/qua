@@ -6,7 +6,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dayInMonth, isoWeekNumber, quarterOf } from '../src/ui/views/view-calendar.ts'
+import { isoWeekNumber } from '../src/core/infra/calendar-display.ts'
+import { dayInMonth, quarterOf } from '../src/ui/views/view-calendar.ts'
 
 test('ISO 周号：周一起始，跨年周归周四所在年', () => {
   assert.equal(isoWeekNumber('2026-11-30'), 49)

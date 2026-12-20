@@ -284,7 +284,6 @@ export const EN4 = {
   'ui.block.schemaHint': 'Property definition (the body is the definition name and cannot be edited inline) · Click to focus · Drag to move · Right-click to open the menu',
   'ui.block.menuHint': 'Right-click to open the block menu',
   'ui.block.handleHint': 'Drag to reorder · Right-click to open the block menu',
-  'ui.block.placeholderFirst': 'Write something... (press / for commands)',
   'ui.tag.mark': 'Tag',
   'ui.atom.unknown': 'Unknown reference',
   'ui.atom.image': 'Image',

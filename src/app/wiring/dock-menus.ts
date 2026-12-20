@@ -99,6 +99,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
     const tray = entry?.kind === 'tray' ? entry : null
     const b = entry?.kind === 'block' ? deps.kb.get(entry.block) : undefined
     const isWindow = entry?.kind === 'block'
+    const isCalendarCard = entry?.kind === 'derived' && entry.card === 'calendar'
     const blockId = b?.id ?? ''
     const windows = tab.cards.filter((e) => e.kind === 'block')
     const anyExpanded = tab.cards.some((e) => !isLeafEntry(e) && !isCardCollapsed(dock, tab, e))
@@ -148,6 +149,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
         ? [{ id: 'center', label: t('cmd.surface.open'), icon: 'lucide:external-link' }]
         : []),
       ...(centerOpenable ? [{ id: 'openWide', label: t('ui.dock.openWide'), icon: 'lucide:maximize-2' }] : []),
+      ...(isCalendarCard ? [{ id: 'calendarSettings', label: t('ui.dock.calendarSettings'), icon: 'lucide:settings' }] : []),
       { id: 'closeOthers', label: t('ui.dock.closeOtherWindows'), icon: 'lucide:circle-x', disabled: windows.length <= 1 },
       { id: 'closeAll', label: t('ui.dock.closeAllWindows'), icon: 'lucide:x', disabled: windows.length === 0 },
       {
@@ -206,6 +208,9 @@ export function setupCardMenus(deps: DockMenusDeps) {
             if (entry?.kind === 'block') void deps.getRegistry().invoke('core.block/focus-block', { blockId }, 'dock')
             else openSurface()
             void deps.getRegistry().invoke('core.view/axis-to', { mode: 'wide' }, 'dock')
+            return
+          case 'calendarSettings':
+            void deps.getRegistry().invoke('core.settings/open', { section: 'calendar' }, 'dock')
             return
           case 'closeOthers':
             deps.closeOtherWindows(side, key)

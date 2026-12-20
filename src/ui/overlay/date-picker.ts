@@ -18,7 +18,7 @@
 import { todayISO, type CalendarMode } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../../view/icons.ts'
-import { monthGrid } from '../chrome/month-grid.ts'
+import { monthGrid, type MonthGrid } from '../chrome/month-grid.ts'
 import { CALENDAR_MODES } from '../views/calendar-time.ts'
 
 export interface DatePickerOpts {
@@ -188,7 +188,10 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
     return el
   }
 
+  let dayGrid: MonthGrid | null = null
   function paintBody(): void {
+    dayGrid?.dispose()
+    dayGrid = null
     body.replaceChildren()
     if (scale === 'month') {
       body.appendChild(monthBody())
@@ -198,19 +201,18 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
       body.appendChild(yearBody())
       return
     }
-    body.appendChild(
-      monthGrid({
-        initial: cursorMonth,
-        ...(scale === 'week' ? { pickWeek: true } : {}),
-        ...(scale === 'day' && opts.mark ? { mark: opts.mark } : {}),
-        outOfMonth: 'dim',
-        onCursor: (m) => {
-          cursorMonth = m
-        },
-        onPick: (date) => pick(date),
-        dayLabel: (date) => t('ui.datepick.dayLabel', { date }),
-      }).el,
-    )
+    dayGrid = monthGrid({
+      initial: cursorMonth,
+      ...(scale === 'week' ? { pickWeek: true } : {}),
+      ...(scale === 'day' && opts.mark ? { mark: opts.mark } : {}),
+      outOfMonth: 'dim',
+      onCursor: (m) => {
+        cursorMonth = m
+      },
+      onPick: (date) => pick(date),
+      dayLabel: (date) => t('ui.datepick.dayLabel', { date }),
+    })
+    body.appendChild(dayGrid.el)
   }
   paintBody()
 

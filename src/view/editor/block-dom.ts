@@ -1010,9 +1010,7 @@ export function makeBlockEl(
    * 不传 ⇒ 不画标签槽（没有森林可查的投影容忍没有 chip）。
    */
   opts: {
-    /** 这一屏只有这一块：空块的占位文案换成「第一句」的口径 */
-    single: boolean
-    /** 空块占位（给了就盖过默认那两句；见 `ViewOpts.placeholder`） */
+    /** 空块占位（给了就盖过默认那句；见 `ViewOpts.placeholder`） */
     placeholder?: string
     /**
      * **这一面接受打字**（`.tx` 落在编辑宿主里）：只有编辑器面传。
@@ -1937,8 +1935,8 @@ export function makeBlockEl(
      * （同一条读回、撤销、搜索、导出）；线由 CSS 画在 `.tx` 两端。
      *
      * 空的分割线不放 `<br>`，换成**零宽光标锚**：它是 flex 行里唯一的正文格，
-     * 光标因此落在线的正中；悬停时锚上用 CSS 显示「添加说明」，聚焦时隐藏
-     * （否则插入点会落在提示字后面）。静态投影（`editable` 不传）不挂提示——
+     * 光标因此落在线的正中；悬停时锚上用 CSS 淡入「添加说明」、聚焦时保留占位
+     * （提示在零宽空格之后，插入点站在它前面）。静态投影（`editable` 不传）不挂提示——
      * 那一面打不了字。锚仍要给：空行需要它承接 `placeCaret`（与 `fillBlockText`
      * 的 `<br>` 是同一招，只是这里的行是居中的）。
      */
@@ -2018,13 +2016,12 @@ export function makeBlockEl(
     blockTypeOf(b) !== DIVIDER_TYPE &&
     isEmptyContent(b.content) &&
     tx.dataset.ph === undefined &&
-    (opts.placeholder || opts.single || (docRoot && el.dataset.alias !== '1'))
+    (opts.placeholder || (docRoot && el.dataset.alias !== '1'))
   ) {
     // 空块的幽灵占位：CSS 生成内容，**不进 DOM 文本**。
-    // 普通空块不再给文案——空行本身已读作「可以写」，占位字反而要处理打字后的隐藏；
-    // 占位只留给单块屏（空页第一句）与调用方显式给的（抬头等名字格子）。
-    // 文档根即使有子块也要一句占位：根是全篇唯一 H1，空着时不能读成「没有标题」。
-    tx.dataset.ph = opts.placeholder ?? t(docRoot && el.dataset.alias !== '1' ? 'ui.doc.untitled' : 'ui.block.placeholderFirst')
+    // 空行本身已读作「可以写」——默认不挂文案；
+    // 占位只留给调用方显式给的（抬头等名字格子）与空文档根（全篇唯一 H1）。
+    tx.dataset.ph = opts.placeholder ?? t('ui.doc.untitled')
   }
 
   /**

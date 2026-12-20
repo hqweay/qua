@@ -840,7 +840,11 @@ export function setupDocks(deps: DocksDeps) {
       inst.dispose()
       libraryCards.delete(k)
     }
-    for (const k of [...calendarCards.keys()]) if (!live.has(k)) calendarCards.delete(k)
+    for (const [k, inst] of [...calendarCards]) {
+      if (live.has(k)) continue
+      inst.dispose()
+      calendarCards.delete(k)
+    }
     for (const k of [...trashCards.keys()]) if (!live.has(k)) trashCards.delete(k)
     for (const k of [...belongsTrees.keys()]) if (!live.has(k)) belongsTrees.delete(k)
   }

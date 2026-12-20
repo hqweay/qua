@@ -22,11 +22,11 @@
  *
  * ⚠️ 这一层不认 `registry`／`ws`：能力由 `CalendarDeps` 收进来（与 `dock-content` 同一口径）。
  */
-import { openActionOf, todayISO, type OpenAction } from '../../core/index.ts'
+import { isoWeekNumber, openActionOf, todayISO, type OpenAction } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { monthGrid, type MonthGrid } from '../chrome/month-grid.ts'
-import { dayInMonth, isoWeekNumber, quarterOf } from '../views/view-calendar.ts'
+import { dayInMonth, quarterOf } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { DockCard } from '../dock/dock.ts'
 
@@ -93,13 +93,6 @@ export class CalendarCard {
     todayBtn.dataset.tip = t('ui.cal.todayTip')
     todayBtn.setAttribute('aria-label', t('ui.cal.todayTip'))
     todayBtn.addEventListener('click', () => this.goToday())
-    const refreshBtn = document.createElement('button')
-    refreshBtn.type = 'button'
-    refreshBtn.className = 'dock-btn cal-refresh'
-    refreshBtn.dataset.tip = t('ui.cal.refresh')
-    refreshBtn.setAttribute('aria-label', t('ui.cal.refresh'))
-    renderIcon(refreshBtn, 'lucide:refresh-cw', 'refresh-cw', 'sm')
-    refreshBtn.addEventListener('click', () => this.grid.refresh())
     const prevBtn = document.createElement('button')
     prevBtn.type = 'button'
     prevBtn.className = 'dock-btn cal-nav cal-prev'
@@ -114,7 +107,7 @@ export class CalendarCard {
     nextBtn.setAttribute('aria-label', t('ui.cal.nextMonth'))
     renderIcon(nextBtn, 'lucide:chevron-right', 'chevron-right')
     nextBtn.addEventListener('click', () => this.grid.step(1))
-    actions.append(todayBtn, refreshBtn, prevBtn, nextBtn)
+    actions.append(todayBtn, prevBtn, nextBtn)
     row.appendChild(actions)
 
     const chips = document.createElement('div')
@@ -155,7 +148,6 @@ export class CalendarCard {
     this.grid = monthGrid({
       head,
       outOfMonth: 'dim',
-      weekNumbers: true,
       selected: (month) => {
         this.cursor = month
         if (this.selected.slice(0, 7) !== month) this.selected = dayInMonth(month, this.selected)
@@ -221,5 +213,9 @@ export class CalendarCard {
   sync(): DockCard {
     this.grid.refresh()
     return { id: 'calendar', title: t('ui.cal.title'), body: this.grid.el }
+  }
+
+  dispose(): void {
+    this.grid.dispose()
   }
 }

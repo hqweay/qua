@@ -9,7 +9,7 @@
  * minW 类型声明」——这些在当前实现里**还不存在**，本文件把它们显式标成 SKIP 并写明理由，
  * 不假装通过（宁可少一条绿，不要一条假绿）。
  */
-import { assert, freshPage, launch, resolveBase } from '../scripts/harness.mjs'
+import { assert, freshPage, launch, openPage, resolveBase } from '../scripts/harness.mjs'
 
 const ONLY = process.env.QUA_SMOKE_ONLY ?? ''
 const results = []
@@ -1862,7 +1862,7 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
    *   ③ 选中态与今天分开：今天有强调标记，选中格有软底；标记点落在数字右下角且不出格；
    *   ④ **点一格 ＝ 去那天**：没写过的天空天壳不写库、不点亮圆点；落笔写了才变「写过」。
    *   ⑤ 保留导航：今天、刷新标记、← →、月信息格开年月快跳、底部回本月；
-   *      窄面板下四颗导航仍可见、不溢出、不互相压住。
+   *      窄面板下三颗导航仍可见、不溢出、不互相压住。
    *
    * ⚠️ ③ 特别值得钉：只画数字的日历看起来完全正常，但「哪天写过」看不出来 ——
    *    而那正是用户打开日历的理由。
@@ -1878,8 +1878,8 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
       heading: card.querySelector('.cal-title')?.textContent ?? '',
       label: card.querySelector('.cal-label')?.textContent ?? '',
       chips: [...card.querySelectorAll('.cal-chip')].map((c) => c.textContent ?? ''),
-      weekhead: card.querySelector('.cal-weekhead')?.textContent ?? '',
-      weekdays: [...card.querySelectorAll('.cal-week')].map((w) => w.textContent),
+      weekhead: card.querySelector('.cal-weeknum-head')?.textContent ?? '',
+      weekdays: [...card.querySelectorAll('.cal-week:not(.cal-weeknum-head)')].map((w) => w.textContent),
       weeknums: [...card.querySelectorAll('.cal-weeknum')].map((w) => w.textContent ?? ''),
       cellCount: cells.length,
       pads: card.querySelectorAll('.cal-pad').length,
@@ -1925,28 +1925,30 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
   assert(before.written.length >= 1, `有内容的日期必须标出来（否则日历只剩数字）：${JSON.stringify(before.written)}`)
   assert(before.written.includes(before.today[0]), `今天写过，应带 written 标记：${JSON.stringify(before.written)}`)
 
-  // ③b 标记点在数字右下角、不出格
+  // ③b 标记点在每格底部水平居中、住独立点带、不出格也不压日期/农历
   const dots = await page.evaluate(() => {
     const out = []
-    for (const cell of document.querySelectorAll('#dock-left .cal-cell')) {
-      const day = cell.querySelector('.cal-day')
+    for (const cell of document.querySelectorAll('#dock-left .cal-cell[data-date]')) {
       const dot = cell.querySelector('.cal-dot')
-      if (!day || !dot) continue
+      if (!dot) continue
       const cr = cell.getBoundingClientRect()
-      const dr = day.getBoundingClientRect()
-      const t = dot.getBoundingClientRect()
+      const dr = dot.getBoundingClientRect()
+      const lunar = cell.querySelector('.cal-lunar')
+      const lr = lunar && getComputedStyle(lunar).display !== 'none' ? lunar.getBoundingClientRect() : null
       out.push({
         date: cell.dataset.date,
-        rightOfCenter: +(t.left + t.width / 2 - (dr.left + dr.width / 2)).toFixed(2),
-        centerDrop: +(t.top + t.height / 2 - (dr.top + dr.height / 2)).toFixed(2),
-        inside: t.left >= cr.left - 0.5 && t.right <= cr.right + 0.5 && t.top >= cr.top - 0.5 && t.bottom <= cr.bottom + 0.5,
+        dx: +(dr.left + dr.width / 2 - (cr.left + cr.width / 2)).toFixed(2),
+        bottomGap: +(cr.bottom - dr.bottom).toFixed(2),
+        inside:
+          dr.left >= cr.left - 0.5 && dr.right <= cr.right + 0.5 && dr.top >= cr.top - 0.5 && dr.bottom <= cr.bottom + 0.5,
+        belowLunar: lr ? dr.top >= lr.bottom - 0.5 : true,
       })
     }
     return out
   })
   assert(dots.length >= 1, `写过的那天应真的画一颗点：${JSON.stringify(dots)}`)
-  const misplaced = dots.filter((x) => !(x.rightOfCenter > 0.5 && x.centerDrop > 0 && x.inside))
-  assert(misplaced.length === 0, `标记点应落在数字右下角且不出格：${JSON.stringify(misplaced)}`)
+  const misplaced = dots.filter((x) => Math.abs(x.dx) > 0.6 || x.bottomGap < 1 || !x.inside || !x.belowLunar)
+  assert(misplaced.length === 0, `标记点应在每格底部水平居中、独立点带、不出格不压字：${JSON.stringify(misplaced)}`)
 
   // ④ 点一个**没写过**的本月日期 ⇒ 中心槽换成那天的空天壳；选中态/标题跟着走
   const blank = before.inMonthDates.find((x) => x !== before.today[0] && !before.written.includes(x))
@@ -1970,6 +1972,30 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
   assert(openedShell.shell === blank && !openedShell.day, `点没写过的日期应开空天壳、不写库：${JSON.stringify(openedShell)}`)
   assert(!openedShell.written, `只是点开空天不该点亮「写过」圆点：${JSON.stringify(openedShell)}`)
   assert(openedShell.selected && openedShell.heading === openedShell.wantHeading, `点格应更新选中态与大字日期：${JSON.stringify(openedShell)}`)
+  // 选中态/今天/跨月都只换颜色，不改格子尺寸或位置
+  const geo = await page.evaluate(() => {
+    const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+    const cells = [...(card?.querySelectorAll('.cal-cell[data-date]') ?? [])]
+    const sizes = new Set(cells.map((c) => {
+      const r = c.getBoundingClientRect()
+      return `${r.width.toFixed(2)}x${r.height.toFixed(2)}`
+    }))
+    const pick = (sel) => card?.querySelector(sel)
+    const sel = pick('.cal-cell[data-selected="1"]')
+    const today = pick('.cal-cell[data-today="1"]')
+    const out = pick('.cal-cell[data-out="1"]')
+    const same = (el) => {
+      if (!el || !sel) return false
+      const r = el.getBoundingClientRect()
+      const sr = sel.getBoundingClientRect()
+      return Math.abs(r.width - sr.width) < 0.01 && Math.abs(r.height - sr.height) < 0.01
+    }
+    return { sizes: [...sizes], selected: sel?.dataset.date ?? '', today: today?.dataset.date ?? '', out: out?.dataset.date ?? '', same: same(today) && same(out) }
+  })
+  assert(
+    geo.sizes.length === 1 && geo.same && geo.selected !== geo.today && geo.out !== '',
+    `选中/今天/跨月不应偏移尺寸：${JSON.stringify(geo)}`,
+  )
   await page.locator(`#editor .sec[data-shell="${blank}"] .shell-row`).click()
   await page.waitForTimeout(400)
   await page.keyboard.type('日历落笔')
@@ -2035,15 +2061,15 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
     }
   })
   assert(far.label !== before.label && far.month && far.heading !== before.heading, `← → 应真的翻月且日期抬头跟上：${JSON.stringify({ far, was: before })}`)
-  // 刷新标记：重读「哪几天写过」，不叠点、不改月
-  const dotsBeforeRefresh = await page.evaluate(() => document.querySelectorAll('#dock-left .cal-dot').length)
-  await page.locator('#dock-left .cal-refresh').click()
-  await page.waitForTimeout(120)
-  const refreshed = await page.evaluate(() => ({
-    dots: document.querySelectorAll('#dock-left .cal-dot').length,
-    month: document.querySelector('#dock-left .dock-card[data-card-id="calendar"] .cal-cell[data-date]:not([data-out="1"])')?.dataset.date?.slice(0, 7) ?? '',
+  // 去掉刷新按钮：数据变更自动更新已由上面「落笔即补点」验证；卡头只保留今天与翻月
+  const noRefresh = await page.evaluate(() => ({
+    refresh: document.querySelectorAll('#dock-left .cal-refresh').length,
+    actions: [...document.querySelectorAll('#dock-left .cal-actions > button')].map((b) => b.className),
   }))
-  assert(refreshed.dots === dotsBeforeRefresh && refreshed.month === far.month, `刷新标记应就地重读标记、不翻月不叠点：${JSON.stringify({ dotsBeforeRefresh, refreshed })}`)
+  assert(
+    noRefresh.refresh === 0 && noRefresh.actions.length === 3,
+    `不应再有刷新按钮，卡头保留今天/翻月三颗：${JSON.stringify(noRefresh)}`,
+  )
 
   await page.locator('#dock-left .cal-label').click()
   await page.waitForSelector('.popover.datepick-pop .cal-jump', { timeout: 3000 })
@@ -2143,7 +2169,7 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
   const toggledOff = await page.evaluate(() => document.querySelectorAll('.popover.datepick-pop').length)
   assert(toggledOff === 0, `同一月份信息格再点一次应收起快跳：${toggledOff}`)
 
-  // 窄面板（800px 视口 ⇒ 两槽锁 180）：四颗导航仍可见、不溢出、不互相压住，42 格仍齐
+  // 窄面板（800px 视口 ⇒ 两槽锁 180）：三颗导航仍可见、不溢出、不互相压住，42 格仍齐
   await page.setViewportSize({ width: 800, height: 900 })
   await page.waitForTimeout(250)
   const narrow = await page.evaluate(() => {
@@ -2172,7 +2198,20 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
       noOverlap: titleRect.right <= actionsRect.left + 1 || actionsRect.top >= titleRect.bottom - 1,
       buttons: buttons.map((b) => ({ cls: b.cls, visible: b.w > 0 && b.h > 0, inside: b.left >= cardRect.left - 1 && b.right <= cardRect.right + 1 })),
       cells: card.querySelectorAll('.cal-cell:not(.cal-pad)').length,
-      weeknums: card.querySelectorAll('.cal-weeknum').length,
+      weekCol: grid.dataset.weeknums ?? null,
+      weekVisible: (() => {
+        const w = card.querySelector('.cal-weeknum')
+        return Boolean(w) && getComputedStyle(w).display !== 'none' && w.getBoundingClientRect().width > 0
+      })(),
+      weekHeadVisible: (() => {
+        const w = card.querySelector('.cal-weeknum-head')
+        return Boolean(w) && getComputedStyle(w).display !== 'none' && w.getBoundingClientRect().width > 0
+      })(),
+      lunarLine: grid.dataset.lunarLine ?? null,
+      lunarVisible: (() => {
+        const l = card.querySelector('.cal-lunar')
+        return Boolean(l) && getComputedStyle(l).display !== 'none' && l.getBoundingClientRect().width > 0
+      })(),
       cellW: cell.getBoundingClientRect().width,
       titleFont: getComputedStyle(title).fontSize,
     }
@@ -2181,13 +2220,212 @@ await check('A21 日历卡：日期抬头/信息格/周号、邻月弱化、选�
   assert(!narrow.cardOverflow && !narrow.headOverflow && !narrow.gridOverflow, `窄面板不该横向溢出：${JSON.stringify(narrow)}`)
   assert(narrow.titleInside && narrow.actionsInside && narrow.noOverlap, `窄面板标题与导航应各在其位、不互压：${JSON.stringify(narrow)}`)
   assert(
-    narrow.buttons.length === 4 && narrow.buttons.every((b) => b.visible && b.inside),
-    `窄面板四颗导航（今天/刷新/←/→）应全部可见且不出卡：${JSON.stringify(narrow.buttons)}`,
+    narrow.buttons.length === 3 && narrow.buttons.every((b) => b.visible && b.inside),
+    `窄面板三颗导航（今天/←/→）应全部可见且不出卡：${JSON.stringify(narrow.buttons)}`,
   )
-  assert(narrow.cells === 42 && narrow.weeknums === 6 && narrow.cellW > 0, `窄面板网格与周号列仍在、格子有宽：${JSON.stringify(narrow)}`)
+  assert(
+    narrow.weekCol === null && !narrow.weekVisible && !narrow.weekHeadVisible && narrow.lunarLine === null && !narrow.lunarVisible,
+    `180px 应隐藏周号整列与放不下的农历第二行：${JSON.stringify(narrow)}`,
+  )
+  assert(narrow.cells === 42 && narrow.cellW > 0, `窄面板仍保持 7 列（42 格都有宽）：${JSON.stringify(narrow)}`)
 
   await ctx.close()
-  return `日历 ${before.heading}｜${before.cellCount} 格（弱化 ${before.outCount}）＋周号 ${before.weeknums[0]}–${before.weeknums[5]}；信息格 ${before.chips.join('/')}；点 ${blank} ⇒ 选中＋打开＋落笔标点；邻月格 ${outDate} ⇒ 翻月选中；快跳选 ${wantMonth}、今天/底部回本月、再点收起；窄栏 ${Math.round(narrow.dockW)}px 四键不溢出（格宽 ${narrow.cellW.toFixed(1)}px）`
+  return `日历 ${before.heading}｜${before.cellCount} 格（弱化 ${before.outCount}）＋周号 ${before.weeknums[0]}–${before.weeknums[5]}；信息格 ${before.chips.join('/')}；点 ${blank} ⇒ 选中＋打开＋落笔标点；邻月格 ${outDate} ⇒ 翻月选中；快跳选 ${wantMonth}、今天/底部回本月、再点收起；窄栏 ${Math.round(narrow.dockW)}px 三键不溢出、周号/农历按实测收起（格宽 ${narrow.cellW.toFixed(1)}px）`
+})
+
+/* ---------------------------------------------------------------- A21b */
+
+await check('A21b 日历日格自适应：180/260/宽槽与缩放按实际格宽高显隐；节日降农历、农历整版隐藏；英文只公历', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(450)
+
+  const setWidth = async (width) => {
+    await page.evaluate((w) => document.getElementById('app').style.setProperty('--dock-left-w', `${w}px`), width)
+    await page.waitForTimeout(280)
+  }
+  const goMonth = async (ym) => {
+    const year = ym.slice(0, 4)
+    await page.locator('#dock-left .cal-label').click()
+    await page.waitForSelector('.popover.datepick-pop .cal-jump', { timeout: 3000 })
+    await page.locator('.cal-jump .cal-jump-year').click()
+    await page.waitForTimeout(140)
+    for (let i = 0; i < 20; i++) {
+      if ((await page.locator(`.cal-jump .datepick-unit[data-date="${year}-01-01"]`).count()) > 0) break
+      const range = (await page.locator('.cal-jump .cal-jump-year').textContent()) ?? ''
+      const start = Number(range.split('–')[0])
+      await page.locator('.cal-jump .cal-nav').nth(Number(year) < start ? 0 : 1).click()
+      await page.waitForTimeout(100)
+    }
+    await page.locator(`.cal-jump .datepick-unit[data-date="${year}-01-01"]`).click()
+    await page.waitForTimeout(140)
+    await page.locator(`.cal-jump .datepick-unit[data-date="${ym}-01"]`).click()
+    await page.waitForTimeout(320)
+  }
+  const probe = (date) =>
+    page.evaluate((d) => {
+      const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+      const grid = card?.querySelector('.cal-grid')
+      const cell = card?.querySelector(`.cal-cell[data-date="${d}"]`)
+      const lunar = cell?.querySelector('.cal-lunar')
+      const festival = cell?.querySelector('.cal-festival')
+      const visible = (el) => Boolean(el) && getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0
+      const inside = (s, c) => {
+        const sr = s.getBoundingClientRect()
+        const cr = c.getBoundingClientRect()
+        return sr.left >= cr.left - 0.5 && sr.right <= cr.right + 0.5 && sr.top >= cr.top - 0.5 && sr.bottom <= cr.bottom + 0.5
+      }
+      const all = [...(card?.querySelectorAll('.cal-cell[data-date]') ?? [])]
+      const badBoxes = all.filter((c) =>
+        [...c.querySelectorAll('.cal-day,.cal-lunar,.cal-festival')].some((s) => visible(s) && !inside(s, c)),
+      ).length
+      const truncated = all.filter((c) =>
+        [...c.querySelectorAll('.cal-lunar,.cal-festival')].some((s) => {
+          if (!visible(s)) return false
+          const sr = s.getBoundingClientRect()
+          const cr = c.getBoundingClientRect()
+          return s.scrollWidth > s.clientWidth + 1 || sr.width > cr.width - 7.5
+        }),
+      ).length
+      const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0
+      return {
+        day: cell?.querySelector('.cal-day')?.textContent ?? '',
+        lunar: lunar?.textContent ?? '',
+        lunarVisible: visible(lunar),
+        festival: festival?.textContent ?? '',
+        festivalVisible: visible(festival),
+        festivalLine: grid?.dataset.festivalLine ?? null,
+        lunarLine: grid?.dataset.lunarLine ?? null,
+        weekCol: grid?.dataset.weeknums ?? null,
+        weekVisible: visible(card?.querySelector('.cal-weeknum')),
+        weekHeadVisible: visible(card?.querySelector('.cal-weeknum-head')),
+        gridW: +(grid?.getBoundingClientRect().width ?? 0).toFixed(1),
+        cellW: +(cell?.getBoundingClientRect().width ?? 0).toFixed(1),
+        cellH: +(cell?.getBoundingClientRect().height ?? 0).toFixed(1),
+        cells: all.length,
+        cols,
+        badBoxes,
+        truncated,
+        lunarHiddenAll: all.every((c) => {
+          const l = c.querySelector('.cal-lunar')
+          return !l || getComputedStyle(l).display === 'none'
+        }),
+      }
+    }, date)
+
+  // 2026-02：含春节（2026-02-17 正月）；默认 236 应显示周号 + 农历，节日因高度不够收起
+  await goMonth('2026-02')
+  const base236 = await probe('2026-02-17')
+  assert(base236.day === '17' && base236.lunar === '正月' && base236.festival === '春节', `中文日格应备齐公历/农历/节日字串：${JSON.stringify(base236)}`)
+  assert(base236.weekCol === '1' && base236.weekVisible && base236.weekHeadVisible, `正常宽度默认显示周号整列：${JSON.stringify(base236)}`)
+  assert(base236.lunarVisible && !base236.festivalVisible, `默认宽度先保农历、放不下的节日收起：${JSON.stringify(base236)}`)
+  assert(base236.cells === 42 && base236.cols === 8 && base236.badBoxes === 0 && base236.truncated === 0, `默认宽度：7 日列+周号、无重叠/截断：${JSON.stringify(base236)}`)
+
+  // 180：周号整列与农历都放不下 → 整列隐藏，公历仍 7 列 42 格
+  await setWidth(180)
+  const w180 = await probe('2026-02-17')
+  assert(
+    w180.weekCol === null && !w180.weekVisible && !w180.weekHeadVisible && w180.cols === 7,
+    `180px 应隐藏周号整列并保持 7 日列：${JSON.stringify(w180)}`,
+  )
+  assert(
+    w180.lunarLine === null && !w180.lunarVisible && w180.lunarHiddenAll,
+    `180px 农历整版隐藏（不是逐格截断）：${JSON.stringify(w180)}`,
+  )
+  assert(w180.day === '17' && w180.cells === 42 && w180.badBoxes === 0 && w180.truncated === 0, `180px 公历 7 列仍完整：${JSON.stringify(w180)}`)
+
+  // 260：周号恢复、农历放得下、节日（第三行）高度不够收起；静止无属性抖动
+  await setWidth(260)
+  const w260 = await probe('2026-02-17')
+  assert(w260.weekCol === '1' && w260.weekVisible && w260.cols === 8, `260px 应恢复周号列：${JSON.stringify(w260)}`)
+  assert(w260.lunarLine === '1' && w260.lunarVisible && !w260.festivalVisible, `260px 显示农历、节日降级隐藏：${JSON.stringify(w260)}`)
+  assert(w260.badBoxes === 0 && w260.truncated === 0, `260px 第二行完整容纳不截断不重叠：${JSON.stringify(w260)}`)
+  const stableMutations = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const grid = document.querySelector('#dock-left .cal-grid')
+        let n = 0
+        const mo = new MutationObserver((recs) => {
+          n += recs.length
+        })
+        mo.observe(grid, { attributes: true, attributeFilter: ['data-weeknums', 'data-lunar-line', 'data-festival-line'] })
+        setTimeout(() => {
+          mo.disconnect()
+          resolve(n)
+        }, 420)
+      }),
+  )
+  assert(stableMutations === 0, `静置后显隐属性不应抖动（防临界震荡）：${stableMutations}`)
+
+  // 宽槽：三行都放下 → 节日出现；仍不重叠/不截断
+  await setWidth(420)
+  const w420 = await probe('2026-02-17')
+  assert(w420.weekCol === '1' && w420.lunarVisible && w420.festivalLine === '1' && w420.festivalVisible, `宽槽显示周号+农历+节日：${JSON.stringify(w420)}`)
+  assert(w420.badBoxes === 0 && w420.truncated === 0, `宽槽三行不重叠不截断：${JSON.stringify(w420)}`)
+
+  // 缩放：260 槽 + 1.25 倍视觉缩放（等效更窄的 CSS 可用宽）仍按实测裁决，不溢出
+  await setWidth(260)
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = '1.25'
+  })
+  await page.waitForTimeout(300)
+  const zoom = await probe('2026-02-17')
+  assert(zoom.weekCol === '1' && zoom.lunarVisible && !zoom.festivalVisible, `缩放后仍按实测格宽显示周号+农历：${JSON.stringify(zoom)}`)
+  assert(zoom.badBoxes === 0 && zoom.truncated === 0, `缩放后不重叠不截断：${JSON.stringify(zoom)}`)
+  await page.evaluate(() => {
+    document.documentElement.style.zoom = ''
+  })
+  await page.waitForTimeout(250)
+
+  // 长节日（2026-10-01 国庆节 3 字）：300 槽放不下节日 → 降为农历；420 槽才显示节日
+  await setWidth(300)
+  await goMonth('2026-10')
+  const oct300 = await probe('2026-10-01')
+  assert(oct300.festival === '国庆节' && oct300.lunar === '廿一', `前置：2026-10-01 应备齐国庆节/农历廿一：${JSON.stringify(oct300)}`)
+  assert(oct300.lunarLine === '1' && oct300.lunarVisible && oct300.festivalLine === null && !oct300.festivalVisible, `节日长放不下应降为农历（不截断）：${JSON.stringify(oct300)}`)
+  assert(oct300.badBoxes === 0 && oct300.truncated === 0, `节日降级后仍不重叠不截断：${JSON.stringify(oct300)}`)
+  await setWidth(420)
+  const oct420 = await probe('2026-10-01')
+  assert(oct420.festivalLine === '1' && oct420.festivalVisible && oct420.lunarVisible, `宽槽国庆节完整容纳后显示：${JSON.stringify(oct420)}`)
+
+  // 三字农历（2025-07-25 闰六月）：260 槽农历整版隐藏（连两字格一起藏）；420 槽整版恢复
+  await setWidth(260)
+  await goMonth('2025-07')
+  const leap260 = await probe('2025-07-25')
+  assert(leap260.lunar === '闰六月', `前置：2025-07-25 农历应为闰六月：${JSON.stringify(leap260)}`)
+  assert(leap260.lunarLine === null && leap260.lunarHiddenAll, `农历最长字串放不下应整版隐藏：${JSON.stringify(leap260)}`)
+  assert(leap260.day === '25' && leap260.cells === 42 && leap260.badBoxes === 0, `农历隐藏后公历仍完整：${JSON.stringify(leap260)}`)
+  await setWidth(420)
+  const leap420 = await probe('2025-07-25')
+  assert(leap420.lunarLine === '1' && leap420.lunarVisible, `宽槽闰六月完整容纳后显示：${JSON.stringify(leap420)}`)
+  assert(leap420.badBoxes === 0 && leap420.truncated === 0, `宽槽闰六月不截断不重叠：${JSON.stringify(leap420)}`)
+
+  await ctx.close()
+
+  // 英文界面：日格只有公历数字，不生成农历/节日节点
+  const enCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' })
+  const en = await openPage(browser, enCtx, `${base}?locale=en`)
+  await en.page.evaluate(() => window.__qua.quiet(true))
+  await en.page.waitForTimeout(450)
+  const enCells = await en.page.evaluate(() => {
+    const card = document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')
+    const cells = [...(card?.querySelectorAll('.cal-cell:not(.cal-pad):not(.cal-weekrow)') ?? [])]
+    return {
+      cells: cells.length,
+      lunar: card?.querySelectorAll('.cal-lunar').length ?? 0,
+      festival: card?.querySelectorAll('.cal-festival').length ?? 0,
+      firstChildren: cells[0] ? cells[0].children.length : 0,
+      digitsOnly: cells.every((c) => /^\d+$/.test((c.querySelector('.cal-day')?.textContent ?? '').trim())),
+    }
+  })
+  assert(enCells.cells >= 28, `英文日历应有日格：${JSON.stringify(enCells)}`)
+  assert(
+    enCells.lunar === 0 && enCells.festival === 0 && enCells.firstChildren === 1 && enCells.digitsOnly,
+    `英文日格应只展示公历（无农历/节日节点）：${JSON.stringify(enCells)}`,
+  )
+  await en.ctx.close()
+
+  return `2026-02-17：默认 ${base236.gridW}px 周号+农历（节日藏）→ 180px 周号/农历整列藏、7 日列 → 260px 周号+农历 → 420px 三行；缩放 1.25 倍仍稳；国庆节在 300px 降农历、420px 显示；闰六月在 260px 整版隐藏、420px 恢复；英文只公历`
 })
 
 /* ---------------------------------------------------------------- A22 */

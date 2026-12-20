@@ -963,11 +963,12 @@ button.ghost.wide {
 /*
  * ------------------------------------------------ 日历卡
  *
- * 一屏一个月，周一起始。**月外留空**而不是画邻月日期：
- * 画邻月会让「这一格是几号」需要靠位置猜（同一个月里出现两个「1」）。
+ * 一屏一个月；7 列公历永远保留（格子是 `<button>`，每格都能点去那天写日记）。
+ * 邻月弱化可点而不是留空：跨月那天不该被月界挡住，但退一档颜色。
  *
- * 格子是 `<button>`：每一格都能点（去那天写日记），键盘也能走。
- * 格子宽度均分（`1fr`）——与上面小卡的列同一条理由：右缘要对齐。
+ * 周号列与农历/节日第二行的显隐不是 CSS 阈值猜的：`calendar-fit.ts` 按实际格宽高、
+ * 字体与缩放做带滞回的整版裁决，结果落在 `data-weeknums` / `data-lunar-line` /
+ * `data-festival-line` 上；CSS 只按属性显隐，显隐不改被测尺寸（防临界震荡）。
  */
 .cal {
   display: flex;
@@ -983,7 +984,7 @@ button.ghost.wide {
   min-width: 0;
   padding: 0 var(--ui-gap-1);
 }
-/* 卡头：大字日期 ＋ 今天／刷新／翻月；信息格另起一行（窄栏折行而不挤掉导航） */
+/* 卡头：大字日期 ＋ 今天／翻月；信息格另起一行（窄栏折行而不挤掉导航） */
 .cal-card-head {
   display: flex;
   flex-direction: column;
@@ -1023,7 +1024,7 @@ button.ghost.wide {
   color: var(--ui-text);
 }
 .cal-today:focus-visible,
-.cal-refresh:focus-visible {
+.cal-nav:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: -2px;
 }
@@ -1102,18 +1103,14 @@ button.ghost.wide {
   grid-template-columns: repeat(7, minmax(0, 1fr));
   align-items: center;
   gap: var(--ui-gap-1);
+  container-type: inline-size;
 }
-.cal-grid-weeks {
+.cal-grid[data-weeknums='1'] {
   grid-template-columns: auto repeat(7, minmax(0, 1fr));
 }
-.cal-weekhead,
-.cal-weeknum {
-  min-width: 1.35rem;
-  text-align: center;
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-tertiary);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.6;
+.cal-grid:not([data-weeknums='1']) > .cal-weeknum,
+.cal-grid:not([data-weeknums='1']) > .cal-weeknum-head {
+  display: none;
 }
 .cal-week {
   text-align: center;
@@ -1122,29 +1119,55 @@ button.ghost.wide {
   line-height: 1.6;
 }
 /*
- * 每格两条竖向领地：数字一条、标记一条。
- * 底部这条带**所有格子都保留**（含没点的）：同一行里有点格与无点格的高度必须一致，
- * 否则数字会各居各的中，整列错位。侧栏收窄到格子只剩十几像素时，数字与点
- * 各自住自己的带，物理上碰不到——而不是靠偏移量在两种尺寸之间凑。
+ * 每格竖向领地：日期一条、可选农历/节日一条、底部点带一条。
+ * 底部点带**所有格子都保留**（含没点的）；点绝对定位在底部水平居中，与文字内容互不挤占——
+ * 今天/选中/跨月只换字色/底色，不改尺寸与位置（选中底走 background、今天环走 inset shadow）。
  */
 .cal-cell {
   position: relative;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  aspect-ratio: 1;
+  aspect-ratio: 1 / 1.12;
   min-width: 0;
-  padding-bottom: calc(var(--ui-gap-2) + var(--ui-gap-1));
+  min-height: 0;
+  padding: 0 var(--ui-gap-2) calc(var(--ui-gap-2) + var(--ui-gap-1));
   border-radius: var(--ui-radius-sm);
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-secondary);
   font-variant-numeric: tabular-nums;
 }
-/* 月外的空格：不可点、不画数字（它只是占位，让 1 号落在正确的星期几） */
-.cal-pad {
-  pointer-events: none;
+.cal-day {
+  line-height: 1.05;
 }
-.cal-cell:not(.cal-pad):hover {
+/*
+ * 中文日格的第二/第三行：字串宽度由 `calendar-fit.ts` 整版实测后决定显隐，这里不写
+ * `text-overflow: ellipsis` / `overflow: hidden`——放不下就整版隐藏，绝不截断/省略/重叠。
+ * 字号随格子宽流体收缩并在 2xs 封顶，实测时按实际 computed 字体量宽。
+ */
+.cal-lunar,
+.cal-festival {
+  display: none;
+  font-size: min(var(--ui-fs-2xs), 4cqw);
+  line-height: 1.05;
+  white-space: nowrap;
+}
+.cal-lunar {
+  color: var(--ui-text-tertiary);
+}
+.cal-festival {
+  color: var(--ui-text-secondary);
+}
+.cal-grid[data-lunar-line='1'] .cal-lunar {
+  display: block;
+  min-height: 1.05em;
+}
+.cal-grid[data-festival-line='1'] .cal-festival {
+  display: block;
+  min-height: 1.05em;
+}
+.cal-cell:not(.cal-pad):not([data-selected='1']):not([data-today='1']):hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
@@ -1166,32 +1189,57 @@ button.ghost.wide {
   font-weight: var(--ui-fw-medium);
 }
 /*
- * 这天写过：右下角一颗小点（住在格子预留的标记带里，见 `.cal-cell`）。
- *
- * 为什么是点而不是给整格上色：上色与选中／今天的底色会撞成两种「有颜色」，
- * 而它们说的是不同的事（选中／今天／写过）。点是小面积、不与底色竞争；
- * 落在数字右下角而不是整格正中，读起来是「这天角上挂了个记号」，不占数字的轴。
+ * 这天写过：格子底部水平居中一颗小点（住在格子预留的底部点带里，见 `.cal-cell`）。
+ * 点与日期/农历之间由底带隔开，今天/选中/跨月不改其几何，不随文字行数漂移。
  */
 .cal-dot {
   position: absolute;
-  right: var(--ui-gap-2);
+  left: 50%;
   bottom: var(--ui-gap-1);
   width: 4px;
   height: 4px;
+  transform: translateX(-50%);
   border-radius: var(--ui-radius-pill);
   background: var(--ui-text-tertiary);
 }
 .cal-cell[data-today='1'] .cal-dot {
   background: var(--ui-accent);
 }
-/*
- * 月外的格子（`dim` 档）：弱化但可点（导航卡与选择器同一条：跨月那天不该被月界挡住，
- * 但必须够淡——它读起来应该是「能点，但不是这个月的故事」）。
- */
+/* 月外格子弱化（仍可点）：颜色退一档，不靠尺寸/位移区分 */
 .cal-cell[data-out='1'] {
   color: var(--ui-text-tertiary);
 }
-/* 窄面板（侧槽下限 180 附近）：收间距与字号，导航四颗仍在一行并保留全部入口 */
+.cal-cell[data-out='1'] .cal-festival {
+  color: var(--ui-text-tertiary);
+}
+/* 周号列 / 实测探针 */
+.cal-weeknum {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.cal-weeknum-head {
+  line-height: 1.6;
+}
+.cal-fit-sentinel,
+.cal-fit-measure {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: var(--ui-fs-2xs);
+  line-height: 1.05;
+}
+.cal-fit-measure {
+  display: inline-block;
+}
+/* 窄面板（侧槽下限 180 附近）：收间距与字号，导航三颗仍在一行并保留全部入口 */
 @container (max-width: 205px) {
   .cal-head {
     gap: var(--ui-gap-1);
@@ -1216,10 +1264,6 @@ button.ghost.wide {
   }
   .cal-grid {
     gap: 1px;
-  }
-  .cal-weekhead,
-  .cal-weeknum {
-    min-width: 1.1rem;
   }
   .cal-cell {
     font-size: var(--ui-fs-2xs);
@@ -1266,7 +1310,8 @@ button.ghost.wide {
  * 周选择行（月网格 pickWeek）：一整周一颗按钮占满七列，hover 整行 accent-soft
  * （与日格 hover 同一档：能点的地方才有底色）。行内数字各守其位：月外灰显、今天强调。
  */
-.cal-weekrow { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(7, 1fr); aspect-ratio: auto; padding-bottom: 0; border: 0; background: transparent; cursor: pointer; }
+.cal-weekrow { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(7, 1fr); aspect-ratio: auto; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.cal-grid[data-weeknums='1'] .cal-weekrow { grid-column: 2 / -1; }
 .cal-weekdaynum { text-align: center; padding-block: var(--ui-gap-1); color: var(--ui-text-secondary); font-size: var(--ui-fs-xs); font-variant-numeric: tabular-nums; }
 .cal-weekdaynum[data-out='1'] { color: var(--ui-text-tertiary); }
 .cal-weekdaynum[data-today='1'] { color: var(--ui-accent); font-weight: var(--ui-fw-medium); }

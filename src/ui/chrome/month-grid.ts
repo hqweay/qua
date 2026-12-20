@@ -5,21 +5,29 @@
  * 同时是**日历卡**（导航：点格去那天）与**日期选择器**（选择：点格选那天）的身体。
  * 两者的差异只有几个真实的策略点，都留成参数，不留分叉：
  *   · **月标签动作**：缺省点它＝回本月；`onLabelClick` 给了就交给调用方
- *     （日历卡用它开年月快跳；选择器不传，保持旧口径）；
- *   · **月外的格子**：`blank`（占位不可点——导航卡画邻月日期会让「几号」靠位置猜，
- *     同一个月里出现两个「1」）｜ `dim`（灰显可点——选择器要让「跨月的那天」也能选，
- *     「引用下月 3 号」不该被月界挡住）；
- *   · **每格的额外标记**：`mark`（卡用它一次性标「哪几天写过」；每次重画都会重调，
- *     所以「存在哪些天」的读取也发生在重画那一刻——写完一天回来要能立刻看见）。
+ *     （日历卡用它开年月快跳；选择器不传，保持旧口径）；自定义抬头同理；
+ *   · **月外的格子**：`blank`（占位不可点）｜ `dim`（灰显可点——选择器要让跨月那天也能选）；
+ *   · **每格的额外标记**：`mark`（卡用它一次性标「哪几天写过」）；
+ *   · **选中日**（`selected`）：每画一次按当前月求一次，翻月由调用方把选中日夹进新月。
+ *
+ * 周号列/农历/节日不在这里拍阈值：`CalendarFitter` 按实际格宽高、字体与缩放做带滞回的
+ * 整版裁决（`calendar-fit.ts`），这里只负责把字串与节点备齐、按属性显隐。
  *
  * 这一层不认 `kb`／`registry`：存不存在、点了去哪，都由调用方给（与 `card-parts` 同一口径）。
  * 月份的算术只有一份（`view-calendar` 的 `monthCells`／`shiftMonth`）。
  */
-import { todayISO } from '../../core/index.ts'
-import { t } from '../../core/infra/msg.ts'
-import { isoWeekNumber, monthCells, shiftMonth } from '../views/view-calendar.ts'
+import {
+  calendarDayLabel,
+  effectiveWeekStart,
+  getCalendarDisplayPrefs,
+  isoWeekNumberForWeek,
+  todayISO,
+} from '../../core/index.ts'
+import { getLocale, t } from '../../core/infra/msg.ts'
+import { monthCells, shiftMonth } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { KeyedNodes, syncChildren } from '../../view/reconcile.ts'
+import { CalendarFitter } from './calendar-fit.ts'
 
 export interface MonthGridOpts {
   /** 初始显示的月份（`YYYY-MM-DD` 或 `YYYY-MM`）；缺省＝本月。跳转类入口从当前锚月开窗，不从今天开 */
@@ -29,7 +37,7 @@ export interface MonthGridOpts {
    * （回调给周一的日期）。缺省按日格。`mark` 的 map 在此模式以周一为键、值为行按钮。
    */
   pickWeek?: boolean
-  /** 每次重画后报告当前游标月与选中日（调用方在同一弹窗里跨粒度保住浏览位置、或同步抬头时用） */
+  /** 每次重画后报告当前游标月与选中日（调用方同一弹窗保住浏览位置、卡同步抬头时用） */
   onCursor?: (month: string, selected: string | null) => void
   /** 月标签的提示与读屏名（缺省「回到本月」；给了 `onLabelClick` 时改用「切换年月」） */
   labelTip?: string
@@ -44,8 +52,6 @@ export interface MonthGridOpts {
   mark?: (cells: ReadonlyMap<string, HTMLButtonElement>) => void
   /** 选中日（`YYYY-MM-DD`）：每次重画按当前游标月求一次，命中的格子带 `data-selected` */
   selected?: (cursor: string) => string | null
-  /** 左侧加一列 ISO 周号（列头「周」；周一起始，与月网格同一习惯） */
-  weekNumbers?: boolean
   /** 自定义抬头：给了就沿用调用方的整条抬头，不再造内置 prev/label/next */
   head?: HTMLElement
 }
@@ -58,6 +64,8 @@ export interface MonthGrid {
   goTo: (month: string) => void
   /** 翻月（±1）：自定义抬头接自己的翻月按钮 */
   step: (delta: number) => void
+  /** 摘卡/换面时收掉观察器与测量探针 */
+  dispose: () => void
 }
 
 /** 本月格子集合：date → 格子（重画时重建；`mark` 与调用方都按它找格子） */
@@ -108,7 +116,7 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
   }
 
   const grid = document.createElement('div')
-  grid.className = opts.weekNumbers && !opts.pickWeek ? 'cal-grid cal-grid-weeks' : 'cal-grid'
+  grid.className = 'cal-grid'
   el.appendChild(grid)
 
   /**
@@ -127,17 +135,15 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       cell.className = 'cal-week'
       return cell
     })
-  const weekNumsOn = Boolean(opts.weekNumbers) && !opts.pickWeek
-  const weekHead = document.createElement('span')
-  weekHead.className = 'cal-weekhead'
-  weekHead.textContent = t('ui.cal.weekShort')
-  const weekNums: HTMLSpanElement[] = []
+  const weekNumHead = document.createElement('span')
+  weekNumHead.className = 'cal-week cal-weeknum-head'
+  const weekNumEls: HTMLSpanElement[] = []
   const weekNumFor = (i: number): HTMLSpanElement => {
-    let el = weekNums[i]
+    let el = weekNumEls[i]
     if (!el) {
       el = document.createElement('span')
       el.className = 'cal-weeknum'
-      weekNums[i] = el
+      weekNumEls[i] = el
     }
     return el
   }
@@ -146,6 +152,7 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       if (el.dataset[key] !== '1') el.dataset[key] = '1'
     } else if (el.dataset[key] !== undefined) delete el.dataset[key]
   }
+  const zh = getLocale() === 'zh'
   const cellFor = (date: string): HTMLButtonElement =>
     dayCells.take(date, () => {
       const cell = document.createElement('button')
@@ -158,6 +165,13 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       num.className = 'cal-day'
       num.textContent = String(Number(date.slice(8, 10)))
       cell.appendChild(num)
+      if (zh) {
+        const lunar = document.createElement('span')
+        lunar.className = 'cal-lunar'
+        const festival = document.createElement('span')
+        festival.className = 'cal-festival'
+        cell.append(lunar, festival)
+      }
       cell.addEventListener('click', (e) => opts.onPick(date, e))
       return cell
     })
@@ -182,6 +196,28 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
     return pad
   }
 
+  const fitter = new CalendarFitter({
+    grid,
+    host: el,
+    selectors: {
+      cell: '.cal-cell:not(.cal-pad)',
+      weekHead: '.cal-weeknum-head',
+      weekNum: '.cal-weeknum',
+      day: '.cal-day, .cal-weekdaynum',
+      lunar: '.cal-lunar',
+      festival: '.cal-festival',
+    },
+    prefs: () => {
+      const display = getCalendarDisplayPrefs()
+      return {
+        weekNumbers: display.weekNumbers !== 'off',
+        lunar: display.lunar,
+        festivals: display.festivals,
+        zh: getLocale() === 'zh',
+      }
+    },
+  })
+
   const paint = (): void => {
     const [y, m] = cursor.split('-').map(Number)
     if (label) {
@@ -189,21 +225,41 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       if (label.textContent !== monthText) label.textContent = monthText
     }
 
-    // 表头：周一起始（按位复用，文字locale内恒定）
+    const display = getCalendarDisplayPrefs()
+    const weekStart = effectiveWeekStart(display)
+    const showWeekNums = display.weekNumbers !== 'off'
+
+    // 表头与周起始同一份判据：周一起始取原序，周日起始把末尾的「日」提到最前
     const weekdayLabels = t('ui.cal.weekdays').split(',')
+    const orderedWeekdays = weekStart === 1 ? weekdayLabels : [weekdayLabels[6] ?? '', ...weekdayLabels.slice(0, 6)]
     headers.forEach((h, i) => {
-      const w = weekdayLabels[i] ?? ''
+      const w = orderedWeekdays[i] ?? ''
       if (h.textContent !== w) h.textContent = w
     })
-    const desired: Node[] = weekNumsOn ? [weekHead, ...headers] : [...headers]
+    const desired: Node[] = []
+    if (showWeekNums) {
+      weekNumHead.textContent = t('ui.cal.weekNumber')
+      desired.push(weekNumHead)
+    }
+    desired.push(...headers)
 
     const today = todayISO()
     const selected = opts.selected?.(cursor) ?? null
     const cells = new Map<string, HTMLButtonElement>()
+    const weeks = monthCells(cursor, weekStart)
+    const pushWeekNum = (i: number, week: string[]): void => {
+      if (!showWeekNums) return
+      const n = isoWeekNumberForWeek(week)
+      const el = weekNumFor(i)
+      const text = String(n)
+      if (el.textContent !== text) el.textContent = text
+      el.dataset.tip = t('ui.cal.weekOf', { n: text })
+      desired.push(el)
+    }
     if (opts.pickWeek) {
-      for (const week of monthCells(cursor)) {
-        const row = weekRowFor(week[0])
-        // 行内数字各守其位：子树是行内装饰，整行按钮的身份与悬停底色不依赖它们
+      weeks.forEach((week, wi) => {
+        pushWeekNum(wi, week)
+        const row = weekRowFor(week[0]!)
         const spans: HTMLSpanElement[] = []
         for (const date of week) {
           const s = document.createElement('span')
@@ -214,22 +270,14 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
           spans.push(s)
         }
         row.replaceChildren(...spans)
-        cells.set(week[0], row)
+        cells.set(week[0]!, row)
         desired.push(row)
-      }
+      })
       weekRows.retain(cells.keys())
     } else {
       let padIdx = 0
-      let weekIdx = 0
-      for (const week of monthCells(cursor)) {
-        if (weekNumsOn) {
-          const weekNum = weekNumFor(weekIdx)
-          const w = String(isoWeekNumber(week[0]!))
-          if (weekNum.textContent !== w) weekNum.textContent = w
-          weekNum.dataset.week = w
-          desired.push(weekNum)
-        }
-        weekIdx++
+      weeks.forEach((week, wi) => {
+        pushWeekNum(wi, week)
         for (const date of week) {
           const out = date.slice(0, 7) !== cursor
           if (out && opts.outOfMonth === 'blank') {
@@ -238,18 +286,29 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
             continue
           }
           const cell = cellFor(date)
+          if (zh) {
+            const dayLabel = calendarDayLabel(date, 'zh')
+            const lunarEl = cell.querySelector<HTMLElement>('.cal-lunar')
+            const lunarText = display.lunar ? dayLabel.lunar : ''
+            if (lunarEl && lunarEl.textContent !== lunarText) lunarEl.textContent = lunarText
+            const festEl = cell.querySelector<HTMLElement>('.cal-festival')
+            const festText = display.festivals ? dayLabel.festival : ''
+            if (festEl && festEl.textContent !== festText) festEl.textContent = festText
+          }
           setFlag(cell, 'today', date === today)
           setFlag(cell, 'out', out)
           setFlag(cell, 'selected', date === selected)
           cells.set(date, cell)
           desired.push(cell)
         }
-      }
+      })
       pads.length = padIdx
       dayCells.retain(cells.keys())
     }
+    weekNumEls.length = showWeekNums ? weeks.length : 0
     syncChildren(grid, desired)
     opts.mark?.(cells)
+    fitter.fit()
     opts.onCursor?.(cursor, selected)
   }
 
@@ -268,5 +327,5 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
     paint()
   }
 
-  return { el, refresh: paint, goTo, step }
+  return { el, refresh: paint, goTo, step, dispose: () => fitter.dispose() }
 }

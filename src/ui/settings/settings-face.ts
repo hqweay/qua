@@ -17,7 +17,7 @@ import {
   validateUserKey,
 } from '../../core/infra/bindings.ts'
 import { DEFAULT_BOSS_KEY, validateBossKey } from '../../core/infra/boss-key.ts'
-import { t, type MsgId } from '../../core/infra/msg.ts'
+import { getLocale, t, type MsgId } from '../../core/infra/msg.ts'
 import { datePatternIssue } from '../../core/infra/date-pattern.ts'
 import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
@@ -25,6 +25,7 @@ import type { SettingsSection } from '../../core/views/surface.ts'
 import { themeIssueText } from '../../core/infra/theme.ts'
 import type { ThemeIssue, ThemeVariant } from '../../core/theme/definition.ts'
 import type { ThemePluginApi, ThemePluginSnapshot } from '../../core/theme/plugin-api.ts'
+import type { CalendarDisplayPrefs, CalendarWeekStart } from '../../core/infra/calendar-display.ts'
 
 /** 同步配置面板的最小接口（`SyncConfigPanel` 结构上满足；设置面不认识它的内部） */
 export interface SettingsSyncPanel {
@@ -47,6 +48,8 @@ interface SettingsPrefs {
   locale: 'zh' | 'en' | null
   /** 日记日期写法（设备态）；空串 = 跟随界面语言 */
   journalDateFormat: string
+  /** 日历显示偏好（设备态） */
+  calendar: CalendarDisplayPrefs
   /** 块下属性区的密度档 */
   propsDensity: 'summary' | 'list'
   /** 新导入静态图片压成 AVIF（设备态） */
@@ -138,6 +141,8 @@ export interface SettingsFaceDeps {
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   /** 写日记日期写法（设备态；装配层落盘并把屏幕上现存的日期投影重画一遍） */
   patchJournalDateFormat: (pattern: string) => void
+  /** 写日历显示偏好（设备态；装配层同步模块级投影并刷新日历面） */
+  patchCalendarDisplay: (patch: Partial<CalendarDisplayPrefs>) => void
   /** 写老板键（设备态；装配层让主进程注册 globalShortcut，失败保留旧键并 toast）；网页版不传 */
   patchBossKey?: (key: string) => Promise<boolean>
   /** 当前老板键注册失败？（主进程回执状态；设置面标出未生效） */
@@ -155,6 +160,7 @@ export type SettingsTab = SettingsSection
 
 const TABS: readonly { tab: SettingsSection; label: MsgId; icon: IconName; group: 0 | 1 }[] = [
   { tab: 'interface', label: 'ui.settings.tab.interface', icon: 'sliders-horizontal', group: 0 },
+  { tab: 'calendar', label: 'ui.settings.tab.calendar', icon: 'calendar', group: 0 },
   { tab: 'keys', label: 'ui.settings.tab.keys', icon: 'keyboard', group: 0 },
   { tab: 'ai', label: 'ui.settings.tab.aiAssistant', icon: 'sparkles', group: 0 },
   { tab: 'sync', label: 'ui.settings.tab.sync', icon: 'cloud-sync', group: 1 },
@@ -171,6 +177,13 @@ const THEME_MODES: readonly { mode: 'system' | 'light' | 'dark'; label: MsgId }[
   { mode: 'system', label: 'ui.theme.mode.system' },
   { mode: 'light', label: 'ui.theme.mode.light' },
   { mode: 'dark', label: 'ui.theme.mode.dark' },
+]
+
+/** 一周起始三档（标签走字典：`ui.settings.calendarWeekStart.*`） */
+const CALENDAR_WEEK_STARTS: readonly { value: CalendarWeekStart; label: MsgId }[] = [
+  { value: 'auto', label: 'ui.settings.calendarWeekStart.auto' },
+  { value: 'mon', label: 'ui.settings.calendarWeekStart.mon' },
+  { value: 'sun', label: 'ui.settings.calendarWeekStart.sun' },
 ]
 
 /** 块下属性密度的两档（标签走字典：`ui.props.density.*`） */
@@ -445,6 +458,9 @@ export class SettingsFace {
         page.append(this.pageHead('ui.settings.tab.interface'), this.sectionInterface())
         if (this.deps.themePlugins) page.append(this.sectionThemePlugins())
         break
+      case 'calendar':
+        page.append(this.pageHead('ui.settings.tab.calendar'), this.sectionCalendar())
+        break
       case 'keys':
         page.append(this.pageHead('ui.settings.tab.keys', 'ui.settings.keysHint'), this.bodyKeys())
         break
@@ -668,6 +684,81 @@ export class SettingsFace {
       this.rowBackgroundResident(),
       this.rowDebugOverlay(),
     )
+    return sec
+  }
+
+  /**
+   * **日历设置**：周起始、周数、农历/节日开关（设备态），同一份驱动日历卡/日期选择器/查询日历。
+   * 农历/节日行只在中文界面出现（英文日历按既有口径只留公历）。
+   */
+  private sectionCalendar(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-rows'
+    sec.dataset.settings = 'calendar'
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
+    const current = this.deps.prefs().calendar.weekStart
+    for (const opt of CALENDAR_WEEK_STARTS) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ui-btn settings-theme-opt'
+      b.dataset.calendarWeekStart = opt.value
+      b.textContent = t(opt.label)
+      if (current === opt.value) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => {
+        this.deps.patchCalendarDisplay({ weekStart: opt.value })
+        this.render()
+      })
+      control.append(b)
+    }
+    sec.append(
+      this.settingRow('ui.settings.calendarWeekStart', control, {
+        desc: 'ui.settings.calendarWeekStartHint',
+        settings: 'calendar-week-start',
+      }),
+    )
+    const weekNumbers = this.toggleInput(
+      'settingsCalendarWeekNumbers',
+      this.deps.prefs().calendar.weekNumbers !== 'off',
+      t('ui.settings.calendarWeekNumbers'),
+      false,
+      (on) => this.deps.patchCalendarDisplay({ weekNumbers: on ? 'auto' : 'off' }),
+    )
+    sec.append(
+      this.settingRow('ui.settings.calendarWeekNumbers', weekNumbers.label, {
+        desc: 'ui.settings.calendarWeekNumbersHint',
+        settings: 'calendar-week-numbers',
+        modifier: 'settings-row--toggle',
+      }),
+    )
+    if (getLocale() === 'zh') {
+      const lunar = this.toggleInput(
+        'settingsCalendarLunar',
+        this.deps.prefs().calendar.lunar,
+        t('ui.settings.calendarLunar'),
+        false,
+        (on) => this.deps.patchCalendarDisplay({ lunar: on }),
+      )
+      const festivals = this.toggleInput(
+        'settingsCalendarFestivals',
+        this.deps.prefs().calendar.festivals,
+        t('ui.settings.calendarFestivals'),
+        false,
+        (on) => this.deps.patchCalendarDisplay({ festivals: on }),
+      )
+      sec.append(
+        this.settingRow('ui.settings.calendarLunar', lunar.label, {
+          desc: 'ui.settings.calendarLunarHint',
+          settings: 'calendar-lunar',
+          modifier: 'settings-row--toggle',
+        }),
+        this.settingRow('ui.settings.calendarFestivals', festivals.label, {
+          desc: 'ui.settings.calendarFestivalsHint',
+          settings: 'calendar-festivals',
+          modifier: 'settings-row--toggle',
+        }),
+      )
+    }
     return sec
   }
 

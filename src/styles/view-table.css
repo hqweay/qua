@@ -1312,6 +1312,32 @@ button.queryview-chip:hover {
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--ui-gap-1);
 }
+.vc-grid[data-weeknums='1'] {
+  grid-template-columns: auto repeat(7, minmax(0, 1fr));
+}
+.vc-grid:not([data-weeknums='1']) > .vc-weeknum,
+.vc-grid:not([data-weeknums='1']) > .vc-weeknum-head {
+  display: none;
+}
+.vc-weeknum {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--ui-gap-1);
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.vc-week {
+  padding-block: var(--ui-gap-1);
+  text-align: center;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+}
+.vc-weeknum-head {
+  text-align: center;
+  padding-top: 0;
+  line-height: 1.6;
+}
 .vc-day {
   display: flex;
   flex-direction: column;
@@ -1336,6 +1362,27 @@ button.queryview-chip:hover {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
   font-variant-numeric: tabular-nums;
+}
+.vc-day-lunar,
+.vc-day-festival {
+  display: none;
+  font-size: var(--ui-fs-2xs);
+  line-height: 1.05;
+  white-space: nowrap;
+  color: var(--ui-text-tertiary);
+}
+.vc-day-festival {
+  color: var(--ui-text-secondary);
+}
+.vc-grid[data-lunar-line='1'] .vc-day-lunar,
+.vc-grid[data-festival-line='1'] .vc-day-festival {
+  display: block;
+}
+.vc-grid[data-lunar-line='1'] .vc-day-lunar {
+  min-height: 1.05em;
+}
+.vc-grid[data-festival-line='1'] .vc-day-festival {
+  min-height: 1.05em;
 }
 .vc-item {
   display: flex;

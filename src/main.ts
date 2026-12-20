@@ -37,6 +37,7 @@ import { openAxisOf, validSurfaceRef } from './core/index.ts'
 import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
 import type { Op, TxOrigin } from './core/kb/types.ts'
 import type { OpenAction } from './core/index.ts'
+import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
 import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
@@ -67,6 +68,7 @@ import type { DirectoryFace } from './ui/cards/belongs-tree.ts'
 import { mountDockSlot } from './ui/dock/dock.ts'
 import { createIcon, hasIconName, searchIconNames } from './view/icons.ts'
 import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
+import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
@@ -407,6 +409,7 @@ useAssetStore(assetStore)
 const device = await deviceStore.load()
 // 日记日期写法是模块级投影状态（与界面语言同一类）：首帧之前定档，渲染路径不必拿偏好
 setJournalDateFormat(device.prefs.journalDateFormat)
+setCalendarDisplayPrefs(device.prefs.calendar)
 
 /**
  * **两条装载路，一份模型**：
@@ -2108,6 +2111,14 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     renderDocks()
     syncCrumbs()
     panels?.refreshMountSummaries()
+  },
+  patchCalendarDisplay: (patch) => {
+    const next = normalizeCalendarDisplay({ ...prefs().calendar, ...patch })
+    if (JSON.stringify(next) === JSON.stringify(prefs().calendar)) return
+    prefs().calendar = next
+    setCalendarDisplayPrefs(next)
+    scheduleDeviceSave()
+    renderDocks()
   },
   invoke: (name, args) => {
     void registry.invoke(name, args, 'settings')
@@ -3946,6 +3957,47 @@ const surface = setupSurface({
     onExit: () => void closePlayer(),
   }),
   confirm: (o) => layers.confirm(o),
+  calendarDeps: () => ({
+    kb,
+    store: blocks,
+    today: () => todayISO(),
+    refLabel: (id) => {
+      const b = kb.get(id)
+      return b ? blockLabel(b, (mid) => kb.get(mid)) : ''
+    },
+    openDate: (date, place) => {
+      void registry.invoke('core.journal/open', { date, place: place ?? 'center' }, 'calendar')
+    },
+    openBlock: (id, place) => app.openBlock(id, place ?? 'center'),
+    openCalendarSettings: () => {
+      void registry.invoke('core.settings/open', { section: 'calendar' }, 'calendar')
+    },
+    openDatePicker: (anchorEl, initial, mode, onPick, mark) => {
+      layers.openPopover(
+        (host) => {
+          host.classList.add('datepick-pop')
+          host.appendChild(
+            datePicker({
+              initial,
+              scale: mode,
+              onPick: (date, pickedMode) => {
+                onPick(date, pickedMode ?? mode)
+                layers.closePopover()
+              },
+              ...(mark ? { mark } : {}),
+            }),
+          )
+        },
+        () => {
+          const r = anchorEl.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 ? r : null
+        },
+        undefined,
+        { el: anchorEl },
+        'below',
+      )
+    },
+  }),
 })
 
 /**
