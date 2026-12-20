@@ -1878,8 +1878,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 「起选位没有可写文本」——同一行内拖出距离也能起块选区，而不是等一个永远不会出现的原生选区。
      */
     const bareRow = target.closest<HTMLElement>('.blk[data-block-id]')
-    const bareBlank =
-      target === bareRow || target.classList.contains('left') || target.classList.contains(ROW_FLOW_CLASS)
+    const bareFlow = target.classList.contains(ROW_FLOW_CLASS)
+    const bareBlank = target === bareRow || target.classList.contains('left') || bareFlow
     if (bareRow?.dataset.blockId && bareBlank) {
       const hit = rowOfId(bareRow.dataset.blockId)
       const plan = hit ? caretTargetOf(rowHost, hit) : undefined
@@ -1898,7 +1898,9 @@ export function bindEditorEvents(br: EditorBridge): () => void {
         const rowTx = rowTxEl(target?.el)
         if (target && rowTx) {
           const tr = rowTx.getBoundingClientRect()
-          if (e.clientX < tr.left || e.clientX > tr.right) {
+          // `.tx` 是 inline：多行时 bounding rect 是各行并集，短行右侧空白仍落在里面。
+          // 命中 `.blk-flow` 自身即正文外空白（点到字会命中 `.tx`），不按并集矩形挡。
+          if (bareFlow || e.clientX < tr.left || e.clientX > tr.right) {
             // Shift+点击且块选区活着 ⇒ 收尾延伸到这一行，不先落光标（落了会先清选区）
             if (
               e.shiftKey &&

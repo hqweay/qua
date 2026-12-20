@@ -7926,6 +7926,63 @@ await check('T40 标签＝块级归属：写进块上、渲染成正文末尾 ch
     `点标签后空白 / End 后打字都应落进正文末尾（标签之前）：${JSON.stringify(afterTagTyping)}`,
   )
 
+  // ②c 多行正文：`.tx` 是 inline，bounding rect 是多行并集——短末行标签右侧的空白
+  // 仍落在并集里，不能因此把「点在正文外」误判成「点在正文上」而丢掉落光标
+  const multiLen = await page.evaluate((id) => {
+    const row0 = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const flowW = row0?.querySelector(':scope > .blk-flow')?.getBoundingClientRect().width ?? 0
+    const ed = window.__qua.__editor
+    ed.insert.setText(id, '测测测测测测测测测测')
+    const probe = document.querySelector(`.blk[data-block-id="${id}"] > .blk-flow > .tx`)
+    const cw = (probe?.getBoundingClientRect().width ?? 0) / 10
+    const text = '测'.repeat(Math.max(12, Math.floor(flowW / Math.max(cw, 1)) + 1)) + '尾巴'
+    ed.insert.setText(id, text)
+    const other = window.__qua.blocks().find((x) => x.id !== id && !x.roles?.includes('journal'))
+    if (other) window.__qua.focusBlock(other.id, 0)
+    return text.length
+  }, it.blockId)
+  await rowLoc.scrollIntoViewIfNeeded()
+  const multi = await page.evaluate((id) => {
+    const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const flow = row?.querySelector(':scope > .blk-flow')
+    const tx = flow?.querySelector(':scope > .tx')
+    const chip = flow?.querySelector('.tag-chip')
+    const txRect = tx?.getBoundingClientRect()
+    const chipRect = chip?.getBoundingClientRect()
+    const flowRect = flow?.getBoundingClientRect()
+    return {
+      len: tx?.textContent?.length ?? 0,
+      lines: tx?.getClientRects().length ?? 0,
+      txRight: txRect?.right ?? 0,
+      chipRight: chipRect?.right ?? 0,
+      chipY: chipRect ? (chipRect.top + chipRect.bottom) / 2 : 0,
+      flowRight: flowRect?.right ?? 0,
+    }
+  }, it.blockId)
+  assert(multi.len === multiLen, `前置：多行文本长度应等于刚写入的长度：${JSON.stringify({ multi, multiLen })}`)
+  assert(multi.lines >= 2, `前置：多行正文应折成至少两行：${JSON.stringify(multi)}`)
+  assert(
+    multi.chipRight + 12 < multi.txRight && multi.chipRight + 12 < multi.flowRight,
+    `前置：末行标签右侧应留出仍在并集矩形内的空白：${JSON.stringify(multi)}`,
+  )
+  await page.mouse.click(multi.chipRight + 12, multi.chipY)
+  await page.waitForTimeout(150)
+  const afterMulti = await page.evaluate((id) => {
+    const row = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const tx = row?.querySelector(':scope > .blk-flow > .tx')
+    const s = document.getSelection()
+    return {
+      inTx: Boolean(s?.anchorNode && tx?.contains(s.anchorNode)),
+      off: window.__qua.__editor.sel?.aOff,
+      block: window.__qua.__editor.sel?.aBlock,
+      caret: row?.dataset.caret,
+    }
+  }, it.blockId)
+  assert(
+    afterMulti.inTx && afterMulti.block === it.blockId && afterMulti.off === multi.len,
+    `多行末行点标签右侧空白应落光标到正文末尾：${JSON.stringify({ afterMulti, multi })}`,
+  )
+
   // ③ **打标签 ⇒ 成员里出现这个块**（成员从块上的归属派生）
   const members = await page.evaluate((tagId) => window.__qua.tagMembers(tagId), it.tag.id)
   assert(
