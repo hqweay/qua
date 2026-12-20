@@ -93,7 +93,7 @@ export function createBackgroundResident(deps: BackgroundResidentDeps): Backgrou
   const hidden = new Set<number>()
   let opSeq = 0
   /** 同一时刻只允许一次托盘创建在途：并发 apply(true) 复用同一次，绝不并行 new 出第二颗图标 */
-  let inflight: { gen: number; promise: Promise<BackgroundResidentApplyResult> } | null = null
+  let inflight: Promise<BackgroundResidentApplyResult> | null = null
 
   const actions: ResidentTrayActions = {
     show: () => deps.show(),
@@ -153,7 +153,7 @@ export function createBackgroundResident(deps: BackgroundResidentDeps): Backgrou
       return Promise.resolve({ ok: true, enabled: false })
     }
     if (enabled && trayUsable()) return Promise.resolve({ ok: true, enabled: true })
-    if (inflight && desired) return inflight.promise
+    if (inflight && desired) return inflight
 
     desired = true
     const gen = ++opSeq
@@ -161,7 +161,7 @@ export function createBackgroundResident(deps: BackgroundResidentDeps): Backgrou
     const run = async (): Promise<BackgroundResidentApplyResult> => {
       if (previous) {
         try {
-          await previous.promise
+          await previous
         } catch {
           // 旧创建失败不影响本次重试
         }
@@ -205,9 +205,9 @@ export function createBackgroundResident(deps: BackgroundResidentDeps): Backgrou
       return { ok: true, enabled: true }
     }
     const promise = run()
-    inflight = { gen, promise }
+    inflight = promise
     const clear = (): void => {
-      if (inflight?.promise === promise) inflight = null
+      if (inflight === promise) inflight = null
     }
     promise.then(clear, clear)
     return promise
