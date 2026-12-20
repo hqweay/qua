@@ -48997,6 +48997,27 @@ await check('T369 主体行下管理档：值全显、块标字段不重复、�
       children: window.__qua.__editor.store.find(host)?.children?.length ?? -1,
     }), fx.host)
     await page.locator(`.blk[data-block-id="${fx.host}"] .blk-manage .prop-row[data-prop-id="${fx.author}"] input`).click()
+    const caret = await page.evaluate(
+      ({ host, author }) => {
+        const input = document.querySelector(
+          `.blk[data-block-id="${host}"] .blk-manage .prop-row[data-prop-id="${author}"] input`,
+        )
+        return {
+          insideEditor: Boolean(input?.closest('#editor')),
+          focused: document.activeElement === input,
+          caretColor: input ? getComputedStyle(input).caretColor : '',
+        }
+      },
+      fx,
+    )
+    assert(
+      caret.insideEditor && caret.focused,
+      `管理档的属性输入框住在 #editor 里且点击后持焦：${JSON.stringify(caret)}`,
+    )
+    assert(
+      caret.caretColor !== 'rgba(0, 0, 0, 0)' && caret.caretColor !== 'transparent',
+      `输入框的插入光标必须可见（#editor 的透明 caret 不能继承进表单控件）：${JSON.stringify(caret)}`,
+    )
     await page.keyboard.press('Enter')
     await page.waitForTimeout(250)
     const afterEnter = await page.evaluate((host) => ({
@@ -54900,9 +54921,21 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
         hintPointer: a ? getComputedStyle(a, '::after').pointerEvents : null,
         hintSelBg: a ? getComputedStyle(a, '::selection').backgroundColor : null,
         hintBg: a ? getComputedStyle(a).backgroundColor : null,
+        hintOpacity: a ? getComputedStyle(a, '::after').opacity : null,
+        hintTransitionProp: a ? getComputedStyle(a, '::after').transitionProperty : null,
+        hintTransitionDur: a ? getComputedStyle(a, '::after').transitionDuration : null,
+        connectorOpacity: a ? getComputedStyle(a, '::before').opacity : null,
+        hintRect: a
+          ? (() => {
+              const r = a.getBoundingClientRect()
+              return { x: r.x, y: r.y, width: r.width, height: r.height }
+            })()
+          : null,
         txH: tx ? tx.getBoundingClientRect().height : null,
         lineBeforeBg: tx ? getComputedStyle(tx, '::before').backgroundColor : null,
         lineAfterBg: tx ? getComputedStyle(tx, '::after').backgroundColor : null,
+        lineBeforeMargin: tx ? getComputedStyle(tx, '::before').marginInlineEnd : null,
+        lineAfterMargin: tx ? getComputedStyle(tx, '::after').marginInlineStart : null,
         accent,
         text: tx?.textContent ?? null,
         caretBlock: ed.sel?.aBlock ?? null,
@@ -54917,7 +54950,10 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   let s = await state()
   assert(s.empty === '1', `空线要标出空态：${JSON.stringify(s)}`)
   assert(s.dot === '0', `空线的块标默认不可见：${JSON.stringify(s)}`)
-  assert(s.hintContent === 'none', `静止不显示提示（空线就是一条线）：${JSON.stringify(s)}`)
+  assert(
+    s.hintContent !== 'none' && s.hintContent !== '""' && s.hintOpacity === '0',
+    `静止提示透明但内容恒在（空线就是一条线）：${JSON.stringify(s)}`,
+  )
   assert(
     s.hintUserSelect === 'none' &&
       s.hintDisplay === 'inline-block' &&
@@ -54927,15 +54963,29 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   )
   const restLine = s.lineBeforeBg
   const restTxH = s.txH
+  const restHintRect = s.hintRect
+  const durMs = (v) => (String(v).endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000)
   assert(restLine && restLine !== s.accent && s.lineAfterBg === restLine, `静息两段线应是中性描边色而不是主题色：${JSON.stringify(s)}`)
+  assert(s.hintOpacity === '0' && s.connectorOpacity === '1', `静息提示透明、中段连线补齐整条线：${JSON.stringify(s)}`)
+  assert(
+    s.hintTransitionProp === 'opacity' && durMs(s.hintTransitionDur) > 0 && durMs(s.hintTransitionDur) <= 200,
+    `提示淡入淡出应是短 opacity 过渡（≤200ms）：${JSON.stringify(s)}`,
+  )
 
-  // 悬停：提示出现（不是常驻）
+  // 悬停：提示淡入（不是常驻）；只换 opacity，行高/水平几何/线留白都不挪
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.waitForTimeout(250)
   s = await state()
   assert(s.hintAttr && s.hintAttr.length > 0, `悬停提示的文案要在数据里：${JSON.stringify(s)}`)
-  assert(s.hintContent !== 'none' && s.hintContent !== '""', `悬停要显示提示：${JSON.stringify(s)}`)
+  assert(s.hintContent !== 'none' && s.hintContent !== '""', `悬停提示内容恒在（只淡入，不重建）：${JSON.stringify(s)}`)
+  assert(s.hintOpacity === '1' && s.connectorOpacity === '0', `悬停提示应完全淡入、连线退场：${JSON.stringify(s)}`)
   assert(Math.abs(s.txH - restTxH) < 0.01, `悬停提示不改变行高：${JSON.stringify({ restTxH, txH: s.txH })}`)
+  assert(
+    JSON.stringify(s.hintRect) === JSON.stringify(restHintRect) &&
+      s.lineBeforeMargin === '0px' &&
+      s.lineAfterMargin === '0px',
+    `悬停不挤布局（锚几何与线段留白不变）：${JSON.stringify({ restHintRect, hintRect: s.hintRect, s })}`,
+  )
 
   // 点线段（远离中段提示格）：点的是「线」这个对象 → 整块选中，不吸进中间备注格
   await page.mouse.click(box.x + box.width * 0.08, box.y + box.height / 2)
@@ -54949,12 +54999,13 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
   s = await state()
   assert(s.caret === '1' && s.caretBlock === made.id && s.blocksel === null, `再点应进编辑、退出块选中：${JSON.stringify(s)}`)
   assert(s.hintBg !== 'rgba(0, 0, 0, 0)', `聚焦要给一个看得见的编辑格（只靠 1px 光标不够）：${JSON.stringify(s)}`)
-  assert(s.hintContent !== 'none', `聚焦时提示保留成占位（光标在它前面）：${JSON.stringify(s)}`)
+  assert(s.hintContent !== 'none' && s.hintOpacity === '1', `聚焦时提示保留成占位（光标在它前面）：${JSON.stringify(s)}`)
   assert(
     s.lineBeforeBg === s.accent && s.lineAfterBg === s.accent,
     `光标在场时两段线本身应亮主题色（边缘高亮，不另加整行外框）：${JSON.stringify(s)}`,
   )
   assert(Math.abs(s.txH - restTxH) < 0.01, `聚焦提示格不改变行高：${JSON.stringify({ restTxH, txH: s.txH })}`)
+  assert(JSON.stringify(s.hintRect) === JSON.stringify(restHintRect), `聚焦也不挤布局：${JSON.stringify({ restHintRect, hintRect: s.hintRect })}`)
 
   // 提示与零宽锚必须分簇：选中锚文本的选区不得覆盖提示首字，offset 0/1 都落在提示前同一 x
   const boundary = await page.evaluate((id) => {
@@ -55025,6 +55076,15 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 占位�
 
   // 打字：进模型、空态标记撤掉；块标静止点恒藏（有无说明同一画法）
   await page.keyboard.type('第二部分')
+  const immediate = await page.evaluate((id) => {
+    const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+    const a = blk?.querySelector('.tx-caret-anchor')
+    return { hintAttr: a?.dataset.dividerHint ?? null, hintContent: a ? getComputedStyle(a, '::after').content : null }
+  }, made.id)
+  assert(
+    immediate.hintAttr === null && immediate.hintContent === null,
+    `输入后占位提示应立即隐藏（不等淡出/重绘计时）：${JSON.stringify(immediate)}`,
+  )
   await page.waitForTimeout(400)
   s = await state()
   assert(s.modelText === '第二部分', `打的字要进模型：${JSON.stringify(s)}`)
@@ -59061,16 +59121,136 @@ await check('T552 页签图标按真实块类型派生：多类型 tab 的 data-
   return `${tabs.length} 张页签逐张核对：页面/自定义页、无序/有序/段落/标题、代码/引用/分割线/图片/数学、标签/日记/查询/定义/任务 checkbox/自动化/露面/借脸；data-icon、SVG class 与可见前部图标一致，普通块不再落 file`
 })
 
+await check('T559 分割线提示淡入淡出：快速移入移出不闪、reduced-motion 瞬切、不挤布局', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '前置：第一页里应有可编辑的内容块')
+  const made = await page.evaluate((tid) => {
+    const ed = window.__qua.__editor
+    ed.insert.insertDividerAfter(tid)
+    const find = (list) => {
+      for (const b of list) {
+        if (b.props?._type === 'core/divider') return b
+        const hit = find(b.children ?? [])
+        if (hit) return hit
+      }
+      return null
+    }
+    const d = find(ed.doc.roots)
+    return d ? { id: d.id } : null
+  }, target.id)
+  assert(made, '前置：分割线应插进模型')
+  const row = `.blk[data-block-id="${made.id}"]`
+  await page.waitForSelector(row)
+  const tx = page.locator(`${row} > .tx`)
+  const box = await tx.boundingBox()
+  assert(box && box.width > 100, `前置：线的行盒量得到：${JSON.stringify(box)}`)
+
+  const probe = () =>
+    page.evaluate((id) => {
+      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const a = blk?.querySelector('.tx-caret-anchor')
+      const ps = a ? getComputedStyle(a, '::after') : null
+      const cb = a ? getComputedStyle(a, '::before') : null
+      const txr = blk?.querySelector(':scope > .tx')?.getBoundingClientRect()
+      const ar = a?.getBoundingClientRect()
+      return {
+        attr: a?.dataset.dividerHint ?? null,
+        content: ps?.content ?? null,
+        opacity: ps?.opacity ?? null,
+        connector: cb?.opacity ?? null,
+        prop: ps?.transitionProperty ?? null,
+        dur: ps?.transitionDuration ?? null,
+        cprop: cb?.transitionProperty ?? null,
+        cdur: cb?.transitionDuration ?? null,
+        tx: txr ? { x: txr.x, y: txr.y, width: txr.width, height: txr.height } : null,
+        anchor: ar ? { x: ar.x, y: ar.y, width: ar.width, height: ar.height } : null,
+      }
+    }, made.id)
+  const durMs = (v) => (String(v).endsWith('ms') ? parseFloat(v) : parseFloat(v) * 1000)
+  const center = () => page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  const away = () => page.mouse.move(2, 2)
+
+  const rest = await probe()
+  assert(
+    rest.attr && rest.content !== 'none' && rest.content !== '""' && rest.opacity === '0' && rest.connector === '1',
+    `静息提示透明但内容恒在（不切 content 造重建闪动）、连线在：${JSON.stringify(rest)}`,
+  )
+  assert(
+    rest.prop === 'opacity' && rest.cprop === 'opacity' && durMs(rest.dur) > 0 && durMs(rest.dur) <= 200 && durMs(rest.cdur) <= 200,
+    `提示与连线只做短 opacity 过渡：${JSON.stringify(rest)}`,
+  )
+
+  await center()
+  await page.waitForTimeout(250)
+  const hovered = await probe()
+  assert(hovered.opacity === '1' && hovered.connector === '0', `悬停后提示淡入、连线退场：${JSON.stringify(hovered)}`)
+  assert(
+    JSON.stringify(hovered.tx) === JSON.stringify(rest.tx) && JSON.stringify(hovered.anchor) === JSON.stringify(rest.anchor),
+    `悬停只换 opacity，不挪行盒/锚几何：${JSON.stringify({ rest, hovered })}`,
+  )
+
+  await away()
+  await page.waitForTimeout(250)
+  const left = await probe()
+  assert(left.opacity === '0' && left.connector === '1', `移出后提示淡出、连线回来：${JSON.stringify(left)}`)
+
+  // 快速移入移出：内容/锚始终在原位，不因元素重建闪一下
+  await center()
+  await page.waitForTimeout(30)
+  const midIn = await probe()
+  await away()
+  const midOut = await probe()
+  assert(
+    midIn.attr && midIn.content !== 'none' && midOut.attr && midOut.content !== 'none' &&
+      JSON.stringify(midIn.anchor) === JSON.stringify(rest.anchor) && JSON.stringify(midOut.anchor) === JSON.stringify(rest.anchor),
+    `快速移入移出期间提示元素与锚几何不重建/不跳动：${JSON.stringify({ midIn, midOut, rest })}`,
+  )
+  await page.waitForTimeout(250)
+  const settled = await probe()
+  assert(settled.opacity === '0' && settled.connector === '1', `快速移出后回到静息：${JSON.stringify(settled)}`)
+
+  // reduced-motion：去掉过渡，状态瞬切（保留 opacity 语义）
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const rmRest = await probe()
+  assert(
+    rmRest.prop === 'none' && rmRest.cprop === 'none' && durMs(rmRest.dur) === 0 && durMs(rmRest.cdur) === 0,
+    `reduced-motion 下提示过渡关闭：${JSON.stringify(rmRest)}`,
+  )
+  await center()
+  await page.waitForTimeout(30)
+  const rmHover = await probe()
+  assert(rmHover.opacity === '1' && rmHover.connector === '0', `reduced-motion 下悬停瞬显提示：${JSON.stringify(rmHover)}`)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await away()
+  await page.waitForTimeout(200)
+
+  // 输入即隐：打字当刻提示锚就被重绘撤掉，不等淡出
+  await center()
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(120)
+  await page.keyboard.type('说')
+  const typed = await probe()
+  assert(
+    typed.attr === null && typed.content === null,
+    `开始输入后提示应立即隐藏（不挂淡出）：${JSON.stringify(typed)}`,
+  )
+  await ctx.close()
+  return '静息透明+连线、悬停/移出短 opacity 淡入淡出；快速移入移出不重建不跳几何；reduced-motion 瞬切；输入即隐'
+})
+
 /**
  * **中文输入法组合期间，空分割线的「添加说明」提示要让位。**
  *
- * 判据是 CSS 生成内容的计算值（真 CDP 输入管线，手搓 compositionend 测不出拼音候选）：
+ * 判据是真 CDP 输入管线下的提示状态（手搓 compositionend 测不出拼音候选）：
  *   · `compositionstart` 一起手立即隐藏（不等 preedit 落入 DOM）；
  *   · 取消候选且块仍为空 ⇒ 提示恢复；
  *   · 提交中文后 ⇒ 锚换成正文，提示不重现；
  *   · 普通键入（非 IME）同样只在该空着时显示提示。
  */
-await check('T559 分割线空说明提示：中文组合起手即藏、取消空块恢复、提交与普通输入后不再现', async () => {
+await check('T560 分割线空说明提示：中文组合起手即藏、取消空块恢复、提交与普通输入后不再现', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -59106,6 +59286,7 @@ await check('T559 分割线空说明提示：中文组合起手即藏、取消�
         containerComposing: document.querySelector('#editor')?.dataset.composing ?? null,
         hintAttr: a?.dataset.dividerHint ?? null,
         hintContent: a ? getComputedStyle(a, '::after').content : null,
+        hintOpacity: a ? getComputedStyle(a, '::after').opacity : null,
         hasAnchor: Boolean(a),
         modelText: (ed.store.find(id)?.content ?? [])
           .filter((r) => r.t === 'text')
@@ -59126,13 +59307,16 @@ await check('T559 分割线空说明提示：中文组合起手即藏、取消�
     window.__dividerStarts = []
     document.addEventListener('compositionstart', () => {
       const a = document.querySelector(`.blk[data-block-id="${id}"] .tx-caret-anchor[data-divider-hint]`)
-      window.__dividerStarts.push(a ? getComputedStyle(a, '::after').content : null)
+      window.__dividerStarts.push(a ? getComputedStyle(a, '::after').opacity : null)
     })
   }, d1)
 
   let s = await read(d1)
   assert(s.empty === '1' && s.caret === '1', `前置：空分割线聚焦（caret=1）：${JSON.stringify(s)}`)
-  assert(s.hintAttr && s.hintContent && s.hintContent !== 'none' && s.hintContent !== '""', `聚焦空说明应显示占位提示：${JSON.stringify(s)}`)
+  assert(
+    s.hintAttr && s.hintContent && s.hintContent !== 'none' && s.hintContent !== '""' && s.hintOpacity === '1',
+    `聚焦空说明应显示占位提示：${JSON.stringify(s)}`,
+  )
   assert(s.containerComposing === null, `静息不该挂组合态：${JSON.stringify(s)}`)
 
   const cdp = await page.context().newCDPSession(page)
@@ -59141,10 +59325,13 @@ await check('T559 分割线空说明提示：中文组合起手即藏、取消�
     await page.waitForTimeout(45)
     s = await read(d1)
     assert(s.composing && s.containerComposing === '1', `拼音候选 ${text} 期间应在组合态：${JSON.stringify(s)}`)
-    assert(s.hintContent === 'none', `拼音候选 ${text} 期间提示必须隐藏：${JSON.stringify(s)}`)
+    assert(s.hintContent !== 'none' && s.hintOpacity === '0', `拼音候选 ${text} 期间提示必须隐藏且不拆内容：${JSON.stringify(s)}`)
   }
   assert(s.modelText === 'zhong', `拼音候选应真的逐笔进模型：${JSON.stringify(s)}`)
-  assert(s.starts.length >= 1 && s.starts.every((v) => v === 'none'), `compositionstart 立即隐藏提示（不等 preedit）：${JSON.stringify(s.starts)}`)
+  assert(
+    s.starts.length >= 1 && s.starts.every((v) => v === '0'),
+    `compositionstart 立即隐藏提示（不等 preedit）：${JSON.stringify(s.starts)}`,
+  )
 
   // 取消候选：预编辑串收回、块仍为空 ⇒ 提示恢复
   await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
@@ -59152,7 +59339,7 @@ await check('T559 分割线空说明提示：中文组合起手即藏、取消�
   s = await read(d1)
   assert(!s.composing && s.containerComposing === null, `取消候选后应退出组合态：${JSON.stringify(s)}`)
   assert(s.empty === '1' && s.modelText === '', `取消候选且空块应回到空说明：${JSON.stringify(s)}`)
-  assert(s.hasAnchor && s.hintAttr && s.hintContent !== 'none', `取消候选且为空后提示应恢复：${JSON.stringify(s)}`)
+  assert(s.hasAnchor && s.hintAttr && s.hintContent !== 'none' && s.hintOpacity === '1', `取消候选且为空后提示应恢复：${JSON.stringify(s)}`)
 
   // 提交中文：正文替换空锚，提示不重现（焦点/悬停也在也不显示）
   for (const text of ['n', 'ni', 'nih', 'niha', 'nihao']) {
@@ -59176,7 +59363,7 @@ await check('T559 分割线空说明提示：中文组合起手即藏、取消�
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), d2)
   await page.waitForTimeout(250)
   s = await read(d2)
-  assert(s.empty === '1' && s.hintContent !== 'none' && s.hintContent !== '""', `普通输入前空分割线应显示提示：${JSON.stringify(s)}`)
+  assert(s.empty === '1' && s.hintContent !== 'none' && s.hintOpacity === '1', `普通输入前空分割线应显示提示：${JSON.stringify(s)}`)
   await page.keyboard.type('abc')
   await page.waitForTimeout(300)
   s = await read(d2)
