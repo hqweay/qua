@@ -306,7 +306,7 @@ test('消息内联引用与附件快照随会话归一与设备持久化往返',
   assert.deepEqual(pref.assistantSessions.sessions[0]!.messages[0], message)
 })
 
-test('旧 collab/approval 归一为需同意；refs 与图片附件归一保留，坏图片丢弃', () => {
+test('未知权限值归一为需同意；refs 与图片附件归一保留，坏图片丢弃', () => {
   const normalized = normalizeAssistantSessions({
     activeId: 'legacy',
     sessions: [
@@ -314,7 +314,7 @@ test('旧 collab/approval 归一为需同意；refs 与图片附件归一保留�
         id: 'legacy',
         createdAt: 10,
         updatedAt: 20,
-        permission: 'collab',
+        permission: 'legacy-unknown',
         materials: {
           kind: 'explicit',
           scope: [],
@@ -329,14 +329,14 @@ test('旧 collab/approval 归一为需同意；refs 与图片附件归一保留�
           { id: 'bad-mime', name: 'x.png', kind: 'image', size: 1, mime: 'image/png', dataUrl: 'data:image/jpeg;base64,AAAA' },
         ],
       },
-      { id: 'legacy-approval', createdAt: 1, updatedAt: 4, permission: 'approval' },
+      { id: 'approval', createdAt: 1, updatedAt: 4, permission: 'approval' },
       { id: 'full', createdAt: 1, updatedAt: 2, permission: 'full' },
       { id: 'read', createdAt: 1, updatedAt: 3, permission: 'read' },
     ],
   })
   const legacy = normalized.sessions.find(s => s.id === 'legacy')!
   assert.equal(legacy.permission, 'approval')
-  assert.equal(normalized.sessions.find(s => s.id === 'legacy-approval')!.permission, 'approval')
+  assert.equal(normalized.sessions.find(s => s.id === 'approval')!.permission, 'approval')
   assert.equal(normalized.sessions.find(s => s.id === 'full')!.permission, 'full')
   assert.equal(normalized.sessions.find(s => s.id === 'read')!.permission, 'read')
   assert.equal(legacy.materials.refs?.length, 2)

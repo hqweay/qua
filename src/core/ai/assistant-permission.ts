@@ -7,7 +7,7 @@
  * 写授权不是布尔开关——`grant` 在可写模式签发并绑定签发时的修订号。
  * 任何模式切换都会推进修订号，旧提案、晚到响应和旧授权因此永久失效，
  * 应用层生成前与真正提交回调都用同一份判断，不能靠提示词或隐藏按钮代替。
- * 旧数据里的 collab/approval 都指「写入前需确认」，归一到需同意；未知值回默认需同意。
+ * 非 `read`/`full` 的旧权限值或未知值读入归一为需同意。
  */
 export type AssistantPermissionMode = 'read' | 'approval' | 'full'
 export type AssistantPromptKind = 'qa' | 'batch'
@@ -22,7 +22,7 @@ export interface AssistantPermissionState {
 export const ASSISTANT_PERMISSION_MODES: readonly AssistantPermissionMode[] = ['read', 'approval', 'full']
 export const DEFAULT_ASSISTANT_PERMISSION_MODE: AssistantPermissionMode = 'approval'
 
-/** 旧会话/旧偏好：collab 与 approval 都表示写入前需确认，归一到需同意；未知值回默认。 */
+/** 非 `read`/`full` 的旧值或未知值统一回落到默认需同意。 */
 export function normalizeAssistantPermissionMode(value: unknown): AssistantPermissionMode {
   if (value === 'read') return 'read'
   if (value === 'full') return 'full'
