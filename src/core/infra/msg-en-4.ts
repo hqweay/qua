@@ -1246,6 +1246,7 @@ export const EN4 = {
 'ui.ai.work.waitingApproval': 'Awaiting approval: {tool}',
 'ui.ai.work.generatingAnswer': 'Generating answer…',
 'ui.ai.work.reconnecting': 'Connection interrupted, reconnecting…',
+'ui.ai.speed.short': '{rate} tokens/s',
 'ui.ai.speed.summary': '{rate} tokens/s · {tokens} output tokens / {seconds}s after first token (input excluded, source: {source})',
 'ui.ai.question.waiting': 'Waiting for your answer…',
 'ui.ai.question.title': 'Assistant asks',

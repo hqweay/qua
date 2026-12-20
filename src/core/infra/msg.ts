@@ -3704,6 +3704,7 @@ export const MSG = {
 'ui.ai.work.waitingApproval': '等待批准：{tool}',
 'ui.ai.work.generatingAnswer': '正在生成回答…',
 'ui.ai.work.reconnecting': '连接中断，正在重连…',
+'ui.ai.speed.short': '{rate} tokens/s',
 'ui.ai.speed.summary': '{rate} tokens/s · {tokens} 输出 tokens / 首字后 {seconds} 秒（不含输入，来源：{source}）',
 'ui.ai.question.waiting': '等待你的回答…',
 'ui.ai.question.title': '助手想确认',

@@ -37,6 +37,23 @@ export function assistantOutputSpeedText(speed: AiOutputSpeed): string {
   })
 }
 
+export function assistantOutputSpeedLabel(speed: AiOutputSpeed): string {
+  return t('ui.ai.speed.short', { rate: outputSpeedRate(speed).toFixed(1) })
+}
+
+/** 消息底部小字：本地时分；完整本地日期+时间只放悬停说明。 */
+export function assistantMessageClock(timestamp: number, lang?: string): string {
+  if (!Number.isFinite(timestamp) || timestamp < 0) return ''
+  return new Date(timestamp).toLocaleTimeString(lang, { hour: 'numeric', minute: '2-digit' })
+}
+
+export function assistantMessageDateTime(timestamp: number, lang?: string): string {
+  if (!Number.isFinite(timestamp) || timestamp < 0) return ''
+  return new Date(timestamp).toLocaleString(lang, {
+    year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  })
+}
+
 function elapsedMs(snapshot: AssistantWorkSnapshot, now: number): number {
   if (typeof snapshot.workMs === 'number' && Number.isFinite(snapshot.workMs)) return Math.max(0, snapshot.workMs)
   if (snapshot.active && typeof snapshot.startedAt === 'number') return Math.max(0, now - snapshot.startedAt)

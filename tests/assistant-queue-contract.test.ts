@@ -111,7 +111,7 @@ test('队列 UI 契约：composer 顶部队列、纯文本安全、编辑/移除
   }
   assert.match(ui, /private queueStateText\(view: AssistantQueueState\): string \{[\s\S]*?return t\('ui\.ai\.queue\.paused\.confirm'\)[\s\S]*?return t\('ui\.ai\.queue\.auto'\)[\s\S]*?case 'stopped': return t\('ui\.ai\.queue\.paused\.stopped'\)[\s\S]*?case 'failed': return t\('ui\.ai\.queue\.paused\.failed'\)[\s\S]*?case 'cancelled': return t\('ui\.ai\.queue\.paused\.cancelled'\)[\s\S]*?case 'review': return t\('ui\.ai\.queue\.paused\.review'\)/, '暂停原因与确认态都有清晰说明')
   assert.match(ui, /t\('ui\.ai\.queue\.quotes', \{ n: quoteCount \}\)[\s\S]*?t\('ui\.ai\.queue\.attachments', \{ n: attachmentCount \}\)/, '队列行显示引用/附件摘要')
-  assert.match(ui, /private appendSteerMessage\([\s\S]*?this\.steerInterruptedElement\(steer\)[\s\S]*?this\.userMessageElement\(steer\.text, false, pending, index, steer\.quotes\)[\s\S]*?bubble\.dataset\.steer = '1'/, '引导消息按现有用户气泡样式排在原问题之后')
+  assert.match(ui, /private appendSteerMessage\([\s\S]*?this\.steerInterruptedElement\(steer\)[\s\S]*?this\.userMessageElement\(steer\.text, false, pending, index, steer\.quotes, steer\.askedAt\)[\s\S]*?bubble\.dataset\.steer = '1'/, '引导消息按现有用户气泡样式排在原问题之后')
   assert.match(ui, /private steerInterruptedElement\(steer: AssistantSteerRecord\)[\s\S]*?createAssistantWorkView\([\s\S]*?renderQuestionCards\(steer\.questions \?\? \[\]\)[\s\S]*?renderMarkdownInto\(partial, steer\.partial \?\? ''\)/, '引导前部分输出/工具记录/已取消提问卡折叠可见')
   assert.match(ui, /for \(const steer of turn\.steers \?\? \[\]\) this\.appendSteerMessage\(list, steer, index, false\)/, '历史回合按原问题→引导→回答顺序渲染')
   assert.match(ui, /for \(const steer of this\.pendingSteers\) this\.appendSteerMessage\(list, steer, history\.length, true\)/, '生成中同样显示待发引导消息')

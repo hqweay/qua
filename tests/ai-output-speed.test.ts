@@ -11,7 +11,10 @@ import {
 } from '../src/core/ai/output-speed.ts'
 import { createCliStreamDecoder, type AiStreamEvent } from '../src/core/ai/stream.ts'
 import { normalizeAssistantSessions } from '../src/core/ai/assistant-sessions.ts'
-import { assistantOutputSpeedText } from '../src/ui/overlay/assistant-work.ts'
+import { normalizeAssistantSteers } from '../src/core/ai/assistant-queue.ts'
+import {
+  assistantMessageClock, assistantMessageDateTime, assistantOutputSpeedLabel, assistantOutputSpeedText,
+} from '../src/ui/overlay/assistant-work.ts'
 
 const read = (p: string): string => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 
@@ -96,53 +99,97 @@ test('会话持久化：outputSpeed 合法往返，坏值丢弃，旧会话缺�
     messages: [
       {
         question: '问题', text: '回答', sources: [],
+        askedAt: 1_700_000_001_000,
+        answeredAt: 1_700_000_003_000,
         outputSpeed: { outputTokens: 80, durationMs: 2000, source: 'usage.completion_tokens' },
+        steers: [{ text: '引导', askedAt: 1_700_000_002_000 }],
       },
       {
         question: '旧问题', text: '旧回答', sources: [],
       },
       {
         question: '坏值', text: '回答', sources: [],
+        askedAt: -1,
+        answeredAt: 1.5,
         outputSpeed: { outputTokens: 0, durationMs: 2000, source: 'usage.completion_tokens' },
       },
     ],
   }
   const state = normalizeAssistantSessions({ sessions: [raw] })
   const msgs = state.sessions[0]!.messages
+  assert.equal(msgs[0]!.askedAt, 1_700_000_001_000)
+  assert.equal(msgs[0]!.answeredAt, 1_700_000_003_000)
+  assert.equal(msgs[0]!.askedAt === msgs[0]!.answeredAt, false, '用户与助手各自保留真实时间，不复用同一个值')
+  assert.deepEqual(msgs[0]!.steers, [{ text: '引导', askedAt: 1_700_000_002_000 }])
   assert.deepEqual(msgs[0]!.outputSpeed, {
     outputTokens: 80,
     durationMs: 2000,
     source: 'usage.completion_tokens',
   })
+  assert.equal(msgs[1]!.askedAt, undefined)
+  assert.equal(msgs[1]!.answeredAt, undefined)
   assert.equal(msgs[1]!.outputSpeed, undefined)
+  assert.equal(msgs[2]!.askedAt, undefined, '非法时间不落盘')
+  assert.equal(msgs[2]!.answeredAt, 1, '小数时间按毫秒取整')
   assert.equal(msgs[2]!.outputSpeed, undefined, '非法速度不落盘')
+  assert.deepEqual(normalizeAssistantSteers([{ text: '旧引导' }, { text: '新引导', askedAt: 123 }]), [
+    { text: '旧引导' },
+    { text: '新引导', askedAt: 123 },
+  ])
   const round = normalizeAssistantSessions({ sessions: state.sessions }).sessions[0]!.messages[0]
   assert.deepEqual(round, msgs[0])
 })
 
-test('界面文案明确写出 rate、输出 tokens、首字后秒数与来源', () => {
-  const text = assistantOutputSpeedText({
-    outputTokens: 120,
-    durationMs: 3_000,
-    source: 'usage.completion_tokens',
-  })
-  assert.equal(text, '40.0 tokens/s · 120 输出 tokens / 首字后 3.00 秒（不含输入，来源：usage.completion_tokens）')
+test('消息底部：常驻长行移除，悬停/聚焦时按按钮→本地时分→速率显示，tooltip 才展开夹时间与速率详情', () => {
+  const speed = { outputTokens: 120, durationMs: 3_000, source: 'usage.completion_tokens' }
+  assert.equal(assistantOutputSpeedLabel(speed), '40.0 tokens/s')
+  assert.equal(assistantOutputSpeedText(speed),
+    '40.0 tokens/s · 120 输出 tokens / 首字后 3.00 秒（不含输入，来源：usage.completion_tokens）')
+  const ts = new Date(2026, 11, 20, 9, 34).getTime()
+  assert.equal(assistantMessageClock(ts, 'zh-CN'), '9:34')
+  assert.equal(assistantMessageDateTime(ts, 'zh-CN'), '2026年12月20日 9:34')
+  assert.equal(assistantMessageClock(ts, 'en'), '9:34 AM')
+  assert.match(assistantMessageDateTime(ts, 'en'), /December 20, 2026.*9:34/)
   const zh = read('src/core/infra/msg.ts')
   const en = read('src/core/infra/msg-en-4.ts')
   assert.ok(zh.includes("'ui.ai.speed.summary'"))
   assert.ok(en.includes("'ui.ai.speed.summary'"))
+  assert.ok(zh.includes("'ui.ai.speed.short'"))
+  assert.ok(en.includes("'ui.ai.speed.short'"))
   const ui = read('src/ui/overlay/ai-batch.ts')
-  assert.match(ui, /if \(turn\.outputSpeed\) answer\.append\(this\.outputSpeedElement\(turn\.outputSpeed\)\)/)
-  assert.match(ui, /row\.dataset\.source = speed\.source/)
-  assert.match(ui, /row\.dataset\.window = 'first-output-to-finish'/)
+  assert.doesNotMatch(ui, /if \(turn\.outputSpeed\) answer\.append\(this\.outputSpeedElement/, '不再在回复下常驻长统计行')
+  assert.match(ui, /if \(options\.time !== undefined\) actions\.append\(this\.messageTimeElement\(options\.time\)\)/)
+  assert.match(ui, /if \(assistant && options\.speed\) actions\.append\(this\.outputSpeedElement\(options\.speed\)\)/)
+  assert.match(ui, /item\.dataset\.tip = full/)
+  assert.match(ui, /item\.dataset\.tip = detail/)
+  assert.match(ui, /item\.dataset\.window = 'first-output-to-finish'/, '速率详情仍标真实时间窗口')
+  assert.match(ui, /time: turn\.askedAt/, '用户消息用真实提问时间')
+  assert.match(ui, /time: turn\.answeredAt/, '助手消息用真实落定时间，不复用提问时间')
+  assert.doesNotMatch(ui.slice(ui.indexOf('private messageTimeElement'), ui.indexOf('private outputSpeedElement')), /\.title\s*=|setAttribute\('title'/, '只走 data-tip，不叠原生 title 重复时间')
+  const messageActionsStart = ui.indexOf('private messageActions')
+  const messageActionsEnd = ui.indexOf('private userMessageElement')
+  const messageActions = ui.slice(messageActionsStart, messageActionsEnd)
+  assert.ok(messageActions.indexOf('actions.append(copy)') < messageActions.indexOf('actions.append(quote, reply)'))
+  assert.ok(messageActions.indexOf('actions.append(quote, reply)') < messageActions.indexOf('this.messageTimeElement'))
+  assert.ok(messageActions.indexOf('this.messageTimeElement') < messageActions.indexOf('this.outputSpeedElement'))
   const css = read('src/styles/assistant-chat.css')
-  assert.match(css, /\.ai-batch \.batch-msg-speed\s*\{[^}]*font-variant-numeric:\s*tabular-nums;/s)
-  assert.doesNotMatch(css.slice(css.indexOf('.batch-msg-speed'), css.indexOf('.batch-msg-actions')), /var\(--c-/,
-    '速度样式只用语义 token')
+  assert.match(css, /\.ai-batch \.batch-msg-actions\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s)
+  assert.match(css, /\.ai-batch \.batch-msg:hover \.batch-msg-actions,[\s\S]*?\.batch-msg:focus-within \.batch-msg-actions\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/s)
+  assert.match(css, /\.ai-batch \.batch-msg-meta\s*\{[^}]*flex:\s*0 1 auto;[^}]*color:\s*var\(--ui-text-tertiary\);[^}]*font-size:\s*var\(--ui-fs-xs\);[^}]*font-variant-numeric:\s*tabular-nums;/s)
+  assert.match(css, /\.ai-batch \.batch-msg-actions\s*\{[^}]*gap:\s*var\(--ui-gap-1\);/s)
+  assert.match(css, /\.ai-batch \.batch-msg-speed\s*\{[^}]*flex-shrink:\s*10;/s, '窄栏先缩速率且省略，不挤出容器')
+  assert.match(ui, /batch-msg-meta batch-msg-time ui-ellipsis/)
+  assert.match(ui, /batch-msg-meta batch-msg-speed ui-ellipsis/, '窄栏用单行省略原语，不重复写几何')
+  assert.match(css, /\.ai-batch \.batch-msg-action\s*\{[^}]*width:\s*var\(--ui-btn-h\);[^}]*height:\s*var\(--ui-btn-h\);/s, '图标缩小时不缩点击区')
+  assert.match(css, /\.ai-batch \.batch-msg-action \.ico\s*\{[^}]*inline-size:\s*var\(--ui-icon-sm\);[^}]*block-size:\s*var\(--ui-icon-sm\);/s, '操作图标 14px')
+  assert.doesNotMatch(css.slice(css.indexOf('.batch-msg-meta'), css.indexOf('.batch-msg-actions')), /var\(--c-/,
+    '消息底部信息只用语义 token')
   const wiring = read('src/app/wiring/ai-batch.ts')
   assert.match(wiring, /advanceFirstOutputAt\(owner\.firstOutputAt, event, now\)/)
   assert.match(wiring, /outputSpeedOf\(\{[\s\S]*?firstOutputAt: owner\.firstOutputAt[\s\S]*?finishedAt,/)
   assert.match(wiring, /finishLive\(owner, reply\.usage, outputSpeedSource\(target\.config\.agent\), completedAt\)/)
+  assert.match(wiring, /const askedAt = Date\.now\(\)/, '提问时间在发出时采集')
+  assert.match(wiring, /askedAt, answeredAt: completedAt,/, '回答时间用真实完成时刻，不复用提问时间')
 })
 
 test('CLI 解码只记录上游事件真实给出的 output 用量，缺少则为 undefined', () => {

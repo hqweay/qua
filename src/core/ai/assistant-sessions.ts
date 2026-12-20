@@ -67,6 +67,10 @@ export interface AssistantSessionMessage {
   tools?: AiToolInfo[]
   /** 本轮真实耗时（毫秒）；旧会话缺省 */
   workMs?: number
+  /** 用户消息真实发送时刻（毫秒）；旧会话缺省 */
+  askedAt?: number
+  /** 助手消息真实落定时刻（毫秒）；旧会话缺省 */
+  answeredAt?: number
   /** 本轮输出 tokens/s 统计（提供商真实用量 + 首输出后耗时）；旧会话/缺用量时缺省 */
   outputSpeed?: AiOutputSpeed
   /** 本轮 AI 向用户提问的卡片（可选；旧会话缺省，读路径清洗非法项、pending 归一为过期只读） */
@@ -326,6 +330,8 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const tools = normalizeMessageTools(o.tools)
     const workMs = typeof o.workMs === 'number' && Number.isFinite(o.workMs) && o.workMs >= 0
       ? Math.floor(o.workMs) : undefined
+    const askedAt = finiteTime(o.askedAt)
+    const answeredAt = finiteTime(o.answeredAt)
     const outputSpeed = normalizeAiOutputSpeed(o.outputSpeed)
     const questions = normalizePersistedAiQuestionCards(o.questions)
     const quotes = normalizeAssistantQuotes(o.quotes)
@@ -337,6 +343,8 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
       ...(reasoning !== '' ? { reasoning } : {}),
       ...(tools.length ? { tools } : {}),
       ...(workMs !== undefined ? { workMs } : {}),
+      ...(askedAt !== null ? { askedAt } : {}),
+      ...(answeredAt !== null ? { answeredAt } : {}),
       ...(outputSpeed ? { outputSpeed } : {}),
       ...(questions.length ? { questions } : {}),
       ...(quotes.length ? { quotes } : {}),

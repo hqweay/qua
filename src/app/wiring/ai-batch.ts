@@ -366,6 +366,8 @@ function cloneTurns(turns: readonly AssistantTurn[]): AssistantTurn[] {
     ...(turn.reasoning ? { reasoning: turn.reasoning } : {}),
     ...(turn.tools?.length ? { tools: turn.tools.map(tool => ({ ...tool })) } : {}),
     ...(turn.workMs !== undefined ? { workMs: turn.workMs } : {}),
+    ...(turn.askedAt !== undefined ? { askedAt: turn.askedAt } : {}),
+    ...(turn.answeredAt !== undefined ? { answeredAt: turn.answeredAt } : {}),
     ...(turn.outputSpeed ? { outputSpeed: { ...turn.outputSpeed } } : {}),
     ...(turn.questions?.length ? { questions: turn.questions.map(cloneAiQuestionCard) } : {}),
     ...(turn.quotes?.length ? { quotes: cloneAssistantQuotes(turn.quotes) } : {}),
@@ -1364,6 +1366,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       const interrupted = captureInterruptedLive()
       const steer: AssistantSteerRecord = {
         text,
+        askedAt: Date.now(),
         ...(sourceQuotes.length ? { quotes: cloneAssistantQuotes(sourceQuotes) } : {}),
         ...(interrupted.partial !== '' ? { partial: interrupted.partial } : {}),
         ...(interrupted.tools ? { tools: interrupted.tools } : {}),
@@ -2298,6 +2301,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
 
     const askQuestion = (question: string, options: SendAttemptOptions = {}): 'started' | 'rejected' => {
+      const askedAt = Date.now()
       if (phase.kind !== 'input') return 'rejected'
       const target = targetNow()
       if (!target || !valid()) {
@@ -2435,6 +2439,7 @@ export function batchEntry(d: Deps): AssistantEntry {
               const work = finishLive(owner)
               turns.push({
                 question, text: '', sources: [],
+                askedAt, answeredAt: Date.now(),
                 ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
                 ...(sentMentions.length ? { mentions: sentMentions } : {}),
                 ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
@@ -2486,6 +2491,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           }
           turns.push({
             question, text: answer, sources: [],
+            askedAt, answeredAt: completedAt,
             ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
             ...(sentMentions.length ? { mentions: sentMentions } : {}),
             ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
@@ -2660,6 +2666,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         }
         turns.push({
           question, text: answer, sources: parsed.sources,
+          askedAt, answeredAt: completedAt,
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
           ...(sentMentions.length ? { mentions: sentMentions } : {}),
           ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
