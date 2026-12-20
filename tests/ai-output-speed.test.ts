@@ -178,6 +178,7 @@ test('消息底部：常驻长行移除，悬停/聚焦时按按钮→本地时�
   assert.match(css, /\.ai-batch \.batch-msg-meta\s*\{[^}]*flex:\s*0 1 auto;[^}]*color:\s*var\(--ui-text-tertiary\);[^}]*font-size:\s*var\(--ui-fs-xs\);[^}]*font-variant-numeric:\s*tabular-nums;/s)
   assert.match(css, /\.ai-batch \.batch-msg-actions\s*\{[^}]*gap:\s*var\(--ui-gap-1\);/s)
   assert.match(css, /\.ai-batch \.batch-msg-speed\s*\{[^}]*flex-shrink:\s*10;/s, '窄栏先缩速率且省略，不挤出容器')
+  assert.match(css, /\.ai-batch \.batch-msg-time \+ \.batch-msg-speed\s*\{[^}]*margin-inline-start:\s*var\(--ui-gap-4\);/s, '时间与速率之间留独立间距（gap 2px + margin 10px）')
   assert.match(ui, /batch-msg-meta batch-msg-time ui-ellipsis/)
   assert.match(ui, /batch-msg-meta batch-msg-speed ui-ellipsis/, '窄栏用单行省略原语，不重复写几何')
   assert.match(css, /\.ai-batch \.batch-msg-action\s*\{[^}]*width:\s*var\(--ui-btn-h\);[^}]*height:\s*var\(--ui-btn-h\);/s, '图标缩小时不缩点击区')
