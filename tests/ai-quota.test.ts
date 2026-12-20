@@ -476,6 +476,8 @@ test('文案：额度页与所有失败提示中英文齐全（不留半截字�
     'ui.ai.assistant.quota.revealEmail',
     'ui.ai.assistant.quota.hideEmail',
     'ui.ai.assistant.quota.emailAria',
+    'ui.ai.assistant.quota.noProviders',
+    'ui.ai.assistant.quota.current',
   ])
   const reasons = ['unsupported', 'probeFailed', 'not-logged-in', 'account-changed'] as const
   const codes = [

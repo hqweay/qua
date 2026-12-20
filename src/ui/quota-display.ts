@@ -79,10 +79,15 @@ export function formatQuotaCompactDurationMs(ms: number): string {
   return t('ui.ai.assistant.quota.dur.minutes', { minutes: String(Math.max(1, parts.minutes)) })
 }
 
-export function quotaWindowPeriodLabel(window: QuotaWindow): string {
+export function quotaWindowPeriodBaseLabel(window: QuotaWindow): string {
   const period = quotaPeriodOf(window)
-  const base =
-    'unit' in period ? t(PERIOD_KEYS[period.unit], { n: String(period.value) }) : t(KIND_KEYS[period.kind])
+  return 'unit' in period
+    ? t(PERIOD_KEYS[period.unit], { n: String(period.value) })
+    : t(KIND_KEYS[period.kind])
+}
+
+export function quotaWindowPeriodLabel(window: QuotaWindow): string {
+  const base = quotaWindowPeriodBaseLabel(window)
   return window.scope ? `${window.scope} · ${base}` : base
 }
 

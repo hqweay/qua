@@ -48,8 +48,9 @@ import {
   type AssistantSessionMaterials, type AssistantSessionMention, type AssistantSessionMessageAttachment,
   type AssistantSessionRecord, type AssistantSessionsState,
 } from '../../core/ai/assistant-sessions.ts'
-import type { AiConfig, AiPrefs } from '../../core/ai/config.ts'
+import { aiConfigLabel, type AiConfig, type AiPrefs } from '../../core/ai/config.ts'
 import { makeUnavailableQuota, type QuotaSnapshot } from '../../core/ai/quota.ts'
+import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
 import {
   reasoningCapability, reasoningSession, selectReasoningOption, type ReasoningSessionState,
 } from '../../core/ai/reasoning.ts'
@@ -427,6 +428,13 @@ export function batchEntry(d: Deps): AssistantEntry {
     if (!d.readQuota) return Promise.resolve(makeUnavailableQuota(new Date().toISOString(), 'unsupported', 'no-bridge'))
     return d.readQuota(cfg)
   }
+  const quotaTargets = (): readonly QuotaProviderTarget[] =>
+    d.ai().configs.map(config => ({
+      configId: config.id,
+      providerName: aiConfigLabel(config) || t('ui.ai.configUntitled'),
+      providerKey: config.agent ?? `http:${config.baseUrl}`,
+      ...(config.enabled === false ? { disabled: true } : {}),
+    }))
 
   const host: RuntimeHost = {
     activeId: () => activeId,
@@ -558,6 +566,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       models: () => assistantModelChoices(d.ai()),
       selected: () => assistantSelectedValue(d.ai(), runtime.selectedModel()),
       readQuota: readQuotaById,
+      quotaTargets,
       select: value => {
         rememberModel(value)
         runtime.selectModel(value)
@@ -2835,6 +2844,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     models: () => assistantModelChoices(d.ai()),
     selected: () => assistantSelectedValue(d.ai(), activeRuntime()?.selectedModel()),
     readQuota: readQuotaById,
+    quotaTargets,
     select: value => {
       const next = withRecentModel(d.ai(), value)
       if (next !== d.ai()) d.saveAi(next)

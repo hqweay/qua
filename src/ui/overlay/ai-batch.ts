@@ -52,8 +52,9 @@ import {
   assistantModelGroups, assistantProviderInitials, assistantProviderTone, mountAssistantModelPicker,
   splitModelLabel, type AssistantModelChoice, type AssistantModelGroup, type AssistantModelPickerHandle,
 } from './assistant-model-picker.ts'
-import { AssistantQuotaPopover, type AssistantQuotaContext } from './assistant-quota-popover.ts'
+import { AssistantQuotaPopover } from './assistant-quota-popover.ts'
 import type { QuotaSnapshot } from '../../core/ai/quota.ts'
+import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 import {
   assistantAttachmentMeta, EMPTY_ASSISTANT_ATTACHMENTS_VIEW, mountAssistantAttachments,
@@ -106,6 +107,8 @@ export interface AssistantControls {
   models: () => readonly AssistantModelChoice[]
   selected: () => string
   select: (value: string) => void
+  /** 全部已配置提供商的稳定目标清单（额度弹窗汇总；空数组显示空态） */
+  quotaTargets?: () => readonly QuotaProviderTarget[]
   /** 读取当前选中模型所属配置的实际额度（共享设置页读取；缺省显示不支持） */
   readQuota?: (configId: string) => Promise<QuotaSnapshot>
   favoriteModels: () => readonly string[]
@@ -1490,7 +1493,9 @@ export class BatchCard {
     this.quotaBtn.setAttribute('aria-controls', this.quotaPopoverId)
     this.quotaPopover = new AssistantQuotaPopover({
       trigger: () => this.quotaBtn,
-      context: () => this.quotaContext(),
+      targets: () => this.controls?.quotaTargets?.() ?? [],
+      currentConfigId: () => this.quotaCurrentConfigId(),
+      readQuota: configId => this.controls?.readQuota?.(configId),
       onClose: returnFocus => {
         this.quotaBtn.setAttribute('aria-expanded', 'false')
         delete this.quotaBtn.dataset.open
@@ -1542,9 +1547,9 @@ export class BatchCard {
     this.modelPermissionFooter.append(this.permissionSlot)
     this.permissionSlot.hidden = false
     const toolsLeft = el('div', '', 'batch-tools-left')
-    toolsLeft.append(this.attachmentSlot)
+    toolsLeft.append(this.attachmentSlot, this.quotaBtn)
     const toolsRight = el('div', '', 'batch-tools-right')
-    toolsRight.append(this.modelPicker, this.quotaBtn, this.modelConfigBtn, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
+    toolsRight.append(this.modelPicker, this.modelConfigBtn, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
     const bottom = el('div', '', 'batch-composer-bottom')
     bottom.append(toolsLeft, toolsRight)
     this.queueBox.hidden = true
@@ -2577,35 +2582,21 @@ export class BatchCard {
     this.syncQuotaContext()
   }
 
-  private quotaContext(): AssistantQuotaContext | null {
+  private quotaCurrentConfigId(): string | null {
     const controls = this.controls
-    if (!controls || this.modelCount === 0) return null
-    const selected = controls.selected()
-    const parsed = parseAssistantModelValue(selected)
-    if (!parsed) return null
-    const item = this.modelChoices.find(entry => entry.value === selected)
-    const sessionId = controls.sessions().activeId ?? ''
-    const readQuota = controls.readQuota
-    return {
-      key: `${sessionId}\u0000${parsed.configId}\u0000${parsed.model}`,
-      configId: parsed.configId,
-      model: parsed.model,
-      providerName: item?.providerName ?? '',
-      modelName: item?.modelName ?? parsed.model,
-      ...(readQuota ? { read: () => readQuota(parsed.configId) } : {}),
-    }
+    if (!controls) return null
+    const parsed = parseAssistantModelValue(controls.selected())
+    return parsed?.configId ?? null
   }
 
   private syncQuotaContext(): void {
     if (!this.quotaBtn) return
-    const ctx = this.quotaContext()
-    this.quotaBtn.hidden = ctx === null
-    if (ctx === null && this.quotaPopover?.isOpen()) this.quotaPopover.close(false)
-    this.quotaPopover?.syncContext()
+    this.quotaBtn.hidden = !this.controls
+    this.quotaPopover?.syncSources()
   }
 
   private openQuotaPopover(): void {
-    if (!this.quotaContext() || !this.quotaPopover) return
+    if (!this.quotaPopover) return
     this.closeModelMenu(false)
     this.quotaBtn.setAttribute('aria-expanded', 'true')
     this.quotaBtn.dataset.open = '1'
