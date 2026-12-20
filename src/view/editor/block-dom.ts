@@ -1981,10 +1981,7 @@ export function makeBlockEl(
       calloutLabel = chip.label
     }
   } else if (blockTypeOf(b) === CHECKBOX_TYPE) {
-    if (isEmptyContent(b.content)) {
-      const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
-      if (ph !== null) tx.dataset.ph = ph
-    }
+    // 空复选框只留方框与可输入空行：不挂占位文案/默认内容（输入过的文本原样保留）
     fill(tx)
   } else {
     // 查询/自动化块的行是名字：与代码/图片同一条「身体可见＝字段提示，收起＝这一块的脸」

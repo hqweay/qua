@@ -59623,12 +59623,29 @@ await check('T562 日历中心面：卡片右键打开、月/周/年/日切换�
   return '卡片右键→中心日历；月/周/年/日与翻页、快跳、设置深链可用'
 })
 
-await check('T563 复选框块：斜杠/命令创建、转换、点击勾选、回车续写、空项退出、撤销重做与持久化', async () => {
+await check('T563 复选框块：空项无占位且保留用户文本，斜杠/命令创建、转换、点击勾选、回车续写、空项退出、撤销重做与持久化', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
   await page.waitForTimeout(300)
   const all = () => page.evaluate(() => window.__qua.allBlocks())
+  const emptyDom = (id) =>
+    page.evaluate((bid) => {
+      const row = document.querySelector(`.blk[data-block-id="${bid}"]`)
+      const tx = row?.querySelector(':scope > .tx')
+      return { ph: tx?.getAttribute('data-ph') ?? null, text: tx?.textContent ?? '', rowText: row?.textContent ?? '' }
+    }, id)
+  const caretOn = (id) =>
+    page.evaluate((bid) => {
+      const row = document.querySelector(`.blk[data-block-id="${bid}"]`)
+      const tx = row?.querySelector(':scope > .tx')
+      const dom = document.getSelection()
+      const node = dom?.anchorNode ?? null
+      const s = window.__qua.snapshot().selection
+      const inTx = Boolean(tx && node && (tx === node || tx.contains(node)))
+      const same = s?.aBlock === bid && s?.hBlock === bid && s?.aOff === 0 && s?.hOff === 0
+      return { inTx, same, active: document.activeElement?.id ?? '', sel: s }
+    }, id)
   const targetId = await page.evaluate(() => document.querySelector('#editor .blk[data-block-id]')?.dataset.blockId)
   assert(targetId, '前置：应有可插入的目标块')
   const before = (await all()).filter((b) => b.props?._type === 'core/checkbox').length
@@ -59638,17 +59655,26 @@ await check('T563 复选框块：斜杠/命令创建、转换、点击勾选、�
   const cbs = blocks.filter((b) => b.props?._type === 'core/checkbox')
   assert(cbs.length === before + 1, `创建复选框块失败：${JSON.stringify(cbs)}`)
   const cb1 = cbs[cbs.length - 1]
-  assert(await page.locator(`.blk[data-block-id="${cb1.id}"] .identity.check-box[data-checkbox-for="${cb1.id}"]`).count() === 1, '复选框方框缺失')
+  const box1 = page.locator(`.blk[data-block-id="${cb1.id}"] .identity.check-box[data-checkbox-for="${cb1.id}"]`)
+  assert((await box1.count()) === 1, '复选框方框缺失')
+  const en = process.env.QUA_LOCALE === 'en'
+  assert((await box1.getAttribute('role')) === 'checkbox', '复选框应保留 checkbox 角色')
+  assert((await box1.getAttribute('aria-checked')) === 'false', '空复选框应报告 aria-checked=false')
+  assert((await box1.getAttribute('data-tip')) === (en ? 'Mark done' : '勾选'), `未勾选提示应保留：${await box1.getAttribute('data-tip')}`)
+  const dom1 = await emptyDom(cb1.id)
+  assert(dom1.ph === null && dom1.text === '' && !dom1.rowText.includes('待办事项'), `空复选框不应带占位/默认内容：${JSON.stringify(dom1)}`)
+  assert((await caretOn(cb1.id)).inTx && (await caretOn(cb1.id)).same, `创建空复选框后光标应留在空行：${JSON.stringify(await caretOn(cb1.id))}`)
 
-  await page.locator(`.blk[data-block-id="${cb1.id}"] > .tx`).click()
-  await page.keyboard.type('第一项')
+  await page.keyboard.type('待办事项')
   await page.waitForTimeout(100)
   await page.locator(`.blk[data-block-id="${cb1.id}"] .identity.check-box[data-checkbox-for="${cb1.id}"]`).click()
   await page.waitForTimeout(120)
   let b1 = (await all()).find((b) => b.id === cb1.id)
-  assert(b1?.text === '第一项', `复选框正文输入失败：${JSON.stringify(b1)}`)
+  assert(b1?.text === '待办事项', `复选框正文输入失败/同名文本被清：${JSON.stringify(b1)}`)
   assert(b1?.props?._checked === true, `点击勾选失败：${JSON.stringify(b1)}`)
   assert((await page.locator(`.blk[data-block-id="${cb1.id}"]`).getAttribute('data-checked')) === '1', '勾选态没有落到行 DOM')
+  assert((await box1.getAttribute('aria-checked')) === 'true', '勾选后应报告 aria-checked=true')
+  assert((await box1.getAttribute('data-tip')) === (en ? 'Mark not done' : '取消勾选'), `已勾选提示应保留：${await box1.getAttribute('data-tip')}`)
 
   await page.keyboard.press(kbd('mod+z'))
   await page.waitForTimeout(120)
@@ -59664,48 +59690,71 @@ await check('T563 复选框块：斜杠/命令创建、转换、点击勾选、�
   await page.keyboard.press('Enter')
   await page.waitForTimeout(150)
   blocks = await all()
-  assert(blocks.filter((b) => b.props?._type === 'core/checkbox').length === before + 2, '回车续写应新建复选框块')
-  await page.keyboard.type('第二项')
+  const cbs2 = blocks.filter((b) => b.props?._type === 'core/checkbox')
+  assert(cbs2.length === before + 2, '回车续写应新建复选框块')
+  const cb2 = cbs2[cbs2.length - 1]
+  assert(cb2.id !== cb1.id && cb2.text === '', `续写的新复选框应空白：${JSON.stringify(cb2)}`)
+  const dom2 = await emptyDom(cb2.id)
+  assert(dom2.ph === null && dom2.text === '', `续写空复选框不应带占位：${JSON.stringify(dom2)}`)
+  assert((await caretOn(cb2.id)).inTx && (await caretOn(cb2.id)).same, `回车续写后光标应落在新空行：${JSON.stringify(await caretOn(cb2.id))}`)
+  await page.keyboard.type('To-do item')
   await page.waitForTimeout(100)
   blocks = await all()
-  const cb2 = blocks.filter((b) => b.props?._type === 'core/checkbox').find((b) => b.text === '第二项')
-  assert(cb2, `回车续写后输入失败：${JSON.stringify(blocks.filter((b) => b.props?._type === 'core/checkbox'))}`)
-  assert(cb2.props?._checked !== true, '续写的新复选框应未勾选')
+  const typed2 = blocks.find((b) => b.id === cb2.id)
+  assert(typed2?.text === 'To-do item', `续写后输入失败：${JSON.stringify(typed2)}`)
+  assert(typed2?.props?._checked !== true, '续写的新复选框应未勾选')
 
   await page.keyboard.press('End')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(120)
   blocks = await all()
-  const empty = blocks.filter((b) => b.props?._type === 'core/checkbox' && b.text === '')[0]
-  assert(empty, '空复选框续写项缺失')
+  const cbs3 = blocks.filter((b) => b.props?._type === 'core/checkbox')
+  assert(cbs3.length === before + 3, '再次回车应续写空复选框')
+  const cb3 = cbs3[cbs3.length - 1]
+  assert(cb3.text === '', `续写空项应为空白：${JSON.stringify(cb3)}`)
+  const dom3 = await emptyDom(cb3.id)
+  assert(dom3.ph === null && dom3.text === '', `续写空项不应带占位：${JSON.stringify(dom3)}`)
+  assert((await caretOn(cb3.id)).inTx && (await caretOn(cb3.id)).same, `空项续写后光标应在新空行：${JSON.stringify(await caretOn(cb3.id))}`)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(120)
   blocks = await all()
   assert(blocks.filter((b) => b.props?._type === 'core/checkbox').length === before + 2, '空项回车应退出复选框')
-  const exited = blocks.find((b) => b.id === empty.id)
-  assert(exited && exited.props?._type === undefined, `空项退出应回到普通正文：${JSON.stringify(exited)}`)
+  const exited = blocks.find((b) => b.id === cb3.id)
+  assert(exited && exited.props?._type === undefined, `空项退出应留下可输入空行：${JSON.stringify(exited)}`)
+  assert((await caretOn(cb3.id)).inTx && (await caretOn(cb3.id)).same, `空项退出后光标应留在该空行：${JSON.stringify(await caretOn(cb3.id))}`)
+  const domExit = await emptyDom(exited.id)
+  assert(domExit.ph === null && domExit.text === '' && !domExit.rowText.includes('待办事项'), `空项退出后不应有占位：${JSON.stringify(domExit)}`)
 
   await page.evaluate((id) => window.__qua.invoke('core.block/set-type', { blockId: id, type: 'core/checkbox' }), exited.id)
   await page.waitForTimeout(120)
   let conv = (await all()).find((b) => b.id === exited.id)
   assert(conv?.props?._type === 'core/checkbox' && conv?.props?._checked === undefined, `转为复选框失败：${JSON.stringify(conv)}`)
+  const domConv = await emptyDom(exited.id)
+  assert(domConv.ph === null && domConv.text === '', `转换出的空复选框不应带占位：${JSON.stringify(domConv)}`)
   await page.evaluate((id) => window.__qua.invoke('core.block/set-type', { blockId: id, type: 'outline' }), exited.id)
   await page.waitForTimeout(120)
   conv = (await all()).find((b) => b.id === exited.id)
   assert(conv?.props?._type === undefined, `转回正文失败：${JSON.stringify(conv)}`)
 
-  await page.waitForTimeout(650)
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : null))
+  await page.waitForTimeout(150)
+  blocks = await all()
+  const afterBlur = blocks.find((b) => b.id === cb1.id)
+  assert(afterBlur?.text === '待办事项' && afterBlur?.props?._checked === true, `失焦后文本/勾选不应变化：${JSON.stringify(afterBlur)}`)
+  await page.waitForTimeout(500)
   await page.reload({ waitUntil: 'load' })
   await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 15_000 })
   await page.waitForTimeout(300)
   blocks = await all()
   const persisted = blocks.find((b) => b.id === cb1.id)
   assert(
-    persisted?.text === '第一项' && persisted?.props?._type === 'core/checkbox' && persisted?.props?._checked === true,
-    `复选框块未持久化：${JSON.stringify(persisted)}`,
+    persisted?.text === '待办事项' && persisted?.props?._type === 'core/checkbox' && persisted?.props?._checked === true,
+    `复选框块未持久化/同名文本被清：${JSON.stringify(persisted)}`,
   )
+  const persisted2 = blocks.find((b) => b.id === cb2.id)
+  assert(persisted2?.text === 'To-do item', `重开后英文同名文本不应被清：${JSON.stringify(persisted2)}`)
   await ctx.close()
-  return '插入/转换/点击勾选/回车续写/空项退出/撤销重做/重载持久化全部核对'
+  return '空项无占位、用户同名文本保留；插入/转换/点击勾选/回车续写/空项退出/撤销重做/失焦重载持久化全部核对'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

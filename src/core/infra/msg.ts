@@ -3536,7 +3536,6 @@ export const MSG = {
   'ui.math.add': '添加公式',
   'ui.math.untitled': '未命名数学式',
   'ui.checkbox.untitled': '未命名待办',
-  'ui.checkbox.placeholder': '待办事项',
   'ui.checkbox.checkTip': '勾选',
   'ui.checkbox.uncheckTip': '取消勾选',
   'ui.math.atomTitle': '数学式：{tex}（点击编辑）',

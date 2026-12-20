@@ -32,7 +32,8 @@ import { MemoryKb } from '../src/core/kb/memory.ts'
 import { forestFingerprint } from '../src/core/kb/diff.ts'
 import { systemPropViolation } from '../src/core/props/system-props.ts'
 import { BINDINGS } from '../src/core/infra/bindings.ts'
-import { t } from '../src/core/infra/msg.ts'
+import { t, MSG } from '../src/core/infra/msg.ts'
+import { MSG_EN } from '../src/core/infra/msg-en.ts'
 import type { Block } from '../src/core/model/model.ts'
 import { plainText } from '../src/core/model/runs.ts'
 
@@ -90,15 +91,41 @@ test('换骨架：转进复选框从零开始、转出时清掉勾选态，正�
   assert.equal(checkedOf(done), true)
 })
 
-test('脸、可读名与空行占位：走声明里的词条，不落裸 id', () => {
+test('脸、可读名与空行：不挂占位文案，走声明里的词条', () => {
   const b = cb('')
   assert.equal(faceOf(b), 'lucide:list-todo')
   assert.equal(iconOf(b), 'lucide:list-todo')
   assert.equal(blockLabel(b), t('ui.checkbox.untitled'))
-  assert.equal(linePlaceholderOf(b, false), t('ui.checkbox.placeholder'))
+  assert.equal(linePlaceholderOf(b, false), null, '空复选框不挂占位文案')
+  assert.equal(linePlaceholderOf(b, true), null)
+  assert.equal(linePlaceholderOf(mkBlock('待办事项', { props: { _type: CHECKBOX_TYPE } }), false), null, '有用户文本也不另挂占位')
   const explicit = cb('x')
   explicit.props = { ...(explicit.props ?? {}), _icon: 'lucide:star' }
   assert.equal(faceOf(explicit), 'lucide:star', '显式 _icon 永远赢过结构旗')
+})
+
+test('中英文都不再有待办事项占位文案；命令名与无障碍标签保留', () => {
+  assert.equal('ui.checkbox.placeholder' in MSG, false)
+  assert.equal('ui.checkbox.placeholder' in MSG_EN, false)
+  assert.equal(MSG['menu.label.checkbox'], '待办')
+  assert.equal(MSG_EN['menu.label.checkbox'], 'To-do')
+  assert.equal(MSG['ui.checkbox.checkTip'], '勾选')
+  assert.equal(MSG_EN['ui.checkbox.checkTip'], 'Mark done')
+  assert.equal(MSG['ui.checkbox.uncheckTip'], '取消勾选')
+  assert.equal(MSG_EN['ui.checkbox.uncheckTip'], 'Mark not done')
+})
+
+test('用户输入的同名文本绝不清除：待办事项 / To-do item 原样跨转换与勾选', () => {
+  for (const text of ['待办事项', 'To-do item']) {
+    const b = mkBlock(text)
+    setBlockType(b, CHECKBOX_TYPE)
+    assert.equal(plainText(b.content), text, '转成复选框不丢用户文字')
+    setChecked(b, true)
+    setChecked(b, false)
+    assert.equal(plainText(b.content), text, '勾选/取消不碰正文')
+    setBlockType(b, 'outline')
+    assert.equal(plainText(b.content), text, '转回正文仍保留原字')
+  }
 })
 
 test('撤销/重做：勾选一次一步，回到勾选前/后', () => {
