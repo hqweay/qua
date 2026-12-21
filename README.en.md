@@ -19,11 +19,21 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 - **Local-first, no account.** A library is just a folder; sync writes to your own S3-compatible bucket, and copying the folder is always a complete local backup.
 - **AI collaborates without bypassing undo.** Desktop assistant and built-in CLI Agent writes have three permission tiers (Notes only / Ask before writing / Auto, default Ask before writing): Ask before writing collects edits into a reviewed proposal applied once, while Auto writes directly and still undoes a whole run as one entry. Writes always go through the same commands, transactions, and undo, and you can connect local CLI agents, MCP, and Agent Skills.
 
+### UI at a glance
+
+**Collecting**: paste a link and get a card with cover, source and rating; keep organizing it in the same library.
+
+![Qua's gallery view: movie cards collected from links, with covers, sources and ratings](shots/readme-collect.jpg)
+
+**Many views**: the same blocks read as an outline, board, gallery, calendar or mind map; switching views never rearranges data.
+
+![Qua's mind-map view: journal blocks expanded into editable nodes](shots/readme-views.jpg)
+
 ## Quick start
 
 **Desktop**: download the latest `.dmg` (Apple Silicon) or `.exe` (Windows x64) from [Releases](https://github.com/hqweay/qua/releases/latest). The installers are unsigned: on macOS, right-click → Open if Gatekeeper blocks the first launch; on Windows, click More info → Run anyway if SmartScreen blocks it.
 
-**Browser**: [qua.leay.net](https://qua.leay.net/) opens and writes immediately, with data kept in your own browser. It is the same app in a reduced form: no SQLite full-text search, sync, AI, reader, external media or machine API. For real use, install the desktop app.
+**Website**: [qua.leay.net](https://qua.leay.net/) guides you to the desktop downloads.
 
 ### About the beta
 
