@@ -38,8 +38,8 @@ export const SEED_EN: Record<string, string> = {
   '正文里的几件东西，形状就是关系：': 'In the text, shape carries meaning:',
   '页引用写成 [[写作示范]]：粗体＋双方括号，点开就过去，不看正文也知道它指向别处。':
     'A page reference looks like [[Writing Samples]]: bold with double brackets; click to go there, and you can tell it points elsewhere without reading the text.',
-  '正文里打 #功能 是一次提及：占正文一格，但**不会**替你打上标签。':
-    'Typing #Feature in the text is a mention: it takes a slot in the line but **will not** tag the block for you.',
+  '正文里用 Alt+Enter 插入 #功能 是一次提及：占正文一格，但**不会**替你打上标签。':
+    'Inserting #Feature with Alt+Enter in the text is a mention: it takes a slot in the line but **will not** tag the block for you.',
   '行尾那枚 chip 才是归属：删掉正文里的提及，chip 还在；要摘标签得在抽屉或块菜单里显式摘。':
     'The chip at the end of the line is the real membership: delete the mention in the text and the chip stays; remove the tag explicitly in the drawer or the block menu.',
   '带字段的标签，chip 左侧有一枚三角——点开就地填值，不用绕去属性面板。':

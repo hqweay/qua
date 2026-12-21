@@ -13,7 +13,7 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⌘B` / `⌘I` / `⌘E` / `` ⌘` `` | bold / italic / highlight / inline code |
 | `⌘E` (collapsed caret at a format edge) | leave all inline formatting; per-axis keys then leave one axis |
 | `⌘⇧M` | clear all inline formatting |
-| `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / insert an inline tag |
+| `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / tag candidates (`Enter` adds a block tag, `Alt+Enter` inserts an inline tag) |
 | `/` | insert menu at line start: to-do, callout, code block, math, query, image, table… |
 | `⌘⇧A` / `⌘A` | select all blocks on screen / progressive select all (text → siblings → parent → … → screen) |
 | `Esc` | switch reversibly between text selection and block selection; with no selection, caret → block |

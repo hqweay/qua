@@ -894,7 +894,7 @@ export type AcceptPick =
   | { kind: 'newPage'; name: string }
   /** ⌥↵ 的另一条路：不建页，以查询词造一个普通块（宿主下一兄弟位）并插引用 */
   | { kind: 'newBlock'; name: string }
-  /** 新标签是**目标**；三种键各给一个落点（`inline` 行内 / `assign` 块标签 / `instance` 新实例） */
+  /** 新标签是**目标**；三种键各给一个落点（默认 `assign` 块标签 / `⌥↵` `inline` 行内 / `⇧↵` `instance` 新实例） */
   | { kind: 'newTag'; name: string; action: 'inline' | 'assign' | 'instance' }
   | { kind: 'tag'; name: string }
 
@@ -2849,7 +2849,7 @@ export class BlockEditor {
        * 「br 之后 / br 与 chip 之间」都不是 Chrome 认的稳定光标位。
        *
        * ⚠️ 除了上面那一条（下一次按键前 Chrome 会自己把光标挪走，随后的删除键
-       *    按挪错的位置走原生删除，把整行的内联元素整段摘掉——⌥Enter 归类后的空行
+       *    按挪错的位置走原生删除，把整行的内联元素整段摘掉——`↵` 归类后的空行
        *    真踩过），它还有第二个后果：**输入法在 (tx, 1) 上组合不起来**。
        *    实测（`checks/probe-ime-live.mjs`）：空块里敲 `nihao`，第一个字母 `n`
        *    被冻结成正文，随后又起一次 `compositionstart`，结果成 `n你好`。
@@ -3626,7 +3626,7 @@ export class BlockEditor {
   /**
    * **给一个块挂标签**（块级露面：正文之后出 chip）。
    *
-   * 只写归属、不碰正文 —— 正文里那枚 `#名` 是**另一个动作**（`↵` 的提及），
+   * 只写归属、不碰正文 —— 正文里那枚 `#名` 是**另一个动作**（`#` 候选行 `⌥↵` 的提及），
    * 它不写 `_tags`；所以这里也不替用户删字、不替他造 run。
    * @returns 真的加上了才 `true`（已经有、名字为空 ⇒ `false`）
    */

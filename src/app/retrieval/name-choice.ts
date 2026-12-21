@@ -192,7 +192,7 @@ export function createNameChoice(
 
   /**
    * 行上的**来源**：这次点名的是别名时，主名仍要可见——它回答「这个别名指向谁」，
-   * 也是 `⌥↵` 归类后 chip 会显示的那个名字。主名命中不写（没有信息增量）。
+   * 也是归类后 chip 会显示的那个名字。主名命中不写（没有信息增量）。
    */
   const aliasHint = (b: Block, hit: MatchedName | null): string =>
     hit !== null && !hit.isPrimary
