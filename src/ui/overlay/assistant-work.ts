@@ -144,29 +144,60 @@ function workHeaderIcon(snapshot: AssistantWorkSnapshot): IconName {
 }
 
 interface SubagentRow {
-  el: HTMLElement
+  el: HTMLDetailsElement
+  summary: HTMLElement
   name: HTMLElement
   status: HTMLElement
+  preview: HTMLElement
+  chev: HTMLElement
   text: HTMLElement
   error: HTMLElement
   nameText: string
   statusKey: string
   textValue: string
   errorText: string
+  previewText: string
+}
+
+function subagentPreviewText(item: AiSubagentInfo): string {
+  const error = (item.error ?? '').trim()
+  if (error !== '') return error
+  const line = item.text.split(/\r?\n/).map(part => part.trim()).find(part => part !== '') ?? ''
+  return line.length > 160 ? `${line.slice(0, 160)}…` : line
 }
 
 function createSubagentRow(): SubagentRow {
-  const row = el('div', '', 'batch-subagent')
-  const head = el('div', '', 'batch-subagent-head')
+  const row = el('details', '', 'batch-subagent')
+  const summary = el('summary', '', 'batch-subagent-summary')
+  const avatar = el('span', '', 'batch-subagent-avatar')
+  renderIcon(avatar, 'lucide:bot', 'bot', 'sm')
+  const main = el('span', '', 'batch-subagent-main')
+  const head = el('span', '', 'batch-subagent-head')
   const name = el('span', '', 'batch-subagent-name ui-ellipsis')
   const status = el('span', '', 'batch-subagent-status')
   head.append(name, status)
+  const preview = el('span', '', 'batch-subagent-preview ui-ellipsis')
+  main.append(head, preview)
+  const chev = el('span', '', 'batch-subagent-chev')
+  renderIcon(chev, 'lucide:chevron-right', 'chevron-right', 'sm')
+  summary.append(avatar, main, chev)
+  const body = el('div', '', 'batch-subagent-body')
   const text = el('div', '', 'batch-subagent-text')
   const error = el('div', '', 'batch-subagent-error')
   text.hidden = true
   error.hidden = true
-  row.append(head, text, error)
-  return { el: row, name, status, text, error, nameText: '', statusKey: '', textValue: '', errorText: '' }
+  body.append(text, error)
+  row.append(summary, body)
+  summary.addEventListener('click', event => {
+    if (row.dataset.static === '1') {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  })
+  return {
+    el: row, summary, name, status, preview, chev, text, error,
+    nameText: '', statusKey: '', textValue: '', errorText: '', previewText: '',
+  }
 }
 
 function updateSubagentRow(row: SubagentRow, item: AiSubagentInfo): void {
@@ -196,6 +227,19 @@ function updateSubagentRow(row: SubagentRow, item: AiSubagentInfo): void {
     row.error.hidden = error === ''
     row.errorText = error
   }
+  const preview = subagentPreviewText(item)
+  if (row.previewText !== preview) {
+    row.preview.textContent = preview
+    row.preview.hidden = preview === ''
+    row.preview.dataset.tone = error !== '' ? 'error' : 'text'
+    if (preview !== '') row.preview.dataset.tip = preview
+    else delete row.preview.dataset.tip
+    row.previewText = preview
+  }
+  const expandable = item.text !== '' || error !== ''
+  row.el.dataset.static = expandable ? '0' : '1'
+  row.chev.hidden = !expandable
+  if (!expandable && row.el.open) row.el.open = false
 }
 
 function subagentsSignatureOf(subagents: readonly AiSubagentInfo[]): string {
@@ -310,6 +354,8 @@ interface ToolRow {
   name: HTMLElement
   status: HTMLElement
   ms: HTMLElement
+  fail: HTMLElement
+  chev: HTMLElement
   argsRow: HTMLElement
   argsValue: HTMLElement
   outputRow: HTMLElement
@@ -336,8 +382,13 @@ function createToolRow(): ToolRow {
   const meta = el('span', '', 'batch-tool-meta')
   const status = el('span', '', 'batch-tool-status')
   const ms = el('span', '', 'batch-tool-ms')
+  const fail = el('span', '', 'batch-tool-fail')
+  renderIcon(fail, 'lucide:x', 'x', 'sm')
+  const chev = el('span', '', 'batch-tool-chev')
+  renderIcon(chev, 'lucide:chevron-right', 'chevron-right', 'sm')
   ms.hidden = true
-  meta.append(status, ms)
+  fail.hidden = true
+  meta.append(status, ms, fail, chev)
   summary.append(ico, title, meta)
   const body = el('div', '', 'batch-tool-body')
   const argsRow = el('div', '', 'batch-tool-row batch-tool-row-args')
@@ -350,7 +401,7 @@ function createToolRow(): ToolRow {
   body.append(argsRow, outputRow, empty)
   details.append(summary, body)
   return {
-    el: details, ico, name, status, ms, argsRow, argsValue, outputRow, outputValue, empty,
+    el: details, ico, name, status, ms, fail, chev, argsRow, argsValue, outputRow, outputValue, empty,
     iconName: '', nameText: '', msText: '', argsText: '', outputText: '',
   }
 }
@@ -360,7 +411,7 @@ function updateToolRow(row: ToolRow, tool: AiToolInfo): void {
   row.el.dataset.status = tool.status
   const iconName = toolIconName(tool.name)
   if (row.iconName !== iconName) {
-    renderIcon(row.ico, `lucide:${iconName}`, iconName, 'sm')
+    renderIcon(row.ico, `lucide:${iconName}`, iconName, 'md')
     row.iconName = iconName
   }
   if (row.nameText !== tool.name) {
@@ -372,6 +423,7 @@ function updateToolRow(row: ToolRow, tool: AiToolInfo): void {
   const label = toolStatusLabel(tool.status)
   if (row.status.textContent !== label) row.status.textContent = label
   row.status.dataset.status = tool.status
+  row.fail.hidden = tool.status !== 'failed' && tool.status !== 'denied'
   const msText = typeof tool.ms === 'number' && tool.ms >= 0 ? formatWorkDuration(tool.ms) : ''
   if (row.msText !== msText) {
     row.ms.textContent = msText
@@ -423,6 +475,7 @@ export function createAssistantWorkView(
   const reasoning = el('div', '', 'batch-work-reasoning')
   const tools = el('div', '', 'batch-work-tools')
   const subagents = el('div', '', 'batch-work-subagents')
+  subagents.setAttribute('aria-label', t('ui.ai.work.subagents'))
   reasoning.hidden = true
   tools.hidden = true
   subagents.hidden = true
@@ -451,7 +504,7 @@ export function createAssistantWorkView(
     const iconName = workHeaderIcon(next)
     if (headerIconName === iconName) return
     headerIconName = iconName
-    renderIcon(ico, `lucide:${iconName}`, iconName, 'sm')
+    renderIcon(ico, `lucide:${iconName}`, iconName, 'md')
   }
 
   const syncOpen = (): void => {

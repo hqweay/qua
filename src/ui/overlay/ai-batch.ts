@@ -52,7 +52,7 @@ import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
   assistantMessageClock, assistantMessageDateTime, assistantOutputSpeedLabel, assistantOutputSpeedText,
-  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer,
+  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer, formatWorkDuration,
   renderAssistantMarkdownElement, renderMarkdownInto, type AssistantWorkSnapshot, type AssistantWorkView,
   type MarkdownStreamRenderer,
 } from './assistant-work.ts'
@@ -313,9 +313,28 @@ function delegatedStatusLabel(status: DelegatedTaskStatusView['status']): string
   }
 }
 
+function delegatedPreviewText(task: DelegatedTaskStatusView): string {
+  const error = (task.error ?? '').trim()
+  const summary = (task.summary ?? '').trim()
+  const raw = error !== '' ? error : summary
+  if (raw !== '') {
+    const line = raw.replace(/\s+/g, ' ')
+    return line.length > 240 ? `${line.slice(0, 240)}…` : line
+  }
+  return task.status === 'running' ? '' : t('ui.ai.delegation.emptyResult')
+}
+
+function delegatedElapsedText(task: DelegatedTaskStatusView): string {
+  const start = task.startedAt
+  const end = task.completedAt
+  if (typeof start !== 'number' || typeof end !== 'number' || start <= 0 || end < start) return ''
+  return formatWorkDuration(end - start)
+}
+
 let modelMenuSeq = 0
 let sessionsPanelSeq = 0
 let quotaPopoverSeq = 0
+let titleMenuSeq = 0
 
 export class BatchCard {
   private root = el('aside', '', 'ai-batch')
@@ -323,6 +342,14 @@ export class BatchCard {
   private footer = el('div', '', 'icon-proposals-footer')
   private status = el('div', '', 'batch-status')
   private titleText = el('strong', t('cmd.ai.assistant'), 'batch-title-text ui-ellipsis')
+  private titleMenu = el('div', '', 'batch-title-menu')
+  private readonly titleMenuId = `batch-title-menu-${++titleMenuSeq}`
+  private titleMenuOpen = false
+  private titleMenuActive = -1
+  private titleMenuItems: HTMLButtonElement[] = []
+  private titleInput: HTMLInputElement | null = null
+  private titleRenamingId: string | null = null
+  private titleRenameCancel: (() => void) | null = null
   private question = el('textarea', '', 'batch-question')
   private questionWrap = el('div', '', 'batch-question-wrap')
   private questionMirror = el('div', '', 'batch-question-mirror')
@@ -389,11 +416,13 @@ export class BatchCard {
   private readonly attachmentSlot = el('div', '', 'batch-slot')
   private readonly reasoningSlot = el('div', '', 'batch-slot')
   private readonly permissionSlot = el('div', '', 'batch-slot')
+  private readonly permissionChipSlot = el('div', '', 'batch-slot batch-permission-slot')
   private readonly slotObservers: MutationObserver[] = []
   private agentView: AssistantAgentView | undefined
   private reasoningView: AssistantReasoningView | undefined
   private attachmentsView: AssistantAttachmentsView | undefined
   private permissionView: AssistantPermissionView | undefined
+  private permissionChipView: AssistantPermissionView | undefined
   private composer = el('div', '', 'batch-composer')
   private focusEditor: () => void
   private locate: (id: string) => void
@@ -464,6 +493,22 @@ export class BatchCard {
     if (document.activeElement === this.question) this.captureSelection()
   }
   private readonly headerResize = new ResizeObserver(() => this.refreshHeaderOverflow())
+  private readonly composerResize = new ResizeObserver(() => this.syncComposerCompact())
+  private readonly onTitleMenuOutside = (event: PointerEvent): void => {
+    if (!this.titleMenuOpen) return
+    const target = event.target
+    if (target instanceof Node && (this.titleMenu.contains(target) || this.titleText.contains(target))) return
+    this.closeTitleMenu(false)
+  }
+  private readonly onTitleMenuFocusIn = (event: FocusEvent): void => {
+    if (!this.titleMenuOpen) return
+    const target = event.target
+    if (target instanceof Node && (this.titleMenu.contains(target) || this.titleText.contains(target))) return
+    this.closeTitleMenu(false)
+  }
+  private readonly onTitleMenuResize = (): void => {
+    if (this.titleMenuOpen) this.positionTitleMenu()
+  }
   private readonly onModelOutside = (e: Event) => {
     if (!this.modelMenuOpen) return
     const target = e.target
@@ -517,6 +562,7 @@ export class BatchCard {
     const actions = el('div', '', 'batch-head-actions')
     actions.append(this.sessionsToggleBtn, this.newChatBtn, this.expandBtn)
     head.append(this.exitBtn, this.titleText, actions)
+    this.bindTitleActions()
 
     this.sessionsPanel.id = this.sessionsPanelId
     this.sessionsPanel.hidden = true
@@ -559,6 +605,7 @@ export class BatchCard {
     this.buildComposer()
     this.buildMinimap()
     this.refreshModels()
+    this.composerResize.observe(this.composer)
 
     this.status.setAttribute('role', 'status')
     this.status.hidden = true
@@ -566,6 +613,7 @@ export class BatchCard {
     this.delegatedBox.hidden = true
     this.delegatedBox.setAttribute('aria-label', t('ui.ai.delegation.title'))
     this.root.append(head, this.sessionsPanel, this.chatWrap, this.delegatedBox, this.status, this.footer, this.composer)
+    this.root.append(this.titleMenu)
     if (this.quotaPopover) this.root.append(this.quotaPopover.element)
     this.quoteEditor = createAssistantQuoteEditor({
       onSave: (quote, comment) => this.saveQuoteComment(quote, comment),
@@ -582,7 +630,10 @@ export class BatchCard {
     this.root.hidden = true
     this.root.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-        if (this.sessionsPanelOpen) {
+        if (this.titleMenuOpen) {
+          e.preventDefault()
+          this.closeTitleMenu(true)
+        } else if (this.sessionsPanelOpen) {
           e.preventDefault()
           this.setSessionsPanelOpen(false, true)
         } else if (this.root.dataset.view === 'tab') this.controls?.backToSidebar()
@@ -649,8 +700,11 @@ export class BatchCard {
     dismissAssistantCompletion()
     this.stopWorkTimer()
     this.closeModelMenu()
+    this.closeTitleMenu(false)
+    this.cancelHeaderTitleRename()
     this.quotaPopover?.close(false)
     this.permissionView?.close()
+    this.permissionChipView?.close()
     this.clearMinimapPreview()
     if (this.minimapRaf !== null) {
       cancelAnimationFrame(this.minimapRaf)
@@ -739,6 +793,7 @@ export class BatchCard {
     this.sessionsToggleBtn.setAttribute('aria-expanded', String(open))
     if (open) {
       this.quoteEditor?.close()
+      this.closeTitleMenu(false)
       document.addEventListener('pointerdown', this.onSessionsOutside, true)
       this.renderSessionsPanel()
       this.positionSessionsPanel()
@@ -754,12 +809,260 @@ export class BatchCard {
 
   private refreshHeaderTitle(): void {
     const active = this.controls?.sessions().items.find(item => item.active)
+    if (this.titleRenamingId !== null && active?.id !== this.titleRenamingId) this.cancelHeaderTitleRename()
     const title = active?.title || t('cmd.ai.assistant')
     if (this.titleText.textContent !== title) this.titleText.textContent = title
     this.titleText.title = title
     this.titleText.dataset.tip = title
     this.titleText.setAttribute('aria-label', title)
     this.refreshHeaderOverflow()
+  }
+
+  private bindTitleActions(): void {
+    this.titleMenu.id = this.titleMenuId
+    this.titleMenu.hidden = true
+    this.titleMenu.setAttribute('role', 'menu')
+    this.titleMenu.setAttribute('aria-label', t('ui.ai.sessions.menu.label'))
+    this.titleMenu.tabIndex = -1
+    this.titleText.tabIndex = 0
+    this.titleText.setAttribute('role', 'button')
+    this.titleText.setAttribute('aria-haspopup', 'menu')
+    this.titleText.setAttribute('aria-expanded', 'false')
+    this.titleText.setAttribute('aria-controls', this.titleMenuId)
+    this.titleText.addEventListener('click', () => {
+      if (this.titleRenamingId !== null) return
+      if (this.titleMenuOpen) this.closeTitleMenu(true)
+      else this.openTitleMenu()
+    })
+    this.titleText.addEventListener('dblclick', event => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (this.titleRenamingId !== null) return
+      this.closeTitleMenu(false)
+      this.beginHeaderTitleRename()
+    })
+    this.titleText.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (this.titleMenuOpen) this.closeTitleMenu(true)
+        else this.openTitleMenu()
+      } else if (event.key === 'F2') {
+        event.preventDefault()
+        event.stopPropagation()
+        this.closeTitleMenu(false)
+        this.beginHeaderTitleRename()
+      } else if (event.key === 'Escape' && this.titleMenuOpen) {
+        event.preventDefault()
+        event.stopPropagation()
+        this.closeTitleMenu(true)
+      }
+    })
+    this.titleMenu.addEventListener('keydown', event => {
+      if (!this.titleMenuOpen) return
+      if (event.isComposing || event.keyCode === 229) {
+        event.stopPropagation()
+        return
+      }
+      const count = this.titleMenuItems.length
+      let next = -1
+      if (event.key === 'ArrowDown') next = this.titleMenuActive < 0 ? 0 : (this.titleMenuActive + 1) % count
+      else if (event.key === 'ArrowUp') next = this.titleMenuActive < 0 ? count - 1 : (this.titleMenuActive - 1 + count) % count
+      else if (event.key === 'Home') next = 0
+      else if (event.key === 'End') next = count - 1
+      else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        event.stopPropagation()
+        this.titleMenuItems[this.titleMenuActive]?.click()
+        return
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        this.closeTitleMenu(true)
+        return
+      } else if (event.key === 'Tab') {
+        this.closeTitleMenu(true)
+        return
+      }
+      if (next >= 0 && count > 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        this.setTitleMenuActive(next)
+      }
+    })
+  }
+
+  private activeSession(): AssistantSessionItem | undefined {
+    const view = this.controls?.sessions()
+    return view?.items.find(item => item.id === view.activeId)
+  }
+
+  private setTitleMenuActive(index: number): void {
+    if (this.titleMenuItems.length === 0) {
+      this.titleMenuActive = -1
+      this.titleMenu.removeAttribute('aria-activedescendant')
+      return
+    }
+    const next = Math.min(Math.max(index, 0), this.titleMenuItems.length - 1)
+    this.titleMenuActive = next
+    for (let i = 0; i < this.titleMenuItems.length; i += 1) {
+      if (i === next) this.titleMenuItems[i]!.dataset.active = '1'
+      else delete this.titleMenuItems[i]!.dataset.active
+    }
+    const current = this.titleMenuItems[next]
+    if (current) {
+      this.titleMenu.setAttribute('aria-activedescendant', current.id)
+      current.scrollIntoView?.({ block: 'nearest' })
+    }
+  }
+
+  private renderTitleMenu(): boolean {
+    const item = this.activeSession()
+    this.titleMenu.replaceChildren()
+    this.titleMenuItems = []
+    this.titleMenuActive = -1
+    if (!item || !this.controls) return false
+    const entries: { label: string; icon: IconName; danger?: boolean; run: () => void }[] = [
+      {
+        label: t('ui.ai.sessions.menu.rename'),
+        icon: 'pencil',
+        run: () => this.beginHeaderTitleRename(),
+      },
+      {
+        label: t(item.favorite ? 'ui.ai.sessions.menu.unfavorite' : 'ui.ai.sessions.menu.favorite'),
+        icon: 'star',
+        run: () => this.controls?.toggleFavoriteSession(item.id),
+      },
+      {
+        label: t('ui.ai.sessions.menu.delete'),
+        icon: 'trash-2',
+        danger: true,
+        run: () => this.controls?.deleteSession(item.id),
+      },
+    ]
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]!
+      const button = el('button', '', 'batch-title-menu-item')
+      button.type = 'button'
+      button.id = `${this.titleMenuId}-item-${index}`
+      button.setAttribute('role', 'menuitem')
+      button.setAttribute('aria-label', entry.label)
+      button.tabIndex = -1
+      if (entry.danger) button.dataset.danger = '1'
+      const icon = el('span', '', 'batch-title-menu-ico')
+      icon.setAttribute('aria-hidden', 'true')
+      renderIcon(icon, `lucide:${entry.icon}`, entry.icon, 'sm')
+      button.append(icon, el('span', entry.label, 'batch-title-menu-label ui-ellipsis'))
+      button.addEventListener('mouseenter', () => {
+        if (this.titleMenuOpen) this.setTitleMenuActive(index)
+      })
+      button.addEventListener('mousedown', event => event.preventDefault())
+      button.addEventListener('click', event => {
+        event.preventDefault()
+        event.stopPropagation()
+        this.closeTitleMenu(true)
+        entry.run()
+      })
+      this.titleMenuItems.push(button)
+      this.titleMenu.append(button)
+    }
+    return true
+  }
+
+  private positionTitleMenu(): void {
+    const rootRect = this.root.getBoundingClientRect()
+    const titleRect = this.titleText.getBoundingClientRect()
+    const width = this.titleMenu.offsetWidth || 180
+    const left = Math.min(
+      Math.max(8, titleRect.left - rootRect.left),
+      Math.max(8, rootRect.width - 8 - width),
+    )
+    this.titleMenu.style.left = CSS.px(Math.round(left)).toString()
+    this.titleMenu.style.top = CSS.px(Math.round(titleRect.bottom - rootRect.top + 4)).toString()
+  }
+
+  private openTitleMenu(): void {
+    if (this.titleMenuOpen || this.titleRenamingId !== null || !this.renderTitleMenu()) return
+    this.titleMenuOpen = true
+    this.titleMenu.hidden = false
+    this.titleText.setAttribute('aria-expanded', 'true')
+    this.titleText.dataset.open = '1'
+    this.positionTitleMenu()
+    this.setTitleMenuActive(0)
+    this.titleMenu.focus({ preventScroll: true })
+    document.addEventListener('pointerdown', this.onTitleMenuOutside, true)
+    document.addEventListener('focusin', this.onTitleMenuFocusIn, true)
+    window.addEventListener('resize', this.onTitleMenuResize)
+  }
+
+  private closeTitleMenu(returnFocus = false): void {
+    if (!this.titleMenuOpen) return
+    this.titleMenuOpen = false
+    this.titleMenu.hidden = true
+    this.titleText.setAttribute('aria-expanded', 'false')
+    delete this.titleText.dataset.open
+    this.titleMenu.removeAttribute('aria-activedescendant')
+    for (const item of this.titleMenuItems) delete item.dataset.active
+    this.titleMenuActive = -1
+    document.removeEventListener('pointerdown', this.onTitleMenuOutside, true)
+    document.removeEventListener('focusin', this.onTitleMenuFocusIn, true)
+    window.removeEventListener('resize', this.onTitleMenuResize)
+    if (returnFocus && this.titleRenamingId === null && !this.root.hidden && this.titleText.isConnected) {
+      this.titleText.focus({ preventScroll: true })
+    }
+  }
+
+  private beginHeaderTitleRename(): void {
+    const item = this.activeSession()
+    if (!item || !this.controls || this.titleRenamingId !== null) return
+    this.closeTitleMenu(false)
+    this.titleRenamingId = item.id
+    const input = el('input', '', 'batch-title-input')
+    this.titleInput = input
+    input.type = 'text'
+    input.value = item.title
+    input.maxLength = 80
+    input.dir = 'auto'
+    input.setAttribute('aria-label', t('ui.ai.sessions.renameInput', { title: item.title }))
+    let finished = false
+    const finish = (commit: boolean, refocus: boolean): void => {
+      if (finished) return
+      finished = true
+      input.removeEventListener('blur', onBlur)
+      const value = input.value.trim()
+      input.remove()
+      if (this.titleInput === input) this.titleInput = null
+      this.titleRenamingId = null
+      this.titleRenameCancel = null
+      this.titleText.hidden = false
+      if (commit && value !== '' && value !== item.title) this.controls?.renameSession(item.id, value)
+      this.refreshHeaderTitle()
+      if (refocus && !this.titleText.hidden) this.titleText.focus({ preventScroll: true })
+    }
+    const onBlur = (): void => finish(true, false)
+    input.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        event.stopPropagation()
+        finish(true, true)
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        finish(false, true)
+      }
+    })
+    input.addEventListener('blur', onBlur)
+    this.titleRenameCancel = () => finish(false, false)
+    this.titleText.hidden = true
+    this.titleText.after(input)
+    input.focus({ preventScroll: true })
+    input.select()
+  }
+
+  private cancelHeaderTitleRename(): void {
+    this.titleRenameCancel?.()
   }
 
   /** 标题过长才挂渐隐：单行省略号保留在尾巴上，右侧动作不参与收缩 */
@@ -772,6 +1075,12 @@ export class BatchCard {
     if (el.clientWidth === 0) return
     if (el.scrollWidth > el.clientWidth + 1) el.dataset.overflow = '1'
     else delete el.dataset.overflow
+  }
+
+  private syncComposerCompact(): void {
+    const width = this.composer.clientWidth
+    const compact = width > 0 && width < 430 ? '1' : '0'
+    if (this.composer.dataset.compact !== compact) this.composer.dataset.compact = compact
   }
 
   private focusSessionRenameInput(): void {
@@ -1834,12 +2143,13 @@ export class BatchCard {
     this.setupSlot(this.attachmentSlot, 'attachment')
     this.setupSlot(this.reasoningSlot, 'reasoning')
     this.setupSlot(this.permissionSlot, 'permission')
+    this.permissionChipSlot.hidden = true
     this.modelPermissionFooter.append(this.permissionSlot)
     this.permissionSlot.hidden = false
     const toolsLeft = el('div', '', 'batch-tools-left')
     toolsLeft.append(this.attachmentSlot, this.quotaBtn)
     const toolsRight = el('div', '', 'batch-tools-right')
-    toolsRight.append(this.agentSlot, this.modelPicker, this.modelConfigBtn, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
+    toolsRight.append(this.agentSlot, this.modelPicker, this.modelConfigBtn, this.permissionChipSlot, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
     const bottom = el('div', '', 'batch-composer-bottom')
     bottom.append(toolsLeft, toolsRight)
     this.queueBox.hidden = true
@@ -2534,9 +2844,24 @@ export class BatchCard {
     })
   }
 
+  private mountPermissionChip() {
+    if (this.permissionChipView) return
+    this.permissionChipView = mountAssistantPermission(this.permissionChipSlot, {
+      state: () => this.controls?.permission() ?? defaultAssistantPermission(),
+      select: mode => {
+        this.controls?.selectPermission(mode)
+        this.refreshPermission()
+      },
+    })
+  }
+
   private refreshPermission() {
+    const disabled = !this.controls || this.state === 'submitting'
     this.mountPermission()
-    this.permissionView?.refresh(!this.controls || this.state === 'submitting')
+    this.mountPermissionChip()
+    this.permissionView?.refresh(disabled)
+    this.permissionChipView?.refresh(disabled)
+    this.permissionChipSlot.hidden = !this.controls || this.state === 'submitting'
   }
 
   private positionModelMenu() {
@@ -2557,6 +2882,7 @@ export class BatchCard {
     if (this.modelMenuOpen || this.modelChoices.length === 0 || !this.modelMenuAllowed()) return
     if (this.quotaPopover?.isOpen()) this.quotaPopover.close(false)
     this.permissionView?.close()
+    this.permissionChipView?.close()
     this.modelMenuOpen = true
     this.modelPicker.dataset.open = '1'
     this.modelBtn.setAttribute('aria-expanded', 'true')
@@ -2707,6 +3033,7 @@ export class BatchCard {
 
   private hasStreamData(snapshot: AssistantWorkSnapshot): boolean {
     return snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0
+      || (snapshot.subagents?.length ?? 0) > 0
       || snapshot.text !== '' || Boolean(snapshot.approvalTool)
       || snapshot.notice === 'reconnecting'
       || (snapshot.questionCards?.length ?? 0) > 0
@@ -3367,7 +3694,7 @@ export class BatchCard {
     return item
   }
 
-  private assistantMessageElement(turn: AssistantTurn, fresh: boolean, index: number): HTMLElement {
+  private assistantMessageElement(turn: AssistantTurn, fresh: boolean, index: number): HTMLElement | null {
     const answer = el('div', '', 'batch-msg batch-msg-answer')
     answer.dataset.role = 'assistant'
     answer.dataset.turnIndex = String(index)
@@ -3387,55 +3714,65 @@ export class BatchCard {
     }
     const hasWorkContent = snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0
       || (snapshot.subagents?.length ?? 0) > 0
+    let hasContent = false
     if (hasWorkContent) {
       const view = createAssistantWorkView(snapshot, {
         open: this.isWorkOpenAt(index, false),
         onToggle: next => this.setWorkOpenAt(index, next),
       })
       answer.append(view.element)
+      hasContent = true
     } else if ((snapshot.workMs ?? 0) >= 1000 && assistantWorkSummary(snapshot) !== '') {
       const view = createAssistantWorkView(snapshot, { interactive: false })
       answer.append(view.element)
+      hasContent = true
     }
     if (turn.questions?.length) {
       const cards = renderQuestionCards(turn.questions)
-      if (cards) answer.append(cards)
-    }
-    answer.append(renderAssistantMarkdownElement(turn.text))
-    if (turn.sources.length) {
-      const cites = el('div', '', 'batch-sources')
-      for (const source of turn.sources) {
-        const text = sourceText(source)
-        if (isAttachmentSourceId(source.id)) {
-          const name = source.name || t('ui.ai.attachments.unnamed')
-          const label = t('ui.ai.attachments.source', { name, text })
-          const cite = el('span', '', 'batch-cite batch-cite-attachment')
-          cite.setAttribute('aria-label', label)
-          cite.dataset.tip = label
-          const citeIco = el('span', '', 'batch-cite-ico')
-          renderIcon(citeIco, 'lucide:paperclip', 'paperclip', 'sm')
-          cite.append(citeIco, el('span', name, 'batch-cite-tag ui-ellipsis'), el('span', text, 'batch-cite-label ui-ellipsis'))
-          cites.append(cite)
-          continue
-        }
-        const cite = el('button', '', 'batch-cite')
-        cite.type = 'button'
-        cite.setAttribute('aria-label', t('ui.ai.assistant.source', { text }))
-        cite.dataset.tip = t('ui.ai.assistant.source', { text })
-        const citeIco = el('span', '', 'batch-cite-ico')
-        renderIcon(citeIco, 'lucide:link', 'link', 'sm')
-        cite.append(citeIco, el('span', t('ui.ai.assistant.sourceTag'), 'batch-cite-tag'), el('span', text, 'batch-cite-label ui-ellipsis'))
-        cite.onclick = () => this.locate(source.id)
-        cites.append(cite)
+      if (cards) {
+        answer.append(cards)
+        hasContent = true
       }
-      answer.append(cites)
     }
-    answer.append(this.messageActions(turn.text, {
-      from: 'assistant', answerText: turn.text,
-      ...(turn.answeredAt !== undefined ? { time: turn.answeredAt } : {}),
-      ...(turn.outputSpeed ? { speed: turn.outputSpeed } : {}),
-    }))
-    return answer
+    // 只有工具/子代理活动、尚无正文的父轮：只显示真实工作记录，不画空白回答气泡/操作栏，也不伪装完成。
+    if (turn.text.trim() !== '') {
+      answer.append(renderAssistantMarkdownElement(turn.text))
+      hasContent = true
+      if (turn.sources.length) {
+        const cites = el('div', '', 'batch-sources')
+        for (const source of turn.sources) {
+          const text = sourceText(source)
+          if (isAttachmentSourceId(source.id)) {
+            const name = source.name || t('ui.ai.attachments.unnamed')
+            const label = t('ui.ai.attachments.source', { name, text })
+            const cite = el('span', '', 'batch-cite batch-cite-attachment')
+            cite.setAttribute('aria-label', label)
+            cite.dataset.tip = label
+            const citeIco = el('span', '', 'batch-cite-ico')
+            renderIcon(citeIco, 'lucide:paperclip', 'paperclip', 'sm')
+            cite.append(citeIco, el('span', name, 'batch-cite-tag ui-ellipsis'), el('span', text, 'batch-cite-label ui-ellipsis'))
+            cites.append(cite)
+            continue
+          }
+          const cite = el('button', '', 'batch-cite')
+          cite.type = 'button'
+          cite.setAttribute('aria-label', t('ui.ai.assistant.source', { text }))
+          cite.dataset.tip = t('ui.ai.assistant.source', { text })
+          const citeIco = el('span', '', 'batch-cite-ico')
+          renderIcon(citeIco, 'lucide:link', 'link', 'sm')
+          cite.append(citeIco, el('span', t('ui.ai.assistant.sourceTag'), 'batch-cite-tag'), el('span', text, 'batch-cite-label ui-ellipsis'))
+          cite.onclick = () => this.locate(source.id)
+          cites.append(cite)
+        }
+        answer.append(cites)
+      }
+      answer.append(this.messageActions(turn.text, {
+        from: 'assistant', answerText: turn.text,
+        ...(turn.answeredAt !== undefined ? { time: turn.answeredAt } : {}),
+        ...(turn.outputSpeed ? { speed: turn.outputSpeed } : {}),
+      }))
+    }
+    return hasContent ? answer : null
   }
 
   private steerInterruptedElement(steer: AssistantSteerRecord): HTMLElement | null {
@@ -3487,7 +3824,8 @@ export class BatchCard {
       const fresh = freshLast && index === history.length - 1
       list.append(this.renderUserMessageBubble(turn, fresh, false, index))
       for (const steer of turn.steers ?? []) this.appendSteerMessage(list, steer, index, false)
-      list.append(this.assistantMessageElement(turn, fresh, index))
+      const answer = this.assistantMessageElement(turn, fresh, index)
+      if (answer) list.append(answer)
     })
     const pending = this.pendingQuestion.trim()
     if (this.state === 'generating' && pending !== '') {
@@ -3498,12 +3836,22 @@ export class BatchCard {
     if (list.childNodes.length > 0) this.body.append(list)
   }
 
-  private renderEmpty(): void {
+  private renderEmpty(materials: readonly AssistantMaterialChip[]): void {
     const empty = el('div', '', 'batch-empty')
-    const mark = el('span', '', 'batch-welcome-mark')
-    renderIcon(mark, 'lucide:sparkles', 'sparkles', 'sm')
-    empty.append(mark, el('div', t('ui.ai.assistant.emptyTitle'), 'batch-empty-title'))
-    empty.append(el('div', t('ui.ai.assistant.emptyHint'), 'batch-empty-hint'))
+    const title = document.createElement('h1')
+    title.className = 'batch-empty-title'
+    title.textContent = t('ui.ai.assistant.emptyTitle')
+    empty.append(title)
+    const names = materials.map(chip => chip.name).filter(name => name.trim() !== '')
+    if (names.length > 0) {
+      const context = el('div', '', 'batch-empty-context')
+      context.append(
+        el('span', t('ui.ai.batch.material', { n: materials.length }), 'batch-empty-context-label'),
+        el('span', names.slice(0, 2).join(' · ') + (names.length > 2 ? '…' : ''), 'batch-empty-context-names ui-ellipsis'),
+      )
+      empty.append(context)
+    }
+    empty.append(el('p', t('ui.ai.assistant.emptyHint'), 'batch-empty-hint'))
     const suggestions = el('div', '', 'batch-suggestions')
     for (const text of [
       t('ui.ai.assistant.example1'),
@@ -3523,12 +3871,12 @@ export class BatchCard {
     this.body.append(empty)
   }
 
-  private renderInputBody(): void {
+  private renderInputBody(materials: readonly AssistantMaterialChip[] = []): void {
     this.body.replaceChildren()
     this.renderMessages()
     const hasPending = this.state === 'generating'
       && (this.pendingQuestion.trim() !== '' || this.pendingSteers.length > 0)
-    if (!this.history.length && !hasPending && this.state === 'input') this.renderEmpty()
+    if (!this.history.length && !hasPending && this.state === 'input') this.renderEmpty(materials)
   }
 
   private setStatus(text: string, tone: 'normal' | 'error' = 'normal') {
@@ -3551,27 +3899,83 @@ export class BatchCard {
   /** 父对话里的委派任务摘要：直接读任务记录视图，不复制子会话历史。 */
   refreshDelegatedTasks(tasks: readonly DelegatedTaskStatusView[]): void {
     const shown = tasks.slice(0, 8)
-    const key = JSON.stringify(shown.map(task => [task.taskId, task.status, task.title, task.summary, task.error]))
+    const key = JSON.stringify(shown.map(task => [
+      task.taskId, task.status, task.title, task.summary, task.error, task.startedAt, task.completedAt,
+    ]))
     this.delegatedBox.hidden = shown.length === 0
     if (key === this.delegatedKey) return
     this.delegatedKey = key
     this.delegatedBox.replaceChildren()
     if (shown.length === 0) return
     const head = el('div', '', 'batch-delegated-head')
-    head.append(el('strong', t('ui.ai.delegation.title'), 'batch-delegated-title'))
+    head.append(el('span', t('ui.ai.delegation.panelTitle'), 'batch-delegated-title ui-ellipsis'))
+    const count = el('span', shown.length < tasks.length ? `${shown.length}/${tasks.length}` : String(shown.length), 'batch-delegated-count')
+    count.dataset.tip = t('ui.ai.delegation.title')
+    head.append(count)
     this.delegatedBox.append(head)
     for (const task of shown) {
       const item = el('details', '', 'batch-delegated-item')
       item.dataset.taskId = task.taskId
       item.dataset.status = task.status
       const summary = el('summary', '', 'batch-delegated-summary')
-      summary.append(
-        el('span', task.title || task.taskId, 'batch-delegated-name ui-ellipsis'),
-        el('span', delegatedStatusLabel(task.status), 'batch-delegated-status'),
-        el('span', task.taskId, 'batch-delegated-id ui-ellipsis'),
-      )
-      const body = el('div', task.summary ?? task.error ?? t('ui.ai.delegation.emptyResult'), 'batch-delegated-result')
-      item.append(summary, body)
+      const avatar = el('span', '', 'batch-delegated-avatar')
+      avatar.dataset.status = task.status
+      renderIcon(avatar, 'lucide:bot', 'bot', 'sm')
+      const main = el('span', '', 'batch-delegated-main')
+      const top = el('span', '', 'batch-delegated-top')
+      const name = el('span', task.title || task.taskId, 'batch-delegated-name ui-ellipsis')
+      const trailing = el('span', '', 'batch-delegated-trailing')
+      const elapsed = delegatedElapsedText(task)
+      const active = task.status === 'running'
+      const failed = task.status === 'failed' || task.status === 'interrupted'
+      const showStatus = active || failed || task.status === 'cancelled' || elapsed === ''
+      if (showStatus) {
+        const status = el('span', delegatedStatusLabel(task.status), 'batch-delegated-status')
+        status.dataset.status = task.status
+        trailing.append(status)
+      }
+      if (elapsed !== '') {
+        if (showStatus) trailing.append(el('span', '·', 'batch-delegated-sep'))
+        const time = el('span', elapsed, 'batch-delegated-elapsed')
+        time.dataset.tip = elapsed
+        trailing.append(time)
+      }
+      top.append(name, trailing)
+      const meta = el('span', '', 'batch-delegated-meta')
+      const previewText = delegatedPreviewText(task)
+      if (previewText !== '') {
+        const preview = el('span', previewText, 'batch-delegated-preview ui-ellipsis')
+        preview.dataset.tone = (task.error ?? '').trim() !== '' ? 'error' : 'text'
+        preview.dataset.tip = previewText
+        meta.append(preview)
+      } else {
+        meta.hidden = true
+      }
+      main.append(top, meta)
+      const chev = el('span', '', 'batch-delegated-chev')
+      renderIcon(chev, 'lucide:chevron-right', 'chevron-right', 'sm')
+      summary.append(avatar, main, chev)
+      item.append(summary)
+      const error = (task.error ?? '').trim()
+      const detail = (task.summary ?? '').trim()
+      const terminal = task.status !== 'running'
+      const hasBody = error !== '' || detail !== '' || terminal
+      item.dataset.static = hasBody ? '0' : '1'
+      chev.hidden = !hasBody
+      if (!hasBody) {
+        summary.addEventListener('click', event => {
+          event.preventDefault()
+          event.stopPropagation()
+        })
+      } else {
+        const body = el('div', '', 'batch-delegated-result')
+        if (error !== '') body.append(el('div', error, 'batch-delegated-error'))
+        if (detail !== '') body.append(el('div', detail, 'batch-delegated-detail'))
+        if (error === '' && detail === '' && terminal) {
+          body.append(el('div', t('ui.ai.delegation.emptyResult'), 'batch-delegated-empty'))
+        }
+        item.append(body)
+      }
       this.delegatedBox.append(item)
     }
   }
@@ -3597,6 +4001,8 @@ export class BatchCard {
       this.minimapLayoutRaf = null
     }
     this.closeModelMenu()
+    this.closeTitleMenu(false)
+    this.cancelHeaderTitleRename()
     this.quotaPopover?.dispose()
     this.quotaPopover = null
     this.modelPickerView?.destroy()
@@ -3607,6 +4013,8 @@ export class BatchCard {
     this.attachmentsView = undefined
     this.permissionView?.destroy()
     this.permissionView = undefined
+    this.permissionChipView?.destroy()
+    this.permissionChipView = undefined
     for (const observer of this.slotObservers) observer.disconnect()
     this.slotObservers.length = 0
     if (this.sessionEnterTimer !== null) {
@@ -3621,6 +4029,7 @@ export class BatchCard {
     }
     window.removeEventListener('resize', this.onViewportResize)
     document.removeEventListener('selectionchange', this.onDocumentSelectionChange)
+    this.composerResize.disconnect()
     this.headerResize.disconnect()
     this.root.remove()
     if (focusEditor) this.focusEditor()
@@ -3751,7 +4160,7 @@ export class BatchCard {
     this.refreshModels()
     this.refreshRecipient()
     const sessionChange = this.noteSessionChange(previousState)
-    this.renderInputBody()
+    this.renderInputBody(chips)
     this.setStatus(error, error ? 'error' : 'normal')
     this.renderMaterials(chips, sourceCount, remove)
     this.autoGrow()

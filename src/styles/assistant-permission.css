@@ -160,3 +160,20 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* 输入区底部权限 chip：与模型/Agent/模式同属 T3 ComposerControl 次级动作行。 */
+.ai-batch .batch-permission-slot .assistant-permission-trigger {
+  height: var(--ui-row-h);
+  gap: var(--ui-gap-2);
+  padding: 0 var(--ui-gap-3);
+  border-radius: var(--ui-radius-float);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  transition: background-color var(--ui-dur-1) var(--ui-ease-out), color var(--ui-dur-1) var(--ui-ease-out);
+}
+
+.ai-batch .batch-permission-slot .assistant-permission-trigger:hover:not(:disabled),
+.ai-batch .batch-permission-slot .assistant-permission-trigger[aria-expanded='true'] {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
