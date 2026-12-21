@@ -1,29 +1,37 @@
 /**
- * **Enter 的落点规则**。
+ * **Enter 的落点与拆块归属规则**。
  *
- * 为什么值得单测：这条规则**翻过几次**——最初定成「块尾一律同级」，但实机试下来不对：
- * 「子块展开时在块尾 Enter，新块跨过整棵树不合适，应该是子块」。⇒ 改成「有子块⇒子块」。
- * 随后又定「块中拆」：从「右半成子块」改成**同级拆**；再补「空块 + 深层 ⇒ 反缩进」。
- * 这种「改了又改」的规则必须有断言钉住，否则下次又被悄悄改掉而门禁全绿。
- *
- * 规则：
- *   · 折叠 ⇒ 同级；无子块 ⇒ 同级；有子块且展开 ⇒ **子块**（插成首个）。
- *   · 块中 ⇒ **同级拆**：左半进上方新块，原块保 id／右半／子树；值属性随前半走（身份留原块）。
- *   · 块首（offset=0，前半没有字）⇒ 同级拆的退化形：上方**空**块不带属性，值属性原地不动。
- *   · 块尾 + 展开有子块 ⇒ 首个子块；块尾 + 无子块 ⇒ 同级。
- *
- * 隐式不变量：**子块永远留在原 id**。旧实现把子树搬给右半（新 id），已纠正。
+ * 这条规则翻过多次，必须有断言钉住，否则下次又被悄悄改掉而门禁全绿：
+ *   · 块中/块尾共用落点：展开且有活子块 ⇒ 首个子块；折叠或无子块 ⇒ 下一同级；
+ *   · 非根段中拆：**左半留原块**（ID、标签/属性、原有子树、折叠状态全部不动），
+ *     只有右侧富文本（runs/annos）进新块；光标落新块 0 位；
+ *   · 行首（offset=0，非空块）：原块一字不动，上方同级插空块；
+ *   · 空块 + 缩进 ≥ 2 层 ⇒ outdent（Enter 不建块）；
+ *   · section 根无兄弟位：无身份内容根段中 ⇒ 左半留根、右半成首个子块（并展开）；
+ *     身份根/块首/块尾 ⇒ 空首子块。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { enterKind, flatten, insertFirstChild, insertSiblingAfter, locate, outdentBlock, outdentMove, parentSiblingSlot, splitBlockBefore, splitBlockIntoFirstChild } from '../src/core/model/tree.ts'
+import {
+  enterKind,
+  enterPlacementOf,
+  flatten,
+  insertFirstChild,
+  insertSiblingAfter,
+  locate,
+  outdentBlock,
+  outdentMove,
+  parentSiblingSlot,
+  splitBlockIntoFirstChild,
+  splitBlockOnEnter,
+} from '../src/core/model/tree.ts'
 import { writeBlockContent } from '../src/core/model/model.ts'
 import type { Block, Doc } from '../src/core/model/model.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
 
 const mk = (id: string, text = '', children: Block[] = []): Block => ({ id, content: textRuns(text), children })
 
-/** `a` → `a1` → `a11`；`b` 是 `a` 的兄弟 */
+/** `a`（abc）→ `a1`（a1）→ `a11`；`b`（b）是 `a` 的兄弟 */
 function fixture(): Doc {
   const a11 = mk('a11', 'a11')
   const a1 = mk('a1', 'a1', [a11])
@@ -32,27 +40,26 @@ function fixture(): Doc {
   return { roots: [a, b] }
 }
 
-test('Enter 块中 Enter ⇒ split（同级拆，不再是建子块）', () => {
+test('Enter 落点：块中/块尾共用同一判据（展开有子块 ⇒ child，无子块/折叠 ⇒ sibling）', () => {
   const doc = fixture()
-  assert.equal(enterKind(doc, 'a', 1), 'split')
-  assert.equal(enterKind(doc, 'a', 2), 'split')
-})
-
-test('Enter 块尾 + 有子块且展开 ⇒ child（插首个子块）', () => {
-  const doc = fixture()
-  assert.equal(enterKind(doc, 'a', 3), 'child', '有子块且展开时，块尾 Enter 应建子块')
-})
-
-test('Enter 块尾 + 无子块 ⇒ sibling（同级）', () => {
-  const doc = fixture()
-  assert.equal(enterKind(doc, 'b', 1), 'sibling')
-  assert.equal(enterKind(doc, 'a11', 3), 'sibling')
-})
-
-test('Enter 块尾 + **折叠** ⇒ sibling（子树看不见时不许往里塞）', () => {
-  const doc = fixture()
+  assert.equal(enterPlacementOf(doc, 'a'), 'child', '有子块且展开 ⇒ 首个子块')
+  assert.equal(enterPlacementOf(doc, 'b'), 'sibling', '无子块 ⇒ 下一同级')
+  assert.equal(enterPlacementOf(doc, 'a11'), 'sibling', '深层叶子 ⇒ 自己的下一同级')
   doc.folded = { a: true }
-  assert.equal(enterKind(doc, 'a', 3), 'sibling', '折叠态必须建同级，否则新块插进不可见的层')
+  assert.equal(enterPlacementOf(doc, 'a'), 'sibling', '折叠态必须建同级，否则新块插进不可见的层')
+  assert.equal(enterKind(doc, 'a'), 'sibling', '折叠 ⇒ 同级（块中与块尾同一判据）')
+})
+
+test('Enter 落点：空块缩进 ≥ 2 层 ⇒ outdent；顶层/非空块不反缩进', () => {
+  const doc = fixture()
+  writeBlockContent(doc.roots[0]!.children[0]!.children[0]!, [])
+  assert.equal(enterKind(doc, 'a11'), 'outdent')
+  writeBlockContent(doc.roots[0]!, [])
+  assert.notEqual(enterKind(doc, 'a'), 'outdent', '根块不反缩进')
+  writeBlockContent(doc.roots[0]!.children[0]!, [])
+  assert.notEqual(enterKind(doc, 'a1'), 'outdent', '顶层内容块反缩进会离开 section')
+  writeBlockContent(doc.roots[0]!.children[0]!.children[0]!, textRuns('x'))
+  assert.equal(enterKind(doc, 'a11'), 'sibling', '非空块按落点判，不反缩进')
 })
 
 test('Enter child 分支：新块是**第一个**子块，既有子块顺次后移且不丢', () => {
@@ -65,161 +72,162 @@ test('Enter child 分支：新块是**第一个**子块，既有子块顺次后�
   assert.equal(plainText(c.content), '')
 })
 
-test('Enter sibling 分支：新块是同级，子树原地不动', () => {
+test('Enter sibling 分支：新块是同级，子树原地不动；深层块也建同级', () => {
   const doc = fixture()
   const b = insertSiblingAfter(doc, 'a')
   assert.ok(b)
   assert.equal(doc.roots.length, 3)
   assert.equal(doc.roots[1]!.id, b.id, '应紧跟在 a 之后')
-  // 子树没被搬走
-  assert.equal(doc.roots[0]!.children.length, 1)
+  assert.equal(doc.roots[0]!.children.length, 1, '子树没被搬走')
   assert.equal(doc.roots[0]!.children[0]!.id, 'a1')
   assert.equal(doc.roots[0]!.children[0]!.children[0]!.id, 'a11')
-})
-
-test('Enter sibling 分支：深层块也建同级（不跳到顶层）', () => {
-  const doc = fixture()
-  const b = insertSiblingAfter(doc, 'a11')
-  assert.ok(b)
-  const loc = locate(doc, b.id)!
+  const deep = insertSiblingAfter(doc, 'a11')!
+  const loc = locate(doc, deep.id)!
   assert.equal(loc.parent!.id, 'a1')
   assert.equal(loc.index, 1)
 })
 
-test('Enter（第三次修订）split：左半进**上方同级新块**，原块保 id/右半/子树', () => {
+test('段中拆（展开+有子块）：原块留左半/ID/子树/折叠态，右半进首个子块', () => {
   const doc = fixture()
-  const r = splitBlockBefore(doc, 'a', 1)!
+  doc.roots[0]!.props = { 'p-task': 'choice-done', _ownProps: ['p-task'], _aliases: ['foo'], _tags: ['tag1'] }
+  doc.roots[0]!.annos = [
+    { id: 'anno-l', range: { start: 0, end: 1 } },
+    { id: 'anno-r', range: { start: 2, end: 3 } },
+  ]
+  const keptProps = JSON.stringify(doc.roots[0]!.props)
+  const r = splitBlockOnEnter(doc, 'a', 1)!
   assert.equal(r.kept, 'a', '原块保留 id')
-
-  const inserted = locate(doc, r.inserted)!
-  assert.equal(plainText(inserted.block.content), 'a', '左半进新块')
-  assert.equal(inserted.parent, null, '新块与 a 同级（同在 roots）')
-  assert.equal(inserted.index, 0, '新块排在 a 之前（视觉上的上一行）')
-
+  assert.equal(r.site, 'first-child')
   const kept = locate(doc, 'a')!
-  assert.equal(plainText(kept.block.content), 'bc', '原块保留右半')
-  assert.equal(kept.index, 1, '原块下移一行')
-  assert.equal(kept.block.children[0]!.id, 'a1', '子树留在原块（隐式不变量）')
+  assert.equal(plainText(kept.block.content), 'a', '左半留原块')
+  assert.equal(JSON.stringify(kept.block.props), keptProps, '标签/值属性/自有槽全部留原块')
+  assert.equal(kept.block.children.length, 2, '原有子树保留，新子块插最前')
+  assert.equal(kept.block.children[0]!.id, r.inserted, '新右半是首个子块')
+  assert.equal(plainText(kept.block.children[0]!.content), 'bc', '右半富文本进新块')
+  assert.equal(kept.block.children[1]!.id, 'a1', '原有子树顺次保留')
+  assert.equal(kept.block.children[1]!.children[0]!.id, 'a11')
+  assert.deepEqual(kept.block.annos, [{ id: 'anno-l', range: { start: 0, end: 1 } }], '左半 anno 留原块')
+  assert.deepEqual(kept.block.children[0]!.annos, [{ id: 'anno-r', range: { start: 1, end: 2 } }], '右半 anno 平移进新块')
+  const inserted = locate(doc, r.inserted)!
+  assert.equal(inserted.parent!.id, 'a')
+  assert.equal(inserted.index, 0)
+  assert.equal(inserted.block.props, undefined, '新块不继承原块属性/标签')
 })
 
-test('Enter（第三次修订）split：叶子块也拆成同级，不加深', () => {
+test('段中拆（无子块）：右半成原块的下一同级；原块保 ID/属性/子树', () => {
   const doc = fixture()
-  const r = splitBlockBefore(doc, 'b', 0)!
+  writeBlockContent(doc.roots[1]!, textRuns('bc'))
+  doc.roots[1]!.props = { 'p-task': 'choice-done', _ownProps: ['p-task'] }
+  const r = splitBlockOnEnter(doc, 'b', 1)!
   assert.equal(r.kept, 'b')
+  assert.equal(r.site, 'sibling')
+  const kept = locate(doc, 'b')!
+  assert.equal(plainText(kept.block.content), 'b')
+  assert.deepEqual(kept.block.props, { 'p-task': 'choice-done', _ownProps: ['p-task'] })
   const inserted = locate(doc, r.inserted)!
   assert.equal(inserted.parent, null)
-  assert.equal(plainText(inserted.block.content), '', 'offset=0 ⇒ 上方插空块')
-  assert.equal(inserted.index, 1, 'b 前面、a 后面')
-  assert.equal(plainText(locate(doc, 'b')!.block.content), 'b', '原块文本原样')
+  assert.equal(inserted.index, 2, '插在原块之后、b 的下一同级位')
+  assert.equal(plainText(inserted.block.content), 'c')
+  assert.equal(inserted.block.props, undefined)
 })
 
-test('Enter（第三次修订）split：offset=0 退化成「在上方插空块」', () => {
+test('段中拆（折叠+有子块）：新右半走下一同级，原块折叠状态与子树不动', () => {
   const doc = fixture()
-  const r = splitBlockBefore(doc, 'a', 0)!
+  doc.folded = { a: true }
+  const r = splitBlockOnEnter(doc, 'a', 1)!
+  assert.equal(r.site, 'sibling')
+  const kept = locate(doc, 'a')!
+  assert.equal(plainText(kept.block.content), 'a')
+  assert.equal(kept.block.children.length, 1, '折叠时原块子树仍原地保留')
+  assert.equal(kept.block.children[0]!.id, 'a1')
+  assert.equal(doc.folded.a, true, '原块折叠状态不被拆块改变')
   const inserted = locate(doc, r.inserted)!
-  assert.equal(plainText(inserted.block.content), '')
-  assert.equal(plainText(locate(doc, 'a')!.block.content), 'abc')
-  assert.equal(locate(doc, 'a')!.block.children[0]!.id, 'a1')
-  assert.equal(inserted.index, 0)
+  assert.equal(inserted.parent, null)
+  assert.equal(inserted.index, 1, '新右半是 a 的下一同级（在 b 之前）')
+  assert.equal(plainText(inserted.block.content), 'bc')
 })
 
-test('Enter（值属性随前半）split：值属性与自有槽搬进上方新块，原块只留身份', () => {
+test('行首约束：块首 Enter 在原块上方插空块，原块 ID/正文/属性/子树/折叠一字不动', () => {
   const doc = fixture()
   doc.roots[0]!.props = { 'p-task': 'choice-done', _ownProps: ['p-task'], _aliases: ['foo'] }
-  const r = splitBlockBefore(doc, 'a', 2)!
-  const front = locate(doc, r.inserted)!.block
-  const kept = locate(doc, 'a')!.block
-  assert.deepEqual(front.props, { 'p-task': 'choice-done', _ownProps: ['p-task'] }, '值属性与槽随前半走')
-  assert.deepEqual(kept.props, { _aliases: ['foo'] }, '身份属性留在原块')
+  doc.folded = { a: true }
+  const r = splitBlockOnEnter(doc, 'a', 0)!
+  assert.equal(r.kept, 'a')
+  assert.equal(r.site, 'above')
+  const kept = locate(doc, 'a')!
+  assert.equal(plainText(kept.block.content), 'abc', '原块正文不动')
+  assert.equal(kept.block.children[0]!.id, 'a1', '原块子树不动')
+  assert.equal(JSON.stringify(kept.block.props), JSON.stringify({ 'p-task': 'choice-done', _ownProps: ['p-task'], _aliases: ['foo'] }))
+  assert.equal(doc.folded.a, true, '折叠状态不动')
+  const above = locate(doc, r.inserted)!
+  assert.equal(plainText(above.block.content), '', '上方新块是空块')
+  assert.equal(above.parent, null)
+  assert.equal(above.index, 0, '紧贴在原块之前')
+  assert.equal(above.block.props, undefined, '上方空块不带属性')
 })
 
-test('Enter 块首拆：前半没有字 ⇒ 属性原地不动，上方空块不带任何属性', () => {
-  // 块首 Enter 只是想在上方补一行空块；没有「前半那句话」，值属性就没有可指的句子。
-  // 若照搬「随前半走」，原块的方框／字段会飞进上方空块，留下一个带任务状态的幽灵行。
+test('块尾约束：块尾 Enter 建空块，落点按展开/折叠与子块判（首子或下一同级）', () => {
   const doc = fixture()
-  doc.roots[0]!.props = { 'p-task': 'choice-done', _ownProps: ['p-task'], _aliases: ['foo'] }
-  const r = splitBlockBefore(doc, 'a', 0)!
-  const front = locate(doc, r.inserted)!.block
-  const kept = locate(doc, 'a')!.block
-  assert.equal(front.props, undefined, '上方新块是空块，不带属性')
-  assert.deepEqual(kept.props, { 'p-task': 'choice-done', _ownProps: ['p-task'], _aliases: ['foo'] }, '属性原地不动，全部留在原块')
+  const withKids = splitBlockOnEnter(doc, 'a', 3)!
+  assert.equal(withKids.site, 'first-child')
+  const a = locate(doc, 'a')!
+  assert.equal(plainText(a.block.content), 'abc', '块尾左半即全文，原块不动')
+  assert.equal(a.block.children.length, 2)
+  assert.equal(a.block.children[0]!.id, withKids.inserted)
+  assert.equal(plainText(a.block.children[0]!.content), '', '新块是空的')
+
+  const leafDoc = fixture()
+  const sock = splitBlockOnEnter(leafDoc, 'b', 1)!
+  assert.equal(sock.site, 'sibling')
+  assert.equal(plainText(locate(leafDoc, 'b')!.block.content), 'b')
+  const next = locate(leafDoc, sock.inserted)!
+  assert.equal(next.parent, null)
+  assert.equal(next.index, 2)
+  assert.equal(plainText(next.block.content), '')
 })
 
-test('Enter（第四次修订）空块 + 缩进 ≥ 2 层 ⇒ outdent（Enter 反缩进，不建块）', () => {
-  const doc = fixture()
-  writeBlockContent(doc.roots[0]!.children[0]!.children[0]!, []) // a11（深度 2）
-  assert.equal(enterKind(doc, 'a11', 0), 'outdent')
-})
-
-test('Enter（第四次修订）顶层内容块 / 根块不反缩进；非空块仍走 split', () => {
-  const doc = fixture()
-  writeBlockContent(doc.roots[0]!, []) // a 是根块
-  assert.notEqual(enterKind(doc, 'a', 0), 'outdent')
-  writeBlockContent(doc.roots[0]!.children[0]!, []) // a1 深度 1（父是根）
-  assert.notEqual(enterKind(doc, 'a1', 0), 'outdent', '顶层内容块反缩进会离开 section')
-  writeBlockContent(doc.roots[0]!.children[0]!.children[0]!, textRuns('x')) // a11 非空
-  assert.equal(enterKind(doc, 'a11', 0), 'split')
-})
-
-test('Enter（第四次修订）outdent 只搬自己（含子树），不做文本交换', () => {
-  const doc = fixture()
-  const a11 = doc.roots[0]!.children[0]!.children[0]!
-  writeBlockContent(a11, [])
-  assert.equal(outdentBlock(doc, 'a11'), true)
-  const loc = locate(doc, 'a11')!
-  assert.equal(loc.parent!.id, 'a', 'a11 应从 a1 下升到 a 下')
-  assert.equal(loc.index, 1, '应插在 a1 之后')
-  assert.equal(plainText(loc.block.content), '')
-  assert.equal(a11.id, 'a11', 'id 不变')
-})
-
-test('父级同级落点：孙块向上跳一层＝父块的下一兄弟位；父是装载根时无落点', () => {
-  const doc = fixture()
-  const slot = parentSiblingSlot(doc, 'a11')!
-  assert.deepEqual(slot, { parentId: 'a', index: 1 }, 'a11 的父 a1 的下一兄弟位＝a 下 index 1')
-  assert.deepEqual(outdentMove(doc, 'a11'), slot, '插入与反缩进共用同一条落点判据')
-  assert.equal(parentSiblingSlot(doc, 'a1'), null, '父是装载根 a 时无落点（写回去会丢）')
-  assert.equal(parentSiblingSlot(doc, 'a'), null, '根块自己没有父')
-})
-
-test('Enter split 分支只改两处：左半新块 + 原块右半，子树留在原块', () => {
+test('拆块只改两处：原块左半 + 新增右半块；既有块/子树 id 不动', () => {
   const doc = fixture()
   const before = flatten(doc).map((b) => `${b.id}:${plainText(b.content)}`).sort()
-  splitBlockBefore(doc, 'a', 1)
+  const r = splitBlockOnEnter(doc, 'a', 1)!
   const after = flatten(doc).map((b) => `${b.id}:${plainText(b.content)}`).sort()
   const changed = after.filter((x) => !before.includes(x))
   assert.equal(changed.length, 2, `应只改两处：${JSON.stringify(changed)}`)
-  assert.ok(changed.includes('a:bc'), '原块应变右半')
-  assert.equal(changed.filter((x) => x.endsWith(':a')).length, 1, '多出来的应是左半新块')
-  assert.equal(locate(doc, 'a')!.block.children[0]!.id, 'a1', '子树留在原块')
+  assert.ok(changed.includes('a:a'), '原块变左半')
+  assert.ok(changed.includes(`${r.inserted}:bc`), '新块是右半')
+  assert.equal(locate(doc, 'a')!.block.children[1]!.id, 'a1', '既有子树留在原块')
 })
 
-test('Enter（第五次修订）section 根块中拆：左半留根，右半成**首个子块**', () => {
+test('section 根段中拆：左半留根/属性不动，右半成首个子块并展开根', () => {
   const doc = fixture()
+  doc.roots[0]!.props = { _aliases: ['root-name'], 'p-task': 'choice-done', _ownProps: ['p-task'] }
+  doc.folded = { a: true }
   const nRoots = doc.roots.length
   const r = splitBlockIntoFirstChild(doc, 'a', 1)!
   assert.equal(r.kept, 'a')
   assert.equal(plainText(doc.roots[0]!.content), 'a', '左半留在根里')
+  assert.deepEqual(doc.roots[0]!.props, { _aliases: ['root-name'], 'p-task': 'choice-done', _ownProps: ['p-task'] }, '根属性不动')
   const first = doc.roots[0]!.children[0]!
   assert.equal(first.id, r.inserted)
   assert.equal(plainText(first.content), 'bc', '右半成为首个子块')
   assert.equal(doc.roots[0]!.children[1]!.id, 'a1', '既有子块保留在第二位')
   assert.equal(doc.roots.length, nRoots, '不新增根')
+  assert.equal(doc.folded.a, undefined, '根约束：插首子块时展开根，新块当场可见')
 })
 
-test('Enter（第五次修订）section 根 offset=0 不拆（避免清空根文本）', () => {
+test('section 根 offset=0/块尾不拆（由调用方走插空首子块）', () => {
   const doc = fixture()
   assert.equal(splitBlockIntoFirstChild(doc, 'a', 0), null)
+  assert.equal(splitBlockIntoFirstChild(doc, 'a', 3), null)
   assert.equal(plainText(doc.roots[0]!.content), 'abc')
   assert.equal(doc.roots[0]!.children[0]!.id, 'a1')
 })
 
-test('Enter 判据里 core 不判「是不是首行」——那是视图层的事', () => {
-  // 首行强制 child 的分支在 editor.split()；core 只按「有没有展开的子块」判。
-  // 这里钉住 core 没有偷偷引入身份判断：根块无子块时，core 说 sibling。
+test('Enter 判据里 core 不判「是不是首行」——行首由视图先判，core 只按子树/折叠给落点', () => {
   const doc = fixture()
-  assert.equal(enterKind(doc, 'b', 1), 'sibling')
+  assert.equal(enterPlacementOf(doc, 'b'), 'sibling')
   assert.equal(locate(doc, 'b').parent, null)
+  assert.equal(enterPlacementOf(doc, 'a1'), 'child', '展开有子块时无论光标在块首/中/尾，落点判据都答 child')
 })
 
 test('Enter 建块不搬 anchors：只加空块，既有块的 id/文本原样', () => {
@@ -234,34 +242,18 @@ test('Enter 建块不搬 anchors：只加空块，既有块的 id/文本原样',
   }
 })
 
-/* ---------------- 块首 Enter：原块保 id/正文/子树（多露面在看着这个 id） ---------------- */
-
-test('块首 Enter ⇒ 上方新建**空**块，原块 id/正文/子树一字不动', () => {
-  // 其他露面（镜像/查询结果/反链）按 id 看着这一块；把内容迁到新 id，
-  // 外部视图会落到一个空块上。块首 Enter 的正确形状：新块在上、是空的。
+test('Enter outdent 只搬自己（含子树），不做文本交换；父级同级落点判据不变', () => {
   const doc = fixture()
-  assert.equal(enterKind(doc, 'a1', 0), 'split', '块首也是 split（左半为空 ⇒ 上方空块）')
-  const r = splitBlockBefore(doc, 'a1', 0)!
-  assert.equal(r.kept, 'a1', '原块保 id')
-  assert.equal(r.inserted !== 'a1', true, '新块是新 id')
-  const loc = locate(doc, 'a1')!
-  assert.equal(plainText(loc.block.content), 'a1', '原块正文不动')
-  assert.equal(loc.block.children[0]!.id, 'a11', '原块子树不动')
-  const above = locate(doc, r.inserted)!
-  assert.equal(plainText(above.block.content), '', '新块是空块')
-  assert.equal(above.parent!.id, 'a', '新块与原块同级，在上方')
-  assert.equal(above.index, locate(doc, 'a1')!.index - 1, '新块紧贴在原块之前')
-})
-
-test('section 根的块首 Enter ⇒ 只插空的首子块，根 id/正文不动', () => {
-  // 根的正文是名字/投影（页/日记），不能被搬空；调用方（editor.split）在块首
-  // 走「插空首子块」。core 侧的契约：offset=0 的拆分拒绝执行。
-  const doc = fixture()
-  assert.equal(splitBlockIntoFirstChild(doc, 'a', 0), null, 'offset=0 不许把根文本搬进子块')
-  // editor.split 对根不走 enterKind：parent === null 的分支在块首插**空的首子块**
-  // 模拟 editor.split 的根分支：插一个空首子块
-  const c = insertFirstChild(doc, 'a')!
-  assert.equal(plainText(doc.roots[0]!.content), 'abc', '根正文不动')
-  assert.equal(plainText(c.content), '', '新块是空的首子块')
-  assert.equal(doc.roots[0]!.children[1]!.id, 'a1', '既有首子块顺次后移且不丢')
+  const a11 = doc.roots[0]!.children[0]!.children[0]!
+  writeBlockContent(a11, [])
+  assert.equal(outdentBlock(doc, 'a11'), true)
+  const loc = locate(doc, 'a11')!
+  assert.equal(loc.parent!.id, 'a', 'a11 应从 a1 下升到 a 下')
+  assert.equal(loc.index, 1, '应插在 a1 之后')
+  assert.equal(plainText(loc.block.content), '')
+  assert.equal(a11.id, 'a11', 'id 不变')
+  const slot = parentSiblingSlot(doc, 'a11')!
+  assert.deepEqual(outdentMove(doc, 'a11'), slot, '插入与反缩进共用同一条落点判据')
+  assert.equal(parentSiblingSlot(doc, 'a1'), null, '父是装载根 a 时无落点')
+  assert.equal(parentSiblingSlot(doc, 'a'), null, '根块自己没有父')
 })
