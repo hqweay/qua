@@ -8,6 +8,7 @@
 import {
   ACP_CHILD_UPDATE_METHOD,
   ACP_PROTOCOL_VERSION,
+  acpChildSessionUpdateEvents,
   acpChildUpdateEvents,
   acpChildUpdateParams,
   acpClientCapabilities,
@@ -183,6 +184,13 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
   let nextId = 1
   let sessionId = ''
   let replaying = false
+  const childSessions = new Map<string, string | undefined>()
+  const noteSubagentEvents = (events: readonly AiStreamEvent[]): void => {
+    for (const event of events) {
+      if (event.type !== 'subagent') continue
+      childSessions.set(event.id, event.name ?? childSessions.get(event.id))
+    }
+  }
   let streamedText = ''
   let toolSeen = false
   let toolSeq = 0
@@ -213,21 +221,31 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       if (replaying) return
       const params = parseAcpObject(msg.params)
       const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
-      // 只放行本父会话的更新；未知 sid（含子会话直推）不得透传
-      if (sessionId === '' || sid !== sessionId) return
+      if (sessionId === '' || sid === '') return
+      if (sid !== sessionId) {
+        // 标准 ACP 可在根会话声明子代理后，用子会话 id 直推更新；只接受本轮流已声明的子会话。
+        if (!childSessions.has(sid)) return
+        const events = acpChildSessionUpdateEvents(sid, childSessions.get(sid), params?.update)
+        for (const event of events) emitEvent(event)
+        noteSubagentEvents(events)
+        return
+      }
       const events = acpUpdateEvents(params?.update, () => `acp-tool-${++toolSeq}`)
       for (const event of events) {
         if (event.type === 'tool') toolSeen = true
         if (event.type === 'text') streamedText += event.delta
         emitEvent(event)
       }
+      noteSubagentEvents(events)
       return
     }
     if (method === ACP_CHILD_UPDATE_METHOD) {
       if (replaying) return
       const child = acpChildUpdateParams(msg.params)
       if (!child || sessionId === '' || child.rootSessionId !== sessionId) return
-      for (const event of acpChildUpdateEvents(msg.params)) emitEvent(event)
+      const events = acpChildUpdateEvents(msg.params)
+      for (const event of events) emitEvent(event)
+      noteSubagentEvents(events)
       return
     }
     if (method === 'session/request_permission') {

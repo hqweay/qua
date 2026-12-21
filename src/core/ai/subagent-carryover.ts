@@ -215,6 +215,7 @@ export interface AcpCarryoverRegistration {
 export interface AcpCarryoverReleaseFilter {
   workerKey?: string
   owner?: string
+  providerInstance?: string
   libraryId?: string
   conversationId?: string
   turnId?: string
@@ -224,6 +225,7 @@ export interface AcpCarryoverReleaseFilter {
 function recordMatches(record: CarryoverRecord, filter: AcpCarryoverReleaseFilter): boolean {
   if (filter.workerKey !== undefined && record.workerKey !== filter.workerKey) return false
   if (filter.owner !== undefined && record.target.owner !== filter.owner) return false
+  if (filter.providerInstance !== undefined && record.target.providerInstance !== filter.providerInstance) return false
   if (filter.libraryId !== undefined && record.target.libraryId !== filter.libraryId) return false
   if (filter.conversationId !== undefined && record.target.conversationId !== filter.conversationId) return false
   if (filter.turnId !== undefined && record.target.turnId !== filter.turnId) return false
@@ -233,6 +235,7 @@ function recordMatches(record: CarryoverRecord, filter: AcpCarryoverReleaseFilte
 
 function hasFilter(filter: AcpCarryoverReleaseFilter): boolean {
   return filter.workerKey !== undefined || filter.owner !== undefined
+    || filter.providerInstance !== undefined
     || filter.libraryId !== undefined || filter.conversationId !== undefined
     || filter.turnId !== undefined || filter.rootSessionId !== undefined
 }

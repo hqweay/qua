@@ -95,6 +95,7 @@ import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAcpAge
 import { nativeSessionProviderInstance, normalizeAgentNativeSessionRequest, type AgentNativeSessionRequest } from '../src/core/ai/native-sessions.ts'
 import { normalizeAiLateSubagentMessage, type AgentCarryoverContext } from '../src/core/ai/subagent-carryover.ts'
 import { isAcpInstanceId } from '../src/core/ai/acp-registry.ts'
+import { acpRouteIdentity } from '../src/core/ai/acp-route.ts'
 import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
 import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, onAcpLateSubagent, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp, probeAcpAgent, releaseAcpCarryovers, resolveRegisteredAcpInstance, syncAcpRegistry } from './ai/agents.ts'
 import type { McpScope } from './mcp.ts'
@@ -1776,19 +1777,31 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     )
   }
   const redact = (text: string): string => runMcpToken === null ? text : text.split(runMcpToken).join('***')
+  const acpCarryoverIdentity = acpInstance !== null ? acpRouteIdentity(acpInstance.id) : null
   const carryoverProviderInstance = agent === 'opencode' && typeof r.configId === 'string'
     ? nativeSessionProviderInstance(agent, r.configId)
     : null
   const carryover: AgentCarryoverContext | undefined =
-    carryoverRequest !== undefined && agent === 'opencode' && r.stream === true && carryoverProviderInstance !== null
-      ? {
-          ...carryoverRequest,
-          turnId: rawRunId,
-          provider: 'opencode-acp',
-          providerInstance: carryoverProviderInstance,
-          owner: String(senderId),
-          redact,
-        }
+    carryoverRequest !== undefined && r.stream === true
+      ? acpCarryoverIdentity !== null
+        ? {
+            ...carryoverRequest,
+            turnId: rawRunId,
+            provider: acpCarryoverIdentity.provider,
+            providerInstance: acpCarryoverIdentity.providerInstance,
+            owner: String(senderId),
+            redact,
+          }
+        : agent === 'opencode' && carryoverProviderInstance !== null
+          ? {
+              ...carryoverRequest,
+              turnId: rawRunId,
+              provider: 'opencode-acp',
+              providerInstance: carryoverProviderInstance,
+              owner: String(senderId),
+              redact,
+            }
+          : undefined
       : undefined
   if (carryover !== undefined && !carryoverOwnersAttached.has(senderId)) {
     carryoverOwnersAttached.add(senderId)
@@ -1847,6 +1860,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             ...(nativeSession !== undefined ? { nativeSession } : {}),
             ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
+            ...(carryover !== undefined ? { carryover } : {}),
             ...(key !== null ? { budgetKey: key } : {}),
             signal: controller.signal,
             ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),

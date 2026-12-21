@@ -569,6 +569,7 @@ export function batchEntry(d: Deps): AssistantEntry {
   if (recoveredOnBoot.recovered.length > 0) d.saveSessions(state)
   let activeId: string | null = state.activeId
   const runtimes = new Map<string, SessionRuntime>()
+  let carryoverSwapCount = d.blocks.swapCount
   d.onLateSubagent?.(raw => { lateSubagentRequested(raw) })
   /** 助手占右槽的状态（纯状态机在 core/ai/assistant-place.ts）；与中心助手标签页独立 */
   let sideState: AssistantSideState = assistantSideIdle
@@ -3414,7 +3415,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             if (!accepted) return failRun(t('ui.ai.delegation.wakeUnavailable'), meta)
           }
           const chatPrompt = withNativePrompt(nativePlan, chat.prompt)
-          const carryover = nativePlan?.provider === 'opencode-acp' && d.libraryId
+          const carryover = nativePlan && (nativePlan.provider === 'opencode-acp' || nativePlan.provider === 'acp') && d.libraryId
             ? { libraryId: d.libraryId, conversationId: id }
             : undefined
           // 内部续接不携带委派工具/不触发父会话委派领取；委派唤醒本身可带（只读时仍可见 task_status）
@@ -3644,7 +3645,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
       })
       try {
-        const carryover = nativePlan?.provider === 'opencode-acp' && d.libraryId
+        const carryover = nativePlan && (nativePlan.provider === 'opencode-acp' || nativePlan.provider === 'acp') && d.libraryId
           ? { libraryId: d.libraryId, conversationId: id }
           : undefined
         const reply = await askRoute(
@@ -4107,6 +4108,10 @@ export function batchEntry(d: Deps): AssistantEntry {
   }
 
   const blocksChanged = () => {
+    if (d.blocks.swapCount !== carryoverSwapCount) {
+      carryoverSwapCount = d.blocks.swapCount
+      d.releaseSubagents?.({ all: true, reason: 'library-changed' })
+    }
     for (const runtime of runtimes.values()) runtime.pruneInvalidMaterials()
     sideChat?.runtime.pruneInvalidMaterials()
   }

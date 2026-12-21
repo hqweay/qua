@@ -21,7 +21,8 @@ import {
   type AgentRunResult,
 } from '../../src/core/ai/agents.ts'
 import {
-  ACP_CHILD_UPDATE_METHOD, acpChildUpdateEvents, acpChildUpdateParams, acpClientCapabilities, acpUpdateEvents,
+  ACP_CHILD_UPDATE_METHOD, acpChildSessionUpdateEvents, acpChildUpdateEvents, acpChildUpdateParams,
+  acpClientCapabilities, acpUpdateEvents,
 } from '../../src/core/ai/acp.ts'
 import { applyAiSubagentEvent, type AiSubagentInfo } from '../../src/core/ai/subagents.ts'
 import type { AiStreamEvent } from '../../src/core/ai/stream.ts'
@@ -30,7 +31,11 @@ import {
   type AiLateSubagentMessage, type AiLateSubagentReason,
 } from '../../src/core/ai/subagent-carryover.ts'
 import type { CliAgentId } from '../../src/core/ai/config.ts'
-import { normalizeAcpInstance, normalizeAcpRegistry, isAcpInstanceId, type AcpRegistryInstance } from '../../src/core/ai/acp-registry.ts'
+import {
+  acpInstanceFingerprint, normalizeAcpInstance, normalizeAcpRegistry, isAcpInstanceId,
+  type AcpRegistryInstance,
+} from '../../src/core/ai/acp-registry.ts'
+import { acpNativeProviderInstance } from '../../src/core/ai/acp-route.ts'
 import { probeAcpRegistryInstance, type AcpProbeResult } from '../../src/core/ai/acp-probe.ts'
 import { createPausableBudgetTimer, type PausableBudgetTimer } from './budget-timer.ts'
 
@@ -597,6 +602,7 @@ type AcpWorkerPending = AcpWorkerPendingInternal | AcpWorkerPendingChannel
 interface AcpPoolChannel {
   worker: AcpWorker | null
   sessionIds: Set<string>
+  childSessionIds: Set<string>
   rootSessionId: string | null
   /** 本通道已观察到的子代理（父轮正常完成时用于登记 carryover 目标） */
   subagents: AiSubagentInfo[]
@@ -607,8 +613,21 @@ interface AcpPoolChannel {
   failOnExit: (result: AgentRunResult) => void
 }
 
+type AcpWorkerRetention = 'pool' | 'carryover'
+
+interface AcpPoolScope {
+  key: string
+  providerInstance: string | null
+  retention: AcpWorkerRetention
+}
+
 interface AcpWorker {
   file: string
+  args: readonly string[]
+  scopeKey: string
+  providerInstance: string | null
+  retention: AcpWorkerRetention
+  revoked: boolean
   cwd: string
   envKey: string
   raw: AcpRawHandle
@@ -647,8 +666,10 @@ function emitAcpLate(messages: readonly AiLateSubagentMessage[]): void {
   }
 }
 
-function acpWorkerKey(worker: AcpWorker): string {
-  return `${worker.file}\0${worker.cwd}\0${worker.envKey}`
+function acpWorkerKey(worker: Pick<AcpWorker, 'scopeKey' | 'file' | 'args' | 'cwd' | 'envKey'>): string {
+  return createHash('sha256')
+    .update(JSON.stringify([worker.scopeKey, worker.file, worker.args, worker.cwd, worker.envKey]))
+    .digest('hex')
 }
 
 /** 释放 carryover 订阅：用户停止/删会话/换库/窗口退出/权限变更；只发 released，不发 wake。 */
@@ -660,9 +681,26 @@ export function releaseAcpCarryovers(
   pruneIdleAcpWorkers()
 }
 
+function acpRevokeProviderInstance(providerInstance: string): void {
+  releaseAcpCarryovers({ providerInstance }, 'released')
+  for (const worker of [...acpPool]) {
+    if (worker.providerInstance !== providerInstance) continue
+    worker.revoked = true
+    if (worker.channel === null && !worker.reserved) acpWorkerDispose(worker)
+  }
+}
+
 function pruneIdleAcpWorkers(): void {
+  for (const worker of [...acpPool]) {
+    if (worker.disposed || worker.state !== 'idle' || worker.channel !== null || worker.reserved) continue
+    if (worker.retention === 'carryover'
+      && (worker.revoked || !acpCarryoverRegistry.hasActive({ workerKey: acpWorkerKey(worker) }))) {
+      acpWorkerDispose(worker)
+    }
+  }
   const idle = acpPool.filter(worker =>
-    !worker.disposed && worker.state === 'idle' && worker.channel === null && !worker.reserved
+    worker.retention === 'pool' && !worker.revoked
+    && !worker.disposed && worker.state === 'idle' && worker.channel === null && !worker.reserved
     && !acpCarryoverRegistry.hasActive({ workerKey: acpWorkerKey(worker) }))
   while (idle.length > 2) {
     const worker = idle.shift()
@@ -673,6 +711,7 @@ function pruneIdleAcpWorkers(): void {
 function acpTrackSubagents(channel: AcpPoolChannel, events: readonly AiStreamEvent[]): void {
   for (const event of events) {
     if (event.type !== 'subagent') continue
+    channel.childSessionIds.add(event.id)
     channel.subagents = applyAiSubagentEvent(channel.subagents, event)
   }
 }
@@ -682,13 +721,21 @@ function acpTrackChannelNotification(channel: AcpPoolChannel, msg: Record<string
   if (method === 'session/update') {
     const params = acpRecord(msg.params)
     const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
-    if (sid === '' || !channel.sessionIds.has(sid)) return
-    acpTrackSubagents(channel, acpUpdateEvents(params?.update, () => 'acp-track-tool'))
+    if (sid === '') return
+    if (channel.sessionIds.has(sid)) {
+      acpTrackSubagents(channel, acpUpdateEvents(params?.update, () => 'acp-track-tool'))
+      return
+    }
+    if (channel.childSessionIds.has(sid)) {
+      const child = channel.subagents.find(item => item.id === sid)
+      acpTrackSubagents(channel, acpChildSessionUpdateEvents(sid, child?.name, params?.update))
+    }
     return
   }
   if (method === ACP_CHILD_UPDATE_METHOD) {
     const child = acpChildUpdateParams(msg.params)
     if (!child || !channel.sessionIds.has(child.rootSessionId)) return
+    channel.childSessionIds.add(child.childSessionId)
     acpTrackSubagents(channel, acpChildUpdateEvents(msg.params))
   }
 }
@@ -780,14 +827,16 @@ function acpWorkerDispose(worker: AcpWorker): void {
 
 export interface AcpNotificationChannel {
   sessionIds: Set<string>
+  /** 本通道根会话已声明的子代理会话 id；仅这些子会话可直推 session/update */
+  childSessionIds?: ReadonlySet<string>
   settled: boolean
   deliver: (line: string) => void
 }
 
 /**
  * 决定一条 agent→client 的会话通知能否投递给通道：`session/update` 只认本通道
- * 已证实的父会话 sid；`opencode/session/child_update` 只认 rootSessionId 属于
- * 本通道已证实父会话的子会话。未知 sid / 他父会话子事件一律不返回（不透传）。
+ * 已证实的父会话 sid 或其已声明的子会话 sid；`opencode/session/child_update`
+ * 只认 rootSessionId 属于本通道已证实父会话的子会话。未知 sid / 他父会话子事件一律不返回。
  */
 export function routeAcpChannelNotification(msg: Record<string, unknown>, channel: AcpNotificationChannel): string | null {
   if (channel.settled) return null
@@ -795,7 +844,8 @@ export function routeAcpChannelNotification(msg: Record<string, unknown>, channe
   if (method === 'session/update') {
     const params = acpRecord(msg.params)
     const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
-    if (sid === '' || !channel.sessionIds.has(sid)) return null
+    if (sid === '') return null
+    if (!channel.sessionIds.has(sid) && channel.childSessionIds?.has(sid) !== true) return null
     return `${JSON.stringify(msg)}\n`
   }
   if (method === ACP_CHILD_UPDATE_METHOD) {
@@ -917,30 +967,31 @@ function acpWorkerExit(worker: AcpWorker, exit: AgentRunResult): void {
 }
 
 function acpWorkerEnvKey(
+  retention: AcpWorkerRetention,
   file: string,
   cwd: string,
   envConfig: Record<string, string> | undefined,
   baseEnv: Record<string, string | undefined>,
 ): string {
   // 运行期指纹只住内存：区分提供方实例+cwd+env/权限，不落盘、不携带明文密钥。
-  const payload = JSON.stringify({
-    file,
-    cwd,
-    env: envConfig ?? {},
-    baseConfig: baseEnv.OPENCODE_CONFIG_CONTENT ?? null,
-  })
-  return createHash('sha256').update(payload).digest('hex')
+  // 自定义实例不纳入 OpenCode 的 OPENCODE_CONFIG_CONTENT，避免混用其配置/权限/凭据。
+  const payload = retention === 'pool'
+    ? { file, cwd, env: envConfig ?? {}, baseConfig: baseEnv.OPENCODE_CONFIG_CONTENT ?? null }
+    : { file, cwd, env: envConfig ?? {} }
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex')
 }
 
 function spawnAcpWorker(
   file: string,
+  args: readonly string[],
   envConfig: Record<string, string> | undefined,
   baseEnv: Record<string, string | undefined>,
   platform: string,
   cwd: string,
+  scope: AcpPoolScope,
 ): AcpWorker {
   let worker: AcpWorker | null = null
-  const raw = spawnProcessHandle(file, ['acp'], {
+  const raw = spawnProcessHandle(file, args, {
     timeoutMs: 2_147_483_647,
     ...(envConfig !== undefined ? { env: envConfig } : {}),
     cwd,
@@ -950,8 +1001,13 @@ function spawnAcpWorker(
   }, baseEnv, platform, true)
   const self: AcpWorker = {
     file,
+    args: [...args],
+    scopeKey: scope.key,
+    providerInstance: scope.providerInstance,
+    retention: scope.retention,
+    revoked: false,
     cwd,
-    envKey: acpWorkerEnvKey(file, cwd, envConfig, baseEnv),
+    envKey: acpWorkerEnvKey(scope.retention, file, cwd, envConfig, baseEnv),
     raw,
     pending: new Map(),
     nextId: 1,
@@ -989,20 +1045,23 @@ function spawnAcpWorker(
 
 async function acquireAcpWorker(
   file: string,
+  args: readonly string[],
   envConfig: Record<string, string> | undefined,
   baseEnv: Record<string, string | undefined>,
   platform: string,
   cwd: string,
+  scope: AcpPoolScope,
 ): Promise<AcpWorker> {
-  const envKey = acpWorkerEnvKey(file, cwd, envConfig, baseEnv)
+  const envKey = acpWorkerEnvKey(scope.retention, file, cwd, envConfig, baseEnv)
+  const wantedKey = acpWorkerKey({ scopeKey: scope.key, file, args, cwd, envKey })
   for (const candidate of acpPool) {
-    if (candidate.file !== file || candidate.cwd !== cwd || candidate.envKey !== envKey) continue
-    if (candidate.disposed || candidate.channel !== null || candidate.reserved) continue
+    if (acpWorkerKey(candidate) !== wantedKey) continue
+    if (candidate.disposed || candidate.revoked || candidate.channel !== null || candidate.reserved) continue
     if (candidate.state !== 'idle' && candidate.state !== 'starting') continue
     candidate.reserved = true
     try {
       await candidate.ready
-      if (candidate.disposed) throw new Error('acp worker disposed')
+      if (candidate.disposed || candidate.revoked) throw new Error('acp worker disposed')
       candidate.state = 'leased'
       return candidate
     } catch {
@@ -1010,11 +1069,11 @@ async function acquireAcpWorker(
       if (!candidate.disposed) acpWorkerDispose(candidate)
     }
   }
-  const created = spawnAcpWorker(file, envConfig, baseEnv, platform, cwd)
+  const created = spawnAcpWorker(file, args, envConfig, baseEnv, platform, cwd, scope)
   created.reserved = true
   try {
     await created.ready
-    if (created.disposed) throw new Error('acp worker disposed')
+    if (created.disposed || created.revoked) throw new Error('acp worker disposed')
     created.state = 'leased'
     return created
   } catch (error) {
@@ -1032,12 +1091,20 @@ function releaseAcpWorker(worker: AcpWorker): void {
   }
   if (worker.disposed || worker.state === 'dead') return
   worker.state = 'idle'
+  const key = acpWorkerKey(worker)
+  if (worker.revoked || (worker.retention === 'carryover'
+    && !acpCarryoverRegistry.hasActive({ workerKey: key }))) {
+    acpWorkerDispose(worker)
+    return
+  }
+  if (worker.retention === 'carryover') return
   let idle = 0
   for (const item of [...acpPool]) {
-    if (item === worker || item.disposed || item.channel !== null || item.reserved || item.state !== 'idle') continue
+    if (item === worker || item.retention !== 'pool' || item.disposed || item.channel !== null
+      || item.reserved || item.state !== 'idle') continue
     idle += 1
   }
-  if (idle >= 2 && !acpCarryoverRegistry.hasActive({ workerKey: acpWorkerKey(worker) })) {
+  if (idle >= 2 && !acpCarryoverRegistry.hasActive({ workerKey: key })) {
     acpWorkerDispose(worker)
   }
 }
@@ -1048,6 +1115,7 @@ function runPooledAcp(
   opts: AgentRunOptions,
   baseEnv: Record<string, string | undefined>,
   platform: string,
+  scope: AcpPoolScope,
 ): AgentAcpHandle {
   let resolveResult!: (res: AgentRunResult) => void
   const result = new Promise<AgentRunResult>((resolve) => { resolveResult = resolve })
@@ -1062,6 +1130,7 @@ function runPooledAcp(
   const channel: AcpPoolChannel = {
     worker: null,
     sessionIds: new Set(),
+    childSessionIds: new Set(),
     rootSessionId: null,
     subagents: [],
     promptOutcome: null,
@@ -1100,7 +1169,7 @@ function runPooledAcp(
     const rootSessionId = channel.rootSessionId
     if (
       reuse && !opts.signal?.aborted && channel.promptOutcome === 'completed'
-      && channel.carryover !== null && rootSessionId !== null
+      && !current.revoked && channel.carryover !== null && rootSessionId !== null
       && channel.subagents.some(item => item.status === 'running')
     ) {
       acpCarryoverRegistry.register({
@@ -1188,9 +1257,8 @@ function runPooledAcp(
     finish({ ok: false, code: null, stdout: '', stderr: '', error: 'timeout' }, false)
   })
   if (budgetKey !== null) activeRunBudgets.set(budgetKey, budget)
-  void args
   const workerCwd = typeof opts.cwd === 'string' && opts.cwd !== '' ? opts.cwd : tmpdir()
-  void acquireAcpWorker(file, opts.env, baseEnv, platform, workerCwd).then((acquired) => {
+  void acquireAcpWorker(file, args, opts.env, baseEnv, platform, workerCwd, scope).then((acquired) => {
     if (settled) {
       if (!acquired.disposed) {
         acquired.reserved = false
@@ -1221,7 +1289,9 @@ export function prewarmOpenCodeAcp(): void {
     if (!file) return
     if (acpPool.some(item => !item.disposed && item.file === file && item.channel === null)) return
     const configEnv = openCodeAcpWorkerEnv(env)
-    spawnAcpWorker(file, configEnv, env, platform, tmpdir())
+    spawnAcpWorker(file, ['acp'], configEnv, env, platform, tmpdir(), {
+      key: 'opencode', providerInstance: null, retention: 'pool',
+    })
   } catch {
     /* 预热失败不影响正常调用 */
   }
@@ -1525,7 +1595,8 @@ function removeAgentWorkFile(dir: string, relativePath: string, sessionRoot?: st
 
 function ensureAgentSessionDir(scope: string, root?: string): string | undefined {
   try {
-    if (typeof scope !== 'string' || scope === '' || scope.length > 1024 || /[\u0000-\u001f\u007f]/.test(scope)) return undefined
+    // scope 用换行分隔 provider/实例/库（见 nativeSessionWorkspaceScope），其余控制字符仍拒绝。
+    if (typeof scope !== 'string' || scope === '' || scope.length > 1024 || /[\u0000-\u0009\u000B-\u001f\u007f]/.test(scope)) return undefined
     const base = root !== undefined && root !== '' ? resolve(root) : join(homedir(), '.qua', 'assistant-workspaces')
     const digest = createHash('sha256').update(scope).digest('hex').slice(0, 32)
     mkdirSync(base, { recursive: true, mode: 0o700 })
@@ -1569,6 +1640,17 @@ const acpRegistry = new Map<string, AcpRegistryInstance>()
 
 export function syncAcpRegistry(raw: unknown): { ok: true; count: number } {
   const list = normalizeAcpRegistry(raw)
+  const next = new Map<string, AcpRegistryInstance>()
+  for (const instance of list) next.set(instance.id, instance)
+  for (const [id, previous] of acpRegistry) {
+    if (!previous.enabled) continue
+    const current = next.get(id)
+    const changed = current === undefined || !current.enabled
+      || acpInstanceFingerprint(current) !== acpInstanceFingerprint(previous)
+    if (!changed) continue
+    const providerInstance = acpNativeProviderInstance(id)
+    if (providerInstance !== null) acpRevokeProviderInstance(providerInstance)
+  }
   acpRegistry.clear()
   for (const instance of list) acpRegistry.set(instance.id, instance)
   return { ok: true, count: list.length }
@@ -1648,7 +1730,21 @@ export function createAgentHostOps(options?: { sessionRoot?: string }): AgentHos
     resolveExecutable: (id, command, override) => resolveExecutable(id, command, override, env, platform, process.arch),
     resolveAcpExecutable: (command) => resolveAcpExecutable(command, env, platform),
     run: (file, args, opts) => runProcess(file, args, opts, env, platform),
-    runAcp: (file, args, opts) => runPooledAcp(file, args, opts, env, platform),
+    runAcp: (file, args, opts) => runPooledAcp(file, args, opts, env, platform, {
+      key: 'opencode', providerInstance: null, retention: 'pool',
+    }),
+    runAcpRetained: (file, args, opts) => {
+      const rawProviderInstance = typeof opts.carryover?.providerInstance === 'string'
+        ? opts.carryover.providerInstance : ''
+      const providerInstance = rawProviderInstance !== '' && rawProviderInstance.length <= 200
+        && !/[\u0000-\u001f\u007f]/.test(rawProviderInstance)
+        ? rawProviderInstance : null
+      return runPooledAcp(file, args, opts, env, platform, {
+        key: providerInstance !== null ? `acp-instance:${providerInstance}` : 'acp-instance',
+        providerInstance,
+        retention: 'carryover',
+      })
+    },
     runAcpIsolated: (file, args, opts) => spawnProcessHandle(file, args, opts, env, platform, true),
     writeTempFile: (content, prefix) => writeAgentTempFile(content, prefix),
     removeTempFile: (path) => removeAgentTempFile(path),

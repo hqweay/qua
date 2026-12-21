@@ -178,6 +178,8 @@ export interface AgentHostOps {
   runAcp?: (file: string, args: readonly string[], opts: AgentRunOptions) => AgentAcpHandle
   /** 通用 ACP 实例的独立进程（不共享 OpenCode 常驻池/环境） */
   runAcpIsolated?: (file: string, args: readonly string[], opts: AgentRunOptions) => AgentAcpHandle
+  /** 通用 ACP 实例的迟到子代理保留进程（按实例/配置隔离；仅在有 carryover 时使用） */
+  runAcpRetained?: (file: string, args: readonly string[], opts: AgentRunOptions) => AgentAcpHandle
   /** 解析用户手动登记的本机命令（主机持有环境/PATH 与安全校验） */
   resolveAcpExecutable?: (command: string) => string | undefined
   /** 写入本次调用专用临时文件（系统临时目录、随机名、权限受限），返回路径；失败可抛错或返回空 */
@@ -2584,7 +2586,10 @@ export async function runAcpAgentChat(
     if (!instance || !instance.enabled) return { ok: false, reason: 'no-config' }
     const resolved = resolveAcpRoute([instance], instance.id)
     if (!resolved.ok) return { ok: false, reason: 'no-config' }
-    if (typeof ops.resolveAcpExecutable !== 'function' || typeof ops.runAcpIsolated !== 'function') {
+    const runAcp = req.carryover !== undefined && typeof ops.runAcpRetained === 'function'
+      ? ops.runAcpRetained
+      : ops.runAcpIsolated
+    if (typeof ops.resolveAcpExecutable !== 'function' || typeof runAcp !== 'function') {
       return { ok: false, reason: 'no-config' }
     }
     const file = ops.resolveAcpExecutable(resolved.route.command)
@@ -2656,7 +2661,7 @@ export async function runAcpAgentChat(
       ? rawReasoning
       : null
     const runAttempt = () => runAcpConversation({
-      runAcp: (f, args, opts) => ops.runAcpIsolated!(f, args, opts as AgentRunOptions),
+      runAcp: (f, args, opts) => runAcp(f, args, opts as AgentRunOptions),
       file,
       args: route.args,
       ...(workDir !== undefined ? { workDir } : {}),
@@ -2669,6 +2674,7 @@ export async function runAcpAgentChat(
       timeoutMs: CLI_CHAT_TIMEOUT_MS,
       ...(req.signal ? { signal: req.signal } : {}),
       ...(typeof req.budgetKey === 'string' && req.budgetKey !== '' ? { budgetKey: req.budgetKey } : {}),
+      ...(req.carryover !== undefined ? { carryover: req.carryover } : {}),
       onEvent: emitEvent,
       classifyFailure: classifyCliFailure,
       ...(nativeRequest !== undefined && stableWorkDir !== undefined
