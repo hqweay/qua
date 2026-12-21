@@ -1442,6 +1442,12 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     recordRun('no-config')
     return { ok: false, reason: 'no-config' }
   }
+  const rawMode = r.mode === undefined ? undefined : typeof r.mode === 'string' ? r.mode.trim() : null
+  if (rawMode === null || (rawMode !== undefined && (rawMode.length > 128 || /[\u0000-\u001f\u007f]/.test(rawMode)))) {
+    return badArgs()
+  }
+  const mode = rawMode === '' ? undefined : rawMode
+  if (mode !== undefined && acpInstance === null) return badArgs()
   const localAgent = agent !== undefined || acpInstance !== null
   if (
     r.command !== undefined &&
@@ -1449,8 +1455,6 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   ) {
     return badArgs()
   }
-  const images = chatImagesFrom(r.images)
-  if (images === null) return badArgs()
   let nativeSession: AgentNativeSessionRequest | undefined
   if (r.nativeSession !== undefined) {
     if (!localAgent) return badArgs()
@@ -1458,6 +1462,8 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     if (normalized === null) return badArgs()
     nativeSession = normalized
   }
+  const images = chatImagesFrom(r.images)
+  if (images === null) return badArgs()
   const senderId = e.sender.id
   const rawRunId = typeof r.runId === 'string' && r.runId.length <= 200 && !/[\u0000-\u001f\u007f]/.test(r.runId)
     ? r.runId : ''
@@ -1556,9 +1562,10 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             user: r.user,
             ...(typeof r.system === 'string' ? { system: r.system } : {}),
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+            ...(mode !== undefined ? { mode } : {}),
+            ...(nativeSession !== undefined ? { nativeSession } : {}),
             ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
-            ...(nativeSession !== undefined ? { nativeSession } : {}),
             ...(key !== null ? { budgetKey: key } : {}),
             signal: controller.signal,
             ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),

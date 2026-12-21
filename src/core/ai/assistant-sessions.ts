@@ -107,6 +107,10 @@ export interface AssistantSessionRecord {
   attachments: AssistantAttachment[]
   /** `configId:model`；空串＝跟随设备默认 */
   selectedModel: string
+  /** 显式选定的 Agent 提供方实例（`cli:<id>` / `acp:<instanceId>`）；空串＝沿用模型配置 */
+  selectedAgent?: string
+  /** 该 Agent 的原生模式意图（仅真实声明的模式）；空串/缺省＝跟随 Agent 当前模式 */
+  selectedAgentMode?: string
   permission: AssistantPermissionMode
   reasoningTarget: string
   reasoningSelected: string
@@ -372,7 +376,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
       ...(reasoning !== '' ? { reasoning } : {}),
       ...(tools.length ? { tools } : {}),
       ...(subagents.length ? { subagents } : {}),
-      ...(subagents.length && libraryId !== '' ? { libraryId } : {}),
+      ...(libraryId !== '' ? { libraryId } : {}),
       ...(workMs !== undefined ? { workMs } : {}),
       ...(askedAt !== null ? { askedAt } : {}),
       ...(answeredAt !== null ? { answeredAt } : {}),
@@ -458,6 +462,8 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const quotes = normalizeAssistantQuotes(o.quotes)
   const nativeSessions = normalizeNativeSessionBindings(o.nativeSessions)
   const pendingRun = normalizePendingRun(o.pendingRun)
+  const selectedAgent = text(o.selectedAgent).trim().slice(0, 160)
+  const selectedAgentMode = text(o.selectedAgentMode).trim().slice(0, 120)
   return {
     id,
     title: text(o.title).trim().slice(0, TITLE_MAX),
@@ -468,6 +474,8 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
     materials: normalizeMaterials(o.materials),
     attachments: normalizeAttachments(o.attachments),
     selectedModel: text(o.selectedModel).slice(0, 240),
+    ...(selectedAgent !== '' ? { selectedAgent } : {}),
+    ...(selectedAgentMode !== '' ? { selectedAgentMode } : {}),
     permission,
     reasoningTarget: text(o.reasoningTarget).slice(0, 240),
     reasoningSelected: text(o.reasoningSelected).slice(0, 120),

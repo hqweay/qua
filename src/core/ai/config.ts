@@ -34,7 +34,7 @@ export interface CliAgentPref {
 }
 
 import { CLI_AGENT_IDS, isCliAgentId, type CliAgentId } from './agent-defs.ts'
-import { isAcpInstanceId, normalizeAcpRegistry, type AcpRegistryInstance } from './acp-registry.ts'
+import { isAcpInstanceId, normalizeAcpRegistry, sanitizeAcpCapabilities, type AcpCapabilities, type AcpRegistryInstance } from './acp-registry.ts'
 import { ACP_CONFIG_MODEL, acpConfigId } from './acp-route.ts'
 import { normalizeAgentSkillsPrefs, type AgentSkillsPrefs } from './skills.ts'
 import { normalizeExternalMcpServersPrefs, type ExternalMcpServer } from './mcp-servers.ts'
@@ -46,8 +46,15 @@ export { CLI_AGENT_IDS, isCliAgentId }
 export type { CliAgentId }
 export type { AgentSkillsPrefs } from './skills.ts'
 export type { AcpRegistryInstance } from './acp-registry.ts'
+export type { AcpCapabilities } from './acp-registry.ts'
 export type { ExternalMcpServer } from './mcp-servers.ts'
 export type { AiWebPrefs } from './web.ts'
+
+/** 一次真实能力探测的留档：按实例指纹绑定，改命令/参数后旧结果不生效 */
+export interface AcpCapabilityRecord {
+  fingerprint: string
+  capabilities: AcpCapabilities
+}
 
 /** 一条模型配置（设备态；钥匙不在这里，按 `id` 住系统钥匙串） */
 export interface AiConfig {
@@ -134,6 +141,8 @@ export interface AiPrefs {
   acpInstances?: AcpRegistryInstance[]
   /** 选中的 ACP 实例 id（只指向现有实例；未接通会话前仅保存选择） */
   acpSelectedId?: string
+  /** 通用 ACP 实例的真实能力探测留档（设备态；模式/模型只从真实声明的这里来） */
+  acpCapabilities?: Record<string, AcpCapabilityRecord>
   /** 助手模型选择器里收藏的模型（`configId:model` 稳定值，设备态） */
   favoriteModels?: string[]
   /** 最近选用过的模型（`configId:model` 稳定值，最新在前；设备态） */
@@ -369,6 +378,23 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
   const acpInstances = normalizeAcpRegistry(bag.acpInstances)
   const rawAcpSelected = typeof bag.acpSelectedId === 'string' ? bag.acpSelectedId.trim() : ''
   const acpSelectedId = isAcpInstanceId(rawAcpSelected) ? rawAcpSelected : ''
+  const acpCapabilities: Record<string, AcpCapabilityRecord> = {}
+  const rawCaps = bag.acpCapabilities && typeof bag.acpCapabilities === 'object' && !Array.isArray(bag.acpCapabilities)
+    ? (bag.acpCapabilities as Record<string, unknown>)
+    : null
+  if (rawCaps) {
+    for (const instance of acpInstances) {
+      const raw = rawCaps[instance.id]
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const r = raw as Record<string, unknown>
+      const fingerprint = typeof r.fingerprint === 'string' && r.fingerprint.length <= 12000 ? r.fingerprint : ''
+      if (fingerprint === '') continue
+      const capabilities = sanitizeAcpCapabilities(r.capabilities)
+      if (capabilities.protocolVersion <= 0 && capabilities.agent === null
+        && capabilities.modes.available.length === 0 && (capabilities.models?.available.length ?? 0) === 0) continue
+      acpCapabilities[instance.id] = { fingerprint, capabilities }
+    }
+  }
   const normalized: AiPrefs = {
     configs,
     ...(defaultModel ? { defaultModel } : {}),
@@ -377,6 +403,7 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
     ...(Object.keys(cliAgents).length > 0 ? { cliAgents } : {}),
     ...(acpInstances.length > 0 ? { acpInstances } : {}),
     ...(acpSelectedId !== '' ? { acpSelectedId } : {}),
+    ...(Object.keys(acpCapabilities).length > 0 ? { acpCapabilities } : {}),
     ...(favoriteModels.length > 0 ? { favoriteModels } : {}),
     ...(recentModels.length > 0 ? { recentModels } : {}),
     ...(skills ? { skills } : {}),

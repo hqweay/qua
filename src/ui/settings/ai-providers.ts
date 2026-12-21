@@ -91,6 +91,10 @@ export function reasonText(reason: string | undefined): string {
       return t('ui.ai.errBadArgs')
     case 'reasoning-rejected':
       return t('ui.ai.errReasoningRejected')
+    case 'mode-unavailable':
+      return t('ui.ai.errModeUnavailable')
+    case 'mode-rejected':
+      return t('ui.ai.errModeRejected')
     case 'connection-interrupted':
       return t('ui.ai.errConnectionInterrupted')
     default:

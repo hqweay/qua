@@ -76,6 +76,71 @@ export interface AcpNativeConversation {
   policy: 'legacy' | 'advertised'
 }
 
+export interface AcpSessionModeState {
+  mechanism: 'legacy' | 'config'
+  modeIds: string[]
+  currentModeId: string
+  configId?: string
+}
+
+function nonEmpty(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function flattenChoiceIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const obj = item as Record<string, unknown>
+    if (Array.isArray(obj.options)) {
+      for (const nested of flattenChoiceIds(obj.options)) if (!out.includes(nested)) out.push(nested)
+      continue
+    }
+    const id = nonEmpty(obj.value) || nonEmpty(obj.id)
+    if (id !== '' && !out.includes(id)) out.push(id)
+  }
+  return out
+}
+
+/**
+ * 从真实 session/new（或后续恢复）结果读出声明的模式及写法：
+ * 老式 modes.availableModes 走 session/set_mode，configOptions(category=mode) 走 session/set_config_option。
+ * 衔接点：原生续接分支恢复会话后应把恢复响应作为 rawSession 交给这里，再调用同一应用流程。
+ */
+export function parseAcpSessionModeState(rawSession: unknown): AcpSessionModeState | null {
+  const session = parseAcpObject(rawSession)
+  if (!session) return null
+  const modes = parseAcpObject(session.modes)
+  if (modes) {
+    const modeIds = flattenChoiceIds(modes.availableModes)
+    if (modeIds.length === 0) return null
+    return {
+      mechanism: 'legacy',
+      modeIds,
+      currentModeId: nonEmpty(modes.currentModeId),
+    }
+  }
+  const configs = Array.isArray(session.configOptions) ? session.configOptions : []
+  for (const item of configs) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const opt = item as Record<string, unknown>
+    if (nonEmpty(opt.category).toLowerCase() !== 'mode') continue
+    const type = nonEmpty(opt.type)
+    if (type !== '' && type !== 'select') continue
+    const configId = nonEmpty(opt.id) || nonEmpty(opt.configId)
+    const modeIds = flattenChoiceIds(opt.options)
+    if (configId === '' || modeIds.length === 0) continue
+    return {
+      mechanism: 'config',
+      modeIds,
+      currentModeId: nonEmpty(opt.currentValue),
+      configId,
+    }
+  }
+  return null
+}
+
 export interface AcpConversationInput {
   runAcp: (file: string, args: readonly string[], opts: AcpChatRunOptions) => AcpChatHandle
   file: string
@@ -87,15 +152,18 @@ export interface AcpConversationInput {
   prompt: string
   /** 非 null 时发 session/set_config_option(model)；非法/默认模型由调用方折算为 null */
   modelValue: string | null
+  /** 非空时在 session/new（或后续恢复）后、prompt 前应用所选原生模式并确认响应 */
+  mode?: string | null
   /** 非 null 时按真实 configOptions 匹配 effort 档位；未声明则不发送 */
   reasoningVariant: string | null
   mcpServers: Record<string, unknown>[]
   timeoutMs: number
   signal?: AbortSignal
   budgetKey?: string
+  /** 传入原生续接请求；缺省保持原有临时会话行为 */
+  native?: AcpNativeConversation
   onEvent?: (event: AiStreamEvent) => void
   classifyFailure: (stderr: string, stdout: string, structuredError?: string) => AiFailure
-  native?: AcpNativeConversation
 }
 
 export async function runAcpConversation(input: AcpConversationInput): Promise<AcpConversationResult> {
@@ -375,6 +443,53 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     }
   }
   let sessionConfigOptions = sessionResult?.configOptions
+  const failMode = async (failure: 'mode-unavailable' | 'mode-rejected', detail: string): Promise<AcpConversationResult> => {
+    await cleanup()
+    return withSession({
+      result: { ok: false, code: null, stdout: '', stderr: '' },
+      text: '',
+      failureText: detail,
+      toolSeen,
+      failure,
+    })
+  }
+  const wantedMode = typeof input.mode === 'string' ? input.mode.trim() : ''
+  // 续接衔接点：原生 session/resume 或 session/load 成功后，把恢复得到的真实 session 结果
+  // 同样交到这段模式校验/应用（parseAcpSessionModeState + set_mode/set_config_option），再发 prompt。
+  if (wantedMode !== '') {
+    const modeState = parseAcpSessionModeState(sessionResult)
+    if (!modeState || !modeState.modeIds.includes(wantedMode)) {
+      return failMode('mode-unavailable', 'selected mode is not declared by this session')
+    }
+    if (modeState.mechanism === 'legacy') {
+      const setMode = await raceExit(request('session/set_mode', { sessionId, modeId: wantedMode }))
+      if (setMode === 'exit') return waitExit()
+      if (setMode.error !== undefined) return failMode('mode-rejected', acpErrorText(setMode.error))
+      const setResult = parseAcpObject(setMode.result)
+      const echoedModes = setResult ? parseAcpObject(setResult.modes) : null
+      const echoed = nonEmpty(echoedModes?.currentModeId) || nonEmpty(setResult?.currentModeId) || nonEmpty(setResult?.modeId)
+      if (echoed !== '' && echoed !== wantedMode) {
+        return failMode('mode-rejected', 'agent did not apply the selected mode')
+      }
+    } else {
+      const configId = modeState.configId ?? ''
+      const setMode = await raceExit(request('session/set_config_option', {
+        sessionId,
+        configId,
+        value: wantedMode,
+      }))
+      if (setMode === 'exit') return waitExit()
+      if (setMode.error !== undefined) return failMode('mode-rejected', acpErrorText(setMode.error))
+      const setResult = parseAcpObject(setMode.result)
+      const updated = Array.isArray(setResult?.configOptions) ? setResult.configOptions : null
+      if (updated === null) return failMode('mode-rejected', 'mode configuration response missing')
+      const applied = parseAcpSessionModeState({ configOptions: updated })
+      if (!applied || applied.mechanism !== 'config' || applied.currentModeId !== wantedMode) {
+        return failMode('mode-rejected', 'agent did not apply the selected mode')
+      }
+      sessionConfigOptions = updated
+    }
+  }
   if (input.modelValue !== null) {
     const setModel = await raceExit(request('session/set_config_option', {
       sessionId,

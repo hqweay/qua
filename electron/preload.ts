@@ -259,6 +259,7 @@ const qua = {
     json?: boolean
     temperature?: number
     reasoning?: string
+    mode?: string
     /** 本次 run 的 MCP 作用域；HTTP 提供商忽略 */
     mcpScope?: 'none' | 'read' | 'write'
     /** 需同意档：本轮写工具产出提案（草稿），结束时由用户审阅后应用 */
@@ -271,6 +272,7 @@ const qua = {
     /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
     agent?: string
     command?: string
+    acpInstanceId?: string
     web?: unknown
     externalMcp?: unknown
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),

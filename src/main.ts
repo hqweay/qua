@@ -17,6 +17,7 @@ import './styles/assistant-rail.css'
 import './styles/assistant-drop.css'
 import './styles/assistant-completion.css'
 import './styles/assistant-reasoning.css'
+import './styles/assistant-agent.css'
 import './styles/assistant-permission.css'
 import './styles/assistant-attachments.css'
 import './styles/assistant-chat.css'
@@ -125,9 +126,10 @@ import { normalizeWebPrefs, type WebSearchOutcome, type WebSearchProvider } from
 import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, syncAcpConfigs, type AiConfig } from './core/ai/config.ts'
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
 import { sanitizeAcpProbeResult } from './core/ai/acp-probe.ts'
+import { withAcpCapabilities, type AssistantAgentIntent } from './core/ai/assistant-agent.ts'
+import type { AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
-import type { AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
 import {
   EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
@@ -2425,7 +2427,14 @@ const aiConfigBase = (): AiConfigDeps => ({
     const bridge = LIBRARY_BRIDGE
     if (!bridge?.aiAcpProbe) return sanitizeAcpProbeResult(null)
     const raw = await bridge.aiAcpProbe(instance).catch(() => null)
-    return sanitizeAcpProbeResult(raw)
+    const result = sanitizeAcpProbeResult(raw)
+    const next = withAcpCapabilities(prefs().ai, instance, result.ok ? result.capabilities : null)
+    if (next !== prefs().ai) {
+      prefs().ai = next
+      scheduleDeviceSave()
+      assistantHolder.current?.refresh()
+    }
+    return result
   },
   openMenu: (rows, onPick, title, keepOpen) => {
     layers.openMenu({ rows, title, onPick, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false, keepOpen })
@@ -2561,6 +2570,7 @@ function makeAiChat(
   aiChat: AiChatFn,
   target: NonNullable<ReturnType<typeof resolveAiTarget>>,
   runId?: string,
+  intent?: AssistantAgentIntent,
 ): (
   system: string,
   user: string,
@@ -2584,6 +2594,7 @@ function makeAiChat(
       user,
       json,
       ...(reasoning ? { reasoning } : {}),
+      ...(intent?.mode ? { mode: intent.mode } : {}),
       ...(mcpScope ? { mcpScope } : {}),
       ...(proposal === true ? { proposal: true } : {}),
       ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
@@ -2726,6 +2737,10 @@ function aiReasonText(code: string | undefined): string {
       return t('ui.ai.errBadArgs')
     case 'reasoning-rejected':
       return t('ui.ai.errReasoningRejected')
+    case 'mode-unavailable':
+      return t('ui.ai.errModeUnavailable')
+    case 'mode-rejected':
+      return t('ui.ai.errModeRejected')
     default:
       return t('ui.ai.errIncomplete')
   }
@@ -5647,8 +5662,8 @@ const runProposalInbox = createRunProposalInbox({
     })
     return typeof off === 'function' ? off : () => {}
   },
-  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, nativeSession) =>
-    makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession) =>
+    makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId, intent)(
       system, user, json ?? true, reasoning, mcpScope, images,
       Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession,
     ),

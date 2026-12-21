@@ -7,6 +7,7 @@
 import type { CliAgentId } from './config.ts'
 
 export const ASSISTANT_NATIVE_BINDINGS_MAX = 12
+export const ASSISTANT_NATIVE_DELIVERED_MAX = 512
 const ID_MAX = 512
 const CWD_MAX = 1024
 const PROMPT_MAX = 262_144
@@ -23,6 +24,8 @@ export interface AssistantNativeSessionBinding {
   cwd: string
   nativeId: string
   updatedAt: number
+  /** T3 context handoff 等价水位：已向该原生会话交付的本地历史项标识（不存内容/凭据） */
+  deliveredItemIds?: string[]
 }
 
 export interface AgentNativeSessionRequest {
@@ -121,6 +124,21 @@ export function nativeSessionWorkspaceScope(input: {
   return `${input.provider}\n${input.providerInstance}\n${input.libraryId}`
 }
 
+function normalizeDeliveredItemIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== 'string' || !isSafeNativeKey(item) || item.length > 200) continue
+    if (seen.has(item)) continue
+    seen.add(item)
+    out.push(item)
+  }
+  return out.length > ASSISTANT_NATIVE_DELIVERED_MAX
+    ? out.slice(out.length - ASSISTANT_NATIVE_DELIVERED_MAX)
+    : out
+}
+
 export function normalizeNativeSessionBinding(raw: unknown): AssistantNativeSessionBinding | null {
   const o = objectOf(raw)
   if (!o) return null
@@ -132,7 +150,16 @@ export function normalizeNativeSessionBinding(raw: unknown): AssistantNativeSess
   const cwd = safeCwd(o.cwd)
   const nativeId = safeNativeId(o.nativeId)
   if (!provider || !providerInstance || !libraryId || !cwd || !nativeId) return null
-  return { provider, providerInstance, libraryId, cwd, nativeId, updatedAt: safeTime(o.updatedAt) }
+  const deliveredItemIds = normalizeDeliveredItemIds(o.deliveredItemIds)
+  return {
+    provider,
+    providerInstance,
+    libraryId,
+    cwd,
+    nativeId,
+    updatedAt: safeTime(o.updatedAt),
+    ...(deliveredItemIds.length > 0 ? { deliveredItemIds } : {}),
+  }
 }
 
 export function nativeSessionBindingKey(binding: Pick<
@@ -192,6 +219,24 @@ export function upsertNativeSessionBinding(
   const key = nativeSessionBindingKey(clean)
   const rest = normalizeNativeSessionBindings(bindings).filter(item => nativeSessionBindingKey(item) !== key)
   return [clean, ...rest].slice(0, ASSISTANT_NATIVE_BINDINGS_MAX)
+}
+
+export function withNativeSessionDeliveredItems(
+  binding: AssistantNativeSessionBinding,
+  itemIds: readonly string[],
+  updatedAt: number,
+): AssistantNativeSessionBinding {
+  const clean = normalizeNativeSessionBinding(binding)
+  if (!clean) return binding
+  const merged = normalizeDeliveredItemIds([
+    ...(clean.deliveredItemIds ?? []),
+    ...itemIds,
+  ])
+  return {
+    ...clean,
+    updatedAt: Math.max(0, Math.floor(updatedAt)),
+    ...(merged.length > 0 ? { deliveredItemIds: merged } : {}),
+  }
 }
 
 export function normalizeAgentNativeSessionRequest(raw: unknown): AgentNativeSessionRequest | null {

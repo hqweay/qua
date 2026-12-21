@@ -73,6 +73,11 @@ export function isAcpInstanceId(raw: unknown): raw is string {
   return typeof raw === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw)
 }
 
+/** 实例能力指纹：命令或参数一改，旧探测能力即视为失效 */
+export function acpInstanceFingerprint(instance: Pick<AcpRegistryInstance, 'command' | 'args'>): string {
+  return JSON.stringify([instance.command, ...instance.args])
+}
+
 /** 单条实例归一；非法返回 undefined（不猜半个） */
 export function normalizeAcpInstance(raw: unknown): AcpRegistryInstance | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined

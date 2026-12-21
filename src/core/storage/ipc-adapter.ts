@@ -161,6 +161,8 @@ export interface LibraryBridge {
     temperature?: number
     /** 思考档位 option id；缺省/空串不发送扩展参数 */
     reasoning?: string
+    /** 原生 Agent 模式意图（仅真实声明可选的模式） */
+    mode?: string
     /** 本次 run 的 MCP 作用域；HTTP 提供商忽略 */
     mcpScope?: 'none' | 'read' | 'write'
     /** 需同意档：本轮写工具产出提案（草稿），结束时由用户审阅后应用 */
@@ -173,6 +175,8 @@ export interface LibraryBridge {
     /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
     agent?: string
     command?: string
+    /** 通用 ACP 实例 id；主进程按受信注册表解析命令，不信任请求里的命令参数 */
+    acpInstanceId?: string
     web?: unknown
     externalMcp?: unknown
   }): Promise<unknown>

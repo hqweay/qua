@@ -2547,6 +2547,8 @@ export interface AcpChatRequest {
   /** 主进程按实例 id 从受信注册表解析后传入；核心再校验 enabled/id */
   instance: AcpRegistryInstance
   model: string
+  /** 用户选中的原生模式 id；空/缺省不切换（跟随 Agent 当前模式） */
+  mode?: string
   system?: string
   user: string
   reasoning?: string
@@ -2654,6 +2656,7 @@ export async function runAcpAgentChat(
       home: ops.home,
       prompt,
       modelValue: acpModelConfigValue(req.model),
+      ...(typeof req.mode === 'string' && req.mode.trim() !== '' ? { mode: req.mode.trim() } : {}),
       reasoningVariant,
       mcpServers: acpMcpServers(req),
       timeoutMs: CLI_CHAT_TIMEOUT_MS,

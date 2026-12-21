@@ -60,6 +60,9 @@ import {
   mountAssistantReasoning, reasoningShortLabel, type AssistantReasoningState, type AssistantReasoningView,
 } from './assistant-reasoning.ts'
 import {
+  mountAssistantAgent, type AssistantAgentView, type AssistantAgentViewState,
+} from './assistant-agent.ts'
+import {
   assistantModelGroups, assistantProviderInitials, assistantProviderTone, mountAssistantModelPicker,
   splitModelLabel, type AssistantModelChoice, type AssistantModelGroup, type AssistantModelPickerHandle,
 } from './assistant-model-picker.ts'
@@ -118,6 +121,10 @@ export interface AssistantControls {
   models: () => readonly AssistantModelChoice[]
   selected: () => string
   select: (value: string) => void
+  /** 当前会话的 Agent / 原生模式选择状态（选择在会话内持久） */
+  agents: () => AssistantAgentViewState
+  selectAgent: (value: string) => void
+  selectAgentMode: (value: string) => void
   /** 全部已配置提供商的稳定目标清单（额度弹窗汇总；空数组显示空态） */
   quotaTargets?: () => readonly QuotaProviderTarget[]
   /** 读取当前选中模型所属配置的实际额度（共享设置页读取；缺省显示不支持） */
@@ -363,10 +370,12 @@ export class BatchCard {
   private quotaPopover: AssistantQuotaPopover | null = null
   private readonly quotaPopoverId = `batch-quota-pop-${++quotaPopoverSeq}`
   private modelPermissionFooter = el('div', '', 'batch-model-permission')
+  private readonly agentSlot = el('div', '', 'batch-slot')
   private readonly attachmentSlot = el('div', '', 'batch-slot')
   private readonly reasoningSlot = el('div', '', 'batch-slot')
   private readonly permissionSlot = el('div', '', 'batch-slot')
   private readonly slotObservers: MutationObserver[] = []
+  private agentView: AssistantAgentView | undefined
   private reasoningView: AssistantReasoningView | undefined
   private attachmentsView: AssistantAttachmentsView | undefined
   private permissionView: AssistantPermissionView | undefined
@@ -566,6 +575,7 @@ export class BatchCard {
     })
     this.refreshControls()
     document.body.append(this.root)
+    this.mountAgent()
     this.mountReasoning()
     this.refreshAttachments()
     this.refreshPermission()
@@ -1801,6 +1811,7 @@ export class BatchCard {
     this.composerHint.setAttribute('aria-hidden', 'true')
     this.composerHint.textContent = t('ui.ai.batch.steerHint')
 
+    this.setupSlot(this.agentSlot, 'agent')
     this.setupSlot(this.attachmentSlot, 'attachment')
     this.setupSlot(this.reasoningSlot, 'reasoning')
     this.setupSlot(this.permissionSlot, 'permission')
@@ -1809,7 +1820,7 @@ export class BatchCard {
     const toolsLeft = el('div', '', 'batch-tools-left')
     toolsLeft.append(this.attachmentSlot, this.quotaBtn)
     const toolsRight = el('div', '', 'batch-tools-right')
-    toolsRight.append(this.modelPicker, this.modelConfigBtn, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
+    toolsRight.append(this.agentSlot, this.modelPicker, this.modelConfigBtn, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
     const bottom = el('div', '', 'batch-composer-bottom')
     bottom.append(toolsLeft, toolsRight)
     this.queueBox.hidden = true
@@ -1943,7 +1954,7 @@ export class BatchCard {
     }
   }
 
-  private setupSlot(slot: HTMLDivElement, name: 'attachment' | 'reasoning' | 'permission') {
+  private setupSlot(slot: HTMLDivElement, name: 'attachment' | 'reasoning' | 'permission' | 'agent') {
     slot.dataset.assistantSlot = name
     if (typeof MutationObserver === 'undefined') return
     const hasContent = () => {
@@ -1967,6 +1978,44 @@ export class BatchCard {
       attributeFilter: ['hidden'],
     })
     this.slotObservers.push(observer)
+  }
+
+  private mountAgent() {
+    if (this.agentView) return
+    const slot = this.root.querySelector<HTMLElement>('[data-assistant-slot="agent"]')
+    if (!slot) return
+    const fallback: AssistantAgentViewState = {
+      visible: false,
+      options: [],
+      selected: '',
+      placeholder: t('ui.ai.agent.placeholder'),
+      invalid: false,
+      error: '',
+      mode: {
+        visible: false,
+        options: [],
+        selected: '',
+        defaultLabel: t('ui.ai.agent.mode.default'),
+        invalid: false,
+        error: '',
+      },
+    }
+    this.agentView = mountAssistantAgent(slot, {
+      state: () => this.controls?.agents() ?? fallback,
+      selectAgent: value => {
+        this.controls?.selectAgent(value)
+        this.refreshFromControls()
+      },
+      selectMode: value => {
+        this.controls?.selectAgentMode(value)
+        this.refreshFromControls()
+      },
+    })
+  }
+
+  private refreshAgent() {
+    this.mountAgent()
+    this.agentView?.refresh(this.state !== 'input' || !this.controls)
   }
 
   private mountReasoning() {
@@ -2877,6 +2926,7 @@ export class BatchCard {
     this.modelConfigBtn.disabled = settingsBlocked
     const editable = this.state === 'input'
     const composerEditable = editable || this.state === 'generating'
+    this.refreshAgent()
     this.refreshReasoning()
     this.refreshAttachments()
     this.refreshQuotes()

@@ -8,7 +8,7 @@ import {
   type AgentRunResult,
 } from '../src/core/ai/agents.ts'
 import type { AcpRegistryInstance } from '../src/core/ai/acp-registry.ts'
-import { parseAcpInitializeCapabilities } from '../src/core/ai/acp-registry.ts'
+import { acpInstanceFingerprint, parseAcpInitializeCapabilities } from '../src/core/ai/acp-registry.ts'
 import {
   ACP_NATIVE_PROVIDER,
   acpConfigId,
@@ -19,6 +19,20 @@ import {
 } from '../src/core/ai/acp-route.ts'
 import { normalizeAiPrefs } from '../src/core/ai/config.ts'
 import { assistantDefaultTarget, assistantModelChoices, assistantResolveTarget } from '../src/core/ai/assistant.ts'
+import {
+  assistantAgentOptions,
+  resolveAssistantAgentRoute,
+  selectAssistantAgent,
+  selectAssistantAgentMode,
+} from '../src/core/ai/assistant-agent.ts'
+import { createAssistantSessionRecord, normalizeAssistantSessions } from '../src/core/ai/assistant-sessions.ts'
+import {
+  assistantHandoffItemIds, buildAssistantHandoff, withAssistantInlineContext,
+} from '../src/core/ai/assistant-handoff.ts'
+import {
+  findNativeSessionBinding, upsertNativeSessionBinding, withNativeSessionDeliveredItems,
+  type AssistantNativeSessionBinding,
+} from '../src/core/ai/native-sessions.ts'
 import { syncAcpRegistry, resolveRegisteredAcpInstance } from '../electron/ai/agents.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
 
@@ -698,4 +712,611 @@ test('主进程 ACP 注册表：只回已启用的同步实例，禁用/未知�
   assert.equal(resolveRegisteredAcpInstance('bad id'), null)
   syncAcpRegistry([])
   assert.equal(resolveRegisteredAcpInstance('acp-a'), null)
+})
+
+test('ACP 原生模式：新建会话后、prompt 前按真实声明应用并确认响应', async () => {
+  const modesResult = {
+    currentModeId: 'ask',
+    availableModes: [
+      { id: 'ask', name: 'Ask' },
+      { id: 'plan', name: 'Plan' },
+    ],
+  }
+  const h = makeHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+      return
+    }
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id, result: { sessionId: 's', modes: modesResult, configOptions: [] } })
+      return
+    }
+    if (msg.method === 'session/set_mode') {
+      send({ jsonrpc: '2.0', id, result: { modes: { ...modesResult, currentModeId: 'plan' } } })
+      return
+    }
+    if (msg.method === 'session/prompt') {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'plan ok' } } },
+      })
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+    }
+  })
+  const res = await runAcpAgentChat({ instance: INST_A, model: 'default', mode: 'plan', user: 'hi' }, h.ops)
+  assert.deepEqual(res, { ok: true, text: 'plan ok' })
+  assert.deepEqual(h.requests.map((r) => r.method), [
+    'initialize', 'session/new', 'session/set_mode', 'session/prompt',
+  ])
+  assert.deepEqual(h.requests[2]!.params, { sessionId: 's', modeId: 'plan' })
+})
+
+test('ACP 原生模式：未声明/拒绝/响应不一致都明确失败且不发送 prompt', async () => {
+  // 未声明：只在 session/new 后失败
+  const hMissing = makeHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+    if (msg.method === 'session/new') {
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: { sessionId: 's', modes: { currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask' }] } },
+      })
+    }
+  })
+  assert.deepEqual(
+    await runAcpAgentChat({ instance: INST_A, model: 'default', mode: 'plan', user: 'hi' }, hMissing.ops),
+    { ok: false, reason: 'mode-unavailable' },
+  )
+  assert.deepEqual(hMissing.requests.map((r) => r.method), ['initialize', 'session/new'])
+
+  // 显式拒绝：错误响应不静默发送
+  const hReject = makeHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+    if (msg.method === 'session/new') {
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          sessionId: 's',
+          modes: { currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'plan', name: 'Plan' }] },
+        },
+      })
+      return
+    }
+    if (msg.method === 'session/set_mode') {
+      send({ jsonrpc: '2.0', id, error: { code: -32603, message: 'mode refused' } })
+    }
+  })
+  assert.deepEqual(
+    await runAcpAgentChat({ instance: INST_A, model: 'default', mode: 'plan', user: 'hi' }, hReject.ops),
+    { ok: false, reason: 'mode-rejected' },
+  )
+  assert.deepEqual(hReject.requests.map((r) => r.method), ['initialize', 'session/new', 'session/set_mode'])
+
+  // 响应回声与请求不一致：确认失败，不发 prompt
+  const hMismatch = makeHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+    if (msg.method === 'session/new') {
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          sessionId: 's',
+          modes: { currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'plan', name: 'Plan' }] },
+        },
+      })
+      return
+    }
+    if (msg.method === 'session/set_mode') {
+      send({ jsonrpc: '2.0', id, result: { modes: { currentModeId: 'ask' } } })
+    }
+  })
+  assert.deepEqual(
+    await runAcpAgentChat({ instance: INST_A, model: 'default', mode: 'plan', user: 'hi' }, hMismatch.ops),
+    { ok: false, reason: 'mode-rejected' },
+  )
+  assert.equal(hMismatch.requests.some((r) => r.method === 'session/prompt'), false)
+})
+
+test('ACP 原生模式：configOptions(category=mode) 走 set_config_option 并校验返回', async () => {
+  const modeOption = (currentValue: string) => ({
+    id: 'permission-mode',
+    category: 'mode',
+    type: 'select',
+    currentValue,
+    options: [
+      { value: 'ask', name: 'Ask' },
+      { value: 'auto', name: 'Auto' },
+    ],
+  })
+  const h = makeHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id, result: { sessionId: 's', configOptions: [modeOption('ask')] } })
+      return
+    }
+    if (msg.method === 'session/set_config_option') {
+      send({ jsonrpc: '2.0', id, result: { configOptions: [modeOption('auto')] } })
+      return
+    }
+    if (msg.method === 'session/prompt') {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'auto ok' } } },
+      })
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+    }
+  })
+  const res = await runAcpAgentChat({ instance: INST_A, model: 'default', mode: 'auto', user: 'hi' }, h.ops)
+  assert.deepEqual(res, { ok: true, text: 'auto ok' })
+  assert.deepEqual(h.requests.map((r) => r.method), [
+    'initialize', 'session/new', 'session/set_config_option', 'session/prompt',
+  ])
+  assert.deepEqual(h.requests[2]!.params, { sessionId: 's', configId: 'permission-mode', value: 'auto' })
+
+  const hNoConfirm = makeHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id, result: { sessionId: 's', configOptions: [modeOption('ask')] } })
+      return
+    }
+    if (msg.method === 'session/set_config_option') {
+      send({ jsonrpc: '2.0', id, result: {} })
+    }
+  })
+  assert.deepEqual(
+    await runAcpAgentChat({ instance: INST_A, model: 'default', mode: 'auto', user: 'hi' }, hNoConfirm.ops),
+    { ok: false, reason: 'mode-rejected' },
+  )
+  assert.equal(hNoConfirm.requests.some((r) => r.method === 'session/prompt'), false)
+})
+
+test('UI 选择→真实 ACP 请求 A→B→A：同命令两实例独立，模式随会话且另一对话不变', async () => {
+  const shared = { command: '/opt/shared-acp', args: ['acp'], enabled: true }
+  const a: AcpRegistryInstance = { id: 'acp-a', name: 'Instance A', ...shared }
+  const b: AcpRegistryInstance = { id: 'acp-b', name: 'Instance B', ...shared }
+  const capabilities = {
+    protocolVersion: 1,
+    agent: { name: 'Fake', version: '1' },
+    authMethods: [],
+    sessions: { load: false, resume: false, list: false },
+    tools: { acpToolCalls: true, mcpStdio: true, mcpHttp: false, mcpSse: false },
+    prompt: { image: false, audio: false, embeddedContext: false },
+    modes: {
+      available: [
+        { id: 'mode-a', name: 'Mode A', description: '' },
+        { id: 'mode-b', name: 'Mode B', description: '' },
+      ],
+      currentId: 'mode-a',
+      canSelect: true,
+    },
+    models: null,
+  }
+  const ai = normalizeAiPrefs({
+    configs: [],
+    authMode: 'ask',
+    acpSelectedId: 'acp-b',
+    acpInstances: [a, b],
+    acpCapabilities: {
+      'acp-a': { fingerprint: acpInstanceFingerprint(a), capabilities },
+      'acp-b': { fingerprint: acpInstanceFingerprint(b), capabilities },
+    },
+  })
+  const optionA = assistantAgentOptions(ai).find(o => o.key === 'acp:acp-a')!
+  const optionB = assistantAgentOptions(ai).find(o => o.key === 'acp:acp-b')!
+  assert.notEqual(optionA.configId, optionB.configId)
+  // UI 选择 A 与 B，显式会话选择分别记住各自的模式；全局默认是 B
+  const selA = selectAssistantAgent(ai, optionA.key)!
+  const selB = selectAssistantAgent(ai, optionB.key)!
+  const recA = {
+    ...createAssistantSessionRecord({ id: 'sa', materials: { kind: 'explicit' as const, scope: [] }, now: 1 }),
+    selectedAgent: selA.agent,
+    selectedModel: selA.model,
+    selectedAgentMode: selectAssistantAgentMode(ai, selA, 'mode-a')!.mode,
+  }
+  const recB = {
+    ...createAssistantSessionRecord({ id: 'sb', materials: { kind: 'explicit' as const, scope: [] }, now: 2 }),
+    selectedAgent: selB.agent,
+    selectedModel: selB.model,
+    selectedAgentMode: selectAssistantAgentMode(ai, selB, 'mode-b')!.mode,
+  }
+  const state = normalizeAssistantSessions({ activeId: 'sa', sessions: [recA, recB] })
+  assert.equal(state.sessions.find(s => s.id === 'sa')!.selectedAgent, 'acp:acp-a')
+  assert.equal(state.sessions.find(s => s.id === 'sb')!.selectedAgent, 'acp:acp-b')
+  assert.equal(state.sessions.find(s => s.id === 'sb')!.selectedAgentMode, 'mode-b')
+  const routeA = resolveAssistantAgentRoute(ai, {
+    agent: state.sessions.find(s => s.id === 'sa')!.selectedAgent,
+    mode: state.sessions.find(s => s.id === 'sa')!.selectedAgentMode,
+    model: state.sessions.find(s => s.id === 'sa')!.selectedModel,
+  })
+  const routeB = resolveAssistantAgentRoute(ai, {
+    agent: state.sessions.find(s => s.id === 'sb')!.selectedAgent,
+    mode: state.sessions.find(s => s.id === 'sb')!.selectedAgentMode,
+    model: state.sessions.find(s => s.id === 'sb')!.selectedModel,
+  })
+  assert.equal(routeA.kind, 'config')
+  assert.equal(routeB.kind, 'config')
+  assert.equal(routeA.config.acpInstanceId, 'acp-a', '显式会话选择优先于全局 acpSelectedId=acp-b')
+  assert.equal(routeA.intent.mode, 'mode-a')
+  assert.equal(routeB.intent.mode, 'mode-b')
+
+  const h = makeHarness(({ index, msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+    if (msg.method === 'session/new') {
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          sessionId: `s-${index}`,
+          modes: {
+            currentModeId: 'mode-a',
+            availableModes: capabilities.modes.available.map(m => ({ id: m.id, name: m.name })),
+          },
+          configOptions: [],
+        },
+      })
+      return
+    }
+    if (msg.method === 'session/set_mode') {
+      const modeId = (msg.params as { modeId?: string } | undefined)?.modeId ?? ''
+      send({ jsonrpc: '2.0', id, result: { modes: { currentModeId: modeId } } })
+      return
+    }
+    if (msg.method === 'session/prompt') {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: { sessionId: `s-${index}`, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `reply-${index}` } } },
+      })
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+    }
+  })
+  const ops: AgentHostOps = {
+    ...h.ops,
+    resolveAcpExecutable: (command) => command === shared.command ? 'C:/bin/shared.exe' : undefined,
+  }
+  syncAcpRegistry(ai.acpInstances)
+  const askByRoute = async (route: Extract<typeof routeA, { kind: 'config' }>) => {
+    const instance = resolveRegisteredAcpInstance(route.config.acpInstanceId)
+    assert.ok(instance)
+    return runAcpAgentChat({
+      instance,
+      model: route.model,
+      ...(route.intent.mode !== undefined ? { mode: route.intent.mode } : {}),
+      user: 'hi',
+    }, ops)
+  }
+  assert.deepEqual(await askByRoute(routeA), { ok: true, text: 'reply-0' })
+  assert.deepEqual(await askByRoute(routeB), { ok: true, text: 'reply-1' })
+  assert.deepEqual(await askByRoute(routeA), { ok: true, text: 'reply-2' })
+
+  assert.deepEqual(h.spawns.map(s => [s.file, ...s.args]), [
+    ['C:/bin/shared.exe', 'acp'],
+    ['C:/bin/shared.exe', 'acp'],
+    ['C:/bin/shared.exe', 'acp'],
+  ], '两个实例命令相同但仍是独立进程')
+  assert.deepEqual(
+    h.requests.filter(r => r.method === 'session/set_mode').map(r => (r.params as { modeId: string }).modeId),
+    ['mode-a', 'mode-b', 'mode-a'],
+  )
+  assert.equal(h.requests.filter(r => r.method === 'session/prompt').length, 3)
+  // 跑完 A/B/A 后两条会话的选择仍各自独立，另一对话没有被改写
+  const after = normalizeAssistantSessions({ sessions: [state.sessions[0]!, state.sessions[1]!] })
+  assert.equal(after.sessions.find(s => s.id === 'sa')!.selectedAgentMode, 'mode-a')
+  assert.equal(after.sessions.find(s => s.id === 'sb')!.selectedAgentMode, 'mode-b')
+})
+
+test('ACP 原生续接：session/resume 成功走增量 prompt 且模式仍在 prompt 前应用；失败不新建', async () => {
+  const modes = {
+    currentModeId: 'ask',
+    availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'plan', name: 'Plan' }],
+  }
+  const runtimeScript = (over?: { failResume?: boolean }) => {
+    let currentSessionId = ''
+    return ({ index, msg, send }: ScriptCtx) => {
+      const id = msg.id
+      if (msg.method === 'initialize') {
+        send({
+          jsonrpc: '2.0',
+          id,
+          result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } },
+        })
+        return
+      }
+      if (msg.method === 'session/new') {
+        currentSessionId = `new-${index}`
+        send({ jsonrpc: '2.0', id, result: { sessionId: currentSessionId, modes } })
+        return
+      }
+      if (msg.method === 'session/resume' || msg.method === 'session/load') {
+        if (over?.failResume === true) {
+          send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'session not found' } })
+          return
+        }
+        const sid = (msg.params as { sessionId?: string } | undefined)?.sessionId ?? ''
+        currentSessionId = sid
+        send({ jsonrpc: '2.0', id, result: { sessionId: sid, modes } })
+        return
+      }
+      if (msg.method === 'session/set_mode') {
+        const modeId = (msg.params as { modeId?: string } | undefined)?.modeId ?? ''
+        send({ jsonrpc: '2.0', id, result: { modes: { ...modes, currentModeId: modeId } } })
+        return
+      }
+      if (msg.method === 'session/prompt') {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: currentSessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'resumed ok' } },
+          },
+        })
+        send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+      }
+    }
+  }
+  const previous: AssistantNativeSessionBinding = {
+    provider: 'acp',
+    providerInstance: 'acp:acp-a',
+    libraryId: 'lib-1',
+    cwd: '/tmp/stable/acp-a',
+    nativeId: 'native-a',
+    updatedAt: 1,
+  }
+  const h = makeHarness(runtimeScript())
+  const ops: AgentHostOps = {
+    ...h.ops,
+    ensureSessionDir: (scope) => scope.includes('acp:acp-a') ? '/tmp/stable/acp-a' : undefined,
+  }
+  const res = await runAcpAgentChat({
+    instance: INST_A,
+    model: 'default',
+    mode: 'plan',
+    user: 'INCREMENT-ONLY',
+    nativeSession: {
+      libraryId: 'lib-1',
+      previous,
+      resumePrompt: { system: 'SYS', user: 'INCREMENT-ONLY' },
+    },
+  }, ops)
+  assert.equal(res.ok, true)
+  assert.equal(res.session?.status, 'resumed')
+  assert.equal(res.session?.nativeId, 'native-a')
+  assert.equal(res.session?.cwd, '/tmp/stable/acp-a')
+  assert.deepEqual(h.requests.map(r => r.method), [
+    'initialize', 'session/resume', 'session/set_mode', 'session/prompt',
+  ])
+  assert.deepEqual(h.requests[1]!.params, {
+    sessionId: 'native-a',
+    cwd: '/tmp/stable/acp-a',
+    mcpServers: [],
+  })
+  assert.deepEqual(h.requests[2]!.params, { sessionId: 'native-a', modeId: 'plan' })
+  assert.deepEqual(h.requests[3]!.params, {
+    sessionId: 'native-a',
+    prompt: [{ type: 'text', text: 'SYS\n\nINCREMENT-ONLY' }],
+  })
+  assert.equal(h.requests.some(r => r.method === 'session/new'), false)
+
+  const failedHarness = makeHarness(runtimeScript({ failResume: true }))
+  const failedOps: AgentHostOps = {
+    ...failedHarness.ops,
+    ensureSessionDir: () => '/tmp/stable/acp-a',
+  }
+  const failed = await runAcpAgentChat({
+    instance: INST_A,
+    model: 'default',
+    user: 'SHOULD-NOT-SEND',
+    nativeSession: { libraryId: 'lib-1', previous, resumePrompt: { user: 'INCREMENT' } },
+  }, failedOps)
+  assert.deepEqual(failed, {
+    ok: false,
+    reason: 'bad-response',
+    session: {
+      status: 'resume-failed',
+      provider: 'acp',
+      providerInstance: 'acp:acp-a',
+      libraryId: 'lib-1',
+      cwd: '/tmp/stable/acp-a',
+      detail: 'resume-load-failed',
+    },
+  })
+  assert.deepEqual(failedHarness.requests.map(r => r.method), [
+    'initialize', 'session/resume', 'session/load',
+  ])
+
+  const mismatchHarness = makeHarness(runtimeScript())
+  const mismatchOps: AgentHostOps = { ...mismatchHarness.ops, ensureSessionDir: () => '/tmp/stable/other' }
+  const mismatch = await runAcpAgentChat({
+    instance: INST_A,
+    model: 'default',
+    user: 'X',
+    nativeSession: { libraryId: 'lib-1', previous },
+  }, mismatchOps)
+  assert.equal(mismatch.ok, false)
+  assert.equal(!mismatch.ok && mismatch.reason, 'bad-args')
+  assert.equal(mismatch.session?.status, 'resume-failed')
+  assert.equal(mismatch.session?.detail, 'binding-mismatch')
+  assert.equal(mismatchHarness.spawns.length, 0)
+
+  const noDir = await runAcpAgentChat({
+    instance: INST_A,
+    model: 'default',
+    user: 'X',
+    nativeSession: { libraryId: 'lib-1' },
+  }, h.ops)
+  assert.equal(noDir.ok, false)
+  assert.equal(noDir.session?.status, 'unsupported')
+  assert.equal(noDir.session?.detail, 'workspace-unavailable')
+})
+
+test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上下文交接且不重发全历史', async () => {
+  const sharedInstances: AcpRegistryInstance[] = [
+    { id: 'acp-a', name: 'Same Command A', command: '/opt/shared', args: ['acp'], enabled: true },
+    { id: 'acp-b', name: 'Same Command B', command: '/opt/shared', args: ['acp'], enabled: true },
+  ]
+  const sessionIds = new Map<number, string>()
+  const h = makeHarness(({ index, msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') {
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } },
+      })
+      return
+    }
+    if (msg.method === 'session/new') {
+      const sid = `native-${index}`
+      sessionIds.set(index, sid)
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          sessionId: sid,
+          modes: { currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'plan', name: 'Plan' }] },
+        },
+      })
+      return
+    }
+    if (msg.method === 'session/resume') {
+      const sid = (msg.params as { sessionId?: string } | undefined)?.sessionId ?? ''
+      sessionIds.set(index, sid)
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          sessionId: sid,
+          modes: { currentModeId: 'ask', availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'plan', name: 'Plan' }] },
+        },
+      })
+      return
+    }
+    if (msg.method === 'session/set_mode') {
+      const modeId = (msg.params as { modeId?: string } | undefined)?.modeId ?? ''
+      send({
+        jsonrpc: '2.0',
+        id,
+        result: { modes: { currentModeId: modeId, availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'plan', name: 'Plan' }] } },
+      })
+      return
+    }
+    if (msg.method === 'session/prompt') {
+      const sid = sessionIds.get(index) ?? ''
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `reply-${index}` } } },
+      })
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+    }
+  })
+  const ops: AgentHostOps = {
+    ...h.ops,
+    resolveAcpExecutable: (command) => command === '/opt/shared' ? 'C:/bin/shared.exe' : undefined,
+    ensureSessionDir: (scope) => scope.includes('acp:acp-a')
+      ? '/tmp/stable/acp-a'
+      : scope.includes('acp:acp-b')
+        ? '/tmp/stable/acp-b'
+        : undefined,
+  }
+  const turns: Array<{ question: string; text: string; askedAt?: number; answeredAt?: number }> = []
+  let bindings: AssistantNativeSessionBinding[] = []
+  let clock = 100
+  const sendTurn = async (instance: AcpRegistryInstance, question: string) => {
+    const resolved = resolveAcpRoute(sharedInstances, instance.id)
+    assert.equal(resolved.ok, true)
+    if (!resolved.ok) throw new Error('route missing')
+    const route = resolved.route
+    const previous = findNativeSessionBinding(bindings, {
+      provider: route.provider,
+      providerInstance: route.providerInstance,
+      libraryId: 'lib-1',
+    })
+    const handoff = buildAssistantHandoff({ turns, binding: previous })
+    const prompt = withAssistantInlineContext({ user: question }, handoff.context)
+    const result = await runAcpAgentChat({
+      instance,
+      model: 'default',
+      mode: 'plan',
+      user: prompt.user,
+      nativeSession: {
+        libraryId: 'lib-1',
+        ...(previous ? { previous } : {}),
+        resumePrompt: prompt,
+      },
+    }, ops)
+    assert.equal(result.ok, true)
+    if (!result.ok) throw new Error(result.reason)
+    assert.equal(result.session?.status, previous ? 'resumed' : 'created')
+    if (previous) assert.equal(result.session?.nativeId, previous.nativeId)
+    turns.push({ question, text: `answer-${turns.length + 1}`, askedAt: clock++, answeredAt: clock++ })
+    const base: AssistantNativeSessionBinding = {
+      provider: route.provider,
+      providerInstance: route.providerInstance,
+      libraryId: 'lib-1',
+      cwd: result.session?.cwd ?? '',
+      nativeId: result.session?.nativeId ?? '',
+      updatedAt: Date.now(),
+    }
+    bindings = upsertNativeSessionBinding(bindings, withNativeSessionDeliveredItems(
+      base,
+      assistantHandoffItemIds(turns),
+      Date.now(),
+    ))
+    return { handoff, prompt, result }
+  }
+
+  const a1 = await sendTurn(sharedInstances[0]!, 'Q-ONE')
+  assert.equal(a1.handoff.strategy, 'none')
+  assert.equal(a1.handoff.context, '')
+  const b2 = await sendTurn(sharedInstances[1]!, 'Q-TWO')
+  assert.equal(b2.handoff.strategy, 'full_thread_summary')
+  assert.match(b2.prompt.user, /Q-ONE/)
+  assert.match(b2.prompt.user, /Q-TWO/)
+  const a3 = await sendTurn(sharedInstances[0]!, 'Q-THREE')
+  assert.equal(a3.handoff.strategy, 'delta_since_target_last_seen')
+  assert.match(a3.prompt.user, /Q-TWO/)
+  assert.match(a3.prompt.user, /Q-THREE/)
+  assert.doesNotMatch(a3.prompt.user, /Q-ONE/, '回到 A 时只交接遗漏的 B 轮次，不重发全历史')
+  assert.equal(a3.result.session?.status, 'resumed')
+  assert.equal(a3.result.session?.nativeId, 'native-0')
+  assert.equal(b2.result.session?.nativeId, 'native-1')
+  assert.equal(findNativeSessionBinding(bindings, {
+    provider: 'acp', providerInstance: 'acp:acp-a', libraryId: 'lib-1',
+  })?.nativeId, 'native-0')
+  assert.equal(findNativeSessionBinding(bindings, {
+    provider: 'acp', providerInstance: 'acp:acp-b', libraryId: 'lib-1',
+  })?.nativeId, 'native-1')
+  assert.equal(turns.length, 3, '本地历史完整保留')
+
+  const prompts = h.requests.filter(r => r.method === 'session/prompt').map(r => (r.params as { prompt: { text: string }[] }).prompt[0]!.text)
+  assert.equal(prompts.length, 3)
+  assert.match(prompts[1]!, /Context handoff \(full_thread_summary\)/)
+  assert.match(prompts[2]!, /Context handoff \(delta_since_target_last_seen\)/)
+  assert.doesNotMatch(prompts[2]!, /Q-ONE/)
+  assert.equal(h.requests.filter(r => r.method === 'session/new').length, 2)
+  assert.equal(h.requests.filter(r => r.method === 'session/resume').length, 1)
+  assert.equal(h.requests.filter(r => r.method === 'session/set_mode').length, 3)
+
+  // 另一对话不共享/不改写此会话的原生绑定
+  const base = createAssistantSessionRecord({ id: 's-other', materials: { kind: 'explicit', scope: [] }, now: 1 })
+  const state = normalizeAssistantSessions({
+    sessions: [
+      { ...base, id: 's-this', messages: turns.map(t => ({ question: t.question, text: t.text, sources: [] })), nativeSessions: bindings },
+      { ...base, id: 's-other' },
+    ],
+  })
+  assert.equal(state.sessions.find(s => s.id === 's-this')?.nativeSessions?.length, 2)
+  assert.equal(state.sessions.find(s => s.id === 's-other')?.nativeSessions, undefined)
 })

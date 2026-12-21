@@ -107,6 +107,8 @@ export const AI_RUN_OUTCOMES = [
   'no-config',
   'no-key',
   'reasoning-rejected',
+  'mode-unavailable',
+  'mode-rejected',
   'other',
 ] as const
 export type AiRunOutcome = (typeof AI_RUN_OUTCOMES)[number]

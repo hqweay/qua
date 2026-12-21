@@ -19,9 +19,9 @@ import {
   type AssistantQuote, type AssistantQuoteAddResult,
 } from '../../core/ai/assistant-quotes.ts'
 import {
-  ASSISTANT_READ_LIMITS, assistantChatInput, assistantInput, assistantIntent, assistantMaterialKey, assistantModelChoices,
-  assistantPreviousRound, assistantRefs, assistantResolveTarget, assistantSelectedValue, assistantSourceIssue,
-  assistantTargetKey, parseAssistant, parseAssistantChat, toggleFavoriteModel, withRecentModel,
+  ASSISTANT_READ_LIMITS, assistantChatInput, assistantInput, assistantIntent, assistantMaterialKey,
+  assistantModelValue, assistantRefs, assistantSourceIssue,
+  parseAssistant, parseAssistantChat, parseAssistantModelValue, toggleFavoriteModel, withRecentModel,
   type AssistantChatPrompt, type AssistantPrompt, type AssistantRound,
 } from '../../core/ai/assistant.ts'
 import { readBlockTree, renderReadText, type ReadNode, type ReadResult } from '../../core/read/index.ts'
@@ -50,13 +50,23 @@ import {
   type AssistantPendingRun, type AssistantSessionRecord, type AssistantSessionsState,
 } from '../../core/ai/assistant-sessions.ts'
 import {
-  canWriteNativeOutcome, findNativeSessionBinding, nativeResumeOwnership, nativeSessionOwnership, nativeSessionProviderInstance,
-  nativeSessionSupport, normalizeAgentNativeSessionOutcome, normalizeNativeSessionBindings,
-  upsertNativeSessionBinding,
+  canWriteNativeOutcome, findNativeSessionBinding, nativeResumeOwnership, nativeSessionOwnership,
+  nativeSessionProviderInstance, nativeSessionSupport, normalizeAgentNativeSessionOutcome,
+  normalizeNativeSessionBindings, upsertNativeSessionBinding, withNativeSessionDeliveredItems,
   type AgentNativeSessionRequest, type AssistantNativeSessionBinding,
 } from '../../core/ai/native-sessions.ts'
 import { resolveAcpRoute } from '../../core/ai/acp-route.ts'
-import { aiConfigLabel, isAgentBackedConfig, type AiConfig, type AiPrefs } from '../../core/ai/config.ts'
+import { aiConfigLabel, syncAcpConfigs, type AiConfig, type AiPrefs, type AiTarget } from '../../core/ai/config.ts'
+import {
+  assistantHandoffItemIds, buildAssistantHandoff, withAssistantInlineContext,
+  type AssistantHandoffPlan,
+} from '../../core/ai/assistant-handoff.ts'
+import {
+  assistantAcpAgentKey, assistantAgentInvalidMessageKey, assistantAgentModelChoices,
+  assistantAgentOptions, assistantAgentRouteIsToolAgent, assistantAgentRouteKey,
+  assistantCliAgentKey, resolveAssistantAgentRoute, selectAssistantAgent, selectAssistantAgentMode,
+  type AssistantAgentConfigRoute, type AssistantAgentIntent, type AssistantAgentRoute,
+} from '../../core/ai/assistant-agent.ts'
 import { makeUnavailableQuota, type QuotaSnapshot } from '../../core/ai/quota.ts'
 import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
 import {
@@ -92,6 +102,7 @@ import {
 import {
   BatchCard, type AssistantControls, type AssistantMaterialChip, type AssistantSessionsView, type AssistantTurn,
 } from '../../ui/overlay/ai-batch.ts'
+import type { AssistantAgentViewState } from '../../ui/overlay/assistant-agent.ts'
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
 import type { AssistantWorkSnapshot } from '../../ui/overlay/assistant-work.ts'
 import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
@@ -137,12 +148,13 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   saveSessions: (state: AssistantSessionsState) => void
   confirm: (options: AssistantConfirmOptions) => void
   ask: (
-    target: NonNullable<ReturnType<typeof assistantResolveTarget>>,
+    target: AiTarget,
     system: string, user: string, runId: string, reasoning?: string, json?: boolean,
     mcpScope?: 'none' | 'read' | 'write',
     images?: readonly { mime: string; dataUrl: string }[],
     stream?: boolean,
     proposal?: boolean,
+    intent?: AssistantAgentIntent,
     nativeSession?: AgentNativeSessionRequest,
   ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null>
   /** 需同意档提案簿（装配层注入）；缺省时写工具按自动档直写 */
@@ -265,6 +277,8 @@ interface SessionRuntime {
     materials: Materials
     attachments: AssistantAttachment[]
     selectedModel: string
+    selectedAgent: string
+    selectedAgentMode: string
     permission: AssistantPermissionMode
     reasoningTarget: string
     reasoningSelected: string
@@ -285,6 +299,10 @@ interface SessionRuntime {
   history: () => readonly AssistantTurn[]
   selectedModel: () => string | undefined
   selectModel: (value: string) => void
+  selectedAgent: () => string
+  selectAgent: (value: string) => boolean
+  selectedAgentMode: () => string
+  selectAgentMode: (value: string) => boolean
   addMaterial: (detail: unknown) => boolean
   removeMaterial: (id: string) => boolean
   pruneInvalidMaterials: () => boolean
@@ -579,6 +597,67 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
   }
 
+  function selectedModelValueFor(runtime: SessionRuntime): string {
+    const route = resolveAssistantAgentRoute(d.ai(), {
+      agent: runtime.selectedAgent(),
+      mode: runtime.selectedAgentMode(),
+      model: runtime.selectedModel(),
+    })
+    if (route.kind === 'config') return assistantModelValue(route.config.id, route.model)
+    return runtime.selectedModel() ?? ''
+  }
+
+  function agentViewStateFor(runtime: Pick<SessionRuntime, 'selectedAgent' | 'selectedAgentMode' | 'selectedModel'>): AssistantAgentViewState {
+    const ai = d.ai()
+    const options = assistantAgentOptions(ai)
+    const storedAgent = runtime.selectedAgent()
+    const storedMode = runtime.selectedAgentMode()
+    const route = resolveAssistantAgentRoute(ai, {
+      agent: storedAgent,
+      mode: storedMode,
+      model: runtime.selectedModel(),
+    })
+    const invalidAgent = route.kind === 'invalid' && route.field === 'agent'
+    const invalidMode = route.kind === 'invalid' && route.field === 'mode'
+    const invalidError = route.kind === 'invalid'
+      ? t(assistantAgentInvalidMessageKey(route), { name: route.providerName || route.providerKey })
+      : ''
+    let selected = storedAgent
+    if (selected === '' && route.kind === 'config') {
+      if (route.agent !== undefined) selected = assistantCliAgentKey(route.agent)
+      else if (route.acpInstanceId !== undefined) selected = assistantAcpAgentKey(route.acpInstanceId)
+    }
+    const option = options.find(item => item.key === selected) ?? (route.kind === 'config' ? route.option : undefined)
+    const modes = option?.modes ?? []
+    const modeVisible = !invalidAgent && (modes.length > 0 || storedMode !== '')
+    let defaultLabel = t('ui.ai.agent.mode.default')
+    if (option && option.currentMode !== '') {
+      const currentName = modes.find(mode => mode.id === option.currentMode)?.name ?? option.currentMode
+      defaultLabel = t('ui.ai.agent.mode.follow', { mode: currentName })
+    }
+    const modeSelected = storedMode !== '' && modes.some(mode => mode.id === storedMode) ? storedMode : ''
+    return {
+      visible: options.length > 0 || storedAgent !== '',
+      options: options.map(item => ({
+        value: item.key,
+        label: item.name,
+        group: item.kind === 'builtin' ? 'builtin' as const : 'acp' as const,
+      })),
+      selected,
+      placeholder: t('ui.ai.agent.placeholder'),
+      invalid: invalidAgent,
+      error: invalidAgent ? invalidError : '',
+      mode: {
+        visible: modeVisible,
+        options: modes.map(mode => ({ value: mode.id, label: mode.name })),
+        selected: modeSelected,
+        defaultLabel,
+        invalid: invalidMode,
+        error: invalidMode ? invalidError : '',
+      },
+    }
+  }
+
   function sideControls(runtime: SessionRuntime): AssistantControls {
     const rememberModel = (value: string) => {
       const next = withRecentModel(d.ai(), value)
@@ -603,8 +682,17 @@ export function batchEntry(d: Deps): AssistantEntry {
       draft: () => runtime.draft(),
       draftChanged: value => runtime.draftChanged(value),
       history: () => runtime.history(),
-      models: () => assistantModelChoices(d.ai()),
-      selected: () => assistantSelectedValue(d.ai(), runtime.selectedModel()),
+      models: () => assistantAgentModelChoices(d.ai()),
+      selected: () => selectedModelValueFor(runtime),
+      agents: () => agentViewStateFor(runtime),
+      selectAgent: value => {
+        runtime.selectAgent(value)
+        for (const card of allCards()) card.refreshFromControls()
+      },
+      selectAgentMode: value => {
+        runtime.selectAgentMode(value)
+        for (const card of allCards()) card.refreshFromControls()
+      },
       readQuota: readQuotaById,
       quotaTargets,
       select: value => {
@@ -664,6 +752,8 @@ export function batchEntry(d: Deps): AssistantEntry {
       ...base,
       quotes: first.quotes,
       selectedModel: mainRuntime?.selectedModel() ?? '',
+      ...(mainRuntime && mainRuntime.selectedAgent() !== '' ? { selectedAgent: mainRuntime.selectedAgent() } : {}),
+      ...(mainRuntime && mainRuntime.selectedAgentMode() !== '' ? { selectedAgentMode: mainRuntime.selectedAgentMode() } : {}),
       permission: mainRuntime?.permission().mode ?? defaultAssistantPermission().mode,
     }
     let current: SideChatState | null = null
@@ -742,6 +832,8 @@ export function batchEntry(d: Deps): AssistantEntry {
       messages: stable.messages,
       attachments: stable.attachments,
       selectedModel: stable.selectedModel,
+      ...(stable.selectedAgent !== '' ? { selectedAgent: stable.selectedAgent } : {}),
+      ...(stable.selectedAgentMode !== '' ? { selectedAgentMode: stable.selectedAgentMode } : {}),
       permission: stable.permission,
       reasoningTarget: stable.reasoningTarget,
       reasoningSelected: stable.reasoningSelected,
@@ -828,6 +920,8 @@ export function batchEntry(d: Deps): AssistantEntry {
       materials: stable.materials,
       attachments: stable.attachments,
       selectedModel: stable.selectedModel,
+      ...(stable.selectedAgent !== '' ? { selectedAgent: stable.selectedAgent } : {}),
+      ...(stable.selectedAgentMode !== '' ? { selectedAgentMode: stable.selectedAgentMode } : {}),
       permission: stable.permission,
       reasoningTarget: stable.reasoningTarget,
       reasoningSelected: stable.reasoningSelected,
@@ -838,6 +932,8 @@ export function batchEntry(d: Deps): AssistantEntry {
     if (!stable.quotes.length && 'quotes' in nextRecord) delete nextRecord.quotes
     if (!stable.nativeSessions.length && 'nativeSessions' in nextRecord) delete nextRecord.nativeSessions
     if (!stable.pendingRun && 'pendingRun' in nextRecord) delete nextRecord.pendingRun
+    if (stable.selectedAgent === '' && 'selectedAgent' in nextRecord) delete nextRecord.selectedAgent
+    if (stable.selectedAgentMode === '' && 'selectedAgentMode' in nextRecord) delete nextRecord.selectedAgentMode
     const sessions = sortAssistantSessions(state.sessions.map(session => session.id === runtime.id ? nextRecord : session))
     state = { ...state, sessions }
     d.saveSessions(state)
@@ -1186,6 +1282,8 @@ export function batchEntry(d: Deps): AssistantEntry {
     )
     let cancelGenerating: (() => void) | undefined
     let selectedModel: string | undefined = record.selectedModel || undefined
+    let selectedAgent = record.selectedAgent ?? ''
+    let selectedAgentMode = record.selectedAgentMode ?? ''
     let selectedReasoning: ReasoningSessionState = {
       target: record.reasoningTarget,
       selected: record.reasoningSelected,
@@ -1347,7 +1445,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         compose()
         return 'confirm'
       }
-      const toolAgent = targetNow() ? isAgentBackedConfig(targetNow()!.config) : false
+      const toolAgent = assistantAgentRouteIsToolAgent(routeNow())
       if (intent === 'batch' && !toolAgent) {
         void preview(text, { kind: 'send', previous: options.previous }, options)
         return (phase as Phase).kind === 'generating' ? 'started' : 'rejected'
@@ -1417,8 +1515,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         d.warn(t('ui.ai.batch.changed'))
         return false
       }
-      const target = targetNow()
-      if (!target || displayedTarget !== JSON.stringify(target)) {
+      const route = routeNow()
+      if (route.kind === 'invalid' || displayedTarget !== assistantAgentRouteKey(route)) {
         d.warn(t('ui.ai.batch.changed'))
         return false
       }
@@ -1569,13 +1667,14 @@ export function batchEntry(d: Deps): AssistantEntry {
     function beginLive(runId: string, jsonMode: boolean, run: Phase): LiveWork {
       stopLive()
       if (run.kind === 'generating' && pendingRun?.runId !== run.run.runId) {
-        const target = targetNow()
+        const route = routeNow()
+        const routeKey = route.kind === 'config' ? assistantAgentRouteKey(route) : ''
         pendingRun = {
           runId: run.run.runId,
           question: run.run.question,
           askedAt: Date.now(),
           accepted: false,
-          ...(target ? { targetKey: JSON.stringify(target) } : {}),
+          ...(routeKey !== '' ? { targetKey: routeKey } : {}),
         }
         persist()
       }
@@ -1694,19 +1793,64 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
 
     const aiNow = () => d.ai()
-    const targetNow = () => assistantResolveTarget(aiNow(), selectedModel)
+    const routeNow = (): AssistantAgentRoute => resolveAssistantAgentRoute(aiNow(), {
+      agent: selectedAgent,
+      mode: selectedAgentMode,
+      model: selectedModel ?? '',
+    })
+    const routeFailure = (route: AssistantAgentRoute): string => route.kind === 'invalid'
+      ? t(assistantAgentInvalidMessageKey(route), { name: route.providerName || route.providerKey })
+      : ''
+    const askRoute = (
+      route: AssistantAgentConfigRoute,
+      system: string, user: string, runId: string, reasoning?: string, json?: boolean,
+      mcpScope?: 'none' | 'read' | 'write',
+      images?: readonly { mime: string; dataUrl: string }[],
+      stream?: boolean,
+      proposal?: boolean,
+      nativeSession?: AgentNativeSessionRequest,
+    ): Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null> =>
+      d.ask(
+        { config: route.config, model: route.model }, system, user, runId, reasoning, json,
+        mcpScope, images, stream, proposal, route.intent, nativeSession,
+      )
+    const reasoningNow = (): AssistantReasoningState | null => {
+      const route = routeNow()
+      if (route.kind !== 'config') {
+        selectedReasoning = reasoningSession(selectedReasoning, '', null)
+        return null
+      }
+      const capability = reasoningCapability(
+        route.config.baseUrl,
+        route.model,
+        route.config.agent,
+        route.config.modelVariants?.[route.model],
+      )
+      selectedReasoning = reasoningSession(selectedReasoning, assistantAgentRouteKey(route), capability)
+      return { capability, selected: selectedReasoning.selected }
+    }
+    const selectReasoning = (value: string) => {
+      const current = reasoningNow()
+      if (current) selectedReasoning = selectReasoningOption(selectedReasoning, value, current.capability)
+      persist()
+      refreshAllViews()
+    }
+
+    const valid = () => !closed && d.writable() && generation === d.blocks.swapCount
+
     type NativeRoute = { provider: string; providerInstance: string }
-    function nativeRouteOfTarget(target: NonNullable<ReturnType<typeof targetNow>>): NativeRoute | null {
-      if (target.config.acpInstanceId !== undefined) {
-        const resolved = resolveAcpRoute(aiNow().acpInstances, target.config.acpInstanceId)
+    function nativeRouteOfRoute(route: AssistantAgentRoute): NativeRoute | null {
+      if (route.kind !== 'config') return null
+      if (route.config.acpInstanceId !== undefined) {
+        const resolved = resolveAcpRoute(aiNow().acpInstances, route.config.acpInstanceId)
         if (!resolved.ok) return null
         return { provider: resolved.route.provider, providerInstance: resolved.route.providerInstance }
       }
-      const agent = target.config.agent
+      const agent = route.config.agent
       if (!agent) return null
       const support = nativeSessionSupport(agent, Boolean(d.onStream))
       if (!support.supportsNew || !support.supportsResume) return null
-      const instance = nativeSessionProviderInstance(agent, target.config.id)
+      const instance = nativeSessionProviderInstance(agent, route.config.id)
       if (!instance) return null
       return { provider: support.provider, providerInstance: instance }
     }
@@ -1719,39 +1863,45 @@ export function batchEntry(d: Deps): AssistantEntry {
       providerInstance: string
       libraryId: string
       previous: AssistantNativeSessionBinding | null
+      handoff: AssistantHandoffPlan
     }
     type NativeAskDecision =
       | { kind: 'none' }
       | { kind: 'ok'; plan: NativeAskPlan }
       | { kind: 'blocked'; message: 'ui.ai.native.ownerConflict' | 'ui.ai.native.ownerAmbiguous' }
     function nativeAskPlan(
-      target: NonNullable<ReturnType<typeof targetNow>>,
-      resumePrompt: { system?: string; user: string } | undefined,
+      route: AssistantAgentRoute,
       runId: string,
+      turnsSnapshot: readonly AssistantTurn[],
     ): NativeAskDecision {
       if (!d.libraryId || runId === '') return { kind: 'none' }
-      const route = nativeRouteOfTarget(target)
-      if (!route) return { kind: 'none' }
+      const nativeRoute = nativeRouteOfRoute(route)
+      const routeKey = assistantAgentRouteKey(route)
+      if (!nativeRoute || routeKey === '') return { kind: 'none' }
       const previous = findNativeSessionBinding(nativeSessions, {
-        provider: route.provider,
-        providerInstance: route.providerInstance,
+        provider: nativeRoute.provider,
+        providerInstance: nativeRoute.providerInstance,
         libraryId: d.libraryId,
       })
       if (previous) {
         // 发出 resume 前先核对归属：重复/他对话占用直接阻断，不靠 updatedAt 转交旧绑定。
         const ownership = nativeResumeOwnership(state.sessions, {
           selfSessionId: id,
-          provider: route.provider,
-          providerInstance: route.providerInstance,
+          provider: nativeRoute.provider,
+          providerInstance: nativeRoute.providerInstance,
           nativeId: previous.nativeId,
         })
         if (ownership === 'ambiguous') return { kind: 'blocked', message: 'ui.ai.native.ownerAmbiguous' }
         if (ownership === 'conflict') return { kind: 'blocked', message: 'ui.ai.native.ownerConflict' }
       }
+      const handoff = buildAssistantHandoff({
+        turns: turnsSnapshot,
+        binding: previous,
+        libraryId: d.libraryId,
+      })
       const request: AgentNativeSessionRequest = {
         libraryId: d.libraryId,
         ...(previous ? { previous } : {}),
-        ...(resumePrompt ? { resumePrompt } : {}),
       }
       return {
         kind: 'ok',
@@ -1759,20 +1909,36 @@ export function batchEntry(d: Deps): AssistantEntry {
           request,
           sessionId: id,
           runId,
-          targetKey: JSON.stringify(target),
-          provider: route.provider,
-          providerInstance: route.providerInstance,
+          targetKey: routeKey,
+          provider: nativeRoute.provider,
+          providerInstance: nativeRoute.providerInstance,
           libraryId: d.libraryId,
           previous,
+          handoff,
         },
       }
     }
-    function acceptNativeOutcome(raw: unknown, plan: NativeAskPlan): boolean {
+    function withNativePrompt<T extends { system?: string; user: string }>(plan: NativeAskPlan | null, prompt: T): T {
+      if (!plan) return prompt
+      const next = withAssistantInlineContext(prompt, plan.handoff.context)
+      const resumePrompt = {
+        user: next.user,
+        ...(typeof next.system === 'string' && next.system !== '' ? { system: next.system } : {}),
+      }
+      plan.request = { ...plan.request, resumePrompt }
+      return next
+    }
+    function acceptNativeOutcome(
+      raw: unknown,
+      plan: NativeAskPlan,
+      deliveredItemIds?: readonly string[],
+    ): boolean {
       const outcome = normalizeAgentNativeSessionOutcome(raw)
       if (!outcome) return false
       // 异步完成只结算发送时的原对话/实例/轮次（对应 T3 writeIfProviderThreadOwner）：
-      const currentTarget = targetNow()
-      const currentRoute = currentTarget ? nativeRouteOfTarget(currentTarget) : null
+      const currentRoute = routeNow()
+      const currentRouteKey = currentRoute.kind === 'config' ? assistantAgentRouteKey(currentRoute) : null
+      const currentNative = nativeRouteOfRoute(currentRoute)
       const ownership = outcome.nativeId
         ? nativeSessionOwnership(state.sessions, {
             provider: outcome.provider,
@@ -1793,9 +1959,9 @@ export function batchEntry(d: Deps): AssistantEntry {
         sessionExists: state.sessions.some(session => session.id === plan.sessionId),
         closed,
         currentRunId: phase.kind === 'generating' ? phase.run.runId : null,
-        currentTargetKey: currentTarget ? JSON.stringify(currentTarget) : null,
-        currentProvider: currentRoute?.provider ?? null,
-        currentProviderInstance: currentRoute?.providerInstance ?? null,
+        currentTargetKey: currentRouteKey,
+        currentProvider: currentNative?.provider ?? null,
+        currentProviderInstance: currentNative?.providerInstance ?? null,
         ownerSessionIds,
       })) return false
       if (outcome.provider !== plan.provider) return false
@@ -1809,39 +1975,22 @@ export function batchEntry(d: Deps): AssistantEntry {
         return false
       }
       if (!outcome.nativeId || !outcome.cwd) return false
-      nativeSessions = upsertNativeSessionBinding(nativeSessions, {
+      const base: AssistantNativeSessionBinding = {
         provider: outcome.provider,
         providerInstance: outcome.providerInstance,
         libraryId: outcome.libraryId,
         cwd: outcome.cwd,
         nativeId: outcome.nativeId,
         updatedAt: Date.now(),
-      })
+        ...(plan.previous?.deliveredItemIds?.length
+          ? { deliveredItemIds: [...plan.previous.deliveredItemIds] }
+          : {}),
+      }
+      const keys = deliveredItemIds ?? plan.handoff.coveredItemIds
+      const next = keys.length > 0 ? withNativeSessionDeliveredItems(base, keys, Date.now()) : base
+      nativeSessions = upsertNativeSessionBinding(nativeSessions, next)
       return true
     }
-    const reasoningNow = (): AssistantReasoningState | null => {
-      const target = targetNow()
-      if (!target) {
-        selectedReasoning = reasoningSession(selectedReasoning, '', null)
-        return null
-      }
-      const capability = reasoningCapability(
-        target.config.baseUrl,
-        target.model,
-        target.config.agent,
-        target.config.modelVariants?.[target.model],
-      )
-      selectedReasoning = reasoningSession(selectedReasoning, assistantTargetKey(target), capability)
-      return { capability, selected: selectedReasoning.selected }
-    }
-    const selectReasoning = (value: string) => {
-      const current = reasoningNow()
-      if (current) selectedReasoning = selectReasoningOption(selectedReasoning, value, current.capability)
-      persist()
-      refreshAllViews()
-    }
-
-    const valid = () => !closed && d.writable() && generation === d.blocks.swapCount
 
     function quoteSnapshot(): AssistantQuote[] {
       return quotes.map(quote => ({ ...quote }))
@@ -1939,12 +2088,17 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     // Send-target readiness signal for the composer; the recipient hint line itself is gone.
     const recipient = () => {
-      const target = targetNow()
-      if (!target) {
+      const route = routeNow()
+      if (route.kind === 'invalid') {
         displayedTarget = ''
         return ''
       }
-      displayedTarget = JSON.stringify(target)
+      const key = assistantAgentRouteKey(route)
+      if (key === '') {
+        displayedTarget = ''
+        return ''
+      }
+      displayedTarget = key
       return '1'
     }
 
@@ -2015,7 +2169,11 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
     const currentPageId = () => materials.kind === 'page' ? materials.pageId : undefined
 
-    const attachmentRecipient = (target: NonNullable<ReturnType<typeof targetNow>>) => {
+    const attachmentRecipient = (route: AssistantAgentConfigRoute) => {
+      if (route.config.acpInstanceId !== undefined) {
+        return { model: route.model, host: route.providerName }
+      }
+      const target = { config: route.config, model: route.model }
       let hostName: string
       try {
         hostName = new URL(target.config.baseUrl).origin
@@ -2030,11 +2188,11 @@ export function batchEntry(d: Deps): AssistantEntry {
       sources: materials.scope.map(({ id: sourceId }) => [sourceId, realText(sourceId) ?? '']),
     })
     const makeAttachmentSnapshot = (question: string): AssistantAttachmentSendSnapshot | null => {
-      const target = targetNow()
-      if (!target) return null
+      const route = routeNow()
+      if (route.kind === 'invalid') return null
       return buildAttachmentSendSnapshot({
-        targetKey: assistantTargetKey(target),
-        recipient: attachmentRecipient(target),
+        targetKey: assistantAgentRouteKey(route),
+        recipient: attachmentRecipient(route),
         question,
         noteKey: noteKeyNow(),
         noteCount: materials.scope.length,
@@ -2354,13 +2512,22 @@ export function batchEntry(d: Deps): AssistantEntry {
       }
       const { previous } = action
       if (closed) return
-      const target = targetNow()
-      if (!target || !valid()) return compose(t('ui.ai.batch.changed'))
-      const model = JSON.stringify(target)
-      if (displayedTarget !== model) return compose(t('ui.ai.batch.changed'))
+      const route = routeNow()
+      if (route.kind === 'invalid') return compose(routeFailure(route))
+      if (!valid()) return compose(t('ui.ai.batch.changed'))
+      const model = assistantAgentRouteKey(route)
+      if (model === '' || displayedTarget !== model) return compose(t('ui.ai.batch.changed'))
       const authorized = () => valid() && state.sessions.some(session => session.id === id)
         && assistantPermissionGrantValid(permission, grant)
-        && JSON.stringify(targetNow()) === model
+        && assistantAgentRouteKey(routeNow()) === model
+      const runId = uuidv7Hex()
+      const frozenTurns = cloneTurns(turns)
+      const nativeDecision = nativeAskPlan(route, runId, frozenTurns)
+      if (nativeDecision.kind === 'blocked') {
+        compose(t(nativeDecision.message))
+        return
+      }
+      const nativePlan = nativeDecision.kind === 'ok' ? nativeDecision.plan : null
       const frozenReasoning = action.kind === 'send' ? reasoningNow()?.selected ?? '' : ''
       const steers = options.steers?.length ? cloneAssistantSteers(options.steers) : undefined
       const quoteOwner: GeneratingRunMeta['quoteOwner'] = action.kind === 'send'
@@ -2375,7 +2542,6 @@ export function batchEntry(d: Deps): AssistantEntry {
           sentQuotes = takeQuotesForSend()
         }
       }
-      const runId = uuidv7Hex()
       const meta: GeneratingRunMeta = {
         runId, kind: 'batch', question,
         quotes: cloneAssistantQuotes(action.kind === 'send' ? sentQuotes : options.quotes ?? []),
@@ -2433,18 +2599,13 @@ export function batchEntry(d: Deps): AssistantEntry {
           const steeredInput = steers?.length
             ? withAssistantSteerPrompt(input, steers, 'batch', 65536)
             : input
-          const nativeDecision = nativeAskPlan(target, undefined, runId)
-          if (nativeDecision.kind === 'blocked') {
-            cancelGenerating = undefined
-            stopStream()
-            return failRun(t(nativeDecision.message), meta)
-          }
-          const nativePlan = nativeDecision.kind === 'ok' ? nativeDecision.plan : null
+          const steeredPrompt = withNativePrompt(nativePlan, steeredInput.prompt)
           let reply: { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null
           try {
-            reply = await d.ask(
-              target, steeredInput.prompt.system, steeredInput.prompt.user, runId,
-              frozenReasoning || undefined, true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request,
+            reply = await askRoute(
+              route, steeredPrompt.system, steeredPrompt.user, runId,
+              frozenReasoning || undefined, true, 'none', undefined, Boolean(d.onStream),
+              undefined, nativePlan?.request,
             )
           } catch (error) {
             stopStream()
@@ -2462,7 +2623,9 @@ export function batchEntry(d: Deps): AssistantEntry {
           }
           const hadPending = clearPendingRun(meta.runId)
           if (nativePlan) {
-            if (!acceptNativeOutcome(reply.session, nativePlan)) return failRun(d.failure('bad-response'), meta)
+            if (!acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(frozenTurns, d.libraryId))) {
+              return failRun(d.failure('bad-response'), meta)
+            }
             persist()
           } else if (hadPending) {
             persist()
@@ -2542,20 +2705,34 @@ export function batchEntry(d: Deps): AssistantEntry {
     const askQuestion = (question: string, options: SendAttemptOptions = {}): 'started' | 'rejected' => {
       const askedAt = Date.now()
       if (phase.kind !== 'input') return 'rejected'
-      const target = targetNow()
-      if (!target || !valid()) {
+      const route = routeNow()
+      if (route.kind === 'invalid') {
+        compose(routeFailure(route))
+        return 'rejected'
+      }
+      if (!valid()) {
         compose(t('ui.ai.batch.changed'))
         return 'rejected'
       }
-      const model = JSON.stringify(target)
-      if (displayedTarget !== model) {
+      const model = assistantAgentRouteKey(route)
+      if (model === '' || displayedTarget !== model) {
         compose(t('ui.ai.batch.changed'))
         return 'rejected'
       }
       const revision = assistantPermissionRevision(permission)
       const authorized = () => valid() && state.sessions.some(session => session.id === id)
         && assistantPermissionRevisionCurrent(permission, revision)
-        && JSON.stringify(targetNow()) === model
+        && assistantAgentRouteKey(routeNow()) === model
+      const toolRoute = assistantAgentRouteIsToolAgent(route)
+      const frozenTurns = cloneTurns(turns)
+      const runId = uuidv7Hex()
+      const nativeDecision = nativeAskPlan(route, runId, frozenTurns)
+      if (nativeDecision.kind === 'blocked') {
+        compose(t(nativeDecision.message))
+        return 'rejected'
+      }
+      const nativePlan = nativeDecision.kind === 'ok' ? nativeDecision.plan : null
+      const frozenReasoning = reasoningNow()?.selected ?? ''
       const steers = options.steers?.length ? cloneAssistantSteers(options.steers) : undefined
       const quoteOwner: GeneratingRunMeta['quoteOwner'] = options.quoteOwner
         ?? (steers?.length ? 'turn' : options.quotes !== undefined ? 'queue' : 'composer')
@@ -2594,7 +2771,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           compose(t('ui.ai.permission.readOnlyBlocked'))
           return 'rejected'
         }
-        if (!isAgentBackedConfig(target.config)) {
+        if (!toolRoute) {
           if (intent === 'batch') {
             void preview(question, { kind: 'send', previous: undefined }, options)
             return 'started'
@@ -2612,6 +2789,10 @@ export function batchEntry(d: Deps): AssistantEntry {
         readCache.clear()
       }
       if (closed || phase.kind !== 'input') return
+      if (!authorized()) {
+        compose(t('ui.ai.batch.changed'))
+        return
+      }
       const pageId = currentPageId()
       const references = materialRefs()
       const sentMentions: AssistantSessionMention[] = references.map(ref => ({ id: ref.id, kind: ref.kind, name: ref.name }))
@@ -2659,10 +2840,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         images: readonly { mime: string; dataUrl: string }[],
         mcpScope: 'read' | 'write',
         proposal = false,
-        resumePrompt?: { system?: string; user: string },
       ) => {
-        const frozenReasoning = reasoningNow()?.selected ?? ''
-        const runId = uuidv7Hex()
         const meta: GeneratingRunMeta = {
           runId, kind: 'chat', question,
           quotes: cloneAssistantQuotes(sentQuotes), steers: steers ?? [], quoteOwner,
@@ -2734,7 +2912,7 @@ export function batchEntry(d: Deps): AssistantEntry {
                 ...(sentMentions.length ? { mentions: sentMentions } : {}),
                 ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
                 ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
-                ...(work.subagents?.length ? { libraryId: d.libraryId } : {}),
+                ...(d.libraryId ? { libraryId: d.libraryId } : {}),
                 ...work,
               })
               if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
@@ -2760,15 +2938,9 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
         })
         try {
-          const nativeDecision = nativeAskPlan(target, resumePrompt, runId)
-          if (nativeDecision.kind === 'blocked') {
-            cancelGenerating = undefined
-            stopStream()
-            return failRun(t(nativeDecision.message), meta)
-          }
-          const nativePlan = nativeDecision.kind === 'ok' ? nativeDecision.plan : null
-          const reply = await d.ask(
-            target, chat.prompt.system, chat.prompt.user, runId, frozenReasoning || undefined,
+          const chatPrompt = withNativePrompt(nativePlan, chat.prompt)
+          const reply = await askRoute(
+            route, chatPrompt.system, chatPrompt.user, runId, frozenReasoning || undefined,
             false, mcpScope, images, Boolean(d.onStream), proposal, nativePlan?.request,
           )
           if (phase !== run) return
@@ -2782,14 +2954,11 @@ export function batchEntry(d: Deps): AssistantEntry {
           }
           const answer = parseAssistantChat(reply.text)
           clearPendingRun(runId)
-          if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan)) {
-            return failRun(d.failure('bad-response'), meta)
-          }
-          const work = finishLive(owner, reply.usage, outputSpeedSource(target.config.agent), completedAt)
+          const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt)
           round = {
             question,
             answer,
-            target: assistantTargetKey(target),
+            target: assistantAgentRouteKey(route),
             material: assistantMaterialKey([]),
           }
           turns.push({
@@ -2799,10 +2968,13 @@ export function batchEntry(d: Deps): AssistantEntry {
             ...(sentMentions.length ? { mentions: sentMentions } : {}),
             ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
             ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
-            ...(work.subagents?.length ? { libraryId: d.libraryId } : {}),
+            ...(d.libraryId ? { libraryId: d.libraryId } : {}),
             ...work,
           })
           if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
+          if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))) {
+            return failRun(d.failure('bad-response'), meta)
+          }
           inflightQuotes = []
           persist()
           if (proposal) {
@@ -2828,7 +3000,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (intent !== 'qa') {
         if (attachments.length > 0) return compose(t('ui.ai.attachments.readOnly'))
         if (!assistantPermissionAllows(permission, 'batch')) return compose(t('ui.ai.permission.readOnlyBlocked'))
-        if (!isAgentBackedConfig(target.config)) {
+        if (!toolRoute) {
           if (intent === 'batch') return preview(question, { kind: 'send', previous: undefined }, options)
           return compose(t('ui.ai.assistant.editNeedsTools'))
         }
@@ -2838,7 +3010,6 @@ export function batchEntry(d: Deps): AssistantEntry {
         const proposal = assistantPermissionProposesWrites(permission.mode)
         const quotesForSend = beginSend()
         let chat: AssistantChatPrompt
-        let resumePrompt: { system?: string; user: string }
         try {
           const context = {
             libraryId: d.libraryId,
@@ -2850,15 +3021,12 @@ export function batchEntry(d: Deps): AssistantEntry {
             skills: skillsNow(),
           }
           chat = steers?.length
-            ? buildAssistantSteeredChatInput(question, turns, context, steers)
-            : assistantChatInput(question, turns, context)
-          resumePrompt = (steers?.length
-            ? buildAssistantSteeredChatInput(question, [], context, steers)
-            : assistantChatInput(question, [], context)).prompt
+            ? buildAssistantSteeredChatInput(question, nativePlan ? [] : frozenTurns, context, steers)
+            : assistantChatInput(question, nativePlan ? [] : frozenTurns, context)
         } catch (e) {
           return failSetup(assistantError(e))
         }
-        await runChat(chat, included.length, 0, [], scope, proposal, resumePrompt)
+        await runChat(chat, included.length, 0, [], scope, proposal)
         return
       }
 
@@ -2868,27 +3036,23 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (missingText) return compose(t('ui.ai.batch.changed'))
         const quotesForSend = beginSend()
         const scope = assistantPermissionMcpScope(permission.mode)
-        const proposal = isAgentBackedConfig(target.config) && assistantPermissionProposesWrites(permission.mode)
+        const proposal = toolRoute && assistantPermissionProposesWrites(permission.mode)
         let chat: AssistantChatPrompt
-        let resumePrompt: { system?: string; user: string }
         try {
           const context = {
             libraryId: d.libraryId,
             references,
             notes,
             attachments: attachments.map(item => item.name),
-            ...(isAgentBackedConfig(target.config)
+            ...(toolRoute
               ? { tools: { scope, ...(proposal ? { proposal: true } : {}) } }
               : {}),
             quotes: quotesForSend,
             skills: skillsNow(),
           }
           chat = steers?.length
-            ? buildAssistantSteeredChatInput(question, turns, context, steers)
-            : assistantChatInput(question, turns, context)
-          resumePrompt = (steers?.length
-            ? buildAssistantSteeredChatInput(question, [], context, steers)
-            : assistantChatInput(question, [], context)).prompt
+            ? buildAssistantSteeredChatInput(question, nativePlan ? [] : frozenTurns, context, steers)
+            : assistantChatInput(question, nativePlan ? [] : frozenTurns, context)
         } catch (e) {
           return failSetup(assistantError(e))
         }
@@ -2899,13 +3063,11 @@ export function batchEntry(d: Deps): AssistantEntry {
           imagePayloads,
           scope,
           proposal,
-          resumePrompt,
         )
         return
       }
       let input: AssistantPrompt
       let askPrompt: { system: string; user: string }
-      let materialResumePrompt: { system?: string; user: string }
       try {
         if (includedIssues) return compose(t('ui.ai.batch.scope'))
         if (missingText) return compose(t('ui.ai.batch.changed'))
@@ -2925,24 +3087,22 @@ export function batchEntry(d: Deps): AssistantEntry {
         }))
         const sources = [...noteSources, ...attachmentSources]
         const material = sources.map(({ id: sourceId, text }) => ({ id: sourceId, text }))
-        const previous = assistantPreviousRound(round, target, material)
+        const previous = !nativePlan && round && round.target === assistantAgentRouteKey(route)
+          && round.material === assistantMaterialKey(material)
+          ? { question: round.question, answer: round.answer }
+          : undefined
         if (round && !previous) round = undefined
         input = assistantInput(sources, question, previous, references, quotesForSend, skillsNow())
         const steeredInput = steers?.length
           ? withAssistantSteerPrompt(input, steers, 'qa', 65536)
           : input
         askPrompt = steeredInput.prompt
-        const incrementalInput = assistantInput(sources, question, undefined, references, quotesForSend, skillsNow())
-        materialResumePrompt = (steers?.length
-          ? withAssistantSteerPrompt(incrementalInput, steers, 'qa', 65536)
-          : incrementalInput).prompt
       } catch (e) {
         return failSetup(assistantError(e))
       }
 
       const material = input.sources.map(({ id: sourceId, text }) => ({ id: sourceId, text }))
-      const frozenReasoning = reasoningNow()?.selected ?? ''
-      const runId = uuidv7Hex()
+      askPrompt = withNativePrompt(nativePlan, askPrompt)
       const meta: GeneratingRunMeta = {
         runId, kind: 'material', question,
         quotes: cloneAssistantQuotes(sentQuotes), steers: steers ?? [], quoteOwner,
@@ -2973,15 +3133,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
       })
       try {
-        const nativeDecision = nativeAskPlan(target, materialResumePrompt, runId)
-        if (nativeDecision.kind === 'blocked') {
-          cancelGenerating = undefined
-          stopStream()
-          return failRun(t(nativeDecision.message), meta)
-        }
-        const nativePlan = nativeDecision.kind === 'ok' ? nativeDecision.plan : null
-        const reply = await d.ask(
-          target, askPrompt.system, askPrompt.user, runId, frozenReasoning || undefined,
+        const reply = await askRoute(
+          route, askPrompt.system, askPrompt.user, runId, frozenReasoning || undefined,
           true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request,
         )
         if (phase !== run) return
@@ -3001,15 +3154,12 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (stale) return failRun(t('ui.ai.batch.changed'), meta)
         const parsed = parseAssistant(input, reply.text)
         clearPendingRun(runId)
-        if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan)) {
-          return failRun(d.failure('bad-response'), meta)
-        }
         const answer = parsed.answer
-        const work = finishLive(owner, reply.usage, outputSpeedSource(target.config.agent), completedAt)
+        const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt)
         round = {
           question,
           answer,
-          target: assistantTargetKey(target),
+          target: assistantAgentRouteKey(route),
           material: assistantMaterialKey(material),
         }
         turns.push({
@@ -3019,10 +3169,13 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(sentMentions.length ? { mentions: sentMentions } : {}),
           ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
           ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
-          ...(work.subagents?.length ? { libraryId: d.libraryId } : {}),
+          ...(d.libraryId ? { libraryId: d.libraryId } : {}),
           ...work,
         })
         if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
+        if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))) {
+          return failRun(d.failure('bad-response'), meta)
+        }
         inflightQuotes = []
         persist()
         completeRunSuccess()
@@ -3095,6 +3248,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         materials: cloneMaterials(materials),
         attachments: cloneAttachments(attachments),
         selectedModel: selectedModel ?? '',
+        selectedAgent,
+        selectedAgentMode,
         permission: permission.mode,
         reasoningTarget: selectedReasoning.target,
         reasoningSelected: selectedReasoning.selected,
@@ -3131,11 +3286,61 @@ export function batchEntry(d: Deps): AssistantEntry {
       history: () => turns,
       selectedModel: () => selectedModel,
       selectModel: value => {
-        selectedModel = value || undefined
+        if (closed || phase.kind !== 'input') return
+        const nextValue = value || undefined
+        if (nextValue !== undefined && nextValue !== '') {
+          const parsed = parseAssistantModelValue(nextValue)
+          const config = parsed ? syncAcpConfigs(aiNow()).configs.find(c => c.id === parsed.configId) : undefined
+          const nextAgent = config?.agent !== undefined
+            ? assistantCliAgentKey(config.agent)
+            : config?.acpInstanceId !== undefined
+              ? assistantAcpAgentKey(config.acpInstanceId)
+              : ''
+          if (nextAgent !== selectedAgent) selectedAgentMode = ''
+          selectedAgent = nextAgent
+        }
+        selectedModel = nextValue
         invalidateConsent()
         reasoningNow()
         persist()
         refreshAllViews()
+      },
+      selectedAgent: () => selectedAgent,
+      selectAgent: value => {
+        if (closed || phase.kind !== 'input') return false
+        if (value === selectedAgent) return true
+        const patch = selectAssistantAgent(aiNow(), value)
+        if (!patch) return false
+        selectedAgent = patch.agent
+        selectedAgentMode = patch.mode
+        selectedModel = patch.model
+        invalidateConsent()
+        reasoningNow()
+        persist()
+        refreshAllViews()
+        return true
+      },
+      selectedAgentMode: () => selectedAgentMode,
+      selectAgentMode: value => {
+        if (closed || phase.kind !== 'input') return false
+        const next = value || ''
+        if (next === selectedAgentMode) return true
+        const ai = aiNow()
+        const pick = { agent: selectedAgent, mode: selectedAgentMode, model: selectedModel ?? '' }
+        const patch = selectAssistantAgentMode(ai, pick, next)
+        if (!patch) return false
+        if (patch.mode !== '' && selectedAgent === '') {
+          const route = resolveAssistantAgentRoute(ai, pick)
+          if (route.kind === 'config') {
+            selectedAgent = route.providerKey
+            selectedModel = assistantModelValue(route.config.id, route.model)
+          }
+        }
+        selectedAgentMode = patch.mode
+        invalidateConsent()
+        persist()
+        refreshAllViews()
+        return true
       },
       addMaterial,
       removeMaterial,
@@ -3205,8 +3410,28 @@ export function batchEntry(d: Deps): AssistantEntry {
       activeRuntime()?.draftChanged(value)
     },
     history: () => activeRuntime()?.history() ?? [],
-    models: () => assistantModelChoices(d.ai()),
-    selected: () => assistantSelectedValue(d.ai(), activeRuntime()?.selectedModel()),
+    models: () => assistantAgentModelChoices(d.ai()),
+    selected: () => {
+      const runtime = activeRuntime()
+      return runtime ? selectedModelValueFor(runtime) : ''
+    },
+    agents: () => agentViewStateFor(activeRuntime() ?? {
+      selectedAgent: () => '',
+      selectedAgentMode: () => '',
+      selectedModel: () => undefined,
+    }),
+    selectAgent: value => {
+      const runtime = activeRuntime()
+      if (!runtime) return
+      runtime.selectAgent(value)
+      for (const card of allCards()) card.refreshFromControls()
+    },
+    selectAgentMode: value => {
+      const runtime = activeRuntime()
+      if (!runtime) return
+      runtime.selectAgentMode(value)
+      for (const card of allCards()) card.refreshFromControls()
+    },
     readQuota: readQuotaById,
     quotaTargets,
     select: value => {
