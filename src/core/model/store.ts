@@ -368,6 +368,13 @@ export class BlockStore {
     this.notify(REFS_SETTLED_SOURCE, [hostId], false)
   }
 
+  /** 索引重建后清「穷尽」登记：下一次渲染按新表重新补装，不把旧子集继续当齐 */
+  resetDerivedLoads(): void {
+    if (this.refsSettledIds.size === 0 && this.derivedSettledIds.size === 0) return
+    this.refsSettledIds.clear()
+    this.derivedSettledIds.clear()
+  }
+
   /** 注引用补装的触发口（装配层在装配时设一次；与 `setDocLoader` 同一模式） */
   setRefsLoader(fn: (hostId: string) => void): void {
     this.refsLoader = fn

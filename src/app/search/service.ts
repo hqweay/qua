@@ -67,6 +67,10 @@ export interface SearchService {
   status(): FtsState
   /** 这一次查询会不会走索引（UI 用来显示降级提示） */
   mode(): 'fts' | 'scan'
+  /** 手动全量重建接管索引器前：停掉自动排期并等在途自动重建收尾 */
+  pauseAuto(): Promise<void>
+  /** 手动全量重建结束后恢复自动排期（不清状态，下一次查询/打开照常兜底） */
+  resumeAuto(): void
   dispose(): void
 }
 
@@ -116,6 +120,7 @@ export function createSearchService(deps: SearchDeps): SearchService {
   let timer: ReturnType<typeof setTimeout> | null = null
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let inflight: Promise<void> | null = null
+  let autoPaused = false
   let client: TokenizerClient | null = null
 
   /**
@@ -183,7 +188,7 @@ export function createSearchService(deps: SearchDeps): SearchService {
   }
 
   function schedule(delay = 0): void {
-    if (disposed || !bridge || !canFts) return
+    if (disposed || !bridge || !canFts || autoPaused) return
     if (inflight) return
     /**
      * 立即重建（不走定时器）：桌面壳在启动期可能把定时器与 worker 一起按后台页冻结，
@@ -296,7 +301,7 @@ export function createSearchService(deps: SearchDeps): SearchService {
    * 「第一次搜索先走扫描」，而索引仍在后台补齐。
    */
   function start(): void {
-    if (disposed || !bridge || !canFts) return
+    if (disposed || !bridge || !canFts || autoPaused) return
     // 工作集模式下不重建（见 SearchDeps.isPartial）；索引已就绪时也无事可做
     if (deps.isPartial?.()) return
     if (indexer.status === 'ready') return
@@ -381,6 +386,23 @@ export function createSearchService(deps: SearchDeps): SearchService {
 
     status: () => indexer.status,
     mode: () => (indexer.ready ? 'fts' : 'scan'),
+
+    async pauseAuto(): Promise<void> {
+      autoPaused = true
+      clearTimer()
+      const current = inflight
+      if (current) {
+        try {
+          await current
+        } catch {
+          // rebuild 自己已把失败收进 indexer 状态；这里只负责等它收尾
+        }
+      }
+    },
+
+    resumeAuto(): void {
+      autoPaused = false
+    },
 
     dispose() {
       disposed = true
