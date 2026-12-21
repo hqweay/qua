@@ -237,6 +237,13 @@
   background: var(--ui-identity-red-soft);
   color: var(--ui-danger);
 }
+.ai-agent-badge[data-state='warning'] {
+  background: var(--ui-identity-orange-soft);
+  color: var(--ui-text-secondary);
+}
+.ai-agent-badge[data-state='warning']::before {
+  background: var(--ui-warn);
+}
 .ai-agent-badge[data-state='missing'] {
   color: var(--ui-text-tertiary);
 }
@@ -444,6 +451,93 @@
   }
 }
 
+/* ------------------------------------------------------------ 内置 Agent 提供方摘要 */
+
+.ai-builtin {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  margin-bottom: var(--ui-gap-6);
+  padding-bottom: var(--ui-gap-5);
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+  min-width: 0;
+}
+.ai-builtin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-3) var(--ui-gap-5);
+  min-width: 0;
+}
+.ai-builtin-head-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.ai-builtin-status {
+  margin: 0;
+  font-size: var(--ui-fs-xs);
+  overflow-wrap: anywhere;
+}
+.ai-builtin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--ui-gap-4);
+  min-width: 0;
+}
+.ai-builtin-card {
+  min-width: 0;
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-low);
+}
+.ai-builtin-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+  padding: var(--ui-gap-4);
+}
+.ai-builtin-card-head {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+}
+.ai-builtin-card-head .ai-agent-id {
+  flex: 1 1 140px;
+}
+.ai-builtin-icon {
+  width: 36px;
+  height: 36px;
+}
+.ai-builtin-icon .agent-mark {
+  width: 22px;
+  height: 22px;
+}
+.ai-builtin-badge {
+  flex: 0 0 auto;
+}
+.ai-builtin-meta {
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+}
+.ai-builtin-error {
+  margin: 0;
+  font-size: var(--ui-fs-xs);
+  overflow-wrap: anywhere;
+}
+
+@container (width < 760px) {
+  .ai-builtin-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ------------------------------------------------------------ 通用 ACP Agent */
 
 .ai-acp {
@@ -510,6 +604,22 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--ui-gap-3);
+}
+.ai-acp-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ui-radius-md);
+}
+.ai-acp-icon .agent-mark {
+  width: 20px;
+  height: 20px;
+}
+.ai-acp-icon .ico {
+  width: 18px;
+  height: 18px;
+}
+.ai-acp-badge {
+  flex: 0 0 auto;
 }
 .ai-acp-name {
   flex: 1 1 180px;
