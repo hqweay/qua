@@ -658,3 +658,109 @@ test('本机 /mcp：全局 token 永不接入委派桥；显式 per-run token �
     await server.close()
   }
 })
+
+test('部分接收竞态：acceptDelivery 按 taskIds 推进，未包含兄弟回退 pending 并以新 generation 补发；不复用已消费 deliveryId', async () => {
+  const store = tempStore()
+  try {
+    const wakes: DelegatedWakePayload[] = []
+    const runners = new Map<string, ReturnType<typeof deferred<DelegatedTaskRunResult>>>()
+    const service = createDelegationService({
+      storePath: store.path,
+      now: () => 1000,
+      newId: (() => { let n = 0; return () => `dt-race-${++n}` })(),
+      sendNotification: (_senderId, payload) => {
+        wakes.push(payload)
+        return true
+      },
+      runTask: (task) => {
+        const d = deferred<DelegatedTaskRunResult>()
+        runners.set(task.id, d)
+        return d.promise
+      },
+    })
+
+    const acpTarget = { ...TARGET, acpInstanceId: 'opencode-acp' }
+    await service.delegateTask({ ...CALLER, target: acpTarget }, { task: 'first race task', title: 'Race 1' })
+    await service.delegateTask({ ...CALLER, target: acpTarget }, { task: 'second race task', title: 'Race 2' })
+
+    const view1 = (await service.taskStatus(CALLER, { taskId: 'dt-race-1' })).result as {
+      parentRunId?: string
+      provider?: string
+    }
+    assert.equal(view1.parentRunId, 'run-1')
+    assert.equal(view1.provider, 'opencode-acp')
+    assert.equal(
+      delegatedTaskStatusView(createDelegatedTask(
+        { task: 'plain', title: 'Plain' },
+        { ...OWNER, target: TARGET },
+        'dt-plain',
+        1000,
+      )).provider,
+      undefined,
+    )
+
+    runners.get('dt-race-1')!.resolve({ ok: true, text: 'one' })
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(wakes.length, 1)
+    const firstWake = wakes[0]!
+
+    // dt-2 finishes and merges into firstWake.deliveryId before renderer accepts the snapshot with only dt-1.
+    runners.get('dt-race-2')!.resolve({ ok: true, text: 'two' })
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.equal(wakes.length, 2)
+    assert.equal(wakes[1]!.deliveryId, firstWake.deliveryId)
+    assert.deepEqual(wakes[1]!.taskIds, ['dt-race-1', 'dt-race-2'])
+
+    // Bad/empty/unmatched taskIds fail closed and never release siblings.
+    const empty = await service.acceptDelivery(OWNER, { deliveryId: firstWake.deliveryId, taskIds: [] })
+    assert.equal(empty.ok, false)
+    assert.equal(empty.error?.code, 'bad-args')
+    const unmatched = await service.acceptDelivery(OWNER, { deliveryId: firstWake.deliveryId, taskIds: ['dt-other'] })
+    assert.equal(unmatched.ok, false)
+    assert.equal(unmatched.error?.code, 'task_not_found')
+    assert.equal(service.tasks().every(task => task.completionDelivery.state === 'claimed'), true)
+
+    // Renderer starts only dt-race-1: dt-race-1 is delivered, dt-race-2 immediately gets a new generation wake.
+    const accepted = await service.acceptDelivery(OWNER, {
+      deliveryId: firstWake.deliveryId,
+      taskIds: ['dt-race-1'],
+    })
+    assert.equal(accepted.ok, true)
+    assert.equal(wakes.length, 3)
+    const nextWake = wakes[2]!
+    assert.notEqual(nextWake.deliveryId, firstWake.deliveryId)
+    assert.equal(nextWake.generation, firstWake.generation + 1)
+    assert.deepEqual(nextWake.taskIds, ['dt-race-2'])
+    assert.equal(service.tasks().find(task => task.id === 'dt-race-1')?.completionDelivery.state, 'delivered')
+    assert.equal(service.tasks().find(task => task.id === 'dt-race-2')?.completionDelivery.state, 'claimed')
+
+    // Re-accepting dt-race-1 is idempotent and does not touch dt-race-2's new delivery.
+    const repeated = await service.acceptDelivery(OWNER, {
+      deliveryId: firstWake.deliveryId,
+      taskIds: ['dt-race-1'],
+    })
+    assert.equal(repeated.ok, true)
+    assert.equal(wakes.length, 3)
+    assert.equal(service.tasks().find(task => task.id === 'dt-race-2')?.completionDelivery.deliveryId, nextWake.deliveryId)
+
+    // Pure guard: planDelegatedCompletionDeliveries never reuses a deliveryId already held by an acknowledged task.
+    let pureTasks: DelegatedTaskRecord[] = [
+      createDelegatedTask({ task: 'a', title: 'A' }, { ...OWNER, target: TARGET }, 'dt-a', 100),
+      createDelegatedTask({ task: 'b', title: 'B' }, { ...OWNER, target: TARGET }, 'dt-b', 101),
+    ]
+    pureTasks = finalizeDelegatedTask(pureTasks, 'dt-a', { status: 'completed', result: 'A' }, 200).tasks
+    pureTasks = finalizeDelegatedTask(pureTasks, 'dt-b', { status: 'completed', result: 'B' }, 201).tasks
+    const sharedPlan = planDelegatedCompletionDeliveries(pureTasks)[0]!
+    pureTasks = claimDelegatedDelivery(pureTasks, sharedPlan, 210).tasks
+    pureTasks = acknowledgeDelegatedTask(pureTasks, 'dt-a', 220).tasks
+    pureTasks = rejectDelegatedDelivery(pureTasks, sharedPlan.deliveryId, 'not-ready', 'retry', 221).tasks
+    const replan = planDelegatedCompletionDeliveries(pureTasks)[0]!
+    assert.notEqual(replan.deliveryId, sharedPlan.deliveryId)
+    assert.equal(replan.generation, sharedPlan.generation + 1)
+    assert.deepEqual(replan.taskIds, ['dt-b'])
+  } finally {
+    store.cleanup()
+  }
+})

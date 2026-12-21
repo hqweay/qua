@@ -121,6 +121,24 @@ function safeReasonOf(raw: unknown): string {
   return clean
 }
 
+function safeAcceptTaskIdsOf(raw: unknown): { ok: true; value: string[] | undefined } | { ok: false } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: true, value: undefined }
+  const value = (raw as Record<string, unknown>).taskIds
+  if (value === undefined) return { ok: true, value: undefined }
+  if (!Array.isArray(value) || value.length === 0) return { ok: false }
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    const id = validateDelegatedTaskId({ taskId: item })
+    if (id === null) return { ok: false }
+    if (!seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  return { ok: true, value: ids }
+}
+
 export function createDelegationService(deps: DelegationServiceDeps): DelegationService {
   const now = deps.now ?? (() => Date.now())
   const newId = deps.newId ?? (() => `dt-${randomUUID()}`)
@@ -337,15 +355,18 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
   async function acceptDelivery(caller: DelegatedTaskOwnerCaller, rawArgs: unknown): Promise<DelegationReply> {
     const deliveryId = safeDeliveryIdOf(rawArgs)
     if (deliveryId === null) return fail('bad-args', 'deliveryId must be a non-empty string')
+    const taskIds = safeAcceptTaskIdsOf(rawArgs)
+    if (!taskIds.ok) return fail('bad-args', 'taskIds must be a non-empty array of valid task ids')
     const tasks = deliveryTasksFor(caller, deliveryId)
     if (tasks.length === 0) return fail('task_not_found', 'delegated delivery not found for this session')
     if (tasks.some(task => task.completionDelivery.state === 'disposed')) {
       return fail('task_not_found', 'delegated delivery is no longer pending')
     }
-    const accepted = acceptDelegatedDelivery(records, deliveryId, now())
+    const accepted = acceptDelegatedDelivery(records, deliveryId, now(), taskIds.value)
     if (accepted.changed) {
       replace(accepted.tasks)
       save()
+      if (taskIds.value !== undefined) offerPlansFor(caller)
     }
     if (accepted.matched === 0) return fail('task_not_found', 'delegated delivery is no longer claimable')
     return { ok: true, result: { deliveryId, accepted: true } }
