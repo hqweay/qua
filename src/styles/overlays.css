@@ -1366,17 +1366,103 @@
   color: var(--ui-accent);
 }
 
-/* 资产来源弹窗：上传是主按钮，链接是同一层里的第二条来源；不露内部 hash */
-.asset-source .asset-source-upload {
+/* 资产来源弹窗：上传为主操作按钮，链接输入与应用键同行等高对齐，不露内部 hash；
+   几何与字阶对齐 `.popover.name-prompt`，窄视口下允许应用键换行避免压扁输入框 */
+.popover.asset-source {
+  width: min(320px, calc(100vw - var(--ui-gap-5)));
+  min-width: 0;
+  max-width: calc(100vw - var(--ui-gap-5));
+  padding: var(--ui-gap-4);
+}
+.popover.asset-source h4 {
+  margin: 0 0 var(--ui-gap-4);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+.popover.asset-source .asset-source-upload {
   width: 100%;
-  margin-bottom: var(--ui-gap-2);
+  height: var(--ui-row-h);
+  justify-content: center;
+  gap: var(--ui-gap-2);
+  padding: 0 var(--ui-gap-4);
+  margin-bottom: var(--ui-gap-3);
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  line-height: 1;
+  cursor: pointer;
 }
-.asset-source .asset-source-error {
-  color: var(--ui-danger);
+.popover.asset-source .asset-source-upload .ico {
+  flex: 0 0 auto;
+  color: var(--ui-text-secondary);
 }
-.asset-source[data-drop='1'] {
+.popover.asset-source .asset-source-upload:hover {
   border-color: var(--ui-accent);
-  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.popover.asset-source .popover-anchor {
+  margin-top: 0;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.popover.asset-source .popover-anchor-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: var(--ui-row-h);
+  padding: 0 var(--ui-gap-3);
+  border-color: var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  font-size: var(--ui-fs-sm);
+}
+.popover.asset-source .popover-anchor-input::placeholder {
+  color: var(--ui-text-tertiary);
+}
+.popover.asset-source .popover-anchor-input:focus {
+  border-color: var(--ui-accent);
+}
+.popover.asset-source .popover-anchor-input[aria-invalid='true'] {
+  border-color: var(--ui-danger);
+}
+.popover.asset-source .asset-source-apply {
+  margin-left: auto;
+  height: var(--ui-row-h);
+  padding: 0 var(--ui-gap-4);
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-raised);
+  color: var(--ui-accent);
+  font-size: var(--ui-fs-sm);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.popover.asset-source .asset-source-apply:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-accent);
+}
+.popover.asset-source .asset-source-error {
+  margin-top: var(--ui-gap-2);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  color: var(--ui-danger);
+  overflow-wrap: anywhere;
+}
+.popover.asset-source .asset-source-hint {
+  margin-top: var(--ui-gap-3);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  color: var(--ui-text-tertiary);
+  overflow-wrap: break-word;
+}
+.popover.asset-source[data-drop='1'] {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent), var(--ui-shadow-float);
 }
 
 /* ------------------------------------------------ 引述类型管理（一张表）

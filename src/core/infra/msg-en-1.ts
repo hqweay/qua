@@ -522,7 +522,7 @@ export const EN1 = {
   'ui.props.assetSourceLink': 'Paste image link…',
   'ui.props.assetSourceApply': 'Apply',
   'ui.props.assetSourceInvalid': 'Only http(s) links or asset addresses are supported',
-  'ui.props.assetSourceHint': 'You can also drop files into the cell, or press ⌘V to paste',
+  'ui.props.assetSourceHint': 'You can also drop files into the cell, or press {key} to paste',
   'ui.props.assetPrimary': 'Cover',
   'ui.props.assetOpen': 'Open this image',
   'ui.props.assetDragSort': 'Drag to reorder; the first image is the cover',
