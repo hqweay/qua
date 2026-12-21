@@ -616,7 +616,6 @@
 }
 
 /* 窄槽按 T3 compact composer 收成图标钮，选中值仍由 aria-label/data-tip 可读。 */
-.ai-batch .batch-composer[data-compact='1'] .batch-permission-slot .assistant-permission-label,
 .ai-batch .batch-composer[data-compact='1'] .batch-model-effort {
   display: none;
 }

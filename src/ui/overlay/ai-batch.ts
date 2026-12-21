@@ -414,12 +414,10 @@ export class BatchCard {
   private readonly attachmentSlot = el('div', '', 'batch-slot')
   private readonly reasoningSlot = el('div', '', 'batch-slot')
   private readonly permissionSlot = el('div', '', 'batch-slot')
-  private readonly permissionChipSlot = el('div', '', 'batch-slot batch-permission-slot')
   private readonly slotObservers: MutationObserver[] = []
   private reasoningView: AssistantReasoningView | undefined
   private attachmentsView: AssistantAttachmentsView | undefined
   private permissionView: AssistantPermissionView | undefined
-  private permissionChipView: AssistantPermissionView | undefined
   private composer = el('div', '', 'batch-composer')
   private focusEditor: () => void
   private locate: (id: string) => void
@@ -700,7 +698,6 @@ export class BatchCard {
     this.cancelHeaderTitleRename()
     this.quotaPopover?.close(false)
     this.permissionView?.close()
-    this.permissionChipView?.close()
     this.clearMinimapPreview()
     if (this.minimapRaf !== null) {
       cancelAnimationFrame(this.minimapRaf)
@@ -2141,13 +2138,12 @@ export class BatchCard {
     this.setupSlot(this.attachmentSlot, 'attachment')
     this.setupSlot(this.reasoningSlot, 'reasoning')
     this.setupSlot(this.permissionSlot, 'permission')
-    this.permissionChipSlot.hidden = true
     this.modelPermissionFooter.append(this.permissionSlot)
     this.permissionSlot.hidden = false
     const toolsLeft = el('div', '', 'batch-tools-left')
     toolsLeft.append(this.attachmentSlot, this.quotaBtn)
     const toolsRight = el('div', '', 'batch-tools-right')
-    toolsRight.append(this.modelPicker, this.modelConfigBtn, this.permissionChipSlot, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
+    toolsRight.append(this.modelPicker, this.modelConfigBtn, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
     const bottom = el('div', '', 'batch-composer-bottom')
     bottom.append(toolsLeft, toolsRight)
     this.queueBox.hidden = true
@@ -2813,24 +2809,10 @@ export class BatchCard {
     })
   }
 
-  private mountPermissionChip() {
-    if (this.permissionChipView) return
-    this.permissionChipView = mountAssistantPermission(this.permissionChipSlot, {
-      state: () => this.controls?.permission() ?? defaultAssistantPermission(),
-      select: mode => {
-        this.controls?.selectPermission(mode)
-        this.refreshPermission()
-      },
-    })
-  }
-
   private refreshPermission() {
     const disabled = !this.controls || this.state === 'submitting'
     this.mountPermission()
-    this.mountPermissionChip()
     this.permissionView?.refresh(disabled)
-    this.permissionChipView?.refresh(disabled)
-    this.permissionChipSlot.hidden = !this.controls || this.state === 'submitting'
   }
 
   private positionModelMenu() {
@@ -2851,7 +2833,6 @@ export class BatchCard {
     if (this.modelMenuOpen || this.modelChoices.length === 0 || !this.modelMenuAllowed()) return
     if (this.quotaPopover?.isOpen()) this.quotaPopover.close(false)
     this.permissionView?.close()
-    this.permissionChipView?.close()
     this.modelMenuOpen = true
     this.modelPicker.dataset.open = '1'
     this.modelBtn.setAttribute('aria-expanded', 'true')
@@ -3994,8 +3975,6 @@ export class BatchCard {
     this.attachmentsView = undefined
     this.permissionView?.destroy()
     this.permissionView = undefined
-    this.permissionChipView?.destroy()
-    this.permissionChipView = undefined
     for (const observer of this.slotObservers) observer.disconnect()
     this.slotObservers.length = 0
     if (this.sessionEnterTimer !== null) {
