@@ -80,7 +80,6 @@ import {
   applyRowWrites,
   openLibraryDb,
   replaceContentRows,
-  writeSetting,
   type Db,
   type RowWrite,
 } from './sqlite.ts'
@@ -480,11 +479,6 @@ export function readSubtreeIds(db: Db, roots: readonly string[]): string[] {
     )
     .all(...ids) as { id: string }[]
   return rows.map((r) => r.id)
-}
-
-/** 每库设置（窗口 bounds / 槽布局 / 折叠态）：存的是块 id，必须跟着库走 */
-export function saveViewState(session: RepoSession, key: string, value: unknown): void {
-  writeSetting(session.db, key, JSON.stringify(value))
 }
 
 export { LIBRARY_KIND }

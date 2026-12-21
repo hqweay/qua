@@ -52,6 +52,8 @@ interface SettingsPrefs {
   calendar: CalendarDisplayPrefs
   /** 块下属性区的密度档 */
   propsDensity: 'summary' | 'list'
+  /** Enter 拆块风格（设备态）：默认档 */
+  enterStyle: 'roam' | 'logseq'
   /** 新导入静态图片压成 AVIF（设备态） */
   imageAvif: boolean
   /** 粘贴链接时自动获取网页标题（设备态） */
@@ -119,6 +121,8 @@ export interface SettingsFaceDeps {
   api?: SettingsApiBridge
   /** 写「运行期间自动检查更新」（设备态；装配层落盘并启停主进程定时器） */
   patchUpdatesAuto: (auto: boolean) => void
+  /** 写「Enter 拆块风格」（设备态；装配层落盘，下次 Enter 生效） */
+  patchEnterStyle: (style: 'roam' | 'logseq') => void
   /** 写「新导入静态图片压成 AVIF」（设备态；装配层落盘，下次导入生效） */
   patchImageAvif: (on: boolean) => void
   /** 写「粘贴链接时自动获取网页标题」（设备态；装配层落盘，下次粘贴生效） */
@@ -129,6 +133,10 @@ export interface SettingsFaceDeps {
   patchBackgroundResident?: (on: boolean) => Promise<boolean>
   /** 写「调试浮窗」（设备态；装配层现开关右下角调试入口与状态角标并落盘） */
   patchDebugOverlay: (on: boolean) => void
+  /** 把当前槽的主题设为库默认（库态；跟库同步，本机未覆盖时生效） */
+  setLibraryThemeDefault?: (variant: 'light' | 'dark', themeId: string) => void
+  /** 本机放弃显式覆盖，改回跟随库默认主题 */
+  followLibraryTheme?: (variant: 'light' | 'dark') => void
   /** 关于页显示了一个没看过的版本：清掉顶栏红点（设备态） */
   markUpdateSeen?: (version: string) => void
   /** 命令面（主题直选走既有命令） */
@@ -678,6 +686,7 @@ export class SettingsFace {
       this.rowLanguage(),
       this.rowJournalDate(),
       this.rowPropsLine(),
+      this.rowEnterStyle(),
       this.rowImageAvif(),
       this.rowLinkTitle(),
       this.rowLinkFavicons(),
@@ -840,6 +849,31 @@ export class SettingsFace {
       })
       control.append(b)
     }
+    const actions = document.createElement('div')
+    actions.className = 'settings-theme-actions'
+    const setDefault = document.createElement('button')
+    setDefault.type = 'button'
+    setDefault.className = 'ui-btn'
+    setDefault.dataset.themeLibraryDefault = variant
+    setDefault.textContent = t('ui.settings.themeSetLibraryDefault')
+    setDefault.addEventListener('click', () => {
+      this.deps.setLibraryThemeDefault?.(variant, current)
+      this.render()
+    })
+    actions.append(setDefault)
+    if (snap.themeCustomized[variant]) {
+      const follow = document.createElement('button')
+      follow.type = 'button'
+      follow.className = 'ui-btn'
+      follow.dataset.themeFollowLibrary = variant
+      follow.textContent = t('ui.settings.themeFollowLibrary')
+      follow.addEventListener('click', () => {
+        this.deps.followLibraryTheme?.(variant)
+        this.render()
+      })
+      actions.append(follow)
+    }
+    control.append(actions)
     const row = this.settingRow(
       variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark',
       control,
@@ -1394,6 +1428,38 @@ export class SettingsFace {
     return this.settingRow('ui.settings.propsLine', control, {
       desc: 'ui.settings.propsLineHint',
       settings: 'props-line',
+    })
+  }
+
+  /**
+   * **Enter 拆块风格**（设备态）：默认档／原块留左档两档。
+   *
+   * 只影响段落中间按 Enter 的归属与落点；块尾、空块反缩进、块首与根块两档一致。
+   */
+  private rowEnterStyle(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
+    const current = this.deps.prefs().enterStyle
+    const opts: readonly { value: 'roam' | 'logseq'; label: MsgId }[] = [
+      { value: 'roam', label: 'ui.settings.enterStyleRoam' },
+      { value: 'logseq', label: 'ui.settings.enterStyleLogseq' },
+    ]
+    for (const opt of opts) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ui-btn settings-theme-opt'
+      b.dataset.settingsEnterStyle = opt.value
+      b.textContent = t(opt.label)
+      if (current === opt.value) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => {
+        this.deps.patchEnterStyle(opt.value)
+        this.render()
+      })
+      control.append(b)
+    }
+    return this.settingRow('ui.settings.enterStyle', control, {
+      desc: 'ui.settings.enterStyleHint',
+      settings: 'enter-style',
     })
   }
 

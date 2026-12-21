@@ -286,8 +286,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/pick-tag', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 10, layer: 'core', icon: 'lucide:tag' },
   { command: 'core.editor/insert-page-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 20, layer: 'core', icon: 'lucide:file-plus' },
   { command: 'core.editor/insert-image', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 30, layer: 'core', icon: 'lucide:image' },
-  /* 图片块：图独占一块（与上一行的行内图片是两种露面，落点不同） */
-  { command: 'core.editor/insert-image-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 31, layer: 'core', icon: 'lucide:image' },
+  /* 文件块：图片／PDF／EPUB／Markdown 独占一块（与上一行的行内图片是两种露面，落点不同） */
+  { command: 'core.editor/insert-file-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 31, layer: 'core', icon: 'lucide:file' },
   /* 引用本机媒体：与上一行只差拥有关系——不拷贝字节，来源留在设备上 */
   { command: 'core.editor/reference-media', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 32, layer: 'core', icon: 'lucide:folder-open' },
   /* 数学：行内数学式与数学块是同一枚 run 的两种布局，入口分两行（与图片同构） */
@@ -516,9 +516,9 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-image', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 20, layer: 'core', label: t('menu.label.image'), keywords: ['image', 'asset', t('menu.kw.image')], icon: 'lucide:image' },
   // 行内数学式：插在光标处，建出来就打开源编辑器
   { command: 'core.editor/insert-math', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 21, layer: 'core', label: t('menu.label.math'), keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')], icon: 'lucide:variable' },
-  // 图片**块**（图独占一块）：与上一行是两种露面——这一条把图变成一块，不放进句子里。
+  // 文件**块**（图片／PDF／EPUB／Markdown 独占一块）：与上一行是两种露面——这一条把文件变成一块，不放进句子里。
   // 归「结构」轴：它答的是「这一行变成什么」（与代码块/引文同一组），不是「往行里放什么」。
-  { command: 'core.editor/insert-image-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('menu.label.imageBlock'), keywords: ['image', 'block', 'asset', t('menu.kw.image')], icon: 'lucide:image-plus' },
+  { command: 'core.editor/insert-file-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('menu.label.fileBlock'), keywords: ['image', 'file', 'document', 'book', 'markdown', 'pdf', 'epub', 'md', 'block', 'asset', t('menu.kw.file'), t('menu.kw.image')], icon: 'lucide:file' },
   // 引用本机媒体：视频/图片/书共用一条入口；`/video` 等只是关键词，不另开一行
   { command: 'core.editor/reference-media', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 20, layer: 'core', label: t('menu.label.referenceMedia'), keywords: ['video', 'media', 'reference', 'file', 'external', 'image', 'book'], icon: 'lucide:folder-open' },
   // 外链：不带 `url` ⇒ 命令打开输入框（`App.showLinkComposer`）；带了 ⇒ 直接插

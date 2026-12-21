@@ -80,7 +80,7 @@ test('insert：parent alias 已存在 ⇒ 复用页、parentCreated=false、多�
   assert.equal(plainText(roots[0]!.children[0]!.content), '正文行')
 })
 
-test('insert：mode outline 时段落不写 p、document 与缺省保 p；非法 mode 拒', () => {
+test('insert：缺省与 mode outline 段落不写 p、显式 document 才保 p；非法 mode 拒', () => {
   const { cmds, kb } = setup()
   const md = '# 题\n正文一段'
   const r1 = cmds.apiInsertMarkdown({ markdown: md, parent: { alias: '收件箱' }, mode: 'outline' })
@@ -94,10 +94,91 @@ test('insert：mode outline 时段落不写 p、document 与缺省保 p；非法
   const r3 = cmds.apiInsertMarkdown({ markdown: md, parent: { alias: '收件箱' } })
   assert.equal(r3.ok, true)
   if (!r3.ok) return
-  assert.equal(prop(kb.get(r3.rootIds[0]!)!.children[0]!, '_style'), 'p', '缺省保 p（存量行为不变）')
+  assert.equal(prop(kb.get(r3.rootIds[0]!)!.children[0]!, '_style'), undefined, '缺省落大纲块')
   const bad = cmds.apiInsertMarkdown({ markdown: md, parent: { alias: '收件箱' }, mode: 'weird' })
   assert.equal(bad.ok, false)
   if (!bad.ok) assert.equal(bad.error.code, 'bad-args')
+})
+
+test('insert：docMode=true 给每棵根写 _docMode（含接管），纯段落根 document 档拒、缺省不写', () => {
+  const blank = mkBlock('', { props: {} })
+  blank.id = 'blank-doc'
+  const { cmds, kb } = setup([blank])
+  const r = cmds.apiInsertMarkdown({ markdown: '# 题\n正文一段', parent: { alias: '收件箱' }, docMode: true })
+  assert.equal(r.ok, true)
+  if (!r.ok) return
+  const root = kb.get(r.rootIds[0]!)!
+  assert.equal(prop(root, '_docMode'), true)
+  assert.equal(prop(root.children[0]!, '_docMode'), undefined, '只标根，不标子块')
+  const plainDoc = cmds.apiInsertMarkdown({
+    markdown: '纯段落',
+    parent: { alias: '收件箱' },
+    mode: 'document',
+    docMode: true,
+  })
+  assert.equal(plainDoc.ok, false, 'p 是叶子，不能作文档根')
+  if (!plainDoc.ok) assert.equal(plainDoc.error.code, 'invalid-value')
+  const plainOutline = cmds.apiInsertMarkdown({ markdown: '普通一段', parent: { alias: '收件箱' }, docMode: true })
+  assert.equal(plainOutline.ok, true, 'outline 档段落是普通大纲块，可作文档根')
+  const normal = cmds.apiInsertMarkdown({ markdown: '普通一段', parent: { alias: '收件箱' } })
+  assert.equal(normal.ok, true)
+  if (!normal.ok) return
+  assert.equal(prop(kb.get(normal.rootIds[0]!), '_docMode'), undefined, '缺省不写 _docMode')
+  const take = cmds.apiInsertMarkdown({ markdown: '# 接管题\n正文', parent: { id: 'blank-doc' }, docMode: true })
+  assert.equal(take.ok, true)
+  if (!take.ok) return
+  assert.deepEqual(take.rootIds, ['blank-doc'])
+  assert.equal(prop(kb.get('blank-doc')!, '_docMode'), true, '接管路径写进目标块')
+})
+
+test('insert-markdown：qua-asset:// 图片回读成资产块，get-block 摘要带 asset hash', () => {
+  const { cmds } = setup()
+  const hash = 'b'.repeat(64)
+  const r = cmds.apiInsertMarkdown({ markdown: `![图注](qua-asset://${hash})`, parent: { alias: '收件箱' } })
+  assert.equal(r.ok, true)
+  if (!r.ok) return
+  assert.deepEqual(r.unsupported, [])
+  const g = cmds.apiGetBlock({ block: { id: r.rootIds[0]! } })
+  assert.equal(g.ok, true)
+  if (!g.ok) return
+  assert.equal(g.block?.type, 'core/asset')
+  assert.equal(g.block?.asset, hash)
+  assert.equal(g.block?.text, '图注')
+})
+
+test('update-block：docMode 开关写 _docMode、validateOnly 不写、段落块拒绝；get-block 摘要带 docMode', () => {
+  const { cmds, kb } = setup()
+  const ins = cmds.apiInsertMarkdown({ markdown: '# 题\n正文一段', parent: { alias: '收件箱' } })
+  assert.equal(ins.ok, true)
+  if (!ins.ok) return
+  const id = ins.rootIds[0]!
+  const dry = cmds.apiUpdateBlock({ block: { id }, docMode: true, validateOnly: true })
+  assert.equal(dry.ok, true)
+  if (dry.ok) assert.equal(dry.validatedOnly, true)
+  assert.equal(prop(kb.get(id)!, '_docMode'), undefined, 'validateOnly 零写入')
+  const on = cmds.apiUpdateBlock({ block: { id }, docMode: true })
+  assert.equal(on.ok, true)
+  if (on.ok) {
+    assert.deepEqual(on.changed, ['docMode'])
+    assert.equal(on.block?.docMode, true)
+  }
+  assert.equal(prop(kb.get(id)!, '_docMode'), true)
+  const g = cmds.apiGetBlock({ block: { id } })
+  assert.equal(g.ok, true)
+  if (g.ok) assert.equal(g.block?.docMode, true)
+  const off = cmds.apiUpdateBlock({ block: { id }, docMode: false })
+  assert.equal(off.ok, true)
+  if (off.ok) assert.equal(off.block?.docMode, undefined)
+  assert.equal(prop(kb.get(id)!, '_docMode'), undefined)
+  const p = cmds.apiInsertMarkdown({ markdown: '段落', parent: { alias: '收件箱' }, mode: 'document' })
+  assert.equal(p.ok, true)
+  if (!p.ok) return
+  const bad = cmds.apiUpdateBlock({ block: { id: p.rootIds[0]! }, docMode: true })
+  assert.equal(bad.ok, false)
+  if (!bad.ok) assert.equal(bad.error.code, 'invalid-value')
+  const wrongType = cmds.apiUpdateBlock({ block: { id }, docMode: 'yes' })
+  assert.equal(wrongType.ok, false)
+  if (!wrongType.ok) assert.equal(wrongType.error.code, 'bad-args')
 })
 
 test('insert：接管到带 p 样式的空页且 mode=outline ⇒ 旧 p 不残留（与粘贴同一归并）', () => {

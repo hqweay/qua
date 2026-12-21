@@ -45,7 +45,7 @@ import type {
   ThemeRuntimeError,
   ThemeRuntimeState,
 } from '../../core/theme/plugin-api.ts'
-import { resolveActiveTheme, type ThemeFallbackReason } from '../../core/theme/resolve.ts'
+import { effectiveThemeSelection, resolveActiveTheme, type ThemeFallbackReason } from '../../core/theme/resolve.ts'
 import {
   createThemeSandbox,
   jsPatchStyleText,
@@ -267,14 +267,11 @@ export function setupThemes(deps: ThemeWiringDeps): ThemesController {
 
   function computeAppearance(): ThemeAppearance {
     const prefs = deps.prefs()
-    const resolved = resolveActiveTheme(
-      { mode: prefs.theme, lightTheme: prefs.lightTheme, darkTheme: prefs.darkTheme },
-      darkQuery.matches,
-      enabledThemes(),
-    )
+    const selection = effectiveThemeSelection(prefs)
+    const resolved = resolveActiveTheme(selection, darkQuery.matches, enabledThemes())
     let fallback: ThemeFallbackReason | undefined = resolved.fallback
     if (fallback === 'missing') {
-      const selected = resolved.variant === 'light' ? prefs.lightTheme : prefs.darkTheme
+      const selected = resolved.variant === 'light' ? selection.lightTheme : selection.darkTheme
       if (prefs.themePluginsDisabled[selected] === true) fallback = 'disabled'
       else if (registry.broken.some((b) => b.id === selected)) fallback = 'invalid'
     }
@@ -465,13 +462,16 @@ export function setupThemes(deps: ThemeWiringDeps): ThemesController {
         ...(b.id !== undefined ? { id: b.id } : {}),
         issues: b.issues,
       }))
+      const selection = effectiveThemeSelection(prefs)
       return {
         hostKind: deps.pluginHost.kind,
         loading,
         ...(loadError !== undefined ? { loadError } : {}),
         mode: prefs.theme,
-        lightTheme: prefs.lightTheme,
-        darkTheme: prefs.darkTheme,
+        lightTheme: selection.lightTheme,
+        darkTheme: selection.darkTheme,
+        libraryTheme: { ...prefs.libraryTheme },
+        themeCustomized: { ...prefs.themeCustomized },
         lightOptions: themeOptionsOf('light', themes),
         darkOptions: themeOptionsOf('dark', themes),
         plugins,

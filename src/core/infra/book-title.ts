@@ -12,6 +12,7 @@
  * 上限只保护“别为一本书把 200MB 读进内存”：超限就不猜，走文件名。
  */
 import { bookKindOf } from './assets.ts'
+import { splitFrontmatter } from '../markdown/frontmatter.ts'
 import { entryBytes, zipEntries } from './zip.ts'
 
 /** 元数据提取的读取上限：EPUB 通常远小于此；超限就直接用文件名。 */
@@ -56,8 +57,60 @@ function cleanTitle(raw: string): string {
  */
 export function titleFromFileName(name: string): string {
   const base = (name.split(/[\\/]/).pop() ?? '').trim()
-  const stem = base.replace(/\.(?:pdf|epub)$/i, '')
+  const stem = base.replace(/\.(?:pdf|epub|md|markdown)$/i, '')
   return cleanTitle(stem.replace(/_+/g, ' '))
+}
+
+const MD_FENCE = /^ {0,3}(`{3,}|~{3,})/
+const MD_H1 = /^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
+
+function plainHeading(raw: string): string {
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\\([\\`*{}[\]()#+\-.!_>])/g, '$1')
+    .replace(/[`*_~]/g, '')
+    .trim()
+}
+
+/**
+ * 从 Markdown 正文取显示名：frontmatter `title:` → 首个 ATX H1 → 空串。
+ *
+ * 跳过围栏里的井号（代码里的 `#` 不是标题）；单文件资产没有 OPF 那种元数据，
+ * 这两处是作者能写下的唯一标题位，其余交文件名兜底。
+ */
+export function markdownTitleFromText(source: string): string {
+  const fm = splitFrontmatter(source)
+  const fromMeta = cleanTitle(fm.data.title ?? '')
+  if (fromMeta !== '') return fromMeta
+  const lines = fm.body.replace(/\r\n?/g, '\n').split('\n')
+  let fence: { ch: string; len: number } | null = null
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    const f = MD_FENCE.exec(line)
+    if (f) {
+      const mark = f[1] ?? ''
+      if (!fence) fence = { ch: mark[0] ?? '`', len: mark.length }
+      else if (mark[0] === fence.ch && mark.length >= fence.len && line.trim() === mark) fence = null
+      continue
+    }
+    if (fence) continue
+    const h = MD_H1.exec(line)
+    if (h) {
+      const title = cleanTitle(plainHeading(h[1] ?? ''))
+      if (title !== '') return title
+    }
+  }
+  return ''
+}
+
+export function markdownTitleFromBytes(bytes: Uint8Array): string {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return markdownTitleFromText(text)
+  } catch {
+    return ''
+  }
 }
 
 /**
@@ -91,10 +144,12 @@ export async function epubTitleFromBytes(bytes: Uint8Array): Promise<string> {
  * 调用方负责在空串时用 `titleFromFileName(file.name)`。
  */
 export async function bookTitleOfBlob(blob: Blob, mime: string): Promise<string> {
-  if (bookKindOf(mime) !== 'epub') return ''
+  const kind = bookKindOf(mime)
+  if (kind !== 'epub' && kind !== 'markdown') return ''
   if (blob.size > MAX_TITLE_SCAN_BYTES) return ''
   try {
-    return await epubTitleFromBytes(new Uint8Array(await blob.arrayBuffer()))
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    return kind === 'markdown' ? markdownTitleFromBytes(bytes) : await epubTitleFromBytes(bytes)
   } catch {
     return ''
   }

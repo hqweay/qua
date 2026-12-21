@@ -4281,7 +4281,7 @@ await check('T6f 加入 EPUB 自动写书名到行（读 OPF，不靠文件名�
     return out
   })
   const chooserPromise = page.waitForEvent('filechooser')
-  await page.evaluate((id) => window.__qua.invoke('core.editor/insert-image-block', { blockId: id }), leaf)
+  await page.evaluate((id) => window.__qua.invoke('core.editor/insert-file-block', { blockId: id }), leaf)
   const chooser = await chooserPromise
   await chooser.setFiles({
     name: '随便一个文件名.epub',
@@ -4790,7 +4790,7 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
     page.waitForEvent('filechooser', { timeout: 20000 }),
     // 显式选「图片」行（trusted mousedown→mouseup，与键盘挑选同一条命令）：
     // 盲按 Enter 依赖「过滤后 active 恰好落在图片行」，负载下过滤渲染慢半步就挑到别的行
-    // 斜杠里现在有两条「图」入口：行内「图片」（insert-image）与块级「图片块」（insert-image-block）。
+    // 斜杠里现在有两条「图」入口：行内「图片」（insert-image）与块级「文件块」（insert-file-block）。
     // 验收点没变：选**行内图片**要弹文件选择器——data-id 以 `|` 收尾才能不把块级那行也捞进来。
     page.locator('.layer-item[data-id^="core.editor/insert-image|"]').click(),
   ])
@@ -7594,6 +7594,8 @@ await check('T238 查询块标题的行内编辑与普通块同档：划选加�
     return { open: Boolean(layer), n: layer ? layer.querySelectorAll('.layer-item').length : 0 }
   })
   assert(hashLayer.open, `抬头里敲 # 补全浮层要弹（触发判据是「这行能不能直接编辑」，不是「正文是不是内容」）：${JSON.stringify(hashLayer)}`)
+  // `#任务` 候选先列同名实例，标签行在末尾；先 ↑ 绕到标签行再 Alt+Enter（实例行上的 Alt+Enter 仍是归类）
+  await page.keyboard.press('ArrowUp')
   await page.keyboard.press('Alt+Enter')
   await page.waitForTimeout(350)
   assert((await contentOf()).some((r) => r.t === 'ref'), `# 落账：行内标签 run 进了查询块正文：${JSON.stringify(await contentOf())}`)
@@ -18201,16 +18203,16 @@ await check(
 )
 
 await check(
-  'T115b 代表字段：标签提名的当前值图标进原子 idle 槽（压过借脸），改值实时翻转',
+  'T115b 状态图标：默认取块自己 gutter 首枚已填 select（压过块标脸），提名可覆盖，改值实时翻转',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
 
     /**
-     * 原子 idle 槽的阶梯：自有显式脸 > 代表值图标 > 借形 > 待命 chevron。
-     * 这条钉的是中段两级——提名了代表字段且有值时，槽里是**当前值**的图标
-     * （与未填成员的借形图标不同）；改值后引用方原子实时换图标，不用点开。
+     * 原子 idle 槽的阶梯：块自己的状态图标（与块行 gutter 同源）> 块标脸 > 待命 chevron。
+     * 这条钉四件事：显式脸不压状态；标签提名可覆盖默认；取消提名仍取块自己 gutter 的
+     * 状态图标；清掉状态值才退回块标脸（且无字段时不生成手柄的边界不变）。
      */
     const setup = await page.evaluate(() => {
       const ed = window.__qua.__editor
@@ -18240,9 +18242,12 @@ await check(
         const w2 = (list) => {
           for (const b of list) {
             if (b.id === tag.id) b.props = { ...b.props, _representative: def.id }
+            if (b.id === def.id) b.props = { ...b.props, _uiPosition: 'block-left' }
             if (b.id === valued.id || (unvalued && b.id === unvalued.id)) {
               const p = { ...b.props }
               delete p._icon
+              // 显式脸不能压过状态图标；状态清空后才退回它
+              if (b.id === valued.id) p._icon = 'lucide:star'
               if (unvalued && b.id === unvalued.id) delete p[def.id]
               b.props = p
             }
@@ -18263,7 +18268,15 @@ await check(
       ed.renderAll()
       const cur = byId.get(valued.id)?.props?.[def.id]
       const other = chosen.choices.find((c) => c.id !== cur && c.icon)
-      return { defId: def.id, valuedId: valued.id, unvaluedId: unvalued?.id ?? null, otherValue: other?.id ?? null }
+      return {
+        tagId: tag.id,
+        defId: def.id,
+        valuedId: valued.id,
+        unvaluedId: unvalued?.id ?? null,
+        curIcon: chosen.choices.find((c) => c.id === cur)?.icon ?? '',
+        otherValue: other?.id ?? null,
+        otherIcon: other?.icon ?? '',
+      }
     })
     assert(setup?.unvaluedId && setup.otherValue, `前置：应找到带图标选项的已填成员与同类未填成员：${JSON.stringify(setup)}`)
     await page.waitForTimeout(300)
@@ -18274,6 +18287,7 @@ await check(
       return {
         cls: atom?.className ?? '',
         bare: atom?.querySelector('.atom-handle')?.classList.contains('atom-handle-bare') ?? null,
+        faceIcon: face?.dataset.icon ?? '',
         faceHTML: face?.innerHTML ?? null,
       }
     }, runId)
@@ -18281,21 +18295,39 @@ await check(
     const valued = await readAtom('r-valued')
     const unvalued = await readAtom('r-unvalued')
     assert(valued.cls.includes('atom-obj') && valued.bare === false && valued.faceHTML, `有值成员 idle 应显代表值图标：${JSON.stringify({ cls: valued.cls, bare: valued.bare })}`)
+    assert(valued.faceIcon === setup.curIcon, `状态图标应压过显式脸：${JSON.stringify(valued.faceIcon)}`)
+    assert(valued.faceIcon !== 'lucide:star', '显式 _icon 这一次不该占 idle 槽')
     assert(unvalued.faceHTML, '未填成员应回落借形图标')
-    assert(valued.faceHTML !== unvalued.faceHTML, '代表值图标应不同于借形图标（中段压过借形）')
+    assert(valued.faceHTML !== unvalued.faceHTML, '状态图标应不同于借形图标（状态压过借脸）')
 
     await page.evaluate((s) => {
       window.__qua.invoke('core.props/set-value', { blockId: s.valuedId, propId: s.defId, value: s.otherValue })
     }, setup)
     await page.waitForTimeout(500)
     const flipped = await readAtom('r-valued')
-    assert(flipped.faceHTML && flipped.faceHTML !== valued.faceHTML, '改值后引用方原子图标应实时翻转')
+    assert(flipped.faceIcon === setup.otherIcon && flipped.faceHTML !== valued.faceHTML, `改值后引用方原子图标应实时翻转：${JSON.stringify(flipped.faceIcon)}`)
+
+    // 取消标签提名：没有覆盖时默认取块自己 gutter 首枚已填 select，仍与块行同一枚
+    await page.evaluate((s) => {
+      window.__qua.invoke('core.props/set-representative', { tagId: s.tagId, propId: '' })
+    }, setup)
+    await page.waitForTimeout(400)
+    const defaulted = await readAtom('r-valued')
+    assert(defaulted.faceIcon === setup.otherIcon, `取消提名后默认仍取块自己的状态图标：${JSON.stringify(defaulted.faceIcon)}`)
+
+    // 清掉状态值：状态不认领（未填不画定义图标）⇒ 退回块标脸（显式 _icon）
+    await page.evaluate((s) => {
+      window.__qua.invoke('core.props/clear-value', { blockId: s.valuedId, propId: s.defId })
+    }, setup)
+    await page.waitForTimeout(400)
+    const faced = await readAtom('r-valued')
+    assert(faced.faceIcon === 'lucide:star', `状态清空后应退回块标脸：${JSON.stringify(faced.faceIcon)}`)
 
     await page.click('[data-atom-id="r-valued"] .atom-handle')
     await page.waitForSelector(`.popover [data-obj-fields-of="${setup.valuedId}"]`, { timeout: 4000 })
     await page.keyboard.press('Escape')
     await ctx.close()
-    return '提名值图标压过借脸进 idle 槽；未填回落借形；改值后引用方实时翻转；点击仍开字段卡'
+    return '状态图标压过显式脸/借脸进 idle 槽；取消提名仍取块自己状态；清值退回块标脸；改值实时翻转；点击仍开字段卡'
   },
 )
 
@@ -45866,12 +45898,12 @@ await check('T331 记录面右键＝同一张块菜单：只放块级动作，�
     const layer = document.querySelector('.layer')
     if (!layer) return null
     return {
-      title: layer.querySelector('.layer-head')?.textContent ?? '',
+      hasHead: Boolean(layer.querySelector('.layer-head')),
       text: layer.textContent ?? '',
     }
   })
   assert(menu, '右键记录行应开块菜单')
-  assert(menu.title.includes('块'), `菜单抬头应是「块」：${JSON.stringify(menu.title)}`)
+  assert(!menu.hasHead, `块菜单不应显示标题栏：${JSON.stringify(menu)}`)
   assert(menu.text.includes('看属性'), `块级动作应在：${JSON.stringify(menu.text)}`)
   assert(menu.text.includes('删除'), `删除应在：${JSON.stringify(menu.text)}`)
   // 位置/选区类行不该出现：记录面没有装载树，缩进/折叠在这里没有语义
@@ -45915,7 +45947,7 @@ await check('T331 记录面右键＝同一张块菜单：只放块级动作，�
   assert(sub.some((t) => t === '复制块'), `记录面的「复制」子菜单应含「复制块」：${JSON.stringify(sub)}`)
 
   await ctx.close()
-  return `右键开「${menu.title}」；删除 ${first.id.slice(0, 6)} 后撤销恢复`
+  return `右键开无标题块菜单；删除 ${first.id.slice(0, 6)} 后撤销恢复`
 })
 
 await check(
@@ -50268,7 +50300,7 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 5000 }),
     page.evaluate(
-      (blockId) => window.__qua.invoke('core.editor/insert-image-block', { blockId }),
+      (blockId) => window.__qua.invoke('core.editor/insert-file-block', { blockId }),
       anchor.blockId,
     ),
   ])
@@ -50746,7 +50778,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
     'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 5000 }),
-    page.evaluate((blockId) => window.__qua.invoke('core.editor/insert-image-block', { blockId }), anchor.blockId),
+    page.evaluate((blockId) => window.__qua.invoke('core.editor/insert-file-block', { blockId }), anchor.blockId),
   ])
   await chooser.setFiles({ name: '画廊封面.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
   let imgId = ''
@@ -56062,7 +56094,7 @@ await check('T526 图片拖宽把手：竖条齐平图上下边、顶部段起�
   ])
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 5000 }),
-    page.evaluate((id) => window.__qua.invoke('core.editor/insert-image-block', { blockId: id }), leaf),
+    page.evaluate((id) => window.__qua.invoke('core.editor/insert-file-block', { blockId: id }), leaf),
   ])
   await chooser.setFiles({ name: '把手测试图.png', mimeType: 'image/png', buffer: png })
   await page.waitForSelector('#editor .asset-resize', { timeout: 5000 })
@@ -61513,6 +61545,611 @@ await check('T575 待办项：内置勾选、点击切换、Enter 续写与空�
     await ctx.close()
     throw e
   }
+})
+
+/**
+ * T576：Markdown 资产从导入到摘录的整条真机链路。
+ *
+ * 断言按用户动作走：选 .md 文件 → 书卡 → 点卡进阅读面（结构/安全/不拉图）→
+ * 真选区摘录 → 批注落右槽并打字 → 关面回大纲点出处 chip 回跳（滚到目标段）。
+ * 文本映射用真实 Range 选区（同一份 engine.selection），不调内部函数。
+ */
+await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出处回跳', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const errors = []
+  const remoteRequests = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('request', (req) => {
+    if (req.url().includes('example.invalid')) remoteRequests.push(req.url())
+  })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 10000 })
+  const target = await page.evaluate(
+    () => window.__qua.pages().find((p) => (p.title ?? '').includes('写作示范')) ?? window.__qua.pages()[1],
+  )
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), target.id)
+  await page.waitForTimeout(400)
+  const leaf = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const stack = [...ed.doc.roots]
+    while (stack.length) {
+      const b = stack.shift()
+      const plain = (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+      if (!(b.children ?? []).length && plain.length >= 6) return b.id
+      stack.unshift(...(b.children ?? []))
+    }
+    return ''
+  })
+  assert(leaf, '前置：应有可插入文档的落点')
+
+  const fillers = Array.from({ length: 24 }, (_, i) => `填充段落 ${i + 1}：把目标段落推到首屏以下。`).join('\n\n')
+  const dataImage =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
+  const mdText = [
+    '---',
+    'title: 测试文档',
+    '---',
+    '# 测试文档',
+    '',
+    '开头一段。',
+    '',
+    fillers,
+    '',
+    '目标段落：这里包含划选摘录的正文，用来验证回跳。',
+    '',
+    '## 小节',
+    '',
+    '- 条目一',
+    '- 条目二',
+    '- [ ] 待办甲',
+    '- [x] 待办乙',
+    '',
+    '```js',
+    'const x = 1',
+    '```',
+    '',
+    '<!-- 隐藏的注释不该出现 -->',
+    '',
+    '<script>window.__mdXss = true</script>',
+    '',
+    '![远程图](https://example.invalid/pic.png)',
+    '',
+    `![内嵌图](${dataImage})`,
+    '',
+    '| A | B |',
+    '|---|---|',
+    '| 1 | 2 |',
+    '',
+    '另一段：批注目标在正文里。',
+  ].join('\n')
+  const mdHash = createHash('sha256').update(mdText).digest('hex')
+  const before = await page.evaluate(() => window.__qua.allBlocks().map((b) => b.id))
+
+  const chooserPromise = page.waitForEvent('filechooser')
+  await page.evaluate((id) => window.__qua.invoke('core.editor/insert-file-block', { blockId: id }), leaf)
+  const chooser = await chooserPromise
+  await chooser.setFiles({ name: '随便一个文件名.md', mimeType: 'text/markdown', buffer: Buffer.from(mdText) })
+  await page.waitForTimeout(900)
+
+  const inserted = await page.evaluate(
+    ({ old, hash }) => {
+      const seen = new Set(old)
+      const b = window.__qua.allBlocks().find((x) => !seen.has(x.id) && x.props?._asset === hash)
+      if (!b) return null
+      const raw = window.__qua.__editor.store.find(b.id)
+      const row = document.querySelector(`#editor .blk[data-block-id="${b.id}"]`)
+      const text = (raw?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+      return {
+        id: b.id,
+        type: raw?.props?._type ?? '',
+        title: text,
+        badge: row?.querySelector('.asset-book-badge')?.textContent ?? '',
+        card: row?.querySelector('.asset-book') != null,
+      }
+    },
+    { old: before, hash: mdHash },
+  )
+  assert(inserted, '选 .md 文件后应建出文档块')
+  assert(inserted.title === '测试文档', `书名取 H1，不取文件名：${JSON.stringify(inserted)}`)
+  assert(inserted.badge === 'MD' && inserted.card, `书卡应有 MD 徽章：${JSON.stringify(inserted)}`)
+  const afterImport = await page.evaluate(() => ({
+    count: window.__qua.allBlocks().length,
+    leaked: window.__qua.allBlocks().some((b) => (b.text ?? '').includes('填充段落 1')),
+  }))
+  assert(afterImport.count === before.length + 1, `不摘录时只多一条文档块：${before.length} → ${afterImport.count}`)
+  assert(!afterImport.leaked, '文档正文不进块森林（只有标题行一条文档块）')
+
+  const card = page.locator(`#editor .blk[data-block-id="${inserted.id}"] .asset-book-open`)
+  await card.scrollIntoViewIfNeeded()
+  await card.click()
+  await page.waitForFunction(
+    () => document.querySelector('#center-surface')?.getAttribute('data-face') === 'reader' && document.querySelector('.reader-md'),
+    undefined,
+    { timeout: 10000 },
+  )
+  await page.waitForFunction(
+    () =>
+      ['md-code-kw', 'md-code-str', 'md-code-com', 'md-code-num', 'md-code-fn', 'md-code-type'].some(
+        (name) => (window.CSS?.highlights?.get?.(name)?.size ?? 0) > 0,
+      ),
+    undefined,
+    { timeout: 8000 },
+  )
+  const render = await page.evaluate(() => {
+    const root = document.querySelector('.reader-md')
+    const dataImg = root?.querySelector('img.md-img')
+    return {
+      firstTag: root?.firstElementChild?.tagName ?? '',
+      h1: root?.querySelector('h1')?.textContent ?? '',
+      paragraphs: root?.querySelectorAll('p').length ?? 0,
+      listItems: root?.querySelectorAll('ul > li').length ?? 0,
+      tasks: root?.querySelectorAll('.md-task-box').length ?? 0,
+      checkedTasks: root?.querySelectorAll('.md-task-box[data-checked="1"]').length ?? 0,
+      taskLeak: (root?.textContent ?? '').includes('[ ] 待办') || (root?.textContent ?? '').includes('[x] 待办'),
+      tableCells: root?.querySelectorAll('table th, table td').length ?? 0,
+      code: root?.querySelector('pre.md-code code')?.textContent ?? '',
+      codeLang: root?.querySelector('pre.md-code')?.dataset.lang ?? '',
+      scripts: root?.querySelectorAll('script').length ?? -1,
+      images: root?.querySelectorAll('img').length ?? -1,
+      dataImageOk: Boolean(dataImg && (dataImg.getAttribute('src') ?? '').startsWith('data:image/png;base64,')),
+      imageBoxes: root?.querySelectorAll('.md-image').length ?? 0,
+      htmlLiteral: root?.querySelector('pre.md-html')?.textContent ?? '',
+      metaLeak: (root?.textContent ?? '').includes('title: 测试文档') || (root?.textContent ?? '').includes('隐藏的注释'),
+      xss: window.__mdXss === true,
+      pct: document.querySelector('.reader-pageno')?.textContent ?? '',
+    }
+  })
+  assert(render.firstTag === 'H1' && render.h1 === '测试文档', `frontmatter 不渲染，正文从 H1 起：${JSON.stringify(render)}`)
+  assert(!render.metaLeak, `YAML frontmatter 与 HTML 注释都不进阅读正文：${JSON.stringify(render)}`)
+  assert(render.paragraphs > 20, `段落没有漏：${JSON.stringify(render)}`)
+  assert(render.listItems === 4, `普通条目＋任务项共四条：${JSON.stringify(render)}`)
+  assert(render.tasks === 2 && render.checkedTasks === 1 && !render.taskLeak, `任务项渲染为只读方框、记号不进文本：${JSON.stringify(render)}`)
+  assert(render.tableCells === 4, `表格 2x2：${JSON.stringify(render)}`)
+  assert(render.code === 'const x = 1', `代码块文本保真：${JSON.stringify(render)}`)
+  assert(render.codeLang === 'JavaScript', `代码块显示语言名：${JSON.stringify(render)}`)
+  assert(render.scripts === 0 && !render.xss, `原始 HTML 不执行：${JSON.stringify(render)}`)
+  assert(render.htmlLiteral.includes('<script>window.__mdXss = true</script>'), `原始 HTML 以字面显示：${JSON.stringify(render)}`)
+  assert(render.images === 1 && render.dataImageOk, `内嵌 data 图直接显示：${JSON.stringify(render)}`)
+  assert(render.imageBoxes === 1, `远程图不自动加载，只占位：${JSON.stringify(render)}`)
+  assert(remoteRequests.length === 0, `阅读远程 md 不应发图片请求：${JSON.stringify(remoteRequests)}`)
+  assert(/%$/.test(render.pct) && !render.pct.includes('页'), `Markdown 不显示假页码，只显示百分比：${render.pct}`)
+
+  const selectNeedle = async (needle) => {
+    const picked = await page.evaluate((text) => {
+      const root = document.querySelector('.reader-md')
+      if (!root) return null
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      let node = walker.nextNode()
+      while (node) {
+        const idx = (node.textContent ?? '').indexOf(text)
+        if (idx >= 0) {
+          const range = document.createRange()
+          range.setStart(node, idx)
+          range.setEnd(node, idx + text.length)
+          const sel = window.getSelection()
+          sel.removeAllRanges()
+          sel.addRange(range)
+          return { text: sel.toString(), rect: range.getBoundingClientRect().top }
+        }
+        node = walker.nextNode()
+      }
+      return null
+    }, needle)
+    assert(picked && picked.text === needle, `前置：能选到「${needle}」：${JSON.stringify(picked)}`)
+    await page.waitForFunction(() => Boolean(document.querySelector('.selbar')), undefined, { timeout: 5000 })
+  }
+
+  await selectNeedle('划选摘录的正文')
+  await page.locator('.sel-btn[data-tip="摘录"]').click()
+  await page.waitForFunction(
+    (bookId) => {
+      const book = window.__qua.__editor.store.find(bookId)
+      return (book?.children ?? []).some((c) => c.props?._cite?.locator?.kind === 'md')
+    },
+    inserted.id,
+    { timeout: 8000 },
+  )
+  const excerpt = await page.evaluate((bookId) => {
+    const store = window.__qua.__editor.store
+    const book = store.find(bookId)
+    const c = (book?.children ?? []).find((x) => x.props?._cite?.locator?.kind === 'md')
+    if (!c) return null
+    const text = (c.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+    return {
+      id: c.id,
+      text,
+      locator: c.props?._cite?.locator ?? null,
+      children: (c.children ?? []).length,
+      highlight: window.CSS?.highlights?.get?.('qua-reader-cite')?.size ?? -1,
+    }
+  }, inserted.id)
+  assert(excerpt && excerpt.text === '划选摘录的正文', `摘录正文＝选中文字：${JSON.stringify(excerpt)}`)
+  const quoteStart = mdText.indexOf('划选摘录的正文')
+  const quoteEnd = quoteStart + '划选摘录的正文'.length
+  assert(
+    quoteStart >= 0 &&
+      excerpt.locator?.kind === 'md' &&
+      excerpt.locator.start === quoteStart &&
+      excerpt.locator.end === quoteEnd,
+    `摘录出处应是源文偏移（含 frontmatter 的原始坐标 ${quoteStart}..${quoteEnd}）：${JSON.stringify(excerpt)}`,
+  )
+  assert(excerpt.children === 0, '普通摘录不带批注子块')
+  assert(excerpt.highlight > 0, `摘录后应在阅读面画高亮：${JSON.stringify(excerpt)}`)
+
+  await selectNeedle('批注目标在正文里')
+  await page.locator('.sel-btn[data-tip="批注"]').click()
+  await page.waitForFunction(
+    (bookId) => {
+      const book = window.__qua.__editor.store.find(bookId)
+      return (book?.children ?? []).some((c) => c.props?._cite?.locator?.kind === 'md' && (c.children ?? []).length === 1)
+    },
+    inserted.id,
+    { timeout: 8000 },
+  )
+  const anno = await page.evaluate((bookId) => {
+    const book = window.__qua.__editor.store.find(bookId)
+    const c = (book?.children ?? []).find((x) => x.props?._cite?.locator?.kind === 'md' && (x.children ?? []).length === 1)
+    if (!c) return null
+    const child = c.children?.[0]
+    return {
+      excerptId: c.id,
+      text: (c.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+      annoId: child?.id ?? '',
+      annoText: (child?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+      dock: Boolean(document.querySelector('.dock-card')),
+    }
+  }, inserted.id)
+  assert(anno && anno.text === '批注目标在正文里' && anno.annoId !== '', `批注应建摘录＋空子块：${JSON.stringify(anno)}`)
+  assert(anno.annoText === '', `批注子块出生为空：${JSON.stringify(anno)}`)
+  await page.waitForFunction(
+    (cid) => {
+      const sel = window.getSelection()
+      const anchor = sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement
+      return Boolean(anchor?.closest?.('.blk')?.dataset?.blockId === cid && anchor?.closest?.('.dock-card'))
+    },
+    anno.annoId,
+    { timeout: 8000 },
+  )
+  await page.keyboard.type('我的批注')
+  await page.waitForTimeout(600)
+  const annoText = await page.evaluate((cid) => {
+    const b = window.__qua.__editor.store.find(cid)
+    return (b?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+  }, anno.annoId)
+  assert(annoText === '我的批注', `批注打字落进子块：${JSON.stringify(annoText)}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.reader/close'))
+  await page.waitForFunction(() => document.querySelector('#center-surface')?.getAttribute('data-face') !== 'reader', undefined, { timeout: 5000 })
+  await page.waitForTimeout(500)
+  const chip = page.locator(`#editor .blk[data-block-id="${excerpt.id}"] .blk-cite`).first()
+  await chip.scrollIntoViewIfNeeded()
+  assert((await chip.count()) === 1, '前置：大纲里摘录行应有出处 chip')
+  assert((await chip.textContent()) === '原文', `md 摘录 chip 显示原文：${await chip.textContent()}`)
+  await chip.click()
+  await page.waitForFunction(
+    () => document.querySelector('#center-surface')?.getAttribute('data-face') === 'reader' && document.querySelector('.reader-md'),
+    undefined,
+    { timeout: 8000 },
+  )
+  await page.waitForFunction(() => (document.querySelector('.reader-scroll')?.scrollTop ?? 0) > 0, undefined, { timeout: 5000 })
+  const jumpLabel = await page.evaluate(() => document.querySelector('.reader-pageno')?.textContent ?? '')
+  assert(/^[1-9][0-9]*%$/.test(jumpLabel), `回跳后标签更新为所在百分比（不是 0%）：${jumpLabel}`)
+
+  await page.locator('.reader-tool[aria-label="目录"]').click()
+  await page.waitForFunction(() => document.querySelectorAll('.reader-toc-row').length >= 2, undefined, { timeout: 5000 })
+  const tocTitles = await page.evaluate(() =>
+    [...document.querySelectorAll('.reader-toc-row .reader-toc-title')].map((el) => el.textContent ?? ''),
+  )
+  assert(tocTitles.includes('测试文档') && tocTitles.includes('小节'), `目录来自 Markdown 标题：${JSON.stringify(tocTitles)}`)
+  assert(!tocTitles.some((t) => t.includes('title:')), `目录不含 frontmatter：${JSON.stringify(tocTitles)}`)
+  await page.locator('.reader-toc-row').first().click()
+  await page.waitForFunction(() => (document.querySelector('.reader-scroll')?.scrollTop ?? 1) < 10, undefined, { timeout: 5000 })
+  assert(errors.length === 0, `页面报错：${errors.join(' | ')}`)
+  await ctx.close()
+  return 'MD 文档导入只落一条块；阅读渲染安全；摘录/批注/回跳全通（不拉远程图）'
+})
+
+await check('T577 Enter 拆块风格：设置·界面默认 Roam，可切 Logseq（原块留左半/子树，右半进新块）并落盘', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForSelector('#editor .blk')
+  await page.waitForTimeout(200)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
+  await page.waitForSelector('[data-settings="enter-style"]', { timeout: 3000 })
+  const initial = await page.evaluate(() => ({
+    active: document.querySelector('[data-settings="enter-style"] .settings-theme-opt--on')?.dataset.settingsEnterStyle ?? '',
+    labels: [...document.querySelectorAll('[data-settings-enter-style]')].map((b) => b.textContent ?? ''),
+    text: document.querySelector('[data-settings="enter-style"]')?.textContent ?? '',
+  }))
+  assert(initial.active === 'roam', `Enter 拆块风格应默认 Roam：${JSON.stringify(initial)}`)
+  assert(initial.labels.includes('Roam') && initial.labels.includes('Logseq'), `两档选项应在：${JSON.stringify(initial)}`)
+  assert(initial.text.includes('Roam') && initial.text.includes('Logseq'), `行应有说明：${JSON.stringify(initial)}`)
+  await page.locator('[data-settings-enter-style="logseq"]').click()
+  await page.waitForFunction(
+    () => {
+      try {
+        return JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.enterStyle === 'logseq'
+      } catch {
+        return false
+      }
+    },
+    undefined,
+    { timeout: 3000 },
+  )
+  const switched = await page.evaluate(() => {
+    const saved = (() => {
+      try { return JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.enterStyle } catch { return null }
+    })()
+    return {
+      active: document.querySelector('[data-settings="enter-style"] .settings-theme-opt--on')?.dataset.settingsEnterStyle ?? '',
+      saved,
+    }
+  })
+  assert(switched.active === 'logseq' && switched.saved === 'logseq', `切到 Logseq 应选中并落盘：${JSON.stringify(switched)}`)
+
+  await openFirstPage(page)
+  await page.waitForSelector('#editor .blk')
+  await page.waitForTimeout(250)
+  const fx = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const host = window.__qua.blocks().find((b) => b.id !== rootId && b.children === 0 && b.text.length > 3)
+    const sid = ed.insert.insertBlockAfter(host.id, '甲乙丙')
+    const kid = ed.insert.insertBlockAfter(sid, '子')
+    ed.struct.indent(kid)
+    const leafHost = window.__qua.blocks().find((b) => b.id !== sid && b.id !== rootId && b.children === 0 && b.text.length > 3)
+    const leaf = ed.insert.insertBlockAfter(leafHost.id, '丁戊')
+    return { sid, kid, leaf }
+  })
+  await page.evaluate((id) => window.__qua.focusBlock(id, 1), fx.sid)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const childCase = await page.evaluate(({ sid }) => {
+    const rows = [...document.querySelectorAll('.blk[data-block-id]')]
+    const row = (id) => rows.find((el) => el.dataset.blockId === id)
+    const all = window.__qua.blocks()
+    const orig = all.find((b) => b.id === sid)
+    const right = all.find((b) => b.text === '乙丙')
+    return {
+      origText: orig?.text ?? '',
+      origKids: orig?.children ?? 0,
+      depth: Number(row(sid)?.dataset.depth ?? -1),
+      rightId: right?.id ?? '',
+      rightDepth: right ? Number(row(right.id)?.dataset.depth ?? -2) : -2,
+      sel: window.__qua.snapshot().selection,
+    }
+  }, fx)
+  assert(childCase.origText === '甲', `Logseq 风格段中 Enter：原块应留左半：${JSON.stringify(childCase)}`)
+  assert(childCase.origKids === 2, `原块应保原有子树并让右半成为首个子块：${JSON.stringify(childCase)}`)
+  assert(childCase.rightId !== '' && childCase.rightDepth === childCase.depth + 1, `展开有子块时右半应为首个子块：${JSON.stringify(childCase)}`)
+  assert(childCase.sel?.aBlock === childCase.rightId && childCase.sel?.aOff === 0, `光标应落新块 0 位：${JSON.stringify(childCase.sel)}`)
+
+  await page.evaluate((id) => window.__qua.focusBlock(id, 1), fx.leaf)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const leafCase = await page.evaluate(({ leaf }) => {
+    const rows = [...document.querySelectorAll('.blk[data-block-id]')]
+    const depth = (id) => Number(rows.find((el) => el.dataset.blockId === id)?.dataset.depth ?? -1)
+    const orig = window.__qua.blocks().find((b) => b.id === leaf)
+    const right = window.__qua.blocks().find((b) => b.text === '戊')
+    return {
+      origText: orig?.text ?? '',
+      origKids: orig?.children ?? -1,
+      depth: depth(leaf),
+      rightId: right?.id ?? '',
+      rightDepth: right ? depth(right.id) : -2,
+    }
+  }, fx)
+  assert(leafCase.origText === '丁', `叶子块左半留在原块：${JSON.stringify(leafCase)}`)
+  assert(leafCase.origKids === 0, `新块不应成为叶子的子块：${JSON.stringify(leafCase)}`)
+  assert(leafCase.rightId !== '' && leafCase.rightDepth === leafCase.depth, `叶子块右半应进下一同级：${JSON.stringify(leafCase)}`)
+
+  // 块首：两档共用同一规则（上方空块、原块不动）
+  const headId = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const host = window.__qua.blocks().find((b) => b.id !== rootId && b.children === 0 && b.text.length > 3)
+    return ed.insert.insertBlockAfter(host.id, '块首甲乙')
+  })
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), headId)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const headCase = await page.evaluate(({ headId }) => {
+    const rows = [...document.querySelectorAll('.blk[data-block-id]')]
+    const idx = rows.findIndex((el) => el.dataset.blockId === headId)
+    const orig = window.__qua.blocks().find((b) => b.id === headId)
+    const sel = window.__qua.snapshot().selection
+    return {
+      origText: orig?.text ?? '',
+      depth: Number(rows[idx]?.dataset.depth ?? -1),
+      aboveId: sel?.aBlock ?? '',
+      aboveText: window.__qua.blocks().find((b) => b.id === sel?.aBlock)?.text ?? 'x',
+      aboveDepth: Number(rows.find((el) => el.dataset.blockId === sel?.aBlock)?.dataset.depth ?? -2),
+      before: rows[idx - 1]?.dataset.blockId === sel?.aBlock,
+    }
+  }, { headId })
+  assert(headCase.origText === '块首甲乙', `块首 Enter 原块一字不动：${JSON.stringify(headCase)}`)
+  assert(
+    headCase.aboveId !== headId && headCase.aboveText === '' && headCase.aboveDepth === headCase.depth && headCase.before,
+    `块首 Enter 应在原块上方插空块：${JSON.stringify(headCase)}`,
+  )
+
+  // 块尾：两档共用（展开有子块 ⇒ 首个子块空块）
+  const tailFx = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const host = window.__qua.blocks().find((b) => b.id !== rootId && b.children === 0 && b.text.length > 3)
+    const tid = ed.insert.insertBlockAfter(host.id, '尾父')
+    const kid = ed.insert.insertBlockAfter(tid, '尾子')
+    ed.struct.indent(kid)
+    return { tid }
+  })
+  await page.evaluate((id) => window.__qua.focusBlock(id, 2), tailFx.tid)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const tailCase = await page.evaluate(({ tid }) => {
+    const rows = [...document.querySelectorAll('.blk[data-block-id]')]
+    const idx = rows.findIndex((el) => el.dataset.blockId === tid)
+    const orig = window.__qua.blocks().find((b) => b.id === tid)
+    const sel = window.__qua.snapshot().selection
+    return {
+      origText: orig?.text ?? '',
+      origKids: orig?.children ?? -1,
+      depth: Number(rows[idx]?.dataset.depth ?? -1),
+      childId: sel?.aBlock ?? '',
+      childText: window.__qua.blocks().find((b) => b.id === sel?.aBlock)?.text ?? 'x',
+      childDepth: Number(rows.find((el) => el.dataset.blockId === sel?.aBlock)?.dataset.depth ?? -2),
+      firstChildDom: rows[idx + 1]?.dataset.blockId === sel?.aBlock,
+    }
+  }, tailFx)
+  assert(tailCase.origText === '尾父' && tailCase.origKids === 2, `块尾 Enter 应保留原块并多一个子块：${JSON.stringify(tailCase)}`)
+  assert(
+    tailCase.childId !== '' && tailCase.childText === '' && tailCase.childDepth === tailCase.depth + 1 && tailCase.firstChildDom,
+    `块尾 Enter 展开有子块应插空的首个子块：${JSON.stringify(tailCase)}`,
+  )
+
+  // 同块选区 + Enter：先删选区，再按风格拆（原块留左半，右半进下一同级）
+  const selId = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const host = window.__qua.blocks().find((b) => b.id !== rootId && b.children === 0 && b.text.length > 3)
+    return ed.insert.insertBlockAfter(host.id, 'abcdefghij')
+  })
+  await page.evaluate((id) => window.__qua.focusBlock(id, 2), selId)
+  await page.keyboard.down('Shift')
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
+  await page.keyboard.up('Shift')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const selCase = await page.evaluate(({ selId }) => {
+    const blocks = window.__qua.blocks()
+    const orig = blocks.find((b) => b.id === selId)
+    const right = blocks.find((b) => b.text === 'ghij')
+    const sel = window.__qua.snapshot().selection
+    return {
+      origText: orig?.text ?? '',
+      rightId: right?.id ?? '',
+      leaked: blocks.some((b) => b.text.includes('cdef')),
+      sel,
+    }
+  }, { selId })
+  assert(selCase.origText === 'ab' && !selCase.leaked, `选区应先删再拆：${JSON.stringify(selCase)}`)
+  assert(selCase.rightId !== '' && selCase.sel?.aBlock === selCase.rightId && selCase.sel?.aOff === 0, `右半应进新块且光标落 0 位：${JSON.stringify(selCase)}`)
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(120)
+  const undoneSel = await page.evaluate(({ selId }) => window.__qua.blocks().find((b) => b.id === selId)?.text ?? '', { selId })
+  assert(undoneSel === 'abcdefghij', `选区删除 + 拆分应一步撤销：${undoneSel}`)
+
+  await ctx.close()
+  return '设置·界面两档；默认 Roam；切 Logseq 落盘；段中拆原块留左半/子树，右半按落点进首子或同级'
+})
+
+await check('T578 标题级别：一屏只有聚焦根占 H1，其余标题最大 H2 且标记/字号同源', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props, children = []) => ({
+      id,
+      content: text === '' ? [] : [{ t: 'text', v: text }],
+      children,
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(
+        mk('T578-page', 'T578页面', { _aliases: ['T578页面'], _lists: ['page'] }, [
+          mk('T578-h1', '一级节', { _style: 'h' }, [
+            mk('T578-h2', '二级节', { _style: 'h' }, [
+              mk('T578-h3', '三级节', { _style: 'h' }),
+            ]),
+          ]),
+          mk('T578-holder', '容器', {}, [
+            mk('T578-holder-h', '容器内标题', { _style: 'h' }),
+          ]),
+        ]),
+      )
+    })
+  })
+  const openPageNow = async () => {
+    await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T578-page' }))
+    await page.waitForFunction(() => document.querySelector('#editor .blk[data-block-id="T578-h1"]'))
+  }
+  const zoom = async (id) => {
+    await page.evaluate((bid) => window.__qua.invoke('core.block/focus-block', { blockId: bid }), id)
+    await page.waitForFunction((bid) => document.querySelector(`#editor .blk[data-block-id="${bid}"]`), id)
+  }
+  const read = (id) =>
+    page.evaluate((bid) => {
+      const el = document.querySelector(`#editor .blk[data-block-id="${bid}"]`)
+      if (!el) return null
+      const tx = el.querySelector('.tx')
+      return {
+        level: el.dataset.headingLevel ?? '',
+        marker: el.querySelector('.marker-mark')?.textContent ?? '',
+        fs: getComputedStyle(tx || el).fontSize,
+      }
+    }, id)
+  const token = (name) => page.evaluate((n) => getComputedStyle(document.body).getPropertyValue(n).trim(), name)
+  const [xl, lg, md, xxl] = await Promise.all([
+    token('--ui-fs-xl'),
+    token('--ui-fs-lg'),
+    token('--ui-fs-md'),
+    token('--ui-fs-2xl'),
+  ])
+
+  await openPageNow()
+  const pageTitle = await page.evaluate(() => {
+    const el = document.querySelector('#editor .blk[data-block-id="T578-page"] .blk-alias-name')
+    return el ? getComputedStyle(el).fontSize : ''
+  })
+  assert(pageTitle === xxl, `页标题仍是唯一 2xl 大标题：${pageTitle} vs ${xxl}`)
+  const p1 = await read('T578-h1')
+  const p2 = await read('T578-h2')
+  const p3 = await read('T578-h3')
+  assert(
+    p1.level === '2' && p1.marker === 'H2' && p1.fs === xl,
+    `页内顶层标题应落 H2/19px：${JSON.stringify(p1)}（期望 ${xl}）`,
+  )
+  assert(
+    p2.level === '3' && p2.marker === 'H3' && p2.fs === lg,
+    `嵌套一级标题应落 H3：${JSON.stringify(p2)}（期望 ${lg}）`,
+  )
+  assert(
+    p3.level === '4' && p3.marker === 'H4' && p3.fs === md,
+    `再嵌一级应落 H4/正文档：${JSON.stringify(p3)}（期望 ${md}）`,
+  )
+
+  // 聚焦非标题根：根没有标题角色，正文标题依旧封顶 H2
+  await zoom('T578-holder')
+  const holderH = await read('T578-holder-h')
+  assert(
+    holderH.level === '2' && holderH.marker === 'H2' && holderH.fs === xl,
+    `聚焦非标题根时，标题仍封顶 H2：${JSON.stringify(holderH)}`,
+  )
+
+  // 聚焦标题块：它自己占这一屏的 H1，子标题从 H2 起
+  await openPageNow()
+  await zoom('T578-h1')
+  const z1 = await read('T578-h1')
+  const z2 = await read('T578-h2')
+  const z3 = await read('T578-h3')
+  assert(
+    z1.level === '1' && z1.marker === 'H1' && z1.fs === xxl,
+    `聚焦标题块应占 H1/24px：${JSON.stringify(z1)}（期望 ${xxl}）`,
+  )
+  assert(
+    z2.level === '2' && z2.marker === 'H2' && z2.fs === xl,
+    `聚焦根的下一级标题应是 H2：${JSON.stringify(z2)}`,
+  )
+  assert(
+    z3.level === '3' && z3.marker === 'H3' && z3.fs === lg,
+    `聚焦根的孙级标题应是 H3：${JSON.stringify(z3)}`,
+  )
+
+  await ctx.close()
+  return '非聚焦面顶层标题 H2/19px、嵌套 H3/H4；聚焦非标题根仍封顶 H2；聚焦标题根占 H1/24px，子标题 H2/H3'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

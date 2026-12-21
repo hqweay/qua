@@ -166,7 +166,7 @@ import { scopedOps } from './core/kb/scoped.ts'
 import { ProposalBook, createProposalKb } from './app/wiring/proposal.ts'
 import type { ProposalApplyResult } from './core/ai/proposal.ts'
 import { migrateMathBlocks } from './core/model/math-migration.ts'
-import { currentLibraryIdOf, DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
+import { currentLibraryIdOf, SYNC_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { snapshotRootsOfIds, snapshotRootsOfOps } from './core/sync/snapshot-roots.ts'
@@ -178,7 +178,13 @@ import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge 
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupThemes, type ThemeAppearance, type ThemesController } from './app/wiring/themes.ts'
 import { createBrowserThemePluginHost, createDesktopThemePluginHost, THEME_PLUGIN_STORAGE_KEY } from './app/wiring/theme-plugin-host.ts'
-import { darkQuery, resolveActiveTheme } from './core/infra/theme.ts'
+import {
+  DEFAULT_DARK_THEME_ID,
+  DEFAULT_LIGHT_THEME_ID,
+  darkQuery,
+  effectiveThemeSelection,
+  resolveActiveTheme,
+} from './core/infra/theme.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
 import { setupFind, type FindController } from './app/wiring/find.ts'
@@ -222,7 +228,7 @@ import { composeExportSurface, type ExportSurfaceDeps } from './ui/export/surfac
 import { ExportImageTooLarge, rasterizeExportSurface } from './ui/export/raster.ts'
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
-import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, bookKindOf, isImageMime, isVideoMime, type AssetMeta } from './core/infra/assets.ts'
+import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, isImageMime, isVideoMime, readerKindOf, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
@@ -252,6 +258,9 @@ import {
 } from './core/infra/workspace.ts'
 import type { DeviceState } from './core/storage/device.ts'
 import { readingFractionOf } from './core/storage/prefs.ts'
+import { libraryStateOf, mergeLibraryState, type LibraryState } from './core/storage/state-subject.ts'
+import { cellsOfLibraryState } from './core/sync/state-cells.ts'
+import { keepStateConflict, takeStateConflict } from './core/sync/state-conflicts.ts'
 import { readRawSync, writeRawSync } from './core/storage/local-storage.ts'
 import { WORKSPACE_VERSION } from './core/infra/workspace.ts'
 import { createLibraryClient, type LibraryClient, type LibraryReadBridge } from './core/storage/library-client.ts'
@@ -1737,11 +1746,7 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
 /** 主题装配在 `runTx` 之后创建；之前（极少数早到的系统外观事件）用默认主题兜底 */
 let themesController: ThemesController | null = null
 const fallbackThemeAppearance = (): ThemeAppearance => {
-  const r = resolveActiveTheme(
-    { mode: prefs().theme, lightTheme: prefs().lightTheme, darkTheme: prefs().darkTheme },
-    darkQuery.matches,
-    [],
-  )
+  const r = resolveActiveTheme(effectiveThemeSelection(prefs()), darkQuery.matches, [])
   return {
     themeId: r.themeId,
     variant: r.variant,
@@ -2117,6 +2122,23 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     if (prefs().imageAvif === on) return
     prefs().imageAvif = on
     scheduleDeviceSave()
+  },
+  patchEnterStyle: (style) => {
+    if (prefs().enterStyle === style) return
+    prefs().enterStyle = style
+    scheduleDeviceSave()
+  },
+  setLibraryThemeDefault: (variant, themeId) => {
+    prefs().libraryTheme = { ...prefs().libraryTheme, [variant]: themeId }
+    scheduleDeviceSave()
+    applyChrome()
+  },
+  followLibraryTheme: (variant) => {
+    prefs().themeCustomized = { ...prefs().themeCustomized, [variant]: false }
+    if (variant === 'light') prefs().lightTheme = DEFAULT_LIGHT_THEME_ID
+    else prefs().darkTheme = DEFAULT_DARK_THEME_ID
+    scheduleDeviceSave()
+    applyChrome()
   },
   patchLinkTitleOnPaste: (on) => {
     if (prefs().linkTitleOnPaste === on) return
@@ -3650,6 +3672,28 @@ function decodeSyncRows(raw: RawLibraryRows): SyncBlockEntry[] {
   return out
 }
 
+/** 把归一后的库编排写回当前状态（同步收端与冲突解决共用一条路） */
+function applyLibraryStateToDevice(next: LibraryState): void {
+  const merged = mergeLibraryState(device.prefs, next)
+  // 保持 `device.prefs` 的对象身份：模块里可能已按引用持有它，换对象会让旧引用停在上一份
+  Object.assign(device.prefs, merged.prefs)
+  device.folded = merged.folded
+  device.bodyFolded = merged.bodyFolded
+  device.conflicts = merged.conflicts ?? []
+  if (mainEd) {
+    mainEd.doc.folded = merged.folded
+    mainEd.doc.bodyFolded = merged.bodyFolded
+  }
+  setLibraryKeys(device.prefs.libraryKeys)
+  scheduleDeviceSave()
+}
+
+function conflictValuePreview(value: unknown): string {
+  if (value === undefined) return '—'
+  const s = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
+  return s.length > 80 ? `${s.slice(0, 77)}…` : s
+}
+
 /**
  * **造引擎**（四个端口里三个走 IPC，一个接本地库）。
  *
@@ -3676,6 +3720,7 @@ function buildSyncEngine(
     !bridge.syncBeginFull ||
     !bridge.syncHashes ||
     !bridge.syncVersions ||
+    !bridge.syncStateHashes ||
     !bridge.syncOrphanHashes
   ) {
     return null
@@ -3757,8 +3802,16 @@ function buildSyncEngine(
         addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: opts?.purge })
         scheduleSave()
       },
-      /** 引擎推进包游标前会等它：落盘失败 ⇒ 这一轮 pull 失败、游标不动 */
-      flush: () => flushSave(),
+      /** 当前库编排事实（主语＝库）：引擎把它展开成 `l:` 格随同步走 */
+      libraryState: () => libraryStateOf(device),
+      /** 收端合出来的库编排：归一后落回状态，编辑器折叠表同步，再走同一条设备落盘队列 */
+      applyLibraryState: (next) => applyLibraryStateToDevice(next),
+      /** 引擎推进包游标前会等它：库内容与库编排都要落盘，失败 ⇒ 这一轮 pull 失败、游标不动 */
+      flush: async () => {
+        const workspaceSaved = await flushSave()
+        const deviceSaved = await flushDeviceSave()
+        return workspaceSaved && deviceSaved
+      },
       /**
        * **一棵子树的 id（含已软删的后代）**：远端 purge 要级联到本地多出来的后代，
        * 否则它们的行会变成「父行删了、自己还在」的孤儿（与本地 `purgeTrash` 同一个洞）。
@@ -3819,7 +3872,7 @@ function buildSyncEngine(
       // 写入者 id 是库级的（每个库独立），不再是装机的 deviceId——
       // 否则同机多库/整目录克隆 join 后，各实例把对方的包当自己的跳过。
       dev: syncStatusCache.writerId ?? syncDeviceId,
-      schema: DB_SCHEMA_VERSION,
+      schema: SYNC_SCHEMA_VERSION,
       // 与主进程同源（见 `syncStatusCache.epoch`）：两边不一致会让 AAD 不匹配
       epoch: syncStatusCache.epoch,
       now: () => Date.now(),
@@ -3915,6 +3968,21 @@ const syncConfigBase = (): SyncConfigDeps => {
     snapshotNow: (label) => snapshotNow(label),
     forkSnapshot: (snapshotName) => forkSnapshot(snapshotName),
     deleteSnapshot: (snapshotName) => deleteSnapshot(snapshotName),
+    stateConflicts: () => {
+      const state = libraryStateOf(device)
+      const currentByKey = new Map(cellsOfLibraryState(state).map((c) => [c.key, c.value]))
+      return (state.conflicts ?? []).map((entry) => ({
+        id: entry.id,
+        field: entry.cellKey,
+        current: conflictValuePreview(currentByKey.get(entry.cellKey)),
+        other: conflictValuePreview(entry.value),
+      }))
+    },
+    resolveStateConflict: (id, action) => {
+      const current = libraryStateOf(device)
+      applyLibraryStateToDevice(action === 'take' ? takeStateConflict(current, id) : keepStateConflict(current, id))
+      refreshAfterExternalWrite()
+    },
     toast: (text, kind) => app.toast(text, kind),
   }
 }
@@ -3991,8 +4059,8 @@ function readerFaceDeps(): ReaderFaceDeps {
       if (!b) return null
       const source = assetSourceOf(b)
       const view = source ? sourceViewOf(source) : null
-      if (!view || !assetViewUsable(view)) return null
-      const kind = bookKindOf(view.mime)
+      if (!source || !view || !assetViewUsable(view)) return null
+      const kind = readerKindOf(source, view.mime)
       return kind ? { url: view.url, kind } : null
     },
     progressOf: (id) => prefs().readingProgress[id],
@@ -4205,6 +4273,7 @@ const {
   scheduleSave,
   forceReplaceNow,
   saveDeviceNow,
+  flushDeviceSave,
   scheduleDeviceSave,
   txRun,
   run,
@@ -5867,6 +5936,7 @@ void syncCliAgentsOnBoot()
 syncAcpRegistryToMain()
 
 const app: App = {
+  enterStyle: () => prefs().enterStyle,
   openAiBatch: place => {
     if (place === 'tab') assistant.openInTab()
     else assistant()
@@ -6527,8 +6597,8 @@ const app: App = {
    * 原生对话框只在主进程有，而这条路浏览器里也能走通，没必要分两套。
    */
   pickImage: () => assets.pickImageViaFileInput(),
-  /** 插入**图片块**（图独占一块）：与 `pickImage` 共用校验与入库，落点不同 */
-  insertImageBlock: (blockId) => assets.pickImageBlock(blockId),
+  /** 插入**文件块**（图片/PDF/EPUB/Markdown 独占一块）：与 `pickImage` 共用校验与入库，落点不同 */
+  insertFileBlock: (blockId) => assets.pickFileBlock(blockId),
   /** 引用本机媒体：只登记来源，不拷贝字节 */
   referenceMedia: (blockId) => assets.pickExternalMediaBlock(blockId),
   pickAssetValue: (onPick, opts) => assets.pickAssetValue(onPick, opts),
@@ -6889,7 +6959,7 @@ const app: App = {
     const b = kb.get(id)
     const source = b ? assetSourceOf(b) : null
     const view = source ? sourceViewOf(source) : null
-    const kind = view && assetViewUsable(view) ? bookKindOf(view.mime) : null
+    const kind = source && view && assetViewUsable(view) ? readerKindOf(source, view.mime) : null
     if (!kind) {
       app.toast(t('ui.reader.noFile'), 'warn')
       return false
@@ -8204,6 +8274,54 @@ interface KernelLinkLike {
   onMessage: (cb: (data: unknown) => void) => void
   post: (message: unknown) => void
 }
+type ApiReply = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string } }
+
+/**
+ * 机器接口资产上传（`POST /v1/assets` → 主进程 → 本渲染层）：走与编辑器导入同一个
+ * `assetStore.put`（hash / 嗅探 / 尺寸 / 像素炸弹守卫一份），但不做 AVIF 压缩——字节原样入库，
+ * hash 就是上传字节的 SHA-256。入库后登记视图索引、交给 OCR、触发导入同步。
+ */
+async function importAssetFromApi(msg: { bytes?: unknown; mime?: unknown; name?: unknown }): Promise<ApiReply> {
+  try {
+    const raw = msg.bytes instanceof ArrayBuffer ? new Uint8Array(msg.bytes) : null
+    if (!raw || raw.byteLength === 0) return { ok: false, error: { code: 'bad-args', message: 'empty asset body' } }
+    const mime = typeof msg.mime === 'string' ? msg.mime : ''
+    const name = typeof msg.name === 'string' ? msg.name : ''
+    const blob = name !== '' ? new File([raw], name, { type: mime }) : new Blob([raw], { type: mime })
+    // 与编辑器导入同一条入库路径（含设置里的 AVIF 压缩决策）；返回的 hash 是最终入库字节的 hash
+    const outcome = await assets.ingestAssetBlob(blob)
+    if (!outcome.ok) {
+      const failure = outcome.failure
+      if (failure.kind === 'unavailable') {
+        return { ok: false, error: { code: 'renderer-unavailable', message: 'asset store is not available' } }
+      }
+      if (failure.kind === 'too-large') {
+        return { ok: false, error: { code: 'payload-too-large', message: `asset exceeds the ${failure.limitMb} MB limit` } }
+      }
+      if (failure.kind === 'markdown-invalid') {
+        return { ok: false, error: { code: 'invalid-value', message: 'markdown file is not valid UTF-8' } }
+      }
+      return {
+        ok: false,
+        error: { code: 'invalid-value', message: failure.error instanceof Error ? failure.error.message : String(failure.error) },
+      }
+    }
+    const meta = outcome.meta
+    return {
+      ok: true,
+      result: {
+        hash: meta.hash,
+        mime: meta.mime,
+        size: meta.size,
+        ...(meta.w !== undefined ? { w: meta.w } : {}),
+        ...(meta.h !== undefined ? { h: meta.h } : {}),
+        url: assetUrl(meta.hash),
+      },
+    }
+  } catch (e) {
+    return { ok: false, error: { code: 'invoke-failed', message: e instanceof Error ? e.message : String(e) } }
+  }
+}
 const kernelBridge = (
   window as unknown as { kb?: { kernel?: { attach: () => Promise<KernelLinkLike> } } }
 ).kb?.kernel
@@ -8213,7 +8331,11 @@ void kernelBridge
     await apiLibraryReady
     link.onMessage((data) => {
       if (!data || typeof data !== 'object') return
-      const m = data as { type?: unknown; id?: unknown; envelope?: unknown; action?: unknown }
+      const m = data as { type?: unknown; id?: unknown; envelope?: unknown; action?: unknown; bytes?: unknown; mime?: unknown; name?: unknown }
+      if (m.type === 'qua/api/asset-put' && typeof m.id === 'string') {
+        void importAssetFromApi(m).then((reply) => link.post({ type: 'qua/api/result', id: m.id, reply }))
+        return
+      }
       if (m.type !== 'qua/api/invoke' || typeof m.id !== 'string') return
       const action = typeof m.action === 'string' && m.action !== '' ? m.action : undefined
       void apiDispatch(m.envelope, action).then((reply) => link.post({ type: 'qua/api/result', id: m.id, reply }))

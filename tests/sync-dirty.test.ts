@@ -24,6 +24,7 @@ import {
   hashesOfBlocks,
   markDirty,
   readDirtyState,
+  stateHashes,
   takeDirty,
   versionsOf,
 } from '../electron/library/dirty.ts'
@@ -150,6 +151,16 @@ test('按块取哈希：范围不串到相邻 id', () => {
   assert.deepEqual(hashesOfBlocks(db, ['b1']).map((r) => r.key).sort(), ['b:b1#content', 'b:b1#p:x'])
   assert.deepEqual(hashesOfBlocks(db, ['b1x']).map((r) => r.key), ['b:b1x#content'])
   assert.deepEqual(hashesOfBlocks(db, []), [])
+  db.close()
+})
+
+test('库编排格哈希：只取 l: 前缀，不混块格', () => {
+  const db = opened(tmpDb())
+  insertVersion(db, 'b:b1#content', 'hb')
+  insertVersion(db, 'l:dock', 'hd')
+  insertVersion(db, 'l:folded:b1', 'hf')
+  insertVersion(db, 'l:folded:b2', 'hf2')
+  assert.deepEqual(stateHashes(db).map((r) => r.key).sort(), ['l:dock', 'l:folded:b1', 'l:folded:b2'])
   db.close()
 })
 

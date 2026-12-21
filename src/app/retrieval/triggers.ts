@@ -281,7 +281,6 @@ function buildMemberGroup(
           )
         : [tagName]
     const hint = [ownAliasHint, tagHintNames.map((n) => `#${n}`).join('、')].filter(Boolean).join(' · ')
-
     hits.push({
       sort: {
         rank: effectiveRank,

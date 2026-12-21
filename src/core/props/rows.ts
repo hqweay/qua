@@ -799,36 +799,44 @@ export function gutterFieldsOf(block: Block, forest: readonly Block[], derive?: 
 }
 
 /**
- * **代表字段在这一块上的当前图标**：行内原子的 idle 槽里，脸（身份）之外
- * 唯一允许进槽的动态信号——由成员的某个标签提名（`_representative`）那一条
- * 单值 `select` 的当前值图标，与它在自己行 gutter 上画的是同一枚
- * （`gutterIconOf` 同一份解析：选项图标 ?? 定义图标）。
+ * **块自己的状态图标**：行内实例原子 idle 槽的唯一动态信号，与块自己行 gutter 上的
+ * 状态图标同源（`gutterIconOf`：选项图标 ?? 定义图标）。
  *
- * 选取规则（读侧，与写入口 `setRepresentativeField` 的守卫同口径）：
- * 沿 `_tags` 序逐个看提名，第一个「已声明于该标签、单值 select、有值、
- * 选项可解析且图标可解析」的提名胜出；逐级跳过不可解析者（块标借形只认第一枚标签，
- * 这里按可解析提名过滤，是另一条判据）。未填不认领：定义图标不是值，
- * 在原子里画它等于伪造状态——自己行未填画定义图标是「入口在」，
- * 那是入口语义，不搬进提及面。
+ * 有效值 = 显式提名（`_representative`）＞ 默认（块自己 gutter 第一枚已填单值 select）。
+ *
+ *   · 有有效提名（标签已声明、单值 select）时，槽归这条提名所有：它没填就不显，
+ *     不拿别的字段递补——用户显式选定了这一格，没值就是没有；
+ *   · 没有提名时按块自己 gutter 的同一顺序（标签声明在前、自有在后）取第一枚
+ *     **已填**、单值 `select`、选项可解析且图标可解析的字段；
+ *     未填（定义图标是「入口在」不是状态）、多值（单个图标说不清哪几个值）、
+ *     checkbox（方框会被读成可打勾的开关）都不认领。
  */
-export function representativeIconOf(
+export function statusIconOf(
   block: Block,
   forest: readonly Block[],
   derive?: RowDerive,
 ): string | undefined {
   const tags = derive?.tags ?? tagTargetsById(forest)
   const defs = derive?.defs ?? new Map(allPropDefs(forest).map((d) => [d.id, d]))
+  let nominated = false
   for (const tag of resolveTagIds(block, tags)) {
     const repId = representativeOf(tag)
     if (repId === undefined) continue
     if (!declaredFieldIds(tag).includes(repId)) continue
     const def = defs.get(repId)
     if (!def || propKindOf(def) !== 'select' || cardinalityOf(def) !== 'one') continue
+    nominated = true
     if (!hasValue(block, repId)) continue
     const choice = choiceByValue(def, valueOf(block, repId))
     if (!choice) continue
     const icon = gutterIconOf(def, choice)
     if (icon !== undefined) return icon
+  }
+  if (nominated) return undefined
+  const fields = gutterFieldsFor([block], forest, derive).get(block.id) ?? []
+  for (const field of fields) {
+    if (field.kind !== 'select' || field.cardinality !== 'one' || !field.filled || !field.choice) continue
+    if (field.icon !== undefined) return field.icon
   }
   return undefined
 }

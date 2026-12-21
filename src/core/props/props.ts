@@ -113,11 +113,12 @@ export function isFieldHiddenRefs(v: unknown): boolean {
 /**
  * **提名代表字段**的系统属性（标签块上的单值指针：一条定义块 id）。
  *
- * 一块可以有多个选项字段，原子 idle 槽只有一格——槽回答「它现在处于什么状态」
- * 必须由标签提名唯一一条（成员的生命周期轴），而不是渲染层按声明序猜。
+ * 一块可以有多个选项字段，原子 idle 槽只有一格——槽回答「它现在处于什么状态」：
+ * 默认取块自己 gutter 上第一枚已填单值 `select` 的图标（与块行同一个顺序），
+ * 标签提名是显式覆盖（成员生命周期轴上有多个字段时指定哪一条代表它）。
  * 提名只认标签已声明（`_fieldDefs`）的单值 `select`（守卫在写入口
- * `setRepresentativeField`，读侧 `representativeIconOf` 再验一遍，两处同一口径）；
- * 缺省不落盘（没有提名 ＝ 成员在原子里没有代表图标，与今天一致）。
+ * `setRepresentativeField`，读侧 `statusIconOf` 再验一遍，两处同一口径）；
+ * 缺省不落盘（没有提名 ＝ 跟随块自己的状态图标）。
  */
 export const REPRESENTATIVE_PROP = '_representative'
 
@@ -1711,6 +1712,39 @@ export function hasAnyFieldOf(block: Block, find: (id: string) => Block | undefi
   return false
 }
 
+/**
+ * **块中拆分（Enter）时的属性分家：值属性随前半走，身份留在原块。**
+ *
+ * 「是任务」「优先级」这类值属性说的是**这一行写的那句话**；拆开后那句话是
+ * 前半（上方新块），下半只是续文 —— 让续文继承任务标记，读起来就是
+ * 「后半莫名其妙带了个方框」。自有槽（`_ownProps`）跟着值一起走：
+ * 槽是值的声明，两者分开会让「这一栏在不在」在两块上各答一半。
+ *
+ * 前半没有字（`leftEmpty`，块首 Enter 只是想在上方补一行空块）就没有「那句话」
+ * 可指 ⇒ 值属性与自有槽**原地不动**，否则原块的方框／字段会飞进上方那行空块，
+ * 留下一个带着任务状态却一字不写的幽灵行。
+ *
+ * `_` 开头的系统属性（地址、露面、日期、查询…）是**块身份**，不属于内容 ——
+ * 原块保 id，身份也保在原块；标签声明（`_tags`／`_fieldDefs`）同理不搬，
+ * 所以靠标签拿到这一栏的块拆开后两半都还带着声明，这是分类的本义，不是 bug。
+ */
+export function splitPropsForEnter(
+  props: BlockProps | undefined,
+  leftEmpty: boolean,
+): { moved: BlockProps | undefined; kept: BlockProps | undefined } {
+  if (!props || leftEmpty) return { moved: undefined, kept: props }
+  const moved: BlockProps = {}
+  const kept: BlockProps = {}
+  for (const [k, v] of Object.entries(props)) {
+    if (k === OWN_PROPS_PROP || !k.startsWith('_')) moved[k] = v
+    else kept[k] = v
+  }
+  return {
+    moved: Object.keys(moved).length > 0 ? moved : undefined,
+    kept: Object.keys(kept).length > 0 ? kept : undefined,
+  }
+}
+
 export function valueOf(block: Block, propId: string): unknown {
   return block.props?.[propId]
 }
@@ -1749,7 +1783,7 @@ export {
   targetValueOf,
   manageFieldsOf,
   planManageFields,
-  representativeIconOf,
+  statusIconOf,
   rowDeriveOf,
   rowVisibleIn,
 } from './rows.ts'

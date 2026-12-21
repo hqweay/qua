@@ -88,7 +88,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/split-block': (_a, app) => {
     const id = curBlock(app)
     if (!id) return false
-    app.ed.struct.split(id, app.ed.caretOffset())
+    app.ed.struct.split(id, app.ed.caretOffset(), app.enterStyle())
     return true
   },
   // ⌘A：接管原生全选（系统键归命令表）——见 `view/editor.ts` 的 `selectAll` 注释
@@ -638,14 +638,14 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
 
   /**
-   * **插入图片块**（图独占一块）：选文件 → 校验 → 入库 → 落成一块。
+   * **插入文件块**（图片/PDF/EPUB/Markdown 独占一块）：选文件 → 校验 → 入库 → 落成一块。
    *
    * 与 `insert-image` 的分别是**落点形状**：那条把图放进当前这一行（行内原子），
-   * 这条让图成为一块（自己的说明、尺寸与折叠）。`blockId` 由块菜单灌（右键的那一行）；
+   * 这条让文件成为一块（自己的说明、尺寸与折叠）。`blockId` 由块菜单灌（右键的那一行）；
    * 没灌就按光标所在块。入库是异步的，所以这条同样只能交给门面。
    */
-  'core.editor/insert-image-block': (a, app) => {
-    app.insertImageBlock(a.blockId === undefined ? undefined : S(a.blockId))
+  'core.editor/insert-file-block': (a, app) => {
+    app.insertFileBlock(a.blockId === undefined ? undefined : S(a.blockId))
     return true
   },
   'core.editor/reference-media': (a, app) => {

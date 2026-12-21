@@ -20,7 +20,7 @@ import {
   type AgentNativeSessionOutcome,
   type AssistantNativeSessionBinding,
 } from '../../src/core/ai/native-sessions.ts'
-import { normalizeAiUsage, type AiUsageTokens } from '../../src/core/ai/output-speed.ts'
+import { normalizeAiUsage } from '../../src/core/ai/output-speed.ts'
 import type { DelegatedTaskRunResult } from './delegation.ts'
 
 export const CHILD_DELEGATED_SYSTEM_PROMPT =

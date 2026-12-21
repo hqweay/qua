@@ -1011,6 +1011,9 @@ await check('E6 中文 IME：行内原子两侧组合输入、候选取消、提
    * 一次「连打中文」：组合 → 取消 → 再组合 → 提交。
    * `side` 决定光标落在原子的左边还是右边；断言**全部相对当次组合前的原子位置**。
    */
+  const settle = async (fn, arg, timeout = 5000) => {
+    await page.waitForFunction(fn, arg, { timeout }).catch(() => {})
+  }
   async function composeAt(side) {
     const before = await page.evaluate((id) => {
       const a = window.__qua.atoms().find((x) => x.blockId === id)
@@ -1027,7 +1030,7 @@ await check('E6 中文 IME：行内原子两侧组合输入、候选取消、提
 
     // ① 组合开始：拼音串进预编辑区，**未提交**
     await cdp.send('Input.imeSetComposition', { text: 'zhongwen', selectionStart: 8, selectionEnd: 8 })
-    await new Promise((r) => setTimeout(r, 200))
+    await settle(() => window.__qua.snapshot().composing === true && window.__qua.blocks().some((b) => b.text.includes('zhongwen')))
     const composing = await page.evaluate((id) => ({
       isComposing: window.__qua.snapshot().composing,
       seq: window.__qua.__editor.probe.compositionSeq.slice(-2).join(','),
@@ -1039,7 +1042,17 @@ await check('E6 中文 IME：行内原子两侧组合输入、候选取消、提
 
     // ② 候选**取消**（Esc 的语义：清空预编辑，什么都不该落进模型）
     await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
-    await new Promise((r) => setTimeout(r, 200))
+    await settle(() => window.__qua.snapshot().composing === false && !window.__qua.blocks().some((b) => b.text.includes('zhongwen')))
+    // 取消后浏览器可能把选区短暂落在不可编辑的原子上；等 reclaimCaret 把它收回 .tx 正文再提交终文。
+    await settle(
+      (id) => {
+        const s = document.getSelection()
+        const n = s?.anchorNode
+        const el = n?.nodeType === Node.ELEMENT_NODE ? n : n?.parentElement
+        return Boolean(el?.closest?.('.tx')) && !el?.closest?.('.atom') && Boolean(document.querySelector(`.blk[data-block-id="${id}"] .tx`)?.contains(n ?? null))
+      },
+      blockId,
+    )
     const cancelled = await page.evaluate((id) => {
       const a = window.__qua.atoms().find((x) => x.blockId === id)
       const b = window.__qua.blocks().find((x) => x.id === id)
@@ -1059,10 +1072,12 @@ await check('E6 中文 IME：行内原子两侧组合输入、候选取消、提
     //    ——注入器不再可信。真 IME 的「提交」对产品的可观察面只有两件事：
     //    组合终文站在选区锚点、compositionend 派发。这里用 Range 把「中文」插进
     //    选区锚点（与 IME 提交落字同位），再派发 compositionend 让编辑器读回。
-    await page.evaluate(() => {
+    await page.evaluate((id) => {
       const s = document.getSelection()
       const node = s?.anchorNode
       if (!node) throw new Error('没有选区锚点')
+      const tx = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest?.('.tx') ??
+        document.querySelector(`.blk[data-block-id="${id}"] .tx`)
       const text = document.createTextNode('中文')
       const r = document.createRange()
       r.setStart(node, s.anchorOffset)
@@ -1073,11 +1088,16 @@ await check('E6 中文 IME：行内原子两侧组合输入、候选取消、提
       sr.setStart(text, 2)
       sr.collapse(true)
       s.addRange(sr)
-      node.parentElement?.closest('.tx')?.dispatchEvent(
-        new CompositionEvent('compositionend', { data: '中文', bubbles: true }),
-      )
-    })
-    await new Promise((r) => setTimeout(r, 250))
+      tx?.dispatchEvent(new CompositionEvent('compositionend', { data: '中文', bubbles: true }))
+    }, blockId)
+    const prevZh = (before.text.match(/中文/g) ?? []).length
+    await settle(
+      ({ id, n }) => {
+        const b = window.__qua.blocks().find((x) => x.id === id)
+        return window.__qua.snapshot().composing === false && Boolean(b) && (b.text.match(/中文/g) ?? []).length >= n
+      },
+      { id: blockId, n: prevZh + 1 },
+    )
     const committed = await page.evaluate((id) => {
       const a = window.__qua.atoms().find((x) => x.blockId === id)
       const b = window.__qua.blocks().find((x) => x.id === id)
@@ -3163,21 +3183,18 @@ await check('E21 折叠后立刻刷新不丢：只有设备态未落（折叠表
   assert(pick, '前置：第一页里要有「带子行、带折叠键」的块')
   assert(pick.folded !== '1', '前置：目标块初始应是展开的')
   // 走命令面折叠自己（导轨点击要量命中区、且 headless 里点位不稳；折的是同一份 folded 状态）
-  await page.evaluate((id) => window.__qua.invoke('core.editor/toggle-collapse', { blockId: id }), pick.id)
-  await page.waitForTimeout(60)
-  const foldedNow = await page.evaluate(
-    (id) => document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.collapsed ?? '',
-    pick.id,
-  )
+  // 折叠与 beforeunload 在同一笔 evaluate 里发出：防抖窗口 250ms，跨进程往返在满载时可能超时把待落批次落完。
+  const navigated = page.waitForEvent('load', { timeout: 10000 }).then(() => true, () => false)
+  const { foldedNow, prevented } = await page.evaluate((id) => {
+    window.__qua.invoke('core.editor/toggle-collapse', { blockId: id })
+    const foldedNow = document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.collapsed ?? ''
+    const e = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(e)
+    return { foldedNow, prevented: e.defaultPrevented }
+  }, pick.id)
   assert(foldedNow === '1', `点折叠键应收起目标块（data-collapsed=${JSON.stringify(foldedNow)}）`)
   // 同 E20 的机制钉：折叠只动设备态（跟库走的那份在 settings 表，不进 KB op），
   // 未落判据必须把它也算上，否则纯折叠的刷新直接放行、折叠回滚。
-  const navigated = page.waitForEvent('load', { timeout: 10000 }).then(() => true, () => false)
-  const prevented = await page.evaluate(() => {
-    const e = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(e)
-    return e.defaultPrevented
-  })
   assert(prevented, '只有折叠未落时 beforeunload 也应被拦下（跟库走的视图状态同样会丢）——实际直接放行')
   assert(await navigated, '被拦下后应由拦截方在落盘完成后自己发起刷新（10s 内没等到）')
   await page.waitForFunction(() => Boolean(window.__qua))
@@ -3443,7 +3460,7 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
 
   // 取消：确认框关闭，资产不动，忙碌释放（还能再次触发）
   await page.evaluate(() => window.__qua.invoke('core/diagnostics/clean-unused-assets'))
-  await page.waitForSelector('.confirm', { timeout: 5000 })
+  await page.waitForSelector('.confirm', { state: 'attached', timeout: 8000 })
   const asked = await page.locator('.confirm .confirm-body').textContent()
   assert((asked ?? '').includes('永久删除'), `确认框应说明永久删除：${asked}`)
   await page.locator('.confirm .ghost').click()
@@ -3455,7 +3472,7 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
 
   // 确认：再次触发并确认，删除字节与索引；已引用资产保留
   await page.evaluate(() => window.__qua.invoke('core/diagnostics/clean-unused-assets'))
-  await page.waitForSelector('.confirm', { timeout: 5000 })
+  await page.waitForSelector('.confirm', { state: 'attached', timeout: 8000 })
   await page.locator('.confirm .confirm-ok').click()
   let afterRows = afterCancel
   for (let i = 0; i < 40; i++) {

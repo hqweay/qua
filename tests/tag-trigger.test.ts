@@ -90,6 +90,18 @@ test('# 别名命中：标签行显别名并指向主名；## 成员行也用命
   assert.equal(instancePick.tagId, 't1', '⌥↵/⇧↵ 落到逐字点名的那个标签，不是块上排第一的标签')
 })
 
+test('## 成员行：兼位为标签的成员也列出（候选集合同成员栏）', () => {
+  const host = tag('t1', ['人物'])
+  const sub = tag('t2', ['演员'])
+  sub.props = { ...sub.props, _tags: ['t1'] }
+  const triggers = hashTriggers([host, sub])
+  const rows = triggers.get('#')!.result!('人物', { instanceOnly: true }).rows
+  const instance = rows.find((r) => r.pick?.kind === 'instance')
+  assert.ok(instance, `打了标的标签块应作为成员行出现：${JSON.stringify(rows.map((r) => r.label))}`)
+  assert.equal(instance!.label, '#演员')
+  assert.equal(instance!.pick?.kind, 'instance')
+})
+
 const pageBlock = (id: string, aliases: string[]): Block => ({
   id,
   content: textRuns(aliases[0] ?? ''),

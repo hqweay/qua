@@ -89,6 +89,10 @@ export interface ApiBlockSummary {
   props: Record<string, unknown>
   /** 统一读取投影的属性行（含已声明未填、派生、待定、多值省略数；隐藏字段已过滤） */
   fields: ApiReadField[]
+  /** 文档模式（`_docMode:true` 时出现；聚焦成整屏时按文档排版，不改 `_style`） */
+  docMode?: boolean
+  /** 资产块指向的内容 hash（`_asset`，SHA-256 小写 hex；仅资产块有） */
+  asset?: string
   /** 日记块的日期（仅日记块有） */
   date?: string
   /** 子块摘要（仅 `includeChildren:true` 且 depth > 0 时出现） */
@@ -168,7 +172,7 @@ export interface ApiUpdateResult {
   /** 真的写入了为 true；`validateOnly: true` 的预检为 false（零写入） */
   updated: boolean
   /** 本次请求并生效的字段（按 text/tags/props/aliases 固定序） */
-  changed: ('text' | 'tags' | 'props' | 'aliases')[]
+  changed: ('text' | 'tags' | 'props' | 'aliases' | 'docMode')[]
   created: {
     tags: string[]
     choices: { prop: string; label: string }[]

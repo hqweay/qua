@@ -447,6 +447,7 @@ const qua = {
   syncBeginFull: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/begin-full'),
   syncHashes: (ids: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/hashes', ids),
   syncVersions: (keys: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/versions', keys),
+  syncStateHashes: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/state-hashes'),
   syncOrphanHashes: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/orphan-hashes'),
 
   /** 资产（内容寻址；字节走 ArrayBuffer；地址由主进程的 `qua-asset://` 协议接住） */

@@ -175,7 +175,7 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
     text.className = 'atom-label'
     text.textContent = kind === 'obj' ? label : `#${label}`
     /**
-     * **实例的字段入口**：只占那个已有的图标槽，不另加宽度——静止是目标的脸，
+     * **实例的字段入口**：只占那个已有的图标槽，不另加宽度——静止显块自己的状态，
      * 指上去变 chevron，点击开字段卡。没有字段 ⇒ 只剩名字，不假装有 body。
      * 标签类（`tag`）不加：它没有被归类到宿主，没有「这一格的值」可编辑。
      *
@@ -185,17 +185,13 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
      *
      * 入口在不在只看 `fields`，不看脸：脸回答「是哪一个」，字段入口回答「能不能
      * 就地配」——后者不该被前者的缺席否决，否则同样声明的两条记录一有一无。
-     * 没脸时 idle 层不留空盒：空占位读作缺陷，idle 画待命档（`--ui-quiet`）的
-     * chevron——功能在场、此刻退后，hover 亮满，与有脸版同一动作信号；
-     * 给它现造一枚默认脸是冒充身份，同样不要。
-     *
-     * idle 内容按阶梯取（特异性同 `faceOf`：最具体的发言赢）：目标自有显式脸 >
-     * 代表字段当前值图标 > 借来的脸（`view.icon` 回落链的合并值）> 待命 chevron。
-     * 代表值压过借形，因为借形对同类实例逐字重复（零区分），值图标逐条不同；
-     * 自有显式脸是块所有者亲手定的身份，不被派生值盖掉。
+     * idle 内容按「名词回答是谁，状态回答怎样」取：**块自己的状态图标**（与块行
+     * gutter 同一枚）＞ **块标的脸**（`view.icon`）＞ 待命档 chevron。
+     * 状态压过脸：名字已唯一确定目标，脸重复回答「是哪一个」，状态才带新信息；
+     * 脸都没有时不画圆点（圆点进胶囊会被读成单选/勾选框），直接留待命档。
      */
     if (kind === 'obj' && view?.state === 'resolved' && view.fields) {
-      el.append(makeFieldsHandle(r.id, view.ownIcon ?? view.repIcon ?? view.icon), text)
+      el.append(makeFieldsHandle(r.id, view.statusIcon ?? view.icon), text)
     } else {
       el.append(text)
     }

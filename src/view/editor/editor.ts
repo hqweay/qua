@@ -51,6 +51,7 @@ import {
   bodyVisible,
   isJournal,
   focusRootOf,
+  headingOffsetForRoot,
   isEmbedBlock,
   isDividerBlock,
   isMathBlock,
@@ -276,7 +277,7 @@ const WINDOW_SLACK = 4
 type RefBadgeSource = (ids: readonly string[]) => Promise<Map<string, readonly RelationEdge[]> | null>
 let refBadgeSource: RefBadgeSource | null = null
 const refBadgeCache = new Map<string, readonly RelationEdge[]>()
-/** 本会话里本地事务改过的目标代数：在飞的旧批查回来时不能覆盖更新的本地值 */
+/** 当前运行里本地事务改过的目标代数：在飞的旧批查回来时不能覆盖更新的本地值 */
 const refBadgeTouchedAt = new Map<string, number>()
 /** 本地先给即时值、待派生表落盘后还要再查一次的目标 */
 const refBadgePendingRefresh = new Set<string>()
@@ -1092,16 +1093,17 @@ export class BlockEditor {
    * `data-presentation` 写在 `#editor` 上（离屏预量会复制这个属性，量到同一套 CSS）。
    */
   private _presentation: 'outline' | 'document' = 'outline'
-  /**
-   * 文档模式下正文标题的 +1 偏移。根自己带 `_style:h` 时 **0 折**：根的行样式
-   * 不参与正文级别（`headingLevel` 已经把它算进祖先数了）。
-   */
-  private _docHeadingOffset = 0
   get presentation(): 'outline' | 'document' {
     return this._presentation
   }
-  get docHeadingOffset(): number {
-    return this._docHeadingOffset
+  /**
+   * **正文标题的屏幕偏移**：H1 只属于聚焦根自己（根行 `_style:h` 时偏移 0，后代
+   * 祖先计数已含根）；其余标题从 H2 起（偏移 1）。文档模式与大纲同一条规则。
+   * 每次都从活块现读——根被改成／改离标题时偏移当场跟着翻，不留一份会过期的副本。
+   */
+  get headingOffset(): number {
+    const root = this.doc.focusRootId
+    return headingOffsetForRoot(root !== undefined ? this.store.find(root) : undefined)
   }
   /** 复盘的空天格子（纯视图兜底，不进库）；换页／换形态即清空。渲染协作对象画格子时读它 */
   shells: readonly ShellCol[] = []
@@ -1375,8 +1377,6 @@ export class BlockEditor {
     const root = id !== undefined ? locate(this.doc, id)?.block : undefined
     if (root && docModeOf(root) && activeView(root) === null) next = 'document'
     this._presentation = next
-    // 根自己就是标题时，正文标题的祖先数已经把它算进去了（见 `presentedHeadingLevelAt`）
-    this._docHeadingOffset = next === 'document' ? (root && styleOf(root) === 'h' ? 0 : 1) : 0
     this.container.dataset.presentation = next
   }
 
@@ -3875,17 +3875,14 @@ export class BlockEditor {
   /* --------------------------------------------------------- 结构操作 */
 
   /**
-   * Enter 的入口（段中：**左半留原块，仅右半进新块**）。
+   * Enter 的入口。
    *
-   * 分支判定集中在 `core/tree.ts` 的 `enterKind()` / `enterPlacementOf()`（纯函数、有单测），
-   * 视图层（`structure-ops.ts` 的 `StructOps.split`）只执行：
+   * 分支判定集中在 `core/tree.ts` 的 `enterPlan()`（风格/场景的唯一纯判据，有单测），
+   * `StructOps.splitTx` 只执行计划（两档只在段中拆分岔，其余 Enter 场景共用同一套规则）：
    *   · `outdent` —— 空块且缩进 ≥ 2 层：**反缩进**（Enter 不建块）；
-   *   · `child`   —— 展开且有活子块：新块（右半或空）插**首个子块**；
-   *   · `sibling` —— 折叠或无子块：新块插**下一同级**；
-   *   · 行首（非空块 `offset = 0`）：原块一字不动，上方同级插空块。
-   *
-   * 段中拆分：原块保 id、标签、属性、原有子树、折叠状态与左半正文；只有右侧富文本
-   * 移至新块，光标落新块 0 位，一次撤销复原。
+   *   · `head`    —— 块首非空：上方插空块，原块不动；
+   *   · `tail`    —— 块尾/空顶层/有身份根：按 `site` 插空块（首子或下一同级）；
+   *   · `split`   —— 段中拆：按风格决定两半归属（默认档左半上方／原块留左档原块留左半）。
    *
    * ⚠️ **任意 section 根**（页／天／查询记录）没有兄弟位（写回按 root id 走）⇒ 不走上面几支：
    *    · **无角色的内容根**（focus/zoom 的普通块）＋ 文本**中间**

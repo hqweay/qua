@@ -2,7 +2,7 @@
  * **页签图标**：一个纯函数回答「这个块在页签前部画什么」。
  *
  * 复用脸/信号链（`iconOf`／`faceOfByFind`）与模型真实判据（`blockTypeOf`／`styleOf`／
- * `headingLevelAt`／身份谓词），不在 UI 里看标题猜。顺序：
+ * `presentedHeadingLevelAt`／身份谓词），不在 UI 里看标题猜。顺序：
  *   显式 `_icon` > 自身角色（标签/日记/页/查询/定义） > 类型（代码/数学/引用/分割线/
  *   图片/露面/自动化） > 任务状态属性（checkbox） > 借主标签的显式 `_icon` >
  *   行样式（标题级别 / 有序 / 段落 / 无序）。
@@ -18,7 +18,7 @@ import {
   type Block,
   type Doc,
 } from '../model/model.ts'
-import { headingLevelAt } from '../model/style.ts'
+import { presentedHeadingLevelAt } from '../model/style.ts'
 import { pathTo } from '../model/tree.ts'
 import {
   ASSET_TYPE,
@@ -76,7 +76,7 @@ export function tabIconOf(b: Block, ctx: TabIconContext = {}): string {
   const style = styleOf(b)
   if (style === 'h') {
     if (!ctx.doc || !pathTo(ctx.doc, b.id)) return 'lucide:heading'
-    const level = Math.min(6, Math.max(1, headingLevelAt(ctx.doc, b.id)))
+    const level = Math.min(6, Math.max(1, presentedHeadingLevelAt(ctx.doc, b.id)))
     return HEADING_ICONS[level - 1]!
   }
   if (style === 'ol') return 'lucide:list-ordered'

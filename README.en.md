@@ -19,16 +19,26 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 - **Local-first, no account.** A library is just a folder; sync writes to your own S3-compatible bucket, and copying the folder is always a complete local backup.
 - **AI collaborates without bypassing undo.** Desktop assistant and built-in CLI Agent writes have three permission tiers (Notes only / Ask before writing / Auto, default Ask before writing): Ask before writing collects edits into a reviewed proposal applied once, while Auto writes directly and still undoes a whole run as one entry. Writes always go through the same commands, transactions, and undo, and you can connect local CLI agents, MCP, and Agent Skills.
 
+### UI at a glance
+
+**Collecting**: paste a link and get a card with cover, source and rating; keep organizing it in the same library.
+
+![Qua's gallery view: movie cards collected from links, with covers, sources and ratings](shots/readme-collect.jpg)
+
+**Many views**: the same blocks read as an outline, board, gallery, calendar or mind map; switching views never rearranges data.
+
+![Qua's mind-map view: journal blocks expanded into editable nodes](shots/readme-views.jpg)
+
 ## Quick start
 
 **Desktop**: download the latest `.dmg` (Apple Silicon) or `.exe` (Windows x64) from [Releases](https://github.com/hqweay/qua/releases/latest). The installers are unsigned: on macOS, right-click → Open if Gatekeeper blocks the first launch; on Windows, click More info → Run anyway if SmartScreen blocks it.
 
-**Browser**: [qua.leay.net](https://qua.leay.net/) opens and writes immediately, with data kept in your own browser. It is the same app in a reduced form: no SQLite full-text search, sync, AI, reader, external media or machine API. For real use, install the desktop app.
+**Website**: [qua.leay.net](https://qua.leay.net/) guides you to the desktop downloads.
 
 ### About the beta
 
 - **Upgrades migrate the data format automatically.** The current desktop library schema is **v27**; before migrating a full-library snapshot is written to `backups/`, and the upgrade aborts if that backup fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
-- File import/export is still unfinished; Markdown can be copied to the clipboard, and PDFs/EPUBs can be dragged in as book cards; full-library packaged export is next.
+- File import/export is still unfinished; Markdown can be copied to the clipboard, and PDF, EPUB, and Markdown files can be dragged in as book cards (Markdown is rendered read-only for excerpts); full-library packaged export is next.
 - The app checks for updates every 4 hours and shows a red dot in the header; it never downloads or installs silently.
 - If you run into problems, open an [issue](https://github.com/hqweay/qua/issues); see [Feedback and community](docs/community.md).
 
@@ -38,14 +48,14 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 |---|---|
 | **Writing and editing** | Editable block tree; cross-block text selection (including whole-row drag move); block selection (selection drives group commands for tags, page/tag marks, colors, styles, conversion, and automation in one undo; `⌘A` progressively selects siblings / parent / full screen); inline references, tags, links, images, math, and notes; all block tags render inline at the end of the text and flow with it; Markdown quick input; checklist items backed by a built-in "Check" property (toggle by clicking the marker box, Enter continues with a new item, Enter on an empty item leaves checklist mode); format exit; divider captions and backspace behavior; document mode |
 | **Window and header** | Two-row header: the first row holds tabs (rename, pin, batch close, drag reorder, all tabs, `+` opens a blank start tab) and the window-level entry bar (pinnable commands, block shortcuts, automations, and AI recipes; groups, custom icons, drag reorder, precise drop lines into docks); the second row is the editor toolbar with a live cursor-path breadcrumb with icons (separators open the sibling menu), the current-screen filter, and the assistant entry; capsule dock tabs (configurable icons, right-click rename/close); `⌘W` closes the current tab and `⇧⌘W` closes the window; desktop boss key and minimize-to-tray |
-| **Paste and block kinds** | Structured paste for rich text, Markdown, HTML tables, and TSV; callouts (multiple tones and custom kinds), code (59 languages and Mermaid), math, dividers, images (optional AVIF compression), book cards (PDF/EPUB), any file, local media references |
+| **Paste and block kinds** | Structured paste for rich text, Markdown, HTML tables, and TSV; callouts (multiple tones and custom kinds), code (59 languages and Mermaid), math, dividers, images (optional AVIF compression), book cards (PDF/EPUB/Markdown), any file, local media references |
 | **Organization and properties** | Multiple tags (all inline, with field triangles and right-click removal); seven property types (text, number, date, switch, option, reference, attachment); option icons and colors; tag-declared fields inherited by members; inline alias rows for rename and reorder; text dye and reference inheritance (including transitive-reference policy); block covers and root title headers; tag copy, drag-to-attach, and `@` / `#` completion |
 | **Computed values and automation** | Rollup / ratio / formula sources; "if… then…" rule blocks with manual, property-change, tag add/remove, new-child, journal-appears, and status-icon-click triggers, multiple branches, Markdown template text, option cycles, manual runs and palette pins; external direct writes only write data, run proposals are confirmed in the UI; step scripts and AI branches |
 | **AI** | Desktop assistant (multiple sessions, materials expanded into subtrees through the unified read projection, attachments, quotes and question cards, streaming thought/tool blocks, output tokens/s and duration in hover details); three permission tiers (Notes only / Ask before writing / Auto; default Ask before writing); under Ask before writing CLI Agent write tools land in a per-run draft and end as a "pending changes" card applied once (discard, stop, or failure writes nothing); under Auto writes go directly and a whole run is one undo entry; local CLI agents (Codex / Claude Code / OpenCode ACP / DeepSeek Harness / Pi / Oh My Pi); actual provider quota reading (Codex / Claude Code / OpenCode Go) with a quota aggregate popover in the composer; Agent Skills, global system prompt, external MCP and web tools; own model configs and keys (including the Magpie gateway preset); AI recipes control what is read, the prompt, and the budget |
 | **Views and queries** | Eight views (outline, table, outline table, board, gallery, calendar, mind map, tabs); view options; condition tree, saved query bookmarks, filter presets (click again to clear), and batch actions; center calendar page and settings (month / week / day / year, paging, today, lunar and festivals, week numbers, week start); date pickers scoped by purpose (day / month / year only for choosing a date; view jumps add the week mode; yesterday / today / tomorrow shortcuts; keyboard day and month navigation); mind map (canvas zoom/pan, direction switch, in-place node editing, drag re-parenting, focus and outline expansion); scrollable mount tab rows and session summaries |
 | **Journal and dates** | Viewport-sized journal feed with a preloaded window below the viewport; appended days added incrementally; referenced-but-unwritten days appear as empty-day sections; date references to unwritten days (hover start preview, explicit write to materialize); calendar dots mark only days that actually have content |
 | **Search and interop** | SQLite full-text search (Chinese segmentation + pinyin + OCR); in-page find `⌘F` (current view + inline atoms + text inside images; non-reflow reveal of hidden fields); command palette; searchable keybindings; Markdown / cross-library link copy; optional link-title fetch on paste; machine API (insert, find/duplicate, create properties, read blocks and backlinks, submit run proposals); MCP endpoint |
-| **Reading, excerpts, and media** | PDF/EPUB reader and excerpts; OCR; local media references and video player; timestamp notes; copy-as-image / screenshot sharing |
+| **Reading, excerpts, and media** | PDF/EPUB/Markdown reader and excerpts; OCR; local media references and video player; timestamp notes; copy-as-image / screenshot sharing |
 | **Themes and appearance** | Multiple built-in light/dark themes with Follow system; theme plugins (`manifest.json` + CSS + optional sandboxed JS) install/import/enable/disable/reload/uninstall locally and register into the light/dark selectors without library sync |
 | **Sync and data** | End-to-end encrypted sync to your own S3 bucket, snapshots and asset sync, trash, full-folder backup, manual unused-asset cleanup |
 

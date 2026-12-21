@@ -38,6 +38,7 @@ import {
   handleHashes,
   handleOpen,
   handleOrphanHashes,
+  handleStateHashes,
   handleSeal,
   handleSnapshotState,
   handleStoreDelete,
@@ -1409,6 +1410,11 @@ export class LibraryManager {
     ipcMain.handle('qua:sync/versions', (e, keys) => {
       const d = ipcDepsOf(e)
       return d ? handleVersions(d, keys) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/state-hashes', (e) => {
+      const d = ipcDepsOf(e)
+      return d ? handleStateHashes(d) : { ok: false, error: 'no-library' }
     })
 
     ipcMain.handle('qua:sync/orphan-hashes', (e) => {

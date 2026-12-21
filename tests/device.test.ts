@@ -40,6 +40,7 @@ function assertDefaults(p: Prefs): void {
   assert.equal(p.radius, 12)
   assert.equal(p.readerFontScale, 1, '阅读字号缺省为标准档')
   assert.equal(p.badgeOpen, false)
+  assert.equal(p.enterStyle, 'roam', 'Enter 拆块默认 Roam 风格')
   assert.equal(p.imageAvif, false, '图片 AVIF 转换缺省关闭')
   assert.equal(p.linkTitleOnPaste, false, '粘贴链接自动取标题缺省关闭')
   assert.deepEqual(p.palettePins, [], '面板固定缺省为空')
@@ -99,6 +100,13 @@ test('device: 更新已读版本只收字符串；缺字段回空串', () => {
   assert.equal(normalizePrefs(undefined).updatesSeenVersion, '')
   assert.equal(normalizePrefs({ updatesSeenVersion: '9.9.9' }).updatesSeenVersion, '9.9.9')
   assert.equal(normalizePrefs({ updatesSeenVersion: 42 as unknown as string }).updatesSeenVersion, '')
+})
+
+test('device: Enter 拆块风格只认两档，缺省或坏值回 Roam', () => {
+  assert.equal(normalizePrefs(undefined).enterStyle, 'roam')
+  assert.equal(normalizePrefs({ enterStyle: 'logseq' }).enterStyle, 'logseq')
+  assert.equal(normalizePrefs({ enterStyle: 'roam' }).enterStyle, 'roam')
+  assert.equal(normalizePrefs({ enterStyle: 'yes' as unknown as 'roam' }).enterStyle, 'roam')
 })
 
 test('device: 图片 AVIF 转换只认布尔值，缺省或坏值回到关闭', () => {
@@ -997,6 +1005,7 @@ test('库侧状态：存了再读，库格从库侧回来；主题等设备格�
       theme: 'dark',
       dock: { ...DEFAULT_DOCK, left: { open: false, width: 260, tabs: [{ ...DEFAULT_DOCK.left.tabs[0]!, cards: [...DEFAULT_DOCK.left.tabs[0]!.cards] }] } },
       mountViews: { 'journal:refs': 'table' },
+      mountGroups: { 'journal:refs': 'tag' },
       directorySorts: { page: 'name' },
       journalMounts: [{ id: 'j1', kind: 'derived', source: 'refs' }],
       palettePins: ['a1'],
@@ -1009,14 +1018,28 @@ test('库侧状态：存了再读，库格从库侧回来；主题等设备格�
   // 库侧字节确实落在库的 settings（这份键的第一个消费者）
   const raw = lib.map.get(LIBRARY_STATE_KEY)
   assert(typeof raw === 'string', '库侧状态应当写进库的 settings')
-  const parsed = JSON.parse(raw!) as { dock?: unknown; folded?: unknown; mountViews?: unknown; directorySorts?: unknown; journalMounts?: unknown; palettePins?: unknown; savedSearches?: unknown }
+  const parsed = JSON.parse(raw!) as { dock?: unknown; folded?: unknown; mountViews?: unknown; mountGroups?: unknown; directorySorts?: unknown; journalMounts?: unknown; palettePins?: unknown; savedSearches?: unknown }
   assert.deepEqual(parsed.folded, { b1: true })
   assert.deepEqual(parsed.mountViews, { 'journal:refs': 'table' })
+  assert.deepEqual(parsed.mountGroups, { 'journal:refs': 'tag' }, '派生栏分组是库主语：写进库面')
   assert.deepEqual(parsed.directorySorts, { page: 'name' })
   assert.deepEqual(parsed.journalMounts, [{ id: 'j1', kind: 'derived', source: 'refs' }])
   assert.deepEqual(parsed.palettePins, ['a1'])
   assert.deepEqual(parsed.savedSearches, [{ id: 's1', query: '&任务&' }])
   assert.ok((parsed.dock as { left?: { width?: unknown } }).left?.width === 260, 'dock 整格一起走（不拆形状）')
+
+  // 设备字节只装本机主语字段：库主语字段不再双写（即使它们仍留在 state 对象里）
+  const deviceEnvelope = JSON.parse(peekMemoryLocalStorage(key)!) as {
+    data?: { prefs?: Record<string, unknown>; folded?: unknown; bodyFolded?: unknown }
+  }
+  const deviceRaw = deviceEnvelope.data!
+  assert.equal(typeof deviceRaw.prefs, 'object')
+  for (const field of ['dock', 'mountViews', 'mountGroups', 'directorySorts', 'journalMounts', 'palettePins', 'savedSearches', 'libraryKeys', 'aiRecipes']) {
+    assert.equal(field in deviceRaw.prefs!, false, `设备字节不应写库主语字段 ${field}`)
+  }
+  assert.equal(deviceRaw.prefs!.theme, 'dark', '本机主语字段仍在设备字节')
+  assert.equal('folded' in deviceRaw, false, '折叠表是库主语：不进设备字节')
+  assert.equal('bodyFolded' in deviceRaw, false)
 
   // 把设备键换成一份**没有**这些库格的字节：库格仍从库侧回来，主题跟着设备键走
   await createLocalStorageAdapter(key).commit({
@@ -1030,6 +1053,7 @@ test('库侧状态：存了再读，库格从库侧回来；主题等设备格�
   assert.equal(loaded.prefs.dock.left.width, 260)
   assert.deepEqual(loaded.folded, { b1: true })
   assert.deepEqual(loaded.prefs.mountViews, { 'journal:refs': 'table' })
+  assert.deepEqual(loaded.prefs.mountGroups, { 'journal:refs': 'tag' }, '派生栏分组是库格：从库侧回来')
   assert.deepEqual(loaded.prefs.directorySorts, { page: 'name' }, '目录排序偏好是库格：从库侧回来')
   assert.deepEqual(loaded.prefs.journalMounts, [{ id: 'j1', kind: 'derived', source: 'refs' }])
   assert.deepEqual(loaded.prefs.palettePins, ['a1'], '面板固定是库格：从库侧回来')
@@ -1070,6 +1094,33 @@ test('库侧状态：AI 配方与默认配方跟库；旧库缺字段回空（�
   const old = await createDeviceStore(createLocalStorageAdapter(freshKey()), legacy.port).load()
   assert.deepEqual(old.prefs.aiRecipes, [])
   assert.equal(old.prefs.aiMenuRecipes, undefined)
+})
+
+test('库侧状态：库编排冲突记录跟库走（不写设备字节）；缺字段回空', async () => {
+  resetMemoryLocalStorage()
+  const key = freshKey()
+  const lib = fakeLibrary()
+  const s = createDeviceStore(createLocalStorageAdapter(key), lib.port)
+  const conflict = {
+    id: 'c1',
+    cellKey: 'l:pageMode',
+    value: 'document',
+    hlc: { wall: 10, counter: 0, dev: 'dev-a' },
+    carrier: { dev: 'dev-a', seq: 2 },
+  }
+  const saved = await s.save({ prefs: DEFAULT_PREFS, folded: {}, conflicts: [conflict] })
+  assert.equal(saved.ok, true)
+  const raw = JSON.parse(lib.map.get(LIBRARY_STATE_KEY)!) as { conflicts?: unknown }
+  assert.deepEqual(raw.conflicts, [conflict], '冲突记录是库主语：进库面')
+  const envelope = JSON.parse(peekMemoryLocalStorage(key)!) as { data?: { conflicts?: unknown } }
+  assert.equal(envelope.data!.conflicts, undefined, '设备字节不写库编排冲突')
+  const loaded = await s.load()
+  assert.deepEqual(loaded.conflicts, [conflict], '从库面读回冲突')
+
+  const legacy = fakeLibrary()
+  legacy.map.set(LIBRARY_STATE_KEY, JSON.stringify({ dock: DEFAULT_DOCK, folded: {} }))
+  const old = await createDeviceStore(createLocalStorageAdapter(freshKey()), legacy.port).load()
+  assert.deepEqual(old.conflicts, [], '旧库缺字段 ⇒ 空数组')
 })
 
 test('device: AI 配方坏项与旧形状丢掉；菜单配方只收非空串', () => {

@@ -10,7 +10,7 @@
  */
 import { blockLabel, refTokensIn } from '../relations/ref.ts'
 import { externalUrlSpans } from '../relations/link.ts'
-import { CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE, setBlockType } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE, setBlockType } from '../model/types.ts'
 import { normalizeStoredLang } from '../infra/code-lang.ts'
 import { mathRunOf, normalizeRuns, textRuns, type Marks, type Run } from '../model/runs.ts'
 import {
@@ -24,6 +24,7 @@ import {
   VIEWS_PROP,
   isDeleted,
   mkBlock,
+  writeAssetSource,
   type Block,
 } from '../model/model.ts'
 import { mkViewId } from '../views/view.ts'
@@ -100,7 +101,9 @@ function runsOf(inline: readonly ParsedInline[], deps: ParsedBuildDeps): Run[] {
     if (it.t === 'text') out.push(...(it.marks?.code ? textRuns(it.v, it.marks) : runsWithRefs(it.v, it.marks, deps)))
     else if (it.t === 'link') out.push(linkRunOf(it.url, it.v, it.marks, it.title))
     else if (it.t === 'math') out.push(mathRunOf(it.tex, false))
-    else {
+    else if (it.t === 'asset') {
+      out.push({ id: uuidv7Hex(), t: 'asset', asset: it.asset, ...(it.label ? { label: it.label } : {}) })
+    } else {
       const found = deps.find(it.id)
       if (found && !isDeleted(found)) {
         out.push({ id: uuidv7Hex(), t: 'ref', to: it.id, label: blockLabel(found, deps.find) })
@@ -158,6 +161,20 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps, opts?: ParsedBuildOpt
     if (source !== '') b.props = { ...(b.props ?? {}), [MATH_TEXT_PROP]: source }
     b.children = node.children.map((c) => blockOf(c, deps, opts))
     return b
+  }
+  // 独占一段的 `![caption](qua-asset://hash)` 回读成资产块（写方向 ASSET_TYPE 分支把资产块
+  // 写成「单项列表 + 图片段」以携带子块，故列表项里独占的同一形状也归资产块）；
+  // 图文混排的图片留作行内资产 run，清单项保留清单态不转。
+  const assetBlockStyle = node.style === undefined || node.style === 'p' || node.style === 'ul'
+  if (node.kind === undefined && node.checklist === undefined && assetBlockStyle && node.inline.length === 1) {
+    const only = node.inline[0]!
+    if (only.t === 'asset') {
+      const b = mkBlock(textRuns(only.label ?? ''))
+      setBlockType(b, ASSET_TYPE)
+      writeAssetSource(b, { kind: 'owned', hash: only.asset })
+      b.children = node.children.map((c) => blockOf(c, deps, opts))
+      return b
+    }
   }
   const b = mkBlock(runsOf(node.inline, deps))
   if (node.kind === 'divider') setBlockType(b, DIVIDER_TYPE)

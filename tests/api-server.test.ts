@@ -15,7 +15,7 @@ interface Resp {
 
 function call(
   port: number,
-  opts: { method?: string; path?: string; headers?: Record<string, string>; body?: string },
+  opts: { method?: string; path?: string; headers?: Record<string, string>; body?: string | Buffer },
 ): Promise<Resp> {
   return new Promise((resolve, reject) => {
     const req = request(
@@ -64,7 +64,11 @@ interface AuditEntry {
 
 async function withServer(
   fn: (port: number, calls: unknown[], audits: AuditEntry[]) => Promise<void>,
-  opts?: { logArgs?: boolean },
+  opts?: {
+    logArgs?: boolean
+    putAsset?: (bytes: Uint8Array, mime: string, name?: string) => Promise<{ ok: true; result: unknown } | { ok: false; error: { code: string; message: string } } | null>
+    mcpToken?: (token: string) => { scope: 'read' | 'write'; action?: string; proposal?: boolean } | null
+  },
 ): Promise<void> {
   const calls: unknown[] = []
   const audits: AuditEntry[] = []
@@ -72,6 +76,8 @@ async function withServer(
     token: () => 'test-token',
     audit: (e) => void audits.push(e),
     ...(opts?.logArgs ? { logArgs: () => true } : {}),
+    ...(opts?.putAsset ? { putAsset: opts.putAsset } : {}),
+    ...(opts?.mcpToken ? { mcpToken: opts.mcpToken } : {}),
     forward: async (envelope) => {
       calls.push(envelope)
       const e = envelope as { args?: { __null?: boolean; __err?: string } }
@@ -220,4 +226,88 @@ test('GET /v1/commands：需全局 token、返回 http 暴露契约（输入 sch
     const pre = await call(port, { method: 'OPTIONS', headers: { origin: 'chrome-extension://abc' } })
     assert.match(String(pre.headers['access-control-allow-methods'] ?? ''), /GET/)
   })
+})
+
+test('POST /v1/assets：二进制入库（字节/MIME 提示/文件名解码）并回执；审计记 assets/put 与内容指纹', async () => {
+  const seen: Array<{ bytes: number[]; mime: string; name?: string }> = []
+  await withServer(
+    async (port, calls, audits) => {
+      const payload = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+      const r = await call(port, {
+        path: '/v1/assets',
+        headers: { ...AUTH, 'content-type': 'image/png', 'x-qua-filename': encodeURIComponent('封面.png') },
+        body: payload,
+      })
+      assert.equal(r.status, 200)
+      const body = r.body as unknown as { ok: boolean; result: { hash: string; url: string } }
+      assert.equal(body.ok, true)
+      assert.equal(body.result.hash, 'h1')
+      assert.equal(body.result.url, 'qua-asset://h1')
+      assert.equal(calls.length, 0, '资产上传不走 /v1/invoke 转发')
+      assert.equal(seen.length, 1)
+      assert.deepEqual(seen[0]!.bytes, [...payload])
+      assert.equal(seen[0]!.mime, 'image/png')
+      assert.equal(seen[0]!.name, '封面.png')
+      assert.equal(audits.length, 1)
+      assert.equal(audits[0]!.command, 'assets/put')
+      assert.equal(audits[0]!.ok, true)
+      assert.ok(audits[0]!.fp)
+      const pre = await call(port, { method: 'OPTIONS', path: '/v1/assets', headers: { origin: 'chrome-extension://abc' } })
+      assert.equal(pre.status, 204)
+      assert.match(String(pre.headers['access-control-allow-headers'] ?? ''), /X-Qua-Filename/)
+    },
+    {
+      putAsset: async (bytes, mime, name) => {
+        seen.push({ bytes: [...bytes], mime, ...(name !== undefined ? { name } : {}) })
+        return { ok: true, result: { hash: 'h1', url: 'qua-asset://h1' } }
+      },
+    },
+  )
+})
+
+test('POST /v1/assets：无 token / 临时 MCP token 401、空 body 400、超限 413、无渲染层 503、非 POST 405', async () => {
+  let called = 0
+  await withServer(
+    async (port) => {
+      const noAuth = await call(port, { path: '/v1/assets', headers: { 'content-type': 'image/png' }, body: 'x' })
+      assert.equal(noAuth.status, 401)
+      const perRun = await call(port, { path: '/v1/assets', headers: { authorization: 'Bearer run-token' }, body: 'x' })
+      assert.equal(perRun.status, 401, 'per-run MCP token 只对 /mcp 有效')
+      const empty = await call(port, { path: '/v1/assets', headers: AUTH, body: Buffer.alloc(0) })
+      assert.equal(empty.status, 400)
+      assert.equal(empty.body.error?.code, 'bad-args')
+      const get = await call(port, { method: 'GET', path: '/v1/assets', headers: AUTH })
+      assert.equal(get.status, 405)
+      assert.match(String(get.headers.allow ?? ''), /POST/)
+      const big = await call(port, { path: '/v1/assets', headers: { ...AUTH, 'content-type': 'image/png' }, body: Buffer.alloc(25 * 1024 * 1024 + 1) })
+      assert.equal(big.status, 413)
+      assert.equal(big.body.error?.code, 'payload-too-large')
+    },
+    {
+      mcpToken: (token) => (token === 'run-token' ? { scope: 'write' } : null),
+      putAsset: async () => {
+        called += 1
+        return null
+      },
+    },
+  )
+  assert.equal(called, 0, '鉴权/校验失败的请求不触达渲染层')
+
+  let attempt = 0
+  await withServer(
+    async (port) => {
+      const none = await call(port, { path: '/v1/assets', headers: AUTH, body: 'x' })
+      assert.equal(none.status, 503)
+      assert.equal(none.body.error?.code, 'renderer-unavailable')
+      const bad = await call(port, { path: '/v1/assets', headers: AUTH, body: 'x' })
+      assert.equal(bad.status, 400)
+      assert.equal(bad.body.error?.code, 'invalid-value')
+    },
+    {
+      putAsset: async () => {
+        attempt += 1
+        return attempt === 1 ? null : { ok: false, error: { code: 'invalid-value', message: 'bad image' } }
+      },
+    },
+  )
 })

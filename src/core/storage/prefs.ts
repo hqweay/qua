@@ -1,8 +1,6 @@
 /**
- * 本地偏好：**按字段分两类**——设备态（主题／键位／最近…，不进库）与库态
- * （dock／折叠／露面视图／日记栏／面板固定，由 `LibraryState` 挑走，住库的 settings 表）。
- *
- * 这里只负责形状兜底与默认；哪一格跟库走由 `device.ts` 的 `LibraryState` 决定。
+ * 本地偏好：按主语分两类——本机（主题／键位／最近…）与库（布局／视图看法／固定…）。
+ * 主子表在 `state-subject.ts`（`STATE_SUBJECT`），这里只负责形状兜底与默认。
  * 与「库里有几块」无关：库字节里不带 `prefs`（`shape.ts` 保证），这里也不碰库形状。
  */
 
@@ -22,6 +20,7 @@ import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import type { FoldState, PageMode } from '../model/model.ts'
+import type { EnterStyle } from '../model/tree.ts'
 import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, windowPinKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FoldSnapshot } from '../views/fold-sync.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
@@ -120,6 +119,10 @@ export interface Prefs {
   lightTheme: string
   /** 暗色槽选中的主题 id；系统模式按 OS 亮暗分别取亮/暗槽 */
   darkTheme: string
+  /** 库默认主题（库态）：这个库推荐的亮/暗槽主题 id；本机未显式选择时采用，换机器跟着库走 */
+  libraryTheme: Partial<Record<'light' | 'dark', string>>
+  /** 本机是否显式选过亮/暗槽主题（设备态）：true ⇒ 本机覆盖优先于库默认 */
+  themeCustomized: { light: boolean; dark: boolean }
   /**
    * **本机信任过的主题插件 JS 指纹**（设备态）：key 是插件 id、value 是
    * `themeJsFingerprint(js)`。只有指纹与当前插件 JS 完全一致才允许 Worker 运行；
@@ -153,7 +156,7 @@ export interface Prefs {
    * 值域首版只认 `column`／`row`（grid 轴已定、入口未做）。
    */
   feedLayout: SecLayout
-  /** 日记面板的那几栏（local／derived；与 `feedLayout` 同层）。 */
+  /** 日记面板的那几栏（库态：引用这个库的 tab/对象；与设备态的 `feedLayout` 不是同一主语）。 */
   journalMounts: MountEntry[]
   /**
    * 命令面板里**固定（常用）的手动自动化 id**，按固定先后排序。
@@ -190,10 +193,8 @@ export interface Prefs {
    */
   mountViews: Record<string, DerivedViewKind>
   /**
-   * **派生栏（引用／提及）的分组键**（设备状态，与 `mountViews` 同层同键）。
-   *
-   * 派生栏没有可写的视图配置：分组跟看法一样只是「这一台设备怎么看这一栏」，
-   * 存成内容就会跨设备跟着走、还会多一份能分叉的配置。键见 `mountViewKey`。
+   * **派生栏（引用／提及）的分组键**（库态，与 `mountViews` 同层同键）：回答「这个库的派生栏
+   * 按什么分组」，跟着库走；键见 `mountViewKey`。
    */
   mountGroups: Record<string, string>
   /**
@@ -326,6 +327,13 @@ export interface Prefs {
    * 而那块代码的内容没有因此改变。
    */
   codeNoWrap: Record<string, true>
+  /**
+   * **Enter 拆块风格**（设备态，默认 `roam`）：
+   *   · `roam`：段中拆时左半进上方新块，原块保留 id、右半、子树；值属性随前半走；
+   *   · `logseq`：原块保留左半、id、属性与子树，只有右半富文本进新块（展开有子块⇒首子，否则下一同级）。
+   * 这是「这台机器上我怎么敲 Enter」的输入习惯，不写进库、不进同步。
+   */
+  enterStyle: EnterStyle
   /**
    * **导入静态图片时压成 AVIF**（设备态）：默认关。
    *
@@ -532,6 +540,8 @@ export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
   lightTheme: DEFAULT_LIGHT_THEME_ID,
   darkTheme: DEFAULT_DARK_THEME_ID,
+  libraryTheme: {},
+  themeCustomized: { light: false, dark: false },
   themeJsTrust: {},
   themePluginsDisabled: {},
   locale: null,
@@ -567,6 +577,7 @@ export const DEFAULT_PREFS: Prefs = {
   propsDensity: 'summary',
   propsLineMode: {},
   codeNoWrap: {},
+  enterStyle: 'roam',
   imageAvif: false,
   linkTitleOnPaste: false,
   linkFavicons: false,
@@ -987,6 +998,25 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       ].slice(0, 6)
     : []
 
+  const lightTheme = isThemeId(p.lightTheme) ? p.lightTheme : DEFAULT_LIGHT_THEME_ID
+  const darkTheme = isThemeId(p.darkTheme) ? p.darkTheme : DEFAULT_DARK_THEME_ID
+  const libraryTheme: Partial<Record<'light' | 'dark', string>> = (() => {
+    const out: Partial<Record<'light' | 'dark', string>> = {}
+    const raw = p.libraryTheme
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      if (isThemeId(raw.light)) out.light = raw.light
+      if (isThemeId(raw.dark)) out.dark = raw.dark
+    }
+    return out
+  })()
+  const rawCustomized = p.themeCustomized
+  const themeCustomized = rawCustomized && typeof rawCustomized === 'object'
+    ? {
+        light: typeof rawCustomized.light === 'boolean' ? rawCustomized.light : lightTheme !== DEFAULT_LIGHT_THEME_ID,
+        dark: typeof rawCustomized.dark === 'boolean' ? rawCustomized.dark : darkTheme !== DEFAULT_DARK_THEME_ID,
+      }
+    : { light: lightTheme !== DEFAULT_LIGHT_THEME_ID, dark: darkTheme !== DEFAULT_DARK_THEME_ID }
+
   return {
     ...DEFAULT_PREFS,
     ...p,
@@ -994,8 +1024,10 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 语言只认两档＋null（跟系统）；坏值回 null，不让非法档位进字典
     locale: p.locale === 'zh' || p.locale === 'en' ? p.locale : null,
     // 主题槽：缺省/坏值回该变体内置默认；选中的插件缺失/停用时由主题装配层回退并提示
-    lightTheme: isThemeId(p.lightTheme) ? p.lightTheme : DEFAULT_LIGHT_THEME_ID,
-    darkTheme: isThemeId(p.darkTheme) ? p.darkTheme : DEFAULT_DARK_THEME_ID,
+    lightTheme,
+    darkTheme,
+    libraryTheme,
+    themeCustomized,
     // 本机 JS 信任表：只收「插件 id → 非空指纹」，坏格丢掉、有界
     themeJsTrust: (() => {
       const out: Record<string, string> = {}
@@ -1031,6 +1063,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 布尔偏好只认 true/false：坏值回默认（运行期自动检查）
     updatesAuto: typeof p.updatesAuto === 'boolean' ? p.updatesAuto : true,
     updatesSeenVersion: typeof p.updatesSeenVersion === 'string' ? p.updatesSeenVersion : '',
+    // Enter 拆块风格只认两档；缺省/坏值回默认档（当前既有行为）
+    enterStyle: p.enterStyle === 'logseq' ? 'logseq' : 'roam',
     // 布尔偏好只认 true/false：坏值回默认（图片 AVIF 默认关，避免静默做有损改写）
     imageAvif: typeof p.imageAvif === 'boolean' ? p.imageAvif : false,
     // 布尔偏好只认 true/false：坏值回默认（粘贴链接自动取标题默认关，避免默认联网）

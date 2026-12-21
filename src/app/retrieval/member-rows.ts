@@ -113,6 +113,10 @@ export function memberResultOf(
       const rank = match?.rank ?? null
       const nameRank = match?.nameRank ?? null
       const label = nameRank && !nameRank.isPrimaryName && aliases.length > 0 ? nameRank.text : blockLabel(b, find)
+      const aliasHint =
+        nameRank && !nameRank.isPrimaryName && aliases.length > 0
+          ? t('ui.nameChoice.aliasOf', { alias: nameRank.text, name: blockLabel(b, find) })
+          : ''
       const stableKey = primaryAliasOf(b) || label
       hits.push({
         sort: {
@@ -135,7 +139,7 @@ export function memberResultOf(
           id: `retrieval/obj/${b.id}`,
           label: `#${label}`,
           ...(raw !== '' ? { parts: [{ text: '#' }, ...markNameParts(label, raw)] } : {}),
-          hint: `#${tag.name}`,
+          hint: [aliasHint, `#${tag.name}`].filter(Boolean).join(' · '),
           // 实例是普通块：空白但占位（iconOf 给显式图标让路——实例配了脸就跟着走）
           icon: iconOf(b) ?? '',
           group: 'retrieval/1-instance',

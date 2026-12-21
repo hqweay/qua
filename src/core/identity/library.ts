@@ -105,6 +105,14 @@ export const LIBRARY_FORMAT = 1
 export const DB_SCHEMA_VERSION = 29
 
 /**
+ * **库同步协议的 schema**（包与快照 manifest 的 `schema` 字段）。
+ *
+ * 与 DB schema 分开：库结构没变但同步格域增加（当前是 `l:` 库编排格）也要 bump，
+ * 这样新客户端能拒绝比自己新的远端包／清单，而不是静默丢掉不认识的格。
+ */
+export const SYNC_SCHEMA_VERSION = 28
+
+/**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。
  *
  * 重建与增量维护共用一套段编码；口径变了（最近一次：顶层根的段从「每根各自从段 1
@@ -127,7 +135,7 @@ export const META_KEYS = {
   name: 'name',
   /** 这台设备在这个库上的写序号水位（与 `op_log` 同一事务推进） */
   seq: 'seq',
-  /** 中心槽持有的「当前对象」（块 id）。它属于内容：换台机器接着看同一处 */
+  /** 这台机器在这个库中心的停点（块 id）。本机事实：落点在本库 meta（随库隔离），不随同步 */
   activeId: 'active_id',
   /** 上一次落盘时刻（墙钟毫秒）。只给人看（诊断面／「改到哪了」） */
   savedAt: 'saved_at',

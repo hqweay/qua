@@ -14,11 +14,13 @@ import {
   IMAGE_MIME_ALLOWLIST,
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
+  MAX_MARKDOWN_BYTES,
   assetKindOf,
   extOf,
   externalFileUrl,
   isBookMime,
   isImageMime,
+  isMarkdownFileName,
   shortAssetHash,
   sniffAssetMime,
   type AssetMeta,
@@ -54,6 +56,11 @@ export interface AssetsDeps {
    * **导入静态图片时压成 AVIF**（设备偏好）：装配层现读，关时不建 worker、不碰字节。
    */
   shouldCompressImages: () => boolean
+  /**
+   * 静态位图压缩实现（默认 `compressImageToAvif`，渲染层 worker 编码；测试注入假实现）。
+   * 编辑器导入与机器接口上传共用同一条入库路径，压缩决策只在一处。
+   */
+  compressImage?: (blob: Blob) => Promise<Blob | null>
   /**
    * **本机文件路径**（桌面壳才有，如 `webUtils.getPathForFile`）：有路径的大文件
    * 走端口的流式写入（不进渲染层内存、不受整份上限约束）；没有路径（web／剪贴板
@@ -113,14 +120,44 @@ export interface AssetsDeps {
   ensureOcr?: (meta: AssetMeta) => void
 }
 
+/** `ingestAssetBlob` 的失败原因：编辑器路径折成 toast，机器接口折成 ApiReply 错误码。 */
+export type AssetIngestFailure =
+  | { kind: 'unavailable' }
+  | { kind: 'too-large'; limitMb: number }
+  | { kind: 'markdown-invalid' }
+  | { kind: 'failed'; error: unknown }
+
+/** 字节入库的统一结局。 */
+export type AssetIngestResult = { ok: true; meta: AssetMeta } | { ok: false; failure: AssetIngestFailure }
+
 export function setupAssets(deps: AssetsDeps) {
   const { assetStore, blocks } = deps
+  const compressImage = deps.compressImage ?? compressImageToAvif
 
-  async function putAssetBlob(blob: Blob): Promise<AssetMeta | null> {
-    if (!assetsAvailable()) {
-      deps.toast(t('ui.asset.storeUnavailable'), 'warn')
-      return null
-    }
+  /**
+   * 字节入库后的到达事件（视图索引登记 + OCR 通知 + 导入同步）：编辑器导入（`putAssetBlob`）
+   * 与机器接口上传（`POST /v1/assets`）共用这一处，新增到达副作用只改这里。
+   */
+  function registerImportedAsset(meta: AssetMeta): void {
+    // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
+    primeAsset(meta)
+    /**
+     * **到达事件①（OCR）**：字节落库这一刻通知调度器。只对合格图片（准入判据在
+     * 装配层，与缺口游标的 SQL 同源）；入库失败的路不走到这里。
+     */
+    deps.ensureOcr?.(meta)
+    deps.onAssetImported?.()
+  }
+
+  /**
+   * 字节入库的统一入口（编辑器粘贴／选文件／属性值 与 机器接口 `POST /v1/assets` 共用）：
+   * 嗅探类型 → 分档大小上限 → Markdown UTF-8 校验 → 设置开启时静态位图压 AVIF（失败/无收益原样）
+   * → 内容寻址入库 → `registerImportedAsset`（prime + OCR + 导入同步）。
+   *
+   * 不做用户提示：失败原因交给调用方（编辑器 toast，HTTP 错误码）。
+   */
+  async function ingestAssetBlob(blob: Blob): Promise<AssetIngestResult> {
+    if (!assetsAvailable()) return { ok: false, failure: { kind: 'unavailable' } }
     try {
       /**
        * 按**字节**认类型、再按类判上限：一处判据供所有入口（粘贴／拖入／选文件）。
@@ -139,11 +176,27 @@ export function setupAssets(deps: AssetsDeps) {
        */
       const filePath = deps.pathOfFile?.(blob) ?? null
       const viaPath = filePath !== null && filePath !== '' && assetStore.putByPath !== undefined
+      const fileName = (blob as Blob & { name?: unknown }).name
+      const markdownFile =
+        sniffed === null &&
+        ((typeof fileName === 'string' && isMarkdownFileName(fileName)) || blob.type === 'text/markdown')
       const limit =
-        sniffed !== null && isImageMime(sniffed) ? MAX_IMAGE_BYTES : viaPath ? Number.POSITIVE_INFINITY : MAX_FILE_BYTES
+        sniffed !== null && isImageMime(sniffed)
+          ? MAX_IMAGE_BYTES
+          : markdownFile
+            ? MAX_MARKDOWN_BYTES
+            : viaPath
+              ? Number.POSITIVE_INFINITY
+              : MAX_FILE_BYTES
       if (blob.size > limit) {
-        deps.toast(t('ui.asset.tooLarge', { mb: String(Math.round(limit / (1024 * 1024))) }), 'warn')
-        return null
+        return { ok: false, failure: { kind: 'too-large', limitMb: Math.round(limit / (1024 * 1024)) } }
+      }
+      if (markdownFile) {
+        try {
+          new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer())
+        } catch {
+          return { ok: false, failure: { kind: 'markdown-invalid' } }
+        }
       }
       /**
        * 静态位图先压 AVIF 再入库：内容地址与同步 manifest 都按最终字节算。
@@ -153,7 +206,7 @@ export function setupAssets(deps: AssetsDeps) {
       let payload = blob
       let converted = false
       if (convertImages && shouldCompressToAvif(head)) {
-        const avif = await compressImageToAvif(blob)
+        const avif = await compressImage(blob)
         if (avif) {
           payload = avif
           converted = true
@@ -167,23 +220,37 @@ export function setupAssets(deps: AssetsDeps) {
        * **书名的唯一来源是“加入时的这本书”**：EPUB 读 OPF，PDF 交给调用方的文件名兜底。
        * 提取失败/超限不阻塞入库；块的行才是最终名字（作者可改），这里只提供初始值。
        */
-      const title = sniffed !== null && isBookMime(sniffed) ? await bookTitleOfBlob(blob, sniffed) : ''
+      const title = isBookMime(meta.mime) ? await bookTitleOfBlob(blob, meta.mime) : ''
       const enriched = title !== '' ? { ...meta, title } : meta
-      // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
-      primeAsset(enriched)
-      /**
-       * **到达事件①（OCR）**：字节落库这一刻通知调度器。只对合格图片（准入判据在
-       * 装配层，与缺口游标的 SQL 同源）；入库失败的路不走到这里。
-       */
-      deps.ensureOcr?.(enriched)
-      deps.onAssetImported?.()
-      return enriched
+      registerImportedAsset(enriched)
+      return { ok: true, meta: enriched }
     } catch (e) {
       // 解码失败（createImageBitmap 读不出尺寸）与配额/权限失败都走这里
-      console.warn('[assets] put failed:', e)
-      deps.toast(t('ui.asset.putFailed'), 'warn')
-      return null
+      return { ok: false, failure: { kind: 'failed', error: e } }
     }
+  }
+
+  /** 编辑器路径：`ingestAssetBlob` + 按失败原因 toast，失败回 `null`。 */
+  async function putAssetBlob(blob: Blob): Promise<AssetMeta | null> {
+    const result = await ingestAssetBlob(blob)
+    if (result.ok) return result.meta
+    const failure = result.failure
+    switch (failure.kind) {
+      case 'unavailable':
+        deps.toast(t('ui.asset.storeUnavailable'), 'warn')
+        break
+      case 'too-large':
+        deps.toast(t('ui.asset.tooLarge', { mb: String(failure.limitMb) }), 'warn')
+        break
+      case 'markdown-invalid':
+        deps.toast(t('ui.asset.markdownInvalid'), 'warn')
+        break
+      case 'failed':
+        console.warn('[assets] put failed:', failure.error)
+        deps.toast(t('ui.asset.putFailed'), 'warn')
+        break
+    }
+    return null
   }
 
   /**
@@ -261,7 +328,7 @@ export function setupAssets(deps: AssetsDeps) {
     const input = document.createElement('input')
     input.type = 'file'
     input.multiple = multiple
-    input.accept = anyFile ? '' : [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST].join(',')
+    input.accept = anyFile ? '' : [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST, '.md', '.markdown'].join(',')
     input.addEventListener('change', () => {
       const files = [...(input.files ?? [])]
       input.remove()
@@ -338,12 +405,12 @@ export function setupAssets(deps: AssetsDeps) {
   }
 
   /**
-   * **「插入图片块」入口**：空行原地变身，有字则在下面新建一块（与代码块同一条落点）。
+   * **「插入文件块」入口**：图片/PDF/EPUB/Markdown 空行原地变身，有字则在下面新建一块。
    *
    * `blockId` 由块菜单灌进来（用户右键的那一行）；没有就从光标取 —— 两条都是显式目标，
    * 不把「当前打开的那一屏」当成落点。
    */
-  function pickImageBlock(blockId?: string): void {
+  function pickFileBlock(blockId?: string): void {
     const at = blockId
       ? { blockId, offset: 0 }
       : deps.getEd().insert.caretPoint()
@@ -725,11 +792,13 @@ export function setupAssets(deps: AssetsDeps) {
 
   return {
     putAssetBlob,
+    ingestAssetBlob,
+    registerImportedAsset,
     insertAssetBlobs,
     pickAssetValue,
     ingestAssetFiles,
     pickImageViaFileInput,
-    pickImageBlock,
+    pickFileBlock,
     pickExternalMediaBlock,
     openExternalUrl,
     retryExternalBlock,

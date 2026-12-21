@@ -48,6 +48,7 @@ import {
   orphanHashes,
   readDirtyState,
   readSnapshotAll,
+  stateHashes,
   takeDirty,
   takeSnapshotRoots,
   versionsOf,
@@ -325,6 +326,11 @@ export function handleBeginFull(deps: SyncIpcDeps): unknown {
 export function handleHashes(deps: SyncIpcDeps, idsRaw: unknown): unknown {
   if (!Array.isArray(idsRaw) || !idsRaw.every((x) => typeof x === 'string')) return { ok: false, error: 'bad-args' }
   return { ok: true, rows: hashesOfBlocks(deps.db, idsRaw as string[]) }
+}
+
+/** **库编排格的旧值哈希**（push 的跳过与删除判据） */
+export function handleStateHashes(deps: SyncIpcDeps): unknown {
+  return { ok: true, rows: stateHashes(deps.db) }
 }
 
 /** **按包取本地格版本**（合并前一次批量；`cell_key` 主键点查） */

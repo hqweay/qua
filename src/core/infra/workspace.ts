@@ -39,6 +39,8 @@ export type {
   LibrarySettingsSource,
   LibraryState,
 } from '../storage/device.ts'
+export { STATE_SUBJECT, LIBRARY_PREF_KEYS, DEVICE_PREF_KEYS } from '../storage/state-subject.ts'
+export type { StateSubject } from '../storage/state-subject.ts'
 export type { Change, ChangeKind, CommitBatch, LoadResult, SaveResult, StoragePort } from '../storage/port.ts'
 export { createLocalStorageAdapter } from '../storage/local-storage.ts'
 

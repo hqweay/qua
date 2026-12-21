@@ -50,7 +50,7 @@ test('tabIconOf：普通块按行样式给图例——无序 list／有序 list-
   assert.notEqual(tabIconOf(block()), 'lucide:file', '普通块不能冒充页面的 file 图标')
 })
 
-test('tabIconOf：标题按 doc 祖先链派生 heading-1..6，超过 6 封顶，缺 doc 用通用 heading', () => {
+test('tabIconOf：标题按呈现级别派生 heading-1..6，超过 6 封顶，缺 doc 用通用 heading', () => {
   const h1 = block({ _style: 'h' })
   const chain = [h1]
   let parent = h1
@@ -60,7 +60,7 @@ test('tabIconOf：标题按 doc 祖先链派生 heading-1..6，超过 6 封顶�
     parent = child
     chain.push(child)
   }
-  const doc: Doc = { roots: [h1] }
+  const doc: Doc = { roots: [h1], focusRootId: h1.id }
   chain.forEach((b, i) => {
     assert.equal(tabIconOf(b, { doc }), `lucide:heading-${i + 1}`, `第 ${i + 1} 级标题`)
   })
@@ -69,6 +69,11 @@ test('tabIconOf：标题按 doc 祖先链派生 heading-1..6，超过 6 封顶�
   assert.equal(tabIconOf(h7, { doc }), 'lucide:heading-6', '超过 H6 封顶到 heading-6')
   assert.equal(tabIconOf(block({ _style: 'h' })), 'lucide:heading', '缺 doc 时用通用 heading')
   assert.equal(tabIconOf(h1, { doc: { roots: [] } }), 'lucide:heading', 'doc 里找不到这一块时用通用 heading')
+  assert.equal(
+    tabIconOf(h1, { doc: { roots: [h1, block()] } }),
+    'lucide:heading-2',
+    '非聚焦面顶层标题封顶 H2',
+  )
 })
 
 test('tabIconOf：角色身份——标签 hash／日记 calendar／页面 file／查询 list-filter／定义 sliders-horizontal', () => {

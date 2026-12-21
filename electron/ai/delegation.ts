@@ -41,7 +41,6 @@ import {
   type DelegatedWakePayload,
 } from '../../src/core/ai/delegation.ts'
 import type { AssistantNativeSessionBinding } from '../../src/core/ai/native-sessions.ts'
-import type { AiUsageTokens } from '../../src/core/ai/output-speed.ts'
 
 export type DelegationReply =
   | { ok: true; result: unknown }

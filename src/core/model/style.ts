@@ -288,29 +288,52 @@ function olNumberIn(siblings: readonly Block[], id: string): number {
   return (startOf(siblings[start]!) ?? 1) + (at - start)
 }
 
-/** 这一行若成为标题，派生级别是多少（1 起）；用于井号数与位置不一致时的提示 */
-export function headingLevelAt(doc: Doc, id: string): number {
-  const path = pathTo(doc, id)
-  return path ? headingLevelOfPath(path) : 1
+/**
+ * **这一屏正文标题的级别偏移**：H1 只属于聚焦根——精确说是「这一屏的根
+ * （`focusRootId`）自己就是标题」时；其余情况正文标题整体 +1，从 H2 起。
+ *
+ * 没有聚焦根（多根日记流、嵌入／查询结果／镜像等非聚焦面）⇒ 偏移 1：
+ * 这些面没有「这一屏的标题」，顶层标题也只能落到 H2。
+ * 根自己带 `_style:h` 时偏移 0：根行已经是 H1，后代的标题祖先计数已经把它算进去了，
+ * 再 +1 会把正文顶到 H3。
+ */
+export function presentedHeadingOffsetOf(doc: Doc, rootId?: string): number {
+  const root = rootId ?? doc.focusRootId
+  if (root === undefined) return 1
+  const path = pathTo(doc, root)
+  return headingOffsetForRoot(path?.[path.length - 1])
+}
+
+/** 偏移判据本身（根块为空／不是标题 ⇒ 1）：给手里只有活块的渲染路径复用。 */
+export function headingOffsetForRoot(root: Block | undefined): number {
+  return root !== undefined && styleOf(root) === 'h' ? 0 : 1
 }
 
 /**
- * **呈现级别**：同一行在「大纲／文档」两种呈现里会落到的标题级别。
+ * **呈现级别**：这一行在这一屏实际按哪一级标题排版。
  *
- * 文档模式只有一个 H1——聚焦根；正文标题整体 +1，封顶 H6。根有没有正文/别名
- * **不参与**：空标题的文档仍是「无标题文档」，不会把第一节升成 H1。
+ * 一屏只有一个 H1：聚焦根自己就是标题时（以及文档根）；正文标题从 H2 起、随标题
+ * 嵌套逐级下降，封顶 H6。根有没有正文/别名**不参与**：空标题的文档仍是
+ * 「无标题文档」，不会把第一节升成 H1。
  *
- * 渲染、行样式菜单、井号数提示都读这一份；CSS 不再按级别重映射字号。
+ * 渲染层用 `presentedHeadingOffsetOf` 把同一偏移加到结构级别上；行样式菜单、
+ * 井号数提示读本函数——三处必须同一份答案，所以这里算级别时只认聚焦根作为起点，
+ * 不数它上面的标题祖先。
  */
-export function presentedHeadingLevelAt(doc: Doc, id: string, document: boolean, rootId?: string): number {
-  const root = rootId ?? doc.focusRootId ?? (doc.roots.length === 1 ? doc.roots[0]!.id : undefined)
-  const base = headingLevelAt(doc, id)
-  if (!document) return base
-  // 根是唯一的 H1；它自己的行样式不参与正文级别（祖先数里可能已经算了它）
-  if (root === id) return 1
-  const rootPath = root !== undefined ? pathTo(doc, root) : undefined
-  const rootIsHeading = rootPath ? styleOf(rootPath[rootPath.length - 1]!) === 'h' : false
-  return Math.min(6, base + (rootIsHeading ? 0 : 1))
+export function presentedHeadingLevelAt(doc: Doc, id: string, rootId?: string): number {
+  const root = rootId ?? doc.focusRootId
+  const path = pathTo(doc, id)
+  if (!path) return 1
+  if (root !== undefined) {
+    if (root === id) return 1
+    const rootPath = pathTo(doc, root)
+    // 目标在聚焦根内部时，级别从根起算（聚焦嵌套块不数它上面的标题祖先）
+    if (rootPath && rootPath.length < path.length && rootPath.every((b, i) => path[i]?.id === b.id)) {
+      const rel = path.slice(rootPath.length - 1)
+      return Math.min(6, headingLevelOfPath(rel) + headingOffsetForRoot(rootPath[rootPath.length - 1]))
+    }
+  }
+  return Math.min(6, headingLevelOfPath(path) + 1)
 }
 
 /**

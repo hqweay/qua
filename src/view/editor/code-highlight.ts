@@ -35,13 +35,20 @@ export function shouldHighlight(text: string): boolean {
 /** 读态要的最小 parser 面：`Language.parser`（native 与 StreamLanguage 都在此形上） */
 export type CodeParser = Language['parser']
 
+/** 一段语法色区间（`text` 的半开切片），class 来自稳定 `tok-*` 表。 */
+export interface CodeSpan {
+  from: number
+  to: number
+  cls: string
+}
+
 /**
  * 读态的语法 span 列表（纯函数，painter 与单测共用这一个答案）：
  * 按 `highlightTree` 的文档序给出非重叠的 token 区间与稳定 class。
  */
-export function codeSpans(text: string, parser: CodeParser): Array<{ from: number; to: number; cls: string }> {
+export function codeSpans(text: string, parser: CodeParser): CodeSpan[] {
   const tree = parser.parse(text)
-  const spans: Array<{ from: number; to: number; cls: string }> = []
+  const spans: CodeSpan[] = []
   highlightTree(tree, [codeHighlightStyle], (from, to, cls) => spans.push({ from, to, cls }))
   return spans
 }

@@ -34,6 +34,17 @@ import { mapBounded, mapBoundedStrict } from './bounded.ts'
 import type { HlcState } from './hlc.ts'
 import { blockIdOf, cellsOfBlock, mergeCtx, packId, PACK_FORMAT, type BlockPlace, type Pack, type PlaceValue } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
+import {
+  STATE_SNAPSHOT_FALLBACK_VERSION,
+  STATE_SNAPSHOT_ROOT,
+  applyStateCells,
+  cellsOfLibraryState,
+  isStateCellKey,
+  isStateElementKey,
+  parseStateCellKey,
+} from './state-cells.ts'
+import { mergeStateConflicts, stateConflictOf, type StateConflict } from './state-conflicts.ts'
+import type { LibraryState } from '../storage/state-subject.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
 import { expiredSnapshots, mergeCoverage, snapshotAged, unreachableSegments, type SnapshotAge, type StoredSegment } from './snapshot.ts'
@@ -167,6 +178,8 @@ export interface SyncBookkeeping {
    * 删除不需要写路径记录格地址：某格记过哈希、这一轮本块的格集合里却没有它 ⇒ 删了。
    */
   hashesOfBlocks(ids: readonly string[]): Promise<Map<string, string>>
+  /** **库编排格（`l:` 前缀）的值哈希**（push 的跳过与删除判据）；缺省 ⇒ 空表 */
+  stateHashes?(): Promise<Map<string, string>>
   /**
    * **一轮同步末写回一次**（只写变了的那些）。
    *
@@ -287,6 +300,10 @@ export interface LocalLibrary {
   ensure(ids: readonly string[]): Promise<void>
   /** 按 id 读**含软删**的块（`ForestLookup` 的同一条判据） */
   lookup(id: string): LocalBlock
+  /** 当前库编排事实（`LibraryState` JSON）；提供它才启用库编排同步 */
+  libraryState?(): LibraryState
+  /** 收端合并后的库编排：本地库负责把新状态落盘并刷新界面 */
+  applyLibraryState?(state: LibraryState): void
   /**
    * 应用一批 op（走现有的 `applyOps` ＋ `store.apply`）。
    *
@@ -667,6 +684,24 @@ export class SyncEngine {
       cells.push({ key, value, v })
     }
 
+    /**
+     * **库编排事实也走同一套格**：每次 push 都考察当前库编排，靠值哈希跳过未变的格
+     * （与块格同一条完备性判据）。删除的条目从旧哈希差集里补 `absent`。
+     */
+    const stateRaw = this.lib.libraryState !== undefined ? cellsOfLibraryState(this.lib.libraryState()) : []
+    const stateHashes =
+      stateRaw.length > 0 ? ((await this.book.stateHashes?.()) ?? new Map<string, string>()) : new Map<string, string>()
+    if (stateRaw.length > 0) {
+      const current = new Set(stateRaw.map((c) => c.key))
+      for (const c of stateRaw) cells.push({ key: c.key, value: c.value, v })
+      for (const [key, oldHash] of stateHashes) {
+        if (current.has(key)) continue
+        const value = isStateElementKey(key) ? { present: false } : undefined
+        if (oldHash === hashOfCell(value)) continue
+        cells.push({ key, value, v })
+      }
+    }
+
     /** 落点首次发送的块整块都算脏：否则半块会停在收端的半成品状态（名字有了、正文没有） */
     const firstPlaceBlocks = new Set<string>()
     for (const c of cells) {
@@ -681,7 +716,7 @@ export class SyncEngine {
     const changed = cells.filter((c) => {
       const id = blockIdOf(c.key)
       if (id !== null && firstPlaceBlocks.has(id)) return true
-      return hashes.get(c.key) !== hashOfCell(c.value)
+      return (hashes.get(c.key) ?? stateHashes.get(c.key)) !== hashOfCell(c.value)
     })
 
     /**
@@ -809,6 +844,11 @@ export class SyncEngine {
         if (!plain) return null // 解不开：不是我们的库，或 epoch 不对
         return parsePack(plain)
       })
+      for (const pack of loaded) {
+        if (pack !== null && pack.schema > this.opts.schema) {
+          throw new Error(`sync: remote pack requires newer schema (${pack.schema} > ${this.opts.schema})`)
+        }
+      }
       /**
        * **版本一次查完，不按包查**。
        *
@@ -967,7 +1007,9 @@ export class SyncEngine {
       }
       if (cascaded.length > 0) await this.applyIncomingPurge(cascaded)
     }
-    const incoming = this.filterPurgedCells(pack.cells)
+    const incomingAll = this.filterPurgedCells(pack.cells)
+    const incoming = incomingAll.filter((c) => !isStateCellKey(c.key))
+    const incomingState = incomingAll.filter((c) => isStateCellKey(c.key))
 
     // ② 本地这一批块此刻的格（与包的格同键，供合并取候选）
     const localCells: CellValue[] = []
@@ -1008,6 +1050,22 @@ export class SyncEngine {
       }
     }
 
+    const baseState =
+      incomingState.length > 0 && this.lib.libraryState !== undefined && this.lib.applyLibraryState !== undefined
+        ? this.lib.libraryState()
+        : undefined
+    const localState: CellValue[] = []
+    if (baseState !== undefined) {
+      for (const c of cellsOfLibraryState(baseState)) {
+        const known = this.versionFor(c.key, versions)
+        if (known) localState.push({ key: c.key, value: c.value, v: known })
+        else {
+          localState.push({ key: c.key, value: c.value, v: ANCIENT })
+          baselineKeys.add(c.key)
+        }
+      }
+    }
+
     /**
      * **合并用的 `ctxOf` 必须含当前包自己的 `cur`**（不只是簿记里已有的包）。
      *
@@ -1020,11 +1078,13 @@ export class SyncEngine {
      * 那些格没有真实版本，因果判不出任何东西（远端赢、且不报冲突）。
      */
     const carriers = new Map<string, { dev: string; seq: number }>()
-    for (const c of localCells) {
+    for (const c of [...localCells, ...localState]) {
       if (c.v.hlc.dev === '') continue // ANCIENT：基线格，没有真正的 carrier
       carriers.set(packId({ dev: c.v.hlc.dev, seq: c.v.seq }), { dev: c.v.hlc.dev, seq: c.v.seq })
     }
-    for (const c of incoming) carriers.set(packId({ dev: c.v.hlc.dev, seq: c.v.seq }), { dev: c.v.hlc.dev, seq: c.v.seq })
+    for (const c of [...incoming, ...incomingState]) {
+      carriers.set(packId({ dev: c.v.hlc.dev, seq: c.v.seq }), { dev: c.v.hlc.dev, seq: c.v.seq })
+    }
     // 这一包自己与本轮已应用的包已经有 cur，不必再问簿记
     const asked = [...carriers.values()].filter(
       (p) =>
@@ -1044,6 +1104,47 @@ export class SyncEngine {
       if (dev === pack.dev && seq === pack.seq) return pack.cur
       const applied = this.delta.packs.find((p) => p.dev === dev && p.seq === seq)
       return applied ? applied.cur : ctxs.get(packId({ dev, seq }))
+    }
+
+    let stateChanged = false
+    const stateConflicts = new Map<string, CellValue[]>()
+    if (baseState !== undefined && incomingState.length > 0) {
+      const stateMerged = mergeCells(localState, incomingState, ctxOf)
+      const stateWinners = incomingState
+        .map((c) => stateMerged.winners.get(c.key))
+        .filter((c): c is CellValue => c !== undefined)
+      const newConflicts: StateConflict[] = []
+      for (const [key, losers] of stateMerged.conflicts) {
+        if (!incomingState.some((c) => c.key === key)) continue
+        if (baselineKeys.has(key)) continue
+        const winner = stateMerged.winners.get(key)
+        // 冲突记录自身不再产生「冲突的冲突」（与块 `#conflict:*` 同一条过滤）
+        if (parseStateCellKey(key)?.field !== 'conflicts') {
+          for (const loser of losers) {
+            if (winner && winner === loser) continue
+            if (winner && sameCellValue(key, winner.value, loser.value)) continue
+            newConflicts.push(stateConflictOf(key, loser))
+          }
+        }
+        const live = winner ? [winner, ...losers.filter((l) => l !== winner && !sameCellValue(key, winner.value, l.value))] : losers
+        if (live.length > 1) stateConflicts.set(key, live)
+      }
+      let nextState = applyStateCells(baseState, stateWinners)
+      if (newConflicts.length > 0) {
+        nextState = { ...nextState, conflicts: mergeStateConflicts(nextState.conflicts, newConflicts) }
+      }
+      if (JSON.stringify(nextState) !== JSON.stringify(baseState)) {
+        this.lib.applyLibraryState!(nextState)
+        this.appliedDirty = true
+        stateChanged = true
+      }
+      for (const c of incomingState) {
+        const winner = stateMerged.winners.get(c.key)
+        if (winner) {
+          this.rememberVersion(c.key, winner.v)
+          this.rememberHash(c.key, hashOfCell(winner.value))
+        }
+      }
     }
 
     const merged = mergeCells(localCells, incoming, ctxOf)
@@ -1126,8 +1227,10 @@ export class SyncEngine {
       const live = winner ? [winner, ...losers.filter((l) => l !== winner && !sameCellValue(key, winner.value, l.value))] : losers
       if (live.length > 1) realConflicts.set(key, live)
     }
+    for (const [key, live] of stateConflicts) realConflicts.set(key, live)
 
-    return { ops: ops.length, conflicts: realConflicts }
+    // 库编排没有块 op；stateChanged 计 1 让调用方知道这一包改动了本地状态（刷新/落盘）
+    return { ops: ops.length + (stateChanged ? 1 : 0), conflicts: realConflicts }
   }
 
   /* ------------------------------------------------------------ 快照与截断 */
@@ -1440,6 +1543,31 @@ export class SyncEngine {
     }
 
     /**
+     * **库编排事实做一片独立伪 root**：块分片按块数切，库编排只有十几格且
+     * 与块无关；每次快照都重建它，内容没变时同名分片被 `known` 跳过（不上传）。
+     * 不放进任何块分片，否则每次改布局都会重传那个块的整片。
+     */
+    if (this.lib.libraryState !== undefined) {
+      const rawStateCells = cellsOfLibraryState(this.lib.libraryState())
+      const stateVersions =
+        rawStateCells.length > 0 ? await this.book.versionsOf(rawStateCells.map((c) => c.key)) : new Map<string, CellVersion>()
+      const sink = newRootSegments()
+      await sink.addBlock(rawStateCells.map((c) => ({
+        key: c.key,
+        value: c.value,
+        v: this.versionFor(c.key, stateVersions) ?? STATE_SNAPSHOT_FALLBACK_VERSION,
+      })))
+      const done = await sink.finish()
+      if (done.segments.length > 0) {
+        const ref = { i: STATE_SNAPSHOT_ROOT, p: done.segments, c: done.cells }
+        roots.push(ref)
+        totalCells += ref.c
+        totalBytes += bytesOfSegments(ref.p)
+        segmentsWritten += ref.p.length
+      }
+    }
+
+    /**
      * **先把分片全部传完，再写 manifest**：manifest 是提交记录，它引用的分片
      * 必须已经在远端。并发上传到这里统一收口，构建期间只攒不传。
      */
@@ -1601,6 +1729,9 @@ export class SyncEngine {
 
     if (chosen !== null) {
       const m = chosen
+      if (m.schema > this.opts.schema) {
+        throw new Error(`sync: remote snapshot requires newer schema (${m.schema} > ${this.opts.schema})`)
+      }
       /**
        * **快照清单带全量墓碑**：先把它落成 op（含本地后代级联），再读分片。
        * 分片里的格若挂在已终结的父下，`filterPurgedCells` 会挡掉。

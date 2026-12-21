@@ -12,12 +12,15 @@ import { createServer, type Server } from 'node:http'
 import { processMcpPayload, type McpDelegationToolkit, type McpScope, type McpWebToolkit } from './mcp.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { apiCommandOpForHttp, apiHttpCommandOps } from '../src/core/api/contract.ts'
+import { MAX_IMAGE_BYTES } from '../src/core/infra/assets.ts'
 
 /** 本机接口端口（固定：设置面与调用方都按这个找；被占用时启动失败、面里如实说） */
 export const API_PORT = 31415
 
 /** 请求体上限：机器接口的载荷是 markdown 文本，2 MiB 足够且能挡住误传的整库 dump */
 const BODY_LIMIT = 2 * 1024 * 1024
+/** 资产上传上限（`POST /v1/assets`）：与图片档上限同一处常量（25 MiB）；入库走编辑器同一条路径（含设置里的 AVIF 压缩决策） */
+const ASSET_BODY_LIMIT = MAX_IMAGE_BYTES
 
 export type ApiReplyLike =
   | { ok: true; result: unknown }
@@ -26,6 +29,11 @@ export type ApiReplyLike =
 export interface ApiServerDeps {
   /** 转发渲染层：返回回执；无渲染层可达 ⇒ `null`（503）。`action`＝应用内 run 的撤销动作 id（外部调用无） */
   forward: (envelope: unknown, action?: string) => Promise<ApiReplyLike | null>
+  /**
+   * 资产上传（`POST /v1/assets`）：把字节交给渲染层入库（与 forward 同一窗口/同一库路由）；
+   * 返回回执，无渲染层可达 ⇒ `null`（503）。不注入 ⇒ 该端点 503。
+   */
+  putAsset?: (bytes: Uint8Array, mime: string, name?: string) => Promise<ApiReplyLike | null>
   /** 当前 token（主进程设备态持有；设置面可看/轮换）——全量权限，含 `/v1/invoke` 与 `/mcp` */
   token: () => string
   /** CLI Agent 单次 run 的临时 MCP token：作用域与该轮的撤销动作 id；只对 `/mcp` 有效，`/v1/invoke` 永不接受 */
@@ -123,7 +131,7 @@ function fingerprintOf(envelope: unknown): string | null {
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'Authorization, Content-Type',
+  'access-control-allow-headers': 'Authorization, Content-Type, X-Qua-Filename',
   'access-control-max-age': '86400',
 }
 
@@ -142,12 +150,12 @@ const errorReply = (code: string, message: string): ApiReplyLike => ({ ok: false
 
 class BodyTooLarge extends Error {}
 
-async function readBody(req: import('node:http').IncomingMessage): Promise<Buffer> {
+async function readBody(req: import('node:http').IncomingMessage, limit = BODY_LIMIT): Promise<Buffer> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     size += (chunk as Buffer).length
-    if (size > BODY_LIMIT) throw new BodyTooLarge('request body too large')
+    if (size > limit) throw new BodyTooLarge('request body too large')
     chunks.push(chunk as Buffer)
   }
   return Buffer.concat(chunks)
@@ -172,8 +180,9 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     const isInvoke = url.pathname === '/v1/invoke'
     const isMcp = url.pathname === '/mcp'
     const isCommands = url.pathname === '/v1/commands'
-    if (!isInvoke && !isMcp && !isCommands) {
-      sendJson(res, 404, errorReply('not-found', 'only POST /v1/invoke, POST /mcp and GET /v1/commands exist'))
+    const isAssets = url.pathname === '/v1/assets'
+    if (!isInvoke && !isMcp && !isCommands && !isAssets) {
+      sendJson(res, 404, errorReply('not-found', 'only POST /v1/invoke, POST /v1/assets, POST /mcp and GET /v1/commands exist'))
       return
     }
     // 预检不带凭据、不触达数据：直接放行（真正的门禁在下面 Host＋token 两关）
@@ -191,8 +200,8 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
       sendJson(
         res,
         405,
-        errorReply('method-not-allowed', isMcp ? 'POST /mcp only' : 'POST /v1/invoke only'),
-        isMcp ? { allow: 'POST, OPTIONS' } : undefined,
+        errorReply('method-not-allowed', isMcp ? 'POST /mcp only' : isAssets ? 'POST /v1/assets only' : 'POST /v1/invoke only'),
+        isMcp || isAssets ? { allow: 'POST, OPTIONS' } : undefined,
       )
       return
     }
@@ -245,6 +254,51 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
           })),
         },
       })
+      return
+    }
+
+    if (isAssets) {
+      const fail = (reply: ApiReplyLike, status: number, fp: string | null): void => {
+        audit({ at: Date.now(), clientId: 'qua-api', command: 'assets/put', ok: reply.ok, error: reply.ok ? null : reply.error.code, fp })
+        sendJson(res, status, reply)
+      }
+      if (!deps.putAsset) {
+        fail(errorReply('renderer-unavailable', 'asset upload is not available in this host'), 503, null)
+        return
+      }
+      let buf: Buffer
+      try {
+        buf = await readBody(req, ASSET_BODY_LIMIT)
+      } catch (e) {
+        const tooLarge = e instanceof BodyTooLarge
+        const code = tooLarge ? 'payload-too-large' : 'bad-args'
+        fail(errorReply(code, tooLarge ? 'asset body too large' : 'failed to read asset body'), tooLarge ? 413 : 400, null)
+        return
+      }
+      if (buf.length === 0) {
+        fail(errorReply('bad-args', 'empty asset body'), 400, null)
+        return
+      }
+      const fp = createHash('sha256').update(buf).digest('hex').slice(0, 16)
+      const mimeHeader = req.headers['content-type']
+      const mime = typeof mimeHeader === 'string' ? (mimeHeader.split(';')[0] ?? '').trim() : ''
+      const rawName = req.headers['x-qua-filename']
+      let name: string | undefined
+      if (typeof rawName === 'string' && rawName.trim() !== '') {
+        try {
+          name = decodeURIComponent(rawName.trim())
+        } catch {
+          name = rawName.trim()
+        }
+      }
+      let reply: ApiReplyLike | null
+      try {
+        reply = await deps.putAsset(new Uint8Array(buf), mime, name)
+      } catch (e) {
+        reply = errorReply('invoke-failed', e instanceof Error ? e.message : String(e))
+      }
+      if (reply === null) reply = errorReply('renderer-unavailable', 'Qua is not running (no renderer attached)')
+      fail(reply, reply.ok ? 200 : statusOf(reply.error.code), fp)
       return
     }
 

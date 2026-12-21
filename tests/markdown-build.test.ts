@@ -11,7 +11,7 @@ import { encodeMdast } from '../src/core/markdown/encode.ts'
 import { blockTypeOf, mkBlock, prop } from '../src/core/model/model.ts'
 import { TODO_CHECK_PROP_ID, checklistCheckedOf, isChecklistBlock } from '../src/core/props/props.ts'
 import { mathTextOf, plainText } from '../src/core/model/runs.ts'
-import { CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
 
 const target = mkBlock('目标块')
 const find = (id: string) => (id === target.id ? target : undefined)
@@ -202,4 +202,38 @@ test('显式 flavor:tag 导出 #名；显式 obj 与历史 # 指向实例都无 
   const md = encodeMdast({ type: 'root', children: rootsNodes([source], { find: find2, spread: false, level: 1 }) }, true)
   assert.match(md, /#实例 实例 实例/)
   assert.ok(!md.includes('[[实例]]'), '@ 普通引用默认写目标名')
+})
+
+test('qua-asset:// 图片：独占一段回读成资产块（caption=alt）、混排留行内资产 run、外部链接仍字面', () => {
+  const hash = 'a'.repeat(64)
+  const parsed = parseMarkdown(`![封面](qua-asset://${hash})`)
+  assert.equal(parsed.unsupported.includes('image'), false)
+  const forest = blocksOfParsed(parsed.blocks, { find })
+  assert.equal(forest.length, 1)
+  assert.equal(blockTypeOf(forest[0]!), ASSET_TYPE)
+  assert.equal(prop(forest[0]!, '_asset'), hash)
+  assert.equal(plainText(forest[0]!.content), '封面')
+
+  const md = encodeMdast(
+    { type: 'root', children: rootsNodes(forest, { find, spread: false, level: 1 }) },
+    true,
+  )
+  const back = blocksOfParsed(parseMarkdown(md).blocks, { find })
+  assert.equal(blockTypeOf(back[0]!), ASSET_TYPE)
+  assert.equal(prop(back[0]!, '_asset'), hash)
+  assert.equal(plainText(back[0]!.content), '封面')
+
+  const inline = blocksOfParsed(parseMarkdown(`前文 ![小图](qua-asset://${hash}) 后文`).blocks, { find })
+  assert.notEqual(blockTypeOf(inline[0]!), ASSET_TYPE)
+  const assetRun = inline[0]!.content.find((r) => r.t === 'asset')
+  assert.equal(assetRun?.t, 'asset')
+  if (assetRun && assetRun.t === 'asset') {
+    assert.equal(assetRun.asset, hash)
+    assert.equal(assetRun.label, '小图')
+  }
+
+  const ext = parseMarkdown('![远程](https://example.com/a.png)')
+  assert.equal(ext.unsupported.includes('image'), true, '外部 http(s) 图不抓取，仍字面')
+  const bad = parseMarkdown('![坏](qua-asset://notahash)')
+  assert.equal(bad.unsupported.includes('image'), true, '非 64 位 hash 不认')
 })

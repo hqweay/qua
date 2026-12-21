@@ -4,7 +4,8 @@
  * 断言口径贴用户能看见的性质：
  *   · 第二段的查询词匹配**成员文本**（第一段匹配的是标签名，两个方向不同）；
  *   · 「新建实例」行只在**有输入且无同名成员**时出现——空查询与已有同名都不该给；
- *   · 身份块与空正文块不成候选；正在打字的这一块不成候选（引用自己没有意义）。
+ *   · 身份块只要打了这个标签就照旧是成员（与成员栏同一个集合）；空正文块不成候选；
+ *     正在打字的这一块不成候选（引用自己没有意义）。
  *
  * ⚠️ 这里刻意不测浮层：浮层与焦点由真浏览器冒烟（T208）验，单测只钉纯判据。
  * ⚠️ 只 import `member-rows.ts`（纯判据模块）：`triggers.ts` 那份会牵进浮层的 DOM 装配。
@@ -135,6 +136,37 @@ test('memberRows：成员口径与成员栏同一份——归属边成员与下�
   assert.ok(
     kidRows.some((r) => r.label.includes('限定手办')),
     `下级标签的成员应算进父锚点：${JSON.stringify(kidRows.map((r) => r.label))}`,
+  )
+})
+
+test('memberRows：成员本身是标签／页面（身份块）时照旧列出，按名字可搜', () => {
+  const host = mkBlock('')
+  host.props = { _aliases: ['人物'], _lists: ['tag'] }
+  const subTag = mkBlock('')
+  subTag.props = { _aliases: ['演员', '艺人'], _lists: ['tag'], _tags: [host.id] }
+  const page = mkBlock('')
+  page.props = { _aliases: ['张三'], _lists: ['page'], _tags: [host.id] }
+  blocks = [host, subTag, page]
+
+  const bySubTag = memberRows({ tagId: host.id, name: '人物' }, '演', deps(null))
+  assert.ok(
+    bySubTag.some((r) => r.group === 'retrieval/1-instance' && r.label === '#演员'),
+    `打了标的标签块应是成员：${JSON.stringify(bySubTag.map((r) => r.label))}`,
+  )
+  const byPage = memberRows({ tagId: host.id, name: '人物' }, '张', deps(null))
+  assert.ok(
+    byPage.some((r) => r.group === 'retrieval/1-instance' && r.label === '#张三'),
+    `打了标的页面也是成员：${JSON.stringify(byPage.map((r) => r.label))}`,
+  )
+  const byAlias = memberRows({ tagId: host.id, name: '人物' }, '艺人', deps(null))
+  const aliasRow = byAlias.find((r) => r.group === 'retrieval/1-instance' && r.label === '#艺人')
+  assert.ok(aliasRow, `副别名也要搜得到且行显点名的别名：${JSON.stringify(byAlias.map((r) => r.label))}`)
+  assert.ok(aliasRow!.hint?.includes('演员'), `命中别名时副字自证主名：${aliasRow!.hint}`)
+  const exact = memberRows({ tagId: host.id, name: '人物' }, '演员', deps(null))
+  assert.equal(
+    exact.filter((r) => r.pick.kind === 'newObj').length,
+    0,
+    '身份块成员同名命中时也不该给「新建实例」行',
   )
 })
 

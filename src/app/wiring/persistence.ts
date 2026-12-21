@@ -406,20 +406,31 @@ export function setupPersistence(deps: PersistenceDeps) {
    *    而偏好是这份构建自己的设备状态 —— 只读演示时用户调主题，仍应该记得住。
    */
   /** 在途的设备保存（`hasPendingSave` 的同步判据要看得见它，不能只看防抖计时器） */
-  let deviceInFlight: Promise<unknown> | null = null
+  let deviceInFlight: Promise<boolean> | null = null
 
-  function saveDeviceNow(): void {
+  function saveDeviceNow(): Promise<boolean> {
     if (deviceTimer !== null) {
       window.clearTimeout(deviceTimer)
       deviceTimer = null
     }
-    const p: Promise<unknown> = deviceStore.save(device).then((saved) => {
-      if (!saved.ok) warnSaveFailed(saved.error)
+    const p: Promise<boolean> = deviceStore.save(device).then((saved) => {
+      if (!saved.ok) {
+        warnSaveFailed(saved.error)
+        return false
+      }
+      return true
     })
     deviceInFlight = p
     void p.finally(() => {
       if (deviceInFlight === p) deviceInFlight = null
     })
+    return p
+  }
+
+  /** 等设备状态这批真的落盘（同步游标推进前要它；无待写 ⇒ 直接成功） */
+  async function flushDeviceSave(): Promise<boolean> {
+    if (deviceTimer === null && deviceInFlight === null) return true
+    return await saveDeviceNow()
   }
 
   function scheduleDeviceSave(): void {
@@ -530,6 +541,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     scheduleSave,
     forceReplaceNow,
     saveDeviceNow,
+    flushDeviceSave,
     scheduleDeviceSave,
     txRun,
     run,
