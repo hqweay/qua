@@ -530,9 +530,9 @@ export function assistantChatInput(
 }
 
 /** 自由聊天回复就是普通文本：只 trim，不尝试解析 JSON，花括号按正文保留。 */
-export function parseAssistantChat(raw: string): string {
+export function parseAssistantChat(raw: string, options?: { allowEmpty?: boolean }): string {
   const text = typeof raw === 'string' ? raw.trim() : ''
-  if (!text) throw new BatchIssue('invalid')
+  if (!text && options?.allowEmpty !== true) throw new BatchIssue('invalid')
   return text
 }
 

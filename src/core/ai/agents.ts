@@ -2529,7 +2529,7 @@ export async function runAgentChat(
     }
   }
   if (req.nativeSession !== undefined && result.session === undefined) {
-    const useAcp = req.agent === 'opencode' && req.onEvent !== undefined && typeof ops.runAcp === 'function'
+    const useAcp = req.agent === 'opencode' && typeof ops.runAcp === 'function'
     const support: NativeSessionSupport = nativeSessionSupport(req.agent, useAcp)
     if (!support.supportsNew || !support.supportsResume) {
       const providerInstance = req.configId !== undefined
@@ -2706,7 +2706,9 @@ export async function runAcpAgentChat(
           else if (res.error === 'aborted') failure = 'cancelled'
           else if (res.error === 'spawn') failure = 'no-config'
           else if (!res.ok) failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
-          else if (current.text === '') failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
+          else if (current.text === '' && !(current.toolSeen && current.failureText.trim() === '')) {
+            failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
+          }
         }
         if (failure === null) {
           return {
@@ -2772,7 +2774,7 @@ async function runAgentChatBody(
   if (req.signal?.aborted) return { ok: false, reason: 'cancelled' }
   const def = agentDefinition(req.agent)
   const prompt = req.system !== undefined && req.system !== '' ? `${req.system}\n\n${req.user}` : req.user
-  const useAcp = req.agent === 'opencode' && req.onEvent !== undefined && typeof ops.runAcp === 'function'
+  const useAcp = req.agent === 'opencode' && typeof ops.runAcp === 'function'
   const nativeRequest = req.nativeSession
   const nativeSupport = nativeRequest !== undefined ? nativeSessionSupport(req.agent, useAcp) : null
   const nativeProviderInstance = nativeRequest !== undefined && req.configId !== undefined
@@ -2946,6 +2948,10 @@ async function runAgentChatBody(
     text: string
     failureText: string
     toolSeen: boolean
+    /** CLI stdin 仅有合法结构化协议帧且无未识别行；用于工具轮空正文放行 */
+    protocolClean?: boolean
+    /** 未识别的 stdout 行，供空正文失败分类（不当作正文） */
+    strayText?: string
     usage?: AiUsageTokens
     failure?: AiFailure
     session?: AgentNativeSessionOutcome
@@ -3081,7 +3087,7 @@ async function runAgentChatBody(
     let toolSeen = false
     const consume = (events: AiStreamEvent[]): void => {
       for (const event of events) {
-        if (event.type === 'tool') toolSeen = true
+        if (event.type === 'tool' || event.type === 'subagent') toolSeen = true
         if (req.onEvent) emitEvent(event)
       }
     }
@@ -3112,11 +3118,14 @@ async function runAgentChatBody(
     consume(decoder.end())
     const text = decoder.text().slice(0, 200000)
     const failureText = decoder.errorText()
+    const strayText = decoder.strayText()
     const base: AttemptResult = {
       result,
       text,
       failureText,
       toolSeen,
+      protocolClean: decoder.structuredOnly(),
+      ...(strayText !== '' ? { strayText } : {}),
       ...(decoder.usage() ? { usage: decoder.usage() } : {}),
     }
     if (nativeCliPlan === undefined || scanner === undefined) return base
@@ -3183,7 +3192,16 @@ async function runAgentChatBody(
         else if (res.error === 'aborted') failure = 'cancelled'
         else if (res.error === 'spawn') failure = 'no-config'
         else if (!res.ok) failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
-        else if (current.text === '') failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
+        else if (current.text === '' && !(
+          (useAcp && current.toolSeen && current.failureText.trim() === '')
+          || (!useAcp && req.agent === 'opencode' && current.toolSeen && current.failureText.trim() === ''
+            && res.stderr.trim() === '' && current.protocolClean === true)
+        )) {
+          const structured = current.failureText.trim() !== ''
+            ? current.failureText
+            : res.stderr.trim() === '' ? current.strayText ?? '' : ''
+          failure = classifyCliFailure(res.stderr, res.stdout, structured)
+        }
       }
       if (failure === null) {
         return {

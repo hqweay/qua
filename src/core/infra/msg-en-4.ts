@@ -1474,6 +1474,7 @@ export const EN4 = {
 'ui.ai.turn.interrupted': 'Last reply was interrupted',
 'ui.ai.native.ownerConflict': 'This native session is bound to another conversation; continuation was blocked, this turn was not sent, and history was kept.',
 'ui.ai.native.ownerAmbiguous': 'This native session has duplicate conversation bindings, so its owner is ambiguous; continuation was blocked, this turn was not sent, and history was kept.',
+'ui.ai.native.restartForResume': 'This reply was saved, but the main process did not return native session metadata (it is still an old process). Restart the app to resume native sessions.',
 'ui.ai.attachments.kind.image': 'Image',
 'ui.ai.attachments.placeholder.file': '[File {name}]',
 'ui.ai.attachments.placeholder.fileDuplicate': '[File {name} ({n})]',

@@ -756,3 +756,111 @@ test('Oh My Pi 原生 CLI：走普通 CLI 路径捕获 session header id', async
   assert.equal(res.ok && res.session?.provider, 'oh-my-pi-cli')
   assert.equal(res.ok && res.session?.nativeId, 'omp-new')
 })
+
+test('OpenCode 流式：仅工具/子任务事件 + end_turn 成功保留空正文；无事件空响应和拒绝仍失败', async () => {
+  const toolEvents: AiStreamEvent[] = []
+  const toolHarness = makeAcpHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+      return
+    }
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id, result: { sessionId: 'sess-tool', configOptions: [] } })
+      return
+    }
+    if (msg.method === 'session/prompt') {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: 'sess-tool',
+          update: { sessionUpdate: 'tool_call', toolCallId: 'call-1', title: 'delegate_task', status: 'completed' },
+        },
+      })
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+    }
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode',
+    model: 'default',
+    user: '委托子智能体',
+    onEvent: event => toolEvents.push(event),
+  }, toolHarness.ops), { ok: true, text: '' })
+  assert.deepEqual(toolEvents.map(event => event.type), ['tool'])
+
+  const subagentEvents: AiStreamEvent[] = []
+  const subagentHarness = makeAcpHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+      return
+    }
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id, result: { sessionId: 'sess-sub', configOptions: [] } })
+      return
+    }
+    if (msg.method === 'session/prompt') {
+      send({
+        jsonrpc: '2.0',
+        method: 'opencode/session/child_update',
+        params: {
+          rootSessionId: 'sess-sub',
+          childSessionId: 'child-1',
+          type: 'update',
+          update: { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' },
+        },
+      })
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+    }
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode',
+    model: 'default',
+    user: '原生子代理',
+    onEvent: event => subagentEvents.push(event),
+  }, subagentHarness.ops), { ok: true, text: '' })
+  assert.equal(subagentEvents.some(event => event.type === 'subagent' && event.status === 'completed'), true)
+
+  const emptyHarness = makeAcpHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+      return
+    }
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id, result: { sessionId: 'sess-empty', configOptions: [] } })
+      return
+    }
+    if (msg.method === 'session/prompt') send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode', model: 'default', user: '空', onEvent: () => {},
+  }, emptyHarness.ops), { ok: false, reason: 'bad-response' }, '无事件空响应仍按坏响应')
+
+  const refusalHarness = makeAcpHarness(({ msg, send }) => {
+    const id = msg.id
+    if (msg.method === 'initialize') {
+      send({ jsonrpc: '2.0', id, result: { protocolVersion: 1 } })
+      return
+    }
+    if (msg.method === 'session/new') {
+      send({ jsonrpc: '2.0', id, result: { sessionId: 'sess-refusal', configOptions: [] } })
+      return
+    }
+    if (msg.method === 'session/prompt') {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: 'sess-refusal',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '半截' } },
+        },
+      })
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'refusal' } })
+    }
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode', model: 'default', user: '拒绝', onEvent: () => {},
+  }, refusalHarness.ops), { ok: false, reason: 'bad-response' }, '即使先有正文，拒绝仍是失败')
+})

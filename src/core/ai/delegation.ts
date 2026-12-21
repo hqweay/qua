@@ -85,6 +85,7 @@ export interface DelegatedTaskTarget {
   command?: string
   acpInstanceId?: string
   reasoning?: string
+  mode?: string
   scope: 'read' | 'write'
   proposal: boolean
 }
@@ -235,6 +236,12 @@ export function normalizeDelegatedTaskTarget(raw: unknown): DelegatedTaskTarget 
     if (value === '') return null
     reasoning = value
   }
+  let mode: string | undefined
+  if (raw.mode !== undefined) {
+    const value = safeString(raw.mode, 128)
+    if (value === '') return null
+    mode = value
+  }
   if (raw.scope !== 'read' && raw.scope !== 'write') return null
   if (typeof raw.proposal !== 'boolean') return null
   return {
@@ -245,6 +252,7 @@ export function normalizeDelegatedTaskTarget(raw: unknown): DelegatedTaskTarget 
     ...(command !== undefined ? { command } : {}),
     ...(acpInstanceId !== undefined ? { acpInstanceId } : {}),
     ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(mode !== undefined ? { mode } : {}),
     scope: raw.scope,
     proposal: raw.proposal,
   }

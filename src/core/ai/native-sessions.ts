@@ -394,3 +394,63 @@ export function canWriteNativeOutcome(
   if (state.ownerSessionIds.length === 1 && state.ownerSessionIds[0] !== guard.sessionId) return false
   return true
 }
+
+/**
+ * 一次成功回复的 native 元数据结算。
+ * `missing` 只表示响应根本没有 session 字段（旧主进程/未接通该能力），必须保留正文成功结果、
+ * 不写绑定、不推进交付水位；有 session 但归属/形状/状态不合法仍按 `rejected` 拒绝。
+ */
+export type NativeSessionOutcomeApply =
+  | { kind: 'missing' }
+  | { kind: 'accepted'; binding: AssistantNativeSessionBinding | null }
+  | { kind: 'rejected' }
+
+export function applyNativeSessionOutcome(input: {
+  raw: unknown
+  guard: NativeOutcomeWriteGuard
+  state: NativeOutcomeWriteState
+  expected: { provider: string; providerInstance: string; libraryId: string }
+  previous: AssistantNativeSessionBinding | null
+  deliveredItemIds?: readonly string[]
+  injectedSubagentKeys?: readonly string[]
+  updatedAt: number
+}): NativeSessionOutcomeApply {
+  if (input.raw === undefined) return { kind: 'missing' }
+  const outcome = normalizeAgentNativeSessionOutcome(input.raw)
+  if (!outcome) return { kind: 'rejected' }
+  if (!canWriteNativeOutcome(input.guard, input.state)) return { kind: 'rejected' }
+  if (outcome.provider !== input.expected.provider) return { kind: 'rejected' }
+  if (outcome.providerInstance !== input.expected.providerInstance) return { kind: 'rejected' }
+  if (outcome.libraryId !== input.expected.libraryId) return { kind: 'rejected' }
+  // 提供方真实 initialize 不支持续接：首轮可正常新建（不写绑定、不冒充续接）；旧绑定不能装作不支持后静默新建
+  if (outcome.status === 'unsupported') {
+    return input.previous === null ? { kind: 'accepted', binding: null } : { kind: 'rejected' }
+  }
+  if (input.previous !== null) {
+    if (outcome.status !== 'resumed' || outcome.nativeId !== input.previous.nativeId) {
+      return { kind: 'rejected' }
+    }
+  } else if (outcome.status !== 'created') {
+    return { kind: 'rejected' }
+  }
+  if (!outcome.nativeId || !outcome.cwd) return { kind: 'rejected' }
+  const base: AssistantNativeSessionBinding = {
+    provider: outcome.provider,
+    providerInstance: outcome.providerInstance,
+    libraryId: outcome.libraryId,
+    cwd: outcome.cwd,
+    nativeId: outcome.nativeId,
+    updatedAt: input.updatedAt,
+    ...(input.previous?.deliveredItemIds?.length
+      ? { deliveredItemIds: [...input.previous.deliveredItemIds] }
+      : {}),
+  }
+  const keys = [...new Set([
+    ...(input.deliveredItemIds ?? []),
+    ...(input.injectedSubagentKeys ?? []),
+  ])]
+  const binding = keys.length > 0
+    ? withNativeSessionDeliveredItems(base, keys, input.updatedAt)
+    : base
+  return { kind: 'accepted', binding }
+}

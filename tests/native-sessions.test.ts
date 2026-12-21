@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ASSISTANT_NATIVE_BINDINGS_MAX,
+  applyNativeSessionOutcome,
   canWriteNativeOutcome,
   findNativeSessionBinding,
   findNativeSessionOwner,
@@ -312,4 +313,98 @@ test('异步完成归属守卫：原对话/实例/轮次或拥有者变了就不
   assert.equal(canWriteNativeOutcome(guard, { ...state, currentProvider: 'codex-cli' }), false)
   assert.equal(canWriteNativeOutcome(guard, { ...state, currentProviderInstance: 'opencode:cfg-b' }), false)
   assert.equal(canWriteNativeOutcome({ ...guard, runId: '' }, state), false, '缺轮次身份不写回')
+})
+
+test('成功回复的原生元数据结算：缺失保留成功不写绑定，完整结果按归属写入，非法仍拒绝', () => {
+  const guard = {
+    sessionId: 's1', runId: 'run-1', provider: 'opencode-acp',
+    providerInstance: 'opencode:cfg-a', targetKey: '["cfg-a","http://x","m"]',
+  }
+  const state = {
+    sessionExists: true, closed: false, currentRunId: 'run-1',
+    currentTargetKey: '["cfg-a","http://x","m"]', currentProvider: 'opencode-acp',
+    currentProviderInstance: 'opencode:cfg-a', ownerSessionIds: ['s1'],
+  }
+  const common = {
+    guard, state,
+    expected: { provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', libraryId: 'lib-a' },
+    previous: null,
+    deliveredItemIds: ['u:1:h', 'a:1:h'],
+    updatedAt: 50,
+  }
+
+  // 旧主进程没有返回 session 字段：保留正文成功，不伪造绑定、不推进交付水位
+  assert.deepEqual(applyNativeSessionOutcome({ ...common, raw: undefined }), { kind: 'missing' })
+  assert.equal('binding' in applyNativeSessionOutcome({ ...common, raw: undefined }), false)
+
+  // 新主进程首轮 created：按当前活动轮次结算并写绑定，交付水位含本轮键
+  const created = applyNativeSessionOutcome({
+    ...common,
+    raw: {
+      status: 'created', provider: 'opencode-acp', providerInstance: 'opencode:cfg-a',
+      libraryId: 'lib-a', nativeId: 'ses_new', cwd: '/tmp/qua-native-session',
+    },
+  })
+  assert.deepEqual(created, {
+    kind: 'accepted',
+    binding: {
+      provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', libraryId: 'lib-a',
+      cwd: '/tmp/qua-native-session', nativeId: 'ses_new', updatedAt: 50,
+      deliveredItemIds: ['u:1:h', 'a:1:h'],
+    },
+  })
+
+  // 新主进程续接 resumed：必须同 nativeId，并合并旧水位/新水位/迟到子代理键
+  const previous = {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', libraryId: 'lib-a',
+    cwd: '/tmp/qua-native-session', nativeId: 'ses_new', updatedAt: 40,
+    deliveredItemIds: ['u:0:old', 'a:0:old'],
+  }
+  const resumed = applyNativeSessionOutcome({
+    ...common,
+    previous,
+    deliveredItemIds: ['u:1:h', 'a:1:h'],
+    injectedSubagentKeys: ['sub:1'],
+    raw: {
+      status: 'resumed', provider: 'opencode-acp', providerInstance: 'opencode:cfg-a',
+      libraryId: 'lib-a', nativeId: 'ses_new', cwd: '/tmp/qua-native-session',
+    },
+  })
+  assert.equal(resumed.kind, 'accepted')
+  assert.deepEqual(resumed.kind === 'accepted' ? resumed.binding?.deliveredItemIds : null, [
+    'u:0:old', 'a:0:old', 'u:1:h', 'a:1:h', 'sub:1',
+  ])
+
+  // 首轮 unsupported 允许成功但不写绑定；已有绑定后 unsupported 拒绝
+  assert.deepEqual(applyNativeSessionOutcome({
+    ...common,
+    raw: { status: 'unsupported', provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', libraryId: 'lib-a' },
+  }), { kind: 'accepted', binding: null })
+  assert.deepEqual(applyNativeSessionOutcome({
+    ...common,
+    previous,
+    raw: { status: 'unsupported', provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', libraryId: 'lib-a' },
+  }), { kind: 'rejected' })
+
+  // 归属冲突/轮次已清空/非 created 首轮/非 resumed 旧绑定/坏元数据都不得放宽
+  const valid = {
+    status: 'created', provider: 'opencode-acp', providerInstance: 'opencode:cfg-a',
+    libraryId: 'lib-a', nativeId: 'ses_new', cwd: '/tmp/qua-native-session',
+  }
+  for (const input of [
+    { ...common, raw: valid, state: { ...state, ownerSessionIds: ['s1', 's2'] } },
+    { ...common, raw: valid, state: { ...state, ownerSessionIds: ['s2'] } },
+    { ...common, raw: valid, state: { ...state, currentRunId: null } },
+    { ...common, raw: valid, state: { ...state, currentProviderInstance: 'opencode:cfg-b' } },
+    { ...common, raw: valid, state: { ...state, closed: true } },
+    { ...common, previous, raw: valid },
+    { ...common, raw: { ...valid, status: 'resumed' } },
+    { ...common, previous, raw: { ...valid, status: 'resumed', nativeId: 'ses_other' } },
+    { ...common, raw: { ...valid, status: 'resume-failed', detail: 'resume-load-failed' } },
+    { ...common, raw: { ...valid, providerInstance: 'opencode:cfg-b' } },
+    { ...common, raw: { ...valid, libraryId: 'lib-b' } },
+    { ...common, raw: null },
+  ]) {
+    assert.deepEqual(applyNativeSessionOutcome(input), { kind: 'rejected' })
+  }
 })

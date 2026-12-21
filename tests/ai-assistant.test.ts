@@ -467,3 +467,10 @@ test('自由聊天解析直接返回 trim 后的普通文本，不把花括号�
     assert.throws(() => parseAssistantChat(raw), (e: unknown) => e instanceof BatchIssue && e.code === 'invalid')
   }
 })
+
+test('自由聊天空白解析：默认拒绝；工具轮有进度时显式允许空正文', () => {
+  assert.equal(parseAssistantChat('', { allowEmpty: true }), '')
+  assert.equal(parseAssistantChat('   ', { allowEmpty: true }), '')
+  assert.throws(() => parseAssistantChat('', { allowEmpty: false }),
+    (e: unknown) => e instanceof BatchIssue && e.code === 'invalid')
+})

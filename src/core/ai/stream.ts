@@ -497,6 +497,10 @@ export interface CliStreamDecoder {
   usage(): AiUsageTokens | undefined
   /** 终止错误事件摘要（仅用于失败分类，不直接上屏） */
   errorText(): string
+  /** 仅收到合法结构化协议帧且无未识别 stdout 文本（用于空正文工具轮放行判据） */
+  structuredOnly(): boolean
+  /** 未识别的 stdout 行（供空正文工具轮分类，不伪造正文） */
+  strayText(): string
 }
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -639,6 +643,8 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   let openCodeFailed = false
   let openCodeToolSeq = 0
   const openCodeParts = new Map<string, { text: string; mode: 'unknown' | 'delta' | 'cumulative' }>()
+  const strayLines: string[] = []
+  let strayChars = 0
   let failed = false
   const terminalErrors: string[] = []
   let usage: AiUsageTokens | undefined
@@ -1280,9 +1286,18 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   }
 
   const processOpenCodeLine = (line: string): void => {
+    if (line.trim() === '') return
     const o = parseJsonLine(line)
-    if (!o) return
-    if (typeof o.type !== 'string') return
+    if (!o || typeof o.type !== 'string' || o.type === '') {
+      if (strayLines.length < 4 && strayChars < 4000) {
+        const clean = sanitizeToolText(line, 2000)
+        if (clean !== '') {
+          strayLines.push(clean)
+          strayChars += clean.length
+        }
+      }
+      return
+    }
     handleOpenCodeEvent(o)
   }
 
@@ -1487,6 +1502,12 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
     },
     usage() {
       return usage ? { ...usage } : undefined
+    },
+    structuredOnly() {
+      return sawStructured && strayLines.length === 0
+    },
+    strayText() {
+      return strayLines.join(' ')
     },
   }
 }
