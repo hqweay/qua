@@ -136,6 +136,26 @@ test('切库：A 库的 dock 卡片与日记栏**不落到 B 库**', async () =>
   }
 })
 
+test('切库：A 库的派生栏分组 **不落到 B 库**；A 库自己还在', async () => {
+  resetMemoryLocalStorage()
+  const key = freshDeviceKey()
+  const a = freshLibrary()
+  const b = freshLibrary()
+  try {
+    const sa = createDeviceStore(createLocalStorageAdapter(key), a.port)
+    await sa.save({ prefs: { ...DEFAULT_PREFS, mountGroups: { 'journal:refs': 'tag' } }, folded: {} })
+
+    const sb = createDeviceStore(createLocalStorageAdapter(key), b.port)
+    const loadedB = await sb.load()
+    assert.deepEqual(loadedB.prefs.mountGroups, {}, 'B 库不该看到 A 库的派生栏分组')
+    const loadedA = await sa.load()
+    assert.deepEqual(loadedA.prefs.mountGroups, { 'journal:refs': 'tag' }, 'A 库读回自己的分组')
+  } finally {
+    a.close()
+    b.close()
+  }
+})
+
 test('切库：A 库固定的自动化 id **不落到 B 库**；A 库自己还在', async () => {
   resetMemoryLocalStorage()
   const key = freshDeviceKey()

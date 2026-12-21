@@ -1,8 +1,6 @@
 /**
- * 本地偏好：**按字段分两类**——设备态（主题／键位／最近…，不进库）与库态
- * （dock／折叠／露面视图／日记栏／面板固定，由 `LibraryState` 挑走，住库的 settings 表）。
- *
- * 这里只负责形状兜底与默认；哪一格跟库走由 `device.ts` 的 `LibraryState` 决定。
+ * 本地偏好：按主语分两类——本机（主题／键位／最近…）与库（布局／视图看法／固定…）。
+ * 主子表在 `state-subject.ts`（`STATE_SUBJECT`），这里只负责形状兜底与默认。
  * 与「库里有几块」无关：库字节里不带 `prefs`（`shape.ts` 保证），这里也不碰库形状。
  */
 
@@ -152,7 +150,7 @@ export interface Prefs {
    * 值域首版只认 `column`／`row`（grid 轴已定、入口未做）。
    */
   feedLayout: SecLayout
-  /** 日记面板的那几栏（local／derived；与 `feedLayout` 同层）。 */
+  /** 日记面板的那几栏（库态：引用这个库的 tab/对象；与设备态的 `feedLayout` 不是同一主语）。 */
   journalMounts: MountEntry[]
   /**
    * 命令面板里**固定（常用）的手动自动化 id**，按固定先后排序。
@@ -189,10 +187,8 @@ export interface Prefs {
    */
   mountViews: Record<string, DerivedViewKind>
   /**
-   * **派生栏（引用／提及）的分组键**（设备状态，与 `mountViews` 同层同键）。
-   *
-   * 派生栏没有可写的视图配置：分组跟看法一样只是「这一台设备怎么看这一栏」，
-   * 存成内容就会跨设备跟着走、还会多一份能分叉的配置。键见 `mountViewKey`。
+   * **派生栏（引用／提及）的分组键**（库态，与 `mountViews` 同层同键）：回答「这个库的派生栏
+   * 按什么分组」，跟着库走；键见 `mountViewKey`。
    */
   mountGroups: Record<string, string>
   /**
