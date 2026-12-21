@@ -137,3 +137,74 @@ test('缺失的外部引用：找回本机文件并直接并入资产库（exter
   assert.ok(events.includes('copy-into-library'))
   assert.ok(events.includes('imported'), '并入资产库后也要触发同步')
 })
+
+test('ingestAssetBlob（机器接口上传同一入口）：设置开启时静态图先压 AVIF 再入库，hash 按最终字节算', async () => {
+  const stored: Array<{ bytes: number[]; mime: string }> = []
+  const avif = Uint8Array.from([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 0, 0, 0, 0])
+  const store: AssetStorePort = {
+    put: async (blob) => {
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      stored.push({ bytes: [...bytes], mime: blob.type })
+      return { hash: hashOf(bytes), mime: blob.type || 'application/octet-stream', size: bytes.byteLength, createdAt: 1 }
+    },
+    index: async () => [],
+    urlOf: (hash) => `qua-asset://${hash}`,
+    onAddressChange: () => () => {},
+  }
+  let compressCalls = 0
+  const { assets, events } = setup({
+    assetStore: store,
+    pathOfFile: () => null,
+    shouldCompressImages: () => true,
+    compressImage: async () => {
+      compressCalls += 1
+      return new Blob([avif], { type: 'image/avif' })
+    },
+  })
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46])
+  const result = await assets.ingestAssetBlob(new Blob([jpeg], { type: 'image/jpeg' }))
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.equal(compressCalls, 1, '开启设置时静态 JPEG 会走压缩')
+  assert.deepEqual(stored[0]?.bytes, [...avif])
+  assert.equal(stored[0]?.mime, 'image/avif')
+  assert.equal(result.meta.hash, hashOf(avif), 'hash 是最终入库字节的 hash，不是上传字节')
+  assert.equal(result.meta.mime, 'image/avif')
+  assert.deepEqual(events, ['imported'])
+})
+
+test('ingestAssetBlob：设置关闭时原样入库；GIF 即使开启也不压（动图保留）', async () => {
+  const stored: number[][] = []
+  const store: AssetStorePort = {
+    put: async (blob) => {
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      stored.push([...bytes])
+      return { hash: hashOf(bytes), mime: blob.type || 'application/octet-stream', size: bytes.byteLength, createdAt: 1 }
+    },
+    index: async () => [],
+    urlOf: (hash) => `qua-asset://${hash}`,
+    onAddressChange: () => () => {},
+  }
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46])
+  const off = setup({
+    assetStore: store,
+    pathOfFile: () => null,
+    shouldCompressImages: () => false,
+    compressImage: async () => assert.fail('关闭设置不该调压缩'),
+  })
+  const r1 = await off.assets.ingestAssetBlob(new Blob([jpeg], { type: 'image/jpeg' }))
+  assert.equal(r1.ok, true)
+  if (r1.ok) assert.equal(r1.meta.hash, hashOf(jpeg))
+  assert.deepEqual(stored[0], [...jpeg])
+
+  const gif = new TextEncoder().encode('GIF89a\x01\x00\x01\x00\x00\x00\x00;')
+  const on = setup({
+    assetStore: store,
+    pathOfFile: () => null,
+    shouldCompressImages: () => true,
+    compressImage: async () => assert.fail('GIF 不该调压缩'),
+  })
+  const r2 = await on.assets.ingestAssetBlob(new Blob([gif], { type: 'image/gif' }))
+  assert.equal(r2.ok, true)
+  assert.deepEqual(stored[1], [...gif])
+})

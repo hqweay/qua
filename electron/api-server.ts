@@ -19,7 +19,7 @@ export const API_PORT = 31415
 
 /** 请求体上限：机器接口的载荷是 markdown 文本，2 MiB 足够且能挡住误传的整库 dump */
 const BODY_LIMIT = 2 * 1024 * 1024
-/** 资产上传上限（`POST /v1/assets`）：与图片档上限同一处常量（25 MiB）；字节按原样入库，不压缩 */
+/** 资产上传上限（`POST /v1/assets`）：与图片档上限同一处常量（25 MiB）；入库走编辑器同一条路径（含设置里的 AVIF 压缩决策） */
 const ASSET_BODY_LIMIT = MAX_IMAGE_BYTES
 
 export type ApiReplyLike =

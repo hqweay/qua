@@ -60,7 +60,7 @@ HTTP 状态由错误码折算（见文末表）。业务失败不写磁盘、不
 
 ## 资产上传：`POST /v1/assets`（二进制字节 → 内容地址）
 
-把一份字节存进当前库的资产库（与编辑器粘贴/选文件同一套内容寻址存储：SHA-256 hash、`assets/<桶>/<hash>.<ext>`、`qua.db` 的 `assets` 行）。**上传与引用分开**：上传只回答「这份字节的 hash 是什么」，引用由 `insert-markdown`（正文 `qua-asset://<hash>` 图片 / 资产块）或 `update-block`（`asset` 属性值写 hash）完成。
+把一份字节存进当前库的资产库（与编辑器粘贴/选文件同一套内容寻址存储：SHA-256 hash、`assets/<桶>/<hash>.<ext>`、`qua.db` 的 `assets` 行）。**上传与引用分开**：上传只回答「这份字节入库后的资产 hash 是什么」，引用由 `insert-markdown`（正文 `qua-asset://<hash>` 图片 / 资产块）或 `update-block`（`asset` 属性值写 hash）完成。
 
 ```
 POST http://127.0.0.1:31415/v1/assets
@@ -78,7 +78,7 @@ X-Qua-Filename: cover.jpg           ← 可选（URL 编码）；仅用于 `.md`
 ```
 
 - **内容寻址天然幂等**：同一份字节重复上传就是同一个 hash（不重写文件、不新增行），不需要 `idempotencyKey`。
-- **字节原样入库**：不做 AVIF 等压缩/转码（hash 就是上传字节的 SHA-256，可预期）；类型靠字节嗅探，尺寸与像素炸弹守卫（`MAX_IMAGE_PIXELS`）、大小上限复用 core 的同一份判据。v1 上限 25 MiB（图片档）；更大的文件（视频/书）后续走流式路径。
+- **与编辑器导入同一条入库路径**：嗅探类型、尺寸与像素炸弹守卫（`MAX_IMAGE_PIXELS`）、大小上限复用 core 的同一份判据；Qua 设置里开启「压缩新静态图片为 AVIF」时，静态 PNG/JPEG/WebP 会先压成 AVIF（仅当严格更小时替换，动图 / GIF / SVG / 已是 AVIF 不转，压缩失败按原样入库）。返回的 `hash` 是**最终入库字节**的 SHA-256（同输入同输出，仍幂等）；关闭设置时即上传字节的 SHA-256。v1 上限 25 MiB（图片档）；更大的文件（视频/书）后续走流式路径。
 - **路由与 `/v1/invoke` 同一窗口、同一库**（多库时最后 attach 的窗口所属库）；无渲染层可达 → `503 renderer-unavailable`。
 - **鉴权**：只认全局 token（设置 → 机器接口）；CLI 的 per-run 临时 token 只对 `/mcp` 有效，此处 401。Host 白名单与 CORS 预检同其他端点（`X-Qua-Filename` 已在 `Access-Control-Allow-Headers` 里）。
 - **审计**：记一条 `clientId: "qua-api"`、`command: "assets/put"`、成败、错误码与内容指纹（字节 SHA-256 前 16 位），不记内容。

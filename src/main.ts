@@ -7984,13 +7984,25 @@ async function importAssetFromApi(msg: { bytes?: unknown; mime?: unknown; name?:
     const mime = typeof msg.mime === 'string' ? msg.mime : ''
     const name = typeof msg.name === 'string' ? msg.name : ''
     const blob = name !== '' ? new File([raw], name, { type: mime }) : new Blob([raw], { type: mime })
-    let meta: AssetMeta
-    try {
-      meta = await assetStore.put(blob)
-    } catch (e) {
-      return { ok: false, error: { code: 'invalid-value', message: e instanceof Error ? e.message : String(e) } }
+    // 与编辑器导入同一条入库路径（含设置里的 AVIF 压缩决策）；返回的 hash 是最终入库字节的 hash
+    const outcome = await assets.ingestAssetBlob(blob)
+    if (!outcome.ok) {
+      const failure = outcome.failure
+      if (failure.kind === 'unavailable') {
+        return { ok: false, error: { code: 'renderer-unavailable', message: 'asset store is not available' } }
+      }
+      if (failure.kind === 'too-large') {
+        return { ok: false, error: { code: 'payload-too-large', message: `asset exceeds the ${failure.limitMb} MB limit` } }
+      }
+      if (failure.kind === 'markdown-invalid') {
+        return { ok: false, error: { code: 'invalid-value', message: 'markdown file is not valid UTF-8' } }
+      }
+      return {
+        ok: false,
+        error: { code: 'invalid-value', message: failure.error instanceof Error ? failure.error.message : String(failure.error) },
+      }
     }
-    assets.registerImportedAsset(meta)
+    const meta = outcome.meta
     return {
       ok: true,
       result: {

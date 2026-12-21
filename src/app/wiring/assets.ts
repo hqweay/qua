@@ -57,6 +57,11 @@ export interface AssetsDeps {
    */
   shouldCompressImages: () => boolean
   /**
+   * 静态位图压缩实现（默认 `compressImageToAvif`，渲染层 worker 编码；测试注入假实现）。
+   * 编辑器导入与机器接口上传共用同一条入库路径，压缩决策只在一处。
+   */
+  compressImage?: (blob: Blob) => Promise<Blob | null>
+  /**
    * **本机文件路径**（桌面壳才有，如 `webUtils.getPathForFile`）：有路径的大文件
    * 走端口的流式写入（不进渲染层内存、不受整份上限约束）；没有路径（web／剪贴板
    * 字节）走 `put` 整份路。缺席 ⇒ 恒走整份路。
@@ -115,8 +120,19 @@ export interface AssetsDeps {
   ensureOcr?: (meta: AssetMeta) => void
 }
 
+/** `ingestAssetBlob` 的失败原因：编辑器路径折成 toast，机器接口折成 ApiReply 错误码。 */
+export type AssetIngestFailure =
+  | { kind: 'unavailable' }
+  | { kind: 'too-large'; limitMb: number }
+  | { kind: 'markdown-invalid' }
+  | { kind: 'failed'; error: unknown }
+
+/** 字节入库的统一结局。 */
+export type AssetIngestResult = { ok: true; meta: AssetMeta } | { ok: false; failure: AssetIngestFailure }
+
 export function setupAssets(deps: AssetsDeps) {
   const { assetStore, blocks } = deps
+  const compressImage = deps.compressImage ?? compressImageToAvif
 
   /**
    * 字节入库后的到达事件（视图索引登记 + OCR 通知 + 导入同步）：编辑器导入（`putAssetBlob`）
@@ -133,11 +149,15 @@ export function setupAssets(deps: AssetsDeps) {
     deps.onAssetImported?.()
   }
 
-  async function putAssetBlob(blob: Blob): Promise<AssetMeta | null> {
-    if (!assetsAvailable()) {
-      deps.toast(t('ui.asset.storeUnavailable'), 'warn')
-      return null
-    }
+  /**
+   * 字节入库的统一入口（编辑器粘贴／选文件／属性值 与 机器接口 `POST /v1/assets` 共用）：
+   * 嗅探类型 → 分档大小上限 → Markdown UTF-8 校验 → 设置开启时静态位图压 AVIF（失败/无收益原样）
+   * → 内容寻址入库 → `registerImportedAsset`（prime + OCR + 导入同步）。
+   *
+   * 不做用户提示：失败原因交给调用方（编辑器 toast，HTTP 错误码）。
+   */
+  async function ingestAssetBlob(blob: Blob): Promise<AssetIngestResult> {
+    if (!assetsAvailable()) return { ok: false, failure: { kind: 'unavailable' } }
     try {
       /**
        * 按**字节**认类型、再按类判上限：一处判据供所有入口（粘贴／拖入／选文件）。
@@ -169,15 +189,13 @@ export function setupAssets(deps: AssetsDeps) {
               ? Number.POSITIVE_INFINITY
               : MAX_FILE_BYTES
       if (blob.size > limit) {
-        deps.toast(t('ui.asset.tooLarge', { mb: String(Math.round(limit / (1024 * 1024))) }), 'warn')
-        return null
+        return { ok: false, failure: { kind: 'too-large', limitMb: Math.round(limit / (1024 * 1024)) } }
       }
       if (markdownFile) {
         try {
           new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer())
         } catch {
-          deps.toast(t('ui.asset.markdownInvalid'), 'warn')
-          return null
+          return { ok: false, failure: { kind: 'markdown-invalid' } }
         }
       }
       /**
@@ -188,7 +206,7 @@ export function setupAssets(deps: AssetsDeps) {
       let payload = blob
       let converted = false
       if (convertImages && shouldCompressToAvif(head)) {
-        const avif = await compressImageToAvif(blob)
+        const avif = await compressImage(blob)
         if (avif) {
           payload = avif
           converted = true
@@ -205,13 +223,34 @@ export function setupAssets(deps: AssetsDeps) {
       const title = isBookMime(meta.mime) ? await bookTitleOfBlob(blob, meta.mime) : ''
       const enriched = title !== '' ? { ...meta, title } : meta
       registerImportedAsset(enriched)
-      return enriched
+      return { ok: true, meta: enriched }
     } catch (e) {
       // 解码失败（createImageBitmap 读不出尺寸）与配额/权限失败都走这里
-      console.warn('[assets] put failed:', e)
-      deps.toast(t('ui.asset.putFailed'), 'warn')
-      return null
+      return { ok: false, failure: { kind: 'failed', error: e } }
     }
+  }
+
+  /** 编辑器路径：`ingestAssetBlob` + 按失败原因 toast，失败回 `null`。 */
+  async function putAssetBlob(blob: Blob): Promise<AssetMeta | null> {
+    const result = await ingestAssetBlob(blob)
+    if (result.ok) return result.meta
+    const failure = result.failure
+    switch (failure.kind) {
+      case 'unavailable':
+        deps.toast(t('ui.asset.storeUnavailable'), 'warn')
+        break
+      case 'too-large':
+        deps.toast(t('ui.asset.tooLarge', { mb: String(failure.limitMb) }), 'warn')
+        break
+      case 'markdown-invalid':
+        deps.toast(t('ui.asset.markdownInvalid'), 'warn')
+        break
+      case 'failed':
+        console.warn('[assets] put failed:', failure.error)
+        deps.toast(t('ui.asset.putFailed'), 'warn')
+        break
+    }
+    return null
   }
 
   /**
@@ -753,6 +792,7 @@ export function setupAssets(deps: AssetsDeps) {
 
   return {
     putAssetBlob,
+    ingestAssetBlob,
     registerImportedAsset,
     insertAssetBlobs,
     pickAssetValue,
