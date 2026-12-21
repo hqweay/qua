@@ -379,6 +379,7 @@ function collectWanted(ids: Iterable<string>, get: (id: string) => Block | undef
     if (!b || isDeleted(b)) continue
     for (const r of b.content) if (r.t === 'ref' && r.to) wanted.add(r.to)
     for (const tid of tagIdsOf(b)) wanted.add(tid)
+    for (const pid of parentIdsOf(b)) wanted.add(pid)
     const props = b.props
     if (props) {
       for (const name of Object.keys(props)) {

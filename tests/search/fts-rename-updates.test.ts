@@ -19,14 +19,16 @@ import { mkPropDef } from '../../src/core/props/props.ts'
 import { allChoicesOf, newChoiceId, patchChoice, setChoices } from '../../src/core/props/choices.ts'
 import type { Op } from '../../src/core/kb/types.ts'
 import type { Block } from '../../src/core/model/model.ts'
-import type { StoredWorkspace } from '../../src/core/storage/db-rows.ts'
+import type { RawLibraryRows, StoredWorkspace } from '../../src/core/storage/db-rows.ts'
 import { workspaceToRowWrites } from '../../src/core/storage/db-rows.ts'
-import { readDependents } from '../../electron/library/reads.ts'
+import { readBlockRows, readDependents, readDocRows, readRootIds } from '../../electron/library/reads.ts'
 import { applyRowWrites, openLibraryDb, searchFts, type Db } from '../../electron/library/sqlite.ts'
 import { compileMatch } from '../../src/core/search/query.ts'
 import { tokenizeText, FTS_TOKENIZER_VERSION, type TokenizedText } from '../../src/core/search/tokenizer.ts'
 import { SearchIndexer, tokenizeManyWith } from '../../src/app/search/indexer.ts'
 import { rebuildSearch } from '../../src/app/search/rebuild.ts'
+import { rebuildFtsStreaming } from '../../src/app/boot/fts-rebuild.ts'
+import type { LibraryClient } from '../../src/core/storage/library-client.ts'
 
 const tokenize = (text: string): TokenizedText => tokenizeText(text, cut, pinyin as never)
 const tokenizeMany = tokenizeManyWith(tokenize)
@@ -228,4 +230,53 @@ test('桌面跨工作集：属性定义/标签改名经 SQL 依赖方把未装�
   assert.ok(tagPlan)
   tagPlan.apply()
   assert.ok(indexer.rowidOf(child.id, 'tag') !== undefined, '未装载 _belongsTo 子块随 SQL 依赖方重铺 tag 行')
+})
+
+const emptyRows = (): RawLibraryRows => ({ blocks: [], props: [], aliases: [], lists: [], meta: {} })
+
+test('跨根流式重建：仅 _belongsTo、无 _tags 的成员经父标签 helper 按父名命中，与全量投影一致', async (t) => {
+  const parent = mkTagBlock('父标签')
+  const member = mkBlock('成员正文', { props: { _belongsTo: [parent.id] } })
+  const forest: Block[] = [parent, member]
+  const ws: StoredWorkspace = { blocks: forest, activeId: '', savedAt: 1 }
+
+  const streamDb = tempDb(t)
+  const fullDb = tempDb(t)
+  applyRowWrites(streamDb.db, workspaceToRowWrites(ws))
+  applyRowWrites(fullDb.db, workspaceToRowWrites(ws))
+
+  await rebuildInto(fullDb.db, new BlockStore(forest))
+  const client: LibraryClient = {
+    doc: async (ids) => ({ status: 'ok', value: readDocRows(streamDb.db, ids) }),
+    blocks: async (ids) => ({ status: 'ok', value: readBlockRows(streamDb.db, ids) }),
+    roots: async () => ({ status: 'ok', value: readRootIds(streamDb.db) }),
+    identity: async () => ({ status: 'ok', value: emptyRows() }),
+    ftsMap: async () => ({ status: 'ok', value: [] }),
+    dependents: async () => ({ status: 'ok', value: { content: [], tag: [], prop: [] } }),
+    candidates: async () => ({ status: 'ok', value: [] }),
+    tree: async () => ({ status: 'ok', value: emptyRows() }),
+    catalog: async () => ({ status: 'ok', value: {} as never }),
+    relations: async () => ({ status: 'ok', value: { rows: [], ready: true } }),
+  }
+  const indexer = new SearchIndexer(undefined, tokenizeMany)
+  const r = await rebuildFtsStreaming({
+    client,
+    store: {
+      commitRaw: async (w: readonly { table: string }[]) => {
+        applyRowWrites(streamDb.db, w as never)
+        return { ok: true as const }
+      },
+    } as never,
+    indexer,
+  })
+  assert.equal(r.ok, true)
+  assert.equal(indexer.status, 'ready')
+
+  for (const q of ['父标签', '成员正文']) {
+    assert.deepEqual(hitsOf(streamDb.db, q), hitsOf(fullDb.db, q), `跨根流式与全量投影应一致：${q}`)
+  }
+  assert.ok(
+    hitsOf(streamDb.db, '父标签').includes(`${member.id}|tag`),
+    '仅 _belongsTo 的成员应按父标签名命中 tag 行（流式 helper 闭包须带 _belongsTo 父）',
+  )
 })
