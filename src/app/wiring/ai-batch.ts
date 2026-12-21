@@ -53,11 +53,12 @@ import {
   type AssistantSessionsState,
 } from '../../core/ai/assistant-sessions.ts'
 import {
-  applyNativeSessionOutcome, findNativeSessionBinding, nativeResumeOwnership, nativeSessionOwnership,
-  nativeSessionProviderInstance, nativeSessionSupport, normalizeAgentNativeSessionOutcome,
-  normalizeNativeSessionBindings, upsertNativeSessionBinding,
+  applyNativeSessionOutcome, findNativeSessionBinding, nativeResumeOwnership,
+  nativeSessionOwnership, nativeSessionProviderInstance, nativeSessionSupport,
+  normalizeAgentNativeSessionOutcome, normalizeNativeSessionBindings, upsertNativeSessionBinding,
   type AgentNativeSessionRequest, type AssistantNativeSessionBinding,
 } from '../../core/ai/native-sessions.ts'
+import { verifiedChildBindingForOpen as verifyChildOpenBinding } from '../../core/ai/child-open.ts'
 import { resolveAcpRoute } from '../../core/ai/acp-route.ts'
 import {
   aiConfigLabel, isAgentBackedConfig, isAiConfigEnabled, syncAcpConfigs,
@@ -127,8 +128,9 @@ import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
 import type { SubagentPanelRow } from '../../core/ai/subagent-panel.ts'
 import { collectSubagentPromptResults, pendingSubagentPromptResults, subagentPromptResultKey } from '../../core/ai/subagent-context.ts'
 import {
-  applyLateSubagentToTurns, decideLateSubagentWake, hasLateSubagentResult, lateSubagentWakeKey,
-  normalizeAiLateSubagentMessage, type AiLateSubagentMessage,
+  applyLateSubagentReleaseToTurns, applyLateSubagentToTurns, decideLateSubagentWake,
+  hasLateSubagentResult, lateSubagentWakeKey, normalizeAiLateSubagentMessage,
+  type AiLateSubagentMessage,
 } from '../../core/ai/subagent-carryover.ts'
 import {
   createAssistantSideChatPanel, type AssistantSideChatPanelHandle,
@@ -379,6 +381,8 @@ interface LiveWork {
   jsonMode: boolean
   toolStarts: Map<string, number>
   toolNameStarts: Map<string, number>
+  nativeRoute: { provider: string; providerInstance: string } | null
+  keepRunningSubagents: boolean
   cards: AiQuestionCard[]
   cleanup: () => void
 }
@@ -1398,26 +1402,55 @@ export function batchEntry(d: Deps): AssistantEntry {
     })
   }
 
+  function nativeRouteForSession(record: AssistantSessionRecord): {
+    provider: string
+    providerInstance: string
+    customAcp: boolean
+  } | null {
+    const runtime = runtimes.get(record.id)
+    const route = resolveAssistantAgentRoute(d.ai(), {
+      agent: runtime?.selectedAgent() ?? record.selectedAgent ?? '',
+      mode: runtime?.selectedAgentMode() ?? record.selectedAgentMode ?? '',
+      model: runtime?.selectedModel() ?? record.selectedModel ?? '',
+    })
+    if (route.kind !== 'config') return null
+    if (route.config.acpInstanceId !== undefined) {
+      const resolved = resolveAcpRoute(d.ai().acpInstances, route.config.acpInstanceId)
+      if (!resolved.ok) return null
+      return { provider: resolved.route.provider, providerInstance: resolved.route.providerInstance, customAcp: true }
+    }
+    const agent = route.config.agent
+    if (!agent) return null
+    const support = nativeSessionSupport(agent, Boolean(d.onStream))
+    if (!support.supportsNew || !support.supportsResume) return null
+    const providerInstance = nativeSessionProviderInstance(agent, route.config.id)
+    if (!providerInstance) return null
+    return { provider: support.provider, providerInstance, customAcp: false }
+  }
+
   function verifiedChildBindingForOpen(
     row: SubagentPanelRow,
+    parentRecord: AssistantSessionRecord,
     excludeSessionId?: string,
   ): AssistantNativeSessionBinding | null {
-    if (!d.libraryId || !row.nativeSession) return null
-    const candidate = row.nativeSession
-    if (candidate.libraryId !== d.libraryId) return null
-    const others = excludeSessionId
-      ? state.sessions.filter(session => session.id !== excludeSessionId)
-      : state.sessions
-    const ownership = nativeSessionOwnership(others, {
-      provider: candidate.provider,
-      providerInstance: candidate.providerInstance,
-      nativeId: candidate.nativeId,
+    if (!d.libraryId) return null
+    return verifyChildOpenBinding({
+      libraryId: d.libraryId,
+      parentRecord: { id: parentRecord.id, ...(parentRecord.nativeSessions ? { nativeSessions: parentRecord.nativeSessions } : {}) },
+      sessions: state.sessions,
+      row,
+      native: nativeRouteForSession(parentRecord),
+      ...(excludeSessionId !== undefined ? { excludeSessionId } : {}),
+      now: Date.now(),
     })
-    return ownership.kind === 'none' ? { ...candidate } : null
   }
 
   function openChildThread(row: SubagentPanelRow): void {
-    const parentId = delegationOwnerSessionId(activeId)
+    if (activeId !== null && activeChildThreadOf(activeId)) {
+      d.warn(t('ui.ai.childThread.noNested'))
+      return
+    }
+    const parentId = activeId
     if (!parentId || !d.libraryId) return
     const parentRecord = state.sessions.find(session => session.id === parentId)
     if (!parentRecord || isChildThreadSession(parentRecord)) {
@@ -1457,7 +1490,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         && (existingRuntime.phase().kind === 'generating' || existingRuntime.phase().kind === 'submitting')
       let upgradedNative = false
       if (!runtimeBusy && existing.messages.length === 0 && (!nextNative || nextNative.length === 0)) {
-        const verified = verifiedChildBindingForOpen(row, existing.id)
+        const verified = verifiedChildBindingForOpen(row, parentRecord, existing.id)
         if (verified) {
           nextNative = [verified]
           nextChild.mode = 'native'
@@ -1492,7 +1525,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       publish()
       return
     }
-    const verified = verifiedChildBindingForOpen(row)
+    const verified = verifiedChildBindingForOpen(row, parentRecord)
     const permissionCap: 'read' | 'write' = row.source === 'delegated' && row.scope === 'write' && row.proposal !== true
       ? 'write'
       : 'read'
@@ -1506,7 +1539,12 @@ export function batchEntry(d: Deps): AssistantEntry {
       sourceId: row.id,
       ...(row.taskId ? { taskId: row.taskId } : {}),
       ...(row.childSessionId ? { childSessionId: row.childSessionId } : {}),
-      ...(verified ? { nativeId: verified.nativeId, provider: verified.provider, providerInstance: verified.providerInstance } : (row.provider ? { provider: row.provider } : {})),
+      ...(verified
+        ? { nativeId: verified.nativeId, provider: verified.provider, providerInstance: verified.providerInstance }
+        : {
+            ...(row.provider ? { provider: row.provider } : {}),
+            ...(row.providerInstance ? { providerInstance: row.providerInstance } : {}),
+          }),
       mode: verified ? 'native' : 'local',
       ...(row.task !== '' ? { task: row.task } : {}),
       ...(row.result !== '' ? { initialResult: row.result } : {}),
@@ -2243,6 +2281,58 @@ export function batchEntry(d: Deps): AssistantEntry {
       drainQueue()
     }
 
+    function stampSubagentEvent(
+      prev: readonly AiSubagentInfo[],
+      next: readonly AiSubagentInfo[],
+      event: Extract<AiStreamEvent, { type: 'subagent' }>,
+      now: number,
+      nativeRoute: { provider: string; providerInstance: string } | null,
+    ): AiSubagentInfo[] {
+      let changed = false
+      const out = next.map(item => {
+        if (item.id !== event.id) return item
+        const before = prev.find(entry => entry.id === item.id)
+        const startedAt = item.startedAt ?? before?.startedAt ?? now
+        const terminal = item.status !== 'running'
+        const completedAt = terminal ? (item.completedAt ?? before?.completedAt ?? now) : item.completedAt
+        const provider = item.provider ?? nativeRoute?.provider
+        const providerInstance = item.providerInstance ?? nativeRoute?.providerInstance
+        if (
+          item.startedAt === startedAt
+          && item.completedAt === completedAt
+          && item.provider === provider
+          && item.providerInstance === providerInstance
+        ) return item
+        changed = true
+        return {
+          ...item,
+          startedAt,
+          ...(completedAt !== undefined ? { completedAt } : {}),
+          ...(provider !== undefined ? { provider } : {}),
+          ...(providerInstance !== undefined ? { providerInstance } : {}),
+        }
+      })
+      return changed ? out : next as AiSubagentInfo[]
+    }
+
+    function closeRunningSubagents(
+      list: readonly AiSubagentInfo[],
+      status: 'cancelled' | 'failed',
+      at: number,
+    ): AiSubagentInfo[] {
+      let changed = false
+      const out = list.map(item => {
+        if (item.status !== 'running') return item
+        changed = true
+        return {
+          ...item,
+          status,
+          ...(item.completedAt === undefined ? { completedAt: at } : {}),
+        }
+      })
+      return changed ? out : list as AiSubagentInfo[]
+    }
+
     function toolDurationApply(
       owner: LiveWork,
       state: AssistantStreamState,
@@ -2296,6 +2386,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         jsonMode,
         toolStarts: new Map(),
         toolNameStarts: new Map(),
+        nativeRoute: nativeRouteOfRoute(routeNow()),
+        keepRunningSubagents: false,
         cards: [],
         cleanup: () => unsubscribe(),
       }
@@ -2313,8 +2405,13 @@ export function batchEntry(d: Deps): AssistantEntry {
             if (event.name && !owner.toolNameStarts.has(event.name)) owner.toolNameStarts.set(event.name, now)
           }
         }
+        const prevSubagents = owner.stream.subagents
         let next = applyAiStreamEvent(owner.stream, event)
         if (event.type === 'tool') next = toolDurationApply(owner, next, event, now)
+        if (event.type === 'subagent') {
+          const subagents = stampSubagentEvent(prevSubagents, next.subagents, event, now, owner.nativeRoute)
+          if (subagents !== next.subagents) next = { ...next, subagents }
+        }
         owner.stream = next
         if (runtimeRef) sink.streamChanged(runtimeRef)
       }) ?? (() => {})
@@ -2338,7 +2435,10 @@ export function batchEntry(d: Deps): AssistantEntry {
       owner.finishedAt = finishedAt
       const reasoning = owner.stream.reasoning.trim()
       const tools = owner.stream.tools.map(tool => ({ ...tool }))
-      const subagents = owner.stream.subagents.map(item => ({ ...item }))
+      const rawSubagents = owner.stream.subagents.map(item => ({ ...item }))
+      const subagents = owner.keepRunningSubagents
+        ? rawSubagents
+        : closeRunningSubagents(rawSubagents, 'cancelled', finishedAt)
       const outputSpeed = outputSpeedOf({
         ...(usage ? { usage } : {}),
         ...(owner.firstOutputAt !== undefined ? { firstOutputAt: owner.firstOutputAt } : {}),
@@ -2649,9 +2749,18 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (message.kind === 'released') {
         pendingWakes = pendingWakes.filter(entry => entry.turnId !== message.turnId)
         pendingLate = pendingLate.filter(entry => entry.turnId !== message.turnId)
+        const released = applyLateSubagentReleaseToTurns(turns, message, Date.now())
+        if (released?.changed) {
+          turns.splice(0, turns.length, ...released.turns)
+          persist()
+          if (runtimeRef) {
+            sink.refreshActive(runtimeRef)
+            sink.streamChanged(runtimeRef)
+          }
+        }
         return true
       }
-      const applied = applyLateSubagentToTurns(turns, message)
+      const applied = applyLateSubagentToTurns(turns, message, Date.now())
       if (!applied) {
         if (live?.runId === message.turnId) pendingLate.push(message)
         return false
@@ -3771,6 +3880,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           if (included.some(source => assistantSourceIssue(d.kb, source, pageId))) {
             return failRun(t('ui.ai.batch.scope'), meta)
           }
+          owner.keepRunningSubagents = carryover !== undefined
           const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt)
           emitTokenUsage({
             runId,
@@ -4031,6 +4141,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         const parsed = parseAssistant(input, reply.text)
         clearPendingRun(runId)
         const answer = parsed.answer
+        owner.keepRunningSubagents = carryover !== undefined
         const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt)
         emitTokenUsage({
           runId,

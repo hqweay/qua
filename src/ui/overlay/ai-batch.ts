@@ -49,7 +49,10 @@ import type { Block } from '../../core/model/model.ts'
 import type { AiToolInfo } from '../../core/ai/stream.ts'
 import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
 import type { DelegatedTaskStatusView } from '../../core/ai/delegation.ts'
-import { buildSubagentPanelModel, type SubagentPanelModel, type SubagentPanelRow } from '../../core/ai/subagent-panel.ts'
+import {
+  buildSubagentPanelModel, subagentPanelRowFromInfo,
+  type SubagentPanelModel, type SubagentPanelRow,
+} from '../../core/ai/subagent-panel.ts'
 import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
@@ -1005,14 +1008,36 @@ export class BatchCard {
     }
   }
 
+  private openSubagentWorkItem(item: AiSubagentInfo): void {
+    if (!this.controls?.openChildThread) return
+    if (this.subagentLiveDirty) {
+      this.subagentLiveDirty = false
+      this.refreshSubagentPanel()
+    }
+    let row = this.subagentModel.rows.find(entry => entry.source === 'native'
+      && (entry.id === item.id || (item.toolId !== undefined && entry.toolId === item.toolId)))
+    if (!row) {
+      row = subagentPanelRowFromInfo(item, {
+        model: this.currentModelLabel(),
+        ...(item.task !== undefined ? { task: item.task } : {}),
+      })
+    }
+    if (!row || row.id === '') return
+    this.controls.openChildThread(row)
+  }
+
   private refreshSubagentPanel(now = Date.now()): void {
     if (!this.subagentsView || !this.controls) return
     const live = this.streamSnapshot?.active ? this.streamSnapshot : null
     const liveModel = this.currentModelLabel()
+    const child = this.controls.activeChildThread?.() ?? null
+    const delegatedTasks = child
+      ? this.delegatedTasks.filter(task => task.taskId === child.taskId)
+      : this.delegatedTasks
     const model = buildSubagentPanelModel({
       libraryId: this.controls.libraryId?.() ?? '',
       turns: this.history,
-      delegatedTasks: this.delegatedTasks,
+      delegatedTasks,
       ...(live ? {
         live: {
           ...(live.startedAt !== undefined ? { startedAt: live.startedAt } : {}),
@@ -3914,6 +3939,7 @@ export class BatchCard {
         now,
         open,
         onToggle: next => this.setWorkOpenAt(this.history.length, next),
+        onOpenSubagent: item => this.openSubagentWorkItem(item),
       })
       workHost.append(view.element)
       this.streamWorkView = view
@@ -4716,6 +4742,7 @@ export class BatchCard {
       const view = createAssistantWorkView(snapshot, {
         open: this.isWorkOpenAt(index, false),
         onToggle: next => this.setWorkOpenAt(index, next),
+        onOpenSubagent: item => this.openSubagentWorkItem(item),
       })
       answer.append(view.element)
       hasContent = true

@@ -1098,6 +1098,22 @@
   cursor: default;
 }
 
+.ai-batch .batch-subagent[data-openable='1'] .batch-subagent-summary {
+  cursor: pointer;
+}
+
+.ai-batch .batch-subagent-elapsed {
+  flex: none;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-batch .batch-subagent-elapsed[hidden] {
+  display: none;
+}
+
 .ai-batch .batch-subagent-avatar {
   display: inline-flex;
   flex: none;
@@ -1172,6 +1188,7 @@
   height: var(--ui-icon-md);
   color: var(--ui-text-tertiary);
   opacity: 0;
+  cursor: pointer;
   transition: opacity var(--ui-dur-1) var(--ui-ease-out);
 }
 

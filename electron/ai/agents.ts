@@ -924,7 +924,9 @@ function acpWorkerLine(worker: AcpWorker, line: string): void {
       : ''
     // 已结束请求/旧通道不得借新请求复活授权：只有当前在途通道的父会话/已声明子会话可获自动允许
     const owned = channel !== null && !channel.settled && permissionSid !== ''
-      && (channel.sessionIds.has(permissionSid) || channel.subagents.some(item => item.id === permissionSid))
+      && (channel.sessionIds.has(permissionSid)
+        || channel.childSessionIds.has(permissionSid)
+        || channel.subagents.some(item => item.id === permissionSid))
     const allow = owned ? acpPermissionOptionId(msg.params) : null
     acpSendRaw(worker, allow === null
       ? { jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } }

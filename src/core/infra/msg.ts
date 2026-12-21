@@ -3895,6 +3895,7 @@ export const MSG = {
 'ui.ai.childThread.modeLocalTip': '没有可用的原生子会话 ID，基于原任务与已有结果进行本地独立继续对话',
 'ui.ai.childThread.libraryMismatch': '子对话不属于当前库，已拒绝打开或发送。',
 'ui.ai.childThread.noParent': '原父对话已不存在。',
+'ui.ai.childThread.noNested': '子对话内不能继续打开嵌套子对话。',
 'ui.ai.childThread.permissionCapped': '子对话权限不能高于原任务，且不允许嵌套委派。',
 'ui.ai.childThread.seedTask': '原任务',
 'ui.ai.childThread.seedResult': '已有结果',

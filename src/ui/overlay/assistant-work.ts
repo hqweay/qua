@@ -148,15 +148,28 @@ interface SubagentRow {
   summary: HTMLElement
   name: HTMLElement
   status: HTMLElement
+  ms: HTMLElement
   preview: HTMLElement
   chev: HTMLElement
   text: HTMLElement
   error: HTMLElement
+  item: AiSubagentInfo | null
   nameText: string
   statusKey: string
+  msText: string
   textValue: string
   errorText: string
   previewText: string
+  openable: boolean
+}
+
+function subagentElapsedMs(item: AiSubagentInfo, now: number): number | null {
+  if (item.startedAt === undefined) return null
+  if (item.completedAt !== undefined && item.completedAt >= item.startedAt) {
+    return item.completedAt - item.startedAt
+  }
+  if (item.status === 'running') return Math.max(0, now - item.startedAt)
+  return null
 }
 
 function subagentPreviewText(item: AiSubagentInfo): string {
@@ -166,7 +179,7 @@ function subagentPreviewText(item: AiSubagentInfo): string {
   return line.length > 160 ? `${line.slice(0, 160)}…` : line
 }
 
-function createSubagentRow(): SubagentRow {
+function createSubagentRow(onOpenSubagent?: (item: AiSubagentInfo) => void): SubagentRow {
   const row = el('details', '', 'batch-subagent')
   const summary = el('summary', '', 'batch-subagent-summary')
   const avatar = el('span', '', 'batch-subagent-avatar')
@@ -175,7 +188,9 @@ function createSubagentRow(): SubagentRow {
   const head = el('span', '', 'batch-subagent-head')
   const name = el('span', '', 'batch-subagent-name ui-ellipsis')
   const status = el('span', '', 'batch-subagent-status')
-  head.append(name, status)
+  const ms = el('span', '', 'batch-subagent-elapsed')
+  ms.hidden = true
+  head.append(name, status, ms)
   const preview = el('span', '', 'batch-subagent-preview ui-ellipsis')
   main.append(head, preview)
   const chev = el('span', '', 'batch-subagent-chev')
@@ -188,21 +203,44 @@ function createSubagentRow(): SubagentRow {
   error.hidden = true
   body.append(text, error)
   row.append(summary, body)
+  const handle: SubagentRow = {
+    el: row, summary, name, status, ms, preview, chev, text, error, item: null,
+    nameText: '', statusKey: '', msText: '', textValue: '', errorText: '', previewText: '', openable: false,
+  }
   summary.addEventListener('click', event => {
+    const target = event.target as Element | null
+    if (target && typeof target.closest === 'function' && target.closest('.batch-subagent-chev')) return
+    if (handle.openable && handle.item && onOpenSubagent) {
+      event.preventDefault()
+      event.stopPropagation()
+      onOpenSubagent(handle.item)
+      return
+    }
     if (row.dataset.static === '1') {
       event.preventDefault()
       event.stopPropagation()
     }
   })
-  return {
-    el: row, summary, name, status, preview, chev, text, error,
-    nameText: '', statusKey: '', textValue: '', errorText: '', previewText: '',
-  }
+  chev.addEventListener('click', event => {
+    if (row.dataset.static === '1') return
+    event.preventDefault()
+    event.stopPropagation()
+    row.open = !row.open
+  })
+  return handle
 }
 
-function updateSubagentRow(row: SubagentRow, item: AiSubagentInfo): void {
+function updateSubagentRow(
+  row: SubagentRow,
+  item: AiSubagentInfo,
+  now: number,
+  openable: boolean,
+): void {
+  row.item = item
+  row.openable = openable
   row.el.dataset.subagentId = item.id
   row.el.dataset.status = item.status
+  row.el.dataset.openable = openable ? '1' : '0'
   const name = item.name ?? item.id
   if (row.nameText !== name) {
     row.name.textContent = name
@@ -215,6 +253,13 @@ function updateSubagentRow(row: SubagentRow, item: AiSubagentInfo): void {
     row.status.textContent = label
     row.status.dataset.status = item.status
     row.statusKey = item.status
+  }
+  const elapsed = subagentElapsedMs(item, now)
+  const msText = elapsed !== null ? formatWorkDuration(elapsed) : ''
+  if (row.msText !== msText) {
+    row.ms.textContent = msText
+    row.ms.hidden = msText === ''
+    row.msText = msText
   }
   if (row.textValue !== item.text) {
     row.text.textContent = item.text
@@ -242,8 +287,12 @@ function updateSubagentRow(row: SubagentRow, item: AiSubagentInfo): void {
   if (!expandable && row.el.open) row.el.open = false
 }
 
-function subagentsSignatureOf(subagents: readonly AiSubagentInfo[]): string {
-  return JSON.stringify(subagents.map(item => [item.id, item.name ?? '', item.status, item.text, item.error ?? '']))
+function subagentsSignatureOf(subagents: readonly AiSubagentInfo[], now: number): string {
+  return JSON.stringify(subagents.map(item => [
+    item.id, item.name ?? '', item.status, item.text, item.error ?? '',
+    item.startedAt ?? null, item.completedAt ?? null, item.toolId ?? '',
+    item.status === 'running' ? Math.floor(now / 1000) : 0,
+  ]))
 }
 
 /** 真实思考文本按空行分段；段内单换行由 CSS pre-wrap 保留，不解析 HTML/Markdown。 */
@@ -339,6 +388,7 @@ export interface AssistantWorkViewOptions {
   open?: boolean
   interactive?: boolean
   onToggle?: (open: boolean) => void
+  onOpenSubagent?: (item: AiSubagentInfo) => void
 }
 
 export interface AssistantWorkView {
@@ -559,7 +609,7 @@ export function createAssistantWorkView(
     }
   }
 
-  const updateSubagents = (list: readonly AiSubagentInfo[]): void => {
+  const updateSubagents = (list: readonly AiSubagentInfo[], now: number): void => {
     const ordered: AiSubagentInfo[] = []
     const seen = new Set<string>()
     for (const item of list) {
@@ -568,10 +618,10 @@ export function createAssistantWorkView(
       ordered.push(item)
       let row = subagentRows.get(item.id)
       if (!row) {
-        row = createSubagentRow()
+        row = createSubagentRow(interactive ? options.onOpenSubagent : undefined)
         subagentRows.set(item.id, row)
       }
-      updateSubagentRow(row, item)
+      updateSubagentRow(row, item, now, interactive && typeof options.onOpenSubagent === 'function')
     }
     for (const [id, row] of [...subagentRows.entries()]) {
       if (seen.has(id)) continue
@@ -609,16 +659,23 @@ export function createAssistantWorkView(
       reasoning.hidden = next.reasoning.trim() === ''
       changed = true
     }
-    const toolsKey = toolsSignatureOf(next.tools)
+    const linkedToolIds = new Set<string>()
+    for (const item of subs) {
+      if (item.toolId !== undefined && item.toolId !== '') linkedToolIds.add(item.toolId)
+    }
+    const visibleTools = linkedToolIds.size > 0
+      ? next.tools.filter(tool => !linkedToolIds.has(tool.id))
+      : next.tools
+    const toolsKey = toolsSignatureOf(visibleTools)
     if (toolsKey !== lastToolsKey) {
-      updateTools(next.tools)
+      updateTools(visibleTools)
       lastToolsKey = toolsKey
-      tools.hidden = next.tools.length === 0
+      tools.hidden = visibleTools.length === 0
       changed = true
     }
-    const subagentsKey = subagentsSignatureOf(subs)
+    const subagentsKey = subagentsSignatureOf(subs, now)
     if (subagentsKey !== lastSubagentsKey) {
-      updateSubagents(subs)
+      updateSubagents(subs, now)
       lastSubagentsKey = subagentsKey
       subagents.hidden = subs.length === 0
       changed = true

@@ -149,7 +149,7 @@ function rendererBase(target: AiCarryoverTarget, rootSessionId: string): AiLateS
 }
 
 function redactEvent(event: AiSubagentEvent, redact: (text: string) => string): AiSubagentEvent {
-  // 子 ID 是归属键的一部分，不能因脱敏而丢失；正文/标题/错误按当前 run 的令牌脱敏。
+  // 子 ID 是归属键的一部分，不能因脱敏而丢失；正文/标题/任务/错误按当前 run 的令牌脱敏。
   return {
     type: 'subagent',
     id: event.id,
@@ -158,6 +158,11 @@ function redactEvent(event: AiSubagentEvent, redact: (text: string) => string): 
     ...(event.delta !== undefined ? { delta: redact(event.delta) } : {}),
     ...(event.text !== undefined ? { text: redact(event.text) } : {}),
     ...(event.error !== undefined ? { error: redact(event.error) } : {}),
+    ...(event.task !== undefined ? { task: redact(event.task) } : {}),
+    ...(event.childSessionId !== undefined ? { childSessionId: event.childSessionId } : {}),
+    ...(event.toolId !== undefined ? { toolId: event.toolId } : {}),
+    ...(event.provider !== undefined ? { provider: event.provider } : {}),
+    ...(event.providerInstance !== undefined ? { providerInstance: event.providerInstance } : {}),
   }
 }
 
@@ -388,6 +393,7 @@ export interface LateSubagentTurnLike {
 export function applyLateSubagentToTurns<T extends LateSubagentTurnLike>(
   turns: readonly T[],
   message: AiLateSubagentMessage,
+  at?: number,
 ): { turns: T[]; index: number; item: AiSubagentInfo; changed: boolean } | null {
   if (message.kind !== 'update') return null
   let index = -1
@@ -402,13 +408,34 @@ export function applyLateSubagentToTurns<T extends LateSubagentTurnLike>(
   const turn = turns[index]!
   const before = Array.isArray(turn.subagents) ? [...turn.subagents] : []
   if (!before.some(item => item.id === message.childId)) return null
-  const after = applyAiSubagentEvent(before, message.event)
-  const item = after.find(entry => entry.id === message.childId)
-  if (!item) return null
-  if (after === before) return { turns: [...turns], index, item, changed: false }
+  const event: AiSubagentEvent = {
+    ...message.event,
+    ...(message.event.provider === undefined ? { provider: message.provider } : {}),
+    ...(message.event.providerInstance === undefined ? { providerInstance: message.providerInstance } : {}),
+  }
+  const prevItem = before.find(entry => entry.id === message.childId)
+  const after = applyAiSubagentEvent(before, event)
+  const nextItem = after.find(entry => entry.id === message.childId)
+  if (!nextItem) return null
+  let item = nextItem
+  if (typeof at === 'number' && Number.isFinite(at) && at >= 0) {
+    const time = Math.floor(at)
+    const terminal = item.status === 'completed' || item.status === 'failed' || item.status === 'cancelled'
+    const startedAt = item.startedAt ?? prevItem?.startedAt ?? time
+    const completedAt = terminal ? (item.completedAt ?? time) : item.completedAt
+    if (startedAt !== item.startedAt || completedAt !== item.completedAt) {
+      item = {
+        ...item,
+        startedAt,
+        ...(completedAt !== undefined ? { completedAt } : {}),
+      }
+    }
+  }
+  const changed = after !== before || item !== nextItem
+  if (!changed) return { turns: [...turns], index, item, changed: false }
   const updatedTurn = {
     ...turn,
-    subagents: after.map(entry => ({ ...entry })),
+    subagents: after.map(entry => entry.id === message.childId ? item : { ...entry }),
     libraryId: message.libraryId,
   }
   const next = [...turns]
@@ -419,6 +446,43 @@ export function applyLateSubagentToTurns<T extends LateSubagentTurnLike>(
     item: updatedTurn.subagents!.find(entry => entry.id === message.childId)!,
     changed: true,
   }
+}
+
+/** 迟到订阅被释放（停止/删会话/断连/重启）：目标轮里仍在运行的子代理不可永远保持运行态。 */
+export function applyLateSubagentReleaseToTurns<T extends LateSubagentTurnLike>(
+  turns: readonly T[],
+  message: Extract<AiLateSubagentMessage, { kind: 'released' }>,
+  at?: number,
+): { turns: T[]; changed: boolean } | null {
+  let index = -1
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i]
+    if (!turn || turn.runId !== message.turnId) continue
+    if ((turn.libraryId ?? '') !== message.libraryId) continue
+    index = i
+    break
+  }
+  if (index < 0) return null
+  const turn = turns[index]!
+  const before = Array.isArray(turn.subagents) ? [...turn.subagents] : []
+  const status: AiSubagentStatus = message.reason === 'process-exited' ? 'failed' : 'cancelled'
+  const time = typeof at === 'number' && Number.isFinite(at) && at >= 0 ? Math.floor(at) : undefined
+  let changed = false
+  const after = before.map(entry => {
+    if (entry.status !== 'running') return entry
+    if (message.childId !== undefined && entry.id !== message.childId) return entry
+    changed = true
+    return {
+      ...entry,
+      status,
+      ...(time !== undefined && entry.completedAt === undefined ? { completedAt: time } : {}),
+    }
+  })
+  if (!changed) return { turns: [...turns], changed: false }
+  const updatedTurn = { ...turn, subagents: after }
+  const next = [...turns]
+  next[index] = updatedTurn
+  return { turns: next, changed: true }
 }
 
 export function lateSubagentWakeKey(message: Pick<AiLateSubagentUpdateMessage, 'turnId' | 'childId'>): string {

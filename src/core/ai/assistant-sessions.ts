@@ -687,44 +687,77 @@ export interface AssistantSessionsRecovery {
  * - 已接受但无终态：写成 interrupted 历史（无正文、无 answeredAt，不算成功）；
  * - 已保存历史原样保留，不被清空或重排。
  */
+function closeStaleRunningSubagents(
+  messages: readonly AssistantSessionMessage[],
+): { messages: AssistantSessionMessage[]; changed: boolean } {
+  let changed = false
+  const next = messages.map(message => {
+    if (!message.subagents?.some(item => item.status === 'running')) return message
+    const at = message.answeredAt ?? message.askedAt
+    const subagents = message.subagents.map(item => {
+      if (item.status !== 'running') return item
+      changed = true
+      return {
+        ...item,
+        status: 'cancelled' as const,
+        ...(at !== undefined && item.completedAt === undefined ? { completedAt: at } : {}),
+      }
+    })
+    return { ...message, subagents }
+  })
+  return { messages: changed ? next : messages as AssistantSessionMessage[], changed }
+}
+
 export function recoverInterruptedAssistantSessions(state: AssistantSessionsState): AssistantSessionsRecovery {
   const recovered: AssistantRecoveryRecord[] = []
   let changed = false
   const sessions = state.sessions.map(session => {
     const pending = session.pendingRun
-    if (!pending) return session
-    changed = true
-    recovered.push({
-      sessionId: session.id,
-      runId: pending.runId,
-      question: pending.question,
-      accepted: pending.accepted,
-      outcome: pending.accepted ? 'interrupted' : 'unaccepted',
-    })
-    const { pendingRun: _drop, ...rest } = session
-    const restoreDraft = (): AssistantSessionRecord => {
-      const question = pending.question.trim()
-      const draft = (session.draft.trim() === '' ? question : `${question}\n${session.draft}`)
-        .slice(0, ASSISTANT_SESSION_DRAFT_MAX)
-      return { ...rest, draft }
-    }
-    if (pending.accepted) {
-      // 已到消息上限时不再追加挤掉旧历史；把问题放回草稿区，既不丢历史也不假成功。
-      if (session.messages.length >= ASSISTANT_SESSION_MESSAGE_MAX) return restoreDraft()
-      const message: AssistantSessionMessage = {
+    let nextSession = session
+    if (pending) {
+      changed = true
+      recovered.push({
+        sessionId: session.id,
+        runId: pending.runId,
         question: pending.question,
-        text: '',
-        sources: [],
-        askedAt: pending.askedAt,
-        interrupted: true,
-        ...(pending.libraryId !== undefined ? { libraryId: pending.libraryId } : {}),
+        accepted: pending.accepted,
+        outcome: pending.accepted ? 'interrupted' : 'unaccepted',
+      })
+      const { pendingRun: _drop, ...rest } = session
+      const restoreDraft = (): AssistantSessionRecord => {
+        const question = pending.question.trim()
+        const draft = (session.draft.trim() === '' ? question : `${question}\n${session.draft}`)
+          .slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+        return { ...rest, draft }
       }
-      return {
-        ...rest,
-        messages: [...session.messages, message],
+      if (pending.accepted) {
+        // 已到消息上限时不再追加挤掉旧历史；把问题放回草稿区，既不丢历史也不假成功。
+        if (session.messages.length >= ASSISTANT_SESSION_MESSAGE_MAX) nextSession = restoreDraft()
+        else {
+          const message: AssistantSessionMessage = {
+            question: pending.question,
+            text: '',
+            sources: [],
+            askedAt: pending.askedAt,
+            interrupted: true,
+            ...(pending.libraryId !== undefined ? { libraryId: pending.libraryId } : {}),
+          }
+          nextSession = {
+            ...rest,
+            messages: [...session.messages, message],
+          }
+        }
+      } else {
+        nextSession = restoreDraft()
       }
     }
-    return restoreDraft()
+    // 重启后没有提供方进程能再回报旧轮里仍在运行的子代理：统一收为已取消，不假运行也不假成功。
+    const stale = closeStaleRunningSubagents(nextSession.messages)
+    if (stale.changed) {
+      changed = true
+      nextSession = { ...nextSession, messages: stale.messages }
+    }
+    return nextSession
   })
   return {
     state: changed ? { ...state, sessions } : state,
