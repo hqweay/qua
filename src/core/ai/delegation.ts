@@ -12,6 +12,8 @@
  *              -> pending (unaccepted claim recovered after restart)
  */
 import type { AiSubagentStatus } from './subagents.ts'
+import { normalizeNativeSessionBinding, type AssistantNativeSessionBinding } from './native-sessions.ts'
+import { normalizeAiUsage, type AiUsageTokens } from './output-speed.ts'
 
 export const DELEGATED_TASK_ACTIVE_MAX = 5
 export const DELEGATED_TASK_SNAPSHOT_MAX = 100
@@ -64,6 +66,10 @@ export interface DelegatedTaskRecord {
   completedAt: number | null
   updatedAt: number
   completionDelivery: DelegatedTaskDelivery
+  /** Verified provider-native child session binding (no tokens/secrets). */
+  nativeSession?: AssistantNativeSessionBinding
+  /** Real provider-reported token usage for this child run (retained for token aggregation). */
+  usage?: AiUsageTokens
 }
 
 export interface DelegatedTaskOwnerCaller {
@@ -124,6 +130,14 @@ export interface DelegatedTaskStatusView {
   parentRunId?: string
   /** Provider or ACP instance identifier from target (omitted if unavailable). */
   provider?: string
+  /** Original task MCP scope cap (used to prevent child-thread privilege escalation). */
+  scope?: 'read' | 'write'
+  /** Whether original task ran in proposal-only mode. */
+  proposal?: boolean
+  /** Verified native child session binding (omitted for legacy/unsupported runs). */
+  nativeSession?: AssistantNativeSessionBinding
+  /** Real provider-reported token usage for this child run (omitted if unavailable). */
+  usage?: AiUsageTokens
 }
 
 export interface DelegatedCompletionPlan {
@@ -388,6 +402,7 @@ export function finalizeDelegatedTask(
   id: string,
   outcome: DelegatedTaskOutcome,
   now: number,
+  meta?: { nativeSession?: AssistantNativeSessionBinding; usage?: AiUsageTokens },
 ): { tasks: DelegatedTaskRecord[]; task: DelegatedTaskRecord | null; changed: boolean } {
   const index = tasks.findIndex(task => task.id === id)
   if (index < 0) return { tasks: tasks as DelegatedTaskRecord[], task: null, changed: false }
@@ -406,6 +421,9 @@ export function finalizeDelegatedTask(
   const delivery: DelegatedTaskDelivery = terminal === 'cancelled'
     ? { state: 'disposed', generation: current.completionDelivery.generation, disposedAt: at, disposeReason: 'cancelled' }
     : { state: 'pending', generation: current.completionDelivery.generation }
+  const nativeRaw = meta?.nativeSession ? normalizeNativeSessionBinding(meta.nativeSession) : null
+  const nativeSession = nativeRaw && nativeRaw.libraryId === current.owner.libraryId ? nativeRaw : current.nativeSession
+  const usage = normalizeAiUsage(meta?.usage) ?? current.usage
   const next: DelegatedTaskRecord = {
     ...current,
     status: terminal,
@@ -414,6 +432,8 @@ export function finalizeDelegatedTask(
     completedAt: at,
     updatedAt: at,
     completionDelivery: delivery,
+    ...(nativeSession ? { nativeSession } : {}),
+    ...(usage ? { usage } : {}),
   }
   const out = [...tasks]
   out[index] = next
@@ -476,6 +496,10 @@ export function delegatedTaskStatusView(
     waitTimedOut,
     ...(task.parentRunId !== '' ? { parentRunId: task.parentRunId } : {}),
     ...(provider ? { provider } : {}),
+    scope: task.target.scope,
+    proposal: task.target.proposal,
+    ...(task.nativeSession ? { nativeSession: { ...task.nativeSession } } : {}),
+    ...(task.usage ? { usage: { ...task.usage } } : {}),
   }
 }
 
@@ -847,6 +871,9 @@ export function normalizeDelegatedTask(raw: unknown): DelegatedTaskRecord | null
   const error = raw.error === null || raw.error === undefined
     ? null
     : sanitizeText(raw.error, DELEGATED_TASK_ERROR_MAX_CHARS).trim() || null
+  const nativeRaw = normalizeNativeSessionBinding(raw.nativeSession)
+  const nativeSession = nativeRaw && nativeRaw.libraryId === libraryId ? nativeRaw : undefined
+  const usage = normalizeAiUsage(raw.usage)
   return {
     id,
     childSessionId: childSessionIdRaw,
@@ -876,6 +903,8 @@ export function normalizeDelegatedTask(raw: unknown): DelegatedTaskRecord | null
       ...(disposedAt !== undefined ? { disposedAt } : {}),
       ...(disposeReason !== undefined ? { disposeReason } : {}),
     },
+    ...(nativeSession ? { nativeSession } : {}),
+    ...(usage ? { usage } : {}),
   }
 }
 

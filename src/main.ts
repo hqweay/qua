@@ -126,7 +126,7 @@ import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, syncAcpConfig
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
 import { sanitizeAcpProbeResult } from './core/ai/acp-probe.ts'
 import { withAcpCapabilities, type AssistantAgentIntent } from './core/ai/assistant-agent.ts'
-import type { AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
+import { normalizeNativeSessionBinding, type AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
 import type { DelegatedTaskStatusView } from './core/ai/delegation.ts'
@@ -5702,6 +5702,16 @@ const runProposalInbox = createRunProposalInbox({
           waitTimedOut: false,
           ...(typeof t.parentRunId === 'string' && t.parentRunId !== '' ? { parentRunId: t.parentRunId } : {}),
           ...(typeof t.provider === 'string' && t.provider !== '' ? { provider: t.provider } : {}),
+          ...(t.scope === 'read' || t.scope === 'write' ? { scope: t.scope } : {}),
+          ...(typeof t.proposal === 'boolean' ? { proposal: t.proposal } : {}),
+          ...(() => {
+            const nativeSession = normalizeNativeSessionBinding(t.nativeSession)
+            return nativeSession && nativeSession.libraryId === info.libraryId ? { nativeSession } : {}
+          })(),
+          ...(() => {
+            const usage = normalizeAiUsage(t.usage)
+            return usage ? { usage } : {}
+          })(),
         })
       }
       return out

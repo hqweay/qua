@@ -276,14 +276,14 @@ test('应用内委派端到端：真实 MCP 调 delegate_task，子 OpenCode ACP
             return
           }
           if (msg.method === 'session/new') {
-            const cwd = String(params.cwd ?? '')
-            const isChild = cwd === '/tmp/child-work'
+            const auth = String((params.mcpServers as { headers?: { value?: string }[] }[])?.[0]?.headers?.[0]?.value ?? '')
+            const isChild = auth !== 'Bearer parent-token'
             const sessionId = isChild ? 'ses_child' : 'ses_parent'
+            assert.equal(options.cwd, '/tmp/stable-parent')
             if (!isChild) {
-              assert.equal(options.cwd, '/tmp/stable-parent')
-              assert.equal(String((params.mcpServers as { headers?: { value?: string }[] }[])?.[0]?.headers?.[0]?.value ?? ''), 'Bearer parent-token')
+              assert.equal(auth, 'Bearer parent-token')
             } else {
-              assert.match(String((params.mcpServers as { headers?: { value?: string }[] }[])?.[0]?.headers?.[0]?.value ?? ''), /^Bearer /)
+              assert.match(auth, /^Bearer /)
             }
             send({ jsonrpc: '2.0', id, result: { sessionId, configOptions: [] } })
             return
@@ -447,6 +447,7 @@ test('应用内委派端到端：真实 MCP 调 delegate_task，子 OpenCode ACP
     assert.match(wake.text, /Delegated task dt-e2e reached a terminal state/)
     assert.equal(service.tasks()[0]?.status, 'completed')
     assert.equal(service.tasks()[0]?.result, '2')
+    assert.equal(service.tasks()[0]?.nativeSession?.nativeId, 'ses_child', '委派子任务必须保留独立原生子会话 ID')
     assert.equal(errors.length, 0, JSON.stringify(errors))
 
     // 父轮接收唤醒（accept），以原生 resume 跑第二轮并通过收窄后的 parent token 调 task_status

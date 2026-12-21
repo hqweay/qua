@@ -99,6 +99,41 @@ export type AssistantSessionMaterials =
   | { kind: 'page'; pageId: string; name: string; scope: BatchScope; refs?: AssistantMaterialRef[] }
   | { kind: 'explicit'; scope: BatchScope; refs?: AssistantMaterialRef[] }
 
+export type AssistantChildThreadSource = 'delegated' | 'native' | 'tool'
+export type AssistantChildThreadMode = 'native' | 'local'
+export type AssistantChildThreadStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
+
+/** 子智能体独立续聊的元信息（随设备态会话持久化，不含凭据）。 */
+export interface AssistantChildThreadMeta {
+  parentSessionId: string
+  libraryId: string
+  source: AssistantChildThreadSource
+  /** 面板行稳定键（`<source>:<id>`） */
+  sourceKey: string
+  /** 稳定子任务 id（委派为 taskId，原生/工具为 provider/tool id） */
+  sourceId: string
+  /** 委派任务 taskId（仅 source === 'delegated'） */
+  taskId?: string
+  /** 委派任务稳定的 childSessionId（仅 source === 'delegated'） */
+  childSessionId?: string
+  /** 已验证且无冲突的原生子会话 id（未验证/本地续聊不填） */
+  nativeId?: string
+  /** native = 真实原生续接；local = 带原任务和结果的本地继续对话 */
+  mode: AssistantChildThreadMode
+  task?: string
+  initialResult?: string
+  initialError?: string
+  initialStatus?: AssistantChildThreadStatus
+  /** 原任务权限上限：缺省按只读保守封顶，绝不升权 */
+  permissionCap?: 'read' | 'write'
+  proposalCap?: boolean
+  model?: string
+  provider?: string
+  providerInstance?: string
+  startedAt?: number
+  completedAt?: number
+}
+
 export interface AssistantSessionRecord {
   id: string
   /** 用户重命名后的标题；空串＝按首条问题 / 草稿 / 材料名回退 */
@@ -126,6 +161,8 @@ export interface AssistantSessionRecord {
   nativeSessions?: AssistantNativeSessionBinding[]
   /** 在途轮次标记（设备态；发出前落盘，正常结算时清除，重启按接受态恢复） */
   pendingRun?: AssistantPendingRun
+  /** 若为子智能体独立续聊会话，记录其父会话、来源与续接方式；普通主会话缺省 */
+  childThread?: AssistantChildThreadMeta
 }
 
 export interface AssistantPendingRun {
@@ -472,6 +509,93 @@ function normalizePendingRun(raw: unknown): AssistantPendingRun | undefined {
   }
 }
 
+const CHILD_SOURCES: readonly AssistantChildThreadSource[] = ['delegated', 'native', 'tool']
+const CHILD_STATUSES: readonly AssistantChildThreadStatus[] = ['running', 'completed', 'failed', 'cancelled', 'interrupted']
+const SAFE_CHILD_ID = /^[A-Za-z0-9._:-]{1,200}$/
+
+function childThreadHash(input: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x01000193
+  for (let i = 0; i < input.length; i += 1) {
+    const c = input.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
+}
+
+/** 确定性子对话 id：同一父会话+库+来源+任务恒映射到同一个对话。 */
+export function childThreadSessionId(input: {
+  libraryId: string
+  parentSessionId: string
+  source: AssistantChildThreadSource
+  sourceId: string
+  childSessionId?: string
+}): string {
+  if (input.source === 'delegated' && typeof input.childSessionId === 'string' && SAFE_CHILD_ID.test(input.childSessionId)) {
+    return input.childSessionId
+  }
+  const digest = childThreadHash(`${input.libraryId}\0${input.parentSessionId}\0${input.source}\0${input.sourceId}`)
+  return `ct-${input.source}-${digest}`
+}
+
+export function isChildThreadSession(record: Pick<AssistantSessionRecord, 'childThread'> | null | undefined): boolean {
+  return record?.childThread !== undefined
+}
+
+export function normalizeAssistantChildThread(raw: unknown): AssistantChildThreadMeta | undefined {
+  const o = rawObject(raw)
+  if (!o) return undefined
+  const parentSessionId = text(o.parentSessionId).trim().slice(0, 200)
+  const libraryId = text(o.libraryId).trim().slice(0, 200)
+  const source = typeof o.source === 'string' && (CHILD_SOURCES as readonly string[]).includes(o.source)
+    ? o.source as AssistantChildThreadSource
+    : null
+  const sourceId = text(o.sourceId).trim().slice(0, 200)
+  if (!parentSessionId || !libraryId || !source || !sourceId) return undefined
+  const sourceKeyRaw = text(o.sourceKey).trim().slice(0, 240)
+  const sourceKey = sourceKeyRaw || `${source}:${sourceId}`
+  const mode: AssistantChildThreadMode = o.mode === 'native' ? 'native' : 'local'
+  const taskId = text(o.taskId).trim().slice(0, 120)
+  const childSessionId = text(o.childSessionId).trim().slice(0, 120)
+  const nativeId = text(o.nativeId).trim().slice(0, 512)
+  const task = text(o.task).slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+  const initialResult = text(o.initialResult).slice(0, 50_000)
+  const initialError = text(o.initialError).slice(0, 2_000)
+  const initialStatus = typeof o.initialStatus === 'string' && (CHILD_STATUSES as readonly string[]).includes(o.initialStatus)
+    ? o.initialStatus as AssistantChildThreadStatus
+    : undefined
+  const permissionCap = o.permissionCap === 'write' ? 'write' : o.permissionCap === 'read' ? 'read' : undefined
+  const proposalCap = typeof o.proposalCap === 'boolean' ? o.proposalCap : undefined
+  const model = text(o.model).trim().slice(0, 240)
+  const provider = text(o.provider).trim().slice(0, 200)
+  const providerInstance = text(o.providerInstance).trim().slice(0, 200)
+  const startedAt = finiteTime(o.startedAt)
+  const completedAt = finiteTime(o.completedAt)
+  return {
+    parentSessionId,
+    libraryId,
+    source,
+    sourceKey,
+    sourceId,
+    ...(taskId !== '' ? { taskId } : {}),
+    ...(childSessionId !== '' ? { childSessionId } : {}),
+    ...(mode === 'native' && nativeId !== '' ? { nativeId } : {}),
+    mode: mode === 'native' && nativeId !== '' ? 'native' : 'local',
+    ...(task !== '' ? { task } : {}),
+    ...(initialResult !== '' ? { initialResult } : {}),
+    ...(initialError !== '' ? { initialError } : {}),
+    ...(initialStatus !== undefined ? { initialStatus } : {}),
+    ...(permissionCap !== undefined ? { permissionCap } : {}),
+    ...(proposalCap !== undefined ? { proposalCap } : {}),
+    ...(model !== '' ? { model } : {}),
+    ...(provider !== '' ? { provider } : {}),
+    ...(providerInstance !== '' ? { providerInstance } : {}),
+    ...(startedAt !== null ? { startedAt } : {}),
+    ...(completedAt !== null ? { completedAt } : {}),
+  }
+}
+
 function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const o = rawObject(raw)
   if (!o) return null
@@ -483,6 +607,7 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const quotes = normalizeAssistantQuotes(o.quotes)
   const nativeSessions = normalizeNativeSessionBindings(o.nativeSessions)
   const pendingRun = normalizePendingRun(o.pendingRun)
+  const childThread = normalizeAssistantChildThread(o.childThread)
   const selectedAgent = text(o.selectedAgent).trim().slice(0, 160)
   const selectedAgentMode = text(o.selectedAgentMode).trim().slice(0, 120)
   return {
@@ -504,6 +629,7 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
     ...(quotes.length ? { quotes } : {}),
     ...(nativeSessions.length ? { nativeSessions } : {}),
     ...(pendingRun ? { pendingRun } : {}),
+    ...(childThread ? { childThread } : {}),
   }
 }
 

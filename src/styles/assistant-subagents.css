@@ -513,6 +513,170 @@
   align-items: center;
 }
 
+.ai-batch .batch-subagents-open-chat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-accent);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  cursor: pointer;
+}
+
+.ai-batch .batch-subagents-open-chat:hover {
+  background: var(--ui-accent);
+  color: var(--ui-surface);
+}
+
+.ai-batch .batch-subagents-open-chat:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.ai-batch .batch-subagents-open-chat-ico {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ai-batch .batch-child-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  padding: var(--ui-gap-1) var(--ui-gap-3);
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+
+.ai-batch .batch-child-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+
+.ai-batch .batch-child-back:hover {
+  background: var(--ui-bg-hover);
+}
+
+.ai-batch .batch-child-back:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.ai-batch .batch-child-mode {
+  flex: none;
+  padding: 1px var(--ui-gap-2);
+  border-radius: var(--ui-radius-pill);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-child-mode[data-mode='native'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-child-status {
+  flex: none;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+}
+
+.ai-batch .batch-child-status[data-status='running'] {
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-child-status[data-status='failed'],
+.ai-batch .batch-child-status[data-status='interrupted'] {
+  color: var(--ui-danger);
+}
+
+.ai-batch .batch-child-stop {
+  margin-inline-start: auto;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-danger-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+
+.ai-batch .batch-child-stop:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+
+.ai-batch .batch-child-seed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  margin: var(--ui-gap-2) 0 var(--ui-gap-3);
+  padding: var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+  font-size: var(--ui-fs-xs);
+}
+
+.ai-batch .batch-child-seed-note {
+  margin: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+}
+
+.ai-batch .batch-child-seed-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+}
+
+.ai-batch .batch-child-seed-title {
+  margin: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
+  font-weight: normal;
+}
+
+.ai-batch .batch-child-seed-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ui-text);
+}
+
+.ai-batch .batch-child-seed-body-error {
+  color: var(--ui-danger);
+}
+
 .ai-batch .batch-head-actions .batch-subagents-toggle {
   width: auto;
   min-width: var(--ui-row-h);
