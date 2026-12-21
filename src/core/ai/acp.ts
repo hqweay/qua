@@ -8,6 +8,10 @@
  */
 import type { AiStreamEvent, AiToolStatus } from './stream.ts'
 
+export const ACP_CHILD_SESSION_UPDATES_CAPABILITY = 'opencode/child-session-updates'
+export const ACP_CHILD_UPDATE_METHOD = 'opencode/session/child_update'
+export const ACP_CHILD_SESSION_META_KEY = 'opencode/child-session'
+
 export const ACP_PROTOCOL_VERSION = 1
 
 export interface AcpJsonRpcRequest {
@@ -90,6 +94,95 @@ function toolStatusOf(raw: unknown): AiToolStatus {
   return 'running'
 }
 
+export function acpClientCapabilities(): Record<string, unknown> {
+  // OpenCode 2.6.6 只在 clientCapabilities._meta 声明后才推送子会话更新；未知字段对其他 agent 无副作用
+  return { _meta: { [ACP_CHILD_SESSION_UPDATES_CAPABILITY]: true } }
+}
+
+export interface AcpChildUpdateParams {
+  rootSessionId: string
+  childSessionId: string
+  parentSessionId?: string
+  depth?: number
+  title?: string
+  type?: string
+  update?: unknown
+}
+
+/** 解析 `opencode/session/child_update` 通知参数（父会话归属字段必须齐全）。 */
+export function acpChildUpdateParams(raw: unknown): AcpChildUpdateParams | null {
+  const obj = parseAcpObject(raw)
+  if (!obj) return null
+  const rootSessionId = typeof obj.rootSessionId === 'string' ? obj.rootSessionId.trim() : ''
+  const childSessionId = typeof obj.childSessionId === 'string' ? obj.childSessionId.trim() : ''
+  if (rootSessionId === '' || childSessionId === '') return null
+  const parentSessionId = typeof obj.parentSessionId === 'string' && obj.parentSessionId.trim() !== ''
+    ? obj.parentSessionId.trim()
+    : undefined
+  const depth = typeof obj.depth === 'number' && Number.isFinite(obj.depth) ? obj.depth : undefined
+  const title = typeof obj.title === 'string' && obj.title.trim() !== '' ? obj.title.trim() : undefined
+  const type = typeof obj.type === 'string' ? obj.type : undefined
+  return {
+    rootSessionId,
+    childSessionId,
+    ...(parentSessionId !== undefined ? { parentSessionId } : {}),
+    ...(depth !== undefined ? { depth } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(type !== undefined ? { type } : {}),
+    ...(obj.update !== undefined ? { update: obj.update } : {}),
+  }
+}
+
+interface AcpChildSessionMeta {
+  id: string
+  title?: string
+}
+
+function acpChildSessionMeta(update: Record<string, unknown>): AcpChildSessionMeta | null {
+  const meta = parseAcpObject(update._meta)
+  const child = meta ? parseAcpObject(meta[ACP_CHILD_SESSION_META_KEY]) : null
+  if (!child || typeof child.id !== 'string' || child.id.trim() === '') return null
+  return {
+    id: child.id.trim(),
+    ...(typeof child.title === 'string' && child.title.trim() !== '' ? { title: child.title.trim() } : {}),
+  }
+}
+
+function acpSubagentUpdateEvents(
+  id: string,
+  name: string | undefined,
+  updateRaw: unknown,
+): AiStreamEvent[] {
+  const update = parseAcpObject(updateRaw)
+  if (!update) return []
+  const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : ''
+  const base = {
+    type: 'subagent' as const,
+    id,
+    ...(name !== undefined && name !== '' ? { name } : {}),
+  }
+  if (kind === 'agent_message_chunk') {
+    const delta = acpContentText(update.content)
+    return delta === '' ? [] : [{ ...base, delta }]
+  }
+  if (kind === 'tool_call' || kind === 'tool_call_update') {
+    // 子代理内部工具只推进「运行中」进度；工具失败不等于子代理失败，终态由子代理自身事件决定
+    return [{ ...base, status: 'running' }]
+  }
+  return []
+}
+
+/** 已证实属于子代理的 `opencode/session/child_update` 通知 → 子代理事件（未知/缺字段不透传）。 */
+export function acpChildUpdateEvents(paramsRaw: unknown): AiStreamEvent[] {
+  const params = acpChildUpdateParams(paramsRaw)
+  if (!params) return []
+  if (params.type !== 'update') return []
+  const update = parseAcpObject(params.update)
+  const meta = update ? acpChildSessionMeta(update) : null
+  const name = params.title ?? meta?.title
+  return acpSubagentUpdateEvents(params.childSessionId, name, params.update)
+}
+
 /**
  * 把一条 `session/update` 的 `update` 对象映射成统一的 AiStreamEvent。
  * 未知/非内容更新返回空数组；工具事件缺失 id 时由 `nextToolId` 兜底。
@@ -97,6 +190,8 @@ function toolStatusOf(raw: unknown): AiToolStatus {
 export function acpUpdateEvents(updateRaw: unknown, nextToolId: () => string): AiStreamEvent[] {
   const update = parseAcpObject(updateRaw)
   if (!update) return []
+  const childMeta = acpChildSessionMeta(update)
+  if (childMeta) return acpSubagentUpdateEvents(childMeta.id, childMeta.title, update)
   const kind = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : ''
   if (kind === 'agent_thought_chunk') {
     const delta = acpContentText(update.content)

@@ -6,7 +6,7 @@
  * 输出只留在内存里做状态判断，不回传渲染层，也不写日志。
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, createHash } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep, win32 as pathWin32 } from 'node:path'
@@ -20,6 +20,7 @@ import {
   type AgentRunOptions,
   type AgentRunResult,
 } from '../../src/core/ai/agents.ts'
+import { ACP_CHILD_UPDATE_METHOD, acpChildUpdateParams, acpClientCapabilities } from '../../src/core/ai/acp.ts'
 import type { CliAgentId } from '../../src/core/ai/config.ts'
 import { createPausableBudgetTimer, type PausableBudgetTimer } from './budget-timer.ts'
 
@@ -592,6 +593,8 @@ interface AcpPoolChannel {
 
 interface AcpWorker {
   file: string
+  cwd: string
+  envKey: string
   raw: AcpRawHandle
   pending: Map<number, AcpWorkerPending>
   nextId: number
@@ -677,6 +680,34 @@ function acpWorkerDispose(worker: AcpWorker): void {
   }
 }
 
+export interface AcpNotificationChannel {
+  sessionIds: Set<string>
+  settled: boolean
+  deliver: (line: string) => void
+}
+
+/**
+ * 决定一条 agent→client 的会话通知能否投递给通道：`session/update` 只认本通道
+ * 已证实的父会话 sid；`opencode/session/child_update` 只认 rootSessionId 属于
+ * 本通道已证实父会话的子会话。未知 sid / 他父会话子事件一律不返回（不透传）。
+ */
+export function routeAcpChannelNotification(msg: Record<string, unknown>, channel: AcpNotificationChannel): string | null {
+  if (channel.settled) return null
+  const method = typeof msg.method === 'string' ? msg.method : ''
+  if (method === 'session/update') {
+    const params = acpRecord(msg.params)
+    const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
+    if (sid === '' || !channel.sessionIds.has(sid)) return null
+    return `${JSON.stringify(msg)}\n`
+  }
+  if (method === ACP_CHILD_UPDATE_METHOD) {
+    const child = acpChildUpdateParams(msg.params)
+    if (!child || !channel.sessionIds.has(child.rootSessionId)) return null
+    return `${JSON.stringify(msg)}\n`
+  }
+  return null
+}
+
 function acpWorkerLine(worker: AcpWorker, line: string): void {
   let parsed: unknown
   try {
@@ -705,13 +736,11 @@ function acpWorkerLine(worker: AcpWorker, line: string): void {
     if (!channel.settled) channel.deliver(`${JSON.stringify({ ...msg, id: entry.localId })}\n`)
     return
   }
-  if (method === 'session/update') {
-    const params = acpRecord(msg.params)
-    const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
+  if (method === 'session/update' || method === ACP_CHILD_UPDATE_METHOD) {
     const channel = worker.channel
-    if (channel && !channel.settled && sid !== '' && channel.sessionIds.has(sid)) {
-      channel.deliver(`${JSON.stringify(msg)}\n`)
-    }
+    if (!channel || channel.settled) return
+    const forwarded = routeAcpChannelNotification(msg, channel)
+    if (forwarded !== null) channel.deliver(forwarded)
     return
   }
   if (method === 'session/request_permission') {
@@ -754,23 +783,42 @@ function acpWorkerExit(worker: AcpWorker, exit: AgentRunResult): void {
   if (channel && !channel.settled) channel.failOnExit(exit)
 }
 
+function acpWorkerEnvKey(
+  file: string,
+  cwd: string,
+  envConfig: Record<string, string> | undefined,
+  baseEnv: Record<string, string | undefined>,
+): string {
+  // 运行期指纹只住内存：区分提供方实例+cwd+env/权限，不落盘、不携带明文密钥。
+  const payload = JSON.stringify({
+    file,
+    cwd,
+    env: envConfig ?? {},
+    baseConfig: baseEnv.OPENCODE_CONFIG_CONTENT ?? null,
+  })
+  return createHash('sha256').update(payload).digest('hex')
+}
+
 function spawnAcpWorker(
   file: string,
   envConfig: Record<string, string> | undefined,
   baseEnv: Record<string, string | undefined>,
   platform: string,
+  cwd: string,
 ): AcpWorker {
   let worker: AcpWorker | null = null
   const raw = spawnProcessHandle(file, ['acp'], {
     timeoutMs: 2_147_483_647,
     ...(envConfig !== undefined ? { env: envConfig } : {}),
-    cwd: tmpdir(),
+    cwd,
     onStdout: (chunk) => {
       if (worker) acpWorkerFeed(worker, chunk)
     },
   }, baseEnv, platform, true)
-  worker = {
+  const self: AcpWorker = {
     file,
+    cwd,
+    envKey: acpWorkerEnvKey(file, cwd, envConfig, baseEnv),
     raw,
     pending: new Map(),
     nextId: 1,
@@ -782,19 +830,17 @@ function spawnAcpWorker(
     ready: Promise.resolve(),
     disposed: false,
   }
-  const self = worker
+  worker = self
   self.ready = (async () => {
     const init = await acpWorkerCall(self, 'initialize', {
       protocolVersion: 1,
-      clientCapabilities: {},
+      clientCapabilities: acpClientCapabilities(),
       clientInfo: { name: 'Qua', version: '0.1.0' },
     })
     const initResult = acpRecord(init.result)
     if (init.error !== undefined || !initResult) throw new Error('acp initialize failed')
     self.initResult = initResult
-    // 预热一次会话：OpenCode 首次 session/new 会加载提供方/模型目录，提前吸收掉冷启动
-    const warm = await acpWorkerCall(self, 'session/new', { cwd: tmpdir(), mcpServers: [] })
-    if (warm.error !== undefined) throw new Error('acp warm session failed')
+    // 不在这里预建 session/new：那会在默认原生存储里偷偷留下用户没发过的会话。
     if (!self.disposed && self.state === 'starting') self.state = 'idle'
   })().catch((error: unknown) => {
     acpWorkerDispose(self)
@@ -813,9 +859,12 @@ async function acquireAcpWorker(
   envConfig: Record<string, string> | undefined,
   baseEnv: Record<string, string | undefined>,
   platform: string,
+  cwd: string,
 ): Promise<AcpWorker> {
+  const envKey = acpWorkerEnvKey(file, cwd, envConfig, baseEnv)
   for (const candidate of acpPool) {
-    if (candidate.file !== file || candidate.disposed || candidate.channel !== null || candidate.reserved) continue
+    if (candidate.file !== file || candidate.cwd !== cwd || candidate.envKey !== envKey) continue
+    if (candidate.disposed || candidate.channel !== null || candidate.reserved) continue
     if (candidate.state !== 'idle' && candidate.state !== 'starting') continue
     candidate.reserved = true
     try {
@@ -828,7 +877,7 @@ async function acquireAcpWorker(
       if (!candidate.disposed) acpWorkerDispose(candidate)
     }
   }
-  const created = spawnAcpWorker(file, envConfig, baseEnv, platform)
+  const created = spawnAcpWorker(file, envConfig, baseEnv, platform, cwd)
   created.reserved = true
   try {
     await created.ready
@@ -936,6 +985,7 @@ function runPooledAcp(
       queued.push(msg)
       return
     }
+    preseedSessionId(msg)
     const nextId = current.nextId++
     current.pending.set(nextId, { kind: 'channel', channel, localId: id })
     acpSendRaw(current, { ...msg, id: nextId })
@@ -959,6 +1009,14 @@ function runPooledAcp(
       if (msg) processClientMessage(msg)
     }
   }
+  const preseedSessionId = (msg: Record<string, unknown>): void => {
+    const method = typeof msg.method === 'string' ? msg.method : ''
+    if (method !== 'session/resume' && method !== 'session/load') return
+    const params = acpRecord(msg.params)
+    const sid = params && typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
+    if (sid === '' || sid.length > 512 || /[\u0000-\u001f\u007f]/.test(sid)) return
+    channel.sessionIds.add(sid)
+  }
   const close = (): void => {
     if (settled) return
     finish({ ok: true, code: 0, stdout: '', stderr: '' }, true)
@@ -973,7 +1031,8 @@ function runPooledAcp(
   })
   if (budgetKey !== null) activeRunBudgets.set(budgetKey, budget)
   void args
-  void acquireAcpWorker(file, opts.env, baseEnv, platform).then((acquired) => {
+  const workerCwd = typeof opts.cwd === 'string' && opts.cwd !== '' ? opts.cwd : tmpdir()
+  void acquireAcpWorker(file, opts.env, baseEnv, platform, workerCwd).then((acquired) => {
     if (settled) {
       if (!acquired.disposed) {
         acquired.reserved = false
@@ -1004,7 +1063,7 @@ export function prewarmOpenCodeAcp(): void {
     if (!file) return
     if (acpPool.some(item => !item.disposed && item.file === file && item.channel === null)) return
     const configEnv = openCodeAcpWorkerEnv(env)
-    spawnAcpWorker(file, configEnv, env, platform)
+    spawnAcpWorker(file, configEnv, env, platform, tmpdir())
   } catch {
     /* 预热失败不影响正常调用 */
   }
@@ -1265,9 +1324,25 @@ function writeAgentWorkFile(dir: string, relativePath: string, content: string):
   }
 }
 
-export function createAgentHostOps(): AgentHostOps {
+function ensureAgentSessionDir(scope: string, root?: string): string | undefined {
+  try {
+    if (typeof scope !== 'string' || scope === '' || scope.length > 1024 || /[\u0000-\u001f\u007f]/.test(scope)) return undefined
+    const base = root !== undefined && root !== '' ? resolve(root) : join(homedir(), '.qua', 'assistant-workspaces')
+    const digest = createHash('sha256').update(scope).digest('hex').slice(0, 32)
+    mkdirSync(base, { recursive: true, mode: 0o700 })
+    const dir = join(base, digest)
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    if (!statSync(dir).isDirectory()) return undefined
+    return dir
+  } catch {
+    return undefined
+  }
+}
+
+export function createAgentHostOps(options?: { sessionRoot?: string }): AgentHostOps {
   const platform = process.platform
   const env = process.env as Record<string, string | undefined>
+  const sessionRoot = options?.sessionRoot
   return {
     platform,
     home: homedir(),
@@ -1291,6 +1366,7 @@ export function createAgentHostOps(): AgentHostOps {
     writeWorkFile: (dir, relativePath, content) => writeAgentWorkFile(dir, relativePath, content),
     createTempDir: () => writeAgentTempDir(),
     removeTempDir: (path) => removeAgentTempDir(path),
+    ensureSessionDir: (scope) => ensureAgentSessionDir(scope, sessionRoot),
     openTerminal: (id, file, args, extraEnv) => openTerminal(id, file, args, extraEnv ?? env, platform),
   }
 }

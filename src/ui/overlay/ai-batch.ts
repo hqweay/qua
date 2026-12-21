@@ -46,6 +46,7 @@ import { cardinalityOf, choicesForDef, propKindOf, propLabel, UNIT_PROP } from '
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { Block } from '../../core/model/model.ts'
 import type { AiToolInfo } from '../../core/ai/stream.ts'
+import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
 import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
@@ -273,6 +274,8 @@ export interface AssistantTurn {
   attachments?: AssistantSessionMessageAttachment[]
   reasoning?: string
   tools?: AiToolInfo[]
+  subagents?: AiSubagentInfo[]
+  libraryId?: string
   workMs?: number
   askedAt?: number
   answeredAt?: number
@@ -3303,10 +3306,12 @@ export class BatchCard {
       text: turn.text,
       reasoning: turn.reasoning ?? '',
       tools: turn.tools ?? [],
+      ...(turn.subagents?.length ? { subagents: turn.subagents } : {}),
       active: false,
       ...(turn.workMs !== undefined ? { workMs: turn.workMs } : {}),
     }
     const hasWorkContent = snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0
+      || (snapshot.subagents?.length ?? 0) > 0
     if (hasWorkContent) {
       const view = createAssistantWorkView(snapshot, {
         open: this.isWorkOpenAt(index, false),

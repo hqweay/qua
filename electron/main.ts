@@ -92,6 +92,7 @@ import {
   toAgentExternalMcpServers, type AgentExternalMcpServer,
 } from '../src/core/ai/mcp-servers.ts'
 import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAgentChat } from '../src/core/ai/agents.ts'
+import { normalizeAgentNativeSessionRequest, type AgentNativeSessionRequest } from '../src/core/ai/native-sessions.ts'
 import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
 import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp } from './ai/agents.ts'
 import type { McpScope } from './mcp.ts'
@@ -1408,6 +1409,13 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   }
   const images = chatImagesFrom(r.images)
   if (images === null) return badArgs()
+  let nativeSession: AgentNativeSessionRequest | undefined
+  if (r.nativeSession !== undefined) {
+    if (agent === undefined) return badArgs()
+    const normalized = normalizeAgentNativeSessionRequest(r.nativeSession)
+    if (normalized === null) return badArgs()
+    nativeSession = normalized
+  }
   const senderId = e.sender.id
   const rawRunId = typeof r.runId === 'string' && r.runId.length <= 200 && !/[\u0000-\u001f\u007f]/.test(r.runId)
     ? r.runId : ''
@@ -1470,15 +1478,25 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
           ? { type: 'reset' }
           : event.type === 'status'
             ? { type: 'status', state: event.state }
-            : {
-                type: 'tool',
-                id: redact(event.id),
-                ...(event.name !== undefined ? { name: redact(event.name) } : {}),
-                ...(event.args !== undefined ? { args: redact(event.args) } : {}),
-                ...(event.status !== undefined ? { status: event.status } : {}),
-                ...(event.output !== undefined ? { output: redact(event.output) } : {}),
-                ...(event.error !== undefined ? { error: redact(event.error) } : {}),
-              }
+            : event.type === 'subagent'
+              ? {
+                  type: 'subagent',
+                  id: redact(event.id),
+                  ...(event.name !== undefined ? { name: redact(event.name) } : {}),
+                  ...(event.status !== undefined ? { status: event.status } : {}),
+                  ...(event.delta !== undefined ? { delta: redact(event.delta) } : {}),
+                  ...(event.text !== undefined ? { text: redact(event.text) } : {}),
+                  ...(event.error !== undefined ? { error: redact(event.error) } : {}),
+                }
+              : {
+                  type: 'tool',
+                  id: redact(event.id),
+                  ...(event.name !== undefined ? { name: redact(event.name) } : {}),
+                  ...(event.args !== undefined ? { args: redact(event.args) } : {}),
+                  ...(event.status !== undefined ? { status: event.status } : {}),
+                  ...(event.output !== undefined ? { output: redact(event.output) } : {}),
+                  ...(event.error !== undefined ? { error: redact(event.error) } : {}),
+                }
       try {
         sender.send('qua:ai/stream', { runId: rawRunId, event: safe })
       } catch {
@@ -1492,6 +1510,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       ? runAgentChat(
           {
             agent,
+            configId: r.configId,
             ...(typeof r.command === 'string' && r.command !== '' ? { command: r.command } : {}),
             model: r.model,
             user: r.user,
@@ -1499,12 +1518,13 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
             ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
+            ...(nativeSession !== undefined ? { nativeSession } : {}),
             ...(key !== null ? { budgetKey: key } : {}),
             signal: controller.signal,
             ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),
             onStats,
           },
-          createAgentHostOps(),
+          createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
         )
       : aiChat(
           aiDeps,

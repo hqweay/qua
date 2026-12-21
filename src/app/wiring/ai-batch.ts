@@ -49,6 +49,11 @@ import {
   type AssistantSessionMaterials, type AssistantSessionMention, type AssistantSessionMessageAttachment,
   type AssistantSessionRecord, type AssistantSessionsState,
 } from '../../core/ai/assistant-sessions.ts'
+import {
+  findNativeSessionBinding, nativeSessionProviderInstance, nativeSessionSupport,
+  normalizeAgentNativeSessionOutcome, normalizeNativeSessionBindings, upsertNativeSessionBinding,
+  type AgentNativeSessionRequest, type AssistantNativeSessionBinding,
+} from '../../core/ai/native-sessions.ts'
 import { aiConfigLabel, type AiConfig, type AiPrefs } from '../../core/ai/config.ts'
 import { makeUnavailableQuota, type QuotaSnapshot } from '../../core/ai/quota.ts'
 import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
@@ -87,6 +92,7 @@ import {
 } from '../../ui/overlay/ai-batch.ts'
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
 import type { AssistantWorkSnapshot } from '../../ui/overlay/assistant-work.ts'
+import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
 import {
   createAssistantSideChatPanel, type AssistantSideChatPanelHandle,
 } from '../../ui/overlay/assistant-side-chat.ts'
@@ -135,7 +141,8 @@ interface Deps extends Omit<BatchWriter, 'send'> {
     images?: readonly { mime: string; dataUrl: string }[],
     stream?: boolean,
     proposal?: boolean,
-  ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null>
+    nativeSession?: AgentNativeSessionRequest,
+  ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null>
   /** 需同意档提案簿（装配层注入）；缺省时写工具按自动档直写 */
   proposals?: ProposalBookApi
   /** 订阅同一 runId 的主进程增量事件；没有流桥时为空操作 */
@@ -260,6 +267,7 @@ interface SessionRuntime {
     reasoningTarget: string
     reasoningSelected: string
     quotes: AssistantQuote[]
+    nativeSessions: AssistantNativeSessionBinding[]
   }
   phase: () => Phase
   applyToCard: (card: BatchCard) => void
@@ -381,6 +389,8 @@ function cloneTurns(turns: readonly AssistantTurn[]): AssistantTurn[] {
     ...(turn.attachments?.length ? { attachments: turn.attachments.map(item => ({ ...item })) } : {}),
     ...(turn.reasoning ? { reasoning: turn.reasoning } : {}),
     ...(turn.tools?.length ? { tools: turn.tools.map(tool => ({ ...tool })) } : {}),
+    ...(turn.subagents?.length ? { subagents: turn.subagents.map(item => ({ ...item })) } : {}),
+    ...(typeof turn.libraryId === 'string' && turn.libraryId !== '' ? { libraryId: turn.libraryId } : {}),
     ...(turn.workMs !== undefined ? { workMs: turn.workMs } : {}),
     ...(turn.askedAt !== undefined ? { askedAt: turn.askedAt } : {}),
     ...(turn.answeredAt !== undefined ? { answeredAt: turn.answeredAt } : {}),
@@ -727,6 +737,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       reasoningTarget: stable.reasoningTarget,
       reasoningSelected: stable.reasoningSelected,
       ...(stable.quotes.length ? { quotes: stable.quotes } : {}),
+      ...(stable.nativeSessions.length ? { nativeSessions: stable.nativeSessions } : {}),
     }
     closeSideChat(false)
     commitSessionRecord(record)
@@ -811,8 +822,10 @@ export function batchEntry(d: Deps): AssistantEntry {
       reasoningTarget: stable.reasoningTarget,
       reasoningSelected: stable.reasoningSelected,
       ...(stable.quotes.length ? { quotes: stable.quotes } : {}),
+      ...(stable.nativeSessions.length ? { nativeSessions: stable.nativeSessions } : {}),
     }
     if (!stable.quotes.length && 'quotes' in nextRecord) delete nextRecord.quotes
+    if (!stable.nativeSessions.length && 'nativeSessions' in nextRecord) delete nextRecord.nativeSessions
     const sessions = sortAssistantSessions(state.sessions.map(session => session.id === runtime.id ? nextRecord : session))
     state = { ...state, sessions }
     d.saveSessions(state)
@@ -1169,6 +1182,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     const turns: AssistantTurn[] = cloneTurns(record.messages)
     let draft = record.draft.slice(0, ASSISTANT_SESSION_DRAFT_MAX)
     let quotes: AssistantQuote[] = cloneAssistantQuotes(record.quotes)
+    let nativeSessions: AssistantNativeSessionBinding[] = normalizeNativeSessionBindings(record.nativeSessions)
     let inflightQuotes: AssistantQuote[] = []
     let queue: AssistantQueueState = createAssistantQueue()
     let materialSnapshot: { id: string; text: string }[] = []
@@ -1183,6 +1197,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         text: live.jsonMode ? extractStreamingJsonAnswer(live.stream.text) : live.stream.text,
         reasoning: live.stream.reasoning,
         tools: live.stream.tools,
+        subagents: live.stream.subagents,
         active: true,
         startedAt: live.startedAt,
         approvalTool: live.stream.approvalTool,
@@ -1567,6 +1582,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     ): {
       reasoning?: string
       tools?: AiToolInfo[]
+      subagents?: AiSubagentInfo[]
       workMs: number
       outputSpeed?: AiOutputSpeed
       questions?: AiQuestionCard[]
@@ -1574,6 +1590,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       owner.finishedAt = finishedAt
       const reasoning = owner.stream.reasoning.trim()
       const tools = owner.stream.tools.map(tool => ({ ...tool }))
+      const subagents = owner.stream.subagents.map(item => ({ ...item }))
       const outputSpeed = outputSpeedOf({
         ...(usage ? { usage } : {}),
         ...(owner.firstOutputAt !== undefined ? { firstOutputAt: owner.firstOutputAt } : {}),
@@ -1583,6 +1600,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       return {
         ...(reasoning !== '' ? { reasoning } : {}),
         ...(tools.length ? { tools } : {}),
+        ...(subagents.length ? { subagents } : {}),
         workMs: Math.max(0, finishedAt - owner.startedAt),
         ...(outputSpeed ? { outputSpeed } : {}),
         ...(owner.cards.length ? { questions: owner.cards.map(cloneAiQuestionCard) } : {}),
@@ -1638,6 +1656,63 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     const aiNow = () => d.ai()
     const targetNow = () => assistantResolveTarget(aiNow(), selectedModel)
+    type NativeAskPlan = {
+      request: AgentNativeSessionRequest
+      provider: string
+      providerInstance: string
+      libraryId: string
+      previous: AssistantNativeSessionBinding | null
+    }
+    function nativeAskPlan(
+      target: NonNullable<ReturnType<typeof targetNow>>,
+      resumePrompt?: { system?: string; user: string },
+    ): NativeAskPlan | null {
+      const agent = target.config.agent
+      if (!agent || !d.libraryId) return null
+      const support = nativeSessionSupport(agent, Boolean(d.onStream))
+      if (!support.supportsNew || !support.supportsResume) return null
+      const providerInstance = nativeSessionProviderInstance(agent, target.config.id)
+      if (!providerInstance) return null
+      const previous = findNativeSessionBinding(nativeSessions, {
+        provider: support.provider,
+        providerInstance,
+        libraryId: d.libraryId,
+      })
+      const request: AgentNativeSessionRequest = {
+        libraryId: d.libraryId,
+        ...(previous ? { previous } : {}),
+        ...(resumePrompt ? { resumePrompt } : {}),
+      }
+      return {
+        request,
+        provider: support.provider,
+        providerInstance,
+        libraryId: d.libraryId,
+        previous,
+      }
+    }
+    function acceptNativeOutcome(raw: unknown, plan: NativeAskPlan): boolean {
+      const outcome = normalizeAgentNativeSessionOutcome(raw)
+      if (!outcome) return false
+      if (outcome.provider !== plan.provider) return false
+      if (outcome.providerInstance !== plan.providerInstance) return false
+      if (outcome.libraryId !== plan.libraryId) return false
+      if (plan.previous !== null) {
+        if (outcome.status !== 'resumed' || outcome.nativeId !== plan.previous.nativeId) return false
+      } else if (outcome.status !== 'created') {
+        return false
+      }
+      if (!outcome.nativeId || !outcome.cwd) return false
+      nativeSessions = upsertNativeSessionBinding(nativeSessions, {
+        provider: outcome.provider,
+        providerInstance: outcome.providerInstance,
+        libraryId: outcome.libraryId,
+        cwd: outcome.cwd,
+        nativeId: outcome.nativeId,
+        updatedAt: Date.now(),
+      })
+      return true
+    }
     const reasoningNow = (): AssistantReasoningState | null => {
       const target = targetNow()
       if (!target) {
@@ -2250,11 +2325,12 @@ export function batchEntry(d: Deps): AssistantEntry {
           const steeredInput = steers?.length
             ? withAssistantSteerPrompt(input, steers, 'batch', 65536)
             : input
-          let reply: { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null
+          const nativePlan = nativeAskPlan(target)
+          let reply: { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null
           try {
             reply = await d.ask(
               target, steeredInput.prompt.system, steeredInput.prompt.user, runId,
-              frozenReasoning || undefined, true, 'none', undefined, Boolean(d.onStream),
+              frozenReasoning || undefined, true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request,
             )
           } catch (error) {
             stopStream()
@@ -2269,6 +2345,10 @@ export function batchEntry(d: Deps): AssistantEntry {
             review = parseBatch(input, reply.text)
           } catch (error) {
             return failRun(t(error instanceof BatchIssue ? `ui.ai.batch.${error.code}` : 'ui.ai.batch.invalid'), meta)
+          }
+          if (nativePlan) {
+            if (!acceptNativeOutcome(reply.session, nativePlan)) return failRun(d.failure('bad-response'), meta)
+            persist()
           }
           if (previous) {
             const changed = new Set(changedInputs(d.kb, previous.input))
@@ -2461,6 +2541,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         images: readonly { mime: string; dataUrl: string }[],
         mcpScope: 'read' | 'write',
         proposal = false,
+        resumePrompt?: { system?: string; user: string },
       ) => {
         const frozenReasoning = reasoningNow()?.selected ?? ''
         const runId = uuidv7Hex()
@@ -2535,6 +2616,7 @@ export function batchEntry(d: Deps): AssistantEntry {
                 ...(sentMentions.length ? { mentions: sentMentions } : {}),
                 ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
                 ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
+                ...(work.subagents?.length ? { libraryId: d.libraryId } : {}),
                 ...work,
               })
               if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
@@ -2559,9 +2641,10 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
         })
         try {
+          const nativePlan = nativeAskPlan(target, resumePrompt)
           const reply = await d.ask(
             target, chat.prompt.system, chat.prompt.user, runId, frozenReasoning || undefined,
-            false, mcpScope, images, Boolean(d.onStream), proposal,
+            false, mcpScope, images, Boolean(d.onStream), proposal, nativePlan?.request,
           )
           if (phase !== run) return
           const completedAt = Date.now()
@@ -2573,6 +2656,9 @@ export function batchEntry(d: Deps): AssistantEntry {
             return failRun(t('ui.ai.batch.scope'), meta)
           }
           const answer = parseAssistantChat(reply.text)
+          if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan)) {
+            return failRun(d.failure('bad-response'), meta)
+          }
           const work = finishLive(owner, reply.usage, outputSpeedSource(target.config.agent), completedAt)
           round = {
             question,
@@ -2587,6 +2673,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             ...(sentMentions.length ? { mentions: sentMentions } : {}),
             ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
             ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
+            ...(work.subagents?.length ? { libraryId: d.libraryId } : {}),
             ...work,
           })
           if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
@@ -2625,8 +2712,10 @@ export function batchEntry(d: Deps): AssistantEntry {
         const proposal = assistantPermissionProposesWrites(permission.mode)
         const quotesForSend = beginSend()
         let chat: AssistantChatPrompt
+        let resumePrompt: { system?: string; user: string }
         try {
           const context = {
+            libraryId: d.libraryId,
             references,
             notes,
             attachments: attachments.map(item => item.name),
@@ -2637,10 +2726,13 @@ export function batchEntry(d: Deps): AssistantEntry {
           chat = steers?.length
             ? buildAssistantSteeredChatInput(question, turns, context, steers)
             : assistantChatInput(question, turns, context)
+          resumePrompt = (steers?.length
+            ? buildAssistantSteeredChatInput(question, [], context, steers)
+            : assistantChatInput(question, [], context)).prompt
         } catch (e) {
           return failSetup(assistantError(e))
         }
-        await runChat(chat, included.length, 0, [], scope, proposal)
+        await runChat(chat, included.length, 0, [], scope, proposal, resumePrompt)
         return
       }
 
@@ -2652,8 +2744,10 @@ export function batchEntry(d: Deps): AssistantEntry {
         const scope = assistantPermissionMcpScope(permission.mode)
         const proposal = target.config.agent !== undefined && assistantPermissionProposesWrites(permission.mode)
         let chat: AssistantChatPrompt
+        let resumePrompt: { system?: string; user: string }
         try {
           const context = {
+            libraryId: d.libraryId,
             references,
             notes,
             attachments: attachments.map(item => item.name),
@@ -2666,6 +2760,9 @@ export function batchEntry(d: Deps): AssistantEntry {
           chat = steers?.length
             ? buildAssistantSteeredChatInput(question, turns, context, steers)
             : assistantChatInput(question, turns, context)
+          resumePrompt = (steers?.length
+            ? buildAssistantSteeredChatInput(question, [], context, steers)
+            : assistantChatInput(question, [], context)).prompt
         } catch (e) {
           return failSetup(assistantError(e))
         }
@@ -2676,11 +2773,13 @@ export function batchEntry(d: Deps): AssistantEntry {
           imagePayloads,
           scope,
           proposal,
+          resumePrompt,
         )
         return
       }
       let input: AssistantPrompt
       let askPrompt: { system: string; user: string }
+      let materialResumePrompt: { system?: string; user: string }
       try {
         if (includedIssues) return compose(t('ui.ai.batch.scope'))
         if (missingText) return compose(t('ui.ai.batch.changed'))
@@ -2707,6 +2806,10 @@ export function batchEntry(d: Deps): AssistantEntry {
           ? withAssistantSteerPrompt(input, steers, 'qa', 65536)
           : input
         askPrompt = steeredInput.prompt
+        const incrementalInput = assistantInput(sources, question, undefined, references, quotesForSend, skillsNow())
+        materialResumePrompt = (steers?.length
+          ? withAssistantSteerPrompt(incrementalInput, steers, 'qa', 65536)
+          : incrementalInput).prompt
       } catch (e) {
         return failSetup(assistantError(e))
       }
@@ -2744,9 +2847,10 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
       })
       try {
+        const nativePlan = nativeAskPlan(target, materialResumePrompt)
         const reply = await d.ask(
           target, askPrompt.system, askPrompt.user, runId, frozenReasoning || undefined,
-          true, 'none', undefined, Boolean(d.onStream),
+          true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request,
         )
         if (phase !== run) return
         const completedAt = Date.now()
@@ -2764,6 +2868,9 @@ export function batchEntry(d: Deps): AssistantEntry {
         })
         if (stale) return failRun(t('ui.ai.batch.changed'), meta)
         const parsed = parseAssistant(input, reply.text)
+        if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan)) {
+          return failRun(d.failure('bad-response'), meta)
+        }
         const answer = parsed.answer
         const work = finishLive(owner, reply.usage, outputSpeedSource(target.config.agent), completedAt)
         round = {
@@ -2779,6 +2886,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(sentMentions.length ? { mentions: sentMentions } : {}),
           ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
           ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
+          ...(work.subagents?.length ? { libraryId: d.libraryId } : {}),
           ...work,
         })
         if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
@@ -2857,17 +2965,19 @@ export function batchEntry(d: Deps): AssistantEntry {
         reasoningTarget: selectedReasoning.target,
         reasoningSelected: selectedReasoning.selected,
         quotes: quoteSnapshot(),
+        nativeSessions: nativeSessions.map(binding => ({ ...binding })),
       }),
       phase: () => phase,
       applyToCard: card => applySnapshot(card),
       workSnapshot: () => {
         if (live) return liveSnapshot()
         const last = turns[turns.length - 1]
-        if (!last || (!last.reasoning && !last.tools?.length && last.workMs === undefined)) return null
+        if (!last || (!last.reasoning && !last.tools?.length && !last.subagents?.length && last.workMs === undefined)) return null
         return {
           text: last.text,
           reasoning: last.reasoning ?? '',
           tools: last.tools ?? [],
+          ...(last.subagents?.length ? { subagents: last.subagents } : {}),
           active: false,
           ...(last.workMs !== undefined ? { workMs: last.workMs } : {}),
         }

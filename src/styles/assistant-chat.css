@@ -867,6 +867,61 @@
   min-width: 0;
 }
 
+.ai-batch .batch-work-subagents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+
+.ai-batch .batch-subagent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  padding-inline-start: var(--ui-gap-3);
+  border-inline-start: var(--ui-sep) solid var(--ui-border-subtle);
+}
+
+.ai-batch .batch-subagent-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-subagent-name {
+  min-width: 0;
+  color: var(--ui-text-secondary);
+}
+
+.ai-batch .batch-subagent-status {
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+
+.ai-batch .batch-subagent[data-status='failed'] .batch-subagent-status,
+.ai-batch .batch-subagent-error {
+  color: var(--ui-danger);
+}
+
+.ai-batch .batch-subagent-text,
+.ai-batch .batch-subagent-error {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ai-batch .batch-subagent-error[hidden],
+.ai-batch .batch-subagent-text[hidden] {
+  display: none;
+}
+
 .ai-batch .batch-tool {
   min-width: 0;
   border: 0;

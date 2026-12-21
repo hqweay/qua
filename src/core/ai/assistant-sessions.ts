@@ -24,6 +24,10 @@ import {
 } from './stream.ts'
 import { normalizePersistedAiQuestionCards, type AiQuestionCard } from './question.ts'
 import { normalizeAiOutputSpeed, type AiOutputSpeed } from './output-speed.ts'
+import {
+  normalizeNativeSessionBindings, type AssistantNativeSessionBinding,
+} from './native-sessions.ts'
+import { normalizeAiSubagents, type AiSubagentInfo } from './subagents.ts'
 
 export const ASSISTANT_SESSION_MAX = 50
 export const ASSISTANT_SESSION_DRAFT_MAX = 20000
@@ -65,6 +69,10 @@ export interface AssistantSessionMessage {
   reasoning?: string
   /** 本轮真实工具调用摘要（名称/参数/状态/输出摘要/耗时） */
   tools?: AiToolInfo[]
+  /** 本轮提供方原生子代理的真实进度与回复（只有状态时无正文） */
+  subagents?: AiSubagentInfo[]
+  /** 本轮子代理记录所属库 id（旧会话缺省；不匹配时不进入后续主模型上下文） */
+  libraryId?: string
   /** 本轮真实耗时（毫秒）；旧会话缺省 */
   workMs?: number
   /** 用户消息真实发送时刻（毫秒）；旧会话缺省 */
@@ -104,6 +112,8 @@ export interface AssistantSessionRecord {
   favorite?: boolean
   /** 待发引用（可选；缺省＝无，旧会话数据不用补字段） */
   quotes?: AssistantQuote[]
+  /** 原生提供方续接绑定（设备态；按 provider 实例+库+稳定工作目录隔离，不含凭据） */
+  nativeSessions?: AssistantNativeSessionBinding[]
 }
 
 export interface AssistantSessionsState {
@@ -328,6 +338,8 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const attachments = normalizeMessageAttachments(o.attachments)
     const reasoning = typeof o.reasoning === 'string' ? o.reasoning.trim().slice(0, AI_STREAM_REASONING_MAX) : ''
     const tools = normalizeMessageTools(o.tools)
+    const subagents = normalizeAiSubagents(o.subagents)
+    const libraryId = text(o.libraryId).trim().slice(0, 200)
     const workMs = typeof o.workMs === 'number' && Number.isFinite(o.workMs) && o.workMs >= 0
       ? Math.floor(o.workMs) : undefined
     const askedAt = finiteTime(o.askedAt)
@@ -342,6 +354,8 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
       ...(attachments.length ? { attachments } : {}),
       ...(reasoning !== '' ? { reasoning } : {}),
       ...(tools.length ? { tools } : {}),
+      ...(subagents.length ? { subagents } : {}),
+      ...(subagents.length && libraryId !== '' ? { libraryId } : {}),
       ...(workMs !== undefined ? { workMs } : {}),
       ...(askedAt !== null ? { askedAt } : {}),
       ...(answeredAt !== null ? { answeredAt } : {}),
@@ -403,6 +417,7 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const updatedAt = finiteTime(o.updatedAt) ?? createdAt
   const permission: AssistantPermissionMode = normalizeAssistantPermissionMode(o.permission)
   const quotes = normalizeAssistantQuotes(o.quotes)
+  const nativeSessions = normalizeNativeSessionBindings(o.nativeSessions)
   return {
     id,
     title: text(o.title).trim().slice(0, TITLE_MAX),
@@ -418,6 +433,7 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
     reasoningSelected: text(o.reasoningSelected).slice(0, 120),
     ...(o.favorite === true ? { favorite: true } : {}),
     ...(quotes.length ? { quotes } : {}),
+    ...(nativeSessions.length ? { nativeSessions } : {}),
   }
 }
 

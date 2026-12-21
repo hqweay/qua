@@ -168,6 +168,8 @@ export interface LibraryBridge {
     images?: { mime: string; dataUrl: string }[]
     /** 显式请求增量流（需同时带 runId） */
     stream?: boolean
+    /** 原生提供方续接请求（只带库/旧绑定/续接成功后的当前增量） */
+    nativeSession?: unknown
     /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
     agent?: string
     command?: string

@@ -4,11 +4,14 @@ import type { AiToolInfo, AiToolStatus } from '../../core/ai/stream.ts'
 import { outputSpeedRate, type AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { AiQuestionCard } from '../../core/ai/question.ts'
+import { aiSubagentStatusKey, type AiSubagentInfo } from '../../core/ai/subagents.ts'
 
 export interface AssistantWorkSnapshot {
   text: string
   reasoning: string
   tools: readonly AiToolInfo[]
+  /** 提供方原生子代理（与主回答分开展示；只有状态时不伪造正文） */
+  subagents?: readonly AiSubagentInfo[]
   active: boolean
   startedAt?: number
   finishedAt?: number
@@ -65,9 +68,14 @@ function elapsedMs(snapshot: AssistantWorkSnapshot, now: number): number {
 
 export type AssistantWorkPhase = 'approval' | 'tool' | 'reconnecting' | 'answer' | 'reasoning' | 'thinking'
 
+function subagentsOf(snapshot: AssistantWorkSnapshot): readonly AiSubagentInfo[] {
+  return snapshot.subagents ?? []
+}
+
 export function assistantWorkPhase(snapshot: AssistantWorkSnapshot): AssistantWorkPhase {
   if (snapshot.approvalTool) return 'approval'
   if (snapshot.tools.some(tool => tool.status === 'running' || tool.status === 'awaiting-approval')) return 'tool'
+  if (subagentsOf(snapshot).some(item => item.status === 'running')) return 'tool'
   if (snapshot.notice === 'reconnecting') return 'reconnecting'
   if (snapshot.text.trim() !== '') return 'answer'
   if (snapshot.reasoning.trim() !== '') return 'reasoning'
@@ -77,7 +85,7 @@ export function assistantWorkPhase(snapshot: AssistantWorkSnapshot): AssistantWo
 export function assistantWorkSummary(snapshot: AssistantWorkSnapshot, now = Date.now()): string {
   const elapsed = elapsedMs(snapshot, now)
   const time = formatWorkDuration(elapsed)
-  const count = snapshot.tools.length
+  const count = snapshot.tools.length + subagentsOf(snapshot).length
   if (snapshot.active && snapshot.notice === 'reconnecting') return t('ui.ai.work.reconnecting')
   if (snapshot.active) {
     if (count > 0) return t('ui.ai.work.activeTools', { time, n: count })
@@ -98,6 +106,10 @@ export function assistantWorkStatusLine(snapshot: AssistantWorkSnapshot, now = D
   if (snapshot.notice === 'reconnecting') return t('ui.ai.work.reconnecting')
   const running = snapshot.tools.find(tool => tool.status === 'running' || tool.status === 'awaiting-approval')
   if (running) return t('ui.ai.work.callingToolName', { name: running.name })
+  const runningSubagent = subagentsOf(snapshot).find(item => item.status === 'running')
+  if (runningSubagent) {
+    return t('ui.ai.work.callingSubagent', { name: runningSubagent.name ?? runningSubagent.id })
+  }
   if (snapshot.text.trim() !== '') return t('ui.ai.work.generatingAnswer')
   if (snapshot.reasoning.trim() !== '') return t('ui.ai.work.thinking')
   return snapshot.active && now - (snapshot.startedAt ?? now) > 0 ? t('ui.ai.work.thinking') : null
@@ -127,8 +139,67 @@ export function toolIconName(name: string): IconName {
 
 function workHeaderIcon(snapshot: AssistantWorkSnapshot): IconName {
   if (snapshot.notice === 'reconnecting') return 'wifi-off'
-  if (snapshot.tools.length > 0) return 'terminal'
+  if (snapshot.tools.length > 0 || subagentsOf(snapshot).length > 0) return 'terminal'
   return 'brain'
+}
+
+interface SubagentRow {
+  el: HTMLElement
+  name: HTMLElement
+  status: HTMLElement
+  text: HTMLElement
+  error: HTMLElement
+  nameText: string
+  statusKey: string
+  textValue: string
+  errorText: string
+}
+
+function createSubagentRow(): SubagentRow {
+  const row = el('div', '', 'batch-subagent')
+  const head = el('div', '', 'batch-subagent-head')
+  const name = el('span', '', 'batch-subagent-name ui-ellipsis')
+  const status = el('span', '', 'batch-subagent-status')
+  head.append(name, status)
+  const text = el('div', '', 'batch-subagent-text')
+  const error = el('div', '', 'batch-subagent-error')
+  text.hidden = true
+  error.hidden = true
+  row.append(head, text, error)
+  return { el: row, name, status, text, error, nameText: '', statusKey: '', textValue: '', errorText: '' }
+}
+
+function updateSubagentRow(row: SubagentRow, item: AiSubagentInfo): void {
+  row.el.dataset.subagentId = item.id
+  row.el.dataset.status = item.status
+  const name = item.name ?? item.id
+  if (row.nameText !== name) {
+    row.name.textContent = name
+    row.name.title = name
+    row.name.dataset.tip = name
+    row.nameText = name
+  }
+  const label = t(aiSubagentStatusKey(item.status))
+  if (row.statusKey !== item.status) {
+    row.status.textContent = label
+    row.status.dataset.status = item.status
+    row.statusKey = item.status
+  }
+  if (row.textValue !== item.text) {
+    row.text.textContent = item.text
+    row.text.hidden = item.text === ''
+    row.textValue = item.text
+  }
+  const error = item.error ?? ''
+  if (row.errorText !== error) {
+    row.error.textContent = error
+    row.error.hidden = error === ''
+    row.errorText = error
+  }
+}
+
+function subagentsSignatureOf(subagents: readonly AiSubagentInfo[]): string {
+  return JSON.stringify(subagents.map(item => [item.id, item.name ?? '', item.status, item.text, item.error ?? '']))
 }
 
 /** 真实思考文本按空行分段；段内单换行由 CSS pre-wrap 保留，不解析 HTML/Markdown。 */
@@ -351,9 +422,11 @@ export function createAssistantWorkView(
   const body = el('div', '', 'batch-work-body')
   const reasoning = el('div', '', 'batch-work-reasoning')
   const tools = el('div', '', 'batch-work-tools')
+  const subagents = el('div', '', 'batch-work-subagents')
   reasoning.hidden = true
   tools.hidden = true
-  body.append(reasoning, tools)
+  subagents.hidden = true
+  body.append(reasoning, tools, subagents)
   panel.append(body)
   root.append(head, panel)
 
@@ -362,10 +435,12 @@ export function createAssistantWorkView(
   let headerIconName: IconName | '' = ''
   let lastReasoning = ''
   let lastToolsKey = ''
+  let lastSubagentsKey = ''
   let hadContent = false
-  let hasContentNow = snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0
+  let hasContentNow = snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0 || subagentsOf(snapshot).length > 0
   const reasoningNodes: HTMLParagraphElement[] = []
   const toolRows = new Map<string, ToolRow>()
+  const subagentRows = new Map<string, SubagentRow>()
 
   text.textContent = summaryText
   root.dataset.active = snapshot.active ? '1' : '0'
@@ -431,10 +506,37 @@ export function createAssistantWorkView(
     }
   }
 
+  const updateSubagents = (list: readonly AiSubagentInfo[]): void => {
+    const ordered: AiSubagentInfo[] = []
+    const seen = new Set<string>()
+    for (const item of list) {
+      if (seen.has(item.id)) continue
+      seen.add(item.id)
+      ordered.push(item)
+      let row = subagentRows.get(item.id)
+      if (!row) {
+        row = createSubagentRow()
+        subagentRows.set(item.id, row)
+      }
+      updateSubagentRow(row, item)
+    }
+    for (const [id, row] of [...subagentRows.entries()]) {
+      if (seen.has(id)) continue
+      row.el.remove()
+      subagentRows.delete(id)
+    }
+    for (let index = 0; index < ordered.length; index += 1) {
+      const row = subagentRows.get(ordered[index]!.id)!
+      const current = subagents.children[index] ?? null
+      if (current !== row.el) subagents.insertBefore(row.el, current)
+    }
+  }
+
   const update = (next: AssistantWorkSnapshot, opts: { now?: number; open?: boolean } = {}): void => {
     if (opts.open !== undefined) openState = opts.open
     const now = opts.now ?? Date.now()
-    const hasContent = next.reasoning.trim() !== '' || next.tools.length > 0
+    const subs = subagentsOf(next)
+    const hasContent = next.reasoning.trim() !== '' || next.tools.length > 0 || subs.length > 0
     root.dataset.active = next.active ? '1' : '0'
     root.dataset.phase = assistantWorkPhase(next)
     syncHeaderIcon(next)
@@ -459,6 +561,13 @@ export function createAssistantWorkView(
       updateTools(next.tools)
       lastToolsKey = toolsKey
       tools.hidden = next.tools.length === 0
+      changed = true
+    }
+    const subagentsKey = subagentsSignatureOf(subs)
+    if (subagentsKey !== lastSubagentsKey) {
+      updateSubagents(subs)
+      lastSubagentsKey = subagentsKey
+      subagents.hidden = subs.length === 0
       changed = true
     }
     hasContentNow = hasContent

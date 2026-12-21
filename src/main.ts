@@ -126,6 +126,7 @@ import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, type AiConfig
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
+import type { AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
 import {
   EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
@@ -2538,7 +2539,7 @@ function renderRecipeOrToast(recipe: AiRecipe, values: AiRecipeValues): { system
 }
 
 type AiChatFn = NonNullable<LibraryBridge['aiChat']>
-type AiChatResult = { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null
+type AiChatResult = { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null
 
 /** 问模型一次并收成统一形状：步骤管道要 JSON、文本管道要原文，差别只在 `json` 这一个开关 */
 function makeAiChat(
@@ -2554,8 +2555,9 @@ function makeAiChat(
   images?: readonly { mime: string; dataUrl: string }[],
   stream?: boolean,
   proposal?: boolean,
+  nativeSession?: AgentNativeSessionRequest,
 ) => Promise<AiChatResult> {
-  return async (system, user, json, reasoning, mcpScope, images, stream, proposal) => {
+  return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession) => {
     const ai = prefs().ai
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
@@ -2570,6 +2572,7 @@ function makeAiChat(
       ...(mcpScope ? { mcpScope } : {}),
       ...(proposal === true ? { proposal: true } : {}),
       ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
+      ...(nativeSession !== undefined ? { nativeSession } : {}),
       ...(target.config.agent ? { agent: target.config.agent } : {}),
       ...(target.config.agent && ai.cliAgents?.[target.config.agent]?.command
         ? { command: ai.cliAgents[target.config.agent]!.command }
@@ -2578,13 +2581,14 @@ function makeAiChat(
       ...(ai.mcpServers?.length ? { externalMcp: ai.mcpServers } : {}),
     }).catch(() => null)
     if (raw === null || typeof raw !== 'object') return null
-    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown; usage?: unknown }
+    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown; usage?: unknown; session?: unknown }
     const usage = normalizeAiUsage(r.usage)
     return {
       ok: typeof r.ok === 'boolean' ? r.ok : undefined,
       text: typeof r.text === 'string' ? r.text : undefined,
       reason: typeof r.reason === 'string' ? r.reason : undefined,
       ...(usage ? { usage } : {}),
+      ...(r.session !== undefined ? { session: r.session } : {}),
     }
   }
 }
@@ -5625,10 +5629,10 @@ const runProposalInbox = createRunProposalInbox({
     })
     return typeof off === 'function' ? off : () => {}
   },
-  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal) =>
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, nativeSession) =>
     makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(
       system, user, json ?? true, reasoning, mcpScope, images,
-      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal,
+      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession,
     ),
   cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
   failure: aiReasonText, warn: message => app.toast(message, 'warn'),
