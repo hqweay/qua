@@ -77,6 +77,7 @@ import {
   type BelowFields,
   type ClickMods,
   type FieldRow,
+  type FoldSyncPort,
   type DerivedLens,
   type DerivedSource,
   type DerivedViewKind,
@@ -132,6 +133,10 @@ export type PanelsDeps = {
   owners: OwnerStore
   /** 日记面板的那一组（设备状态，由装配层从 prefs 取） */
   journalMounts: () => readonly MountEntry[]
+  /** 首行折叠会话记忆的库作用域（同一库内隔离） */
+  libraryId?: () => string
+  /** 正文与侧槽/挂载区的折叠同步桥（第二层起双向同步） */
+  folds?: FoldSyncPort
   /** 设备状态（派生栏的看法住这里；**不是**库内容） */
   prefs: () => Prefs
   /** 设备状态变了要落盘（`qua.device`，与库那条队列分开） */
@@ -2288,6 +2293,8 @@ export function setupPanels(deps: PanelsDeps) {
     inlineViewBodies: boolean
     /** 首帧激活哪一栏（钉死反链的浮层用，避免先画第一栏再切两遍） */
     initialTab?: string
+    /** 这一面在本次运行里的位置（首行折叠会话记忆的隔离键） */
+    foldScope?: () => string
     /** 初始展开（中心：日记只有今天；右槽：恒展开） */
     expanded: boolean
     /** 折叠摘要只留展开入口、不报第一栏条数（瀑布流的多天并排；中心 日记 非单列才给） */
@@ -2421,6 +2428,9 @@ export function setupPanels(deps: PanelsDeps) {
       ...(deps.ensureDerivedLoaded ? { ensureDerivedLoaded: deps.ensureDerivedLoaded } : {}),
       owners,
       journalMounts: () => journalMounts(),
+      ...(deps.libraryId ? { repoId: deps.libraryId } : {}),
+      ...(deps.folds ? { folds: deps.folds } : {}),
+      ...(spec.foldScope ? { foldScope: spec.foldScope } : {}),
       host: spec.host,
       initialTab: spec.initialTab,
       // 面能力：预览面不接批量选择（判据在 `MountSurface.selectable`）
@@ -2643,6 +2653,7 @@ export function setupPanels(deps: PanelsDeps) {
       plainSummary: () => isJournal(host) && !focusedJournal(host) && !feedShellHost(host),
       // 无折叠面与默认展开同一份判据：今天/聚焦整天/普通块恒在 header；过去天走摘要档
       foldless: () => expandedFor(host),
+      foldScope: () => `center:${hostId}`,
       refocus: refocusAfterMountOp,
       activate: (tabId) => mountInstances.get(hostId)?.area.activateTab(tabId),
       renderSurface: () => mountInstances.get(hostId)?.area.render(),
@@ -2658,7 +2669,7 @@ export function setupPanels(deps: PanelsDeps) {
    * 其余差异按「非中心表面」的 dock 档给（与中心共用同一份判定）；局部惰性：
    * 构造期还没有 area，回调在触发时才从闭包取。
    */
-  function createWindowMountArea(block: Block): MountArea {
+  function createWindowMountArea(block: Block, scopeKey?: string): MountArea {
     const hostId = block.id
     let area: MountArea | undefined
     area = createMountArea({
@@ -2670,6 +2681,7 @@ export function setupPanels(deps: PanelsDeps) {
       expanded: false,
       // 右槽窗口维持摘要档：卡窄、面板是次要动作，默认折叠（与中心无折叠面分档）
       foldless: () => false,
+      foldScope: () => `dock:${scopeKey ?? hostId}`,
       refocus: refocusAfterMountOp,
       activate: (tabId) => area?.activateTab(tabId),
       renderSurface: () => area?.render(),
@@ -2706,6 +2718,7 @@ export function setupPanels(deps: PanelsDeps) {
       initialTab: derivedTabId('refs'),
       expanded: true,
       foldless: () => true,
+      foldScope: () => `peek:${target()}`,
       // 只答「谁引用了这一块」：批量去点徽标后的底部反链栏／右槽窗口（那里是持久面）
       selectable: false,
       // 预览永远给完整的一组引用：不跟随底部栏的看法/镜头/分组（它没有改回来的入口）

@@ -69,7 +69,7 @@ export interface DockMenusDeps {
     surface: 'inline' | 'dock',
   ) => ViewHost | null
   /** 窗口 body 尾部挂载区（装配层的同一台组件，宿主固定＝窗口块） */
-  mountWindowArea: (block: import('../../core/index.ts').Block) => MountArea
+  mountWindowArea: (block: import('../../core/index.ts').Block, scopeKey?: string) => MountArea
   syncSections: () => void
   scheduleSave: () => void
   scheduleBadge: () => void
@@ -473,7 +473,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
      * 与中心同一条规则，只是容器换了 —— 不是第二种窗口语义。
      */
     mountViewRoot: (block, into, source) => deps.mountViewRoot(block, into, source, 'dock'),
-    mountArea: (block) => deps.mountWindowArea(block),
+    mountArea: (block, instanceKey) => deps.mountWindowArea(block, `${side}:${instanceKey}`),
     onFocus: (editor) => {
       deps.setEd(editor)
       deps.scheduleBadge()

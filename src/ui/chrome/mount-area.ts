@@ -35,6 +35,14 @@ import {
   derivedPanelView,
   derivedRecordsOf,
   derivedSpecOf,
+  diffFoldSnapshots,
+  firstLineDefaultFolded,
+  firstLineFoldKey,
+  foldSnapshotOf,
+  hasFoldDelta,
+  mergeOutlineFirstLineFolds,
+  splitFoldDeltaByFirstLine,
+  withoutFoldIds,
   flatten,
   firstNonEmptyDerivedOf,
   displayTextOf,
@@ -70,6 +78,9 @@ import {
   type ContextPlan,
   type DerivedLens,
   type DerivedSource,
+  type FoldDelta,
+  type FoldSnapshot,
+  type FoldSyncPort,
   VIEW_KIND_ICON,
   type DerivedViewKind,
   type GroupHead,
@@ -323,6 +334,12 @@ export interface MountAreaDeps {
    * 普通块段尾与 hover 预览给 true。动态求值：同一台实例进出聚焦整天时档位跟着翻。
    */
   foldless?: () => boolean
+  /** 首行折叠会话记忆的库作用域（重启清空） */
+  repoId?: () => string
+  /** 这一台面板在本次运行中的位置（页面/侧槽卡），不同位置互不共享首行状态 */
+  foldScope?: () => string
+  /** 第二层起与正文双向同步的折叠桥 */
+  folds?: FoldSyncPort
   /** 实例被摘掉：装配层把这台从「按宿主同刷」的注册表里退掉 */
   onDispose?: () => void
 }
@@ -338,6 +355,9 @@ interface MountRoots {
  * 尾巴模式钉出的加高低于它时，不写变量、退回 CSS 兜底——改 CSS 侧的兜底值要同步这里。
  */
 const DOC_TAIL_IDLE = 200
+
+/** 反链／成员首行的手动折叠：本次软件运行期间按位置保留，重启清空（不落盘） */
+const firstLineFoldMemory = new Map<string, boolean>()
 
 export const BUILTIN_LABEL: Record<DerivedSource, MsgId> = {
   usedBy: 'ui.mount.usedBy',
@@ -451,6 +471,11 @@ export class MountArea {
    * 切 tab 只换 roots、编辑器不重建，所以 `doc.folded` 是几栏共用的）。
    */
   private readonly foldSeeded = new Set<string>()
+  /** 当前大纲是否在跑「首行会话记忆 + 第二层同步正文」；空＝别的栏沿用旧折叠 */
+  private firstLineFold: { source: 'refs' | 'members'; rootIds: ReadonlySet<string> } | null = null
+  /** 上一次对过帐的折叠快照（编辑器的 doc 与外部差量对账用） */
+  private mountFoldSnap: FoldSnapshot = { folded: {}, bodyFolded: {} }
+  private readonly offFolds: (() => void) | null = null
   /** 这一段是谁；段落换人时清空展开状态 */
   private hostId = ''
   /** 现挂在视图槽里的那一个（local 栏按栏缓存；派生栏现造现弃） */
@@ -557,6 +582,7 @@ export class MountArea {
 
   constructor(deps: MountAreaDeps) {
     this.deps = deps
+    this.offFolds = deps.folds?.subscribe((delta) => this.applyMainFoldDelta(delta)) ?? null
     this.open = deps.expanded ?? true
     this.everOpened = this.open
     // 首帧就站在指定栏：先 render 首栏再 activateTab 会画两遍（页宿主的「成员」→「引用」）
@@ -666,7 +692,7 @@ export class MountArea {
       // 挂载区的一行是查询/派生结果：根是派生的，只能往下编辑，不能当兄弟序搬
       structuralScope: 'roots',
       wire: (editor, change) => deps.wire(editor, change),
-      onChange: (kind) => deps.onChange(kind),
+      onChange: (kind) => this.handleEditorChange(kind),
       onFocus: (editor) => deps.onFocus(editor),
       // 面包屑：普通点＝就地展开；展开根行首的「收起上下文」＝逐层退回
       onExpandContext: (ancestorId, rowId) => this.expand(ancestorId, rowId),
@@ -796,8 +822,61 @@ export class MountArea {
     this.block.ed?.paintRowSelection()
   }
 
+  /** 编辑器里的折叠变化先同对账：首行进会话记忆，第二层起交正文；其他变化照旧上报 */
+  private handleEditorChange(kind: string): void {
+    if (kind === 'view' || kind === 'struct') this.reportMountFolds()
+    this.deps.onChange(kind)
+  }
+
+  /** 这一台面板在本次运行里的位置（中心段根 / 侧槽 tab+块 / 预览目标） */
+  private foldLocation(): string {
+    return this.deps.foldScope?.() ?? `host:${this.hostId}`
+  }
+
+  private firstLineKey(column: string, blockId: string): string {
+    return firstLineFoldKey(this.deps.repoId?.() ?? '', this.foldLocation(), column, blockId)
+  }
+
+  private rememberedFirstLine(column: string, blockId: string): boolean | undefined {
+    return firstLineFoldMemory.get(this.firstLineKey(column, blockId))
+  }
+
+  private rememberFirstLine(column: string, blockId: string, folded: boolean): void {
+    firstLineFoldMemory.set(this.firstLineKey(column, blockId), folded)
+  }
+
+  /** 正文（或别的窗口）改了折叠：首行不动，第二层起落进挂载区编辑器并重画 */
+  private applyMainFoldDelta(delta: FoldDelta): void {
+    const active = this.firstLineFold
+    if (!active) return
+    if (this.parked) {
+      this.dirty = true
+      return
+    }
+    const ed = this.block.ed
+    if (!ed) return
+    const shared = splitFoldDeltaByFirstLine(delta, active.rootIds).shared
+    if (!hasFoldDelta(shared)) return
+    if (ed.applyExternalFoldDelta(shared)) this.mountFoldSnap = foldSnapshotOf(ed.doc)
+  }
+
+  /** 挂载区编辑器自己翻了折叠：首行只记本次运行的会话；第二层起把差量交给正文 */
+  private reportMountFolds(): void {
+    const ed = this.block.ed
+    const active = this.firstLineFold
+    if (!ed || !active) return
+    const next = foldSnapshotOf(ed.doc)
+    const delta = diffFoldSnapshots(this.mountFoldSnap, next)
+    this.mountFoldSnap = next
+    if (!hasFoldDelta(delta)) return
+    const { firstLine, shared } = splitFoldDeltaByFirstLine(delta, active.rootIds)
+    for (const [id, folded] of Object.entries(firstLine)) this.rememberFirstLine(active.source, id, folded)
+    if (hasFoldDelta(shared)) this.deps.folds?.commit(shared)
+  }
+
   /** 摘掉实例（装配层在段根换人时调）：退订 store、卸事件，别让游离容器继续被重画 */
   dispose(): void {
+    this.offFolds?.()
     // 这一台拆了，镜头浮层不能还挂着一份旧面板
     if (this.lensHost?.isConnected) this.deps.closePopover?.()
     this.lensHost = null
@@ -1041,6 +1120,7 @@ export class MountArea {
       // 折叠播种也跟着宿主走：中心段尾一台实例只服务一个宿主，感知不到这条；
       // 右槽卡一台实例跟着导航换宿主，播种标记不清就会让第二位宿主永远摊开
       this.foldSeeded.clear()
+      this.firstLineFold = null
       // 「展开过」也跟着宿主走：换人后按当前开合重记，别把上一个宿主的展开带进来
       this.everOpened = this.open
       this.viewScroll.clear()
@@ -1588,6 +1668,7 @@ export class MountArea {
     this.block.ed?.setMentionHits(null)
     this.paintMentionHits()
     const swap = (): void => {
+      this.firstLineFold = null
       if (entry.kind === 'derived') {
         this.kickDerived(host, entry)
         this.loadDerived(host, entry, focusHint)
@@ -1923,13 +2004,9 @@ export class MountArea {
       .roots.filter((b) => !passThroughRefTarget(b) && hasLiveChildren(b))
       .map((b) => b.id)
     if (assocIds.length === 0) return
-    const folded: FoldState = { ...(ed.doc.folded ?? {}) }
-    if (assocIds.some((id) => folded[id])) {
-      for (const id of assocIds) delete folded[id]
-    } else {
-      for (const id of assocIds) folded[id] = true
-    }
-    ed.doc.folded = folded
+    const folded: FoldState = ed.doc.folded ?? {}
+    const next = !assocIds.some((id) => folded[id] === true)
+    for (const id of assocIds) this.rememberFirstLine('refs', id, next)
     this.render()
   }
 
@@ -1953,40 +2030,64 @@ export class MountArea {
       // 真空不画字（布局说话）：簇里条数 0 已报空，筛选在不在看镜头钮状态点。
       // 待定同样不占位行（占位先撑高、装齐再塌掉即闪烁）：信号只留簇里条数「—」。
       this.hideBodyEmpty()
+      this.firstLineFold = null
       // 空结果也保留这份视图的折叠态：它记的是「哪些行收着」，不是「这次有几行」
       this.block.ed?.loadPage({ roots: [], folded: this.block.ed.doc.folded })
+      if (this.block.ed) this.mountFoldSnap = foldSnapshotOf(this.block.ed.doc)
       return
     }
     const ed = this.block.ensureEditor()
     this.emptyEl.hidden = true
     this.editorEl.hidden = false
     delete this.editorEl.dataset.empty
-    /**
-     * **关联型引用默认折叠**（派生栏专用）：引用／提及／同类这三栏的每一行都是
-     * 「因为一条边而出现」—— `[[引用]]`、`#标签`，正文里有别的字，引用只是提及。
-     * 一行关联单独看没有上下文，摊开是一屏噪声 ⇒ 默认折。
-     * **传递型引用不折**（只限引用栏）：正文**只有一枚引用**的块自己没有内容
-     * （`passThroughRefTarget` 命中），它挂着的子块才是这条引用真正指到的东西 ——
-     * 折了就只剩一枚孤零零的引用，看不见「这条引用带来了什么」⇒ 子树直接摊开。
-     *
-     * ⚠️ **只播种一次**（按栏记）：用户手动展开某一行以后不许再覆盖 ——
-     *    否则每次重画都把人刚展开的又折回去。
-     * ⚠️ **必须写回 `doc.folded`**：挂载区会重画，只在返回值里播种会
-     *    「闪一下折着、随即又展开」。
-     */
-    if (entry.kind === 'derived' && !this.foldSeeded.has(entry.id)) {
-      this.foldSeeded.add(entry.id)
-      const seeded: FoldState = { ...(ed.doc.folded ?? {}) }
-      for (const b of plan.roots) {
-        if (entry.source === 'refs' && passThroughRefTarget(b)) continue
-        if (hasLiveChildren(b)) seeded[b.id] = true
+    const firstLineSource: 'refs' | 'members' | null =
+      entry.kind === 'derived' && (entry.source === 'refs' || entry.source === 'members') ? entry.source : null
+    let folded: FoldState | undefined
+    let bodyFolded: FoldState | undefined
+    if (firstLineSource !== null) {
+      /**
+       * 反链／成员栏：首行默认折，正文只有一枚块引用（可附块标签）时默认展开；
+       * 手动翻过的首行只在本次运行按〔库／位置／栏／块〕记，重启清空。
+       * 第二层起用正文那份折叠表，并在 `reportMountFolds`／`applyMainFoldDelta` 两边同步。
+       */
+      const rootIds = new Set(plan.roots.map((b) => b.id))
+      const main = this.deps.folds?.read() ?? { folded: {}, bodyFolded: {} }
+      const merged = mergeOutlineFirstLineFolds(main.folded, plan.roots, (id) =>
+        this.rememberedFirstLine(firstLineSource, id),
+      )
+      folded = unfoldForContext(merged, plan.covers, (id) => this.deps.kb.pathOf(id))
+      bodyFolded = withoutFoldIds(main.bodyFolded, rootIds)
+      this.firstLineFold = { source: firstLineSource, rootIds }
+    } else {
+      this.firstLineFold = null
+      /**
+       * **关联型引用默认折叠**（其余派生栏沿用原口径）：引用／提及／同类这三栏的每一行都是
+       * 「因为一条边而出现」—— `[[引用]]`、`#标签`，正文里有别的字，引用只是提及。
+       * 一行关联单独看没有上下文，摊开是一屏噪声 ⇒ 默认折。
+       * **传递型引用不折**（只限引用栏）：正文**只有一枚引用**的块自己没有内容
+       * （`passThroughRefTarget` 命中），它挂着的子块才是这条引用真正指到的东西 ——
+       * 折了就只剩一枚孤零零的引用，看不见「这条引用带来了什么」⇒ 子树直接摊开。
+       *
+       * ⚠️ **只播种一次**（按栏记）：用户手动展开某一行以后不许再覆盖 ——
+       *    否则每次重画都把人刚展开的又折回去。
+       * ⚠️ **必须写回 `doc.folded`**：挂载区会重画，只在返回值里播种会
+       *    「闪一下折着、随即又展开」。
+       */
+      if (entry.kind === 'derived' && !this.foldSeeded.has(entry.id)) {
+        this.foldSeeded.add(entry.id)
+        const seeded: FoldState = { ...(ed.doc.folded ?? {}) }
+        for (const b of plan.roots) {
+          if (entry.source === 'refs' && passThroughRefTarget(b)) continue
+          if (hasLiveChildren(b)) seeded[b.id] = true
+        }
+        ed.doc.folded = seeded
       }
-      ed.doc.folded = seeded
+      folded = unfoldForContext(ed.doc.folded, plan.covers, (id) => this.deps.kb.pathOf(id))
     }
-    const folded = unfoldForContext(ed.doc.folded, plan.covers, (id) => this.deps.kb.pathOf(id))
     ed.loadPage({
       roots: plan.roots,
       folded,
+      ...(bodyFolded !== undefined ? { bodyFolded } : {}),
       contexts: plan.contexts,
       expandedRoots: plan.contextRoots,
       // 备注栏的每一行本来就是这个宿主的备注：行首再写一遍「评论 · 本页」是同义反复
@@ -1996,6 +2097,7 @@ export class MountArea {
       // 分段大纲的组头：chrome 随装载走；不分组时缺省（undefined）＝没有组头
       ...(heads !== undefined && heads.length > 0 ? { groupHeads: heads } : {}),
     })
+    this.mountFoldSnap = foldSnapshotOf(ed.doc)
     // 装载刚换了整片 DOM：立刻画一次（不等观测器那一帧，避免「先无高亮再补上」的闪动）
     this.paintMentionHits()
     // 编辑器第一次建出来才可能设命中（旧的一台已经在 `load` 里清过了）
@@ -2044,13 +2146,15 @@ export class MountArea {
     const head = this.derivedHeadEl
     head.hidden = false
     const pending = this.derivedPending(host, entry.source)
-    const assocIds =
+    const assocRoots =
       entry.source === 'refs' && kind === 'outline'
         ? outermostHits(all)
             .roots.filter((b) => !passThroughRefTarget(b) && hasLiveChildren(b))
-            .map((b) => b.id)
         : []
-    const anyFolded = assocIds.some((id) => Boolean(this.block.ed?.doc.folded?.[id]))
+    const assocIds = assocRoots.map((b) => b.id)
+    const anyFolded = assocRoots.some(
+      (b) => this.rememberedFirstLine('refs', b.id) ?? firstLineDefaultFolded(b),
+    )
     const lensActive = this.derivedLensActive(host, entry.source, kind)
     const retargetScoped = this.retargetScopeActive(host, entry.source, kind)
     /**
