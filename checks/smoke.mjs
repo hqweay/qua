@@ -11836,7 +11836,7 @@ await check('T217 从正文拖块到卡片堆栈的空隙 ⇒ 窗口卡插到那
   const after = await dockState(page)
   const ic = after.pref.right.cards.indexOf(ids.c)
   assert(ic === ib, `c 应插在 b 之前（b 右移一格）：${JSON.stringify(after.pref.right.cards)}`)
-  assert(after.pref.pinned.includes(ids.c), `拖进来应常驻：${JSON.stringify(after.pref.pinned)}`)
+  assert(after.pref.pinned.some((k) => k.endsWith(':' + ids.c)), `拖进来应常驻：${JSON.stringify(after.pref.pinned)}`)
   const domOrder = after.rows.right.indexOf(ids.a) < after.rows.right.indexOf(ids.c) && after.rows.right.indexOf(ids.c) < after.rows.right.indexOf(ids.b)
   assert(domOrder, `DOM 顺序应跟着清单走：${JSON.stringify(after.rows.right)}`)
   await ctx.close()
@@ -31835,7 +31835,7 @@ await check('T215 Shift+点日历／查询各看法的打开入口 ⇒ 右槽窗
    * 点一次并断言「右槽里有这一块」。
    *
    * ⚠️ 不能只断言「多了一张卡」：同一块被第二个看法再次打开时，`openWindow` 只定位、
-   *    不新增（同一个块全局最多一张窗口）——那是正确行为，而不是「没打开」。
+   *    不新增（同一侧当前页签最多一张窗口；跨侧/不同页签各自可摆）——那是正确行为，而不是「没打开」。
    */
   const shiftOpen = async (selector, why, idSelector = '') => {
     const before = await state()

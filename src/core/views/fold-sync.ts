@@ -1,10 +1,11 @@
 /**
- * **折叠表的跨视图同步原语**：正文与侧槽窗口卡看同一块时，折叠态按块 id 对齐。
+ * **折叠表的跨视图同步原语**：快照、差量、把差量落进目标文档/表。
  *
- * 每台编辑器仍持自己的 `Doc.folded` / `Doc.bodyFolded`（行缓存按文档身份换代），
- * 这里只算两份快照之间「改了哪几位」并把差量落进目标文档。
- * 只同步用户改动的位，不整份覆盖：窗口卡的上下文展开是装载期的投影
- * （`unfoldForContext`），它不能被写回正文，也不能在另一张卡重装时吞掉正文的折叠。
+ * 正文与其它表面（反链等）的共享折叠桥走 `FoldSyncPort`（实现住装配层）；
+ * 侧槽块窗口卡**不接它**——每份摆放（side + tab + block）各自持一份折叠表
+ * （`DockWindowFoldPort`），互不共享、也不回写正文。上下文展开是装载期的投影
+ * （`unfoldForContext`），投影只活在这张卡的 Doc 上，用户真正翻的位以差量形式
+ * 落回这一摆放自己的持久化表。
  */
 import type { Doc, FoldState } from '../model/model.ts'
 
@@ -19,14 +20,25 @@ export interface FoldDelta {
   bodyFolded: Record<string, boolean>
 }
 
-/** 视图与同步器之间的窄接口（实现住装配层；渲染层只认这几个方法） */
+/** 视图与同步器之间的窄接口（实现住装配层；侧槽窗口卡不接这个口） */
 export interface FoldSyncPort {
   /** 读正文此刻的折叠快照（返回拷贝，调用方可安全投影/改写） */
   read(): FoldSnapshot
-  /** 窗口卡用户改了折叠：只提交差量，由同步器落到正文并广播给其他窗口 */
+  /** 提交折叠差量，由同步器落到正文并广播给其他订阅视图 */
   commit(delta: FoldDelta): void
-  /** 正文或别的窗口改了折叠：订阅差量 */
+  /** 正文或别的订阅视图改了折叠：订阅差量 */
   subscribe(listener: (delta: FoldDelta) => void): () => void
+}
+
+/**
+ * 侧槽窗口卡与装配层之间的窄接口：按摆放（tab + block；侧别由装配层闭包带上）
+ * 读/写该摆放自己的折叠表，不碰正文，也不广播给别的摆放。
+ */
+export interface DockWindowFoldPort {
+  /** 读这一摆放当前的折叠快照（返回拷贝，调用方可安全投影/改写） */
+  read(tabId: string | undefined, blockId: string): FoldSnapshot
+  /** 用户在这张窗口卡里改了折叠：只提交差量，由装配层落到该摆放自己的表 */
+  commit(tabId: string | undefined, blockId: string, delta: FoldDelta): void
 }
 
 export function foldSnapshotOf(doc: Pick<Doc, 'folded' | 'bodyFolded'>): FoldSnapshot {
@@ -70,6 +82,14 @@ function applyTable(table: FoldState | undefined, changes: Record<string, boolea
     next = target
   }
   return next
+}
+
+/** 把差量落进一份快照表（换新表对象，未涉及的键保留）；没有变化时仍返回拷贝 */
+export function applyFoldDeltaToSnapshot(snapshot: FoldSnapshot, delta: FoldDelta): FoldSnapshot {
+  return {
+    folded: applyTable(snapshot.folded, delta.folded) ?? {},
+    bodyFolded: applyTable(snapshot.bodyFolded, delta.bodyFolded) ?? {},
+  }
 }
 
 /**
