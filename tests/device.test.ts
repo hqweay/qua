@@ -83,6 +83,7 @@ function assertDefaults(p: Prefs): void {
     },
     collapsedCards: {},
     pinnedCards: {},
+    windowFolds: {},
     seededDefaults: 5,
   })
 }
@@ -416,6 +417,23 @@ test('device: `pinnedCards` 存了再读原样回来；坏形状（非 true 值�
     savedAt: 1,
   })
   assert.deepEqual((await store(bad).load()).prefs.dock.pinnedCards, {})
+})
+
+test('device: `windowFolds` 按摆放存了再读原样回来（库侧 dock 整格与设备字节都带）', async () => {
+  resetMemoryLocalStorage()
+  const folds = { 'left:home:b1': { folded: { a: true }, bodyFolded: { body: true } } }
+  const prefs = { ...DEFAULT_PREFS, dock: { ...DEFAULT_PREFS.dock, windowFolds: folds } }
+
+  const lib = fakeLibrary()
+  const desktop = createDeviceStore(createLocalStorageAdapter(freshKey()), lib.port)
+  assert.equal((await desktop.save({ prefs, folded: {}, bodyFolded: {} })).ok, true)
+  assert.deepEqual((await desktop.load()).prefs.dock.windowFolds, folds)
+  const persisted = JSON.parse(lib.map.get(LIBRARY_STATE_KEY)!) as { dock?: { windowFolds?: unknown } }
+  assert.deepEqual(persisted.dock?.windowFolds, folds, 'windowFolds 随库侧 dock 整格落盘')
+
+  const web = store(freshKey())
+  assert.equal((await web.save({ prefs, folded: {}, bodyFolded: {} })).ok, true)
+  assert.deepEqual((await web.load()).prefs.dock.windowFolds, folds, 'Web 无库面时随设备字节落盘')
 })
 
 test('device: 一个 id 不留在两个槽（左先到先得）；solo 指向不在本槽的 id ⇒ 清空', async () => {

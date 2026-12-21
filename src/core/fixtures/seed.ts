@@ -1241,6 +1241,7 @@ export function seedDock(): DockPrefs {
     },
     collapsedCards: {},
     pinnedCards: {},
+    windowFolds: {},
     seededDefaults: d.seededDefaults,
   }
 }

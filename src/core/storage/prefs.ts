@@ -21,8 +21,9 @@ import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
-import type { PageMode } from '../model/model.ts'
+import type { FoldState, PageMode } from '../model/model.ts'
 import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
+import type { FoldSnapshot } from '../views/fold-sync.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
@@ -438,6 +439,14 @@ export interface DockPrefs {
    */
   pinnedCards: Record<string, true>
   /**
+   * 块窗口卡里块树/身体的折叠表，按**摆放实例**（`side:tabId:blockId`，见 `cardInstanceId`）存。
+   *
+   * 同一块在左/右槽、同侧不同页签各是一份摆放：各自独立、互不广播，也不读/写正文的
+   * `folded`；只记收起的 id（缺省＝全展开）。跟库走（住 `LibraryState.dock`），重启保留。
+   * 只在窗口卡内存在；这张卡/页签退场时对应键一起清理。
+   */
+  windowFolds: Record<string, FoldSnapshot>
+  /**
    * 已经播种过的默认家具卡版本。缺字段＝旧布局，装载时补一次新默认卡并记版本；
    * 有字段就不再补——用户后来主动移出的卡不许被下一次启动悄悄加回来。
    */
@@ -501,6 +510,7 @@ export const DEFAULT_DOCK: DockPrefs = {
   },
   collapsedCards: {},
   pinnedCards: {},
+  windowFolds: {},
   seededDefaults: DOCK_SEED_VERSION,
 }
 
@@ -815,6 +825,24 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
   if (dock?.pinnedCards && typeof dock.pinnedCards === 'object' && !Array.isArray(dock.pinnedCards)) {
     for (const [k, v] of Object.entries(dock.pinnedCards)) if (v === true && k !== '') pinnedCards[k] = true
   }
+  const windowFolds: Record<string, FoldSnapshot> = {}
+  if (dock?.windowFolds && typeof dock.windowFolds === 'object' && !Array.isArray(dock.windowFolds)) {
+    const readFold = (raw: unknown): FoldState => {
+      const out: FoldState = {}
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [id, v] of Object.entries(raw)) if (v === true && id !== '') out[id] = true
+      }
+      return out
+    }
+    for (const [k, raw] of Object.entries(dock.windowFolds)) {
+      if (k === '' || !raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const o = raw as { folded?: unknown; bodyFolded?: unknown }
+      const folded = readFold(o.folded)
+      const bodyFolded = readFold(o.bodyFolded)
+      if (Object.keys(folded).length === 0 && Object.keys(bodyFolded).length === 0) continue
+      windowFolds[k] = { folded, bodyFolded }
+    }
+  }
   const allCards = [...left.tabs, ...right.tabs].flatMap((t) => t.cards)
   for (const id of [...left.legacyPinned, ...right.legacyPinned]) {
     if (allCards.some((e) => dockKey(e) === id)) pinnedCards[id] = true
@@ -1086,6 +1114,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       topbar,
       collapsedCards,
       pinnedCards,
+      windowFolds,
       seededDefaults: DOCK_SEED_VERSION,
     },
     railOpen: undefined,

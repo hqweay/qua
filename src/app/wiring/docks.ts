@@ -48,6 +48,7 @@ import {
   type DerivedCardId,
   type Block,
   type DockEntry,
+  type FoldSnapshot,
   type DockPanelId,
   type DockPanelItem,
   type DockTab,
@@ -213,6 +214,42 @@ export function setupDocks(deps: DocksDeps) {
       : activeDockTab(slotOf(side))
   const cardsOf = (side: 'left' | 'right') => tabOf(side).cards
   const soloOf = (side: 'left' | 'right') => tabOf(side).solo
+
+  /** 一份摆放（侧别+页签+块）的折叠表键：与 `DockWindows` 的实例身份同源 */
+  const windowFoldKey = (side: 'left' | 'right', tabId: string, blockId: string): string =>
+    cardInstanceId(side, tabId, blockId)
+  const takeWindowFold = (side: 'left' | 'right', tabId: string, entry: DockEntry): FoldSnapshot | undefined => {
+    if (entry.kind !== 'block') return undefined
+    const key = windowFoldKey(side, tabId, dockKey(entry))
+    const saved = deps.prefs().dock.windowFolds[key]
+    if (saved === undefined) return undefined
+    delete deps.prefs().dock.windowFolds[key]
+    return saved
+  }
+  const putWindowFold = (
+    side: 'left' | 'right',
+    tabId: string,
+    entry: DockEntry,
+    snapshot: FoldSnapshot | undefined,
+  ): void => {
+    if (entry.kind !== 'block' || snapshot === undefined) return
+    deps.prefs().dock.windowFolds[windowFoldKey(side, tabId, dockKey(entry))] = snapshot
+  }
+  const dropWindowFold = (side: 'left' | 'right', tabId: string, entry: DockEntry): void => {
+    if (entry.kind !== 'block') return
+    delete deps.prefs().dock.windowFolds[windowFoldKey(side, tabId, dockKey(entry))]
+  }
+  const moveWindowFold = (
+    fromSide: 'left' | 'right',
+    fromTabId: string,
+    toSide: 'left' | 'right',
+    toTabId: string,
+    entry: DockEntry,
+  ): void => {
+    if (entry.kind !== 'block') return
+    if (fromSide === toSide && fromTabId === toTabId) return
+    putWindowFold(toSide, toTabId, entry, takeWindowFold(fromSide, fromTabId, entry))
+  }
 
   const instanceOf = (side: 'left' | 'right', key: string): string => cardInstanceId(side, tabOf(side).id, key)
   const entryOf = (side: 'left' | 'right', key: string, tabId?: string): DockEntry | null => {
@@ -668,9 +705,13 @@ export function setupDocks(deps: DocksDeps) {
     const entry: DockEntry = { kind: 'block', block: blockId }
     const key = dockKey(entry)
     // 跨侧仍唯一：另一侧任何 tab 里有它都搬过来；同侧别的 tab 里的那一份不动
+    let movedFold: FoldSnapshot | undefined
     for (const t of slotOf(other).tabs) {
       const found = findDock(t.cards, key)
       if (!found) continue
+      const moved = found.list[found.index]!
+      const saved = takeWindowFold(other, t.id, moved)
+      if (movedFold === undefined && saved !== undefined) movedFold = saved
       found.list.splice(found.index, 1)
       if (t.solo === key) t.solo = null
     }
@@ -683,6 +724,7 @@ export function setupDocks(deps: DocksDeps) {
         if (ti >= 0) index = at.place === 'before' ? ti : ti + 1
       }
       tab.cards.splice(index, 0, entry)
+      putWindowFold(side, tab.id, entry, movedFold)
     }
     if (pinDefaultFor(action)) dock.pinnedCards[key] = true
     if (!deps.slotOpen(side)) {
@@ -713,6 +755,7 @@ export function setupDocks(deps: DocksDeps) {
     found.list.splice(found.index, 1)
     if (tab.solo === key) tab.solo = null
     delete dock.collapsedCards[cardStateKey(tab.id, entry)]
+    dropWindowFold(side, tab.id, entry)
     // pin 是「这一次露面」的属性：关掉就结束。留着会让重新打开违背进入动作的缺省。
     delete dock.pinnedCards[key]
     dissolveIfEmpty(side)
@@ -764,6 +807,7 @@ export function setupDocks(deps: DocksDeps) {
       const k = dockKey(e)
       delete dock.pinnedCards[k]
       delete dock.collapsedCards[cardStateKey(tab.id, e)]
+      dropWindowFold(side, tab.id, e)
     }
     renderDocks()
     deps.scheduleDeviceSave()
@@ -819,7 +863,10 @@ export function setupDocks(deps: DocksDeps) {
         const before = t.cards
         const after = pruneEphemeralWindows(before, dock.pinnedCards)
         if (after.length === before.length) continue
-        for (const e of before) if (!after.includes(e)) removed.add(dockKey(e))
+        for (const e of before) if (!after.includes(e)) {
+          removed.add(dockKey(e))
+          dropWindowFold(side, t.id, e)
+        }
         t.cards = after
       }
     }
@@ -914,6 +961,8 @@ export function setupDocks(deps: DocksDeps) {
     if (slot.tabs.length <= 1) return
     const i = slot.tabs.findIndex((t) => t.id === id)
     if (i < 0) return
+    const closing = slot.tabs[i]!
+    for (const e of closing.cards) dropWindowFold(side, id, e)
     slot.tabs.splice(i, 1)
     if (slot.activeTab === id) slot.activeTab = slot.tabs[Math.min(i, slot.tabs.length - 1)]!.id
     saveTabState()
@@ -1024,6 +1073,7 @@ export function setupDocks(deps: DocksDeps) {
     }
     const ti = slot.tabs.findIndex((t) => t.id === targetTabId)
     slot.tabs.splice(place === 'before' ? ti : ti + 1, 0, tab)
+    for (const e of tab.cards) moveWindowFold(sourceSide, tab.id, side, tab.id, e)
     slot.activeTab = tab.id
     saveTabState()
   }
@@ -1040,6 +1090,9 @@ export function setupDocks(deps: DocksDeps) {
     if (src.side !== side) {
       found.list.splice(found.index, 1)
       if (srcTab.solo === src.key) srcTab.solo = null
+      moveWindowFold(src.side, src.tabId, side, tabId, entry)
+    } else {
+      dropWindowFold(side, tabId, entry)
     }
     dstTab.cards.push(entry)
     if (dstTab.solo !== null && dstTab.solo !== src.key) dstTab.solo = null
@@ -1518,6 +1571,7 @@ export function setupDocks(deps: DocksDeps) {
     if (tab.solo === winKey) tab.solo = null
     delete dock.pinnedCards[winKey]
     delete dock.collapsedCards[cardStateKey(tab.id, entry)]
+    dropWindowFold(side, tab.id, entry)
     /**
      * 「这块已经有快捷了吗」问的是**两侧**（含盘里的）：另一侧留着一颗时，
      * 收成不该顺手再造第二颗。左右各放一颗仍然允许，但那是用户主动加的，
@@ -1887,6 +1941,7 @@ export function setupDocks(deps: DocksDeps) {
     }
     if (src.list !== dst && dst.some((e) => dockKey(e) === key)) return
     src.list.splice(src.index, 1)
+    moveWindowFold(from.side, srcTab.id, to, tabOf(to).id, entry)
 
     let index = dst.length
     if (at.targetId) {

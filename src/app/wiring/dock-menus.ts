@@ -6,7 +6,7 @@
  * 咬合变成显式的 deps 清单——一半来自 `setupDocks` 的返回（状态的家在那边），
  * 一半是装配层的活引用（换库/焦点切换会变的，一律现取，不传值）。
  */
-import { activeDockTab, aliasesOf, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type FoldSyncPort, type UtilityFaceId } from '../../core/index.ts'
+import { activeDockTab, aliasesOf, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -22,6 +22,7 @@ import { bindDockResize } from '../../ui/dock/dock-resize.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { pinnableEntries } from './pin-catalog.ts'
 import { blockIdentityIconOf } from './pin-bar-model.ts'
+import { createDockWindowFolds } from './dock-window-folds.ts'
 
 export interface DockMenusDeps {
   /* —— 来自 setupDocks 的返回（内部状态的家在那边，这里只消费）—— */
@@ -57,8 +58,6 @@ export interface DockMenusDeps {
   setEd: (ed: BlockEditor) => void
   getMainEd: () => BlockEditor
   store: BlockStore
-  /** 窗口卡与正文共用的折叠同步桥（装配层持有，与正文编辑器同一份真相） */
-  folds: FoldSyncPort
   /** 写事务的唯一入口（source 由发起写的那台编辑器自己注入；见 `Run`） */
   run: Run
   wireEditor: (editor: BlockEditor, change: ViewEvents['change'], via: string, inlineViewBodies?: boolean) => void
@@ -458,7 +457,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
      */
     write: editorRun(deps.run, () => deps.getEd()),
     kb: deps.kb,
-    folds: deps.folds,
+    folds: createDockWindowFolds(side, deps.prefs, deps.scheduleDeviceSave),
     label: deps.windowLabel,
     onClose: (blockId) => deps.closeCard(side, blockId),
     /**
