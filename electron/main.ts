@@ -1307,6 +1307,12 @@ ipcMain.handle('qua:ai/delegation/list', async (e, raw: unknown) => {
   return delegationService.listTasks(caller)
 })
 
+ipcMain.handle('qua:ai/delegation/cancel', async (e, raw: unknown) => {
+  const caller = delegationOwnerOf(e, raw)
+  if (!caller) return { ok: false, error: { code: 'bad-args', message: 'invalid delegation owner' } }
+  return delegationService.cancelTask(caller, raw)
+})
+
 ipcMain.handle('qua:ai/delegation/disable', (e, raw: unknown) => {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
   const libraryId = r ? safeDelegationKey(r.libraryId) : null

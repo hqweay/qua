@@ -213,6 +213,8 @@ export interface LibraryBridge {
   }): Promise<unknown>
   /** 读取原会话的委派任务状态/结果（复用主进程任务记录，不复制子会话历史） */
   aiDelegationList?(info: { sessionId: string; libraryId: string }): Promise<unknown>
+  /** 停止自己会话运行中的委派任务（复用主进程取消能力） */
+  aiDelegationCancel?(info: { taskId: string; sessionId: string; libraryId: string }): Promise<unknown>
   /** 用户关闭委派开关：处置该库未送达唤醒 */
   aiDelegationDisable?(info: { libraryId: string }): Promise<unknown>
   /** 读取本地附件路径（只回 base64/受控错误，不把任意路径读面直接交渲染层） */

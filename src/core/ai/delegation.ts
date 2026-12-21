@@ -105,6 +105,10 @@ export interface DelegatedTaskStatusView {
   taskId: string
   childSessionId: string
   title: string
+  /** 原始任务文本（详情展示用；旧主进程缺省不补造） */
+  task?: string
+  /** 目标模型（详情/行元信息；旧主进程缺省不补造） */
+  model?: string
   status: DelegatedTaskStatus
   workState: DelegatedTaskWorkState
   summary: string | null
@@ -452,6 +456,8 @@ export function delegatedTaskStatusView(
     taskId: task.id,
     childSessionId: task.childSessionId,
     title: task.title,
+    ...(task.task !== '' ? { task: task.task } : {}),
+    ...(task.target.model !== '' ? { model: task.target.model } : {}),
     status: task.status,
     workState: isTerminalDelegatedStatus(task.status) ? 'result_available' : 'working',
     summary: task.result,

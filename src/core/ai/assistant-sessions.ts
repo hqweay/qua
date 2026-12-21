@@ -69,6 +69,8 @@ export interface AssistantSessionMessage {
   attachments?: AssistantSessionMessageAttachment[]
   /** 模型真实给出的思考过程（没有则缺省，不补造） */
   reasoning?: string
+  /** 本轮模型真实模型名（用于子代理面板等历史展示；旧会话缺省不补造） */
+  model?: string
   /** 本轮真实工具调用摘要（名称/参数/状态/输出摘要/耗时） */
   tools?: AiToolInfo[]
   /** 本轮提供方原生子代理的真实进度与回复（只有状态时无正文） */
@@ -371,6 +373,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const mentions = normalizeMentions(o.mentions)
     const attachments = normalizeMessageAttachments(o.attachments)
     const reasoning = typeof o.reasoning === 'string' ? o.reasoning.trim().slice(0, AI_STREAM_REASONING_MAX) : ''
+    const model = typeof o.model === 'string' ? o.model.trim().slice(0, 240) : ''
     const tools = normalizeMessageTools(o.tools)
     const subagents = normalizeAiSubagents(o.subagents)
     const libraryId = text(o.libraryId).trim().slice(0, 200)
@@ -389,6 +392,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
       ...(mentions.length ? { mentions } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(reasoning !== '' ? { reasoning } : {}),
+      ...(model !== '' ? { model } : {}),
       ...(tools.length ? { tools } : {}),
       ...(subagents.length ? { subagents } : {}),
       ...(libraryId !== '' ? { libraryId } : {}),

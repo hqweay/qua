@@ -48,6 +48,7 @@ import type { Block } from '../../core/model/model.ts'
 import type { AiToolInfo } from '../../core/ai/stream.ts'
 import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
 import type { DelegatedTaskStatusView } from '../../core/ai/delegation.ts'
+import { buildSubagentPanelModel, type SubagentPanelModel, type SubagentPanelRow } from '../../core/ai/subagent-panel.ts'
 import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
@@ -77,6 +78,7 @@ import {
   type AssistantAttachmentsView, type AssistantAttachmentsViewState,
 } from './assistant-attachments.ts'
 import { mountAssistantPermission, type AssistantPermissionView } from './assistant-permission.ts'
+import { createAssistantSubagentsView, type AssistantSubagentsView } from './assistant-subagents.ts'
 import type { AiQuestionAnswer, AiQuestionCard } from '../../core/ai/question.ts'
 import { QuestionCardList, renderQuestionCards } from './assistant-questions.ts'
 import {
@@ -121,6 +123,12 @@ export interface AssistantControls {
   history: () => readonly AssistantTurn[]
   /** 父对话内查看委派任务状态/结果（复用主进程任务记录） */
   delegatedTasks?: () => readonly DelegatedTaskStatusView[]
+  /** 主动拉取当前会话委派任务列表（面板轮询/取消后） */
+  refreshDelegatedTasks?: () => void
+  /** 停止运行中的委派任务（仅主会话有真实取消能力时提供） */
+  cancelDelegatedTask?: (taskId: string) => Promise<boolean>
+  /** 当前库 id（子智能体面板只在同库历史里聚合，不跨库） */
+  libraryId?: () => string
   models: () => readonly AssistantModelChoice[]
   selected: () => string
   select: (value: string) => void
@@ -184,6 +192,9 @@ export function forwardAssistantAdd(
   event.preventDefault()
   return true
 }
+
+/** 面板并排所需的最小卡片宽度（再窄就变卡片内抽屉） */
+const SUBAGENT_PANEL_WIDE_MIN = 760
 
 /** 与 overlays.css 的窄窗助手独占列断点一致（max-width 839） */
 const NARROW_MAX_WIDTH = 839
@@ -285,6 +296,8 @@ export interface AssistantTurn {
   mentions?: AssistantSessionMention[]
   attachments?: AssistantSessionMessageAttachment[]
   reasoning?: string
+  /** 该轮模型真实模型名（用于子智能体面板；旧数据缺省） */
+  model?: string
   tools?: AiToolInfo[]
   subagents?: AiSubagentInfo[]
   libraryId?: string
@@ -335,6 +348,7 @@ let modelMenuSeq = 0
 let sessionsPanelSeq = 0
 let quotaPopoverSeq = 0
 let titleMenuSeq = 0
+let subagentPanelSeq = 0
 
 export class BatchCard {
   private root = el('aside', '', 'ai-batch')
@@ -447,8 +461,26 @@ export class BatchCard {
   private workTimer: number | null = null
   private savedScroll = 0
   private chatWrap = el('div', '', 'batch-chat')
+  private main = el('div', '', 'batch-main')
+  private shell = el('div', '', 'batch-shell')
   private delegatedBox = el('section', '', 'batch-delegated')
   private delegatedKey = ''
+  private delegatedTasks: readonly DelegatedTaskStatusView[] = []
+  private subagentScrim = el('div', '', 'batch-subagents-scrim')
+  private readonly subagentPanelId = `batch-subagents-${++subagentPanelSeq}`
+  private subagentsToggleBtn!: HTMLButtonElement
+  private subagentBadge = el('span', '', 'batch-subagents-count')
+  private subagentsView!: AssistantSubagentsView
+  private subagentPanelOpen = false
+  private subagentLayout: 'wide' | 'drawer' = 'wide'
+  private subagentTimer: number | null = null
+  private subagentTick = 0
+  private subagentLiveDirty = false
+  private stoppingTaskKey: string | null = null
+  private subagentModel: SubagentPanelModel = {
+    rows: [],
+    counts: { total: 0, running: 0, completed: 0, failed: 0, cancelled: 0 },
+  }
   private scrollEnd = el('div', '', 'batch-scroll-end')
   private scrollEndBtn = el('button', '', 'batch-scroll-end-btn')
   private scrollEndShown = false
@@ -487,12 +519,14 @@ export class BatchCard {
       this.quoteEditor?.refresh()
       this.scheduleMinimapLayoutRefresh()
       this.refreshHeaderOverflow()
+      this.syncSubagentLayout()
     }
   }
   private readonly onDocumentSelectionChange = () => {
     if (document.activeElement === this.question) this.captureSelection()
   }
   private readonly headerResize = new ResizeObserver(() => this.refreshHeaderOverflow())
+  private readonly subagentResize = new ResizeObserver(() => this.syncSubagentLayout())
   private readonly composerResize = new ResizeObserver(() => this.syncComposerCompact())
   private readonly onTitleMenuOutside = (event: PointerEvent): void => {
     if (!this.titleMenuOpen) return
@@ -552,6 +586,15 @@ export class BatchCard {
       this.setSessionsPanelOpen(false)
       this.controls?.newSession()
     })
+    this.subagentsToggleBtn = iconButton('bot', t('ui.ai.subagentPanel.toggle'), () => {
+      const open = !this.subagentPanelOpen
+      this.setSubagentPanelOpen(open)
+      if (open) this.subagentsView.focusClose()
+    }, 'batch-icon-btn batch-subagents-toggle')
+    this.subagentsToggleBtn.setAttribute('aria-expanded', 'false')
+    this.subagentsToggleBtn.setAttribute('aria-controls', this.subagentPanelId)
+    this.subagentBadge.hidden = true
+    this.subagentsToggleBtn.append(this.subagentBadge)
     this.expandBtn = iconButton('maximize-2', t('ui.ai.assistant.expand'), () => {
       if (this.root.dataset.view === 'tab') this.controls?.backToSidebar()
       else this.controls?.expandToTab()
@@ -560,7 +603,7 @@ export class BatchCard {
     this.exitBtn = iconButton('arrow-left', t('ui.ai.assistant.exit'), () => this.controls?.collapseSide(), 'batch-icon-btn batch-exit-btn')
     const head = el('header', '', 'batch-head')
     const actions = el('div', '', 'batch-head-actions')
-    actions.append(this.sessionsToggleBtn, this.newChatBtn, this.expandBtn)
+    actions.append(this.sessionsToggleBtn, this.newChatBtn, this.subagentsToggleBtn, this.expandBtn)
     head.append(this.exitBtn, this.titleText, actions)
     this.bindTitleActions()
 
@@ -612,7 +655,19 @@ export class BatchCard {
     this.footer.hidden = true
     this.delegatedBox.hidden = true
     this.delegatedBox.setAttribute('aria-label', t('ui.ai.delegation.title'))
-    this.root.append(head, this.sessionsPanel, this.chatWrap, this.delegatedBox, this.status, this.footer, this.composer)
+    this.subagentsView = createAssistantSubagentsView({
+      onClose: () => this.setSubagentPanelOpen(false, true),
+      onCancel: row => {
+        void this.cancelSubagentRow(row)
+      },
+    })
+    this.subagentsView.element.id = this.subagentPanelId
+    this.subagentScrim.hidden = true
+    this.subagentScrim.setAttribute('aria-hidden', 'true')
+    this.subagentScrim.addEventListener('click', () => this.setSubagentPanelOpen(false, true))
+    this.main.append(this.chatWrap, this.delegatedBox, this.status, this.footer, this.composer)
+    this.shell.append(this.main, this.subagentScrim, this.subagentsView.element)
+    this.root.append(head, this.sessionsPanel, this.shell)
     this.root.append(this.titleMenu)
     if (this.quotaPopover) this.root.append(this.quotaPopover.element)
     this.quoteEditor = createAssistantQuoteEditor({
@@ -627,6 +682,8 @@ export class BatchCard {
     this.root.append(this.quoteEditor.root)
     this.root.dataset.state = 'input'
     this.root.dataset.view = 'dock'
+    this.root.dataset.subagents = 'closed'
+    this.root.dataset.subagentsLayout = 'wide'
     this.root.hidden = true
     this.root.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
@@ -636,6 +693,9 @@ export class BatchCard {
         } else if (this.sessionsPanelOpen) {
           e.preventDefault()
           this.setSessionsPanelOpen(false, true)
+        } else if (this.subagentPanelOpen) {
+          e.preventDefault()
+          if (!this.subagentsView.closeDetail(true)) this.setSubagentPanelOpen(false, true)
         } else if (this.root.dataset.view === 'tab') this.controls?.backToSidebar()
         else this.controls?.collapseSide()
       } else if (e.key === 'Tab' && this.covering()) {
@@ -653,6 +713,7 @@ export class BatchCard {
     document.addEventListener('selectionchange', this.onDocumentSelectionChange)
     this.headerResize.observe(this.titleText)
     this.headerResize.observe(this.root)
+    this.subagentResize.observe(this.root)
     this.selectionToolbar = bindAssistantSelectionToolbar({
       body: this.body,
       isEnabled: () => !this.root.hidden,
@@ -699,6 +760,7 @@ export class BatchCard {
     this.quoteEditor?.close()
     dismissAssistantCompletion()
     this.stopWorkTimer()
+    this.stopSubagentTimer()
     this.closeModelMenu()
     this.closeTitleMenu(false)
     this.cancelHeaderTitleRename()
@@ -805,6 +867,134 @@ export class BatchCard {
       this.sessionsSearch.value = ''
       if (focusToggle) this.sessionsToggleBtn.focus()
     }
+  }
+
+  private currentModelLabel(): string {
+    const parsed = parseAssistantModelValue(this.controls?.selected() ?? '')
+    return parsed?.model ?? ''
+  }
+
+  private syncSubagentLayout(): void {
+    const wide = !narrowLayout() && this.root.clientWidth >= SUBAGENT_PANEL_WIDE_MIN
+    const next: 'wide' | 'drawer' = wide ? 'wide' : 'drawer'
+    this.root.dataset.subagentsLayout = next
+    if (next === this.subagentLayout) {
+      this.syncSubagentScrim()
+      return
+    }
+    this.subagentLayout = next
+    this.syncSubagentScrim()
+    this.refreshSubagentPanel()
+  }
+
+  private syncSubagentScrim(): void {
+    this.subagentScrim.hidden = !(this.subagentPanelOpen && this.subagentLayout === 'drawer')
+  }
+
+  private updateSubagentToggle(): void {
+    const running = this.subagentModel.counts.running
+    const total = this.subagentModel.counts.total
+    this.subagentBadge.textContent = running > 0 ? String(running) : ''
+    this.subagentBadge.hidden = running === 0
+    this.subagentsToggleBtn.dataset.running = String(running)
+    this.subagentsToggleBtn.dataset.total = String(total)
+    const label = running > 0
+      ? t('ui.ai.subagentPanel.toggleRunning', { n: running })
+      : t('ui.ai.subagentPanel.toggle')
+    this.subagentsToggleBtn.setAttribute('aria-label', label)
+    this.subagentsToggleBtn.dataset.tip = label
+    this.subagentsToggleBtn.setAttribute('aria-expanded', String(this.subagentPanelOpen))
+    this.subagentsToggleBtn.hidden = this.state === 'empty' || this.root.hidden
+  }
+
+  private stopSubagentTimer(): void {
+    if (this.subagentTimer === null) return
+    window.clearInterval(this.subagentTimer)
+    this.subagentTimer = null
+  }
+
+  private syncSubagentTimer(): void {
+    const need = !this.root.hidden && this.subagentPanelOpen
+      && this.subagentModel.rows.some(row => row.status === 'running')
+    if (need && this.subagentTimer === null) {
+      this.subagentTimer = window.setInterval(() => {
+        if (this.root.hidden || !this.subagentPanelOpen) {
+          this.stopSubagentTimer()
+          return
+        }
+        this.subagentTick += 1
+        this.refreshSubagentPanel(Date.now())
+        if (this.subagentTick % 2 === 0) this.controls?.refreshDelegatedTasks?.()
+      }, 1000)
+    } else if (!need) {
+      this.stopSubagentTimer()
+    }
+  }
+
+  private refreshSubagentPanel(now = Date.now()): void {
+    if (!this.subagentsView || !this.controls) return
+    const live = this.streamSnapshot?.active ? this.streamSnapshot : null
+    const liveModel = this.currentModelLabel()
+    const model = buildSubagentPanelModel({
+      libraryId: this.controls.libraryId?.() ?? '',
+      turns: this.history,
+      delegatedTasks: this.delegatedTasks,
+      ...(live ? {
+        live: {
+          ...(live.startedAt !== undefined ? { startedAt: live.startedAt } : {}),
+          ...(liveModel !== '' ? { model: liveModel } : {}),
+          tools: live.tools,
+          ...(live.subagents?.length ? { subagents: live.subagents } : {}),
+        },
+      } : {}),
+      now,
+    })
+    this.subagentModel = model
+    if (this.stoppingTaskKey !== null
+      && !model.rows.some(row => row.key === this.stoppingTaskKey && row.status === 'running')) {
+      this.stoppingTaskKey = null
+    }
+    this.subagentsView.update(model, {
+      open: this.subagentPanelOpen,
+      layout: this.subagentLayout,
+      now,
+      stoppingKey: this.stoppingTaskKey,
+      canCancel: typeof this.controls.cancelDelegatedTask === 'function',
+    })
+    this.updateSubagentToggle()
+    this.syncSubagentScrim()
+    this.syncSubagentTimer()
+  }
+
+  private setSubagentPanelOpen(open: boolean, focusToggle = false): void {
+    if (this.subagentPanelOpen === open) {
+      if (open) this.refreshSubagentPanel()
+      return
+    }
+    this.subagentPanelOpen = open
+    this.root.dataset.subagents = open ? 'open' : 'closed'
+    if (!open) {
+      this.stoppingTaskKey = null
+      this.subagentsView.resetDetail()
+      this.stopSubagentTimer()
+    }
+    this.refreshSubagentPanel()
+    if (open) this.subagentsView.focusClose()
+    else if (focusToggle && !this.root.hidden) this.subagentsToggleBtn.focus({ preventScroll: true })
+  }
+
+  private async cancelSubagentRow(row: SubagentPanelRow): Promise<void> {
+    if (row.source !== 'delegated' || !row.canStop || row.taskId === undefined
+      || this.stoppingTaskKey !== null) return
+    const cancel = this.controls?.cancelDelegatedTask
+    if (!cancel) return
+    const key = row.key
+    this.stoppingTaskKey = key
+    this.refreshSubagentPanel()
+    const ok = await cancel(row.taskId).catch(() => false)
+    if (this.stoppingTaskKey === key) this.stoppingTaskKey = null
+    this.refreshSubagentPanel()
+    if (!ok) this.controls?.refreshDelegatedTasks?.()
   }
 
   private refreshHeaderTitle(): void {
@@ -1897,9 +2087,16 @@ export class BatchCard {
     create.classList.add('batch-empty-action')
     empty.append(create)
     this.body.append(empty)
+    this.subagentPanelOpen = false
+    this.root.dataset.subagents = 'closed'
+    this.stoppingTaskKey = null
+    this.delegatedTasks = []
+    this.subagentsView?.resetDetail()
+    this.stopSubagentTimer()
     this.setStatus('')
     this.refreshHeaderTitle()
     this.refreshControls()
+    this.refreshSubagentPanel()
     this.renderSessionsPanel()
     this.body.scrollTop = 0
     this.syncScrollEndButton()
@@ -1930,6 +2127,8 @@ export class BatchCard {
       if (this.state === 'generating' && this.streamSnapshot?.active) this.startWorkTimer()
     }
     if (!this.root.hidden) {
+      this.syncSubagentLayout()
+      this.refreshSubagentPanel()
       this.refreshMinimap()
       this.scheduleMinimapLayoutRefresh()
       this.syncScrollEndButton()
@@ -3027,8 +3226,10 @@ export class BatchCard {
 
   private resetStreamState(): void {
     this.streamSnapshot = null
+    this.subagentLiveDirty = false
     this.removeStreamRoot()
     this.stopWorkTimer()
+    if (this.controls) this.refreshSubagentPanel()
   }
 
   private hasStreamData(snapshot: AssistantWorkSnapshot): boolean {
@@ -3076,7 +3277,20 @@ export class BatchCard {
 
   /** 运行中增量快照：rAF 合并后更新同一个流式气泡与内联工作块，不整块重建。 */
   stream(snapshot: AssistantWorkSnapshot | null): void {
+    const previous = this.streamSnapshot
+    const liveChanged = (previous?.active ?? false) !== (snapshot?.active ?? false)
+      || previous?.startedAt !== snapshot?.startedAt
+      || previous?.tools !== snapshot?.tools
+      || previous?.subagents !== snapshot?.subagents
     this.streamSnapshot = snapshot
+    if (liveChanged) {
+      if (!snapshot) {
+        this.subagentLiveDirty = false
+        this.refreshSubagentPanel()
+      } else {
+        this.subagentLiveDirty = true
+      }
+    }
     if (!snapshot) {
       this.removeStreamRoot()
       this.stopWorkTimer()
@@ -3090,6 +3304,10 @@ export class BatchCard {
     }
     if (!snapshot.active && !this.hasStreamData(snapshot)) {
       this.removeStreamRoot()
+      if (this.subagentLiveDirty) {
+        this.subagentLiveDirty = false
+        this.refreshSubagentPanel()
+      }
       this.syncScrollEndButton()
       return
     }
@@ -3100,6 +3318,10 @@ export class BatchCard {
     const snapshot = this.streamSnapshot
     if (!snapshot || this.state !== 'generating' || (!snapshot.active && !this.hasStreamData(snapshot))) {
       this.removeStreamRoot()
+      if (this.subagentLiveDirty) {
+        this.subagentLiveDirty = false
+        this.refreshSubagentPanel()
+      }
       return
     }
     const now = Date.now()
@@ -3129,6 +3351,10 @@ export class BatchCard {
     else this.setStatus('')
     if (nearBottom && this.state === 'generating') this.scrollBottom()
     else this.syncScrollEndButton()
+    if (this.subagentLiveDirty) {
+      this.subagentLiveDirty = false
+      this.refreshSubagentPanel(now)
+    }
   }
 
   private setSendButton(mode: 'send' | 'steer') {
@@ -3893,20 +4119,29 @@ export class BatchCard {
     this.refreshControls()
     this.refreshQueue()
     this.refreshDelegatedTasks(controls.delegatedTasks?.() ?? [])
+    this.syncSubagentLayout()
+    this.refreshSubagentPanel()
     this.renderSessionsPanel()
   }
 
   /** 父对话里的委派任务摘要：直接读任务记录视图，不复制子会话历史。 */
   refreshDelegatedTasks(tasks: readonly DelegatedTaskStatusView[]): void {
+    this.delegatedTasks = tasks
     const shown = tasks.slice(0, 8)
     const key = JSON.stringify(shown.map(task => [
       task.taskId, task.status, task.title, task.summary, task.error, task.startedAt, task.completedAt,
     ]))
     this.delegatedBox.hidden = shown.length === 0
-    if (key === this.delegatedKey) return
+    if (key === this.delegatedKey) {
+      this.refreshSubagentPanel()
+      return
+    }
     this.delegatedKey = key
     this.delegatedBox.replaceChildren()
-    if (shown.length === 0) return
+    if (shown.length === 0) {
+      this.refreshSubagentPanel()
+      return
+    }
     const head = el('div', '', 'batch-delegated-head')
     head.append(el('span', t('ui.ai.delegation.panelTitle'), 'batch-delegated-title ui-ellipsis'))
     const count = el('span', shown.length < tasks.length ? `${shown.length}/${tasks.length}` : String(shown.length), 'batch-delegated-count')
@@ -3978,6 +4213,7 @@ export class BatchCard {
       }
       this.delegatedBox.append(item)
     }
+    this.refreshSubagentPanel()
   }
 
   remove(focusEditor = true) {
@@ -4031,6 +4267,8 @@ export class BatchCard {
     document.removeEventListener('selectionchange', this.onDocumentSelectionChange)
     this.composerResize.disconnect()
     this.headerResize.disconnect()
+    this.subagentResize.disconnect()
+    this.subagentsView?.destroy()
     this.root.remove()
     if (focusEditor) this.focusEditor()
   }
@@ -4094,6 +4332,7 @@ export class BatchCard {
     this.refreshControls()
     this.refreshQueue()
     this.refreshDelegatedTasks(this.controls?.delegatedTasks?.() ?? [])
+    this.refreshSubagentPanel()
     this.autoGrow()
     this.refreshQuestionHighlight()
     this.renderSessionsPanel()
@@ -4204,6 +4443,7 @@ export class BatchCard {
     this.setSendButton('steer')
     this.refreshControls()
     this.refreshQueue()
+    this.refreshSubagentPanel()
     this.scrollBottom()
     this.refreshMinimap()
     this.syncScrollEndButton()
