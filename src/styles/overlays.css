@@ -3378,11 +3378,12 @@
 .ai-batch .batch-msg-inline-attachment {
   display: inline-flex;
   align-items: center;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-2);
   box-sizing: border-box;
-  max-width: 100%;
+  max-width: min(100%, 18rem);
+  min-width: 0;
   margin: 0 var(--ui-gap-1) 0 0;
-  padding: var(--ui-gap-1) var(--ui-gap-2) var(--ui-gap-1) var(--ui-gap-1);
+  padding: var(--ui-gap-1) var(--ui-gap-2);
   border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   background: var(--ui-surface-raised);
@@ -3392,11 +3393,15 @@
   vertical-align: middle;
   white-space: normal;
 }
+.ai-batch .batch-msg-inline-attachment[data-kind='image'] {
+  align-items: flex-start;
+  vertical-align: top;
+}
 .ai-batch .batch-msg-attachment-thumb {
   display: block;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--ui-radius-sm);
   object-fit: cover;
 }
@@ -3406,10 +3411,22 @@
   flex: none;
   color: var(--ui-text-tertiary);
 }
+.ai-batch .batch-msg-attachment-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
 .ai-batch .batch-msg-attachment-name {
-  max-width: 160px;
+  max-width: 220px;
   min-width: 0;
   color: var(--ui-text);
+}
+.ai-batch .batch-msg-attachment-preview {
+  max-width: 240px;
+  min-width: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
 }
 .ai-batch .batch-msg-attachment-meta {
   flex: none;
@@ -3434,24 +3451,45 @@
 .ai-batch .batch-sources {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ui-gap-1);
+  align-items: stretch;
+  gap: var(--ui-gap-2);
   margin-top: var(--ui-gap-2);
 }
 .ai-batch .batch-cite {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
+  align-items: flex-end;
+  gap: var(--ui-gap-2);
   max-width: 100%;
-  height: var(--ui-btn-h);
-  padding: 0 var(--ui-gap-2);
-  border: var(--ui-sep) solid transparent;
-  border-radius: var(--ui-radius-pill);
+  min-width: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
   background: var(--ui-surface-sunken);
   color: var(--ui-text-secondary);
+  font: inherit;
   font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  text-align: start;
   cursor: pointer;
 }
 .ai-batch .batch-cite:hover { background: var(--ui-bg-hover); color: var(--ui-text); }
+.ai-batch .batch-cite:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+.ai-batch .batch-cite-disabled { cursor: default; opacity: var(--ui-soft); }
+.ai-batch .batch-cite-disabled:hover { background: var(--ui-surface-sunken); color: var(--ui-text-secondary); }
+.ai-batch .batch-cite-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+.ai-batch .batch-cite-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
 .ai-batch .batch-cite-ico {
   display: inline-flex;
   align-items: center;
@@ -3459,15 +3497,93 @@
   color: var(--ui-text-tertiary);
 }
 .ai-batch .batch-cite-tag {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
 }
 .ai-batch .batch-cite-label {
-  display: block;
-  flex: 0 1 auto;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   min-width: 0;
   max-width: 100%;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  overflow-wrap: anywhere;
+}
+.ai-batch .batch-cite:hover .batch-cite-label { color: var(--ui-text); }
+.ai-batch .batch-cite-disabled:hover .batch-cite-label { color: var(--ui-text-secondary); }
+.ai-batch .batch-cite-dot {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-end;
+  justify-content: center;
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--ui-gap-1);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.ai-batch .batch-cite-disabled .batch-cite-dot { color: var(--ui-text-tertiary); }
+
+/* 出处预览浮在 body 上，不能挂 .ai-batch 作用域（和 ui-tip 一样用视口坐标）。 */
+.batch-source-preview {
+  position: fixed;
+  z-index: var(--ui-z-tip);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-float);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+  box-shadow: var(--ui-shadow-pop);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.batch-source-preview[hidden] { display: none; }
+.batch-source-preview-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.batch-source-preview-ico {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+.batch-source-preview-tag {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-medium);
+}
+.batch-source-preview-text {
+  color: var(--ui-text-secondary);
+  white-space: pre-wrap;
+}
+.batch-source-preview-hint {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
 }
 
 .ai-batch .batch-empty {
@@ -3772,6 +3888,11 @@
 .ai-batch .batch-inline-token[data-token-kind='skill'] {
   border-radius: var(--ui-radius-md);
   font-weight: var(--ui-fw-medium);
+}
+.ai-batch .batch-inline-token[data-mention-id] {
+  text-decoration: underline;
+  text-decoration-color: var(--ui-accent);
+  text-underline-offset: 2px;
 }
 .ai-batch .batch-question {
   position: relative;

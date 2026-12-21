@@ -1,5 +1,5 @@
 import { t } from '../../core/infra/msg.ts'
-import { assistantIntent, parseAssistantModelValue } from '../../core/ai/assistant.ts'
+import { assistantCitationLocatable, assistantIntent, assistantLocateAllowed, parseAssistantModelValue } from '../../core/ai/assistant.ts'
 import { ASSISTANT_ADD_EVENT } from '../../core/ai/assistant-material.ts'
 import { assistantLocalPathsFromPaste } from '../../core/ai/assistant-paste.ts'
 import {
@@ -22,7 +22,7 @@ import {
 import { forwardAssistantMinimapWheel, stopAssistantMinimapWheel } from './assistant-minimap-wheel.ts'
 import { truncateAssistantPlainText } from '../../core/ai/markdown.ts'
 import {
-  isAttachmentSourceId,
+  attachmentKindOf, isAttachmentSourceId,
   type AssistantAttachmentRawFile, type AssistantAttachmentSummary,
 } from '../../core/ai/assistant-attachments.ts'
 import {
@@ -73,13 +73,14 @@ import type { QuotaSnapshot } from '../../core/ai/quota.ts'
 import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 import {
-  assistantAttachmentMeta, EMPTY_ASSISTANT_ATTACHMENTS_VIEW, mountAssistantAttachments,
+  assistantAttachmentIcon, assistantAttachmentMeta, EMPTY_ASSISTANT_ATTACHMENTS_VIEW, mountAssistantAttachments,
   readAssistantAttachmentFiles,
   type AssistantAttachmentsView, type AssistantAttachmentsViewState,
 } from './assistant-attachments.ts'
 import { mountAssistantPermission, type AssistantPermissionView } from './assistant-permission.ts'
 import { createAssistantSubagentsView, type AssistantSubagentsView } from './assistant-subagents.ts'
 import type { AiQuestionAnswer, AiQuestionCard } from '../../core/ai/question.ts'
+import { placeNear } from '../../view/place.ts'
 import { QuestionPanelView, formatQuestionCardPlainText, renderQuestionCards } from './assistant-questions.ts'
 import {
   bindAssistantSelectionToolbar, type AssistantSelectionToolbarHandle,
@@ -359,6 +360,7 @@ let sessionsPanelSeq = 0
 let quotaPopoverSeq = 0
 let titleMenuSeq = 0
 let subagentPanelSeq = 0
+let sourcePreviewSeq = 0
 
 export class BatchCard {
   private root = el('aside', '', 'ai-batch')
@@ -541,8 +543,11 @@ export class BatchCard {
   private minimapPointerStartY = 0
   private minimapDragging = false
   private quoteHighlightTimer: number | null = null
+  private sourcePreviewEl: HTMLElement | null = null
+  private sourcePreviewAnchor: HTMLElement | null = null
   private readonly onViewportResize = () => {
     if (this.modelMenuOpen) this.closeModelMenu()
+    this.hideSourcePreview()
     if (!this.root.hidden) {
       this.autoGrow()
       this.quoteEditor?.refresh()
@@ -739,7 +744,10 @@ export class BatchCard {
     this.root.addEventListener('keydown', e => {
       if (this.isAnsweringQuestion() && this.handleQuestionShortcutKey(e)) return
       if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-        if (this.titleMenuOpen) {
+        if (this.sourcePreviewEl && !this.sourcePreviewEl.hidden) {
+          e.preventDefault()
+          this.hideSourcePreview()
+        } else if (this.titleMenuOpen) {
           e.preventDefault()
           this.closeTitleMenu(true)
         } else if (this.sessionsPanelOpen && (!this.sessionsDocked || !this.subagentPanelOpen || this.sessionsPanel.contains(e.target as Node))) {
@@ -807,6 +815,7 @@ export class BatchCard {
   /** 不显示时停在 body 里（hidden），会话、草稿、等待中的请求都保持原样。 */
   parkHidden() {
     this.rememberReadingPosition()
+    this.hideSourcePreview()
     this.selectionToolbar?.dismiss()
     this.quoteEditor?.close()
     dismissAssistantCompletion()
@@ -2185,6 +2194,7 @@ export class BatchCard {
   }
 
   private readonly onChatScroll = (): void => {
+    this.hideSourcePreview()
     this.syncScrollEndButton()
   }
 
@@ -2265,6 +2275,7 @@ export class BatchCard {
 
   private showPlace(view: 'dock' | 'tab') {
     dismissAssistantCompletion()
+    this.hideSourcePreview()
     const wasHidden = this.root.hidden
     if (wasHidden || this.root.dataset.view !== view) this.quoteEditor?.close()
     this.root.hidden = false
@@ -2354,6 +2365,22 @@ export class BatchCard {
     }
     this.question.addEventListener('scroll', () => {
       this.syncQuestionMirror()
+    })
+    this.question.addEventListener('click', e => {
+      if (e.button !== 0) return
+      const token = this.mentionTokenAtPoint(e.clientX, e.clientY)
+      if (!token || this.question.selectionStart !== this.question.selectionEnd) return
+      e.preventDefault()
+      this.hideSourcePreview()
+      dismissAssistantCompletion()
+      this.locate(token.id)
+    })
+    this.question.addEventListener('mousemove', e => {
+      const next = this.mentionTokenAtPoint(e.clientX, e.clientY) ? 'pointer' : ''
+      if (this.question.style.cursor !== next) this.question.style.cursor = next
+    })
+    this.question.addEventListener('mouseleave', () => {
+      this.question.style.cursor = ''
     })
     this.question.addEventListener('focus', () => {
       this.captureSelection()
@@ -3528,7 +3555,13 @@ export class BatchCard {
         token.dataset.tokenKind = segment.type === 'mention'
           ? 'mention'
           : segment.attachmentKind === 'image' ? 'image' : 'file'
-        if (segment.type === 'mention') token.dataset.mentionKind = segment.mentionKind
+        if (segment.type === 'mention') {
+          token.dataset.mentionKind = segment.mentionKind
+          if (segment.id) {
+            token.dataset.mentionId = segment.id
+            token.classList.add('batch-inline-token-link')
+          }
+        }
       }
       token.textContent = segment.text
       fragment.append(token)
@@ -4155,32 +4188,42 @@ export class BatchCard {
     card.dataset.attachmentId = snapshot.id
     card.dataset.placeholder = snapshot.placeholder
     card.dataset.attachmentKind = snapshot.kind
-    card.title = snapshot.placeholder + ' · ' + snapshot.name
+    const meta = assistantAttachmentMeta(snapshot.kind, snapshot.size)
+    card.dataset.tip = snapshot.placeholder + ' · ' + snapshot.name + ' · ' + meta
+    const info = el('span', '', 'batch-msg-attachment-info')
     if (snapshot.kind === 'image') {
       card.classList.add('batch-msg-inline-image')
       if (snapshot.dataUrl) {
         const thumb = document.createElement('img')
         thumb.className = 'batch-msg-attachment-thumb'
         thumb.src = snapshot.dataUrl
-        thumb.alt = ''
+        thumb.alt = snapshot.name
         thumb.draggable = false
         card.append(thumb)
       } else {
         const icon = el('span', '', 'batch-msg-attachment-ico')
+        icon.setAttribute('aria-hidden', 'true')
         renderIcon(icon, 'lucide:image', 'image', 'sm')
         card.append(icon)
       }
-      card.append(el('span', snapshot.name, 'batch-msg-attachment-name ui-ellipsis'))
+      info.append(
+        el('span', snapshot.name, 'batch-msg-attachment-name ui-ellipsis'),
+        el('span', meta, 'batch-msg-attachment-meta'),
+      )
+      card.append(info)
       return card
     }
     card.classList.add('batch-msg-inline-file')
+    const iconName = assistantAttachmentIcon(snapshot.kind)
     const icon = el('span', '', 'batch-msg-attachment-ico')
-    renderIcon(icon, 'lucide:file-text', 'file-text', 'sm')
-    card.append(
-      icon,
-      el('span', snapshot.name, 'batch-msg-attachment-name ui-ellipsis'),
-      el('span', assistantAttachmentMeta(snapshot.kind, snapshot.size), 'batch-msg-attachment-meta'),
-    )
+    icon.setAttribute('aria-hidden', 'true')
+    renderIcon(icon, `lucide:${iconName}`, iconName, 'sm')
+    info.append(el('span', snapshot.name, 'batch-msg-attachment-name ui-ellipsis'))
+    if (snapshot.preview) {
+      info.append(el('span', snapshot.preview, 'batch-msg-attachment-preview ui-ellipsis'))
+    }
+    info.append(el('span', meta, 'batch-msg-attachment-meta'))
+    card.append(icon, info)
     return card
   }
 
@@ -4293,6 +4336,94 @@ export class BatchCard {
     }, 2400)
   }
 
+  private ensureSourcePreviewElement(): HTMLElement {
+    if (this.sourcePreviewEl) return this.sourcePreviewEl
+    const box = el('div', '', 'batch-source-preview')
+    box.id = `batch-source-preview-${++sourcePreviewSeq}`
+    box.setAttribute('role', 'tooltip')
+    box.hidden = true
+    document.body.append(box)
+    this.sourcePreviewEl = box
+    return box
+  }
+
+  private hideSourcePreview(anchor?: HTMLElement): void {
+    if (anchor && this.sourcePreviewAnchor !== anchor) return
+    if (this.sourcePreviewAnchor) this.sourcePreviewAnchor.removeAttribute('aria-describedby')
+    this.sourcePreviewAnchor = null
+    if (!this.sourcePreviewEl) return
+    this.sourcePreviewEl.hidden = true
+    this.sourcePreviewEl.replaceChildren()
+  }
+
+  /** 悬停/聚焦出处小块时的紧凑预览；只展示会话里已校验并持久化的引用，不另取笔记内容。 */
+  private showSourcePreview(anchor: HTMLElement, source: AssistantTurn['sources'][number], number: number): void {
+    if (this.root.hidden) return
+    const box = this.ensureSourcePreviewElement()
+    if (this.sourcePreviewAnchor === anchor && !box.hidden) return
+    if (this.sourcePreviewAnchor && this.sourcePreviewAnchor !== anchor) {
+      this.sourcePreviewAnchor.removeAttribute('aria-describedby')
+    }
+    box.replaceChildren()
+    const head = el('div', '', 'batch-source-preview-head')
+    const ico = el('span', '', 'batch-source-preview-ico')
+    ico.setAttribute('aria-hidden', 'true')
+    renderIcon(ico, 'lucide:link', 'link', 'sm')
+    const label = source.name
+      ? `${t('ui.ai.assistant.sourceTag')} ${number} · ${source.name}`
+      : `${t('ui.ai.assistant.sourceTag')} ${number}`
+    head.append(ico, el('span', label, 'batch-source-preview-tag ui-ellipsis'))
+    const text = source.text.replace(/\r\n?/g, '\n').trim() || source.id
+    box.append(
+      head,
+      el('div', text, 'batch-source-preview-text'),
+      el('div', t('ui.ai.assistant.sourceJump'), 'batch-source-preview-hint'),
+    )
+    box.hidden = false
+    box.style.left = CSS.px(0).toString()
+    box.style.top = CSS.px(0).toString()
+    const measured = box.getBoundingClientRect()
+    const rect = anchor.getBoundingClientRect()
+    const placed = placeNear({
+      boxW: measured.width,
+      boxH: measured.height,
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      anchor: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+      side: 'above',
+      align: 'left',
+      gap: 8,
+      pad: 8,
+    })
+    box.style.left = CSS.px(Math.round(placed.left)).toString()
+    box.style.top = CSS.px(Math.round(placed.top)).toString()
+    box.dataset.placement = placed.flipped ? 'below' : 'above'
+    this.sourcePreviewAnchor = anchor
+    anchor.setAttribute('aria-describedby', box.id)
+  }
+
+  private turnLocateAllowed(turn: AssistantTurn): boolean {
+    return assistantLocateAllowed(turn.libraryId, this.controls?.libraryId?.())
+  }
+
+  private mentionTokenAtPoint(clientX: number, clientY: number): { id: string; name: string } | null {
+    if (this.root.hidden) return null
+    const tokens = this.questionMirror.querySelectorAll<HTMLElement>('.batch-inline-token[data-mention-id]')
+    for (const token of Array.from(tokens)) {
+      const id = token.dataset.mentionId ?? ''
+      if (!id) continue
+      const rects = token.getClientRects()
+      for (let index = 0; index < rects.length; index += 1) {
+        const rect = rects.item(index)
+        if (!rect) continue
+        if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
+          return { id, name: token.textContent ?? '' }
+        }
+      }
+    }
+    return null
+  }
+
   private renderUserMessageBubble(turn: AssistantTurn, fresh: boolean, pending: boolean, index: number): HTMLElement {
     const bubble = el('div', '', 'batch-msg batch-msg-user')
     bubble.dataset.role = 'user'
@@ -4312,65 +4443,90 @@ export class BatchCard {
     }
     const segments = splitAssistantInlineSegments(turn.question, context)
     const hasInlineTokens = segments.some(segment => segment.type !== 'text')
+    const snapshots = turn.attachments ?? []
+    const usedAttachments = new Set<string>()
+    const usedMentions = new Set<string>()
+    const canLocateTurn = this.turnLocateAllowed(turn)
     if (!hasInlineTokens) {
       content.classList.add('batch-markdown')
       renderMarkdownInto(content, turn.question)
+    } else {
+      const byPlaceholder = new Map(snapshots.map(item => [item.placeholder, item]))
+      for (const segment of segments) {
+        if (segment.type === 'text') {
+          content.append(document.createTextNode(segment.text))
+          continue
+        }
+        if (segment.type === 'mention') {
+          const id = segment.id
+          if (id) usedMentions.add(id)
+          if (id && canLocateTurn) {
+            const jumpLabel = t('ui.ai.mention.jump', { name: segment.text })
+            const token = el('button', segment.text, 'batch-msg-inline-token batch-msg-inline-token-mention batch-msg-mention-link')
+            token.type = 'button'
+            token.dataset.mentionId = id
+            token.dataset.kind = segment.mentionKind
+            token.setAttribute('aria-label', jumpLabel)
+            token.title = jumpLabel
+            token.dataset.tip = jumpLabel
+            token.addEventListener('click', event => {
+              if (this.turnLocateAllowed(turn)) return
+              event.preventDefault()
+              event.stopImmediatePropagation()
+            })
+            token.addEventListener('click', () => {
+              this.locate(id)
+            })
+            content.append(token)
+          } else {
+            const token = el('span', segment.text, 'batch-msg-inline-token batch-msg-inline-token-mention')
+            token.dataset.kind = segment.mentionKind
+            content.append(token)
+            if (id) {
+              const reason = t('ui.ai.mention.otherLibrary')
+              token.dataset.mentionId = id
+              token.dataset.tip = reason
+              token.setAttribute('aria-label', reason)
+              token.classList.add('batch-msg-mention-disabled')
+            }
+          }
+          continue
+        }
+        if (segment.type === 'skill') {
+          const token = el('span', segment.text, 'batch-msg-inline-token batch-msg-inline-token-skill')
+          token.dataset.kind = 'skill'
+          if (segment.id) token.dataset.skillId = segment.id
+          content.append(token)
+          continue
+        }
+        const snapshot = byPlaceholder.get(segment.placeholder)
+        if (!snapshot) {
+          content.append(el('span', segment.text, 'batch-msg-inline-token batch-msg-inline-token-attachment'))
+          continue
+        }
+        usedAttachments.add(snapshot.id)
+        content.append(this.renderMessageAttachment(snapshot))
+      }
+    }
+    const leftovers = snapshots.filter(item => !usedAttachments.has(item.id))
+    const missingMentions = (turn.mentions ?? []).filter(item => item.id !== '' && !usedMentions.has(item.id))
+    if (!leftovers.length && !missingMentions.length) {
       bubble.append(content, this.messageActions(copyText, {
         from: 'user',
         ...(turn.askedAt !== undefined ? { time: turn.askedAt } : {}),
       }))
       return bubble
     }
-    const snapshots = turn.attachments ?? []
-    const byPlaceholder = new Map(snapshots.map(item => [item.placeholder, item]))
-    const used = new Set<string>()
-    for (const segment of segments) {
-      if (segment.type === 'text') {
-        content.append(document.createTextNode(segment.text))
-        continue
-      }
-      if (segment.type === 'mention') {
-        const id = segment.id
-        if (id) {
-          const jumpLabel = t('ui.ai.mention.jump', { name: segment.text })
-          const token = el('button', segment.text, 'batch-msg-inline-token batch-msg-inline-token-mention batch-msg-mention-link')
-          token.type = 'button'
-          token.dataset.mentionId = id
-          token.dataset.kind = segment.mentionKind
-          token.setAttribute('aria-label', jumpLabel)
-          token.title = jumpLabel
-          token.dataset.tip = jumpLabel
-          token.addEventListener('click', () => {
-            this.locate(id)
-          })
-          content.append(token)
-        } else {
-          const token = el('span', segment.text, 'batch-msg-inline-token batch-msg-inline-token-mention')
-          token.dataset.kind = segment.mentionKind
-          content.append(token)
-        }
-        continue
-      }
-      if (segment.type === 'skill') {
-        const token = el('span', segment.text, 'batch-msg-inline-token batch-msg-inline-token-skill')
-        token.dataset.kind = 'skill'
-        if (segment.id) token.dataset.skillId = segment.id
-        content.append(token)
-        continue
-      }
-      const snapshot = byPlaceholder.get(segment.placeholder)
-      if (!snapshot) {
-        content.append(el('span', segment.text, 'batch-msg-inline-token batch-msg-inline-token-attachment'))
-        continue
-      }
-      used.add(snapshot.id)
-      content.append(this.renderMessageAttachment(snapshot))
-    }
     bubble.append(content)
-    const leftovers = snapshots.filter(item => !used.has(item.id))
     if (leftovers.length) {
       const row = el('div', '', 'batch-msg-user-attachments')
       for (const snapshot of leftovers) row.append(this.renderMessageAttachment(snapshot))
+      bubble.append(row)
+    }
+    if (missingMentions.length) {
+      const row = el('div', '', 'batch-msg-user-refs')
+      row.setAttribute('aria-label', t('ui.ai.batch.material', { n: missingMentions.length }))
+      for (const item of missingMentions) row.append(this.renderMessageMentionChip(item, turn))
       bubble.append(row)
     }
     bubble.append(this.messageActions(copyText, {
@@ -4378,6 +4534,40 @@ export class BatchCard {
       ...(turn.askedAt !== undefined ? { time: turn.askedAt } : {}),
     }))
     return bubble
+  }
+
+  private renderMessageMentionChip(item: AssistantSessionMention, turn: AssistantTurn): HTMLElement {
+    const kind = item.kind === 'page' ? 'page' : 'block'
+    const icon = kind === 'page' ? 'file' : 'list-tree'
+    if (!this.turnLocateAllowed(turn)) {
+      const chip = el('span', '', 'batch-msg-ref batch-msg-ref-disabled')
+      chip.dataset.kind = kind
+      chip.dataset.mentionId = item.id
+      const reason = t('ui.ai.mention.otherLibrary')
+      chip.setAttribute('aria-label', reason)
+      chip.dataset.tip = reason
+      const ico = el('span', '', 'batch-msg-ref-ico')
+      ico.setAttribute('aria-hidden', 'true')
+      renderIcon(ico, `lucide:${icon}`, icon, 'sm')
+      chip.append(ico, el('span', item.name, 'batch-msg-ref-name ui-ellipsis'))
+      return chip
+    }
+    const chip = el('button', '', 'batch-msg-ref batch-msg-ref-link')
+    chip.type = 'button'
+    chip.dataset.kind = kind
+    chip.dataset.mentionId = item.id
+    const label = t('ui.ai.mention.jump', { name: item.name })
+    chip.setAttribute('aria-label', label)
+    chip.dataset.tip = label
+    const ico = el('span', '', 'batch-msg-ref-ico')
+    ico.setAttribute('aria-hidden', 'true')
+    renderIcon(ico, `lucide:${icon}`, icon, 'sm')
+    chip.append(ico, el('span', item.name, 'batch-msg-ref-name ui-ellipsis'))
+    chip.addEventListener('click', () => {
+      if (!this.turnLocateAllowed(turn)) return
+      this.locate(item.id)
+    })
+    return chip
   }
 
   private copyMessage(btn: HTMLButtonElement, text: string): void {
@@ -4540,7 +4730,11 @@ export class BatchCard {
       hasContent = true
       if (turn.sources.length) {
         const cites = el('div', '', 'batch-sources')
+        let sourceNumber = 0
         for (const source of turn.sources) {
+          const rawId = typeof source.id === 'string' ? source.id.trim() : ''
+          const rawText = typeof source.text === 'string' ? source.text : ''
+          if (rawId === '' || rawText.trim() === '') continue
           const text = sourceText(source)
           if (isAttachmentSourceId(source.id)) {
             const name = source.name || t('ui.ai.attachments.unnamed')
@@ -4548,23 +4742,65 @@ export class BatchCard {
             const cite = el('span', '', 'batch-cite batch-cite-attachment')
             cite.setAttribute('aria-label', label)
             cite.dataset.tip = label
+            cite.dataset.attachmentName = name
+            const main = el('span', '', 'batch-cite-main')
+            const head = el('span', '', 'batch-cite-head')
             const citeIco = el('span', '', 'batch-cite-ico')
-            renderIcon(citeIco, 'lucide:paperclip', 'paperclip', 'sm')
-            cite.append(citeIco, el('span', name, 'batch-cite-tag ui-ellipsis'), el('span', text, 'batch-cite-label ui-ellipsis'))
+            citeIco.setAttribute('aria-hidden', 'true')
+            const kind = attachmentKindOf(name) ?? 'text'
+            const iconName = assistantAttachmentIcon(kind)
+            renderIcon(citeIco, `lucide:${iconName}`, iconName, 'sm')
+            head.append(citeIco, el('span', name, 'batch-cite-tag ui-ellipsis'))
+            main.append(head, el('span', text, 'batch-cite-label'))
+            cite.append(main)
             cites.append(cite)
             continue
           }
-          const cite = el('button', '', 'batch-cite')
-          cite.type = 'button'
-          cite.setAttribute('aria-label', t('ui.ai.assistant.source', { text }))
-          cite.dataset.tip = t('ui.ai.assistant.source', { text })
+          sourceNumber += 1
+          const sourceLabel = typeof source.name === 'string' ? source.name.trim() : ''
+          const tagText = sourceLabel
+            ? `${t('ui.ai.assistant.sourceTag')} · ${sourceLabel}`
+            : t('ui.ai.assistant.sourceTag')
+          const canLocate = assistantCitationLocatable(source, turn.libraryId, this.controls?.libraryId?.())
+          let cite: HTMLElement
+          if (canLocate) {
+            const button = el('button', '', 'batch-cite')
+            button.type = 'button'
+            button.setAttribute('aria-label', t('ui.ai.assistant.source', { text }))
+            button.dataset.citeNumber = String(sourceNumber)
+            button.addEventListener('pointerenter', () => this.showSourcePreview(button, source, sourceNumber))
+            button.addEventListener('pointerleave', () => {
+              if (document.activeElement !== button) this.hideSourcePreview(button)
+            })
+            button.addEventListener('focus', () => this.showSourcePreview(button, source, sourceNumber))
+            button.addEventListener('blur', () => this.hideSourcePreview(button))
+            button.onclick = () => {
+              if (!assistantCitationLocatable(source, turn.libraryId, this.controls?.libraryId?.())) return
+              this.hideSourcePreview()
+              this.locate(source.id)
+            }
+            cite = button
+          } else {
+            const blocked = el('span', '', 'batch-cite batch-cite-disabled')
+            const reason = t('ui.ai.assistant.sourceOtherLibrary')
+            blocked.setAttribute('aria-disabled', 'true')
+            blocked.setAttribute('aria-label', reason)
+            blocked.dataset.tip = reason
+            cite = blocked
+          }
+          const main = el('span', '', 'batch-cite-main')
+          const head = el('span', '', 'batch-cite-head')
           const citeIco = el('span', '', 'batch-cite-ico')
+          citeIco.setAttribute('aria-hidden', 'true')
           renderIcon(citeIco, 'lucide:link', 'link', 'sm')
-          cite.append(citeIco, el('span', t('ui.ai.assistant.sourceTag'), 'batch-cite-tag'), el('span', text, 'batch-cite-label ui-ellipsis'))
-          cite.onclick = () => this.locate(source.id)
+          head.append(citeIco, el('span', tagText, 'batch-cite-tag ui-ellipsis'))
+          main.append(head, el('span', text, 'batch-cite-label'))
+          const dot = el('span', String(sourceNumber), 'batch-cite-dot')
+          dot.setAttribute('aria-hidden', 'true')
+          cite.append(main, dot)
           cites.append(cite)
         }
-        answer.append(cites)
+        if (cites.childNodes.length) answer.append(cites)
       }
       answer.append(this.messageActions(turn.text, {
         from: 'assistant', answerText: turn.text,
@@ -4659,6 +4895,7 @@ export class BatchCard {
   }
 
   private renderMessages(): void {
+    this.hideSourcePreview()
     const history = this.history
     const activeId = this.controls?.sessions().activeId ?? null
     if (this.renderedSessionId !== activeId) {
@@ -4726,6 +4963,7 @@ export class BatchCard {
   }
 
   private renderInputBody(materials: readonly AssistantMaterialChip[] = []): void {
+    this.hideSourcePreview()
     this.body.replaceChildren()
     this.renderMessages()
     const hasPending = this.state === 'generating'
@@ -4849,6 +5087,9 @@ export class BatchCard {
   }
 
   remove(focusEditor = true) {
+    this.hideSourcePreview()
+    this.sourcePreviewEl?.remove()
+    this.sourcePreviewEl = null
     this.selectionToolbar?.destroy()
     this.selectionToolbar = undefined
     this.quoteEditor?.destroy()

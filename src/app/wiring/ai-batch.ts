@@ -6,7 +6,7 @@ import {
 import { assistantMentionPlaceholder, removeAssistantInlinePlaceholder } from '../../core/ai/assistant-tokens.ts'
 import {
   assistantAttachmentImagePayload, assistantAttachmentSourceId, attachmentConsentKey,
-  attachmentPlaceholderOf, attachmentSummaries,
+  attachmentPlaceholderOf, attachmentSummaries, attachmentTextPreview,
   buildAttachmentSendSnapshot, cancelAttachmentConsent, confirmAttachmentConsent, formatAttachmentBytes,
   IDLE_ATTACHMENT_CONSENT, importAssistantAttachments, invalidateAttachmentConsent, requestAttachmentConsent,
   type AssistantAttachment, type AssistantAttachmentConsentState, type AssistantAttachmentImportError,
@@ -3519,15 +3519,19 @@ export function batchEntry(d: Deps): AssistantEntry {
       const pageId = currentPageId()
       const references = noContext ? [] : materialRefs()
       const sentMentions: AssistantSessionMention[] = references.map(ref => ({ id: ref.id, kind: ref.kind, name: ref.name }))
-      const sentAttachments: AssistantSessionMessageAttachment[] = noContext ? [] : attachments.map(item => ({
-        id: item.id,
-        name: item.name,
-        kind: item.kind,
-        size: item.size,
-        placeholder: attachmentPlaceholderOf(item),
-        ...(item.kind === 'image' && item.mime ? { mime: item.mime } : {}),
-        ...(item.kind === 'image' && item.dataUrl ? { dataUrl: item.dataUrl } : {}),
-      }))
+      const sentAttachments: AssistantSessionMessageAttachment[] = noContext ? [] : attachments.map(item => {
+        const preview = item.kind === 'image' ? '' : attachmentTextPreview(item.text)
+        return {
+          id: item.id,
+          name: item.name,
+          kind: item.kind,
+          size: item.size,
+          placeholder: attachmentPlaceholderOf(item),
+          ...(preview !== '' ? { preview } : {}),
+          ...(item.kind === 'image' && item.mime ? { mime: item.mime } : {}),
+          ...(item.kind === 'image' && item.dataUrl ? { dataUrl: item.dataUrl } : {}),
+        }
+      })
       const imagePayloads = noContext
         ? []
         : attachments
@@ -3905,12 +3909,16 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (includedIssues) return compose(t('ui.ai.batch.scope'))
         if (missingText) return compose(t('ui.ai.batch.changed'))
         const quotesForSend = beginSend()
-        const noteSources = real.map(({ ref, id: sourceId, text, nodes }) => ({
-          ref,
-          id: sourceId,
-          text: text!,
-          ...(nodes?.length ? { nodes } : {}),
-        }))
+        const noteSources = real.map(({ ref, id: sourceId, text, nodes }) => {
+          const name = sourceName(sourceId)
+          return {
+            ref,
+            id: sourceId,
+            text: text!,
+            ...(name !== '' ? { name } : {}),
+            ...(nodes?.length ? { nodes } : {}),
+          }
+        })
         const attachmentSources = textAttachments.map((attachment, index) => ({
           ref: String(noteSources.length + index + 1),
           id: assistantAttachmentSourceId(attachment.id),

@@ -450,6 +450,62 @@
   outline-offset: 1px;
 }
 
+.ai-batch .batch-msg-mention-disabled {
+  opacity: var(--ui-soft);
+  cursor: default;
+}
+
+.ai-batch .batch-msg-user-refs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  margin-top: var(--ui-gap-2);
+}
+.ai-batch .batch-msg-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  max-width: 100%;
+  min-width: 0;
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  text-align: start;
+}
+.ai-batch .batch-msg-ref-link {
+  cursor: pointer;
+}
+.ai-batch .batch-msg-ref-link:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.ai-batch .batch-msg-ref-link:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+.ai-batch .batch-msg-ref-disabled {
+  opacity: var(--ui-soft);
+  cursor: default;
+}
+.ai-batch .batch-msg-ref-ico {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+.ai-batch .batch-msg-ref-name {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .ai-batch .batch-msg-answer {
   display: flex;
   flex-direction: column;

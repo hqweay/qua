@@ -48,6 +48,16 @@ export function assistantAttachmentMeta(kind: AssistantAttachmentKind, size: num
   return `${assistantAttachmentKindLabel(kind)} · ${formatAttachmentBytes(size)}`
 }
 
+/** 图标只做类型提示，文件类型文字仍由 assistantAttachmentMeta 给出。 */
+export function assistantAttachmentIcon(kind: AssistantAttachmentKind): 'file-text' | 'table' | 'file-json' | 'image' {
+  switch (kind) {
+    case 'image': return 'image'
+    case 'csv': return 'table'
+    case 'json': return 'file-json'
+    default: return 'file-text'
+  }
+}
+
 /** Read user-selected or pasted local files into attachment raw records; no filesystem path leaves here. */
 export async function readAssistantAttachmentFiles(files: readonly File[]): Promise<AssistantAttachmentRawFile[]> {
   const raw: AssistantAttachmentRawFile[] = []
@@ -223,13 +233,13 @@ export function mountAssistantAttachments(
           const thumb = document.createElement('img')
           thumb.className = 'assistant-attachment-thumb'
           thumb.src = item.dataUrl
-          thumb.alt = ''
+          thumb.alt = item.name
           thumb.draggable = false
           media.append(thumb)
         } else {
+          const iconName = assistantAttachmentIcon(item.kind)
           media.className += ' assistant-attachment-ico'
-          renderIcon(media, item.kind === 'image' ? 'lucide:image' : 'lucide:file-text',
-            item.kind === 'image' ? 'image' : 'file-text', 'sm')
+          renderIcon(media, `lucide:${iconName}`, iconName, 'sm')
         }
         const info = document.createElement('span')
         info.className = 'assistant-attachment-info'

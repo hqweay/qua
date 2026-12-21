@@ -153,7 +153,7 @@
 }
 .ai-batch .batch-cite-attachment .batch-cite-tag {
   flex: 0 1 auto;
-  max-width: 50%;
+  max-width: 70%;
 }
 .ai-batch .batch-cite-attachment:hover {
   background: var(--ui-surface);
