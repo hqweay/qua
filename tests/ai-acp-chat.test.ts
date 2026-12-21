@@ -1176,7 +1176,7 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
           protocolVersion: 1,
           agentCapabilities: {
             loadSession: true,
-            sessionCapabilities: { resume: {} },
+            sessionCapabilities: { resume: {}, systemPrompt: {} },
             promptCapabilities: { embeddedContext: true },
           },
         },
@@ -1257,6 +1257,7 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
       model: 'default',
       mode: 'plan',
       user: prompt.user,
+      mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'tok-context' },
       ...(prompt.context !== undefined ? { context: prompt.context } : {}),
       nativeSession: {
         libraryId: 'lib-1',
@@ -1309,17 +1310,22 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
   assert.equal(turns.length, 3, '本地历史完整保留')
 
   const promptBlocks = h.requests.filter(r => r.method === 'session/prompt')
-    .map(r => (r.params as { prompt: { type: string; text?: string; resource?: { text?: string } }[] }).prompt)
+    .map(r => (r.params as { prompt: { type: string; text?: string; resource?: unknown }[] }).prompt)
   assert.equal(promptBlocks.length, 3)
   assert.deepEqual(promptBlocks.map(blocks => blocks[0]), [
     { type: 'text', text: 'Q-ONE' },
     { type: 'text', text: 'Q-TWO' },
     { type: 'text', text: 'Q-THREE' },
   ], '原生历史用户文本只保留原文')
-  const contextText = promptBlocks.map(blocks => blocks.find(block => block.type === 'resource')?.resource?.text ?? '')
-  assert.match(contextText[1]!, /Context handoff \(full_thread_summary\)/)
-  assert.match(contextText[2]!, /Context handoff \(delta_since_target_last_seen\)/)
-  assert.doesNotMatch(contextText[2]!, /Q-ONE/)
+  assert.ok(promptBlocks.every(blocks => blocks.length === 1 && blocks[0]!.type === 'text'), '上下文不升为 resource/system 块')
+  const systemPrompts = h.requests
+    .filter(r => r.method === 'session/new' || r.method === 'session/resume')
+    .map(r => (r.params as { systemPrompt?: { content: { text: string }[] } }).systemPrompt)
+    .filter((systemPrompt): systemPrompt is { content: { text: string }[] } => systemPrompt !== undefined)
+    .map(systemPrompt => systemPrompt.content.map(c => c.text).join('\n'))
+  assert.ok(systemPrompts.length >= 2)
+  assert.ok(systemPrompts.every(text => text.includes('qua_get_turn_context') && !text.includes('Context handoff')))
+  assert.equal(JSON.stringify(h.requests).includes('Context handoff'), false, '交接数据不进入系统/用户可见载荷')
   assert.equal(h.requests.filter(r => r.method === 'session/new').length, 2)
   assert.equal(h.requests.filter(r => r.method === 'session/resume').length, 1)
   assert.equal(h.requests.filter(r => r.method === 'session/set_mode').length, 3)

@@ -465,7 +465,7 @@ export type AssistantSteerPromptMode = 'chat' | 'edit' | 'qa' | 'batch'
 
 function assistantSteerSystemLines(mode: AssistantSteerPromptMode): string[] {
   const lines = [
-    'The user sent steer guidance while an earlier attempt of this same request was still running; see the steer field (guidance in order). The original request remains the task: apply the guidance to it rather than treating guidance as a replacement.',
+    'The user sent steer guidance while an earlier attempt of this same request was still running; see the steer field (guidance in order) in the supplied context. The original request remains the task: apply the guidance to it rather than treating guidance as a replacement.',
     'Any interrupted.partialAnswer is incomplete text from the stopped attempt and was never delivered as a final answer; do not treat it as complete or verified.',
     'interrupted.toolCalls lists only the tool status observed when the attempt was interrupted: calls marked success already ran and must not be repeated; calls still running or awaiting-approval were interrupted and may or may not have taken effect, so verify current state before retrying; failed or denied calls did not succeed. Never claim a change succeeded unless confirmed by tool results.',
   ]

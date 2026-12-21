@@ -24,7 +24,7 @@ import {
 import { parseAcpInitializeCapabilities } from './acp-registry.ts'
 import { acpNativeContinuation } from './acp-route.ts'
 import type { AgentNativeSessionOutcome } from './native-sessions.ts'
-import { combineSystemAndContext, formatPromptContext } from './prompt-context.ts'
+import { withDegradedTurnContext } from './prompt-context.ts'
 import type { AgentCarryoverContext } from './subagent-carryover.ts'
 import type { AiFailure } from './provider.ts'
 import type { AiStreamEvent } from './stream.ts'
@@ -412,24 +412,12 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       : acpNativeContinuation(initCaps)
     : null
   const sessionSystemPromptSupported = acpSessionSystemPromptSupported(init.result)
-  const embeddedContextSupported = initCaps.prompt.embeddedContext
   const lifecycleSystem = native?.expectedNativeId !== undefined && native.resumePrompt !== undefined
     ? native.resumePrompt.system
     : input.system
-  const lifecycleContext = native?.expectedNativeId !== undefined && native.resumePrompt !== undefined
-    ? native.resumePrompt.context
-    : input.context
-  const systemPromptBlocks: { type: 'text'; text: string }[] = []
-  if (sessionSystemPromptSupported) {
-    if (typeof lifecycleSystem === 'string' && lifecycleSystem.trim() !== '') {
-      systemPromptBlocks.push({ type: 'text', text: lifecycleSystem })
-    }
-    if (!embeddedContextSupported && typeof lifecycleContext === 'string' && lifecycleContext.trim() !== '') {
-      systemPromptBlocks.push({ type: 'text', text: formatPromptContext(lifecycleContext) })
-    }
-  }
-  const lifecycleSystemPrompt = systemPromptBlocks.length > 0
-    ? { mode: 'append', content: systemPromptBlocks }
+  const lifecycleSystemPrompt = sessionSystemPromptSupported
+    && typeof lifecycleSystem === 'string' && lifecycleSystem.trim() !== ''
+    ? { mode: 'append' as const, content: [{ type: 'text' as const, text: lifecycleSystem }] }
     : undefined
   let resumed = false
   let sessionResult: Record<string, unknown> | null = null
@@ -589,37 +577,19 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
   // 回放可能晚于 resume/load 响应到达；直到真正发 prompt 前都不把历史/子事件并入本轮流。
   replaying = false
   const resumePrompt = resumed ? native?.resumePrompt : undefined
-  const promptText = resumePrompt !== undefined ? resumePrompt.user : input.prompt
+  const turnPrompt = resumePrompt !== undefined ? resumePrompt.user : input.prompt
   const turnSystem = resumePrompt !== undefined ? resumePrompt.system : input.system
   const turnContext = resumePrompt !== undefined ? resumePrompt.context : input.context
-  const hasSystem = typeof turnSystem === 'string' && turnSystem.trim() !== ''
-  const hasContext = typeof turnContext === 'string' && turnContext.trim() !== ''
-  const promptBlocks: Record<string, unknown>[] = []
-  let textBlock = promptText
-  if (embeddedContextSupported) {
-    if (!sessionSystemPromptSupported && hasSystem) {
-      promptBlocks.push({
-        type: 'resource',
-        resource: { uri: 'qua://system-instructions', mimeType: 'text/plain', text: turnSystem },
-      })
-    }
-    if (hasContext) {
-      promptBlocks.push({
-        type: 'resource',
-        resource: { uri: 'qua://context', mimeType: 'text/plain', text: formatPromptContext(turnContext!) },
-      })
-    }
-  } else if (!sessionSystemPromptSupported) {
-    const combined = combineSystemAndContext(turnSystem, turnContext)
-    if (combined !== '') {
-      textBlock = hasContext
-        ? `${combined}\n\nUser message:\n${textBlock}`
-        : `${combined}\n\n${textBlock}`
-    }
+  let textBlock = turnPrompt
+  if (!sessionSystemPromptSupported && typeof turnSystem === 'string' && turnSystem.trim() !== '') {
+    // 不支持 sessionCapabilities.systemPrompt 的 ACP 无系统通道：受信系统指令只能回退前缀
+    textBlock = `${turnSystem}\n\n${textBlock}`
   }
+  // 上下文绝不进入系统/instructions/resource 块；未经 MCP 预处理的直接调用只能显式降级到用户文本
+  textBlock = withDegradedTurnContext(textBlock, turnContext)
   const reply = await raceExit(request('session/prompt', {
     sessionId,
-    prompt: [{ type: 'text', text: textBlock }, ...promptBlocks],
+    prompt: [{ type: 'text', text: textBlock }],
   }))
   if (reply === 'exit') return waitExit()
   if (reply.error !== undefined) return protocolFail(acpErrorText(reply.error))

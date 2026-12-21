@@ -337,6 +337,8 @@ interface AiMcpTokenEntry {
   proposal?: boolean
   libraryId?: string
   sessionId?: string
+  /** 本轮低权限数据上下文（只经只读 MCP 工具返回，不进系统提示） */
+  turnContext?: string
   /** 仅显式允许委派的助手请求持有；子运行 token 永不携带 */
   delegation?: { target: DelegatedTaskTarget }
 }
@@ -1797,6 +1799,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       ...(r.proposal === true ? { proposal: true } : {}),
       ...(libraryId !== null ? { libraryId } : {}),
       ...(assistantSessionId !== null ? { sessionId: assistantSessionId } : {}),
+      ...(typeof r.context === 'string' && r.context !== '' ? { turnContext: r.context } : {}),
       ...(delegationTarget !== null ? { delegation: { target: delegationTarget } } : {}),
     })
   }
@@ -2531,6 +2534,7 @@ if (!app.requestSingleInstanceLock()) {
           scope: hit.scope,
           ...(hit.runId !== '' ? { action: hit.runId } : {}),
           ...(hit.proposal === true ? { proposal: true } : {}),
+          ...(typeof hit.turnContext === 'string' && hit.turnContext !== '' ? { turnContext: hit.turnContext } : {}),
         }
       },
       webTools: () => webToolkitFor(aiWebPrefs),

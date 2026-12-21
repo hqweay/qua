@@ -202,7 +202,8 @@ export function buildChatBody(req: AiChatRequest): Record<string, unknown> {
   const messages: { role: string; content: string | unknown[] }[] = []
   if (req.system !== undefined && req.system !== '') messages.push({ role: 'system', content: req.system })
   if (req.context !== undefined && req.context !== '') {
-    messages.push({ role: 'system', content: formatPromptContext(req.context) })
+    // 上下文是低权限用户数据，不升为 system/developer；独立 user 消息与用户原文分开
+    messages.push({ role: 'user', content: formatPromptContext(req.context) })
   }
   messages.push({ role: 'user', content })
   return {

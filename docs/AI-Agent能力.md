@@ -26,16 +26,17 @@
 ## 1.2 纯净用户消息与独立上下文通道（首条与续聊）
 
 - **用户原文只走 user 文本**：自由聊天、工具编辑与原生续聊的 `prompt.user`/`resumePrompt.user` 只含用户原文（例如“你好”）；历史、引用、笔记、附件名、`quotes`、`subagentResults`、`steers` 与跨提供方交接（handoff）进入独立 `context`，不再包成 `{"question":...,"history":...}` 塞进用户消息，也不把系统提示拼进 user。原生续接只带增量交接（已有水位去重），不重发完整历史。
+- **两层隔离（受信指令 vs 低权限数据）**：系统通道（system / developer_instructions / instructions / persona）只放受信系统指令，绝不放历史、笔记、引用、附件、工具结果、引导或交接数据（不靠文本标记“伪装”）。低权限数据上下文按能力走：HTTP 独立 `user` 消息；CLI/ACP 经本轮 MCP token 绑定的只读工具 `qua_get_turn_context` 返回（工具结果仅为数据，per-run token 结束即删）；只有确实没有数据通道时才显式标 `Context delivery degraded` 降级进用户消息，不丢材料。
 - **各通道实际行为**：
-  - HTTP（OpenAI 兼容）：`messages` 里 system 指令与独立 context 各为一条 system 消息，最后 `user` 仍为原文；图片继续走 vision content parts。
-  - Claude Code：`--append-system-prompt-file` 临时文件承载系统/上下文（保留内置 coding system prompt；`--system-prompt-snapshot off` 续聊沿用）；user 走 stdin 原文。
-  - Codex CLI：`-c developer_instructions=<TOML 字符串>` 承载系统/上下文；user 走 stdin 原文。受 Windows 命令行总长约束，超长系统/上下文可能被系统拒绝（真实限制）。
-  - OpenCode CLI：系统/上下文分别写入临时文件；系统经 `OPENCODE_CONFIG_CONTENT.instructions` 追加，上下文经 `--file` 结构化附件传入；user 作为位置参数仅原文，续聊 `--session` 同规则。
-  - OpenCode ACP（v2.6.6）：`initialize` 声明 `promptCapabilities.embeddedContext=true` 但未声明 `sessionCapabilities.systemPrompt`；系统与上下文分别作为 `resource` 块随同一条 `session/prompt` 发送（用户 `text` 块只有原文），原生续聊只交增量。资源块不改变 system 级优先级，属 ACP 当前可用能力下的真实限制；只声明 `sessionCapabilities.systemPrompt` 的其他 ACP 实例会把系统/无 embeddedContext 时的上下文放入 `session/new|resume|load` 的 `systemPrompt`（mode=append）字段。
-  - DeepSeek Harness：`--patch` 的 `system-prompt.personaSuffix` 承载系统/上下文；user 作为任务参数仅原文，续聊 `--session-id` 同规则。patch 写失败时只能回退把系统/上下文补进用户消息（真实限制）。
-  - Pi / Oh My Pi：`--append-system-prompt <临时文件路径>` 承载系统/上下文（文件写入失败回退 inline 参数）；user 走 stdin 原文，续聊 `--session`/`--resume` 同规则。
-  - 不具备 systemPrompt 且未声明 embeddedContext 的自定义 ACP：只能回退旧式系统+上下文前缀拼入文本块（真实限制；约束与上下文不丢失）。
-  - MCP 临时配置失败时降级说明走独立系统通道（若无系统通道则随回退路径进入用户文本）；材料只读问答与批改仍保留 JSON 输出契约与 user JSON（非首条/续聊自由对话路径）。
+  - HTTP（OpenAI 兼容）：`system` 只含受信指令；上下文为单独一条 `user` 消息（带数据边界头），最后 `user` 仍为用户原文；图片继续走 vision content parts。
+  - Claude Code：受信系统指令经 `--append-system-prompt-file` 临时文件（保留内置 coding system prompt；`--system-prompt-snapshot off` 续聊沿用）；user 走 stdin 原文；上下文经 `qua_get_turn_context` 工具。
+  - Codex CLI：受信系统指令经 `-c developer_instructions=<TOML 字符串>`；user 走 stdin 原文；上下文经 `qua_get_turn_context` 工具。受 Windows 命令行总长约束，超长系统指令可能被系统拒绝（真实限制）。
+  - OpenCode CLI：受信系统指令写入临时文件并追加到 `OPENCODE_CONFIG_CONTENT.instructions`（保留原有配置与 instructions；不用 `--file`/resource 承数据），user 作为位置参数仅原文，续聊 `--session` 同规则；上下文经 `qua_get_turn_context` 工具。
+  - OpenCode ACP（v2.6.6）：实测非 `file:` resource 块会被展开并 join 到用户消息、CLI `--file text/plain` 也会把全文拼接，因此两者均不用于隐藏材料；受信系统指令同样经 `OPENCODE_CONFIG_CONTENT.instructions` 追加临时文件（保留原配置）；每次配置引入独立临时文件路径，worker 池按含配置的环境键隔离，避免进程复用串用旧会话指令（代价是同会话也不复用池，属正确性优先的真实限制）；上下文经 `qua_get_turn_context` 工具；`text` 块只含原文。
+  - 其他 ACP 实例：声明 `sessionCapabilities.systemPrompt` 时受信系统指令走 `session/new|resume|load` 的 `systemPrompt`（mode=append）；未声明时只能回退把受信系统指令前缀到文本块（真实限制）；上下文仍走 `qua_get_turn_context` 或显式降级，绝不进系统字段/resource 块。
+  - DeepSeek Harness：`--patch` 的 `system-prompt.personaSuffix` 只放受信系统指令；user 作为任务参数仅原文，续聊 `--session-id` 同规则；上下文经 `qua_get_turn_context` 工具。patch 写失败时系统指令与上下文只能显式降级到用户文本（真实限制）。
+  - Pi / Oh My Pi：`--append-system-prompt <临时文件路径>` 只放受信系统指令（写文件失败回退 inline 参数）；user 走 stdin 原文，续聊 `--session`/`--resume` 同规则；上下文经 `qua_get_turn_context` 工具。
+  - MCP 临时配置失败时降级说明走受信系统通道（无系统通道则随回退路径进入用户文本）；MCP 不可用或未提供时上下文显式降级进用户文本；材料只读问答与批改仍保留 JSON 输出契约与 user JSON（非首条/续聊自由对话路径）。
 - **不丢约束**：工具权限、MCP 临时配置、全局系统提示词、Agent Skills 与引用/附件/交接均保留；仅改变承载通道，不绕过能力/权限闸。
 
 ## 2. 外部 MCP 服务器
