@@ -212,7 +212,7 @@ import { composeExportSurface, type ExportSurfaceDeps } from './ui/export/surfac
 import { ExportImageTooLarge, rasterizeExportSurface } from './ui/export/raster.ts'
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
-import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, bookKindOf, isImageMime, isVideoMime, type AssetMeta } from './core/infra/assets.ts'
+import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, isImageMime, isVideoMime, readerKindOf, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
@@ -3886,8 +3886,8 @@ function readerFaceDeps(): ReaderFaceDeps {
       if (!b) return null
       const source = assetSourceOf(b)
       const view = source ? sourceViewOf(source) : null
-      if (!view || !assetViewUsable(view)) return null
-      const kind = bookKindOf(view.mime)
+      if (!source || !view || !assetViewUsable(view)) return null
+      const kind = readerKindOf(source, view.mime)
       return kind ? { url: view.url, kind } : null
     },
     progressOf: (id) => prefs().readingProgress[id],
@@ -6579,7 +6579,7 @@ const app: App = {
     const b = kb.get(id)
     const source = b ? assetSourceOf(b) : null
     const view = source ? sourceViewOf(source) : null
-    const kind = view && assetViewUsable(view) ? bookKindOf(view.mime) : null
+    const kind = source && view && assetViewUsable(view) ? readerKindOf(source, view.mime) : null
     if (!kind) {
       app.toast(t('ui.reader.noFile'), 'warn')
       return false

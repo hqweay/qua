@@ -37,7 +37,7 @@ function videoTimeLabel(at: number): string {
 }
 
 function locatorLabel(loc: CiteLocator): string {
-  if (loc.kind === 'epub') return t('ui.reader.original')
+  if (loc.kind === 'epub' || loc.kind === 'md') return t('ui.reader.original')
   if (loc.kind === 'video') return videoTimeLabel(loc.at)
   const pages = [...new Set(loc.spans.map((s) => s.page))].sort((a, b) => a - b)
   const first = pages[0] ?? 1

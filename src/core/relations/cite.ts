@@ -45,6 +45,7 @@ export type CiteSource = 'text' | 'region'
 export type CiteLocator =
   | { kind: 'pdf'; spans: readonly CiteSpan[]; source?: CiteSource }
   | { kind: 'epub'; cfi: string }
+  | { kind: 'md'; start: number; end: number }
   /** 视频时刻（秒，允许小数）：笔记记的是「播放到哪一刻」。 */
   | { kind: 'video'; at: number }
 
@@ -103,6 +104,16 @@ function isLocator(v: unknown): v is CiteLocator {
   if (v.kind === 'epub') {
     return typeof v.cfi === 'string' && v.cfi.trim() !== ''
   }
+  if (v.kind === 'md') {
+    return (
+      typeof v.start === 'number' &&
+      typeof v.end === 'number' &&
+      Number.isInteger(v.start) &&
+      Number.isInteger(v.end) &&
+      v.start >= 0 &&
+      v.end > v.start
+    )
+  }
   if (v.kind === 'video') {
     return typeof v.at === 'number' && Number.isFinite(v.at) && v.at >= 0
   }
@@ -112,8 +123,9 @@ function isLocator(v: unknown): v is CiteLocator {
 /**
  * `_cite` 的形状判据（op 产出／op 收端共用同一份）。
  *
- * 严格到「读侧不猜」：块 id 非空、locator 是两种已知 kind 之一、页码是正整数、
- * 矩形是有限的非零面积。坏值不产生边——摘录退化成普通块，不静默指一个不存在的书。
+ * 严格到「读侧不猜」：块 id 非空、locator 是已知 kind 之一、页码是正整数、
+ * 矩形是有限的非零面积、Markdown 区间半开且非空。坏值不产生边——摘录退化成普通块，
+ * 不静默指一个不存在的书。
  */
 export function isCiteValue(v: unknown): v is CiteRef {
   if (!isPlainObject(v)) return false

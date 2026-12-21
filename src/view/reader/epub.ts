@@ -18,14 +18,13 @@ import { createBlobUrl, revokeBlobUrl } from '../../core/infra/blob-url.ts'
 import type { CiteHit, ReaderEngine, ReaderEngineOptions, TocNode } from './engine.ts'
 
 import { ProgressReporter } from './progress.ts'
+import { CITE_HIGHLIGHT, FLASH_HIGHLIGHT, highlightApi } from './highlight.ts'
 import { entryBytes, zipEntries, type ZipEntry } from '../../core/infra/zip.ts'
 
 export { entryBytes, zipEntries } from '../../core/infra/zip.ts'
 export type { ZipEntry } from '../../core/infra/zip.ts'
 const EPUB_CSP =
   "default-src 'none'; img-src blob: data:; style-src 'unsafe-inline' blob:; font-src blob:"
-const CITE_HIGHLIGHT = 'qua-reader-cite'
-const FLASH_HIGHLIGHT = 'qua-reader-flash'
 
 const MIME: Readonly<Record<string, string>> = {
   xhtml: 'application/xhtml+xml',
@@ -137,19 +136,6 @@ function rewriteResources(
   }
   for (const el of doc.querySelectorAll('object[data]')) el.setAttribute('data', blobFor(el.getAttribute('data')))
   for (const el of doc.querySelectorAll('video[poster]')) el.setAttribute('poster', blobFor(el.getAttribute('poster')))
-}
-
-interface HighlightApi {
-  registry: { set(name: string, value: object): void; delete(name: string): void }
-  ctor: new (...ranges: Range[]) => object
-}
-
-/** CSS Custom Highlight 属于 Range 所在的文档：EPUB 必须问 iframe 的 window 要 */
-function highlightApi(win: Window): HighlightApi | null {
-  const host = win as unknown as { CSS?: { highlights?: HighlightApi['registry'] }; Highlight?: HighlightApi['ctor'] }
-  return host.CSS?.highlights && host.Highlight
-    ? { registry: host.CSS.highlights, ctor: host.Highlight }
-    : null
 }
 
 function clamp01(v: number): number {

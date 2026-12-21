@@ -33,10 +33,10 @@ import {
   assetThumbUrl,
   assetViewUsable,
   bookIconName,
-  bookKindOf,
   extOf,
   externalThumbUrl,
   isImageMime,
+  readerKindOf,
   shortAssetHash,
   type AssetView,
   type BookKind,
@@ -114,7 +114,7 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
    * 卡本身不启引擎（封面要渲首页／解压 manifest，那是阅读面的事）。
    */
   if (kind === 'book') {
-    const bookKind = bookKindOf(mime)
+    const bookKind = readerKindOf(source, mime)
     if (bookKind !== null) {
       into.appendChild(bookCard(b, bookKind, view, source, hooks, externalOnly))
       return
@@ -387,7 +387,8 @@ function bookCard(
   coverImg.alt = ''
   coverImg.draggable = false
   coverImg.loading = 'lazy'
-  const coverSrc = coverSrcOf(source, view, externalOnly)
+  // Markdown 没有封面缓存；直接走格式图标，别去问壳要一张不存在的封面
+  const coverSrc = kind === 'markdown' ? null : coverSrcOf(source, view, externalOnly)
   if (coverSrc !== null) {
     coverImg.src = coverSrc
     coverImg.addEventListener('error', () => coverImg.remove(), { once: true })
@@ -401,7 +402,7 @@ function bookCard(
   head.appendChild(createIcon(bookIconName(kind), 'sm'))
   const badge = document.createElement('span')
   badge.className = 'asset-book-badge'
-  badge.textContent = kind === 'pdf' ? 'PDF' : 'EPUB'
+  badge.textContent = kind === 'pdf' ? 'PDF' : kind === 'epub' ? 'EPUB' : 'MD'
   head.appendChild(badge)
   if (view.size !== undefined) {
     const size = document.createElement('span')

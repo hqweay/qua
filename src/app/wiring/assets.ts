@@ -14,11 +14,13 @@ import {
   IMAGE_MIME_ALLOWLIST,
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
+  MAX_MARKDOWN_BYTES,
   assetKindOf,
   extOf,
   externalFileUrl,
   isBookMime,
   isImageMime,
+  isMarkdownFileName,
   shortAssetHash,
   sniffAssetMime,
   type AssetMeta,
@@ -139,11 +141,29 @@ export function setupAssets(deps: AssetsDeps) {
        */
       const filePath = deps.pathOfFile?.(blob) ?? null
       const viaPath = filePath !== null && filePath !== '' && assetStore.putByPath !== undefined
+      const fileName = (blob as Blob & { name?: unknown }).name
+      const markdownFile =
+        sniffed === null &&
+        ((typeof fileName === 'string' && isMarkdownFileName(fileName)) || blob.type === 'text/markdown')
       const limit =
-        sniffed !== null && isImageMime(sniffed) ? MAX_IMAGE_BYTES : viaPath ? Number.POSITIVE_INFINITY : MAX_FILE_BYTES
+        sniffed !== null && isImageMime(sniffed)
+          ? MAX_IMAGE_BYTES
+          : markdownFile
+            ? MAX_MARKDOWN_BYTES
+            : viaPath
+              ? Number.POSITIVE_INFINITY
+              : MAX_FILE_BYTES
       if (blob.size > limit) {
         deps.toast(t('ui.asset.tooLarge', { mb: String(Math.round(limit / (1024 * 1024))) }), 'warn')
         return null
+      }
+      if (markdownFile) {
+        try {
+          new TextDecoder('utf-8', { fatal: true }).decode(await blob.arrayBuffer())
+        } catch {
+          deps.toast(t('ui.asset.markdownInvalid'), 'warn')
+          return null
+        }
       }
       /**
        * 静态位图先压 AVIF 再入库：内容地址与同步 manifest 都按最终字节算。
@@ -167,7 +187,7 @@ export function setupAssets(deps: AssetsDeps) {
        * **书名的唯一来源是“加入时的这本书”**：EPUB 读 OPF，PDF 交给调用方的文件名兜底。
        * 提取失败/超限不阻塞入库；块的行才是最终名字（作者可改），这里只提供初始值。
        */
-      const title = sniffed !== null && isBookMime(sniffed) ? await bookTitleOfBlob(blob, sniffed) : ''
+      const title = isBookMime(meta.mime) ? await bookTitleOfBlob(blob, meta.mime) : ''
       const enriched = title !== '' ? { ...meta, title } : meta
       // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
       primeAsset(enriched)
@@ -261,7 +281,7 @@ export function setupAssets(deps: AssetsDeps) {
     const input = document.createElement('input')
     input.type = 'file'
     input.multiple = multiple
-    input.accept = anyFile ? '' : [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST].join(',')
+    input.accept = anyFile ? '' : [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST, '.md', '.markdown'].join(',')
     input.addEventListener('change', () => {
       const files = [...(input.files ?? [])]
       input.remove()

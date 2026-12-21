@@ -61320,6 +61320,274 @@ await check('T575 待办项：内置勾选、点击切换、Enter 续写与空�
   }
 })
 
+/**
+ * T576：Markdown 资产从导入到摘录的整条真机链路。
+ *
+ * 断言按用户动作走：选 .md 文件 → 书卡 → 点卡进阅读面（结构/安全/不拉图）→
+ * 真选区摘录 → 批注落右槽并打字 → 关面回大纲点出处 chip 回跳（滚到目标段）。
+ * 文本映射用真实 Range 选区（同一份 engine.selection），不调内部函数。
+ */
+await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出处回跳', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const errors = []
+  const remoteRequests = []
+  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('request', (req) => {
+    if (req.url().includes('example.invalid')) remoteRequests.push(req.url())
+  })
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 10000 })
+  const target = await page.evaluate(
+    () => window.__qua.pages().find((p) => (p.title ?? '').includes('写作示范')) ?? window.__qua.pages()[1],
+  )
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), target.id)
+  await page.waitForTimeout(400)
+  const leaf = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const stack = [...ed.doc.roots]
+    while (stack.length) {
+      const b = stack.shift()
+      const plain = (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+      if (!(b.children ?? []).length && plain.length >= 6) return b.id
+      stack.unshift(...(b.children ?? []))
+    }
+    return ''
+  })
+  assert(leaf, '前置：应有可插入文档的落点')
+
+  const fillers = Array.from({ length: 24 }, (_, i) => `填充段落 ${i + 1}：把目标段落推到首屏以下。`).join('\n\n')
+  const mdText = [
+    '# 测试文档',
+    '',
+    '开头一段。',
+    '',
+    fillers,
+    '',
+    '目标段落：这里包含划选摘录的正文，用来验证回跳。',
+    '',
+    '## 小节',
+    '',
+    '- 条目一',
+    '- 条目二',
+    '',
+    '```js',
+    'const x = 1',
+    '```',
+    '',
+    '<script>window.__mdXss = true</script>',
+    '',
+    '![远程图](https://example.invalid/pic.png)',
+    '',
+    '| A | B |',
+    '|---|---|',
+    '| 1 | 2 |',
+    '',
+    '另一段：批注目标在正文里。',
+  ].join('\n')
+  const mdHash = createHash('sha256').update(mdText).digest('hex')
+  const before = await page.evaluate(() => window.__qua.allBlocks().map((b) => b.id))
+
+  const chooserPromise = page.waitForEvent('filechooser')
+  await page.evaluate((id) => window.__qua.invoke('core.editor/insert-image-block', { blockId: id }), leaf)
+  const chooser = await chooserPromise
+  await chooser.setFiles({ name: '随便一个文件名.md', mimeType: 'text/markdown', buffer: Buffer.from(mdText) })
+  await page.waitForTimeout(900)
+
+  const inserted = await page.evaluate(
+    ({ old, hash }) => {
+      const seen = new Set(old)
+      const b = window.__qua.allBlocks().find((x) => !seen.has(x.id) && x.props?._asset === hash)
+      if (!b) return null
+      const raw = window.__qua.__editor.store.find(b.id)
+      const row = document.querySelector(`#editor .blk[data-block-id="${b.id}"]`)
+      const text = (raw?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+      return {
+        id: b.id,
+        type: raw?.props?._type ?? '',
+        title: text,
+        badge: row?.querySelector('.asset-book-badge')?.textContent ?? '',
+        card: row?.querySelector('.asset-book') != null,
+      }
+    },
+    { old: before, hash: mdHash },
+  )
+  assert(inserted, '选 .md 文件后应建出文档块')
+  assert(inserted.title === '测试文档', `书名取 H1，不取文件名：${JSON.stringify(inserted)}`)
+  assert(inserted.badge === 'MD' && inserted.card, `书卡应有 MD 徽章：${JSON.stringify(inserted)}`)
+  const afterImport = await page.evaluate(() => ({
+    count: window.__qua.allBlocks().length,
+    leaked: window.__qua.allBlocks().some((b) => (b.text ?? '').includes('填充段落 1')),
+  }))
+  assert(afterImport.count === before.length + 1, `不摘录时只多一条文档块：${before.length} → ${afterImport.count}`)
+  assert(!afterImport.leaked, '文档正文不进块森林（只有标题行一条文档块）')
+
+  const card = page.locator(`#editor .blk[data-block-id="${inserted.id}"] .asset-book-open`)
+  await card.scrollIntoViewIfNeeded()
+  await card.click()
+  await page.waitForFunction(
+    () => document.querySelector('#center-surface')?.getAttribute('data-face') === 'reader' && document.querySelector('.reader-md'),
+    undefined,
+    { timeout: 10000 },
+  )
+  await page.waitForTimeout(400)
+  const render = await page.evaluate(() => {
+    const root = document.querySelector('.reader-md')
+    return {
+      h1: root?.querySelector('h1')?.textContent ?? '',
+      paragraphs: root?.querySelectorAll('p').length ?? 0,
+      listItems: root?.querySelectorAll('ul > li').length ?? 0,
+      tableCells: root?.querySelectorAll('table th, table td').length ?? 0,
+      code: root?.querySelector('pre.md-code code')?.textContent ?? '',
+      scripts: root?.querySelectorAll('script').length ?? -1,
+      images: root?.querySelectorAll('img').length ?? -1,
+      imageBoxes: root?.querySelectorAll('.md-image').length ?? 0,
+      htmlLiteral: root?.querySelector('pre.md-html')?.textContent ?? '',
+      xss: window.__mdXss === true,
+      pct: document.querySelector('.reader-pageno')?.textContent ?? '',
+    }
+  })
+  assert(render.h1 === '测试文档', `h1 渲染文本：${JSON.stringify(render)}`)
+  assert(render.paragraphs > 20, `段落没有漏：${JSON.stringify(render)}`)
+  assert(render.listItems === 2, `列表两项：${JSON.stringify(render)}`)
+  assert(render.tableCells === 4, `表格 2x2：${JSON.stringify(render)}`)
+  assert(render.code === 'const x = 1', `代码块文本保真：${JSON.stringify(render)}`)
+  assert(render.scripts === 0 && !render.xss, `原始 HTML 不执行：${JSON.stringify(render)}`)
+  assert(render.htmlLiteral.includes('<script>window.__mdXss = true</script>'), `原始 HTML 以字面显示：${JSON.stringify(render)}`)
+  assert(render.images === 0 && render.imageBoxes === 1, `远程图不自动加载，只占位：${JSON.stringify(render)}`)
+  assert(remoteRequests.length === 0, `阅读远程 md 不应发图片请求：${JSON.stringify(remoteRequests)}`)
+  assert(/%$/.test(render.pct) && !render.pct.includes('页'), `Markdown 不显示假页码，只显示百分比：${render.pct}`)
+
+  const selectNeedle = async (needle) => {
+    const picked = await page.evaluate((text) => {
+      const root = document.querySelector('.reader-md')
+      if (!root) return null
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      let node = walker.nextNode()
+      while (node) {
+        const idx = (node.textContent ?? '').indexOf(text)
+        if (idx >= 0) {
+          const range = document.createRange()
+          range.setStart(node, idx)
+          range.setEnd(node, idx + text.length)
+          const sel = window.getSelection()
+          sel.removeAllRanges()
+          sel.addRange(range)
+          return { text: sel.toString(), rect: range.getBoundingClientRect().top }
+        }
+        node = walker.nextNode()
+      }
+      return null
+    }, needle)
+    assert(picked && picked.text === needle, `前置：能选到「${needle}」：${JSON.stringify(picked)}`)
+    await page.waitForFunction(() => Boolean(document.querySelector('.selbar')), undefined, { timeout: 5000 })
+  }
+
+  await selectNeedle('划选摘录的正文')
+  await page.locator('.sel-btn[data-tip="摘录"]').click()
+  await page.waitForFunction(
+    (bookId) => {
+      const book = window.__qua.__editor.store.find(bookId)
+      return (book?.children ?? []).some((c) => c.props?._cite?.locator?.kind === 'md')
+    },
+    inserted.id,
+    { timeout: 8000 },
+  )
+  const excerpt = await page.evaluate((bookId) => {
+    const store = window.__qua.__editor.store
+    const book = store.find(bookId)
+    const c = (book?.children ?? []).find((x) => x.props?._cite?.locator?.kind === 'md')
+    if (!c) return null
+    const text = (c.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+    return {
+      id: c.id,
+      text,
+      locator: c.props?._cite?.locator ?? null,
+      children: (c.children ?? []).length,
+      highlight: window.CSS?.highlights?.get?.('qua-reader-cite')?.size ?? -1,
+    }
+  }, inserted.id)
+  assert(excerpt && excerpt.text === '划选摘录的正文', `摘录正文＝选中文字：${JSON.stringify(excerpt)}`)
+  assert(
+    excerpt.locator?.kind === 'md' &&
+      Number.isInteger(excerpt.locator.start) &&
+      Number.isInteger(excerpt.locator.end) &&
+      excerpt.locator.end > excerpt.locator.start,
+    `摘录出处是 md 偏移区间：${JSON.stringify(excerpt)}`,
+  )
+  assert(excerpt.children === 0, '普通摘录不带批注子块')
+  assert(excerpt.highlight > 0, `摘录后应在阅读面画高亮：${JSON.stringify(excerpt)}`)
+
+  await selectNeedle('批注目标在正文里')
+  await page.locator('.sel-btn[data-tip="批注"]').click()
+  await page.waitForFunction(
+    (bookId) => {
+      const book = window.__qua.__editor.store.find(bookId)
+      return (book?.children ?? []).some((c) => c.props?._cite?.locator?.kind === 'md' && (c.children ?? []).length === 1)
+    },
+    inserted.id,
+    { timeout: 8000 },
+  )
+  const anno = await page.evaluate((bookId) => {
+    const book = window.__qua.__editor.store.find(bookId)
+    const c = (book?.children ?? []).find((x) => x.props?._cite?.locator?.kind === 'md' && (x.children ?? []).length === 1)
+    if (!c) return null
+    const child = c.children?.[0]
+    return {
+      excerptId: c.id,
+      text: (c.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+      annoId: child?.id ?? '',
+      annoText: (child?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join(''),
+      dock: Boolean(document.querySelector('.dock-card')),
+    }
+  }, inserted.id)
+  assert(anno && anno.text === '批注目标在正文里' && anno.annoId !== '', `批注应建摘录＋空子块：${JSON.stringify(anno)}`)
+  assert(anno.annoText === '', `批注子块出生为空：${JSON.stringify(anno)}`)
+  await page.waitForFunction(
+    (cid) => {
+      const sel = window.getSelection()
+      const anchor = sel?.anchorNode instanceof Element ? sel.anchorNode : sel?.anchorNode?.parentElement
+      return Boolean(anchor?.closest?.('.blk')?.dataset?.blockId === cid && anchor?.closest?.('.dock-card'))
+    },
+    anno.annoId,
+    { timeout: 8000 },
+  )
+  await page.keyboard.type('我的批注')
+  await page.waitForTimeout(600)
+  const annoText = await page.evaluate((cid) => {
+    const b = window.__qua.__editor.store.find(cid)
+    return (b?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+  }, anno.annoId)
+  assert(annoText === '我的批注', `批注打字落进子块：${JSON.stringify(annoText)}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.reader/close'))
+  await page.waitForFunction(() => document.querySelector('#center-surface')?.getAttribute('data-face') !== 'reader', undefined, { timeout: 5000 })
+  await page.waitForTimeout(500)
+  const chip = page.locator(`#editor .blk[data-block-id="${excerpt.id}"] .blk-cite`).first()
+  await chip.scrollIntoViewIfNeeded()
+  assert((await chip.count()) === 1, '前置：大纲里摘录行应有出处 chip')
+  assert((await chip.textContent()) === '原文', `md 摘录 chip 显示原文：${await chip.textContent()}`)
+  await chip.click()
+  await page.waitForFunction(
+    () => document.querySelector('#center-surface')?.getAttribute('data-face') === 'reader' && document.querySelector('.reader-md'),
+    undefined,
+    { timeout: 8000 },
+  )
+  await page.waitForFunction(() => (document.querySelector('.reader-scroll')?.scrollTop ?? 0) > 0, undefined, { timeout: 5000 })
+  const jumpLabel = await page.evaluate(() => document.querySelector('.reader-pageno')?.textContent ?? '')
+  assert(/^[1-9][0-9]*%$/.test(jumpLabel), `回跳后标签更新为所在百分比（不是 0%）：${jumpLabel}`)
+
+  await page.locator('.reader-tool[aria-label="目录"]').click()
+  await page.waitForFunction(() => document.querySelectorAll('.reader-toc-row').length >= 2, undefined, { timeout: 5000 })
+  const tocTitles = await page.evaluate(() =>
+    [...document.querySelectorAll('.reader-toc-row .reader-toc-title')].map((el) => el.textContent ?? ''),
+  )
+  assert(tocTitles.includes('测试文档') && tocTitles.includes('小节'), `目录来自 Markdown 标题：${JSON.stringify(tocTitles)}`)
+  await page.locator('.reader-toc-row').first().click()
+  await page.waitForFunction(() => (document.querySelector('.reader-scroll')?.scrollTop ?? 1) < 10, undefined, { timeout: 5000 })
+  assert(errors.length === 0, `页面报错：${errors.join(' | ')}`)
+  await ctx.close()
+  return 'MD 文档导入只落一条块；阅读渲染安全；摘录/批注/回跳全通（不拉远程图）'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

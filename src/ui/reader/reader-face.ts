@@ -598,6 +598,11 @@ export class ReaderFace {
       this.pageEl.textContent = ''
       return
     }
+    if (this.bookKind === 'markdown') {
+      const ratio = Math.min(1, Math.max(0, ((Math.max(1, page) - 1) + (frac ?? 0)) / pages))
+      this.pageEl.textContent = t('ui.reader.mdPct', { pct: String(Math.round(ratio * 100)) })
+      return
+    }
     if (frac === undefined) {
       this.pageEl.textContent = t(
         this.bookKind === 'epub' ? 'ui.reader.sectionOf' : 'ui.reader.pageOf',

@@ -56,8 +56,80 @@ function cleanTitle(raw: string): string {
  */
 export function titleFromFileName(name: string): string {
   const base = (name.split(/[\\/]/).pop() ?? '').trim()
-  const stem = base.replace(/\.(?:pdf|epub)$/i, '')
+  const stem = base.replace(/\.(?:pdf|epub|md|markdown)$/i, '')
   return cleanTitle(stem.replace(/_+/g, ' '))
+}
+
+const MD_FENCE = /^ {0,3}(`{3,}|~{3,})/
+const MD_H1 = /^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
+const MD_FRONTMATTER_TITLE = /^title\s*:\s*(.*)$/i
+
+function unquote(v: string): string {
+  const s = v.trim()
+  if (s.length >= 2 && ((s[0] === '"' && s[s.length - 1] === '"') || (s[0] === "'" && s[s.length - 1] === "'"))) {
+    return s.slice(1, -1).trim()
+  }
+  return s
+}
+
+function plainHeading(raw: string): string {
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\\([\\`*{}[\]()#+\-.!_>])/g, '$1')
+    .replace(/[`*_~]/g, '')
+    .trim()
+}
+
+/**
+ * 从 Markdown 正文取显示名：frontmatter `title:` → 首个 ATX H1 → 空串。
+ *
+ * 跳过围栏里的井号（代码里的 `#` 不是标题）；单文件资产没有 OPF 那种元数据，
+ * 这两处是作者能写下的唯一标题位，其余交文件名兜底。
+ */
+export function markdownTitleFromText(source: string): string {
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
+  let start = 0
+  if (lines[0]?.trim() === '---') {
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i]?.trim() === '---' || lines[i]?.trim() === '...') {
+        for (let j = 1; j < i; j++) {
+          const m = MD_FRONTMATTER_TITLE.exec(lines[j] ?? '')
+          const value = m ? cleanTitle(unquote(m[1] ?? '')) : ''
+          if (value !== '') return value
+        }
+        start = i + 1
+        break
+      }
+    }
+  }
+  let fence: { ch: string; len: number } | null = null
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    const f = MD_FENCE.exec(line)
+    if (f) {
+      const mark = f[1] ?? ''
+      if (!fence) fence = { ch: mark[0] ?? '`', len: mark.length }
+      else if (mark[0] === fence.ch && mark.length >= fence.len && line.trim() === mark) fence = null
+      continue
+    }
+    if (fence) continue
+    const h = MD_H1.exec(line)
+    if (h) {
+      const title = cleanTitle(plainHeading(h[1] ?? ''))
+      if (title !== '') return title
+    }
+  }
+  return ''
+}
+
+export function markdownTitleFromBytes(bytes: Uint8Array): string {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return markdownTitleFromText(text)
+  } catch {
+    return ''
+  }
 }
 
 /**
@@ -91,10 +163,12 @@ export async function epubTitleFromBytes(bytes: Uint8Array): Promise<string> {
  * 调用方负责在空串时用 `titleFromFileName(file.name)`。
  */
 export async function bookTitleOfBlob(blob: Blob, mime: string): Promise<string> {
-  if (bookKindOf(mime) !== 'epub') return ''
+  const kind = bookKindOf(mime)
+  if (kind !== 'epub' && kind !== 'markdown') return ''
   if (blob.size > MAX_TITLE_SCAN_BYTES) return ''
   try {
-    return await epubTitleFromBytes(new Uint8Array(await blob.arrayBuffer()))
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    return kind === 'markdown' ? markdownTitleFromBytes(bytes) : await epubTitleFromBytes(bytes)
   } catch {
     return ''
   }

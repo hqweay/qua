@@ -10,7 +10,7 @@
  * `createImageBitmap` ⇒ 尺寸读不出（`undefined`），守卫自然跳过——
  * 断言只关心 hash 与嗅探，不依赖尺寸。
  */
-import { MAX_IMAGE_PIXELS, sha256Hex, sniffAssetMime, sniffImageMime } from '../infra/assets.ts'
+import { MAX_IMAGE_PIXELS, isMarkdownFileName, sha256Hex, sniffAssetMime, sniffImageMime } from '../infra/assets.ts'
 
 /** 一份已通过入库前检查的字节（两个 `put` 实现共用的中间形状）。 */
 export interface PreparedAsset {
@@ -55,7 +55,10 @@ export async function prepareAssetBlob(blob: Blob): Promise<PreparedAsset> {
   const hash = await sha256Hex(bytes)
 
   const sniffed = sniffAssetMime(bytes)
-  const mime = sniffed ?? (blob.type || 'application/octet-stream')
+  const name = (blob as Blob & { name?: unknown }).name
+  // Markdown 没有魔数：显式文件名才认，不按内容猜（字节仍是身份，文件名只补 mime）
+  const named = sniffed === null && typeof name === 'string' && isMarkdownFileName(name)
+  const mime = sniffed ?? (named ? 'text/markdown' : blob.type || 'application/octet-stream')
   let w: number | undefined
   let h: number | undefined
   if (sniffImageMime(bytes)) {

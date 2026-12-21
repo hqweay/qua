@@ -17,5 +17,9 @@ export async function createReaderEngine(kind: BookKind, opts: ReaderEngineOptio
     const { createEpubEngine } = await import('./epub.ts')
     return createEpubEngine(opts)
   }
+  if (kind === 'markdown') {
+    const { createMarkdownEngine } = await import('./markdown.ts')
+    return createMarkdownEngine(opts)
+  }
   throw new Error(`no reader engine for ${kind}`)
 }

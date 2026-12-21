@@ -116,6 +116,28 @@ test('出处 chip：跨页页码、离开书页带书名、书删了变 dangling
 
   const epub = block({ id: 'ex2', props: { [CITE_PROP]: { block: 'book', locator: { kind: 'epub', cfi: 'epubcfi(/6/4!/4/2)' } } } })
   assert.equal(citeChipOf(epub, rebuild([book, block({ id: 'p2', children: [epub] })]))?.label, '原文')
+
+  const md = block({ id: 'ex3', props: { [CITE_PROP]: { block: 'book', locator: { kind: 'md', start: 2, end: 8 } } } })
+  assert.equal(citeChipOf(md, rebuild([book, block({ id: 'p3', children: [md] })]))?.label, '原文')
+})
+
+test('Markdown 区间：半开非空、整数偏移；坏值一律拒', () => {
+  const good = { block: 'doc', locator: { kind: 'md', start: 2, end: 8 } }
+  assert.equal(isCiteValue(good), true)
+  assert.equal(systemPropViolation(CITE_PROP, good), null)
+  assert.equal(isCiteValue({ block: 'doc', locator: { kind: 'md', start: 0, end: 1 } }), true, '0 起合法')
+  const bad = [
+    { block: 'doc', locator: { kind: 'md', start: 3, end: 3 } },
+    { block: 'doc', locator: { kind: 'md', start: 4, end: 3 } },
+    { block: 'doc', locator: { kind: 'md', start: -1, end: 3 } },
+    { block: 'doc', locator: { kind: 'md', start: 1.5, end: 3 } },
+    { block: 'doc', locator: { kind: 'md', start: '1', end: 3 } },
+    { block: 'doc', locator: { kind: 'md', start: 1 } },
+  ]
+  for (const value of bad) {
+    assert.equal(isCiteValue(value), false, JSON.stringify(value))
+    assert.equal(systemPropViolation(CITE_PROP, value), 'invalid value for system prop "_cite"')
+  }
 })
 
 test('视频时刻：合法 at 接受（含小数），负数／非有限／非数一律拒', () => {
@@ -148,6 +170,8 @@ test('出处 chip：视频时刻按 mm:ss 显示，跨分钟进位、过一小�
 })
 
 test('mkExcerptBlock：批注＝摘录的第一个空子块，子块自己不带出处', () => {
+  const md = mkExcerptBlock('doc', { kind: 'md', start: 0, end: 4 }, '引文')
+  assert.deepEqual(citeOf(md.excerpt)?.locator, { kind: 'md', start: 0, end: 4 })
   const locator: CiteLocator = { kind: 'pdf', spans: [{ page: 3, rects: [rect] }] }
   const plain = mkExcerptBlock('book', locator, '一句引文')
   assert.equal(plainText(plain.excerpt.content), '一句引文')

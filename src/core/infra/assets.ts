@@ -8,7 +8,7 @@
  * 为什么 hash 要用内容算：同一张图贴两次应该只有一份字节；地址由内容决定，
  * 去重、校验、跨设备复制都不需要额外的 id 映射。
  */
-import type { AssetRef } from '../model/model.ts'
+import type { AssetRef, AssetSource } from '../model/model.ts'
 
 /** 资产对象的内容元信息；字节本身由资产库持有。 */
 export interface AssetMeta {
@@ -122,6 +122,8 @@ export function assetMetaFrom(value: unknown): AssetMeta | null {
 
 /** 图片入库上限：挡住误贴的超大文件，不拿内存和配额赌博。 */
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024
+/** Markdown 文档上限：正文要整份解析进 DOM，不按书的上限放行。 */
+export const MAX_MARKDOWN_BYTES = 25 * 1024 * 1024
 /**
  * 非图片资产的入库上限（书与其他任意文件共用一档）：
  * 一本 200 MB 的书是常态，而图超过 25 MB 基本是误操作。
@@ -153,10 +155,10 @@ export function isSupportedImageMime(mime: string): mime is ImageMime {
  * 判据只认字节嗅出来的 mime（不信文件名/`File.type`）——改个后缀就能让阅读器
  * 换错引擎，而那不会报错。
  */
-export const BOOK_MIME_ALLOWLIST = ['application/pdf', 'application/epub+zip'] as const
+export const BOOK_MIME_ALLOWLIST = ['application/pdf', 'application/epub+zip', 'text/markdown'] as const
 
 export type BookMime = (typeof BOOK_MIME_ALLOWLIST)[number]
-export type BookKind = 'pdf' | 'epub'
+export type BookKind = 'pdf' | 'epub' | 'markdown'
 
 export function isBookMime(mime: string): mime is BookMime {
   return (BOOK_MIME_ALLOWLIST as readonly string[]).includes(mime)
@@ -166,7 +168,29 @@ export function isBookMime(mime: string): mime is BookMime {
 export function bookKindOf(mime: string | undefined): BookKind | null {
   if (mime === 'application/pdf') return 'pdf'
   if (mime === 'application/epub+zip') return 'epub'
+  if (mime === 'text/markdown') return 'markdown'
   return null
+}
+
+/** 文件名后缀是不是 Markdown（无魔数格式的显式准入判据的一半）。 */
+export function isMarkdownFileName(name: string): boolean {
+  const base = name.split(/[\\/]/).pop() ?? ''
+  const dot = base.lastIndexOf('.')
+  if (dot < 0) return false
+  const ext = base.slice(dot + 1).toLowerCase()
+  return ext === 'md' || ext === 'markdown'
+}
+
+/**
+ * 阅读面按来源回答「这份字节能用哪台引擎打开」。
+ *
+ * 外部 Markdown 的标注要先有版本快照（内容会变），在本期不把它当书打开：
+ * 书卡落回文件卡、命令给一句「打不开」，而不是让位置偏移在文件改动后静默错位。
+ */
+export function readerKindOf(source: AssetSource, mime: string | undefined): BookKind | null {
+  const kind = bookKindOf(mime)
+  if (kind === 'markdown' && source.kind === 'external') return null
+  return kind
 }
 
 /**

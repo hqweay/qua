@@ -16,9 +16,13 @@ import {
   bookKindOf,
   extOf,
   isAssetHash,
+  isBookMime,
+  isMarkdownFileName,
   isSupportedImageMime,
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
+  MAX_MARKDOWN_BYTES,
+  readerKindOf,
   mimeOfExt,
   MAX_IMAGE_PIXELS,
   sha256Hex,
@@ -27,6 +31,7 @@ import {
   sniffImageDims,
   sniffImageMime,
 } from '../src/core/infra/assets.ts'
+import { prepareAssetBlob } from '../src/core/storage/asset-prepare.ts'
 import {
   MISSING_ASSET_HASH,
   SEED_ASSET_H,
@@ -217,6 +222,33 @@ test('资产的统一嗅探：图片仍先命中；书的两种都过同一个�
   assert.equal(sniffAssetMime(seedAssetBytes()), 'image/png')
   assert.equal(sniffAssetMime(new TextEncoder().encode('%PDF-1.4')), 'application/pdf')
   assert.equal(sniffAssetMime(epubLocalHeader()), 'application/epub+zip')
+})
+
+test('Markdown 是第三种书：无魔数、靠显式后缀认；外部引用暂不当书打开', () => {
+  assert.equal(sniffAssetMime(new TextEncoder().encode('# 标题\n\n正文')), null, '字节嗅探不出 Markdown')
+  assert.equal(bookKindOf('text/markdown'), 'markdown')
+  assert.equal(isBookMime('text/markdown'), true)
+  assert.equal(assetFaceIconName('text/markdown'), 'book-text')
+  assert.equal(isMarkdownFileName('note.md'), true)
+  assert.equal(isMarkdownFileName('/tmp/Note.MARKDOWN'), true)
+  assert.equal(isMarkdownFileName('note.md.txt'), false)
+  assert.equal(isMarkdownFileName('md'), false)
+  const external = {
+    kind: 'external' as const,
+    ref: { root: 'root1', path: 'note.md', mime: 'text/markdown', size: 10, mtime: 1 },
+  }
+  assert.equal(readerKindOf(external, 'text/markdown'), null)
+  assert.equal(readerKindOf({ kind: 'owned', hash: SEED_ASSET_HASH }, 'text/markdown'), 'markdown')
+  assert.equal(MAX_MARKDOWN_BYTES, 25 * 1024 * 1024)
+})
+
+test('Markdown 准入：显式 .md 后缀才归 text/markdown，不按内容猜；嗅探仍先于后缀', async () => {
+  const md = new File(['# 标题\n正文'], 'note.md', { type: '' })
+  assert.equal((await prepareAssetBlob(md)).mime, 'text/markdown')
+  const txt = new File(['# 标题\n正文'], 'note.txt', { type: 'text/plain' })
+  assert.equal((await prepareAssetBlob(txt)).mime, 'text/plain')
+  const fake = new File(['%PDF-1.4'], 'note.md', { type: 'text/markdown' })
+  assert.equal((await prepareAssetBlob(fake)).mime, 'application/pdf', '字节嗅探先于后缀')
 })
 
 test('落盘后缀按 mime 投影：PDF／EPUB 不再是 `bin`（Finder 要能预览）', () => {
