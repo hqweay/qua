@@ -252,7 +252,7 @@ export class RenderOps {
       doc.noteSource === false ? 0 : 1,
       this.ed.layout,
       this.ed.presentation,
-      this.ed.docHeadingOffset,
+      this.ed.headingOffset,
       this.deriveLooksKey(),
       this.tagChipsKey(r.block),
       this.crossBlockKey(r.block),
@@ -1817,7 +1817,7 @@ export class RenderOps {
         titleGap: this.ed.allowInsertMarks,
         // 文档模式只由中心聚焦面派生（见 `syncPresentation`）；父级大纲里 doc 块带角标
         presentation: this.ed.presentation,
-        docHeadingOffset: this.ed.docHeadingOffset,
+        headingOffset: this.ed.headingOffset,
         docBadge: this.ed.focusSurface,
         ancestors: this.ancestors.get(r.block.id) ?? [],
         dyeColor: this.dyeOf()(r.block),

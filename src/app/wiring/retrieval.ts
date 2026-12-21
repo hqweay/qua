@@ -957,8 +957,6 @@ function showMenu(req: MenuRequest): void {
           ? presentedHeadingLevelAt(
               { roots: [...kb.roots()], focusRootId: menuEd.doc.focusRootId },
               targetBlock.id,
-              menuEd.presentation === 'document',
-              menuEd.doc.focusRootId,
             )
           : undefined
         return markCurrentShapeRows(

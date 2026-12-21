@@ -1136,8 +1136,11 @@ export function makeBlockEl(
      * `p/h` 的块标只悬停才现、属性行默认藏。**只由中心聚焦面传入**。
      */
     presentation?: 'outline' | 'document'
-    /** 文档模式下正文标题的级别偏移（根自己带 `_style:h` 时 0，否则 1） */
-    docHeadingOffset?: number
+    /**
+     * **正文标题的屏幕偏移**（H1 只属于聚焦根；其余从 H2 起）。编辑器读
+     * `presentedHeadingOffsetOf`，非聚焦的静态投影不传 ⇒ 默认 1，封顶 H2。
+     */
+    headingOffset?: number
     /**
      * 给「这一块是文档」画角标（父级大纲里那枚「文档」）。
      * 只有主编辑面给：侧槽／镜像／查询结果不是「这一块的家」，不画。
@@ -1177,16 +1180,14 @@ export function makeBlockEl(
   const documentMode = opts.presentation === 'document'
   const docRoot = documentMode && r.depth === 0
   /**
-   * **呈现级别**：文档模式的根是唯一 H1，正文标题整体 +1。级别在渲染前就定好，
-   * CSS 只认级别、不再按模式重映射字号——菜单/提示读同一份派生（见
-   * `presentedHeadingLevelAt`）。
+   * **呈现级别**：一屏只有一个 H1（聚焦根自己就是标题时；文档根同理），正文标题
+   * 按屏幕偏移从 H2 起。级别在渲染前定好，CSS 只认级别、不再按模式重映射字号——
+   * 菜单/提示读同一份派生（见 `presentedHeadingLevelAt`）。
    */
   const rawHeadingLevel = rowStyle === 'h' ? Math.max(1, r.headingLevel ?? 1) : 0
   const headingLevel = rawHeadingLevel === 0
     ? 0
-    : documentMode && r.depth > 0
-      ? Math.min(6, rawHeadingLevel + (opts.docHeadingOffset ?? 1))
-      : rawHeadingLevel
+    : Math.min(6, rawHeadingLevel + (opts.headingOffset ?? 1))
   const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
   const listPath = rowStyle === 'ol' ? r.listPath : undefined
   const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })

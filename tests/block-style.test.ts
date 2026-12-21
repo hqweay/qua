@@ -18,6 +18,7 @@ import {
   ASSET_TYPE,
   DIVIDER_TYPE,
   presentedHeadingLevelAt,
+  presentedHeadingOffsetOf,
   unstyledDirectChildren,
   dropMove,
   indentMove,
@@ -294,19 +295,44 @@ test('visibleRows：listDepth 只数列表祖先，不含根与自己', () => {
   assert.deepEqual(rows2.map((r) => r.listDepth), [0, 0], '根自己不算')
 })
 
-test('presentedHeadingLevelAt：文档根是唯一 H1，正文从 H2 起且不读根有没有标题', () => {
+test('presentedHeadingLevelAt：H1 只属于聚焦根，正文从 H2 起；非聚焦面顶层标题也封顶 H2', () => {
   const root = styled('标题', 'h')
   const h = styled('第一节', 'h')
   const h2 = styled('小节', 'h')
   h.children = [h2]
   root.children = [h]
-  const doc = docOf([root])
-  assert.equal(presentedHeadingLevelAt(doc, root.id, true), 1)
-  assert.equal(presentedHeadingLevelAt(doc, h.id, true), 2, '正文第一个标题是 H2')
-  assert.equal(presentedHeadingLevelAt(doc, h2.id, true), 3)
-  assert.equal(presentedHeadingLevelAt(doc, h.id, false), 2, '大纲里祖先标题照常参与级别')
+  const focused: Doc = { roots: [root], focusRootId: root.id }
+  assert.equal(presentedHeadingOffsetOf(focused), 0, '聚焦根本身是标题 ⇒ 偏移 0')
+  assert.equal(presentedHeadingLevelAt(focused, root.id), 1)
+  assert.equal(presentedHeadingLevelAt(focused, h.id), 2, '正文第一个标题是 H2')
+  assert.equal(presentedHeadingLevelAt(focused, h2.id), 3)
   root.content = []
-  assert.equal(presentedHeadingLevelAt(doc, h.id, true), 2, '根清空标题不改变正文级别')
+  assert.equal(presentedHeadingLevelAt(focused, h.id), 2, '根清空正文不改变标题级别')
+
+  const page = mkBlock('页', { props: { _aliases: ['页'], _lists: ['page'] } })
+  const section = styled('节', 'h')
+  const sub = styled('小节', 'h')
+  section.children = [sub]
+  page.children = [section]
+  const pageDoc: Doc = { roots: [page], focusRootId: page.id }
+  assert.equal(presentedHeadingOffsetOf(pageDoc), 1, '根不是标题 ⇒ 正文偏移 1')
+  assert.equal(presentedHeadingLevelAt(pageDoc, page.id), 1, '聚焦根可成为这一屏的标题')
+  assert.equal(presentedHeadingLevelAt(pageDoc, section.id), 2, '页内顶层标题是 H2')
+  assert.equal(presentedHeadingLevelAt(pageDoc, sub.id), 3, '嵌套一级落 H3')
+
+  const top = styled('顶层', 'h')
+  const second = styled('二级', 'h')
+  top.children = [second]
+  const feed: Doc = { roots: [top, styled('另一根', 'h')] }
+  assert.equal(presentedHeadingOffsetOf(feed), 1, '多根/嵌入面没有聚焦根 ⇒ 偏移 1')
+  assert.equal(presentedHeadingLevelAt(feed, top.id), 2, '非聚焦面顶层标题封顶 H2')
+  assert.equal(presentedHeadingLevelAt(feed, second.id), 3)
+
+  const outer = styled('更外层标题', 'h')
+  outer.children = [root]
+  const nested: Doc = { roots: [outer], focusRootId: root.id }
+  assert.equal(presentedHeadingLevelAt(nested, root.id), 1, '聚焦根从 H1 起')
+  assert.equal(presentedHeadingLevelAt(nested, h.id), 2, '聚焦嵌套块时不数聚焦根之上的标题祖先')
 })
 
 test('unstyledDirectChildren：只收没有显式样式、且本来能排版的直接子块', () => {

@@ -61852,6 +61852,115 @@ await check('T577 Enter 拆块风格：设置·界面默认 Roam，可切 Logseq
   return '设置·界面两档；默认 Roam；切 Logseq 落盘；段中拆原块留左半/子树，右半按落点进首子或同级'
 })
 
+await check('T578 标题级别：一屏只有聚焦根占 H1，其余标题最大 H2 且标记/字号同源', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const at = Date.now()
+    const mk = (id, text, props, children = []) => ({
+      id,
+      content: text === '' ? [] : [{ t: 'text', v: text }],
+      children,
+      created: at,
+      modified: at,
+      ...(props ? { props } : {}),
+    })
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(
+        mk('T578-page', 'T578页面', { _aliases: ['T578页面'], _lists: ['page'] }, [
+          mk('T578-h1', '一级节', { _style: 'h' }, [
+            mk('T578-h2', '二级节', { _style: 'h' }, [
+              mk('T578-h3', '三级节', { _style: 'h' }),
+            ]),
+          ]),
+          mk('T578-holder', '容器', {}, [
+            mk('T578-holder-h', '容器内标题', { _style: 'h' }),
+          ]),
+        ]),
+      )
+    })
+  })
+  const openPageNow = async () => {
+    await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: 'T578-page' }))
+    await page.waitForFunction(() => document.querySelector('#editor .blk[data-block-id="T578-h1"]'))
+  }
+  const zoom = async (id) => {
+    await page.evaluate((bid) => window.__qua.invoke('core.block/focus-block', { blockId: bid }), id)
+    await page.waitForFunction((bid) => document.querySelector(`#editor .blk[data-block-id="${bid}"]`), id)
+  }
+  const read = (id) =>
+    page.evaluate((bid) => {
+      const el = document.querySelector(`#editor .blk[data-block-id="${bid}"]`)
+      if (!el) return null
+      const tx = el.querySelector('.tx')
+      return {
+        level: el.dataset.headingLevel ?? '',
+        marker: el.querySelector('.marker-mark')?.textContent ?? '',
+        fs: getComputedStyle(tx || el).fontSize,
+      }
+    }, id)
+  const token = (name) => page.evaluate((n) => getComputedStyle(document.body).getPropertyValue(n).trim(), name)
+  const [xl, lg, md, xxl] = await Promise.all([
+    token('--ui-fs-xl'),
+    token('--ui-fs-lg'),
+    token('--ui-fs-md'),
+    token('--ui-fs-2xl'),
+  ])
+
+  await openPageNow()
+  const pageTitle = await page.evaluate(() => {
+    const el = document.querySelector('#editor .blk[data-block-id="T578-page"] .blk-alias-name')
+    return el ? getComputedStyle(el).fontSize : ''
+  })
+  assert(pageTitle === xxl, `页标题仍是唯一 2xl 大标题：${pageTitle} vs ${xxl}`)
+  const p1 = await read('T578-h1')
+  const p2 = await read('T578-h2')
+  const p3 = await read('T578-h3')
+  assert(
+    p1.level === '2' && p1.marker === 'H2' && p1.fs === xl,
+    `页内顶层标题应落 H2/19px：${JSON.stringify(p1)}（期望 ${xl}）`,
+  )
+  assert(
+    p2.level === '3' && p2.marker === 'H3' && p2.fs === lg,
+    `嵌套一级标题应落 H3：${JSON.stringify(p2)}（期望 ${lg}）`,
+  )
+  assert(
+    p3.level === '4' && p3.marker === 'H4' && p3.fs === md,
+    `再嵌一级应落 H4/正文档：${JSON.stringify(p3)}（期望 ${md}）`,
+  )
+
+  // 聚焦非标题根：根没有标题角色，正文标题依旧封顶 H2
+  await zoom('T578-holder')
+  const holderH = await read('T578-holder-h')
+  assert(
+    holderH.level === '2' && holderH.marker === 'H2' && holderH.fs === xl,
+    `聚焦非标题根时，标题仍封顶 H2：${JSON.stringify(holderH)}`,
+  )
+
+  // 聚焦标题块：它自己占这一屏的 H1，子标题从 H2 起
+  await openPageNow()
+  await zoom('T578-h1')
+  const z1 = await read('T578-h1')
+  const z2 = await read('T578-h2')
+  const z3 = await read('T578-h3')
+  assert(
+    z1.level === '1' && z1.marker === 'H1' && z1.fs === xxl,
+    `聚焦标题块应占 H1/24px：${JSON.stringify(z1)}（期望 ${xxl}）`,
+  )
+  assert(
+    z2.level === '2' && z2.marker === 'H2' && z2.fs === xl,
+    `聚焦根的下一级标题应是 H2：${JSON.stringify(z2)}`,
+  )
+  assert(
+    z3.level === '3' && z3.marker === 'H3' && z3.fs === lg,
+    `聚焦根的孙级标题应是 H3：${JSON.stringify(z3)}`,
+  )
+
+  await ctx.close()
+  return '非聚焦面顶层标题 H2/19px、嵌套 H3/H4；聚焦非标题根仍封顶 H2；聚焦标题根占 H1/24px，子标题 H2/H3'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

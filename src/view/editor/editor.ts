@@ -51,6 +51,7 @@ import {
   bodyVisible,
   isJournal,
   focusRootOf,
+  headingOffsetForRoot,
   isEmbedBlock,
   isDividerBlock,
   isMathBlock,
@@ -1090,16 +1091,17 @@ export class BlockEditor {
    * `data-presentation` 写在 `#editor` 上（离屏预量会复制这个属性，量到同一套 CSS）。
    */
   private _presentation: 'outline' | 'document' = 'outline'
-  /**
-   * 文档模式下正文标题的 +1 偏移。根自己带 `_style:h` 时 **0 折**：根的行样式
-   * 不参与正文级别（`headingLevel` 已经把它算进祖先数了）。
-   */
-  private _docHeadingOffset = 0
   get presentation(): 'outline' | 'document' {
     return this._presentation
   }
-  get docHeadingOffset(): number {
-    return this._docHeadingOffset
+  /**
+   * **正文标题的屏幕偏移**：H1 只属于聚焦根自己（根行 `_style:h` 时偏移 0，后代
+   * 祖先计数已含根）；其余标题从 H2 起（偏移 1）。文档模式与大纲同一条规则。
+   * 每次都从活块现读——根被改成／改离标题时偏移当场跟着翻，不留一份会过期的副本。
+   */
+  get headingOffset(): number {
+    const root = this.doc.focusRootId
+    return headingOffsetForRoot(root !== undefined ? this.store.find(root) : undefined)
   }
   /** 复盘的空天格子（纯视图兜底，不进库）；换页／换形态即清空。渲染协作对象画格子时读它 */
   shells: readonly ShellCol[] = []
@@ -1373,8 +1375,6 @@ export class BlockEditor {
     const root = id !== undefined ? locate(this.doc, id)?.block : undefined
     if (root && docModeOf(root) && activeView(root) === null) next = 'document'
     this._presentation = next
-    // 根自己就是标题时，正文标题的祖先数已经把它算进去了（见 `presentedHeadingLevelAt`）
-    this._docHeadingOffset = next === 'document' ? (root && styleOf(root) === 'h' ? 0 : 1) : 0
     this.container.dataset.presentation = next
   }
 

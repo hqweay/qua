@@ -133,11 +133,9 @@ export function tryStyleMarker(ed: BlockEditor): boolean {
   const rest = spliceRuns(b.content, 0, s.aOff, '')
   /**
    * 提示要用**转换之后**的呈现级别；祖先样式与这一行自己的样式无关，转换前算就准。
-   * 文档模式里正文最高从 H2 起，根有没有标题不参与。
+   * 正文最高从 H2 起（聚焦根自己成为标题时才是 H1），根有没有标题不参与。
    */
-  const presented = heading
-    ? presentedHeadingLevelAt(ed.doc, b.id, ed.presentation === 'document', ed.doc.focusRootId)
-    : 0
+  const presented = heading ? presentedHeadingLevelAt(ed.doc, b.id) : 0
   ed.beginUndoEntry()
   const ok = ed.write((tx) => {
     tx.patch(b.id, (x) => {
