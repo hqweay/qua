@@ -81,8 +81,14 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
     return true
   }
 
+  /** 尾部是独立的可编辑面：进来就结束块标签键盘选中态（焦点转移被 stopPropagation 截住，编辑器自己清不到）。 */
+  const clearTagNav = (): void => {
+    deps.getEditor()?.tagNav.clear()
+  }
+
   const focusTail = (): void => {
     if (!ensureAttached()) return
+    clearTagNav()
     tail.textContent = ''
     tail.focus({ preventScroll: true })
     tailWanted = true
@@ -141,6 +147,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
   for (const type of passiveStop) tail.addEventListener(type, stop)
 
   tail.addEventListener('focus', () => {
+    clearTagNav()
     tailWanted = true
     putCaretAtEnd()
   })
@@ -151,6 +158,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
   })
   tail.addEventListener('mousedown', (e) => {
     e.stopPropagation()
+    clearTagNav()
     deps.dismissMenus?.()
     tailWanted = true
   })
