@@ -4,6 +4,7 @@ import {
   ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_CHARS,
   ASSISTANT_ATTACHMENT_MAX_FILES, ASSISTANT_ATTACHMENT_MAX_TOTAL_CHARS, assistantAttachmentImagePayload,
   assistantAttachmentSourceId, attachmentConsentKey, attachmentKindOf, attachmentMaterialKey, attachmentSummaries,
+  attachmentTextPreview,
   buildAttachmentSendSnapshot, cancelAttachmentConsent, confirmAttachmentConsent, defaultAttachmentFileName, formatAttachmentBytes,
   IDLE_ATTACHMENT_CONSENT, importAssistantAttachments, invalidateAttachmentConsent, isAttachmentSourceId,
   requestAttachmentConsent, sanitizeAttachmentName,
@@ -402,4 +403,12 @@ test('附件材料参与上一轮问答键：移除或换文本后不复用旧�
   assert.deepEqual(assistantPreviousRound(round, target, material), { question: '问', answer: '答' })
   assert.equal(assistantPreviousRound(round, target, []), undefined)
   assert.equal(assistantPreviousRound(round, target, [{ id, text: '附件原文改' }]), undefined)
+})
+
+test('文本附件摘要预览：压缩空白、按码点截断、空串返回空', () => {
+  assert.equal(attachmentTextPreview('  hello\n\tworld  '), 'hello world')
+  assert.equal(attachmentTextPreview('a'.repeat(20), 10), 'aaaaaaaaa…')
+  assert.equal(attachmentTextPreview('😀😀😀', 3), '😀…', '不切开代理对')
+  assert.equal(attachmentTextPreview('', 10), '')
+  assert.equal(attachmentTextPreview('   ', 10), '')
 })

@@ -12,7 +12,8 @@
 import type { BatchScope } from './batch.ts'
 import {
   ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_CHARS, ASSISTANT_ATTACHMENT_MAX_FILES,
-  assistantImageMime, attachmentPlaceholderOf, type AssistantAttachment, type AssistantAttachmentKind,
+  assistantImageMime, attachmentPlaceholderOf, attachmentTextPreview,
+  type AssistantAttachment, type AssistantAttachmentKind,
 } from './assistant-attachments.ts'
 import { normalizeAssistantPermissionMode, type AssistantPermissionMode } from './assistant-permission.ts'
 import type { AssistantMaterialRef } from './assistant-material.ts'
@@ -55,6 +56,8 @@ export interface AssistantSessionMessageAttachment {
   kind: AssistantAttachmentKind
   size: number
   placeholder: string
+  /** Optional short excerpt for text-like attachments (not persisted for images). */
+  preview?: string
   mime?: string
   dataUrl?: string
 }
@@ -343,8 +346,12 @@ function normalizeMessageAttachments(raw: unknown): AssistantSessionMessageAttac
         ...(validDataUrl ? { dataUrl } : {}),
       })
     } else {
+      const preview = attachmentTextPreview(text(o.preview), 160)
       seen.add(id)
-      out.push({ id, name, kind: kind as AssistantAttachmentKind, size, placeholder })
+      out.push({
+        id, name, kind: kind as AssistantAttachmentKind, size, placeholder,
+        ...(preview !== '' ? { preview } : {}),
+      })
     }
     if (out.length >= ASSISTANT_ATTACHMENT_MAX_FILES) break
   }

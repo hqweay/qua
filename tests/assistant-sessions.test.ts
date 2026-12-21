@@ -518,3 +518,43 @@ test('中断轮次呈现：中文字典明确提示且不作为模型上下文�
   assert.equal('history' in user, false, '中断轮次不作为模型上下文')
   assert.equal(prompt.history.length, 0)
 })
+
+test('消息附件文本预览与引用名称随会话归一往返；旧数据缺省不补造', () => {
+  const raw = {
+    activeId: 's1',
+    sessions: [{
+      id: 's1',
+      createdAt: 1,
+      updatedAt: 2,
+      messages: [{
+        question: '问',
+        text: '答',
+        sources: [{ id: 'b1', text: '证', name: '页/块' }],
+        attachments: [{
+          id: 'a1', name: 'notes.md', kind: 'markdown', size: 12,
+          placeholder: '[文件 notes.md]', preview: '第一行\n  第二行',
+        }],
+      }],
+    }],
+  }
+  const normalized = normalizeAssistantSessions(raw)
+  const message = normalized.sessions[0]!.messages[0]!
+  assert.deepEqual(message.sources, [{ id: 'b1', text: '证', name: '页/块' }])
+  assert.deepEqual(message.attachments, [{
+    id: 'a1', name: 'notes.md', kind: 'markdown', size: 12,
+    placeholder: '[文件 notes.md]', preview: '第一行 第二行',
+  }])
+  const legacy = normalizeAssistantSessions({
+    activeId: 's1',
+    sessions: [{
+      id: 's1', createdAt: 1, updatedAt: 2,
+      messages: [{
+        question: '旧问', text: '旧答', sources: [],
+        attachments: [{ id: 'a2', name: 'old.txt', kind: 'text', size: 3, placeholder: '[文件 old.txt]' }],
+      }],
+    }],
+  })
+  assert.deepEqual(legacy.sessions[0]!.messages[0]!.attachments, [
+    { id: 'a2', name: 'old.txt', kind: 'text', size: 3, placeholder: '[文件 old.txt]' },
+  ], '旧附件无预览字段不补造')
+})

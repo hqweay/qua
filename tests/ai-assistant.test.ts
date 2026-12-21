@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ASSISTANT_CHAT_HISTORY_MAX, ASSISTANT_CHAT_MAX_BYTES, ASSISTANT_MAX_QUOTE, assistantChatInput,
-  assistantConfigs, assistantDefaultTarget, assistantInput, assistantIntent, assistantKind, assistantMaterialKey,
+  assistantCitationLocatable, assistantConfigs, assistantDefaultTarget, assistantInput, assistantIntent,
+  assistantKind, assistantLocateAllowed, assistantMaterialKey,
   assistantModelChoices, assistantModelValue, assistantPreviousRound, assistantRefs, assistantResolveTarget,
   assistantSelectedValue, assistantSourceIssue, assistantTargetKey, noteRecentModel, parseAssistant, parseAssistantChat,
   parseAssistantModelValue, toggleFavoriteModel, withRecentModel, type AssistantPrompt, type AssistantRound,
@@ -473,4 +474,30 @@ test('自由聊天空白解析：默认拒绝；工具轮有进度时显式允�
   assert.equal(parseAssistantChat('   ', { allowEmpty: true }), '')
   assert.throws(() => parseAssistantChat('', { allowEmpty: false }),
     (e: unknown) => e instanceof BatchIssue && e.code === 'invalid')
+})
+
+test('跨库与伪造来源定位闸：同库才可跳，附件伪来源/空引文不可点', () => {
+  assert.equal(assistantLocateAllowed(undefined, 'lib-a'), true, '旧消息无库记录保持可跳')
+  assert.equal(assistantLocateAllowed('lib-a', undefined), true)
+  assert.equal(assistantLocateAllowed('lib-a', 'lib-a'), true)
+  assert.equal(assistantLocateAllowed('lib-a', 'lib-b'), false, '换库后不按原 id 跳转')
+  assert.equal(assistantCitationLocatable({ id: 'b1', text: '原文' }, 'lib-a', 'lib-a'), true)
+  assert.equal(assistantCitationLocatable({ id: 'b1', text: '原文' }, 'lib-a', 'lib-b'), false)
+  assert.equal(assistantCitationLocatable({ id: 'attachment:a1', text: '附件原文' }, 'lib-a', 'lib-a'), false, '附件伪来源不可定位')
+  assert.equal(assistantCitationLocatable({ id: '', text: '原文' }), false, '空 id 不可点')
+  assert.equal(assistantCitationLocatable({ id: 'b1', text: '   ' }), false, '空引文不可点')
+})
+
+test('引用名称随已校验来源返回但不进提示词；伪造引文仍被丢弃', () => {
+  const prompt = assistantInput([
+    { ref: '1', id: 'p1', text: '原文', name: '页面/块' },
+    { ref: '2', id: 'b2', text: '另一段' },
+  ], '问题')
+  const user = JSON.parse(prompt.prompt.user) as { sources: unknown[] }
+  assert.deepEqual(user.sources, [{ ref: '1', text: '原文' }, { ref: '2', text: '另一段' }], '笔记名称不进入提示词数据')
+  const reply = parseAssistant(prompt, JSON.stringify({
+    answer: '答案',
+    citations: [{ ref: '1', quote: '原文' }, { ref: '9', quote: '原文' }],
+  }))
+  assert.deepEqual(reply.sources, [{ id: 'p1', text: '原文', name: '页面/块' }], '只保留已校验引用并带上显示名')
 })

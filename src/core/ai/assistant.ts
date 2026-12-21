@@ -271,6 +271,36 @@ export function assistantSourceIssue(
   return null
 }
 
+/**
+ * Cross-library navigation guard: a turn records the library it was sent in, so
+ * reopening it under another library must not follow raw block/page ids. Legacy
+ * turns without a recorded library keep the previous behavior.
+ */
+export function assistantLocateAllowed(
+  turnLibraryId?: string | null,
+  currentLibraryId?: string | null,
+): boolean {
+  const recorded = typeof turnLibraryId === 'string' ? turnLibraryId.trim() : ''
+  const current = typeof currentLibraryId === 'string' ? currentLibraryId.trim() : ''
+  return recorded === '' || current === '' || recorded === current
+}
+
+/**
+ * Only verified note citations can navigate to a block: attachment pseudo-sources
+ * stay read-only and empty/fake ids never become clickable destinations.
+ */
+export function assistantCitationLocatable(
+  source: { id?: unknown; text?: unknown } | null | undefined,
+  turnLibraryId?: string | null,
+  currentLibraryId?: string | null,
+): boolean {
+  if (!source || typeof source !== 'object') return false
+  const id = typeof source.id === 'string' ? source.id.trim() : ''
+  const text = typeof source.text === 'string' ? source.text.trim() : ''
+  if (id === '' || text === '' || isAttachmentSourceId(id)) return false
+  return assistantLocateAllowed(turnLibraryId, currentLibraryId)
+}
+
 function promptReferences(
   references: readonly AssistantPromptReference[] | undefined,
 ): AssistantPromptReference[] {
@@ -599,10 +629,11 @@ export function parseAssistant(input: AssistantPrompt, raw: string): AssistantRe
     citations: valid,
     sources: valid.map(citation => {
       const source = byRef.get(citation.ref)
+      const name = typeof source?.name === 'string' ? source.name.trim().slice(0, 240) : ''
       return {
         id: citation.id,
         text: citation.quote,
-        ...(source?.attachment === true && source.name ? { name: source.name } : {}),
+        ...(name !== '' ? { name } : {}),
       }
     }),
     found: valid.length > 0,
