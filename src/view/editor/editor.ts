@@ -65,6 +65,7 @@ import {
   selectionTargetsOf,
   gutterFieldsOf,
   relationsTo,
+  reconcileRefEdges,
   fieldTableOf,
   setValue,
   clearValue,
@@ -262,6 +263,11 @@ const WINDOW_SLACK = 4
 type RefBadgeSource = (ids: readonly string[]) => Promise<Map<string, readonly RelationEdge[]> | null>
 let refBadgeSource: RefBadgeSource | null = null
 const refBadgeCache = new Map<string, readonly RelationEdge[]>()
+/** 本会话里本地事务改过的目标代数：在飞的旧批查回来时不能覆盖更新的本地值 */
+const refBadgeTouchedAt = new Map<string, number>()
+/** 本地先给即时值、待派生表落盘后还要再查一次的目标 */
+const refBadgePendingRefresh = new Set<string>()
+let refBadgeLocalRev = 0
 let refBadgeFetch: Promise<void> | null = null
 /** 派生表 ready 翻转/换库时加一：在飞的那次批查不能把旧答案写回新世界 */
 let refBadgeEpoch = 0
@@ -282,6 +288,9 @@ export function setRefBadgeSource(fn: RefBadgeSource): void {
 export function clearRefBadgeCache(): void {
   refBadgeEpoch++
   refBadgeCache.clear()
+  refBadgeTouchedAt.clear()
+  refBadgePendingRefresh.clear()
+  refBadgeLocalRev = 0
 }
 
 /**
@@ -317,7 +326,7 @@ async function loadRefBadges(ids: readonly string[]): Promise<void> {
   if (!source) return
   const epoch = refBadgeEpoch
   for (;;) {
-    const missing = [...new Set(ids)].filter((id) => !refBadgeCache.has(id))
+    const missing = [...new Set(ids)].filter((id) => !refBadgeCache.has(id) || refBadgePendingRefresh.has(id))
     if (missing.length === 0) return
     if (refBadgeFetch) {
       // 等在飞的那次：它查的是别人的 id 清单，回来后自己这批未命中的必须补查——
@@ -329,11 +338,23 @@ async function loadRefBadges(ids: readonly string[]): Promise<void> {
       if (refBadgeEpoch !== epoch) return loadRefBadges(ids)
       continue
     }
-    const before = refBadgeCache.size
+    let applied = 0
+    let skipped = 0
     const job = (async () => {
+      const snapshot = refBadgeLocalRev
       const map = await source(missing)
       if (refBadgeEpoch !== epoch || !map) return
-      for (const [id, edges] of map) refBadgeCache.set(id, edges)
+      for (const id of missing) {
+        // 请求发出后本地又改过：保留本地即时值，交给下一次错峰批查
+        if ((refBadgeTouchedAt.get(id) ?? 0) > snapshot) {
+          skipped++
+          continue
+        }
+        // 零引用的目标也要落一格，缓存才能区分「已查过是 0」与「还没查」
+        refBadgeCache.set(id, map.get(id) ?? [])
+        refBadgePendingRefresh.delete(id)
+        applied++
+      }
     })()
     refBadgeFetch = job
     try {
@@ -342,8 +363,8 @@ async function loadRefBadges(ids: readonly string[]): Promise<void> {
       if (refBadgeFetch === job) refBadgeFetch = null
     }
     if (refBadgeEpoch !== epoch) return loadRefBadges(ids)
-    // 一点没填（source 未 ready 返回 null）⇒ 等下一次触发，不空转重查
-    if (refBadgeCache.size === before) return
+    if (skipped > 0) return
+    if (applied === 0) return
   }
 }
 
@@ -1917,9 +1938,10 @@ export class BlockEditor {
    * source 回 null 就不填）。整库模式索引即全集，照直读（web 的派生表不 ready 也成立）。
    */
   badgeSourcesOf(id: string): readonly RelationEdge[] {
+    // 整库模式索引即全集，照直读（web 的派生表不 ready 也成立；也不受本地缓存影响）
+    if (!this.store.partial) return relationsTo(this.store.index, id)
     const cached = refBadgeCache.get(id)
     if (cached) return cached
-    if (!this.store.partial) return relationsTo(this.store.index, id)
     return []
   }
 
@@ -1940,33 +1962,50 @@ export class BlockEditor {
     if (delta.reset) {
       clearRefBadgeCache()
       this.relationsPending = false
-      if (this.relationsTimer !== null) {
-        window.clearTimeout(this.relationsTimer)
-        this.relationsTimer = null
-      }
-      this.scheduleRefBadgePrefetch()
+      this.restartRefBadgePrefetch()
       // 关系表整体重算：可见行的角标都可能变，全部就地重画（低频动作）
       for (const b of flatten(this.doc)) if (this.blockEl(b.id)) this.renderBlock(b.id)
       return
     }
-    if (delta.targets.length === 0) return
-    this.invalidateRefBadge(delta.targets)
+    if (delta.targets.length === 0) {
+      // 还有目标等派生表落盘后复核：任何一笔写都可能推后落盘防抖，预取也要跟着后移
+      if (refBadgePendingRefresh.size > 0) this.restartRefBadgePrefetch()
+      return
+    }
+    const unresolved = this.reconcileRefBadges(delta.targets, delta.sources)
+    if (unresolved.length > 0 || refBadgePendingRefresh.size > 0) this.restartRefBadgePrefetch()
     for (const id of delta.targets) if (this.blockEl(id)) this.renderBlock(id)
   }
 
-  /** 编辑让某目标的角标过期：共享缓存摘掉（退回工作集口径），错峰补一次批查 */
-  invalidateRefBadge(targets: readonly string[]): void {
-    if (targets.length === 0) return
-    for (const id of targets) refBadgeCache.delete(id)
-    /**
-     * **延迟窗口从最后一次变化重新计时**：已有排期也要推后。
-     * 上一次变化排的预取可能正好落在这一次写还没落盘的时候，读到旧表。
-     */
+  private restartRefBadgePrefetch(): void {
     if (this.relationsTimer !== null) {
       window.clearTimeout(this.relationsTimer)
       this.relationsTimer = null
     }
     this.scheduleRefBadgePrefetch()
+  }
+
+  /**
+   * 把本地事务改到的源块边合并进目标的全库边缓存（按源替换，未动的源块保留旧边）。
+   * 缓存里还没有的目标（尚未批查过）先用工作集现值顶上、并排一次延迟重查，避免新增引用
+   * 等下一次窗口才出现；已查过的目标是精确值，不必再触发整表查询。
+   */
+  private reconcileRefBadges(targets: readonly string[], sources: readonly string[]): string[] {
+    if (!this.store.partial) return []
+    const unresolved: string[] = []
+    for (const id of targets) {
+      const cached = refBadgeCache.get(id)
+      if (cached === undefined) {
+        unresolved.push(id)
+        refBadgePendingRefresh.add(id)
+      }
+      const next = reconcileRefEdges(cached ?? relationsTo(this.store.index, id), id, sources, (from) =>
+        this.store.index.outgoing.get(from),
+      )
+      refBadgeCache.set(id, next)
+      refBadgeTouchedAt.set(id, ++refBadgeLocalRev)
+    }
+    return unresolved
   }
 
   private scheduleRefBadgePrefetch(): void {
@@ -1982,11 +2021,13 @@ export class BlockEditor {
      * **已排期的延迟批查优先**：本地写刚改了引用关系时，派生表要等落盘
      * （内容行与关系行同一批）之后才是新答案。`renderAll` 紧跟写之后立刻预取，
      * 读到的会是旧表 —— 撤销刚删掉的引用会以「角标又回来」的形式复活。
-     * 延迟窗口由 `invalidateRefBadge` 排（500ms），落盘防抖是 250ms。
+     * 延迟窗口由 `scheduleRefBadgePrefetch` 排（500ms），落盘防抖是 250ms。
      */
     if (this.relationsTimer !== null) return
     if (!refBadgeSource || this.relationsPending) return
-    const ids = [...new Set(flatten(this.doc).map((b) => b.id))].filter((id) => !refBadgeCache.has(id))
+    const ids = [...new Set(flatten(this.doc).map((b) => b.id))].filter(
+      (id) => !refBadgeCache.has(id) || refBadgePendingRefresh.has(id),
+    )
     if (ids.length === 0) return
     this.relationsPending = true
     void loadRefBadges(ids)
