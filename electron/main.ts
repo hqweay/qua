@@ -1504,10 +1504,40 @@ function chatImagesFrom(raw: unknown): { mime: string; dataUrl: string }[] | nul
   return out
 }
 
+/**
+ * 技能扫描/正文读取的信任边界：项目级 cwd 只能从主进程按 sender 绑定的当前库目录推导
+ * （与 Agent 会话按库隔离的工作目录同一受信来源），渲染层不能传路径；切库/旧库请求拒绝。
+ */
+function skillContextFor(senderId: number, raw: unknown): { libraryId: string; cwd: string } | null {
+  const current = manager.libraryOfSender(senderId) ?? ''
+  let requested: string | undefined
+  if (raw !== undefined) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const value = (raw as Record<string, unknown>).libraryId
+    if (value !== undefined) {
+      if (typeof value !== 'string' || value.length > 256) return null
+      requested = value
+    }
+  }
+  if (requested !== undefined && requested !== current) return null
+  if (current === '') return { libraryId: '', cwd: '' }
+  const dir = manager.libraryDirOfSender(senderId)
+  if (!dir) return null
+  return { libraryId: current, cwd: dir }
+}
+
 /** 本机技能目录只读扫描：只回净化后的技能元数据与坏条目问题，不带路径/正文 */
-ipcMain.handle('qua:ai/skills/scan', () => scanLocalAgentSkills())
-/** 按需读取本机技能正文：只认 source + 已扫描到的 id，主进程校验来源与路径 */
-ipcMain.handle('qua:ai/skills/read', (_e, raw: unknown) => readLocalAgentSkillBody(raw))
+ipcMain.handle('qua:ai/skills/scan', (e, raw: unknown) => {
+  const context = skillContextFor(e.sender.id, raw)
+  if (!context) return { skills: [], issues: [] }
+  return scanLocalAgentSkills({ cwd: context.cwd })
+})
+/** 按需读取本机技能正文：只认 source + 已扫描到的 id，主进程校验来源/路径 */
+ipcMain.handle('qua:ai/skills/read', (e, raw: unknown) => {
+  const context = skillContextFor(e.sender.id, raw)
+  if (!context) return { ok: false, error: 'bad-args' }
+  return readLocalAgentSkillBody(raw, { cwd: context.cwd })
+})
 
 ipcMain.handle('qua:ai/attachment-read-path', (_e, rawPath: unknown) => {
   if (typeof rawPath !== 'string') return { ok: false, error: 'bad-args' }

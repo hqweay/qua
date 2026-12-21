@@ -536,8 +536,16 @@ export class LibraryManager {
 
   private bind(win: BrowserWindow, session: RepoSession): void {
     const wc = win.webContents
+    const previous = this.ofContents.get(wc.id)
     this.ofContents.set(wc.id, session.id)
     session.windows.add(wc.id)
+    if (previous !== undefined && previous !== session.id) {
+      try {
+        wc.send('qua:library/changed', { id: session.id })
+      } catch {
+        /* 还未加载完的窗口在启动时自行读 libraryInfo */
+      }
+    }
 
     wc.on('destroyed', () => {
       this.ofContents.delete(wc.id)
@@ -685,6 +693,12 @@ export class LibraryManager {
   /** 这个窗口现在绑定到哪个库（IPC 归属校验用；窗口销毁后返回 null） */
   libraryOfSender(senderId: number): string | null {
     return this.ofContents.get(senderId) ?? null
+  }
+
+  /** 窗口当前绑定库的目录（主进程推导项目级路径的唯一受信来源；不使用渲染层/进程 cwd） */
+  libraryDirOfSender(senderId: number): string | null {
+    const id = this.ofContents.get(senderId)
+    return id ? this.sessions.get(id)?.dir ?? null : null
   }
 
   /* ------------------------------------------------------------ IPC 路由 */

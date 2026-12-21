@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   parseSkillFrontmatter,
   parseSkillMarkdown,
@@ -306,4 +306,159 @@ test('主进程宿主：允许根目录、路径穿越拒绝、真实目录扫�
   } finally {
     rmSync(base, { recursive: true, force: true })
   }
+})
+
+test('Claude 插件与同步技能：启用插件 skills/、manifest 合法目录、synced/<bucket>、同名来源与禁用/穿越拒绝', () => {
+  const base = mkdtempSync(join(tmpdir(), 'qua-claude-skills-'))
+  try {
+    const home = join(base, 'home')
+    const cwd = join(base, 'workspace')
+    const claudeHome = join(home, '.claude')
+    mkdirSync(cwd, { recursive: true })
+    const writeText = (dir: string, name: string, text: string): void => {
+      mkdirSync(join(dir, name), { recursive: true })
+      writeFileSync(join(dir, name, 'SKILL.md'), text, 'utf8')
+    }
+    const writeSkill = (dir: string, name: string, display: string, description: string, body: string): void => {
+      writeText(dir, name, skillMd(display, description, body))
+    }
+    // 用户技能与插件技能同名（plain）：插件用 <plugin>: 前缀区分，不串来源/正文
+    writeSkill(join(claudeHome, 'skills'), 'plain', 'plain', '用户 plain', '用户正文')
+    // Claude 本地技能不得占用 synced 的保留名域
+    writeSkill(join(claudeHome, 'skills'), 'anthropic-skills', 'anthropic-skills', '伪造同步域', '不应加载')
+
+    const good = join(claudeHome, 'plugins', 'cache', 'shop', 'good', '1.0.0')
+    writeSkill(join(good, 'skills'), 'plain', 'frontmatter-alias', '插件 plain', '插件正文')
+    writeSkill(join(good, 'engineering'), 'review', 'review-alias', '声明目录技能', '审查正文')
+    writeSkill(join(good, 'bundle'), 'lint', 'lint-alias', '清单目录子技能', 'lint 正文')
+    mkdirSync(join(good, '.claude-plugin'), { recursive: true })
+    writeFileSync(join(good, '.claude-plugin', 'plugin.json'), JSON.stringify({
+      name: 'good-plugin',
+      skills: ['./engineering/review', './bundle', '../outside-skill', join(base, 'outside-skill'), './escape-link'],
+    }))
+    const outside = join(base, 'outside-skill')
+    writeSkill(outside, 'enemy', 'enemy', '越界技能', '不应读取')
+    try {
+      symlinkSync(outside, join(good, 'escape-link'), 'junction')
+      symlinkSync(outside, join(good, 'skills', 'escape'), 'junction')
+    } catch {
+      /* 无权限创建链接时只靠路径穿越用例 */
+    }
+
+    const disabled = join(claudeHome, 'plugins', 'cache', 'shop', 'disabled', '1.0.0')
+    writeSkill(join(disabled, 'skills'), 'hidden', 'hidden', '禁用插件', '禁用正文')
+    writeFileSync(join(claudeHome, 'plugins', 'installed_plugins.json'), JSON.stringify({
+      plugins: {
+        good: [{ scope: 'user', installPath: good }],
+        disabled: [{ scope: 'user', installPath: disabled }],
+        blocked: [{ scope: 'user', installPath: disabled }],
+      },
+    }))
+
+    const synced = join(claudeHome, 'skills', 'synced')
+    const organization = '11111111-1111-4111-8111-111111111111'
+    const account = '22222222-2222-4222-8222-222222222222'
+    const bucket = `${organization}_${account}`
+    writeText(join(synced, bucket), 'pdf', '---\ndescription: PDFs.\n---\n\npdf 正文\n')
+    const tokenAccount = '55555555-5555-4555-8555-555555555555'
+    const tokenBucket = `${organization}_${tokenAccount}`
+    writeText(join(synced, tokenBucket), 'token-skill', '---\ndescription: 注入 token 账号\n---\n\ntoken 正文\n')
+    writeFileSync(join(synced, `.bucket-${tokenBucket}`), '')
+    writeText(join(synced, `33333333-3333-4333-8333-333333333333_${account}`), 'other-org', '---\ndescription: 其他组织\n---\n\n不应读取\n')
+    writeFileSync(join(synced, `.bucket-${bucket}`), '')
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({
+      oauthAccount: { organizationUuid: organization, accountUuid: account },
+    }))
+
+    writeFileSync(join(claudeHome, 'settings.json'), JSON.stringify({
+      enabledPlugins: { good: true, disabled: false, blocked: true },
+      skillOverrides: { plain: 'on' },
+    }))
+    mkdirSync(join(cwd, '.claude'), { recursive: true })
+    // 项目设置把 blocked 关掉：合并后禁用插件不产出根，也不可读
+    writeFileSync(join(cwd, '.claude', 'settings.json'), JSON.stringify({
+      enabledPlugins: { blocked: false },
+    }))
+
+    const options = { home, cwd, env: {}, platform: 'win32' }
+    const result = scanLocalAgentSkills(options)
+    const claudeNames = result.skills.filter((s) => s.source === 'claude').map((s) => s.name).sort()
+    assert.deepEqual(claudeNames, [
+      'anthropic-skills:pdf',
+      'good-plugin:lint',
+      'good-plugin:plain',
+      'good-plugin:review-alias',
+      'plain',
+    ])
+    const ids = result.skills.map((s) => s.id)
+    assert.ok(ids.includes('claude:plugins/good/skills/plain'), '插件 skills/ 目录技能有稳定非路径 id')
+    assert.ok(ids.includes('claude:plugins/good/engineering/review'), 'manifest 合法目录纳入')
+    assert.ok(ids.includes('claude:plugins/good/bundle/lint'), 'manifest 目录下的子技能纳入')
+    assert.ok(!ids.some((id) => id.includes('disabled')), '禁用插件不扫描')
+    assert.ok(!ids.some((id) => id.includes('blocked')), '项目设置覆盖后禁用的插件不扫描')
+    assert.ok(!result.skills.some((s) => s.name.includes('enemy')), 'manifest 穿越/绝对路径/链接逃逸都不扫描')
+    const serialized = JSON.stringify(result)
+    assert.ok(!serialized.includes(base), '结果不泄露本机路径')
+
+    const userPlain = result.skills.find((s) => s.name === 'plain')!
+    const pluginPlain = result.skills.find((s) => s.name === 'good-plugin:plain')!
+    const syncedPdf = result.skills.find((s) => s.name === 'anthropic-skills:pdf')!
+    const read = (id: string) => readLocalAgentSkillBody({ source: 'claude', id }, options)
+    const userBody = read(userPlain.id)
+    assert.equal(userBody.ok, true)
+    if (userBody.ok) assert.match(userBody.body, /用户正文/)
+    const pluginBody = read(pluginPlain.id)
+    assert.equal(pluginBody.ok, true)
+    if (pluginBody.ok) assert.match(pluginBody.body, /插件正文/)
+    const pdfBody = read(syncedPdf.id)
+    assert.equal(pdfBody.ok, true)
+    if (pdfBody.ok) assert.match(pdfBody.body, /pdf 正文/)
+    assert.equal(read('claude:plugins/disabled/skills/hidden').ok, false, '禁用插件技能正文不可读')
+    assert.equal(read('claude:plugins/blocked/skills/hidden').ok, false, '被覆盖禁用的插件技能正文不可读')
+
+    writeFileSync(join(claudeHome, 'settings.json'), JSON.stringify({
+      enabledPlugins: { good: true, disabled: false, blocked: true },
+      syncClaudeAiSkills: false,
+    }))
+    const hiddenSynced = scanLocalAgentSkills(options)
+    assert.ok(!hiddenSynced.skills.some((s) => s.name === 'anthropic-skills:pdf'), 'syncClaudeAiSkills=false 隐藏同步技能')
+    assert.ok(!hiddenSynced.skills.some((s) => s.name === 'anthropic-skills:token-skill'), '隐藏同账号其它 bucket')
+
+    writeFileSync(join(claudeHome, 'settings.json'), JSON.stringify({
+      enabledPlugins: { good: true, disabled: false, blocked: true },
+    }))
+    const tokenResult = scanLocalAgentSkills({
+      ...options,
+      env: { CLAUDE_CODE_OAUTH_TOKEN: 'token', CLAUDE_CODE_ACCOUNT_UUID: tokenAccount },
+    })
+    assert.ok(tokenResult.skills.some((s) => s.name === 'anthropic-skills:token-skill'), '注入 token 时按环境账号选 bucket')
+    assert.ok(!tokenResult.skills.some((s) => s.name === 'anthropic-skills:pdf'), '不选存储账号的 bucket')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('技能根推导不使用进程 cwd；主进程技能上下文按 sender 当前库目录且拒绝旧库请求', () => {
+  const base = mkdtempSync(join(tmpdir(), 'qua-skill-cwd-'))
+  try {
+    const home = join(base, 'home')
+    mkdirSync(home, { recursive: true })
+    const roots = localSkillRoots({ home, env: {} })
+    assert.ok(!roots.some((r) => r.scope === 'project'), '没有可信 cwd 时不扫任何项目级根（不用 process.cwd）')
+    assert.ok(!roots.some((r) => r.dir.startsWith(resolve(process.cwd()))), '不把进程 cwd 当项目根')
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
+  const skillsHost = readFileSync(new URL('../electron/ai/skills.ts', import.meta.url), 'utf8')
+  assert.doesNotMatch(skillsHost, /process\.cwd\(/, '主进程技能宿主不读进程 cwd')
+  assert.doesNotMatch(skillsHost, /child_process|\bexec(Sync)?\(|\bspawn\(|\beval\(|new Function/, '只读技能元数据，不执行插件或脚本')
+  const mainHost = readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8')
+  assert.match(mainHost, /function skillContextFor\(senderId: number, raw: unknown\)/, '技能 IPC 用受信上下文推导')
+  assert.match(mainHost, /manager\.libraryDirOfSender\(senderId\)/, '项目级 cwd 来自 sender 当前绑定库目录')
+  assert.match(mainHost, /if \(requested !== undefined && requested !== current\) return null/, '旧/错库请求拒绝')
+  assert.match(mainHost, /scanLocalAgentSkills\(\{ cwd: context\.cwd \}\)/, 'scan 与 read 共用同一受信推导')
+  assert.match(mainHost, /readLocalAgentSkillBody\(raw, \{ cwd: context\.cwd \}\)/, 'read 与 scan 共用同一受信推导')
+  const windows = readFileSync(new URL('../electron/library/windows.ts', import.meta.url), 'utf8')
+  assert.match(windows, /libraryDirOfSender\(senderId: number\): string \| null/, '库目录按 sender 路由')
+  assert.match(windows, /wc\.send\('qua:library\/changed', \{ id: session\.id \}\)/, '同窗口库绑定变化通知渲染层刷新')
 })

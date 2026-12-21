@@ -2658,7 +2658,7 @@ export class BatchCard {
   }
 
   private setAnswerComposerValue(value: string): void {
-    dismissAssistantCompletion()
+    dismissAssistantCompletion(true)
     this.question.value = value
     const end = value.length
     this.lastSelection = { start: end, end }
@@ -2770,7 +2770,7 @@ export class BatchCard {
     this.question.readOnly = false
     this.question.placeholder = t('ui.ai.assistant.placeholder')
     this.question.setAttribute('aria-label', t('ui.ai.batch.prompt'))
-    dismissAssistantCompletion()
+    dismissAssistantCompletion(true)
     this.question.value = restore
     const maxLength = restore.length
     const start = Math.max(0, Math.min(savedSelection.start, maxLength))
@@ -5265,7 +5265,7 @@ export class BatchCard {
       return
     }
     if (this.question.value === value) return
-    dismissAssistantCompletion()
+    dismissAssistantCompletion(true)
     this.question.value = value
     this.selectionKnown = false
     if (value === '' && document.activeElement === this.question) {
@@ -5352,6 +5352,7 @@ export class BatchCard {
     this.composer.hidden = false
     const draft = this.controls?.draft()
     if (draft !== undefined && this.question.value !== draft) {
+      dismissAssistantCompletion(true)
       this.question.value = draft
       this.selectionKnown = false
     }
@@ -5359,6 +5360,7 @@ export class BatchCard {
     this.refreshModels()
     this.refreshRecipient()
     const sessionChange = this.noteSessionChange(previousState)
+    if (sessionChange) dismissAssistantCompletion(true)
     this.renderInputBody(chips)
     this.setStatus(error, error ? 'error' : 'normal')
     this.renderMaterials(chips, sourceCount, remove)

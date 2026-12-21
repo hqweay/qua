@@ -125,6 +125,16 @@ const qua = {
   deepLinkReady: (): void => ipcRenderer.send('qua:deep-link-ready'),
   /** 这个窗口订阅的是哪个库（没有库 ⇒ `status:'no-library'`，走欢迎页） */
   libraryInfo: (): Promise<unknown> => ipcRenderer.invoke('qua:library/info'),
+  /** 同窗口库绑定变化：主进程按 sender 推出，更新后重新扫技能目录并作废旧请求 */
+  onLibraryChanged: (cb: (info: { id: string }) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+      const id = (raw as Record<string, unknown>).id
+      if (typeof id === 'string' && id !== '') cb({ id })
+    }
+    ipcRenderer.on('qua:library/changed', listener)
+    return () => ipcRenderer.removeListener('qua:library/changed', listener)
+  },
   libraryList: (): Promise<unknown> => ipcRenderer.invoke('qua:library/list'),
   openLibrary: (id: string): Promise<unknown> => ipcRenderer.invoke('qua:library/open', id),
   renameLibrary: (id: string, name: string): Promise<unknown> => ipcRenderer.invoke('qua:library/rename', id, name),
@@ -327,9 +337,9 @@ const qua = {
     ipcRenderer.invoke('qua:ai/usage/clear', info),
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
   /** 扫描本机约定技能目录（只回净化后的 id/name/description 元数据，不回路径与正文） */
-  aiScanSkills: (): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan'),
-  /** 按需读取本机技能正文（只传 source + 已扫描到的 id，不回传路径） */
-  aiReadSkillBody: (req: { source: string; id: string }): Promise<unknown> =>
+  aiScanSkills: (info?: { libraryId?: string }): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan', info),
+  /** 按需读取本机技能正文（只传 source + 已扫描到的 id 与当前库归属，不回传路径） */
+  aiReadSkillBody: (req: { source: string; id: string; libraryId?: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/skills/read', req),
   /** 主进程 qua_ask_user 提问卡（绑定发起它的 runId）；渲染层按 runId 归属会话并原样回响应 */
   onAiQuestionRequest: (cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) => {
