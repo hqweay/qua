@@ -1110,7 +1110,7 @@ export class Layers {
       // 由有图标/无图标承载，塞个图形就把区分抹了）；缺省 → `·` 占位（命令行，
       // 不硬塞一个图标免得每行都长一样）
       if (r.icon) {
-        renderIcon(ico, r.icon, 'circle-help', level.compact ? 'sm' : 'md')
+        renderIcon(ico, r.icon, 'circle-help')
         if (r.iconColor) ico.style.setProperty('--value-c', r.iconColor)
       } else if (r.icon !== undefined) { /* 空白但占位 */ }
       else ico.textContent = '·'
