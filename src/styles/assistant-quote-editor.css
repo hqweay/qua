@@ -273,7 +273,7 @@
 
 .ai-batch .batch-msg-answer > .batch-msg-actions {
   justify-content: flex-start;
-  margin-top: var(--ui-gap-1);
+  margin-top: var(--ui-gap-3);
 }
 
 .ai-batch .batch-msg-action {

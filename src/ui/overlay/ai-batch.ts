@@ -52,7 +52,7 @@ import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
   assistantMessageClock, assistantMessageDateTime, assistantOutputSpeedLabel, assistantOutputSpeedText,
-  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer,
+  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer, formatWorkDuration,
   renderAssistantMarkdownElement, renderMarkdownInto, type AssistantWorkSnapshot, type AssistantWorkView,
   type MarkdownStreamRenderer,
 } from './assistant-work.ts'
@@ -311,6 +311,24 @@ function delegatedStatusLabel(status: DelegatedTaskStatusView['status']): string
     case 'interrupted': return t('ui.ai.delegation.status.interrupted')
     case 'running': return t('ui.ai.subagent.status.running')
   }
+}
+
+function delegatedPreviewText(task: DelegatedTaskStatusView): string {
+  const error = (task.error ?? '').trim()
+  const summary = (task.summary ?? '').trim()
+  const raw = error !== '' ? error : summary
+  if (raw !== '') {
+    const line = raw.replace(/\s+/g, ' ')
+    return line.length > 240 ? `${line.slice(0, 240)}…` : line
+  }
+  return task.status === 'running' ? '' : t('ui.ai.delegation.emptyResult')
+}
+
+function delegatedElapsedText(task: DelegatedTaskStatusView): string {
+  const start = task.startedAt
+  const end = task.completedAt
+  if (typeof start !== 'number' || typeof end !== 'number' || start <= 0 || end < start) return ''
+  return formatWorkDuration(end - start)
 }
 
 let modelMenuSeq = 0
@@ -2707,6 +2725,7 @@ export class BatchCard {
 
   private hasStreamData(snapshot: AssistantWorkSnapshot): boolean {
     return snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0
+      || (snapshot.subagents?.length ?? 0) > 0
       || snapshot.text !== '' || Boolean(snapshot.approvalTool)
       || snapshot.notice === 'reconnecting'
       || (snapshot.questionCards?.length ?? 0) > 0
@@ -3367,7 +3386,7 @@ export class BatchCard {
     return item
   }
 
-  private assistantMessageElement(turn: AssistantTurn, fresh: boolean, index: number): HTMLElement {
+  private assistantMessageElement(turn: AssistantTurn, fresh: boolean, index: number): HTMLElement | null {
     const answer = el('div', '', 'batch-msg batch-msg-answer')
     answer.dataset.role = 'assistant'
     answer.dataset.turnIndex = String(index)
@@ -3387,55 +3406,65 @@ export class BatchCard {
     }
     const hasWorkContent = snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0
       || (snapshot.subagents?.length ?? 0) > 0
+    let hasContent = false
     if (hasWorkContent) {
       const view = createAssistantWorkView(snapshot, {
         open: this.isWorkOpenAt(index, false),
         onToggle: next => this.setWorkOpenAt(index, next),
       })
       answer.append(view.element)
+      hasContent = true
     } else if ((snapshot.workMs ?? 0) >= 1000 && assistantWorkSummary(snapshot) !== '') {
       const view = createAssistantWorkView(snapshot, { interactive: false })
       answer.append(view.element)
+      hasContent = true
     }
     if (turn.questions?.length) {
       const cards = renderQuestionCards(turn.questions)
-      if (cards) answer.append(cards)
-    }
-    answer.append(renderAssistantMarkdownElement(turn.text))
-    if (turn.sources.length) {
-      const cites = el('div', '', 'batch-sources')
-      for (const source of turn.sources) {
-        const text = sourceText(source)
-        if (isAttachmentSourceId(source.id)) {
-          const name = source.name || t('ui.ai.attachments.unnamed')
-          const label = t('ui.ai.attachments.source', { name, text })
-          const cite = el('span', '', 'batch-cite batch-cite-attachment')
-          cite.setAttribute('aria-label', label)
-          cite.dataset.tip = label
-          const citeIco = el('span', '', 'batch-cite-ico')
-          renderIcon(citeIco, 'lucide:paperclip', 'paperclip', 'sm')
-          cite.append(citeIco, el('span', name, 'batch-cite-tag ui-ellipsis'), el('span', text, 'batch-cite-label ui-ellipsis'))
-          cites.append(cite)
-          continue
-        }
-        const cite = el('button', '', 'batch-cite')
-        cite.type = 'button'
-        cite.setAttribute('aria-label', t('ui.ai.assistant.source', { text }))
-        cite.dataset.tip = t('ui.ai.assistant.source', { text })
-        const citeIco = el('span', '', 'batch-cite-ico')
-        renderIcon(citeIco, 'lucide:link', 'link', 'sm')
-        cite.append(citeIco, el('span', t('ui.ai.assistant.sourceTag'), 'batch-cite-tag'), el('span', text, 'batch-cite-label ui-ellipsis'))
-        cite.onclick = () => this.locate(source.id)
-        cites.append(cite)
+      if (cards) {
+        answer.append(cards)
+        hasContent = true
       }
-      answer.append(cites)
     }
-    answer.append(this.messageActions(turn.text, {
-      from: 'assistant', answerText: turn.text,
-      ...(turn.answeredAt !== undefined ? { time: turn.answeredAt } : {}),
-      ...(turn.outputSpeed ? { speed: turn.outputSpeed } : {}),
-    }))
-    return answer
+    // 只有工具/子代理活动、尚无正文的父轮：只显示真实工作记录，不画空白回答气泡/操作栏，也不伪装完成。
+    if (turn.text.trim() !== '') {
+      answer.append(renderAssistantMarkdownElement(turn.text))
+      hasContent = true
+      if (turn.sources.length) {
+        const cites = el('div', '', 'batch-sources')
+        for (const source of turn.sources) {
+          const text = sourceText(source)
+          if (isAttachmentSourceId(source.id)) {
+            const name = source.name || t('ui.ai.attachments.unnamed')
+            const label = t('ui.ai.attachments.source', { name, text })
+            const cite = el('span', '', 'batch-cite batch-cite-attachment')
+            cite.setAttribute('aria-label', label)
+            cite.dataset.tip = label
+            const citeIco = el('span', '', 'batch-cite-ico')
+            renderIcon(citeIco, 'lucide:paperclip', 'paperclip', 'sm')
+            cite.append(citeIco, el('span', name, 'batch-cite-tag ui-ellipsis'), el('span', text, 'batch-cite-label ui-ellipsis'))
+            cites.append(cite)
+            continue
+          }
+          const cite = el('button', '', 'batch-cite')
+          cite.type = 'button'
+          cite.setAttribute('aria-label', t('ui.ai.assistant.source', { text }))
+          cite.dataset.tip = t('ui.ai.assistant.source', { text })
+          const citeIco = el('span', '', 'batch-cite-ico')
+          renderIcon(citeIco, 'lucide:link', 'link', 'sm')
+          cite.append(citeIco, el('span', t('ui.ai.assistant.sourceTag'), 'batch-cite-tag'), el('span', text, 'batch-cite-label ui-ellipsis'))
+          cite.onclick = () => this.locate(source.id)
+          cites.append(cite)
+        }
+        answer.append(cites)
+      }
+      answer.append(this.messageActions(turn.text, {
+        from: 'assistant', answerText: turn.text,
+        ...(turn.answeredAt !== undefined ? { time: turn.answeredAt } : {}),
+        ...(turn.outputSpeed ? { speed: turn.outputSpeed } : {}),
+      }))
+    }
+    return hasContent ? answer : null
   }
 
   private steerInterruptedElement(steer: AssistantSteerRecord): HTMLElement | null {
@@ -3487,7 +3516,8 @@ export class BatchCard {
       const fresh = freshLast && index === history.length - 1
       list.append(this.renderUserMessageBubble(turn, fresh, false, index))
       for (const steer of turn.steers ?? []) this.appendSteerMessage(list, steer, index, false)
-      list.append(this.assistantMessageElement(turn, fresh, index))
+      const answer = this.assistantMessageElement(turn, fresh, index)
+      if (answer) list.append(answer)
     })
     const pending = this.pendingQuestion.trim()
     if (this.state === 'generating' && pending !== '') {
@@ -3551,27 +3581,83 @@ export class BatchCard {
   /** 父对话里的委派任务摘要：直接读任务记录视图，不复制子会话历史。 */
   refreshDelegatedTasks(tasks: readonly DelegatedTaskStatusView[]): void {
     const shown = tasks.slice(0, 8)
-    const key = JSON.stringify(shown.map(task => [task.taskId, task.status, task.title, task.summary, task.error]))
+    const key = JSON.stringify(shown.map(task => [
+      task.taskId, task.status, task.title, task.summary, task.error, task.startedAt, task.completedAt,
+    ]))
     this.delegatedBox.hidden = shown.length === 0
     if (key === this.delegatedKey) return
     this.delegatedKey = key
     this.delegatedBox.replaceChildren()
     if (shown.length === 0) return
     const head = el('div', '', 'batch-delegated-head')
-    head.append(el('strong', t('ui.ai.delegation.title'), 'batch-delegated-title'))
+    head.append(el('span', t('ui.ai.delegation.panelTitle'), 'batch-delegated-title ui-ellipsis'))
+    const count = el('span', shown.length < tasks.length ? `${shown.length}/${tasks.length}` : String(shown.length), 'batch-delegated-count')
+    count.dataset.tip = t('ui.ai.delegation.title')
+    head.append(count)
     this.delegatedBox.append(head)
     for (const task of shown) {
       const item = el('details', '', 'batch-delegated-item')
       item.dataset.taskId = task.taskId
       item.dataset.status = task.status
       const summary = el('summary', '', 'batch-delegated-summary')
-      summary.append(
-        el('span', task.title || task.taskId, 'batch-delegated-name ui-ellipsis'),
-        el('span', delegatedStatusLabel(task.status), 'batch-delegated-status'),
-        el('span', task.taskId, 'batch-delegated-id ui-ellipsis'),
-      )
-      const body = el('div', task.summary ?? task.error ?? t('ui.ai.delegation.emptyResult'), 'batch-delegated-result')
-      item.append(summary, body)
+      const avatar = el('span', '', 'batch-delegated-avatar')
+      avatar.dataset.status = task.status
+      renderIcon(avatar, 'lucide:bot', 'bot', 'sm')
+      const main = el('span', '', 'batch-delegated-main')
+      const top = el('span', '', 'batch-delegated-top')
+      const name = el('span', task.title || task.taskId, 'batch-delegated-name ui-ellipsis')
+      const trailing = el('span', '', 'batch-delegated-trailing')
+      const elapsed = delegatedElapsedText(task)
+      const active = task.status === 'running'
+      const failed = task.status === 'failed' || task.status === 'interrupted'
+      const showStatus = active || failed || task.status === 'cancelled' || elapsed === ''
+      if (showStatus) {
+        const status = el('span', delegatedStatusLabel(task.status), 'batch-delegated-status')
+        status.dataset.status = task.status
+        trailing.append(status)
+      }
+      if (elapsed !== '') {
+        if (showStatus) trailing.append(el('span', '·', 'batch-delegated-sep'))
+        const time = el('span', elapsed, 'batch-delegated-elapsed')
+        time.dataset.tip = elapsed
+        trailing.append(time)
+      }
+      top.append(name, trailing)
+      const meta = el('span', '', 'batch-delegated-meta')
+      const previewText = delegatedPreviewText(task)
+      if (previewText !== '') {
+        const preview = el('span', previewText, 'batch-delegated-preview ui-ellipsis')
+        preview.dataset.tone = (task.error ?? '').trim() !== '' ? 'error' : 'text'
+        preview.dataset.tip = previewText
+        meta.append(preview)
+      } else {
+        meta.hidden = true
+      }
+      main.append(top, meta)
+      const chev = el('span', '', 'batch-delegated-chev')
+      renderIcon(chev, 'lucide:chevron-right', 'chevron-right', 'sm')
+      summary.append(avatar, main, chev)
+      item.append(summary)
+      const error = (task.error ?? '').trim()
+      const detail = (task.summary ?? '').trim()
+      const terminal = task.status !== 'running'
+      const hasBody = error !== '' || detail !== '' || terminal
+      item.dataset.static = hasBody ? '0' : '1'
+      chev.hidden = !hasBody
+      if (!hasBody) {
+        summary.addEventListener('click', event => {
+          event.preventDefault()
+          event.stopPropagation()
+        })
+      } else {
+        const body = el('div', '', 'batch-delegated-result')
+        if (error !== '') body.append(el('div', error, 'batch-delegated-error'))
+        if (detail !== '') body.append(el('div', detail, 'batch-delegated-detail'))
+        if (error === '' && detail === '' && terminal) {
+          body.append(el('div', t('ui.ai.delegation.emptyResult'), 'batch-delegated-empty'))
+        }
+        item.append(body)
+      }
       this.delegatedBox.append(item)
     }
   }

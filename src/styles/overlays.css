@@ -3015,51 +3015,208 @@
   line-height: var(--ui-lh-tight);
   overflow-wrap: anywhere;
 }
+/* 父对话里的委派任务：沿用 T3 SubagentsPanel 行（头像/标题/状态+耗时/预览，details 展开结果与错误）。 */
 .ai-batch .batch-delegated {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-1);
-  max-height: 180px;
-  overflow: auto;
-  padding: var(--ui-gap-2) var(--ui-gap-5);
+  gap: var(--ui-gap-2);
+  max-height: min(12rem, 35dvh);
+  overflow-y: auto;
+  overscroll-behavior: auto;
+  scrollbar-gutter: stable;
+  padding: var(--ui-gap-2) var(--ui-gap-5) var(--ui-gap-3);
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface);
   font-size: var(--ui-fs-xs);
 }
 .ai-batch .batch-delegated-head {
   display: flex;
   align-items: center;
   gap: var(--ui-gap-2);
-  color: var(--ui-text-secondary);
+  min-width: 0;
+  min-height: var(--ui-btn-h);
+  padding-inline: var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+}
+.ai-batch .batch-delegated-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: var(--ui-fw-medium);
+}
+.ai-batch .batch-delegated-count {
+  flex: none;
+  padding: 0 var(--ui-gap-1);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  font-variant-numeric: tabular-nums;
 }
 .ai-batch .batch-delegated-item {
   min-width: 0;
+  border-radius: var(--ui-radius-lg);
+  background: transparent;
+  transition: background-color var(--ui-dur-1) var(--ui-ease-out);
+}
+.ai-batch .batch-delegated-item:hover {
+  background: var(--ui-bg-hover);
 }
 .ai-batch .batch-delegated-summary {
   display: flex;
   align-items: center;
+  gap: var(--ui-gap-4);
+  min-width: 0;
+  padding: var(--ui-gap-3) var(--ui-gap-2);
+  border-radius: inherit;
+  list-style: none;
+  cursor: pointer;
+  outline: none;
+  color: inherit;
+}
+.ai-batch .batch-delegated-summary::-webkit-details-marker {
+  display: none;
+}
+.ai-batch .batch-delegated-summary:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+.ai-batch .batch-delegated-item[data-static='1'] .batch-delegated-summary {
+  cursor: default;
+}
+.ai-batch .batch-delegated-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+}
+.ai-batch .batch-delegated-avatar[data-status='running'] {
+  border-color: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.ai-batch .batch-delegated-avatar[data-status='failed'],
+.ai-batch .batch-delegated-avatar[data-status='interrupted'] {
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger);
+}
+.ai-batch .batch-delegated-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+.ai-batch .batch-delegated-top {
+  display: flex;
+  align-items: center;
   gap: var(--ui-gap-2);
   min-width: 0;
-  cursor: pointer;
 }
 .ai-batch .batch-delegated-name {
   flex: 1 1 auto;
   min-width: 0;
   color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-normal);
 }
-.ai-batch .batch-delegated-status {
-  flex: 0 0 auto;
-  color: var(--ui-text-secondary);
+.ai-batch .batch-delegated-trailing {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  font-variant-numeric: tabular-nums;
 }
-.ai-batch .batch-delegated-id {
-  flex: 0 1 40%;
+.ai-batch .batch-delegated-status[data-status='running'] {
+  color: var(--ui-accent);
+}
+.ai-batch .batch-delegated-status[data-status='failed'],
+.ai-batch .batch-delegated-status[data-status='interrupted'] {
+  color: var(--ui-danger);
+}
+.ai-batch .batch-delegated-sep,
+.ai-batch .batch-delegated-elapsed {
   color: var(--ui-text-tertiary);
 }
+.ai-batch .batch-delegated-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+}
+.ai-batch .batch-delegated-meta[hidden] {
+  display: none;
+}
+.ai-batch .batch-delegated-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ai-batch .batch-delegated-preview[data-tone='error'] {
+  color: var(--ui-danger);
+}
+.ai-batch .batch-delegated-chev {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-icon-md);
+  height: var(--ui-icon-md);
+  color: var(--ui-text-tertiary);
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
+}
+.ai-batch .batch-delegated-chev .ico {
+  transition: transform var(--ui-dur-1) var(--ui-ease-out);
+}
+.ai-batch .batch-delegated-item:hover .batch-delegated-chev,
+.ai-batch .batch-delegated-item:focus-within .batch-delegated-chev,
+.ai-batch .batch-delegated-item[open] .batch-delegated-chev {
+  opacity: var(--ui-soft);
+}
+.ai-batch .batch-delegated-item[open] .batch-delegated-chev .ico {
+  transform: rotate(90deg);
+}
+.ai-batch .batch-delegated-item[data-static='1'] .batch-delegated-chev,
+.ai-batch .batch-delegated-chev[hidden] {
+  display: none;
+}
 .ai-batch .batch-delegated-result {
-  margin: var(--ui-gap-1) 0 0 var(--ui-gap-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  margin-inline-start: calc(var(--ui-btn-h) + var(--ui-gap-4));
+  padding: var(--ui-gap-1) var(--ui-gap-2) var(--ui-gap-3) 0;
   color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.ai-batch .batch-delegated-error {
+  color: var(--ui-danger);
+}
+.ai-batch .batch-delegated-detail {
+  color: var(--ui-text-secondary);
+}
+.ai-batch .batch-delegated-empty {
+  color: var(--ui-text-tertiary);
 }
 .ai-batch .batch-status[data-tone='error'] { color: var(--ui-danger); }
 
