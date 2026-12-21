@@ -61722,6 +61722,102 @@ await check('T577 Enter 拆块风格：设置·界面默认 Roam，可切 Logseq
   assert(leafCase.origKids === 0, `新块不应成为叶子的子块：${JSON.stringify(leafCase)}`)
   assert(leafCase.rightId !== '' && leafCase.rightDepth === leafCase.depth, `叶子块右半应进下一同级：${JSON.stringify(leafCase)}`)
 
+  // 块首：两档共用同一规则（上方空块、原块不动）
+  const headId = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const host = window.__qua.blocks().find((b) => b.id !== rootId && b.children === 0 && b.text.length > 3)
+    return ed.insert.insertBlockAfter(host.id, '块首甲乙')
+  })
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), headId)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const headCase = await page.evaluate(({ headId }) => {
+    const rows = [...document.querySelectorAll('.blk[data-block-id]')]
+    const idx = rows.findIndex((el) => el.dataset.blockId === headId)
+    const orig = window.__qua.blocks().find((b) => b.id === headId)
+    const sel = window.__qua.snapshot().selection
+    return {
+      origText: orig?.text ?? '',
+      depth: Number(rows[idx]?.dataset.depth ?? -1),
+      aboveId: sel?.aBlock ?? '',
+      aboveText: window.__qua.blocks().find((b) => b.id === sel?.aBlock)?.text ?? 'x',
+      aboveDepth: Number(rows.find((el) => el.dataset.blockId === sel?.aBlock)?.dataset.depth ?? -2),
+      before: rows[idx - 1]?.dataset.blockId === sel?.aBlock,
+    }
+  }, { headId })
+  assert(headCase.origText === '块首甲乙', `块首 Enter 原块一字不动：${JSON.stringify(headCase)}`)
+  assert(
+    headCase.aboveId !== headId && headCase.aboveText === '' && headCase.aboveDepth === headCase.depth && headCase.before,
+    `块首 Enter 应在原块上方插空块：${JSON.stringify(headCase)}`,
+  )
+
+  // 块尾：两档共用（展开有子块 ⇒ 首个子块空块）
+  const tailFx = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const host = window.__qua.blocks().find((b) => b.id !== rootId && b.children === 0 && b.text.length > 3)
+    const tid = ed.insert.insertBlockAfter(host.id, '尾父')
+    const kid = ed.insert.insertBlockAfter(tid, '尾子')
+    ed.struct.indent(kid)
+    return { tid }
+  })
+  await page.evaluate((id) => window.__qua.focusBlock(id, 2), tailFx.tid)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const tailCase = await page.evaluate(({ tid }) => {
+    const rows = [...document.querySelectorAll('.blk[data-block-id]')]
+    const idx = rows.findIndex((el) => el.dataset.blockId === tid)
+    const orig = window.__qua.blocks().find((b) => b.id === tid)
+    const sel = window.__qua.snapshot().selection
+    return {
+      origText: orig?.text ?? '',
+      origKids: orig?.children ?? -1,
+      depth: Number(rows[idx]?.dataset.depth ?? -1),
+      childId: sel?.aBlock ?? '',
+      childText: window.__qua.blocks().find((b) => b.id === sel?.aBlock)?.text ?? 'x',
+      childDepth: Number(rows.find((el) => el.dataset.blockId === sel?.aBlock)?.dataset.depth ?? -2),
+      firstChildDom: rows[idx + 1]?.dataset.blockId === sel?.aBlock,
+    }
+  }, tailFx)
+  assert(tailCase.origText === '尾父' && tailCase.origKids === 2, `块尾 Enter 应保留原块并多一个子块：${JSON.stringify(tailCase)}`)
+  assert(
+    tailCase.childId !== '' && tailCase.childText === '' && tailCase.childDepth === tailCase.depth + 1 && tailCase.firstChildDom,
+    `块尾 Enter 展开有子块应插空的首个子块：${JSON.stringify(tailCase)}`,
+  )
+
+  // 同块选区 + Enter：先删选区，再按风格拆（原块留左半，右半进下一同级）
+  const selId = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const host = window.__qua.blocks().find((b) => b.id !== rootId && b.children === 0 && b.text.length > 3)
+    return ed.insert.insertBlockAfter(host.id, 'abcdefghij')
+  })
+  await page.evaluate((id) => window.__qua.focusBlock(id, 2), selId)
+  await page.keyboard.down('Shift')
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
+  await page.keyboard.up('Shift')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const selCase = await page.evaluate(({ selId }) => {
+    const blocks = window.__qua.blocks()
+    const orig = blocks.find((b) => b.id === selId)
+    const right = blocks.find((b) => b.text === 'ghij')
+    const sel = window.__qua.snapshot().selection
+    return {
+      origText: orig?.text ?? '',
+      rightId: right?.id ?? '',
+      leaked: blocks.some((b) => b.text.includes('cdef')),
+      sel,
+    }
+  }, { selId })
+  assert(selCase.origText === 'ab' && !selCase.leaked, `选区应先删再拆：${JSON.stringify(selCase)}`)
+  assert(selCase.rightId !== '' && selCase.sel?.aBlock === selCase.rightId && selCase.sel?.aOff === 0, `右半应进新块且光标落 0 位：${JSON.stringify(selCase)}`)
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(120)
+  const undoneSel = await page.evaluate(({ selId }) => window.__qua.blocks().find((b) => b.id === selId)?.text ?? '', { selId })
+  assert(undoneSel === 'abcdefghij', `选区删除 + 拆分应一步撤销：${undoneSel}`)
+
   await ctx.close()
   return '设置·界面两档；默认 Roam；切 Logseq 落盘；段中拆原块留左半/子树，右半按落点进首子或同级'
 })

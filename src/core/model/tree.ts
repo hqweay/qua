@@ -626,10 +626,28 @@ export function cloneSubtree(b: Block): { block: Block; idMap: Map<string, strin
 
 /**
  * Enter 拆块风格（设备偏好）：
- *   · `roam`（默认）——块中拆：左半进上方新块，原块保 id/右半/子树；
- *   · `logseq`——原块留左半/id/属性/子树，右半进新块（展开有子块⇒首子，否则下一同级）。
+ *   · `roam`（默认）——段中拆：左半进上方新块，原块保 id/右半/子树；
+ *   · `logseq`——段中拆：原块留左半/id/属性/子树，右半进新块（展开有子块⇒首子，否则下一同级）。
+ * 其余 Enter 场景（块首／块尾／空块/根块/选区删后再断）两档共用同一套规则。
  */
 export type EnterStyle = 'roam' | 'logseq'
+
+export type EnterPlace = 'above' | 'child' | 'sibling'
+
+/**
+ * Enter 的一步结果（纯数据；由 `enterPlan` 一次算出）：
+ *   · `outdent` —— 空块缩进 ≥ 2 层：不建块，整块退出这一层；
+ *   · `head` —— 非空块块首：上方插空块，原块不动；
+ *   · `tail` —— 块尾/空顶层/有身份根：按 `site` 新建一个空块；
+ *   · `split` —— 段中拆：`kept` 指定哪一半留在原块，`site` 指定另一半新块落哪；
+ *     只有这一格受风格影响（默认档：左半进上方；原块留左档：原块留左半，右半按 `site` 进首子/下一同级）。
+ */
+export type EnterPlan =
+  | { kind: 'outdent' }
+  | { kind: 'head' }
+  | { kind: 'tail'; site: 'child' | 'sibling' }
+  | { kind: 'split'; kept: 'right'; site: 'above' }
+  | { kind: 'split'; kept: 'left'; site: 'child' | 'sibling' }
 
 /**
  * Enter 拆块（块中：同级拆）。
@@ -704,48 +722,48 @@ export function splitBlockIntoFirstChild(doc: Doc, id: string, offset: number): 
 }
 
 /**
- * **Enter 的落点判定**（2026-10-20 第四次修订）。
+ * **Enter 的唯一判据**（纯函数、只读）：光标位置 × 块状态 × 风格 ⇒ 这一步怎么落。
  *
- * 纯函数、只读 —— 之所以把它从 `editor.split()` 里提出来：这条规则**翻过两次**
- * （先「一律同级」，实机试过后改回「有子块⇒子块」；再把块中改成同级拆），
- * 必须有单测钉着，否则下次又会被悄悄改掉而门禁全绿。
+ * 规则表（两档共用；唯一按风格分岔的是 `0 < offset < len` 的段中拆）：
+ *   · **空块且缩进 ≥ 2 层** ⇒ `outdent`（Enter 退化成反缩进，不建新块；折叠/展开不改变这格）
+ *   · **空块在顶层** ⇒ `tail`（按展开有子块 ⇒ 首个子块，否则下一同级建空块）
+ *   · **块首非空**（`offset === 0`）⇒ `head`（原块一字不动，上方插空块；两档相同）
+ *   · **块尾**（`offset >= len`）⇒ `tail`（展开有子块 ⇒ 首个子块；折叠/无子块 ⇒ 下一同级）
+ *   · **段中拆**（`0 < offset < len`）——
+ *       - 默认档：`kept:'right', site:'above'`（左半成上方新块；原块留右半/子树，光标在原块）
+ *       - 原块留左档：`kept:'left', site: 展开有子块 ? 'child' : 'sibling'`（原块留左半/属性/子树）
+ *   · **根块**（无父）：无身份内容根段中 ⇒ `kept:'left', site:'child'`；其余（页/日记/块首尾/空）
+ *     ⇒ `tail child`（只插空的首子块，不拆根正文）
  *
- * 四支：
- *   · **空块且缩进 ≥ 2 层** ⇒ `outdent`（Enter 退化成反缩进，不建新块）
- *   · **块中**（offset < 文本长度）⇒ `split`（同级拆：左半成上方新块，原块保 id/右半/子树）
- *   · **块尾 ＋ 有子块且展开** ⇒ `child`（**首个子块**，插在现有子块之前）
- *   · **块尾 ＋ 无子块 / 折叠** ⇒ `sibling`（同级空块）
+ * `textLen` 供「同块选区删后再断」：传删掉选区后的长度，判据仍读原块结构。
+ * `offset` 越界按 `[0, len]` 夹紧；`site:'sibling'` 从不给根块（根没有兄弟位）。
  *
- * ⚠️ **section 根不走本函数**（`editor.split` 先判 `loc.parent === null`）：
- *    无身份的内容根中间拆成首子块；有身份的根仍插空首子块。本函数只判非根块。
- *
- * `outdent` 的判据：文本**长度 0**（空格不算）＋ **父块不是 section 根**
- * （即 `loc.parent` 自己还有父块）。顶层内容块（父 = 页/天根）不能反缩进，仍走 `sibling`/`child`。
- *
- * 规则的四个分支：
- *   · 折叠 ⇒ 同级；
- *   · 空块（有父块）⇒ 反缩进；
- *   · 块中 ⇒ 同级拆（左半在上、原块保右半＋子块）；
- *   · 块尾 ＋ 展开有子块 ⇒ 插首个子块；块尾 ＋ 无子块 ⇒ 同级。
- *
- * ⇒ 「折叠 ⇒ 同级」尤其重要：折叠时子树看不见，再插子块会**插进一个不可见的层**。
+ * 「折叠 ⇒ 同级」尤其重要：折叠时子树看不见，再插子块会插进一个不可见的层。
  */
-export function enterKind(doc: Doc, id: string, offset: number): 'split' | 'child' | 'sibling' | 'outdent' {
+export function enterPlan(
+  doc: Doc,
+  id: string,
+  offset: number,
+  style: EnterStyle = 'roam',
+  textLen?: number,
+): EnterPlan | null {
   const loc = locate(doc, id)
-  if (!loc) return 'sibling'
-  const len = plainLen(loc.block.content)
-  if (len === 0 && canOutdent(doc, loc.parent)) return 'outdent'
-  if (offset < len) return 'split'
-  return enterPlacementOf(doc, id)
-}
-
-/**
- * Enter 新块落点（原块留左半档拆出的右半块与块尾新建共用）：
- * 展开且有活子块 ⇒ 首个子块；折叠或无子块 ⇒ 下一同级。
- */
-export function enterPlacementOf(doc: Doc, id: string): 'child' | 'sibling' {
-  const loc = locate(doc, id)
-  return loc && hasLiveChildren(loc.block) && !isFolded(doc, loc.block.id) ? 'child' : 'sibling'
+  if (!loc) return null
+  const len = Math.max(0, textLen ?? plainLen(loc.block.content))
+  const off = Math.max(0, Math.min(offset, len))
+  if (loc.parent === null) {
+    if (!hasIdentity(loc.block) && off > 0 && off < len) return { kind: 'split', kept: 'left', site: 'child' }
+    return { kind: 'tail', site: 'child' }
+  }
+  const site = hasLiveChildren(loc.block) && !isFolded(doc, loc.block.id) ? 'child' : 'sibling'
+  if (len === 0) {
+    if (canOutdent(doc, loc.parent)) return { kind: 'outdent' }
+    return { kind: 'tail', site }
+  }
+  if (off === 0) return { kind: 'head' }
+  if (off >= len) return { kind: 'tail', site }
+  if (style === 'logseq') return { kind: 'split', kept: 'left', site }
+  return { kind: 'split', kept: 'right', site: 'above' }
 }
 
 /**
@@ -767,7 +785,7 @@ function canOutdent(doc: Doc, parent: Block | null): boolean {
  *   · `splitBlockBefore` —— 光标在块**中**，右半非空 ⇒ **同级拆**（左半成上方新块）；
  *   · 本函数 —— 光标在块**尾**且**无子块（或已折叠）** ⇒ 建一个**同级**空块（建）。
  *
- * ⚠️ 它**不判断**该不该建同级——那是 `enterKind()` 的事。本函数只管「插」。
+ * ⚠️ 它**不判断**该不该建同级——那是 `enterPlan()` 的事。本函数只管「插」。
  * ⚠️ 子树**原地不动**：同级新块插在兄弟列表里，不碰 `children`。
  */
 export function insertSiblingAfter(doc: Doc, id: string): Block | null {

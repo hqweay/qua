@@ -2304,7 +2304,7 @@ export const MSG = {
   'ui.settings.propsLine': '块下属性',
   'ui.settings.propsLineHint': '默认将属性收为一行。可在单个块的属性菜单中调整。',
   'ui.settings.enterStyle': 'Enter 拆块风格',
-  'ui.settings.enterStyleHint': '段落中间按 Enter 时：Roam 把前半句移入上方新块、原块留下半；Logseq 原块保留前半句、属性与子树，后半句进下方新块。',
+  'ui.settings.enterStyleHint': '块首、块尾、空块、选区与根块按 Enter 两档同规则；只有段中拆不同：Roam 把前半句移入上方新块、原块留下半；Logseq 原块保留前半句、属性与子树，后半句进新块（展开有子块时为首个子块，否则下一同级）。',
   'ui.settings.enterStyleRoam': 'Roam',
   'ui.settings.enterStyleLogseq': 'Logseq',
   'ui.settings.imageAvif': '图片导入',

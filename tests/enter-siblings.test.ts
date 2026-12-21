@@ -1,22 +1,21 @@
 /**
- * **Enter 的落点规则**。
+ * **Enter 的落点规则（`enterPlan` 的唯一判据）**。
  *
- * 为什么值得单测：这条规则**翻过几次**——最初定成「块尾一律同级」，但实机试下来不对：
- * 「子块展开时在块尾 Enter，新块跨过整棵树不合适，应该是子块」。⇒ 改成「有子块⇒子块」。
- * 随后又定「块中拆」：从「右半成子块」改成**同级拆**；再补「空块 + 深层 ⇒ 反缩进」。
- * 这种「改了又改」的规则必须有断言钉住，否则下次又被悄悄改掉而门禁全绿。
- *
- * 规则：
+ * 两档风格只在「段中拆」（0 < offset < len）分岔；其余场景（块首/块尾/空块/根块）
+ * 两档共用同一套规则：
  *   · 折叠 ⇒ 同级；无子块 ⇒ 同级；有子块且展开 ⇒ **子块**（插成首个）。
- *   · 块中 ⇒ **同级拆**：左半进上方新块，原块保 id／右半／子树；值属性随前半走（身份留原块）。
- *   · 块首（offset=0，前半没有字）⇒ 同级拆的退化形：上方**空**块不带属性，值属性原地不动。
- *   · 块尾 + 展开有子块 ⇒ 首个子块；块尾 + 无子块 ⇒ 同级。
+ *   · 块首（非空 offset=0）⇒ 上方**空**块，原块一字不动。
+ *   · 块尾 + 展开有子块 ⇒ 首个子块；块尾 + 无子块/折叠 ⇒ 同级。
+ *   · 空块 + 缩进 ≥ 2 层 ⇒ 反缩进；空顶层 ⇒ 首子/同级空块。
+ *   · 段中拆默认档：左半进上方新块，原块保 id／右半／子树；值属性随前半走（身份留原块）。
+ *   · 段中拆原块留左档：原块留左半/id/属性/子树，右半进新块（展开有子块⇒首子，否则同级）。
+ *   · 根块：无身份内容根段中 ⇒ 左半留根、右半首子块；有身份根一律只插空首子块。
  *
  * 隐式不变量：**子块永远留在原 id**。旧实现把子树搬给右半（新 id），已纠正。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { enterKind, enterPlacementOf, flatten, insertFirstChild, insertSiblingAfter, locate, outdentBlock, outdentMove, parentSiblingSlot, splitBlockBefore, splitBlockIntoFirstChild } from '../src/core/model/tree.ts'
+import { enterPlan, flatten, insertFirstChild, insertSiblingAfter, locate, outdentBlock, outdentMove, parentSiblingSlot, splitBlockBefore, splitBlockIntoFirstChild } from '../src/core/model/tree.ts'
 import { writeBlockContent } from '../src/core/model/model.ts'
 import type { Block, Doc } from '../src/core/model/model.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
@@ -32,36 +31,43 @@ function fixture(): Doc {
   return { roots: [a, b] }
 }
 
-test('Enter 块中 Enter ⇒ split（同级拆，不再是建子块）', () => {
+test('Enter 段中拆：Roam 左半上方、Logseq 原块留左半（唯一风格分岔）', () => {
   const doc = fixture()
-  assert.equal(enterKind(doc, 'a', 1), 'split')
-  assert.equal(enterKind(doc, 'a', 2), 'split')
+  assert.deepEqual(enterPlan(doc, 'a1', 1, 'roam'), { kind: 'split', kept: 'right', site: 'above' })
+  assert.deepEqual(enterPlan(doc, 'a11', 1, 'roam'), { kind: 'split', kept: 'right', site: 'above' })
+  assert.deepEqual(enterPlan(doc, 'a1', 1, 'logseq'), { kind: 'split', kept: 'left', site: 'child' }, '展开有子块 ⇒ 首个子块')
+  assert.deepEqual(enterPlan(doc, 'a11', 1, 'logseq'), { kind: 'split', kept: 'left', site: 'sibling' }, '叶子块也是同级')
+  doc.folded = { a1: true }
+  assert.deepEqual(enterPlan(doc, 'a1', 1, 'logseq'), { kind: 'split', kept: 'left', site: 'sibling' }, '折叠态必须建同级，否则新块插进不可见的层')
+  assert.deepEqual(enterPlan(doc, 'a1', 1, 'roam'), { kind: 'split', kept: 'right', site: 'above' }, '折叠不改 Roam 段中拆')
 })
 
-test('Logseq 风格新块落点：展开且有活子块 ⇒ 首个子块；折叠或无子块 ⇒ 下一同级', () => {
+test('Enter 两档共用：块尾 + 展开有子块 ⇒ 首个子块', () => {
   const doc = fixture()
-  assert.equal(enterPlacementOf(doc, 'a'), 'child')
-  assert.equal(enterPlacementOf(doc, 'b'), 'sibling')
-  assert.equal(enterPlacementOf(doc, 'a11'), 'sibling')
-  doc.folded = { a: true }
-  assert.equal(enterPlacementOf(doc, 'a'), 'sibling', '折叠态必须建同级，否则新块插进不可见的层')
+  assert.deepEqual(enterPlan(doc, 'a1', 2, 'roam'), { kind: 'tail', site: 'child' })
+  assert.deepEqual(enterPlan(doc, 'a1', 2, 'logseq'), { kind: 'tail', site: 'child' })
 })
 
-test('Enter 块尾 + 有子块且展开 ⇒ child（插首个子块）', () => {
+test('Enter 两档共用：块尾 + 无子块 ⇒ 下一同级', () => {
   const doc = fixture()
-  assert.equal(enterKind(doc, 'a', 3), 'child', '有子块且展开时，块尾 Enter 应建子块')
+  assert.deepEqual(enterPlan(doc, 'a11', 3, 'roam'), { kind: 'tail', site: 'sibling' })
+  assert.deepEqual(enterPlan(doc, 'a11', 3, 'logseq'), { kind: 'tail', site: 'sibling' })
 })
 
-test('Enter 块尾 + 无子块 ⇒ sibling（同级）', () => {
+test('Enter 两档共用：块尾 + **折叠** ⇒ 同级', () => {
   const doc = fixture()
-  assert.equal(enterKind(doc, 'b', 1), 'sibling')
-  assert.equal(enterKind(doc, 'a11', 3), 'sibling')
+  doc.folded = { a1: true }
+  assert.deepEqual(enterPlan(doc, 'a1', 2, 'roam'), { kind: 'tail', site: 'sibling' })
+  assert.deepEqual(enterPlan(doc, 'a1', 2, 'logseq'), { kind: 'tail', site: 'sibling' })
 })
 
-test('Enter 块尾 + **折叠** ⇒ sibling（子树看不见时不许往里塞）', () => {
+test('Enter 两档共用：块首非空 ⇒ head（原块不动）；空块深层 ⇒ outdent', () => {
   const doc = fixture()
-  doc.folded = { a: true }
-  assert.equal(enterKind(doc, 'a', 3), 'sibling', '折叠态必须建同级，否则新块插进不可见的层')
+  assert.deepEqual(enterPlan(doc, 'a1', 0, 'roam'), { kind: 'head' })
+  assert.deepEqual(enterPlan(doc, 'a1', 0, 'logseq'), { kind: 'head' })
+  writeBlockContent(doc.roots[0]!.children[0]!.children[0]!, [])
+  assert.deepEqual(enterPlan(doc, 'a11', 0, 'roam'), { kind: 'outdent' })
+  assert.deepEqual(enterPlan(doc, 'a11', 0, 'logseq'), { kind: 'outdent' })
 })
 
 test('Enter child 分支：新块是**第一个**子块，既有子块顺次后移且不丢', () => {
@@ -157,17 +163,17 @@ test('Enter 块首拆：前半没有字 ⇒ 属性原地不动，上方空块不
 test('Enter（第四次修订）空块 + 缩进 ≥ 2 层 ⇒ outdent（Enter 反缩进，不建块）', () => {
   const doc = fixture()
   writeBlockContent(doc.roots[0]!.children[0]!.children[0]!, []) // a11（深度 2）
-  assert.equal(enterKind(doc, 'a11', 0), 'outdent')
+  for (const style of ['roam', 'logseq'] as const) assert.deepEqual(enterPlan(doc, 'a11', 0, style), { kind: 'outdent' })
 })
 
-test('Enter（第四次修订）顶层内容块 / 根块不反缩进；非空块仍走 split', () => {
+test('Enter（第四次修订）顶层内容块 / 根块不反缩进；非空块块首是 head', () => {
   const doc = fixture()
   writeBlockContent(doc.roots[0]!, []) // a 是根块
-  assert.notEqual(enterKind(doc, 'a', 0), 'outdent')
+  assert.deepEqual(enterPlan(doc, 'a', 0, 'roam'), { kind: 'tail', site: 'child' })
   writeBlockContent(doc.roots[0]!.children[0]!, []) // a1 深度 1（父是根）
-  assert.notEqual(enterKind(doc, 'a1', 0), 'outdent', '顶层内容块反缩进会离开 section')
+  assert.deepEqual(enterPlan(doc, 'a1', 0, 'logseq'), { kind: 'tail', site: 'child' })
   writeBlockContent(doc.roots[0]!.children[0]!.children[0]!, textRuns('x')) // a11 非空
-  assert.equal(enterKind(doc, 'a11', 0), 'split')
+  assert.deepEqual(enterPlan(doc, 'a11', 0, 'roam'), { kind: 'head' })
 })
 
 test('Enter（第四次修订）outdent 只搬自己（含子树），不做文本交换', () => {
@@ -223,12 +229,14 @@ test('Enter（第五次修订）section 根 offset=0 不拆（避免清空根文
   assert.equal(doc.roots[0]!.children[0]!.id, 'a1')
 })
 
-test('Enter 判据里 core 不判「是不是首行」——那是视图层的事', () => {
-  // 首行强制 child 的分支在 editor.split()；core 只按「有没有展开的子块」判。
-  // 这里钉住 core 没有偷偷引入身份判断：根块无子块时，core 说 sibling。
+test('Enter 根块判据：根没有兄弟位（段中⇒首子块；其余⇒空首子块）', () => {
   const doc = fixture()
-  assert.equal(enterKind(doc, 'b', 1), 'sibling')
-  assert.equal(locate(doc, 'b').parent, null)
+  assert.equal(locate(doc, 'a').parent, null)
+  for (const style of ['roam', 'logseq'] as const) {
+    assert.deepEqual(enterPlan(doc, 'a', 1, style), { kind: 'split', kept: 'left', site: 'child' })
+    assert.deepEqual(enterPlan(doc, 'a', 0, style), { kind: 'tail', site: 'child' })
+    assert.deepEqual(enterPlan(doc, 'a', 3, style), { kind: 'tail', site: 'child' })
+  }
 })
 
 test('Enter 建块不搬 anchors：只加空块，既有块的 id/文本原样', () => {
@@ -249,7 +257,7 @@ test('块首 Enter ⇒ 上方新建**空**块，原块 id/正文/子树一字不
   // 其他露面（镜像/查询结果/反链）按 id 看着这一块；把内容迁到新 id，
   // 外部视图会落到一个空块上。块首 Enter 的正确形状：新块在上、是空的。
   const doc = fixture()
-  assert.equal(enterKind(doc, 'a1', 0), 'split', '块首也是 split（左半为空 ⇒ 上方空块）')
+  assert.deepEqual(enterPlan(doc, 'a1', 0, 'roam'), { kind: 'head' }, '块首有文字 ⇒ 上方空块，原块不动')
   const r = splitBlockBefore(doc, 'a1', 0)!
   assert.equal(r.kept, 'a1', '原块保 id')
   assert.equal(r.inserted !== 'a1', true, '新块是新 id')
@@ -267,7 +275,7 @@ test('section 根的块首 Enter ⇒ 只插空的首子块，根 id/正文不动
   // 走「插空首子块」。core 侧的契约：offset=0 的拆分拒绝执行。
   const doc = fixture()
   assert.equal(splitBlockIntoFirstChild(doc, 'a', 0), null, 'offset=0 不许把根文本搬进子块')
-  // editor.split 对根不走 enterKind：parent === null 的分支在块首插**空的首子块**
+  // editor.split 对根不走非根规则：parent === null 的分支在块首插**空的首子块**
   // 模拟 editor.split 的根分支：插一个空首子块
   const c = insertFirstChild(doc, 'a')!
   assert.equal(plainText(doc.roots[0]!.content), 'abc', '根正文不动')
