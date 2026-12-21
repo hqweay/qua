@@ -28,7 +28,7 @@ import {
   quoteTailIds,
   sectionTailIds,
   refSourcesOf,
-  representativeIconOf,
+  statusIconOf,
   displayDeriveOf,
   liveRollupFace,
   rowStyleMetaOf,
@@ -193,7 +193,7 @@ export class RenderOps {
       const v = resolveRef(find, r)
       const meta = v.state === 'resolved' ? this.refMetaOf(r.to ?? '') : undefined
       parts.push(
-        `r:${r.id}:${v.label}:${v.state}:${v.kind ?? ''}:${v.color ?? ''}:${v.icon ?? ''}:${v.ownIcon ?? ''}:${v.repIcon ?? ''}:${v.fields ? 1 : 0}:${meta?.fields ? 1 : 0}:${meta?.repIcon ?? ''}`,
+        `r:${r.id}:${v.label}:${v.state}:${v.kind ?? ''}:${v.color ?? ''}:${v.icon ?? ''}:${v.statusIcon ?? ''}:${v.fields ? 1 : 0}:${meta?.fields ? 1 : 0}:${meta?.statusIcon ?? ''}`,
       )
     }
     if (isEmbedBlock(block)) {
@@ -1315,20 +1315,20 @@ export class RenderOps {
   }
 
   /**
-   * 行内原子的呈现元信息：目标有没有字段、代表字段此刻的图标。
+   * 行内原子的呈现元信息：目标有没有字段、块自己的状态图标。
    *
    * 为什么住渲染层而不是 `resolveRef`：字段声明要沿标签查，而 `core/ref.ts`
    * 只看块、不持有森林。目标不在当前森林 ⇒ `undefined`，原子退回普通引用。
-   * 代表图标顺手在同一趟算掉（共用本批的 derive）：闲置槽显当前值的地方还有
-   * 投影面，判据同源住在 `representativeIconOf`，这里只做合并。
+   * 状态图标顺手在同一趟算掉（共用本批的 derive）：闲置槽显状态的地方还有
+   * 投影面，判据同源住在 `statusIconOf`，这里只做合并。
    */
-  private refMetaOf(id: string): Pick<RefView, 'fields' | 'repIcon'> | undefined {
+  private refMetaOf(id: string): Pick<RefView, 'fields' | 'statusIcon'> | undefined {
     const find = (x: string) => this.ed.store.find(x)
     const target = find(id)
     if (!target) return undefined
     return {
       fields: hasAnyFieldOf(target, find),
-      repIcon: representativeIconOf(target, this.ed.store.blocks, this.deriveOf()),
+      statusIcon: statusIconOf(target, this.ed.store.blocks, this.deriveOf()),
     }
   }
 
@@ -1778,8 +1778,8 @@ export class RenderOps {
      * 同一行里同一目标可能出现多次：元信息按目标 id 缓存一次，避免重复读 FieldTable。
      * 缓存只活在这一行的构造里——模型一变就整行重画，不存在跨帧过期。
      */
-    const refMetaCache = new Map<string, Pick<RefView, 'fields' | 'repIcon'> | undefined>()
-    const refMeta = (id: string): Pick<RefView, 'fields' | 'repIcon'> | undefined => {
+    const refMetaCache = new Map<string, Pick<RefView, 'fields' | 'statusIcon'> | undefined>()
+    const refMeta = (id: string): Pick<RefView, 'fields' | 'statusIcon'> | undefined => {
       if (!refMetaCache.has(id)) refMetaCache.set(id, this.refMetaOf(id))
       return refMetaCache.get(id)
     }

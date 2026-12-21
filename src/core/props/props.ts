@@ -113,11 +113,12 @@ export function isFieldHiddenRefs(v: unknown): boolean {
 /**
  * **提名代表字段**的系统属性（标签块上的单值指针：一条定义块 id）。
  *
- * 一块可以有多个选项字段，原子 idle 槽只有一格——槽回答「它现在处于什么状态」
- * 必须由标签提名唯一一条（成员的生命周期轴），而不是渲染层按声明序猜。
+ * 一块可以有多个选项字段，原子 idle 槽只有一格——槽回答「它现在处于什么状态」：
+ * 默认取块自己 gutter 上第一枚已填单值 `select` 的图标（与块行同一个顺序），
+ * 标签提名是显式覆盖（成员生命周期轴上有多个字段时指定哪一条代表它）。
  * 提名只认标签已声明（`_fieldDefs`）的单值 `select`（守卫在写入口
- * `setRepresentativeField`，读侧 `representativeIconOf` 再验一遍，两处同一口径）；
- * 缺省不落盘（没有提名 ＝ 成员在原子里没有代表图标，与今天一致）。
+ * `setRepresentativeField`，读侧 `statusIconOf` 再验一遍，两处同一口径）；
+ * 缺省不落盘（没有提名 ＝ 跟随块自己的状态图标）。
  */
 export const REPRESENTATIVE_PROP = '_representative'
 
@@ -1781,7 +1782,7 @@ export {
   targetValueOf,
   manageFieldsOf,
   planManageFields,
-  representativeIconOf,
+  statusIconOf,
   rowDeriveOf,
   rowVisibleIn,
 } from './rows.ts'

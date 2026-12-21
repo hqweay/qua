@@ -477,13 +477,13 @@ export function fillBlockText(
    */
   onAssetError?: (hash: string) => void,
   /**
-   * **原子的呈现元信息**（可选）：目标有没有字段、代表字段此刻的图标。
+   * **原子的呈现元信息**（可选）：目标有没有字段、块自己的状态图标。
    *
    * 由视图层注入：它手里有 `FieldTable`，而 `core/ref.ts` 只看块、不扫森林。
    * 不传 ⇒ 只画普通引用（旧行为）；传了 ⇒ 实例的图标槽可以变成字段手柄，
-   * 闲置时按阶梯显自有脸/代表值/借脸（见 `makeRunEl`）。
+   * 闲置时按阶梯显状态图标/块标脸/待命 chevron（见 `makeRunEl`）。
    */
-  refMeta?: (targetId: string) => Pick<RefView, 'fields' | 'repIcon'> | undefined,
+  refMeta?: (targetId: string) => Pick<RefView, 'fields' | 'statusIcon'> | undefined,
 ): void {
   tx.textContent = ''
   const refRuns = refRunsOf(b.content)

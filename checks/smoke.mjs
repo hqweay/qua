@@ -18012,16 +18012,16 @@ await check(
 )
 
 await check(
-  'T115b 代表字段：标签提名的当前值图标进原子 idle 槽（压过借脸），改值实时翻转',
+  'T115b 状态图标：默认取块自己 gutter 首枚已填 select（压过块标脸），提名可覆盖，改值实时翻转',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
 
     /**
-     * 原子 idle 槽的阶梯：自有显式脸 > 代表值图标 > 借形 > 待命 chevron。
-     * 这条钉的是中段两级——提名了代表字段且有值时，槽里是**当前值**的图标
-     * （与未填成员的借形图标不同）；改值后引用方原子实时换图标，不用点开。
+     * 原子 idle 槽的阶梯：块自己的状态图标（与块行 gutter 同源）> 块标脸 > 待命 chevron。
+     * 这条钉四件事：显式脸不压状态；标签提名可覆盖默认；取消提名仍取块自己 gutter 的
+     * 状态图标；清掉状态值才退回块标脸（且无字段时不生成手柄的边界不变）。
      */
     const setup = await page.evaluate(() => {
       const ed = window.__qua.__editor
@@ -18051,9 +18051,12 @@ await check(
         const w2 = (list) => {
           for (const b of list) {
             if (b.id === tag.id) b.props = { ...b.props, _representative: def.id }
+            if (b.id === def.id) b.props = { ...b.props, _uiPosition: 'block-left' }
             if (b.id === valued.id || (unvalued && b.id === unvalued.id)) {
               const p = { ...b.props }
               delete p._icon
+              // 显式脸不能压过状态图标；状态清空后才退回它
+              if (b.id === valued.id) p._icon = 'lucide:star'
               if (unvalued && b.id === unvalued.id) delete p[def.id]
               b.props = p
             }
@@ -18074,7 +18077,15 @@ await check(
       ed.renderAll()
       const cur = byId.get(valued.id)?.props?.[def.id]
       const other = chosen.choices.find((c) => c.id !== cur && c.icon)
-      return { defId: def.id, valuedId: valued.id, unvaluedId: unvalued?.id ?? null, otherValue: other?.id ?? null }
+      return {
+        tagId: tag.id,
+        defId: def.id,
+        valuedId: valued.id,
+        unvaluedId: unvalued?.id ?? null,
+        curIcon: chosen.choices.find((c) => c.id === cur)?.icon ?? '',
+        otherValue: other?.id ?? null,
+        otherIcon: other?.icon ?? '',
+      }
     })
     assert(setup?.unvaluedId && setup.otherValue, `前置：应找到带图标选项的已填成员与同类未填成员：${JSON.stringify(setup)}`)
     await page.waitForTimeout(300)
@@ -18085,6 +18096,7 @@ await check(
       return {
         cls: atom?.className ?? '',
         bare: atom?.querySelector('.atom-handle')?.classList.contains('atom-handle-bare') ?? null,
+        faceIcon: face?.dataset.icon ?? '',
         faceHTML: face?.innerHTML ?? null,
       }
     }, runId)
@@ -18092,21 +18104,39 @@ await check(
     const valued = await readAtom('r-valued')
     const unvalued = await readAtom('r-unvalued')
     assert(valued.cls.includes('atom-obj') && valued.bare === false && valued.faceHTML, `有值成员 idle 应显代表值图标：${JSON.stringify({ cls: valued.cls, bare: valued.bare })}`)
+    assert(valued.faceIcon === setup.curIcon, `状态图标应压过显式脸：${JSON.stringify(valued.faceIcon)}`)
+    assert(valued.faceIcon !== 'lucide:star', '显式 _icon 这一次不该占 idle 槽')
     assert(unvalued.faceHTML, '未填成员应回落借形图标')
-    assert(valued.faceHTML !== unvalued.faceHTML, '代表值图标应不同于借形图标（中段压过借形）')
+    assert(valued.faceHTML !== unvalued.faceHTML, '状态图标应不同于借形图标（状态压过借脸）')
 
     await page.evaluate((s) => {
       window.__qua.invoke('core.props/set-value', { blockId: s.valuedId, propId: s.defId, value: s.otherValue })
     }, setup)
     await page.waitForTimeout(500)
     const flipped = await readAtom('r-valued')
-    assert(flipped.faceHTML && flipped.faceHTML !== valued.faceHTML, '改值后引用方原子图标应实时翻转')
+    assert(flipped.faceIcon === setup.otherIcon && flipped.faceHTML !== valued.faceHTML, `改值后引用方原子图标应实时翻转：${JSON.stringify(flipped.faceIcon)}`)
+
+    // 取消标签提名：没有覆盖时默认取块自己 gutter 首枚已填 select，仍与块行同一枚
+    await page.evaluate((s) => {
+      window.__qua.invoke('core.props/set-representative', { tagId: s.tagId, propId: '' })
+    }, setup)
+    await page.waitForTimeout(400)
+    const defaulted = await readAtom('r-valued')
+    assert(defaulted.faceIcon === setup.otherIcon, `取消提名后默认仍取块自己的状态图标：${JSON.stringify(defaulted.faceIcon)}`)
+
+    // 清掉状态值：状态不认领（未填不画定义图标）⇒ 退回块标脸（显式 _icon）
+    await page.evaluate((s) => {
+      window.__qua.invoke('core.props/clear-value', { blockId: s.valuedId, propId: s.defId })
+    }, setup)
+    await page.waitForTimeout(400)
+    const faced = await readAtom('r-valued')
+    assert(faced.faceIcon === 'lucide:star', `状态清空后应退回块标脸：${JSON.stringify(faced.faceIcon)}`)
 
     await page.click('[data-atom-id="r-valued"] .atom-handle')
     await page.waitForSelector(`.popover [data-obj-fields-of="${setup.valuedId}"]`, { timeout: 4000 })
     await page.keyboard.press('Escape')
     await ctx.close()
-    return '提名值图标压过借脸进 idle 槽；未填回落借形；改值后引用方实时翻转；点击仍开字段卡'
+    return '状态图标压过显式脸/借脸进 idle 槽；取消提名仍取块自己状态；清值退回块标脸；改值实时翻转；点击仍开字段卡'
   },
 )
 

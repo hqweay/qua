@@ -1,5 +1,5 @@
 /**
- * 投影用的**行内元信息**：目标有没有字段、代表字段此刻的图标。
+ * 投影用的**行内元信息**：目标有没有字段、块自己的状态图标。
  *
  * 与编辑器 `render-ops.ts` 的 `refMetaOf` 同一份判据、同一条失效轴（写一次作废、下次现建）。
  * 差别只是它住在装配层：投影入口 `main.ts` 的 `project` 是卡片／表格／列表／导图共用的那一处，
@@ -9,7 +9,7 @@
 import {
   fieldTableOf,
   hasAnyFieldOf,
-  representativeIconOf,
+  statusIconOf,
   rowDeriveOf,
   type BlockStore,
   type FieldTable,
@@ -17,7 +17,7 @@ import {
   type RowDerive,
 } from '../../core/index.ts'
 
-export function createProjectionRefMeta(store: BlockStore): (id: string) => Pick<RefView, 'fields' | 'repIcon'> | undefined {
+export function createProjectionRefMeta(store: BlockStore): (id: string) => Pick<RefView, 'fields' | 'statusIcon'> | undefined {
   let table: FieldTable | null = null
   let derive: RowDerive | null = null
   store.subscribe(() => {
@@ -31,6 +31,6 @@ export function createProjectionRefMeta(store: BlockStore): (id: string) => Pick
     table ??= fieldTableOf(store.blocks)
     derive ??= rowDeriveOf(store.blocks)
     const fields = hasAnyFieldOf(target, find)
-    return { fields, repIcon: representativeIconOf(target, store.blocks, derive) }
+    return { fields, statusIcon: statusIconOf(target, store.blocks, derive) }
   }
 }

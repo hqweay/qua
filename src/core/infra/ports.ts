@@ -800,7 +800,7 @@ export interface App {
   /** 写定义块的快捷入口位置（`block-left` ＝ 块左侧图标；`panel` ＝ 只留属性面板） */
   setUiPosition(defId: string, position: UiPosition): void
   /**
-   * **提名/取消提名代表字段**（标签块上的 `_representative`）：`null` ＝ 摘键。
+   * **提名/取消成员状态图标的显式覆盖**（标签块上的 `_representative`）：`null` ＝ 摘键。
    * 准入（已声明、单值 select）由核心写入口 `setRepresentativeField` 判；
    * 非法组合静默不写，与 `setUiPosition` 同一失败形态。
    */
