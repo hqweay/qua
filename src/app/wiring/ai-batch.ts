@@ -72,9 +72,14 @@ import {
   type AssistantHandoffPlan,
 } from '../../core/ai/assistant-handoff.ts'
 import {
+  assistantModelEndpointOfRoute, assistantSessionPick, assistantSessionSelectedValue,
+  assistantTurnNotices, resolveAssistantSessionRoute, sameAssistantModelEndpoint,
+  type AssistantModelEndpoint,
+} from '../../core/ai/assistant-model-memory.ts'
+import {
   assistantAcpAgentKey, assistantAgentInvalidMessageKey, assistantAgentModelChoices,
   assistantAgentOptions, assistantAgentRouteIsToolAgent, assistantAgentRouteKey,
-  assistantCliAgentKey, resolveAssistantAgentRoute, selectAssistantAgent, selectAssistantAgentMode,
+  assistantCliAgentKey, selectAssistantAgent, selectAssistantAgentMode,
   type AssistantAgentConfigRoute, type AssistantAgentIntent, type AssistantAgentRoute,
 } from '../../core/ai/assistant-agent.ts'
 import { makeUnavailableQuota, type QuotaSnapshot } from '../../core/ai/quota.ts'
@@ -388,6 +393,7 @@ interface SessionRuntime {
     selectedModel: string
     selectedAgent: string
     selectedAgentMode: string
+    lastUsed?: AssistantModelEndpoint
     permission: AssistantPermissionMode
     reasoningTarget: string
     reasoningSelected: string
@@ -416,6 +422,7 @@ interface SessionRuntime {
   selectedAgent: () => string
   selectAgent: (value: string) => boolean
   selectedAgentMode: () => string
+  lastUsed: () => AssistantModelEndpoint | undefined
   selectAgentMode: (value: string) => boolean
   addMaterial: (detail: unknown) => boolean
   removeMaterial: (id: string) => boolean
@@ -525,6 +532,18 @@ function cloneTurns(turns: readonly AssistantTurn[]): AssistantTurn[] {
     ...(turn.attachments?.length ? { attachments: turn.attachments.map(item => ({ ...item })) } : {}),
     ...(turn.reasoning ? { reasoning: turn.reasoning } : {}),
     ...(turn.model ? { model: turn.model } : {}),
+    ...(turn.modelSwitch
+      ? { modelSwitch: { from: { ...turn.modelSwitch.from }, to: { ...turn.modelSwitch.to } } }
+      : {}),
+    ...(turn.contextHandoff
+      ? {
+          contextHandoff: {
+            from: { ...turn.contextHandoff.from },
+            to: { ...turn.contextHandoff.to },
+            ...(turn.contextHandoff.strategy ? { strategy: turn.contextHandoff.strategy } : {}),
+          },
+        }
+      : {}),
     ...(turn.tools?.length ? { tools: turn.tools.map(tool => ({ ...tool })) } : {}),
     ...(turn.subagents?.length ? { subagents: turn.subagents.map(item => ({ ...item })) } : {}),
     ...(typeof turn.libraryId === 'string' && turn.libraryId !== '' ? { libraryId: turn.libraryId } : {}),
@@ -850,30 +869,33 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
   }
 
-  function selectedModelValueFor(runtime: SessionRuntime): string {
-    const route = resolveAssistantAgentRoute(d.ai(), {
-      agent: runtime.selectedAgent(),
-      mode: runtime.selectedAgentMode(),
-      model: runtime.selectedModel(),
-    })
-    if (route.kind === 'config') return assistantModelValue(route.config.id, route.model)
-    return runtime.selectedModel() ?? ''
+  function sessionRouteInput(runtime: Pick<SessionRuntime, 'selectedAgent' | 'selectedAgentMode' | 'selectedModel' | 'lastUsed'>) {
+    const lastUsed = runtime.lastUsed()
+    return {
+      selectedAgent: runtime.selectedAgent(),
+      selectedAgentMode: runtime.selectedAgentMode(),
+      selectedModel: runtime.selectedModel() ?? '',
+      ...(lastUsed ? { lastUsed } : {}),
+    }
   }
 
-  function agentViewStateFor(runtime: Pick<SessionRuntime, 'selectedAgent' | 'selectedAgentMode' | 'selectedModel'>): AssistantAgentViewState {
+  function selectedModelValueFor(runtime: SessionRuntime): string {
+    const route = resolveAssistantSessionRoute(d.ai(), sessionRouteInput(runtime))
+    if (route.kind === 'config') return assistantModelValue(route.config.id, route.model)
+    return assistantSessionSelectedValue(sessionRouteInput(runtime))
+  }
+
+  function agentViewStateFor(runtime: Pick<SessionRuntime, 'selectedAgent' | 'selectedAgentMode' | 'selectedModel' | 'lastUsed'>): AssistantAgentViewState {
     const ai = d.ai()
     const options = assistantAgentOptions(ai)
     const storedAgent = runtime.selectedAgent()
     const storedMode = runtime.selectedAgentMode()
-    const route = resolveAssistantAgentRoute(ai, {
-      agent: storedAgent,
-      mode: storedMode,
-      model: runtime.selectedModel(),
-    })
+    const input = sessionRouteInput(runtime)
+    const route = resolveAssistantSessionRoute(ai, input)
     const invalidAgent = route.kind === 'invalid' && route.field === 'agent'
     const invalidMode = route.kind === 'invalid' && route.field === 'mode'
     const invalidError = route.kind === 'invalid'
-      ? t(assistantAgentInvalidMessageKey(route), { name: route.providerName || route.providerKey })
+      ? t(assistantAgentInvalidMessageKey(route), { name: route.providerName || route.providerKey || input.lastUsed?.providerName || '' })
       : ''
     let selected = storedAgent
     if (selected === '' && route.kind === 'config') {
@@ -1005,12 +1027,14 @@ export function batchEntry(d: Deps): AssistantEntry {
     const now = Date.now()
     const id = `side-${uuidv7Hex()}`
     const base = createAssistantSessionRecord({ id, materials: { kind: 'explicit', scope: [] }, now })
+    const mainLastUsed = mainRuntime?.lastUsed()
     const record: AssistantSessionRecord = {
       ...base,
       quotes: first.quotes,
       selectedModel: mainRuntime?.selectedModel() ?? '',
       ...(mainRuntime && mainRuntime.selectedAgent() !== '' ? { selectedAgent: mainRuntime.selectedAgent() } : {}),
       ...(mainRuntime && mainRuntime.selectedAgentMode() !== '' ? { selectedAgentMode: mainRuntime.selectedAgentMode() } : {}),
+      ...(mainLastUsed ? { lastUsed: { ...mainLastUsed } } : {}),
       permission: mainRuntime?.permission().mode ?? defaultAssistantPermission().mode,
     }
     let current: SideChatState | null = null
@@ -1091,6 +1115,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       selectedModel: stable.selectedModel,
       ...(stable.selectedAgent !== '' ? { selectedAgent: stable.selectedAgent } : {}),
       ...(stable.selectedAgentMode !== '' ? { selectedAgentMode: stable.selectedAgentMode } : {}),
+      ...(stable.lastUsed ? { lastUsed: { ...stable.lastUsed } } : {}),
       permission: stable.permission,
       reasoningTarget: stable.reasoningTarget,
       reasoningSelected: stable.reasoningSelected,
@@ -1234,6 +1259,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       selectedModel: stable.selectedModel,
       ...(stable.selectedAgent !== '' ? { selectedAgent: stable.selectedAgent } : {}),
       ...(stable.selectedAgentMode !== '' ? { selectedAgentMode: stable.selectedAgentMode } : {}),
+      ...(stable.lastUsed ? { lastUsed: { ...stable.lastUsed } } : {}),
       permission: stable.permission,
       reasoningTarget: stable.reasoningTarget,
       reasoningSelected: stable.reasoningSelected,
@@ -1248,6 +1274,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     if (!stable.childThread && 'childThread' in nextRecord) delete nextRecord.childThread
     if (stable.selectedAgent === '' && 'selectedAgent' in nextRecord) delete nextRecord.selectedAgent
     if (stable.selectedAgentMode === '' && 'selectedAgentMode' in nextRecord) delete nextRecord.selectedAgentMode
+    if (!stable.lastUsed && 'lastUsed' in nextRecord) delete nextRecord.lastUsed
     const sessions = sortAssistantSessions(state.sessions.map(session => session.id === runtime.id ? nextRecord : session))
     state = { ...state, sessions }
     d.saveSessions(state)
@@ -1768,6 +1795,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     let selectedModel: string | undefined = record.selectedModel || undefined
     let selectedAgent = record.selectedAgent ?? ''
     let selectedAgentMode = record.selectedAgentMode ?? ''
+    let lastUsed: AssistantModelEndpoint | undefined = record.lastUsed ? { ...record.lastUsed } : undefined
     let selectedReasoning: ReasoningSessionState = {
       target: record.reasoningTarget,
       selected: record.reasoningSelected,
@@ -2390,11 +2418,13 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
 
     const aiNow = () => d.ai()
-    const routeNow = (): AssistantAgentRoute => resolveAssistantAgentRoute(aiNow(), {
-      agent: selectedAgent,
-      mode: selectedAgentMode,
-      model: selectedModel ?? '',
+    const routeInputNow = () => ({
+      selectedAgent,
+      selectedAgentMode,
+      selectedModel: selectedModel ?? '',
+      ...(lastUsed ? { lastUsed } : {}),
     })
+    const routeNow = (): AssistantAgentRoute => resolveAssistantSessionRoute(aiNow(), routeInputNow())
     const routeFailure = (route: AssistantAgentRoute): string => route.kind === 'invalid'
       ? t(assistantAgentInvalidMessageKey(route), { name: route.providerName || route.providerKey })
       : ''
@@ -2610,6 +2640,30 @@ export function batchEntry(d: Deps): AssistantEntry {
         nativeSessions = upsertNativeSessionBinding(nativeSessions, result.binding)
       }
       return result.kind
+    }
+
+    /** 成功轮次统一结算：只在本轮真实成功后写 lastUsed 与可见提示（失败/停止不调用）。 */
+    function settleTurnTarget(
+      route: AssistantAgentRoute,
+      turn: AssistantTurn | undefined,
+      nativePlan: NativeAskPlan | null,
+      historyTurns?: readonly { question: string; text: string; interrupted?: true }[],
+    ): boolean {
+      const target = assistantModelEndpointOfRoute(route)
+      if (!target) return false
+      const notices = assistantTurnNotices({
+        lastUsed: lastUsed ?? null,
+        target,
+        ...(nativePlan ? { handoff: nativePlan.handoff } : {}),
+        ...(!nativePlan && historyTurns ? { historyTurns } : {}),
+      })
+      if (turn) {
+        if (notices.contextHandoff) turn.contextHandoff = notices.contextHandoff
+        else if (notices.modelSwitch) turn.modelSwitch = notices.modelSwitch
+      }
+      const changed = lastUsed === undefined || !sameAssistantModelEndpoint(lastUsed, target)
+      lastUsed = { ...target }
+      return changed || Boolean(notices.contextHandoff || notices.modelSwitch)
     }
 
     function maybeStartPendingContinuation(): void {
@@ -3334,9 +3388,11 @@ export function batchEntry(d: Deps): AssistantEntry {
             const disposition = acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(frozenTurns, d.libraryId))
             if (disposition === 'rejected') return failRun(d.failure('bad-response'), meta)
             if (disposition === 'missing') warnMissingNativeMetadata()
+            settleTurnTarget(route, undefined, nativePlan)
             persist()
-          } else if (hadPending) {
-            persist()
+          } else {
+            const targetChanged = settleTurnTarget(route, undefined, null)
+            if (hadPending || targetChanged) persist()
           }
           if (previous) {
             const changed = new Set(changedInputs(d.kb, previous.input))
@@ -3775,7 +3831,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             material: assistantMaterialKey([]),
           }
           recordTurnMeta(runId, nativePlan)
-          turns.push(createAssistantSessionTurnMessage({
+          const turn = createAssistantSessionTurnMessage({
             question, text: answer, sources: [], runId,
             askedAt, answeredAt: completedAt,
             ...(turnModel !== '' ? { model: turnModel } : {}),
@@ -3785,7 +3841,8 @@ export function batchEntry(d: Deps): AssistantEntry {
             ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
             libraryId: d.libraryId,
             ...work,
-          }))
+          })
+          turns.push(turn)
           if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
           flushPendingLateForRun(runId)
           if (nativePlan) {
@@ -3793,6 +3850,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             if (disposition === 'rejected') return failRun(d.failure('bad-response'), meta)
             if (disposition === 'missing') warnMissingNativeMetadata()
           }
+          settleTurnTarget(route, turn, nativePlan, nativePlan ? undefined : chat.history)
           inflightQuotes = []
           persist()
           if (proposal) {
@@ -4023,7 +4081,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           material: assistantMaterialKey(material),
         }
         recordTurnMeta(runId, nativePlan)
-        turns.push(createAssistantSessionTurnMessage({
+        const turn = createAssistantSessionTurnMessage({
           question, text: answer, sources: parsed.sources, runId,
           askedAt, answeredAt: completedAt,
           ...(turnModel !== '' ? { model: turnModel } : {}),
@@ -4033,7 +4091,8 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
           libraryId: d.libraryId,
           ...work,
-        }))
+        })
+        turns.push(turn)
         if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
         flushPendingLateForRun(runId)
         if (nativePlan) {
@@ -4041,6 +4100,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           if (disposition === 'rejected') return failRun(d.failure('bad-response'), meta)
           if (disposition === 'missing') warnMissingNativeMetadata()
         }
+        settleTurnTarget(route, turn, nativePlan)
         inflightQuotes = []
         persist()
         completeRunSuccess()
@@ -4171,6 +4231,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         selectedModel: selectedModel ?? '',
         selectedAgent,
         selectedAgentMode,
+        ...(lastUsed ? { lastUsed: { ...lastUsed } } : {}),
         permission: permission.mode,
         reasoningTarget: selectedReasoning.target,
         reasoningSelected: selectedReasoning.selected,
@@ -4223,6 +4284,9 @@ export function batchEntry(d: Deps): AssistantEntry {
               : ''
           if (nextAgent !== selectedAgent) selectedAgentMode = ''
           selectedAgent = nextAgent
+        } else {
+          selectedAgent = ''
+          selectedAgentMode = ''
         }
         selectedModel = nextValue
         invalidateConsent()
@@ -4246,16 +4310,18 @@ export function batchEntry(d: Deps): AssistantEntry {
         return true
       },
       selectedAgentMode: () => selectedAgentMode,
+      lastUsed: () => lastUsed,
       selectAgentMode: value => {
         if (closed || phase.kind !== 'input') return false
         const next = value || ''
         if (next === selectedAgentMode) return true
         const ai = aiNow()
-        const pick = { agent: selectedAgent, mode: selectedAgentMode, model: selectedModel ?? '' }
+        const sessionInput = routeInputNow()
+        const pick = assistantSessionPick(sessionInput)
         const patch = selectAssistantAgentMode(ai, pick, next)
         if (!patch) return false
         if (patch.mode !== '' && selectedAgent === '') {
-          const route = resolveAssistantAgentRoute(ai, pick)
+          const route = resolveAssistantSessionRoute(ai, sessionInput)
           if (route.kind === 'config') {
             selectedAgent = route.providerKey
             selectedModel = assistantModelValue(route.config.id, route.model)
@@ -4364,6 +4430,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       selectedAgent: () => '',
       selectedAgentMode: () => '',
       selectedModel: () => undefined,
+      lastUsed: () => undefined,
     }),
     selectAgent: value => {
       const runtime = activeRuntime()

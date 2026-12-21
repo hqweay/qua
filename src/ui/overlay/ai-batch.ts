@@ -1,5 +1,8 @@
 import { t } from '../../core/infra/msg.ts'
 import { assistantIntent, parseAssistantModelValue } from '../../core/ai/assistant.ts'
+import type {
+  AssistantContextHandoffNotice, AssistantModelEndpoint, AssistantModelSwitchNotice,
+} from '../../core/ai/assistant-model-memory.ts'
 import { ASSISTANT_ADD_EVENT } from '../../core/ai/assistant-material.ts'
 import { assistantLocalPathsFromPaste } from '../../core/ai/assistant-paste.ts'
 import {
@@ -306,6 +309,8 @@ export interface AssistantTurn {
   reasoning?: string
   /** 该轮模型真实模型名（用于子智能体面板；旧数据缺省） */
   model?: string
+  modelSwitch?: AssistantModelSwitchNotice
+  contextHandoff?: AssistantContextHandoffNotice
   tools?: AiToolInfo[]
   subagents?: AiSubagentInfo[]
   libraryId?: string
@@ -322,6 +327,16 @@ type CardState = 'input' | 'generating' | 'review' | 'conflict' | 'proposal' | '
 
 function sourceText(source: { id: string; text: string }) {
   return source.text.replace(/\s+/g, ' ').trim() || source.id
+}
+
+function assistantEndpointNoticeLabel(endpoint: AssistantModelEndpoint, includeProvider: boolean): string {
+  if (!includeProvider) return endpoint.model
+  const provider = endpoint.providerName.trim() || endpoint.providerKey
+  return `${provider} · ${endpoint.model}`
+}
+
+function assistantEndpointIdentityChanged(from: AssistantModelEndpoint, to: AssistantModelEndpoint): boolean {
+  return from.providerKey !== to.providerKey || from.configId !== to.configId
 }
 
 function delegatedStatusLabel(status: DelegatedTaskStatusView['status']): string {
@@ -3862,12 +3877,41 @@ export class BatchCard {
     }, 2400)
   }
 
+  private turnSwitchNoticeElement(turn: AssistantTurn): HTMLElement | null {
+    const handoff = turn.contextHandoff
+    if (handoff) {
+      const row = el('div', '', 'batch-msg-switch batch-msg-handoff')
+      row.dataset.role = 'system'
+      row.dataset.notice = 'context-handoff'
+      const ico = el('span', '', 'batch-msg-switch-ico')
+      ico.setAttribute('aria-hidden', 'true')
+      renderIcon(ico, 'lucide:arrow-right-left', 'arrow-right-left', 'sm')
+      const from = assistantEndpointNoticeLabel(handoff.from, true)
+      const to = assistantEndpointNoticeLabel(handoff.to, true)
+      row.append(ico, el('span', t('ui.ai.turn.contextHandoff', { from, to }), 'batch-msg-switch-label'))
+      return row
+    }
+    const modelSwitch = turn.modelSwitch
+    if (modelSwitch) {
+      const includeProvider = assistantEndpointIdentityChanged(modelSwitch.from, modelSwitch.to)
+      const from = assistantEndpointNoticeLabel(modelSwitch.from, includeProvider)
+      const to = assistantEndpointNoticeLabel(modelSwitch.to, includeProvider)
+      const row = el('div', t('ui.ai.turn.modelSwitch', { from, to }), 'batch-msg-switch batch-msg-model-switch')
+      row.dataset.role = 'system'
+      row.dataset.notice = 'model-switch'
+      return row
+    }
+    return null
+  }
+
   private renderUserMessageBubble(turn: AssistantTurn, fresh: boolean, pending: boolean, index: number): HTMLElement {
     const bubble = el('div', '', 'batch-msg batch-msg-user')
     bubble.dataset.role = 'user'
     bubble.dataset.turnIndex = String(index)
     if (fresh) bubble.dataset.fresh = '1'
     if (pending) bubble.classList.add('batch-msg-pending')
+    const notice = this.turnSwitchNoticeElement(turn)
+    if (notice) bubble.append(notice)
     const quoteBlocks = this.renderUserQuoteBlocks(turn.quotes)
     if (quoteBlocks) bubble.append(quoteBlocks)
     const copyText = assistantQuotedMessageText(turn.question, turn.quotes)

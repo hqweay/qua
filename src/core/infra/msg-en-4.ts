@@ -1527,6 +1527,8 @@ export const EN4 = {
 'ui.ai.queue.attachments': '{n} attachments need confirmation before sending',
 'ui.ai.steer.interrupted': 'Interrupted earlier output',
 'ui.ai.turn.interrupted': 'Last reply was interrupted',
+'ui.ai.turn.modelSwitch': 'Model switch: {from} → {to}',
+'ui.ai.turn.contextHandoff': 'Context handoff: {from} → {to}',
 'ui.ai.native.ownerConflict': 'This native session is bound to another conversation; continuation was blocked, this turn was not sent, and history was kept.',
 'ui.ai.native.ownerAmbiguous': 'This native session has duplicate conversation bindings, so its owner is ambiguous; continuation was blocked, this turn was not sent, and history was kept.',
 'ui.ai.native.restartForResume': 'This reply was saved, but the main process did not return native session metadata (it is still an old process). Restart the app to resume native sessions.',

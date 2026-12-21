@@ -27,6 +27,11 @@ import { normalizeAiOutputSpeed, type AiOutputSpeed } from './output-speed.ts'
 import {
   normalizeNativeSessionBindings, type AssistantNativeSessionBinding,
 } from './native-sessions.ts'
+import {
+  normalizeAssistantContextHandoffNotice, normalizeAssistantModelEndpoint,
+  normalizeAssistantModelSwitchNotice,
+  type AssistantContextHandoffNotice, type AssistantModelEndpoint, type AssistantModelSwitchNotice,
+} from './assistant-model-memory.ts'
 import { normalizeAiSubagents, type AiSubagentInfo } from './subagents.ts'
 
 export const ASSISTANT_SESSION_MAX = 50
@@ -71,6 +76,10 @@ export interface AssistantSessionMessage {
   reasoning?: string
   /** 本轮模型真实模型名（用于子代理面板等历史展示；旧会话缺省不补造） */
   model?: string
+  /** 同提供方切模型的可见提示（只记在本轮成功落定后；旧会话缺省） */
+  modelSwitch?: AssistantModelSwitchNotice
+  /** 跨提供方/Agent 实际上下文交接的可见提示（与 modelSwitch 至多一个；旧会话缺省） */
+  contextHandoff?: AssistantContextHandoffNotice
   /** 本轮真实工具调用摘要（名称/参数/状态/输出摘要/耗时） */
   tools?: AiToolInfo[]
   /** 本轮提供方原生子代理的真实进度与回复（只有状态时无正文） */
@@ -157,6 +166,8 @@ export interface AssistantSessionRecord {
   favorite?: boolean
   /** 待发引用（可选；缺省＝无，旧会话数据不用补字段） */
   quotes?: AssistantQuote[]
+  /** 最近一次成功实际使用的提供方实例与模型（只在成功轮后写；旧数据缺省时首次成功再固定） */
+  lastUsed?: AssistantModelEndpoint
   /** 原生提供方续接绑定（设备态；按 provider 实例+库+稳定工作目录隔离，不含凭据） */
   nativeSessions?: AssistantNativeSessionBinding[]
   /** 在途轮次标记（设备态；发出前落盘，正常结算时清除，重启按接受态恢复） */
@@ -411,6 +422,8 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const attachments = normalizeMessageAttachments(o.attachments)
     const reasoning = typeof o.reasoning === 'string' ? o.reasoning.trim().slice(0, AI_STREAM_REASONING_MAX) : ''
     const model = typeof o.model === 'string' ? o.model.trim().slice(0, 240) : ''
+    const contextHandoff = normalizeAssistantContextHandoffNotice(o.contextHandoff)
+    const modelSwitch = contextHandoff ? undefined : normalizeAssistantModelSwitchNotice(o.modelSwitch)
     const tools = normalizeMessageTools(o.tools)
     const subagents = normalizeAiSubagents(o.subagents)
     const libraryId = text(o.libraryId).trim().slice(0, 200)
@@ -430,6 +443,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
       ...(attachments.length ? { attachments } : {}),
       ...(reasoning !== '' ? { reasoning } : {}),
       ...(model !== '' ? { model } : {}),
+      ...(contextHandoff ? { contextHandoff } : modelSwitch ? { modelSwitch } : {}),
       ...(tools.length ? { tools } : {}),
       ...(subagents.length ? { subagents } : {}),
       ...(libraryId !== '' ? { libraryId } : {}),
@@ -608,6 +622,7 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const nativeSessions = normalizeNativeSessionBindings(o.nativeSessions)
   const pendingRun = normalizePendingRun(o.pendingRun)
   const childThread = normalizeAssistantChildThread(o.childThread)
+  const lastUsed = normalizeAssistantModelEndpoint(o.lastUsed)
   const selectedAgent = text(o.selectedAgent).trim().slice(0, 160)
   const selectedAgentMode = text(o.selectedAgentMode).trim().slice(0, 120)
   return {
@@ -627,6 +642,7 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
     reasoningSelected: text(o.reasoningSelected).slice(0, 120),
     ...(o.favorite === true ? { favorite: true } : {}),
     ...(quotes.length ? { quotes } : {}),
+    ...(lastUsed ? { lastUsed } : {}),
     ...(nativeSessions.length ? { nativeSessions } : {}),
     ...(pendingRun ? { pendingRun } : {}),
     ...(childThread ? { childThread } : {}),
