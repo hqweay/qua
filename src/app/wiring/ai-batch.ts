@@ -110,7 +110,7 @@ import {
 import {
   BatchCard, type AssistantControls, type AssistantMaterialChip, type AssistantSessionsView, type AssistantTurn,
 } from '../../ui/overlay/ai-batch.ts'
-import type { AssistantAgentViewState } from '../../ui/overlay/assistant-agent.ts'
+import type { AssistantAgentViewState } from '../../ui/overlay/assistant-model-picker.ts'
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
 import type { AssistantWorkSnapshot } from '../../ui/overlay/assistant-work.ts'
 import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
@@ -781,7 +781,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       selected,
       placeholder: t('ui.ai.agent.placeholder'),
       invalid: invalidAgent,
-      error: invalidAgent ? invalidError : '',
+      error: route.kind === 'invalid' && !invalidMode ? invalidError : '',
       mode: {
         visible: modeVisible,
         options: modes.map(mode => ({ value: mode.id, label: mode.name })),

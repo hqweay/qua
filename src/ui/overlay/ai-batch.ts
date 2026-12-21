@@ -61,11 +61,9 @@ import {
   mountAssistantReasoning, reasoningShortLabel, type AssistantReasoningState, type AssistantReasoningView,
 } from './assistant-reasoning.ts'
 import {
-  mountAssistantAgent, type AssistantAgentView, type AssistantAgentViewState,
-} from './assistant-agent.ts'
-import {
   assistantModelGroups, assistantProviderInitials, assistantProviderTone, mountAssistantModelPicker,
-  splitModelLabel, type AssistantModelChoice, type AssistantModelGroup, type AssistantModelPickerHandle,
+  splitModelLabel, type AssistantAgentViewState, type AssistantModelChoice, type AssistantModelGroup,
+  type AssistantModelPickerHandle,
 } from './assistant-model-picker.ts'
 import { AssistantQuotaPopover } from './assistant-quota-popover.ts'
 import type { QuotaSnapshot } from '../../core/ai/quota.ts'
@@ -412,13 +410,12 @@ export class BatchCard {
   private quotaPopover: AssistantQuotaPopover | null = null
   private readonly quotaPopoverId = `batch-quota-pop-${++quotaPopoverSeq}`
   private modelPermissionFooter = el('div', '', 'batch-model-permission')
-  private readonly agentSlot = el('div', '', 'batch-slot')
+  private modelWarning = el('div', '', 'batch-model-warning ui-ellipsis')
   private readonly attachmentSlot = el('div', '', 'batch-slot')
   private readonly reasoningSlot = el('div', '', 'batch-slot')
   private readonly permissionSlot = el('div', '', 'batch-slot')
   private readonly permissionChipSlot = el('div', '', 'batch-slot batch-permission-slot')
   private readonly slotObservers: MutationObserver[] = []
-  private agentView: AssistantAgentView | undefined
   private reasoningView: AssistantReasoningView | undefined
   private attachmentsView: AssistantAttachmentsView | undefined
   private permissionView: AssistantPermissionView | undefined
@@ -645,7 +642,6 @@ export class BatchCard {
     })
     this.refreshControls()
     document.body.append(this.root)
-    this.mountAgent()
     this.mountReasoning()
     this.refreshAttachments()
     this.refreshPermission()
@@ -2071,9 +2067,12 @@ export class BatchCard {
           reasoning: this.controls?.reasoning() ?? null,
           favorites: this.controls?.favoriteModels() ?? [],
           recent: this.controls?.recentModels() ?? [],
+          agent: this.controls?.agents() ?? null,
+          locked: this.state !== 'input' || !this.controls,
         }),
         chooseModel: value => this.chooseModel(value),
         chooseReasoning: value => this.chooseReasoning(value),
+        chooseMode: value => this.chooseMode(value),
         toggleFavorite: value => this.toggleFavorite(value),
         close: returnFocus => this.closeModelMenu(returnFocus),
       },
@@ -2139,7 +2138,6 @@ export class BatchCard {
     this.composerHint.setAttribute('aria-hidden', 'true')
     this.composerHint.textContent = t('ui.ai.batch.steerHint')
 
-    this.setupSlot(this.agentSlot, 'agent')
     this.setupSlot(this.attachmentSlot, 'attachment')
     this.setupSlot(this.reasoningSlot, 'reasoning')
     this.setupSlot(this.permissionSlot, 'permission')
@@ -2149,12 +2147,14 @@ export class BatchCard {
     const toolsLeft = el('div', '', 'batch-tools-left')
     toolsLeft.append(this.attachmentSlot, this.quotaBtn)
     const toolsRight = el('div', '', 'batch-tools-right')
-    toolsRight.append(this.agentSlot, this.modelPicker, this.modelConfigBtn, this.permissionChipSlot, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
+    toolsRight.append(this.modelPicker, this.modelConfigBtn, this.permissionChipSlot, this.reasoningSlot, this.queueBtn, this.stopBtn, this.sendBtn)
     const bottom = el('div', '', 'batch-composer-bottom')
     bottom.append(toolsLeft, toolsRight)
     this.queueBox.hidden = true
     this.queueBox.setAttribute('role', 'region')
-    this.composer.append(this.queueBox, this.replyRow, this.quoteRow, this.materials, this.questionWrap, this.composerHint, bottom)
+    this.modelWarning.hidden = true
+    this.modelWarning.setAttribute('role', 'status')
+    this.composer.append(this.queueBox, this.replyRow, this.quoteRow, this.materials, this.questionWrap, this.composerHint, this.modelWarning, bottom)
     this.setSendButton('send')
   }
 
@@ -2309,44 +2309,6 @@ export class BatchCard {
     this.slotObservers.push(observer)
   }
 
-  private mountAgent() {
-    if (this.agentView) return
-    const slot = this.root.querySelector<HTMLElement>('[data-assistant-slot="agent"]')
-    if (!slot) return
-    const fallback: AssistantAgentViewState = {
-      visible: false,
-      options: [],
-      selected: '',
-      placeholder: t('ui.ai.agent.placeholder'),
-      invalid: false,
-      error: '',
-      mode: {
-        visible: false,
-        options: [],
-        selected: '',
-        defaultLabel: t('ui.ai.agent.mode.default'),
-        invalid: false,
-        error: '',
-      },
-    }
-    this.agentView = mountAssistantAgent(slot, {
-      state: () => this.controls?.agents() ?? fallback,
-      selectAgent: value => {
-        this.controls?.selectAgent(value)
-        this.refreshFromControls()
-      },
-      selectMode: value => {
-        this.controls?.selectAgentMode(value)
-        this.refreshFromControls()
-      },
-    })
-  }
-
-  private refreshAgent() {
-    this.mountAgent()
-    this.agentView?.refresh(this.state !== 'input' || !this.controls)
-  }
-
   private mountReasoning() {
     if (this.reasoningView) return
     const slot = this.root.querySelector<HTMLElement>('[data-assistant-slot="reasoning"]')
@@ -2371,12 +2333,19 @@ export class BatchCard {
     if (this.modelMenuOpen) this.modelPickerView?.refresh()
   }
 
+  private modelIssueText(): string {
+    const agent = this.controls?.agents()
+    if (!agent) return ''
+    return agent.error || (agent.mode.visible ? agent.mode.error : '')
+  }
+
   private updateModelAriaLabel() {
     if (!this.modelBtn) return
     const item = this.modelChoices.find(entry => entry.value === this.modelSelected)
     const modelText = item && this.modelBtn.dataset.placeholder !== '1' ? item.label : this.modelName.textContent ?? ''
     const effort = this.modelEffort.hidden ? '' : this.modelEffort.textContent ?? ''
-    const parts = [t('ui.ai.assistant.model'), modelText, effort].filter(part => part !== '')
+    const issue = this.modelIssueText()
+    const parts = [t('ui.ai.assistant.model'), modelText, effort, issue].filter(part => part !== '')
     const label = parts.join(' · ')
     this.modelBtn.setAttribute('aria-label', label)
     this.modelBtn.title = label
@@ -2926,6 +2895,14 @@ export class BatchCard {
     this.refreshControls()
   }
 
+  private chooseMode(value: string) {
+    if (!this.controls || this.state !== 'input' || this.isLocked()) return
+    this.controls.selectAgentMode(value)
+    this.refreshModels()
+    this.refreshRecipient()
+    this.refreshControls()
+  }
+
   private toggleFavorite(value: string) {
     if (!this.controls || !value) return
     this.controls.toggleFavorite(value)
@@ -3233,6 +3210,11 @@ export class BatchCard {
       this.modelBadge.replaceChildren()
       renderIcon(this.modelBadge, 'lucide:sparkles', 'sparkles', 'sm')
     }
+    const issue = this.modelIssueText()
+    this.modelBtn.dataset.invalid = issue !== '' ? '1' : '0'
+    this.modelWarning.hidden = issue === ''
+    this.modelWarning.textContent = issue
+    this.modelWarning.title = issue
     this.updateModelAriaLabel()
     if (this.modelMenuOpen) this.modelPickerView?.refresh()
     this.syncQuotaContext()
@@ -3272,7 +3254,6 @@ export class BatchCard {
     this.modelConfigBtn.disabled = settingsBlocked
     const editable = this.state === 'input'
     const composerEditable = editable || this.state === 'generating'
-    this.refreshAgent()
     this.refreshReasoning()
     this.refreshAttachments()
     this.refreshQuotes()

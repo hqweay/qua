@@ -185,6 +185,23 @@ test('助手空态提示文案已清理，保留配置模型入口与真实错�
   assert.match(ui, /this\.status\.dataset\.tone = tone/, '真实错误/失败状态仍通过状态行显示')
 })
 
+test('助手输入区只保留模型菜单：独立 Agent/模式控件移除，模式与无效提示并入同一菜单', () => {
+  const ui = read('src/ui/overlay/ai-batch.ts')
+  const picker = read('src/ui/overlay/assistant-model-picker.ts')
+  const overlays = read('src/styles/overlays.css')
+  const chat = read('src/styles/assistant-chat.css')
+
+  assert.doesNotMatch(ui, /mountAssistantAgent|agentSlot|refreshAgent|data-assistant-slot="agent"/, '对话输入区不再挂独立 Agent/模式控件')
+  assert.doesNotMatch(chat, /assistant-agent-trigger|assistant-agent-mode-trigger/, 'compact 规则不再引用独立 Agent 控件')
+  assert.match(ui, /agent: this\.controls\?\.agents\(\) \?\? null/, '模型菜单接当前会话的 Agent/模式状态')
+  assert.match(ui, /chooseMode: value => this\.chooseMode\(value\)/, '原生模式选择走同一模型菜单回调')
+  assert.match(ui, /this\.controls\.selectAgentMode\(value\)/, '模式选择仍走既有会话路由')
+  assert.match(picker, /const modePanel = el\('div', 'batch-mode-panel'\)/, '模型菜单内含原生模式区')
+  assert.match(picker, /const issue = el\('div', 'batch-model-issue'\)/, '模型菜单内含无效配置提示')
+  assert.match(overlays, /\.batch-mode-panel\s*\{[^}]*display:\s*flex;/, '模式区与推理区共用右侧栏')
+  assert.match(overlays, /\.batch-model-issue\s*\{[^}]*color:\s*var\(--ui-danger\);/, '无效配置使用危险语义色明确提示')
+})
+
 test('composer 内联高亮镜像、附件预览/消息卡与权限模型 footer 样式契约', () => {
   const overlays = read('src/styles/overlays.css')
   const attachments = read('src/styles/assistant-attachments.css')
