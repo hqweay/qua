@@ -58,6 +58,9 @@ function slashSourceOf(skill: SlashSkillInput): string {
 /**
  * 已启用技能的可调用斜杠命令表。名称唯一时命令就是技能名；同名跨来源时
  * 前面加来源（`codex:review` / `block:review` …），仍冲突再加 `#2` 序号。
+ * 短名与别的条目的来源限定名撞名时也用完整来源限定名（例如 Claude 插件
+ * `codex:review` 撞上 Codex 的 `review` 限定名，前者落成 `claude:codex:review`），
+ * 菜单插入与正文解析共用这一份命令分配。
  */
 export function skillSlashEntries<T extends SlashSkillInput>(skills: readonly T[]): SlashSkillEntry<T>[] {
   const enabled = skills.filter((skill) => skill.enabled !== false)
@@ -69,15 +72,31 @@ export function skillSlashEntries<T extends SlashSkillInput>(skills: readonly T[
     const key = entry.name.toLowerCase()
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
+  const qualifiedBases = entries.map((entry) => `${slashSourceOf(entry.skill)}:${entry.name}`)
+  const qualifiedOwners = new Map<string, number[]>()
+  qualifiedBases.forEach((qualified, index) => {
+    const key = qualified.toLowerCase()
+    const owners = qualifiedOwners.get(key)
+    if (owners) owners.push(index)
+    else qualifiedOwners.set(key, [index])
+  })
+  const needsFull = entries.map((entry, index) => {
+    const nameKey = entry.name.toLowerCase()
+    return (counts.get(nameKey) ?? 0) > 1
+      || (qualifiedOwners.get(nameKey) ?? []).some((owner) => owner !== index)
+  })
+  const preferred = entries.map((entry, index) => (needsFull[index] ? qualifiedBases[index]! : entry.name))
+  const stableOrder = entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => {
+      const ka = `${a.entry.skill.id ?? ''}\u0000${slashSourceOf(a.entry.skill)}\u0000${a.entry.name}\u0000${a.index}`
+      const kb = `${b.entry.skill.id ?? ''}\u0000${slashSourceOf(b.entry.skill)}\u0000${b.entry.name}\u0000${b.index}`
+      return ka < kb ? -1 : ka > kb ? 1 : 0
+    })
   const used = new Set<string>()
-  return entries.map((entry) => {
-    const duplicate = (counts.get(entry.name.toLowerCase()) ?? 0) > 1
-    const qualifiedBase = `${slashSourceOf(entry.skill)}:${entry.name}`
-    if (!duplicate) {
-      used.add(entry.name.toLowerCase())
-      return { ...entry, command: entry.name, qualified: qualifiedBase }
-    }
-    const base = qualifiedBase
+  const commands = new Array<string>(entries.length)
+  for (const { index } of stableOrder) {
+    const base = preferred[index]!
     let command = base
     let suffix = 2
     while (used.has(command.toLowerCase())) {
@@ -85,8 +104,34 @@ export function skillSlashEntries<T extends SlashSkillInput>(skills: readonly T[
       suffix += 1
     }
     used.add(command.toLowerCase())
-    return { ...entry, command, qualified: command }
+    commands[index] = command
+  }
+  return entries.map((entry, index) => {
+    const command = commands[index]!
+    return {
+      ...entry,
+      command,
+      qualified: needsFull[index] ? command : qualifiedBases[index]!,
+    }
   })
+}
+
+/** 所有可解析 token → 唯一技能；同一 token 命中多个技能标记为歧义（不自动加载，不靠顺序）。 */
+function slashTokenCandidates<T extends SlashSkillInput>(skills: readonly T[]): { name: string; skill: T | null }[] {
+  const owners = new Map<string, { name: string; skills: T[] }>()
+  const claim = (name: string, skill: T): void => {
+    const key = name.toLowerCase()
+    const found = owners.get(key)
+    if (!found) owners.set(key, { name, skills: [skill] })
+    else if (!found.skills.includes(skill)) found.skills.push(skill)
+  }
+  for (const entry of skillSlashEntries(skills)) {
+    claim(entry.command, entry.skill)
+    if (entry.qualified !== entry.command) claim(entry.qualified, entry.skill)
+  }
+  return [...owners.values()]
+    .map((item) => ({ name: item.name, skill: item.skills.length === 1 ? item.skills[0]! : null }))
+    .sort((a, b) => b.name.length - a.name.length)
 }
 
 /** 取单个技能的规范斜杠命令（无命中/空名返回空串） */
@@ -130,13 +175,7 @@ export function matchSlashSkillTokens<T extends SlashSkillInput>(
   text: string,
   skills: readonly T[],
 ): SlashSkillMatch<T>[] {
-  const candidates = skillSlashEntries(skills)
-    .flatMap((entry) => {
-      const names = entry.qualified !== entry.command ? [entry.command, entry.qualified] : [entry.command]
-      return names.map((name) => ({ skill: entry.skill, name }))
-    })
-    .filter((item) => item.name !== '')
-    .sort((a, b) => b.name.length - a.name.length)
+  const candidates = slashTokenCandidates(skills)
   if (candidates.length === 0) return []
   const out: SlashSkillMatch<T>[] = []
   let index = 0
@@ -150,7 +189,8 @@ export function matchSlashSkillTokens<T extends SlashSkillInput>(
       const end = index + 1 + candidate.name.length
       if (!text.startsWith(candidate.name, index + 1)) continue
       if (!boundaryAfter(text, end)) continue
-      out.push({ from: index, to: end, name: candidate.name, skill: candidate.skill })
+      // 同一 token 仍有歧义：消费这一段但不选中任何技能（不靠列表顺序取第一项）
+      if (candidate.skill !== null) out.push({ from: index, to: end, name: candidate.name, skill: candidate.skill })
       index = end
       matched = true
       break
