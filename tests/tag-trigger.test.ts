@@ -10,7 +10,23 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blockLabel, tagsById, textRuns, type Block, type CtxKeys } from '../src/core/index.ts'
+import {
+  blockLabel,
+  fieldRows,
+  findInForest,
+  membersOf,
+  mkPropDef,
+  refRunKind,
+  resolveRef,
+  tagIdsOf,
+  tagMemberIds,
+  tagsById,
+  tagsOf,
+  textRuns,
+  type Block,
+  type CtxKeys,
+} from '../src/core/index.ts'
+import { parseWorkspaceValue, WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
 import { t } from '../src/core/infra/msg.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { ensureTagAppearanceInTx } from '../src/core/kb/ensure-tag.ts'
@@ -303,6 +319,57 @@ test('# 补 tag 露面只写 _lists，可一步撤销回原状（保留原别名
   assert.deepEqual(restored?.props?._tags, ['t1'], '旧归属原样保留')
   assert.deepEqual(restored?.props?._belongsTo, ['t1'], '旧上级归属原样保留')
   assert.deepEqual(restored?.content, textRuns('正文描述'), '正文原样保留')
+})
+
+test('# 无别名实例按原 id 作块标签：宿主归属按 id 解析标签/字段/成员/查询/重开，且不改目标身份、不影响 @ 普通引用', () => {
+  const def = mkPropDef('入榜理由', 'text', {}, 'p-reason')
+  const parent = tag('t1', ['番剧'])
+  const target: Block = {
+    ...record('r1', '无别名实例', ['t1']),
+    props: { _tags: ['t1'], _fieldDefs: [def.id] },
+  }
+  const host: Block = {
+    id: 'h1',
+    content: textRuns('宿主'),
+    children: [],
+    created: 1,
+    modified: 1,
+    props: { _tags: ['r1'] },
+  }
+  const forest = [parent, target, host, def]
+  const find = (id: string) => findInForest(forest, id)
+
+  assert.deepEqual(tagsById(forest).get('r1'), undefined, '标签目录仍只收 _lists:tag（不自动改目录）')
+  assert.deepEqual(tagsOf(host, forest).map((b) => b.id), ['r1'], '宿主的 _tags 按原 id 解析到无别名实例')
+  assert.deepEqual(
+    fieldRows(host, forest).map((row) => row.propId),
+    [def.id],
+    '按原 id 归属的标签声明直接由宿主继承',
+  )
+  assert.deepEqual([...tagMemberIds('r1', forest)], ['h1'], '标签成员按 _tags 的 id 反查')
+  assert.deepEqual([...membersOf('r1', forest)], ['h1'], '标签层级成员闭包包含无 tag 露面的按 id 目标')
+  const kb = new MemoryKb(new BlockStore(forest))
+  assert.deepEqual(kb.query({ where: { tag: 'r1' } }, {}).map((h) => h.blockId), ['h1'], '查询 {tag} 按 id 命中宿主')
+  assert.deepEqual(
+    kb.query({ where: { tag: { id: 'r1', desc: true } } }, {}).map((h) => h.blockId),
+    ['h1'],
+    '查询 {tag, desc} 同样按 id 命中',
+  )
+
+  const shape = parseWorkspaceValue({ version: WORKSPACE_VERSION, blocks: forest, activeId: host.id })
+  assert.equal(shape.status, 'ok', '宿主 _tags 指向无别名实例仍满足落盘形状，重开可读')
+  assert.equal(target.props?._aliases, undefined, '不得要求造别名')
+  assert.equal(target.props?._lists, undefined, '不得补非法 tag 露面')
+  assert.equal(target.props?._display, undefined, '不得改 _display')
+  assert.deepEqual(tagIdsOf(target), ['t1'], '原父标签归属保留')
+  assert.deepEqual(target.content, textRuns('无别名实例'), '不改写目标正文')
+
+  const atRun = { id: 'at1', t: 'ref' as const, to: 'r1', label: '无别名实例' }
+  const inlineRun = { id: 'it1', t: 'ref' as const, to: 'r1', label: '无别名实例', flavor: '#' as const }
+  assert.equal(resolveRef(find, atRun).label, '无别名实例')
+  assert.equal(refRunKind(atRun, resolveRef(find, atRun)), 'page', '@ 普通引用仍按页/块引用显示')
+  assert.equal(resolveRef(find, inlineRun).label, '无别名实例')
+  assert.equal(refRunKind(inlineRun, resolveRef(find, inlineRun)), 'obj', '当前模型中指向带归属实例的 # run 仍呈现实例胶囊')
 })
 
 function hashDeps(forest: Block[], extra: Partial<TriggerDeps> = {}): TriggerDeps {

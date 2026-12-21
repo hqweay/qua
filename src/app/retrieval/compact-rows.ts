@@ -44,7 +44,7 @@ export function compactHashRows(rows: readonly Row[]): Row[] {
 
 export function hashKeyHint(mode: HashFooterMode, keys: HashKeyLabels): string {
   return mode === 'instance'
-    ? t('ui.retrieval.keys.instance', { enter: keys.enter })
+    ? t('ui.retrieval.keys.instance', { enter: keys.enter, alt: keys.alt, shift: keys.shift })
     : t('ui.retrieval.keys.tag', { enter: keys.enter, alt: keys.alt, shift: keys.shift })
 }
 

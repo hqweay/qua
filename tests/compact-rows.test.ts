@@ -39,6 +39,6 @@ test('hashFooter：底部共用一行，保留截断/未穷尽计数并平台化
   assert.equal(win, t('ui.retrieval.keys.tag', { enter: 'Enter', alt: 'Alt+Enter', shift: 'Shift+Enter' }))
   assert.equal(
     hashFooter(undefined, 'instance', { enter: '↵', alt: '⌥↵', shift: '⇧↵' }),
-    t('ui.retrieval.keys.instance', { enter: '↵' }),
+    t('ui.retrieval.keys.instance', { enter: '↵', alt: '⌥↵', shift: '⇧↵' }),
   )
 })

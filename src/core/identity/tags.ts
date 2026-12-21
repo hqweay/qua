@@ -133,6 +133,30 @@ export function tagsById(forest: readonly Block[]): Map<string, Block> {
 }
 
 /**
+ * 全库块 id → 块（`_tags` 归属按 id 解析用）。
+ *
+ * 与 `tagsById` 分开：后者是标签目录（只收 `_lists:['tag']`），
+ * 而 `_tags` 存的是块 id —— 无别名的实例被宿主按原 id 选作块标签时，
+ * 目标不写非法 `tag` 露面，仍应按 id 解析成同一条归属、同一份字段。
+ */
+export function tagTargetsById(forest: readonly Block[]): Map<string, Block> {
+  const out = new Map<string, Block>()
+  walkForest(forest, (b) => {
+    out.set(b.id, b)
+  })
+  return out
+}
+
+/** 被某块 `_tags` 按 id 点名的目标 id 集（派生；不等于标签目录） */
+export function referencedTagIds(forest: readonly Block[]): Set<string> {
+  const out = new Set<string>()
+  walkForest(forest, (b) => {
+    for (const id of tagIdsOf(b)) out.add(id)
+  })
+  return out
+}
+
+/**
  * 这块带着哪些标签 id（**有序**：就是用户打的先后；重复 id 只算一次）。
  *
  * ⚠️ 只读一个字段。不扫正文、不解析文本 —— 标签没有位点。
@@ -207,18 +231,18 @@ export function mergeTagOrder(current: readonly string[], orderedSubset: readonl
 /**
  * 一个块当前带着哪些标签块（**活引用**，顺序＝打的先后）。
  *
- * ⚠️ 返回标签块本身，不是名字 —— 要 id 取 `.id`，要显示名走 `blockLabel`（会跟着改名）。
+ * ⚠️ 返回目标块本身，不是名字 —— 要 id 取 `.id`，要显示名走 `blockLabel`（会跟着改名）。
  * ⚠️ 目标块不在了（标签块被删）⇒ 那一格跳过：悬空归属由 tag 面板的清理入口处理，
  *    这里不替它造一个假目标。
- * ⚠️ 逐块调用要扫一遍森林找标签块；整屏渲染先用 `tagsById` 建一次表，
+ * ⚠️ 逐块调用要扫一遍森林；整屏渲染先用 `tagTargetsById` 建一次表，
  *    再按 `tagIdsOf` 取。
  */
 export function tagsOf(block: Block, forest: readonly Block[]): Block[] {
-  const byId = tagsById(forest)
+  const byId = tagTargetsById(forest)
   return resolveTagIds(block, byId)
 }
 
-/** `tagsOf` 的批量版：标签表已经建好时用它，省掉「每块扫一遍全库」 */
+/** `tagsOf` 的批量版：目标表已经建好时用它，省掉「每块扫一遍全库」 */
 export function resolveTagIds(block: Block, byId: ReadonlyMap<string, Block>): Block[] {
   const out: Block[] = []
   const seen = new Set<string>()

@@ -891,7 +891,7 @@ export class Layers {
     }
     if (!root.footEl) {
       const foot = document.createElement('div')
-      foot.className = 'layer-foot'
+      foot.className = root.el.classList.contains('layer-compact') ? 'layer-foot ui-ellipsis' : 'layer-foot'
       root.el.appendChild(foot)
       root.footEl = foot
     }
@@ -966,7 +966,7 @@ export class Layers {
     let footEl: HTMLElement | undefined
     if (o.footer) {
       footEl = document.createElement('div')
-      footEl.className = 'layer-foot'
+      footEl.className = o.compact ? 'layer-foot ui-ellipsis' : 'layer-foot'
       footEl.textContent = o.footer
       box.appendChild(footEl)
     }
