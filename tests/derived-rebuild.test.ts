@@ -114,13 +114,19 @@ test('全部根成功 ⇒ 逐根落盘并置 ready，顶层段唯一且按根序
   const r = await rebuildDerivedTables(deps(client, store))
   assert.equal(r.ok, true)
   assert.deepEqual(client.calls, ['roots', 'doc:r1', 'doc:r2'])
-  // ready ＋ 路径版本是最后一笔（同一批写）
-  const last = store.writes.filter((w) => w.table === 'meta')
+  // 重建先清表并落 pending，收尾同一批写 ready ＋ 路径版本
+  for (const table of ['BlockIndex', 'BlockRelation', 'BlockDateRef']) {
+    assert.ok(store.writes.some((w) => w.table === table && w.op === 'clear'), `${table} 重建前必须清表`)
+  }
+  const meta = store.writes.filter((w) => w.table === 'meta')
   assert.deepEqual(
-    last.map((w) => w.key),
-    [{ key: 'derived_state' }, { key: 'derived_path_version' }],
+    meta.map((w) => w.key),
+    [{ key: 'derived_state' }, { key: 'derived_state' }, { key: 'derived_path_version' }],
   )
-  assert.deepEqual(last.map((w) => w.values), [{ value: 'ready' }, { value: DERIVED_PATH_VERSION }])
+  assert.deepEqual(
+    meta.map((w) => w.values),
+    [{ value: 'pending' }, { value: 'ready' }, { value: DERIVED_PATH_VERSION }],
+  )
   // 每根的派生行都进了
   const indexWrites = store.writes.filter((w) => w.table === 'BlockIndex' && w.op === 'upsert')
   assert.ok(indexWrites.length >= 3, 'r1/c1/r2 的 index 行都落了')
@@ -188,10 +194,15 @@ test('任一根失败 ⇒ 不置 ready（半表比空表危险）', async () => 
   const r = await rebuildDerivedTables(deps(client, store))
   assert.equal(r.ok, false)
   assert.equal(r.failed, 1)
-  const ready = store.writes.find(
-    (w) => w.table === 'meta' && (w.key as Record<string, unknown>).key === 'derived_state',
+  assert.equal(
+    store.writes.some((w) => w.table === 'meta' && (w.key as Record<string, unknown>).key === 'derived_state' && w.values?.value === 'ready'),
+    false,
+    '失败 ⇒ ready 永不出现',
   )
-  assert.equal(ready, undefined, '失败 ⇒ ready 永不出现')
+  assert.ok(
+    store.writes.some((w) => w.table === 'meta' && (w.key as Record<string, unknown>).key === 'derived_state' && w.values?.value === 'pending'),
+    '失败 ⇒ 状态停 pending，查询退回扫描/宽候选',
+  )
 })
 
 test('取消 ⇒ 立刻返回且不置 ready', async () => {
@@ -209,6 +220,14 @@ test('取消 ⇒ 立刻返回且不置 ready', async () => {
     },
   }))
   assert.equal(r.ok, false)
+  assert.equal(r.reason, 'cancel')
   assert.equal(client.calls.includes('doc:r2'), false, '取消后不再读下一根')
-  assert.equal(store.writes.some((w) => w.table === 'meta'), false)
+  assert.equal(
+    store.writes.some((w) => w.table === 'meta' && (w.key as Record<string, unknown>).key === 'derived_state' && w.values?.value === 'ready'),
+    false,
+  )
+  assert.ok(
+    store.writes.some((w) => w.table === 'meta' && (w.key as Record<string, unknown>).key === 'derived_state' && w.values?.value === 'pending'),
+    '取消也保留 pending 降级态',
+  )
 })

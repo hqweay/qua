@@ -40,7 +40,6 @@ import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from
 import type { Op, Tx, TxOrigin } from './core/kb/types.ts'
 import type { OpenAction } from './core/index.ts'
 import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
-import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
@@ -262,11 +261,13 @@ import { loadWorksetBoot, type WorksetBootResult } from './app/boot/workset-boot
 import { loadFeedWindow, pickFeedEntriesWindow, type FeedGeometry } from './app/feed-window.ts'
 import { finishDocWindows, pendingOf, readFirstWindows, withAncestors } from './app/boot/doc-windows.ts'
 import { rebuildDerivedTables } from './app/boot/derived-rebuild.ts'
+import { rebuildAllIndexes } from './app/boot/rebuild-indexes.ts'
 import { DERIVED_PATH_VERSION } from './core/identity/library.ts'
 import { ensureDerivedLoaded } from './app/boot/derived-load.ts'
 import { loadCandidateWindow as loadCandidateWindowOf } from './app/boot/query-load.ts'
 import { loadAutomationTargetBlocks, loadAutomationTargets } from './app/boot/automation-targets.ts'
 import type { CandidateLoadStep, CandidateWindowRequest } from './core/storage/library-client.ts'
+import { refreshLiveQueryViews } from './ui/query/query-view.ts'
 import { rebuildFtsStreaming } from './app/boot/fts-rebuild.ts'
 import { FTS_TOKENIZER_VERSION } from './core/search/tokenizer.ts'
 import type { QueryContext, QueryNode, QuerySpec } from './core/query/query.ts'
@@ -590,7 +591,8 @@ let derivedReady =
   worksetBoot?.catalog.meta.derivedState === 'ready' &&
   worksetBoot.catalog.meta.derivedPathVersion === DERIVED_PATH_VERSION
 /** 手动重建与启动重建共用同一张表；同一时刻只跑一次，避免两批前缀改写互相踩。 */
-let reindexing = false
+let indexRebuildBusy = false
+let indexBackfillTimer: number | null = null
 /** 无引用资产清理（扫描/删除）同一时刻只跑一次 */
 let assetGcBusy = false
 
@@ -635,10 +637,24 @@ if (worksetBoot && LIBRARY_BRIDGE) {
     worksetBoot.catalog.meta.ftsState !== 'ready' ||
     worksetBoot.catalog.meta.ftsTokenizer !== FTS_TOKENIZER_VERSION
   if (needDerived || needFts) {
-    setTimeout(() => {
+    indexBackfillTimer = window.setTimeout(() => {
+      indexBackfillTimer = null
+      if (indexRebuildBusy) return
+      const client = libraryClient
+      const bridge = LIBRARY_BRIDGE
+      if (!client || !bridge) return
+      const swapAt = blocks.swapCount
+      const sameLibrary = (): boolean => libraryClient === client && LIBRARY_BRIDGE === bridge && blocks.swapCount === swapAt
+      indexRebuildBusy = true
       void (async () => {
         if (needDerived) {
-          const r = await rebuildDerivedTables({ client: libraryClient!, store })
+          const r = await rebuildDerivedTables({
+            client,
+            store,
+            revision: () => blocks.revision,
+            shouldCancel: () => !sameLibrary(),
+          })
+          if (!sameLibrary()) return
           if (r.ok) {
             derivedReady = true
             // 派生表刚可用：清旧口径并让所有活编辑器当场重查，别等下一次渲染
@@ -646,12 +662,16 @@ if (worksetBoot && LIBRARY_BRIDGE) {
           }
           console.info(`[derived] rebuild ${r.ok ? 'done' : 'incomplete'}: ${r.done}/${r.total} roots, failed=${r.failed}`)
         }
-        if (needFts) {
+        if (needFts && sameLibrary()) {
           // setTimeout 里才跑：那时 search 已装配完（赋值在本块之后、模块顶层之内）
-          const r = await rebuildFtsStreaming({ client: libraryClient!, store, indexer: search!.indexer })
+          const r = await rebuildFtsStreaming({ client, store, indexer: search!.indexer, shouldCancel: () => !sameLibrary() })
           console.info(`[fts] backfill ${r.ok ? 'done' : 'incomplete'}: ${r.done}/${r.total} roots, failed=${r.failed}`)
         }
-      })().catch((e) => console.warn('[boot] backfill failed:', e))
+      })()
+        .catch((e) => console.warn('[boot] backfill failed:', e))
+        .finally(() => {
+          indexRebuildBusy = false
+        })
     }, 3000)
   }
 }
@@ -5928,40 +5948,114 @@ const app: App = {
     })
   },
 
-  /** 命令面发起的派生表重建：先落 pending，再复用启动那条流式重建，成功后恢复角标口径。 */
-  reindexDerived: () => {
-    if (reindexing) {
-      app.toast(t('ui.toast.reindexBusy'), 'warn')
+  /** 命令面／设置维护入口：重建当前库的全部派生索引（检索＋位置/关系/日期引用）。 */
+  rebuildIndexes: () => {
+    if (indexRebuildBusy) {
+      app.toast(t('ui.toast.rebuildIndexesBusy'), 'warn')
       return
     }
-    if (!libraryClient || !worksetBoot) {
-      app.toast(t('ui.toast.reindexUnavailable'), 'warn')
+    if (bootState.readOnly || !libraryClient) {
+      app.toast(t('ui.toast.rebuildIndexesUnavailable'), 'warn')
       return
     }
-    reindexing = true
-    derivedReady = false
-    app.toast(t('ui.toast.reindexStarted'))
+    const client = libraryClient
+    const bridge = LIBRARY_BRIDGE
+    const swapAt = blocks.swapCount
+    const sameLibrary = (): boolean =>
+      libraryClient === client && LIBRARY_BRIDGE === bridge && blocks.swapCount === swapAt
+    indexRebuildBusy = true
+    if (indexBackfillTimer !== null) {
+      window.clearTimeout(indexBackfillTimer)
+      indexBackfillTimer = null
+    }
+    app.toast(t('ui.toast.rebuildIndexesStarted'))
     void (async () => {
-      const saved = await store.commitRaw([
-        { table: 'meta', op: 'upsert', key: { key: META_KEYS.derivedState }, values: { value: 'pending' } },
-      ])
-      if (!saved.ok) throw saved.error
-      const r = await rebuildDerivedTables({ client: libraryClient!, store })
-      if (r.ok) {
-        derivedReady = true
-        refreshRefBadges()
-        app.toast(t('ui.toast.reindexDone', { done: String(r.done), total: String(r.total) }))
-      } else {
-        app.toast(t('ui.toast.reindexFailed', { done: String(r.done), failed: String(r.failed) }), 'warn')
+      let paused = false
+      try {
+        const flushed = await flushSave()
+        if (!flushed) {
+          if (sameLibrary()) app.toast(t('ui.toast.rebuildIndexesSaveFailed'), 'warn')
+          return
+        }
+        if (!sameLibrary()) {
+          app.toast(t('ui.toast.rebuildIndexesAborted'), 'warn')
+          return
+        }
+        ocrTextCache.clear()
+        /** 浏览器单库没有持久索引：只刷内存缓存与当前视图，不冒充重建了数据库索引 */
+        if (bridge === null) {
+          refreshAfterIndexRebuild()
+          app.toast(t('ui.toast.rebuildIndexesDoneBrowser'))
+          return
+        }
+        if (!search) throw new Error('search service unavailable')
+        paused = true
+        await search.pauseAuto()
+        if (!sameLibrary()) {
+          app.toast(t('ui.toast.rebuildIndexesAborted'), 'warn')
+          return
+        }
+        derivedReady = false
+        const r = await rebuildAllIndexes({
+          persistent: true,
+          client,
+          store,
+          indexer: search.indexer,
+          revision: () => blocks.revision,
+          shouldCancel: () => !sameLibrary(),
+        })
+        if (r.reason === 'cancelled' || !sameLibrary()) {
+          app.toast(t('ui.toast.rebuildIndexesAborted'), 'warn')
+          return
+        }
+        if (r.derived) derivedReady = r.derived.ok
+        if (r.reason === 'error') {
+          refreshAfterIndexRebuild()
+          app.toast(
+            t('ui.toast.rebuildIndexesError', { message: r.error ?? 'unknown' }),
+            'warn',
+          )
+          return
+        }
+        refreshAfterIndexRebuild()
+        if (r.ok && r.derived && r.fts) {
+          app.toast(
+            t('ui.toast.rebuildIndexesDone', {
+              derived: String(r.derived.done),
+              fts: String(r.fts.done),
+            }),
+          )
+        } else {
+          const stageKey: MsgId = !r.derived?.ok
+            ? 'ui.toast.rebuildIndexesStage.derived'
+            : 'ui.toast.rebuildIndexesStage.search'
+          const part = !r.derived?.ok ? r.derived : r.fts
+          if (part?.reason === 'dirty') {
+            app.toast(t('ui.toast.rebuildIndexesDirty'), 'warn')
+          } else {
+            app.toast(
+              t('ui.toast.rebuildIndexesFailed', {
+                stage: t(stageKey),
+                done: String(part?.done ?? 0),
+                total: String(part?.total ?? 0),
+                failed: String(part?.failed ?? 0),
+              }),
+              'warn',
+            )
+          }
+        }
+      } catch (e) {
+        console.warn('[indexes] manual rebuild failed:', e)
+        if (sameLibrary()) {
+          derivedReady = false
+          refreshAfterIndexRebuild()
+          app.toast(t('ui.toast.rebuildIndexesError', { message: errText(e) }), 'warn')
+        }
+      } finally {
+        if (paused) search?.resumeAuto()
+        indexRebuildBusy = false
       }
     })()
-      .catch((e) => {
-        console.warn('[derived] manual rebuild failed:', e)
-        app.toast(t('ui.toast.reindexFailed', { done: '0', failed: '1' }), 'warn')
-      })
-      .finally(() => {
-        reindexing = false
-      })
   },
 
   /**
@@ -7538,6 +7632,22 @@ function scheduleDerivedSurfaces(): void {
     surface.refreshIfShown()
     syncCrumbs()
   }, 60)
+}
+
+/**
+ * 索引重建后的当前视图刷新：清角标/查询缓存并让开着的视图按新索引重取。
+ * 不等下一次偶然的 store 变化，也不重建内容模型。
+ */
+function refreshAfterIndexRebuild(): void {
+  derivedLoadFailedGen.clear()
+  blocks.discardIndex()
+  blocks.resetDerivedLoads()
+  refreshRefBadges()
+  panels?.renderMounts()
+  refreshLiveQueryViews()
+  renderDocks()
+  surface.refreshSearchIfShown()
+  scheduleDerivedSurfaces()
 }
 blocks.subscribe(() => {
   scheduleDerivedSurfaces()
