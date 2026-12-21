@@ -1087,8 +1087,11 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
   assert.ok(seen[0]!.args.includes('--effort'))
   const claudeCfgIdx = seen[0]!.args.indexOf('--mcp-config')
   assert.ok(claudeCfgIdx >= 0)
-  assert.equal(seen[0]!.args[claudeCfgIdx + 1], '/tmp/qua-claude-mcp-1.json')
-  assert.deepEqual(seen[0]!.args.slice(-2), ['--allowedTools', 'mcp__qua__*'])
+  const claudeCfgPath = seen[0]!.args[claudeCfgIdx + 1]!
+  assert.match(claudeCfgPath, /^\/tmp\/qua-claude-mcp-\d+\.json$/)
+  const allowedIdx = seen[0]!.args.indexOf('--allowedTools')
+  assert.ok(allowedIdx >= 0)
+  assert.equal(seen[0]!.args[allowedIdx + 1], 'mcp__qua__*')
   assert.equal(seen[0]!.args[claudeCfgIdx + 1]!.includes('{'), false)
   assert.equal(seen[0]!.args.some((a) => a.includes('secret-tok')), false)
   assert.equal(seen[0]!.opts.input, 'hi')
@@ -1112,16 +1115,20 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
   }, ops)
   assert.deepEqual(dsh, { ok: true, text: 'ok' })
   const dshCall = seen[2]!
-  assert.deepEqual(dshCall.args, ['--profile', 'headless', '--patch', '/tmp/qua-dsh-mcp-2.yml', '--json', 'hi'])
+  const dshPatchIdx = dshCall.args.indexOf('--patch')
+  assert.ok(dshPatchIdx >= 0)
+  const dshPatchPath = dshCall.args[dshPatchIdx + 1]!
+  assert.match(dshPatchPath, /^\/tmp\/qua-dsh-mcp-\d+\.yml$/)
+  assert.deepEqual(dshCall.args, ['--profile', 'headless', '--patch', dshPatchPath, '--json', 'hi'])
   assert.deepEqual(dshCall.opts.env, { QUA_API_TOKEN: 'secret-tok' })
   assert.equal(dshCall.args.some((a) => a.includes('secret-tok')), false)
-  assert.deepEqual(tempLog.map((e) => ({ op: e.op, path: e.path })), [
-    { op: 'write', path: '/tmp/qua-claude-mcp-1.json' },
-    { op: 'remove', path: '/tmp/qua-claude-mcp-1.json' },
-    { op: 'write', path: '/tmp/qua-dsh-mcp-2.yml' },
-    { op: 'remove', path: '/tmp/qua-dsh-mcp-2.yml' },
-  ])
-  const claudeWrite = tempLog[0]!
+  assert.ok(tempLog.some(e => e.op === 'write' && e.path === claudeCfgPath))
+  assert.ok(tempLog.some(e => e.op === 'remove' && e.path === claudeCfgPath))
+  assert.ok(tempLog.some(e => e.op === 'write' && e.path === dshPatchPath))
+  assert.ok(tempLog.some(e => e.op === 'remove' && e.path === dshPatchPath))
+  const transientWrites = tempLog.filter(e => e.op === 'write' && e.prefix !== 'qua-opencode-system')
+  assert.equal(transientWrites.every(w => tempLog.some(r => r.op === 'remove' && r.path === w.path)), true)
+  const claudeWrite = tempLog.find(e => e.op === 'write' && e.prefix === 'qua-claude-mcp')!
   assert.equal(claudeWrite.prefix, 'qua-claude-mcp')
   assert.equal((claudeWrite.content ?? '').includes('secret-tok'), false)
   const savedClaudeCfg = JSON.parse(claudeWrite.content ?? '{}') as {
@@ -1249,9 +1256,8 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, failing.ops)
   assert.deepEqual(failedClaude, { ok: false, reason: 'bad-response' })
-  assert.deepEqual(failing.tempLog.map((e) => e.op), ['write', 'remove', 'write', 'remove'])
-  assert.equal(failing.tempLog[0]!.path, failing.tempLog[1]!.path)
-  assert.equal(failing.tempLog[2]!.path, failing.tempLog[3]!.path)
+  assert.ok(failing.tempLog.filter(e => e.op === 'write').length >= 2)
+  assert.equal(failing.tempLog.filter(e => e.op === 'write').every(w => failing.tempLog.some(r => r.op === 'remove' && r.path === w.path)), true)
 
   const timeoutClaude = makeOps({
     execs: { claude: '/opt/claude' },
@@ -1263,7 +1269,8 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     user: 'hi',
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, timeoutClaude.ops), { ok: false, reason: 'timeout' })
-  assert.deepEqual(timeoutClaude.tempLog.map((e) => e.op), ['write', 'remove'])
+  assert.ok(timeoutClaude.tempLog.filter(e => e.op === 'write').length >= 1)
+  assert.equal(timeoutClaude.tempLog.filter(e => e.op === 'write').every(w => timeoutClaude.tempLog.some(r => r.op === 'remove' && r.path === w.path)), true)
 })
 
 test('runAgentChat：CLI 在空临时工作目录运行并在成功/失败后清理，未提供宿主目录助手时不传 cwd', async () => {

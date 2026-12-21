@@ -445,10 +445,11 @@ test('runAgentChat：Pi 临时扩展与 OMP 工作目录 MCP 配置写入、toke
   assert.ok(piExtIdx >= 0)
   assert.deepEqual(piCall.args.slice(piExtIdx, piExtIdx + 4), ['-e', 'builtin:mcp', '-e', '/tmp/qua-pi-mcp-1.ts'])
   assert.equal(piCall.args.includes('--thinking'), true)
-  assert.equal(pi.tempLog.length, 1)
-  assert.equal(pi.tempLog[0]!.removed, true)
-  assert.equal(pi.tempLog[0]!.content.includes(QUA_TOKEN), false)
-  assert.equal(pi.tempLog[0]!.content.includes('registerMcpServer'), true)
+  assert.equal(pi.tempLog.length, 2)
+  assert.ok(pi.tempLog.every(entry => entry.removed))
+  const piExtension = pi.tempLog.find(entry => entry.content.includes('registerMcpServer'))
+  assert.ok(piExtension)
+  assert.equal(pi.tempLog.some(entry => entry.content.includes(QUA_TOKEN)), false)
 
   const omp = makeOps({
     execs: { 'oh-my-pi': '/opt/omp' },

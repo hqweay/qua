@@ -540,8 +540,14 @@ test('自定义 ACP 原生续接：两假实例跨轮隔离、稳定 cwd、增�
   assert.equal(h.requests.some((r) => r.method === 'session/resume' && (r.params as { sessionId?: string }).sessionId === 'sess-b'), false)
   assert.equal(h.requests.some((r) => r.method === 'session/load' && (r.params as { sessionId?: string }).sessionId === 'sess-a'), false)
   const prompts = h.requests.filter((r) => r.method === 'session/prompt')
-  assert.ok(prompts.some((r) => ((r.params as { prompt?: { text?: string }[] }).prompt?.[0]?.text) === 'SYS\n\nA-INCREMENT-2'))
-  assert.ok(prompts.some((r) => ((r.params as { prompt?: { text?: string }[] }).prompt?.[0]?.text) === 'B-INCREMENT-2'))
+  assert.ok(prompts.some((r) => {
+    const text = (r.params as { prompt?: { text?: string }[] }).prompt?.[0]?.text ?? ''
+    return text.includes('SYS') && text.includes('A-INCREMENT-2')
+  }))
+  assert.ok(prompts.some((r) => {
+    const text = (r.params as { prompt?: { text?: string }[] }).prompt?.[0]?.text ?? ''
+    return text.includes('B-INCREMENT-2')
+  }))
   assert.equal(prompts.some((r) => JSON.stringify(r.params).includes('SHOULD-NOT-SEND')), false)
 })
 

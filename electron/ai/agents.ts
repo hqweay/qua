@@ -1593,6 +1593,30 @@ function removeAgentWorkFile(dir: string, relativePath: string, sessionRoot?: st
   }
 }
 
+function writeAgentStablePromptFile(dir: string, content: string, sessionRoot?: string): string | undefined {
+  try {
+    if (sessionRoot === undefined || sessionRoot === '') return undefined
+    const root = resolve(sessionRoot)
+    const fullDir = resolve(dir)
+    if (fullDir !== root && !fullDir.startsWith(`${root}${sep}`)) return undefined
+    if (!statSync(fullDir).isDirectory()) return undefined
+    const digest = createHash('sha256').update(content).digest('hex').slice(0, 32)
+    const target = resolve(fullDir, `.qua-instructions-${digest}.md`)
+    if (target !== fullDir && !target.startsWith(`${fullDir}${sep}`)) return undefined
+    if (!existsSync(target)) {
+      try {
+        writeFileSync(target, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+        if (code !== 'EEXIST') return undefined
+      }
+    }
+    return target
+  } catch {
+    return undefined
+  }
+}
+
 function ensureAgentSessionDir(scope: string, root?: string): string | undefined {
   try {
     // scope 用换行分隔 provider/实例/库（见 nativeSessionWorkspaceScope），其余控制字符仍拒绝。
@@ -1748,6 +1772,7 @@ export function createAgentHostOps(options?: { sessionRoot?: string }): AgentHos
     runAcpIsolated: (file, args, opts) => spawnProcessHandle(file, args, opts, env, platform, true),
     writeTempFile: (content, prefix) => writeAgentTempFile(content, prefix),
     removeTempFile: (path) => removeAgentTempFile(path),
+    writeStablePromptFile: (dir, content) => writeAgentStablePromptFile(dir, content, sessionRoot),
     writeWorkFile: (dir, relativePath, content) => writeAgentWorkFile(dir, relativePath, content, sessionRoot),
     removeWorkFile: (dir, relativePath) => removeAgentWorkFile(dir, relativePath, sessionRoot),
     createTempDir: () => writeAgentTempDir(),

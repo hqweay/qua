@@ -186,6 +186,8 @@ export interface AgentHostOps {
   /** 写入本次调用专用临时文件（系统临时目录、随机名、权限受限），返回路径；失败可抛错或返回空 */
   writeTempFile?: (content: string, prefix?: string) => string | undefined
   removeTempFile?: (path: string) => void
+  /** 写入跨轮稳定的受信提示文件（按内容寻址，不随临时清理删除；供 OpenCode 配置 instructions 引用） */
+  writeStablePromptFile?: (dir: string, content: string) => string | undefined
   /** 本次调用专用工作目录里的相对文件（如 Omp 的项目级 MCP 配置）；失败时降级丢弃本次 MCP */
   writeWorkFile?: (dir: string, relativePath: string, content: string) => boolean
   /** 清理本次写进稳定工作目录的临时工作文件（正常结束/失败都调用） */
@@ -2296,6 +2298,31 @@ function removeEmptyWorkDir(ops: AgentHostOps, path: string): void {
   }
 }
 
+const fallbackStablePromptCache = new WeakMap<AgentHostOps, Map<string, string>>()
+
+function writeStableSystemPromptFile(ops: AgentHostOps, dir: string, content: string): string | undefined {
+  let cache = fallbackStablePromptCache.get(ops)
+  if (!cache) {
+    cache = new Map()
+    fallbackStablePromptCache.set(ops, cache)
+  }
+  const key = `${dir}\0${content}`
+  const cached = cache.get(key)
+  if (cached !== undefined) return cached
+  let path: string | undefined
+  if (dir !== '' && typeof ops.writeStablePromptFile === 'function') {
+    try {
+      const stable = ops.writeStablePromptFile(dir, content)
+      if (typeof stable === 'string' && stable !== '') path = stable
+    } catch {
+      /* 退回进程内缓存临时文件 */
+    }
+  }
+  if (path === undefined) path = writeTempPlanFile(ops, content, 'qua-opencode-system')
+  if (path !== undefined) cache.set(key, path)
+  return path
+}
+
 function writeTempPlanFile(
   ops: AgentHostOps,
   content: string,
@@ -2615,9 +2642,8 @@ export async function runAcpAgentChat(
     const effectiveUser = resumeSource?.user ?? req.user
     const effectiveSystem = resumeSource?.system ?? req.system
     const effectiveContext = resumeSource?.context ?? req.context
-    const contextPresent = typeof effectiveContext === 'string' && effectiveContext.trim() !== ''
     const mcpAvailable = sanitizeMcp(req.mcp) !== null
-    const systemText = withTurnContextToolInstruction(effectiveSystem ?? '', contextPresent, mcpAvailable)
+    const systemText = withTurnContextToolInstruction(effectiveSystem ?? '', mcpAvailable)
     const userText = withDegradedTurnContext(effectiveUser, mcpAvailable ? undefined : effectiveContext)
     let stableWorkDir: string | undefined
     let expectedNativeId: string | undefined
@@ -2874,7 +2900,7 @@ async function runAgentChatBody(
   const contextPrompt = (resumeActive ? resumePrompt.context : undefined) ?? req.context
   const contextPresent = typeof contextPrompt === 'string' && contextPrompt.trim() !== ''
   const mcpRequested = sanitizeMcp(req.mcp) !== null
-  const planSystem = withTurnContextToolInstruction(systemPrompt ?? '', contextPresent, mcpRequested)
+  const planSystem = withTurnContextToolInstruction(systemPrompt ?? '', mcpRequested)
   const plan = agentChatArgs(req.agent, req.model, {
     ...(planSystem !== '' ? { system: planSystem } : {}),
     ...(req.reasoning !== undefined ? { reasoning: req.reasoning } : {}),
@@ -2960,7 +2986,7 @@ async function runAgentChatBody(
   }
   // 临时配置没写成就不注入 MCP 参数与 token env，并在受信系统通道明确降级，避免模型仍宣称工具可用
   const contextViaMcp = contextPresent && mcpRequested && !mcpDegraded
-  let finalSystem = withTurnContextToolInstruction(systemPrompt ?? '', contextPresent, contextViaMcp)
+  let finalSystem = withTurnContextToolInstruction(systemPrompt ?? '', mcpRequested && !mcpDegraded)
   if (mcpDegraded && req.mcp !== undefined) {
     finalSystem = finalSystem !== '' ? `${finalSystem}\n\n${AGENT_MCP_UNAVAILABLE_NOTE}` : AGENT_MCP_UNAVAILABLE_NOTE
   }
@@ -2988,9 +3014,9 @@ async function runAgentChatBody(
     }
   } else if (req.agent === 'opencode') {
     if (finalSystem.trim() !== '') {
-      const path = writeTempPlanFile(ops, finalSystem, 'qua-opencode-system')
+      // 受信配置按内容寻址复用稳定文件；不在 finally 删除，避免复用 worker 指向已删文件或触发 system-update
+      const path = writeStableSystemPromptFile(ops, stableWorkDir ?? workDir ?? '', finalSystem)
       if (path !== undefined) {
-        tempPaths.push(path)
         let config: Record<string, unknown> = {}
         const raw = promptEnv?.OPENCODE_CONFIG_CONTENT
         if (typeof raw === 'string' && raw.trim() !== '') {

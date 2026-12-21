@@ -409,6 +409,7 @@ test('OpenCode ACP 首轮与续聊：系统指令经保留原配置的 instructi
   const first = await runAgentChat({
     agent: 'opencode', configId: 'cfg-1', model: 'default', mcp: MCP,
     system: 'QUA_SYSTEM_MARK', context: '{"history":[{"question":"旧问","text":"旧答"}]}', user: '你好',
+    nativeSession: { libraryId: 'lib-1' },
   }, host.ops)
   assert.equal(first.ok, true)
 
@@ -423,11 +424,24 @@ test('OpenCode ACP 首轮与续聊：系统指令经保留原配置的 instructi
   }, host.ops)
   assert.equal(second.ok, true)
 
+  // 第三轮无材料且换 token：相同受信配置仍复用同一 instructions 文件路径，不触发生成系统更新
+  const third = await runAgentChat({
+    agent: 'opencode', configId: 'cfg-1', model: 'default',
+    mcp: { url: MCP.url, token: 'tok-another-turn' },
+    system: 'QUA_SYSTEM_MARK', user: '再来',
+    nativeSession: {
+      libraryId: 'lib-1',
+      previous,
+      resumePrompt: { system: 'QUA_SYSTEM_MARK', user: '再来' },
+    },
+  }, host.ops)
+  assert.equal(third.ok, true)
+
   const configs = acp.spawns.map(spawn => JSON.parse(spawn.opts.env?.OPENCODE_CONFIG_CONTENT ?? '{}') as {
     theme?: string
     instructions?: string[]
   })
-  assert.equal(configs.length, 2)
+  assert.equal(configs.length, 3)
   for (const config of configs) {
     assert.equal(config.theme, 'dark')
     assert.ok(config.instructions?.includes('existing.md'))
@@ -437,16 +451,16 @@ test('OpenCode ACP 首轮与续聊：系统指令经保留原配置的 instructi
     assert.ok(content.includes('QUA_SYSTEM_MARK') && content.includes(TURN_CONTEXT_TOOL))
     assert.doesNotMatch(content, /旧问|旧答|DELTA_ONLY_MARK|STALE_FULL_HISTORY/)
   }
-  assert.notEqual(
-    configs[0]!.instructions!.find(path => path !== 'existing.md'),
-    configs[1]!.instructions!.find(path => path !== 'existing.md'),
-    '不同轮次系统指令文件路径不同，避免复用 worker 串用会话配置',
-  )
+  const injectedPaths = configs.map(config => config.instructions!.find(path => path !== 'existing.md'))
+  assert.equal(injectedPaths[0], injectedPaths[1], '相同受信配置复用稳定文件路径，避免 system-update 重注入')
+  assert.equal(injectedPaths[1], injectedPaths[2], '材料有无与 token 轮换不改变受信配置路径')
+  assert.equal(configs.some(config => JSON.stringify(config).includes('tok-')), false, 'token 不进入 OpenCode 进程配置')
   const prompts = acp.requests.filter(msg => msg.method === 'session/prompt')
     .map(msg => (msg.params as { prompt: { type: string; text?: string }[] }).prompt)
   assert.deepEqual(prompts, [
     [{ type: 'text', text: '你好' }],
     [{ type: 'text', text: '继续' }],
+    [{ type: 'text', text: '再来' }],
   ])
   assert.equal(JSON.stringify(acp.requests).includes('STALE_SHOULD_NOT_SEND'), false)
   assert.equal(JSON.stringify(acp.requests).includes('旧问'), false)

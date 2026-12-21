@@ -32,7 +32,7 @@
   - Claude Code：受信系统指令经 `--append-system-prompt-file` 临时文件（保留内置 coding system prompt；`--system-prompt-snapshot off` 续聊沿用）；user 走 stdin 原文；上下文经 `qua_get_turn_context` 工具。
   - Codex CLI：受信系统指令经 `-c developer_instructions=<TOML 字符串>`；user 走 stdin 原文；上下文经 `qua_get_turn_context` 工具。受 Windows 命令行总长约束，超长系统指令可能被系统拒绝（真实限制）。
   - OpenCode CLI：受信系统指令写入临时文件并追加到 `OPENCODE_CONFIG_CONTENT.instructions`（保留原有配置与 instructions；不用 `--file`/resource 承数据），user 作为位置参数仅原文，续聊 `--session` 同规则；上下文经 `qua_get_turn_context` 工具。
-  - OpenCode ACP（v2.6.6）：实测非 `file:` resource 块会被展开并 join 到用户消息、CLI `--file text/plain` 也会把全文拼接，因此两者均不用于隐藏材料；受信系统指令同样经 `OPENCODE_CONFIG_CONTENT.instructions` 追加临时文件（保留原配置）；每次配置引入独立临时文件路径，worker 池按含配置的环境键隔离，避免进程复用串用旧会话指令（代价是同会话也不复用池，属正确性优先的真实限制）；上下文经 `qua_get_turn_context` 工具；`text` 块只含原文。
+  - OpenCode ACP（v2.6.6）：实测非 `file:` resource 块会被展开并 join 到用户消息、CLI `--file text/plain` 也会把全文拼接，因此两者均不用于隐藏材料；受信系统指令经 `OPENCODE_CONFIG_CONTENT.instructions` 追加按内容寻址的稳定文件（保留原配置；同库同受信内容复用同一路径，不随 token 轮换或材料有无变化，文件不随单轮临时清理删除，避免 worker 指向已删文件或触发 `<system-update>` 重注入）；不同库/不同受信内容各自独立路径与环境键，worker 复用同配置时可继续复用且不串会话；上下文经 `qua_get_turn_context` 工具；`text` 块只含原文。
   - 其他 ACP 实例：声明 `sessionCapabilities.systemPrompt` 时受信系统指令走 `session/new|resume|load` 的 `systemPrompt`（mode=append）；未声明时只能回退把受信系统指令前缀到文本块（真实限制）；上下文仍走 `qua_get_turn_context` 或显式降级，绝不进系统字段/resource 块。
   - DeepSeek Harness：`--patch` 的 `system-prompt.personaSuffix` 只放受信系统指令；user 作为任务参数仅原文，续聊 `--session-id` 同规则；上下文经 `qua_get_turn_context` 工具。patch 写失败时系统指令与上下文只能显式降级到用户文本（真实限制）。
   - Pi / Oh My Pi：`--append-system-prompt <临时文件路径>` 只放受信系统指令（写文件失败回退 inline 参数）；user 走 stdin 原文，续聊 `--session`/`--resume` 同规则；上下文经 `qua_get_turn_context` 工具。
