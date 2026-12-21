@@ -55,6 +55,7 @@ test('主语表：落盘形状由表派生——设备字节不含库主语字�
     ...LIBRARY_PREF_KEYS.map((k) => (k === 'libraryKeys' ? 'keys' : k)),
     'folded',
     'bodyFolded',
+    'conflicts',
   ])
   assert.deepEqual(Object.keys(lib).sort(), [...libKeys].sort(), '库面形状必须恰好等于声明（含既有 keys 别名）')
   for (const key of DEVICE_PREF_KEYS) {

@@ -129,6 +129,10 @@ export interface SettingsFaceDeps {
   patchBackgroundResident?: (on: boolean) => Promise<boolean>
   /** 写「调试浮窗」（设备态；装配层现开关右下角调试入口与状态角标并落盘） */
   patchDebugOverlay: (on: boolean) => void
+  /** 把当前槽的主题设为库默认（库态；跟库同步，本机未覆盖时生效） */
+  setLibraryThemeDefault?: (variant: 'light' | 'dark', themeId: string) => void
+  /** 本机放弃显式覆盖，改回跟随库默认主题 */
+  followLibraryTheme?: (variant: 'light' | 'dark') => void
   /** 关于页显示了一个没看过的版本：清掉顶栏红点（设备态） */
   markUpdateSeen?: (version: string) => void
   /** 命令面（主题直选走既有命令） */
@@ -840,6 +844,31 @@ export class SettingsFace {
       })
       control.append(b)
     }
+    const actions = document.createElement('div')
+    actions.className = 'settings-theme-actions'
+    const setDefault = document.createElement('button')
+    setDefault.type = 'button'
+    setDefault.className = 'ui-btn'
+    setDefault.dataset.themeLibraryDefault = variant
+    setDefault.textContent = t('ui.settings.themeSetLibraryDefault')
+    setDefault.addEventListener('click', () => {
+      this.deps.setLibraryThemeDefault?.(variant, current)
+      this.render()
+    })
+    actions.append(setDefault)
+    if (snap.themeCustomized[variant]) {
+      const follow = document.createElement('button')
+      follow.type = 'button'
+      follow.className = 'ui-btn'
+      follow.dataset.themeFollowLibrary = variant
+      follow.textContent = t('ui.settings.themeFollowLibrary')
+      follow.addEventListener('click', () => {
+        this.deps.followLibraryTheme?.(variant)
+        this.render()
+      })
+      actions.append(follow)
+    }
+    control.append(actions)
     const row = this.settingRow(
       variant === 'light' ? 'ui.settings.themeLight' : 'ui.settings.themeDark',
       control,

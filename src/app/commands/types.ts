@@ -252,6 +252,8 @@ export interface ViewDeps {
     theme: ThemeMode
     lightTheme: string
     darkTheme: string
+    themeCustomized: { light: boolean; dark: boolean }
+    libraryTheme: Partial<Record<'light' | 'dark', string>>
     /** 界面语言（设备态）；null = 跟系统 */
     locale: 'zh' | 'en' | null
     feedLayout: SecLayout

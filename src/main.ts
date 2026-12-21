@@ -156,7 +156,7 @@ import { scopedOps } from './core/kb/scoped.ts'
 import { ProposalBook, createProposalKb } from './app/wiring/proposal.ts'
 import type { ProposalApplyResult } from './core/ai/proposal.ts'
 import { migrateMathBlocks } from './core/model/math-migration.ts'
-import { currentLibraryIdOf, DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
+import { currentLibraryIdOf, SYNC_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { snapshotRootsOfIds, snapshotRootsOfOps } from './core/sync/snapshot-roots.ts'
@@ -168,7 +168,13 @@ import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge 
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupThemes, type ThemeAppearance, type ThemesController } from './app/wiring/themes.ts'
 import { createBrowserThemePluginHost, createDesktopThemePluginHost, THEME_PLUGIN_STORAGE_KEY } from './app/wiring/theme-plugin-host.ts'
-import { darkQuery, resolveActiveTheme } from './core/infra/theme.ts'
+import {
+  DEFAULT_DARK_THEME_ID,
+  DEFAULT_LIGHT_THEME_ID,
+  darkQuery,
+  effectiveThemeSelection,
+  resolveActiveTheme,
+} from './core/infra/theme.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
 import { setupFind, type FindController } from './app/wiring/find.ts'
@@ -242,7 +248,9 @@ import {
 } from './core/infra/workspace.ts'
 import type { DeviceState } from './core/storage/device.ts'
 import { readingFractionOf } from './core/storage/prefs.ts'
-import { libraryStateOf, mergeLibraryState } from './core/storage/state-subject.ts'
+import { libraryStateOf, mergeLibraryState, type LibraryState } from './core/storage/state-subject.ts'
+import { cellsOfLibraryState } from './core/sync/state-cells.ts'
+import { keepStateConflict, takeStateConflict } from './core/sync/state-conflicts.ts'
 import { readRawSync, writeRawSync } from './core/storage/local-storage.ts'
 import { WORKSPACE_VERSION } from './core/infra/workspace.ts'
 import { createLibraryClient, type LibraryClient, type LibraryReadBridge } from './core/storage/library-client.ts'
@@ -1705,11 +1713,7 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
 /** 主题装配在 `runTx` 之后创建；之前（极少数早到的系统外观事件）用默认主题兜底 */
 let themesController: ThemesController | null = null
 const fallbackThemeAppearance = (): ThemeAppearance => {
-  const r = resolveActiveTheme(
-    { mode: prefs().theme, lightTheme: prefs().lightTheme, darkTheme: prefs().darkTheme },
-    darkQuery.matches,
-    [],
-  )
+  const r = resolveActiveTheme(effectiveThemeSelection(prefs()), darkQuery.matches, [])
   return {
     themeId: r.themeId,
     variant: r.variant,
@@ -2085,6 +2089,18 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     if (prefs().imageAvif === on) return
     prefs().imageAvif = on
     scheduleDeviceSave()
+  },
+  setLibraryThemeDefault: (variant, themeId) => {
+    prefs().libraryTheme = { ...prefs().libraryTheme, [variant]: themeId }
+    scheduleDeviceSave()
+    applyChrome()
+  },
+  followLibraryTheme: (variant) => {
+    prefs().themeCustomized = { ...prefs().themeCustomized, [variant]: false }
+    if (variant === 'light') prefs().lightTheme = DEFAULT_LIGHT_THEME_ID
+    else prefs().darkTheme = DEFAULT_DARK_THEME_ID
+    scheduleDeviceSave()
+    applyChrome()
   },
   patchLinkTitleOnPaste: (on) => {
     if (prefs().linkTitleOnPaste === on) return
@@ -3546,6 +3562,28 @@ function decodeSyncRows(raw: RawLibraryRows): SyncBlockEntry[] {
   return out
 }
 
+/** 把归一后的库编排写回当前状态（同步收端与冲突解决共用一条路） */
+function applyLibraryStateToDevice(next: LibraryState): void {
+  const merged = mergeLibraryState(device.prefs, next)
+  // 保持 `device.prefs` 的对象身份：模块里可能已按引用持有它，换对象会让旧引用停在上一份
+  Object.assign(device.prefs, merged.prefs)
+  device.folded = merged.folded
+  device.bodyFolded = merged.bodyFolded
+  device.conflicts = merged.conflicts ?? []
+  if (mainEd) {
+    mainEd.doc.folded = merged.folded
+    mainEd.doc.bodyFolded = merged.bodyFolded
+  }
+  setLibraryKeys(device.prefs.libraryKeys)
+  scheduleDeviceSave()
+}
+
+function conflictValuePreview(value: unknown): string {
+  if (value === undefined) return '—'
+  const s = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
+  return s.length > 80 ? `${s.slice(0, 77)}…` : s
+}
+
 /**
  * **造引擎**（四个端口里三个走 IPC，一个接本地库）。
  *
@@ -3657,19 +3695,7 @@ function buildSyncEngine(
       /** 当前库编排事实（主语＝库）：引擎把它展开成 `l:` 格随同步走 */
       libraryState: () => libraryStateOf(device),
       /** 收端合出来的库编排：归一后落回状态，编辑器折叠表同步，再走同一条设备落盘队列 */
-      applyLibraryState: (next) => {
-        const merged = mergeLibraryState(device.prefs, next)
-        // 保持 `device.prefs` 的对象身份：模块里可能已按引用持有它，换对象会让旧引用停在上一份
-        Object.assign(device.prefs, merged.prefs)
-        device.folded = merged.folded
-        device.bodyFolded = merged.bodyFolded
-        if (mainEd) {
-          mainEd.doc.folded = merged.folded
-          mainEd.doc.bodyFolded = merged.bodyFolded
-        }
-        setLibraryKeys(device.prefs.libraryKeys)
-        scheduleDeviceSave()
-      },
+      applyLibraryState: (next) => applyLibraryStateToDevice(next),
       /** 引擎推进包游标前会等它：库内容与库编排都要落盘，失败 ⇒ 这一轮 pull 失败、游标不动 */
       flush: async () => {
         const workspaceSaved = await flushSave()
@@ -3736,7 +3762,7 @@ function buildSyncEngine(
       // 写入者 id 是库级的（每个库独立），不再是装机的 deviceId——
       // 否则同机多库/整目录克隆 join 后，各实例把对方的包当自己的跳过。
       dev: syncStatusCache.writerId ?? syncDeviceId,
-      schema: DB_SCHEMA_VERSION,
+      schema: SYNC_SCHEMA_VERSION,
       // 与主进程同源（见 `syncStatusCache.epoch`）：两边不一致会让 AAD 不匹配
       epoch: syncStatusCache.epoch,
       now: () => Date.now(),
@@ -3832,6 +3858,21 @@ const syncConfigBase = (): SyncConfigDeps => {
     snapshotNow: (label) => snapshotNow(label),
     forkSnapshot: (snapshotName) => forkSnapshot(snapshotName),
     deleteSnapshot: (snapshotName) => deleteSnapshot(snapshotName),
+    stateConflicts: () => {
+      const state = libraryStateOf(device)
+      const currentByKey = new Map(cellsOfLibraryState(state).map((c) => [c.key, c.value]))
+      return (state.conflicts ?? []).map((entry) => ({
+        id: entry.id,
+        field: entry.cellKey,
+        current: conflictValuePreview(currentByKey.get(entry.cellKey)),
+        other: conflictValuePreview(entry.value),
+      }))
+    },
+    resolveStateConflict: (id, action) => {
+      const current = libraryStateOf(device)
+      applyLibraryStateToDevice(action === 'take' ? takeStateConflict(current, id) : keepStateConflict(current, id))
+      refreshAfterExternalWrite()
+    },
     toast: (text, kind) => app.toast(text, kind),
   }
 }

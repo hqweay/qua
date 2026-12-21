@@ -13,6 +13,7 @@ import type { CellValue, CellVersion, Hlc } from '../src/core/sync/cells.ts'
 import { cellValueHash } from '../src/core/sync/cells.ts'
 import { mergeCells, type PackCtx } from '../src/core/sync/merge.ts'
 import { STATE_SNAPSHOT_ROOT, applyStateCells, cellsOfLibraryState, isStateCellKey } from '../src/core/sync/state-cells.ts'
+import { keepStateConflict, takeStateConflict } from '../src/core/sync/state-conflicts.ts'
 import {
   SyncEngine,
   type BookkeepingDelta,
@@ -40,6 +41,7 @@ const baseState = (): LibraryState => ({
   keys: { 'auto/one|null': 'mod+u' },
   aiRecipes: [],
   aiMenuRecipes: ['builtin/icon'],
+  libraryTheme: {},
 })
 
 const v = (seq: number, dev: string, wall = 10 + seq): CellVersion => ({ hlc: { wall, counter: 0, dev }, seq })
@@ -222,7 +224,7 @@ function memLibrary(initial: LibraryState) {
   return { lib, local }
 }
 
-function memEngine(store: RemoteStore, dev: string, state: LibraryState) {
+function memEngine(store: RemoteStore, dev: string, state: LibraryState, schema = 27) {
   const book = new MemBook()
   const { lib, local } = memLibrary(state)
   const clock = new HlcClock(dev)
@@ -232,7 +234,7 @@ function memEngine(store: RemoteStore, dev: string, state: LibraryState) {
     sealer: memSealer(),
     book,
     lib: local,
-    opts: { dev, schema: 27, epoch: 1, now: () => 1000 },
+    opts: { dev, schema, epoch: 1, now: () => 1000 },
   })
   return { engine, book, lib, local, tick }
 }
@@ -306,6 +308,63 @@ test('库编排同步：只有库编排变化时下一次 push 只带变化的�
   assert.equal(p2.pushed, true)
   assert.equal(p2.cells, 1, '只发 pageMode 这一格')
   assert.ok(p1.cells > p2.cells)
+})
+
+test('库编排冲突：同一条目并发各写一版 ⇒ 双方都落成冲突记录；可保留当前或采用另一版；冲突本身不产生冲突之冲突', async () => {
+  const store = new MemStore()
+  const A = memEngine(store, 'dev-a', baseState())
+  const B = memEngine(store, 'dev-b', baseState())
+  await A.engine.push(A.tick, { blockIds: [], blocks: [] })
+  await B.engine.pull()
+
+  A.lib.mountGroups = { ...A.lib.mountGroups, 'journal:refs': 'byName' }
+  B.lib.mountGroups = { ...B.lib.mountGroups, 'journal:refs': 'byDate' }
+  await A.engine.push(A.tick, { blockIds: [], blocks: [] })
+  await B.engine.push(B.tick, { blockIds: [], blocks: [] })
+  const pa = await A.engine.pull()
+  const pb = await B.engine.pull()
+  assert.ok(pa.conflicts.size >= 1)
+  assert.ok(pb.conflicts.size >= 1)
+  assert.equal((A.lib.conflicts ?? []).length, 1, 'A 落成一条库编排冲突')
+  assert.equal((B.lib.conflicts ?? []).length, 1, 'B 落成同一条库编排冲突')
+  assert.deepEqual(A.lib.conflicts, B.lib.conflicts, '两台算出同一个冲突 id 与输家值')
+  const entry = A.lib.conflicts![0]!
+  assert.equal(entry.cellKey, 'l:mountGroups:journal%3Arefs')
+  assert.ok(entry.value !== undefined)
+
+  // 冲突记录本身随普通库编排格同步：再互推一轮不产生「冲突的冲突」
+  await A.engine.push(A.tick, { blockIds: [], blocks: [] })
+  await B.engine.pull()
+  await B.engine.push(B.tick, { blockIds: [], blocks: [] })
+  await A.engine.pull()
+  assert.equal((A.lib.conflicts ?? []).length, 1, '冲突记录互推后不增殖')
+  assert.equal((B.lib.conflicts ?? []).length, 1)
+  assert.deepEqual(A.lib.conflicts, B.lib.conflicts)
+
+  // 保留当前：只摘掉冲突记录，现值不动
+  const before = A.lib.mountGroups['journal:refs']
+  const kept = keepStateConflict(A.lib, entry.id)
+  assert.deepEqual(kept.conflicts, [])
+  assert.equal(kept.mountGroups['journal:refs'], before)
+
+  // 采用另一版：输家值写回状态并摘掉冲突记录
+  const taken = takeStateConflict(A.lib, entry.id)
+  assert.deepEqual(taken.conflicts, [])
+  assert.notEqual(taken.mountGroups['journal:refs'], before)
+})
+
+test('同步协议 schema 闸：旧客户端拒绝比它新的包与快照，不静默丢新域格', async () => {
+  const store = new MemStore()
+  const newer = memEngine(store, 'dev-new', baseState(), 28)
+  const older = memEngine(store, 'dev-old', baseState(), 27)
+  await newer.engine.push(newer.tick, { blockIds: [], blocks: [] })
+  await assert.rejects(() => older.engine.pull(), /newer schema/)
+
+  const snapStore = new MemStore()
+  const newerSnap = memEngine(snapStore, 'dev-new', baseState(), 28)
+  await newerSnap.engine.snapshot()
+  const olderSnap = memEngine(snapStore, 'dev-old', baseState(), 27)
+  await assert.rejects(() => olderSnap.engine.bootstrap(), /newer schema/)
 })
 
 test('库编排格值哈希与摘要一致（便于跨实现核对）', () => {

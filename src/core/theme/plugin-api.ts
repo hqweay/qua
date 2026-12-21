@@ -62,8 +62,13 @@ export interface ThemePluginSnapshot {
   loading: boolean
   loadError?: ThemeIssue
   mode: ThemeMode
+  /** 生效的亮/暗槽选择（设备覆盖 > 库默认 > 内置） */
   lightTheme: string
   darkTheme: string
+  /** 库默认主题（库态）；本机未显式选择时生效 */
+  libraryTheme: Partial<Record<'light' | 'dark', string>>
+  /** 本机是否显式选过该槽主题（设备态）；false = 跟随库默认 */
+  themeCustomized: { light: boolean; dark: boolean }
   lightOptions: ThemeOption[]
   darkOptions: ThemeOption[]
   plugins: ThemePluginItem[]

@@ -55,6 +55,7 @@ export function viewCommands(
       const p = d.prefs()
       if (v === 'light') p.lightTheme = themeId
       else p.darkTheme = themeId
+      p.themeCustomized = { ...p.themeCustomized, [v]: true }
       // 固定亮/暗档位下从设置面点「应用」另一变体的主题：切到它的变体，否则点了看不出变化
       if (p.theme !== 'system' && p.theme !== v) p.theme = v
       d.applyChrome()

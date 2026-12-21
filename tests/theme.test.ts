@@ -32,7 +32,7 @@ import {
 import { buildThemeWorkerSource, createThemeSandbox, parseSandboxMessage, SHADOWED_WORKER_GLOBALS, jsPatchStyleText, type ThemeWorkerLike } from '../src/core/theme/sandbox.ts'
 import { themeCssIssues, themeTokenValueOk, invalidThemeTokens } from '../src/core/theme/css.ts'
 import { scanJsSource, themeJsIssues } from '../src/core/theme/js.ts'
-import { resolveActiveTheme, resolvedVariantOf } from '../src/core/theme/resolve.ts'
+import { effectiveThemeSelection, resolveActiveTheme, resolvedVariantOf } from '../src/core/theme/resolve.ts'
 import { themeIssueText, themeOptionsOf } from '../src/core/infra/theme.ts'
 import { createDeviceStore, createLocalStorageAdapter, DEFAULT_PREFS, LIBRARY_STATE_KEY, normalizePrefs, type LibrarySettingsPort } from '../src/core/infra/workspace.ts'
 import { createBrowserThemePluginHost, createDesktopThemePluginHost, THEME_PLUGIN_STORAGE_KEY } from '../src/app/wiring/theme-plugin-host.ts'
@@ -861,4 +861,27 @@ test('theme 偏好：缺省/坏值归一；主题槽、JS 信任与插件停用�
   assert.equal(loaded.prefs.darkTheme, 'ember-dark')
   assert.deepEqual(loaded.prefs.themeJsTrust, { 'plugin-light': 'fp1' })
   assert.deepEqual(loaded.prefs.themePluginsDisabled, { 'plugin-off': true })
+})
+
+test('库默认主题：设备覆盖 > 库默认 > 内置；本机未显式选择时才跟随库默认', () => {
+  const base = normalizePrefs({ libraryTheme: { light: 'paper-light', dark: 'ember-dark' } })
+  assert.deepEqual(effectiveThemeSelection(base), { mode: 'system', lightTheme: 'paper-light', darkTheme: 'ember-dark' })
+
+  const override = normalizePrefs({
+    ...base,
+    themeCustomized: { light: true, dark: false },
+    lightTheme: 'ocean-light',
+  })
+  assert.deepEqual(effectiveThemeSelection(override), { mode: 'system', lightTheme: 'ocean-light', darkTheme: 'ember-dark' })
+
+  const legacyPreset = normalizePrefs({ lightTheme: 'ocean-light', darkTheme: 'ember-dark' })
+  assert.deepEqual(legacyPreset.themeCustomized, { light: true, dark: true }, '旧设备字节里选过非默认主题 ⇒ 视为本机覆盖')
+  assert.deepEqual(
+    effectiveThemeSelection(normalizePrefs({ ...legacyPreset, libraryTheme: { light: 'paper-light' } })),
+    { mode: 'system', lightTheme: 'ocean-light', darkTheme: 'ember-dark' },
+    '本机已有选择优先于库默认',
+  )
+
+  const bad = normalizePrefs({ libraryTheme: { light: 'not a theme id', dark: 'ember-dark' } })
+  assert.deepEqual(bad.libraryTheme, { dark: 'ember-dark' }, '库默认只收合法主题 id')
 })

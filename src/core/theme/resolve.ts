@@ -35,6 +35,23 @@ export function selectedThemeIdOf(selection: Pick<ThemeSelection, 'lightTheme' |
   return variant === 'light' ? selection.lightTheme : selection.darkTheme
 }
 
+/** 计算生效主题选择时的偏好子集：设备覆盖 > 库默认 > 本机原值（内置默认） */
+export interface ThemePreferenceSource {
+  theme: ThemeMode
+  lightTheme: string
+  darkTheme: string
+  libraryTheme: Partial<Record<'light' | 'dark', string>>
+  themeCustomized: { light: boolean; dark: boolean }
+}
+
+export function effectiveThemeSelection(p: ThemePreferenceSource): ThemeSelection {
+  return {
+    mode: p.theme,
+    lightTheme: p.themeCustomized.light ? p.lightTheme : (p.libraryTheme.light ?? p.lightTheme),
+    darkTheme: p.themeCustomized.dark ? p.darkTheme : (p.libraryTheme.dark ?? p.darkTheme),
+  }
+}
+
 /** `plugins` 只含**已启用且校验通过**的主题插件定义 */
 export function resolveActiveTheme(
   selection: ThemeSelection,

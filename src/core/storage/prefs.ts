@@ -117,6 +117,10 @@ export interface Prefs {
   lightTheme: string
   /** 暗色槽选中的主题 id；系统模式按 OS 亮暗分别取亮/暗槽 */
   darkTheme: string
+  /** 库默认主题（库态）：这个库推荐的亮/暗槽主题 id；本机未显式选择时采用，换机器跟着库走 */
+  libraryTheme: Partial<Record<'light' | 'dark', string>>
+  /** 本机是否显式选过亮/暗槽主题（设备态）：true ⇒ 本机覆盖优先于库默认 */
+  themeCustomized: { light: boolean; dark: boolean }
   /**
    * **本机信任过的主题插件 JS 指纹**（设备态）：key 是插件 id、value 是
    * `themeJsFingerprint(js)`。只有指纹与当前插件 JS 完全一致才允许 Worker 运行；
@@ -517,6 +521,8 @@ export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
   lightTheme: DEFAULT_LIGHT_THEME_ID,
   darkTheme: DEFAULT_DARK_THEME_ID,
+  libraryTheme: {},
+  themeCustomized: { light: false, dark: false },
   themeJsTrust: {},
   themePluginsDisabled: {},
   locale: null,
@@ -934,6 +940,25 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       ].slice(0, 6)
     : []
 
+  const lightTheme = isThemeId(p.lightTheme) ? p.lightTheme : DEFAULT_LIGHT_THEME_ID
+  const darkTheme = isThemeId(p.darkTheme) ? p.darkTheme : DEFAULT_DARK_THEME_ID
+  const libraryTheme: Partial<Record<'light' | 'dark', string>> = (() => {
+    const out: Partial<Record<'light' | 'dark', string>> = {}
+    const raw = p.libraryTheme
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      if (isThemeId(raw.light)) out.light = raw.light
+      if (isThemeId(raw.dark)) out.dark = raw.dark
+    }
+    return out
+  })()
+  const rawCustomized = p.themeCustomized
+  const themeCustomized = rawCustomized && typeof rawCustomized === 'object'
+    ? {
+        light: typeof rawCustomized.light === 'boolean' ? rawCustomized.light : lightTheme !== DEFAULT_LIGHT_THEME_ID,
+        dark: typeof rawCustomized.dark === 'boolean' ? rawCustomized.dark : darkTheme !== DEFAULT_DARK_THEME_ID,
+      }
+    : { light: lightTheme !== DEFAULT_LIGHT_THEME_ID, dark: darkTheme !== DEFAULT_DARK_THEME_ID }
+
   return {
     ...DEFAULT_PREFS,
     ...p,
@@ -941,8 +966,10 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 语言只认两档＋null（跟系统）；坏值回 null，不让非法档位进字典
     locale: p.locale === 'zh' || p.locale === 'en' ? p.locale : null,
     // 主题槽：缺省/坏值回该变体内置默认；选中的插件缺失/停用时由主题装配层回退并提示
-    lightTheme: isThemeId(p.lightTheme) ? p.lightTheme : DEFAULT_LIGHT_THEME_ID,
-    darkTheme: isThemeId(p.darkTheme) ? p.darkTheme : DEFAULT_DARK_THEME_ID,
+    lightTheme,
+    darkTheme,
+    libraryTheme,
+    themeCustomized,
     // 本机 JS 信任表：只收「插件 id → 非空指纹」，坏格丢掉、有界
     themeJsTrust: (() => {
       const out: Record<string, string> = {}

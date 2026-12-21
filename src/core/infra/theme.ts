@@ -165,9 +165,15 @@ export {
 } from '../theme/builtin.ts'
 export { builtinThemeOf, defaultThemeIdFor, isBuiltinThemeId } from '../theme/builtin.ts'
 export {
+  effectiveThemeSelection,
   resolveActiveTheme,
   resolvedVariantOf,
   selectedThemeIdOf,
 } from '../theme/resolve.ts'
-export type { ResolvedActiveTheme, ThemeFallbackReason, ThemeSelection } from '../theme/resolve.ts'
+export type {
+  ResolvedActiveTheme,
+  ThemeFallbackReason,
+  ThemePreferenceSource,
+  ThemeSelection,
+} from '../theme/resolve.ts'
 export type { ThemeDefinition, ThemeVariant } from '../theme/definition.ts'

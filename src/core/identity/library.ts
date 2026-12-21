@@ -101,6 +101,14 @@ export const LIBRARY_FORMAT = 1
 export const DB_SCHEMA_VERSION = 27
 
 /**
+ * **库同步协议的 schema**（包与快照 manifest 的 `schema` 字段）。
+ *
+ * 与 DB schema 分开：库结构没变但同步格域增加（当前是 `l:` 库编排格）也要 bump，
+ * 这样新客户端能拒绝比自己新的远端包／清单，而不是静默丢掉不认识的格。
+ */
+export const SYNC_SCHEMA_VERSION = 28
+
+/**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。
  *
  * 重建与增量维护共用一套段编码；口径变了（最近一次：顶层根的段从「每根各自从段 1

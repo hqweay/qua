@@ -2501,6 +2501,13 @@ export const MSG = {
   'ui.sync.assetsMissing': '有 {n} 份资产还不在桶里（会显示「资产缺失」）',
   'ui.sync.assetsUnreadable': '有 {n} 份资产在桶里却读不出来，不会自己好：到桶里删掉它们，再在有原件的设备上同步一次',
   'ui.sync.conflictsFound': '有 {n} 处内容在两台设备上各改了一版，两个版本都留着',
+  'ui.sync.stateConflicts': '库状态冲突',
+  'ui.sync.stateConflictHint': '两台设备改了同一个库设置。选一个留下，另一个丢弃。',
+  'ui.sync.stateConflictValues': '当前：{current}　另一版：{other}',
+  'ui.sync.stateConflictKeep': '保留当前',
+  'ui.sync.stateConflictTake': '采用另一版',
+  'ui.settings.themeSetLibraryDefault': '设为库默认',
+  'ui.settings.themeFollowLibrary': '跟随库默认',
 
   /* ---------------------------------------------------------------- 冲突解决 */
   'ui.conflict.badgeTip': '有 {count} 处两版并存，点开决定留哪一版',

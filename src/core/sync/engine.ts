@@ -41,7 +41,9 @@ import {
   cellsOfLibraryState,
   isStateCellKey,
   isStateElementKey,
+  parseStateCellKey,
 } from './state-cells.ts'
+import { mergeStateConflicts, stateConflictOf, type StateConflict } from './state-conflicts.ts'
 import type { LibraryState } from '../storage/state-subject.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
@@ -842,6 +844,11 @@ export class SyncEngine {
         if (!plain) return null // 解不开：不是我们的库，或 epoch 不对
         return parsePack(plain)
       })
+      for (const pack of loaded) {
+        if (pack !== null && pack.schema > this.opts.schema) {
+          throw new Error(`sync: remote pack requires newer schema (${pack.schema} > ${this.opts.schema})`)
+        }
+      }
       /**
        * **版本一次查完，不按包查**。
        *
@@ -1106,7 +1113,26 @@ export class SyncEngine {
       const stateWinners = incomingState
         .map((c) => stateMerged.winners.get(c.key))
         .filter((c): c is CellValue => c !== undefined)
-      const nextState = applyStateCells(baseState, stateWinners)
+      const newConflicts: StateConflict[] = []
+      for (const [key, losers] of stateMerged.conflicts) {
+        if (!incomingState.some((c) => c.key === key)) continue
+        if (baselineKeys.has(key)) continue
+        const winner = stateMerged.winners.get(key)
+        // 冲突记录自身不再产生「冲突的冲突」（与块 `#conflict:*` 同一条过滤）
+        if (parseStateCellKey(key)?.field !== 'conflicts') {
+          for (const loser of losers) {
+            if (winner && winner === loser) continue
+            if (winner && sameCellValue(key, winner.value, loser.value)) continue
+            newConflicts.push(stateConflictOf(key, loser))
+          }
+        }
+        const live = winner ? [winner, ...losers.filter((l) => l !== winner && !sameCellValue(key, winner.value, l.value))] : losers
+        if (live.length > 1) stateConflicts.set(key, live)
+      }
+      let nextState = applyStateCells(baseState, stateWinners)
+      if (newConflicts.length > 0) {
+        nextState = { ...nextState, conflicts: mergeStateConflicts(nextState.conflicts, newConflicts) }
+      }
       if (JSON.stringify(nextState) !== JSON.stringify(baseState)) {
         this.lib.applyLibraryState!(nextState)
         this.appliedDirty = true
@@ -1118,13 +1144,6 @@ export class SyncEngine {
           this.rememberVersion(c.key, winner.v)
           this.rememberHash(c.key, hashOfCell(winner.value))
         }
-      }
-      for (const [key, losers] of stateMerged.conflicts) {
-        if (!incomingState.some((c) => c.key === key)) continue
-        if (baselineKeys.has(key)) continue
-        const winner = stateMerged.winners.get(key)
-        const live = winner ? [winner, ...losers.filter((l) => l !== winner && !sameCellValue(key, winner.value, l.value))] : losers
-        if (live.length > 1) stateConflicts.set(key, live)
       }
     }
 
@@ -1710,6 +1729,9 @@ export class SyncEngine {
 
     if (chosen !== null) {
       const m = chosen
+      if (m.schema > this.opts.schema) {
+        throw new Error(`sync: remote snapshot requires newer schema (${m.schema} > ${this.opts.schema})`)
+      }
       /**
        * **快照清单带全量墓碑**：先把它落成 op（含本地后代级联），再读分片。
        * 分片里的格若挂在已终结的父下，`filterPurgedCells` 会挡掉。

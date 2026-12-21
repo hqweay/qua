@@ -54,7 +54,18 @@ export interface SyncConfigDeps {
   forkSnapshot?: (snapshotName: string) => Promise<{ ok: true; libraryId: string } | { ok: false; reason: string }>
   /** 删掉一份远端快照（只删 manifest；页由页 GC 收） */
   deleteSnapshot?: (snapshotName: string) => Promise<{ ok: true } | { ok: false; reason: string }>
+  /** 库编排格的未决冲突（输家版本）；空/缺省 ⇒ 不画这一节 */
+  stateConflicts?: () => readonly StateConflictView[]
+  /** 解决一条库编排冲突：保留当前 / 采用另一版 */
+  resolveStateConflict?: (id: string, action: 'keep' | 'take') => void
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
+}
+
+export interface StateConflictView {
+  id: string
+  field: string
+  current: string
+  other: string
 }
 
 /** 恢复码展示的临时状态（只在「刚生成」与「用户点查看」时存在；不落盘） */
@@ -112,6 +123,8 @@ export class SyncConfigPanel {
     const phase = syncPhaseOf(facts)
     this.renderedPhase = phase.phase
     const parts = [this.sectionS3(), this.sectionKey(facts, phase)]
+    const conflicts = this.deps.stateConflicts?.() ?? []
+    if (conflicts.length > 0) parts.push(this.sectionStateConflicts(conflicts))
     // 快照只在一切就绪时出现：读 manifest 要锁已解开、桶已配置可连
     if (phase.phase === 'ready' && this.deps.snapshots) parts.push(this.sectionSnapshots())
     this.root.replaceChildren(...parts)
@@ -539,6 +552,44 @@ export class SyncConfigPanel {
     } catch (err) {
       this.deps.toast?.(String(err), 'warn')
     }
+  }
+
+  private sectionStateConflicts(rows: readonly StateConflictView[]): HTMLElement {
+    const sec = this.section('ui.sync.stateConflicts')
+    sec.dataset.sync = 'state-conflicts'
+    const hint = document.createElement('p')
+    hint.className = 'sync-hint'
+    hint.textContent = t('ui.sync.stateConflictHint')
+    sec.append(hint)
+    for (const row of rows) {
+      const card = document.createElement('div')
+      card.className = 'sync-row'
+      card.dataset.stateConflict = row.id
+      const field = document.createElement('div')
+      field.className = 'settings-label'
+      field.textContent = row.field
+      field.title = row.field
+      const values = document.createElement('p')
+      values.className = 'sync-hint'
+      values.textContent = t('ui.sync.stateConflictValues', { current: row.current, other: row.other })
+      const actions = document.createElement('div')
+      actions.className = 'sync-actions-row'
+      for (const [action, label] of [['keep', 'ui.sync.stateConflictKeep'], ['take', 'ui.sync.stateConflictTake']] as const) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'ui-btn'
+        btn.dataset.stateConflictAct = action
+        btn.textContent = t(label)
+        btn.addEventListener('click', () => {
+          this.deps.resolveStateConflict?.(row.id, action)
+          this.render()
+        })
+        actions.appendChild(btn)
+      }
+      card.append(field, values, actions)
+      sec.append(card)
+    }
+    return sec
   }
 
   /* ---------------------------------------------------------- 快照 */

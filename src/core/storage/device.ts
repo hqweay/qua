@@ -21,6 +21,7 @@ import {
   normalizeFoldState,
   type LibraryState,
 } from './state-subject.ts'
+import { normalizeStateConflicts, type StateConflict } from '../sync/state-conflicts.ts'
 
 export type { LibraryState } from './state-subject.ts'
 
@@ -88,6 +89,8 @@ export interface DeviceState {
    * 与 `folded` 同一条口径：设备态、按块 id、不进库内容。
    */
   bodyFolded: FoldState
+  /** 库编排格的冲突（输家版本）；随库面持久化、随库同步 */
+  conflicts?: StateConflict[]
 }
 
 export type DeviceSaveResult = { ok: true } | { ok: false; error: unknown }
@@ -111,7 +114,7 @@ export interface DeviceStore {
 const NO_KB_CHANGE: Change[] = []
 
 /** 兜底值：每次都给一份新的（`DEFAULT_PREFS` 里的 `dock` 是共享对象，直接返回会被调用方改坏） */
-const defaultDevice = (): DeviceState => ({ prefs: normalizePrefs(undefined), folded: {}, bodyFolded: {} })
+const defaultDevice = (): DeviceState => ({ prefs: normalizePrefs(undefined), folded: {}, bodyFolded: {}, conflicts: [] })
 
 export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPort): DeviceStore {
   /**
@@ -150,12 +153,18 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
         }
         if (!value || typeof value !== 'object' || Array.isArray(value)) return defaultDevice()
         // 形状兜底归 `normalizePrefs` / `normalizeFoldState`（缺字段补默认、坏键丢掉）；这里只挡住「整格不是对象」
-        const { prefs, folded, bodyFolded } = value as { prefs?: unknown; folded?: unknown; bodyFolded?: unknown }
+        const { prefs, folded, bodyFolded, conflicts } = value as {
+          prefs?: unknown
+          folded?: unknown
+          bodyFolded?: unknown
+          conflicts?: unknown
+        }
         const prefsRaw = prefs && typeof prefs === 'object' ? (prefs as Partial<Prefs>) : undefined
         return {
           prefs: normalizePrefs(prefsRaw),
           folded: normalizeFoldState(folded),
           bodyFolded: normalizeFoldState(bodyFolded),
+          conflicts: normalizeStateConflicts(conflicts),
         }
       }
       const lib = parseLib()
@@ -187,7 +196,7 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
         payload: JSON.stringify(
           library
             ? { prefs: devicePrefsOf(state.prefs) }
-            : { prefs: state.prefs, folded: state.folded, bodyFolded: state.bodyFolded } satisfies DeviceState,
+            : { prefs: state.prefs, folded: state.folded, bodyFolded: state.bodyFolded, conflicts: state.conflicts ?? [] } satisfies DeviceState,
         ),
         savedAt: Date.now(),
       }

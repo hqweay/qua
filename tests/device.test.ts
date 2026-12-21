@@ -1042,6 +1042,33 @@ test('库侧状态：AI 配方与默认配方跟库；旧库缺字段回空（�
   assert.equal(old.prefs.aiMenuRecipes, undefined)
 })
 
+test('库侧状态：库编排冲突记录跟库走（不写设备字节）；缺字段回空', async () => {
+  resetMemoryLocalStorage()
+  const key = freshKey()
+  const lib = fakeLibrary()
+  const s = createDeviceStore(createLocalStorageAdapter(key), lib.port)
+  const conflict = {
+    id: 'c1',
+    cellKey: 'l:pageMode',
+    value: 'document',
+    hlc: { wall: 10, counter: 0, dev: 'dev-a' },
+    carrier: { dev: 'dev-a', seq: 2 },
+  }
+  const saved = await s.save({ prefs: DEFAULT_PREFS, folded: {}, conflicts: [conflict] })
+  assert.equal(saved.ok, true)
+  const raw = JSON.parse(lib.map.get(LIBRARY_STATE_KEY)!) as { conflicts?: unknown }
+  assert.deepEqual(raw.conflicts, [conflict], '冲突记录是库主语：进库面')
+  const envelope = JSON.parse(peekMemoryLocalStorage(key)!) as { data?: { conflicts?: unknown } }
+  assert.equal(envelope.data!.conflicts, undefined, '设备字节不写库编排冲突')
+  const loaded = await s.load()
+  assert.deepEqual(loaded.conflicts, [conflict], '从库面读回冲突')
+
+  const legacy = fakeLibrary()
+  legacy.map.set(LIBRARY_STATE_KEY, JSON.stringify({ dock: DEFAULT_DOCK, folded: {} }))
+  const old = await createDeviceStore(createLocalStorageAdapter(freshKey()), legacy.port).load()
+  assert.deepEqual(old.conflicts, [], '旧库缺字段 ⇒ 空数组')
+})
+
 test('device: AI 配方坏项与旧形状丢掉；菜单配方只收非空串', () => {
   const recipe = {
     id: 'custom/ok',

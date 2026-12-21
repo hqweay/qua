@@ -12,6 +12,7 @@
  */
 import type { FoldState } from '../model/model.ts'
 import { normalizePrefs, type Prefs } from './prefs.ts'
+import { normalizeStateConflicts, type StateConflict } from '../sync/state-conflicts.ts'
 
 export type StateSubject = 'library' | 'device'
 type PrefKey = keyof Prefs
@@ -39,6 +40,8 @@ export const STATE_SUBJECT = {
   theme: 'device',
   lightTheme: 'device',
   darkTheme: 'device',
+  themeCustomized: 'device',
+  libraryTheme: 'library',
   themeJsTrust: 'device',
   themePluginsDisabled: 'device',
   locale: 'device',
@@ -93,12 +96,15 @@ export type LibraryState = {
 } & {
   folded: FoldState
   bodyFolded?: FoldState
+  /** 本库的库编排格冲突（输家版本）；同步格为 `l:conflicts:<id>` */
+  conflicts?: StateConflict[]
 }
 
 export interface StateSnapshotShape {
   prefs: Prefs
   folded: FoldState
   bodyFolded: FoldState
+  conflicts?: StateConflict[]
 }
 
 /** 库侧那份 JSON：从当前状态按主语表挑出来，不再手抄字段清单 */
@@ -107,6 +113,7 @@ export function libraryStateOf(state: StateSnapshotShape): LibraryState {
   const entries: [string, unknown][] = [
     ['folded', state.folded],
     ['bodyFolded', state.bodyFolded],
+    ['conflicts', state.conflicts ?? []],
   ]
   for (const key of LIBRARY_PREF_KEYS) {
     entries.push([LIBRARY_WIRE_NAME[key] ?? key, state.prefs[key]])
@@ -147,5 +154,6 @@ export function mergeLibraryState(
     prefs: normalizePrefs(merged as Partial<Prefs>, { desktop: true }),
     folded: normalizeFoldState(lib?.folded),
     bodyFolded: normalizeFoldState(lib?.bodyFolded),
+    conflicts: normalizeStateConflicts(lib?.conflicts),
   }
 }

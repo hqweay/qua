@@ -30,6 +30,8 @@ export const STATE_FIELD_KIND = {
   filterPresets: 'records',
   savedSearches: 'records',
   aiRecipes: 'records',
+  conflicts: 'records',
+  libraryTheme: 'map',
 } as const satisfies Record<keyof LibraryState, StateFieldKind>
 
 export type StateField = keyof LibraryState
