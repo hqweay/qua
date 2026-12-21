@@ -30,6 +30,7 @@
 import {
   activeView,
   diffFoldSnapshots,
+  effectiveFoldSnapshotOf,
   flatten,
   foldSnapshotOf,
   hasFoldDelta,
@@ -273,6 +274,20 @@ export class DockWindows {
       if (w.card.contains(document.activeElement)) continue
       w.block.ed?.reloadFromStore(false, undefined, true, true)
     }
+  }
+
+  /**
+   * 作为「从窗口卡打开/拖出」的来源时，给这一侧里包含该块的窗口编辑器
+   * 当前生效的折叠快照（一次性复制给新摆放；不修改本窗状态）。
+   */
+  foldSnapshotForBlock(blockId: string): FoldSnapshot | null {
+    for (const entry of this.windows.values()) {
+      const ed = entry.block.ed
+      if (!ed) continue
+      if (entry.blockId !== blockId && !flatten(ed.doc).some((b) => b.id === blockId)) continue
+      return effectiveFoldSnapshotOf(ed.doc)
+    }
+    return null
   }
 
   /**

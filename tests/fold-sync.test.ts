@@ -16,6 +16,7 @@ import {
   applyFoldDeltaToSnapshot,
   cloneFoldSnapshot,
   diffFoldSnapshots,
+  effectiveFoldSnapshotOf,
   foldSnapshotOf,
   hasFoldDelta,
   type FoldDelta,
@@ -72,6 +73,28 @@ test('applyFoldDeltaToDoc：显式收起聚焦根时清 focusRootOpen（与 writ
   assert.equal(applyFoldDeltaToDoc(doc, { folded: { root: true }, bodyFolded: {} }), true)
   assert.equal(doc.folded?.root, true)
   assert.equal(doc.focusRootOpen, undefined)
+})
+
+test('effectiveFoldSnapshotOf：复制根/隐藏后代/身体全表，但不让聚焦根强制展开被原始表覆盖', () => {
+  const sha = mk('s1')
+  const child = mk('child', [sha])
+  const root = mk('root', [child])
+  const doc: Doc = {
+    roots: [root],
+    folded: { root: true, child: true, sha: true },
+    bodyFolded: { root: true, child: true },
+    focusRootId: 'root',
+    focusRootOpen: true,
+  }
+  assert.deepEqual(effectiveFoldSnapshotOf(doc), {
+    folded: { child: true, sha: true },
+    bodyFolded: { child: true },
+  }, '聚焦根强制展开，隐藏后代与身体折叠仍在快照里')
+  delete doc.focusRootOpen
+  assert.deepEqual(effectiveFoldSnapshotOf(doc), {
+    folded: { root: true, child: true, sha: true },
+    bodyFolded: { root: true, child: true },
+  }, '显式折过聚焦根后根折叠进入快照')
 })
 
 test('applyFoldDeltaToSnapshot：只改真的变了的位，保留未涉及的键，空表坚持只记 true', () => {
@@ -225,4 +248,13 @@ test('装配契约：窗口按摆放读/提交折叠差量，不订阅正文、�
   assert.match(editor, /applyExternalFoldDelta\(delta: FoldDelta\): boolean[\s\S]*?applyFoldDeltaToDoc\(this\.doc, delta\)/, '编辑器保留外部折叠差量入口')
 
   assert.match(docks, /cardInstanceId\(side, tabId, blockId\)/, '摆放清理键与窗口实例身份同源')
+
+  // 新增摆放一次性复制来源生效快照；已有摆放不覆盖；同侧复制也带源摆放状态
+  assert.match(docks, /function openWindow\([\s\S]*?sourceSnapshot\?: FoldSnapshot \| null[\s\S]*?deps\.sourceFolds\(blockId\)/, '打开入口在落地那一刻取来源快照')
+  assert.match(docks, /if \(!findDock\(tab\.cards, key\)\) \{[\s\S]*?const source = sourceSnapshot === undefined \? deps\.sourceFolds\(blockId\) : sourceSnapshot[\s\S]*?dock\.windowFolds\[windowFoldKey\(side, tab\.id, key\)\] = cloneFoldSnapshot\(source\)/, '新摆放写入副本；已有摆放分支不写')
+  assert.match(docks, /copyWindowFold\(src\.side, src\.tabId, side, tabId, entry\)/, '同侧复制新摆放复制源摆放折叠')
+  assert.match(read('src/view/editor/editor-events.ts'), /setDragBlockFolds\(br\.dragFoldSnapshot\?\.\(\) \?\? null\)/, '起拖记下来源编辑器生效折叠快照')
+  assert.match(editor, /dragFoldSnapshot: \(\) => effectiveFoldSnapshotOf\(this\.doc\)/, '拖源快照用 effectiveFoldSnapshotOf（根强制展开不被覆盖）')
+  assert.match(read('src/main.ts'), /const dragged = currentDraggedBlockFolds\(blockId\)[\s\S]*?effectiveFoldSnapshotOf\(ed\.doc\)/, '来源解析优先拖源编辑器，再活动编辑器/正文/窗口')
+  assert.match(windows, /foldSnapshotForBlock\(blockId: string\): FoldSnapshot \| null[\s\S]*?effectiveFoldSnapshotOf\(ed\.doc\)/, '窗口卡也能作为来源提供生效快照')
 })

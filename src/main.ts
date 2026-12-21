@@ -25,7 +25,7 @@ import './styles/assistant-questions.css'
 import './styles/assistant-quota.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -46,6 +46,7 @@ import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
 import { fillBlockText } from './view/editor/block-dom.ts'
+import { currentDraggedBlockFolds } from './view/dnd.ts'
 import {
   setUserKeys,
   setLibraryKeys,
@@ -1648,6 +1649,7 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
   kb,
   prefs,
   applyChrome: () => applyChrome(),
+  sourceFolds: (blockId) => sourceFoldSnapshotFor(blockId),
   /** 槽**此刻**看得见吗与「以他为准」的释放：都归档位轴那份判据 */
   slotOpen: (side) => axis.slotOpen(side),
   noteSlotChanged: (side) => axis.noteSlotChanged(side),
@@ -3041,6 +3043,21 @@ function fetchedAssetMetasOf(result: unknown): AssetMeta[] {
 }
 
 let dockWindows: { left: DockWindows; right: DockWindows } | null = null
+
+/**
+ * 新摆放的初始折叠快照来源：起拖瞬间的源编辑器（含反链首行状态）优先，
+ * 其次找当前活动编辑器/正文/两侧窗口里真正装着这块的那台（都取生效快照，
+ * 根强制展开与显式展开不被原始表覆盖）。没有实际编辑器就为空（全展开）。
+ */
+function sourceFoldSnapshotFor(blockId: string): FoldSnapshot | null {
+  const dragged = currentDraggedBlockFolds(blockId)
+  if (dragged) return dragged
+  const contains = (candidate: BlockEditor | undefined | null): candidate is BlockEditor =>
+    Boolean(candidate && flatten(candidate.doc).some((b) => b.id === blockId))
+  if (contains(ed)) return effectiveFoldSnapshotOf(ed.doc)
+  if (contains(mainEd)) return effectiveFoldSnapshotOf(mainEd.doc)
+  return dockWindows?.left.foldSnapshotForBlock(blockId) ?? dockWindows?.right.foldSnapshotForBlock(blockId) ?? null
+}
 
 /**
  * **非编辑器面写完之后的整屏重画**（同步 pull、冲突浮层……）。
