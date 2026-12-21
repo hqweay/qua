@@ -12,6 +12,7 @@
  */
 import {
   CARDINALITY_PROP,
+  DOC_MODE_PROP,
   EXCLUSIVE_TO_PROP,
   FORMAT_PROP,
   PROP_KIND_SPECS,
@@ -26,6 +27,8 @@ import {
   choicesOf,
   declareField,
   declaredFieldIds,
+  docModeAvailability,
+  docModeOf,
   ensurePageInTx,
   exclusiveTagOf,
   flatten,
@@ -382,6 +385,11 @@ export function apiCommands(
       if (args.mode !== 'outline' && args.mode !== 'document') throw badArgs("mode must be 'outline' or 'document'")
       paragraphStyle = args.mode === 'outline' ? 'outline' : 'preserve'
     }
+    let docMode = false
+    if (args.docMode !== undefined) {
+      if (typeof args.docMode !== 'boolean') throw badArgs('docMode must be a boolean')
+      docMode = args.docMode
+    }
     let index: number | undefined
     if (args.index !== undefined) {
       if (typeof args.index !== 'number' || !Number.isFinite(args.index) || args.index < 0) {
@@ -479,9 +487,16 @@ export function apiCommands(
       }
       const forest = blocksOfParsed(parsed.blocks, { find: (id) => kb.get(id) }, { paragraphStyle })
       for (const root of forest) {
+        if (docMode) {
+          const availability = docModeAvailability(root)
+          if (!availability.available) {
+            throw new ApiCommandError('invalid-value', `cannot enable document mode on root: ${availability.reason}`)
+          }
+        }
         const props = { ...(root.props ?? {}) }
         if (tagIds.length > 0) props._tags = [...tagIds]
         for (const sp of storedProps) props[sp.propId] = sp.value
+        if (docMode) props[DOC_MODE_PROP] = true
         root.props = props
       }
 
@@ -501,6 +516,7 @@ export function apiCommands(
           const props = { ...(takeoverProps(b, first) ?? {}) }
           if (tagIds.length > 0) props._tags = [...tagIds]
           for (const sp of storedProps) props[sp.propId] = sp.value
+          if (docModeOf(first)) props[DOC_MODE_PROP] = true
           if (Object.keys(props).length === 0) delete b.props
           else b.props = props
         })
@@ -598,6 +614,7 @@ export function apiCommands(
       props,
       fields: node.view.fields,
     }
+    if (docModeOf(b)) summary.docMode = true
     if (node.view.date !== undefined) summary.date = node.view.date
     if (isPropDefBlock(b)) {
       const format = formatOf(b)
@@ -1032,13 +1049,25 @@ export function apiCommands(
     const hasTags = args.tags !== undefined
     const hasProps = args.props !== undefined
     const hasAliases = args.aliases !== undefined
-    if (!hasText && !hasTags && !hasProps && !hasAliases) {
-      throw badArgs('update-block requires at least one of text/tags/props/aliases')
+    const hasDocMode = args.docMode !== undefined
+    if (!hasText && !hasTags && !hasProps && !hasAliases && !hasDocMode) {
+      throw badArgs('update-block requires at least one of text/tags/props/aliases/docMode')
+    }
+    let docMode: boolean | undefined
+    if (hasDocMode) {
+      if (typeof args.docMode !== 'boolean') throw badArgs('docMode must be a boolean')
+      docMode = args.docMode
     }
     const target = resolveBlockRead(ref)
     if (!target) throw notFound('block not found')
     if (isPropDefBlock(target)) throw badArgs('property definition blocks cannot be updated via API')
     if (isEmbedBlock(target)) throw badArgs('embedded mirror blocks are read-only')
+    if (docMode === true && !docModeOf(target)) {
+      const availability = docModeAvailability(target)
+      if (!availability.available) {
+        throw new ApiCommandError('invalid-value', `cannot enable document mode: ${availability.reason}`)
+      }
+    }
 
     let textContent: Run[] | undefined
     if (hasText) {
@@ -1126,6 +1155,7 @@ export function apiCommands(
     if (hasTags) changed.push('tags')
     if (hasProps) changed.push('props')
     if (hasAliases) changed.push('aliases')
+    if (hasDocMode) changed.push('docMode')
     if (validateOnly) {
       return {
         blockId: target.id,
@@ -1170,6 +1200,10 @@ export function apiCommands(
         tx.setProp(target.id, plan.def.id, value)
       }
       if (aliasList !== undefined) tx.setAliases(target.id, aliasList)
+      if (docMode !== undefined) {
+        if (docMode) tx.setProp(target.id, DOC_MODE_PROP, true)
+        else tx.clearProp(target.id, DOC_MODE_PROP)
+      }
     })
     const after = kb.get(target.id) ?? target
     return {

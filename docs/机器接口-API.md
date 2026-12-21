@@ -157,7 +157,7 @@ ownerTag 需要两笔事务的特例外，每个写命令是一笔无撤销事�
 批量返回：`{ "exists": <任一命中>, "results": [ <单块结果>… ], "warnings": [] }`；每项 `results[i]` 是 `{ exists, block?, warnings }`，缺失项 `exists:false`、`warnings:["unknown block"]`。带 `tags` 时单块响应在顶层追加 `tagBlocks: [<标签块摘要>…]`（批量同样在顶层返回一次 `tagBlocks` 并合并 `warnings`）；标签块摘要含 `declaredFields: [{ id, label, schema, choices? }]`。
 
 - `block` 摘要包含：`id`、`parentId`（顶层 `null`）、`alias`（主别名，无地址 `null`）、`aliases`、`text`（正文纯文本投影）、`type`、`identities`、`tags`（标签主名，顺序同归属序）、`tagIds`、`props`（自然值：键＝属性显示名；由 `fields` 中有值项派生，select→选项名，ref→`{id, alias}`，无地址 `alias:null`）、`fields`（统一读取投影的属性行：含已声明未填、派生值、待定态与多值省略数；隐藏字段已过滤；`_` 系统槽与 raw props 不暴露）；带标签的块额外有 `tagFields`（当前所有标签声明的适用字段投影，按声明顺序去重，含 label/kind/cardinality/choices）。
-- 属性定义块额外有 `schema: { kind, format?, cardinality: "one"|"many", exclusiveTo? }` 与 `choices: [{ id, label }]`（只列活选项，顺序即选项序）；标签块额外有 `declaredFields: [{ id, label, schema, choices? }]`（`_fieldDefs` 的活定义投影，空数组表示未声明标签属性，悬空 ref 跳过）；查询块额外有 `query`（落盘原值 `_query`）；日记块额外有 `date`。
+- 属性定义块额外有 `schema: { kind, format?, cardinality: "one"|"many", exclusiveTo? }` 与 `choices: [{ id, label }]`（只列活选项，顺序即选项序）；标签块额外有 `declaredFields: [{ id, label, schema, choices? }]`（`_fieldDefs` 的活定义投影，空数组表示未声明标签属性，悬空 ref 跳过）；查询块额外有 `query`（落盘原值 `_query`）；日记块额外有 `date`；开启文档模式的块带 `docMode: true`。
 - 带子块时：`children` 是活的直接子块摘要（递归同形，由统一读取投影驱动，深度受 `depth`/`budget.maxDepth` 限制，`depth:0` 不带 `children/childrenCount`）；`childrenCount` 是截断前直接子块总数；预算截断时节点/顶层带 `truncated: { reason, omitted }`，部分装载/定义块未装载时带 `incomplete: { at, reason }`，不静默当作空子树。`includeChildren:true` 且 `depth>0` 时即使截断也会给 `childrenCount`。
 - `format:"text"` 返回读取投影的文本大纲（每块经 `renderReadText`，标签/属性作为独立元数据行，预算省略与未装载显式标出）；`includeBacklinks:true` 返回 `backlinks: { targetId, total, entries: [{ blockId, rootId, path, text, tags, fields, count }], truncated?, incomplete? }`。
 
@@ -169,6 +169,7 @@ ownerTag 需要两笔事务的特例外，每个写命令是一笔无撤销事�
 | `parent` | ✓ | BlockRef：`{date}` 剪到那天、`{alias}` 剪到某页、`{id}` 指定块下 |
 | `index` | | 非负数字，父块子块中的插入位（缺省末尾；非数/负数 `bad-args`） |
 | `mode` | | `outline \| document`；`outline`（缺省）段落落普通大纲块，`document` 段落保留 `p` 样式 |
+| `docMode` | | 布尔，缺省 `false`；`true` 给**每棵根块**写 `_docMode: true`（文档模式：聚焦成整屏时按文档排版，不改 `_style`）。要与 `mode: "document"` 搭配才得到「文档排版 + 段落样式」；根块不能作文档根（如纯段落根）时整单 `invalid-value` 零写入 |
 | `tags` | | NameRef[]，同笔挂到**每棵根**上（不含子块）；不存在则建 |
 | `props` | | 属性名 → 自然值，同笔挂到每棵根 |
 
@@ -195,7 +196,7 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 
 ## 命令：`core.api/update-block`（单块更新）
 
-必须给 `block`，并且 `text`/`tags`/`props`/`aliases` **至少给一个**；一次只改一个块，没有批量 update。
+必须给 `block`，并且 `text`/`tags`/`props`/`aliases`/`docMode` **至少给一个**；一次只改一个块，没有批量 update。
 
 | 参数 | 说明 |
 |---|---|
@@ -204,6 +205,7 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 | `tags` | NameRef[]，**整体替换**标签归属；`[]` 清空；按名给出且不存在的标签会新建；按 id 给出必须存在（否则 `not-found`） |
 | `props` | 属性名 → 自然值，可一次改多栏；`null` 清除该属性；空数组/`undefined` → `bad-args`；单值超基数 `invalid-value`；select 的 name 不存在会建/复活选项；ref 的 alias/date 按写入模式解析（id 缺失 `not-found`） |
 | `aliases` | `string[]`，**整体替换**块的地址名（首个为主名）；必须全局唯一、自身去重、非空；页/标签必须保持非空（`[]` 拒绝），普通块可用 `[]` 清空别名；日记不能带别名；撞其他块已有名 → `409 alias-conflict`，未核定 → `alias-unchecked`，目标未装载 → `not-loaded` |
+| `docMode` | 布尔：`true` 开文档模式（写 `_docMode: true`，形状判据同块菜单开关 `docModeAvailability`，不合格 → `invalid-value`），`false` 清除；`changed` 列表里记为 `docMode` |
 | `validateOnly` | 布尔，缺省 `false`；只校验所有参数、不写入（详情见下） |
 
 目标限制：属性定义块不可当普通块改（`bad-args`）；嵌入镜像块只读（`bad-args`）；日记块不可改 `text`/`aliases`（其他按规则校验）；失败整单零写入（包括不新建标签/选项）。
@@ -219,7 +221,7 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 }
 ```
 
-- `changed` 按本次请求给到的字段列出，顺序固定为 `text`/`tags`/`props`/`aliases`；`created` 列本次真正新建的标签与选项。
+- `changed` 按本次请求给到的字段列出，顺序固定为 `text`/`tags`/`props`/`aliases`/`docMode`；`created` 列本次真正新建的标签与选项。
 - `block` 是写入后的块摘要（同 `get-block` 单块 `block` 摘要，含写入后的 `tags`/`props`/`tagFields`；自然值、choice 落盘为选项 id 时摘要按显示名/自然值投影）。
 - `validateOnly:true` 同样做完整校验（含类型、值、别名冲突、目标限制），通过时返回 `{ blockId, updated:false, changed, created:{tags:[],choices:[]}, validatedOnly:true }`（不含 `block`），零写入；校验不通过仍按稳定错误码失败。
 
@@ -394,7 +396,7 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 | `qua_find_blocks` | `core.api/find-blocks` | 条件查块，只读；参数/返回见前文命令小节 |
 | `qua_get_block` | `core.api/get-block` | 单块/批量读（`block` 或 `blocks` ≤50、`tags` ≤20、`includeChildren`+`depth` 0–5、`budget`、`includeBacklinks`、`format: json|text`） |
 | `qua_insert_markdown` | `core.api/insert-markdown` | 在 `parent` 下插入 Markdown 树，根同笔挂 `tags`/`props` |
-| `qua_update_block` | `core.api/update-block` | 一次提交 `text`/`tags`/`props`/`aliases`（至少一项），支持 `validateOnly`；成功返回写入后的 `block` 摘要、`changed`、`created` |
+| `qua_update_block` | `core.api/update-block` | 一次提交 `text`/`tags`/`props`/`aliases`/`docMode`（至少一项），支持 `validateOnly`；成功返回写入后的 `block` 摘要、`changed`、`created` |
 | `qua_delete_block` | `core.api/delete-block` | 单块子树软删；缺失幂等 `exists:false`；今天的日记拒绝；支持 `validateOnly` |
 | `qua_create_page` | `core.api/create-page` | 按名找或建页 |
 | `qua_ensure_journal` | `core.api/ensure-journal` | 物化某天日记 |

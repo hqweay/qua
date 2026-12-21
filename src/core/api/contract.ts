@@ -193,6 +193,7 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
           enum: ['outline', 'document'],
           description: 'Paragraph handling: outline = paragraphs become plain outline blocks (default); document = paragraphs keep paragraph style.',
         },
+        docMode: bool('Set document presentation (_docMode:true) on every inserted root so it opens laid out as a document; combine with mode:"document" to keep paragraphs as p. Rejected if a root cannot enter document mode (e.g. a plain paragraph root).'),
         tags: nameRefListSchema('Tags applied to every inserted root; missing names create tags.'),
         props: naturalPropsSchema('Property name -> natural value (select: NameRef, ref: BlockRef; arrays for multi-value). Must already exist.'),
       },
@@ -207,7 +208,7 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
     capability: 'write',
     version: '1.0',
     description:
-      'Update one block in a single transaction: text (single-line inline Markdown), tags (whole membership), natural property values (null clears) and/or aliases (whole address list; page/tag must stay non-empty). Submit tags and all requested props together in ONE call; validateOnly checks without writing. Returns the updated block summary, changed and created.',
+      'Update one block in a single transaction: text (single-line inline Markdown), tags (whole membership), natural property values (null clears), aliases (whole address list; page/tag must stay non-empty) and/or docMode (document presentation flag). Submit tags and all requested props together in ONE call; validateOnly checks without writing. Returns the updated block summary, changed and created.',
     input: {
       type: 'object',
       properties: {
@@ -220,6 +221,7 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
           description: 'Replacement aliases; first is primary; globally unique; non-empty for page/tag.',
           items: { type: 'string', minLength: 1, 'x-qua-ref': 'name' },
         },
+        docMode: bool('Set or clear document presentation (_docMode) on this block: true enables it (same shape rules as the block menu toggle), false clears it.'),
         validateOnly: bool('Validate only; write nothing (default false).'),
       },
       required: ['block'],
