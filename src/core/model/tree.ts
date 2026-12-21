@@ -663,7 +663,7 @@ export function splitBlockOnEnter(
     loc.block.annos = parts.left.length ? parts.left : undefined
     if (parts.right.length) b.annos = parts.right
   }
-  const childSite = hasLiveChildren(loc.block) && !isFolded(doc, id)
+  const childSite = enterPlacementForBlock(doc, loc.block) === 'child'
   if (childSite) insertAt(loc.block.children, b, 0)
   else insertAt(siblingsOf(doc, loc.parent), b, loc.index + 1)
   return { kept: loc.block.id, inserted: b.id, site: childSite ? 'first-child' : 'sibling' }
@@ -705,8 +705,11 @@ export function splitBlockIntoFirstChild(doc: Doc, id: string, offset: number): 
  */
 export function enterPlacementOf(doc: Doc, id: string): 'child' | 'sibling' {
   const loc = locate(doc, id)
-  if (!loc) return 'sibling'
-  return hasLiveChildren(loc.block) && !isFolded(doc, id) ? 'child' : 'sibling'
+  return loc ? enterPlacementForBlock(doc, loc.block) : 'sibling'
+}
+
+function enterPlacementForBlock(doc: Doc, block: Block): 'child' | 'sibling' {
+  return hasLiveChildren(block) && !isFolded(doc, block.id) ? 'child' : 'sibling'
 }
 
 /**
@@ -724,7 +727,7 @@ export function enterKind(doc: Doc, id: string): 'outdent' | 'child' | 'sibling'
   const loc = locate(doc, id)
   if (!loc) return 'sibling'
   if (plainLen(loc.block.content) === 0 && canOutdent(doc, loc.parent)) return 'outdent'
-  return enterPlacementOf(doc, id)
+  return enterPlacementForBlock(doc, loc.block)
 }
 
 /**
