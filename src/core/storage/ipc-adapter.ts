@@ -217,6 +217,10 @@ export interface LibraryBridge {
   aiDelegationCancel?(info: { taskId: string; sessionId: string; libraryId: string }): Promise<unknown>
   /** 用户关闭委派开关：处置该库未送达唤醒 */
   aiDelegationDisable?(info: { libraryId: string }): Promise<unknown>
+  /** 读取当前库的 Token 用量统计元数据（按库隔离；不含正文/凭据） */
+  aiUsageList?(info: { libraryId: string }): Promise<unknown>
+  /** 清空当前库的 Token 用量统计元数据 */
+  aiUsageClear?(info: { libraryId: string }): Promise<unknown>
   /** 读取本地附件路径（只回 base64/受控错误，不把任意路径读面直接交渲染层） */
   attachmentReadPath?(path: string): Promise<unknown>
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */

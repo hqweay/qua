@@ -14,6 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import type { AiUsageTokens } from '../../src/core/ai/token-usage.ts'
 import {
   DELEGATED_TASK_ACTIVE_MAX,
   acceptDelegatedDelivery,
@@ -57,7 +58,7 @@ export interface DelegatedTaskRunContext {
 }
 
 export type DelegatedTaskRunResult =
-  | { ok: true; text: string }
+  | { ok: true; text: string; usage?: AiUsageTokens }
   | { ok: false; reason: string }
 
 export interface DelegationServiceDeps {
@@ -66,6 +67,12 @@ export interface DelegationServiceDeps {
     task: DelegatedTaskRecord,
     context: DelegatedTaskRunContext,
   ) => Promise<DelegatedTaskRunResult>
+  onTaskUsage?: (
+    task: DelegatedTaskRecord,
+    target: DelegatedTaskTarget,
+    usage: AiUsageTokens | undefined,
+    completedAt: number,
+  ) => void
   sendNotification?: (senderId: number, payload: DelegatedWakePayload) => boolean
   now?: () => number
   newId?: () => string
@@ -283,10 +290,18 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     } else {
       outcome = { status: 'failed', error: result.reason }
     }
-    const applied = finalizeDelegatedTask(records, task.id, outcome, now())
+    const completedAt = now()
+    const applied = finalizeDelegatedTask(records, task.id, outcome, completedAt)
     if (!applied.changed) return
     replace(applied.tasks)
     save()
+    if (outcome.status === 'completed') {
+      try {
+        deps.onTaskUsage?.(applied.task ?? task, target, result.ok ? result.usage : undefined, completedAt)
+      } catch {
+        /* 统计写入失败不影响委派结果 */
+      }
+    }
     if (outcome.status !== 'cancelled' && applied.task && applied.task.owner.senderId !== undefined) {
       offerPlansFor({
         sessionId: applied.task.owner.sessionId,

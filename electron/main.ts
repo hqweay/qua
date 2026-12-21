@@ -103,6 +103,8 @@ import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question
 import { createDelegationService, type DelegatedTaskCaller, type DelegationService } from './ai/delegation.ts'
 import type { DelegatedTaskOwnerCaller, DelegatedTaskTarget } from '../src/core/ai/delegation.ts'
 import { runDelegatedChildTask } from './ai/delegation-child.ts'
+import { createTokenUsageStore, type TokenUsageStore } from './ai/token-usage.ts'
+import { buildTokenUsageRecord, type AiUsageTokens, type TokenUsageProvider } from '../src/core/ai/token-usage.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
@@ -1226,8 +1228,41 @@ ipcMain.handle('qua:api/rotate', () => ({
  */
 const aiDeps = { userDataDir: app.getPath('userData'), http: http.fetch }
 
+const tokenUsageStore: TokenUsageStore = createTokenUsageStore({
+  storePath: join(app.getPath('userData'), 'ai-token-usage.json'),
+  onPersistError: (error) => {
+    console.warn('[main] token usage persist failed', error)
+  },
+})
+
+function tokenUsageProviderOf(opts: { acpInstanceId?: string; agent?: CliAgentId }): TokenUsageProvider {
+  if (opts.acpInstanceId !== undefined) return 'acp'
+  if (opts.agent === 'opencode') return 'opencode'
+  if (opts.agent !== undefined) return opts.agent
+  return 'http'
+}
+
 const delegationService: DelegationService = createDelegationService({
   storePath: join(app.getPath('userData'), 'delegated-tasks.json'),
+  onTaskUsage: (task, target, usage, completedAt) => {
+    const record = buildTokenUsageRecord({
+      id: `delegated:${task.id}`,
+      libraryId: task.owner.libraryId,
+      sessionId: task.childSessionId,
+      runId: `delegated-${task.id}`,
+      parentSessionId: task.owner.sessionId,
+      parentRunId: task.parentRunId,
+      origin: 'delegated',
+      provider: tokenUsageProviderOf({
+        ...(target.acpInstanceId !== undefined ? { acpInstanceId: target.acpInstanceId } : {}),
+        ...(target.agent !== undefined && isCliAgentId(target.agent) ? { agent: target.agent } : {}),
+      }),
+      ...(target.model !== '' ? { model: target.model } : {}),
+      timestampMs: completedAt,
+      ...(usage !== undefined ? { usage } : {}),
+    })
+    if (record) tokenUsageStore.record(record)
+  },
   runTask: (task, context) => runDelegatedChildTask({
     apiPort: API_PORT,
     mintChildToken: (input) => {
@@ -1324,6 +1359,24 @@ ipcMain.handle('qua:ai/delegation/disable', (e, raw: unknown) => {
     if (hit.libraryId === libraryId) delete hit.delegation
   }
   return { ok: true }
+})
+
+ipcMain.handle('qua:ai/usage/list', (e, raw: unknown) => {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  const libraryId = r ? safeDelegationKey(r.libraryId) : null
+  if (libraryId === null || manager.libraryOfSender(e.sender.id) !== libraryId) {
+    return { ok: false, reason: 'bad-args', records: [] }
+  }
+  return { ok: true, records: tokenUsageStore.list(libraryId) }
+})
+
+ipcMain.handle('qua:ai/usage/clear', (e, raw: unknown) => {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  const libraryId = r ? safeDelegationKey(r.libraryId) : null
+  if (libraryId === null || manager.libraryOfSender(e.sender.id) !== libraryId) {
+    return { ok: false, reason: 'bad-args', removed: 0 }
+  }
+  return { ok: true, removed: tokenUsageStore.clear(libraryId) }
 })
 
 ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
@@ -1717,7 +1770,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       ...(delegationTarget !== null ? { delegation: { target: delegationTarget } } : {}),
     })
   }
-  if (libraryId !== null && assistantSessionId !== null) {
+  if (r.delegation === true && libraryId !== null && assistantSessionId !== null) {
     delegationService.deliverPending({ senderId, sessionId: assistantSessionId, libraryId })
   }
   // 外部 MCP 只在自动档注入：外部工具的动作立即发生、不能进本轮提案草稿，需同意档不注入
@@ -1874,6 +1927,24 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
         const ok = result !== null && typeof result === 'object' && (result as { ok?: unknown }).ok === true
         const reason = result !== null && typeof result === 'object' ? (result as { reason?: unknown }).reason : undefined
         recordRun(ok ? 'ok' : typeof reason === 'string' ? reason : 'other')
+        if (ok && libraryId !== null && assistantSessionId !== null && rawRunId !== '') {
+          const usage = (result as { usage?: AiUsageTokens }).usage
+          const rec = buildTokenUsageRecord({
+            id: `run:${rawRunId}`,
+            libraryId,
+            sessionId: assistantSessionId,
+            runId: rawRunId,
+            origin: nativeSession?.previous !== undefined ? 'continuation' : 'main',
+            provider: tokenUsageProviderOf({
+              ...(acpInstanceId !== undefined ? { acpInstanceId } : {}),
+              ...(agent !== undefined ? { agent } : {}),
+            }),
+            ...(typeof r.model === 'string' && r.model.trim() !== '' ? { model: r.model.trim() } : {}),
+            timestampMs: Date.now(),
+            ...(usage !== undefined ? { usage } : {}),
+          })
+          if (rec) tokenUsageStore.record(rec)
+        }
         return result
       },
       (err: unknown) => {

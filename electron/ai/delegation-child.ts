@@ -76,7 +76,9 @@ export async function runDelegatedChildTask(
         signal,
       }
       const result = await deps.runAcpAgentChat(request, ops)
-      return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
+      return result.ok
+        ? { ok: true, text: result.text, ...(result.usage ? { usage: result.usage } : {}) }
+        : { ok: false, reason: result.reason }
     }
     if (!isCliAgentId(target.agent)) return { ok: false, reason: 'bad-args' }
     const request: AgentChatRequest = {
@@ -92,7 +94,9 @@ export async function runDelegatedChildTask(
       signal,
     }
     const result = await deps.runAgentChat(request, ops)
-    return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
+    return result.ok
+      ? { ok: true, text: result.text, ...(result.usage ? { usage: result.usage } : {}) }
+      : { ok: false, reason: result.reason }
   } finally {
     if (childToken !== null) deps.releaseChildToken?.(childToken)
   }

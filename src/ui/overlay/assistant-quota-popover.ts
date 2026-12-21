@@ -22,6 +22,7 @@ import {
 } from '../quota-display.ts'
 import { isCliAgentId } from '../../core/ai/agent-defs.ts'
 import { renderAgentMark } from '../agent-icons.ts'
+import { AssistantUsagePanel, type AssistantUsagePanelDeps } from './assistant-usage-panel.ts'
 
 export interface AssistantQuotaPopoverDeps {
   trigger: () => HTMLElement
@@ -31,6 +32,8 @@ export interface AssistantQuotaPopoverDeps {
   currentConfigId: () => string | null
   /** 复用设置页主进程读取；缺省返回 undefined 视为不支持 */
   readQuota: (configId: string) => Promise<QuotaSnapshot> | undefined
+  /** 可选 Token 用量统计面板依赖；传入后顶栏出现「额度 / Token 用量」切换 */
+  usage?: AssistantUsagePanelDeps
   onClose?: (returnFocus: boolean) => void
 }
 
@@ -56,6 +59,9 @@ export class AssistantQuotaPopover {
   private readonly deps: AssistantQuotaPopoverDeps
   private readonly refreshBtn: HTMLButtonElement
   private readonly body: HTMLDivElement
+  private readonly usagePanel: AssistantUsagePanel | null
+  private readonly tabButtons: Partial<Record<'quota' | 'usage', HTMLButtonElement>> = {}
+  private activeTab: 'quota' | 'usage' = 'quota'
   private readonly queue: QuotaLoadQueue
   private readonly onRefreshClick: () => void
 
@@ -102,22 +108,52 @@ export class AssistantQuotaPopover {
 
     const head = el('div', 'ai-quota-pop-head')
     const titleEl = el('span', 'ai-quota-pop-title', t('ui.ai.assistant.quota'))
+    if (deps.usage) {
+      const tabs = el('div', 'ai-quota-pop-tabs')
+      tabs.setAttribute('role', 'tablist')
+      tabs.setAttribute('aria-label', t('ui.ai.assistant.usage.tabsLabel'))
+      for (const [key, labelId] of [
+        ['quota', 'ui.ai.assistant.quota'],
+        ['usage', 'ui.ai.assistant.usage.tab'],
+      ] as const) {
+        const btn = el('button', 'ai-quota-pop-tab', t(labelId))
+        btn.type = 'button'
+        btn.setAttribute('role', 'tab')
+        btn.dataset.popTab = key
+        btn.setAttribute('aria-selected', String(this.activeTab === key))
+        btn.addEventListener('click', () => this.switchTab(key))
+        this.tabButtons[key] = btn
+        tabs.append(btn)
+      }
+      head.append(tabs)
+    } else {
+      head.append(titleEl)
+    }
     this.refreshBtn = el('button', 'ai-quota-pop-refresh')
     this.refreshBtn.type = 'button'
     this.refreshBtn.setAttribute('aria-label', t('ui.ai.assistant.quota.refresh'))
     this.refreshBtn.dataset.tip = t('ui.ai.assistant.quota.refresh')
     renderIcon(this.refreshBtn, 'lucide:refresh-cw', 'refresh-cw', 'sm')
-    this.onRefreshClick = () => this.refreshAll()
+    this.onRefreshClick = () => {
+      if (this.activeTab === 'usage') void this.usagePanel?.refresh()
+      else this.refreshAll()
+    }
     this.refreshBtn.addEventListener('click', this.onRefreshClick)
     const closeBtn = el('button', 'ai-quota-pop-refresh ai-quota-pop-close')
     closeBtn.type = 'button'
     closeBtn.setAttribute('aria-label', t('ui.ai.assistant.quota.close'))
     renderIcon(closeBtn, 'lucide:x', 'x', 'sm')
     closeBtn.addEventListener('click', () => this.close(true))
-    head.append(titleEl, this.refreshBtn, closeBtn)
+    head.append(this.refreshBtn, closeBtn)
 
     this.body = el('div', 'ai-quota-pop-body')
-    this.element.append(head, this.body)
+    this.usagePanel = deps.usage ? new AssistantUsagePanel(deps.usage) : null
+    if (this.usagePanel) {
+      this.usagePanel.element.hidden = true
+      this.element.append(head, this.body, this.usagePanel.element)
+    } else {
+      this.element.append(head, this.body)
+    }
 
     this.queue = new QuotaLoadQueue({
       limit: MAX_CONCURRENT_QUOTA_READS,
@@ -155,7 +191,24 @@ export class AssistantQuotaPopover {
     this.startTimer()
     this.queue.ensureLoaded()
     this.paint()
+    if (this.activeTab === 'usage') void this.usagePanel?.refresh()
     this.element.focus({ preventScroll: true })
+  }
+
+  private switchTab(tab: 'quota' | 'usage'): void {
+    if (this.activeTab === tab || !this.usagePanel) return
+    this.activeTab = tab
+    for (const key of ['quota', 'usage'] as const) {
+      this.tabButtons[key]?.setAttribute('aria-selected', String(key === tab))
+    }
+    this.body.hidden = tab !== 'quota'
+    this.usagePanel.element.hidden = tab !== 'usage'
+    if (tab === 'usage') {
+      this.refreshBtn.disabled = false
+      void this.usagePanel.refresh()
+    } else {
+      this.paint()
+    }
   }
 
   close(returnFocus = false): void {

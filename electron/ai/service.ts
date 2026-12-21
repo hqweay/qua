@@ -38,6 +38,7 @@ import {
 } from '../../src/core/ai/provider.ts'
 import { createChatSseDecoder, normalizeAiStreamEvent, type AiStreamEvent } from '../../src/core/ai/stream.ts'
 import { normalizeAiUsage } from '../../src/core/ai/output-speed.ts'
+import { aiUsageFromExtra, normalizeHttpUsage, type AiUsageTokens } from '../../src/core/ai/token-usage.ts'
 import { resolveReasoningSelection } from '../../src/core/ai/reasoning.ts'
 
 /** 模型接口超时预算：分阶段超时，不再用单一总时限截断正常长回答 */
@@ -282,9 +283,10 @@ export async function probe(
   return { ok: false, reason: failureOf(r.status, 'models') }
 }
 
-function usageOf(value: unknown): { input?: number; output?: number } | undefined {
+function usageOf(value: unknown, source = 'http.usage'): AiUsageTokens | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  return normalizeAiUsage((value as { usage?: unknown }).usage)
+  const rawUsage = (value as { usage?: unknown }).usage
+  return aiUsageFromExtra(normalizeHttpUsage(rawUsage, source)) ?? normalizeAiUsage(rawUsage)
 }
 
 function chatErrorOf(err: unknown, scope?: AbortScope): AiChatResult {
@@ -541,9 +543,9 @@ export async function chat(
             return { result: { ok: false, reason: 'bad-response' }, retryable: false, sawText }
           }
           if (text !== '') emitAttempt({ type: 'text', delta: text })
-          let usage: { input?: number; output?: number } | undefined
+          let usage: AiUsageTokens | undefined
           try {
-            usage = usageOf(JSON.parse(raw))
+            usage = usageOf(JSON.parse(raw), 'http.usage')
           } catch {
             usage = undefined
           }

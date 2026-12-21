@@ -321,6 +321,10 @@ const qua = {
     ipcRenderer.invoke('qua:ai/delegation/cancel', info),
   aiDelegationDisable: (info: { libraryId: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/delegation/disable', info),
+  aiUsageList: (info: { libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/usage/list', info),
+  aiUsageClear: (info: { libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/usage/clear', info),
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
   aiScanSkills: (): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan'),

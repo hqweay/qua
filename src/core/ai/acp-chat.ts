@@ -26,6 +26,13 @@ import type { AgentNativeSessionOutcome } from './native-sessions.ts'
 import type { AgentCarryoverContext } from './subagent-carryover.ts'
 import type { AiFailure } from './provider.ts'
 import type { AiStreamEvent } from './stream.ts'
+import {
+  aiUsageFromExtra,
+  normalizeAcpContextUpdate,
+  normalizeAcpPromptUsage,
+  type AiUsageTokens,
+  type TokenUsageContextSnapshot,
+} from './token-usage.ts'
 
 export interface AcpProcessResult {
   ok: boolean
@@ -58,6 +65,7 @@ export interface AcpConversationResult {
   text: string
   failureText: string
   toolSeen: boolean
+  usage?: AiUsageTokens
   failure?: AiFailure
   session?: AgentNativeSessionOutcome
 }
@@ -148,6 +156,7 @@ export interface AcpConversationInput {
   runAcp: (file: string, args: readonly string[], opts: AcpChatRunOptions) => AcpChatHandle
   file: string
   args: readonly string[]
+  provider?: 'opencode-acp' | 'acp'
   env?: Record<string, string>
   /** 空临时目录等隔离工作目录；缺省回落到 home */
   workDir?: string
@@ -194,6 +203,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
   let streamedText = ''
   let toolSeen = false
   let toolSeq = 0
+  let contextUsage: TokenUsageContextSnapshot | undefined
   let sessionOutcome: AgentNativeSessionOutcome | undefined
   const pending = new Map<number, (msg: Record<string, unknown>) => void>()
   const send = (msg: unknown): void => {
@@ -231,6 +241,12 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
           emitEvent(event)
         }
         noteSubagentEvents(events)
+        return
+      }
+      const updateObj = parseAcpObject(params?.update)
+      if (updateObj?.sessionUpdate === 'usage_update') {
+        const nextContext = normalizeAcpContextUpdate(updateObj)
+        if (nextContext) contextUsage = nextContext
         return
       }
       const events = acpUpdateEvents(params?.update, () => `acp-tool-${++toolSeq}`)
@@ -582,6 +598,15 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       failure: 'bad-response',
     })
   }
+  const promptProvider: 'opencode-acp' | 'acp' = input.provider
+    ?? (input.native?.provider === 'opencode-acp' ? 'opencode-acp' : 'acp')
+  const promptUsageSource = promptProvider === 'opencode-acp'
+    ? 'opencode-acp.prompt.usage'
+    : 'acp.prompt.usage'
+  const promptUsage = aiUsageFromExtra(
+    normalizeAcpPromptUsage(replyResult?.usage, promptProvider, promptUsageSource, 'turn'),
+    contextUsage,
+  )
   return withSession({
     result: {
       ok: true,
@@ -594,5 +619,6 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     text: streamedText.trim().slice(0, 200000),
     failureText: '',
     toolSeen,
+    ...(promptUsage ? { usage: promptUsage } : {}),
   })
 }
