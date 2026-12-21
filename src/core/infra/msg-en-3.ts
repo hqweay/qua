@@ -837,7 +837,7 @@ export const EN3 = {
   'ui.settings.propsLine': 'Block properties',
   'ui.settings.propsLineHint': 'Collapses block properties into one line by default. You can change this for a single block from its property menu.',
   'ui.settings.enterStyle': 'Enter split style',
-  'ui.settings.enterStyleHint': 'Block start, block end, empty block, selection and root behave the same in both styles; only a mid-block split differs: Roam moves the left half into a new block above and keeps the right half in the original; Logseq keeps the left half, properties and children in the original block and moves the right half into a new block (first child when children are expanded, otherwise the next sibling).',
+  'ui.settings.enterStyleHint': 'Block start, block end, empty block, selection and root behave the same in both styles (in Logseq style a middle empty block inserts an empty sibling below it, while the last line still outdents); only a mid-block split differs: Roam moves the left half into a new block above and keeps the right half in the original; Logseq keeps the left half, properties and children in the original block and moves the right half into a new block (first child when children are expanded, otherwise the next sibling).',
   'ui.settings.enterStyleRoam': 'Roam',
   'ui.settings.enterStyleLogseq': 'Logseq',
   'ui.settings.imageAvif': 'Image import',

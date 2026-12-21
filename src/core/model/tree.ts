@@ -725,7 +725,9 @@ export function splitBlockIntoFirstChild(doc: Doc, id: string, offset: number): 
  * **Enter 的唯一判据**（纯函数、只读）：光标位置 × 块状态 × 风格 ⇒ 这一步怎么落。
  *
  * 规则表（两档共用；唯一按风格分岔的是 `0 < offset < len` 的段中拆）：
- *   · **空块且缩进 ≥ 2 层** ⇒ `outdent`（Enter 退化成反缩进，不建新块；折叠/展开不改变这格）
+ *   · **空块且缩进 ≥ 2 层** ⇒ `outdent`（Enter 退化成反缩进，不建新块；折叠/展开不改变这格）；
+ *     唯一例外：原块留左档（`logseq`）下这一空块的同级上下都还有内容 ⇒ `tail sibling`，
+ *     在当前空块下方插一个空同级并落光标（末行与上下缺一边时仍保持反缩进）
  *   · **空块在顶层** ⇒ `tail`（按展开有子块 ⇒ 首个子块，否则下一同级建空块）
  *   · **块首非空**（`offset === 0`）⇒ `head`（原块一字不动，上方插空块；两档相同）
  *   · **块尾**（`offset >= len`）⇒ `tail`（展开有子块 ⇒ 首个子块；折叠/无子块 ⇒ 下一同级）
@@ -740,6 +742,29 @@ export function splitBlockIntoFirstChild(doc: Doc, id: string, offset: number): 
  *
  * 「折叠 ⇒ 同级」尤其重要：折叠时子树看不见，再插子块会插进一个不可见的层。
  */
+/** 同一父级下，空块前后是否都还有非空内容的活兄弟（含缩进层里的列表上下文） */
+function hasContentOnBothSides(doc: Doc, loc: Located): boolean {
+  const list = siblingsOf(doc, loc.parent)
+  let before = false
+  let after = false
+  for (let i = 0; i < loc.index; i++) {
+    const b = list[i]!
+    if (!isDeleted(b) && plainLen(b.content) > 0) {
+      before = true
+      break
+    }
+  }
+  if (!before) return false
+  for (let i = loc.index + 1; i < list.length; i++) {
+    const b = list[i]!
+    if (!isDeleted(b) && plainLen(b.content) > 0) {
+      after = true
+      break
+    }
+  }
+  return after
+}
+
 export function enterPlan(
   doc: Doc,
   id: string,
@@ -757,7 +782,10 @@ export function enterPlan(
   }
   const site = hasLiveChildren(loc.block) && !isFolded(doc, loc.block.id) ? 'child' : 'sibling'
   if (len === 0) {
-    if (canOutdent(doc, loc.parent)) return { kind: 'outdent' }
+    if (canOutdent(doc, loc.parent)) {
+      if (style === 'logseq' && hasContentOnBothSides(doc, loc)) return { kind: 'tail', site: 'sibling' }
+      return { kind: 'outdent' }
+    }
     return { kind: 'tail', site }
   }
   if (off === 0) return { kind: 'head' }
