@@ -116,22 +116,84 @@ test('标签/页面/实例共存：按实际成员关系判定，## 与成员二
   assert.ok(members.rows.some((r) => r.pick?.kind === 'instance' && r.pick.id === tSub.id), '成员二级仍可见兼标签实例')
 })
 
-test('排序：完整名称精确命中优先于模糊标签，其后标签>页面>实例并保留使用记录破平', () => {
+test('排序：相关度优先、同等相关度标签优先，使用记录破平', () => {
   const fuzzyTag = tag('t-fuzzy', ['盗梦空间合集'])
   const exactPage = page('p-exact', ['盗梦空间'])
-  const inst = record('i-m', '盗梦空间', ['t-fuzzy'])
-  const rows = hashResultOf('盗梦空间', deps([fuzzyTag, exactPage, inst])).rows
+  const rows = hashResultOf('盗梦空间', deps([fuzzyTag, exactPage])).rows
   const order = rows.map((r) => r.group)
   assert.ok(order.indexOf('retrieval/2-page') < order.indexOf('retrieval/2-tag'), `精确页面名应压在模糊标签前：${JSON.stringify(rows.map((r) => [r.group, r.label]))}`)
+
+  const sameTag = tag('t-same', ['电影A'])
+  const samePage = page('p-same', ['电影B'])
+  const sameRows = hashResultOf('电影', deps([samePage, sameTag])).rows
+  assert.deepEqual(
+    sameRows.filter((r) => r.group !== 'retrieval/3-new').map((r) => r.group),
+    ['retrieval/2-tag', 'retrieval/2-page'],
+    '同等相关度标签先于页面（混排）',
+  )
 
   const tA = tag('ta', ['电影A'])
   const tB = tag('tb', ['电影B'])
   const ordered = hashResultOf('电影', deps([tA, tB], { recentIds: () => ['tb'] })).rows
   assert.deepEqual(ordered.filter((r) => r.pick?.kind === 'tag').map((r) => r.label), ['#电影B', '#电影A'], '同类同档按使用记录')
 
-  const fuzzyTags = Array.from({ length: HASH_GROUP_CAP + 4 }, (_, i) => tag(`tf-${i}`, [`盗梦空间合集${i}`]))
-  const exactInst = record('i-exact', '简介', [fuzzyTags[0]!.id], { _aliases: ['盗梦空间'] })
-  const truncated = hashResultOf('盗梦空间', deps([...fuzzyTags, exactInst])).rows
-  assert.equal(truncated[0]?.label, '#盗梦空间', '完整名称精确命中在分组截断前优先')
+  const fuzzyTags = Array.from({ length: HASH_GROUP_CAP + 4 }, (_, i) => tag(`tf-${i}`, [`电影合集${i}`]))
+  const exactPage2 = page('p-exact2', ['电影'])
+  const truncated = hashResultOf('电影', deps([...fuzzyTags, exactPage2])).rows
+  assert.equal(truncated[0]?.label, '#电影', '完整名称精确命中在分组截断前优先')
+  assert.equal(truncated[0]?.group, 'retrieval/2-page')
   assert.equal(truncated.filter((r) => r.group === 'retrieval/2-tag').length, HASH_GROUP_CAP, '分组截断仍生效')
+})
+
+test('# 只检索标签与页面：排除仅因成员身份入选的普通块，搜页面名称/内容，兼成员页/标仍按自身身份可搜', () => {
+  const tMovie = tag('t-movie', ['电影'])
+  const pByName = page('p-name', ['电影手册'])
+  const pByContent: Block = {
+    ...page('p-content', ['观影清单'], { _tags: [tMovie.id] }),
+    content: textRuns('观影清单'),
+  }
+  // 页面内容命中：页面别名不匹配但正文包含查询词
+  pByContent.content = [{ t: 'text', v: '电影收藏与整理' }]
+  const tOwn: Block = { ...tag('t-own', ['电影标签']), props: { _aliases: ['电影标签'], _lists: ['tag'], _tags: ['t-movie'] } }
+  const pMemberOnly: Block = page('p-member', ['盗梦空间'], { _tags: [tMovie.id] })
+  const tMemberOnly: Block = { ...tag('t-child', ['科幻']), props: { _aliases: ['科幻'], _lists: ['tag'], _tags: ['t-movie'] } }
+  const rOrdinary: Block = record('r-ordinary', '电影普通块', [tMovie.id])
+
+  const rows = hashResultOf('电影', deps([tMovie, pByName, pByContent, tOwn, pMemberOnly, tMemberOnly, rOrdinary])).rows
+  const ids = rows.map((r) => r.pick?.kind === 'tag' ? r.pick.id : '')
+  assert.ok(ids.includes(tMovie.id), '标签自身名称命中')
+  assert.ok(ids.includes(pByName.id), '页面名称命中')
+  assert.ok(ids.includes(pByContent.id), '页面正文内容命中')
+  assert.ok(ids.includes(tOwn.id), '兼成员的标签仍按自身名称可搜')
+  assert.ok(ids.includes(pByContent.id), '兼成员的页面仍按自身内容可搜')
+  assert.ok(!ids.includes(pMemberOnly.id), '页面仅因成员身份（_tags 指向电影）不入选 #')
+  assert.ok(!ids.includes(tMemberOnly.id), '标签仅因成员身份（_tags 指向电影）不入选 #')
+  assert.ok(!rows.some((r) => r.pick?.kind === 'instance'), '# 不再列普通成员实例行')
+  assert.ok(!ids.includes(rOrdinary.id), '普通块仅因成员身份不入选 #')
+})
+
+test('## 尽到全部成员：普通块、页面、标签只要打了块标签都入选（含空查询与组合检索）', () => {
+  const tMovie = tag('t-movie', ['电影'])
+  const defDirector = mkPropDef('导演', 'text', {}, 'def-director')
+  const pMember = page('p-member', ['盗梦空间'], { _tags: [tMovie.id], 'def-director': '诺兰' })
+  const tMember = { ...tag('t-member', ['科幻']), props: { _aliases: ['科幻'], _lists: ['tag'], _tags: [tMovie.id] } }
+  const rMember = record('r-member', '梦境嵌套', [tMovie.id], { 'def-director': '诺兰' })
+  const pNon = page('p-non', ['无标签页'])
+  const forest = [tMovie, defDirector, pMember, tMember, rMember, pNon]
+
+  const all = hashResultOf('', deps(forest), { instanceOnly: true })
+  const memberIds = all.rows.map((r) => (r.pick?.kind === 'instance' ? r.pick.id : ''))
+  assert.ok(memberIds.includes(pMember.id), '页面成员入选 ##')
+  assert.ok(memberIds.includes(tMember.id), '标签成员入选 ##')
+  assert.ok(memberIds.includes(rMember.id), '普通块成员入选 ##')
+  assert.ok(!memberIds.includes(pNon.id), '未打块标签的页面不是成员')
+
+  const combo = hashResultOf('电影 导演 梦境', deps(forest), { instanceOnly: true })
+  assert.deepEqual(combo.rows.map((r) => r.pick?.kind === 'instance' ? r.pick.id : ''), [rMember.id], '所属标签+属性名值+正文组合 AND')
+  const pageCombo = hashResultOf('电影 导演 盗梦', deps(forest), { instanceOnly: true })
+  assert.deepEqual(pageCombo.rows.map((r) => r.pick?.kind === 'instance' ? r.pick.id : ''), [pMember.id], '页面成员同样可按标签+属性+自身名组合命中')
+
+  const miss = hashResultOf('没有任何命中词', deps(forest), { instanceOnly: true })
+  assert.equal(miss.rows.length, 0, '无匹配为空，不新建也不降级 #')
+  assert.ok(!miss.rows.some((r) => r.pick?.kind === 'newTag' || r.pick?.kind === 'newObj'), '## 无新建行')
 })

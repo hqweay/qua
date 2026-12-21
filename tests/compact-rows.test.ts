@@ -20,12 +20,13 @@ test('compactHashRows：保留原序、pick 与命中高亮，只换成类型图
     row('tag', { kind: 'tag', id: 't1', name: 'tag' }, 'lucide:tag'),
     row('page', { kind: 'tag', id: 'p1', name: 'page', promote: true }, 'lucide:file'),
     row('obj', { kind: 'instance', id: 'r1', name: 'obj', tag: 'tag', tagId: 't1' }),
+    row('member-page', { kind: 'instance', id: 'p2', name: 'page-member', tag: 'tag', tagId: 't1' }, 'lucide:file'),
     row('new', { kind: 'newTag', name: 'new' }, 'lucide:plus'),
   ]
   const out = compactHashRows(rows)
-  assert.deepEqual(out.map((r) => r.id), ['tag', 'page', 'obj', 'new'], '顺序不变')
+  assert.deepEqual(out.map((r) => r.id), ['tag', 'page', 'obj', 'member-page', 'new'], '顺序不变')
   assert.deepEqual(out.map((r) => r.pick), rows.map((r) => r.pick), 'pick 对象原样保留')
-  assert.deepEqual(out.map((r) => r.icon), ['lucide:hash', 'lucide:file', 'lucide:square-dashed', 'lucide:plus'])
+  assert.deepEqual(out.map((r) => r.icon), ['lucide:hash', 'lucide:file', 'lucide:square-dashed', 'lucide:file', 'lucide:plus'], '成员行按目标身份图标')
   assert.deepEqual(out.map((r) => r.parts), rows.map((r) => r.parts), '命中高亮片段不改')
   assert.ok(out.every((r) => r.keyHint === undefined), '逐行重复快捷键清掉')
   assert.equal(rows[0]?.keyHint, 'old repeated key', '源行不被就地改写')

@@ -9,7 +9,7 @@
  * 将来接全文索引时，换的是 `mention-rows.ts` 的 `mentionRows`，浮层与落点一行都不用动。
  *
  * ⚠️ 行上只放「选中了**谁**」（`Row.pick`），不放「选中之后插什么」：
- *    同一条 `#名` 行按 `↵` 与 `⌥↵` 落到不同结果（已有/新建标签行默认块标签，实例与纯页面行保留旧落点），
+ *    同一条 `#名` 行按 `↵` 与 `⌥↵` 落到不同结果（`#` 默认块标签、`##` 默认插实例胶囊，两者 `⌥↵` 显式行内标签），
  *    那是触发字符那一栏的事。
  * ⚠️ `#` 源各行都带按键徽标（`shortcutHint`），只列键不写动作——各行按键含义由装配层 `pickRow` 决定。
  */
@@ -43,9 +43,9 @@ import { createTagChoice } from './name-choice.ts'
 import { INSTANCE_CAP, type HashRowResult } from './member-rows.ts'
 import {
   HASH_GROUP_CAP,
-  HashMatchTier,
   bestBlockNameMatch,
   blockFieldsMatch,
+  compareCoreRank,
   compareHashRanks,
   dedupeByNorm,
   isInstanceMemberCandidate,
@@ -119,7 +119,7 @@ export interface Trigger {
   emptyText: string
   /** 这次要列哪些行（随输入重建）*/
   source: (query: string) => Row[]
-  /** 带总量信息与仅实例模式的查询（支持动态截断提示与 `##`） */
+  /** 带总量信息与成员模式（`##`）的查询 */
   result?: (query: string, opts?: { instanceOnly?: boolean; complete?: boolean }) => HashRowResult
 }
 
@@ -184,17 +184,10 @@ function collectForestIndex(forest: readonly Block[]): {
 }
 
 /**
- * 实例候选（`#` 第三组与 `##` 仅实例模式共用同一份判据）：
- *   · 只排除非记录身份（标签／日记／字段定义／查询／自动化）与正在编辑的自身，
- *     带 `page` 露面或别名的数据库成员允许入选（与标签成员栏对齐）；
- *   · `#` 模式下跳过已被标签／页面组认领的块，保证兼身份块只进最高组且不重复；
- *   · 非空查询匹配**自身名称/别名/可读标题投影 (`blockSummary`)** 及 **所属标签名/别名**，
- *     且自身命中排在仅所属标签命中之前；`##` 空查询直接列全部有效实例；
- *   · 悬空标签 ID（无对应活标签块）不伪造标签归属，避免破坏 `⌥↵` / `⇧↵` 语义。
- *   · 实例行 `↵` 归类 / `⌥↵` 显式行内标签（`flavor:'tag'`） / `⇧↵` 成员搜索；
- *     空查询不列实例（否则一屏就是全库带标签的块）。
+ * `##` 成员候选：所有打了块标签的成员（普通块、页面、标签都入选），
+ * 按所属标签名/别名、属性名值、正文与引用显示名全字段 AND 检索。
  */
-function buildInstanceGroup(
+function buildMemberGroup(
   all: readonly Block[],
   find: (id: string) => Block | undefined,
   forest: readonly Block[],
@@ -202,10 +195,9 @@ function buildInstanceGroup(
   tags: readonly Block[],
   raw: string,
   deps: TriggerDeps,
-  opts: { instanceOnly: boolean; claimedIds: ReadonlySet<string>; recent: ReadonlyMap<string, number> },
+  recent: ReadonlyMap<string, number>,
 ): { hits: { row: Row; sort: HashSortKey }[]; total: number } {
   const want = normalizeAlias(raw)
-  if (!opts.instanceOnly && want === '') return { hits: [], total: 0 }
 
   const tagById = new Map(tags.map((tag) => [tag.id, tag]))
   const matchedTagRanks = new Map<string, HashMatchRank>()
@@ -235,7 +227,7 @@ function buildInstanceGroup(
   const hits: { row: Row; sort: HashSortKey }[] = []
   let index = 0
   for (const b of all) {
-    if (b.id === selfId || opts.claimedIds.has(b.id) || !isInstanceMemberCandidate(b)) continue
+    if (b.id === selfId || !isInstanceMemberCandidate(b)) continue
     const validTagIds = membershipTagIdsOf(b, tagById)
     if (validTagIds.length === 0) continue
 
@@ -293,7 +285,7 @@ function buildInstanceGroup(
     hits.push({
       sort: {
         rank: effectiveRank,
-        recentRank: opts.recent.get(b.id) ?? Number.MAX_SAFE_INTEGER,
+        recentRank: recent.get(b.id) ?? Number.MAX_SAFE_INTEGER,
         modified: b.modified,
         stableKey,
         index: index++,
@@ -326,14 +318,12 @@ function buildInstanceGroup(
 /**
  * `#` / `##` 检索的统一入口（纯读已装载内存森林，零 I/O、零 DB 扫描）。
  *
- *   · `#`（普通模式）：固定分组 **标签 > 页面 > 实例**（> 无精确同名时末尾新建标签）；
- *     组内精确 > 前缀 > 子串 > 拼音 > 子序，结合位置、`matchScore`、`recentIds` 与稳定序；
- *     兼身份块只进最高组且不重复，各组独立封顶并报总命中 `{ shown, total }`；
- *   · `##`（`instanceOnly: true`）：直接在实例集合内检索与去重，不显示标签/页面/新建行，
- *     也不先经普通 `#` 分组截断再过滤。
- *   · 按键语义：已有/新建标签行 `↵` 块标签、`⌥↵` 行内标签、`⇧↵` 成员搜索；
- *     实例行与纯页面行保持既有映射（纯页面 `↵` 行内并同笔晋升）。
- *   · 空查询不列页面与实例（`#` 先给有哪些标签；`##` 空查询才列全部有效实例）。
+ *   · `#`（普通模式）：**只检索标签与页面**，混排去重、相关度优先、同等相关度标签先于页面；
+ *     页面匹配名/别名/属性/正文；仅因成员身份入选的普通块不入列，兼成员的页面/标签仍按自身身份可搜；
+ *     无精确同名时末尾带「新建标签」行；
+ *   · `##`（`instanceOnly: true`）：独立检索全部打了块标签的成员（普通块、页面、标签都入选），
+ *     支持按所属标签名、属性名值、正文与引用显示名全字段 AND 检索；不列标签/页面/新建行，
+ *     空查询列全部成员，无匹配不新建不降级 `#`。
  */
 export function hashResultOf(
   query: string,
@@ -362,16 +352,12 @@ export function hashResultOf(
   })
 
   if (instanceOnly) {
-    const instGroup = buildInstanceGroup(all, find, forest, choice.adj, choice.blocks, raw, deps, {
-      instanceOnly: true,
-      claimedIds: new Set(),
-      recent,
-    })
-    const rows = instGroup.hits.slice(0, INSTANCE_CAP).map((h) => h.row)
+    const memberGroup = buildMemberGroup(all, find, forest, choice.adj, choice.blocks, raw, deps, recent)
+    const rows = memberGroup.hits.slice(0, INSTANCE_CAP).map((h) => h.row)
     return {
       rows,
       shown: rows.length,
-      total: instGroup.total,
+      total: memberGroup.total,
       complete,
     }
   }
@@ -382,7 +368,7 @@ export function hashResultOf(
   let tagExact = false
   let tagIndex = 0
   for (const b of choice.blocks) {
-    const match = want === '' ? null : blockFieldsMatch(b, raw, find)
+    const match = want === '' ? null : blockFieldsMatch(b, raw, find, undefined, { excludeTags: true })
     if (want !== '' && !match) continue
     const rank = match?.rank ?? EMPTY_RANK
     const nameRank = match?.nameRank ?? null
@@ -427,7 +413,7 @@ export function hashResultOf(
   }
   tagHits.sort((a, b) => compareHashRanks(a.sort, b.sort))
 
-  // ② 页面组（空查询不倒页面；非空时认领命中页 id，避免再掉进实例组重复）
+  // ② 页面组（空查询不倒页面；非空时认领命中页 id，避免与同块双身份重复）
   const pageHits: { row: Row; sort: HashSortKey }[] = []
   let pageExact = false
   let pageIndex = 0
@@ -476,14 +462,7 @@ export function hashResultOf(
     pageHits.sort((a, b) => compareHashRanks(a.sort, b.sort))
   }
 
-  // ③ 实例组（全字段 AND 匹配且按实际成员关系；排除已被高组认领的块）
-  const instGroup = buildInstanceGroup(all, find, forest, choice.adj, choice.blocks, raw, deps, {
-    instanceOnly: false,
-    claimedIds,
-    recent,
-  })
-
-  // ④ 新建标签行（精确命中已有标签或纯页面时隐藏，避免同一目标两张脸）
+  // ③ 新建标签行（精确命中已有标签或纯页面时隐藏，避免同一目标两张脸）
   const create: Row[] =
     raw === '' || tagExact || pageExact
       ? []
@@ -502,16 +481,14 @@ export function hashResultOf(
   const allGrouped: { row: Row; sort: HashSortKey; groupRank: number }[] = [
     ...tagHits.map((hit) => ({ ...hit, groupRank: 0 })),
     ...pageHits.map((hit) => ({ ...hit, groupRank: 1 })),
-    ...instGroup.hits.map((hit) => ({ ...hit, groupRank: 2 })),
   ]
-  const exactFirst = (s: HashSortKey): number => (s.rank.tier === HashMatchTier.Exact ? 0 : 1)
   allGrouped.sort(
     (a, b) =>
-      exactFirst(a.sort) - exactFirst(b.sort) ||
+      compareCoreRank(a.sort.rank, b.sort.rank) ||
       a.groupRank - b.groupRank ||
       compareHashRanks(a.sort, b.sort),
   )
-  const groupCounts = [0, 0, 0]
+  const groupCounts = [0, 0]
   const grouped: { row: Row; sort: HashSortKey; groupRank: number }[] = []
   for (const hit of allGrouped) {
     if (groupCounts[hit.groupRank]! >= HASH_GROUP_CAP) continue
@@ -520,7 +497,7 @@ export function hashResultOf(
   }
   const rows = [...grouped.map((h) => h.row), ...create]
   const shown = grouped.length
-  const total = tagHits.length + pageHits.length + instGroup.total
+  const total = tagHits.length + pageHits.length
   return { rows, shown, total, complete }
 }
 

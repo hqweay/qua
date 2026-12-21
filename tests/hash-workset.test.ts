@@ -302,9 +302,14 @@ test('工作集部分装载：未打开页面里的无别名成员、下级标�
   assert.ok(emptyLabels.includes('#王五电影'), `## 空查询应找到其他标签成员：${JSON.stringify(emptyLabels)}`)
   assert.ok(emptyLabels.includes('#盗梦空间目标'), `引用型摘要目标也应解析：${JSON.stringify(emptyLabels)}`)
 
-  // #电影 按标签 > 页面 > 实例，含下级标签成员与自身名命中
+  // # 只列标签与页面（混排），普通/页面/标签成员实例不入 #
   const hashMovie = hashResultOf('电影', hashDeps(store), { complete: true })
-  const instLabels = hashMovie.rows.filter((r) => r.group === 'retrieval/1-instance').map((r) => r.label)
+  assert.ok(!hashMovie.rows.some((r) => r.group === 'retrieval/1-instance'), '# 不再列普通成员实例')
+  assert.ok(hashMovie.rows.some((r) => r.group === 'retrieval/2-tag'), '标签自身仍在 #')
+
+  // ## 独立成员检索可找到未打开成员（含自身名/所属标签/层级归档）
+  const doubleMovie = hashResultOf('电影', hashDeps(store), { instanceOnly: true, complete: true })
+  const instLabels = doubleMovie.rows.filter((r) => r.group === 'retrieval/1-instance').map((r) => r.label)
   assert.ok(instLabels.includes('#王五电影'), `自身名称命中：${JSON.stringify(instLabels)}`)
   assert.ok(instLabels.includes('#《李斯》'), `直接标签命中：${JSON.stringify(instLabels)}`)
   assert.ok(instLabels.includes('#《流浪地球》'), `下级标签 _belongsTo 层次命中：${JSON.stringify(instLabels)}`)

@@ -133,7 +133,7 @@ export function anchorWriteOf(anchor: string | undefined, shown: string, typed: 
  * **这一枚引用能写什么锚文本**。
  *
  * 普通引用：任意文字（用户显式命名这一处）。
- * 行内标签（`flavor:'#'`／`'tag'`）：只允许**清空**。插入时可以读点名的别名——那一处是散文，
+ * 行内标签（`flavor:'#'`／`'tag'`）与显式胶囊（`'obj'`）：只允许**清空**。插入时可以读点名的别名——那一处是散文，
  * 用用户熟悉的叫法；但事后不能变成任意字，否则会出现「写着 `#自定义` 却真指 `#咖啡`」。
  * 清空＝回到标签主名（数据面与筛选面一直读这个名字）。
  */
@@ -208,8 +208,8 @@ function inlineTextOf(
       const view = find && budget > 0 ? resolveRef(find, r, budget - 1) : null
       const name = view?.label ?? refSnapshot(r)
       // `#` 只属于标签类；实例（`kind === 'obj'`）在屏幕上没有它，任何格式都不该多出来。
-      // 显式 `flavor:'tag'` 不看目标身份（引用级行内标签）；历史 `'#'` 仍按旧口径。
-      const withHash = format.tagHash && isMentionFlavor(r.flavor) && (r.flavor === 'tag' || view?.kind !== 'obj')
+      // 显式 `flavor:'tag'` 不看目标身份（引用级行内标签）；显式 `'obj'` 是空心胶囊，不带 #；历史 `'#'` 仍按旧口径。
+      const withHash = format.tagHash && (r.flavor === 'tag' || (r.flavor === '#' && view?.kind !== 'obj'))
       parts.push(withHash ? `#${name}` : name)
     },
   })
@@ -588,7 +588,7 @@ export function resolveRef(
   // 空串 ＝ 没写（写入侧「写空即删键」⇒ 库里没有「有但是空的」这种形状），
   // 读侧把两者合成一个值，判据才不会在某一处漏成「显示一片空白」
   const anchor = a.anchor === '' ? undefined : a.anchor
-  const fallback = isMentionFlavor(a.flavor) ? ('tag' as const) : ('page' as const)
+  const fallback = a.flavor === 'obj' ? ('obj' as const) : isMentionFlavor(a.flavor) ? ('tag' as const) : ('page' as const)
   const date = a.date !== undefined && isJournalDate(a.date) ? a.date : undefined
   const b = target ? find(target) : undefined
   if (!b) {
@@ -640,6 +640,7 @@ export function refKindOf(b: Block): 'tag' | 'obj' | 'page' {
 
 /**
  * 一枚引用 run **屏幕上呈现成哪一种**：
+ *   · `flavor:'obj'`（显式实例胶囊）⇒ 恒为实例胶囊；
  *   · `flavor:'tag'`（显式行内标签）⇒ 恒为行内标签；
  *   · `flavor:'#'`（普通/历史提及）⇒ 按目标身份分成行内标签（`tag`）／行内实例（`obj`）；
  *   · 无 flavor ⇒ 普通页/块引用（`page`）。
@@ -652,6 +653,7 @@ export function refRunKind(
   run: { flavor?: RefFlavor },
   view?: { kind?: 'tag' | 'obj' | 'page' },
 ): 'tag' | 'obj' | 'page' {
+  if (run.flavor === 'obj') return 'obj'
   if (run.flavor === 'tag') return 'tag'
   if (run.flavor !== '#') return 'page'
   return view?.kind === 'obj' ? 'obj' : 'tag'

@@ -30,7 +30,7 @@ export interface TriggerHit {
   from: number
   /** 触发字符与光标之间的那段字 */
   query: string
-  /** 连续两个半角 `#`（`##`）切到的仅实例模式；退格删掉一个 `#` 即回普通 `#` */
+  /** 连续两个半角 `#`（`##`）切到的成员检索模式；退格删掉一个 `#` 即回普通 `#` */
   instanceOnly?: boolean
 }
 
@@ -52,7 +52,7 @@ function matchHashHit(text: string, at: number): Omit<TriggerHit, 'ch'> | null {
   if (!hashStartAt(text, at)) return null
   const isDouble = at > 0 && text[at - 1] === '#'
   if (isDouble) {
-    // 只认恰好两个连续半角 `#`：`###` 留给 Markdown 标题快捷输入，不切仅实例模式
+    // 只认恰好两个连续半角 `#`：`###` 留给 Markdown 标题快捷输入，不切成员检索模式
     if (at >= 2 && text[at - 2] === '#') return null
     if (!hashStartAt(text, at - 1)) return null
   }

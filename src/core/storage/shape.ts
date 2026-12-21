@@ -208,8 +208,10 @@ import {
  * v55 → v56：**`RefRun` 新增互斥口味 `'tag'`**（主动 Alt+Enter 的显式行内标签）。
  *            旧 `'#'` 语义不变、不重分类；因用户库不得作废，v55 → v56 在
  *            `parseWorkspaceValue` 经 `migrateWorkspace` 无损抬版（内容零改写），之后写当前形状。
+ * v56 → v57：**`RefRun` 新增互斥口味 `'obj'`**（`##` 默认 Enter 的显式实例胶囊引用）。
+ *            旧 `'#'`\/`'tag'` 语义不变、不重分类；同样无损抬版（内容零改写）。
  */
-export const WORKSPACE_VERSION = 56
+export const WORKSPACE_VERSION = 57
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {
