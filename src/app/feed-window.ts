@@ -237,16 +237,34 @@ export function pickFeedWindow(days: readonly Block[], geom: FeedGeometry): Feed
   return { blocks, visible: feedVisibleBlocks(blocks, geom), shells: [] }
 }
 
+/** 日记流窗口选项：`through` 让历史回放把窗口装到旧视口锚点所在的那一天。 */
+export interface FeedWindowOptions {
+  /** 窗口顶部的基准日（通常是今天） */
+  anchor: string
+  /** 固定窗口天数（复盘）；省略＝按视口高度装 */
+  days?: number
+  /** 跳过已装的天（下滚追加用） */
+  skip?: ReadonlySet<string>
+  /** 这次至少要新装出的估算高度 */
+  minHeight?: number
+  /**
+   * 至少装到这一天（含）：历史回放回到滚动过的日记流时，视口锚可能在首屏窗口之外。
+   * 到达这一天后仍按视口高度补足更早的段，避免锚点下面没有内容、滚动位置被夹到底。
+   */
+  through?: string
+}
+
 /**
  * **装一屏日记流**：从返回的第 1 天开始，一天一天装，直到估算高度盖住视口 ＋ 预读。
  * （下滚追加按 `minHeight` 给的高度算。）
  *
  * `days` 给定时（复盘 N 天）是固定窗口，直接按日期降序装前 N 天；否则按视口。
  * `skip` 给定时跳过已装的天（下滚追加用），`minHeight` 是这次至少要新装出的估算高度。
+ * `through` 给定时（历史回放恢复旧视口），装到该日之后再按视口高度补足其下的段。
  */
 export function loadFeedWindow(
   src: FeedWindowSource,
-  opts: { anchor: string; days?: number; skip?: ReadonlySet<string>; minHeight?: number },
+  opts: FeedWindowOptions,
   done: (r: FeedWindowResult) => void,
 ): void {
   let candidates = feedEntriesOf(src.entries(), opts.anchor).filter((e) => !opts.skip?.has(journalId(e.date)))
@@ -268,59 +286,48 @@ export function loadFeedWindow(
     const visible = [...feedVisibleBlocks(blocks, geom), ...shells.map((c) => mkJournalBlock(c.date))]
     done({ blocks, visible, shells })
   }
-  if (opts.days !== undefined) {
-    const chosen = candidates.slice(0, Math.max(0, opts.days))
-    if (chosen.length === 0) {
-      done({ blocks: [], visible: [], shells: [] })
-      return
-    }
-    const ids = chosen.filter((e) => !e.pending).map((e) => journalId(e.date))
-    if (ids.length === 0) {
-      finishOf([], chosen)
-      return
-    }
-    src.load(ids, () => {
-      const idset = new Set(ids)
-      const blocks = chosen
-        .filter((e) => !e.pending && idset.has(journalId(e.date)))
-        .map((e) => src.get(journalId(e.date)))
-        .filter((b): b is Block => b !== undefined && isJournal(b))
-      finishOf(blocks, chosen)
-    })
-    return
-  }
+  // 锚点可能落在长日记的最后一行。批量补读到当天，只用更早的天估算下方余量。
+  const through = opts.through
+  const prefix = opts.days !== undefined
+    ? candidates.slice(0, Math.max(0, opts.days))
+    : through ? candidates.filter((e) => e.date >= through) : []
   const blocks: Block[] = []
   const selected: JournalFeedEntry[] = []
-  let i = 0
-  const step = (): void => {
-    if (i >= candidates.length) {
-      finishOf(blocks, selected)
-      return
+  const seen = new Set<string>()
+  const append = (entry: JournalFeedEntry): void => {
+    if (!entry.pending) {
+      const b = src.get(journalId(entry.date))
+      if (!b || !isJournal(b) || seen.has(b.id)) return
+      seen.add(b.id)
+      blocks.push(b)
     }
-    const entry = candidates[i++]!
-    const afterOne = (): void => {
-      const shellCount = selected.filter((e) => e.pending).length
-      const geom = src.geometry()
-      const target = opts.minHeight ?? feedTargetHeight(geom.height)
-      const enough =
-        blocks.length + shellCount > 0 && feedEstimateHeightWithShells(blocks, shellCount, geom) >= target
-      if (!enough && i < candidates.length) step()
-      else finishOf(blocks, selected)
-    }
-    if (entry.pending) {
-      selected.push(entry)
-      afterOne()
-      return
-    }
-    const id = journalId(entry.date)
-    src.load([id], () => {
-      const b = src.get(id)
-      if (b && isJournal(b) && !blocks.some((x) => x.id === id)) {
-        blocks.push(b)
-        selected.push(entry)
-      }
-      afterOne()
-    })
+    selected.push(entry)
   }
-  step()
+  const start = (): void => {
+    for (const entry of prefix) append(entry)
+    const offset = blocks.length
+    let shellCount = 0
+    let i = prefix.length
+    const step = (): void => {
+      if (opts.days !== undefined || i >= candidates.length) {
+        finishOf(blocks, selected)
+        return
+      }
+      const entry = candidates[i++]!
+      const afterLoad = (): void => {
+        append(entry)
+        if (entry.pending) shellCount++
+        const geom = src.geometry()
+        const target = opts.minHeight ?? feedTargetHeight(geom.height)
+        if (feedEstimateHeightWithShells(blocks.slice(offset), shellCount, geom) >= target) finishOf(blocks, selected)
+        else step()
+      }
+      if (entry.pending) afterLoad()
+      else src.load([journalId(entry.date)], afterLoad)
+    }
+    step()
+  }
+  const ids = prefix.filter((e) => !e.pending).map((e) => journalId(e.date))
+  if (ids.length) src.load(ids, start)
+  else start()
 }
