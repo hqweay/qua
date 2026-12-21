@@ -5528,6 +5528,18 @@
     transition: none;
   }
 }
+/* 镜像引用后的宿主尾部落点：真实可编辑小格，源正文之外；空时也留一格可落光标 */
+.blk .blk-flow > .mirror-tail {
+  display: inline-block;
+  min-width: 1ch;
+  outline: none;
+  white-space: pre-wrap;
+  vertical-align: baseline;
+  caret-color: var(--ui-text);
+}
+.blk .blk-flow > .mirror-tail:empty {
+  min-width: 0.8ch;
+}
 /*
  * **镜身里的竖线是虚线，并且抬一档色**：外边的大纲导轨是实线（结构本身就在那里），
  * 镜面里的这一条是「同一个子树在这面镜子里继续」——虚线把它和真实子树分开；

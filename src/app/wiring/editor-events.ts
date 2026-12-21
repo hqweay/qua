@@ -12,7 +12,7 @@ import type { PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { drawMathBody } from '../../view/math-body.ts'
-import { mountEmbedBody, MIRROR_FOLD_PREFIX } from '../../ui/block-ui/embed-body.ts'
+import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
 import { remeasureBlockInLiveEditors, type BlockEditor, type RowBodyOverrides, type ViewEvents } from '../../view/editor/editor.ts'
 import { assetViewOf, formatBytesOf, sourceViewOf } from '../../view/asset-views.ts'
 import { assetViewUsable, isImageMime } from '../../core/infra/assets.ts'
@@ -45,8 +45,12 @@ import {
   prop,
   readEmbed,
   autoMirrorRef,
+  appendMirrorTailContent,
+  hasList,
   plainLen,
   writeBlockContent,
+  withMirrorFolded,
+  sameFoldState,
   removableBySplice,
   resolveEmbed,
   singleValueOf,
@@ -72,6 +76,8 @@ import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
 import { ManageFieldsSection } from '../../ui/block-ui/manage-fields.ts'
 import { repaintGate } from '../../ui/block-ui/repaint-gate.ts'
 import { runTargetRows } from '../../app/retrieval/run-target-rows.ts'
+import { compactHashRows } from '../../app/retrieval/compact-rows.ts'
+import { hashTagKeyAction } from '../../app/retrieval/tag-keys.ts'
 import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
 import { automationName, readAutomation, firstMatchingBranch } from '../../core/automation/automation.ts'
 import { actionIdOf, keymapSettingsRows } from '../../core/infra/bindings.ts'
@@ -883,27 +889,11 @@ function viewEvents(
         // 镜像首次继承源折叠态（含子树）；之后每宿主独立持久化在外层视图折叠表的前缀键里
         sourceFoldedOf: () => ({ ...(active().doc.folded ?? {}) }),
         mirrorFolds: {
-          read: (hostId) => {
-            const f = active().doc.folded ?? {}
-            const prefix = `${MIRROR_FOLD_PREFIX}${hostId}\u0000`
-            if (f[prefix + '*'] !== true) return undefined
-            const out: Record<string, true> = {}
-            for (const [k, v] of Object.entries(f)) {
-              if (v === true && k.startsWith(prefix) && k !== prefix + '*') out[k.slice(prefix.length)] = true
-            }
-            return out
-          },
           save: (hostId, folded) => {
             const ed = active()
-            const prefix = `${MIRROR_FOLD_PREFIX}${hostId}\u0000`
             const cur = ed.doc.folded ?? {}
-            const next: Record<string, true> = { ...cur }
-            for (const k of Object.keys(next)) if (k.startsWith(prefix)) delete next[k]
-            next[prefix + '*'] = true
-            for (const [id, v] of Object.entries(folded)) if (v === true) next[prefix + id] = true
-            const same =
-              Object.keys(cur).length === Object.keys(next).length && Object.keys(cur).every((k) => next[k] === true)
-            if (same) return
+            const next = withMirrorFolded(cur, hostId, folded)
+            if (sameFoldState(cur, next)) return
             ed.doc.folded = next
           },
         },
@@ -915,7 +905,7 @@ function viewEvents(
           try {
             ed.write((tx) => {
               tx.patch(hostId, (live) => {
-                writeBlockContent(live, [...live.content, { t: 'text', v: text }])
+                writeBlockContent(live, appendMirrorTailContent(live.content, text))
               })
             })
             ed.finishUndoEntry('insert')
@@ -929,6 +919,45 @@ function viewEvents(
           ed.emitChange('text', [hostId])
           return true
         },
+        openMirrorTagPicker: (_hostId, targetId, anchor, query, restore) => {
+          const trig = triggers.get('#')
+          if (!trig) return
+          const raw = query.trim()
+          const res = trig.result ? trig.result(raw, { instanceOnly: false, complete: !blocks.partial || raw === '' }) : undefined
+          const rows = compactHashRows(res ? res.rows : trig.source(raw))
+          layers.openMenu({
+            rows,
+            anchor,
+            title: trig.title ?? '',
+            width: MENU_WIDTHS.standard,
+            searchable: true,
+            focusSearch: true,
+            ...(raw !== '' ? { initialQuery: raw } : {}),
+            emptyText: trig.emptyText ?? '',
+            layout: 'compact' as const,
+            onPick: (row, mods) => {
+              const pick = row.pick
+              const action = pick ? hashTagKeyAction(pick, mods, {}) : null
+              if (action?.kind === 'assign') {
+                const live = blocks.find(action.id)
+                if (live && hasList(live, 'tag')) {
+                  getRegistry().invoke(
+                    'core.tags/add',
+                    { blockId: targetId, tagId: action.id, name: action.name },
+                    'mirror',
+                  )
+                } else {
+                  getRegistry().invoke('core.tags/add', { blockId: targetId, name: action.name }, 'mirror')
+                }
+              } else if (action?.kind === 'newTag' && action.action === 'assign') {
+                getRegistry().invoke('core.tags/add', { blockId: targetId, name: action.name }, 'mirror')
+              }
+              restore()
+            },
+            onClose: () => restore(),
+          })
+        },
+        dismissMenus: () => layers.closeMenu(),
       })
       return { root: holder, dispose }
     },

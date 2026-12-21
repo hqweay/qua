@@ -2439,7 +2439,7 @@ export class BlockEditor {
     const tags = flow.querySelector<HTMLElement>(':scope > .blk-tags')
     const meta = flow.querySelector<HTMLElement>(':scope > .blk-meta')
     for (const c of Array.from(flow.childNodes)) {
-      if (c === tags || c === meta) continue
+      if (c === tags || c === meta || (c instanceof HTMLElement && c.classList.contains('mirror-tail'))) continue
       tx.appendChild(c)
     }
     // 空块锚点与渲染层同一份规则：有标签留在同一行时用零宽光标锚，否则用 `<br>`
@@ -2709,7 +2709,7 @@ export class BlockEditor {
         blk.removeChild(c)
       }
       /**
-       * **行内文本流里也只许 `.tx` 与 `.blk-tags`**：插入点被浏览器放到流容器里
+       * **行内文本流里也只许 `.tx`、`.blk-tags` 与自动镜像的尾部落点 `.mirror-tail`**：插入点被浏览器放到流容器里
        * （标签之后的空白）时，字会以裸文本挂在 `.blk-flow` 上；清理 `.blk` 直接子节点
        * 拦不到它。判据与 `.blk` 白名单同一条：渲染层自己放的那几种之外都清掉。
        */
@@ -2724,7 +2724,7 @@ export class BlockEditor {
           }
           if (c.nodeType !== Node.ELEMENT_NODE) continue
           const cl = c as HTMLElement
-          if (cl.classList.contains('tx') || cl.classList.contains('blk-tags')) continue
+          if (cl.classList.contains('tx') || cl.classList.contains('blk-tags') || cl.classList.contains('mirror-tail')) continue
           flow.removeChild(c)
         }
       }

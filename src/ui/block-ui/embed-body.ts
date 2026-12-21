@@ -31,10 +31,11 @@
 import {
   embedBodyOf,
   hasLiveChildren,
+  inheritedMirrorFolded,
   isAutoMirrorBlock,
   isDeleted,
+  mirrorSubtreeIds,
   resolveEmbed,
-  walkForest,
   type Block,
   type BlockStore,
   type FoldState,
@@ -44,6 +45,7 @@ import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { EditableBlock } from './editable-block.ts'
+import { mountMirrorTail } from './mirror-tail.ts'
 
 export interface EmbedBodyDeps {
   store: BlockStore
@@ -54,13 +56,22 @@ export interface EmbedBodyDeps {
   onChange: (kind: string) => void
   /** 外层（宿主行所在）编辑器当前的折叠表：镜像首次装载继承源折叠态含子项用 */
   sourceFoldedOf?: () => FoldState
-  /** 镜像自己的折叠态（按宿主块 id 存储，不写源块）：读 undefined＝还没独立记录过 */
+  /** 镜像自己的折叠态（按宿主块 id 存储，不写源块） */
   mirrorFolds?: {
-    read: (hostId: string) => FoldState | undefined
     save: (hostId: string, folded: FoldState) => void
   }
   /** 镜像末尾输入其他正文：给宿主内容追加文本（退回普通引用）；返回是否成功 */
   appendMirrorTail?: (hostId: string, text: string) => boolean
+  /** 镜像尾部 `#` 标签选择：写源块 `_tags`，取消不写任何内容；`restore` 关菜单后还焦点给尾部 */
+  openMirrorTagPicker?: (
+    hostId: string,
+    targetId: string,
+    anchor: DOMRect,
+    query: string,
+    restore: () => void,
+  ) => void
+  /** 点入镜像尾部/空白时先关掉开着的一次性菜单（岛内 mousedown 在捕获层被截，不能等 document 冒泡关） */
+  dismissMenus?: () => void
   /**
    * 画**投影**：由装配层给一台 `ViewHost`（`surface: 'embed'`，绑定点是这一次露面）。
    * 这一层不认识视图配置，也不该认识 —— 认识一次就会长出第二份判据。
@@ -172,38 +183,13 @@ function mountProjection(host: Block, target: Block, into: HTMLElement, deps: Em
   return deps.mountView(host, target, panel, titleRow)
 }
 
-/**
- * 镜像岛内折叠态的宿主前缀键：外层视图折叠表里按宿主分开存，不碰源块内容。
- * 用 `\u0000` 分隔，块 id（uuid 十六进制/测试 id）不会与它撞串。
- */
-export const MIRROR_FOLD_PREFIX = '\u0000mirror\u0000'
-
 /** 镜像：源自己那一行 ＋ 它的子树，装进一台岛编辑器（能就地改） */
 function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
   const hostEl = document.createElement('div')
   hostEl.className = 'embed-mirror'
-  const baseFolded = (): FoldState => {
-    const out: FoldState = {}
-    const raw = deps.sourceFoldedOf?.() ?? {}
-    const subtree = new Set<string>()
-    walkForest([target], (b) => {
-      subtree.add(b.id)
-    })
-    for (const [id, v] of Object.entries(raw)) {
-      if (v === true && subtree.has(id) && !id.startsWith(MIRROR_FOLD_PREFIX)) out[id] = true
-    }
-    return out
-  }
   /** 首次没有该宿主的镜像折叠记录 ⇒ 继承源当前折叠表（含子树）；有则用上次独立结果 */
-  const inheritedFolded = (): FoldState => {
-    const stored = deps.mirrorFolds?.read(host.id)
-    if (stored !== undefined) {
-      const out: FoldState = {}
-      for (const [id, v] of Object.entries(stored)) if (v === true) out[id] = true
-      return out
-    }
-    return baseFolded()
-  }
+  const inheritedFolded = (): FoldState =>
+    inheritedMirrorFolded(deps.sourceFoldedOf?.(), host.id, mirrorSubtreeIds(target))
   const bodyEl = into.closest<HTMLElement>('.blk-embed-body')
   const collapseRoot = bodyEl?.dataset.folded === '1' && hasLiveChildren(target)
   let island: EditableBlock | null = null
@@ -238,39 +224,21 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   into.appendChild(island.root)
   load(island.ensureEditor())
   const auto = isAutoMirrorBlock(host)
-  let tailIntent = false
-  const onDown = (e: MouseEvent): void => {
-    if (!auto) return
-    const targetEl = e.target instanceof Element ? e.target : null
-    const row = targetEl?.closest<HTMLElement>('.blk')
-    const flow = targetEl?.closest<HTMLElement>('.blk-flow')
-    if (!row || !flow || targetEl?.closest('.tx, .blk-tags, .atom, .marker, .fold, .left, .blk-alias')) {
-      tailIntent = false
-      return
-    }
-    const last = flow.lastElementChild
-    const lastRect = last ? last.getBoundingClientRect() : null
-    tailIntent = !lastRect || e.clientX >= lastRect.right
-  }
-  const onBeforeInput = (e: InputEvent): void => {
-    if (!auto || !tailIntent) return
-    if (e.inputType !== 'insertText' || !e.data) return
-    // `#` 是目标块标签入口：留给岛内目标行的触发词逻辑，标签落到目标 `_tags`
-    if (e.data.startsWith('#')) {
-      tailIntent = false
-      return
-    }
-    const ok = deps.appendMirrorTail?.(host.id, e.data) ?? false
-    if (!ok) return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    tailIntent = false
-  }
-  island.root.addEventListener('mousedown', onDown, true)
-  island.root.addEventListener('beforeinput', onBeforeInput, true)
+  const unmountTail =
+    auto && deps.appendMirrorTail && deps.openMirrorTagPicker
+      ? mountMirrorTail({
+          hostId: host.id,
+          targetId: target.id,
+          islandRoot: island.root,
+          getEditor: () => island?.ed ?? null,
+          getTarget: () => deps.store.find(target.id),
+          appendTail: deps.appendMirrorTail,
+          openTagPicker: deps.openMirrorTagPicker,
+          dismissMenus: deps.dismissMenus,
+        })
+      : null
   return () => {
-    island?.root.removeEventListener('mousedown', onDown, true)
-    island?.root.removeEventListener('beforeinput', onBeforeInput, true)
+    unmountTail?.()
     island?.dispose()
     island?.root.remove()
   }
