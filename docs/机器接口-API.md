@@ -471,6 +471,33 @@ kind/format/cardinality 必须显式给全（写入命令里从不猜 kind，这
 
 把 `<token>` 替换成设置页显示的访问令牌；该端点无状态、无 session 要求，客户端直接 POST JSON-RPC 即可（先 `initialize`，再列工具/调用工具）。
 
+**终端 CLI（`qua mcp`）**：仓库提供 Node 入口 `bin/qua.mjs`（`package.json` 的 `bin.qua`，Windows 另有 `bin\qua.cmd`），构建产物为 `dist-electron/qua-cli.cjs`（`pnpm build:electron` 生成，可配合 `ELECTRON_RUN_AS_NODE=1` 使用）：
+
+- `qua mcp list [--json]`：初始化 `/mcp` 后列出当前 token 可见工具（作用域、`allowWeb` 规则与服务端一致）。
+- `qua mcp call <tool> <arguments-json|->`：调用一个工具；`-` 从 stdin 读取 JSON 对象。结果以单行 JSON 写到 stdout；工具 `isError:true` / HTTP 或协议错误退出码 1，参数或配置错退出码 2。
+- `qua mcp serve --stdio`：stdio MCP bridge，逐行把 JSON-RPC 转发到本机 `/mcp`，供只支持 stdio 的 Agent 客户端接入；stdout 只有 JSON-RPC 消息，解析错误回 `-32700`，错误与日志在 stderr。
+
+token 优先取 `QUA_API_TOKEN`（Qua 为每次 CLI 对话注入的临时 token 也走这个环境变量，因此仍按原 `read`/`write`/`proposal` 作用域与审批语义执行），否则只读取 `<userData>/qua-api.json`（不生成、不修改、不打印）。端点默认 `http://127.0.0.1:31415/mcp`，只允许回环主机且拒绝 URL 凭据与重定向；`QUA_MCP_URL` 可改端口/回环地址，非回环会被拒绝。`--user-data-dir=<dir>` 与主进程同义。
+
+Windows（PowerShell，仓库目录内，Node 26）：
+
+```powershell
+node .\bin\qua.mjs mcp list
+'{"kind":"page"}' | node .\bin\qua.mjs mcp call qua_find_blocks -
+node .\bin\qua.mjs mcp call qua_get_block '{"block":{"name":"..."}}'
+# 或先 pnpm link --global，然后直接 qua mcp list / qua mcp call ...
+# 给只支持 stdio 的 Agent 客户端配置：
+# command: node
+# args: ["C:\\path\\to\\qua\\bin\\qua.mjs", "mcp", "serve", "--stdio"]
+# 需要显式 token 时放进 Agent 配置的 env.QUA_API_TOKEN，不要放进 args。
+# 已打包应用（需先 pnpm build:electron；路径按实际安装目录）：
+$env:ELECTRON_RUN_AS_NODE = '1'
+& "$env:LOCALAPPDATA\Programs\qua\相.exe" "$env:LOCALAPPDATA\Programs\qua\resources\app.asar\dist-electron\qua-cli.cjs" mcp list
+Remove-Item Env:ELECTRON_RUN_AS_NODE
+```
+
+限制：CLI 不提供本地审批 UI，也不绕过服务端的提案/审批与作用域检查；`qua_ask_user` 等交互工具仍取决于 Qua 是否运行且绑定 chat 窗口；仅连接本机回环，不代理远程端点。
+
 **Qua 内置 CLI Agent 的自动接入**：在设置 → AI → **Agent 工具** 页检测/登录本机 CLI（Codex、Claude Code、OpenCode、DeepSeek Harness、Pi、Oh My Pi）后，在助手/模型选择里使用该 CLI 作为对话后端时，Qua **每次调用**自动把当前 MCP 端点注入给子进程（仅当本机接口正在运行且有 token），**不写用户的全局 MCP 配置**；token 一律经环境变量 `QUA_API_TOKEN` 传入，不进命令行参数和仓库/全局配置。每次 CLI 对话由主进程签发**仅对该次运行有效**的临时 MCP token（只对 `/mcp` 有效、不能调 `/v1/invoke`），结束时清理。CLI 运行使用空临时目录作为 cwd 并禁用内置联网/终端/文件工具（Codex `web_search=disabled` + read-only sandbox；Claude `--tools ""`/`--disallowedTools`/`--strict-mcp-config`；OpenCode permission deny 内置工具；DSH `--patch` 禁用 web/bash/pwsh/fs/jobs/子代理/工作流等；Pi `--no-extensions --no-builtin-tools --no-skills --no-prompt-templates --no-context-files` + 临时 MCP 扩展白名单；Oh My Pi `--no-extensions --no-skills --no-rules --no-context-files --no-lsp --no-judge --no-spotlight --no-title --tools=` + 临时 `.omp/mcp.json`/`--only-mcp`，详见 [AI-Agent能力](AI-Agent能力.md)）。
 
 - **唯一作用域**：带笔记材料/附件的只读问答与结构化批改 **不注入 MCP**（`mcpScope:'none'`），只靠本轮材料回答；**自由聊天**按助手权限注入——「只看笔记」用 `read` 作用域，「需同意」与「自动档」用 `write` 作用域（需同意档另带 `proposal` 标记，写工具落草稿提案、结束审阅后一次应用）；外部 MCP 只在自动档注入。per-run token 一律 `allowWeb=false`，`tools/list` 隐藏网页工具。
