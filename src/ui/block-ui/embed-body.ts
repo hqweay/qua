@@ -31,16 +31,21 @@
 import {
   embedBodyOf,
   hasLiveChildren,
+  inheritedMirrorFolded,
+  isAutoMirrorBlock,
   isDeleted,
+  mirrorSubtreeIds,
   resolveEmbed,
   type Block,
   type BlockStore,
+  type FoldState,
 } from '../../core/index.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { EditableBlock } from './editable-block.ts'
+import { mountMirrorTail } from './mirror-tail.ts'
 
 export interface EmbedBodyDeps {
   store: BlockStore
@@ -49,6 +54,24 @@ export interface EmbedBodyDeps {
   wire: (ed: BlockEditor, change: (kind: string) => void) => void
   onFocus: (ed: BlockEditor) => void
   onChange: (kind: string) => void
+  /** 外层（宿主行所在）编辑器当前的折叠表：镜像首次装载继承源折叠态含子项用 */
+  sourceFoldedOf?: () => FoldState
+  /** 镜像自己的折叠态（按宿主块 id 存储，不写源块） */
+  mirrorFolds?: {
+    save: (hostId: string, folded: FoldState) => void
+  }
+  /** 镜像末尾输入其他正文：给宿主内容追加文本（退回普通引用）；返回是否成功 */
+  appendMirrorTail?: (hostId: string, text: string) => boolean
+  /** 镜像尾部 `#` 标签选择：写源块 `_tags`，取消不写任何内容；`restore` 关菜单后还焦点给尾部 */
+  openMirrorTagPicker?: (
+    hostId: string,
+    targetId: string,
+    anchor: DOMRect,
+    query: string,
+    restore: () => void,
+  ) => void
+  /** 点入镜像尾部/空白时先关掉开着的一次性菜单（岛内 mousedown 在捕获层被截，不能等 document 冒泡关） */
+  dismissMenus?: () => void
   /**
    * 画**投影**：由装配层给一台 `ViewHost`（`surface: 'embed'`，绑定点是这一次露面）。
    * 这一层不认识视图配置，也不该认识 —— 认识一次就会长出第二份判据。
@@ -102,7 +125,15 @@ export function mountEmbedBody(host: Block, into: HTMLElement, deps: EmbedBodyDe
     if (ids && ids.length > 0 && !ids.includes(target.id)) return
     const now = deps.store.find(host.id)
     if (!now) return
-    if (embedBodyOf(now, find) !== kind) deps.repaint(host.id)
+    const resNow = resolveEmbed(now, find)
+    if (
+      resNow.status !== 'ok' ||
+      resNow.target.id !== target.id ||
+      isDeleted(resNow.target) ||
+      embedBodyOf(now, find) !== kind
+    ) {
+      deps.repaint(host.id)
+    }
   })
   return () => {
     off()
@@ -156,32 +187,25 @@ function mountProjection(host: Block, target: Block, into: HTMLElement, deps: Em
 function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
   const hostEl = document.createElement('div')
   hostEl.className = 'embed-mirror'
-  /**
-   * **外层折了这一面镜子 ⇒ 岛里的源行折着进来**：折的落点是「源那一行的下一层」，
-   * 源行自己留着（有块标、有名字，折起来还认得出是哪一块）。
-   *
-   * 为什么要在装载这里接：镜像岛是**另一个编辑世界**，折叠表是每台编辑器一份
-   * （`ed.doc.folded`）；外层写在宿主行上的折叠态传不进去，两层之间只有这一次装载。
-   *
-   * ⚠️ `into` 是**实例缓存的搬家托盘**（`.blk-embed-holder`），折叠标志写在它外面那层
-   *    身体（`.blk-embed-body`）上 —— 读错层级就永远是 `undefined`（实测踩过）。
-   * ⚠️ 只在源**真有子块**时带：叶子源没有下一层可藏，带进去会画出一颗
-   *    「这里收着东西」的空环，点开什么都没有（`writeFold` 拒绝记的就是这件事）。
-   */
+  /** 首次没有该宿主的镜像折叠记录 ⇒ 继承源当前折叠表（含子树）；有则用上次独立结果 */
+  const inheritedFolded = (): FoldState =>
+    inheritedMirrorFolded(deps.sourceFoldedOf?.(), host.id, mirrorSubtreeIds(target))
   const bodyEl = into.closest<HTMLElement>('.blk-embed-body')
   const collapseRoot = bodyEl?.dataset.folded === '1' && hasLiveChildren(target)
+  let island: EditableBlock | null = null
   const load = (ed: BlockEditor | null): void => {
     if (!ed) return
-    ed.loadPage({
-      roots: [target],
-      folded: collapseRoot ? { ...ed.doc.folded, [target.id]: true } : ed.doc.folded,
-    })
+    const folded: FoldState = collapseRoot
+      ? { ...(ed.doc.folded ?? {}), [target.id]: true }
+      : (ed.doc.folded ?? {})
+    ed.loadPage({ roots: [target], folded })
   }
-  const island = new EditableBlock({
+  island = new EditableBlock({
     host: hostEl,
     store: deps.store,
     write: (fn) => deps.run(fn),
     initialRoots: [target],
+    initialFolded: inheritedFolded(),
     // 键位路径没有菜单的 appearanceHost：编辑器自带宿主身份，删除判据认它
     embedHostId: host.id,
     // 深度 1：这一份装载里不再展开露面块（构造性截断）
@@ -190,14 +214,32 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     structuralScope: 'roots',
     load,
     wire: deps.wire,
-    onChange: deps.onChange,
+    onChange: (kind) => {
+      if (kind === 'view' && island?.ed) deps.mirrorFolds?.save(host.id, island.ed.doc.folded ?? {})
+      deps.onChange(kind)
+    },
     onFocus: deps.onFocus,
     area: into,
   })
   into.appendChild(island.root)
   load(island.ensureEditor())
+  const auto = isAutoMirrorBlock(host)
+  const unmountTail =
+    auto && deps.appendMirrorTail && deps.openMirrorTagPicker
+      ? mountMirrorTail({
+          hostId: host.id,
+          targetId: target.id,
+          islandRoot: island.root,
+          getEditor: () => island?.ed ?? null,
+          getTarget: () => deps.store.find(target.id),
+          appendTail: deps.appendMirrorTail,
+          openTagPicker: deps.openMirrorTagPicker,
+          dismissMenus: deps.dismissMenus,
+        })
+      : null
   return () => {
-    island.dispose()
-    island.root.remove()
+    unmountTail?.()
+    island?.dispose()
+    island?.root.remove()
   }
 }

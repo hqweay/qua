@@ -39,6 +39,9 @@ import {
   identityTags,
   isJournal,
   isEmbedBlock,
+  isAutoMirrorBlock,
+  autoMirrorRef,
+  isDeleted,
   isMathBlock,
   isPropDefBlock,
   isQuietMarkerRow,
@@ -372,7 +375,7 @@ export function visibleRowHeight(
  * ⚠️ 镜像（那棵子树）**不是**这里的一种：它的高度是内容高，没有「一档」可言。
  */
 export function rowHasEmbedViewBody(b: Block, find: FindBlock): boolean {
-  return isEmbedBlock(b) && embedBodyOf(b, find) === 'view'
+  return (isEmbedBlock(b) || isAutoMirrorBlock(b)) && embedBodyOf(b, find) === 'view'
 }
 
 /**
@@ -1049,6 +1052,10 @@ export function makeBlockEl(
      * 不传 ⇒ 只画抬头，身体留空——看得见地缺，不退化成一行普通文字。
      */
     embedBody?: (b: Block, into: HTMLElement) => void
+    /** 自动镜像是否在这一层生效（深度 1 的镜像岛传 false，防递归/环） */
+    autoMirror?: boolean
+    /** 自动镜像目标未在工作集时请求补装（已装/整库无动作） */
+    mirrorTargetLoad?: (hostId: string, targetId: string) => void
     /**
      * **查询块自己的身体**（贴在这一行下面，而不是等「打开」）。
      *
@@ -1194,6 +1201,7 @@ export function makeBlockEl(
   // 空行只藏默认圆点：有脸（用户图标／借标签图标）或行样式图例的块标仍回答「这是谁／哪类」
   const markerQuiet = isQuietMarkerRow(b, { markerText }) && faceOfByFind(b, opts.find) === undefined
   const folded = opts.folded?.[b.id] === true
+  // 自动镜像宿主行：标一个属性供样式/镜像块标识别（只有真正解析出目标才呈镜像）
   /**
    * **身体自己收起来了没有**（第二张表 `bodyFolded`）。
    *
@@ -1216,8 +1224,19 @@ export function makeBlockEl(
    *   · 镜像行＝`island`：宿主行**不画** gutter——岛首行（源自己那一行）的块标、
    *     折叠三角、导轨就是这一行的 chrome，身体左移一个 gutter 对齐块标列（CSS）。
    */
-  const embedRes = isEmbedBlock(b) ? resolveEmbed(b, opts.find ?? (() => undefined)) : null
-  const embedKind = embedRes ? embedBodyOf(b, opts.find ?? (() => undefined)) : null
+  const find = opts.find
+  const autoRef = opts.autoMirror !== false ? autoMirrorRef(b) : null
+  const autoTarget = autoRef && find ? find(autoRef.block) : undefined
+  const autoActive = Boolean(
+    autoRef && opts.embedBody && autoTarget && autoTarget.id !== b.id && !isDeleted(autoTarget),
+  )
+  if (autoRef && !autoTarget && opts.mirrorTargetLoad) opts.mirrorTargetLoad(b.id, autoRef.block)
+  const embedRes = isEmbedBlock(b)
+    ? resolveEmbed(b, find ?? (() => undefined))
+    : autoActive
+      ? { status: 'ok' as const, target: autoTarget!, view: autoRef!.view }
+      : null
+  const embedKind = embedRes ? embedBodyOf(b, find ?? (() => undefined)) : null
   const embedChrome: 'own' | 'sourceMarker' | 'island' =
     !embedRes ? 'own' : embedKind === 'view' ? 'sourceMarker' : 'island'
   const markerTargetId = embedChrome === 'sourceMarker' && embedRes?.status === 'ok' ? embedRes.target.id : b.id
@@ -1249,7 +1268,8 @@ export function makeBlockEl(
    */
   const bodyKind = bodyKindOf(b)
   const bodyFoldable =
-    bodyKind !== null && Boolean(opts[BODY_MOUNT[bodyKind]]) && (bodyKind !== 'embed' || embedKind === 'view')
+    bodyKind !== null && Boolean(opts[BODY_MOUNT[bodyKind]]) &&
+    (bodyKind !== 'embed' || embedKind === 'view' || (autoActive && embedKind === 'mirror'))
   const foldable = r.hasChildren || bodyFoldable
   const subjectRootRow = opts.subjectRoot === true
   const el = document.createElement('div')
@@ -1257,6 +1277,7 @@ export function makeBlockEl(
   el.dataset.blockId = b.id
   el.dataset.depth = String(r.depth)
   if (opts.rowSelection?.has(b.id)) el.dataset.rowSelected = '1'
+  if (autoActive) el.dataset.mirror = 'auto'
   if (subjectRootRow) el.dataset.subjectRoot = '1'
   if (markerQuiet) el.dataset.markerQuiet = '1'
   if (opts.tailRow === true) el.dataset.tailRow = '1'
@@ -1815,7 +1836,7 @@ export function makeBlockEl(
   /** 引述变体：图标进 gutter 的属性图标格、标签进正文列（装配层接了「换变体」才画） */
   let calloutIcon: HTMLElement | null = null
   let calloutLabel: HTMLElement | null = null
-  if (isEmbedBlock(b)) {
+  if (isEmbedBlock(b) || autoActive) {
     /**
      * **露面块**：正文槽空着（它没有用户写的字），身体是另一个编辑宿主。
      *

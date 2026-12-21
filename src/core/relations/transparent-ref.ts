@@ -41,6 +41,17 @@ export function passThroughRefRun(block: Block): RefRun | null {
   return ref
 }
 
+/**
+ * **普通块引用**：传播型引用里再排除行内标签/实例提及（`#`／`tag`／`obj`）
+ * 与日期引用，并要求有目标 id。镜像与反链首行默认折叠共用这一份判据。
+ */
+export function ordinaryBlockRef(block: Block): RefRun | null {
+  const ref = passThroughRefRun(block)
+  if (!ref || ref.flavor !== undefined || ref.date !== undefined) return null
+  if (typeof ref.to !== 'string' || ref.to === '') return null
+  return ref
+}
+
 export interface TransparentRefStep {
   /** 已经走过的块（含起点）：目标在其中 ⇒ 成环，停 */
   seen?: ReadonlySet<string>

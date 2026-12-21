@@ -53,6 +53,7 @@ import {
   focusRootOf,
   headingOffsetForRoot,
   isEmbedBlock,
+  isAutoMirrorBlock,
   isDividerBlock,
   isMathBlock,
   MATH_TEXT_PROP,
@@ -824,6 +825,8 @@ export interface ViewEvents {
    * （`MANAGE_ROW_H`——它与一行小字投影不是同一档高度）。
    */
   manageRows?: (id: string) => number
+  /** 自动镜像目标未装载（工作集）时的补装口；已装载/整库模式无动作 */
+  mirrorTargetLoad?: (hostId: string, targetId: string) => void
   /**
    * **资产此刻的样子**（`view/asset-views.ts` 的 `assetViewOf`）。
    *
@@ -914,6 +917,8 @@ export class BlockEditor {
   embedHostId?: string
   /** 宿主面的身体覆写（构造选项带走；不经各宿主 `wire` lambda 逐层转手） */
   readonly rowBodies?: RowBodyOverrides
+  /** 这一份装载里要不要展开露面块的身体（默认 true；深度 1 镜像岛传 false） */
+  readonly embedBodiesAllowed: boolean
   log = new CommandLog()
   probe: Probe = {
     isComposing: false,
@@ -1220,6 +1225,7 @@ export class BlockEditor {
     this.onContextBack = o.onContextBack
     this.onGroupToggle = o.onGroupToggle
     this.embeds = new EmbedBodies(this, o.embedBodies !== false)
+    this.embedBodiesAllowed = o.embedBodies !== false
     this.focusSurface = o.focusSurface === true
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
@@ -2439,7 +2445,7 @@ export class BlockEditor {
     const tags = flow.querySelector<HTMLElement>(':scope > .blk-tags')
     const meta = flow.querySelector<HTMLElement>(':scope > .blk-meta')
     for (const c of Array.from(flow.childNodes)) {
-      if (c === tags || c === meta) continue
+      if (c === tags || c === meta || (c instanceof HTMLElement && c.classList.contains('mirror-tail'))) continue
       tx.appendChild(c)
     }
     // 空块锚点与渲染层同一份规则：有标签留在同一行时用零宽光标锚，否则用 `<br>`
@@ -2709,7 +2715,7 @@ export class BlockEditor {
         blk.removeChild(c)
       }
       /**
-       * **行内文本流里也只许 `.tx` 与 `.blk-tags`**：插入点被浏览器放到流容器里
+       * **行内文本流里也只许 `.tx`、`.blk-tags` 与自动镜像的尾部落点 `.mirror-tail`**：插入点被浏览器放到流容器里
        * （标签之后的空白）时，字会以裸文本挂在 `.blk-flow` 上；清理 `.blk` 直接子节点
        * 拦不到它。判据与 `.blk` 白名单同一条：渲染层自己放的那几种之外都清掉。
        */
@@ -2724,7 +2730,7 @@ export class BlockEditor {
           }
           if (c.nodeType !== Node.ELEMENT_NODE) continue
           const cl = c as HTMLElement
-          if (cl.classList.contains('tx') || cl.classList.contains('blk-tags')) continue
+          if (cl.classList.contains('tx') || cl.classList.contains('blk-tags') || cl.classList.contains('mirror-tail')) continue
           flow.removeChild(c)
         }
       }
@@ -3992,7 +3998,7 @@ export class BlockEditor {
        * 光删 data-folded 还是空白）。`keep` 的种类只藏不卸，快路改属性就够。
        */
       const kind = bodyKindOf(loc.block)
-      if (kind !== null && BODY_HIDDEN_LIFECYCLE[kind] === 'unmount') {
+      if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && isAutoMirrorBlock(loc.block)))) {
         /**
          * 代码块收起方向的例外只关乎**机制**（CM6 实例有注册表可卸）：行 DOM 留着、
          * paintFold 照写（它的壳在 `BODY_HOST_SELECTOR` 里）、实例卸掉；展开再重画。
@@ -4055,7 +4061,7 @@ export class BlockEditor {
      * 收起态不挂身体，两个方向都重画这一行；`keep` 的只藏不卸，快路改属性就够。
      */
     const kind = bodyKindOf(loc.block)
-    if (kind !== null && BODY_HIDDEN_LIFECYCLE[kind] === 'unmount') this.renderBlock(id)
+    if (kind !== null && (BODY_HIDDEN_LIFECYCLE[kind] === 'unmount' || (kind === 'embed' && isAutoMirrorBlock(loc.block)))) this.renderBlock(id)
     else this.paintFold(id)
     this.emitChange('view')
   }
@@ -4168,7 +4174,7 @@ export class BlockEditor {
      * 是源那棵子树（折它在岛内源行，折源就是折它）。给镜像再开一个折叠位，
      * 屏幕上没有可藏的下一层——那正是「画了控件按不动」的形状。
      */
-    if (kind === 'embed') return rowHasEmbedViewBody(b, (id) => this.store.find(id))
+    if (kind === 'embed') return rowHasEmbedViewBody(b, (id) => this.store.find(id)) || isAutoMirrorBlock(b)
     return true
   }
 

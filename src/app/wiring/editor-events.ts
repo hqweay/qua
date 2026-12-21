@@ -44,6 +44,13 @@ import {
   planManageFields,
   prop,
   readEmbed,
+  autoMirrorRef,
+  appendMirrorTailContent,
+  hasList,
+  plainLen,
+  writeBlockContent,
+  withMirrorFolded,
+  sameFoldState,
   removableBySplice,
   resolveEmbed,
   singleValueOf,
@@ -69,6 +76,8 @@ import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
 import { ManageFieldsSection } from '../../ui/block-ui/manage-fields.ts'
 import { repaintGate } from '../../ui/block-ui/repaint-gate.ts'
 import { runTargetRows } from '../../app/retrieval/run-target-rows.ts'
+import { compactHashRows } from '../../app/retrieval/compact-rows.ts'
+import { hashTagKeyAction } from '../../app/retrieval/tag-keys.ts'
 import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
 import { automationName, readAutomation, firstMatchingBranch } from '../../core/automation/automation.ts'
 import { actionIdOf, keymapSettingsRows } from '../../core/infra/bindings.ts'
@@ -821,6 +830,8 @@ function viewEvents(
    */
   /** 已经为「这张露面 → 这个目标」请求过子树读（失败不重试；成功由标记判） */
   const embedSubtreeLoads = new Set<string>()
+  /** 自动镜像目标未在工作集时请求过补装（同一宿主→目标只发一次） */
+  const mirrorTargetLoads = new Set<string>()
   const embedBodyCache = createRowBodyCache(
     (block, into) => {
       /**
@@ -828,7 +839,7 @@ function viewEvents(
        * 直接挂镜像就只剩根行。先补子树，装完重画这一行让身体按完整树重建。
        * 失败（目标读不到）不重试：否则每次重画都发一批同样的请求。
        */
-      const pointer = readEmbed(block)
+      const pointer = readEmbed(block) ?? autoMirrorRef(block)
       const targetId = pointer?.block
       // 快照里软删的块已不在可见索引（`find` 返回 undefined）——别把它当成「还没加载」去补读
       const targetAll = targetId ? blocks.index.all.get(targetId) : undefined
@@ -875,12 +886,84 @@ function viewEvents(
         // 判据翻转（镜像 ⇄ 投影）只能靠重画那一行：身体是这一行的 DOM
         repaint: (id) => repaintBlock(id),
         invoke: (name, args, v) => void getRegistry().invoke(name, args, v ?? via),
+        // 镜像首次继承源折叠态（含子树）；之后每宿主独立持久化在外层视图折叠表的前缀键里
+        sourceFoldedOf: () => ({ ...(active().doc.folded ?? {}) }),
+        mirrorFolds: {
+          save: (hostId, folded) => {
+            const ed = active()
+            const cur = ed.doc.folded ?? {}
+            const next = withMirrorFolded(cur, hostId, folded)
+            if (sameFoldState(cur, next)) return
+            ed.doc.folded = next
+          },
+        },
+        appendMirrorTail: (hostId, text) => {
+          const ed = active()
+          const b = blocks.find(hostId)
+          if (!ed || !b || !autoMirrorRef(b) || text === '') return false
+          ed.beginUndoEntry()
+          try {
+            ed.write((tx) => {
+              tx.patch(hostId, (live) => {
+                writeBlockContent(live, appendMirrorTailContent(live.content, text))
+              })
+            })
+            ed.finishUndoEntry('insert')
+          } catch (e) {
+            ed.abortUndoEntry()
+            throw e
+          }
+          ed.renderBlock(hostId)
+          const after = blocks.find(hostId)
+          ed.placeCaretAndFocus(hostId, after ? plainLen(after.content) : 0)
+          ed.emitChange('text', [hostId])
+          return true
+        },
+        openMirrorTagPicker: (_hostId, targetId, anchor, query, restore) => {
+          const trig = triggers.get('#')
+          if (!trig) return
+          const raw = query.trim()
+          const res = trig.result ? trig.result(raw, { instanceOnly: false, complete: !blocks.partial || raw === '' }) : undefined
+          const rows = compactHashRows(res ? res.rows : trig.source(raw))
+          layers.openMenu({
+            rows,
+            anchor,
+            title: trig.title ?? '',
+            width: MENU_WIDTHS.standard,
+            searchable: true,
+            focusSearch: true,
+            ...(raw !== '' ? { initialQuery: raw } : {}),
+            emptyText: trig.emptyText ?? '',
+            layout: 'compact' as const,
+            onPick: (row, mods) => {
+              const pick = row.pick
+              const action = pick ? hashTagKeyAction(pick, mods, {}) : null
+              if (action?.kind === 'assign') {
+                const live = blocks.find(action.id)
+                if (live && hasList(live, 'tag')) {
+                  getRegistry().invoke(
+                    'core.tags/add',
+                    { blockId: targetId, tagId: action.id, name: action.name },
+                    'mirror',
+                  )
+                } else {
+                  getRegistry().invoke('core.tags/add', { blockId: targetId, name: action.name }, 'mirror')
+                }
+              } else if (action?.kind === 'newTag' && action.action === 'assign') {
+                getRegistry().invoke('core.tags/add', { blockId: targetId, name: action.name }, 'mirror')
+              }
+              restore()
+            },
+            onClose: () => restore(),
+          })
+        },
+        dismissMenus: () => layers.closeMenu(),
       })
       return { root: holder, dispose }
     },
     (block) => {
       const find = (id: string) => blocks.find(id)
-      const pointer = readEmbed(block)
+      const pointer = readEmbed(block) ?? autoMirrorRef(block)
       const target = pointer ? find(pointer.block) : undefined
       const status = resolveEmbed(block, find).status
       const kind = embedBodyOf(block, find)
@@ -891,8 +974,10 @@ function viewEvents(
        * **不许**进键。两个方向都写错一次才看得见，理由留在这里。
        */
       const mirrorFold = kind === 'mirror' && active() && isFolded(active().doc, block.id) ? 'f' : 'u'
+      const derived = readEmbed(block) ? 'e' : autoMirrorRef(block) ? 'm' : 'x'
       return [
         block.id,
+        derived,
         status,
         target && isDeleted(target) ? 'deleted' : '',
         kind,
@@ -1221,6 +1306,18 @@ function viewEvents(
     // **左键点块标 ＝ 聚焦/zoom**。与面包屑那一格同一条命令，
     // 所以「点块标进去」与「点面包屑出来」共用一套语义，没有第二种入口。
     focusBlock: (blockId) => void getRegistry().invoke('core.block/focus-block', { blockId }, via),
+    /** 自动镜像目标未装载：按宿主去重补装，装完重画宿主行让它从普通引用变成镜像 */
+    mirrorTargetLoad: (hostId, targetId) => {
+      if (!blocks.partial) return
+      if (blocks.isLoaded(targetId) && blocks.childrenKnown(targetId)) return
+      const key = `${hostId}\u0000${targetId}`
+      if (mirrorTargetLoads.has(key)) return
+      mirrorTargetLoads.add(key)
+      deps.loadDocThen([targetId], () => {
+        if (blocks.isLoaded(targetId) && blocks.childrenKnown(targetId)) mirrorTargetLoads.delete(key)
+        repaintBlock(hostId)
+      })
+    },
     /** 右键点普通 select 的 gutter 图标：总是开取值菜单 */
     pickChoice: (blockId, propId, anchor) => openGutterMenu(blockId, propId, anchor),
     /** 左键点普通 select 的 gutter 图标：先让唯一点击自动化处理，没命中才开菜单 */

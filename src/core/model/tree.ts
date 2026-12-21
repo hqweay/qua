@@ -39,7 +39,7 @@ import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
 import { insertAt, insertManyAt, normalizeSubtreeOrds, removeAt } from './order.ts'
 import { cloneMountEntries, MOUNTS_PROP } from '../views/mount.ts'
-import { isEmbedBlock } from '../views/embed.ts'
+import { isAutoMirrorBlock, isEmbedBlock } from '../views/embed.ts'
 import { hasChildrenViewBody, hasQueryBody } from '../views/view.ts'
 import { ASSET_TYPE, CODE_TYPE } from './types.ts'
 import { hasDeclaredFields, splitPropsForEnter } from '../props/props.ts'
@@ -891,6 +891,8 @@ export type BodyKind = (typeof BODY_KINDS)[number]
  */
 export function bodyKindOf(b: Block): BodyKind | null {
   if (isEmbedBlock(b)) return 'embed'
+  // 自动镜像复用露面身体（镜像岛）：没有自有子块、正文一枚普通引用的块由内容派生
+  if (isAutoMirrorBlock(b)) return 'embed'
   if (blockTypeOf(b) === CODE_TYPE) return 'code'
   if (blockTypeOf(b) === ASSET_TYPE) return 'asset'
   if (blockTypeOf(b) === MATH_TYPE) return 'math'

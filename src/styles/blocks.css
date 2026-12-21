@@ -5538,6 +5538,71 @@
   opacity: 0;
 }
 /*
+ * **自动镜像（单枚普通块引用派生）的块标**：虚线圈 ＋ 中心身份点。
+ * 外环用目标身份色（--identity-c），中心点常驻；悬停时点放大（整颗让位的规则
+ * 在这里不适用——镜像的身份就是那圈虚线与点）。
+ */
+.blk[data-mirror='auto'] > .left > .marker::before,
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: transparent;
+  border: 1px dashed var(--identity-c, var(--ui-text-tertiary));
+  opacity: 1;
+}
+.blk[data-mirror='auto'] > .left > .marker::after,
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  z-index: var(--ui-z-rail);
+  width: var(--ui-bullet-size);
+  height: var(--ui-bullet-size);
+  border-radius: var(--ui-radius-pill);
+  background: var(--identity-c, var(--ui-text-tertiary));
+  opacity: 1;
+  transform: scale(1);
+  transition: transform 120ms ease;
+  pointer-events: none;
+}
+.blk[data-mirror='auto'] > .left > .marker:hover::before,
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker:hover::before {
+  opacity: 1;
+}
+.blk[data-mirror='auto'] > .left > .marker:hover::after,
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker:hover::after {
+  opacity: 1;
+  transform: scale(1.4);
+}
+.blk[data-mirror='auto'] > .left > .marker .marker-ico,
+.blk[data-mirror='auto'] > .left > .marker .marker-ring,
+.blk[data-mirror='auto'] > .left > .marker .grip,
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker .marker-ico,
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker .marker-ring,
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker .grip {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .blk[data-mirror='auto'] > .left > .marker::after,
+  .blk[data-mirror='auto'] > .left > .marker::before {
+    transition: none;
+  }
+}
+/* 镜像引用后的宿主尾部落点：真实可编辑小格，源正文之外；空时也留一格可落光标 */
+.blk .blk-flow > .mirror-tail {
+  display: inline-block;
+  min-width: 1ch;
+  outline: none;
+  white-space: pre-wrap;
+  vertical-align: baseline;
+  caret-color: var(--ui-text);
+}
+.blk .blk-flow > .mirror-tail:empty {
+  min-width: 0.8ch;
+}
+/*
  * **镜身里的竖线是虚线，并且抬一档色**：外边的大纲导轨是实线（结构本身就在那里），
  * 镜面里的这一条是「同一个子树在这面镜子里继续」——虚线把它和真实子树分开；
  * 颜色从 `--ui-rail`（border-subtle）抬到 `--ui-border`，否则 1px 浅灰在镜面里

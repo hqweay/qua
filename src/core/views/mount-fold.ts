@@ -5,15 +5,13 @@
  */
 import { hasFoldable } from '../model/tree.ts'
 import type { Block, FoldState } from '../model/model.ts'
-import { passThroughRefRun } from '../relations/transparent-ref.ts'
-import { isMentionFlavor } from '../model/runs.ts'
+import { ordinaryBlockRef } from '../relations/transparent-ref.ts'
 import type { FoldDelta } from './fold-sync.ts'
 
 /** 首行默认收不收：没有可收的东西就不记；正文只有一枚普通块引用时摊开 */
 export function firstLineDefaultFolded(block: Block): boolean {
   if (!hasFoldable(block)) return false
-  const ref = passThroughRefRun(block)
-  return !ref?.to || isMentionFlavor(ref.flavor) || ref.date !== undefined
+  return ordinaryBlockRef(block) === null
 }
 
 /**

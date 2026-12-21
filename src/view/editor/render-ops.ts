@@ -39,6 +39,8 @@ import {
   resolveRef,
   resolveEmbed,
   isEmbedBlock,
+  autoMirrorRef,
+  isDeleted,
   walkForest,
   type Block,
   type DeriveStamp,
@@ -199,6 +201,12 @@ export class RenderOps {
     if (isEmbedBlock(block)) {
       const res = resolveEmbed(block, find)
       parts.push(`e:${res.status}${res.status === 'ok' ? `:${res.target.id}:${blockLabel(res.target, find)}` : ''}`)
+    } else {
+      const auto = autoMirrorRef(block)
+      if (auto) {
+        const target = find(auto.block)
+        parts.push(`m:${target ? (isDeleted(target) ? 'd' : 'o') : 'x'}:${auto.block}${target ? `:${blockLabel(target, find)}` : ''}`)
+      }
     }
     const cite = citeChipOf(block, this.ed.store.index)
     if (cite) parts.push(`c:${cite.blockId}:${cite.label}:${cite.context}:${cite.dangling ? 1 : 0}`)
@@ -1855,6 +1863,8 @@ export class RenderOps {
         contextBack: Boolean(this.ed.onContextBack) && r.depth === 0 && (this.ed.doc.expandedRoots?.has(r.block.id) ?? false),
         // 露面块的身体：这一层只认「有没有展开」；画什么由装配层给（见 `ViewEvents.embedBody`）
         embedBody: (b, into) => this.ed.embeds.attach(b, into),
+        autoMirror: this.ed.embedBodiesAllowed,
+        ...(this.ed.events.mirrorTargetLoad ? { mirrorTargetLoad: this.ed.events.mirrorTargetLoad } : {}),
       // 代码块的 CM6 岛：与露面身体共用同一张登记/回收表
       codeBody: (b, into) => this.ed.embeds.attachCodeBody(b, into),
       /**
