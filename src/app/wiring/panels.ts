@@ -2159,7 +2159,6 @@ export function setupPanels(deps: PanelsDeps) {
           anchor,
           width: MENU_WIDTHS.standard,
           ...(trigger ? { trigger } : {}),
-          title: t('menu.title.block'),
           target: { blockId, surface: 'record' },
         }),
       pickRef: (b, propId, current, onPick, anchor, trigger, opts) => pickRefValue(b, propId, current, onPick, anchor, trigger, opts),
