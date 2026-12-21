@@ -25,6 +25,7 @@ import {
 } from './acp.ts'
 import { createCliStreamDecoder, parseCliChatOutput, type AiStreamEvent } from './stream.ts'
 import type { AiUsageTokens } from './output-speed.ts'
+import type { AgentCarryoverContext } from './subagent-carryover.ts'
 import { createNativeCliSessionScanner } from './native-cli.ts'
 import {
   nativeSessionProviderInstance,
@@ -152,6 +153,8 @@ export interface AgentRunOptions {
   onStdout?: (chunk: string) => void
   /** 宿主运行键：仅用于等待用户期间暂停本次子进程的执行预算（由主进程按窗口+runId 生成，不含内容） */
   budgetKey?: string
+  /** 父轮正常完成后保留已知未完成子代理订阅所需的归属元数据（仅主进程构造） */
+  carryover?: AgentCarryoverContext
 }
 
 /** 交互式 ACP 会话句柄：stdin 分行写 JSON-RPC，stdout 经 opts.onStdout 回传，进程结束 result resolve */
@@ -2235,6 +2238,8 @@ export interface AgentChatRequest {
   externalMcp?: readonly AgentExternalMcpServer[]
   /** 续接请求：只带库 id + 已验证的旧绑定（完整 scope）+ 真实续接成功后才用的增量 prompt */
   nativeSession?: AgentNativeSessionRequest
+  /** 迟到子代理 carryover 归属元数据（主进程构造；缺省不保留迟到订阅） */
+  carryover?: AgentCarryoverContext
   signal?: AbortSignal
   /** 宿主运行键：仅用于等待用户期间暂停执行预算（主进程生成，不含内容） */
   budgetKey?: string
@@ -2556,6 +2561,8 @@ export interface AcpChatRequest {
   externalMcp?: readonly AgentExternalMcpServer[]
   /** 续接请求：只带库 id + 已验证旧绑定 + 真实续接成功后才用的增量 prompt */
   nativeSession?: AgentNativeSessionRequest
+  /** 迟到子代理 carryover 归属元数据（主进程构造；缺省不保留迟到订阅） */
+  carryover?: AgentCarryoverContext
   signal?: AbortSignal
   budgetKey?: string
   onEvent?: (event: AiStreamEvent) => void
@@ -3042,6 +3049,7 @@ async function runAgentChatBody(
       timeoutMs: CLI_CHAT_TIMEOUT_MS,
       ...(req.signal ? { signal: req.signal } : {}),
       ...(typeof req.budgetKey === 'string' && req.budgetKey !== '' ? { budgetKey: req.budgetKey } : {}),
+      ...(req.carryover !== undefined ? { carryover: req.carryover } : {}),
       onEvent: emitEvent,
       classifyFailure: classifyCliFailure,
       ...(nativeEligible && nativeRequest && nativeSupport && nativeProviderInstance && stableWorkDir !== undefined

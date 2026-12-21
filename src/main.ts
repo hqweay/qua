@@ -2581,8 +2581,9 @@ function makeAiChat(
   stream?: boolean,
   proposal?: boolean,
   nativeSession?: AgentNativeSessionRequest,
+  carryover?: { libraryId: string; conversationId: string },
 ) => Promise<AiChatResult> {
-  return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession) => {
+  return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession, carryover) => {
     const ai = prefs().ai
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
@@ -2599,6 +2600,7 @@ function makeAiChat(
       ...(proposal === true ? { proposal: true } : {}),
       ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
       ...(nativeSession !== undefined ? { nativeSession } : {}),
+      ...(carryover !== undefined ? { carryover } : {}),
       ...(target.config.acpInstanceId ? { acpInstanceId: target.config.acpInstanceId } : {}),
       ...(target.config.agent ? { agent: target.config.agent } : {}),
       ...(target.config.agent && ai.cliAgents?.[target.config.agent]?.command
@@ -5662,12 +5664,19 @@ const runProposalInbox = createRunProposalInbox({
     })
     return typeof off === 'function' ? off : () => {}
   },
-  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession) =>
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession, carryover) =>
     makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId, intent)(
       system, user, json ?? true, reasoning, mcpScope, images,
-      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession,
+      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession, carryover,
     ),
   cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
+  releaseSubagents: req => LIBRARY_BRIDGE?.aiReleaseSubagents?.(req),
+  onLateSubagent: listener => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.onAiSubagentLate) return () => {}
+    const off = bridge.onAiSubagentLate(listener)
+    return typeof off === 'function' ? off : () => {}
+  },
   failure: aiReasonText, warn: message => app.toast(message, 'warn'),
   configure: () => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'ai' }),
   locate: id => app.openBlock(id, 'center'), focus: () => ed.focusSelf({ preventScroll: true }),
@@ -5681,6 +5690,9 @@ const runProposalInbox = createRunProposalInbox({
 })
 
 assistantHolder.current = assistant
+window.addEventListener('pagehide', () => {
+  LIBRARY_BRIDGE?.aiReleaseSubagents?.({ all: true, reason: 'session-deleted' })
+})
 blocks.subscribe(() => assistant.blocksChanged())
 syncAiWebConfig()
 configureLinkFavicons({

@@ -150,6 +150,10 @@ export interface LibraryBridge {
   /** 读取 CLI Agent 的实际额度（主进程读官方 CLI/凭据；只回窗口与失败码） */
   aiQuotaRead?(req: { configId: string; agent?: string; command?: string }): Promise<unknown>
   aiCancel?(runId: string): void
+  /** 释放主进程保留的迟到子代理 carryover（停止/删除/换库/退出） */
+  aiReleaseSubagents?(req: { conversationId?: string; runId?: string; all?: boolean; reason?: string }): void
+  /** 订阅父轮结束后才到达的子代理 carryover 事件 */
+  onAiSubagentLate?(cb: (payload: unknown) => void): (() => void) | void
   aiChat?(req: {
     runId?: string
     configId: string
@@ -172,6 +176,8 @@ export interface LibraryBridge {
     stream?: boolean
     /** 原生提供方续接请求（只带库/旧绑定/续接成功后的当前增量） */
     nativeSession?: unknown
+    /** 迟到子代理 carryover 归属（仅库 + 对话 id；实例/原轮由主进程推导） */
+    carryover?: unknown
     /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
     agent?: string
     command?: string

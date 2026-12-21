@@ -276,6 +276,8 @@ function editCell(cell: Extract<Cell, { kind: 'fill' }>, name: string, update: (
 export interface AssistantTurn {
   question: string
   text: string
+  /** 该轮模型运行的 runId（迟到子代理结果按它归属原轮，旧数据缺省） */
+  runId?: string
   sources: { id: string; text: string; name?: string }[]
   mentions?: AssistantSessionMention[]
   attachments?: AssistantSessionMessageAttachment[]

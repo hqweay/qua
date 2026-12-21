@@ -20,7 +20,15 @@ import {
   type AgentRunOptions,
   type AgentRunResult,
 } from '../../src/core/ai/agents.ts'
-import { ACP_CHILD_UPDATE_METHOD, acpChildUpdateParams, acpClientCapabilities } from '../../src/core/ai/acp.ts'
+import {
+  ACP_CHILD_UPDATE_METHOD, acpChildUpdateEvents, acpChildUpdateParams, acpClientCapabilities, acpUpdateEvents,
+} from '../../src/core/ai/acp.ts'
+import { applyAiSubagentEvent, type AiSubagentInfo } from '../../src/core/ai/subagents.ts'
+import type { AiStreamEvent } from '../../src/core/ai/stream.ts'
+import {
+  AcpCarryoverRegistry, type AcpCarryoverReleaseFilter, type AgentCarryoverContext,
+  type AiLateSubagentMessage, type AiLateSubagentReason,
+} from '../../src/core/ai/subagent-carryover.ts'
 import type { CliAgentId } from '../../src/core/ai/config.ts'
 import { normalizeAcpInstance, normalizeAcpRegistry, isAcpInstanceId, type AcpRegistryInstance } from '../../src/core/ai/acp-registry.ts'
 import { probeAcpRegistryInstance, type AcpProbeResult } from '../../src/core/ai/acp-probe.ts'
@@ -582,12 +590,18 @@ interface AcpWorkerPendingChannel {
   kind: 'channel'
   channel: AcpPoolChannel
   localId: number
+  method: string
 }
 type AcpWorkerPending = AcpWorkerPendingInternal | AcpWorkerPendingChannel
 
 interface AcpPoolChannel {
   worker: AcpWorker | null
   sessionIds: Set<string>
+  rootSessionId: string | null
+  /** 本通道已观察到的子代理（父轮正常完成时用于登记 carryover 目标） */
+  subagents: AiSubagentInfo[]
+  promptOutcome: 'completed' | 'cancelled' | 'failed' | null
+  carryover: AgentCarryoverContext | null
   deliver: (line: string) => void
   settled: boolean
   failOnExit: (result: AgentRunResult) => void
@@ -611,6 +625,86 @@ interface AcpWorker {
 
 const acpPool: AcpWorker[] = []
 let acpPrewarmTried = false
+const acpCarryoverRegistry = new AcpCarryoverRegistry()
+const acpLateListeners = new Set<(message: AiLateSubagentMessage) => void>()
+
+/** 主进程订阅迟到子代理事件（按 owner sender 路由回窗口）；返回取消订阅函数 */
+export function onAcpLateSubagent(listener: (message: AiLateSubagentMessage) => void): () => void {
+  acpLateListeners.add(listener)
+  return () => { acpLateListeners.delete(listener) }
+}
+
+function emitAcpLate(messages: readonly AiLateSubagentMessage[]): void {
+  if (messages.length === 0) return
+  for (const message of messages) {
+    for (const listener of [...acpLateListeners]) {
+      try {
+        listener(message)
+      } catch {
+        /* 消费失败不影响 ACP 池 */
+      }
+    }
+  }
+}
+
+function acpWorkerKey(worker: AcpWorker): string {
+  return `${worker.file}\0${worker.cwd}\0${worker.envKey}`
+}
+
+/** 释放 carryover 订阅：用户停止/删会话/换库/窗口退出/权限变更；只发 released，不发 wake。 */
+export function releaseAcpCarryovers(
+  filter: AcpCarryoverReleaseFilter = {},
+  reason: AiLateSubagentReason = 'released',
+): void {
+  emitAcpLate(acpCarryoverRegistry.releaseWhere(filter, reason))
+  pruneIdleAcpWorkers()
+}
+
+function pruneIdleAcpWorkers(): void {
+  const idle = acpPool.filter(worker =>
+    !worker.disposed && worker.state === 'idle' && worker.channel === null && !worker.reserved
+    && !acpCarryoverRegistry.hasActive({ workerKey: acpWorkerKey(worker) }))
+  while (idle.length > 2) {
+    const worker = idle.shift()
+    if (worker) acpWorkerDispose(worker)
+  }
+}
+
+function acpTrackSubagents(channel: AcpPoolChannel, events: readonly AiStreamEvent[]): void {
+  for (const event of events) {
+    if (event.type !== 'subagent') continue
+    channel.subagents = applyAiSubagentEvent(channel.subagents, event)
+  }
+}
+
+function acpTrackChannelNotification(channel: AcpPoolChannel, msg: Record<string, unknown>): void {
+  const method = typeof msg.method === 'string' ? msg.method : ''
+  if (method === 'session/update') {
+    const params = acpRecord(msg.params)
+    const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
+    if (sid === '' || !channel.sessionIds.has(sid)) return
+    acpTrackSubagents(channel, acpUpdateEvents(params?.update, () => 'acp-track-tool'))
+    return
+  }
+  if (method === ACP_CHILD_UPDATE_METHOD) {
+    const child = acpChildUpdateParams(msg.params)
+    if (!child || !channel.sessionIds.has(child.rootSessionId)) return
+    acpTrackSubagents(channel, acpChildUpdateEvents(msg.params))
+  }
+}
+
+function acpReleaseSupersededCarryover(
+  channel: AcpPoolChannel,
+  worker: AcpWorker,
+  rootSessionId: string,
+): void {
+  if (channel.carryover === null || rootSessionId === '') return
+  const released = acpCarryoverRegistry.releaseWhere({
+    workerKey: acpWorkerKey(worker),
+    rootSessionId,
+  }, 'superseded')
+  if (released.length > 0) emitAcpLate(released)
+}
 
 function acpRecord(raw: unknown): Record<string, unknown> | null {
   return raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
@@ -663,10 +757,12 @@ function acpWorkerCall(worker: AcpWorker, method: string, params?: Record<string
 
 function acpWorkerDispose(worker: AcpWorker): void {
   if (worker.disposed) return
+  const workerKey = acpWorkerKey(worker)
   worker.disposed = true
   if (worker.state !== 'dead') worker.state = 'dead'
   worker.channel = null
   acpWorkerRemove(worker)
+  emitAcpLate(acpCarryoverRegistry.releaseWhere({ workerKey }, 'released'))
   for (const [id, entry] of [...worker.pending]) {
     if (entry.kind === 'internal') {
       worker.pending.delete(id)
@@ -734,20 +830,52 @@ function acpWorkerLine(worker: AcpWorker, line: string): void {
     const result = acpRecord(msg.result)
     if (result && typeof result.sessionId === 'string' && result.sessionId !== '') {
       channel.sessionIds.add(result.sessionId)
+      if (channel.rootSessionId === null) {
+        channel.rootSessionId = result.sessionId
+        acpReleaseSupersededCarryover(channel, worker, result.sessionId)
+      }
+    }
+    if (entry.method === 'session/prompt') {
+      if (msg.error !== undefined) {
+        channel.promptOutcome = 'failed'
+      } else {
+        const stopReason = result && typeof result.stopReason === 'string' ? result.stopReason : ''
+        channel.promptOutcome = stopReason === 'cancelled' || stopReason === 'canceled'
+          ? 'cancelled'
+          : stopReason === 'refusal' ? 'failed' : 'completed'
+      }
     }
     if (!channel.settled) channel.deliver(`${JSON.stringify({ ...msg, id: entry.localId })}\n`)
     return
   }
   if (method === 'session/update' || method === ACP_CHILD_UPDATE_METHOD) {
     const channel = worker.channel
-    if (!channel || channel.settled) return
-    const forwarded = routeAcpChannelNotification(msg, channel)
-    if (forwarded !== null) channel.deliver(forwarded)
+    if (channel && !channel.settled) {
+      const forwarded = routeAcpChannelNotification(msg, channel)
+      if (forwarded !== null) {
+        acpTrackChannelNotification(channel, msg)
+        channel.deliver(forwarded)
+        return
+      }
+    }
+    const late = acpCarryoverRegistry.handleNotification(acpWorkerKey(worker), msg)
+    if (late.length > 0) {
+      emitAcpLate(late)
+      pruneIdleAcpWorkers()
+    }
     return
   }
   if (method === 'session/request_permission') {
     if (id === undefined) return
-    const allow = acpPermissionOptionId(msg.params)
+    const channel = worker.channel
+    const permissionParams = acpRecord(msg.params)
+    const permissionSid = permissionParams && typeof permissionParams.sessionId === 'string'
+      ? permissionParams.sessionId.trim()
+      : ''
+    // 已结束请求/旧通道不得借新请求复活授权：只有当前在途通道的父会话/已声明子会话可获自动允许
+    const owned = channel !== null && !channel.settled && permissionSid !== ''
+      && (channel.sessionIds.has(permissionSid) || channel.subagents.some(item => item.id === permissionSid))
+    const allow = owned ? acpPermissionOptionId(msg.params) : null
     acpSendRaw(worker, allow === null
       ? { jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } }
       : { jsonrpc: '2.0', id, result: { outcome: { outcome: 'selected', optionId: allow } } })
@@ -771,11 +899,14 @@ function acpWorkerFeed(worker: AcpWorker, chunk: string): void {
 }
 
 function acpWorkerExit(worker: AcpWorker, exit: AgentRunResult): void {
+  const workerKey = acpWorkerKey(worker)
   const channel = worker.channel
   worker.channel = null
   worker.state = 'dead'
   worker.disposed = true
   acpWorkerRemove(worker)
+  // 进程已死不可伪造终态：只释放订阅并告知渲染层，不补造完成/wake
+  emitAcpLate(acpCarryoverRegistry.releaseWhere({ workerKey }, 'process-exited'))
   for (const [id, entry] of [...worker.pending]) {
     worker.pending.delete(id)
     if (entry.kind === 'internal') {
@@ -906,7 +1037,9 @@ function releaseAcpWorker(worker: AcpWorker): void {
     if (item === worker || item.disposed || item.channel !== null || item.reserved || item.state !== 'idle') continue
     idle += 1
   }
-  if (idle >= 2) acpWorkerDispose(worker)
+  if (idle >= 2 && !acpCarryoverRegistry.hasActive({ workerKey: acpWorkerKey(worker) })) {
+    acpWorkerDispose(worker)
+  }
 }
 
 function runPooledAcp(
@@ -929,6 +1062,10 @@ function runPooledAcp(
   const channel: AcpPoolChannel = {
     worker: null,
     sessionIds: new Set(),
+    rootSessionId: null,
+    subagents: [],
+    promptOutcome: null,
+    carryover: opts.carryover ?? null,
     deliver: (line) => {
       if (settled) return
       try {
@@ -960,8 +1097,22 @@ function runPooledAcp(
     worker = null
     channel.worker = null
     if (!current) return
+    const rootSessionId = channel.rootSessionId
+    if (
+      reuse && !opts.signal?.aborted && channel.promptOutcome === 'completed'
+      && channel.carryover !== null && rootSessionId !== null
+      && channel.subagents.some(item => item.status === 'running')
+    ) {
+      acpCarryoverRegistry.register({
+        workerKey: acpWorkerKey(current),
+        target: channel.carryover,
+        rootSessionId,
+        subagents: channel.subagents,
+      })
+    }
     if (reuse) {
       releaseAcpWorker(current)
+      pruneIdleAcpWorkers()
     } else {
       acpWorkerDispose(current)
     }
@@ -989,7 +1140,7 @@ function runPooledAcp(
     }
     preseedSessionId(msg)
     const nextId = current.nextId++
-    current.pending.set(nextId, { kind: 'channel', channel, localId: id })
+    current.pending.set(nextId, { kind: 'channel', channel, localId: id, method })
     acpSendRaw(current, { ...msg, id: nextId })
   }
   const write = (text: string): void => {
@@ -1018,6 +1169,11 @@ function runPooledAcp(
     const sid = params && typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
     if (sid === '' || sid.length > 512 || /[\u0000-\u001f\u007f]/.test(sid)) return
     channel.sessionIds.add(sid)
+    if (channel.rootSessionId === null) {
+      channel.rootSessionId = sid
+      const current = worker
+      if (current) acpReleaseSupersededCarryover(channel, current, sid)
+    }
   }
   const close = (): void => {
     if (settled) return
@@ -1072,6 +1228,7 @@ export function prewarmOpenCodeAcp(): void {
 }
 
 export function disposeOpenCodeAcpPool(): void {
+  emitAcpLate(acpCarryoverRegistry.releaseWhere({}, 'app-exit'))
   for (const worker of [...acpPool]) acpWorkerDispose(worker)
 }
 

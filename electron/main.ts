@@ -92,10 +92,11 @@ import {
   toAgentExternalMcpServers, type AgentExternalMcpServer,
 } from '../src/core/ai/mcp-servers.ts'
 import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAcpAgentChat, runAgentChat } from '../src/core/ai/agents.ts'
-import { normalizeAgentNativeSessionRequest, type AgentNativeSessionRequest } from '../src/core/ai/native-sessions.ts'
+import { nativeSessionProviderInstance, normalizeAgentNativeSessionRequest, type AgentNativeSessionRequest } from '../src/core/ai/native-sessions.ts'
+import { normalizeAiLateSubagentMessage, type AgentCarryoverContext } from '../src/core/ai/subagent-carryover.ts'
 import { isAcpInstanceId } from '../src/core/ai/acp-registry.ts'
 import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
-import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp, probeAcpAgent, resolveRegisteredAcpInstance, syncAcpRegistry } from './ai/agents.ts'
+import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, onAcpLateSubagent, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp, probeAcpAgent, releaseAcpCarryovers, resolveRegisteredAcpInstance, syncAcpRegistry } from './ai/agents.ts'
 import type { McpScope } from './mcp.ts'
 import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
@@ -1218,6 +1219,62 @@ const aiRuns = new Map<string, AbortController>()
 ipcMain.on('qua:ai/cancel', (e, id: unknown) => {
   if (typeof id === 'string') aiRuns.get(agentRunBudgetKey(e.sender.id, id))?.abort()
 })
+
+const carryoverOwnersAttached = new Set<number>()
+const CARRYOVER_RELEASE_REASONS = new Set([
+  'process-exited', 'cancelled', 'stopped', 'library-changed', 'session-deleted', 'released', 'app-exit', 'superseded',
+])
+
+/** 渲染层只提交库/会话；实例、原轮、窗口归属由主进程从已验证请求与 sender 推出 */
+function carryoverRequestFrom(raw: unknown): { libraryId: string; conversationId: string } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  const clean = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null
+    const trimmed = value.trim()
+    if (trimmed === '' || trimmed.length > 200 || trimmed !== value) return null
+    if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null
+    return trimmed
+  }
+  const libraryId = clean(o.libraryId)
+  const conversationId = clean(o.conversationId)
+  return libraryId && conversationId ? { libraryId, conversationId } : null
+}
+
+/** 用户停止/删除/换库/窗口退出时释放该窗口名下 carryover 订阅 */
+ipcMain.on('qua:ai/subagent-release', (e, raw: unknown) => {
+  const owner = String(e.sender.id)
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+  const reason = typeof r.reason === 'string' && CARRYOVER_RELEASE_REASONS.has(r.reason)
+    ? r.reason as 'process-exited' | 'cancelled' | 'stopped' | 'library-changed' | 'session-deleted' | 'released' | 'app-exit' | 'superseded'
+    : 'released'
+  const filter: { owner: string; conversationId?: string; turnId?: string } = { owner }
+  if (!r.all && typeof r.conversationId === 'string' && r.conversationId !== '' && r.conversationId.length <= 200) {
+    filter.conversationId = r.conversationId
+  }
+  if (!r.all && typeof r.runId === 'string' && r.runId !== '' && r.runId.length <= 200) {
+    filter.turnId = r.runId
+  }
+  if (!r.all && filter.conversationId === undefined && filter.turnId === undefined) return
+  releaseAcpCarryovers(filter, reason)
+})
+
+/** 迟到子代理事件只发回发起原轮的窗口；不可解析/越界事件丢弃 */
+onAcpLateSubagent((message) => {
+  const owner = message.owner
+  if (typeof owner !== 'string' || !/^[0-9]{1,12}$/.test(owner)) return
+  const senderId = Number(owner)
+  if (!Number.isSafeInteger(senderId) || senderId <= 0) return
+  const sender = webContents.fromId(senderId)
+  if (!sender || sender.isDestroyed()) return
+  const safe = normalizeAiLateSubagentMessage(message)
+  if (!safe) return
+  try {
+    sender.send('qua:ai/subagent-late', safe)
+  } catch {
+    /* 窗口关闭中不再推迟到事件 */
+  }
+})
 const CHAT_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/
 const CHAT_IMAGE_DATA_URL_MAX = Math.ceil(ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES / 3) * 4 + 128
 
@@ -1464,10 +1521,17 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   }
   const images = chatImagesFrom(r.images)
   if (images === null) return badArgs()
+  let carryoverRequest: { libraryId: string; conversationId: string } | undefined
+  if (r.carryover !== undefined) {
+    const parsed = carryoverRequestFrom(r.carryover)
+    if (parsed === null) return badArgs()
+    carryoverRequest = parsed
+  }
   const senderId = e.sender.id
   const rawRunId = typeof r.runId === 'string' && r.runId.length <= 200 && !/[\u0000-\u001f\u007f]/.test(r.runId)
     ? r.runId : ''
   if (r.stream === true && (rawRunId === '' || typeof r.runId !== 'string')) return badArgs()
+  if (carryoverRequest !== undefined && rawRunId === '') return badArgs()
   const key = rawRunId !== '' ? agentRunBudgetKey(senderId, rawRunId) : null
   if (key && aiRuns.has(key)) return badArgs()
   const controller = new AbortController()
@@ -1516,6 +1580,27 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     )
   }
   const redact = (text: string): string => runMcpToken === null ? text : text.split(runMcpToken).join('***')
+  const carryoverProviderInstance = agent === 'opencode' && typeof r.configId === 'string'
+    ? nativeSessionProviderInstance(agent, r.configId)
+    : null
+  const carryover: AgentCarryoverContext | undefined =
+    carryoverRequest !== undefined && agent === 'opencode' && r.stream === true && carryoverProviderInstance !== null
+      ? {
+          ...carryoverRequest,
+          turnId: rawRunId,
+          provider: 'opencode-acp',
+          providerInstance: carryoverProviderInstance,
+          owner: String(senderId),
+          redact,
+        }
+      : undefined
+  if (carryover !== undefined && !carryoverOwnersAttached.has(senderId)) {
+    carryoverOwnersAttached.add(senderId)
+    e.sender.once('destroyed', () => {
+      carryoverOwnersAttached.delete(senderId)
+      releaseAcpCarryovers({ owner: String(senderId) }, 'library-changed')
+    })
+  }
   const streamOnEvent = r.stream === true && rawRunId !== ''
     ? (event: AiStreamEvent): void => {
       const sender = e.sender
@@ -1586,6 +1671,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
             ...(nativeSession !== undefined ? { nativeSession } : {}),
+            ...(carryover !== undefined ? { carryover } : {}),
             ...(key !== null ? { budgetKey: key } : {}),
             signal: controller.signal,
             ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),

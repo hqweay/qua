@@ -22,6 +22,7 @@ import {
 import { parseAcpInitializeCapabilities } from './acp-registry.ts'
 import { acpNativeContinuation } from './acp-route.ts'
 import type { AgentNativeSessionOutcome } from './native-sessions.ts'
+import type { AgentCarryoverContext } from './subagent-carryover.ts'
 import type { AiFailure } from './provider.ts'
 import type { AiStreamEvent } from './stream.ts'
 
@@ -47,6 +48,7 @@ export interface AcpChatRunOptions {
   cwd?: string
   signal?: AbortSignal
   budgetKey?: string
+  carryover?: AgentCarryoverContext
   onStdout?: (chunk: string) => void
 }
 
@@ -162,6 +164,7 @@ export interface AcpConversationInput {
   budgetKey?: string
   /** 传入原生续接请求；缺省保持原有临时会话行为 */
   native?: AcpNativeConversation
+  carryover?: AgentCarryoverContext
   onEvent?: (event: AiStreamEvent) => void
   classifyFailure: (stderr: string, stdout: string, structuredError?: string) => AiFailure
 }
@@ -257,6 +260,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       ...(input.workDir !== undefined ? { cwd: input.workDir } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       ...(typeof input.budgetKey === 'string' && input.budgetKey !== '' ? { budgetKey: input.budgetKey } : {}),
+      ...(input.carryover !== undefined ? { carryover: input.carryover } : {}),
       onStdout: feed,
     })
   } catch {

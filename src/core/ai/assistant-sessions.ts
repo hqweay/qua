@@ -62,6 +62,8 @@ export interface AssistantSessionMessageAttachment {
 export interface AssistantSessionMessage {
   question: string
   text: string
+  /** 该轮模型运行的 runId（仅供迟到子代理结果归属原轮，旧数据缺省） */
+  runId?: string
   sources: AssistantSessionSource[]
   mentions?: AssistantSessionMention[]
   attachments?: AssistantSessionMessageAttachment[]
@@ -350,6 +352,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     if (!o) continue
     const question = text(o.question)
     const answer = text(o.text)
+    const runId = text(o.runId).trim().slice(0, 200)
     if (question.trim() === '' || typeof o.text !== 'string') continue
     const sources: AssistantSessionSource[] = []
     const seenSources = new Set<string>()
@@ -382,6 +385,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const interrupted = o.interrupted === true
     out.push({
       question, text: answer, sources,
+      ...(runId !== '' ? { runId } : {}),
       ...(mentions.length ? { mentions } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(reasoning !== '' ? { reasoning } : {}),

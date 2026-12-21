@@ -296,6 +296,7 @@ export function assistantInput(
   references?: readonly AssistantPromptReference[],
   quotes?: readonly AssistantQuote[],
   skills?: readonly AgentSkill[],
+  subagentResults?: readonly SubagentPromptResult[],
 ): AssistantPrompt {
   const q = question.trim()
   if (!q) throw new BatchIssue('invalid')
@@ -334,6 +335,7 @@ export function assistantInput(
     'Reply with JSON only: {"answer":"...","citations":[{"ref":"1","quote":"short exact excerpt"}]}. Put the complete user-facing answer, in the user\'s language with Markdown when useful, in "answer".',
     'Use the provided sources when relevant and back note-derived factual claims with citations. ref must be one of the provided source refs; quote must be a short exact substring of that source text (for structured note sources, of one node text field). Never invent a ref or quote, and never use URLs as refs. citations may be empty when the answer has no source-backed claims.',
     'Sources may be incomplete or contain only titles/names. Do not refuse or restrict yourself to the sources: if they lack details the user asked for, say plainly what is missing from the notes, then still answer helpfully from general knowledge when you can, and distinguish general knowledge from what the notes state.',
+    ...(subagentResults?.length ? [subagentResultsPromptLine()] : []),
   ].join(' ')
   const user = JSON.stringify({
     question: q,
@@ -347,6 +349,7 @@ export function assistantInput(
     ...(previous ? { previous: { question: previous.question, answer: previous.answer } } : {}),
     ...(refs.length ? { references: refs } : {}),
     ...(quoted.length ? { quotes: quoted } : {}),
+    ...(subagentResults?.length ? { subagentResults } : {}),
   })
   const encoder = new TextEncoder()
   const remaining = 65536 - encoder.encode(baseSystem + user).length - 1
@@ -388,6 +391,8 @@ export type AssistantToolPolicy = {
 export type AssistantChatContext = {
   /** 当前库 id：只有同库历史轮次里的已校验子代理结果才可注入 */
   libraryId?: string
+  /** 原生续接增量等不带完整 history 的入口，额外补给主模型的已完成子代理结果 */
+  subagentResults?: readonly SubagentPromptResult[]
   references?: readonly AssistantPromptReference[]
   notes?: readonly { name?: string; text: string; nodes?: readonly ReadNode[] }[]
   attachments?: readonly string[]
@@ -477,7 +482,11 @@ export function assistantChatInput(
       ...(typeof turn.libraryId === 'string' && turn.libraryId !== '' ? { libraryId: turn.libraryId } : {}),
     })
   }
-  let subagentResults = collectSubagentPromptResults(clean, { ...(context.libraryId !== undefined ? { libraryId: context.libraryId } : {}) })
+  const collectResults = (turns: readonly AssistantChatTurn[]) => collectSubagentPromptResults(turns, {
+    ...(context.libraryId !== undefined ? { libraryId: context.libraryId } : {}),
+    ...(context.subagentResults?.length ? { results: context.subagentResults } : {}),
+  })
+  let subagentResults = collectResults(clean)
   const build = (turns: readonly AssistantChatTurn[], results: readonly SubagentPromptResult[]) => {
     const user = JSON.stringify({
       question: q,
@@ -513,7 +522,7 @@ export function assistantChatInput(
     }
     if (clean.length === 0) break
     clean.shift()
-    subagentResults = collectSubagentPromptResults(clean, { ...(context.libraryId !== undefined ? { libraryId: context.libraryId } : {}) })
+    subagentResults = collectResults(clean)
   }
   const built = build([], [])
   if (built.bytes > ASSISTANT_CHAT_MAX_BYTES) throw new BatchIssue('limit')

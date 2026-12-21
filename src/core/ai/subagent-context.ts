@@ -25,6 +25,20 @@ export const SUBAGENT_CONTEXT_RESULT_MAX_CHARS = 4000
 export const SUBAGENT_CONTEXT_TOTAL_MAX_CHARS = 8000
 const LIBRARY_ID_MAX = 200
 
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
+
+/** 子代理结果交付水位键：内容/标题变化即视为新结果；只存哈希，不含正文。 */
+export function subagentPromptResultKey(result: Pick<SubagentPromptResult, 'id' | 'text' | 'name'>): string {
+  return `s:${fnv1a(`${result.id}\0${result.name ?? ''}\0${result.text}`)}`
+}
+
 function clipText(text: string, max: number): string {
   if (text.length <= max) return text
   return text.slice(0, max) + '…'
@@ -46,28 +60,43 @@ function safeLibraryId(value: unknown): string {
  */
 export function collectSubagentPromptResults(
   turns: readonly SubagentPromptTurn[],
-  options: { libraryId?: string; excludeIds?: ReadonlySet<string> },
+  options: {
+    libraryId?: string
+    excludeIds?: ReadonlySet<string>
+    /** 显式补给结果（如原生 resume 增量不携带历史时仍让主模型看到迟到的 completed 子代理结果） */
+    results?: readonly SubagentPromptResult[]
+    /** 已交付给当前原生绑定的结果指纹（按内容去重；先过滤再取最近 N 条，避免交付水位挤掉迟到更新） */
+    excludeResultKeys?: ReadonlySet<string>
+  },
 ): SubagentPromptResult[] {
   const libraryId = safeLibraryId(options.libraryId)
   if (libraryId === '') return []
   const byId = new Map<string, SubagentPromptResult>()
   const order: string[] = []
+  const add = (id: string, name: string | undefined, rawText: string): void => {
+    if (options.excludeIds?.has(id)) return
+    const text = rawText.trim()
+    if (id.trim() === '' || text === '') return
+    const result: SubagentPromptResult = {
+      id: id.trim(),
+      ...(name !== undefined && name.trim() !== '' ? { name } : {}),
+      text: clipText(text, SUBAGENT_CONTEXT_RESULT_MAX_CHARS),
+    }
+    if (options.excludeResultKeys?.has(subagentPromptResultKey(result))) return
+    if (!byId.has(id.trim())) order.push(id.trim())
+    byId.set(id.trim(), result)
+  }
   for (const turn of turns) {
     if (!turn || safeLibraryId(turn.libraryId) !== libraryId) continue
     const subagents = normalizeAiSubagents(turn.subagents)
     for (const item of subagents) {
       if (item.status !== 'completed') continue
-      const text = item.text.trim()
-      if (text === '') continue
-      if (options.excludeIds?.has(item.id)) continue
-      const result: SubagentPromptResult = {
-        id: item.id,
-        ...(item.name !== undefined && item.name !== '' ? { name: item.name } : {}),
-        text: clipText(text, SUBAGENT_CONTEXT_RESULT_MAX_CHARS),
-      }
-      if (!byId.has(item.id)) order.push(item.id)
-      byId.set(item.id, result)
+      add(item.id, item.name, item.text)
     }
+  }
+  for (const extra of options.results ?? []) {
+    if (!extra || typeof extra.id !== 'string' || typeof extra.text !== 'string') continue
+    add(extra.id, typeof extra.name === 'string' ? extra.name : undefined, extra.text)
   }
   let results = order.map(id => byId.get(id)!).filter(Boolean)
   // 最近的结果优先保留；输出仍按时间顺序
@@ -88,6 +117,17 @@ export function collectSubagentPromptResults(
     bounded.push(result)
   }
   return bounded.reverse()
+}
+
+/** 原生续接绑定尚未交付的子代理结果：按结果指纹排除已交付项后再做条数/长度预算。 */
+export function pendingSubagentPromptResults(
+  turns: readonly SubagentPromptTurn[],
+  options: { libraryId?: string; deliveredItemIds?: readonly string[] },
+): SubagentPromptResult[] {
+  return collectSubagentPromptResults(turns, {
+    ...(options.libraryId !== undefined ? { libraryId: options.libraryId } : {}),
+    excludeResultKeys: new Set(options.deliveredItemIds ?? []),
+  })
 }
 
 export function subagentResultsPromptLine(): string {

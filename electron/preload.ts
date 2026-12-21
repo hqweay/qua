@@ -238,6 +238,18 @@ const qua = {
   aiProbe: (cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/probe', cfg),
   aiCancel: (runId: string) => ipcRenderer.send('qua:ai/cancel', runId),
+  aiReleaseSubagents: (req: { conversationId?: string; runId?: string; all?: boolean; reason?: string }): void => {
+    ipcRenderer.send('qua:ai/subagent-release', req)
+  },
+  /** 主进程在父轮结束后推来的子代理 carryover 事件（按库/对话/原轮归属） */
+  onAiSubagentLate: (cb: (payload: unknown) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+      cb(raw)
+    }
+    ipcRenderer.on('qua:ai/subagent-late', listener)
+    return () => ipcRenderer.removeListener('qua:ai/subagent-late', listener)
+  },
   /** 主进程按 `qua:ai/stream` 推来的增量事件（仅含 runId 与事件本体；渲染层再按 runId 归属会话） */
   onAiStream: (cb: (payload: unknown) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
@@ -269,6 +281,8 @@ const qua = {
     stream?: boolean
     /** 原生提供方续接请求（只带库/旧绑定/续接成功后的当前增量） */
     nativeSession?: unknown
+    /** 迟到子代理 carryover 归属（库 + 对话 id；实例/原轮由主进程推导） */
+    carryover?: unknown
     /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
     agent?: string
     command?: string

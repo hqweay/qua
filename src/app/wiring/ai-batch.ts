@@ -22,7 +22,7 @@ import {
   ASSISTANT_READ_LIMITS, assistantChatInput, assistantInput, assistantIntent, assistantMaterialKey,
   assistantModelValue, assistantRefs, assistantSourceIssue,
   parseAssistant, parseAssistantChat, parseAssistantModelValue, toggleFavoriteModel, withRecentModel,
-  type AssistantChatPrompt, type AssistantPrompt, type AssistantRound,
+  type AssistantChatContext, type AssistantChatPrompt, type AssistantPrompt, type AssistantRound,
 } from '../../core/ai/assistant.ts'
 import { readBlockTree, renderReadText, type ReadNode, type ReadResult } from '../../core/read/index.ts'
 import {
@@ -106,6 +106,11 @@ import type { AssistantAgentViewState } from '../../ui/overlay/assistant-agent.t
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
 import type { AssistantWorkSnapshot } from '../../ui/overlay/assistant-work.ts'
 import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
+import { collectSubagentPromptResults, pendingSubagentPromptResults, subagentPromptResultKey } from '../../core/ai/subagent-context.ts'
+import {
+  applyLateSubagentToTurns, decideLateSubagentWake, hasLateSubagentResult, lateSubagentWakeKey,
+  normalizeAiLateSubagentMessage, type AiLateSubagentMessage,
+} from '../../core/ai/subagent-carryover.ts'
 import {
   createAssistantSideChatPanel, type AssistantSideChatPanelHandle,
 } from '../../ui/overlay/assistant-side-chat.ts'
@@ -156,6 +161,7 @@ interface Deps extends Omit<BatchWriter, 'send'> {
     proposal?: boolean,
     intent?: AssistantAgentIntent,
     nativeSession?: AgentNativeSessionRequest,
+    carryover?: { libraryId: string; conversationId: string },
   ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null>
   /** 需同意档提案簿（装配层注入）；缺省时写工具按自动档直写 */
   proposals?: ProposalBookApi
@@ -164,6 +170,10 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   /** 回给主进程提问响应（绑定 senderId 校验在主进程） */
   respondQuestion?: (id: string, response: AiQuestionClientResponse) => void
   cancel: (runId: string) => void
+  /** 释放主进程保留的迟到子代理 carryover 订阅 */
+  releaseSubagents?: (request: { conversationId?: string; runId?: string; all?: boolean; reason?: string }) => void
+  /** 订阅父轮结束后到达的迟到子代理事件 */
+  onLateSubagent?: (listener: (payload: unknown) => void) => () => void
   /** 发送/预览前把树读全（工作集模式）；缺省或返回 undefined 视为已完整 */
   loadReadable?: (ids: readonly string[]) => Promise<void> | void
   failure: (reason?: string) => string
@@ -184,6 +194,8 @@ type GeneratingKind = 'chat' | 'material' | 'batch'
 interface GeneratingRunMeta {
   runId: string
   kind: GeneratingKind
+  /** 内部续接（子代理迟到 wake 触发）：不占用用户草稿/引用/队列条目 */
+  internal?: boolean
   /** 原问题；引导只追加 steers，不顶替它 */
   question: string
   /** 原问题附带的引用快照（最终挂在 turn.quotes） */
@@ -202,6 +214,8 @@ interface SendAttemptOptions {
   quoteOwner?: GeneratingRunMeta['quoteOwner']
   previous?: BatchReview
   queueItem?: AssistantQueueItem
+  /** 内部续接：不拿草稿/引用/队列，只消费已写回历史的结果 */
+  internal?: boolean
 }
 
 type Phase = { kind: 'input' | 'submitting' | 'result' | 'closed' }
@@ -291,6 +305,8 @@ interface SessionRuntime {
   workSnapshot: () => AssistantWorkSnapshot | null
   questionRequested: (request: { id: string; runId: string; questions: unknown }) => boolean
   questionResolved: (id: string, status: 'cancelled' | 'expired', reason?: string) => boolean
+  /** 迟到子代理结果写回原轮历史，必要时按明确 wake 续接主模型 */
+  lateSubagent: (message: AiLateSubagentMessage) => boolean
   answerQuestion: (id: string, answers: readonly AiQuestionAnswer[]) => boolean
   cancelPendingQuestions: (reason: AiQuestionReason) => void
   initialize: (error: string) => void
@@ -405,6 +421,7 @@ function cloneTurns(turns: readonly AssistantTurn[]): AssistantTurn[] {
   return turns.map(turn => ({
     question: turn.question,
     text: turn.text,
+    ...(turn.runId ? { runId: turn.runId } : {}),
     sources: turn.sources.map(source => ({ ...source })),
     ...(turn.mentions?.length ? { mentions: turn.mentions.map(item => ({ ...item })) } : {}),
     ...(turn.attachments?.length ? { attachments: turn.attachments.map(item => ({ ...item })) } : {}),
@@ -466,6 +483,7 @@ export function batchEntry(d: Deps): AssistantEntry {
   if (recoveredOnBoot.recovered.length > 0) d.saveSessions(state)
   let activeId: string | null = state.activeId
   const runtimes = new Map<string, SessionRuntime>()
+  d.onLateSubagent?.(raw => { lateSubagentRequested(raw) })
   /** 助手占右槽的状态（纯状态机在 core/ai/assistant-place.ts）；与中心助手标签页独立 */
   let sideState: AssistantSideState = assistantSideIdle
   let dockCard: BatchCard | null = null
@@ -850,6 +868,19 @@ export function batchEntry(d: Deps): AssistantEntry {
     else d.focus()
   }
 
+  function lateSubagentRequested(raw: unknown): boolean {
+    const message = normalizeAiLateSubagentMessage(raw)
+    if (!message) return false
+    if (!d.libraryId || message.libraryId !== d.libraryId) return false
+    let runtime = runtimes.get(message.conversationId)
+    if (!runtime) {
+      if (!state.sessions.some(session => session.id === message.conversationId)) return false
+      runtime = ensureRuntime(message.conversationId)
+    }
+    if (!runtime) return false
+    return runtime.lateSubagent(message)
+  }
+
   function questionRequested(request: { id: string; runId: string; questions: unknown }): void {
     if (typeof request.id !== 'string' || request.id === '') return
     const runtime = activeRuntime()
@@ -965,6 +996,8 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (runtime) {
         runtime.destroy()
         runtimes.delete(dropId)
+      } else {
+        d.releaseSubagents?.({ conversationId: dropId, reason: 'session-deleted' })
       }
     }
     activeRuntime()?.cancelPendingQuestions('session-changed')
@@ -1031,6 +1064,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
     runtime?.destroy()
     runtimes.delete(id)
+    d.releaseSubagents?.({ conversationId: id, reason: 'session-deleted' })
     const removedActive = activeId === id
     const result = removeAssistantSession(state, id)
     if (!result.removed) return
@@ -1301,6 +1335,50 @@ export function batchEntry(d: Deps): AssistantEntry {
     let viewSnapshot: ViewSnapshot | null = null
     let live: LiveWork | null = null
     let runtimeRef: SessionRuntime | null = null
+    let pendingLate: AiLateSubagentMessage[] = []
+    type PendingWake = {
+      key: string
+      turnId: string
+      libraryId: string
+      provider: string
+      providerInstance: string
+      permissionMode: AssistantPermissionMode
+      permissionRevision: number
+    }
+    let pendingWakes: PendingWake[] = []
+    const handledWakes = new Set<string>()
+    const turnMetaByRun = new Map<string, {
+      permissionMode: AssistantPermissionMode
+      permissionRevision: number
+      provider: string
+      providerInstance: string
+      libraryId: string
+    }>()
+
+    function releaseCarryovers(reason: 'stopped' | 'session-deleted' | 'released' = 'released'): void {
+      pendingWakes = []
+      pendingLate = []
+      d.releaseSubagents?.({ conversationId: id, reason })
+    }
+
+    function recordTurnMeta(runIdValue: string, plan: NativeAskPlan | null): void {
+      if (!d.libraryId) return
+      turnMetaByRun.set(runIdValue, {
+        permissionMode: permission.mode,
+        permissionRevision: assistantPermissionRevision(permission),
+        provider: plan?.provider ?? '',
+        providerInstance: plan?.providerInstance ?? '',
+        libraryId: d.libraryId,
+      })
+    }
+
+    function flushPendingLateForRun(runIdValue: string): void {
+      if (pendingLate.length === 0) return
+      const matching = pendingLate.filter(message => message.turnId === runIdValue)
+      if (matching.length === 0) return
+      pendingLate = pendingLate.filter(message => message.turnId !== runIdValue)
+      for (const message of matching) lateSubagent(message)
+    }
 
     function liveSnapshot(): AssistantWorkSnapshot | null {
       if (!live) return null
@@ -1388,9 +1466,14 @@ export function batchEntry(d: Deps): AssistantEntry {
     /** 停止/失败回到输入态：不清空用户新草稿，只把被中断的原问题+引导放回空输入框。 */
     function failRun(message: string, meta: GeneratingRunMeta, kind: 'failed' | 'stopped' = 'failed'): void {
       clearPendingRun(meta.runId)
-      settleQueueAfterRun(meta, kind)
-      if (meta.quoteOwner !== 'queue') {
-        restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
+      pendingLate = []
+      pendingWakes = []
+      if (kind === 'stopped') releaseCarryovers('stopped')
+      if (!meta.internal) {
+        settleQueueAfterRun(meta, kind)
+        if (meta.quoteOwner !== 'queue') {
+          restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
+        }
       }
       compose(message)
       persist()
@@ -1398,7 +1481,12 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     function completeRunSuccess(): void {
       compose()
-      drainQueue()
+      if (assistantQueueReadyHead(queue)) {
+        drainQueue()
+        if (phase.kind === 'input') maybeStartPendingContinuation()
+        return
+      }
+      maybeStartPendingContinuation()
     }
 
     /** 引导中断时先取消挂起提问卡（respond cancelled）并摘出部分输出/工具/卡片快照。 */
@@ -1810,10 +1898,11 @@ export function batchEntry(d: Deps): AssistantEntry {
       stream?: boolean,
       proposal?: boolean,
       nativeSession?: AgentNativeSessionRequest,
+      carryover?: { libraryId: string; conversationId: string },
     ): Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null> =>
       d.ask(
         { config: route.config, model: route.model }, system, user, runId, reasoning, json,
-        mcpScope, images, stream, proposal, route.intent, nativeSession,
+        mcpScope, images, stream, proposal, route.intent, nativeSession, carryover,
       )
     const reasoningNow = (): AssistantReasoningState | null => {
       const route = routeNow()
@@ -1865,6 +1954,10 @@ export function batchEntry(d: Deps): AssistantEntry {
       libraryId: string
       previous: AssistantNativeSessionBinding | null
       handoff: AssistantHandoffPlan
+      /** 尚未交付给该绑定的已完成子代理结果（按内容指纹去重，迟到更新可重新进入） */
+      pendingSubagentResults: readonly import('../../core/ai/subagent-context.ts').SubagentPromptResult[]
+      /** 本轮 prompt 实际注入的子代理结果水位键；成功后写回绑定 */
+      injectedSubagentKeys: string[]
     }
     type NativeAskDecision =
       | { kind: 'none' }
@@ -1900,6 +1993,10 @@ export function batchEntry(d: Deps): AssistantEntry {
         binding: previous,
         libraryId: d.libraryId,
       })
+      const pendingSubagentResults = pendingSubagentPromptResults(turnsSnapshot, {
+        libraryId: d.libraryId,
+        deliveredItemIds: previous?.deliveredItemIds,
+      })
       const request: AgentNativeSessionRequest = {
         libraryId: d.libraryId,
         ...(previous ? { previous } : {}),
@@ -1916,6 +2013,8 @@ export function batchEntry(d: Deps): AssistantEntry {
           libraryId: d.libraryId,
           previous,
           handoff,
+          pendingSubagentResults,
+          injectedSubagentKeys: [],
         },
       }
     }
@@ -1987,9 +2086,94 @@ export function batchEntry(d: Deps): AssistantEntry {
           ? { deliveredItemIds: [...plan.previous.deliveredItemIds] }
           : {}),
       }
-      const keys = deliveredItemIds ?? plan.handoff.coveredItemIds
+      const keys = [...new Set([
+        ...(deliveredItemIds ?? plan.handoff.coveredItemIds),
+        ...plan.injectedSubagentKeys,
+      ])]
       const next = keys.length > 0 ? withNativeSessionDeliveredItems(base, keys, Date.now()) : base
       nativeSessions = upsertNativeSessionBinding(nativeSessions, next)
+      return true
+    }
+
+    function maybeStartPendingContinuation(): void {
+      if (closed || phase.kind !== 'input' || pendingWakes.length === 0) return
+      if (!valid() || queue.confirming !== undefined) return
+      const native = nativeRouteOfRoute(routeNow())
+      const revision = assistantPermissionRevision(permission)
+      const eligible = pendingWakes.some(entry =>
+        entry.libraryId === d.libraryId
+        && entry.permissionMode === permission.mode
+        && entry.permissionRevision === revision
+        && native !== null
+        && entry.provider === native.provider
+        && entry.providerInstance === native.providerInstance)
+      pendingWakes = []
+      if (!eligible) return
+      askQuestion(t('ui.ai.subagent.continuationQuestion'), { internal: true })
+    }
+
+    function lateSubagent(message: AiLateSubagentMessage): boolean {
+      if (closed) return false
+      if (!d.libraryId || message.libraryId !== d.libraryId) return false
+      if (message.conversationId !== id) return false
+      if (message.kind === 'released') {
+        pendingWakes = pendingWakes.filter(entry => entry.turnId !== message.turnId)
+        pendingLate = pendingLate.filter(entry => entry.turnId !== message.turnId)
+        return true
+      }
+      const applied = applyLateSubagentToTurns(turns, message)
+      if (!applied) {
+        if (live?.runId === message.turnId) pendingLate.push(message)
+        return false
+      }
+      if (!applied.changed) return false
+      turns.splice(0, turns.length, ...applied.turns)
+      persist()
+      if (runtimeRef) {
+        sink.refreshActive(runtimeRef)
+        sink.streamChanged(runtimeRef)
+      }
+      if (!message.wake) return true
+      const wakeKey = lateSubagentWakeKey(message)
+      if (handledWakes.has(wakeKey)) return true
+      handledWakes.add(wakeKey)
+      const meta = turnMetaByRun.get(message.turnId)
+      const native = nativeRouteOfRoute(routeNow())
+      const revision = assistantPermissionRevision(permission)
+      const permissionMatches = meta !== undefined
+        && meta.permissionMode === permission.mode
+        && meta.permissionRevision === revision
+      const instanceMatches = meta !== undefined
+        && meta.provider === message.provider
+        && meta.providerInstance === message.providerInstance
+        && native !== null
+        && native.provider === message.provider
+        && native.providerInstance === message.providerInstance
+      const libraryMatches = valid() && d.libraryId === message.libraryId
+      const decision = decideLateSubagentWake({
+        phase: phase.kind,
+        wake: message.wake,
+        libraryMatches,
+        turnFound: true,
+        permissionMatches,
+        instanceMatches,
+        hasResult: hasLateSubagentResult(applied.item),
+        alreadyHandled: false,
+      })
+      if (decision === 'ignore') return true
+      pendingWakes = [
+        ...pendingWakes.filter(entry => entry.key !== wakeKey),
+        {
+          key: wakeKey,
+          turnId: message.turnId,
+          libraryId: message.libraryId,
+          provider: message.provider,
+          providerInstance: message.providerInstance,
+          permissionMode: permission.mode,
+          permissionRevision: revision,
+        },
+      ]
+      if (decision === 'start') maybeStartPendingContinuation()
       return true
     }
 
@@ -2313,6 +2497,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       // 提交中不切权限：中途提交可能被误判取消失败或执行撤销，回执不再同一权限。
       if (closed || phase.kind === 'submitting' || phase.kind === 'closed') return
       permission = assistantPermissionSwitch(permission, mode)
+      releaseCarryovers('stopped')
       invalidateConsent()
       persist()
       if (phase.kind === 'proposal') {
@@ -2704,6 +2889,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
 
     const askQuestion = (question: string, options: SendAttemptOptions = {}): 'started' | 'rejected' => {
+      const internal = options.internal === true
       const askedAt = Date.now()
       if (phase.kind !== 'input') return 'rejected'
       const route = routeNow()
@@ -2735,11 +2921,14 @@ export function batchEntry(d: Deps): AssistantEntry {
       const nativePlan = nativeDecision.kind === 'ok' ? nativeDecision.plan : null
       const frozenReasoning = reasoningNow()?.selected ?? ''
       const steers = options.steers?.length ? cloneAssistantSteers(options.steers) : undefined
-      const quoteOwner: GeneratingRunMeta['quoteOwner'] = options.quoteOwner
-        ?? (steers?.length ? 'turn' : options.quotes !== undefined ? 'queue' : 'composer')
+      const quoteOwner: GeneratingRunMeta['quoteOwner'] = internal
+        ? 'turn'
+        : options.quoteOwner
+          ?? (steers?.length ? 'turn' : options.quotes !== undefined ? 'queue' : 'composer')
       let sentQuotes: AssistantQuote[] = []
       let sentTaken = false
       const beginSend = (): AssistantQuote[] => {
+        if (internal) return []
         if (!sentTaken) {
           sentTaken = true
           if (options.quotes !== undefined || steers?.length) {
@@ -2752,17 +2941,19 @@ export function batchEntry(d: Deps): AssistantEntry {
         return sentQuotes
       }
       const failSetup = (message: string): void => {
-        if (quoteOwner === 'queue') {
-          inflightQuotes = []
-          queue = assistantQueueAfterOutcome(queue, { kind: 'failed' })
-        } else {
-          restoreDraftIfEmpty(assistantSteerTurnText(question, steers ?? []))
+        if (!internal) {
+          if (quoteOwner === 'queue') {
+            inflightQuotes = []
+            queue = assistantQueueAfterOutcome(queue, { kind: 'failed' })
+          } else {
+            restoreDraftIfEmpty(assistantSteerTurnText(question, steers ?? []))
+          }
         }
         compose(message)
       }
 
-      const included = assistantRefs(materials.scope)
-      const intent = assistantIntent(question)
+      const included = internal ? [] : assistantRefs(materials.scope)
+      const intent = internal ? 'qa' : assistantIntent(question)
       if (intent !== 'qa') {
         if (attachments.length > 0) {
           compose(t('ui.ai.attachments.readOnly'))
@@ -2781,7 +2972,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           return 'rejected'
         }
       }
-      const pendingRead = d.loadReadable && included.length
+      const pendingRead = !internal && d.loadReadable && included.length
         ? d.loadReadable(included.map(source => source.id))
         : undefined
       const proceed = async (): Promise<void> => {
@@ -2795,9 +2986,9 @@ export function batchEntry(d: Deps): AssistantEntry {
         return
       }
       const pageId = currentPageId()
-      const references = materialRefs()
+      const references = internal ? [] : materialRefs()
       const sentMentions: AssistantSessionMention[] = references.map(ref => ({ id: ref.id, kind: ref.kind, name: ref.name }))
-      const sentAttachments: AssistantSessionMessageAttachment[] = attachments.map(item => ({
+      const sentAttachments: AssistantSessionMessageAttachment[] = internal ? [] : attachments.map(item => ({
         id: item.id,
         name: item.name,
         kind: item.kind,
@@ -2806,10 +2997,12 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(item.kind === 'image' && item.mime ? { mime: item.mime } : {}),
         ...(item.kind === 'image' && item.dataUrl ? { dataUrl: item.dataUrl } : {}),
       }))
-      const imagePayloads = attachments
-        .map(item => assistantAttachmentImagePayload(item))
-        .filter((item): item is { mime: string; dataUrl: string } => item !== null)
-      const textAttachments = attachments.filter(item => item.kind !== 'image')
+      const imagePayloads = internal
+        ? []
+        : attachments
+          .map(item => assistantAttachmentImagePayload(item))
+          .filter((item): item is { mime: string; dataUrl: string } => item !== null)
+      const textAttachments = internal ? [] : attachments.filter(item => item.kind !== 'image')
       const hasImages = imagePayloads.length > 0
       const hasTextAttachments = textAttachments.length > 0
       const includedIssues = included.some(source => assistantSourceIssue(d.kb, source, pageId))
@@ -2825,7 +3018,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       })
       const missingText = real.some(source => source.text === undefined || source.incomplete !== undefined)
       const hasTextNotes = !missingText && real.some(source => (source.text ?? '').trim() !== '' || (source.nodes?.length ?? 0) > 0)
-      const notes = [
+      const notes = internal ? [] : [
         ...real.filter(source => (source.text ?? '').trim() !== '' || (source.nodes?.length ?? 0) > 0).map(source => ({
           name: sourceName(source.id) || t('ui.ai.assistant.untitledBlock'),
           text: source.text!,
@@ -2833,17 +3026,47 @@ export function batchEntry(d: Deps): AssistantEntry {
         })),
         ...textAttachments.map(item => ({ name: item.name, text: item.text })),
       ]
+      const subagentResultsNow = () => collectSubagentPromptResults(turns, {
+        ...(d.libraryId ? { libraryId: d.libraryId } : {}),
+      })
+      const subagentResultsFor = (plan: NativeAskPlan | null) =>
+        plan ? plan.pendingSubagentResults : subagentResultsNow()
+      const recordInjectedSubagentResults = (
+        plan: NativeAskPlan | null,
+        promptUser: string,
+        results: readonly import('../../core/ai/subagent-context.ts').SubagentPromptResult[],
+      ) => {
+        if (!plan || results.length === 0) return
+        let listed: unknown[] = []
+        try {
+          const parsed: unknown = JSON.parse(promptUser)
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const rows = (parsed as { subagentResults?: unknown }).subagentResults
+            if (Array.isArray(rows)) listed = rows
+          }
+        } catch {
+          listed = []
+        }
+        const keys = results.filter(result => listed.some(item => {
+          if (!item || typeof item !== 'object') return false
+          const row = item as { id?: unknown; text?: unknown; name?: unknown }
+          return row.id === result.id && row.text === result.text
+            && (row.name ?? undefined) === (result.name ?? undefined)
+        })).map(subagentPromptResultKey)
+        plan.injectedSubagentKeys = [...new Set(keys)]
+      }
 
       const runChat = async (
         chat: AssistantChatPrompt,
         sourceCount: number,
         attachmentCount: number,
         images: readonly { mime: string; dataUrl: string }[],
-        mcpScope: 'read' | 'write',
+        mcpScope: 'none' | 'read' | 'write',
         proposal = false,
       ) => {
         const meta: GeneratingRunMeta = {
           runId, kind: 'chat', question,
+          ...(internal ? { internal: true } : {}),
           quotes: cloneAssistantQuotes(sentQuotes), steers: steers ?? [], quoteOwner,
           ...(options.queueItem ? { originQueueItem: cloneAssistantQueueItem(options.queueItem) } : {}),
         }
@@ -2902,12 +3125,13 @@ export function batchEntry(d: Deps): AssistantEntry {
         }
         const stopRun = () => {
           cancelGenerating = undefined
+          releaseCarryovers('stopped')
           if (live === owner) {
             cancelLiveCards(owner, 'stopped')
             if (!closed && owner.cards.length > 0) {
               const work = finishLive(owner)
               turns.push(createAssistantSessionTurnMessage({
-                question, text: '', sources: [],
+                question, text: '', sources: [], runId,
                 askedAt, answeredAt: Date.now(),
                 ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
                 ...(sentMentions.length ? { mentions: sentMentions } : {}),
@@ -2940,9 +3164,12 @@ export function batchEntry(d: Deps): AssistantEntry {
         })
         try {
           const chatPrompt = withNativePrompt(nativePlan, chat.prompt)
+          const carryover = nativePlan?.provider === 'opencode-acp' && d.libraryId
+            ? { libraryId: d.libraryId, conversationId: id }
+            : undefined
           const reply = await askRoute(
             route, chatPrompt.system, chatPrompt.user, runId, frozenReasoning || undefined,
-            false, mcpScope, images, Boolean(d.onStream), proposal, nativePlan?.request,
+            false, mcpScope, images, Boolean(d.onStream), proposal, nativePlan?.request, carryover,
           )
           if (phase !== run) return
           const completedAt = Date.now()
@@ -2962,8 +3189,9 @@ export function batchEntry(d: Deps): AssistantEntry {
             target: assistantAgentRouteKey(route),
             material: assistantMaterialKey([]),
           }
+          recordTurnMeta(runId, nativePlan)
           turns.push(createAssistantSessionTurnMessage({
-            question, text: answer, sources: [],
+            question, text: answer, sources: [], runId,
             askedAt, answeredAt: completedAt,
             ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
             ...(sentMentions.length ? { mentions: sentMentions } : {}),
@@ -2973,6 +3201,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             ...work,
           }))
           if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
+          flushPendingLateForRun(runId)
           if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))) {
             return failRun(d.failure('bad-response'), meta)
           }
@@ -3012,7 +3241,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         const quotesForSend = beginSend()
         let chat: AssistantChatPrompt
         try {
-          const context = {
+          const subagentResults = subagentResultsFor(nativePlan)
+          const context: AssistantChatContext = {
             libraryId: d.libraryId,
             references,
             notes,
@@ -3020,10 +3250,12 @@ export function batchEntry(d: Deps): AssistantEntry {
             quotes: quotesForSend,
             tools: { scope, edit: true as const, ...(proposal ? { proposal: true } : {}) },
             skills: skillsNow(),
+            ...(subagentResults.length ? { subagentResults } : {}),
           }
           chat = steers?.length
             ? buildAssistantSteeredChatInput(question, nativePlan ? [] : frozenTurns, context, steers)
             : assistantChatInput(question, nativePlan ? [] : frozenTurns, context)
+          recordInjectedSubagentResults(nativePlan, chat.prompt.user, subagentResults)
         } catch (e) {
           return failSetup(assistantError(e))
         }
@@ -3031,29 +3263,39 @@ export function batchEntry(d: Deps): AssistantEntry {
         return
       }
 
-      const useChat = hasImages || (!hasTextAttachments && !hasTextNotes)
+      const useChat = internal || hasImages || (!hasTextAttachments && !hasTextNotes)
       if (useChat) {
-        if (includedIssues) return compose(t('ui.ai.batch.scope'))
-        if (missingText) return compose(t('ui.ai.batch.changed'))
+        if (!internal && includedIssues) return compose(t('ui.ai.batch.scope'))
+        if (!internal && missingText) return compose(t('ui.ai.batch.changed'))
         const quotesForSend = beginSend()
-        const scope = assistantPermissionMcpScope(permission.mode)
-        const proposal = toolRoute && assistantPermissionProposesWrites(permission.mode)
+        const snapshotScope = assistantPermissionMcpScope(permission.mode)
+        const scope: 'none' | 'read' | 'write' = internal ? 'none' : snapshotScope
+        const proposal = !internal && toolRoute && assistantPermissionProposesWrites(permission.mode)
         let chat: AssistantChatPrompt
         try {
-          const context = {
-            libraryId: d.libraryId,
-            references,
-            notes,
-            attachments: attachments.map(item => item.name),
-            ...(toolRoute
-              ? { tools: { scope, ...(proposal ? { proposal: true } : {}) } }
-              : {}),
-            quotes: quotesForSend,
-            skills: skillsNow(),
-          }
+          const subagentResults = subagentResultsFor(nativePlan)
+          const context: AssistantChatContext = internal
+            ? {
+                libraryId: d.libraryId,
+                skills: skillsNow(),
+                ...(subagentResults.length ? { subagentResults } : {}),
+              }
+            : {
+                libraryId: d.libraryId,
+                references,
+                notes,
+                attachments: attachments.map(item => item.name),
+                ...(toolRoute
+                  ? { tools: { scope: snapshotScope, ...(proposal ? { proposal: true } : {}) } }
+                  : {}),
+                quotes: quotesForSend,
+                skills: skillsNow(),
+                ...(subagentResults.length ? { subagentResults } : {}),
+              }
           chat = steers?.length
             ? buildAssistantSteeredChatInput(question, nativePlan ? [] : frozenTurns, context, steers)
             : assistantChatInput(question, nativePlan ? [] : frozenTurns, context)
+          recordInjectedSubagentResults(nativePlan, chat.prompt.user, subagentResults)
         } catch (e) {
           return failSetup(assistantError(e))
         }
@@ -3093,10 +3335,24 @@ export function batchEntry(d: Deps): AssistantEntry {
           ? { question: round.question, answer: round.answer }
           : undefined
         if (round && !previous) round = undefined
-        input = assistantInput(sources, question, previous, references, quotesForSend, skillsNow())
+        const subagentResults = subagentResultsFor(nativePlan)
+        const buildMaterialInput = (
+          prevArg: { question: string; answer: string } | undefined,
+        ): AssistantPrompt => {
+          try {
+            return assistantInput(sources, question, prevArg, references, quotesForSend, skillsNow(), subagentResults)
+          } catch (error) {
+            if (subagentResults.length > 0 && error instanceof BatchIssue && error.code === 'limit') {
+              return assistantInput(sources, question, prevArg, references, quotesForSend, skillsNow())
+            }
+            throw error
+          }
+        }
+        input = buildMaterialInput(previous)
         const steeredInput = steers?.length
           ? withAssistantSteerPrompt(input, steers, 'qa', 65536)
           : input
+        recordInjectedSubagentResults(nativePlan, steeredInput.prompt.user, subagentResults)
         askPrompt = steeredInput.prompt
       } catch (e) {
         return failSetup(assistantError(e))
@@ -3134,9 +3390,12 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
       })
       try {
+        const carryover = nativePlan?.provider === 'opencode-acp' && d.libraryId
+          ? { libraryId: d.libraryId, conversationId: id }
+          : undefined
         const reply = await askRoute(
           route, askPrompt.system, askPrompt.user, runId, frozenReasoning || undefined,
-          true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request,
+          true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request, carryover,
         )
         if (phase !== run) return
         const completedAt = Date.now()
@@ -3163,8 +3422,9 @@ export function batchEntry(d: Deps): AssistantEntry {
           target: assistantAgentRouteKey(route),
           material: assistantMaterialKey(material),
         }
+        recordTurnMeta(runId, nativePlan)
         turns.push(createAssistantSessionTurnMessage({
-          question, text: answer, sources: parsed.sources,
+          question, text: answer, sources: parsed.sources, runId,
           askedAt, answeredAt: completedAt,
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
           ...(sentMentions.length ? { mentions: sentMentions } : {}),
@@ -3174,6 +3434,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...work,
         }))
         if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
+        flushPendingLateForRun(runId)
         if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))) {
           return failRun(d.failure('bad-response'), meta)
         }
@@ -3277,6 +3538,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       questionResolved,
       answerQuestion,
       cancelPendingQuestions,
+      lateSubagent,
       initialize: error => compose(error),
       draft: () => draft,
       draftChanged: value => {
@@ -3376,6 +3638,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       destroy: () => {
         if (closed) return
         closed = true
+        releaseCarryovers('session-deleted')
         if (phase.kind === 'proposal') d.proposals?.discard(phase.review.runId)
         stopLive()
         const cancel = cancelGenerating
