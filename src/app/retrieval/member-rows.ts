@@ -20,16 +20,17 @@
  */
 import {
   BELONGS_TO_PROP,
+  aliasesOf,
   blockLabel,
-  hasIdentity,
+  blockSummary,
   iconOf,
   membersOf,
   prop,
-  summaryText,
   tagIdsOf,
   walkForest,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { exactNameHit, matchedNameOf } from '../../core/search/match-source.ts'
 import { fullNamePinyinEquals, fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
 import { markNameParts } from '../../core/search/query.ts'
 import type { Block } from '../../core/index.ts'
@@ -46,7 +47,8 @@ export interface MemberTagRef {
 
 export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): Row[] {
   const rows: Row[] = []
-  const want = query.trim().toLowerCase()
+  const raw = query.trim()
+  const want = raw.toLowerCase()
   const selfId = deps.selfBlockId()
   const exactExists = { hit: false }
   if (tag.tagId) {
@@ -62,25 +64,34 @@ export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): 
     // 第二段先能选、选后落点事务补上面，口径在落点处合一。
     const memberIds = membersOf(tag.tagId!, deps.forest())
     walkForest(deps.forest(), (b) => {
-      if (b.id === selfId || hasIdentity(b)) return
+      if (b.id === selfId) return
       const tagged = memberIds.has(b.id) || tagIdsOf(b).includes(tag.tagId!)
       const belongs = prop<string[]>(b, BELONGS_TO_PROP)?.includes(tag.tagId!) ?? false
       if (!tagged && !belongs) return
-      const name = summaryText(b.content, find).trim()
+      const name = blockSummary(b, find).trim()
       if (name === '') return
-      if (name.toLowerCase() === want || fullNamePinyinEquals(name, query)) exactExists.hit = true
-      // 多词是 AND（与全局搜索同一份语义），每词字面或发音；空词仍列该标签的全部成员。
-      // 只认成员自己的文本：锚定标签名对每个成员都成立，纳入判据等于不过滤。
-      if (!fuzzyNameTermsMatch(name, want)) return
-      // 呈现摘要 ＋ 唯一兜底（过滤与显示同一份摘要文本；多词按 AND，与其它候选面同一份词法）
-      const label = blockLabel(b, find)
+      // 身份块（页／标签…）的名字住在地址里：按地址全集匹配，副别名也要搜得到
+      const named = aliasesOf(b).length > 0 ? matchedNameOf(b, raw) : null
+      if (raw !== '' && named === null && !fuzzyNameTermsMatch(name, want)) return
+      if (
+        name.toLowerCase() === want ||
+        fullNamePinyinEquals(name, query) ||
+        (aliasesOf(b).length > 0 && exactNameHit(b, raw))
+      ) {
+        exactExists.hit = true
+      }
+      // 点名的别名要露出来自证（显示主名、搜索命中副别名时不能装作是主名命中的）
+      const label = named && !named.isPrimary ? named.text : blockLabel(b, find)
+      const aliasHint = named && !named.isPrimary
+        ? t('ui.nameChoice.aliasOf', { alias: named.text, name: blockLabel(b, find) })
+        : ''
       hits.push({
         modified: b.modified,
         row: {
           id: `retrieval/obj/${b.id}`,
           label: `#${label}`,
-          ...(query.trim() !== '' ? { parts: [{ text: '#' }, ...markNameParts(label, query)] } : {}),
-          hint: `#${tag.name}`,
+          ...(raw !== '' ? { parts: [{ text: '#' }, ...markNameParts(label, query)] } : {}),
+          hint: [aliasHint, `#${tag.name}`].filter(Boolean).join(' · '),
           // 实例是普通块：空白但占位（iconOf 给显式图标让路——实例配了脸就跟着走）
           icon: iconOf(b) ?? '',
           group: 'retrieval/1-instance',

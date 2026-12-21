@@ -16,14 +16,13 @@
 import {
   addressesOf,
   blockLabel,
+  blockSummary,
   displayNameOf,
   findInForest,
-  hasIdentity,
   hasList,
   iconOf,
   normalizeAlias,
   pureListOf,
-  summaryText,
   primaryAliasOf,
   tagIdsOf,
   walkForest,
@@ -155,10 +154,8 @@ function slashRows(query: string, deps: TriggerDeps): Row[] {
  * ⚠️ 实例行与纯页面行保持既有语义，不随标签行默认键切换。
  * ⚠️ 空查询不列实例：`#` 刚敲下时先给「有哪些标签」，实例靠继续打字收窄；
  *    否则一屏就是全库带标签的块，滚滚不到底。
- * ⚠️ 实例行**排除身份块与空正文块**：
- *    · 身份块（页／标签／日记／定义／查询）的正文是名字或投影，不是「一次出现」的描述；
- *    · 空正文的成员多半是「刚被 chip 归类、还没写字」的宿主块 —— 引用它会显示「无标题」，
- *      这不是用户想提及的对象。正在打字的这一块也排除（引用自己没有意义）。
+ * ⚠️ 实例行与成员栏同一个候选集合（`props._tags` 挂着就是这个标签的实例，不看它自己
+ *    是不是页／标签／身份块）；只排除无可读文本的块与正在打字的这一块（引用自己没有意义）。
  */
 function instanceRows(tags: readonly Block[], want: string, deps: TriggerDeps): Row[] {
   if (want === '') return []
@@ -179,9 +176,9 @@ function instanceRows(tags: readonly Block[], want: string, deps: TriggerDeps): 
   const selfId = deps.selfBlockId()
   const hits: { row: Row; modified: number }[] = []
   walkForest(deps.forest(), (b) => {
-    if (b.id === selfId || hasIdentity(b)) return
-    // 纯行内元素块（只有引用/链接）以呈现摘要为准——plainText 为空不代表块没有可读文本
-    const name = summaryText(b.content, (id) => findInForest(deps.forest(), id)).trim()
+    if (b.id === selfId) return
+    // 纯行内元素块（只有引用/链接）与身份块（页／标签名字在地址里）都以呈现摘要为准
+    const name = blockSummary(b, (id) => findInForest(deps.forest(), id)).trim()
     if (name === '') return
     const ids = tagIdsOf(b).filter((id) => matched.has(id))
     if (ids.length === 0) return
