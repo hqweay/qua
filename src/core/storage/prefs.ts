@@ -1063,7 +1063,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 布尔偏好只认 true/false：坏值回默认（运行期自动检查）
     updatesAuto: typeof p.updatesAuto === 'boolean' ? p.updatesAuto : true,
     updatesSeenVersion: typeof p.updatesSeenVersion === 'string' ? p.updatesSeenVersion : '',
-    // Enter 拆块风格只认两档；缺省/坏值回 Roam（当前既有行为）
+    // Enter 拆块风格只认两档；缺省/坏值回默认档（当前既有行为）
     enterStyle: p.enterStyle === 'logseq' ? 'logseq' : 'roam',
     // 布尔偏好只认 true/false：坏值回默认（图片 AVIF 默认关，避免静默做有损改写）
     imageAvif: typeof p.imageAvif === 'boolean' ? p.imageAvif : false,

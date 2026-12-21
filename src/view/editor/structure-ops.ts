@@ -218,7 +218,7 @@ export class StructOps {
     const parent = loc.parent
     if (style === 'logseq') {
       const len = plainLen(content)
-      // 块首（非空且非选区删后）：原块一字不动，上方插空块（与 Roam 同一约束）
+      // 块首（非空且非选区删后）：原块一字不动，上方插空块（与默认档同一约束）
       if (!cut && offset === 0 && len > 0) {
         const above = mkBlock('')
         const curStyle = styleOf(loc.block)
@@ -238,7 +238,7 @@ export class StructOps {
         tx.move(id, plan.parentId, plan.index)
         return { caret: { id, off: 0 } }
       }
-      // Logseq 风格：原块留左半（id/属性/子树/折叠态全不动），右半富文本进新块
+      // 原块留左半档：id/属性/子树/折叠态全不动，右半富文本进新块
       const [left, right] = splitRuns(content, offset)
       const parts = splitAnnos(annos, offset)
       if (cut || (offset > 0 && offset < len)) {

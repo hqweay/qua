@@ -52,7 +52,7 @@ interface SettingsPrefs {
   calendar: CalendarDisplayPrefs
   /** 块下属性区的密度档 */
   propsDensity: 'summary' | 'list'
-  /** Enter 拆块风格（设备态）：默认 Roam */
+  /** Enter 拆块风格（设备态）：默认档 */
   enterStyle: 'roam' | 'logseq'
   /** 新导入静态图片压成 AVIF（设备态） */
   imageAvif: boolean
@@ -1432,7 +1432,7 @@ export class SettingsFace {
   }
 
   /**
-   * **Enter 拆块风格**（设备态）：Roam 默认／Logseq 两档。
+   * **Enter 拆块风格**（设备态）：默认档／原块留左档两档。
    *
    * 只影响段落中间按 Enter 的归属与落点；块尾、空块反缩进、块首与根块两档一致。
    */

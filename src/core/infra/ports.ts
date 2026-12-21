@@ -307,7 +307,7 @@ export interface App {
   selectEmbedHost(hostId: string): boolean
   /** 代码岛纵向越界交回外层；没有相邻行时返回 false，光标留在岛内 */
   leaveCodeIsland(dir: -1 | 1): boolean
-  /** 当前 Enter 拆块风格（设备偏好；默认 Roam） */
+  /** 当前 Enter 拆块风格（设备偏好；默认档） */
   enterStyle(): EnterStyle
   /* 页面 */
   listPages(): { id: string; title: string; icon: string; blocks: number }[]

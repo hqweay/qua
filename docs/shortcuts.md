@@ -6,7 +6,7 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 
 | Key | What it does |
 |---|---|
-| `Enter` / `⇧Enter` | split a block / create a child (configure the mid-block split style under Settings → Interface → Enter split style: Roam / Logseq) |
+| `Enter` / `⇧Enter` | split a block / create a child (configure the mid-block split style under Settings → Interface → Enter split style) |
 | `Tab` / `⇧Tab` | indent / outdent |
 | `⌘⇧N` | new page (asks for a name; an existing page opens instead) |
 | `⌘⏎` | toggle to-do completion |

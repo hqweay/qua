@@ -740,7 +740,7 @@ export function enterKind(doc: Doc, id: string, offset: number): 'split' | 'chil
 }
 
 /**
- * Enter 新块落点（Logseq 风格段中拆出的右半块与块尾新建共用）：
+ * Enter 新块落点（原块留左半档拆出的右半块与块尾新建共用）：
  * 展开且有活子块 ⇒ 首个子块；折叠或无子块 ⇒ 下一同级。
  */
 export function enterPlacementOf(doc: Doc, id: string): 'child' | 'sibling' {

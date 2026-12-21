@@ -274,7 +274,7 @@ const WINDOW_SLACK = 4
 type RefBadgeSource = (ids: readonly string[]) => Promise<Map<string, readonly RelationEdge[]> | null>
 let refBadgeSource: RefBadgeSource | null = null
 const refBadgeCache = new Map<string, readonly RelationEdge[]>()
-/** 本会话里本地事务改过的目标代数：在飞的旧批查回来时不能覆盖更新的本地值 */
+/** 当前运行里本地事务改过的目标代数：在飞的旧批查回来时不能覆盖更新的本地值 */
 const refBadgeTouchedAt = new Map<string, number>()
 /** 本地先给即时值、待派生表落盘后还要再查一次的目标 */
 const refBadgePendingRefresh = new Set<string>()
