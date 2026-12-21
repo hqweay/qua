@@ -346,8 +346,8 @@ export function mountAssistantModelPicker(input: {
 
   modelPane.append(search, list)
 
-  const reasoningPanel = el('div', 'batch-reasoning-panel')
-  reasoningPanel.hidden = true
+  const modeSide = el('div', 'batch-mode-side')
+  modeSide.hidden = true
   const modePanel = el('div', 'batch-mode-panel')
   modePanel.hidden = true
   const modeHead = el('div', 'batch-mode-head')
@@ -360,6 +360,9 @@ export function mountAssistantModelPicker(input: {
   const modeNote = el('p', 'batch-mode-note')
   modeNote.hidden = true
   modePanel.append(modeHead, modeList, modeNote)
+  modeSide.append(modePanel)
+  const reasoningPanel = el('div', 'batch-reasoning-panel')
+  reasoningPanel.hidden = true
   const reasoningSection = el('div', 'batch-reasoning-section')
   const reasoningHead = el('div', 'batch-reasoning-head')
   const reasoningTitle = el('span', 'batch-reasoning-title', t('ui.ai.reasoning.pickerTitle'))
@@ -376,14 +379,14 @@ export function mountAssistantModelPicker(input: {
   const reasoningNote = el('p', 'batch-reasoning-note')
   reasoningNote.hidden = true
   reasoningSection.append(reasoningHead, slider, reasoningNote)
-  reasoningPanel.append(modePanel, reasoningSection)
+  reasoningPanel.append(reasoningSection)
 
   const issue = el('div', 'batch-model-issue')
   issue.hidden = true
   issue.setAttribute('role', 'status')
 
-  layout.append(rail, modelPane, reasoningPanel)
-  root.append(layout, issue)
+  layout.append(rail, modelPane, modeSide)
+  root.append(layout, reasoningPanel, issue)
 
   function refreshState(): void {
     current = callbacks.state()
@@ -774,7 +777,8 @@ export function mountAssistantModelPicker(input: {
   }
 
   function syncSidePanel(): void {
-    reasoningPanel.hidden = modePanel.hidden && reasoningSection.hidden
+    modeSide.hidden = modePanel.hidden
+    reasoningPanel.hidden = reasoningSection.hidden
   }
 
   function renderReasoning(): void {

@@ -4478,7 +4478,7 @@
   color: var(--ui-text-tertiary);
   line-height: var(--ui-lh-normal);
 }
-.batch-reasoning-panel {
+.batch-mode-side {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-3);
@@ -4490,16 +4490,24 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.batch-mode-side[hidden] { display: none; }
+/* 推理强度固定为模型菜单整体下方的独立横条（跨两栏），不占右侧模式栏。 */
+.batch-reasoning-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  flex: none;
+  min-width: 0;
+  padding: var(--ui-gap-3) var(--ui-gap-4) var(--ui-gap-4);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface-sunken);
+}
 .batch-reasoning-panel[hidden] { display: none; }
 .batch-reasoning-section {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2);
   min-width: 0;
-}
-/* 推理强度固定在右栏底部；模式在上，权限 footer 仍由菜单底部承担。 */
-.batch-reasoning-section:not([hidden]) {
-  margin-top: auto;
 }
 .batch-reasoning-section[hidden] { display: none; }
 .batch-mode-panel {
@@ -4509,10 +4517,6 @@
   min-width: 0;
 }
 .batch-mode-panel[hidden] { display: none; }
-.batch-mode-panel:not([hidden]) + .batch-reasoning-section:not([hidden]) {
-  padding-top: var(--ui-gap-3);
-  border-top: var(--ui-sep) solid var(--ui-border-subtle);
-}
 .batch-mode-head {
   display: flex;
   align-items: center;
@@ -4720,12 +4724,17 @@
   overflow-x: hidden;
   overflow-y: auto;
 }
-.batch-model-menu[data-layout='stacked'] .batch-reasoning-panel {
+.batch-model-menu[data-layout='stacked'] .batch-mode-side {
   flex: none;
   width: 100%;
   max-height: min(12rem, 34vh);
   border-left: 0;
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.batch-model-menu[data-layout='stacked'] .batch-reasoning-panel {
+  max-height: min(10rem, 30vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .batch-model-menu[data-layout='stacked'] .batch-provider-rail {
   flex-direction: row;

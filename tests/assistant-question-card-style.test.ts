@@ -56,7 +56,11 @@ test('侧边助手分割线与模型菜单推理底部：不挡拖宽、保留�
     overlays,
     /#dock-right\[data-assistant='1'\]\s*>\s*\.dock-resize[^{]*\{\s*display:\s*none/, '分割线不隐藏/不拦截调宽手柄',
   )
-  assert.match(overlays, /\.batch-reasoning-section:not\(\[hidden\]\)\s*\{[^}]*margin-top:\s*auto;/, '推理强度固定在模型菜单右栏底部')
+  assert.match(overlays, /\.batch-reasoning-panel\s*\{[^}]*border-top:\s*var\(--ui-sep\)\s+solid\s+var\(--ui-border-subtle\);/, '推理强度恢复为模型菜单整体下方的独立横条')
+  assert.doesNotMatch(overlays, /\.batch-reasoning-panel\s*\{[^}]*border-left:/, '推理强度不再占用右侧栏')
+  assert.match(overlays, /\.batch-mode-side\s*\{[^}]*border-left:\s*var\(--ui-sep\)\s+solid\s+var\(--ui-border-subtle\);/, '模式区保留右侧栏')
+  assert.match(picker, /layout\.append\(rail, modelPane, modeSide\)/, '模型菜单主布局保留提供方轨/模型列/模式右栏')
+  assert.match(picker, /root\.append\(layout, reasoningPanel, issue\)/, '推理强度作为整体横条挂在模型菜单底部')
   assert.match(picker, /modePanel\.append\(modeHead, modeList, modeNote\)/, '保留原生模式区')
   assert.match(assistant, /this\.modelPermissionFooter\.append\(this\.permissionSlot\)/, '保留权限 footer')
 })
