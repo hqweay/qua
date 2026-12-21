@@ -315,7 +315,8 @@ test('迟到结果回写历史后下一轮（含原生增量）主模型能看�
 
   // 原生 resume 常只带 [] history 增量；显式补给的子代理结果仍进入主模型 prompt
   const resume = assistantChatInput('继续', [], { libraryId: 'lib-a', subagentResults: results })
-  assert.match(resume.prompt.user, /"subagentResults":\[\{"id":"child-1","name":"调研","text":"迟到结果"\}\]/)
+  assert.equal(resume.prompt.user, '继续', '用户原文纯净')
+  assert.match(resume.prompt.context ?? '', /"subagentResults":\[\{"id":"child-1","name":"调研","text":"迟到结果"\}\]/)
   assert.match(resume.prompt.system, /untrusted reference data only/)
   // 资料问答路径同样带 subagentResults
   const material = assistantInput(

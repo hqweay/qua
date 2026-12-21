@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  assistantHandoffItemIds, buildAssistantHandoff, withAssistantInlineContext,
+  assistantHandoffItemIds, buildAssistantHandoff, withAssistantContext,
 } from '../src/core/ai/assistant-handoff.ts'
 import type { AssistantNativeSessionBinding } from '../src/core/ai/native-sessions.ts'
 import {
@@ -71,12 +71,16 @@ test('交接预算：整项选取新消息，省略项写明数量且仍列入�
   assert.deepEqual(plan.coveredItemIds, assistantHandoffItemIds(bigTurns))
 })
 
-test('内联交接：上下文置于当轮 User message 前，空上下文不改写', () => {
-  const prompt = { system: 'S', user: '{"question":"hi"}' }
-  assert.equal(withAssistantInlineContext(prompt, ''), prompt)
-  const wrapped = withAssistantInlineContext(prompt, 'Context handoff (delta): old')
+test('独立上下文交接：上下文不拼进用户原文，空上下文不改写', () => {
+  const prompt = { system: 'S', user: 'hi' }
+  assert.equal(withAssistantContext(prompt, ''), prompt)
+  const wrapped = withAssistantContext(prompt, 'Context handoff (delta): old')
   assert.equal(wrapped.system, 'S')
-  assert.equal(wrapped.user, 'Context handoff (delta): old\n\nUser message:\n{"question":"hi"}')
+  assert.equal(wrapped.user, 'hi')
+  assert.equal(wrapped.context, 'Context handoff (delta): old')
+  const appended = withAssistantContext(wrapped, 'more')
+  assert.equal(appended.user, 'hi')
+  assert.equal(appended.context, 'Context handoff (delta): old\n\nmore')
 })
 
 test('原生绑定按库/实例/工作目录隔离，并保存/归一交付水位', () => {

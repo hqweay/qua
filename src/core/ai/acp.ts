@@ -100,6 +100,15 @@ export function acpClientCapabilities(): Record<string, unknown> {
   return { _meta: { [ACP_CHILD_SESSION_UPDATES_CAPABILITY]: true } }
 }
 
+/** ACP `sessionCapabilities.systemPrompt` 声明了才可把 system 放进会话生命周期请求。 */
+export function acpSessionSystemPromptSupported(initializeResult: unknown): boolean {
+  const result = parseAcpObject(initializeResult)
+  const agentCaps = result ? parseAcpObject(result.agentCapabilities) : null
+  const sessionCaps = agentCaps ? parseAcpObject(agentCaps.sessionCapabilities) : null
+  const systemPrompt = sessionCaps ? sessionCaps.systemPrompt : undefined
+  return systemPrompt === true || parseAcpObject(systemPrompt) !== null
+}
+
 export interface AcpChildUpdateParams {
   rootSessionId: string
   childSessionId: string

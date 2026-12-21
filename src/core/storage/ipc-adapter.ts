@@ -161,6 +161,7 @@ export interface LibraryBridge {
     model: string
     user: string
     system?: string
+    context?: string
     json?: boolean
     temperature?: number
     /** 思考档位 option id；缺省/空串不发送扩展参数 */

@@ -16,6 +16,7 @@ import {
   acpPermissionAllowOption,
   acpReasoningConfigOption,
   acpRequest,
+  acpSessionSystemPromptSupported,
   acpUpdateEvents,
   parseAcpLine,
   parseAcpObject,
@@ -24,6 +25,7 @@ import {
 import { parseAcpInitializeCapabilities } from './acp-registry.ts'
 import { acpNativeContinuation } from './acp-route.ts'
 import type { AgentNativeSessionOutcome } from './native-sessions.ts'
+import { withDegradedTurnContext } from './prompt-context.ts'
 import type { AgentCarryoverContext } from './subagent-carryover.ts'
 import type { AiFailure } from './provider.ts'
 import type { AiStreamEvent } from './stream.ts'
@@ -80,7 +82,7 @@ export interface AcpNativeConversation {
   /** 已验证旧绑定的 nativeId；存在表示本轮必须续接，不允许静默新建 */
   expectedNativeId?: string
   /** 真实续接成功后的增量输入；未续接不使用 */
-  resumePrompt?: { system?: string; user: string }
+  resumePrompt?: { system?: string; user: string; context?: string }
   /**
    * legacy：OpenCode 已知支持 resume/load（维持先 resume 失败再 load）；
    * advertised：自定义 ACP 仅按 initialize 真实能力决定可发送的续接方法，均不支持则显式 unsupported。
@@ -162,7 +164,12 @@ export interface AcpConversationInput {
   /** 空临时目录等隔离工作目录；缺省回落到 home */
   workDir?: string
   home: string
+  /** 用户原文；系统与上下文走独立通道，不拼进这里 */
   prompt: string
+  /** 独立系统指令（按 ACP 声明能力选择 systemPrompt / embeddedContext / 回退内联） */
+  system?: string
+  /** 独立上下文数据（历史/引用/笔记/交接等；不拼进用户原文） */
+  context?: string
   /** 非 null 时发 session/set_config_option(model)；非法/默认模型由调用方折算为 null */
   modelValue: string | null
   /** 非空时在 session/new（或后续恢复）后、prompt 前应用所选原生模式并确认响应 */
@@ -401,11 +408,20 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
   if (init === 'exit') return waitExit()
   if (init.error !== undefined) return protocolFail(acpErrorText(init.error))
   const native = input.native
+  const initCaps = parseAcpInitializeCapabilities(init.result)
   const continuation = native
     ? native.policy === 'legacy'
       ? { canResume: true, canLoad: true, supported: true }
-      : acpNativeContinuation(parseAcpInitializeCapabilities(init.result))
+      : acpNativeContinuation(initCaps)
     : null
+  const sessionSystemPromptSupported = acpSessionSystemPromptSupported(init.result)
+  const lifecycleSystem = native?.expectedNativeId !== undefined && native.resumePrompt !== undefined
+    ? native.resumePrompt.system
+    : input.system
+  const lifecycleSystemPrompt = sessionSystemPromptSupported
+    && typeof lifecycleSystem === 'string' && lifecycleSystem.trim() !== ''
+    ? { mode: 'append' as const, content: [{ type: 'text' as const, text: lifecycleSystem }] }
+    : undefined
   let resumed = false
   let sessionResult: Record<string, unknown> | null = null
   const mcpServers = input.mcpServers
@@ -429,6 +445,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       sessionId: native.expectedNativeId,
       cwd: input.workDir ?? input.home,
       mcpServers,
+      ...(lifecycleSystemPrompt !== undefined ? { systemPrompt: lifecycleSystemPrompt } : {}),
     }
     const desired = continuation.canResume ? 'session/resume' : 'session/load'
     let reply = await raceExit(request(desired, resumeParams))
@@ -477,6 +494,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     const session = await raceExit(request('session/new', {
       cwd: input.workDir ?? input.home,
       mcpServers,
+      ...(lifecycleSystemPrompt !== undefined ? { systemPrompt: lifecycleSystemPrompt } : {}),
     }))
     if (session === 'exit') return waitExit()
     if (session.error !== undefined) return protocolFail(acpErrorText(session.error))
@@ -561,14 +579,20 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
   }
   // 回放可能晚于 resume/load 响应到达；直到真正发 prompt 前都不把历史/子事件并入本轮流。
   replaying = false
-  const promptText = resumed && native?.resumePrompt !== undefined
-    ? (native.resumePrompt.system !== undefined && native.resumePrompt.system !== ''
-      ? `${native.resumePrompt.system}\n\n${native.resumePrompt.user}`
-      : native.resumePrompt.user)
-    : input.prompt
+  const resumePrompt = resumed ? native?.resumePrompt : undefined
+  const turnPrompt = resumePrompt !== undefined ? resumePrompt.user : input.prompt
+  const turnSystem = resumePrompt !== undefined ? resumePrompt.system : input.system
+  const turnContext = resumePrompt !== undefined ? resumePrompt.context : input.context
+  let textBlock = turnPrompt
+  if (!sessionSystemPromptSupported && typeof turnSystem === 'string' && turnSystem.trim() !== '') {
+    // 不支持 sessionCapabilities.systemPrompt 的 ACP 无系统通道：受信系统指令只能回退前缀
+    textBlock = `${turnSystem}\n\n${textBlock}`
+  }
+  // 上下文绝不进入系统/instructions/resource 块；未经 MCP 预处理的直接调用只能显式降级到用户文本
+  textBlock = withDegradedTurnContext(textBlock, turnContext)
   const reply = await raceExit(request('session/prompt', {
     sessionId,
-    prompt: [{ type: 'text', text: promptText }],
+    prompt: [{ type: 'text', text: textBlock }],
   }))
   if (reply === 'exit') return waitExit()
   if (reply.error !== undefined) return protocolFail(acpErrorText(reply.error))

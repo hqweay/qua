@@ -116,6 +116,13 @@ function makeAcpHarness(script: (ctx: {
     run: async () => ({ ok: false, code: null, stdout: '', stderr: '', error: 'spawn' }),
     createTempDir: () => '/tmp/qua-acp-work',
     removeTempDir: () => {},
+    writeTempFile: (() => {
+      let tempSeq = 0
+      return () => `/tmp/qua-acp-temp-${++tempSeq}`
+    })(),
+    removeTempFile: () => {},
+    writeWorkFile: () => true,
+    removeWorkFile: () => {},
     ensureSessionDir: (scope) => {
       sessionScopes.push(scope)
       return '/tmp/qua-native-session'
@@ -210,7 +217,7 @@ test('runAgentChat OpenCode 流式：走 ACP JSON-RPC，思考/回答/工具增�
     if (msg.method === 'session/prompt') {
       const params = msg.params as { sessionId?: string; prompt?: { type?: string; text?: string }[] }
       assert.equal(params.sessionId, 'sess-1')
-      assert.equal(params.prompt?.[0]?.text, 'SYS\n\nUSER')
+      assert.equal(params.prompt?.[0]?.text, 'USER')
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-1', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '先想' } } } })
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-1', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '再想' } } } })
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '答' } } } })
@@ -410,7 +417,7 @@ test('原生 ACP 新建：稳定 cwd、无历史省略、session/new 返回 crea
     if (msg.method === 'session/prompt') {
       const params = msg.params as { sessionId?: string; prompt?: { text?: string }[] }
       assert.equal(params.sessionId, 'native-1')
-      assert.equal(params.prompt?.[0]?.text, 'SYS\n\nFULL-HISTORY')
+      assert.equal(params.prompt?.[0]?.text, 'FULL-HISTORY')
       send({
         jsonrpc: '2.0',
         method: 'session/update',
@@ -494,7 +501,7 @@ test('原生 ACP 续接优先 resume：响应无 id、回放不进入本轮、�
       assert.equal(resumed, true)
       const params = msg.params as { sessionId?: string; prompt?: { text?: string }[] }
       assert.equal(params.sessionId, 'native-1')
-      assert.equal(params.prompt?.[0]?.text, 'SYS\n\nINCREMENT-ONLY')
+      assert.equal(params.prompt?.[0]?.text, 'INCREMENT-ONLY')
       send({
         jsonrpc: '2.0',
         method: 'session/update',

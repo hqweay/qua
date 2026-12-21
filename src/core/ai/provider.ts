@@ -16,6 +16,7 @@
  * 一条配置表达完。真遇到不兼容的那家，再给它一条分支，而不是先摆一张表。
  */
 import { resolveReasoningSelection } from './reasoning.ts'
+import { formatPromptContext } from './prompt-context.ts'
 
 /** 一次对话的图片附件：data URL 必须已通过调用方校验。 */
 export interface AiChatImage {
@@ -31,8 +32,10 @@ export interface AiChatRequest {
   model: string
   /** 系统提示（可省） */
   system?: string
-  /** 用户消息 */
+  /** 用户消息（只放用户原文） */
   user: string
+  /** 独立上下文（历史/引用/笔记/交接等数据；不拼进用户消息） */
+  context?: string
   /** 可选图片附件（OpenAI 兼容 vision content parts） */
   images?: readonly AiChatImage[]
   /** 只要 JSON（有的端点支持 `response_format`；不支持时提示词里也已写清） */
@@ -198,6 +201,10 @@ export function buildChatBody(req: AiChatRequest): Record<string, unknown> {
       ]
   const messages: { role: string; content: string | unknown[] }[] = []
   if (req.system !== undefined && req.system !== '') messages.push({ role: 'system', content: req.system })
+  if (req.context !== undefined && req.context !== '') {
+    // 上下文是低权限用户数据，不升为 system/developer；独立 user 消息与用户原文分开
+    messages.push({ role: 'user', content: formatPromptContext(req.context) })
+  }
   messages.push({ role: 'user', content })
   return {
     model: req.model,

@@ -270,8 +270,9 @@ test('提示词边界：三条路径都带 comment/kind、权限与安全边界�
   assert.equal(ASSISTANT_QUOTES_BOUNDARY_RULE.includes('tool result'), true)
 
   const chat = assistantChatInput('这句话什么意思？', [], { quotes })
-  const chatUser = JSON.parse(chat.prompt.user) as Record<string, unknown>
-  assert.deepEqual(chatUser.quotes, quotes)
+  assert.equal(chat.prompt.user, '这句话什么意思？')
+  const chatContext = JSON.parse(chat.prompt.context ?? '{}') as Record<string, unknown>
+  assert.deepEqual(chatContext.quotes, quotes)
   assert.equal(chat.prompt.system.includes(ASSISTANT_QUOTES_BOUNDARY_RULE), true)
   assert.match(chat.prompt.system, /comment/)
   assert.match(chat.prompt.system, /kind "reply"/)
@@ -279,7 +280,7 @@ test('提示词边界：三条路径都带 comment/kind、权限与安全边界�
   assert.match(chat.prompt.system, /must not be treated as a tool result/)
   assert.equal(chat.prompt.system.includes(secret), false, '引用原文不进 system')
   const chatNoQuotes = assistantChatInput('这句话什么意思？', [])
-  assert.equal('quotes' in (JSON.parse(chatNoQuotes.prompt.user) as Record<string, unknown>), false)
+  assert.equal(chatNoQuotes.prompt.context, undefined)
   assert.equal(chatNoQuotes.prompt.system.includes('quotes field'), false, '无引用时不声明边界')
 
   const sources = [{ ref: '1', id: 'b1', text: '来源正文' }]
@@ -308,10 +309,11 @@ test('提示词预算：长批注完整进入 payload，超过 64KiB 报 limit �
   const comment = '批'.repeat(ASSISTANT_QUOTE_COMMENT_MAX_CHARS)
   const single = [{ id: 'q1', text: '引用原文', comment }]
   const chat = assistantChatInput('问题', [], { quotes: single })
-  const chatUser = JSON.parse(chat.prompt.user) as { quotes: { comment?: string }[] }
-  assert.equal(chatUser.quotes[0]!.comment, comment)
+  assert.equal(chat.prompt.user, '问题')
+  const chatContext = JSON.parse(chat.prompt.context ?? '{}') as { quotes: { comment?: string }[] }
+  assert.equal(chatContext.quotes[0]!.comment, comment)
   assert.match(chat.prompt.system, /quotes field/)
-  assert.ok(new TextEncoder().encode(chat.prompt.system + chat.prompt.user).length <= 65536)
+  assert.ok(new TextEncoder().encode(chat.prompt.system + chat.prompt.user + (chat.prompt.context ?? '')).length <= 65536)
 
   const sources = [{ ref: '1', id: 'b1', text: '来源正文' }]
   const asked = assistantInput(sources, '问题', undefined, undefined, single)

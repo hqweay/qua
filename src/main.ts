@@ -2642,8 +2642,9 @@ function makeAiChat(
   nativeSession?: AgentNativeSessionRequest,
   carryover?: { libraryId: string; conversationId: string },
   delegation?: { sessionId: string; libraryId: string; allow: boolean; parentSessionId?: string; parentTaskId?: string },
+  context?: string,
 ) => Promise<AiChatResult> {
-  return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession, carryover, delegation) => {
+  return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession, carryover, delegation, context) => {
     const ai = prefs().ai
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
@@ -2653,6 +2654,7 @@ function makeAiChat(
       model: target.model,
       system: prependGlobalSystemPrompt(ai.globalSystemPrompt, system),
       user,
+      ...(context !== undefined && context !== '' ? { context } : {}),
       json,
       ...(reasoning ? { reasoning } : {}),
       ...(intent?.mode ? { mode: intent.mode } : {}),
@@ -5919,10 +5921,10 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
     })
     return typeof off === 'function' ? off : () => {}
   },
-  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession, carryover, delegation) =>
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession, carryover, delegation, context) =>
     makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId, intent)(
       system, user, json ?? true, reasoning, mcpScope, images,
-      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession, carryover, delegation,
+      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession, carryover, delegation, context,
     ),
   cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
   releaseSubagents: req => LIBRARY_BRIDGE?.aiReleaseSubagents?.(req),
