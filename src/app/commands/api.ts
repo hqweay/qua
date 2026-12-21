@@ -376,7 +376,8 @@ export function apiCommands(
     if (typeof markdown !== 'string' || markdown.trim() === '') throw badArgs('markdown is required')
     if (args.parent === undefined) throw badArgs('parent is required')
     const parentRef = parseBlockRef(args.parent, 'parent')
-    let paragraphStyle: 'preserve' | 'outline' = 'preserve'
+    // 缺省 outline：机器写入没有窗口呈现可跟，落可嵌套的大纲块；要保 Markdown 段落样式显式传 document
+    let paragraphStyle: 'preserve' | 'outline' = 'outline'
     if (args.mode !== undefined) {
       if (args.mode !== 'outline' && args.mode !== 'document') throw badArgs("mode must be 'outline' or 'document'")
       paragraphStyle = args.mode === 'outline' ? 'outline' : 'preserve'

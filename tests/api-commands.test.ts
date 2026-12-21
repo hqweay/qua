@@ -80,7 +80,7 @@ test('insert：parent alias 已存在 ⇒ 复用页、parentCreated=false、多�
   assert.equal(plainText(roots[0]!.children[0]!.content), '正文行')
 })
 
-test('insert：mode outline 时段落不写 p、document 与缺省保 p；非法 mode 拒', () => {
+test('insert：缺省与 mode outline 段落不写 p、显式 document 才保 p；非法 mode 拒', () => {
   const { cmds, kb } = setup()
   const md = '# 题\n正文一段'
   const r1 = cmds.apiInsertMarkdown({ markdown: md, parent: { alias: '收件箱' }, mode: 'outline' })
@@ -94,7 +94,7 @@ test('insert：mode outline 时段落不写 p、document 与缺省保 p；非法
   const r3 = cmds.apiInsertMarkdown({ markdown: md, parent: { alias: '收件箱' } })
   assert.equal(r3.ok, true)
   if (!r3.ok) return
-  assert.equal(prop(kb.get(r3.rootIds[0]!)!.children[0]!, '_style'), 'p', '缺省保 p（存量行为不变）')
+  assert.equal(prop(kb.get(r3.rootIds[0]!)!.children[0]!, '_style'), undefined, '缺省落大纲块')
   const bad = cmds.apiInsertMarkdown({ markdown: md, parent: { alias: '收件箱' }, mode: 'weird' })
   assert.equal(bad.ok, false)
   if (!bad.ok) assert.equal(bad.error.code, 'bad-args')

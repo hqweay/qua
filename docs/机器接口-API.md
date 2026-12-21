@@ -168,7 +168,7 @@ ownerTag 需要两笔事务的特例外，每个写命令是一笔无撤销事�
 | `markdown` | ✓ | 非空 Markdown 原文（标题定层级、列表缩进成子块、`>` 引文成引文块、围栏成代码块、表格落成大纲表格容器） |
 | `parent` | ✓ | BlockRef：`{date}` 剪到那天、`{alias}` 剪到某页、`{id}` 指定块下 |
 | `index` | | 非负数字，父块子块中的插入位（缺省末尾；非数/负数 `bad-args`） |
-| `mode` | | `outline \| document`；`outline` 段落落普通大纲块，`document`（缺省，兼容旧行为）段落保留 `p` 样式 |
+| `mode` | | `outline \| document`；`outline`（缺省）段落落普通大纲块，`document` 段落保留 `p` 样式 |
 | `tags` | | NameRef[]，同笔挂到**每棵根**上（不含子块）；不存在则建 |
 | `props` | | 属性名 → 自然值，同笔挂到每棵根 |
 

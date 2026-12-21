@@ -191,7 +191,7 @@ export const API_COMMAND_OPS: readonly ApiCommandOp[] = [
         mode: {
           type: 'string',
           enum: ['outline', 'document'],
-          description: 'Paragraph handling: outline = paragraphs become plain outline blocks; document = paragraphs keep paragraph style (default document).',
+          description: 'Paragraph handling: outline = paragraphs become plain outline blocks (default); document = paragraphs keep paragraph style.',
         },
         tags: nameRefListSchema('Tags applied to every inserted root; missing names create tags.'),
         props: naturalPropsSchema('Property name -> natural value (select: NameRef, ref: BlockRef; arrays for multi-value). Must already exist.'),
