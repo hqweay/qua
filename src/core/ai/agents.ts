@@ -2948,6 +2948,10 @@ async function runAgentChatBody(
     text: string
     failureText: string
     toolSeen: boolean
+    /** CLI stdin 仅有合法结构化协议帧且无未识别行；用于工具轮空正文放行 */
+    protocolClean?: boolean
+    /** 未识别的 stdout 行，供空正文失败分类（不当作正文） */
+    strayText?: string
     usage?: AiUsageTokens
     failure?: AiFailure
     session?: AgentNativeSessionOutcome
@@ -3114,11 +3118,14 @@ async function runAgentChatBody(
     consume(decoder.end())
     const text = decoder.text().slice(0, 200000)
     const failureText = decoder.errorText()
+    const strayText = decoder.strayText()
     const base: AttemptResult = {
       result,
       text,
       failureText,
       toolSeen,
+      protocolClean: decoder.structuredOnly(),
+      ...(strayText !== '' ? { strayText } : {}),
       ...(decoder.usage() ? { usage: decoder.usage() } : {}),
     }
     if (nativeCliPlan === undefined || scanner === undefined) return base
@@ -3185,9 +3192,15 @@ async function runAgentChatBody(
         else if (res.error === 'aborted') failure = 'cancelled'
         else if (res.error === 'spawn') failure = 'no-config'
         else if (!res.ok) failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
-        else if (current.text === '' && !(current.toolSeen && current.failureText.trim() === ''
-          && (useAcp || req.agent === 'opencode'))) {
-          failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
+        else if (current.text === '' && !(
+          (useAcp && current.toolSeen && current.failureText.trim() === '')
+          || (!useAcp && req.agent === 'opencode' && current.toolSeen && current.failureText.trim() === ''
+            && res.stderr.trim() === '' && current.protocolClean === true)
+        )) {
+          const structured = current.failureText.trim() !== ''
+            ? current.failureText
+            : res.stderr.trim() === '' ? current.strayText ?? '' : ''
+          failure = classifyCliFailure(res.stderr, res.stdout, structured)
         }
       }
       if (failure === null) {

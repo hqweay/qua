@@ -1471,20 +1471,40 @@ test('CLI 自动重连：已出现工具事件（含无流订阅）不重试；�
   assert.equal(aborted.runLog.length, 1, '取消后不再发起第二次尝试')
 })
 
-test('OpenCode CLI 兼容路径：仅结构化工具事件 + 正常退出成功空正文；无事件空输出仍失败', async () => {
+test('OpenCode CLI 兼容路径：仅结构化工具事件 + 正常退出成功空正文；stderr/stdout 错误与无事件空输出仍失败', async () => {
+  const toolLine = JSON.stringify({
+    type: 'tool_use',
+    part: { id: 'p1', tool: 'delegate_task', state: { status: 'completed' } },
+  }) + '\n'
   const toolOnly = makeOps({
     execs: { opencode: '/opt/opencode' },
-    runs: () => ({
-      ok: true, code: 0, stderr: '',
-      stdout: JSON.stringify({
-        type: 'tool_use',
-        part: { id: 'p1', tool: 'delegate_task', state: { status: 'completed' } },
-      }) + '\n',
-    }),
+    runs: () => ({ ok: true, code: 0, stderr: '', stdout: toolLine }),
   })
   assert.deepEqual(await runAgentChat({
     agent: 'opencode', model: 'default', user: 'hi',
   }, toolOnly.ops), { ok: true, text: '' })
+
+  for (const [stderr, reason] of [
+    ['401 Unauthorized: invalid api key', 'auth'],
+    ['429 too many requests', 'rate-limited'],
+    ['insufficient quota', 'quota'],
+  ] as const) {
+    const failed = makeOps({
+      execs: { opencode: '/opt/opencode' },
+      runs: () => ({ ok: true, code: 0, stderr, stdout: toolLine }),
+    })
+    assert.deepEqual(await runAgentChat({
+      agent: 'opencode', model: 'default', user: 'hi',
+    }, failed.ops), { ok: false, reason }, `工具事件后 stderr 错误保留 ${reason}`)
+  }
+
+  const strayError = makeOps({
+    execs: { opencode: '/opt/opencode' },
+    runs: () => ({ ok: true, code: 0, stderr: '', stdout: `${toolLine}Error: 429 too many requests\n` }),
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode', model: 'default', user: 'hi',
+  }, strayError.ops), { ok: false, reason: 'rate-limited' }, '工具事件后 stdout 纯文本错误不得当空正文成功')
 
   const empty = makeOps({
     execs: { opencode: '/opt/opencode' },
