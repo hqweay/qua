@@ -267,8 +267,13 @@
 .layer-compact .layer-hint {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 38%;
+  max-width: 28%;
   text-align: right;
+}
+.layer-compact .layer-foot {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* 子表单层（属性值等）：没有候选行，自己排值控件与动作；父层仍在栈里。
    只纵向滚：横向溢出是宽度账算错的表象（显式宽被夹、内容最小宽顶出），
