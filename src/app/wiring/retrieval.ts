@@ -1003,12 +1003,16 @@ function showMenu(req: MenuRequest): void {
    * 组合期同样不动：编辑上下文仍然属于输入法，不抢走它的选区。
    */
   document.addEventListener('focusin', (e) => {
-    if (selBarEditor === null) return
     const target = e.target
     if (!(target instanceof Node)) return
     if (target instanceof Element && target.closest('.selbar')) return
     const ed = getEd()
     if (ed.probe.isComposing) return
+    if (selBarEditor === null) {
+      // 浮层关闭把焦点还回编辑器时气泡已收掉：按当前（恢复后的）选区重新评判一次
+      if (ed.container.contains(target)) refreshSelectionBar()
+      return
+    }
     if (ed === selBarEditor && ed.container.contains(target)) return
     dismissSelectionBar()
   })
