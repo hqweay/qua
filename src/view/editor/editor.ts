@@ -99,6 +99,7 @@ import { RowProjection, type RowFilter } from './row-projection.ts'
 import {
   clearMarks as clearRunsMarks,
   isEmptyContent,
+  isMentionFlavor,
   MARK_KINDS,
   markDescriptors,
   marksInRange,
@@ -116,6 +117,7 @@ import {
   type MarkPatch,
   type Marks,
   type MathRun,
+  type RefFlavor,
   type RefRun,
   type Run as InlineRun,
   type RunWithId,
@@ -883,21 +885,21 @@ interface EditBase {
 /**
  * 浮层选中之后的**落点**（由触发字符那一栏决定，不由行决定）。
  *
- * · `ref`：正文里插一枚指向它的引用（`flavor:'#'` 就是行内标签的露面）；
+ * · `ref`：正文里插一枚指向它的引用（`flavor:'#'` 普通提及 / `'tag'` 显式行内标签）；
  * · `newObj`：同一笔里建出标签块（缺则建）＋ 建一条住森林顶层的记录，再插指向记录的露面；
  * · `tag`：**只归类**——抹掉触发词、把标签写进本块的 `_tags`（行尾出 chip）。
  */
 export type AcceptPick =
-  /** `anchor` 只在别名点名时由浮层带上（见 `RowPick.page.anchor`）；主名路径不带，改名跟随。
-   *  `promoteTag`：目标此刻只有页脸，被 `#` 域当类别引用——同笔先补 `tag` 面再插引用 */
-  | { kind: 'ref'; to: string; label: string; flavor?: '#'; anchor?: string; promoteTag?: string }
+  /** `anchor` 只在别名点名时由浮层带上（见 `RowPick.page.anchor`）；主名路径不带，改名跟随。 */
+  | { kind: 'ref'; to: string; label: string; flavor?: RefFlavor; anchor?: string }
   | { kind: 'newObj'; name: string; tagId: string }
   | { kind: 'newPage'; name: string }
   /** ⌥↵ 的另一条路：不建页，以查询词造一个普通块（宿主下一兄弟位）并插引用 */
   | { kind: 'newBlock'; name: string }
   /** 新标签是**目标**；三种键各给一个落点（默认 `assign` 块标签 / `⌥↵` `inline` 行内 / `⇧↵` `instance` 新实例） */
   | { kind: 'newTag'; name: string; action: 'inline' | 'assign' | 'instance' }
-  | { kind: 'tag'; name: string }
+  /** 归类到已有对象：给 `id` 就直接按 id 写归属（页面/实例同笔补 `tag` 露面），不给才按名解析 */
+  | { kind: 'tag'; name: string; id?: string }
 
 export class BlockEditor {
   container: HTMLElement
@@ -4618,7 +4620,7 @@ export class BlockEditor {
     let text = ''
     if (run.t === 'ref') {
       const view = resolveRef((id) => this.store.find(id), run)
-      text = run.flavor === '#' ? `#${view.label}` : view.label
+      text = isMentionFlavor(run.flavor) ? `#${view.label}` : view.label
     } else if (run.t === 'link') {
       text = run.v
     } else if (run.t === 'math') {
@@ -4676,7 +4678,7 @@ export class BlockEditor {
       const lookup = tagLookupOf(this.store.blocks, this.store)
       let target: Block | null = null
       try {
-        target = run.flavor === '#' ? ensureTagInTx(lookup, label, tx) : ensurePageInTx(lookup, label, tx)
+        target = isMentionFlavor(run.flavor) ? ensureTagInTx(lookup, label, tx) : ensurePageInTx(lookup, label, tx)
       } catch (e) {
         // 名字被一个未装载的块占着 ⇒ 不按名字新建（新 id 指不到原来的目标）；留作 dangling
         if (e instanceof AliasClaimError) {

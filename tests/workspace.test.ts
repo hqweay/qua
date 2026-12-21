@@ -58,11 +58,38 @@ test('parseWorkspace: 比当前新的版本 ⇒ too-new（绝不 seed 覆盖）'
   })
 })
 
-test('parseWorkspace: 旧版本 ⇒ expired（显式作废分支）', () => {
-  assert.deepEqual(parseWorkspace(valid({ version: WORKSPACE_VERSION - 1 })), {
+test('parseWorkspace: 旧版本 ⇒ expired（显式作废分支；仅支持 v55 无损迁移）', () => {
+  assert.deepEqual(parseWorkspace(valid({ version: WORKSPACE_VERSION - 2 })), {
     status: 'expired',
-    version: WORKSPACE_VERSION - 1,
+    version: WORKSPACE_VERSION - 2,
   })
+})
+
+test('parseWorkspace: v55 → v56 无损迁移（旧引用不猜重分类，版本抬到当前）', () => {
+  const oldContent = [
+    { id: 'r1', t: 'ref', to: 't1', flavor: '#' },
+    { id: 'r2', t: 'ref', to: 'r1', flavor: '#' },
+  ]
+  const raw = valid({
+    version: WORKSPACE_VERSION - 1,
+    blocks: [blk({ content: oldContent })],
+  })
+  const r = parseWorkspace(raw)
+  assert.equal(r.status, 'ok')
+  if (r.status !== 'ok') return
+  assert.equal(r.ws.version, WORKSPACE_VERSION)
+  assert.deepEqual(r.ws.blocks[0]?.content, oldContent, '旧 flavor:# 原样保留，不重分类/不改写')
+})
+
+test('parseWorkspace: v56 接受互斥 flavor:tag，拒绝未知 flavor', () => {
+  const ok = valid({
+    blocks: [blk({ content: [{ id: 'r1', t: 'ref', to: 'r1', flavor: 'tag' }] })],
+  })
+  assert.equal(parseWorkspace(ok).status, 'ok')
+  const bad = valid({
+    blocks: [blk({ content: [{ id: 'r1', t: 'ref', to: 'r1', flavor: 'other' }] })],
+  })
+  assert.deepEqual(parseWorkspace(bad), { status: 'corrupt', reason: 'shape' })
 })
 
 test('parseWorkspace: JSON 坏了 ⇒ corrupt(parse)', () => {

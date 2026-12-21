@@ -92,13 +92,15 @@ export const LIBRARY_FORMAT = 1
  * v26 给 `assets` 加 **OCR 两列**（`ocr_text`／`ocr_rev`）：图内文字是资产的派生来源，
  * 生命周期同资产行；`ocr_rev` 与当前不符 ＝ 待补算。索引面多一路来源（`ocr`），
  * 所以同时清空派生索引、状态落回 `pending`（与 v18 同一条做法）。内容不动。
+ * v28 内容 JSON 的 `RefRun` 扩展互斥风味 `'tag'`（显式行内标签）：旧行只含 `'#'`/缺席，
+ * 语义不变且无需改写；只抬版本（迁移步保留全部内容，不碰派生表）。
  *
  * **不做旧数据兼容**：是否写迁移由开发者按数据代价判断；写了的话 `judgeDbVersion` 判到
  * `migrate` 时按 `MIGRATIONS` 搬到当前形状，之后读写只认当前形状、不留双读分支；
  * 迁移步骤集中隔离，发布正式版时可整体删去。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 27
+export const DB_SCHEMA_VERSION = 28
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。

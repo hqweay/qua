@@ -510,6 +510,16 @@ export const MIGRATIONS: Migration[] = [
       writeMeta(db, META_KEYS.derivedState, 'pending')
     },
   },
+  {
+    to: 28,
+    up: () => {
+      /**
+       * **RefRun 扩展互斥可选风味 `'tag'`**（主动 Alt+Enter 的显式行内标签）。
+       * 只扩内容 JSON 的合法值域：旧行里的 `flavor:'#'`／缺席原样合法且语义不变，
+       * 不搬内容、不动派生表；版本号由开库事务抬到 28（迁移前已拍快照）。
+       */
+    },
+  },
 ]
 
 /**

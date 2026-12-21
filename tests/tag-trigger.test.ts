@@ -5,13 +5,34 @@
  *   · 标签行显别名，副字说明它指向主名；`Alt+Enter` 插入的行内标签读别名（anchor），
  *     `Enter` 默认归类不吃 anchor（chip 的脸是主名）；
  *   · 实例行的 hint 也要用命中的别名自证，而不是只写主名；
- *   · 实例行的归类落点仍报主名（`.tag`），身份是同一个标签块。
- * 固定分组顺序为标签 > 页面 > 实例；按键默认见 `tag-keys.ts`（标签/新建标签 `↵` 归类、`⌥↵` 行内）。
+ *   · 实例行的成员搜索/所属标签落点仍报主名（`.tag`），身份是同一个标签块。
+ * 固定分组顺序为标签 > 页面 > 实例；按键默认见 `tag-keys.ts`（`#`/`##` 所有行 `↵` 按原 id 归类、`⌥↵` 行内、`⇧↵` 实例选择/创建；仅成员二级选中已有实例保持引用不晋升）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { textRuns, type Block, type CtxKeys } from '../src/core/index.ts'
+import {
+  blockLabel,
+  copyTextOf,
+  fieldRows,
+  findInForest,
+  membersOf,
+  mkPropDef,
+  refRunKind,
+  refRunVisibleText,
+  resolveRef,
+  tagIdsOf,
+  tagMemberIds,
+  tagsById,
+  tagsOf,
+  textRuns,
+  type Block,
+  type CtxKeys,
+} from '../src/core/index.ts'
+import { parseWorkspaceValue, WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
 import { t } from '../src/core/infra/msg.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import { ensureTagAppearanceInTx } from '../src/core/kb/ensure-tag.ts'
+import { BlockStore } from '../src/core/model/store.ts'
 import { createTriggers, hashResultOf, type TriggerDeps } from '../src/app/retrieval/triggers.ts'
 import { hashTagKeyAction } from '../src/app/retrieval/tag-keys.ts'
 import { HASH_GROUP_CAP, resultCountFooter } from '../src/app/retrieval/hash-ranking.ts'
@@ -74,7 +95,7 @@ test('# 别名命中：标签行显别名并指向主名；实例行也用命中
   assert.equal(instance?.hint, '#看番记录、#看番记录簿', '实例行写命中的别名，逐字命中的排在前面')
   const instancePick = instance?.pick
   assert(instancePick?.kind === 'instance')
-  assert.equal(instancePick.tag, '番剧', '实例的归类落点仍是主名')
+  assert.equal(instancePick.tag, '番剧', '实例行成员搜索/所属标签落点仍是主名')
   assert.equal(instancePick.tagId, 't1', '⌥↵/⇧↵ 落到逐字点名的那个标签，不是块上排第一的标签')
 })
 
@@ -134,12 +155,12 @@ const mods = (m: Partial<PickMods> = {}): PickMods => ({
   ...m,
 })
 
-test('# 按键分派：已有/新建标签行默认块标签、Alt+Enter 行内；实例与纯页面保持旧映射', () => {
+test('# 按键分派：#/## 所有行默认按原 id 块标签、Alt+Enter 行内；仅成员二级保留引用', () => {
   const tagPick: RowPick = { kind: 'tag', id: 't1', name: '番剧', anchor: '看番记录' }
-  assert.deepEqual(hashTagKeyAction(tagPick, mods()), { kind: 'assign', name: '番剧' }, '默认 Enter 归类')
+  assert.deepEqual(hashTagKeyAction(tagPick, mods()), { kind: 'assign', id: 't1', name: '番剧' }, '默认 Enter 归类')
   assert.deepEqual(
     hashTagKeyAction(tagPick, mods({ altKey: true })),
-    { kind: 'ref', to: 't1', label: '番剧', flavor: '#', anchor: '看番记录' },
+    { kind: 'ref', to: 't1', label: '番剧', flavor: 'tag', anchor: '看番记录' },
     'Alt+Enter 行内标签读别名',
   )
   assert.deepEqual(
@@ -162,17 +183,199 @@ test('# 按键分派：已有/新建标签行默认块标签、Alt+Enter 行内�
   const pagePick: RowPick = { kind: 'tag', id: 'p1', name: '看番记录', promote: true }
   assert.deepEqual(
     hashTagKeyAction(pagePick, mods()),
-    { kind: 'ref', to: 'p1', label: '看番记录', flavor: '#', promoteTag: '看番记录' },
-    '纯页面行默认仍行内并同笔晋升',
+    { kind: 'assign', id: 'p1', name: '看番记录' },
+    '纯页面行默认 Enter 按原 id 归类',
   )
-  assert.deepEqual(hashTagKeyAction(pagePick, mods({ altKey: true })), { kind: 'assign', name: '看番记录' })
+  assert.deepEqual(
+    hashTagKeyAction(pagePick, mods({ altKey: true })),
+    { kind: 'ref', to: 'p1', label: '看番记录', flavor: 'tag' },
+    '纯页面行 Alt+Enter 插显式行内标签（不改目标露面）',
+  )
+  assert.deepEqual(hashTagKeyAction(pagePick, mods({ shiftKey: true })), {
+    kind: 'member',
+    tagId: 'p1',
+    name: '看番记录',
+  })
 
   const instPick: RowPick = { kind: 'instance', id: 'r1', name: '第一话', tag: '番剧', tagId: 't1' }
-  assert.deepEqual(hashTagKeyAction(instPick, mods()), { kind: 'ref', to: 'r1', label: '第一话', flavor: '#' })
-  assert.deepEqual(hashTagKeyAction(instPick, mods({ altKey: true })), { kind: 'assign', name: '番剧' })
+  assert.deepEqual(
+    hashTagKeyAction(instPick, mods()),
+    { kind: 'assign', id: 'r1', name: '第一话' },
+    '实例行默认 Enter 归类选中实例本身，不贴父标签',
+  )
+  assert.deepEqual(
+    hashTagKeyAction(instPick, mods({ altKey: true })),
+    { kind: 'ref', to: 'r1', label: '第一话', flavor: 'tag' },
+    '实例行 Alt+Enter 显式行内标签（不晋升目标）',
+  )
   assert.deepEqual(hashTagKeyAction(instPick, mods({ shiftKey: true })), { kind: 'member', tagId: 't1', name: '番剧' })
 
+  assert.deepEqual(
+    hashTagKeyAction(instPick, mods(), { instanceOnly: true }),
+    { kind: 'assign', id: 'r1', name: '第一话' },
+    '## 实例行默认 Enter 同样按原 id 归类为块标签',
+  )
+  assert.deepEqual(
+    hashTagKeyAction(instPick, mods({ altKey: true }), { instanceOnly: true }),
+    { kind: 'ref', to: 'r1', label: '第一话', flavor: 'tag' },
+    '## 实例行 Alt+Enter 显式行内标签',
+  )
+  assert.deepEqual(
+    hashTagKeyAction(instPick, mods(), { member: true }),
+    { kind: 'ref', to: 'r1', label: '第一话', flavor: '#' },
+    '第二段成员搜索选中已有实例保持引用语义',
+  )
+  assert.deepEqual(hashTagKeyAction(instPick, mods({ altKey: true }), { member: true }), {
+    kind: 'ref',
+    to: 'r1',
+    label: '第一话',
+    flavor: 'tag',
+  })
+
   assert.equal(hashTagKeyAction({ kind: 'newObj', name: 'x', tagId: 't1', tag: '番剧' }, mods({ altKey: true })), null)
+})
+
+test('# 按 id 补 tag 露面：只动 _lists；无别名因形状不变量不加露面但按 id 仍可归属/显示/搜回', () => {
+  const page: Block = {
+    id: 'p1',
+    content: textRuns('页面描述'),
+    children: [],
+    created: 1,
+    modified: 1,
+    props: {
+      _aliases: ['看番记录', '别名'],
+      _lists: ['page'],
+      _display: 'alias',
+      _tags: ['t1'],
+      _belongsTo: ['t1'],
+      custom: 'keep',
+    },
+  }
+  const noAlias = record('r1', '无别名实例', ['t1'])
+  const duplicate = {
+    ...record('r2', '无别名实例', ['t1']),
+    props: { _tags: ['t1'], _display: 'text' },
+  }
+  const store = new BlockStore([tag('t1', ['电影']), page, noAlias, duplicate])
+  const kb = new MemoryKb(store)
+  let promotedPage = false
+  let promotedNoAlias = false
+  let promotedDuplicate = false
+  kb.tx((tx) => {
+    promotedPage = ensureTagAppearanceInTx(tx, kb.get('p1')) !== null
+    promotedNoAlias = ensureTagAppearanceInTx(tx, kb.get('r1')) !== null
+    promotedDuplicate = ensureTagAppearanceInTx(tx, kb.get('r2')) !== null
+  })
+  assert.equal(promotedPage, true)
+  assert.equal(promotedNoAlias, true)
+  assert.equal(promotedDuplicate, true, '同名实例不得因撞名被拒，按原 id 各自补露面')
+  const after = kb.get('p1')
+  assert.deepEqual(after?.props?._lists, ['page', 'tag'], '给原 id 增加 tag 露面，保留 page')
+  assert.deepEqual(after?.props?._aliases, ['看番记录', '别名'], '别名原样保留')
+  assert.deepEqual(after?.props?._tags, ['t1'], '成员归属原样保留')
+  assert.deepEqual(after?.props?._belongsTo, ['t1'], '上级归属原样保留')
+  assert.equal(after?.props?._display, 'alias', '原 _display 不动')
+  assert.equal(after?.props?.custom, 'keep', '其它属性不动')
+  const r1 = kb.get('r1')
+  assert.deepEqual(r1?.content, textRuns('无别名实例'), '无别名实例正文不得被改写')
+  assert.equal(r1?.props?._aliases, undefined, '无别名实例不得新造别名/抢地址')
+  assert.equal(r1?.props?._display, undefined, '无显式显示模式的实例不得被写 _display')
+  assert.equal(r1?.props?._lists, undefined, '无别名块不写 tag 露面（形状不变量：在列表 ⇒ 有别名）')
+  assert.deepEqual(r1?.props?._tags, ['t1'], '实例的父标签成员归属保留')
+  const r2 = kb.get('r2')
+  assert.deepEqual(r2?.content, textRuns('无别名实例'), '同名实例正文不动')
+  assert.equal(r2?.props?._aliases, undefined, '同名实例不造别名、不因重名被拒')
+  assert.equal(r2?.props?._display, 'text', '原有 _display 保留')
+  assert.equal(r2?.props?._lists, undefined, '同名无别名实例同样不写 tag 露面')
+  assert.deepEqual(r2?.props?._tags, ['t1'], '旧归属原样保留')
+
+  // 无别名块不写 tag 露面（否则重启 parse corrupt），但 chip 文字与按 id 搜回仍成立
+  const tagMap = tagsById(store.blocks)
+  assert.equal(tagMap.get('r1'), undefined, '无别名块不进 tag 目录（形状不变量）')
+  assert.equal(blockLabel(r1!), '无别名实例', '无别名 chip 文字读正文投影')
+  const found = hashResultOf('无别名实例', hashDeps(store.blocks), { instanceOnly: true })
+  assert.equal(found.rows.filter((r) => r.pick?.kind === 'instance').length, 2, '无别名成员可再次搜回（含同名两条）')
+})
+
+test('# 补 tag 露面只写 _lists，可一步撤销回原状（保留原别名/_display/旧归属）', () => {
+  const rec: Block = {
+    ...record('r1', '正文描述', ['t1']),
+    props: { _aliases: ['有别名实例'], _tags: ['t1'], _display: 'text', _belongsTo: ['t1'] },
+  }
+  const store = new BlockStore([rec])
+  const kb = new MemoryKb(store)
+  const res = kb.tx((tx) => ensureTagAppearanceInTx(tx, kb.get('r1')))
+  assert.ok(res.result, '事务成功')
+  assert.deepEqual(kb.get('r1')?.props?._lists, ['tag'], '写入 tag 露面')
+  assert.deepEqual(kb.get('r1')?.props?._aliases, ['有别名实例'], '别名不动')
+  assert.equal(kb.get('r1')?.props?._display, 'text', '_display 不动')
+  const propOps = res.ops.filter((o) => o.e === 'prop' && o.name === '_lists')
+  assert.equal(propOps.length, 1, `应恰好产出 _lists 一条写 op：${JSON.stringify(res.ops)}`)
+  assert.ok(!res.ops.some((o) => o.e === 'prop' && (o.name === '_aliases' || o.name === '_display' || o.name === '_tags' || o.name === '_belongsTo')), `不得写别名/_display/旧归属：${JSON.stringify(res.ops)}`)
+  store.record(res.undo, null, 'other', Date.now())
+  store.undo(null, null)
+  const restored = kb.get('r1')
+  assert.equal(restored?.props?._lists, undefined, '撤销后 _lists 回到未露面')
+  assert.deepEqual(restored?.props?._aliases, ['有别名实例'], '撤销后别名原样')
+  assert.equal(restored?.props?._display, 'text', '撤销后 _display 原样')
+  assert.deepEqual(restored?.props?._tags, ['t1'], '旧归属原样保留')
+  assert.deepEqual(restored?.props?._belongsTo, ['t1'], '旧上级归属原样保留')
+  assert.deepEqual(restored?.content, textRuns('正文描述'), '正文原样保留')
+})
+
+test('# 无别名实例按原 id 作块标签：宿主归属按 id 解析标签/字段/成员/查询/重开，且不改目标身份、不影响 @ 普通引用', () => {
+  const def = mkPropDef('入榜理由', 'text', {}, 'p-reason')
+  const parent = tag('t1', ['番剧'])
+  const target: Block = {
+    ...record('r1', '无别名实例', ['t1']),
+    props: { _tags: ['t1'], _fieldDefs: [def.id] },
+  }
+  const host: Block = {
+    id: 'h1',
+    content: textRuns('宿主'),
+    children: [],
+    created: 1,
+    modified: 1,
+    props: { _tags: ['r1'] },
+  }
+  const forest = [parent, target, host, def]
+  const find = (id: string) => findInForest(forest, id)
+
+  assert.deepEqual(tagsById(forest).get('r1'), undefined, '标签目录仍只收 _lists:tag（不自动改目录）')
+  assert.deepEqual(tagsOf(host, forest).map((b) => b.id), ['r1'], '宿主的 _tags 按原 id 解析到无别名实例')
+  assert.deepEqual(
+    fieldRows(host, forest).map((row) => row.propId),
+    [def.id],
+    '按原 id 归属的标签声明直接由宿主继承',
+  )
+  assert.deepEqual([...tagMemberIds('r1', forest)], ['h1'], '标签成员按 _tags 的 id 反查')
+  assert.deepEqual([...membersOf('r1', forest)], ['h1'], '标签层级成员闭包包含无 tag 露面的按 id 目标')
+  const kb = new MemoryKb(new BlockStore(forest))
+  assert.deepEqual(kb.query({ where: { tag: 'r1' } }, {}).map((h) => h.blockId), ['h1'], '查询 {tag} 按 id 命中宿主')
+  assert.deepEqual(
+    kb.query({ where: { tag: { id: 'r1', desc: true } } }, {}).map((h) => h.blockId),
+    ['h1'],
+    '查询 {tag, desc} 同样按 id 命中',
+  )
+
+  const shape = parseWorkspaceValue({ version: WORKSPACE_VERSION, blocks: forest, activeId: host.id })
+  assert.equal(shape.status, 'ok', '宿主 _tags 指向无别名实例仍满足落盘形状，重开可读')
+  assert.equal(target.props?._aliases, undefined, '不得要求造别名')
+  assert.equal(target.props?._lists, undefined, '不得补非法 tag 露面')
+  assert.equal(target.props?._display, undefined, '不得改 _display')
+  assert.deepEqual(tagIdsOf(target), ['t1'], '原父标签归属保留')
+  assert.deepEqual(target.content, textRuns('无别名实例'), '不改写目标正文')
+
+  const atRun = { id: 'at1', t: 'ref' as const, to: 'r1', label: '无别名实例' }
+  const historyRun = { id: 'it1', t: 'ref' as const, to: 'r1', label: '无别名实例', flavor: '#' as const }
+  const explicitRun = { id: 'it2', t: 'ref' as const, to: 'r1', label: '无别名实例', flavor: 'tag' as const }
+  assert.equal(resolveRef(find, atRun).label, '无别名实例')
+  assert.equal(refRunKind(atRun, resolveRef(find, atRun)), 'page', '@ 普通引用仍按页/块引用显示')
+  assert.equal(resolveRef(find, historyRun).label, '无别名实例')
+  assert.equal(refRunKind(historyRun, resolveRef(find, historyRun)), 'obj', '历史 # 提及指向带归属实例仍是实例胶囊（不重分类）')
+  assert.equal(refRunKind(explicitRun, resolveRef(find, explicitRun)), 'tag', '显式 flavor:tag 不看目标身份，始终行内标签')
+  assert.equal(refRunVisibleText(explicitRun, resolveRef(find, explicitRun)), '#无别名实例')
+  assert.equal(copyTextOf([explicitRun], find), '#无别名实例')
 })
 
 function hashDeps(forest: Block[], extra: Partial<TriggerDeps> = {}): TriggerDeps {

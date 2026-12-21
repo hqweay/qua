@@ -17723,17 +17723,16 @@ await check(
 )
 
 await check(
-  'T113 `#` 浮层的分组顺序与实例行：标签先于实例；选已有记录 ⇒ 指向那条记录（不新建）；删正文里那枚只摘引用，记录还在',
+  'T113 `#` 浮层的分组顺序与实例行：标签先于实例；无别名同名实例 ↵ ⇒ 原 id 用作块标签（不造别名/不改显示、保留原归属、不新建）；## ↵ 同样归类；删引用不删记录、重启仍在',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
 
     /**
-     * 「实例」是**这个标签的一次出现**：同一条记录可以被提及很多次，每次插入的都是一枚
-     * 指向**同一条记录**的 `ref` run。这里同时钉住两件事：
-     *   ① 固定分组顺序：标签 > 页面 > 实例（不再把实例排在标签前）；
-     *   ② 选实例**不新建**记录/标签，删掉正文里那一枚也**不删记录**（对象库心智）。
+     * 实例无别名且与标签同名：选它按 ↵ 时，应当把**原实例 id** 写成宿主 `_tags`
+     * （不插新引用、不新建块），实例自己只补 `tag` 露面，绝不造别名/改 `_display`/
+     * 改原父标签归属；删正文里那枚引用也不删记录；重开仍在且能再次搜回。
      */
     const target = await page.evaluate(() => {
       const ed = window.__qua.__editor
@@ -17744,7 +17743,7 @@ await check(
     await page.waitForTimeout(80)
     await page.keyboard.type('#检索丙')
     await page.waitForTimeout(200)
-    // 首次是「新建标签 ＋ 新实例」：⇧↵；之后有实例行时按 ↓ 选中实例再 ↵ 提及已有记录
+    // 首次是「新建标签 ＋ 新实例」：⇧↵；之后有实例行时按 ↓ 选中实例再 ↵ 归类该实例
     await page.keyboard.press('Shift+Enter')
     await page.waitForTimeout(220)
 
@@ -17758,26 +17757,24 @@ await check(
         recordId: atom?.target?.id ?? '',
         total: count(ed.store.blocks),
         tags: ed.store.blocks.filter((x) => (x.props?._lists ?? []).includes('tag')).length,
-        records: window.__qua.allBlocks().filter((x) => !x.roles?.length && x.text === '检索丙').length,
       }
     }, target)
     assert(made.tagId !== '' && made.recordId !== '', `前置：应已建出标签与记录：${JSON.stringify(made)}`)
     assert(made.recordId !== made.tagId, `露面应指向记录，不是标签类：${JSON.stringify(made)}`)
 
-    // 再提一次：固定顺序为标签 > 页面 > 实例；标签行在首，实例行紧随其后且 hint 标明所属标签
+    // 再提一次：固定顺序为标签 > 页面 > 实例；无别名实例的标签从正文投影读出
     await page.evaluate((id) => window.__qua.focusBlock(id, 9999), target)
     await page.keyboard.type(' #检索丙')
     await page.waitForTimeout(220)
     const rows = await layerRows(page)
-    const sameLabel = rows.filter((r) => r.label === '#检索丙')
-    assert(sameLabel.length === 2, `候选里应有「标签类」与「实例」两行：${JSON.stringify(rows.slice(0, 6))}`)
+    assert(rows.length === 2, `候选里应有标签类与实例两行：${JSON.stringify(rows.slice(0, 6))}`)
     assert(
       rows[0].label === '#检索丙' && !rows[0].hint.includes('#检索丙'),
       `第一行应是标签类：${JSON.stringify(rows.slice(0, 3))}`,
     )
     assert(
       rows[1].label === '#检索丙' && rows[1].hint.includes('#检索丙') && rows[1].key !== '',
-      `第二行应是实例（hint 标明标签、带按键徽标）：${JSON.stringify(rows.slice(0, 3))}`,
+      `第二行应是无别名同名实例（hint 标明所属标签、带按键徽标）：${JSON.stringify(rows.slice(0, 3))}`,
     )
 
     await page.keyboard.press('ArrowDown')
@@ -17787,37 +17784,126 @@ await check(
     const after = await page.evaluate((t) => {
       const ed = window.__qua.__editor
       const atoms = window.__qua.atoms().filter((a) => a.blockId === t.id)
+      const host = ed.store.find(t.id)
+      const record = ed.store.find(t.recordId)
       const count = (list) => list.reduce((n, k) => n + 1 + count(k.children), 0)
+      const recordText = record ? record.content.filter((r) => r.t === 'text').map((r) => r.v).join('') : null
       return {
         atoms: atoms.map((a) => ({ id: a.id, target: a.target?.id ?? '' })),
         total: count(ed.store.blocks),
         tags: ed.store.blocks.filter((x) => (x.props?._lists ?? []).includes('tag')).length,
-        records: window.__qua.allBlocks().filter((x) => !x.roles?.length && x.text === '检索丙').length,
-        recordAlive: ed.store.find(t.recordId) !== undefined,
+        hostTags: host?.props?._tags ?? [],
+        recordAlive: record !== undefined,
+        recordTags: record?.props?._tags ?? [],
+        recordLists: record?.props?._lists ?? [],
+        recordAliases: record?.props?._aliases ?? null,
+        recordDisplay: record?.props?._display ?? null,
+        recordText,
+        chipTexts: [...document.querySelectorAll(`.blk[data-block-id="${t.id}"] .blk-tags .tag-chip`)].map(
+          (e) => e.textContent ?? '',
+        ),
       }
     }, { id: target, recordId: made.recordId })
 
-    assert(after.atoms.length === 2, `两次提及应各插一枚露面：${JSON.stringify(after.atoms)}`)
-    assert(after.atoms.every((a) => a.target === made.recordId), `两枚都该指向同一条记录（实体语义）：${JSON.stringify(after.atoms)}`)
-    assert(after.total === made.total, `选实例不该新建块：${made.total} → ${after.total}`)
-    assert(after.tags === made.tags, `选实例不该新建标签：${made.tags} → ${after.tags}`)
-    assert(after.records === made.records, `选实例不该新建记录：${made.records} → ${after.records}`)
+    assert(
+      after.atoms.length === 1 && after.atoms[0].target === made.recordId,
+      `Enter 归类不新增正文原子，保留最初那枚实例引用：${JSON.stringify(after.atoms)}`,
+    )
+    assert(
+      after.hostTags.length === 1 && after.hostTags[0] === made.recordId,
+      `Enter 应把选中实例的原 id 写成宿主块标签：${JSON.stringify(after.hostTags)}`,
+    )
+    assert(after.total === made.total, `选实例不新建块：${made.total} → ${after.total}`)
+    assert(after.tags === made.tags, `无别名实例不写 tag 露面（避免破坏落盘形状），不新建标签块：${made.tags} → ${after.tags}`)
+    assert(after.recordAlive, '实例记录仍存活')
+    assert(
+      after.recordTags.length === 1 && after.recordTags[0] === made.tagId,
+      `实例原父标签归属保留：${JSON.stringify(after.recordTags)}`,
+    )
+    assert(after.recordAliases === null, `不得给无别名实例新造别名：${JSON.stringify(after.recordAliases)}`)
+    assert(after.recordDisplay === null, `不得改无显示模式实例的 _display：${JSON.stringify(after.recordDisplay)}`)
+    assert(!after.recordLists.includes('tag'), `无别名实例不写 tag 露面（形状不变量）：${JSON.stringify(after.recordLists)}`)
+    assert(after.recordText === '检索丙', `实例正文不被改写：${JSON.stringify(after.recordText)}`)
+    assert(
+      after.chipTexts.length === 1 && after.chipTexts[0] === '检索丙',
+      `无别名成员 chip 文字从正文投影读出：${JSON.stringify(after.chipTexts)}`,
+    )
 
-    // 删正文里那一枚 = 摘引用，**不删记录**（删记录本体是另一件事）
-    await page.evaluate((atomId) => window.__qua.__editor.removeRun(atomId), after.atoms[1].id)
+    // 删正文里那枚引用 = 只摘引用，**不删记录**，也不摘宿主块标签
+    await page.evaluate((atomId) => window.__qua.__editor.removeRun(atomId), after.atoms[0].id)
     await page.waitForTimeout(160)
     const removed = await page.evaluate((t) => {
       const ed = window.__qua.__editor
       return {
         atoms: window.__qua.atoms().filter((a) => a.blockId === t.id).length,
         recordAlive: ed.store.find(t.recordId) !== undefined,
+        hostTags: ed.store.find(t.id)?.props?._tags ?? [],
       }
     }, { id: target, recordId: made.recordId })
-    assert(removed.atoms === 1, `删一枚只该少一枚：${JSON.stringify(removed)}`)
+    assert(removed.atoms === 0, `删一枚只该少一枚：${JSON.stringify(removed)}`)
     assert(removed.recordAlive, '删引用不该删记录（对象库心智）')
+    assert(
+      removed.hostTags.length === 1 && removed.hostTags[0] === made.recordId,
+      `删正文引用不该顺带摘掉块标签归属：${JSON.stringify(removed.hostTags)}`,
+    )
+
+    // 重启/重开：tag 露面、宿主归属、无别名/无 _display 都还在；无别名成员仍可搜回
+    await page.waitForTimeout(600)
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 15000 })
+    await openFirstPage(page)
+    await page.waitForTimeout(320)
+    const persisted = await page.evaluate((t) => {
+      const ed = window.__qua.__editor
+      const host = ed.store.find(t.id)
+      const record = ed.store.find(t.recordId)
+      return {
+        hostTags: host?.props?._tags ?? [],
+        recordAlive: record !== undefined,
+        recordLists: record?.props?._lists ?? [],
+        recordAliases: record?.props?._aliases ?? null,
+        recordDisplay: record?.props?._display ?? null,
+        recordTags: record?.props?._tags ?? [],
+        chipTexts: [...document.querySelectorAll(`.blk[data-block-id="${t.id}"] .blk-tags .tag-chip`)].map(
+          (e) => e.textContent ?? '',
+        ),
+      }
+    }, { id: target, recordId: made.recordId })
+    assert(
+      persisted.hostTags.length === 1 && persisted.hostTags[0] === made.recordId,
+      `重开后宿主块标签归属仍在：${JSON.stringify(persisted.hostTags)}`,
+    )
+    assert(persisted.recordAlive && !persisted.recordLists.includes('tag'), `重开后原实例仍在且无非法 tag 露面：${JSON.stringify(persisted)}`)
+    assert(persisted.recordAliases === null && persisted.recordDisplay === null, `重开后仍无别名/未改显示：${JSON.stringify(persisted)}`)
+    assert(
+      persisted.recordTags.length === 1 && persisted.recordTags[0] === made.tagId,
+      `重开后原父标签归属保留：${JSON.stringify(persisted.recordTags)}`,
+    )
+    assert(
+      persisted.chipTexts.length === 1 && persisted.chipTexts[0] === '检索丙',
+      `重开后无别名成员 chip 文字仍可读：${JSON.stringify(persisted.chipTexts)}`,
+    )
+
+    const probe = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type('##检索丙')
+    await page.waitForTimeout(220)
+    const again = await layerRows(page)
+    assert(
+      again.some((r) => r.label === '#检索丙' && r.hint.includes('#检索丙')),
+      `重开后 ## 仍能搜回无别名的兼身份实例：${JSON.stringify(again.slice(0, 5))}`,
+    )
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(120)
+    assert(probe !== '', '探针块已创建')
 
     await ctx.close()
-    return `标签先于实例；↓ 选实例 ⇒ 两枚露面都指向同一条记录、零新建；删一枚 ⇒ 记录仍在`
+    return `标签先于实例；无别名同名实例 ↵ ⇒ 原 id 写成宿主块标签、只补 tag 露面（不造别名/不改显示、保留原归属），零新建；## ↵ 同样归类；删引用不删记录；重开后 chip/归属/搜回都在`
   },
 )
 
@@ -17839,6 +17925,10 @@ await check(
     await page.waitForTimeout(200)
     await page.keyboard.press('Shift+Enter')
     await page.waitForTimeout(220)
+    const dingRecordId = await page.evaluate((id) => {
+      return window.__qua.atoms().filter((a) => a.blockId === id)[0]?.target?.id ?? ''
+    }, target)
+    assert(dingRecordId !== '', '前置：应已建出无别名实例记录')
 
     // `##检索丁`：仅列实例，不列标签/页面/新建行；退格删一个 `#` 回普通搜索；选中时消费两个 `#` 与查询词
     await page.evaluate((id) => window.__qua.focusBlock(id, 9999), target)
@@ -17870,8 +17960,25 @@ await check(
     assert(beforePick.length === 1 && beforePick[0].hint.includes('#检索丁'), `重输第二个 # 应回到仅实例模式：${JSON.stringify(beforePick)}`)
     await page.keyboard.press('Enter')
     await page.waitForTimeout(200)
-    const pickedText = await page.evaluate((id) => window.__qua.allBlocks().find((x) => x.id === id)?.text ?? '', backId)
-    assert(!pickedText.includes('#'), `选中后不应残留 # 或 ##：${JSON.stringify(pickedText)}`)
+    const picked = await page.evaluate((id) => {
+      const ed = window.__qua.__editor
+      const b = ed.store.find(id)
+      return {
+        text: window.__qua.allBlocks().find((x) => x.id === id)?.text ?? '',
+        hostTags: b?.props?._tags ?? [],
+      }
+    }, backId)
+    assert(!picked.text.includes('#'), `选中后不应残留 # 或 ##：${JSON.stringify(picked.text)}`)
+    assert(
+      picked.hostTags.length === 1 && picked.hostTags[0] === dingRecordId,
+      `## Enter 也应把选中实例的原 id 写成宿主块标签：${JSON.stringify(picked)}`,
+    )
+    const dingRecord = await page.evaluate((rid) => {
+      const r = window.__qua.__editor.store.find(rid)
+      return { lists: r?.props?._lists ?? [], aliases: r?.props?._aliases ?? null, display: r?.props?._display ?? null }
+    }, dingRecordId)
+    assert(!dingRecord.lists.includes('tag'), `## Enter 不给无别名实例写非法 tag 露面：${JSON.stringify(dingRecord)}`)
+    assert(dingRecord.aliases === null && dingRecord.display === null, `## Enter 不造别名/不改 _display：${JSON.stringify(dingRecord)}`)
 
     // 行首 `## ` 仍正常转换为标题
     const headId = await page.evaluate(() => {
@@ -17906,7 +18013,7 @@ await check(
      *   · `↵`   ⇒ 块标签（默认）：写宿主 `_tags`，正文里不多出原子；
      *   · `⌥↵` ⇒ 行内标签：正文里那一格指向标签类，宿主不被归类；
      *   · `⇧↵` ⇒ 进成员搜索（第二段）；新实例由第二段的「新建实例」行落——名字＝输入文本。
-     * 实例行与纯页面行保留既有语义，不在这条里改。
+     * 实例行/页面行默认 Enter 归类：页面行在 tests/tag-trigger 单测里钉住；实例行在 T113 验证。
      */
     const tagName = '快捷键甲'
     const tagId = await seedTag(page, tagName)

@@ -15,6 +15,7 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⌘⇧M` | clear all inline formatting |
 | `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / search tags, pages and instances (in that order; `Enter` adds a block tag, `Alt+Enter` inserts an inline tag) |
 | `##` | instance-only search (matches owning tags and own name/alias; backspace one `#` to return to `#`; line-start `## ` remains a heading) |
+| `Enter` / `Alt+Enter` / `Shift+Enter` in `#` or `##` | assign the selected original block as a block tag (by id, never renaming/aliasing or moving it) / insert an inline tag / pick or create an instance (picking an existing instance in the second stage keeps a reference) |
 | `/` | insert menu at line start: to-do, callout, code block, math, query, image, table… |
 | `⌘⇧A` / `⌘A` | select all blocks on screen / progressive select all (text → siblings → parent → … → screen) |
 | `Esc` | switch reversibly between text selection and block selection; with no selection, caret → block |

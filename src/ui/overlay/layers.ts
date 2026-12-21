@@ -215,6 +215,8 @@ export interface MenuOpts {
    * 缺省 wide＝搜索面板口径；纯动作的对象菜单报 compact，宽了是把面板的默认硬套到动作上。
    */
   width?: number | MenuWidthTier
+  /** `compact`＝无分组标题的单一紧凑列表（`#`/`##` 检索浮层用；其余菜单不变） */
+  layout?: 'compact'
   searchable?: boolean
   /** 斜杠菜单要保持编辑器焦点（打字继续过滤）⇒ false */
   focusSearch?: boolean
@@ -325,6 +327,8 @@ interface MenuLevel {
   emptyText: string
   searchable: boolean
   width: number
+  /** 紧凑单列表：不画分组标题，行内只留名称优先的单行排布 */
+  compact: boolean
   /** 面板抬头（子面板＝父行标签）；行分组标题与它重复时只画一次 */
   title?: string
   headEl?: HTMLElement
@@ -790,6 +794,7 @@ export class Layers {
       overHost,
       sub: false,
       footer: o.footer,
+      compact: o.layout === 'compact',
       initialQuery: o.initialQuery,
       animate: !replacing,
       placeholder: o.placeholder,
@@ -886,7 +891,7 @@ export class Layers {
     }
     if (!root.footEl) {
       const foot = document.createElement('div')
-      foot.className = 'layer-foot'
+      foot.className = root.el.classList.contains('layer-compact') ? 'layer-foot ui-ellipsis' : 'layer-foot'
       root.el.appendChild(foot)
       root.footEl = foot
     }
@@ -916,6 +921,7 @@ export class Layers {
     overHost: boolean
     sub: boolean
     footer?: string
+    compact?: boolean
     initialQuery?: string
     animate?: boolean
     placeholder?: string
@@ -931,6 +937,7 @@ export class Layers {
     box.className = o.sub ? 'layer layer-sub' : 'layer'
     if (o.panel) box.classList.add('layer-panel')
     if (o.form) box.classList.add('layer-form')
+    if (o.compact) box.classList.add('layer-compact')
     if (o.overHost || this.menuOverHost) box.classList.add('layer-over-host')
     box.setAttribute('role', 'dialog')
     box.style.width = `${o.width}px`
@@ -959,7 +966,7 @@ export class Layers {
     let footEl: HTMLElement | undefined
     if (o.footer) {
       footEl = document.createElement('div')
-      footEl.className = 'layer-foot'
+      footEl.className = o.compact ? 'layer-foot ui-ellipsis' : 'layer-foot'
       footEl.textContent = o.footer
       box.appendChild(footEl)
     }
@@ -980,6 +987,7 @@ export class Layers {
       emptyText: o.emptyText,
       searchable: o.searchable,
       width: o.width,
+      compact: o.compact === true,
       ...(o.title !== undefined ? { title: o.title } : {}),
       ...(headEl ? { headEl } : {}),
       ...(footEl ? { footEl } : {}),
@@ -1070,16 +1078,18 @@ export class Layers {
     // 多组子菜单仍保留分隔（图片尺寸／对齐这类），只吞掉与抬头重复的那一次。
     let firstGroupSeen = false
     level.rows.forEach((r, i) => {
-      const g = groupTitle(r.group)
-      if (g && g !== lastGroup) {
-        lastGroup = g
-        const repeatOfTitle = !firstGroupSeen && level.title !== undefined && g === level.title
-        firstGroupSeen = true
-        if (!repeatOfTitle) {
-          const h = document.createElement('div')
-          h.className = 'layer-group'
-          h.textContent = g
-          level.listEl.appendChild(h)
+      if (!level.compact) {
+        const g = groupTitle(r.group)
+        if (g && g !== lastGroup) {
+          lastGroup = g
+          const repeatOfTitle = !firstGroupSeen && level.title !== undefined && g === level.title
+          firstGroupSeen = true
+          if (!repeatOfTitle) {
+            const h = document.createElement('div')
+            h.className = 'layer-group'
+            h.textContent = g
+            level.listEl.appendChild(h)
+          }
         }
       }
       const item = document.createElement('button')
@@ -1100,7 +1110,7 @@ export class Layers {
       // 由有图标/无图标承载，塞个图形就把区分抹了）；缺省 → `·` 占位（命令行，
       // 不硬塞一个图标免得每行都长一样）
       if (r.icon) {
-        renderIcon(ico, r.icon, 'circle-help')
+        renderIcon(ico, r.icon, 'circle-help', level.compact ? 'sm' : 'md')
         if (r.iconColor) ico.style.setProperty('--value-c', r.iconColor)
       } else if (r.icon !== undefined) { /* 空白但占位 */ }
       else ico.textContent = '·'

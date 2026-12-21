@@ -869,8 +869,13 @@ export function candidatePlanSql(
             )
             select distinct m.block as id from ${P} m
               join tags on m.name = '_tags' and m.value = '"' || tags.id || '"'
-              join ${L} l on l.block = tags.id and l.list = 'tag'
-              join ${B} b on b.id = m.block and ${visible('b')}`,
+              join ${B} tb on tb.id = tags.id and ${visible('tb')}
+              join ${B} b on b.id = m.block and ${visible('b')}
+             where exists (select 1 from ${L} l where l.block = tags.id and l.list = 'tag')
+                or exists (
+                  select 1 from ${P} mp join ${B} mb on mb.id = mp.block and ${visible('mb')}
+                   where mp.name = '_tags' and mp.value = '"' || tags.id || '"'
+                )`,
             [JSON.stringify(plan.ids)],
           )
         : wrap(
@@ -878,8 +883,8 @@ export function candidatePlanSql(
               join ${B} b on b.id = m.block and ${visible('b')}
              where m.name = '_tags'
                and m.value in (
-                 select '"' || l.block || '"' from ${L} l
-                  where l.list = 'tag' and l.block in (select value from json_each(?))
+                 select '"' || tb.id || '"' from ${B} tb
+                  where tb.id in (select value from json_each(?)) and ${visible('tb')}
                )`,
             [JSON.stringify(plan.ids)],
           )
@@ -1066,9 +1071,10 @@ function planIsExact(plan: CandidatePlan, derived: boolean): boolean {
     case 'visible':
       return false
     /**
-     * 直接成员＝matcher 的口径（`tagMemberIds`）。展开支现在也同解：下级标签按 `_belongsTo`
-     * 递归（与 `descendantTagIds` 同一条边）、成员只收带 `tag` 露面的下级——由
-     * `query-candidates` 的「候选 == 命中」断言钉住（≥3 层、含一个不在上级内容树里的下级）。
+     * 直接成员＝matcher 的口径（`tagMemberIds`）；无别名的实例被 `_tags` 按 id
+     * 引用时没有 `tag` 露面，但按 id 仍是一个标签目标。展开支同样：下级标签按
+     * `_belongsTo` 递归（与 `descendantTagIds` 同一条边），收带 `tag` 露面或
+     * 被 `_tags` 按 id 引用的下级——由 `query-candidates` 的「候选 == 命中」断言钉住。
      */
     case 'tags':
       return plan.expand ? plan.allDesc : true

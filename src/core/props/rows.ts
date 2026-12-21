@@ -10,7 +10,7 @@
  */
 import { allChoicesOf, type PropChoice } from './choices.ts'
 import { ICON_PROP, prop, type Block } from '../model/model.ts'
-import { resolveTagIds, tagsById } from '../identity/tags.ts'
+import { resolveTagIds, tagTargetsById } from '../identity/tags.ts'
 import {
   DURATION_FORMAT,
   allPropDefs,
@@ -60,7 +60,7 @@ import { t } from '../infra/msg.ts'
  */
 export interface RowDerive {
   defs: Map<string, Block>
-  tags: Map<string, Block>
+  tags: ReadonlyMap<string, Block>
   /** 字段读取表（含 `_rollup` 原始值；求值器由装配层注入，见 `rollupEvaluatorOf`） */
   fields: FieldTable
   /** 父块声明查找（`_childProps`）；给了 `blocksById` 才能建，省掉一次全库 walk */
@@ -76,9 +76,10 @@ export interface RowDerive {
  * 传了就不再自己走一遍森林建 id 表。
  */
 export function rowDeriveOf(forest: readonly Block[], blocksById?: ReadonlyMap<string, Block>): RowDerive {
+  const allById = blocksById ?? tagTargetsById(forest)
   const derive: RowDerive = {
     defs: new Map(allPropDefs(forest).map((d) => [d.id, d])),
-    tags: tagsById(forest),
+    tags: allById,
     fields: fieldTableOf(forest),
   }
   if (blocksById) {
@@ -176,7 +177,7 @@ export interface FieldRow {
  */
 export function fieldRows(block: Block, forest: readonly Block[], derive?: RowDerive): FieldRow[] {
   const defs = derive?.defs ?? new Map(allPropDefs(forest).map((d) => [d.id, d]))
-  const tags = derive?.tags ?? tagsById(forest)
+  const tags = derive?.tags ?? tagTargetsById(forest)
   const fields = derive?.fields ?? fieldTableOf(forest)
   const rows = new Map<string, FieldRow>()
   let order = 0
@@ -222,7 +223,7 @@ export function fieldRowsWithParent(
   derive?: RowDerive,
 ): FieldRow[] {
   const shared: RowDerive =
-    derive ?? { defs: new Map(allPropDefs(forest).map((d) => [d.id, d])), tags: tagsById(forest), fields: fieldTableOf(forest) }
+    derive ?? { defs: new Map(allPropDefs(forest).map((d) => [d.id, d])), tags: tagTargetsById(forest), fields: fieldTableOf(forest) }
   const rows = fieldRows(block, forest, shared)
   if (!parent) return rows
   let order = (rows[rows.length - 1]?.order ?? -1) + 1
@@ -516,7 +517,7 @@ export function belowFieldsFor(
   derive?: RowDerive,
 ): Map<string, BelowFields> {
   const defs = derive?.defs ?? new Map(allPropDefs(forest).map((d) => [d.id, d]))
-  const tags = derive?.tags ?? tagsById(forest)
+  const tags = derive?.tags ?? tagTargetsById(forest)
   const fields = derive?.fields ?? fieldTableOf(forest)
   const lookup = derive?.lookup ?? childPropsLookupOf(forest, blocksById)
   let look: ChoiceLookup | undefined
@@ -815,7 +816,7 @@ export function representativeIconOf(
   forest: readonly Block[],
   derive?: RowDerive,
 ): string | undefined {
-  const tags = derive?.tags ?? tagsById(forest)
+  const tags = derive?.tags ?? tagTargetsById(forest)
   const defs = derive?.defs ?? new Map(allPropDefs(forest).map((d) => [d.id, d]))
   for (const tag of resolveTagIds(block, tags)) {
     const repId = representativeOf(tag)
@@ -851,7 +852,7 @@ export function gutterFieldsFor(
 ): Map<string, GutterField[]> {
   // 定义块与标签块各扫**一次**：行级只查表（同一批里给了 `RowDerive` 就复用）
   const defs = derive?.defs ?? new Map(allPropDefs(forest).map((d) => [d.id, d]))
-  const tagById = derive?.tags ?? tagsById(forest)
+  const tagById = derive?.tags ?? tagTargetsById(forest)
 
   const out = new Map<string, GutterField[]>()
   for (const block of blocks) {

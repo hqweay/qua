@@ -1437,8 +1437,8 @@ export function tagMemberIdsOf(index: Index, tagId: string): string[] {
  * 下级**标签** id（含自己）——「算作」的闭包在索引上的那一份。
  *
  * 口径与 `identity/tag-tree.ts` 的 `descendantTagIds` 必须一致：沿归属边走全部下级，
- * 但只把**带 `tag` 露面**的收进来——归属边能连任何块，而「成员」说的仍然是
- * 「打了这个标签的块」。两级查询路径（纯函数／索引）给两个答案，比没有这个参数更糟。
+ * 带 `tag` 露面 **或被 `_tags` 按 id 引用** 的才收进来——无别名的实例被宿主选作
+ * 块标签时没有 `tag` 露面，但 `_tags` 的 id 归属已经成立。两级查询路径（纯函数／索引）给两个答案，比没有这个参数更糟。
  */
 function descendantTagIdsOfIndex(index: Index, tagId: string): Set<string> {
   const out = new Set<string>()
@@ -1449,7 +1449,8 @@ function descendantTagIdsOfIndex(index: Index, tagId: string): Set<string> {
     if (seen.has(id)) continue
     seen.add(id)
     const b = index.blocks.get(id)
-    if (b && hasList(b, 'tag')) out.add(id)
+    const referenced = (index.relations.get(id) ?? []).some((e) => e.kind === 'tag')
+    if (b && (hasList(b, 'tag') || referenced)) out.add(id)
     // 归属边：from＝下级、to＝上级 ⇒ `relations.get(id)` 是 id 的直接下级
     for (const e of index.relations.get(id) ?? []) {
       if (e.kind === 'belongsTo' && !seen.has(e.from)) stack.push(e.from)
@@ -1742,13 +1743,14 @@ function tagsByIndex(node: QueryNode, index: Index): Map<string, Set<string>> {
     else if ('down' in n) visit(n.down)
     else if ('near' in n) visit(n.near)
     else if ('tag' in n) {
-      // 条件按**标签块 id**存；与纯函数路径同一条守卫：id 要解析得到活着的标签块
+      // 条件按**块 id**存；与纯函数路径同一条守卫：id 要解析得到活着的块
+      // （`_tags` 按 id 归属：无 tag 露面的目标也能按其 id 查成员）
       const id = typeof n.tag === 'string' ? n.tag : n.tag.id
       const desc = typeof n.tag === 'string' ? false : n.tag.desc === true
       const key = tagMemberKey(id, desc)
       if (out.has(key)) return
       const tag = lookupBlock(index, id)
-      out.set(key, tag && hasList(tag, 'tag') ? tagMemberSetOf(tag, desc, index) : new Set<string>())
+      out.set(key, tag ? tagMemberSetOf(tag, desc, index) : new Set<string>())
     }
   }
   visit(node)

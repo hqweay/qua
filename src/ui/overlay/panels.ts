@@ -12,7 +12,7 @@ import { COLOR_PROP, identityColorCss, isColorValue, prop } from '../../core/ind
 import type { RunWithId } from '../../core/model/runs.ts'
 import { resolveRef, anchorWriteOf, refRunKind } from '../../core/relations/ref.ts'
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
-import { markDescriptors, plainText } from '../../core/model/runs.ts'
+import { isMentionFlavor, markDescriptors, plainText } from '../../core/model/runs.ts'
 import { ALL_COMMANDS } from '../../core/commands/index.ts'
 import { BINDINGS, keyLabel, keymapRows, referencedKeys } from '../../core/infra/bindings.ts'
 import { assetMetaOf, assetViewOf } from '../../view/asset-views.ts'
@@ -881,7 +881,7 @@ export function showAtomPopover(
        * ⚠️ 它是锚文本的**唯一**入口：正文流里的原子不可编辑（不可分契约），
        *    就地打字改不动它，也不该改得动。
        */
-      const anchorBox = a.flavor === '#' ? null : anchorRow(a, view.label, deps, opts?.focus === 'anchor' ? () => deps.closePopover() : undefined)
+      const anchorBox = isMentionFlavor(a.flavor) ? null : anchorRow(a, view.label, deps, opts?.focus === 'anchor' ? () => deps.closePopover() : undefined)
       if (opts?.focus === 'anchor' && anchorBox) focusEl = anchorBox.querySelector('input')
       const row = document.createElement('div')
       row.className = 'row'

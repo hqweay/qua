@@ -10,15 +10,19 @@
  *   · 独立封顶：每组单独截断并汇总 `{ shown, total }`，防止单组淹没其他组。
  */
 import {
+  BELONGS_TO_PROP,
   aliasLeaf,
   aliasesOf,
-  hasList,
+  blockLabel,
+  displayNameOf,
   isAutomationBlock,
   isJournalBlock,
   isPropDefBlock,
   isQueryBlock,
   normalizeAlias,
   primaryAliasOf,
+  prop,
+  tagIdsOf,
   type Block,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -27,21 +31,42 @@ import {
   fuzzyNameTermsMatch,
   matchScore,
   nameTermsMatch,
+  sourcesTermsMatch,
+  termMatchesText,
 } from '../../core/search/pinyin-match.ts'
+import { searchSourcesOf } from '../../core/search/document.ts'
+import type { FtsSource } from '../../core/search/sources.ts'
 import { scanTerms } from '../../core/search/query.ts'
 
 /** 每组默认上限：标签／页面／实例各自独立封顶，互不淹没 */
 export const HASH_GROUP_CAP = 20
 
-/** 能否作为标签成员／实例候选：只排除非记录身份（含 `page` 露面的数据库成员允许入选） */
+/** 能否作为标签成员／实例候选：只排除非记录身份（标签／页面也允许作为实例，按实际成员关系判定） */
 export function isInstanceMemberCandidate(b: Block): boolean {
   return (
-    !hasList(b, 'tag') &&
     !isJournalBlock(b) &&
     !isPropDefBlock(b) &&
     !isQueryBlock(b) &&
     !isAutomationBlock(b)
   )
+}
+
+/** 实际成员关系：直接带 `_tags` 或 `_belongsTo` 指向存活标签块（去重、仅有效标签） */
+export function membershipTagIdsOf(b: Block, tagById: ReadonlyMap<string, Block>): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (id: string): void => {
+    if (tagById.has(id) && !seen.has(id)) {
+      seen.add(id)
+      out.push(id)
+    }
+  }
+  for (const id of tagIdsOf(b)) push(id)
+  const raw = prop<unknown>(b, BELONGS_TO_PROP)
+  if (Array.isArray(raw)) {
+    for (const id of raw) if (typeof id === 'string') push(id)
+  }
+  return out
 }
 
 /** 命中档位：数值越小越靠前 */
@@ -58,6 +83,8 @@ export interface HashMatchRank {
   tier: HashMatchTier
   /** 档内细化：字面精确(0) < 拼音全称精确(1)；叶子前缀(0) < 路径前缀(1) */
   sub: number
+  /** 字段相关性（0＝名称，数值越小越靠前；字段命中时 >0） */
+  fieldRank?: number
   /** 来源：0 = 自身名称/别名/可读标题，1 = 所属标签命中 */
   sourceRank: 0 | 1
   /** 首个匹配位置（越小越靠前） */
@@ -85,6 +112,7 @@ function compareCoreRank(a: HashMatchRank, b: HashMatchRank): number {
     a.sourceRank - b.sourceRank ||
     a.tier - b.tier ||
     a.sub - b.sub ||
+    (a.fieldRank ?? 0) - (b.fieldRank ?? 0) ||
     a.pos - b.pos ||
     b.score - a.score ||
     a.isPrimary - b.isPrimary ||
@@ -213,6 +241,129 @@ export function bestBlockNameMatch(
     )
   }
   return best
+}
+
+const FIELD_PRIORITY: Record<FtsSource, number> = {
+  alias: 0,
+  tag: 1,
+  prop: 2,
+  content: 3,
+  link: 4,
+  anchor: 5,
+  ocr: 6,
+  asset: 7,
+}
+
+function namesTextOf(b: Block | undefined): string {
+  if (!b) return ''
+  const aliases = aliasesOf(b)
+  return aliases.length > 0 ? aliases.join(' ') : displayNameOf(b).trim()
+}
+
+/** 一块的全部可搜字段文本：现有搜索投影（正文/别名/标签/属性值/引用名）＋属性名与 `_belongsTo` 标签名 */
+export function searchFieldTextsOf(
+  b: Block,
+  find: (id: string) => Block | undefined,
+): { source: FtsSource; text: string; rank: number }[] {
+  const out: { source: FtsSource; text: string; rank: number }[] = []
+  for (const s of searchSourcesOf(b, find)) {
+    if (s.text.trim() !== '') out.push({ ...s, rank: FIELD_PRIORITY[s.source] })
+  }
+  const propNames: string[] = []
+  for (const key of Object.keys(b.props ?? {})) {
+    if (key.startsWith('_')) continue
+    const def = find(key)
+    const name = def ? primaryAliasOf(def) || displayNameOf(def) || blockLabel(def, find) : ''
+    if (name.trim() !== '') propNames.push(name.trim())
+  }
+  if (propNames.length > 0) {
+    const propIdx = out.findIndex((x) => x.source === 'prop')
+    const text = propNames.join(' ')
+    if (propIdx >= 0) out[propIdx] = { ...out[propIdx]!, text: `${out[propIdx]!.text} ${text}`.trim() }
+    else out.push({ source: 'prop', text, rank: FIELD_PRIORITY.prop })
+  }
+  const rawBelongs = prop<unknown>(b, BELONGS_TO_PROP)
+  if (Array.isArray(rawBelongs)) {
+    const tagNames: string[] = []
+    for (const id of rawBelongs) {
+      if (typeof id === 'string') {
+        const name = namesTextOf(find(id))
+        if (name !== '') tagNames.push(name)
+      }
+    }
+    if (tagNames.length > 0) {
+      const idx = out.findIndex((x) => x.source === 'tag')
+      const text = tagNames.join(' ')
+      if (idx >= 0) out[idx] = { ...out[idx]!, text: `${out[idx]!.text} ${text}`.trim() }
+      else out.push({ source: 'tag', text, rank: FIELD_PRIORITY.tag })
+    }
+  }
+  return out
+}
+
+/** 全字段 AND（查询已空白切词；每词在任一字段字面/拼音成立） */
+export function blockFieldsMatch(
+  b: Block,
+  rawQuery: string,
+  find: (id: string) => Block | undefined,
+  extraText?: string,
+  opts: { excludeTags?: boolean } = {},
+): { rank: HashMatchRank; nameRank: HashMatchRank | null } | null {
+  const raw = rawQuery.trim()
+  if (raw === '') return null
+  const nameRank = bestBlockNameMatch(b, raw, { extraText })
+  if (nameRank) return { rank: nameRank, nameRank }
+
+  const fields = searchFieldTextsOf(b, find).filter((f) => !(opts.excludeTags === true && f.source === 'tag'))
+  if (extraText && extraText.trim() !== '') {
+    const ex = extraText.trim()
+    if (!fields.some((f) => f.text.includes(ex))) {
+      fields.push({ source: 'content', text: ex, rank: FIELD_PRIORITY.content })
+    }
+  }
+  if (!sourcesTermsMatch(fields, raw)) return null
+
+  const terms = scanTerms(raw)
+  const want = normalizeAlias(raw)
+  let worst = 0
+  let bestPos = Number.MAX_SAFE_INTEGER
+  let onlyTag = true
+  for (const term of terms) {
+    let termBest = Number.MAX_SAFE_INTEGER
+    let matched = false
+    for (const f of fields) {
+      if (!termMatchesText(f.text, term)) continue
+      matched = true
+      termBest = Math.min(termBest, f.rank)
+      if (f.source !== 'tag') onlyTag = false
+      const at = f.text.toLowerCase().indexOf(term)
+      if (at >= 0) bestPos = Math.min(bestPos, at)
+    }
+    if (!matched) return null
+    worst = Math.max(worst, termBest)
+  }
+  const lowerFields = fields.map((f) => f.text.trim().toLowerCase())
+  const firstTerm = terms[0] ?? want
+  const isPrefix =
+    (want !== '' && lowerFields.some((s) => s.startsWith(want))) ||
+    (firstTerm !== '' && lowerFields.some((s) => s.startsWith(firstTerm)))
+  let score = 0
+  for (const f of fields) score = Math.max(score, matchScore(f.text, raw) ?? 0)
+  const label = blockLabel(b, find)
+  return {
+    rank: {
+      tier: isPrefix ? HashMatchTier.Prefix : HashMatchTier.Substring,
+      sub: 0,
+      fieldRank: worst + 1,
+      sourceRank: onlyTag ? 1 : 0,
+      pos: bestPos,
+      score,
+      isPrimary: 1,
+      text: label,
+      isPrimaryName: true,
+    },
+    nameRank: null,
+  }
 }
 
 /** 构建 `recentIds` → 名次映射（越近越小） */

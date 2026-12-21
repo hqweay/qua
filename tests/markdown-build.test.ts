@@ -186,3 +186,18 @@ test('数学块导出：带定界符的源能往返成同一形状', () => {
   assert.equal(back[0]!.props?._math, 'e^{i\\pi}+1=0')
   assert.equal(back[0]!.content.length, 0)
 })
+
+test('显式 flavor:tag 导出 #名；历史 # 指向实例仍按实例胶囊无 #；@ 普通引用仍是名字', () => {
+  const target = mkBlock('实例', { props: { _tags: ['parent'] } })
+  const source = mkBlock([
+    { id: 'r1', t: 'ref', to: target.id, flavor: 'tag', label: '实例' },
+    { t: 'text', v: ' ' },
+    { id: 'r2', t: 'ref', to: target.id, flavor: '#', label: '实例' },
+    { t: 'text', v: ' ' },
+    { id: 'r3', t: 'ref', to: target.id, label: '实例' },
+  ])
+  const find2 = (id: string) => [target, source].find((b) => b.id === id)
+  const md = encodeMdast({ type: 'root', children: rootsNodes([source], { find: find2, spread: false, level: 1 }) }, true)
+  assert.match(md, /#实例 实例/)
+  assert.ok(!md.includes('[[实例]]'), '@ 普通引用默认写目标名')
+})

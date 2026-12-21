@@ -16,6 +16,7 @@ import {
   type TriggerDeps,
 } from '../../app/retrieval/triggers.ts'
 import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
+import { compactHashRows, hashFooter, type HashFooterMode, type HashKeyLabels } from '../../app/retrieval/compact-rows.ts'
 import { createHashLoader, type HashLoader } from '../../app/boot/hash-load.ts'
 import type { QueryLoadDeps } from '../../app/boot/query-load.ts'
 import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
@@ -25,7 +26,7 @@ import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '.
 import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { mergeMenuRows } from '../retrieval/menu-rows.ts'
-import { hashTagKeyAction } from '../retrieval/tag-keys.ts'
+import { hashTagKeyAction, type HashTagKeyMode } from '../retrieval/tag-keys.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
 import { assetMetaOf } from '../../view/asset-views.ts'
@@ -305,8 +306,8 @@ const openAutomationMenu = (blockId: string): void => {
     const apply = (complete: boolean): void => {
       if (!isCurrent()) return
       const next = trigger.result!(query, { instanceOnly, complete })
-      layers.setRowsPreservingActive(next.rows)
-      layers.setFooter(resultCountFooter(next))
+      layers.setRowsPreservingActive(compactHashRows(next.rows))
+      layers.setFooter(hashFooterOf(next, instanceOnly ? 'instance' : 'tag'))
     }
     void hashLoader.ensureHash({
       query,
@@ -337,8 +338,8 @@ const openAutomationMenu = (blockId: string): void => {
  * 「选中之后做什么」由下面 `pickRow` 按行的 `pick` 决定——浮层不认识插入语义。
  *
  * ⚠️ 森林是**现取**的（`() => ws.blocks`）：换库之后这里必须看到新库。
- * ⚠️ `#` 行画三枚键位徽标（`↵`／`⌥↵`／`⇧↵`）：已有标签与新建标签行默认
- *    `↵` 块标签、`⌥↵` 行内标签；实例行与纯页面行保持旧语义（见 `pickRow`）。
+ * ⚠️ `#` 行画三枚键位徽标（`↵`／`⌥↵`／`⇧↵`）：所有行默认
+ *    `↵` 块标签、`⌥↵` 行内标签（见 `pickRow`）。
  */
 const triggerDeps: TriggerDeps = {
   forest: () => ws.blocks,
@@ -358,6 +359,17 @@ const triggerDeps: TriggerDeps = {
 }
 
 const triggers = createTriggers(triggerDeps)
+
+const hashKeys = (): HashKeyLabels => {
+  const mac = isMac()
+  return {
+    enter: mac ? '↵' : 'Enter',
+    alt: mac ? '⌥↵' : 'Alt+↵',
+    shift: mac ? '⇧↵' : 'Shift+↵',
+  }
+}
+const hashFooterOf = (stats: Parameters<typeof resultCountFooter>[0], mode: HashFooterMode): string =>
+  hashFooter(resultCountFooter(stats), mode, hashKeys())
 
 /**
  * 划选气泡：**选区存在就在它上方浮一排格式按钮，选区塌了就消失**。
@@ -544,7 +556,8 @@ function openTrigger(
   const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
   const initialComplete = !needAsync
   const res = trigger.result ? trigger.result(query, { instanceOnly, complete: initialComplete }) : undefined
-  const rows = res ? res.rows : trigger.source(query)
+  const rawRows = res ? res.rows : trigger.source(query)
+  const rows = ch === '#' ? compactHashRows(rawRows) : rawRows
   const resolvedTitle =
     title ?? (ch === '#' && instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
   const emptyText =
@@ -552,7 +565,9 @@ function openTrigger(
   const footer =
     ch === '@'
       ? t('ui.refPicker.shiftHint', { key: isMac() ? '⇧↵' : 'Shift+↵' })
-      : resultCountFooter(res)
+      : ch === '#'
+        ? hashFooterOf(res, instanceOnly ? 'instance' : 'tag')
+        : resultCountFooter(res)
   layers.openMenu({
     rows,
     anchor,
@@ -562,9 +577,11 @@ function openTrigger(
     focusSearch: false,
     emptyText,
     footer,
+    ...(ch === '#' ? { layout: 'compact' as const } : {}),
     // ⚠️ `ch` 走闭包而不是读全局：`closeMenu` 会在 `onPick` 之前回调 `onClose` 把状态清掉，
     //    读全局就会读到「已经没开着了」，于是这次选中什么都不做（真实踩过）。
-    onPick: (row, mods) => pickRow(ch, row, mods),
+    onPick: (row, mods) =>
+      pickRow(ch, row, mods, { instanceOnly: lastHit?.ch === '#' && lastHit.instanceOnly === true }),
     onClose: () => {
       // Esc／点外关掉而字还留着 ⇒ 否决这次出现：继续打字不复活（Esc 的口径）。
       // 选中一行的路径也会先走这里，但 pickRow 当场清掉否决——抹词之后留否决
@@ -576,7 +593,7 @@ function openTrigger(
       lastInstanceOnly = false
     },
   })
-  if (needAsync) scheduleHashLoad(query, instanceOnly, rows)
+  if (needAsync) scheduleHashLoad(query, instanceOnly, rawRows)
 }
 
 /** 浮层已开且同字符更新查询／模式（`#` ↔ `##`） */
@@ -588,13 +605,14 @@ function refreshTrigger(ch: TriggerChar, query: string, instanceOnly = false): v
   lastInstanceOnly = instanceOnly
   const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
   const res = trigger.result ? trigger.result(query, { instanceOnly, complete: !needAsync }) : undefined
-  const rows = res ? res.rows : trigger.source(query)
+  const rawRows = res ? res.rows : trigger.source(query)
+  const rows = ch === '#' ? compactHashRows(rawRows) : rawRows
   layers.setRows(rows)
   if (ch === '#') {
     layers.setTitle(instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
     layers.setEmptyText(instanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText)
-    layers.setFooter(resultCountFooter(res))
-    if (needAsync) scheduleHashLoad(query, instanceOnly, rows)
+    layers.setFooter(hashFooterOf(res, instanceOnly ? 'instance' : 'tag'))
+    if (needAsync) scheduleHashLoad(query, instanceOnly, rawRows)
   }
 }
 
@@ -616,24 +634,25 @@ function openMemberStage(tag: MemberTagRef): void {
   const needAsync = Boolean(hashLoader && isPartialWorkset() && tag.tagId)
   const initial = memberResultOf(tag, '', triggerDeps, { complete: !needAsync })
   layers.openMenu({
-    rows: initial.rows,
+    rows: compactHashRows(initial.rows),
     anchor: getEd().caretRect(),
     title: t('ui.retrieval.memberTitle', { name: tag.name }),
     width: MENU_WIDTHS.standard,
     searchable: true,
     focusSearch: true,
     emptyText: t('ui.retrieval.memberEmpty'),
-    footer: resultCountFooter(initial),
+    footer: hashFooterOf(initial, 'instance'),
+    layout: 'compact',
     onPick: (row, mods) => {
       asyncSeq += 1
       stageTag = null
-      pickRow('#', row, mods)
+      pickRow('#', row, mods, { member: true })
     },
     onQuery: (q) => {
       memberQuery = q
       const next = memberResultOf(tag, q, triggerDeps, { complete: !needAsync })
-      layers.setRows(next.rows)
-      layers.setFooter(resultCountFooter(next))
+      layers.setRows(compactHashRows(next.rows))
+      layers.setFooter(hashFooterOf(next, 'instance'))
       if (needAsync && tag.tagId) scheduleMemberLoad(tag, q)
     },
     onClose: () => {
@@ -666,8 +685,8 @@ function scheduleMemberLoad(tag: MemberTagRef, query: string): void {
     onProgress: (p) => {
       if (!isCurrent()) return
       const next = memberResultOf(tag, query, triggerDeps, { complete: p.complete })
-      layers.setRowsPreservingActive(next.rows)
-      layers.setFooter(resultCountFooter(next))
+      layers.setRowsPreservingActive(compactHashRows(next.rows))
+      layers.setFooter(hashFooterOf(next, 'instance'))
     },
   })
 }
@@ -766,15 +785,14 @@ function openPagePicker(initialMode?: PageMode): void {
 /**
  * **选中之后做什么**：浮层只报「选中了谁 ＋ 按了什么键」，落点在这里决定。
  *
- * 这条分叉是拍板过的：`#` 的**已有标签／新建标签**行按 `↵` 默认「归到本块」
- * （写 `_tags`，正文里那串字消失、行尾出 chip），按 `⌥↵` 才「插进正文」
- * （`ref` 露面，不写归属）；实例行与纯页面行保持旧映射。让按键去区分插法，
- * 而不是让同一行有两种「长得一样、按下去不一样」的入口 —— 行的身份已经决定
- * 它是不是标签类；按键只在这个范围内换结果。
+ * `#` 与 `##` 的标签／新建／页面／实例行按 `↵` 统一「把选中的原 blockId 作为块标签归到本块」
+ * （写 `_tags`，正文里那串字消失、行尾出 chip），按 `⌥↵` 统一「插进正文」
+ * （行内标签 `ref` 露面，不写归属）；`⇧↵` 走实例选择／创建。成员二级
+ * 选中的实例保持引用、不晋升（判据在 `tag-keys.ts`）。
  *
  * ⚠️ `⌘Enter` 已归「切换待办」，所以这里**不用** ⌘／Ctrl 做归类。
  */
-function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
+function pickRow(ch: TriggerChar, row: Row, mods: PickMods, mode: HashTagKeyMode = {}): void {
   const pick = row.pick
   // 浮层已关：从这里往后「现在开着的是谁」一律清掉（同一笔动作只发生一次）
   triggerCh = null
@@ -839,12 +857,12 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
   }
 
   /**
-   * `#` 候选行的按键分派住在 `app/retrieval/tag-keys.ts`（纯判据，可单测）：
-   * 已有/新建标签行 `↵` 默认归类、`⌥↵` 行内标签、`⇧↵` 成员搜索（newTag 为同名实例）；
-   * 实例行与纯页面行保留旧映射（`↵` 引用/晋升提及、`⌥↵` 归类、`⇧↵` 成员搜索）。
+   * `#` / `##` 候选行的按键分派住在 `app/retrieval/tag-keys.ts`（纯判据，可单测）：
+   * 所有行 `↵` 默认按原 id 归类、`⌥↵` 行内标签、`⇧↵` 实例选择／创建（newTag 为同名实例）；
+   * 仅成员二级选中已有实例保持引用，不晋升。
    */
   if (ch === '#') {
-    const action = hashTagKeyAction(pick, mods)
+    const action = hashTagKeyAction(pick, mods, mode)
     if (action?.kind === 'newTag') {
       getEd().triggers.acceptTrigger({ ch, pick: { kind: 'newTag', name: action.name, action: action.action } })
       return
@@ -854,7 +872,7 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
       return
     }
     if (action?.kind === 'assign') {
-      getEd().triggers.acceptTrigger({ ch, pick: { kind: 'tag', name: action.name } })
+      getEd().triggers.acceptTrigger({ ch, pick: { kind: 'tag', id: action.id, name: action.name } })
       return
     }
     if (action?.kind === 'ref') {

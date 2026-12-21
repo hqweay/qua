@@ -14,6 +14,7 @@ import {
   isMathBlock,
   fieldRows,
   hasTag,
+  isMentionFlavor,
   openActionOf,
   blockLabel,
   refKindOf,
@@ -411,7 +412,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    *
    * 三类身份各有一条不许合并的差别（见 `AtomMenuHit`）：
    *   · `tagId`＝块级标签 chip，它是**归属**（`props._tags`）⇒ 摘掉的是归属；
-   *   · `flavor:'#'` 的 ref＝正文里的**提及** ⇒ 删掉的只是这次提及，归属不动；
+   *   · `flavor:'#'` / `'tag'` 的 ref＝正文里的**提及** ⇒ 删掉的只是这次提及，归属不动；
    *   · 普通 ref／link／asset＝行内原子本身 ⇒ 删的是这一枚。
    * 这三件事在界面上必须是**三个不同的词**；用一个「移除标签」同时兜住，
    * 用户会以为删字摘了标签（模型里没有），或者摘了归属却发现正文里还留着。
@@ -449,7 +450,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         rows.push({ id: ATOM_ROW_REMOVE_TAG_FIELDS, label: t('ui.atomMenu.removeTagFields'), icon: 'lucide:eraser' })
       }
     } else if (run?.t === 'ref') {
-      const isMention = run.flavor === '#'
+      const isMention = isMentionFlavor(run.flavor)
       const targetBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
       const date = run.date
       /** 这一枚引用屏幕上的种类：普通引用 / 行内标签 / 行内实例（带标签目标的普通引用仍是 page） */
