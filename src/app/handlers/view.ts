@@ -233,7 +233,6 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
       prefix: 'block/',
       anchor: el?.getBoundingClientRect() ?? null,
       width: BLOCK_MENU_WIDTH,
-      title: t('menu.title.block'),
       // 这一块不在正文里（记录面/别处）⇒ 目标 ctx 走块级那一份
       target: { blockId: id, surface: el ? 'editor' : 'record' },
     })
