@@ -109,11 +109,8 @@ export function ensureTag(
   // 同名块已存在（有地址、但还没有 tag 列表）⇒ 复用它，不建第二个同名的块
   const existing = findByAlias(forest, name)
   if (existing) {
+    // 只补 tag 露面，绝不改 `_display`／别名／原归属
     addList(existing, 'tag')
-    // 第一次成为标签 ⇒ 行头默认显示名字（叶子）；已有显式显示模式的不动
-    if (prop(existing, DISPLAY_PROP) === undefined) {
-      existing.props = { ...(existing.props ?? {}), [DISPLAY_PROP]: 'alias' }
-    }
     return { block: existing, created: false, reused: true }
   }
   const block = mkTagBlock(name.trim())

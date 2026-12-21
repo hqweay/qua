@@ -11,9 +11,8 @@
  * ⚠️ 只报告「变了什么」：同名标签已经在库里 ⇒ 一条 op 都不发（`setLists`／`setProp`
  *    也不该被调用，否则每敲一次同一个标签都会写一遍归属）。
  */
-import { claimAlias, findByAlias } from '../identity/alias.ts'
-import { DISPLAY_PROP, aliasesOf, hasList, listsOf, prop, type Block } from '../model/model.ts'
-import { plainText } from '../model/runs.ts'
+import { findByAlias } from '../identity/alias.ts'
+import { aliasesOf, hasList, listsOf, type Block } from '../model/model.ts'
 import { findTagByName, mkTagBlock, normalizeTag } from '../identity/tags.ts'
 import { AliasUncheckedError, UnloadedAliasError } from './unsupported.ts'
 import type { AliasState, KbClient, Tx } from './types.ts'
@@ -49,8 +48,6 @@ export function ensureTagInTx(lookup: TagLookup, name: string, tx: Tx): Block | 
   const existing = lookup.resolveAlias(name)
   if (existing) {
     tx.setLists(existing.id, [...listsOf(existing), 'tag'])
-    // 第一次成为标签 ⇒ 行头默认显示名字；已有显式显示模式的不动
-    if (prop(existing, DISPLAY_PROP) === undefined) tx.setProp(existing.id, DISPLAY_PROP, 'alias')
     return existing
   }
   refuseClaim(lookup, name)
@@ -62,26 +59,15 @@ export function ensureTagInTx(lookup: TagLookup, name: string, tx: Tx): Block | 
 
 /**
  * 给**已有块**按 id 补 `tag` 露面：已有页面 / 实例成为标签时复用原块，
- * 只写 `_lists`，原页面、属性、成员归属与别名一条不动。
+ * 只写 `_lists`，绝不动别名、`_display`、正文、`page` 露面或原归属。
  *
- * 无别名实例：不改正文、不造重名别名；沿用「加身份」的既有判据（正文非空且
- * `claimAlias` 确认不撞地址 ⇒ 用正文作主别名，否则拒绝整笔）。
+ * 无别名块不写 `tag` 露面：落盘形状不变量要求「在列表里 ⇒ 至少一个别名」，
+ * 写进去会让整库重开判 corrupt；而又不许为已有目标造别名。归类与检索仍按 id 工作。
  */
-export function ensureTagAppearanceInTx(
-  tx: Tx,
-  block: Block | undefined,
-  forest: readonly Block[],
-): Block | null {
+export function ensureTagAppearanceInTx(tx: Tx, block: Block | undefined): Block | null {
   if (!block) return null
   if (hasList(block, 'tag')) return block
-  if (aliasesOf(block).length === 0) {
-    const name = plainText(block.content).trim()
-    if (name === '') return null
-    const claim = claimAlias(forest, block, name, true)
-    if (!claim.ok) return null
-    tx.setAliases(block.id, [name])
-    if (prop(block, DISPLAY_PROP) === undefined) tx.setProp(block.id, DISPLAY_PROP, 'alias')
-  }
+  if (aliasesOf(block).length === 0) return block
   tx.setLists(block.id, [...listsOf(block), 'tag'])
   return block
 }

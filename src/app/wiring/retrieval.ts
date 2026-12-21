@@ -759,9 +759,9 @@ function openPagePicker(initialMode?: PageMode): void {
 /**
  * **选中之后做什么**：浮层只报「选中了谁 ＋ 按了什么键」，落点在这里决定。
  *
- * `#` 的标签／新建／页面／实例行按 `↵` 统一「作为块标签归到本块」
+ * `#` 与 `##` 的标签／新建／页面／实例行按 `↵` 统一「把选中的原 blockId 作为块标签归到本块」
  * （写 `_tags`，正文里那串字消失、行尾出 chip），按 `⌥↵` 统一「插进正文」
- * （`ref` 露面，不写归属）；`⇧↵` 保留原成员搜索／建实例。`##` 与成员二级
+ * （行内标签 `ref` 露面，不写归属）；`⇧↵` 走实例选择／创建。成员二级
  * 选中的实例保持引用、不晋升（判据在 `tag-keys.ts`）。
  *
  * ⚠️ `⌘Enter` 已归「切换待办」，所以这里**不用** ⌘／Ctrl 做归类。
@@ -831,9 +831,9 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods, mode: HashTagKeyMode
   }
 
   /**
-   * `#` 候选行的按键分派住在 `app/retrieval/tag-keys.ts`（纯判据，可单测）：
-   * 所有行 `↵` 默认归类、`⌥↵` 行内标签、`⇧↵` 成员搜索（newTag 为同名实例）；
-   * `##` 与成员二级仍引用选中实例，不晋升。
+   * `#` / `##` 候选行的按键分派住在 `app/retrieval/tag-keys.ts`（纯判据，可单测）：
+   * 所有行 `↵` 默认按原 id 归类、`⌥↵` 行内标签、`⇧↵` 实例选择／创建（newTag 为同名实例）；
+   * 仅成员二级选中已有实例保持引用，不晋升。
    */
   if (ch === '#') {
     const action = hashTagKeyAction(pick, mods, mode)

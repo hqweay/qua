@@ -12,7 +12,6 @@
 import {
   aliasLeaf,
   aliasesOf,
-  hasList,
   isAutomationBlock,
   isJournalBlock,
   isPropDefBlock,
@@ -33,10 +32,9 @@ import { scanTerms } from '../../core/search/query.ts'
 /** 每组默认上限：标签／页面／实例各自独立封顶，互不淹没 */
 export const HASH_GROUP_CAP = 20
 
-/** 能否作为标签成员／实例候选：只排除非记录身份（含 `page` 露面的数据库成员允许入选） */
+/** 能否作为标签成员／实例候选：只排除非记录身份（标签／页面也允许作为实例，按实际成员关系判定） */
 export function isInstanceMemberCandidate(b: Block): boolean {
   return (
-    !hasList(b, 'tag') &&
     !isJournalBlock(b) &&
     !isPropDefBlock(b) &&
     !isQueryBlock(b) &&

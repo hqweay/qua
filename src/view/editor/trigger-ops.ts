@@ -142,7 +142,7 @@ export class TriggerOps {
       if (needTag) {
         if (pick.kind === 'tag' && pick.id) {
           // 已有标签/页面/实例都按 id 落：不按显示名重解析，原页面/属性/成员归属/别名保留
-          const target = ensureTagAppearanceInTx(tx, this.ed.store.find(pick.id), this.ed.store.blocks)
+          const target = ensureTagAppearanceInTx(tx, this.ed.store.find(pick.id))
           if (!target) return false
           tagId = target.id
         } else {
@@ -153,7 +153,7 @@ export class TriggerOps {
       }
       if (pick.kind === 'ref' && pick.promote) {
         // `#` 域行内标签指向纯页面/实例：按 id 同笔补 `tag` 露面，边才生为 `tagMention`
-        const promoted = ensureTagAppearanceInTx(tx, this.ed.store.find(pick.to), this.ed.store.blocks)
+        const promoted = ensureTagAppearanceInTx(tx, this.ed.store.find(pick.to))
         if (!promoted) return false
       }
       if (pick.kind === 'newObj') {
@@ -166,7 +166,7 @@ export class TriggerOps {
         const tagBlock = this.ed.store.find(pick.tagId)
         if (!tagBlock) return false
         if (!hasList(tagBlock, 'tag')) {
-          const promoted = ensureTagAppearanceInTx(tx, tagBlock, this.ed.store.blocks)
+          const promoted = ensureTagAppearanceInTx(tx, tagBlock)
           if (!promoted || promoted.id !== pick.tagId) return false
         }
         tagId = tagBlock.id
