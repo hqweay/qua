@@ -25,6 +25,7 @@ import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '.
 import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { mergeMenuRows } from '../retrieval/menu-rows.ts'
+import { hashTagKeyAction, type HashTagKeyMode } from '../retrieval/tag-keys.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
 import { assetMetaOf } from '../../view/asset-views.ts'
@@ -336,7 +337,8 @@ const openAutomationMenu = (blockId: string): void => {
  * 「选中之后做什么」由下面 `pickRow` 按行的 `pick` 决定——浮层不认识插入语义。
  *
  * ⚠️ 森林是**现取**的（`() => ws.blocks`）：换库之后这里必须看到新库。
- * ⚠️ `#` 有三枚徽标（`↵`／`⌥↵`／`⇧↵`）：三种落点由按键区分，不由行区分。
+ * ⚠️ `#` 行画三枚键位徽标（`↵`／`⌥↵`／`⇧↵`）：所有行默认
+ *    `↵` 块标签、`⌥↵` 行内标签（见 `pickRow`）。
  */
 const triggerDeps: TriggerDeps = {
   forest: () => ws.blocks,
@@ -554,7 +556,8 @@ function openTrigger(
     footer,
     // ⚠️ `ch` 走闭包而不是读全局：`closeMenu` 会在 `onPick` 之前回调 `onClose` 把状态清掉，
     //    读全局就会读到「已经没开着了」，于是这次选中什么都不做（真实踩过）。
-    onPick: (row, mods) => pickRow(ch, row, mods),
+    onPick: (row, mods) =>
+      pickRow(ch, row, mods, { instanceOnly: lastHit?.ch === '#' && lastHit.instanceOnly === true }),
     onClose: () => {
       // Esc／点外关掉而字还留着 ⇒ 否决这次出现：继续打字不复活（Esc 的口径）。
       // 选中一行的路径也会先走这里，但 pickRow 当场清掉否决——抹词之后留否决
@@ -617,7 +620,7 @@ function openMemberStage(tag: MemberTagRef): void {
     onPick: (row, mods) => {
       asyncSeq += 1
       stageTag = null
-      pickRow('#', row, mods)
+      pickRow('#', row, mods, { member: true })
     },
     onQuery: (q) => {
       memberQuery = q
@@ -756,14 +759,14 @@ function openPagePicker(initialMode?: PageMode): void {
 /**
  * **选中之后做什么**：浮层只报「选中了谁 ＋ 按了什么键」，落点在这里决定。
  *
- * 这条分叉是拍板过的：同一条 `#名` 行按 `↵` 是「插进正文」（`ref` 露面，不写归属），
- * 按 `⌥↵` 是「归到本块」（写 `_tags`，正文里那串字消失、行尾出 chip）。
- * 让按键去区分插法，而不是让同一行有两种「长得一样、按下去不一样」的入口 ——
- * 行的身份已经决定它是不是标签类；按键只在这个范围内换结果。
+ * `#` 的标签／新建／页面／实例行按 `↵` 统一「作为块标签归到本块」
+ * （写 `_tags`，正文里那串字消失、行尾出 chip），按 `⌥↵` 统一「插进正文」
+ * （`ref` 露面，不写归属）；`⇧↵` 保留原成员搜索／建实例。`##` 与成员二级
+ * 选中的实例保持引用、不晋升（判据在 `tag-keys.ts`）。
  *
  * ⚠️ `⌘Enter` 已归「切换待办」，所以这里**不用** ⌘／Ctrl 做归类。
  */
-function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
+function pickRow(ch: TriggerChar, row: Row, mods: PickMods, mode: HashTagKeyMode = {}): void {
   const pick = row.pick
   // 浮层已关：从这里往后「现在开着的是谁」一律清掉（同一笔动作只发生一次）
   triggerCh = null
@@ -828,30 +831,28 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
   }
 
   /**
-   * `#` 的三种落点**只看按键**，不看选中的是哪一栏：
-   *   · `⇧↵` ⇒ **进入成员搜索**（第二段浮层：该标签的成员 ＋「新建实例『输入文本』」）；
-   *     「立即建一条实例」由第二段的新建行覆盖，名字终于由输入文本给；
-   *   · `⌥↵` ⇒ 把标签归到本块（写宿主 `_tags`，行尾出 chip）；
-   *   · `↵`   ⇒ 行内标签：实例行引用那条记录、标签类行引用类块。
-   *
-   * 新建标签行是例外：`⇧↵` 仍就地建标签＋建**同名**实例——
-   * 那条路上名字就是用户打的字，没有「标签名冒充实例名」的分叉。
+   * `#` 候选行的按键分派住在 `app/retrieval/tag-keys.ts`（纯判据，可单测）：
+   * 所有行 `↵` 默认归类、`⌥↵` 行内标签、`⇧↵` 成员搜索（newTag 为同名实例）；
+   * `##` 与成员二级仍引用选中实例，不晋升。
    */
-  if (pick.kind === 'newTag') {
-    const action = mods.shiftKey ? 'instance' : mods.altKey ? 'assign' : 'inline'
-    getEd().triggers.acceptTrigger({ ch, pick: { kind: 'newTag', name: pick.name, action } })
-    return
-  }
-
-  if (ch === '#' && mods.shiftKey && (pick.kind === 'tag' || pick.kind === 'instance')) {
-    openMemberStage(pick.kind === 'tag' ? { tagId: pick.id, name: pick.name } : { tagId: pick.tagId, name: pick.tag })
-    return
-  }
-
-  const tagName = pick.kind === 'instance' ? pick.tag : pick.kind === 'tag' ? pick.name : ''
-  if (ch === '#' && tagName !== '' && mods.altKey) {
-    getEd().triggers.acceptTrigger({ ch, pick: { kind: 'tag', name: tagName } })
-    return
+  if (ch === '#') {
+    const action = hashTagKeyAction(pick, mods, mode)
+    if (action?.kind === 'newTag') {
+      getEd().triggers.acceptTrigger({ ch, pick: { kind: 'newTag', name: action.name, action: action.action } })
+      return
+    }
+    if (action?.kind === 'member') {
+      openMemberStage({ tagId: action.tagId, name: action.name })
+      return
+    }
+    if (action?.kind === 'assign') {
+      getEd().triggers.acceptTrigger({ ch, pick: { kind: 'tag', id: action.id, name: action.name } })
+      return
+    }
+    if (action?.kind === 'ref') {
+      getEd().triggers.acceptTrigger({ ch, pick: action })
+      return
+    }
   }
 
   /**
@@ -862,32 +863,6 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
     if (!pick.tagId) return
     getEd().triggers.acceptTrigger({ ch, pick: { kind: 'newObj', name: pick.name, tagId: pick.tagId } })
     return
-  }
-
-  /**
-   * 实例一条记录 ＝ 提及「这个标签的一次出现」：与 `@` 的引用同一个落点，
-   * 只多一个 `flavor:'#'` 的显示风味。选中的是哪条记录由浮层那一行给出。
-   */
-  if (pick.kind === 'instance') {
-    getEd().triggers.acceptTrigger({ ch, pick: { kind: 'ref', to: pick.id, label: pick.name, flavor: '#' } })
-    return
-  }
-
-  if (pick.kind === 'tag') {
-    // 副别名点名 ⇒ 这一处标签读点名的字（`anchor`）；主名命中不带，继续跟随改名。
-    // ⌥↵ 归类走的是上面 `kind:'tag'` 那条按名落点，不吃 anchor——chip 的脸是主名。
-    // 纯页面行（`promote`）在 `#` 域当类别引用：落点同笔补 `tag` 面，行上 hint 已明示。
-    getEd().triggers.acceptTrigger({
-      ch,
-      pick: {
-        kind: 'ref',
-        to: pick.id,
-        label: pick.name,
-        flavor: '#',
-        ...(pick.anchor ? { anchor: pick.anchor } : {}),
-        ...(pick.promote ? { promoteTag: pick.name } : {}),
-      },
-    })
   }
 }
 

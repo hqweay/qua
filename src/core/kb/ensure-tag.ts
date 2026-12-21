@@ -11,8 +11,9 @@
  * ⚠️ 只报告「变了什么」：同名标签已经在库里 ⇒ 一条 op 都不发（`setLists`／`setProp`
  *    也不该被调用，否则每敲一次同一个标签都会写一遍归属）。
  */
-import { findByAlias } from '../identity/alias.ts'
-import { DISPLAY_PROP, listsOf, prop, type Block } from '../model/model.ts'
+import { claimAlias, findByAlias } from '../identity/alias.ts'
+import { DISPLAY_PROP, aliasesOf, hasList, listsOf, prop, type Block } from '../model/model.ts'
+import { plainText } from '../model/runs.ts'
 import { findTagByName, mkTagBlock, normalizeTag } from '../identity/tags.ts'
 import { AliasUncheckedError, UnloadedAliasError } from './unsupported.ts'
 import type { AliasState, KbClient, Tx } from './types.ts'
@@ -56,6 +57,32 @@ export function ensureTagInTx(lookup: TagLookup, name: string, tx: Tx): Block | 
   // 身份块住森林顶层：位置对身份不承载信息，而树操作会把住在子树里的标签当货物搬走
   const block = mkTagBlock(name.trim())
   tx.insert(block, null, lookup.roots().length)
+  return block
+}
+
+/**
+ * 给**已有块**按 id 补 `tag` 露面：已有页面 / 实例成为标签时复用原块，
+ * 只写 `_lists`，原页面、属性、成员归属与别名一条不动。
+ *
+ * 无别名实例：不改正文、不造重名别名；沿用「加身份」的既有判据（正文非空且
+ * `claimAlias` 确认不撞地址 ⇒ 用正文作主别名，否则拒绝整笔）。
+ */
+export function ensureTagAppearanceInTx(
+  tx: Tx,
+  block: Block | undefined,
+  forest: readonly Block[],
+): Block | null {
+  if (!block) return null
+  if (hasList(block, 'tag')) return block
+  if (aliasesOf(block).length === 0) {
+    const name = plainText(block.content).trim()
+    if (name === '') return null
+    const claim = claimAlias(forest, block, name, true)
+    if (!claim.ok) return null
+    tx.setAliases(block.id, [name])
+    if (prop(block, DISPLAY_PROP) === undefined) tx.setProp(block.id, DISPLAY_PROP, 'alias')
+  }
+  tx.setLists(block.id, [...listsOf(block), 'tag'])
   return block
 }
 

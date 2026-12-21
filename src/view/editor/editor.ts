@@ -856,15 +856,16 @@ interface EditBase {
  */
 export type AcceptPick =
   /** `anchor` 只在别名点名时由浮层带上（见 `RowPick.page.anchor`）；主名路径不带，改名跟随。
-   *  `promoteTag`：目标此刻只有页脸，被 `#` 域当类别引用——同笔先补 `tag` 面再插引用 */
-  | { kind: 'ref'; to: string; label: string; flavor?: '#'; anchor?: string; promoteTag?: string }
+   *  `promote`：目标此刻只有页/实例身份，被 `#` 域当类别用——按 id 同笔补 `tag` 露面再插引用 */
+  | { kind: 'ref'; to: string; label: string; flavor?: '#'; anchor?: string; promote?: boolean }
   | { kind: 'newObj'; name: string; tagId: string }
   | { kind: 'newPage'; name: string }
   /** ⌥↵ 的另一条路：不建页，以查询词造一个普通块（宿主下一兄弟位）并插引用 */
   | { kind: 'newBlock'; name: string }
-  /** 新标签是**目标**；三种键各给一个落点（`inline` 行内 / `assign` 块标签 / `instance` 新实例） */
+  /** 新标签是**目标**；三种键各给一个落点（默认 `assign` 块标签 / `⌥↵` `inline` 行内 / `⇧↵` `instance` 新实例） */
   | { kind: 'newTag'; name: string; action: 'inline' | 'assign' | 'instance' }
-  | { kind: 'tag'; name: string }
+  /** 归类到已有对象：给 `id` 就直接按 id 写归属（页面/实例同笔补 `tag` 露面），不给才按名解析 */
+  | { kind: 'tag'; name: string; id?: string }
 
 export class BlockEditor {
   container: HTMLElement

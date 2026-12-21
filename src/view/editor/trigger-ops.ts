@@ -8,13 +8,11 @@
 import {
   createObjRecordInTx,
   detectTrigger,
-  displayNameOf,
   ensurePageInTx,
   canWriteText,
   hasList,
   locate,
   mkBlock,
-  primaryAliasOf,
   tagIdsOf,
   uuidv7Hex,
   writeBlockContent,
@@ -23,7 +21,7 @@ import {
   type TriggerHit,
 } from '../../core/index.ts'
 import { fromProjection, plainText, projectOff, spliceRuns, type RefRun } from '../../core/model/runs.ts'
-import { ensureTagInTx, tagLookupOf } from '../../core/kb/ensure-tag.ts'
+import { ensureTagAppearanceInTx, ensureTagInTx, tagLookupOf } from '../../core/kb/ensure-tag.ts'
 import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import type { Tx } from '../../core/kb/types.ts'
@@ -120,11 +118,9 @@ export class TriggerOps {
      * 触发词还在正文里 ⇒ 重放时 `triggerAt` 仍能找到落点。问不到就落空（触发词留成纯文本）。
      */
     const named =
-      pick.kind === 'newTag' || pick.kind === 'newPage' || pick.kind === 'tag'
+      pick.kind === 'newTag' || pick.kind === 'newPage' || (pick.kind === 'tag' && !pick.id)
         ? pick.name
-        : pick.kind === 'ref' && pick.promoteTag
-          ? pick.promoteTag
-          : null
+        : null
     if (named !== null) {
       // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
       if (deferAliasGate(this.ed.store, named, () => this.acceptTrigger(opts))) return true
@@ -133,6 +129,8 @@ export class TriggerOps {
     this.ed.beginUndoEntry()
     /** 这次是否往树上插了新块（记录）——真插了就整片重画（索引／块数要跟上） */
     let createdBlock = false
+    /** 归类落点：抹词+写宿主 `_tags`，不插 run（光标要落回原位，不是 `hit.from + 1`） */
+    const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
 
     const apply = (tx: Tx, block: Block): boolean => {
       let tagId: string | null = null
@@ -142,15 +140,21 @@ export class TriggerOps {
 
       const needTag = pick.kind === 'tag' || pick.kind === 'newTag'
       if (needTag) {
-        const tag = ensureTagInTx(tagLookupOf(this.ed.store.blocks, this.ed.store), pick.name, tx)
-        if (!tag) return false
-        tagId = tag.id
+        if (pick.kind === 'tag' && pick.id) {
+          // 已有标签/页面/实例都按 id 落：不按显示名重解析，原页面/属性/成员归属/别名保留
+          const target = ensureTagAppearanceInTx(tx, this.ed.store.find(pick.id), this.ed.store.blocks)
+          if (!target) return false
+          tagId = target.id
+        } else {
+          const tag = ensureTagInTx(tagLookupOf(this.ed.store.blocks, this.ed.store), pick.name, tx)
+          if (!tag) return false
+          tagId = tag.id
+        }
       }
-      if (pick.kind === 'ref' && pick.promoteTag) {
-        // `#` 域引用纯页面＝当类别用：落点同笔补 `tag` 面，边才生为 `tagMention` 而不是带 `#` 的普通引用
-        const promoted = ensureTagInTx(tagLookupOf(this.ed.store.blocks, this.ed.store), pick.promoteTag, tx)
-        if (!promoted || promoted.id !== pick.to) return false
-        tagId = promoted.id
+      if (pick.kind === 'ref' && pick.promote) {
+        // `#` 域行内标签指向纯页面/实例：按 id 同笔补 `tag` 露面，边才生为 `tagMention`
+        const promoted = ensureTagAppearanceInTx(tx, this.ed.store.find(pick.to), this.ed.store.blocks)
+        if (!promoted) return false
       }
       if (pick.kind === 'newObj') {
         /**
@@ -162,11 +166,7 @@ export class TriggerOps {
         const tagBlock = this.ed.store.find(pick.tagId)
         if (!tagBlock) return false
         if (!hasList(tagBlock, 'tag')) {
-          const promoted = ensureTagInTx(
-            tagLookupOf(this.ed.store.blocks, this.ed.store),
-            primaryAliasOf(tagBlock) || displayNameOf(tagBlock),
-            tx,
-          )
+          const promoted = ensureTagAppearanceInTx(tx, tagBlock, this.ed.store.blocks)
           if (!promoted || promoted.id !== pick.tagId) return false
         }
         tagId = tagBlock.id
@@ -202,8 +202,6 @@ export class TriggerOps {
         recordId = record.id
         createdBlock = true
       }
-
-      const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
 
       /** 一次落点只插**一枚** run；块标签是归类，不插 run。 */
       let inserted: RefRun[] = []
@@ -266,7 +264,7 @@ export class TriggerOps {
     if (createdBlock) this.ed.renderAll()
     else this.ed.renderBlock(id)
     // 光标：插了露面的落在它之后（1 格）；只归类的那一格已经没了，落在原处
-    this.ed.placeCaret(id, hit.from + (pick.kind === 'tag' ? 0 : 1))
+    this.ed.placeCaret(id, hit.from + (assign ? 0 : 1))
     this.ed.emitChange(createdBlock ? 'struct' : 'text', [id])
     return true
   }
