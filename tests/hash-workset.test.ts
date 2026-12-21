@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { DDL, DERIVED_DDL } from '../electron/library/schema.ts'
 import { BlockStore } from '../src/core/model/store.ts'
-import { textRuns, type Block, type CtxKeys } from '../src/core/index.ts'
+import { mkPropDef, textRuns, type Block, type CtxKeys } from '../src/core/index.ts'
 import { t } from '../src/core/infra/msg.ts'
 import { candidatePageSql, type CandidatePlan, type RawLibraryRows } from '../src/core/storage/library-reads.ts'
 import { rowsOfBlock } from '../src/core/storage/db-rows.ts'
@@ -426,5 +426,55 @@ test('工作集异步守卫：换词/换模式/关闭/切库/IME 后旧响应不
   assert.equal(store.find(m1.id), undefined, '切库后旧响应不得把旧库行写进新库工作集')
   // 确保 triggers 模块在部分装载测试中被一起引用验证
   assert.ok(createTriggers(hashDeps(store)).get('#'))
+  lib.db.close()
+})
+
+test('工作集部分装载：# / ## 跨工作集按属性名、可选值可读名、所属标签与正文 AND 命中（定义随闭包装入）', async () => {
+  const tAnime = tagBlock(idHex(1), ['番剧'])
+  const defStatus = mkPropDef('状态', 'select', { _choices: [{ id: 'c-watch', label: '在看' }] }, idHex(20))
+  const pageMember = pageBlock(idHex(2), ['某页面'], { _tags: [tAnime.id], [defStatus.id]: 'c-watch' })
+  pageMember.content = textRuns('葬送')
+  const tagMember = tagBlock(idHex(3), ['某标签'], { _tags: [tAnime.id], [defStatus.id]: 'c-watch' })
+  tagMember.content = textRuns('葬送')
+  const ordinary = recordBlock(idHex(4), '葬送', [tAnime.id], { [defStatus.id]: 'c-watch' })
+  const lib = makeDbLibrary([
+    { b: tAnime, parent: null, ord: 'a0', path: '00001' },
+    { b: defStatus, parent: null, ord: 'a1', path: '00002' },
+    { b: pageMember, parent: null, ord: 'a2', path: '00003' },
+    { b: tagMember, parent: null, ord: 'a3', path: '00004' },
+    { b: ordinary, parent: null, ord: 'a4', path: '00005' },
+  ])
+  const store = new BlockStore([])
+  store.adoptLoaded([])
+  const workset = new Workset(store)
+  seedWorkset(store, workset, lib, [tAnime.id, pageMember.id, tagMember.id])
+  assert.equal(store.find(defStatus.id), undefined, '前置：属性定义不在工作集')
+  assert.equal(store.find(ordinary.id), undefined, '前置：普通成员不在工作集')
+
+  const query = '番剧 状态 在看 葬送'
+  const before = hashResultOf(query, hashDeps(store)).rows.map((r) => r.pick?.kind === 'tag' ? r.pick.id : '')
+  assert.ok(!before.includes(pageMember.id) && !before.includes(tagMember.id), '未装定义前属性名/可读值命中漏项')
+
+  const loader = createHashLoader({ client: lib.client, workset, store }, { libraryKey: () => 'lib-a' })
+  await loader.ensureHash({ query, instanceOnly: false, isCurrent: () => true, onProgress: () => {} })
+  assert.equal(store.find(defStatus.id)?.id, defStatus.id, '属性定义随候选闭包装入')
+  const hashRows = hashResultOf(query, hashDeps(store)).rows
+  const hashIds = hashRows.map((r) => r.pick?.kind === 'tag' ? r.pick.id : '')
+  assert.ok(hashIds.includes(pageMember.id), '# 页面按属性/标签/正文命中')
+  assert.ok(hashIds.includes(tagMember.id), '# 标签按属性/标签/正文命中')
+  assert.ok(!hashIds.includes(ordinary.id), '# 普通成员仍不入选')
+
+  const prog = await loader.ensureHash({ query, instanceOnly: true, isCurrent: () => true, onProgress: () => {} })
+  assert.equal(store.find(ordinary.id)?.id, ordinary.id, '普通成员未打开页面也能补进工作集')
+  const doubleIds = hashResultOf(query, hashDeps(store), { instanceOnly: true, complete: prog.complete }).rows
+    .map((r) => r.pick?.kind === 'instance' ? r.pick.id : '')
+  assert.ok(doubleIds.includes(pageMember.id) && doubleIds.includes(tagMember.id) && doubleIds.includes(ordinary.id), '## 跨工作集成员命中')
+
+  const memProg = await loader.ensureMembers({ tagId: tAnime.id, isCurrent: () => true, onProgress: () => {} })
+  const mem = memberResultOf({ tagId: tAnime.id, name: '番剧' }, '状态 在看 葬送', {
+    forest: () => store.blocks,
+    selfBlockId: () => null,
+  }, { complete: memProg.complete })
+  assert.ok(mem.rows.some((r) => r.pick?.kind === 'instance' && r.pick.id === ordinary.id), '成员二级同样按属性名/可读值与正文 AND 命中')
   lib.db.close()
 })

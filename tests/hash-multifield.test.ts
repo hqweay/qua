@@ -7,6 +7,7 @@ import { textRuns, type Block, type CtxKeys } from '../src/core/index.ts'
 import { mkPropDef } from '../src/core/props/props.ts'
 import { hashResultOf, memberResultOf, type TriggerDeps } from '../src/app/retrieval/triggers.ts'
 import { HASH_GROUP_CAP } from '../src/app/retrieval/hash-ranking.ts'
+import { mentionRows } from '../src/app/retrieval/mention-rows.ts'
 
 const tag = (id: string, aliases: string[], extra: Record<string, unknown> = {}): Block => ({
   id,
@@ -145,7 +146,7 @@ test('排序：相关度优先、同等相关度标签优先，使用记录破�
   assert.equal(truncated.filter((r) => r.group === 'retrieval/2-tag').length, HASH_GROUP_CAP, '分组截断仍生效')
 })
 
-test('# 只检索标签与页面：排除仅因成员身份入选的普通块，搜页面名称/内容，兼成员页/标仍按自身身份可搜', () => {
+test('# 只检索标签与页面：页面/标签可按自身名称、所属标签、属性与正文命中，普通块仅因成员身份不入选', () => {
   const tMovie = tag('t-movie', ['电影'])
   const pByName = page('p-name', ['电影手册'])
   const pByContent: Block = {
@@ -166,8 +167,8 @@ test('# 只检索标签与页面：排除仅因成员身份入选的普通块，
   assert.ok(ids.includes(pByContent.id), '页面正文内容命中')
   assert.ok(ids.includes(tOwn.id), '兼成员的标签仍按自身名称可搜')
   assert.ok(ids.includes(pByContent.id), '兼成员的页面仍按自身内容可搜')
-  assert.ok(!ids.includes(pMemberOnly.id), '页面仅因成员身份（_tags 指向电影）不入选 #')
-  assert.ok(!ids.includes(tMemberOnly.id), '标签仅因成员身份（_tags 指向电影）不入选 #')
+  assert.ok(ids.includes(pMemberOnly.id), '页面可按所属标签命中（符合资格的对象）')
+  assert.ok(ids.includes(tMemberOnly.id), '标签可按所属标签命中（符合资格的对象）')
   assert.ok(!rows.some((r) => r.pick?.kind === 'instance'), '# 不再列普通成员实例行')
   assert.ok(!ids.includes(rOrdinary.id), '普通块仅因成员身份不入选 #')
 })
@@ -196,4 +197,82 @@ test('## 尽到全部成员：普通块、页面、标签只要打了块标签�
   const miss = hashResultOf('没有任何命中词', deps(forest), { instanceOnly: true })
   assert.equal(miss.rows.length, 0, '无匹配为空，不新建也不降级 #')
   assert.ok(!miss.rows.some((r) => r.pick?.kind === 'newTag' || r.pick?.kind === 'newObj'), '## 无新建行')
+})
+
+test('@ / # / ## 同口径：属性名、可选值可读名、所属标签与正文多词 AND（页面/标签/普通成员）', () => {
+  const tAnime = tag('t-anime', ['番剧'])
+  const defStatus = mkPropDef('状态', 'select', { _choices: [{ id: 'c-watch', label: '在看' }] }, 'def-status')
+  const pageMember = page('p-yaku', ['葬送的芙莉莲'], { _tags: [tAnime.id], 'def-status': 'c-watch' })
+  pageMember.content = textRuns('葬送')
+  const tagMember = tag('t-fi', ['魔族'], { _tags: [tAnime.id], 'def-status': 'c-watch' })
+  tagMember.content = textRuns('葬送')
+  const ordinary = record('r-fi', '葬送', [tAnime.id], { 'def-status': 'c-watch' })
+  const forest = [tAnime, defStatus, pageMember, tagMember, ordinary]
+  const targetIds = new Set([pageMember.id, tagMember.id, ordinary.id])
+  const mentionDeps = {
+    forest: () => forest,
+    selfBlockId: () => null,
+    refCount: () => 0,
+    newPageAltHint: '',
+    recentIds: () => [],
+  }
+  const atIdsOf = (q: string): string[] =>
+    mentionRows(q, mentionDeps)
+      .map((r) => (r.pick?.kind === 'page' || r.pick?.kind === 'tag' || r.pick?.kind === 'block' ? r.pick.id : ''))
+      .filter((id) => targetIds.has(id))
+  const hashIdsOf = (q: string): string[] =>
+    hashResultOf(q, deps(forest)).rows
+      .map((r) => (r.pick?.kind === 'tag' ? r.pick.id : ''))
+      .filter((id) => targetIds.has(id))
+  const doubleIdsOf = (q: string): string[] =>
+    hashResultOf(q, deps(forest), { instanceOnly: true }).rows
+      .map((r) => (r.pick?.kind === 'instance' ? r.pick.id : ''))
+      .filter((id) => targetIds.has(id))
+
+  for (const q of ['状态', '在看', '番剧', '状态 在看', '番剧 状态 在看 葬送', '状态 在看 葬送', '番剧 葬送']) {
+    const at = new Set(atIdsOf(q))
+    assert.deepEqual([...at].sort(), ['p-yaku', 'r-fi', 't-fi'].sort(), `@ 应命中全部三类对象：${q}`)
+    assert.deepEqual(hashIdsOf(q).sort(), ['p-yaku', 't-fi'].sort(), `# 仅页面/标签且与 @ 同口径：${q}`)
+    assert.deepEqual(doubleIdsOf(q).sort(), ['p-yaku', 'r-fi', 't-fi'].sort(), `## 成员（含页面/标签）与 @ 同口径：${q}`)
+  }
+})
+
+test('@ / # / ## 同口径：行内 #番剧 提及与 _belongsTo 所属标签也进同一投影', () => {
+  const tAnime = tag('t-anime', ['番剧'])
+  const tSeason = tag('t-season', ['季度'])
+  const defStatus = mkPropDef('状态', 'text', {}, 'def-status')
+  const pageInline = page('p-inline', ['行内页'], { 'def-status': '在看' })
+  pageInline.content = [
+    { id: 'r1', t: 'ref', to: tAnime.id, flavor: 'tag' },
+    { t: 'text', v: ' 葬送' },
+  ]
+  const tagBelongs = tag('t-child', ['子标签'], { _tags: [tAnime.id], _belongsTo: [tSeason.id], 'def-status': '在看' })
+  tagBelongs.content = textRuns('葬送')
+  const ordinaryBelongs = record('r-belongs', '葬送', [], { _belongsTo: [tSeason.id], 'def-status': '在看' })
+  const forest = [tAnime, tSeason, defStatus, pageInline, tagBelongs, ordinaryBelongs]
+  const mentionDeps = {
+    forest: () => forest,
+    selfBlockId: () => null,
+    refCount: () => 0,
+    newPageAltHint: '',
+    recentIds: () => [],
+  }
+  const atHit = (q: string, id: string): boolean =>
+    mentionRows(q, mentionDeps).some((r) =>
+      (r.pick?.kind === 'page' || r.pick?.kind === 'tag' || r.pick?.kind === 'block' || r.pick?.kind === 'instance') &&
+      r.pick.id === id,
+    )
+  for (const q of ['番剧', '季度 葬送', '季度 状态 在看 葬送']) {
+    const id = q === '番剧' ? pageInline.id : tagBelongs.id
+    assert.ok(atHit(q, id), `@ 同口径命中行内标签/归属标签：${q}`)
+    assert.ok(hashResultOf(q, deps(forest)).rows.some((r) => r.pick?.kind === 'tag' && r.pick.id === id), `# 同口径：${q}`)
+    if (q !== '番剧') {
+      assert.ok(
+        hashResultOf(q, deps(forest), { instanceOnly: true }).rows.some(
+          (r) => r.pick?.kind === 'instance' && r.pick.id === id,
+        ),
+        `## 同口径（_belongsTo 成员）：${q}`,
+      )
+    }
+  }
 })

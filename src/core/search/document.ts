@@ -3,7 +3,7 @@
  *
  * 这是 FTS 行、扫描降级、命中「经由」共用的**唯一答案**。它不服务 `{text}`：
  * `{text}` 问的是「作者写的文本里有没有这句话」（行 ＋ 代码身体），而检索文档问的是
- * 「这一块整体能不能被搜到」——后者包含别名、标签、属性值、引用目标名、锚文本。
+ * 「这一块整体能不能被搜到」——后者包含别名、所属标签、属性名与可读值、引用目标名、锚文本。
  * 两个问题分开，才不会让一次查询条件的语义随索引来源扩张而漂移。
  *
  * 只收**这一块自己写的字**（`content`／`anchor`／`asset.label`）或**属于目标的现算名**
@@ -13,12 +13,13 @@
  *
  * 纯函数：`get` 是唯一外部能力（批量索引传一次森林探测表，按 id 查询传读门面）。
  */
-import { aliasesOf, authoredTextOf, isDeleted, type Block } from '../model/model.ts'
+import { aliasesOf, authoredTextOf, isDeleted, primaryAliasOf, type Block } from '../model/model.ts'
 import { allChoicesOf } from '../props/choices.ts'
-import { propKindOf } from '../props/props.ts'
-import { displayTextOf } from '../identity/alias.ts'
+import { propKindOf, propLabel } from '../props/props.ts'
+import { displayNameOf, displayTextOf } from '../identity/alias.ts'
 import { isMentionFlavor, plainText } from '../model/runs.ts'
 import { tagIdsOf } from '../identity/tags.ts'
+import { parentIdsOf } from '../relations/hierarchy.ts'
 import type { FtsSource } from './sources.ts'
 
 /** 按 id 找块（索引／扫描共用；调用方决定 O(1) 查表还是先收探测集） */
@@ -40,7 +41,7 @@ function allNamesTextOf(b: Block): string {
 }
 
 /**
- * 一块的标签名清单（`_tags` 归属 ＋ 正文 `#名` 提及，按出现顺序、去重、现算）。
+ * 一块的标签名清单（`_tags` 归属 ＋ 正文 `#名` 提及 ＋ `_belongsTo` 归属父，按出现顺序、去重、现算）。
  * tag 行文本与结果行的 `#标签` 可读片段共用这一份，避免两处各自决定标签读法。
  */
 export function tagNamesOf(b: Block, get: FindBlock): string[] {
@@ -57,7 +58,14 @@ export function tagNamesOf(b: Block, get: FindBlock): string[] {
   for (const r of b.content) {
     if (r.t === 'ref' && isMentionFlavor(r.flavor) && r.to) pushTagName(get(r.to))
   }
+  for (const id of parentIdsOf(b)) pushTagName(get(id))
   return tagNames
+}
+
+/** 属性定义的可读名（属性名进可搜文本时用；裸定义 id 永不进文本） */
+function propNameOf(def: Block | undefined): string {
+  if (!def) return ''
+  return (primaryAliasOf(def) || displayNameOf(def) || propLabel(def)).trim()
 }
 
 /**
@@ -80,14 +88,18 @@ export function searchSourcesOf(b: Block, get: FindBlock): SearchSourceText[] {
   const tagNames = tagNamesOf(b, get)
   if (tagNames.length > 0) out.push({ source: 'tag', text: tagNames.join(' ') })
 
-  // 属性值：按定义块的 kind 投影（文本／日期原样、数字转串、选项／引用取现算名、
-  // checkbox 不产文本）。裸 id 永远不进索引——它会让任意查询误命中。
+  // 属性名与属性值：值按定义块的 kind 投影（文本／日期原样、数字转串、选项／引用取现算名、
+  // checkbox 不产文本）；属性名随有可读值的属性一起进同一来源。裸 id 永远不进索引。
   const propTexts: string[] = []
   const props = b.props ?? {}
   for (const name of Object.keys(props)) {
     if (name.startsWith('_')) continue
-    const text = propertySearchTextOf(get(name), props[name], get)
-    if (text !== null) propTexts.push(text)
+    const def = get(name)
+    const text = propertySearchTextOf(def, props[name], get)
+    if (text === null || text.trim() === '') continue
+    const label = propNameOf(def)
+    if (label !== '') propTexts.push(label)
+    propTexts.push(text)
   }
   if (propTexts.length > 0) out.push({ source: 'prop', text: propTexts.join(' ') })
 

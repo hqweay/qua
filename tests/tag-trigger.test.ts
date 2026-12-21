@@ -495,7 +495,7 @@ test('# 兼身份与别名去重：同块只进最高组且不重复，多别名
   assert.equal(rows.find((r) => r.id.endsWith('/both-1'))?.group, 'retrieval/2-tag')
   assert.equal(rows.filter((r) => r.id.endsWith('/pm-1')).length, 1, '命中页面组的页面成员只出现一次')
   assert.equal(rows.find((r) => r.id.endsWith('/pm-1'))?.group, 'retrieval/2-page')
-  assert.equal(rows.find((r) => r.id.endsWith('/pm-2')), undefined, '名字未命中、仅所属标签命中的页面成员不进 #')
+  assert.equal(rows.find((r) => r.id.endsWith('/pm-2'))?.group, 'retrieval/2-page', '名字未命中、仅所属标签命中的页面仍按自身资格进 #')
 })
 
 test('# 各组独立截断：标签超过上限时不淹没页面，并报告总量提示', () => {

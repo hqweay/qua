@@ -2097,6 +2097,24 @@ export class SettingsFace {
       sec.append(autoGroup)
     }
 
+    const maintenance = document.createElement('div')
+    maintenance.className = 'settings-about-group'
+    maintenance.dataset.aboutMaintenance = ''
+    const maintenanceTitle = document.createElement('p')
+    maintenanceTitle.className = 'settings-label'
+    maintenanceTitle.textContent = t('ui.settings.about.maintenance')
+    const rebuildBtn = document.createElement('button')
+    rebuildBtn.type = 'button'
+    rebuildBtn.className = 'ui-btn'
+    rebuildBtn.dataset.aboutRebuildIndexes = ''
+    rebuildBtn.textContent = t('cmd.storage.rebuild-indexes')
+    rebuildBtn.addEventListener('click', () => this.deps.invoke('core/storage/rebuild-indexes', {}))
+    const rebuildHint = document.createElement('p')
+    rebuildHint.className = 'settings-hint'
+    rebuildHint.textContent = t('ui.settings.about.rebuildIndexesHint')
+    maintenance.append(maintenanceTitle, rebuildBtn, rebuildHint)
+    sec.append(maintenance)
+
     const source = document.createElement('p')
     source.className = 'settings-hint settings-about-links'
     source.append(`${t('ui.settings.about.source')} `)
