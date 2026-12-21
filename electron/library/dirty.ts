@@ -259,6 +259,14 @@ export function orphanHashes(db: Db): { ids: string[]; rows: { key: string; hash
   return { ids, rows: hashesOfBlocks(db, ids) }
 }
 
+/** **库编排格（`l:` 前缀）的值哈希**：push 的跳过与删除判据（全表只有十几行） */
+export function stateHashes(db: Db): { key: string; hash: string }[] {
+  const rows = db
+    .prepare(`select cell_key, value_hash from ${V} where cell_key >= 'l:' and cell_key < 'l;' and value_hash is not null`)
+    .all() as { cell_key: string; value_hash: string }[]
+  return rows.map((r) => ({ key: r.cell_key, hash: r.value_hash }))
+}
+
 /**
  * **一批块在簿记里的值哈希**（`cell_key` 前缀范围；每块一次点查）。
  *

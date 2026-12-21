@@ -62,6 +62,7 @@ export interface SyncBridge {
   syncBeginFull?(): Promise<unknown>
   syncHashes?(ids: string[]): Promise<unknown>
   syncVersions?(keys: string[]): Promise<unknown>
+  syncStateHashes?(): Promise<unknown>
   syncOrphanHashes?(): Promise<unknown>
 }
 
@@ -326,6 +327,21 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
       if (!bridge.syncHashes) throw new Error('sync: bridge has no hashes read')
       const r = await bridge.syncHashes([...ids])
       if (!okOf(r)) throw new Error('sync: hashes read failed')
+      const rows = (r as { rows?: unknown }).rows
+      const out = new Map<string, string>()
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (row === null || typeof row !== 'object') continue
+          const o = row as Record<string, unknown>
+          if (typeof o.key === 'string' && typeof o.hash === 'string') out.set(o.key, o.hash)
+        }
+      }
+      return out
+    },
+    async stateHashes(): Promise<Map<string, string>> {
+      if (!bridge.syncStateHashes) return new Map()
+      const r = await bridge.syncStateHashes()
+      if (!okOf(r)) throw new Error('sync: state hashes read failed')
       const rows = (r as { rows?: unknown }).rows
       const out = new Map<string, string>()
       if (Array.isArray(rows)) {

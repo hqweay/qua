@@ -228,6 +228,7 @@ export interface LibraryBridge {
   syncBeginFull?(): Promise<unknown>
   syncHashes?(ids: string[]): Promise<unknown>
   syncVersions?(keys: string[]): Promise<unknown>
+  syncStateHashes?(): Promise<unknown>
   syncOrphanHashes?(): Promise<unknown>
   /** 同步读面：一批块的行＋解析过的落点父（push 按脏块批读） */
   syncBlocks?(ids: readonly string[]): Promise<unknown>

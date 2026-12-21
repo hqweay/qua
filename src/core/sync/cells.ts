@@ -377,9 +377,15 @@ export function expandScalarArrayProp(
  * `base` 是本地此刻的数组：合并是增量的，没被这批格碰到的元素必须留着，
  * 否则「另一台只改了标签」会把你本地的别名清空（一类最隐蔽的丢数据）。
  */
-export function applyElemList<T>(
+export interface ElemEntry {
+  elem: string
+  value: unknown
+}
+
+/** 元素格折回列表的**通用入口**：块格与库编排格共用同一份排序/删除代数 */
+export function applyElemEntries<T>(
   base: readonly T[],
-  cells: readonly CellValue[],
+  entries: readonly ElemEntry[],
   identityOf: (item: T) => string,
   itemOf: (value: ElemValue, elem: string) => T | undefined,
   baseOrds?: ReadonlyMap<string, string>,
@@ -391,11 +397,7 @@ export function applyElemList<T>(
     if (live.has(eid)) continue
     live.set(eid, { present: true, ord: seed.get(eid) ?? eid, item })
   }
-  for (const c of cells) {
-    const parsed = parseElemKey(c.key)
-    if (!parsed) continue
-    const elem = parsed.elem
-    const raw = c.value
+  for (const { elem, value: raw } of entries) {
     if (raw === undefined || raw === null) {
       live.set(elem, { present: false, ord: live.get(elem)?.ord ?? elem })
       continue
@@ -416,6 +418,21 @@ export function applyElemList<T>(
     .filter(([, v]) => v.present)
     .sort(([ae, av], [be, bv]) => (av.ord !== bv.ord ? (av.ord < bv.ord ? -1 : 1) : ae < be ? -1 : ae > be ? 1 : 0))
     .map(([, v]) => v.item!)
+}
+
+export function applyElemList<T>(
+  base: readonly T[],
+  cells: readonly CellValue[],
+  identityOf: (item: T) => string,
+  itemOf: (value: ElemValue, elem: string) => T | undefined,
+  baseOrds?: ReadonlyMap<string, string>,
+): T[] {
+  const entries: ElemEntry[] = []
+  for (const c of cells) {
+    const parsed = parseElemKey(c.key)
+    if (parsed) entries.push({ elem: parsed.elem, value: c.value })
+  }
+  return applyElemEntries(base, entries, identityOf, itemOf, baseOrds)
 }
 
 /** **字符串元素折回数组**（`_tags`／`_lists`／`_aliases` 与系统 id 清单） */

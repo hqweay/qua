@@ -242,6 +242,7 @@ import {
 } from './core/infra/workspace.ts'
 import type { DeviceState } from './core/storage/device.ts'
 import { readingFractionOf } from './core/storage/prefs.ts'
+import { libraryStateOf, mergeLibraryState } from './core/storage/state-subject.ts'
 import { readRawSync, writeRawSync } from './core/storage/local-storage.ts'
 import { WORKSPACE_VERSION } from './core/infra/workspace.ts'
 import { createLibraryClient, type LibraryClient, type LibraryReadBridge } from './core/storage/library-client.ts'
@@ -3652,8 +3653,28 @@ function buildSyncEngine(
         addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: opts?.purge })
         scheduleSave()
       },
-      /** 引擎推进包游标前会等它：落盘失败 ⇒ 这一轮 pull 失败、游标不动 */
-      flush: () => flushSave(),
+      /** 当前库编排事实（主语＝库）：引擎把它展开成 `l:` 格随同步走 */
+      libraryState: () => libraryStateOf(device),
+      /** 收端合出来的库编排：归一后落回状态，编辑器折叠表同步，再走同一条设备落盘队列 */
+      applyLibraryState: (next) => {
+        const merged = mergeLibraryState(device.prefs, next)
+        // 保持 `device.prefs` 的对象身份：模块里可能已按引用持有它，换对象会让旧引用停在上一份
+        Object.assign(device.prefs, merged.prefs)
+        device.folded = merged.folded
+        device.bodyFolded = merged.bodyFolded
+        if (mainEd) {
+          mainEd.doc.folded = merged.folded
+          mainEd.doc.bodyFolded = merged.bodyFolded
+        }
+        setLibraryKeys(device.prefs.libraryKeys)
+        scheduleDeviceSave()
+      },
+      /** 引擎推进包游标前会等它：库内容与库编排都要落盘，失败 ⇒ 这一轮 pull 失败、游标不动 */
+      flush: async () => {
+        const workspaceSaved = await flushSave()
+        const deviceSaved = await flushDeviceSave()
+        return workspaceSaved && deviceSaved
+      },
       /**
        * **一棵子树的 id（含已软删的后代）**：远端 purge 要级联到本地多出来的后代，
        * 否则它们的行会变成「父行删了、自己还在」的孤儿（与本地 `purgeTrash` 同一个洞）。
@@ -4100,6 +4121,7 @@ const {
   scheduleSave,
   forceReplaceNow,
   saveDeviceNow,
+  flushDeviceSave,
   scheduleDeviceSave,
   txRun,
   run,
