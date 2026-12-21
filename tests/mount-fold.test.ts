@@ -46,6 +46,14 @@ test('首行默认：有可收内容先折；正文只有一枚块引用（可�
   assert.equal(firstLineDefaultFolded(mkBlock('正文有字')), false, '叶子不记折叠')
 })
 
+test('单枚行内标签或日期引用默认折叠，手动展开优先于默认值', () => {
+  const tag = withChild(mkBlock([{ ...ref('tag'), flavor: '#' }]))
+  const date = withChild(mkBlock([{ ...ref('day'), date: '2026-12-21' }]))
+  assert.equal(firstLineDefaultFolded(tag), true)
+  assert.equal(firstLineDefaultFolded(date), true)
+  assert.deepEqual(mergeOutlineFirstLineFolds({}, [tag], () => false), {})
+})
+
 test('firstLineDefaultFolded：可见字/多枚引用/其它原子都不是单引用', () => {
   assert.equal(firstLineDefaultFolded(withChild(mkBlock([{ id: 'x', t: 'text', v: '见' }, ref()] as never))), true)
   assert.equal(firstLineDefaultFolded(withChild(mkBlock([ref('a'), ref('b')] as never))), true)

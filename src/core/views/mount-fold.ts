@@ -1,16 +1,18 @@
 /**
  * **挂载区首行折叠的纯逻辑**：反链／成员栏的结果首行默认收起，
- * 正文只有一枚块引用（可附块标签）时默认展开；第一层走会话记忆，
+ * 正文只有一枚普通块引用（可附块标签）时默认展开；第一层走会话记忆，
  * 第二层起交给正文折叠表（见 `FoldDelta`）。
  */
 import { hasFoldable } from '../model/tree.ts'
 import type { Block, FoldState } from '../model/model.ts'
-import { passThroughRefTarget } from '../relations/transparent-ref.ts'
+import { passThroughRefRun } from '../relations/transparent-ref.ts'
 import type { FoldDelta } from './fold-sync.ts'
 
-/** 首行默认收不收：没有可收的东西就不记；正文只有一枚块引用时摊开 */
+/** 首行默认收不收：没有可收的东西就不记；正文只有一枚普通块引用时摊开 */
 export function firstLineDefaultFolded(block: Block): boolean {
-  return hasFoldable(block) && passThroughRefTarget(block) === null
+  if (!hasFoldable(block)) return false
+  const ref = passThroughRefRun(block)
+  return !ref?.to || ref.flavor === '#' || ref.date !== undefined
 }
 
 /**
