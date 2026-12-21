@@ -11,7 +11,6 @@ import {
 import {
   agentChatArgs,
   runAgentChat,
-  type AgentAcpHandle,
   type AgentChatRequest,
   type AgentHostOps,
   type AgentRunOptions,
