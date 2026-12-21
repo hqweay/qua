@@ -56,7 +56,7 @@ export interface HashLoader {
   reset(): void
 }
 
-/** 为已装载的带 `_tags` 块补齐未装载的引用型摘要目标（只按 id 批读，不带子树） */
+/** 为已装载的候选块（页/标/成员）补齐属性定义、标签与引用型摘要目标（只按 id 批读，不带子树） */
 async function loadMissingRefTargets(
   deps: QueryLoadDeps,
   blocks: readonly Block[],
@@ -64,13 +64,14 @@ async function loadMissingRefTargets(
 ): Promise<boolean> {
   const { client, workset, store } = deps
   if (!client || !workset || !store.partial) return false
-  const tagged: Block[] = []
+  const candidates: Block[] = []
   walkForest(blocks, (b) => {
     const belongs = prop<unknown>(b, BELONGS_TO_PROP)
-    if (tagIdsOf(b).length > 0 || (Array.isArray(belongs) && belongs.length > 0)) tagged.push(b)
+    const tagged = tagIdsOf(b).length > 0 || (Array.isArray(belongs) && belongs.length > 0)
+    if (hasList(b, 'page') || hasList(b, 'tag') || tagged) candidates.push(b)
   })
-  if (tagged.length === 0) return false
-  const missing = worksetClosureIds(tagged).filter((id) => !store.isLoaded(id))
+  if (candidates.length === 0) return false
+  const missing = worksetClosureIds(candidates).filter((id) => !store.isLoaded(id))
   if (missing.length === 0) return false
   const r = await client.blocks(missing)
   if (!alive() || r.status !== 'ok') return false

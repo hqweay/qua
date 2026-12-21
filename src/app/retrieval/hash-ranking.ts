@@ -14,7 +14,6 @@ import {
   aliasLeaf,
   aliasesOf,
   blockLabel,
-  displayNameOf,
   isAutomationBlock,
   isJournalBlock,
   isPropDefBlock,
@@ -254,13 +253,7 @@ const FIELD_PRIORITY: Record<FtsSource, number> = {
   asset: 7,
 }
 
-function namesTextOf(b: Block | undefined): string {
-  if (!b) return ''
-  const aliases = aliasesOf(b)
-  return aliases.length > 0 ? aliases.join(' ') : displayNameOf(b).trim()
-}
-
-/** 一块的全部可搜字段文本：现有搜索投影（正文/别名/标签/属性值/引用名）＋属性名与 `_belongsTo` 标签名 */
+/** 一块的全部可搜字段：直接复用检索文档投影（与 `@`/扫描/FTS 同一份） */
 export function searchFieldTextsOf(
   b: Block,
   find: (id: string) => Block | undefined,
@@ -269,39 +262,10 @@ export function searchFieldTextsOf(
   for (const s of searchSourcesOf(b, find)) {
     if (s.text.trim() !== '') out.push({ ...s, rank: FIELD_PRIORITY[s.source] })
   }
-  const propNames: string[] = []
-  for (const key of Object.keys(b.props ?? {})) {
-    if (key.startsWith('_')) continue
-    const def = find(key)
-    const name = def ? primaryAliasOf(def) || displayNameOf(def) || blockLabel(def, find) : ''
-    if (name.trim() !== '') propNames.push(name.trim())
-  }
-  if (propNames.length > 0) {
-    const propIdx = out.findIndex((x) => x.source === 'prop')
-    const text = propNames.join(' ')
-    if (propIdx >= 0) out[propIdx] = { ...out[propIdx]!, text: `${out[propIdx]!.text} ${text}`.trim() }
-    else out.push({ source: 'prop', text, rank: FIELD_PRIORITY.prop })
-  }
-  const rawBelongs = prop<unknown>(b, BELONGS_TO_PROP)
-  if (Array.isArray(rawBelongs)) {
-    const tagNames: string[] = []
-    for (const id of rawBelongs) {
-      if (typeof id === 'string') {
-        const name = namesTextOf(find(id))
-        if (name !== '') tagNames.push(name)
-      }
-    }
-    if (tagNames.length > 0) {
-      const idx = out.findIndex((x) => x.source === 'tag')
-      const text = tagNames.join(' ')
-      if (idx >= 0) out[idx] = { ...out[idx]!, text: `${out[idx]!.text} ${text}`.trim() }
-      else out.push({ source: 'tag', text, rank: FIELD_PRIORITY.tag })
-    }
-  }
   return out
 }
 
-/** 全字段 AND（查询已空白切词；每词在任一字段字面/拼音成立） */
+/** 全字段 AND（查询已空白切词；每词在任一共享来源投影字面/拼音成立，与 `@` 同口径） */
 export function blockFieldsMatch(
   b: Block,
   rawQuery: string,
@@ -311,17 +275,13 @@ export function blockFieldsMatch(
 ): { rank: HashMatchRank; nameRank: HashMatchRank | null } | null {
   const raw = rawQuery.trim()
   if (raw === '') return null
-  const nameRank = bestBlockNameMatch(b, raw, { extraText })
+  const nameRank = bestBlockNameMatch(b, raw)
   if (nameRank) return { rank: nameRank, nameRank }
 
   const fields = searchFieldTextsOf(b, find).filter((f) => !(opts.excludeTags === true && f.source === 'tag'))
-  if (extraText && extraText.trim() !== '') {
-    const ex = extraText.trim()
-    if (!fields.some((f) => f.text.includes(ex))) {
-      fields.push({ source: 'content', text: ex, rank: FIELD_PRIORITY.content })
-    }
-  }
   if (!sourcesTermsMatch(fields, raw)) return null
+  const extraRank = extraText && extraText.trim() !== '' ? bestBlockNameMatch(b, raw, { extraText }) : null
+  if (extraRank) return { rank: extraRank, nameRank: null }
 
   const terms = scanTerms(raw)
   const want = normalizeAlias(raw)

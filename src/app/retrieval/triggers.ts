@@ -368,7 +368,7 @@ export function hashResultOf(
   let tagExact = false
   let tagIndex = 0
   for (const b of choice.blocks) {
-    const match = want === '' ? null : blockFieldsMatch(b, raw, find, undefined, { excludeTags: true })
+    const match = want === '' ? null : blockFieldsMatch(b, raw, find, undefined)
     if (want !== '' && !match) continue
     const rank = match?.rank ?? EMPTY_RANK
     const nameRank = match?.nameRank ?? null
@@ -420,7 +420,7 @@ export function hashResultOf(
   if (want !== '') {
     for (const b of all) {
       if (claimedIds.has(b.id) || pureListOf(b) !== 'page') continue
-      const match = blockFieldsMatch(b, raw, find, undefined, { excludeTags: true })
+      const match = blockFieldsMatch(b, raw, find, undefined)
       if (!match) continue
       const rank = match.rank
       const nameRank = match.nameRank
