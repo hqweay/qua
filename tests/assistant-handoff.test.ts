@@ -8,6 +8,10 @@ import {
   findNativeSessionBinding, normalizeNativeSessionBindings, upsertNativeSessionBinding,
   withNativeSessionDeliveredItems,
 } from '../src/core/ai/native-sessions.ts'
+import {
+  createAssistantSessionRecord, createAssistantSessionTurnMessage,
+  normalizeAssistantSessions, recoverInterruptedAssistantSessions,
+} from '../src/core/ai/assistant-sessions.ts'
 
 const turns = [
   { question: 'Q-ONE', text: 'A-ONE', askedAt: 100, answeredAt: 200 },
@@ -113,4 +117,71 @@ test('交接拒绝跨库与中断轮次，不把未知中断内容或他库历�
   assert.match(plan.context, /Q-A/)
   assert.doesNotMatch(plan.context, /Q-OTHER|Q-UNKNOWN|Q-MISSING-LIB/)
   assert.deepEqual(plan.coveredItemIds, assistantHandoffItemIds(mixed, 'lib-1'))
+})
+
+
+test('真实创建入口：无子代理聊天/工具编辑轮次落盘恢复保留发送时原库 ID，重开切换仍交接', () => {
+  const chatTurn = createAssistantSessionTurnMessage({
+    question: '普通聊天问题',
+    text: '普通聊天回答',
+    sources: [],
+    askedAt: 100,
+    answeredAt: 200,
+    libraryId: 'lib-send',
+  })
+  const editTurn = createAssistantSessionTurnMessage({
+    question: '把这条挂上标签',
+    text: '已更新标签',
+    sources: [],
+    askedAt: 300,
+    answeredAt: 400,
+    libraryId: 'lib-send',
+  })
+  assert.equal(chatTurn.libraryId, 'lib-send', '普通聊天轮次创建即带发送时库 ID')
+  assert.equal(editTurn.libraryId, 'lib-send', '工具编辑轮次创建即带发送时库 ID')
+
+  const base = createAssistantSessionRecord({ id: 's-real', materials: { kind: 'explicit', scope: [] }, now: 1 })
+  const saved = normalizeAssistantSessions({
+    activeId: 's-real',
+    sessions: [{ ...base, messages: [chatTurn, editTurn] }],
+  })
+  const reopened = saved.sessions[0]!.messages
+  assert.deepEqual(reopened.map(message => message.libraryId), ['lib-send', 'lib-send'], '落盘重开后仍带原库 ID')
+  const sameLib = buildAssistantHandoff({ turns: reopened, binding: null, libraryId: 'lib-send' })
+  assert.deepEqual(sameLib.selectedTurnIndexes, [0, 1], '同库重开切换仍交接')
+  assert.match(sameLib.context, /普通聊天问题/)
+  assert.match(sameLib.context, /已更新标签/)
+  const otherLib = buildAssistantHandoff({ turns: reopened, binding: null, libraryId: 'lib-other' })
+  assert.deepEqual(otherLib.selectedTurnIndexes, [], '跨库不交接')
+
+  const pendingState = normalizeAssistantSessions({
+    activeId: 's-pending',
+    sessions: [{
+      ...base,
+      id: 's-pending',
+      pendingRun: {
+        runId: 'run-send', question: '发送时问题', askedAt: 500, accepted: true,
+        libraryId: 'lib-send', targetKey: 'k', provider: 'acp', providerInstance: 'acp:inst',
+      },
+    }, {
+      ...base,
+      id: 's-old-pending',
+      pendingRun: { runId: 'run-old', question: '旧在途问题', askedAt: 600, accepted: true },
+    }],
+  })
+  const recovered = recoverInterruptedAssistantSessions(pendingState).state
+  const recoveredMessage = recovered.sessions.find(session => session.id === 's-pending')!.messages[0]!
+  assert.equal(recoveredMessage.libraryId, 'lib-send', '重启恢复的中断消息沿用发送时原库 ID')
+  assert.equal(recoveredMessage.interrupted, true)
+  assert.equal(buildAssistantHandoff({ turns: [recoveredMessage], binding: null, libraryId: 'lib-send' }).selectedTurnIndexes.length, 0, '中断恢复轮次不进入交接上下文')
+  const oldRecovered = recovered.sessions.find(session => session.id === 's-old-pending')!.messages[0]!
+  assert.equal('libraryId' in oldRecovered, false, '旧 pendingRun 缺库归属不推断、不冒充同库')
+  assert.equal(buildAssistantHandoff({ turns: [oldRecovered], binding: null, libraryId: 'lib-send' }).selectedTurnIndexes.length, 0)
+
+  const oldSaved = normalizeAssistantSessions({
+    activeId: 's-old',
+    sessions: [{ ...base, id: 's-old', messages: [{ question: '旧问题', text: '旧回答', sources: [] }] }],
+  }).sessions[0]!.messages[0]!
+  assert.equal('libraryId' in oldSaved, false, '旧消息不按当前库推断归属')
+  assert.equal(buildAssistantHandoff({ turns: [oldSaved], binding: null, libraryId: 'lib-send' }).selectedTurnIndexes.length, 0)
 })

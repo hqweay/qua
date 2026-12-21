@@ -71,7 +71,7 @@ export interface AssistantSessionMessage {
   tools?: AiToolInfo[]
   /** 本轮提供方原生子代理的真实进度与回复（只有状态时无正文） */
   subagents?: AiSubagentInfo[]
-  /** 本轮子代理记录所属库 id（旧会话缺省；不匹配时不进入后续主模型上下文） */
+  /** 发送时原库 id（旧会话缺省不推断；跨库交接/子代理上下文均据此隔离） */
   libraryId?: string
   /** 本轮真实耗时（毫秒）；旧会话缺省 */
   workMs?: number
@@ -130,10 +130,21 @@ export interface AssistantPendingRun {
   askedAt: number
   /** 是否收到过提供方真实输出事件/提问（仅此才算已接受） */
   accepted: boolean
+  /** 发送时所在库 id；中断恢复写回历史时沿用，不从当前库推断 */
+  libraryId?: string
   /** 发送时的实例/目标守卫快照 */
   targetKey?: string
   provider?: string
   providerInstance?: string
+}
+
+/** 新轮次消息统一创建入口：libraryId 必传（发送时原库），缺省不能靠调用方手填。 */
+export function createAssistantSessionTurnMessage(
+  input: Omit<AssistantSessionMessage, 'libraryId'> & { libraryId: string },
+): AssistantSessionMessage {
+  const { libraryId: raw, ...message } = input
+  const libraryId = raw.trim().slice(0, 200)
+  return { ...message, ...(libraryId !== '' ? { libraryId } : {}) }
 }
 
 export interface AssistantSessionsState {
@@ -437,6 +448,7 @@ function normalizePendingRun(raw: unknown): AssistantPendingRun | undefined {
   const question = text(o.question).slice(0, ASSISTANT_SESSION_DRAFT_MAX)
   if (runId === '' || question.trim() === '') return undefined
   const askedAt = finiteTime(o.askedAt) ?? 0
+  const libraryId = text(o.libraryId).trim().slice(0, 200)
   const targetKey = text(o.targetKey).trim().slice(0, 1000)
   const provider = text(o.provider).trim().slice(0, 200)
   const providerInstance = text(o.providerInstance).trim().slice(0, 200)
@@ -445,6 +457,7 @@ function normalizePendingRun(raw: unknown): AssistantPendingRun | undefined {
     question,
     askedAt,
     accepted: o.accepted === true,
+    ...(libraryId !== '' ? { libraryId } : {}),
     ...(targetKey !== '' ? { targetKey } : {}),
     ...(provider !== '' ? { provider } : {}),
     ...(providerInstance !== '' ? { providerInstance } : {}),
@@ -563,6 +576,7 @@ export function recoverInterruptedAssistantSessions(state: AssistantSessionsStat
         sources: [],
         askedAt: pending.askedAt,
         interrupted: true,
+        ...(pending.libraryId !== undefined ? { libraryId: pending.libraryId } : {}),
       }
       return {
         ...rest,

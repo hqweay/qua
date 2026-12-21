@@ -43,7 +43,7 @@ import {
 } from '../../core/ai/assistant-queue.ts'
 import {
   ASSISTANT_SESSION_DRAFT_MAX, ASSISTANT_SESSION_MAX, ASSISTANT_SESSION_MESSAGE_MAX,
-  assistantSessionPreview, assistantSessionTitle, createAssistantSessionRecord,
+  assistantSessionPreview, assistantSessionTitle, createAssistantSessionRecord, createAssistantSessionTurnMessage,
   normalizeAssistantSessions, recoverInterruptedAssistantSessions, removeAssistantSession, renameAssistantSession, setActiveAssistantSession,
   sortAssistantSessions, toggleAssistantSessionFavorite,
   type AssistantSessionMaterials, type AssistantSessionMention, type AssistantSessionMessageAttachment,
@@ -1674,6 +1674,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           question: run.run.question,
           askedAt: Date.now(),
           accepted: false,
+          ...(d.libraryId ? { libraryId: d.libraryId } : {}),
           ...(routeKey !== '' ? { targetKey: routeKey } : {}),
         }
         persist()
@@ -2905,16 +2906,16 @@ export function batchEntry(d: Deps): AssistantEntry {
             cancelLiveCards(owner, 'stopped')
             if (!closed && owner.cards.length > 0) {
               const work = finishLive(owner)
-              turns.push({
+              turns.push(createAssistantSessionTurnMessage({
                 question, text: '', sources: [],
                 askedAt, answeredAt: Date.now(),
                 ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
                 ...(sentMentions.length ? { mentions: sentMentions } : {}),
                 ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
                 ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
-                ...(d.libraryId ? { libraryId: d.libraryId } : {}),
+                libraryId: d.libraryId,
                 ...work,
-              })
+              }))
               if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
               clearPendingRun(runId)
               persist()
@@ -2961,16 +2962,16 @@ export function batchEntry(d: Deps): AssistantEntry {
             target: assistantAgentRouteKey(route),
             material: assistantMaterialKey([]),
           }
-          turns.push({
+          turns.push(createAssistantSessionTurnMessage({
             question, text: answer, sources: [],
             askedAt, answeredAt: completedAt,
             ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
             ...(sentMentions.length ? { mentions: sentMentions } : {}),
             ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
             ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
-            ...(d.libraryId ? { libraryId: d.libraryId } : {}),
+            libraryId: d.libraryId,
             ...work,
-          })
+          }))
           if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
           if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))) {
             return failRun(d.failure('bad-response'), meta)
@@ -3162,16 +3163,16 @@ export function batchEntry(d: Deps): AssistantEntry {
           target: assistantAgentRouteKey(route),
           material: assistantMaterialKey(material),
         }
-        turns.push({
+        turns.push(createAssistantSessionTurnMessage({
           question, text: answer, sources: parsed.sources,
           askedAt, answeredAt: completedAt,
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
           ...(sentMentions.length ? { mentions: sentMentions } : {}),
           ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
           ...(sentQuotes.length ? { quotes: cloneAssistantQuotes(sentQuotes) } : {}),
-          ...(d.libraryId ? { libraryId: d.libraryId } : {}),
+          libraryId: d.libraryId,
           ...work,
-        })
+        }))
         if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
         if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))) {
           return failRun(d.failure('bad-response'), meta)
