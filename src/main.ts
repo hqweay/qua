@@ -207,7 +207,6 @@ import {
   loadAssetIndex,
   markAssetMissing,
   markAssetsPending,
-  primeAsset,
   primeFetchedAssets,
   settlePendingAssets,
   sourceViewOf,
@@ -7991,9 +7990,7 @@ async function importAssetFromApi(msg: { bytes?: unknown; mime?: unknown; name?:
     } catch (e) {
       return { ok: false, error: { code: 'invalid-value', message: e instanceof Error ? e.message : String(e) } }
     }
-    primeAsset(meta)
-    ensureOcrForMetas([meta])
-    scheduleImportSync()
+    assets.registerImportedAsset(meta)
     return {
       ok: true,
       result: {

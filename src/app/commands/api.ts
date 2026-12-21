@@ -18,6 +18,7 @@ import {
   PROP_KIND_SPECS,
   aliasesOf,
   allChoicesOf,
+  assetOf,
   blockTypeOf,
   blocksOfParsed,
   canWriteText,
@@ -615,6 +616,8 @@ export function apiCommands(
       fields: node.view.fields,
     }
     if (docModeOf(b)) summary.docMode = true
+    const asset = assetOf(b)
+    if (asset !== '') summary.asset = asset
     if (node.view.date !== undefined) summary.date = node.view.date
     if (isPropDefBlock(b)) {
       const format = formatOf(b)

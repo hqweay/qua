@@ -131,6 +131,21 @@ test('insert：docMode=true 给每棵根写 _docMode（含接管），纯段落�
   assert.equal(prop(kb.get('blank-doc')!, '_docMode'), true, '接管路径写进目标块')
 })
 
+test('insert-markdown：qua-asset:// 图片回读成资产块，get-block 摘要带 asset hash', () => {
+  const { cmds } = setup()
+  const hash = 'b'.repeat(64)
+  const r = cmds.apiInsertMarkdown({ markdown: `![图注](qua-asset://${hash})`, parent: { alias: '收件箱' } })
+  assert.equal(r.ok, true)
+  if (!r.ok) return
+  assert.deepEqual(r.unsupported, [])
+  const g = cmds.apiGetBlock({ block: { id: r.rootIds[0]! } })
+  assert.equal(g.ok, true)
+  if (!g.ok) return
+  assert.equal(g.block?.type, 'core/asset')
+  assert.equal(g.block?.asset, hash)
+  assert.equal(g.block?.text, '图注')
+})
+
 test('update-block：docMode 开关写 _docMode、validateOnly 不写、段落块拒绝；get-block 摘要带 docMode', () => {
   const { cmds, kb } = setup()
   const ins = cmds.apiInsertMarkdown({ markdown: '# 题\n正文一段', parent: { alias: '收件箱' } })

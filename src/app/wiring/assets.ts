@@ -118,6 +118,21 @@ export interface AssetsDeps {
 export function setupAssets(deps: AssetsDeps) {
   const { assetStore, blocks } = deps
 
+  /**
+   * 字节入库后的到达事件（视图索引登记 + OCR 通知 + 导入同步）：编辑器导入（`putAssetBlob`）
+   * 与机器接口上传（`POST /v1/assets`）共用这一处，新增到达副作用只改这里。
+   */
+  function registerImportedAsset(meta: AssetMeta): void {
+    // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
+    primeAsset(meta)
+    /**
+     * **到达事件①（OCR）**：字节落库这一刻通知调度器。只对合格图片（准入判据在
+     * 装配层，与缺口游标的 SQL 同源）；入库失败的路不走到这里。
+     */
+    deps.ensureOcr?.(meta)
+    deps.onAssetImported?.()
+  }
+
   async function putAssetBlob(blob: Blob): Promise<AssetMeta | null> {
     if (!assetsAvailable()) {
       deps.toast(t('ui.asset.storeUnavailable'), 'warn')
@@ -189,14 +204,7 @@ export function setupAssets(deps: AssetsDeps) {
        */
       const title = isBookMime(meta.mime) ? await bookTitleOfBlob(blob, meta.mime) : ''
       const enriched = title !== '' ? { ...meta, title } : meta
-      // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
-      primeAsset(enriched)
-      /**
-       * **到达事件①（OCR）**：字节落库这一刻通知调度器。只对合格图片（准入判据在
-       * 装配层，与缺口游标的 SQL 同源）；入库失败的路不走到这里。
-       */
-      deps.ensureOcr?.(enriched)
-      deps.onAssetImported?.()
+      registerImportedAsset(enriched)
       return enriched
     } catch (e) {
       // 解码失败（createImageBitmap 读不出尺寸）与配额/权限失败都走这里
@@ -745,6 +753,7 @@ export function setupAssets(deps: AssetsDeps) {
 
   return {
     putAssetBlob,
+    registerImportedAsset,
     insertAssetBlobs,
     pickAssetValue,
     ingestAssetFiles,

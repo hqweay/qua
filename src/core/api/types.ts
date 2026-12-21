@@ -91,6 +91,8 @@ export interface ApiBlockSummary {
   fields: ApiReadField[]
   /** 文档模式（`_docMode:true` 时出现；聚焦成整屏时按文档排版，不改 `_style`） */
   docMode?: boolean
+  /** 资产块指向的内容 hash（`_asset`，SHA-256 小写 hex；仅资产块有） */
+  asset?: string
   /** 日记块的日期（仅日记块有） */
   date?: string
   /** 子块摘要（仅 `includeChildren:true` 且 depth > 0 时出现） */
