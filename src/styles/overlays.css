@@ -2910,7 +2910,7 @@
   min-height: 0;
 }
 .ai-batch {
-  --assistant-col-w: 46rem;
+  --assistant-col-w: calc(var(--ui-fs-md) * 46);
   position: relative;
   box-sizing: border-box;
   width: 100%;
@@ -2933,8 +2933,13 @@
   margin-inline: auto;
 }
 .ai-batch[data-view='tab'] .batch-composer {
-  /* 右槽收起时中心助手占满工作区，右下角常驻诊断角标会盖住输入底栏；让出与右槽助手同档的底边 */
-  margin-block: 0 calc(var(--ui-corner-inset) + var(--ui-row-h));
+  margin-block: 0 var(--ui-gap-5);
+}
+/* 窄主列的发送键需要避开右下角诊断角标。 */
+@container assistant-main (width < 760px) {
+  .ai-batch[data-view='tab'] .batch-composer {
+    margin-bottom: calc(var(--ui-corner-inset) + var(--ui-row-h));
+  }
 }
 .ai-batch [hidden] { display: none !important; }
 .ai-batch header, .batch-edit { display: flex; align-items: center; gap: var(--ui-gap-2); }
@@ -3103,7 +3108,9 @@
   padding: var(--ui-gap-5) var(--ui-gap-6) var(--ui-gap-4) calc(var(--ui-gap-6) + var(--ui-gap-2));
 }
 .ai-batch[data-view='tab'] .batch-body {
-  padding-inline: var(--ui-gap-6);
+  box-sizing: border-box;
+  width: 100%;
+  padding-inline: max(var(--ui-gap-6), calc((100% - var(--assistant-col-w)) / 2 + var(--ui-gap-1)));
 }
 .ai-batch .batch-status {
   flex: 0 0 auto;
@@ -3646,7 +3653,7 @@
 }
 .ai-batch .batch-composer:focus-within {
   border-color: var(--ui-border);
-  box-shadow: var(--ui-shadow-low), 0 0 0 var(--ui-sep) var(--ui-accent-soft);
+  box-shadow: var(--ui-shadow-low);
 }
 .ai-batch .batch-materials,
 .ai-batch .batch-quotes {
@@ -3727,7 +3734,7 @@
   background: transparent;
   color: var(--ui-text);
   font: inherit;
-  font-size: var(--ui-fs-md);
+  font-size: var(--ui-fs-sm);
   line-height: var(--ui-lh-normal);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -3769,7 +3776,7 @@
   -webkit-text-fill-color: transparent;
   caret-color: var(--ui-accent);
   font: inherit;
-  font-size: var(--ui-fs-md);
+  font-size: var(--ui-fs-sm);
   line-height: var(--ui-lh-normal);
   resize: none;
   overflow-y: auto;
@@ -3798,7 +3805,7 @@
   background: transparent;
   color: var(--ui-text-secondary);
   font: inherit;
-  font-size: var(--ui-fs-md);
+  font-size: var(--ui-fs-sm);
   cursor: pointer;
 }
 .ai-batch .batch-config-btn:hover:not(:disabled) {
@@ -3817,7 +3824,7 @@
   min-height: var(--ui-row-h);
   min-width: 0;
   padding: 0 var(--ui-gap-1);
-  margin: 0 var(--ui-gap-3) calc(var(--ui-gap-3) + var(--ui-gap-1));
+  margin: 0 var(--ui-gap-3) var(--ui-gap-3);
 }
 .ai-batch .batch-tools-left {
   display: flex;
@@ -3906,7 +3913,7 @@
   background: transparent;
   color: var(--ui-text-secondary);
   font: inherit;
-  font-size: var(--ui-fs-md);
+  font-size: var(--ui-fs-sm);
   font-weight: var(--ui-fw-medium);
   line-height: var(--ui-lh-tight);
   cursor: pointer;
@@ -4736,13 +4743,13 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: calc(var(--ui-row-h) + var(--ui-gap-2));
-  height: calc(var(--ui-row-h) + var(--ui-gap-2));
+  width: calc(var(--ui-row-h) + var(--ui-gap-1));
+  height: calc(var(--ui-row-h) + var(--ui-gap-1));
   padding: 0;
   border: 0;
   border-radius: var(--ui-radius-pill);
-  background: var(--ui-accent);
-  color: var(--ui-surface-raised);
+  background: linear-gradient(145deg, var(--ui-text) 28%, var(--ui-accent));
+  color: var(--ui-surface);
   box-shadow: var(--ui-shadow-low);
   cursor: pointer;
   transition: transform var(--ui-dur-1) var(--ui-ease-out), background-color var(--ui-dur-1) var(--ui-ease-out), color var(--ui-dur-1) var(--ui-ease-out);

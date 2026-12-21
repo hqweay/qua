@@ -23,7 +23,9 @@ test('子智能体管理面板：标题入口含运行计数、宽并排窄抽�
 
   assert.match(main, /import '\.\/styles\/assistant-chat\.css'\s*\nimport '\.\/styles\/assistant-quote-editor\.css'\s*\nimport '\.\/styles\/assistant-subagents\.css'/, '新样式在既有样式之后引入')
   assert.match(css, /\.ai-batch \.batch-shell\s*\{[^}]*position:\s*relative;[^}]*display:\s*flex;[^}]*flex-direction:\s*row;/, '面板住卡片内 shell 行流，不另开页面列')
-  assert.match(css, /\.ai-batch \.batch-subagents\s*\{[^}]*flex:\s*0 0 auto;[^}]*width:\s*clamp\(260px, 30%, 320px\);/, '宽容器右侧固定列并排')
+  assert.match(css, /\.ai-batch \.batch-subagents\s*\{[^}]*flex:\s*0 0 auto;[^}]*width:\s*clamp\(260px, var\(--panel-width, 23%\), 55%\);/, '宽容器右栏可调宽，主列至少保留 45%')
+  assert.match(css, /data-subagents='open'\] \.batch-delegated\s*\{[^}]*display: none/, '右栏展开时不重复占用输入区显示委派摘要')
+  assert.match(css, /batch-subagent-row:is\(:hover, :focus-visible\)::after/, '悬停和键盘聚焦都可预览子任务')
   assert.match(css, /\.ai-batch\[data-subagents-layout='drawer'\] \.batch-subagents\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0 0 0 auto;[^}]*width:\s*min\(348px, 100%\);/, '窄容器改为卡片内右侧抽屉')
   assert.match(css, /\.ai-batch \.batch-subagents-scrim\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/, '抽屉遮罩只在卡片内，不盖顶栏/其他槽')
   assert.doesNotMatch(css, /position:\s*fixed|#app|#dock-|#center-surface|var\(--c-/, '面板样式不碰三槽网格/主题色 token 直连')

@@ -6,10 +6,13 @@ import { t, type MsgId } from '../../core/infra/msg.ts'
 import type {
   SubagentPanelCounts, SubagentPanelModel, SubagentPanelRow, SubagentPanelStatus,
 } from '../../core/ai/subagent-panel.ts'
+import type { CliAgentId } from '../../core/ai/agent-defs.ts'
+import { renderAgentMark } from '../agent-icons.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { formatWorkDuration } from './assistant-work.ts'
 
 export interface AssistantSubagentsOptions {
+  agentForModel: (model: string) => CliAgentId | undefined
   onClose: () => void
   onCancel: (row: SubagentPanelRow) => void
 }
@@ -101,6 +104,8 @@ interface RowHandle {
   model: HTMLElement
   metaSep: HTMLElement
   preview: HTMLElement
+  avatar: HTMLElement
+  dot: HTMLElement
   trailing: HTMLElement
   nameText: string
   statusRaw: string
@@ -145,13 +150,21 @@ function createRowHandle(row: SubagentPanelRow): RowHandle {
   button.append(avatar, main)
   li.append(button)
   return {
-    el: li, button, name, status, sep, elapsed, model, metaSep, preview, trailing,
+    el: li, button, name, status, sep, elapsed, model, metaSep, preview, trailing, avatar, dot,
     nameText: '', statusRaw: '', statusText: '', elapsedText: '', modelText: '',
     previewText: '', previewError: false, ariaText: '',
   }
 }
 
-function updateRow(handle: RowHandle, row: SubagentPanelRow, now: number): void {
+function updateRow(handle: RowHandle, row: SubagentPanelRow, now: number, agent: CliAgentId | undefined): void {
+  if (handle.avatar.dataset.agent !== agent) {
+    if (agent) renderAgentMark(handle.avatar, agent)
+    else {
+      delete handle.avatar.dataset.agent
+      renderIcon(handle.avatar, 'lucide:bot', 'bot', 'sm')
+    }
+    handle.avatar.append(handle.dot)
+  }
   handle.el.dataset.status = row.status
   handle.el.dataset.source = row.source
   handle.button.dataset.status = row.status
@@ -160,11 +173,10 @@ function updateRow(handle: RowHandle, row: SubagentPanelRow, now: number): void 
   if (handle.nameText !== name) {
     handle.nameText = name
     handle.name.textContent = name
-    handle.name.title = name
-    handle.name.dataset.tip = name
   }
   const statusText = t(statusKey(row.status))
   if (handle.statusRaw !== row.status || handle.statusText !== statusText) {
+    handle.dot.dataset.status = row.status
     handle.statusRaw = row.status
     handle.statusText = statusText
     handle.status.textContent = statusText
@@ -191,8 +203,6 @@ function updateRow(handle: RowHandle, row: SubagentPanelRow, now: number): void 
     handle.previewText = preview.text
     handle.preview.textContent = preview.text
     handle.preview.hidden = preview.text === ''
-    if (preview.text !== '') handle.preview.title = preview.text
-    else handle.preview.removeAttribute('title')
   }
   if (handle.previewError !== preview.error) {
     handle.previewError = preview.error
@@ -204,7 +214,7 @@ function updateRow(handle: RowHandle, row: SubagentPanelRow, now: number): void 
   if (handle.ariaText !== ariaText) {
     handle.ariaText = ariaText
     handle.button.setAttribute('aria-label', ariaText)
-    handle.button.dataset.tip = ariaText
+    handle.button.dataset.preview = [name, modelText, [statusText, elapsedText].filter(Boolean).join(' · '), preview.text].filter(Boolean).join('\n')
   }
 }
 
@@ -299,7 +309,39 @@ export function createAssistantSubagentsView(
 
   body.append(listView, detail)
   const footer = el('footer', '', 'batch-subagents-footer ui-ellipsis')
-  root.append(head, body, footer)
+  const resize = el('div', '', 'batch-subagents-resize')
+  resize.tabIndex = 0
+  resize.setAttribute('role', 'separator')
+  resize.setAttribute('aria-orientation', 'vertical')
+  resize.setAttribute('aria-label', t('ui.dock.resize'))
+  resize.dataset.tip = t('ui.dock.resize')
+  const setWidth = (width: number): void => {
+    root.style.setProperty('--panel-width', CSS.px(width).toString())
+  }
+  resize.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return
+    event.preventDefault()
+    resize.setPointerCapture(event.pointerId)
+    const start = root.getBoundingClientRect().width + event.clientX
+    resize.onpointermove = move => {
+      if (move.pointerId === event.pointerId) setWidth(start - move.clientX)
+    }
+  })
+  resize.onlostpointercapture = () => { resize.onpointermove = null }
+  resize.ondblclick = () => root.style.removeProperty('--panel-width')
+  resize.onkeydown = event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    event.stopPropagation()
+    setWidth(root.offsetWidth + (event.key === 'ArrowLeft' ? 24 : -24))
+  }
+  const sizeObserver = new ResizeObserver(() => {
+    if (!root.hidden && root.parentElement?.clientWidth) {
+      resize.setAttribute('aria-valuenow', String(Math.round(100 * root.offsetWidth / root.parentElement.clientWidth)))
+    }
+  })
+  sizeObserver.observe(root)
+  root.append(resize, head, body, footer)
 
   const rowByKey = (key: string): SubagentPanelRow | undefined =>
     model.rows.find(row => row.key === key)
@@ -417,13 +459,14 @@ export function createAssistantSubagentsView(
     else next = buttons.length - 1
     event.preventDefault()
     event.stopPropagation()
-    buttons[next]?.focus({ preventScroll: true })
+    buttons[next]?.focus()
   }
   list.addEventListener('keydown', onListKeyDown)
 
   function destroy(): void {
     if (destroyed) return
     destroyed = true
+    sizeObserver.disconnect()
     list.removeEventListener('keydown', onListKeyDown)
     closeBtn.onclick = null
     backBtn.onclick = null
@@ -455,7 +498,7 @@ export function createAssistantSubagentsView(
           handle.button.addEventListener('click', () => openDetail(row.key))
           rows.set(row.key, handle)
         }
-        updateRow(handle, row, updateOptions.now)
+        updateRow(handle, row, updateOptions.now, options.agentForModel(row.model))
       }
       for (const [key, handle] of [...rows.entries()]) {
         if (seen.has(key)) continue

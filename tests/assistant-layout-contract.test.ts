@@ -106,7 +106,7 @@ test('右槽开关与助手走同一状态机：按进入时的槽底态恢复�
   )
 })
 
-test('助手多会话列表浮在正文上不挤压输入区，设备级持久化与安全删除有唯一入口', () => {
+test('助手多会话列表宽页签并排、窄槽浮出，设备级持久化与安全删除有唯一入口', () => {
   const overlays = read('src/styles/overlays.css')
   const wiring = read('src/app/wiring/ai-batch.ts')
   const ui = read('src/ui/overlay/ai-batch.ts')
@@ -117,7 +117,7 @@ test('助手多会话列表浮在正文上不挤压输入区，设备级持久�
 
   const panelRule = overlays.match(/\.ai-batch \.batch-sessions\s*\{([^}]*)\}/)
   assert(panelRule, '会话面板样式存在')
-  assert.match(panelRule[1]!, /position:\s*absolute;/, '会话面板绝对定位，不占正文/输入区布局流')
+  assert.match(panelRule[1]!, /position:\s*absolute;/, '窄窗会话面板绝对定位，不占正文/输入区布局流')
   assert.match(panelRule[1]!, /width:\s*min\(300px,\s*calc\(100% - var\(--ui-gap-3\) \* 2\)\);/, '窄槽面板宽度收在容器内')
   assert.match(panelRule[1]!, /max-height:\s*min\(340px,\s*calc\(100% - var\(--ui-topbar-h\) - var\(--ui-gap-1\) - 132px\)\);/, '面板最大高度给输入区留出空间')
   assert.match(overlays, /\.ai-batch \.batch-session-actions\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/, '次要操作默认悬浮显示')
@@ -134,7 +134,9 @@ test('助手多会话列表浮在正文上不挤压输入区，设备级持久�
   assert.match(ui, /aria-current', 'true'/, '活跃会话有可访问的当前项标记')
   assert.match(ui, /aria-controls', this\.sessionsPanelId/, '会话列表开关与控制区域关联')
   assert.match(ui, /aria-expanded', String\(open\)/, '会话列表开关报告展开态')
-  assert.match(ui, /if \(this\.sessionsPanelOpen\)[\s\S]*?setSessionsPanelOpen\(false, true\)/, 'Esc 先关会话面板而非收起助手')
+  assert.match(ui, /this\.sessionsPanelOpen && \(!this\.sessionsDocked \|\| !this\.subagentPanelOpen \|\| this\.sessionsPanel\.contains[\s\S]*?setSessionsPanelOpen\(false, true\)/, 'Esc 先关浮层，两栏并排时优先退出正在操作的子任务详情')
+  assert.match(ui, /if \(!this\.sessionsDocked\) this\.setSessionsPanelOpen\(false\)\s*this\.controls\?\.selectSession/, '宽页签切换会话不收起左栏')
+  assert.match(read('src/styles/assistant-chat.css'), /batch-sessions\[data-placement='rail'\]\s*\{[^}]*position: static/, '宽页签左栏不覆盖对话')
   assert.match(ui, /showNoSessions\(\)[\s\S]*?ui\.ai\.sessions\.emptyTitle/, '删除最后一个会话后显示优雅空态')
   assert.match(main, /sessions: \(\) => prefs\(\)\.assistantSessions,[\s\S]*?saveSessions: state => \{[\s\S]*?prefs\(\)\.assistantSessions = state[\s\S]*?scheduleDeviceSave\(\)/, '装配层把会话持久化到设备偏好并排队落盘')
   assert.match(prefs, /assistantSessions: normalizeAssistantSessions\(p\.assistantSessions\)/, '设备偏好归一包含会话格')

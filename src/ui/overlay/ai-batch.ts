@@ -417,6 +417,7 @@ export class BatchCard {
   private modelEffort = el('span', '', 'batch-model-effort ui-ellipsis')
   private modelChoices: AssistantModelChoice[] = []
   private modelGroups: AssistantModelGroup[] = []
+  private agentsByModel = new Map<string, AssistantModelChoice['agent']>()
   private modelSelected = ''
   private modelMenuOpen = false
   private readonly modelMenuId = `batch-model-menu-${++modelMenuSeq}`
@@ -510,7 +511,6 @@ export class BatchCard {
     if (this.modelMenuOpen) this.closeModelMenu()
     if (!this.root.hidden) {
       this.autoGrow()
-      if (this.sessionsPanelOpen) this.positionSessionsPanel()
       this.quoteEditor?.refresh()
       this.scheduleMinimapLayoutRefresh()
       this.refreshHeaderOverflow()
@@ -651,6 +651,7 @@ export class BatchCard {
     this.delegatedBox.hidden = true
     this.delegatedBox.setAttribute('aria-label', t('ui.ai.delegation.title'))
     this.subagentsView = createAssistantSubagentsView({
+      agentForModel: model => this.agentsByModel.get(model),
       onClose: () => this.setSubagentPanelOpen(false, true),
       onCancel: row => {
         void this.cancelSubagentRow(row)
@@ -685,7 +686,7 @@ export class BatchCard {
         if (this.titleMenuOpen) {
           e.preventDefault()
           this.closeTitleMenu(true)
-        } else if (this.sessionsPanelOpen) {
+        } else if (this.sessionsPanelOpen && (!this.sessionsDocked || !this.subagentPanelOpen || this.sessionsPanel.contains(e.target as Node))) {
           e.preventDefault()
           this.setSessionsPanelOpen(false, true)
         } else if (this.subagentPanelOpen) {
@@ -812,8 +813,19 @@ export class BatchCard {
     })
   }
 
+  private get sessionsDocked(): boolean {
+    return this.root.dataset.view === 'tab' && this.root.clientWidth >= 1060
+  }
+
   private positionSessionsPanel(): void {
     if (this.root.hidden || this.sessionsPanel.hidden) return
+    this.sessionsPanel.dataset.placement = this.sessionsDocked ? 'rail' : 'popup'
+    if (this.sessionsDocked) {
+      this.sessionsPanel.style.removeProperty('width')
+      this.sessionsPanel.style.removeProperty('left')
+      this.sessionsPanel.style.removeProperty('top')
+      return
+    }
     const rootRect = this.root.getBoundingClientRect()
     const toggleRect = this.sessionsToggleBtn.getBoundingClientRect()
     const gap = Number.parseFloat(getComputedStyle(this.root).getPropertyValue('--ui-gap-3')) || 12
@@ -829,7 +841,7 @@ export class BatchCard {
   }
 
   private readonly onSessionsOutside = (event: PointerEvent): void => {
-    if (!this.sessionsPanelOpen) return
+    if (!this.sessionsPanelOpen || this.sessionsDocked) return
     const target = event.target
     if (target instanceof Node && (this.sessionsPanel.contains(target) || this.sessionsToggleBtn.contains(target))) return
     this.setSessionsPanelOpen(false)
@@ -868,6 +880,10 @@ export class BatchCard {
   }
 
   private syncSubagentLayout(): void {
+    if (this.sessionsPanelOpen) {
+      if (!this.sessionsDocked && this.sessionsPanel.dataset.placement === 'rail') this.setSessionsPanelOpen(false)
+      else this.positionSessionsPanel()
+    }
     const wide = !narrowLayout() && this.root.clientWidth >= SUBAGENT_PANEL_WIDE_MIN
     const next: 'wide' | 'drawer' = wide ? 'wide' : 'drawer'
     this.root.dataset.subagentsLayout = next
@@ -1390,7 +1406,7 @@ export class BatchCard {
         pick.append(top)
         pick.append(el('span', this.formatSessionCreated(item, now), 'batch-session-created ui-ellipsis'))
         pick.onclick = () => {
-          this.setSessionsPanelOpen(false)
+          if (!this.sessionsDocked) this.setSessionsPanelOpen(false)
           this.controls?.selectSession(item.id)
         }
         const actions = el('span', '', 'batch-session-actions')
@@ -3379,6 +3395,12 @@ export class BatchCard {
     this.modelChoices = models.map(item => ({ ...item }))
     this.modelSelected = selected
     this.modelGroups = assistantModelGroups(this.modelChoices)
+    this.agentsByModel.clear()
+    for (const { modelName, agent } of models) {
+      if (!modelName) continue
+      const ambiguous = this.agentsByModel.has(modelName) && this.agentsByModel.get(modelName) !== agent
+      this.agentsByModel.set(modelName, ambiguous ? undefined : agent)
+    }
     if (this.modelMenuOpen && (models.length === 0 || (this.state !== 'input' && this.state !== 'generating'))) this.closeModelMenu()
     this.modelPicker.hidden = models.length === 0
     this.modelConfigBtn.hidden = models.length !== 0
