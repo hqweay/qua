@@ -31,6 +31,7 @@ import {
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel } from '../chrome/dir-pick.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
+import { keyLabel } from '../../core/infra/bindings.ts'
 import { t } from '../../core/infra/msg.ts'
 import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
@@ -342,7 +343,7 @@ function mountImageGallery(
   if (!menuFace) (summary as HTMLButtonElement).type = 'button'
   summary.className = 'prop-asset-summary ui-ellipsis ui-ellipsis-grow'
   summary.dataset.assetSummary = '1'
-  summary.dataset.tip = menuFace ? t('ui.props.assetSourceHint') : t('ui.props.assetEditAddress')
+  summary.dataset.tip = menuFace ? t('ui.props.assetSourceHint', { key: keyLabel('mod+v') }) : t('ui.props.assetEditAddress')
 
   let editingAddress = false
 
@@ -1170,7 +1171,7 @@ export function makeCellEditor(
             if (!menuFace) (node as HTMLButtonElement).type = 'button'
             node.className = 'prop-asset-summary ui-ellipsis ui-ellipsis-grow'
             node.dataset.assetSummary = '1'
-            node.dataset.tip = menuFace ? t('ui.props.assetSourceHint') : t('ui.props.assetEditAddress')
+            node.dataset.tip = menuFace ? t('ui.props.assetSourceHint', { key: keyLabel('mod+v') }) : t('ui.props.assetEditAddress')
             node.textContent = refs[0] === undefined ? '' : assetRefSummary(refs[0])
             if (!menuFace) {
               node.addEventListener('click', (e) => {

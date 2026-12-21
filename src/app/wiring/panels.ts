@@ -267,6 +267,7 @@ export function setupPanels(deps: PanelsDeps) {
         renderAssetSource(host, {
           many: o.many,
           hasValue: o.hasValue,
+          pasteKeyLabel: layers.macLabel('mod+v'),
           ...(o.pick ? { pick: o.pick } : {}),
           onAdd: o.onAdd,
           ...(o.onFiles ? { onFiles: o.onFiles } : {}),
