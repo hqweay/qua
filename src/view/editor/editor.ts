@@ -182,6 +182,7 @@ import { planSelectAll, selectAllFocusTarget } from './select-all-plan.ts'
 import { ClipboardOps } from './clipboard-ops.ts'
 import type { PasteLinkCandidate } from './clipboard-link.ts'
 import { TriggerOps } from './trigger-ops.ts'
+import { TagNav } from './tag-nav.ts'
 import { tryImmediateDividerMarker, tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import {
   axisSlotPos,
@@ -1026,6 +1027,8 @@ export class BlockEditor {
   readonly struct = new StructOps(this)
   /** 块级选区（跨块整块选择）：字段与方法都在协作对象里，这里只是持有它 */
   readonly bsel = new BlockSelection(this)
+  /** 块标签方向键导航：字段与 DOM 选中态都在协作对象里，这里只是持有它 */
+  readonly tagNav = new TagNav(this)
   /** 渲染管线（画层＋备注画层）：字段与方法都在协作对象里；宿主保同名转发 */
   readonly render = new RenderOps(this)
   /** 换页／切视图（loadPage）代次：持续工作层（查找）据此在视图切换时清理 */
@@ -1944,6 +1947,7 @@ export class BlockEditor {
   renderAll(): void {
     this.render.renderAll()
     this.settleCaret()
+    this.tagNav.repaint()
     this.prefetchRefBadges()
   }
 
@@ -2066,6 +2070,7 @@ export class BlockEditor {
     this.render.renderBlock(id, keepGutter)
     // 换行 DOM 后立刻校准：若这一行正持有选区，按模型落点放回去；没有合法落点就不留假光标。
     this.settleCaret()
+    this.tagNav.repaint()
   }
 
   /** 封面拖拽预览：只换这一行的 `.blk-cover`，保留行内其余 DOM（含正在拖的缩略图）。 */
@@ -2091,6 +2096,7 @@ export class BlockEditor {
   applyWindow(centerId?: string): void {
     this.render.applyWindow(centerId)
     this.settleCaret()
+    this.tagNav.repaint()
   }
 
   /** rAF 节流位：同一帧里的多次 scroll 只换一次窗 */
@@ -3645,11 +3651,13 @@ export class BlockEditor {
     // 建标签块（可能）＋写归属是同一笔：拆开就会留下「只有标签、没有归属」的半批。
     // 名字为空／已挂 ⇒ 事务里什么都不写（零 op）
     let ok = false
+    let addedTagId: string | null = null
     try {
       ok = this.write((tx) => {
         const tag = ensureTagInTx(tagLookupOf(this.store.blocks, this.store), name, tx)
         if (!tag || hasTag(b, tag.id)) return false
         tx.setTags(blockId, [...tagIdsOf(b), tag.id])
+        addedTagId = tag.id
         return true
       })
     } catch (e) {
@@ -3667,6 +3675,7 @@ export class BlockEditor {
     }
     this.finishUndoEntry('other', Date.now())
     this.renderTagHost(blockId)
+    if (addedTagId) this.tagNav.markAdded(blockId, addedTagId)
     this.emitChange('text', [blockId])
     return true
   }
@@ -3694,6 +3703,7 @@ export class BlockEditor {
     }
     this.finishUndoEntry('other', Date.now())
     if (loc) this.renderTagHost(blockId)
+    this.tagNav.markAdded(blockId, tagId)
     this.emitChange('text', [blockId])
     return true
   }
@@ -4947,6 +4957,8 @@ export class BlockEditor {
       blockOf: (n) => this.blockOf(n),
       dragFoldSnapshot: () => effectiveFoldSnapshotOf(this.doc),
       syncSel: () => this.syncSel(),
+      tagNavKey: (e) => this.tagNav.handleKey(e),
+      clearTagNav: () => this.tagNav.clear(),
       caretBlock: () => this.caretBlock(),
       reclaimCaret: () => this.reclaimCaret(),
       deleteAdjacentAtom: (dir) => this.deleteAdjacentAtom(dir),
@@ -5231,6 +5243,7 @@ export class BlockEditor {
 
   loadPage(doc: Doc, caret?: { blockId: string; off: number }, _collapseTargetId?: string, shells: readonly ShellCol[] = []): void {
     this.viewEpoch++
+    this.tagNav.clear()
     /** 旧页上的划选气泡只能留在旧页：装载会清掉 DOM 选区，但没有别的事件再通知气泡 */
     const hadTextSelection = this.selectionRect() !== null
     /**

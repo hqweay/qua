@@ -129,6 +129,8 @@ export class TriggerOps {
     this.ed.beginUndoEntry()
     /** 这次是否往树上插了新块（记录）——真插了就整片重画（索引／块数要跟上） */
     let createdBlock = false
+    /** 归类落点刚挂上的标签 id：渲染后给新 chip 挂入场动效（只此一次） */
+    let assignedTagId: string | null = null
     /** 归类落点：抹词+写宿主 `_tags`，不插 run（光标要落回原位，不是 `hit.from + 1`） */
     const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
 
@@ -226,7 +228,10 @@ export class TriggerOps {
 
       const next = spliceRuns(block.content, hit.from, hit.to, inserted)
       tx.patch(id, (b) => writeBlockContent(b, next))
-      if (assign) tx.setTags(id, [...tagIdsOf(block), tagId!])
+      if (assign) {
+        tx.setTags(id, [...tagIdsOf(block), tagId!])
+        assignedTagId = tagId
+      }
       return true
     }
 
@@ -258,6 +263,7 @@ export class TriggerOps {
     // 插了新块 ⇒ 整片重画（索引／块数要跟上）；只改这一行时仍走单行
     if (createdBlock) this.ed.renderAll()
     else this.ed.renderBlock(id)
+    if (assignedTagId) this.ed.tagNav.markAdded(id, assignedTagId)
     // 光标：插了露面的落在它之后（1 格）；只归类的那一格已经没了，落在原处
     this.ed.placeCaret(id, hit.from + (assign ? 0 : 1))
     this.ed.emitChange(createdBlock ? 'struct' : 'text', [id])

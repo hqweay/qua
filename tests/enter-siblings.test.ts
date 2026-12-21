@@ -282,3 +282,37 @@ test('section 根的块首 Enter ⇒ 只插空的首子块，根 id/正文不动
   assert.equal(plainText(c.content), '', '新块是空的首子块')
   assert.equal(doc.roots[0]!.children[1]!.id, 'a1', '既有首子块顺次后移且不丢')
 })
+
+/* ---------------- Logseq 空行例外：中间空行在同级下方插空块 ---------------- */
+
+function middleBlankDoc(over: { before?: string; after?: string; trailing?: string } = {}): Doc {
+  const parent = mk('a', 'A', [
+    mk('b', over.before ?? 'B'),
+    mk('blank', ''),
+    mk('c', over.after ?? 'C'),
+    ...(over.trailing !== undefined ? [mk('tail', over.trailing)] : []),
+  ])
+  return { roots: [mk('page', 'page', [parent])] }
+}
+
+test('Logseq 空行例外：父 A 子项 B/空行/C 时中间空行 Enter 在同级下方插空块，光标回新块', () => {
+  const doc = middleBlankDoc()
+  assert.deepEqual(enterPlan(doc, 'blank', 0, 'logseq'), { kind: 'tail', site: 'sibling' })
+})
+
+test('Logseq 空行例外只在上下都有内容时触发：末行保留反缩进', () => {
+  const doc = middleBlankDoc({ trailing: '' })
+  // blank 的后方还有空 tail（没有内容）⇒ 不算「下有内容」
+  assert.deepEqual(enterPlan(doc, 'tail', 0, 'logseq'), { kind: 'outdent' }, '最后一行保留原退层行为')
+  const docNoAfter = middleBlankDoc()
+  docNoAfter.roots[0]!.children[0]!.children = [mk('b', 'B'), mk('blank', '')]
+  assert.deepEqual(enterPlan(docNoAfter, 'blank', 0, 'logseq'), { kind: 'outdent' }, '下方无内容仍反缩进')
+  const docNoBefore = middleBlankDoc({ before: '' })
+  assert.deepEqual(enterPlan(docNoBefore, 'blank', 0, 'logseq'), { kind: 'outdent' }, '上方只有空行不算有内容')
+})
+
+test('空行例外不动 Roam：同形仍是 outdent', () => {
+  const doc = middleBlankDoc()
+  assert.deepEqual(enterPlan(doc, 'blank', 0, 'roam'), { kind: 'outdent' })
+})
+
