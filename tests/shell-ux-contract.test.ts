@@ -35,6 +35,18 @@ test('侧槽卡片头按钮默认隐藏（含收起态），hover/focus 才显�
   )
 })
 
+test('侧栏窗口编辑宿主：鼠标点进 contenteditable 不画 UA 焦点框，卡头/按钮键盘焦点与拖放指示保留', () => {
+  const slots = read('src/styles/slots.css')
+  const blocks = read('src/styles/blocks.css')
+  const center = read('src/styles/center.css')
+  assert.match(slots, /\.dock-window-editor:focus\s*\{\s*outline:\s*none;\s*\}/, '窗口编辑器宿主聚焦不画额外边框')
+  assert.match(center, /#editor\s*\{\s*outline:\s*none;\s*\}/, '正文编辑器同一口径')
+  assert.match(blocks, /\.mount-editor\s*\{[^}]*outline:\s*none;/, '挂载区编辑器同一口径')
+  assert.doesNotMatch(slots, /(^|\n)\s*\*\s*\{[^}]*outline:\s*none;/, '不得全局去掉 outline')
+  assert.match(slots, /\.dock-tile-main:focus-visible[\s\S]*?outline:\s*2px solid var\(--ui-accent\);/, '键盘焦点环保留')
+  assert.match(slots, /\.dock-card:focus-within > \.dock-card-head > button[\s\S]*?opacity:\s*1;/, '卡头悬停/键盘焦点显形规则保留')
+})
+
 test('页签重命名只有保存键，中心与左右侧槽共用同一浮层入口', () => {
   const main = read('src/main.ts')
   const docks = read('src/app/wiring/docks.ts')

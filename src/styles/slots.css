@@ -458,6 +458,12 @@
 .dock-window-editor {
   min-width: 0;
 }
+/* 焦点就是光标：contenteditable 宿主在鼠标点击时会被浏览器画一圈 UA 焦点框，
+   与正文 #editor / 挂载区 .mount-editor / 查询 .queryview-editor 同一口径去掉；
+   卡头按钮、页签与属性输入框的 :focus-visible 不受影响。 */
+.dock-window-editor:focus {
+  outline: none;
+}
 /* 窗口身体：根行编辑器 ＋（可选）根块的视图体 ＋ 段尾挂载区；与中心同构 */
 .dock-window-body {
   min-width: 0;
