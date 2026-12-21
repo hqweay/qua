@@ -4143,6 +4143,7 @@ const {
   openTrigger,
   openPagePicker,
   refreshSelectionBar,
+  dismissSelectionBar,
   showSelectionRefPicker,
   toggleColorAxis,
 } = setupRetrieval({
@@ -4917,11 +4918,13 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   onReader: (ref) => {
     if (ref) surface.show({ kind: 'reader', block: ref.blockId, ...(ref.locator ? { locator: ref.locator } : {}) })
     else if (surface.showingReader() !== null) surface.show(null)
+    syncCenterHeadVisibility()
     outlineFilter?.render()
   },
   onPlayer: (ref) => {
     if (ref) surface.show({ kind: 'player', block: ref.blockId, ...(ref.at !== undefined ? { at: ref.at } : {}) })
     else if (surface.showingPlayer() !== null) surface.show(null)
+    syncCenterHeadVisibility()
     outlineFilter?.render()
   },
   onLoaded: () => {
@@ -4958,6 +4961,8 @@ function syncCenterHeadVisibility(): void {
   const visible = editorFaceActive(listTabs())
   chrome.centerHeadEl.hidden = !visible
   if (assistantToggleEl) assistantToggleEl.hidden = !visible
+  // 离开编辑面（设置/搜索/助手/阅读/播放/空白等）时选区已不在屏上：气泡归当前屏所有
+  if (!visible) dismissSelectionBar()
 }
 
 /**

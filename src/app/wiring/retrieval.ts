@@ -324,6 +324,15 @@ let selectionRefPickerOpen = false
  * 把状态塞进 DOM 会随重建丢掉。选区一塌就在这里清掉，不另设超时或关闭按钮。
  */
 let selColorAxis: ColorAxis | null = null
+/** 当前气泡锚定的编辑器；焦点/选区转到别处时据此只收自己的气泡 */
+let selBarEditor: BlockEditor | null = null
+
+/** 选区已不属于编辑上下文（或选区塌了）：撤气泡与展开态，不动模型选区 */
+function dismissSelectionBar(): void {
+  selBarEditor = null
+  layers.closeSelectionBar('editor')
+  selColorAxis = null
+}
 
 /** 同一轴再点一次＝收起；不写库、不进撤销 */
 function toggleColorAxis(axis: ColorAxis): void {
@@ -333,8 +342,7 @@ function toggleColorAxis(axis: ColorAxis): void {
 
 function refreshSelectionBar(): void {
   if (selectionRefPickerOpen) {
-    layers.closeSelectionBar('editor')
-    selColorAxis = null
+    dismissSelectionBar()
     return
   }
   /**
@@ -345,21 +353,21 @@ function refreshSelectionBar(): void {
   const rect = getEd().selectionRect()
   // 气泡开着时不要被「菜单打开」这类状态误关：选区还在就该在
   if (!rect) {
-    layers.closeSelectionBar('editor')
-    selColorAxis = null
+    dismissSelectionBar()
     return
   }
   const ctx = uiCtx()
   const rows = rowsFromBindings(resolveBindings('selection', ctx), keyHints())
   if (rows.length === 0) {
-    layers.closeSelectionBar('editor')
-    selColorAxis = null
+    dismissSelectionBar()
     return
   }
+  const barEditor = getEd()
+  selBarEditor = barEditor
   layers.openSelectionBar('editor', {
     rows,
     anchor: rect,
-    activeMarks: new Set(getEd().marksAtSel()),
+    activeMarks: new Set(barEditor.marksAtSel()),
     expandedAxis: selColorAxis,
     recentColors: prefs().recentColors,
     onPick: (row) => {
@@ -405,7 +413,7 @@ function showSelectionRefPicker(): void {
   /** `closeMenu` 在 `onPick` 之前回调 `onClose`；下一帧靠它区分「取消」与「已选」 */
   let picked = false
   selectionRefPickerOpen = true
-  layers.closeSelectionBar('editor')
+  dismissSelectionBar()
   layers.openMenu({
     rows: rows(spot.text),
     anchor,
@@ -1011,6 +1019,35 @@ function showMenu(req: MenuRequest): void {
     set dismissed(v) { dismissed = v },
   }
 
+  /**
+   * 编辑上下文是「当前编辑器 + 它的选区」：焦点去了别的控件/浮层、或选区落到了
+   * 别的编辑器/被浏览器清掉时，气泡必须退场。
+   *
+   * 例外是工具条自身（含颜色二级/原生色盘）：它们住在 `.selbar`，拿焦点是为了
+   * 完成同一笔格式动作，不能把工具条拆掉（拆掉后 input/change 全落空）。
+   * 组合期同样不动：编辑上下文仍然属于输入法，不抢走它的选区。
+   */
+  document.addEventListener('focusin', (e) => {
+    if (selBarEditor === null) return
+    const target = e.target
+    if (!(target instanceof Node)) return
+    if (target instanceof Element && target.closest('.selbar')) return
+    const ed = getEd()
+    if (ed.probe.isComposing) return
+    if (ed === selBarEditor && ed.container.contains(target)) return
+    dismissSelectionBar()
+  })
+  document.addEventListener('selectionchange', () => {
+    if (selBarEditor === null) return
+    const ed = getEd()
+    if (ed.probe.isComposing) return
+    const active = document.activeElement
+    if (active instanceof Element && active.closest('.selbar')) return
+    const s = document.getSelection()
+    const inside = Boolean(s && s.rangeCount > 0 && s.anchorNode && ed.container.contains(s.anchorNode))
+    if (ed !== selBarEditor || !inside) dismissSelectionBar()
+  })
+
   return {
     triggers,
     triggerState,
@@ -1019,6 +1056,7 @@ function showMenu(req: MenuRequest): void {
     openTrigger,
     openPagePicker,
     refreshSelectionBar,
+    dismissSelectionBar,
     showSelectionRefPicker,
     toggleColorAxis,
   }
