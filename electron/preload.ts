@@ -317,6 +317,8 @@ const qua = {
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/delegation/reject', info),
   aiDelegationList: (info: { sessionId: string; libraryId: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/delegation/list', info),
+  aiDelegationCancel: (info: { taskId: string; sessionId: string; libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/delegation/cancel', info),
   aiDelegationDisable: (info: { libraryId: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/delegation/disable', info),
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),

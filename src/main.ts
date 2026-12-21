@@ -21,6 +21,7 @@ import './styles/assistant-permission.css'
 import './styles/assistant-attachments.css'
 import './styles/assistant-chat.css'
 import './styles/assistant-quote-editor.css'
+import './styles/assistant-subagents.css'
 import './styles/assistant-questions.css'
 import './styles/assistant-quota.css'
 import './styles/topbar-tools.css'
@@ -5686,6 +5687,8 @@ const runProposalInbox = createRunProposalInbox({
           taskId: t.taskId,
           childSessionId: typeof t.childSessionId === 'string' ? t.childSessionId : `child-${t.taskId}`,
           title: typeof t.title === 'string' ? t.title : '',
+          ...(typeof t.task === 'string' && t.task !== '' ? { task: t.task } : {}),
+          ...(typeof t.model === 'string' && t.model !== '' ? { model: t.model } : {}),
           status: t.status as DelegatedTaskStatusView['status'],
           workState: t.workState === 'result_available' ? 'result_available' : 'working',
           summary: typeof t.summary === 'string' ? t.summary : null,
@@ -5702,6 +5705,16 @@ const runProposalInbox = createRunProposalInbox({
       return out
     } catch {
       return []
+    }
+  },
+  cancelDelegatedTask: async info => {
+    try {
+      const raw = await LIBRARY_BRIDGE?.aiDelegationCancel?.(info)
+      if (!raw || typeof raw !== 'object' || (raw as { ok?: unknown }).ok !== true) return false
+      const status = (raw as { result?: { status?: unknown } }).result?.status
+      return typeof status === 'string' && status !== ''
+    } catch {
+      return false
     }
   },
   sessions: () => prefs().assistantSessions,

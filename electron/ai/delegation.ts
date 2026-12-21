@@ -80,6 +80,8 @@ export interface DelegationService {
   acceptDelivery: (caller: DelegatedTaskOwnerCaller, rawArgs: unknown) => Promise<DelegationReply>
   rejectDelivery: (caller: DelegatedTaskOwnerCaller, rawArgs: unknown) => Promise<DelegationReply>
   listTasks: (caller: DelegatedTaskOwnerCaller) => Promise<DelegationReply>
+  /** 渲染层停止自己会话的委派任务（owner 校验同 list；无需 MCP 令牌） */
+  cancelTask: (caller: DelegatedTaskOwnerCaller, rawArgs: unknown) => Promise<DelegationReply>
   disableDeliveries: (libraryId: string, reason?: string) => number
   releaseSender: (senderId: number) => number
   recover: () => boolean
@@ -374,6 +376,25 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     return { ok: true, result: { tasks } }
   }
 
+  async function cancelTask(caller: DelegatedTaskOwnerCaller, rawArgs: unknown): Promise<DelegationReply> {
+    const taskId = validateDelegatedTaskId(rawArgs)
+    if (taskId === null) return fail('bad-args', 'taskId must be a non-empty string')
+    const task = records.find(candidate => candidate.id === taskId && delegateOwnerMatches(candidate, caller))
+    if (!task) return fail('task_not_found', `No delegated task with id ${taskId} exists for this session.`)
+    if (bindSender(caller)) save()
+    const current = records.find(candidate => candidate.id === task.id) ?? task
+    if (current.status !== 'running') return { ok: true, result: { taskId: current.id, status: current.status } }
+    const canceled = cancelDelegatedTask(records, current.id, now())
+    if (canceled.changed) {
+      replace(canceled.tasks)
+      save()
+    }
+    controllers.get(current.id)?.abort()
+    controllers.delete(current.id)
+    targets.delete(current.id)
+    return { ok: true, result: { taskId: current.id, status: 'cancelled' } }
+  }
+
   function disableDeliveries(libraryId: string, reason = 'delegation-off'): number {
     const result = disposeDelegatedDeliveries(records, { libraryId }, reason, now())
     if (!result.changed) return 0
@@ -438,6 +459,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     acceptDelivery,
     rejectDelivery,
     listTasks,
+    cancelTask,
     disableDeliveries,
     releaseSender,
     recover,

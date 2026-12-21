@@ -1,0 +1,527 @@
+/*
+ * 对话内右侧子智能体管理面板：宽容器并排（shell 内主列 + 右列），
+ * 窄容器/窄窗改为卡片内绝对抽屉（与侧聊同一成形方式，不改 Qua 三槽布局）。
+ */
+.ai-batch .batch-shell {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ai-batch .batch-main {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ai-batch .batch-subagents {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: clamp(260px, 30%, 320px);
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-xs);
+}
+
+.ai-batch[data-subagents='closed'] .batch-subagents {
+  display: none;
+}
+
+.ai-batch[data-subagents-layout='drawer'] .batch-subagents {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: calc(var(--ui-z-drawer) + 1);
+  width: min(348px, 100%);
+  max-width: 100%;
+  border-inline-start: var(--ui-sep) solid var(--ui-border-subtle);
+  box-shadow: var(--ui-shadow-pop);
+  animation: assistant-subagents-drawer-in var(--ui-dur-2) var(--ui-ease-out);
+}
+
+.ai-batch .batch-subagents-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: var(--ui-z-drawer);
+  background: var(--ui-scrim);
+  opacity: 0.16;
+}
+
+.ai-batch .batch-subagents-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  min-height: var(--ui-topbar-h);
+  padding: 0 var(--ui-gap-2) 0 var(--ui-gap-3);
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface);
+}
+
+.ai-batch .batch-subagents-head-ico {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-subagents-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-subagents-head-count {
+  flex: none;
+  min-width: 18px;
+  padding: 0 var(--ui-gap-1);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-normal);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-batch .batch-subagents-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ai-batch .batch-subagents-list-view {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ai-batch .batch-subagents-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: var(--ui-gap-2);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+}
+
+.ai-batch .batch-subagent-item {
+  min-width: 0;
+  list-style: none;
+}
+
+.ai-batch .batch-subagent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  width: 100%;
+  min-width: 0;
+  padding: var(--ui-gap-2);
+  border: 0;
+  border-radius: var(--ui-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--ui-dur-1) var(--ui-ease-out);
+}
+
+.ai-batch .batch-subagent-row:hover {
+  background: var(--ui-bg-hover);
+}
+
+.ai-batch .batch-subagent-row:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.ai-batch .batch-subagent-avatar {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-row-h);
+  height: var(--ui-row-h);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+}
+
+.ai-batch .batch-subagent-item[data-status='running'] .batch-subagent-avatar {
+  border-color: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-subagent-item[data-status='failed'] .batch-subagent-avatar,
+.ai-batch .batch-subagent-item[data-status='interrupted'] .batch-subagent-avatar {
+  border-color: var(--ui-danger-border);
+  color: var(--ui-danger);
+}
+
+.ai-batch .batch-subagent-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 2px solid var(--ui-surface);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-text-tertiary);
+}
+
+.ai-batch .batch-subagent-dot[data-status='running'] {
+  background: var(--ui-accent);
+  animation: assistant-subagents-pulse 1.4s ease-in-out infinite;
+}
+
+.ai-batch .batch-subagent-dot[data-status='completed'] {
+  background: var(--ui-ok);
+}
+
+.ai-batch .batch-subagent-dot[data-status='failed'] {
+  background: var(--ui-danger);
+}
+
+.ai-batch .batch-subagent-dot[data-status='interrupted'] {
+  background: var(--ui-warn);
+}
+
+.ai-batch .batch-subagent-dot[data-status='cancelled'] {
+  background: var(--ui-text-tertiary);
+}
+
+.ai-batch .batch-subagent-main {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-batch .batch-subagent-top {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+
+.ai-batch .batch-subagent-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-subagent-trailing {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-batch .batch-subagent-status[data-status='running'] {
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-subagent-status[data-status='failed'],
+.ai-batch .batch-subagent-status[data-status='interrupted'] {
+  color: var(--ui-danger);
+}
+
+.ai-batch .batch-subagent-status[data-status='cancelled'] {
+  color: var(--ui-text-tertiary);
+}
+
+.ai-batch .batch-subagent-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-subagent-model {
+  flex: 0 1 auto;
+  max-width: 48%;
+  min-width: 0;
+}
+
+.ai-batch .batch-subagent-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ai-batch .batch-subagent-preview[data-tone='error'] {
+  color: var(--ui-danger);
+}
+
+.ai-batch .batch-subagents-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-6) var(--ui-gap-4);
+  text-align: center;
+  color: var(--ui-text-tertiary);
+}
+
+.ai-batch .batch-subagents-empty-ico {
+  display: inline-flex;
+  color: var(--ui-text-tertiary);
+}
+
+.ai-batch .batch-subagents-empty-text {
+  margin: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+
+.ai-batch .batch-subagents-footer {
+  flex: 0 0 auto;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-batch .batch-subagents-detail {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ai-batch .batch-subagents-detail-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  padding: var(--ui-gap-1) var(--ui-gap-3) var(--ui-gap-1) var(--ui-gap-1);
+  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+}
+
+.ai-batch .batch-subagents-detail-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-subagents-detail-status {
+  flex: none;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-subagents-detail-status[data-status='running'] {
+  color: var(--ui-accent);
+}
+
+.ai-batch .batch-subagents-detail-status[data-status='failed'],
+.ai-batch .batch-subagents-detail-status[data-status='interrupted'] {
+  color: var(--ui-danger);
+}
+
+.ai-batch .batch-subagents-detail-meta {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-3) 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-subagents-detail-scroll {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  min-height: 0;
+  min-width: 0;
+  padding: var(--ui-gap-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ai-batch .batch-subagents-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+
+.ai-batch .batch-subagents-section-title {
+  margin: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+}
+
+.ai-batch .batch-subagents-section-body {
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ai-batch .batch-subagents-section-body-error {
+  color: var(--ui-danger);
+}
+
+.ai-batch .batch-subagents-detail-empty {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-normal);
+}
+
+.ai-batch .batch-subagents-detail-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+
+.ai-batch .batch-subagents-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-3);
+  border: var(--ui-sep) solid var(--ui-danger-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-danger-soft);
+  color: var(--ui-danger);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-1) var(--ui-ease-out), color var(--ui-dur-1) var(--ui-ease-out);
+}
+
+.ai-batch .batch-subagents-stop:hover:not(:disabled) {
+  background: var(--ui-danger);
+  color: var(--ui-surface);
+}
+
+.ai-batch .batch-subagents-stop:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.ai-batch .batch-subagents-stop:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+
+.ai-batch .batch-subagents-stop-ico {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ai-batch .batch-head-actions .batch-subagents-toggle {
+  width: auto;
+  min-width: var(--ui-row-h);
+  padding-inline: var(--ui-gap-1);
+  gap: var(--ui-gap-1);
+}
+
+.ai-batch .batch-subagents-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: var(--ui-fs-2xs);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes assistant-subagents-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes assistant-subagents-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-batch[data-subagents-layout='drawer'] .batch-subagents {
+    animation: none;
+  }
+
+  .ai-batch .batch-subagent-dot[data-status='running'] {
+    animation: none;
+  }
+
+  .ai-batch .batch-subagent-row,
+  .ai-batch .batch-subagents-stop {
+    transition: none;
+  }
+}
