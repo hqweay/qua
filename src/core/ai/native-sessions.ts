@@ -256,3 +256,75 @@ export function normalizeAgentNativeSessionOutcome(raw: unknown): AgentNativeSes
     ...(detail ? { detail } : {}),
   }
 }
+
+/** 设备态会话里的原生线程归属候选（与 T3 findOwner 同键：provider + 实例 + nativeId）。 */
+export interface NativeSessionOwnerCandidate {
+  id: string
+  updatedAt?: number
+  nativeSessions?: readonly AssistantNativeSessionBinding[]
+}
+
+/**
+ * 同一原生线程只能归一个对话：跨所有设备会话按 provider + 实例 + nativeId 精确查找，
+ * 多命中取会话 updatedAt 最新（同时间再按 binding.updatedAt/id 稳定），不按库/cwd 放宽。
+ */
+export function findNativeSessionOwner(
+  sessions: readonly NativeSessionOwnerCandidate[] | undefined,
+  query: { provider: string; providerInstance: string; nativeId: string },
+): string | null {
+  if (!Array.isArray(sessions)) return null
+  if (!isSafeNativeKey(query.provider) || !isSafeNativeKey(query.providerInstance)) return null
+  if (!isSafeNativeSessionId(query.nativeId)) return null
+  let owner: { id: string; sessionRank: number; bindingRank: number } | null = null
+  for (const raw of sessions) {
+    if (!raw || typeof raw.id !== 'string' || raw.id === '') continue
+    const sessionRank = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0
+    for (const binding of normalizeNativeSessionBindings(raw.nativeSessions)) {
+      if (binding.provider !== query.provider) continue
+      if (binding.providerInstance !== query.providerInstance) continue
+      if (binding.nativeId !== query.nativeId) continue
+      if (
+        owner === null
+        || sessionRank > owner.sessionRank
+        || (sessionRank === owner.sessionRank && binding.updatedAt > owner.bindingRank)
+        || (sessionRank === owner.sessionRank && binding.updatedAt === owner.bindingRank && raw.id < owner.id)
+      ) {
+        owner = { id: raw.id, sessionRank, bindingRank: binding.updatedAt }
+      }
+    }
+  }
+  return owner?.id ?? null
+}
+
+/** 异步完成写回原生绑定前的发送时归属（对应 T3 writeIfProviderThreadOwner 的 session/run/instance 守卫）。 */
+export interface NativeOutcomeWriteGuard {
+  sessionId: string
+  runId: string
+  provider: string
+  providerInstance: string
+  targetKey: string
+}
+
+export interface NativeOutcomeWriteState {
+  sessionExists: boolean
+  closed: boolean
+  currentRunId: string | null
+  currentTargetKey: string | null
+  currentProvider: string | null
+  currentProviderInstance: string | null
+  ownerSessionId: string | null
+}
+
+export function canWriteNativeOutcome(
+  guard: NativeOutcomeWriteGuard,
+  state: NativeOutcomeWriteState,
+): boolean {
+  if (guard.sessionId === '' || guard.runId === '' || guard.targetKey === '') return false
+  if (!state.sessionExists || state.closed) return false
+  if (state.currentRunId !== guard.runId) return false
+  if (state.currentTargetKey !== guard.targetKey) return false
+  if (state.currentProvider !== guard.provider) return false
+  if (state.currentProviderInstance !== guard.providerInstance) return false
+  if (state.ownerSessionId !== null && state.ownerSessionId !== guard.sessionId) return false
+  return true
+}

@@ -87,6 +87,8 @@ export interface AssistantSessionMessage {
   quotes?: AssistantQuote[]
   /** 同一轮内引导过的用户消息与中断记录（可选；旧会话缺省不补写） */
   steers?: AssistantSteerRecord[]
+  /** 重启恢复的中断轮次：未知结果不算成功，正文留空且不送模型上下文 */
+  interrupted?: true
 }
 
 export type AssistantSessionMaterials =
@@ -114,6 +116,20 @@ export interface AssistantSessionRecord {
   quotes?: AssistantQuote[]
   /** 原生提供方续接绑定（设备态；按 provider 实例+库+稳定工作目录隔离，不含凭据） */
   nativeSessions?: AssistantNativeSessionBinding[]
+  /** 在途轮次标记（设备态；发出前落盘，正常结算时清除，重启按接受态恢复） */
+  pendingRun?: AssistantPendingRun
+}
+
+export interface AssistantPendingRun {
+  runId: string
+  question: string
+  askedAt: number
+  /** 是否收到过提供方真实输出事件/提问（仅此才算已接受） */
+  accepted: boolean
+  /** 发送时的实例/目标守卫快照 */
+  targetKey?: string
+  provider?: string
+  providerInstance?: string
 }
 
 export interface AssistantSessionsState {
@@ -348,6 +364,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const questions = normalizePersistedAiQuestionCards(o.questions)
     const quotes = normalizeAssistantQuotes(o.quotes)
     const steers = normalizeAssistantSteers(o.steers)
+    const interrupted = o.interrupted === true
     out.push({
       question, text: answer, sources,
       ...(mentions.length ? { mentions } : {}),
@@ -363,6 +380,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
       ...(questions.length ? { questions } : {}),
       ...(quotes.length ? { quotes } : {}),
       ...(steers.length ? { steers } : {}),
+      ...(interrupted ? { interrupted: true as const } : {}),
     })
     if (out.length >= ASSISTANT_SESSION_MESSAGE_MAX) break
   }
@@ -408,6 +426,27 @@ function normalizeAttachments(raw: unknown): AssistantAttachment[] {
   return out
 }
 
+function normalizePendingRun(raw: unknown): AssistantPendingRun | undefined {
+  const o = rawObject(raw)
+  if (!o) return undefined
+  const runId = text(o.runId).trim().slice(0, 200)
+  const question = text(o.question).slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+  if (runId === '' || question.trim() === '') return undefined
+  const askedAt = finiteTime(o.askedAt) ?? 0
+  const targetKey = text(o.targetKey).trim().slice(0, 1000)
+  const provider = text(o.provider).trim().slice(0, 200)
+  const providerInstance = text(o.providerInstance).trim().slice(0, 200)
+  return {
+    runId,
+    question,
+    askedAt,
+    accepted: o.accepted === true,
+    ...(targetKey !== '' ? { targetKey } : {}),
+    ...(provider !== '' ? { provider } : {}),
+    ...(providerInstance !== '' ? { providerInstance } : {}),
+  }
+}
+
 function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const o = rawObject(raw)
   if (!o) return null
@@ -418,6 +457,7 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const permission: AssistantPermissionMode = normalizeAssistantPermissionMode(o.permission)
   const quotes = normalizeAssistantQuotes(o.quotes)
   const nativeSessions = normalizeNativeSessionBindings(o.nativeSessions)
+  const pendingRun = normalizePendingRun(o.pendingRun)
   return {
     id,
     title: text(o.title).trim().slice(0, TITLE_MAX),
@@ -434,6 +474,7 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
     ...(o.favorite === true ? { favorite: true } : {}),
     ...(quotes.length ? { quotes } : {}),
     ...(nativeSessions.length ? { nativeSessions } : {}),
+    ...(pendingRun ? { pendingRun } : {}),
   }
 }
 
@@ -463,6 +504,69 @@ export function normalizeAssistantSessions(raw: unknown): AssistantSessionsState
   const activeRaw = typeof o.activeId === 'string' ? o.activeId : null
   const activeId = activeRaw && sorted.some((s) => s.id === activeRaw) ? activeRaw : (sorted[0]?.id ?? null)
   return { activeId, sessions: sorted }
+}
+
+export interface AssistantRecoveryRecord {
+  sessionId: string
+  runId: string
+  question: string
+  accepted: boolean
+  outcome: 'unaccepted' | 'interrupted'
+}
+
+export interface AssistantSessionsRecovery {
+  state: AssistantSessionsState
+  recovered: AssistantRecoveryRecord[]
+}
+
+/**
+ * 重启时按真实接受态恢复在途轮次（对齐 T3 ProviderRuntimeRecoveryService）：
+ * - 未收到提供方证据（未接受）：不标成功、不重发；问题放回草稿区等待用户决定；
+ * - 已接受但无终态：写成 interrupted 历史（无正文、无 answeredAt，不算成功）；
+ * - 已保存历史原样保留，不被清空或重排。
+ */
+export function recoverInterruptedAssistantSessions(state: AssistantSessionsState): AssistantSessionsRecovery {
+  const recovered: AssistantRecoveryRecord[] = []
+  let changed = false
+  const sessions = state.sessions.map(session => {
+    const pending = session.pendingRun
+    if (!pending) return session
+    changed = true
+    recovered.push({
+      sessionId: session.id,
+      runId: pending.runId,
+      question: pending.question,
+      accepted: pending.accepted,
+      outcome: pending.accepted ? 'interrupted' : 'unaccepted',
+    })
+    const { pendingRun: _drop, ...rest } = session
+    const restoreDraft = (): AssistantSessionRecord => {
+      const question = pending.question.trim()
+      const draft = (session.draft.trim() === '' ? question : `${question}\n${session.draft}`)
+        .slice(0, ASSISTANT_SESSION_DRAFT_MAX)
+      return { ...rest, draft }
+    }
+    if (pending.accepted) {
+      // 已到消息上限时不再追加挤掉旧历史；把问题放回草稿区，既不丢历史也不假成功。
+      if (session.messages.length >= ASSISTANT_SESSION_MESSAGE_MAX) return restoreDraft()
+      const message: AssistantSessionMessage = {
+        question: pending.question,
+        text: '',
+        sources: [],
+        askedAt: pending.askedAt,
+        interrupted: true,
+      }
+      return {
+        ...rest,
+        messages: [...session.messages, message],
+      }
+    }
+    return restoreDraft()
+  })
+  return {
+    state: changed ? { ...state, sessions } : state,
+    recovered,
+  }
 }
 
 export interface CreateAssistantSessionInput {

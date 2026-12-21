@@ -44,14 +44,15 @@ import {
 import {
   ASSISTANT_SESSION_DRAFT_MAX, ASSISTANT_SESSION_MAX, ASSISTANT_SESSION_MESSAGE_MAX,
   assistantSessionPreview, assistantSessionTitle, createAssistantSessionRecord,
-  normalizeAssistantSessions, removeAssistantSession, renameAssistantSession, setActiveAssistantSession,
+  normalizeAssistantSessions, recoverInterruptedAssistantSessions, removeAssistantSession, renameAssistantSession, setActiveAssistantSession,
   sortAssistantSessions, toggleAssistantSessionFavorite,
   type AssistantSessionMaterials, type AssistantSessionMention, type AssistantSessionMessageAttachment,
-  type AssistantSessionRecord, type AssistantSessionsState,
+  type AssistantPendingRun, type AssistantSessionRecord, type AssistantSessionsState,
 } from '../../core/ai/assistant-sessions.ts'
 import {
-  findNativeSessionBinding, nativeSessionProviderInstance, nativeSessionSupport,
-  normalizeAgentNativeSessionOutcome, normalizeNativeSessionBindings, upsertNativeSessionBinding,
+  canWriteNativeOutcome, findNativeSessionBinding, findNativeSessionOwner, nativeSessionProviderInstance,
+  nativeSessionSupport, normalizeAgentNativeSessionOutcome, normalizeNativeSessionBindings,
+  upsertNativeSessionBinding,
   type AgentNativeSessionRequest, type AssistantNativeSessionBinding,
 } from '../../core/ai/native-sessions.ts'
 import { resolveAcpRoute } from '../../core/ai/acp-route.ts'
@@ -269,6 +270,7 @@ interface SessionRuntime {
     reasoningSelected: string
     quotes: AssistantQuote[]
     nativeSessions: AssistantNativeSessionBinding[]
+    pendingRun?: AssistantPendingRun
   }
   phase: () => Phase
   applyToCard: (card: BatchCard) => void
@@ -399,6 +401,7 @@ function cloneTurns(turns: readonly AssistantTurn[]): AssistantTurn[] {
     ...(turn.questions?.length ? { questions: turn.questions.map(cloneAiQuestionCard) } : {}),
     ...(turn.quotes?.length ? { quotes: cloneAssistantQuotes(turn.quotes) } : {}),
     ...(turn.steers?.length ? { steers: cloneAssistantSteers(turn.steers) } : {}),
+    ...(turn.interrupted === true ? { interrupted: true as const } : {}),
   }))
 }
 
@@ -439,7 +442,10 @@ export interface AssistantEntry {
 }
 
 export function batchEntry(d: Deps): AssistantEntry {
-  let state: AssistantSessionsState = normalizeAssistantSessions(d.sessions())
+  const loadedSessions = normalizeAssistantSessions(d.sessions())
+  const recoveredOnBoot = recoverInterruptedAssistantSessions(loadedSessions)
+  let state: AssistantSessionsState = recoveredOnBoot.state
+  if (recoveredOnBoot.recovered.length > 0) d.saveSessions(state)
   let activeId: string | null = state.activeId
   const runtimes = new Map<string, SessionRuntime>()
   /** 助手占右槽的状态（纯状态机在 core/ai/assistant-place.ts）；与中心助手标签页独立 */
@@ -741,6 +747,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       reasoningSelected: stable.reasoningSelected,
       ...(stable.quotes.length ? { quotes: stable.quotes } : {}),
       ...(stable.nativeSessions.length ? { nativeSessions: stable.nativeSessions } : {}),
+      ...(stable.pendingRun ? { pendingRun: { ...stable.pendingRun } } : {}),
     }
     closeSideChat(false)
     commitSessionRecord(record)
@@ -826,9 +833,11 @@ export function batchEntry(d: Deps): AssistantEntry {
       reasoningSelected: stable.reasoningSelected,
       ...(stable.quotes.length ? { quotes: stable.quotes } : {}),
       ...(stable.nativeSessions.length ? { nativeSessions: stable.nativeSessions } : {}),
+      ...(stable.pendingRun ? { pendingRun: { ...stable.pendingRun } } : {}),
     }
     if (!stable.quotes.length && 'quotes' in nextRecord) delete nextRecord.quotes
     if (!stable.nativeSessions.length && 'nativeSessions' in nextRecord) delete nextRecord.nativeSessions
+    if (!stable.pendingRun && 'pendingRun' in nextRecord) delete nextRecord.pendingRun
     const sessions = sortAssistantSessions(state.sessions.map(session => session.id === runtime.id ? nextRecord : session))
     state = { ...state, sessions }
     d.saveSessions(state)
@@ -1186,6 +1195,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     let draft = record.draft.slice(0, ASSISTANT_SESSION_DRAFT_MAX)
     let quotes: AssistantQuote[] = cloneAssistantQuotes(record.quotes)
     let nativeSessions: AssistantNativeSessionBinding[] = normalizeNativeSessionBindings(record.nativeSessions)
+    let pendingRun: AssistantPendingRun | undefined = record.pendingRun ? { ...record.pendingRun } : undefined
     let inflightQuotes: AssistantQuote[] = []
     let queue: AssistantQueueState = createAssistantQueue()
     let materialSnapshot: { id: string; text: string }[] = []
@@ -1279,6 +1289,7 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     /** 停止/失败回到输入态：不清空用户新草稿，只把被中断的原问题+引导放回空输入框。 */
     function failRun(message: string, meta: GeneratingRunMeta, kind: 'failed' | 'stopped' = 'failed'): void {
+      clearPendingRun(meta.runId)
       settleQueueAfterRun(meta, kind)
       if (meta.quoteOwner !== 'queue') {
         restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
@@ -1430,6 +1441,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         clearDraft()
       }
       cancelGenerating = undefined
+      clearPendingRun(meta.runId)
       d.cancel(meta.runId)
       // 旧 run 的迟到回调按 phase 对象身份忽略；新轮同步启动前先回到可校验的 input 态
       phase = { kind: 'input' }
@@ -1542,8 +1554,31 @@ export function batchEntry(d: Deps): AssistantEntry {
       return changed ? { ...state, tools } : state
     }
 
+    function clearPendingRun(runId?: string): boolean {
+      if (!pendingRun || (runId !== undefined && pendingRun.runId !== runId)) return false
+      pendingRun = undefined
+      return true
+    }
+
+    function markPendingAccepted(runId: string): void {
+      if (!pendingRun || pendingRun.runId !== runId || pendingRun.accepted) return
+      pendingRun = { ...pendingRun, accepted: true }
+      persist()
+    }
+
     function beginLive(runId: string, jsonMode: boolean, run: Phase): LiveWork {
       stopLive()
+      if (run.kind === 'generating' && pendingRun?.runId !== run.run.runId) {
+        const target = targetNow()
+        pendingRun = {
+          runId: run.run.runId,
+          question: run.run.question,
+          askedAt: Date.now(),
+          accepted: false,
+          ...(target ? { targetKey: JSON.stringify(target) } : {}),
+        }
+        persist()
+      }
       let unsubscribe: () => void = () => {}
       const owner: LiveWork = {
         stream: createAssistantStreamState(),
@@ -1559,6 +1594,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (live !== owner || phase !== run) return
         const event = normalizeAiStreamEvent(raw)
         if (!event) return
+        if (event.type !== 'reset' && event.type !== 'status') markPendingAccepted(owner.runId)
         const now = Date.now()
         owner.firstOutputAt = advanceFirstOutputAt(owner.firstOutputAt, event, now)
         if (event.type === 'tool') {
@@ -1659,8 +1695,26 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     const aiNow = () => d.ai()
     const targetNow = () => assistantResolveTarget(aiNow(), selectedModel)
+    type NativeRoute = { provider: string; providerInstance: string }
+    function nativeRouteOfTarget(target: NonNullable<ReturnType<typeof targetNow>>): NativeRoute | null {
+      if (target.config.acpInstanceId !== undefined) {
+        const resolved = resolveAcpRoute(aiNow().acpInstances, target.config.acpInstanceId)
+        if (!resolved.ok) return null
+        return { provider: resolved.route.provider, providerInstance: resolved.route.providerInstance }
+      }
+      const agent = target.config.agent
+      if (!agent) return null
+      const support = nativeSessionSupport(agent, Boolean(d.onStream))
+      if (!support.supportsNew || !support.supportsResume) return null
+      const instance = nativeSessionProviderInstance(agent, target.config.id)
+      if (!instance) return null
+      return { provider: support.provider, providerInstance: instance }
+    }
     type NativeAskPlan = {
       request: AgentNativeSessionRequest
+      sessionId: string
+      runId: string
+      targetKey: string
       provider: string
       providerInstance: string
       libraryId: string
@@ -1668,29 +1722,15 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
     function nativeAskPlan(
       target: NonNullable<ReturnType<typeof targetNow>>,
-      resumePrompt?: { system?: string; user: string },
+      resumePrompt: { system?: string; user: string } | undefined,
+      runId: string,
     ): NativeAskPlan | null {
-      if (!d.libraryId) return null
-      let provider: string
-      let providerInstance: string
-      if (target.config.acpInstanceId !== undefined) {
-        const resolved = resolveAcpRoute(aiNow().acpInstances, target.config.acpInstanceId)
-        if (!resolved.ok) return null
-        provider = resolved.route.provider
-        providerInstance = resolved.route.providerInstance
-      } else {
-        const agent = target.config.agent
-        if (!agent) return null
-        const support = nativeSessionSupport(agent, Boolean(d.onStream))
-        if (!support.supportsNew || !support.supportsResume) return null
-        const instance = nativeSessionProviderInstance(agent, target.config.id)
-        if (!instance) return null
-        provider = support.provider
-        providerInstance = instance
-      }
+      if (!d.libraryId || runId === '') return null
+      const route = nativeRouteOfTarget(target)
+      if (!route) return null
       const previous = findNativeSessionBinding(nativeSessions, {
-        provider,
-        providerInstance,
+        provider: route.provider,
+        providerInstance: route.providerInstance,
         libraryId: d.libraryId,
       })
       const request: AgentNativeSessionRequest = {
@@ -1700,8 +1740,11 @@ export function batchEntry(d: Deps): AssistantEntry {
       }
       return {
         request,
-        provider,
-        providerInstance,
+        sessionId: id,
+        runId,
+        targetKey: JSON.stringify(target),
+        provider: route.provider,
+        providerInstance: route.providerInstance,
         libraryId: d.libraryId,
         previous,
       }
@@ -1709,6 +1752,31 @@ export function batchEntry(d: Deps): AssistantEntry {
     function acceptNativeOutcome(raw: unknown, plan: NativeAskPlan): boolean {
       const outcome = normalizeAgentNativeSessionOutcome(raw)
       if (!outcome) return false
+      // 异步完成只结算发送时的原对话/实例/轮次（对应 T3 writeIfProviderThreadOwner）：
+      const currentTarget = targetNow()
+      const currentRoute = currentTarget ? nativeRouteOfTarget(currentTarget) : null
+      const ownerSessionId = outcome.nativeId
+        ? findNativeSessionOwner(state.sessions, {
+            provider: outcome.provider,
+            providerInstance: outcome.providerInstance,
+            nativeId: outcome.nativeId,
+          })
+        : null
+      if (!canWriteNativeOutcome({
+        sessionId: plan.sessionId,
+        runId: plan.runId,
+        provider: plan.provider,
+        providerInstance: plan.providerInstance,
+        targetKey: plan.targetKey,
+      }, {
+        sessionExists: state.sessions.some(session => session.id === plan.sessionId),
+        closed,
+        currentRunId: phase.kind === 'generating' ? phase.run.runId : null,
+        currentTargetKey: currentTarget ? JSON.stringify(currentTarget) : null,
+        currentProvider: currentRoute?.provider ?? null,
+        currentProviderInstance: currentRoute?.providerInstance ?? null,
+        ownerSessionId,
+      })) return false
       if (outcome.provider !== plan.provider) return false
       if (outcome.providerInstance !== plan.providerInstance) return false
       if (outcome.libraryId !== plan.libraryId) return false
@@ -1720,6 +1788,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         return false
       }
       if (!outcome.nativeId || !outcome.cwd) return false
+      // 同一原生线程已被另一对话占用（T3 findOwner）：不把本轮绑定抢到当前对话
+      if (ownerSessionId !== null && ownerSessionId !== id) return false
       nativeSessions = upsertNativeSessionBinding(nativeSessions, {
         provider: outcome.provider,
         providerInstance: outcome.providerInstance,
@@ -2088,6 +2158,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         const meta = phase.run
         const cancel = cancelGenerating
         cancelGenerating = undefined
+        clearPendingRun(meta.runId)
         settleQueueAfterRun(meta, 'cancelled')
         if (meta.quoteOwner !== 'queue') restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
         compose(t('ui.ai.permission.invalidated'))
@@ -2268,7 +2339,8 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (!target || !valid()) return compose(t('ui.ai.batch.changed'))
       const model = JSON.stringify(target)
       if (displayedTarget !== model) return compose(t('ui.ai.batch.changed'))
-      const authorized = () => valid() && assistantPermissionGrantValid(permission, grant)
+      const authorized = () => valid() && state.sessions.some(session => session.id === id)
+        && assistantPermissionGrantValid(permission, grant)
         && JSON.stringify(targetNow()) === model
       const frozenReasoning = action.kind === 'send' ? reasoningNow()?.selected ?? '' : ''
       const steers = options.steers?.length ? cloneAssistantSteers(options.steers) : undefined
@@ -2342,7 +2414,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           const steeredInput = steers?.length
             ? withAssistantSteerPrompt(input, steers, 'batch', 65536)
             : input
-          const nativePlan = nativeAskPlan(target)
+          const nativePlan = nativeAskPlan(target, undefined, runId)
           let reply: { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null
           try {
             reply = await d.ask(
@@ -2363,8 +2435,11 @@ export function batchEntry(d: Deps): AssistantEntry {
           } catch (error) {
             return failRun(t(error instanceof BatchIssue ? `ui.ai.batch.${error.code}` : 'ui.ai.batch.invalid'), meta)
           }
+          const hadPending = clearPendingRun(meta.runId)
           if (nativePlan) {
             if (!acceptNativeOutcome(reply.session, nativePlan)) return failRun(d.failure('bad-response'), meta)
+            persist()
+          } else if (hadPending) {
             persist()
           }
           if (previous) {
@@ -2453,7 +2528,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         return 'rejected'
       }
       const revision = assistantPermissionRevision(permission)
-      const authorized = () => valid() && assistantPermissionRevisionCurrent(permission, revision)
+      const authorized = () => valid() && state.sessions.some(session => session.id === id)
+        && assistantPermissionRevisionCurrent(permission, revision)
         && JSON.stringify(targetNow()) === model
       const steers = options.steers?.length ? cloneAssistantSteers(options.steers) : undefined
       const quoteOwner: GeneratingRunMeta['quoteOwner'] = options.quoteOwner
@@ -2637,6 +2713,7 @@ export function batchEntry(d: Deps): AssistantEntry {
                 ...work,
               })
               if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
+              clearPendingRun(runId)
               persist()
             }
             stopStream()
@@ -2658,7 +2735,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
         })
         try {
-          const nativePlan = nativeAskPlan(target, resumePrompt)
+          const nativePlan = nativeAskPlan(target, resumePrompt, runId)
           const reply = await d.ask(
             target, chat.prompt.system, chat.prompt.user, runId, frozenReasoning || undefined,
             false, mcpScope, images, Boolean(d.onStream), proposal, nativePlan?.request,
@@ -2673,6 +2750,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             return failRun(t('ui.ai.batch.scope'), meta)
           }
           const answer = parseAssistantChat(reply.text)
+          clearPendingRun(runId)
           if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan)) {
             return failRun(d.failure('bad-response'), meta)
           }
@@ -2864,7 +2942,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
       })
       try {
-        const nativePlan = nativeAskPlan(target, materialResumePrompt)
+        const nativePlan = nativeAskPlan(target, materialResumePrompt, runId)
         const reply = await d.ask(
           target, askPrompt.system, askPrompt.user, runId, frozenReasoning || undefined,
           true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request,
@@ -2885,6 +2963,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         })
         if (stale) return failRun(t('ui.ai.batch.changed'), meta)
         const parsed = parseAssistant(input, reply.text)
+        clearPendingRun(runId)
         if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan)) {
           return failRun(d.failure('bad-response'), meta)
         }
@@ -2921,6 +3000,7 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     function questionRequested(request: { id: string; runId: string; questions: unknown }): boolean {
       if (closed || phase.kind !== 'generating' || !live || live.runId !== request.runId) return false
+      markPendingAccepted(request.runId)
       if (live.cards.some(card => card.id === request.id)) return true
       if (live.cards.length >= AI_QUESTION_CARDS_MAX) return false
       const parsed = normalizeAiQuestionRequest({ questions: request.questions })
@@ -2983,6 +3063,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         reasoningSelected: selectedReasoning.selected,
         quotes: quoteSnapshot(),
         nativeSessions: nativeSessions.map(binding => ({ ...binding })),
+        ...(pendingRun ? { pendingRun: { ...pendingRun } } : {}),
       }),
       phase: () => phase,
       applyToCard: card => applySnapshot(card),

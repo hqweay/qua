@@ -2,7 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ASSISTANT_NATIVE_BINDINGS_MAX,
+  canWriteNativeOutcome,
   findNativeSessionBinding,
+  findNativeSessionOwner,
   nativeSessionProviderInstance,
   nativeSessionSupport,
   nativeSessionWorkspaceScope,
@@ -234,4 +236,53 @@ test('设备偏好规范化保留会话 native 绑定字段且不把凭据写进
   assert.equal(raw.includes('secret'), false)
   const loaded = await store.load()
   assert.deepEqual(loaded.prefs.assistantSessions.sessions[0]?.nativeSessions, [binding()])
+})
+
+test('原生线程归属唯一：findNativeSessionOwner 按 provider+实例+nativeId 跨对话只认最新拥有者', () => {
+  const sessions = [
+    { id: 's1', updatedAt: 10, nativeSessions: [binding({ nativeId: 'native-1' })] },
+    { id: 's2', updatedAt: 20, nativeSessions: [binding({ nativeId: 'native-1', libraryId: 'lib-b', cwd: '/tmp/b' })] },
+    { id: 's3', updatedAt: 30, nativeSessions: [binding({ nativeId: 'native-1', providerInstance: 'opencode:cfg-b' })] },
+    { id: 's4', updatedAt: 40, nativeSessions: [binding({ nativeId: 'native-2' })] },
+  ]
+  assert.equal(findNativeSessionOwner(sessions, {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
+  }), 's2', '同线程命中多个对话时取会话 updatedAt 最新（不按库/cwd 放宽）')
+  assert.equal(findNativeSessionOwner(sessions, {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-2',
+  }), 's4')
+  assert.equal(findNativeSessionOwner(sessions, {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-b', nativeId: 'native-1',
+  }), 's3')
+  assert.equal(findNativeSessionOwner(sessions, {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-c', nativeId: 'native-1',
+  }), null)
+  assert.equal(findNativeSessionOwner(sessions, {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'missing',
+  }), null)
+  assert.equal(findNativeSessionOwner(undefined, {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
+  }), null)
+})
+
+test('异步完成归属守卫：原对话/实例/轮次或拥有者变了就不结算', () => {
+  const guard = {
+    sessionId: 's1', runId: 'run-1', provider: 'opencode-acp',
+    providerInstance: 'opencode:cfg-a', targetKey: '["cfg-a","http://x","m"]',
+  }
+  const state = {
+    sessionExists: true, closed: false, currentRunId: 'run-1',
+    currentTargetKey: '["cfg-a","http://x","m"]', currentProvider: 'opencode-acp',
+    currentProviderInstance: 'opencode:cfg-a', ownerSessionId: 's1',
+  }
+  assert.equal(canWriteNativeOutcome(guard, state), true)
+  assert.equal(canWriteNativeOutcome(guard, { ...state, ownerSessionId: null }), true)
+  assert.equal(canWriteNativeOutcome(guard, { ...state, ownerSessionId: 's2' }), false, '原线程被另一对话占用不写回')
+  assert.equal(canWriteNativeOutcome(guard, { ...state, sessionExists: false }), false)
+  assert.equal(canWriteNativeOutcome(guard, { ...state, closed: true }), false)
+  assert.equal(canWriteNativeOutcome(guard, { ...state, currentRunId: 'run-2' }), false, '旧轮次不结算新轮次')
+  assert.equal(canWriteNativeOutcome(guard, { ...state, currentTargetKey: '["cfg-b","http://x","m"]' }), false)
+  assert.equal(canWriteNativeOutcome(guard, { ...state, currentProvider: 'codex-cli' }), false)
+  assert.equal(canWriteNativeOutcome(guard, { ...state, currentProviderInstance: 'opencode:cfg-b' }), false)
+  assert.equal(canWriteNativeOutcome({ ...guard, runId: '' }, state), false, '缺轮次身份不写回')
 })

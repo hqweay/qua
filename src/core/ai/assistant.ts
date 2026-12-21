@@ -375,6 +375,8 @@ export type AssistantChatTurn = {
   subagents?: readonly AiSubagentInfo[]
   /** 该轮产生时的库 id；缺失/不匹配不注入子代理结果 */
   libraryId?: string
+  /** 重启中断的未知轮次不进入模型上下文 */
+  interrupted?: true
 }
 export type AssistantToolPolicy = {
   scope: 'read' | 'write'

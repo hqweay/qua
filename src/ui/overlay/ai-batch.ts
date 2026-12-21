@@ -283,6 +283,7 @@ export interface AssistantTurn {
   questions?: AiQuestionCard[]
   quotes?: AssistantQuote[]
   steers?: AssistantSteerRecord[]
+  interrupted?: true
 }
 type CardState = 'input' | 'generating' | 'review' | 'conflict' | 'proposal' | 'submitting' | 'result' | 'empty'
 
