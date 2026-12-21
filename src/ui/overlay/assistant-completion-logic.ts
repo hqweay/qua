@@ -38,7 +38,7 @@ export function assistantTriggerAt(
   const before = value.slice(0, caret)
   const lineStart = before.lastIndexOf('\n') + 1
   const hit = detectTrigger(before.slice(lineStart), { composing: false })
-  if (!hit || (hit.ch !== '@' && hit.ch !== '#' && hit.ch !== '/')) return null
+  if (!hit || hit.instanceOnly || (hit.ch !== '@' && hit.ch !== '#' && hit.ch !== '/')) return null
   const from = lineStart + hit.from
   if (hit.ch === '/') {
     // `/技能名` 命令：行首或空白后、查询词内无空白与斜杠；是否弹菜单由调用方看过滤结果
