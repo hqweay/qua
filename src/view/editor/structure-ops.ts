@@ -18,6 +18,7 @@ import {
   hasBody,
   cloneSubtree,
   enterKind,
+  enterPlacementOf,
   flatten,
   isDescendantOf,
   locateAll,
@@ -36,18 +37,14 @@ import {
   mkBlock,
   applyDefaultStyle,
   copyStyleToNewBlock,
-  defaultStyleFor,
-  setBlockStyle,
   startOf,
   styleOf,
-  START_PROP,
   moveStaysInside,
   normSel,
   outdentMove,
   prevLiveSibling,
   prevPlaceholder,
   siblingMove,
-  splitPropsForEnter,
   trashOf,
   dropRestoreMove,
   typeDeclOf,
@@ -58,6 +55,7 @@ import {
   type MovePlan,
 } from '../../core/index.ts'
 import { plainLen, spliceRuns, splitRuns } from '../../core/model/runs.ts'
+import { mapAnnos, splitAnnos } from '../../core/model/annos.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import type { BlockEditor } from './editor.ts'
 import { isReadonlyBlock } from './block-dom.ts'
@@ -153,8 +151,9 @@ export class StructOps {
    *
    * 为什么必须同笔：拆开落盘会得到「内容直写、结构进 op」两份来源 —— 半批比慢更贵。
    *
-   * 拆分＝内容按 plain 偏移切两半：格式随切片走、原子的归属按切点自然分家，
-   * 没有「锚点搬家」这一步——它们本来就在内容里。
+   * 拆分＝内容按 plain 偏移切两半：原块留左半（id/属性/子树/折叠态全部不动），
+   * 只有右半富文本（runs、格式、原子、右半 annos）进新块；格式随切片走。
+   * 新块落点同 Enter 判据：展开且有活子块 ⇒ 首个子块；折叠或无子块 ⇒ 下一同级。
    *
    * ⚠️ 事务里不再 `splice`：落点全部交给 `tx.insert`／`tx.move`（按整片森林取兄弟列表）。
    */
@@ -169,10 +168,13 @@ export class StructOps {
     // 同块选区先删：只在**内存**里切掉，切点收回到选区起点——
     // 删与拆最终只落**一次**内容写入（两次 patch 会把同一件事记成两段碎账）
     let content = blk.content
+    let annos = blk.annos
     if (cut) {
       const from = Math.max(0, Math.min(cut.from, plainLen(content)))
       const to = Math.max(from, Math.min(cut.to, plainLen(content)))
-      content = spliceRuns(content, from, to, '')
+      const after = spliceRuns(content, from, to, '')
+      if (annos?.length) annos = mapAnnos(content, after, annos)
+      content = after
       offset = from
     }
     offset = Math.min(offset, plainLen(content))
@@ -187,20 +189,27 @@ export class StructOps {
     }
 
     const checklist = isChecklistBlock(loc.block)
+    const document = this.ed.presentation === 'document'
     // 段根没有兄弟位（写回按 root id 走）⇒ 右半成首个子块；有身份的根只插空子块
     if (loc.parent === null) {
-      if (!hasIdentity(loc.block) && offset > 0 && offset < plainLen(content)) {
+      const len = plainLen(content)
+      if (!hasIdentity(loc.block) && offset > 0 && offset < len) {
         const [left, right] = splitRuns(content, offset)
-        tx.patch(id, (b) => writeBlockContent(b, left))
+        const parts = splitAnnos(annos, offset)
+        tx.patch(id, (b) => {
+          writeBlockContent(b, left)
+          b.annos = parts.left.length ? parts.left : undefined
+        })
         const rightBlock = mkBlock(right)
-        applyDefaultStyle(rightBlock, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
+        if (parts.right.length) rightBlock.annos = parts.right
+        applyDefaultStyle(rightBlock, { op: 'enter', current: loc.block, document, root: true })
         if (checklist) setChecklistState(rightBlock, false)
         tx.insert(rightBlock, id, 0)
         unfoldBlock(this.ed.doc, id)
         return { caret: { id: rightBlock.id, off: 0 } }
       }
       const child = mkBlock('')
-      applyDefaultStyle(child, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
+      applyDefaultStyle(child, { op: 'enter', current: loc.block, document, root: true })
       if (checklist) setChecklistState(child, false)
       unfoldBlock(this.ed.doc, id)
       tx.insert(child, id, 0)
@@ -209,8 +218,19 @@ export class StructOps {
 
     // 段根已在上面 return ⇒ 这里一定在某个父块下面
     const parent = loc.parent
-    const kind = cut ? 'split' : enterKind(this.ed.doc, id, offset)
+    const len = plainLen(content)
 
+    // **行首约束**：非空块块首 Enter 只是在原块上方补一行空块；原块文本/属性/子树/折叠一字不动
+    if (!cut && offset === 0 && len > 0) {
+      const above = mkBlock('')
+      const curStyle = styleOf(loc.block)
+      const carryStart = curStyle === 'ol' && startOf(loc.block) !== undefined
+      copyStyleToNewBlock(loc.block, above, carryStart)
+      tx.insert(above, parent.id, loc.index)
+      return { caret: { id: above.id, off: 0 } }
+    }
+
+    const kind = cut ? enterPlacementOf(this.ed.doc, id) : enterKind(this.ed.doc, id)
     if (kind === 'outdent') {
       // 空块 Enter ⇒ 反缩进：不建新块（与这笔里的转换同一笔）
       const plan = outdentMove(this.ed.doc, id)
@@ -219,48 +239,27 @@ export class StructOps {
       return { caret: { id, off: 0 } }
     }
 
+    // 其余（段中/块尾/选区删后）：原块留左半，只把右半富文本移进新块；
+    // 属性/标签/子树/折叠态都留原块，只有新块的正文与样式按拆出块生成。
+    const [left, right] = splitRuns(content, offset)
+    const parts = splitAnnos(annos, offset)
+    if (cut || (offset > 0 && offset < len)) {
+      tx.patch(id, (b) => {
+        writeBlockContent(b, left)
+        b.annos = parts.left.length ? parts.left : undefined
+      })
+    }
+    const b = mkBlock(right)
+    if (parts.right.length) b.annos = parts.right
+    applyDefaultStyle(b, { op: 'enter', current: loc.block, document })
+    if (checklist) setChecklistState(b, false)
     if (kind === 'child') {
-      const b = mkBlock('')
-      applyDefaultStyle(b, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
-      if (checklist) setChecklistState(b, false)
       unfoldBlock(this.ed.doc, id)
       tx.insert(b, id, 0)
-      return { caret: { id: b.id, off: 0 } }
-    }
-
-    if (kind === 'sibling') {
-      const b = mkBlock('')
-      applyDefaultStyle(b, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
-      if (checklist) setChecklistState(b, false)
+    } else {
       tx.insert(b, parent.id, loc.index + 1)
-      return { caret: { id: b.id, off: 0 } }
     }
-
-    // 块中 ⇒ 同级拆：左半进**上方新块**；原块保 id、右半、子树。
-    // **值属性随前半走**（判据在 core 的 `splitPropsForEnter`）：任务标记这类
-    // 属性说的是前半那句话，下半是续文，不继承。块首（offset = 0）前半没有字，
-    // 属性原地不动 —— 不然原块的方框会飞进上方空块。
-    const [left, right] = splitRuns(content, offset)
-    const curStyle = styleOf(loc.block)
-    const nextStyle = defaultStyleFor({ op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
-    // 右半留在原 id 上：`h` 的下半开始正文（`p`），但原块带着子树时不能变 `p`
-    // （p 叶子闸优先）——那种情况两半都保持标题。
-    const rightStyle = nextStyle === 'p' && hasLiveChildren(loc.block) ? curStyle : nextStyle
-    const carryStart = curStyle === 'ol' && startOf(loc.block) !== undefined
-    const { moved, kept } = splitPropsForEnter(loc.block.props, offset === 0)
-    const rightProps = { ...kept }
-    if (carryStart) delete rightProps[START_PROP]
-    const leftBlock = mkBlock(left, moved ? { props: moved } : {})
-    copyStyleToNewBlock(loc.block, leftBlock, carryStart)
-    tx.insert(leftBlock, parent.id, loc.index)
-    tx.patch(id, (b) => {
-      writeBlockContent(b, right)
-      b.props = rightProps
-      if (rightStyle !== curStyle) setBlockStyle(b, rightStyle)
-      // 块中拆分：勾选值随前半（上方新块）走，右半续文仍是一条未勾清单项；块首偏移 0 时留在原块
-      if (checklist && offset > 0) setChecklistState(b, false)
-    })
-    return { caret: { id: !cut && offset === 0 ? leftBlock.id : id, off: 0 } }
+    return { caret: { id: b.id, off: 0 } }
   }
 
   mergeBack(id: string): void {

@@ -8231,7 +8231,7 @@ await check('T17 今日 journal：冷启动落在它、一天一个（幂等）�
   return `冷启动在 ${boot.date}（首行占位「${boot.title}」）；回今日 ×3 块数恒 ${n0}；翻日 ${boot.date}→${prev.date}→${back.date}`
 })
 
-await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/块尾同级）、段尾＋建子块、点空白不建块、只读行不落光标、折叠图标贴自己的块标', async () => {
+await check('T26 Enter 分支（段中拆/空块反缩进/块尾子块/块尾同级）、段尾＋建子块、点空白不建块、只读行不落光标、折叠图标贴自己的块标', async () => {
   // ④ 要「最后一行下方的空白」是**真空白**：内容高度一旦顶满视口就没有可点的地方。
   // 给高一点的视口（与产品行为无关，只为让这条几何前置成立）。
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1600 } })
@@ -8285,8 +8285,8 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
   const after = t2.find((r) => r.text === '叶子后')
   assert(after && after.depth === leafDepth, `无子块时块尾 Enter 应建**同级**：叶 ${leafDepth}，新块 ${after?.depth}`)
 
-  // ⑤ 块中 Enter ⇒ **同级拆**：
-  //    左半进**上方新块**；原块保 id/右半/子树；光标留原块 0 位
+  // ⑤ 段中 Enter ⇒ 左半留原块（id/子树/折叠不动），右半进新块；
+  //    原块展开且有活子块 ⇒ 新块是**首个子块**；光标落新块 0 位
   const splitCase = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const rootId = ed.doc.roots[0].id
@@ -8294,7 +8294,7 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
     const sid = ed.insert.insertBlockAfter(base.id, '甲乙丙')
     const kid = ed.insert.insertBlockAfter(sid, '子')
     ed.struct.indent(kid)
-    return { sid }
+    return { sid, kid }
   })
   const sidDepth = await page.evaluate(
     (id) => Number(document.querySelector(`.blk[data-block-id="${id}"]`).dataset.depth),
@@ -8302,20 +8302,37 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
   )
   await page.evaluate((id) => window.__qua.focusBlock(id, 1), splitCase.sid)
   await page.keyboard.press('Enter')
-  const t4 = await rows()
-  const keptRow = await page.evaluate((id) => {
-    const b = window.__qua.blocks().find((x) => x.id === id)
-    return { text: b.text, kids: b.children, sel: window.__qua.snapshot().selection }
+  const mid = await page.evaluate((id) => {
+    const ed = window.__qua.__editor
+    const plain = (b) => b.content.filter((r) => r.t === 'text').map((r) => r.v).join('')
+    const b = ed.store.find(id)
+    const sel = window.__qua.snapshot().selection
+    const selNode = sel?.aBlock ? ed.store.find(sel.aBlock) : null
+    const selEl = sel?.aBlock ? document.querySelector(`.blk[data-block-id="${sel.aBlock}"]`) : null
+    return {
+      text: plain(b),
+      childIds: b.children.map((k) => k.id),
+      firstKidText: b.children[0] ? plain(b.children[0]) : null,
+      sel,
+      selText: selNode ? plain(selNode) : null,
+      selDepth: selEl ? Number(selEl.dataset.depth) : -1,
+    }
   }, splitCase.sid)
-  assert(keptRow.text === '乙丙', `块中 Enter 应让原块保留右半：${JSON.stringify(keptRow.text)}`)
-  assert(keptRow.kids === 1, `子树应留在原块：本地块数 ${keptRow.kids}`)
-  const leftRow = t4.find((r) => r.text === '甲')
-  assert(leftRow, `左半应在新块：${JSON.stringify(t4.map((r) => r.text))}`)
-  assert(leftRow.depth === sidDepth, `新块应与原块**同级**：原 ${sidDepth}，新 ${leftRow.depth}`)
-  assert(keptRow.sel.aBlock === splitCase.sid && keptRow.sel.aOff === 0, `光标应留在原块 0 位：${JSON.stringify(keptRow.sel)}`)
+  assert(mid.text === '甲', `段中 Enter 应让原块保留左半：${JSON.stringify(mid.text)}`)
+  assert(mid.childIds.length === 2, `原块子树保留且新块为首个子块：${JSON.stringify(mid.childIds)}`)
+  assert(mid.childIds[1] === splitCase.kid, `既有子块应保留在原块：${JSON.stringify(mid.childIds)}`)
+  assert(mid.firstKidText === '乙丙', `右半应进首个子块：${JSON.stringify(mid.firstKidText)}`)
+  assert(mid.sel && mid.sel.aBlock === mid.childIds[0] && mid.sel.aOff === 0, `光标应落在新块 0 位：${JSON.stringify(mid.sel)}`)
+  assert(mid.selDepth === sidDepth + 1, `新块应是原块的首个子块：原 ${sidDepth}，新 ${mid.selDepth}`)
   await page.keyboard.type('X')
-  const keptText = await page.evaluate((id) => window.__qua.blocks().find((b) => b.id === id).text, splitCase.sid)
-  assert(keptText === 'X乙丙', `打字应落回原块（不是新块）：${JSON.stringify(keptText)}`)
+  const midText = await page.evaluate((id) => {
+    const ed = window.__qua.__editor
+    const plain = (b) => b.content.filter((r) => r.t === 'text').map((r) => r.v).join('')
+    const b = ed.store.find(id)
+    return { left: plain(b), firstKid: plain(b.children[0]) }
+  }, splitCase.sid)
+  assert(midText.firstKid === 'X乙丙', `打字应落在新块开头：${JSON.stringify(midText)}`)
+  assert(midText.left === '甲', `原块左半应保持不动：${JSON.stringify(midText)}`)
 
   // ⑥ 空块（缩进 ≥ 2 层）Enter ⇒ **反缩进**（退化成反缩进，不建新块）：
   //    不建块，只升一层；到顶层后再 Enter 才建同级
@@ -8648,10 +8665,14 @@ await check('T33 同块选区 + Enter ⇒ 先删选区、再在起点拆（一�
   }
   const read = () =>
     page.evaluate((id) => {
-      const b = window.__qua.blocks().find((x) => x.id === id)
+      const all = window.__qua.blocks()
+      const b = all.find((x) => x.id === id)
+      const i = all.findIndex((x) => x.id === id)
+      const next = i >= 0 ? all[i + 1] : null
       return {
         text: b?.text,
-        rows: window.__qua.blocks().map((r) => r.text),
+        rows: all.map((r) => r.text),
+        next: next ? { id: next.id, text: next.text } : null,
         sel: window.__qua.snapshot().selection,
         n: window.__qua.snapshot().totalBlocks,
       }
@@ -8661,10 +8682,10 @@ await check('T33 同块选区 + Enter ⇒ 先删选区、再在起点拆（一�
   await select(2, 'ArrowRight', 4)
   await page.keyboard.press('Enter')
   const fwd = await read()
-  assert(fwd.text === 'ghij', `原块应保选区之后的右半：${JSON.stringify(fwd.text)}`)
-  assert(fwd.rows.includes('ab'), `选区之前的左半应在上方新块：${JSON.stringify(fwd.rows)}`)
+  assert(fwd.text === 'ab', `原块应保留选区之前的左半：${JSON.stringify(fwd.text)}`)
+  assert(fwd.next?.text === 'ghij', `选区之后的右半应进下一同级新块：${JSON.stringify(fwd.next)}`)
   assert(!fwd.rows.some((t) => t.includes('cdef')), `选区文本应被删除：${JSON.stringify(fwd.rows)}`)
-  assert(fwd.sel.aBlock === id && fwd.sel.aOff === 0, `光标应在原块 0 位：${JSON.stringify(fwd.sel)}`)
+  assert(fwd.sel.aBlock === fwd.next?.id && fwd.sel.aOff === 0, `光标应落在新块 0 位：${JSON.stringify(fwd.sel)}`)
   assert(fwd.n === n0 + 1, `应只多一块：${n0} → ${fwd.n}`)
 
   // ② 一次撤销复原（删除 + 拆分是一笔）
@@ -8676,11 +8697,11 @@ await check('T33 同块选区 + Enter ⇒ 先删选区、再在起点拆（一�
   await select(6, 'ArrowLeft', 4)
   await page.keyboard.press('Enter')
   const bwd = await read()
-  assert(bwd.text === 'ghij' && bwd.rows.includes('ab'), `反向选区结果应一致：${JSON.stringify(bwd)}`)
+  assert(bwd.text === 'ab' && bwd.next?.text === 'ghij', `反向选区结果应一致：${JSON.stringify(bwd)}`)
   assert(!bwd.rows.some((t) => t.includes('cdef')), `反向选区文本也应删除：${JSON.stringify(bwd.rows)}`)
 
   await ctx.close()
-  return `正向/反向选 cdef + Enter ⇒ ab / ghij；一次撤销复原`
+  return `正向/反向选 cdef + Enter ⇒ ab（原块）/ ghij（下一同级新块）；光标新块；一次撤销复原`
 })
 
 await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块菜单删除 + 一次撤销', async () => {
@@ -13106,7 +13127,7 @@ await check(
 )
 
 await check(
-  'T66 块中 Enter（split 支）走一笔事务：恰好 2 条 op（左半 upsert{parent,index} ＋ 原块 upsert{content}），一次撤销回得去',
+  'T66 段中 Enter（split 支）走一笔事务：恰好 2 条 op（原块 upsert{content} 左半 ＋ 新块 upsert{parent,index} 右半），一次撤销回得去',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -13143,6 +13164,7 @@ await check(
             !x.children.length &&
             !(x.props?._tags?.length) &&
             parentOf(x.id) !== null &&
+            !(x.annos?.length) &&
             !marks.some((m) => m.blockId === x.id) &&
             !atoms.some((a) => a.blockId === x.id),
         )
@@ -13160,11 +13182,6 @@ await check(
         text: b ? plain(b) : '',
         parentId: parent?.id ?? '',
         index: parent ? parent.children.findIndex((k) => k.id === b.id) : -1,
-        // 原块的前兄弟 id（op 记的是它，不是下标）
-        prevId: (() => {
-          const i = parent ? parent.children.findIndex((k) => k.id === b.id) : -1
-          return i <= 0 ? null : (parent.children[i - 1]?.id ?? null)
-        })(),
         before,
       }
     })
@@ -13172,7 +13189,7 @@ await check(
     assert(target.parentId !== '' && target.index >= 0, `前置：应能读出它的父块与下标：${JSON.stringify(target)}`)
     await page.waitForTimeout(120)
 
-    // 光标落在块中（offset 2 ⇒ 无同块选区 ⇒ 走 `split` 支，不是 forcedSplit）
+    // 光标落在块中（offset 2 ⇒ 无同块选区 ⇒ 走拆分支，不是 forcedSplit）
     await page.evaluate((id) => window.__qua.focusBlock(id, 2), target.id)
     await page.keyboard.press('Enter')
     await page.waitForTimeout(200)
@@ -13214,37 +13231,49 @@ await check(
 
     const textOps = after.ops.filter((o) => o.e === 'block' && o.op === 'upsert' && o.text !== undefined && o.parent === undefined)
     const structOps = after.ops.filter((o) => o.e === 'block' && o.op === 'upsert' && o.parent !== undefined)
-    assert(after.ops.length === 2, `块中 Enter 只该产 2 条 op（内容一半 ＋ 结构一块）：${JSON.stringify(after.ops)}`)
+    assert(after.ops.length === 2, `段中 Enter 只该产 2 条 op（内容一半 ＋ 结构一块）：${JSON.stringify(after.ops)}`)
     assert(textOps.length === 1, `应恰有 1 条 upsert{content}：${JSON.stringify(after.ops)}`)
     assert(textOps[0].id === target.id, `内容那一条应指向原块（它保 id）：${JSON.stringify(textOps[0])}`)
     assert(
-      textOps[0].text === target.text.slice(2),
-      `原块应只留右半：期望「${target.text.slice(2)}」，实际「${textOps[0].text}」`,
+      textOps[0].text === target.text.slice(0, 2),
+      `原块应只留左半：期望「${target.text.slice(0, 2)}」，实际「${textOps[0].text}」`,
     )
     assert(structOps.length === 1, `应恰有 1 条 upsert{parent,index}：${JSON.stringify(after.ops)}`)
-    assert(structOps[0].id !== target.id, '结构那一条应指向左半新块')
+    assert(structOps[0].id !== target.id, '结构那一条应指向右半新块')
     assert(
       structOps[0].parent === target.parentId,
-      `左半的父应是「${target.parentId}」，实际「${structOps[0].parent}」`,
+      `右半新块的父应是「${target.parentId}」，实际「${structOps[0].parent}」`,
     )
     assert(
-      structOps[0].prev === target.prevId,
-      `左半的前兄弟应是原块前面那一块：实际 ${JSON.stringify(structOps[0].prev)}`,
+      structOps[0].prev === target.id,
+      `右半新块的前兄弟应是原块：实际 ${JSON.stringify(structOps[0].prev)}`,
+    )
+    assert(
+      structOps[0].text === target.text.slice(2),
+      `右半新块的正文应是「${target.text.slice(2)}」：${JSON.stringify(structOps[0])}`,
     )
 
-    // 模型：原块 = 右半；新块 = 左半；新块在原位上方
-    assert(after.text === target.text.slice(2), `模型里原块应是右半：${JSON.stringify(after.text)}`)
+    // 模型：原块 = 左半（保留原位）；新块 = 右半（紧跟在原块之后的同级位）
+    assert(after.text === target.text.slice(0, 2), `模型里原块应是左半：${JSON.stringify(after.text)}`)
     assert(
-      after.kids[target.index]?.id === structOps[0].id,
-      `左半新块应占原块的位置：${JSON.stringify(after.kids)}`,
+      after.kids[target.index]?.id === target.id,
+      `原块应留在原位：${JSON.stringify(after.kids)}`,
     )
     assert(
       after.kids[target.index]?.text === target.text.slice(0, 2),
-      `左半新块的正文应是「${target.text.slice(0, 2)}」：${JSON.stringify(after.kids)}`,
+      `原块正文应是左半「${target.text.slice(0, 2)}」：${JSON.stringify(after.kids)}`,
+    )
+    assert(
+      after.kids[target.index + 1]?.id === structOps[0].id,
+      `右半新块应紧跟原块之后的同级位：${JSON.stringify(after.kids)}`,
+    )
+    assert(
+      after.kids[target.index + 1]?.text === target.text.slice(2),
+      `右半新块的正文应是「${target.text.slice(2)}」：${JSON.stringify(after.kids)}`,
     )
     assert(after.total === target.before + 1, `块数应 +1：${target.before} → ${after.total}`)
     assert(
-      after.rows.some((r) => r.id === structOps[0].id && r.text === target.text.slice(0, 2)),
+      after.rows.some((r) => r.id === structOps[0].id && r.text === target.text.slice(2)),
       `装载窗口（doc）里应看得见新块：${JSON.stringify(after.rows)}`,
     )
     assert(after.domText.includes(target.text.slice(0, 2)), `DOM 应重渲染出左半：${JSON.stringify(after.domText.slice(0, 6))}`)
@@ -13260,7 +13289,7 @@ await check(
       const walk = (list) => {
         for (const b of list) {
           total++
-          if (b.id === t.leftId) gone = false
+          if (b.id === t.newId) gone = false
           walk(b.children)
         }
       }
@@ -13268,13 +13297,13 @@ await check(
       const live = ed.store.find(t.id)
       const plain = (b) => (b ? b.content.filter((r) => r.t === 'text').map((r) => r.v).join('') : null)
       return { text: plain(live), gone, total }
-    }, { id: target.id, leftId: structOps[0].id })
+    }, { id: target.id, newId: structOps[0].id })
     assert(back.text === target.text, `一次撤销应回到整块原文「${target.text}」：${JSON.stringify(back)}`)
-    assert(back.gone, '一次撤销后左半新块应不在模型里')
+    assert(back.gone, '一次撤销后右半新块应不在模型里')
     assert(back.total === target.before, `一次撤销块数应回原样：${target.before}，实际 ${back.total}`)
 
     await ctx.close()
-    return `块中 Enter ⇒ ops=[upsert{parent,index}, upsert{text}]（2 条）；原块=右半、左半占原位；⌘Z 回原样`
+    return `段中 Enter ⇒ ops=[upsert{text}, upsert{parent,index}]（2 条）；原块=左半，右半成下一同级新块；⌘Z 回原样`
   },
 )
 
@@ -14236,7 +14265,7 @@ await check(
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
 
-    /** 挑一个非根、正文 ≥ 8 字、无锚点的内容块（选区删除会动锚点，先避开） */
+    /** 挑一个非根、正文 ≥ 8 字、无锚点、无子块的内容块（选区删除会动锚点，先避开；无子块保新块落在下一同级） */
     const pick = await page.evaluate(() => {
       const ed = window.__qua.__editor
       const marks = window.__qua.marks()
@@ -14254,6 +14283,7 @@ await check(
         const b = r.block
         if (!r.parentId || plain(b).length < 8) continue
         if (b.props?._lists?.length || b.props?._aliases?.length) continue
+        if (b.children.length || b.annos?.length) continue
         if (marks.some((m) => m.blockId === b.id) || atoms.some((a) => a.blockId === b.id)) continue
         return { id: b.id, parentId: r.parentId, text: plain(b), kidsBefore: 0 }
       }
@@ -14279,6 +14309,7 @@ await check(
       const r = ed.store.find(t.id)
       const parent = ed.store.find(t.parentId)
       const i = parent?.children.findIndex((b) => b.id === t.id) ?? -1
+      const next = i >= 0 ? parent?.children[i + 1] : null
       return {
         ops: window.__qua.lastOps().map((o) => ({
           e: o.e,
@@ -14291,7 +14322,7 @@ await check(
           prev: o.value?.prev,
         })),
         text: plain(r),
-        sibling: i > 0 ? plain(parent?.children[i - 1]) : null,
+        next: next ? { id: next.id, text: plain(next) } : null,
         dom: [...document.querySelectorAll('.blk .tx')].map((el) => el.textContent ?? ''),
       }
     }, pick)
@@ -14301,13 +14332,14 @@ await check(
     assert(after.ops.length === 2, `删选区 + 拆应合成 2 条 op（没有单独的删除 op）：${JSON.stringify(after.ops)}`)
     assert(textOps.length === 1 && textOps[0].id === pick.id, `原块应只写一次内容：${JSON.stringify(textOps)}`)
     assert(
-      textOps[0].text === pick.text.slice(4),
-      `原块应保选区之后的右半「${pick.text.slice(4)}」：${JSON.stringify(textOps[0].text)}`,
+      textOps[0].text === pick.text.slice(0, 2),
+      `原块应保选区之前的左半「${pick.text.slice(0, 2)}」：${JSON.stringify(textOps[0].text)}`,
     )
-    assert(insertOps.length === 1, `左半应是一条插入：${JSON.stringify(insertOps)}`)
-    assert(insertOps[0].parent === pick.parentId, '左半应与原块同级')
-    assert(after.text === pick.text.slice(4), '模型里原块应是右半')
-    assert(after.sibling === pick.text.slice(0, 2), `左半应是选区之前那截「${pick.text.slice(0, 2)}」：${JSON.stringify(after.sibling)}`)
+    assert(insertOps.length === 1, `右半应是一条插入：${JSON.stringify(insertOps)}`)
+    assert(insertOps[0].parent === pick.parentId, '右半新块应与原块同级')
+    assert(insertOps[0].prev === pick.id, `右半新块应紧跟原块之后：${JSON.stringify(insertOps[0])}`)
+    assert(after.text === pick.text.slice(0, 2), '模型里原块应是左半')
+    assert(after.next?.id === insertOps[0].id && after.next?.text === pick.text.slice(4), `右半应在下一同级新块「${pick.text.slice(4)}」：${JSON.stringify(after.next)}`)
     assert(after.dom.includes(pick.text.slice(0, 2)), 'DOM 应重画出左半')
     assert(after.dom.includes(pick.text.slice(4)), 'DOM 应重画出右半')
 
@@ -14324,7 +14356,7 @@ await check(
     assert(back.kids === pick.kidsBefore, `块数应复原：${pick.kidsBefore} → ${back.kids}`)
 
     await ctx.close()
-    return `选区 [2,4) + Enter ⇒ ops=[插入左半, 正文右半]（2 条，无单独删除）；⌘Z 回原文`
+    return `选区 [2,4) + Enter ⇒ ops=[正文左半, 插入右半新块]（2 条，无单独删除）；原块留 ab、右半进下一同级；⌘Z 回原文`
   },
 )
 

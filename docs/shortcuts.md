@@ -6,7 +6,7 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 
 | Key | What it does |
 |---|---|
-| `Enter` / `⇧Enter` | create a sibling / a child |
+| `Enter` / `⇧Enter` | split a block (left half stays in the original block, only the right half moves to a new block; first child when expanded with live children, otherwise next sibling; empty block above at line start) / new child block |
 | `Tab` / `⇧Tab` | indent / outdent |
 | `⌘⇧N` | new page (asks for a name; an existing page opens instead) |
 | `⌘⏎` | toggle to-do completion |
