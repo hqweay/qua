@@ -257,7 +257,6 @@
   gap: var(--ui-gap-3);
 }
 .layer-compact .layer-ico {
-  width: var(--ui-icon-sm);
   color: var(--ui-text-tertiary);
 }
 .layer-compact .layer-label {
