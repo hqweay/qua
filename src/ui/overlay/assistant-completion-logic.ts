@@ -74,7 +74,7 @@ export type AssistantPickAction =
  */
 export function assistantPickAction(trigger: AssistantTrigger, row: Row): AssistantPickAction | null {
   if (trigger.ch === '/') {
-    const replacement = assistantSkillSlashToken(row.label)
+    const replacement = assistantSkillSlashToken(row.slash ?? row.label)
     return replacement === '' ? null : { kind: 'complete-skill', replacement }
   }
   const pick = row.pick

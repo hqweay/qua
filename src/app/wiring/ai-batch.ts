@@ -89,7 +89,11 @@ import {
 import { displayNameOf } from '../../core/identity/alias.ts'
 import { uuidv7Hex } from '../../core/model/ids.ts'
 import { authoredTextOf } from '../../core/model/model.ts'
-import { agentSkillsSnapshot, enabledAgentSkills, type AgentSkillsSnapshot } from '../../core/ai/skills.ts'
+import {
+  agentSkillsSnapshot, enabledAgentSkills,
+  type AgentSkill, type AgentSkillsSnapshot, type SkillBodyResult,
+} from '../../core/ai/skills.ts'
+import { hydrateSelectedAgentSkills } from '../../core/ai/skill-slash.ts'
 import { t } from '../../core/infra/msg.ts'
 import {
   assistantSideIdle,
@@ -220,6 +224,8 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   recordTokenUsage?: (record: TokenUsageRecord) => void
   /** 实时技能快照（含主进程扫描的文件系统技能）；缺省只合成本地内置与笔记块 */
   skillsSnapshot?: () => AgentSkillsSnapshot
+  /** 按需加载显式选中技能的正文（块从当前库读、文件经主进程校验来源/路径读） */
+  loadSkillBody?: (skill: AgentSkill) => Promise<SkillBodyResult | null | undefined> | SkillBodyResult | null | undefined
   sessions: () => AssistantSessionsState
   saveSessions: (state: AssistantSessionsState) => void
   confirm: (options: AssistantConfirmOptions) => void
@@ -610,6 +616,11 @@ export function batchEntry(d: Deps): AssistantEntry {
     ? d.skillsSnapshot()
     : agentSkillsSnapshot(d.workspace().blocks, d.kb.propDefs(), d.ai().skills)
   const skillsNow = () => enabledAgentSkills(skillsSnapshotNow().skills)
+  const skillsForQuestion = async (question: string): Promise<AgentSkill[]> => {
+    const skills = skillsNow()
+    if (!d.loadSkillBody) return skills
+    return hydrateSelectedAgentSkills(question, skills, d.loadSkillBody)
+  }
   const readQuotaById = (configId: string): Promise<QuotaSnapshot> => {
     const cfg = d.ai().configs.find(config => config.id === configId)
     if (!cfg) return Promise.resolve(makeUnavailableQuota(new Date().toISOString(), 'probeFailed', 'unexpected'))
@@ -3271,7 +3282,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         return failRun(t('ui.ai.batch.scope'), meta)
       }
         round = undefined
-        const input = batchInput(d.kb, included, question, previous?.input.tag.id, sentQuotes, skillsNow())
+        const turnSkills = await skillsForQuestion(question)
+        const input = batchInput(d.kb, included, question, previous?.input.tag.id, sentQuotes, turnSkills)
         let review: BatchReview
         if (action.kind === 'refresh') {
           const refreshed = refreshBatch(input, action.previous)
@@ -3830,6 +3842,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         let chat: AssistantChatPrompt
         try {
           const subagentResults = subagentResultsFor(nativePlan)
+          const turnSkills = await skillsForQuestion(question)
           const context: AssistantChatContext = {
             libraryId: d.libraryId,
             references,
@@ -3837,7 +3850,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             attachments: attachments.map(item => item.name),
             quotes: quotesForSend,
             tools: { scope, edit: true as const, ...(proposal ? { proposal: true } : {}) },
-            skills: skillsNow(),
+            skills: turnSkills,
             ...(subagentResults.length ? { subagentResults } : {}),
           }
           chat = steers?.length
@@ -3862,10 +3875,11 @@ export function batchEntry(d: Deps): AssistantEntry {
         let chat: AssistantChatPrompt
         try {
           const subagentResults = subagentResultsFor(nativePlan)
+          const turnSkills = await skillsForQuestion(question)
           const context: AssistantChatContext = internal
             ? {
                 libraryId: d.libraryId,
-                skills: skillsNow(),
+                skills: turnSkills,
                 ...(subagentResults.length ? { subagentResults } : {}),
               }
             : {
@@ -3877,7 +3891,7 @@ export function batchEntry(d: Deps): AssistantEntry {
                   ? { tools: { scope: snapshotScope, ...(proposal ? { proposal: true } : {}) } }
                   : {}),
                 quotes: quotesForSend,
-                skills: skillsNow(),
+                skills: turnSkills,
                 ...(subagentResults.length ? { subagentResults } : {}),
               }
           chat = steers?.length
@@ -3924,14 +3938,15 @@ export function batchEntry(d: Deps): AssistantEntry {
           : undefined
         if (round && !previous) round = undefined
         const subagentResults = subagentResultsFor(nativePlan)
+        const turnSkills = await skillsForQuestion(question)
         const buildMaterialInput = (
           prevArg: { question: string; answer: string } | undefined,
         ): AssistantPrompt => {
           try {
-            return assistantInput(sources, question, prevArg, references, quotesForSend, skillsNow(), subagentResults)
+            return assistantInput(sources, question, prevArg, references, quotesForSend, turnSkills, subagentResults)
           } catch (error) {
             if (subagentResults.length > 0 && error instanceof BatchIssue && error.code === 'limit') {
-              return assistantInput(sources, question, prevArg, references, quotesForSend, skillsNow())
+              return assistantInput(sources, question, prevArg, references, quotesForSend, turnSkills)
             }
             throw error
           }

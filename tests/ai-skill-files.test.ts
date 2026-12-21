@@ -6,13 +6,15 @@ import { join } from 'node:path'
 import {
   parseSkillFrontmatter,
   parseSkillMarkdown,
+  parseSkillMetadata,
+  sanitizeAgentSkillBodyRead,
   sanitizeAgentSkillFileScan,
   scanSkillFiles,
   type SkillFileEntry,
   type SkillFileFs,
   type SkillFileReadResult,
 } from '../src/core/ai/skill-files.ts'
-import { createSkillFileFs, localSkillRoots, scanLocalAgentSkills } from '../electron/ai/skills.ts'
+import { createSkillFileFs, localSkillRoots, readLocalAgentSkillBody, scanLocalAgentSkills } from '../electron/ai/skills.ts'
 
 function skillMd(name: string, description: string, body: string): string {
   return `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`
@@ -149,7 +151,29 @@ test('文件技能扫描：数量上限记 too-many，指向文件/坏掉的链�
   assert.deepEqual(brokenLinks, { skills: [], issues: [] })
 })
 
-test('过桥二次净化：拒绝错误来源/非法 id/控制字符/未知问题码，只保留净化字段', () => {
+test('文件技能扫描：只读 frontmatter 元数据，不加载整份正文', () => {
+  let fullReads = 0
+  const fs: SkillFileFs = {
+    listDir: () => [{ name: 'review', directory: true }],
+    readSkillFile: () => {
+      fullReads += 1
+      return { kind: 'ok', text: skillMd('review', 'Codex 审查', '检查 diff') }
+    },
+    readSkillMeta: () => ({
+      kind: 'ok',
+      text: '---\nname: review\ndescription: Codex 审查\n---\n',
+      hasBody: true,
+    }),
+  }
+  const result = scanSkillFiles(fs, [{ source: 'codex', dir: '/r' }])
+  assert.equal(fullReads, 0, '扫描不调用完整正文读取')
+  assert.equal(result.skills.length, 1)
+  assert.equal(result.skills[0]!.name, 'review')
+  assert.equal(result.skills[0]!.body, undefined)
+  assert.equal(parseSkillMetadata('no frontmatter', 'folder').hasBody, true)
+})
+
+test('过桥二次净化：拒绝错误来源/非法 id/控制字符/未知问题码，只保留净化元数据', () => {
   const raw = {
     skills: [
       {
@@ -170,15 +194,24 @@ test('过桥二次净化：拒绝错误来源/非法 id/控制字符/未知问�
   }
   const clean = sanitizeAgentSkillFileScan(raw)
   assert.deepEqual(clean.skills.map((s) => [s.id, s.name, s.description, s.body]), [
-    ['codex:review', 'review', '审查', '检查 diff'],
-    ['codex:ok', 'x', 'y', 'z'],
+    ['codex:review', 'review', '审查', undefined],
+    ['codex:ok', 'x', 'y', undefined],
   ])
   assert.deepEqual(clean.issues, [
     { blockId: '', name: 'bad', code: 'unreadable', source: 'opencode', id: 'opencode:bad' },
   ])
   assert.ok(!JSON.stringify(clean).includes('/secret') && !JSON.stringify(clean).includes('block-should-drop'))
+  assert.ok(!JSON.stringify(clean).includes('检查 diff'), '扫描净化不携带正文')
   assert.deepEqual(sanitizeAgentSkillFileScan(null), { skills: [], issues: [] })
   assert.deepEqual(sanitizeAgentSkillFileScan('nope'), { skills: [], issues: [] })
+
+  assert.equal(sanitizeAgentSkillBodyRead({ ok: true, source: 'codex', id: 'codex:review', body: '正文' }, { source: 'codex', id: 'codex:review' })?.body, '正文')
+  assert.equal(sanitizeAgentSkillBodyRead({ ok: true, source: 'claude', id: 'codex:review', body: '串源' }, { source: 'codex', id: 'codex:review' }), null)
+  assert.equal(sanitizeAgentSkillBodyRead({ ok: false, error: 'unreadable' }, { source: 'codex', id: 'codex:review' }), null)
+  const longBody = sanitizeAgentSkillBodyRead({ ok: true, source: 'codex', id: 'codex:review', body: '字'.repeat(9000) }, { source: 'codex', id: 'codex:review' })
+  assert.equal(longBody?.truncated, true)
+  assert.equal(longBody?.totalChars, 9000)
+  assert.match(longBody!.body, /\[truncated: showing 8000 of 9000 chars\]/)
 })
 
 test('主进程宿主：允许根目录、路径穿越拒绝、真实目录扫描不含路径且含 Codex .system', () => {
@@ -199,14 +232,16 @@ test('主进程宿主：允许根目录、路径穿越拒绝、真实目录扫�
 
     const roots = localSkillRoots({ home, cwd, env: {} })
     assert.deepEqual(roots.map((r) => `${r.source}:${r.scope ?? ''}`), [
-      'codex:user',
-      'opencode:project',
-      'opencode:user',
-      'claude:project',
-      'claude:user',
+      'codex:project', 'codex:user',
+      'opencode:project', 'opencode:user',
+      'claude:project', 'claude:user',
+      'agents:project', 'agents:project', 'agents:project', 'agents:user',
+      'pi:project', 'pi:user',
+      'omp:project', 'omp:user',
+      'dsh:project', 'dsh:user',
     ])
     const codexHomeRoots = localSkillRoots({ home, cwd, env: { CODEX_HOME: join(base, 'custom-codex') } })
-    assert.equal(codexHomeRoots[0]!.dir, join(base, 'custom-codex', 'skills'))
+    assert.equal(codexHomeRoots.find((r) => r.source === 'codex' && r.scope === 'user')!.dir, join(base, 'custom-codex', 'skills'))
 
     const result = scanLocalAgentSkills({ home, cwd, env: {} })
     const ids = result.skills.map((s) => s.id).sort()
@@ -218,8 +253,21 @@ test('主进程宿主：允许根目录、路径穿越拒绝、真实目录扫�
       'opencode:home-skill',
       'opencode:proj-skill',
     ])
+    assert.ok(result.skills.every((s) => s.body === undefined), '扫描结果只带元数据，不携带正文')
     const serialized = JSON.stringify(result)
     assert.ok(!serialized.includes(base), '结果不得泄露本机路径')
+
+    const body = readLocalAgentSkillBody({ source: 'codex', id: 'codex:review' }, { home, cwd, env: {} })
+    assert.equal(body.ok, true)
+    if (body.ok) {
+      assert.equal(body.source, 'codex')
+      assert.equal(body.id, 'codex:review')
+      assert.match(body.body, /检查 diff/)
+    }
+    assert.equal(readLocalAgentSkillBody({ source: 'claude', id: 'codex:review' }, { home, cwd, env: {} }).ok, false, '来源与 id 不符拒绝')
+    assert.equal(readLocalAgentSkillBody({ source: 'codex', id: 'codex:../escape' }, { home, cwd, env: {} }).ok, false, '路径穿越拒绝')
+    assert.equal(readLocalAgentSkillBody({ source: 'codex', id: 'codex:missing' }, { home, cwd, env: {} }).ok, false, '未扫描到/不存在拒绝')
+    assert.ok(!JSON.stringify(body).includes(base), '正文结果不泄露路径')
 
     // 宿主 fs 层拒绝 .. 越界与绝对路径片段
     const hostFs = createSkillFileFs()

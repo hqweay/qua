@@ -396,12 +396,11 @@ export function installAssistantCompletion(opts: AssistantCompletionOptions): ()
       return
     }
     if (dismissed) {
-      const rest = el.value.slice(trigger.from)
+      const token = el.value.slice(trigger.from, trigger.to)
       const sameCh = dismissed.el === el && dismissed.ch === trigger.ch
-      const fullToken = sameCh && el.value.startsWith(dismissed.prefix, trigger.from)
-      const partialToken = sameCh && trigger.from === dismissed.from
-        && rest.length < dismissed.prefix.length && dismissed.prefix.startsWith(rest)
-      if (fullToken || partialToken) {
+      const exactOrDeleting = sameCh
+        && (token === dismissed.prefix || dismissed.prefix.startsWith(token))
+      if (exactOrDeleting) {
         closePopup()
         return
       }

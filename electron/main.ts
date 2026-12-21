@@ -84,7 +84,7 @@ import { trayIconCandidates, trayIconRepresentations } from './tray-icon.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, readSecretForMain, setSecret as aiSetSecret } from './ai/service.ts'
 import { readQuota as readAiQuota } from './ai/quota.ts'
-import { scanLocalAgentSkills } from './ai/skills.ts'
+import { readLocalAgentSkillBody, scanLocalAgentSkills } from './ai/skills.ts'
 import { createWebToolkit, probeMcpServer, type WebToolkit } from './ai/web.ts'
 import { normalizeWebPrefs, type AiWebPrefs } from '../src/core/ai/web.ts'
 import {
@@ -1504,8 +1504,10 @@ function chatImagesFrom(raw: unknown): { mime: string; dataUrl: string }[] | nul
   return out
 }
 
-/** 本机技能目录只读扫描：只回净化后的技能列表与坏条目问题，不带路径 */
+/** 本机技能目录只读扫描：只回净化后的技能元数据与坏条目问题，不带路径/正文 */
 ipcMain.handle('qua:ai/skills/scan', () => scanLocalAgentSkills())
+/** 按需读取本机技能正文：只认 source + 已扫描到的 id，主进程校验来源与路径 */
+ipcMain.handle('qua:ai/skills/read', (_e, raw: unknown) => readLocalAgentSkillBody(raw))
 
 ipcMain.handle('qua:ai/attachment-read-path', (_e, rawPath: unknown) => {
   if (typeof rawPath !== 'string') return { ok: false, error: 'bad-args' }
