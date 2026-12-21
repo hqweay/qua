@@ -2696,7 +2696,8 @@ function makeAiChat(
 }
 
 let fileSkillScan: AgentSkillFileScanResult = EMPTY_AGENT_SKILL_FILE_SCAN
-let fileSkillScanInflight: Promise<void> | null = null
+let fileSkillScanInflight: { libraryId: string; promise: Promise<void> } | null = null
+let fileSkillScanSeq = 0
 
 /** 实时技能快照：笔记块技能＋本机约定目录扫描缓存；偏好与库变更现读。 */
 function skillsSnapshotNow(): AgentSkillsSnapshot {
@@ -2707,17 +2708,22 @@ function skillsSnapshotNow(): AgentSkillsSnapshot {
 async function refreshFileSkillScan(): Promise<AgentSkillsSnapshot> {
   const bridge = LIBRARY_BRIDGE
   if (bridge?.aiScanSkills) {
-    if (!fileSkillScanInflight) {
-      fileSkillScanInflight = bridge.aiScanSkills()
+    const libraryId = desktopLibraryId
+    if (!fileSkillScanInflight || fileSkillScanInflight.libraryId !== libraryId) {
+      const seq = ++fileSkillScanSeq
+      let promise!: Promise<void>
+      promise = bridge.aiScanSkills({ libraryId })
         .then((raw) => {
+          if (seq !== fileSkillScanSeq || libraryId !== desktopLibraryId) return
           fileSkillScan = sanitizeAgentSkillFileScan(raw)
         })
         .catch(() => {})
         .finally(() => {
-          fileSkillScanInflight = null
+          if (fileSkillScanInflight?.promise === promise) fileSkillScanInflight = null
         })
+      fileSkillScanInflight = { libraryId, promise }
     }
-    await fileSkillScanInflight
+    await fileSkillScanInflight.promise
   }
   return skillsSnapshotNow()
 }
@@ -2736,7 +2742,7 @@ async function loadSkillBodyFor(skill: AgentSkill): Promise<SkillBodyResult | nu
   if (!current()) return null
   const libraryId = desktopLibraryId
   const scan = fileSkillScan
-  const raw = await bridge.aiReadSkillBody({ source, id: skill.id }).catch(() => null)
+  const raw = await bridge.aiReadSkillBody({ source, id: skill.id, libraryId }).catch(() => null)
   if (libraryId !== desktopLibraryId || scan !== fileSkillScan) return null
   if (!current()) return null
   return sanitizeAgentSkillBodyRead(raw, { source, id: skill.id })
@@ -8642,6 +8648,14 @@ setupAssistantCompletion({
   recentIds: () => prefs().recentMentions ?? [],
   refCount: id => inboundRefCount(ed.store.index, id),
   skills: () => skillsSnapshotNow().skills,
+})
+LIBRARY_BRIDGE?.onLibraryChanged?.((info) => {
+  if (info.id === desktopLibraryId) return
+  desktopLibraryId = info.id
+  fileSkillScanSeq += 1
+  fileSkillScan = EMPTY_AGENT_SKILL_FILE_SCAN
+  fileSkillScanInflight = null
+  void refreshFileSkillScan()
 })
 void refreshFileSkillScan()
 installTooltips()

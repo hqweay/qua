@@ -58,6 +58,18 @@ export interface SkillFileRoot {
   scope?: 'user' | 'project' | 'system'
   /** Codex 的 `.system` 内置技能目录也纳入扫描（其余点开头目录一律跳过） */
   allowSystem?: boolean
+  /** 根目录本身就是一个技能目录（`SKILL.md` 直接位于 dir 根）；缺省扫描 dir 下一层子目录 */
+  single?: boolean
+  /** 技能名取 frontmatter（缺省）还是目录名（Claude 文件夹型技能）；两者仍会去控制字符并限长 */
+  nameFrom?: 'meta' | 'dir'
+  /** 技能名前缀（Claude 插件 `plugin:skill` / 同步域 `anthropic-skills:skill`） */
+  namePrefix?: string
+  /** 进入稳定 id 的相对前缀（多根同 source 防 id 冲突；不得携带绝对路径） */
+  idPrefix?: string
+  /** 单技能根缺目录名时的回退名（目录名无法从纯核心层稳定推导时由宿主传入） */
+  fallbackName?: string
+  /** 拒绝占用该保留名（等于或 `<前缀>:` 开头；Claude 本地技能不得冒名 synced 域） */
+  reserveNamePrefix?: string
 }
 
 /** 主进程宿主能力：所有路径校验、符号链接拒绝、体积上限都在真实实现里兜底 */
@@ -257,6 +269,7 @@ export function scanSkillFiles(fs: SkillFileFs, roots: readonly SkillFileRoot[])
   const skills: AgentSkill[] = []
   const issues: AgentSkillIssue[] = []
   const seen = new Set<string>()
+  const usedNames = new Set<string>()
   let count = 0
 
   const listSafe = (rootDir: string, relDir: string): SkillFileEntry[] => {
@@ -279,8 +292,11 @@ export function scanSkillFiles(fs: SkillFileFs, roots: readonly SkillFileRoot[])
   }
 
   const scanOne = (root: SkillFileRoot, relDir: string, fallbackName: string): void => {
-    const id = `${root.source}:${relDir}`
-    if (id.length > MAX_SKILL_ID_CHARS) return
+    const idRel = root.idPrefix
+      ? (relDir === '' ? root.idPrefix : `${root.idPrefix}/${relDir}`)
+      : (relDir === '' ? fallbackName : relDir)
+    const id = `${root.source}:${idRel}`
+    if (idRel === '' || id.length > MAX_SKILL_ID_CHARS) return
     const read = readMeta(root.dir, relDir)
     if (read.kind === 'missing') return
     if (read.kind === 'unreadable') {
@@ -298,29 +314,47 @@ export function scanSkillFiles(fs: SkillFileFs, roots: readonly SkillFileRoot[])
     }
     if (seen.has(id)) return
     const parsed = parseSkillMetadata(read.text, fallbackName, read.hasBody)
+    const baseName = root.nameFrom === 'dir'
+      ? cleanSkillLine(fallbackName, MAX_SKILL_NAME_CHARS)
+      : parsed.name
+    if (root.reserveNamePrefix) {
+      const reserved = root.reserveNamePrefix.toLowerCase()
+      const blocked = [fallbackName, parsed.name, baseName]
+        .filter((item) => item !== '')
+        .some((item) => {
+          const low = item.toLowerCase()
+          return low === reserved || low.startsWith(`${reserved}:`)
+        })
+      if (blocked) return
+    }
+    const prefix = root.namePrefix ? cleanSkillLine(root.namePrefix, MAX_SKILL_NAME_CHARS) : ''
+    const name = prefix === '' ? baseName : cleanSkillLine(`${prefix}:${baseName}`, MAX_SKILL_NAME_CHARS)
+    const nameKey = `${root.source}\0${name.toLowerCase()}`
     const entryIssues: AgentSkillIssue[] = []
-    if (parsed.name === '') entryIssues.push({ blockId: '', id, source: root.source, name: '', code: 'missing-name' })
+    if (name === '') entryIssues.push({ blockId: '', id, source: root.source, name: '', code: 'missing-name' })
     if (parsed.description === '') {
-      entryIssues.push({ blockId: '', id, source: root.source, name: parsed.name, code: 'missing-description' })
+      entryIssues.push({ blockId: '', id, source: root.source, name, code: 'missing-description' })
     }
     if (!parsed.hasBody) {
-      entryIssues.push({ blockId: '', id, source: root.source, name: parsed.name, code: 'empty-body' })
+      entryIssues.push({ blockId: '', id, source: root.source, name, code: 'empty-body' })
     }
     seen.add(id)
     if (entryIssues.length > 0) {
       issues.push(...entryIssues)
       return
     }
+    if (name !== '' && usedNames.has(nameKey)) return
     if (count >= MAX_FILE_SKILLS) {
-      issues.push({ blockId: '', id, source: root.source, name: parsed.name, code: 'too-many' })
+      issues.push({ blockId: '', id, source: root.source, name, code: 'too-many' })
       return
     }
+    if (name !== '') usedNames.add(nameKey)
     count += 1
     skills.push({
       id,
       kind: 'file',
       source: root.source,
-      name: parsed.name,
+      name,
       description: parsed.description,
       enabled: true,
       declaredEnabled: true,
@@ -329,6 +363,14 @@ export function scanSkillFiles(fs: SkillFileFs, roots: readonly SkillFileRoot[])
 
   for (const root of roots) {
     if (!root || !isFileSource(root.source) || typeof root.dir !== 'string' || root.dir === '') continue
+    if (root.single === true) {
+      const fallback = root.fallbackName
+        ?? root.dir.split(/[\\/]/).filter(Boolean).pop()
+        ?? ''
+      if (!safeEntryName(fallback)) continue
+      scanOne(root, '', fallback)
+      continue
+    }
     for (const entry of listSafe(root.dir, '')) {
       if (!safeEntryName(entry.name)) continue
       if (entry.name.startsWith('.')) {
