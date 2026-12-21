@@ -313,7 +313,6 @@ export function mountAssistantModelPicker(input: {
   list.setAttribute('aria-label', t('ui.ai.picker.models'))
 
   modelPane.append(search, list)
-  layout.append(rail, modelPane)
 
   const reasoningPanel = el('div', 'batch-reasoning-panel')
   reasoningPanel.hidden = true
@@ -333,7 +332,8 @@ export function mountAssistantModelPicker(input: {
   reasoningNote.hidden = true
   reasoningPanel.append(reasoningHead, slider, reasoningNote)
 
-  root.append(layout, reasoningPanel)
+  layout.append(rail, modelPane, reasoningPanel)
+  root.append(layout)
 
   function refreshState(): void {
     current = callbacks.state()

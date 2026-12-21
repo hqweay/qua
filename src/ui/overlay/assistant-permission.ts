@@ -220,10 +220,15 @@ export function mountAssistantPermission(slot: HTMLElement, source: AssistantPer
 
   function choose(mode: AssistantPermissionMode) {
     if (locked || trigger.disabled) return
-    closeMenu(true)
-    if (mode === source.state().mode) return
-    source.select(mode)
-    refresh(locked)
+    const same = mode === source.state().mode
+    closeMenu(false)
+    if (!same) {
+      source.select(mode)
+      refresh(locked)
+    }
+    if (trigger.isConnected && !trigger.disabled && !root.closest('[hidden]')) {
+      trigger.focus({ preventScroll: true })
+    }
   }
 
   const onMenuKeydown = (e: KeyboardEvent) => {
