@@ -167,7 +167,7 @@ test('memberRows：数据库标签下的页面成员（带 page 露面与别名�
   const labels = all.filter((r) => r.group === 'retrieval/1-instance').map((r) => r.label)
   assert.ok(labels.includes('#盗梦空间'), `数据库页面成员必须可见：${JSON.stringify(labels)}`)
   assert.ok(labels.includes('#老成员仅有正文'), `无别名仅正文老成员必须可见：${JSON.stringify(labels)}`)
-  assert.ok(!labels.includes('#子标签'), '标签块自身仍不混入实例列表')
+  assert.ok(labels.includes('#子标签'), '兼标签的实例按实际成员关系仍进实例列表')
 
   const byAlias = memberRows({ tagId: dbTag.id, name: '电影库' }, 'Inception', deps(null))
   const hit = byAlias.find((r) => r.group === 'retrieval/1-instance')

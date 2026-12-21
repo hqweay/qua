@@ -25,7 +25,6 @@ import {
   parentsOf,
   pureListOf,
   primaryAliasOf,
-  tagIdsOf,
   walkForest,
   type Adjacency,
   type Block,
@@ -44,10 +43,13 @@ import { createTagChoice } from './name-choice.ts'
 import { INSTANCE_CAP, type HashRowResult } from './member-rows.ts'
 import {
   HASH_GROUP_CAP,
+  HashMatchTier,
   bestBlockNameMatch,
+  blockFieldsMatch,
   compareHashRanks,
   dedupeByNorm,
   isInstanceMemberCandidate,
+  membershipTagIdsOf,
   recentRankMap,
   type HashMatchRank,
   type HashSortKey,
@@ -199,9 +201,9 @@ function buildInstanceGroup(
   raw: string,
   deps: TriggerDeps,
   opts: { instanceOnly: boolean; claimedIds: ReadonlySet<string>; recent: ReadonlyMap<string, number> },
-): { rows: Row[]; total: number } {
+): { hits: { row: Row; sort: HashSortKey }[]; total: number } {
   const want = normalizeAlias(raw)
-  if (!opts.instanceOnly && want === '') return { rows: [], total: 0 }
+  if (!opts.instanceOnly && want === '') return { hits: [], total: 0 }
 
   const tagById = new Map(tags.map((tag) => [tag.id, tag]))
   const matchedTagRanks = new Map<string, HashMatchRank>()
@@ -232,17 +234,17 @@ function buildInstanceGroup(
   let index = 0
   for (const b of all) {
     if (b.id === selfId || opts.claimedIds.has(b.id) || !isInstanceMemberCandidate(b)) continue
-    const validTagIds = tagIdsOf(b).filter((id) => tagById.has(id))
+    const validTagIds = membershipTagIdsOf(b, tagById)
     if (validTagIds.length === 0) continue
 
     const readable = blockSummary(b, find).trim()
     if (readable === '') continue
-
-    const ownRank = want === '' ? null : bestBlockNameMatch(b, raw, { extraText: readable, sourceRank: 0 })
+    const fieldMatch =
+      want === '' ? null : blockFieldsMatch(b, raw, find, readable === '' ? undefined : readable)
     const matchingTagIds =
       want === '' ? [] : validTagIds.filter((id) => matchedTagRanks.has(id))
 
-    if (want !== '' && !ownRank && matchingTagIds.length === 0) continue
+    if (want !== '' && !fieldMatch && matchingTagIds.length === 0) continue
 
     // 选择用于排序、hint 与 `pick.tagId` 的最优所属标签：逐字点名优先，其次最优匹配等级，再原序
     const sortedTagIds =
@@ -263,7 +265,8 @@ function buildInstanceGroup(
     const bestTagRank: HashMatchRank | null =
       matchedDirectOrAnc !== undefined ? { ...matchedTagRanks.get(matchedDirectOrAnc)!, sourceRank: 1 } : null
 
-    const effectiveRank: HashMatchRank = ownRank ?? bestTagRank ?? EMPTY_RANK
+    const ownRank = fieldMatch?.nameRank ?? null
+    const effectiveRank: HashMatchRank = fieldMatch?.rank ?? bestTagRank ?? EMPTY_RANK
     const owner = tagById.get(bestTagId)!
     const tagName = primaryAliasOf(owner) || displayNameOf(owner)
     const aliases = aliasesOf(b)
@@ -308,7 +311,7 @@ function buildInstanceGroup(
 
   hits.sort((a, b) => compareHashRanks(a.sort, b.sort))
   return {
-    rows: hits.slice(0, INSTANCE_CAP).map((h) => h.row),
+    hits,
     total: hits.length,
   }
 }
@@ -359,9 +362,10 @@ export function hashResultOf(
       claimedIds: new Set(),
       recent,
     })
+    const rows = instGroup.hits.slice(0, INSTANCE_CAP).map((h) => h.row)
     return {
-      rows: instGroup.rows,
-      shown: instGroup.rows.length,
+      rows,
+      shown: rows.length,
       total: instGroup.total,
       complete,
     }
@@ -373,15 +377,17 @@ export function hashResultOf(
   let tagExact = false
   let tagIndex = 0
   for (const b of choice.blocks) {
-    const rank = want === '' ? EMPTY_RANK : bestBlockNameMatch(b, raw)
-    if (want !== '' && !rank) continue
+    const match = want === '' ? null : blockFieldsMatch(b, raw, find)
+    if (want !== '' && !match) continue
+    const rank = match?.rank ?? EMPTY_RANK
+    const nameRank = match?.nameRank ?? null
     claimedIds.add(b.id)
     if (want !== '' && exactNameHit(b, raw)) tagExact = true
     const canonical = primaryAliasOf(b) || displayNameOf(b).trim()
-    const shown = rank && !rank.isPrimaryName ? rank.text : blockLabel(b, find)
+    const shown = nameRank && !nameRank.isPrimaryName ? nameRank.text : blockLabel(b, find)
     const aliasHint =
-      rank && !rank.isPrimaryName
-        ? t('ui.nameChoice.aliasOf', { alias: rank.text, name: canonical })
+      nameRank && !nameRank.isPrimaryName
+        ? t('ui.nameChoice.aliasOf', { alias: nameRank.text, name: canonical })
         : ''
     const parents = parentsOf(b, choice.adj)
     const parentHint =
@@ -391,7 +397,7 @@ export function hashResultOf(
     const bothHint = hasList(b, 'page') ? t('ui.retrieval.bothFacets') : ''
     tagHits.push({
       sort: {
-        rank: rank!,
+        rank,
         recentRank: recent.get(b.id) ?? Number.MAX_SAFE_INTEGER,
         modified: 0,
         stableKey: addressesOf(b)[0] ?? canonical,
@@ -409,13 +415,12 @@ export function hashResultOf(
           kind: 'tag',
           id: b.id,
           name: canonical,
-          ...(rank && !rank.isPrimaryName ? { anchor: rank.text } : {}),
+          ...(nameRank && !nameRank.isPrimaryName ? { anchor: nameRank.text } : {}),
         },
       },
     })
   }
   tagHits.sort((a, b) => compareHashRanks(a.sort, b.sort))
-  const tagRowsOut = tagHits.slice(0, HASH_GROUP_CAP).map((h) => h.row)
 
   // ② 页面组（空查询不倒页面；非空时认领命中页 id，避免再掉进实例组重复）
   const pageHits: { row: Row; sort: HashSortKey }[] = []
@@ -424,15 +429,18 @@ export function hashResultOf(
   if (want !== '') {
     for (const b of all) {
       if (claimedIds.has(b.id) || pureListOf(b) !== 'page') continue
-      const rank = bestBlockNameMatch(b, raw)
-      if (!rank) continue
+      const match = blockFieldsMatch(b, raw, find, undefined, { excludeTags: true })
+      if (!match) continue
+      const rank = match.rank
+      const nameRank = match.nameRank
       claimedIds.add(b.id)
       if (exactNameHit(b, raw)) pageExact = true
       const canonical = primaryAliasOf(b) || displayNameOf(b).trim()
-      const shown = rank.isPrimaryName ? canonical : rank.text
-      const aliasHint = !rank.isPrimaryName
-        ? t('ui.nameChoice.aliasOf', { alias: rank.text, name: canonical })
-        : ''
+      const shown = nameRank && !nameRank.isPrimaryName ? nameRank.text : canonical
+      const aliasHint =
+        nameRank && !nameRank.isPrimaryName
+          ? t('ui.nameChoice.aliasOf', { alias: nameRank.text, name: canonical })
+          : ''
       const pathHint = addressesOf(b).find((a) => a.includes('/')) ?? ''
       pageHits.push({
         sort: {
@@ -455,16 +463,15 @@ export function hashResultOf(
             id: b.id,
             name: canonical,
             promote: true,
-            ...(rank.isPrimaryName ? {} : { anchor: rank.text }),
+            ...(nameRank && !nameRank.isPrimaryName ? { anchor: nameRank.text } : {}),
           },
         },
       })
     }
     pageHits.sort((a, b) => compareHashRanks(a.sort, b.sort))
   }
-  const pageRowsOut = pageHits.slice(0, HASH_GROUP_CAP).map((h) => h.row)
 
-  // ③ 实例组（匹配自身名称/别名/可读标题投影 及 所属标签/下级标签；排除已被高组认领的块）
+  // ③ 实例组（全字段 AND 匹配且按实际成员关系；排除已被高组认领的块）
   const instGroup = buildInstanceGroup(all, find, forest, choice.adj, choice.blocks, raw, deps, {
     instanceOnly: false,
     claimedIds,
@@ -487,8 +494,27 @@ export function hashResultOf(
           },
         ]
 
-  const rows = [...tagRowsOut, ...pageRowsOut, ...instGroup.rows, ...create]
-  const shown = tagRowsOut.length + pageRowsOut.length + instGroup.rows.length
+  const allGrouped: { row: Row; sort: HashSortKey; groupRank: number }[] = [
+    ...tagHits.map((hit) => ({ ...hit, groupRank: 0 })),
+    ...pageHits.map((hit) => ({ ...hit, groupRank: 1 })),
+    ...instGroup.hits.map((hit) => ({ ...hit, groupRank: 2 })),
+  ]
+  const exactFirst = (s: HashSortKey): number => (s.rank.tier === HashMatchTier.Exact ? 0 : 1)
+  allGrouped.sort(
+    (a, b) =>
+      exactFirst(a.sort) - exactFirst(b.sort) ||
+      a.groupRank - b.groupRank ||
+      compareHashRanks(a.sort, b.sort),
+  )
+  const groupCounts = [0, 0, 0]
+  const grouped: { row: Row; sort: HashSortKey; groupRank: number }[] = []
+  for (const hit of allGrouped) {
+    if (groupCounts[hit.groupRank]! >= HASH_GROUP_CAP) continue
+    groupCounts[hit.groupRank]! += 1
+    grouped.push(hit)
+  }
+  const rows = [...grouped.map((h) => h.row), ...create]
+  const shown = grouped.length
   const total = tagHits.length + pageHits.length + instGroup.total
   return { rows, shown, total, complete }
 }

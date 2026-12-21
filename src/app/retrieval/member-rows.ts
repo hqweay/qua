@@ -38,7 +38,7 @@ import type { Block } from '../../core/index.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 import {
   HASH_GROUP_CAP,
-  bestBlockNameMatch,
+  blockFieldsMatch,
   compareHashRanks,
   isInstanceMemberCandidate,
   recentRankMap,
@@ -108,9 +108,12 @@ export function memberResultOf(
       ) {
         exactExists.hit = true
       }
-      const rank = raw === '' ? null : bestBlockNameMatch(b, raw, { extraText: readable })
-      if (raw !== '' && !rank) return
-      const label = rank && !rank.isPrimaryName && aliases.length > 0 ? rank.text : blockLabel(b, find)
+      const match =
+        raw === '' ? null : blockFieldsMatch(b, raw, find, readable === '' ? undefined : readable)
+      if (raw !== '' && !match) return
+      const rank = match?.rank ?? null
+      const nameRank = match?.nameRank ?? null
+      const label = nameRank && !nameRank.isPrimaryName && aliases.length > 0 ? nameRank.text : blockLabel(b, find)
       const stableKey = primaryAliasOf(b) || label
       hits.push({
         sort: {
