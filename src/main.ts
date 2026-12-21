@@ -5698,6 +5698,8 @@ const runProposalInbox = createRunProposalInbox({
           hasPendingQuestion: false,
           pendingApproval: null,
           waitTimedOut: false,
+          ...(typeof t.parentRunId === 'string' && t.parentRunId !== '' ? { parentRunId: t.parentRunId } : {}),
+          ...(typeof t.provider === 'string' && t.provider !== '' ? { provider: t.provider } : {}),
         })
       }
       return out

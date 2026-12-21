@@ -116,6 +116,10 @@ export interface DelegatedTaskStatusView {
   hasPendingQuestion: false
   pendingApproval: null
   waitTimedOut: boolean
+  /** Original parent run that created this task (omitted by older main processes). */
+  parentRunId?: string
+  /** Provider or ACP instance identifier from target (omitted if unavailable). */
+  provider?: string
 }
 
 export interface DelegatedCompletionPlan {
@@ -448,6 +452,7 @@ export function delegatedTaskStatusView(
   task: DelegatedTaskRecord,
   waitTimedOut = false,
 ): DelegatedTaskStatusView {
+  const provider = task.target.acpInstanceId ?? task.target.agent
   return {
     taskId: task.id,
     childSessionId: task.childSessionId,
@@ -463,6 +468,8 @@ export function delegatedTaskStatusView(
     hasPendingQuestion: false,
     pendingApproval: null,
     waitTimedOut,
+    ...(task.parentRunId !== '' ? { parentRunId: task.parentRunId } : {}),
+    ...(provider ? { provider } : {}),
   }
 }
 
@@ -498,11 +505,19 @@ export function planDelegatedCompletionDeliveries(
     const first = group[0]!
     const existing = group.find(task => task.completionDelivery.deliveryId !== undefined)
     const ordered = [...group].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    const existingId = existing?.completionDelivery.deliveryId
+    const existingBlocked = existingId !== undefined && tasks.some(task =>
+      task.completionDelivery.deliveryId === existingId
+      && (
+        task.completionDelivery.state === 'delivered'
+        || task.completionDelivery.state === 'acknowledged'
+        || task.completionDelivery.state === 'disposed'
+      ))
     let generation: number
     let deliveryId: string
-    if (existing?.completionDelivery.deliveryId !== undefined) {
-      generation = existing.completionDelivery.generation
-      deliveryId = existing.completionDelivery.deliveryId
+    if (existingId !== undefined && !existingBlocked) {
+      generation = existing!.completionDelivery.generation
+      deliveryId = existingId
     } else {
       let maxGeneration = 0
       for (const task of tasks) {
@@ -576,15 +591,40 @@ export function acceptDelegatedDelivery(
   tasks: readonly DelegatedTaskRecord[],
   deliveryId: string,
   now: number,
+  acceptedTaskIds?: readonly string[],
 ): { tasks: DelegatedTaskRecord[]; changed: boolean; matched: number } {
   const at = Math.max(0, Math.floor(now))
+  const acceptedSet = acceptedTaskIds === undefined ? null : new Set(acceptedTaskIds)
+  if (acceptedSet !== null && acceptedSet.size === 0) {
+    return { tasks: tasks as DelegatedTaskRecord[], changed: false, matched: 0 }
+  }
   let matched = 0
+  for (const task of tasks) {
+    if (task.completionDelivery.deliveryId !== deliveryId) continue
+    if (task.completionDelivery.state !== 'claimed' && task.completionDelivery.state !== 'delivered') continue
+    if (acceptedSet !== null && !acceptedSet.has(task.id)) continue
+    matched += 1
+  }
+  if (matched === 0) {
+    return { tasks: tasks as DelegatedTaskRecord[], changed: false, matched: 0 }
+  }
   let changed = false
   const out = tasks.map(task => {
     if (task.completionDelivery.deliveryId !== deliveryId) return task
-    if (task.completionDelivery.state !== 'claimed' && task.completionDelivery.state !== 'delivered') return task
-    matched += 1
-    if (task.completionDelivery.state === 'delivered') return task
+    const state = task.completionDelivery.state
+    if (acceptedSet !== null && !acceptedSet.has(task.id)) {
+      if (state !== 'claimed' && state !== 'pending') return task
+      // Sibling finished after the wake snapshot was dispatched; release it for a new generation.
+      changed = true
+      const { deliveryId: _deliveryId, claimedAt: _claimedAt, deliveredAt: _deliveredAt, ...rest } = task.completionDelivery
+      return {
+        ...task,
+        updatedAt: Math.max(task.updatedAt, at),
+        completionDelivery: { ...rest, state: 'pending' as const },
+      }
+    }
+    if (state !== 'claimed' && state !== 'delivered') return task
+    if (state === 'delivered') return task
     changed = true
     return {
       ...task,
