@@ -15,6 +15,7 @@ export interface AssistantSubagentsOptions {
   agentForModel: (model: string) => CliAgentId | undefined
   onClose: () => void
   onCancel: (row: SubagentPanelRow) => void
+  onOpenChat?: (row: SubagentPanelRow) => void
 }
 
 export interface AssistantSubagentsUpdate {
@@ -292,6 +293,18 @@ export function createAssistantSubagentsView(
   resultSection.append(resultHeading, resultBody)
   const detailEmpty = el('div', '', 'batch-subagents-detail-empty')
   const detailActions = el('div', '', 'batch-subagents-detail-actions')
+  const openChatBtn = el('button', '', 'batch-subagents-open-chat')
+  openChatBtn.type = 'button'
+  const openChatIco = el('span', '', 'batch-subagents-open-chat-ico')
+  openChatIco.setAttribute('aria-hidden', 'true')
+  renderIcon(openChatIco, 'lucide:message-square', 'message-square', 'sm')
+  const openChatLabel = el('span', t('ui.ai.subagentPanel.openChat'), 'batch-subagents-open-chat-label')
+  openChatBtn.append(openChatIco, openChatLabel)
+  openChatBtn.hidden = typeof options.onOpenChat !== 'function'
+  openChatBtn.addEventListener('click', () => {
+    if (!detailRow || !options.onOpenChat) return
+    options.onOpenChat(detailRow)
+  })
   const stopBtn = el('button', '', 'batch-subagents-stop')
   stopBtn.type = 'button'
   const stopIco = el('span', '', 'batch-subagents-stop-ico')
@@ -303,7 +316,7 @@ export function createAssistantSubagentsView(
     if (!detailRow || detailRow.status !== 'running' || !detailRow.canStop || current.stoppingKey !== null) return
     options.onCancel(detailRow)
   })
-  detailActions.append(stopBtn)
+  detailActions.append(openChatBtn, stopBtn)
   detailScroll.append(detailEmpty, taskSection, errorSection, resultSection)
   detail.append(detailHead, detailMeta, detailScroll, detailActions)
 
@@ -378,6 +391,11 @@ export function createAssistantSubagentsView(
       ? t('ui.ai.subagentPanel.runningNoResult')
       : t('ui.ai.subagentPanel.noResult')
     const canStop = row.canStop && current.canCancel && row.taskId !== undefined
+    openChatBtn.hidden = typeof options.onOpenChat !== 'function'
+    const modeText = t(row.continuationMode === 'native' ? 'ui.ai.childThread.modeNative' : 'ui.ai.childThread.modeLocal')
+    openChatBtn.dataset.mode = row.continuationMode
+    openChatBtn.dataset.tip = t(row.continuationMode === 'native' ? 'ui.ai.childThread.modeNativeTip' : 'ui.ai.childThread.modeLocalTip')
+    openChatBtn.setAttribute('aria-label', `${t('ui.ai.subagentPanel.openChat')} · ${modeText}`)
     stopBtn.hidden = !canStop
     stopBtn.disabled = !canStop || current.stoppingKey !== null
     const stopping = current.stoppingKey === row.key
@@ -473,6 +491,7 @@ export function createAssistantSubagentsView(
     list.removeEventListener('keydown', onListKeyDown)
     closeBtn.onclick = null
     backBtn.onclick = null
+    openChatBtn.onclick = null
     stopBtn.onclick = null
     root.remove()
   }
@@ -498,7 +517,11 @@ export function createAssistantSubagentsView(
         let handle = rows.get(row.key)
         if (!handle) {
           handle = createRowHandle(row)
-          handle.button.addEventListener('click', () => openDetail(row.key))
+          handle.button.addEventListener('click', () => {
+            const latest = rowByKey(row.key) ?? row
+            if (options.onOpenChat) options.onOpenChat(latest)
+            else openDetail(row.key)
+          })
           rows.set(row.key, handle)
         }
         updateRow(handle, row, updateOptions.now, options.agentForModel(row.model))

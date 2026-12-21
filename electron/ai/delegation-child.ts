@@ -15,6 +15,12 @@ import {
   childDelegationMcpScope,
   type DelegatedTaskRecord,
 } from '../../src/core/ai/delegation.ts'
+import {
+  normalizeNativeSessionBinding,
+  type AgentNativeSessionOutcome,
+  type AssistantNativeSessionBinding,
+} from '../../src/core/ai/native-sessions.ts'
+import { normalizeAiUsage, type AiUsageTokens } from '../../src/core/ai/output-speed.ts'
 import type { DelegatedTaskRunResult } from './delegation.ts'
 
 export const CHILD_DELEGATED_SYSTEM_PROMPT =
@@ -35,6 +41,24 @@ export interface DelegatedChildDeps {
   runAgentChat: typeof runAgentChat
   budgetKeyFor: (senderId: number, runId: string) => string | undefined
   createOps: () => AgentHostOps
+}
+
+function verifiedChildNativeSession(
+  outcome: AgentNativeSessionOutcome | undefined,
+  libraryId: string,
+  now = Date.now(),
+): AssistantNativeSessionBinding | undefined {
+  if (!outcome) return undefined
+  if (outcome.status !== 'created' && outcome.status !== 'resumed') return undefined
+  if (outcome.libraryId !== libraryId || !outcome.nativeId || !outcome.cwd) return undefined
+  return normalizeNativeSessionBinding({
+    provider: outcome.provider,
+    providerInstance: outcome.providerInstance,
+    libraryId: outcome.libraryId,
+    cwd: outcome.cwd,
+    nativeId: outcome.nativeId,
+    updatedAt: Math.max(0, Math.floor(now)),
+  }) ?? undefined
 }
 
 export async function runDelegatedChildTask(
@@ -62,6 +86,10 @@ export async function runDelegatedChildTask(
     ? undefined
     : { url: `http://127.0.0.1:${deps.apiPort}/mcp`, token: childToken }
   const ops = deps.createOps()
+  // 只有宿主确实支持稳定会话目录时才请求原生会话，避免把无能力夹具打成 bad-args。
+  const nativeSession = typeof ops?.ensureSessionDir === 'function'
+    ? { libraryId: task.owner.libraryId }
+    : undefined
   try {
     if (acpInstance !== null) {
       const request: AcpChatRequest = {
@@ -72,11 +100,26 @@ export async function runDelegatedChildTask(
         ...(target.mode !== undefined ? { mode: target.mode } : {}),
         ...(target.reasoning !== undefined ? { reasoning: target.reasoning } : {}),
         ...(mcp !== undefined ? { mcp } : {}),
+        ...(nativeSession !== undefined ? { nativeSession } : {}),
         ...(budgetKey !== undefined ? { budgetKey } : {}),
         signal,
       }
       const result = await deps.runAcpAgentChat(request, ops)
-      return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
+      const session = verifiedChildNativeSession(result.session, task.owner.libraryId)
+      const usage = normalizeAiUsage('usage' in result ? result.usage : undefined)
+      return result.ok
+        ? {
+            ok: true,
+            text: result.text,
+            ...(session ? { nativeSession: session } : {}),
+            ...(usage ? { usage } : {}),
+          }
+        : {
+            ok: false,
+            reason: result.reason,
+            ...(session ? { nativeSession: session } : {}),
+            ...(usage ? { usage } : {}),
+          }
     }
     if (!isCliAgentId(target.agent)) return { ok: false, reason: 'bad-args' }
     const request: AgentChatRequest = {
@@ -88,11 +131,26 @@ export async function runDelegatedChildTask(
       user: task.task,
       ...(target.reasoning !== undefined ? { reasoning: target.reasoning } : {}),
       ...(mcp !== undefined ? { mcp } : {}),
+      ...(nativeSession !== undefined ? { nativeSession } : {}),
       ...(budgetKey !== undefined ? { budgetKey } : {}),
       signal,
     }
     const result = await deps.runAgentChat(request, ops)
-    return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
+    const session = verifiedChildNativeSession(result.session, task.owner.libraryId)
+    const usage = normalizeAiUsage('usage' in result ? result.usage : undefined)
+    return result.ok
+      ? {
+          ok: true,
+          text: result.text,
+          ...(session ? { nativeSession: session } : {}),
+          ...(usage ? { usage } : {}),
+        }
+      : {
+          ok: false,
+          reason: result.reason,
+          ...(session ? { nativeSession: session } : {}),
+          ...(usage ? { usage } : {}),
+        }
   } finally {
     if (childToken !== null) deps.releaseChildToken?.(childToken)
   }

@@ -4,7 +4,8 @@ import { ASSISTANT_ADD_EVENT } from '../../core/ai/assistant-material.ts'
 import { assistantLocalPathsFromPaste } from '../../core/ai/assistant-paste.ts'
 import {
   assistantSessionDayBucket, assistantSessionDayKey, filterAssistantSessions, groupAssistantSessions,
-  type AssistantSessionGroupKind, type AssistantSessionMention, type AssistantSessionMessageAttachment,
+  type AssistantChildThreadMeta, type AssistantSessionGroupKind, type AssistantSessionMention,
+  type AssistantSessionMessageAttachment,
 } from '../../core/ai/assistant-sessions.ts'
 import {
   ASSISTANT_MINIMAP_HIT_TOLERANCE, ASSISTANT_MINIMAP_MIN_ITEMS,
@@ -125,6 +126,12 @@ export interface AssistantControls {
   refreshDelegatedTasks?: () => void
   /** 停止运行中的委派任务（仅主会话有真实取消能力时提供） */
   cancelDelegatedTask?: (taskId: string) => Promise<boolean>
+  /** 点击右侧任务打开独立可交互子对话 */
+  openChildThread?: (row: SubagentPanelRow) => void
+  /** 当前会话若为子对话，返回其元数据（否则 null） */
+  activeChildThread?: () => AssistantChildThreadMeta | null
+  /** 从子对话返回原父对话 */
+  returnFromChildThread?: () => void
   /** 当前库 id（子智能体面板只在同库历史里聚合，不跨库） */
   libraryId?: () => string
   models: () => readonly AssistantModelChoice[]
@@ -464,6 +471,12 @@ export class BatchCard {
   private delegatedKey = ''
   private delegatedTasks: readonly DelegatedTaskStatusView[] = []
   private subagentScrim = el('div', '', 'batch-subagents-scrim')
+  private childBar = el('div', '', 'batch-child-bar')
+  private childBackBtn = el('button', '', 'batch-child-back')
+  private childModeBadge = el('span', '', 'batch-child-mode')
+  private childStatusText = el('span', '', 'batch-child-status')
+  private childStopBtn = el('button', '', 'batch-child-stop')
+  private childStopping = false
   private readonly subagentPanelId = `batch-subagents-${++subagentPanelSeq}`
   private subagentsToggleBtn!: HTMLButtonElement
   private subagentBadge = el('span', '', 'batch-subagents-count')
@@ -657,12 +670,33 @@ export class BatchCard {
       onCancel: row => {
         void this.cancelSubagentRow(row)
       },
+      onOpenChat: row => {
+        if (!this.controls?.openChildThread) return
+        this.setSubagentPanelOpen(false, false)
+        this.controls.openChildThread(row)
+      },
     })
+    this.childBar.hidden = true
+    this.childBar.setAttribute('role', 'region')
+    this.childBar.setAttribute('aria-label', t('ui.ai.childThread.backToParent'))
+    this.childBackBtn.type = 'button'
+    renderIcon(this.childBackBtn, 'lucide:arrow-left', 'arrow-left', 'sm')
+    this.childBackBtn.append(el('span', t('ui.ai.childThread.backToParent')))
+    this.childBackBtn.addEventListener('click', () => {
+      this.controls?.returnFromChildThread?.()
+    })
+    this.childStopBtn.type = 'button'
+    renderIcon(this.childStopBtn, 'lucide:square', 'square', 'sm')
+    this.childStopBtn.append(el('span', t('ui.ai.subagentPanel.stop')))
+    this.childStopBtn.addEventListener('click', () => {
+      void this.cancelActiveChildThreadTask()
+    })
+    this.childBar.append(this.childBackBtn, this.childModeBadge, this.childStatusText, this.childStopBtn)
     this.subagentsView.element.id = this.subagentPanelId
     this.subagentScrim.hidden = true
     this.subagentScrim.setAttribute('aria-hidden', 'true')
     this.subagentScrim.addEventListener('click', () => this.setSubagentPanelOpen(false, true))
-    this.main.append(this.chatWrap, this.delegatedBox, this.status, this.footer, this.composer)
+    this.main.append(this.childBar, this.chatWrap, this.delegatedBox, this.status, this.footer, this.composer)
     this.shell.append(this.main, this.subagentScrim, this.subagentsView.element)
     this.root.append(head, this.sessionsPanel, this.shell)
     this.root.append(this.titleMenu)
@@ -1005,6 +1039,97 @@ export class BatchCard {
     if (this.stoppingTaskKey === key) this.stoppingTaskKey = null
     this.refreshSubagentPanel()
     if (!ok) this.controls?.refreshDelegatedTasks?.()
+  }
+
+  private async cancelActiveChildThreadTask(): Promise<void> {
+    const child = this.controls?.activeChildThread?.()
+    if (!child || child.source !== 'delegated' || !child.taskId || this.childStopping) return
+    const cancel = this.controls?.cancelDelegatedTask
+    if (!cancel) return
+    this.childStopping = true
+    this.refreshChildBar()
+    await cancel(child.taskId).catch(() => false)
+    this.childStopping = false
+    this.refreshChildBar()
+    this.controls?.refreshDelegatedTasks?.()
+  }
+
+  private refreshChildBar(): void {
+    const child = this.controls?.activeChildThread?.() ?? null
+    this.childBar.hidden = child === null
+    this.subagentsToggleBtn.hidden = child !== null
+    if (!child) {
+      delete this.root.dataset.childThread
+      delete this.root.dataset.childMode
+      this.childStopping = false
+      return
+    }
+    this.root.dataset.childThread = '1'
+    this.root.dataset.childMode = child.mode
+    const modeKey = child.mode === 'native' ? 'ui.ai.childThread.modeNative' : 'ui.ai.childThread.modeLocal'
+    const tipKey = child.mode === 'native' ? 'ui.ai.childThread.modeNativeTip' : 'ui.ai.childThread.modeLocalTip'
+    this.childModeBadge.textContent = t(modeKey)
+    this.childModeBadge.dataset.mode = child.mode
+    this.childModeBadge.dataset.tip = t(tipKey)
+    const liveTask = child.source === 'delegated' && child.taskId
+      ? this.delegatedTasks.find(task => task.taskId === child.taskId)
+      : undefined
+    const status = liveTask?.status ?? child.initialStatus
+    if (status) {
+      this.childStatusText.hidden = false
+      this.childStatusText.dataset.status = status
+      this.childStatusText.textContent = delegatedStatusLabel(status)
+    } else {
+      this.childStatusText.hidden = true
+      delete this.childStatusText.dataset.status
+      this.childStatusText.textContent = ''
+    }
+    const canStop = child.source === 'delegated' && Boolean(child.taskId) && status === 'running'
+      && typeof this.controls?.cancelDelegatedTask === 'function'
+    this.childStopBtn.hidden = !canStop
+    this.childStopBtn.disabled = !canStop || this.childStopping
+    const stopLabel = this.childStopBtn.querySelector('span')
+    if (stopLabel) stopLabel.textContent = t(this.childStopping ? 'ui.ai.subagentPanel.stopping' : 'ui.ai.subagentPanel.stop')
+  }
+
+  private renderChildSeedCard(child: AssistantChildThreadMeta): HTMLElement {
+    const card = el('section', '', 'batch-child-seed')
+    card.dataset.mode = child.mode
+    card.dataset.source = child.source
+    const liveTask = child.source === 'delegated' && child.taskId
+      ? this.delegatedTasks.find(task => task.taskId === child.taskId)
+      : undefined
+    const status = liveTask?.status ?? child.initialStatus
+    const taskText = (liveTask?.task ?? child.task ?? '').trim()
+    const resultText = (liveTask?.summary ?? child.initialResult ?? '').trim()
+    const errorText = (liveTask?.error ?? child.initialError ?? '').trim()
+    if (child.mode === 'local') {
+      card.append(el('p', t('ui.ai.childThread.localNote'), 'batch-child-seed-note'))
+    }
+    if (taskText !== '') {
+      const sec = el('div', '', 'batch-child-seed-section')
+      sec.append(el('h4', t('ui.ai.childThread.seedTask'), 'batch-child-seed-title'))
+      sec.append(el('div', taskText, 'batch-child-seed-body'))
+      card.append(sec)
+    }
+    if (status === 'running' && resultText === '' && errorText === '') {
+      card.append(el('p', t('ui.ai.childThread.seedRunning'), 'batch-child-seed-note'))
+    }
+    if (errorText !== '') {
+      const sec = el('div', '', 'batch-child-seed-section')
+      sec.append(el('h4', t('ui.ai.childThread.seedError'), 'batch-child-seed-title'))
+      sec.append(el('div', errorText, 'batch-child-seed-body batch-child-seed-body-error'))
+      card.append(sec)
+    }
+    if (resultText !== '') {
+      const sec = el('div', '', 'batch-child-seed-section')
+      sec.append(el('h4', t('ui.ai.childThread.seedResult'), 'batch-child-seed-title'))
+      const body = el('div', '', 'batch-child-seed-body batch-markdown')
+      renderMarkdownInto(body, resultText)
+      sec.append(body)
+      card.append(sec)
+    }
+    return card
   }
 
   private refreshHeaderTitle(): void {
@@ -4062,6 +4187,8 @@ export class BatchCard {
     }
     const freshLast = this.state === 'input' && this.lastHistoryCount >= 0 && history.length > this.lastHistoryCount
     const list = el('div', '', 'batch-messages')
+    const child = this.controls?.activeChildThread?.() ?? null
+    if (child) list.append(this.renderChildSeedCard(child))
     history.forEach((turn, index) => {
       const fresh = freshLast && index === history.length - 1
       list.append(this.renderUserMessageBubble(turn, fresh, false, index))
@@ -4118,7 +4245,8 @@ export class BatchCard {
     this.renderMessages()
     const hasPending = this.state === 'generating'
       && (this.pendingQuestion.trim() !== '' || this.pendingSteers.length > 0)
-    if (!this.history.length && !hasPending && this.state === 'input') this.renderEmpty(materials)
+    const isChild = Boolean(this.controls?.activeChildThread?.())
+    if (!this.history.length && !hasPending && !isChild && this.state === 'input') this.renderEmpty(materials)
   }
 
   private setStatus(text: string, tone: 'normal' | 'error' = 'normal') {
@@ -4135,6 +4263,7 @@ export class BatchCard {
     this.refreshControls()
     this.refreshQueue()
     this.refreshDelegatedTasks(controls.delegatedTasks?.() ?? [])
+    this.refreshChildBar()
     this.syncSubagentLayout()
     this.refreshSubagentPanel()
     this.renderSessionsPanel()
@@ -4143,7 +4272,9 @@ export class BatchCard {
   /** 父对话里的委派任务摘要：直接读任务记录视图，不复制子会话历史。 */
   refreshDelegatedTasks(tasks: readonly DelegatedTaskStatusView[]): void {
     this.delegatedTasks = tasks
-    const shown = tasks.slice(0, 8)
+    this.refreshChildBar()
+    const isChild = Boolean(this.controls?.activeChildThread?.())
+    const shown = isChild ? [] : tasks.slice(0, 8)
     const key = JSON.stringify(shown.map(task => [
       task.taskId, task.status, task.title, task.summary, task.error, task.startedAt, task.completedAt,
     ]))
@@ -4345,6 +4476,7 @@ export class BatchCard {
     this.refreshHeaderTitle()
     this.refreshControls()
     this.refreshQueue()
+    this.refreshChildBar()
     this.refreshDelegatedTasks(this.controls?.delegatedTasks?.() ?? [])
     this.refreshSubagentPanel()
     this.autoGrow()
@@ -4426,6 +4558,7 @@ export class BatchCard {
     this.refreshHeaderTitle()
     this.refreshControls()
     this.refreshQueue()
+    this.refreshChildBar()
     this.refreshDelegatedTasks(this.controls?.delegatedTasks?.() ?? [])
     if (sessionChange) this.playSessionEnter(sessionChange)
     const active = document.activeElement

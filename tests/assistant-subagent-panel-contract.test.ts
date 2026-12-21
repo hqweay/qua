@@ -30,7 +30,7 @@ test('子智能体管理面板：标题入口含运行计数、宽并排窄抽�
   assert.match(css, /\.ai-batch \.batch-subagents-scrim\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/, '抽屉遮罩只在卡片内，不盖顶栏/其他槽')
   assert.doesNotMatch(css, /position:\s*fixed|#app|#dock-|#center-surface|var\(--c-/, '面板样式不碰三槽网格/主题色 token 直连')
   assert.doesNotMatch(overlays, /data-subagents|batch-subagents/, '三槽布局规则不认子智能体面板，槽宽/开关保持原样')
-  assert.match(ui, /this\.main\.append\(this\.chatWrap, this\.delegatedBox, this\.status, this\.footer, this\.composer\)/, '只重排卡片内部列，聊天/委派摘要/输入区仍在主列')
+  assert.match(ui, /this\.main\.append\(this\.childBar, this\.chatWrap, this\.delegatedBox, this\.status, this\.footer, this\.composer\)/, '只重排卡片内部列，子对话条/聊天/委派摘要/输入区仍在主列')
   assert.match(ui, /this\.shell\.append\(this\.main, this\.subagentScrim, this\.subagentsView\.element\)/, '面板与遮罩挂在卡片内 shell')
 })
 
@@ -49,7 +49,7 @@ test('面板列表/详情/键盘/控制能力与聊天流摘要保留', () => {
   assert.match(ui, /this\.controls\?\.refreshDelegatedTasks\?\.\(\)/, '运行中定时拉取真实委派状态')
   assert.match(wiring, /let delegatedTasksOwner = ''/, '委派列表按会话+库记录所有者')
   assert.match(wiring, /delegatedTasksOwner !== owner[\s\S]*?delegatedTasks = \[\][\s\S]*?card\.refreshDelegatedTasks\(delegatedTasks\)/, '切会话/换库先清旧任务再异步取新列表')
-  assert.match(wiring, /delegatedTasks: \(\) => \(activeId !== null && d\.libraryId !== '' && delegatedTasksOwner === `\$\{activeId\}\\0\$\{d\.libraryId\}` \? delegatedTasks : \[\]\)/, '读取门面也按当前会话+库复核，防跨库串行')
+  assert.match(wiring, /delegatedTasks: \(\) => \{\s*const ownerId = delegationOwnerSessionId\(activeId\)\s*return ownerId !== null && d\.libraryId !== '' && delegatedTasksOwner === `\$\{ownerId\}\\0\$\{d\.libraryId\}` \? delegatedTasks : \[\]/, '读取门面也按当前会话/父会话+库复核，防跨库串行')
 
   // 两行列表与状态点 / 模型 / 摘要 / 错误 / 底部合计
   assert.match(view, /renderIcon\(avatar, 'lucide:bot'[\s\S]*?dot\.dataset\.status = row\.status/, '行图标+状态点')
@@ -64,18 +64,20 @@ test('面板列表/详情/键盘/控制能力与聊天流摘要保留', () => {
   assert.match(css, /\.ai-batch \.batch-subagent-dot\[data-status='running'\]\s*\{[^}]*var\(--ui-accent\)/, '运行状态点用强调 token')
 
   // 详情钻取、返回、完整结果、停止按钮条件
-  assert.match(view, /button\.addEventListener\('click', \(\) => openDetail\(row\.key\)\)/, '点击行进入详情')
+  assert.match(view, /button\.addEventListener\('click', \(\) => \{\s*const latest = rowByKey\(row\.key\) \?\? row\s*if \(options\.onOpenChat\) options\.onOpenChat\(latest\)\s*else openDetail\(row\.key\)\s*\}\)/, '点击行直接打开独立子对话（无回调时回退详情）')
   assert.match(view, /backBtn\.addEventListener\('click', \(\) => closeDetail\(true\)\)/, '详情返回列表并还原焦点')
   assert.match(view, /const canStop = row\.canStop && current\.canCancel && row\.taskId !== undefined[\s\S]*?stopBtn\.hidden = !canStop/, '只有真实可取消的委派运行任务才画停止按钮')
   assert.match(view, /stopLabel\.textContent = t\(stopping \? 'ui\.ai\.subagentPanel\.stopping' : 'ui\.ai\.subagentPanel\.stop'\)/, '停止过程有禁用/进行中态')
   assert.match(view, /renderMarkdownInto\(resultBody, row\.result\)/, '详情与聊天共用 Markdown 渲染结果正文')
   assert.match(view, /errorBody\.textContent = row\.error/, '详情显示错误')
-  assert.doesNotMatch(view, /window\.open|openInMain|openSideThread|href\s*=/, '没有后端支持不造跳转按钮')
+  assert.doesNotMatch(view, /window\.open|href\s*=/, '子对话走应用内真实路由，不造外链跳转')
+  assert.match(ui, /onOpenChat: row => \{[\s\S]*?openChildThread\(row\)/, '卡片接线真实子对话打开回调')
+  assert.match(wiring, /const delegation = !internal && !childThread && isAgentBackedConfig\(route\.config\)/, '子对话禁止嵌套委派')
   assert.match(ui, /canCancel: typeof this\.controls\.cancelDelegatedTask === 'function'/, '能力由装配层是否提供取消决定')
   assert.match(ui, /row\.source !== 'delegated' \|\| !row\.canStop[\s\S]*?this\.controls\?\.cancelDelegatedTask/, '仅委派任务可调真实取消')
   assert.match(wiring, /cancelDelegatedTask: async taskId =>[\s\S]*?refreshDelegatedTasks\(\)[\s\S]*?if \(!ok\) d\.warn\(t\('ui\.ai\.subagentPanel\.stopFailed'\)\)/, '取消后刷新并失败提示')
   assert.match(ui, /this\.delegatedBox,/, '保留聊天流内既有委派任务摘要')
-  assert.match(ui, /refreshDelegatedTasks\([\s\S]*?shown = tasks\.slice\(0, 8\)/, '聊天摘要仍按既有上限折叠，不另堆重复面板')
+  assert.match(ui, /refreshDelegatedTasks\([\s\S]*?shown = isChild \? \[\] : tasks\.slice\(0, 8\)/, '聊天摘要在父会话按既有上限折叠，子对话内不重复展示 sibling 摘要')
 
   // 键盘与开合
   assert.match(ui, /this\.titleMenuOpen[\s\S]*?this\.sessionsPanelOpen[\s\S]*?this\.subagentPanelOpen[\s\S]*?this\.subagentsView\.closeDetail\(true\)\) this\.setSubagentPanelOpen\(false, true\)/, 'Esc 先退回列表再关闭面板，最后才收起助手')

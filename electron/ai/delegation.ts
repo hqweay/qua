@@ -39,6 +39,8 @@ import {
   type DelegatedTaskTarget,
   type DelegatedWakePayload,
 } from '../../src/core/ai/delegation.ts'
+import type { AssistantNativeSessionBinding } from '../../src/core/ai/native-sessions.ts'
+import type { AiUsageTokens } from '../../src/core/ai/output-speed.ts'
 
 export type DelegationReply =
   | { ok: true; result: unknown }
@@ -57,8 +59,8 @@ export interface DelegatedTaskRunContext {
 }
 
 export type DelegatedTaskRunResult =
-  | { ok: true; text: string }
-  | { ok: false; reason: string }
+  | { ok: true; text: string; nativeSession?: AssistantNativeSessionBinding; usage?: AiUsageTokens }
+  | { ok: false; reason: string; nativeSession?: AssistantNativeSessionBinding; usage?: AiUsageTokens }
 
 export interface DelegationServiceDeps {
   storePath: string
@@ -283,7 +285,10 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     } else {
       outcome = { status: 'failed', error: result.reason }
     }
-    const applied = finalizeDelegatedTask(records, task.id, outcome, now())
+    const applied = finalizeDelegatedTask(records, task.id, outcome, now(), {
+      ...(result.nativeSession ? { nativeSession: result.nativeSession } : {}),
+      ...(result.usage ? { usage: result.usage } : {}),
+    })
     if (!applied.changed) return
     replace(applied.tasks)
     save()

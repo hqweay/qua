@@ -9,6 +9,8 @@
 import type { AiSubagentInfo, AiSubagentStatus } from './subagents.ts'
 import { normalizeAiSubagents } from './subagents.ts'
 import type { DelegatedTaskStatusView } from './delegation.ts'
+import type { AssistantNativeSessionBinding } from './native-sessions.ts'
+import type { AiUsageTokens } from './output-speed.ts'
 import type { AiToolInfo } from './stream.ts'
 
 export type SubagentPanelSource = 'delegated' | 'native' | 'tool'
@@ -54,6 +56,21 @@ export interface SubagentPanelRow {
   durationMs?: number
   canStop: boolean
   taskId?: string
+  /** 委派任务稳定的子对话 ID（复用主进程记录） */
+  childSessionId?: string
+  /** 创建该委派任务的父轮 runId */
+  parentRunId?: string
+  /** 提供方/ACP 实例标识（仅主进程真实提供时存在） */
+  provider?: string
+  /** 原任务权限上限与提案标志（仅委派任务真实提供时存在） */
+  scope?: 'read' | 'write'
+  proposal?: boolean
+  /** 经主进程校验的原生子会话绑定（旧任务/工具记录缺省） */
+  nativeSession?: AssistantNativeSessionBinding
+  /** 提供方真实报告的 token 用量（保留供额度统计复用） */
+  usage?: AiUsageTokens
+  /** native = 存在真实可验证原生子会话绑定；local = 本地继续对话 */
+  continuationMode: 'native' | 'local'
 }
 
 export interface SubagentPanelCounts {
@@ -209,6 +226,7 @@ function nativeRow(
     ...(options.completedAt !== undefined ? { completedAt: options.completedAt } : {}),
     ...(options.durationMs !== undefined ? { durationMs: options.durationMs } : {}),
     canStop: false,
+    continuationMode: 'local',
   }
 }
 
@@ -269,6 +287,14 @@ function delegatedRow(task: DelegatedTaskStatusView): SubagentPanelRow {
     ...(end !== undefined ? { completedAt: end } : {}),
     canStop: task.status === 'running',
     taskId: id,
+    ...(task.childSessionId ? { childSessionId: task.childSessionId } : {}),
+    ...(task.parentRunId ? { parentRunId: task.parentRunId } : {}),
+    ...(task.provider ? { provider: task.provider } : {}),
+    ...(task.scope === 'read' || task.scope === 'write' ? { scope: task.scope } : {}),
+    ...(typeof task.proposal === 'boolean' ? { proposal: task.proposal } : {}),
+    ...(task.nativeSession ? { nativeSession: { ...task.nativeSession } } : {}),
+    ...(task.usage ? { usage: { ...task.usage } } : {}),
+    continuationMode: task.nativeSession ? 'native' : 'local',
   }
 }
 
