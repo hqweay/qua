@@ -17,6 +17,7 @@ import {
   findDock,
   pinDefaultFor,
   pruneEphemeralWindows,
+  windowPinKey,
 } from '../src/core/views/dock.ts'
 import { tileGlyph } from '../src/ui/dock/dock.ts'
 
@@ -162,6 +163,26 @@ test('dock: 重启清理——全 pin 时原样返回（含派生卡/命令卡�
     { kind: 'cmd', command: 'x' },
   ] as const
   assert.deepEqual(pruneEphemeralWindows(cards, { b1: true }), [...cards])
+})
+
+test('dock: 块窗口 pin 键按摆放隔离（左右/同侧不同页签各一份）；重启清理按摆放键追查', () => {
+  const b1 = { kind: 'block', block: 'b1' } as const
+  assert.equal(windowPinKey('left', 'home', b1), 'left:home:b1')
+  assert.equal(windowPinKey('right', 'home', b1), 'right:home:b1')
+  assert.notEqual(windowPinKey('left', 'home', b1), windowPinKey('left', 'tab-2', b1))
+  assert.equal(windowPinKey('left', 'home', { kind: 'derived', card: 'calendar' }), 'calendar', '非块家具不新造键形状')
+  const cards = [b1, { kind: 'derived', card: 'calendar' }] as const
+  const pinned = { 'left:home:b1': true } as const
+  assert.deepEqual(
+    pruneEphemeralWindows(cards, pinned, (e) => windowPinKey('left', 'home', e)),
+    [...cards],
+    '左侧 home 的 pin 保留这一摆放',
+  )
+  assert.deepEqual(
+    pruneEphemeralWindows(cards, pinned, (e) => windowPinKey('right', 'home', e)),
+    [{ kind: 'derived', card: 'calendar' }],
+    '右侧 home 不受左侧 pin 影响',
+  )
 })
 
 test('dock: 重启清理——空 pin 表 ⇒ 只剩家具（派生卡/命令卡）', () => {

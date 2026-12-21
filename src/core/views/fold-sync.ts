@@ -1,10 +1,11 @@
 /**
- * **折叠快照与差量原语**：每台编辑器仍持自己的 `Doc.folded` / `Doc.bodyFolded`
- * （行缓存按文档身份换代），这里只算两份快照之间「改了哪几位」并把差量落进目标表。
+ * **折叠表的跨视图同步原语**：快照、差量、把差量落进目标文档/表。
  *
- * 侧槽块窗口按**摆放**（side + tab + block）各自持一份折叠表，互不共享、也不回写正文；
- * 上下文展开是装载期的投影（`unfoldForContext`），投影只活在这张卡的 Doc 上，
- * 用户真正翻的位以差量形式落回这一摆放自己的持久化表。
+ * 正文与其它表面（反链等）的共享折叠桥走 `FoldSyncPort`（实现住装配层）；
+ * 侧槽块窗口卡**不接它**——每份摆放（side + tab + block）各自持一份折叠表
+ * （`DockWindowFoldPort`），互不共享、也不回写正文。上下文展开是装载期的投影
+ * （`unfoldForContext`），投影只活在这张卡的 Doc 上，用户真正翻的位以差量形式
+ * 落回这一摆放自己的持久化表。
  */
 import type { Doc, FoldState } from '../model/model.ts'
 
@@ -17,6 +18,16 @@ export interface FoldSnapshot {
 export interface FoldDelta {
   folded: Record<string, boolean>
   bodyFolded: Record<string, boolean>
+}
+
+/** 视图与同步器之间的窄接口（实现住装配层；侧槽窗口卡不接这个口） */
+export interface FoldSyncPort {
+  /** 读正文此刻的折叠快照（返回拷贝，调用方可安全投影/改写） */
+  read(): FoldSnapshot
+  /** 提交折叠差量，由同步器落到正文并广播给其他订阅视图 */
+  commit(delta: FoldDelta): void
+  /** 正文或别的订阅视图改了折叠：订阅差量 */
+  subscribe(listener: (delta: FoldDelta) => void): () => void
 }
 
 /**
@@ -79,4 +90,29 @@ export function applyFoldDeltaToSnapshot(snapshot: FoldSnapshot, delta: FoldDelt
     folded: applyTable(snapshot.folded, delta.folded) ?? {},
     bodyFolded: applyTable(snapshot.bodyFolded, delta.bodyFolded) ?? {},
   }
+}
+
+/**
+ * 把差量落进目标文档；只改真的变了的位，表按新对象换代（渲染缓存按身份对账）。
+ * 显式收起聚焦根时清掉 `focusRootOpen`：与 `writeFold` 同一个「以这次为准」口径。
+ */
+export function applyFoldDeltaToDoc(doc: Doc, delta: FoldDelta): boolean {
+  const folded = applyTable(doc.folded, delta.folded)
+  const bodyFolded = applyTable(doc.bodyFolded, delta.bodyFolded)
+  const foldedChanged = folded !== doc.folded
+  const bodyChanged = bodyFolded !== doc.bodyFolded
+  if (!foldedChanged && !bodyChanged) return false
+  if (foldedChanged) {
+    doc.folded = folded
+    for (const [id, value] of Object.entries(delta.folded)) {
+      if (value && doc.focusRootId === id) delete doc.focusRootOpen
+    }
+  }
+  if (bodyChanged) {
+    doc.bodyFolded = bodyFolded
+    for (const [id, value] of Object.entries(delta.bodyFolded)) {
+      if (value && doc.focusRootId === id) delete doc.focusRootOpen
+    }
+  }
+  return true
 }

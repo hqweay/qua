@@ -27,7 +27,7 @@ import { createDockWindowFolds } from './dock-window-folds.ts'
 export interface DockMenusDeps {
   /* —— 来自 setupDocks 的返回（内部状态的家在那边，这里只消费）—— */
   cardStateFor: (side: 'left' | 'right', key: string, tabId?: string) => DockCardState
-  closeCard: (side: 'left' | 'right', key: string) => void
+  closeCard: (side: 'left' | 'right', key: string, tabId?: string) => void
   windowLabel: (blockId: string) => string
   addDockEntry: (side: 'left' | 'right', entry: DockEntry) => boolean
   addDerived: (side: 'left' | 'right', id: DerivedCardId) => void
@@ -182,7 +182,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
             st.onTogglePin?.()
             return
           case 'top':
-            void deps.getRegistry().invoke('core.dock/top-window', { blockId }, 'dock')
+            void deps.getRegistry().invoke('core.dock/top-window', { blockId, side }, 'dock')
             return
           case 'focus':
             void deps.getRegistry().invoke('core.block/focus-block', { blockId }, 'dock')
@@ -459,7 +459,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
     kb: deps.kb,
     folds: createDockWindowFolds(side, deps.prefs, deps.scheduleDeviceSave),
     label: deps.windowLabel,
-    onClose: (blockId) => deps.closeCard(side, blockId),
+    onClose: (blockId, tabId) => deps.closeCard(side, blockId, tabId),
     /**
      * 窗口编辑器也接**整份** `viewEvents`（与挂载区/查询结果同一条口径）。
      *

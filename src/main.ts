@@ -98,6 +98,7 @@ import { installTooltips } from './ui/overlay/tip.ts'
 import { setupSurface } from './app/wiring/surface.ts'
 import type { NewTabActionItem, NewTabFaceDeps } from './ui/views/newtab-face.ts'
 import { setupDocks } from './app/wiring/docks.ts'
+import { createFoldSync } from './app/wiring/fold-sync.ts'
 import { setupCardMenus } from './app/wiring/dock-menus.ts'
 import { setupPanels } from './app/wiring/panels.ts'
 import { createProjectionRefMeta } from './app/wiring/projection-ref-meta.ts'
@@ -1582,6 +1583,9 @@ const { keyHints, uiCtx } = setupKeys({
 })
 
 /* ------------------------------------------------------------ 槽内容 */
+
+/** 正文折叠同步桥（给反链等共享正文折叠表的表面；侧槽窗口卡按摆放自己存，不传给它） */
+const foldSync = createFoldSync(() => mainEd)
 
 /** 卡头菜单／画廊／窗口卡依赖／槽宽拖拽的家什；赋值在 panels/app 之后（见那一节的注释） */
 let menus: ReturnType<typeof setupCardMenus>
@@ -6194,7 +6198,7 @@ const app: App = {
     return true
   },
   revealBlock: (blockId) => mainEd.landInContext(blockId),
-  topWindow: (id) => topWindow(id),
+  topWindow: (id, side) => topWindow(id, side),
   /** 「加到快捷」：缺省左槽；块菜单／命令面不认识侧槽，落点由装配层给 */
   addShortcut: (id, side) => addShortcut(side === 'right' ? 'right' : 'left', id),
 
@@ -7402,6 +7406,8 @@ ed.events = viewEvents(
     const t0 = performance.now()
     syncSections()
     scheduleSave()
+    // 正文自己翻了折叠（或换页/切 tab 换了 Doc）：把差量推给共享 bridge 的订阅者
+    if (kind !== 'text') foldSync.notifyFromMain()
     chrome.renderEmptyHint(activeBlock().children)
     const t1 = performance.now()
     scheduleDerivedSurfaces() // 块数/名字变了要更新（去抖：不在每键的通知里整叠重排；写的 apply 另有订阅同口）

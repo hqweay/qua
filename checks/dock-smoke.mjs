@@ -2955,7 +2955,8 @@ await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留�
     await page.waitForTimeout(120)
   }
   let snap = await page.evaluate(() => window.__qua.snapshot().dock)
-  assert(!snap.pinned.includes(ids[0]) && !snap.pinned.includes(ids[1]), `Shift+点开的窗口缺省不 pin：${JSON.stringify(snap.pinned)}`)
+  const pinnedHas = (list, id) => list.some((k) => k.endsWith(':' + id))
+  assert(!pinnedHas(snap.pinned, ids[0]) && !pinnedHas(snap.pinned, ids[1]), `Shift+点开的窗口缺省不 pin：${JSON.stringify(snap.pinned)}`)
 
   // 卡头常驻开关：点第二张窗口卡的 pin，aria-pressed 翻 true、prefs 落键
   const pinCard = page.locator(`.dock-card[data-card-id="${ids[1]}"]`).first()
@@ -2968,7 +2969,7 @@ await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留�
   await page.waitForTimeout(120)
   assert((await pinBtn.getAttribute('aria-pressed')) === 'true', '点击后应翻成已 pin')
   snap = await page.evaluate(() => window.__qua.snapshot().dock)
-  assert(snap.pinned.includes(ids[1]), `pin 应写进 prefs：${JSON.stringify(snap.pinned)}`)
+  assert(pinnedHas(snap.pinned, ids[1]), `pin 应写进 prefs：${JSON.stringify(snap.pinned)}`)
 
   // 置顶：把 ids[0] 的窗口移到窗口组最前（在 ids[1] 之前）
   await page.evaluate((id) => window.__qua.invoke('core.dock/top-window', { blockId: id }), ids[0])
@@ -3001,7 +3002,7 @@ await check('A25 常驻：Shift+点开的窗口重启即清、pin 过的保留�
   )
   assert(!winIds.includes(ids[0]), `未 pin 的窗口重启后应清掉：${JSON.stringify(winIds)}`)
   assert(winIds.includes(ids[1]), `pin 过的窗口重启后应保留：${JSON.stringify(winIds)}`)
-  assert(snap.pinned.includes(ids[1]), `pin 位重启后还在：${JSON.stringify(snap.pinned)}`)
+  assert(pinnedHas(snap.pinned, ids[1]), `pin 位重启后还在：${JSON.stringify(snap.pinned)}`)
 
   await ctx.close()
   return `开两窗 → pin 其一 → 置顶另一窗 → 收起全部 → reload：未 pin 消失、pin 保留（${ids[1].slice(0, 6)}…）`

@@ -34,6 +34,7 @@ import {
   setBlockStyle,
   unstyledDirectChildren,
   applyDefaultStyle,
+  applyFoldDeltaToDoc,
   styleBlockReason,
   styleOf,
   docModeOf,
@@ -78,6 +79,7 @@ import {
   type BodyKind,
   type CtxKeys,
   type Doc,
+  type FoldDelta,
   type FieldTable,
   type BelowFields,
   type Sel,
@@ -3859,6 +3861,18 @@ export class BlockEditor {
     this.bsel.pruneToVisible()
     if (lostCaret) this.settleCaretAfterFold(id)
     this.emitChange('view')
+  }
+
+  /**
+   * 接收另一台同步视图的折叠差量（如正文 ↔ 反链等共享 foldSync 的表面）：
+   * 落进本 doc 并重画；不广播、不落盘，调用方负责通知另一端与持久化。
+   */
+  applyExternalFoldDelta(delta: FoldDelta): boolean {
+    if (!applyFoldDeltaToDoc(this.doc, delta)) return false
+    // 变化落在本屏的块上才重画：另一页/另一张卡的折叠只更新本 doc 的表，别闪这一屏
+    const ids = new Set([...Object.keys(delta.folded), ...Object.keys(delta.bodyFolded)])
+    if (flatten(this.doc).some((b) => ids.has(b.id))) this.renderAll()
+    return true
   }
 
   /**
