@@ -14,6 +14,9 @@
     "electron_builder_binaries_mirror": "https://npmmirror.com/mirrors/electron-builder-binaries/"
   },
   "main": "dist-electron/main.cjs",
+  "bin": {
+    "qua": "./bin/qua.mjs"
+  },
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:web": "vite --port 5180 --strictPort",
