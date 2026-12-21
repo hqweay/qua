@@ -193,10 +193,28 @@ export interface LibraryBridge {
   }): Promise<unknown>
   /** 订阅主进程增量流事件；返回取消订阅函数 */
   onAiStream?(cb: (payload: unknown) => void): (() => void) | void
-  /** 助手会话委派任务完成通知（只发给发起任务的会话所在窗口） */
+  /** 助手会话委派任务完成唤醒通知（只发给发起任务的会话所在窗口） */
   onAiDelegation?(cb: (payload: unknown) => void): (() => void) | void
   /** 绑定当前活动助手会话，领取重启/断线后的未送达委派完成通知 */
   aiDelegationBind?(info: { sessionId: string; libraryId: string }): Promise<unknown>
+  /** 父会话真正接收唤醒（模型调用开始）后的确认；按 deliveryId 幂等 */
+  aiDelegationAccept?(info: {
+    deliveryId: string
+    taskIds: readonly string[]
+    sessionId: string
+    libraryId: string
+  }): Promise<unknown>
+  /** 父会话拒绝/放弃唤醒；retryable 原因回 pending，其余 disposed */
+  aiDelegationReject?(info: {
+    deliveryId: string
+    sessionId: string
+    libraryId: string
+    reason: string
+  }): Promise<unknown>
+  /** 读取原会话的委派任务状态/结果（复用主进程任务记录，不复制子会话历史） */
+  aiDelegationList?(info: { sessionId: string; libraryId: string }): Promise<unknown>
+  /** 用户关闭委派开关：处置该库未送达唤醒 */
+  aiDelegationDisable?(info: { libraryId: string }): Promise<unknown>
   /** 读取本地附件路径（只回 base64/受控错误，不把任意路径读面直接交渲染层） */
   attachmentReadPath?(path: string): Promise<unknown>
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */

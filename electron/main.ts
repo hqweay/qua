@@ -100,7 +100,7 @@ import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, onAcpLat
 import type { McpScope } from './mcp.ts'
 import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
 import { createDelegationService, type DelegatedTaskCaller, type DelegatedTaskRunResult, type DelegationService } from './ai/delegation.ts'
-import { childDelegationMcpScope, type DelegatedTaskRecord, type DelegatedTaskTarget } from '../src/core/ai/delegation.ts'
+import { childDelegationMcpScope, type DelegatedTaskOwnerCaller, type DelegatedTaskRecord, type DelegatedTaskTarget } from '../src/core/ai/delegation.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
@@ -1320,13 +1320,57 @@ const delegationService: DelegationService = createDelegationService({
   },
 })
 
-ipcMain.handle('qua:ai/delegation/bind', (e, raw: unknown) => {
+app.on('web-contents-created', (_e, contents) => {
+  contents.once('destroyed', () => {
+    delegationService.releaseSender(contents.id)
+  })
+})
+
+function delegationOwnerOf(e: Electron.IpcMainInvokeEvent, raw: unknown): DelegatedTaskOwnerCaller | null {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
   const sessionId = r ? safeDelegationKey(r.sessionId) : null
   const libraryId = r ? safeDelegationKey(r.libraryId) : null
-  if (sessionId === null || libraryId === null) return { ok: false, reason: 'bad-args' }
-  const delivered = delegationService.deliverPending({ senderId: e.sender.id, sessionId, libraryId })
+  if (sessionId === null || libraryId === null) return null
+  if (manager.libraryOfSender(e.sender.id) !== libraryId) return null
+  return { senderId: e.sender.id, sessionId, libraryId }
+}
+
+ipcMain.handle('qua:ai/delegation/bind', (e, raw: unknown) => {
+  const caller = delegationOwnerOf(e, raw)
+  if (!caller) return { ok: false, reason: 'bad-args' }
+  const delivered = delegationService.deliverPending(caller)
   return { ok: true, delivered }
+})
+
+ipcMain.handle('qua:ai/delegation/accept', async (e, raw: unknown) => {
+  const caller = delegationOwnerOf(e, raw)
+  if (!caller) return { ok: false, error: { code: 'bad-args', message: 'invalid delegation owner' } }
+  return delegationService.acceptDelivery(caller, raw)
+})
+
+ipcMain.handle('qua:ai/delegation/reject', async (e, raw: unknown) => {
+  const caller = delegationOwnerOf(e, raw)
+  if (!caller) return { ok: false, error: { code: 'bad-args', message: 'invalid delegation owner' } }
+  return delegationService.rejectDelivery(caller, raw)
+})
+
+ipcMain.handle('qua:ai/delegation/list', async (e, raw: unknown) => {
+  const caller = delegationOwnerOf(e, raw)
+  if (!caller) return { ok: false, error: { code: 'bad-args', message: 'invalid delegation owner' } }
+  return delegationService.listTasks(caller)
+})
+
+ipcMain.handle('qua:ai/delegation/disable', (e, raw: unknown) => {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  const libraryId = r ? safeDelegationKey(r.libraryId) : null
+  if (libraryId === null || manager.libraryOfSender(e.sender.id) !== libraryId) {
+    return { ok: false, reason: 'bad-args' }
+  }
+  delegationService.disableDeliveries(libraryId, 'delegation-off')
+  for (const hit of aiMcpTokens.values()) {
+    if (hit.libraryId === libraryId) delete hit.delegation
+  }
+  return { ok: true }
 })
 
 ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
@@ -1659,6 +1703,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     carryoverRequest = parsed
   }
   const senderId = e.sender.id
+  if (libraryId !== null && manager.libraryOfSender(senderId) !== libraryId) return badArgs()
   const rawRunId = typeof r.runId === 'string' && r.runId.length <= 200 && !/[\u0000-\u001f\u007f]/.test(r.runId)
     ? r.runId : ''
   if (r.stream === true && (rawRunId === '' || typeof r.runId !== 'string')) return badArgs()
@@ -2416,6 +2461,7 @@ if (!app.requestSingleInstanceLock()) {
           sessionId: hit.sessionId,
           libraryId: hit.libraryId,
           senderId: hit.senderId,
+          runId: hit.runId,
           delegation: true,
           target: hit.delegation.target,
         }

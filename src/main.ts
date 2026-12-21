@@ -130,6 +130,7 @@ import { withAcpCapabilities, type AssistantAgentIntent } from './core/ai/assist
 import type { AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
+import type { DelegatedTaskStatusView } from './core/ai/delegation.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
 import {
   EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
@@ -2296,15 +2297,25 @@ async function readQuotaForConfig(cfg: AiConfig): Promise<QuotaSnapshot> {
   return normalizeQuotaSnapshot(raw) ?? quotaFallback(nowIso(), 'probeFailed', 'unexpected')
 }
 
+function syncDelegationPreference(wasEnabled: boolean, enabled: boolean): void {
+  if (wasEnabled === enabled) return
+  if (!enabled && desktopLibraryId !== '') {
+    void LIBRARY_BRIDGE?.aiDelegationDisable?.({ libraryId: desktopLibraryId }).catch(() => null)
+  }
+  assistantHolder.current?.delegationPreferenceChanged()
+}
+
 const aiConfigBase = (): AiConfigDeps => ({
   ai: () => prefs().ai,
   saveAi: (next) => {
+    const wasDelegation = prefs().ai.delegation === true
     const synced = syncAcpConfigs(next)
     prefs().ai = synced
     scheduleDeviceSave()
     assistantHolder.current?.refresh()
     LIBRARY_BRIDGE?.aiWebConfig?.(synced.web)
     syncAcpRegistryToMain()
+    syncDelegationPreference(wasDelegation, synced.delegation === true)
   },
   skills: () => skillsSnapshotNow(),
   refreshSkills: () => refreshFileSkillScan(),
@@ -5618,14 +5629,61 @@ const runProposalInbox = createRunProposalInbox({
   send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
   ai: () => prefs().ai,
   saveAi: next => {
+    const wasDelegation = prefs().ai.delegation === true
     const synced = syncAcpConfigs(next)
     prefs().ai = synced
     scheduleDeviceSave()
     syncAcpRegistryToMain()
+    syncDelegationPreference(wasDelegation, synced.delegation === true)
   },
   readQuota: readQuotaForConfig,
   bindDelegation: info => {
     void LIBRARY_BRIDGE?.aiDelegationBind?.(info).catch(() => null)
+  },
+  acceptDelegation: async info => {
+    try {
+      const raw = await LIBRARY_BRIDGE?.aiDelegationAccept?.(info)
+      return raw !== null && typeof raw === 'object' && (raw as { ok?: unknown }).ok === true
+    } catch {
+      return false
+    }
+  },
+  rejectDelegation: info => {
+    void LIBRARY_BRIDGE?.aiDelegationReject?.(info).catch(() => null)
+  },
+  listDelegatedTasks: async info => {
+    try {
+      const raw = await LIBRARY_BRIDGE?.aiDelegationList?.(info)
+      if (!raw || typeof raw !== 'object' || (raw as { ok?: unknown }).ok !== true) return []
+      const list = (raw as { result?: { tasks?: unknown } }).result?.tasks
+      if (!Array.isArray(list)) return []
+      const out: DelegatedTaskStatusView[] = []
+      for (const item of list) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+        const t = item as Record<string, unknown>
+        if (typeof t.taskId !== 'string' || t.taskId === '') continue
+        if (typeof t.status !== 'string' || !['running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(t.status)) continue
+        out.push({
+          taskId: t.taskId,
+          childSessionId: typeof t.childSessionId === 'string' ? t.childSessionId : `child-${t.taskId}`,
+          title: typeof t.title === 'string' ? t.title : '',
+          status: t.status as DelegatedTaskStatusView['status'],
+          workState: t.workState === 'result_available' ? 'result_available' : 'working',
+          summary: typeof t.summary === 'string' ? t.summary : null,
+          error: typeof t.error === 'string' ? t.error : null,
+          createdAt: typeof t.createdAt === 'number' ? t.createdAt : 0,
+          startedAt: typeof t.startedAt === 'number' ? t.startedAt : null,
+          completedAt: typeof t.completedAt === 'number' ? t.completedAt : null,
+          hasPendingChildRuns: false,
+          hasPendingQuestion: false,
+          pendingApproval: null,
+          waitTimedOut: false,
+        })
+      }
+      return out
+    } catch {
+      return []
+    }
   },
   sessions: () => prefs().assistantSessions,
   saveSessions: state => {
@@ -8344,10 +8402,7 @@ LIBRARY_BRIDGE?.onAiQuestionResolved?.((event) => {
   assistant.questionResolved(event.id, event.status, event.reason)
 })
 LIBRARY_BRIDGE?.onAiDelegation?.((raw) => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
-  const event = raw as Record<string, unknown>
-  if (event.type !== 'delegated_task' || typeof event.taskId !== 'string' || event.taskId === '') return
-  app.toast(t('ui.ai.delegation.done', { id: event.taskId }), 'ok')
+  assistant.delegatedWake(raw)
 })
 
 // 老板键：启动即按设备偏好注册（注册失败要提示；设置面也会标出当前键未生效）

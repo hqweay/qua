@@ -34,12 +34,13 @@ import {
 import type { ProposalBookApi, ProposalReview } from '../../core/ai/proposal.ts'
 import {
   assistantQueueAfterOutcome, assistantQueueArm,
-  assistantQueueCancelConfirming, assistantQueueEnqueue, assistantQueueMarkConfirming,
-  assistantQueueReadyHead, assistantQueueRemove, assistantQueueRestoreFront, assistantQueueTake,
-  assistantQueueUpdate, assistantSteerTurnText, assistantTurnQuotes,
+  assistantQueueCancelConfirming, assistantQueueEnqueue, assistantQueueEnqueueWake,
+  assistantQueueMarkConfirming, assistantQueueReadyHead, assistantQueueRemove,
+  assistantQueueRemoveDelegationWakes, assistantQueueRestoreFront, assistantQueueTake,
+  assistantQueueUpdate, assistantQueueUpsertWake, assistantSteerTurnText, assistantTurnQuotes,
   buildAssistantSteeredChatInput, cloneAssistantQueue, cloneAssistantQueueItem, cloneAssistantSteers,
   createAssistantQueue, withAssistantSteerPrompt,
-  type AssistantQueueItem, type AssistantQueueState, type AssistantSteerRecord,
+  type AssistantQueueDelegationWake, type AssistantQueueItem, type AssistantQueueState, type AssistantSteerRecord,
 } from '../../core/ai/assistant-queue.ts'
 import {
   ASSISTANT_SESSION_DRAFT_MAX, ASSISTANT_SESSION_MAX, ASSISTANT_SESSION_MESSAGE_MAX,
@@ -56,7 +57,14 @@ import {
   type AgentNativeSessionRequest, type AssistantNativeSessionBinding,
 } from '../../core/ai/native-sessions.ts'
 import { resolveAcpRoute } from '../../core/ai/acp-route.ts'
-import { aiConfigLabel, isAgentBackedConfig, syncAcpConfigs, type AiConfig, type AiPrefs, type AiTarget } from '../../core/ai/config.ts'
+import {
+  aiConfigLabel, isAgentBackedConfig, isAiConfigEnabled, syncAcpConfigs,
+  type AiConfig, type AiPrefs, type AiTarget,
+} from '../../core/ai/config.ts'
+import {
+  normalizeDelegatedTaskTarget,
+  type DelegatedTaskStatusView, type DelegatedTaskTarget, type DelegatedWakePayload,
+} from '../../core/ai/delegation.ts'
 import {
   assistantHandoffItemIds, buildAssistantHandoff, withAssistantInlineContext,
   type AssistantHandoffPlan,
@@ -129,6 +137,56 @@ export interface AssistantPlacement {
   tabActive: () => boolean
 }
 
+const WAKE_STATUSES = new Set(['running', 'completed', 'failed', 'cancelled', 'interrupted'])
+
+function parseDelegatedWakePayload(raw: unknown): DelegatedWakePayload | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (r.type !== 'delegated_task_wake') return null
+  const deliveryId = typeof r.deliveryId === 'string' ? r.deliveryId.trim() : ''
+  const parentSessionId = typeof r.parentSessionId === 'string' ? r.parentSessionId.trim() : ''
+  const libraryId = typeof r.libraryId === 'string' ? r.libraryId.trim() : ''
+  const parentRunId = typeof r.parentRunId === 'string' ? r.parentRunId.trim() : ''
+  const generation = typeof r.generation === 'number' && Number.isFinite(r.generation) && r.generation >= 0
+    ? Math.floor(r.generation)
+    : -1
+  const text = typeof r.text === 'string' ? r.text : ''
+  const target = normalizeDelegatedTaskTarget(r.target)
+  if (
+    deliveryId === '' || parentSessionId === '' || libraryId === '' || parentRunId === ''
+    || generation < 0 || text.trim() === '' || target === null
+  ) return null
+  if (!Array.isArray(r.taskIds) || !Array.isArray(r.tasks)) return null
+  const tasks: DelegatedWakePayload['tasks'] = []
+  const taskIds: string[] = []
+  for (const item of r.tasks) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+    const t = item as Record<string, unknown>
+    const taskId = typeof t.taskId === 'string' ? t.taskId.trim() : ''
+    const title = typeof t.title === 'string' ? t.title : ''
+    const status = typeof t.status === 'string' && WAKE_STATUSES.has(t.status)
+      ? t.status as DelegatedWakePayload['tasks'][number]['status']
+      : null
+    if (taskId === '' || status === null) return null
+    taskIds.push(taskId)
+    tasks.push({ taskId, title, status })
+  }
+  if (taskIds.length === 0) return null
+  return {
+    type: 'delegated_task_wake',
+    deliveryId,
+    generation,
+    owner: { sessionId: parentSessionId, libraryId },
+    parentRunId,
+    target,
+    taskIds,
+    tasks,
+    text,
+    libraryId,
+    parentSessionId,
+  }
+}
+
 export interface AssistantConfirmOptions {
   title: string
   body?: string
@@ -166,6 +224,22 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null>
   /** 当前活动会话绑定（领取断线/重启后未送达的委派完成通知） */
   bindDelegation?: (info: { sessionId: string; libraryId: string }) => void
+  /** 父会话真正接收唤醒（模型调用开始）时确认；夹具可注入离线实现 */
+  acceptDelegation?: (info: {
+    deliveryId: string
+    taskIds: readonly string[]
+    sessionId: string
+    libraryId: string
+  }) => Promise<boolean>
+  /** 父会话拒绝/放弃唤醒（停用/误库/会话缺失/用户停止等） */
+  rejectDelegation?: (info: {
+    deliveryId: string
+    sessionId: string
+    libraryId: string
+    reason: string
+  }) => void
+  /** 读取原会话的委派任务状态/结果（复用主进程任务记录） */
+  listDelegatedTasks?: (info: { sessionId: string; libraryId: string }) => Promise<readonly DelegatedTaskStatusView[]>
   /** 需同意档提案簿（装配层注入）；缺省时写工具按自动档直写 */
   proposals?: ProposalBookApi
   /** 订阅同一 runId 的主进程增量事件；没有流桥时为空操作 */
@@ -209,6 +283,8 @@ interface GeneratingRunMeta {
   quoteOwner: 'composer' | 'queue' | 'turn'
   /** 由队列条目启动的尝试：失败/停止时把该条目放回队首 */
   originQueueItem?: AssistantQueueItem
+  /** 委派唤醒自动轮：失败不把唤醒文本回灌用户草稿 */
+  autoWake?: boolean
 }
 
 interface SendAttemptOptions {
@@ -219,6 +295,7 @@ interface SendAttemptOptions {
   queueItem?: AssistantQueueItem
   /** 内部续接：不拿草稿/引用/队列，只消费已写回历史的结果 */
   internal?: boolean
+  delegationWake?: AssistantQueueDelegationWake
 }
 
 type Phase = { kind: 'input' | 'submitting' | 'result' | 'closed' }
@@ -306,6 +383,8 @@ interface SessionRuntime {
   phase: () => Phase
   applyToCard: (card: BatchCard) => void
   workSnapshot: () => AssistantWorkSnapshot | null
+  delegatedWake: (payload: DelegatedWakePayload) => 'started' | 'queued' | 'rejected'
+  delegationPreferenceChanged: () => void
   questionRequested: (request: { id: string; runId: string; questions: unknown }) => boolean
   questionResolved: (id: string, status: 'cancelled' | 'expired', reason?: string) => boolean
   /** 迟到子代理结果写回原轮历史，必要时按明确 wake 续接主模型 */
@@ -477,6 +556,10 @@ export interface AssistantEntry {
   /** AI 提问（qua_ask_user）：按 runId 归属到对应会话的 live 回合；无活动会话立即回取消避免挂死 */
   questionRequested: (request: { id: string; runId: string; questions: unknown }) => void
   questionResolved: (id: string, status: 'cancelled' | 'expired', reason?: string) => void
+  /** 主进程委派完成唤醒（按原会话路由；原轮忙则入队，不盲发） */
+  delegatedWake: (payload: unknown) => void
+  /** 委派开关变化：关闭时丢弃未发送的自动唤醒 */
+  delegationPreferenceChanged: () => void
 }
 
 export function batchEntry(d: Deps): AssistantEntry {
@@ -494,6 +577,8 @@ export function batchEntry(d: Deps): AssistantEntry {
   let tabHost: HTMLElement | null = null
   let sideChat: SideChatState | null = null
   let lastDelegationBind = ''
+  let delegatedTasks: readonly DelegatedTaskStatusView[] = []
+  let delegatedTasksSeq = 0
   const listeners = new Set<(state: AssistantViewState) => void>()
 
   const skillsSnapshotNow = () => d.skillsSnapshot
@@ -574,11 +659,27 @@ export function batchEntry(d: Deps): AssistantEntry {
       tabActive,
     }
   }
+  function refreshDelegatedTasks(): void {
+    const sessionId = activeId
+    const seq = ++delegatedTasksSeq
+    if (sessionId === null || !d.listDelegatedTasks) {
+      delegatedTasks = []
+      for (const card of allCards()) card.refreshDelegatedTasks(delegatedTasks)
+      return
+    }
+    void d.listDelegatedTasks({ sessionId, libraryId: d.libraryId }).then(tasks => {
+      if (seq !== delegatedTasksSeq || sessionId !== activeId) return
+      delegatedTasks = tasks
+      for (const card of allCards()) card.refreshDelegatedTasks(delegatedTasks)
+    }).catch(() => {})
+  }
+
   const publish = () => {
     const bindKey = activeId !== null && d.libraryId !== '' ? `${activeId}\0${d.libraryId}` : ''
     if (bindKey !== '' && bindKey !== lastDelegationBind) {
       lastDelegationBind = bindKey
       d.bindDelegation?.({ sessionId: activeId!, libraryId: d.libraryId })
+      refreshDelegatedTasks()
     }
     if (!listeners.size) return
     const next = stateOf()
@@ -904,6 +1005,43 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
   }
 
+  function delegatedWakeRequested(raw: unknown): void {
+    const payload = parseDelegatedWakePayload(raw)
+    if (!payload) return
+    if (payload.libraryId !== d.libraryId) return
+    const reject = (reason: string): void => {
+      d.rejectDelegation?.({
+        deliveryId: payload.deliveryId,
+        sessionId: payload.parentSessionId,
+        libraryId: d.libraryId,
+        reason,
+      })
+    }
+    if (!state.sessions.some(session => session.id === payload.parentSessionId)) {
+      reject('session-missing')
+      return
+    }
+    let runtime = runtimes.get(payload.parentSessionId)
+    if (!runtime) runtime = ensureRuntime(payload.parentSessionId)
+    if (!runtime) {
+      reject('session-missing')
+      return
+    }
+    const outcome = runtime.delegatedWake(payload)
+    if (outcome !== 'rejected') {
+      refreshDelegatedTasks()
+      publish()
+    }
+  }
+
+  function delegationPreferenceChanged(): void {
+    if (d.ai().delegation !== true) {
+      for (const runtime of runtimes.values()) runtime.delegationPreferenceChanged()
+      sideChat?.runtime.delegationPreferenceChanged()
+    }
+    refreshDelegatedTasks()
+  }
+
   function ensureRuntime(id: string, initialError = ''): SessionRuntime | undefined {
     const existing = runtimes.get(id)
     if (existing) return existing
@@ -951,6 +1089,11 @@ export function batchEntry(d: Deps): AssistantEntry {
     const stable = runtime.stable()
     const now = Date.now()
     const updatedAt = touch ? Math.max(now, record.updatedAt) : record.updatedAt
+    const prevMsgs = record.messages
+    const nextMsgs = stable.messages
+    const transcriptChanged = prevMsgs.length !== nextMsgs.length
+      || prevMsgs[prevMsgs.length - 1]?.answeredAt !== nextMsgs[nextMsgs.length - 1]?.answeredAt
+      || prevMsgs[prevMsgs.length - 1]?.text !== nextMsgs[nextMsgs.length - 1]?.text
     const nextRecord: AssistantSessionRecord = {
       ...record,
       createdAt: runtime.createdAt,
@@ -978,6 +1121,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     state = { ...state, sessions }
     d.saveSessions(state)
     refreshSessionLists()
+    if (transcriptChanged) refreshDelegatedTasks()
   }
 
   function defaultMaterials(): { materials: Materials; error: string } {
@@ -1477,15 +1621,36 @@ export function batchEntry(d: Deps): AssistantEntry {
       clearPendingRun(meta.runId)
       pendingLate = []
       pendingWakes = []
-      if (kind === 'stopped') releaseCarryovers('stopped')
+      if (kind === 'stopped') {
+        releaseCarryovers('stopped')
+        rejectDelegationWakes('stopped')
+      }
       if (!meta.internal) {
         settleQueueAfterRun(meta, kind)
-        if (meta.quoteOwner !== 'queue') {
+        if (!meta.autoWake && meta.quoteOwner !== 'queue') {
           restoreDraftIfEmpty(assistantSteerTurnText(meta.question, meta.steers))
         }
       }
       compose(message)
       persist()
+    }
+
+    function rejectDelegationWakes(reason: string, deliveryId?: string): void {
+      const { state: next, removed } = assistantQueueRemoveDelegationWakes(queue, deliveryId)
+      if (next !== queue) {
+        queue = next
+        refreshQueueViews()
+      }
+      for (const item of removed) {
+        if (item.delegation) {
+          d.rejectDelegation?.({
+            deliveryId: item.delegation.deliveryId,
+            sessionId: id,
+            libraryId: d.libraryId,
+            reason,
+          })
+        }
+      }
     }
 
     function completeRunSuccess(): void {
@@ -1521,6 +1686,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (closed || phase.kind !== 'input') return 'rejected'
       const text = question.trim()
       if (text === '') return 'rejected'
+      if (options.delegationWake) return askQuestion(text, options)
       if (materialSnapshot.some(entry => entry.text !== materialText(entry.id))) {
         invalidateConsent()
         compose(t('ui.ai.batch.materialChanged'))
@@ -1565,10 +1731,21 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (closed || phase.kind !== 'input') return
       const head = assistantQueueReadyHead(queue)
       if (!head) return
+      if (head.delegation) {
+        const blocker = delegationWakeBlocker(head.delegation.target)
+        if (blocker !== null) {
+          rejectDelegationWakes(blocker, head.delegation.deliveryId)
+          queue = assistantQueueTake(queue, head.id).state
+          refreshQueueViews()
+          persist()
+          return
+        }
+      }
       const outcome = dispatchQuestion(head.text, {
         quotes: cloneAssistantQuotes(head.quotes ?? []),
         quoteOwner: 'queue',
         queueItem: head,
+        ...(head.delegation ? { delegationWake: head.delegation } : {}),
       })
       if (outcome === 'started') {
         queue = assistantQueueTake(queue, head.id).state
@@ -1673,11 +1850,20 @@ export function batchEntry(d: Deps): AssistantEntry {
 
     function removeQueueItem(itemId: string): void {
       if (closed) return
+      const item = queue.items.find(entry => entry.id === itemId)
       const removingConfirming = queue.confirming === itemId
       const next = assistantQueueRemove(queue, itemId)
       if (next === queue) return
       if (removingConfirming) consent = invalidateAttachmentConsent(consent)
       setQueue(next)
+      if (item?.delegation) {
+        d.rejectDelegation?.({
+          deliveryId: item.delegation.deliveryId,
+          sessionId: id,
+          libraryId: d.libraryId,
+          reason: 'stopped',
+        })
+      }
     }
 
     function updateQueueItem(itemId: string, text: string): boolean {
@@ -1700,12 +1886,28 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (closed || queue.confirming !== undefined) return false
       const item = queue.items.find(entry => entry.id === itemId)
       if (!item) return false
+      if (item.delegation) {
+        if (phase.kind === 'generating') return false
+        const blocker = delegationWakeBlocker(item.delegation.target)
+        if (blocker !== null) {
+          rejectDelegationWakes(blocker, item.delegation.deliveryId)
+          queue = assistantQueueTake(queue, itemId).state
+          refreshQueueViews()
+          persist()
+          return false
+        }
+      }
       const itemQuotes = cloneAssistantQuotes(item.quotes ?? [])
       if (phase.kind === 'generating') {
         return startSteer(item.text, itemQuotes, { fromDraft: false, queueItemId: itemId })
       }
       if (phase.kind !== 'input') return false
-      const outcome = dispatchQuestion(item.text, { quotes: itemQuotes, quoteOwner: 'queue', queueItem: item })
+      const outcome = dispatchQuestion(item.text, {
+        quotes: itemQuotes,
+        quoteOwner: 'queue',
+        queueItem: item,
+        ...(item.delegation ? { delegationWake: item.delegation } : {}),
+      })
       if (outcome === 'started') {
         queue = assistantQueueTake(queue, itemId).state
         persist()
@@ -1899,6 +2101,25 @@ export function batchEntry(d: Deps): AssistantEntry {
     const routeFailure = (route: AssistantAgentRoute): string => route.kind === 'invalid'
       ? t(assistantAgentInvalidMessageKey(route), { name: route.providerName || route.providerKey })
       : ''
+    /** 唤醒执行前的统一闸：用户开关、原库、原实例/模型仍有效；返回拒绝原因（null=可继续） */
+    function delegationWakeBlocker(target: DelegatedTaskTarget | undefined): string | null {
+      if (d.ai().delegation !== true) return 'delegation-off'
+      if (!target) return 'target-invalid'
+      const ai = aiNow()
+      const cfg = ai.configs.find(c => c.id === target.configId)
+      if (!cfg || !isAiConfigEnabled(cfg)) return 'target-invalid'
+      if (cfg.baseUrl !== target.baseUrl) return 'target-invalid'
+      if ((cfg.agent ?? undefined) !== (target.agent ?? undefined)) return 'target-invalid'
+      if ((cfg.acpInstanceId ?? undefined) !== (target.acpInstanceId ?? undefined)) return 'target-invalid'
+      if (target.acpInstanceId !== undefined) {
+        const route = resolveAcpRoute(ai.acpInstances, target.acpInstanceId)
+        if (!route.ok) return 'target-invalid'
+      }
+      const current = routeNow()
+      if (current.kind !== 'config') return 'target-invalid'
+      if (current.config.id !== target.configId || current.model !== target.model) return 'target-invalid'
+      return null
+    }
     const askRoute = (
       route: AssistantAgentConfigRoute,
       system: string, user: string, runId: string, reasoning?: string, json?: boolean,
@@ -2912,7 +3133,8 @@ export function batchEntry(d: Deps): AssistantEntry {
         return 'rejected'
       }
       const model = assistantAgentRouteKey(route)
-      if (model === '' || displayedTarget !== model) {
+      // 后台会话的委派唤醒/迟到子代理续接没有已挂载 composer：按当前路由校验，不依赖 UI 展示态
+      if (model === '' || (!internal && options.delegationWake === undefined && displayedTarget !== model)) {
         compose(t('ui.ai.batch.changed'))
         return 'rejected'
       }
@@ -2952,7 +3174,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       }
       const failSetup = (message: string): void => {
         if (!internal) {
-          if (quoteOwner === 'queue') {
+          if (quoteOwner === 'queue' || options.delegationWake !== undefined) {
             inflightQuotes = []
             queue = assistantQueueAfterOutcome(queue, { kind: 'failed' })
           } else {
@@ -2962,8 +3184,9 @@ export function batchEntry(d: Deps): AssistantEntry {
         compose(message)
       }
 
-      const included = internal ? [] : assistantRefs(materials.scope)
-      const intent = internal ? 'qa' : assistantIntent(question)
+      const noContext = internal || options.delegationWake !== undefined
+      const included = noContext ? [] : assistantRefs(materials.scope)
+      const intent = noContext ? 'qa' : assistantIntent(question)
       if (intent !== 'qa') {
         if (attachments.length > 0) {
           compose(t('ui.ai.attachments.readOnly'))
@@ -2996,9 +3219,9 @@ export function batchEntry(d: Deps): AssistantEntry {
         return
       }
       const pageId = currentPageId()
-      const references = internal ? [] : materialRefs()
+      const references = noContext ? [] : materialRefs()
       const sentMentions: AssistantSessionMention[] = references.map(ref => ({ id: ref.id, kind: ref.kind, name: ref.name }))
-      const sentAttachments: AssistantSessionMessageAttachment[] = internal ? [] : attachments.map(item => ({
+      const sentAttachments: AssistantSessionMessageAttachment[] = noContext ? [] : attachments.map(item => ({
         id: item.id,
         name: item.name,
         kind: item.kind,
@@ -3007,12 +3230,12 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(item.kind === 'image' && item.mime ? { mime: item.mime } : {}),
         ...(item.kind === 'image' && item.dataUrl ? { dataUrl: item.dataUrl } : {}),
       }))
-      const imagePayloads = internal
+      const imagePayloads = noContext
         ? []
         : attachments
           .map(item => assistantAttachmentImagePayload(item))
           .filter((item): item is { mime: string; dataUrl: string } => item !== null)
-      const textAttachments = internal ? [] : attachments.filter(item => item.kind !== 'image')
+      const textAttachments = noContext ? [] : attachments.filter(item => item.kind !== 'image')
       const hasImages = imagePayloads.length > 0
       const hasTextAttachments = textAttachments.length > 0
       const includedIssues = included.some(source => assistantSourceIssue(d.kb, source, pageId))
@@ -3078,7 +3301,10 @@ export function batchEntry(d: Deps): AssistantEntry {
           runId, kind: 'chat', question,
           ...(internal ? { internal: true } : {}),
           quotes: cloneAssistantQuotes(sentQuotes), steers: steers ?? [], quoteOwner,
-          ...(options.queueItem ? { originQueueItem: cloneAssistantQueueItem(options.queueItem) } : {}),
+          ...(options.queueItem && !options.delegationWake
+            ? { originQueueItem: cloneAssistantQueueItem(options.queueItem) }
+            : {}),
+          ...(options.delegationWake ? { autoWake: true } : {}),
         }
         const run = phase = { kind: 'generating', run: meta }
         if (proposal) d.proposals?.begin(runId)
@@ -3173,11 +3399,26 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
         })
         try {
+          if (options.delegationWake) {
+            let accepted = false
+            try {
+              accepted = (await d.acceptDelegation?.({
+                deliveryId: options.delegationWake.deliveryId,
+                taskIds: options.delegationWake.taskIds,
+                sessionId: id,
+                libraryId: d.libraryId,
+              })) === true
+            } catch {
+              accepted = false
+            }
+            if (!accepted) return failRun(t('ui.ai.delegation.wakeUnavailable'), meta)
+          }
           const chatPrompt = withNativePrompt(nativePlan, chat.prompt)
           const carryover = nativePlan?.provider === 'opencode-acp' && d.libraryId
             ? { libraryId: d.libraryId, conversationId: id }
             : undefined
-          const delegation = isAgentBackedConfig(route.config)
+          // 内部续接不携带委派工具/不触发父会话委派领取；委派唤醒本身可带（只读时仍可见 task_status）
+          const delegation = !internal && isAgentBackedConfig(route.config) && d.ai().delegation === true
             ? { sessionId: id, libraryId: d.libraryId, allow: true }
             : undefined
           const reply = await askRoute(
@@ -3276,7 +3517,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         return
       }
 
-      const useChat = internal || hasImages || (!hasTextAttachments && !hasTextNotes)
+      const useChat = internal || options.delegationWake !== undefined || hasImages || (!hasTextAttachments && !hasTextNotes)
       if (useChat) {
         if (!internal && includedIssues) return compose(t('ui.ai.batch.scope'))
         if (!internal && missingText) return compose(t('ui.ai.batch.changed'))
@@ -3514,6 +3755,62 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (!closed && live) cancelLiveCards(live, reason)
     }
 
+    function delegatedWake(payload: DelegatedWakePayload): 'started' | 'queued' | 'rejected' {
+      if (closed) {
+        d.rejectDelegation?.({
+          deliveryId: payload.deliveryId,
+          sessionId: id,
+          libraryId: d.libraryId,
+          reason: 'session-missing',
+        })
+        return 'rejected'
+      }
+      if (payload.parentSessionId !== id) return 'rejected'
+      if (payload.libraryId !== d.libraryId) {
+        d.rejectDelegation?.({
+          deliveryId: payload.deliveryId,
+          sessionId: id,
+          libraryId: d.libraryId,
+          reason: 'library-mismatch',
+        })
+        return 'rejected'
+      }
+      const blocker = delegationWakeBlocker(payload.target)
+      if (blocker !== null) {
+        d.rejectDelegation?.({
+          deliveryId: payload.deliveryId,
+          sessionId: id,
+          libraryId: d.libraryId,
+          reason: blocker,
+        })
+        return 'rejected'
+      }
+      if (payload.taskIds.length === 0 || payload.text.trim() === '') return 'rejected'
+      const itemId = `delegation:${payload.deliveryId}`
+      const item: AssistantQueueItem = {
+        id: itemId,
+        text: payload.text,
+        delegation: {
+          deliveryId: payload.deliveryId,
+          taskIds: [...payload.taskIds],
+          target: { ...payload.target },
+        },
+      }
+      if (queue.items.some(entry => entry.id === itemId)) {
+        queue = assistantQueueUpsertWake(queue, item)
+      } else {
+        queue = assistantQueueEnqueueWake(queue, item)
+      }
+      refreshQueueViews()
+      persist()
+      if (phase.kind === 'input' && assistantQueueReadyHead(queue)) drainQueue()
+      return queue.items.some(entry => entry.id === itemId) ? 'queued' : 'started'
+    }
+
+    function delegationPreferenceChanged(): void {
+      if (d.ai().delegation !== true) rejectDelegationWakes('delegation-off')
+    }
+
     const runtime: SessionRuntime = {
       id,
       createdAt,
@@ -3547,6 +3844,8 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(last.workMs !== undefined ? { workMs: last.workMs } : {}),
         }
       },
+      delegatedWake,
+      delegationPreferenceChanged,
       questionRequested,
       questionResolved,
       answerQuestion,
@@ -3650,6 +3949,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       resumeQueue: () => resumeQueue(),
       destroy: () => {
         if (closed) return
+        rejectDelegationWakes('session-missing')
         closed = true
         releaseCarryovers('session-deleted')
         if (phase.kind === 'proposal') d.proposals?.discard(phase.review.runId)
@@ -3687,6 +3987,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       activeRuntime()?.draftChanged(value)
     },
     history: () => activeRuntime()?.history() ?? [],
+    delegatedTasks: () => delegatedTasks,
     models: () => assistantAgentModelChoices(d.ai()),
     selected: () => {
       const runtime = activeRuntime()
@@ -3827,5 +4128,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     },
     questionRequested,
     questionResolved,
+    delegatedWake: delegatedWakeRequested,
+    delegationPreferenceChanged,
   })
 }

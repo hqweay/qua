@@ -1,37 +1,43 @@
 /**
  * App-owned delegated task service (Electron main process).
  *
- * Pure state transitions and delivery planning live in core/ai/delegation.ts; this
- * module owns persistence, child-run lifecycle, cancellation and IPC notifications.
- * Child runs are independent sessions: they never receive parent history, never get
- * a token that can delegate again, and never receive a broader MCP scope than the
- * parent request explicitly held.
+ * Pure state transitions, grouping and delivery planning live in core/ai/delegation.ts;
+ * this module owns persistence, child-run lifecycle, cancellation, parent wake offers
+ * and receipt/read acknowledgements.
+ *
+ * Consent boundary:
+ * - only an assistant run whose request explicitly set delegation=true carries a
+ *   delegation caller; global MCP and child tokens never do;
+ * - child runs get no parent history and no nested delegation;
+ * - child MCP scope never exceeds the parent request's scope (approval mode -> read).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
   DELEGATED_TASK_ACTIVE_MAX,
+  acceptDelegatedDelivery,
   acknowledgeDelegatedTask,
   canDelegateTask,
   cancelDelegatedTask,
+  claimDelegatedDelivery,
   createDelegatedTask,
   delegateOwnerMatches,
-  delegatedCompletionWakeText,
   delegatedTaskStatusView,
+  disposeDelegatedDeliveries,
   finalizeDelegatedTask,
-  markDelegatedTaskNotified,
   normalizeDelegatedTasksSnapshot,
-  planDelegatedCompletionDelivery,
+  planDelegatedCompletionDeliveries,
   recoverDelegatedTasks,
+  rejectDelegatedDelivery,
   serializeDelegatedTasksSnapshot,
   validateDelegatedTaskId,
   validateDelegatedTaskInput,
   type DelegatedTaskOutcome,
   type DelegatedTaskOwnerCaller,
   type DelegatedTaskRecord,
-  type DelegatedTaskStatus,
   type DelegatedTaskTarget,
+  type DelegatedWakePayload,
 } from '../../src/core/ai/delegation.ts'
 
 export type DelegationReply =
@@ -42,6 +48,7 @@ export interface DelegatedTaskCaller extends DelegatedTaskOwnerCaller {
   /** Only true for an assistant run whose request explicitly allowed delegation. */
   delegation: boolean
   target?: DelegatedTaskTarget
+  runId?: string
 }
 
 export interface DelegatedTaskRunContext {
@@ -53,24 +60,13 @@ export type DelegatedTaskRunResult =
   | { ok: true; text: string }
   | { ok: false; reason: string }
 
-export interface DelegatedTaskNotification {
-  type: 'delegated_task'
-  taskId: string
-  parentSessionId: string
-  libraryId: string
-  title: string
-  status: DelegatedTaskStatus
-  generation: number
-  text: string
-}
-
 export interface DelegationServiceDeps {
   storePath: string
   runTask: (
     task: DelegatedTaskRecord,
     context: DelegatedTaskRunContext,
   ) => Promise<DelegatedTaskRunResult>
-  sendNotification?: (senderId: number, payload: DelegatedTaskNotification) => boolean
+  sendNotification?: (senderId: number, payload: DelegatedWakePayload) => boolean
   now?: () => number
   newId?: () => string
   onPersistError?: (error: unknown) => void
@@ -81,6 +77,11 @@ export interface DelegationService {
   taskStatus: (caller: DelegatedTaskCaller, rawArgs: unknown) => Promise<DelegationReply>
   taskCancel: (caller: DelegatedTaskCaller, rawArgs: unknown) => Promise<DelegationReply>
   deliverPending: (caller: DelegatedTaskOwnerCaller) => number
+  acceptDelivery: (caller: DelegatedTaskOwnerCaller, rawArgs: unknown) => Promise<DelegationReply>
+  rejectDelivery: (caller: DelegatedTaskOwnerCaller, rawArgs: unknown) => Promise<DelegationReply>
+  listTasks: (caller: DelegatedTaskOwnerCaller) => Promise<DelegationReply>
+  disableDeliveries: (libraryId: string, reason?: string) => number
+  releaseSender: (senderId: number) => number
   recover: () => boolean
   tasks: () => readonly DelegatedTaskRecord[]
   shutdown: () => void
@@ -93,9 +94,29 @@ const FAIL_FORBIDDEN = (): DelegationReply => ({
 
 const fail = (code: string, message: string): DelegationReply => ({ ok: false, error: { code, message } })
 
+const RETRY_REASONS = new Set(['library-mismatch', 'not-ready'])
+
 function errorMessageOf(error: unknown): string {
   if (error instanceof Error && error.message.trim() !== '') return error.message
   return typeof error === 'string' && error.trim() !== '' ? error : 'delegated task failed'
+}
+
+function safeDeliveryIdOf(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const value = (raw as Record<string, unknown>).deliveryId
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  if (text === '' || text.length > 300 || /[\u0000-\u001f\u007f]/.test(text)) return null
+  return text
+}
+
+function safeReasonOf(raw: unknown): string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'rejected'
+  const value = (raw as Record<string, unknown>).reason
+  if (typeof value !== 'string') return 'rejected'
+  const clean = value.trim().slice(0, 120)
+  if (clean === '' || /[\u0000-\u001f\u007f]/.test(clean)) return 'rejected'
+  return clean
 }
 
 export function createDelegationService(deps: DelegationServiceDeps): DelegationService {
@@ -131,36 +152,38 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     records = [...next]
   }
 
-  function bindSender(caller: DelegatedTaskCaller | DelegatedTaskOwnerCaller): boolean {
+  function validSender(caller: DelegatedTaskOwnerCaller): number | null {
     const senderId = caller.senderId
-    if (typeof senderId !== 'number' || !Number.isFinite(senderId) || senderId <= 0) return false
+    if (typeof senderId !== 'number' || !Number.isFinite(senderId) || senderId <= 0) return null
+    return Math.floor(senderId)
+  }
+
+  /** Bind only unbound tasks of the exact owning session/library; never steal a live sender's task. */
+  function bindSender(caller: DelegatedTaskOwnerCaller): boolean {
+    const senderId = validSender(caller)
+    if (senderId === null) return false
     let changed = false
     replace(records.map(task => {
       if (task.owner.senderId !== undefined) return task
       if (task.owner.sessionId !== caller.sessionId || task.owner.libraryId !== caller.libraryId) return task
       changed = true
-      return { ...task, owner: { ...task.owner, senderId: Math.floor(senderId) } }
+      return { ...task, owner: { ...task.owner, senderId } }
     }))
     return changed
   }
 
-  function sendPendingFor(caller: DelegatedTaskOwnerCaller): number {
-    if (typeof caller.senderId !== 'number' || !Number.isFinite(caller.senderId) || caller.senderId <= 0) return 0
-    const senderId = Math.floor(caller.senderId)
+  function offerPlansFor(caller: DelegatedTaskOwnerCaller): number {
+    const senderId = validSender(caller)
+    if (senderId === null) return 0
     let delivered = 0
-    for (const plan of planDelegatedCompletionDelivery(records)) {
+    for (const plan of planDelegatedCompletionDeliveries(records)) {
       if (plan.owner.sessionId !== caller.sessionId || plan.owner.libraryId !== caller.libraryId) continue
-      const task = records.find(candidate => candidate.id === plan.taskId)
-      if (!task || task.owner.senderId !== senderId) continue
-      const payload: DelegatedTaskNotification = {
-        type: 'delegated_task',
-        taskId: task.id,
-        parentSessionId: task.owner.sessionId,
-        libraryId: task.owner.libraryId,
-        title: task.title,
-        status: task.status,
-        generation: plan.generation,
-        text: plan.text || delegatedCompletionWakeText([task.id]),
+      if (plan.owner.senderId !== senderId) continue
+      const payload: DelegatedWakePayload = {
+        ...plan,
+        type: 'delegated_task_wake',
+        libraryId: plan.owner.libraryId,
+        parentSessionId: plan.owner.sessionId,
       }
       let sent = false
       try {
@@ -169,8 +192,8 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
         sent = false
       }
       if (!sent) continue
-      const marked = markDelegatedTaskNotified(records, task.id, now())
-      if (marked.changed) replace(marked.tasks)
+      const claimed = claimDelegatedDelivery(records, plan, now())
+      if (claimed.changed) replace(claimed.tasks)
       delivered += 1
     }
     if (delivered > 0) save()
@@ -179,7 +202,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
 
   function deliverPending(caller: DelegatedTaskOwnerCaller): number {
     if (bindSender(caller)) save()
-    return sendPendingFor(caller)
+    return offerPlansFor(caller)
   }
 
   async function delegateTask(caller: DelegatedTaskCaller, rawArgs: unknown): Promise<DelegationReply> {
@@ -196,7 +219,11 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     const id = newId()
     let task: DelegatedTaskRecord
     try {
-      task = createDelegatedTask(parsed.value, caller, id, now())
+      task = createDelegatedTask(parsed.value, {
+        ...caller,
+        target: caller.target,
+        ...(caller.runId !== undefined ? { runId: caller.runId } : {}),
+      }, id, now())
     } catch {
       return fail('bad-args', 'invalid delegated task identity')
     }
@@ -227,7 +254,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     targets.delete(task.id)
     if (shuttingDown) return
     const current = records.find(candidate => candidate.id === task.id)
-    if (!current || current.status !== 'running') return
+    if (!current || current.status !== 'running' || current.completionDelivery.state === 'disposed') return
     let outcome: DelegatedTaskOutcome
     if (controller.signal.aborted || (!result.ok && result.reason === 'cancelled')) {
       outcome = { status: 'cancelled' }
@@ -240,11 +267,11 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     if (!applied.changed) return
     replace(applied.tasks)
     save()
-    if (outcome.status !== 'cancelled' && applied.task) {
-      sendPendingFor({
+    if (outcome.status !== 'cancelled' && applied.task && applied.task.owner.senderId !== undefined) {
+      offerPlansFor({
         sessionId: applied.task.owner.sessionId,
         libraryId: applied.task.owner.libraryId,
-        ...(applied.task.owner.senderId !== undefined ? { senderId: applied.task.owner.senderId } : {}),
+        senderId: applied.task.owner.senderId,
       })
     }
   }
@@ -299,6 +326,94 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     return { ok: true, result: { taskId: task.id, status: 'cancelled' } }
   }
 
+  function deliveryTasksFor(caller: DelegatedTaskOwnerCaller, deliveryId: string): DelegatedTaskRecord[] {
+    return records.filter(task =>
+      task.completionDelivery.deliveryId === deliveryId &&
+      delegateOwnerMatches(task, caller))
+  }
+
+  async function acceptDelivery(caller: DelegatedTaskOwnerCaller, rawArgs: unknown): Promise<DelegationReply> {
+    const deliveryId = safeDeliveryIdOf(rawArgs)
+    if (deliveryId === null) return fail('bad-args', 'deliveryId must be a non-empty string')
+    const tasks = deliveryTasksFor(caller, deliveryId)
+    if (tasks.length === 0) return fail('task_not_found', 'delegated delivery not found for this session')
+    if (tasks.some(task => task.completionDelivery.state === 'disposed')) {
+      return fail('task_not_found', 'delegated delivery is no longer pending')
+    }
+    const accepted = acceptDelegatedDelivery(records, deliveryId, now())
+    if (accepted.changed) {
+      replace(accepted.tasks)
+      save()
+    }
+    if (accepted.matched === 0) return fail('task_not_found', 'delegated delivery is no longer claimable')
+    return { ok: true, result: { deliveryId, accepted: true } }
+  }
+
+  async function rejectDelivery(caller: DelegatedTaskOwnerCaller, rawArgs: unknown): Promise<DelegationReply> {
+    const deliveryId = safeDeliveryIdOf(rawArgs)
+    if (deliveryId === null) return fail('bad-args', 'deliveryId must be a non-empty string')
+    const reason = safeReasonOf(rawArgs)
+    const tasks = deliveryTasksFor(caller, deliveryId)
+    if (tasks.length === 0) return { ok: true, result: { deliveryId, rejected: false } }
+    const mode = RETRY_REASONS.has(reason) ? 'retry' : 'dispose'
+    const rejected = rejectDelegatedDelivery(records, deliveryId, reason, mode, now())
+    if (rejected.changed) {
+      replace(rejected.tasks)
+      save()
+    }
+    return { ok: true, result: { deliveryId, rejected: rejected.changed, mode } }
+  }
+
+  async function listTasks(caller: DelegatedTaskOwnerCaller): Promise<DelegationReply> {
+    const senderId = validSender(caller)
+    const tasks = records
+      .filter(task => task.owner.sessionId === caller.sessionId && task.owner.libraryId === caller.libraryId)
+      .filter(task => task.owner.senderId === undefined || task.owner.senderId === senderId)
+      .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
+      .map(task => delegatedTaskStatusView(task))
+    return { ok: true, result: { tasks } }
+  }
+
+  function disableDeliveries(libraryId: string, reason = 'delegation-off'): number {
+    const result = disposeDelegatedDeliveries(records, { libraryId }, reason, now())
+    if (!result.changed) return 0
+    replace(result.tasks)
+    save()
+    return 1
+  }
+
+  /**
+   * A window disappeared before its wake was accepted: unbind its sender and return
+   * unaccepted claims to pending with the same delivery identity so the reopened
+   * library window can receive them once. Delivered tasks are not resent.
+   */
+  function releaseSender(senderId: number): number {
+    let changed = false
+    let released = 0
+    const at = Math.max(0, Math.floor(now()))
+    const out = records.map(task => {
+      if (task.owner.senderId !== senderId) return task
+      changed = true
+      released += 1
+      const { senderId: _senderId, ...owner } = task.owner
+      if (task.completionDelivery.state === 'claimed') {
+        const { claimedAt: _claimedAt, deliveredAt: _deliveredAt, ...rest } = task.completionDelivery
+        return {
+          ...task,
+          owner,
+          updatedAt: at,
+          completionDelivery: { ...rest, state: 'pending' as const },
+        }
+      }
+      return { ...task, owner }
+    })
+    if (changed) {
+      replace(out)
+      save()
+    }
+    return released
+  }
+
   function recover(): boolean {
     const recovered = recoverDelegatedTasks(records, now())
     if (recovered.changed) {
@@ -320,6 +435,11 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     taskStatus,
     taskCancel,
     deliverPending,
+    acceptDelivery,
+    rejectDelivery,
+    listTasks,
+    disableDeliveries,
+    releaseSender,
     recover,
     tasks: () => records,
     shutdown,

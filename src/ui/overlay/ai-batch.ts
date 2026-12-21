@@ -47,6 +47,7 @@ import { displayNameOf } from '../../core/identity/alias.ts'
 import type { Block } from '../../core/model/model.ts'
 import type { AiToolInfo } from '../../core/ai/stream.ts'
 import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
+import type { DelegatedTaskStatusView } from '../../core/ai/delegation.ts'
 import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
@@ -118,6 +119,8 @@ export interface AssistantControls {
   draft: () => string
   draftChanged: (value: string) => void
   history: () => readonly AssistantTurn[]
+  /** 父对话内查看委派任务状态/结果（复用主进程任务记录） */
+  delegatedTasks?: () => readonly DelegatedTaskStatusView[]
   models: () => readonly AssistantModelChoice[]
   selected: () => string
   select: (value: string) => void
@@ -300,6 +303,16 @@ function sourceText(source: { id: string; text: string }) {
   return source.text.replace(/\s+/g, ' ').trim() || source.id
 }
 
+function delegatedStatusLabel(status: DelegatedTaskStatusView['status']): string {
+  switch (status) {
+    case 'completed': return t('ui.ai.subagent.status.completed')
+    case 'failed': return t('ui.ai.subagent.status.failed')
+    case 'cancelled': return t('ui.ai.subagent.status.cancelled')
+    case 'interrupted': return t('ui.ai.delegation.status.interrupted')
+    case 'running': return t('ui.ai.subagent.status.running')
+  }
+}
+
 let modelMenuSeq = 0
 let sessionsPanelSeq = 0
 let quotaPopoverSeq = 0
@@ -405,6 +418,8 @@ export class BatchCard {
   private workTimer: number | null = null
   private savedScroll = 0
   private chatWrap = el('div', '', 'batch-chat')
+  private delegatedBox = el('section', '', 'batch-delegated')
+  private delegatedKey = ''
   private scrollEnd = el('div', '', 'batch-scroll-end')
   private scrollEndBtn = el('button', '', 'batch-scroll-end-btn')
   private scrollEndShown = false
@@ -548,7 +563,9 @@ export class BatchCard {
     this.status.setAttribute('role', 'status')
     this.status.hidden = true
     this.footer.hidden = true
-    this.root.append(head, this.sessionsPanel, this.chatWrap, this.status, this.footer, this.composer)
+    this.delegatedBox.hidden = true
+    this.delegatedBox.setAttribute('aria-label', t('ui.ai.delegation.title'))
+    this.root.append(head, this.sessionsPanel, this.chatWrap, this.delegatedBox, this.status, this.footer, this.composer)
     if (this.quotaPopover) this.root.append(this.quotaPopover.element)
     this.quoteEditor = createAssistantQuoteEditor({
       onSave: (quote, comment) => this.saveQuoteComment(quote, comment),
@@ -3527,7 +3544,36 @@ export class BatchCard {
     this.refreshHeaderTitle()
     this.refreshControls()
     this.refreshQueue()
+    this.refreshDelegatedTasks(controls.delegatedTasks?.() ?? [])
     this.renderSessionsPanel()
+  }
+
+  /** 父对话里的委派任务摘要：直接读任务记录视图，不复制子会话历史。 */
+  refreshDelegatedTasks(tasks: readonly DelegatedTaskStatusView[]): void {
+    const shown = tasks.slice(0, 8)
+    const key = JSON.stringify(shown.map(task => [task.taskId, task.status, task.title, task.summary, task.error]))
+    this.delegatedBox.hidden = shown.length === 0
+    if (key === this.delegatedKey) return
+    this.delegatedKey = key
+    this.delegatedBox.replaceChildren()
+    if (shown.length === 0) return
+    const head = el('div', '', 'batch-delegated-head')
+    head.append(el('strong', t('ui.ai.delegation.title'), 'batch-delegated-title'))
+    this.delegatedBox.append(head)
+    for (const task of shown) {
+      const item = el('details', '', 'batch-delegated-item')
+      item.dataset.taskId = task.taskId
+      item.dataset.status = task.status
+      const summary = el('summary', '', 'batch-delegated-summary')
+      summary.append(
+        el('span', task.title || task.taskId, 'batch-delegated-name ui-ellipsis'),
+        el('span', delegatedStatusLabel(task.status), 'batch-delegated-status'),
+        el('span', task.taskId, 'batch-delegated-id ui-ellipsis'),
+      )
+      const body = el('div', task.summary ?? task.error ?? t('ui.ai.delegation.emptyResult'), 'batch-delegated-result')
+      item.append(summary, body)
+      this.delegatedBox.append(item)
+    }
   }
 
   remove(focusEditor = true) {
@@ -3638,6 +3684,7 @@ export class BatchCard {
     this.refreshHeaderTitle()
     this.refreshControls()
     this.refreshQueue()
+    this.refreshDelegatedTasks(this.controls?.delegatedTasks?.() ?? [])
     this.autoGrow()
     this.refreshQuestionHighlight()
     this.renderSessionsPanel()
@@ -3713,6 +3760,7 @@ export class BatchCard {
     this.refreshHeaderTitle()
     this.refreshControls()
     this.refreshQueue()
+    this.refreshDelegatedTasks(this.controls?.delegatedTasks?.() ?? [])
     if (sessionChange) this.playSessionEnter(sessionChange)
     const active = document.activeElement
     // 模型菜单/权限 footer 展开时不要把焦点抢回输入框：那会触发外点关闭把刚操作的菜单关掉

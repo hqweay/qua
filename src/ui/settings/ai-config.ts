@@ -297,7 +297,7 @@ export class AiConfigPanel {
         sec.className = 'settings-sec ai-providers-sec'
         sec.dataset.settings = 'ai-configs'
         // 全局系统提示词放在提供商列表之前：每次对话/Agent 调用都从 system 最前面注入
-        sec.append(this.globalPromptCard(), sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
+        sec.append(this.globalPromptCard(), this.delegationCard(), sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
         const host = document.createElement('div')
         host.className = 'ai-providers-host'
         sec.append(host)
@@ -435,6 +435,47 @@ export class AiConfigPanel {
     })
     actions.append(save)
     card.append(title, hint, fieldRow, meta, actions)
+    return card
+  }
+
+  private delegationCard(): HTMLElement {
+    const enabled = this.deps.ai().delegation === true
+    const card = document.createElement('section')
+    card.className = 'ai-cap-card ai-delegation-card'
+    card.dataset.aiDelegationCard = ''
+    const title = document.createElement('h3')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.ai.delegation.title')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.ai.delegation.hint')
+    const row = document.createElement('div')
+    row.className = 'sync-row'
+    const label = document.createElement('span')
+    label.className = 'settings-label'
+    label.textContent = t('ui.ai.delegation.toggleLabel')
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'ui-switch'
+    toggle.dataset.aiDelegationToggle = ''
+    toggle.setAttribute('role', 'switch')
+    const paint = (on: boolean): void => {
+      toggle.setAttribute('aria-checked', String(on))
+      const tip = `${t(on ? 'ui.ai.skills.toggleOff' : 'ui.ai.skills.toggleOn')} · ${t('ui.ai.delegation.toggleLabel')}`
+      toggle.setAttribute('aria-label', tip)
+      toggle.dataset.tip = tip
+    }
+    paint(enabled)
+    toggle.addEventListener('click', () => {
+      const on = this.deps.ai().delegation === true
+      const next: AiPrefs = { ...this.deps.ai() }
+      if (on) delete next.delegation
+      else next.delegation = true
+      this.deps.saveAi(next)
+      paint(!on)
+    })
+    row.append(label, toggle)
+    card.append(title, hint, row)
     return card
   }
 

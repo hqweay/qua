@@ -155,6 +155,8 @@ export interface AiPrefs {
   web?: AiWebPrefs
   /** 全局系统提示词（设备态；每次模型调用的 system 最前面都会注入；缺省空串） */
   globalSystemPrompt?: string
+  /** 用户显式启用助手委派子任务与父会话自动续跑；缺省 false（不擅发） */
+  delegation?: boolean
 }
 
 export const EMPTY_AI_PREFS: AiPrefs = { configs: [], authMode: 'ask' }
@@ -410,6 +412,7 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
     ...(mcpServers ? { mcpServers } : {}),
     ...(web ? { web } : {}),
     ...(globalSystemPrompt !== '' ? { globalSystemPrompt } : {}),
+    ...(bag.delegation === true ? { delegation: true } : {}),
   }
   return syncAcpConfigs(normalized)
 }

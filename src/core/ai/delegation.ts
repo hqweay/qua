@@ -3,7 +3,13 @@
  *
  * A delegated task is an independent child run owned by one assistant session in one
  * library. Terminal results are persisted once; completion delivery is planned from
- * persisted state so notifications are deduplicated and can be recovered after restart.
+ * persisted state so notifications are deduplicated, merged by task ID and recoverable:
+ *
+ *   pending -> claimed -> delivered -> acknowledged
+ *              |  \        \
+ *              |   \        -> pending (renderer rejected retryable, e.g. wrong library)
+ *              |    -> disposed (cancelled / disabled / session missing / stopped)
+ *              -> pending (unaccepted claim recovered after restart)
  */
 import type { AiSubagentStatus } from './subagents.ts'
 
@@ -15,24 +21,29 @@ export const DELEGATED_TASK_RESULT_MAX_CHARS = 50_000
 export const DELEGATED_TASK_ERROR_MAX_CHARS = 1_000
 
 const OWNER_ID_MAX = 200
+const DELIVERY_ID_MAX = 300
 const SAFE_TASK_ID = /^[A-Za-z0-9._:-]{1,120}$/
 
 export type DelegatedTaskStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted'
 export type DelegatedTaskWorkState = 'working' | 'result_available'
-export type DelegatedDeliveryState = 'pending' | 'notified' | 'acknowledged' | 'disposed'
+export type DelegatedDeliveryState = 'pending' | 'claimed' | 'delivered' | 'acknowledged' | 'disposed'
 
 export interface DelegatedTaskOwner {
   sessionId: string
   libraryId: string
-  /** Runtime window binding only; cleared on recovery so the same session can rebind. */
+  /** Runtime window binding only; cleared on recovery so the same library/session can rebind. */
   senderId?: number
 }
 
 export interface DelegatedTaskDelivery {
   state: DelegatedDeliveryState
   generation: number
-  notifiedAt?: number
+  deliveryId?: string
+  claimedAt?: number
+  deliveredAt?: number
   acknowledgedAt?: number
+  disposedAt?: number
+  disposeReason?: string
 }
 
 export interface DelegatedTaskRecord {
@@ -41,6 +52,10 @@ export interface DelegatedTaskRecord {
   title: string
   task: string
   owner: DelegatedTaskOwner
+  /** Parent run that created this task; completion wakes merge per parent run. */
+  parentRunId: string
+  /** Original provider target; continuation only runs when this instance/model is still valid. */
+  target: DelegatedTaskTarget
   status: DelegatedTaskStatus
   result: string | null
   error: string | null
@@ -55,6 +70,11 @@ export interface DelegatedTaskOwnerCaller {
   sessionId: string
   libraryId: string
   senderId?: number
+}
+
+export interface DelegatedTaskCreateCaller extends DelegatedTaskOwnerCaller {
+  runId?: string
+  target: DelegatedTaskTarget
 }
 
 export interface DelegatedTaskTarget {
@@ -98,11 +118,20 @@ export interface DelegatedTaskStatusView {
 }
 
 export interface DelegatedCompletionPlan {
-  taskId: string
-  owner: DelegatedTaskOwner
+  deliveryId: string
   generation: number
-  status: DelegatedTaskStatus
+  owner: DelegatedTaskOwner
+  parentRunId: string
+  target: DelegatedTaskTarget
+  taskIds: string[]
+  tasks: { taskId: string; title: string; status: DelegatedTaskStatus }[]
   text: string
+}
+
+export interface DelegatedWakePayload extends DelegatedCompletionPlan {
+  type: 'delegated_task_wake'
+  libraryId: string
+  parentSessionId: string
 }
 
 export interface DelegatedTaskSnapshot {
@@ -111,7 +140,13 @@ export interface DelegatedTaskSnapshot {
 }
 
 const STATUSES: readonly DelegatedTaskStatus[] = ['running', 'completed', 'failed', 'cancelled', 'interrupted']
-const DELIVERY_STATES: readonly DelegatedDeliveryState[] = ['pending', 'notified', 'acknowledged', 'disposed']
+const DELIVERY_STATES: readonly DelegatedDeliveryState[] = [
+  'pending',
+  'claimed',
+  'delivered',
+  'acknowledged',
+  'disposed',
+]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -133,6 +168,17 @@ function safeTaskId(value: unknown): string {
   return typeof value === 'string' && SAFE_TASK_ID.test(value) ? value : ''
 }
 
+function safeString(value: unknown, max: number): string {
+  if (typeof value !== 'string') return ''
+  const text = value.trim()
+  if (text === '' || text.length > max || /[\u0000-\u001f\u007f]/.test(text)) return ''
+  return text
+}
+
+function safeDeliveryId(value: unknown): string {
+  return safeString(value, DELIVERY_ID_MAX)
+}
+
 function sanitizeText(value: unknown, max: number): string {
   if (typeof value !== 'string' || value === '') return ''
   const clean = value
@@ -151,6 +197,57 @@ function sanitizeTitle(value: unknown): string {
   return oneLine.length > DELEGATED_TASK_TITLE_MAX_CHARS
     ? oneLine.slice(0, DELEGATED_TASK_TITLE_MAX_CHARS - 1) + '…'
     : oneLine
+}
+
+function cloneTarget(target: DelegatedTaskTarget): DelegatedTaskTarget {
+  return { ...target }
+}
+
+export function normalizeDelegatedTaskTarget(raw: unknown): DelegatedTaskTarget | null {
+  if (!isRecord(raw)) return null
+  const configId = safeString(raw.configId, 256)
+  const baseUrl = typeof raw.baseUrl === 'string' && raw.baseUrl.length <= 2048 && !/[\u0000-\u001f\u007f]/.test(raw.baseUrl)
+    ? raw.baseUrl
+    : ''
+  const model = safeString(raw.model, 512)
+  if (configId === '' || model === '' || baseUrl === '') return null
+  let agent: string | undefined
+  if (raw.agent !== undefined) {
+    const value = safeString(raw.agent, 64)
+    if (value === '') return null
+    agent = value
+  }
+  let command: string | undefined
+  if (raw.command !== undefined) {
+    const value = safeString(raw.command, 1024)
+    if (value === '') return null
+    command = value
+  }
+  let acpInstanceId: string | undefined
+  if (raw.acpInstanceId !== undefined) {
+    const value = safeString(raw.acpInstanceId, 200)
+    if (value === '') return null
+    acpInstanceId = value
+  }
+  let reasoning: string | undefined
+  if (raw.reasoning !== undefined) {
+    const value = safeString(raw.reasoning, 512)
+    if (value === '') return null
+    reasoning = value
+  }
+  if (raw.scope !== 'read' && raw.scope !== 'write') return null
+  if (typeof raw.proposal !== 'boolean') return null
+  return {
+    configId,
+    baseUrl,
+    model,
+    ...(agent !== undefined ? { agent } : {}),
+    ...(command !== undefined ? { command } : {}),
+    ...(acpInstanceId !== undefined ? { acpInstanceId } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {}),
+    scope: raw.scope,
+    proposal: raw.proposal,
+  }
 }
 
 export function isTerminalDelegatedStatus(status: DelegatedTaskStatus): boolean {
@@ -213,15 +310,35 @@ export function delegateOwnerMatches(task: DelegatedTaskRecord, caller: Delegate
   return true
 }
 
+function deliveryIdHash(key: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x01000193
+  for (let i = 0; i < key.length; i += 1) {
+    const c = key.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b) >>> 0
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
+}
+
+export function delegationDeliveryId(
+  owner: Pick<DelegatedTaskOwner, 'sessionId' | 'libraryId'>,
+  parentRunId: string,
+  generation: number,
+): string {
+  return `delegation-${deliveryIdHash(`${owner.libraryId}\0${owner.sessionId}\0${parentRunId}`)}-${generation}`
+}
+
 export function createDelegatedTask(
   input: DelegatedTaskInput,
-  owner: DelegatedTaskOwnerCaller,
+  caller: DelegatedTaskCreateCaller,
   id: string,
   now: number,
 ): DelegatedTaskRecord {
-  const sessionId = safeOwnerId(owner.sessionId)
-  const libraryId = safeOwnerId(owner.libraryId)
-  if (sessionId === '' || libraryId === '' || safeTaskId(id) === '') {
+  const sessionId = safeOwnerId(caller.sessionId)
+  const libraryId = safeOwnerId(caller.libraryId)
+  const target = normalizeDelegatedTaskTarget(caller.target)
+  if (sessionId === '' || libraryId === '' || safeTaskId(id) === '' || target === null) {
     throw new Error('invalid delegated task identity')
   }
   const at = Math.max(0, Math.floor(now))
@@ -233,10 +350,12 @@ export function createDelegatedTask(
     owner: {
       sessionId,
       libraryId,
-      ...(typeof owner.senderId === 'number' && Number.isFinite(owner.senderId) && owner.senderId > 0
-        ? { senderId: Math.floor(owner.senderId) }
+      ...(typeof caller.senderId === 'number' && Number.isFinite(caller.senderId) && caller.senderId > 0
+        ? { senderId: Math.floor(caller.senderId) }
         : {}),
     },
+    parentRunId: safeOwnerId(caller.runId) || 'run',
+    target: cloneTarget(target),
     status: 'running',
     result: null,
     error: null,
@@ -244,7 +363,7 @@ export function createDelegatedTask(
     startedAt: at,
     completedAt: null,
     updatedAt: at,
-    completionDelivery: { state: 'pending', generation: 1 },
+    completionDelivery: { state: 'pending', generation: 0 },
   }
 }
 
@@ -269,7 +388,7 @@ export function finalizeDelegatedTask(
       ? sanitizeText(outcome.error ?? 'interrupted', DELEGATED_TASK_ERROR_MAX_CHARS).trim() || 'interrupted'
       : null
   const delivery: DelegatedTaskDelivery = terminal === 'cancelled'
-    ? { state: 'disposed', generation: current.completionDelivery.generation }
+    ? { state: 'disposed', generation: current.completionDelivery.generation, disposedAt: at, disposeReason: 'cancelled' }
     : { state: 'pending', generation: current.completionDelivery.generation }
   const next: DelegatedTaskRecord = {
     ...current,
@@ -304,7 +423,13 @@ export function cancelDelegatedTask(
     error: null,
     completedAt: at,
     updatedAt: at,
-    completionDelivery: { state: 'disposed', generation: current.completionDelivery.generation },
+    completionDelivery: {
+      state: 'disposed',
+      generation: current.completionDelivery.generation,
+      ...(current.completionDelivery.deliveryId !== undefined ? { deliveryId: current.completionDelivery.deliveryId } : {}),
+      disposedAt: at,
+      disposeReason: 'cancelled',
+    },
   }
   const out = [...tasks]
   out[index] = next
@@ -342,49 +467,196 @@ export function delegatedCompletionWakeText(taskIds: readonly string[]): string 
   return `Delegated tasks ${ids.join(', ')} reached terminal states. Use task_status with each taskId to read the results.`
 }
 
-/** Terminal, non-cancelled tasks whose completion has never been emitted. */
-export function planDelegatedCompletionDelivery(
+/**
+ * Group actionable terminal tasks by owner + parent run. Tasks that completed together
+ * (or while a wake is still claimed and unaccepted) merge into one wake message.
+ */
+export function planDelegatedCompletionDeliveries(
   tasks: readonly DelegatedTaskRecord[],
 ): DelegatedCompletionPlan[] {
-  const out: DelegatedCompletionPlan[] = []
+  const groups = new Map<string, DelegatedTaskRecord[]>()
   for (const task of tasks) {
-    if (!isTerminalDelegatedStatus(task.status)) continue
-    if (task.status === 'cancelled') continue
-    if (task.completionDelivery.state !== 'pending') continue
+    if (!isTerminalDelegatedStatus(task.status) || task.status === 'cancelled') continue
+    const state = task.completionDelivery.state
+    if (state !== 'pending' && state !== 'claimed') continue
+    const key = `${task.owner.libraryId}\0${task.owner.sessionId}\0${task.parentRunId}`
+    const list = groups.get(key)
+    if (list) list.push(task)
+    else groups.set(key, [task])
+  }
+  const out: DelegatedCompletionPlan[] = []
+  for (const group of groups.values()) {
+    if (!group.some(task => task.completionDelivery.state === 'pending')) continue
+    const first = group[0]!
+    const existing = group.find(task => task.completionDelivery.deliveryId !== undefined)
+    const ordered = [...group].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    let generation: number
+    let deliveryId: string
+    if (existing?.completionDelivery.deliveryId !== undefined) {
+      generation = existing.completionDelivery.generation
+      deliveryId = existing.completionDelivery.deliveryId
+    } else {
+      let maxGeneration = 0
+      for (const task of tasks) {
+        if (task.owner.libraryId !== first.owner.libraryId) continue
+        if (task.owner.sessionId !== first.owner.sessionId) continue
+        if (task.parentRunId !== first.parentRunId) continue
+        maxGeneration = Math.max(maxGeneration, task.completionDelivery.generation)
+      }
+      generation = maxGeneration + 1
+      deliveryId = delegationDeliveryId(first.owner, first.parentRunId, generation)
+    }
+    const taskIds = ordered.map(task => task.id)
     out.push({
-      taskId: task.id,
-      owner: { ...task.owner },
-      generation: task.completionDelivery.generation,
-      status: task.status,
-      text: delegatedCompletionWakeText([task.id]),
+      deliveryId,
+      generation,
+      owner: { ...first.owner },
+      parentRunId: first.parentRunId,
+      target: cloneTarget(first.target),
+      taskIds,
+      tasks: ordered.map(task => ({ taskId: task.id, title: task.title, status: task.status })),
+      text: delegatedCompletionWakeText(taskIds),
     })
   }
   return out
 }
 
-export function markDelegatedTaskNotified(
+/** Plan used to consider both pending and claimed groups; keep singular alias for existing callers. */
+export function planDelegatedCompletionDelivery(
   tasks: readonly DelegatedTaskRecord[],
-  id: string,
+): DelegatedCompletionPlan[] {
+  return planDelegatedCompletionDeliveries(tasks)
+}
+
+/** Mark all tasks covered by a plan's wake as claimed (merged sibling tasks join the same delivery). */
+export function claimDelegatedDelivery(
+  tasks: readonly DelegatedTaskRecord[],
+  plan: DelegatedCompletionPlan,
   now: number,
 ): { tasks: DelegatedTaskRecord[]; changed: boolean } {
-  const index = tasks.findIndex(task => task.id === id)
-  if (index < 0) return { tasks: tasks as DelegatedTaskRecord[], changed: false }
-  const current = tasks[index]!
-  if (current.completionDelivery.state !== 'pending') {
-    return { tasks: tasks as DelegatedTaskRecord[], changed: false }
-  }
-  const next: DelegatedTaskRecord = {
-    ...current,
-    updatedAt: Math.max(current.updatedAt, Math.floor(now)),
-    completionDelivery: {
-      ...current.completionDelivery,
-      state: 'notified',
-      notifiedAt: Math.max(0, Math.floor(now)),
-    },
-  }
-  const out = [...tasks]
-  out[index] = next
-  return { tasks: out, changed: true }
+  const at = Math.max(0, Math.floor(now))
+  const ids = new Set(plan.taskIds)
+  let changed = false
+  const out = tasks.map(task => {
+    if (!ids.has(task.id)) return task
+    if (task.owner.sessionId !== plan.owner.sessionId || task.owner.libraryId !== plan.owner.libraryId) return task
+    if (task.parentRunId !== plan.parentRunId) return task
+    const current = task.completionDelivery
+    if (current.state !== 'pending' && current.state !== 'claimed') return task
+    if (
+      current.state === 'claimed' &&
+      current.deliveryId === plan.deliveryId &&
+      current.generation === plan.generation
+    ) return task
+    changed = true
+    return {
+      ...task,
+      updatedAt: Math.max(task.updatedAt, at),
+      completionDelivery: {
+        ...current,
+        state: 'claimed' as const,
+        generation: plan.generation,
+        deliveryId: plan.deliveryId,
+        claimedAt: at,
+      },
+    }
+  })
+  return { tasks: changed ? out : (tasks as DelegatedTaskRecord[]), changed }
+}
+
+export function acceptDelegatedDelivery(
+  tasks: readonly DelegatedTaskRecord[],
+  deliveryId: string,
+  now: number,
+): { tasks: DelegatedTaskRecord[]; changed: boolean; matched: number } {
+  const at = Math.max(0, Math.floor(now))
+  let matched = 0
+  let changed = false
+  const out = tasks.map(task => {
+    if (task.completionDelivery.deliveryId !== deliveryId) return task
+    if (task.completionDelivery.state !== 'claimed' && task.completionDelivery.state !== 'delivered') return task
+    matched += 1
+    if (task.completionDelivery.state === 'delivered') return task
+    changed = true
+    return {
+      ...task,
+      updatedAt: Math.max(task.updatedAt, at),
+      completionDelivery: {
+        ...task.completionDelivery,
+        state: 'delivered' as const,
+        deliveredAt: at,
+      },
+    }
+  })
+  return { tasks: changed ? out : (tasks as DelegatedTaskRecord[]), changed, matched }
+}
+
+export function rejectDelegatedDelivery(
+  tasks: readonly DelegatedTaskRecord[],
+  deliveryId: string,
+  reason: string,
+  mode: 'retry' | 'dispose',
+  now: number,
+): { tasks: DelegatedTaskRecord[]; changed: boolean } {
+  const at = Math.max(0, Math.floor(now))
+  const cleanReason = sanitizeText(reason, 120).trim() || (mode === 'retry' ? 'retry' : 'rejected')
+  let changed = false
+  const out = tasks.map(task => {
+    if (task.completionDelivery.deliveryId !== deliveryId) return task
+    const state = task.completionDelivery.state
+    if (state !== 'claimed' && state !== 'pending') return task
+    changed = true
+    if (mode === 'retry') {
+      const { claimedAt: _claimedAt, deliveredAt: _deliveredAt, ...rest } = task.completionDelivery
+      return {
+        ...task,
+        updatedAt: Math.max(task.updatedAt, at),
+        completionDelivery: { ...rest, state: 'pending' as const },
+      }
+    }
+    return {
+      ...task,
+      updatedAt: Math.max(task.updatedAt, at),
+      completionDelivery: {
+        ...task.completionDelivery,
+        state: 'disposed' as const,
+        disposedAt: at,
+        disposeReason: cleanReason,
+      },
+    }
+  })
+  return { tasks: changed ? out : (tasks as DelegatedTaskRecord[]), changed }
+}
+
+/** Turn off auto-continuation for one owner/library: dispose all not-yet-delivered wakes. */
+export function disposeDelegatedDeliveries(
+  tasks: readonly DelegatedTaskRecord[],
+  filter: { libraryId?: string; sessionId?: string },
+  reason: string,
+  now: number,
+): { tasks: DelegatedTaskRecord[]; changed: boolean } {
+  const at = Math.max(0, Math.floor(now))
+  const cleanReason = sanitizeText(reason, 120).trim() || 'disposed'
+  let changed = false
+  const out = tasks.map(task => {
+    if (filter.libraryId !== undefined && task.owner.libraryId !== filter.libraryId) return task
+    if (filter.sessionId !== undefined && task.owner.sessionId !== filter.sessionId) return task
+    if (!isTerminalDelegatedStatus(task.status)) return task
+    const state = task.completionDelivery.state
+    if (state !== 'pending' && state !== 'claimed') return task
+    changed = true
+    return {
+      ...task,
+      updatedAt: Math.max(task.updatedAt, at),
+      completionDelivery: {
+        ...task.completionDelivery,
+        state: 'disposed' as const,
+        disposedAt: at,
+        disposeReason: cleanReason,
+      },
+    }
+  })
+  return { tasks: changed ? out : (tasks as DelegatedTaskRecord[]), changed }
 }
 
 /** Reading a terminal task marks its completion delivery acknowledged (read == delivered). */
@@ -418,9 +690,12 @@ export function acknowledgeDelegatedTask(
 }
 
 /**
- * Startup recovery: a process that died mid-run cannot finish that run, so running tasks
- * become interrupted (with one pending completion), and runtime window bindings are cleared
- * so the owning session can rebind on its next request.
+ * Startup recovery:
+ * - running tasks become interrupted (one pending completion);
+ * - claimed wakes that were never accepted by the renderer go back to pending with the
+ *   same delivery identity (re-offered once, not blindly duplicated);
+ * - delivered/acknowledged tasks are not resent;
+ * - runtime window bindings are cleared so the owning library/session can rebind safely.
  */
 export function recoverDelegatedTasks(
   tasks: readonly DelegatedTaskRecord[],
@@ -441,7 +716,23 @@ export function recoverDelegatedTasks(
         error: 'interrupted',
         completedAt: at,
         updatedAt: at,
-        completionDelivery: { state: 'pending' as const, generation: task.completionDelivery.generation },
+        completionDelivery: {
+          state: 'pending' as const,
+          generation: task.completionDelivery.generation,
+          ...(task.completionDelivery.deliveryId !== undefined
+            ? { deliveryId: task.completionDelivery.deliveryId }
+            : {}),
+        },
+      }
+    }
+    if (task.completionDelivery.state === 'claimed') {
+      changed = true
+      const { claimedAt: _claimedAt, deliveredAt: _deliveredAt, ...rest } = task.completionDelivery
+      return {
+        ...task,
+        owner,
+        updatedAt: at,
+        completionDelivery: { ...rest, state: 'pending' as const },
       }
     }
     if (!hadSender) return task
@@ -459,6 +750,8 @@ export function normalizeDelegatedTask(raw: unknown): DelegatedTaskRecord | null
   const sessionId = safeOwnerId(ownerRaw?.sessionId)
   const libraryId = safeOwnerId(ownerRaw?.libraryId)
   if (sessionId === '' || libraryId === '') return null
+  const target = normalizeDelegatedTaskTarget(raw.target)
+  if (target === null) return null
   const status = typeof raw.status === 'string' && (STATUSES as readonly string[]).includes(raw.status)
     ? (raw.status as DelegatedTaskStatus)
     : null
@@ -474,17 +767,23 @@ export function normalizeDelegatedTask(raw: unknown): DelegatedTaskRecord | null
     ? (deliveryRaw.state as DelegatedDeliveryState)
     : 'pending'
   const generationRaw = deliveryRaw?.generation
-  const generation = typeof generationRaw === 'number' && Number.isFinite(generationRaw) && generationRaw >= 1
+  const generation = typeof generationRaw === 'number' && Number.isFinite(generationRaw) && generationRaw >= 0
     ? Math.floor(generationRaw)
-    : 1
+    : 0
+  const deliveryId = deliveryRaw?.deliveryId === undefined ? undefined : safeDeliveryId(deliveryRaw.deliveryId) || undefined
   const senderIdRaw = ownerRaw?.senderId
   const senderId = typeof senderIdRaw === 'number' && Number.isFinite(senderIdRaw) && senderIdRaw > 0
     ? Math.floor(senderIdRaw)
     : undefined
-  const notifiedAt = deliveryRaw?.notifiedAt === undefined ? undefined : finiteTime(deliveryRaw.notifiedAt) ?? undefined
+  const notifiedAt = deliveryRaw?.claimedAt === undefined ? undefined : finiteTime(deliveryRaw.claimedAt) ?? undefined
+  const deliveredAt = deliveryRaw?.deliveredAt === undefined ? undefined : finiteTime(deliveryRaw.deliveredAt) ?? undefined
   const acknowledgedAt = deliveryRaw?.acknowledgedAt === undefined
     ? undefined
     : finiteTime(deliveryRaw.acknowledgedAt) ?? undefined
+  const disposedAt = deliveryRaw?.disposedAt === undefined ? undefined : finiteTime(deliveryRaw.disposedAt) ?? undefined
+  const disposeReason = deliveryRaw?.disposeReason === undefined
+    ? undefined
+    : sanitizeText(deliveryRaw.disposeReason, 120).trim() || undefined
   const childSessionIdRaw = typeof raw.childSessionId === 'string' && SAFE_TASK_ID.test(raw.childSessionId)
     ? raw.childSessionId
     : `child-${id}`
@@ -504,6 +803,8 @@ export function normalizeDelegatedTask(raw: unknown): DelegatedTaskRecord | null
       libraryId,
       ...(senderId !== undefined ? { senderId } : {}),
     },
+    parentRunId: safeOwnerId(raw.parentRunId) || 'run',
+    target,
     status,
     result,
     error,
@@ -514,8 +815,12 @@ export function normalizeDelegatedTask(raw: unknown): DelegatedTaskRecord | null
     completionDelivery: {
       state: deliveryState,
       generation,
-      ...(notifiedAt !== undefined ? { notifiedAt } : {}),
+      ...(deliveryId !== undefined ? { deliveryId } : {}),
+      ...(notifiedAt !== undefined ? { claimedAt: notifiedAt } : {}),
+      ...(deliveredAt !== undefined ? { deliveredAt } : {}),
       ...(acknowledgedAt !== undefined ? { acknowledgedAt } : {}),
+      ...(disposedAt !== undefined ? { disposedAt } : {}),
+      ...(disposeReason !== undefined ? { disposeReason } : {}),
     },
   }
 }
