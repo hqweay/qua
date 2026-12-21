@@ -28,6 +28,7 @@ import {
   normalizeNativeSessionBindings, type AssistantNativeSessionBinding,
 } from './native-sessions.ts'
 import {
+  assistantEndpointAgentKey, assistantModelEndpointValue,
   normalizeAssistantContextHandoffNotice, normalizeAssistantModelEndpoint,
   normalizeAssistantModelSwitchNotice,
   type AssistantContextHandoffNotice, type AssistantModelEndpoint, type AssistantModelSwitchNotice,
@@ -76,6 +77,8 @@ export interface AssistantSessionMessage {
   reasoning?: string
   /** 本轮模型真实模型名（用于子代理面板等历史展示；旧会话缺省不补造） */
   model?: string
+  /** 该轮实际成功使用的提供方实例与模型端点（旧会话缺省，用于从最后成功轮恢复） */
+  usedEndpoint?: AssistantModelEndpoint
   /** 同提供方切模型的可见提示（只记在本轮成功落定后；旧会话缺省） */
   modelSwitch?: AssistantModelSwitchNotice
   /** 跨提供方/Agent 实际上下文交接的可见提示（与 modelSwitch 至多一个；旧会话缺省） */
@@ -422,6 +425,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
     const attachments = normalizeMessageAttachments(o.attachments)
     const reasoning = typeof o.reasoning === 'string' ? o.reasoning.trim().slice(0, AI_STREAM_REASONING_MAX) : ''
     const model = typeof o.model === 'string' ? o.model.trim().slice(0, 240) : ''
+    const usedEndpoint = normalizeAssistantModelEndpoint(o.usedEndpoint)
     const contextHandoff = normalizeAssistantContextHandoffNotice(o.contextHandoff)
     const modelSwitch = contextHandoff ? undefined : normalizeAssistantModelSwitchNotice(o.modelSwitch)
     const tools = normalizeMessageTools(o.tools)
@@ -443,6 +447,7 @@ function normalizeMessages(raw: unknown): AssistantSessionMessage[] {
       ...(attachments.length ? { attachments } : {}),
       ...(reasoning !== '' ? { reasoning } : {}),
       ...(model !== '' ? { model } : {}),
+      ...(usedEndpoint ? { usedEndpoint } : {}),
       ...(contextHandoff ? { contextHandoff } : modelSwitch ? { modelSwitch } : {}),
       ...(tools.length ? { tools } : {}),
       ...(subagents.length ? { subagents } : {}),
@@ -623,8 +628,13 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
   const pendingRun = normalizePendingRun(o.pendingRun)
   const childThread = normalizeAssistantChildThread(o.childThread)
   const lastUsed = normalizeAssistantModelEndpoint(o.lastUsed)
-  const selectedAgent = text(o.selectedAgent).trim().slice(0, 160)
-  const selectedAgentMode = text(o.selectedAgentMode).trim().slice(0, 120)
+  const rawSelectedAgent = text(o.selectedAgent).trim().slice(0, 160)
+  const rawSelectedAgentMode = text(o.selectedAgentMode).trim().slice(0, 120)
+  // 已有实际使用记录时，旧版本可能把未发送选择写进了选择字段；读路径统一回正到实际目标。
+  const selectedAgent = lastUsed ? assistantEndpointAgentKey(lastUsed) : rawSelectedAgent
+  const selectedAgentMode = lastUsed
+    ? (rawSelectedAgent === lastUsed.providerKey ? rawSelectedAgentMode : '')
+    : rawSelectedAgentMode
   return {
     id,
     title: text(o.title).trim().slice(0, TITLE_MAX),
@@ -634,7 +644,9 @@ function normalizeSession(raw: unknown): AssistantSessionRecord | null {
     messages: normalizeMessages(o.messages),
     materials: normalizeMaterials(o.materials),
     attachments: normalizeAttachments(o.attachments),
-    selectedModel: text(o.selectedModel).slice(0, 240),
+    selectedModel: lastUsed
+      ? assistantModelEndpointValue(lastUsed)
+      : text(o.selectedModel).slice(0, 240),
     ...(selectedAgent !== '' ? { selectedAgent } : {}),
     ...(selectedAgentMode !== '' ? { selectedAgentMode } : {}),
     permission,

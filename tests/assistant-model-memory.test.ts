@@ -13,8 +13,9 @@ import {
 } from '../src/core/ai/assistant-agent.ts'
 import {
   assistantModelEndpointOfRoute, assistantSessionPick, assistantSessionSelectedValue,
-  assistantTurnNotices, normalizeAssistantContextHandoffNotice, normalizeAssistantModelEndpoint,
-  normalizeAssistantModelSwitchNotice, resolveAssistantSessionRoute,
+  assistantSessionStoredSelection, assistantTurnNotices, normalizeAssistantContextHandoffNotice,
+  normalizeAssistantModelEndpoint, normalizeAssistantModelSwitchNotice,
+  resolveAssistantSessionMemory, resolveAssistantSessionRoute,
   type AssistantModelEndpoint,
 } from '../src/core/ai/assistant-model-memory.ts'
 import { assistantHandoffItemIds, buildAssistantHandoff } from '../src/core/ai/assistant-handoff.ts'
@@ -382,6 +383,123 @@ test('同提供方切模型复用原生上下文水位；跨实例/工作目录�
   }), { kind: 'rejected' })
 })
 
+test('未发送选择不持久：恢复只认实际使用目标；旧会话可从最后成功轮明确恢复，信息不足不猜', () => {
+  const deepseekConfig = {
+    id: OTHER_HTTP,
+    name: 'DeepSeek',
+    baseUrl: 'https://deepseek.example.test',
+    models: ['deepseek-chat'],
+    defaultModel: 'deepseek-chat',
+  }
+  const geminiConfig = {
+    id: HTTP_CONFIG,
+    name: 'Gemini',
+    baseUrl: 'https://gemini.example.test',
+    models: ['gemini-pro'],
+    defaultModel: 'gemini-pro',
+  }
+  const aiWithProviders = syncAcpConfigs({
+    configs: [geminiConfig, deepseekConfig],
+    authMode: 'ask',
+  })
+  const deepseek = endpoint({
+    configId: OTHER_HTTP,
+    providerKey: `http:${OTHER_HTTP}`,
+    providerName: 'DeepSeek',
+    model: 'deepseek-chat',
+  })
+
+  // 旧保存把未发送 Gemini 写进了选择字段，但实际使用记录是 DeepSeek：读路径回正，不盖过实际记录
+  const staleSaved = normalizeAssistantSessions({
+    activeId: 'a',
+    sessions: [{
+      id: 'a',
+      createdAt: 1,
+      updatedAt: 2,
+      selectedModel: `${HTTP_CONFIG}:gemini-pro`,
+      selectedAgent: '',
+      lastUsed: deepseek,
+      messages: [{ question: 'q', text: 'a', sources: [], model: 'deepseek-chat' }],
+    }],
+  }).sessions[0]!
+  assert.deepEqual(staleSaved.lastUsed, deepseek)
+  assert.equal(staleSaved.selectedModel, `${OTHER_HTTP}:deepseek-chat`)
+  const restoredRoute = resolveAssistantSessionRoute(aiWithProviders, {
+    selectedModel: staleSaved.selectedModel,
+    selectedAgent: staleSaved.selectedAgent ?? '',
+    lastUsed: staleSaved.lastUsed,
+  })
+  assert.equal(restoredRoute.kind, 'config')
+  assert.equal(restoredRoute.kind === 'config' && restoredRoute.config.id, OTHER_HTTP)
+  assert.equal(restoredRoute.kind === 'config' && restoredRoute.model, 'deepseek-chat')
+
+  // 会话内未发送选择仍可发（只在当前活跃编辑期间生效），但持久选择只取实际使用目标
+  assert.deepEqual(assistantSessionStoredSelection(deepseek, ''), {
+    selectedModel: `${OTHER_HTTP}:deepseek-chat`,
+    selectedAgent: '',
+    selectedAgentMode: '',
+  })
+  const activeGemini = resolveAssistantSessionRoute(aiWithProviders, {
+    selectedModel: `${HTTP_CONFIG}:gemini-pro`,
+    lastUsed: deepseek,
+  })
+  assert.equal(activeGemini.kind, 'config')
+  assert.equal(activeGemini.kind === 'config' && activeGemini.config.id, HTTP_CONFIG,
+    '未发送选择在当前编辑期间仍可发送')
+
+  // 旧会话无 lastUsed：最后成功轮带 usedEndpoint 则恢复；只有旧 model 时仅唯一提供方候选才恢复
+  const withEndpoint = resolveAssistantSessionMemory(aiWithProviders, {
+    messages: [{
+      text: 'ok',
+      model: 'deepseek-chat',
+      usedEndpoint: deepseek,
+    }],
+  })
+  assert.deepEqual(withEndpoint, deepseek)
+  const legacyUnique = resolveAssistantSessionMemory(aiWithProviders, {
+    messages: [{ text: 'ok', model: 'deepseek-chat' }],
+  })
+  assert.deepEqual(legacyUnique, deepseek)
+  const ambiguousAi = syncAcpConfigs({
+    configs: [
+      { id: HTTP_CONFIG, name: 'One', baseUrl: 'https://one.example.test', models: ['shared-model'], defaultModel: 'shared-model' },
+      { id: OTHER_HTTP, name: 'Two', baseUrl: 'https://two.example.test', models: ['shared-model'], defaultModel: 'shared-model' },
+    ],
+    authMode: 'ask',
+  })
+  assert.equal(resolveAssistantSessionMemory(ambiguousAi, {
+    messages: [{ text: 'ok', model: 'shared-model' }],
+  }), undefined, '多个提供方同名模型不猜')
+  assert.equal(resolveAssistantSessionMemory(aiWithProviders, {
+    messages: [{ text: 'ok', model: '' }],
+  }), undefined, '缺模型信息不猜')
+  assert.deepEqual(resolveAssistantSessionMemory(aiWithProviders, {
+    messages: [
+      { text: '先', model: 'deepseek-chat' },
+      { text: '中断', model: 'gemini-pro', interrupted: true },
+    ],
+  }), deepseek, '跳过中断轮次，取最后成功轮')
+
+  // 成功轮落 usedEndpoint 并可随会话归一往返；提示仍未拼进问题正文
+  const withUsed = normalizeAssistantSessions({
+    activeId: 's',
+    sessions: [{
+      id: 's',
+      createdAt: 1,
+      updatedAt: 2,
+      messages: [{
+        question: '原问题',
+        text: '回答',
+        sources: [],
+        model: 'deepseek-chat',
+        usedEndpoint: deepseek,
+      }],
+    }],
+  })
+  assert.equal(withUsed.sessions[0]!.messages[0]!.question, '原问题')
+  assert.deepEqual(withUsed.sessions[0]!.messages[0]!.usedEndpoint, deepseek)
+})
+
 test('界面/字典/装配契约：提示单独渲染、不拼问题、成功才结算', () => {
   const zh = readFileSync(new URL('../src/core/infra/msg.ts', import.meta.url), 'utf8')
   const en = readFileSync(new URL('../src/core/infra/msg-en-4.ts', import.meta.url), 'utf8')
@@ -410,4 +528,14 @@ test('界面/字典/装配契约：提示单独渲染、不拼问题、成功才
   assert.match(wiring, /settleTurnTarget\(route, turn, nativePlan\)/)
   assert.match(wiring, /lastUsed: \(\) => lastUsed/)
   assert.match(wiring, /if \(!stable\.lastUsed && 'lastUsed' in nextRecord\) delete nextRecord\.lastUsed/)
+  assert.match(wiring, /const stored = assistantSessionStoredSelection\(lastUsed, committedAgentMode\)/,
+    '持久选择来自实际使用目标，不来自当前未发送选择')
+  assert.match(wiring, /discardUnsentSelection: \(\) => \{[\s\S]*?selectedAgent = ''\s*\n\s*selectedModel = undefined/,
+    '切换会话结束编辑时丢弃未发送选择')
+  assert.match(wiring, /function selectSession\(id: string\): void \{[\s\S]*?activeRuntime\(\)\?\.discardUnsentSelection\(\)/,
+    '切会话先丢弃旧会话未发送选择')
+  assert.match(wiring, /function commitSessionRecord\([\s\S]*?if \(activeId !== id\) activeRuntime\(\)\?\.discardUnsentSelection\(\)/,
+    '新建/切换已提交会话同样丢弃旧会话未发送选择')
+  assert.match(wiring, /turn\.usedEndpoint = \{ \.\.\.target \}/,
+    '成功轮记录实际使用的提供方实例端点用于恢复')
 })

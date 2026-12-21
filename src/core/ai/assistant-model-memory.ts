@@ -10,8 +10,8 @@
  */
 import { assistantModelValue } from './assistant.ts'
 import type { AssistantAgentPick, AssistantAgentRoute } from './assistant-agent.ts'
-import { resolveAssistantAgentRoute } from './assistant-agent.ts'
-import type { AiPrefs } from './config.ts'
+import { assistantAcpAgentKey, assistantCliAgentKey, resolveAssistantAgentRoute } from './assistant-agent.ts'
+import { syncAcpConfigs, type AiConfig, type AiPrefs } from './config.ts'
 import type { AssistantHandoffPlan, AssistantHandoffStrategy } from './assistant-handoff.ts'
 
 const ID_MAX = 200
@@ -113,6 +113,13 @@ export function assistantModelEndpointValue(endpoint: AssistantModelEndpoint): s
   return assistantModelValue(endpoint.configId, endpoint.model)
 }
 
+/** 只有内置 Agent/ACP 实例才有 `cli:`/`acp:` Agent 键；HTTP 配置继续走 `configId:model`。 */
+export function assistantEndpointAgentKey(endpoint: Pick<AssistantModelEndpoint, 'providerKey'>): string {
+  return endpoint.providerKey.startsWith('cli:') || endpoint.providerKey.startsWith('acp:')
+    ? endpoint.providerKey
+    : ''
+}
+
 /** 提供方实例身份（不含模型）；切实例才算跨提供方，模型变化不算。 */
 export function sameAssistantProviderInstance(
   a: Pick<AssistantModelEndpoint, 'configId' | 'providerKey'>,
@@ -160,9 +167,9 @@ export function assistantSessionPick(input: AssistantSessionRouteInput): Assista
   const model = cleanModel(input.selectedModel)
   if (agent === '' && model === '' && input.lastUsed) {
     const endpoint = input.lastUsed
-    const isAgentProvider = endpoint.providerKey.startsWith('cli:') || endpoint.providerKey.startsWith('acp:')
+    const agentKey = assistantEndpointAgentKey(endpoint)
     return {
-      ...(isAgentProvider ? { agent: endpoint.providerKey } : {}),
+      ...(agentKey !== '' ? { agent: agentKey } : {}),
       ...(mode !== '' ? { mode } : {}),
       model: assistantModelEndpointValue(endpoint),
     }
@@ -187,6 +194,84 @@ export function assistantSessionSelectedValue(input: AssistantSessionRouteInput)
     return input.lastUsed ? assistantModelEndpointValue(input.lastUsed) : ''
   }
   return ''
+}
+
+/** 会话只持久记已实际成功使用的目标；未发送的临时选择不写进选择字段。 */
+export function assistantSessionStoredSelection(
+  lastUsed: AssistantModelEndpoint | undefined,
+  mode: string,
+): { selectedModel: string; selectedAgent: string; selectedAgentMode: string } {
+  if (!lastUsed) return { selectedModel: '', selectedAgent: '', selectedAgentMode: '' }
+  return {
+    selectedModel: assistantModelEndpointValue(lastUsed),
+    selectedAgent: assistantEndpointAgentKey(lastUsed),
+    selectedAgentMode: cleanName(mode, '').trim().slice(0, 120),
+  }
+}
+
+export interface AssistantSessionMemoryRecord {
+  lastUsed?: AssistantModelEndpoint
+  messages?: readonly {
+    text?: string
+    model?: string
+    interrupted?: true
+    usedEndpoint?: AssistantModelEndpoint
+  }[]
+}
+
+function configModelsOf(config: AiConfig): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of [config.defaultModel, ...config.models]) {
+    const model = raw.trim()
+    if (model === '' || seen.has(model)) continue
+    seen.add(model)
+    out.push(model)
+  }
+  return out
+}
+
+function endpointOfConfig(config: AiConfig, model: string): AssistantModelEndpoint | undefined {
+  const providerKey = config.agent !== undefined
+    ? assistantCliAgentKey(config.agent)
+    : config.acpInstanceId !== undefined
+      ? assistantAcpAgentKey(config.acpInstanceId)
+      : `http:${config.id}`
+  return normalizeAssistantModelEndpoint({
+    configId: config.id,
+    providerKey,
+    providerName: config.name.trim() || config.baseUrl || providerKey,
+    model,
+  })
+}
+
+/**
+ * 会话恢复用的实际目标：优先 lastUsed，其次最后成功轮上显式记下的端点；
+ * 旧数据只有模型名时，只在当前配置里恰好只有一个提供方实例提供该模型时恢复，
+ * 零个/多个候选都视为信息不足，不猜提供方。
+ */
+export function resolveAssistantSessionMemory(
+  ai: AiPrefs,
+  record: AssistantSessionMemoryRecord,
+): AssistantModelEndpoint | undefined {
+  const stored = normalizeAssistantModelEndpoint(record.lastUsed)
+  if (stored) return stored
+  const messages = Array.isArray(record.messages) ? record.messages : []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (!message || message.interrupted === true) continue
+    const endpoint = normalizeAssistantModelEndpoint(message.usedEndpoint)
+    if (endpoint) return endpoint
+    const text = typeof message.text === 'string' ? message.text.trim() : ''
+    if (text === '') continue
+    const model = cleanModel(message.model)
+    if (model === '') return undefined
+    const synced = syncAcpConfigs(ai)
+    const candidates = synced.configs.filter(config => configModelsOf(config).includes(model))
+    if (candidates.length !== 1) return undefined
+    return endpointOfConfig(candidates[0]!, model)
+  }
+  return undefined
 }
 
 function hasDeliverableHistory(turns: readonly { question: string; text: string; interrupted?: true }[]): boolean {

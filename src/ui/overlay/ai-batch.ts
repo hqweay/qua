@@ -309,6 +309,8 @@ export interface AssistantTurn {
   reasoning?: string
   /** 该轮模型真实模型名（用于子智能体面板；旧数据缺省） */
   model?: string
+  /** 该轮实际成功使用的提供方实例与模型端点（用于恢复与历史核对；旧数据缺省） */
+  usedEndpoint?: AssistantModelEndpoint
   modelSwitch?: AssistantModelSwitchNotice
   contextHandoff?: AssistantContextHandoffNotice
   tools?: AiToolInfo[]
