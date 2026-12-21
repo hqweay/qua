@@ -81,7 +81,7 @@ test('引用 chip、批注与回复上下文契约：铅笔编辑/取消语义/�
   const extra = read('src/styles/assistant-quote-editor.css')
 
   assert.match(ui, /private quoteRow = el\('div', '', 'batch-quotes'\)[\s\S]*?private replyRow = el\('div', '', 'batch-reply'\)|private replyRow = el\('div', '', 'batch-reply'\)[\s\S]*?private quoteRow = el\('div', '', 'batch-quotes'\)/, '引用行与回复横幅行独立语义类')
-  assert.match(ui, /this\.composer\.append\(this\.queueBox, this\.replyRow, this\.quoteRow, this\.materials, this\.questionWrap, this\.composerHint, bottom\)/, '队列/回复横幅/引用 chip 位于 composer 顶部')
+  assert.match(ui, /this\.composer\.append\(this\.queueBox, this\.replyRow, this\.quoteRow, this\.materials, this\.questionWrap, this\.composerHint, this\.modelWarning, bottom\)/, '队列/回复横幅/引用 chip 位于 composer 顶部')
   assert.match(read('src/styles/overlays.css'), /\.ai-batch \.batch-materials,\s*\n\.ai-batch \.batch-quotes \{/, '引用行与材料行共享同一行布局样式')
   assert.match(ui, /private refreshQuotes\(\): void \{[\s\S]*?splitAssistantQuotes\(quotes\)[\s\S]*?batch-reply-banner[\s\S]*?t\('ui\.ai\.quotes\.replyingTo'\)[\s\S]*?assistantQuotePreview\(reply\.text, 48\)[\s\S]*?t\('ui\.ai\.quotes\.reply\.cancel'\)[\s\S]*?this\.controls\?\.removeQuote\(reply\.id\)/, '回复上下文横幅显示图标/摘要/可移除')
   assert.match(ui, /batch-chip batch-chip-quote[\s\S]*?if \(quote\.comment\) wrap\.dataset\.hasComment = '1'[\s\S]*?batch-chip-comment ui-ellipsis[\s\S]*?iconButton\('pencil'[\s\S]*?t\('ui\.ai\.quotes\.comment\.edit'\)[\s\S]*?t\('ui\.ai\.quotes\.comment\.add'\)[\s\S]*?batch-icon-btn batch-chip-edit batch-quote-edit[\s\S]*?batch-icon-btn batch-chip-remove batch-quote-remove/, '引用 chip 带批注预览、铅笔按钮（添加/编辑）与删除按钮')
@@ -135,7 +135,7 @@ test('引用 chip、批注与回复上下文契约：铅笔编辑/取消语义/�
   assert.match(wiring, /function takeQuotesForSend\(\): AssistantQuote\[\] \{[\s\S]*?quotes = \[\][\s\S]*?inflightQuotes = sent/, '发送时清空 pending 引用并记录在途引用')
   assert.match(wiring, /if \(inflightQuotes\.length\) \{\s*\n\s*quotes = normalizeAssistantQuotes\(\[\.\.\.inflightQuotes, \.\.\.quotes\]\)\s*\n\s*inflightQuotes = \[\]\s*\n\s*persist\(\)/, '发送失败/停止回到输入态时还原引用且不覆盖生成中新增的待发引用')
   assert.match(wiring, /\.\.\.\(sentQuotes\.length \? \{ quotes: cloneAssistantQuotes\(sentQuotes\) \} : \{\}\)/, '发送成功后引用归属该条用户消息')
-  assert.match(wiring, /turns\.push\(\{[\s\S]*?inflightQuotes = \[\]\s*\n\s*persist\(\)\s*\n\s*completeRunSuccess\(\)/, '成功后归还本轮引用、保留生成中新草稿并推进队列')
+  assert.match(wiring, /turns\.push\(createAssistantSessionTurnMessage\(\{[\s\S]*?inflightQuotes = \[\]\s*\n\s*persist\(\)\s*\n\s*completeRunSuccess\(\)/, '成功后归还本轮引用、保留生成中新草稿并推进队列')
   assert.match(wiring, /quotes: \(\) => activeRuntime\(\)\?\.quotes\(\) \?\? \[\],[\s\S]*?addQuote: text => activeRuntime\(\)\?\.addQuote\(text\) \?\? \{ ok: false, id: '', created: false \},[\s\S]*?setReply:[\s\S]*?updateQuoteComment:[\s\S]*?removeQuote: quoteId => activeRuntime\(\)\?\.removeQuote\(quoteId\) === true/, '控制器暴露展开的引用新增/回复/批注/移除接口')
   assert.match(wiring, /function addQuote\(text: string\): AssistantQuoteAddResult \{[\s\S]*?if \(result\.status === 'duplicate'\) \{[\s\S]*?return existing \? \{ ok: true, id: existing\.id, created: false \}[\s\S]*?return added \? \{ ok: true, id: added\.id, created: true \}/, '重复引用返回已有 id 且 created=false，供编辑已有批注')
   assert.match(wiring, /function updateQuoteComment\(quoteId: string, comment: string\): boolean \{[\s\S]*?updateAssistantQuoteComment\(quotes, quoteId, comment\)[\s\S]*?if \(result\.status === 'too-long'\) \{[\s\S]*?t\('ui\.ai\.quotes\.commentTooLong'[\s\S]*?return false[\s\S]*?quotes = result\.quotes[\s\S]*?persist\(\)/, '批注更新拒绝超长、持久化并刷新所有视图')
@@ -192,8 +192,8 @@ test('提示词与批改提示：引用/批注/回复上下文作为用户数据
   assert.match(recipe, /parsed\.quotes = quoted[\s\S]*?system: `\$\{base\.system\} \$\{ASSISTANT_QUOTES_BOUNDARY_RULE\}`,/, '批改 user JSON 带 quotes 且系统段声明边界')
 
   assert.match(wiring, /quotes: quotesForSend,[\s\S]*?skills: skillsNow\(\),/, 'tool/edit 与自由聊天路径上下文都把引用与技能随 prompt 发送')
-  assert.match(wiring, /buildAssistantSteeredChatInput\(question, turns, context, steers\)[\s\S]*?assistantChatInput\(question, turns, context\)/, '有引导时走 steer prompt，无引导保持普通 chat prompt')
-  assert.match(wiring, /assistantInput\(sources, question, previous, references, quotesForSend, skillsNow\(\)\)/, '材料问答路径把引用随 prompt 发送')
+  assert.match(wiring, /buildAssistantSteeredChatInput\(question, nativePlan \? \[\] : frozenTurns, context, steers\)[\s\S]*?assistantChatInput\(question, nativePlan \? \[\] : frozenTurns, context\)/, '有引导时走 steer prompt，无引导保持普通 chat prompt')
+  assert.match(wiring, /assistantInput\(sources, question, prevArg, references, quotesForSend, skillsNow\(\)(?:, subagentResults)?\)/, '材料问答路径把引用随 prompt 发送')
   assert.match(wiring, /withAssistantSteerPrompt\(input, steers, 'qa', 65536\)/, '材料问答引导保留 JSON 回答格式')
   assert.match(wiring, /batchInput\(d\.kb, included, question, previous\?\.input\.tag\.id, sentQuotes, skillsNow\(\)\)/, '批改路径把引用随 prompt 发送')
   assert.match(wiring, /withAssistantSteerPrompt\(input, steers, 'batch', 65536\)/, '批改引导保留批改 JSON 契约')

@@ -78,9 +78,6 @@ function makeOps(
       calls.push(call)
       return await handler(call)
     },
-    runAcp: (): AgentAcpHandle => {
-      throw new Error('CLI native test must not enter ACP')
-    },
     openTerminal: async () => ({ ok: true }),
   }
   return { ops, calls, scopes, tempFiles, workFiles, workLog }
