@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import type { LibraryState } from '../src/core/storage/state-subject.ts'
+import { DEFAULT_DOCK } from '../src/core/infra/workspace.ts'
 import type { CellValue, CellVersion, Hlc } from '../src/core/sync/cells.ts'
 import { cellValueHash } from '../src/core/sync/cells.ts'
 import { mergeCells, type PackCtx } from '../src/core/sync/merge.ts'
@@ -24,17 +25,17 @@ import {
 import { HlcClock } from '../src/core/sync/hlc.ts'
 
 const baseState = (): LibraryState => ({
-  dock: { left: { open: true }, right: { open: true } } as unknown as LibraryState['dock'],
+  dock: structuredClone(DEFAULT_DOCK),
   folded: { b0: true },
   bodyFolded: {},
   mountViews: { 'journal:refs': 'table' },
   mountGroups: { 'journal:refs': 'tag' },
   directorySorts: { page: 'name' },
   pageMode: 'outline',
-  journalMounts: [{ id: 'j0', kind: 'derived', source: 'refs' }] as unknown as LibraryState['journalMounts'],
+  journalMounts: [{ id: 'j0', kind: 'derived', source: 'refs' }],
   palettePins: ['auto-a'],
   slashPins: [],
-  filterPresets: [{ id: 'f0', name: 'A', where: { kind: 'all', kids: [] } }] as unknown as LibraryState['filterPresets'],
+  filterPresets: [{ id: 'f0', name: 'A', where: { tag: 'task' } }],
   savedSearches: [{ id: 's0', query: '&任务&' }],
   keys: { 'auto/one|null': 'mod+u' },
   aiRecipes: [],
@@ -213,7 +214,7 @@ function memLibrary(initial: LibraryState) {
     applyLibraryState: (next) => {
       Object.assign(lib, next)
       for (const k of Object.keys(lib)) {
-        if (!(k in next)) delete (lib as unknown as Record<string, unknown>)[k]
+        if (!(k in next)) Reflect.deleteProperty(lib, k)
       }
       local.applied.push(structuredClone(next))
     },

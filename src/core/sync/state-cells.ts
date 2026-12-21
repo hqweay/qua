@@ -145,14 +145,14 @@ export function cellsOfLibraryState(state: LibraryState): StateCell[] {
  * 条目必须留着（另一台只改了一条固定，不该清掉你本地的其它固定）。
  */
 export function applyStateCells(base: LibraryState, cells: readonly CellValue[]): LibraryState {
-  const next: Record<string, unknown> = { ...base }
+  const next: LibraryState = { ...base }
   const groups = new Map<StateField, ElemEntry[]>()
   for (const c of cells) {
     const parsed = parseStateCellKey(c.key)
     if (!parsed) continue
     if (parsed.elem === undefined) {
-      if (c.value === undefined) delete next[parsed.field]
-      else next[parsed.field] = c.value
+      if (c.value === undefined) Reflect.deleteProperty(next, parsed.field)
+      else Object.assign(next, { [parsed.field]: c.value })
       continue
     }
     const list = groups.get(parsed.field)
@@ -163,40 +163,37 @@ export function applyStateCells(base: LibraryState, cells: readonly CellValue[])
     const kind = STATE_FIELD_KIND[field]
     const cur = base[field]
     if (kind === 'set') {
-      const rec = cur !== null && typeof cur === 'object' && !Array.isArray(cur) ? (cur as Record<string, unknown>) : {}
-      const ids = applyElemEntries<string>(
-        Object.keys(rec).filter((id) => rec[id] === true),
-        entries,
-        (s) => s,
-        (_ev, elem) => elem,
-      )
-      next[field] = Object.fromEntries(ids.map((id) => [id, true]))
+      const baseIds = cur !== null && typeof cur === 'object' && !Array.isArray(cur)
+        ? Object.entries(cur).filter(([, v]) => v === true).map(([id]) => id)
+        : []
+      const ids = applyElemEntries<string>(baseIds, entries, (s) => s, (_ev, elem) => elem)
+      Object.assign(next, { [field]: Object.fromEntries(ids.map((id) => [id, true])) })
     } else if (kind === 'string-list') {
-      next[field] = applyElemEntries<string>(
-        Array.isArray(cur) ? (cur as unknown[]).filter((x): x is string => typeof x === 'string') : [],
-        entries,
-        (s) => s,
-        (_ev, elem) => elem,
-      )
+      const list = Array.isArray(cur) ? cur.filter((x): x is string => typeof x === 'string') : []
+      Object.assign(next, {
+        [field]: applyElemEntries<string>(list, entries, (s) => s, (_ev, elem) => elem),
+      })
     } else if (kind === 'records') {
-      next[field] = applyElemEntries<unknown>(
-        Array.isArray(cur) ? cur : [],
-        entries,
-        recordId,
-        (ev) => (ev.item === undefined ? undefined : ev.item),
-      )
+      Object.assign(next, {
+        [field]: applyElemEntries<unknown>(
+          Array.isArray(cur) ? cur : [],
+          entries,
+          recordId,
+          (ev) => (ev.item === undefined ? undefined : ev.item),
+        ),
+      })
     } else if (kind === 'map') {
-      const rec = cur !== null && typeof cur === 'object' && !Array.isArray(cur) ? (cur as Record<string, unknown>) : {}
-      const baseEntries = Object.entries(rec).map(([id, value]) => ({ id, value }))
+      const baseEntries = cur !== null && typeof cur === 'object' && !Array.isArray(cur)
+        ? Object.entries(cur).map(([id, value]) => ({ id, value }))
+        : []
       const items = applyElemEntries<{ id: string; value: unknown }>(
         baseEntries,
         entries,
         (x) => x.id,
         (ev, elem) => ('item' in ev ? { id: elem, value: ev.item } : undefined),
       )
-      next[field] = Object.fromEntries(items.map((x) => [x.id, x.value]))
+      Object.assign(next, { [field]: Object.fromEntries(items.map((x) => [x.id, x.value])) })
     }
   }
-  // `next` 由字段表上的 kind 逐字段投影，形状由上面的分支保证；统一断言到精确类型
-  return next as unknown as LibraryState
+  return next
 }

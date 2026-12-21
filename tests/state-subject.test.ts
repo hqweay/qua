@@ -43,8 +43,8 @@ test('主语表：落盘形状由表派生——设备字节不含库主语字�
     folded: { b1: true },
     bodyFolded: { b2: true },
   }
-  const device = devicePrefsOf(state.prefs) as Record<string, unknown>
-  const lib = libraryStateOf(state) as unknown as Record<string, unknown>
+  const device = devicePrefsOf(state.prefs)
+  const lib = libraryStateOf(state)
 
   for (const key of DEVICE_PREF_KEYS) assert.equal(key in device, true, `设备字节漏了本机字段 ${key}`)
   for (const key of LIBRARY_PREF_KEYS) assert.equal(key in device, false, `设备字节不应写库字段 ${key}`)
@@ -59,7 +59,7 @@ test('主语表：落盘形状由表派生——设备字节不含库主语字�
   assert.deepEqual(Object.keys(lib).sort(), [...libKeys].sort(), '库面形状必须恰好等于声明（含既有 keys 别名）')
   for (const key of DEVICE_PREF_KEYS) {
     if (key === 'keys') continue // 与库面 wire 别名 `keys` 同名（`libraryKeys` 的落盘名）
-    assert.equal(key in lib, false, `库面不应写本机字段 ${key}`)
+    assert.equal(Object.hasOwn(lib, key), false, `库面不应写本机字段 ${key}`)
   }
 
   const merged = mergeLibraryState(device, lib)

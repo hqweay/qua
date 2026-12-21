@@ -78,10 +78,8 @@ export type LibraryPrefKey = {
 export type DevicePrefKey = Exclude<PrefKey, LibraryPrefKey>
 
 /** 库态落盘名与 `Prefs` 字段名不同的唯一历史口径（`LibraryState.keys` 已是既有 settings 形状） */
-const LIBRARY_WIRE_NAME = { libraryKeys: 'keys' } as const
-type WireKey<K extends LibraryPrefKey> = K extends keyof typeof LIBRARY_WIRE_NAME
-  ? (typeof LIBRARY_WIRE_NAME)[K]
-  : K
+const LIBRARY_WIRE_NAME: Readonly<Partial<Record<LibraryPrefKey, string>>> = { libraryKeys: 'keys' }
+type WireKey<K extends LibraryPrefKey> = K extends 'libraryKeys' ? 'keys' : K
 
 const STATE_KEYS = Object.keys(STATE_SUBJECT) as StateKey[]
 export const LIBRARY_PREF_KEYS = STATE_KEYS.filter(
@@ -105,11 +103,15 @@ export interface StateSnapshotShape {
 
 /** 库侧那份 JSON：从当前状态按主语表挑出来，不再手抄字段清单 */
 export function libraryStateOf(state: StateSnapshotShape): LibraryState {
-  const out: Record<string, unknown> = { folded: state.folded, bodyFolded: state.bodyFolded }
+  // 键集由穷尽表 `LIBRARY_PREF_KEYS` 决定；边界只做一次断言，不经过 unknown 双重绕过
+  const entries: [string, unknown][] = [
+    ['folded', state.folded],
+    ['bodyFolded', state.bodyFolded],
+  ]
   for (const key of LIBRARY_PREF_KEYS) {
-    out[(LIBRARY_WIRE_NAME as Record<string, string>)[key] ?? key] = state.prefs[key]
+    entries.push([LIBRARY_WIRE_NAME[key] ?? key, state.prefs[key]])
   }
-  return out as unknown as LibraryState
+  return Object.fromEntries(entries) as LibraryState
 }
 
 /** 设备字节只装本机主语字段（库主语字段由库面单独承载，不再双写） */
@@ -139,7 +141,7 @@ export function mergeLibraryState(
   const merged: Record<string, unknown> = { ...(prefsRaw ?? {}) }
   const libRaw = (lib ?? {}) as Record<string, unknown>
   for (const key of LIBRARY_PREF_KEYS) {
-    merged[key] = libRaw[(LIBRARY_WIRE_NAME as Record<string, string>)[key] ?? key]
+    merged[key] = libRaw[LIBRARY_WIRE_NAME[key] ?? key]
   }
   return {
     prefs: normalizePrefs(merged as Partial<Prefs>, { desktop: true }),
