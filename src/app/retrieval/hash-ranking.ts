@@ -220,9 +220,15 @@ export function recentRankMap(recentIds: readonly string[]): Map<string, number>
   return new Map(recentIds.map((id, i) => [id, i]))
 }
 
-/** 截断提示文案：沿用既有 `ui.filter.resultCount`，无截断时返回 `undefined` */
-export function resultCountFooter(stats: { shown: number; total: number } | undefined): string | undefined {
-  if (!stats || stats.total <= stats.shown) return undefined
+/** 截断/未穷尽提示文案：未穷尽时不冒充精确总量，完整且截断时沿用既有 `ui.filter.resultCount` */
+export function resultCountFooter(
+  stats: { shown: number; total: number; complete?: boolean } | undefined,
+): string | undefined {
+  if (!stats) return undefined
+  if (stats.complete === false) {
+    return t('ui.retrieval.partialCount', { shown: stats.shown, total: stats.total })
+  }
+  if (stats.total <= stats.shown) return undefined
   return t('ui.filter.resultCount', { shown: stats.shown, total: stats.total })
 }
 

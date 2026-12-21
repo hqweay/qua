@@ -234,6 +234,7 @@ export const EN4 = {
   'ui.retrieval.tagEmpty': 'No matching tags; keep typing to create one',
   'ui.retrieval.instanceTitle': 'Instances · Keep typing to filter (backspace for all)',
   'ui.retrieval.instanceEmpty': 'No matching instances',
+  'ui.retrieval.partialCount': 'Showing {shown} / {total}+ (partial)',
   'ui.retrieval.newTag': 'New tag #{name}',
   'ui.retrieval.newTagHint': 'Created if it does not exist; a page with the same name also serves as a tag',
   'ui.retrieval.memberTitle': 'Members of #{name} · Keep typing to filter / create',

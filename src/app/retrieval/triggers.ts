@@ -27,9 +27,11 @@ import {
   primaryAliasOf,
   tagIdsOf,
   walkForest,
+  type Adjacency,
   type Block,
   type CtxKeys,
 } from '../../core/index.ts'
+import { descendantTagIds } from '../../core/identity/tag-tree.ts'
 import { resolveBindings } from '../../core/infra/bindings.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
@@ -116,7 +118,7 @@ export interface Trigger {
   /** 这次要列哪些行（随输入重建）*/
   source: (query: string) => Row[]
   /** 带总量信息与仅实例模式的查询（支持动态截断提示与 `##`） */
-  result?: (query: string, opts?: { instanceOnly?: boolean }) => HashRowResult
+  result?: (query: string, opts?: { instanceOnly?: boolean; complete?: boolean }) => HashRowResult
 }
 
 /* ------------------------------------------------------------ 斜杠（命令源）*/
@@ -191,6 +193,8 @@ function collectForestIndex(forest: readonly Block[]): {
 function buildInstanceGroup(
   all: readonly Block[],
   find: (id: string) => Block | undefined,
+  forest: readonly Block[],
+  adj: Adjacency,
   tags: readonly Block[],
   raw: string,
   deps: TriggerDeps,
@@ -201,13 +205,25 @@ function buildInstanceGroup(
 
   const tagById = new Map(tags.map((tag) => [tag.id, tag]))
   const matchedTagRanks = new Map<string, HashMatchRank>()
+  const matchedTagOwner = new Map<string, string>()
   const exactTagIds = new Set<string>()
   if (want !== '') {
     for (const tag of tags) {
       const rank = bestBlockNameMatch(tag, raw)
       if (!rank) continue
       matchedTagRanks.set(tag.id, rank)
+      matchedTagOwner.set(tag.id, tag.id)
       if (exactNameHit(tag, raw)) exactTagIds.add(tag.id)
+    }
+    // 沿标签层级（`_belongsTo`）展开命中：下级标签的成员也归入上级标签检索，但直接命中优先
+    for (const tag of tags) {
+      const parentRank = matchedTagRanks.get(tag.id)
+      if (!parentRank || matchedTagOwner.get(tag.id) !== tag.id) continue
+      for (const kidId of descendantTagIds(tag.id, forest, adj)) {
+        if (kidId === tag.id || matchedTagRanks.has(kidId)) continue
+        matchedTagRanks.set(kidId, { ...parentRank, sub: parentRank.sub + 1 })
+        matchedTagOwner.set(kidId, tag.id)
+      }
     }
   }
 
@@ -239,9 +255,13 @@ function buildInstanceGroup(
             return ra.tier - rc.tier || ra.sub - rc.sub || ra.pos - rc.pos || rc.score - ra.score
           })
         : []
-    const bestTagId = sortedTagIds[0] ?? validTagIds[0]!
+    const matchedDirectOrAnc = sortedTagIds[0]
+    const bestTagId =
+      matchedDirectOrAnc !== undefined
+        ? (matchedTagOwner.get(matchedDirectOrAnc) ?? matchedDirectOrAnc)
+        : validTagIds[0]!
     const bestTagRank: HashMatchRank | null =
-      sortedTagIds.length > 0 ? { ...matchedTagRanks.get(bestTagId)!, sourceRank: 1 } : null
+      matchedDirectOrAnc !== undefined ? { ...matchedTagRanks.get(matchedDirectOrAnc)!, sourceRank: 1 } : null
 
     const effectiveRank: HashMatchRank = ownRank ?? bestTagRank ?? EMPTY_RANK
     const owner = tagById.get(bestTagId)!
@@ -310,12 +330,13 @@ function buildInstanceGroup(
 export function hashResultOf(
   query: string,
   deps: TriggerDeps,
-  opts: { instanceOnly?: boolean } = {},
+  opts: { instanceOnly?: boolean; complete?: boolean } = {},
 ): HashRowResult {
   const forest = deps.forest()
   const raw = query.trim()
   const want = normalizeAlias(raw)
   const instanceOnly = opts.instanceOnly === true
+  const complete = opts.complete !== false
   const recent = recentRankMap(deps.recentIds())
   const { byId, all } = collectForestIndex(forest)
   const find = (id: string) => byId.get(id)
@@ -333,7 +354,7 @@ export function hashResultOf(
   })
 
   if (instanceOnly) {
-    const instGroup = buildInstanceGroup(all, find, choice.blocks, raw, deps, {
+    const instGroup = buildInstanceGroup(all, find, forest, choice.adj, choice.blocks, raw, deps, {
       instanceOnly: true,
       claimedIds: new Set(),
       recent,
@@ -342,6 +363,7 @@ export function hashResultOf(
       rows: instGroup.rows,
       shown: instGroup.rows.length,
       total: instGroup.total,
+      complete,
     }
   }
 
@@ -442,8 +464,8 @@ export function hashResultOf(
   }
   const pageRowsOut = pageHits.slice(0, HASH_GROUP_CAP).map((h) => h.row)
 
-  // ③ 实例组（匹配自身名称/别名/可读标题投影 及 所属标签；排除已被高组认领的块）
-  const instGroup = buildInstanceGroup(all, find, choice.blocks, raw, deps, {
+  // ③ 实例组（匹配自身名称/别名/可读标题投影 及 所属标签/下级标签；排除已被高组认领的块）
+  const instGroup = buildInstanceGroup(all, find, forest, choice.adj, choice.blocks, raw, deps, {
     instanceOnly: false,
     claimedIds,
     recent,
@@ -468,7 +490,7 @@ export function hashResultOf(
   const rows = [...tagRowsOut, ...pageRowsOut, ...instGroup.rows, ...create]
   const shown = tagRowsOut.length + pageRowsOut.length + instGroup.rows.length
   const total = tagHits.length + pageHits.length + instGroup.total
-  return { rows, shown, total }
+  return { rows, shown, total, complete }
 }
 
 function tagRows(query: string, deps: TriggerDeps): Row[] {

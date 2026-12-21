@@ -58,9 +58,17 @@ export interface HashRowResult {
   rows: Row[]
   shown: number
   total: number
+  /** `true` = 结果集合已穷尽，总量与判重可信；`false` = 部分装载未扫描全部 */
+  complete?: boolean
 }
 
-export function memberResultOf(tag: MemberTagRef, query: string, deps: MemberDeps): HashRowResult {
+export function memberResultOf(
+  tag: MemberTagRef,
+  query: string,
+  deps: MemberDeps,
+  opts: { complete?: boolean } = {},
+): HashRowResult {
+  const complete = opts.complete !== false
   const rows: Row[] = []
   const raw = query.trim()
   const want = normalizeAlias(raw)
@@ -138,7 +146,8 @@ export function memberResultOf(tag: MemberTagRef, query: string, deps: MemberDep
     rows.push(...hits.slice(0, INSTANCE_CAP).map((h) => h.row))
   }
   const shown = rows.length
-  if (raw !== '' && !exactExists.hit) {
+  // 未穷尽时不提供「新建实例」，避免库里尚有未装载的同名成员却被误建第二条
+  if (complete && raw !== '' && !exactExists.hit) {
     rows.push({
       id: `retrieval/newObj/${raw}`,
       label: t('ui.retrieval.newInstance', { name: raw }),
@@ -148,7 +157,7 @@ export function memberResultOf(tag: MemberTagRef, query: string, deps: MemberDep
       pick: { kind: 'newObj', name: raw, tagId: tag.tagId, tag: tag.name },
     })
   }
-  return { rows, shown, total }
+  return { rows, shown, total, complete }
 }
 
 export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): Row[] {

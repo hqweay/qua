@@ -16,6 +16,8 @@ import {
   type TriggerDeps,
 } from '../../app/retrieval/triggers.ts'
 import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
+import { createHashLoader, type HashLoader } from '../../app/boot/hash-load.ts'
+import type { QueryLoadDeps } from '../../app/boot/query-load.ts'
 import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
@@ -76,6 +78,12 @@ export interface RetrievalDeps {
    * 视图菜单晚于本片装配 ⇒ 闭包现取，不在构造期求值。
    */
   decorateBlockMenuRows?: (rows: Row[]) => Row[]
+  /** 工作集按需补全依赖（桌面部分装载时传入；Web 单库省略） */
+  queryLoad?: QueryLoadDeps
+  /** 当前库标识（切库时自动失效游标与在途异步结果） */
+  libraryKey?: () => string
+  /** 当前编辑器是否处于 IME 组合期（组合期不让异步旧响应覆盖浮层） */
+  isComposing?: () => boolean
 }
 
 export function setupRetrieval(deps: RetrievalDeps) {
@@ -257,6 +265,56 @@ const openAutomationMenu = (blockId: string): void => {
   let lastInstanceOnly = false
   let lastHit: TriggerQuery | null = null
   let dismissed: TriggerDismissed | null = null
+  /** 异步补全请求代次：换词、换模式、关浮层、选中、切库都会递增，旧响应一律丢弃 */
+  let asyncSeq = 0
+  let memberQuery = ''
+  const hashLoader: HashLoader | null = deps.queryLoad
+    ? createHashLoader(deps.queryLoad, { libraryKey: deps.libraryKey })
+    : null
+  const isPartialWorkset = (): boolean =>
+    Boolean(deps.queryLoad?.client && deps.queryLoad.workset && deps.queryLoad.store.partial)
+
+  function matchedTagIdsFromRows(rows: readonly Row[]): string[] {
+    const out: string[] = []
+    for (const r of rows) {
+      if (r.pick?.kind === 'tag' && r.group === 'retrieval/2-tag') out.push(r.pick.id)
+    }
+    return out
+  }
+
+  function scheduleHashLoad(query: string, instanceOnly: boolean, initialRows: readonly Row[]): void {
+    if (!hashLoader || !isPartialWorkset()) return
+    if (!instanceOnly && query.trim() === '') return
+    const token = ++asyncSeq
+    const gen = layers.generation()
+    const lib = deps.libraryKey?.() ?? ''
+    const isCurrent = (): boolean =>
+      token === asyncSeq &&
+      layers.open &&
+      layers.generation() === gen &&
+      triggerCh === '#' &&
+      !stageTag &&
+      !refNameStage &&
+      lastQuery === query &&
+      lastInstanceOnly === instanceOnly &&
+      (deps.libraryKey?.() ?? '') === lib &&
+      !(deps.isComposing?.() ?? false)
+    const trigger = triggers.get('#')
+    if (!trigger?.result) return
+    const apply = (complete: boolean): void => {
+      if (!isCurrent()) return
+      const next = trigger.result!(query, { instanceOnly, complete })
+      layers.setRows(next.rows)
+      layers.setFooter(resultCountFooter(next))
+    }
+    void hashLoader.ensureHash({
+      query,
+      instanceOnly,
+      matchedTagIds: matchedTagIdsFromRows(initialRows),
+      isCurrent,
+      onProgress: (p) => apply(p.complete),
+    })
+  }
 
   /**
    * **否决此刻的触发出现**：Esc／点外关掉浮层时字还留着（Esc 的口径——那段字
@@ -469,10 +527,13 @@ function openTrigger(
 ): void {
   const trigger = triggers.get(ch)
   if (!trigger) return
+  asyncSeq += 1
   triggerCh = ch
   lastQuery = query
   lastInstanceOnly = instanceOnly
-  const res = trigger.result ? trigger.result(query, { instanceOnly }) : undefined
+  const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
+  const initialComplete = !needAsync
+  const res = trigger.result ? trigger.result(query, { instanceOnly, complete: initialComplete }) : undefined
   const rows = res ? res.rows : trigger.source(query)
   const resolvedTitle =
     title ?? (ch === '#' && instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
@@ -499,11 +560,32 @@ function openTrigger(
       // 选中一行的路径也会先走这里，但 pickRow 当场清掉否决——抹词之后留否决
       // 会误伤「在同一位置重新敲触发字符」；别靠「下一发上报是 null」来失效它，
       // 下一次输入往往直接就是新命中，中间没有 null 上报。
+      asyncSeq += 1
       dismissCurrent()
       triggerCh = null
       lastInstanceOnly = false
     },
   })
+  if (needAsync) scheduleHashLoad(query, instanceOnly, rows)
+}
+
+/** 浮层已开且同字符更新查询／模式（`#` ↔ `##`） */
+function refreshTrigger(ch: TriggerChar, query: string, instanceOnly = false): void {
+  const trigger = triggers.get(ch)
+  if (!trigger || !layers.open) return
+  asyncSeq += 1
+  lastQuery = query
+  lastInstanceOnly = instanceOnly
+  const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
+  const res = trigger.result ? trigger.result(query, { instanceOnly, complete: !needAsync }) : undefined
+  const rows = res ? res.rows : trigger.source(query)
+  layers.setRows(rows)
+  if (ch === '#') {
+    layers.setTitle(instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
+    layers.setEmptyText(instanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText)
+    layers.setFooter(resultCountFooter(res))
+    if (needAsync) scheduleHashLoad(query, instanceOnly, rows)
+  }
 }
 
 /**
@@ -517,9 +599,12 @@ function openTrigger(
  * 落点仍走 `pickRow` ⇒ `acceptTrigger` 同一笔事务：抹掉 `#玩具`、（需要时）建记录、插露面。
  */
 function openMemberStage(tag: MemberTagRef): void {
+  asyncSeq += 1
   stageTag = tag
   triggerCh = null
-  const initial = memberResultOf(tag, '', triggerDeps)
+  memberQuery = ''
+  const needAsync = Boolean(hashLoader && isPartialWorkset() && tag.tagId)
+  const initial = memberResultOf(tag, '', triggerDeps, { complete: !needAsync })
   layers.openMenu({
     rows: initial.rows,
     anchor: getEd().caretRect(),
@@ -530,18 +615,49 @@ function openMemberStage(tag: MemberTagRef): void {
     emptyText: t('ui.retrieval.memberEmpty'),
     footer: resultCountFooter(initial),
     onPick: (row, mods) => {
+      asyncSeq += 1
       stageTag = null
       pickRow('#', row, mods)
     },
     onQuery: (q) => {
-      const next = memberResultOf(tag, q, triggerDeps)
+      memberQuery = q
+      const next = memberResultOf(tag, q, triggerDeps, { complete: !needAsync })
       layers.setRows(next.rows)
       layers.setFooter(resultCountFooter(next))
+      if (needAsync && tag.tagId) scheduleMemberLoad(tag, q)
     },
     onClose: () => {
       // 第二段 Esc 时第一段那串 `#名` 还在正文里：同样否决，回到正文继续打字不复活
+      asyncSeq += 1
       dismissCurrent()
       stageTag = null
+    },
+  })
+  if (needAsync && tag.tagId) scheduleMemberLoad(tag, '')
+}
+
+function scheduleMemberLoad(tag: MemberTagRef, query: string): void {
+  if (!hashLoader || !isPartialWorkset() || !tag.tagId) return
+  const token = ++asyncSeq
+  const gen = layers.generation()
+  const lib = deps.libraryKey?.() ?? ''
+  const tagId = tag.tagId
+  const isCurrent = (): boolean =>
+    token === asyncSeq &&
+    layers.open &&
+    layers.generation() === gen &&
+    stageTag?.tagId === tagId &&
+    memberQuery === query &&
+    (deps.libraryKey?.() ?? '') === lib &&
+    !(deps.isComposing?.() ?? false)
+  void hashLoader.ensureMembers({
+    tagId,
+    isCurrent,
+    onProgress: (p) => {
+      if (!isCurrent()) return
+      const next = memberResultOf(tag, query, triggerDeps, { complete: p.complete })
+      layers.setRows(next.rows)
+      layers.setFooter(resultCountFooter(next))
     },
   })
 }
@@ -1046,6 +1162,7 @@ function showMenu(req: MenuRequest): void {
     showMenu,
     openAutomationMenu,
     openTrigger,
+    refreshTrigger,
     openPagePicker,
     refreshSelectionBar,
     showSelectionRefPicker,

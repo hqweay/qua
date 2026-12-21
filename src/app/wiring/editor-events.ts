@@ -96,6 +96,7 @@ export interface EditorEventsDeps {
   getPopovers: () => ReturnType<typeof import('../../app/wiring/atom-popovers.ts').setupAtomPopovers>
   refPeek: ReturnType<typeof import('../../ui/block-refs/popover.ts').createRefPeek>
   openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string, instanceOnly?: boolean) => void
+  refreshTrigger?: (ch: TriggerChar, query: string, instanceOnly?: boolean) => void
   refreshSelectionBar: () => void
   showMenu: (req: MenuRequest) => void
   triggerState: import('../../app/wiring/retrieval.ts').TriggerState
@@ -103,7 +104,10 @@ export interface EditorEventsDeps {
     get(ch: TriggerChar):
       | {
           source(query: string): Row[]
-          result?(query: string, opts?: { instanceOnly?: boolean }): { rows: Row[]; shown: number; total: number }
+          result?(
+            query: string,
+            opts?: { instanceOnly?: boolean; complete?: boolean },
+          ): { rows: Row[]; shown: number; total: number; complete?: boolean }
           title: string
           emptyText: string
         }
@@ -149,7 +153,7 @@ export interface EditorEventsDeps {
 const RUN_PICK_ROWS = 50
 
 export function createEditorEvents(deps: EditorEventsDeps) {
-  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
+  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
 
   /**
    * **块下属性行的唯一渲染器**：编辑器（正文／编辑岛）与读态卡片共用这一份。
@@ -995,14 +999,18 @@ function viewEvents(
       const nextInstanceOnly = hit.ch === '#' && hit.instanceOnly === true
       if (triggerState.triggerCh === hit.ch && layers.open) {
         if (hit.query !== triggerState.lastQuery || nextInstanceOnly !== triggerState.lastInstanceOnly) {
-          triggerState.lastQuery = hit.query
-          triggerState.lastInstanceOnly = nextInstanceOnly
-          const res = trigger.result ? trigger.result(hit.query, { instanceOnly: nextInstanceOnly }) : undefined
-          layers.setRows(res ? res.rows : trigger.source(hit.query))
-          if (hit.ch === '#') {
-            layers.setTitle(nextInstanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
-            layers.setEmptyText(nextInstanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText)
-            layers.setFooter(resultCountFooter(res))
+          if (refreshTrigger) {
+            refreshTrigger(hit.ch, hit.query, nextInstanceOnly)
+          } else {
+            triggerState.lastQuery = hit.query
+            triggerState.lastInstanceOnly = nextInstanceOnly
+            const res = trigger.result ? trigger.result(hit.query, { instanceOnly: nextInstanceOnly }) : undefined
+            layers.setRows(res ? res.rows : trigger.source(hit.query))
+            if (hit.ch === '#') {
+              layers.setTitle(nextInstanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
+              layers.setEmptyText(nextInstanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText)
+              layers.setFooter(resultCountFooter(res))
+            }
           }
         }
         return

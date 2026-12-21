@@ -4141,6 +4141,7 @@ const {
   showMenu,
   openAutomationMenu,
   openTrigger,
+  refreshTrigger,
   openPagePicker,
   refreshSelectionBar,
   showSelectionRefPicker,
@@ -4160,6 +4161,10 @@ const {
   scheduleDeviceSave,
   // 视图菜单晚于本片装配：右键菜单里那两行改成级联，行/表单都经闭包现取
   decorateBlockMenuRows: (rows) => viewMenus.decorateBlockViewRows(rows),
+  // 工作集部分装载：# / ## / Shift+Enter 走候选流分页按需补全，Web 单库不传
+  ...(workset ? { queryLoad: { client: libraryClient, workset, store: blocks } } : {}),
+  libraryKey: () => desktopLibraryId,
+  isComposing: () => ed.probe.isComposing,
 })
 
 /**
@@ -5384,6 +5389,7 @@ const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = 
   },
   loadDocThen: (ids, then) => ensureDocsLoaded(ids, then),
   openTrigger,
+  refreshTrigger,
   refreshSelectionBar,
   triggers,
   getPanels: () => panels,
