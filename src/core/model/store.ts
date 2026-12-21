@@ -96,14 +96,18 @@ function relationDeltaOf(
   before: ReadonlyMap<string, readonly RelationEdge[] | undefined>,
   reset: boolean,
 ): RelationDelta {
-  if (reset) return { targets: [], reset: true }
+  if (reset) return { targets: [], sources: [], reset: true }
   const targets = new Set<string>()
+  const changedSources: string[] = []
   for (const id of sources) {
     const b = refTargetCountsOfEdges(before.get(id))
     const a = refTargetCountsOfEdges(index.outgoing.get(id))
-    for (const to of changedRefTargets(b, a)) targets.add(to)
+    const changed = changedRefTargets(b, a)
+    if (changed.length === 0) continue
+    changedSources.push(id)
+    for (const to of changed) targets.add(to)
   }
-  return { targets: [...targets], reset: false }
+  return { targets: [...targets], sources: changedSources, reset: false }
 }
 
 /**
@@ -138,6 +142,8 @@ function relationDeltaOf(
 export interface RelationDelta {
   /** 入向引用计数变了的目标（`reset` 时为空 —— 所有目标都该重取） */
   targets: readonly string[]
+  /** 出向引用边真的变了的源块：本地边集缓存按源替换，不必整表重取 */
+  sources: readonly string[]
   /** 关系表被整体重算：任何缓存的全库引用计数都不可信 */
   reset: boolean
 }
