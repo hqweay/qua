@@ -2719,7 +2719,11 @@ export class BlockEditor {
   selectionRect(): DOMRect | null {
     const s = document.getSelection()
     if (!s || s.rangeCount === 0 || s.isCollapsed) return null
-    const r = s.getRangeAt(0).getBoundingClientRect()
+    const range = s.getRangeAt(0)
+    // 选区必须落在本编辑器内：编辑器被隐藏/换面后浏览器仍可能留着旧 Range，
+    // 拿它锚定气泡会让激不出选区变化的离开场景把气泡留在屏幕上。
+    if (!this.container.contains(range.startContainer) || !this.container.contains(range.endContainer)) return null
+    const r = range.getBoundingClientRect()
     if (r.width === 0 && r.height === 0) return null
     return r
   }
@@ -5166,6 +5170,8 @@ export class BlockEditor {
 
   loadPage(doc: Doc, caret?: { blockId: string; off: number }, _collapseTargetId?: string, shells: readonly ShellCol[] = []): void {
     this.viewEpoch++
+    /** 旧页上的划选气泡只能留在旧页：装载会清掉 DOM 选区，但没有别的事件再通知气泡 */
+    const hadTextSelection = this.selectionRect() !== null
     /**
      * **换视图不再是「索引可能过期」的时机**。
      *
@@ -5235,6 +5241,8 @@ export class BlockEditor {
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()
     this.events.change?.('load')
+    // 换页/换视图后旧选区已清（或换成 caret）：只有确实划过字才需要让气泡自己退场
+    if (hadTextSelection) this.events.selChange?.()
     for (const fn of [...this.viewListeners]) fn()
   }
 
