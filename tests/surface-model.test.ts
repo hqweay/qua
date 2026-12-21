@@ -79,8 +79,8 @@ test('视口边界：上方放不下就翻到下方', () => {
 
 test('视口边界：跨轴溢出只钳位，仍紧贴锚点下边', () => {
   const right: Rect = { x: 950, y: 100, w: 40, h: 20 }
-  const r = solve({ size: SIZE, bounds: VIEW, constraints: [{ kind: 'anchor', rect: right, prefer: 'below', flip: true }] })
-  assert.deepEqual(r, { x: 800, y: 128, w: 200, h: 100 })
+  const r = solve({ size: SIZE, bounds: VIEW, constraints: [{ kind: 'anchor', rect: right, prefer: 'below', gap: 0, flip: true }] })
+  assert.deepEqual(r, { x: 800, y: 120, w: 200, h: 100 })
 })
 
 test('持有者：任一个在就活，全释放才退场', () => {

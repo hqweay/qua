@@ -57,7 +57,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
   let showTimer = 0
   let hideTimer = 0
 
-  const anchorScopeOf = (el: HTMLElement): Element | null => el.closest('.mount-editor, #editor, .surface')
+  const anchorScopeOf = (el: HTMLElement): Element | null => el.closest('[contenteditable="true"], .mount-editor, #editor, .surface')
 
   const armHideRelease = (): void => {
     clearTimeout(hideTimer)
@@ -84,7 +84,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
       }
       const r = live.getBoundingClientRect()
       anchorNear = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-      list.push({ kind: 'anchor', rect: { x: r.left, y: r.top, w: r.width, h: r.height }, prefer: 'below', flip: true })
+      list.push({ kind: 'anchor', rect: { x: r.left, y: r.top, w: r.width, h: r.height }, prefer: 'below', gap: 0, flip: true })
     } else if (
       !movedAt &&
       surface?.el.isConnected &&
