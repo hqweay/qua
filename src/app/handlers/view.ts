@@ -205,11 +205,12 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     if (!id) return false
     return app.addShortcut(id, a.side === 'right' ? 'right' : 'left')
   },
-  // 置顶当前块已打开的窗口；目标没开窗口 ⇒ false（面板里这条对它不可用）
+  // 置顶当前块已打开的窗口；`side` 给定时只动那一侧的摆放；目标没开窗口 ⇒ false
   'core.dock/top-window': (a, app) => {
     const id = typeof a.blockId === 'string' && a.blockId !== '' ? a.blockId : curBlock(app)
     if (!id) return false
-    return app.topWindow(id)
+    const side = a.side === 'left' || a.side === 'right' ? a.side : undefined
+    return app.topWindow(id, side)
   },
   'core.view/toggle-virtualize': (a, app) => {
     const on = typeof a.on === 'boolean' ? a.on : !app.ed.virtualize
@@ -233,7 +234,6 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
       prefix: 'block/',
       anchor: el?.getBoundingClientRect() ?? null,
       width: BLOCK_MENU_WIDTH,
-      title: t('menu.title.block'),
       // 这一块不在正文里（记录面/别处）⇒ 目标 ctx 走块级那一份
       target: { blockId: id, surface: el ? 'editor' : 'record' },
     })

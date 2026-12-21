@@ -222,11 +222,13 @@ test('引用目标：正文增删引用 ⇒ 第四参精确报出目标', () => 
 
   kb.tx((tx) => tx.patch(source.id, (b) => writeBlockContent(b, [...b.content, ref])))
   assert.deepEqual([...(delta?.targets ?? [])], [target.id], '插入引用 ⇒ 目标计数变了')
+  assert.deepEqual([...(delta?.sources ?? [])], [source.id], '插入引用 ⇒ 报出改动的源块')
   assert.equal(delta?.reset, false)
 
   delta = undefined
   kb.tx((tx) => tx.patch(source.id, (b) => writeBlockContent(b, [])))
   assert.deepEqual([...(delta?.targets ?? [])], [target.id], '删引用 ⇒ 改后边表里没有目标，仍要报出来')
+  assert.deepEqual([...(delta?.sources ?? [])], [source.id], '删引用也报出源块，缓存才能把旧边摘掉')
 })
 
 test('引用目标：删子树 ⇒ 源在子树深处的引用也报出来', () => {

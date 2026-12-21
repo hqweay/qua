@@ -27,15 +27,18 @@ export interface RefLookup {
 
 /** 透传判据：正文无可见文字且恰好一枚引用 ⇒ 目标 id；否则 `null` */
 export function passThroughRefTarget(block: Block): string | null {
+  return passThroughRefRun(block)?.to ?? null
+}
+
+export function passThroughRefRun(block: Block): RefRun | null {
   if (plainText(block.content).trim() !== '') return null
-  const refs: RefRun[] = []
+  let ref: RefRun | null = null
   for (const r of block.content) {
     if (r.t === 'text') continue
-    if (r.t !== 'ref') return null
-    refs.push(r)
+    if (r.t !== 'ref' || ref) return null
+    ref = r
   }
-  if (refs.length !== 1) return null
-  return refs[0].to ?? null
+  return ref
 }
 
 export interface TransparentRefStep {

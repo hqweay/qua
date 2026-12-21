@@ -70,7 +70,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 
 `src/core/` 复用自一个独立的输入面原型（按职责分片，口径不变） ＋ 三处扩展，**没有改动任何一条已验证口径**：
 
-复用：`uuidv7Hex` / `diffText` 前缀后缀 diff / `locate` / `flatten` / `splitBlockBefore` /
+复用：`uuidv7Hex` / `diffText` 前缀后缀 diff / `locate` / `flatten` / `splitBlockOnEnter` /
 `mergeIntoPrev` / `replaceBlockRange` / `normSel` / `blockIdsOf` / `fromBlockSet` / `selToTextRanges` /
 `UndoStack`（1200ms 合并窗口）/ `CommandLog`。
 

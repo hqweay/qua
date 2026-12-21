@@ -6,14 +6,14 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 
 | Key | What it does |
 |---|---|
-| `Enter` / `⇧Enter` | create a sibling / a child |
+| `Enter` / `⇧Enter` | split a block (left half stays in the original block, only the right half moves to a new block; first child when expanded with live children, otherwise next sibling; empty block above at line start) / new child block |
 | `Tab` / `⇧Tab` | indent / outdent |
 | `⌘⇧N` | new page (asks for a name; an existing page opens instead) |
 | `⌘⏎` | toggle to-do completion |
 | `⌘B` / `⌘I` / `⌘E` / `` ⌘` `` | bold / italic / highlight / inline code |
 | `⌘E` (collapsed caret at a format edge) | leave all inline formatting; per-axis keys then leave one axis |
 | `⌘⇧M` | clear all inline formatting |
-| `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / search tags, pages and instances (in that order) |
+| `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / search tags, pages and instances (in that order; `Enter` adds a block tag, `Alt+Enter` inserts an inline tag) |
 | `##` | instance-only search (matches owning tags and own name/alias; backspace one `#` to return to `#`; line-start `## ` remains a heading) |
 | `Enter` / `Alt+Enter` / `Shift+Enter` in `#` or `##` | assign the selected original block as a block tag (by id, never renaming/aliasing or moving it) / insert an inline tag / pick or create an instance (picking an existing instance in the second stage keeps a reference) |
 | `/` | insert menu at line start: to-do, callout, code block, math, query, image, table… |

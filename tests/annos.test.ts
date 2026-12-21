@@ -145,7 +145,7 @@ test('shiftAnnos / splitAnnos：合并平移、拆块两侧各归各块且 id �
   assert.deepEqual(parts.right, [{ id: 'b', range: { start: 1, end: 3 } }])
 })
 
-test('splitAnnos：跨切点的那条留在原块，不拆成两条（拆就要换新 id）', () => {
+test('splitAnnos：跨切点的那条归右半，不拆成两条（拆就要换新 id）', () => {
   const a: Anno = { id: 'a', range: { start: 3, end: 8 } }
   const parts = splitAnnos([a], 5)
   assert.equal(parts.left.length, 0)

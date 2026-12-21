@@ -154,7 +154,7 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
         // 行内 `[[页]]`：粗体＋淡化的双方括号；Shift+点击在侧槽开窗
         { text: '页引用写成 [[写作示范]]：粗体＋双方括号，点开就过去，不看正文也知道它指向别处。' },
         // 行内 `#名` 是**提及**，不写归属 —— 这是形状语言里最容易被误会的一条
-        { text: '正文里打 #功能 是一次提及：占正文一格，但**不会**替你打上标签。' },
+        { text: '正文里用 Alt+Enter 插入 #功能 是一次提及：占正文一格，但**不会**替你打上标签。' },
         // 归属在行尾：chip 由 `_tags` 决定，删正文里的字不会摘掉它
         { text: '行尾那枚 chip 才是归属：删掉正文里的提及，chip 还在；要摘标签得在抽屉或块菜单里显式摘。' },
         { text: '带字段的标签，chip 左侧有一枚三角——点开就地填值，不用绕去属性面板。' },
@@ -1241,6 +1241,7 @@ export function seedDock(): DockPrefs {
     },
     collapsedCards: {},
     pinnedCards: {},
+    windowFolds: {},
     seededDefaults: d.seededDefaults,
   }
 }

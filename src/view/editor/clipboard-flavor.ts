@@ -11,18 +11,90 @@
 import {
   MD_PAYLOAD_MAX_CHARS,
   isBlocksPayload,
+  isInlinePayload,
   isMdPayload,
   isTagPayload,
+  type ClipboardInlinePayload,
   type ClipboardMdPayload,
   type ClipboardPayload,
   type ClipboardRefs,
   type ClipboardTagPayload,
 } from '../../core/infra/clipboard-payload.ts'
+import { cloneRunsNewIds, isRun, normMarks, normalizeRuns, type AssetRun, type LinkRun, type MathRun, type RefRun, type Run } from '../../core/model/runs.ts'
 
-export type { ClipboardPayload, ClipboardRefs, ClipboardTagPayload }
+export type { ClipboardInlinePayload, ClipboardPayload, ClipboardRefs, ClipboardTagPayload }
 export { isTagPayload }
 
 const MARK = 'qua:refs:'
+const MAX_INLINE_LINES = 1000
+const MAX_INLINE_RUNS = 20000
+const MAX_INLINE_STRING = 200_000
+const MAX_RUN_ID = 128
+
+/** 剪贴板里的 run 也要按当前形状守卫：坏载荷或未来类型退回纯文本，不写半截进库 */
+function inlineRunOf(raw: unknown): Run | null {
+  if (!isRun(raw)) return null
+  const o = raw
+  const long = (s: string | undefined): boolean => s !== undefined && s.length > MAX_INLINE_STRING
+  if (o.t === 'text') {
+    if (o.v === '' || long(o.v)) return null
+    return o.marks ? { t: 'text', v: o.v, marks: normMarks(o.marks) } : { t: 'text', v: o.v }
+  }
+  if (o.id === '' || o.id.length > MAX_RUN_ID || /\s/.test(o.id)) return null
+  if (o.t === 'ref') {
+    const ref: RefRun = { id: o.id, t: 'ref' }
+    if (o.to !== undefined) {
+      if (o.to.length > MAX_RUN_ID) return null
+      if (o.to !== '') ref.to = o.to
+    }
+    if (o.date !== undefined) ref.date = o.date
+    if (o.flavor !== undefined) ref.flavor = '#'
+    if (long(o.anchor) || long(o.label)) return null
+    if (o.anchor !== undefined && o.anchor !== '') ref.anchor = o.anchor
+    if (o.label !== undefined) ref.label = o.label
+    if (o.marks) ref.marks = normMarks(o.marks)
+    return ref
+  }
+  if (o.t === 'link') {
+    if (long(o.v) || o.url === '' || long(o.url) || long(o.title)) return null
+    const link: LinkRun = { id: o.id, t: 'link', v: o.v, url: o.url }
+    if (o.title !== undefined && o.title !== '') link.title = o.title
+    if (o.marks) link.marks = normMarks(o.marks)
+    return link
+  }
+  if (o.t === 'asset') {
+    if (o.asset === '' || long(o.asset) || long(o.label)) return null
+    const asset: AssetRun = { id: o.id, t: 'asset', asset: o.asset }
+    if (o.label !== undefined) asset.label = o.label
+    return asset
+  }
+  if (o.t === 'math') {
+    if (long(o.tex)) return null
+    const math: MathRun = { id: o.id, t: 'math', tex: o.tex }
+    if (o.display === true) math.display = true
+    return math
+  }
+  return null
+}
+
+function inlineLinesOf(raw: unknown): Run[][] | null {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_INLINE_LINES) return null
+  const lines: Run[][] = []
+  let total = 0
+  for (const rawLine of raw) {
+    if (!Array.isArray(rawLine)) return null
+    const line: Run[] = []
+    for (const rawRun of rawLine) {
+      if (++total > MAX_INLINE_RUNS) return null
+      const run = inlineRunOf(rawRun)
+      if (!run) return null
+      line.push(run)
+    }
+    lines.push(line)
+  }
+  return total > 0 ? lines : null
+}
+
 
 /**
  * 编码成注释。载荷经 `encodeURIComponent`——它不产 `-`，注释结构不会被
@@ -56,6 +128,10 @@ export function readClipboardPayload(html: string | null | undefined): Clipboard
       if (typeof md !== 'string' || md === '' || md.length > MD_PAYLOAD_MAX_CHARS) return null
       const payload: ClipboardMdPayload = { kind: 'blocks-md', md }
       return payload
+    }
+    if (kind === 'inline') {
+      const lines = inlineLinesOf('lines' in raw ? raw.lines : undefined)
+      return lines ? { kind: 'inline', lines } : null
     }
     const ids = 'ids' in raw ? raw.ids : undefined
     if (!Array.isArray(ids) || ids.length === 0) return null
@@ -98,6 +174,17 @@ export function mdFromHtml(html: string | null | undefined): string | null {
 export function tagPayloadFromHtml(html: string | null | undefined): ClipboardTagPayload | null {
   const p = readClipboardPayload(html)
   return isTagPayload(p) ? p : null
+}
+
+/** 划选 run 切片读口：其它载荷返回 null */
+export function inlinePayloadFromHtml(html: string | null | undefined): ClipboardInlinePayload | null {
+  const p = readClipboardPayload(html)
+  return isInlinePayload(p) ? p : null
+}
+
+/** 粘贴时原子换新 id：run 的身份只属于这一处，目标身份（ref.to）原样保留 */
+export function freshInlineLines(lines: readonly (readonly Run[])[]): Run[][] {
+  return lines.map((line) => cloneRunsNewIds(normalizeRuns(line)))
 }
 
 const escapeHtml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')

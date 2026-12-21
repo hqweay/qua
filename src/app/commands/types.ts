@@ -147,6 +147,11 @@ export interface PageDeps {
   loadDocThen: (ids: readonly string[], then: () => void) => void
   /** 日记流装载窗口量视口与折叠态：命令层不碰 DOM，由装配层现取 */
   feedGeometry: () => FeedGeometry
+  /**
+   * 历史回放进入日记流时，旧视口锚点所在那一天的日期；不是历史回放或没有锚点 ⇒ ''。
+   * 装载窗口要据此装到那一天，否则锚点所在的更早天根本不在新窗口里。
+   */
+  replayFeedThrough: () => string
   /** 当前中心这一屏是不是日记流入口（单日聚焦不是；单根流也算） */
   isFeedView: () => boolean
   /**

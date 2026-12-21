@@ -6,7 +6,7 @@
  * 咬合变成显式的 deps 清单——一半来自 `setupDocks` 的返回（状态的家在那边），
  * 一半是装配层的活引用（换库/焦点切换会变的，一律现取，不传值）。
  */
-import { activeDockTab, aliasesOf, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type FoldSyncPort, type UtilityFaceId } from '../../core/index.ts'
+import { activeDockTab, aliasesOf, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -22,11 +22,12 @@ import { bindDockResize } from '../../ui/dock/dock-resize.ts'
 import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { pinnableEntries } from './pin-catalog.ts'
 import { blockIdentityIconOf } from './pin-bar-model.ts'
+import { createDockWindowFolds } from './dock-window-folds.ts'
 
 export interface DockMenusDeps {
   /* —— 来自 setupDocks 的返回（内部状态的家在那边，这里只消费）—— */
   cardStateFor: (side: 'left' | 'right', key: string, tabId?: string) => DockCardState
-  closeCard: (side: 'left' | 'right', key: string) => void
+  closeCard: (side: 'left' | 'right', key: string, tabId?: string) => void
   windowLabel: (blockId: string) => string
   addDockEntry: (side: 'left' | 'right', entry: DockEntry) => boolean
   addDerived: (side: 'left' | 'right', id: DerivedCardId) => void
@@ -57,8 +58,6 @@ export interface DockMenusDeps {
   setEd: (ed: BlockEditor) => void
   getMainEd: () => BlockEditor
   store: BlockStore
-  /** 窗口卡与正文共用的折叠同步桥（装配层持有，与正文编辑器同一份真相） */
-  folds: FoldSyncPort
   /** 写事务的唯一入口（source 由发起写的那台编辑器自己注入；见 `Run`） */
   run: Run
   wireEditor: (editor: BlockEditor, change: ViewEvents['change'], via: string, inlineViewBodies?: boolean) => void
@@ -69,7 +68,7 @@ export interface DockMenusDeps {
     surface: 'inline' | 'dock',
   ) => ViewHost | null
   /** 窗口 body 尾部挂载区（装配层的同一台组件，宿主固定＝窗口块） */
-  mountWindowArea: (block: import('../../core/index.ts').Block) => MountArea
+  mountWindowArea: (block: import('../../core/index.ts').Block, scopeKey?: string) => MountArea
   syncSections: () => void
   scheduleSave: () => void
   scheduleBadge: () => void
@@ -183,7 +182,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
             st.onTogglePin?.()
             return
           case 'top':
-            void deps.getRegistry().invoke('core.dock/top-window', { blockId }, 'dock')
+            void deps.getRegistry().invoke('core.dock/top-window', { blockId, side }, 'dock')
             return
           case 'focus':
             void deps.getRegistry().invoke('core.block/focus-block', { blockId }, 'dock')
@@ -458,9 +457,9 @@ export function setupCardMenus(deps: DockMenusDeps) {
      */
     write: editorRun(deps.run, () => deps.getEd()),
     kb: deps.kb,
-    folds: deps.folds,
+    folds: createDockWindowFolds(side, deps.prefs, deps.scheduleDeviceSave),
     label: deps.windowLabel,
-    onClose: (blockId) => deps.closeCard(side, blockId),
+    onClose: (blockId, tabId) => deps.closeCard(side, blockId, tabId),
     /**
      * 窗口编辑器也接**整份** `viewEvents`（与挂载区/查询结果同一条口径）。
      *
@@ -473,7 +472,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
      * 与中心同一条规则，只是容器换了 —— 不是第二种窗口语义。
      */
     mountViewRoot: (block, into, source) => deps.mountViewRoot(block, into, source, 'dock'),
-    mountArea: (block) => deps.mountWindowArea(block),
+    mountArea: (block, instanceKey) => deps.mountWindowArea(block, `${side}:${instanceKey}`),
     onFocus: (editor) => {
       deps.setEd(editor)
       deps.scheduleBadge()

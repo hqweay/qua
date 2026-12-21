@@ -128,7 +128,7 @@ export function shiftAnnos(annos: readonly Anno[] | undefined, at: number): Anno
 }
 
 /**
- * 拆块：切点两侧的 annos 各归各块；跨切点的那条**留在原块**，不拆成两条 ——
+ * 拆块：切点两侧的 annos 各归各块；跨切点的那条**归右半**，不拆成两条 ——
  * 拆就要生成新 id，而 id 是引用目标。左半 range 不变，右半减 `off`；跨切点的
  * 裁成右半那截（quote 仍在，下次重定位还能找回完整句子）。
  */

@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BLOCK_MIME, CARD_MIME, TAB_MIME, TAG_MIME, clearDragBlock, clearDragTag, currentDraggedId, currentDraggedTagId, draggedBlockId, draggedTagHostId, draggedTagId, hasBlockPayload, hasInternalPayload, hasTagPayload, isBlockId, resolveDropPlace, setDragBlock, setDragTag } from '../src/view/dnd.ts'
+import { BLOCK_MIME, CARD_MIME, TAB_MIME, TAG_MIME, clearDragBlock, clearDragTag, currentDraggedBlockFolds, currentDraggedId, currentDraggedTagId, draggedBlockId, draggedTagHostId, draggedTagId, hasBlockPayload, hasInternalPayload, hasTagPayload, isBlockId, resolveDropPlace, setDragBlock, setDragBlockFolds, setDragTag } from '../src/view/dnd.ts'
 
 const ID = '0123456789abcdef0123456789abcdef'
 
@@ -37,6 +37,24 @@ test('setDragBlock 之后「现在拖的是谁」是它，载荷里只有块 id�
   assert.equal(dt.effectAllowed, 'all')
   clearDragBlock()
   assert.equal(currentDraggedId(), null)
+})
+
+test('drag 源折叠快照：随拖源记录、按块 id 取拷贝、新拖/清拖不带旧快照', () => {
+  const snapshot = { folded: { root: true, hidden: true }, bodyFolded: { body: true } }
+  setDragBlock(fakeDt(), ID)
+  assert.equal(currentDraggedBlockFolds(ID), null, '没有实际编辑器来源 ⇒ 无快照')
+  setDragBlockFolds(snapshot)
+  const got = currentDraggedBlockFolds(ID)
+  assert.deepEqual(got, snapshot)
+  assert.notEqual(got!.folded, snapshot.folded, '取回的是拷贝，改它不污染拖拽记忆')
+  got!.folded.injected = true
+  assert.deepEqual(currentDraggedBlockFolds(ID), snapshot)
+  const otherId = 'ffffffffffffffffffffffffffffffff'
+  assert.equal(currentDraggedBlockFolds(otherId), null, '不是这次拖的块 ⇒ 不给快照')
+  clearDragBlock()
+  assert.equal(currentDraggedBlockFolds(ID), null, '清拖清掉快照')
+  setDragBlock(fakeDt(), ID)
+  assert.equal(currentDraggedBlockFolds(ID), null, '新一次拖拽不继承上一次快照')
 })
 
 test('draggedBlockId：只认块载荷，且形状不对一律 null（不猜、不兜底）', () => {

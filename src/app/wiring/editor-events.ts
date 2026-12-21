@@ -690,7 +690,6 @@ function viewEvents(
             anchor: rect,
             width: BLOCK_MENU_WIDTH,
             target: { blockId: block.id, surface: 'editor' },
-            title: t('menu.title.block'),
           })
         },
         // ⌘↵：与正文同一条键位解析——这里只造事件，命令与参数由 resolveKey 决定
@@ -1374,7 +1373,6 @@ function viewEvents(
         // 行会被 placeCaret/重渲染换节点，只靠元素身份 toggle 会断成「关了又开」。
         ...(trigger ? { trigger } : {}),
         triggerKey: `block:${blockId}`,
-        title: t('menu.title.block'),
         // 右键落在露面行上（投影行的绑源块标／镜像岛里的源行）：菜单开在源上，
         // 附**这一次露面自己的两件事**——露面块 id 只有打开这一刻才知道，走现算追加项。
         // 「看法」必须有：镜像行没有任何别的路径够到指针菜单（跟随源／固定大纲／命名视图），

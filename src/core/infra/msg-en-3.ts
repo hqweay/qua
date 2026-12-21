@@ -599,7 +599,6 @@ export const EN3 = {
   'menu.kw.embed': 'embed',
   'menu.kw.view': 'view',
   'menu.kw.mermaid': 'diagram chart flow',
-  'menu.title.block': 'Block menu',
   'menu.title.code': 'Code block',
   'menu.title.copy': 'Copy',
   'menu.title.insert': 'Insert',

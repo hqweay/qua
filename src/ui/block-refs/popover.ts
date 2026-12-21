@@ -46,10 +46,27 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
   let loadedHost = ''
   let hostId = ''
   let anchorEl: HTMLElement | null = null
+  /** 锚点所在表面：同一块在正文/侧槽/浮面各有一枚徽标，重画后先在本面里找，别跨面乱跳 */
+  let anchorScope: Element | null = null
+  /** 上一次锚点中心：旧节点被摘掉后，多个候选里取离它最近的那一枚 */
+  let anchorNear: { x: number; y: number } | null = null
+  /** 指针在浮面上（页滚动时锚点行可能被虚拟化暂时摘掉，用它把面顶住） */
+  let pointerOnSurface = false
   /** 拖过的落点：跨 hover 记住，下次开还是那个位置（工作区级 pin 的前身） */
   let movedAt: { x: number; y: number } | null = null
   let showTimer = 0
   let hideTimer = 0
+
+  const anchorScopeOf = (el: HTMLElement): Element | null => el.closest('[contenteditable="true"], .mount-editor, #editor, .surface')
+
+  const armHideRelease = (): void => {
+    clearTimeout(hideTimer)
+    hideTimer = window.setTimeout(() => {
+      hideTimer = 0
+      if (pointerOnSurface) return
+      surface?.holders.release('chip')
+    }, PEEK_HIDE_GRACE)
+  }
 
   const areaOf = (): MountArea => {
     area ??= deps.createArea(() => loadedHost)
@@ -58,11 +75,24 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
 
   /** 约束是**每次现取快照**：锚点会动、会被重画、会消失 */
   const constraints = (): readonly Constraint[] => {
-    const live = anchorEl ? liveRefBadgeOf(anchorEl, hostId) : null
+    const live = anchorEl ? liveRefBadgeOf(anchorEl, hostId, { scope: anchorScope, near: anchorNear }) : null
     const list: Constraint[] = []
     if (live?.isConnected) {
+      if (live !== anchorEl) {
+        anchorEl = live
+        anchorScope = anchorScopeOf(live)
+      }
       const r = live.getBoundingClientRect()
-      list.push({ kind: 'anchor', rect: { x: r.left, y: r.top, w: r.width, h: r.height }, prefer: 'below', flip: true })
+      anchorNear = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+      list.push({ kind: 'anchor', rect: { x: r.left, y: r.top, w: r.width, h: r.height }, prefer: 'below', gap: 0, flip: true })
+    } else if (
+      !movedAt &&
+      surface?.el.isConnected &&
+      (pointerOnSurface || surface.el.contains(document.activeElement))
+    ) {
+      // 滚动中的虚拟化重画会把锚点行暂时摘掉；指针/焦点还在浮面上就还有存在的理由，用当前落位顶住
+      const r = surface.el.getBoundingClientRect()
+      list.push({ kind: 'at', x: r.left, y: r.top })
     }
     if (movedAt) list.push({ kind: 'at', x: movedAt.x, y: movedAt.y })
     return list
@@ -70,6 +100,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
 
   /** 候选没穷尽时不开面：这道闸与块链接预览共用 refs-ready，失败/换目标都只在一处判 */
   const open = (): void => {
+    showTimer = 0
     if (!hostId) return
     const id = hostId
     deps.ready.whenReady(id, () => {
@@ -98,12 +129,31 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
         movedAt = { x, y }
       },
       onDismiss: () => {
+        clearTimeout(showTimer)
+        clearTimeout(hideTimer)
+        showTimer = 0
+        hideTimer = 0
+        pointerOnSurface = false
         surface = null
+        hostId = ''
+        anchorEl = null
+        anchorScope = null
+        anchorNear = null
         deps.ready.invalidate()
       },
-      onPointerEnter: () => clearTimeout(hideTimer),
+      onPointerEnter: () => {
+        clearTimeout(hideTimer)
+        hideTimer = 0
+        pointerOnSurface = true
+      },
+      onPointerLeave: () => {
+        pointerOnSurface = false
+        armHideRelease()
+      },
     })
     surface.el.classList.add('ref-peek')
+    // `.ref-peek` 带的 min-width / body padding 会影响尺寸：初始求解在 class 之前量过，补一次重解
+    surface.reflow()
   }
 
   /** 全局委托，不逐枚 chip 绑事件：徽标随块行重画是常态，逐绑必漏 */
@@ -114,14 +164,31 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
     const id = el.dataset.refCountFor ?? ''
     if (id === '') return
     clearTimeout(hideTimer)
-    if (surface?.el.isConnected && id === hostId) return
-    clearTimeout(showTimer)
-    if (id !== hostId) deps.ready.invalidate()
+    hideTimer = 0
+    const sameTarget = id === hostId
+    const sameAnchor = el === anchorEl
+    if (sameTarget && sameAnchor && surface?.el.isConnected) {
+      surface.holders.set('chip', 'pointer')
+      return
+    }
+    if (!sameTarget) deps.ready.invalidate()
     hostId = id
     anchorEl = el
-    // 浮面已经开着时沿一列块扫过去：立即换宿主，别等延迟（否则短暂显示旧块的反链）
-    if (surface?.el.isConnected) open()
-    else showTimer = window.setTimeout(open, PEEK_CHIP_SHOW_DELAY)
+    anchorScope = anchorScopeOf(el)
+    const r = el.getBoundingClientRect()
+    anchorNear = { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    clearTimeout(showTimer)
+    showTimer = 0
+    if (surface?.el.isConnected) {
+      // 浮面已开着：换目标换内容；同一目标只换锚点（例如同一块在另一台编辑器的徽标）
+      if (!sameTarget) open()
+      else {
+        surface.reflow()
+        surface.holders.set('chip', 'pointer')
+      }
+      return
+    }
+    showTimer = window.setTimeout(open, PEEK_CHIP_SHOW_DELAY)
   }
 
   const onOut = (e: MouseEvent): void => {
@@ -130,8 +197,8 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
     const next = e.relatedTarget
     if (next instanceof Node && (el.contains(next) || surface?.el.contains(next))) return
     clearTimeout(showTimer)
-    clearTimeout(hideTimer)
-    hideTimer = window.setTimeout(() => surface?.holders.release('chip'), PEEK_HIDE_GRACE)
+    showTimer = 0
+    armHideRelease()
   }
 
   document.addEventListener('mouseover', onOver)
@@ -140,6 +207,8 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
   const close = (): void => {
     clearTimeout(showTimer)
     clearTimeout(hideTimer)
+    showTimer = 0
+    hideTimer = 0
     deps.ready.invalidate()
     surface?.dismiss()
   }

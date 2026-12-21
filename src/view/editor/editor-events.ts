@@ -13,18 +13,19 @@
  *   1. **组合期（IME composing）不重渲染该块**——否则会打断输入法，`compositionend` 后才补渲染；
  *   2. **键位一个都不在这里处理**——全部交给绑定表，这里只碰「输入与拖拽」。
  */
-import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, trashDropHint, type DropPlace } from '../dnd.ts'
+import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, setDragBlockFolds, trashDropHint, type DropPlace } from '../dnd.ts'
 import { clipboardAssetFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
 import { ROW_FLOW_CLASS, rowTxEl } from './row-dom.ts'
-import { mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
+import { buildCopyHtml, inlinePayloadFromHtml, mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ClipboardRefs, ClipboardTagPayload } from './clipboard-flavor.ts'
 import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
-import type { RunWithId } from '../../core/model/runs.ts'
+import type { Run, RunWithId } from '../../core/model/runs.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
 import type { ShellCol } from '../../core/query/feed.ts'
+import type { FoldSnapshot } from '../../core/views/fold-sync.ts'
 import type { Content } from '../../core/model/runs.ts'
 import { isCommittedTextInput } from '../../core/infra/ime.ts'
 import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../../core/views/open.ts'
@@ -158,6 +159,8 @@ export interface EditorBridge {
   blankArea: HTMLElement
   /** 某个 DOM 节点属于哪个块 */
   blockOf: (node: Node | null) => string | null
+  /** 起拖那一刻本编辑器当前生效的折叠快照（供侧槽新增摆放一次性复制来源状态） */
+  dragFoldSnapshot?: () => FoldSnapshot | null
   /** 从 DOM 选区刷新模型选区 */
   syncSel: () => void
   /** 光标当前落在哪个块（没有就是 null）。`focusout` 靠它判断「离开的是哪一行」 */
@@ -268,10 +271,17 @@ export interface EditorBridge {
   /** 拖拽提示的标签名；未接退回 id */
   tagLabel?: (tagId: string) => string
   /**
-   * 划选复制投影：选区含行内原子时，给出「贴到外部该出现的字」（引用出现解析目标名）。
+   * 划选复制投影：选区含行内原子时，给出外部纯文本投影与原始 run 行切片。
    * `null` ＝ 没有有效选区或选区全是文字 ⇒ 调用方放行原生复制，行为零变化。
    */
-  copySelectionText: () => { ids: string[]; text: string } | null
+  copySelectionText: () => { ids: string[]; text: string; lines: Run[][] } | null
+  /** 划选 ⌘X：剪贴板已写入后从模型删掉选区（跨块/同块同一条删除口径，一笔可撤销） */
+  deleteSelectionForCut: () => boolean
+  /** 粘贴一份行内切片载荷：落光标／替换块内选区，或按块选区落成新块 */
+  pasteInlineRuns: (
+    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
+    lines: readonly (readonly Run[])[],
+  ) => 'pasted' | 'gone' | 'refused'
   /**
    * 粘贴一份带引用味的载荷（`text/html` 注释里解析出来的）：剪切味＝移动到落点后，
    * 引用味＝落点处插引用原子。返回 `gone` ＝ 剪切味的源块已都不在（已按文本降级）。
@@ -1030,22 +1040,30 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   })
 
   /**
-   * **复制的正文味 + 会话账**。
+   * **复制的正文味 + 行内载荷 + 会话账**。
    *
    * 划选若含行内原子，原生选区会把 `user-select:none` 的原子整格吞掉 ⇒ 用模型投影
-   * 覆盖 `text/plain`（引用出现解析目标名）。纯文字选区不动剪贴板，行为零变化。
+   * 覆盖 `text/plain`（引用出现解析目标名），并把原始 run 行切片写进 `text/html`
+   * 注释载荷（本应用贴回时保类型/目标身份/顺序与混排；外部应用只看到正文）。
+   * 纯文字选区不动剪贴板，行为零变化。
    *
    * 会话账仍要记：它不是自定义 MIME（Chromium 在 copy 事件里写自定义类型读不回，
    * 2026-10-30 实测），而是「块 id + 这次贴出去的字」；粘贴为… 读回文本对得上才用，
    * 对不上（用户在别处复制过）就退回纯文本并说一句实话。块上 ⌘C 的引用味由命令
    * 路径另写 HTML 载荷，与这里无关。
    */
+  const writeSelectionClipboard = (e: ClipboardEvent, picked: { ids: string[]; text: string; lines: Run[][] }): boolean => {
+    if (!e.clipboardData) return false
+    e.clipboardData.setData('text/plain', picked.text)
+    e.clipboardData.setData('text/html', buildCopyHtml(picked.text, { kind: 'inline', lines: picked.lines }))
+    e.preventDefault()
+    return true
+  }
+
   on(c, 'copy', (e: Event) => {
+    const ce = e as ClipboardEvent
     const picked = br.copySelectionText()
-    if (picked && (e as ClipboardEvent).clipboardData) {
-      const ce = e as ClipboardEvent
-      ce.clipboardData!.setData('text/plain', picked.text)
-      ce.preventDefault()
+    if (picked && writeSelectionClipboard(ce, picked)) {
       br.onCopy?.(picked.ids, picked.text)
       return
     }
@@ -1053,6 +1071,14 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const id = br.blockOf(sel?.anchorNode ?? null) ?? br.caretBlock()
     if (!id) return
     br.onCopy?.([id], sel?.toString() ?? '')
+  })
+
+  on(c, 'cut', (e: Event) => {
+    const ce = e as ClipboardEvent
+    const picked = br.copySelectionText()
+    if (!picked || !writeSelectionClipboard(ce, picked)) return
+    // preventDefault 已挡掉原生删 DOM；内容改由模型切片删除，撤销才回得到原 run
+    if (br.deleteSelectionForCut()) br.onCopy?.(picked.ids, picked.text)
   })
 
   /* ── 粘贴（多行 = 多块，**绝不把换行塞进一个块**）── */
@@ -1107,6 +1133,22 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const text = e.clipboardData?.getData('text/plain') ?? ''
     const html = e.clipboardData?.getData('text/html') ?? ''
     const uriList = e.clipboardData?.getData('text/uri-list') ?? ''
+    /**
+     * 划选行内切片（标签/引用/混排）：内部粘贴保留 run 身份；外部只看到
+     * text/plain 投影，损坏或缺失载荷照旧落到下面的路由/纯文本降级。
+     */
+    const inline = inlinePayloadFromHtml(html)
+    if (inline) {
+      br.syncSel()
+      if (br.hasBlockSelection()) {
+        br.pasteIntoSelection(null, text, html)
+        return
+      }
+      const target = br.pasteTarget()
+      if (!target) return
+      br.pasteInlineRuns(target, inline.lines)
+      return
+    }
     /**
      * 先认引用味（text/html 尾部的载荷注释）：本应用复制的块带身份来——
      * 剪切味贴成移动、引用味贴成引用；外部应用复制的没有注释，落回下面的结构/纯文本。
@@ -2041,6 +2083,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 它根本不派发 `dragstart` ⇒ ⌥ 的引用语义碰不到它。
      */
     setDragBlock(e.dataTransfer, handle.dataset.dragFor, clickModsOf(e).altKey)
+    setDragBlockFolds(br.dragFoldSnapshot?.() ?? null)
     // 预览换页面内 ghost（原生拖影是静态位图，补不了聚合动画）；系统拖影只留透明像素
     hideNativeDragImage(e.dataTransfer)
     br.beginDrag(handle.dataset.dragFor, fromTextSelection ? 'text' : 'block', {
