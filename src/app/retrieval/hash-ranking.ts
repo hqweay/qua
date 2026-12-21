@@ -1,13 +1,13 @@
 /**
  * `#` / `##` 检索排序与成员资格判据（纯函数，零 DOM）。
  *
- * 三组（标签 > 页面 > 实例）与 `Shift+Enter` 成员二级共用同一份：
+ * `#`（标签 > 页面，相关度优先、同等相关度标签优先）与 `##` 成员检索共用同一份：
  *   · 候选资格：标签成员栏（`memberSpecOf`）不排除带 `page` 露面或别名的记录，
- *     这里也只排除非记录身份（标签／日记／字段定义／查询／自动化）；
+ *     这里也只排除非记录身份（日记／字段定义／查询／自动化）；
  *   · 组内排名：完整名称精确 > 前缀 > 子串 > 拼音 > 子序；同档依次看
  *     来源（自身名先于所属标签）、匹配位置、既有 `matchScore`、主名优先、
- *     已有使用记录（`recentIds`）、最近修改（实例）与稳定键/原序；
- *   · 独立封顶：每组单独截断并汇总 `{ shown, total }`，防止单组淹没其他组。
+ *     已有使用记录（`recentIds`）、最近修改（成员）与稳定键/原序；
+ *   · 独立封顶：标签/页面各自截断并汇总 `{ shown, total }`，防止单组淹没其他组。
  */
 import {
   BELONGS_TO_PROP,
@@ -41,7 +41,7 @@ import { scanTerms } from '../../core/search/query.ts'
 /** 每组默认上限：标签／页面／实例各自独立封顶，互不淹没 */
 export const HASH_GROUP_CAP = 20
 
-/** 能否作为标签成员／实例候选：只排除非记录身份（标签／页面也允许作为实例，按实际成员关系判定） */
+/** 能否作为标签成员候选：只排除非记录身份（标签／页面也允许作为成员，按实际成员关系判定） */
 export function isInstanceMemberCandidate(b: Block): boolean {
   return (
     !isJournalBlock(b) &&
@@ -107,7 +107,7 @@ export interface HashSortKey {
   index: number
 }
 
-function compareCoreRank(a: HashMatchRank, b: HashMatchRank): number {
+export function compareCoreRank(a: HashMatchRank, b: HashMatchRank): number {
   return (
     a.sourceRank - b.sourceRank ||
     a.tier - b.tier ||

@@ -133,13 +133,14 @@ export interface TextRun {
 /**
  * 引用 run 的**互斥风味**：
  *   · `'#'` —— 普通/历史提及（行内标签按目标身份，指向带归属实例则呈实例胶囊）；
- *   · `'tag'` —— 主动 Alt+Enter 的**显式行内标签**（引用级语义，不看目标身份，始终呈行内标签）。
+ *   · `'tag'` —— 主动 Alt+Enter 的**显式行内标签**（不看目标身份，始终呈行内标签）；
+ *   · `'obj'` —— `##` 默认落点的**显式实例胶囊引用**（不看目标身份，始终呈空心胶囊）。
  */
-export type RefFlavor = '#' | 'tag'
+export type RefFlavor = '#' | 'tag' | 'obj'
 
-/** 这一枚 run 是否是提及风味（`#` 普通提及或 `tag` 显式行内标签） */
+/** 这一枚 run 是否是提及/引用风味（`#` 普通提及、`tag` 显式行内标签、`obj` 显式实例胶囊） */
 export function isMentionFlavor(v: unknown): v is RefFlavor {
-  return v === '#' || v === 'tag'
+  return v === '#' || v === 'tag' || v === 'obj'
 }
 
 /**
@@ -151,6 +152,8 @@ export function isMentionFlavor(v: unknown): v is RefFlavor {
  *   也决定边算分类提及还是引用（同一份判据：渲染层 `refKindOf`／边层 `relations.ts`）；
  * - `flavor: 'tag'` ＝ 显式行内标签（主动 Alt+Enter）：同类 run 的另一种互斥风味，
  *   不看目标身份，渲染/边层/复制/导出都按行内标签；历史 `'#'` 不重分类。
+ * - `flavor: 'obj'` ＝ 显式实例胶囊（`##` 默认 Enter）：不看目标身份，
+ *   渲染/边层/复制/导出都按实例胶囊；历史 `'#'` 仍按目标身份。
  * - `label` 与 `anchor` 是**两个文本键，回答两个不同的问题**（别合并、别互相代替）：
  *     · `anchor` —— 「用户想让**这一处**叫什么」（内容，与 `LinkRun.v` 同族）。
  *       有它就覆盖目标现算出来的名字；它属于**这一枚 run**，不属于任何块的正文。

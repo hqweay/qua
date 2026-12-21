@@ -136,7 +136,7 @@ export interface TriggerQuery {
   blockId: string
   /** 触发字符在这块正文投影里的 plain 偏移（`##` 时指向第一个 `#`） */
   from: number
-  /** 连续两个半角 `#` 切到的仅实例模式 */
+  /** 连续两个半角 `#` 切到的成员模式 */
   instanceOnly?: boolean
 }
 

@@ -22,6 +22,7 @@ function hashRowIcon(row: Row): string | undefined {
     case 'page':
       return 'lucide:file'
     case 'instance':
+      return row.icon !== undefined && row.icon !== '' ? row.icon : 'lucide:square-dashed'
     case 'block':
       return 'lucide:square-dashed'
     case 'newTag':

@@ -284,7 +284,7 @@ test('行内标签候选：正文 `#名` 进独立组，只归不提/只提不�
   )
 })
 
-test('显式 flavor:tag 行内标签不看目标身份，直接进 inlineTags；历史 # 仍按 isTagTarget', () => {
+test('显式 flavor:tag 行内标签不看目标身份，直接进 inlineTags；显式 obj 与历史 # 进引用组', () => {
   const page = b('page-x', '甲页', { props: { _aliases: ['甲页'], _lists: ['page'] } })
   const row: QuickFilterRow = {
     block: b('m-exp', '', { content: [...textRuns('见 '), { id: 'run-exp', t: 'ref', to: page.id, flavor: 'tag' }] }),
@@ -296,12 +296,17 @@ test('显式 flavor:tag 行内标签不看目标身份，直接进 inlineTags；
     path: [],
     tags: [],
   }
-  const c = quickFilterCandidates([row, legacy], {
+  const capsule: QuickFilterRow = {
+    block: b('m-capsule', '', { content: [{ id: 'run-capsule', t: 'ref', to: page.id, flavor: 'obj' }] }),
+    path: [],
+    tags: [],
+  }
+  const c = quickFilterCandidates([row, legacy, capsule], {
     labelOfId: (id) => (id === page.id ? '甲页' : ''),
     isTagTarget: () => false,
   })
   assert.deepEqual(c.inlineTags.map((x) => [x.label, x.count]), [['甲页', 1]], '只有显式 tag 进行内标签组')
-  assert.deepEqual(c.refs.map((x) => [x.label, x.count]), [['甲页', 1]], '历史 # 指向非标签类仍归引用组')
+  assert.deepEqual(c.refs.map((x) => [x.label, x.count]), [['甲页', 2]], '历史 # 与显式 obj 指向非标签类进引用组')
 })
 
 test('引用之下仍是合法 chip（快捷候选只留直接引用，不再重复一颗）', () => {

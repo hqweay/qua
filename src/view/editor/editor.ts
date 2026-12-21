@@ -4620,7 +4620,7 @@ export class BlockEditor {
     let text = ''
     if (run.t === 'ref') {
       const view = resolveRef((id) => this.store.find(id), run)
-      text = isMentionFlavor(run.flavor) ? `#${view.label}` : view.label
+      text = run.flavor === 'obj' ? view.label : isMentionFlavor(run.flavor) ? `#${view.label}` : view.label
     } else if (run.t === 'link') {
       text = run.v
     } else if (run.t === 'math') {
@@ -4678,7 +4678,7 @@ export class BlockEditor {
       const lookup = tagLookupOf(this.store.blocks, this.store)
       let target: Block | null = null
       try {
-        target = isMentionFlavor(run.flavor) ? ensureTagInTx(lookup, label, tx) : ensurePageInTx(lookup, label, tx)
+        target = isMentionFlavor(run.flavor) && run.flavor !== 'obj' ? ensureTagInTx(lookup, label, tx) : ensurePageInTx(lookup, label, tx)
       } catch (e) {
         // 名字被一个未装载的块占着 ⇒ 不按名字新建（新 id 指不到原来的目标）；留作 dangling
         if (e instanceof AliasClaimError) {

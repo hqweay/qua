@@ -36,10 +36,14 @@ export function migratePrefs(raw: unknown): unknown {
  * v55 → v56：`RefRun` 新增互斥风味 `'tag'`（主动 Alt+Enter 的显式行内标签）。
  * 旧数据只可能带 `'#'` 或缺席，语义不变、无需改写任何字段；抬版本只为把写入
  * 口径对齐到当前形状（之后保存即写 v56），绝不作废旧库。
+ * v56 → v57：`RefRun` 新增互斥风味 `'obj'`（`##` 默认 Enter 的显式实例胶囊引用）。
+ * 旧数据仍只带 `'#'`/`'tag'`/缺席，语义不变、零改写；同样无损抬版。
  */
 export function migrateWorkspace(raw: unknown, target: number): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
   const ws = raw as Record<string, unknown>
-  if (ws.version === 55 && target >= 56) return { ...ws, version: target }
+  if ((ws.version === 55 && target >= 56) || (ws.version === 56 && target >= 57)) {
+    return { ...ws, version: target }
+  }
   return raw
 }
