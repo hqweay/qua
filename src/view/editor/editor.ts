@@ -41,6 +41,7 @@ import {
   DOC_MODE_PROP,
   trashOf,
   normSel,
+  isCollapsed,
   tagIdsOf,
   typeDeclOf,
   selToTextRanges,
@@ -143,6 +144,15 @@ export interface ScrollAnchor {
 export interface ViewState {
   scroll: ScrollAnchor | null
   sel: Sel | null
+  /**
+   * DOM 选区的方向（anchor 在 focus 之后＝反向）；缺省＝正向。
+   * 模型 `Sel` 始终按文档序存两端，方向只在恢复时补回，不改变既有选区语义。
+   */
+  selBackward?: boolean
+}
+
+function selectionKey(s: Sel): string {
+  return `${s.aBlock}\0${s.aOff}\0${s.hBlock}\0${s.hOff}`
 }
 
 // 只取**类型**：`view` 拿不到实现，写入的落地方式归装配层（见 `Run`）
@@ -968,6 +978,8 @@ export class BlockEditor {
    * 用计数不用布尔：投影会嵌套（focusSelf → settleCaret → restoreSel → placeCaret）。
    */
   private selSyncGate = 0
+  /** 最近一次 DOM 选区的方向，与模型选区两端绑定；换了选区键即失效 */
+  private selDirection: { key: string; backward: boolean } | null = null
   /** 程序化把模型选区投影到 DOM 的这一段：DOM→模型同步让路，模型保持权威 */
   private projectingSel<T>(fn: () => T): T {
     this.selSyncGate++
@@ -2529,11 +2541,43 @@ export class BlockEditor {
       this.sel.hBlock === s.hBlock &&
       this.sel.hOff === s.hOff
     this.sel = s
+    this.rememberSelDirection(s)
     this.markCaret()
     if (!same) {
       this.bsel.paintTextCoverage()
       this.events.selChange?.()
     }
+  }
+
+  /** DOM 选区是不是反向（anchor 在 focus 之后）；塌缩/外部选区不算 */
+  private domSelectionBackward(sel: Selection | null = document.getSelection()): boolean {
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false
+    const anchor = sel.anchorNode
+    const focus = sel.focusNode
+    if (!anchor || !focus || !this.container.contains(anchor) || !this.container.contains(focus)) return false
+    if (anchor === focus) return sel.anchorOffset > sel.focusOffset
+    try {
+      const probe = document.createRange()
+      probe.setStart(anchor, sel.anchorOffset)
+      probe.collapse(true)
+      return probe.comparePoint(focus, sel.focusOffset) < 0
+    } catch {
+      return false
+    }
+  }
+
+  /** 把刚从 DOM 读到的方向与模型选区两端绑在一起记下（换选区自动失效） */
+  private rememberSelDirection(s: Sel): void {
+    if (isCollapsed(s)) {
+      this.selDirection = null
+      return
+    }
+    this.selDirection = { key: selectionKey(s), backward: this.domSelectionBackward() }
+  }
+
+  private selectionBackwardFor(s: Sel): boolean {
+    if (isCollapsed(s)) return false
+    return this.selDirection !== null && this.selDirection.key === selectionKey(s) && this.selDirection.backward
   }
 
   /**
@@ -2719,7 +2763,11 @@ export class BlockEditor {
   selectionRect(): DOMRect | null {
     const s = document.getSelection()
     if (!s || s.rangeCount === 0 || s.isCollapsed) return null
-    const r = s.getRangeAt(0).getBoundingClientRect()
+    const range = s.getRangeAt(0)
+    // 选区必须落在本编辑器内：编辑器被隐藏/换面后浏览器仍可能留着旧 Range，
+    // 拿它锚定气泡会让激不出选区变化的离开场景把气泡留在屏幕上。
+    if (!this.container.contains(range.startContainer) || !this.container.contains(range.endContainer)) return null
+    const r = range.getBoundingClientRect()
     if (r.width === 0 && r.height === 0) return null
     return r
   }
@@ -2879,6 +2927,7 @@ export class BlockEditor {
     if (!extend) s.removeAllRanges()
     s.addRange(r)
     this.sel = { aBlock: id, aOff: offset, hBlock: id, hOff: offset }
+    this.selDirection = null
     this.markCaret()
     /**
      * 写了模型选区就要宣布：这里先改 `sel`，随后到的 `selectionchange` 在 `syncSel`
@@ -3025,6 +3074,7 @@ export class BlockEditor {
     sel.removeAllRanges()
     sel.addRange(r)
     this.sel = { aBlock: id, aOff: 0, hBlock: id, hOff: action.len }
+    this.selDirection = null
     this.markCaret()
     this.events.selChange?.()
     return true
@@ -3032,47 +3082,82 @@ export class BlockEditor {
 
   /* --------------------------------------------------------- 块选区 */
 
-  private restoreSel(): void {
-    if (!this.sel) return
-    const r = this.sel
+  /** 模型选区的两端都仍在当前文档、可写、偏移合法、正文槽已挂载 */
+  private selEndpointsValid(s: Sel): boolean {
     const all = flatten(this.doc)
-    if (!all.some((b) => b.id === r.aBlock)) return
+    const a = all.find((b) => b.id === s.aBlock)
+    const h = all.find((b) => b.id === s.hBlock)
+    if (!a || !h || !canWriteText(a) || !canWriteText(h)) return false
+    if (s.aOff < 0 || s.hOff < 0 || s.aOff > plainLen(a.content) || s.hOff > plainLen(h.content)) return false
+    const aTx = this.txEl(s.aBlock)
+    const hTx = this.txEl(s.hBlock)
+    if (!aTx || !hTx) return false
+    return !aTx.closest('[data-readonly]') && !hTx.closest('[data-readonly]')
+  }
+
+  /** 把模型选区两端投回 DOM（保留 anchor/focus 方向）；调用方负责先校验 `selEndpointsValid` */
+  private applySelRange(s: Sel, backward: boolean): void {
+    const a = this.posAt(s.aBlock, s.aOff)
+    const h = this.posAt(s.hBlock, s.hOff)
+    if (!a || !h) return
+    const sel = document.getSelection()
+    if (!sel) return
     /**
-     * 没有**可写**正文槽的行不是插入点目标：把选区投影进去，`syncSel` → `reclaimCaret`
-     * 会把它当「跑出正文槽」顶回来，而模型选区还在 ⇒ 再投影一次，两边互相搬。
-     * 实测（2026-11-26）：↓ 从代码岛落到下一天的日期行，一秒上万次 `placeCaret`，
-     * 界面卡住且一个块都不建。光标可以不存在，但不能自激。
+     * 名字行藏起来时先把行叫出来再落 Range：`display:none` 里的选区在 Chrome
+     * 里不画光标（与 `placeCaret` 同一条）。
      */
-    const tx = this.txEl(r.aBlock)
-    if (!tx || tx.closest('[data-readonly]')) {
-      const block = locate(this.doc, r.aBlock)?.block ?? this.store.find(r.aBlock)
-      if (!block || !canWriteText(block)) this.sel = null
+    for (const id of new Set([s.aBlock, s.hBlock])) {
+      const row = this.blockEl(id)
+      if (row?.dataset.nameHidden === '1') row.dataset.caret = '1'
+    }
+    /**
+     * 用 `setBaseAndExtent` 而不是 Range/addRange：Range 只有文档序，反向划选会被
+     * 掰成正向。模型的 a/h 是归一化的两端，方向另记在 `selDirection` / `ViewState`。
+     */
+    if (backward) sel.setBaseAndExtent(h.node, h.off, a.node, a.off)
+    else sel.setBaseAndExtent(a.node, a.off, h.node, h.off)
+  }
+
+  private restoreSel(): void {
+    const s = this.sel
+    if (!s) return
+    if (!this.selEndpointsValid(s)) {
+      /**
+       * 目标块不在/不可写/偏移越界/槽没挂：不动当前 DOM 选区（不覆盖用户刚落的
+       * 新落点）；只有块结构本身失效才清掉模型记忆。
+       */
+      const all = flatten(this.doc)
+      const a = all.find((b) => b.id === s.aBlock)
+      const h = all.find((b) => b.id === s.hBlock)
+      if (!a || !h || !canWriteText(a) || !canWriteText(h)) {
+        this.sel = null
+        this.selDirection = null
+      }
       return
     }
-    this.placeCaret(r.aBlock, r.aOff)
+    if (isCollapsed(s)) {
+      this.placeCaret(s.aBlock, s.aOff)
+      return
+    }
+    this.applySelRange(s, this.selectionBackwardFor(s))
+    this.sel = s
+    this.markCaret()
+    this.bsel.paintTextCoverage()
+    this.events.selChange?.()
   }
 
   /**
-   * 把模型选区整段重新投回 DOM（含跨块 Range）。
+   * 把模型选区整段重新投回 DOM（含跨块 Range，保留方向）。
    *
    * 批量结构动作会重排行 DOM，原生 Range 随旧节点一起没掉；只按 `setSel` 的跨块
-   * 那档落一个末块光标，用户划的那一段就消失了。这里按归一化后的两端直接
-   * 建跨 `.tx` 的 Range——跨块选区本来就是浏览器的合法 Range。
+   * 那档落一个末块光标，用户划的那一段就消失了。
    */
   reprojectSel(): void {
     const s = this.sel
-    if (!s || (s.aBlock === s.hBlock && s.aOff === s.hOff)) return
-    const r = normSel(this.doc, s)
-    const a = this.posAt(r.startBlock, r.startOff)
-    const h = this.posAt(r.endBlock, r.endOff)
-    if (!a || !h) return
-    const range = document.createRange()
-    range.setStart(a.node, a.off)
-    range.setEnd(h.node, h.off)
-    const sel = document.getSelection()
-    if (!sel) return
-    sel.removeAllRanges()
-    sel.addRange(range)
+    if (!s || isCollapsed(s)) return
+    if (!this.selEndpointsValid(s)) return
+    this.applySelRange(s, this.selectionBackwardFor(s))
+    this.sel = s
     this.markCaret()
     this.bsel.paintTextCoverage()
     this.events.selChange?.()
@@ -3089,50 +3174,29 @@ export class BlockEditor {
     this.bsel.clearBlockSelection()
     if (!s) {
       this.sel = null
+      this.selDirection = null
       return
     }
     const a = locate(this.doc, s.aBlock)?.block ?? this.store.find(s.aBlock)
     const h = locate(this.doc, s.hBlock)?.block ?? this.store.find(s.hBlock)
     if (!a || !h || !canWriteText(a) || !canWriteText(h)) {
       this.sel = null
+      this.selDirection = null
       return
     }
-    if (s.aBlock === s.hBlock) {
-      /**
-       * 同上：`placeRange` 也会改写 `this.sel` ⇒ 先摆 DOM，再写回模型。
-       * ⚠️ 起点必须是 `s.aOff`，不能拿 `s.hOff` 盖掉：那会摆出一个**折叠** Range，
-       *    随后 `selectionchange` 把模型选区同步塌成光标，整段选区就丢了
-       *    （划选气泡靠 DOM Range 定位，取消浮层后就再也不回来）。
-       */
-      this.placeRange(s)
-      this.sel = s
-      return
-    }
-    // 跨块：先把 DOM 光标放到末块（`placeCaret` 会改写 `this.sel`），再写回模型选区
-    this.placeCaret(s.hBlock, s.hOff)
+    const backward = this.selectionBackwardFor(s)
+    this.placeRange(s, backward)
     this.sel = s
+    this.selDirection = isCollapsed(s) ? null : { key: selectionKey(s), backward }
   }
 
-  private placeRange(s: Sel): void {
-    if (s.aBlock !== s.hBlock) {
-      this.placeCaret(s.hBlock, s.hOff)
-      return
-    }
+  private placeRange(s: Sel, backward = this.selectionBackwardFor(s)): void {
     /**
      * ⚠️ **复用 `posAt`，不要在这里再抄一份「偏移 → DOM 位置」**：
      * 这一份漏了原子（`data-atom-id`），也不认「空块落到元素 0 位」那条
      * （见 `posAt` 的注释）——两处各判一次，空块上的输入法就会有一边仍然坏着。
      */
-    const a = this.posAt(s.aBlock, s.aOff)
-    const h = this.posAt(s.aBlock, s.hOff)
-    if (!a || !h) return
-    const r = document.createRange()
-    r.setStart(a.node, a.off)
-    r.setEnd(h.node, h.off)
-    const sel = document.getSelection()
-    if (!sel) return
-    sel.removeAllRanges()
-    sel.addRange(r)
+    this.applySelRange(s, backward)
     this.sel = s
   }
 
@@ -5162,6 +5226,8 @@ export class BlockEditor {
 
   loadPage(doc: Doc, caret?: { blockId: string; off: number }, _collapseTargetId?: string, shells: readonly ShellCol[] = []): void {
     this.viewEpoch++
+    /** 旧页上的划选气泡只能留在旧页：装载会清掉 DOM 选区，但没有别的事件再通知气泡 */
+    const hadTextSelection = this.selectionRect() !== null
     /**
      * **换视图不再是「索引可能过期」的时机**。
      *
@@ -5211,6 +5277,7 @@ export class BlockEditor {
     this.sel = caret && caretBlock && canWriteText(caretBlock)
       ? { aBlock: caret.blockId, aOff: caret.off, hBlock: caret.blockId, hOff: caret.off }
       : null
+    this.selDirection = null
     /**
      * **没有落点就要把本编辑器自己的 DOM 选区一起清掉**：换装载时 `renderAll` 会把旧行摘掉，
      * 浏览器会把旧选区塌到 `#editor` 容器上（anchor = 容器、offset 0），Chrome 在那里画一条
@@ -5231,6 +5298,8 @@ export class BlockEditor {
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()
     this.events.change?.('load')
+    // 换页/换视图后旧选区已清（或换成 caret）：只有确实划过字才需要让气泡自己退场
+    if (hadTextSelection) this.events.selChange?.()
     for (const fn of [...this.viewListeners]) fn()
   }
 
@@ -5290,7 +5359,23 @@ export class BlockEditor {
    * 只读：不改模型、不重排、不写库。
    */
   captureViewState(): ViewState {
-    return { scroll: this.captureScrollAnchor(), sel: this.sel ? { ...this.sel } : null }
+    const sel = this.sel ? { ...this.sel } : null
+    let selBackward = false
+    if (sel && !isCollapsed(sel)) {
+      const live = this.readSel()
+      const liveMatches =
+        live !== null &&
+        live.aBlock === sel.aBlock &&
+        live.aOff === sel.aOff &&
+        live.hBlock === sel.hBlock &&
+        live.hOff === sel.hOff
+      selBackward = liveMatches ? this.domSelectionBackward() : this.selectionBackwardFor(sel)
+    }
+    return {
+      scroll: this.captureScrollAnchor(),
+      sel,
+      ...(selBackward ? { selBackward: true } : {}),
+    }
   }
 
   private captureScrollAnchor(): ScrollAnchor | null {
@@ -5321,10 +5406,14 @@ export class BlockEditor {
     this.restoreScrollAnchor(state.scroll)
     const sel = state.sel
     const selBlock = sel ? (locate(this.doc, sel.aBlock)?.block ?? this.store.find(sel.aBlock)) : undefined
-    // 保存的选区必须落在**可写**块上：旧状态可能指过只读日期行，照着力只会留一条假光标。
-    const known = Boolean(sel && selBlock && canWriteText(selBlock))
+    const selBlockEnd = sel ? (locate(this.doc, sel.hBlock)?.block ?? this.store.find(sel.hBlock)) : undefined
+    // 保存的选区两端必须都落在**可写**块上：旧状态可能指过只读日期行，照着力只会留一条假光标。
+    const known = Boolean(sel && selBlock && selBlockEnd && canWriteText(selBlock) && canWriteText(selBlockEnd))
     if (sel && known) {
       this.sel = { ...sel }
+      this.selDirection = isCollapsed(sel)
+        ? null
+        : { key: selectionKey(sel), backward: state.selBackward === true }
       if (focus) {
         this.focusSelf()
         this.restoreSel()
@@ -5334,11 +5423,14 @@ export class BlockEditor {
           if (target) this.placeCaret(target, 0)
         }
       }
-    } else if (focus) {
-      this.focusSelf()
-      if (opts.fallbackCaret) {
-        const target = this.writableCaretRowId(state.scroll?.blockId)
-        if (target) this.placeCaret(target, 0)
+    } else {
+      this.selDirection = null
+      if (focus) {
+        this.focusSelf()
+        if (opts.fallbackCaret) {
+          const target = this.writableCaretRowId(state.scroll?.blockId)
+          if (target) this.placeCaret(target, 0)
+        }
       }
     }
     if (focus) this.settleCaret()
