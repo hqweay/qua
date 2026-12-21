@@ -22,7 +22,7 @@ import {
 } from '../../src/core/ai/agents.ts'
 import {
   ACP_CHILD_UPDATE_METHOD, acpChildSessionUpdateEvents, acpChildUpdateEvents, acpChildUpdateParams,
-  acpClientCapabilities, acpUpdateEvents,
+  acpClientCapabilities, acpUpdateEvents, releaseAcpToolLinks,
 } from '../../src/core/ai/acp.ts'
 import { applyAiSubagentEvent, type AiSubagentInfo } from '../../src/core/ai/subagents.ts'
 import type { AiStreamEvent } from '../../src/core/ai/stream.ts'
@@ -723,7 +723,7 @@ function acpTrackChannelNotification(channel: AcpPoolChannel, msg: Record<string
     const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
     if (sid === '') return
     if (channel.sessionIds.has(sid)) {
-      acpTrackSubagents(channel, acpUpdateEvents(params?.update, () => 'acp-track-tool'))
+      acpTrackSubagents(channel, acpUpdateEvents(params?.update, () => 'acp-track-tool', sid))
       return
     }
     if (channel.childSessionIds.has(sid)) {
@@ -1181,6 +1181,12 @@ function runPooledAcp(
         subagents: channel.subagents,
       })
     }
+    if (
+      rootSessionId !== null && rootSessionId !== ''
+      && !acpCarryoverRegistry.hasActive({ rootSessionId })
+    ) {
+      releaseAcpToolLinks(rootSessionId)
+    }
     if (reuse) {
       releaseAcpWorker(current)
       pruneIdleAcpWorkers()
@@ -1301,6 +1307,7 @@ export function prewarmOpenCodeAcp(): void {
 
 export function disposeOpenCodeAcpPool(): void {
   emitAcpLate(acpCarryoverRegistry.releaseWhere({}, 'app-exit'))
+  releaseAcpToolLinks()
   for (const worker of [...acpPool]) acpWorkerDispose(worker)
 }
 

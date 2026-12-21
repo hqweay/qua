@@ -13,6 +13,7 @@ import {
   acpChildUpdateParams,
   acpUpdateEvents,
   parseAcpObject,
+  releaseAcpToolLinks,
 } from './acp.ts'
 import { isSafeNativeKey, isSafeNativeSessionId } from './native-sessions.ts'
 import {
@@ -195,7 +196,7 @@ function eventsForRecord(rawMsg: Record<string, unknown>, record: CarryoverRecor
     if (!params) return []
     const sid = typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
     if (sid === record.rootSessionId) {
-      return acpUpdateEvents(params.update, () => 'carryover-tool')
+      return acpUpdateEvents(params.update, () => 'carryover-tool', record.rootSessionId)
         .filter((event): event is AiSubagentEvent =>
           event.type === 'subagent' && record.children.has(event.id))
     }
@@ -324,20 +325,32 @@ export class AcpCarryoverRegistry {
       }
       if ([...record.children.values()].every(child => child.terminal)) empty.push([key, record])
     }
-    for (const [key] of empty) this.records.delete(key)
+    for (const [key, record] of empty) {
+      this.records.delete(key)
+      if (![...this.records.values()].some(other => other.rootSessionId === record.rootSessionId)) {
+        releaseAcpToolLinks(record.rootSessionId)
+      }
+    }
     return out
   }
 
   releaseWhere(filter: AcpCarryoverReleaseFilter = {}, reason: AiLateSubagentReason = 'released'): AiLateSubagentMessage[] {
     const out: AiLateSubagentMessage[] = []
+    const releasedRoots = new Set<string>()
     for (const [key, record] of [...this.records]) {
       if (hasFilter(filter) && !recordMatches(record, filter)) continue
       this.records.delete(key)
+      releasedRoots.add(record.rootSessionId)
       out.push({
         kind: 'released',
         ...baseOf(record.target, record.rootSessionId),
         reason: RELEASE_REASONS.includes(reason) ? reason : 'released',
       })
+    }
+    for (const rootSessionId of releasedRoots) {
+      if (![...this.records.values()].some(record => record.rootSessionId === rootSessionId)) {
+        releaseAcpToolLinks(rootSessionId)
+      }
     }
     return out
   }

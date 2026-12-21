@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
   buildSubagentPanelModel,
   isSubagentToolRecord,
+  type SubagentPanelRow,
 } from '../src/core/ai/subagent-panel.ts'
+import { elapsedMs } from '../src/ui/overlay/assistant-subagents.ts'
 import type { DelegatedTaskStatusView } from '../src/core/ai/delegation.ts'
 
 function delegated(partial: Partial<DelegatedTaskStatusView> & { taskId: string }): DelegatedTaskStatusView {
@@ -91,8 +93,8 @@ test('合并当前会话：委派任务 + 原生子代理 + OpenCode subagent �
   assert.equal(native.name, '调研')
   assert.equal(native.model, 'deepseek-v4.1-flash')
   assert.equal(native.result, '最终结论')
-  assert.equal(native.startedAt, 1_000)
-  assert.equal(native.completedAt, 5_000)
+  assert.equal(native.startedAt, undefined)
+  assert.equal(native.completedAt, undefined)
   assert.equal(native.canStop, false)
 
   const tool = model.rows.find(row => row.key === 'tool:oc-tool-1')!
@@ -102,8 +104,8 @@ test('合并当前会话：委派任务 + 原生子代理 + OpenCode subagent �
   assert.equal(tool.model, 'opencode/m')
   assert.equal(tool.result, '完成并提交')
   assert.equal(tool.durationMs, 2_500)
-  assert.equal(tool.startedAt, 6_000)
-  assert.equal(tool.completedAt, 9_000)
+  assert.equal(tool.startedAt, undefined)
+  assert.equal(tool.completedAt, undefined)
   assert.equal(tool.canStop, false)
   assert.match(tool.task, /检查目录结构/)
 })
@@ -156,7 +158,7 @@ test('实时快照合并：运行中的原生子代理/工具行出现并可随�
       startedAt: 1_000,
       model: 'live-model',
       subagents: [
-        { id: 'live-child', name: '在线调研', status: 'running', text: '流式中' },
+        { id: 'live-child', name: '在线调研', status: 'running', text: '流式中', startedAt: 1_200 },
         { id: 'live-bad', name: '在线失败', status: 'failed', text: '', error: '网络断' },
       ],
     },
@@ -166,7 +168,7 @@ test('实时快照合并：运行中的原生子代理/工具行出现并可随�
   const child = live.rows.find(row => row.key === 'native:live-child')!
   assert.equal(child.status, 'running')
   assert.equal(child.model, 'live-model')
-  assert.equal(child.startedAt, 1_000)
+  assert.equal(child.startedAt, 1_200)
   assert.equal(child.completedAt, undefined)
   assert.equal(child.result, '流式中')
 
@@ -198,4 +200,51 @@ test('实时快照合并：运行中的原生子代理/工具行出现并可随�
   assert.equal(final.rows.find(row => row.key === 'tool:t1')!.status, 'completed')
   assert.equal(final.rows.find(row => row.key === 'tool:t1')!.result, '最终结果')
   assert.deepEqual(final.counts, { total: 3, running: 0, completed: 1, failed: 1, cancelled: 1 })
+})
+
+test('运行中耗时按子任务自己的 startedAt 实时计算，不被 linked.ms 冻结；历史缺时间不冒用父轮', () => {
+  const history = buildSubagentPanelModel({
+    libraryId: 'lib-A',
+    now: 20_000,
+    turns: [{
+      libraryId: 'lib-A', askedAt: 1_000, answeredAt: 9_000, model: 'm',
+      subagents: [
+        { id: 'old-child', name: '旧任务', status: 'completed', text: '好', toolId: 'tool-old' },
+        { id: 'old-run', name: '旧运行', status: 'running', text: '等', toolId: 'tool-run' },
+      ],
+      tools: [
+        { id: 'tool-old', name: 'subagent', args: '{"description":"旧"}', status: 'success', output: '好', ms: 2_500 },
+        { id: 'tool-run', name: 'subagent', args: '{"description":"跑"}', status: 'running', output: '', ms: 5_000 },
+      ],
+    }],
+  })
+  const oldChild = history.rows.find(row => row.key === 'native:old-child')!
+  assert.equal(oldChild.startedAt, undefined, '历史缺时间不得冒用父轮 askedAt')
+  assert.equal(oldChild.completedAt, undefined, '历史缺完成时间不得冒用父轮 answeredAt')
+  assert.equal(oldChild.durationMs, 2_500, '终态可用关联工具自己的真实耗时')
+  const oldRun = history.rows.find(row => row.key === 'native:old-run')!
+  assert.equal(oldRun.startedAt, undefined)
+  assert.equal(oldRun.durationMs, undefined, '运行中不得被 linked.ms 冻结')
+
+  const live = buildSubagentPanelModel({
+    libraryId: 'lib-A',
+    now: 20_000,
+    turns: [],
+    live: {
+      startedAt: 1_000,
+      model: 'm',
+      subagents: [{ id: 'live-run', status: 'running', text: '', startedAt: 3_000, toolId: 't-run' }],
+      tools: [{ id: 't-run', name: 'subagent', args: '{"description":"跑"}', status: 'running', output: '', ms: 8_000 }],
+    },
+  })
+  const run = live.rows.find(row => row.key === 'native:live-run')!
+  assert.equal(run.startedAt, 3_000)
+  assert.equal(run.completedAt, undefined)
+  assert.equal(run.durationMs, undefined)
+  const now = 10_000
+  assert.equal(elapsedMs({ ...run, durationMs: 999 }, now), 7_000, '运行中按 now - startedAt 实时计算')
+  assert.equal(elapsedMs({ ...run, startedAt: undefined, durationMs: 999 }, now), null, '运行中缺 startedAt 不冒用固定耗时')
+  const done: SubagentPanelRow = { ...run, status: 'completed', startedAt: 3_000, completedAt: 8_000 }
+  assert.equal(elapsedMs(done, now), 5_000)
+  assert.equal(elapsedMs({ ...done, startedAt: undefined, completedAt: undefined, durationMs: 2_500 }, now), 2_500)
 })

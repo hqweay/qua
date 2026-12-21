@@ -74,12 +74,12 @@ function previewOf(row: SubagentPanelRow): { text: string; error: boolean } {
   return { text: '', error: false }
 }
 
-function elapsedMs(row: SubagentPanelRow, now: number): number | null {
-  if (typeof row.durationMs === 'number' && Number.isFinite(row.durationMs) && row.durationMs >= 0) {
-    return row.durationMs
-  }
+export function elapsedMs(row: SubagentPanelRow, now: number): number | null {
   if (row.status === 'running') {
     return row.startedAt !== undefined ? Math.max(0, now - row.startedAt) : null
+  }
+  if (typeof row.durationMs === 'number' && Number.isFinite(row.durationMs) && row.durationMs >= 0) {
+    return row.durationMs
   }
   if (row.startedAt !== undefined && row.completedAt !== undefined && row.completedAt >= row.startedAt) {
     return row.completedAt - row.startedAt

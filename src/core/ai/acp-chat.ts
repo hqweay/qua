@@ -19,6 +19,7 @@ import {
   acpUpdateEvents,
   parseAcpLine,
   parseAcpObject,
+  releaseAcpToolLinks,
 } from './acp.ts'
 import { parseAcpInitializeCapabilities } from './acp-registry.ts'
 import { acpNativeContinuation } from './acp-route.ts'
@@ -249,7 +250,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
         if (nextContext) contextUsage = nextContext
         return
       }
-      const events = acpUpdateEvents(params?.update, () => `acp-tool-${++toolSeq}`)
+      const events = acpUpdateEvents(params?.update, () => `acp-tool-${++toolSeq}`, sessionId)
       for (const event of events) {
         if (event.type === 'tool' || event.type === 'subagent') toolSeen = true
         if (event.type === 'text') streamedText += event.delta
@@ -317,6 +318,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
   const cleanup = async (): Promise<AcpProcessResult | null> => {
     if (closed) return null
     closed = true
+    if (input.carryover === undefined && sessionId !== '') releaseAcpToolLinks(sessionId)
     try {
       handle?.close()
     } catch {
@@ -359,6 +361,7 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       lineBuf = ''
       processLine(line)
     }
+    if (input.carryover === undefined && sessionId !== '') releaseAcpToolLinks(sessionId)
     if (exit.error === 'timeout' || exit.error === 'aborted' || exit.error === 'spawn') {
       return withSession({ result: exit, text: '', failureText: '', toolSeen })
     }

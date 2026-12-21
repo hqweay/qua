@@ -188,14 +188,6 @@ function toolModel(tool: AiToolInfo, fallback: string): string {
   return oneLine(picked || fallback, MODEL_MAX)
 }
 
-function turnFinishedAt(turn: SubagentPanelTurn): number | undefined {
-  const answered = finiteTime(turn.answeredAt)
-  if (answered !== undefined) return answered
-  const asked = finiteTime(turn.askedAt)
-  const workMs = finiteTime(turn.workMs)
-  return asked !== undefined && workMs !== undefined ? asked + workMs : undefined
-}
-
 function safeTurnLibraryVisible(turn: SubagentPanelTurn, libraryId: string): boolean {
   const lib = typeof turn.libraryId === 'string' ? turn.libraryId.trim() : ''
   if (lib === '') return true
@@ -282,8 +274,6 @@ function toolFallbackRows(
   tools: readonly AiToolInfo[] | undefined,
   options: {
     model: string
-    startedAt?: number
-    completedAt?: number
   },
 ): SubagentPanelRow[] {
   const rows: SubagentPanelRow[] = []
@@ -305,11 +295,7 @@ function toolFallbackRows(
       text: '',
     }, 'tool', {
       model: toolModel(tool, options.model),
-      ...(options.startedAt !== undefined ? { startedAt: options.startedAt } : {}),
-      ...(status === 'running' ? {} : (
-        options.completedAt !== undefined ? { completedAt: options.completedAt } : {}
-      )),
-      ...(ms !== undefined ? { durationMs: ms } : {}),
+      ...(ms !== undefined && status !== 'running' ? { durationMs: ms } : {}),
       result,
       error,
       task: clipBody(tool.args, ARGS_MAX).trim(),
@@ -374,8 +360,6 @@ export function buildSubagentPanelModel(input: BuildSubagentPanelInput): Subagen
   for (const turn of input.turns) {
     if (!turn || !safeTurnLibraryVisible(turn, libraryId)) continue
     const model = oneLine(turn.model ?? '', MODEL_MAX)
-    const askedAt = finiteTime(turn.askedAt)
-    const finishedAt = turnFinishedAt(turn)
     const subagents = normalizeAiSubagents(turn.subagents)
     for (const item of subagents) {
       const terminal = item.status !== 'running'
@@ -383,11 +367,12 @@ export function buildSubagentPanelModel(input: BuildSubagentPanelInput): Subagen
       const linkedChildId = item.childSessionId
         ?? (item.provider === 'opencode-acp' || item.provider === 'acp' ? item.id : undefined)
         ?? (linked ? extractChildSessionId(`${linked.args}\n${linked.output}`) : undefined)
-      const startedAt = item.startedAt ?? askedAt
-      const completedAt = item.completedAt ?? (terminal ? finishedAt : undefined)
-      const durationMs = item.startedAt !== undefined && item.completedAt !== undefined
-        ? Math.max(0, item.completedAt - item.startedAt)
-        : finiteTime(linked?.ms)
+      const startedAt = item.startedAt
+      const completedAt = item.completedAt
+      const linkedMs = finiteTime(linked?.ms)
+      const durationMs = startedAt !== undefined && completedAt !== undefined
+        ? Math.max(0, completedAt - startedAt)
+        : terminal ? linkedMs : undefined
       const result = item.text !== '' ? item.text : (item.status === 'completed' ? linked?.output ?? '' : '')
       const error = item.error ?? (item.status === 'failed' || item.status === 'cancelled'
         ? linked?.output ?? '' : '')
@@ -409,18 +394,13 @@ export function buildSubagentPanelModel(input: BuildSubagentPanelInput): Subagen
     // OpenCode 等仅留下 subagent 工具成功记录、无独立子代理事件的轮次：按工具记录补一行；
     // 已有原生子代理事件时不重复造行。
     if (subagents.length === 0) {
-      for (const row of toolFallbackRows(turn.tools, {
-        model,
-        ...(askedAt !== undefined ? { startedAt: askedAt } : {}),
-        ...(finishedAt !== undefined ? { completedAt: finishedAt } : {}),
-      })) put(row)
+      for (const row of toolFallbackRows(turn.tools, { model })) put(row)
     }
   }
 
   const live = input.live
   if (live) {
     const model = oneLine(live.model ?? '', MODEL_MAX)
-    const startedAt = finiteTime(live.startedAt)
     const subagents = normalizeAiSubagents(live.subagents)
     for (const item of subagents) {
       const linked = findLinkedTool(live.tools, item)
@@ -430,12 +410,12 @@ export function buildSubagentPanelModel(input: BuildSubagentPanelInput): Subagen
       const result = item.text !== '' ? item.text : (item.status === 'completed' ? linked?.output ?? '' : '')
       const error = item.error ?? (item.status === 'failed' || item.status === 'cancelled'
         ? linked?.output ?? '' : '')
-      const started = item.startedAt ?? startedAt
+      const started = item.startedAt
       const completed = item.completedAt
       const linkedMs = finiteTime(linked?.ms)
-      const durationMs = item.startedAt !== undefined && item.completedAt !== undefined
-        ? Math.max(0, item.completedAt - item.startedAt)
-        : linkedMs
+      const durationMs = started !== undefined && completed !== undefined
+        ? Math.max(0, completed - started)
+        : item.status === 'running' ? undefined : linkedMs
       put(nativeRow(item, 'native', {
         model,
         ...(started !== undefined ? { startedAt: started } : {}),
@@ -452,10 +432,7 @@ export function buildSubagentPanelModel(input: BuildSubagentPanelInput): Subagen
       }))
     }
     if (subagents.length === 0) {
-      for (const row of toolFallbackRows(live.tools, {
-        model,
-        ...(startedAt !== undefined ? { startedAt } : {}),
-      })) put(row)
+      for (const row of toolFallbackRows(live.tools, { model })) put(row)
     }
   }
 

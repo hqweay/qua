@@ -159,6 +159,43 @@ export function parseAiStreamEnvelope(raw: unknown): AiStreamEnvelope | null {
   return event ? { runId: o.runId, event } : null
 }
 
+/** 主进程向渲染层发流前统一脱敏；身份字段（子会话/工具/提供方）必须原样保留以便去重与续接。 */
+export function sanitizeAiStreamEventForIpc(
+  event: AiStreamEvent,
+  redact: (text: string) => string,
+): AiStreamEvent {
+  if (event.type === 'text' || event.type === 'reasoning') {
+    return { type: event.type, delta: redact(event.delta) }
+  }
+  if (event.type === 'reset') return { type: 'reset' }
+  if (event.type === 'status') return { type: 'status', state: event.state }
+  if (event.type === 'subagent') {
+    return {
+      type: 'subagent',
+      id: redact(event.id),
+      ...(event.name !== undefined ? { name: redact(event.name) } : {}),
+      ...(event.status !== undefined ? { status: event.status } : {}),
+      ...(event.delta !== undefined ? { delta: redact(event.delta) } : {}),
+      ...(event.text !== undefined ? { text: redact(event.text) } : {}),
+      ...(event.error !== undefined ? { error: redact(event.error) } : {}),
+      ...(event.task !== undefined ? { task: redact(event.task) } : {}),
+      ...(event.childSessionId !== undefined ? { childSessionId: event.childSessionId } : {}),
+      ...(event.toolId !== undefined ? { toolId: event.toolId } : {}),
+      ...(event.provider !== undefined ? { provider: event.provider } : {}),
+      ...(event.providerInstance !== undefined ? { providerInstance: event.providerInstance } : {}),
+    }
+  }
+  return {
+    type: 'tool',
+    id: redact(event.id),
+    ...(event.name !== undefined ? { name: redact(event.name) } : {}),
+    ...(event.args !== undefined ? { args: redact(event.args) } : {}),
+    ...(event.status !== undefined ? { status: event.status } : {}),
+    ...(event.output !== undefined ? { output: redact(event.output) } : {}),
+    ...(event.error !== undefined ? { error: redact(event.error) } : {}),
+  }
+}
+
 export function applyAiStreamEvent(
   state: AssistantStreamState,
   raw: AiStreamEvent,
