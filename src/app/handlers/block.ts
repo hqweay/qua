@@ -777,7 +777,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const runId = S(a.atomId)
     if (!runId) return false
     const hit = app.ed.findRun(runId)
-    if (!hit || hit.run.t !== 'ref' || hit.run.flavor === '#' || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || hit.run.flavor !== undefined || !hit.run.to) return false
     if (!app.ed.store.find(hit.run.to)) return false
     const view = resolveRef((id) => app.ed.store.find(id), hit.run)
     const text = view.label

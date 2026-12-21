@@ -17,7 +17,7 @@ import { aliasesOf, authoredTextOf, isDeleted, type Block } from '../model/model
 import { allChoicesOf } from '../props/choices.ts'
 import { propKindOf } from '../props/props.ts'
 import { displayTextOf } from '../identity/alias.ts'
-import { plainText } from '../model/runs.ts'
+import { isMentionFlavor, plainText } from '../model/runs.ts'
 import { tagIdsOf } from '../identity/tags.ts'
 import type { FtsSource } from './sources.ts'
 
@@ -55,7 +55,7 @@ export function tagNamesOf(b: Block, get: FindBlock): string[] {
   }
   for (const tid of new Set(tagIdsOf(b))) pushTagName(get(tid))
   for (const r of b.content) {
-    if (r.t === 'ref' && r.flavor === '#' && r.to) pushTagName(get(r.to))
+    if (r.t === 'ref' && isMentionFlavor(r.flavor) && r.to) pushTagName(get(r.to))
   }
   return tagNames
 }
@@ -98,7 +98,7 @@ export function searchSourcesOf(b: Block, get: FindBlock): SearchSourceText[] {
     if (r.t === 'link') {
       const s = `${r.v} ${r.url}`.trim()
       if (s !== '') linkTexts.push(s)
-    } else if (r.t === 'ref' && r.flavor !== '#' && r.to) {
+    } else if (r.t === 'ref' && !isMentionFlavor(r.flavor) && r.to) {
       const t = get(r.to)
       if (!t || isDeleted(t)) continue
       const n = allNamesTextOf(t)
@@ -112,7 +112,7 @@ export function searchSourcesOf(b: Block, get: FindBlock): SearchSourceText[] {
   const anchors: string[] = []
   const seenAnchors = new Set<string>()
   for (const r of b.content) {
-    if (r.t !== 'ref' || r.flavor === '#' || typeof r.anchor !== 'string') continue
+    if (r.t !== 'ref' || isMentionFlavor(r.flavor) || typeof r.anchor !== 'string') continue
     const s = r.anchor.trim()
     if (s === '' || seenAnchors.has(s)) continue
     seenAnchors.add(s)

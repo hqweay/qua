@@ -151,11 +151,6 @@ export class TriggerOps {
           tagId = tag.id
         }
       }
-      if (pick.kind === 'ref' && pick.promote) {
-        // `#` 域行内标签指向纯页面/实例：按 id 同笔补 `tag` 露面，边才生为 `tagMention`
-        const promoted = ensureTagAppearanceInTx(tx, this.ed.store.find(pick.to))
-        if (!promoted) return false
-      }
       if (pick.kind === 'newObj') {
         /**
          * 新实例的标签由**浮层打开那一刻的 tagId** 给（第二段成员搜索锚定的就是它），
@@ -226,7 +221,7 @@ export class TriggerOps {
         inserted = [{ id: uuidv7Hex(), t: 'ref', to: recordId!, flavor: '#', label: pick.name }]
       } else if (pick.kind === 'newTag' && pick.action !== 'assign') {
         const to = pick.action === 'instance' ? recordId! : tagId!
-        inserted = [{ id: uuidv7Hex(), t: 'ref', to, flavor: '#', label: pick.name }]
+        inserted = [{ id: uuidv7Hex(), t: 'ref', to, flavor: pick.action === 'inline' ? 'tag' : '#', label: pick.name }]
       }
 
       const next = spliceRuns(block.content, hit.from, hit.to, inserted)

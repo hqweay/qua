@@ -113,6 +113,27 @@ test('载荷经 HTML 注释往返：目标身份/口味/锚文本/顺序完整�
   assert.equal(mdFromHtml(html), null, '行内切片不能读成 Markdown 源')
 })
 
+test('显式 flavor:tag 划选复制粘贴往返保留（执行前 id 换新、目标与旧 # 不串）', () => {
+  const target = mkBlock('实例', { props: { _tags: ['parent'] } })
+  const source = mkBlock([
+    { id: 'r-explicit', t: 'ref', to: target.id, flavor: 'tag', label: '实例' },
+    { t: 'text', v: ' ' },
+    { id: 'r-history', t: 'ref', to: target.id, flavor: '#', label: '实例' },
+  ])
+  const find = findOf([source, target])
+  const snap = inlineSelectionSnapshot({ roots: [source] } satisfies Doc, {
+    aBlock: source.id, aOff: 0, hBlock: source.id, hOff: 3,
+  }, find)
+  assert.ok(snap)
+  assert.equal(snap.text, '#实例 实例', '显式带 #；历史 # 指向实例仍按胶囊投影')
+  const html = buildCopyHtml(snap.text, { kind: 'inline', lines: snap.lines })
+  const back = inlinePayloadFromHtml(html)
+  assert.ok(back)
+  assert.deepEqual(back.lines[0]!.filter((r) => r.t === 'ref').map((r) => (r as Extract<Run, { t: 'ref' }>).flavor), ['tag', '#'])
+  const fresh = freshInlineLines(back.lines)
+  assert.deepEqual(fresh[0]!.filter((r) => r.t === 'ref').map((r) => (r as Extract<Run, { t: 'ref' }>).flavor), ['tag', '#'])
+})
+
 test('坏形状载荷退回 null（不写半截）：未知 run、空行集、畸形 marks/id', () => {
   const valid = buildCopyHtml('好', { kind: 'inline', lines: [[{ id: 'r1', t: 'ref', to: 't1' }]] })
   assert.ok(inlinePayloadFromHtml(valid))

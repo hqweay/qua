@@ -60,6 +60,7 @@ import {
 } from '../../core/index.ts'
 import {
   insertRunAt,
+  isMentionFlavor,
   mathRunOf,
   plainLen,
   plainText,
@@ -67,6 +68,7 @@ import {
   textRuns,
   type AssetRun,
   type LinkRun,
+  type RefFlavor,
   type RefRun,
   type Run,
   type RunWithId,
@@ -1011,7 +1013,7 @@ export class InsertOps {
    * 那是「用户想让这一处叫什么」，不是插入时刻的静默快照。没给 ⇒ 不写
    * （继续跟随目标改名；否则「这一处显示什么」会有两个书写入口且无人负责同步）。
    */
-  insertRef(opts: { to: string; label: string; flavor?: '#'; anchor?: string; date?: string }): string | null {
+  insertRef(opts: { to: string; label: string; flavor?: RefFlavor; anchor?: string; date?: string }): string | null {
     return this.insertRun(refRunOf(opts.to, opts.label, opts.flavor, opts.anchor, opts.date))
   }
 
@@ -1027,7 +1029,7 @@ export class InsertOps {
    */
   runToTextAlias(runId: string): boolean {
     const hit = this.ed.findRun(runId)
-    if (!hit || hit.run.t !== 'ref' || hit.run.flavor === '#' || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || isMentionFlavor(hit.run.flavor) || !hit.run.to) return false
     const view = resolveRef((id) => this.ed.store.find(id), hit.run)
     const source = view.targetLabel ?? ''
     if (view.state !== 'resolved' || source === '') return false
@@ -1052,7 +1054,7 @@ export class InsertOps {
    */
   mentionToRef(runId: string): boolean {
     const hit = this.ed.findRun(runId)
-    if (!hit || hit.run.t !== 'ref' || hit.run.flavor !== '#' || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || !isMentionFlavor(hit.run.flavor) || !hit.run.to) return false
     if (!this.ed.store.find(hit.run.to)) return false
     const next = hit.block.content.map((r) => {
       if (r.t !== 'ref' || r.id !== runId) return r
@@ -1079,7 +1081,7 @@ export class InsertOps {
    */
   applyRefChildren(atomId: string, mode: 'text' | 'ref'): boolean {
     const hit = this.ed.findRun(atomId)
-    if (!hit || hit.run.t !== 'ref' || hit.run.flavor === '#' || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || isMentionFlavor(hit.run.flavor) || !hit.run.to) return false
     const host = hit.block
     if (!canRewriteContent(host)) return false
     const target = this.ed.store.find(hit.run.to)
@@ -1125,7 +1127,7 @@ export class InsertOps {
    */
   swapRefHost(atomId: string, mode: 'row' | 'subtree'): boolean {
     const hit = this.ed.findRun(atomId)
-    if (!hit || hit.run.t !== 'ref' || hit.run.flavor === '#' || !hit.run.to) return false
+    if (!hit || hit.run.t !== 'ref' || isMentionFlavor(hit.run.flavor) || !hit.run.to) return false
     const host = hit.block
     const target = this.ed.store.find(hit.run.to)
     if (!target || target.id === host.id) return false
@@ -1312,7 +1314,7 @@ export class InsertOps {
  *
  * `anchor` 只有**显式命名入口**会传（按别名点名、插入时用户自己打的名字）；空串等于没写。
  */
-function refRunOf(to: string, label: string, flavor?: '#', anchor?: string, date?: string): RefRun {
+function refRunOf(to: string, label: string, flavor?: RefFlavor, anchor?: string, date?: string): RefRun {
   const text = anchor?.trim() ?? ''
   return {
     id: uuidv7Hex(),

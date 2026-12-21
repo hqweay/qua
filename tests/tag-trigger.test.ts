@@ -12,11 +12,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   blockLabel,
+  copyTextOf,
   fieldRows,
   findInForest,
   membersOf,
   mkPropDef,
   refRunKind,
+  refRunVisibleText,
   resolveRef,
   tagIdsOf,
   tagMemberIds,
@@ -158,7 +160,7 @@ test('# 按键分派：#/## 所有行默认按原 id 块标签、Alt+Enter 行�
   assert.deepEqual(hashTagKeyAction(tagPick, mods()), { kind: 'assign', id: 't1', name: '番剧' }, '默认 Enter 归类')
   assert.deepEqual(
     hashTagKeyAction(tagPick, mods({ altKey: true })),
-    { kind: 'ref', to: 't1', label: '番剧', flavor: '#', anchor: '看番记录' },
+    { kind: 'ref', to: 't1', label: '番剧', flavor: 'tag', anchor: '看番记录' },
     'Alt+Enter 行内标签读别名',
   )
   assert.deepEqual(
@@ -186,8 +188,8 @@ test('# 按键分派：#/## 所有行默认按原 id 块标签、Alt+Enter 行�
   )
   assert.deepEqual(
     hashTagKeyAction(pagePick, mods({ altKey: true })),
-    { kind: 'ref', to: 'p1', label: '看番记录', flavor: '#', promote: true },
-    '纯页面行 Alt+Enter 行内标签并按原 id 晋升',
+    { kind: 'ref', to: 'p1', label: '看番记录', flavor: 'tag' },
+    '纯页面行 Alt+Enter 插显式行内标签（不改目标露面）',
   )
   assert.deepEqual(hashTagKeyAction(pagePick, mods({ shiftKey: true })), {
     kind: 'member',
@@ -203,8 +205,8 @@ test('# 按键分派：#/## 所有行默认按原 id 块标签、Alt+Enter 行�
   )
   assert.deepEqual(
     hashTagKeyAction(instPick, mods({ altKey: true })),
-    { kind: 'ref', to: 'r1', label: '第一话', flavor: '#', promote: true },
-    '实例行 Alt+Enter 行内标签（按原 id 晋升）',
+    { kind: 'ref', to: 'r1', label: '第一话', flavor: 'tag' },
+    '实例行 Alt+Enter 显式行内标签（不晋升目标）',
   )
   assert.deepEqual(hashTagKeyAction(instPick, mods({ shiftKey: true })), { kind: 'member', tagId: 't1', name: '番剧' })
 
@@ -215,8 +217,8 @@ test('# 按键分派：#/## 所有行默认按原 id 块标签、Alt+Enter 行�
   )
   assert.deepEqual(
     hashTagKeyAction(instPick, mods({ altKey: true }), { instanceOnly: true }),
-    { kind: 'ref', to: 'r1', label: '第一话', flavor: '#', promote: true },
-    '## 实例行 Alt+Enter 是行内标签（按原 id 补 tag 露面）',
+    { kind: 'ref', to: 'r1', label: '第一话', flavor: 'tag' },
+    '## 实例行 Alt+Enter 显式行内标签',
   )
   assert.deepEqual(
     hashTagKeyAction(instPick, mods(), { member: true }),
@@ -227,7 +229,7 @@ test('# 按键分派：#/## 所有行默认按原 id 块标签、Alt+Enter 行�
     kind: 'ref',
     to: 'r1',
     label: '第一话',
-    flavor: '#',
+    flavor: 'tag',
   })
 
   assert.equal(hashTagKeyAction({ kind: 'newObj', name: 'x', tagId: 't1', tag: '番剧' }, mods({ altKey: true })), null)
@@ -365,11 +367,15 @@ test('# 无别名实例按原 id 作块标签：宿主归属按 id 解析标签/
   assert.deepEqual(target.content, textRuns('无别名实例'), '不改写目标正文')
 
   const atRun = { id: 'at1', t: 'ref' as const, to: 'r1', label: '无别名实例' }
-  const inlineRun = { id: 'it1', t: 'ref' as const, to: 'r1', label: '无别名实例', flavor: '#' as const }
+  const historyRun = { id: 'it1', t: 'ref' as const, to: 'r1', label: '无别名实例', flavor: '#' as const }
+  const explicitRun = { id: 'it2', t: 'ref' as const, to: 'r1', label: '无别名实例', flavor: 'tag' as const }
   assert.equal(resolveRef(find, atRun).label, '无别名实例')
   assert.equal(refRunKind(atRun, resolveRef(find, atRun)), 'page', '@ 普通引用仍按页/块引用显示')
-  assert.equal(resolveRef(find, inlineRun).label, '无别名实例')
-  assert.equal(refRunKind(inlineRun, resolveRef(find, inlineRun)), 'obj', '当前模型中指向带归属实例的 # run 仍呈现实例胶囊')
+  assert.equal(resolveRef(find, historyRun).label, '无别名实例')
+  assert.equal(refRunKind(historyRun, resolveRef(find, historyRun)), 'obj', '历史 # 提及指向带归属实例仍是实例胶囊（不重分类）')
+  assert.equal(refRunKind(explicitRun, resolveRef(find, explicitRun)), 'tag', '显式 flavor:tag 不看目标身份，始终行内标签')
+  assert.equal(refRunVisibleText(explicitRun, resolveRef(find, explicitRun)), '#无别名实例')
+  assert.equal(copyTextOf([explicitRun], find), '#无别名实例')
 })
 
 function hashDeps(forest: Block[], extra: Partial<TriggerDeps> = {}): TriggerDeps {

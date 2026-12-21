@@ -525,9 +525,9 @@ export function quickFilterCandidates(
       for (const run of refRunsOf(r.block.content)) {
         const to = run.to
         if (!to) continue
-        // `#名` 指向标签类是行内标签（tagMention），与正文引用分两组、两颗 chip：
-        // 归属问「属于谁」、行内问「正文写了谁」——同块可只提不归、只归不提。
-        const mention = run.flavor === '#' && opts.isTagTarget?.(to) === true
+        // 行内标签：`flavor:'tag'` 显式不看目标身份；历史 `flavor:'#'` 仍按目标是否为标签类。
+        // 与正文引用分两组、两颗 chip：归属问「属于谁」、行内问「正文写了谁」——同块可只提不归、只归不提。
+        const mention = run.flavor === 'tag' || (run.flavor === '#' && opts.isTagTarget?.(to) === true)
         const key = `${mention ? 'm' : 'r'}:${to}`
         // 这处实际写的字（anchor）：以别名指名插入时跟随点名的字；与主名不同才进辅层
         const spelling = typeof run.anchor === 'string' && run.anchor !== '' ? run.anchor : undefined

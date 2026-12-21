@@ -16,6 +16,7 @@ import { isMountsValue, MOUNTS_PROP } from '../views/mount.ts'
 import { canonicalViewRef, EMBED_PROP } from '../views/embed.ts'
 import { isActiveViewValue, isViewsValue, sourceConflicts } from '../views/view.ts'
 import { isAnno, isRun } from '../model/runs.ts'
+import { migrateWorkspace } from './migrations.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { isJournalDate } from '../identity/journal.ts'
 import { isConflictEntries } from '../sync/conflicts.ts'
@@ -43,7 +44,8 @@ import {
 } from '../props/props.ts'
 
 /**
- * 落盘形状的版本；**只在显式作废旧库时加一**（原型不做迁移，旧库直接作废重 seed）。
+ * 落盘形状的版本；
+ * 旧形状能无损搬到当前形状时写一步迁移（内容零改写或显式搬运）；否则仍显式作废重 seed。
  *
  * v1 → v2：`_icon` 值域改为 `lucide:<name>`（2026-10-20）
  * v2 → v3：三皮肤删除
@@ -203,8 +205,11 @@ import {
  * v54 → v55：**`RefRun` 新增可选字段 `date`**（日期引用指向的日期，允许目标天尚未物化）。
  *            加字段即升版：旧库照旧作废重 seed，换来写路径只面对一种形状——
  *            「日期引用有没有 date」读侧永远只有一个答案。
+ * v55 → v56：**`RefRun` 新增互斥口味 `'tag'`**（主动 Alt+Enter 的显式行内标签）。
+ *            旧 `'#'` 语义不变、不重分类；因用户库不得作废，v55 → v56 在
+ *            `parseWorkspaceValue` 经 `migrateWorkspace` 无损抬版（内容零改写），之后写当前形状。
  */
-export const WORKSPACE_VERSION = 55
+export const WORKSPACE_VERSION = 56
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {
@@ -387,10 +392,19 @@ export function parseWorkspace(raw: string | null): ParseResult {
  */
 export function parseWorkspaceValue(value: unknown): ParseResult {
   if (!value || typeof value !== 'object') return { status: 'corrupt', reason: 'shape' }
-  const ws = value as Partial<Workspace> & { version?: unknown }
-  if (typeof ws.version !== 'number' || !Number.isInteger(ws.version)) return { status: 'corrupt', reason: 'shape' }
-  if (ws.version > WORKSPACE_VERSION) return { status: 'too-new', version: ws.version }
-  if (ws.version < WORKSPACE_VERSION) return { status: 'expired', version: ws.version }
+  const raw = value as Partial<Workspace> & { version?: unknown }
+  if (typeof raw.version !== 'number' || !Number.isInteger(raw.version)) return { status: 'corrupt', reason: 'shape' }
+  if (raw.version > WORKSPACE_VERSION) return { status: 'too-new', version: raw.version }
+  let current: unknown = value
+  if (raw.version < WORKSPACE_VERSION) {
+    const migrated = migrateWorkspace(value, WORKSPACE_VERSION)
+    const versionNow = (migrated as { version?: unknown }).version
+    if (typeof versionNow !== 'number' || versionNow < WORKSPACE_VERSION) {
+      return { status: 'expired', version: raw.version }
+    }
+    current = migrated
+  }
+  const ws = current as Partial<Workspace> & { version?: unknown }
   if (!Array.isArray(ws.blocks) || ws.blocks.length === 0 || !ws.blocks.every(isBlockTree)) {
     return { status: 'corrupt', reason: 'shape' }
   }
