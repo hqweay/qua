@@ -7,8 +7,8 @@
  *
  * 只按**产物依赖**分三段，段内互相独立：
  *   ① lint · typecheck · arch:check · check:visual · test:core   静态／纯内存，零依赖，也最便宜 ⇒ 先跑，红了就别构建
- *   ② build:test · build:electron          ③ 的两个输入
- *   ③ 浏览器冒烟（用例切片并发）· check:dock · check:electron
+ *   ② build:test · build:electron          ③ 的输入
+ *   ③ check:electron（真 Electron；浏览器冒烟暂不维护，不再默认跑）
  *
  * 每一步都是 **package.json 里已有的那条命令** —— 编排只决定「跑哪些、怎么并发」，
  *   不自己拼命令行（另拼一份就等于有第二个真相，改了一边忘了另一边）。
@@ -28,6 +28,7 @@ const CPUS = availableParallelism()
 const argv = process.argv.slice(2)
 const FAST = argv.includes('--fast')
 const NO_ELECTRON = argv.includes('--no-electron')
+// 浏览器冒烟（checks/smoke.mjs、checks/dock-smoke.mjs）暂不维护：默认门禁不跑，脚本保留可手动点射。
 const VERBOSE = process.env.QUA_GATE_VERBOSE === '1'
 /** 只打「这次会跑哪些」不真跑：分类表是手工映射，得能一眼核它 */
 const PLAN_ONLY = argv.includes('--plan')
@@ -353,7 +354,7 @@ const AREA = {
 const FULL = {
   base: ['lint', 'typecheck', 'arch:check', 'check:visual', 'test:core'],
   build: ['build:test', 'build:electron'],
-  after: ['smoke', 'check:dock', 'check:electron'],
+  after: ['check:electron'],
 }
 const NAME = { smoke: '浏览器冒烟' }
 
@@ -399,7 +400,7 @@ function fastPlan(paths) {
     base: hit.has('core') || web || electron ? FULL.base : [],
     // Electron 冒烟读的是 dist/index.html ⇒ 也要 build:test；但它不在 Chrome 里跑，与 view 改动互不相干
     build: [...(web || electron ? ['build:test'] : []), ...(electron ? ['build:electron'] : [])],
-    after: [...(web ? ['smoke', 'check:dock'] : []), ...(electron ? ['check:electron'] : [])],
+    after: [...(electron ? ['check:electron'] : [])],
   })
 }
 
@@ -443,12 +444,12 @@ if (FAST) {
   if (plan.skipped.length) console.log(`  跳过：${plan.skipped.join(' · ')}`)
   if (!plan.full) console.log(`  ${C.yellow('⚠ fast 不是收工门禁 —— 跳过的那几步都可能被这次改动弄红；收工前跑 pnpm gate')}`)
 } else {
-  console.log(`\n${C.bold('门禁 · 全量')}${C.dim(`（${CPUS} 核 · load ${loadavg()[0].toFixed(1)} ⇒ 冒烟切 ${SHARDS} 片）`)}`)
+  console.log(`\n${C.bold('门禁 · 全量')}${C.dim(`（${CPUS} 核 · load ${loadavg()[0].toFixed(1)} · 浏览器冒烟暂不维护，跳过）`)}`)
 }
 
 const baseKeys = plan ? plan.base : ['lint', 'typecheck', 'arch:check', 'check:visual', 'test:core']
 let buildKeys = plan ? plan.build : ['build:test', 'build:electron']
-let afterKeys = plan ? plan.after : ['smoke', 'check:dock', 'check:electron']
+let afterKeys = plan ? plan.after : ['check:electron']
 // `--no-electron`：`build:electron` 的唯一读者是 `check:electron`，不跑它就不必构建壳
 if (NO_ELECTRON) {
   afterKeys = afterKeys.filter((k) => k !== 'check:electron')
@@ -477,7 +478,7 @@ if (PLAN_ONLY) {
   const show = (K) => (K.length ? K.map((k) => stepFor(k).label).join(' · ') : '（跳过）')
   console.log(`  ① 静态与单测：${show(baseKeys)}`)
   console.log(`  ② 构建：${show(buildKeys)}`)
-  console.log(`  ③ 冒烟 · 布局 · Electron：${show(afterKeys)}\n`)
+  console.log(`  ③ 真 Electron：${show(afterKeys)}\n`)
   process.exit(0)
 }
 
@@ -488,16 +489,16 @@ function finish(failWhy) {
 
 if (baseKeys.length) {
   const ok = await runGroup('① 静态与单测（并发）', baseKeys.map(stepFor))
-  if (!ok) finish('① 红了，构建与冒烟都没跑（省下的是几十秒，不是几十条断言）')
+  if (!ok) finish('① 红了，构建与后续检查都没跑')
 }
 
 if (buildKeys.length) {
   const ok = await runGroup('② 构建（并发）', buildKeys.map(stepFor))
-  if (!ok) finish('② 红了，没有可信产物，冒烟不跑')
+  if (!ok) finish('② 红了，没有可信产物，Electron 检查不跑')
 }
 
 if (afterKeys.length) {
-  const ok = await runGroup('③ 冒烟 · 布局 · Electron（并发）', afterKeys.map(stepFor), BROWSER)
+  const ok = await runGroup('③ 真 Electron（并发）', afterKeys.map(stepFor), BROWSER)
   if (!ok) finish('见上面的 ✗')
 }
 

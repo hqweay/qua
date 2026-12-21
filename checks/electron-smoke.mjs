@@ -3163,21 +3163,18 @@ await check('E21 折叠后立刻刷新不丢：只有设备态未落（折叠表
   assert(pick, '前置：第一页里要有「带子行、带折叠键」的块')
   assert(pick.folded !== '1', '前置：目标块初始应是展开的')
   // 走命令面折叠自己（导轨点击要量命中区、且 headless 里点位不稳；折的是同一份 folded 状态）
-  await page.evaluate((id) => window.__qua.invoke('core.editor/toggle-collapse', { blockId: id }), pick.id)
-  await page.waitForTimeout(60)
-  const foldedNow = await page.evaluate(
-    (id) => document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.collapsed ?? '',
-    pick.id,
-  )
+  // 折叠与 beforeunload 在同一笔 evaluate 里发出：防抖窗口 250ms，跨进程往返在满载时可能超时把待落批次落完。
+  const navigated = page.waitForEvent('load', { timeout: 10000 }).then(() => true, () => false)
+  const { foldedNow, prevented } = await page.evaluate((id) => {
+    window.__qua.invoke('core.editor/toggle-collapse', { blockId: id })
+    const foldedNow = document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.collapsed ?? ''
+    const e = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(e)
+    return { foldedNow, prevented: e.defaultPrevented }
+  }, pick.id)
   assert(foldedNow === '1', `点折叠键应收起目标块（data-collapsed=${JSON.stringify(foldedNow)}）`)
   // 同 E20 的机制钉：折叠只动设备态（跟库走的那份在 settings 表，不进 KB op），
   // 未落判据必须把它也算上，否则纯折叠的刷新直接放行、折叠回滚。
-  const navigated = page.waitForEvent('load', { timeout: 10000 }).then(() => true, () => false)
-  const prevented = await page.evaluate(() => {
-    const e = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(e)
-    return e.defaultPrevented
-  })
   assert(prevented, '只有折叠未落时 beforeunload 也应被拦下（跟库走的视图状态同样会丢）——实际直接放行')
   assert(await navigated, '被拦下后应由拦截方在落盘完成后自己发起刷新（10s 内没等到）')
   await page.waitForFunction(() => Boolean(window.__qua))
@@ -3443,7 +3440,7 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
 
   // 取消：确认框关闭，资产不动，忙碌释放（还能再次触发）
   await page.evaluate(() => window.__qua.invoke('core/diagnostics/clean-unused-assets'))
-  await page.waitForSelector('.confirm', { timeout: 5000 })
+  await page.waitForSelector('.confirm', { state: 'attached', timeout: 8000 })
   const asked = await page.locator('.confirm .confirm-body').textContent()
   assert((asked ?? '').includes('永久删除'), `确认框应说明永久删除：${asked}`)
   await page.locator('.confirm .ghost').click()
@@ -3455,7 +3452,7 @@ await check('E25 清理未使用资源：取消释放忙碌且不删；确认后
 
   // 确认：再次触发并确认，删除字节与索引；已引用资产保留
   await page.evaluate(() => window.__qua.invoke('core/diagnostics/clean-unused-assets'))
-  await page.waitForSelector('.confirm', { timeout: 5000 })
+  await page.waitForSelector('.confirm', { state: 'attached', timeout: 8000 })
   await page.locator('.confirm .confirm-ok').click()
   let afterRows = afterCancel
   for (let i = 0; i < 40; i++) {

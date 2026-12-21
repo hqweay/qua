@@ -108,12 +108,13 @@ core ← view ← ui ← app ← host
 > **node 必须是 26.x**（`.node-version` 钉住）。依赖只在有人明说 `pnpm install` 时装
 > （`verifyDepsBeforeRun: error` 拦住先照提示装一次；报 `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`
 > 才 `CI=true pnpm install`，共用 node_modules 先打招呼）。
+> **浏览器部分暂不维护**：`pnpm gate` 不再跑浏览器冒烟（`check:smoke` / `check:dock` 仍可手动点射）。
 
 ```bash
-pnpm gate           # 全量（~190s，用户起）：lint+静态+单测+构建+冒烟+布局+真 Electron
+pnpm gate           # 全量（用户起）：lint+静态+单测+构建+真 Electron（不含浏览器冒烟）
 pnpm gate:queued    # 排队版：文件锁串行+隔离 worktree 构建已提交 HEAD+干树要求
 pnpm gate:fast      # 按改动面跳支并逐条列出（收工不认它，见 §2.1）
-pnpm gate:web       # 不含 Electron（CI Linux job）
+pnpm gate:web       # 不含 Electron（静态+单测+浏览器构建；无浏览器冒烟）
 pnpm arch:check     # 每逻辑单元必跑；pnpm lint 只扫 tests/checks/scripts
 pnpm test:one tests/x.test.ts                       # 改的模块有同名单测就跑
 QUA_SMOKE_ONLY="T187" pnpm check:smoke              # 点射（跑 dist：先 pnpm build:test）
