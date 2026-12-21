@@ -13,6 +13,7 @@ import {
   type AgentSkill,
   type AgentSkillIssue,
   type AgentSkillsSnapshot,
+  type SkillBodyResult,
 } from '../../core/ai/skills.ts'
 import {
   normalizeExternalMcpServersPrefs,
@@ -65,6 +66,8 @@ export interface AiCapabilitiesDeps {
   skills?: () => AgentSkillsSnapshot
   /** 重新扫描本机技能目录并更新缓存（设置页刷新按钮与首次挂载用；缺省只重画当前快照） */
   refreshSkills?: () => Promise<AgentSkillsSnapshot | void>
+  /** 预览时按需读取技能正文（扫描快照不携带全文） */
+  loadSkillBody?: (skill: AgentSkill) => Promise<SkillBodyResult | null> | SkillBodyResult | null
   locateBlock?: (id: string) => void
   mcpProbe?: (server: ExternalMcpServer) => Promise<McpProbeView>
   webTest?: (cfg: AiWebPrefs, query: string) => Promise<WebSearchOutcome>
@@ -418,7 +421,30 @@ export class AiSkillsView {
     const summary = el('summary')
     summary.textContent = t('ui.ai.skills.preview')
     const pre = el('pre', 'ai-cap-pre')
-    pre.textContent = skill.body
+    pre.textContent = skill.body ?? ''
+    let bodyLoaded = typeof skill.body === 'string'
+    preview.addEventListener('toggle', () => {
+      if (!preview.open || bodyLoaded) return
+      const loader = this.deps.loadSkillBody
+      if (!loader) {
+        pre.textContent = t('ui.ai.skills.previewUnavailable')
+        return
+      }
+      bodyLoaded = true
+      pre.textContent = t('ui.ai.skills.previewLoading')
+      Promise.resolve(loader(skill)).then((result) => {
+        if (!pre.isConnected) return
+        if (!result || result.body.trim() === '') {
+          bodyLoaded = false
+          pre.textContent = t('ui.ai.skills.previewUnavailable')
+          return
+        }
+        pre.textContent = result.body
+      }).catch(() => {
+        bodyLoaded = false
+        if (pre.isConnected) pre.textContent = t('ui.ai.skills.previewUnavailable')
+      })
+    })
     preview.append(summary, pre)
     card.append(top, preview)
     return card

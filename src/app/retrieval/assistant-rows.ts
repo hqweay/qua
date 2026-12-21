@@ -3,7 +3,7 @@ import { hasList, type Block } from '../../core/model/model.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import { markNameParts } from '../../core/search/query.ts'
 import { AGENT_SKILL_SOURCE_MSG_IDS, agentSkillSource, type AgentSkill } from '../../core/ai/skills.ts'
-import { cleanSkillSlashName, filterSlashSkills } from '../../core/ai/skill-slash.ts'
+import { cleanSkillSlashName, filterSlashSkills, skillSlashEntries } from '../../core/ai/skill-slash.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 import { mentionRows } from './mention-rows.ts'
@@ -105,16 +105,19 @@ const SKILL_SOURCE_ICON: Record<string, string> = {
 
 function slashSkillCandidates(query: string, deps: AssistantCandidateDeps): Row[] {
   const skills = deps.skills?.() ?? []
+  const commands = new Map(skillSlashEntries(skills).map((entry) => [entry.skill.id, entry.command]))
   return filterSlashSkills(skills, query).map((skill) => {
     const source = agentSkillSource(skill)
     const name = cleanSkillSlashName(skill.name) || skill.name
+    const slash = commands.get(skill.id) ?? name
     return {
       id: `assistant/skill/${skill.id}`,
       label: name,
+      slash,
       description: skill.description,
       badge: t(AGENT_SKILL_SOURCE_MSG_IDS[source]),
       icon: SKILL_SOURCE_ICON[source] ?? 'lucide:book-open',
-      search: `${skill.name} ${skill.description}`,
+      search: `${slash} ${skill.name} ${skill.description}`,
     } satisfies Row
   })
 }

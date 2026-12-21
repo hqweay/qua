@@ -226,8 +226,10 @@ export interface LibraryBridge {
   aiUsageClear?(info: { libraryId: string }): Promise<unknown>
   /** 读取本地附件路径（只回 base64/受控错误，不把任意路径读面直接交渲染层） */
   attachmentReadPath?(path: string): Promise<unknown>
-  /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
+  /** 扫描本机约定技能目录（只回净化后的 id/name/description 元数据，不回路径与正文） */
   aiScanSkills?(): Promise<unknown>
+  /** 按需读取本机技能正文（按 source + id 校验来源/路径；只回净化后的正文与截断声明） */
+  aiReadSkillBody?(req: { source: string; id: string }): Promise<unknown>
   /** 同步网页工具配置给主进程（整份替换；不含密钥） */
   aiWebConfig?(cfg: unknown): void
   /** 设置页测试网页搜索 */

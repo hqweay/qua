@@ -40,6 +40,8 @@ export interface Row {
   description?: string
   /** 助手斜杠技能行：右侧固定的来源标签（如「内置」「Codex」） */
   badge?: string
+  /** 助手斜杠技能行：选中后插入的可读命令名（同名跨来源时带 `<source>:` 前缀） */
+  slash?: string
   /**
    * 解释型提示：行内只画一枚 ⓘ，全文走 `data-tip`（不占行宽）。
    * 与 `hint` 分工：hint 是短值（当前态/计数/路径），tip 是长解释——

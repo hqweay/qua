@@ -20,7 +20,7 @@ import {
   type AgentSkillIssueCode,
 } from './skills.ts'
 
-const FILE_SOURCES: readonly AgentSkillFileSource[] = ['codex', 'opencode', 'claude']
+const FILE_SOURCES: readonly AgentSkillFileSource[] = ['codex', 'opencode', 'claude', 'agents', 'pi', 'omp', 'dsh']
 const ISSUE_CODES: readonly AgentSkillIssueCode[] = [
   'missing-name',
   'missing-description',
@@ -31,6 +31,8 @@ const ISSUE_CODES: readonly AgentSkillIssueCode[] = [
 ]
 const MAX_ENTRY_NAME_CHARS = 100
 const MAX_SKILL_ID_CHARS = 140
+/** 扫描阶段只读 frontmatter 头部，不把整份 SKILL.md 正文带进快照 */
+export const MAX_SKILL_META_BYTES = 64 * 1024
 
 const CONTROL_GLOBAL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
 
@@ -45,6 +47,11 @@ export type SkillFileReadResult =
   | { kind: 'missing' }
   | { kind: 'unreadable' }
 
+export type SkillFileMetaResult =
+  | { kind: 'ok'; text: string; hasBody?: boolean }
+  | { kind: 'missing' }
+  | { kind: 'unreadable' }
+
 export interface SkillFileRoot {
   source: AgentSkillFileSource
   dir: string
@@ -56,7 +63,12 @@ export interface SkillFileRoot {
 /** 主进程宿主能力：所有路径校验、符号链接拒绝、体积上限都在真实实现里兜底 */
 export interface SkillFileFs {
   listDir(rootDir: string, relDir: string): readonly SkillFileEntry[]
+  /** 按需读取完整 SKILL.md（只在调用技能时用） */
   readSkillFile(rootDir: string, relSkillDir: string): SkillFileReadResult
+  /** 扫描阶段只读 frontmatter/头部；缺省回落 readSkillFile（测试与旧宿主） */
+  readSkillMeta?(rootDir: string, relSkillDir: string): SkillFileMetaResult
+  /** 可选别名：按需读正文（缺省 readSkillFile） */
+  readSkillBody?(rootDir: string, relSkillDir: string): SkillFileReadResult
 }
 
 export interface ParsedSkillMarkdown {
@@ -175,6 +187,32 @@ export function parseSkillFrontmatter(raw: string): {
   }
 }
 
+export interface ParsedSkillMetadata {
+  name: string
+  description: string
+  hasBody: boolean
+  hasFrontmatter: boolean
+}
+
+/** 扫描阶段解析技能元数据：只认 frontmatter 的名称/描述，不保留正文 */
+export function parseSkillMetadata(
+  raw: string,
+  fallbackName: string,
+  hasBodyOverride?: boolean,
+): ParsedSkillMetadata {
+  const parsed = parseSkillFrontmatter(raw)
+  const name = cleanSkillLine(parsed.name ?? '', MAX_SKILL_NAME_CHARS)
+    || cleanSkillLine(fallbackName, MAX_SKILL_NAME_CHARS)
+  const description = cleanSkillLine(parsed.description ?? '', MAX_SKILL_DESCRIPTION_CHARS)
+  const bodyText = parsed.body.replace(CONTROL_GLOBAL, '').replace(/\r\n?/g, '\n').trim()
+  return {
+    name,
+    description,
+    hasBody: hasBodyOverride ?? bodyText !== '',
+    hasFrontmatter: parsed.hasFrontmatter,
+  }
+}
+
 /** 解析一份 SKILL.md：名称缺省回退目录名；正文按上限截断并声明总量 */
 export function parseSkillMarkdown(raw: string, fallbackName: string): ParsedSkillMarkdown {
   const parsed = parseSkillFrontmatter(raw)
@@ -229,15 +267,21 @@ export function scanSkillFiles(fs: SkillFileFs, roots: readonly SkillFileRoot[])
     }
   }
 
+  const readMeta = (rootDir: string, relSkillDir: string): SkillFileMetaResult => {
+    try {
+      if (fs.readSkillMeta) return fs.readSkillMeta(rootDir, relSkillDir)
+      const read = fs.readSkillFile(rootDir, relSkillDir)
+      if (read.kind !== 'ok') return read
+      return { kind: 'ok', text: read.text }
+    } catch {
+      return { kind: 'unreadable' }
+    }
+  }
+
   const scanOne = (root: SkillFileRoot, relDir: string, fallbackName: string): void => {
     const id = `${root.source}:${relDir}`
     if (id.length > MAX_SKILL_ID_CHARS) return
-    let read: SkillFileReadResult
-    try {
-      read = fs.readSkillFile(root.dir, relDir)
-    } catch {
-      read = { kind: 'unreadable' }
-    }
+    const read = readMeta(root.dir, relDir)
     if (read.kind === 'missing') return
     if (read.kind === 'unreadable') {
       if (!seen.has(id)) {
@@ -253,13 +297,13 @@ export function scanSkillFiles(fs: SkillFileFs, roots: readonly SkillFileRoot[])
       return
     }
     if (seen.has(id)) return
-    const parsed = parseSkillMarkdown(read.text, fallbackName)
+    const parsed = parseSkillMetadata(read.text, fallbackName, read.hasBody)
     const entryIssues: AgentSkillIssue[] = []
     if (parsed.name === '') entryIssues.push({ blockId: '', id, source: root.source, name: '', code: 'missing-name' })
     if (parsed.description === '') {
       entryIssues.push({ blockId: '', id, source: root.source, name: parsed.name, code: 'missing-description' })
     }
-    if (parsed.body === '') {
+    if (!parsed.hasBody) {
       entryIssues.push({ blockId: '', id, source: root.source, name: parsed.name, code: 'empty-body' })
     }
     seen.add(id)
@@ -278,10 +322,8 @@ export function scanSkillFiles(fs: SkillFileFs, roots: readonly SkillFileRoot[])
       source: root.source,
       name: parsed.name,
       description: parsed.description,
-      body: parsed.body,
       enabled: true,
       declaredEnabled: true,
-      ...(parsed.truncated ? { truncated: true, totalChars: parsed.totalChars } : {}),
     })
   }
 
@@ -304,13 +346,6 @@ export function scanSkillFiles(fs: SkillFileFs, roots: readonly SkillFileRoot[])
   return { skills, issues }
 }
 
-function cleanBody(raw: unknown): string {
-  if (typeof raw !== 'string') return ''
-  const cleaned = raw.replace(CONTROL_GLOBAL, '').replace(/\r\n?/g, '\n').trim()
-  if (cleaned.length <= MAX_SKILL_BODY_CHARS + 200) return cleaned
-  return truncateSkillBody(cleaned).body
-}
-
 function safeSkillId(raw: unknown, source: AgentSkillFileSource): string | null {
   if (typeof raw !== 'string') return null
   const id = raw.trim()
@@ -326,7 +361,59 @@ function safeSkillId(raw: unknown, source: AgentSkillFileSource): string | null 
   return id
 }
 
-/** 过桥后的二次净化：只留合法文件技能与已知问题码，拒绝路径/控制字符/超量数据 */
+/** 技能 id → 安全相对片段（`<source>:<rel>`）；格式/来源/路径不合法返回 null */
+export function skillFileRelativePath(source: AgentSkillFileSource, raw: unknown): string | null {
+  if (!isFileSource(source)) return null
+  if (typeof raw !== 'string') return null
+  const id = raw.trim()
+  if (id === '' || id.length > MAX_SKILL_ID_CHARS) return null
+  if (!id.startsWith(`${source}:`)) return null
+  if (/[\\\u0000-\u001f\u007f]/.test(id)) return null
+  const rel = id.slice(source.length + 1)
+  if (rel.trim() === '' || rel.startsWith('/') || rel.endsWith('/')) return null
+  const segments = rel.split('/')
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || segment !== segment.trim())) {
+    return null
+  }
+  return rel
+}
+
+export interface AgentSkillBodyPayload {
+  body: string
+  truncated?: true
+  totalChars?: number
+}
+
+/** 按需正文过桥净化：校验来源/id 与请求一致，清洗控制字符并按上限截断声明总量 */
+export function sanitizeAgentSkillBodyRead(
+  raw: unknown,
+  expected: { source: AgentSkillFileSource; id: string },
+): AgentSkillBodyPayload | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  if (o.ok !== true) return null
+  if (o.source !== expected.source || o.id !== expected.id) return null
+  if (typeof o.body !== 'string') return null
+  const cleaned = o.body.replace(CONTROL_GLOBAL, '').replace(/\r\n?/g, '\n').trim()
+  if (cleaned === '') return null
+  const declaredTotal = typeof o.totalChars === 'number' && Number.isFinite(o.totalChars) && o.totalChars > 0
+    ? Math.floor(o.totalChars)
+    : undefined
+  if (o.truncated === true && declaredTotal !== undefined) {
+    const bounded = cleaned.length <= MAX_SKILL_BODY_CHARS + 200
+      ? cleaned
+      : truncateSkillBody(cleaned, MAX_SKILL_BODY_CHARS).body
+    return { body: bounded, truncated: true as const, totalChars: declaredTotal }
+  }
+  const full = truncateSkillBody(cleaned)
+  const total = declaredTotal ?? full.totalChars
+  return {
+    body: full.body,
+    ...(full.truncated ? { truncated: true as const, totalChars: total } : {}),
+  }
+}
+
+/** 过桥后的二次净化：扫描结果只留元数据与已知问题码，绝不接收正文/路径/控制字符 */
 export function sanitizeAgentSkillFileScan(raw: unknown): AgentSkillFileScanResult {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { skills: [], issues: [] }
   const bag = raw as Record<string, unknown>
@@ -343,22 +430,16 @@ export function sanitizeAgentSkillFileScan(raw: unknown): AgentSkillFileScanResu
       if (!id || seen.has(id)) continue
       const name = cleanSkillLine(typeof o.name === 'string' ? o.name : '', MAX_SKILL_NAME_CHARS)
       const description = cleanSkillLine(typeof o.description === 'string' ? o.description : '', MAX_SKILL_DESCRIPTION_CHARS)
-      const body = cleanBody(o.body)
-      if (name === '' || description === '' || body === '') continue
+      if (name === '' || description === '') continue
       seen.add(id)
-      const total = typeof o.totalChars === 'number' && Number.isFinite(o.totalChars) && o.totalChars > 0
-        ? Math.floor(o.totalChars)
-        : undefined
       skills.push({
         id,
         kind: 'file',
         source,
         name,
         description,
-        body,
         enabled: true,
         declaredEnabled: true,
-        ...(o.truncated === true ? { truncated: true, ...(total !== undefined ? { totalChars: total } : {}) } : {}),
       })
     }
   }

@@ -137,10 +137,10 @@ import {
   type TokenUsageRecord,
 } from './core/ai/token-usage.ts'
 import {
-  EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
-  type AgentSkillFileScanResult, type AgentSkillsSnapshot,
+  EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillSource, agentSkillsSnapshot, blockSkillBody, builtinSkillBody,
+  type AgentSkill, type AgentSkillFileScanResult, type AgentSkillsSnapshot, type SkillBodyResult,
 } from './core/ai/skills.ts'
-import { sanitizeAgentSkillFileScan } from './core/ai/skill-files.ts'
+import { sanitizeAgentSkillBodyRead, sanitizeAgentSkillFileScan } from './core/ai/skill-files.ts'
 import { buildIconRetryPrompt, composePromptText, parseIconProposals, PROMPT_CHILD_LIMIT } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
@@ -2366,6 +2366,7 @@ const aiConfigBase = (): AiConfigDeps => ({
   },
   skills: () => skillsSnapshotNow(),
   refreshSkills: () => refreshFileSkillScan(),
+  loadSkillBody: (skill) => loadSkillBodyFor(skill),
   locateBlock: (id) => {
     app.openBlock(id, 'center')
   },
@@ -2719,6 +2720,26 @@ async function refreshFileSkillScan(): Promise<AgentSkillsSnapshot> {
     await fileSkillScanInflight
   }
   return skillsSnapshotNow()
+}
+
+/** 按需读取当前库块技能/内置技能正文；文件技能经主进程按 id 校验来源与路径后读取 */
+async function loadSkillBodyFor(skill: AgentSkill): Promise<SkillBodyResult | null> {
+  const source = agentSkillSource(skill)
+  const current = () => skillsSnapshotNow().skills.find((item) => item.id === skill.id && agentSkillSource(item) === source)
+  if (source === 'builtin') return current() ? builtinSkillBody(skill) : null
+  if (source === 'block') {
+    const entry = current()
+    return entry ? blockSkillBody(ws.blocks, entry) : null
+  }
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.aiReadSkillBody) return null
+  if (!current()) return null
+  const libraryId = desktopLibraryId
+  const scan = fileSkillScan
+  const raw = await bridge.aiReadSkillBody({ source, id: skill.id }).catch(() => null)
+  if (libraryId !== desktopLibraryId || scan !== fileSkillScan) return null
+  if (!current()) return null
+  return sanitizeAgentSkillBodyRead(raw, { source, id: skill.id })
 }
 
 /**
@@ -5849,6 +5870,7 @@ let webTokenUsageRecords: TokenUsageRecord[] = []
     scheduleDeviceSave()
   },
   skillsSnapshot: () => skillsSnapshotNow(),
+  loadSkillBody: (skill) => loadSkillBodyFor(skill),
   confirm: o => layers.confirm(o),
   respondQuestion: (id, response) => LIBRARY_BRIDGE?.respondAiQuestion?.(id, response),
   readAttachmentPath: async path => {
@@ -8619,7 +8641,9 @@ setupAssistantCompletion({
   forest: () => ws.blocks,
   recentIds: () => prefs().recentMentions ?? [],
   refCount: id => inboundRefCount(ed.store.index, id),
+  skills: () => skillsSnapshotNow().skills,
 })
+void refreshFileSkillScan()
 installTooltips()
 applyChrome()
 chrome.renderDebugState()

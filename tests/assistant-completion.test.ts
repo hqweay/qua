@@ -136,9 +136,15 @@ test('选中映射：块/页/标签产出事件 detail；明确标签动作只�
   assert.deepEqual(assistantPickAction(slashTrigger, {
     id: 'assistant/skill/codex:ego-browser', label: 'ego-browser', description: '浏览器', badge: 'Codex',
   }), { kind: 'complete-skill', replacement: '/ego-browser ' })
+  assert.deepEqual(assistantPickAction(slashTrigger, {
+    id: 'assistant/skill/codex:review', label: 'review', slash: 'codex:review', description: '审查', badge: 'Codex',
+  }), { kind: 'complete-skill', replacement: '/codex:review ' }, '同名跨来源用带来源前缀的命令落地')
   assert.deepEqual(assistantCommit('/eg 打开页面', slashTrigger, {
     id: 'assistant/skill/codex:ego-browser', label: 'ego-browser',
   }, true), { value: '/ego-browser  打开页面', caret: '/ego-browser '.length })
+  assert.deepEqual(assistantCommit('/rev', triggerOf('/rev'), {
+    id: 'assistant/skill/codex:review', label: 'review', slash: 'codex:review',
+  }, true), { value: '/codex:review ', caret: '/codex:review '.length }, '选中后文本实际写入并可被发送路径解析')
 })
 
 test('清除触发串保留其它输入；事件未 preventDefault 不改文本；标签动作直接插入#名', () => {
@@ -242,7 +248,13 @@ test('补全浮层收起：选中先关闭再派发添加；外点/空格/失焦
   assert.match(ui, /showPlace\(view: 'dock' \| 'tab'\) \{\s*dismissAssistantCompletion\(\)/, '切视图收起')
   assert.match(ui, /syncDraft\(value: string\) \{[\s\S]*?dismissAssistantCompletion\(\)/, '会话草稿同步收起')
   assert.match(ui, /compose\(chips:[\s\S]*?dismissAssistantCompletion\(\)/, '会话切换/重绘收起')
-  assert.match(completion, /dismissed\.prefix\.startsWith\(rest\)/, '已完成的 @引用按前缀保持抑制')
+  assert.match(completion, /dismissed\.prefix\.startsWith\(token\)/, '已完成的 token 按当前 token 保持抑制；Esc 后继续输入会重新筛选')
+  const main = read('src/main.ts')
+  assert.match(main, /setupAssistantCompletion\(\{[\s\S]*?skills: \(\) => skillsSnapshotNow\(\)\.skills,/, '主装配把实时技能快照喂给斜杠补全（单独敲 / 也弹候选）')
+  assert.match(main, /void refreshFileSkillScan\(\)/, '启动时扫描本机技能目录，不等设置页刷新')
+  assert.match(main, /loadSkillBody: \(skill\) => loadSkillBodyFor\(skill\)/, '主装配提供按需技能正文读取')
+  const batchLogic = read('src/app/wiring/ai-batch.ts')
+  assert.match(batchLogic, /hydrateSelectedAgentSkills\(question, skills, d\.loadSkillBody\)/, '发送前只 hydrate 本轮选中的技能正文')
 })
 
 test('消息内 @ 引用是点击/键盘可达跳转按钮；无 id 降级不可点，复制文本不变', () => {

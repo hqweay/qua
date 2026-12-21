@@ -191,11 +191,11 @@ test('提示词与批改提示：引用/批注/回复上下文作为用户数据
   assert.match(recipe, /export function renderBatchPrompt\(instruction: string, values: AiRecipeValues, quotes\?: readonly AssistantQuote\[\]\)/, 'renderBatchPrompt 可选引用保持旧调用不变')
   assert.match(recipe, /parsed\.quotes = quoted[\s\S]*?system: `\$\{base\.system\} \$\{ASSISTANT_QUOTES_BOUNDARY_RULE\}`,/, '批改 user JSON 带 quotes 且系统段声明边界')
 
-  assert.match(wiring, /quotes: quotesForSend,[\s\S]*?skills: skillsNow\(\),/, 'tool/edit 与自由聊天路径上下文都把引用与技能随 prompt 发送')
+  assert.match(wiring, /quotes: quotesForSend,[\s\S]*?skills: turnSkills,/, 'tool/edit 与自由聊天路径上下文都把引用与技能随 prompt 发送')
   assert.match(wiring, /buildAssistantSteeredChatInput\(question, nativePlan \? \[\] : frozenTurns, context, steers\)[\s\S]*?assistantChatInput\(question, nativePlan \? \[\] : frozenTurns, context\)/, '有引导时走 steer prompt，无引导保持普通 chat prompt')
-  assert.match(wiring, /assistantInput\(sources, question, prevArg, references, quotesForSend, skillsNow\(\)(?:, subagentResults)?\)/, '材料问答路径把引用随 prompt 发送')
+  assert.match(wiring, /assistantInput\(sources, question, prevArg, references, quotesForSend, turnSkills(?:, subagentResults)?\)/, '材料问答路径把引用随 prompt 发送')
   assert.match(wiring, /withAssistantSteerPrompt\(input, steers, 'qa', 65536\)/, '材料问答引导保留 JSON 回答格式')
-  assert.match(wiring, /batchInput\(d\.kb, included, question, previous\?\.input\.tag\.id, sentQuotes, skillsNow\(\)\)/, '批改路径把引用随 prompt 发送')
+  assert.match(wiring, /batchInput\(d\.kb, included, question, previous\?\.input\.tag\.id, sentQuotes, turnSkills\)/, '批改路径把引用随 prompt 发送')
   assert.match(wiring, /withAssistantSteerPrompt\(input, steers, 'batch', 65536\)/, '批改引导保留批改 JSON 契约')
 })
 

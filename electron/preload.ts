@@ -326,8 +326,11 @@ const qua = {
   aiUsageClear: (info: { libraryId: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/usage/clear', info),
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
-  /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
+  /** 扫描本机约定技能目录（只回净化后的 id/name/description 元数据，不回路径与正文） */
   aiScanSkills: (): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan'),
+  /** 按需读取本机技能正文（只传 source + 已扫描到的 id，不回传路径） */
+  aiReadSkillBody: (req: { source: string; id: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/skills/read', req),
   /** 主进程 qua_ask_user 提问卡（绑定发起它的 runId）；渲染层按 runId 归属会话并原样回响应 */
   onAiQuestionRequest: (cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {

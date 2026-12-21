@@ -4,8 +4,10 @@ import {
   assistantSkillSlashToken,
   cleanSkillSlashName,
   filterSlashSkills,
+  hydrateSelectedAgentSkills,
   matchSlashSkillTokens,
   selectedSlashSkills,
+  skillSlashEntries,
 } from '../src/core/ai/skill-slash.ts'
 import {
   AGENT_SKILL_SOURCE_MSG_IDS,
@@ -92,4 +94,43 @@ test('来源分组与菜单行：设置与斜杠菜单共用来源名，每行�
   const anime = assistantCandidateRows('/', '番剧', deps)
   assert.equal(anime[0]!.badge, 'OpenCode')
   assert.equal(assistantCandidateRows('/', '会议', deps)[0]!.badge, '笔记块')
+  const all = assistantCandidateRows('/', '', deps)
+  assert.equal(all.length, 5, '空查询（单独敲 /）列出所有已启用技能')
+  assert.equal(all[0]!.slash, '编写 Agent Skill')
+})
+
+test('同名跨来源保留可区分：菜单行、斜杠命令与选中结果不串源', async () => {
+  const dup: AgentSkill[] = [
+    { id: 'codex:review', kind: 'file', source: 'codex', name: 'review', description: 'Codex 审查', enabled: true, declaredEnabled: true },
+    { id: 'claude:review', kind: 'file', source: 'claude', name: 'review', description: 'Claude 审查', enabled: true, declaredEnabled: true },
+  ]
+  const entries = skillSlashEntries(dup)
+  assert.deepEqual(entries.map((e) => [e.skill.id, e.command]), [
+    ['codex:review', 'codex:review'],
+    ['claude:review', 'claude:review'],
+  ])
+  assert.deepEqual(filterSlashSkills(dup, '').map((s) => s.id), ['codex:review', 'claude:review'])
+  assert.deepEqual(filterSlashSkills(dup, 'claude').map((s) => s.id), ['claude:review'])
+  assert.deepEqual(selectedSlashSkills('/review 看看', dup), [], '同名裸命令有歧义，不串选两家')
+  assert.deepEqual(selectedSlashSkills('/codex:review 看看', dup).map((s) => s.id), ['codex:review'])
+  assert.deepEqual(selectedSlashSkills('/claude:review 看看', dup).map((s) => s.id), ['claude:review'])
+  const rows = assistantCandidateRows('/', 'review', { forest: () => [], skills: () => dup })
+  assert.deepEqual(rows.map((r) => [r.badge, r.slash]), [['Codex', 'codex:review'], ['Claude', 'claude:review']])
+
+  const calls: string[] = []
+  const hydrated = await hydrateSelectedAgentSkills('/codex:review 看看', dup, async (skill) => {
+    calls.push(skill.id)
+    return { body: `BODY ${skill.id}` }
+  })
+  assert.deepEqual(calls, ['codex:review'], '只加载被选中的技能正文')
+  assert.equal(hydrated.find((s) => s.id === 'codex:review')!.body, 'BODY codex:review')
+  assert.equal(hydrated.find((s) => s.id === 'claude:review')!.body, undefined)
+
+  const noSelectionCalls: string[] = []
+  const unselected = await hydrateSelectedAgentSkills('普通问题', dup, async (skill) => {
+    noSelectionCalls.push(skill.id)
+    return { body: 'x' }
+  })
+  assert.deepEqual(noSelectionCalls, [])
+  assert.equal(unselected.every((s) => s.body === undefined), true)
 })

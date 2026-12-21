@@ -130,6 +130,7 @@ export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge, AiAcpBridg
   /** Agent Skills / 外部 MCP / 网页工具三页的桥（装配层给） */
   skills?: () => AgentSkillsSnapshot
   refreshSkills?: () => Promise<AgentSkillsSnapshot | void>
+  loadSkillBody?: (skill: import('../../core/ai/skills.ts').AgentSkill) => Promise<import('../../core/ai/skills.ts').SkillBodyResult | null> | import('../../core/ai/skills.ts').SkillBodyResult | null
   locateBlock?: (id: string) => void
   mcpProbe?: (server: ExternalMcpServer) => Promise<McpProbeView>
   webTest?: (cfg: AiWebPrefs, query: string) => Promise<WebSearchOutcome>
