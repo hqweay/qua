@@ -12,6 +12,7 @@ const CWD_MAX = 1024
 const PROMPT_MAX = 262_144
 const DETAIL_MAX = 120
 const SAFE_KEY = /^[A-Za-z0-9._:@-]{1,200}$/
+const SAFE_NATIVE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,511}$/
 
 export type NativeSessionStatus = 'resumed' | 'created' | 'resume-failed' | 'unsupported'
 
@@ -62,8 +63,14 @@ const PROVIDER_BY_AGENT: Record<CliAgentId, string> = {
  */
 export function nativeSessionSupport(agent: CliAgentId, acp: boolean): NativeSessionSupport {
   if (agent === 'opencode' && acp) {
-    return { provider: PROVIDER_BY_AGENT.opencode, supportsNew: true, supportsResume: true }
+    return { provider: 'opencode-acp', supportsNew: true, supportsResume: true }
   }
+  if (agent === 'opencode') return { provider: 'opencode-cli', supportsNew: true, supportsResume: true }
+  if (agent === 'codex') return { provider: 'codex-cli', supportsNew: true, supportsResume: true }
+  if (agent === 'claude') return { provider: 'claude-cli', supportsNew: true, supportsResume: true }
+  if (agent === 'pi') return { provider: 'pi-cli', supportsNew: true, supportsResume: true }
+  if (agent === 'oh-my-pi') return { provider: 'oh-my-pi-cli', supportsNew: true, supportsResume: true }
+  if (agent === 'deepseek-harness') return { provider: 'deepseek-harness-cli', supportsNew: true, supportsResume: true }
   return { provider: PROVIDER_BY_AGENT[agent], supportsNew: false, supportsResume: false }
 }
 
@@ -71,11 +78,13 @@ export function isSafeNativeKey(value: unknown): value is string {
   return typeof value === 'string' && SAFE_KEY.test(value)
 }
 
+/** 原生会话 id：空白/控制字符与 option 形式一律拒绝；当前已知 id 均为 UUID / ses_ / session-。 */
+export function isSafeNativeSessionId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= ID_MAX && SAFE_NATIVE_ID.test(value)
+}
+
 function safeNativeId(value: unknown): string | null {
-  if (typeof value !== 'string') return null
-  const text = value.trim()
-  if (text === '' || text.length > ID_MAX || /[\u0000-\u001f\u007f]/.test(text)) return null
-  return text
+  return isSafeNativeSessionId(value) ? value : null
 }
 
 function safeCwd(value: unknown): string | null {

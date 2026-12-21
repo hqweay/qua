@@ -176,18 +176,42 @@ test('native 续接请求/结果形状校验：scope 不匹配/缺字段拒绝',
   }), null, 'detail 只收封闭安全码')
 })
 
-test('provider 能力表：只声明已接入的 ACP，其余明确 unsupported 不猜参数', () => {
+test('provider 能力表：全部内置 CLI 原生会话均可用，OMP 由官方仓库证据确认', () => {
   assert.deepEqual(nativeSessionSupport('opencode', true), {
     provider: 'opencode-acp',
     supportsNew: true,
     supportsResume: true,
   })
-  assert.equal(nativeSessionSupport('opencode', false).supportsNew, false)
-  for (const agent of ['codex', 'claude', 'pi', 'oh-my-pi', 'deepseek-harness'] as const) {
-    const support = nativeSessionSupport(agent, true)
-    assert.equal(support.supportsNew, false, agent)
-    assert.equal(support.supportsResume, false, agent)
-  }
+  assert.deepEqual(nativeSessionSupport('opencode', false), {
+    provider: 'opencode-cli',
+    supportsNew: true,
+    supportsResume: true,
+  })
+  assert.deepEqual(nativeSessionSupport('codex', false), {
+    provider: 'codex-cli',
+    supportsNew: true,
+    supportsResume: true,
+  })
+  assert.deepEqual(nativeSessionSupport('claude', false), {
+    provider: 'claude-cli',
+    supportsNew: true,
+    supportsResume: true,
+  })
+  assert.deepEqual(nativeSessionSupport('pi', false), {
+    provider: 'pi-cli',
+    supportsNew: true,
+    supportsResume: true,
+  })
+  assert.deepEqual(nativeSessionSupport('deepseek-harness', false), {
+    provider: 'deepseek-harness-cli',
+    supportsNew: true,
+    supportsResume: true,
+  })
+  assert.deepEqual(nativeSessionSupport('oh-my-pi', true), {
+    provider: 'oh-my-pi-cli',
+    supportsNew: true,
+    supportsResume: true,
+  })
 })
 
 test('设备偏好规范化保留会话 native 绑定字段且不把凭据写进偏好', async () => {

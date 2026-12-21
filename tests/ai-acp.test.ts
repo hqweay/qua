@@ -732,21 +732,27 @@ test('原生 ACP 绑定按库/工作目录/提供方隔离：不匹配直接拒�
   assert.ok(harness.sessionScopes.length > 0)
 })
 
-test('原生绑定的提供方不支持时显式标 unsupported，不猜参数', async () => {
+test('Oh My Pi 原生 CLI：走普通 CLI 路径捕获 session header id', async () => {
   const harness = makeAcpHarness(() => {
-    assert.fail('unsupported 提供方不应走 ACP')
+    assert.fail('Oh My Pi 不走 ACP')
   })
-  // codex 用普通 CLI 路径；这里只验证 nativeSession 结果标记 unsupported，不执行真实模型请求。
-  harness.ops.run = async () => ({ ok: true, code: 0, stdout: '{"item":{"type":"agent_message","text":"ok"}}', stderr: '' })
+  harness.ops.run = async () => ({
+    ok: true, code: 0, stderr: '',
+    stdout: [
+      '{"type":"session","id":"omp-new"}',
+      '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"omp 答"}]}}',
+    ].join('\n'),
+  })
   const res = await runAgentChat({
-    agent: 'codex',
-    configId: 'cfg-codex',
+    agent: 'oh-my-pi',
+    configId: 'cfg-omp',
     model: 'default',
     user: 'hi',
     nativeSession: { libraryId: 'lib-a' },
   }, harness.ops)
   assert.equal(res.ok, true)
-  assert.equal(res.ok && res.session?.status, 'unsupported')
-  assert.equal(res.ok && res.session?.provider, 'codex-cli')
-  assert.equal(res.ok && res.session?.detail, 'provider-not-supported')
+  assert.equal(res.ok && res.text, 'omp 答')
+  assert.equal(res.ok && res.session?.status, 'created')
+  assert.equal(res.ok && res.session?.provider, 'oh-my-pi-cli')
+  assert.equal(res.ok && res.session?.nativeId, 'omp-new')
 })

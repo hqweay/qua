@@ -1111,7 +1111,7 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
   }, ops)
   assert.deepEqual(dsh, { ok: true, text: 'ok' })
   const dshCall = seen[2]!
-  assert.deepEqual(dshCall.args, ['--profile', 'headless', '--json', '--patch', '/tmp/qua-dsh-mcp-2.yml', 'hi'])
+  assert.deepEqual(dshCall.args, ['--profile', 'headless', '--patch', '/tmp/qua-dsh-mcp-2.yml', '--json', 'hi'])
   assert.deepEqual(dshCall.opts.env, { QUA_API_TOKEN: 'secret-tok' })
   assert.equal(dshCall.args.some((a) => a.includes('secret-tok')), false)
   assert.deepEqual(tempLog.map((e) => ({ op: e.op, path: e.path })), [

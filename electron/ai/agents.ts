@@ -5,7 +5,7 @@
  * 是固定数组，不拼 shell；笔记/提示通过 stdin 或单个 argv 传给 CLI，不执行。
  * 输出只留在内存里做状态判断，不回传渲染层，也不写日志。
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes, createHash } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
@@ -1311,18 +1311,58 @@ function removeAgentTempDir(path: string): void {
   }
 }
 
-function writeAgentWorkFile(dir: string, relativePath: string, content: string): boolean {
+function stableWorkFilePath(dir: string, relativePath: string, sessionRoot: string | undefined): string | null {
+  if (relativePath !== '.omp/mcp.json' || sessionRoot === undefined || sessionRoot === '') return null
+  const root = resolve(sessionRoot)
+  const fullDir = resolve(dir)
+  if (dirname(fullDir) !== root) return null
+  if (!statSync(fullDir).isDirectory()) return null
+  const target = resolve(fullDir, relativePath)
+  if (target !== fullDir && !target.startsWith(`${fullDir}${sep}`)) return null
+  return target
+}
+
+function writeAgentWorkFile(
+  dir: string,
+  relativePath: string,
+  content: string,
+  sessionRoot?: string,
+): boolean {
   try {
     const fullDir = resolve(dir)
-    if (dirname(fullDir) !== resolve(tmpdir()) || !basename(fullDir).startsWith(TEMP_WORK_DIR_PREFIX)) return false
+    const tempAllowed = dirname(fullDir) === resolve(tmpdir()) && basename(fullDir).startsWith(TEMP_WORK_DIR_PREFIX)
+    const stableTarget = tempAllowed ? null : stableWorkFilePath(fullDir, relativePath, sessionRoot)
+    if (!tempAllowed && stableTarget === null) return false
     if (!statSync(fullDir).isDirectory()) return false
-    const target = resolve(fullDir, relativePath)
+    const target = tempAllowed ? resolve(fullDir, relativePath) : stableTarget!
     if (target !== fullDir && !target.startsWith(`${fullDir}${sep}`)) return false
-    mkdirSync(dirname(target), { recursive: true })
+    // 稳定 workspace 只允许临时 OMP MCP 配置，目录 0700、文件 0600，调用结束即删。
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
     writeFileSync(target, content, { encoding: 'utf8', mode: 0o600 })
     return true
   } catch {
     return false
+  }
+}
+
+function removeAgentWorkFile(dir: string, relativePath: string, sessionRoot?: string): void {
+  try {
+    const fullDir = resolve(dir)
+    const tempAllowed = dirname(fullDir) === resolve(tmpdir()) && basename(fullDir).startsWith(TEMP_WORK_DIR_PREFIX)
+    const stableTarget = tempAllowed ? null : stableWorkFilePath(fullDir, relativePath, sessionRoot)
+    if (!tempAllowed && stableTarget === null) return
+    const target = tempAllowed ? resolve(fullDir, relativePath) : stableTarget!
+    if (target !== fullDir && !target.startsWith(`${fullDir}${sep}`)) return
+    unlinkSync(target)
+    if (!tempAllowed) {
+      try {
+        rmdirSync(dirname(target))
+      } catch {
+        /* .omp 目录可能非空或已被移除 */
+      }
+    }
+  } catch {
+    /* 已不存在或不可删除时不拖垓收尾 */
   }
 }
 
@@ -1455,7 +1495,8 @@ export function createAgentHostOps(options?: { sessionRoot?: string }): AgentHos
     runAcpIsolated: (file, args, opts) => spawnProcessHandle(file, args, opts, env, platform, true),
     writeTempFile: (content, prefix) => writeAgentTempFile(content, prefix),
     removeTempFile: (path) => removeAgentTempFile(path),
-    writeWorkFile: (dir, relativePath, content) => writeAgentWorkFile(dir, relativePath, content),
+    writeWorkFile: (dir, relativePath, content) => writeAgentWorkFile(dir, relativePath, content, sessionRoot),
+    removeWorkFile: (dir, relativePath) => removeAgentWorkFile(dir, relativePath, sessionRoot),
     createTempDir: () => writeAgentTempDir(),
     removeTempDir: (path) => removeAgentTempDir(path),
     ensureSessionDir: (scope) => ensureAgentSessionDir(scope, sessionRoot),

@@ -25,6 +25,7 @@ import {
 } from './acp.ts'
 import { createCliStreamDecoder, parseCliChatOutput, type AiStreamEvent } from './stream.ts'
 import type { AiUsageTokens } from './output-speed.ts'
+import { createNativeCliSessionScanner } from './native-cli.ts'
 import {
   nativeSessionProviderInstance,
   nativeSessionSupport,
@@ -160,7 +161,7 @@ export interface AgentAcpHandle {
   readonly result: Promise<AgentRunResult>
 }
 
-/** 主进程必须提供的最小宿主能力（单测注入假实现） */
+/** 主进程必须提供的最小宿主机能力（单测注入假实现） */
 export interface AgentHostOps {
   platform: string
   home: string
@@ -181,6 +182,8 @@ export interface AgentHostOps {
   removeTempFile?: (path: string) => void
   /** 本次调用专用工作目录里的相对文件（如 Omp 的项目级 MCP 配置）；失败时降级丢弃本次 MCP */
   writeWorkFile?: (dir: string, relativePath: string, content: string) => boolean
+  /** 清理本次写进稳定工作目录的临时工作文件（正常结束/失败都调用） */
+  removeWorkFile?: (dir: string, relativePath: string) => void
   /** 按 provider 实例+库派生的稳定空工作目录（0700；不得放临时 MCP 配置），缺省不支持持久绑定 */
   ensureSessionDir?: (scope: string) => string | undefined
   /** 创建本次调用专用的空工作目录；失败可抛错或返回空 */
@@ -1352,6 +1355,8 @@ export interface AgentChatOptions {
   externalMcp?: readonly AgentExternalMcpServer[]
   /** 宿主现有环境（只读，用于合并 OpenCode 已有 OPENCODE_CONFIG_CONTENT 等） */
   baseEnv?: Record<string, string | undefined>
+  /** 原生 CLI 会话：经 runAgentChat 校验 scope 后传入，普通/探测调用不带 */
+  nativeCli?: { mode: 'create' } | { mode: 'resume'; nativeId: string }
 }
 
 export interface AgentChatPlan {
@@ -1919,7 +1924,8 @@ interface AgentChatContext {
 }
 
 function codexChatPlan(ctx: AgentChatContext): AgentChatPlan {
-  const { mcp, external, env, reasoningArgs, modelArgs } = ctx
+  const { mcp, external, env, reasoningArgs, modelArgs, options } = ctx
+  const native = options?.nativeCli
   const codexArgs: string[] = ['-c', 'web_search=disabled']
   if (mcp) {
     // 逐键 -c 不出现引号：Windows 走 .cmd 包装时也不会撞上 cmd 引号拒绝
@@ -1943,14 +1949,19 @@ function codexChatPlan(ctx: AgentChatContext): AgentChatPlan {
   })
   codexArgs.push(...reasoningArgs)
   return {
-    args: ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--json', ...codexArgs, ...modelArgs, '-'],
+    // `codex exec resume --help` 不接受 --sandbox；用官方 config 字段显式钉住 read-only，
+    // 不依赖恢复线程时隐式保留权限（protocol/config_types.rs SandboxMode）。
+    args: native?.mode === 'resume'
+      ? ['exec', 'resume', '-c', 'sandbox_mode=read-only', '--skip-git-repo-check', '--json', ...codexArgs, ...modelArgs, native.nativeId, '-']
+      : ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--json', ...codexArgs, ...modelArgs, '-'],
     promptViaStdin: true,
     ...(env ? { env } : {}),
   }
 }
 
 function claudeChatPlan(ctx: AgentChatContext): AgentChatPlan {
-  const { mcp, external, env, reasoningArgs, modelArgs } = ctx
+  const { mcp, external, env, reasoningArgs, modelArgs, options } = ctx
+  const native = options?.nativeCli
   const claudeBase = [
     '-p',
     '--output-format',
@@ -1982,11 +1993,19 @@ function claudeChatPlan(ctx: AgentChatContext): AgentChatPlan {
     allowedTools.push(`mcp__${server.slug}__*`)
   })
   const claudeConfig = JSON.stringify({ mcpServers })
+  const nativeArgs = native === undefined
+    ? []
+    : [
+        // 默认快照会沿用首次系统提示；原生续接时权限/MCP 说明需按当轮更新。
+        '--system-prompt-snapshot', 'off',
+        ...(native.mode === 'resume' ? ['--resume', native.nativeId] : []),
+      ]
   return {
     args: [
       ...claudeBase,
       ...modelArgs,
       ...reasoningArgs,
+      ...nativeArgs,
       '--strict-mcp-config',
       ...(allowedTools.length > 0 ? ['--allowedTools', ...allowedTools] : []),
     ],
@@ -1998,6 +2017,7 @@ function claudeChatPlan(ctx: AgentChatContext): AgentChatPlan {
 
 function openCodeChatPlan(ctx: AgentChatContext): AgentChatPlan {
   const { modelToken, options, mcp, external, env } = ctx
+  const native = options?.nativeCli
   const openCodeArgs = modelToken === 'default' ? [] : ['--model', openCodeModelArg(modelToken, options?.reasoning)]
   const incoming: Record<string, unknown> = {}
   if (mcp) incoming.qua = openCodeMcpEntry(mcp)
@@ -2009,7 +2029,11 @@ function openCodeChatPlan(ctx: AgentChatContext): AgentChatPlan {
     // 后台服务不继承本次 env；--standalone 让本次 invocation 读我们的配置。
     // --auto 放行未被显式拒绝的工具权限；写权限由 Qua MCP 临时令牌的 read/write 作用域决定（助手不再走逐次审批）。
     // --thinking 才让 JSONL 输出真实推理块；--format json 才能逐事件送进渲染层。
-    args: ['run', '--standalone', '--auto', '--format', 'json', '--thinking', ...openCodeArgs],
+    args: [
+      'run', '--standalone', '--auto', '--format', 'json', '--thinking',
+      ...(native?.mode === 'resume' ? ['--session', native.nativeId] : []),
+      ...openCodeArgs,
+    ],
     promptViaStdin: false,
     env: { OPENCODE_CONFIG_CONTENT: configContent, ...(env ?? {}) },
   }
@@ -2017,9 +2041,13 @@ function openCodeChatPlan(ctx: AgentChatContext): AgentChatPlan {
 
 function deepSeekHarnessChatPlan(ctx: AgentChatContext): AgentChatPlan {
   const { modelToken, options, mcp, external, env } = ctx
+  const native = options?.nativeCli
   const patch = dshInvocationPatch(mcp, modelToken, options?.reasoning, external)
   return {
-    args: ['--profile', 'headless', '--json'],
+    args: [
+      '--profile', 'headless', '--json',
+      ...(native?.mode === 'resume' ? ['--session-id', native.nativeId] : []),
+    ],
     promptViaStdin: false,
     ...(env ? { env } : {}),
     mcpPatch: patch,
@@ -2063,10 +2091,13 @@ const PI_MCP_EXTENSION_SOURCE = [
 ].join('\n')
 
 function piChatPlan(ctx: AgentChatContext): AgentChatPlan {
-  const { modelArgs, mcp, external, env, reasoningArgs } = ctx
+  const { modelArgs, mcp, external, env, reasoningArgs, options } = ctx
+  const native = options?.nativeCli
   const args = [
     '--mode', 'json',
-    '--no-session',
+    // 原生会话必须持久化才能续接；普通调用保持临时会话隔离。
+    ...(native === undefined ? ['--no-session'] : []),
+    ...(native?.mode === 'resume' ? ['--session', native.nativeId] : []),
     '--no-extensions',
     '--no-builtin-tools',
     '--no-skills',
@@ -2105,7 +2136,8 @@ function piChatPlan(ctx: AgentChatContext): AgentChatPlan {
 }
 
 function ohMyPiChatPlan(ctx: AgentChatContext): AgentChatPlan {
-  const { modelArgs, mcp, external, env, reasoningArgs } = ctx
+  const { modelArgs, mcp, external, env, reasoningArgs, options } = ctx
+  const native = options?.nativeCli
   const mcpServers: Record<string, unknown> = {}
   if (mcp) {
     mcpServers.qua = {
@@ -2132,7 +2164,8 @@ function ohMyPiChatPlan(ctx: AgentChatContext): AgentChatPlan {
   const args = [
     '--mode', 'json',
     '--print',
-    '--no-session',
+    ...(native === undefined ? ['--no-session'] : []),
+    ...(native?.mode === 'resume' ? ['--resume', native.nativeId] : []),
     '--no-extensions',
     '--no-skills',
     '--no-rules',
@@ -2270,6 +2303,12 @@ function stripMcpEnv(env: Record<string, string> | undefined): Record<string, st
     next[key] = value
   }
   return Object.keys(next).length > 0 ? next : undefined
+}
+
+function insertDshPatchArgs(args: readonly string[], path: string): string[] {
+  const profile = args.indexOf('--profile')
+  const at = profile >= 0 ? profile + 2 : 0
+  return [...args.slice(0, at), '--patch', path, ...args.slice(at)]
 }
 
 function insertMcpConfigArgs(args: readonly string[], path: string): string[] {
@@ -2580,16 +2619,7 @@ async function runAgentChatBody(
 ): Promise<AgentChatResult> {
   if (req.signal?.aborted) return { ok: false, reason: 'cancelled' }
   const def = agentDefinition(req.agent)
-  const plan = agentChatArgs(req.agent, req.model, {
-    ...(req.reasoning !== undefined ? { reasoning: req.reasoning } : {}),
-    ...(req.mcp !== undefined ? { mcp: req.mcp } : {}),
-    ...(req.externalMcp !== undefined ? { externalMcp: req.externalMcp } : {}),
-    baseEnv: ops.env,
-  })
-  if (!plan) return { ok: false, reason: 'bad-args' }
-  const file = ops.resolveExecutable(req.agent, def.command, req.command?.trim() || undefined)
-  if (!file) return { ok: false, reason: 'no-config' }
-  const tempPaths: string[] = []
+  const prompt = req.system !== undefined && req.system !== '' ? `${req.system}\n\n${req.user}` : req.user
   const useAcp = req.agent === 'opencode' && req.onEvent !== undefined && typeof ops.runAcp === 'function'
   const nativeRequest = req.nativeSession
   const nativeSupport = nativeRequest !== undefined ? nativeSessionSupport(req.agent, useAcp) : null
@@ -2650,6 +2680,29 @@ async function runAgentChatBody(
       expectedNativeId = previous.nativeId
     }
   }
+  const nativeCliPlan = nativeEligible && !useAcp
+    ? (expectedNativeId !== undefined
+      ? { mode: 'resume' as const, nativeId: expectedNativeId }
+      : { mode: 'create' as const })
+    : undefined
+  const resumePrompt = nativeRequest?.resumePrompt
+  // CLI resume 以原生 flag 明确指向已验证旧会话；失败时 CLI 不并发 prompt、不回退新建。
+  const cliPrompt = nativeCliPlan?.mode === 'resume' && resumePrompt !== undefined
+    ? (resumePrompt.system !== undefined && resumePrompt.system !== ''
+      ? `${resumePrompt.system}\n\n${resumePrompt.user}`
+      : resumePrompt.user)
+    : prompt
+  const plan = agentChatArgs(req.agent, req.model, {
+    ...(req.reasoning !== undefined ? { reasoning: req.reasoning } : {}),
+    ...(req.mcp !== undefined ? { mcp: req.mcp } : {}),
+    ...(req.externalMcp !== undefined ? { externalMcp: req.externalMcp } : {}),
+    baseEnv: ops.env,
+    ...(nativeCliPlan !== undefined ? { nativeCli: nativeCliPlan } : {}),
+  })
+  if (!plan) return { ok: false, reason: 'bad-args' }
+  const file = ops.resolveExecutable(req.agent, def.command, req.command?.trim() || undefined)
+  if (!file) return { ok: false, reason: 'no-config' }
+  const tempPaths: string[] = []
   // 空工作目录隔离仓库与项目配置；无法创建时仍靠 prompt/CLI 禁用兜底。
   // 原生绑定必须用稳定目录（跨重启/切回续用），临时目录用完即删。
   const keepWorkDir = nativeEligible && stableWorkDir !== undefined
@@ -2660,7 +2713,9 @@ async function runAgentChatBody(
     const patchPath = writeTempPlanFile(ops, plan.mcpPatch, 'qua-dsh-mcp')
     if (patchPath !== undefined) {
       tempPaths.push(patchPath)
-      planArgs = [...planArgs, '--patch', patchPath]
+      planArgs = req.agent === 'deepseek-harness'
+        ? insertDshPatchArgs(planArgs, patchPath)
+        : [...planArgs, '--patch', patchPath]
     } else {
       mcpDegraded = true
     }
@@ -2702,10 +2757,11 @@ async function runAgentChatBody(
     }
     if (!ok) mcpDegraded = true
   }
-  const basePrompt = req.system !== undefined && req.system !== '' ? `${req.system}\n\n${req.user}` : req.user
   // 临时配置没写成就不注入 MCP 参数与 token env，并在提示里明确降级，避免模型仍宣称工具可用
-  const prompt = mcpDegraded && req.mcp !== undefined ? `${basePrompt}\n\n${AGENT_MCP_UNAVAILABLE_NOTE}` : basePrompt
-  const args = plan.promptViaStdin ? planArgs : [...planArgs, prompt]
+  const cliPromptWithNote = mcpDegraded && req.mcp !== undefined
+    ? `${cliPrompt}\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`
+    : cliPrompt
+  const args = plan.promptViaStdin ? planArgs : [...planArgs, cliPromptWithNote]
   const env = mcpDegraded ? stripMcpEnv(plan.env) : plan.env
   const acpEnv = useAcp ? openCodeAcpEnv(plan.env, req.mcp, req.externalMcp) : undefined
   const acpVariant = useAcp && req.reasoning !== undefined && req.reasoning !== ''
@@ -2726,6 +2782,70 @@ async function runAgentChatBody(
     usage?: AiUsageTokens
     failure?: AiFailure
     session?: AgentNativeSessionOutcome
+  }
+  const nativeOutcome = (
+    status: AgentNativeSessionOutcome['status'],
+    extra?: { nativeId?: string; detail?: string },
+  ): AgentNativeSessionOutcome | undefined => {
+    if (!nativeEligible || !nativeRequest || !nativeSupport || !nativeProviderInstance) return undefined
+    return {
+      status,
+      provider: nativeSupport.provider,
+      providerInstance: nativeProviderInstance,
+      libraryId: nativeRequest.libraryId,
+      ...(stableWorkDir !== undefined ? { cwd: stableWorkDir } : {}),
+      ...(extra?.nativeId !== undefined ? { nativeId: extra.nativeId } : {}),
+      ...(extra?.detail !== undefined ? { detail: extra.detail } : {}),
+    }
+  }
+  // OpenCode CLI 的 --session 对不存在 id 会静默新建；续接前用官方 api 精确查该 session 元数据，
+  // 不列会话、不读转写。`opencode api` 对 404 退出非零。
+  if (nativeCliPlan?.mode === 'resume' && req.agent === 'opencode' && expectedNativeId !== undefined) {
+    const probe = await ops.run(
+      file,
+      ['api', '--standalone', 'GET', `/api/session/${encodeURIComponent(expectedNativeId)}`],
+      {
+        timeoutMs: 20_000,
+        ...(stableWorkDir !== undefined ? { cwd: stableWorkDir } : {}),
+        ...(req.signal ? { signal: req.signal } : {}),
+      },
+    ).catch((): AgentRunResult => ({ ok: false, code: null, stdout: '', stderr: '', error: 'spawn' }))
+    if (req.signal?.aborted) {
+      const outcome = nativeOutcome('resume-failed', { nativeId: expectedNativeId, detail: 'session-probe-failed' })
+      return { ok: false, reason: 'cancelled', ...(outcome ? { session: outcome } : {}) }
+    }
+    let probedId: string | null = null
+    if (probe.ok) {
+      try {
+        const parsed: unknown = JSON.parse(probe.stdout.trim())
+        const bag = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? parsed as Record<string, unknown>
+          : null
+        const nested = bag && bag.data !== null && typeof bag.data === 'object' && !Array.isArray(bag.data)
+          ? bag.data as Record<string, unknown>
+          : bag && bag.session !== null && typeof bag.session === 'object' && !Array.isArray(bag.session)
+            ? bag.session as Record<string, unknown>
+            : null
+        const candidate = bag?.id ?? bag?.sessionID ?? bag?.sessionId ?? nested?.id ?? nested?.sessionID ?? nested?.sessionId
+        probedId = typeof candidate === 'string' && candidate === expectedNativeId ? candidate : null
+      } catch {
+        probedId = null
+      }
+    }
+    if (!probe.ok) {
+      const notFound = probe.error === undefined && /(?:^|\n)HTTP\s+404\b/i.test(probe.stderr)
+      const detail = notFound ? 'session-not-found' : 'session-probe-failed'
+      const outcome = nativeOutcome('resume-failed', { nativeId: expectedNativeId, detail })
+      return {
+        ok: false,
+        reason: probe.error === 'timeout' ? 'timeout' : probe.error === 'aborted' ? 'cancelled' : 'bad-response',
+        ...(outcome ? { session: outcome } : {}),
+      }
+    }
+    if (probedId !== expectedNativeId) {
+      const outcome = nativeOutcome('resume-failed', { nativeId: expectedNativeId, detail: 'session-probe-failed' })
+      return { ok: false, reason: 'bad-response', ...(outcome ? { session: outcome } : {}) }
+    }
   }
   const runAcpAttempt = async (): Promise<AttemptResult> => {
     const runAcp = ops.runAcp
@@ -2766,6 +2886,7 @@ async function runAgentChatBody(
   const runAttempt = async (): Promise<AttemptResult> => {
     if (useAcp) return runAcpAttempt()
     const decoder = createCliStreamDecoder(req.agent)
+    const scanner = nativeCliPlan !== undefined ? createNativeCliSessionScanner(req.agent) : undefined
     let receivedChunk = false
     let toolSeen = false
     const consume = (events: AiStreamEvent[]): void => {
@@ -2779,13 +2900,14 @@ async function runAgentChatBody(
       result = await ops
         .run(file, args, {
           timeoutMs: CLI_CHAT_TIMEOUT_MS,
-          ...(plan.promptViaStdin ? { input: prompt } : {}),
+          ...(plan.promptViaStdin ? { input: cliPromptWithNote } : {}),
           ...(env ? { env } : {}),
           ...(workDir !== undefined ? { cwd: workDir } : {}),
           ...(req.signal ? { signal: req.signal } : {}),
           ...(typeof req.budgetKey === 'string' && req.budgetKey !== '' ? { budgetKey: req.budgetKey } : {}),
           onStdout: (chunk: string) => {
             receivedChunk = true
+            scanner?.push(chunk)
             consume(decoder.push(chunk))
           },
         })
@@ -2793,14 +2915,66 @@ async function runAgentChatBody(
     } catch {
       result = { ok: false, code: null, stdout: '', stderr: '', error: 'spawn' }
     }
-    if (!receivedChunk) consume(decoder.push(result.stdout))
+    if (!receivedChunk) {
+      scanner?.push(result.stdout)
+      consume(decoder.push(result.stdout))
+    }
     consume(decoder.end())
-    return {
+    const text = decoder.text().slice(0, 200000)
+    const failureText = decoder.errorText()
+    const base: AttemptResult = {
       result,
-      text: decoder.text().slice(0, 200000),
-      failureText: decoder.errorText(),
+      text,
+      failureText,
       toolSeen,
       ...(decoder.usage() ? { usage: decoder.usage() } : {}),
+    }
+    if (nativeCliPlan === undefined || scanner === undefined) return base
+    const scan = scanner.end()
+    if (nativeCliPlan.mode === 'resume') {
+      const expected = nativeCliPlan.nativeId
+      if (scan.conflict || (scan.nativeId !== null && scan.nativeId !== expected)) {
+        return {
+          ...base,
+          failure: 'bad-response',
+          ...(nativeOutcome('resume-failed', { nativeId: expected, detail: 'session-id-mismatch' })
+            ? { session: nativeOutcome('resume-failed', { nativeId: expected, detail: 'session-id-mismatch' }) }
+            : {}),
+        }
+      }
+      if (!result.ok || result.error !== undefined || failureText.trim() !== '') {
+        return {
+          ...base,
+          ...(nativeOutcome('resume-failed', { nativeId: expected, detail: 'resume-command-failed' })
+            ? { session: nativeOutcome('resume-failed', { nativeId: expected, detail: 'resume-command-failed' }) }
+            : {}),
+        }
+      }
+      if (scan.nativeId !== expected) {
+        return {
+          ...base,
+          failure: 'bad-response',
+          ...(nativeOutcome('resume-failed', { nativeId: expected, detail: 'native-id-missing' })
+            ? { session: nativeOutcome('resume-failed', { nativeId: expected, detail: 'native-id-missing' }) }
+            : {}),
+        }
+      }
+      return {
+        ...base,
+        ...(nativeOutcome('resumed', { nativeId: expected }) ? { session: nativeOutcome('resumed', { nativeId: expected }) } : {}),
+      }
+    }
+    if (!result.ok || result.error !== undefined || failureText.trim() !== '' || scan.conflict || scan.nativeId === null) {
+      const outcome = nativeOutcome('resume-failed', { detail: 'native-id-missing' })
+      return {
+        ...base,
+        ...(result.ok && result.error === undefined && failureText.trim() === '' ? { failure: 'bad-response' as const } : {}),
+        ...(result.ok && result.error === undefined && failureText.trim() === '' && outcome ? { session: outcome } : {}),
+      }
+    }
+    return {
+      ...base,
+      ...(nativeOutcome('created', { nativeId: scan.nativeId }) ? { session: nativeOutcome('created', { nativeId: scan.nativeId }) } : {}),
     }
   }
   try {
@@ -2857,6 +3031,9 @@ async function runAgentChatBody(
     }
   } finally {
     for (const tempPath of tempPaths) removeTempPlanFile(ops, tempPath)
+    if (keepWorkDir && workDir !== undefined && plan.workFiles !== undefined) {
+      for (const file of plan.workFiles) ops.removeWorkFile?.(workDir, file.path)
+    }
     if (workDir !== undefined && !keepWorkDir) removeEmptyWorkDir(ops, workDir)
   }
 }
