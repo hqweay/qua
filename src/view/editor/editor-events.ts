@@ -163,6 +163,10 @@ export interface EditorBridge {
   dragFoldSnapshot?: () => FoldSnapshot | null
   /** 从 DOM 选区刷新模型选区 */
   syncSel: () => void
+  /** 块标签方向键导航（→/←逐个选中与回正文、⌫ 摘标签）；true = 已接管，要 preventDefault */
+  tagNavKey: (e: KeyboardEvent) => boolean
+  /** 清掉块标签键盘选中态（输入/点按/组合/离开焦点时；可重入） */
+  clearTagNav: () => void
   /** 光标当前落在哪个块（没有就是 null）。`focusout` 靠它判断「离开的是哪一行」 */
   caretBlock: () => string | null
   /**
@@ -709,6 +713,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * 不自己算）。其余方向从锚出发本来就是干净的一步；Shift 扩选保持原生节奏。
    */
   on(c, 'keydown', (e: KeyboardEvent) => {
+    if (br.tagNavKey(e)) {
+      e.preventDefault()
+      return
+    }
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
     if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
     if (br.composing()) return
@@ -733,6 +741,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
 
   // 焦点离开编辑区时也要把选区同步一次：否则"最后一次点的地方"会丢
   on(c, 'beforeinput', (e: InputEvent) => {
+    br.clearTagNav()
     /**
      * **跨块文本选区上的删除：在原生动手之前收进模型**。
      *
@@ -838,6 +847,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   const blockExtendClaim = createClickClaim()
   on(c, 'mousedown', (e: MouseEvent) => {
     if (e.button !== 0) return
+    br.clearTagNav()
     const target = e.target as HTMLElement
     const tx = target.closest<HTMLElement>('.tx')
     if (!tx || tx.closest('[data-readonly]')) return
@@ -915,6 +925,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    *    不算离开，否则在块中间点一下就把编辑提前结了。
    */
   on(c, 'focusout', (e: FocusEvent) => {
+    if (!(e.relatedTarget instanceof Node) || !c.contains(e.relatedTarget)) br.clearTagNav()
     const from = br.caretBlock()
     if (!from) return
     const to = e.relatedTarget instanceof Node ? br.blockOf(e.relatedTarget) : null
@@ -1009,6 +1020,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   let compositionBase: { id: string; content: Content } | null = null
 
   on(c, 'compositionstart', () => {
+    br.clearTagNav()
     // 空内容上有的输入法会连发两次 compositionstart（实测）：分组只开一次
     if (!imeUndoOpen) {
       br.beginCompositionUndo()

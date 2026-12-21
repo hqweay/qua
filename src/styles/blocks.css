@@ -5086,6 +5086,68 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+/*
+ * **块标签方向键选中**：方向键把焦点逐枚挪进 `.blk-tags`，选中态画在 chip 上（不搬 DOM 焦点）；
+ * 行标 `data-tag-nav` 同时藏掉正文 caret，免得同时看见两处焦点。
+ * 只做 opacity/transform 的入场环，时长取状态切换档 `--ui-dur-1`。
+ */
+.tag-chip[data-tag-selected='1'] {
+  color: var(--ui-text);
+  text-decoration: none;
+}
+.tag-chip[data-tag-selected='1']::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--ui-radius-md);
+  border: 2px solid var(--ui-accent);
+  pointer-events: none;
+  animation: tag-selected-in var(--ui-dur-1) var(--ui-ease-out) both;
+}
+@keyframes tag-selected-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.blk[data-tag-nav='1'] .tx {
+  caret-color: transparent;
+}
+/*
+ * **添加标签入场**：只在 `markAdded` 给刚挂上的那枚 chip 打标记时播一次（不让每次重画重播）。
+ * 200ms 状态切换档、只动 opacity/transform；reduced-motion 只保留 opacity 淡入。
+ */
+.tag-chip[data-tag-enter='1'] {
+  animation: tag-chip-in var(--ui-dur-2) var(--ui-ease-out) both;
+}
+@keyframes tag-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tag-chip[data-tag-selected='1']::after,
+  .tag-chip[data-tag-enter='1'] {
+    animation: tag-chip-fade var(--ui-dur-1) linear both;
+  }
+}
+@keyframes tag-chip-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 /* 行尾元数据徽章与标签不同族：无描边、更小、保持旧密度（标签才是分类 token）；
    它们自身是图标/数字组（gap 与居中），保留 inline-flex，不并入标签的 inline-block 基线排法 */
 .tag-chip.ref-badge,
