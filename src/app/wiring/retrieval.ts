@@ -16,6 +16,7 @@ import {
   type TriggerDeps,
 } from '../../app/retrieval/triggers.ts'
 import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
+import { compactHashRows, hashFooter, type HashFooterMode, type HashKeyLabels } from '../../app/retrieval/compact-rows.ts'
 import { createHashLoader, type HashLoader } from '../../app/boot/hash-load.ts'
 import type { QueryLoadDeps } from '../../app/boot/query-load.ts'
 import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
@@ -305,8 +306,8 @@ const openAutomationMenu = (blockId: string): void => {
     const apply = (complete: boolean): void => {
       if (!isCurrent()) return
       const next = trigger.result!(query, { instanceOnly, complete })
-      layers.setRowsPreservingActive(next.rows)
-      layers.setFooter(resultCountFooter(next))
+      layers.setRowsPreservingActive(compactHashRows(next.rows))
+      layers.setFooter(hashFooterOf(next, instanceOnly ? 'instance' : 'tag'))
     }
     void hashLoader.ensureHash({
       query,
@@ -358,6 +359,17 @@ const triggerDeps: TriggerDeps = {
 }
 
 const triggers = createTriggers(triggerDeps)
+
+const hashKeys = (): HashKeyLabels => {
+  const mac = isMac()
+  return {
+    enter: mac ? '↵' : 'Enter',
+    alt: mac ? '⌥↵' : 'Alt+↵',
+    shift: mac ? '⇧↵' : 'Shift+↵',
+  }
+}
+const hashFooterOf = (stats: Parameters<typeof resultCountFooter>[0], mode: HashFooterMode): string =>
+  hashFooter(resultCountFooter(stats), mode, hashKeys())
 
 /**
  * 划选气泡：**选区存在就在它上方浮一排格式按钮，选区塌了就消失**。
@@ -536,7 +548,8 @@ function openTrigger(
   const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
   const initialComplete = !needAsync
   const res = trigger.result ? trigger.result(query, { instanceOnly, complete: initialComplete }) : undefined
-  const rows = res ? res.rows : trigger.source(query)
+  const rawRows = res ? res.rows : trigger.source(query)
+  const rows = ch === '#' ? compactHashRows(rawRows) : rawRows
   const resolvedTitle =
     title ?? (ch === '#' && instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
   const emptyText =
@@ -544,7 +557,9 @@ function openTrigger(
   const footer =
     ch === '@'
       ? t('ui.refPicker.shiftHint', { key: isMac() ? '⇧↵' : 'Shift+↵' })
-      : resultCountFooter(res)
+      : ch === '#'
+        ? hashFooterOf(res, instanceOnly ? 'instance' : 'tag')
+        : resultCountFooter(res)
   layers.openMenu({
     rows,
     anchor,
@@ -554,6 +569,7 @@ function openTrigger(
     focusSearch: false,
     emptyText,
     footer,
+    ...(ch === '#' ? { layout: 'compact' as const } : {}),
     // ⚠️ `ch` 走闭包而不是读全局：`closeMenu` 会在 `onPick` 之前回调 `onClose` 把状态清掉，
     //    读全局就会读到「已经没开着了」，于是这次选中什么都不做（真实踩过）。
     onPick: (row, mods) =>
@@ -569,7 +585,7 @@ function openTrigger(
       lastInstanceOnly = false
     },
   })
-  if (needAsync) scheduleHashLoad(query, instanceOnly, rows)
+  if (needAsync) scheduleHashLoad(query, instanceOnly, rawRows)
 }
 
 /** 浮层已开且同字符更新查询／模式（`#` ↔ `##`） */
@@ -581,13 +597,14 @@ function refreshTrigger(ch: TriggerChar, query: string, instanceOnly = false): v
   lastInstanceOnly = instanceOnly
   const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
   const res = trigger.result ? trigger.result(query, { instanceOnly, complete: !needAsync }) : undefined
-  const rows = res ? res.rows : trigger.source(query)
+  const rawRows = res ? res.rows : trigger.source(query)
+  const rows = ch === '#' ? compactHashRows(rawRows) : rawRows
   layers.setRows(rows)
   if (ch === '#') {
     layers.setTitle(instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
     layers.setEmptyText(instanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText)
-    layers.setFooter(resultCountFooter(res))
-    if (needAsync) scheduleHashLoad(query, instanceOnly, rows)
+    layers.setFooter(hashFooterOf(res, instanceOnly ? 'instance' : 'tag'))
+    if (needAsync) scheduleHashLoad(query, instanceOnly, rawRows)
   }
 }
 
@@ -609,14 +626,15 @@ function openMemberStage(tag: MemberTagRef): void {
   const needAsync = Boolean(hashLoader && isPartialWorkset() && tag.tagId)
   const initial = memberResultOf(tag, '', triggerDeps, { complete: !needAsync })
   layers.openMenu({
-    rows: initial.rows,
+    rows: compactHashRows(initial.rows),
     anchor: getEd().caretRect(),
     title: t('ui.retrieval.memberTitle', { name: tag.name }),
     width: MENU_WIDTHS.standard,
     searchable: true,
     focusSearch: true,
     emptyText: t('ui.retrieval.memberEmpty'),
-    footer: resultCountFooter(initial),
+    footer: hashFooterOf(initial, 'instance'),
+    layout: 'compact',
     onPick: (row, mods) => {
       asyncSeq += 1
       stageTag = null
@@ -625,8 +643,8 @@ function openMemberStage(tag: MemberTagRef): void {
     onQuery: (q) => {
       memberQuery = q
       const next = memberResultOf(tag, q, triggerDeps, { complete: !needAsync })
-      layers.setRows(next.rows)
-      layers.setFooter(resultCountFooter(next))
+      layers.setRows(compactHashRows(next.rows))
+      layers.setFooter(hashFooterOf(next, 'instance'))
       if (needAsync && tag.tagId) scheduleMemberLoad(tag, q)
     },
     onClose: () => {
@@ -659,8 +677,8 @@ function scheduleMemberLoad(tag: MemberTagRef, query: string): void {
     onProgress: (p) => {
       if (!isCurrent()) return
       const next = memberResultOf(tag, query, triggerDeps, { complete: p.complete })
-      layers.setRowsPreservingActive(next.rows)
-      layers.setFooter(resultCountFooter(next))
+      layers.setRowsPreservingActive(compactHashRows(next.rows))
+      layers.setFooter(hashFooterOf(next, 'instance'))
     },
   })
 }

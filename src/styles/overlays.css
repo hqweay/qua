@@ -251,6 +251,30 @@
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
 }
+/* `#`/`##` 检索：无分组标题的单一紧凑列表；名称优先，右侧短提示窄宽先让位 */
+.layer-compact .layer-item {
+  height: var(--ui-row-h);
+  gap: var(--ui-gap-3);
+}
+.layer-compact .layer-ico {
+  width: var(--ui-icon-sm);
+  color: var(--ui-text-tertiary);
+}
+.layer-compact .layer-label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.layer-compact .layer-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 28%;
+  text-align: right;
+}
+.layer-compact .layer-foot {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* 子表单层（属性值等）：没有候选行，自己排值控件与动作；父层仍在栈里。
    只纵向滚：横向溢出是宽度账算错的表象（显式宽被夹、内容最小宽顶出），
    开横条只会把这个 bug 藏成一条没人该拖的滚动条 */
