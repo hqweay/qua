@@ -412,6 +412,17 @@
   max-width: 100%;
 }
 
+.ai-batch .batch-msg-interrupted {
+  align-self: flex-start;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+}
+
 .ai-batch .batch-answer-text {
   font-size: var(--ui-fs-md);
   line-height: var(--ui-lh-normal);

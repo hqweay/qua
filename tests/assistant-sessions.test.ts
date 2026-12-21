@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   ASSISTANT_SESSION_DRAFT_MAX, ASSISTANT_SESSION_MAX, ASSISTANT_SESSION_MESSAGE_MAX,
   assistantSessionDayBucket, assistantSessionDayKey, assistantSessionPreview,
@@ -13,6 +14,7 @@ import {
   createDeviceStore, createLocalStorageAdapter, DEFAULT_PREFS, DEVICE_KEY, normalizePrefs,
   type Prefs,
 } from '../src/core/infra/workspace.ts'
+import { assistantChatInput } from '../src/core/ai/assistant.ts'
 import { installMemoryLocalStorage, peekMemoryLocalStorage, resetMemoryLocalStorage } from './storage/test-local-storage.ts'
 
 installMemoryLocalStorage()
@@ -497,4 +499,22 @@ test('重启按真实接受态恢复：未接受回草稿不重发，已接受�
   const noop = recoverInterruptedAssistantSessions(stateOf([plain]))
   assert.deepEqual(noop.recovered, [])
   assert.equal(noop.state.sessions[0], plain)
+})
+
+
+test('中断轮次呈现：中文字典明确提示且不作为模型上下文，不显示空回答', () => {
+  const zh = readFileSync(new URL('../src/core/infra/msg.ts', import.meta.url), 'utf8')
+  const en = readFileSync(new URL('../src/core/infra/msg-en-4.ts', import.meta.url), 'utf8')
+  const ui = readFileSync(new URL('../src/ui/overlay/ai-batch.ts', import.meta.url), 'utf8')
+  assert.match(zh, /'ui\.ai\.turn\.interrupted': '上次回复已中断'/, '中文字典明确提示上次回复已中断')
+  assert.match(en, /'ui\.ai\.turn\.interrupted': 'Last reply was interrupted'/)
+  assert.match(ui, /if \(turn\.interrupted === true\) \{[\s\S]*?t\('ui\.ai\.turn\.interrupted'\)[\s\S]*?return answer/, '中断轮次渲染明确提示而不是空回答')
+  for (const key of ['ui.ai.native.ownerConflict', 'ui.ai.native.ownerAmbiguous']) {
+    assert.match(zh, new RegExp("'" + key.replace(/\./g, '\\.') + "'"), '中文字典包含归属阻断提示')
+    assert.match(en, new RegExp("'" + key.replace(/\./g, '\\.') + "'"), '英文字典包含归属阻断提示')
+  }
+  const prompt = assistantChatInput('新问题', [{ question: '旧问题', text: '', interrupted: true }], { libraryId: 'lib-a' })
+  const user = JSON.parse(prompt.prompt.user) as Record<string, unknown>
+  assert.equal('history' in user, false, '中断轮次不作为模型上下文')
+  assert.equal(prompt.history.length, 0)
 })

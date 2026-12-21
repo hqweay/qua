@@ -3303,6 +3303,11 @@ export class BatchCard {
     answer.dataset.role = 'assistant'
     answer.dataset.turnIndex = String(index)
     if (fresh) answer.dataset.fresh = '1'
+    if (turn.interrupted === true) {
+      answer.dataset.interrupted = '1'
+      answer.append(el('div', t('ui.ai.turn.interrupted'), 'batch-msg-interrupted'))
+      return answer
+    }
     const snapshot: AssistantWorkSnapshot = {
       text: turn.text,
       reasoning: turn.reasoning ?? '',

@@ -264,36 +264,55 @@ export interface NativeSessionOwnerCandidate {
   nativeSessions?: readonly AssistantNativeSessionBinding[]
 }
 
+export type NativeSessionOwnership =
+  | { kind: 'none' }
+  | { kind: 'unique'; sessionId: string }
+  | { kind: 'ambiguous'; sessionIds: string[] }
+
 /**
- * 同一原生线程只能归一个对话：跨所有设备会话按 provider + 实例 + nativeId 精确查找，
- * 多命中取会话 updatedAt 最新（同时间再按 binding.updatedAt/id 稳定），不按库/cwd 放宽。
+ * 同一原生线程只能归一个对话：跨设备会话按 provider + 实例 + nativeId 精确查找。
+ * 不按可变的会话 updatedAt 把旧绑定判给其中一个对话；命中多个对话即归属歧义。
  */
-export function findNativeSessionOwner(
+export function nativeSessionOwnership(
   sessions: readonly NativeSessionOwnerCandidate[] | undefined,
   query: { provider: string; providerInstance: string; nativeId: string },
-): string | null {
-  if (!Array.isArray(sessions)) return null
-  if (!isSafeNativeKey(query.provider) || !isSafeNativeKey(query.providerInstance)) return null
-  if (!isSafeNativeSessionId(query.nativeId)) return null
-  let owner: { id: string; sessionRank: number; bindingRank: number } | null = null
+): NativeSessionOwnership {
+  if (!Array.isArray(sessions)) return { kind: 'none' }
+  if (!isSafeNativeKey(query.provider) || !isSafeNativeKey(query.providerInstance)) return { kind: 'none' }
+  if (!isSafeNativeSessionId(query.nativeId)) return { kind: 'none' }
+  const owners = new Set<string>()
   for (const raw of sessions) {
     if (!raw || typeof raw.id !== 'string' || raw.id === '') continue
-    const sessionRank = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0
     for (const binding of normalizeNativeSessionBindings(raw.nativeSessions)) {
       if (binding.provider !== query.provider) continue
       if (binding.providerInstance !== query.providerInstance) continue
       if (binding.nativeId !== query.nativeId) continue
-      if (
-        owner === null
-        || sessionRank > owner.sessionRank
-        || (sessionRank === owner.sessionRank && binding.updatedAt > owner.bindingRank)
-        || (sessionRank === owner.sessionRank && binding.updatedAt === owner.bindingRank && raw.id < owner.id)
-      ) {
-        owner = { id: raw.id, sessionRank, bindingRank: binding.updatedAt }
-      }
+      owners.add(raw.id)
     }
   }
-  return owner?.id ?? null
+  if (owners.size === 0) return { kind: 'none' }
+  if (owners.size === 1) return { kind: 'unique', sessionId: [...owners][0]! }
+  return { kind: 'ambiguous', sessionIds: [...owners].sort() }
+}
+
+/** 发出 resume 前的归属判定：只允许无归属或唯一归属为当前对话；他对话/歧义都阻断续接。 */
+export function nativeResumeOwnership(
+  sessions: readonly NativeSessionOwnerCandidate[] | undefined,
+  input: { selfSessionId: string; provider: string; providerInstance: string; nativeId: string },
+): 'own' | 'none' | 'conflict' | 'ambiguous' {
+  const ownership = nativeSessionOwnership(sessions, input)
+  if (ownership.kind === 'ambiguous') return 'ambiguous'
+  if (ownership.kind === 'unique') return ownership.sessionId === input.selfSessionId ? 'own' : 'conflict'
+  return 'none'
+}
+
+/** 仅唯一命中时返回归属会话 id；缺失或歧义都返回 null，不能用 updatedAt 消歧。 */
+export function findNativeSessionOwner(
+  sessions: readonly NativeSessionOwnerCandidate[] | undefined,
+  query: { provider: string; providerInstance: string; nativeId: string },
+): string | null {
+  const ownership = nativeSessionOwnership(sessions, query)
+  return ownership.kind === 'unique' ? ownership.sessionId : null
 }
 
 /** 异步完成写回原生绑定前的发送时归属（对应 T3 writeIfProviderThreadOwner 的 session/run/instance 守卫）。 */
@@ -312,7 +331,8 @@ export interface NativeOutcomeWriteState {
   currentTargetKey: string | null
   currentProvider: string | null
   currentProviderInstance: string | null
-  ownerSessionId: string | null
+  /** 拥有该原生线程的会话 id 列表；0=无归属，1=唯一，>1=归属歧义 */
+  ownerSessionIds: readonly string[]
 }
 
 export function canWriteNativeOutcome(
@@ -325,6 +345,7 @@ export function canWriteNativeOutcome(
   if (state.currentTargetKey !== guard.targetKey) return false
   if (state.currentProvider !== guard.provider) return false
   if (state.currentProviderInstance !== guard.providerInstance) return false
-  if (state.ownerSessionId !== null && state.ownerSessionId !== guard.sessionId) return false
+  if (state.ownerSessionIds.length > 1) return false
+  if (state.ownerSessionIds.length === 1 && state.ownerSessionIds[0] !== guard.sessionId) return false
   return true
 }

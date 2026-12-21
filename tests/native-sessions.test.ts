@@ -5,6 +5,8 @@ import {
   canWriteNativeOutcome,
   findNativeSessionBinding,
   findNativeSessionOwner,
+  nativeResumeOwnership,
+  nativeSessionOwnership,
   nativeSessionProviderInstance,
   nativeSessionSupport,
   nativeSessionWorkspaceScope,
@@ -238,31 +240,55 @@ test('设备偏好规范化保留会话 native 绑定字段且不把凭据写进
   assert.deepEqual(loaded.prefs.assistantSessions.sessions[0]?.nativeSessions, [binding()])
 })
 
-test('原生线程归属唯一：findNativeSessionOwner 按 provider+实例+nativeId 跨对话只认最新拥有者', () => {
+test('原生线程归属唯一：重复绑定按歧义阻断，不按变化的 updatedAt 转交旧绑定', () => {
   const sessions = [
     { id: 's1', updatedAt: 10, nativeSessions: [binding({ nativeId: 'native-1' })] },
     { id: 's2', updatedAt: 20, nativeSessions: [binding({ nativeId: 'native-1', libraryId: 'lib-b', cwd: '/tmp/b' })] },
     { id: 's3', updatedAt: 30, nativeSessions: [binding({ nativeId: 'native-1', providerInstance: 'opencode:cfg-b' })] },
     { id: 's4', updatedAt: 40, nativeSessions: [binding({ nativeId: 'native-2' })] },
   ]
+  assert.deepEqual(nativeSessionOwnership(sessions, {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
+  }), { kind: 'ambiguous', sessionIds: ['s1', 's2'] }, '同线程命中多个对话即歧义，不按 updatedAt 选赢家')
   assert.equal(findNativeSessionOwner(sessions, {
     provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
-  }), 's2', '同线程命中多个对话时取会话 updatedAt 最新（不按库/cwd 放宽）')
+  }), null, '歧义时没有唯一拥有者')
+  // updatedAt 反转也不会把旧绑定判给另一对话
+  const reordered = sessions.map(item => item.id === 's1' ? { ...item, updatedAt: 999 } : item)
+  assert.deepEqual(nativeSessionOwnership(reordered, {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
+  }), { kind: 'ambiguous', sessionIds: ['s1', 's2'] })
+  assert.deepEqual(nativeSessionOwnership(sessions, {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-2',
+  }), { kind: 'unique', sessionId: 's4' })
   assert.equal(findNativeSessionOwner(sessions, {
     provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-2',
   }), 's4')
-  assert.equal(findNativeSessionOwner(sessions, {
+  assert.deepEqual(nativeSessionOwnership(sessions, {
     provider: 'opencode-acp', providerInstance: 'opencode:cfg-b', nativeId: 'native-1',
-  }), 's3')
-  assert.equal(findNativeSessionOwner(sessions, {
+  }), { kind: 'unique', sessionId: 's3' })
+  assert.deepEqual(nativeSessionOwnership(sessions, {
     provider: 'opencode-acp', providerInstance: 'opencode:cfg-c', nativeId: 'native-1',
-  }), null)
-  assert.equal(findNativeSessionOwner(sessions, {
+  }), { kind: 'none' })
+  assert.deepEqual(nativeSessionOwnership(sessions, {
     provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'missing',
-  }), null)
-  assert.equal(findNativeSessionOwner(undefined, {
+  }), { kind: 'none' })
+  assert.deepEqual(nativeSessionOwnership(undefined, {
     provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
-  }), null)
+  }), { kind: 'none' })
+  // resume 发出前的归属判定：唯一属于自己才可续接；他对话/歧义都禁止
+  assert.equal(nativeResumeOwnership(sessions, {
+    selfSessionId: 's1', provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
+  }), 'ambiguous')
+  assert.equal(nativeResumeOwnership([{ id: 's1', updatedAt: 1, nativeSessions: [binding({ nativeId: 'native-1' })] }], {
+    selfSessionId: 's1', provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
+  }), 'own')
+  assert.equal(nativeResumeOwnership([{ id: 's2', updatedAt: 1, nativeSessions: [binding({ nativeId: 'native-1' })] }], {
+    selfSessionId: 's1', provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
+  }), 'conflict')
+  assert.equal(nativeResumeOwnership([], {
+    selfSessionId: 's1', provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', nativeId: 'native-1',
+  }), 'none')
 })
 
 test('异步完成归属守卫：原对话/实例/轮次或拥有者变了就不结算', () => {
@@ -273,11 +299,12 @@ test('异步完成归属守卫：原对话/实例/轮次或拥有者变了就不
   const state = {
     sessionExists: true, closed: false, currentRunId: 'run-1',
     currentTargetKey: '["cfg-a","http://x","m"]', currentProvider: 'opencode-acp',
-    currentProviderInstance: 'opencode:cfg-a', ownerSessionId: 's1',
+    currentProviderInstance: 'opencode:cfg-a', ownerSessionIds: ['s1'],
   }
   assert.equal(canWriteNativeOutcome(guard, state), true)
-  assert.equal(canWriteNativeOutcome(guard, { ...state, ownerSessionId: null }), true)
-  assert.equal(canWriteNativeOutcome(guard, { ...state, ownerSessionId: 's2' }), false, '原线程被另一对话占用不写回')
+  assert.equal(canWriteNativeOutcome(guard, { ...state, ownerSessionIds: [] }), true)
+  assert.equal(canWriteNativeOutcome(guard, { ...state, ownerSessionIds: ['s2'] }), false, '原线程被另一对话占用不写回')
+  assert.equal(canWriteNativeOutcome(guard, { ...state, ownerSessionIds: ['s1', 's2'] }), false, '历史重复绑定歧义不写回')
   assert.equal(canWriteNativeOutcome(guard, { ...state, sessionExists: false }), false)
   assert.equal(canWriteNativeOutcome(guard, { ...state, closed: true }), false)
   assert.equal(canWriteNativeOutcome(guard, { ...state, currentRunId: 'run-2' }), false, '旧轮次不结算新轮次')

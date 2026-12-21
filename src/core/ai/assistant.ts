@@ -466,6 +466,7 @@ export function assistantChatInput(
   const clean: AssistantChatTurn[] = []
   for (const turn of history.slice(-ASSISTANT_CHAT_HISTORY_MAX)) {
     if (!turn || typeof turn.question !== 'string' || typeof turn.text !== 'string') continue
+    if (turn.interrupted === true) continue
     const tq = turn.question.trim()
     const text = turn.text.trim()
     if (!tq && !text) continue

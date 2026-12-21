@@ -50,7 +50,7 @@ import {
   type AssistantPendingRun, type AssistantSessionRecord, type AssistantSessionsState,
 } from '../../core/ai/assistant-sessions.ts'
 import {
-  canWriteNativeOutcome, findNativeSessionBinding, findNativeSessionOwner, nativeSessionProviderInstance,
+  canWriteNativeOutcome, findNativeSessionBinding, nativeResumeOwnership, nativeSessionOwnership, nativeSessionProviderInstance,
   nativeSessionSupport, normalizeAgentNativeSessionOutcome, normalizeNativeSessionBindings,
   upsertNativeSessionBinding,
   type AgentNativeSessionRequest, type AssistantNativeSessionBinding,
@@ -1720,33 +1720,51 @@ export function batchEntry(d: Deps): AssistantEntry {
       libraryId: string
       previous: AssistantNativeSessionBinding | null
     }
+    type NativeAskDecision =
+      | { kind: 'none' }
+      | { kind: 'ok'; plan: NativeAskPlan }
+      | { kind: 'blocked'; message: 'ui.ai.native.ownerConflict' | 'ui.ai.native.ownerAmbiguous' }
     function nativeAskPlan(
       target: NonNullable<ReturnType<typeof targetNow>>,
       resumePrompt: { system?: string; user: string } | undefined,
       runId: string,
-    ): NativeAskPlan | null {
-      if (!d.libraryId || runId === '') return null
+    ): NativeAskDecision {
+      if (!d.libraryId || runId === '') return { kind: 'none' }
       const route = nativeRouteOfTarget(target)
-      if (!route) return null
+      if (!route) return { kind: 'none' }
       const previous = findNativeSessionBinding(nativeSessions, {
         provider: route.provider,
         providerInstance: route.providerInstance,
         libraryId: d.libraryId,
       })
+      if (previous) {
+        // 发出 resume 前先核对归属：重复/他对话占用直接阻断，不靠 updatedAt 转交旧绑定。
+        const ownership = nativeResumeOwnership(state.sessions, {
+          selfSessionId: id,
+          provider: route.provider,
+          providerInstance: route.providerInstance,
+          nativeId: previous.nativeId,
+        })
+        if (ownership === 'ambiguous') return { kind: 'blocked', message: 'ui.ai.native.ownerAmbiguous' }
+        if (ownership === 'conflict') return { kind: 'blocked', message: 'ui.ai.native.ownerConflict' }
+      }
       const request: AgentNativeSessionRequest = {
         libraryId: d.libraryId,
         ...(previous ? { previous } : {}),
         ...(resumePrompt ? { resumePrompt } : {}),
       }
       return {
-        request,
-        sessionId: id,
-        runId,
-        targetKey: JSON.stringify(target),
-        provider: route.provider,
-        providerInstance: route.providerInstance,
-        libraryId: d.libraryId,
-        previous,
+        kind: 'ok',
+        plan: {
+          request,
+          sessionId: id,
+          runId,
+          targetKey: JSON.stringify(target),
+          provider: route.provider,
+          providerInstance: route.providerInstance,
+          libraryId: d.libraryId,
+          previous,
+        },
       }
     }
     function acceptNativeOutcome(raw: unknown, plan: NativeAskPlan): boolean {
@@ -1755,13 +1773,16 @@ export function batchEntry(d: Deps): AssistantEntry {
       // 异步完成只结算发送时的原对话/实例/轮次（对应 T3 writeIfProviderThreadOwner）：
       const currentTarget = targetNow()
       const currentRoute = currentTarget ? nativeRouteOfTarget(currentTarget) : null
-      const ownerSessionId = outcome.nativeId
-        ? findNativeSessionOwner(state.sessions, {
+      const ownership = outcome.nativeId
+        ? nativeSessionOwnership(state.sessions, {
             provider: outcome.provider,
             providerInstance: outcome.providerInstance,
             nativeId: outcome.nativeId,
           })
-        : null
+        : { kind: 'none' as const }
+      const ownerSessionIds = ownership.kind === 'unique'
+        ? [ownership.sessionId]
+        : ownership.kind === 'ambiguous' ? ownership.sessionIds : []
       if (!canWriteNativeOutcome({
         sessionId: plan.sessionId,
         runId: plan.runId,
@@ -1775,7 +1796,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         currentTargetKey: currentTarget ? JSON.stringify(currentTarget) : null,
         currentProvider: currentRoute?.provider ?? null,
         currentProviderInstance: currentRoute?.providerInstance ?? null,
-        ownerSessionId,
+        ownerSessionIds,
       })) return false
       if (outcome.provider !== plan.provider) return false
       if (outcome.providerInstance !== plan.providerInstance) return false
@@ -1788,8 +1809,6 @@ export function batchEntry(d: Deps): AssistantEntry {
         return false
       }
       if (!outcome.nativeId || !outcome.cwd) return false
-      // 同一原生线程已被另一对话占用（T3 findOwner）：不把本轮绑定抢到当前对话
-      if (ownerSessionId !== null && ownerSessionId !== id) return false
       nativeSessions = upsertNativeSessionBinding(nativeSessions, {
         provider: outcome.provider,
         providerInstance: outcome.providerInstance,
@@ -2414,7 +2433,13 @@ export function batchEntry(d: Deps): AssistantEntry {
           const steeredInput = steers?.length
             ? withAssistantSteerPrompt(input, steers, 'batch', 65536)
             : input
-          const nativePlan = nativeAskPlan(target, undefined, runId)
+          const nativeDecision = nativeAskPlan(target, undefined, runId)
+          if (nativeDecision.kind === 'blocked') {
+            cancelGenerating = undefined
+            stopStream()
+            return failRun(t(nativeDecision.message), meta)
+          }
+          const nativePlan = nativeDecision.kind === 'ok' ? nativeDecision.plan : null
           let reply: { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null
           try {
             reply = await d.ask(
@@ -2735,7 +2760,13 @@ export function batchEntry(d: Deps): AssistantEntry {
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
         })
         try {
-          const nativePlan = nativeAskPlan(target, resumePrompt, runId)
+          const nativeDecision = nativeAskPlan(target, resumePrompt, runId)
+          if (nativeDecision.kind === 'blocked') {
+            cancelGenerating = undefined
+            stopStream()
+            return failRun(t(nativeDecision.message), meta)
+          }
+          const nativePlan = nativeDecision.kind === 'ok' ? nativeDecision.plan : null
           const reply = await d.ask(
             target, chat.prompt.system, chat.prompt.user, runId, frozenReasoning || undefined,
             false, mcpScope, images, Boolean(d.onStream), proposal, nativePlan?.request,
@@ -2942,7 +2973,13 @@ export function batchEntry(d: Deps): AssistantEntry {
         ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
       })
       try {
-        const nativePlan = nativeAskPlan(target, materialResumePrompt, runId)
+        const nativeDecision = nativeAskPlan(target, materialResumePrompt, runId)
+        if (nativeDecision.kind === 'blocked') {
+          cancelGenerating = undefined
+          stopStream()
+          return failRun(t(nativeDecision.message), meta)
+        }
+        const nativePlan = nativeDecision.kind === 'ok' ? nativeDecision.plan : null
         const reply = await d.ask(
           target, askPrompt.system, askPrompt.user, runId, frozenReasoning || undefined,
           true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request,
