@@ -9,6 +9,17 @@ import type { CliAgentId } from './config.ts'
 import { extractAiErrorText } from './provider.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './output-speed.ts'
 import {
+  aiUsageFromExtra,
+  mergeTokenUsageExtras,
+  normalizeClaudeUsage,
+  normalizeCodexUsage,
+  normalizeDshUsage,
+  normalizeHttpUsage,
+  normalizeOpenCodeStepUsage,
+  normalizePiUsage,
+  type AiUsageExtra,
+} from './token-usage.ts'
+import {
   applyAiSubagentEvent, normalizeAiSubagentEvent,
   type AiSubagentEvent, type AiSubagentInfo, type AiSubagentStatus,
 } from './subagents.ts'
@@ -260,7 +271,7 @@ export interface ChatSseDecoder {
   complete(): boolean
   result(options?: { allowTruncated?: boolean }): {
     text: string | null
-    usage?: { input?: number; output?: number }
+    usage?: AiUsageTokens
   }
 }
 
@@ -338,7 +349,7 @@ export function createChatSseDecoder(): ChatSseDecoder {
   let capturedErrorText = ''
   let text = ''
   let messageText = ''
-  let usage: { input?: number; output?: number } | undefined
+  let usage: AiUsageTokens | undefined
 
   const noteError = (value: unknown): void => {
     const raw = errorTextOf(value)
@@ -365,7 +376,8 @@ export function createChatSseDecoder(): ChatSseDecoder {
     if (failed) return
     const rawUsage = o.usage
     if (rawUsage && typeof rawUsage === 'object' && !Array.isArray(rawUsage)) {
-      const next = normalizeAiUsage(rawUsage)
+      const extra = normalizeHttpUsage(rawUsage, 'http.sse.usage')
+      const next = aiUsageFromExtra(extra) ?? normalizeAiUsage(rawUsage)
       if (next) usage = next
     }
     const choices = o.choices
@@ -648,11 +660,54 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   let failed = false
   const terminalErrors: string[] = []
   let usage: AiUsageTokens | undefined
+  let usageExtra: AiUsageExtra | undefined
+  const seenOpenCodeSteps = new Set<string>()
+  const seenPiMessages = new Set<string>()
+  const syncUsageFromExtra = (): void => {
+    const merged = aiUsageFromExtra(usageExtra)
+    if (merged) usage = merged
+  }
   const recordUsage = (raw: unknown): void => {
+    const extra = agent === 'claude'
+      ? normalizeClaudeUsage(raw)
+      : agent === 'codex'
+        ? normalizeCodexUsage(raw)
+        : agent === 'deepseek-harness'
+          ? normalizeDshUsage(raw)
+          : undefined
+    if (extra) {
+      usageExtra = extra
+      syncUsageFromExtra()
+      return
+    }
     const next = normalizeAiUsage(raw)
     if (next) usage = next
   }
-  const accumulateUsage = (raw: unknown): void => {
+  const accumulateUsage = (raw: unknown, dedupeKey?: string): void => {
+    if (agent === 'opencode') {
+      if (dedupeKey !== undefined) {
+        if (seenOpenCodeSteps.has(dedupeKey)) return
+        seenOpenCodeSteps.add(dedupeKey)
+      }
+      const extra = normalizeOpenCodeStepUsage(raw)
+      if (extra) {
+        usageExtra = mergeTokenUsageExtras(usageExtra, extra)
+        syncUsageFromExtra()
+        return
+      }
+    } else if (agent === 'pi' || agent === 'oh-my-pi') {
+      if (dedupeKey !== undefined) {
+        if (seenPiMessages.has(dedupeKey)) return
+        seenPiMessages.add(dedupeKey)
+      }
+      const source = agent === 'oh-my-pi' ? 'oh-my-pi.message_end.usage' : 'pi.message_end.usage'
+      const extra = normalizePiUsage(raw, agent, source)
+      if (extra) {
+        usageExtra = mergeTokenUsageExtras(usageExtra, extra)
+        syncUsageFromExtra()
+        return
+      }
+    }
     const next = normalizeAiUsage(raw)
     if (!next) return
     const prev = usage
@@ -1121,7 +1176,8 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         failed = false
         terminalErrors.length = 0
       }
-      accumulateUsage(message.usage)
+      const piMsgId = stringField(o, 'id') || stringField(message, 'id')
+      accumulateUsage(message.usage, piMsgId !== '' ? piMsgId : undefined)
       piFinalText = fullText
       return
     }
@@ -1202,7 +1258,8 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
     }
     if (type === 'step_finish') {
       const part = objectField(o.part)
-      accumulateUsage(part?.tokens ?? o.tokens)
+      const stepId = part ? stringField(part, 'id') : stringField(o, 'id', 'partID')
+      accumulateUsage(part?.tokens ?? o.tokens, stepId !== '' ? stepId : undefined)
       return
     }
     if (type === 'retry' || type === 'step_start'

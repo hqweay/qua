@@ -2714,6 +2714,7 @@ export async function runAcpAgentChat(
           return {
             ok: true,
             text: current.text,
+            ...(current.usage ? { usage: current.usage } : {}),
             ...(current.session ? { session: current.session } : {}),
           }
         }
@@ -3051,6 +3052,7 @@ async function runAgentChatBody(
       runAcp: (file, args, opts) => runAcp(file, args, opts as AgentRunOptions),
       file,
       args: ['acp'],
+      provider: 'opencode-acp',
       ...(acpEnv !== undefined ? { env: acpEnv } : {}),
       ...(workDir !== undefined ? { workDir } : {}),
       home: ops.home,

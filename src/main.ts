@@ -24,6 +24,7 @@ import './styles/assistant-quote-editor.css'
 import './styles/assistant-subagents.css'
 import './styles/assistant-questions.css'
 import './styles/assistant-quota.css'
+import './styles/assistant-usage.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
@@ -131,6 +132,10 @@ import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
 import type { DelegatedTaskStatusView } from './core/ai/delegation.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
+import {
+  upsertTokenUsageRecord,
+  type TokenUsageRecord,
+} from './core/ai/token-usage.ts'
 import {
   EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
   type AgentSkillFileScanResult, type AgentSkillsSnapshot,
@@ -2613,7 +2618,7 @@ function makeAiChat(
   proposal?: boolean,
   nativeSession?: AgentNativeSessionRequest,
   carryover?: { libraryId: string; conversationId: string },
-  delegation?: { sessionId: string; libraryId: string; allow: boolean },
+  delegation?: { sessionId: string; libraryId: string; allow: boolean; parentSessionId?: string; parentTaskId?: string },
 ) => Promise<AiChatResult> {
   return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession, carryover, delegation) => {
     const ai = prefs().ai
@@ -2638,6 +2643,12 @@ function makeAiChat(
             libraryId: delegation.libraryId,
             assistantSessionId: delegation.sessionId,
             ...(delegation.allow ? { delegation: true } : {}),
+            ...(delegation.parentSessionId !== undefined && delegation.parentSessionId !== delegation.sessionId
+              ? {
+                  parentSessionId: delegation.parentSessionId,
+                  ...(delegation.parentTaskId !== undefined ? { parentTaskId: delegation.parentTaskId } : {}),
+                }
+              : {}),
           }
         : {}),
       ...(target.config.acpInstanceId ? { acpInstanceId: target.config.acpInstanceId } : {}),
@@ -5618,6 +5629,8 @@ const runProposalInbox = createRunProposalInbox({
   },
 })
 
+let webTokenUsageRecords: TokenUsageRecord[] = []
+
  const assistant = batchEntry({
    blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
    loadReadable: (ids) => (readSubtreesComplete(ids) ? undefined : loadSubtreesForExport(ids).then(() => undefined)),
@@ -5657,6 +5670,38 @@ const runProposalInbox = createRunProposalInbox({
     syncDelegationPreference(wasDelegation, synced.delegation === true)
   },
   readQuota: readQuotaForConfig,
+  listTokenUsage: async lib => {
+    try {
+      const bridge = LIBRARY_BRIDGE
+      if (bridge?.aiUsageList) {
+        const raw = await bridge.aiUsageList({ libraryId: lib })
+        if (raw && typeof raw === 'object' && Array.isArray((raw as { records?: unknown }).records)) {
+          return (raw as { records: TokenUsageRecord[] }).records
+        }
+        return []
+      }
+      return webTokenUsageRecords.filter(r => r.libraryId === lib)
+    } catch {
+      return []
+    }
+  },
+  clearTokenUsage: async lib => {
+    try {
+      const bridge = LIBRARY_BRIDGE
+      if (bridge?.aiUsageClear) {
+        await bridge.aiUsageClear({ libraryId: lib })
+        return
+      }
+      webTokenUsageRecords = webTokenUsageRecords.filter(r => r.libraryId !== lib)
+    } catch {
+      /* ignore */
+    }
+  },
+  recordTokenUsage: rec => {
+    if (LIBRARY_BRIDGE?.aiUsageList) return
+    const next = upsertTokenUsageRecord(webTokenUsageRecords, rec)
+    if (next.changed) webTokenUsageRecords = next.records
+  },
   bindDelegation: info => {
     void LIBRARY_BRIDGE?.aiDelegationBind?.(info).catch(() => null)
   },

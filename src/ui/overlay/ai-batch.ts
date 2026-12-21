@@ -68,6 +68,7 @@ import {
   type AssistantModelPickerHandle,
 } from './assistant-model-picker.ts'
 import { AssistantQuotaPopover } from './assistant-quota-popover.ts'
+import type { AssistantUsagePanelDeps } from './assistant-usage-panel.ts'
 import type { QuotaSnapshot } from '../../core/ai/quota.ts'
 import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
 import { renderAgentMark } from '../agent-icons.ts'
@@ -145,6 +146,8 @@ export interface AssistantControls {
   quotaTargets?: () => readonly QuotaProviderTarget[]
   /** 读取当前选中模型所属配置的实际额度（共享设置页读取；缺省显示不支持） */
   readQuota?: (configId: string) => Promise<QuotaSnapshot>
+  /** 读取当前库的 Token 用量统计元数据（按库隔离） */
+  tokenUsage?: AssistantUsagePanelDeps
   favoriteModels: () => readonly string[]
   recentModels: () => readonly string[]
   toggleFavorite: (value: string) => void
@@ -2436,6 +2439,12 @@ export class BatchCard {
       targets: () => this.controls?.quotaTargets?.() ?? [],
       currentConfigId: () => this.quotaCurrentConfigId(),
       readQuota: configId => this.controls?.readQuota?.(configId),
+      usage: {
+        libraryId: () => this.controls?.tokenUsage?.libraryId() ?? '',
+        sessionId: () => this.controls?.tokenUsage?.sessionId() ?? null,
+        listUsage: lib => this.controls?.tokenUsage?.listUsage(lib) ?? Promise.resolve([]),
+        clearUsage: lib => this.controls?.tokenUsage?.clearUsage?.(lib) ?? Promise.resolve(),
+      },
       onClose: returnFocus => {
         this.quotaBtn.setAttribute('aria-expanded', 'false')
         delete this.quotaBtn.dataset.open

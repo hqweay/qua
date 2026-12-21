@@ -110,6 +110,10 @@ import {
   type AiOutputSpeed, type AiUsageTokens,
 } from '../../core/ai/output-speed.ts'
 import {
+  buildTokenUsageRecord, type TokenUsageProvider, type TokenUsageRecord,
+} from '../../core/ai/token-usage.ts'
+import type { AssistantUsagePanelDeps } from '../../ui/overlay/assistant-usage-panel.ts'
+import {
   BatchCard, type AssistantControls, type AssistantMaterialChip, type AssistantSessionsView, type AssistantTurn,
 } from '../../ui/overlay/ai-batch.ts'
 import type { AssistantAgentViewState } from '../../ui/overlay/assistant-model-picker.ts'
@@ -208,6 +212,12 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   saveAi: (next: AiPrefs) => void
   /** 读取一条模型配置的实际额度（助手工具栏额度弹窗复用设置页读取） */
   readQuota?: (cfg: AiConfig) => Promise<QuotaSnapshot>
+  /** 按库读取 Token 用量统计元数据（桌面走主进程台账，Web 可回落本地） */
+  listTokenUsage?: (libraryId: string) => Promise<readonly TokenUsageRecord[]>
+  /** 清空指定库的 Token 用量统计元数据 */
+  clearTokenUsage?: (libraryId: string) => Promise<unknown>
+  /** 仅 Web/无主进程桥时由装配层落盘；桌面主进程已按 runId 幂等写入 */
+  recordTokenUsage?: (record: TokenUsageRecord) => void
   /** 实时技能快照（含主进程扫描的文件系统技能）；缺省只合成本地内置与笔记块 */
   skillsSnapshot?: () => AgentSkillsSnapshot
   sessions: () => AssistantSessionsState
@@ -223,7 +233,7 @@ interface Deps extends Omit<BatchWriter, 'send'> {
     intent?: AssistantAgentIntent,
     nativeSession?: AgentNativeSessionRequest,
     carryover?: { libraryId: string; conversationId: string },
-    delegation?: { sessionId: string; libraryId: string; allow: boolean },
+    delegation?: { sessionId: string; libraryId: string; allow: boolean; parentSessionId?: string; parentTaskId?: string },
   ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null>
   /** 当前活动会话绑定（领取断线/重启后未送达的委派完成通知） */
   bindDelegation?: (info: { sessionId: string; libraryId: string }) => void
@@ -615,6 +625,47 @@ export function batchEntry(d: Deps): AssistantEntry {
         : config.agent ?? `http:${config.baseUrl}`,
       ...(config.enabled === false ? { disabled: true } : {}),
     }))
+  const tokenUsageDeps = (sessionId: () => string | null): AssistantUsagePanelDeps => ({
+    libraryId: () => d.libraryId,
+    sessionId,
+    listUsage: lib => d.listTokenUsage?.(lib) ?? Promise.resolve([]),
+    ...(d.clearTokenUsage ? { clearUsage: lib => d.clearTokenUsage!(lib) } : {}),
+  })
+  const usageProviderOfRoute = (route: AssistantAgentRoute): TokenUsageProvider => {
+    if (route.kind !== 'config') return 'unknown'
+    if (route.config.acpInstanceId !== undefined) return 'acp'
+    if (route.agent === 'opencode') return 'opencode'
+    if (route.agent !== undefined) return route.agent
+    return 'http'
+  }
+  const emitTokenUsage = (input: {
+    runId: string
+    sessionId: string
+    route: AssistantAgentRoute
+    model: string
+    completedAt: number
+    continuation: boolean
+    parentSessionId?: string
+    parentRunId?: string
+    usage?: AiUsageTokens
+  }): void => {
+    if (!d.recordTokenUsage || !d.libraryId) return
+    const isChildTurn = input.parentSessionId !== undefined && input.parentSessionId !== input.sessionId
+    const rec = buildTokenUsageRecord({
+      id: `run:${input.runId}`,
+      libraryId: d.libraryId,
+      sessionId: input.sessionId,
+      runId: input.runId,
+      ...(isChildTurn ? { parentSessionId: input.parentSessionId } : {}),
+      ...(isChildTurn && input.parentRunId ? { parentRunId: input.parentRunId } : {}),
+      origin: input.continuation || isChildTurn ? 'continuation' : 'main',
+      provider: usageProviderOfRoute(input.route),
+      ...(input.model !== '' ? { model: input.model } : {}),
+      timestampMs: input.completedAt,
+      ...(input.usage !== undefined ? { usage: input.usage } : {}),
+    })
+    if (rec) d.recordTokenUsage(rec)
+  }
 
   const host: RuntimeHost = {
     activeId: () => activeId,
@@ -897,6 +948,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       },
       readQuota: readQuotaById,
       quotaTargets,
+      tokenUsage: tokenUsageDeps(() => runtime.id),
       select: value => {
         rememberModel(value)
         runtime.selectModel(value)
@@ -2375,7 +2427,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       proposal?: boolean,
       nativeSession?: AgentNativeSessionRequest,
       carryover?: { libraryId: string; conversationId: string },
-      delegation?: { sessionId: string; libraryId: string; allow: boolean },
+      delegation?: { sessionId: string; libraryId: string; allow: boolean; parentSessionId?: string; parentTaskId?: string },
     ): Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null> =>
       d.ask(
         { config: route.config, model: route.model }, system, user, runId, reasoning, json,
@@ -3666,9 +3718,27 @@ export function batchEntry(d: Deps): AssistantEntry {
           const carryover = nativePlan && (nativePlan.provider === 'opencode-acp' || nativePlan.provider === 'acp') && d.libraryId
             ? { libraryId: d.libraryId, conversationId: id }
             : undefined
-          // 子对话绝不允许嵌套委派；内部续接也不携带委派工具/不触发父会话委派领取
-          const delegation = !internal && !childThread && isAgentBackedConfig(route.config) && d.ai().delegation === true
-            ? { sessionId: id, libraryId: d.libraryId, allow: true }
+          // 子对话绝不允许嵌套委派；内部续接也不携带委派工具/不触发父会话委派领取；
+          // 仍带库/会话标识（及子对话父归属）以便主进程按库统计用量
+          const allowDelegation = !internal && !childThread && isAgentBackedConfig(route.config) && d.ai().delegation === true
+          const childParentSessionId = childThread && childThread.parentSessionId !== id
+            ? childThread.parentSessionId
+            : undefined
+          const childParentRunId = childParentSessionId && childThread?.taskId
+            ? delegatedTasks.find(task => task.taskId === childThread.taskId)?.parentRunId
+            : undefined
+          const delegation = d.libraryId
+            ? {
+                sessionId: id,
+                libraryId: d.libraryId,
+                allow: allowDelegation,
+                ...(childParentSessionId
+                  ? {
+                      parentSessionId: childParentSessionId,
+                      ...(childThread?.taskId ? { parentTaskId: childThread.taskId } : {}),
+                    }
+                  : {}),
+              }
             : undefined
           const reply = await askRoute(
             route, chatPrompt.system, chatPrompt.user, runId, frozenReasoning || undefined,
@@ -3684,6 +3754,17 @@ export function batchEntry(d: Deps): AssistantEntry {
             return failRun(t('ui.ai.batch.scope'), meta)
           }
           const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt)
+          emitTokenUsage({
+            runId,
+            sessionId: id,
+            route,
+            model: turnModel,
+            completedAt,
+            continuation: nativePlan?.request.previous !== undefined,
+            ...(childParentSessionId ? { parentSessionId: childParentSessionId } : {}),
+            ...(childParentRunId ? { parentRunId: childParentRunId } : {}),
+            ...(reply.usage !== undefined ? { usage: reply.usage } : {}),
+          })
           const hasWorkProgress = (work.tools?.length ?? 0) > 0 || (work.subagents?.length ?? 0) > 0
           const answer = parseAssistantChat(reply.text, { allowEmpty: hasWorkProgress })
           clearPendingRun(runId)
@@ -3900,9 +3981,12 @@ export function batchEntry(d: Deps): AssistantEntry {
         const carryover = nativePlan && (nativePlan.provider === 'opencode-acp' || nativePlan.provider === 'acp') && d.libraryId
           ? { libraryId: d.libraryId, conversationId: id }
           : undefined
+        const batchDelegation = d.libraryId
+          ? { sessionId: id, libraryId: d.libraryId, allow: false }
+          : undefined
         const reply = await askRoute(
           route, askPrompt.system, askPrompt.user, runId, frozenReasoning || undefined,
-          true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request, carryover,
+          true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request, carryover, batchDelegation,
         )
         if (phase !== run) return
         const completedAt = Date.now()
@@ -3923,6 +4007,15 @@ export function batchEntry(d: Deps): AssistantEntry {
         clearPendingRun(runId)
         const answer = parsed.answer
         const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt)
+        emitTokenUsage({
+          runId,
+          sessionId: id,
+          route,
+          model: turnModel,
+          completedAt,
+          continuation: nativePlan?.request.previous !== undefined,
+          ...(reply.usage !== undefined ? { usage: reply.usage } : {}),
+        })
         round = {
           question,
           answer,
@@ -4286,6 +4379,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     },
     readQuota: readQuotaById,
     quotaTargets,
+    tokenUsage: tokenUsageDeps(() => activeId),
     select: value => {
       const next = withRecentModel(d.ai(), value)
       if (next !== d.ai()) d.saveAi(next)

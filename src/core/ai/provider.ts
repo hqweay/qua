@@ -45,9 +45,11 @@ export interface AiChatRequest {
   stream?: boolean
 }
 
+import type { AiUsageTokens } from './token-usage.ts'
+
 /** 一次对话的结果 */
 export type AiChatResult =
-  | { ok: true; text: string; usage?: { input?: number; output?: number } }
+  | { ok: true; text: string; usage?: AiUsageTokens }
   | { ok: false; reason: AiFailure; detail?: string }
 
 /** 超时发生的阶段（封闭集，只供诊断记录，不改变失败码或 UI 文案） */
