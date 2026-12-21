@@ -34,6 +34,18 @@ function placeOn(side: Side, a: Rect, size: { w: number; h: number }, gap: numbe
   }
 }
 
+/** 主轴上是否原本就落在视口内（钳位不算翻面：跨轴钳位可以，主轴溢出必须换侧） */
+function fitsOnPrimary(r: Rect, side: Side, b: Rect): boolean {
+  switch (side) {
+    case 'below':
+    case 'above':
+      return r.y >= b.y && r.y + r.h <= b.y + b.h
+    case 'end':
+    case 'start':
+      return r.x >= b.x && r.x + r.w <= b.x + b.w
+  }
+}
+
 /** 期望侧优先；允许翻面时对侧紧随其后，再试其余两侧。`flip: false` 就只认期望侧 */
 function sideOrder(prefer: Side, flip: boolean): readonly Side[] {
   if (!flip) return [prefer]
@@ -77,8 +89,16 @@ export function solve({ size, bounds, constraints }: SolveInput): Rect | null {
     .filter((c): c is Extract<Constraint, { kind: 'avoid' }> => c.kind === 'avoid')
     .flatMap((c) => c.rects.map((r) => padded(r, c.padding ?? 0)))
 
-  const candidates = sideOrder(anchor.prefer, anchor.flip !== false)
-    .map((side) => placeOn(side, anchor.rect, size, anchor.gap ?? DEFAULT_GAP))
-    .map((r) => clampTo(r, bounds))
-  return candidates.find((r) => avoid.every((a) => !overlaps(a, r))) ?? candidates[0] ?? null
+  const gap = anchor.gap ?? DEFAULT_GAP
+  const sides = sideOrder(anchor.prefer, anchor.flip !== false)
+  const placed = sides.map((side) => ({ side, raw: placeOn(side, anchor.rect, size, gap) }))
+  let firstPrimaryFit: Rect | null = null
+  for (const { side, raw } of placed) {
+    if (!fitsOnPrimary(raw, side, bounds)) continue
+    const candidate = clampTo(raw, bounds)
+    firstPrimaryFit ??= candidate
+    if (avoid.every((a) => !overlaps(a, candidate))) return candidate
+  }
+  if (firstPrimaryFit) return firstPrimaryFit
+  return clampTo(placed[0]!.raw, bounds)
 }

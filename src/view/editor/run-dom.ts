@@ -444,11 +444,37 @@ export function makeRefBadgeEl(hostId: string, summary: RefSummary): HTMLElement
   return el
 }
 
-/** 锚点元素被重画摘掉后，按宿主 id 找回**当前那一枚**徽标 */
-export function liveRefBadgeOf(el: HTMLElement, hostId: string): HTMLElement | null {
-  if (el.isConnected) return el
-  for (const node of document.querySelectorAll<HTMLElement>('[data-ref-count-for]')) {
-    if (node.dataset[REF_BADGE_ATTR] === hostId) return node
+/** 锚点元素被重画摘掉后，按宿主 id 找回**当前那一枚**徽标（优先锚点所在表面，多个候选取离旧位置最近） */
+export function liveRefBadgeOf(
+  el: HTMLElement,
+  hostId: string,
+  opts?: { scope?: ParentNode | null; near?: { x: number; y: number } | null },
+): HTMLElement | null {
+  if (el.isConnected && el.dataset[REF_BADGE_ATTR] === hostId) return el
+  const roots: ParentNode[] = []
+  if (opts?.scope && (opts.scope as Node).isConnected) roots.push(opts.scope)
+  roots.push(document)
+  for (const root of roots) {
+    const hits: HTMLElement[] = []
+    for (const node of root.querySelectorAll<HTMLElement>('[data-ref-count-for]')) {
+      if (node.dataset[REF_BADGE_ATTR] === hostId) hits.push(node)
+    }
+    if (hits.length === 0) continue
+    if (hits.length === 1 || !opts?.near) return hits[0] ?? null
+    const near = opts.near
+    let best = hits[0] ?? null
+    let bestDist = Number.POSITIVE_INFINITY
+    for (const h of hits) {
+      const r = h.getBoundingClientRect()
+      const dx = r.left + r.width / 2 - near.x
+      const dy = r.top + r.height / 2 - near.y
+      const dist = dx * dx + dy * dy
+      if (dist < bestDist) {
+        bestDist = dist
+        best = h
+      }
+    }
+    return best
   }
   return null
 }

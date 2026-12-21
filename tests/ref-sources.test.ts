@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RelationEdge } from '../src/core/index.ts'
-import { refSourcesOf } from '../src/core/views/ref-sources.ts'
+import { reconcileRefEdges, refSourcesOf } from '../src/core/views/ref-sources.ts'
 
 const edge = (from: string, kind: RelationEdge['kind'], count?: number): RelationEdge => ({
   from,
@@ -88,4 +88,38 @@ test('标签归属与备注仍不进反链', () => {
   const s = refSourcesOf([edge('a', 'tag'), edge('b', 'annotates')])
   assert.equal(s.total, 0)
   assert.equal(s.sources, 0)
+})
+
+test('本地增量：新增引用的源块立刻并入目标边集，旧源块边保留', () => {
+  const cached = [edge('old', 'inline', 2)]
+  const next = reconcileRefEdges(cached, 'host', ['new'], (from) =>
+    from === 'new' ? [{ from: 'new', to: 'host', kind: 'inline', count: 1 }] : undefined,
+  )
+  const s = refSourcesOf(next)
+  assert.equal(s.total, 3)
+  assert.equal(s.sources, 2)
+  assert.deepEqual(s.rows.map((r) => r.from).sort(), ['new', 'old'])
+})
+
+test('本地增量：改动源块删掉引用 ⇒ 旧边被摘掉，目标归零', () => {
+  const cached = [edge('a', 'inline', 1)]
+  const next = reconcileRefEdges(cached, 'host', ['a'], () => [])
+  assert.equal(refSourcesOf(next).total, 0)
+})
+
+test('本地增量：同源同目标换 kind/count 整源替换，不残留旧边；同键去重', () => {
+  const cached = [edge('a', 'inline', 2), edge('b', 'property', 1)]
+  const next = reconcileRefEdges(cached, 'host', ['a'], (from) =>
+    from === 'a'
+      ? [
+          { from: 'a', to: 'host', kind: 'property' },
+          { from: 'a', to: 'host', kind: 'property' },
+          { from: 'a', to: 'other', kind: 'inline' },
+        ]
+      : undefined,
+  )
+  const aEdges = next.filter((e) => e.from === 'a')
+  assert.equal(aEdges.length, 1, '同一源同一目标的同 kind 边只留一条')
+  assert.equal(aEdges[0]?.kind, 'property')
+  assert.equal(refSourcesOf(next).total, 2, '旧的 inline count=2 不再残留')
 })

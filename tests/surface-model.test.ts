@@ -65,6 +65,24 @@ test('钳位：贴边不越界；视口比浮面小也不返回负宽', () => {
   assert.ok(small && small.x === 0 && small.y === 0, `${JSON.stringify(small)}`)
 })
 
+test('视口边界：下方放不下就翻到上方，不把浮面钳到盖住锚点', () => {
+  const bottom: Rect = { x: 100, y: 700, w: 80, h: 30 }
+  const r = solve({ size: SIZE, bounds: VIEW, constraints: [{ kind: 'anchor', rect: bottom, prefer: 'below', flip: true }] })
+  assert.deepEqual(r, { x: 100, y: 592, w: 200, h: 100 })
+})
+
+test('视口边界：上方放不下就翻到下方', () => {
+  const top: Rect = { x: 100, y: 10, w: 80, h: 20 }
+  const r = solve({ size: SIZE, bounds: VIEW, constraints: [{ kind: 'anchor', rect: top, prefer: 'above', flip: true }] })
+  assert.deepEqual(r, { x: 100, y: 38, w: 200, h: 100 })
+})
+
+test('视口边界：跨轴溢出只钳位，仍紧贴锚点下边', () => {
+  const right: Rect = { x: 950, y: 100, w: 40, h: 20 }
+  const r = solve({ size: SIZE, bounds: VIEW, constraints: [{ kind: 'anchor', rect: right, prefer: 'below', flip: true }] })
+  assert.deepEqual(r, { x: 800, y: 128, w: 200, h: 100 })
+})
+
 test('持有者：任一个在就活，全释放才退场', () => {
   const h = new HolderSet()
   let changes = 0

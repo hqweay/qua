@@ -58,3 +58,30 @@ export function refSourcesOf(edges: readonly RelationEdge[]): RefSummary {
   for (const r of rows) total += r.count
   return { total, sources: rows.length, rows }
 }
+
+/**
+ * 本地事务改到若干源块后，按源替换目标已有的全库边集（缓存按目标存，事务只动内存里
+ * 这些源的出向边）。未列出的源块保留原边；同源同目标的多种边按 `(from,to,kind)` 去重，
+ * 与派生表 `BlockRelation` 的口径一致。
+ */
+export function reconcileRefEdges(
+  cached: readonly RelationEdge[],
+  target: string,
+  sources: Iterable<string>,
+  outgoingOf: (source: string) => readonly RelationEdge[] | undefined,
+): RelationEdge[] {
+  const changed = sources instanceof Set ? sources : new Set(sources)
+  const out: RelationEdge[] = []
+  for (const e of cached) if (!changed.has(e.from)) out.push(e)
+  const seen = new Set<string>()
+  for (const from of changed) {
+    for (const e of outgoingOf(from) ?? []) {
+      if (e.to !== target) continue
+      const key = `${e.from}\u0000${e.to}\u0000${e.kind}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(e)
+    }
+  }
+  return out
+}
