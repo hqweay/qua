@@ -3572,6 +3572,7 @@ function buildSyncEngine(
     !bridge.syncBeginFull ||
     !bridge.syncHashes ||
     !bridge.syncVersions ||
+    !bridge.syncStateHashes ||
     !bridge.syncOrphanHashes
   ) {
     return null
