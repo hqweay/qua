@@ -227,20 +227,20 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
             b.content.some((r) => (r as { t?: string }).t === 'ref' && (r as { to?: string }).to === targetId)
           ) {
             out.content.push(b.id)
-            return
           }
+          const belongs = b.props?.['_belongsTo']
+          const belongsFlat = Array.isArray(belongs) ? belongs.flat() : belongs !== undefined ? [belongs] : []
           const tags = b.props?.['_tags']
           const tagFlat = Array.isArray(tags) ? tags.flat() : tags !== undefined ? [tags] : []
-          if (tagFlat.includes(targetId)) {
+          if (tagFlat.includes(targetId) || belongsFlat.includes(targetId)) {
             out.tag.push(b.id)
-            return
           }
           for (const [name, value] of Object.entries(b.props ?? {})) {
             if (name.startsWith('_')) continue
             const flat = Array.isArray(value) ? value : [value]
-            if (flat.some((v) => JSON.stringify(v) === JSON.stringify(targetId))) {
+            if (name === targetId || flat.some((v) => JSON.stringify(v) === JSON.stringify(targetId))) {
               out.prop.push(b.id)
-              return
+              break
             }
           }
         },
