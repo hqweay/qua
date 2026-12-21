@@ -15,6 +15,9 @@ import MarkdownIt, { type Token } from 'markdown-it'
 import { tex } from '@mdit/plugin-tex'
 import { fenceOfLine } from './fence.ts'
 import { normalizeOrderedMarkerChars } from './input-rule.ts'
+import { SourcePositions } from './source-position.ts'
+import type { SourceSegment } from './source-map.ts'
+import { installPositionedParsing, shiftTokenSpans } from './token-spans.ts'
 import type {
   Blockquote,
   Break,
@@ -84,6 +87,7 @@ MD.inline.ruler.before('emphasis', 'mark', (state, silent) => {
     token.content = inner
     token.children = []
     state.md.inline.parse(inner, state.md, state.env, token.children)
+    shiftTokenSpans(token.children, start + 2)
   }
   state.pos = end + 2
   return true
@@ -109,6 +113,8 @@ MD.block.ruler.before('reference', 'footnote_literal', (state, startLine, _endLi
   state.push('paragraph_close', 'p', -1)
   return true
 })
+
+installPositionedParsing(MD)
 
 /** 无节点的分组标记：mdast 的表没有 thead／tbody，第一行就是表头 */
 const GROUP_TOKENS: Readonly<Record<string, true>> = {
@@ -183,35 +189,37 @@ function encodeTrailingSpaces(src: string, sentinel: string): string {
  */
 const OL_LINE = /^([ \t]{0,3}(?:>[ \t]?)*)([0-9０-９]+)([.)）．、。])([ \t\u3000]|$|(?=.))/
 
-function normalizeOrderedMarkerLines(src: string): string {
+function normalizeOrderedMarkerLines(src: string, insertAt?: number[]): string {
   let fence: { ch: string; min: number } | null = null
-  return src
-    .split('\n')
-    .map((line) => {
-      const bare = line.replace(/^[ \t]{0,3}(?:>[ \t]?)*/, '')
-      const fl = fenceOfLine(bare)
-      if (fence) {
-        if (fl && fl.mark[0] === fence.ch && fl.mark.length >= fence.min && !fl.lang) fence = null
-        return line
-      }
-      if (fl) {
-        fence = { ch: fl.mark[0]!, min: fl.min }
-        return line
-      }
-      return line.replace(OL_LINE, (m, prefix: string, digits: string, delim: string, sep: string, offset: number, whole: string) => {
+  const out: string[] = []
+  let outPos = 0
+  for (const line of src.split('\n')) {
+    const bare = line.replace(/^[ \t]{0,3}(?:>[ \t]?)*/, '')
+    const fl = fenceOfLine(bare)
+    let next = line
+    if (fence) {
+      if (fl && fl.mark[0] === fence.ch && fl.mark.length >= fence.min && !fl.lang) fence = null
+    } else if (fl) {
+      fence = { ch: fl.mark[0]!, min: fl.min }
+    } else {
+      next = line.replace(OL_LINE, (m, prefix: string, digits: string, delim: string, sep: string, offset: number, whole: string) => {
         if (digits.length > 9) return m
         // 标记后的边界（判据就这一处）：空白／行末恒成立；无分隔时，只有「点号后跟数字」
         // 是小数（３．５）的形状，其余一律成立——中文编号本就不带空格（１．甲），
         // 空格要求是西文习惯，不该强加到中文文本上。小数形状原样不动（字形也保真）。
         const marker = normalizeOrderedMarkerChars(digits + delim)
         if (sep !== '') return prefix + marker + (sep === '\u3000' ? ' ' : sep)
-        const next = whole[offset + m.length]
-        if (next !== undefined && marker.endsWith('.') && /[0-9０-９]/.test(next)) return m
+        const nextChar = whole[offset + m.length]
+        if (nextChar !== undefined && marker.endsWith('.') && /[0-9０-９]/.test(nextChar)) return m
         // 无分隔成立时补一个空格再交给解析器：markdown-it 的列表规则要求标记后有空白
+        insertAt?.push(outPos + offset + prefix.length + marker.length)
         return prefix + marker + ' '
       })
-    })
-    .join('\n')
+    }
+    out.push(next)
+    outPos += next.length + 1
+  }
+  return out.join('\n')
 }
 
 export interface DecodeMarkdownOptions {
@@ -219,17 +227,85 @@ export interface DecodeMarkdownOptions {
   preserveTrailingSpaces?: boolean
 }
 
+/** 带源文区间的解析结果：`sourceOf(node)` 返回该节点文本的源文分段映射。 */
+export interface DecodedSource {
+  root: MdRoot
+  sourceOf(node: object): readonly SourceSegment[] | undefined
+  sourceLength: number
+}
+
+function countLess(sorted: readonly number[], value: number): number {
+  let lo = 0
+  let hi = sorted.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (sorted[mid]! < value) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+function normalizeNewlinesMapped(source: string): { text: string; removedAt: number[] } {
+  let out = ''
+  const removedAt: number[] = []
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!
+    if (ch !== '\r') {
+      out += ch
+      continue
+    }
+    if (source[i + 1] === '\n') {
+      removedAt.push(out.length)
+      out += '\n'
+      i++
+    } else {
+      out += '\n'
+    }
+  }
+  return { text: out, removedAt }
+}
+
+interface PreparedInput {
+  sentinel: string | null
+  guarded: string
+  toRaw: (guardedOffset: number) => number
+}
+
+function prepareInput(source: string, opts?: DecodeMarkdownOptions): PreparedInput {
+  const normalized = normalizeNewlinesMapped(source)
+  const sentinel = opts?.preserveTrailingSpaces === true ? pickSentinel(normalized.text) : null
+  const insertAt: number[] = []
+  const marked = normalizeOrderedMarkerLines(normalized.text, insertAt)
+  const guarded = sentinel === null ? marked : encodeTrailingSpaces(marked, sentinel)
+  const toRaw = (p: number): number => {
+    const norm = p - countLess(insertAt, p)
+    return norm + countLess(normalized.removedAt, norm)
+  }
+  return { sentinel, guarded, toRaw }
+}
+
 /** 一组 token（已经过 markdown-it）→ 封闭的 mdast 子集 */
 export function decodeMarkdown(source: string, opts?: DecodeMarkdownOptions): MdRoot {
-  const src = source.replace(/\r\n?/g, '\n')
-  const sentinel = opts?.preserveTrailingSpaces === true ? pickSentinel(src) : null
-  const marked = normalizeOrderedMarkerLines(src)
-  const guarded = sentinel === null ? marked : encodeTrailingSpaces(marked, sentinel)
-  const tokens = MD.parse(guarded, {})
-  const { nodes } = readBlocks(tokens, 0, sentinel ?? '')
+  const prepared = prepareInput(source, opts)
+  const tokens = MD.parse(prepared.guarded, {})
+  const { nodes } = readBlocks(tokens, 0, prepared.sentinel ?? '')
   const root: MdRoot = { type: 'root', children: nodes }
-  if (sentinel !== null) restoreSentinel(root, sentinel)
+  if (prepared.sentinel !== null) restoreSentinel(root, prepared.sentinel)
   return root
+}
+
+/**
+ * 带源文区间的解析（阅读面用）：除 mdast 外给出每个文本节点的「渲染 → 源文」
+ * 分段映射。`text_literal` 是定位模式下不被 `text_join` 并掉的转义/实体 token。
+ */
+export function decodeMarkdownWithSource(source: string, opts?: DecodeMarkdownOptions): DecodedSource {
+  const prepared = prepareInput(source, opts)
+  const positions = new SourcePositions(prepared.guarded, prepared.toRaw)
+  const tokens = MD.parse(prepared.guarded, { mdPositions: true })
+  const { nodes } = readBlocks(tokens, 0, prepared.sentinel ?? '', positions)
+  const root: MdRoot = { type: 'root', children: nodes }
+  if (prepared.sentinel !== null) restoreSentinel(root, prepared.sentinel)
+  return { root, sourceOf: (node) => positions.get(node), sourceLength: source.length }
 }
 
 /**
@@ -237,7 +313,12 @@ export function decodeMarkdown(source: string, opts?: DecodeMarkdownOptions): Md
  * 层级由 token 的 `nesting` 表达，递归结构就是它的形状：不需要类型断言去猜
  * 「这个栈顶的 children 装的是什么」。
  */
-function readBlocks(tokens: Token[], start: number, sentinel: string): Read<DecodedBlock> {
+function readBlocks(
+  tokens: Token[],
+  start: number,
+  sentinel: string,
+  positions?: SourcePositions,
+): Read<DecodedBlock> {
   let i = start
   const nodes: DecodedBlock[] = []
   while (i < tokens.length) {
@@ -247,20 +328,34 @@ function readBlocks(tokens: Token[], start: number, sentinel: string): Read<Deco
       i++
       continue
     }
-    const read = readBlock(tokens, i, sentinel)
+    const read = readBlock(tokens, i, sentinel, positions)
     nodes.push(read.node)
     i = read.next
   }
   return { nodes, next: i }
 }
 
-function readBlock(tokens: Token[], i: number, sentinel: string): { node: DecodedBlock; next: number } {
+function inlineChildrenOf(
+  inline: Token | undefined,
+  positions?: SourcePositions,
+): { nodes: DecodedInline[]; sources: Map<Token, readonly SourceSegment[]> | undefined } {
+  if (inline?.type !== 'inline') return { nodes: [], sources: undefined }
+  const sources = positions ? positions.inlineSources(inline) : undefined
+  return { nodes: readInline(inline.children ?? [], 0, sources, positions).nodes, sources }
+}
+
+function readBlock(
+  tokens: Token[],
+  i: number,
+  sentinel: string,
+  positions?: SourcePositions,
+): { node: DecodedBlock; next: number } {
   const token = tokens[i]!
   switch (token.type) {
     case 'heading_open': {
       const depth = Number(token.tag.slice(1))
       const inline = tokens[i + 1]
-      const children = (inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : []) as Paragraph['children']
+      const children = inlineChildrenOf(inline, positions).nodes as Paragraph['children']
       if (sentinel) {
         // 关闭式标题的行末空格被编码成哨兵，markdown-it 认不出闭合井号序列、把它留在正文尾。
         // 只处理尾部文本节点：哨兵换回空格后按 ATX 规则剥掉闭合序列（无闭合时原样保留行末空格）
@@ -280,20 +375,20 @@ function readBlock(tokens: Token[], i: number, sentinel: string): { node: Decode
       const inline = tokens[i + 1]
       const node: Paragraph = {
         type: 'paragraph',
-        children: (inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : []) as Paragraph['children'],
+        children: inlineChildrenOf(inline, positions).nodes as Paragraph['children'],
       }
       return { node, next: i + 3 }
     }
     case 'bullet_list_open':
     case 'ordered_list_open':
-      return readList(tokens, i, sentinel)
+      return readList(tokens, i, sentinel, positions)
     case 'blockquote_open': {
-      const inner = readBlocks(tokens, i + 1, sentinel)
+      const inner = readBlocks(tokens, i + 1, sentinel, positions)
       const node: Blockquote = { type: 'blockquote', children: inner.nodes as Blockquote['children'] }
       return { node, next: inner.next + 1 }
     }
     case 'table_open': {
-      const table = readTable(tokens, i)
+      const table = readTable(tokens, i, positions)
       return { node: table.node, next: table.next }
     }
     case 'math_block':
@@ -304,16 +399,21 @@ function readBlock(tokens: Token[], i: number, sentinel: string): { node: Decode
       const info = sentinel ? token.info.split(sentinel).join(' ') : token.info
       const lang = info.trim().split(/\s+/)[0] ?? ''
       const node: Code = { type: 'code', lang: lang === '' ? null : lang, value: token.content.replace(/\n$/, '') }
+      if (positions) positions.set(node, positions.blockTextSegments(token, node.value))
       return { node, next: i + 1 }
     }
     case 'code_block': {
       const node: Code = { type: 'code', lang: null, value: token.content.replace(/\n$/, '') }
+      if (positions) positions.set(node, positions.blockTextSegments(token, node.value))
       return { node, next: i + 1 }
     }
     case 'hr':
       return { node: { type: 'thematicBreak' }, next: i + 1 }
-    case 'html_block':
-      return { node: { type: 'html', value: token.content.replace(/\n$/, '') }, next: i + 1 }
+    case 'html_block': {
+      const node: Html = { type: 'html', value: token.content.replace(/\n$/, '') }
+      if (positions) positions.set(node, positions.blockTextSegments(token, node.value))
+      return { node, next: i + 1 }
+    }
     default:
       throw new Error(`unhandled markdown token: ${token.type}`)
   }
@@ -324,7 +424,12 @@ function headingDepth(n: number): Heading['depth'] {
   return 1
 }
 
-function readList(tokens: Token[], start: number, sentinel: string): { node: List; next: number } {
+function readList(
+  tokens: Token[],
+  start: number,
+  sentinel: string,
+  positions?: SourcePositions,
+): { node: List; next: number } {
   const open = tokens[start]!
   const ordered = open.type === 'ordered_list_open'
   const close = ordered ? 'ordered_list_close' : 'bullet_list_close'
@@ -333,7 +438,7 @@ function readList(tokens: Token[], start: number, sentinel: string): { node: Lis
   while (i < tokens.length && tokens[i]!.type !== close) {
     const token = tokens[i]!
     if (token.type === 'list_item_open') {
-      const inner = readBlocks(tokens, i + 1, sentinel)
+      const inner = readBlocks(tokens, i + 1, sentinel, positions)
       children.push({ type: 'listItem', spread: false, children: inner.nodes as ListItem['children'] })
       i = inner.next + 1
       continue
@@ -349,8 +454,14 @@ function readList(tokens: Token[], start: number, sentinel: string): { node: Lis
   return { node, next: i + 1 }
 }
 
-function readTable(tokens: Token[], start: number): { node: Table; next: number } {
+function readTable(
+  tokens: Token[],
+  start: number,
+  positions?: SourcePositions,
+): { node: Table; next: number } {
   const rows: TableRow[] = []
+  const tableLine = tokens[start]?.map?.[0] ?? -1
+  let rowIndex = 0
   let i = start + 1
   while (i < tokens.length && tokens[i]!.type !== 'table_close') {
     const token = tokens[i]!
@@ -360,14 +471,20 @@ function readTable(tokens: Token[], start: number): { node: Table; next: number 
     }
     if (token.type === 'tr_open') {
       const cells: TableCell[] = []
+      const rowCursor = { pos: 0 }
+      const lineIndex = tableLine < 0 ? -1 : rowIndex === 0 ? tableLine : tableLine + 1 + rowIndex
       i++
       while (i < tokens.length && tokens[i]!.type !== 'tr_close') {
         const cellToken = tokens[i]!
         if (cellToken.type === 'th_open' || cellToken.type === 'td_open') {
           const inline = tokens[i + 1]
+          const sources =
+            positions && inline && lineIndex >= 0 ? positions.cellSources(inline, lineIndex, rowCursor) : undefined
           cells.push({
             type: 'tableCell',
-            children: (inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : []) as Paragraph['children'],
+            children: (inline?.type === 'inline'
+              ? readInline(inline.children ?? [], 0, sources, positions).nodes
+              : []) as Paragraph['children'],
           })
           i += 3
           continue
@@ -375,6 +492,7 @@ function readTable(tokens: Token[], start: number): { node: Table; next: number 
         i++
       }
       rows.push({ type: 'tableRow', children: cells })
+      rowIndex++
       i++
       continue
     }
@@ -385,29 +503,49 @@ function readTable(tokens: Token[], start: number): { node: Table; next: number 
 }
 
 /** 读到闭合 token 为止（闭合 token 不消费） */
-function readInline(tokens: Token[], start: number): Read<DecodedInline> {
+function readInline(
+  tokens: Token[],
+  start: number,
+  sources?: Map<Token, readonly SourceSegment[]>,
+  positions?: SourcePositions,
+): Read<DecodedInline> {
   let i = start
   const nodes: DecodedInline[] = []
+  const assign = (node: object, token: Token): void => {
+    if (!positions || !sources) return
+    const segments = sources.get(token)
+    if (segments) positions.set(node, segments)
+  }
   while (i < tokens.length) {
     const token = tokens[i]!
     if (token.nesting === -1) break
     switch (token.type) {
       case 'text':
-        nodes.push({ type: 'text', value: token.content })
+      case 'text_literal': {
+        const node: Text = { type: 'text', value: token.content }
+        assign(node, token)
+        nodes.push(node)
         i++
         continue
-      case 'softbreak':
-        nodes.push({ type: 'text', value: '\n' })
+      }
+      case 'softbreak': {
+        const node: Text = { type: 'text', value: '\n' }
+        assign(node, token)
+        nodes.push(node)
         i++
         continue
+      }
       case 'hardbreak':
         nodes.push({ type: 'break' })
         i++
         continue
-      case 'code_inline':
-        nodes.push({ type: 'inlineCode', value: token.content.replace(/\n/g, ' ') })
+      case 'code_inline': {
+        const node: InlineCode = { type: 'inlineCode', value: token.content.replace(/\n/g, ' ') }
+        assign(node, token)
+        nodes.push(node)
         i++
         continue
+      }
       case 'image':
         nodes.push({ type: 'image', url: attr(token, 'src') ?? '', title: attr(token, 'title'), alt: token.content })
         i++
@@ -418,19 +556,22 @@ function readInline(tokens: Token[], start: number): Read<DecodedInline> {
         continue
       case 'mark': {
         // 规则把 `==…==` 的内侧直接解析成子树（同 image 的形态），这里只接住它
-        const inner = readInline(token.children ?? [], 0)
+        const inner = readInline(token.children ?? [], 0, sources, positions)
         nodes.push({ type: 'mark', children: inner.nodes })
         i++
         continue
       }
-      case 'html_inline':
-        nodes.push({ type: 'html', value: token.content })
+      case 'html_inline': {
+        const node: Html = { type: 'html', value: token.content }
+        assign(node, token)
+        nodes.push(node)
         i++
         continue
+      }
       case 'em_open':
       case 'strong_open':
       case 's_open': {
-        const inner = readInline(tokens, i + 1)
+        const inner = readInline(tokens, i + 1, sources, positions)
         const children = inner.nodes as Emphasis['children']
         if (token.type === 'em_open') nodes.push({ type: 'emphasis', children })
         else if (token.type === 'strong_open') nodes.push({ type: 'strong', children })
@@ -439,7 +580,7 @@ function readInline(tokens: Token[], start: number): Read<DecodedInline> {
         continue
       }
       case 'link_open': {
-        const inner = readInline(tokens, i + 1)
+        const inner = readInline(tokens, i + 1, sources, positions)
         const node: Link = {
           type: 'link',
           url: attr(token, 'href') ?? '',

@@ -131,10 +131,10 @@ export const COMMANDS: CommandDecl[] = [
    * 插入**文件块**（图片／PDF／EPUB／Markdown 独占一块）：与 `insert-image` 共用校验与入库，落点不同
    * —— 前者把图放进这一行，这条把文件变成一块。`blockId` 由块菜单灌（右键的那一行）。
    */
-  { name: 'core.editor/insert-image-block', title: t('cmd.editor.insert-image-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['image', 'file', 'document', 'book', 'markdown', 'pdf', 'epub', 'block', 'asset', t('menu.kw.file'), t('menu.kw.image')] },
+  { name: 'core.editor/insert-file-block', title: t('cmd.editor.insert-file-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['image', 'file', 'document', 'book', 'markdown', 'pdf', 'epub', 'block', 'asset', t('menu.kw.file'), t('menu.kw.image')] },
   /**
    * 引用本机媒体（图片/视频/书）：只登记来源，不拷贝字节。
-   * 与 `insert-image-block` 的分界是拥有关系，不是格式。
+   * 与 `insert-file-block` 的分界是拥有关系，不是格式。
    */
   { name: 'core.editor/reference-media', title: t('cmd.editor.referenceMedia'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['media', 'video', 'image', 'book', 'reference', 'file', 'external'], actsOn: 'block' },
   /**

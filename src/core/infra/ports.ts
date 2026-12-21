@@ -511,16 +511,16 @@ export interface App {
    */
   pickImage(): void
   /**
-   * **插入一个图片块**（一张图独占一块）：空行原地变身，有字则在下面新建一块。
+   * **插入一个文件块**（图片/PDF/EPUB/Markdown 独占一块）：空行原地变身，有字则在下面新建一块。
    *
    * 与 `pickImage` 的分界：那条路把图放进**这一行**（行内原子，可以夹在句子里），
-   * 这条路把图变成**一块**（自己的说明、尺寸与折叠）。两条共用同一份校验与入库。
+   * 这条路把文件变成**一块**（自己的说明、尺寸与折叠）。两条共用同一份校验与入库。
    */
-  insertImageBlock(blockId?: string): void
+  insertFileBlock(blockId?: string): void
   /**
    * **引用本机媒体**（图片/视频/书）：只登记来源，不拷贝字节。
    *
-   * 与 `insertImageBlock` 的分界是**拥有关系**：那条把字节复制进库（随库备份/同步），
+   * 与 `insertFileBlock` 的分界是**拥有关系**：那条把字节复制进库（随库备份/同步），
    * 这条把设备上的文件记成来源（不随库走）。落点与图片块同一条（空行原地／下方新建）。
    */
   referenceMedia(blockId?: string): void

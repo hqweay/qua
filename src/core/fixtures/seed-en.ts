@@ -85,7 +85,7 @@ export const SEED_EN: Record<string, string> = {
     'Select a few blocks and they move as one: drag the sheet to reorder, one ⌘Z undoes it all; ⌘A widens the selection by containment, level by level.',
   '代码块默认是只读的：滚动、复制随便来；点进去才是编辑，Mermaid 图表在斜杠菜单里也能造。':
     'Code blocks read by default: scroll and copy freely; clicking in starts the edit, and Mermaid diagrams are in the slash menu too.',
-  '图片可以独占一块：空行贴图（或斜杠「图片块」），行是说明、身体是图，行头能折、边缘能拖宽。':
+  '图片可以独占一块：空行贴图（或斜杠「文件块」），行是说明、身体是图，行头能折、边缘能拖宽。':
     'An image can own a whole block: paste onto an empty line (or use the slash menu), the line is the caption, the body is the image — foldable from the row head, resizable from the edge.',
   '卡片读的就是块本身：行、身体、子树都在卡里；画廊卡的封面取这一块自己的图，网格还能固定每行几张。':
     'A card shows the block itself: the row, the body, and the subtree all live in the card; a gallery card takes its cover from the block\'s own image, and the grid can pin how many cards sit per row.',

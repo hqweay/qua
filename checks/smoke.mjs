@@ -4281,7 +4281,7 @@ await check('T6f 加入 EPUB 自动写书名到行（读 OPF，不靠文件名�
     return out
   })
   const chooserPromise = page.waitForEvent('filechooser')
-  await page.evaluate((id) => window.__qua.invoke('core.editor/insert-image-block', { blockId: id }), leaf)
+  await page.evaluate((id) => window.__qua.invoke('core.editor/insert-file-block', { blockId: id }), leaf)
   const chooser = await chooserPromise
   await chooser.setFiles({
     name: '随便一个文件名.epub',
@@ -4790,7 +4790,7 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
     page.waitForEvent('filechooser', { timeout: 20000 }),
     // 显式选「图片」行（trusted mousedown→mouseup，与键盘挑选同一条命令）：
     // 盲按 Enter 依赖「过滤后 active 恰好落在图片行」，负载下过滤渲染慢半步就挑到别的行
-    // 斜杠里现在有两条「图」入口：行内「图片」（insert-image）与块级「图片块」（insert-image-block）。
+    // 斜杠里现在有两条「图」入口：行内「图片」（insert-image）与块级「文件块」（insert-file-block）。
     // 验收点没变：选**行内图片**要弹文件选择器——data-id 以 `|` 收尾才能不把块级那行也捞进来。
     page.locator('.layer-item[data-id^="core.editor/insert-image|"]').click(),
   ])
@@ -50074,7 +50074,7 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 5000 }),
     page.evaluate(
-      (blockId) => window.__qua.invoke('core.editor/insert-image-block', { blockId }),
+      (blockId) => window.__qua.invoke('core.editor/insert-file-block', { blockId }),
       anchor.blockId,
     ),
   ])
@@ -50552,7 +50552,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
     'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 5000 }),
-    page.evaluate((blockId) => window.__qua.invoke('core.editor/insert-image-block', { blockId }), anchor.blockId),
+    page.evaluate((blockId) => window.__qua.invoke('core.editor/insert-file-block', { blockId }), anchor.blockId),
   ])
   await chooser.setFiles({ name: '画廊封面.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
   let imgId = ''
@@ -55868,7 +55868,7 @@ await check('T526 图片拖宽把手：竖条齐平图上下边、顶部段起�
   ])
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 5000 }),
-    page.evaluate((id) => window.__qua.invoke('core.editor/insert-image-block', { blockId: id }), leaf),
+    page.evaluate((id) => window.__qua.invoke('core.editor/insert-file-block', { blockId: id }), leaf),
   ])
   await chooser.setFiles({ name: '把手测试图.png', mimeType: 'image/png', buffer: png })
   await page.waitForSelector('#editor .asset-resize', { timeout: 5000 })
@@ -61398,7 +61398,7 @@ await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出�
   const before = await page.evaluate(() => window.__qua.allBlocks().map((b) => b.id))
 
   const chooserPromise = page.waitForEvent('filechooser')
-  await page.evaluate((id) => window.__qua.invoke('core.editor/insert-image-block', { blockId: id }), leaf)
+  await page.evaluate((id) => window.__qua.invoke('core.editor/insert-file-block', { blockId: id }), leaf)
   const chooser = await chooserPromise
   await chooser.setFiles({ name: '随便一个文件名.md', mimeType: 'text/markdown', buffer: Buffer.from(mdText) })
   await page.waitForTimeout(900)
@@ -61536,12 +61536,14 @@ await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出�
     }
   }, inserted.id)
   assert(excerpt && excerpt.text === '划选摘录的正文', `摘录正文＝选中文字：${JSON.stringify(excerpt)}`)
+  const quoteStart = mdText.indexOf('划选摘录的正文')
+  const quoteEnd = quoteStart + '划选摘录的正文'.length
   assert(
-    excerpt.locator?.kind === 'md' &&
-      Number.isInteger(excerpt.locator.start) &&
-      Number.isInteger(excerpt.locator.end) &&
-      excerpt.locator.end > excerpt.locator.start,
-    `摘录出处是 md 偏移区间：${JSON.stringify(excerpt)}`,
+    quoteStart >= 0 &&
+      excerpt.locator?.kind === 'md' &&
+      excerpt.locator.start === quoteStart &&
+      excerpt.locator.end === quoteEnd,
+    `摘录出处应是源文偏移（含 frontmatter 的原始坐标 ${quoteStart}..${quoteEnd}）：${JSON.stringify(excerpt)}`,
   )
   assert(excerpt.children === 0, '普通摘录不带批注子块')
   assert(excerpt.highlight > 0, `摘录后应在阅读面画高亮：${JSON.stringify(excerpt)}`)

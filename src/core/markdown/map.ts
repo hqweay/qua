@@ -36,6 +36,7 @@ import { activeView } from '../views/view.ts'
 import { tableBlockOf } from './grid.ts'
 import { buildBlockLink } from '../identity/block-link.ts'
 import { checklistCheckedOf, isChecklistBlock } from '../props/props.ts'
+import { taskMarkerOf } from './task-marker.ts'
 import { isBlankContent, type Content, type Marks, type Run } from '../model/runs.ts'
 import type { DecodedBlock, DecodedInline, MdBlock, MdInline, MdRoot } from './decode.ts'
 import type { MarkdownParse, ParsedBlock, ParsedInline } from './parsed.ts'
@@ -411,13 +412,13 @@ function listItemBlockOf(item: ListItem, style: BlockStyle, unsupported: string[
 function stripTaskMarker(inline: readonly ParsedInline[]): { checked: boolean; inline: ParsedInline[] } | null {
   const first = inline[0]
   if (!first || first.t !== 'text') return null
-  const m = /^\[([ xX])\](?:[ \t]+|$)/.exec(first.v)
-  if (!m) return null
-  const rest = first.v.slice(m[0].length)
+  const marker = taskMarkerOf(first.v)
+  if (!marker) return null
+  const rest = first.v.slice(marker.length)
   const next = inline.slice()
   if (rest === '') next.shift()
   else next[0] = { ...first, v: rest }
-  return { checked: m[1] !== ' ', inline: next }
+  return { checked: marker.checked, inline: next }
 }
 
 /** 格内全文（块连同子块逐行拍平）：只服务表格出口 `<br>` 拼接，不作正文投影 */

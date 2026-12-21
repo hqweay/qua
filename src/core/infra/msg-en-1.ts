@@ -60,7 +60,7 @@ export const EN1 = {
   'cmd.editor.insert-date-ref': 'Insert date ref',
   'cmd.editor.insert-text': 'Insert text at caret',
   'cmd.editor.insert-image': 'Insert image',
-  'cmd.editor.insert-image-block': 'Insert file block',
+  'cmd.editor.insert-file-block': 'Insert file block',
   'cmd.editor.referenceMedia': 'Reference local file (not copied into library)',
   'cmd.editor.assetIntoLibrary': 'Copy into library',
   'cmd.editor.assetReferenceLocally': 'Reference local file instead…',

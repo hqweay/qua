@@ -61,7 +61,7 @@ try {
 
   // —— PDF：⌥框选 → 气泡点「批注图片」——
   const chooserPromise = page.waitForEvent('filechooser', { timeout: 15000 })
-  await page.evaluate(() => window.__qua.invoke('core.editor/insert-image-block', {}))
+  await page.evaluate(() => window.__qua.invoke('core.editor/insert-file-block', {}))
   await (await chooserPromise).setFiles({ name: '探针.pdf', mimeType: 'application/pdf', buffer: pdf })
   await page.waitForTimeout(800)
   const bookId = await page.evaluate((hash) => window.__qua.allBlocks().find((b) => b.props?._asset === hash)?.id ?? '', pdfHash)
@@ -114,7 +114,7 @@ try {
 
   // —— EPUB：帧内选字 → 气泡点「批注」→ 打字进子块——
   const epubChooserPromise = page.waitForEvent('filechooser', { timeout: 15000 })
-  await page.evaluate(() => window.__qua.invoke('core.editor/insert-image-block', {}))
+  await page.evaluate(() => window.__qua.invoke('core.editor/insert-file-block', {}))
   await (await epubChooserPromise).setFiles({
     name: '探针.epub',
     mimeType: 'application/epub+zip',

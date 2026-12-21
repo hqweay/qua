@@ -358,12 +358,12 @@ export function setupAssets(deps: AssetsDeps) {
   }
 
   /**
-   * **「插入图片块」入口**：空行原地变身，有字则在下面新建一块（与代码块同一条落点）。
+   * **「插入文件块」入口**：图片/PDF/EPUB/Markdown 空行原地变身，有字则在下面新建一块。
    *
    * `blockId` 由块菜单灌进来（用户右键的那一行）；没有就从光标取 —— 两条都是显式目标，
    * 不把「当前打开的那一屏」当成落点。
    */
-  function pickImageBlock(blockId?: string): void {
+  function pickFileBlock(blockId?: string): void {
     const at = blockId
       ? { blockId, offset: 0 }
       : deps.getEd().insert.caretPoint()
@@ -749,7 +749,7 @@ export function setupAssets(deps: AssetsDeps) {
     pickAssetValue,
     ingestAssetFiles,
     pickImageViaFileInput,
-    pickImageBlock,
+    pickFileBlock,
     pickExternalMediaBlock,
     openExternalUrl,
     retryExternalBlock,

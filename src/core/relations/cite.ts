@@ -45,6 +45,10 @@ export type CiteSource = 'text' | 'region'
 export type CiteLocator =
   | { kind: 'pdf'; spans: readonly CiteSpan[]; source?: CiteSource }
   | { kind: 'epub'; cfi: string }
+  /**
+   * Markdown 源文区间（UTF-8 解码后的字符偏移，UTF-16 code unit，半开 `[start, end)`，
+   * 含 frontmatter 原始坐标）。不是渲染文本偏移：渲染规则升级不会移动摘录。
+   */
   | { kind: 'md'; start: number; end: number }
   /** 视频时刻（秒，允许小数）：笔记记的是「播放到哪一刻」。 */
   | { kind: 'video'; at: number }
@@ -124,7 +128,7 @@ function isLocator(v: unknown): v is CiteLocator {
  * `_cite` 的形状判据（op 产出／op 收端共用同一份）。
  *
  * 严格到「读侧不猜」：块 id 非空、locator 是已知 kind 之一、页码是正整数、
- * 矩形是有限的非零面积、Markdown 区间半开且非空。坏值不产生边——摘录退化成普通块，
+ * 矩形是有限的非零面积、Markdown 源文区间半开且非空。坏值不产生边——摘录退化成普通块，
  * 不静默指一个不存在的书。
  */
 export function isCiteValue(v: unknown): v is CiteRef {

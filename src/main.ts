@@ -6217,8 +6217,8 @@ const app: App = {
    * 原生对话框只在主进程有，而这条路浏览器里也能走通，没必要分两套。
    */
   pickImage: () => assets.pickImageViaFileInput(),
-  /** 插入**图片块**（图独占一块）：与 `pickImage` 共用校验与入库，落点不同 */
-  insertImageBlock: (blockId) => assets.pickImageBlock(blockId),
+  /** 插入**文件块**（图片/PDF/EPUB/Markdown 独占一块）：与 `pickImage` 共用校验与入库，落点不同 */
+  insertFileBlock: (blockId) => assets.pickFileBlock(blockId),
   /** 引用本机媒体：只登记来源，不拷贝字节 */
   referenceMedia: (blockId) => assets.pickExternalMediaBlock(blockId),
   pickAssetValue: (onPick, opts) => assets.pickAssetValue(onPick, opts),
