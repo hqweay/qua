@@ -2641,6 +2641,7 @@ export class BatchCard {
   }
 
   private setAnswerComposerValue(value: string): void {
+    dismissAssistantCompletion()
     this.question.value = value
     const end = value.length
     this.lastSelection = { start: end, end }
@@ -2752,6 +2753,7 @@ export class BatchCard {
     this.question.readOnly = false
     this.question.placeholder = t('ui.ai.assistant.placeholder')
     this.question.setAttribute('aria-label', t('ui.ai.batch.prompt'))
+    dismissAssistantCompletion()
     this.question.value = restore
     const maxLength = restore.length
     const start = Math.max(0, Math.min(savedSelection.start, maxLength))
