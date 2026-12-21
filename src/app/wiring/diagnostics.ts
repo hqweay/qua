@@ -106,7 +106,7 @@ export type DiagnosticsDeps = {
   shortId: (id: string) => string
   activeBlock: () => Block
   pageTitle: (p: Block) => string
-  nav: { back: { id: string; feed: boolean }[]; forward: { id: string; feed: boolean }[]; lock: boolean }
+  nav: { back: { id: string; feed: boolean }[]; forward: { id: string; feed: boolean }[] }
   /** 导航装载的读数（计数只增；`samples` 是最近 50 次的毫秒数） */
   navProbe: {
     openCalls: number

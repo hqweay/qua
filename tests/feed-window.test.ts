@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { feedDayIds, journalId, mkBlock, mkJournalBlock, type Block, type JournalFeedEntry } from '../src/core/index.ts'
-import { feedAheadGap, feedEstimateHeight, feedTargetHeight, loadFeedWindow, pickFeedWindow, type FeedGeometry, type FeedWindowResult, type FeedWindowSource } from '../src/app/feed-window.ts'
+import { feedAheadGap, feedEstimateHeight, feedEstimateHeightWithShells, feedTargetHeight, loadFeedWindow, pickFeedWindow, type FeedGeometry, type FeedWindowResult, type FeedWindowSource } from '../src/app/feed-window.ts'
 
 const day = (date: string, children: number): Block => {
   const root = mkJournalBlock(date)
@@ -86,6 +86,47 @@ test('固定 N 天（复盘）走同一条候选口径；未来天不占名额',
   const ids = feedDayIds(['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17'], '2026-12-16', 2)
   assert.equal(ids.length, 2)
   assert.deepEqual(ids, [mkJournalBlock('2026-12-16').id, mkJournalBlock('2026-12-15').id])
+})
+
+test('历史回放装载：through 装到锚点日并在其下补足一屏，经过的空天段保留；普通首窗不变', async () => {
+  const all = Array.from({ length: 24 }, (_, i) => `2026-12-${String(30 - i).padStart(2, '0')}`)
+  const dates = all.filter((d) => d !== '2026-12-28')
+  const blocks = new Map(dates.map((d) => [mkJournalBlock(d).id, day(d, 1)]))
+  const src: FeedWindowSource = {
+    entries: () => entriesOf(dates, ['2026-12-28']),
+    load: (_ids, then) => then(),
+    get: (id) => blocks.get(id),
+    geometry: () => geom,
+  }
+
+  const first = await loadOne(src, { anchor: '2026-12-30' })
+  assert.ok(!first.blocks.some((b) => dateOf(b) === '2026-12-15'), '普通首窗只盖住视口，不装到更早的锚点日')
+
+  const restored = await loadOne(src, { anchor: '2026-12-30', through: '2026-12-15' })
+  const got = restored.blocks.map(dateOf)
+  assert.ok(got.includes('2026-12-15'), `through 锚点日应在窗口里：${got.join(',')}`)
+  assert.ok(got.every((d, i) => i === 0 || d < got[i - 1]!), '窗口保持日期降序且不重复')
+  const suffix = restored.blocks.filter((b) => dateOf(b) < '2026-12-15')
+  assert.ok(
+    feedEstimateHeightWithShells(suffix, 0, geom) >= feedTargetHeight(geom.height),
+    '锚点日下面仍要够一屏，否则把锚点对到顶会被滚到底夹住',
+  )
+  assert.ok(got[got.length - 1]! < '2026-12-15', '锚点日之后还要继续装更早的段，不恰好停在锚点日')
+  assert.ok(restored.shells.some((c) => c.date === '2026-12-28'), '经过的引用空天段随窗口保留')
+})
+
+test('回退到长日记末尾时，锚点当天的高度不能算作下方余量', async () => {
+  const dates = ['2026-12-16', '2026-12-15', '2026-12-14']
+  const blocks = new Map(dates.map((d) => [journalId(d), day(d, 80)]))
+  const batches: string[][] = []
+  const result = await loadOne({
+    entries: () => entriesOf(dates),
+    load: (ids, then) => { batches.push([...ids]); then() },
+    get: (id) => blocks.get(id),
+    geometry: () => geom,
+  }, { anchor: dates[0]!, through: dates[1]! })
+  assert.deepEqual(result.blocks.map(dateOf), dates)
+  assert.deepEqual(batches[0], dates.slice(0, 2).map((d) => journalId(d)))
 })
 
 test('被引用未物化的天：并入日记流候选只画空天段；未来引用不进今天的流', async () => {
