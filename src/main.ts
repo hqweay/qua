@@ -2620,7 +2620,7 @@ function makeAiChat(
   proposal?: boolean,
   nativeSession?: AgentNativeSessionRequest,
   carryover?: { libraryId: string; conversationId: string },
-  delegation?: { sessionId: string; libraryId: string; allow: boolean },
+  delegation?: { sessionId: string; libraryId: string; allow: boolean; parentSessionId?: string; parentTaskId?: string },
 ) => Promise<AiChatResult> {
   return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession, carryover, delegation) => {
     const ai = prefs().ai
@@ -2645,6 +2645,12 @@ function makeAiChat(
             libraryId: delegation.libraryId,
             assistantSessionId: delegation.sessionId,
             ...(delegation.allow ? { delegation: true } : {}),
+            ...(delegation.parentSessionId !== undefined && delegation.parentSessionId !== delegation.sessionId
+              ? {
+                  parentSessionId: delegation.parentSessionId,
+                  ...(delegation.parentTaskId !== undefined ? { parentTaskId: delegation.parentTaskId } : {}),
+                }
+              : {}),
           }
         : {}),
       ...(target.config.acpInstanceId ? { acpInstanceId: target.config.acpInstanceId } : {}),
