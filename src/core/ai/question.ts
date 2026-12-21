@@ -334,3 +334,28 @@ export function cloneAiQuestionCard(card: AiQuestionCard): AiQuestionCard {
     ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}),
   }
 }
+
+/** 单题回答的纯文本：已选选项在前，自填文本在后；只用于展示/留存，不回写协议。 */
+export function formatAiQuestionAnswerText(answer: AiQuestionAnswer): string {
+  const parts = [...answer.selected]
+  const custom = answer.custom.trim()
+  if (custom !== '') parts.push(custom)
+  return parts.join(' · ')
+}
+
+/** 已回答提问的纯文本问答：每题「问题\n回答」，多题以空行分隔。 */
+export function formatAiQuestionAnsweredText(
+  questions: readonly AiQuestionItem[],
+  answers: readonly AiQuestionAnswer[],
+): string {
+  const byIndex = new Map(answers.map(answer => [answer.index, answer]))
+  const blocks: string[] = []
+  for (let i = 0; i < questions.length; i++) {
+    const answer = byIndex.get(i)
+    if (!answer) continue
+    const text = formatAiQuestionAnswerText(answer)
+    if (text === '') continue
+    blocks.push(`${questions[i]!.question}\n${text}`)
+  }
+  return blocks.join('\n\n')
+}

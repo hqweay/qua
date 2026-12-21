@@ -2897,6 +2897,20 @@
 #dock-right[data-assistant='1'] > .ai-batch {
   flex: 1 1 auto;
 }
+/* 侧边助手与编辑区之间留一条清晰细线；画在助手内缘，不改槽宽也不拦截 .dock-resize 手柄。 */
+#dock-right[data-assistant='1'] > .ai-batch[data-view='dock'] {
+  border-inline-start: var(--ui-sep) solid var(--ui-border);
+}
+#dock-left[data-assistant='1'] > .ai-batch[data-view='dock'] {
+  border-inline-end: var(--ui-sep) solid var(--ui-border);
+}
+@media (max-width: 839px) {
+  #dock-right[data-assistant='1'] > .ai-batch[data-view='dock'],
+  #dock-left[data-assistant='1'] > .ai-batch[data-view='dock'] {
+    border-inline-start: 0;
+    border-inline-end: 0;
+  }
+}
 #center-surface[data-face='assistant'] {
   flex: 1 1 auto;
   min-height: 0;
@@ -4482,6 +4496,10 @@
   flex-direction: column;
   gap: var(--ui-gap-2);
   min-width: 0;
+}
+/* 推理强度固定在右栏底部；模式在上，权限 footer 仍由菜单底部承担。 */
+.batch-reasoning-section:not([hidden]) {
+  margin-top: auto;
 }
 .batch-reasoning-section[hidden] { display: none; }
 .batch-mode-panel {

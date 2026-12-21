@@ -406,6 +406,7 @@ interface SessionRuntime {
   /** 迟到子代理结果写回原轮历史，必要时按明确 wake 续接主模型 */
   lateSubagent: (message: AiLateSubagentMessage) => boolean
   answerQuestion: (id: string, answers: readonly AiQuestionAnswer[]) => boolean
+  cancelQuestion: (id: string) => boolean
   cancelPendingQuestions: (reason: AiQuestionReason) => void
   initialize: (error: string) => void
   draft: () => string
@@ -989,6 +990,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       toggleFavoriteSession: () => {},
       deleteSession: () => {},
       answerQuestion: () => false,
+      cancelQuestion: () => false,
       libraryId: () => d.libraryId,
       delegatedTasks: () => [],
       refreshDelegatedTasks: () => {},
@@ -4100,6 +4102,18 @@ export function batchEntry(d: Deps): AssistantEntry {
       return true
     }
 
+    function cancelQuestion(id: string): boolean {
+      if (closed || phase.kind !== 'generating' || !live) return false
+      const card = live.cards.find(entry => entry.id === id && entry.status === 'pending')
+      if (!card) return false
+      card.status = 'cancelled'
+      card.reason = 'cancelled'
+      delete card.answers
+      d.respondQuestion?.(id, { status: 'cancelled', reason: 'cancelled' })
+      if (runtimeRef) host.streamChanged(runtimeRef)
+      return true
+    }
+
     function cancelPendingQuestions(reason: AiQuestionReason): void {
       if (!closed && live) cancelLiveCards(live, reason)
     }
@@ -4199,6 +4213,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       questionRequested,
       questionResolved,
       answerQuestion,
+      cancelQuestion,
       cancelPendingQuestions,
       lateSubagent,
       initialize: error => compose(error),
@@ -4441,6 +4456,7 @@ export function batchEntry(d: Deps): AssistantEntry {
     toggleFavoriteSession: sessionId => toggleFavoriteSession(sessionId),
     deleteSession: sessionId => deleteSession(sessionId),
     answerQuestion: (id, answers) => activeRuntime()?.answerQuestion(id, answers) ?? false,
+    cancelQuestion: id => activeRuntime()?.cancelQuestion(id) ?? false,
   }
 
   function createView(): BatchCard {

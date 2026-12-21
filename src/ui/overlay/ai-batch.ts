@@ -80,7 +80,7 @@ import {
 import { mountAssistantPermission, type AssistantPermissionView } from './assistant-permission.ts'
 import { createAssistantSubagentsView, type AssistantSubagentsView } from './assistant-subagents.ts'
 import type { AiQuestionAnswer, AiQuestionCard } from '../../core/ai/question.ts'
-import { QuestionCardList, renderQuestionCards } from './assistant-questions.ts'
+import { QuestionPanelView, formatQuestionCardPlainText, renderQuestionCards } from './assistant-questions.ts'
 import {
   bindAssistantSelectionToolbar, type AssistantSelectionToolbarHandle,
 } from './assistant-selection-toolbar.ts'
@@ -173,6 +173,8 @@ export interface AssistantControls {
   deleteSession: (id: string) => void
   /** 提交运行中提问卡的回答（仅 live 卡片可用；历史卡片只读） */
   answerQuestion: (id: string, answers: readonly AiQuestionAnswer[]) => boolean
+  /** 取消运行中的提问（回传 cancelled，助手继续或结束） */
+  cancelQuestion?: (id: string) => boolean
   /** 待发引用（与草稿、可选批注、回复上下文一样随会话保存） */
   quotes: () => readonly AssistantQuote[]
   addQuote: (text: string) => AssistantQuoteAddResult
@@ -450,7 +452,7 @@ export class BatchCard {
   private state: CardState = 'input'
   private modelCount = 0
   private recipientText = ''
-  private sendMode: 'send' | 'steer' = 'send'
+  private sendMode: 'send' | 'steer' | 'answer' = 'send'
   private currentRecipient: ((question: string) => string) | undefined
   private currentSubmit: ((q: string) => void) | undefined
   private currentConfigure: (() => void) | undefined
@@ -460,7 +462,22 @@ export class BatchCard {
   private streamRoot: HTMLElement | null = null
   private streamWorkHost: HTMLElement | null = null
   private streamWorkView: AssistantWorkView | null = null
-  private streamQuestions: QuestionCardList | null = null
+  private questionPanelHost = el('div', '', 'batch-question-host')
+  private questionPanelView: QuestionPanelView | undefined
+  private liveQuestionCards: readonly AiQuestionCard[] = []
+  private activeQuestionCardId: string | null = null
+  private readonly questionAnswerStates = new Map<string, {
+    questionIndex: number
+    selected: Set<string>[]
+    custom: string[]
+    collapsed: boolean
+    submitting: boolean
+  }>()
+  private answerSavedDraft: string | null = null
+  private answerSavedSelection = { start: 0, end: 0 }
+  private questionAdvanceTimer: number | null = null
+  private streamQuestionAnswersHost: HTMLElement | null = null
+  private streamQuestionAnswersKey = ''
   private streamMarkdown: MarkdownStreamRenderer | null = null
   private streamTextRendered = ''
   private readonly workOpen = new Map<string, boolean>()
@@ -699,7 +716,7 @@ export class BatchCard {
     this.subagentScrim.hidden = true
     this.subagentScrim.setAttribute('aria-hidden', 'true')
     this.subagentScrim.addEventListener('click', () => this.setSubagentPanelOpen(false, true))
-    this.main.append(this.childBar, this.chatWrap, this.delegatedBox, this.status, this.footer, this.composer)
+    this.main.append(this.childBar, this.chatWrap, this.delegatedBox, this.status, this.footer, this.questionPanelHost, this.composer)
     this.shell.append(this.main, this.subagentScrim, this.subagentsView.element)
     this.root.append(head, this.sessionsPanel, this.shell)
     this.root.append(this.titleMenu)
@@ -720,6 +737,7 @@ export class BatchCard {
     this.root.dataset.subagentsLayout = 'wide'
     this.root.hidden = true
     this.root.addEventListener('keydown', e => {
+      if (this.isAnsweringQuestion() && this.handleQuestionShortcutKey(e)) return
       if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
         if (this.titleMenuOpen) {
           e.preventDefault()
@@ -2286,6 +2304,13 @@ export class BatchCard {
   }
 
   private buildComposer() {
+    this.questionPanelHost.hidden = true
+    this.questionPanelView = new QuestionPanelView({
+      onSelectOption: (index, checked) => this.selectQuestionOption(index, checked),
+      onToggleCollapse: () => this.toggleQuestionCollapsed(),
+      onCancel: () => this.cancelActiveQuestion(),
+    })
+    this.questionPanelHost.append(this.questionPanelView.root)
     this.materials.setAttribute('role', 'group')
     this.materials.setAttribute('aria-label', t('ui.ai.batch.material', { n: 0 }))
     this.replyRow.setAttribute('role', 'group')
@@ -2305,6 +2330,15 @@ export class BatchCard {
       const previousTokens = this.presentTokens
       const inputType = typeof (e as InputEvent).inputType === 'string' ? (e as InputEvent).inputType : ''
       this.autoGrow()
+      if (this.isAnsweringQuestion()) {
+        this.clearQuestionAdvanceTimer()
+        const state = this.activeQuestionAnswerState()
+        if (state) state.custom[state.questionIndex] = this.question.value
+        this.refreshQuestionHighlight()
+        this.refreshQuestionPanelView()
+        this.refreshControls()
+        return
+      }
       this.refreshQuestionHighlight()
       this.controls?.invalidateAttachmentSend()
       this.controls?.draftChanged(this.question.value)
@@ -2327,6 +2361,7 @@ export class BatchCard {
       this.refreshControls()
     })
     this.question.addEventListener('keydown', e => {
+      if (this.isAnsweringQuestion() && this.handleQuestionInputKey(e)) return
       const action = assistantComposerKeyAction({
         key: e.key,
         busy: this.state === 'generating',
@@ -2462,6 +2497,10 @@ export class BatchCard {
     this.sendBtn = el('button', '', 'batch-send')
     this.sendBtn.type = 'button'
     this.sendBtn.onclick = () => {
+      if (this.isAnsweringQuestion()) {
+        this.advanceOrSubmitQuestion()
+        return
+      }
       if (this.state === 'generating') {
         this.requestSteer()
         return
@@ -2507,6 +2546,363 @@ export class BatchCard {
     this.modelWarning.setAttribute('role', 'status')
     this.composer.append(this.queueBox, this.replyRow, this.quoteRow, this.materials, this.questionWrap, this.composerHint, this.modelWarning, bottom)
     this.setSendButton('send')
+  }
+
+  private clearQuestionAdvanceTimer(): void {
+    if (this.questionAdvanceTimer === null) return
+    window.clearTimeout(this.questionAdvanceTimer)
+    this.questionAdvanceTimer = null
+  }
+
+  private activePendingQuestionCard(): AiQuestionCard | null {
+    return this.liveQuestionCards.find(card => card.status === 'pending') ?? null
+  }
+
+  private ensureQuestionAnswerState(card: AiQuestionCard): {
+    questionIndex: number
+    selected: Set<string>[]
+    custom: string[]
+    collapsed: boolean
+    submitting: boolean
+  } {
+    let state = this.questionAnswerStates.get(card.id)
+    if (!state || state.selected.length !== card.questions.length) {
+      state = {
+        questionIndex: 0,
+        selected: card.questions.map(() => new Set<string>()),
+        custom: card.questions.map(() => ''),
+        collapsed: false,
+        submitting: false,
+      }
+      this.questionAnswerStates.set(card.id, state)
+    }
+    return state
+  }
+
+  private activeQuestionAnswerState() {
+    const card = this.activePendingQuestionCard()
+    return card ? this.ensureQuestionAnswerState(card) : null
+  }
+
+  private isAnsweringQuestion(): boolean {
+    return this.activeQuestionCardId !== null && this.activePendingQuestionCard() !== null
+  }
+
+  private setAnswerComposerValue(value: string): void {
+    this.question.value = value
+    const end = value.length
+    this.lastSelection = { start: end, end }
+    this.selectionKnown = true
+    this.question.setSelectionRange(end, end)
+    this.autoGrow()
+    this.refreshQuestionHighlight()
+  }
+
+  private syncAnswerComposerMode(card: AiQuestionCard, state: {
+    questionIndex: number
+    selected: Set<string>[]
+    custom: string[]
+  }): void {
+    const question = card.questions[state.questionIndex]
+    if (!question) return
+    const hasOptions = question.options.length > 0
+    const customAllowed = question.custom !== false
+    this.question.readOnly = hasOptions && !customAllowed
+    this.question.placeholder = hasOptions && !customAllowed
+      ? t('ui.ai.question.choosePlaceholder')
+      : hasOptions
+        ? t('ui.ai.question.answerPlaceholder')
+        : t('ui.ai.question.customPlaceholder')
+    this.question.setAttribute('aria-label', `${question.question} · ${t('ui.ai.question.customPlaceholder')}`)
+  }
+
+  private renderActiveQuestionPanel(card: AiQuestionCard, state: {
+    questionIndex: number
+    selected: Set<string>[]
+    custom: string[]
+    collapsed: boolean
+    submitting: boolean
+  }): void {
+    const question = card.questions[state.questionIndex]
+    if (!question || !this.questionPanelView) return
+    this.questionPanelView.render({
+      card,
+      questionIndex: state.questionIndex,
+      selected: state.selected[state.questionIndex] ?? new Set<string>(),
+      custom: state.custom[state.questionIndex] ?? '',
+      collapsed: state.collapsed,
+      submitting: state.submitting,
+    })
+  }
+
+  private refreshQuestionPanelView(): void {
+    const card = this.activePendingQuestionCard()
+    if (!card) return
+    this.renderActiveQuestionPanel(card, this.ensureQuestionAnswerState(card))
+  }
+
+  /** 流式快照同步：有待答提问就切到输入框上方作答，全部结束后还原草稿与焦点。 */
+  private syncQuestionPanel(cards: readonly AiQuestionCard[] | undefined): void {
+    this.liveQuestionCards = cards ?? []
+    const next = this.liveQuestionCards.find(card => card.status === 'pending') ?? null
+    const previousId = this.activeQuestionCardId
+    if ((next?.id ?? null) !== previousId) {
+      this.clearQuestionAdvanceTimer()
+      if (next) {
+        const state = this.ensureQuestionAnswerState(next)
+        const active = document.activeElement
+        const focusInComposer = active === this.question
+        if (previousId === null) {
+          this.answerSavedDraft = this.controls?.draft() ?? this.question.value
+          if (focusInComposer) this.captureSelection()
+          const length = this.question.value.length
+          this.answerSavedSelection = this.selectionKnown
+            ? this.clampSelection(this.lastSelection)
+            : { start: length, end: length }
+        }
+        this.activeQuestionCardId = next.id
+        this.questionPanelHost.hidden = false
+        this.setAnswerComposerValue(state.custom[state.questionIndex] ?? '')
+        this.syncAnswerComposerMode(next, state)
+        this.renderActiveQuestionPanel(next, state)
+        if (focusInComposer && !this.root.hidden) this.question.focus({ preventScroll: true })
+        this.refreshControls()
+      } else if (previousId !== null) {
+        this.exitQuestionAnswerMode()
+      }
+    } else if (next) {
+      const state = this.ensureQuestionAnswerState(next)
+      if (state.questionIndex >= next.questions.length) state.questionIndex = Math.max(0, next.questions.length - 1)
+      this.questionPanelHost.hidden = false
+      this.syncAnswerComposerMode(next, state)
+      this.renderActiveQuestionPanel(next, state)
+    } else {
+      this.questionPanelHost.hidden = true
+      if (this.questionPanelView) this.questionPanelView.root.dataset.status = 'idle'
+    }
+    const keep = new Set(this.liveQuestionCards.filter(card => card.status === 'pending').map(card => card.id))
+    for (const id of [...this.questionAnswerStates.keys()]) {
+      if (!keep.has(id)) this.questionAnswerStates.delete(id)
+    }
+  }
+
+  private exitQuestionAnswerMode(): void {
+    const restore = this.answerSavedDraft ?? this.controls?.draft() ?? ''
+    const savedSelection = this.answerSavedSelection
+    const active = document.activeElement
+    const focusOwned = active === this.question
+      || (active instanceof Node && this.questionPanelHost.contains(active))
+    this.clearQuestionAdvanceTimer()
+    this.activeQuestionCardId = null
+    this.answerSavedDraft = null
+    this.questionPanelHost.hidden = true
+    if (this.questionPanelView) this.questionPanelView.root.dataset.status = 'idle'
+    this.question.readOnly = false
+    this.question.placeholder = t('ui.ai.assistant.placeholder')
+    this.question.setAttribute('aria-label', t('ui.ai.batch.prompt'))
+    this.question.value = restore
+    const maxLength = restore.length
+    const start = Math.max(0, Math.min(savedSelection.start, maxLength))
+    const end = Math.max(start, Math.min(savedSelection.end, maxLength))
+    this.lastSelection = { start, end }
+    this.selectionKnown = true
+    this.autoGrow()
+    this.refreshQuestionHighlight()
+    this.refreshRecipient()
+    this.refreshControls()
+    if (!this.root.hidden && (this.state === 'input' || this.state === 'generating')
+      && (focusOwned || document.activeElement === document.body || document.activeElement === null)) {
+      this.question.focus({ preventScroll: true })
+      this.question.setSelectionRange(start, end)
+    }
+  }
+
+  private selectQuestionOption(index: number, checked: boolean): void {
+    const card = this.activePendingQuestionCard()
+    if (!card) return
+    const state = this.ensureQuestionAnswerState(card)
+    if (state.submitting) return
+    const qi = state.questionIndex
+    const question = card.questions[qi]
+    const option = question?.options[index]
+    if (!question || !option) return
+    this.clearQuestionAdvanceTimer()
+    const selected = state.selected[qi] ?? new Set<string>()
+    if (question.multiple) {
+      if (checked) selected.add(option.label)
+      else selected.delete(option.label)
+    } else {
+      selected.clear()
+      selected.add(option.label)
+    }
+    state.selected[qi] = selected
+    this.renderActiveQuestionPanel(card, state)
+    this.refreshControls()
+    if (!question.multiple) this.scheduleQuestionAdvance(card.id, qi)
+  }
+
+  private scheduleQuestionAdvance(cardId: string, qi: number): void {
+    this.clearQuestionAdvanceTimer()
+    this.questionAdvanceTimer = window.setTimeout(() => {
+      this.questionAdvanceTimer = null
+      const card = this.activePendingQuestionCard()
+      if (!card || card.id !== cardId) return
+      const state = this.ensureQuestionAnswerState(card)
+      if (state.submitting || state.questionIndex !== qi) return
+      const question = card.questions[qi]
+      if (!question || question.multiple || !this.questionAnsweredAt(card, state, qi)) return
+      if (qi >= card.questions.length - 1) {
+        if (this.allQuestionsAnswered(card, state)) this.submitQuestionAnswers()
+      } else {
+        this.moveToQuestion(card, state, qi + 1)
+      }
+    }, 200)
+  }
+
+  private toggleQuestionCollapsed(): void {
+    const card = this.activePendingQuestionCard()
+    if (!card) return
+    const state = this.ensureQuestionAnswerState(card)
+    state.collapsed = !state.collapsed
+    this.clearQuestionAdvanceTimer()
+    this.renderActiveQuestionPanel(card, state)
+  }
+
+  private cancelActiveQuestion(): void {
+    const card = this.activePendingQuestionCard()
+    if (!card) return
+    const state = this.ensureQuestionAnswerState(card)
+    if (state.submitting) return
+    this.clearQuestionAdvanceTimer()
+    this.controls?.cancelQuestion?.(card.id)
+  }
+
+  private questionAnsweredAt(card: AiQuestionCard, state: {
+    selected: Set<string>[]
+    custom: string[]
+  }, qi: number): boolean {
+    const question = card.questions[qi]
+    if (!question) return false
+    return (state.selected[qi]?.size ?? 0) > 0 || (state.custom[qi] ?? '').trim() !== ''
+  }
+
+  private allQuestionsAnswered(card: AiQuestionCard, state: {
+    selected: Set<string>[]
+    custom: string[]
+  }): boolean {
+    return card.questions.every((_, qi) => this.questionAnsweredAt(card, state, qi))
+  }
+
+  private moveToQuestion(card: AiQuestionCard, state: {
+    questionIndex: number
+    selected: Set<string>[]
+    custom: string[]
+    collapsed: boolean
+    submitting: boolean
+  }, nextIndex: number): void {
+    const active = document.activeElement
+    const focusInComposer = active === this.question
+    const focusInPanel = active instanceof Node && this.questionPanelHost.contains(active)
+    state.questionIndex = Math.max(0, Math.min(nextIndex, card.questions.length - 1))
+    this.clearQuestionAdvanceTimer()
+    this.setAnswerComposerValue(state.custom[state.questionIndex] ?? '')
+    this.syncAnswerComposerMode(card, state)
+    this.renderActiveQuestionPanel(card, state)
+    this.refreshControls()
+    if (focusInComposer) this.question.focus({ preventScroll: true })
+    else if (focusInPanel && !this.root.hidden) {
+      const question = card.questions[state.questionIndex]
+      if (question && question.options.length > 0) this.questionPanelView?.focusOption()
+      else this.question.focus({ preventScroll: true })
+    }
+  }
+
+  private handleQuestionInputKey(event: KeyboardEvent): boolean {
+    if (event.isComposing || event.keyCode === 229) return false
+    if (event.key !== 'Enter' || event.shiftKey || event.altKey) return false
+    event.preventDefault()
+    if (event.repeat) return true
+    this.advanceOrSubmitQuestion()
+    return true
+  }
+
+  private handleQuestionShortcutKey(event: KeyboardEvent): boolean {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false
+    const card = this.activePendingQuestionCard()
+    if (!card) return false
+    const state = this.ensureQuestionAnswerState(card)
+    if (state.submitting || state.collapsed) return false
+    const question = card.questions[state.questionIndex]
+    if (!question || question.options.length === 0) return false
+    const target = event.target
+    if (target instanceof HTMLElement && target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"], [data-slot$="popup"]')) return false
+    const input = target instanceof HTMLInputElement ? target : null
+    const editable = target instanceof HTMLElement && (
+      target.isContentEditable
+      || target.tagName === 'TEXTAREA'
+      || (input !== null && input.type !== 'radio' && input.type !== 'checkbox')
+    )
+    let digit = Number.NaN
+    if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      const match = /^Digit([1-9])$/.exec(event.code ?? '')
+      if (match) digit = Number(match[1])
+      else if (/^[1-9]$/.test(event.key)) digit = Number(event.key)
+    } else if (!event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && !editable) {
+      if (/^[1-9]$/.test(event.key)) digit = Number(event.key)
+    }
+    if (!Number.isInteger(digit) || digit < 1 || digit > question.options.length) return false
+    event.preventDefault()
+    event.stopPropagation()
+    const option = question.options[digit - 1]!
+    const current = state.selected[state.questionIndex] ?? new Set<string>()
+    const checked = question.multiple ? !current.has(option.label) : true
+    this.selectQuestionOption(digit - 1, checked)
+    return true
+  }
+
+  private advanceOrSubmitQuestion(): void {
+    const card = this.activePendingQuestionCard()
+    if (!card) return
+    const state = this.ensureQuestionAnswerState(card)
+    if (state.submitting) return
+    if (!this.questionAnsweredAt(card, state, state.questionIndex)) return
+    if (state.questionIndex < card.questions.length - 1) {
+      this.moveToQuestion(card, state, state.questionIndex + 1)
+      return
+    }
+    if (!this.allQuestionsAnswered(card, state)) {
+      const firstUnanswered = card.questions.findIndex((_, qi) => !this.questionAnsweredAt(card, state, qi))
+      if (firstUnanswered >= 0) this.moveToQuestion(card, state, firstUnanswered)
+      return
+    }
+    this.submitQuestionAnswers()
+  }
+
+  private submitQuestionAnswers(): boolean {
+    const card = this.activePendingQuestionCard()
+    if (!card) return false
+    const state = this.ensureQuestionAnswerState(card)
+    if (state.submitting || !this.allQuestionsAnswered(card, state)) return false
+    const answers: AiQuestionAnswer[] = card.questions.map((question, index) => {
+      const selectedLabels = state.selected[index] ?? new Set<string>()
+      return {
+        index,
+        selected: question.options.map(option => option.label).filter(label => selectedLabels.has(label)),
+        custom: (state.custom[index] ?? '').trim(),
+      }
+    })
+    state.submitting = true
+    this.clearQuestionAdvanceTimer()
+    this.renderActiveQuestionPanel(card, state)
+    this.refreshControls()
+    const accepted = this.controls?.answerQuestion(card.id, answers) ?? false
+    if (accepted) return true
+    if (this.questionAnswerStates.get(card.id) === state) {
+      state.submitting = false
+      this.renderActiveQuestionPanel(card, state)
+      this.refreshControls()
+    }
+    return false
   }
 
   private clampSelection(selection: { start: number; end: number }): { start: number; end: number } {
@@ -3107,6 +3503,14 @@ export class BatchCard {
   }
 
   private refreshQuestionHighlight(): void {
+    if (this.isAnsweringQuestion()) {
+      const fragment = document.createDocumentFragment()
+      fragment.append(document.createTextNode(this.question.value))
+      if (this.question.value.endsWith('\n')) fragment.append(document.createTextNode('\u200b'))
+      this.questionMirror.replaceChildren(fragment)
+      this.syncQuestionMirror()
+      return
+    }
     const segments = splitAssistantInlineSegments(this.question.value, this.inlineContext())
     this.presentTokens = assistantInlineTokenPresence(segments)
     const fragment = document.createDocumentFragment()
@@ -3359,7 +3763,9 @@ export class BatchCard {
     this.streamRoot = null
     this.streamWorkHost = null
     this.streamWorkView = null
-    this.streamQuestions = null
+    this.streamQuestionAnswersHost?.remove()
+    this.streamQuestionAnswersHost = null
+    this.streamQuestionAnswersKey = ''
     this.streamMarkdown = null
     this.streamTextRendered = ''
   }
@@ -3367,6 +3773,7 @@ export class BatchCard {
   private resetStreamState(): void {
     this.streamSnapshot = null
     this.subagentLiveDirty = false
+    this.syncQuestionPanel(undefined)
     this.removeStreamRoot()
     this.stopWorkTimer()
     if (this.controls) this.refreshSubagentPanel()
@@ -3385,10 +3792,9 @@ export class BatchCard {
     const root = el('div', '', 'batch-msg batch-msg-answer batch-msg-streaming')
     root.dataset.role = 'assistant'
     const workHost = el('div', '', 'batch-stream-work')
-    const questions = new QuestionCardList((id, answers) => this.controls?.answerQuestion(id, answers) ?? false)
     const answer = el('div', '', 'batch-answer-text batch-markdown')
     answer.dataset.streaming = '1'
-    root.append(workHost, questions.root, answer)
+    root.append(workHost, answer)
     let list = this.body.querySelector<HTMLElement>('.batch-messages')
     if (!list) {
       list = el('div', '', 'batch-messages')
@@ -3398,7 +3804,6 @@ export class BatchCard {
     this.streamRoot = root
     this.streamWorkHost = workHost
     this.streamWorkView = null
-    this.streamQuestions = questions
     this.streamMarkdown = createMarkdownStreamRenderer(answer)
     this.streamTextRendered = ''
     return root
@@ -3423,6 +3828,8 @@ export class BatchCard {
       || previous?.tools !== snapshot?.tools
       || previous?.subagents !== snapshot?.subagents
     this.streamSnapshot = snapshot
+    this.syncQuestionPanel(snapshot?.questionCards)
+    if (snapshot && this.state === 'generating') this.paintLiveQuestionAnswers(snapshot.questionCards ?? [])
     if (liveChanged) {
       if (!snapshot) {
         this.subagentLiveDirty = false
@@ -3468,7 +3875,6 @@ export class BatchCard {
     const nearBottom = !this.awayFromEnd()
     this.ensureStreamRoot()
     const workHost = this.streamWorkHost!
-    const questions = this.streamQuestions!
     const open = this.isWorkOpenAt(this.history.length, snapshot.active)
     if (!this.streamWorkView) {
       const view = createAssistantWorkView(snapshot, {
@@ -3480,8 +3886,8 @@ export class BatchCard {
       this.streamWorkView = view
     }
     this.streamWorkView.update(snapshot, { now, open })
+    this.paintLiveQuestionAnswers(snapshot.questionCards ?? [])
     const pendingQuestion = (snapshot.questionCards ?? []).some(card => card.status === 'pending')
-    questions.update(snapshot.questionCards)
     if (snapshot.text !== this.streamTextRendered) {
       this.streamMarkdown?.update(snapshot.text)
       this.streamTextRendered = snapshot.text
@@ -3497,18 +3903,26 @@ export class BatchCard {
     }
   }
 
-  private setSendButton(mode: 'send' | 'steer') {
+  private setSendButton(mode: 'send' | 'steer' | 'answer') {
+    const modeChanged = this.sendMode !== mode
     this.sendMode = mode
     this.sendBtn.dataset.mode = mode
     if (mode === 'steer') {
       this.sendBtn.setAttribute('aria-label', t('ui.ai.batch.steer'))
       this.sendBtn.dataset.tip = t('ui.ai.batch.steerTip')
+    } else if (mode === 'answer') {
+      const card = this.activePendingQuestionCard()
+      const state = card ? this.ensureQuestionAnswerState(card) : null
+      const last = !card || !state || state.questionIndex >= card.questions.length - 1
+      const label = last ? t('ui.ai.question.submit') : t('ui.ai.question.next')
+      this.sendBtn.setAttribute('aria-label', label)
+      this.sendBtn.dataset.tip = label
     } else {
       const label = this.batchPreviewActive() ? t('ui.ai.batch.send') : t('ui.ai.assistant.send')
       this.sendBtn.setAttribute('aria-label', label)
       this.sendBtn.dataset.tip = label
     }
-    renderIcon(this.sendBtn, 'lucide:arrow-up', 'arrow-up', 'sm')
+    if (modeChanged || this.sendBtn.childElementCount === 0) renderIcon(this.sendBtn, 'lucide:arrow-up', 'arrow-up', 'sm')
   }
 
   private canSendComposerDraft(): boolean {
@@ -3532,12 +3946,14 @@ export class BatchCard {
   }
 
   private requestSteer(): void {
+    if (this.isAnsweringQuestion()) return
     if (this.state !== 'generating' || !this.controls || !this.canSendComposerDraft()) return
     if (!this.controls.steerDraft()) return
     this.afterConsumeDraft()
   }
 
   private requestQueue(): void {
+    if (this.isAnsweringQuestion()) return
     if (this.state !== 'generating' || !this.controls || !this.canSendComposerDraft()) return
     if (!this.controls.enqueueDraft()) return
     this.afterConsumeDraft()
@@ -3637,6 +4053,7 @@ export class BatchCard {
   }
 
   private refreshRecipient() {
+    if (this.isAnsweringQuestion()) return
     const text = this.currentRecipient ? this.currentRecipient(this.question.value) : ''
     this.recipientText = text
   }
@@ -3664,6 +4081,20 @@ export class BatchCard {
     this.quoteEditor?.refresh()
     this.refreshMessageActions()
     if (this.state === 'generating') {
+      if (this.isAnsweringQuestion()) {
+        this.setSendButton('answer')
+        const card = this.activePendingQuestionCard()
+        const state = card ? this.ensureQuestionAnswerState(card) : null
+        const answered = card && state ? this.questionAnsweredAt(card, state, state.questionIndex) : false
+        this.sendBtn.disabled = !answered || state?.submitting === true
+        this.queueBtn.hidden = true
+        this.queueBtn.disabled = true
+        this.stopBtn.hidden = false
+        this.stopBtn.disabled = !this.stopFn
+        this.composerHint.hidden = true
+        this.renderSessionsPanel()
+        return
+      }
       if (this.sendMode !== 'steer') this.setSendButton('steer')
       const canAct = this.canSendComposerDraft()
       this.sendBtn.disabled = !canAct
@@ -4103,13 +4534,6 @@ export class BatchCard {
       answer.append(view.element)
       hasContent = true
     }
-    if (turn.questions?.length) {
-      const cards = renderQuestionCards(turn.questions)
-      if (cards) {
-        answer.append(cards)
-        hasContent = true
-      }
-    }
     // 只有工具/子代理活动、尚无正文的父轮：只显示真实工作记录，不画空白回答气泡/操作栏，也不伪装完成。
     if (turn.text.trim() !== '') {
       answer.append(renderAssistantMarkdownElement(turn.text))
@@ -4187,6 +4611,53 @@ export class BatchCard {
     list.append(bubble)
   }
 
+  /** 已提交/取消/过期的提问以纯文本用户气泡留在会话里（不复用交互卡片）。 */
+  private questionAnswerMessage(card: AiQuestionCard, fresh = false): HTMLElement | null {
+    const text = formatQuestionCardPlainText(card)
+    if (text === '') return null
+    const row = el('div', '', 'batch-msg batch-msg-user batch-msg-question-answer')
+    row.dataset.role = 'user'
+    row.dataset.questionCardId = card.id
+    if (fresh) row.dataset.fresh = '1'
+    const content = el('div', text, 'batch-user-bubble batch-msg-user-content batch-question-plain')
+    row.append(content, this.messageActions(text, {
+      from: 'user',
+      ...(card.askedAt !== undefined ? { time: card.askedAt } : {}),
+    }))
+    return row
+  }
+
+  /** 流式中已结束的提问卡以纯文本气泡插在流式回答前；待答卡片在上方作答面板里。 */
+  private paintLiveQuestionAnswers(cards: readonly AiQuestionCard[]): void {
+    const settled = cards.filter(card => card.status !== 'pending')
+    const list = this.body.querySelector<HTMLElement>('.batch-messages')
+    if (!list || settled.length === 0) {
+      this.streamQuestionAnswersHost?.remove()
+      this.streamQuestionAnswersHost = null
+      this.streamQuestionAnswersKey = ''
+      return
+    }
+    if (!this.streamQuestionAnswersHost || !this.streamQuestionAnswersHost.isConnected) {
+      this.streamQuestionAnswersHost = el('div', '', 'batch-live-question-answers')
+      if (this.streamRoot && this.streamRoot.parentNode === list) list.insertBefore(this.streamQuestionAnswersHost, this.streamRoot)
+      else list.append(this.streamQuestionAnswersHost)
+    }
+    const key = settled.map(card => [
+      card.id,
+      card.status,
+      card.reason ?? '',
+      card.answers ? JSON.stringify(card.answers) : '',
+    ].join('\u0000')).join('\u0001')
+    if (key === this.streamQuestionAnswersKey) return
+    this.streamQuestionAnswersKey = key
+    const fragment = document.createDocumentFragment()
+    for (const card of settled) {
+      const node = this.questionAnswerMessage(card)
+      if (node) fragment.append(node)
+    }
+    this.streamQuestionAnswersHost.replaceChildren(fragment)
+  }
+
   private renderMessages(): void {
     const history = this.history
     const activeId = this.controls?.sessions().activeId ?? null
@@ -4202,6 +4673,11 @@ export class BatchCard {
       const fresh = freshLast && index === history.length - 1
       list.append(this.renderUserMessageBubble(turn, fresh, false, index))
       for (const steer of turn.steers ?? []) this.appendSteerMessage(list, steer, index, false)
+      for (const card of turn.questions ?? []) {
+        if (card.status === 'pending') continue
+        const bubble = this.questionAnswerMessage(card, fresh)
+        if (bubble) list.append(bubble)
+      }
       const answer = this.assistantMessageElement(turn, fresh, index)
       if (answer) list.append(answer)
     })
@@ -4380,6 +4856,11 @@ export class BatchCard {
     dismissAssistantCompletion()
     this.stopWorkTimer()
     this.resetStreamState()
+    this.clearQuestionAdvanceTimer()
+    this.activeQuestionCardId = null
+    this.answerSavedDraft = null
+    this.questionAnswerStates.clear()
+    this.questionPanelView = undefined
     this.workOpen.clear()
     this.cancelMinimapJump()
     this.minimapResizeObserver?.disconnect()
@@ -4463,6 +4944,10 @@ export class BatchCard {
 
   /** 把当前会话的规范草稿同步到本视图（另一视图输入/回答清空时用） */
   syncDraft(value: string) {
+    if (this.isAnsweringQuestion()) {
+      this.answerSavedDraft = value
+      return
+    }
     if (this.question.value === value) return
     dismissAssistantCompletion()
     this.question.value = value
