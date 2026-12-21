@@ -41,7 +41,8 @@ import type { AssistantModelChoice } from '../overlay/assistant-model-picker.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { Row } from '../overlay/layers.ts'
 import { AiProvidersView, configTitle, type AiProviderDeps } from './ai-providers.ts'
-import { AiAgentsView, type AiAgentsBridge } from './ai-agents.ts'
+import { AiAgentsView, AiBuiltinAgentsView, type AiAgentsBridge } from './ai-agents.ts'
+import { AgentDetectionStore } from './agent-detection.ts'
 import { AiAcpView, type AiAcpBridge } from './ai-acp.ts'
 import { AiQuotaView } from './ai-quota.ts'
 import {
@@ -151,6 +152,8 @@ export class AiConfigPanel {
   readonly root: HTMLElement
   private readonly deps: AiConfigDeps
   private readonly providers: AiProvidersView
+  private readonly agentStore: AgentDetectionStore
+  private readonly builtinAgents: AiBuiltinAgentsView
   private readonly agents: AiAgentsView
   private readonly acp: AiAcpView
   private readonly quota: AiQuotaView
@@ -170,7 +173,9 @@ export class AiConfigPanel {
   constructor(deps: AiConfigDeps) {
     this.deps = deps
     this.providers = new AiProvidersView(deps)
-    this.agents = new AiAgentsView(deps)
+    this.agentStore = new AgentDetectionStore(deps)
+    this.builtinAgents = new AiBuiltinAgentsView({ ...deps, openAgents: () => this.selectTab('agents') }, this.agentStore)
+    this.agents = new AiAgentsView(deps, this.agentStore)
     this.acp = new AiAcpView(deps)
     this.quota = new AiQuotaView(deps)
     const capDeps = deps as AiConfigDeps & AiCapabilitiesDeps
@@ -205,7 +210,9 @@ export class AiConfigPanel {
     this.disposed = true
     this.closeModelPicker()
     this.providers.dispose()
+    this.builtinAgents.dispose()
     this.agents.dispose()
+    this.agentStore.dispose()
     this.acp.dispose()
     this.quota.dispose()
     this.skillsView.dispose()
@@ -296,12 +303,16 @@ export class AiConfigPanel {
         const sec = document.createElement('section')
         sec.className = 'settings-sec ai-providers-sec'
         sec.dataset.settings = 'ai-configs'
+        const builtinHost = document.createElement('div')
+        builtinHost.className = 'ai-builtin-host'
+        sec.append(builtinHost)
         // 全局系统提示词放在提供商列表之前：每次对话/Agent 调用都从 system 最前面注入
         sec.append(this.globalPromptCard(), this.delegationCard(), sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
         const host = document.createElement('div')
         host.className = 'ai-providers-host'
         sec.append(host)
         this.bodyEl.replaceChildren(sec)
+        this.builtinAgents.mount(builtinHost)
         this.providers.mount(host)
         break
       }
@@ -315,12 +326,14 @@ export class AiConfigPanel {
         const sec = document.createElement('section')
         sec.className = 'settings-sec ai-agents-sec'
         sec.dataset.settings = 'ai-agents'
-        const host = document.createElement('div')
-        host.className = 'ai-agents-host'
-        sec.append(host)
+        const agentsHost = document.createElement('div')
+        agentsHost.className = 'ai-agents-host'
+        const acpHost = document.createElement('div')
+        acpHost.className = 'ai-acp-host'
+        sec.append(agentsHost, acpHost)
         this.bodyEl.replaceChildren(sec)
-        this.agents.mount(host)
-        this.acp.mount(host)
+        this.agents.mount(agentsHost)
+        this.acp.mount(acpHost)
         break
       }
       case 'quota': {
