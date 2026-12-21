@@ -68,14 +68,18 @@ export function pinDefaultFor(action: WindowEntryAction): boolean {
  * 派生卡、快捷小卡、命令小卡、工具面卡是**槽的家具**——布局的一部分，
  * 不属于「打开的东西」，一律不受影响。快捷卡也是家具：它是用户明说要留的入口，
  * 若跟着窗口一起被清掉，第二天起来「常去的块」就不见了。
+ *
+ * @param keyOf 块窗口的 pin 键；同一块可同时在多侧/多页签，由调用方给 `windowPinKey`
+ *   按摆放追查（缺省 `dockKey` 只够单摆放的纯函数测试）。
  */
 export function pruneEphemeralWindows(
   cards: readonly DockEntry[],
   pinned: Readonly<Record<string, true>>,
+  keyOf: (entry: DockEntry) => string = dockKey,
 ): DockEntry[] {
   return cards.filter((e) => {
     if (e.kind !== 'block') return true
-    return pinned[dockKey(e)] === true
+    return pinned[keyOf(e)] === true
   })
 }
 
@@ -178,6 +182,15 @@ export function cardStateKey(tabId: string, entry: DockEntry): string {
 /** 卡片摆放的实例键：同一个块可以在同侧两个 tab 各摆一份，拖拽落点要分得清 */
 export function cardInstanceId(side: 'left' | 'right', tabId: string, key: string): string {
   return `${side}:${tabId}:${key}`
+}
+
+/**
+ * 窗口卡「常驻」（pin）位的落盘键：块窗口按摆放实例（侧别+页签+块）存，
+ * 同一块在左右槽/同侧不同页签各有自己的 pin；跨槽/跨页签搬家时由写入口迁移。
+ * 非块条目（无 pin 开关的家具）沿用扁平 key，不造新形状。
+ */
+export function windowPinKey(side: 'left' | 'right', tabId: string, entry: DockEntry): string {
+  return entry.kind === 'block' ? cardInstanceId(side, tabId, dockKey(entry)) : dockKey(entry)
 }
 
 /** 拖拽载荷的反解：形状不对就不猜 */

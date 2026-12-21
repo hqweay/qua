@@ -82,6 +82,58 @@ test('展开出来的路径要真的打开：折叠的上下文根与中间祖�
   assert.equal(unfoldForContext(undefined, new Map(), pathOf), undefined, '没有展开就不动折叠表')
 })
 
+test('面包屑逐级切根：新增范围沿用来源快照折叠，必经路径打开，已浏览子树的改动来回不丢', () => {
+  const leaf = mk('leaf')
+  const deep = mk('deep', [leaf])
+  const mid = mk('mid', [deep])
+  const sibling = mk('sibling')
+  const side = mk('side', [sibling])
+  const top = mk('top', [mid, side])
+  const localForest = [top]
+  const localPath = (id: string): readonly Block[] => findPath(localForest, id) ?? []
+  const baseOne: ContextBase = { roots: [leaf], contexts: new Map([['leaf', [top, mid, deep]]]) }
+  // 来源快照：包含隐藏后代和身体表（根/子孙一起复制）
+  let canonical = {
+    folded: { top: true, mid: true, deep: true, leaf: true, side: true, sibling: true },
+    bodyFolded: { deep: true },
+  }
+  // 用户在原始根 leaf 上显式展开它（只把 leaf 从快照删掉，其他位保留）
+  canonical = { ...canonical, folded: { ...canonical.folded } }
+  delete canonical.folded.leaf
+
+  // 上一级到 deep：必经路径打开 deep，但 sibling/side 等新增范围按来源快照（不变成全展开）
+  const planDeep = expandContexts(baseOne, new Set(['deep']), localPath)
+  assert.deepEqual(unfoldForContext(canonical.folded, planDeep.covers, localPath), {
+    top: true,
+    mid: true,
+    side: true,
+    sibling: true,
+  })
+  assert.deepEqual(canonical.bodyFolded, { deep: true }, '只清必经的整片折叠，身体折叠不动')
+
+  // 再上一级到 mid：只打开 mid/deep 路径；side/sibling 的折叠保持来源状态
+  const planMid = expandContexts(baseOne, new Set(['deep', 'mid']), localPath)
+  assert.deepEqual(unfoldForContext(canonical.folded, planMid.covers, localPath), {
+    top: true,
+    side: true,
+    sibling: true,
+  })
+  // 在 mid 这层把 side 显式展开（写回 canonical）后收一级，改动仍在，不丢
+  delete canonical.folded.side
+  const backToDeep = expandContexts(baseOne, new Set([...planMid.expanded].filter((x) => x !== 'mid')), localPath)
+  assert.deepEqual(unfoldForContext(canonical.folded, backToDeep.covers, localPath), {
+    top: true,
+    mid: true,
+    sibling: true,
+  })
+  // 回到原始根 leaf：没有 covers，用户显式展开的 leaf/side 都不在表里，sibling 仍按来源折叠
+  const planBack = expandContexts(baseOne, new Set(), localPath)
+  assert.deepEqual(unfoldForContext(canonical.folded, planBack.covers, localPath), canonical.folded)
+  assert.equal(canonical.folded.sibling, true)
+  assert.equal(canonical.folded.leaf, undefined)
+  assert.equal(canonical.folded.side, undefined)
+})
+
 /* ------------------------------------------------------------ 分段大纲 */
 
 import { mergeContextPlans, pageGroupsOf } from '../src/core/views/context-expand.ts'

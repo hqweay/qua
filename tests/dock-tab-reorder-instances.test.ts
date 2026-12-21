@@ -24,6 +24,24 @@ test('侧栏页签拖拽排序：页签标签可拖动，拖起/经过/落下只
   assert.match(css, /\.dock-tab\[data-tab-drop='after'\]\s*\{\s*box-shadow:\s*inset -2px 0 0 var\(--ui-accent\);/, '后插指示线使用强调色 token')
 })
 
+test('窗口摆放跨侧共存：从正文新增不搬走对侧，显式拖动卡片才搬家；同页签不重复；pin/折叠/清理按摆放', () => {
+  const docks = read('src/app/wiring/docks.ts')
+  const menus = read('src/app/wiring/dock-menus.ts')
+  const prefs = read('src/core/storage/prefs.ts')
+  assert.doesNotMatch(docks, /跨侧仍唯一|另一侧任何 tab 里有它都搬过来/, 'openWindow 不再跨侧搬走已有摆放')
+  assert.match(
+    docks,
+    /function openWindowNow\([\s\S]*?const tab = tabOf\(side\)[\s\S]*?if \(!findDock\(tab\.cards, key\)\)[\s\S]*?dock\.pinnedCards\[windowPinKey\(side, tab\.id, entry\)\] = true/,
+    '新增摆放只挂当前侧当前页签，同页签已有不重复、pin 按摆放键存',
+  )
+  assert.match(docks, /function moveCard\([\s\S]*?moveWindowFold\([\s\S]*?moveCardPin\(/, '显式卡片跨侧/跨页签移动迁移折叠与常驻')
+  assert.match(docks, /function dropCardOnTab\([\s\S]*?src\.side !== side[\s\S]*?moveWindowFold[\s\S]*?moveCardPin[\s\S]*?else \{[\s\S]*?copyCardPin/, '跨侧卡片搬家迁移；同侧复制是新摆放')
+  assert.match(docks, /function closeCard\(side: 'left' \| 'right', key: string, tabId\?: string\)/, '关闭按侧别+页签定位摆放')
+  assert.match(menus, /onClose: \(blockId, tabId\) => deps\.closeCard\(side, blockId, tabId\)/, '窗口关闭回调透传 tabId')
+  assert.match(docks, /pruneEphemeralWindows\(before, dock\.pinnedCards, \(e\) => windowPinKey\(side, t\.id, e\)\)/, '启动清理按摆放 pin 键判断')
+  assert.match(prefs, /const shared = \(e: DockEntry\): boolean => e\.kind !== 'cmd' && e\.kind !== 'block'/, '归一化只放开块窗口跨侧共存，内置卡/快捷去重不变')
+})
+
 test('窗口卡实例按 tab 隔离：同块在不同 tab 各建一台编辑器/卡片，不再同侧跨 tab 共用', () => {
   const docks = read('src/app/wiring/docks.ts')
   const windows = read('src/ui/dock/dock-windows.ts')

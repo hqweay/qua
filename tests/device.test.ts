@@ -83,6 +83,7 @@ function assertDefaults(p: Prefs): void {
     },
     collapsedCards: {},
     pinnedCards: {},
+    windowFolds: {},
     seededDefaults: 5,
   })
 }
@@ -386,7 +387,7 @@ test('device: 旧 `pins` 并进来的块窗口就是已 pin（重启清理不碰
     savedAt: 1,
   })
   const loaded = await store(legacy).load()
-  assert.deepEqual(loaded.prefs.dock.pinnedCards, { a: true })
+  assert.deepEqual(loaded.prefs.dock.pinnedCards, { 'left:home:a': true }, '旧 pins 按当前摆放键落盘')
 
   // 没有 `pins` 也没有 `pinnedCards` 的旧字节 ⇒ 空 pin 表（非 pin 窗口交给启动清理）
   const bare = freshKey()
@@ -396,6 +397,30 @@ test('device: 旧 `pins` 并进来的块窗口就是已 pin（重启清理不碰
     savedAt: 1,
   })
   assert.deepEqual((await store(bare).load()).prefs.dock.pinnedCards, {})
+})
+
+test('device: 同一块左右两槽各自的块窗口与 pin 独立归一；旧扁平 pin 键迁成摆放键', () => {
+  const p = normalizePrefs({
+    dock: {
+      ...DEFAULT_DOCK,
+      left: {
+        open: true,
+        width: null,
+        tabs: [{ id: 'home', title: '', solo: null, cards: [{ kind: 'block', block: 'b1' }, { kind: 'block', block: 'b1' }] }],
+        activeTab: 'home',
+      },
+      right: {
+        open: true,
+        width: null,
+        tabs: [{ id: 'home', title: '', solo: null, cards: [{ kind: 'block', block: 'b1' }] }],
+        activeTab: 'home',
+      },
+      pinnedCards: { b1: true },
+    },
+  } as unknown as Partial<Prefs>)
+  assert.deepEqual(p.dock.left.tabs[0]!.cards, [{ kind: 'block', block: 'b1' }], '同一页签内仍只留一份块窗口')
+  assert.deepEqual(p.dock.right.tabs[0]!.cards, [{ kind: 'block', block: 'b1' }], '左右两槽可各有一份同一块窗口')
+  assert.deepEqual(p.dock.pinnedCards, { 'left:home:b1': true, 'right:home:b1': true }, '旧扁平 pin 键迁到每份摆放')
 })
 
 test('device: `pinnedCards` 存了再读原样回来；坏形状（非 true 值／非对象）丢掉', async () => {
@@ -418,7 +443,24 @@ test('device: `pinnedCards` 存了再读原样回来；坏形状（非 true 值�
   assert.deepEqual((await store(bad).load()).prefs.dock.pinnedCards, {})
 })
 
-test('device: 一个 id 不留在两个槽（左先到先得）；solo 指向不在本槽的 id ⇒ 清空', async () => {
+test('device: `windowFolds` 按摆放存了再读原样回来（库侧 dock 整格与设备字节都带）', async () => {
+  resetMemoryLocalStorage()
+  const folds = { 'left:home:b1': { folded: { a: true }, bodyFolded: { body: true } } }
+  const prefs = { ...DEFAULT_PREFS, dock: { ...DEFAULT_PREFS.dock, windowFolds: folds } }
+
+  const lib = fakeLibrary()
+  const desktop = createDeviceStore(createLocalStorageAdapter(freshKey()), lib.port)
+  assert.equal((await desktop.save({ prefs, folded: {}, bodyFolded: {} })).ok, true)
+  assert.deepEqual((await desktop.load()).prefs.dock.windowFolds, folds)
+  const persisted = JSON.parse(lib.map.get(LIBRARY_STATE_KEY)!) as { dock?: { windowFolds?: unknown } }
+  assert.deepEqual(persisted.dock?.windowFolds, folds, 'windowFolds 随库侧 dock 整格落盘')
+
+  const web = store(freshKey())
+  assert.equal((await web.save({ prefs, folded: {}, bodyFolded: {} })).ok, true)
+  assert.deepEqual((await web.load()).prefs.dock.windowFolds, folds, 'Web 无库面时随设备字节落盘')
+})
+
+test('device: 块窗口同一块可留在左右两槽（同页签内仍去重）；旧无实例内置卡/快捷仍跨侧去重；solo 指向不在本槽的 id ⇒ 清空', async () => {
   resetMemoryLocalStorage()
   const key = freshKey()
   await createLocalStorageAdapter(key).commit({
@@ -440,8 +482,12 @@ test('device: 一个 id 不留在两个槽（左先到先得）；solo 指向不
     { kind: 'derived', card: 'belongs' },
     { kind: 'block', block: 'a' },
   ])
-  assert.deepEqual(dock.right.tabs[0]?.cards, [{ kind: 'derived', card: 'trash' }], '同一个块/派生卡不同时留在两边')
-  assert.deepEqual([dock.left.tabs[0]?.solo, dock.right.tabs[0]?.solo], [null, null], 'solo 目标必须在自己 tab 的清单里')
+  assert.deepEqual(
+    dock.right.tabs[0]?.cards,
+    [{ kind: 'block', block: 'a' }, { kind: 'derived', card: 'trash' }],
+    '块窗口左右各有自己的摆放；内置卡仍保留左先到先得',
+  )
+  assert.deepEqual([dock.left.tabs[0]?.solo, dock.right.tabs[0]?.solo], [null, 'a'], '块窗口在右侧保留后 solo 目标有效；左侧无效目标清空')
 })
 
 test('device: 派生/工具卡多实例跨侧/同 tab 并存；旧无实例条目仍按原 key 去重', async () => {
@@ -647,7 +693,7 @@ test('device: 旧默认顶栏六项只迁一次到新默认三区；用户自定
   assert.equal(desktopOld.dock.seededDefaults, 5)
 })
 
-test('device: `cmd:` 不是块，同一个命令可以同时出现在两槽', async () => {
+test('device: `cmd:` 与块窗口可以同时出现在两槽（块按摆放共存，不再全局唯一）', async () => {
   resetMemoryLocalStorage()
   const key = freshKey()
   await store(key).save({
@@ -671,7 +717,7 @@ test('device: `cmd:` 不是块，同一个命令可以同时出现在两槽', as
   assert.deepEqual(
     dock.right.tabs[0]?.cards,
     [{ kind: 'cmd', command: 'core.journal/today' }, { kind: 'derived', card: 'trash' }],
-    'cmd 不是块，不参与「一个块最多一张窗口」的去重',
+    '命令不是块，不参与去重；块窗口每份摆放各自保留',
   )
 })
 

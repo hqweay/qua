@@ -19,8 +19,9 @@ import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
-import type { PageMode } from '../model/model.ts'
-import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
+import type { FoldState, PageMode } from '../model/model.ts'
+import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, windowPinKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
+import type { FoldSnapshot } from '../views/fold-sync.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 import { DEFAULT_BOSS_KEY, normalizeBossKey } from '../infra/boss-key.ts'
@@ -430,13 +431,22 @@ export interface DockPrefs {
   collapsedCards: Record<string, true>
   /**
    * 常驻的窗口卡（**只记 pin 了**的）。pin 的卡重启保留；没 pin 的块窗口卡重启即清
-   * （`pruneEphemeralWindows`）。按卡片实例 key 存（与 `collapsedCards` 同一口径），
-   * 跨槽移动后状态跟着卡走。
+   * （`pruneEphemeralWindows`）。
    *
+   * 块窗口按**摆放实例**存（`windowPinKey` = `side:tabId:blockId`）：同一块左右槽／
+   * 同侧不同页签各自独立、互不牵连；跨槽/跨页签搬家时迁移该摆放的键。
    * 只作用于**窗口卡**：派生卡／命令小卡／组件卡是槽的家具，永远保留，
    * 所以没有 pin 位（它们的入口也不会写这张表，UI 不给它们 pin 开关）。
    */
   pinnedCards: Record<string, true>
+  /**
+   * 块窗口卡里块树/身体的折叠表，按**摆放实例**（`side:tabId:blockId`，见 `cardInstanceId`）存。
+   *
+   * 同一块在左/右槽、同侧不同页签各是一份摆放：各自独立、互不广播，也不读/写正文的
+   * `folded`；只记收起的 id（缺省＝全展开）。跟库走（住 `LibraryState.dock`），重启保留。
+   * 只在窗口卡内存在；这张卡/页签退场时对应键一起清理。
+   */
+  windowFolds: Record<string, FoldSnapshot>
   /**
    * 已经播种过的默认家具卡版本。缺字段＝旧布局，装载时补一次新默认卡并记版本；
    * 有字段就不再补——用户后来主动移出的卡不许被下一次启动悄悄加回来。
@@ -501,6 +511,7 @@ export const DEFAULT_DOCK: DockPrefs = {
   },
   collapsedCards: {},
   pinnedCards: {},
+  windowFolds: {},
   seededDefaults: DOCK_SEED_VERSION,
 }
 
@@ -779,10 +790,10 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       tab.cards.splice(at === -1 ? tab.cards.length : at, 0, { kind: 'derived', card: 'library' })
     }
   }
-  // 旧落盘没有实例 id：同一个 key（块／旧派生卡／旧工具面）不留在两边；
-  // 带 instance 的派生卡／工具面按唯一实例 key 区分，左右槽与同 tab 都可并存。
-  // `cmd` 没有窗口状态可冲突，两侧都可以有。盘摊平一层参与去重。
-  const shared = (e: DockEntry): boolean => e.kind !== 'cmd'
+  // 块窗口是每份摆放各自一条：左右槽、同侧不同页签都可并存（同页签内由 `canonicalDockEntries` 去重）。
+  // 剩余共享种类保持旧口径：旧落盘没有实例 id 的派生卡／旧工具面／快捷跨侧去重；
+  // 带 instance 的派生卡／工具面按唯一实例 key 区分。`cmd` 两侧都可以有。盘摊平一层参与去重。
+  const shared = (e: DockEntry): boolean => e.kind !== 'cmd' && e.kind !== 'block'
   const leftKeys = new Set<string>()
   for (const tab of left.tabs) {
     for (const e of tab.cards) {
@@ -817,10 +828,48 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
   if (dock?.pinnedCards && typeof dock.pinnedCards === 'object' && !Array.isArray(dock.pinnedCards)) {
     for (const [k, v] of Object.entries(dock.pinnedCards)) if (v === true && k !== '') pinnedCards[k] = true
   }
-  const allCards = [...left.tabs, ...right.tabs].flatMap((t) => t.cards)
-  for (const id of [...left.legacyPinned, ...right.legacyPinned]) {
-    if (allCards.some((e) => dockKey(e) === id)) pinnedCards[id] = true
+  const windowFolds: Record<string, FoldSnapshot> = {}
+  if (dock?.windowFolds && typeof dock.windowFolds === 'object' && !Array.isArray(dock.windowFolds)) {
+    const readFold = (raw: unknown): FoldState => {
+      const out: FoldState = {}
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [id, v] of Object.entries(raw)) if (v === true && id !== '') out[id] = true
+      }
+      return out
+    }
+    for (const [k, raw] of Object.entries(dock.windowFolds)) {
+      if (k === '' || !raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const o = raw as { folded?: unknown; bodyFolded?: unknown }
+      const folded = readFold(o.folded)
+      const bodyFolded = readFold(o.bodyFolded)
+      if (Object.keys(folded).length === 0 && Object.keys(bodyFolded).length === 0) continue
+      windowFolds[k] = { folded, bodyFolded }
+    }
   }
+  // 旧扁平 pin 键（块 id 没带摆放）一次性改写成摆放键：同一块在左右的每一份摆放都继承；
+  // 旧 `pins` 清单只认它落在的那一侧，按现有摆放写入。输出只留当前形状。
+  const legacyPinKeys = new Set<string>()
+  for (const [side, slot] of [['left', left], ['right', right]] as const) {
+    for (const tab of slot.tabs) {
+      for (const e of tab.cards) {
+        if (e.kind !== 'block') continue
+        const flat = dockKey(e)
+        if (pinnedCards[flat] !== true) continue
+        pinnedCards[windowPinKey(side, tab.id, e)] = true
+        legacyPinKeys.add(flat)
+      }
+    }
+    const legacy = side === 'left' ? left.legacyPinned : right.legacyPinned
+    if (legacy.length > 0) {
+      const wanted = new Set(legacy)
+      for (const tab of slot.tabs) {
+        for (const e of tab.cards) {
+          if (wanted.has(dockKey(e))) pinnedCards[windowPinKey(side, tab.id, e)] = true
+        }
+      }
+    }
+  }
+  for (const k of legacyPinKeys) delete pinnedCards[k]
 
   /**
    * 派生栏的看法：逐格验形，**未知值丢掉**（不是回退成某个值）。
@@ -1109,6 +1158,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
       topbar,
       collapsedCards,
       pinnedCards,
+      windowFolds,
       seededDefaults: DOCK_SEED_VERSION,
     },
     railOpen: undefined,

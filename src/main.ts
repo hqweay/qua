@@ -25,7 +25,7 @@ import './styles/assistant-questions.css'
 import './styles/assistant-quota.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -46,6 +46,7 @@ import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
 import { fillBlockText } from './view/editor/block-dom.ts'
+import { currentDraggedBlockFolds } from './view/dnd.ts'
 import {
   setUserKeys,
   setLibraryKeys,
@@ -98,8 +99,8 @@ import { installTooltips } from './ui/overlay/tip.ts'
 import { setupSurface } from './app/wiring/surface.ts'
 import type { NewTabActionItem, NewTabFaceDeps } from './ui/views/newtab-face.ts'
 import { setupDocks } from './app/wiring/docks.ts'
-import { setupCardMenus } from './app/wiring/dock-menus.ts'
 import { createFoldSync } from './app/wiring/fold-sync.ts'
+import { setupCardMenus } from './app/wiring/dock-menus.ts'
 import { setupPanels } from './app/wiring/panels.ts'
 import { createProjectionRefMeta } from './app/wiring/projection-ref-meta.ts'
 import { setupAtomPopovers } from './app/wiring/atom-popovers.ts'
@@ -1593,8 +1594,9 @@ const { keyHints, uiCtx } = setupKeys({
 
 /* ------------------------------------------------------------ 槽内容 */
 
-/** 正文 ↔ 侧槽窗口卡共享的折叠同步（正文的折叠表是唯一真相，窗口卡镜像差量） */
+/** 正文折叠同步桥（给反链等共享正文折叠表的表面；侧槽窗口卡按摆放自己存，不传给它） */
 const foldSync = createFoldSync(() => mainEd)
+
 /** 卡头菜单／画廊／窗口卡依赖／槽宽拖拽的家什；赋值在 panels/app 之后（见那一节的注释） */
 let menus: ReturnType<typeof setupCardMenus>
 /** 目录行右键菜单（检索层的 showMenu 在 setupRetrieval 之后才就绪，这里用前向引用） */
@@ -1656,6 +1658,7 @@ const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut,
   kb,
   prefs,
   applyChrome: () => applyChrome(),
+  sourceFolds: (blockId) => sourceFoldSnapshotFor(blockId),
   /** 槽**此刻**看得见吗与「以他为准」的释放：都归档位轴那份判据 */
   slotOpen: (side) => axis.slotOpen(side),
   noteSlotChanged: (side) => axis.noteSlotChanged(side),
@@ -3057,6 +3060,21 @@ function fetchedAssetMetasOf(result: unknown): AssetMeta[] {
 }
 
 let dockWindows: { left: DockWindows; right: DockWindows } | null = null
+
+/**
+ * 新摆放的初始折叠快照来源：起拖瞬间的源编辑器（含反链首行状态）优先，
+ * 其次找当前活动编辑器/正文/两侧窗口里真正装着这块的那台（都取生效快照，
+ * 根强制展开与显式展开不被原始表覆盖）。没有实际编辑器就为空（全展开）。
+ */
+function sourceFoldSnapshotFor(blockId: string): FoldSnapshot | null {
+  const dragged = currentDraggedBlockFolds(blockId)
+  if (dragged) return dragged
+  const contains = (candidate: BlockEditor | undefined | null): candidate is BlockEditor =>
+    Boolean(candidate && flatten(candidate.doc).some((b) => b.id === blockId))
+  if (contains(ed)) return effectiveFoldSnapshotOf(ed.doc)
+  if (contains(mainEd)) return effectiveFoldSnapshotOf(mainEd.doc)
+  return dockWindows?.left.foldSnapshotForBlock(blockId) ?? dockWindows?.right.foldSnapshotForBlock(blockId) ?? null
+}
 
 /**
  * **非编辑器面写完之后的整屏重画**（同步 pull、冲突浮层……）。
@@ -6265,7 +6283,7 @@ const app: App = {
     return true
   },
   revealBlock: (blockId) => mainEd.landInContext(blockId),
-  topWindow: (id) => topWindow(id),
+  topWindow: (id, side) => topWindow(id, side),
   /** 「加到快捷」：缺省左槽；块菜单／命令面不认识侧槽，落点由装配层给 */
   addShortcut: (id, side) => addShortcut(side === 'right' ? 'right' : 'left', id),
 
@@ -7473,7 +7491,7 @@ ed.events = viewEvents(
     const t0 = performance.now()
     syncSections()
     scheduleSave()
-    // 正文自己翻了折叠（或换页/切 tab 换了 Doc）：把差量推给侧槽窗口卡
+    // 正文自己翻了折叠（或换页/切 tab 换了 Doc）：把差量推给共享 bridge 的订阅者
     if (kind !== 'text') foldSync.notifyFromMain()
     chrome.renderEmptyHint(activeBlock().children)
     const t1 = performance.now()
@@ -8135,7 +8153,6 @@ menus = setupCardMenus({
   },
   getMainEd: () => mainEd,
   store: blocks,
-  folds: foldSync,
   run,
   wireEditor: wireViewEditor,
   mountViewRoot: panels.mountBlockView,

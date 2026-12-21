@@ -35,6 +35,7 @@ import {
   unstyledDirectChildren,
   applyDefaultStyle,
   applyFoldDeltaToDoc,
+  effectiveFoldSnapshotOf,
   styleBlockReason,
   styleOf,
   docModeOf,
@@ -2234,7 +2235,7 @@ export class BlockEditor {
     }
     if (unfolded) {
       this.renderAll()
-      // 展开是折叠表变化，照常宣布：持久化与窗口卡同步都靠这一个出口
+      // 展开是折叠表变化，照常宣布：正文自己的持久化靠这一个出口
       this.emitChange('view')
     }
     const el = this.blockEl(id)
@@ -4003,8 +4004,8 @@ export class BlockEditor {
   }
 
   /**
-   * 接收另一台同步视图的折叠差量（侧槽窗口卡 ↔ 正文）：落进本 doc 并重画。
-   * 不广播、不落盘：调用方（装配层 `fold-sync`）负责通知另一端与持久化。
+   * 接收另一台同步视图的折叠差量（如正文 ↔ 反链等共享 foldSync 的表面）：
+   * 落进本 doc 并重画；不广播、不落盘，调用方负责通知另一端与持久化。
    */
   applyExternalFoldDelta(delta: FoldDelta): boolean {
     if (!applyFoldDeltaToDoc(this.doc, delta)) return false
@@ -4941,6 +4942,7 @@ export class BlockEditor {
     return bindEditorEvents({
       container: this.container,
       blockOf: (n) => this.blockOf(n),
+      dragFoldSnapshot: () => effectiveFoldSnapshotOf(this.doc),
       syncSel: () => this.syncSel(),
       caretBlock: () => this.caretBlock(),
       reclaimCaret: () => this.reclaimCaret(),
