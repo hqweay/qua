@@ -1728,6 +1728,7 @@ export const EN4 = {
 'ui.ai.quota.notice.opencodeNoGo': 'This OpenCode account has no Go subscription quota',
 'ui.ai.quota.notice.empty': 'The provider reported no quota information',
 'ui.ai.assistant.quota': 'Quota',
+'ui.ai.assistant.quota.close': 'Close quota overview',
 'ui.ai.assistant.quota.open': 'View quota for all providers',
 'ui.ai.assistant.quota.refresh': 'Refresh quota',
 'ui.ai.assistant.quota.loading': 'Reading…',

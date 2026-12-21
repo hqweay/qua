@@ -1,16 +1,3 @@
-/**
- * **助手输入区「全部额度」弹窗**：锚定在附件按钮旁的仪表盘按钮旁。
- *
- * 一点显示全部已配置提供商/账号，不按当前会话/模型过滤：
- *   · 汇总逻辑在 `core/ai/quota-aggregate.ts`：当前选中模型所在配置的组最前，其余按配置顺序稳定；
- *     同 provider + 同已确认账户才合并，相同窗口去重取最新读取，不跨账户混合；
- *   · 每组独立加载/失败/空态短提示；首开读取全部（并发上限 + 在途去重），刷新重读；
- *   · 组标题显示提供商/套餐/当前标记/停用标记；账号邮箱默认遮蔽，点击显隐；
- *   · 每个窗口直接列出周期（含模型作用域）＋剩余百分比＋剩余进度条＋重置倒计时，
- *     悬停/聚焦显示精确重置日期时间与已用百分比；
- *   · 打开期间每 30s 只更新倒计时文本；窄屏锚定避边，限高后仅内容区滚动；
- *   · 点击外部或 Esc 关闭，Esc/触发钮回焦。
- */
 import {
   makeUnavailableQuota,
   maskQuotaEmail,
@@ -33,7 +20,8 @@ import {
   quotaWindowRemainingText,
   quotaWindowTooltipText,
 } from '../quota-display.ts'
-import { resolveAssistantPickerPosition } from './assistant-model-picker.ts'
+import { isCliAgentId } from '../../core/ai/agent-defs.ts'
+import { renderAgentMark } from '../agent-icons.ts'
 
 export interface AssistantQuotaPopoverDeps {
   trigger: () => HTMLElement
@@ -56,11 +44,6 @@ interface CountdownRow {
 
 const COUNTDOWN_TICK_MS = 30_000
 const MAX_CONCURRENT_QUOTA_READS = 3
-const POPOVER_MAX_WIDTH = 380
-const POPOVER_MAX_HEIGHT = 480
-const POPOVER_GAP = 8
-const POPOVER_MARGIN = 8
-
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag)
   node.className = cls
@@ -107,10 +90,6 @@ export class AssistantQuotaPopover {
     if (target === document.body || target === document.documentElement) return
     this.close(false)
   }
-  private readonly onViewportChange = (): void => {
-    if (this.openState) this.position()
-  }
-
   constructor(deps: AssistantQuotaPopoverDeps) {
     this.deps = deps
     this.element = el('div', 'ai-quota-popover')
@@ -130,7 +109,12 @@ export class AssistantQuotaPopover {
     renderIcon(this.refreshBtn, 'lucide:refresh-cw', 'refresh-cw', 'sm')
     this.onRefreshClick = () => this.refreshAll()
     this.refreshBtn.addEventListener('click', this.onRefreshClick)
-    head.append(titleEl, this.refreshBtn)
+    const closeBtn = el('button', 'ai-quota-pop-refresh ai-quota-pop-close')
+    closeBtn.type = 'button'
+    closeBtn.setAttribute('aria-label', t('ui.ai.assistant.quota.close'))
+    renderIcon(closeBtn, 'lucide:x', 'x', 'sm')
+    closeBtn.addEventListener('click', () => this.close(true))
+    head.append(titleEl, this.refreshBtn, closeBtn)
 
     this.body = el('div', 'ai-quota-pop-body')
     this.element.append(head, this.body)
@@ -144,7 +128,6 @@ export class AssistantQuotaPopover {
       onChange: () => {
         if (this.disposed || !this.openState) return
         this.paint()
-        this.position()
       },
     })
   }
@@ -160,7 +143,6 @@ export class AssistantQuotaPopover {
     if (!this.openState) return
     this.queue.ensureLoaded()
     this.paint()
-    this.position()
   }
 
   open(): void {
@@ -173,7 +155,6 @@ export class AssistantQuotaPopover {
     this.startTimer()
     this.queue.ensureLoaded()
     this.paint()
-    this.position()
     this.element.focus({ preventScroll: true })
   }
 
@@ -200,41 +181,6 @@ export class AssistantQuotaPopover {
     this.emailButtons.clear()
     this.queue.refreshAll()
     this.paint()
-    this.position()
-  }
-
-  position(): void {
-    if (!this.openState || this.disposed) return
-    const trigger = this.deps.trigger()
-    if (!trigger.isConnected) return
-    const rect = trigger.getBoundingClientRect()
-    const options = {
-      maxWidth: POPOVER_MAX_WIDTH,
-      maxHeight: POPOVER_MAX_HEIGHT,
-      prefer: 'above' as const,
-      align: 'start' as const,
-      gap: POPOVER_GAP,
-      margin: POPOVER_MARGIN,
-    }
-    const base = resolveAssistantPickerPosition({
-      trigger: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      options,
-    })
-    this.element.style.width = CSS.px(base.width).toString()
-    this.element.style.maxHeight = CSS.px(base.maxHeight).toString()
-    const height = Math.max(0, Math.min(this.element.offsetHeight, base.maxHeight))
-    const placed = resolveAssistantPickerPosition({
-      trigger: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      contentHeight: height,
-      options,
-    })
-    this.element.style.left = CSS.px(placed.left).toString()
-    this.element.style.top = CSS.px(placed.top).toString()
-    this.element.dataset.placement = placed.placement
   }
 
   dispose(): void {
@@ -270,7 +216,6 @@ export class AssistantQuotaPopover {
     document.addEventListener('mousedown', this.onDocPointerDown, true)
     document.addEventListener('keydown', this.onDocKeyDown, true)
     document.addEventListener('focusin', this.onDocFocusIn, true)
-    window.addEventListener('resize', this.onViewportChange)
   }
 
   private removeListeners(): void {
@@ -278,7 +223,6 @@ export class AssistantQuotaPopover {
     document.removeEventListener('mousedown', this.onDocPointerDown, true)
     document.removeEventListener('keydown', this.onDocKeyDown, true)
     document.removeEventListener('focusin', this.onDocFocusIn, true)
-    window.removeEventListener('resize', this.onViewportChange)
   }
 
   private startTimer(): void {
@@ -336,6 +280,11 @@ export class AssistantQuotaPopover {
 
     const head = el('header', 'ai-quota-pop-group-head')
     const idRow = el('div', 'ai-quota-pop-group-id')
+    if (isCliAgentId(group.providerKey)) {
+      const icon = el('span', 'ai-quota-pop-brand')
+      renderAgentMark(icon, group.providerKey)
+      idRow.append(icon)
+    }
     idRow.append(el('span', 'ai-quota-pop-name', group.providerName || t('ui.ai.assistant.model')))
     if (group.current) {
       idRow.append(el('span', 'ai-quota-pop-current', t('ui.ai.assistant.quota.current')))
@@ -365,7 +314,6 @@ export class AssistantQuotaPopover {
         if (this.revealed.has(group.key)) this.revealed.delete(group.key)
         else this.revealed.add(group.key)
         this.paint()
-        this.position()
         this.emailButtons.get(group.key)?.focus({ preventScroll: true })
       })
       this.emailButtons.set(group.key, btn)

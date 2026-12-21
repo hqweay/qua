@@ -4233,6 +4233,7 @@ export const MSG = {
 'ui.ai.quota.notice.opencodeNoGo': '当前 OpenCode 账户未开通 Go 订阅额度',
 'ui.ai.quota.notice.empty': '提供商未返回额度信息',
 'ui.ai.assistant.quota': '额度',
+'ui.ai.assistant.quota.close': '关闭额度总览',
 'ui.ai.assistant.quota.open': '查看全部提供商额度',
 'ui.ai.assistant.quota.refresh': '刷新额度',
 'ui.ai.assistant.quota.loading': '读取中…',

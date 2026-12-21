@@ -1371,7 +1371,9 @@
 }
 
 .ai-batch .batch-scroll-end {
-  flex: 0 0 auto;
+  position: absolute;
+  inset: auto 0 var(--ui-gap-3);
+  z-index: var(--ui-z-rail);
   display: flex;
   justify-content: center;
   padding: var(--ui-gap-1) calc(var(--ui-gap-5) + var(--ui-gap-2)) var(--ui-gap-2) var(--ui-gap-3);

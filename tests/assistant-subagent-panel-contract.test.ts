@@ -68,7 +68,7 @@ test('面板列表/详情/键盘/控制能力与聊天流摘要保留', () => {
   assert.match(view, /backBtn\.addEventListener\('click', \(\) => closeDetail\(true\)\)/, '详情返回列表并还原焦点')
   assert.match(view, /const canStop = row\.canStop && current\.canCancel && row\.taskId !== undefined[\s\S]*?stopBtn\.hidden = !canStop/, '只有真实可取消的委派运行任务才画停止按钮')
   assert.match(view, /stopLabel\.textContent = t\(stopping \? 'ui\.ai\.subagentPanel\.stopping' : 'ui\.ai\.subagentPanel\.stop'\)/, '停止过程有禁用/进行中态')
-  assert.match(view, /resultBody\.textContent = row\.result/, '详情显示完整结果正文')
+  assert.match(view, /renderMarkdownInto\(resultBody, row\.result\)/, '详情与聊天共用 Markdown 渲染结果正文')
   assert.match(view, /errorBody\.textContent = row\.error/, '详情显示错误')
   assert.doesNotMatch(view, /window\.open|openInMain|openSideThread|href\s*=/, '没有后端支持不造跳转按钮')
   assert.match(ui, /canCancel: typeof this\.controls\.cancelDelegatedTask === 'function'/, '能力由装配层是否提供取消决定')

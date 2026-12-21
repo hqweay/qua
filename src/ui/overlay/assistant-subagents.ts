@@ -9,7 +9,7 @@ import type {
 import type { CliAgentId } from '../../core/ai/agent-defs.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { formatWorkDuration } from './assistant-work.ts'
+import { formatWorkDuration, renderMarkdownInto } from './assistant-work.ts'
 
 export interface AssistantSubagentsOptions {
   agentForModel: (model: string) => CliAgentId | undefined
@@ -288,7 +288,7 @@ export function createAssistantSubagentsView(
   errorSection.append(errorHeading, errorBody)
   const resultSection = el('section', '', 'batch-subagents-section')
   const resultHeading = el('h4', t('ui.ai.subagentPanel.section.result'), 'batch-subagents-section-title')
-  const resultBody = el('div', '', 'batch-subagents-section-body')
+  const resultBody = el('div', '', 'batch-subagents-section-body batch-markdown')
   resultSection.append(resultHeading, resultBody)
   const detailEmpty = el('div', '', 'batch-subagents-detail-empty')
   const detailActions = el('div', '', 'batch-subagents-detail-actions')
@@ -354,7 +354,6 @@ export function createAssistantSubagentsView(
   }
 
   function renderDetailRow(row: SubagentPanelRow, now: number, focus: boolean): void {
-    detailRow = row
     const statusText = t(statusKey(row.status))
     detailTitle.textContent = row.name || row.id
     detailTitle.title = row.name || row.id
@@ -371,7 +370,8 @@ export function createAssistantSubagentsView(
     errorSection.hidden = row.error.trim() === ''
     errorBody.textContent = row.error
     resultSection.hidden = row.result.trim() === ''
-    resultBody.textContent = row.result
+    if (focus || detailRow?.result !== row.result) renderMarkdownInto(resultBody, row.result)
+    detailRow = row
     const hasBody = row.task.trim() !== '' || row.error.trim() !== '' || row.result.trim() !== ''
     detailEmpty.hidden = hasBody
     detailEmpty.textContent = row.status === 'running'
@@ -384,7 +384,10 @@ export function createAssistantSubagentsView(
     stopLabel.textContent = t(stopping ? 'ui.ai.subagentPanel.stopping' : 'ui.ai.subagentPanel.stop')
     stopBtn.dataset.stopping = stopping ? '1' : '0'
     stopBtn.setAttribute('aria-label', stopLabel.textContent)
-    if (focus) backBtn.focus({ preventScroll: true })
+    if (focus) {
+      detailScroll.scrollTop = 0
+      backBtn.focus({ preventScroll: true })
+    }
   }
 
   function syncDetail(now: number, forceFocus = false): void {

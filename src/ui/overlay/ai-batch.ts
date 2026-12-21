@@ -455,7 +455,8 @@ export class BatchCard {
   private streamTextRendered = ''
   private readonly workOpen = new Map<string, boolean>()
   private workTimer: number | null = null
-  private savedScroll = 0
+  // 只保存离开末尾的会话，缺省跟随最新一轮。换宽重排后以消息为锚恢复。
+  private readingPositions = new Map<string, { index: number; offset: number }>()
   private chatWrap = el('div', '', 'batch-chat')
   private main = el('div', '', 'batch-main')
   private shell = el('div', '', 'batch-shell')
@@ -750,7 +751,7 @@ export class BatchCard {
 
   /** 不显示时停在 body 里（hidden），会话、草稿、等待中的请求都保持原样。 */
   parkHidden() {
-    if (!this.root.hidden) this.savedScroll = this.body.scrollTop
+    this.rememberReadingPosition()
     this.selectionToolbar?.dismiss()
     this.quoteEditor?.close()
     dismissAssistantCompletion()
@@ -1278,6 +1279,7 @@ export class BatchCard {
 
   private syncComposerCompact(): void {
     const width = this.composer.clientWidth
+    if (width && !this.root.hidden) this.autoGrow()
     const compact = width > 0 && width < 430 ? '1' : '0'
     if (this.composer.dataset.compact !== compact) this.composer.dataset.compact = compact
   }
@@ -1495,7 +1497,10 @@ export class BatchCard {
     this.body.addEventListener('scroll', this.onChatScroll, { passive: true })
     if (typeof ResizeObserver === 'function') {
       this.minimapResizeObserver = new ResizeObserver(() => {
-        if (this.root.hidden || this.minimap.hidden) return
+        if (this.root.hidden) return
+        if (this.scrollEndShown) this.syncScrollEndButton()
+        else if (this.state === 'input' || this.state === 'generating') this.scrollBottom()
+        if (this.minimap.hidden) return
         this.refreshMinimapLayout()
         this.syncMinimapCurrentIndex()
       })
@@ -2076,6 +2081,7 @@ export class BatchCard {
     this.pendingQuestion = ''
     this.lastActiveSessionId = null
     this.knownSessionIds = new Set()
+    this.readingPositions.clear()
     this.renderedSessionId = null
     this.lastHistoryCount = 0
     this.resetMinimap()
@@ -2132,7 +2138,7 @@ export class BatchCard {
     this.refreshQueue()
     this.autoGrow()
     if (wasHidden) {
-      this.body.scrollTop = this.savedScroll
+      this.restoreReadingPosition()
       if (this.state === 'generating' && this.streamSnapshot?.active) this.startWorkTimer()
     }
     if (!this.root.hidden) {
@@ -3127,6 +3133,33 @@ export class BatchCard {
     this.syncQuestionMirror()
   }
 
+  private rememberReadingPosition(): void {
+    const id = this.renderedSessionId
+    if (!id || !this.body.clientHeight || (this.state !== 'input' && this.state !== 'generating')) return
+    if (!this.awayFromEnd()) {
+      this.readingPositions.delete(id)
+      return
+    }
+    const top = this.body.getBoundingClientRect().top
+    const rows = this.body.querySelectorAll<HTMLElement>('.batch-msg[data-turn-index]')
+    const index = Array.from(rows).findIndex(row => row.getBoundingClientRect().bottom > top)
+    const row = rows[index]
+    if (row) this.readingPositions.set(id, { index, offset: row.getBoundingClientRect().top - top })
+  }
+
+  private restoreReadingPosition(): void {
+    const position = this.renderedSessionId && this.readingPositions.get(this.renderedSessionId)
+    const row = position && this.body.querySelectorAll<HTMLElement>('.batch-msg[data-turn-index]')[position.index]
+    if (position && row) {
+      this.body.scrollTop += row.getBoundingClientRect().top - this.body.getBoundingClientRect().top - position.offset
+      this.syncScrollEndButton()
+    } else this.scrollBottom()
+  }
+
+  private awayFromEnd(): boolean {
+    return this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight > 48
+  }
+
   private scrollBottom() {
     this.body.scrollTop = this.body.scrollHeight
     this.syncScrollEndButton()
@@ -3140,8 +3173,7 @@ export class BatchCard {
   }
 
   private syncScrollEndButton(): void {
-    const show = !this.root.hidden && this.state !== 'empty'
-      && this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight > 48
+    const show = !this.root.hidden && this.state !== 'empty' && this.awayFromEnd()
     if (this.scrollEndShown === show) return
     this.scrollEndShown = show
     this.scrollEnd.hidden = !show
@@ -3299,7 +3331,7 @@ export class BatchCard {
       return
     }
     const now = Date.now()
-    const nearBottom = this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight < 48
+    const nearBottom = !this.awayFromEnd()
     this.ensureStreamRoot()
     const workHost = this.streamWorkHost!
     const questions = this.streamQuestions!
@@ -4349,6 +4381,9 @@ export class BatchCard {
       }
     }
     this.lastActiveSessionId = activeId
+    for (const id of this.readingPositions.keys()) {
+      if (!currentIds.has(id)) this.readingPositions.delete(id)
+    }
     this.knownSessionIds = currentIds
     return kind
   }
@@ -4360,6 +4395,7 @@ export class BatchCard {
     dismissAssistantCompletion()
     this.pendingQuotes = []
     this.pendingSteers = []
+    this.rememberReadingPosition()
     this.resetStreamState()
     const previousState = this.root.dataset.state ?? ''
     this.pendingQuestion = ''
@@ -4397,13 +4433,15 @@ export class BatchCard {
     if (!this.root.hidden && !this.modelMenuOpen && (active === null || active === document.body || this.root.contains(active))) {
       this.question.focus()
     }
-    if (this.history.length) this.scrollBottom()
+    if (this.history.length) this.restoreReadingPosition()
     else this.body.scrollTop = 0
     this.refreshMinimap({ reset: sessionChange !== null })
     this.syncScrollEndButton()
   }
 
   generating(_n: number, stop: () => void, _attachmentCount = 0, question = '', quotes: readonly AssistantQuote[] = [], steers: readonly AssistantSteerRecord[] = []) {
+    this.rememberReadingPosition()
+    const switching = this.renderedSessionId !== this.controls?.sessions().activeId
     this.selectionToolbar?.dismiss()
     this.quoteEditor?.close()
     this.resetStreamState()
@@ -4426,7 +4464,8 @@ export class BatchCard {
     this.refreshControls()
     this.refreshQueue()
     this.refreshSubagentPanel()
-    this.scrollBottom()
+    if (switching) this.restoreReadingPosition()
+    else this.scrollBottom()
     this.refreshMinimap()
     this.syncScrollEndButton()
   }
