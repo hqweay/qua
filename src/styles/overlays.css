@@ -2897,6 +2897,20 @@
 #dock-right[data-assistant='1'] > .ai-batch {
   flex: 1 1 auto;
 }
+/* 侧边助手与编辑区之间留一条清晰细线；画在助手内缘，不改槽宽也不拦截 .dock-resize 手柄。 */
+#dock-right[data-assistant='1'] > .ai-batch[data-view='dock'] {
+  border-inline-start: var(--ui-sep) solid var(--ui-border);
+}
+#dock-left[data-assistant='1'] > .ai-batch[data-view='dock'] {
+  border-inline-end: var(--ui-sep) solid var(--ui-border);
+}
+@media (max-width: 839px) {
+  #dock-right[data-assistant='1'] > .ai-batch[data-view='dock'],
+  #dock-left[data-assistant='1'] > .ai-batch[data-view='dock'] {
+    border-inline-start: 0;
+    border-inline-end: 0;
+  }
+}
 #center-surface[data-face='assistant'] {
   flex: 1 1 auto;
   min-height: 0;
@@ -4464,7 +4478,7 @@
   color: var(--ui-text-tertiary);
   line-height: var(--ui-lh-normal);
 }
-.batch-reasoning-panel {
+.batch-mode-side {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-3);
@@ -4475,6 +4489,18 @@
   background: var(--ui-surface-sunken);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.batch-mode-side[hidden] { display: none; }
+/* 推理强度固定为模型菜单整体下方的独立横条（跨两栏），不占右侧模式栏。 */
+.batch-reasoning-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  flex: none;
+  min-width: 0;
+  padding: var(--ui-gap-3) var(--ui-gap-4) var(--ui-gap-4);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface-sunken);
 }
 .batch-reasoning-panel[hidden] { display: none; }
 .batch-reasoning-section {
@@ -4491,10 +4517,6 @@
   min-width: 0;
 }
 .batch-mode-panel[hidden] { display: none; }
-.batch-mode-panel:not([hidden]) + .batch-reasoning-section:not([hidden]) {
-  padding-top: var(--ui-gap-3);
-  border-top: var(--ui-sep) solid var(--ui-border-subtle);
-}
 .batch-mode-head {
   display: flex;
   align-items: center;
@@ -4702,12 +4724,17 @@
   overflow-x: hidden;
   overflow-y: auto;
 }
-.batch-model-menu[data-layout='stacked'] .batch-reasoning-panel {
+.batch-model-menu[data-layout='stacked'] .batch-mode-side {
   flex: none;
   width: 100%;
   max-height: min(12rem, 34vh);
   border-left: 0;
   border-top: var(--ui-sep) solid var(--ui-border-subtle);
+}
+.batch-model-menu[data-layout='stacked'] .batch-reasoning-panel {
+  max-height: min(10rem, 30vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .batch-model-menu[data-layout='stacked'] .batch-provider-rail {
   flex-direction: row;
