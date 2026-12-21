@@ -88,8 +88,9 @@ import {
 } from '../../core/index.ts'
 import { indexPathOf } from '../../core/infra/index-port.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
-import { copyTextOf, resolveRef, type FindBlock } from '../../core/relations/ref.ts'
+import { resolveRef } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
+import { inlineSelectionSnapshot } from './clipboard-selection.ts'
 import { inputSession } from './input-session.ts'
 import { RowProjection, type RowFilter } from './row-projection.ts'
 import {
@@ -3342,7 +3343,7 @@ export class BlockEditor {
    * @param inputType 触发这次收拢的 inputType（`deleteContent*`／`deleteByCut` 时走块档回落）
    * @returns 收拢之后光标应落到的块 id；`null` ＝ 这不是一个该在模型里收的选区
    */
-  collapseSelection(inputType?: string): string | null {
+  collapseSelection(inputType?: string, opts: { standalone?: boolean } = {}): string | null {
     const s = this.sel
     if (!s) return null
     const r = normSel(this.doc, s)
@@ -3377,7 +3378,7 @@ export class BlockEditor {
         tx.remove(id)
       }
     })
-    this.finishUndoEntry('delete')
+    this.finishUndoEntry('delete', Date.now(), opts)
     const loc = locate(this.doc, caretId)
     this.sel = loc ? { aBlock: caretId, aOff: r.startOff, hBlock: caretId, hOff: r.startOff } : null
     this.renderAll()
@@ -3386,6 +3387,39 @@ export class BlockEditor {
     this.events.selChange?.()
     this.emitChange('struct')
     return caretId
+  }
+
+  /**
+   * 鼠标划选 ⌘X：模型内按选区删除（含原子整枚消失），一笔 delete 独立可撤销。
+   * 跨块复用 `collapseSelection` 的拼块计划；同块直接切片替换，不走原生 DOM 删除。
+   */
+  deleteSelectionForCut(): boolean {
+    const s = this.sel
+    if (!s) return false
+    const r = normSel(this.doc, s)
+    if (r.startBlock !== r.endBlock) return this.collapseSelection('deleteByCut', { standalone: true }) !== null
+    if (r.startOff === r.endOff) return false
+    const loc = locate(this.doc, r.startBlock)
+    if (!loc || !canWriteText(loc.block)) return false
+    const len = plainLen(loc.block.content)
+    const from = Math.min(r.startOff, len)
+    const to = Math.min(r.endOff, len)
+    if (from >= to) return false
+    const next = spliceRuns(loc.block.content, from, to, [])
+    this.beginUndoEntry()
+    try {
+      this.write((tx) => tx.patch(loc.block.id, (b) => writeBlockContent(b, next)))
+    } catch (e) {
+      this.abortUndoEntry()
+      throw e
+    }
+    this.finishUndoEntry('delete', Date.now(), { standalone: true })
+    this.sel = { aBlock: loc.block.id, aOff: from, hBlock: loc.block.id, hOff: from }
+    this.renderAll()
+    this.placeCaret(loc.block.id, from)
+    this.events.selChange?.()
+    this.emitChange('text')
+    return true
   }
 
   /* --------------------------------------------------------- 编辑边界 */
@@ -4240,7 +4274,7 @@ export class BlockEditor {
   }
 
   /**
-   * 划选复制投影：把模型选区读成「贴到外部该出现的字」——引用出现解析目标名。
+   * 划选复制投影：把模型选区读成「贴到外部该出现的字」与原始 run 行切片。
    *
    * 为什么不读 `getSelection().toString()`：`.atom` 是 `user-select:none`，划选跨过
    * 引用时原生选区把那一格整段吞掉（真机实测 `…括号：。左键…`）。模型选区里原子
@@ -4248,24 +4282,11 @@ export class BlockEditor {
    *
    * 返回 null ⇒ 没有有效选区或选区里没有原子：调用方放行原生复制，纯文字零变化。
    */
-  copySelectionText(): { ids: string[]; text: string } | null {
+  copySelectionText(): { ids: string[]; text: string; lines: InlineRun[][] } | null {
     const s = this.sel
     if (!s) return null
-    const ranges = selToTextRanges(this.doc, s)
-    if (ranges.length === 0) return null
-    const find: FindBlock = (id) => this.store.find(id)
-    const ids: string[] = []
-    const lines: string[] = []
-    let hasAtom = false
-    for (const r of ranges) {
-      const b = this.store.find(r.blockId)
-      if (!b) continue
-      ids.push(r.blockId)
-      const slice = sliceRuns(b.content, r.start, r.end)
-      if (slice.some((run) => run.t !== 'text')) hasAtom = true
-      lines.push(copyTextOf(slice, find))
-    }
-    return hasAtom ? { ids, text: lines.join('\n') } : null
+    const snap = inlineSelectionSnapshot(this.doc, s, (id) => this.store.find(id))
+    return snap && snap.hasAtom ? { ids: snap.ids, text: snap.text, lines: snap.lines } : null
   }
 
   clearMarksAtSel(): void {
@@ -4875,6 +4896,8 @@ export class BlockEditor {
       pasteTag: (payload, ids) => this.events.pasteTag?.(payload, ids),
       tagLabel: (id) => this.events.tagLabel?.(id) ?? id,
       copySelectionText: () => this.copySelectionText(),
+      deleteSelectionForCut: () => this.deleteSelectionForCut(),
+      pasteInlineRuns: (target, lines) => this.clip.pasteInlineRuns(target, lines),
       annoHitAt: (x, y) => this.annoHitAt(x, y),
       onAnnoMenu: (hit, rect) => this.events.annoMenu?.(hit, rect),
       onPasteImage: async (files, point, opts) => {

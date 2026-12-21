@@ -8,7 +8,7 @@
  * 块复制（⌘C／⌘X）的正式通道是 `text/html` 尾部的载荷注释（跨窗口、跨应用都在），
  * 这份会话账是 clipboard.read() 不可用时的兜底对账。
  */
-import { mdFromHtml, refsFromHtml } from '../../view/editor/clipboard-flavor.ts'
+import { inlinePayloadFromHtml, mdFromHtml, refsFromHtml } from '../../view/editor/clipboard-flavor.ts'
 import { clipboardLinkFromExtras, pasteLinkAnchorHtml, type PasteLinkCandidate } from '../../view/editor/clipboard-link.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
@@ -146,7 +146,8 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
        * 长得一样，对上去就会插错块。空正文的块靠 text/html 载荷认（复制端总会写），
        * read() 不可用就照实报「没有这一库的块」——不猜。
        */
-      if (!refs && copiedClip && text !== '' && copiedClip.text === text) refs = clipToRefs(copiedClip)
+      const inline = inlinePayloadFromHtml(html)
+      if (!refs && !inline && copiedClip && text !== '' && copiedClip.text === text) refs = clipToRefs(copiedClip)
       // 「复制块正文」：text/plain 是纯文本大纲，结构化源在 HTML 注释里——换回源走结构化粘贴
       let fromMd = false
       if (!html && readExtras) {
