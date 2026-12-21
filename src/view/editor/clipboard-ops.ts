@@ -55,6 +55,7 @@ import {
   type Run as InlineRun,
 } from '../../core/model/runs.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
+import { freshInlineLines, inlinePayloadFromHtml } from './clipboard-flavor.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 import { linkRunOf } from './insert-ops.ts'
 import { clipboardTextFallback, type PasteLinkCandidate } from './clipboard-link.ts'
@@ -106,29 +107,62 @@ export class ClipboardOps {
       return
     }
     const lines = text.split('\n')
-    /** 首行要落进去的那组 run：**光标落点按它的 plain 宽度算**（原子只占 1 格），
-     *  不能拿原始文本长度——`((id))` 记号进来会变成一枚 1 格宽的引用原子。
-     *  行内升级档（默认粘贴的行内强信号）逐行走行内解析；块形行（标题／列表行首）
-     *  在 `inlineRunsForLine` 里退回字面，记号不被吞。 */
+    /**
+     * 首行要落进去的那组 run：**光标落点按它的 plain 宽度算**（原子只占 1 格），
+     * 不能拿原始文本长度——`((id))` 记号进来会变成一枚 1 格宽的引用原子。
+     * 行内升级档（默认粘贴的行内强信号）逐行走行内解析；块形行（标题／列表行首）
+     * 在 `inlineRunsForLine` 里退回字面，记号不被吞。
+     */
     const lineRuns = (l: string): InlineRun[] => (opts?.inlineMarkdown ? this.inlineRunsForLine(l) : this.runsWithRefs(l))
-    const firstLine = lineRuns(lines[0]!)
-    // 空行只是分隔、不落块（与 Markdown／结构化 HTML 同口径）：空块是能编辑的行不是间距。
-    // 首行例外仍拼接进光标块；其余行全空时退回单行拼接（不拆块、不留空块）。
-    const rest = lines.slice(1).filter((l) => l.trim() !== '')
+    this.pasteRunLinesAt(loc, at, cutTo, lines.map(lineRuns))
+  }
+
+  /**
+   * 粘贴一组行内切片（来自鼠标划选的 `kind:'inline'` 载荷）。
+   * 与纯文本 `pasteAt` 共用同一份落点/多行拆块/一笔撤销；原子换新 run id、
+   * 目标身份（`to`/`flavor`/`anchor`）原样保留。
+   */
+  pasteInlineRuns(
+    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
+    lines: readonly (readonly InlineRun[])[],
+  ): 'pasted' | 'gone' | 'refused' {
+    const loc = locate(this.ed.doc, target.blockId)
+    if (!loc) return 'gone'
+    if (!canWriteText(loc.block)) return 'refused'
+    const fresh = freshInlineLines(lines)
+    if (fresh.length === 0 || fresh.every((line) => line.length === 0)) return 'pasted'
+    const at = target.cut ? Math.min(target.cut.from, target.cut.to) : target.offset
+    const cutTo = target.cut ? Math.max(target.cut.from, target.cut.to) : target.offset
+    this.pasteRunLinesAt(loc, at, cutTo, fresh)
+    return 'pasted'
+  }
+
+  /** 纯文本与行内切片的共享落点：单行接光标/选区，多行保留块边界，一笔撤销 */
+  private pasteRunLinesAt(
+    loc: Located,
+    at: number,
+    cutTo: number,
+    lines: readonly (readonly InlineRun[])[],
+  ): void {
+    if (lines.length === 0) return
+    const id = loc.block.id
+    const firstLine = [...(lines[0] ?? [])]
+    // 空行只是分隔、不落块（与 Markdown／结构化 HTML 同口径）：原子行不算空。
+    const rest = lines.slice(1).filter((line) => line.some((r) => r.t !== 'text' || r.v.trim() !== ''))
     this.ed.beginUndoEntry()
     try {
       if (rest.length === 0) {
         const next = spliceRuns(loc.block.content, at, cutTo, firstLine)
-        // 单行粘贴与打字同档（把字落进这一行）；多行分支含拆块，归结构路径（下面不标记）
+        // 单行粘贴与打字同档（把字落进这一行）；多行分支含拆块，归结构路径
         this.ed.write((tx) => tx.patch(id, (b) => writeBlockContent(b, next)))
       } else {
         // 光标处切两半：首行接在左半后面，余下各成新块，**原右半接到最后一块尾部**
-        const base = cut ? spliceRuns(loc.block.content, at, cutTo, []) : loc.block.content
+        const base = cutTo > at ? spliceRuns(loc.block.content, at, cutTo, []) : loc.block.content
         const [head, tail] = splitRuns(base, at)
         const first = joinRuns(head, firstLine)
         const created: Block[] = []
-        for (const l of rest) {
-          const c = opts?.inlineMarkdown ? mkBlock(lineRuns(l)) : mkBlock(l)
+        for (const line of rest) {
+          const c = mkBlock(line)
           applyDefaultStyle(c, { op: 'paste', current: loc.block, document: this.ed.presentation === 'document' })
           created.push(c)
         }
@@ -504,6 +538,16 @@ export class ClipboardOps {
     const selIds = this.ed.bsel.selectedRootIds()
     const lastId = selIds[selIds.length - 1]
     if (!lastId) return 'gone'
+    if (!opts?.force && html) {
+      const inline = inlinePayloadFromHtml(html)
+      if (inline) {
+        const blocks = freshInlineLines(inline.lines)
+          .filter((line) => line.some((r) => r.t !== 'text' || r.v.trim() !== ''))
+          .map((line) => mkBlock(line))
+        if (blocks.length === 0) return 'pasted'
+        return this.insertBlocksAfter(lastId, blocks)
+      }
+    }
     const plainText = opts?.force ? text : clipboardTextFallback(text, opts?.uriList)
     const cand = clipboardCandidates({ refs, text: plainText, html, uriList: opts?.uriList }, opts?.force)
     if (cand.refs?.move) {
