@@ -6,14 +6,15 @@
  *     `Enter` 默认归类不吃 anchor（chip 的脸是主名）；
  *   · 实例行的 hint 也要用命中的别名自证，而不是只写主名；
  *   · 实例行的归类落点仍报主名（`.tag`），身份是同一个标签块。
- * 实例行先于标签类的既有口径不在这条里改（它有自己的冒烟）。
+ * 固定分组顺序为标签 > 页面 > 实例；按键默认见 `tag-keys.ts`（标签/新建标签 `↵` 归类、`⌥↵` 行内）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { textRuns, type Block, type CtxKeys } from '../src/core/index.ts'
 import { t } from '../src/core/infra/msg.ts'
-import { createTriggers } from '../src/app/retrieval/triggers.ts'
+import { createTriggers, hashResultOf, type TriggerDeps } from '../src/app/retrieval/triggers.ts'
 import { hashTagKeyAction } from '../src/app/retrieval/tag-keys.ts'
+import { HASH_GROUP_CAP, resultCountFooter } from '../src/app/retrieval/hash-ranking.ts'
 import type { PickMods, RowPick } from '../src/ui/overlay/layers.ts'
 
 const tag = (id: string, aliases: string[]): Block => ({
@@ -53,7 +54,8 @@ test('# 别名命中：标签行显别名并指向主名；实例行也用命中
   })
 
   const rows = triggers.get('#')!.source('看番记录')
-  assert.equal(rows[0]?.pick?.kind, 'instance', '实例行仍排在标签类之前（既有口径）')
+  assert.equal(rows[0]?.pick?.kind, 'tag', '固定分组顺序：标签 > 页面 > 实例')
+  assert.equal(rows[rows.length - 1]?.pick?.kind, 'instance', '实例组排在标签组之后')
 
   const tagRow = rows.find((r) => r.pick?.kind === 'tag')
   assert.equal(tagRow?.label, '#看番记录', '行显点名的别名，不换回主名')
@@ -171,4 +173,166 @@ test('# 按键分派：已有/新建标签行默认块标签、Alt+Enter 行内�
   assert.deepEqual(hashTagKeyAction(instPick, mods({ shiftKey: true })), { kind: 'member', tagId: 't1', name: '番剧' })
 
   assert.equal(hashTagKeyAction({ kind: 'newObj', name: 'x', tagId: 't1', tag: '番剧' }, mods({ altKey: true })), null)
+})
+
+function hashDeps(forest: Block[], extra: Partial<TriggerDeps> = {}): TriggerDeps {
+  return {
+    forest: () => forest,
+    ctx: () => ({} as CtxKeys),
+    keyHints: () => new Map(),
+    shortcutHint: '↵ ⌥↵ ⇧↵',
+    newPageAltHint: '',
+    selfBlockId: () => null,
+    refCount: () => 0,
+    recentIds: () => [],
+    slashAutomations: () => [],
+    ...extra,
+  }
+}
+
+test('#电影：按 标签 > 页面 > 实例 固定分组依次命中标签电影、页面张三电影、实例李四电影', () => {
+  const tMovie = tag('t-movie', ['电影'])
+  const tOther = tag('t-other', ['片单'])
+  const pZhang = pageBlock('p-zhang', ['张三电影'])
+  const iLi = record('i-li', '李四电影', ['t-movie'])
+  const iOther = record('i-other', '王五电影', ['t-other'])
+  const iByTagOnly = record('i-tag', '盗梦空间', ['t-movie'])
+
+  const res = hashResultOf('电影', hashDeps([iByTagOnly, iOther, iLi, pZhang, tOther, tMovie]))
+  assert.deepEqual(
+    res.rows.map((r) => [r.group, r.label]),
+    [
+      ['retrieval/2-tag', '#电影'],
+      ['retrieval/2-page', '#张三电影'],
+      ['retrieval/1-instance', '#李四电影'],
+      ['retrieval/1-instance', '#王五电影'],
+      ['retrieval/1-instance', '#盗梦空间'],
+    ],
+    '标签 > 页面 > 实例；实例组内自身名称命中先于仅所属标签命中',
+  )
+})
+
+test('# 组内排名：完整名称精确 > 前缀 > 子串 > 位置 > 使用记录', () => {
+  const forest = [
+    tag('sub-late', ['今天看电影']),
+    tag('sub-early', ['看电影']),
+    tag('prefix-long', ['电影推荐清单']),
+    tag('prefix-short', ['电影院']),
+    tag('exact', ['电影']),
+  ]
+  const rows = hashResultOf('电影', hashDeps(forest, { recentIds: () => ['sub-late'] })).rows
+  assert.deepEqual(
+    rows.map((r) => r.label),
+    ['#电影', '#电影院', '#电影推荐清单', '#看电影', '#今天看电影'],
+    '档位与匹配位置优先于 recentIds；recentIds 只在同档同位置内破平局',
+  )
+
+  const tied = [
+    tag('a', ['电A']),
+    tag('b', ['电B']),
+  ]
+  const tiedRows = hashResultOf('电', hashDeps(tied, { recentIds: () => ['b'] })).rows.filter(
+    (r) => r.group === 'retrieval/2-tag',
+  )
+  assert.deepEqual(tiedRows.map((r) => r.label), ['#电B', '#电A'], '同档同位置时 recentIds 靠前')
+})
+
+test('# 兼身份与别名去重：同块只进最高组且不重复，多别名不重复行', () => {
+  const both: Block = {
+    id: 'both-1',
+    content: textRuns('电影'),
+    children: [],
+    created: 1,
+    modified: 1,
+    props: { _aliases: ['电影', '好电影'], _lists: ['page', 'tag'] },
+  }
+  const tMovie = tag('t-movie', ['电影库'])
+  const pageMember: Block = {
+    id: 'pm-1',
+    content: textRuns('简介'),
+    children: [],
+    created: 1,
+    modified: 1,
+    props: { _aliases: ['电影笔记'], _lists: ['page'], _display: 'alias', _tags: ['t-movie'] },
+  }
+  const pageMemberUnmatchedName: Block = {
+    id: 'pm-2',
+    content: textRuns('简介'),
+    children: [],
+    created: 1,
+    modified: 1,
+    props: { _aliases: ['盗梦空间'], _lists: ['page'], _display: 'alias', _tags: ['t-movie'] },
+  }
+
+  const rows = hashResultOf('电影', hashDeps([both, tMovie, pageMember, pageMemberUnmatchedName])).rows
+  assert.equal(rows.filter((r) => r.id.endsWith('/both-1')).length, 1, 'page+tag 兼位只进标签组一次，不因多别名重复')
+  assert.equal(rows.find((r) => r.id.endsWith('/both-1'))?.group, 'retrieval/2-tag')
+  assert.equal(rows.filter((r) => r.id.endsWith('/pm-1')).length, 1, '命中页面组的数据库成员不再掉进实例组重复')
+  assert.equal(rows.find((r) => r.id.endsWith('/pm-1'))?.group, 'retrieval/2-page')
+  assert.equal(rows.find((r) => r.id.endsWith('/pm-2'))?.group, 'retrieval/1-instance', '名字未命中但所属标签命中的页面成员进实例组')
+})
+
+test('# 各组独立截断：标签超过上限时不淹没页面和实例，并报告总量提示', () => {
+  const tags = Array.from({ length: HASH_GROUP_CAP + 5 }, (_, i) => tag(`t-${i}`, [`电影${i}`]))
+  const p = pageBlock('p-1', ['张三电影'])
+  const i = record('i-1', '李四电影', ['t-0'])
+
+  const res = hashResultOf('电影', hashDeps([...tags, p, i]))
+  assert.equal(res.rows.filter((r) => r.group === 'retrieval/2-tag').length, HASH_GROUP_CAP)
+  assert.equal(res.rows.filter((r) => r.group === 'retrieval/2-page').length, 1, '页面组未被标签截断淹没')
+  assert.equal(res.rows.filter((r) => r.group === 'retrieval/1-instance').length, 1, '实例组未被标签截断淹没')
+  assert.equal(res.total, HASH_GROUP_CAP + 7)
+  assert.equal(res.shown, HASH_GROUP_CAP + 2)
+  assert.equal(resultCountFooter(res), t('ui.filter.resultCount', { shown: res.shown, total: res.total }))
+})
+
+test('## 仅实例模式：按所属标签与自身名检索，只列实例且不先经普通分组截断', () => {
+  const tMovie = tag('t-movie', ['电影'])
+  const pZhang = pageBlock('p-zhang', ['张三电影'])
+  const iLiSi = record('i-lisi', '《李斯》', ['t-movie'])
+  const iInception = record('i-inc', '《盗梦空间》', ['t-movie'])
+  const iPageMember: Block = {
+    id: 'i-pm',
+    content: textRuns('简介'),
+    children: [],
+    created: 1,
+    modified: 1,
+    props: { _aliases: ['星际穿越'], _lists: ['page'], _display: 'alias', _tags: ['t-movie'] },
+  }
+  const extraTags = Array.from({ length: HASH_GROUP_CAP + 5 }, (_, i) => tag(`t-extra-${i}`, [`电影${i}`]))
+
+  const res = hashResultOf('电影', hashDeps([tMovie, pZhang, iLiSi, iInception, iPageMember, ...extraTags]), {
+    instanceOnly: true,
+  })
+  assert.ok(res.rows.every((r) => r.group === 'retrieval/1-instance'), '仅实例模式不出现标签、页面或新建标签行')
+  assert.ok(!res.rows.some((r) => r.pick?.kind === 'tag' || r.pick?.kind === 'newTag'))
+  const labels = res.rows.map((r) => r.label)
+  assert.ok(labels.includes('#《李斯》'), `标签电影下的《李斯》必须出现：${JSON.stringify(labels)}`)
+  assert.ok(labels.includes('#《盗梦空间》'), `标签电影下的《盗梦空间》必须出现：${JSON.stringify(labels)}`)
+  assert.ok(labels.includes('#星际穿越'), `标签电影下的页面成员也必须出现：${JSON.stringify(labels)}`)
+  assert.equal(res.total, 3)
+  assert.equal(res.shown, 3)
+  assert.equal(resultCountFooter(res), undefined, '未截断时不显示总量提示')
+
+  const emptyDouble = hashResultOf('', hashDeps([tMovie, pZhang, iLiSi, iInception]), { instanceOnly: true })
+  assert.ok(emptyDouble.rows.every((r) => r.group === 'retrieval/1-instance'), '## 空查询仍只列实例')
+  assert.equal(emptyDouble.total, 2)
+})
+
+test('# 仅有正文无别名与纯行内引用的旧成员按可读标题投影命中', () => {
+  const tOld = tag('t-old', ['旧库'])
+  const refTarget = pageBlock('p-ref', ['目标页'])
+  const bodyOnly = record('i-body', '电影老记录', ['t-old'])
+  const inlineOnly: Block = {
+    id: 'i-inline',
+    content: [{ t: 'ref', id: 'r1', to: 'p-ref', anchor: '电影合同' }],
+    children: [],
+    created: 1,
+    modified: 1,
+    props: { _tags: ['t-old'] },
+  }
+  const rows = hashResultOf('电影', hashDeps([tOld, refTarget, bodyOnly, inlineOnly])).rows
+  const labels = rows.filter((r) => r.group === 'retrieval/1-instance').map((r) => r.label)
+  assert.ok(labels.includes('#电影老记录'), `无别名仅正文成员应按标题投影命中：${JSON.stringify(labels)}`)
+  assert.ok(labels.includes('#电影合同'), `纯行内引用成员应按摘要投影命中：${JSON.stringify(labels)}`)
 })

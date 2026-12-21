@@ -10,11 +10,14 @@
 import { MENU_WIDTHS, paletteRows, rowsFromBindings, type PickMods, type Row, type RowPick } from '../../ui/overlay/layers.ts'
 import {
   createTriggers,
-  memberRows,
+  memberResultOf,
   type MemberTagRef,
   type SlashAutomationEntry,
   type TriggerDeps,
 } from '../../app/retrieval/triggers.ts'
+import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
+import { createHashLoader, type HashLoader } from '../../app/boot/hash-load.ts'
+import type { QueryLoadDeps } from '../../app/boot/query-load.ts'
 import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
@@ -36,7 +39,7 @@ import { nameTermsMatch } from '../../core/search/pinyin-match.ts'
 import { aiRecipeLabel, allAiRecipes, enabledAiRecipes } from '../../core/ai/recipe.ts'
 
 /** 被否掉的触发出现：Esc／点外关掉浮层后字还留着，判定再认出这一次就不弹 */
-type TriggerDismissed = Pick<TriggerQuery, 'blockId' | 'ch' | 'from'>
+type TriggerDismissed = Pick<TriggerQuery, 'blockId' | 'ch' | 'from' | 'instanceOnly'>
 
 /** 划选气泡与触发浮层的「此刻」状态：编辑器事件表（triggerQuery）与 closeLayers 经它读写 */
 export interface TriggerState {
@@ -49,6 +52,8 @@ export interface TriggerState {
    */
   refNameStage: boolean
   lastQuery: string
+  /** 上一次 `#` 触发是否为 `##` 仅实例模式（退格删 `#` 时即使查询词未变也要重刷） */
+  lastInstanceOnly: boolean
   /** 最近一次上报的触发（关浮层时要靠它认出「否掉的是哪一次」；词没了 ⇒ null） */
   lastHit: TriggerQuery | null
   /** 被否掉的出现；`null` ＝ 没有有效的否决（词删了／另起了一次触发都会清掉） */
@@ -74,6 +79,12 @@ export interface RetrievalDeps {
    * 视图菜单晚于本片装配 ⇒ 闭包现取，不在构造期求值。
    */
   decorateBlockMenuRows?: (rows: Row[]) => Row[]
+  /** 工作集按需补全依赖（桌面部分装载时传入；Web 单库省略） */
+  queryLoad?: QueryLoadDeps
+  /** 当前库标识（切库时自动失效游标与在途异步结果） */
+  libraryKey?: () => string
+  /** 当前编辑器是否处于 IME 组合期（组合期不让异步旧响应覆盖浮层） */
+  isComposing?: () => boolean
 }
 
 export function setupRetrieval(deps: RetrievalDeps) {
@@ -252,8 +263,59 @@ const openAutomationMenu = (blockId: string): void => {
   let stageTag: MemberTagRef | null = null
   let refNameStage = false
   let lastQuery = ''
+  let lastInstanceOnly = false
   let lastHit: TriggerQuery | null = null
   let dismissed: TriggerDismissed | null = null
+  /** 异步补全请求代次：换词、换模式、关浮层、选中、切库都会递增，旧响应一律丢弃 */
+  let asyncSeq = 0
+  let memberQuery = ''
+  const hashLoader: HashLoader | null = deps.queryLoad
+    ? createHashLoader(deps.queryLoad, { libraryKey: deps.libraryKey })
+    : null
+  const isPartialWorkset = (): boolean =>
+    Boolean(deps.queryLoad?.client && deps.queryLoad.workset && deps.queryLoad.store.partial)
+
+  function matchedTagIdsFromRows(rows: readonly Row[]): string[] {
+    const out: string[] = []
+    for (const r of rows) {
+      if (r.pick?.kind === 'tag' && r.group === 'retrieval/2-tag') out.push(r.pick.id)
+    }
+    return out
+  }
+
+  function scheduleHashLoad(query: string, instanceOnly: boolean, initialRows: readonly Row[]): void {
+    if (!hashLoader || !isPartialWorkset()) return
+    if (!instanceOnly && query.trim() === '') return
+    const token = ++asyncSeq
+    const gen = layers.generation()
+    const lib = deps.libraryKey?.() ?? ''
+    const isCurrent = (): boolean =>
+      token === asyncSeq &&
+      layers.open &&
+      layers.generation() === gen &&
+      triggerCh === '#' &&
+      !stageTag &&
+      !refNameStage &&
+      lastQuery === query &&
+      lastInstanceOnly === instanceOnly &&
+      (deps.libraryKey?.() ?? '') === lib &&
+      !(deps.isComposing?.() ?? false)
+    const trigger = triggers.get('#')
+    if (!trigger?.result) return
+    const apply = (complete: boolean): void => {
+      if (!isCurrent()) return
+      const next = trigger.result!(query, { instanceOnly, complete })
+      layers.setRowsPreservingActive(next.rows)
+      layers.setFooter(resultCountFooter(next))
+    }
+    void hashLoader.ensureHash({
+      query,
+      instanceOnly,
+      matchedTagIds: matchedTagIdsFromRows(initialRows),
+      isCurrent,
+      onProgress: (p) => apply(p.complete),
+    })
+  }
 
   /**
    * **否决此刻的触发出现**：Esc／点外关掉浮层时字还留着（Esc 的口径——那段字
@@ -263,8 +325,8 @@ const openAutomationMenu = (blockId: string): void => {
    */
   function dismissCurrent(): void {
     if (!lastHit) return
-    const { blockId, ch, from } = lastHit
-    dismissed = { blockId, ch, from }
+    const { blockId, ch, from, instanceOnly } = lastHit
+    dismissed = { blockId, ch, from, ...(instanceOnly ? { instanceOnly: true } : {}) }
   }
 /* ------------------------------------------------------------ 浮层渲染 */
 
@@ -466,21 +528,40 @@ function showSelectionRefPicker(): void {
  * 行为与原来的斜杠菜单同形：不抢焦点（`focusSearch:false`）、`searchable:false`
  * ——打字继续进 `.tx`，`triggerQuery` 每次上报就来 `setRows`。
  */
-function openTrigger(ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string): void {
+function openTrigger(
+  ch: TriggerChar,
+  query: string,
+  anchor: DOMRect | null,
+  title?: string,
+  instanceOnly = false,
+): void {
   const trigger = triggers.get(ch)
   if (!trigger) return
+  asyncSeq += 1
   triggerCh = ch
   lastQuery = query
+  lastInstanceOnly = instanceOnly
+  const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
+  const initialComplete = !needAsync
+  const res = trigger.result ? trigger.result(query, { instanceOnly, complete: initialComplete }) : undefined
+  const rows = res ? res.rows : trigger.source(query)
+  const resolvedTitle =
+    title ?? (ch === '#' && instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
+  const emptyText =
+    ch === '#' && instanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText
+  const footer =
+    ch === '@'
+      ? t('ui.refPicker.shiftHint', { key: isMac() ? '⇧↵' : 'Shift+↵' })
+      : resultCountFooter(res)
   layers.openMenu({
-    rows: trigger.source(query),
+    rows,
     anchor,
-    title: title ?? trigger.title,
+    title: resolvedTitle,
     width: MENU_WIDTHS.standard,
     searchable: false,
     focusSearch: false,
-    emptyText: trigger.emptyText,
-    // `@` 的页/块行多一条 ⇧↵（命名或标记）：列表底部一行提示，不给每行挂徽标
-    footer: ch === '@' ? t('ui.refPicker.shiftHint', { key: isMac() ? '⇧↵' : 'Shift+↵' }) : undefined,
+    emptyText,
+    footer,
     // ⚠️ `ch` 走闭包而不是读全局：`closeMenu` 会在 `onPick` 之前回调 `onClose` 把状态清掉，
     //    读全局就会读到「已经没开着了」，于是这次选中什么都不做（真实踩过）。
     onPick: (row, mods) => pickRow(ch, row, mods),
@@ -489,10 +570,32 @@ function openTrigger(ch: TriggerChar, query: string, anchor: DOMRect | null, tit
       // 选中一行的路径也会先走这里，但 pickRow 当场清掉否决——抹词之后留否决
       // 会误伤「在同一位置重新敲触发字符」；别靠「下一发上报是 null」来失效它，
       // 下一次输入往往直接就是新命中，中间没有 null 上报。
+      asyncSeq += 1
       dismissCurrent()
       triggerCh = null
+      lastInstanceOnly = false
     },
   })
+  if (needAsync) scheduleHashLoad(query, instanceOnly, rows)
+}
+
+/** 浮层已开且同字符更新查询／模式（`#` ↔ `##`） */
+function refreshTrigger(ch: TriggerChar, query: string, instanceOnly = false): void {
+  const trigger = triggers.get(ch)
+  if (!trigger || !layers.open) return
+  asyncSeq += 1
+  lastQuery = query
+  lastInstanceOnly = instanceOnly
+  const needAsync = ch === '#' && isPartialWorkset() && (instanceOnly || query.trim() !== '')
+  const res = trigger.result ? trigger.result(query, { instanceOnly, complete: !needAsync }) : undefined
+  const rows = res ? res.rows : trigger.source(query)
+  layers.setRows(rows)
+  if (ch === '#') {
+    layers.setTitle(instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
+    layers.setEmptyText(instanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText)
+    layers.setFooter(resultCountFooter(res))
+    if (needAsync) scheduleHashLoad(query, instanceOnly, rows)
+  }
 }
 
 /**
@@ -506,25 +609,65 @@ function openTrigger(ch: TriggerChar, query: string, anchor: DOMRect | null, tit
  * 落点仍走 `pickRow` ⇒ `acceptTrigger` 同一笔事务：抹掉 `#玩具`、（需要时）建记录、插露面。
  */
 function openMemberStage(tag: MemberTagRef): void {
+  asyncSeq += 1
   stageTag = tag
   triggerCh = null
+  memberQuery = ''
+  const needAsync = Boolean(hashLoader && isPartialWorkset() && tag.tagId)
+  const initial = memberResultOf(tag, '', triggerDeps, { complete: !needAsync })
   layers.openMenu({
-    rows: memberRows(tag, '', triggerDeps),
+    rows: initial.rows,
     anchor: getEd().caretRect(),
     title: t('ui.retrieval.memberTitle', { name: tag.name }),
     width: MENU_WIDTHS.standard,
     searchable: true,
     focusSearch: true,
     emptyText: t('ui.retrieval.memberEmpty'),
+    footer: resultCountFooter(initial),
     onPick: (row, mods) => {
+      asyncSeq += 1
       stageTag = null
       pickRow('#', row, mods)
     },
-    onQuery: (q) => layers.setRows(memberRows(tag, q, triggerDeps)),
+    onQuery: (q) => {
+      memberQuery = q
+      const next = memberResultOf(tag, q, triggerDeps, { complete: !needAsync })
+      layers.setRows(next.rows)
+      layers.setFooter(resultCountFooter(next))
+      if (needAsync && tag.tagId) scheduleMemberLoad(tag, q)
+    },
     onClose: () => {
       // 第二段 Esc 时第一段那串 `#名` 还在正文里：同样否决，回到正文继续打字不复活
+      asyncSeq += 1
       dismissCurrent()
       stageTag = null
+    },
+  })
+  if (needAsync && tag.tagId) scheduleMemberLoad(tag, '')
+}
+
+function scheduleMemberLoad(tag: MemberTagRef, query: string): void {
+  if (!hashLoader || !isPartialWorkset() || !tag.tagId) return
+  const token = ++asyncSeq
+  const gen = layers.generation()
+  const lib = deps.libraryKey?.() ?? ''
+  const tagId = tag.tagId
+  const isCurrent = (): boolean =>
+    token === asyncSeq &&
+    layers.open &&
+    layers.generation() === gen &&
+    stageTag?.tagId === tagId &&
+    memberQuery === query &&
+    (deps.libraryKey?.() ?? '') === lib &&
+    !(deps.isComposing?.() ?? false)
+  void hashLoader.ensureMembers({
+    tagId,
+    isCurrent,
+    onProgress: (p) => {
+      if (!isCurrent()) return
+      const next = memberResultOf(tag, query, triggerDeps, { complete: p.complete })
+      layers.setRowsPreservingActive(next.rows)
+      layers.setFooter(resultCountFooter(next))
     },
   })
 }
@@ -988,6 +1131,8 @@ function showMenu(req: MenuRequest): void {
     set refNameStage(v) { refNameStage = v },
     get lastQuery() { return lastQuery },
     set lastQuery(v) { lastQuery = v },
+    get lastInstanceOnly() { return lastInstanceOnly },
+    set lastInstanceOnly(v) { lastInstanceOnly = v },
     get lastHit() { return lastHit },
     set lastHit(v) { lastHit = v },
     get dismissed() { return dismissed },
@@ -1033,6 +1178,7 @@ function showMenu(req: MenuRequest): void {
     showMenu,
     openAutomationMenu,
     openTrigger,
+    refreshTrigger,
     openPagePicker,
     refreshSelectionBar,
     dismissSelectionBar,

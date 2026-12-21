@@ -20,23 +20,33 @@
  */
 import {
   BELONGS_TO_PROP,
+  aliasesOf,
   blockLabel,
-  hasIdentity,
+  blockSummary,
   iconOf,
   membersOf,
+  normalizeAlias,
+  primaryAliasOf,
   prop,
-  summaryText,
   tagIdsOf,
   walkForest,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { fullNamePinyinEquals, fuzzyNameTermsMatch } from '../../core/search/pinyin-match.ts'
+import { fullNamePinyinEquals } from '../../core/search/pinyin-match.ts'
 import { markNameParts } from '../../core/search/query.ts'
 import type { Block } from '../../core/index.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
+import {
+  HASH_GROUP_CAP,
+  bestBlockNameMatch,
+  compareHashRanks,
+  isInstanceMemberCandidate,
+  recentRankMap,
+  type HashSortKey,
+} from './hash-ranking.ts'
 
 /** 实例／成员一栏的上限：不设的话浮层永远滚不到底（与第一段同一个数） */
-export const INSTANCE_CAP = 20
+export const INSTANCE_CAP = HASH_GROUP_CAP
 
 /** 第二段锚定的标签：已有标签带 id；名字留作标题与兜底（标签在落点那一笔才建时还没有 id） */
 export interface MemberTagRef {
@@ -44,42 +54,85 @@ export interface MemberTagRef {
   name: string
 }
 
-export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): Row[] {
+export interface HashRowResult {
+  rows: Row[]
+  shown: number
+  total: number
+  /** `true` = 结果集合已穷尽，总量与判重可信；`false` = 部分装载未扫描全部 */
+  complete?: boolean
+}
+
+export function memberResultOf(
+  tag: MemberTagRef,
+  query: string,
+  deps: MemberDeps,
+  opts: { complete?: boolean } = {},
+): HashRowResult {
+  const complete = opts.complete !== false
   const rows: Row[] = []
-  const want = query.trim().toLowerCase()
+  const raw = query.trim()
+  const want = normalizeAlias(raw)
   const selfId = deps.selfBlockId()
+  const recent = recentRankMap(deps.recentIds?.() ?? [])
   const exactExists = { hit: false }
+  let total = 0
   if (tag.tagId) {
-    const hits: { row: Row; modified: number }[] = []
+    const forest = deps.forest()
+    const hits: { row: Row; sort: HashSortKey }[] = []
     /** 呈现摘要要按 id 现算名（引用目标名）：先收一张查找表，摘要解析 O(1) 查表 */
     const byId = new Map<string, Block>()
-    walkForest(deps.forest(), (b) => {
+    walkForest(forest, (b) => {
       byId.set(b.id, b)
     })
     const find = (id: string) => byId.get(id)
     // 成员集合取 core 一份（`membersOf`：自已 ∪ 下级标签的成员，前提是锚点带 `tag` 面）。
     // 直连一支补锚点尚无 `tag` 面时（纯页面）已指向它的标签边——晋升前成员栏看不见它们，
     // 第二段先能选、选后落点事务补上面，口径在落点处合一。
-    const memberIds = membersOf(tag.tagId!, deps.forest())
-    walkForest(deps.forest(), (b) => {
-      if (b.id === selfId || hasIdentity(b)) return
+    const memberIds = membersOf(tag.tagId!, forest)
+    let index = 0
+    walkForest(forest, (b) => {
+      // 与标签成员栏对齐：只排除非记录身份（标签/日记/字段定义/查询/自动化），
+      // 允许带 `page` 露面或别名的数据库成员入选。
+      if (b.id === selfId || !isInstanceMemberCandidate(b)) return
       const tagged = memberIds.has(b.id) || tagIdsOf(b).includes(tag.tagId!)
       const belongs = prop<string[]>(b, BELONGS_TO_PROP)?.includes(tag.tagId!) ?? false
       if (!tagged && !belongs) return
-      const name = summaryText(b.content, find).trim()
-      if (name === '') return
-      if (name.toLowerCase() === want || fullNamePinyinEquals(name, query)) exactExists.hit = true
-      // 多词是 AND（与全局搜索同一份语义），每词字面或发音；空词仍列该标签的全部成员。
-      // 只认成员自己的文本：锚定标签名对每个成员都成立，纳入判据等于不过滤。
-      if (!fuzzyNameTermsMatch(name, want)) return
-      // 呈现摘要 ＋ 唯一兜底（过滤与显示同一份摘要文本；多词按 AND，与其它候选面同一份词法）
-      const label = blockLabel(b, find)
+      const readable = blockSummary(b, find).trim()
+      if (readable === '') return
+      const aliases = aliasesOf(b)
+      if (
+        want !== '' &&
+        (normalizeAlias(readable) === want ||
+          aliases.some((a) => normalizeAlias(a) === want) ||
+          fullNamePinyinEquals(readable, raw))
+      ) {
+        exactExists.hit = true
+      }
+      const rank = raw === '' ? null : bestBlockNameMatch(b, raw, { extraText: readable })
+      if (raw !== '' && !rank) return
+      const label = rank && !rank.isPrimaryName && aliases.length > 0 ? rank.text : blockLabel(b, find)
+      const stableKey = primaryAliasOf(b) || label
       hits.push({
-        modified: b.modified,
+        sort: {
+          rank: rank ?? {
+            tier: 0,
+            sub: 0,
+            sourceRank: 0,
+            pos: 0,
+            score: 0,
+            isPrimary: 0,
+            text: label,
+            isPrimaryName: true,
+          },
+          recentRank: recent.get(b.id) ?? Number.MAX_SAFE_INTEGER,
+          modified: b.modified,
+          stableKey,
+          index: index++,
+        },
         row: {
           id: `retrieval/obj/${b.id}`,
           label: `#${label}`,
-          ...(query.trim() !== '' ? { parts: [{ text: '#' }, ...markNameParts(label, query)] } : {}),
+          ...(raw !== '' ? { parts: [{ text: '#' }, ...markNameParts(label, raw)] } : {}),
           hint: `#${tag.name}`,
           // 实例是普通块：空白但占位（iconOf 给显式图标让路——实例配了脸就跟着走）
           icon: iconOf(b) ?? '',
@@ -88,24 +141,32 @@ export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): 
         },
       })
     })
-    rows.push(...hits.sort((a, b) => b.modified - a.modified).slice(0, INSTANCE_CAP).map((h) => h.row))
+    total = hits.length
+    hits.sort((a, b) => compareHashRanks(a.sort, b.sort))
+    rows.push(...hits.slice(0, INSTANCE_CAP).map((h) => h.row))
   }
-  const trimmed = query.trim()
-  if (trimmed !== '' && !exactExists.hit) {
+  const shown = rows.length
+  // 未穷尽时不提供「新建实例」，避免库里尚有未装载的同名成员却被误建第二条
+  if (complete && raw !== '' && !exactExists.hit) {
     rows.push({
-      id: `retrieval/newObj/${trimmed}`,
-      label: t('ui.retrieval.newInstance', { name: trimmed }),
+      id: `retrieval/newObj/${raw}`,
+      label: t('ui.retrieval.newInstance', { name: raw }),
       hint: t('ui.retrieval.newInstanceHint', { tag: tag.name }),
       icon: 'lucide:plus',
       group: 'retrieval/3-new',
-      pick: { kind: 'newObj', name: trimmed, tagId: tag.tagId, tag: tag.name },
+      pick: { kind: 'newObj', name: raw, tagId: tag.tagId, tag: tag.name },
     })
   }
-  return rows
+  return { rows, shown, total, complete }
+}
+
+export function memberRows(tag: MemberTagRef, query: string, deps: MemberDeps): Row[] {
+  return memberResultOf(tag, query, deps).rows
 }
 
 /** 成员搜索问得到的东西：整片森林（现取）与「正在打字的这一块」（排除自我引用） */
 export interface MemberDeps {
   forest: () => readonly Block[]
   selfBlockId: () => string | null
+  recentIds?: () => readonly string[]
 }

@@ -661,9 +661,9 @@ function propExistsPredicate(name: string): { sql: string; params: (string | num
   }
 }
 
-/** `{tagged}` 的行本地谓词：一条露面行（`BlockList` 的 PK 是 `(block, list)`，逐块是索引探针） */
+/** `{tagged}` 的行本地谓词：块身上存在 `_tags` 行（与 `candidatePlanSql` 的 `tagged` 分支同集） */
 function taggedPredicate(): string {
-  return `exists (select 1 from ${L} l where l.block = b.id)`
+  return `exists (select 1 from ${P} p where p.block = b.id and p.name = '_tags')`
 }
 
 /** `{aliased}` 的行本地谓词：一条地址行（`block` 有索引） */

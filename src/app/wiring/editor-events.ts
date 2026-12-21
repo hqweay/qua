@@ -69,6 +69,7 @@ import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
 import { ManageFieldsSection } from '../../ui/block-ui/manage-fields.ts'
 import { repaintGate } from '../../ui/block-ui/repaint-gate.ts'
 import { runTargetRows } from '../../app/retrieval/run-target-rows.ts'
+import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
 import { automationName, readAutomation, firstMatchingBranch } from '../../core/automation/automation.ts'
 import { actionIdOf, keymapSettingsRows } from '../../core/infra/bindings.ts'
 import { aiRecipeLabel, allAiRecipes } from '../../core/ai/recipe.ts'
@@ -94,11 +95,24 @@ export interface EditorEventsDeps {
   }
   getPopovers: () => ReturnType<typeof import('../../app/wiring/atom-popovers.ts').setupAtomPopovers>
   refPeek: ReturnType<typeof import('../../ui/block-refs/popover.ts').createRefPeek>
-  openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string) => void
+  openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string, instanceOnly?: boolean) => void
+  refreshTrigger?: (ch: TriggerChar, query: string, instanceOnly?: boolean) => void
   refreshSelectionBar: () => void
   showMenu: (req: MenuRequest) => void
   triggerState: import('../../app/wiring/retrieval.ts').TriggerState
-  triggers: { get(ch: TriggerChar): { source(query: string): Row[]; title: string; emptyText: string } | undefined }
+  triggers: {
+    get(ch: TriggerChar):
+      | {
+          source(query: string): Row[]
+          result?(
+            query: string,
+            opts?: { instanceOnly?: boolean; complete?: boolean },
+          ): { rows: Row[]; shown: number; total: number; complete?: boolean }
+          title: string
+          emptyText: string
+        }
+      | undefined
+  }
   openPropsLineMenu: (blockId: string, anchor: DOMRect) => void
   propsLineModeOf: (blockId: string) => { effective: 'summary' | 'list'; covered: boolean }
   /** 主体行下管理档的「待填」展开了没有（会话态；与 `propsLineModeOf` 是两条轴） */
@@ -139,7 +153,7 @@ export interface EditorEventsDeps {
 const RUN_PICK_ROWS = 50
 
 export function createEditorEvents(deps: EditorEventsDeps) {
-  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
+  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
 
   /**
    * **块下属性行的唯一渲染器**：编辑器（正文／编辑岛）与读态卡片共用这一份。
@@ -955,32 +969,52 @@ function viewEvents(
         triggerState.dismissed = null
         if (triggerState.triggerCh) {
           triggerState.triggerCh = null
+          triggerState.lastInstanceOnly = false
           layers.closeMenu()
         }
         return
       }
       triggerState.lastHit = hit
       const d = triggerState.dismissed
-      if (d && d.blockId === hit.blockId && d.ch === hit.ch && d.from === hit.from) {
+      if (
+        d &&
+        d.blockId === hit.blockId &&
+        d.ch === hit.ch &&
+        d.from === hit.from &&
+        Boolean(d.instanceOnly) === Boolean(hit.instanceOnly)
+      ) {
         // 被否掉的这一次（Esc／点外关掉、字留着当纯文本）：继续打字不复活浮层
         if (triggerState.triggerCh) {
           triggerState.triggerCh = null
+          triggerState.lastInstanceOnly = false
           layers.closeMenu()
         }
         return
       }
-      // 另起了一次触发（不同块／不同字符／不同位置）：旧否决不再有效
+      // 另起了一次触发（不同块／不同字符／不同位置／`#`↔`##` 模式切换）：旧否决不再有效
       triggerState.dismissed = null
       const trigger = triggers.get(hit.ch)
       if (!trigger) return
+      const nextInstanceOnly = hit.ch === '#' && hit.instanceOnly === true
       if (triggerState.triggerCh === hit.ch && layers.open) {
-        if (hit.query !== triggerState.lastQuery) {
-          triggerState.lastQuery = hit.query
-          layers.setRows(trigger.source(hit.query))
+        if (hit.query !== triggerState.lastQuery || nextInstanceOnly !== triggerState.lastInstanceOnly) {
+          if (refreshTrigger) {
+            refreshTrigger(hit.ch, hit.query, nextInstanceOnly)
+          } else {
+            triggerState.lastQuery = hit.query
+            triggerState.lastInstanceOnly = nextInstanceOnly
+            const res = trigger.result ? trigger.result(hit.query, { instanceOnly: nextInstanceOnly }) : undefined
+            layers.setRows(res ? res.rows : trigger.source(hit.query))
+            if (hit.ch === '#') {
+              layers.setTitle(nextInstanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
+              layers.setEmptyText(nextInstanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText)
+              layers.setFooter(resultCountFooter(res))
+            }
+          }
         }
         return
       }
-      openTrigger(hit.ch, hit.query, rect)
+      openTrigger(hit.ch, hit.query, rect, undefined, nextInstanceOnly)
     },
     refClick: (ref, mods, el) => getPopovers().handleRefClick(ref, mods, el),
     refFields: (runId, el) => getPopovers().handleRefFields(runId, el),

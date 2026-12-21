@@ -327,6 +327,8 @@ interface MenuLevel {
   width: number
   /** 面板抬头（子面板＝父行标签）；行分组标题与它重复时只画一次 */
   title?: string
+  headEl?: HTMLElement
+  footEl?: HTMLElement
 }
 
 /** 子菜单行数超过它才给搜索框（几十行的语言单子靠滚动找名字太慢） */
@@ -828,7 +830,23 @@ export class Layers {
   }
 
   /**
-   * 换空态文案（搜索框用：没输入时说「输入关键词」，输入了没命中才说「没有匹配项」）。
+   * 异步回填行：按 `Row.id` 锤住当前高亮项（键盘/悬停选中的那一行），
+   * 新页行插到前面或重排也不换选中对象；旧行不在了才退回既有下标规则。
+   */
+  setRowsPreservingActive(rows: Row[], query?: string): void {
+    const root = this.levels[0]
+    if (!this.open || !root) return
+    const activeId = root.rows[root.active]?.id
+    const kept = activeId === undefined ? -1 : rows.findIndex((r) => r.id === activeId)
+    root.allRows = rows
+    root.rows = rows
+    const at = kept >= 0 ? kept : Math.min(root.active, Math.max(0, rows.length - 1))
+    root.active = rows[at] && !rows[at]!.disabled ? at : firstEnabledIndex(rows)
+    if (query !== undefined && root.inputEl) root.inputEl.value = query
+    this.renderRows(root)
+  }
+
+  /** 换空态文案（搜索框用：没输入时说「输入关键词」，输入了没命中才说「没有匹配项」）。
    * 只改文案、不重排已有行；列表为空时立刻重画一次。
    */
   setEmptyText(text: string): void {
@@ -836,6 +854,43 @@ export class Layers {
     if (!root) return
     root.emptyText = text
     if (root.rows.length === 0) this.renderRows(root)
+  }
+
+  /** 动态更新根菜单抬头（如 `#` 与 `##` 模式切换） */
+  setTitle(title: string | undefined): void {
+    const root = this.levels[0]
+    if (!this.open || !root) return
+    root.title = title
+    if (!title) {
+      root.headEl?.remove()
+      root.headEl = undefined
+      return
+    }
+    if (!root.headEl) {
+      const head = document.createElement('div')
+      head.className = 'layer-head'
+      root.el.prepend(head)
+      root.headEl = head
+    }
+    root.headEl.textContent = title
+  }
+
+  /** 动态更新根菜单页脚（如截断总量提示；传 `undefined` 收起） */
+  setFooter(text: string | undefined): void {
+    const root = this.levels[0]
+    if (!this.open || !root) return
+    if (!text) {
+      root.footEl?.remove()
+      root.footEl = undefined
+      return
+    }
+    if (!root.footEl) {
+      const foot = document.createElement('div')
+      foot.className = 'layer-foot'
+      root.el.appendChild(foot)
+      root.footEl = foot
+    }
+    root.footEl.textContent = text
   }
 
   /**
@@ -879,11 +934,12 @@ export class Layers {
     if (o.overHost || this.menuOverHost) box.classList.add('layer-over-host')
     box.setAttribute('role', 'dialog')
     box.style.width = `${o.width}px`
+    let headEl: HTMLElement | undefined
     if (o.title) {
-      const head = document.createElement('div')
-      head.className = 'layer-head'
-      head.textContent = o.title
-      box.appendChild(head)
+      headEl = document.createElement('div')
+      headEl.className = 'layer-head'
+      headEl.textContent = o.title
+      box.appendChild(headEl)
     }
     let input: HTMLInputElement | null = null
     if (o.searchable && !o.form) {
@@ -900,11 +956,12 @@ export class Layers {
     // 没搜索框的子面板要能把键盘焦点收进来（防止打字漏回编辑器）
     list.tabIndex = -1
     box.appendChild(list)
+    let footEl: HTMLElement | undefined
     if (o.footer) {
-      const foot = document.createElement('div')
-      foot.className = 'layer-foot'
-      foot.textContent = o.footer
-      box.appendChild(foot)
+      footEl = document.createElement('div')
+      footEl.className = 'layer-foot'
+      footEl.textContent = o.footer
+      box.appendChild(footEl)
     }
     const level: MenuLevel = {
       el: box,
@@ -924,6 +981,8 @@ export class Layers {
       searchable: o.searchable,
       width: o.width,
       ...(o.title !== undefined ? { title: o.title } : {}),
+      ...(headEl ? { headEl } : {}),
+      ...(footEl ? { footEl } : {}),
     }
     if (input) {
       const el = input

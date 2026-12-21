@@ -26,10 +26,12 @@ export const TRIGGER_QUERY_MAX = 20
 
 export interface TriggerHit {
   ch: TriggerChar
-  /** 触发字符在「光标前的投影文本」里的下标 */
+  /** 触发字符在「光标前的投影文本」里的下标（`##` 时指向第一个 `#`） */
   from: number
   /** 触发字符与光标之间的那段字 */
   query: string
+  /** 连续两个半角 `#`（`##`）切到的仅实例模式；退格删掉一个 `#` 即回普通 `#` */
+  instanceOnly?: boolean
 }
 
 /**
@@ -41,6 +43,34 @@ export interface TriggerHit {
 export interface TriggerRule {
   ch: TriggerChar
   match: (text: string, at: number) => string | null
+  matchHit?: (text: string, at: number) => Omit<TriggerHit, 'ch'> | null
+}
+
+function matchHashHit(text: string, at: number): Omit<TriggerHit, 'ch'> | null {
+  // 开头判据与「`#名字` 挨着什么才算敲完」共用一份（`hashStartAt`）：
+  // URL fragment 不算；**前面挨着字也算**（`中文#名`、`C#`），这样不必先敲空格
+  if (!hashStartAt(text, at)) return null
+  const isDouble = at > 0 && text[at - 1] === '#'
+  if (isDouble) {
+    // 只认恰好两个连续半角 `#`：`###` 留给 Markdown 标题快捷输入，不切仅实例模式
+    if (at >= 2 && text[at - 2] === '#') return null
+    if (!hashStartAt(text, at - 1)) return null
+  }
+  const start = isDouble ? at - 1 : at
+  const rest = text.slice(at + 1)
+  // 光一个 `#` 或 `##`：名字还没开始敲。浮层这时就该出现（后面先空一格就不算语法了）
+  if (rest.length === 0) {
+    return isDouble ? { from: start, query: '', instanceOnly: true } : { from: start, query: '' }
+  }
+  const hit = trailingHashTag(text, { allowEnd: true })
+  if (!hit || hit.from !== at) return null
+  // 标点分隔符已经落进正文 ⇒ `#名` 敲完了（空白不算分隔符：名字带空格合法），
+  // 这一段不再是「正在输入的查询词」
+  if (hit.to !== text.length) return null
+  if (hit.name.length > TRIGGER_QUERY_MAX) return null
+  return isDouble
+    ? { from: start, query: hit.name, instanceOnly: true }
+    : { from: start, query: hit.name }
 }
 
 export const TRIGGER_RULES: readonly TriggerRule[] = [
@@ -56,25 +86,8 @@ export const TRIGGER_RULES: readonly TriggerRule[] = [
   },
   {
     ch: '#',
-    match: (text, at) => {
-      // 开头判据与「`#名字` 挨着什么才算敲完」共用一份（`hashStartAt`）：
-      // URL fragment 不算；**前面挨着字也算**（`中文#名`、`C#`），这样不必先敲空格
-      if (!hashStartAt(text, at)) return null
-      const rest = text.slice(at + 1)
-      // 光一个 `#`：名字还没开始敲。浮层这时就该出现（`#` 之后先空一格就不算语法了）
-      if (rest.length === 0) {
-        // `##`：后一个 `#` 不是新的语法开头（`#` 之后又一个 `#` 不算）
-        if (at > 0 && text[at - 1] === '#') return null
-        return ''
-      }
-      const hit = trailingHashTag(text, { allowEnd: true })
-      if (!hit || hit.from !== at) return null
-      // 标点分隔符已经落进正文 ⇒ `#名` 敲完了（空白不算分隔符：名字带空格合法），
-      // 这一段不再是「正在输入的查询词」
-      if (hit.to !== text.length) return null
-      if (hit.name.length > TRIGGER_QUERY_MAX) return null
-      return hit.name
-    },
+    match: (text, at) => matchHashHit(text, at)?.query ?? null,
+    matchHit: matchHashHit,
   },
   {
     ch: '@',
@@ -108,6 +121,10 @@ export function detectTrigger(text: string, opts: { composing?: boolean } = {}):
     }
   }
   if (!rule || at < 0) return null
+  if (rule.matchHit) {
+    const hit = rule.matchHit(text, at)
+    return hit ? { ch: rule.ch, ...hit } : null
+  }
   const query = rule.match(text, at)
   if (query === null) return null
   return { ch: rule.ch, from: at, query }

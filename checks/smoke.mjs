@@ -17723,7 +17723,7 @@ await check(
 )
 
 await check(
-  'T113 `#` 浮层的实例行：选已有记录 ⇒ 指向那条记录（不新建）；删正文里那枚只摘引用，记录还在',
+  'T113 `#` 浮层的分组顺序与实例行：标签先于实例；选已有记录 ⇒ 指向那条记录（不新建）；删正文里那枚只摘引用，记录还在',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -17731,8 +17731,8 @@ await check(
 
     /**
      * 「实例」是**这个标签的一次出现**：同一条记录可以被提及很多次，每次插入的都是一枚
-     * 指向**同一条记录**的 `ref` run。所以这一条要能回答两件事：
-     *   ① 实例行排在标签类之前（有实例时，默认 Enter 是提及那条记录，不是引用类）；
+     * 指向**同一条记录**的 `ref` run。这里同时钉住两件事：
+     *   ① 固定分组顺序：标签 > 页面 > 实例（不再把实例排在标签前）；
      *   ② 选实例**不新建**记录/标签，删掉正文里那一枚也**不删记录**（对象库心智）。
      */
     const target = await page.evaluate(() => {
@@ -17744,7 +17744,7 @@ await check(
     await page.waitForTimeout(80)
     await page.keyboard.type('#检索丙')
     await page.waitForTimeout(200)
-    // 首次是「新建标签 ＋ 新实例」：⇧↵；之后有实例行时 ↵ 才是「引用已有记录」
+    // 首次是「新建标签 ＋ 新实例」：⇧↵；之后有实例行时按 ↓ 选中实例再 ↵ 提及已有记录
     await page.keyboard.press('Shift+Enter')
     await page.waitForTimeout(220)
 
@@ -17764,18 +17764,23 @@ await check(
     assert(made.tagId !== '' && made.recordId !== '', `前置：应已建出标签与记录：${JSON.stringify(made)}`)
     assert(made.recordId !== made.tagId, `露面应指向记录，不是标签类：${JSON.stringify(made)}`)
 
-    // 再提一次：有实例时实例行排在标签类之前、且带按键徽标
+    // 再提一次：固定顺序为标签 > 页面 > 实例；标签行在首，实例行紧随其后且 hint 标明所属标签
     await page.evaluate((id) => window.__qua.focusBlock(id, 9999), target)
     await page.keyboard.type(' #检索丙')
     await page.waitForTimeout(220)
     const rows = await layerRows(page)
     const sameLabel = rows.filter((r) => r.label === '#检索丙')
-    assert(sameLabel.length === 2, `候选里应有「实例」与「标签类」两行：${JSON.stringify(rows.slice(0, 6))}`)
+    assert(sameLabel.length === 2, `候选里应有「标签类」与「实例」两行：${JSON.stringify(rows.slice(0, 6))}`)
     assert(
-      rows[0].label === '#检索丙' && rows[0].hint.includes('#检索丙') && rows[0].key !== '',
-      `第一行应是实例（hint 标明标签、带按键徽标）：${JSON.stringify(rows.slice(0, 3))}`,
+      rows[0].label === '#检索丙' && !rows[0].hint.includes('#检索丙'),
+      `第一行应是标签类：${JSON.stringify(rows.slice(0, 3))}`,
+    )
+    assert(
+      rows[1].label === '#检索丙' && rows[1].hint.includes('#检索丙') && rows[1].key !== '',
+      `第二行应是实例（hint 标明标签、带按键徽标）：${JSON.stringify(rows.slice(0, 3))}`,
     )
 
+    await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     await page.waitForTimeout(220)
 
@@ -17812,7 +17817,80 @@ await check(
     assert(removed.recordAlive, '删引用不该删记录（对象库心智）')
 
     await ctx.close()
-    return `实例行先于标签类；选它 ⇒ 两枚露面都指向同一条记录、零新建；删一枚 ⇒ 记录仍在`
+    return `标签先于实例；↓ 选实例 ⇒ 两枚露面都指向同一条记录、零新建；删一枚 ⇒ 记录仍在`
+  },
+)
+
+await check(
+  'T113b `##` 仅实例模式与行首 `## ` 标题快捷输入互不干扰',
+  async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+
+    const target = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type('#检索丁')
+    await page.waitForTimeout(200)
+    await page.keyboard.press('Shift+Enter')
+    await page.waitForTimeout(220)
+
+    // `##检索丁`：仅列实例，不列标签/页面/新建行；退格删一个 `#` 回普通搜索；选中时消费两个 `#` 与查询词
+    await page.evaluate((id) => window.__qua.focusBlock(id, 9999), target)
+    await page.keyboard.type(' ##检索丁')
+    await page.waitForTimeout(220)
+    const onlyRows = await layerRows(page)
+    assert(onlyRows.length === 1 && onlyRows[0].label === '#检索丁' && onlyRows[0].hint.includes('#检索丁'), `## 仅列实例：${JSON.stringify(onlyRows)}`)
+
+    // 退格一个 `#` 回普通 `#` 模式（标签行重现）
+    const backId = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type('##')
+    await page.waitForTimeout(160)
+    await page.keyboard.press('Backspace')
+    await page.waitForTimeout(160)
+    const normalRows = await layerRows(page)
+    assert(normalRows.some((r) => r.label === '#检索丁' && !r.hint.includes('#检索丁')), `退格一个 # 应回普通标签列表：${JSON.stringify(normalRows.slice(0, 5))}`)
+
+    // 回到 `##检索丁` 并 Enter：完整消费两个 `#` 与查询词，不残留 `#`
+    await page.evaluate((id) => window.__qua.focusBlock(id, 9999), backId)
+    await page.keyboard.type('#检索丁')
+    await page.waitForTimeout(200)
+    const beforePick = await layerRows(page)
+    assert(beforePick.length === 1 && beforePick[0].hint.includes('#检索丁'), `重输第二个 # 应回到仅实例模式：${JSON.stringify(beforePick)}`)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(200)
+    const pickedText = await page.evaluate((id) => window.__qua.allBlocks().find((x) => x.id === id)?.text ?? '', backId)
+    assert(!pickedText.includes('#'), `选中后不应残留 # 或 ##：${JSON.stringify(pickedText)}`)
+
+    // 行首 `## ` 仍正常转换为标题
+    const headId = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type('## 标题测试')
+    await page.waitForTimeout(200)
+    const head = await page.evaluate((id) => {
+      const b = window.__qua.allBlocks().find((x) => x.id === id)
+      return { style: b?.props?._style ?? '', text: b?.text ?? '' }
+    }, headId)
+    assert(head.style === 'h' && head.text === '标题测试', `行首 ## 空格仍应转为标题：${JSON.stringify(head)}`)
+
+    await ctx.close()
+    return `## 仅列实例并完整消费、退格回普通 #、行首 ## 空格仍转标题`
   },
 )
 
