@@ -8,6 +8,21 @@
 import type { CliAgentId } from './config.ts'
 import { extractAiErrorText } from './provider.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './output-speed.ts'
+import {
+  aiUsageFromExtra,
+  mergeTokenUsageExtras,
+  normalizeClaudeUsage,
+  normalizeCodexUsage,
+  normalizeDshUsage,
+  normalizeHttpUsage,
+  normalizeOpenCodeStepUsage,
+  normalizePiUsage,
+  type AiUsageExtra,
+} from './token-usage.ts'
+import {
+  applyAiSubagentEvent, normalizeAiSubagentEvent,
+  type AiSubagentEvent, type AiSubagentInfo, type AiSubagentStatus,
+} from './subagents.ts'
 
 export type AiToolStatus = 'running' | 'awaiting-approval' | 'success' | 'failed' | 'denied'
 
@@ -35,11 +50,14 @@ export type AiStreamEvent =
   }
   | { type: 'reset' }
   | { type: 'status'; state: 'reconnecting' }
+  | AiSubagentEvent
 
 export interface AssistantStreamState {
   text: string
   reasoning: string
   tools: AiToolInfo[]
+  /** 提供方原生子代理的真实进度与回复（与主回答隔离，按 id 去重） */
+  subagents: AiSubagentInfo[]
   approvalTool: string | null
   /** 最近一次真实事件种类；未收到任何事件时为 none */
   lastKind: 'none' | 'text' | 'reasoning' | 'tool'
@@ -53,7 +71,7 @@ export const AI_STREAM_TOOLS_MAX = 64
 export const AI_TOOL_FIELD_MAX = 600
 
 export function createAssistantStreamState(): AssistantStreamState {
-  return { text: '', reasoning: '', tools: [], approvalTool: null, lastKind: 'none', notice: null }
+  return { text: '', reasoning: '', tools: [], subagents: [], approvalTool: null, lastKind: 'none', notice: null }
 }
 
 function clipText(text: string, max: number): string {
@@ -103,6 +121,7 @@ export function normalizeAiStreamEvent(raw: unknown): AiStreamEvent | null {
   const o = raw as Record<string, unknown>
   if (o.type === 'reset') return { type: 'reset' }
   if (o.type === 'status' && o.state === 'reconnecting') return { type: 'status', state: 'reconnecting' }
+  if (o.type === 'subagent') return normalizeAiSubagentEvent(o)
   if (o.type === 'text' && typeof o.delta === 'string') {
     return o.delta === '' ? null : { type: 'text', delta: clipText(o.delta, AI_STREAM_TEXT_MAX) }
   }
@@ -148,6 +167,10 @@ export function applyAiStreamEvent(
   if (!event) return state
   if (event.type === 'reset') return createAssistantStreamState()
   if (event.type === 'status') return { ...state, notice: 'reconnecting' }
+  if (event.type === 'subagent') {
+    const subagents = applyAiSubagentEvent(state.subagents, event)
+    return subagents === state.subagents ? state : { ...state, subagents }
+  }
   if (event.type === 'text') {
     return { ...state, text: clipText(state.text + event.delta, AI_STREAM_TEXT_MAX), notice: null, lastKind: 'text' }
   }
@@ -248,7 +271,7 @@ export interface ChatSseDecoder {
   complete(): boolean
   result(options?: { allowTruncated?: boolean }): {
     text: string | null
-    usage?: { input?: number; output?: number }
+    usage?: AiUsageTokens
   }
 }
 
@@ -326,7 +349,7 @@ export function createChatSseDecoder(): ChatSseDecoder {
   let capturedErrorText = ''
   let text = ''
   let messageText = ''
-  let usage: { input?: number; output?: number } | undefined
+  let usage: AiUsageTokens | undefined
 
   const noteError = (value: unknown): void => {
     const raw = errorTextOf(value)
@@ -353,7 +376,8 @@ export function createChatSseDecoder(): ChatSseDecoder {
     if (failed) return
     const rawUsage = o.usage
     if (rawUsage && typeof rawUsage === 'object' && !Array.isArray(rawUsage)) {
-      const next = normalizeAiUsage(rawUsage)
+      const extra = normalizeHttpUsage(rawUsage, 'http.sse.usage')
+      const next = aiUsageFromExtra(extra) ?? normalizeAiUsage(rawUsage)
       if (next) usage = next
     }
     const choices = o.choices
@@ -485,6 +509,10 @@ export interface CliStreamDecoder {
   usage(): AiUsageTokens | undefined
   /** 终止错误事件摘要（仅用于失败分类，不直接上屏） */
   errorText(): string
+  /** 仅收到合法结构化协议帧且无未识别 stdout 文本（用于空正文工具轮放行判据） */
+  structuredOnly(): boolean
+  /** 未识别的 stdout 行（供空正文工具轮分类，不伪造正文） */
+  strayText(): string
 }
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -607,19 +635,79 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   let piFinalText: string | null = null
   let toolSeq = 0
   const itemTexts = new Map<string, string>()
+  /** Claude：task_started 的 tool_use_id → task_id（子帧 parent_tool_use_id 归属） */
+  const claudeTaskByTool = new Map<string, string>()
+  const claudeChildStreamed = new Map<string, string>()
+  /** Codex：已由 collabAgentToolCall / subAgentActivity 证实的子线程 id */
+  const codexSubagentIds = new Set<string>()
+  const codexStatusOf = (raw: string): AiSubagentStatus | undefined => {
+    if (raw === 'pendingInit' || raw === 'running') return 'running'
+    if (raw === 'completed') return 'completed'
+    if (raw === 'errored' || raw === 'notFound') return 'failed'
+    if (raw === 'interrupted' || raw === 'shutdown') return 'cancelled'
+    return undefined
+  }
+  const emitSubagent = (event: Omit<AiSubagentEvent, 'type'>): void => {
+    events.push({ type: 'subagent', ...event })
+  }
   let openCodeMode: 'pending' | 'json' | 'plain' = 'pending'
   let openCodeBuf = ''
   let openCodeFailed = false
   let openCodeToolSeq = 0
   const openCodeParts = new Map<string, { text: string; mode: 'unknown' | 'delta' | 'cumulative' }>()
+  const strayLines: string[] = []
+  let strayChars = 0
   let failed = false
   const terminalErrors: string[] = []
   let usage: AiUsageTokens | undefined
+  let usageExtra: AiUsageExtra | undefined
+  const seenOpenCodeSteps = new Set<string>()
+  const seenPiMessages = new Set<string>()
+  const syncUsageFromExtra = (): void => {
+    const merged = aiUsageFromExtra(usageExtra)
+    if (merged) usage = merged
+  }
   const recordUsage = (raw: unknown): void => {
+    const extra = agent === 'claude'
+      ? normalizeClaudeUsage(raw)
+      : agent === 'codex'
+        ? normalizeCodexUsage(raw)
+        : agent === 'deepseek-harness'
+          ? normalizeDshUsage(raw)
+          : undefined
+    if (extra) {
+      usageExtra = extra
+      syncUsageFromExtra()
+      return
+    }
     const next = normalizeAiUsage(raw)
     if (next) usage = next
   }
-  const accumulateUsage = (raw: unknown): void => {
+  const accumulateUsage = (raw: unknown, dedupeKey?: string): void => {
+    if (agent === 'opencode') {
+      if (dedupeKey !== undefined) {
+        if (seenOpenCodeSteps.has(dedupeKey)) return
+        seenOpenCodeSteps.add(dedupeKey)
+      }
+      const extra = normalizeOpenCodeStepUsage(raw)
+      if (extra) {
+        usageExtra = mergeTokenUsageExtras(usageExtra, extra)
+        syncUsageFromExtra()
+        return
+      }
+    } else if (agent === 'pi' || agent === 'oh-my-pi') {
+      if (dedupeKey !== undefined) {
+        if (seenPiMessages.has(dedupeKey)) return
+        seenPiMessages.add(dedupeKey)
+      }
+      const source = agent === 'oh-my-pi' ? 'oh-my-pi.message_end.usage' : 'pi.message_end.usage'
+      const extra = normalizePiUsage(raw, agent, source)
+      if (extra) {
+        usageExtra = mergeTokenUsageExtras(usageExtra, extra)
+        syncUsageFromExtra()
+        return
+      }
+    }
     const next = normalizeAiUsage(raw)
     if (!next) return
     const prev = usage
@@ -668,9 +756,60 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
     return full
   }
 
-  const handleCodexItem = (eventType: string, item: Record<string, unknown>): void => {
+  const handleCodexItem = (eventType: string, item: Record<string, unknown>, threadId = ''): void => {
     const type = typeof item.type === 'string' ? item.type : ''
     const id = typeof item.id === 'string' && item.id !== '' ? item.id : `item-${itemTexts.size + 1}`
+    if (type === 'collabAgentToolCall') {
+      const receiverIds = Array.isArray(item.receiverThreadIds)
+        ? item.receiverThreadIds.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+        : []
+      for (const receiver of receiverIds) {
+        codexSubagentIds.add(receiver)
+        emitSubagent({ id: receiver, status: 'running' })
+      }
+      const states = objectField(item.agentsStates)
+      if (states) {
+        for (const [childId, rawState] of Object.entries(states)) {
+          const state = objectField(rawState)
+          if (!state) continue
+          codexSubagentIds.add(childId)
+          const status = codexStatusOf(typeof state.status === 'string' ? state.status : '')
+          const message = typeof state.message === 'string' && state.message.trim() !== '' ? state.message : undefined
+          emitSubagent({
+            id: childId,
+            ...(status !== undefined ? { status } : {}),
+            ...(message !== undefined && status !== 'failed' ? { text: message } : {}),
+            ...(message !== undefined && status === 'failed' ? { error: message } : {}),
+          })
+        }
+      }
+      return
+    }
+    if (type === 'subAgentActivity') {
+      const agentId = typeof item.agentThreadId === 'string' ? item.agentThreadId.trim() : ''
+      if (agentId === '') return
+      const kind = typeof item.kind === 'string' ? item.kind : ''
+      const path = typeof item.agentPath === 'string' && item.agentPath.trim() !== '' ? item.agentPath.trim() : undefined
+      if (kind === 'started') {
+        codexSubagentIds.add(agentId)
+        emitSubagent({ id: agentId, ...(path !== undefined ? { name: path } : {}), status: 'running' })
+      } else if (codexSubagentIds.has(agentId)) {
+        if (kind === 'completed') emitSubagent({ id: agentId, status: 'completed' })
+        else if (kind === 'interrupted') emitSubagent({ id: agentId, status: 'cancelled' })
+      }
+      return
+    }
+    if (threadId !== '' && codexSubagentIds.has(threadId)) {
+      // 子线程自己的事件不得混入主回答或改写主最终正文
+      if (type === 'agent_message') {
+        const value = typeof item.text === 'string' ? item.text : typeof item.message === 'string' ? item.message : null
+        if (value !== null) {
+          const delta = suffixFor(`sub:${threadId}:${id}`, value)
+          if (delta !== '') emitSubagent({ id: threadId, delta })
+        }
+      }
+      return
+    }
     if (type === 'error') {
       const warning = item.severity === 'warning'
       recordCliError(item.message ?? item, warning)
@@ -723,6 +862,46 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
 
   const handleClaude = (o: Record<string, unknown>): void => {
     const type = typeof o.type === 'string' ? o.type : ''
+    const parentTool = typeof o.parent_tool_use_id === 'string' && o.parent_tool_use_id !== ''
+      ? o.parent_tool_use_id
+      : null
+    const subagentId = parentTool === null
+      ? null
+      : (claudeTaskByTool.get(parentTool) ?? `task-tool:${parentTool}`)
+    if (type === 'system') {
+      const subtype = typeof o.subtype === 'string' ? o.subtype : ''
+      if (subtype === 'task_started' || subtype === 'task_progress' || subtype === 'task_notification') {
+        const taskId = typeof o.task_id === 'string' ? o.task_id.trim() : ''
+        if (taskId === '') return
+        const toolUseId = typeof o.tool_use_id === 'string' ? o.tool_use_id.trim() : ''
+        if (toolUseId !== '') claudeTaskByTool.set(toolUseId, taskId)
+        const description = typeof o.description === 'string' && o.description.trim() !== ''
+          ? o.description.trim()
+          : undefined
+        if (subtype === 'task_started') {
+          emitSubagent({ id: taskId, ...(description !== undefined ? { name: description } : {}), status: 'running' })
+          return
+        }
+        if (subtype === 'task_progress') {
+          // 进度帧只有描述/进度，不得当作子代理正文
+          emitSubagent({ id: taskId, status: 'running' })
+          return
+        }
+        const rawStatus = typeof o.status === 'string' ? o.status.trim().toLowerCase() : ''
+        const status: AiSubagentStatus | undefined = rawStatus === 'completed' ? 'completed'
+          : rawStatus === 'failed' ? 'failed'
+            : rawStatus === 'stopped' || rawStatus === 'cancelled' ? 'cancelled'
+              : undefined
+        const summary = typeof o.summary === 'string' && o.summary.trim() !== '' ? o.summary : ''
+        emitSubagent({
+          id: taskId,
+          ...(status !== undefined ? { status } : {}),
+          ...(summary !== '' ? { text: summary } : {}),
+        })
+        return
+      }
+      return
+    }
     if (type === 'error') {
       recordCliError(o.error ?? o.message ?? o)
       failed = true
@@ -737,16 +916,24 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         const delta = objectField(inner.delta)
         if (!delta) return
         if (delta.type === 'text_delta' && typeof delta.text === 'string') {
-          claudeStreamedForMessage += delta.text
-          emitText(delta.text)
+          if (subagentId !== null) {
+            const prev = claudeChildStreamed.get(subagentId) ?? ''
+            claudeChildStreamed.set(subagentId, prev + delta.text)
+            emitSubagent({ id: subagentId, delta: delta.text })
+          } else {
+            claudeStreamedForMessage += delta.text
+            emitText(delta.text)
+          }
         } else if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
-          claudeThinkingStreamed += delta.thinking
-          emitReasoning(delta.thinking)
+          if (subagentId === null) {
+            claudeThinkingStreamed += delta.thinking
+            emitReasoning(delta.thinking)
+          }
         } else if (delta.type === 'reasoning_delta') {
           const value = typeof delta.reasoning === 'string' ? delta.reasoning
             : typeof delta.text === 'string' ? delta.text
               : typeof delta.thinking === 'string' ? delta.thinking : ''
-          if (value !== '') {
+          if (value !== '' && subagentId === null) {
             claudeThinkingStreamed += value
             emitReasoning(value)
           }
@@ -754,9 +941,13 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
       } else if (innerType === 'content_block_start') {
         const block = objectField(inner.content_block)
         if (block?.type === 'tool_use') {
-          const id = typeof block.id === 'string' && block.id !== '' ? block.id : `tool-${++toolSeq}`
-          const name = typeof block.name === 'string' ? block.name : 'tool'
-          emitTool({ type: 'tool', id, name, status: 'running', ...(block.input !== undefined ? { args: sanitizeToolText(block.input) } : {}) })
+          if (subagentId !== null) {
+            emitSubagent({ id: subagentId, status: 'running' })
+          } else {
+            const id = typeof block.id === 'string' && block.id !== '' ? block.id : `tool-${++toolSeq}`
+            const name = typeof block.name === 'string' ? block.name : 'tool'
+            emitTool({ type: 'tool', id, name, status: 'running', ...(block.input !== undefined ? { args: sanitizeToolText(block.input) } : {}) })
+          }
         }
       }
       return
@@ -773,6 +964,16 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         if (block.type === 'text' && typeof block.text === 'string') fullText += block.text
         else if (block.type === 'thinking' && typeof block.thinking === 'string') fullThinking += block.thinking
         else if (block.type === 'tool_use') toolBlocks.push(block)
+      }
+      if (subagentId !== null) {
+        if (fullText !== '') {
+          const streamed = claudeChildStreamed.get(subagentId) ?? ''
+          const delta = fullText.startsWith(streamed) ? fullText.slice(streamed.length) : (streamed === '' ? fullText : '')
+          if (delta !== '') emitSubagent({ id: subagentId, delta })
+          claudeChildStreamed.set(subagentId, fullText)
+        }
+        if (toolBlocks.length > 0) emitSubagent({ id: subagentId, status: 'running' })
+        return
       }
       if (fullText !== '') {
         let delta = ''
@@ -805,6 +1006,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
       return
     }
     if (type === 'user') {
+      if (subagentId !== null) return
       const message = objectField(o.message)
       const content = message && Array.isArray(message.content) ? message.content : []
       for (const rawBlock of content) {
@@ -822,6 +1024,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
       return
     }
     if (type === 'result') {
+      if (subagentId !== null) return
       const isError = o.is_error === true || (typeof o.subtype === 'string' && /^error/i.test(o.subtype))
       if (isError) {
         recordCliError(o.error ?? o.result ?? o.message ?? o)
@@ -973,7 +1176,8 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         failed = false
         terminalErrors.length = 0
       }
-      accumulateUsage(message.usage)
+      const piMsgId = stringField(o, 'id') || stringField(message, 'id')
+      accumulateUsage(message.usage, piMsgId !== '' ? piMsgId : undefined)
       piFinalText = fullText
       return
     }
@@ -1054,7 +1258,8 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
     }
     if (type === 'step_finish') {
       const part = objectField(o.part)
-      accumulateUsage(part?.tokens ?? o.tokens)
+      const stepId = part ? stringField(part, 'id') : stringField(o, 'id', 'partID')
+      accumulateUsage(part?.tokens ?? o.tokens, stepId !== '' ? stepId : undefined)
       return
     }
     if (type === 'retry' || type === 'step_start'
@@ -1138,9 +1343,18 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   }
 
   const processOpenCodeLine = (line: string): void => {
+    if (line.trim() === '') return
     const o = parseJsonLine(line)
-    if (!o) return
-    if (typeof o.type !== 'string') return
+    if (!o || typeof o.type !== 'string' || o.type === '') {
+      if (strayLines.length < 4 && strayChars < 4000) {
+        const clean = sanitizeToolText(line, 2000)
+        if (clean !== '') {
+          strayLines.push(clean)
+          strayChars += clean.length
+        }
+      }
+      return
+    }
     handleOpenCodeEvent(o)
   }
 
@@ -1215,7 +1429,8 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         return
       }
       if (eventType === 'turn.completed') recordUsage(o.usage)
-      if (item) handleCodexItem(eventType, item)
+      const threadId = typeof o.threadId === 'string' ? o.threadId : ''
+      if (item) handleCodexItem(eventType, item, threadId)
       else if (o.type === 'agent_reasoning' || o.type === 'reasoning') {
         const value = reasoningTextOf(o)
         if (value !== '') emitReasoning(value)
@@ -1344,6 +1559,12 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
     },
     usage() {
       return usage ? { ...usage } : undefined
+    },
+    structuredOnly() {
+      return sawStructured && strayLines.length === 0
+    },
+    strayText() {
+      return strayLines.join(' ')
     },
   }
 }

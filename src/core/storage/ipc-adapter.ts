@@ -150,6 +150,10 @@ export interface LibraryBridge {
   /** 读取 CLI Agent 的实际额度（主进程读官方 CLI/凭据；只回窗口与失败码） */
   aiQuotaRead?(req: { configId: string; agent?: string; command?: string }): Promise<unknown>
   aiCancel?(runId: string): void
+  /** 释放主进程保留的迟到子代理 carryover（停止/删除/换库/退出） */
+  aiReleaseSubagents?(req: { conversationId?: string; runId?: string; all?: boolean; reason?: string }): void
+  /** 订阅父轮结束后才到达的子代理 carryover 事件 */
+  onAiSubagentLate?(cb: (payload: unknown) => void): (() => void) | void
   aiChat?(req: {
     runId?: string
     configId: string
@@ -161,6 +165,8 @@ export interface LibraryBridge {
     temperature?: number
     /** 思考档位 option id；缺省/空串不发送扩展参数 */
     reasoning?: string
+    /** 原生 Agent 模式意图（仅真实声明可选的模式） */
+    mode?: string
     /** 本次 run 的 MCP 作用域；HTTP 提供商忽略 */
     mcpScope?: 'none' | 'read' | 'write'
     /** 需同意档：本轮写工具产出提案（草稿），结束时由用户审阅后应用 */
@@ -168,14 +174,56 @@ export interface LibraryBridge {
     images?: { mime: string; dataUrl: string }[]
     /** 显式请求增量流（需同时带 runId） */
     stream?: boolean
+    /** 原生提供方续接请求（只带库/旧绑定/续接成功后的当前增量） */
+    nativeSession?: unknown
+    /** 迟到子代理 carryover 归属（仅库 + 对话 id；实例/原轮由主进程推导） */
+    carryover?: unknown
     /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
     agent?: string
     command?: string
+    /** 通用 ACP 实例 id；主进程按受信注册表解析命令，不信任请求里的命令参数 */
+    acpInstanceId?: string
     web?: unknown
     externalMcp?: unknown
+    /** 父助手会话所属库与会话 id（只随助手请求传递；委派归属与恢复用） */
+    libraryId?: string
+    assistantSessionId?: string
+    /** 显式允许委派工具：只在助手的显式请求上置 true，全局 MCP/普通笔记内容永不携带 */
+    delegation?: boolean
+    /** 子对话续接归属（仅用于 Token 用量归属，不影响权限或委派） */
+    parentSessionId?: string
+    parentTaskId?: string
   }): Promise<unknown>
   /** 订阅主进程增量流事件；返回取消订阅函数 */
   onAiStream?(cb: (payload: unknown) => void): (() => void) | void
+  /** 助手会话委派任务完成唤醒通知（只发给发起任务的会话所在窗口） */
+  onAiDelegation?(cb: (payload: unknown) => void): (() => void) | void
+  /** 绑定当前活动助手会话，领取重启/断线后的未送达委派完成通知 */
+  aiDelegationBind?(info: { sessionId: string; libraryId: string }): Promise<unknown>
+  /** 父会话真正接收唤醒（模型调用开始）后的确认；按 deliveryId 幂等 */
+  aiDelegationAccept?(info: {
+    deliveryId: string
+    taskIds: readonly string[]
+    sessionId: string
+    libraryId: string
+  }): Promise<unknown>
+  /** 父会话拒绝/放弃唤醒；retryable 原因回 pending，其余 disposed */
+  aiDelegationReject?(info: {
+    deliveryId: string
+    sessionId: string
+    libraryId: string
+    reason: string
+  }): Promise<unknown>
+  /** 读取原会话的委派任务状态/结果（复用主进程任务记录，不复制子会话历史） */
+  aiDelegationList?(info: { sessionId: string; libraryId: string }): Promise<unknown>
+  /** 停止自己会话运行中的委派任务（复用主进程取消能力） */
+  aiDelegationCancel?(info: { taskId: string; sessionId: string; libraryId: string }): Promise<unknown>
+  /** 用户关闭委派开关：处置该库未送达唤醒 */
+  aiDelegationDisable?(info: { libraryId: string }): Promise<unknown>
+  /** 读取当前库的 Token 用量统计元数据（按库隔离；不含正文/凭据） */
+  aiUsageList?(info: { libraryId: string }): Promise<unknown>
+  /** 清空当前库的 Token 用量统计元数据 */
+  aiUsageClear?(info: { libraryId: string }): Promise<unknown>
   /** 读取本地附件路径（只回 base64/受控错误，不把任意路径读面直接交渲染层） */
   attachmentReadPath?(path: string): Promise<unknown>
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
@@ -188,6 +236,10 @@ export interface LibraryBridge {
   aiMcpProbe?(server: unknown): Promise<unknown>
   /** 检测本机 CLI Agent（只返回状态/版本/模型名，不返回任何凭据）；force 绕过模型发现缓存 */
   aiAgentsDetect?(overrides?: Record<string, string>, force?: boolean): Promise<unknown>
+  /** 探测已启用的通用 ACP 实例能力（只发 initialize + 空 session/new，不回传凭据） */
+  aiAcpProbe?(instance: unknown): Promise<unknown>
+  /** 把用户手动配置的 ACP 实例表同步给主进程（聊天只按 id 解析，不信任请求里的命令） */
+  aiAcpRegistrySync?(instances: unknown): Promise<unknown>
   /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
   aiAgentLogin?(id: string, command?: string): Promise<unknown>
   onAiQuestionRequest?(cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) | void

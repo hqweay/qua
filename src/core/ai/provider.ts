@@ -45,9 +45,11 @@ export interface AiChatRequest {
   stream?: boolean
 }
 
+import type { AiUsageTokens } from './token-usage.ts'
+
 /** 一次对话的结果 */
 export type AiChatResult =
-  | { ok: true; text: string; usage?: { input?: number; output?: number } }
+  | { ok: true; text: string; usage?: AiUsageTokens }
   | { ok: false; reason: AiFailure; detail?: string }
 
 /** 超时发生的阶段（封闭集，只供诊断记录，不改变失败码或 UI 文案） */
@@ -69,7 +71,7 @@ export interface AiRunStats {
  */
 export type AiFailure =
   | 'no-config' | 'no-key' | 'auth' | 'bad-model' | 'rate-limited' | 'quota' | 'network' | 'bad-response' | 'timeout'
-  | 'bad-args' | 'reasoning-rejected' | 'connection-interrupted' | 'cancelled'
+  | 'bad-args' | 'reasoning-rejected' | 'mode-unavailable' | 'mode-rejected' | 'connection-interrupted' | 'cancelled'
 
 /** WebSocket 连接达到上限/响应帧超时/流瞬断：可安全换连接重试的封闭判据（不匹配慢超时） */
 const TRANSIENT_AI_CONNECTION_RE = new RegExp(

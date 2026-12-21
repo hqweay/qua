@@ -238,6 +238,18 @@ const qua = {
   aiProbe: (cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/probe', cfg),
   aiCancel: (runId: string) => ipcRenderer.send('qua:ai/cancel', runId),
+  aiReleaseSubagents: (req: { conversationId?: string; runId?: string; all?: boolean; reason?: string }): void => {
+    ipcRenderer.send('qua:ai/subagent-release', req)
+  },
+  /** 主进程在父轮结束后推来的子代理 carryover 事件（按库/对话/原轮归属） */
+  onAiSubagentLate: (cb: (payload: unknown) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+      cb(raw)
+    }
+    ipcRenderer.on('qua:ai/subagent-late', listener)
+    return () => ipcRenderer.removeListener('qua:ai/subagent-late', listener)
+  },
   /** 主进程按 `qua:ai/stream` 推来的增量事件（仅含 runId 与事件本体；渲染层再按 runId 归属会话） */
   onAiStream: (cb: (payload: unknown) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
@@ -259,6 +271,7 @@ const qua = {
     json?: boolean
     temperature?: number
     reasoning?: string
+    mode?: string
     /** 本次 run 的 MCP 作用域；HTTP 提供商忽略 */
     mcpScope?: 'none' | 'read' | 'write'
     /** 需同意档：本轮写工具产出提案（草稿），结束时由用户审阅后应用 */
@@ -266,12 +279,52 @@ const qua = {
     images?: { mime: string; dataUrl: string }[]
     /** 显式请求增量流：主进程通过 `qua:ai/stream` 回推同一 runId 的事件 */
     stream?: boolean
+    /** 原生提供方续接请求（只带库/旧绑定/续接成功后的当前增量） */
+    nativeSession?: unknown
+    /** 迟到子代理 carryover 归属（库 + 对话 id；实例/原轮由主进程推导） */
+    carryover?: unknown
     /** CLI Agent 后端；有值时主进程直接走已登录的官方 CLI，不走 HTTP */
     agent?: string
     command?: string
+    acpInstanceId?: string
     web?: unknown
     externalMcp?: unknown
+    libraryId?: string
+    assistantSessionId?: string
+    delegation?: boolean
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
+  onAiDelegation: (cb: (payload: unknown) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+      cb(raw)
+    }
+    ipcRenderer.on('qua:ai/delegation', listener)
+    return () => ipcRenderer.removeListener('qua:ai/delegation', listener)
+  },
+  aiDelegationBind: (info: { sessionId: string; libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/delegation/bind', info),
+  aiDelegationAccept: (info: {
+    deliveryId: string
+    taskIds: readonly string[]
+    sessionId: string
+    libraryId: string
+  }): Promise<unknown> => ipcRenderer.invoke('qua:ai/delegation/accept', info),
+  aiDelegationReject: (info: {
+    deliveryId: string
+    sessionId: string
+    libraryId: string
+    reason: string
+  }): Promise<unknown> => ipcRenderer.invoke('qua:ai/delegation/reject', info),
+  aiDelegationList: (info: { sessionId: string; libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/delegation/list', info),
+  aiDelegationCancel: (info: { taskId: string; sessionId: string; libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/delegation/cancel', info),
+  aiDelegationDisable: (info: { libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/delegation/disable', info),
+  aiUsageList: (info: { libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/usage/list', info),
+  aiUsageClear: (info: { libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/usage/clear', info),
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
   aiScanSkills: (): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan'),
@@ -315,6 +368,9 @@ const qua = {
   /** 读取 CLI Agent 的实际额度（只回额度窗口/账户标签/失败码；不含凭据） */
   aiQuotaRead: (req: { configId: string; agent?: string; command?: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/quota/read', req),
+  /** 探测已启用的通用 ACP 实例能力（只发 initialize + 空 session/new，不回传凭据） */
+  aiAcpProbe: (instance: unknown): Promise<unknown> => ipcRenderer.invoke('qua:ai/acp/probe', instance),
+  aiAcpRegistrySync: (instances: unknown): Promise<unknown> => ipcRenderer.invoke('qua:ai/acp/registry', instances),
   /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
   aiAgentLogin: (id: string, command?: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/agents/login', { id, ...(command !== undefined ? { command } : {}) }),

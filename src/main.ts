@@ -21,8 +21,10 @@ import './styles/assistant-permission.css'
 import './styles/assistant-attachments.css'
 import './styles/assistant-chat.css'
 import './styles/assistant-quote-editor.css'
+import './styles/assistant-subagents.css'
 import './styles/assistant-questions.css'
 import './styles/assistant-quota.css'
+import './styles/assistant-usage.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
@@ -122,11 +124,19 @@ import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import type { McpProbeView } from './ui/settings/ai-capabilities.ts'
 import { normalizeExternalMcpServer } from './core/ai/mcp-servers.ts'
 import { normalizeWebPrefs, type WebSearchOutcome, type WebSearchProvider } from './core/ai/web.ts'
-import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, type AiConfig } from './core/ai/config.ts'
+import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, syncAcpConfigs, type AiConfig } from './core/ai/config.ts'
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
+import { sanitizeAcpProbeResult } from './core/ai/acp-probe.ts'
+import { withAcpCapabilities, type AssistantAgentIntent } from './core/ai/assistant-agent.ts'
+import { normalizeNativeSessionBinding, type AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
+import type { DelegatedTaskStatusView } from './core/ai/delegation.ts'
 import { normalizeAiUsage, type AiUsageTokens } from './core/ai/output-speed.ts'
+import {
+  upsertTokenUsageRecord,
+  type TokenUsageRecord,
+} from './core/ai/token-usage.ts'
 import {
   EMPTY_AGENT_SKILL_FILE_SCAN, agentSkillsSnapshot,
   type AgentSkillFileScanResult, type AgentSkillsSnapshot,
@@ -2314,13 +2324,25 @@ async function readQuotaForConfig(cfg: AiConfig): Promise<QuotaSnapshot> {
   return normalizeQuotaSnapshot(raw) ?? quotaFallback(nowIso(), 'probeFailed', 'unexpected')
 }
 
+function syncDelegationPreference(wasEnabled: boolean, enabled: boolean): void {
+  if (wasEnabled === enabled) return
+  if (!enabled && desktopLibraryId !== '') {
+    void LIBRARY_BRIDGE?.aiDelegationDisable?.({ libraryId: desktopLibraryId }).catch(() => null)
+  }
+  assistantHolder.current?.delegationPreferenceChanged()
+}
+
 const aiConfigBase = (): AiConfigDeps => ({
   ai: () => prefs().ai,
   saveAi: (next) => {
-    prefs().ai = next
+    const wasDelegation = prefs().ai.delegation === true
+    const synced = syncAcpConfigs(next)
+    prefs().ai = synced
     scheduleDeviceSave()
     assistantHolder.current?.refresh()
-    LIBRARY_BRIDGE?.aiWebConfig?.(next.web)
+    LIBRARY_BRIDGE?.aiWebConfig?.(synced.web)
+    syncAcpRegistryToMain()
+    syncDelegationPreference(wasDelegation, synced.delegation === true)
   },
   skills: () => skillsSnapshotNow(),
   refreshSkills: () => refreshFileSkillScan(),
@@ -2439,6 +2461,19 @@ const aiConfigBase = (): AiConfigDeps => ({
     const raw = await bridge.aiAgentLogin(id, command).catch(() => null)
     return sanitizeAgentLoginResult(raw)
   },
+  probeAcpInstance: async (instance) => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.aiAcpProbe) return sanitizeAcpProbeResult(null)
+    const raw = await bridge.aiAcpProbe(instance).catch(() => null)
+    const result = sanitizeAcpProbeResult(raw)
+    const next = withAcpCapabilities(prefs().ai, instance, result.ok ? result.capabilities : null)
+    if (next !== prefs().ai) {
+      prefs().ai = next
+      scheduleDeviceSave()
+      assistantHolder.current?.refresh()
+    }
+    return result
+  },
   openMenu: (rows, onPick, title, keepOpen) => {
     layers.openMenu({ rows, title, onPick, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false, keepOpen })
     return { setRows: (next) => layers.setRows(next) }
@@ -2447,6 +2482,12 @@ const aiConfigBase = (): AiConfigDeps => ({
   pickIcon: (anchor, current, onPick, trigger) =>
     panels.propDeps(() => undefined).pickIcon(anchor, current, onPick, trigger),
 })
+function syncAcpRegistryToMain(): void {
+  const instances = prefs().ai.acpInstances ?? []
+  const pending = LIBRARY_BRIDGE?.aiAcpRegistrySync?.(instances)
+  if (pending) void pending.catch(() => null)
+}
+
 let cliAgentBootSynced = false
 /** 启动后后台检测一次 CLI Agent，让助手与默认模型立即看到已登录的 Agent；失败只会清掉旧配置 */
 async function syncCliAgentsOnBoot(): Promise<void> {
@@ -2560,13 +2601,14 @@ function renderRecipeOrToast(recipe: AiRecipe, values: AiRecipeValues): { system
 }
 
 type AiChatFn = NonNullable<LibraryBridge['aiChat']>
-type AiChatResult = { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens } | null
+type AiChatResult = { ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null
 
 /** 问模型一次并收成统一形状：步骤管道要 JSON、文本管道要原文，差别只在 `json` 这一个开关 */
 function makeAiChat(
   aiChat: AiChatFn,
   target: NonNullable<ReturnType<typeof resolveAiTarget>>,
   runId?: string,
+  intent?: AssistantAgentIntent,
 ): (
   system: string,
   user: string,
@@ -2576,8 +2618,11 @@ function makeAiChat(
   images?: readonly { mime: string; dataUrl: string }[],
   stream?: boolean,
   proposal?: boolean,
+  nativeSession?: AgentNativeSessionRequest,
+  carryover?: { libraryId: string; conversationId: string },
+  delegation?: { sessionId: string; libraryId: string; allow: boolean },
 ) => Promise<AiChatResult> {
-  return async (system, user, json, reasoning, mcpScope, images, stream, proposal) => {
+  return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession, carryover, delegation) => {
     const ai = prefs().ai
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
@@ -2589,9 +2634,20 @@ function makeAiChat(
       user,
       json,
       ...(reasoning ? { reasoning } : {}),
+      ...(intent?.mode ? { mode: intent.mode } : {}),
       ...(mcpScope ? { mcpScope } : {}),
       ...(proposal === true ? { proposal: true } : {}),
       ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
+      ...(nativeSession !== undefined ? { nativeSession } : {}),
+      ...(carryover !== undefined ? { carryover } : {}),
+      ...(delegation !== undefined
+        ? {
+            libraryId: delegation.libraryId,
+            assistantSessionId: delegation.sessionId,
+            ...(delegation.allow ? { delegation: true } : {}),
+          }
+        : {}),
+      ...(target.config.acpInstanceId ? { acpInstanceId: target.config.acpInstanceId } : {}),
       ...(target.config.agent ? { agent: target.config.agent } : {}),
       ...(target.config.agent && ai.cliAgents?.[target.config.agent]?.command
         ? { command: ai.cliAgents[target.config.agent]!.command }
@@ -2600,13 +2656,14 @@ function makeAiChat(
       ...(ai.mcpServers?.length ? { externalMcp: ai.mcpServers } : {}),
     }).catch(() => null)
     if (raw === null || typeof raw !== 'object') return null
-    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown; usage?: unknown }
+    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown; usage?: unknown; session?: unknown }
     const usage = normalizeAiUsage(r.usage)
     return {
       ok: typeof r.ok === 'boolean' ? r.ok : undefined,
       text: typeof r.text === 'string' ? r.text : undefined,
       reason: typeof r.reason === 'string' ? r.reason : undefined,
       ...(usage ? { usage } : {}),
+      ...(r.session !== undefined ? { session: r.session } : {}),
     }
   }
 }
@@ -2728,6 +2785,10 @@ function aiReasonText(code: string | undefined): string {
       return t('ui.ai.errBadArgs')
     case 'reasoning-rejected':
       return t('ui.ai.errReasoningRejected')
+    case 'mode-unavailable':
+      return t('ui.ai.errModeUnavailable')
+    case 'mode-rejected':
+      return t('ui.ai.errModeRejected')
     default:
       return t('ui.ai.errIncomplete')
   }
@@ -5605,6 +5666,8 @@ const runProposalInbox = createRunProposalInbox({
   },
 })
 
+let webTokenUsageRecords: TokenUsageRecord[] = []
+
  const assistant = batchEntry({
    blocks, kb, store, workspace: () => ws, flush: flushSave, libraryId: desktopLibraryId,
    loadReadable: (ids) => (readSubtreesComplete(ids) ? undefined : loadSubtreesForExport(ids).then(() => undefined)),
@@ -5636,10 +5699,118 @@ const runProposalInbox = createRunProposalInbox({
   send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
   ai: () => prefs().ai,
   saveAi: next => {
-    prefs().ai = next
+    const wasDelegation = prefs().ai.delegation === true
+    const synced = syncAcpConfigs(next)
+    prefs().ai = synced
     scheduleDeviceSave()
+    syncAcpRegistryToMain()
+    syncDelegationPreference(wasDelegation, synced.delegation === true)
   },
   readQuota: readQuotaForConfig,
+  listTokenUsage: async lib => {
+    try {
+      const bridge = LIBRARY_BRIDGE
+      if (bridge?.aiUsageList) {
+        const raw = await bridge.aiUsageList({ libraryId: lib })
+        if (raw && typeof raw === 'object' && Array.isArray((raw as { records?: unknown }).records)) {
+          return (raw as { records: TokenUsageRecord[] }).records
+        }
+        return []
+      }
+      return webTokenUsageRecords.filter(r => r.libraryId === lib)
+    } catch {
+      return []
+    }
+  },
+  clearTokenUsage: async lib => {
+    try {
+      const bridge = LIBRARY_BRIDGE
+      if (bridge?.aiUsageClear) {
+        await bridge.aiUsageClear({ libraryId: lib })
+        return
+      }
+      webTokenUsageRecords = webTokenUsageRecords.filter(r => r.libraryId !== lib)
+    } catch {
+      /* ignore */
+    }
+  },
+  recordTokenUsage: rec => {
+    if (LIBRARY_BRIDGE?.aiUsageList) return
+    const next = upsertTokenUsageRecord(webTokenUsageRecords, rec)
+    if (next.changed) webTokenUsageRecords = next.records
+  },
+  bindDelegation: info => {
+    void LIBRARY_BRIDGE?.aiDelegationBind?.(info).catch(() => null)
+  },
+  acceptDelegation: async info => {
+    try {
+      const raw = await LIBRARY_BRIDGE?.aiDelegationAccept?.(info)
+      return raw !== null && typeof raw === 'object' && (raw as { ok?: unknown }).ok === true
+    } catch {
+      return false
+    }
+  },
+  rejectDelegation: info => {
+    void LIBRARY_BRIDGE?.aiDelegationReject?.(info).catch(() => null)
+  },
+  listDelegatedTasks: async info => {
+    try {
+      const raw = await LIBRARY_BRIDGE?.aiDelegationList?.(info)
+      if (!raw || typeof raw !== 'object' || (raw as { ok?: unknown }).ok !== true) return []
+      const list = (raw as { result?: { tasks?: unknown } }).result?.tasks
+      if (!Array.isArray(list)) return []
+      const out: DelegatedTaskStatusView[] = []
+      for (const item of list) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+        const t = item as Record<string, unknown>
+        if (typeof t.taskId !== 'string' || t.taskId === '') continue
+        if (typeof t.status !== 'string' || !['running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(t.status)) continue
+        out.push({
+          taskId: t.taskId,
+          childSessionId: typeof t.childSessionId === 'string' ? t.childSessionId : `child-${t.taskId}`,
+          title: typeof t.title === 'string' ? t.title : '',
+          ...(typeof t.task === 'string' && t.task !== '' ? { task: t.task } : {}),
+          ...(typeof t.model === 'string' && t.model !== '' ? { model: t.model } : {}),
+          status: t.status as DelegatedTaskStatusView['status'],
+          workState: t.workState === 'result_available' ? 'result_available' : 'working',
+          summary: typeof t.summary === 'string' ? t.summary : null,
+          error: typeof t.error === 'string' ? t.error : null,
+          createdAt: typeof t.createdAt === 'number' ? t.createdAt : 0,
+          startedAt: typeof t.startedAt === 'number' ? t.startedAt : null,
+          completedAt: typeof t.completedAt === 'number' ? t.completedAt : null,
+          hasPendingChildRuns: false,
+          hasPendingQuestion: false,
+          pendingApproval: null,
+          waitTimedOut: false,
+          ...(typeof t.parentRunId === 'string' && t.parentRunId !== '' ? { parentRunId: t.parentRunId } : {}),
+          ...(typeof t.provider === 'string' && t.provider !== '' ? { provider: t.provider } : {}),
+          ...(t.scope === 'read' || t.scope === 'write' ? { scope: t.scope } : {}),
+          ...(typeof t.proposal === 'boolean' ? { proposal: t.proposal } : {}),
+          ...(() => {
+            const nativeSession = normalizeNativeSessionBinding(t.nativeSession)
+            return nativeSession && nativeSession.libraryId === info.libraryId ? { nativeSession } : {}
+          })(),
+          ...(() => {
+            const usage = normalizeAiUsage(t.usage)
+            return usage ? { usage } : {}
+          })(),
+        })
+      }
+      return out
+    } catch {
+      return []
+    }
+  },
+  cancelDelegatedTask: async info => {
+    try {
+      const raw = await LIBRARY_BRIDGE?.aiDelegationCancel?.(info)
+      if (!raw || typeof raw !== 'object' || (raw as { ok?: unknown }).ok !== true) return false
+      const status = (raw as { result?: { status?: unknown } }).result?.status
+      return typeof status === 'string' && status !== ''
+    } catch {
+      return false
+    }
+  },
   sessions: () => prefs().assistantSessions,
   saveSessions: state => {
     prefs().assistantSessions = state
@@ -5688,12 +5859,19 @@ const runProposalInbox = createRunProposalInbox({
     })
     return typeof off === 'function' ? off : () => {}
   },
-  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal) =>
-    makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId)(
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession, carryover, delegation) =>
+    makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId, intent)(
       system, user, json ?? true, reasoning, mcpScope, images,
-      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal,
+      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession, carryover, delegation,
     ),
   cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
+  releaseSubagents: req => LIBRARY_BRIDGE?.aiReleaseSubagents?.(req),
+  onLateSubagent: listener => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.onAiSubagentLate) return () => {}
+    const off = bridge.onAiSubagentLate(listener)
+    return typeof off === 'function' ? off : () => {}
+  },
   failure: aiReasonText, warn: message => app.toast(message, 'warn'),
   configure: () => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'ai' }),
   locate: id => app.openBlock(id, 'center'), focus: () => ed.focusSelf({ preventScroll: true }),
@@ -5707,6 +5885,9 @@ const runProposalInbox = createRunProposalInbox({
 })
 
 assistantHolder.current = assistant
+window.addEventListener('pagehide', () => {
+  LIBRARY_BRIDGE?.aiReleaseSubagents?.({ all: true, reason: 'session-deleted' })
+})
 blocks.subscribe(() => assistant.blocksChanged())
 syncAiWebConfig()
 configureLinkFavicons({
@@ -5720,6 +5901,7 @@ configureLinkFavicons({
   },
 })
 void syncCliAgentsOnBoot()
+syncAcpRegistryToMain()
 
 const app: App = {
   enterStyle: () => prefs().enterStyle,
@@ -8397,6 +8579,9 @@ LIBRARY_BRIDGE?.onAiQuestionRequest?.((request) => {
 })
 LIBRARY_BRIDGE?.onAiQuestionResolved?.((event) => {
   assistant.questionResolved(event.id, event.status, event.reason)
+})
+LIBRARY_BRIDGE?.onAiDelegation?.((raw) => {
+  assistant.delegatedWake(raw)
 })
 
 // 老板键：启动即按设备偏好注册（注册失败要提示；设置面也会标出当前键未生效）

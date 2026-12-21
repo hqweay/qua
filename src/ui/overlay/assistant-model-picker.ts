@@ -111,6 +111,31 @@ export function assistantProviderTone(index: number): number {
   return n < 0 ? n + 6 : n
 }
 
+export interface AssistantAgentOptionView {
+  value: string
+  label: string
+  group?: 'builtin' | 'acp'
+}
+
+export interface AssistantAgentModeView {
+  visible: boolean
+  options: readonly { value: string; label: string }[]
+  selected: string
+  defaultLabel: string
+  invalid: boolean
+  error: string
+}
+
+export interface AssistantAgentViewState {
+  visible: boolean
+  options: readonly AssistantAgentOptionView[]
+  selected: string
+  placeholder: string
+  invalid: boolean
+  error: string
+  mode: AssistantAgentModeView
+}
+
 export interface AssistantModelPickerState {
   models: readonly AssistantModelChoice[]
   selected: string
@@ -119,12 +144,17 @@ export interface AssistantModelPickerState {
   recent?: readonly string[]
   /** 置顶项（如「自动」）：只出现在 provider 视图与搜索中，不进收藏/最近。 */
   leading?: readonly AssistantModelChoice[]
+  /** 当前会话的 Agent/模式状态；设置页不传，仅助手菜单显示模式区与无效提示。 */
+  agent?: AssistantAgentViewState | null
+  /** 发送中/无控制面时锁定选择，但菜单仍可打开查看。 */
+  locked?: boolean
 }
 
 export interface AssistantModelPickerCallbacks {
   state: () => AssistantModelPickerState
   chooseModel: (value: string) => void
   chooseReasoning: (value: string) => void
+  chooseMode?: (value: string) => void
   toggleFavorite: (value: string) => void
   close: (returnFocus: boolean) => void
 }
@@ -220,8 +250,10 @@ export interface AssistantModelPickerHandle {
 
 type FocusSnapshot =
   | { kind: 'search' }
-  | { kind: 'provider' | 'option'; value: string }
+  | { kind: 'provider' | 'option' | 'mode'; value: string }
   | { kind: 'effort' }
+
+const INVALID_MODE_VALUE = '__assistant_agent_mode_invalid__'
 
 type ListEntry =
   | { kind: 'section'; key: string; name: string; count: number; expanded: boolean }
@@ -313,10 +345,22 @@ export function mountAssistantModelPicker(input: {
   list.setAttribute('aria-label', t('ui.ai.picker.models'))
 
   modelPane.append(search, list)
-  layout.append(rail, modelPane)
 
   const reasoningPanel = el('div', 'batch-reasoning-panel')
   reasoningPanel.hidden = true
+  const modePanel = el('div', 'batch-mode-panel')
+  modePanel.hidden = true
+  const modeHead = el('div', 'batch-mode-head')
+  const modeTitle = el('span', 'batch-mode-title', t('ui.ai.agent.mode.label'))
+  const modeValue = el('output', 'batch-mode-value')
+  modeHead.append(modeTitle, modeValue)
+  const modeList = el('div', 'batch-mode-list')
+  modeList.setAttribute('role', 'radiogroup')
+  modeList.setAttribute('aria-label', t('ui.ai.agent.mode.label'))
+  const modeNote = el('p', 'batch-mode-note')
+  modeNote.hidden = true
+  modePanel.append(modeHead, modeList, modeNote)
+  const reasoningSection = el('div', 'batch-reasoning-section')
   const reasoningHead = el('div', 'batch-reasoning-head')
   const reasoningTitle = el('span', 'batch-reasoning-title', t('ui.ai.reasoning.pickerTitle'))
   const reasoningValue = el('output', 'batch-reasoning-value')
@@ -331,9 +375,15 @@ export function mountAssistantModelPicker(input: {
   slider.setAttribute('aria-label', t('ui.ai.reasoning.label'))
   const reasoningNote = el('p', 'batch-reasoning-note')
   reasoningNote.hidden = true
-  reasoningPanel.append(reasoningHead, slider, reasoningNote)
+  reasoningSection.append(reasoningHead, slider, reasoningNote)
+  reasoningPanel.append(modePanel, reasoningSection)
 
-  root.append(layout, reasoningPanel)
+  const issue = el('div', 'batch-model-issue')
+  issue.hidden = true
+  issue.setAttribute('role', 'status')
+
+  layout.append(rail, modelPane, reasoningPanel)
+  root.append(layout, issue)
 
   function refreshState(): void {
     current = callbacks.state()
@@ -553,7 +603,7 @@ export function mountAssistantModelPicker(input: {
   function renderModelOption(item: AssistantModelItem, index: number, showProvider: boolean): HTMLElement {
     const selected = item.value === selectedValue
     const favorite = isFavorite(item)
-    const disabled = item.disabled === true
+    const disabled = item.disabled === true || current.locked === true
     const favoriteable = item.favoriteable !== false
     const option = el('div', 'batch-model-option')
     option.id = `${listId}-option-${index}`
@@ -723,15 +773,20 @@ export function mountAssistantModelPicker(input: {
     return current.reasoning ? reasoningChoices(current.reasoning) : []
   }
 
+  function syncSidePanel(): void {
+    reasoningPanel.hidden = modePanel.hidden && reasoningSection.hidden
+  }
+
   function renderReasoning(): void {
     const reasoning = current.reasoning
     if (!reasoning || !reasoning.capability) {
-      reasoningPanel.hidden = true
+      reasoningSection.hidden = true
+      syncSidePanel()
       return
     }
     const choices = reasoningChoicesNow()
     if (!choices.length) {
-      reasoningPanel.hidden = false
+      reasoningSection.hidden = false
       reasoningPanel.dataset.empty = '1'
       reasoningPanel.dataset.tip = reasoningTip(reasoning.capability)
       reasoningHead.hidden = false
@@ -742,10 +797,11 @@ export function mountAssistantModelPicker(input: {
       reasoningNote.textContent = t(
         reasoning.capability.status === 'unknown' ? 'ui.ai.reasoning.unavailable' : 'ui.ai.reasoning.none',
       )
+      syncSidePanel()
       return
     }
     delete reasoningPanel.dataset.empty
-    reasoningPanel.hidden = false
+    reasoningSection.hidden = false
     reasoningHead.hidden = false
     reasoningValue.hidden = false
     slider.hidden = false
@@ -759,7 +815,7 @@ export function mountAssistantModelPicker(input: {
     slider.max = String(choices.length - 1)
     slider.step = '1'
     slider.value = String(index)
-    slider.disabled = false
+    slider.disabled = current.locked === true
     slider.dataset.value = choice.value
     slider.setAttribute('aria-valuetext', choice.label)
     slider.title = choice.tip
@@ -768,10 +824,87 @@ export function mountAssistantModelPicker(input: {
     reasoningPanel.dataset.tip = reasoningTip(reasoning.capability)
     const pct = choices.length <= 1 ? 0 : (index / (choices.length - 1)) * 100
     slider.style.setProperty('--batch-effort-progress', `${pct}%`)
+    syncSidePanel()
   }
 
+  function renderMode(): void {
+    const mode = current.agent?.mode
+    if (!mode || !mode.visible) {
+      modePanel.hidden = true
+      modeList.replaceChildren()
+      syncSidePanel()
+      return
+    }
+    modePanel.hidden = false
+    const choices = [{ value: '', label: mode.defaultLabel }, ...mode.options]
+    const selected = mode.invalid ? INVALID_MODE_VALUE : mode.selected
+    const locked = current.locked === true
+    modeList.replaceChildren()
+    let selectedLabel = mode.defaultLabel
+    for (const choice of choices) {
+      const active = choice.value === selected
+      if (active) selectedLabel = choice.label
+      const option = el('button', 'batch-mode-option')
+      option.type = 'button'
+      option.dataset.value = choice.value
+      option.setAttribute('role', 'radio')
+      option.setAttribute('aria-checked', String(active))
+      option.setAttribute('aria-label', choice.label)
+      option.title = choice.label
+      option.disabled = locked
+      if (active) option.dataset.selected = '1'
+      if (locked) option.dataset.disabled = '1'
+      const mark = el('span', 'batch-mode-option-check')
+      mark.setAttribute('aria-hidden', 'true')
+      if (active) renderIcon(mark, 'lucide:check', 'check', 'sm')
+      option.append(el('span', 'batch-mode-option-label ui-ellipsis', choice.label), mark)
+      option.addEventListener('mousedown', e => e.preventDefault())
+      option.addEventListener('click', e => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (destroyed || locked) return
+        callbacks.chooseMode?.(choice.value)
+      })
+      modeList.append(option)
+    }
+    modeValue.hidden = mode.invalid
+    modeValue.textContent = mode.invalid ? '' : selectedLabel
+    modePanel.dataset.invalid = mode.invalid ? '1' : '0'
+    modeNote.hidden = !mode.invalid && mode.error === ''
+    modeNote.textContent = mode.error
+    modeNote.title = mode.error
+    syncSidePanel()
+  }
+
+  function renderIssue(): void {
+    const agent = current.agent
+    const text = agent ? (agent.error || (agent.mode.visible ? agent.mode.error : '')) : ''
+    issue.hidden = text === ''
+    issue.textContent = text
+    issue.title = text
+  }
+
+  modeList.addEventListener('keydown', e => {
+    if (!open || destroyed) return
+    if (e.isComposing || e.keyCode === 229) return
+    const options = Array.from(modeList.querySelectorAll<HTMLButtonElement>('.batch-mode-option'))
+      .filter(option => !option.disabled)
+    if (!options.length) return
+    const currentIndex = options.indexOf(document.activeElement as HTMLButtonElement)
+    let next = -1
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = currentIndex < 0 ? 0 : (currentIndex + 1) % options.length
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = currentIndex < 0 ? options.length - 1 : (currentIndex - 1 + options.length) % options.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = options.length - 1
+    if (next >= 0) {
+      e.preventDefault()
+      e.stopPropagation()
+      options[next]!.focus({ preventScroll: true })
+    }
+  })
+
   function focusEffort(): void {
-    if (!reasoningPanel.hidden && !slider.hidden && !slider.disabled) {
+    if (!reasoningSection.hidden && !slider.hidden && !slider.disabled) {
       slider.focus({ preventScroll: true })
     } else if (!searchInput.disabled) {
       searchInput.focus({ preventScroll: true })
@@ -782,6 +915,8 @@ export function mountAssistantModelPicker(input: {
     if (!(active instanceof HTMLElement) || !root.contains(active)) return null
     if (active === searchInput) return { kind: 'search' }
     if (active === slider) return { kind: 'effort' }
+    const modeOption = active.closest('.batch-mode-option')
+    if (modeOption instanceof HTMLElement) return { kind: 'mode', value: modeOption.dataset.value ?? '' }
     const option = active.closest('.batch-model-option')
     if (option instanceof HTMLElement) return { kind: 'option', value: option.dataset.value ?? '' }
     const provider = active.closest('.batch-provider-btn')
@@ -796,7 +931,14 @@ export function mountAssistantModelPicker(input: {
       return
     }
     if (snapshot.kind === 'effort') {
-      if (!reasoningPanel.hidden && !slider.hidden && !slider.disabled) slider.focus({ preventScroll: true })
+      if (!reasoningSection.hidden && !slider.hidden && !slider.disabled) slider.focus({ preventScroll: true })
+      else searchInput.focus({ preventScroll: true })
+      return
+    }
+    if (snapshot.kind === 'mode') {
+      const target = Array.from(modeList.querySelectorAll<HTMLButtonElement>('.batch-mode-option'))
+        .find(node => (node.dataset.value ?? '') === snapshot.value && !node.disabled)
+      if (target) target.focus({ preventScroll: true })
       else searchInput.focus({ preventScroll: true })
       return
     }
@@ -816,7 +958,9 @@ export function mountAssistantModelPicker(input: {
     const snapshot = captureFocus(document.activeElement)
     renderRail()
     renderModels()
+    renderMode()
     renderReasoning()
+    renderIssue()
     if (open) restoreFocus(snapshot)
   }
 
@@ -841,11 +985,14 @@ export function mountAssistantModelPicker(input: {
     if (selectedIndex >= 0) activeIndex = selectedIndex
     renderRail()
     renderModels()
+    renderMode()
     renderReasoning()
+    renderIssue()
     searchInput.focus({ preventScroll: true })
   }
 
   function pickActive(): void {
+    if (current.locked === true) return
     const item = activeIndex >= 0 ? visibleItems[activeIndex] : undefined
     if (!item || item.disabled === true) return
     callbacks.chooseModel(item.value)
@@ -894,7 +1041,7 @@ export function mountAssistantModelPicker(input: {
 
   slider.addEventListener('input', e => {
     e.stopPropagation()
-    if (destroyed || !open) return
+    if (destroyed || !open || current.locked === true) return
     const choices = reasoningChoicesNow()
     const index = Number(slider.value)
     const choice = choices[Number.isInteger(index) ? index : -1]
@@ -948,7 +1095,9 @@ export function mountAssistantModelPicker(input: {
     registerOverlayRoot(root)
     renderRail()
     renderModels()
+    renderMode()
     renderReasoning()
+    renderIssue()
     updateModelActive(false)
     searchInput.focus({ preventScroll: true })
   }

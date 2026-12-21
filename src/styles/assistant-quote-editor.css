@@ -28,6 +28,7 @@
   flex-direction: column;
   gap: var(--ui-gap-1);
   min-width: 0;
+  padding: var(--ui-gap-3) var(--ui-gap-5) 0;
 }
 
 .ai-batch .batch-reply-banner {
@@ -66,8 +67,15 @@
 
 .ai-batch .batch-reply-remove {
   flex: none;
-  width: var(--ui-btn-h);
-  height: var(--ui-btn-h);
+  width: calc(var(--ui-btn-h) - var(--ui-gap-2));
+  height: calc(var(--ui-btn-h) - var(--ui-gap-2));
+}
+
+.ai-batch .batch-reply-remove:focus-visible,
+.ai-batch .batch-chip-quote .batch-chip-edit:focus-visible,
+.ai-batch .batch-chip-quote .batch-chip-remove:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 0;
 }
 
 /* ---------- 引用 chip 的批注标记与铅笔按钮 ---------- */
@@ -273,7 +281,7 @@
 
 .ai-batch .batch-msg-answer > .batch-msg-actions {
   justify-content: flex-start;
-  margin-top: var(--ui-gap-1);
+  margin-top: var(--ui-gap-3);
 }
 
 .ai-batch .batch-msg-action {

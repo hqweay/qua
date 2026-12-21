@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   ASSISTANT_SESSION_DRAFT_MAX, ASSISTANT_SESSION_MAX, ASSISTANT_SESSION_MESSAGE_MAX,
   assistantSessionDayBucket, assistantSessionDayKey, assistantSessionPreview,
   assistantSessionTitle, createAssistantSessionRecord,
   defaultAssistantSessions, filterAssistantSessions, groupAssistantSessions, normalizeAssistantSessions,
-  removeAssistantSession, renameAssistantSession, setActiveAssistantSession, sortAssistantSessions,
+  recoverInterruptedAssistantSessions, removeAssistantSession, renameAssistantSession, setActiveAssistantSession, sortAssistantSessions,
   toggleAssistantSessionFavorite, updateAssistantSessionDraft,
   type AssistantSessionRecord, type AssistantSessionsState,
 } from '../src/core/ai/assistant-sessions.ts'
@@ -13,6 +14,7 @@ import {
   createDeviceStore, createLocalStorageAdapter, DEFAULT_PREFS, DEVICE_KEY, normalizePrefs,
   type Prefs,
 } from '../src/core/infra/workspace.ts'
+import { assistantChatInput } from '../src/core/ai/assistant.ts'
 import { installMemoryLocalStorage, peekMemoryLocalStorage, resetMemoryLocalStorage } from './storage/test-local-storage.ts'
 
 installMemoryLocalStorage()
@@ -424,4 +426,95 @@ test('设备偏好归一与 qua.device 落盘往返：会话随设备保存，�
   assert.equal(recovered.prefs.assistantSessions.sessions.length, 1, '坏会话项丢弃但不影响设备打开')
   assert.equal(recovered.prefs.assistantSessions.sessions[0]!.id, 'x')
   assert.equal(recovered.prefs.assistantSessions.activeId, 'x', '活跃 id 修正到尚存会话')
+})
+
+test('设备态在途轮次归一：pendingRun 只留安全快照，坏项丢弃不补字段', () => {
+  const normalized = normalizeAssistantSessions({
+    activeId: 's1',
+    sessions: [{
+      id: 's1', createdAt: 1, updatedAt: 2, materials: { kind: 'explicit', scope: [] },
+      messages: [{
+        question: '旧问题', text: '中断中', sources: [], interrupted: true,
+        answeredAt: 3,
+      }],
+      pendingRun: {
+        runId: 'run-1', question: '在途问题', askedAt: 10, accepted: true,
+        targetKey: '["cfg-a","http://x","m"]', provider: 'opencode-acp',
+        providerInstance: 'opencode:cfg-a', token: 'secret',
+      },
+    }],
+  })
+  const record = normalized.sessions[0]!
+  assert.deepEqual(record.pendingRun, {
+    runId: 'run-1', question: '在途问题', askedAt: 10, accepted: true,
+    targetKey: '["cfg-a","http://x","m"]', provider: 'opencode-acp',
+    providerInstance: 'opencode:cfg-a',
+  })
+  assert.equal(JSON.stringify(record).includes('secret'), false)
+  assert.deepEqual(record.messages[0]?.interrupted, true, '读路径保留中断标记')
+  const bad = normalizeAssistantSessions({
+    sessions: [{ id: 's2', createdAt: 1, updatedAt: 1, materials: { kind: 'explicit', scope: [] }, pendingRun: { runId: '', question: 'q' } }],
+  }).sessions[0]!
+  assert.equal('pendingRun' in bad, false, '缺 runId 的 pendingRun 丢弃')
+})
+
+test('重启按真实接受态恢复：未接受回草稿不重发，已接受记 interrupted 不算成功，保留已保存历史', () => {
+  const saved = { question: '已保存问题', text: '已保存回答', sources: [] }
+  const accepted = session('s1', 10, {
+    messages: [saved],
+    pendingRun: {
+      runId: 'run-acc', question: '已接受但未知结果', askedAt: 11, accepted: true,
+      targetKey: '["cfg"]', provider: 'opencode-acp', providerInstance: 'opencode:cfg',
+    },
+  })
+  const unaccepted = session('s2', 20, {
+    messages: [saved],
+    draft: '手头草稿',
+    pendingRun: {
+      runId: 'run-sent', question: '只发出未接受', askedAt: 21, accepted: false,
+      targetKey: '["cfg"]', provider: 'opencode-acp', providerInstance: 'opencode:cfg',
+    },
+  })
+  const plain = session('s3', 30)
+  const recovered = recoverInterruptedAssistantSessions(stateOf([accepted, unaccepted, plain], 's1'))
+  assert.deepEqual(recovered.recovered.map(item => [item.sessionId, item.runId, item.outcome, item.accepted]), [
+    ['s1', 'run-acc', 'interrupted', true],
+    ['s2', 'run-sent', 'unaccepted', false],
+  ])
+  const [r1, r2, r3] = recovered.state.sessions
+  assert.equal('pendingRun' in r1!, false)
+  assert.deepEqual(r1!.messages[0], saved, '已保存历史原样保留')
+  assert.equal(r1!.messages.length, 2)
+  const interrupted = r1!.messages[1]!
+  assert.equal(interrupted.question, '已接受但未知结果')
+  assert.equal(interrupted.text, '', '未知结果不写正文，不标成功')
+  assert.equal(interrupted.answeredAt, undefined, '无落定时刻（非成功）')
+  assert.equal(interrupted.interrupted, true)
+  assert.equal(r1!.draft, '', '已接受不回到待发草稿，避免重复发送')
+  assert.equal('pendingRun' in r2!, false)
+  assert.deepEqual(r2!.messages, [saved], '未接受不写入 assistant 历史')
+  assert.equal(r2!.draft, '只发出未接受\n手头草稿', '未接受问题回到草稿且保留已有草稿，不自动重发')
+  assert.equal(recovered.state.sessions[2], plain, '无在途轮次的会话原样保留')
+
+  const noop = recoverInterruptedAssistantSessions(stateOf([plain]))
+  assert.deepEqual(noop.recovered, [])
+  assert.equal(noop.state.sessions[0], plain)
+})
+
+
+test('中断轮次呈现：中文字典明确提示且不作为模型上下文，不显示空回答', () => {
+  const zh = readFileSync(new URL('../src/core/infra/msg.ts', import.meta.url), 'utf8')
+  const en = readFileSync(new URL('../src/core/infra/msg-en-4.ts', import.meta.url), 'utf8')
+  const ui = readFileSync(new URL('../src/ui/overlay/ai-batch.ts', import.meta.url), 'utf8')
+  assert.match(zh, /'ui\.ai\.turn\.interrupted': '上次回复已中断'/, '中文字典明确提示上次回复已中断')
+  assert.match(en, /'ui\.ai\.turn\.interrupted': 'Last reply was interrupted'/)
+  assert.match(ui, /if \(turn\.interrupted === true\) \{[\s\S]*?t\('ui\.ai\.turn\.interrupted'\)[\s\S]*?return answer/, '中断轮次渲染明确提示而不是空回答')
+  for (const key of ['ui.ai.native.ownerConflict', 'ui.ai.native.ownerAmbiguous']) {
+    assert.match(zh, new RegExp("'" + key.replace(/\./g, '\\.') + "'"), '中文字典包含归属阻断提示')
+    assert.match(en, new RegExp("'" + key.replace(/\./g, '\\.') + "'"), '英文字典包含归属阻断提示')
+  }
+  const prompt = assistantChatInput('新问题', [{ question: '旧问题', text: '', interrupted: true }], { libraryId: 'lib-a' })
+  const user = JSON.parse(prompt.prompt.user) as Record<string, unknown>
+  assert.equal('history' in user, false, '中断轮次不作为模型上下文')
+  assert.equal(prompt.history.length, 0)
 })

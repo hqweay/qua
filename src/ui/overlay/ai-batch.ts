@@ -4,7 +4,8 @@ import { ASSISTANT_ADD_EVENT } from '../../core/ai/assistant-material.ts'
 import { assistantLocalPathsFromPaste } from '../../core/ai/assistant-paste.ts'
 import {
   assistantSessionDayBucket, assistantSessionDayKey, filterAssistantSessions, groupAssistantSessions,
-  type AssistantSessionGroupKind, type AssistantSessionMention, type AssistantSessionMessageAttachment,
+  type AssistantChildThreadMeta, type AssistantSessionGroupKind, type AssistantSessionMention,
+  type AssistantSessionMessageAttachment,
 } from '../../core/ai/assistant-sessions.ts'
 import {
   ASSISTANT_MINIMAP_HIT_TOLERANCE, ASSISTANT_MINIMAP_MIN_ITEMS,
@@ -46,11 +47,14 @@ import { cardinalityOf, choicesForDef, propKindOf, propLabel, UNIT_PROP } from '
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { Block } from '../../core/model/model.ts'
 import type { AiToolInfo } from '../../core/ai/stream.ts'
+import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
+import type { DelegatedTaskStatusView } from '../../core/ai/delegation.ts'
+import { buildSubagentPanelModel, type SubagentPanelModel, type SubagentPanelRow } from '../../core/ai/subagent-panel.ts'
 import type { AiOutputSpeed } from '../../core/ai/output-speed.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import {
   assistantMessageClock, assistantMessageDateTime, assistantOutputSpeedLabel, assistantOutputSpeedText,
-  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer,
+  assistantWorkSummary, createAssistantWorkView, createMarkdownStreamRenderer, formatWorkDuration,
   renderAssistantMarkdownElement, renderMarkdownInto, type AssistantWorkSnapshot, type AssistantWorkView,
   type MarkdownStreamRenderer,
 } from './assistant-work.ts'
@@ -60,9 +64,11 @@ import {
 } from './assistant-reasoning.ts'
 import {
   assistantModelGroups, assistantProviderInitials, assistantProviderTone, mountAssistantModelPicker,
-  splitModelLabel, type AssistantModelChoice, type AssistantModelGroup, type AssistantModelPickerHandle,
+  splitModelLabel, type AssistantAgentViewState, type AssistantModelChoice, type AssistantModelGroup,
+  type AssistantModelPickerHandle,
 } from './assistant-model-picker.ts'
 import { AssistantQuotaPopover } from './assistant-quota-popover.ts'
+import type { AssistantUsagePanelDeps } from './assistant-usage-panel.ts'
 import type { QuotaSnapshot } from '../../core/ai/quota.ts'
 import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
 import { renderAgentMark } from '../agent-icons.ts'
@@ -72,6 +78,7 @@ import {
   type AssistantAttachmentsView, type AssistantAttachmentsViewState,
 } from './assistant-attachments.ts'
 import { mountAssistantPermission, type AssistantPermissionView } from './assistant-permission.ts'
+import { createAssistantSubagentsView, type AssistantSubagentsView } from './assistant-subagents.ts'
 import type { AiQuestionAnswer, AiQuestionCard } from '../../core/ai/question.ts'
 import { QuestionCardList, renderQuestionCards } from './assistant-questions.ts'
 import {
@@ -114,13 +121,33 @@ export interface AssistantControls {
   draft: () => string
   draftChanged: (value: string) => void
   history: () => readonly AssistantTurn[]
+  /** 父对话内查看委派任务状态/结果（复用主进程任务记录） */
+  delegatedTasks?: () => readonly DelegatedTaskStatusView[]
+  /** 主动拉取当前会话委派任务列表（面板轮询/取消后） */
+  refreshDelegatedTasks?: () => void
+  /** 停止运行中的委派任务（仅主会话有真实取消能力时提供） */
+  cancelDelegatedTask?: (taskId: string) => Promise<boolean>
+  /** 点击右侧任务打开独立可交互子对话 */
+  openChildThread?: (row: SubagentPanelRow) => void
+  /** 当前会话若为子对话，返回其元数据（否则 null） */
+  activeChildThread?: () => AssistantChildThreadMeta | null
+  /** 从子对话返回原父对话 */
+  returnFromChildThread?: () => void
+  /** 当前库 id（子智能体面板只在同库历史里聚合，不跨库） */
+  libraryId?: () => string
   models: () => readonly AssistantModelChoice[]
   selected: () => string
   select: (value: string) => void
+  /** 当前会话的 Agent / 原生模式选择状态（选择在会话内持久） */
+  agents: () => AssistantAgentViewState
+  selectAgent: (value: string) => void
+  selectAgentMode: (value: string) => void
   /** 全部已配置提供商的稳定目标清单（额度弹窗汇总；空数组显示空态） */
   quotaTargets?: () => readonly QuotaProviderTarget[]
   /** 读取当前选中模型所属配置的实际额度（共享设置页读取；缺省显示不支持） */
   readQuota?: (configId: string) => Promise<QuotaSnapshot>
+  /** 读取当前库的 Token 用量统计元数据（按库隔离） */
+  tokenUsage?: AssistantUsagePanelDeps
   favoriteModels: () => readonly string[]
   recentModels: () => readonly string[]
   toggleFavorite: (value: string) => void
@@ -173,6 +200,9 @@ export function forwardAssistantAdd(
   event.preventDefault()
   return true
 }
+
+/** 面板并排所需的最小卡片宽度（再窄就变卡片内抽屉） */
+const SUBAGENT_PANEL_WIDE_MIN = 760
 
 /** 与 overlays.css 的窄窗助手独占列断点一致（max-width 839） */
 const NARROW_MAX_WIDTH = 839
@@ -268,11 +298,17 @@ function editCell(cell: Extract<Cell, { kind: 'fill' }>, name: string, update: (
 export interface AssistantTurn {
   question: string
   text: string
+  /** 该轮模型运行的 runId（迟到子代理结果按它归属原轮，旧数据缺省） */
+  runId?: string
   sources: { id: string; text: string; name?: string }[]
   mentions?: AssistantSessionMention[]
   attachments?: AssistantSessionMessageAttachment[]
   reasoning?: string
+  /** 该轮模型真实模型名（用于子智能体面板；旧数据缺省） */
+  model?: string
   tools?: AiToolInfo[]
+  subagents?: AiSubagentInfo[]
+  libraryId?: string
   workMs?: number
   askedAt?: number
   answeredAt?: number
@@ -280,6 +316,7 @@ export interface AssistantTurn {
   questions?: AiQuestionCard[]
   quotes?: AssistantQuote[]
   steers?: AssistantSteerRecord[]
+  interrupted?: true
 }
 type CardState = 'input' | 'generating' | 'review' | 'conflict' | 'proposal' | 'submitting' | 'result' | 'empty'
 
@@ -287,9 +324,39 @@ function sourceText(source: { id: string; text: string }) {
   return source.text.replace(/\s+/g, ' ').trim() || source.id
 }
 
+function delegatedStatusLabel(status: DelegatedTaskStatusView['status']): string {
+  switch (status) {
+    case 'completed': return t('ui.ai.subagent.status.completed')
+    case 'failed': return t('ui.ai.subagent.status.failed')
+    case 'cancelled': return t('ui.ai.subagent.status.cancelled')
+    case 'interrupted': return t('ui.ai.delegation.status.interrupted')
+    case 'running': return t('ui.ai.subagent.status.running')
+  }
+}
+
+function delegatedPreviewText(task: DelegatedTaskStatusView): string {
+  const error = (task.error ?? '').trim()
+  const summary = (task.summary ?? '').trim()
+  const raw = error !== '' ? error : summary
+  if (raw !== '') {
+    const line = raw.replace(/\s+/g, ' ')
+    return line.length > 240 ? `${line.slice(0, 240)}…` : line
+  }
+  return task.status === 'running' ? '' : t('ui.ai.delegation.emptyResult')
+}
+
+function delegatedElapsedText(task: DelegatedTaskStatusView): string {
+  const start = task.startedAt
+  const end = task.completedAt
+  if (typeof start !== 'number' || typeof end !== 'number' || start <= 0 || end < start) return ''
+  return formatWorkDuration(end - start)
+}
+
 let modelMenuSeq = 0
 let sessionsPanelSeq = 0
 let quotaPopoverSeq = 0
+let titleMenuSeq = 0
+let subagentPanelSeq = 0
 
 export class BatchCard {
   private root = el('aside', '', 'ai-batch')
@@ -297,6 +364,14 @@ export class BatchCard {
   private footer = el('div', '', 'icon-proposals-footer')
   private status = el('div', '', 'batch-status')
   private titleText = el('strong', t('cmd.ai.assistant'), 'batch-title-text ui-ellipsis')
+  private titleMenu = el('div', '', 'batch-title-menu')
+  private readonly titleMenuId = `batch-title-menu-${++titleMenuSeq}`
+  private titleMenuOpen = false
+  private titleMenuActive = -1
+  private titleMenuItems: HTMLButtonElement[] = []
+  private titleInput: HTMLInputElement | null = null
+  private titleRenamingId: string | null = null
+  private titleRenameCancel: (() => void) | null = null
   private question = el('textarea', '', 'batch-question')
   private questionWrap = el('div', '', 'batch-question-wrap')
   private questionMirror = el('div', '', 'batch-question-mirror')
@@ -352,6 +427,7 @@ export class BatchCard {
   private modelEffort = el('span', '', 'batch-model-effort ui-ellipsis')
   private modelChoices: AssistantModelChoice[] = []
   private modelGroups: AssistantModelGroup[] = []
+  private agentsByModel = new Map<string, AssistantModelChoice['agent']>()
   private modelSelected = ''
   private modelMenuOpen = false
   private readonly modelMenuId = `batch-model-menu-${++modelMenuSeq}`
@@ -359,6 +435,7 @@ export class BatchCard {
   private quotaPopover: AssistantQuotaPopover | null = null
   private readonly quotaPopoverId = `batch-quota-pop-${++quotaPopoverSeq}`
   private modelPermissionFooter = el('div', '', 'batch-model-permission')
+  private modelWarning = el('div', '', 'batch-model-warning ui-ellipsis')
   private readonly attachmentSlot = el('div', '', 'batch-slot')
   private readonly reasoningSlot = el('div', '', 'batch-slot')
   private readonly permissionSlot = el('div', '', 'batch-slot')
@@ -388,8 +465,35 @@ export class BatchCard {
   private streamTextRendered = ''
   private readonly workOpen = new Map<string, boolean>()
   private workTimer: number | null = null
-  private savedScroll = 0
+  // 只保存离开末尾的会话，缺省跟随最新一轮。换宽重排后以消息为锚恢复。
+  private readingPositions = new Map<string, { index: number; offset: number }>()
   private chatWrap = el('div', '', 'batch-chat')
+  private main = el('div', '', 'batch-main')
+  private shell = el('div', '', 'batch-shell')
+  private delegatedBox = el('section', '', 'batch-delegated')
+  private delegatedKey = ''
+  private delegatedTasks: readonly DelegatedTaskStatusView[] = []
+  private subagentScrim = el('div', '', 'batch-subagents-scrim')
+  private childBar = el('div', '', 'batch-child-bar')
+  private childBackBtn = el('button', '', 'batch-child-back')
+  private childModeBadge = el('span', '', 'batch-child-mode')
+  private childStatusText = el('span', '', 'batch-child-status')
+  private childStopBtn = el('button', '', 'batch-child-stop')
+  private childStopping = false
+  private readonly subagentPanelId = `batch-subagents-${++subagentPanelSeq}`
+  private subagentsToggleBtn!: HTMLButtonElement
+  private subagentBadge = el('span', '', 'batch-subagents-count')
+  private subagentsView!: AssistantSubagentsView
+  private subagentPanelOpen = false
+  private subagentLayout: 'wide' | 'drawer' = 'wide'
+  private subagentTimer: number | null = null
+  private subagentTick = 0
+  private subagentLiveDirty = false
+  private stoppingTaskKey: string | null = null
+  private subagentModel: SubagentPanelModel = {
+    rows: [],
+    counts: { total: 0, running: 0, completed: 0, failed: 0, cancelled: 0 },
+  }
   private scrollEnd = el('div', '', 'batch-scroll-end')
   private scrollEndBtn = el('button', '', 'batch-scroll-end-btn')
   private scrollEndShown = false
@@ -424,16 +528,33 @@ export class BatchCard {
     if (this.modelMenuOpen) this.closeModelMenu()
     if (!this.root.hidden) {
       this.autoGrow()
-      if (this.sessionsPanelOpen) this.positionSessionsPanel()
       this.quoteEditor?.refresh()
       this.scheduleMinimapLayoutRefresh()
       this.refreshHeaderOverflow()
+      this.syncSubagentLayout()
     }
   }
   private readonly onDocumentSelectionChange = () => {
     if (document.activeElement === this.question) this.captureSelection()
   }
   private readonly headerResize = new ResizeObserver(() => this.refreshHeaderOverflow())
+  private readonly subagentResize = new ResizeObserver(() => this.syncSubagentLayout())
+  private readonly composerResize = new ResizeObserver(() => this.syncComposerCompact())
+  private readonly onTitleMenuOutside = (event: PointerEvent): void => {
+    if (!this.titleMenuOpen) return
+    const target = event.target
+    if (target instanceof Node && (this.titleMenu.contains(target) || this.titleText.contains(target))) return
+    this.closeTitleMenu(false)
+  }
+  private readonly onTitleMenuFocusIn = (event: FocusEvent): void => {
+    if (!this.titleMenuOpen) return
+    const target = event.target
+    if (target instanceof Node && (this.titleMenu.contains(target) || this.titleText.contains(target))) return
+    this.closeTitleMenu(false)
+  }
+  private readonly onTitleMenuResize = (): void => {
+    if (this.titleMenuOpen) this.positionTitleMenu()
+  }
   private readonly onModelOutside = (e: Event) => {
     if (!this.modelMenuOpen) return
     const target = e.target
@@ -477,6 +598,15 @@ export class BatchCard {
       this.setSessionsPanelOpen(false)
       this.controls?.newSession()
     })
+    this.subagentsToggleBtn = iconButton('bot', t('ui.ai.subagentPanel.toggle'), () => {
+      const open = !this.subagentPanelOpen
+      this.setSubagentPanelOpen(open)
+      if (open) this.subagentsView.focusClose()
+    }, 'batch-icon-btn batch-subagents-toggle')
+    this.subagentsToggleBtn.setAttribute('aria-expanded', 'false')
+    this.subagentsToggleBtn.setAttribute('aria-controls', this.subagentPanelId)
+    this.subagentBadge.hidden = true
+    this.subagentsToggleBtn.append(this.subagentBadge)
     this.expandBtn = iconButton('maximize-2', t('ui.ai.assistant.expand'), () => {
       if (this.root.dataset.view === 'tab') this.controls?.backToSidebar()
       else this.controls?.expandToTab()
@@ -485,8 +615,9 @@ export class BatchCard {
     this.exitBtn = iconButton('arrow-left', t('ui.ai.assistant.exit'), () => this.controls?.collapseSide(), 'batch-icon-btn batch-exit-btn')
     const head = el('header', '', 'batch-head')
     const actions = el('div', '', 'batch-head-actions')
-    actions.append(this.sessionsToggleBtn, this.newChatBtn, this.expandBtn)
+    actions.append(this.sessionsToggleBtn, this.newChatBtn, this.subagentsToggleBtn, this.expandBtn)
     head.append(this.exitBtn, this.titleText, actions)
+    this.bindTitleActions()
 
     this.sessionsPanel.id = this.sessionsPanelId
     this.sessionsPanel.hidden = true
@@ -529,11 +660,49 @@ export class BatchCard {
     this.buildComposer()
     this.buildMinimap()
     this.refreshModels()
+    this.composerResize.observe(this.composer)
 
     this.status.setAttribute('role', 'status')
     this.status.hidden = true
     this.footer.hidden = true
-    this.root.append(head, this.sessionsPanel, this.chatWrap, this.status, this.footer, this.composer)
+    this.delegatedBox.hidden = true
+    this.delegatedBox.setAttribute('aria-label', t('ui.ai.delegation.title'))
+    this.subagentsView = createAssistantSubagentsView({
+      agentForModel: model => this.agentsByModel.get(model),
+      onClose: () => this.setSubagentPanelOpen(false, true),
+      onCancel: row => {
+        void this.cancelSubagentRow(row)
+      },
+      onOpenChat: row => {
+        if (!this.controls?.openChildThread) return
+        this.setSubagentPanelOpen(false, false)
+        this.controls.openChildThread(row)
+      },
+    })
+    this.childBar.hidden = true
+    this.childBar.setAttribute('role', 'region')
+    this.childBar.setAttribute('aria-label', t('ui.ai.childThread.backToParent'))
+    this.childBackBtn.type = 'button'
+    renderIcon(this.childBackBtn, 'lucide:arrow-left', 'arrow-left', 'sm')
+    this.childBackBtn.append(el('span', t('ui.ai.childThread.backToParent')))
+    this.childBackBtn.addEventListener('click', () => {
+      this.controls?.returnFromChildThread?.()
+    })
+    this.childStopBtn.type = 'button'
+    renderIcon(this.childStopBtn, 'lucide:square', 'square', 'sm')
+    this.childStopBtn.append(el('span', t('ui.ai.subagentPanel.stop')))
+    this.childStopBtn.addEventListener('click', () => {
+      void this.cancelActiveChildThreadTask()
+    })
+    this.childBar.append(this.childBackBtn, this.childModeBadge, this.childStatusText, this.childStopBtn)
+    this.subagentsView.element.id = this.subagentPanelId
+    this.subagentScrim.hidden = true
+    this.subagentScrim.setAttribute('aria-hidden', 'true')
+    this.subagentScrim.addEventListener('click', () => this.setSubagentPanelOpen(false, true))
+    this.main.append(this.childBar, this.chatWrap, this.delegatedBox, this.status, this.footer, this.composer)
+    this.shell.append(this.main, this.subagentScrim, this.subagentsView.element)
+    this.root.append(head, this.sessionsPanel, this.shell)
+    this.root.append(this.titleMenu)
     if (this.quotaPopover) this.root.append(this.quotaPopover.element)
     this.quoteEditor = createAssistantQuoteEditor({
       onSave: (quote, comment) => this.saveQuoteComment(quote, comment),
@@ -547,12 +716,20 @@ export class BatchCard {
     this.root.append(this.quoteEditor.root)
     this.root.dataset.state = 'input'
     this.root.dataset.view = 'dock'
+    this.root.dataset.subagents = 'closed'
+    this.root.dataset.subagentsLayout = 'wide'
     this.root.hidden = true
     this.root.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-        if (this.sessionsPanelOpen) {
+        if (this.titleMenuOpen) {
+          e.preventDefault()
+          this.closeTitleMenu(true)
+        } else if (this.sessionsPanelOpen && (!this.sessionsDocked || !this.subagentPanelOpen || this.sessionsPanel.contains(e.target as Node))) {
           e.preventDefault()
           this.setSessionsPanelOpen(false, true)
+        } else if (this.subagentPanelOpen) {
+          e.preventDefault()
+          if (!this.subagentsView.closeDetail(true)) this.setSubagentPanelOpen(false, true)
         } else if (this.root.dataset.view === 'tab') this.controls?.backToSidebar()
         else this.controls?.collapseSide()
       } else if (e.key === 'Tab' && this.covering()) {
@@ -569,6 +746,7 @@ export class BatchCard {
     document.addEventListener('selectionchange', this.onDocumentSelectionChange)
     this.headerResize.observe(this.titleText)
     this.headerResize.observe(this.root)
+    this.subagentResize.observe(this.root)
     this.selectionToolbar = bindAssistantSelectionToolbar({
       body: this.body,
       isEnabled: () => !this.root.hidden,
@@ -610,12 +788,15 @@ export class BatchCard {
 
   /** 不显示时停在 body 里（hidden），会话、草稿、等待中的请求都保持原样。 */
   parkHidden() {
-    if (!this.root.hidden) this.savedScroll = this.body.scrollTop
+    this.rememberReadingPosition()
     this.selectionToolbar?.dismiss()
     this.quoteEditor?.close()
     dismissAssistantCompletion()
     this.stopWorkTimer()
+    this.stopSubagentTimer()
     this.closeModelMenu()
+    this.closeTitleMenu(false)
+    this.cancelHeaderTitleRename()
     this.quotaPopover?.close(false)
     this.permissionView?.close()
     this.clearMinimapPreview()
@@ -670,8 +851,19 @@ export class BatchCard {
     })
   }
 
+  private get sessionsDocked(): boolean {
+    return this.root.dataset.view === 'tab' && this.root.clientWidth >= 1060
+  }
+
   private positionSessionsPanel(): void {
     if (this.root.hidden || this.sessionsPanel.hidden) return
+    this.sessionsPanel.dataset.placement = this.sessionsDocked ? 'rail' : 'popup'
+    if (this.sessionsDocked) {
+      this.sessionsPanel.style.removeProperty('width')
+      this.sessionsPanel.style.removeProperty('left')
+      this.sessionsPanel.style.removeProperty('top')
+      return
+    }
     const rootRect = this.root.getBoundingClientRect()
     const toggleRect = this.sessionsToggleBtn.getBoundingClientRect()
     const gap = Number.parseFloat(getComputedStyle(this.root).getPropertyValue('--ui-gap-3')) || 12
@@ -687,7 +879,7 @@ export class BatchCard {
   }
 
   private readonly onSessionsOutside = (event: PointerEvent): void => {
-    if (!this.sessionsPanelOpen) return
+    if (!this.sessionsPanelOpen || this.sessionsDocked) return
     const target = event.target
     if (target instanceof Node && (this.sessionsPanel.contains(target) || this.sessionsToggleBtn.contains(target))) return
     this.setSessionsPanelOpen(false)
@@ -706,6 +898,7 @@ export class BatchCard {
     this.sessionsToggleBtn.setAttribute('aria-expanded', String(open))
     if (open) {
       this.quoteEditor?.close()
+      this.closeTitleMenu(false)
       document.addEventListener('pointerdown', this.onSessionsOutside, true)
       this.renderSessionsPanel()
       this.positionSessionsPanel()
@@ -719,14 +912,485 @@ export class BatchCard {
     }
   }
 
+  private currentModelLabel(): string {
+    const parsed = parseAssistantModelValue(this.controls?.selected() ?? '')
+    return parsed?.model ?? ''
+  }
+
+  private syncSubagentLayout(): void {
+    if (this.sessionsPanelOpen) {
+      if (!this.sessionsDocked && this.sessionsPanel.dataset.placement === 'rail') this.setSessionsPanelOpen(false)
+      else this.positionSessionsPanel()
+    }
+    const wide = !narrowLayout() && this.root.clientWidth >= SUBAGENT_PANEL_WIDE_MIN
+    const next: 'wide' | 'drawer' = wide ? 'wide' : 'drawer'
+    this.root.dataset.subagentsLayout = next
+    if (next === this.subagentLayout) {
+      this.syncSubagentScrim()
+      return
+    }
+    this.subagentLayout = next
+    this.syncSubagentScrim()
+    this.refreshSubagentPanel()
+  }
+
+  private syncSubagentScrim(): void {
+    this.subagentScrim.hidden = !(this.subagentPanelOpen && this.subagentLayout === 'drawer')
+  }
+
+  private updateSubagentToggle(): void {
+    const running = this.subagentModel.counts.running
+    const total = this.subagentModel.counts.total
+    this.subagentBadge.textContent = running > 0 ? String(running) : ''
+    this.subagentBadge.hidden = running === 0
+    this.subagentsToggleBtn.dataset.running = String(running)
+    this.subagentsToggleBtn.dataset.total = String(total)
+    const label = running > 0
+      ? t('ui.ai.subagentPanel.toggleRunning', { n: running })
+      : t('ui.ai.subagentPanel.toggle')
+    this.subagentsToggleBtn.setAttribute('aria-label', label)
+    this.subagentsToggleBtn.dataset.tip = label
+    this.subagentsToggleBtn.setAttribute('aria-expanded', String(this.subagentPanelOpen))
+    this.subagentsToggleBtn.hidden = this.state === 'empty' || this.root.hidden
+  }
+
+  private stopSubagentTimer(): void {
+    if (this.subagentTimer === null) return
+    window.clearInterval(this.subagentTimer)
+    this.subagentTimer = null
+  }
+
+  private syncSubagentTimer(): void {
+    const need = !this.root.hidden && this.subagentPanelOpen
+      && this.subagentModel.rows.some(row => row.status === 'running')
+    if (need && this.subagentTimer === null) {
+      this.subagentTimer = window.setInterval(() => {
+        if (this.root.hidden || !this.subagentPanelOpen) {
+          this.stopSubagentTimer()
+          return
+        }
+        this.subagentTick += 1
+        this.refreshSubagentPanel(Date.now())
+        if (this.subagentTick % 2 === 0) this.controls?.refreshDelegatedTasks?.()
+      }, 1000)
+    } else if (!need) {
+      this.stopSubagentTimer()
+    }
+  }
+
+  private refreshSubagentPanel(now = Date.now()): void {
+    if (!this.subagentsView || !this.controls) return
+    const live = this.streamSnapshot?.active ? this.streamSnapshot : null
+    const liveModel = this.currentModelLabel()
+    const model = buildSubagentPanelModel({
+      libraryId: this.controls.libraryId?.() ?? '',
+      turns: this.history,
+      delegatedTasks: this.delegatedTasks,
+      ...(live ? {
+        live: {
+          ...(live.startedAt !== undefined ? { startedAt: live.startedAt } : {}),
+          ...(liveModel !== '' ? { model: liveModel } : {}),
+          tools: live.tools,
+          ...(live.subagents?.length ? { subagents: live.subagents } : {}),
+        },
+      } : {}),
+      now,
+    })
+    this.subagentModel = model
+    if (this.stoppingTaskKey !== null
+      && !model.rows.some(row => row.key === this.stoppingTaskKey && row.status === 'running')) {
+      this.stoppingTaskKey = null
+    }
+    this.subagentsView.update(model, {
+      open: this.subagentPanelOpen,
+      layout: this.subagentLayout,
+      now,
+      stoppingKey: this.stoppingTaskKey,
+      canCancel: typeof this.controls.cancelDelegatedTask === 'function',
+    })
+    this.updateSubagentToggle()
+    this.syncSubagentScrim()
+    this.syncSubagentTimer()
+  }
+
+  private setSubagentPanelOpen(open: boolean, focusToggle = false): void {
+    if (this.subagentPanelOpen === open) {
+      if (open) this.refreshSubagentPanel()
+      return
+    }
+    this.subagentPanelOpen = open
+    this.root.dataset.subagents = open ? 'open' : 'closed'
+    if (!open) {
+      this.stoppingTaskKey = null
+      this.subagentsView.resetDetail()
+      this.stopSubagentTimer()
+    }
+    this.refreshSubagentPanel()
+    if (open) this.subagentsView.focusClose()
+    else if (focusToggle && !this.root.hidden) this.subagentsToggleBtn.focus({ preventScroll: true })
+  }
+
+  private async cancelSubagentRow(row: SubagentPanelRow): Promise<void> {
+    if (row.source !== 'delegated' || !row.canStop || row.taskId === undefined
+      || this.stoppingTaskKey !== null) return
+    const cancel = this.controls?.cancelDelegatedTask
+    if (!cancel) return
+    const key = row.key
+    this.stoppingTaskKey = key
+    this.refreshSubagentPanel()
+    const ok = await cancel(row.taskId).catch(() => false)
+    if (this.stoppingTaskKey === key) this.stoppingTaskKey = null
+    this.refreshSubagentPanel()
+    if (!ok) this.controls?.refreshDelegatedTasks?.()
+  }
+
+  private async cancelActiveChildThreadTask(): Promise<void> {
+    const child = this.controls?.activeChildThread?.()
+    if (!child || child.source !== 'delegated' || !child.taskId || this.childStopping) return
+    const cancel = this.controls?.cancelDelegatedTask
+    if (!cancel) return
+    this.childStopping = true
+    this.refreshChildBar()
+    await cancel(child.taskId).catch(() => false)
+    this.childStopping = false
+    this.refreshChildBar()
+    this.controls?.refreshDelegatedTasks?.()
+  }
+
+  private refreshChildBar(): void {
+    const child = this.controls?.activeChildThread?.() ?? null
+    this.childBar.hidden = child === null
+    this.subagentsToggleBtn.hidden = child !== null
+    if (!child) {
+      delete this.root.dataset.childThread
+      delete this.root.dataset.childMode
+      this.childStopping = false
+      return
+    }
+    this.root.dataset.childThread = '1'
+    this.root.dataset.childMode = child.mode
+    const modeKey = child.mode === 'native' ? 'ui.ai.childThread.modeNative' : 'ui.ai.childThread.modeLocal'
+    const tipKey = child.mode === 'native' ? 'ui.ai.childThread.modeNativeTip' : 'ui.ai.childThread.modeLocalTip'
+    this.childModeBadge.textContent = t(modeKey)
+    this.childModeBadge.dataset.mode = child.mode
+    this.childModeBadge.dataset.tip = t(tipKey)
+    const liveTask = child.source === 'delegated' && child.taskId
+      ? this.delegatedTasks.find(task => task.taskId === child.taskId)
+      : undefined
+    const status = liveTask?.status ?? child.initialStatus
+    if (status) {
+      this.childStatusText.hidden = false
+      this.childStatusText.dataset.status = status
+      this.childStatusText.textContent = delegatedStatusLabel(status)
+    } else {
+      this.childStatusText.hidden = true
+      delete this.childStatusText.dataset.status
+      this.childStatusText.textContent = ''
+    }
+    const canStop = child.source === 'delegated' && Boolean(child.taskId) && status === 'running'
+      && typeof this.controls?.cancelDelegatedTask === 'function'
+    this.childStopBtn.hidden = !canStop
+    this.childStopBtn.disabled = !canStop || this.childStopping
+    const stopLabel = this.childStopBtn.querySelector('span')
+    if (stopLabel) stopLabel.textContent = t(this.childStopping ? 'ui.ai.subagentPanel.stopping' : 'ui.ai.subagentPanel.stop')
+  }
+
+  private renderChildSeedCard(child: AssistantChildThreadMeta): HTMLElement {
+    const card = el('section', '', 'batch-child-seed')
+    card.dataset.mode = child.mode
+    card.dataset.source = child.source
+    const liveTask = child.source === 'delegated' && child.taskId
+      ? this.delegatedTasks.find(task => task.taskId === child.taskId)
+      : undefined
+    const status = liveTask?.status ?? child.initialStatus
+    const taskText = (liveTask?.task ?? child.task ?? '').trim()
+    const resultText = (liveTask?.summary ?? child.initialResult ?? '').trim()
+    const errorText = (liveTask?.error ?? child.initialError ?? '').trim()
+    if (child.mode === 'local') {
+      card.append(el('p', t('ui.ai.childThread.localNote'), 'batch-child-seed-note'))
+    }
+    if (taskText !== '') {
+      const sec = el('div', '', 'batch-child-seed-section')
+      sec.append(el('h4', t('ui.ai.childThread.seedTask'), 'batch-child-seed-title'))
+      sec.append(el('div', taskText, 'batch-child-seed-body'))
+      card.append(sec)
+    }
+    if (status === 'running' && resultText === '' && errorText === '') {
+      card.append(el('p', t('ui.ai.childThread.seedRunning'), 'batch-child-seed-note'))
+    }
+    if (errorText !== '') {
+      const sec = el('div', '', 'batch-child-seed-section')
+      sec.append(el('h4', t('ui.ai.childThread.seedError'), 'batch-child-seed-title'))
+      sec.append(el('div', errorText, 'batch-child-seed-body batch-child-seed-body-error'))
+      card.append(sec)
+    }
+    if (resultText !== '') {
+      const sec = el('div', '', 'batch-child-seed-section')
+      sec.append(el('h4', t('ui.ai.childThread.seedResult'), 'batch-child-seed-title'))
+      const body = el('div', '', 'batch-child-seed-body batch-markdown')
+      renderMarkdownInto(body, resultText)
+      sec.append(body)
+      card.append(sec)
+    }
+    return card
+  }
+
   private refreshHeaderTitle(): void {
     const active = this.controls?.sessions().items.find(item => item.active)
+    if (this.titleRenamingId !== null && active?.id !== this.titleRenamingId) this.cancelHeaderTitleRename()
     const title = active?.title || t('cmd.ai.assistant')
     if (this.titleText.textContent !== title) this.titleText.textContent = title
     this.titleText.title = title
     this.titleText.dataset.tip = title
     this.titleText.setAttribute('aria-label', title)
     this.refreshHeaderOverflow()
+  }
+
+  private bindTitleActions(): void {
+    this.titleMenu.id = this.titleMenuId
+    this.titleMenu.hidden = true
+    this.titleMenu.setAttribute('role', 'menu')
+    this.titleMenu.setAttribute('aria-label', t('ui.ai.sessions.menu.label'))
+    this.titleMenu.tabIndex = -1
+    this.titleText.tabIndex = 0
+    this.titleText.setAttribute('role', 'button')
+    this.titleText.setAttribute('aria-haspopup', 'menu')
+    this.titleText.setAttribute('aria-expanded', 'false')
+    this.titleText.setAttribute('aria-controls', this.titleMenuId)
+    this.titleText.addEventListener('click', () => {
+      if (this.titleRenamingId !== null) return
+      if (this.titleMenuOpen) this.closeTitleMenu(true)
+      else this.openTitleMenu()
+    })
+    this.titleText.addEventListener('dblclick', event => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (this.titleRenamingId !== null) return
+      this.closeTitleMenu(false)
+      this.beginHeaderTitleRename()
+    })
+    this.titleText.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (this.titleMenuOpen) this.closeTitleMenu(true)
+        else this.openTitleMenu()
+      } else if (event.key === 'F2') {
+        event.preventDefault()
+        event.stopPropagation()
+        this.closeTitleMenu(false)
+        this.beginHeaderTitleRename()
+      } else if (event.key === 'Escape' && this.titleMenuOpen) {
+        event.preventDefault()
+        event.stopPropagation()
+        this.closeTitleMenu(true)
+      }
+    })
+    this.titleMenu.addEventListener('keydown', event => {
+      if (!this.titleMenuOpen) return
+      if (event.isComposing || event.keyCode === 229) {
+        event.stopPropagation()
+        return
+      }
+      const count = this.titleMenuItems.length
+      let next = -1
+      if (event.key === 'ArrowDown') next = this.titleMenuActive < 0 ? 0 : (this.titleMenuActive + 1) % count
+      else if (event.key === 'ArrowUp') next = this.titleMenuActive < 0 ? count - 1 : (this.titleMenuActive - 1 + count) % count
+      else if (event.key === 'Home') next = 0
+      else if (event.key === 'End') next = count - 1
+      else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        event.stopPropagation()
+        this.titleMenuItems[this.titleMenuActive]?.click()
+        return
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        this.closeTitleMenu(true)
+        return
+      } else if (event.key === 'Tab') {
+        this.closeTitleMenu(true)
+        return
+      }
+      if (next >= 0 && count > 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        this.setTitleMenuActive(next)
+      }
+    })
+  }
+
+  private activeSession(): AssistantSessionItem | undefined {
+    const view = this.controls?.sessions()
+    return view?.items.find(item => item.id === view.activeId)
+  }
+
+  private setTitleMenuActive(index: number): void {
+    if (this.titleMenuItems.length === 0) {
+      this.titleMenuActive = -1
+      this.titleMenu.removeAttribute('aria-activedescendant')
+      return
+    }
+    const next = Math.min(Math.max(index, 0), this.titleMenuItems.length - 1)
+    this.titleMenuActive = next
+    for (let i = 0; i < this.titleMenuItems.length; i += 1) {
+      if (i === next) this.titleMenuItems[i]!.dataset.active = '1'
+      else delete this.titleMenuItems[i]!.dataset.active
+    }
+    const current = this.titleMenuItems[next]
+    if (current) {
+      this.titleMenu.setAttribute('aria-activedescendant', current.id)
+      current.scrollIntoView?.({ block: 'nearest' })
+    }
+  }
+
+  private renderTitleMenu(): boolean {
+    const item = this.activeSession()
+    this.titleMenu.replaceChildren()
+    this.titleMenuItems = []
+    this.titleMenuActive = -1
+    if (!item || !this.controls) return false
+    const entries: { label: string; icon: IconName; danger?: boolean; run: () => void }[] = [
+      {
+        label: t('ui.ai.sessions.menu.rename'),
+        icon: 'pencil',
+        run: () => this.beginHeaderTitleRename(),
+      },
+      {
+        label: t(item.favorite ? 'ui.ai.sessions.menu.unfavorite' : 'ui.ai.sessions.menu.favorite'),
+        icon: 'star',
+        run: () => this.controls?.toggleFavoriteSession(item.id),
+      },
+      {
+        label: t('ui.ai.sessions.menu.delete'),
+        icon: 'trash-2',
+        danger: true,
+        run: () => this.controls?.deleteSession(item.id),
+      },
+    ]
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index]!
+      const button = el('button', '', 'batch-title-menu-item')
+      button.type = 'button'
+      button.id = `${this.titleMenuId}-item-${index}`
+      button.setAttribute('role', 'menuitem')
+      button.setAttribute('aria-label', entry.label)
+      button.tabIndex = -1
+      if (entry.danger) button.dataset.danger = '1'
+      const icon = el('span', '', 'batch-title-menu-ico')
+      icon.setAttribute('aria-hidden', 'true')
+      renderIcon(icon, `lucide:${entry.icon}`, entry.icon, 'sm')
+      button.append(icon, el('span', entry.label, 'batch-title-menu-label ui-ellipsis'))
+      button.addEventListener('mouseenter', () => {
+        if (this.titleMenuOpen) this.setTitleMenuActive(index)
+      })
+      button.addEventListener('mousedown', event => event.preventDefault())
+      button.addEventListener('click', event => {
+        event.preventDefault()
+        event.stopPropagation()
+        this.closeTitleMenu(true)
+        entry.run()
+      })
+      this.titleMenuItems.push(button)
+      this.titleMenu.append(button)
+    }
+    return true
+  }
+
+  private positionTitleMenu(): void {
+    const rootRect = this.root.getBoundingClientRect()
+    const titleRect = this.titleText.getBoundingClientRect()
+    const width = this.titleMenu.offsetWidth || 180
+    const left = Math.min(
+      Math.max(8, titleRect.left - rootRect.left),
+      Math.max(8, rootRect.width - 8 - width),
+    )
+    this.titleMenu.style.left = CSS.px(Math.round(left)).toString()
+    this.titleMenu.style.top = CSS.px(Math.round(titleRect.bottom - rootRect.top + 4)).toString()
+  }
+
+  private openTitleMenu(): void {
+    if (this.titleMenuOpen || this.titleRenamingId !== null || !this.renderTitleMenu()) return
+    this.titleMenuOpen = true
+    this.titleMenu.hidden = false
+    this.titleText.setAttribute('aria-expanded', 'true')
+    this.titleText.dataset.open = '1'
+    this.positionTitleMenu()
+    this.setTitleMenuActive(0)
+    this.titleMenu.focus({ preventScroll: true })
+    document.addEventListener('pointerdown', this.onTitleMenuOutside, true)
+    document.addEventListener('focusin', this.onTitleMenuFocusIn, true)
+    window.addEventListener('resize', this.onTitleMenuResize)
+  }
+
+  private closeTitleMenu(returnFocus = false): void {
+    if (!this.titleMenuOpen) return
+    this.titleMenuOpen = false
+    this.titleMenu.hidden = true
+    this.titleText.setAttribute('aria-expanded', 'false')
+    delete this.titleText.dataset.open
+    this.titleMenu.removeAttribute('aria-activedescendant')
+    for (const item of this.titleMenuItems) delete item.dataset.active
+    this.titleMenuActive = -1
+    document.removeEventListener('pointerdown', this.onTitleMenuOutside, true)
+    document.removeEventListener('focusin', this.onTitleMenuFocusIn, true)
+    window.removeEventListener('resize', this.onTitleMenuResize)
+    if (returnFocus && this.titleRenamingId === null && !this.root.hidden && this.titleText.isConnected) {
+      this.titleText.focus({ preventScroll: true })
+    }
+  }
+
+  private beginHeaderTitleRename(): void {
+    const item = this.activeSession()
+    if (!item || !this.controls || this.titleRenamingId !== null) return
+    this.closeTitleMenu(false)
+    this.titleRenamingId = item.id
+    const input = el('input', '', 'batch-title-input')
+    this.titleInput = input
+    input.type = 'text'
+    input.value = item.title
+    input.maxLength = 80
+    input.dir = 'auto'
+    input.setAttribute('aria-label', t('ui.ai.sessions.renameInput', { title: item.title }))
+    let finished = false
+    const finish = (commit: boolean, refocus: boolean): void => {
+      if (finished) return
+      finished = true
+      input.removeEventListener('blur', onBlur)
+      const value = input.value.trim()
+      input.remove()
+      if (this.titleInput === input) this.titleInput = null
+      this.titleRenamingId = null
+      this.titleRenameCancel = null
+      this.titleText.hidden = false
+      if (commit && value !== '' && value !== item.title) this.controls?.renameSession(item.id, value)
+      this.refreshHeaderTitle()
+      if (refocus && !this.titleText.hidden) this.titleText.focus({ preventScroll: true })
+    }
+    const onBlur = (): void => finish(true, false)
+    input.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        event.stopPropagation()
+        finish(true, true)
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        finish(false, true)
+      }
+    })
+    input.addEventListener('blur', onBlur)
+    this.titleRenameCancel = () => finish(false, false)
+    this.titleText.hidden = true
+    this.titleText.after(input)
+    input.focus({ preventScroll: true })
+    input.select()
+  }
+
+  private cancelHeaderTitleRename(): void {
+    this.titleRenameCancel?.()
   }
 
   /** 标题过长才挂渐隐：单行省略号保留在尾巴上，右侧动作不参与收缩 */
@@ -739,6 +1403,13 @@ export class BatchCard {
     if (el.clientWidth === 0) return
     if (el.scrollWidth > el.clientWidth + 1) el.dataset.overflow = '1'
     else delete el.dataset.overflow
+  }
+
+  private syncComposerCompact(): void {
+    const width = this.composer.clientWidth
+    if (width && !this.root.hidden) this.autoGrow()
+    const compact = width > 0 && width < 430 ? '1' : '0'
+    if (this.composer.dataset.compact !== compact) this.composer.dataset.compact = compact
   }
 
   private focusSessionRenameInput(): void {
@@ -865,7 +1536,7 @@ export class BatchCard {
         pick.append(top)
         pick.append(el('span', this.formatSessionCreated(item, now), 'batch-session-created ui-ellipsis'))
         pick.onclick = () => {
-          this.setSessionsPanelOpen(false)
+          if (!this.sessionsDocked) this.setSessionsPanelOpen(false)
           this.controls?.selectSession(item.id)
         }
         const actions = el('span', '', 'batch-session-actions')
@@ -954,7 +1625,10 @@ export class BatchCard {
     this.body.addEventListener('scroll', this.onChatScroll, { passive: true })
     if (typeof ResizeObserver === 'function') {
       this.minimapResizeObserver = new ResizeObserver(() => {
-        if (this.root.hidden || this.minimap.hidden) return
+        if (this.root.hidden) return
+        if (this.scrollEndShown) this.syncScrollEndButton()
+        else if (this.state === 'input' || this.state === 'generating') this.scrollBottom()
+        if (this.minimap.hidden) return
         this.refreshMinimapLayout()
         this.syncMinimapCurrentIndex()
       })
@@ -1535,6 +2209,7 @@ export class BatchCard {
     this.pendingQuestion = ''
     this.lastActiveSessionId = null
     this.knownSessionIds = new Set()
+    this.readingPositions.clear()
     this.renderedSessionId = null
     this.lastHistoryCount = 0
     this.resetMinimap()
@@ -1555,9 +2230,16 @@ export class BatchCard {
     create.classList.add('batch-empty-action')
     empty.append(create)
     this.body.append(empty)
+    this.subagentPanelOpen = false
+    this.root.dataset.subagents = 'closed'
+    this.stoppingTaskKey = null
+    this.delegatedTasks = []
+    this.subagentsView?.resetDetail()
+    this.stopSubagentTimer()
     this.setStatus('')
     this.refreshHeaderTitle()
     this.refreshControls()
+    this.refreshSubagentPanel()
     this.renderSessionsPanel()
     this.body.scrollTop = 0
     this.syncScrollEndButton()
@@ -1584,10 +2266,12 @@ export class BatchCard {
     this.refreshQueue()
     this.autoGrow()
     if (wasHidden) {
-      this.body.scrollTop = this.savedScroll
+      this.restoreReadingPosition()
       if (this.state === 'generating' && this.streamSnapshot?.active) this.startWorkTimer()
     }
     if (!this.root.hidden) {
+      this.syncSubagentLayout()
+      this.refreshSubagentPanel()
       this.refreshMinimap()
       this.scheduleMinimapLayoutRefresh()
       this.syncScrollEndButton()
@@ -1729,9 +2413,12 @@ export class BatchCard {
           reasoning: this.controls?.reasoning() ?? null,
           favorites: this.controls?.favoriteModels() ?? [],
           recent: this.controls?.recentModels() ?? [],
+          agent: this.controls?.agents() ?? null,
+          locked: this.state !== 'input' || !this.controls,
         }),
         chooseModel: value => this.chooseModel(value),
         chooseReasoning: value => this.chooseReasoning(value),
+        chooseMode: value => this.chooseMode(value),
         toggleFavorite: value => this.toggleFavorite(value),
         close: returnFocus => this.closeModelMenu(returnFocus),
       },
@@ -1752,6 +2439,12 @@ export class BatchCard {
       targets: () => this.controls?.quotaTargets?.() ?? [],
       currentConfigId: () => this.quotaCurrentConfigId(),
       readQuota: configId => this.controls?.readQuota?.(configId),
+      usage: {
+        libraryId: () => this.controls?.tokenUsage?.libraryId() ?? '',
+        sessionId: () => this.controls?.tokenUsage?.sessionId() ?? null,
+        listUsage: lib => this.controls?.tokenUsage?.listUsage(lib) ?? Promise.resolve([]),
+        clearUsage: lib => this.controls?.tokenUsage?.clearUsage?.(lib) ?? Promise.resolve(),
+      },
       onClose: returnFocus => {
         this.quotaBtn.setAttribute('aria-expanded', 'false')
         delete this.quotaBtn.dataset.open
@@ -1810,7 +2503,9 @@ export class BatchCard {
     bottom.append(toolsLeft, toolsRight)
     this.queueBox.hidden = true
     this.queueBox.setAttribute('role', 'region')
-    this.composer.append(this.queueBox, this.replyRow, this.quoteRow, this.materials, this.questionWrap, this.composerHint, bottom)
+    this.modelWarning.hidden = true
+    this.modelWarning.setAttribute('role', 'status')
+    this.composer.append(this.queueBox, this.replyRow, this.quoteRow, this.materials, this.questionWrap, this.composerHint, this.modelWarning, bottom)
     this.setSendButton('send')
   }
 
@@ -1939,7 +2634,7 @@ export class BatchCard {
     }
   }
 
-  private setupSlot(slot: HTMLDivElement, name: 'attachment' | 'reasoning' | 'permission') {
+  private setupSlot(slot: HTMLDivElement, name: 'attachment' | 'reasoning' | 'permission' | 'agent') {
     slot.dataset.assistantSlot = name
     if (typeof MutationObserver === 'undefined') return
     const hasContent = () => {
@@ -1989,12 +2684,19 @@ export class BatchCard {
     if (this.modelMenuOpen) this.modelPickerView?.refresh()
   }
 
+  private modelIssueText(): string {
+    const agent = this.controls?.agents()
+    if (!agent) return ''
+    return agent.error || (agent.mode.visible ? agent.mode.error : '')
+  }
+
   private updateModelAriaLabel() {
     if (!this.modelBtn) return
     const item = this.modelChoices.find(entry => entry.value === this.modelSelected)
     const modelText = item && this.modelBtn.dataset.placeholder !== '1' ? item.label : this.modelName.textContent ?? ''
     const effort = this.modelEffort.hidden ? '' : this.modelEffort.textContent ?? ''
-    const parts = [t('ui.ai.assistant.model'), modelText, effort].filter(part => part !== '')
+    const issue = this.modelIssueText()
+    const parts = [t('ui.ai.assistant.model'), modelText, effort, issue].filter(part => part !== '')
     const label = parts.join(' · ')
     this.modelBtn.setAttribute('aria-label', label)
     this.modelBtn.title = label
@@ -2463,8 +3165,9 @@ export class BatchCard {
   }
 
   private refreshPermission() {
+    const disabled = !this.controls || this.state === 'submitting'
     this.mountPermission()
-    this.permissionView?.refresh(!this.controls || this.state === 'submitting')
+    this.permissionView?.refresh(disabled)
   }
 
   private positionModelMenu() {
@@ -2528,6 +3231,14 @@ export class BatchCard {
     this.refreshControls()
   }
 
+  private chooseMode(value: string) {
+    if (!this.controls || this.state !== 'input' || this.isLocked()) return
+    this.controls.selectAgentMode(value)
+    this.refreshModels()
+    this.refreshRecipient()
+    this.refreshControls()
+  }
+
   private toggleFavorite(value: string) {
     if (!this.controls || !value) return
     this.controls.toggleFavorite(value)
@@ -2556,6 +3267,33 @@ export class BatchCard {
     this.syncQuestionMirror()
   }
 
+  private rememberReadingPosition(): void {
+    const id = this.renderedSessionId
+    if (!id || !this.body.clientHeight || (this.state !== 'input' && this.state !== 'generating')) return
+    if (!this.awayFromEnd()) {
+      this.readingPositions.delete(id)
+      return
+    }
+    const top = this.body.getBoundingClientRect().top
+    const rows = this.body.querySelectorAll<HTMLElement>('.batch-msg[data-turn-index]')
+    const index = Array.from(rows).findIndex(row => row.getBoundingClientRect().bottom > top)
+    const row = rows[index]
+    if (row) this.readingPositions.set(id, { index, offset: row.getBoundingClientRect().top - top })
+  }
+
+  private restoreReadingPosition(): void {
+    const position = this.renderedSessionId && this.readingPositions.get(this.renderedSessionId)
+    const row = position && this.body.querySelectorAll<HTMLElement>('.batch-msg[data-turn-index]')[position.index]
+    if (position && row) {
+      this.body.scrollTop += row.getBoundingClientRect().top - this.body.getBoundingClientRect().top - position.offset
+      this.syncScrollEndButton()
+    } else this.scrollBottom()
+  }
+
+  private awayFromEnd(): boolean {
+    return this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight > 48
+  }
+
   private scrollBottom() {
     this.body.scrollTop = this.body.scrollHeight
     this.syncScrollEndButton()
@@ -2569,8 +3307,7 @@ export class BatchCard {
   }
 
   private syncScrollEndButton(): void {
-    const show = !this.root.hidden && this.state !== 'empty'
-      && this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight > 48
+    const show = !this.root.hidden && this.state !== 'empty' && this.awayFromEnd()
     if (this.scrollEndShown === show) return
     this.scrollEndShown = show
     this.scrollEnd.hidden = !show
@@ -2629,12 +3366,15 @@ export class BatchCard {
 
   private resetStreamState(): void {
     this.streamSnapshot = null
+    this.subagentLiveDirty = false
     this.removeStreamRoot()
     this.stopWorkTimer()
+    if (this.controls) this.refreshSubagentPanel()
   }
 
   private hasStreamData(snapshot: AssistantWorkSnapshot): boolean {
     return snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0
+      || (snapshot.subagents?.length ?? 0) > 0
       || snapshot.text !== '' || Boolean(snapshot.approvalTool)
       || snapshot.notice === 'reconnecting'
       || (snapshot.questionCards?.length ?? 0) > 0
@@ -2677,7 +3417,20 @@ export class BatchCard {
 
   /** 运行中增量快照：rAF 合并后更新同一个流式气泡与内联工作块，不整块重建。 */
   stream(snapshot: AssistantWorkSnapshot | null): void {
+    const previous = this.streamSnapshot
+    const liveChanged = (previous?.active ?? false) !== (snapshot?.active ?? false)
+      || previous?.startedAt !== snapshot?.startedAt
+      || previous?.tools !== snapshot?.tools
+      || previous?.subagents !== snapshot?.subagents
     this.streamSnapshot = snapshot
+    if (liveChanged) {
+      if (!snapshot) {
+        this.subagentLiveDirty = false
+        this.refreshSubagentPanel()
+      } else {
+        this.subagentLiveDirty = true
+      }
+    }
     if (!snapshot) {
       this.removeStreamRoot()
       this.stopWorkTimer()
@@ -2691,6 +3444,10 @@ export class BatchCard {
     }
     if (!snapshot.active && !this.hasStreamData(snapshot)) {
       this.removeStreamRoot()
+      if (this.subagentLiveDirty) {
+        this.subagentLiveDirty = false
+        this.refreshSubagentPanel()
+      }
       this.syncScrollEndButton()
       return
     }
@@ -2701,10 +3458,14 @@ export class BatchCard {
     const snapshot = this.streamSnapshot
     if (!snapshot || this.state !== 'generating' || (!snapshot.active && !this.hasStreamData(snapshot))) {
       this.removeStreamRoot()
+      if (this.subagentLiveDirty) {
+        this.subagentLiveDirty = false
+        this.refreshSubagentPanel()
+      }
       return
     }
     const now = Date.now()
-    const nearBottom = this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight < 48
+    const nearBottom = !this.awayFromEnd()
     this.ensureStreamRoot()
     const workHost = this.streamWorkHost!
     const questions = this.streamQuestions!
@@ -2730,6 +3491,10 @@ export class BatchCard {
     else this.setStatus('')
     if (nearBottom && this.state === 'generating') this.scrollBottom()
     else this.syncScrollEndButton()
+    if (this.subagentLiveDirty) {
+      this.subagentLiveDirty = false
+      this.refreshSubagentPanel(now)
+    }
   }
 
   private setSendButton(mode: 'send' | 'steer') {
@@ -2796,6 +3561,12 @@ export class BatchCard {
     this.modelChoices = models.map(item => ({ ...item }))
     this.modelSelected = selected
     this.modelGroups = assistantModelGroups(this.modelChoices)
+    this.agentsByModel.clear()
+    for (const { modelName, agent } of models) {
+      if (!modelName) continue
+      const ambiguous = this.agentsByModel.has(modelName) && this.agentsByModel.get(modelName) !== agent
+      this.agentsByModel.set(modelName, ambiguous ? undefined : agent)
+    }
     if (this.modelMenuOpen && (models.length === 0 || (this.state !== 'input' && this.state !== 'generating'))) this.closeModelMenu()
     this.modelPicker.hidden = models.length === 0
     this.modelConfigBtn.hidden = models.length !== 0
@@ -2834,6 +3605,11 @@ export class BatchCard {
       this.modelBadge.replaceChildren()
       renderIcon(this.modelBadge, 'lucide:sparkles', 'sparkles', 'sm')
     }
+    const issue = this.modelIssueText()
+    this.modelBtn.dataset.invalid = issue !== '' ? '1' : '0'
+    this.modelWarning.hidden = issue === ''
+    this.modelWarning.textContent = issue
+    this.modelWarning.title = issue
     this.updateModelAriaLabel()
     if (this.modelMenuOpen) this.modelPickerView?.refresh()
     this.syncQuotaContext()
@@ -3294,68 +4070,85 @@ export class BatchCard {
     return item
   }
 
-  private assistantMessageElement(turn: AssistantTurn, fresh: boolean, index: number): HTMLElement {
+  private assistantMessageElement(turn: AssistantTurn, fresh: boolean, index: number): HTMLElement | null {
     const answer = el('div', '', 'batch-msg batch-msg-answer')
     answer.dataset.role = 'assistant'
     answer.dataset.turnIndex = String(index)
     if (fresh) answer.dataset.fresh = '1'
+    if (turn.interrupted === true) {
+      answer.dataset.interrupted = '1'
+      answer.append(el('div', t('ui.ai.turn.interrupted'), 'batch-msg-interrupted'))
+      return answer
+    }
     const snapshot: AssistantWorkSnapshot = {
       text: turn.text,
       reasoning: turn.reasoning ?? '',
       tools: turn.tools ?? [],
+      ...(turn.subagents?.length ? { subagents: turn.subagents } : {}),
       active: false,
       ...(turn.workMs !== undefined ? { workMs: turn.workMs } : {}),
     }
     const hasWorkContent = snapshot.reasoning.trim() !== '' || snapshot.tools.length > 0
+      || (snapshot.subagents?.length ?? 0) > 0
+    let hasContent = false
     if (hasWorkContent) {
       const view = createAssistantWorkView(snapshot, {
         open: this.isWorkOpenAt(index, false),
         onToggle: next => this.setWorkOpenAt(index, next),
       })
       answer.append(view.element)
+      hasContent = true
     } else if ((snapshot.workMs ?? 0) >= 1000 && assistantWorkSummary(snapshot) !== '') {
       const view = createAssistantWorkView(snapshot, { interactive: false })
       answer.append(view.element)
+      hasContent = true
     }
     if (turn.questions?.length) {
       const cards = renderQuestionCards(turn.questions)
-      if (cards) answer.append(cards)
-    }
-    answer.append(renderAssistantMarkdownElement(turn.text))
-    if (turn.sources.length) {
-      const cites = el('div', '', 'batch-sources')
-      for (const source of turn.sources) {
-        const text = sourceText(source)
-        if (isAttachmentSourceId(source.id)) {
-          const name = source.name || t('ui.ai.attachments.unnamed')
-          const label = t('ui.ai.attachments.source', { name, text })
-          const cite = el('span', '', 'batch-cite batch-cite-attachment')
-          cite.setAttribute('aria-label', label)
-          cite.dataset.tip = label
-          const citeIco = el('span', '', 'batch-cite-ico')
-          renderIcon(citeIco, 'lucide:paperclip', 'paperclip', 'sm')
-          cite.append(citeIco, el('span', name, 'batch-cite-tag ui-ellipsis'), el('span', text, 'batch-cite-label ui-ellipsis'))
-          cites.append(cite)
-          continue
-        }
-        const cite = el('button', '', 'batch-cite')
-        cite.type = 'button'
-        cite.setAttribute('aria-label', t('ui.ai.assistant.source', { text }))
-        cite.dataset.tip = t('ui.ai.assistant.source', { text })
-        const citeIco = el('span', '', 'batch-cite-ico')
-        renderIcon(citeIco, 'lucide:link', 'link', 'sm')
-        cite.append(citeIco, el('span', t('ui.ai.assistant.sourceTag'), 'batch-cite-tag'), el('span', text, 'batch-cite-label ui-ellipsis'))
-        cite.onclick = () => this.locate(source.id)
-        cites.append(cite)
+      if (cards) {
+        answer.append(cards)
+        hasContent = true
       }
-      answer.append(cites)
     }
-    answer.append(this.messageActions(turn.text, {
-      from: 'assistant', answerText: turn.text,
-      ...(turn.answeredAt !== undefined ? { time: turn.answeredAt } : {}),
-      ...(turn.outputSpeed ? { speed: turn.outputSpeed } : {}),
-    }))
-    return answer
+    // 只有工具/子代理活动、尚无正文的父轮：只显示真实工作记录，不画空白回答气泡/操作栏，也不伪装完成。
+    if (turn.text.trim() !== '') {
+      answer.append(renderAssistantMarkdownElement(turn.text))
+      hasContent = true
+      if (turn.sources.length) {
+        const cites = el('div', '', 'batch-sources')
+        for (const source of turn.sources) {
+          const text = sourceText(source)
+          if (isAttachmentSourceId(source.id)) {
+            const name = source.name || t('ui.ai.attachments.unnamed')
+            const label = t('ui.ai.attachments.source', { name, text })
+            const cite = el('span', '', 'batch-cite batch-cite-attachment')
+            cite.setAttribute('aria-label', label)
+            cite.dataset.tip = label
+            const citeIco = el('span', '', 'batch-cite-ico')
+            renderIcon(citeIco, 'lucide:paperclip', 'paperclip', 'sm')
+            cite.append(citeIco, el('span', name, 'batch-cite-tag ui-ellipsis'), el('span', text, 'batch-cite-label ui-ellipsis'))
+            cites.append(cite)
+            continue
+          }
+          const cite = el('button', '', 'batch-cite')
+          cite.type = 'button'
+          cite.setAttribute('aria-label', t('ui.ai.assistant.source', { text }))
+          cite.dataset.tip = t('ui.ai.assistant.source', { text })
+          const citeIco = el('span', '', 'batch-cite-ico')
+          renderIcon(citeIco, 'lucide:link', 'link', 'sm')
+          cite.append(citeIco, el('span', t('ui.ai.assistant.sourceTag'), 'batch-cite-tag'), el('span', text, 'batch-cite-label ui-ellipsis'))
+          cite.onclick = () => this.locate(source.id)
+          cites.append(cite)
+        }
+        answer.append(cites)
+      }
+      answer.append(this.messageActions(turn.text, {
+        from: 'assistant', answerText: turn.text,
+        ...(turn.answeredAt !== undefined ? { time: turn.answeredAt } : {}),
+        ...(turn.outputSpeed ? { speed: turn.outputSpeed } : {}),
+      }))
+    }
+    return hasContent ? answer : null
   }
 
   private steerInterruptedElement(steer: AssistantSteerRecord): HTMLElement | null {
@@ -3403,11 +4196,14 @@ export class BatchCard {
     }
     const freshLast = this.state === 'input' && this.lastHistoryCount >= 0 && history.length > this.lastHistoryCount
     const list = el('div', '', 'batch-messages')
+    const child = this.controls?.activeChildThread?.() ?? null
+    if (child) list.append(this.renderChildSeedCard(child))
     history.forEach((turn, index) => {
       const fresh = freshLast && index === history.length - 1
       list.append(this.renderUserMessageBubble(turn, fresh, false, index))
       for (const steer of turn.steers ?? []) this.appendSteerMessage(list, steer, index, false)
-      list.append(this.assistantMessageElement(turn, fresh, index))
+      const answer = this.assistantMessageElement(turn, fresh, index)
+      if (answer) list.append(answer)
     })
     const pending = this.pendingQuestion.trim()
     if (this.state === 'generating' && pending !== '') {
@@ -3418,12 +4214,22 @@ export class BatchCard {
     if (list.childNodes.length > 0) this.body.append(list)
   }
 
-  private renderEmpty(): void {
+  private renderEmpty(materials: readonly AssistantMaterialChip[]): void {
     const empty = el('div', '', 'batch-empty')
-    const mark = el('span', '', 'batch-welcome-mark')
-    renderIcon(mark, 'lucide:sparkles', 'sparkles', 'sm')
-    empty.append(mark, el('div', t('ui.ai.assistant.emptyTitle'), 'batch-empty-title'))
-    empty.append(el('div', t('ui.ai.assistant.emptyHint'), 'batch-empty-hint'))
+    const title = document.createElement('h1')
+    title.className = 'batch-empty-title'
+    title.textContent = t('ui.ai.assistant.emptyTitle')
+    empty.append(title)
+    const names = materials.map(chip => chip.name).filter(name => name.trim() !== '')
+    if (names.length > 0) {
+      const context = el('div', '', 'batch-empty-context')
+      context.append(
+        el('span', t('ui.ai.batch.material', { n: materials.length }), 'batch-empty-context-label'),
+        el('span', names.slice(0, 2).join(' · ') + (names.length > 2 ? '…' : ''), 'batch-empty-context-names ui-ellipsis'),
+      )
+      empty.append(context)
+    }
+    empty.append(el('p', t('ui.ai.assistant.emptyHint'), 'batch-empty-hint'))
     const suggestions = el('div', '', 'batch-suggestions')
     for (const text of [
       t('ui.ai.assistant.example1'),
@@ -3443,12 +4249,13 @@ export class BatchCard {
     this.body.append(empty)
   }
 
-  private renderInputBody(): void {
+  private renderInputBody(materials: readonly AssistantMaterialChip[] = []): void {
     this.body.replaceChildren()
     this.renderMessages()
     const hasPending = this.state === 'generating'
       && (this.pendingQuestion.trim() !== '' || this.pendingSteers.length > 0)
-    if (!this.history.length && !hasPending && this.state === 'input') this.renderEmpty()
+    const isChild = Boolean(this.controls?.activeChildThread?.())
+    if (!this.history.length && !hasPending && !isChild && this.state === 'input') this.renderEmpty(materials)
   }
 
   private setStatus(text: string, tone: 'normal' | 'error' = 'normal') {
@@ -3464,7 +4271,105 @@ export class BatchCard {
     this.refreshHeaderTitle()
     this.refreshControls()
     this.refreshQueue()
+    this.refreshDelegatedTasks(controls.delegatedTasks?.() ?? [])
+    this.refreshChildBar()
+    this.syncSubagentLayout()
+    this.refreshSubagentPanel()
     this.renderSessionsPanel()
+  }
+
+  /** 父对话里的委派任务摘要：直接读任务记录视图，不复制子会话历史。 */
+  refreshDelegatedTasks(tasks: readonly DelegatedTaskStatusView[]): void {
+    this.delegatedTasks = tasks
+    this.refreshChildBar()
+    const isChild = Boolean(this.controls?.activeChildThread?.())
+    const shown = isChild ? [] : tasks.slice(0, 8)
+    const key = JSON.stringify(shown.map(task => [
+      task.taskId, task.status, task.title, task.summary, task.error, task.startedAt, task.completedAt,
+    ]))
+    this.delegatedBox.hidden = shown.length === 0
+    if (key === this.delegatedKey) {
+      this.refreshSubagentPanel()
+      return
+    }
+    this.delegatedKey = key
+    this.delegatedBox.replaceChildren()
+    if (shown.length === 0) {
+      this.refreshSubagentPanel()
+      return
+    }
+    const head = el('div', '', 'batch-delegated-head')
+    head.append(el('span', t('ui.ai.delegation.panelTitle'), 'batch-delegated-title ui-ellipsis'))
+    const count = el('span', shown.length < tasks.length ? `${shown.length}/${tasks.length}` : String(shown.length), 'batch-delegated-count')
+    count.dataset.tip = t('ui.ai.delegation.title')
+    head.append(count)
+    this.delegatedBox.append(head)
+    for (const task of shown) {
+      const item = el('details', '', 'batch-delegated-item')
+      item.dataset.taskId = task.taskId
+      item.dataset.status = task.status
+      const summary = el('summary', '', 'batch-delegated-summary')
+      const avatar = el('span', '', 'batch-delegated-avatar')
+      avatar.dataset.status = task.status
+      renderIcon(avatar, 'lucide:bot', 'bot', 'sm')
+      const main = el('span', '', 'batch-delegated-main')
+      const top = el('span', '', 'batch-delegated-top')
+      const name = el('span', task.title || task.taskId, 'batch-delegated-name ui-ellipsis')
+      const trailing = el('span', '', 'batch-delegated-trailing')
+      const elapsed = delegatedElapsedText(task)
+      const active = task.status === 'running'
+      const failed = task.status === 'failed' || task.status === 'interrupted'
+      const showStatus = active || failed || task.status === 'cancelled' || elapsed === ''
+      if (showStatus) {
+        const status = el('span', delegatedStatusLabel(task.status), 'batch-delegated-status')
+        status.dataset.status = task.status
+        trailing.append(status)
+      }
+      if (elapsed !== '') {
+        if (showStatus) trailing.append(el('span', '·', 'batch-delegated-sep'))
+        const time = el('span', elapsed, 'batch-delegated-elapsed')
+        time.dataset.tip = elapsed
+        trailing.append(time)
+      }
+      top.append(name, trailing)
+      const meta = el('span', '', 'batch-delegated-meta')
+      const previewText = delegatedPreviewText(task)
+      if (previewText !== '') {
+        const preview = el('span', previewText, 'batch-delegated-preview ui-ellipsis')
+        preview.dataset.tone = (task.error ?? '').trim() !== '' ? 'error' : 'text'
+        preview.dataset.tip = previewText
+        meta.append(preview)
+      } else {
+        meta.hidden = true
+      }
+      main.append(top, meta)
+      const chev = el('span', '', 'batch-delegated-chev')
+      renderIcon(chev, 'lucide:chevron-right', 'chevron-right', 'sm')
+      summary.append(avatar, main, chev)
+      item.append(summary)
+      const error = (task.error ?? '').trim()
+      const detail = (task.summary ?? '').trim()
+      const terminal = task.status !== 'running'
+      const hasBody = error !== '' || detail !== '' || terminal
+      item.dataset.static = hasBody ? '0' : '1'
+      chev.hidden = !hasBody
+      if (!hasBody) {
+        summary.addEventListener('click', event => {
+          event.preventDefault()
+          event.stopPropagation()
+        })
+      } else {
+        const body = el('div', '', 'batch-delegated-result')
+        if (error !== '') body.append(el('div', error, 'batch-delegated-error'))
+        if (detail !== '') body.append(el('div', detail, 'batch-delegated-detail'))
+        if (error === '' && detail === '' && terminal) {
+          body.append(el('div', t('ui.ai.delegation.emptyResult'), 'batch-delegated-empty'))
+        }
+        item.append(body)
+      }
+      this.delegatedBox.append(item)
+    }
+    this.refreshSubagentPanel()
   }
 
   remove(focusEditor = true) {
@@ -3488,6 +4393,8 @@ export class BatchCard {
       this.minimapLayoutRaf = null
     }
     this.closeModelMenu()
+    this.closeTitleMenu(false)
+    this.cancelHeaderTitleRename()
     this.quotaPopover?.dispose()
     this.quotaPopover = null
     this.modelPickerView?.destroy()
@@ -3512,7 +4419,10 @@ export class BatchCard {
     }
     window.removeEventListener('resize', this.onViewportResize)
     document.removeEventListener('selectionchange', this.onDocumentSelectionChange)
+    this.composerResize.disconnect()
     this.headerResize.disconnect()
+    this.subagentResize.disconnect()
+    this.subagentsView?.destroy()
     this.root.remove()
     if (focusEditor) this.focusEditor()
   }
@@ -3575,6 +4485,9 @@ export class BatchCard {
     this.refreshHeaderTitle()
     this.refreshControls()
     this.refreshQueue()
+    this.refreshChildBar()
+    this.refreshDelegatedTasks(this.controls?.delegatedTasks?.() ?? [])
+    this.refreshSubagentPanel()
     this.autoGrow()
     this.refreshQuestionHighlight()
     this.renderSessionsPanel()
@@ -3609,6 +4522,9 @@ export class BatchCard {
       }
     }
     this.lastActiveSessionId = activeId
+    for (const id of this.readingPositions.keys()) {
+      if (!currentIds.has(id)) this.readingPositions.delete(id)
+    }
     this.knownSessionIds = currentIds
     return kind
   }
@@ -3620,6 +4536,7 @@ export class BatchCard {
     dismissAssistantCompletion()
     this.pendingQuotes = []
     this.pendingSteers = []
+    this.rememberReadingPosition()
     this.resetStreamState()
     const previousState = this.root.dataset.state ?? ''
     this.pendingQuestion = ''
@@ -3641,7 +4558,7 @@ export class BatchCard {
     this.refreshModels()
     this.refreshRecipient()
     const sessionChange = this.noteSessionChange(previousState)
-    this.renderInputBody()
+    this.renderInputBody(chips)
     this.setStatus(error, error ? 'error' : 'normal')
     this.renderMaterials(chips, sourceCount, remove)
     this.autoGrow()
@@ -3650,19 +4567,23 @@ export class BatchCard {
     this.refreshHeaderTitle()
     this.refreshControls()
     this.refreshQueue()
+    this.refreshChildBar()
+    this.refreshDelegatedTasks(this.controls?.delegatedTasks?.() ?? [])
     if (sessionChange) this.playSessionEnter(sessionChange)
     const active = document.activeElement
     // 模型菜单/权限 footer 展开时不要把焦点抢回输入框：那会触发外点关闭把刚操作的菜单关掉
     if (!this.root.hidden && !this.modelMenuOpen && (active === null || active === document.body || this.root.contains(active))) {
       this.question.focus()
     }
-    if (this.history.length) this.scrollBottom()
+    if (this.history.length) this.restoreReadingPosition()
     else this.body.scrollTop = 0
     this.refreshMinimap({ reset: sessionChange !== null })
     this.syncScrollEndButton()
   }
 
   generating(_n: number, stop: () => void, _attachmentCount = 0, question = '', quotes: readonly AssistantQuote[] = [], steers: readonly AssistantSteerRecord[] = []) {
+    this.rememberReadingPosition()
+    const switching = this.renderedSessionId !== this.controls?.sessions().activeId
     this.selectionToolbar?.dismiss()
     this.quoteEditor?.close()
     this.resetStreamState()
@@ -3684,7 +4605,9 @@ export class BatchCard {
     this.setSendButton('steer')
     this.refreshControls()
     this.refreshQueue()
-    this.scrollBottom()
+    this.refreshSubagentPanel()
+    if (switching) this.restoreReadingPosition()
+    else this.scrollBottom()
     this.refreshMinimap()
     this.syncScrollEndButton()
   }

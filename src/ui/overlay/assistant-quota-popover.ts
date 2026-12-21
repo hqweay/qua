@@ -1,16 +1,3 @@
-/**
- * **助手输入区「全部额度」弹窗**：锚定在附件按钮旁的仪表盘按钮旁。
- *
- * 一点显示全部已配置提供商/账号，不按当前会话/模型过滤：
- *   · 汇总逻辑在 `core/ai/quota-aggregate.ts`：当前选中模型所在配置的组最前，其余按配置顺序稳定；
- *     同 provider + 同已确认账户才合并，相同窗口去重取最新读取，不跨账户混合；
- *   · 每组独立加载/失败/空态短提示；首开读取全部（并发上限 + 在途去重），刷新重读；
- *   · 组标题显示提供商/套餐/当前标记/停用标记；账号邮箱默认遮蔽，点击显隐；
- *   · 每个窗口直接列出周期（含模型作用域）＋剩余百分比＋剩余进度条＋重置倒计时，
- *     悬停/聚焦显示精确重置日期时间与已用百分比；
- *   · 打开期间每 30s 只更新倒计时文本；窄屏锚定避边，限高后仅内容区滚动；
- *   · 点击外部或 Esc 关闭，Esc/触发钮回焦。
- */
 import {
   makeUnavailableQuota,
   maskQuotaEmail,
@@ -33,7 +20,9 @@ import {
   quotaWindowRemainingText,
   quotaWindowTooltipText,
 } from '../quota-display.ts'
-import { resolveAssistantPickerPosition } from './assistant-model-picker.ts'
+import { isCliAgentId } from '../../core/ai/agent-defs.ts'
+import { renderAgentMark } from '../agent-icons.ts'
+import { AssistantUsagePanel, type AssistantUsagePanelDeps } from './assistant-usage-panel.ts'
 
 export interface AssistantQuotaPopoverDeps {
   trigger: () => HTMLElement
@@ -43,6 +32,8 @@ export interface AssistantQuotaPopoverDeps {
   currentConfigId: () => string | null
   /** 复用设置页主进程读取；缺省返回 undefined 视为不支持 */
   readQuota: (configId: string) => Promise<QuotaSnapshot> | undefined
+  /** 可选 Token 用量统计面板依赖；传入后顶栏出现「额度 / Token 用量」切换 */
+  usage?: AssistantUsagePanelDeps
   onClose?: (returnFocus: boolean) => void
 }
 
@@ -56,11 +47,6 @@ interface CountdownRow {
 
 const COUNTDOWN_TICK_MS = 30_000
 const MAX_CONCURRENT_QUOTA_READS = 3
-const POPOVER_MAX_WIDTH = 380
-const POPOVER_MAX_HEIGHT = 480
-const POPOVER_GAP = 8
-const POPOVER_MARGIN = 8
-
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag)
   node.className = cls
@@ -73,6 +59,9 @@ export class AssistantQuotaPopover {
   private readonly deps: AssistantQuotaPopoverDeps
   private readonly refreshBtn: HTMLButtonElement
   private readonly body: HTMLDivElement
+  private readonly usagePanel: AssistantUsagePanel | null
+  private readonly tabButtons: Partial<Record<'quota' | 'usage', HTMLButtonElement>> = {}
+  private activeTab: 'quota' | 'usage' = 'quota'
   private readonly queue: QuotaLoadQueue
   private readonly onRefreshClick: () => void
 
@@ -107,10 +96,6 @@ export class AssistantQuotaPopover {
     if (target === document.body || target === document.documentElement) return
     this.close(false)
   }
-  private readonly onViewportChange = (): void => {
-    if (this.openState) this.position()
-  }
-
   constructor(deps: AssistantQuotaPopoverDeps) {
     this.deps = deps
     this.element = el('div', 'ai-quota-popover')
@@ -123,17 +108,52 @@ export class AssistantQuotaPopover {
 
     const head = el('div', 'ai-quota-pop-head')
     const titleEl = el('span', 'ai-quota-pop-title', t('ui.ai.assistant.quota'))
+    if (deps.usage) {
+      const tabs = el('div', 'ai-quota-pop-tabs')
+      tabs.setAttribute('role', 'tablist')
+      tabs.setAttribute('aria-label', t('ui.ai.assistant.usage.tabsLabel'))
+      for (const [key, labelId] of [
+        ['quota', 'ui.ai.assistant.quota'],
+        ['usage', 'ui.ai.assistant.usage.tab'],
+      ] as const) {
+        const btn = el('button', 'ai-quota-pop-tab', t(labelId))
+        btn.type = 'button'
+        btn.setAttribute('role', 'tab')
+        btn.dataset.popTab = key
+        btn.setAttribute('aria-selected', String(this.activeTab === key))
+        btn.addEventListener('click', () => this.switchTab(key))
+        this.tabButtons[key] = btn
+        tabs.append(btn)
+      }
+      head.append(tabs)
+    } else {
+      head.append(titleEl)
+    }
     this.refreshBtn = el('button', 'ai-quota-pop-refresh')
     this.refreshBtn.type = 'button'
     this.refreshBtn.setAttribute('aria-label', t('ui.ai.assistant.quota.refresh'))
     this.refreshBtn.dataset.tip = t('ui.ai.assistant.quota.refresh')
     renderIcon(this.refreshBtn, 'lucide:refresh-cw', 'refresh-cw', 'sm')
-    this.onRefreshClick = () => this.refreshAll()
+    this.onRefreshClick = () => {
+      if (this.activeTab === 'usage') void this.usagePanel?.refresh()
+      else this.refreshAll()
+    }
     this.refreshBtn.addEventListener('click', this.onRefreshClick)
-    head.append(titleEl, this.refreshBtn)
+    const closeBtn = el('button', 'ai-quota-pop-refresh ai-quota-pop-close')
+    closeBtn.type = 'button'
+    closeBtn.setAttribute('aria-label', t('ui.ai.assistant.quota.close'))
+    renderIcon(closeBtn, 'lucide:x', 'x', 'sm')
+    closeBtn.addEventListener('click', () => this.close(true))
+    head.append(this.refreshBtn, closeBtn)
 
     this.body = el('div', 'ai-quota-pop-body')
-    this.element.append(head, this.body)
+    this.usagePanel = deps.usage ? new AssistantUsagePanel(deps.usage) : null
+    if (this.usagePanel) {
+      this.usagePanel.element.hidden = true
+      this.element.append(head, this.body, this.usagePanel.element)
+    } else {
+      this.element.append(head, this.body)
+    }
 
     this.queue = new QuotaLoadQueue({
       limit: MAX_CONCURRENT_QUOTA_READS,
@@ -144,7 +164,6 @@ export class AssistantQuotaPopover {
       onChange: () => {
         if (this.disposed || !this.openState) return
         this.paint()
-        this.position()
       },
     })
   }
@@ -160,7 +179,6 @@ export class AssistantQuotaPopover {
     if (!this.openState) return
     this.queue.ensureLoaded()
     this.paint()
-    this.position()
   }
 
   open(): void {
@@ -173,8 +191,24 @@ export class AssistantQuotaPopover {
     this.startTimer()
     this.queue.ensureLoaded()
     this.paint()
-    this.position()
+    if (this.activeTab === 'usage') void this.usagePanel?.refresh()
     this.element.focus({ preventScroll: true })
+  }
+
+  private switchTab(tab: 'quota' | 'usage'): void {
+    if (this.activeTab === tab || !this.usagePanel) return
+    this.activeTab = tab
+    for (const key of ['quota', 'usage'] as const) {
+      this.tabButtons[key]?.setAttribute('aria-selected', String(key === tab))
+    }
+    this.body.hidden = tab !== 'quota'
+    this.usagePanel.element.hidden = tab !== 'usage'
+    if (tab === 'usage') {
+      this.refreshBtn.disabled = false
+      void this.usagePanel.refresh()
+    } else {
+      this.paint()
+    }
   }
 
   close(returnFocus = false): void {
@@ -200,41 +234,6 @@ export class AssistantQuotaPopover {
     this.emailButtons.clear()
     this.queue.refreshAll()
     this.paint()
-    this.position()
-  }
-
-  position(): void {
-    if (!this.openState || this.disposed) return
-    const trigger = this.deps.trigger()
-    if (!trigger.isConnected) return
-    const rect = trigger.getBoundingClientRect()
-    const options = {
-      maxWidth: POPOVER_MAX_WIDTH,
-      maxHeight: POPOVER_MAX_HEIGHT,
-      prefer: 'above' as const,
-      align: 'start' as const,
-      gap: POPOVER_GAP,
-      margin: POPOVER_MARGIN,
-    }
-    const base = resolveAssistantPickerPosition({
-      trigger: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      options,
-    })
-    this.element.style.width = CSS.px(base.width).toString()
-    this.element.style.maxHeight = CSS.px(base.maxHeight).toString()
-    const height = Math.max(0, Math.min(this.element.offsetHeight, base.maxHeight))
-    const placed = resolveAssistantPickerPosition({
-      trigger: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      contentHeight: height,
-      options,
-    })
-    this.element.style.left = CSS.px(placed.left).toString()
-    this.element.style.top = CSS.px(placed.top).toString()
-    this.element.dataset.placement = placed.placement
   }
 
   dispose(): void {
@@ -270,7 +269,6 @@ export class AssistantQuotaPopover {
     document.addEventListener('mousedown', this.onDocPointerDown, true)
     document.addEventListener('keydown', this.onDocKeyDown, true)
     document.addEventListener('focusin', this.onDocFocusIn, true)
-    window.addEventListener('resize', this.onViewportChange)
   }
 
   private removeListeners(): void {
@@ -278,7 +276,6 @@ export class AssistantQuotaPopover {
     document.removeEventListener('mousedown', this.onDocPointerDown, true)
     document.removeEventListener('keydown', this.onDocKeyDown, true)
     document.removeEventListener('focusin', this.onDocFocusIn, true)
-    window.removeEventListener('resize', this.onViewportChange)
   }
 
   private startTimer(): void {
@@ -336,6 +333,11 @@ export class AssistantQuotaPopover {
 
     const head = el('header', 'ai-quota-pop-group-head')
     const idRow = el('div', 'ai-quota-pop-group-id')
+    if (isCliAgentId(group.providerKey)) {
+      const icon = el('span', 'ai-quota-pop-brand')
+      renderAgentMark(icon, group.providerKey)
+      idRow.append(icon)
+    }
     idRow.append(el('span', 'ai-quota-pop-name', group.providerName || t('ui.ai.assistant.model')))
     if (group.current) {
       idRow.append(el('span', 'ai-quota-pop-current', t('ui.ai.assistant.quota.current')))
@@ -365,7 +367,6 @@ export class AssistantQuotaPopover {
         if (this.revealed.has(group.key)) this.revealed.delete(group.key)
         else this.revealed.add(group.key)
         this.paint()
-        this.position()
         this.emailButtons.get(group.key)?.focus({ preventScroll: true })
       })
       this.emailButtons.set(group.key, btn)

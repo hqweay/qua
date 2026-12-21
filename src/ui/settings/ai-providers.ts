@@ -91,6 +91,10 @@ export function reasonText(reason: string | undefined): string {
       return t('ui.ai.errBadArgs')
     case 'reasoning-rejected':
       return t('ui.ai.errReasoningRejected')
+    case 'mode-unavailable':
+      return t('ui.ai.errModeUnavailable')
+    case 'mode-rejected':
+      return t('ui.ai.errModeRejected')
     case 'connection-interrupted':
       return t('ui.ai.errConnectionInterrupted')
     default:
@@ -190,7 +194,7 @@ export class AiProvidersView {
 
   /** 只编辑 HTTP 提供商；CLI Agent 生成配置在 Agent 标签页管理 */
   private providerConfigs(): AiConfig[] {
-    return this.deps.ai().configs.filter((c) => c.agent === undefined)
+    return this.deps.ai().configs.filter((c) => c.agent === undefined && c.acpInstanceId === undefined)
   }
 
   /** 校验重名时只和可见的 HTTP 提供商比较（Agent 配置不在提供商列表里） */
