@@ -4207,6 +4207,7 @@ const {
   openTrigger,
   openPagePicker,
   refreshSelectionBar,
+  dismissSelectionBar,
   showSelectionRefPicker,
   toggleColorAxis,
 } = setupRetrieval({
@@ -4286,7 +4287,6 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger, face) => {
     // 与编辑器面块菜单同一把块 key：同一块再触发一次按 key toggle，不靠行节点身份
     triggerKey: `block:${blockId}`,
     width: 260,
-    title: t('menu.title.block'),
     target: { blockId, surface: 'record' },
     omitCommands: [
       'blockCopy/', 'core.automation/menu', 'core.block/open-parent', 'core.block/move-to',
@@ -4981,11 +4981,13 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   onReader: (ref) => {
     if (ref) surface.show({ kind: 'reader', block: ref.blockId, ...(ref.locator ? { locator: ref.locator } : {}) })
     else if (surface.showingReader() !== null) surface.show(null)
+    syncCenterHeadVisibility()
     outlineFilter?.render()
   },
   onPlayer: (ref) => {
     if (ref) surface.show({ kind: 'player', block: ref.blockId, ...(ref.at !== undefined ? { at: ref.at } : {}) })
     else if (surface.showingPlayer() !== null) surface.show(null)
+    syncCenterHeadVisibility()
     outlineFilter?.render()
   },
   onLoaded: () => {
@@ -5022,6 +5024,8 @@ function syncCenterHeadVisibility(): void {
   const visible = editorFaceActive(listTabs())
   chrome.centerHeadEl.hidden = !visible
   if (assistantToggleEl) assistantToggleEl.hidden = !visible
+  // 离开编辑面（设置/搜索/助手/阅读/播放/空白等）时选区已不在屏上：气泡归当前屏所有
+  if (!visible) dismissSelectionBar()
 }
 
 /**

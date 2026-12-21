@@ -8807,11 +8807,10 @@ await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块
   await page.mouse.click(rb.x, rb.y, { button: 'right' })
   await page.waitForTimeout(80)
   const menu = await page.evaluate(() => ({
-    title: document.querySelector('.layer-head')?.textContent ?? '',
+    hasHead: !!document.querySelector('.layer:not(.layer-sub) > .layer-head'),
     items: [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent),
   }))
-  // 选区与单块共用同一张菜单（一套行，when 决定在场）——抬头就是「块菜单」
-  assert(menu.title === '块菜单', `选区与单块共用同一张菜单：${JSON.stringify(menu)}`)
+  assert(!menu.hasHead, `多块菜单不应显示标题栏：${JSON.stringify(menu)}`)
   assert(menu.items.some((x) => x.includes('删除')), `多块菜单应有删除：${JSON.stringify(menu)}`)
   // 两档规模共用的入口必须在顶层（复制 / 位置 / 删除），独有的「取消块选择」也在场
   for (const label of ['复制', '位置', '删除', '取消块选择']) {
@@ -45672,12 +45671,12 @@ await check('T331 记录面右键＝同一张块菜单：只放块级动作，�
     const layer = document.querySelector('.layer')
     if (!layer) return null
     return {
-      title: layer.querySelector('.layer-head')?.textContent ?? '',
+      hasHead: Boolean(layer.querySelector('.layer-head')),
       text: layer.textContent ?? '',
     }
   })
   assert(menu, '右键记录行应开块菜单')
-  assert(menu.title.includes('块'), `菜单抬头应是「块」：${JSON.stringify(menu.title)}`)
+  assert(!menu.hasHead, `块菜单不应显示标题栏：${JSON.stringify(menu)}`)
   assert(menu.text.includes('看属性'), `块级动作应在：${JSON.stringify(menu.text)}`)
   assert(menu.text.includes('删除'), `删除应在：${JSON.stringify(menu.text)}`)
   // 位置/选区类行不该出现：记录面没有装载树，缩进/折叠在这里没有语义
@@ -45721,7 +45720,7 @@ await check('T331 记录面右键＝同一张块菜单：只放块级动作，�
   assert(sub.some((t) => t === '复制块'), `记录面的「复制」子菜单应含「复制块」：${JSON.stringify(sub)}`)
 
   await ctx.close()
-  return `右键开「${menu.title}」；删除 ${first.id.slice(0, 6)} 后撤销恢复`
+  return `右键开无标题块菜单；删除 ${first.id.slice(0, 6)} 后撤销恢复`
 })
 
 await check(
@@ -56293,11 +56292,12 @@ await check('T524 跨块划字：选区上右键保留系统菜单；块标右�
   await page.mouse.click(gutter.x, gutter.y, { button: 'right' })
   await page.waitForSelector('.layer', { timeout: 3000 })
   const open = await page.evaluate(() => ({
-    title: document.querySelector('.layer-head')?.textContent ?? '',
+    hasHead: !!document.querySelector('.layer:not(.layer-sub) > .layer-head'),
+    hasDelete: [...document.querySelectorAll('.layer-item .layer-label')].some((el) => el.textContent.includes('删除')),
     coverage: window.__qua.__editor.bsel.textCoverageIds().length,
     sel: window.__qua.__editor.sel,
   }))
-  assert(open.title === '块菜单', `右键覆盖块的 gutter 应打开块菜单：${JSON.stringify(open)}`)
+  assert(!open.hasHead && open.hasDelete, `右键覆盖块的 gutter 应打开无标题块菜单：${JSON.stringify(open)}`)
   assert(open.coverage === 3, `打开块菜单后覆盖目标应保留三块：${JSON.stringify(open)}`)
   assert(open.sel && open.sel.aBlock !== open.sel.hBlock, `选区不应被冲成单块光标：${JSON.stringify(open.sel)}`)
   await ctx.close()

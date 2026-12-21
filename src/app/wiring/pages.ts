@@ -19,6 +19,7 @@ import {
   isEmbedBlock,
   isJournal,
   journalDate,
+  journalDateInChain,
   journalDateLabel,
   journalId,
   liveChildren,
@@ -50,6 +51,7 @@ import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
+import type { App } from '../../core/infra/ports.ts'
 import { MENU_WIDTHS, type Layers } from '../../ui/overlay/layers.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { BlockEditor, ViewState } from '../../view/editor/editor.ts'
@@ -83,8 +85,8 @@ export type PagesDeps = {
   editorEl: HTMLElement
   layers: Layers
   uiCtx: () => import('../../core/index.ts').CtxKeys
-  /** app 门面晚于本节装配；提示经 getter 现取 */
-  getApp: () => { toast: (text: string, kind?: 'info' | 'warn' | 'ok') => void }
+  /** app 门面晚于本节装配；提示与历史回放共用的 zoomTo 经 getter 现取 */
+  getApp: () => { toast: (text: string, kind?: 'info' | 'warn' | 'ok') => void; zoomTo: App['zoomTo'] }
   /** 面板分片晚于本节装配：装载边界的重画经 getter 现取 */
   getPanels: () => {
     renderMounts: () => void
@@ -198,16 +200,25 @@ export function setupPages(deps: PagesDeps) {
    *
    * **每个 tab 一份历史**；`nav` 是当前 tab 的那一份（tab 切换时重新指向）。
    * 左右槽显式钉住、不跟随导航，所以历史只记中心槽的 `activeId`。
-   * `lock` 用来区分「用户导航」与「历史本身在回放」——后者不能再入栈。
+   * 回放由一份临时 `pendingReplay` 令牌标记（见 `historyGo`）：异步装载期间用户导航
+   * 不会把它当成普通入栈，令牌也会在那次导航开始前作废。
    *
    * ⚠️ **同一个 id 可以有两种形态**：今天的 journal 既可能以「日记流入口」打开，
    *    也可能以「只看这一天」聚焦。历史只存 id 会把两者压成一种（回退后 feed 消失），
    *    所以每一项都带 `feed` 这个视图形态。
    * ⚠️ **每一项还带离开那一刻的 `ViewState`**：历史回放要回到当时的位置，
    *    不能读「这个视图现在的最新位置」——那会把旧历史点污染成最后一次访问的位置。
+   * ⚠️ 日记流另带 `anchorDate`（离开时视口锚点所属的那一天）：回放时靠它把装载窗口
+   *    重新装到那一天；不重算是因为工作集里那块可能已被淘汰。
    */
-  type NavPoint = { id: string; feed: boolean; state?: ViewState }
+  type NavPoint = { id: string; feed: boolean; state?: ViewState; anchorDate?: string }
   type TabNav = { back: NavPoint[]; forward: NavPoint[] }
+  type PendingReplay = {
+    id: string
+    feed: boolean
+    restore: { state: ViewState; focus: boolean; fallbackCaret: boolean } | null
+    through: string
+  }
   /** 所有页签共有的身份与显示覆盖（会话态，关掉页签即消失） */
   type TabCommon = {
     id: string
@@ -262,11 +273,20 @@ export function setupPages(deps: PagesDeps) {
    * 不放进公开命令参数——`ViewState` 是视图内部状态，外部调用者不该构造它。
    */
   let pendingRestore: { state: ViewState; focus: boolean; fallbackCaret: boolean } | null = null
-  /** `pendingRestore` 是历史快照（优先于「视图最后位置」）；由 `loadRoots` 消费 */
-  let pendingFromHistory = false
+  /** 正在装载的历史回放（令牌身份用于区分「这次就是回放」和「回放期间用户又点了别处」） */
+  let pendingReplay: PendingReplay | null = null
   /** 本次装载已经恢复了位置 ⇒ 跳过调用方随后的 `focusFirstBlock`（否则会先闪到顶部） */
   let skipNextFocus = false
-  const nav: { back: NavPoint[]; forward: NavPoint[]; lock: boolean } = { back: [], forward: [], lock: false }
+  const nav: { back: NavPoint[]; forward: NavPoint[] } = { back: [], forward: [] }
+
+  /** 视口锚点块所属的日记天（不在任何一天下面 ⇒ ''） */
+  function scrollAnchorDate(doc: Doc, state: ViewState): string {
+    const id = state.scroll?.blockId
+    if (!id) return ''
+    const path = findPath(doc.roots, id)
+    const b = path?.[path.length - 1]
+    return b ? journalDateInChain(b, path!.slice(0, -1)) : ''
+  }
 
   const viewKey = (id: string, feed: boolean, viewRootId?: string): string =>
     `${feed ? 'feed' : 'block'}:${id}:${viewRootId && viewRootId !== '' ? viewRootId : 'outline'}`
@@ -878,11 +898,10 @@ export function setupPages(deps: PagesDeps) {
     tabsReady = false
     tabSeq = 0
     pendingRestore = null
-    pendingFromHistory = false
+    pendingReplay = null
     skipNextFocus = false
     nav.back = []
     nav.forward = []
-    nav.lock = false
     // 换库之后第一屏总是块视图：表面宿主要回到编辑器，别把旧面的身体留在中心
     deps.onSurface?.(null)
     deps.onReader?.(null)
@@ -1027,7 +1046,6 @@ export function setupPages(deps: PagesDeps) {
      */
     const restore = pendingRestore
     pendingRestore = null
-    pendingFromHistory = false
     if (restore) {
       mainEd.restoreViewState(restore.state, { focus: restore.focus, fallbackCaret: restore.fallbackCaret })
       skipNextFocus = true
@@ -1124,7 +1142,8 @@ export function setupPages(deps: PagesDeps) {
     setActiveId: (id, view): boolean => {
       /**
        * **记录导航历史**：只有「真的换了落点（或视图形态）」且旧落点还在森林里才记。
-       * 历史回放期间 `nav.lock` 为真 ⇒ 不再入栈，否则前进/后退会自己套自己。
+       * 历史回放由 `pendingReplay` 令牌识别（不看瞬时布尔）：回放期间不再入栈，
+       * 否则前进/后退会自己套自己。
        *
        * 位置状态在这里捕获（旧视图还在屏幕上）：
        *   · 历史点存**快照**（回放时要回到离开那一刻）；
@@ -1132,6 +1151,15 @@ export function setupPages(deps: PagesDeps) {
        */
       initTabs()
       const feed = view?.feed === true
+      /**
+       * 回放令牌只在 `id`／`feed` 都对上时消费；对不上说明用户在回放装载期间又发起了
+       * 新的导航 ⇒ 旧回放作废（不然新导航会被当成回放吞掉入栈，旧恢复意图还会串过去）。
+       */
+      const isReplay = pendingReplay !== null && pendingReplay.id === id && pendingReplay.feed === feed
+      if (pendingReplay !== null && !isReplay) {
+        pendingReplay = null
+        pendingRestore = null
+      }
       /**
        * 中心导航的唯一落点判据（`centerNavPlan`）：
        *   · 目标视图已在别的页签开着 ⇒ 切过去，当前页签原样留在后台（一个视图只有一张 tab）；
@@ -1199,26 +1227,28 @@ export function setupPages(deps: PagesDeps) {
       const fromId = tab?.activeId ?? ws.activeId
       const fromFeed = tab?.feed ?? isFeedView()
       const sameView = feed === fromFeed
-      if (!nav.lock && tab && (id !== fromId || !sameView) && findInForest(ws.blocks, fromId)) {
+      if (!isReplay && tab && (id !== fromId || !sameView) && findInForest(ws.blocks, fromId)) {
         const state = captureActive() ?? emptyViewState()
-        nav.back.push({ id: fromId, feed: fromFeed, state })
+        const anchorDate = fromFeed ? scrollAnchorDate(deps.getMainEd().doc, state) : ''
+        nav.back.push({ id: fromId, feed: fromFeed, state, ...(anchorDate !== '' ? { anchorDate } : {}) })
         nav.forward = []
       }
       /**
        * 恢复意图：
+       *   · 历史回放 ⇒ 用令牌里的快照（没有快照也不读「视图最后位置」，旧行为退回首行）；
        *   · `'saved'` ＝ 回到这个视图的最后位置（面包屑／左槽页／翻日）；
-       *   · `'none'`  ＝ 明确从顶部开始（新建页）；
-       *   · 省略       ＝ 不动 `pendingRestore`（历史回放已经放好了快照）。
+       *   · `'none'`  ＝ 明确从顶部开始（新建页）。
        */
-      if (view?.restore === 'saved' && tab) {
-        if (!pendingFromHistory) {
-          const saved = tab.viewStates.get(viewKey(id, feed, activeViewRootId(id)))
-          pendingRestore = saved
-            ? { state: saved, focus: view.focusRestore !== false, fallbackCaret: view.fallbackCaret === true }
-            : null
-        }
+      if (isReplay) {
+        pendingRestore = pendingReplay!.restore ? { ...pendingReplay!.restore } : null
+        pendingReplay = null
+      } else if (view?.restore === 'saved' && tab) {
+        const saved = tab.viewStates.get(viewKey(id, feed, activeViewRootId(id)))
+        pendingRestore = saved
+          ? { state: saved, focus: view.focusRestore !== false, fallbackCaret: view.fallbackCaret === true }
+          : null
       } else if (view?.restore === 'none') {
-        if (!pendingFromHistory) pendingRestore = null
+        pendingRestore = null
       }
       if (tab) {
         tab.activeId = id
@@ -1234,6 +1264,7 @@ export function setupPages(deps: PagesDeps) {
       if (cur && cur.kind !== 'block') return []
       return deps.getMainEd().doc.roots.map((b) => b.id)
     },
+    replayFeedThrough: () => pendingReplay?.through ?? '',
     // 日记流装载的视图配置：偏好只读（写入走 core.journal/feed-layout），编辑器由装配层持有
     feedLayoutPref: () => deps.prefs().feedLayout,
     applyLayout: (mode) => {
@@ -1387,9 +1418,11 @@ export function setupPages(deps: PagesDeps) {
   /**
    * 前进 / 后退：从栈里取一个**仍然存在**的落点，再用「聚焦到此块」那条命令换当前对象。
    *
-   * 为什么走命令而不是直接 `setActiveId`：zoom、面包屑、链接点击、历史回放必须是
+   * 为什么走 zoomTo 而不是直接 `setActiveId`：zoom、面包屑、链接点击、历史回放必须是
    * **同一条**换落点路径（刷新列表/标题/面包屑/落盘都在里面）；再写一份就分叉了。
-   * ⚠️ 回放期间 `nav.lock` 必须为真，否则 `setActiveId` 会把这次回放又记成一条新历史。
+   * 这里直接用 `zoomTo`（`focus-block` handler 也是转给它）是为了拿完成回调：
+   * 工作集补读、暖装和日记流体窗口都可能晚于这次调用返回，回放令牌必须活到那次
+   * `setActiveId`／`loadRoots` 真正消费它（否则回放会被记成新历史、前进栈被清）。
    */
   function historyGo(dir: 'back' | 'forward'): boolean {
     initTabs()
@@ -1405,29 +1438,32 @@ export function setupPages(deps: PagesDeps) {
       // 回放出的目标是新开的未钉住页签，自带一份空历史。
       if (!pinned) {
         const state = captureActive() ?? emptyViewState()
-        to.push({ id: tab.activeId, feed: tab.feed, state })
+        const anchorDate = tab.feed ? scrollAnchorDate(deps.getMainEd().doc, state) : ''
+        to.push({ id: tab.activeId, feed: tab.feed, state, ...(anchorDate !== '' ? { anchorDate } : {}) })
       }
       /**
        * 历史点带回离开那一刻的 `state`：
        *   · 有选区 ⇒ 回放时把焦点与光标一起交回正文；
        *   · 只是浏览（`sel === null`）⇒ 只回视口，不凭空造光标，也不抢焦点。
        * 没有 `state` 的旧历史点退回旧行为（`focusFirstBlock`）。
+       * `through` 是日记流回放时的锚点日：装载窗口要装到那一天，旧视口位置才在屏上。
        */
-      pendingRestore = point.state
-        ? { state: point.state, focus: Boolean(point.state.sel), fallbackCaret: false }
-        : null
-      pendingFromHistory = true
-      nav.lock = true
-      try {
-        void deps.getRegistry().invoke('core.block/focus-block', { blockId: point.id, feed: point.feed }, 'history')
-      } finally {
-        nav.lock = false
-        // 目标无效／命令早退时没有 loadRoots 消费它：别把「历史恢复」的意图留给下一次导航
-        if (pendingFromHistory) {
-          pendingFromHistory = false
-          pendingRestore = null
-        }
+      const token: PendingReplay = {
+        id: point.id,
+        feed: point.feed,
+        restore: point.state
+          ? { state: point.state, focus: Boolean(point.state.sel), fallbackCaret: false }
+          : null,
+        through: point.feed ? (point.anchorDate ?? '') : '',
       }
+      pendingReplay = token
+      pendingRestore = null
+      deps.getApp().zoomTo(point.id, point.feed, undefined, () => {
+        if (pendingReplay !== token) return
+        // 目标无效／已有页签切走／装载失败：没有 loadRoots 消费它，别把回放意图留给下一次导航
+        pendingReplay = null
+        pendingRestore = null
+      })
       scheduleBadge()
     }
     const source = pinned ? [...from] : from

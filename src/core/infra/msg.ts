@@ -609,7 +609,7 @@ export const MSG = {
   'ui.props.assetSourceLink': '粘贴图片链接…',
   'ui.props.assetSourceApply': '应用',
   'ui.props.assetSourceInvalid': '只支持 http(s) 链接或资产地址',
-  'ui.props.assetSourceHint': '也可直接拖入格子，或按 ⌘V 粘贴图片',
+  'ui.props.assetSourceHint': '也可直接拖入格子，或按 {key} 粘贴图片',
   'ui.props.assetPrimary': '封面',
   'ui.props.assetOpen': '查看这张图片',
   'ui.props.assetDragSort': '拖动调整顺序，第一张作封面',
@@ -2054,7 +2054,6 @@ export const MSG = {
   'menu.kw.mermaid': '图表 流程图',
 
   /* ---------------------------------------------------------------- 浮层标题 */
-  'menu.title.block': '块菜单',
   'menu.title.code': '代码块',
   'menu.title.copy': '复制',
   'menu.title.insert': '插入',

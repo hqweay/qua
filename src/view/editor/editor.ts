@@ -41,6 +41,7 @@ import {
   DOC_MODE_PROP,
   trashOf,
   normSel,
+  isCollapsed,
   tagIdsOf,
   typeDeclOf,
   selToTextRanges,
@@ -65,6 +66,7 @@ import {
   selectionTargetsOf,
   gutterFieldsOf,
   relationsTo,
+  reconcileRefEdges,
   fieldTableOf,
   setValue,
   clearValue,
@@ -88,8 +90,9 @@ import {
 } from '../../core/index.ts'
 import { indexPathOf } from '../../core/infra/index-port.ts'
 import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
-import { copyTextOf, resolveRef, type FindBlock } from '../../core/relations/ref.ts'
+import { resolveRef } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
+import { inlineSelectionSnapshot } from './clipboard-selection.ts'
 import { inputSession } from './input-session.ts'
 import { RowProjection, type RowFilter } from './row-projection.ts'
 import {
@@ -141,6 +144,15 @@ export interface ScrollAnchor {
 export interface ViewState {
   scroll: ScrollAnchor | null
   sel: Sel | null
+  /**
+   * DOM 选区的方向（anchor 在 focus 之后＝反向）；缺省＝正向。
+   * 模型 `Sel` 始终按文档序存两端，方向只在恢复时补回，不改变既有选区语义。
+   */
+  selBackward?: boolean
+}
+
+function selectionKey(s: Sel): string {
+  return `${s.aBlock}\0${s.aOff}\0${s.hBlock}\0${s.hOff}`
 }
 
 // 只取**类型**：`view` 拿不到实现，写入的落地方式归装配层（见 `Run`）
@@ -261,6 +273,11 @@ const WINDOW_SLACK = 4
 type RefBadgeSource = (ids: readonly string[]) => Promise<Map<string, readonly RelationEdge[]> | null>
 let refBadgeSource: RefBadgeSource | null = null
 const refBadgeCache = new Map<string, readonly RelationEdge[]>()
+/** 本会话里本地事务改过的目标代数：在飞的旧批查回来时不能覆盖更新的本地值 */
+const refBadgeTouchedAt = new Map<string, number>()
+/** 本地先给即时值、待派生表落盘后还要再查一次的目标 */
+const refBadgePendingRefresh = new Set<string>()
+let refBadgeLocalRev = 0
 let refBadgeFetch: Promise<void> | null = null
 /** 派生表 ready 翻转/换库时加一：在飞的那次批查不能把旧答案写回新世界 */
 let refBadgeEpoch = 0
@@ -281,6 +298,9 @@ export function setRefBadgeSource(fn: RefBadgeSource): void {
 export function clearRefBadgeCache(): void {
   refBadgeEpoch++
   refBadgeCache.clear()
+  refBadgeTouchedAt.clear()
+  refBadgePendingRefresh.clear()
+  refBadgeLocalRev = 0
 }
 
 /**
@@ -316,7 +336,7 @@ async function loadRefBadges(ids: readonly string[]): Promise<void> {
   if (!source) return
   const epoch = refBadgeEpoch
   for (;;) {
-    const missing = [...new Set(ids)].filter((id) => !refBadgeCache.has(id))
+    const missing = [...new Set(ids)].filter((id) => !refBadgeCache.has(id) || refBadgePendingRefresh.has(id))
     if (missing.length === 0) return
     if (refBadgeFetch) {
       // 等在飞的那次：它查的是别人的 id 清单，回来后自己这批未命中的必须补查——
@@ -328,11 +348,23 @@ async function loadRefBadges(ids: readonly string[]): Promise<void> {
       if (refBadgeEpoch !== epoch) return loadRefBadges(ids)
       continue
     }
-    const before = refBadgeCache.size
+    let applied = 0
+    let skipped = 0
     const job = (async () => {
+      const snapshot = refBadgeLocalRev
       const map = await source(missing)
       if (refBadgeEpoch !== epoch || !map) return
-      for (const [id, edges] of map) refBadgeCache.set(id, edges)
+      for (const id of missing) {
+        // 请求发出后本地又改过：保留本地即时值，交给下一次错峰批查
+        if ((refBadgeTouchedAt.get(id) ?? 0) > snapshot) {
+          skipped++
+          continue
+        }
+        // 零引用的目标也要落一格，缓存才能区分「已查过是 0」与「还没查」
+        refBadgeCache.set(id, map.get(id) ?? [])
+        refBadgePendingRefresh.delete(id)
+        applied++
+      }
     })()
     refBadgeFetch = job
     try {
@@ -341,8 +373,8 @@ async function loadRefBadges(ids: readonly string[]): Promise<void> {
       if (refBadgeFetch === job) refBadgeFetch = null
     }
     if (refBadgeEpoch !== epoch) return loadRefBadges(ids)
-    // 一点没填（source 未 ready 返回 null）⇒ 等下一次触发，不空转重查
-    if (refBadgeCache.size === before) return
+    if (skipped > 0) return
+    if (applied === 0) return
   }
 }
 
@@ -946,6 +978,8 @@ export class BlockEditor {
    * 用计数不用布尔：投影会嵌套（focusSelf → settleCaret → restoreSel → placeCaret）。
    */
   private selSyncGate = 0
+  /** 最近一次 DOM 选区的方向，与模型选区两端绑定；换了选区键即失效 */
+  private selDirection: { key: string; backward: boolean } | null = null
   /** 程序化把模型选区投影到 DOM 的这一段：DOM→模型同步让路，模型保持权威 */
   private projectingSel<T>(fn: () => T): T {
     this.selSyncGate++
@@ -1916,9 +1950,10 @@ export class BlockEditor {
    * source 回 null 就不填）。整库模式索引即全集，照直读（web 的派生表不 ready 也成立）。
    */
   badgeSourcesOf(id: string): readonly RelationEdge[] {
+    // 整库模式索引即全集，照直读（web 的派生表不 ready 也成立；也不受本地缓存影响）
+    if (!this.store.partial) return relationsTo(this.store.index, id)
     const cached = refBadgeCache.get(id)
     if (cached) return cached
-    if (!this.store.partial) return relationsTo(this.store.index, id)
     return []
   }
 
@@ -1939,33 +1974,50 @@ export class BlockEditor {
     if (delta.reset) {
       clearRefBadgeCache()
       this.relationsPending = false
-      if (this.relationsTimer !== null) {
-        window.clearTimeout(this.relationsTimer)
-        this.relationsTimer = null
-      }
-      this.scheduleRefBadgePrefetch()
+      this.restartRefBadgePrefetch()
       // 关系表整体重算：可见行的角标都可能变，全部就地重画（低频动作）
       for (const b of flatten(this.doc)) if (this.blockEl(b.id)) this.renderBlock(b.id)
       return
     }
-    if (delta.targets.length === 0) return
-    this.invalidateRefBadge(delta.targets)
+    if (delta.targets.length === 0) {
+      // 还有目标等派生表落盘后复核：任何一笔写都可能推后落盘防抖，预取也要跟着后移
+      if (refBadgePendingRefresh.size > 0) this.restartRefBadgePrefetch()
+      return
+    }
+    const unresolved = this.reconcileRefBadges(delta.targets, delta.sources)
+    if (unresolved.length > 0 || refBadgePendingRefresh.size > 0) this.restartRefBadgePrefetch()
     for (const id of delta.targets) if (this.blockEl(id)) this.renderBlock(id)
   }
 
-  /** 编辑让某目标的角标过期：共享缓存摘掉（退回工作集口径），错峰补一次批查 */
-  invalidateRefBadge(targets: readonly string[]): void {
-    if (targets.length === 0) return
-    for (const id of targets) refBadgeCache.delete(id)
-    /**
-     * **延迟窗口从最后一次变化重新计时**：已有排期也要推后。
-     * 上一次变化排的预取可能正好落在这一次写还没落盘的时候，读到旧表。
-     */
+  private restartRefBadgePrefetch(): void {
     if (this.relationsTimer !== null) {
       window.clearTimeout(this.relationsTimer)
       this.relationsTimer = null
     }
     this.scheduleRefBadgePrefetch()
+  }
+
+  /**
+   * 把本地事务改到的源块边合并进目标的全库边缓存（按源替换，未动的源块保留旧边）。
+   * 缓存里还没有的目标（尚未批查过）先用工作集现值顶上、并排一次延迟重查，避免新增引用
+   * 等下一次窗口才出现；已查过的目标是精确值，不必再触发整表查询。
+   */
+  private reconcileRefBadges(targets: readonly string[], sources: readonly string[]): string[] {
+    if (!this.store.partial) return []
+    const unresolved: string[] = []
+    for (const id of targets) {
+      const cached = refBadgeCache.get(id)
+      if (cached === undefined) {
+        unresolved.push(id)
+        refBadgePendingRefresh.add(id)
+      }
+      const next = reconcileRefEdges(cached ?? relationsTo(this.store.index, id), id, sources, (from) =>
+        this.store.index.outgoing.get(from),
+      )
+      refBadgeCache.set(id, next)
+      refBadgeTouchedAt.set(id, ++refBadgeLocalRev)
+    }
+    return unresolved
   }
 
   private scheduleRefBadgePrefetch(): void {
@@ -1981,11 +2033,13 @@ export class BlockEditor {
      * **已排期的延迟批查优先**：本地写刚改了引用关系时，派生表要等落盘
      * （内容行与关系行同一批）之后才是新答案。`renderAll` 紧跟写之后立刻预取，
      * 读到的会是旧表 —— 撤销刚删掉的引用会以「角标又回来」的形式复活。
-     * 延迟窗口由 `invalidateRefBadge` 排（500ms），落盘防抖是 250ms。
+     * 延迟窗口由 `scheduleRefBadgePrefetch` 排（500ms），落盘防抖是 250ms。
      */
     if (this.relationsTimer !== null) return
     if (!refBadgeSource || this.relationsPending) return
-    const ids = [...new Set(flatten(this.doc).map((b) => b.id))].filter((id) => !refBadgeCache.has(id))
+    const ids = [...new Set(flatten(this.doc).map((b) => b.id))].filter(
+      (id) => !refBadgeCache.has(id) || refBadgePendingRefresh.has(id),
+    )
     if (ids.length === 0) return
     this.relationsPending = true
     void loadRefBadges(ids)
@@ -2487,11 +2541,43 @@ export class BlockEditor {
       this.sel.hBlock === s.hBlock &&
       this.sel.hOff === s.hOff
     this.sel = s
+    this.rememberSelDirection(s)
     this.markCaret()
     if (!same) {
       this.bsel.paintTextCoverage()
       this.events.selChange?.()
     }
+  }
+
+  /** DOM 选区是不是反向（anchor 在 focus 之后）；塌缩/外部选区不算 */
+  private domSelectionBackward(sel: Selection | null = document.getSelection()): boolean {
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false
+    const anchor = sel.anchorNode
+    const focus = sel.focusNode
+    if (!anchor || !focus || !this.container.contains(anchor) || !this.container.contains(focus)) return false
+    if (anchor === focus) return sel.anchorOffset > sel.focusOffset
+    try {
+      const probe = document.createRange()
+      probe.setStart(anchor, sel.anchorOffset)
+      probe.collapse(true)
+      return probe.comparePoint(focus, sel.focusOffset) < 0
+    } catch {
+      return false
+    }
+  }
+
+  /** 把刚从 DOM 读到的方向与模型选区两端绑在一起记下（换选区自动失效） */
+  private rememberSelDirection(s: Sel): void {
+    if (isCollapsed(s)) {
+      this.selDirection = null
+      return
+    }
+    this.selDirection = { key: selectionKey(s), backward: this.domSelectionBackward() }
+  }
+
+  private selectionBackwardFor(s: Sel): boolean {
+    if (isCollapsed(s)) return false
+    return this.selDirection !== null && this.selDirection.key === selectionKey(s) && this.selDirection.backward
   }
 
   /**
@@ -2677,7 +2763,11 @@ export class BlockEditor {
   selectionRect(): DOMRect | null {
     const s = document.getSelection()
     if (!s || s.rangeCount === 0 || s.isCollapsed) return null
-    const r = s.getRangeAt(0).getBoundingClientRect()
+    const range = s.getRangeAt(0)
+    // 选区必须落在本编辑器内：编辑器被隐藏/换面后浏览器仍可能留着旧 Range，
+    // 拿它锚定气泡会让激不出选区变化的离开场景把气泡留在屏幕上。
+    if (!this.container.contains(range.startContainer) || !this.container.contains(range.endContainer)) return null
+    const r = range.getBoundingClientRect()
     if (r.width === 0 && r.height === 0) return null
     return r
   }
@@ -2837,6 +2927,7 @@ export class BlockEditor {
     if (!extend) s.removeAllRanges()
     s.addRange(r)
     this.sel = { aBlock: id, aOff: offset, hBlock: id, hOff: offset }
+    this.selDirection = null
     this.markCaret()
     /**
      * 写了模型选区就要宣布：这里先改 `sel`，随后到的 `selectionchange` 在 `syncSel`
@@ -2983,6 +3074,7 @@ export class BlockEditor {
     sel.removeAllRanges()
     sel.addRange(r)
     this.sel = { aBlock: id, aOff: 0, hBlock: id, hOff: action.len }
+    this.selDirection = null
     this.markCaret()
     this.events.selChange?.()
     return true
@@ -2990,47 +3082,82 @@ export class BlockEditor {
 
   /* --------------------------------------------------------- 块选区 */
 
-  private restoreSel(): void {
-    if (!this.sel) return
-    const r = this.sel
+  /** 模型选区的两端都仍在当前文档、可写、偏移合法、正文槽已挂载 */
+  private selEndpointsValid(s: Sel): boolean {
     const all = flatten(this.doc)
-    if (!all.some((b) => b.id === r.aBlock)) return
+    const a = all.find((b) => b.id === s.aBlock)
+    const h = all.find((b) => b.id === s.hBlock)
+    if (!a || !h || !canWriteText(a) || !canWriteText(h)) return false
+    if (s.aOff < 0 || s.hOff < 0 || s.aOff > plainLen(a.content) || s.hOff > plainLen(h.content)) return false
+    const aTx = this.txEl(s.aBlock)
+    const hTx = this.txEl(s.hBlock)
+    if (!aTx || !hTx) return false
+    return !aTx.closest('[data-readonly]') && !hTx.closest('[data-readonly]')
+  }
+
+  /** 把模型选区两端投回 DOM（保留 anchor/focus 方向）；调用方负责先校验 `selEndpointsValid` */
+  private applySelRange(s: Sel, backward: boolean): void {
+    const a = this.posAt(s.aBlock, s.aOff)
+    const h = this.posAt(s.hBlock, s.hOff)
+    if (!a || !h) return
+    const sel = document.getSelection()
+    if (!sel) return
     /**
-     * 没有**可写**正文槽的行不是插入点目标：把选区投影进去，`syncSel` → `reclaimCaret`
-     * 会把它当「跑出正文槽」顶回来，而模型选区还在 ⇒ 再投影一次，两边互相搬。
-     * 实测（2026-11-26）：↓ 从代码岛落到下一天的日期行，一秒上万次 `placeCaret`，
-     * 界面卡住且一个块都不建。光标可以不存在，但不能自激。
+     * 名字行藏起来时先把行叫出来再落 Range：`display:none` 里的选区在 Chrome
+     * 里不画光标（与 `placeCaret` 同一条）。
      */
-    const tx = this.txEl(r.aBlock)
-    if (!tx || tx.closest('[data-readonly]')) {
-      const block = locate(this.doc, r.aBlock)?.block ?? this.store.find(r.aBlock)
-      if (!block || !canWriteText(block)) this.sel = null
+    for (const id of new Set([s.aBlock, s.hBlock])) {
+      const row = this.blockEl(id)
+      if (row?.dataset.nameHidden === '1') row.dataset.caret = '1'
+    }
+    /**
+     * 用 `setBaseAndExtent` 而不是 Range/addRange：Range 只有文档序，反向划选会被
+     * 掰成正向。模型的 a/h 是归一化的两端，方向另记在 `selDirection` / `ViewState`。
+     */
+    if (backward) sel.setBaseAndExtent(h.node, h.off, a.node, a.off)
+    else sel.setBaseAndExtent(a.node, a.off, h.node, h.off)
+  }
+
+  private restoreSel(): void {
+    const s = this.sel
+    if (!s) return
+    if (!this.selEndpointsValid(s)) {
+      /**
+       * 目标块不在/不可写/偏移越界/槽没挂：不动当前 DOM 选区（不覆盖用户刚落的
+       * 新落点）；只有块结构本身失效才清掉模型记忆。
+       */
+      const all = flatten(this.doc)
+      const a = all.find((b) => b.id === s.aBlock)
+      const h = all.find((b) => b.id === s.hBlock)
+      if (!a || !h || !canWriteText(a) || !canWriteText(h)) {
+        this.sel = null
+        this.selDirection = null
+      }
       return
     }
-    this.placeCaret(r.aBlock, r.aOff)
+    if (isCollapsed(s)) {
+      this.placeCaret(s.aBlock, s.aOff)
+      return
+    }
+    this.applySelRange(s, this.selectionBackwardFor(s))
+    this.sel = s
+    this.markCaret()
+    this.bsel.paintTextCoverage()
+    this.events.selChange?.()
   }
 
   /**
-   * 把模型选区整段重新投回 DOM（含跨块 Range）。
+   * 把模型选区整段重新投回 DOM（含跨块 Range，保留方向）。
    *
    * 批量结构动作会重排行 DOM，原生 Range 随旧节点一起没掉；只按 `setSel` 的跨块
-   * 那档落一个末块光标，用户划的那一段就消失了。这里按归一化后的两端直接
-   * 建跨 `.tx` 的 Range——跨块选区本来就是浏览器的合法 Range。
+   * 那档落一个末块光标，用户划的那一段就消失了。
    */
   reprojectSel(): void {
     const s = this.sel
-    if (!s || (s.aBlock === s.hBlock && s.aOff === s.hOff)) return
-    const r = normSel(this.doc, s)
-    const a = this.posAt(r.startBlock, r.startOff)
-    const h = this.posAt(r.endBlock, r.endOff)
-    if (!a || !h) return
-    const range = document.createRange()
-    range.setStart(a.node, a.off)
-    range.setEnd(h.node, h.off)
-    const sel = document.getSelection()
-    if (!sel) return
-    sel.removeAllRanges()
-    sel.addRange(range)
+    if (!s || isCollapsed(s)) return
+    if (!this.selEndpointsValid(s)) return
+    this.applySelRange(s, this.selectionBackwardFor(s))
+    this.sel = s
     this.markCaret()
     this.bsel.paintTextCoverage()
     this.events.selChange?.()
@@ -3047,50 +3174,29 @@ export class BlockEditor {
     this.bsel.clearBlockSelection()
     if (!s) {
       this.sel = null
+      this.selDirection = null
       return
     }
     const a = locate(this.doc, s.aBlock)?.block ?? this.store.find(s.aBlock)
     const h = locate(this.doc, s.hBlock)?.block ?? this.store.find(s.hBlock)
     if (!a || !h || !canWriteText(a) || !canWriteText(h)) {
       this.sel = null
+      this.selDirection = null
       return
     }
-    if (s.aBlock === s.hBlock) {
-      /**
-       * 同上：`placeRange` 也会改写 `this.sel` ⇒ 先摆 DOM，再写回模型。
-       * ⚠️ 起点必须是 `s.aOff`，不能拿 `s.hOff` 盖掉：那会摆出一个**折叠** Range，
-       *    随后 `selectionchange` 把模型选区同步塌成光标，整段选区就丢了
-       *    （划选气泡靠 DOM Range 定位，取消浮层后就再也不回来）。
-       */
-      this.placeRange(s)
-      this.sel = s
-      return
-    }
-    // 跨块：先把 DOM 光标放到末块（`placeCaret` 会改写 `this.sel`），再写回模型选区
-    this.placeCaret(s.hBlock, s.hOff)
+    const backward = this.selectionBackwardFor(s)
+    this.placeRange(s, backward)
     this.sel = s
+    this.selDirection = isCollapsed(s) ? null : { key: selectionKey(s), backward }
   }
 
-  private placeRange(s: Sel): void {
-    if (s.aBlock !== s.hBlock) {
-      this.placeCaret(s.hBlock, s.hOff)
-      return
-    }
+  private placeRange(s: Sel, backward = this.selectionBackwardFor(s)): void {
     /**
      * ⚠️ **复用 `posAt`，不要在这里再抄一份「偏移 → DOM 位置」**：
      * 这一份漏了原子（`data-atom-id`），也不认「空块落到元素 0 位」那条
      * （见 `posAt` 的注释）——两处各判一次，空块上的输入法就会有一边仍然坏着。
      */
-    const a = this.posAt(s.aBlock, s.aOff)
-    const h = this.posAt(s.aBlock, s.hOff)
-    if (!a || !h) return
-    const r = document.createRange()
-    r.setStart(a.node, a.off)
-    r.setEnd(h.node, h.off)
-    const sel = document.getSelection()
-    if (!sel) return
-    sel.removeAllRanges()
-    sel.addRange(r)
+    this.applySelRange(s, backward)
     this.sel = s
   }
 
@@ -3342,7 +3448,7 @@ export class BlockEditor {
    * @param inputType 触发这次收拢的 inputType（`deleteContent*`／`deleteByCut` 时走块档回落）
    * @returns 收拢之后光标应落到的块 id；`null` ＝ 这不是一个该在模型里收的选区
    */
-  collapseSelection(inputType?: string): string | null {
+  collapseSelection(inputType?: string, opts: { standalone?: boolean } = {}): string | null {
     const s = this.sel
     if (!s) return null
     const r = normSel(this.doc, s)
@@ -3377,7 +3483,7 @@ export class BlockEditor {
         tx.remove(id)
       }
     })
-    this.finishUndoEntry('delete')
+    this.finishUndoEntry('delete', Date.now(), opts)
     const loc = locate(this.doc, caretId)
     this.sel = loc ? { aBlock: caretId, aOff: r.startOff, hBlock: caretId, hOff: r.startOff } : null
     this.renderAll()
@@ -3386,6 +3492,39 @@ export class BlockEditor {
     this.events.selChange?.()
     this.emitChange('struct')
     return caretId
+  }
+
+  /**
+   * 鼠标划选 ⌘X：模型内按选区删除（含原子整枚消失），一笔 delete 独立可撤销。
+   * 跨块复用 `collapseSelection` 的拼块计划；同块直接切片替换，不走原生 DOM 删除。
+   */
+  deleteSelectionForCut(): boolean {
+    const s = this.sel
+    if (!s) return false
+    const r = normSel(this.doc, s)
+    if (r.startBlock !== r.endBlock) return this.collapseSelection('deleteByCut', { standalone: true }) !== null
+    if (r.startOff === r.endOff) return false
+    const loc = locate(this.doc, r.startBlock)
+    if (!loc || !canWriteText(loc.block)) return false
+    const len = plainLen(loc.block.content)
+    const from = Math.min(r.startOff, len)
+    const to = Math.min(r.endOff, len)
+    if (from >= to) return false
+    const next = spliceRuns(loc.block.content, from, to, [])
+    this.beginUndoEntry()
+    try {
+      this.write((tx) => tx.patch(loc.block.id, (b) => writeBlockContent(b, next)))
+    } catch (e) {
+      this.abortUndoEntry()
+      throw e
+    }
+    this.finishUndoEntry('delete', Date.now(), { standalone: true })
+    this.sel = { aBlock: loc.block.id, aOff: from, hBlock: loc.block.id, hOff: from }
+    this.renderAll()
+    this.placeCaret(loc.block.id, from)
+    this.events.selChange?.()
+    this.emitChange('text')
+    return true
   }
 
   /* --------------------------------------------------------- 编辑边界 */
@@ -4240,7 +4379,7 @@ export class BlockEditor {
   }
 
   /**
-   * 划选复制投影：把模型选区读成「贴到外部该出现的字」——引用出现解析目标名。
+   * 划选复制投影：把模型选区读成「贴到外部该出现的字」与原始 run 行切片。
    *
    * 为什么不读 `getSelection().toString()`：`.atom` 是 `user-select:none`，划选跨过
    * 引用时原生选区把那一格整段吞掉（真机实测 `…括号：。左键…`）。模型选区里原子
@@ -4248,24 +4387,11 @@ export class BlockEditor {
    *
    * 返回 null ⇒ 没有有效选区或选区里没有原子：调用方放行原生复制，纯文字零变化。
    */
-  copySelectionText(): { ids: string[]; text: string } | null {
+  copySelectionText(): { ids: string[]; text: string; lines: InlineRun[][] } | null {
     const s = this.sel
     if (!s) return null
-    const ranges = selToTextRanges(this.doc, s)
-    if (ranges.length === 0) return null
-    const find: FindBlock = (id) => this.store.find(id)
-    const ids: string[] = []
-    const lines: string[] = []
-    let hasAtom = false
-    for (const r of ranges) {
-      const b = this.store.find(r.blockId)
-      if (!b) continue
-      ids.push(r.blockId)
-      const slice = sliceRuns(b.content, r.start, r.end)
-      if (slice.some((run) => run.t !== 'text')) hasAtom = true
-      lines.push(copyTextOf(slice, find))
-    }
-    return hasAtom ? { ids, text: lines.join('\n') } : null
+    const snap = inlineSelectionSnapshot(this.doc, s, (id) => this.store.find(id))
+    return snap && snap.hasAtom ? { ids: snap.ids, text: snap.text, lines: snap.lines } : null
   }
 
   clearMarksAtSel(): void {
@@ -4875,6 +5001,8 @@ export class BlockEditor {
       pasteTag: (payload, ids) => this.events.pasteTag?.(payload, ids),
       tagLabel: (id) => this.events.tagLabel?.(id) ?? id,
       copySelectionText: () => this.copySelectionText(),
+      deleteSelectionForCut: () => this.deleteSelectionForCut(),
+      pasteInlineRuns: (target, lines) => this.clip.pasteInlineRuns(target, lines),
       annoHitAt: (x, y) => this.annoHitAt(x, y),
       onAnnoMenu: (hit, rect) => this.events.annoMenu?.(hit, rect),
       onPasteImage: async (files, point, opts) => {
@@ -5098,6 +5226,8 @@ export class BlockEditor {
 
   loadPage(doc: Doc, caret?: { blockId: string; off: number }, _collapseTargetId?: string, shells: readonly ShellCol[] = []): void {
     this.viewEpoch++
+    /** 旧页上的划选气泡只能留在旧页：装载会清掉 DOM 选区，但没有别的事件再通知气泡 */
+    const hadTextSelection = this.selectionRect() !== null
     /**
      * **换视图不再是「索引可能过期」的时机**。
      *
@@ -5147,6 +5277,7 @@ export class BlockEditor {
     this.sel = caret && caretBlock && canWriteText(caretBlock)
       ? { aBlock: caret.blockId, aOff: caret.off, hBlock: caret.blockId, hOff: caret.off }
       : null
+    this.selDirection = null
     /**
      * **没有落点就要把本编辑器自己的 DOM 选区一起清掉**：换装载时 `renderAll` 会把旧行摘掉，
      * 浏览器会把旧选区塌到 `#editor` 容器上（anchor = 容器、offset 0），Chrome 在那里画一条
@@ -5167,6 +5298,8 @@ export class BlockEditor {
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()
     this.events.change?.('load')
+    // 换页/换视图后旧选区已清（或换成 caret）：只有确实划过字才需要让气泡自己退场
+    if (hadTextSelection) this.events.selChange?.()
     for (const fn of [...this.viewListeners]) fn()
   }
 
@@ -5226,7 +5359,23 @@ export class BlockEditor {
    * 只读：不改模型、不重排、不写库。
    */
   captureViewState(): ViewState {
-    return { scroll: this.captureScrollAnchor(), sel: this.sel ? { ...this.sel } : null }
+    const sel = this.sel ? { ...this.sel } : null
+    let selBackward = false
+    if (sel && !isCollapsed(sel)) {
+      const live = this.readSel()
+      const liveMatches =
+        live !== null &&
+        live.aBlock === sel.aBlock &&
+        live.aOff === sel.aOff &&
+        live.hBlock === sel.hBlock &&
+        live.hOff === sel.hOff
+      selBackward = liveMatches ? this.domSelectionBackward() : this.selectionBackwardFor(sel)
+    }
+    return {
+      scroll: this.captureScrollAnchor(),
+      sel,
+      ...(selBackward ? { selBackward: true } : {}),
+    }
   }
 
   private captureScrollAnchor(): ScrollAnchor | null {
@@ -5257,10 +5406,14 @@ export class BlockEditor {
     this.restoreScrollAnchor(state.scroll)
     const sel = state.sel
     const selBlock = sel ? (locate(this.doc, sel.aBlock)?.block ?? this.store.find(sel.aBlock)) : undefined
-    // 保存的选区必须落在**可写**块上：旧状态可能指过只读日期行，照着力只会留一条假光标。
-    const known = Boolean(sel && selBlock && canWriteText(selBlock))
+    const selBlockEnd = sel ? (locate(this.doc, sel.hBlock)?.block ?? this.store.find(sel.hBlock)) : undefined
+    // 保存的选区两端必须都落在**可写**块上：旧状态可能指过只读日期行，照着力只会留一条假光标。
+    const known = Boolean(sel && selBlock && selBlockEnd && canWriteText(selBlock) && canWriteText(selBlockEnd))
     if (sel && known) {
       this.sel = { ...sel }
+      this.selDirection = isCollapsed(sel)
+        ? null
+        : { key: selectionKey(sel), backward: state.selBackward === true }
       if (focus) {
         this.focusSelf()
         this.restoreSel()
@@ -5270,11 +5423,14 @@ export class BlockEditor {
           if (target) this.placeCaret(target, 0)
         }
       }
-    } else if (focus) {
-      this.focusSelf()
-      if (opts.fallbackCaret) {
-        const target = this.writableCaretRowId(state.scroll?.blockId)
-        if (target) this.placeCaret(target, 0)
+    } else {
+      this.selDirection = null
+      if (focus) {
+        this.focusSelf()
+        if (opts.fallbackCaret) {
+          const target = this.writableCaretRowId(state.scroll?.blockId)
+          if (target) this.placeCaret(target, 0)
+        }
       }
     }
     if (focus) this.settleCaret()

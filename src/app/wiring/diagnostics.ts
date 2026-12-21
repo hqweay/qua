@@ -106,7 +106,7 @@ export type DiagnosticsDeps = {
   shortId: (id: string) => string
   activeBlock: () => Block
   pageTitle: (p: Block) => string
-  nav: { back: { id: string; feed: boolean }[]; forward: { id: string; feed: boolean }[]; lock: boolean }
+  nav: { back: { id: string; feed: boolean }[]; forward: { id: string; feed: boolean }[] }
   /** 导航装载的读数（计数只增；`samples` 是最近 50 次的毫秒数） */
   navProbe: {
     openCalls: number
@@ -893,7 +893,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
     openPalette: () => registry.invoke('core.command-palette/show', {}, 'api'),
     openBlockMenu: (blockId: string) => {
       const el = deps.getEd().blockEl(blockId)
-      showMenu({ kind: 'menu', prefix: 'block/', anchor: el?.getBoundingClientRect() ?? null, width: BLOCK_MENU_WIDTH, title: t('menu.title.block'), ctx: uiCtx() })
+      showMenu({ kind: 'menu', prefix: 'block/', anchor: el?.getBoundingClientRect() ?? null, width: BLOCK_MENU_WIDTH, ctx: uiCtx() })
     },
     openSlash: () => showMenu({ kind: 'slash', anchor: deps.getEd().caretRect(), query: '' }),
     themeMode: () => prefs().theme,
