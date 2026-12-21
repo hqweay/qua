@@ -18,6 +18,7 @@ import { BINDINGS, keyLabel, keymapRows, referencedKeys } from '../../core/infra
 import { assetMetaOf, assetViewOf } from '../../view/asset-views.ts'
 import { renderMathInto } from '../../view/math.ts'
 import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
+import { createIcon } from '../../view/icons.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { CommandDecl, PanelKind } from '../../core/infra/ports.ts'
@@ -442,6 +443,8 @@ export function renderNamePrompt(host: HTMLElement, deps: NamePromptDeps): void 
 export interface AssetSourceDeps {
   many: boolean
   hasValue: boolean
+  /** 当前平台的粘贴快捷键文案（缺省按运行时平台推断） */
+  pasteKeyLabel?: string
   pick?: (onPick: (hashes: string[]) => void, opts?: { multiple?: boolean }) => void
   onAdd: (refs: string[]) => void
   /** 弹窗里直接粘贴/拖入的图片（值控件做单值/多值裁量） */
@@ -468,7 +471,10 @@ export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): voi
     const upload = document.createElement('button')
     upload.type = 'button'
     upload.className = 'ui-btn asset-source-upload'
-    upload.textContent = t('ui.props.assetSourceUpload')
+    const label = document.createElement('span')
+    label.className = 'ui-ellipsis'
+    label.textContent = t('ui.props.assetSourceUpload')
+    upload.append(createIcon('upload', 'sm'), label)
     upload.addEventListener('click', () => {
       const pick = deps.pick
       if (!pick) return
@@ -489,17 +495,25 @@ export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): voi
   input.setAttribute('aria-label', t('ui.props.assetSourceLink'))
   const apply = document.createElement('button')
   apply.type = 'submit'
-  apply.className = 'ui-btn'
+  apply.className = 'ui-btn asset-source-apply'
   apply.textContent = t('ui.props.assetSourceApply')
   const error = document.createElement('div')
   error.className = 'popover-note asset-source-error'
+  error.setAttribute('role', 'alert')
   error.hidden = true
+  input.addEventListener('input', () => {
+    if (!error.hidden) {
+      error.hidden = true
+      input.removeAttribute('aria-invalid')
+    }
+  })
   form.addEventListener('submit', (e) => {
     e.preventDefault()
     const ref = input.value.trim()
     if (!isAssetRef(ref)) {
       error.hidden = false
       error.textContent = t('ui.props.assetSourceInvalid')
+      input.setAttribute('aria-invalid', 'true')
       input.focus()
       return
     }
@@ -508,9 +522,9 @@ export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): voi
   })
   form.append(input, apply)
   const hint = document.createElement('div')
-  hint.className = 'popover-note'
-  hint.textContent = t('ui.props.assetSourceHint')
-  host.append(form, hint, error)
+  hint.className = 'popover-note asset-source-hint'
+  hint.textContent = t('ui.props.assetSourceHint', { key: deps.pasteKeyLabel ?? keyLabel('mod+v') })
+  host.append(form, error, hint)
   /**
    * 弹窗里也接图片粘贴/拖入：用户点开「上传图片」后最自然的动作仍是 ⌘V；
    * 链接输入框只接文本，图片走同一条入库路径，弹窗随即收起。
