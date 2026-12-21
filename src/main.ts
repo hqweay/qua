@@ -2093,6 +2093,11 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     prefs().imageAvif = on
     scheduleDeviceSave()
   },
+  patchEnterStyle: (style) => {
+    if (prefs().enterStyle === style) return
+    prefs().enterStyle = style
+    scheduleDeviceSave()
+  },
   setLibraryThemeDefault: (variant, themeId) => {
     prefs().libraryTheme = { ...prefs().libraryTheme, [variant]: themeId }
     scheduleDeviceSave()
@@ -5717,6 +5722,7 @@ configureLinkFavicons({
 void syncCliAgentsOnBoot()
 
 const app: App = {
+  enterStyle: () => prefs().enterStyle,
   openAiBatch: place => {
     if (place === 'tab') assistant.openInTab()
     else assistant()

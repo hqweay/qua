@@ -18,6 +18,7 @@ import {
   hasBody,
   cloneSubtree,
   enterKind,
+  enterPlacementOf,
   flatten,
   isDescendantOf,
   locateAll,
@@ -54,9 +55,11 @@ import {
   unfoldBlock,
   writeBlockContent,
   type Block,
+  type EnterStyle,
   type MergePlan,
   type MovePlan,
 } from '../../core/index.ts'
+import { mapAnnos, splitAnnos } from '../../core/model/annos.ts'
 import { plainLen, spliceRuns, splitRuns } from '../../core/model/runs.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import type { BlockEditor } from './editor.ts'
@@ -83,7 +86,7 @@ export class StructOps {
   constructor(private readonly ed: BlockEditor) {}
 
 
-  split(id: string, offset: number): void {
+  split(id: string, offset: number, style: EnterStyle = 'roam'): void {
     /**
      * **编辑边界**：Enter 就是离开这一行 ⇒ 先把这次正文改动当改名交出去。
      * 拒绝时正文已回滚，拆点要收回到新正文长度之内（否则会按旧长度切开一行短文本）。
@@ -128,7 +131,7 @@ export class StructOps {
      * **聚焦根是段落时，Enter 会造首个子块**（根没有兄弟位）——p 是叶子，先问一次
      * 「转为列表项并继续」。非根段落 Enter 只造同级，不受这条闸。
      */
-    if (loc.parent === null && this.ed.requestParagraphParent(loc.block, () => this.split(id, offset))) return
+    if (loc.parent === null && this.ed.requestParagraphParent(loc.block, () => this.split(id, offset, style))) return
     this.ed.beginUndoEntry()
     /**
      * **同块选区 + Enter = 先删选区，再在选区起点拆**（只做无角色的普通内容块；
@@ -140,7 +143,7 @@ export class StructOps {
         ? { from: Math.min(sel.aOff, sel.hOff), to: Math.max(sel.aOff, sel.hOff) }
         : null
 
-    const out = this.ed.write((tx) => this.splitTx(tx, id, offset, cut))
+    const out = this.ed.write((tx) => this.splitTx(tx, id, offset, cut, style))
     if (!out) {
       this.ed.abortUndoEntry()
       return
@@ -163,16 +166,20 @@ export class StructOps {
     id: string,
     offset: number,
     cut: { from: number; to: number } | null,
+    style: EnterStyle,
   ): { caret: { id: string; off: number } | null } | null {
     const blk = this.ed.store.find(id)
     if (!blk) return null
     // 同块选区先删：只在**内存**里切掉，切点收回到选区起点——
     // 删与拆最终只落**一次**内容写入（两次 patch 会把同一件事记成两段碎账）
     let content = blk.content
+    let annos = blk.annos
     if (cut) {
       const from = Math.max(0, Math.min(cut.from, plainLen(content)))
       const to = Math.max(from, Math.min(cut.to, plainLen(content)))
-      content = spliceRuns(content, from, to, '')
+      const after = spliceRuns(content, from, to, '')
+      if (style === 'logseq' && annos?.length) annos = mapAnnos(content, after, annos)
+      content = after
       offset = from
     }
     offset = Math.min(offset, plainLen(content))
@@ -209,6 +216,50 @@ export class StructOps {
 
     // 段根已在上面 return ⇒ 这里一定在某个父块下面
     const parent = loc.parent
+    if (style === 'logseq') {
+      const len = plainLen(content)
+      // 块首（非空且非选区删后）：原块一字不动，上方插空块（与 Roam 同一约束）
+      if (!cut && offset === 0 && len > 0) {
+        const above = mkBlock('')
+        const curStyle = styleOf(loc.block)
+        const carryStart = curStyle === 'ol' && startOf(loc.block) !== undefined
+        copyStyleToNewBlock(loc.block, above, carryStart)
+        tx.insert(above, parent.id, loc.index)
+        return { caret: { id: above.id, off: 0 } }
+      }
+      const kind = cut
+        ? enterPlacementOf(this.ed.doc, id)
+        : len === 0
+          ? enterKind(this.ed.doc, id, offset)
+          : enterPlacementOf(this.ed.doc, id)
+      if (kind === 'outdent') {
+        const plan = outdentMove(this.ed.doc, id)
+        if (!plan) return { caret: null }
+        tx.move(id, plan.parentId, plan.index)
+        return { caret: { id, off: 0 } }
+      }
+      // Logseq 风格：原块留左半（id/属性/子树/折叠态全不动），右半富文本进新块
+      const [left, right] = splitRuns(content, offset)
+      const parts = splitAnnos(annos, offset)
+      if (cut || (offset > 0 && offset < len)) {
+        tx.patch(id, (b) => {
+          writeBlockContent(b, left)
+          b.annos = parts.left.length ? parts.left : undefined
+        })
+      }
+      const b = mkBlock(right)
+      if (parts.right.length) b.annos = parts.right
+      applyDefaultStyle(b, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
+      if (checklist) setChecklistState(b, false)
+      if (kind === 'child') {
+        unfoldBlock(this.ed.doc, id)
+        tx.insert(b, id, 0)
+      } else {
+        tx.insert(b, parent.id, loc.index + 1)
+      }
+      return { caret: { id: b.id, off: 0 } }
+    }
+
     const kind = cut ? 'split' : enterKind(this.ed.doc, id, offset)
 
     if (kind === 'outdent') {

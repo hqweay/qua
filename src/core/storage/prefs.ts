@@ -20,6 +20,7 @@ import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import type { FoldState, PageMode } from '../model/model.ts'
+import type { EnterStyle } from '../model/tree.ts'
 import { canonicalBarEntries, canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, windowPinKey, type BarPins, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FoldSnapshot } from '../views/fold-sync.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
@@ -327,6 +328,13 @@ export interface Prefs {
    */
   codeNoWrap: Record<string, true>
   /**
+   * **Enter 拆块风格**（设备态，默认 `roam`）：
+   *   · `roam`：段中拆时左半进上方新块，原块保留 id、右半、子树；值属性随前半走；
+   *   · `logseq`：原块保留左半、id、属性与子树，只有右半富文本进新块（展开有子块⇒首子，否则下一同级）。
+   * 这是「这台机器上我怎么敲 Enter」的输入习惯，不写进库、不进同步。
+   */
+  enterStyle: EnterStyle
+  /**
    * **导入静态图片时压成 AVIF**（设备态）：默认关。
    *
    * 开启后，新导入的静态 PNG / JPEG / WebP 会先在有损压缩下转成 AVIF（原图不保留、
@@ -569,6 +577,7 @@ export const DEFAULT_PREFS: Prefs = {
   propsDensity: 'summary',
   propsLineMode: {},
   codeNoWrap: {},
+  enterStyle: 'roam',
   imageAvif: false,
   linkTitleOnPaste: false,
   linkFavicons: false,
@@ -1054,6 +1063,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined, options: { deskt
     // 布尔偏好只认 true/false：坏值回默认（运行期自动检查）
     updatesAuto: typeof p.updatesAuto === 'boolean' ? p.updatesAuto : true,
     updatesSeenVersion: typeof p.updatesSeenVersion === 'string' ? p.updatesSeenVersion : '',
+    // Enter 拆块风格只认两档；缺省/坏值回 Roam（当前既有行为）
+    enterStyle: p.enterStyle === 'logseq' ? 'logseq' : 'roam',
     // 布尔偏好只认 true/false：坏值回默认（图片 AVIF 默认关，避免静默做有损改写）
     imageAvif: typeof p.imageAvif === 'boolean' ? p.imageAvif : false,
     // 布尔偏好只认 true/false：坏值回默认（粘贴链接自动取标题默认关，避免默认联网）

@@ -88,7 +88,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/split-block': (_a, app) => {
     const id = curBlock(app)
     if (!id) return false
-    app.ed.struct.split(id, app.ed.caretOffset())
+    app.ed.struct.split(id, app.ed.caretOffset(), app.enterStyle())
     return true
   },
   // ⌘A：接管原生全选（系统键归命令表）——见 `view/editor.ts` 的 `selectAll` 注释

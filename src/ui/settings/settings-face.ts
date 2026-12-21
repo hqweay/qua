@@ -52,6 +52,8 @@ interface SettingsPrefs {
   calendar: CalendarDisplayPrefs
   /** 块下属性区的密度档 */
   propsDensity: 'summary' | 'list'
+  /** Enter 拆块风格（设备态）：默认 Roam */
+  enterStyle: 'roam' | 'logseq'
   /** 新导入静态图片压成 AVIF（设备态） */
   imageAvif: boolean
   /** 粘贴链接时自动获取网页标题（设备态） */
@@ -119,6 +121,8 @@ export interface SettingsFaceDeps {
   api?: SettingsApiBridge
   /** 写「运行期间自动检查更新」（设备态；装配层落盘并启停主进程定时器） */
   patchUpdatesAuto: (auto: boolean) => void
+  /** 写「Enter 拆块风格」（设备态；装配层落盘，下次 Enter 生效） */
+  patchEnterStyle: (style: 'roam' | 'logseq') => void
   /** 写「新导入静态图片压成 AVIF」（设备态；装配层落盘，下次导入生效） */
   patchImageAvif: (on: boolean) => void
   /** 写「粘贴链接时自动获取网页标题」（设备态；装配层落盘，下次粘贴生效） */
@@ -682,6 +686,7 @@ export class SettingsFace {
       this.rowLanguage(),
       this.rowJournalDate(),
       this.rowPropsLine(),
+      this.rowEnterStyle(),
       this.rowImageAvif(),
       this.rowLinkTitle(),
       this.rowLinkFavicons(),
@@ -1423,6 +1428,38 @@ export class SettingsFace {
     return this.settingRow('ui.settings.propsLine', control, {
       desc: 'ui.settings.propsLineHint',
       settings: 'props-line',
+    })
+  }
+
+  /**
+   * **Enter 拆块风格**（设备态）：Roam 默认／Logseq 两档。
+   *
+   * 只影响段落中间按 Enter 的归属与落点；块尾、空块反缩进、块首与根块两档一致。
+   */
+  private rowEnterStyle(): HTMLElement {
+    const control = document.createElement('div')
+    control.className = 'settings-theme'
+    const current = this.deps.prefs().enterStyle
+    const opts: readonly { value: 'roam' | 'logseq'; label: MsgId }[] = [
+      { value: 'roam', label: 'ui.settings.enterStyleRoam' },
+      { value: 'logseq', label: 'ui.settings.enterStyleLogseq' },
+    ]
+    for (const opt of opts) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'ui-btn settings-theme-opt'
+      b.dataset.settingsEnterStyle = opt.value
+      b.textContent = t(opt.label)
+      if (current === opt.value) b.classList.add('settings-theme-opt--on')
+      b.addEventListener('click', () => {
+        this.deps.patchEnterStyle(opt.value)
+        this.render()
+      })
+      control.append(b)
+    }
+    return this.settingRow('ui.settings.enterStyle', control, {
+      desc: 'ui.settings.enterStyleHint',
+      settings: 'enter-style',
     })
   }
 

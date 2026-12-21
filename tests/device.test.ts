@@ -40,6 +40,7 @@ function assertDefaults(p: Prefs): void {
   assert.equal(p.radius, 12)
   assert.equal(p.readerFontScale, 1, '阅读字号缺省为标准档')
   assert.equal(p.badgeOpen, false)
+  assert.equal(p.enterStyle, 'roam', 'Enter 拆块默认 Roam 风格')
   assert.equal(p.imageAvif, false, '图片 AVIF 转换缺省关闭')
   assert.equal(p.linkTitleOnPaste, false, '粘贴链接自动取标题缺省关闭')
   assert.deepEqual(p.palettePins, [], '面板固定缺省为空')
@@ -99,6 +100,13 @@ test('device: 更新已读版本只收字符串；缺字段回空串', () => {
   assert.equal(normalizePrefs(undefined).updatesSeenVersion, '')
   assert.equal(normalizePrefs({ updatesSeenVersion: '9.9.9' }).updatesSeenVersion, '9.9.9')
   assert.equal(normalizePrefs({ updatesSeenVersion: 42 as unknown as string }).updatesSeenVersion, '')
+})
+
+test('device: Enter 拆块风格只认两档，缺省或坏值回 Roam', () => {
+  assert.equal(normalizePrefs(undefined).enterStyle, 'roam')
+  assert.equal(normalizePrefs({ enterStyle: 'logseq' }).enterStyle, 'logseq')
+  assert.equal(normalizePrefs({ enterStyle: 'roam' }).enterStyle, 'roam')
+  assert.equal(normalizePrefs({ enterStyle: 'yes' as unknown as 'roam' }).enterStyle, 'roam')
 })
 
 test('device: 图片 AVIF 转换只认布尔值，缺省或坏值回到关闭', () => {

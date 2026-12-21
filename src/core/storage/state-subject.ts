@@ -66,6 +66,7 @@ export const STATE_SUBJECT = {
   propsDensity: 'device',
   propsLineMode: 'device',
   codeNoWrap: 'device',
+  enterStyle: 'device',
   imageAvif: 'device',
   linkTitleOnPaste: 'device',
   linkFavicons: 'device',

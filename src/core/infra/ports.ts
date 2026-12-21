@@ -22,6 +22,7 @@ import type { ColorAxis, CtxKeys } from '../index.ts'
 import type { CoverPatch } from '../views/cover.ts'
 import type { UndoKind } from '../model/undo.ts'
 import type { DyePatch, FoldState, PageMode } from '../model/model.ts'
+import type { EnterStyle } from '../model/tree.ts'
 import type { QueryNode, QuerySpec, SortKey } from '../query/query.ts'
 import type { AutomationDef } from '../automation/automation.ts'
 import type { RunProposal } from '../automation/proposal.ts'
@@ -306,6 +307,8 @@ export interface App {
   selectEmbedHost(hostId: string): boolean
   /** 代码岛纵向越界交回外层；没有相邻行时返回 false，光标留在岛内 */
   leaveCodeIsland(dir: -1 | 1): boolean
+  /** 当前 Enter 拆块风格（设备偏好；默认 Roam） */
+  enterStyle(): EnterStyle
   /* 页面 */
   listPages(): { id: string; title: string; icon: string; blocks: number }[]
   /** 引用目标＝页＋标签；纯标签不是页，但同样能被行内引用 */

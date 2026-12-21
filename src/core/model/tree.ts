@@ -625,6 +625,13 @@ export function cloneSubtree(b: Block): { block: Block; idMap: Map<string, strin
 /* --------------------------------------------------------- 结构操作 */
 
 /**
+ * Enter 拆块风格（设备偏好）：
+ *   · `roam`（默认）——块中拆：左半进上方新块，原块保 id/右半/子树；
+ *   · `logseq`——原块留左半/id/属性/子树，右半进新块（展开有子块⇒首子，否则下一同级）。
+ */
+export type EnterStyle = 'roam' | 'logseq'
+
+/**
  * Enter 拆块（块中：同级拆）。
  *
  * **左半进新块、插在原块之前（同级）**；原块保留 id、右半与子树，光标留在原块 0 位。
@@ -729,8 +736,16 @@ export function enterKind(doc: Doc, id: string, offset: number): 'split' | 'chil
   const len = plainLen(loc.block.content)
   if (len === 0 && canOutdent(doc, loc.parent)) return 'outdent'
   if (offset < len) return 'split'
-  const expandedWithChildren = hasLiveChildren(loc.block) && !isFolded(doc, id)
-  return expandedWithChildren ? 'child' : 'sibling'
+  return enterPlacementOf(doc, id)
+}
+
+/**
+ * Enter 新块落点（Logseq 风格段中拆出的右半块与块尾新建共用）：
+ * 展开且有活子块 ⇒ 首个子块；折叠或无子块 ⇒ 下一同级。
+ */
+export function enterPlacementOf(doc: Doc, id: string): 'child' | 'sibling' {
+  const loc = locate(doc, id)
+  return loc && hasLiveChildren(loc.block) && !isFolded(doc, loc.block.id) ? 'child' : 'sibling'
 }
 
 /**

@@ -7594,6 +7594,8 @@ await check('T238 查询块标题的行内编辑与普通块同档：划选加�
     return { open: Boolean(layer), n: layer ? layer.querySelectorAll('.layer-item').length : 0 }
   })
   assert(hashLayer.open, `抬头里敲 # 补全浮层要弹（触发判据是「这行能不能直接编辑」，不是「正文是不是内容」）：${JSON.stringify(hashLayer)}`)
+  // `#任务` 候选先列同名实例，标签行在末尾；先 ↑ 绕到标签行再 Alt+Enter（实例行上的 Alt+Enter 仍是归类）
+  await page.keyboard.press('ArrowUp')
   await page.keyboard.press('Alt+Enter')
   await page.waitForTimeout(350)
   assert((await contentOf()).some((r) => r.t === 'ref'), `# 落账：行内标签 run 进了查询块正文：${JSON.stringify(await contentOf())}`)
@@ -61623,6 +61625,105 @@ await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出�
   assert(errors.length === 0, `页面报错：${errors.join(' | ')}`)
   await ctx.close()
   return 'MD 文档导入只落一条块；阅读渲染安全；摘录/批注/回跳全通（不拉远程图）'
+})
+
+await check('T577 Enter 拆块风格：设置·界面默认 Roam，可切 Logseq（原块留左半/子树，右半进新块）并落盘', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForSelector('#editor .blk')
+  await page.waitForTimeout(200)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'interface' }))
+  await page.waitForSelector('[data-settings="enter-style"]', { timeout: 3000 })
+  const initial = await page.evaluate(() => ({
+    active: document.querySelector('[data-settings="enter-style"] .settings-theme-opt--on')?.dataset.settingsEnterStyle ?? '',
+    labels: [...document.querySelectorAll('[data-settings-enter-style]')].map((b) => b.textContent ?? ''),
+    text: document.querySelector('[data-settings="enter-style"]')?.textContent ?? '',
+  }))
+  assert(initial.active === 'roam', `Enter 拆块风格应默认 Roam：${JSON.stringify(initial)}`)
+  assert(initial.labels.includes('Roam') && initial.labels.includes('Logseq'), `两档选项应在：${JSON.stringify(initial)}`)
+  assert(initial.text.includes('Roam') && initial.text.includes('Logseq'), `行应有说明：${JSON.stringify(initial)}`)
+  await page.locator('[data-settings-enter-style="logseq"]').click()
+  await page.waitForFunction(
+    () => {
+      try {
+        return JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.enterStyle === 'logseq'
+      } catch {
+        return false
+      }
+    },
+    undefined,
+    { timeout: 3000 },
+  )
+  const switched = await page.evaluate(() => {
+    const saved = (() => {
+      try { return JSON.parse(localStorage.getItem('qua.device') ?? '{}')?.data?.prefs?.enterStyle } catch { return null }
+    })()
+    return {
+      active: document.querySelector('[data-settings="enter-style"] .settings-theme-opt--on')?.dataset.settingsEnterStyle ?? '',
+      saved,
+    }
+  })
+  assert(switched.active === 'logseq' && switched.saved === 'logseq', `切到 Logseq 应选中并落盘：${JSON.stringify(switched)}`)
+
+  await openFirstPage(page)
+  await page.waitForSelector('#editor .blk')
+  await page.waitForTimeout(250)
+  const fx = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const host = window.__qua.blocks().find((b) => b.id !== rootId && b.children === 0 && b.text.length > 3)
+    const sid = ed.insert.insertBlockAfter(host.id, '甲乙丙')
+    const kid = ed.insert.insertBlockAfter(sid, '子')
+    ed.struct.indent(kid)
+    const leafHost = window.__qua.blocks().find((b) => b.id !== sid && b.id !== rootId && b.children === 0 && b.text.length > 3)
+    const leaf = ed.insert.insertBlockAfter(leafHost.id, '丁戊')
+    return { sid, kid, leaf }
+  })
+  await page.evaluate((id) => window.__qua.focusBlock(id, 1), fx.sid)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const childCase = await page.evaluate(({ sid }) => {
+    const rows = [...document.querySelectorAll('.blk[data-block-id]')]
+    const row = (id) => rows.find((el) => el.dataset.blockId === id)
+    const all = window.__qua.blocks()
+    const orig = all.find((b) => b.id === sid)
+    const right = all.find((b) => b.text === '乙丙')
+    return {
+      origText: orig?.text ?? '',
+      origKids: orig?.children ?? 0,
+      depth: Number(row(sid)?.dataset.depth ?? -1),
+      rightId: right?.id ?? '',
+      rightDepth: right ? Number(row(right.id)?.dataset.depth ?? -2) : -2,
+      sel: window.__qua.snapshot().selection,
+    }
+  }, fx)
+  assert(childCase.origText === '甲', `Logseq 风格段中 Enter：原块应留左半：${JSON.stringify(childCase)}`)
+  assert(childCase.origKids === 2, `原块应保原有子树并让右半成为首个子块：${JSON.stringify(childCase)}`)
+  assert(childCase.rightId !== '' && childCase.rightDepth === childCase.depth + 1, `展开有子块时右半应为首个子块：${JSON.stringify(childCase)}`)
+  assert(childCase.sel?.aBlock === childCase.rightId && childCase.sel?.aOff === 0, `光标应落新块 0 位：${JSON.stringify(childCase.sel)}`)
+
+  await page.evaluate((id) => window.__qua.focusBlock(id, 1), fx.leaf)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(180)
+  const leafCase = await page.evaluate(({ leaf }) => {
+    const rows = [...document.querySelectorAll('.blk[data-block-id]')]
+    const depth = (id) => Number(rows.find((el) => el.dataset.blockId === id)?.dataset.depth ?? -1)
+    const orig = window.__qua.blocks().find((b) => b.id === leaf)
+    const right = window.__qua.blocks().find((b) => b.text === '戊')
+    return {
+      origText: orig?.text ?? '',
+      origKids: orig?.children ?? -1,
+      depth: depth(leaf),
+      rightId: right?.id ?? '',
+      rightDepth: right ? depth(right.id) : -2,
+    }
+  }, fx)
+  assert(leafCase.origText === '丁', `叶子块左半留在原块：${JSON.stringify(leafCase)}`)
+  assert(leafCase.origKids === 0, `新块不应成为叶子的子块：${JSON.stringify(leafCase)}`)
+  assert(leafCase.rightId !== '' && leafCase.rightDepth === leafCase.depth, `叶子块右半应进下一同级：${JSON.stringify(leafCase)}`)
+
+  await ctx.close()
+  return '设置·界面两档；默认 Roam；切 Logseq 落盘；段中拆原块留左半/子树，右半按落点进首子或同级'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

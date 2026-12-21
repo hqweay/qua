@@ -16,7 +16,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { enterKind, flatten, insertFirstChild, insertSiblingAfter, locate, outdentBlock, outdentMove, parentSiblingSlot, splitBlockBefore, splitBlockIntoFirstChild } from '../src/core/model/tree.ts'
+import { enterKind, enterPlacementOf, flatten, insertFirstChild, insertSiblingAfter, locate, outdentBlock, outdentMove, parentSiblingSlot, splitBlockBefore, splitBlockIntoFirstChild } from '../src/core/model/tree.ts'
 import { writeBlockContent } from '../src/core/model/model.ts'
 import type { Block, Doc } from '../src/core/model/model.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
@@ -36,6 +36,15 @@ test('Enter 块中 Enter ⇒ split（同级拆，不再是建子块）', () => {
   const doc = fixture()
   assert.equal(enterKind(doc, 'a', 1), 'split')
   assert.equal(enterKind(doc, 'a', 2), 'split')
+})
+
+test('Logseq 风格新块落点：展开且有活子块 ⇒ 首个子块；折叠或无子块 ⇒ 下一同级', () => {
+  const doc = fixture()
+  assert.equal(enterPlacementOf(doc, 'a'), 'child')
+  assert.equal(enterPlacementOf(doc, 'b'), 'sibling')
+  assert.equal(enterPlacementOf(doc, 'a11'), 'sibling')
+  doc.folded = { a: true }
+  assert.equal(enterPlacementOf(doc, 'a'), 'sibling', '折叠态必须建同级，否则新块插进不可见的层')
 })
 
 test('Enter 块尾 + 有子块且展开 ⇒ child（插首个子块）', () => {
