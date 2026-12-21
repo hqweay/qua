@@ -286,6 +286,27 @@ function forwardApiInvoke(envelope: unknown, action?: string): Promise<ApiReplyL
   })
 }
 
+/**
+ * 资产上传（`POST /v1/assets`）→ 渲染层：走与 `/v1/invoke` 同一条内核端口，落到同一个窗口、
+ * 同一个库（多库时最后 attach 的窗口）。字节随消息复制过去（MessagePortMain 只能转移端口，
+ * 不能转移 ArrayBuffer；≤25 MiB 的图片一份拷贝可接受）。
+ */
+function forwardApiAssetPut(bytes: Uint8Array, mime: string, name?: string): Promise<ApiReplyLike | null> {
+  const port = kernelPort
+  if (!port) return Promise.resolve(null)
+  const id = randomUUID()
+  return new Promise<ApiReplyLike | null>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingApi.delete(id)
+      resolve({ ok: false, error: { code: 'invoke-timeout', message: 'renderer did not reply within 30s' } })
+    }, 30_000)
+    timer.unref?.()
+    pendingApi.set(id, { resolve: (reply) => resolve(reply as ApiReplyLike), timer })
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+    port.postMessage({ type: 'qua/api/asset-put', id, bytes: buffer, mime, ...(name !== undefined && name !== '' ? { name } : {}) })
+  })
+}
+
 function resolvePendingApi(id: string, reply: unknown): void {
   const hit = pendingApi.get(id)
   if (!hit) return
@@ -2086,6 +2107,7 @@ if (!app.requestSingleInstanceLock()) {
       webTools: () => webToolkitFor(aiWebPrefs),
       askMcpQuestion,
       forward: forwardApiInvoke,
+      putAsset: forwardApiAssetPut,
       // dev 排障打印入参（审计默认只记指纹不记内容）；正式包关，环境变量可临时打开
       logArgs: () => !app.isPackaged || process.env.QUA_API_LOG_ARGS === '1',
     })

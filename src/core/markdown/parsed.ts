@@ -12,6 +12,7 @@ export type ParsedInline =
   | { t: 'link'; url: string; v: string; title?: string; marks?: Marks }
   | { t: 'ref'; id: string }
   | { t: 'math'; tex: string }
+  | { t: 'asset'; asset: string; label?: string }
 
 export interface ParsedBlock {
   inline: ParsedInline[]

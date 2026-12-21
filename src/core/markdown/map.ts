@@ -34,6 +34,7 @@ import { isJournal, journalDateLabel } from '../identity/journal.ts'
 import { readEmbed } from '../views/embed.ts'
 import { activeView } from '../views/view.ts'
 import { tableBlockOf } from './grid.ts'
+import { ASSET_SCHEME, isAssetHash } from '../infra/assets.ts'
 import { buildBlockLink } from '../identity/block-link.ts'
 import { checklistCheckedOf, isChecklistBlock } from '../props/props.ts'
 import { taskMarkerOf } from './task-marker.ts'
@@ -120,6 +121,15 @@ type InlineAtom =
   | { k: 'link'; url: string; text: string; title?: string; marks?: Marks }
   | { k: 'literal'; v: string; marks?: Marks }
   | { k: 'math'; tex: string }
+  | { k: 'asset'; asset: string; label?: string }
+
+/** `qua-asset://<64 位 hash>` → hash；Qua 导出器写出的资产图片地址只认这一种形状。 */
+function assetHashOfImageUrl(url: string): string | null {
+  const prefix = `${ASSET_SCHEME}://`
+  if (!url.startsWith(prefix)) return null
+  const hash = url.slice(prefix.length)
+  return isAssetHash(hash) ? hash : null
+}
 
 interface InlineState {
   atoms: InlineAtom[]
@@ -199,6 +209,11 @@ function flattenInline(nodes: readonly DecodedInline[], marks: Marks | undefined
         break
       }
       case 'image': {
+        const hash = assetHashOfImageUrl(node.url)
+        if (hash !== null) {
+          state.atoms.push({ k: 'asset', asset: hash, ...(node.alt ? { label: node.alt } : {}) })
+          break
+        }
         const marks = marksFor()
         state.atoms.push({ k: 'literal', v: `![${node.alt ?? ''}](${node.url})`, ...(marks ? { marks } : {}) })
         note(state.unsupported, 'image')
@@ -281,6 +296,11 @@ function atomsToInline(state: InlineState): ParsedInline[] {
         pendingBreak = false
       }
       out.push({ t: 'math', tex: atom.tex })
+      continue
+    }
+    if (atom.k === 'asset') {
+      pendingBreak = false
+      out.push({ t: 'asset', asset: atom.asset, ...(atom.label ? { label: atom.label } : {}) })
       continue
     }
     const marks = atom.marks

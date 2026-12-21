@@ -1,20 +1,23 @@
 # 机器接口 API（本机 HTTP）
 
 供外部程序（浏览器扩展、脚本、MCP 客户端）读写本地库的 HTTP 接口面。桌面版运行时监听
-`http://127.0.0.1:31415`，提供**两个命令/工具端点和一契约发现端点**：命令信封 `POST /v1/invoke`、
-内置 MCP `POST /mcp` 与只读的 `GET /v1/commands`。它们共用同一个 Bearer token、Host 白名单、CORS 与
-2 MiB 请求体上限；对外操作只有一份契约（`src/core/api/contract.ts`），HTTP、MCP 与文档都从它投影。
+`http://127.0.0.1:31415`，提供**命令端点、资产上传端点、内置 MCP 端点与契约发现端点**：命令信封
+`POST /v1/invoke`、二进制资产上传 `POST /v1/assets`、内置 MCP `POST /mcp` 与只读的 `GET /v1/commands`。
+它们共用同一个 Bearer token、Host 白名单与 CORS；`/v1/invoke` 与 `/mcp` 的 JSON 请求体上限 2 MiB，
+`/v1/assets` 上限 25 MiB（图片档同一常量）。对外操作只有一份契约（`src/core/api/contract.ts`），HTTP、MCP
+与文档都从它投影；资产上传是二进制传输，不在 JSON 命令契约里。
 
 ## 接入三要素
 
 | 项 | 值 |
 |---|---|
 | 命令端点 | `POST http://127.0.0.1:31415/v1/invoke`（非 POST 回 405，其他路径 404） |
+| 资产上传 | `POST http://127.0.0.1:31415/v1/assets`（请求体＝原始字节，非 JSON；上限 25 MiB；仅全局 token） |
 | MCP 端点 | `POST http://127.0.0.1:31415/mcp`（无状态 Streamable HTTP；非 POST/OPTIONS 回 405 并带 `Allow: POST, OPTIONS`） |
 | 契约发现 | `GET http://127.0.0.1:31415/v1/commands`（全局 token；返回 http 暴露面的 `core.api/*` 契约与输入 JSON Schema） |
 | 鉴权 | 端点都要求 `Authorization: Bearer <token>`；token 在应用 **设置 → 机器接口** 页查看/轮换（轮换后旧 token 立即失效） |
 | Host 校验 | 请求头 Host 的主机部分必须是 `127.0.0.1` 或 `localhost`，否则 `403 forbidden-host`（先于鉴权，挡 DNS rebinding） |
-| 格式 | JSON；请求体上限 2 MiB（超限 413），坏 JSON 400 |
+| 格式 | `/v1/invoke`、`/mcp` 为 JSON，请求体上限 2 MiB（超限 413），坏 JSON 400；`/v1/assets` 为二进制，上限 25 MiB（超限 413） |
 
 浏览器扩展：fetch 放在 background service worker，manifest 加 `"host_permissions": ["http://127.0.0.1:31415/*"]`；token 存扩展自己的存储（`chrome.storage.local`）。两个端点的所有响应都带 CORS 头，`OPTIONS` 预检直接回 204（不要求 token），popup 或页面脚本直连也能读到回执。
 
@@ -54,6 +57,33 @@
 ```
 
 HTTP 状态由错误码折算（见文末表）。业务失败不写磁盘、不改模型；校验失败整单零写入。
+
+## 资产上传：`POST /v1/assets`（二进制字节 → 内容地址）
+
+把一份字节存进当前库的资产库（与编辑器粘贴/选文件同一套内容寻址存储：SHA-256 hash、`assets/<桶>/<hash>.<ext>`、`qua.db` 的 `assets` 行）。**上传与引用分开**：上传只回答「这份字节的 hash 是什么」，引用由 `insert-markdown`（正文 `qua-asset://<hash>` 图片 / 资产块）或 `update-block`（`asset` 属性值写 hash）完成。
+
+```
+POST http://127.0.0.1:31415/v1/assets
+Authorization: Bearer <token>
+Content-Type: image/jpeg            ← 仅作 MIME 兜底提示；能嗅探时按字节嗅探为准
+X-Qua-Filename: cover.jpg           ← 可选（URL 编码）；仅用于 `.md` 等嗅探不出类型的兜底与书名提取
+
+<原始字节>
+```
+
+返回（信封同 `/v1/invoke`）：
+
+```json
+{ "ok": true, "result": { "hash": "<64 位 SHA-256 小写 hex>", "mime": "image/jpeg", "size": 12345, "w": 270, "h": 400, "url": "qua-asset://<hash>" } }
+```
+
+- **内容寻址天然幂等**：同一份字节重复上传就是同一个 hash（不重写文件、不新增行），不需要 `idempotencyKey`。
+- **字节原样入库**：不做 AVIF 等压缩/转码（hash 就是上传字节的 SHA-256，可预期）；类型靠字节嗅探，尺寸与像素炸弹守卫（`MAX_IMAGE_PIXELS`）、大小上限复用 core 的同一份判据。v1 上限 25 MiB（图片档）；更大的文件（视频/书）后续走流式路径。
+- **路由与 `/v1/invoke` 同一窗口、同一库**（多库时最后 attach 的窗口所属库）；无渲染层可达 → `503 renderer-unavailable`。
+- **鉴权**：只认全局 token（设置 → 机器接口）；CLI 的 per-run 临时 token 只对 `/mcp` 有效，此处 401。Host 白名单与 CORS 预检同其他端点（`X-Qua-Filename` 已在 `Access-Control-Allow-Headers` 里）。
+- **审计**：记一条 `clientId: "qua-api"`、`command: "assets/put"`、成败、错误码与内容指纹（字节 SHA-256 前 16 位），不记内容。
+- 失败：空 body / 读体失败 → `400 bad-args`；超限 → `413 payload-too-large`；像素炸弹等坏图 → `400 invalid-value`；无 token / 错误 token → `401 unauthorized`。
+- 上传后未被引用的字节留在资产库里，等手动「清理未使用资源」；调用方在「上传成功、引用写入失败」时重试即可（同 hash 幂等）。
 
 ## 寻址：两种 ref（判别只看显式键）
 
@@ -191,6 +221,7 @@ props 按定义 kind 传值：`text/url` 传字符串、`number` 传数字、`da
 
 - `unsupported` 非致命：不支持的语法（如 `image`、`html`、`footnote`、非 http(s) 的 `link`、`hardbreak`、`table-truncated`）原文带出并在此列名。**图片行不会被抓取**（只保留原文行）；表格会落成大纲表格容器并激活看法，GFM 任务列表项（`- [ ]` / `- [x]`）会落成清单项并在同笔事务补齐内置「勾选」属性定义，不再列为 unsupported。
 - 父块是空行（无正文无子块）且 index 缺省/0 时，首棵根接管该行（此时 `rootIds[0]` 是父块 id，接管块不算入 `insertedCount`）。
+- **资产图片**：`![caption](qua-asset://<64 位 hash>)` 会被读回成 Qua 资产引用——独占一段（含 Markdown 写方向输出的单项列表项）落成 **资产块**（`_asset = hash`、caption = alt），图文混排落成**行内资产 run**；hash 缺失时按 Qua 既有「资产缺失」状态显示。外部 `http(s)` 图片与不是 64 位 hash 的 `qua-asset://` 仍按原字面带出并记入 `unsupported: ["image"]`（`insert-markdown` 不抓取远程图片；先 `POST /v1/assets` 上传再替换 URL）。
 - 以 alias 新建的页自带空首行、插入内容在其后；以 date 插入只加子块，日记日期行本身不受影响。`unsupported` 非致命但调用方应检查。
 - `created` 清单让副作用可观测：新建的父页/日记、新建标签名、新建选项（按解析序、去重）。标签被改名后按旧名插入会新建同名标签，能从这里看出来。
 
@@ -536,4 +567,4 @@ const after = await quaInvoke('core.api/get-block', { block: { id: got.block.id 
 - 定义面只到 `ensure-property`/`ensure-tag`/`add-choice`/`rename-property` 四条命令与 `delete-block` 的软删；改 kind/format/cardinality、选项改名/删除/改图标颜色、把全局定义单独声明给某标签、调整标签字段显隐等仍在应用界面完成（扩展不要静默改 schema）。
 - 更新/删除/移动的 `validateOnly` 只做预检、不写库；`insert-markdown`、`ensure-property`、`ensure-tag`、`add-choice`、`rename-property`、`create-page`、`ensure-journal`、`create-query` 没有 `validateOnly`。外部写入不入本地撤销栈（应用内 CLI Agent 一轮合为一条；需同意档为审阅后一次应用）；校验失败整单零写入（`ensure-property` 的“新建 ownerTag 标签 + 新建定义”是两笔事务，重试收敛）。
 - 日记：读模式 `find-blocks`/`get-block` 不物化缺失的日期；`delete-block` 拒绝今天；`update-block` 不写日记正文/别名；`move-block` 拒绝以日记为目标；`ensure-journal` 对存在但未装载的日记返回 `not-loaded`。
-- 图片在 `insert-markdown` 中不抓取；附件类属性值请勿传。本地回环单机口径：设置页全局令牌即外部客户端全部凭据，无多用户；CLI 对话使用每次运行签发的临时令牌，仅对 `/mcp` 有效并按助手权限分：只看笔记 `read`、需同意/自动档 `write`（需同意档另带 `proposal` 标记，写工具产出本轮提案、审阅后应用；带材料问答与批改不注入 MCP；per-run token 隐藏网页工具）；MCP 无 session/SSE，`tools/call` 不参与 `/v1/invoke` 的幂等键去重；CLI Agent 自动注入仅覆盖 Qua 发起的 CLI 对话调用。
+- `insert-markdown` 不抓取远程图片（外部 http(s) 图片仍字面带出并记 `unsupported`）；要落成资产，先 `POST /v1/assets` 上传拿 hash，再在 Markdown 里写 `![caption](qua-asset://<hash>)`（独占一段回资产块，混排回行内资产 run）。`asset` 类属性值可传上传得到的 hash（或 http(s) 外链），多值传数组。本地回环单机口径：设置页全局令牌即外部客户端全部凭据，无多用户；CLI 对话使用每次运行签发的临时令牌，仅对 `/mcp` 有效并按助手权限分：只看笔记 `read`、需同意/自动档 `write`（需同意档另带 `proposal` 标记，写工具产出本轮提案、审阅后应用；带材料问答与批改不注入 MCP；per-run token 隐藏网页工具）；MCP 无 session/SSE，`tools/call` 不参与 `/v1/invoke` 的幂等键去重；CLI Agent 自动注入仅覆盖 Qua 发起的 CLI 对话调用。

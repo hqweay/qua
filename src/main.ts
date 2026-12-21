@@ -207,6 +207,7 @@ import {
   loadAssetIndex,
   markAssetMissing,
   markAssetsPending,
+  primeAsset,
   primeFetchedAssets,
   settlePendingAssets,
   sourceViewOf,
@@ -7970,6 +7971,44 @@ interface KernelLinkLike {
   onMessage: (cb: (data: unknown) => void) => void
   post: (message: unknown) => void
 }
+type ApiReply = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string } }
+
+/**
+ * 机器接口资产上传（`POST /v1/assets` → 主进程 → 本渲染层）：走与编辑器导入同一个
+ * `assetStore.put`（hash / 嗅探 / 尺寸 / 像素炸弹守卫一份），但不做 AVIF 压缩——字节原样入库，
+ * hash 就是上传字节的 SHA-256。入库后登记视图索引、交给 OCR、触发导入同步。
+ */
+async function importAssetFromApi(msg: { bytes?: unknown; mime?: unknown; name?: unknown }): Promise<ApiReply> {
+  try {
+    const raw = msg.bytes instanceof ArrayBuffer ? new Uint8Array(msg.bytes) : null
+    if (!raw || raw.byteLength === 0) return { ok: false, error: { code: 'bad-args', message: 'empty asset body' } }
+    const mime = typeof msg.mime === 'string' ? msg.mime : ''
+    const name = typeof msg.name === 'string' ? msg.name : ''
+    const blob = name !== '' ? new File([raw], name, { type: mime }) : new Blob([raw], { type: mime })
+    let meta: AssetMeta
+    try {
+      meta = await assetStore.put(blob)
+    } catch (e) {
+      return { ok: false, error: { code: 'invalid-value', message: e instanceof Error ? e.message : String(e) } }
+    }
+    primeAsset(meta)
+    ensureOcrForMetas([meta])
+    scheduleImportSync()
+    return {
+      ok: true,
+      result: {
+        hash: meta.hash,
+        mime: meta.mime,
+        size: meta.size,
+        ...(meta.w !== undefined ? { w: meta.w } : {}),
+        ...(meta.h !== undefined ? { h: meta.h } : {}),
+        url: assetUrl(meta.hash),
+      },
+    }
+  } catch (e) {
+    return { ok: false, error: { code: 'invoke-failed', message: e instanceof Error ? e.message : String(e) } }
+  }
+}
 const kernelBridge = (
   window as unknown as { kb?: { kernel?: { attach: () => Promise<KernelLinkLike> } } }
 ).kb?.kernel
@@ -7979,7 +8018,11 @@ void kernelBridge
     await apiLibraryReady
     link.onMessage((data) => {
       if (!data || typeof data !== 'object') return
-      const m = data as { type?: unknown; id?: unknown; envelope?: unknown; action?: unknown }
+      const m = data as { type?: unknown; id?: unknown; envelope?: unknown; action?: unknown; bytes?: unknown; mime?: unknown; name?: unknown }
+      if (m.type === 'qua/api/asset-put' && typeof m.id === 'string') {
+        void importAssetFromApi(m).then((reply) => link.post({ type: 'qua/api/result', id: m.id, reply }))
+        return
+      }
       if (m.type !== 'qua/api/invoke' || typeof m.id !== 'string') return
       const action = typeof m.action === 'string' && m.action !== '' ? m.action : undefined
       void apiDispatch(m.envelope, action).then((reply) => link.post({ type: 'qua/api/result', id: m.id, reply }))
