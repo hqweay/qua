@@ -12,7 +12,7 @@
  *    也不该被调用，否则每敲一次同一个标签都会写一遍归属）。
  */
 import { findByAlias } from '../identity/alias.ts'
-import { DISPLAY_PROP, listsOf, prop, type Block } from '../model/model.ts'
+import { aliasesOf, hasList, listsOf, type Block } from '../model/model.ts'
 import { findTagByName, mkTagBlock, normalizeTag } from '../identity/tags.ts'
 import { AliasUncheckedError, UnloadedAliasError } from './unsupported.ts'
 import type { AliasState, KbClient, Tx } from './types.ts'
@@ -48,14 +48,27 @@ export function ensureTagInTx(lookup: TagLookup, name: string, tx: Tx): Block | 
   const existing = lookup.resolveAlias(name)
   if (existing) {
     tx.setLists(existing.id, [...listsOf(existing), 'tag'])
-    // 第一次成为标签 ⇒ 行头默认显示名字；已有显式显示模式的不动
-    if (prop(existing, DISPLAY_PROP) === undefined) tx.setProp(existing.id, DISPLAY_PROP, 'alias')
     return existing
   }
   refuseClaim(lookup, name)
   // 身份块住森林顶层：位置对身份不承载信息，而树操作会把住在子树里的标签当货物搬走
   const block = mkTagBlock(name.trim())
   tx.insert(block, null, lookup.roots().length)
+  return block
+}
+
+/**
+ * 给**已有块**按 id 补 `tag` 露面：已有页面 / 实例成为标签时复用原块，
+ * 只写 `_lists`，绝不动别名、`_display`、正文、`page` 露面或原归属。
+ *
+ * 无别名块不写 `tag` 露面：落盘形状不变量要求「在列表里 ⇒ 至少一个别名」，
+ * 写进去会让整库重开判 corrupt；而又不许为已有目标造别名。归类与检索仍按 id 工作。
+ */
+export function ensureTagAppearanceInTx(tx: Tx, block: Block | undefined): Block | null {
+  if (!block) return null
+  if (hasList(block, 'tag')) return block
+  if (aliasesOf(block).length === 0) return block
+  tx.setLists(block.id, [...listsOf(block), 'tag'])
   return block
 }
 

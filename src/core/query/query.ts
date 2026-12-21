@@ -145,8 +145,9 @@ export type QueryNode =
    */
   | { ref: string | RefTarget }
   /**
-   * 带某个标签的块：值是**标签块 id**（与 `{prop}` 同一条「键是 id」纪律——标签改名不影响查询语义）；
-   * id 解析不到活着的标签块就是空集。
+   * 带某个标签的块：值是**块 id**（与 `{prop}` 同一条「键是 id」纪律——改名不影响查询语义）；
+   * id 解析不到活着的块就是空集。`_tags` 存 id：目标不必带 `tag` 露面（无别名的实例
+   * 被宿主按原 id 选作块标签时，归属/成员仍按 id 成立）。
    *
    * 两态：字符串＝只算**直读**归属（存量查询的写法，语义不变）；
    * 对象＋`desc:true` ＝ **含子标签**（「算作」：沿下级标签展开成员）。
@@ -1872,7 +1873,7 @@ function collectTags(node: QueryNode, forest: readonly Block[]): Map<string, Set
       if (out.has(key)) return
       const tag = findById(forest, id)
       const members = new Set<string>()
-      if (tag && hasList(tag, 'tag')) {
+      if (tag) {
         if (!desc) {
           for (const m of tagMemberIds(tag.id, forest)) members.add(m)
         } else {

@@ -13,7 +13,9 @@ Every binding can be changed in Settings → Shortcuts, where the table is searc
 | `⌘B` / `⌘I` / `⌘E` / `` ⌘` `` | bold / italic / highlight / inline code |
 | `⌘E` (collapsed caret at a format edge) | leave all inline formatting; per-axis keys then leave one axis |
 | `⌘⇧M` | clear all inline formatting |
-| `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / tag candidates (`Enter` adds a block tag, `Alt+Enter` inserts an inline tag) |
+| `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / search tags and pages (mixed and deduped, tags first on equal relevance; pages match name/content, plain members excluded; `Enter` adds a block tag, `Alt+Enter` inserts an explicit inline tag) |
+| `##` | independent search over all members (ordinary blocks, pages and tags qualify whenever they carry the block tag; combines owning tag + properties + content; `Enter`/default click inserts an inline instance-capsule reference; `Alt+Enter` inserts an explicit inline tag; backspace one `#` to return to `#`; line-start `## ` remains a heading) |
+| `Enter` / `Alt+Enter` / `Shift+Enter` in `#` or `##` | `#`: `Enter` adds a block tag (original id, page and ownership preserved); `##`: `Enter` inserts an instance-capsule reference (no host tag, no identity/rename change, no page creation); `Alt+Enter` inserts an explicit inline tag in both; `Shift+Enter` keeps member pick/create (picking an existing member in the second stage keeps a reference); `@` is unchanged |
 | `/` | insert menu at line start: to-do, callout, code block, math, query, image, table… |
 | `⌘⇧A` / `⌘A` | select all blocks on screen / progressive select all (text → siblings → parent → … → screen) |
 | `Esc` | switch reversibly between text selection and block selection; with no selection, caret → block |

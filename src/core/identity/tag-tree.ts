@@ -15,7 +15,7 @@
  */
 import { hasList, type Block } from '../model/model.ts'
 import { buildAdjacency, descendantIds, type Adjacency } from '../relations/hierarchy.ts'
-import { tagMemberIds } from './tags.ts'
+import { referencedTagIds, tagMemberIds } from './tags.ts'
 import { walkForest } from '../model/walk.ts'
 
 /**
@@ -25,10 +25,11 @@ import { walkForest } from '../model/walk.ts'
  */
 export function descendantTagIds(tagId: string, forest: readonly Block[], adj?: Adjacency): Set<string> {
   const a = adj ?? buildAdjacency(forest)
+  const referenced = referencedTagIds(forest)
   const out = new Set<string>()
   for (const id of descendantIds(tagId, a)) {
     const b = a.byId.get(id)
-    if (b && hasList(b, 'tag')) out.add(id)
+    if (b && (hasList(b, 'tag') || referenced.has(id))) out.add(id)
   }
   return out
 }

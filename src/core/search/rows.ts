@@ -27,6 +27,7 @@ import { ALIASES_PROP, ASSET_PROP, CODE_TEXT_PROP, MATH_TEXT_PROP, isDeleted, is
 import { allChoicesOf, CHOICES_PROP } from '../props/choices.ts'
 import { walkForest } from '../model/walk.ts'
 import { TAGS_PROP, tagIdsOf } from '../identity/tags.ts'
+import { parentIdsOf } from '../relations/hierarchy.ts'
 import { idCandidatesOf, searchSourcesOf } from './document.ts'
 import type { Op } from '../kb/types.ts'
 import { probeOf, type RowWrite, type StoredWorkspace } from '../storage/db-rows.ts'
@@ -80,9 +81,9 @@ function subtreeIds(root: Block): string[] {
 export interface IdDependents {
   /** 正文里有 ref run 指向它（link 行；`flavor '#'` 的同时进 tag 行） */
   content: Set<string>
-  /** `_tags` 里带着它（tag 行） */
+  /** `_tags` / `_belongsTo` 里带着它（tag 行；行内提及经 `content` 也进 tag 行） */
   tag: Set<string>
-  /** 非系统属性的值指向它（prop 行：选项值或引用值） */
+  /** 非系统属性的值指向它，或属性定义 key 就是它（prop 行：选项值、引用值或属性名） */
   prop: Set<string>
 }
 
@@ -102,10 +103,10 @@ function dependentsOf(ws: StoredWorkspace, id: string): IdDependents {
         break
       }
     }
-    if (tagIdsOf(b).includes(id)) dep.tag.add(b.id)
+    if (tagIdsOf(b).includes(id) || parentIdsOf(b).includes(id)) dep.tag.add(b.id)
     for (const name of Object.keys(b.props ?? {})) {
       if (name.startsWith('_')) continue
-      if (propPointsAt(b.props?.[name], id)) {
+      if (name === id || propPointsAt(b.props?.[name], id)) {
         dep.prop.add(b.id)
         break
       }
@@ -288,11 +289,15 @@ export function ftsTargets(ws: StoredWorkspace, ops: readonly Op[]): FtsTargets 
 
   for (const id of structural) for (const s of FTS_SOURCES) addIn(index, s, id)
 
-  // 正文级联：只有「选项块改名」这一条——它的名字住在取值块的 prop 行里
+  // 正文级联：选项块改名（定义块的子块）与属性定义改名（定义块本身）——它们的名字
+  // 住在取值块的 prop 行里；属性定义名也还住在成员块的 prop 行与引用目标名里
   const look = probeWithParent(ws, contentChanged)
   for (const [id, probed] of look) {
     if (probed.parent && isPropDefBlock(probed.parent)) {
       for (const tid of dependentsOf(ws, id).prop) addIn(index, 'prop', tid)
+    }
+    if (isPropDefBlock(probed.block)) {
+      addDependentIndex({ index, remove }, dependentsOf(ws, id))
     }
   }
 
@@ -374,6 +379,7 @@ function collectWanted(ids: Iterable<string>, get: (id: string) => Block | undef
     if (!b || isDeleted(b)) continue
     for (const r of b.content) if (r.t === 'ref' && r.to) wanted.add(r.to)
     for (const tid of tagIdsOf(b)) wanted.add(tid)
+    for (const pid of parentIdsOf(b)) wanted.add(pid)
     const props = b.props
     if (props) {
       for (const name of Object.keys(props)) {

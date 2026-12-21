@@ -105,6 +105,36 @@ test('load: 版本号高于当前 ⇒ too-new（拒绝打开，不是 corrupt，
   assert.equal(globalThis.localStorage.getItem(KEY), raw, 'too-new 时不许改写字节')
 })
 
+test('load: v55/v56 旧库无损迁移到当前版本（旧引用保留、不覆盖）', async () => {
+  for (const version of [WORKSPACE_VERSION - 2, WORKSPACE_VERSION - 1]) {
+    resetMemoryLocalStorage()
+    const old = {
+      version,
+      blocks: [
+        {
+          id: 'b1',
+          content: [
+            { t: 'text', v: '旧提及 ' },
+            { id: 'r1', t: 'ref', to: 'b2', flavor: '#' },
+          ],
+          children: [],
+          created: 1,
+          modified: 1,
+        },
+      ],
+      activeId: 'b1',
+      savedAt: 0,
+    }
+    globalThis.localStorage.setItem(KEY, JSON.stringify({ backend: 'local-storage', envelope: 1, data: old }))
+    const store = createWorkspaceStore(createLocalStorageAdapter(KEY))
+    const loaded = await store.load()
+    assert.equal(loaded.status, 'ok')
+    if (loaded.status !== 'ok') continue
+    assert.equal(loaded.ws.version, WORKSPACE_VERSION)
+    assert.deepEqual(loaded.ws.blocks[0]?.content, old.blocks[0]!.content)
+  }
+})
+
 test('门面：empty / 旧库 / 坏字节 各有自己的分支', async () => {
   resetMemoryLocalStorage()
   const store = createWorkspaceStore(createLocalStorageAdapter(KEY))

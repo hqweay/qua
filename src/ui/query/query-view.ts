@@ -704,6 +704,14 @@ const HITS_PER_WINDOW = 30
 /** 距底部多少像素算「滚近底」 */
 const PAGE_SCROLL_AHEAD = 400
 
+/** 活着的视图宿主：索引重建完成后由装配层逐个静默重取，不靠页面刷新 */
+const liveViewHosts = new Set<ViewHost>()
+
+/** 重建索引后刷新当前所有活着的查询/派生视图（静默：不逐条报“已刷新 N 条”） */
+export function refreshLiveQueryViews(): void {
+  for (const host of [...liveViewHosts]) host.refresh({ silent: true })
+}
+
 export class ViewHost {
   private readonly els: ViewHostEls
   private readonly deps: ViewHostDeps
@@ -924,6 +932,8 @@ export class ViewHost {
   private pendingRefresh: FrozenResult | null = null
   /** 静默重验（挂载时从缓存接手答案后的后台重算）：不弹成功提示、结果未变不重画 */
   private refreshSilent = false
+  /** 手动索引重建触发的静默刷新：只省吐司，不省重取与重画 */
+  private quietRefresh = false
   /** 滚动容器（滚近底 ⇒ 再取一页）；只绑一次 */
   private scroller: HTMLElement | null = null
   /**
@@ -973,6 +983,7 @@ export class ViewHost {
   constructor(els: ViewHostEls, deps: ViewHostDeps) {
     this.els = els
     this.deps = deps
+    liveViewHosts.add(this)
     if (deps.derived || this.source.kind === 'query') {
       this.selection = new ViewSelection(() => this.paintSelection())
     }
@@ -1336,6 +1347,7 @@ export class ViewHost {
   }
 
   dispose(): void {
+    liveViewHosts.delete(this)
     this.offContextMenu()
     this.offMarkerClick()
     this.offStale()
@@ -1993,12 +2005,16 @@ export class ViewHost {
    * 候选流照旧逐页重算（喂早停判据），只是不逐页画；流停后 `finishRefresh`
    * 求值一次、报一次、画一次。「不在中途画」的判据与带排序的补页同一条，推广到显式刷新。
    */
-  refresh(): void {
+  refresh(opts?: { silent?: boolean }): void {
     this.els.refresh.disabled = true
+    this.quietRefresh = opts?.silent === true
     try {
       this.rerollRandom()
       const spec = this.effective
-      if (!spec) return
+      if (!spec) {
+        this.quietRefresh = false
+        return
+      }
       /**
        * **候选流也从头**：新块可能还没被任何一页装载过，只按旧求值域过滤会把
        * 新命中原样滤掉——「点刷新没反应」。求值挪到收口（`finishRefresh`）：
@@ -2018,6 +2034,7 @@ export class ViewHost {
       if (this.deps.loadCandidateWindow) void this.fillPages()
       else this.finishRefresh()
     } catch (e) {
+      this.quietRefresh = false
       this.pendingRefresh = null
       // 保留旧结果 + 明确告知（不静默清空）
       this.deps.toast?.(t('ui.query.refreshFailed', { message: e instanceof Error ? e.message : String(e) }), 'warn')
@@ -2033,7 +2050,9 @@ export class ViewHost {
   private finishRefresh(): void {
     const old = this.pendingRefresh
     const silent = this.refreshSilent
+    const quiet = this.quietRefresh
     this.refreshSilent = false
+    this.quietRefresh = false
     this.pendingRefresh = null
     const spec = this.effective
     if (!spec) return
@@ -2047,9 +2066,9 @@ export class ViewHost {
     }
     if (old) {
       const dropped = droppedFrom(old.hits, this.frozen.hits)
-      if (dropped.length > 0) this.deps.toast?.(t('ui.query.dropped', { count: dropped.length }), 'info')
+      if (!quiet && dropped.length > 0) this.deps.toast?.(t('ui.query.dropped', { count: dropped.length }), 'info')
     }
-    this.deps.toast?.(t('ui.query.refreshed', { count: this.rowCount() }), 'ok')
+    if (!quiet) this.deps.toast?.(t('ui.query.refreshed', { count: this.rowCount() }), 'ok')
     this.deps.onChange()
     this.sync(true)
   }

@@ -121,6 +121,16 @@ test('往返：正文／annos／时刻／属性／地址／露面／树形，逐
   assert.equal(b.props?.['g'.repeat(32)], '单值', '一元数组与单值不能混')
 })
 
+test('往返：RefRun 显式 flavor:tag/obj 与历史 # 各自保留（不重分类）', () => {
+  const block = mkBlock([
+    { id: 'r1', t: 'ref', to: 'x', flavor: 'tag' },
+    { id: 'r2', t: 'ref', to: 'x', flavor: 'obj' },
+    { id: 'r3', t: 'ref', to: 'x', flavor: '#' },
+  ])
+  const back = roundTrip(ws([block]))
+  assert.deepEqual(back.blocks[0]?.content, block.content)
+})
+
 test('往返：查询结果**不在模型里**（派生值落盘会在条件变了之后说谎）', () => {
   // v29 起结果按表面实例冻结（内存），块上根本没有这一格：写入什么就只回来什么。
   const withJunk: Block = { ...mkBlock('查询'), props: { _query: { where: { text: '待办' } } } }

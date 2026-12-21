@@ -269,6 +269,27 @@ test('v18 → v19：`left` 链折成 `ord`，内容与库级 meta 原样（升�
   out.close()
 })
 
+test('v27 → v29：RefRun 显式 tag/obj 口味只抬版本，内容行原样保留', () => {
+  const file = tmpDb()
+  const first = openLibraryDb(file, { target: 27 })
+  assert.equal(first.status, 'created')
+  const content = JSON.stringify([
+    { id: 'r1', t: 'ref', to: 'x', flavor: '#' },
+    { id: 'r2', t: 'ref', to: 'x', flavor: 'tag' },
+    { id: 'r3', t: 'ref', to: 'x', flavor: 'obj' },
+  ])
+  applyRowWrites(first.db!, [blockRow('b1', { content })])
+  first.db!.close()
+
+  const r = openLibraryDb(file)
+  assert.equal(r.status, 'migrated', `v27 应当被迁移到当前，实际 ${r.status}`)
+  assert.equal(r.version, DB_SCHEMA_VERSION)
+  const db = r.db!
+  const kept = db.prepare(`select content from ${DB_TABLES.block} where id = 'b1'`).get() as { content: string }
+  assert.equal(kept.content, content, '内容逐字节保留（历史 # 与显式 tag/obj 都不改写）')
+  db.close()
+})
+
 test('v8 → v9：迁移前快照失败 ⇒ 中止迁移（保内容迁移没有回退面就不许动库）', () => {
   const file = tmpDb()
   const first = openLibraryDb(file, { target: 8 })

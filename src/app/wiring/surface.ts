@@ -330,6 +330,11 @@ export function setupSurface(deps: SurfaceDeps) {
     render()
   }
 
+  /** 显式索引维护完成后：搜索面开着就按已提交的词重跑一次（不属于库变化自动重画） */
+  function refreshSearchIfShown(): void {
+    if (current?.kind === 'utility' && current.face === 'search') searchFace?.refresh()
+  }
+
   return {
     /** tab 状态层说「现在前面是这张面」（null ＝ 回到块编辑器；`{kind:'reader'}` ＝ 块 tab 的阅读面） */
     show(ref: CenterFace | null): void {
@@ -355,6 +360,7 @@ export function setupSurface(deps: SurfaceDeps) {
       }
     },
     refreshIfShown,
+    refreshSearchIfShown,
     /** 现在前面是不是一张**表面 tab**（tab 状态层与诊断用；阅读／播放／空白起步面不算表面） */
     showing(): SurfaceRef | null {
       return current && current.kind !== 'reader' && current.kind !== 'player' && current.kind !== 'newtab'

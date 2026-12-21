@@ -83,6 +83,31 @@ test('行内实例与行内标签都是引用：#名 按目标身份分 inline�
   assert.deepEqual(ids({ ref: 'rec' }), ['note'], '胶囊指向记录＝指向具体目标的引用')
   assert.deepEqual(ids({ ref: 'tag' }), ['note'], '行内标签也算引用；分类语义另由 {tag} 答')
 
+  // 显式 flavor:tag 不看目标身份，总是 tagMention；历史 # 指向实例仍是 inline
+  const explicitNote = b('note2', '显式 #张三', {
+    content: [ref('r3', 'rec', { flavor: 'tag' })],
+  })
+  const capsuleNote = b('note3', '显式胶囊', {
+    content: [ref('r4', 'rec', { flavor: 'obj' })],
+  })
+  const withExplicit = [...blocks, explicitNote, capsuleNote]
+  assert.deepEqual(
+    runQuery({ where: { ref: { to: 'rec', kind: 'tagMention' } } }, { blocks: withExplicit }).map((h) => h.blockId),
+    ['note2'],
+    '显式行内标签指向实例也是 tagMention；显式 obj 胶囊不是 tagMention',
+  )
+  assert.deepEqual(
+    runQuery({ where: { ref: { to: 'rec', kind: 'inline' } } }, { blocks: withExplicit }).map((h) => h.blockId),
+    ['note', 'note3'],
+    '历史 # 与显式 obj 指向实例都仍是 inline（不重分类）',
+  )
+  const idxExplicit = rebuild(withExplicit)
+  assert.deepEqual(
+    queryByIndex(idxExplicit, withExplicit, { where: { ref: { to: 'rec', kind: 'tagMention' } } }).map((h) => h.blockId),
+    ['note2'],
+    '索引路径同口径',
+  )
+
   // 索引路径与纯函数路径同口径（tagClass 集合由 rebuild 自收）
   const idx = rebuild(blocks)
   assert.deepEqual(

@@ -14,7 +14,6 @@
 import {
   blockTypeOf,
   codeTextOf,
-  hasList,
   identityTags,
   isDeleted,
   mathBodyOf,
@@ -189,7 +188,7 @@ export function readBlockView(env: ReadEnv, block: Block, opts: ReadViewOptions 
     if (seenTags.has(tagId)) continue
     seenTags.add(tagId)
     const tag = env.get(tagId)
-    if (!tag || isDeleted(tag) || !hasList(tag, 'tag')) {
+    if (!tag || isDeleted(tag)) {
       if (!tag && (env.partial === true || env.isLoaded?.(tagId) === false)) {
         incomplete ??= { at: block.id, reason: 'schema-unknown' }
       }
