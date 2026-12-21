@@ -226,13 +226,16 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
         // 标准 ACP 可在根会话声明子代理后，用子会话 id 直推更新；只接受本轮流已声明的子会话。
         if (!childSessions.has(sid)) return
         const events = acpChildSessionUpdateEvents(sid, childSessions.get(sid), params?.update)
-        for (const event of events) emitEvent(event)
+        for (const event of events) {
+          if (event.type === 'tool' || event.type === 'subagent') toolSeen = true
+          emitEvent(event)
+        }
         noteSubagentEvents(events)
         return
       }
       const events = acpUpdateEvents(params?.update, () => `acp-tool-${++toolSeq}`)
       for (const event of events) {
-        if (event.type === 'tool') toolSeen = true
+        if (event.type === 'tool' || event.type === 'subagent') toolSeen = true
         if (event.type === 'text') streamedText += event.delta
         emitEvent(event)
       }
@@ -244,7 +247,10 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
       const child = acpChildUpdateParams(msg.params)
       if (!child || sessionId === '' || child.rootSessionId !== sessionId) return
       const events = acpChildUpdateEvents(msg.params)
-      for (const event of events) emitEvent(event)
+      for (const event of events) {
+        if (event.type === 'tool' || event.type === 'subagent') toolSeen = true
+        emitEvent(event)
+      }
       noteSubagentEvents(events)
       return
     }
@@ -560,11 +566,18 @@ export async function runAcpConversation(input: AcpConversationInput): Promise<A
     })
   }
   const exit = await cleanup()
-  if (stopReason === 'refusal') {
+  const unfinished = stopReason === 'error'
+    ? (replyResult?.error !== undefined ? acpErrorText(replyResult.error) : '') || 'prompt error'
+    : stopReason === 'refusal'
+      ? 'refusal'
+      : stopReason === 'max_tokens' || stopReason === 'length'
+        ? 'max_tokens'
+        : stopReason === 'max_turn_requests' ? 'max_turn_requests' : undefined
+  if (unfinished !== undefined) {
     return withSession({
       result: { ok: false, code: null, stdout: '', stderr: '' },
       text: '',
-      failureText: '',
+      failureText: unfinished,
       toolSeen,
       failure: 'bad-response',
     })

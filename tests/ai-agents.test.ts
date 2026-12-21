@@ -1470,3 +1470,27 @@ test('CLI 自动重连：已出现工具事件（含无流订阅）不重试；�
   assert.deepEqual(result, { ok: false, reason: 'cancelled' })
   assert.equal(aborted.runLog.length, 1, '取消后不再发起第二次尝试')
 })
+
+test('OpenCode CLI 兼容路径：仅结构化工具事件 + 正常退出成功空正文；无事件空输出仍失败', async () => {
+  const toolOnly = makeOps({
+    execs: { opencode: '/opt/opencode' },
+    runs: () => ({
+      ok: true, code: 0, stderr: '',
+      stdout: JSON.stringify({
+        type: 'tool_use',
+        part: { id: 'p1', tool: 'delegate_task', state: { status: 'completed' } },
+      }) + '\n',
+    }),
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode', model: 'default', user: 'hi',
+  }, toolOnly.ops), { ok: true, text: '' })
+
+  const empty = makeOps({
+    execs: { opencode: '/opt/opencode' },
+    runs: () => ({ ok: true, code: 0, stdout: '', stderr: '' }),
+  })
+  assert.deepEqual(await runAgentChat({
+    agent: 'opencode', model: 'default', user: 'hi',
+  }, empty.ops), { ok: false, reason: 'bad-response' })
+})

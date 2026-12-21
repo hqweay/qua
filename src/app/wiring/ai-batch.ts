@@ -51,9 +51,9 @@ import {
   type AssistantPendingRun, type AssistantSessionRecord, type AssistantSessionsState,
 } from '../../core/ai/assistant-sessions.ts'
 import {
-  canWriteNativeOutcome, findNativeSessionBinding, nativeResumeOwnership, nativeSessionOwnership,
+  applyNativeSessionOutcome, findNativeSessionBinding, nativeResumeOwnership, nativeSessionOwnership,
   nativeSessionProviderInstance, nativeSessionSupport, normalizeAgentNativeSessionOutcome,
-  normalizeNativeSessionBindings, upsertNativeSessionBinding, withNativeSessionDeliveredItems,
+  normalizeNativeSessionBindings, upsertNativeSessionBinding,
   type AgentNativeSessionRequest, type AssistantNativeSessionBinding,
 } from '../../core/ai/native-sessions.ts'
 import { resolveAcpRoute } from '../../core/ai/acp-route.ts'
@@ -580,6 +580,12 @@ export function batchEntry(d: Deps): AssistantEntry {
   let lastDelegationBind = ''
   let delegatedTasks: readonly DelegatedTaskStatusView[] = []
   let delegatedTasksSeq = 0
+  let nativeMetadataWarned = false
+  function warnMissingNativeMetadata(): void {
+    if (nativeMetadataWarned) return
+    nativeMetadataWarned = true
+    d.warn(t('ui.ai.native.restartForResume'))
+  }
   const listeners = new Set<(state: AssistantViewState) => void>()
 
   const skillsSnapshotNow = () => d.skillsSnapshot
@@ -2119,6 +2125,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       const current = routeNow()
       if (current.kind !== 'config') return 'target-invalid'
       if (current.config.id !== target.configId || current.model !== target.model) return 'target-invalid'
+      if ((current.intent.mode ?? '') !== (target.mode ?? '')) return 'target-invalid'
       return null
     }
     const askRoute = (
@@ -2260,18 +2267,18 @@ export function batchEntry(d: Deps): AssistantEntry {
       plan.request = { ...plan.request, resumePrompt }
       return next
     }
+    type NativeOutcomeDecision = 'accepted' | 'missing' | 'rejected'
     function acceptNativeOutcome(
       raw: unknown,
       plan: NativeAskPlan,
       deliveredItemIds?: readonly string[],
-    ): boolean {
-      const outcome = normalizeAgentNativeSessionOutcome(raw)
-      if (!outcome) return false
+    ): NativeOutcomeDecision {
       // 异步完成只结算发送时的原对话/实例/轮次（对应 T3 writeIfProviderThreadOwner）：
       const currentRoute = routeNow()
       const currentRouteKey = currentRoute.kind === 'config' ? assistantAgentRouteKey(currentRoute) : null
       const currentNative = nativeRouteOfRoute(currentRoute)
-      const ownership = outcome.nativeId
+      const outcome = normalizeAgentNativeSessionOutcome(raw)
+      const ownership = outcome?.nativeId
         ? nativeSessionOwnership(state.sessions, {
             provider: outcome.provider,
             providerInstance: outcome.providerInstance,
@@ -2281,50 +2288,38 @@ export function batchEntry(d: Deps): AssistantEntry {
       const ownerSessionIds = ownership.kind === 'unique'
         ? [ownership.sessionId]
         : ownership.kind === 'ambiguous' ? ownership.sessionIds : []
-      if (!canWriteNativeOutcome({
-        sessionId: plan.sessionId,
-        runId: plan.runId,
-        provider: plan.provider,
-        providerInstance: plan.providerInstance,
-        targetKey: plan.targetKey,
-      }, {
-        sessionExists: state.sessions.some(session => session.id === plan.sessionId),
-        closed,
-        currentRunId: phase.kind === 'generating' ? phase.run.runId : null,
-        currentTargetKey: currentRouteKey,
-        currentProvider: currentNative?.provider ?? null,
-        currentProviderInstance: currentNative?.providerInstance ?? null,
-        ownerSessionIds,
-      })) return false
-      if (outcome.provider !== plan.provider) return false
-      if (outcome.providerInstance !== plan.providerInstance) return false
-      if (outcome.libraryId !== plan.libraryId) return false
-      // 提供方真实 initialize 不支持续接：首轮可正常新建（不写绑定、不冒充续接）；旧绑定不能装作不支持后静默新建
-      if (outcome.status === 'unsupported') return plan.previous === null
-      if (plan.previous !== null) {
-        if (outcome.status !== 'resumed' || outcome.nativeId !== plan.previous.nativeId) return false
-      } else if (outcome.status !== 'created') {
-        return false
-      }
-      if (!outcome.nativeId || !outcome.cwd) return false
-      const base: AssistantNativeSessionBinding = {
-        provider: outcome.provider,
-        providerInstance: outcome.providerInstance,
-        libraryId: outcome.libraryId,
-        cwd: outcome.cwd,
-        nativeId: outcome.nativeId,
+      const result = applyNativeSessionOutcome({
+        raw,
+        guard: {
+          sessionId: plan.sessionId,
+          runId: plan.runId,
+          provider: plan.provider,
+          providerInstance: plan.providerInstance,
+          targetKey: plan.targetKey,
+        },
+        state: {
+          sessionExists: state.sessions.some(session => session.id === plan.sessionId),
+          closed,
+          currentRunId: phase.kind === 'generating' ? phase.run.runId : null,
+          currentTargetKey: currentRouteKey,
+          currentProvider: currentNative?.provider ?? null,
+          currentProviderInstance: currentNative?.providerInstance ?? null,
+          ownerSessionIds,
+        },
+        expected: {
+          provider: plan.provider,
+          providerInstance: plan.providerInstance,
+          libraryId: plan.libraryId,
+        },
+        previous: plan.previous,
+        deliveredItemIds: deliveredItemIds ?? plan.handoff.coveredItemIds,
+        injectedSubagentKeys: plan.injectedSubagentKeys,
         updatedAt: Date.now(),
-        ...(plan.previous?.deliveredItemIds?.length
-          ? { deliveredItemIds: [...plan.previous.deliveredItemIds] }
-          : {}),
+      })
+      if (result.kind === 'accepted' && result.binding !== null) {
+        nativeSessions = upsertNativeSessionBinding(nativeSessions, result.binding)
       }
-      const keys = [...new Set([
-        ...(deliveredItemIds ?? plan.handoff.coveredItemIds),
-        ...plan.injectedSubagentKeys,
-      ])]
-      const next = keys.length > 0 ? withNativeSessionDeliveredItems(base, keys, Date.now()) : base
-      nativeSessions = upsertNativeSessionBinding(nativeSessions, next)
-      return true
+      return result.kind
     }
 
     function maybeStartPendingContinuation(): void {
@@ -3041,9 +3036,9 @@ export function batchEntry(d: Deps): AssistantEntry {
           }
           const hadPending = clearPendingRun(meta.runId)
           if (nativePlan) {
-            if (!acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(frozenTurns, d.libraryId))) {
-              return failRun(d.failure('bad-response'), meta)
-            }
+            const disposition = acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(frozenTurns, d.libraryId))
+            if (disposition === 'rejected') return failRun(d.failure('bad-response'), meta)
+            if (disposition === 'missing') warnMissingNativeMetadata()
             persist()
           } else if (hadPending) {
             persist()
@@ -3435,9 +3430,10 @@ export function batchEntry(d: Deps): AssistantEntry {
           if (included.some(source => assistantSourceIssue(d.kb, source, pageId))) {
             return failRun(t('ui.ai.batch.scope'), meta)
           }
-          const answer = parseAssistantChat(reply.text)
-          clearPendingRun(runId)
           const work = finishLive(owner, reply.usage, outputSpeedSource(route.kind === 'config' ? route.agent : undefined), completedAt)
+          const hasWorkProgress = (work.tools?.length ?? 0) > 0 || (work.subagents?.length ?? 0) > 0
+          const answer = parseAssistantChat(reply.text, { allowEmpty: hasWorkProgress })
+          clearPendingRun(runId)
           round = {
             question,
             answer,
@@ -3457,8 +3453,10 @@ export function batchEntry(d: Deps): AssistantEntry {
           }))
           if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
           flushPendingLateForRun(runId)
-          if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))) {
-            return failRun(d.failure('bad-response'), meta)
+          if (nativePlan) {
+            const disposition = acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))
+            if (disposition === 'rejected') return failRun(d.failure('bad-response'), meta)
+            if (disposition === 'missing') warnMissingNativeMetadata()
           }
           inflightQuotes = []
           persist()
@@ -3690,8 +3688,10 @@ export function batchEntry(d: Deps): AssistantEntry {
         }))
         if (turns.length > ASSISTANT_SESSION_MESSAGE_MAX) turns.splice(0, turns.length - ASSISTANT_SESSION_MESSAGE_MAX)
         flushPendingLateForRun(runId)
-        if (nativePlan && !acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))) {
-          return failRun(d.failure('bad-response'), meta)
+        if (nativePlan) {
+          const disposition = acceptNativeOutcome(reply.session, nativePlan, assistantHandoffItemIds(turns, d.libraryId))
+          if (disposition === 'rejected') return failRun(d.failure('bad-response'), meta)
+          if (disposition === 'missing') warnMissingNativeMetadata()
         }
         inflightQuotes = []
         persist()

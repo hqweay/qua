@@ -100,8 +100,9 @@ import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
 import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, onAcpLateSubagent, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp, probeAcpAgent, releaseAcpCarryovers, resolveRegisteredAcpInstance, syncAcpRegistry } from './ai/agents.ts'
 import type { McpScope } from './mcp.ts'
 import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
-import { createDelegationService, type DelegatedTaskCaller, type DelegatedTaskRunResult, type DelegationService } from './ai/delegation.ts'
-import { childDelegationMcpScope, type DelegatedTaskOwnerCaller, type DelegatedTaskRecord, type DelegatedTaskTarget } from '../src/core/ai/delegation.ts'
+import { createDelegationService, type DelegatedTaskCaller, type DelegationService } from './ai/delegation.ts'
+import type { DelegatedTaskOwnerCaller, DelegatedTaskTarget } from '../src/core/ai/delegation.ts'
+import { runDelegatedChildTask } from './ai/delegation-child.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
@@ -1225,87 +1226,32 @@ ipcMain.handle('qua:api/rotate', () => ({
  */
 const aiDeps = { userDataDir: app.getPath('userData'), http: http.fetch }
 
-const CHILD_DELEGATED_SYSTEM_PROMPT =
-  'Act as the delegated sub-agent for this task. You have no parent conversation history and cannot delegate further. Complete the task with the tools available, then return a concise final answer.'
-
-async function runDelegatedChildTask(
-  task: DelegatedTaskRecord,
-  context: { signal: AbortSignal; target: DelegatedTaskTarget },
-): Promise<DelegatedTaskRunResult> {
-  const { target, signal } = context
-  const senderId = task.owner.senderId ?? 0
-  const childRunId = `delegated-${task.id}`
-  const localAgent = target.agent !== undefined || target.acpInstanceId !== undefined
-  let childToken: string | null = null
-  if (localAgent && apiRunning && apiTokenStore) {
-    childToken = randomBytes(24).toString('hex')
-    aiMcpTokens.set(childToken, {
-      scope: childDelegationMcpScope(target),
-      senderId,
-      runId: childRunId,
-      libraryId: task.owner.libraryId,
-      sessionId: task.owner.sessionId,
-    })
-  }
-  const budgetKey = senderId > 0 ? agentRunBudgetKey(senderId, childRunId) : undefined
-  try {
-    if (target.acpInstanceId !== undefined) {
-      const instance = resolveRegisteredAcpInstance(target.acpInstanceId)
-      if (!instance) return { ok: false, reason: 'no-config' }
-      const result = await runAcpAgentChat(
-        {
-          instance,
-          model: target.model,
-          system: CHILD_DELEGATED_SYSTEM_PROMPT,
-          user: task.task,
-          ...(target.reasoning ? { reasoning: target.reasoning } : {}),
-          ...(childToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: childToken } } : {}),
-          ...(budgetKey !== undefined ? { budgetKey } : {}),
-          signal,
-        },
-        createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
-      )
-      return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
-    }
-    if (target.agent !== undefined) {
-      if (!isCliAgentId(target.agent)) return { ok: false, reason: 'bad-args' }
-      const result = await runAgentChat(
-        {
-          agent: target.agent,
-          configId: target.configId,
-          ...(target.command ? { command: target.command } : {}),
-          model: target.model,
-          system: CHILD_DELEGATED_SYSTEM_PROMPT,
-          user: task.task,
-          ...(target.reasoning ? { reasoning: target.reasoning } : {}),
-          ...(childToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: childToken } } : {}),
-          ...(budgetKey !== undefined ? { budgetKey } : {}),
-          signal,
-        },
-        createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
-      )
-      return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
-    }
-    const reply = await aiChat(aiDeps, {
-      configId: target.configId,
-      baseUrl: target.baseUrl,
-      model: target.model,
-      system: CHILD_DELEGATED_SYSTEM_PROMPT,
-      user: task.task,
-      ...(target.reasoning ? { reasoning: target.reasoning } : {}),
-    }, signal, undefined)
-    return reply.ok ? { ok: true, text: reply.text } : { ok: false, reason: reply.reason }
-  } finally {
-    if (childToken !== null) {
-      aiMcpTokens.delete(childToken)
-      questionBroker.settle(entry => entry.token === childToken, 'stopped')
-    }
-  }
-}
-
 const delegationService: DelegationService = createDelegationService({
   storePath: join(app.getPath('userData'), 'delegated-tasks.json'),
-  runTask: runDelegatedChildTask,
+  runTask: (task, context) => runDelegatedChildTask({
+    apiPort: API_PORT,
+    mintChildToken: (input) => {
+      if (!apiRunning || !apiTokenStore) return null
+      const token = randomBytes(24).toString('hex')
+      aiMcpTokens.set(token, {
+        scope: input.scope,
+        senderId: input.senderId,
+        runId: input.runId,
+        libraryId: input.libraryId,
+        sessionId: input.sessionId,
+      })
+      return token
+    },
+    releaseChildToken: (token) => {
+      aiMcpTokens.delete(token)
+      questionBroker.settle(entry => entry.token === token, 'stopped')
+    },
+    resolveAcpInstance: resolveRegisteredAcpInstance,
+    runAcpAgentChat,
+    runAgentChat,
+    budgetKeyFor: (senderId, runId) => senderId > 0 ? agentRunBudgetKey(senderId, runId) : undefined,
+    createOps: () => createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
+  }, task, context),
   sendNotification: (senderId, payload) => {
     const wc = webContents.fromId(senderId)
     if (!wc || wc.isDestroyed()) return false
@@ -1748,6 +1694,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
           ...(typeof r.command === 'string' && r.command !== '' ? { command: r.command } : {}),
           ...(acpInstanceId !== undefined ? { acpInstanceId } : {}),
           ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+          ...(mode !== undefined ? { mode } : {}),
           scope: mcpScope,
           proposal: r.proposal === true,
         }
