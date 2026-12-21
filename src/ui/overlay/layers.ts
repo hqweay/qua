@@ -828,6 +828,23 @@ export class Layers {
     this.renderRows(root)
   }
 
+  /**
+   * 异步回填行：按 `Row.id` 锤住当前高亮项（键盘/悬停选中的那一行），
+   * 新页行插到前面或重排也不换选中对象；旧行不在了才退回既有下标规则。
+   */
+  setRowsPreservingActive(rows: Row[], query?: string): void {
+    const root = this.levels[0]
+    if (!this.open || !root) return
+    const activeId = root.rows[root.active]?.id
+    const kept = activeId === undefined ? -1 : rows.findIndex((r) => r.id === activeId)
+    root.allRows = rows
+    root.rows = rows
+    const at = kept >= 0 ? kept : Math.min(root.active, Math.max(0, rows.length - 1))
+    root.active = rows[at] && !rows[at]!.disabled ? at : firstEnabledIndex(rows)
+    if (query !== undefined && root.inputEl) root.inputEl.value = query
+    this.renderRows(root)
+  }
+
   /** 换空态文案（搜索框用：没输入时说「输入关键词」，输入了没命中才说「没有匹配项」）。
    * 只改文案、不重排已有行；列表为空时立刻重画一次。
    */

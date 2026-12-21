@@ -56,7 +56,11 @@ export interface HashLoader {
 }
 
 /** 为已装载的带 `_tags` 块补齐未装载的引用型摘要目标（只按 id 批读，不带子树） */
-async function loadMissingRefTargets(deps: QueryLoadDeps, blocks: readonly Block[]): Promise<boolean> {
+async function loadMissingRefTargets(
+  deps: QueryLoadDeps,
+  blocks: readonly Block[],
+  alive: () => boolean = () => true,
+): Promise<boolean> {
   const { client, workset, store } = deps
   if (!client || !workset || !store.partial) return false
   const tagged: Block[] = []
@@ -67,7 +71,7 @@ async function loadMissingRefTargets(deps: QueryLoadDeps, blocks: readonly Block
   const missing = worksetClosureIds(tagged).filter((id) => !store.isLoaded(id))
   if (missing.length === 0) return false
   const r = await client.blocks(missing)
-  if (r.status !== 'ok') return false
+  if (!alive() || r.status !== 'ok') return false
   workset.loadBlocks(r.value)
   const ids: string[] = []
   for (const row of r.value.blocks) if (typeof row.id === 'string') ids.push(row.id)
@@ -140,7 +144,7 @@ export function createHashLoader(
 
     try {
       // ① 已装载实例的引用型摘要目标若缺失，先批读补齐
-      const refsLoaded = await loadMissingRefTargets(deps, deps.store.blocks)
+      const refsLoaded = await loadMissingRefTargets(deps, deps.store.blocks, alive)
       if (!alive()) return { loaded: refsLoaded, complete: false }
       if (refsLoaded) {
         anyLoaded = true
@@ -162,7 +166,7 @@ export function createHashLoader(
         let tagDone = false
         for (let p = 0; p < maxPages; p++) {
           if (!alive()) return { loaded: anyLoaded, complete: false }
-          const step = await loadCandidatePage(deps, spec, {}, undefined, after, false)
+          const step = await loadCandidatePage(deps, spec, {}, undefined, after, false, alive)
           if (!alive()) return { loaded: anyLoaded || step.loaded, complete: false }
           anyLoaded = anyLoaded || step.loaded
           after = step.next
@@ -179,7 +183,7 @@ export function createHashLoader(
       const spec = taggedSpec()
       while (!taggedExhausted && taggedPagesDone < maxPages) {
         if (!alive()) return { loaded: anyLoaded, complete: false }
-        const step = await loadCandidatePage(deps, spec, {}, undefined, taggedAfter, false)
+        const step = await loadCandidatePage(deps, spec, {}, undefined, taggedAfter, false, alive)
         if (!alive()) return { loaded: anyLoaded || step.loaded, complete: false }
         anyLoaded = anyLoaded || step.loaded
         taggedAfter = step.next
@@ -207,7 +211,7 @@ export function createHashLoader(
       return req.isCurrent()
     }
     if (loadedMemberTags.has(req.tagId)) {
-      const refsLoaded = await loadMissingRefTargets(deps, deps.store.blocks)
+      const refsLoaded = await loadMissingRefTargets(deps, deps.store.blocks, alive)
       if (!alive()) return { loaded: refsLoaded, complete: false }
       if (refsLoaded) req.onProgress({ loaded: true, complete: true })
       return { loaded: refsLoaded, complete: true }
@@ -228,6 +232,7 @@ export function createHashLoader(
           tagBlock,
           after,
           false,
+          alive,
         )
         if (!alive()) return { loaded: anyLoaded || step.loaded, complete: false }
         anyLoaded = anyLoaded || step.loaded

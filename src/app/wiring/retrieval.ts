@@ -304,7 +304,7 @@ const openAutomationMenu = (blockId: string): void => {
     const apply = (complete: boolean): void => {
       if (!isCurrent()) return
       const next = trigger.result!(query, { instanceOnly, complete })
-      layers.setRows(next.rows)
+      layers.setRowsPreservingActive(next.rows)
       layers.setFooter(resultCountFooter(next))
     }
     void hashLoader.ensureHash({
@@ -656,7 +656,7 @@ function scheduleMemberLoad(tag: MemberTagRef, query: string): void {
     onProgress: (p) => {
       if (!isCurrent()) return
       const next = memberResultOf(tag, query, triggerDeps, { complete: p.complete })
-      layers.setRows(next.rows)
+      layers.setRowsPreservingActive(next.rows)
       layers.setFooter(resultCountFooter(next))
     },
   })

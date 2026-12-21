@@ -401,6 +401,7 @@ test('工作集异步守卫：换词/换模式/关闭/切库/IME 后旧响应不
   })
   assert.equal(res1.complete, false)
   assert.equal(progressCalls, 0, 'isCurrent 变假后旧响应不得刷新')
+  assert.equal(store.find(m1.id), undefined, '旧响应被拦后不得把候选行写进工作集')
 
   // 切库守卫：即便 isCurrent 仍为 true，库 id 变了也不得刷新
   current = true
@@ -417,6 +418,7 @@ test('工作集异步守卫：换词/换模式/关闭/切库/IME 后旧响应不
   })
   assert.equal(res2.complete, false)
   assert.equal(progressCalls, 0, '切库后旧响应不得刷新')
+  assert.equal(store.find(m1.id), undefined, '切库后旧响应不得把旧库行写进新库工作集')
   // 确保 triggers 模块在部分装载测试中被一起引用验证
   assert.ok(createTriggers(hashDeps(store)).get('#'))
   lib.db.close()

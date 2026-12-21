@@ -4163,7 +4163,7 @@ const {
   decorateBlockMenuRows: (rows) => viewMenus.decorateBlockViewRows(rows),
   // 工作集部分装载：# / ## / Shift+Enter 走候选流分页按需补全，Web 单库不传
   ...(workset ? { queryLoad: { client: libraryClient, workset, store: blocks } } : {}),
-  libraryKey: () => desktopLibraryId,
+  libraryKey: () => `${desktopLibraryId}:${blocks.swapCount}`,
   isComposing: () => ed.probe.isComposing,
 })
 

@@ -70,9 +70,13 @@ export async function loadCandidatePage(
   after: string | null,
   /** 覆盖 `candidateBuildOf` 的判定：候选**连一层子级**一起装（引用栏的透传行要摊子树） */
   withChildren?: boolean,
+  /** 每段 await 回来后、写入工作集前复核是否仍指向同一库/工作集（换库时丢弃旧响应） */
+  stillCurrent?: () => boolean,
 ): Promise<LoadStep> {
   const { client, workset, store } = deps
-  if (!client || !workset || !store.partial) return { loaded: false, next: null, ids: [] }
+  const alive = (): boolean => stillCurrent?.() ?? true
+  const aborted: LoadStep = { loaded: false, next: null, ids: [] }
+  if (!client || !workset || !store.partial || !alive()) return aborted
   const build = candidateBuildOf(spec, host, store.blocks, ctx)
   const children = withChildren ?? build.children
   let loaded = false
@@ -80,6 +84,7 @@ export async function loadCandidatePage(
   const named = build.loadIds.filter((id) => !store.isLoaded(id))
   if (named.length > 0) {
     const r = await client.blocks(named)
+    if (!alive()) return aborted
     if (r.status === 'ok') {
       workset.loadBlocks(r.value)
       // 按 id 的预取不带子树：这些块的 children 还没读
@@ -89,6 +94,7 @@ export async function loadCandidatePage(
   }
 
   const page = await client.candidates(build.plan, { after, limit: CANDIDATE_PAGE })
+  if (!alive()) return aborted
   if (page.status !== 'ok') {
     throw new Error(`library/candidates: ${page.status === 'error' ? page.error : page.status}`)
   }
@@ -100,6 +106,7 @@ export async function loadCandidatePage(
   const missing = page.value.ids.filter((id) => !store.isLoaded(id) || (children && !store.childrenKnown(id)))
   if (missing.length > 0) {
     const rows = await client.tree(missing, children)
+    if (!alive()) return aborted
     if (rows.status !== 'ok') throw new Error(`library/tree: ${rows.status === 'error' ? rows.error : rows.status}`)
     workset.loadBlocks(rows.value, true)
     /**
@@ -121,6 +128,7 @@ export async function loadCandidatePage(
   const closure = worksetClosureIds(pageBlocks, build.loadIds).filter((id) => !store.isLoaded(id))
   if (closure.length > 0) {
     const r = await client.blocks(closure)
+    if (!alive()) return aborted
     if (r.status === 'ok') {
       workset.loadBlocks(r.value)
       workset.markChildrenUnknown(idsOfRows(r.value))
