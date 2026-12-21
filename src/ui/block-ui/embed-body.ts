@@ -31,10 +31,13 @@
 import {
   embedBodyOf,
   hasLiveChildren,
+  isAutoMirrorBlock,
   isDeleted,
   resolveEmbed,
+  walkForest,
   type Block,
   type BlockStore,
+  type FoldState,
 } from '../../core/index.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -49,6 +52,15 @@ export interface EmbedBodyDeps {
   wire: (ed: BlockEditor, change: (kind: string) => void) => void
   onFocus: (ed: BlockEditor) => void
   onChange: (kind: string) => void
+  /** 外层（宿主行所在）编辑器当前的折叠表：镜像首次装载继承源折叠态含子项用 */
+  sourceFoldedOf?: () => FoldState
+  /** 镜像自己的折叠态（按宿主块 id 存储，不写源块）：读 undefined＝还没独立记录过 */
+  mirrorFolds?: {
+    read: (hostId: string) => FoldState | undefined
+    save: (hostId: string, folded: FoldState) => void
+  }
+  /** 镜像末尾输入其他正文：给宿主内容追加文本（退回普通引用）；返回是否成功 */
+  appendMirrorTail?: (hostId: string, text: string) => boolean
   /**
    * 画**投影**：由装配层给一台 `ViewHost`（`surface: 'embed'`，绑定点是这一次露面）。
    * 这一层不认识视图配置，也不该认识 —— 认识一次就会长出第二份判据。
@@ -102,7 +114,15 @@ export function mountEmbedBody(host: Block, into: HTMLElement, deps: EmbedBodyDe
     if (ids && ids.length > 0 && !ids.includes(target.id)) return
     const now = deps.store.find(host.id)
     if (!now) return
-    if (embedBodyOf(now, find) !== kind) deps.repaint(host.id)
+    const resNow = resolveEmbed(now, find)
+    if (
+      resNow.status !== 'ok' ||
+      resNow.target.id !== target.id ||
+      isDeleted(resNow.target) ||
+      embedBodyOf(now, find) !== kind
+    ) {
+      deps.repaint(host.id)
+    }
   })
   return () => {
     off()
@@ -152,36 +172,54 @@ function mountProjection(host: Block, target: Block, into: HTMLElement, deps: Em
   return deps.mountView(host, target, panel, titleRow)
 }
 
+/**
+ * 镜像岛内折叠态的宿主前缀键：外层视图折叠表里按宿主分开存，不碰源块内容。
+ * 用 `\u0000` 分隔，块 id（uuid 十六进制/测试 id）不会与它撞串。
+ */
+export const MIRROR_FOLD_PREFIX = '\u0000mirror\u0000'
+
 /** 镜像：源自己那一行 ＋ 它的子树，装进一台岛编辑器（能就地改） */
 function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
   const hostEl = document.createElement('div')
   hostEl.className = 'embed-mirror'
-  /**
-   * **外层折了这一面镜子 ⇒ 岛里的源行折着进来**：折的落点是「源那一行的下一层」，
-   * 源行自己留着（有块标、有名字，折起来还认得出是哪一块）。
-   *
-   * 为什么要在装载这里接：镜像岛是**另一个编辑世界**，折叠表是每台编辑器一份
-   * （`ed.doc.folded`）；外层写在宿主行上的折叠态传不进去，两层之间只有这一次装载。
-   *
-   * ⚠️ `into` 是**实例缓存的搬家托盘**（`.blk-embed-holder`），折叠标志写在它外面那层
-   *    身体（`.blk-embed-body`）上 —— 读错层级就永远是 `undefined`（实测踩过）。
-   * ⚠️ 只在源**真有子块**时带：叶子源没有下一层可藏，带进去会画出一颗
-   *    「这里收着东西」的空环，点开什么都没有（`writeFold` 拒绝记的就是这件事）。
-   */
+  const baseFolded = (): FoldState => {
+    const out: FoldState = {}
+    const raw = deps.sourceFoldedOf?.() ?? {}
+    const subtree = new Set<string>()
+    walkForest([target], (b) => {
+      subtree.add(b.id)
+    })
+    for (const [id, v] of Object.entries(raw)) {
+      if (v === true && subtree.has(id) && !id.startsWith(MIRROR_FOLD_PREFIX)) out[id] = true
+    }
+    return out
+  }
+  /** 首次没有该宿主的镜像折叠记录 ⇒ 继承源当前折叠表（含子树）；有则用上次独立结果 */
+  const inheritedFolded = (): FoldState => {
+    const stored = deps.mirrorFolds?.read(host.id)
+    if (stored !== undefined) {
+      const out: FoldState = {}
+      for (const [id, v] of Object.entries(stored)) if (v === true) out[id] = true
+      return out
+    }
+    return baseFolded()
+  }
   const bodyEl = into.closest<HTMLElement>('.blk-embed-body')
   const collapseRoot = bodyEl?.dataset.folded === '1' && hasLiveChildren(target)
+  let island: EditableBlock | null = null
   const load = (ed: BlockEditor | null): void => {
     if (!ed) return
-    ed.loadPage({
-      roots: [target],
-      folded: collapseRoot ? { ...ed.doc.folded, [target.id]: true } : ed.doc.folded,
-    })
+    const folded: FoldState = collapseRoot
+      ? { ...(ed.doc.folded ?? {}), [target.id]: true }
+      : (ed.doc.folded ?? {})
+    ed.loadPage({ roots: [target], folded })
   }
-  const island = new EditableBlock({
+  island = new EditableBlock({
     host: hostEl,
     store: deps.store,
     write: (fn) => deps.run(fn),
     initialRoots: [target],
+    initialFolded: inheritedFolded(),
     // 键位路径没有菜单的 appearanceHost：编辑器自带宿主身份，删除判据认它
     embedHostId: host.id,
     // 深度 1：这一份装载里不再展开露面块（构造性截断）
@@ -190,14 +228,50 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     structuralScope: 'roots',
     load,
     wire: deps.wire,
-    onChange: deps.onChange,
+    onChange: (kind) => {
+      if (kind === 'view' && island?.ed) deps.mirrorFolds?.save(host.id, island.ed.doc.folded ?? {})
+      deps.onChange(kind)
+    },
     onFocus: deps.onFocus,
     area: into,
   })
   into.appendChild(island.root)
   load(island.ensureEditor())
+  const auto = isAutoMirrorBlock(host)
+  let tailIntent = false
+  const onDown = (e: MouseEvent): void => {
+    if (!auto) return
+    const targetEl = e.target instanceof Element ? e.target : null
+    const row = targetEl?.closest<HTMLElement>('.blk')
+    const flow = targetEl?.closest<HTMLElement>('.blk-flow')
+    if (!row || !flow || targetEl?.closest('.tx, .blk-tags, .atom, .marker, .fold, .left, .blk-alias')) {
+      tailIntent = false
+      return
+    }
+    const last = flow.lastElementChild
+    const lastRect = last ? last.getBoundingClientRect() : null
+    tailIntent = !lastRect || e.clientX >= lastRect.right
+  }
+  const onBeforeInput = (e: InputEvent): void => {
+    if (!auto || !tailIntent) return
+    if (e.inputType !== 'insertText' || !e.data) return
+    // `#` 是目标块标签入口：留给岛内目标行的触发词逻辑，标签落到目标 `_tags`
+    if (e.data.startsWith('#')) {
+      tailIntent = false
+      return
+    }
+    const ok = deps.appendMirrorTail?.(host.id, e.data) ?? false
+    if (!ok) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    tailIntent = false
+  }
+  island.root.addEventListener('mousedown', onDown, true)
+  island.root.addEventListener('beforeinput', onBeforeInput, true)
   return () => {
-    island.dispose()
-    island.root.remove()
+    island?.root.removeEventListener('mousedown', onDown, true)
+    island?.root.removeEventListener('beforeinput', onBeforeInput, true)
+    island?.dispose()
+    island?.root.remove()
   }
 }

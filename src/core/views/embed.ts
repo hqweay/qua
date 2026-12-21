@@ -19,7 +19,17 @@
  *
  * 「源」＝ 指针指向的那一块；「宿主」＝ 这一次露面的那一块（它有自己的位置）。
  */
-import type { Block } from '../model/model.ts'
+import {
+  DEFAULT_BLOCK_TYPE,
+  blockTypeOf,
+  hasIdentity,
+  hasLiveChildren,
+  isAutomationBlock,
+  isQueryBlock,
+  type Block,
+} from '../model/model.ts'
+import { ordinaryBlockRef } from '../relations/transparent-ref.ts'
+import { canWriteText } from '../model/types.ts'
 
 /** 指针所在的系统属性：`{ block: <源块 id>, view: <'' | 'outline' | 视图 id> }` */
 export const EMBED_PROP = '_embed'
@@ -88,10 +98,44 @@ export function resolveEmbed(
   host: Block,
   find: (id: string) => Block | undefined,
 ): EmbedResolution {
-  const ref = readEmbed(host)
+  const ref = presentationEmbedRef(host)
   if (!ref) return { status: 'broken' }
   if (ref.block === host.id) return { status: 'self' }
   const target = find(ref.block)
   if (!target) return { status: 'dangling' }
   return { status: 'ok', target, view: ref.view }
+}
+
+/**
+ * **自动镜像**：正文是一枚普通块引用（不是行内标签/实例提及，不带日期，
+ * 无其他可见文字/原子、无附文、宿主没有自己的活子块，且宿主不是身份块）
+ * ⇒ 这一块自动以目标为镜像呈现。
+ *
+ * 为什么不在块上落一个 `_mirror` 指针：那会让「这块指向谁」出现两份答案
+ * （内容里那枚引用 ＋ 指针），内容一改就可能不一致；判据从内容现算只有一份真相。
+ * 宿主自有子块时判据不成立：镜像身体要画目标的子树，不能把宿主自己的子树
+ * 顶掉或藏起来（保护宿主原内容和子树）。
+ */
+export function autoMirrorRef(b: Block | undefined): ViewRef | null {
+  if (!b) return null
+  // 显式露面块/坏 `_embed` 由原路径管，不叠第二套派生
+  if (b.props && EMBED_PROP in b.props) return null
+  if (b.props && ('_query' in b.props || '_views' in b.props || '_activeView' in b.props)) return null
+  if (!Array.isArray(b.content)) return null
+  if (blockTypeOf(b) !== DEFAULT_BLOCK_TYPE) return null
+  if (isQueryBlock(b) || isAutomationBlock(b)) return null
+  if (hasIdentity(b) || !canWriteText(b)) return null
+  if (Array.isArray(b.children) && hasLiveChildren(b)) return null
+  const ref = ordinaryBlockRef(b)
+  if (!ref) return null
+  return { block: ref.to!, view: FOLLOW_VIEW }
+}
+
+export function isAutoMirrorBlock(b: Block | undefined): boolean {
+  return autoMirrorRef(b) !== null
+}
+
+/** 显式指针优先；没有显式指针时由内容派生的自动镜像接上 */
+export function presentationEmbedRef(b: Block | undefined): ViewRef | null {
+  return readEmbed(b) ?? autoMirrorRef(b)
 }
