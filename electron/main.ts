@@ -91,10 +91,11 @@ import {
   externalMcpForScope, normalizeExternalMcpServer, normalizeExternalMcpServersPrefs,
   toAgentExternalMcpServers, type AgentExternalMcpServer,
 } from '../src/core/ai/mcp-servers.ts'
-import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAgentChat } from '../src/core/ai/agents.ts'
+import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAcpAgentChat, runAgentChat } from '../src/core/ai/agents.ts'
 import { normalizeAgentNativeSessionRequest, type AgentNativeSessionRequest } from '../src/core/ai/native-sessions.ts'
+import { isAcpInstanceId } from '../src/core/ai/acp-registry.ts'
 import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
-import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp } from './ai/agents.ts'
+import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp, probeAcpAgent, resolveRegisteredAcpInstance, syncAcpRegistry } from './ai/agents.ts'
 import type { McpScope } from './mcp.ts'
 import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
@@ -1335,6 +1336,30 @@ ipcMain.handle('qua:ai/agents/detect', async (_e, rawOverrides: unknown, rawForc
   return tracked
 })
 
+ipcMain.handle('qua:ai/acp/registry', async (_e, raw: unknown) => syncAcpRegistry(raw))
+
+ipcMain.handle('qua:ai/acp/probe', async (_e, raw: unknown) => {
+  try {
+    return await probeAcpAgent(raw)
+  } catch {
+    return {
+      ok: false,
+      phase: 'initialize',
+      error: 'probe-failed',
+      capabilities: {
+        protocolVersion: 0,
+        agent: null,
+        authMethods: [],
+        sessions: { load: false, resume: false, list: false },
+        tools: { acpToolCalls: true, mcpStdio: true, mcpHttp: false, mcpSse: false },
+        prompt: { image: false, audio: false, embeddedContext: false },
+        modes: { available: [], currentId: '', canSelect: false },
+        models: null,
+      },
+    }
+  }
+})
+
 ipcMain.handle('qua:ai/agents/login', async (_e, req: unknown) => {
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
   if (!r || typeof r.id !== 'string' || !isCliAgentId(r.id)) {
@@ -1354,8 +1379,11 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   const startedAt = Date.now()
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
   const rawAgentField = r === null ? undefined : r.agent
-  const surface: AiRunSurface = typeof rawAgentField === 'string' ? 'cli' : 'http'
-  const runAgent: AiRunAgent = typeof rawAgentField === 'string' && isCliAgentId(rawAgentField) ? rawAgentField : 'none'
+  const acpRequested = r !== null && typeof r.acpInstanceId === 'string'
+  const surface: AiRunSurface = typeof rawAgentField === 'string' || acpRequested ? 'cli' : 'http'
+  const runAgent: AiRunAgent = typeof rawAgentField === 'string' && isCliAgentId(rawAgentField)
+    ? rawAgentField
+    : acpRequested ? 'acp' : 'none'
   let stats: AiRunStats = { attempts: 0 }
   const onStats = (next: AiRunStats): void => {
     stats = {
@@ -1401,6 +1429,20 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   }
   const agent = r.agent === undefined ? undefined : isCliAgentId(r.agent) ? r.agent : null
   if (agent === null) return badArgs()
+  const acpInstanceId = r.acpInstanceId === undefined
+    ? undefined
+    : isAcpInstanceId(r.acpInstanceId) ? r.acpInstanceId : null
+  if (acpInstanceId === null) return badArgs()
+  if (acpInstanceId !== undefined && (agent !== undefined || r.command !== undefined || r.args !== undefined)) {
+    return badArgs()
+  }
+  // 只按实例 id 从主进程受信表解析；禁用/缺失直接失败，不落到 OpenCode 或 HTTP
+  const acpInstance = acpInstanceId === undefined ? null : resolveRegisteredAcpInstance(acpInstanceId)
+  if (acpInstanceId !== undefined && acpInstance === null) {
+    recordRun('no-config')
+    return { ok: false, reason: 'no-config' }
+  }
+  const localAgent = agent !== undefined || acpInstance !== null
   if (
     r.command !== undefined &&
     (typeof r.command !== 'string' || r.command.length > 1024 || /[\u0000-\u001f\u007f]/.test(r.command))
@@ -1411,7 +1453,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   if (images === null) return badArgs()
   let nativeSession: AgentNativeSessionRequest | undefined
   if (r.nativeSession !== undefined) {
-    if (agent === undefined) return badArgs()
+    if (!localAgent) return badArgs()
     const normalized = normalizeAgentNativeSessionRequest(r.nativeSession)
     if (normalized === null) return badArgs()
     nativeSession = normalized
@@ -1442,7 +1484,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   }
   // 作用域仅显式请求时生效；缺省/未知一律不注入，避免材料问答等路径意外拿到工具
   const mcpScope: McpScope | null =
-    agent !== undefined && (r.mcpScope === 'read' || r.mcpScope === 'write')
+    localAgent && (r.mcpScope === 'read' || r.mcpScope === 'write')
       && apiRunning && apiTokenStore
       ? r.mcpScope
       : null
@@ -1460,7 +1502,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   }
   // 外部 MCP 只在自动档注入：外部工具的动作立即发生、不能进本轮提案草稿，需同意档不注入
   let externalMcp: AgentExternalMcpServer[] = []
-  if (agent !== undefined && mcpScope === 'write' && r.proposal !== true) {
+  if (localAgent && mcpScope === 'write' && r.proposal !== true) {
     const servers = normalizeExternalMcpServersPrefs(r.externalMcp) ?? []
     externalMcp = toAgentExternalMcpServers(
       externalMcpForScope(mcpScope, servers),
@@ -1506,7 +1548,25 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     : undefined
   let task: Promise<unknown>
   try {
-    task = agent
+    task = acpInstance
+      ? runAcpAgentChat(
+          {
+            instance: acpInstance,
+            model: r.model,
+            user: r.user,
+            ...(typeof r.system === 'string' ? { system: r.system } : {}),
+            ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+            ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
+            ...(externalMcp.length > 0 ? { externalMcp } : {}),
+            ...(nativeSession !== undefined ? { nativeSession } : {}),
+            ...(key !== null ? { budgetKey: key } : {}),
+            signal: controller.signal,
+            ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),
+            onStats,
+          },
+          createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
+        )
+      : agent
       ? runAgentChat(
           {
             agent,

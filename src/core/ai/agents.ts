@@ -15,20 +15,12 @@ import {
   type AiPrefs,
 } from './config.ts'
 import { CLI_AGENTS, agentDefinition, type AgentDefinition, type CliAgentId } from './agent-defs.ts'
+import { normalizeAcpInstance, type AcpRegistryInstance } from './acp-registry.ts'
+import { resolveAcpRoute } from './acp-route.ts'
+import { runAcpConversation } from './acp-chat.ts'
 import { isAiQuotaText, isAiTimeoutText, isTransientAiConnectionText, type AiFailure, type AiRunStats } from './provider.ts'
 import { isSafeOpenCodeVariant, openCodeVariantFromOptionId, reasoningCapability } from './reasoning.ts'
 import {
-  ACP_CHILD_UPDATE_METHOD,
-  ACP_PROTOCOL_VERSION,
-  acpChildUpdateEvents,
-  acpChildUpdateParams,
-  acpClientCapabilities,
-  acpErrorText,
-  acpPermissionAllowOption,
-  acpReasoningConfigOption,
-  acpRequest,
-  acpUpdateEvents,
-  parseAcpLine,
   parseAcpObject,
 } from './acp.ts'
 import { createCliStreamDecoder, parseCliChatOutput, type AiStreamEvent } from './stream.ts'
@@ -180,6 +172,10 @@ export interface AgentHostOps {
   run: (file: string, args: readonly string[], opts: AgentRunOptions) => Promise<AgentRunResult>
   /** OpenCode ACP 流式会话（可选；主进程提供，单测可注入假实现） */
   runAcp?: (file: string, args: readonly string[], opts: AgentRunOptions) => AgentAcpHandle
+  /** 通用 ACP 实例的独立进程（不共享 OpenCode 常驻池/环境） */
+  runAcpIsolated?: (file: string, args: readonly string[], opts: AgentRunOptions) => AgentAcpHandle
+  /** 解析用户手动登记的本机命令（主机持有环境/PATH 与安全校验） */
+  resolveAcpExecutable?: (command: string) => string | undefined
   /** 写入本次调用专用临时文件（系统临时目录、随机名、权限受限），返回路径；失败可抛错或返回空 */
   writeTempFile?: (content: string, prefix?: string) => string | undefined
   removeTempFile?: (path: string) => void
@@ -211,6 +207,13 @@ export function normalizeCliModel(model: string): string | null {
   const m = model.trim()
   if (m === '' || m === 'default') return 'default'
   return isSafeModelToken(m) ? m : null
+}
+
+/** ACP `session/set_config_option(model)` 的值；默认/非法不发送 */
+function acpModelConfigValue(model: string): string | null {
+  const token = normalizeCliModel(model)
+  if (token === null || token === 'default') return null
+  return token.includes('#') ? token.slice(0, token.indexOf('#')) : token
 }
 
 /* ------------------------------------------------------------ 解析（只出安全字段） */
@@ -1729,7 +1732,7 @@ function openCodeAcpEnv(
 }
 
 /** 单次运行的 MCP 服务器清单（ACP `session/new.mcpServers`）：每会话独立，令牌只随本次会话参数走。 */
-function openCodeAcpMcpServers(req: AgentChatRequest): Record<string, unknown>[] {
+function acpMcpServers(req: Pick<AgentChatRequest, 'mcp' | 'externalMcp'>): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = []
   const mcp = sanitizeMcp(req.mcp)
   if (mcp) {
@@ -2365,6 +2368,211 @@ export async function runAgentChat(
   return result
 }
 
+export interface AcpChatRequest {
+  /** 主进程按实例 id 从受信注册表解析后传入；核心再校验 enabled/id */
+  instance: AcpRegistryInstance
+  model: string
+  system?: string
+  user: string
+  reasoning?: string
+  mcp?: AgentMcpConfig
+  externalMcp?: readonly AgentExternalMcpServer[]
+  /** 续接请求：只带库 id + 已验证旧绑定 + 真实续接成功后才用的增量 prompt */
+  nativeSession?: AgentNativeSessionRequest
+  signal?: AbortSignal
+  budgetKey?: string
+  onEvent?: (event: AiStreamEvent) => void
+  onStats?: (stats: AiRunStats) => void
+}
+
+/** 通用 ACP 实例聊天：复用 ACP 驱动与授权策略，按实例独立进程、无静默回退 */
+export async function runAcpAgentChat(
+  req: AcpChatRequest,
+  ops: AgentHostOps,
+): Promise<
+  | { ok: true; text: string; usage?: AiUsageTokens; session?: AgentNativeSessionOutcome }
+  | { ok: false; reason: AiFailure; session?: AgentNativeSessionOutcome }
+> {
+  const stats: AgentChatStatsAccumulator = { attempts: 0, waited: false, waitedMs: 0 }
+  try {
+    if (req.signal?.aborted) return { ok: false, reason: 'cancelled' }
+    const instance = normalizeAcpInstance(req.instance)
+    if (!instance || !instance.enabled) return { ok: false, reason: 'no-config' }
+    const resolved = resolveAcpRoute([instance], instance.id)
+    if (!resolved.ok) return { ok: false, reason: 'no-config' }
+    if (typeof ops.resolveAcpExecutable !== 'function' || typeof ops.runAcpIsolated !== 'function') {
+      return { ok: false, reason: 'no-config' }
+    }
+    const file = ops.resolveAcpExecutable(resolved.route.command)
+    if (!file) return { ok: false, reason: 'no-config' }
+    const route = resolved.route
+    const prompt = req.system !== undefined && req.system !== '' ? `${req.system}\n\n${req.user}` : req.user
+    const nativeRequest = req.nativeSession
+    let stableWorkDir: string | undefined
+    let expectedNativeId: string | undefined
+    if (nativeRequest !== undefined) {
+      const scope = nativeSessionWorkspaceScope({
+        provider: route.provider,
+        providerInstance: route.providerInstance,
+        libraryId: nativeRequest.libraryId,
+      })
+      const rawDir = scope !== null ? ops.ensureSessionDir?.(scope) : undefined
+      const cleanDir = typeof rawDir === 'string' ? rawDir.trim() : ''
+      const absolute = cleanDir !== '' && cleanDir.length <= 1024
+        && !/[\u0000-\u001f\u007f]/.test(cleanDir)
+        && (cleanDir.startsWith('/') || /^[A-Za-z]:[\\/]/.test(cleanDir) || cleanDir.startsWith('\\\\'))
+      if (scope === null || !absolute) {
+        return {
+          ok: false,
+          reason: 'bad-args',
+          session: {
+            status: 'unsupported',
+            provider: route.provider,
+            providerInstance: route.providerInstance,
+            libraryId: nativeRequest.libraryId,
+            detail: 'workspace-unavailable',
+          },
+        }
+      }
+      stableWorkDir = cleanDir
+      const previous = nativeRequest.previous
+      if (previous !== undefined) {
+        const matches = previous.provider === route.provider
+          && previous.providerInstance === route.providerInstance
+          && previous.libraryId === nativeRequest.libraryId
+          && previous.cwd === stableWorkDir
+        if (!matches) {
+          return {
+            ok: false,
+            reason: 'bad-args',
+            session: {
+              status: 'resume-failed',
+              provider: route.provider,
+              providerInstance: route.providerInstance,
+              libraryId: nativeRequest.libraryId,
+              cwd: stableWorkDir,
+              detail: 'binding-mismatch',
+            },
+          }
+        }
+        expectedNativeId = previous.nativeId
+      }
+    }
+    const keepWorkDir = nativeRequest !== undefined && stableWorkDir !== undefined
+    const workDir = keepWorkDir ? stableWorkDir : createEmptyWorkDir(ops)
+    const emitEvent = (event: AiStreamEvent): void => {
+      try {
+        req.onEvent?.(event)
+      } catch {
+        /* 流消费失败不影响最终文本落定 */
+      }
+    }
+    const rawReasoning = typeof req.reasoning === 'string' ? req.reasoning.trim() : ''
+    const reasoningVariant = rawReasoning !== '' && rawReasoning.length <= 128 && !/[\u0000-\u001f\u007f]/.test(rawReasoning)
+      ? rawReasoning
+      : null
+    const runAttempt = () => runAcpConversation({
+      runAcp: (f, args, opts) => ops.runAcpIsolated!(f, args, opts as AgentRunOptions),
+      file,
+      args: route.args,
+      ...(workDir !== undefined ? { workDir } : {}),
+      home: ops.home,
+      prompt,
+      modelValue: acpModelConfigValue(req.model),
+      reasoningVariant,
+      mcpServers: acpMcpServers(req),
+      timeoutMs: CLI_CHAT_TIMEOUT_MS,
+      ...(req.signal ? { signal: req.signal } : {}),
+      ...(typeof req.budgetKey === 'string' && req.budgetKey !== '' ? { budgetKey: req.budgetKey } : {}),
+      onEvent: emitEvent,
+      classifyFailure: classifyCliFailure,
+      ...(nativeRequest !== undefined && stableWorkDir !== undefined
+        ? {
+            native: {
+              provider: route.provider,
+              providerInstance: route.providerInstance,
+              libraryId: nativeRequest.libraryId,
+              cwd: stableWorkDir,
+              ...(expectedNativeId !== undefined ? { expectedNativeId } : {}),
+              ...(nativeRequest.resumePrompt !== undefined ? { resumePrompt: nativeRequest.resumePrompt } : {}),
+              policy: 'advertised' as const,
+            },
+          }
+        : {}),
+    })
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        stats.attempts = attempt + 1
+        const current = await runAttempt()
+        const res = current.result
+        if (res.waited === true) stats.waited = true
+        if (typeof res.waitedMs === 'number' && Number.isFinite(res.waitedMs) && res.waitedMs > 0) {
+          stats.waitedMs += res.waitedMs
+        }
+        let failure: AiFailure | null = current.failure ?? null
+        if (failure === null) {
+          if (res.error === 'timeout') failure = 'timeout'
+          else if (res.error === 'aborted') failure = 'cancelled'
+          else if (res.error === 'spawn') failure = 'no-config'
+          else if (!res.ok) failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
+          else if (current.text === '') failure = classifyCliFailure(res.stderr, res.stdout, current.failureText)
+        }
+        if (failure === null) {
+          return {
+            ok: true,
+            text: current.text,
+            ...(current.session ? { session: current.session } : {}),
+          }
+        }
+        if (req.signal?.aborted) {
+          return {
+            ok: false,
+            reason: 'cancelled',
+            ...(current.session ? { session: current.session } : {}),
+          }
+        }
+        const canRetry = attempt === 0
+          && failure === 'connection-interrupted'
+          && !current.toolSeen
+          && !req.signal?.aborted
+          && nativeRequest === undefined
+        if (!canRetry) {
+          if (failure === 'timeout') stats.timeoutPhase = 'cli'
+          return {
+            ok: false,
+            reason: failure,
+            ...(current.session ? { session: current.session } : {}),
+          }
+        }
+        emitEvent({ type: 'reset' })
+        emitEvent({ type: 'status', state: 'reconnecting' })
+        if (!(await waitForCliRetry(CLI_RETRY_DELAY_MS, req.signal))) {
+          return {
+            ok: false,
+            reason: req.signal?.aborted ? 'cancelled' : 'timeout',
+            ...(current.session ? { session: current.session } : {}),
+          }
+        }
+      }
+    } finally {
+      if (workDir !== undefined && !keepWorkDir) removeEmptyWorkDir(ops, workDir)
+    }
+  } finally {
+    if (req.onStats) {
+      try {
+        req.onStats({
+          attempts: stats.attempts,
+          ...(stats.waited ? { waited: true } : {}),
+          ...(stats.waitedMs > 0 ? { waitedMs: Math.max(0, Math.trunc(stats.waitedMs)) } : {}),
+          ...(stats.timeoutPhase !== undefined ? { timeoutPhase: stats.timeoutPhase } : {}),
+        })
+      } catch {
+        /* 诊断回调失败不影响对话结果 */
+      }
+    }
+  }
+}
+
 async function runAgentChatBody(
   req: AgentChatRequest,
   ops: AgentHostOps,
@@ -2519,334 +2727,41 @@ async function runAgentChatBody(
     failure?: AiFailure
     session?: AgentNativeSessionOutcome
   }
-  const nativeOutcome = (
-    status: AgentNativeSessionOutcome['status'],
-    extra?: { nativeId?: string; detail?: string },
-  ): AgentNativeSessionOutcome | undefined => {
-    if (!nativeEligible || !nativeRequest || !nativeSupport || !nativeProviderInstance) return undefined
-    return {
-      status,
-      provider: nativeSupport.provider,
-      providerInstance: nativeProviderInstance,
-      libraryId: nativeRequest.libraryId,
-      ...(stableWorkDir !== undefined ? { cwd: stableWorkDir } : {}),
-      ...(extra?.nativeId !== undefined ? { nativeId: extra.nativeId } : {}),
-      ...(extra?.detail !== undefined ? { detail: extra.detail } : {}),
-    }
-  }
   const runAcpAttempt = async (): Promise<AttemptResult> => {
     const runAcp = ops.runAcp
     if (!runAcp) {
       return { result: { ok: false, code: null, stdout: '', stderr: '', error: 'spawn' }, text: '', failureText: '', toolSeen: false }
     }
-    let handle: AgentAcpHandle | null = null
-    let closed = false
-    let lineBuf = ''
-    let nextId = 1
-    let sessionId = ''
-    let replaying = false
-    let sessionOutcome: AgentNativeSessionOutcome | undefined
-    let streamedText = ''
-    let toolSeen = false
-    let toolSeq = 0
-    const pending = new Map<number, (msg: Record<string, unknown>) => void>()
-    const send = (msg: unknown): void => {
-      if (closed || !handle) return
-      try {
-        handle.write(`${JSON.stringify(msg)}\n`)
-      } catch {
-        /* 进程关闭中写入失败不拖垮收尾 */
-      }
-    }
-    const processLine = (raw: string): void => {
-      const msg = parseAcpLine(raw)
-      if (!msg) return
-      const method = typeof msg.method === 'string' ? msg.method : ''
-      const id = typeof msg.id === 'number' ? msg.id : undefined
-      if (method === '') {
-        if (id === undefined) return
-        const waiter = pending.get(id)
-        if (!waiter) return
-        pending.delete(id)
-        waiter(msg)
-        return
-      }
-      if (method === 'session/update') {
-        if (replaying) return
-        const params = parseAcpObject(msg.params)
-        const sid = params && typeof params.sessionId === 'string' ? params.sessionId : ''
-        // 只放行本父会话的更新；未知 sid（含子会话直推）不得透传
-        if (sessionId === '' || sid !== sessionId) return
-        const events = acpUpdateEvents(params?.update, () => `acp-tool-${++toolSeq}`)
-        for (const event of events) {
-          if (event.type === 'tool') toolSeen = true
-          if (event.type === 'text') streamedText += event.delta
-          emitEvent(event)
-        }
-        return
-      }
-      if (method === ACP_CHILD_UPDATE_METHOD) {
-        if (replaying) return
-        // 子事件必须由可证实的 rootSessionId 归属到本父会话，未知/他父一律丢弃
-        const child = acpChildUpdateParams(msg.params)
-        if (!child || sessionId === '' || child.rootSessionId !== sessionId) return
-        for (const event of acpChildUpdateEvents(msg.params)) emitEvent(event)
-        return
-      }
-      if (method === 'session/request_permission') {
-        if (id === undefined) return
-        const allow = acpPermissionAllowOption(msg.params)
-        send(allow === null
-          ? { jsonrpc: '2.0', id, result: { outcome: { outcome: 'cancelled' } } }
-          : { jsonrpc: '2.0', id, result: { outcome: { outcome: 'selected', optionId: allow } } })
-        return
-      }
-      if (id !== undefined) {
-        send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } })
-      }
-    }
-    const feed = (chunk: string): void => {
-      if (closed || chunk === '') return
-      lineBuf += chunk
-      for (;;) {
-        const nl = lineBuf.indexOf('\n')
-        if (nl < 0) break
-        const line = lineBuf.slice(0, nl).replace(/\r$/, '')
-        lineBuf = lineBuf.slice(nl + 1)
-        if (line.trim() !== '') processLine(line)
-      }
-    }
-    try {
-      handle = runAcp(file, ['acp'], {
-        timeoutMs: CLI_CHAT_TIMEOUT_MS,
-        ...(acpEnv !== undefined ? { env: acpEnv } : {}),
-        ...(workDir !== undefined ? { cwd: workDir } : {}),
-        ...(req.signal ? { signal: req.signal } : {}),
-        ...(typeof req.budgetKey === 'string' && req.budgetKey !== '' ? { budgetKey: req.budgetKey } : {}),
-        onStdout: feed,
-      })
-    } catch {
-      return { result: { ok: false, code: null, stdout: '', stderr: '', error: 'spawn' }, text: '', failureText: '', toolSeen: false }
-    }
-    const exited = handle.result.catch((): AgentRunResult => ({
-      ok: false, code: null, stdout: '', stderr: '', error: 'spawn' as const,
-    }))
-    const cleanup = async (): Promise<AgentRunResult | null> => {
-      if (closed) return null
-      closed = true
-      try {
-        handle?.close()
-      } catch {
-        /* ignore */
-      }
-      let timer: ReturnType<typeof setTimeout> | null = null
-      try {
-        return await Promise.race([
-          exited,
-          new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 1500) }),
-        ])
-      } finally {
-        if (timer !== null) clearTimeout(timer)
-      }
-    }
-    const waitExit = async (): Promise<AttemptResult> => {
-      closed = true
-      const exit = await exited
-      if (lineBuf.trim() !== '') {
-        const line = lineBuf
-        lineBuf = ''
-        processLine(line)
-      }
-      if (exit.error === 'timeout' || exit.error === 'aborted' || exit.error === 'spawn') {
-        return {
-          result: exit,
-          text: '',
-          failureText: '',
-          toolSeen,
-          ...(sessionOutcome ? { session: sessionOutcome } : {}),
-        }
-      }
-      const errorText = exit.stderr.trim()
-      return {
-        result: { ...exit, ok: false },
-        text: '',
-        failureText: errorText,
-        toolSeen,
-        ...(exit.ok || errorText === '' ? { failure: 'connection-interrupted' as const } : {}),
-        ...(sessionOutcome ? { session: sessionOutcome } : {}),
-      }
-    }
-    const request = (method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>> =>
-      new Promise((resolve) => {
-        const id = nextId
-        nextId += 1
-        pending.set(id, resolve)
-        send(acpRequest(id, method, params))
-      })
-    const raceExit = <T,>(wait: Promise<T>): Promise<T | 'exit'> =>
-      Promise.race([wait, exited.then(() => 'exit' as const)])
-    const protocolFail = async (errorText: string): Promise<AttemptResult> => {
-      await cleanup()
-      return {
-        result: { ok: false, code: null, stdout: '', stderr: '' },
-        text: '',
-        failureText: errorText,
-        toolSeen,
-        failure: classifyCliFailure('', '', errorText),
-        ...(sessionOutcome ? { session: sessionOutcome } : {}),
-      }
-    }
-    const init = await raceExit(request('initialize', {
-      protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: acpClientCapabilities(),
-      clientInfo: { name: 'Qua', version: '0.1.0' },
-    }))
-    if (init === 'exit') return waitExit()
-    if (init.error !== undefined) return protocolFail(acpErrorText(init.error))
-    const mcpServers = openCodeAcpMcpServers(req)
-    let resumed = false
-    let sessionResult: Record<string, unknown> | null = null
-    if (expectedNativeId !== undefined) {
-      // 先用已验证的旧 id 预种会话：load/resume 响应可能不回 sessionId，回放 update 只认这个 id 且不进入本轮流。
-      sessionId = expectedNativeId
-      replaying = true
-      const resumeParams = {
-        sessionId: expectedNativeId,
-        cwd: workDir ?? ops.home,
-        mcpServers,
-      }
-      let reply = await raceExit(request('session/resume', resumeParams))
-      if (reply !== 'exit' && reply.error !== undefined) {
-        reply = await raceExit(request('session/load', resumeParams))
-      }
-      if (reply === 'exit') {
-        const failed = await waitExit()
-        sessionOutcome = nativeOutcome('resume-failed', {
-          nativeId: expectedNativeId,
-          detail: 'resume-transport-exited',
-        })
-        return { ...failed, ...(sessionOutcome ? { session: sessionOutcome } : {}) }
-      }
-      if (reply.error !== undefined) {
-        sessionOutcome = nativeOutcome('resume-failed', { detail: 'resume-load-failed' })
-        await cleanup()
-        return {
-          result: { ok: false, code: null, stdout: '', stderr: '' },
-          text: '',
-          failureText: acpErrorText(reply.error),
-          toolSeen,
-          failure: 'bad-response',
-          ...(sessionOutcome ? { session: sessionOutcome } : {}),
-        }
-      }
-      sessionResult = parseAcpObject(reply.result)
-      const returnedId = sessionResult && typeof sessionResult.sessionId === 'string'
-        ? sessionResult.sessionId.trim()
-        : ''
-      if (returnedId !== '' && returnedId !== expectedNativeId) {
-        sessionOutcome = nativeOutcome('resume-failed', { detail: 'session-id-mismatch' })
-        await cleanup()
-        return {
-          result: { ok: false, code: null, stdout: '', stderr: '' },
-          text: '',
-          failureText: 'session id mismatch',
-          toolSeen,
-          failure: 'bad-response',
-          ...(sessionOutcome ? { session: sessionOutcome } : {}),
-        }
-      }
-      resumed = true
-      sessionOutcome = nativeOutcome('resumed', { nativeId: expectedNativeId })
-    } else {
-      const session = await raceExit(request('session/new', {
-        cwd: workDir ?? ops.home,
-        mcpServers,
-      }))
-      if (session === 'exit') return waitExit()
-      if (session.error !== undefined) return protocolFail(acpErrorText(session.error))
-      sessionResult = parseAcpObject(session.result)
-      sessionId = sessionResult && typeof sessionResult.sessionId === 'string' ? sessionResult.sessionId : ''
-      if (sessionId === '') return protocolFail('session unavailable')
-      if (nativeEligible) sessionOutcome = nativeOutcome('created', { nativeId: sessionId })
-    }
-    let sessionConfigOptions = sessionResult?.configOptions
-    const tokenModel = normalizeCliModel(req.model)
-    if (tokenModel !== null && tokenModel !== 'default') {
-      const plainModel = tokenModel.includes('#') ? tokenModel.slice(0, tokenModel.indexOf('#')) : tokenModel
-      const setModel = await raceExit(request('session/set_config_option', {
-        sessionId,
-        configId: 'model',
-        value: plainModel,
-      }))
-      if (setModel === 'exit') return waitExit()
-      if (setModel.error !== undefined) return protocolFail(acpErrorText(setModel.error))
-      const setResult = parseAcpObject(setModel.result)
-      if (Array.isArray(setResult?.configOptions)) sessionConfigOptions = setResult.configOptions
-    }
-    if (acpVariant !== null) {
-      const effort = acpReasoningConfigOption(sessionConfigOptions, acpVariant)
-      if (effort) {
-        const setResult = await raceExit(request('session/set_config_option', {
-          sessionId,
-          configId: effort.configId,
-          value: effort.value,
-        }))
-        if (setResult === 'exit') return waitExit()
-      }
-    }
-    // 回放可能晚于 resume/load 响应到达；直到真正发 prompt 前都不把历史/子事件并入本轮流。
-    replaying = false
-    const reply = await raceExit(request('session/prompt', {
-      sessionId,
-      prompt: [{
-        type: 'text',
-        text: resumed && nativeRequest?.resumePrompt !== undefined
-          ? (nativeRequest.resumePrompt.system !== undefined && nativeRequest.resumePrompt.system !== ''
-            ? `${nativeRequest.resumePrompt.system}\n\n${nativeRequest.resumePrompt.user}`
-            : nativeRequest.resumePrompt.user)
-          : prompt,
-      }],
-    }))
-    if (reply === 'exit') return waitExit()
-    if (reply.error !== undefined) return protocolFail(acpErrorText(reply.error))
-    const replyResult = parseAcpObject(reply.result)
-    const stopReason = replyResult && typeof replyResult.stopReason === 'string' ? replyResult.stopReason : ''
-    if (stopReason === 'cancelled') {
-      await cleanup()
-      return {
-        result: { ok: false, code: null, stdout: '', stderr: '' },
-        text: '',
-        failureText: '',
-        toolSeen,
-        failure: 'cancelled',
-        ...(sessionOutcome ? { session: sessionOutcome } : {}),
-      }
-    }
-    const exit = await cleanup()
-    if (stopReason === 'refusal') {
-      return {
-        result: { ok: false, code: null, stdout: '', stderr: '' },
-        text: '',
-        failureText: '',
-        toolSeen,
-        failure: 'bad-response',
-        ...(sessionOutcome ? { session: sessionOutcome } : {}),
-      }
-    }
-    return {
-      result: {
-        ok: true,
-        code: 0,
-        stdout: '',
-        stderr: '',
-        ...(exit?.waited === true ? { waited: true } : {}),
-        ...(typeof exit?.waitedMs === 'number' && exit.waitedMs > 0 ? { waitedMs: exit.waitedMs } : {}),
-      },
-      text: streamedText.trim().slice(0, 200000),
-      failureText: '',
-      toolSeen,
-      ...(sessionOutcome ? { session: sessionOutcome } : {}),
-    }
+    return runAcpConversation({
+      runAcp: (file, args, opts) => runAcp(file, args, opts as AgentRunOptions),
+      file,
+      args: ['acp'],
+      ...(acpEnv !== undefined ? { env: acpEnv } : {}),
+      ...(workDir !== undefined ? { workDir } : {}),
+      home: ops.home,
+      prompt,
+      modelValue: acpModelConfigValue(req.model),
+      reasoningVariant: acpVariant,
+      mcpServers: acpMcpServers(req),
+      timeoutMs: CLI_CHAT_TIMEOUT_MS,
+      ...(req.signal ? { signal: req.signal } : {}),
+      ...(typeof req.budgetKey === 'string' && req.budgetKey !== '' ? { budgetKey: req.budgetKey } : {}),
+      onEvent: emitEvent,
+      classifyFailure: classifyCliFailure,
+      ...(nativeEligible && nativeRequest && nativeSupport && nativeProviderInstance && stableWorkDir !== undefined
+        ? {
+            native: {
+              provider: nativeSupport.provider,
+              providerInstance: nativeProviderInstance,
+              libraryId: nativeRequest.libraryId,
+              cwd: stableWorkDir,
+              ...(expectedNativeId !== undefined ? { expectedNativeId } : {}),
+              ...(nativeRequest.resumePrompt !== undefined ? { resumePrompt: nativeRequest.resumePrompt } : {}),
+              policy: 'legacy' as const,
+            },
+          }
+        : {}),
+    })
   }
   const runAttempt = async (): Promise<AttemptResult> => {
     if (useAcp) return runAcpAttempt()

@@ -42,6 +42,7 @@ import { renderIcon, type IconName } from '../../view/icons.ts'
 import type { Row } from '../overlay/layers.ts'
 import { AiProvidersView, configTitle, type AiProviderDeps } from './ai-providers.ts'
 import { AiAgentsView, type AiAgentsBridge } from './ai-agents.ts'
+import { AiAcpView, type AiAcpBridge } from './ai-acp.ts'
 import { AiQuotaView } from './ai-quota.ts'
 import {
   AiMcpView,
@@ -99,7 +100,7 @@ function sectionHead(titleId: MsgId, tipId: MsgId, extra?: HTMLElement): HTMLEle
 }
 
 /** 面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
-export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge {
+export interface AiConfigDeps extends AiProviderDeps, AiAgentsBridge, AiAcpBridge {
   /** 这个宿主能不能调模型（web 没有桥） */
   available?: () => boolean
   /** 现在的自定义配方（内置配方由 allAiRecipes 并入） */
@@ -151,6 +152,7 @@ export class AiConfigPanel {
   private readonly deps: AiConfigDeps
   private readonly providers: AiProvidersView
   private readonly agents: AiAgentsView
+  private readonly acp: AiAcpView
   private readonly quota: AiQuotaView
   private readonly skillsView: AiSkillsView
   private readonly mcpView: AiMcpView
@@ -169,6 +171,7 @@ export class AiConfigPanel {
     this.deps = deps
     this.providers = new AiProvidersView(deps)
     this.agents = new AiAgentsView(deps)
+    this.acp = new AiAcpView(deps)
     this.quota = new AiQuotaView(deps)
     const capDeps = deps as AiConfigDeps & AiCapabilitiesDeps
     this.skillsView = new AiSkillsView(capDeps)
@@ -203,6 +206,7 @@ export class AiConfigPanel {
     this.closeModelPicker()
     this.providers.dispose()
     this.agents.dispose()
+    this.acp.dispose()
     this.quota.dispose()
     this.skillsView.dispose()
     this.mcpView.dispose()
@@ -316,6 +320,7 @@ export class AiConfigPanel {
         sec.append(host)
         this.bodyEl.replaceChildren(sec)
         this.agents.mount(host)
+        this.acp.mount(host)
         break
       }
       case 'quota': {

@@ -54,7 +54,8 @@ import {
   normalizeAgentNativeSessionOutcome, normalizeNativeSessionBindings, upsertNativeSessionBinding,
   type AgentNativeSessionRequest, type AssistantNativeSessionBinding,
 } from '../../core/ai/native-sessions.ts'
-import { aiConfigLabel, type AiConfig, type AiPrefs } from '../../core/ai/config.ts'
+import { resolveAcpRoute } from '../../core/ai/acp-route.ts'
+import { aiConfigLabel, isAgentBackedConfig, type AiConfig, type AiPrefs } from '../../core/ai/config.ts'
 import { makeUnavailableQuota, type QuotaSnapshot } from '../../core/ai/quota.ts'
 import type { QuotaProviderTarget } from '../../core/ai/quota-aggregate.ts'
 import {
@@ -463,7 +464,9 @@ export function batchEntry(d: Deps): AssistantEntry {
     d.ai().configs.map(config => ({
       configId: config.id,
       providerName: aiConfigLabel(config) || t('ui.ai.configUntitled'),
-      providerKey: config.agent ?? `http:${config.baseUrl}`,
+      providerKey: config.acpInstanceId !== undefined
+        ? `acp:${config.acpInstanceId}`
+        : config.agent ?? `http:${config.baseUrl}`,
       ...(config.enabled === false ? { disabled: true } : {}),
     }))
 
@@ -1333,7 +1336,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         compose()
         return 'confirm'
       }
-      const toolAgent = targetNow()?.config.agent !== undefined
+      const toolAgent = targetNow() ? isAgentBackedConfig(targetNow()!.config) : false
       if (intent === 'batch' && !toolAgent) {
         void preview(text, { kind: 'send', previous: options.previous }, options)
         return (phase as Phase).kind === 'generating' ? 'started' : 'rejected'
@@ -1667,14 +1670,26 @@ export function batchEntry(d: Deps): AssistantEntry {
       target: NonNullable<ReturnType<typeof targetNow>>,
       resumePrompt?: { system?: string; user: string },
     ): NativeAskPlan | null {
-      const agent = target.config.agent
-      if (!agent || !d.libraryId) return null
-      const support = nativeSessionSupport(agent, Boolean(d.onStream))
-      if (!support.supportsNew || !support.supportsResume) return null
-      const providerInstance = nativeSessionProviderInstance(agent, target.config.id)
-      if (!providerInstance) return null
+      if (!d.libraryId) return null
+      let provider: string
+      let providerInstance: string
+      if (target.config.acpInstanceId !== undefined) {
+        const resolved = resolveAcpRoute(aiNow().acpInstances, target.config.acpInstanceId)
+        if (!resolved.ok) return null
+        provider = resolved.route.provider
+        providerInstance = resolved.route.providerInstance
+      } else {
+        const agent = target.config.agent
+        if (!agent) return null
+        const support = nativeSessionSupport(agent, Boolean(d.onStream))
+        if (!support.supportsNew || !support.supportsResume) return null
+        const instance = nativeSessionProviderInstance(agent, target.config.id)
+        if (!instance) return null
+        provider = support.provider
+        providerInstance = instance
+      }
       const previous = findNativeSessionBinding(nativeSessions, {
-        provider: support.provider,
+        provider,
         providerInstance,
         libraryId: d.libraryId,
       })
@@ -1685,7 +1700,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       }
       return {
         request,
-        provider: support.provider,
+        provider,
         providerInstance,
         libraryId: d.libraryId,
         previous,
@@ -1697,6 +1712,8 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (outcome.provider !== plan.provider) return false
       if (outcome.providerInstance !== plan.providerInstance) return false
       if (outcome.libraryId !== plan.libraryId) return false
+      // 提供方真实 initialize 不支持续接：首轮可正常新建（不写绑定、不冒充续接）；旧绑定不能装作不支持后静默新建
+      if (outcome.status === 'unsupported') return plan.previous === null
       if (plan.previous !== null) {
         if (outcome.status !== 'resumed' || outcome.nativeId !== plan.previous.nativeId) return false
       } else if (outcome.status !== 'created') {
@@ -2476,7 +2493,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           compose(t('ui.ai.permission.readOnlyBlocked'))
           return 'rejected'
         }
-        if (target.config.agent === undefined) {
+        if (!isAgentBackedConfig(target.config)) {
           if (intent === 'batch') {
             void preview(question, { kind: 'send', previous: undefined }, options)
             return 'started'
@@ -2702,7 +2719,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       if (intent !== 'qa') {
         if (attachments.length > 0) return compose(t('ui.ai.attachments.readOnly'))
         if (!assistantPermissionAllows(permission, 'batch')) return compose(t('ui.ai.permission.readOnlyBlocked'))
-        if (target.config.agent === undefined) {
+        if (!isAgentBackedConfig(target.config)) {
           if (intent === 'batch') return preview(question, { kind: 'send', previous: undefined }, options)
           return compose(t('ui.ai.assistant.editNeedsTools'))
         }
@@ -2742,7 +2759,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         if (missingText) return compose(t('ui.ai.batch.changed'))
         const quotesForSend = beginSend()
         const scope = assistantPermissionMcpScope(permission.mode)
-        const proposal = target.config.agent !== undefined && assistantPermissionProposesWrites(permission.mode)
+        const proposal = isAgentBackedConfig(target.config) && assistantPermissionProposesWrites(permission.mode)
         let chat: AssistantChatPrompt
         let resumePrompt: { system?: string; user: string }
         try {
@@ -2751,7 +2768,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             references,
             notes,
             attachments: attachments.map(item => item.name),
-            ...(target.config.agent !== undefined
+            ...(isAgentBackedConfig(target.config)
               ? { tools: { scope, ...(proposal ? { proposal: true } : {}) } }
               : {}),
             quotes: quotesForSend,

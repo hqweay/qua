@@ -190,6 +190,10 @@ export interface LibraryBridge {
   aiMcpProbe?(server: unknown): Promise<unknown>
   /** 检测本机 CLI Agent（只返回状态/版本/模型名，不返回任何凭据）；force 绕过模型发现缓存 */
   aiAgentsDetect?(overrides?: Record<string, string>, force?: boolean): Promise<unknown>
+  /** 探测已启用的通用 ACP 实例能力（只发 initialize + 空 session/new，不回传凭据） */
+  aiAcpProbe?(instance: unknown): Promise<unknown>
+  /** 把用户手动配置的 ACP 实例表同步给主进程（聊天只按 id 解析，不信任请求里的命令） */
+  aiAcpRegistrySync?(instances: unknown): Promise<unknown>
   /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
   aiAgentLogin?(id: string, command?: string): Promise<unknown>
   onAiQuestionRequest?(cb: (request: { id: string; runId: string; questions: unknown }) => void): (() => void) | void

@@ -317,6 +317,9 @@ const qua = {
   /** 读取 CLI Agent 的实际额度（只回额度窗口/账户标签/失败码；不含凭据） */
   aiQuotaRead: (req: { configId: string; agent?: string; command?: string }): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/quota/read', req),
+  /** 探测已启用的通用 ACP 实例能力（只发 initialize + 空 session/new，不回传凭据） */
+  aiAcpProbe: (instance: unknown): Promise<unknown> => ipcRenderer.invoke('qua:ai/acp/probe', instance),
+  aiAcpRegistrySync: (instances: unknown): Promise<unknown> => ipcRenderer.invoke('qua:ai/acp/registry', instances),
   /** 打开各 CLI Agent 的官方登录流程（固定 argv，不经 shell） */
   aiAgentLogin: (id: string, command?: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:ai/agents/login', { id, ...(command !== undefined ? { command } : {}) }),

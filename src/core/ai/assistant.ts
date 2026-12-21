@@ -3,6 +3,7 @@ import { hasList, isDeleted } from '../model/model.ts'
 import { embedTargetId } from '../views/embed.ts'
 import { isPropDef } from '../props/props.ts'
 import { aiConfigLabel, resolveAiTarget, type AiConfig, type AiPrefs, type AiTarget, type CliAgentId } from './config.ts'
+import { ACP_CONFIG_MODEL } from './acp-route.ts'
 import { BatchIssue } from './batch.ts'
 import {
   ASSISTANT_ATTACHMENT_MAX_CHARS, ASSISTANT_ATTACHMENT_MAX_FILES, ASSISTANT_ATTACHMENT_MAX_TOTAL_CHARS,
@@ -162,6 +163,15 @@ export function withRecentModel(ai: AiPrefs, value: string): AiPrefs {
 
 /** Default selection keeps the existing resolveAiTarget precedence, over enabled configs only. */
 export function assistantDefaultTarget(ai: AiPrefs, recipeId = 'builtin/organize'): AiTarget | null {
+  // 设置页选中的 ACP 实例优先作为默认；被禁用/删除时返回 null，不静默换到 HTTP/其他 Agent
+  const selectedId = ai.acpSelectedId
+  if (typeof selectedId === 'string' && selectedId !== '') {
+    const instance = ai.acpInstances?.find(item => item.id === selectedId)
+    if (!instance || !instance.enabled) return null
+    const config = assistantConfigs(ai).find(cfg => cfg.acpInstanceId === selectedId)
+    if (!config) return null
+    return { config, model: ACP_CONFIG_MODEL }
+  }
   return resolveAiTarget({ ...ai, configs: assistantConfigs(ai) }, recipeId)
 }
 

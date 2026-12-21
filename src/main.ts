@@ -122,8 +122,9 @@ import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import type { McpProbeView } from './ui/settings/ai-capabilities.ts'
 import { normalizeExternalMcpServer } from './core/ai/mcp-servers.ts'
 import { normalizeWebPrefs, type WebSearchOutcome, type WebSearchProvider } from './core/ai/web.ts'
-import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, type AiConfig } from './core/ai/config.ts'
+import { isCliAgentId, prependGlobalSystemPrompt, resolveAiTarget, syncAcpConfigs, type AiConfig } from './core/ai/config.ts'
 import { sanitizeAgentDetections, sanitizeAgentLoginResult, syncAgentConfigs } from './core/ai/agents.ts'
+import { sanitizeAcpProbeResult } from './core/ai/acp-probe.ts'
 import { noteRecentModel } from './core/ai/assistant.ts'
 import { parseAiStreamEnvelope } from './core/ai/stream.ts'
 import type { AgentNativeSessionRequest } from './core/ai/native-sessions.ts'
@@ -2296,10 +2297,12 @@ async function readQuotaForConfig(cfg: AiConfig): Promise<QuotaSnapshot> {
 const aiConfigBase = (): AiConfigDeps => ({
   ai: () => prefs().ai,
   saveAi: (next) => {
-    prefs().ai = next
+    const synced = syncAcpConfigs(next)
+    prefs().ai = synced
     scheduleDeviceSave()
     assistantHolder.current?.refresh()
-    LIBRARY_BRIDGE?.aiWebConfig?.(next.web)
+    LIBRARY_BRIDGE?.aiWebConfig?.(synced.web)
+    syncAcpRegistryToMain()
   },
   skills: () => skillsSnapshotNow(),
   refreshSkills: () => refreshFileSkillScan(),
@@ -2418,6 +2421,12 @@ const aiConfigBase = (): AiConfigDeps => ({
     const raw = await bridge.aiAgentLogin(id, command).catch(() => null)
     return sanitizeAgentLoginResult(raw)
   },
+  probeAcpInstance: async (instance) => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.aiAcpProbe) return sanitizeAcpProbeResult(null)
+    const raw = await bridge.aiAcpProbe(instance).catch(() => null)
+    return sanitizeAcpProbeResult(raw)
+  },
   openMenu: (rows, onPick, title, keepOpen) => {
     layers.openMenu({ rows, title, onPick, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false, keepOpen })
     return { setRows: (next) => layers.setRows(next) }
@@ -2426,6 +2435,12 @@ const aiConfigBase = (): AiConfigDeps => ({
   pickIcon: (anchor, current, onPick, trigger) =>
     panels.propDeps(() => undefined).pickIcon(anchor, current, onPick, trigger),
 })
+function syncAcpRegistryToMain(): void {
+  const instances = prefs().ai.acpInstances ?? []
+  const pending = LIBRARY_BRIDGE?.aiAcpRegistrySync?.(instances)
+  if (pending) void pending.catch(() => null)
+}
+
 let cliAgentBootSynced = false
 /** 启动后后台检测一次 CLI Agent，让助手与默认模型立即看到已登录的 Agent；失败只会清掉旧配置 */
 async function syncCliAgentsOnBoot(): Promise<void> {
@@ -2573,6 +2588,7 @@ function makeAiChat(
       ...(proposal === true ? { proposal: true } : {}),
       ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
       ...(nativeSession !== undefined ? { nativeSession } : {}),
+      ...(target.config.acpInstanceId ? { acpInstanceId: target.config.acpInstanceId } : {}),
       ...(target.config.agent ? { agent: target.config.agent } : {}),
       ...(target.config.agent && ai.cliAgents?.[target.config.agent]?.command
         ? { command: ai.cliAgents[target.config.agent]!.command }
@@ -5577,8 +5593,10 @@ const runProposalInbox = createRunProposalInbox({
   send: LIBRARY_BRIDGE?.saveReviewed, writable: () => !bootState.readOnly,
   ai: () => prefs().ai,
   saveAi: next => {
-    prefs().ai = next
+    const synced = syncAcpConfigs(next)
+    prefs().ai = synced
     scheduleDeviceSave()
+    syncAcpRegistryToMain()
   },
   readQuota: readQuotaForConfig,
   sessions: () => prefs().assistantSessions,
@@ -5661,6 +5679,7 @@ configureLinkFavicons({
   },
 })
 void syncCliAgentsOnBoot()
+syncAcpRegistryToMain()
 
 const app: App = {
   openAiBatch: place => {

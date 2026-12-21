@@ -22,6 +22,8 @@ import {
 } from '../../src/core/ai/agents.ts'
 import { ACP_CHILD_UPDATE_METHOD, acpChildUpdateParams, acpClientCapabilities } from '../../src/core/ai/acp.ts'
 import type { CliAgentId } from '../../src/core/ai/config.ts'
+import { normalizeAcpInstance, normalizeAcpRegistry, isAcpInstanceId, type AcpRegistryInstance } from '../../src/core/ai/acp-registry.ts'
+import { probeAcpRegistryInstance, type AcpProbeResult } from '../../src/core/ai/acp-probe.ts'
 import { createPausableBudgetTimer, type PausableBudgetTimer } from './budget-timer.ts'
 
 const OUTPUT_CAP = 2 * 1024 * 1024
@@ -1339,6 +1341,94 @@ function ensureAgentSessionDir(scope: string, root?: string): string | undefined
   }
 }
 
+export function resolveAcpExecutable(
+  command: string,
+  env: Record<string, string | undefined>,
+  platform: string,
+): string | undefined {
+  const value = command.trim()
+  if (!isSafeOverride(value)) return undefined
+  let candidate: string | undefined
+  if (isAbsolute(value) || /[\\/]/.test(value)) {
+    candidate = isFile(value) ? value : undefined
+  } else {
+    const found = findOnPath(value, env, platform)
+    candidate = found === undefined ? undefined : platform === 'win32' ? unwrapWindowsShim(found) : found
+  }
+  if (candidate === undefined) return undefined
+  if (platform === 'win32') {
+    const ext = extname(candidate).toLowerCase()
+    if (ext === '.cmd' || ext === '.bat' || ext === '.ps1') {
+      const unwrapped = unwrapWindowsShim(candidate)
+      if (unwrapped === candidate) return undefined
+      candidate = unwrapped
+    }
+  }
+  return candidate
+}
+
+/** 主进程持有的受信 ACP 实例表：只由渲染层设置保存/启动时同步，聊天请求只传 id */
+const acpRegistry = new Map<string, AcpRegistryInstance>()
+
+export function syncAcpRegistry(raw: unknown): { ok: true; count: number } {
+  const list = normalizeAcpRegistry(raw)
+  acpRegistry.clear()
+  for (const instance of list) acpRegistry.set(instance.id, instance)
+  return { ok: true, count: list.length }
+}
+
+export function resolveRegisteredAcpInstance(id: unknown): AcpRegistryInstance | null {
+  if (!isAcpInstanceId(id)) return null
+  const found = acpRegistry.get(id)
+  if (!found || !found.enabled) return null
+  return { ...found, args: [...found.args] }
+}
+
+/**
+ * 探测用户手动启用（enabled === true）的通用 ACP 实例：只读能力，不发送 prompt。
+ * 工作目录用空临时目录，避免把 Qua 仓库暴露给被测程序。
+ */
+export async function probeAcpAgent(raw: unknown): Promise<AcpProbeResult> {
+  const fail = (error: string): AcpProbeResult => ({
+    ok: false,
+    phase: 'initialize',
+    error,
+    capabilities: {
+      protocolVersion: 0,
+      agent: null,
+      authMethods: [],
+      sessions: { load: false, resume: false, list: false },
+      tools: { acpToolCalls: true, mcpStdio: true, mcpHttp: false, mcpSse: false },
+      prompt: { image: false, audio: false, embeddedContext: false },
+      modes: { available: [], currentId: '', canSelect: false },
+      models: null,
+    },
+  })
+  const instance = normalizeAcpInstance(raw)
+  if (!instance) return fail('bad-args')
+  if (!instance.enabled) return fail('disabled')
+  const platform = process.platform
+  const env = process.env as Record<string, string | undefined>
+  const file = resolveAcpExecutable(instance.command, env, platform)
+  if (file === undefined) return fail('executable-not-found')
+  const cwd = writeAgentTempDir()
+  try {
+    return await probeAcpRegistryInstance(
+      (f, args, opts) => spawnProcessHandle(f, args, {
+        timeoutMs: opts.timeoutMs,
+        cwd: opts.cwd,
+        onStdout: opts.onStdout,
+        force: true,
+      }, env, platform, true),
+      file,
+      instance.args,
+      { cwd },
+    )
+  } finally {
+    removeAgentTempDir(cwd)
+  }
+}
+
 export function createAgentHostOps(options?: { sessionRoot?: string }): AgentHostOps {
   const platform = process.platform
   const env = process.env as Record<string, string | undefined>
@@ -1359,8 +1449,10 @@ export function createAgentHostOps(options?: { sessionRoot?: string }): AgentHos
       }
     },
     resolveExecutable: (id, command, override) => resolveExecutable(id, command, override, env, platform, process.arch),
+    resolveAcpExecutable: (command) => resolveAcpExecutable(command, env, platform),
     run: (file, args, opts) => runProcess(file, args, opts, env, platform),
     runAcp: (file, args, opts) => runPooledAcp(file, args, opts, env, platform),
+    runAcpIsolated: (file, args, opts) => spawnProcessHandle(file, args, opts, env, platform, true),
     writeTempFile: (content, prefix) => writeAgentTempFile(content, prefix),
     removeTempFile: (path) => removeAgentTempFile(path),
     writeWorkFile: (dir, relativePath, content) => writeAgentWorkFile(dir, relativePath, content),
