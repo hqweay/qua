@@ -118,6 +118,8 @@ export class TriggerOps {
     this.ed.beginUndoEntry()
     /** 这次是否往树上插了新块（记录）——真插了就整片重画（索引／块数要跟上） */
     let createdBlock = false
+    /** 归类落点：抹词+写宿主 `_tags`，不插 run（光标要落回原位，不是 `hit.from + 1`） */
+    const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
 
     const apply = (tx: Tx, block: Block): boolean => {
       let tagId: string | null = null
@@ -188,8 +190,6 @@ export class TriggerOps {
         createdBlock = true
       }
 
-      const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
-
       /** 一次落点只插**一枚** run；块标签是归类，不插 run。 */
       let inserted: RefRun[] = []
       if (pick.kind === 'ref') {
@@ -251,7 +251,7 @@ export class TriggerOps {
     if (createdBlock) this.ed.renderAll()
     else this.ed.renderBlock(id)
     // 光标：插了露面的落在它之后（1 格）；只归类的那一格已经没了，落在原处
-    this.ed.placeCaret(id, hit.from + (pick.kind === 'tag' ? 0 : 1))
+    this.ed.placeCaret(id, hit.from + (assign ? 0 : 1))
     this.ed.emitChange(createdBlock ? 'struct' : 'text', [id])
     return true
   }
