@@ -268,6 +268,7 @@ const qua = {
     model: string
     user: string
     system?: string
+    context?: string
     json?: boolean
     temperature?: number
     reasoning?: string

@@ -440,10 +440,11 @@ test('对话后端：固定参数、模型 token 白名单、提示不拼 shell�
   })
   const ok = await runAgentChat({ agent: 'codex', model: 'gpt-5', system: 'SYS', user: 'USER' }, ops)
   assert.deepEqual(ok, { ok: true, text: 'answer' })
-  assert.ok(seen && seen.file === '/opt/codex' && seen.opts.input === 'SYS\n\nUSER')
+  assert.ok(seen && seen.file === '/opt/codex' && seen.opts.input === 'USER', 'Codex 用户输入只含原文')
+  assert.ok(seen!.args.join('\n').includes('developer_instructions='), 'Codex 系统提示走 developer_instructions')
+  assert.ok(seen!.args.some(arg => arg.includes('SYS')))
   assert.equal(seen!.opts.timeoutMs, CLI_CHAT_TIMEOUT_MS)
   assert.ok(CLI_CHAT_TIMEOUT_MS > 180_000, 'CLI 对话不再受旧 180 秒总时限截断')
-  assert.equal(seen!.args.includes('SYS'), false)
 
   const opencode = await runAgentChat({ agent: 'opencode', model: 'default', user: 'hello' }, ops)
   assert.deepEqual(opencode, { ok: true, text: 'answer' })
@@ -1186,7 +1187,7 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, degrade.ops)
   assert.deepEqual(degraded, { ok: true, text: 'answer' })
-  assert.deepEqual(degrade.runLog[0]!.args, ['--profile', 'headless', '--json', `hi\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`])
+  assert.deepEqual(degrade.runLog[0]!.args, ['--profile', 'headless', '--json', `${AGENT_MCP_UNAVAILABLE_NOTE}\n\nUser message:\nhi`])
   assert.equal(degrade.runLog[0]!.args.join(' ').includes('secret-tok'), false, '降级提示不含 token')
   assert.equal(degrade.runLog[0]!.opts.env, undefined)
   assert.deepEqual(degrade.tempLog, [])
@@ -1205,10 +1206,10 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, degradeClaude.ops)
   assert.deepEqual(degradedClaude, { ok: true, text: 'answer' })
-  assert.deepEqual(degradeClaude.runLog[0]!.args, claudeArgs('--strict-mcp-config'))
+  assert.deepEqual(degradeClaude.runLog[0]!.args, claudeArgs('--strict-mcp-config', '--append-system-prompt', AGENT_MCP_UNAVAILABLE_NOTE))
   assert.equal(degradeClaude.runLog[0]!.opts.env, undefined)
-  assert.equal(degradeClaude.runLog[0]!.opts.input, `hi\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`)
-  assert.equal(degradeClaude.runLog[0]!.opts.input?.includes('secret-tok'), false, '降级提示不含 token')
+  assert.equal(degradeClaude.runLog[0]!.opts.input, 'hi')
+  assert.equal(degradeClaude.runLog[0]!.args.join(' ').includes('secret-tok'), false, '降级提示不含 token')
   assert.deepEqual(degradeClaude.tempLog, [])
 
   // ops 未提供临时文件 helper：同样降级不阻断聊天
@@ -1226,7 +1227,7 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, noTempOps)
   assert.deepEqual(noHelper, { ok: true, text: 'answer' })
-  assert.deepEqual(noHelperBase.runLog[0]!.args, claudeArgs('--strict-mcp-config'))
+  assert.deepEqual(noHelperBase.runLog[0]!.args, claudeArgs('--strict-mcp-config', '--append-system-prompt', AGENT_MCP_UNAVAILABLE_NOTE))
   assert.equal(noHelperBase.runLog[0]!.opts.env, undefined)
 
   // 子进程失败/超时也要清理临时文件

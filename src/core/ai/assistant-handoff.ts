@@ -85,11 +85,20 @@ export function assistantHandoffItemIds(
   return out
 }
 
-/** T3 `withInlineContext` 等价：把交接文本放在当轮用户输入前，不另起模型调用 */
-export function withAssistantInlineContext<T extends { system?: string; user: string }>(prompt: T, context: string): T {
+/**
+ * 交接文本走独立上下文通道（不拼进用户原文，不另起模型调用）；
+ * 各提供方按能力把它放进 system/context 或结构化附件。
+ */
+export function withAssistantContext<T extends { system?: string; user: string; context?: string }>(prompt: T, context: string): T {
   if (context === '') return prompt
-  return { ...prompt, user: `${context}\n\nUser message:\n${prompt.user}` }
+  const next = prompt.context !== undefined && prompt.context !== ''
+    ? `${prompt.context}\n\n${context}`
+    : context
+  return { ...prompt, context: next }
 }
+
+/** @deprecated 保留导出名兼容旧调用；行为已改为独立上下文，不再修改 user。 */
+export const withAssistantInlineContext = withAssistantContext
 
 function byteLength(text: string): number {
   return new TextEncoder().encode(text).length

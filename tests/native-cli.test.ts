@@ -179,7 +179,8 @@ test('Codex CLI 原生：新建捕获 thread_id、续接 exec resume 不传 resu
   assert.equal(calls, 1)
   assert.deepEqual(create.scopes, ['codex-cli\ncodex:cfg-a\nlib-a'])
   assert.equal(create.calls[0]!.opts.cwd, nativeCwd)
-  assert.equal(create.calls[0]!.opts.input, 'SYS\n\nFULL-HISTORY')
+  assert.equal(create.calls[0]!.opts.input, 'FULL-HISTORY')
+  assert.ok(create.calls[0]!.args.some(arg => arg.startsWith('developer_instructions=') && arg.includes('SYS')))
   assert.ok(create.calls[0]!.args.includes('--sandbox'))
   assert.ok(create.calls[0]!.args.includes('read-only'))
 
@@ -193,7 +194,8 @@ test('Codex CLI 原生：新建捕获 thread_id、续接 exec resume 不传 resu
     assert.ok(args.includes('mcp_servers.qua.url=http://127.0.0.1:9/mcp'))
     assert.equal(opts.env?.QUA_API_TOKEN, 'tok-current')
     assert.equal(args.some(a => a.includes('tok-current')), false)
-    assert.equal(opts.input, 'SYS\n\nINCREMENT-ONLY')
+    assert.equal(opts.input, 'INCREMENT-ONLY')
+    assert.ok(args.some(arg => arg.startsWith('developer_instructions=') && arg.includes('SYS')))
     return {
       ok: true, code: 0, stderr: '',
       stdout: [
@@ -233,7 +235,8 @@ test('Claude CLI 原生：--session-id 捕获 init session_id、--resume + snaps
     assert.equal(args[args.indexOf('--system-prompt-snapshot') + 1], 'off')
     assert.ok(args.includes('--strict-mcp-config'))
     assert.ok(args.includes('--mcp-config'))
-    assert.equal(opts.input, 'SYS\n\nFULL-HISTORY')
+    assert.equal(opts.input, 'FULL-HISTORY')
+    assert.ok(args.includes('--append-system-prompt-file'))
     return {
       ok: true, code: 0, stderr: '',
       stdout: [
@@ -247,15 +250,17 @@ test('Claude CLI 原生：--session-id 捕获 init session_id、--resume + snaps
   assert.equal(created.session?.status, 'created')
   assert.equal(created.session?.provider, 'claude-cli')
   assert.equal(created.session?.nativeId, 'claude_new')
-  assert.equal(create.tempFiles.length, 1)
-  assert.equal(create.tempFiles[0]!.content.includes('tok-current'), false)
+  assert.ok(create.tempFiles.length >= 2)
+  assert.equal(create.tempFiles.some(file => file.content.includes('tok-current')), false)
+  assert.ok(create.tempFiles.some(file => file.content.includes('SYS')))
 
   const resume = makeOps(({ args, opts }) => {
     const at = args.indexOf('--resume')
     assert.ok(at >= 0)
     assert.equal(args[at + 1], 'native-old')
     assert.equal(args[args.indexOf('--system-prompt-snapshot') + 1], 'off')
-    assert.equal(opts.input, 'SYS\n\nINCREMENT-ONLY')
+    assert.equal(opts.input, 'INCREMENT-ONLY')
+    assert.ok(args.includes('--append-system-prompt-file'))
     assert.equal(opts.env?.QUA_API_TOKEN, 'tok-current')
     return {
       ok: true, code: 0, stderr: '',
@@ -310,7 +315,9 @@ test('OpenCode CLI 原生：新建捕获 sessionID；续接先按 ID 查 session
     assert.equal(args[0], 'run')
     assert.equal(args.includes('--session'), false)
     assert.equal(opts.input, undefined)
-    assert.equal(args[args.length - 1], 'SYS\n\nFULL-HISTORY')
+    assert.equal(args[args.length - 1], 'FULL-HISTORY')
+    const config = JSON.parse(opts.env?.OPENCODE_CONFIG_CONTENT ?? '{}') as { instructions?: string[] }
+    assert.ok(Array.isArray(config.instructions) && config.instructions.length > 0)
     return {
       ok: true, code: 0, stderr: '',
       stdout: [
@@ -347,7 +354,7 @@ test('OpenCode CLI 原生：新建捕获 sessionID；续接先按 ID 查 session
     const at = args.indexOf('--session')
     assert.ok(at >= 0)
     assert.equal(args[at + 1], 'native-old')
-    assert.equal(args[args.length - 1], 'SYS\n\nINCREMENT-ONLY')
+    assert.equal(args[args.length - 1], 'INCREMENT-ONLY')
     return {
       ok: true, code: 0, stderr: '',
       stdout: [
@@ -474,7 +481,8 @@ test('Pi CLI 原生：新建去 --no-session 捕获 header id；续接用 --sess
   const create = makeOps(({ args, opts }) => {
     assert.equal(args.includes('--no-session'), false)
     assert.equal(args.includes('--session'), false)
-    assert.equal(opts.input, 'SYS\n\nFULL-HISTORY')
+    assert.equal(opts.input, 'FULL-HISTORY')
+    assert.ok(args.includes('--append-system-prompt'))
     return {
       ok: true, code: 0, stderr: '',
       stdout: [
@@ -498,7 +506,8 @@ test('Pi CLI 原生：新建去 --no-session 捕获 header id；续接用 --sess
     assert.ok(at >= 0)
     assert.equal(args[at + 1], 'native-old')
     assert.equal(args.includes('--session-id'), false)
-    assert.equal(opts.input, 'SYS\n\nINCREMENT-ONLY')
+    assert.equal(opts.input, 'INCREMENT-ONLY')
+    assert.ok(args.includes('--append-system-prompt'))
     return {
       ok: true, code: 0, stderr: '',
       stdout: [
@@ -534,7 +543,7 @@ test('DeepSeek Harness CLI 原生：新建/续接 --session-id，捕获 session 
     assert.equal(args[4], '--json')
     assert.equal(args.includes('--session-id'), false)
     assert.equal(opts.input, undefined)
-    assert.equal(args[args.length - 1], 'SYS\n\nFULL-HISTORY')
+    assert.equal(args[args.length - 1], 'FULL-HISTORY')
     return {
       ok: true, code: 0, stderr: '',
       stdout: '{"type":"session","sessionId":"session-new"}\n{"type":"final","text":"dsh 新答"}\n',
@@ -547,6 +556,8 @@ test('DeepSeek Harness CLI 原生：新建/续接 --session-id，捕获 session 
   assert.equal(created.session?.nativeId, 'session-new')
   assert.equal(create.tempFiles.length, 1)
   assert.equal(create.tempFiles[0]!.content.includes('tok-current'), false)
+  assert.match(create.tempFiles[0]!.content, /personaSuffix:/)
+  assert.ok(create.tempFiles[0]!.content.includes('SYS'))
   assert.equal(create.calls[0]!.opts.env?.QUA_API_TOKEN, 'tok-current')
 
   const resume = makeOps(({ args, opts }) => {
@@ -556,7 +567,7 @@ test('DeepSeek Harness CLI 原生：新建/续接 --session-id，捕获 session 
     const at = args.indexOf('--session-id')
     assert.ok(at >= 0)
     assert.equal(args[at + 1], 'native-old')
-    assert.equal(args[args.length - 1], 'SYS\n\nINCREMENT-ONLY')
+    assert.equal(args[args.length - 1], 'INCREMENT-ONLY')
     assert.equal(opts.input, undefined)
     return {
       ok: true, code: 0, stderr: '',
@@ -591,7 +602,8 @@ test('Oh My Pi CLI 原生：新建/续接 --resume、无 --no-session、header i
     assert.equal(args[0], '--mode')
     assert.equal(args.includes('--no-session'), false)
     assert.equal(args.includes('--resume'), false)
-    assert.equal(opts.input, 'SYS\n\nFULL-HISTORY')
+    assert.equal(opts.input, 'FULL-HISTORY')
+    assert.ok(args.includes('--append-system-prompt'))
     return {
       ok: true, code: 0, stderr: '',
       stdout: [
@@ -619,7 +631,8 @@ test('Oh My Pi CLI 原生：新建/续接 --resume、无 --no-session、header i
     const at = args.indexOf('--resume')
     assert.ok(at >= 0)
     assert.equal(args[at + 1], 'native-old')
-    assert.equal(opts.input, 'SYS\n\nINCREMENT-ONLY')
+    assert.equal(opts.input, 'INCREMENT-ONLY')
+    assert.ok(args.includes('--append-system-prompt'))
     return {
       ok: true, code: 0, stderr: '',
       stdout: [

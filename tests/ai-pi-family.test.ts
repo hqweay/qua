@@ -497,8 +497,11 @@ test('runAgentChat：Pi 临时扩展与 OMP 工作目录 MCP 配置写入、toke
   assert.equal(failedPiCall.args.includes('builtin:mcp'), false)
   assert.equal(failedPiCall.args.includes('-e'), false)
   assert.equal(failedPiCall.opts.env, undefined)
-  assert.equal(failedPiCall.opts.input, `hi\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`)
-  assert.equal(failedPiCall.opts.input?.includes(QUA_TOKEN), false, '降级提示不含 token')
+  assert.equal(failedPiCall.opts.input, 'hi')
+  const piSystemIdx = failedPiCall.args.indexOf('--append-system-prompt')
+  assert.ok(piSystemIdx >= 0)
+  assert.equal(failedPiCall.args[piSystemIdx + 1], AGENT_MCP_UNAVAILABLE_NOTE)
+  assert.equal(failedPiCall.args.join(' ').includes(QUA_TOKEN), false, '降级提示不含 token')
 
   // 工作目录 MCP 文件写失败：不传 token env；--only-mcp 仍过滤掉用户其他服务器
   const failedWork = makeOps({
@@ -515,8 +518,13 @@ test('runAgentChat：Pi 临时扩展与 OMP 工作目录 MCP 配置写入、toke
   assert.deepEqual(degradedOmp, { ok: true, text: 'OMP' })
   assert.deepEqual(failedWork.runLog[0]!.opts.env, { PI_AUTO_QA: '0' })
   assert.ok(failedWork.runLog[0]!.args.includes('--only-mcp=qua'))
-  assert.equal(failedWork.runLog[0]!.opts.input, `hi\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`)
-  assert.equal(failedWork.runLog[0]!.opts.input?.includes(QUA_TOKEN), false, '降级提示不含 token')
+  assert.equal(failedWork.runLog[0]!.opts.input, 'hi')
+  const ompSystemIdx = failedWork.runLog[0]!.args.indexOf('--append-system-prompt')
+  assert.ok(ompSystemIdx >= 0)
+  const ompSystemValue = failedWork.runLog[0]!.args[ompSystemIdx + 1] ?? ''
+  assert.equal(ompSystemValue, failedWork.tempLog.at(-1)!.path, '系统提示走临时文件参数')
+  assert.ok(failedWork.tempLog.at(-1)!.content.includes(AGENT_MCP_UNAVAILABLE_NOTE))
+  assert.equal(failedWork.runLog[0]!.args.join(' ').includes(QUA_TOKEN), false, '降级提示不含 token')
 })
 
 test('Pi/OMP 流解码：text/thinking 增量、最终答案、工具事件、错误与重试恢复、纯文本回退', () => {

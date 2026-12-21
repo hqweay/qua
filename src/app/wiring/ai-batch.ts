@@ -68,7 +68,7 @@ import {
   type DelegatedTaskStatusView, type DelegatedTaskTarget, type DelegatedWakePayload,
 } from '../../core/ai/delegation.ts'
 import {
-  assistantHandoffItemIds, buildAssistantHandoff, withAssistantInlineContext,
+  assistantHandoffItemIds, buildAssistantHandoff, withAssistantContext,
   type AssistantHandoffPlan,
 } from '../../core/ai/assistant-handoff.ts'
 import {
@@ -234,6 +234,7 @@ interface Deps extends Omit<BatchWriter, 'send'> {
     nativeSession?: AgentNativeSessionRequest,
     carryover?: { libraryId: string; conversationId: string },
     delegation?: { sessionId: string; libraryId: string; allow: boolean; parentSessionId?: string; parentTaskId?: string },
+    context?: string,
   ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null>
   /** 当前活动会话绑定（领取断线/重启后未送达的委派完成通知） */
   bindDelegation?: (info: { sessionId: string; libraryId: string }) => void
@@ -2428,10 +2429,11 @@ export function batchEntry(d: Deps): AssistantEntry {
       nativeSession?: AgentNativeSessionRequest,
       carryover?: { libraryId: string; conversationId: string },
       delegation?: { sessionId: string; libraryId: string; allow: boolean; parentSessionId?: string; parentTaskId?: string },
+      context?: string,
     ): Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null> =>
       d.ask(
         { config: route.config, model: route.model }, system, user, runId, reasoning, json,
-        mcpScope, images, stream, proposal, route.intent, nativeSession, carryover, delegation,
+        mcpScope, images, stream, proposal, route.intent, nativeSession, carryover, delegation, context,
       )
     const reasoningNow = (): AssistantReasoningState | null => {
       const route = routeNow()
@@ -2547,12 +2549,13 @@ export function batchEntry(d: Deps): AssistantEntry {
         },
       }
     }
-    function withNativePrompt<T extends { system?: string; user: string }>(plan: NativeAskPlan | null, prompt: T): T {
+    function withNativePrompt<T extends { system?: string; user: string; context?: string }>(plan: NativeAskPlan | null, prompt: T): T {
       if (!plan) return prompt
-      const next = withAssistantInlineContext(prompt, plan.handoff.context)
+      const next = withAssistantContext(prompt, plan.handoff.context)
       const resumePrompt = {
         user: next.user,
         ...(typeof next.system === 'string' && next.system !== '' ? { system: next.system } : {}),
+        ...(typeof next.context === 'string' && next.context !== '' ? { context: next.context } : {}),
       }
       plan.request = { ...plan.request, resumePrompt }
       return next
@@ -3313,7 +3316,7 @@ export function batchEntry(d: Deps): AssistantEntry {
             reply = await askRoute(
               route, steeredPrompt.system, steeredPrompt.user, runId,
               frozenReasoning || undefined, true, 'none', undefined, Boolean(d.onStream),
-              undefined, nativePlan?.request,
+              undefined, nativePlan?.request, undefined, undefined, steeredPrompt.context,
             )
           } catch (error) {
             stopStream()
@@ -3562,19 +3565,25 @@ export function batchEntry(d: Deps): AssistantEntry {
         plan ? plan.pendingSubagentResults : subagentResultsNow()
       const recordInjectedSubagentResults = (
         plan: NativeAskPlan | null,
-        promptUser: string,
+        prompt: { user: string; context?: string },
         results: readonly import('../../core/ai/subagent-context.ts').SubagentPromptResult[],
       ) => {
         if (!plan || results.length === 0) return
         let listed: unknown[] = []
-        try {
-          const parsed: unknown = JSON.parse(promptUser)
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            const rows = (parsed as { subagentResults?: unknown }).subagentResults
-            if (Array.isArray(rows)) listed = rows
+        for (const raw of [prompt.context, prompt.user]) {
+          if (typeof raw !== 'string' || raw.trim() === '') continue
+          try {
+            const parsed: unknown = JSON.parse(raw)
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              const rows = (parsed as { subagentResults?: unknown }).subagentResults
+              if (Array.isArray(rows)) {
+                listed = rows
+                break
+              }
+            }
+          } catch {
+            /* 非 JSON 载荷不在其中 */
           }
-        } catch {
-          listed = []
         }
         const keys = results.filter(result => listed.some(item => {
           if (!item || typeof item !== 'object') return false
@@ -3743,6 +3752,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           const reply = await askRoute(
             route, chatPrompt.system, chatPrompt.user, runId, frozenReasoning || undefined,
             false, mcpScope, images, Boolean(d.onStream), proposal, nativePlan?.request, carryover, delegation,
+            chatPrompt.context,
           )
           if (phase !== run) return
           const completedAt = Date.now()
@@ -3843,7 +3853,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           chat = steers?.length
             ? buildAssistantSteeredChatInput(question, nativePlan ? [] : frozenTurns, context, steers)
             : assistantChatInput(question, nativePlan ? [] : frozenTurns, context)
-          recordInjectedSubagentResults(nativePlan, chat.prompt.user, subagentResults)
+          recordInjectedSubagentResults(nativePlan, chat.prompt, subagentResults)
         } catch (e) {
           return failSetup(assistantError(e))
         }
@@ -3883,7 +3893,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           chat = steers?.length
             ? buildAssistantSteeredChatInput(question, nativePlan ? [] : frozenTurns, context, steers)
             : assistantChatInput(question, nativePlan ? [] : frozenTurns, context)
-          recordInjectedSubagentResults(nativePlan, chat.prompt.user, subagentResults)
+          recordInjectedSubagentResults(nativePlan, chat.prompt, subagentResults)
         } catch (e) {
           return failSetup(assistantError(e))
         }
@@ -3898,7 +3908,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         return
       }
       let input: AssistantPrompt
-      let askPrompt: { system: string; user: string }
+      let askPrompt: { system: string; user: string; context?: string }
       try {
         if (includedIssues) return compose(t('ui.ai.batch.scope'))
         if (missingText) return compose(t('ui.ai.batch.changed'))
@@ -3940,7 +3950,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         const steeredInput = steers?.length
           ? withAssistantSteerPrompt(input, steers, 'qa', 65536)
           : input
-        recordInjectedSubagentResults(nativePlan, steeredInput.prompt.user, subagentResults)
+        recordInjectedSubagentResults(nativePlan, steeredInput.prompt, subagentResults)
         askPrompt = steeredInput.prompt
       } catch (e) {
         return failSetup(assistantError(e))
@@ -3987,6 +3997,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         const reply = await askRoute(
           route, askPrompt.system, askPrompt.user, runId, frozenReasoning || undefined,
           true, 'none', undefined, Boolean(d.onStream), undefined, nativePlan?.request, carryover, batchDelegation,
+          askPrompt.context,
         )
         if (phase !== run) return
         const completedAt = Date.now()

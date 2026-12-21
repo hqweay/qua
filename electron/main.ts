@@ -1674,6 +1674,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     typeof r.model !== 'string' ||
     typeof r.user !== 'string' ||
     (r.reasoning !== undefined && typeof r.reasoning !== 'string') ||
+    (r.context !== undefined && typeof r.context !== 'string') ||
     (r.stream !== undefined && typeof r.stream !== 'boolean') ||
     (r.proposal !== undefined && typeof r.proposal !== 'boolean')
   ) {
@@ -1890,6 +1891,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             model: r.model,
             user: r.user,
             ...(typeof r.system === 'string' ? { system: r.system } : {}),
+            ...(typeof r.context === 'string' && r.context !== '' ? { context: r.context } : {}),
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
             ...(mode !== undefined ? { mode } : {}),
             ...(nativeSession !== undefined ? { nativeSession } : {}),
@@ -1912,6 +1914,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             model: r.model,
             user: r.user,
             ...(typeof r.system === 'string' ? { system: r.system } : {}),
+            ...(typeof r.context === 'string' && r.context !== '' ? { context: r.context } : {}),
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
             ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
@@ -1933,6 +1936,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             user: r.user,
             ...(images.length ? { images } : {}),
             ...(typeof r.system === 'string' ? { system: r.system } : {}),
+            ...(typeof r.context === 'string' && r.context !== '' ? { context: r.context } : {}),
             ...(r.json === true ? { json: true } : {}),
             ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),

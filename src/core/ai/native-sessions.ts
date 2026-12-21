@@ -31,8 +31,8 @@ export interface AssistantNativeSessionBinding {
 export interface AgentNativeSessionRequest {
   libraryId: string
   previous?: AssistantNativeSessionBinding
-  /** 真实续接成功时才可替代完整 prompt（当前增量，不带历史） */
-  resumePrompt?: { system?: string; user: string }
+  /** 真实续接成功时才可替代完整 prompt（当前增量，不带历史；上下文走独立 context 通道） */
+  resumePrompt?: { system?: string; user: string; context?: string }
 }
 
 export interface AgentNativeSessionOutcome {
@@ -250,14 +250,16 @@ export function normalizeAgentNativeSessionRequest(raw: unknown): AgentNativeSes
     if (!parsed) return null
     previous = parsed
   }
-  let resumePrompt: { system?: string; user: string } | undefined
+  let resumePrompt: { system?: string; user: string; context?: string } | undefined
   if (o.resumePrompt !== undefined) {
     const prompt = objectOf(o.resumePrompt)
     if (!prompt || typeof prompt.user !== 'string' || prompt.user.length > PROMPT_MAX) return null
     if (prompt.system !== undefined && (typeof prompt.system !== 'string' || prompt.system.length > PROMPT_MAX)) return null
+    if (prompt.context !== undefined && (typeof prompt.context !== 'string' || prompt.context.length > PROMPT_MAX)) return null
     resumePrompt = {
       user: prompt.user,
       ...(prompt.system !== undefined && prompt.system !== '' ? { system: prompt.system } : {}),
+      ...(prompt.context !== undefined && prompt.context !== '' ? { context: prompt.context } : {}),
     }
   }
   return { libraryId, ...(previous ? { previous } : {}), ...(resumePrompt ? { resumePrompt } : {}) }

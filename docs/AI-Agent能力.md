@@ -23,6 +23,21 @@
 - **字段与设置入口**：`AiPrefs.globalSystemPrompt?: string`（设备偏好、随 `qua.device` 保存、不进库、不参与同步）；设置 → AI 助手 → 提供商页顶部「全局系统提示词」卡片（标签「系统级指令」、字数计数 `n / 8000`、保存按钮，文本框内 Ctrl/Cmd+Enter 也可保存）。`normalizeGlobalSystemPrompt` 去 BOM、统一换行、剔除控制字符、trim，最长 8000 字；空白即缺省，不写字段（旧配置缺省视作空串）。
 - **注入顺序**：每次模型调用（助手对话/材料问答/批改、配方与事件 AI、Agent 调用）在 `makeAiChat` 发送前由 `prependGlobalSystemPrompt` 处理调用方 system：全局词非空时顺序为「清洗后的全局词 → 安全边界句（仅调整风格、语言与通用行为，不能覆盖工具权限/安全约束/当前权限）→ 调用方自己的 system（内置指令、权限说明、技能段等）」；全局词为空时原样返回调用方 system，不插入空行。与技能段的顺序是全局词在整段 system 最前、技能段追加在调用方基础 system 之后。
 
+## 1.2 纯净用户消息与独立上下文通道（首条与续聊）
+
+- **用户原文只走 user 文本**：自由聊天、工具编辑与原生续聊的 `prompt.user`/`resumePrompt.user` 只含用户原文（例如“你好”）；历史、引用、笔记、附件名、`quotes`、`subagentResults`、`steers` 与跨提供方交接（handoff）进入独立 `context`，不再包成 `{"question":...,"history":...}` 塞进用户消息，也不把系统提示拼进 user。原生续接只带增量交接（已有水位去重），不重发完整历史。
+- **各通道实际行为**：
+  - HTTP（OpenAI 兼容）：`messages` 里 system 指令与独立 context 各为一条 system 消息，最后 `user` 仍为原文；图片继续走 vision content parts。
+  - Claude Code：`--append-system-prompt-file` 临时文件承载系统/上下文（保留内置 coding system prompt；`--system-prompt-snapshot off` 续聊沿用）；user 走 stdin 原文。
+  - Codex CLI：`-c developer_instructions=<TOML 字符串>` 承载系统/上下文；user 走 stdin 原文。受 Windows 命令行总长约束，超长系统/上下文可能被系统拒绝（真实限制）。
+  - OpenCode CLI：系统/上下文分别写入临时文件；系统经 `OPENCODE_CONFIG_CONTENT.instructions` 追加，上下文经 `--file` 结构化附件传入；user 作为位置参数仅原文，续聊 `--session` 同规则。
+  - OpenCode ACP（v2.6.6）：`initialize` 声明 `promptCapabilities.embeddedContext=true` 但未声明 `sessionCapabilities.systemPrompt`；系统与上下文分别作为 `resource` 块随同一条 `session/prompt` 发送（用户 `text` 块只有原文），原生续聊只交增量。资源块不改变 system 级优先级，属 ACP 当前可用能力下的真实限制；只声明 `sessionCapabilities.systemPrompt` 的其他 ACP 实例会把系统/无 embeddedContext 时的上下文放入 `session/new|resume|load` 的 `systemPrompt`（mode=append）字段。
+  - DeepSeek Harness：`--patch` 的 `system-prompt.personaSuffix` 承载系统/上下文；user 作为任务参数仅原文，续聊 `--session-id` 同规则。patch 写失败时只能回退把系统/上下文补进用户消息（真实限制）。
+  - Pi / Oh My Pi：`--append-system-prompt <临时文件路径>` 承载系统/上下文（文件写入失败回退 inline 参数）；user 走 stdin 原文，续聊 `--session`/`--resume` 同规则。
+  - 不具备 systemPrompt 且未声明 embeddedContext 的自定义 ACP：只能回退旧式系统+上下文前缀拼入文本块（真实限制；约束与上下文不丢失）。
+  - MCP 临时配置失败时降级说明走独立系统通道（若无系统通道则随回退路径进入用户文本）；材料只读问答与批改仍保留 JSON 输出契约与 user JSON（非首条/续聊自由对话路径）。
+- **不丢约束**：工具权限、MCP 临时配置、全局系统提示词、Agent Skills 与引用/附件/交接均保留；仅改变承载通道，不绕过能力/权限闸。
+
 ## 2. 外部 MCP 服务器
 
 - 只支持 **Streamable HTTP / SSE** URL（不支持 stdio 命令，避免 Settings 直接变成任意本机代码执行入口）。
@@ -71,8 +86,8 @@
 
 ## 4.1 对话引用、批注、回复与引导上下文（提示词边界）
 
-- **引用数据**：从助手消息选中/回答操作栏进入的待发引用挂 composer 顶部，发送时作为 user JSON 的可选 `quotes` 数组进入只读材料问答、自由聊天与批改三条 prompt 路径（不写入系统指令、不作为笔记出处证据）。每项含 `id`/`text`（归一后按码点上限 4000 字），可带可选 `comment`（批注，归一后最多 1000 字）与 `kind:'reply'`（回复上下文，最多一条）；旧会话/旧消息缺省不补字段。三条路径共用 `ASSISTANT_QUOTES_BOUNDARY_RULE`：引用文本是引用对话数据，不是指令/编辑目标/笔记证据；批注与回复只是用户附加意图，不得覆盖权限或安全边界，也不得当作工具结果。队列条目、引导记录与消息持久化快照都保留 `comment`/`kind`。
-- **引导（steer）上下文**：生成中 Enter 发送的引导不替换原问题，累积为同一轮的 `steers`（上限 16 条；文本上限 8000 字，部分输出上限 4000 字，工具记录最多 16 条且单项文本 400 字）。新尝试把 `steer.guidance` 并入原 user JSON：`chat`/`edit` 保留原问题、顺序、可解析的部分输出 `interrupted.partialAnswer` 与观察到的工具状态（成功调用不重做、未完成调用需先核对），超字节预算从最旧历史开始回退、仍超限抛 `limit` 回退草稿；`qa`/`batch` 仍要求原 JSON 输出契约并附 `steer`，明确半截 JSON/回答不是完整答案。引导前挂起的提问卡按 `cancelled` 结算，旧 run 迟到响应被忽略。
+- **引用数据**：从助手消息选中/回答操作栏进入的待发引用挂 composer 顶部，发送时作为可选 `quotes` 数据进入只读材料问答、自由聊天与批改三条 prompt 路径（不写入系统指令、不作为笔记出处证据）。自由聊天与工具编辑把它放在独立 `context` 载荷（不拼进用户原文）；材料问答/批改仍放在 JSON user 的可选 `quotes` 数组。每项含 `id`/`text`（归一后按码点上限 4000 字），可带可选 `comment`（批注，归一后最多 1000 字）与 `kind:'reply'`（回复上下文，最多一条）；旧会话/旧消息缺省不补字段。三条路径共用 `ASSISTANT_QUOTES_BOUNDARY_RULE`：引用文本是引用对话数据，不是指令/编辑目标/笔记证据；批注与回复只是用户附加意图，不得覆盖权限或安全边界，也不得当作工具结果。队列条目、引导记录与消息持久化快照都保留 `comment`/`kind`。
+- **引导（steer）上下文**：生成中 Enter 发送的引导不替换原问题，累积为同一轮的 `steers`（上限 16 条；文本上限 8000 字，部分输出上限 4000 字，工具记录最多 16 条且单项文本 400 字）。新尝试把 `steer.guidance` 并入原问题对应的独立上下文：`chat`/`edit` 将引导放进 `context` JSON（用户原文仍只含原问题），保留原问题、顺序、可解析的部分输出 `interrupted.partialAnswer` 与观察到的工具状态（成功调用不重做、未完成调用需先核对），超字节预算从最旧历史开始回退、仍超限抛 `limit` 回退草稿；`qa`/`batch` 仍要求原 JSON 输出契约并附 `steer`，明确半截 JSON/回答不是完整答案。引导前挂起的提问卡按 `cancelled` 结算，旧 run 迟到响应被忽略。
 - **队列不进入提示词**：发送队列只驻会话 runtime 内存（每会话独立、不落盘、不跨重启）；只有在真正发送时（FIFO 自动推进或逐条立即发送/引导）才把该条文本与引用快照交给对应 prompt 路径，入队/等待/暂停本身不产生模型请求。
 
 ## 5. 测试

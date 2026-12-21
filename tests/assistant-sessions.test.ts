@@ -514,7 +514,7 @@ test('中断轮次呈现：中文字典明确提示且不作为模型上下文�
     assert.match(en, new RegExp("'" + key.replace(/\./g, '\\.') + "'"), '英文字典包含归属阻断提示')
   }
   const prompt = assistantChatInput('新问题', [{ question: '旧问题', text: '', interrupted: true }], { libraryId: 'lib-a' })
-  const user = JSON.parse(prompt.prompt.user) as Record<string, unknown>
-  assert.equal('history' in user, false, '中断轮次不作为模型上下文')
+  assert.equal(prompt.prompt.user, '新问题')
+  assert.equal(prompt.prompt.context, undefined, '中断轮次不作为模型上下文')
   assert.equal(prompt.history.length, 0)
 })

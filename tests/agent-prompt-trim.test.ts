@@ -26,7 +26,7 @@ test('合成样例：助手提示精简不重复工具清单/schema，保留权�
   const quotes = [{ id: 'q1', text: '用户选中引用的一段话', comment: '批注' }]
   const question = '给我的页面 @暗黑灯火 添加 番剧标签 并填入番剧标签的标签属性'
   const edit = assistantChatInput(question, [], { references: refs, quotes, tools: { scope: 'write', edit: true } })
-  const editBytes = sizeOf(edit.prompt.system + edit.prompt.user)
+  const editBytes = sizeOf(edit.prompt.system + edit.prompt.user + (edit.prompt.context ?? ''))
   assert.ok(editBytes < 3500, `编辑 prompt 保持精简：${editBytes}B`)
   assert.doesNotMatch(edit.prompt.system, /qua_find_blocks|qua_ensure_property|qua_create_page|qua_rename_property/, '不枚举全量工具名')
   assert.doesNotMatch(edit.prompt.system, /inputSchema|"properties"/, '文本提示不内嵌工具 schema')
@@ -35,10 +35,10 @@ test('合成样例：助手提示精简不重复工具清单/schema，保留权�
   assert.match(edit.prompt.system, /shell, terminal, curl, scripts or built-in web tools/)
   assert.match(edit.prompt.system, /Never invent ids/)
   assert.match(edit.prompt.system, /2-5 tool calls/)
-  const user = JSON.parse(edit.prompt.user) as { question: string; references: unknown[]; quotes: unknown[] }
-  assert.equal(user.question, question)
-  assert.deepEqual(user.references, refs)
-  assert.deepEqual(user.quotes, quotes)
+  assert.equal(edit.prompt.user, question)
+  const ctx = JSON.parse(edit.prompt.context ?? '{}') as { references: unknown[]; quotes: unknown[] }
+  assert.deepEqual(ctx.references, refs)
+  assert.deepEqual(ctx.quotes, quotes)
 
   const proposal = assistantChatInput(question, [], { references: refs, tools: { scope: 'write', edit: true, proposal: true } })
   assert.match(proposal.prompt.system, /requires user approval/)
@@ -127,10 +127,12 @@ test('降级明确：MCP 临时配置写失败时提示明说工具不可用且�
   const url = 'http://127.0.0.1:31415/mcp'
   const token = 'degraded-secret-token'
   const seenInputs: (string | undefined)[] = []
+  const seenArgs: (readonly string[])[] = []
   const ops = {
     env: {},
     resolveExecutable: () => '/opt/claude',
-    run: async (_file: string, _args: readonly string[], opts: { input?: string }) => {
+    run: async (_file: string, args: readonly string[], opts: { input?: string }) => {
+      seenArgs.push(args)
       seenInputs.push(opts.input)
       return { ok: true, code: 0, stdout: 'answer\n', stderr: '' }
     },
@@ -153,7 +155,12 @@ test('降级明确：MCP 临时配置写失败时提示明说工具不可用且�
     mcp: { url, token },
   }, ops)
   assert.deepEqual(result, { ok: true, text: 'answer' })
-  assert.equal(seenInputs[0], `SYS\n\nUSER\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`)
-  assert.equal(seenInputs[0]?.includes(token), false)
-  assert.equal(seenInputs[0]?.includes(url), false)
+  assert.equal(seenInputs[0], 'USER', '用户消息不含系统/降级说明')
+  const flag = seenArgs[0]!.indexOf('--append-system-prompt')
+  assert.ok(flag >= 0, '临时文件写失败时系统提示回退为参数')
+  const systemArg = seenArgs[0]![flag + 1]!
+  assert.ok(systemArg.includes('SYS'))
+  assert.ok(systemArg.includes(AGENT_MCP_UNAVAILABLE_NOTE))
+  assert.equal(systemArg.includes(token), false)
+  assert.equal(systemArg.includes(url), false)
 })

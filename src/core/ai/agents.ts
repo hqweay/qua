@@ -20,6 +20,7 @@ import { resolveAcpRoute } from './acp-route.ts'
 import { runAcpConversation } from './acp-chat.ts'
 import { isAiQuotaText, isAiTimeoutText, isTransientAiConnectionText, type AiFailure, type AiRunStats } from './provider.ts'
 import { isSafeOpenCodeVariant, openCodeVariantFromOptionId, reasoningCapability } from './reasoning.ts'
+import { combineSystemAndContext, formatPromptContext } from './prompt-context.ts'
 import {
   parseAcpObject,
 } from './acp.ts'
@@ -1354,6 +1355,10 @@ export interface AgentMcpConfig {
 }
 
 export interface AgentChatOptions {
+  /** 独立系统指令（不拼进用户原文） */
+  system?: string
+  /** 独立上下文数据（历史/引用/笔记/交接等；不拼进用户原文） */
+  context?: string
   reasoning?: string
   mcp?: AgentMcpConfig
   /** 启用且权限允许的外部 MCP 服务器（主进程已校验/解析 token；token 仍只进 env） */
@@ -1862,6 +1867,7 @@ function dshInvocationPatch(
   modelToken: string,
   reasoning: string | undefined,
   external: readonly SanitizedExternalMcp[],
+  promptText?: string,
 ): string {
   const selection = dshModelSelection(modelToken)
   const effort = dshReasoningEffort(reasoning)
@@ -1889,7 +1895,10 @@ function dshInvocationPatch(
   }
   items.push(...dshExternalMcpItems(external))
   const mcpPatch = items.length > 0 ? ['- insert:', ...items, ''].join('\n') : ''
-  return `${DSH_HEADLESS_CREDENTIALS_PATCH}${DSH_ASSISTANT_ISOLATION_PATCH}${modelPatch}${mcpPatch}`
+  const systemPatch = promptText !== undefined && promptText.trim() !== ''
+    ? ['- id: system-prompt', '  config:', `    personaSuffix: ${JSON.stringify(promptText)}`, ''].join('\n')
+    : ''
+  return `${DSH_HEADLESS_CREDENTIALS_PATCH}${DSH_ASSISTANT_ISOLATION_PATCH}${systemPatch}${modelPatch}${mcpPatch}`
 }
 
 export function agentChatArgs(
@@ -1932,6 +1941,10 @@ function codexChatPlan(ctx: AgentChatContext): AgentChatPlan {
   const { mcp, external, env, reasoningArgs, modelArgs, options } = ctx
   const native = options?.nativeCli
   const codexArgs: string[] = ['-c', 'web_search=disabled']
+  const developerInstructions = combineSystemAndContext(options?.system, options?.context)
+  if (developerInstructions !== '') {
+    codexArgs.push('-c', `developer_instructions=${JSON.stringify(developerInstructions)}`)
+  }
   if (mcp) {
     // 逐键 -c 不出现引号：Windows 走 .cmd 包装时也不会撞上 cmd 引号拒绝
     codexArgs.push(
@@ -2047,7 +2060,8 @@ function openCodeChatPlan(ctx: AgentChatContext): AgentChatPlan {
 function deepSeekHarnessChatPlan(ctx: AgentChatContext): AgentChatPlan {
   const { modelToken, options, mcp, external, env } = ctx
   const native = options?.nativeCli
-  const patch = dshInvocationPatch(mcp, modelToken, options?.reasoning, external)
+  const promptText = combineSystemAndContext(options?.system, options?.context)
+  const patch = dshInvocationPatch(mcp, modelToken, options?.reasoning, external, promptText)
   return {
     args: [
       '--profile', 'headless', '--json',
@@ -2234,6 +2248,8 @@ export interface AgentChatRequest {
   command?: string
   model: string
   system?: string
+  /** 独立上下文（不拼进用户原文） */
+  context?: string
   user: string
   reasoning?: string
   mcp?: AgentMcpConfig
@@ -2557,6 +2573,8 @@ export interface AcpChatRequest {
   /** 用户选中的原生模式 id；空/缺省不切换（跟随 Agent 当前模式） */
   mode?: string
   system?: string
+  /** 独立上下文（不拼进用户原文） */
+  context?: string
   user: string
   reasoning?: string
   mcp?: AgentMcpConfig
@@ -2595,7 +2613,6 @@ export async function runAcpAgentChat(
     const file = ops.resolveAcpExecutable(resolved.route.command)
     if (!file) return { ok: false, reason: 'no-config' }
     const route = resolved.route
-    const prompt = req.system !== undefined && req.system !== '' ? `${req.system}\n\n${req.user}` : req.user
     const nativeRequest = req.nativeSession
     let stableWorkDir: string | undefined
     let expectedNativeId: string | undefined
@@ -2666,7 +2683,9 @@ export async function runAcpAgentChat(
       args: route.args,
       ...(workDir !== undefined ? { workDir } : {}),
       home: ops.home,
-      prompt,
+      prompt: req.user,
+      ...(typeof req.system === 'string' && req.system !== '' ? { system: req.system } : {}),
+      ...(typeof req.context === 'string' && req.context !== '' ? { context: req.context } : {}),
       modelValue: acpModelConfigValue(req.model),
       ...(typeof req.mode === 'string' && req.mode.trim() !== '' ? { mode: req.mode.trim() } : {}),
       reasoningVariant,
@@ -2774,7 +2793,6 @@ async function runAgentChatBody(
 ): Promise<AgentChatResult> {
   if (req.signal?.aborted) return { ok: false, reason: 'cancelled' }
   const def = agentDefinition(req.agent)
-  const prompt = req.system !== undefined && req.system !== '' ? `${req.system}\n\n${req.user}` : req.user
   const useAcp = req.agent === 'opencode' && typeof ops.runAcp === 'function'
   const nativeRequest = req.nativeSession
   const nativeSupport = nativeRequest !== undefined ? nativeSessionSupport(req.agent, useAcp) : null
@@ -2842,12 +2860,14 @@ async function runAgentChatBody(
     : undefined
   const resumePrompt = nativeRequest?.resumePrompt
   // CLI resume 以原生 flag 明确指向已验证旧会话；失败时 CLI 不并发 prompt、不回退新建。
-  const cliPrompt = nativeCliPlan?.mode === 'resume' && resumePrompt !== undefined
-    ? (resumePrompt.system !== undefined && resumePrompt.system !== ''
-      ? `${resumePrompt.system}\n\n${resumePrompt.user}`
-      : resumePrompt.user)
-    : prompt
+  // 用户原文只放 user；系统指令与上下文走各自提供方的独立通道。
+  const resumeActive = nativeCliPlan?.mode === 'resume' && resumePrompt !== undefined
+  const userPrompt = resumeActive ? resumePrompt.user : req.user
+  const systemPrompt = (resumeActive ? resumePrompt.system : undefined) ?? req.system
+  const contextPrompt = (resumeActive ? resumePrompt.context : undefined) ?? req.context
   const plan = agentChatArgs(req.agent, req.model, {
+    ...(systemPrompt !== undefined && systemPrompt !== '' ? { system: systemPrompt } : {}),
+    ...(contextPrompt !== undefined && contextPrompt !== '' ? { context: contextPrompt } : {}),
     ...(req.reasoning !== undefined ? { reasoning: req.reasoning } : {}),
     ...(req.mcp !== undefined ? { mcp: req.mcp } : {}),
     ...(req.externalMcp !== undefined ? { externalMcp: req.externalMcp } : {}),
@@ -2877,9 +2897,11 @@ async function runAgentChatBody(
   }
   let planArgs: string[] = [...plan.args]
   let mcpDegraded = false
+  let mcpPatchWritten = false
   if (plan.mcpPatch !== undefined) {
     const patchPath = writeTempPlanFile(ops, plan.mcpPatch, 'qua-dsh-mcp')
     if (patchPath !== undefined) {
+      mcpPatchWritten = true
       tempPaths.push(patchPath)
       planArgs = req.agent === 'deepseek-harness'
         ? insertDshPatchArgs(planArgs, patchPath)
@@ -2927,12 +2949,84 @@ async function runAgentChatBody(
     }
     if (!ok) mcpDegraded = true
   }
-  // 临时配置没写成就不注入 MCP 参数与 token env，并在提示里明确降级，避免模型仍宣称工具可用
-  const cliPromptWithNote = mcpDegraded && req.mcp !== undefined
-    ? `${cliPrompt}\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`
-    : cliPrompt
-  const args = plan.promptViaStdin ? planArgs : [...planArgs, cliPromptWithNote]
-  const env = mcpDegraded ? stripMcpEnv(plan.env) : plan.env
+  // 临时配置没写成就不注入 MCP 参数与 token env，并在独立系统通道明确降级，避免模型仍宣称工具可用
+  let finalSystem = systemPrompt
+  let finalContext = contextPrompt
+  if (mcpDegraded && req.mcp !== undefined) {
+    finalSystem = typeof finalSystem === 'string' && finalSystem !== ''
+      ? `${finalSystem}\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`
+      : AGENT_MCP_UNAVAILABLE_NOTE
+  }
+  let promptArgs: string[] = [...planArgs]
+  let promptEnv: Record<string, string> | undefined = mcpDegraded ? stripMcpEnv(plan.env) : plan.env
+  let finalUserPrompt = userPrompt
+  const inlineFallback = (extra: string): void => {
+    if (extra.trim() === '') return
+    finalUserPrompt = `${extra}\n\nUser message:\n${finalUserPrompt}`
+  }
+  if (!useAcp) {
+    if (req.agent === 'deepseek-harness') {
+      // DSH 的系统指令只走 --patch；写入失败时只能在用户消息前补回，避免丢失约束
+      if (plan.mcpPatch !== undefined && !mcpPatchWritten) {
+        inlineFallback(combineSystemAndContext(finalSystem, finalContext))
+      }
+    } else if (req.agent === 'claude' || req.agent === 'pi' || req.agent === 'oh-my-pi') {
+      const combined = combineSystemAndContext(finalSystem, finalContext)
+      if (combined !== '') {
+        const path = writeTempPlanFile(ops, combined, `qua-${req.agent}-system`)
+        if (path !== undefined) {
+          tempPaths.push(path)
+          if (req.agent === 'claude') promptArgs = [...promptArgs, '--append-system-prompt-file', path]
+          else promptArgs = [...promptArgs, '--append-system-prompt', path]
+        } else if (req.agent === 'claude') {
+          promptArgs = [...promptArgs, '--append-system-prompt', combined]
+        } else {
+          promptArgs = [...promptArgs, '--append-system-prompt', combined]
+        }
+      }
+    } else if (req.agent === 'opencode') {
+      let remainingSystem = typeof finalSystem === 'string' ? finalSystem : ''
+      let contextFilePath: string | undefined
+      if (typeof finalContext === 'string' && finalContext.trim() !== '') {
+        const path = writeTempPlanFile(ops, formatPromptContext(finalContext), 'qua-opencode-context')
+        if (path !== undefined) {
+          tempPaths.push(path)
+          contextFilePath = path
+        } else {
+          remainingSystem = combineSystemAndContext(remainingSystem, finalContext)
+        }
+      }
+      if (remainingSystem.trim() !== '') {
+        const path = writeTempPlanFile(ops, remainingSystem, 'qua-opencode-system')
+        if (path !== undefined) {
+          tempPaths.push(path)
+          let config: Record<string, unknown> = {}
+          const raw = promptEnv?.OPENCODE_CONFIG_CONTENT
+          if (typeof raw === 'string' && raw.trim() !== '') {
+            try {
+              const parsed: unknown = JSON.parse(raw)
+              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                config = { ...(parsed as Record<string, unknown>) }
+              }
+            } catch {
+              /* 非法 JSON 退回只含注入指令路径 */
+            }
+          }
+          const existing = config.instructions
+          const list = Array.isArray(existing)
+            ? existing.filter((item): item is string => typeof item === 'string')
+            : typeof existing === 'string' && existing !== '' ? [existing] : []
+          config.instructions = [...list, path]
+          promptEnv = { ...(promptEnv ?? {}), OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }
+        } else {
+          inlineFallback(remainingSystem)
+        }
+      }
+      if (contextFilePath !== undefined) promptArgs = [...promptArgs, '--file', contextFilePath]
+    }
+  }
+  const args = plan.promptViaStdin ? promptArgs : [...promptArgs, finalUserPrompt]
+  const env = promptEnv
   const acpEnv = useAcp ? openCodeAcpEnv(plan.env, req.mcp, req.externalMcp) : undefined
   const acpVariant = useAcp && req.reasoning !== undefined && req.reasoning !== ''
     ? openCodeVariantFromOptionId(req.reasoning)
@@ -3056,7 +3150,9 @@ async function runAgentChatBody(
       ...(acpEnv !== undefined ? { env: acpEnv } : {}),
       ...(workDir !== undefined ? { workDir } : {}),
       home: ops.home,
-      prompt,
+      prompt: req.user,
+      ...(typeof req.system === 'string' && req.system !== '' ? { system: req.system } : {}),
+      ...(typeof req.context === 'string' && req.context !== '' ? { context: req.context } : {}),
       modelValue: acpModelConfigValue(req.model),
       reasoningVariant: acpVariant,
       mcpServers: acpMcpServers(req),
@@ -3098,7 +3194,7 @@ async function runAgentChatBody(
       result = await ops
         .run(file, args, {
           timeoutMs: CLI_CHAT_TIMEOUT_MS,
-          ...(plan.promptViaStdin ? { input: cliPromptWithNote } : {}),
+          ...(plan.promptViaStdin ? { input: finalUserPrompt } : {}),
           ...(env ? { env } : {}),
           ...(workDir !== undefined ? { cwd: workDir } : {}),
           ...(req.signal ? { signal: req.signal } : {}),

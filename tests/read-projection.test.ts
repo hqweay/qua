@@ -162,9 +162,10 @@ test('助手 prompt：结构化节点携带子树与标签/属性，省略源 te
   const chat = assistantChatInput('总结', [], {
     notes: [{ name: '父块', text: '父块', nodes: result.value }],
   })
-  const chatUser = JSON.parse(chat.prompt.user) as { notes: { nodes?: unknown[]; text?: string }[] }
-  assert.equal(chatUser.notes[0]!.nodes?.length, 1)
-  assert.equal(chatUser.notes[0]!.text, undefined)
+  assert.equal(chat.prompt.user, '总结')
+  const chatContext = JSON.parse(chat.prompt.context ?? '{}') as { notes: { nodes?: unknown[]; text?: string }[] }
+  assert.equal(chatContext.notes[0]!.nodes?.length, 1)
+  assert.equal(chatContext.notes[0]!.text, undefined)
   assert.ok(node.children[0]!.view.text === '子块')
   assert.equal(blockTypeOf(f.root), 'outline')
 })

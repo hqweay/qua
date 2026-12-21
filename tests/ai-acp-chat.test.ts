@@ -27,7 +27,7 @@ import {
 } from '../src/core/ai/assistant-agent.ts'
 import { createAssistantSessionRecord, normalizeAssistantSessions } from '../src/core/ai/assistant-sessions.ts'
 import {
-  assistantHandoffItemIds, buildAssistantHandoff, withAssistantInlineContext,
+  assistantHandoffItemIds, buildAssistantHandoff, withAssistantContext,
 } from '../src/core/ai/assistant-handoff.ts'
 import {
   findNativeSessionBinding, upsertNativeSessionBinding, withNativeSessionDeliveredItems,
@@ -1172,7 +1172,14 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
       send({
         jsonrpc: '2.0',
         id,
-        result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } },
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: { resume: {} },
+            promptCapabilities: { embeddedContext: true },
+          },
+        },
       })
       return
     }
@@ -1244,12 +1251,13 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
       libraryId: 'lib-1',
     })
     const handoff = buildAssistantHandoff({ turns, binding: previous })
-    const prompt = withAssistantInlineContext({ user: question }, handoff.context)
+    const prompt = withAssistantContext({ user: question }, handoff.context)
     const result = await runAcpAgentChat({
       instance,
       model: 'default',
       mode: 'plan',
       user: prompt.user,
+      ...(prompt.context !== undefined ? { context: prompt.context } : {}),
       nativeSession: {
         libraryId: 'lib-1',
         ...(previous ? { previous } : {}),
@@ -1282,13 +1290,13 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
   assert.equal(a1.handoff.context, '')
   const b2 = await sendTurn(sharedInstances[1]!, 'Q-TWO')
   assert.equal(b2.handoff.strategy, 'full_thread_summary')
-  assert.match(b2.prompt.user, /Q-ONE/)
-  assert.match(b2.prompt.user, /Q-TWO/)
+  assert.equal(b2.prompt.user, 'Q-TWO', '用户原文不被交接上下文污染')
+  assert.match(b2.prompt.context ?? '', /Q-ONE/)
   const a3 = await sendTurn(sharedInstances[0]!, 'Q-THREE')
   assert.equal(a3.handoff.strategy, 'delta_since_target_last_seen')
-  assert.match(a3.prompt.user, /Q-TWO/)
-  assert.match(a3.prompt.user, /Q-THREE/)
-  assert.doesNotMatch(a3.prompt.user, /Q-ONE/, '回到 A 时只交接遗漏的 B 轮次，不重发全历史')
+  assert.equal(a3.prompt.user, 'Q-THREE')
+  assert.match(a3.prompt.context ?? '', /Q-TWO/)
+  assert.doesNotMatch(a3.prompt.context ?? '', /Q-ONE/, '回到 A 时只交接遗漏的 B 轮次，不重发全历史')
   assert.equal(a3.result.session?.status, 'resumed')
   assert.equal(a3.result.session?.nativeId, 'native-0')
   assert.equal(b2.result.session?.nativeId, 'native-1')
@@ -1300,11 +1308,18 @@ test('同一对话 A→B→A：本地历史保留、各自原生ID、遗漏上�
   })?.nativeId, 'native-1')
   assert.equal(turns.length, 3, '本地历史完整保留')
 
-  const prompts = h.requests.filter(r => r.method === 'session/prompt').map(r => (r.params as { prompt: { text: string }[] }).prompt[0]!.text)
-  assert.equal(prompts.length, 3)
-  assert.match(prompts[1]!, /Context handoff \(full_thread_summary\)/)
-  assert.match(prompts[2]!, /Context handoff \(delta_since_target_last_seen\)/)
-  assert.doesNotMatch(prompts[2]!, /Q-ONE/)
+  const promptBlocks = h.requests.filter(r => r.method === 'session/prompt')
+    .map(r => (r.params as { prompt: { type: string; text?: string; resource?: { text?: string } }[] }).prompt)
+  assert.equal(promptBlocks.length, 3)
+  assert.deepEqual(promptBlocks.map(blocks => blocks[0]), [
+    { type: 'text', text: 'Q-ONE' },
+    { type: 'text', text: 'Q-TWO' },
+    { type: 'text', text: 'Q-THREE' },
+  ], '原生历史用户文本只保留原文')
+  const contextText = promptBlocks.map(blocks => blocks.find(block => block.type === 'resource')?.resource?.text ?? '')
+  assert.match(contextText[1]!, /Context handoff \(full_thread_summary\)/)
+  assert.match(contextText[2]!, /Context handoff \(delta_since_target_last_seen\)/)
+  assert.doesNotMatch(contextText[2]!, /Q-ONE/)
   assert.equal(h.requests.filter(r => r.method === 'session/new').length, 2)
   assert.equal(h.requests.filter(r => r.method === 'session/resume').length, 1)
   assert.equal(h.requests.filter(r => r.method === 'session/set_mode').length, 3)
