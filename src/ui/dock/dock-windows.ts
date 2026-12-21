@@ -101,7 +101,7 @@ export interface DockWindowsDeps {
    * **窗口 body 尾部的挂载区**：宿主固定＝窗口这一块（装配层造同一台组件）。
    * 不传就没有块底栏——窗口与中心段尾必须是同一解剖，这里是唯一的接缝。
    */
-  mountArea: (block: Block) => MountArea
+  mountArea: (block: Block, instanceKey: string) => MountArea
 }
 
 export class DockWindows {
@@ -234,7 +234,7 @@ export class DockWindows {
     /**
      * 段尾挂载区排在身体最后：宿主永远是窗口这一块，不跟上下文展开的临时祖先走。
      */
-    const area = this.deps.mountArea(block)
+    const area = this.deps.mountArea(block, instanceKey)
     body.appendChild(area.root)
     const card = buildDockCard(
       {
