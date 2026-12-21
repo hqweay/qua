@@ -251,9 +251,12 @@ test('编辑工具提示要求先读 schema/read、一次批量写并如实汇�
   for (const [tools, permission] of scopes) {
     const chat = assistantChatInput(question, [], { references, tools })
     const system = chat.prompt.system
-    for (const tool of ['qua_find_blocks', 'qua_get_block', 'qua_ensure_property', 'qua_update_block', 'qua_insert_markdown']) {
+    for (const tool of ['qua_get_block', 'qua_update_block', 'qua_insert_markdown', 'qua_ask_user']) {
       assert.match(system, new RegExp(tool))
     }
+    assert.doesNotMatch(system, /qua_find_blocks|qua_ensure_property|qua_create_page|qua_rename_property/, '文本提示不再枚举全量工具清单')
+    assert.doesNotMatch(system, /inputSchema|"properties"/, '文本提示不内嵌工具 schema')
+    assert.ok(new TextEncoder().encode(system).length < 3000, '编辑 system 提示精简到 3KB 内')
     assert.match(system, /declaredFields/)
     assert.match(system, /tagFields/)
     assert.match(system, /action request/i)

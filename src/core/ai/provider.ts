@@ -69,7 +69,7 @@ export interface AiRunStats {
  */
 export type AiFailure =
   | 'no-config' | 'no-key' | 'auth' | 'bad-model' | 'rate-limited' | 'quota' | 'network' | 'bad-response' | 'timeout'
-  | 'bad-args' | 'reasoning-rejected' | 'connection-interrupted' | 'cancelled'
+  | 'bad-args' | 'reasoning-rejected' | 'mode-unavailable' | 'mode-rejected' | 'connection-interrupted' | 'cancelled'
 
 /** WebSocket 连接达到上限/响应帧超时/流瞬断：可安全换连接重试的封闭判据（不匹配慢超时） */
 const TRANSIENT_AI_CONNECTION_RE = new RegExp(

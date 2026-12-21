@@ -681,6 +681,11 @@ export class LibraryManager {
     return null
   }
 
+  /** 这个窗口现在绑定到哪个库（IPC 归属校验用；窗口销毁后返回 null） */
+  libraryOfSender(senderId: number): string | null {
+    return this.ofContents.get(senderId) ?? null
+  }
+
   /* ------------------------------------------------------------ IPC 路由 */
 
   /**

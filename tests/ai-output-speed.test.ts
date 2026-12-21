@@ -188,7 +188,7 @@ test('消息底部：常驻长行移除，悬停/聚焦时按按钮→本地时�
   const wiring = read('src/app/wiring/ai-batch.ts')
   assert.match(wiring, /advanceFirstOutputAt\(owner\.firstOutputAt, event, now\)/)
   assert.match(wiring, /outputSpeedOf\(\{[\s\S]*?firstOutputAt: owner\.firstOutputAt[\s\S]*?finishedAt,/)
-  assert.match(wiring, /finishLive\(owner, reply\.usage, outputSpeedSource\(target\.config\.agent\), completedAt\)/)
+  assert.match(wiring, /finishLive\(owner, reply\.usage, outputSpeedSource\(route\.kind === 'config' \? route\.agent : undefined\), completedAt\)/)
   assert.match(wiring, /const askedAt = Date\.now\(\)/, '提问时间在发出时采集')
   assert.match(wiring, /askedAt, answeredAt: completedAt,/, '回答时间用真实完成时刻，不复用提问时间')
 })

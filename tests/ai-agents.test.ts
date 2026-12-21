@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  AGENT_MCP_UNAVAILABLE_NOTE,
   agentChatArgs,
   agentConfigId,
   agentLoginArgs,
@@ -1110,7 +1111,7 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
   }, ops)
   assert.deepEqual(dsh, { ok: true, text: 'ok' })
   const dshCall = seen[2]!
-  assert.deepEqual(dshCall.args, ['--profile', 'headless', '--json', '--patch', '/tmp/qua-dsh-mcp-2.yml', 'hi'])
+  assert.deepEqual(dshCall.args, ['--profile', 'headless', '--patch', '/tmp/qua-dsh-mcp-2.yml', '--json', 'hi'])
   assert.deepEqual(dshCall.opts.env, { QUA_API_TOKEN: 'secret-tok' })
   assert.equal(dshCall.args.some((a) => a.includes('secret-tok')), false)
   assert.deepEqual(tempLog.map((e) => ({ op: e.op, path: e.path })), [
@@ -1185,7 +1186,8 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
     mcp: { url: 'http://127.0.0.1:31415/mcp', token: 'secret-tok' },
   }, degrade.ops)
   assert.deepEqual(degraded, { ok: true, text: 'answer' })
-  assert.deepEqual(degrade.runLog[0]!.args, ['--profile', 'headless', '--json', 'hi'])
+  assert.deepEqual(degrade.runLog[0]!.args, ['--profile', 'headless', '--json', `hi\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`])
+  assert.equal(degrade.runLog[0]!.args.join(' ').includes('secret-tok'), false, '降级提示不含 token')
   assert.equal(degrade.runLog[0]!.opts.env, undefined)
   assert.deepEqual(degrade.tempLog, [])
 
@@ -1205,7 +1207,8 @@ test('runAgentChat：把 MCP token env 与思考档传给宿主 ops.run，token 
   assert.deepEqual(degradedClaude, { ok: true, text: 'answer' })
   assert.deepEqual(degradeClaude.runLog[0]!.args, claudeArgs('--strict-mcp-config'))
   assert.equal(degradeClaude.runLog[0]!.opts.env, undefined)
-  assert.equal(degradeClaude.runLog[0]!.opts.input, 'hi')
+  assert.equal(degradeClaude.runLog[0]!.opts.input, `hi\n\n${AGENT_MCP_UNAVAILABLE_NOTE}`)
+  assert.equal(degradeClaude.runLog[0]!.opts.input?.includes('secret-tok'), false, '降级提示不含 token')
   assert.deepEqual(degradeClaude.tempLog, [])
 
   // ops 未提供临时文件 helper：同样降级不阻断聊天

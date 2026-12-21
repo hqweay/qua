@@ -91,11 +91,17 @@ import {
   externalMcpForScope, normalizeExternalMcpServer, normalizeExternalMcpServersPrefs,
   toAgentExternalMcpServers, type AgentExternalMcpServer,
 } from '../src/core/ai/mcp-servers.ts'
-import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAgentChat } from '../src/core/ai/agents.ts'
+import { detectAgents as detectCliAgents, loginAgent as loginCliAgent, runAcpAgentChat, runAgentChat } from '../src/core/ai/agents.ts'
+import { nativeSessionProviderInstance, normalizeAgentNativeSessionRequest, type AgentNativeSessionRequest } from '../src/core/ai/native-sessions.ts'
+import { normalizeAiLateSubagentMessage, type AgentCarryoverContext } from '../src/core/ai/subagent-carryover.ts'
+import { isAcpInstanceId } from '../src/core/ai/acp-registry.ts'
+import { acpRouteIdentity } from '../src/core/ai/acp-route.ts'
 import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
-import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp } from './ai/agents.ts'
+import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, onAcpLateSubagent, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp, probeAcpAgent, releaseAcpCarryovers, resolveRegisteredAcpInstance, syncAcpRegistry } from './ai/agents.ts'
 import type { McpScope } from './mcp.ts'
 import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
+import { createDelegationService, type DelegatedTaskCaller, type DelegatedTaskRunResult, type DelegationService } from './ai/delegation.ts'
+import { childDelegationMcpScope, type DelegatedTaskOwnerCaller, type DelegatedTaskRecord, type DelegatedTaskTarget } from '../src/core/ai/delegation.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
@@ -300,8 +306,25 @@ function resolvePendingApi(id: string, reply: unknown): void {
 let apiTokenStore: ApiTokenStore | null = null
 let apiServer: ApiServer | null = null
 let apiRunning = false
+interface AiMcpTokenEntry {
+  scope: McpScope
+  senderId: number
+  runId: string
+  proposal?: boolean
+  libraryId?: string
+  sessionId?: string
+  /** 仅显式允许委派的助手请求持有；子运行 token 永不携带 */
+  delegation?: { target: DelegatedTaskTarget }
+}
 /** 每个 CLI Agent run 的临时 MCP token（只认 `/mcp`，run 结束即删；不暴露网页工具） */
-const aiMcpTokens = new Map<string, { scope: McpScope; senderId: number; runId: string; proposal?: boolean }>()
+const aiMcpTokens = new Map<string, AiMcpTokenEntry>()
+
+function safeDelegationKey(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (text === '' || text.length > 200 || /[\u0000-\u001f\u007f]/.test(text)) return null
+  return text
+}
 /** 渲染层同步来的当前网页搜索/抓取配置（全局 API token 的 MCP 调用用） */
 let aiWebPrefs: AiWebPrefs | undefined
 function questionTimeoutFromEnv(raw: string | undefined): number {
@@ -1202,6 +1225,155 @@ ipcMain.handle('qua:api/rotate', () => ({
  */
 const aiDeps = { userDataDir: app.getPath('userData'), http: http.fetch }
 
+const CHILD_DELEGATED_SYSTEM_PROMPT =
+  'Act as the delegated sub-agent for this task. You have no parent conversation history and cannot delegate further. Complete the task with the tools available, then return a concise final answer.'
+
+async function runDelegatedChildTask(
+  task: DelegatedTaskRecord,
+  context: { signal: AbortSignal; target: DelegatedTaskTarget },
+): Promise<DelegatedTaskRunResult> {
+  const { target, signal } = context
+  const senderId = task.owner.senderId ?? 0
+  const childRunId = `delegated-${task.id}`
+  const localAgent = target.agent !== undefined || target.acpInstanceId !== undefined
+  let childToken: string | null = null
+  if (localAgent && apiRunning && apiTokenStore) {
+    childToken = randomBytes(24).toString('hex')
+    aiMcpTokens.set(childToken, {
+      scope: childDelegationMcpScope(target),
+      senderId,
+      runId: childRunId,
+      libraryId: task.owner.libraryId,
+      sessionId: task.owner.sessionId,
+    })
+  }
+  const budgetKey = senderId > 0 ? agentRunBudgetKey(senderId, childRunId) : undefined
+  try {
+    if (target.acpInstanceId !== undefined) {
+      const instance = resolveRegisteredAcpInstance(target.acpInstanceId)
+      if (!instance) return { ok: false, reason: 'no-config' }
+      const result = await runAcpAgentChat(
+        {
+          instance,
+          model: target.model,
+          system: CHILD_DELEGATED_SYSTEM_PROMPT,
+          user: task.task,
+          ...(target.reasoning ? { reasoning: target.reasoning } : {}),
+          ...(childToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: childToken } } : {}),
+          ...(budgetKey !== undefined ? { budgetKey } : {}),
+          signal,
+        },
+        createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
+      )
+      return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
+    }
+    if (target.agent !== undefined) {
+      if (!isCliAgentId(target.agent)) return { ok: false, reason: 'bad-args' }
+      const result = await runAgentChat(
+        {
+          agent: target.agent,
+          configId: target.configId,
+          ...(target.command ? { command: target.command } : {}),
+          model: target.model,
+          system: CHILD_DELEGATED_SYSTEM_PROMPT,
+          user: task.task,
+          ...(target.reasoning ? { reasoning: target.reasoning } : {}),
+          ...(childToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: childToken } } : {}),
+          ...(budgetKey !== undefined ? { budgetKey } : {}),
+          signal,
+        },
+        createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
+      )
+      return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
+    }
+    const reply = await aiChat(aiDeps, {
+      configId: target.configId,
+      baseUrl: target.baseUrl,
+      model: target.model,
+      system: CHILD_DELEGATED_SYSTEM_PROMPT,
+      user: task.task,
+      ...(target.reasoning ? { reasoning: target.reasoning } : {}),
+    }, signal, undefined)
+    return reply.ok ? { ok: true, text: reply.text } : { ok: false, reason: reply.reason }
+  } finally {
+    if (childToken !== null) {
+      aiMcpTokens.delete(childToken)
+      questionBroker.settle(entry => entry.token === childToken, 'stopped')
+    }
+  }
+}
+
+const delegationService: DelegationService = createDelegationService({
+  storePath: join(app.getPath('userData'), 'delegated-tasks.json'),
+  runTask: runDelegatedChildTask,
+  sendNotification: (senderId, payload) => {
+    const wc = webContents.fromId(senderId)
+    if (!wc || wc.isDestroyed()) return false
+    try {
+      wc.send('qua:ai/delegation', payload)
+      return true
+    } catch {
+      return false
+    }
+  },
+  onPersistError: (error) => {
+    console.warn('[main] delegated task persist failed', error)
+  },
+})
+
+app.on('web-contents-created', (_e, contents) => {
+  contents.once('destroyed', () => {
+    delegationService.releaseSender(contents.id)
+  })
+})
+
+function delegationOwnerOf(e: Electron.IpcMainInvokeEvent, raw: unknown): DelegatedTaskOwnerCaller | null {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  const sessionId = r ? safeDelegationKey(r.sessionId) : null
+  const libraryId = r ? safeDelegationKey(r.libraryId) : null
+  if (sessionId === null || libraryId === null) return null
+  if (manager.libraryOfSender(e.sender.id) !== libraryId) return null
+  return { senderId: e.sender.id, sessionId, libraryId }
+}
+
+ipcMain.handle('qua:ai/delegation/bind', (e, raw: unknown) => {
+  const caller = delegationOwnerOf(e, raw)
+  if (!caller) return { ok: false, reason: 'bad-args' }
+  const delivered = delegationService.deliverPending(caller)
+  return { ok: true, delivered }
+})
+
+ipcMain.handle('qua:ai/delegation/accept', async (e, raw: unknown) => {
+  const caller = delegationOwnerOf(e, raw)
+  if (!caller) return { ok: false, error: { code: 'bad-args', message: 'invalid delegation owner' } }
+  return delegationService.acceptDelivery(caller, raw)
+})
+
+ipcMain.handle('qua:ai/delegation/reject', async (e, raw: unknown) => {
+  const caller = delegationOwnerOf(e, raw)
+  if (!caller) return { ok: false, error: { code: 'bad-args', message: 'invalid delegation owner' } }
+  return delegationService.rejectDelivery(caller, raw)
+})
+
+ipcMain.handle('qua:ai/delegation/list', async (e, raw: unknown) => {
+  const caller = delegationOwnerOf(e, raw)
+  if (!caller) return { ok: false, error: { code: 'bad-args', message: 'invalid delegation owner' } }
+  return delegationService.listTasks(caller)
+})
+
+ipcMain.handle('qua:ai/delegation/disable', (e, raw: unknown) => {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  const libraryId = r ? safeDelegationKey(r.libraryId) : null
+  if (libraryId === null || manager.libraryOfSender(e.sender.id) !== libraryId) {
+    return { ok: false, reason: 'bad-args' }
+  }
+  delegationService.disableDeliveries(libraryId, 'delegation-off')
+  for (const hit of aiMcpTokens.values()) {
+    if (hit.libraryId === libraryId) delete hit.delegation
+  }
+  return { ok: true }
+})
+
 ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
   const c = cfg && typeof cfg === 'object' ? (cfg as Record<string, unknown>) : null
   if (!c || typeof c.id !== 'string' || typeof c.baseUrl !== 'string') return { ok: false, reason: 'bad-args' }
@@ -1215,6 +1387,62 @@ ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
 const aiRuns = new Map<string, AbortController>()
 ipcMain.on('qua:ai/cancel', (e, id: unknown) => {
   if (typeof id === 'string') aiRuns.get(agentRunBudgetKey(e.sender.id, id))?.abort()
+})
+
+const carryoverOwnersAttached = new Set<number>()
+const CARRYOVER_RELEASE_REASONS = new Set([
+  'process-exited', 'cancelled', 'stopped', 'library-changed', 'session-deleted', 'released', 'app-exit', 'superseded',
+])
+
+/** 渲染层只提交库/会话；实例、原轮、窗口归属由主进程从已验证请求与 sender 推出 */
+function carryoverRequestFrom(raw: unknown): { libraryId: string; conversationId: string } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  const clean = (value: unknown): string | null => {
+    if (typeof value !== 'string') return null
+    const trimmed = value.trim()
+    if (trimmed === '' || trimmed.length > 200 || trimmed !== value) return null
+    if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null
+    return trimmed
+  }
+  const libraryId = clean(o.libraryId)
+  const conversationId = clean(o.conversationId)
+  return libraryId && conversationId ? { libraryId, conversationId } : null
+}
+
+/** 用户停止/删除/换库/窗口退出时释放该窗口名下 carryover 订阅 */
+ipcMain.on('qua:ai/subagent-release', (e, raw: unknown) => {
+  const owner = String(e.sender.id)
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+  const reason = typeof r.reason === 'string' && CARRYOVER_RELEASE_REASONS.has(r.reason)
+    ? r.reason as 'process-exited' | 'cancelled' | 'stopped' | 'library-changed' | 'session-deleted' | 'released' | 'app-exit' | 'superseded'
+    : 'released'
+  const filter: { owner: string; conversationId?: string; turnId?: string } = { owner }
+  if (!r.all && typeof r.conversationId === 'string' && r.conversationId !== '' && r.conversationId.length <= 200) {
+    filter.conversationId = r.conversationId
+  }
+  if (!r.all && typeof r.runId === 'string' && r.runId !== '' && r.runId.length <= 200) {
+    filter.turnId = r.runId
+  }
+  if (!r.all && filter.conversationId === undefined && filter.turnId === undefined) return
+  releaseAcpCarryovers(filter, reason)
+})
+
+/** 迟到子代理事件只发回发起原轮的窗口；不可解析/越界事件丢弃 */
+onAcpLateSubagent((message) => {
+  const owner = message.owner
+  if (typeof owner !== 'string' || !/^[0-9]{1,12}$/.test(owner)) return
+  const senderId = Number(owner)
+  if (!Number.isSafeInteger(senderId) || senderId <= 0) return
+  const sender = webContents.fromId(senderId)
+  if (!sender || sender.isDestroyed()) return
+  const safe = normalizeAiLateSubagentMessage(message)
+  if (!safe) return
+  try {
+    sender.send('qua:ai/subagent-late', safe)
+  } catch {
+    /* 窗口关闭中不再推迟到事件 */
+  }
 })
 const CHAT_IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/
 const CHAT_IMAGE_DATA_URL_MAX = Math.ceil(ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES / 3) * 4 + 128
@@ -1334,6 +1562,30 @@ ipcMain.handle('qua:ai/agents/detect', async (_e, rawOverrides: unknown, rawForc
   return tracked
 })
 
+ipcMain.handle('qua:ai/acp/registry', async (_e, raw: unknown) => syncAcpRegistry(raw))
+
+ipcMain.handle('qua:ai/acp/probe', async (_e, raw: unknown) => {
+  try {
+    return await probeAcpAgent(raw)
+  } catch {
+    return {
+      ok: false,
+      phase: 'initialize',
+      error: 'probe-failed',
+      capabilities: {
+        protocolVersion: 0,
+        agent: null,
+        authMethods: [],
+        sessions: { load: false, resume: false, list: false },
+        tools: { acpToolCalls: true, mcpStdio: true, mcpHttp: false, mcpSse: false },
+        prompt: { image: false, audio: false, embeddedContext: false },
+        modes: { available: [], currentId: '', canSelect: false },
+        models: null,
+      },
+    }
+  }
+})
+
 ipcMain.handle('qua:ai/agents/login', async (_e, req: unknown) => {
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
   if (!r || typeof r.id !== 'string' || !isCliAgentId(r.id)) {
@@ -1353,8 +1605,11 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   const startedAt = Date.now()
   const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
   const rawAgentField = r === null ? undefined : r.agent
-  const surface: AiRunSurface = typeof rawAgentField === 'string' ? 'cli' : 'http'
-  const runAgent: AiRunAgent = typeof rawAgentField === 'string' && isCliAgentId(rawAgentField) ? rawAgentField : 'none'
+  const acpRequested = r !== null && typeof r.acpInstanceId === 'string'
+  const surface: AiRunSurface = typeof rawAgentField === 'string' || acpRequested ? 'cli' : 'http'
+  const runAgent: AiRunAgent = typeof rawAgentField === 'string' && isCliAgentId(rawAgentField)
+    ? rawAgentField
+    : acpRequested ? 'acp' : 'none'
   let stats: AiRunStats = { attempts: 0 }
   const onStats = (next: AiRunStats): void => {
     stats = {
@@ -1398,20 +1653,62 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   ) {
     return badArgs()
   }
+  const libraryId = r.libraryId === undefined ? null : safeDelegationKey(r.libraryId)
+  if (r.libraryId !== undefined && libraryId === null) return badArgs()
+  const assistantSessionId = r.assistantSessionId === undefined
+    ? null
+    : safeDelegationKey(r.assistantSessionId)
+  if (r.assistantSessionId !== undefined && assistantSessionId === null) return badArgs()
+  if (r.delegation !== undefined && typeof r.delegation !== 'boolean') return badArgs()
   const agent = r.agent === undefined ? undefined : isCliAgentId(r.agent) ? r.agent : null
   if (agent === null) return badArgs()
+  const acpInstanceId = r.acpInstanceId === undefined
+    ? undefined
+    : isAcpInstanceId(r.acpInstanceId) ? r.acpInstanceId : null
+  if (acpInstanceId === null) return badArgs()
+  if (acpInstanceId !== undefined && (agent !== undefined || r.command !== undefined || r.args !== undefined)) {
+    return badArgs()
+  }
+  // 只按实例 id 从主进程受信表解析；禁用/缺失直接失败，不落到 OpenCode 或 HTTP
+  const acpInstance = acpInstanceId === undefined ? null : resolveRegisteredAcpInstance(acpInstanceId)
+  if (acpInstanceId !== undefined && acpInstance === null) {
+    recordRun('no-config')
+    return { ok: false, reason: 'no-config' }
+  }
+  const rawMode = r.mode === undefined ? undefined : typeof r.mode === 'string' ? r.mode.trim() : null
+  if (rawMode === null || (rawMode !== undefined && (rawMode.length > 128 || /[\u0000-\u001f\u007f]/.test(rawMode)))) {
+    return badArgs()
+  }
+  const mode = rawMode === '' ? undefined : rawMode
+  if (mode !== undefined && acpInstance === null) return badArgs()
+  const localAgent = agent !== undefined || acpInstance !== null
   if (
     r.command !== undefined &&
     (typeof r.command !== 'string' || r.command.length > 1024 || /[\u0000-\u001f\u007f]/.test(r.command))
   ) {
     return badArgs()
   }
+  let nativeSession: AgentNativeSessionRequest | undefined
+  if (r.nativeSession !== undefined) {
+    if (!localAgent) return badArgs()
+    const normalized = normalizeAgentNativeSessionRequest(r.nativeSession)
+    if (normalized === null) return badArgs()
+    nativeSession = normalized
+  }
   const images = chatImagesFrom(r.images)
   if (images === null) return badArgs()
+  let carryoverRequest: { libraryId: string; conversationId: string } | undefined
+  if (r.carryover !== undefined) {
+    const parsed = carryoverRequestFrom(r.carryover)
+    if (parsed === null) return badArgs()
+    carryoverRequest = parsed
+  }
   const senderId = e.sender.id
+  if (libraryId !== null && manager.libraryOfSender(senderId) !== libraryId) return badArgs()
   const rawRunId = typeof r.runId === 'string' && r.runId.length <= 200 && !/[\u0000-\u001f\u007f]/.test(r.runId)
     ? r.runId : ''
   if (r.stream === true && (rawRunId === '' || typeof r.runId !== 'string')) return badArgs()
+  if (carryoverRequest !== undefined && rawRunId === '') return badArgs()
   const key = rawRunId !== '' ? agentRunBudgetKey(senderId, rawRunId) : null
   if (key && aiRuns.has(key)) return badArgs()
   const controller = new AbortController()
@@ -1434,13 +1731,27 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   }
   // 作用域仅显式请求时生效；缺省/未知一律不注入，避免材料问答等路径意外拿到工具
   const mcpScope: McpScope | null =
-    agent !== undefined && (r.mcpScope === 'read' || r.mcpScope === 'write')
+    localAgent && (r.mcpScope === 'read' || r.mcpScope === 'write')
       && apiRunning && apiTokenStore
       ? r.mcpScope
       : null
   const runMcpToken = mcpScope === null ? null : randomBytes(24).toString('hex')
   const webPrefs = normalizeWebPrefs(r.web)
   if (webPrefs !== undefined) aiWebPrefs = webPrefs
+  const delegationTarget: DelegatedTaskTarget | null =
+    r.delegation === true && mcpScope !== null && libraryId !== null && assistantSessionId !== null && localAgent
+      ? {
+          configId: r.configId,
+          baseUrl: r.baseUrl,
+          model: r.model,
+          ...(agent !== undefined ? { agent } : {}),
+          ...(typeof r.command === 'string' && r.command !== '' ? { command: r.command } : {}),
+          ...(acpInstanceId !== undefined ? { acpInstanceId } : {}),
+          ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+          scope: mcpScope,
+          proposal: r.proposal === true,
+        }
+      : null
   if (runMcpToken !== null && mcpScope !== null) {
     mcpToken = runMcpToken
     aiMcpTokens.set(runMcpToken, {
@@ -1448,11 +1759,17 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       senderId,
       runId: rawRunId,
       ...(r.proposal === true ? { proposal: true } : {}),
+      ...(libraryId !== null ? { libraryId } : {}),
+      ...(assistantSessionId !== null ? { sessionId: assistantSessionId } : {}),
+      ...(delegationTarget !== null ? { delegation: { target: delegationTarget } } : {}),
     })
+  }
+  if (libraryId !== null && assistantSessionId !== null) {
+    delegationService.deliverPending({ senderId, sessionId: assistantSessionId, libraryId })
   }
   // 外部 MCP 只在自动档注入：外部工具的动作立即发生、不能进本轮提案草稿，需同意档不注入
   let externalMcp: AgentExternalMcpServer[] = []
-  if (agent !== undefined && mcpScope === 'write' && r.proposal !== true) {
+  if (localAgent && mcpScope === 'write' && r.proposal !== true) {
     const servers = normalizeExternalMcpServersPrefs(r.externalMcp) ?? []
     externalMcp = toAgentExternalMcpServers(
       externalMcpForScope(mcpScope, servers),
@@ -1460,6 +1777,39 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     )
   }
   const redact = (text: string): string => runMcpToken === null ? text : text.split(runMcpToken).join('***')
+  const acpCarryoverIdentity = acpInstance !== null ? acpRouteIdentity(acpInstance.id) : null
+  const carryoverProviderInstance = agent === 'opencode' && typeof r.configId === 'string'
+    ? nativeSessionProviderInstance(agent, r.configId)
+    : null
+  const carryover: AgentCarryoverContext | undefined =
+    carryoverRequest !== undefined && r.stream === true
+      ? acpCarryoverIdentity !== null
+        ? {
+            ...carryoverRequest,
+            turnId: rawRunId,
+            provider: acpCarryoverIdentity.provider,
+            providerInstance: acpCarryoverIdentity.providerInstance,
+            owner: String(senderId),
+            redact,
+          }
+        : agent === 'opencode' && carryoverProviderInstance !== null
+          ? {
+              ...carryoverRequest,
+              turnId: rawRunId,
+              provider: 'opencode-acp',
+              providerInstance: carryoverProviderInstance,
+              owner: String(senderId),
+              redact,
+            }
+          : undefined
+      : undefined
+  if (carryover !== undefined && !carryoverOwnersAttached.has(senderId)) {
+    carryoverOwnersAttached.add(senderId)
+    e.sender.once('destroyed', () => {
+      carryoverOwnersAttached.delete(senderId)
+      releaseAcpCarryovers({ owner: String(senderId) }, 'library-changed')
+    })
+  }
   const streamOnEvent = r.stream === true && rawRunId !== ''
     ? (event: AiStreamEvent): void => {
       const sender = e.sender
@@ -1470,15 +1820,25 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
           ? { type: 'reset' }
           : event.type === 'status'
             ? { type: 'status', state: event.state }
-            : {
-                type: 'tool',
-                id: redact(event.id),
-                ...(event.name !== undefined ? { name: redact(event.name) } : {}),
-                ...(event.args !== undefined ? { args: redact(event.args) } : {}),
-                ...(event.status !== undefined ? { status: event.status } : {}),
-                ...(event.output !== undefined ? { output: redact(event.output) } : {}),
-                ...(event.error !== undefined ? { error: redact(event.error) } : {}),
-              }
+            : event.type === 'subagent'
+              ? {
+                  type: 'subagent',
+                  id: redact(event.id),
+                  ...(event.name !== undefined ? { name: redact(event.name) } : {}),
+                  ...(event.status !== undefined ? { status: event.status } : {}),
+                  ...(event.delta !== undefined ? { delta: redact(event.delta) } : {}),
+                  ...(event.text !== undefined ? { text: redact(event.text) } : {}),
+                  ...(event.error !== undefined ? { error: redact(event.error) } : {}),
+                }
+              : {
+                  type: 'tool',
+                  id: redact(event.id),
+                  ...(event.name !== undefined ? { name: redact(event.name) } : {}),
+                  ...(event.args !== undefined ? { args: redact(event.args) } : {}),
+                  ...(event.status !== undefined ? { status: event.status } : {}),
+                  ...(event.output !== undefined ? { output: redact(event.output) } : {}),
+                  ...(event.error !== undefined ? { error: redact(event.error) } : {}),
+                }
       try {
         sender.send('qua:ai/stream', { runId: rawRunId, event: safe })
       } catch {
@@ -1488,10 +1848,31 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     : undefined
   let task: Promise<unknown>
   try {
-    task = agent
+    task = acpInstance
+      ? runAcpAgentChat(
+          {
+            instance: acpInstance,
+            model: r.model,
+            user: r.user,
+            ...(typeof r.system === 'string' ? { system: r.system } : {}),
+            ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+            ...(mode !== undefined ? { mode } : {}),
+            ...(nativeSession !== undefined ? { nativeSession } : {}),
+            ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
+            ...(externalMcp.length > 0 ? { externalMcp } : {}),
+            ...(carryover !== undefined ? { carryover } : {}),
+            ...(key !== null ? { budgetKey: key } : {}),
+            signal: controller.signal,
+            ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),
+            onStats,
+          },
+          createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
+        )
+      : agent
       ? runAgentChat(
           {
             agent,
+            configId: r.configId,
             ...(typeof r.command === 'string' && r.command !== '' ? { command: r.command } : {}),
             model: r.model,
             user: r.user,
@@ -1499,12 +1880,14 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
             ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
             ...(runMcpToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: runMcpToken } } : {}),
             ...(externalMcp.length > 0 ? { externalMcp } : {}),
+            ...(nativeSession !== undefined ? { nativeSession } : {}),
+            ...(carryover !== undefined ? { carryover } : {}),
             ...(key !== null ? { budgetKey: key } : {}),
             signal: controller.signal,
             ...(streamOnEvent ? { onEvent: streamOnEvent } : {}),
             onStats,
           },
-          createAgentHostOps(),
+          createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
         )
       : aiChat(
           aiDeps,
@@ -2052,6 +2435,7 @@ if (!app.requestSingleInstanceLock()) {
      * 具体调用点的 await 只是给测试/无壳入口留的防线，不再是唯一保障。
      */
     await initCrypto()
+    delegationService.recover()
     diag.launch({ version: app.getVersion(), platform: process.platform, isolated: ISOLATED })
     diag.slow('boot', Date.now() - BOOT_T0)
     if (diag.previousExitUnclean) {
@@ -2084,6 +2468,23 @@ if (!app.requestSingleInstanceLock()) {
         }
       },
       webTools: () => webToolkitFor(aiWebPrefs),
+      mcpDelegation: (token) => {
+        const hit = aiMcpTokens.get(token)
+        if (!hit?.delegation || !hit.sessionId || !hit.libraryId) return null
+        const caller: DelegatedTaskCaller = {
+          sessionId: hit.sessionId,
+          libraryId: hit.libraryId,
+          senderId: hit.senderId,
+          runId: hit.runId,
+          delegation: true,
+          target: hit.delegation.target,
+        }
+        return {
+          delegateTask: (args) => delegationService.delegateTask(caller, args),
+          taskStatus: (args) => delegationService.taskStatus(caller, args),
+          taskCancel: (args) => delegationService.taskCancel(caller, args),
+        }
+      },
       askMcpQuestion,
       forward: forwardApiInvoke,
       // dev 排障打印入参（审计默认只记指纹不记内容）；正式包关，环境变量可临时打开
@@ -2126,6 +2527,7 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting) return
     e.preventDefault()
     quitting = true
+    delegationService.shutdown()
     void apiServer?.close().catch(() => {})
     // 正常退出：写一条 `exit` 并删 `session-active`（否则下次启动会把它误报成非正常退出）
     diag.orderlyExit()

@@ -1,0 +1,55 @@
+/*
+ * 助手输入区 Agent / 原生模式选择（沿用 pickOne 原生 select；只引 --ui-* token）。
+ */
+.assistant-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.assistant-agent[hidden] { display: none; }
+.assistant-agent-select.ui-pick,
+.assistant-agent-mode-select.ui-pick {
+  min-width: 0;
+  max-width: 140px;
+  height: var(--ui-btn-h);
+  padding: 0 var(--ui-gap-1);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  outline: none;
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-2xs);
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.assistant-agent-select.ui-pick:hover:not(:disabled),
+.assistant-agent-mode-select.ui-pick:hover:not(:disabled) {
+  border-color: var(--ui-border);
+  color: var(--ui-text);
+}
+.assistant-agent-select.ui-pick:focus-visible,
+.assistant-agent-mode-select.ui-pick:focus-visible {
+  border-color: var(--ui-accent);
+  outline: var(--ui-sep) solid var(--ui-accent);
+}
+.assistant-agent-select.ui-pick:disabled,
+.assistant-agent-mode-select.ui-pick:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
+.assistant-agent-select[data-invalid='1'],
+.assistant-agent-mode-select[data-invalid='1'] {
+  border-color: var(--ui-danger);
+  color: var(--ui-danger);
+}
+.assistant-agent-error {
+  min-width: 0;
+  max-width: 160px;
+  color: var(--ui-danger);
+  font-size: var(--ui-fs-2xs);
+  line-height: var(--ui-lh-tight);
+}
+.assistant-agent-error[hidden] { display: none; }

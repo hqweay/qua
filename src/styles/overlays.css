@@ -3015,6 +3015,52 @@
   line-height: var(--ui-lh-tight);
   overflow-wrap: anywhere;
 }
+.ai-batch .batch-delegated {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  max-height: 180px;
+  overflow: auto;
+  padding: var(--ui-gap-2) var(--ui-gap-5);
+  border-top: var(--ui-sep) solid var(--ui-border-subtle);
+  font-size: var(--ui-fs-xs);
+}
+.ai-batch .batch-delegated-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  color: var(--ui-text-secondary);
+}
+.ai-batch .batch-delegated-item {
+  min-width: 0;
+}
+.ai-batch .batch-delegated-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  cursor: pointer;
+}
+.ai-batch .batch-delegated-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ui-text);
+}
+.ai-batch .batch-delegated-status {
+  flex: 0 0 auto;
+  color: var(--ui-text-secondary);
+}
+.ai-batch .batch-delegated-id {
+  flex: 0 1 40%;
+  color: var(--ui-text-tertiary);
+}
+.ai-batch .batch-delegated-result {
+  margin: var(--ui-gap-1) 0 0 var(--ui-gap-4);
+  color: var(--ui-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .ai-batch .batch-status[data-tone='error'] { color: var(--ui-danger); }
 
 .ai-batch .batch-messages {
