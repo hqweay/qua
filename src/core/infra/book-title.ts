@@ -12,6 +12,7 @@
  * 上限只保护“别为一本书把 200MB 读进内存”：超限就不猜，走文件名。
  */
 import { bookKindOf } from './assets.ts'
+import { splitFrontmatter } from '../markdown/frontmatter.ts'
 import { entryBytes, zipEntries } from './zip.ts'
 
 /** 元数据提取的读取上限：EPUB 通常远小于此；超限就直接用文件名。 */
@@ -62,15 +63,6 @@ export function titleFromFileName(name: string): string {
 
 const MD_FENCE = /^ {0,3}(`{3,}|~{3,})/
 const MD_H1 = /^ {0,3}#[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/
-const MD_FRONTMATTER_TITLE = /^title\s*:\s*(.*)$/i
-
-function unquote(v: string): string {
-  const s = v.trim()
-  if (s.length >= 2 && ((s[0] === '"' && s[s.length - 1] === '"') || (s[0] === "'" && s[s.length - 1] === "'"))) {
-    return s.slice(1, -1).trim()
-  }
-  return s
-}
 
 function plainHeading(raw: string): string {
   return raw
@@ -88,23 +80,12 @@ function plainHeading(raw: string): string {
  * 这两处是作者能写下的唯一标题位，其余交文件名兜底。
  */
 export function markdownTitleFromText(source: string): string {
-  const lines = source.replace(/\r\n?/g, '\n').split('\n')
-  let start = 0
-  if (lines[0]?.trim() === '---') {
-    for (let i = 1; i < lines.length; i++) {
-      if (lines[i]?.trim() === '---' || lines[i]?.trim() === '...') {
-        for (let j = 1; j < i; j++) {
-          const m = MD_FRONTMATTER_TITLE.exec(lines[j] ?? '')
-          const value = m ? cleanTitle(unquote(m[1] ?? '')) : ''
-          if (value !== '') return value
-        }
-        start = i + 1
-        break
-      }
-    }
-  }
+  const fm = splitFrontmatter(source)
+  const fromMeta = cleanTitle(fm.data.title ?? '')
+  if (fromMeta !== '') return fromMeta
+  const lines = fm.body.replace(/\r\n?/g, '\n').split('\n')
   let fence: { ch: string; len: number } | null = null
-  for (let i = start; i < lines.length; i++) {
+  for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? ''
     const f = MD_FENCE.exec(line)
     if (f) {

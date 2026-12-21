@@ -15,10 +15,14 @@
 import type { CiteLocator } from '../../core/relations/cite.ts'
 import type { ReadingProgress } from '../../core/storage/prefs.ts'
 import { decodeMarkdown, type DecodedBlock, type DecodedInline } from '../../core/markdown/decode.ts'
+import { splitFrontmatter } from '../../core/markdown/frontmatter.ts'
+import { canonicalLang, codeLangLabel, type CodeLang } from '../../core/infra/code-lang.ts'
 import { singleLineOf } from '../../core/model/runs.ts'
 import { checkExternalUrl } from '../../core/relations/link.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderMathInto } from '../math.ts'
+import { codeSpans, shouldHighlight, type CodeParser, type CodeSpan } from '../editor/code-highlight.ts'
+import { createIcon } from '../icons.ts'
 import type { CiteHit, ReaderEngine, ReaderEngineOptions, TocNode } from './engine.ts'
 import { CITE_HIGHLIGHT, FLASH_HIGHLIGHT, highlightApi } from './highlight.ts'
 import { ProgressReporter } from './progress.ts'
@@ -33,6 +37,24 @@ interface CanonicalRange {
   start: number
   end: number
 }
+
+interface CodeBlock {
+  lang: CodeLang
+  text: string
+  node: Text
+}
+
+const CODE_HIGHLIGHT_FOR: Readonly<Record<string, string>> = {
+  'tok-kw': 'md-code-kw',
+  'tok-str': 'md-code-str',
+  'tok-com': 'md-code-com',
+  'tok-num': 'md-code-num',
+  'tok-fn': 'md-code-fn',
+  'tok-type': 'md-code-type',
+}
+const CODE_HIGHLIGHT_NAMES = Object.values(CODE_HIGHLIGHT_FOR)
+const HTML_COMMENT = /^<!--[\s\S]*-->$/
+const DATA_IMAGE = /^data:image\/(?:png|jpe?g|webp|gif|avif);base64,/i
 
 function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v))
@@ -55,6 +77,9 @@ class MarkdownReader implements ReaderEngine {
   private textLen = 0
   private docText = ''
   private toc: TocNode[] = []
+  private codeBlocks: CodeBlock[] = []
+  private codeHighlightGen = 0
+  private codeHighlightRanges = new Map<string, Range[]>()
 
   private progress: ProgressReporter | null = null
   private readonly progressFns = new Set<(p: ReadingProgress) => void>()
@@ -86,7 +111,7 @@ class MarkdownReader implements ReaderEngine {
     const buffer = await res.arrayBuffer()
     if (this.destroyed) return
     const source = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
-    const root = decodeMarkdown(source)
+    const root = decodeMarkdown(splitFrontmatter(source).body)
 
     const article = document.createElement('article')
     article.className = 'reader-md'
@@ -97,6 +122,9 @@ class MarkdownReader implements ReaderEngine {
     this.textLen = 0
     this.blockEls = []
     this.toc = []
+    this.codeBlocks = []
+    this.codeHighlightGen++
+    this.clearCodeHighlights()
     article.style.setProperty('--qua-reader-font-scale', String(this.fontScale))
     this.renderBlocks(root.children, article, true)
     this.docText = this.parts.join('')
@@ -119,11 +147,14 @@ class MarkdownReader implements ReaderEngine {
       },
     })
 
+    this.refreshCodeHighlights()
     if (this.opts.initial) this.restore(this.opts.initial)
   }
 
   private renderBlocks(nodes: readonly DecodedBlock[], parent: HTMLElement, top = false): void {
     for (const node of nodes) {
+      // HTML 注释不是内容：CommonMark 不显示它，阅读面也不该把它当字面 HTML 画出来
+      if (node.type === 'html' && HTML_COMMENT.test(node.value.trim())) continue
       const el = this.renderBlock(node, parent)
       if (top) this.blockEls.push(el)
       this.sep('\n')
@@ -166,7 +197,23 @@ class MarkdownReader implements ReaderEngine {
         }
         for (const item of node.children) {
           const li = document.createElement('li')
-          this.renderBlocks(item.children as DecodedBlock[], li)
+          const task = this.taskItemOf(item.children as DecodedBlock[])
+          if (task) {
+            li.className = 'md-task-item'
+            const p = document.createElement('p')
+            p.className = 'md-p'
+            const box = document.createElement('span')
+            box.className = 'md-task-box'
+            box.dataset.checked = task.checked ? '1' : '0'
+            box.setAttribute('aria-hidden', 'true')
+            p.appendChild(box)
+            this.renderInline(task.inline, p)
+            li.appendChild(p)
+            this.sep('\n')
+            if (task.rest.length > 0) this.renderBlocks(task.rest, li)
+          } else {
+            this.renderBlocks(item.children as DecodedBlock[], li)
+          }
           el.appendChild(li)
         }
         parent.appendChild(el)
@@ -175,9 +222,14 @@ class MarkdownReader implements ReaderEngine {
       case 'code': {
         const pre = document.createElement('pre')
         pre.className = 'md-code'
-        if (node.lang !== null && node.lang !== undefined) pre.dataset.lang = node.lang
+        const rawLang = (node.lang ?? '').trim()
+        const lang = canonicalLang(rawLang)
+        const label = rawLang === '' ? '' : codeLangLabel(rawLang)
+        // 未知语言也把名字贴上（用户看得出写的是什么）；plain 不贴
+        if (label !== '' && rawLang.toLowerCase() !== 'plain') pre.dataset.lang = label
         const code = document.createElement('code')
-        this.appendText(node.value, code)
+        const textNode = this.appendText(node.value, code)
+        if (textNode && lang !== 'plain') this.codeBlocks.push({ lang, text: node.value, node: textNode })
         pre.appendChild(code)
         parent.appendChild(pre)
         return pre
@@ -241,6 +293,27 @@ class MarkdownReader implements ReaderEngine {
     }
   }
 
+  /**
+   * GFM 任务项（`- [ ] 做这件事`／`- [x] 做完了`）：只认第一段开头的纯文本记号。
+   * 记号不进入渲染文本（换成只读方框），所以摘录到的是「做这件事」，不是 `[ ]`。
+   */
+  private taskItemOf(
+    children: readonly DecodedBlock[],
+  ): { checked: boolean; inline: DecodedInline[]; rest: DecodedBlock[] } | null {
+    const first = children[0]
+    if (!first || first.type !== 'paragraph') return null
+    const nodes = first.children as DecodedInline[]
+    const firstNode = nodes[0]
+    if (!firstNode || firstNode.type !== 'text') return null
+    const m = /^\[([ xX])\](?:[ \t]+|$)/.exec(firstNode.value)
+    if (!m) return null
+    const remaining = firstNode.value.slice(m[0].length)
+    const inline: DecodedInline[] = []
+    if (remaining !== '') inline.push({ type: 'text', value: remaining })
+    inline.push(...nodes.slice(1))
+    return { checked: m[1] !== ' ', inline, rest: children.slice(1) }
+  }
+
   private renderInline(nodes: readonly DecodedInline[], parent: HTMLElement): void {
     for (const node of nodes) {
       switch (node.type) {
@@ -286,11 +359,12 @@ class MarkdownReader implements ReaderEngine {
           break
         }
         case 'image': {
-          parent.appendChild(this.imagePlaceholder(node.url, node.alt ?? '', node.title ?? undefined))
+          parent.appendChild(this.imageElement(node.url, node.alt ?? '', node.title ?? undefined))
           this.sep(' ')
           break
         }
         case 'html': {
+          if (HTML_COMMENT.test(node.value.trim())) break
           const el = document.createElement('code')
           el.className = 'md-html-inline'
           this.appendText(node.value, el)
@@ -332,6 +406,29 @@ class MarkdownReader implements ReaderEngine {
     return span
   }
 
+  private imageElement(url: string, alt: string, title?: string): HTMLElement {
+    const clean = url.trim()
+    // 内联 base64 图是文档自身的一部分：离线可读、不发请求；只放行栅格图，不接 SVG
+    if (DATA_IMAGE.test(clean)) {
+      const img = document.createElement('img')
+      img.className = 'md-img'
+      img.alt = alt.trim()
+      img.loading = 'lazy'
+      img.draggable = false
+      if (title !== undefined && title !== '') img.title = title
+      img.src = clean
+      img.addEventListener(
+        'error',
+        () => {
+          img.replaceWith(this.imagePlaceholder(url, alt, title))
+        },
+        { once: true },
+      )
+      return img
+    }
+    return this.imagePlaceholder(url, alt, title)
+  }
+
   private imagePlaceholder(url: string, alt: string, title?: string): HTMLElement {
     const el = document.createElement('span')
     el.className = 'md-image'
@@ -340,6 +437,9 @@ class MarkdownReader implements ReaderEngine {
     if (label !== '') el.setAttribute('aria-label', label)
     if (title !== undefined && title !== '') el.title = title
     else if (url.trim() !== '') el.title = url
+    const icon = createIcon('image-off', 'sm')
+    icon.setAttribute('aria-hidden', 'true')
+    el.appendChild(icon)
     const chk = checkExternalUrl(url)
     if (chk.ok) {
       const note = document.createElement('span')
@@ -354,7 +454,9 @@ class MarkdownReader implements ReaderEngine {
       a.textContent = url
       el.appendChild(a)
     } else {
-      el.textContent = `${label !== '' ? `${label} · ` : ''}${t('ui.reader.imageMissing')}`
+      const note = document.createElement('span')
+      note.textContent = `${label !== '' ? `${label} · ` : ''}${t('ui.reader.imageMissing')}`
+      el.appendChild(note)
     }
     return el
   }
@@ -376,6 +478,70 @@ class MarkdownReader implements ReaderEngine {
     if (value === '') return
     this.textLen += value.length
     this.parts.push(value)
+  }
+
+  private clearCodeHighlights(): void {
+    this.codeHighlightRanges.clear()
+    const api = highlightApi(window)
+    if (!api) return
+    for (const name of CODE_HIGHLIGHT_NAMES) api.registry.delete(name)
+  }
+
+  /**
+   * 代码语法色用同一份 `codeSpans`，但**不改代码的文本节点**：把 token 区间注册成
+   * 独立命名的 CSS Highlight（只着 color）。这样选区映射/摘录偏移仍然指着同一颗
+   * Text 节点——为着色拆 span 会把它们全部打散，选中代码时偏移就对不上了。
+   * 语言 parser 按需加载（写态与读态共用 `loadCodeParser`），到位后补色。
+   */
+  private refreshCodeHighlights(): void {
+    if (this.destroyed) return
+    const gen = ++this.codeHighlightGen
+    this.clearCodeHighlights()
+    if (this.codeBlocks.length === 0 || !highlightApi(window)) return
+    const blocks = this.codeBlocks.filter((b) => shouldHighlight(b.text))
+    if (blocks.length === 0) return
+    void import('../editor/code-island.ts')
+      .then(({ loadCodeParser }) => {
+        for (const block of blocks) {
+          void loadCodeParser(block.lang)
+            .then((parser) => {
+              if (!parser || this.destroyed || gen !== this.codeHighlightGen) return
+              this.applyCodeHighlight(block.node, block.text, parser, gen)
+            })
+            .catch(() => {})
+        }
+      })
+      .catch(() => {})
+  }
+
+  private applyCodeHighlight(node: Text, text: string, parser: CodeParser, gen: number): void {
+    const api = highlightApi(window)
+    if (!api || gen !== this.codeHighlightGen) return
+    let spans: CodeSpan[]
+    try {
+      spans = codeSpans(text, parser)
+    } catch {
+      return
+    }
+    let touched = false
+    for (const span of spans) {
+      const name = CODE_HIGHLIGHT_FOR[span.cls]
+      if (!name || span.to <= span.from || span.from < 0 || span.to > node.length) continue
+      let ranges = this.codeHighlightRanges.get(name)
+      if (!ranges) {
+        ranges = []
+        this.codeHighlightRanges.set(name, ranges)
+      }
+      const range = document.createRange()
+      range.setStart(node, span.from)
+      range.setEnd(node, span.to)
+      ranges.push(range)
+      touched = true
+    }
+    if (!touched) return
+    for (const [name, ranges] of this.codeHighlightRanges) {
+      api.registry.set(name, new api.ctor(...ranges))
+    }
   }
 
   private pointOffset(node: Node, offset: number): number | null {
@@ -652,6 +818,9 @@ class MarkdownReader implements ReaderEngine {
     const api = highlightApi(window)
     api?.registry.delete(CITE_HIGHLIGHT)
     api?.registry.delete(FLASH_HIGHLIGHT)
+    this.codeHighlightGen++
+    this.clearCodeHighlights()
+    this.codeBlocks = []
     document.removeEventListener('selectionchange', this.onDocSelectionChange)
     this.host?.removeEventListener('scroll', this.onCiteScroll)
     this.article?.removeEventListener('pointermove', this.onCitePointerMove)

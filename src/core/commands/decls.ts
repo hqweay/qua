@@ -128,10 +128,10 @@ export const COMMANDS: CommandDecl[] = [
   // `preset` 只是验收/演示用的旁路（`ready` / `missing`）；不传 ⇒ 选一张真图入库
   { name: 'core.editor/insert-image', title: t('cmd.editor.insert-image'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { preset: { type: 'string', enum: ['ready', 'missing'] } }, keywords: ['image', 'asset', t('menu.kw.image')] },
   /**
-   * 插入**图片块**（图独占一块）：与 `insert-image` 共用校验与入库，落点不同
-   * —— 前者把图放进这一行，这条把图变成一块。`blockId` 由块菜单灌（右键的那一行）。
+   * 插入**文件块**（图片／PDF／EPUB／Markdown 独占一块）：与 `insert-image` 共用校验与入库，落点不同
+   * —— 前者把图放进这一行，这条把文件变成一块。`blockId` 由块菜单灌（右键的那一行）。
    */
-  { name: 'core.editor/insert-image-block', title: t('cmd.editor.insert-image-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['image', 'block', 'asset', t('menu.kw.image')] },
+  { name: 'core.editor/insert-image-block', title: t('cmd.editor.insert-image-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['image', 'file', 'document', 'book', 'markdown', 'pdf', 'epub', 'block', 'asset', t('menu.kw.file'), t('menu.kw.image')] },
   /**
    * 引用本机媒体（图片/视频/书）：只登记来源，不拷贝字节。
    * 与 `insert-image-block` 的分界是拥有关系，不是格式。

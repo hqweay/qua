@@ -61355,7 +61355,12 @@ await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出�
   assert(leaf, '前置：应有可插入文档的落点')
 
   const fillers = Array.from({ length: 24 }, (_, i) => `填充段落 ${i + 1}：把目标段落推到首屏以下。`).join('\n\n')
+  const dataImage =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
   const mdText = [
+    '---',
+    'title: 测试文档',
+    '---',
     '# 测试文档',
     '',
     '开头一段。',
@@ -61368,14 +61373,20 @@ await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出�
     '',
     '- 条目一',
     '- 条目二',
+    '- [ ] 待办甲',
+    '- [x] 待办乙',
     '',
     '```js',
     'const x = 1',
     '```',
     '',
+    '<!-- 隐藏的注释不该出现 -->',
+    '',
     '<script>window.__mdXss = true</script>',
     '',
     '![远程图](https://example.invalid/pic.png)',
+    '',
+    `![内嵌图](${dataImage})`,
     '',
     '| A | B |',
     '|---|---|',
@@ -61428,31 +61439,50 @@ await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出�
     undefined,
     { timeout: 10000 },
   )
-  await page.waitForTimeout(400)
+  await page.waitForFunction(
+    () =>
+      ['md-code-kw', 'md-code-str', 'md-code-com', 'md-code-num', 'md-code-fn', 'md-code-type'].some(
+        (name) => (window.CSS?.highlights?.get?.(name)?.size ?? 0) > 0,
+      ),
+    undefined,
+    { timeout: 8000 },
+  )
   const render = await page.evaluate(() => {
     const root = document.querySelector('.reader-md')
+    const dataImg = root?.querySelector('img.md-img')
     return {
+      firstTag: root?.firstElementChild?.tagName ?? '',
       h1: root?.querySelector('h1')?.textContent ?? '',
       paragraphs: root?.querySelectorAll('p').length ?? 0,
       listItems: root?.querySelectorAll('ul > li').length ?? 0,
+      tasks: root?.querySelectorAll('.md-task-box').length ?? 0,
+      checkedTasks: root?.querySelectorAll('.md-task-box[data-checked="1"]').length ?? 0,
+      taskLeak: (root?.textContent ?? '').includes('[ ] 待办') || (root?.textContent ?? '').includes('[x] 待办'),
       tableCells: root?.querySelectorAll('table th, table td').length ?? 0,
       code: root?.querySelector('pre.md-code code')?.textContent ?? '',
+      codeLang: root?.querySelector('pre.md-code')?.dataset.lang ?? '',
       scripts: root?.querySelectorAll('script').length ?? -1,
       images: root?.querySelectorAll('img').length ?? -1,
+      dataImageOk: Boolean(dataImg && (dataImg.getAttribute('src') ?? '').startsWith('data:image/png;base64,')),
       imageBoxes: root?.querySelectorAll('.md-image').length ?? 0,
       htmlLiteral: root?.querySelector('pre.md-html')?.textContent ?? '',
+      metaLeak: (root?.textContent ?? '').includes('title: 测试文档') || (root?.textContent ?? '').includes('隐藏的注释'),
       xss: window.__mdXss === true,
       pct: document.querySelector('.reader-pageno')?.textContent ?? '',
     }
   })
-  assert(render.h1 === '测试文档', `h1 渲染文本：${JSON.stringify(render)}`)
+  assert(render.firstTag === 'H1' && render.h1 === '测试文档', `frontmatter 不渲染，正文从 H1 起：${JSON.stringify(render)}`)
+  assert(!render.metaLeak, `YAML frontmatter 与 HTML 注释都不进阅读正文：${JSON.stringify(render)}`)
   assert(render.paragraphs > 20, `段落没有漏：${JSON.stringify(render)}`)
-  assert(render.listItems === 2, `列表两项：${JSON.stringify(render)}`)
+  assert(render.listItems === 4, `普通条目＋任务项共四条：${JSON.stringify(render)}`)
+  assert(render.tasks === 2 && render.checkedTasks === 1 && !render.taskLeak, `任务项渲染为只读方框、记号不进文本：${JSON.stringify(render)}`)
   assert(render.tableCells === 4, `表格 2x2：${JSON.stringify(render)}`)
   assert(render.code === 'const x = 1', `代码块文本保真：${JSON.stringify(render)}`)
+  assert(render.codeLang === 'JavaScript', `代码块显示语言名：${JSON.stringify(render)}`)
   assert(render.scripts === 0 && !render.xss, `原始 HTML 不执行：${JSON.stringify(render)}`)
   assert(render.htmlLiteral.includes('<script>window.__mdXss = true</script>'), `原始 HTML 以字面显示：${JSON.stringify(render)}`)
-  assert(render.images === 0 && render.imageBoxes === 1, `远程图不自动加载，只占位：${JSON.stringify(render)}`)
+  assert(render.images === 1 && render.dataImageOk, `内嵌 data 图直接显示：${JSON.stringify(render)}`)
+  assert(render.imageBoxes === 1, `远程图不自动加载，只占位：${JSON.stringify(render)}`)
   assert(remoteRequests.length === 0, `阅读远程 md 不应发图片请求：${JSON.stringify(remoteRequests)}`)
   assert(/%$/.test(render.pct) && !render.pct.includes('页'), `Markdown 不显示假页码，只显示百分比：${render.pct}`)
 
@@ -61581,6 +61611,7 @@ await check('T576 Markdown 文档资产：导入、渲染、摘录/批注与出�
     [...document.querySelectorAll('.reader-toc-row .reader-toc-title')].map((el) => el.textContent ?? ''),
   )
   assert(tocTitles.includes('测试文档') && tocTitles.includes('小节'), `目录来自 Markdown 标题：${JSON.stringify(tocTitles)}`)
+  assert(!tocTitles.some((t) => t.includes('title:')), `目录不含 frontmatter：${JSON.stringify(tocTitles)}`)
   await page.locator('.reader-toc-row').first().click()
   await page.waitForFunction(() => (document.querySelector('.reader-scroll')?.scrollTop ?? 1) < 10, undefined, { timeout: 5000 })
   assert(errors.length === 0, `页面报错：${errors.join(' | ')}`)
