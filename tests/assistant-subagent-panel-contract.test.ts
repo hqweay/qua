@@ -30,7 +30,7 @@ test('子智能体管理面板：标题入口含运行计数、宽并排窄抽�
   assert.match(css, /\.ai-batch \.batch-subagents-scrim\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/, '抽屉遮罩只在卡片内，不盖顶栏/其他槽')
   assert.doesNotMatch(css, /position:\s*fixed|#app|#dock-|#center-surface|var\(--c-/, '面板样式不碰三槽网格/主题色 token 直连')
   assert.doesNotMatch(overlays, /data-subagents|batch-subagents/, '三槽布局规则不认子智能体面板，槽宽/开关保持原样')
-  assert.match(ui, /this\.main\.append\(this\.childBar, this\.chatWrap, this\.delegatedBox, this\.status, this\.footer, this\.composer\)/, '只重排卡片内部列，子对话条/聊天/委派摘要/输入区仍在主列')
+  assert.match(ui, /this\.main\.append\(this\.childBar, this\.chatWrap, this\.delegatedBox, this\.status, this\.footer, this\.questionPanelHost, this\.composer\)/, '只重排卡片内部列，子对话条/聊天/委派摘要/提问面板/输入区仍在主列')
   assert.match(ui, /this\.shell\.append\(this\.main, this\.subagentScrim, this\.subagentsView\.element\)/, '面板与遮罩挂在卡片内 shell')
 })
 
