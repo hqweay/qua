@@ -47,7 +47,17 @@ test('detectTrigger：`#` 后面落了标点 ⇒ 这段语法结束（浮层该�
   assert.deepEqual(detectTrigger('#设计 '), { ch: '#', from: 0, query: '设计 ' }, '行尾空格不终止（与 `@` 同）；查询词由源头 trim')
   assert.equal(detectTrigger('#设计，后面'), null, '标点分隔符落下 ⇒ 结束')
   assert.equal(detectTrigger('# 设计'), null, '`#` 之后紧跟空白 ⇒ 还没开始敲')
-  assert.equal(detectTrigger('##'), null, '`#` 之后又一个 `#` ⇒ 不认')
+  assert.deepEqual(detectTrigger('##'), { ch: '#', from: 0, query: '', instanceOnly: true }, '两个半角 `#` 切到仅实例模式')
+  assert.deepEqual(detectTrigger('##电影'), { ch: '#', from: 0, query: '电影', instanceOnly: true }, '`from` 指向第一个 `#`，便于选中时完整消费')
+  assert.deepEqual(detectTrigger('前面 ##电影'), { ch: '#', from: 3, query: '电影', instanceOnly: true })
+  assert.deepEqual(detectTrigger('中文##电影'), { ch: '#', from: 2, query: '电影', instanceOnly: true })
+  assert.equal(detectTrigger('## '), null, '行首 `## ` 留给 Markdown 标题快捷输入')
+  assert.equal(detectTrigger('###'), null, '三个及以上 `#` 不进入仅实例模式')
+  assert.equal(detectTrigger('###电影'), null, '三个及以上 `#` 不进入仅实例模式')
+  assert.equal(detectTrigger('https://x.dev/##anchor'), null, 'URL fragment 不算 `##` 触发')
+  assert.equal(detectTrigger('＃＃电影'), null, '全角井号不触发仅实例模式')
+  assert.equal(detectTrigger('##电影', { composing: true }), null, '组合期不触发 `##`')
+  assert.deepEqual(detectTrigger('#电影'), { ch: '#', from: 0, query: '电影' }, '退格删掉一个 `#` 回到普通 `#` 搜索')
 })
 
 test('detectTrigger：`@` 查询词允许空格（多词收窄；退出手势是 Esc，不是空格）', () => {

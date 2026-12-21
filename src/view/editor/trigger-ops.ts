@@ -50,7 +50,13 @@ export class TriggerOps {
     const text = plainText(loc.block.content).slice(0, projectOff(loc.block.content, off))
     const hit = detectTrigger(text, { composing: this.ed.probe.isComposing })
     if (!hit) return null
-    return { ch: hit.ch, query: hit.query, from: fromProjection(loc.block.content, hit.from), to: off }
+    return {
+      ch: hit.ch,
+      query: hit.query,
+      from: fromProjection(loc.block.content, hit.from),
+      to: off,
+      ...(hit.instanceOnly ? { instanceOnly: true } : {}),
+    }
   }
 
   /** 上报「在敲什么」（`null` ＝ 这一段已经结束，浮层该关） */
@@ -61,7 +67,16 @@ export class TriggerOps {
       this.ed.events.triggerQuery(null, new DOMRect())
       return
     }
-    this.ed.events.triggerQuery({ ch: hit.ch, query: hit.query, blockId: id, from: hit.from }, this.ed.caretRect() ?? new DOMRect())
+    this.ed.events.triggerQuery(
+      {
+        ch: hit.ch,
+        query: hit.query,
+        blockId: id,
+        from: hit.from,
+        ...(hit.instanceOnly ? { instanceOnly: true } : {}),
+      },
+      this.ed.caretRect() ?? new DOMRect(),
+    )
   }
 
   /**

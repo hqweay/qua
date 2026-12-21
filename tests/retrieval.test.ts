@@ -144,3 +144,33 @@ test('memberRows：没有 tagId（标签还没建）⇒ 只有新建行', () => 
   assert.equal(rows.filter((r) => r.group === 'retrieval/1-instance').length, 0, '没有成员可列')
   assert.equal(rows.filter((r) => r.pick.kind === 'newObj').length, 1, '新建行仍在')
 })
+
+test('memberRows：数据库标签下的页面成员（带 page 露面与别名）不再被 hasIdentity 误滤', () => {
+  const dbTag = mkBlock('电影库')
+  dbTag.props = { _aliases: ['电影库'], _lists: ['tag'], _fieldDefs: ['f1'] }
+  const pageMember = mkBlock('')
+  writeBlockContent(pageMember, textRuns('一段简介'))
+  pageMember.props = {
+    _aliases: ['盗梦空间', 'Inception'],
+    _lists: ['page'],
+    _display: 'alias',
+    _tags: [dbTag.id],
+  }
+  const plainMember = mkBlock('')
+  writeBlockContent(plainMember, textRuns('老成员仅有正文'))
+  plainMember.props = { _tags: [dbTag.id] }
+  const childTag = mkBlock('子标签')
+  childTag.props = { _aliases: ['子标签'], _lists: ['tag'], _tags: [dbTag.id] }
+  blocks = [dbTag, pageMember, plainMember, childTag]
+
+  const all = memberRows({ tagId: dbTag.id, name: '电影库' }, '', deps(null))
+  const labels = all.filter((r) => r.group === 'retrieval/1-instance').map((r) => r.label)
+  assert.ok(labels.includes('#盗梦空间'), `数据库页面成员必须可见：${JSON.stringify(labels)}`)
+  assert.ok(labels.includes('#老成员仅有正文'), `无别名仅正文老成员必须可见：${JSON.stringify(labels)}`)
+  assert.ok(!labels.includes('#子标签'), '标签块自身仍不混入实例列表')
+
+  const byAlias = memberRows({ tagId: dbTag.id, name: '电影库' }, 'Inception', deps(null))
+  const hit = byAlias.find((r) => r.group === 'retrieval/1-instance')
+  assert.equal(hit?.label, '#Inception', '别名命中显示命中的别名')
+  assert.equal((hit?.pick as { id: string }).id, pageMember.id)
+})

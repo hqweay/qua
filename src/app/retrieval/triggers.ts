@@ -15,15 +15,15 @@
  */
 import {
   addressesOf,
+  aliasesOf,
   blockLabel,
+  blockSummary,
   displayNameOf,
-  findInForest,
-  hasIdentity,
   hasList,
   iconOf,
   normalizeAlias,
+  parentsOf,
   pureListOf,
-  summaryText,
   primaryAliasOf,
   tagIdsOf,
   walkForest,
@@ -33,17 +33,26 @@ import {
 import { resolveBindings } from '../../core/infra/bindings.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
-import { exactNameHit, matchedNameOf } from '../../core/search/match-source.ts'
+import { exactNameHit } from '../../core/search/match-source.ts'
 import { markNameParts } from '../../core/search/query.ts'
-import { matchScore } from '../../core/search/pinyin-match.ts'
 import { rowsFromBindings, type Row } from '../../ui/overlay/layers.ts'
 import { createTagChoice } from './name-choice.ts'
 // 第二段（成员搜索）的判据住在 `member-rows.ts`（纯函数，可单测）；这里只取成员上限常量，
 // 并把形状转发给装配层（`main.ts` 从这里拿 `memberRows`，与 `createTriggers` 同一个门面）。
-import { INSTANCE_CAP } from './member-rows.ts'
+import { INSTANCE_CAP, type HashRowResult } from './member-rows.ts'
+import {
+  HASH_GROUP_CAP,
+  bestBlockNameMatch,
+  compareHashRanks,
+  dedupeByNorm,
+  isInstanceMemberCandidate,
+  recentRankMap,
+  type HashMatchRank,
+  type HashSortKey,
+} from './hash-ranking.ts'
 // `@` 源的行也住在自己那份（纯判据，可单测——测试环境跑不了浮层那一份 DOM 装配）
 import { mentionRows } from './mention-rows.ts'
-export { INSTANCE_CAP, memberRows, type MemberTagRef } from './member-rows.ts'
+export { INSTANCE_CAP, memberResultOf, memberRows, type HashRowResult, type MemberTagRef } from './member-rows.ts'
 
 /** 源能问到的东西：整片森林（现取）与浮层要用到的上下文键 */
 export interface TriggerDeps {
@@ -106,6 +115,8 @@ export interface Trigger {
   emptyText: string
   /** 这次要列哪些行（随输入重建）*/
   source: (query: string) => Row[]
+  /** 带总量信息与仅实例模式的查询（支持动态截断提示与 `##`） */
+  result?: (query: string, opts?: { instanceOnly?: boolean }) => HashRowResult
 }
 
 /* ------------------------------------------------------------ 斜杠（命令源）*/
@@ -141,71 +152,145 @@ function slashRows(query: string, deps: TriggerDeps): Row[] {
   return [...bound, ...autos]
 }
 
-/* ------------------------------------------------------------ 标签（`#` 源）*/
+/* ------------------------------------------------------------ 标签（`#` / `##` 源）*/
+
+const EMPTY_RANK: HashMatchRank = {
+  tier: 0,
+  sub: 0,
+  sourceRank: 0,
+  pos: 0,
+  score: 0,
+  isPrimary: 0,
+  text: '',
+  isPrimaryName: true,
+}
+
+/** 一次遍历收齐整片已装载森林的 `byId` 表，避免循环内 `findInForest` 退化成 O(N²) */
+function collectForestIndex(forest: readonly Block[]): {
+  byId: Map<string, Block>
+  all: Block[]
+} {
+  const byId = new Map<string, Block>()
+  const all: Block[] = []
+  walkForest(forest, (b) => {
+    byId.set(b.id, b)
+    all.push(b)
+  })
+  return { byId, all }
+}
 
 /**
- * `#` 源：**已有实例** ＋ **标签类** ＋ 一行「新建实例」。
- *
- * 三条候选只是**目标**；落点由按键区分（`↵` 行内标签 / `⌥↵` 块标签 / `⇧↵` 实例）：
- *   · `↵` 实例行 ⇒ 引用那条记录（`ref` ＋ `flavor:'#'`）；标签类 ⇒ 引用类块；
- *   · `⌥↵` ⇒ 把这一行标签归到本块（写宿主 `_tags`，行尾出 chip）；
- *   · `⇧↵` ⇒ 不管选的是哪一行，都为这个标签建一条住森林顶层的新实例。
- *
- * ⚠️ **三种落点由按键区分，不由行区分**：所以三栏都画同一枚按键徽标。
- * ⚠️ 空查询不列实例：`#` 刚敲下时先给「有哪些标签」，实例靠继续打字收窄；
- *    否则一屏就是全库带标签的块，滚滚不到底。
- * ⚠️ 实例行**排除身份块与空正文块**：
- *    · 身份块（页／标签／日记／定义／查询）的正文是名字或投影，不是「一次出现」的描述；
- *    · 空正文的成员多半是「刚被 chip 归类、还没写字」的宿主块 —— 引用它会显示「无标题」，
- *      这不是用户想提及的对象。正在打字的这一块也排除（引用自己没有意义）。
+ * 实例候选（`#` 第三组与 `##` 仅实例模式共用同一份判据）：
+ *   · 只排除非记录身份（标签／日记／字段定义／查询／自动化）与正在编辑的自身，
+ *     带 `page` 露面或别名的数据库成员允许入选（与标签成员栏对齐）；
+ *   · `#` 模式下跳过已被标签／页面组认领的块，保证兼身份块只进最高组且不重复；
+ *   · 非空查询匹配**自身名称/别名/可读标题投影 (`blockSummary`)** 及 **所属标签名/别名**，
+ *     且自身命中排在仅所属标签命中之前；`##` 空查询直接列全部有效实例；
+ *   · 悬空标签 ID（无对应活标签块）不伪造标签归属，避免破坏 `⌥↵` / `⇧↵` 语义。
  */
-function instanceRows(tags: readonly Block[], want: string, deps: TriggerDeps): Row[] {
-  if (want === '') return []
-  const byId = new Map(tags.map((tag) => [tag.id, tag]))
-  /**
-   * 命中的标签 id → **点名的那个名字**。hint 用这个名字，而不是主名：
-   * 用户是用别名把这一行找出来的，行必须自证它为什么在这儿；身份仍是同一个标签。
-   */
-  const matched = new Map<string, string>()
-  const exact = new Set<string>()
-  for (const tag of tags) {
-    const named = matchedNameOf(tag, want)
-    if (!named) continue
-    matched.set(tag.id, named.text)
-    if (addressesOf(tag).includes(want)) exact.add(tag.id)
+function buildInstanceGroup(
+  all: readonly Block[],
+  find: (id: string) => Block | undefined,
+  tags: readonly Block[],
+  raw: string,
+  deps: TriggerDeps,
+  opts: { instanceOnly: boolean; claimedIds: ReadonlySet<string>; recent: ReadonlyMap<string, number> },
+): { rows: Row[]; total: number } {
+  const want = normalizeAlias(raw)
+  if (!opts.instanceOnly && want === '') return { rows: [], total: 0 }
+
+  const tagById = new Map(tags.map((tag) => [tag.id, tag]))
+  const matchedTagRanks = new Map<string, HashMatchRank>()
+  const exactTagIds = new Set<string>()
+  if (want !== '') {
+    for (const tag of tags) {
+      const rank = bestBlockNameMatch(tag, raw)
+      if (!rank) continue
+      matchedTagRanks.set(tag.id, rank)
+      if (exactNameHit(tag, raw)) exactTagIds.add(tag.id)
+    }
   }
-  if (matched.size === 0) return []
+
   const selfId = deps.selfBlockId()
-  const hits: { row: Row; modified: number }[] = []
-  walkForest(deps.forest(), (b) => {
-    if (b.id === selfId || hasIdentity(b)) return
-    // 纯行内元素块（只有引用/链接）以呈现摘要为准——plainText 为空不代表块没有可读文本
-    const name = summaryText(b.content, (id) => findInForest(deps.forest(), id)).trim()
-    if (name === '') return
-    const ids = tagIdsOf(b).filter((id) => matched.has(id))
-    if (ids.length === 0) return
-    // 一条记录可以带多个标签：用户逐字点名的那一个排在前面，⌥↵/⇧↵ 才落到他指的那一栏
-    ids.sort((a, b) => Number(exact.has(b)) - Number(exact.has(a)))
-    // 呈现摘要 ＋ 唯一兜底（与上面空判定同一份摘要文本）
-    const label = blockLabel(b, (id) => findInForest(deps.forest(), id))
-    // 实例行也带着「它属于哪个标签」：⌥↵ 归类、⇧↵ 进成员搜索都要用到这个名字
-    const owner = byId.get(ids[0]!)
-    const tagName = owner ? primaryAliasOf(owner) || displayNameOf(owner) : ''
+  const hits: { row: Row; sort: HashSortKey }[] = []
+  let index = 0
+  for (const b of all) {
+    if (b.id === selfId || opts.claimedIds.has(b.id) || !isInstanceMemberCandidate(b)) continue
+    const validTagIds = tagIdsOf(b).filter((id) => tagById.has(id))
+    if (validTagIds.length === 0) continue
+
+    const readable = blockSummary(b, find).trim()
+    if (readable === '') continue
+
+    const ownRank = want === '' ? null : bestBlockNameMatch(b, raw, { extraText: readable, sourceRank: 0 })
+    const matchingTagIds =
+      want === '' ? [] : validTagIds.filter((id) => matchedTagRanks.has(id))
+
+    if (want !== '' && !ownRank && matchingTagIds.length === 0) continue
+
+    // 选择用于排序、hint 与 `pick.tagId` 的最优所属标签：逐字点名优先，其次最优匹配等级，再原序
+    const sortedTagIds =
+      matchingTagIds.length > 0
+        ? matchingTagIds.slice().sort((a, c) => {
+            const ea = Number(exactTagIds.has(c)) - Number(exactTagIds.has(a))
+            if (ea !== 0) return ea
+            const ra = matchedTagRanks.get(a)!
+            const rc = matchedTagRanks.get(c)!
+            return ra.tier - rc.tier || ra.sub - rc.sub || ra.pos - rc.pos || rc.score - ra.score
+          })
+        : []
+    const bestTagId = sortedTagIds[0] ?? validTagIds[0]!
+    const bestTagRank: HashMatchRank | null =
+      sortedTagIds.length > 0 ? { ...matchedTagRanks.get(bestTagId)!, sourceRank: 1 } : null
+
+    const effectiveRank: HashMatchRank = ownRank ?? bestTagRank ?? EMPTY_RANK
+    const owner = tagById.get(bestTagId)!
+    const tagName = primaryAliasOf(owner) || displayNameOf(owner)
+    const aliases = aliasesOf(b)
+    const label =
+      ownRank && !ownRank.isPrimaryName && aliases.length > 0
+        ? ownRank.text
+        : blockLabel(b, find)
+    const stableKey = primaryAliasOf(b) || label
+
+    const ownAliasHint =
+      ownRank && !ownRank.isPrimaryName && aliases.length > 0
+        ? t('ui.nameChoice.aliasOf', { alias: ownRank.text, name: primaryAliasOf(b) || displayNameOf(b).trim() })
+        : ''
+    const tagHintNames =
+      sortedTagIds.length > 0
+        ? dedupeByNorm(
+            sortedTagIds.map((id) => matchedTagRanks.get(id)?.text ?? displayNameOf(tagById.get(id)!)),
+          )
+        : [tagName]
+    const hint = [ownAliasHint, tagHintNames.map((n) => `#${n}`).join('、')].filter(Boolean).join(' · ')
+
     hits.push({
-      modified: b.modified,
+      sort: {
+        rank: effectiveRank,
+        recentRank: opts.recent.get(b.id) ?? Number.MAX_SAFE_INTEGER,
+        modified: b.modified,
+        stableKey,
+        index: index++,
+      },
       row: {
         id: `retrieval/obj/${b.id}`,
         label: `#${label}`,
-        hint: ids.map((id) => `#${matched.get(id) ?? displayNameOf(byId.get(id)!)}`).join('、'),
-        icon: 'lucide:square-dashed',
+        ...(ownRank ? { parts: [{ text: '#' }, ...markNameParts(label, raw)] } : {}),
+        hint,
+        icon: iconOf(b) ?? 'lucide:square-dashed',
         group: 'retrieval/1-instance',
         keyHint: deps.shortcutHint,
-        pick: { kind: 'instance', id: b.id, name: label, tag: tagName, tagId: ids[0]! },
+        pick: { kind: 'instance', id: b.id, name: label, tag: tagName, tagId: bestTagId },
       },
     })
-  })
-  // 最近的在前：同一段文字可能有很多次出现，用户更可能想引用刚记下的那一条
-  return hits.sort((a, b) => b.modified - a.modified).slice(0, INSTANCE_CAP).map((h) => h.row)
+  }
+
+  hits.sort((a, b) => compareHashRanks(a.sort, b.sort))
+  return {
+    rows: hits.slice(0, INSTANCE_CAP).map((h) => h.row),
+    total: hits.length,
+  }
 }
 
 /* -------------------------------------------------- 成员搜索（`#` 的第二段）*/
@@ -214,57 +299,27 @@ function instanceRows(tags: readonly Block[], want: string, deps: TriggerDeps): 
 // （import／export 都在文件头，`tagRows` 不经过它——成员搜索由装配层直接问 member-rows。）
 
 /**
- * `#` 域的纯页面行：名字命中时才提前（空查询不倒页面——那不是类别清单，是对象清单）。
- * 行按身份画（页面图标），hint 明说「选中将成为标签」：在本域里用它即声明类别身份，
- * 晋升在落点同一笔事务里完成（`pick.promote`），`⌥`/`⇧` 与真标签行同一律。
- * 返回的 `exact` 表示查询词逐字/拼音全称就是这张页的名字——此时不再给「新建标签」行
- * （那是同一目标的第二张脸，留着只会让人对着「新建」犹豫）。
+ * `#` / `##` 检索的统一入口（纯读已装载内存森林，零 I/O、零 DB 扫描）。
+ *
+ *   · `#`（普通模式）：固定分组 **标签 > 页面 > 实例**（> 无精确同名时末尾新建标签）；
+ *     组内精确 > 前缀 > 子串 > 拼音 > 子序，结合位置、`matchScore`、`recentIds` 与稳定序；
+ *     兼身份块只进最高组且不重复，各组独立封顶并报总命中 `{ shown, total }`；
+ *   · `##`（`instanceOnly: true`）：直接在实例集合内检索与去重，不显示标签/页面/新建行，
+ *     也不先经普通 `#` 分组截断再过滤。
  */
-function pageTagRows(query: string, deps: TriggerDeps): { rows: Row[]; exact: boolean } {
-  const want = normalizeAlias(query)
-  if (want === '') return { rows: [], exact: false }
-  const raw = query.trim()
-  const hits: { row: Row; exactAddr: boolean; score: number; i: number }[] = []
-  let exact = false
-  let i = 0
-  walkForest(deps.forest(), (b) => {
-    if (pureListOf(b) !== 'page') return
-    const named = matchedNameOf(b, raw)
-    if (!named) return
-    const canonical = primaryAliasOf(b) || displayNameOf(b).trim()
-    const shown = named.isPrimary ? canonical : named.text
-    const exactAddr = exactNameHit(b, raw)
-    if (exactAddr) exact = true
-    const pathHint = addressesOf(b).find((a) => a.includes('/')) ?? ''
-    hits.push({
-      exactAddr,
-      score: matchScore(named.text, raw) ?? 0,
-      i: i++,
-      row: {
-        id: `retrieval/pageTag/${b.id}`,
-        label: `#${shown}`,
-        parts: [{ text: '#' }, ...markNameParts(shown, raw)],
-        hint: [t('ui.retrieval.pageAsTagHint'), pathHint].filter(Boolean).join(' · '),
-        icon: iconOf(b) ?? 'lucide:file',
-        group: 'retrieval/2-page',
-        keyHint: deps.shortcutHint,
-        pick: {
-          kind: 'tag',
-          id: b.id,
-          name: canonical,
-          promote: true,
-          ...(named.isPrimary ? {} : { anchor: named.text }),
-        },
-      },
-    })
-  })
-  hits.sort((a, b) => Number(b.exactAddr) - Number(a.exactAddr) || b.score - a.score || a.i - b.i)
-  return { rows: hits.slice(0, INSTANCE_CAP).map((h) => h.row), exact }
-}
-
-function tagRows(query: string, deps: TriggerDeps): Row[] {
+export function hashResultOf(
+  query: string,
+  deps: TriggerDeps,
+  opts: { instanceOnly?: boolean } = {},
+): HashRowResult {
   const forest = deps.forest()
-  // 候选、排序、新建行的口径和「插入标签」浮层只有一份（行形状仍由各自决定）
+  const raw = query.trim()
+  const want = normalizeAlias(raw)
+  const instanceOnly = opts.instanceOnly === true
+  const recent = recentRankMap(deps.recentIds())
+  const { byId, all } = collectForestIndex(forest)
+  const find = (id: string) => byId.get(id)
+
   const choice = createTagChoice(forest, {
     idPrefix: 'retrieval/tag',
     tagGroup: 'retrieval/2-tag',
@@ -276,18 +331,148 @@ function tagRows(query: string, deps: TriggerDeps): Row[] {
     createLabel: (name) => t('ui.retrieval.newTag', { name }),
     createHint: (page) => (page ? t('ui.tagPicker.reuseHint') : t('ui.retrieval.newTagHint')),
   })
-  const { rows: pageRows, exact: pageExact } = pageTagRows(query, deps)
-  // 兼位的标签行在组标题下也会被读成纯标签——hint 补一句两面（只补信息增量，主名命中本就不写）
-  const choiceRows = choice.rows(query).map((row) => {
-    const pick = row.pick
-    if (pick?.kind !== 'tag') return row
-    const b = choice.byId(pick.id)
-    if (!b || !hasList(b, 'page')) return row
-    return { ...row, hint: [row.hint, t('ui.retrieval.bothFacets')].filter(Boolean).join(' · ') }
+
+  if (instanceOnly) {
+    const instGroup = buildInstanceGroup(all, find, choice.blocks, raw, deps, {
+      instanceOnly: true,
+      claimedIds: new Set(),
+      recent,
+    })
+    return {
+      rows: instGroup.rows,
+      shown: instGroup.rows.length,
+      total: instGroup.total,
+    }
+  }
+
+  // ① 标签组（含 `page+tag` 兼位：最高组优先，认领 id 防后续重复）
+  const claimedIds = new Set<string>()
+  const tagHits: { row: Row; sort: HashSortKey }[] = []
+  let tagExact = false
+  let tagIndex = 0
+  for (const b of choice.blocks) {
+    const rank = want === '' ? EMPTY_RANK : bestBlockNameMatch(b, raw)
+    if (want !== '' && !rank) continue
+    claimedIds.add(b.id)
+    if (want !== '' && exactNameHit(b, raw)) tagExact = true
+    const canonical = primaryAliasOf(b) || displayNameOf(b).trim()
+    const shown = rank && !rank.isPrimaryName ? rank.text : blockLabel(b, find)
+    const aliasHint =
+      rank && !rank.isPrimaryName
+        ? t('ui.nameChoice.aliasOf', { alias: rank.text, name: canonical })
+        : ''
+    const parents = parentsOf(b, choice.adj)
+    const parentHint =
+      parents.length > 0
+        ? t('ui.tagPicker.hierarchy', { parents: parents.map((p) => `#${blockLabel(p, find)}`).join('、') })
+        : ''
+    const bothHint = hasList(b, 'page') ? t('ui.retrieval.bothFacets') : ''
+    tagHits.push({
+      sort: {
+        rank: rank!,
+        recentRank: recent.get(b.id) ?? Number.MAX_SAFE_INTEGER,
+        modified: 0,
+        stableKey: addressesOf(b)[0] ?? canonical,
+        index: tagIndex++,
+      },
+      row: {
+        id: `retrieval/tag/${b.id}`,
+        label: `#${shown}`,
+        ...(want !== '' ? { parts: [{ text: '#' }, ...markNameParts(shown, raw)] } : {}),
+        hint: [aliasHint, parentHint, bothHint].filter(Boolean).join(' · '),
+        icon: iconOf(b) ?? '',
+        group: 'retrieval/2-tag',
+        keyHint: deps.shortcutHint,
+        pick: {
+          kind: 'tag',
+          id: b.id,
+          name: canonical,
+          ...(rank && !rank.isPrimaryName ? { anchor: rank.text } : {}),
+        },
+      },
+    })
+  }
+  tagHits.sort((a, b) => compareHashRanks(a.sort, b.sort))
+  const tagRowsOut = tagHits.slice(0, HASH_GROUP_CAP).map((h) => h.row)
+
+  // ② 页面组（空查询不倒页面；非空时认领命中页 id，避免再掉进实例组重复）
+  const pageHits: { row: Row; sort: HashSortKey }[] = []
+  let pageExact = false
+  let pageIndex = 0
+  if (want !== '') {
+    for (const b of all) {
+      if (claimedIds.has(b.id) || pureListOf(b) !== 'page') continue
+      const rank = bestBlockNameMatch(b, raw)
+      if (!rank) continue
+      claimedIds.add(b.id)
+      if (exactNameHit(b, raw)) pageExact = true
+      const canonical = primaryAliasOf(b) || displayNameOf(b).trim()
+      const shown = rank.isPrimaryName ? canonical : rank.text
+      const aliasHint = !rank.isPrimaryName
+        ? t('ui.nameChoice.aliasOf', { alias: rank.text, name: canonical })
+        : ''
+      const pathHint = addressesOf(b).find((a) => a.includes('/')) ?? ''
+      pageHits.push({
+        sort: {
+          rank,
+          recentRank: recent.get(b.id) ?? Number.MAX_SAFE_INTEGER,
+          modified: 0,
+          stableKey: addressesOf(b)[0] ?? canonical,
+          index: pageIndex++,
+        },
+        row: {
+          id: `retrieval/pageTag/${b.id}`,
+          label: `#${shown}`,
+          parts: [{ text: '#' }, ...markNameParts(shown, raw)],
+          hint: [aliasHint, t('ui.retrieval.pageAsTagHint'), pathHint].filter(Boolean).join(' · '),
+          icon: iconOf(b) ?? 'lucide:file',
+          group: 'retrieval/2-page',
+          keyHint: deps.shortcutHint,
+          pick: {
+            kind: 'tag',
+            id: b.id,
+            name: canonical,
+            promote: true,
+            ...(rank.isPrimaryName ? {} : { anchor: rank.text }),
+          },
+        },
+      })
+    }
+    pageHits.sort((a, b) => compareHashRanks(a.sort, b.sort))
+  }
+  const pageRowsOut = pageHits.slice(0, HASH_GROUP_CAP).map((h) => h.row)
+
+  // ③ 实例组（匹配自身名称/别名/可读标题投影 及 所属标签；排除已被高组认领的块）
+  const instGroup = buildInstanceGroup(all, find, choice.blocks, raw, deps, {
+    instanceOnly: false,
+    claimedIds,
+    recent,
   })
-  const hits = choiceRows.filter((r) => r.pick?.kind !== 'newTag')
-  const create = pageExact ? [] : choiceRows.filter((r) => r.pick?.kind === 'newTag')
-  return [...instanceRows(choice.blocks, normalizeAlias(query), deps), ...hits, ...pageRows, ...create]
+
+  // ④ 新建标签行（精确命中已有标签或纯页面时隐藏，避免同一目标两张脸）
+  const create: Row[] =
+    raw === '' || tagExact || pageExact
+      ? []
+      : [
+          {
+            id: `retrieval/newTag/${raw}`,
+            label: t('ui.retrieval.newTag', { name: raw }),
+            hint: choice.pageFor(raw) ? t('ui.tagPicker.reuseHint') : t('ui.retrieval.newTagHint'),
+            icon: 'lucide:plus',
+            group: 'retrieval/3-new',
+            keyHint: deps.shortcutHint,
+            pick: { kind: 'newTag', name: raw },
+          },
+        ]
+
+  const rows = [...tagRowsOut, ...pageRowsOut, ...instGroup.rows, ...create]
+  const shown = tagRowsOut.length + pageRowsOut.length + instGroup.rows.length
+  const total = tagHits.length + pageHits.length + instGroup.total
+  return { rows, shown, total }
+}
+
+function tagRows(query: string, deps: TriggerDeps): Row[] {
+  return hashResultOf(query, deps).rows
 }
 
 /* ------------------------------------------------------------ 触发表 */
@@ -309,6 +494,7 @@ export function createTriggers(deps: TriggerDeps): ReadonlyMap<TriggerChar, Trig
       title: t('ui.retrieval.tagTitle'),
       emptyText: t('ui.retrieval.tagEmpty'),
       source: (query) => tagRows(query, deps),
+      result: (query, opts) => hashResultOf(query, deps, opts),
     },
     {
       ch: '@',

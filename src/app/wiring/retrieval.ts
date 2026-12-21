@@ -10,11 +10,12 @@
 import { MENU_WIDTHS, paletteRows, rowsFromBindings, type PickMods, type Row, type RowPick } from '../../ui/overlay/layers.ts'
 import {
   createTriggers,
-  memberRows,
+  memberResultOf,
   type MemberTagRef,
   type SlashAutomationEntry,
   type TriggerDeps,
 } from '../../app/retrieval/triggers.ts'
+import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
 import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
@@ -35,7 +36,7 @@ import { nameTermsMatch } from '../../core/search/pinyin-match.ts'
 import { aiRecipeLabel, allAiRecipes, enabledAiRecipes } from '../../core/ai/recipe.ts'
 
 /** 被否掉的触发出现：Esc／点外关掉浮层后字还留着，判定再认出这一次就不弹 */
-type TriggerDismissed = Pick<TriggerQuery, 'blockId' | 'ch' | 'from'>
+type TriggerDismissed = Pick<TriggerQuery, 'blockId' | 'ch' | 'from' | 'instanceOnly'>
 
 /** 划选气泡与触发浮层的「此刻」状态：编辑器事件表（triggerQuery）与 closeLayers 经它读写 */
 export interface TriggerState {
@@ -48,6 +49,8 @@ export interface TriggerState {
    */
   refNameStage: boolean
   lastQuery: string
+  /** 上一次 `#` 触发是否为 `##` 仅实例模式（退格删 `#` 时即使查询词未变也要重刷） */
+  lastInstanceOnly: boolean
   /** 最近一次上报的触发（关浮层时要靠它认出「否掉的是哪一次」；词没了 ⇒ null） */
   lastHit: TriggerQuery | null
   /** 被否掉的出现；`null` ＝ 没有有效的否决（词删了／另起了一次触发都会清掉） */
@@ -251,6 +254,7 @@ const openAutomationMenu = (blockId: string): void => {
   let stageTag: MemberTagRef | null = null
   let refNameStage = false
   let lastQuery = ''
+  let lastInstanceOnly = false
   let lastHit: TriggerQuery | null = null
   let dismissed: TriggerDismissed | null = null
 
@@ -262,8 +266,8 @@ const openAutomationMenu = (blockId: string): void => {
    */
   function dismissCurrent(): void {
     if (!lastHit) return
-    const { blockId, ch, from } = lastHit
-    dismissed = { blockId, ch, from }
+    const { blockId, ch, from, instanceOnly } = lastHit
+    dismissed = { blockId, ch, from, ...(instanceOnly ? { instanceOnly: true } : {}) }
   }
 /* ------------------------------------------------------------ 浮层渲染 */
 
@@ -456,21 +460,37 @@ function showSelectionRefPicker(): void {
  * 行为与原来的斜杠菜单同形：不抢焦点（`focusSearch:false`）、`searchable:false`
  * ——打字继续进 `.tx`，`triggerQuery` 每次上报就来 `setRows`。
  */
-function openTrigger(ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string): void {
+function openTrigger(
+  ch: TriggerChar,
+  query: string,
+  anchor: DOMRect | null,
+  title?: string,
+  instanceOnly = false,
+): void {
   const trigger = triggers.get(ch)
   if (!trigger) return
   triggerCh = ch
   lastQuery = query
+  lastInstanceOnly = instanceOnly
+  const res = trigger.result ? trigger.result(query, { instanceOnly }) : undefined
+  const rows = res ? res.rows : trigger.source(query)
+  const resolvedTitle =
+    title ?? (ch === '#' && instanceOnly ? t('ui.retrieval.instanceTitle') : trigger.title)
+  const emptyText =
+    ch === '#' && instanceOnly ? t('ui.retrieval.instanceEmpty') : trigger.emptyText
+  const footer =
+    ch === '@'
+      ? t('ui.refPicker.shiftHint', { key: isMac() ? '⇧↵' : 'Shift+↵' })
+      : resultCountFooter(res)
   layers.openMenu({
-    rows: trigger.source(query),
+    rows,
     anchor,
-    title: title ?? trigger.title,
+    title: resolvedTitle,
     width: MENU_WIDTHS.standard,
     searchable: false,
     focusSearch: false,
-    emptyText: trigger.emptyText,
-    // `@` 的页/块行多一条 ⇧↵（命名或标记）：列表底部一行提示，不给每行挂徽标
-    footer: ch === '@' ? t('ui.refPicker.shiftHint', { key: isMac() ? '⇧↵' : 'Shift+↵' }) : undefined,
+    emptyText,
+    footer,
     // ⚠️ `ch` 走闭包而不是读全局：`closeMenu` 会在 `onPick` 之前回调 `onClose` 把状态清掉，
     //    读全局就会读到「已经没开着了」，于是这次选中什么都不做（真实踩过）。
     onPick: (row, mods) => pickRow(ch, row, mods),
@@ -481,6 +501,7 @@ function openTrigger(ch: TriggerChar, query: string, anchor: DOMRect | null, tit
       // 下一次输入往往直接就是新命中，中间没有 null 上报。
       dismissCurrent()
       triggerCh = null
+      lastInstanceOnly = false
     },
   })
 }
@@ -498,19 +519,25 @@ function openTrigger(ch: TriggerChar, query: string, anchor: DOMRect | null, tit
 function openMemberStage(tag: MemberTagRef): void {
   stageTag = tag
   triggerCh = null
+  const initial = memberResultOf(tag, '', triggerDeps)
   layers.openMenu({
-    rows: memberRows(tag, '', triggerDeps),
+    rows: initial.rows,
     anchor: getEd().caretRect(),
     title: t('ui.retrieval.memberTitle', { name: tag.name }),
     width: MENU_WIDTHS.standard,
     searchable: true,
     focusSearch: true,
     emptyText: t('ui.retrieval.memberEmpty'),
+    footer: resultCountFooter(initial),
     onPick: (row, mods) => {
       stageTag = null
       pickRow('#', row, mods)
     },
-    onQuery: (q) => layers.setRows(memberRows(tag, q, triggerDeps)),
+    onQuery: (q) => {
+      const next = memberResultOf(tag, q, triggerDeps)
+      layers.setRows(next.rows)
+      layers.setFooter(resultCountFooter(next))
+    },
     onClose: () => {
       // 第二段 Esc 时第一段那串 `#名` 还在正文里：同样否决，回到正文继续打字不复活
       dismissCurrent()
@@ -1005,6 +1032,8 @@ function showMenu(req: MenuRequest): void {
     set refNameStage(v) { refNameStage = v },
     get lastQuery() { return lastQuery },
     set lastQuery(v) { lastQuery = v },
+    get lastInstanceOnly() { return lastInstanceOnly },
+    set lastInstanceOnly(v) { lastInstanceOnly = v },
     get lastHit() { return lastHit },
     set lastHit(v) { lastHit = v },
     get dismissed() { return dismissed },

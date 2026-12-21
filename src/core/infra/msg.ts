@@ -2593,6 +2593,8 @@ export const MSG = {
   /* ------------------------------------------------------------ 检索浮层 */
   'ui.retrieval.tagTitle': '标签、页面与实例 · 继续打字可过滤',
   'ui.retrieval.tagEmpty': '没有匹配的标签，继续打字可新建',
+  'ui.retrieval.instanceTitle': '实例 · 继续打字可过滤（退格回全部）',
+  'ui.retrieval.instanceEmpty': '没有匹配的实例',
   'ui.retrieval.newTag': '新建标签 #{name}',
   'ui.retrieval.newTagHint': '不存在则新建；同名页会兼作标签',
   'ui.retrieval.memberTitle': '#{name} 的成员 · 继续输入可过滤／新建',
