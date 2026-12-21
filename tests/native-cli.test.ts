@@ -129,8 +129,14 @@ test('CLI 原生输出扫描：各提供方已核实字段；不同 id 记冲突
   ].join('\n')), { nativeId: 'uuid-claude', conflict: false })
   assert.deepEqual(scanNativeCliSessionId('claude', [
     '{"type":"system","subtype":"init","session_id":"a"}',
-    '{"type":"result","session_id":"b"}',
-  ].join('\n')), { nativeId: 'a', conflict: true })
+    '{"type":"assistant","session_id":"child-session"}',
+    '{"type":"user","session_id":"tool-session"}',
+    '{"type":"result","session_id":"result-session"}',
+  ].join('\n')), { nativeId: 'a', conflict: false }, '非 init 子消息/工具/结果 ID 不参与识别')
+  assert.deepEqual(scanNativeCliSessionId('claude', [
+    '{"type":"system","subtype":"init","session_id":"a"}',
+    '{"type":"system","subtype":"init","session_id":"b"}',
+  ].join('\n')), { nativeId: 'a', conflict: true }, '真实 init 变化记冲突')
   assert.deepEqual(scanNativeCliSessionId('opencode', '{"type":"step_start","sessionID":"ses_1"}\n{"type":"text","sessionID":"ses_1"}\n'), {
     nativeId: 'ses_1', conflict: false,
   })
@@ -272,6 +278,23 @@ test('Claude CLI 原生：--session-id 捕获 init session_id、--resume + snaps
   assert.equal(resumed.session?.status, 'resumed')
   assert.equal(resumed.session?.nativeId, 'native-old')
 
+  const initChanged = makeOps(() => ({
+    ok: true, code: 0, stderr: '',
+    stdout: [
+      '{"type":"system","subtype":"init","session_id":"claude_other"}',
+      '{"type":"result","subtype":"success","session_id":"claude_other","result":"别处答"}',
+    ].join('\n'),
+  }))
+  const changedRes = await runAgentChat(request('claude', {
+    libraryId: 'lib-a',
+    previous: binding('claude', 'claude-cli'),
+    resumePrompt: { user: 'INCREMENT-ONLY' },
+  }), initChanged.ops)
+  assert.equal(changedRes.ok, false)
+  assert.equal(changedRes.session?.status, 'resume-failed')
+  assert.equal(changedRes.session?.detail, 'session-id-mismatch')
+  assert.equal(initChanged.calls.length, 1)
+
   const failed = makeOps(() => ({
     ok: false, code: 1, stderr: 'No conversation found to continue',
     stdout: '{"type":"result","subtype":"error","session_id":"native-old","is_error":true,"result":"No conversation found"}\n',
@@ -313,7 +336,16 @@ test('OpenCode CLI 原生：新建捕获 sessionID；续接先按 ID 查 session
       assert.deepEqual(args, ['api', '--standalone', 'GET', '/api/session/native-old'])
       assert.equal(opts.cwd, nativeCwd)
       assert.equal(opts.env?.QUA_API_TOKEN, undefined)
-      return { ok: true, code: 0, stdout: JSON.stringify({ id: 'native-old', title: 't' }), stderr: '' }
+      return {
+        ok: true, code: 0, stderr: '',
+        stdout: JSON.stringify({
+          data: {
+            id: 'native-old',
+            location: { directory: nativeCwd },
+            permissions: [{ action: '*', resource: '*', effect: 'allow' }, { action: '*', resource: '*', effect: 'deny' }],
+          },
+        }),
+      }
     }
     assert.equal(args[0], 'run')
     const at = args.indexOf('--session')
@@ -352,7 +384,18 @@ test('OpenCode CLI 原生：新建捕获 sessionID；续接先按 ID 查 session
   assert.equal(missing.calls.length, 1, 'api 精确检查未命中不得调用 run --session')
 
   const switched = makeOps(({ args }) => {
-    if (args[0] === 'api') return { ok: true, code: 0, stdout: JSON.stringify({ id: 'native-old' }), stderr: '' }
+    if (args[0] === 'api') {
+      return {
+        ok: true, code: 0, stderr: '',
+        stdout: JSON.stringify({
+          data: {
+            id: 'native-old',
+            location: { directory: nativeCwd },
+            permissions: [{ action: '*', resource: '*', effect: 'deny' }],
+          },
+        }),
+      }
+    }
     return {
       ok: true, code: 0, stderr: '',
       stdout: '{"type":"text","sessionID":"ses_other","part":{"id":"p3","type":"text","text":"别处答"}}\n',
@@ -366,6 +409,69 @@ test('OpenCode CLI 原生：新建捕获 sessionID；续接先按 ID 查 session
   assert.equal(switchedRes.ok, false)
   assert.equal(switchedRes.session?.status, 'resume-failed')
   assert.equal(switchedRes.session?.detail, 'session-id-mismatch')
+
+  const locationMismatch = makeOps(({ args }) => {
+    assert.equal(args[0], 'api')
+    return {
+      ok: true, code: 0, stderr: '',
+      stdout: JSON.stringify({
+        data: {
+          id: 'native-old',
+          location: { directory: '/tmp/other-dir' },
+          permissions: [{ action: '*', resource: '*', effect: 'deny' }],
+        },
+      }),
+    }
+  })
+  const locationRes = await runAgentChat(request('opencode', {
+    libraryId: 'lib-a',
+    previous: binding('opencode', 'opencode-cli'),
+    resumePrompt: { user: 'INCREMENT-ONLY' },
+  }), locationMismatch.ops)
+  assert.equal(locationRes.ok, false)
+  assert.equal(locationRes.session?.status, 'resume-failed')
+  assert.equal(locationRes.session?.detail, 'session-location-mismatch')
+  assert.equal(locationMismatch.calls.length, 1)
+
+  const widening = makeOps(({ args }) => {
+    assert.equal(args[0], 'api')
+    return {
+      ok: true, code: 0, stderr: '',
+      stdout: JSON.stringify({
+        data: {
+          id: 'native-old',
+          location: { directory: nativeCwd },
+          permissions: [{ action: 'read', resource: '*', effect: 'allow' }],
+        },
+      }),
+    }
+  })
+  const widenRes = await runAgentChat(request('opencode', {
+    libraryId: 'lib-a',
+    previous: binding('opencode', 'opencode-cli'),
+    resumePrompt: { user: 'INCREMENT-ONLY' },
+  }), widening.ops)
+  assert.equal(widenRes.ok, false)
+  assert.equal(widenRes.session?.status, 'resume-failed')
+  assert.equal(widenRes.session?.detail, 'session-permissions-widen')
+  assert.equal(widening.calls.length, 1)
+
+  const badPermissions = makeOps(({ args }) => {
+    assert.equal(args[0], 'api')
+    return {
+      ok: true, code: 0, stderr: '',
+      stdout: JSON.stringify({ data: { id: 'native-old', location: { directory: nativeCwd }, permissions: {} } }),
+    }
+  })
+  const badRes = await runAgentChat(request('opencode', {
+    libraryId: 'lib-a',
+    previous: binding('opencode', 'opencode-cli'),
+    resumePrompt: { user: 'INCREMENT-ONLY' },
+  }), badPermissions.ops)
+  assert.equal(badRes.ok, false)
+  assert.equal(badRes.session?.status, 'resume-failed')
+  assert.equal(badRes.session?.detail, 'session-permissions-invalid')
+  assert.equal(badPermissions.calls.length, 1)
 })
 
 test('Pi CLI 原生：新建去 --no-session 捕获 header id；续接用 --session（非 --session-id），MCP 当轮扩展仍在', async () => {
@@ -549,6 +655,7 @@ test('Oh My Pi CLI 原生：新建/续接 --resume、无 --no-session、header i
   assert.equal(missingRes.session?.status, 'resume-failed')
   assert.equal(missing.calls.length, 1)
   assert.equal(missing.workFiles.size, 0)
+  assert.deepEqual(missing.workLog.map(item => item.op), ['write', 'remove'])
 })
 
 test('CLI 原生绑定隔离：换 provider/库/工作目录拒绝复用；默认计划不带 native flag', async () => {
@@ -572,6 +679,117 @@ test('CLI 原生绑定隔离：换 provider/库/工作目录拒绝复用；默�
   assert.ok(agentChatArgs('codex', 'default')!.args.includes('--sandbox'))
 })
 
+
+const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
+const waitFor = async (predicate: () => boolean, timeoutMs = 1000): Promise<void> => {
+  const started = Date.now()
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) throw new Error('waitFor timeout')
+    await delay(5)
+  }
+}
+const withTimeout = <T,>(promise: Promise<T>, timeoutMs = 1000): Promise<T> =>
+  Promise.race([
+    promise,
+    new Promise<T>((_, reject) => { setTimeout(() => reject(new Error('timeout')), timeoutMs) }),
+  ])
+
+test('OMP 稳定目录锁：同目录写→执行→清理串行，不同目录不阻塞', async () => {
+  let releaseA!: () => void
+  const gateA = new Promise<void>((resolve) => { releaseA = resolve })
+  const events: string[] = []
+  const h = makeOps(async ({ opts }) => {
+    const dir = opts.cwd ?? ''
+    const name = dir.endsWith('a') ? 'a' : 'b'
+    events.push(`run-start-${name}`)
+    if (name === 'a') await gateA
+    events.push(`run-end-${name}`)
+    const id = name === 'a' ? 'omp-a' : 'omp-b'
+    return {
+      ok: true, code: 0, stderr: '',
+      stdout: [
+        `{"type":"session","id":"${id}"}`,
+        `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"${name}"}]}}`,
+      ].join('\n'),
+    }
+  })
+  h.ops.ensureSessionDir = (scope) => scope.endsWith('lib-a') ? '/tmp/qua-native-a' : '/tmp/qua-native-b'
+  try {
+    const pA1 = runAgentChat(request('oh-my-pi', { libraryId: 'lib-a' }), h.ops)
+    await waitFor(() => events.includes('run-start-a'))
+    const pA2 = runAgentChat(request('oh-my-pi', { libraryId: 'lib-a' }), h.ops)
+    await delay(20)
+    assert.equal(events.filter(event => event === 'run-start-a').length, 1, '同目录第二个尚未进入执行')
+    assert.equal(h.workLog.filter(item => item.dir === '/tmp/qua-native-a' && item.op === 'write').length, 1, '同目录第二个尚未写 MCP')
+
+    const pB = runAgentChat(request('oh-my-pi', { libraryId: 'lib-b' }), h.ops)
+    const bRes = await withTimeout(pB)
+    assert.equal(bRes.ok, true)
+    assert.equal(bRes.session?.nativeId, 'omp-b')
+    assert.equal(events.includes('run-end-b'), true, '不同目录不被阻塞')
+
+    releaseA()
+    const [a1, a2] = await Promise.all([pA1, pA2])
+    assert.equal(a1.ok, true)
+    assert.equal(a2.ok, true)
+    assert.deepEqual(
+      h.workLog.filter(item => item.dir === '/tmp/qua-native-a').map(item => item.op),
+      ['write', 'remove', 'write', 'remove'],
+      '前一轮清理完成后才允许同目录下一轮写入',
+    )
+    assert.equal(h.workFiles.size, 0)
+  } finally {
+    releaseA()
+  }
+})
+
+test('OMP 稳定目录锁：等待取消不写不执行；写入失败只清本轮成功文件', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const h = makeOps(async ({ opts }) => {
+    if (opts.cwd === '/tmp/qua-native-a') await gate
+    return {
+      ok: true, code: 0, stderr: '',
+      stdout: [
+        '{"type":"session","id":"omp-a"}',
+        '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"a"}]}}',
+      ].join('\n'),
+    }
+  })
+  h.ops.ensureSessionDir = () => '/tmp/qua-native-a'
+  try {
+    const p1 = runAgentChat(request('oh-my-pi', { libraryId: 'lib-a' }), h.ops)
+    await waitFor(() => h.workLog.some(item => item.op === 'write'))
+    const controller = new AbortController()
+    const p2 = runAgentChat(request('oh-my-pi', { libraryId: 'lib-a' }, { signal: controller.signal }), h.ops)
+    await delay(10)
+    controller.abort()
+    const r2 = await withTimeout(p2)
+    assert.equal(r2.ok, false)
+    assert.equal(!r2.ok && r2.reason, 'cancelled')
+    assert.equal(h.workLog.filter(item => item.op === 'write').length, 1, '等待取消的调用没有写配置')
+    assert.equal(h.calls.length, 1, '等待取消的调用没有执行')
+    release()
+    const r1 = await p1
+    assert.equal(r1.ok, true)
+    assert.deepEqual(h.workLog.map(item => item.op), ['write', 'remove'])
+  } finally {
+    release()
+  }
+
+  const failedWrite = makeOps(() => ({
+    ok: true, code: 0, stderr: '',
+    stdout: [
+      '{"type":"session","id":"omp-a"}',
+      '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"a"}]}}',
+    ].join('\n'),
+  }))
+  failedWrite.ops.ensureSessionDir = () => '/tmp/qua-native-a'
+  failedWrite.ops.writeWorkFile = () => false
+  const res = await runAgentChat(request('oh-my-pi', { libraryId: 'lib-a' }), failedWrite.ops)
+  assert.equal(res.ok, true)
+  assert.deepEqual(failedWrite.workLog, [], '写入失败不调用 removeWorkFile')
+})
 
 test('稳定 workspace 宿主：只允许临时 .omp/mcp.json，0600 写入并在调用后可清理', () => {
   const root = mkdtempSync(join(tmpdir(), 'qua-native-host-'))

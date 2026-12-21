@@ -2333,6 +2333,142 @@ function stripClaudeMcpArgs(args: readonly string[]): string[] {
 
 const CLI_RETRY_DELAY_MS = 250
 
+interface OpenCodePermissionRule {
+  action: string
+  resource: string
+  effect: 'allow' | 'ask' | 'deny'
+}
+
+function normalizeStableDir(dir: string, platform: string): string {
+  let out = dir.trim().replace(/\\/g, '/').replace(/\/+$/, '')
+  if (platform === 'win32') out = out.toLowerCase()
+  return out
+}
+
+function stableDirLockKey(dir: string, platform: string): string {
+  return normalizeStableDir(dir, platform)
+}
+
+const stableDirLocks = new Map<string, Promise<void>>()
+
+function waitForDirLock(prev: Promise<void>, signal?: AbortSignal): Promise<boolean> {
+  if (signal === undefined) return prev.then(() => true)
+  if (signal.aborted) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (value: boolean): void => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      resolve(value)
+    }
+    const onAbort = (): void => done(false)
+    signal.addEventListener('abort', onAbort, { once: true })
+    prev.then(() => done(true), () => done(true))
+  })
+}
+
+/** 同一稳定工作目录的写→执行→清理串行；不同目录各自排队，不互相阻塞。 */
+async function acquireStableDirLock(key: string, signal?: AbortSignal): Promise<(() => void) | null> {
+  const prev = stableDirLocks.get(key) ?? Promise.resolve()
+  let resolveGate!: () => void
+  const gate = new Promise<void>((resolve) => { resolveGate = resolve })
+  const tail = prev.then(() => gate, () => gate)
+  stableDirLocks.set(key, tail)
+  let released = false
+  const release = (): void => {
+    if (released) return
+    released = true
+    resolveGate()
+    if (stableDirLocks.get(key) === tail) {
+      void tail.then(() => {
+        if (stableDirLocks.get(key) === tail) stableDirLocks.delete(key)
+      })
+    }
+  }
+  const acquired = await waitForDirLock(prev, signal)
+  if (!acquired || signal?.aborted) {
+    release()
+    return null
+  }
+  return release
+}
+
+function openCodePermissionActionMatches(pattern: string, action: string): boolean {
+  if (pattern === '*') return true
+  if (pattern === action) return true
+  if (!pattern.includes('*')) return false
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+  return new RegExp(`^${escaped}$`).test(action)
+}
+
+function parseOpenCodePermissionRules(raw: unknown): OpenCodePermissionRule[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null
+  const rules: OpenCodePermissionRule[] = []
+  for (const item of raw) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return null
+    const o = item as Record<string, unknown>
+    const action = typeof o.action === 'string' ? o.action.trim() : ''
+    const resource = typeof o.resource === 'string' ? o.resource.trim() : ''
+    const effect = o.effect
+    if (action === '' || resource === '') return null
+    if (effect !== 'allow' && effect !== 'ask' && effect !== 'deny') return null
+    rules.push({ action, resource, effect })
+  }
+  return rules
+}
+
+function openCodePermissionConstraints(plan: AgentChatPlan): Map<string, 'allow' | 'ask' | 'deny'> | null {
+  const raw = plan.env?.OPENCODE_CONFIG_CONTENT
+  if (typeof raw !== 'string' || raw.trim() === '') return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const permission = (parsed as Record<string, unknown>).permission
+  if (permission === null || typeof permission !== 'object' || Array.isArray(permission)) return null
+  const constraints = new Map<string, 'allow' | 'ask' | 'deny'>()
+  for (const [action, effect] of Object.entries(permission as Record<string, unknown>)) {
+    if (effect !== 'allow' && effect !== 'ask' && effect !== 'deny') return null
+    constraints.set(action, effect)
+  }
+  return constraints
+}
+
+function openCodeRulesWidenConstraints(
+  rules: readonly OpenCodePermissionRule[],
+  constraints: ReadonlyMap<string, 'allow' | 'ask' | 'deny'>,
+): boolean {
+  const actions = new Set<string>()
+  for (const action of constraints.keys()) if (action !== '*') actions.add(action)
+  for (const rule of rules) if (rule.action !== '*') actions.add(rule.action)
+  if (constraints.has('*') || rules.some(rule => rule.action === '*')) actions.add('*')
+  for (const action of actions) {
+    const current = constraints.get(action) ?? constraints.get('*') ?? 'allow'
+    if (current === 'allow') continue
+    let allowWidened = false
+    let askWidened = false
+    for (const rule of rules) {
+      if (!openCodePermissionActionMatches(rule.action, action)) continue
+      if (rule.effect === 'deny' && rule.resource === '*') {
+        allowWidened = false
+        askWidened = false
+      } else if (rule.effect === 'ask') {
+        if (rule.resource === '*') allowWidened = false
+        if (current === 'deny') askWidened = true
+      } else if (rule.effect === 'allow') {
+        allowWidened = true
+      }
+    }
+    if (allowWidened) return true
+    if (current === 'deny' && askWidened) return true
+  }
+  return false
+}
+
 function waitForCliRetry(ms: number, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return Promise.resolve(false)
   return new Promise((resolve) => {
@@ -2707,6 +2843,19 @@ async function runAgentChatBody(
   // 原生绑定必须用稳定目录（跨重启/切回续用），临时目录用完即删。
   const keepWorkDir = nativeEligible && stableWorkDir !== undefined
   const workDir = keepWorkDir ? stableWorkDir : createEmptyWorkDir(ops)
+  let releaseStableDirLock: (() => void) | undefined
+  const writtenWorkFiles: string[] = []
+  try {
+  const needsStableDirLock = keepWorkDir && workDir !== undefined
+    && ((plan.workFiles !== undefined && plan.workFiles.length > 0) || req.agent === 'oh-my-pi')
+  if (needsStableDirLock && workDir !== undefined) {
+    const release = await acquireStableDirLock(stableDirLockKey(workDir, ops.platform), req.signal)
+    if (release === null || req.signal?.aborted) {
+      release?.()
+      return { ok: false, reason: 'cancelled' }
+    }
+    releaseStableDirLock = release
+  }
   let planArgs: string[] = [...plan.args]
   let mcpDegraded = false
   if (plan.mcpPatch !== undefined) {
@@ -2742,6 +2891,7 @@ async function runAgentChatBody(
   if (plan.workFiles !== undefined && plan.workFiles.length > 0) {
     const writeWorkFile = ops.writeWorkFile
     let ok = workDir !== undefined && typeof writeWorkFile === 'function'
+      && (!keepWorkDir || typeof ops.removeWorkFile === 'function')
     if (ok && writeWorkFile !== undefined) {
       for (const file of plan.workFiles) {
         try {
@@ -2749,6 +2899,7 @@ async function runAgentChatBody(
             ok = false
             break
           }
+          writtenWorkFiles.push(file.path)
         } catch {
           ok = false
           break
@@ -2814,22 +2965,44 @@ async function runAgentChatBody(
       const outcome = nativeOutcome('resume-failed', { nativeId: expectedNativeId, detail: 'session-probe-failed' })
       return { ok: false, reason: 'cancelled', ...(outcome ? { session: outcome } : {}) }
     }
-    let probedId: string | null = null
+    let metadataFailure: string | null = null
     if (probe.ok) {
       try {
         const parsed: unknown = JSON.parse(probe.stdout.trim())
         const bag = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
           ? parsed as Record<string, unknown>
           : null
-        const nested = bag && bag.data !== null && typeof bag.data === 'object' && !Array.isArray(bag.data)
+        const dataBag = bag && bag.data !== null && typeof bag.data === 'object' && !Array.isArray(bag.data)
           ? bag.data as Record<string, unknown>
-          : bag && bag.session !== null && typeof bag.session === 'object' && !Array.isArray(bag.session)
-            ? bag.session as Record<string, unknown>
+          : null
+        const sessionBag = bag && bag.session !== null && typeof bag.session === 'object' && !Array.isArray(bag.session)
+          ? bag.session as Record<string, unknown>
+          : null
+        const info = dataBag ?? sessionBag ?? bag
+        const candidate = info?.id ?? info?.sessionID ?? info?.sessionId
+          ?? bag?.id ?? bag?.sessionID ?? bag?.sessionId
+        if (typeof candidate !== 'string' || candidate === '') {
+          metadataFailure = 'session-probe-failed'
+        } else if (candidate !== expectedNativeId) {
+          metadataFailure = 'session-id-mismatch'
+        } else {
+          const location = info?.location !== null && typeof info?.location === 'object' && !Array.isArray(info?.location)
+            ? info.location as Record<string, unknown>
             : null
-        const candidate = bag?.id ?? bag?.sessionID ?? bag?.sessionId ?? nested?.id ?? nested?.sessionID ?? nested?.sessionId
-        probedId = typeof candidate === 'string' && candidate === expectedNativeId ? candidate : null
+          const directory = typeof location?.directory === 'string' ? location.directory : null
+          if (directory === null || stableWorkDir === undefined
+            || normalizeStableDir(directory, ops.platform) !== normalizeStableDir(stableWorkDir, ops.platform)) {
+            metadataFailure = 'session-location-mismatch'
+          } else {
+            const rules = parseOpenCodePermissionRules(info?.permissions)
+            const constraints = openCodePermissionConstraints(plan)
+            if (rules === null) metadataFailure = 'session-permissions-invalid'
+            else if (constraints === null) metadataFailure = 'session-permissions-unconfirmed'
+            else if (openCodeRulesWidenConstraints(rules, constraints)) metadataFailure = 'session-permissions-widen'
+          }
+        }
       } catch {
-        probedId = null
+        metadataFailure = 'session-probe-failed'
       }
     }
     if (!probe.ok) {
@@ -2842,8 +3015,8 @@ async function runAgentChatBody(
         ...(outcome ? { session: outcome } : {}),
       }
     }
-    if (probedId !== expectedNativeId) {
-      const outcome = nativeOutcome('resume-failed', { nativeId: expectedNativeId, detail: 'session-probe-failed' })
+    if (metadataFailure !== null) {
+      const outcome = nativeOutcome('resume-failed', { nativeId: expectedNativeId, detail: metadataFailure })
       return { ok: false, reason: 'bad-response', ...(outcome ? { session: outcome } : {}) }
     }
   }
@@ -2965,7 +3138,9 @@ async function runAgentChatBody(
       }
     }
     if (!result.ok || result.error !== undefined || failureText.trim() !== '' || scan.conflict || scan.nativeId === null) {
-      const outcome = nativeOutcome('resume-failed', { detail: 'native-id-missing' })
+      const outcome = nativeOutcome('resume-failed', {
+        detail: scan.conflict ? 'session-id-mismatch' : 'native-id-missing',
+      })
       return {
         ...base,
         ...(result.ok && result.error === undefined && failureText.trim() === '' ? { failure: 'bad-response' as const } : {}),
@@ -2977,8 +3152,7 @@ async function runAgentChatBody(
       ...(nativeOutcome('created', { nativeId: scan.nativeId }) ? { session: nativeOutcome('created', { nativeId: scan.nativeId }) } : {}),
     }
   }
-  try {
-    for (let attempt = 0; ; attempt += 1) {
+  for (let attempt = 0; ; attempt += 1) {
       stats.attempts = attempt + 1
       const current = await runAttempt()
       const res = current.result
@@ -3030,10 +3204,20 @@ async function runAgentChatBody(
       }
     }
   } finally {
-    for (const tempPath of tempPaths) removeTempPlanFile(ops, tempPath)
-    if (keepWorkDir && workDir !== undefined && plan.workFiles !== undefined) {
-      for (const file of plan.workFiles) ops.removeWorkFile?.(workDir, file.path)
+    try {
+      for (const tempPath of tempPaths) removeTempPlanFile(ops, tempPath)
+      if (keepWorkDir && workDir !== undefined) {
+        for (const relativePath of writtenWorkFiles) {
+          try {
+            ops.removeWorkFile?.(workDir, relativePath)
+          } catch {
+            /* 清理失败不阻塞锁释放 */
+          }
+        }
+      }
+      if (workDir !== undefined && !keepWorkDir) removeEmptyWorkDir(ops, workDir)
+    } finally {
+      releaseStableDirLock?.()
     }
-    if (workDir !== undefined && !keepWorkDir) removeEmptyWorkDir(ops, workDir)
   }
 }

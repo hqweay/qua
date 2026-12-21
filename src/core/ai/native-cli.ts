@@ -24,7 +24,10 @@ function safeId(value: unknown): string | null {
 
 function candidateOf(agent: CliAgentId, o: Record<string, unknown>): string | null {
   const type = typeof o.type === 'string' ? o.type : ''
-  if (agent === 'claude') return safeId(o.session_id)
+  if (agent === 'claude') {
+    if (type !== 'system' || o.subtype !== 'init') return null
+    return safeId(o.session_id)
+  }
   if (agent === 'codex') {
     if (type !== 'thread.started') return null
     const thread = objectOf(o.thread)
