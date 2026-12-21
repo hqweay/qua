@@ -4,6 +4,12 @@
  * 纯逻辑、零 DOM；流式状态与历史落盘共用同一份清洗与合并判据。
  */
 import type { MsgId } from '../infra/msg.ts'
+import {
+  isSafeNativeKey,
+  isSafeNativeSessionId,
+  normalizeNativeSessionBinding,
+  type AssistantNativeSessionBinding,
+} from './native-sessions.ts'
 
 export type AiSubagentStatus = 'running' | 'completed' | 'failed' | 'cancelled'
 
@@ -16,6 +22,20 @@ export interface AiSubagentInfo {
   /** 子代理真实回复正文（流式累计或最终结果）；只有状态时为空串 */
   text: string
   error?: string
+  /** 原任务原文（工具参数或提供方给出的任务描述） */
+  task?: string
+  /** 真实子会话 id（与展示 id 可能不同：例如工具侧 id 完成前已建行） */
+  childSessionId?: string
+  /** 触发该子代理的父工具调用 id（供工作记录/面板去重与任务回溯） */
+  toolId?: string
+  /** 提供方与实例标识（仅真实路由给出时） */
+  provider?: string
+  providerInstance?: string
+  /** 经主进程校验的原生子会话绑定（旧记录/未验证时缺省） */
+  nativeSession?: AssistantNativeSessionBinding
+  /** 独立起止时刻（毫秒）；旧数据缺省，不拿父轮时间冒充 */
+  startedAt?: number
+  completedAt?: number
 }
 
 export interface AiSubagentEvent {
@@ -28,10 +48,16 @@ export interface AiSubagentEvent {
   /** 子代理最终/权威正文（替换已累计正文，避免流式与最终重复拼接） */
   text?: string
   error?: string
+  task?: string
+  childSessionId?: string
+  toolId?: string
+  provider?: string
+  providerInstance?: string
 }
 
 export const AI_STREAM_SUBAGENTS_MAX = 16
 export const AI_SUBAGENT_TEXT_MAX = 50_000
+export const AI_SUBAGENT_TASK_MAX = 20_000
 export const AI_SUBAGENT_NAME_MAX = 120
 const AI_SUBAGENT_ID_MAX = 120
 const AI_SUBAGENT_ERROR_MAX = 2_000
@@ -45,6 +71,29 @@ export function isAiSubagentStatus(value: unknown): value is AiSubagentStatus {
 function clipText(text: string, max: number): string {
   if (text.length <= max) return text
   return text.slice(0, max) + '…'
+}
+
+function finiteTime(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined
+}
+
+function safeProvider(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return isSafeNativeKey(trimmed) ? trimmed : undefined
+}
+
+function safeChildSessionId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return isSafeNativeSessionId(trimmed) ? trimmed : undefined
+}
+
+function safeToolId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (trimmed === '') return undefined
+  return clipText(trimmed.replace(/[\u0000-\u001f\u007f]/g, ' '), 120)
 }
 
 /** 正文清洗：保留换行/制表与空白（不折叠），只去 ANSI 与控制字符并封顶。 */
@@ -71,12 +120,28 @@ export function normalizeAiSubagent(raw: unknown): AiSubagentInfo | null {
   const status = isAiSubagentStatus(o.status) ? o.status : 'running'
   const text = sanitizeSubagentText(o.text)
   const error = sanitizeSubagentText(o.error, AI_SUBAGENT_ERROR_MAX).trim()
+  const task = sanitizeSubagentText(o.task, AI_SUBAGENT_TASK_MAX).trim()
+  const childSessionId = safeChildSessionId(o.childSessionId)
+  const toolId = safeToolId(o.toolId)
+  const provider = safeProvider(o.provider)
+  const providerInstance = safeProvider(o.providerInstance)
+  const nativeSession = normalizeNativeSessionBinding(o.nativeSession) ?? undefined
+  const startedAt = finiteTime(o.startedAt)
+  const completedAt = finiteTime(o.completedAt)
   return {
     id,
     ...(name !== '' ? { name } : {}),
     status,
     text,
     ...(error !== '' ? { error } : {}),
+    ...(task !== '' ? { task } : {}),
+    ...(childSessionId !== undefined ? { childSessionId } : {}),
+    ...(toolId !== undefined ? { toolId } : {}),
+    ...(provider !== undefined ? { provider } : {}),
+    ...(providerInstance !== undefined ? { providerInstance } : {}),
+    ...(nativeSession ? { nativeSession } : {}),
+    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(completedAt !== undefined ? { completedAt } : {}),
   }
 }
 
@@ -105,7 +170,16 @@ export function normalizeAiSubagentEvent(raw: unknown): AiSubagentEvent | null {
   const delta = sanitizeSubagentText(o.delta)
   const text = sanitizeSubagentText(o.text)
   const error = sanitizeSubagentText(o.error, AI_SUBAGENT_ERROR_MAX).trim()
-  if (name === '' && status === undefined && delta === '' && text === '' && error === '') return null
+  const task = sanitizeSubagentText(o.task, AI_SUBAGENT_TASK_MAX).trim()
+  const childSessionId = safeChildSessionId(o.childSessionId)
+  const toolId = safeToolId(o.toolId)
+  const provider = safeProvider(o.provider)
+  const providerInstance = safeProvider(o.providerInstance)
+  if (
+    name === '' && status === undefined && delta === '' && text === '' && error === ''
+    && task === '' && childSessionId === undefined && toolId === undefined
+    && provider === undefined && providerInstance === undefined
+  ) return null
   return {
     type: 'subagent',
     id,
@@ -114,6 +188,11 @@ export function normalizeAiSubagentEvent(raw: unknown): AiSubagentEvent | null {
     ...(delta !== '' ? { delta } : {}),
     ...(text !== '' ? { text } : {}),
     ...(error !== '' ? { error } : {}),
+    ...(task !== '' ? { task } : {}),
+    ...(childSessionId !== undefined ? { childSessionId } : {}),
+    ...(toolId !== undefined ? { toolId } : {}),
+    ...(provider !== undefined ? { provider } : {}),
+    ...(providerInstance !== undefined ? { providerInstance } : {}),
   }
 }
 
@@ -147,6 +226,11 @@ export function applyAiSubagentEvent(
           ? clipText(textDelta, AI_SUBAGENT_TEXT_MAX)
           : '',
       ...(errorText !== '' ? { error: errorText } : {}),
+      ...(normalized.task !== undefined ? { task: normalized.task } : {}),
+      ...(normalized.childSessionId !== undefined ? { childSessionId: normalized.childSessionId } : {}),
+      ...(normalized.toolId !== undefined ? { toolId: normalized.toolId } : {}),
+      ...(normalized.provider !== undefined ? { provider: normalized.provider } : {}),
+      ...(normalized.providerInstance !== undefined ? { providerInstance: normalized.providerInstance } : {}),
     }
     return [...list, created]
   }
@@ -161,18 +245,36 @@ export function applyAiSubagentEvent(
     text = clipText(text + textDelta, AI_SUBAGENT_TEXT_MAX)
   }
   const nextError = errorText !== '' ? errorText : prev.error
+  const nextTask = normalized.task ?? prev.task
+  const nextChildSessionId = normalized.childSessionId ?? prev.childSessionId
+  const nextToolId = normalized.toolId ?? prev.toolId
+  const nextProvider = normalized.provider ?? prev.provider
+  const nextProviderInstance = normalized.providerInstance ?? prev.providerInstance
   const next: AiSubagentInfo = {
     id: prev.id,
     ...(name ? { name } : {}),
     status: nextStatus,
     text,
     ...(nextError ? { error: nextError } : {}),
+    ...(nextTask !== undefined ? { task: nextTask } : {}),
+    ...(nextChildSessionId !== undefined ? { childSessionId: nextChildSessionId } : {}),
+    ...(nextToolId !== undefined ? { toolId: nextToolId } : {}),
+    ...(nextProvider !== undefined ? { provider: nextProvider } : {}),
+    ...(nextProviderInstance !== undefined ? { providerInstance: nextProviderInstance } : {}),
+    ...(prev.nativeSession ? { nativeSession: prev.nativeSession } : {}),
+    ...(prev.startedAt !== undefined ? { startedAt: prev.startedAt } : {}),
+    ...(prev.completedAt !== undefined ? { completedAt: prev.completedAt } : {}),
   }
   if (
     next.status === prev.status
     && next.name === prev.name
     && next.text === prev.text
     && next.error === prev.error
+    && next.task === prev.task
+    && next.childSessionId === prev.childSessionId
+    && next.toolId === prev.toolId
+    && next.provider === prev.provider
+    && next.providerInstance === prev.providerInstance
   ) return list as AiSubagentInfo[]
   const out = [...list]
   out[index] = next

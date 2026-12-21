@@ -43,7 +43,7 @@ test('面板列表/详情/键盘/控制能力与聊天流摘要保留', () => {
   const en = read('src/core/infra/msg-en-4.ts')
 
   // 数据接线：合并 turns + delegatedTasks + live；带库隔离与主动刷新
-  assert.match(ui, /buildSubagentPanelModel\(\{[\s\S]*?libraryId: this\.controls\.libraryId\?\.\(\) \?\? '',[\s\S]*?turns: this\.history,[\s\S]*?delegatedTasks: this\.delegatedTasks,/, '面板从当前会话历史/当前库委派任务派生')
+  assert.match(ui, /const child = this\.controls\.activeChildThread\?\.\(\) \?\? null\s+const delegatedTasks = child[\s\S]*?this\.delegatedTasks\.filter\(task => task\.taskId === child\.taskId\)[\s\S]*?buildSubagentPanelModel\(\{[\s\S]*?libraryId: this\.controls\.libraryId\?\.\(\) \?\? '',[\s\S]*?turns: this\.history,[\s\S]*?delegatedTasks,/, '面板从当前会话历史/当前库委派任务派生，子对话只看自身任务')
   assert.match(ui, /live: \{[\s\S]*?startedAt: live\.startedAt[\s\S]*?tools: live\.tools,[\s\S]*?subagents: live\.subagents/, '运行中快照实时接入融合模型')
   assert.match(ui, /this\.subagentLiveDirty = true/, '流式工具/子代理变化才刷新面板，不每 token 重建')
   assert.match(ui, /this\.controls\?\.refreshDelegatedTasks\?\.\(\)/, '运行中定时拉取真实委派状态')

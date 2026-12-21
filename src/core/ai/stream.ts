@@ -637,6 +637,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   const itemTexts = new Map<string, string>()
   /** Claude：task_started 的 tool_use_id → task_id（子帧 parent_tool_use_id 归属） */
   const claudeTaskByTool = new Map<string, string>()
+  const claudeToolByTask = new Map<string, string>()
   const claudeChildStreamed = new Map<string, string>()
   /** Codex：已由 collabAgentToolCall / subAgentActivity 证实的子线程 id */
   const codexSubagentIds = new Set<string>()
@@ -655,6 +656,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
   let openCodeFailed = false
   let openCodeToolSeq = 0
   const openCodeParts = new Map<string, { text: string; mode: 'unknown' | 'delta' | 'cumulative' }>()
+  const openCodeTaskIds = new Map<string, string>()
   const strayLines: string[] = []
   let strayChars = 0
   let failed = false
@@ -874,17 +876,30 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         const taskId = typeof o.task_id === 'string' ? o.task_id.trim() : ''
         if (taskId === '') return
         const toolUseId = typeof o.tool_use_id === 'string' ? o.tool_use_id.trim() : ''
-        if (toolUseId !== '') claudeTaskByTool.set(toolUseId, taskId)
+        if (toolUseId !== '') {
+          claudeTaskByTool.set(toolUseId, taskId)
+          claudeToolByTask.set(taskId, toolUseId)
+        }
+        const linkedToolId = toolUseId !== '' ? toolUseId : claudeToolByTask.get(taskId)
         const description = typeof o.description === 'string' && o.description.trim() !== ''
           ? o.description.trim()
           : undefined
         if (subtype === 'task_started') {
-          emitSubagent({ id: taskId, ...(description !== undefined ? { name: description } : {}), status: 'running' })
+          emitSubagent({
+            id: taskId,
+            ...(description !== undefined ? { name: description } : {}),
+            status: 'running',
+            ...(linkedToolId !== undefined ? { toolId: linkedToolId } : {}),
+          })
           return
         }
         if (subtype === 'task_progress') {
           // 进度帧只有描述/进度，不得当作子代理正文
-          emitSubagent({ id: taskId, status: 'running' })
+          emitSubagent({
+            id: taskId,
+            status: 'running',
+            ...(linkedToolId !== undefined ? { toolId: linkedToolId } : {}),
+          })
           return
         }
         const rawStatus = typeof o.status === 'string' ? o.status.trim().toLowerCase() : ''
@@ -897,6 +912,7 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
           id: taskId,
           ...(status !== undefined ? { status } : {}),
           ...(summary !== '' ? { text: summary } : {}),
+          ...(linkedToolId !== undefined ? { toolId: linkedToolId } : {}),
         })
         return
       }
@@ -1248,6 +1264,105 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
     return text
   }
 
+  const openCodeRawText = (value: unknown): string => {
+    if (typeof value === 'string') return value
+    if (Array.isArray(value)) {
+      return value.map(item => openCodeRawText(item)).filter(text => text !== '').join('\n')
+    }
+    const obj = objectField(value)
+    if (!obj) return ''
+    if (Array.isArray(obj.content)) return openCodeRawText(obj.content)
+    if (typeof obj.text === 'string') return obj.text
+    if (typeof obj.output === 'string') return obj.output
+    if (typeof obj.message === 'string') return obj.message
+    return ''
+  }
+
+  const openCodeTaskChildId = (
+    input: Record<string, unknown> | null,
+    metadata: Record<string, unknown> | null,
+    outputText: string,
+  ): string => {
+    const fromInput = stringField(input ?? {}, 'sessionID', 'sessionId', 'session_id', 'childSessionId', 'task_id', 'taskId')
+    if (fromInput !== '') return fromInput
+    const fromMeta = stringField(metadata ?? {}, 'sessionID', 'sessionId', 'childSessionID', 'childSessionId', 'taskId')
+    if (fromMeta !== '') return fromMeta
+    const patterns = [
+      /^task_id:\s*([A-Za-z0-9][A-Za-z0-9._:-]{0,511})/m,
+      /sessionID\s*=\s*["']([A-Za-z0-9][A-Za-z0-9._:-]{0,511})["']/i,
+      /"sessionID"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._:-]{0,511})"/i,
+    ]
+    for (const pattern of patterns) {
+      const match = pattern.exec(outputText)
+      if (match?.[1]) return match[1]
+    }
+    return ''
+  }
+
+  const openCodeTaskResultText = (outputText: string): string => {
+    const raw = outputText.trim()
+    if (raw === '') return ''
+    const match = /<task_result>\s*([\s\S]*?)\s*<\/task_result>/i.exec(raw)
+    if (match) return match[1]!.trim()
+    return raw.split(/\r?\n/).filter(line => !/^task_id:/i.test(line.trim())).join('\n').trim()
+  }
+
+  const handleOpenCodeTaskTool = (args: {
+    id: string
+    name: string
+    status: AiToolStatus
+    input: Record<string, unknown> | null
+    metadata: Record<string, unknown> | null
+    outputText: string
+    rawArgs: unknown
+    rawError: unknown
+  }): void => {
+    const normalized = args.name.trim().toLowerCase().replace(/[\s_-]+/g, '')
+    if (normalized !== 'task' && normalized !== 'subagent' && normalized !== 'spawnagent' && normalized !== 'runsubagent') return
+    const childSessionId = openCodeTaskChildId(args.input, args.metadata, args.outputText)
+    const existingId = openCodeTaskIds.get(args.id)
+    const stableId = existingId ?? (childSessionId !== '' ? childSessionId : args.id)
+    openCodeTaskIds.set(args.id, stableId)
+    const metaStatus = stringField(args.metadata ?? {}, 'status').toLowerCase()
+    let status: AiSubagentStatus
+    if (metaStatus === 'running' || metaStatus === 'pending' || metaStatus === 'created') status = 'running'
+    else if (metaStatus === 'completed' || metaStatus === 'done' || metaStatus === 'success') status = 'completed'
+    else if (metaStatus === 'failed' || metaStatus === 'error') status = 'failed'
+    else if (metaStatus === 'cancelled' || metaStatus === 'canceled' || metaStatus === 'interrupted') status = 'cancelled'
+    else if (args.status === 'success') status = 'completed'
+    else if (args.status === 'failed') status = 'failed'
+    else if (args.status === 'denied') status = 'cancelled'
+    else status = 'running'
+    const terminal = status !== 'running'
+    const result = status === 'completed' ? openCodeTaskResultText(args.outputText) : ''
+    const rawErrText = openCodeRawText(args.rawError)
+    const error = status === 'failed' || status === 'cancelled'
+      ? (rawErrText.trim() || args.outputText.trim())
+      : ''
+    const name = stringField(args.input ?? {}, 'description', 'title', 'agent', 'subagent_type')
+    const task = args.rawArgs === undefined || args.rawArgs === null
+      ? ''
+      : typeof args.rawArgs === 'string'
+        ? args.rawArgs
+        : (() => {
+            try {
+              return JSON.stringify(args.rawArgs)
+            } catch {
+              return ''
+            }
+          })()
+    emitSubagent({
+      id: stableId,
+      ...(name !== '' ? { name } : {}),
+      status,
+      ...(terminal && result !== '' ? { text: result } : {}),
+      ...(error !== '' ? { error } : {}),
+      ...(task !== '' ? { task } : {}),
+      ...(childSessionId !== '' ? { childSessionId } : {}),
+      toolId: args.id,
+    })
+  }
+
   const handleOpenCodeEvent = (o: Record<string, unknown>): void => {
     const type = typeof o.type === 'string' ? o.type : ''
     if (type === 'error') {
@@ -1331,6 +1446,27 @@ export function createCliStreamDecoder(agent: CliAgentId): CliStreamDecoder {
         status,
         ...(args !== '' ? { args } : {}),
         ...(output !== '' ? { output } : {}),
+      })
+      const inputObj = objectField(rawArgs) ?? (() => {
+        if (typeof rawArgs !== 'string') return null
+        const text = rawArgs.trim()
+        if (!text.startsWith('{')) return null
+        try {
+          return objectField(JSON.parse(text))
+        } catch {
+          return null
+        }
+      })()
+      const metadataObj = objectField(state.metadata) ?? objectField(part.metadata) ?? objectField(o.metadata)
+      handleOpenCodeTaskTool({
+        id,
+        name,
+        status,
+        input: inputObj,
+        metadata: metadataObj,
+        outputText: openCodeRawText(rawOutput),
+        rawArgs,
+        rawError,
       })
     }
   }

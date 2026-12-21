@@ -62,6 +62,9 @@ export interface SubagentPanelRow {
   parentRunId?: string
   /** 提供方/ACP 实例标识（仅主进程真实提供时存在） */
   provider?: string
+  providerInstance?: string
+  /** 触发该子代理的父工具调用 id（供去重与任务回溯） */
+  toolId?: string
   /** 原任务权限上限与提案标志（仅委派任务真实提供时存在） */
   scope?: 'read' | 'write'
   proposal?: boolean
@@ -210,8 +213,19 @@ function nativeRow(
     result: string
     error: string
     task: string
+    childSessionId?: string
+    toolId?: string
+    provider?: string
+    providerInstance?: string
+    nativeSession?: SubagentPanelRow['nativeSession']
   },
 ): SubagentPanelRow {
+  const durationMs = options.durationMs ?? (
+    options.startedAt !== undefined && options.completedAt !== undefined
+      && options.completedAt >= options.startedAt
+      ? options.completedAt - options.startedAt
+      : undefined
+  )
   return {
     key: `${source}:${item.id}`,
     source,
@@ -224,10 +238,44 @@ function nativeRow(
     task: clipBody(options.task, ARGS_MAX),
     ...(options.startedAt !== undefined ? { startedAt: options.startedAt } : {}),
     ...(options.completedAt !== undefined ? { completedAt: options.completedAt } : {}),
-    ...(options.durationMs !== undefined ? { durationMs: options.durationMs } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
     canStop: false,
-    continuationMode: 'local',
+    ...(options.childSessionId ? { childSessionId: options.childSessionId } : {}),
+    ...(options.toolId ? { toolId: options.toolId } : {}),
+    ...(options.provider ? { provider: options.provider } : {}),
+    ...(options.providerInstance ? { providerInstance: options.providerInstance } : {}),
+    ...(options.nativeSession ? { nativeSession: { ...options.nativeSession } } : {}),
+    continuationMode: options.nativeSession ? 'native' : 'local',
   }
+}
+
+function extractChildSessionId(text: string): string | undefined {
+  if (text === '') return undefined
+  const patterns = [
+    /^task_id:\s*([A-Za-z0-9][A-Za-z0-9._:-]{0,511})/m,
+    /sessionID\s*=\s*["']([A-Za-z0-9][A-Za-z0-9._:-]{0,511})["']/i,
+    /"sessionID"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._:-]{0,511})"/i,
+    /"childSessionId"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._:-]{0,511})"/i,
+  ]
+  for (const pattern of patterns) {
+    const match = pattern.exec(text)
+    if (match?.[1]) return match[1]
+  }
+  return undefined
+}
+
+function findLinkedTool(tools: readonly AiToolInfo[] | undefined, item: AiSubagentInfo): AiToolInfo | undefined {
+  const wantedName = item.name !== undefined ? oneLine(item.name, NAME_MAX) : ''
+  for (const tool of tools ?? []) {
+    if (!tool || typeof tool.id !== 'string' || tool.id.trim() === '') continue
+    if (!isSubagentToolRecord(tool.name, tool.args)) continue
+    if (item.toolId !== undefined && tool.id === item.toolId) return tool
+    if (tool.id === item.id) return tool
+    if (item.childSessionId !== undefined
+      && (tool.args.includes(item.childSessionId) || tool.output.includes(item.childSessionId))) return tool
+    if (wantedName !== '' && toolName(tool) === wantedName) return tool
+  }
+  return undefined
 }
 
 function toolFallbackRows(
@@ -249,6 +297,7 @@ function toolFallbackRows(
       : ''
     const result = status === 'failed' || status === 'cancelled' ? '' : output
     const ms = finiteTime(tool.ms)
+    const childSessionId = extractChildSessionId(`${tool.args}\n${tool.output}`)
     rows.push(nativeRow({
       id: idClip(tool.id.trim()),
       name: toolName(tool),
@@ -264,6 +313,8 @@ function toolFallbackRows(
       result,
       error,
       task: clipBody(tool.args, ARGS_MAX).trim(),
+      toolId: idClip(tool.id.trim()),
+      ...(childSessionId !== undefined ? { childSessionId } : {}),
     }))
   }
   return rows
@@ -290,6 +341,7 @@ function delegatedRow(task: DelegatedTaskStatusView): SubagentPanelRow {
     ...(task.childSessionId ? { childSessionId: task.childSessionId } : {}),
     ...(task.parentRunId ? { parentRunId: task.parentRunId } : {}),
     ...(task.provider ? { provider: task.provider } : {}),
+    ...(task.nativeSession?.providerInstance ? { providerInstance: task.nativeSession.providerInstance } : {}),
     ...(task.scope === 'read' || task.scope === 'write' ? { scope: task.scope } : {}),
     ...(typeof task.proposal === 'boolean' ? { proposal: task.proposal } : {}),
     ...(task.nativeSession ? { nativeSession: { ...task.nativeSession } } : {}),
@@ -327,13 +379,31 @@ export function buildSubagentPanelModel(input: BuildSubagentPanelInput): Subagen
     const subagents = normalizeAiSubagents(turn.subagents)
     for (const item of subagents) {
       const terminal = item.status !== 'running'
+      const linked = findLinkedTool(turn.tools, item)
+      const linkedChildId = item.childSessionId
+        ?? (item.provider === 'opencode-acp' || item.provider === 'acp' ? item.id : undefined)
+        ?? (linked ? extractChildSessionId(`${linked.args}\n${linked.output}`) : undefined)
+      const startedAt = item.startedAt ?? askedAt
+      const completedAt = item.completedAt ?? (terminal ? finishedAt : undefined)
+      const durationMs = item.startedAt !== undefined && item.completedAt !== undefined
+        ? Math.max(0, item.completedAt - item.startedAt)
+        : finiteTime(linked?.ms)
+      const result = item.text !== '' ? item.text : (item.status === 'completed' ? linked?.output ?? '' : '')
+      const error = item.error ?? (item.status === 'failed' || item.status === 'cancelled'
+        ? linked?.output ?? '' : '')
       put(nativeRow(item, 'native', {
         model,
-        ...(askedAt !== undefined ? { startedAt: askedAt } : {}),
-        ...(terminal && finishedAt !== undefined ? { completedAt: finishedAt } : {}),
-        result: item.text,
-        error: item.error ?? '',
-        task: '',
+        ...(startedAt !== undefined ? { startedAt } : {}),
+        ...(completedAt !== undefined ? { completedAt } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        result,
+        error,
+        task: item.task ?? linked?.args ?? '',
+        ...(linkedChildId !== undefined ? { childSessionId: linkedChildId } : {}),
+        ...(item.provider !== undefined ? { provider: item.provider } : {}),
+        ...(item.providerInstance !== undefined ? { providerInstance: item.providerInstance } : {}),
+        ...(item.nativeSession ? { nativeSession: item.nativeSession } : {}),
+        toolId: item.toolId ?? linked?.id,
       }))
     }
     // OpenCode 等仅留下 subagent 工具成功记录、无独立子代理事件的轮次：按工具记录补一行；
@@ -353,12 +423,32 @@ export function buildSubagentPanelModel(input: BuildSubagentPanelInput): Subagen
     const startedAt = finiteTime(live.startedAt)
     const subagents = normalizeAiSubagents(live.subagents)
     for (const item of subagents) {
+      const linked = findLinkedTool(live.tools, item)
+      const linkedChildId = item.childSessionId
+        ?? (item.provider === 'opencode-acp' || item.provider === 'acp' ? item.id : undefined)
+        ?? (linked ? extractChildSessionId(`${linked.args}\n${linked.output}`) : undefined)
+      const result = item.text !== '' ? item.text : (item.status === 'completed' ? linked?.output ?? '' : '')
+      const error = item.error ?? (item.status === 'failed' || item.status === 'cancelled'
+        ? linked?.output ?? '' : '')
+      const started = item.startedAt ?? startedAt
+      const completed = item.completedAt
+      const linkedMs = finiteTime(linked?.ms)
+      const durationMs = item.startedAt !== undefined && item.completedAt !== undefined
+        ? Math.max(0, item.completedAt - item.startedAt)
+        : linkedMs
       put(nativeRow(item, 'native', {
         model,
-        ...(startedAt !== undefined ? { startedAt } : {}),
-        result: item.text,
-        error: item.error ?? '',
-        task: '',
+        ...(started !== undefined ? { startedAt: started } : {}),
+        ...(completed !== undefined ? { completedAt: completed } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        result,
+        error,
+        task: item.task ?? linked?.args ?? '',
+        ...(linkedChildId !== undefined ? { childSessionId: linkedChildId } : {}),
+        ...(item.provider !== undefined ? { provider: item.provider } : {}),
+        ...(item.providerInstance !== undefined ? { providerInstance: item.providerInstance } : {}),
+        ...(item.nativeSession ? { nativeSession: item.nativeSession } : {}),
+        toolId: item.toolId ?? linked?.id,
       }))
     }
     if (subagents.length === 0) {
@@ -385,4 +475,42 @@ export function buildSubagentPanelModel(input: BuildSubagentPanelInput): Subagen
     rows: sorted,
     counts: { total: sorted.length, running, completed, failed, cancelled },
   }
+}
+
+/** 从单个原生子代理快照构造面板行（工作记录点击且面板模型里暂无同 key 行时的回退）。 */
+export function subagentPanelRowFromInfo(
+  raw: AiSubagentInfo,
+  options: { model?: string; startedAt?: number; completedAt?: number; task?: string } = {},
+): SubagentPanelRow {
+  const item = normalizeAiSubagents([raw])[0]
+  if (!item) {
+    return {
+      key: 'native:',
+      source: 'native',
+      id: '',
+      name: '',
+      status: 'failed',
+      model: '',
+      result: '',
+      error: '',
+      task: '',
+      canStop: false,
+      continuationMode: 'local',
+    }
+  }
+  const childSessionId = item.childSessionId
+    ?? (item.provider === 'opencode-acp' || item.provider === 'acp' ? item.id : undefined)
+  return nativeRow(item, 'native', {
+    model: options.model ?? '',
+    result: item.text,
+    error: item.error ?? '',
+    task: item.task ?? options.task ?? '',
+    ...(item.startedAt ?? options.startedAt) !== undefined ? { startedAt: item.startedAt ?? options.startedAt } : {},
+    ...(item.completedAt ?? options.completedAt) !== undefined ? { completedAt: item.completedAt ?? options.completedAt } : {},
+    ...(childSessionId !== undefined ? { childSessionId } : {}),
+    ...(item.provider !== undefined ? { provider: item.provider } : {}),
+    ...(item.providerInstance !== undefined ? { providerInstance: item.providerInstance } : {}),
+    ...(item.nativeSession ? { nativeSession: item.nativeSession } : {}),
+    ...(item.toolId !== undefined ? { toolId: item.toolId } : {}),
+  })
 }

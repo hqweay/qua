@@ -1382,6 +1382,7 @@ export const EN4 = {
 'ui.ai.childThread.modeLocalTip': 'No usable native child session ID; continuing locally with the original task and result as context',
 'ui.ai.childThread.libraryMismatch': 'This child conversation belongs to another library and cannot be opened or sent here.',
 'ui.ai.childThread.noParent': 'The parent conversation no longer exists.',
+'ui.ai.childThread.noNested': 'Nested child chats cannot be opened from inside a child chat.',
 'ui.ai.childThread.permissionCapped': 'Child chat permissions cannot exceed the original task, and nested delegation is disabled.',
 'ui.ai.childThread.seedTask': 'Original task',
 'ui.ai.childThread.seedResult': 'Previous result',
