@@ -430,6 +430,8 @@ export function applyNativeSessionOutcome(input: {
     if (outcome.status !== 'resumed' || outcome.nativeId !== input.previous.nativeId) {
       return { kind: 'rejected' }
     }
+    // 同一原生会话只能在原 provider 实例+库+工作目录下续接，不能让回执把绑定挪到别的目录。
+    if (outcome.cwd !== input.previous.cwd) return { kind: 'rejected' }
   } else if (outcome.status !== 'created') {
     return { kind: 'rejected' }
   }

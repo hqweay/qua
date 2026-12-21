@@ -4047,6 +4047,8 @@ export const MSG = {
 'ui.ai.queue.attachments': '发送前确认 {n} 个附件',
 'ui.ai.steer.interrupted': '已中断的上一段',
 'ui.ai.turn.interrupted': '上次回复已中断',
+'ui.ai.turn.modelSwitch': '模型切换：{from} → {to}',
+'ui.ai.turn.contextHandoff': '上下文交接：{from} → {to}',
 'ui.ai.native.ownerConflict': '该原生会话已绑定到另一个对话，已禁止续接；本轮未发送，历史已保留。',
 'ui.ai.native.ownerAmbiguous': '该原生会话存在多个对话的历史绑定，归属不明，已禁止续接；本轮未发送，历史已保留。',
 'ui.ai.native.restartForResume': '本轮回复已保存；主进程未返回原生会话信息（仍是旧版本）。重启应用后才能续接原生会话。',

@@ -415,6 +415,41 @@
   background: transparent;
 }
 
+.ai-batch .batch-msg-switch {
+  max-width: min(80%, 34rem);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+  overflow-wrap: anywhere;
+}
+
+.ai-batch .batch-msg-model-switch {
+  padding: 0 var(--ui-gap-1);
+  text-align: end;
+}
+
+.ai-batch .batch-msg-handoff {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+}
+
+.ai-batch .batch-msg-switch-ico {
+  display: inline-flex;
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+
+.ai-batch .batch-msg-switch-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .ai-batch .batch-user-bubble {
   max-width: min(80%, 34rem);
   padding: var(--ui-gap-4) var(--ui-gap-5);
