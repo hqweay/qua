@@ -286,71 +286,48 @@ export function loadFeedWindow(
     const visible = [...feedVisibleBlocks(blocks, geom), ...shells.map((c) => mkJournalBlock(c.date))]
     done({ blocks, visible, shells })
   }
-  if (opts.days !== undefined) {
-    const chosen = candidates.slice(0, Math.max(0, opts.days))
-    if (chosen.length === 0) {
-      done({ blocks: [], visible: [], shells: [] })
-      return
-    }
-    const ids = chosen.filter((e) => !e.pending).map((e) => journalId(e.date))
-    if (ids.length === 0) {
-      finishOf([], chosen)
-      return
-    }
-    src.load(ids, () => {
-      const idset = new Set(ids)
-      const blocks = chosen
-        .filter((e) => !e.pending && idset.has(journalId(e.date)))
-        .map((e) => src.get(journalId(e.date)))
-        .filter((b): b is Block => b !== undefined && isJournal(b))
-      finishOf(blocks, chosen)
-    })
-    return
-  }
+  // 锚点可能落在长日记的最后一行。批量补读到当天，只用更早的天估算下方余量。
+  const through = opts.through
+  const prefix = opts.days !== undefined
+    ? candidates.slice(0, Math.max(0, opts.days))
+    : through ? candidates.filter((e) => e.date >= through) : []
   const blocks: Block[] = []
   const selected: JournalFeedEntry[] = []
-  const through = opts.through ?? ''
-  let reachedThrough = through === ''
-  const suffixBlocks: Block[] = []
-  let suffixShells = 0
-  let i = 0
-  const step = (): void => {
-    if (i >= candidates.length) {
-      finishOf(blocks, selected)
-      return
+  const seen = new Set<string>()
+  const append = (entry: JournalFeedEntry): void => {
+    if (!entry.pending) {
+      const b = src.get(journalId(entry.date))
+      if (!b || !isJournal(b) || seen.has(b.id)) return
+      seen.add(b.id)
+      blocks.push(b)
     }
-    const entry = candidates[i++]!
-    if (!reachedThrough && entry.date <= through) reachedThrough = true
-    const afterOne = (): void => {
-      const shellCount = selected.filter((e) => e.pending).length
-      const geom = src.geometry()
-      const target = opts.minHeight ?? feedTargetHeight(geom.height)
-      const enoughTotal =
-        blocks.length + shellCount > 0 && feedEstimateHeightWithShells(blocks, shellCount, geom) >= target
-      // 历史回放：到达锚点日以后，它下面还得够铺一屏；否则把锚点对到顶会被滚到底夹住。
-      const enoughSuffix =
-        through === '' ||
-        (reachedThrough && feedEstimateHeightWithShells(suffixBlocks, suffixShells, geom) >= target)
-      const enough = enoughTotal && enoughSuffix
-      if (!enough && i < candidates.length) step()
-      else finishOf(blocks, selected)
-    }
-    if (entry.pending) {
-      selected.push(entry)
-      if (reachedThrough) suffixShells++
-      afterOne()
-      return
-    }
-    const id = journalId(entry.date)
-    src.load([id], () => {
-      const b = src.get(id)
-      if (b && isJournal(b) && !blocks.some((x) => x.id === id)) {
-        blocks.push(b)
-        selected.push(entry)
-        if (reachedThrough) suffixBlocks.push(b)
-      }
-      afterOne()
-    })
+    selected.push(entry)
   }
-  step()
+  const start = (): void => {
+    for (const entry of prefix) append(entry)
+    const offset = blocks.length
+    let shellCount = 0
+    let i = prefix.length
+    const step = (): void => {
+      if (opts.days !== undefined || i >= candidates.length) {
+        finishOf(blocks, selected)
+        return
+      }
+      const entry = candidates[i++]!
+      const afterLoad = (): void => {
+        append(entry)
+        if (entry.pending) shellCount++
+        const geom = src.geometry()
+        const target = opts.minHeight ?? feedTargetHeight(geom.height)
+        if (feedEstimateHeightWithShells(blocks.slice(offset), shellCount, geom) >= target) finishOf(blocks, selected)
+        else step()
+      }
+      if (entry.pending) afterLoad()
+      else src.load([journalId(entry.date)], afterLoad)
+    }
+    step()
+  }
+  const ids = prefix.filter((e) => !e.pending).map((e) => journalId(e.date))
+  if (ids.length) src.load(ids, start)
+  else start()
 }
