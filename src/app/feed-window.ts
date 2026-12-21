@@ -237,16 +237,34 @@ export function pickFeedWindow(days: readonly Block[], geom: FeedGeometry): Feed
   return { blocks, visible: feedVisibleBlocks(blocks, geom), shells: [] }
 }
 
+/** 日记流窗口选项：`through` 让历史回放把窗口装到旧视口锚点所在的那一天。 */
+export interface FeedWindowOptions {
+  /** 窗口顶部的基准日（通常是今天） */
+  anchor: string
+  /** 固定窗口天数（复盘）；省略＝按视口高度装 */
+  days?: number
+  /** 跳过已装的天（下滚追加用） */
+  skip?: ReadonlySet<string>
+  /** 这次至少要新装出的估算高度 */
+  minHeight?: number
+  /**
+   * 至少装到这一天（含）：历史回放回到滚动过的日记流时，视口锚可能在首屏窗口之外。
+   * 到达这一天后仍按视口高度补足更早的段，避免锚点下面没有内容、滚动位置被夹到底。
+   */
+  through?: string
+}
+
 /**
  * **装一屏日记流**：从返回的第 1 天开始，一天一天装，直到估算高度盖住视口 ＋ 预读。
  * （下滚追加按 `minHeight` 给的高度算。）
  *
  * `days` 给定时（复盘 N 天）是固定窗口，直接按日期降序装前 N 天；否则按视口。
  * `skip` 给定时跳过已装的天（下滚追加用），`minHeight` 是这次至少要新装出的估算高度。
+ * `through` 给定时（历史回放恢复旧视口），装到该日之后再按视口高度补足其下的段。
  */
 export function loadFeedWindow(
   src: FeedWindowSource,
-  opts: { anchor: string; days?: number; skip?: ReadonlySet<string>; minHeight?: number },
+  opts: FeedWindowOptions,
   done: (r: FeedWindowResult) => void,
 ): void {
   let candidates = feedEntriesOf(src.entries(), opts.anchor).filter((e) => !opts.skip?.has(journalId(e.date)))
@@ -291,6 +309,10 @@ export function loadFeedWindow(
   }
   const blocks: Block[] = []
   const selected: JournalFeedEntry[] = []
+  const through = opts.through ?? ''
+  let reachedThrough = through === ''
+  const suffixBlocks: Block[] = []
+  let suffixShells = 0
   let i = 0
   const step = (): void => {
     if (i >= candidates.length) {
@@ -298,17 +320,24 @@ export function loadFeedWindow(
       return
     }
     const entry = candidates[i++]!
+    if (!reachedThrough && entry.date <= through) reachedThrough = true
     const afterOne = (): void => {
       const shellCount = selected.filter((e) => e.pending).length
       const geom = src.geometry()
       const target = opts.minHeight ?? feedTargetHeight(geom.height)
-      const enough =
+      const enoughTotal =
         blocks.length + shellCount > 0 && feedEstimateHeightWithShells(blocks, shellCount, geom) >= target
+      // 历史回放：到达锚点日以后，它下面还得够铺一屏；否则把锚点对到顶会被滚到底夹住。
+      const enoughSuffix =
+        through === '' ||
+        (reachedThrough && feedEstimateHeightWithShells(suffixBlocks, suffixShells, geom) >= target)
+      const enough = enoughTotal && enoughSuffix
       if (!enough && i < candidates.length) step()
       else finishOf(blocks, selected)
     }
     if (entry.pending) {
       selected.push(entry)
+      if (reachedThrough) suffixShells++
       afterOne()
       return
     }
@@ -318,6 +347,7 @@ export function loadFeedWindow(
       if (b && isJournal(b) && !blocks.some((x) => x.id === id)) {
         blocks.push(b)
         selected.push(entry)
+        if (reachedThrough) suffixBlocks.push(b)
       }
       afterOne()
     })

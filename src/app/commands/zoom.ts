@@ -6,7 +6,6 @@ import type { App } from '../../core/infra/ports.ts'
 import type { Block } from '../../core/model/model.ts'
 import { loadFeedWindow } from '../feed-window.ts'
 import { rootsFor, rootsForMany } from './roots.ts'
-import { whenDocLoaded } from '../doc-load.ts'
 import type { PageDeps } from './types.ts'
 
 /**
@@ -32,7 +31,14 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
      * 放在「已经是这一根」的早退之前：早退的前提是这一屏已经装对了。
      */
     if (d.kb.needsDoc(id)) {
-      d.loadDocThen([id], whenDocLoaded(d.kb, id, () => open(id, feed, restore, done)))
+      d.loadDocThen([id], () => {
+        if (d.kb.needsDoc(id)) {
+          console.warn('[doc] load incomplete; skip this navigation:', id)
+          done?.(false)
+          return
+        }
+        open(id, feed, restore, done)
+      })
       return
     }
     const b = d.kb.get(id)
@@ -85,6 +91,7 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
       )
     }
     if (feed && isJournal(b)) {
+      const through = d.replayFeedThrough()
       loadFeedWindow(
         {
           entries: () => d.kb.journalFeedEntries(),
@@ -92,7 +99,7 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
           get: (bid) => d.kb.get(bid),
           geometry: d.feedGeometry,
         },
-        { anchor: todayISO() },
+        { anchor: todayISO(), ...(through !== '' ? { through } : {}) },
         (r) => commit(rootsForMany(r.blocks.length > 0 ? r.blocks : [b]), r.blocks.length > 0 ? r.visible : [b], r.shells),
       )
     } else {
