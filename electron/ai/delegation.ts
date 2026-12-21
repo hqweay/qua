@@ -80,6 +80,8 @@ export interface DelegationService {
   acceptDelivery: (caller: DelegatedTaskOwnerCaller, rawArgs: unknown) => Promise<DelegationReply>
   rejectDelivery: (caller: DelegatedTaskOwnerCaller, rawArgs: unknown) => Promise<DelegationReply>
   listTasks: (caller: DelegatedTaskOwnerCaller) => Promise<DelegationReply>
+  /** 渲染层停止自己会话的委派任务（owner 校验同 list；无需 MCP 令牌） */
+  cancelTask: (caller: DelegatedTaskOwnerCaller, rawArgs: unknown) => Promise<DelegationReply>
   disableDeliveries: (libraryId: string, reason?: string) => number
   releaseSender: (senderId: number) => number
   recover: () => boolean
@@ -117,6 +119,24 @@ function safeReasonOf(raw: unknown): string {
   const clean = value.trim().slice(0, 120)
   if (clean === '' || /[\u0000-\u001f\u007f]/.test(clean)) return 'rejected'
   return clean
+}
+
+function safeAcceptTaskIdsOf(raw: unknown): { ok: true; value: string[] | undefined } | { ok: false } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: true, value: undefined }
+  const value = (raw as Record<string, unknown>).taskIds
+  if (value === undefined) return { ok: true, value: undefined }
+  if (!Array.isArray(value) || value.length === 0) return { ok: false }
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    const id = validateDelegatedTaskId({ taskId: item })
+    if (id === null) return { ok: false }
+    if (!seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  return { ok: true, value: ids }
 }
 
 export function createDelegationService(deps: DelegationServiceDeps): DelegationService {
@@ -335,15 +355,18 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
   async function acceptDelivery(caller: DelegatedTaskOwnerCaller, rawArgs: unknown): Promise<DelegationReply> {
     const deliveryId = safeDeliveryIdOf(rawArgs)
     if (deliveryId === null) return fail('bad-args', 'deliveryId must be a non-empty string')
+    const taskIds = safeAcceptTaskIdsOf(rawArgs)
+    if (!taskIds.ok) return fail('bad-args', 'taskIds must be a non-empty array of valid task ids')
     const tasks = deliveryTasksFor(caller, deliveryId)
     if (tasks.length === 0) return fail('task_not_found', 'delegated delivery not found for this session')
     if (tasks.some(task => task.completionDelivery.state === 'disposed')) {
       return fail('task_not_found', 'delegated delivery is no longer pending')
     }
-    const accepted = acceptDelegatedDelivery(records, deliveryId, now())
+    const accepted = acceptDelegatedDelivery(records, deliveryId, now(), taskIds.value)
     if (accepted.changed) {
       replace(accepted.tasks)
       save()
+      if (taskIds.value !== undefined) offerPlansFor(caller)
     }
     if (accepted.matched === 0) return fail('task_not_found', 'delegated delivery is no longer claimable')
     return { ok: true, result: { deliveryId, accepted: true } }
@@ -372,6 +395,25 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
       .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
       .map(task => delegatedTaskStatusView(task))
     return { ok: true, result: { tasks } }
+  }
+
+  async function cancelTask(caller: DelegatedTaskOwnerCaller, rawArgs: unknown): Promise<DelegationReply> {
+    const taskId = validateDelegatedTaskId(rawArgs)
+    if (taskId === null) return fail('bad-args', 'taskId must be a non-empty string')
+    const task = records.find(candidate => candidate.id === taskId && delegateOwnerMatches(candidate, caller))
+    if (!task) return fail('task_not_found', `No delegated task with id ${taskId} exists for this session.`)
+    if (bindSender(caller)) save()
+    const current = records.find(candidate => candidate.id === task.id) ?? task
+    if (current.status !== 'running') return { ok: true, result: { taskId: current.id, status: current.status } }
+    const canceled = cancelDelegatedTask(records, current.id, now())
+    if (canceled.changed) {
+      replace(canceled.tasks)
+      save()
+    }
+    controllers.get(current.id)?.abort()
+    controllers.delete(current.id)
+    targets.delete(current.id)
+    return { ok: true, result: { taskId: current.id, status: 'cancelled' } }
   }
 
   function disableDeliveries(libraryId: string, reason = 'delegation-off'): number {
@@ -438,6 +480,7 @@ export function createDelegationService(deps: DelegationServiceDeps): Delegation
     acceptDelivery,
     rejectDelivery,
     listTasks,
+    cancelTask,
     disableDeliveries,
     releaseSender,
     recover,

@@ -616,19 +616,6 @@
 }
 
 /* 窄槽按 T3 compact composer 收成图标钮，选中值仍由 aria-label/data-tip 可读。 */
-.ai-batch .batch-composer[data-compact='1'] .assistant-agent-trigger,
-.ai-batch .batch-composer[data-compact='1'] .assistant-agent-mode-trigger {
-  justify-content: center;
-  gap: 0;
-  min-width: var(--ui-row-h);
-  padding: 0 var(--ui-gap-2);
-  max-width: none;
-}
-.ai-batch .batch-composer[data-compact='1'] .assistant-agent-trigger-label,
-.ai-batch .batch-composer[data-compact='1'] .assistant-agent-mode-trigger-label,
-.ai-batch .batch-composer[data-compact='1'] .assistant-agent-trigger-chev,
-.ai-batch .batch-composer[data-compact='1'] .assistant-agent-mode-trigger-chev,
-.ai-batch .batch-composer[data-compact='1'] .batch-permission-slot .assistant-permission-label,
 .ai-batch .batch-composer[data-compact='1'] .batch-model-effort {
   display: none;
 }

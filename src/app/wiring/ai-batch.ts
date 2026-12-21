@@ -110,7 +110,7 @@ import {
 import {
   BatchCard, type AssistantControls, type AssistantMaterialChip, type AssistantSessionsView, type AssistantTurn,
 } from '../../ui/overlay/ai-batch.ts'
-import type { AssistantAgentViewState } from '../../ui/overlay/assistant-agent.ts'
+import type { AssistantAgentViewState } from '../../ui/overlay/assistant-model-picker.ts'
 import type { AssistantReasoningState } from '../../ui/overlay/assistant-reasoning.ts'
 import type { AssistantWorkSnapshot } from '../../ui/overlay/assistant-work.ts'
 import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
@@ -240,6 +240,8 @@ interface Deps extends Omit<BatchWriter, 'send'> {
   }) => void
   /** 读取原会话的委派任务状态/结果（复用主进程任务记录） */
   listDelegatedTasks?: (info: { sessionId: string; libraryId: string }) => Promise<readonly DelegatedTaskStatusView[]>
+  /** 停止当前会话运行中的委派任务（复用主进程取消能力） */
+  cancelDelegatedTask?: (info: { taskId: string; sessionId: string; libraryId: string }) => Promise<boolean>
   /** 需同意档提案簿（装配层注入）；缺省时写工具按自动档直写 */
   proposals?: ProposalBookApi
   /** 订阅同一 runId 的主进程增量事件；没有流桥时为空操作 */
@@ -508,6 +510,7 @@ function cloneTurns(turns: readonly AssistantTurn[]): AssistantTurn[] {
     ...(turn.mentions?.length ? { mentions: turn.mentions.map(item => ({ ...item })) } : {}),
     ...(turn.attachments?.length ? { attachments: turn.attachments.map(item => ({ ...item })) } : {}),
     ...(turn.reasoning ? { reasoning: turn.reasoning } : {}),
+    ...(turn.model ? { model: turn.model } : {}),
     ...(turn.tools?.length ? { tools: turn.tools.map(tool => ({ ...tool })) } : {}),
     ...(turn.subagents?.length ? { subagents: turn.subagents.map(item => ({ ...item })) } : {}),
     ...(typeof turn.libraryId === 'string' && turn.libraryId !== '' ? { libraryId: turn.libraryId } : {}),
@@ -579,6 +582,7 @@ export function batchEntry(d: Deps): AssistantEntry {
   let sideChat: SideChatState | null = null
   let lastDelegationBind = ''
   let delegatedTasks: readonly DelegatedTaskStatusView[] = []
+  let delegatedTasksOwner = ''
   let delegatedTasksSeq = 0
   let nativeMetadataWarned = false
   function warnMissingNativeMetadata(): void {
@@ -668,15 +672,25 @@ export function batchEntry(d: Deps): AssistantEntry {
   }
   function refreshDelegatedTasks(): void {
     const sessionId = activeId
+    const libraryId = d.libraryId
+    const owner = sessionId !== null && libraryId !== '' ? `${sessionId}\0${libraryId}` : ''
     const seq = ++delegatedTasksSeq
-    if (sessionId === null || !d.listDelegatedTasks) {
+    if (sessionId === null || libraryId === '' || !d.listDelegatedTasks) {
       delegatedTasks = []
+      delegatedTasksOwner = ''
       for (const card of allCards()) card.refreshDelegatedTasks(delegatedTasks)
       return
     }
-    void d.listDelegatedTasks({ sessionId, libraryId: d.libraryId }).then(tasks => {
-      if (seq !== delegatedTasksSeq || sessionId !== activeId) return
+    if (delegatedTasksOwner !== owner) {
+      // 切会话/换库先清旧行，别让上一会话的任务在新会话路径里闪一下
+      delegatedTasks = []
+      delegatedTasksOwner = owner
+      for (const card of allCards()) card.refreshDelegatedTasks(delegatedTasks)
+    }
+    void d.listDelegatedTasks({ sessionId, libraryId }).then(tasks => {
+      if (seq !== delegatedTasksSeq || sessionId !== activeId || libraryId !== d.libraryId) return
       delegatedTasks = tasks
+      delegatedTasksOwner = owner
       for (const card of allCards()) card.refreshDelegatedTasks(delegatedTasks)
     }).catch(() => {})
   }
@@ -781,7 +795,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       selected,
       placeholder: t('ui.ai.agent.placeholder'),
       invalid: invalidAgent,
-      error: invalidAgent ? invalidError : '',
+      error: route.kind === 'invalid' && !invalidMode ? invalidError : '',
       mode: {
         visible: modeVisible,
         options: modes.map(mode => ({ value: mode.id, label: mode.name })),
@@ -870,6 +884,9 @@ export function batchEntry(d: Deps): AssistantEntry {
       toggleFavoriteSession: () => {},
       deleteSession: () => {},
       answerQuestion: () => false,
+      libraryId: () => d.libraryId,
+      delegatedTasks: () => [],
+      refreshDelegatedTasks: () => {},
     }
   }
 
@@ -3129,6 +3146,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         return 'rejected'
       }
       const model = assistantAgentRouteKey(route)
+      const turnModel = route.kind === 'config' ? route.model : ''
       // 后台会话的委派唤醒/迟到子代理续接没有已挂载 composer：按当前路由校验，不依赖 UI 展示态
       if (model === '' || (!internal && options.delegationWake === undefined && displayedTarget !== model)) {
         compose(t('ui.ai.batch.changed'))
@@ -3365,6 +3383,7 @@ export function batchEntry(d: Deps): AssistantEntry {
               turns.push(createAssistantSessionTurnMessage({
                 question, text: '', sources: [], runId,
                 askedAt, answeredAt: Date.now(),
+                ...(turnModel !== '' ? { model: turnModel } : {}),
                 ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
                 ...(sentMentions.length ? { mentions: sentMentions } : {}),
                 ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
@@ -3444,6 +3463,7 @@ export function batchEntry(d: Deps): AssistantEntry {
           turns.push(createAssistantSessionTurnMessage({
             question, text: answer, sources: [], runId,
             askedAt, answeredAt: completedAt,
+            ...(turnModel !== '' ? { model: turnModel } : {}),
             ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
             ...(sentMentions.length ? { mentions: sentMentions } : {}),
             ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
@@ -3679,6 +3699,7 @@ export function batchEntry(d: Deps): AssistantEntry {
         turns.push(createAssistantSessionTurnMessage({
           question, text: answer, sources: parsed.sources, runId,
           askedAt, answeredAt: completedAt,
+          ...(turnModel !== '' ? { model: turnModel } : {}),
           ...(steers?.length ? { steers: cloneAssistantSteers(steers) } : {}),
           ...(sentMentions.length ? { mentions: sentMentions } : {}),
           ...(sentAttachments.length ? { attachments: sentAttachments } : {}),
@@ -3988,7 +4009,18 @@ export function batchEntry(d: Deps): AssistantEntry {
       activeRuntime()?.draftChanged(value)
     },
     history: () => activeRuntime()?.history() ?? [],
-    delegatedTasks: () => delegatedTasks,
+    delegatedTasks: () => (activeId !== null && d.libraryId !== '' && delegatedTasksOwner === `${activeId}\0${d.libraryId}` ? delegatedTasks : []),
+    refreshDelegatedTasks: () => refreshDelegatedTasks(),
+    cancelDelegatedTask: async taskId => {
+      const sessionId = activeId
+      const libraryId = d.libraryId
+      if (sessionId === null || libraryId === '' || !d.cancelDelegatedTask) return false
+      const ok = await d.cancelDelegatedTask({ taskId, sessionId, libraryId }).catch(() => false)
+      refreshDelegatedTasks()
+      if (!ok) d.warn(t('ui.ai.subagentPanel.stopFailed'))
+      return ok
+    },
+    libraryId: () => d.libraryId,
     models: () => assistantAgentModelChoices(d.ai()),
     selected: () => {
       const runtime = activeRuntime()

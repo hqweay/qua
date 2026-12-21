@@ -179,10 +179,29 @@ test('助手空态提示文案已清理，保留配置模型入口与真实错�
   assert.match(ui, /this\.questionWrap\.append\(this\.questionMirror, this\.question\)/, '输入框带同文本高亮镜像层且保留可编辑 textarea')
   assert.match(ui, /this\.modelPermissionFooter\.append\(this\.permissionSlot\)/, '权限控件固定留在模型菜单下方 footer 并复用同一视图')
   assert.doesNotMatch(ui, /permissionDock|batch-permission-dock/, '输入框外不再预留权限 dock 或把槽搬回去')
+  assert.doesNotMatch(ui, /permissionChipSlot|permissionChipView|mountPermissionChip|batch-permission-slot/, '输入区底部不再挂独立权限 chip，消除多余占位与 Tab 停靠')
+  assert.match(ui, /toolsRight\.append\(this\.modelPicker, this\.modelConfigBtn, this\.reasoningSlot, this\.queueBtn, this\.stopBtn, this\.sendBtn\)/, '输入区右侧仅保留模型、无模型配置入口、隐藏推理垫片及发送控制')
   assert.match(ui, /this\.renderUserMessageBubble\(turn/, '发送后的用户消息走内联 token/附件渲染')
   assert.match(ui, /this\.renderMessageAttachment\(snapshot\)/, '附件快照在用户消息中呈现缩略图/文件卡片')
   assert.match(ui, /this\.modelConfigBtn = textIconButton\('settings', t\('ui\.ai\.batch\.config'\)/, '未配置模型仍保留「配置模型」按钮入口')
   assert.match(ui, /this\.status\.dataset\.tone = tone/, '真实错误/失败状态仍通过状态行显示')
+})
+
+test('助手输入区只保留模型菜单：独立 Agent/模式控件移除，模式与无效提示并入同一菜单', () => {
+  const ui = read('src/ui/overlay/ai-batch.ts')
+  const picker = read('src/ui/overlay/assistant-model-picker.ts')
+  const overlays = read('src/styles/overlays.css')
+  const chat = read('src/styles/assistant-chat.css')
+
+  assert.doesNotMatch(ui, /mountAssistantAgent|agentSlot|refreshAgent|data-assistant-slot="agent"/, '对话输入区不再挂独立 Agent/模式控件')
+  assert.doesNotMatch(chat, /assistant-agent-trigger|assistant-agent-mode-trigger/, 'compact 规则不再引用独立 Agent 控件')
+  assert.match(ui, /agent: this\.controls\?\.agents\(\) \?\? null/, '模型菜单接当前会话的 Agent/模式状态')
+  assert.match(ui, /chooseMode: value => this\.chooseMode\(value\)/, '原生模式选择走同一模型菜单回调')
+  assert.match(ui, /this\.controls\.selectAgentMode\(value\)/, '模式选择仍走既有会话路由')
+  assert.match(picker, /const modePanel = el\('div', 'batch-mode-panel'\)/, '模型菜单内含原生模式区')
+  assert.match(picker, /const issue = el\('div', 'batch-model-issue'\)/, '模型菜单内含无效配置提示')
+  assert.match(overlays, /\.batch-mode-panel\s*\{[^}]*display:\s*flex;/, '模式区与推理区共用右侧栏')
+  assert.match(overlays, /\.batch-model-issue\s*\{[^}]*color:\s*var\(--ui-danger\);/, '无效配置使用危险语义色明确提示')
 })
 
 test('composer 内联高亮镜像、附件预览/消息卡与权限模型 footer 样式契约', () => {
@@ -198,6 +217,8 @@ test('composer 内联高亮镜像、附件预览/消息卡与权限模型 footer
   assert.match(overlays, /\.ai-batch \.batch-composer-bottom\s*\{[^}]*padding:\s*0 var\(--ui-gap-1\);/, '底部工具行与输入框边缘对齐')
   assert.match(attachments, /\.assistant-attachment-thumb\s*\{[^}]*object-fit:\s*cover;/, '附件预览条显示图片缩略图')
   assert.match(permission, /\.assistant-permission-chev\s*\{[^}]*display:\s*none;/, '工具行不显示多余 chevron，由模型 footer 显示')
+  assert.doesNotMatch(permission, /\.batch-permission-slot/, '权限样式不含独立底部权限 chip')
+  assert.doesNotMatch(read('src/styles/assistant-chat.css'), /\.batch-permission-slot/, 'compact 样式不含独立底部权限 chip')
 })
 
 test('拖入占位与双向同步：光标记录、内联 token 插入、删 token 删材料/附件、弹层锚定按钮', () => {

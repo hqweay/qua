@@ -10,8 +10,6 @@ import {
   agentDefinition,
   agentDetectionUsable,
   reduceAgentAction,
-  sanitizeAgentDetections,
-  syncAgentConfigs,
   type AgentActionState,
   type AgentDetection,
   type AgentErrorCode,
@@ -21,15 +19,13 @@ import type { AiPrefs, CliAgentId } from '../../core/ai/config.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { renderAgentMark } from '../agent-icons.ts'
+import {
+  AgentDetectionStore,
+  type AgentDetectionRefreshKind,
+  type AiAgentsBridge,
+} from './agent-detection.ts'
 
-export interface AiAgentsBridge {
-  detectAgents?: (
-    overrides?: Partial<Record<CliAgentId, string>>,
-    options?: { force?: boolean },
-  ) => Promise<AgentDetection[]>
-  loginAgent?: (id: CliAgentId, command?: string) => Promise<AgentLoginResult>
-  agentsSupported?: () => boolean
-}
+export type { AiAgentsBridge } from './agent-detection.ts'
 
 export interface AiAgentsViewDeps extends AiAgentsBridge {
   ai: () => AiPrefs
@@ -100,28 +96,16 @@ function loginMethodText(det: AgentDetection): string {
   }
 }
 
-function unknownDetection(id: CliAgentId, error?: AgentErrorCode): AgentDetection {
-  const def = CLI_AGENTS.find((d) => d.id === id) ?? CLI_AGENTS[0]
-  return {
-    id,
-    install: error ? 'error' : 'missing',
-    command: def.command,
-    login: 'unknown',
-    models: [],
-    configFound: false,
-    ...(error ? { error } : {}),
-  }
-}
 
 export class AiAgentsView {
   private readonly deps: AiAgentsViewDeps
-  private readonly detections = new Map<CliAgentId, AgentDetection>()
+  private readonly store: AgentDetectionStore
+  private readonly ownsStore: boolean
   private readonly actions = new Map<CliAgentId, AgentActionState>()
   private readonly cards = new Map<CliAgentId, AgentCardRefs>()
+  private unsubscribe: (() => void) | null = null
   private host: HTMLElement | null = null
   private headStatus: HTMLElement | null = null
-  private refreshing: Promise<void> | null = null
-  private loaded = false
   private disposed = false
 
   private readonly onWindowFocus = (): void => {
@@ -130,37 +114,40 @@ export class AiAgentsView {
     if ([...this.actions.values()].some((a) => a.phase === 'waiting')) void this.refreshAll('silent', true)
   }
 
-  constructor(deps: AiAgentsViewDeps) {
+  constructor(deps: AiAgentsViewDeps, store?: AgentDetectionStore) {
     this.deps = deps
+    this.store = store ?? new AgentDetectionStore(deps)
+    this.ownsStore = store === undefined
+    this.unsubscribe = this.store.subscribe((kind) => {
+      this.onDetection(kind)
+    })
   }
 
   mount(host: HTMLElement): void {
     this.host = host
     this.cards.clear()
-    this.loaded = false
     for (const def of CLI_AGENTS) {
       const cur = this.actions.get(def.id)
       if (cur?.phase === 'success') this.actions.delete(def.id)
     }
     this.build()
+    window.removeEventListener('focus', this.onWindowFocus)
     window.addEventListener('focus', this.onWindowFocus)
-    if (!this.supported()) {
-      this.loaded = true
-      this.deps.saveAi(syncAgentConfigs(this.deps.ai(), []))
-      return
-    }
-    void this.refreshAll('silent')
+    void this.store.ensure()
   }
 
   dispose(): void {
     this.disposed = true
+    this.unsubscribe?.()
+    this.unsubscribe = null
     window.removeEventListener('focus', this.onWindowFocus)
     this.host = null
     this.cards.clear()
+    if (this.ownsStore) this.store.dispose()
   }
 
   private supported(): boolean {
-    return this.deps.agentsSupported ? this.deps.agentsSupported() : this.deps.detectAgents !== undefined
+    return this.store.supported()
   }
 
   private action(id: CliAgentId): AgentActionState {
@@ -438,15 +425,6 @@ export class AiAgentsView {
     void this.refreshAll('silent')
   }
 
-  private overrides(): Partial<Record<CliAgentId, string>> {
-    const out: Partial<Record<CliAgentId, string>> = {}
-    for (const def of CLI_AGENTS) {
-      const cmd = this.deps.ai().cliAgents?.[def.id]?.command?.trim()
-      if (cmd) out[def.id] = cmd
-    }
-    return out
-  }
-
   private setHeadStatus(text: string | null): void {
     const el = this.headStatus
     if (!el) return
@@ -459,27 +437,29 @@ export class AiAgentsView {
     el.textContent = text
   }
 
-  private setDetections(detections: readonly AgentDetection[]): void {
-    const map = new Map<CliAgentId, AgentDetection>()
+  private onDetection(kind: AgentDetectionRefreshKind): void {
+    if (this.disposed) return
+    this.setHeadStatus(null)
     for (const def of CLI_AGENTS) {
-      const found = detections.find((d) => d.id === def.id)
-      map.set(def.id, found ?? unknownDetection(def.id))
-    }
-    for (const def of CLI_AGENTS) this.detections.set(def.id, map.get(def.id)!)
-    this.loaded = true
-    const next = syncAgentConfigs(this.deps.ai(), [...map.values()])
-    if (JSON.stringify(next.configs) !== JSON.stringify(this.deps.ai().configs)) {
-      this.deps.saveAi(next)
+      const det = this.store.detection(def.id)
+      const current = this.action(def.id)
+      let next = current
+      if (kind === 'silent') {
+        if (current.phase === 'waiting' || current.phase === 'checking') {
+          next = reduceAgentAction(current, { type: 'detection', detection: det })
+        } else if (current.phase === 'success' && !agentDetectionUsable(det)) {
+          next = reduceAgentAction(current, { type: 'detection', detection: det })
+        }
+      } else {
+        next = reduceAgentAction(current, { type: 'detection', detection: det })
+      }
+      this.actions.set(def.id, next)
+      this.paintCard(def.id)
     }
   }
 
   /** silent：不把初始检测算成「刚登录成功」；只推进等待/检查中的动作。force 绕过模型发现缓存。 */
   private async refreshAll(mode: 'silent' | 'all' | CliAgentId, force = false): Promise<void> {
-    if (this.disposed || !this.supported()) return
-    if (this.refreshing) {
-      if (mode === 'silent') return this.refreshing
-      await this.refreshing
-    }
     if (this.disposed || !this.supported()) return
     if (mode !== 'silent') {
       const ids: CliAgentId[] = mode === 'all' ? CLI_AGENTS.map((d) => d.id) : [mode]
@@ -489,44 +469,7 @@ export class AiAgentsView {
         this.paintCard(id)
       }
     }
-    const overrides = this.overrides()
-    const detect = this.deps.detectAgents
-    const task = (async () => {
-      let detections: AgentDetection[]
-      try {
-        detections = detect
-          ? sanitizeAgentDetections(await detect(
-              Object.keys(overrides).length > 0 ? overrides : undefined,
-              mode !== 'silent' || force ? { force: true } : undefined,
-            ))
-          : []
-      } catch {
-        detections = CLI_AGENTS.map((def) => unknownDetection(def.id, 'spawn-failed'))
-      }
-      if (this.disposed) return
-      this.setDetections(detections)
-      this.setHeadStatus(null)
-      for (const def of CLI_AGENTS) {
-        const det = this.detections.get(def.id)!
-        const current = this.action(def.id)
-        let next = current
-        if (mode === 'silent') {
-          if (current.phase === 'waiting' || current.phase === 'checking') {
-            next = reduceAgentAction(current, { type: 'detection', detection: det })
-          } else if (current.phase === 'success' && !agentDetectionUsable(det)) {
-            next = reduceAgentAction(current, { type: 'detection', detection: det })
-          }
-        } else {
-          next = reduceAgentAction(current, { type: 'detection', detection: det })
-        }
-        this.actions.set(def.id, next)
-        this.paintCard(def.id)
-      }
-    })().finally(() => {
-      this.refreshing = null
-    })
-    this.refreshing = task
-    await task
+    await this.store.refresh(mode === 'silent' ? 'silent' : 'explicit', force)
   }
 
   private async startLogin(id: CliAgentId): Promise<void> {
@@ -553,7 +496,7 @@ export class AiAgentsView {
     const refs = this.cards.get(id)
     if (!refs) return
     const def = agentDefinition(id)
-    if (!this.loaded) {
+    if (!this.store.isLoaded()) {
       refs.installBadge.dataset.state = 'loading'
       refs.installBadge.textContent = t('ui.ai.agents.checking')
       refs.loginBadge.dataset.state = 'unknown'
@@ -571,7 +514,7 @@ export class AiAgentsView {
       refs.action.hidden = true
       return
     }
-    const det = this.detections.get(id) ?? unknownDetection(id)
+    const det = this.store.detection(id)
     const usable = agentDetectionUsable(det)
     const action = this.action(id)
     refs.card.dataset.install = det.install
@@ -642,7 +585,10 @@ export class AiAgentsView {
     // 未安装/错误提示
     if (det.install === 'missing') {
       refs.hint.hidden = false
-      refs.hint.textContent = `${t('ui.ai.agents.notInstalledHint')} ${t(def.install)}`
+      const manual = refs.commandInput.value.trim()
+      refs.hint.textContent = manual !== ''
+        ? `${t('ui.ai.builtin.status.configuredUnavailable')} · ${t(def.install)}`
+        : `${t('ui.ai.agents.notInstalledHint')} ${t(def.install)}`
     } else if (det.install === 'error' || det.login === 'error') {
       refs.hint.hidden = false
       refs.hint.textContent = errorText(det.error)
@@ -691,5 +637,252 @@ export class AiAgentsView {
         refs.action.textContent = t('ui.ai.agents.loginFailed', { reason: errorText(action.reason) })
         break
     }
+  }
+}
+
+/* ------------------------------------------------------------ 内置 Agent 提供方摘要 */
+
+export interface AiBuiltinAgentsViewDeps extends AiAgentsViewDeps {
+  /** 点「管理」切到 Agent 页（装配层给；摘要只读展示） */
+  openAgents?: () => void
+}
+
+interface BuiltinAgentStatus {
+  state: 'ready' | 'warning' | 'error' | 'missing'
+  label: string
+}
+
+function builtinAgentStatus(def: (typeof CLI_AGENTS)[number], det: AgentDetection, configured: boolean): BuiltinAgentStatus {
+  if (agentDetectionUsable(det)) return { state: 'ready', label: t('ui.ai.builtin.status.available') }
+  if (det.install === 'error') return { state: 'error', label: t('ui.ai.builtin.status.detectError') }
+  if (det.login === 'error') return { state: 'error', label: t('ui.ai.builtin.status.loginError') }
+  if (det.install === 'missing') {
+    return configured
+      ? { state: 'warning', label: t('ui.ai.builtin.status.configuredUnavailable') }
+      : { state: 'missing', label: t(def.install) }
+  }
+  if (det.login === 'logged-out') {
+    return {
+      state: 'warning',
+      label: configured ? t('ui.ai.builtin.status.configuredNeedsLogin') : t('ui.ai.builtin.status.needsLogin'),
+    }
+  }
+  return { state: 'warning', label: t('ui.ai.builtin.status.unknown') }
+}
+
+/**
+ * 打开 AI 设置（默认提供商页）就能看到的自动识别结果：只列真实检测到的内置
+ * Agent 或已有手动配置的条目，复用 Agent 品牌 mark 与主题 token；不发起探测/模型调用。
+ */
+export class AiBuiltinAgentsView {
+  private readonly deps: AiBuiltinAgentsViewDeps
+  private readonly store: AgentDetectionStore
+  private unsubscribe: (() => void) | null = null
+  private host: HTMLElement | null = null
+  private disposed = false
+
+  constructor(deps: AiBuiltinAgentsViewDeps, store: AgentDetectionStore) {
+    this.deps = deps
+    this.store = store
+    this.unsubscribe = store.subscribe(() => {
+      if (this.host?.isConnected) this.render()
+    })
+  }
+
+  mount(host: HTMLElement): void {
+    this.host = host
+    this.render()
+    void this.store.ensure()
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.unsubscribe?.()
+    this.unsubscribe = null
+    this.host = null
+  }
+
+  private render(): void {
+    const host = this.host
+    if (!host || this.disposed) return
+    const wrap = document.createElement('div')
+    wrap.className = 'ai-builtin'
+    wrap.dataset.aiBuiltin = ''
+
+    const head = document.createElement('div')
+    head.className = 'ai-builtin-head'
+    const intro = document.createElement('div')
+    intro.className = 'ai-agents-intro'
+    const title = document.createElement('h3')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.ai.builtin.title')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.ai.builtin.hint')
+    intro.append(title, hint)
+
+    const headActions = document.createElement('div')
+    headActions.className = 'ai-builtin-head-actions'
+    const refresh = document.createElement('button')
+    refresh.type = 'button'
+    refresh.className = 'ui-btn ai-agents-refresh'
+    refresh.dataset.aiBuiltinRefresh = ''
+    const refreshIcon = document.createElement('span')
+    refreshIcon.className = 'ai-agents-btn-icon'
+    renderIcon(refreshIcon, 'lucide:refresh-cw', 'refresh-cw', 'sm')
+    refresh.append(refreshIcon, document.createTextNode(t('ui.ai.agents.refreshAll')))
+    refresh.addEventListener('click', () => {
+      void this.store.refresh('explicit', true)
+    })
+    headActions.append(refresh)
+    if (this.deps.openAgents) {
+      const manage = document.createElement('button')
+      manage.type = 'button'
+      manage.className = 'ui-btn'
+      manage.dataset.aiBuiltinOpen = ''
+      manage.textContent = t('ui.ai.builtin.manage')
+      manage.addEventListener('click', () => this.deps.openAgents?.())
+      headActions.append(manage)
+    }
+    head.append(intro, headActions)
+    wrap.append(head)
+
+    if (!this.store.supported()) {
+      const unsupported = document.createElement('p')
+      unsupported.className = 'settings-hint ai-agents-unsupported'
+      unsupported.textContent = t('ui.ai.agents.unsupported')
+      wrap.append(unsupported)
+      host.replaceChildren(wrap)
+      return
+    }
+
+    if (!this.store.isLoaded()) {
+      const loading = document.createElement('p')
+      loading.className = 'settings-hint ai-builtin-status'
+      loading.dataset.aiBuiltinStatus = ''
+      loading.setAttribute('role', 'status')
+      loading.textContent = t('ui.ai.agents.checking')
+      wrap.append(loading)
+      host.replaceChildren(wrap)
+      return
+    }
+
+    const ai = this.deps.ai()
+    const rows: { def: (typeof CLI_AGENTS)[number]; det: AgentDetection; configured: boolean; manual: string }[] = []
+    const seen = new Set<CliAgentId>()
+    for (const def of CLI_AGENTS) {
+      if (seen.has(def.id)) continue
+      seen.add(def.id)
+      const det = this.store.detection(def.id)
+      const manual = (ai.cliAgents?.[def.id]?.command ?? '').trim()
+      const configured = manual !== '' || det.configFound || ai.configs.some((cfg) => cfg.agent === def.id)
+      if (det.install === 'missing' && !configured) continue
+      rows.push({ def, det, configured, manual })
+    }
+
+    const status = document.createElement('p')
+    status.className = 'settings-hint ai-builtin-status'
+    status.dataset.aiBuiltinStatus = ''
+    status.setAttribute('role', 'status')
+    status.textContent = rows.length > 0
+      ? t('ui.ai.builtin.count', { n: String(rows.length) })
+      : t('ui.ai.builtin.empty')
+    wrap.append(status)
+
+    if (rows.length > 0) {
+      const grid = document.createElement('div')
+      grid.className = 'ai-builtin-grid'
+      for (const row of rows) grid.append(this.buildCard(row.def, row.det, row.configured, row.manual))
+      wrap.append(grid)
+    }
+    host.replaceChildren(wrap)
+  }
+
+  private buildCard(
+    def: (typeof CLI_AGENTS)[number],
+    det: AgentDetection,
+    configured: boolean,
+    manual: string,
+  ): HTMLElement {
+    const status = builtinAgentStatus(def, det, configured)
+    const card = document.createElement('article')
+    card.className = 'ai-builtin-card'
+    card.dataset.aiBuiltinCard = def.id
+    card.dataset.state = status.state
+    card.dataset.install = det.install
+    card.dataset.login = det.login
+
+    const top = document.createElement('div')
+    top.className = 'ai-builtin-card-head'
+    const icon = document.createElement('span')
+    icon.className = 'ai-agent-icon ai-builtin-icon'
+    icon.dataset.aiBuiltinIcon = def.id
+    renderAgentMark(icon, def.id)
+    const idBox = document.createElement('div')
+    idBox.className = 'ai-agent-id'
+    const nameRow = document.createElement('div')
+    nameRow.className = 'ai-agent-name-row'
+    const name = document.createElement('h4')
+    name.className = 'ai-agent-name'
+    name.textContent = def.name
+    const cmd = document.createElement('code')
+    cmd.className = 'ai-agent-cmd'
+    cmd.textContent = manual || det.command || def.command
+    nameRow.append(name, cmd)
+    const desc = document.createElement('p')
+    desc.className = 'settings-hint ai-agent-desc'
+    desc.textContent = t(def.desc)
+    idBox.append(nameRow, desc)
+    const badge = document.createElement('span')
+    badge.className = 'ai-agent-badge ai-builtin-badge'
+    badge.dataset.state = status.state
+    badge.textContent = status.label
+    top.append(icon, idBox, badge)
+
+    const meta = document.createElement('dl')
+    meta.className = 'ai-agent-meta ai-builtin-meta'
+    const addMeta = (labelKey: MsgId, value: string, tip?: string): void => {
+      if (value === '') return
+      const row = document.createElement('div')
+      row.className = 'ai-agent-meta-row'
+      const dt = document.createElement('dt')
+      dt.className = 'settings-label'
+      dt.textContent = t(labelKey)
+      const dd = document.createElement('dd')
+      dd.className = 'ai-agent-meta-value'
+      dd.textContent = value
+      if (tip !== undefined && tip !== '') dd.dataset.tip = tip
+      row.append(dt, dd)
+      meta.append(row)
+    }
+    if (det.version) addMeta('ui.ai.agents.version', det.version)
+    if (det.path) addMeta('ui.ai.agents.path', det.path, det.path)
+    else if (manual !== '') addMeta('ui.ai.builtin.manualCommand', manual, manual)
+    addMeta(
+      'ui.ai.agents.config',
+      det.configFound ? t('ui.ai.agents.configFound') : t('ui.ai.agents.configMissing'),
+    )
+    const methodText = loginMethodText(det)
+    if (methodText !== '') addMeta('ui.ai.agents.loginMethod', methodText)
+    if (agentDetectionUsable(det) && det.models.length > 0) {
+      const shown = det.models.slice(0, 4).join(' · ')
+      const rest = det.models.length - 4
+      addMeta(
+        'ui.ai.builtin.models',
+        rest > 0 ? `${shown} · ${t('ui.ai.agents.modelsMore', { n: String(rest) })}` : shown,
+      )
+    }
+
+    const wrap = document.createElement('div')
+    wrap.className = 'ai-builtin-card-body'
+    wrap.append(top, meta)
+    if (det.install === 'error' || det.login === 'error') {
+      const err = document.createElement('p')
+      err.className = 'settings-hint sync-hint--warn ai-builtin-error'
+      err.textContent = errorText(det.error)
+      wrap.append(err)
+    }
+    card.append(wrap)
+    return card
   }
 }

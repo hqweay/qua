@@ -12,7 +12,21 @@ import {
 import type { AcpProbeResult } from '../../core/ai/acp-probe.ts'
 import { syncAcpConfigs, type AiPrefs } from '../../core/ai/config.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import { renderIcon } from '../../view/icons.ts'
 import { pickOne } from '../chrome/pick-one.ts'
+import { renderAgentMark } from '../agent-icons.ts'
+
+function acpIconMark(instance: AcpRegistryInstance): 'opencode' | null {
+  const name = instance.command.trim().toLowerCase().split(/[\\/]/).pop()?.replace(/\.(exe|cmd|bat|ps1)$/, '') ?? ''
+  if (name === 'opencode') return 'opencode'
+  return null
+}
+
+function renderAcpIcon(host: HTMLElement, instance: AcpRegistryInstance): void {
+  const mark = acpIconMark(instance)
+  if (mark) renderAgentMark(host, mark)
+  else renderIcon(host, 'lucide:bot', 'bot', 'sm')
+}
 
 export interface AiAcpBridge {
   probeAcpInstance?: (instance: AcpRegistryInstance) => Promise<AcpProbeResult>
@@ -230,6 +244,19 @@ export class AiAcpView {
     return lines
   }
 
+  private cardStatus(instance: AcpRegistryInstance): { state: string; label: string } {
+    if (!instance.enabled) {
+      return instance.command.trim() === ''
+        ? { state: 'missing', label: t('ui.ai.acp.status.unconfigured') }
+        : { state: 'warning', label: t('ui.ai.acp.status.configuredDisabled') }
+    }
+    if (this.pending.has(instance.id)) return { state: 'loading', label: t('ui.ai.acp.probing') }
+    const result = this.results.get(instance.id)
+    if (!result) return { state: 'warning', label: t('ui.ai.acp.status.configuredPending') }
+    if (result.ok) return { state: 'ready', label: t('ui.ai.acp.status.available') }
+    return { state: 'error', label: t('ui.ai.acp.status.unavailable') }
+  }
+
   private buildCard(instance: AcpRegistryInstance): HTMLElement {
     const card = document.createElement('article')
     card.className = 'ai-agent-card ai-acp-card'
@@ -238,6 +265,10 @@ export class AiAcpView {
 
     const top = document.createElement('div')
     top.className = 'ai-acp-head'
+    const icon = document.createElement('span')
+    icon.className = 'ai-agent-icon ai-acp-icon'
+    icon.dataset.aiAcpIcon = instance.id
+    renderAcpIcon(icon, instance)
     const nameInput = document.createElement('input')
     nameInput.className = 'ui-field ai-acp-name'
     nameInput.type = 'text'
@@ -268,7 +299,13 @@ export class AiAcpView {
     const enabledText = document.createElement('span')
     enabledText.textContent = t('ui.ai.acp.enabled')
     enabledLabel.append(enabled, enabledText)
-    top.append(nameInput, enabledLabel)
+    const availability = this.cardStatus(instance)
+    const badge = document.createElement('span')
+    badge.className = 'ai-agent-badge ai-acp-badge'
+    badge.dataset.aiAcpBadge = instance.id
+    badge.dataset.state = availability.state
+    badge.textContent = availability.label
+    top.append(icon, nameInput, enabledLabel, badge)
     card.append(top)
 
     const commandField = document.createElement('input')
@@ -327,7 +364,9 @@ export class AiAcpView {
     if (!instance.enabled) {
       const note = document.createElement('p')
       note.className = 'settings-hint'
-      note.textContent = t('ui.ai.acp.disabledHint')
+      note.textContent = instance.command.trim() === ''
+        ? t('ui.ai.acp.status.unconfigured')
+        : t('ui.ai.acp.disabledHint')
       status.append(note)
     } else if (probing) {
       const note = document.createElement('p')
@@ -450,7 +489,12 @@ export class AiAcpView {
       empty.textContent = t('ui.ai.acp.empty')
       list.append(empty)
     } else {
-      for (const instance of instances) list.append(this.buildCard(instance))
+      const seen = new Set<string>()
+      for (const instance of instances) {
+        if (seen.has(instance.id)) continue
+        seen.add(instance.id)
+        list.append(this.buildCard(instance))
+      }
     }
 
     wrap.append(head, hint, security, addRow, selectRow, list)
