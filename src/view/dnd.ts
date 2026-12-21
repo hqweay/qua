@@ -18,6 +18,7 @@
  * 放 `view/` 的理由：碰 DOM ⇒ 不是 `core`；要被 `ui/` 用（侧槽），而 `ui → view` 是允许方向。
  */
 import { t } from '../core/infra/msg.ts'
+import { cloneFoldSnapshot, type FoldSnapshot } from '../core/views/fold-sync.ts'
 
 /** 块载荷的 MIME：只有它能被当成「拖的是一个块」 */
 export const BLOCK_MIME = 'application/x-qua-block'
@@ -59,6 +60,8 @@ export function isBlockId(v: unknown): v is string {
 let draggingBlock: string | null = null
 /** 这次块拖拽的整组（多选时为选区最上层根；单选时缺省 `[draggingBlock]`） */
 let draggingBlockIds: readonly string[] = []
+/** 这次块拖拽的源编辑器生效折叠快照（含根/隐藏后代/身体表）；无实际编辑器的来源为 null */
+let draggingBlockFolds: FoldSnapshot | null = null
 /** 此刻从回收站拖出的已删块（与普通块拖拽分开，悬停期同样只能读记忆） */
 let draggingTrashBlock: string | null = null
 let draggingCard: string | null = null
@@ -92,6 +95,7 @@ let draggingAsRef = false
 export function setDragBlock(dt: DataTransfer | null, id: string, asRef = false): void {
   draggingBlock = id
   draggingBlockIds = [id]
+  draggingBlockFolds = null
   draggingAsRef = asRef
   if (!dt) return
   dt.setData(BLOCK_MIME, id)
@@ -106,6 +110,17 @@ export function setDragBlock(dt: DataTransfer | null, id: string, asRef = false)
  * 载荷里仍只有单个块 id（跨组件独立成立），整组只住悬停记忆供落点（如助手材料）读取。
  * 只在一次块拖拽已由 `setDragBlock` 开始后生效；空组/脏 id 过滤后为空则回落 `[draggingBlock]`。
  */
+/** 拖源是实际编辑器时，起拖那一刻记下它的生效折叠快照；落点据此种子新摆放 */
+export function setDragBlockFolds(snapshot: FoldSnapshot | null): void {
+  draggingBlockFolds = snapshot ? cloneFoldSnapshot(snapshot) : null
+}
+
+/** 这一次拖拽的源编辑器折叠快照（拷贝）；没有实际编辑器或不是这次拖的块 ⇒ null */
+export function currentDraggedBlockFolds(id: string): FoldSnapshot | null {
+  if (draggingBlock === null || draggingBlockFolds === null || !draggingBlockIds.includes(id)) return null
+  return cloneFoldSnapshot(draggingBlockFolds)
+}
+
 export function setDragBlockGroup(ids: readonly string[]): void {
   if (draggingBlock === null) return
   const unique: string[] = []
@@ -199,6 +214,7 @@ export function setDragTag(dt: DataTransfer | null, tagId: string, hostId: strin
 export function clearDragBlock(): void {
   draggingBlock = null
   draggingBlockIds = []
+  draggingBlockFolds = null
   draggingAsRef = false
   hideHint()
 }
@@ -235,6 +251,7 @@ export function clearDragTag(): void {
 export function clearDrag(): void {
   draggingBlock = null
   draggingBlockIds = []
+  draggingBlockFolds = null
   draggingTrashBlock = null
   draggingCard = null
   draggingPin = null

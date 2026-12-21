@@ -35,6 +35,7 @@ import {
   unstyledDirectChildren,
   applyDefaultStyle,
   applyFoldDeltaToDoc,
+  effectiveFoldSnapshotOf,
   styleBlockReason,
   styleOf,
   docModeOf,
@@ -4815,6 +4816,7 @@ export class BlockEditor {
     return bindEditorEvents({
       container: this.container,
       blockOf: (n) => this.blockOf(n),
+      dragFoldSnapshot: () => effectiveFoldSnapshotOf(this.doc),
       syncSel: () => this.syncSel(),
       caretBlock: () => this.caretBlock(),
       reclaimCaret: () => this.reclaimCaret(),

@@ -17,6 +17,7 @@ import {
   buildAdjacency,
   cardInstanceId,
   cardStateKey,
+  cloneFoldSnapshot,
   dissolveEmptyTrays,
   dockKey,
   dockPanelItems,
@@ -119,6 +120,10 @@ export type DocksDeps = {
   /** 回收站行的冲突入口（浮层归装配层：`App.openConflictPopover` 的唯一实现） */
   openConflicts: (blockId: string, trigger: HTMLElement) => void
   applyChrome: () => void
+  /**
+   * 来源编辑器当下的生效折叠快照（新增摆放时一次性复制；已有摆放不覆盖）
+   */
+  sourceFolds: (blockId: string) => FoldSnapshot | null
   /**
    * 这一侧槽**此刻**看得见吗（档位轴的 overlay 判据，纯判据在 core）。
    * 「确保开着」按它判：档位强制收起的槽在 prefs 里可能仍标着开，只看 prefs 会早退。
@@ -241,6 +246,17 @@ export function setupDocks(deps: DocksDeps) {
   const dropWindowFold = (side: 'left' | 'right', tabId: string, entry: DockEntry): void => {
     if (entry.kind !== 'block') return
     delete deps.prefs().dock.windowFolds[windowFoldKey(side, tabId, dockKey(entry))]
+  }
+  const copyWindowFold = (
+    fromSide: 'left' | 'right',
+    fromTabId: string,
+    toSide: 'left' | 'right',
+    toTabId: string,
+    entry: DockEntry,
+  ): void => {
+    if (entry.kind !== 'block') return
+    const saved = deps.prefs().dock.windowFolds[windowFoldKey(fromSide, fromTabId, dockKey(entry))]
+    putWindowFold(toSide, toTabId, entry, saved ? cloneFoldSnapshot(saved) : undefined)
   }
   const moveWindowFold = (
     fromSide: 'left' | 'right',
@@ -726,11 +742,26 @@ export function setupDocks(deps: DocksDeps) {
    */
   let openWindowSeq = 0
 
-  function openWindow(side: 'left' | 'right', blockId: string, action: WindowEntryAction = 'view', at?: CardDrop, solo?: boolean): void {
+  function openWindow(
+    side: 'left' | 'right',
+    blockId: string,
+    action: WindowEntryAction = 'view',
+    at?: CardDrop,
+    solo?: boolean,
+    sourceSnapshot?: FoldSnapshot | null,
+  ): void {
     if (!findInForest(deps.getWs().blocks, blockId)) return
+    // 来源折叠快照在落地那一刻一次性取（异步补读/预热前）；已有摆放不需要也不覆盖
+    const key = dockKey({ kind: 'block', block: blockId })
+    const source =
+      sourceSnapshot !== undefined
+        ? sourceSnapshot
+        : findDock(tabOf(side).cards, key) !== null
+          ? null
+          : deps.sourceFolds(blockId)
     // 裸块先补子树：窗口卡里是那一块的真实编辑器，children 空着就只剩根行
     if (deps.kb.needsDoc(blockId)) {
-      deps.ensureDoc([blockId], whenDocLoaded(deps.kb, blockId, () => openWindow(side, blockId, action, at, solo)))
+      deps.ensureDoc([blockId], whenDocLoaded(deps.kb, blockId, () => openWindow(side, blockId, action, at, solo, source)))
       return
     }
     const block = kb.get(blockId)
@@ -738,15 +769,22 @@ export function setupDocks(deps: DocksDeps) {
     const seq = ++openWindowSeq
     const wait = deps.warmDerived([block])
     if (wait === null) {
-      openWindowNow(side, blockId, action, at, solo)
+      openWindowNow(side, blockId, action, at, solo, source)
       return
     }
     void wait.then(() => {
-      if (seq === openWindowSeq) openWindowNow(side, blockId, action, at, solo)
+      if (seq === openWindowSeq) openWindowNow(side, blockId, action, at, solo, source)
     })
   }
 
-  function openWindowNow(side: 'left' | 'right', blockId: string, action: WindowEntryAction, at?: CardDrop, solo?: boolean): void {
+  function openWindowNow(
+    side: 'left' | 'right',
+    blockId: string,
+    action: WindowEntryAction,
+    at?: CardDrop,
+    solo?: boolean,
+    sourceSnapshot?: FoldSnapshot | null,
+  ): void {
     if (!findInForest(deps.getWs().blocks, blockId)) return
     const dock = deps.prefs().dock
     const entry: DockEntry = { kind: 'block', block: blockId }
@@ -760,6 +798,9 @@ export function setupDocks(deps: DocksDeps) {
         if (ti >= 0) index = at.place === 'before' ? ti : ti + 1
       }
       tab.cards.splice(index, 0, entry)
+      // 新摆放一次性复制来源当下的折叠快照（根/隐藏后代/身体都带）；已有摆放不覆盖
+      const source = sourceSnapshot === undefined ? deps.sourceFolds(blockId) : sourceSnapshot
+      if (source) dock.windowFolds[windowFoldKey(side, tab.id, key)] = cloneFoldSnapshot(source)
     }
     if (pinDefaultFor(action)) dock.pinnedCards[windowPinKey(side, tab.id, entry)] = true
     if (!deps.slotOpen(side)) {
@@ -1133,8 +1174,8 @@ export function setupDocks(deps: DocksDeps) {
       moveWindowFold(src.side, src.tabId, side, tabId, entry)
       moveCardPin(src.side, src.tabId, side, tabId, entry)
     } else {
-      // 同侧复制到另一 tab：新摆放从空折叠开始，pin 跟随源摆放的缺省
-      dropWindowFold(side, tabId, entry)
+      // 同侧复制到另一 tab：新摆放复制源摆放现有的折叠/常驻状态（之后各自独立）
+      copyWindowFold(src.side, src.tabId, side, tabId, entry)
       copyCardPin(src.side, src.tabId, side, tabId, entry)
     }
     dstTab.cards.push(entry)

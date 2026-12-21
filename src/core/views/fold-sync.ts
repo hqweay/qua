@@ -8,6 +8,7 @@
  * 落回这一摆放自己的持久化表。
  */
 import type { Doc, FoldState } from '../model/model.ts'
+import { foldStateOf, isBodyFolded } from '../model/tree.ts'
 
 export interface FoldSnapshot {
   folded: FoldState
@@ -47,6 +48,22 @@ export function foldSnapshotOf(doc: Pick<Doc, 'folded' | 'bodyFolded'>): FoldSna
 
 export function cloneFoldSnapshot(snapshot: FoldSnapshot): FoldSnapshot {
   return { folded: { ...snapshot.folded }, bodyFolded: { ...snapshot.bodyFolded } }
+}
+
+/**
+ * 一份文档**当前生效**的折叠快照（拷贝）：保留全部 id（含隐藏后代），
+ * 但剔除聚焦根的强制展开（`focusExempt`）与只收身体的同一条豁免——
+ * 新增侧栏摆放从来源编辑器复制时用这一份，根强制展开与快照里的显式展开
+ * 才不会被正文的原始表覆盖。
+ */
+export function effectiveFoldSnapshotOf(doc: Doc): FoldSnapshot {
+  const folded: FoldState = {}
+  for (const [id, value] of Object.entries(foldStateOf(doc))) if (value === true) folded[id] = true
+  const bodyFolded: FoldState = {}
+  for (const [id, value] of Object.entries(doc.bodyFolded ?? {})) {
+    if (value === true && isBodyFolded(doc, id)) bodyFolded[id] = true
+  }
+  return { folded, bodyFolded }
 }
 
 export function diffFoldSnapshots(prev: FoldSnapshot, next: FoldSnapshot): FoldDelta {

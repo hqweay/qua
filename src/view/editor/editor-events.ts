@@ -13,7 +13,7 @@
  *   1. **组合期（IME composing）不重渲染该块**——否则会打断输入法，`compositionend` 后才补渲染；
  *   2. **键位一个都不在这里处理**——全部交给绑定表，这里只碰「输入与拖拽」。
  */
-import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, trashDropHint, type DropPlace } from '../dnd.ts'
+import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, setDragBlockFolds, trashDropHint, type DropPlace } from '../dnd.ts'
 import { clipboardAssetFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
 import { ROW_FLOW_CLASS, rowTxEl } from './row-dom.ts'
@@ -25,6 +25,7 @@ import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
 import type { ShellCol } from '../../core/query/feed.ts'
+import type { FoldSnapshot } from '../../core/views/fold-sync.ts'
 import type { Content } from '../../core/model/runs.ts'
 import { isCommittedTextInput } from '../../core/infra/ime.ts'
 import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../../core/views/open.ts'
@@ -156,6 +157,8 @@ export interface EditorBridge {
   blankArea: HTMLElement
   /** 某个 DOM 节点属于哪个块 */
   blockOf: (node: Node | null) => string | null
+  /** 起拖那一刻本编辑器当前生效的折叠快照（供侧槽新增摆放一次性复制来源状态） */
+  dragFoldSnapshot?: () => FoldSnapshot | null
   /** 从 DOM 选区刷新模型选区 */
   syncSel: () => void
   /** 光标当前落在哪个块（没有就是 null）。`focusout` 靠它判断「离开的是哪一行」 */
@@ -2039,6 +2042,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 它根本不派发 `dragstart` ⇒ ⌥ 的引用语义碰不到它。
      */
     setDragBlock(e.dataTransfer, handle.dataset.dragFor, clickModsOf(e).altKey)
+    setDragBlockFolds(br.dragFoldSnapshot?.() ?? null)
     // 预览换页面内 ghost（原生拖影是静态位图，补不了聚合动画）；系统拖影只留透明像素
     hideNativeDragImage(e.dataTransfer)
     br.beginDrag(handle.dataset.dragFor, fromTextSelection ? 'text' : 'block', {
