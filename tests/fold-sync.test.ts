@@ -244,7 +244,10 @@ test('装配契约：窗口按摆放读/提交折叠差量，不订阅正文、�
   // 共享桥仍留给正文 ↔ 反链等表面，只是不接给侧栏窗口；编辑器保留外部差量入口
   assert.match(main, /const foldSync = createFoldSync\(\(\) => mainEd\)/, '正文共享折叠桥保留')
   assert.match(main, /if \(kind !== 'text'\) foldSync\.notifyFromMain\(\)/, '正文变化仍推给共享桥订阅者')
-  assert.doesNotMatch(main, /folds:\s*foldSync,/, '共享桥不传给侧栏窗口依赖')
+  const cardMenusAt = main.indexOf('menus = setupCardMenus({')
+  const dockSlotAt = main.indexOf('const dockLeft = mountDockSlot(', cardMenusAt)
+  assert.ok(cardMenusAt >= 0 && dockSlotAt > cardMenusAt, '定位侧栏卡菜单装配段')
+  assert.doesNotMatch(main.slice(cardMenusAt, dockSlotAt), /folds\s*:/, '共享桥不传给侧栏卡菜单/窗口依赖')
   assert.match(editor, /applyExternalFoldDelta\(delta: FoldDelta\): boolean[\s\S]*?applyFoldDeltaToDoc\(this\.doc, delta\)/, '编辑器保留外部折叠差量入口')
 
   assert.match(docks, /cardInstanceId\(side, tabId, blockId\)/, '摆放清理键与窗口实例身份同源')
