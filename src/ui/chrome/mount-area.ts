@@ -60,7 +60,6 @@ import {
   mentionSpotsOf,
   mountEntriesOf,
   outermostHits,
-  passThroughRefTarget,
   readViewSet,
   fieldTableOf,
   fieldCoverageOfForest,
@@ -822,7 +821,7 @@ export class MountArea {
     this.block.ed?.paintRowSelection()
   }
 
-  /** 编辑器里的折叠变化先同对账：首行进会话记忆，第二层起交正文；其他变化照旧上报 */
+  /** 编辑器里的折叠变化先对账：首行进会话记忆，第二层起交正文；其他变化照旧上报 */
   private handleEditorChange(kind: string): void {
     if (kind === 'view' || kind === 'struct') this.reportMountFolds()
     this.deps.onChange(kind)
@@ -845,7 +844,7 @@ export class MountArea {
     firstLineFoldMemory.set(this.firstLineKey(column, blockId), folded)
   }
 
-  /** 正文（或别的窗口）改了折叠：首行不动，第二层起落进挂载区编辑器并重画 */
+  /** 正文改了折叠：首行不动，第二层起落进挂载区编辑器并重画 */
   private applyMainFoldDelta(delta: FoldDelta): void {
     const active = this.firstLineFold
     if (!active) return
@@ -2001,7 +2000,7 @@ export class MountArea {
     const ed = this.block.ed
     if (!ed) return
     const assocIds = outermostHits(this.displayedDerivedRecords(host, 'refs').records)
-      .roots.filter((b) => !passThroughRefTarget(b) && hasLiveChildren(b))
+      .roots.filter((b) => hasLiveChildren(b) && firstLineDefaultFolded(b))
       .map((b) => b.id)
     if (assocIds.length === 0) return
     const folded: FoldState = ed.doc.folded ?? {}
@@ -2060,24 +2059,11 @@ export class MountArea {
       this.firstLineFold = { source: firstLineSource, rootIds }
     } else {
       this.firstLineFold = null
-      /**
-       * **关联型引用默认折叠**（其余派生栏沿用原口径）：引用／提及／同类这三栏的每一行都是
-       * 「因为一条边而出现」—— `[[引用]]`、`#标签`，正文里有别的字，引用只是提及。
-       * 一行关联单独看没有上下文，摊开是一屏噪声 ⇒ 默认折。
-       * **传递型引用不折**（只限引用栏）：正文**只有一枚引用**的块自己没有内容
-       * （`passThroughRefTarget` 命中），它挂着的子块才是这条引用真正指到的东西 ——
-       * 折了就只剩一枚孤零零的引用，看不见「这条引用带来了什么」⇒ 子树直接摊开。
-       *
-       * ⚠️ **只播种一次**（按栏记）：用户手动展开某一行以后不许再覆盖 ——
-       *    否则每次重画都把人刚展开的又折回去。
-       * ⚠️ **必须写回 `doc.folded`**：挂载区会重画，只在返回值里播种会
-       *    「闪一下折着、随即又展开」。
-       */
+      // 其余派生栏只在首次装载时设默认值，避免重画覆盖手动展开。
       if (entry.kind === 'derived' && !this.foldSeeded.has(entry.id)) {
         this.foldSeeded.add(entry.id)
         const seeded: FoldState = { ...(ed.doc.folded ?? {}) }
         for (const b of plan.roots) {
-          if (entry.source === 'refs' && passThroughRefTarget(b)) continue
           if (hasLiveChildren(b)) seeded[b.id] = true
         }
         ed.doc.folded = seeded
@@ -2149,7 +2135,7 @@ export class MountArea {
     const assocRoots =
       entry.source === 'refs' && kind === 'outline'
         ? outermostHits(all)
-            .roots.filter((b) => !passThroughRefTarget(b) && hasLiveChildren(b))
+            .roots.filter((b) => hasLiveChildren(b) && firstLineDefaultFolded(b))
         : []
     const assocIds = assocRoots.map((b) => b.id)
     const anyFolded = assocRoots.some(
