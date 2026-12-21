@@ -96,14 +96,17 @@ export function mountAssistantAttachments(
 
   const root = document.createElement('div')
   root.className = 'assistant-attachments'
-  const list = document.createElement('div')
-  list.className = 'assistant-attachments-list'
-  list.setAttribute('role', 'group')
+  const mediaList = document.createElement('div')
+  mediaList.className = 'assistant-attachments-list assistant-attachments-media'
+  mediaList.setAttribute('role', 'group')
+  const fileList = document.createElement('div')
+  fileList.className = 'assistant-attachments-list assistant-attachments-files'
+  fileList.setAttribute('role', 'group')
   const error = document.createElement('div')
   error.className = 'assistant-attachments-error'
   error.setAttribute('role', 'alert')
   error.hidden = true
-  root.append(list, error)
+  root.append(mediaList, fileList, error)
   const materials = childWithClass(composer, 'batch-materials')
   if (materials) materials.after(root)
   else composer.prepend(root)
@@ -203,9 +206,12 @@ export function mountAssistantAttachments(
   const paint = (state: AssistantAttachmentsViewState, disabled: boolean): void => {
     const off = disabled || reading
     addBtn.disabled = off
-    list.replaceChildren()
+    mediaList.replaceChildren()
+    fileList.replaceChildren()
     if (state.items.length) {
-      list.setAttribute('aria-label', t('ui.ai.attachments.list', { n: state.items.length }))
+      const label = t('ui.ai.attachments.list', { n: state.items.length })
+      mediaList.setAttribute('aria-label', label)
+      fileList.setAttribute('aria-label', label)
       for (const item of state.items) {
         const chip = document.createElement('div')
         chip.className = 'batch-chip assistant-attachment-chip'
@@ -249,7 +255,7 @@ export function mountAssistantAttachments(
           if (!remove.disabled) source.remove(item.id)
         }
         chip.append(media, info, remove)
-        list.append(chip)
+        ;(item.kind === 'image' ? mediaList : fileList).append(chip)
       }
     }
     error.textContent = state.error

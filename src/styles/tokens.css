@@ -385,7 +385,8 @@ body[data-theme-preset='forest-dark'] {
     ⚠️ 三层影在浅色主题下最容易糊成一根灰边：内描边 .10 是上限，再加就脏。
   */
   --ui-radius-float: 8px;
-  --ui-radius-bubble: 16px;
+  --ui-radius-xl: 16px;
+  --ui-radius-bubble: var(--ui-radius-xl);
   --ui-shadow-float: 0 0 0 0.5px light-dark(rgba(20, 22, 26, 0.1), rgba(0, 0, 0, 0.55)),
     0 8px 20px light-dark(rgba(20, 22, 26, 0.13), rgba(0, 0, 0, 0.5)),
     0 28px 64px light-dark(rgba(20, 22, 26, 0.22), rgba(0, 0, 0, 0.65));

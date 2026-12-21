@@ -71,12 +71,28 @@
 }
 
 .ai-batch .batch-head-actions .batch-icon-btn:active:not(:disabled) {
-  transform: scale(0.92);
+  transform: scale(0.97);
 }
 
 .ai-batch .batch-head-actions .batch-icon-btn[aria-expanded='true'] {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
+}
+
+.ai-batch .batch-head-actions .batch-icon-btn .ico {
+  inline-size: var(--ui-icon-md);
+  block-size: var(--ui-icon-md);
+}
+
+.ai-batch .batch-session-pick:focus-visible,
+.ai-batch .batch-session-action:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.ai-batch .batch-queue-send .ico {
+  inline-size: var(--ui-icon-md);
+  block-size: var(--ui-icon-md);
 }
 
 /* 会话列表：贴近思源 Agent 的紧凑浮层列表（搜索 + 单行条目 + 悬浮操作 + 活跃标记）。 */
@@ -1883,9 +1899,10 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
+  margin: var(--ui-gap-3) var(--ui-gap-4) 0;
   padding: var(--ui-gap-2) var(--ui-gap-3);
   border: var(--ui-sep) solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-md);
+  border-radius: var(--ui-radius-float);
   background: var(--ui-surface-sunken);
 }
 
@@ -2080,7 +2097,7 @@
 }
 
 .ai-batch .batch-composer-hint {
-  padding: 0 var(--ui-gap-2);
+  padding: 0 var(--ui-gap-5) var(--ui-gap-2);
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
   line-height: var(--ui-lh-tight);
@@ -2088,23 +2105,28 @@
 }
 
 .ai-batch .batch-stop {
-  background: var(--ui-surface-sunken);
-  color: var(--ui-text);
-  border: var(--ui-sep) solid var(--ui-border);
+  background: var(--ui-danger);
+  color: var(--ui-surface-raised);
+}
+
+.ai-batch .batch-stop .ico {
+  fill: currentColor;
 }
 
 .ai-batch .batch-stop:hover:not(:disabled) {
+  transform: none;
   opacity: 1;
-  background: var(--ui-bg-hover);
+  background: var(--ui-danger);
 }
 
 .ai-batch .batch-queue-send {
   background: var(--ui-surface-sunken);
   color: var(--ui-text-secondary);
-  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border: 0;
 }
 
 .ai-batch .batch-queue-send:hover:not(:disabled) {
+  transform: scale(1.05);
   opacity: 1;
   background: var(--ui-bg-hover);
   color: var(--ui-text);
