@@ -481,7 +481,7 @@ test('重启按真实接受态恢复：未接受回草稿不重发，已接受�
     ['s1', 'run-acc', 'interrupted', true],
     ['s2', 'run-sent', 'unaccepted', false],
   ])
-  const [r1, r2, r3] = recovered.state.sessions
+  const [r1, r2] = recovered.state.sessions
   assert.equal('pendingRun' in r1!, false)
   assert.deepEqual(r1!.messages[0], saved, '已保存历史原样保留')
   assert.equal(r1!.messages.length, 2)

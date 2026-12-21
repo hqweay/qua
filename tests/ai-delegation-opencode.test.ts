@@ -14,7 +14,6 @@ import {
   runAgentChat,
   type AgentAcpHandle,
   type AgentHostOps,
-  type AgentRunOptions,
   type AgentRunResult,
 } from '../src/core/ai/agents.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
