@@ -893,7 +893,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
     openPalette: () => registry.invoke('core.command-palette/show', {}, 'api'),
     openBlockMenu: (blockId: string) => {
       const el = deps.getEd().blockEl(blockId)
-      showMenu({ kind: 'menu', prefix: 'block/', anchor: el?.getBoundingClientRect() ?? null, width: BLOCK_MENU_WIDTH, title: t('menu.title.block'), ctx: uiCtx() })
+      showMenu({ kind: 'menu', prefix: 'block/', anchor: el?.getBoundingClientRect() ?? null, width: BLOCK_MENU_WIDTH, ctx: uiCtx() })
     },
     openSlash: () => showMenu({ kind: 'slash', anchor: deps.getEd().caretRect(), query: '' }),
     themeMode: () => prefs().theme,

@@ -4286,7 +4286,6 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger, face) => {
     // 与编辑器面块菜单同一把块 key：同一块再触发一次按 key toggle，不靠行节点身份
     triggerKey: `block:${blockId}`,
     width: 260,
-    title: t('menu.title.block'),
     target: { blockId, surface: 'record' },
     omitCommands: [
       'blockCopy/', 'core.automation/menu', 'core.block/open-parent', 'core.block/move-to',

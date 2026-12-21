@@ -2054,7 +2054,6 @@ export const MSG = {
   'menu.kw.mermaid': '图表 流程图',
 
   /* ---------------------------------------------------------------- 浮层标题 */
-  'menu.title.block': '块菜单',
   'menu.title.code': '代码块',
   'menu.title.copy': '复制',
   'menu.title.insert': '插入',
