@@ -22,6 +22,7 @@ import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '.
 import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, selectionTargetsOf, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { mergeMenuRows } from '../retrieval/menu-rows.ts'
+import { hashTagKeyAction } from '../retrieval/tag-keys.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
 import { assetMetaOf } from '../../view/asset-views.ts'
@@ -274,7 +275,8 @@ const openAutomationMenu = (blockId: string): void => {
  * 「选中之后做什么」由下面 `pickRow` 按行的 `pick` 决定——浮层不认识插入语义。
  *
  * ⚠️ 森林是**现取**的（`() => ws.blocks`）：换库之后这里必须看到新库。
- * ⚠️ `#` 有三枚徽标（`↵`／`⌥↵`／`⇧↵`）：三种落点由按键区分，不由行区分。
+ * ⚠️ `#` 行画三枚键位徽标（`↵`／`⌥↵`／`⇧↵`）：已有标签与新建标签行默认
+ *    `↵` 块标签、`⌥↵` 行内标签；实例行与纯页面行保持旧语义（见 `pickRow`）。
  */
 const triggerDeps: TriggerDeps = {
   forest: () => ws.blocks,
@@ -613,10 +615,11 @@ function openPagePicker(initialMode?: PageMode): void {
 /**
  * **选中之后做什么**：浮层只报「选中了谁 ＋ 按了什么键」，落点在这里决定。
  *
- * 这条分叉是拍板过的：同一条 `#名` 行按 `↵` 是「插进正文」（`ref` 露面，不写归属），
- * 按 `⌥↵` 是「归到本块」（写 `_tags`，正文里那串字消失、行尾出 chip）。
- * 让按键去区分插法，而不是让同一行有两种「长得一样、按下去不一样」的入口 ——
- * 行的身份已经决定它是不是标签类；按键只在这个范围内换结果。
+ * 这条分叉是拍板过的：`#` 的**已有标签／新建标签**行按 `↵` 默认「归到本块」
+ * （写 `_tags`，正文里那串字消失、行尾出 chip），按 `⌥↵` 才「插进正文」
+ * （`ref` 露面，不写归属）；实例行与纯页面行保持旧映射。让按键去区分插法，
+ * 而不是让同一行有两种「长得一样、按下去不一样」的入口 —— 行的身份已经决定
+ * 它是不是标签类；按键只在这个范围内换结果。
  *
  * ⚠️ `⌘Enter` 已归「切换待办」，所以这里**不用** ⌘／Ctrl 做归类。
  */
@@ -685,30 +688,28 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
   }
 
   /**
-   * `#` 的三种落点**只看按键**，不看选中的是哪一栏：
-   *   · `⇧↵` ⇒ **进入成员搜索**（第二段浮层：该标签的成员 ＋「新建实例『输入文本』」）；
-   *     「立即建一条实例」由第二段的新建行覆盖，名字终于由输入文本给；
-   *   · `⌥↵` ⇒ 把标签归到本块（写宿主 `_tags`，行尾出 chip）；
-   *   · `↵`   ⇒ 行内标签：实例行引用那条记录、标签类行引用类块。
-   *
-   * 新建标签行是例外：`⇧↵` 仍就地建标签＋建**同名**实例——
-   * 那条路上名字就是用户打的字，没有「标签名冒充实例名」的分叉。
+   * `#` 候选行的按键分派住在 `app/retrieval/tag-keys.ts`（纯判据，可单测）：
+   * 已有/新建标签行 `↵` 默认归类、`⌥↵` 行内标签、`⇧↵` 成员搜索（newTag 为同名实例）；
+   * 实例行与纯页面行保留旧映射（`↵` 引用/晋升提及、`⌥↵` 归类、`⇧↵` 成员搜索）。
    */
-  if (pick.kind === 'newTag') {
-    const action = mods.shiftKey ? 'instance' : mods.altKey ? 'assign' : 'inline'
-    getEd().triggers.acceptTrigger({ ch, pick: { kind: 'newTag', name: pick.name, action } })
-    return
-  }
-
-  if (ch === '#' && mods.shiftKey && (pick.kind === 'tag' || pick.kind === 'instance')) {
-    openMemberStage(pick.kind === 'tag' ? { tagId: pick.id, name: pick.name } : { tagId: pick.tagId, name: pick.tag })
-    return
-  }
-
-  const tagName = pick.kind === 'instance' ? pick.tag : pick.kind === 'tag' ? pick.name : ''
-  if (ch === '#' && tagName !== '' && mods.altKey) {
-    getEd().triggers.acceptTrigger({ ch, pick: { kind: 'tag', name: tagName } })
-    return
+  if (ch === '#') {
+    const action = hashTagKeyAction(pick, mods)
+    if (action?.kind === 'newTag') {
+      getEd().triggers.acceptTrigger({ ch, pick: { kind: 'newTag', name: action.name, action: action.action } })
+      return
+    }
+    if (action?.kind === 'member') {
+      openMemberStage({ tagId: action.tagId, name: action.name })
+      return
+    }
+    if (action?.kind === 'assign') {
+      getEd().triggers.acceptTrigger({ ch, pick: { kind: 'tag', name: action.name } })
+      return
+    }
+    if (action?.kind === 'ref') {
+      getEd().triggers.acceptTrigger({ ch, pick: action })
+      return
+    }
   }
 
   /**
@@ -719,32 +720,6 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
     if (!pick.tagId) return
     getEd().triggers.acceptTrigger({ ch, pick: { kind: 'newObj', name: pick.name, tagId: pick.tagId } })
     return
-  }
-
-  /**
-   * 实例一条记录 ＝ 提及「这个标签的一次出现」：与 `@` 的引用同一个落点，
-   * 只多一个 `flavor:'#'` 的显示风味。选中的是哪条记录由浮层那一行给出。
-   */
-  if (pick.kind === 'instance') {
-    getEd().triggers.acceptTrigger({ ch, pick: { kind: 'ref', to: pick.id, label: pick.name, flavor: '#' } })
-    return
-  }
-
-  if (pick.kind === 'tag') {
-    // 副别名点名 ⇒ 这一处标签读点名的字（`anchor`）；主名命中不带，继续跟随改名。
-    // ⌥↵ 归类走的是上面 `kind:'tag'` 那条按名落点，不吃 anchor——chip 的脸是主名。
-    // 纯页面行（`promote`）在 `#` 域当类别引用：落点同笔补 `tag` 面，行上 hint 已明示。
-    getEd().triggers.acceptTrigger({
-      ch,
-      pick: {
-        kind: 'ref',
-        to: pick.id,
-        label: pick.name,
-        flavor: '#',
-        ...(pick.anchor ? { anchor: pick.anchor } : {}),
-        ...(pick.promote ? { promoteTag: pick.name } : {}),
-      },
-    })
   }
 }
 

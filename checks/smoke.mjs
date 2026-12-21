@@ -7580,7 +7580,7 @@ await check('T238 查询块标题的行内编辑与普通块同档：划选加�
   }
   assert((await contentOf()).some((r) => r.t === 'asset'), `查询块正文里能粘贴图（模型装得下插图，限制不在模型）：${JSON.stringify(await contentOf())}`)
 
-  /* ── 投影抬头：触发补全（# → ↵ 落成行内标签）、斜杠、粘贴图、划选加粗两处同变 ── */
+  /* ── 投影抬头：触发补全（# → Alt+Enter 落成行内标签）、斜杠、粘贴图、划选加粗两处同变 ── */
   const titleTx = '.blk[data-embed="1"] .embed-title-row .tx'
   await page.locator(titleTx).first().click()
   await page.waitForTimeout(150)
@@ -7594,7 +7594,7 @@ await check('T238 查询块标题的行内编辑与普通块同档：划选加�
     return { open: Boolean(layer), n: layer ? layer.querySelectorAll('.layer-item').length : 0 }
   })
   assert(hashLayer.open, `抬头里敲 # 补全浮层要弹（触发判据是「这行能不能直接编辑」，不是「正文是不是内容」）：${JSON.stringify(hashLayer)}`)
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Alt+Enter')
   await page.waitForTimeout(350)
   assert((await contentOf()).some((r) => r.t === 'ref'), `# 落账：行内标签 run 进了查询块正文：${JSON.stringify(await contentOf())}`)
   await page.keyboard.press('ControlOrMeta+a')
@@ -13292,7 +13292,7 @@ await check(
      * 「字删了、记录没建」「露面有了、归属没写」这类半批。它只能靠**同一笔**的 op 集合来证，
      * 界面全绿也可能已经是半批。
      *
-     * ⚠️ 这条同时钉「提及 ≠ 归类」：Enter 只插露面，**不写宿主的** `_tags`
+     * ⚠️ 这条同时钉「提及 ≠ 归类」：Shift+Enter 只插露面，**不写宿主的** `_tags`
      *    （记录自己的 `_tags` 是它的归属，不是宿主的）。
      */
     const before = await page.evaluate(() => {
@@ -13431,7 +13431,7 @@ await check(
 )
 
 await check(
-  'T67b `#新标签` 的 ↵ / ⌥↵：↵ 建标签 + 行内引用（不建记录、不写 _tags）；⌥↵ 建标签 + 写 _tags（不建记录、不插 run）',
+  'T67b `#新标签` 的 ↵ / ⌥↵：↵ 建标签 + 写 _tags（不建记录、不插 run）；⌥↵ 建标签 + 行内引用（不建记录、不写 _tags）',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -13445,20 +13445,54 @@ await check(
         return id
       })
 
-    // ① ↵ = 建标签块 + 正文里留一枚行内引用；宿主不归类、不建记录
-    const inlineBlock = await focusNew()
+    // ① ↵ = 建标签块 + 写宿主 _tags；不建记录、不插 run
+    const chipBlock = await focusNew()
     await page.waitForTimeout(80)
     await page.keyboard.type('#新标签甲')
     await page.waitForTimeout(220)
-    const inlineRows = await layerRows(page)
-    assert(inlineRows.some((r) => r.label.includes('新建标签') && r.label.includes('新标签甲')), `无同名标签时应出现「新建标签」行：${JSON.stringify(inlineRows)}`)
+    const chipRows = await layerRows(page)
+    assert(chipRows.some((r) => r.label.includes('新建标签') && r.label.includes('新标签甲')), `无同名标签时应出现「新建标签」行：${JSON.stringify(chipRows)}`)
     await page.keyboard.press('Enter')
+    await page.waitForTimeout(220)
+
+    const chip = await page.evaluate((t) => {
+      const ed = window.__qua.__editor
+      const b = ed.store.find(t.id)
+      const tag = window.__qua.allBlocks().find((x) => x.lists.includes('tag') && x.aliases.includes('新标签甲'))
+      const tagged = window.__qua.allBlocks().filter((x) => (ed.store.find(x.id)?.props?._tags ?? []).includes(tag?.id ?? ''))
+      return {
+        tagId: tag?.id ?? '',
+        tags: b?.props?._tags ?? [],
+        atoms: window.__qua.atoms().filter((a) => a.blockId === t.id).length,
+        tagged: tagged.length,
+        off: ed.sel?.aOff ?? -1,
+        ops: window.__qua.lastOps().map((o) => ({ e: o.e, op: o.op, id: o.id, block: o.block ?? o.id, name: o.name })),
+      }
+    }, { id: chipBlock })
+
+    assert(chip.tagId !== '', '↵ 应新建标签块')
+    assert(chip.tags.length === 1 && chip.tags[0] === chip.tagId, `↵ 应写宿主 _tags：${JSON.stringify(chip.tags)}`)
+    assert(chip.atoms === 0, `↵ 是归类，不该插行内原子：${chip.atoms}`)
+    assert(chip.tagged === 1, `↵ 只该有宿主这一条成员：${chip.tagged}`)
+    assert(chip.off === 0, `↵ 归类后的空行光标应落回 0 位：${chip.off}`)
+    const chipBlockOps = chip.ops.filter((o) => o.e === 'block')
+    const chipPropOps = chip.ops.filter((o) => o.e === 'prop')
+    assert(chipBlockOps.length === 2, `↵ 应恰好 2 条 block op（宿主内容 ＋ 标签块）：${JSON.stringify(chip.ops)}`)
+    assert(chipPropOps.some((o) => o.block === chipBlock && o.name === '_tags'), `↵ 要写宿主 _tags：${JSON.stringify(chip.ops)}`)
+    assert(chipPropOps.some((o) => o.block === chip.tagId && o.name === '_aliases'), `标签块的地址要进日志：${JSON.stringify(chip.ops)}`)
+
+    // ② ⌥↵ = 建标签块 + 正文里留一枚行内引用；宿主不归类、不建记录
+    const inlineBlock = await focusNew()
+    await page.waitForTimeout(80)
+    await page.keyboard.type('#新标签乙')
+    await page.waitForTimeout(220)
+    await page.keyboard.press('Alt+Enter')
     await page.waitForTimeout(220)
 
     const inline = await page.evaluate((t) => {
       const ed = window.__qua.__editor
       const b = ed.store.find(t.id)
-      const tag = window.__qua.allBlocks().find((x) => x.lists.includes('tag') && x.aliases.includes('新标签甲'))
+      const tag = window.__qua.allBlocks().find((x) => x.lists.includes('tag') && x.aliases.includes('新标签乙'))
       const atoms = window.__qua.atoms().filter((a) => a.blockId === t.id)
       const tagged = window.__qua.allBlocks().filter((x) => (ed.store.find(x.id)?.props?._tags ?? []).includes(tag?.id ?? ''))
       return {
@@ -13470,50 +13504,18 @@ await check(
       }
     }, { id: inlineBlock })
 
-    assert(inline.tagId !== '', '↵ 应新建标签块')
-    assert(inline.atoms.length === 1 && inline.atoms[0].kind === 'tag' && inline.atoms[0].target === inline.tagId, `↵ 应插指向**标签类**的行内引用：${JSON.stringify(inline)}`)
-    assert(inline.tags.length === 0, `↵ 不该把宿主归类：${JSON.stringify(inline.tags)}`)
-    assert(inline.tagged === 0, `↵ 不该建记录/成员：${inline.tagged}`)
+    assert(inline.tagId !== '', '⌥↵ 应新建标签块')
+    assert(inline.atoms.length === 1 && inline.atoms[0].kind === 'tag' && inline.atoms[0].target === inline.tagId, `⌥↵ 应插指向**标签类**的行内引用：${JSON.stringify(inline)}`)
+    assert(inline.tags.length === 0, `⌥↵ 不该把宿主归类：${JSON.stringify(inline.tags)}`)
+    assert(inline.tagged === 0, `⌥↵ 不该建记录/成员：${inline.tagged}`)
     const inlineBlockOps = inline.ops.filter((o) => o.e === 'block')
     const inlinePropOps = inline.ops.filter((o) => o.e === 'prop')
-    assert(inlineBlockOps.length === 2, `↵ 应恰好 2 条 block op（宿主内容 ＋ 标签块）：${JSON.stringify(inline.ops)}`)
+    assert(inlineBlockOps.length === 2, `⌥↵ 应恰好 2 条 block op（宿主内容 ＋ 标签块）：${JSON.stringify(inline.ops)}`)
     assert(inlinePropOps.some((o) => o.block === inline.tagId && o.op === 'set'), `标签块的地址/露面要进日志：${JSON.stringify(inline.ops)}`)
-    assert(inlinePropOps.every((o) => o.block !== inlineBlock), `↵ 不给宿主写归属：${JSON.stringify(inline.ops)}`)
-
-    // ② ⌥↵ = 建标签块 + 写宿主 _tags；不建记录、不插 run
-    const chipBlock = await focusNew()
-    await page.waitForTimeout(80)
-    await page.keyboard.type('#新标签乙')
-    await page.waitForTimeout(220)
-    await page.keyboard.press('Alt+Enter')
-    await page.waitForTimeout(220)
-
-    const chip = await page.evaluate((t) => {
-      const ed = window.__qua.__editor
-      const b = ed.store.find(t.id)
-      const tag = window.__qua.allBlocks().find((x) => x.lists.includes('tag') && x.aliases.includes('新标签乙'))
-      const tagged = window.__qua.allBlocks().filter((x) => (ed.store.find(x.id)?.props?._tags ?? []).includes(tag?.id ?? ''))
-      return {
-        tagId: tag?.id ?? '',
-        tags: b?.props?._tags ?? [],
-        atoms: window.__qua.atoms().filter((a) => a.blockId === t.id).length,
-        tagged: tagged.length,
-        ops: window.__qua.lastOps().map((o) => ({ e: o.e, op: o.op, id: o.id, block: o.block ?? o.id, name: o.name })),
-      }
-    }, { id: chipBlock })
-
-    assert(chip.tagId !== '', '⌥↵ 应新建标签块')
-    assert(chip.tags.length === 1 && chip.tags[0] === chip.tagId, `⌥↵ 应写宿主 _tags：${JSON.stringify(chip.tags)}`)
-    assert(chip.atoms === 0, `⌥↵ 是归类，不该插行内原子：${chip.atoms}`)
-    assert(chip.tagged === 1, `⌥↵ 只该有宿主这一条成员：${chip.tagged}`)
-    const chipBlockOps = chip.ops.filter((o) => o.e === 'block')
-    const chipPropOps = chip.ops.filter((o) => o.e === 'prop')
-    assert(chipBlockOps.length === 2, `⌥↵ 应恰好 2 条 block op（宿主内容 ＋ 标签块）：${JSON.stringify(chip.ops)}`)
-    assert(chipPropOps.some((o) => o.block === chipBlock && o.name === '_tags'), `⌥↵ 要写宿主 _tags：${JSON.stringify(chip.ops)}`)
-    assert(chipPropOps.some((o) => o.block === chip.tagId && o.name === '_aliases'), `标签块的地址要进日志：${JSON.stringify(chip.ops)}`)
+    assert(inlinePropOps.every((o) => o.block !== inlineBlock), `⌥↵ 不给宿主写归属：${JSON.stringify(inline.ops)}`)
 
     await ctx.close()
-    return `无同名标签时：↵ 建标签 + 行内引用（2 条 op）；⌥↵ 建标签 + 写 _tags（3 条 op）；两者都不建记录`
+    return `无同名标签时：↵ 建标签 + 写 _tags（2 条 block op，空行光标回 0）；⌥↵ 建标签 + 行内引用（2 条 op，宿主不收 _tags）；两者都不建记录`
   },
 )
 
@@ -17243,7 +17245,7 @@ await check('T108 拖到归属树的一行上 ⇒ 加边：恰好 1 条 op，只
 /* ------------------------------------------------------- 检索浮层（`#` / `@`） */
 
 await check(
-  'T109 `#` 浮层 ＋ Enter：插一枚 `flavor:#` 的指向露面，**不写宿主 `_tags`**（提及 ≠ 归类）',
+  'T109 `#` 浮层 + ⌥Enter：插一枚 `flavor:#` 的指向露面，**不写宿主 `_tags`**（提及 ≠ 归类）',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -17272,10 +17274,10 @@ await check(
     assert(rows.length > 0, `敲 # 应弹出浮层：${JSON.stringify(rows)}`)
     const hit = rows.find((r) => r.label === `#${tagName}`)
     assert(Boolean(hit), `候选里应有「#${tagName}」：${JSON.stringify(rows.slice(0, 5))}`)
-    assert(hit.key !== '', `标签类行要画出 ⌥↵ 徽标（它支持第二种按法）：${JSON.stringify(hit)}`)
+    assert(hit.key !== '', `标签类行要画出按键徽标：${JSON.stringify(hit)}`)
     assert(hit.active, `默认落在第一行（新建那行不存在时就是它）：${JSON.stringify(rows.slice(0, 3))}`)
 
-    await page.keyboard.press('Enter')
+    await page.keyboard.press('Alt+Enter')
     await page.waitForTimeout(220)
 
       const got = await page.evaluate(({ id, tagId }) => {
@@ -17301,19 +17303,19 @@ await check(
     assert(got.chips === 0, `没有归属 ⇒ 也不该凭空出 chip：${got.chips}`)
 
     await ctx.close()
-    return `#${tagName} + Enter ⇒ 1 枚 flavor:# 露面（指向 ${tagId.slice(-6)}）、正文投影空、宿主 _tags 仍是空`
+    return `#${tagName} + ⌥Enter ⇒ 1 枚 flavor:# 露面（指向 ${tagId.slice(-6)}）、正文投影空、宿主 _tags 仍是空`
   },
 )
 
 await check(
-  'T110 `#` 浮层 ＋ ⌥Enter：把标签归到本块（写 `_tags`、行尾出 chip），正文里**不多出原子**',
+  'T110 `#` 浮层 + Enter（默认）：把标签归到本块（写 `_tags`、行尾出 chip），正文里**不多出原子**',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
 
     /**
-     * 「归类」的结果必须落在**动作发生的地方**：在行中间敲 `#`，按 ⌥↵ 后 chip 出现在行尾，
+     * 「归类」的结果必须落在**动作发生的地方**：在行中间敲 `#`，按 ↵ 后 chip 出现在行尾，
      * 而刚才敲的字消失 —— 这是拍板过的取舍（归类的规范入口是属性区，这里是快捷方式）。
      * 与 T101 的差别只有一条：**写不写宿主 `_tags`**。所以两条测试必须在同一套前置下对读。
      */
@@ -17332,7 +17334,7 @@ await check(
     await page.waitForTimeout(200)
     assert((await layerRows(page)).some((r) => r.label === `#${tagName}`), '候选里应有那个标签（前置）')
 
-    await page.keyboard.press('Alt+Enter')
+    await page.keyboard.press('Enter')
     await page.waitForTimeout(220)
 
     const got = await page.evaluate(({ id, tagId }) => {
@@ -17347,7 +17349,7 @@ await check(
       }
     }, { id: target, tagId })
 
-    assert(got.layerOpen === 0, '⌥Enter 之后浮层应关掉')
+    assert(got.layerOpen === 0, 'Enter 之后浮层应关掉')
     assert(got.tags.length === 1 && got.tags[0] === got.tagId, `宿主应带上这个标签：${JSON.stringify(got.tags)}`)
     assert(got.atoms === 0, `归类**不插**行内原子：还有 ${got.atoms} 枚`)
     assert(got.text === '', `触发词应被抹掉：${JSON.stringify(got.text)}`)
@@ -17359,7 +17361,7 @@ await check(
      */
     await page.keyboard.type(`#${tagName}`)
     await page.waitForTimeout(200)
-    await page.keyboard.press('Enter')
+    await page.keyboard.press('Alt+Enter')
     await page.waitForTimeout(220)
     const inline = await page.evaluate((id) => {
       return {
@@ -17370,7 +17372,7 @@ await check(
     assert(inline.chips === 1 && inline.atoms === 1, `正文提及与归属 chip 同屏：${JSON.stringify(inline)}`)
 
     await ctx.close()
-    return `#${tagName} + ⌥Enter ⇒ 写 _tags、0 原子、行尾 1 chip；再提一次 ⇒ 原子出现、chip 仍在（两种露面各表一件事）`
+    return `#${tagName} + Enter（默认）⇒ 写 _tags、0 原子、行尾 1 chip；再按 ⌥Enter 提一次 ⇒ 原子出现、chip 仍在（两种露面各表一件事）`
   },
 )
 
@@ -17539,7 +17541,7 @@ await check('T112b 副别名点名插入：行显别名、锚文本跟随别名�
   })
   await page.waitForTimeout(200)
 
-  const pickByText = async (typed, startsWith) => {
+  const pickByText = async (typed, startsWith, modifiers = []) => {
     const typingId = await page.evaluate(() => {
       const ed = window.__qua.__editor
       const rootId = window.__qua.blocks()[0].id
@@ -17557,7 +17559,7 @@ await check('T112b 副别名点名插入：行显别名、锚文本跟随别名�
       (want) => [...document.querySelectorAll('.layer-item')].findIndex((el) => (el.textContent ?? '').trim().startsWith(want)),
       startsWith,
     )
-    await page.locator('.layer-item').nth(idx).click()
+    await page.locator('.layer-item').nth(idx).click({ modifiers })
     await page.waitForTimeout(250)
     return page.evaluate((id) => {
       const run = (window.__qua.__editor.store.find(id)?.content ?? []).find((r) => r.t === 'ref')
@@ -17566,10 +17568,11 @@ await check('T112b 副别名点名插入：行显别名、锚文本跟随别名�
     }, typingId)
   }
 
-  const hashSec = await pickByText('#标签副别名探针', '#标签副别名探针')
+  // `#` 默认 Enter 是归类；要插行内标签读别名，按 Alt 点击候选行（与 Alt+Enter 同义）
+  const hashSec = await pickByText('#标签副别名探针', '#标签副别名探针', ['Alt'])
   assert(hashSec.anchor === '标签副别名探针' && hashSec.label === '标签副别名探针' && hashSec.to === setup.tagId,
     `#副别名插入应读副别名：${JSON.stringify(hashSec)}`)
-  const hashPri = await pickByText(`#${setup.tagPrimary}`, `#${setup.tagPrimary}`)
+  const hashPri = await pickByText(`#${setup.tagPrimary}`, `#${setup.tagPrimary}`, ['Alt'])
   assert(hashPri.anchor === null && hashPri.label === setup.tagPrimary && hashPri.to === setup.tagId,
     `#主名插入不带 anchor：${JSON.stringify(hashPri)}`)
   const atSec = await pickByText('@锚探针副名', '锚探针副名')
@@ -17623,7 +17626,8 @@ await check(
     const idx = await page.evaluate(() =>
       [...document.querySelectorAll('.layer-item')].findIndex((el) => (el.textContent ?? '').trim().startsWith('#看番记录探针')),
     )
-    await page.locator('.layer-item').nth(idx).click()
+    // `#` 默认 Enter 是归类；行内标签用 Alt 点击（与 Alt+Enter 同义）
+    await page.locator('.layer-item').nth(idx).click({ modifiers: ['Alt'] })
     await page.waitForTimeout(220)
 
     const inserted = await page.evaluate((id) => {
@@ -17729,7 +17733,7 @@ await check(
     assert(made.tagId !== '' && made.recordId !== '', `前置：应已建出标签与记录：${JSON.stringify(made)}`)
     assert(made.recordId !== made.tagId, `露面应指向记录，不是标签类：${JSON.stringify(made)}`)
 
-    // 再提一次：有实例时实例行排在标签类之前、且**不带** ⌥↵ 徽标（它没有「归类」这层含义）
+    // 再提一次：有实例时实例行排在标签类之前、且带按键徽标
     await page.evaluate((id) => window.__qua.focusBlock(id, 9999), target)
     await page.keyboard.type(' #检索丙')
     await page.waitForTimeout(220)
@@ -17782,18 +17786,18 @@ await check(
 )
 
 await check(
-  'T114 `#` 的三种落点只看按键：↵ 行内标签 / ⌥↵ 块标签 / ⇧↵ 成员搜索（新实例以输入文本命名）；`#` 紧接正文也能弹',
+  'T114 `#` 标签行的三种落点：↵ 块标签 / ⌥↵ 行内标签 / ⇧↵ 成员搜索（新实例以输入文本命名）；`#` 紧接正文也能弹',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
 
     /**
-     * 三种落点由**按键**区分，不由「选中的是哪一行」区分：
-     *   · `↵` 行内标签：正文里那一格指向标签类，宿主不被归类；
-     *   · `⌥↵` 块标签：写宿主 `_tags`，正文里不多出原子；
-     *   · `⇧↵` 进成员搜索（第二段）；新实例由第二段的「新建实例」行落——名字＝输入文本。
-     * 同一套判据在「类行」上验一遍就够了；实例行上的 ⌥/⇧ 复用同一支。
+     * 标签行的三种落点由行与按键共同决定：
+     *   · `↵`   ⇒ 块标签（默认）：写宿主 `_tags`，正文里不多出原子；
+     *   · `⌥↵` ⇒ 行内标签：正文里那一格指向标签类，宿主不被归类；
+     *   · `⇧↵` ⇒ 进成员搜索（第二段）；新实例由第二段的「新建实例」行落——名字＝输入文本。
+     * 实例行与纯页面行保留既有语义，不在这条里改。
      */
     const tagName = '快捷键甲'
     const tagId = await seedTag(page, tagName)
@@ -17808,7 +17812,7 @@ await check(
         return id
       })
 
-    // ① `#` 紧接正文（没有空格）也弹面板；↵ = 行内标签
+    // ① `#` 紧接正文（没有空格）也弹面板；⌥↵ = 行内标签
     const inlineBlock = await focusNew()
     await page.waitForTimeout(80)
     await page.keyboard.type(`前缀#${tagName}`)
@@ -17816,7 +17820,7 @@ await check(
     const inlineRows = await layerRows(page)
     assert(inlineRows.length > 0, `「前缀#名」应弹出面板：${JSON.stringify(inlineRows)}`)
     assert(inlineRows[0].label === `#${tagName}`, `第一行应是标签类：${JSON.stringify(inlineRows.slice(0, 3))}`)
-    await page.keyboard.press('Enter')
+    await page.keyboard.press('Alt+Enter')
     await page.waitForTimeout(220)
 
     const inline = await page.evaluate((t) => {
@@ -17830,16 +17834,16 @@ await check(
         dom: { tag: tx?.querySelectorAll('.atom-tag').length ?? -1, obj: tx?.querySelectorAll('.atom-obj').length ?? -1 },
       }
     }, { id: inlineBlock })
-    assert(inline.atoms.length === 1 && inline.atoms[0] === tagId, `↵ 应插指向标签类的行内标签：${JSON.stringify(inline)}`)
-    assert(inline.tags.length === 0, `↵ 不该把宿主归类：${JSON.stringify(inline.tags)}`)
-    assert(inline.dom.tag === 1 && inline.dom.obj === 0, `↵ 的样式应是行内标签（无框），不是实例：${JSON.stringify(inline.dom)}`)
+    assert(inline.atoms.length === 1 && inline.atoms[0] === tagId, `⌥↵ 应插指向标签类的行内标签：${JSON.stringify(inline)}`)
+    assert(inline.tags.length === 0, `⌥↵ 不该把宿主归类：${JSON.stringify(inline.tags)}`)
+    assert(inline.dom.tag === 1 && inline.dom.obj === 0, `⌥↵ 的样式应是行内标签（无框），不是实例：${JSON.stringify(inline.dom)}`)
 
-    // ② ⌥↵ = 块标签
+    // ② ↵ = 块标签（默认）
     const chipBlock = await focusNew()
     await page.waitForTimeout(80)
     await page.keyboard.type(`#${tagName}`)
     await page.waitForTimeout(220)
-    await page.keyboard.press('Alt+Enter')
+    await page.keyboard.press('Enter')
     await page.waitForTimeout(220)
 
     const chip = await page.evaluate((t) => {
@@ -17852,9 +17856,9 @@ await check(
         chips: tx?.querySelectorAll('.tag-chip').length ?? -1,
       }
     }, { id: chipBlock })
-    assert(chip.atoms === 0, `⌥↵ 是归类，不该插行内原子：${chip.atoms}`)
-    assert(chip.tags.length === 1 && chip.tags[0] === tagId, `⌥↵ 应写宿主 _tags：${JSON.stringify(chip.tags)}`)
-    assert(chip.chips === 1, `⌥↵ 的样式应是行尾 chip（实底）：${chip.chips}`)
+    assert(chip.atoms === 0, `↵ 是归类，不该插行内原子：${chip.atoms}`)
+    assert(chip.tags.length === 1 && chip.tags[0] === tagId, `↵ 应写宿主 _tags：${JSON.stringify(chip.tags)}`)
+    assert(chip.chips === 1, `↵ 的样式应是行尾 chip（实底）：${chip.chips}`)
 
     // ③ ⇧↵ = 进成员搜索；「新建实例」行的名字＝输入文本（记录住森林顶层、自带归属）
     const objBlock = await focusNew()
@@ -17909,7 +17913,7 @@ await check(
     assert(obj.tagCount === tagCountBefore, `复用已有标签，不新建第二个：${tagCountBefore} → ${obj.tagCount}`)
 
     await ctx.close()
-    return `前缀#名 也能弹；↵ 行内标签（指向类）、⌥↵ 写宿主 _tags、⇧↵ 进成员搜索且新实例以输入文本命名`
+    return `前缀#名 也能弹；⌥↵ 行内标签（指向类）、↵ 写宿主 _tags、⇧↵ 进成员搜索且新实例以输入文本命名`
   },
 )
 
@@ -18995,7 +18999,7 @@ await check('T126 块标签 chip / 属性区标签名点名字 ⇒ 打开标签�
   const tagId = await seedTag(page, tagName)
   assert(tagId !== '', '应能建出一个标签块')
 
-  /** 找一个普通内容块，用 ⌥↵ 把标签归到它身上（块级露面 ⇒ 行尾 chip） */
+  /** 找一个普通内容块挂上标签（块级露面 ⇒ 行尾 chip） */
   const hostId = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const b = ed.rows().map((r) => r.block).find((x) => !x.roles?.length && !x.props?._tags?.length)
