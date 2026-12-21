@@ -36,7 +36,7 @@ test('焦点/选区离开编辑上下文收口，但工具条自身与组合期�
   const retrieval = read('src/app/wiring/retrieval.ts')
   assert.match(
     retrieval,
-    /document\.addEventListener\('focusin',[\s\S]*?target\.closest\('\.selbar'\)[\s\S]*?if \(ed\.probe\.isComposing\) return[\s\S]*?if \(ed === selBarEditor && ed\.container\.contains\(target\)\) return[\s\S]*?dismissSelectionBar\(\)/,
+    /document\.addEventListener\('focusin',[\s\S]*?target\.closest\('\.selbar'\)[\s\S]*?if \(ed\.probe\.isComposing\) return[\s\S]*?if \(selBarEditor === null\) \{[\s\S]*?ed\.container\.contains\(target\)\) refreshSelectionBar\(\)[\s\S]*?if \(ed === selBarEditor && ed\.container\.contains\(target\)\) return[\s\S]*?dismissSelectionBar\(\)/,
     '焦点去工具条/颜色二级不拆；去别处且不在组合期则收口',
   )
   assert.match(
