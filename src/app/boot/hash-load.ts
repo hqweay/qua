@@ -13,8 +13,9 @@
  *   · 未穷尽（`next !== null` 或异常中止）明确报 `complete: false`，调用方据此不误报总量、
  *     不在成员二级误建同名项。
  */
-import { hasList, type Block } from '../../core/model/model.ts'
+import { hasList, prop, type Block } from '../../core/model/model.ts'
 import { tagIdsOf } from '../../core/identity/tags.ts'
+import { BELONGS_TO_PROP } from '../../core/relations/hierarchy.ts'
 import { walkForest } from '../../core/model/walk.ts'
 import type { QuerySpec } from '../../core/query/query.ts'
 import { worksetClosureIds } from '../../core/storage/workset.ts'
@@ -65,7 +66,8 @@ async function loadMissingRefTargets(
   if (!client || !workset || !store.partial) return false
   const tagged: Block[] = []
   walkForest(blocks, (b) => {
-    if (tagIdsOf(b).length > 0) tagged.push(b)
+    const belongs = prop<unknown>(b, BELONGS_TO_PROP)
+    if (tagIdsOf(b).length > 0 || (Array.isArray(belongs) && belongs.length > 0)) tagged.push(b)
   })
   if (tagged.length === 0) return false
   const missing = worksetClosureIds(tagged).filter((id) => !store.isLoaded(id))
@@ -80,7 +82,14 @@ async function loadMissingRefTargets(
 }
 
 function taggedSpec(): QuerySpec {
-  return { where: { prop: { id: '_tags', exists: true } } }
+  return {
+    where: {
+      any: [
+        { prop: { id: '_tags', exists: true } },
+        { prop: { id: '_belongsTo', exists: true } },
+      ],
+    },
+  }
 }
 
 function memberSpecForTag(tagId: string, tagBlock: Block | undefined): QuerySpec {
@@ -156,12 +165,8 @@ export function createHashLoader(
         (id) => !taggedExhausted && !loadedDirectTags.has(id) && hasList(deps.store.find(id), 'tag'),
       )
       if (directPending.length > 0) {
-        const spec: QuerySpec = {
-          where:
-            directPending.length === 1
-              ? { tag: { id: directPending[0]!, desc: true } }
-              : { any: directPending.map((id) => ({ tag: { id, desc: true } })) },
-        }
+        const nodes = directPending.map((id) => memberSpecForTag(id, deps.store.find(id)).where)
+        const spec: QuerySpec = { where: nodes.length === 1 ? nodes[0]! : { any: nodes } }
         let after: string | null = null
         let tagDone = false
         for (let p = 0; p < maxPages; p++) {
