@@ -185,9 +185,18 @@ export interface LibraryBridge {
     acpInstanceId?: string
     web?: unknown
     externalMcp?: unknown
+    /** 父助手会话所属库与会话 id（只随助手请求传递；委派归属与恢复用） */
+    libraryId?: string
+    assistantSessionId?: string
+    /** 显式允许委派工具：只在助手的显式请求上置 true，全局 MCP/普通笔记内容永不携带 */
+    delegation?: boolean
   }): Promise<unknown>
   /** 订阅主进程增量流事件；返回取消订阅函数 */
   onAiStream?(cb: (payload: unknown) => void): (() => void) | void
+  /** 助手会话委派任务完成通知（只发给发起任务的会话所在窗口） */
+  onAiDelegation?(cb: (payload: unknown) => void): (() => void) | void
+  /** 绑定当前活动助手会话，领取重启/断线后的未送达委派完成通知 */
+  aiDelegationBind?(info: { sessionId: string; libraryId: string }): Promise<unknown>
   /** 读取本地附件路径（只回 base64/受控错误，不把任意路径读面直接交渲染层） */
   attachmentReadPath?(path: string): Promise<unknown>
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */

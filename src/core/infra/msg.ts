@@ -3826,6 +3826,7 @@ export const MSG = {
 'ui.ai.subagent.status.failed': '失败',
 'ui.ai.subagent.status.cancelled': '已取消',
 'ui.ai.subagent.continuationQuestion': '后台子代理已回复，请基于结果继续。',
+'ui.ai.delegation.done': '委派任务 {id} 已结束，可在父会话用 task_status 读取结果',
 'ui.ai.work.waitingApproval': '等待批准：{tool}',
 'ui.ai.work.generatingAnswer': '正在生成回答…',
 'ui.ai.work.reconnecting': '连接中断，正在重连…',

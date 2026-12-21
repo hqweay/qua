@@ -40,10 +40,12 @@ export interface ApiCommandOp extends ApiOpBase {
 
 export interface ApiHostTool extends ApiOpBase {
   kind: 'host'
-  /** MCP 工具名（主进程宿主能力：提问、网页） */
+  /** MCP 工具名（主进程宿主能力：提问、委派、网页） */
   tool: string
   /** 只在 allowWeb 令牌（全局设备 token）下可见/可调 */
   web?: true
+  /** 只在显式允许委派的助手请求令牌下可见/可调 */
+  delegation?: true
 }
 
 export type ApiOp = ApiCommandOp | ApiHostTool
@@ -517,6 +519,58 @@ export const API_HOST_TOOLS: readonly ApiHostTool[] = [
     expose: { http: false, mcp: true },
     web: true,
   },
+  {
+    kind: 'host',
+    tool: 'delegate_task',
+    capability: 'write',
+    description:
+      'Start one independent child assistant run with only the task prompt. No parent history, no nested delegation; the child never gets broader MCP permissions than the caller. Keep taskId for task_status/task_cancel. At most 5 active delegated tasks.',
+    input: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', minLength: 1, maxLength: 20000, description: 'Self-contained task prompt for the child session.' },
+        title: { type: 'string', maxLength: 120, description: 'Optional short label; defaults to the first line.' },
+      },
+      required: ['task'],
+      additionalProperties: false,
+    },
+    expose: { http: false, mcp: true },
+    delegation: true,
+  },
+  {
+    kind: 'host',
+    tool: 'task_status',
+    capability: 'read',
+    description:
+      'Read one delegated task started by this session. Returns status, workState (working/result_available), summary and error. Reading a terminal task acknowledges its completion notification. Only the owning session can read it.',
+    input: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', minLength: 1, maxLength: 120, description: 'taskId returned by delegate_task.' },
+      },
+      required: ['taskId'],
+      additionalProperties: false,
+    },
+    expose: { http: false, mcp: true },
+    delegation: true,
+  },
+  {
+    kind: 'host',
+    tool: 'task_cancel',
+    capability: 'write',
+    description:
+      'Stop one delegated task started by this session by taskId. Stops its running child turn; a finished task keeps its result. Only the owning session can cancel it.',
+    input: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', minLength: 1, maxLength: 120, description: 'taskId returned by delegate_task.' },
+      },
+      required: ['taskId'],
+      additionalProperties: false,
+    },
+    expose: { http: false, mcp: true },
+    delegation: true,
+  },
 ]
 
 export const API_OPS: readonly ApiOp[] = [...API_COMMAND_OPS, ...API_HOST_TOOLS]
@@ -552,11 +606,16 @@ export function apiHttpCommandOps(): readonly ApiCommandOp[] {
   return API_COMMAND_OPS.filter((op) => op.expose.http)
 }
 
-/** MCP 工具表可见性过滤：scope 交集（capability ∩ token scope）＋ allowWeb。 */
-export function apiOpsForMcp(scope: 'read' | 'write', allowWeb: boolean): readonly ApiOp[] {
+/** MCP 工具表可见性过滤：scope 交集（capability ∩ token scope）＋ allowWeb ＋ 显式委派令牌。 */
+export function apiOpsForMcp(
+  scope: 'read' | 'write',
+  allowWeb: boolean,
+  allowDelegation = false,
+): readonly ApiOp[] {
   return API_OPS.filter((op) => {
     if (!op.expose.mcp) return false
     if (op.kind === 'host' && op.web === true && !allowWeb) return false
+    if (op.kind === 'host' && op.delegation === true && !allowDelegation) return false
     if (scope === 'read' && op.capability !== 'read') return false
     return true
   })

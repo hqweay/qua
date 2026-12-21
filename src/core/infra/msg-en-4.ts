@@ -1330,6 +1330,7 @@ export const EN4 = {
 'ui.ai.subagent.status.failed': 'Failed',
 'ui.ai.subagent.status.cancelled': 'Cancelled',
 'ui.ai.subagent.continuationQuestion': 'A background subagent replied. Continue based on its result.',
+'ui.ai.delegation.done': 'Delegated task {id} finished. Use task_status in the parent session to read the result.',
 'ui.ai.work.waitingApproval': 'Awaiting approval: {tool}',
 'ui.ai.work.generatingAnswer': 'Generating answer…',
 'ui.ai.work.reconnecting': 'Connection interrupted, reconnecting…',

@@ -2582,8 +2582,9 @@ function makeAiChat(
   proposal?: boolean,
   nativeSession?: AgentNativeSessionRequest,
   carryover?: { libraryId: string; conversationId: string },
+  delegation?: { sessionId: string; libraryId: string; allow: boolean },
 ) => Promise<AiChatResult> {
-  return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession, carryover) => {
+  return async (system, user, json, reasoning, mcpScope, images, stream, proposal, nativeSession, carryover, delegation) => {
     const ai = prefs().ai
     const raw: unknown = await aiChat({
       ...(runId ? { runId } : {}),
@@ -2601,6 +2602,13 @@ function makeAiChat(
       ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}),
       ...(nativeSession !== undefined ? { nativeSession } : {}),
       ...(carryover !== undefined ? { carryover } : {}),
+      ...(delegation !== undefined
+        ? {
+            libraryId: delegation.libraryId,
+            assistantSessionId: delegation.sessionId,
+            ...(delegation.allow ? { delegation: true } : {}),
+          }
+        : {}),
       ...(target.config.acpInstanceId ? { acpInstanceId: target.config.acpInstanceId } : {}),
       ...(target.config.agent ? { agent: target.config.agent } : {}),
       ...(target.config.agent && ai.cliAgents?.[target.config.agent]?.command
@@ -5616,6 +5624,9 @@ const runProposalInbox = createRunProposalInbox({
     syncAcpRegistryToMain()
   },
   readQuota: readQuotaForConfig,
+  bindDelegation: info => {
+    void LIBRARY_BRIDGE?.aiDelegationBind?.(info).catch(() => null)
+  },
   sessions: () => prefs().assistantSessions,
   saveSessions: state => {
     prefs().assistantSessions = state
@@ -5664,10 +5675,10 @@ const runProposalInbox = createRunProposalInbox({
     })
     return typeof off === 'function' ? off : () => {}
   },
-  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession, carryover) =>
+  ask: (target, system, user, runId, reasoning, json, mcpScope, images, stream, proposal, intent, nativeSession, carryover, delegation) =>
     makeAiChat(LIBRARY_BRIDGE!.aiChat!, target, runId, intent)(
       system, user, json ?? true, reasoning, mcpScope, images,
-      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession, carryover,
+      Boolean(stream && LIBRARY_BRIDGE?.onAiStream), proposal, nativeSession, carryover, delegation,
     ),
   cancel: runId => LIBRARY_BRIDGE?.aiCancel?.(runId),
   releaseSubagents: req => LIBRARY_BRIDGE?.aiReleaseSubagents?.(req),
@@ -8331,6 +8342,12 @@ LIBRARY_BRIDGE?.onAiQuestionRequest?.((request) => {
 })
 LIBRARY_BRIDGE?.onAiQuestionResolved?.((event) => {
   assistant.questionResolved(event.id, event.status, event.reason)
+})
+LIBRARY_BRIDGE?.onAiDelegation?.((raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+  const event = raw as Record<string, unknown>
+  if (event.type !== 'delegated_task' || typeof event.taskId !== 'string' || event.taskId === '') return
+  app.toast(t('ui.ai.delegation.done', { id: event.taskId }), 'ok')
 })
 
 // 老板键：启动即按设备偏好注册（注册失败要提示；设置面也会标出当前键未生效）

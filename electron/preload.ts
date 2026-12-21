@@ -289,7 +289,20 @@ const qua = {
     acpInstanceId?: string
     web?: unknown
     externalMcp?: unknown
+    libraryId?: string
+    assistantSessionId?: string
+    delegation?: boolean
   }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
+  onAiDelegation: (cb: (payload: unknown) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, raw: unknown): void => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+      cb(raw)
+    }
+    ipcRenderer.on('qua:ai/delegation', listener)
+    return () => ipcRenderer.removeListener('qua:ai/delegation', listener)
+  },
+  aiDelegationBind: (info: { sessionId: string; libraryId: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/delegation/bind', info),
   attachmentReadPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/attachment-read-path', path),
   /** 扫描本机约定技能目录（只回净化后的 id/name/description/body，不回路径） */
   aiScanSkills: (): Promise<unknown> => ipcRenderer.invoke('qua:ai/skills/scan'),

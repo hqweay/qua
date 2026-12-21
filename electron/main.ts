@@ -99,6 +99,8 @@ import { isCliAgentId, type CliAgentId } from '../src/core/ai/config.ts'
 import { agentRunBudgetKey, createAgentHostOps, disposeOpenCodeAcpPool, onAcpLateSubagent, pauseAgentRunBudgetDuring, prewarmOpenCodeAcp, probeAcpAgent, releaseAcpCarryovers, resolveRegisteredAcpInstance, syncAcpRegistry } from './ai/agents.ts'
 import type { McpScope } from './mcp.ts'
 import { createQuestionBroker, QUESTION_TIMEOUT_DEFAULT_MS } from './ai/question-broker.ts'
+import { createDelegationService, type DelegatedTaskCaller, type DelegatedTaskRunResult, type DelegationService } from './ai/delegation.ts'
+import { childDelegationMcpScope, type DelegatedTaskRecord, type DelegatedTaskTarget } from '../src/core/ai/delegation.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
 import type { AiStreamEvent } from '../src/core/ai/stream.ts'
@@ -303,8 +305,25 @@ function resolvePendingApi(id: string, reply: unknown): void {
 let apiTokenStore: ApiTokenStore | null = null
 let apiServer: ApiServer | null = null
 let apiRunning = false
+interface AiMcpTokenEntry {
+  scope: McpScope
+  senderId: number
+  runId: string
+  proposal?: boolean
+  libraryId?: string
+  sessionId?: string
+  /** 仅显式允许委派的助手请求持有；子运行 token 永不携带 */
+  delegation?: { target: DelegatedTaskTarget }
+}
 /** 每个 CLI Agent run 的临时 MCP token（只认 `/mcp`，run 结束即删；不暴露网页工具） */
-const aiMcpTokens = new Map<string, { scope: McpScope; senderId: number; runId: string; proposal?: boolean }>()
+const aiMcpTokens = new Map<string, AiMcpTokenEntry>()
+
+function safeDelegationKey(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (text === '' || text.length > 200 || /[\u0000-\u001f\u007f]/.test(text)) return null
+  return text
+}
 /** 渲染层同步来的当前网页搜索/抓取配置（全局 API token 的 MCP 调用用） */
 let aiWebPrefs: AiWebPrefs | undefined
 function questionTimeoutFromEnv(raw: string | undefined): number {
@@ -1205,6 +1224,111 @@ ipcMain.handle('qua:api/rotate', () => ({
  */
 const aiDeps = { userDataDir: app.getPath('userData'), http: http.fetch }
 
+const CHILD_DELEGATED_SYSTEM_PROMPT =
+  'Act as the delegated sub-agent for this task. You have no parent conversation history and cannot delegate further. Complete the task with the tools available, then return a concise final answer.'
+
+async function runDelegatedChildTask(
+  task: DelegatedTaskRecord,
+  context: { signal: AbortSignal; target: DelegatedTaskTarget },
+): Promise<DelegatedTaskRunResult> {
+  const { target, signal } = context
+  const senderId = task.owner.senderId ?? 0
+  const childRunId = `delegated-${task.id}`
+  const localAgent = target.agent !== undefined || target.acpInstanceId !== undefined
+  let childToken: string | null = null
+  if (localAgent && apiRunning && apiTokenStore) {
+    childToken = randomBytes(24).toString('hex')
+    aiMcpTokens.set(childToken, {
+      scope: childDelegationMcpScope(target),
+      senderId,
+      runId: childRunId,
+      libraryId: task.owner.libraryId,
+      sessionId: task.owner.sessionId,
+    })
+  }
+  const budgetKey = senderId > 0 ? agentRunBudgetKey(senderId, childRunId) : undefined
+  try {
+    if (target.acpInstanceId !== undefined) {
+      const instance = resolveRegisteredAcpInstance(target.acpInstanceId)
+      if (!instance) return { ok: false, reason: 'no-config' }
+      const result = await runAcpAgentChat(
+        {
+          instance,
+          model: target.model,
+          system: CHILD_DELEGATED_SYSTEM_PROMPT,
+          user: task.task,
+          ...(target.reasoning ? { reasoning: target.reasoning } : {}),
+          ...(childToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: childToken } } : {}),
+          ...(budgetKey !== undefined ? { budgetKey } : {}),
+          signal,
+        },
+        createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
+      )
+      return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
+    }
+    if (target.agent !== undefined) {
+      if (!isCliAgentId(target.agent)) return { ok: false, reason: 'bad-args' }
+      const result = await runAgentChat(
+        {
+          agent: target.agent,
+          configId: target.configId,
+          ...(target.command ? { command: target.command } : {}),
+          model: target.model,
+          system: CHILD_DELEGATED_SYSTEM_PROMPT,
+          user: task.task,
+          ...(target.reasoning ? { reasoning: target.reasoning } : {}),
+          ...(childToken ? { mcp: { url: `http://127.0.0.1:${API_PORT}/mcp`, token: childToken } } : {}),
+          ...(budgetKey !== undefined ? { budgetKey } : {}),
+          signal,
+        },
+        createAgentHostOps({ sessionRoot: join(app.getPath('userData'), 'assistant-workspaces') }),
+      )
+      return result.ok ? { ok: true, text: result.text } : { ok: false, reason: result.reason }
+    }
+    const reply = await aiChat(aiDeps, {
+      configId: target.configId,
+      baseUrl: target.baseUrl,
+      model: target.model,
+      system: CHILD_DELEGATED_SYSTEM_PROMPT,
+      user: task.task,
+      ...(target.reasoning ? { reasoning: target.reasoning } : {}),
+    }, signal, undefined)
+    return reply.ok ? { ok: true, text: reply.text } : { ok: false, reason: reply.reason }
+  } finally {
+    if (childToken !== null) {
+      aiMcpTokens.delete(childToken)
+      questionBroker.settle(entry => entry.token === childToken, 'stopped')
+    }
+  }
+}
+
+const delegationService: DelegationService = createDelegationService({
+  storePath: join(app.getPath('userData'), 'delegated-tasks.json'),
+  runTask: runDelegatedChildTask,
+  sendNotification: (senderId, payload) => {
+    const wc = webContents.fromId(senderId)
+    if (!wc || wc.isDestroyed()) return false
+    try {
+      wc.send('qua:ai/delegation', payload)
+      return true
+    } catch {
+      return false
+    }
+  },
+  onPersistError: (error) => {
+    console.warn('[main] delegated task persist failed', error)
+  },
+})
+
+ipcMain.handle('qua:ai/delegation/bind', (e, raw: unknown) => {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  const sessionId = r ? safeDelegationKey(r.sessionId) : null
+  const libraryId = r ? safeDelegationKey(r.libraryId) : null
+  if (sessionId === null || libraryId === null) return { ok: false, reason: 'bad-args' }
+  const delivered = delegationService.deliverPending({ senderId: e.sender.id, sessionId, libraryId })
+  return { ok: true, delivered }
+})
+
 ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
   const c = cfg && typeof cfg === 'object' ? (cfg as Record<string, unknown>) : null
   if (!c || typeof c.id !== 'string' || typeof c.baseUrl !== 'string') return { ok: false, reason: 'bad-args' }
@@ -1484,6 +1608,13 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   ) {
     return badArgs()
   }
+  const libraryId = r.libraryId === undefined ? null : safeDelegationKey(r.libraryId)
+  if (r.libraryId !== undefined && libraryId === null) return badArgs()
+  const assistantSessionId = r.assistantSessionId === undefined
+    ? null
+    : safeDelegationKey(r.assistantSessionId)
+  if (r.assistantSessionId !== undefined && assistantSessionId === null) return badArgs()
+  if (r.delegation !== undefined && typeof r.delegation !== 'boolean') return badArgs()
   const agent = r.agent === undefined ? undefined : isCliAgentId(r.agent) ? r.agent : null
   if (agent === null) return badArgs()
   const acpInstanceId = r.acpInstanceId === undefined
@@ -1561,6 +1692,20 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
   const runMcpToken = mcpScope === null ? null : randomBytes(24).toString('hex')
   const webPrefs = normalizeWebPrefs(r.web)
   if (webPrefs !== undefined) aiWebPrefs = webPrefs
+  const delegationTarget: DelegatedTaskTarget | null =
+    r.delegation === true && mcpScope !== null && libraryId !== null && assistantSessionId !== null && localAgent
+      ? {
+          configId: r.configId,
+          baseUrl: r.baseUrl,
+          model: r.model,
+          ...(agent !== undefined ? { agent } : {}),
+          ...(typeof r.command === 'string' && r.command !== '' ? { command: r.command } : {}),
+          ...(acpInstanceId !== undefined ? { acpInstanceId } : {}),
+          ...(typeof r.reasoning === 'string' && r.reasoning !== '' ? { reasoning: r.reasoning } : {}),
+          scope: mcpScope,
+          proposal: r.proposal === true,
+        }
+      : null
   if (runMcpToken !== null && mcpScope !== null) {
     mcpToken = runMcpToken
     aiMcpTokens.set(runMcpToken, {
@@ -1568,7 +1713,13 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
       senderId,
       runId: rawRunId,
       ...(r.proposal === true ? { proposal: true } : {}),
+      ...(libraryId !== null ? { libraryId } : {}),
+      ...(assistantSessionId !== null ? { sessionId: assistantSessionId } : {}),
+      ...(delegationTarget !== null ? { delegation: { target: delegationTarget } } : {}),
     })
+  }
+  if (libraryId !== null && assistantSessionId !== null) {
+    delegationService.deliverPending({ senderId, sessionId: assistantSessionId, libraryId })
   }
   // 外部 MCP 只在自动档注入：外部工具的动作立即发生、不能进本轮提案草稿，需同意档不注入
   let externalMcp: AgentExternalMcpServer[] = []
@@ -2225,6 +2376,7 @@ if (!app.requestSingleInstanceLock()) {
      * 具体调用点的 await 只是给测试/无壳入口留的防线，不再是唯一保障。
      */
     await initCrypto()
+    delegationService.recover()
     diag.launch({ version: app.getVersion(), platform: process.platform, isolated: ISOLATED })
     diag.slow('boot', Date.now() - BOOT_T0)
     if (diag.previousExitUnclean) {
@@ -2257,6 +2409,22 @@ if (!app.requestSingleInstanceLock()) {
         }
       },
       webTools: () => webToolkitFor(aiWebPrefs),
+      mcpDelegation: (token) => {
+        const hit = aiMcpTokens.get(token)
+        if (!hit?.delegation || !hit.sessionId || !hit.libraryId) return null
+        const caller: DelegatedTaskCaller = {
+          sessionId: hit.sessionId,
+          libraryId: hit.libraryId,
+          senderId: hit.senderId,
+          delegation: true,
+          target: hit.delegation.target,
+        }
+        return {
+          delegateTask: (args) => delegationService.delegateTask(caller, args),
+          taskStatus: (args) => delegationService.taskStatus(caller, args),
+          taskCancel: (args) => delegationService.taskCancel(caller, args),
+        }
+      },
       askMcpQuestion,
       forward: forwardApiInvoke,
       // dev 排障打印入参（审计默认只记指纹不记内容）；正式包关，环境变量可临时打开
@@ -2299,6 +2467,7 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting) return
     e.preventDefault()
     quitting = true
+    delegationService.shutdown()
     void apiServer?.close().catch(() => {})
     // 正常退出：写一条 `exit` 并删 `session-active`（否则下次启动会把它误报成非正常退出）
     diag.orderlyExit()

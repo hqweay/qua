@@ -56,7 +56,7 @@ import {
   type AgentNativeSessionRequest, type AssistantNativeSessionBinding,
 } from '../../core/ai/native-sessions.ts'
 import { resolveAcpRoute } from '../../core/ai/acp-route.ts'
-import { aiConfigLabel, syncAcpConfigs, type AiConfig, type AiPrefs, type AiTarget } from '../../core/ai/config.ts'
+import { aiConfigLabel, isAgentBackedConfig, syncAcpConfigs, type AiConfig, type AiPrefs, type AiTarget } from '../../core/ai/config.ts'
 import {
   assistantHandoffItemIds, buildAssistantHandoff, withAssistantInlineContext,
   type AssistantHandoffPlan,
@@ -162,7 +162,10 @@ interface Deps extends Omit<BatchWriter, 'send'> {
     intent?: AssistantAgentIntent,
     nativeSession?: AgentNativeSessionRequest,
     carryover?: { libraryId: string; conversationId: string },
+    delegation?: { sessionId: string; libraryId: string; allow: boolean },
   ) => Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null>
+  /** 当前活动会话绑定（领取断线/重启后未送达的委派完成通知） */
+  bindDelegation?: (info: { sessionId: string; libraryId: string }) => void
   /** 需同意档提案簿（装配层注入）；缺省时写工具按自动档直写 */
   proposals?: ProposalBookApi
   /** 订阅同一 runId 的主进程增量事件；没有流桥时为空操作 */
@@ -490,6 +493,7 @@ export function batchEntry(d: Deps): AssistantEntry {
   let tabCard: BatchCard | null = null
   let tabHost: HTMLElement | null = null
   let sideChat: SideChatState | null = null
+  let lastDelegationBind = ''
   const listeners = new Set<(state: AssistantViewState) => void>()
 
   const skillsSnapshotNow = () => d.skillsSnapshot
@@ -571,6 +575,11 @@ export function batchEntry(d: Deps): AssistantEntry {
     }
   }
   const publish = () => {
+    const bindKey = activeId !== null && d.libraryId !== '' ? `${activeId}\0${d.libraryId}` : ''
+    if (bindKey !== '' && bindKey !== lastDelegationBind) {
+      lastDelegationBind = bindKey
+      d.bindDelegation?.({ sessionId: activeId!, libraryId: d.libraryId })
+    }
     if (!listeners.size) return
     const next = stateOf()
     for (const listener of [...listeners]) listener(next)
@@ -1899,10 +1908,11 @@ export function batchEntry(d: Deps): AssistantEntry {
       proposal?: boolean,
       nativeSession?: AgentNativeSessionRequest,
       carryover?: { libraryId: string; conversationId: string },
+      delegation?: { sessionId: string; libraryId: string; allow: boolean },
     ): Promise<{ ok?: boolean; text?: string; reason?: string; usage?: AiUsageTokens; session?: unknown } | null> =>
       d.ask(
         { config: route.config, model: route.model }, system, user, runId, reasoning, json,
-        mcpScope, images, stream, proposal, route.intent, nativeSession, carryover,
+        mcpScope, images, stream, proposal, route.intent, nativeSession, carryover, delegation,
       )
     const reasoningNow = (): AssistantReasoningState | null => {
       const route = routeNow()
@@ -3167,9 +3177,12 @@ export function batchEntry(d: Deps): AssistantEntry {
           const carryover = nativePlan?.provider === 'opencode-acp' && d.libraryId
             ? { libraryId: d.libraryId, conversationId: id }
             : undefined
+          const delegation = isAgentBackedConfig(route.config)
+            ? { sessionId: id, libraryId: d.libraryId, allow: true }
+            : undefined
           const reply = await askRoute(
             route, chatPrompt.system, chatPrompt.user, runId, frozenReasoning || undefined,
-            false, mcpScope, images, Boolean(d.onStream), proposal, nativePlan?.request, carryover,
+            false, mcpScope, images, Boolean(d.onStream), proposal, nativePlan?.request, carryover, delegation,
           )
           if (phase !== run) return
           const completedAt = Date.now()
