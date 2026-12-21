@@ -5,9 +5,16 @@ import {
   ACP_CHILD_UPDATE_METHOD,
   acpChildUpdateEvents,
   acpUpdateEvents,
+  releaseAcpToolLinks,
 } from '../src/core/ai/acp.ts'
-import { applyAiStreamEvent, createAssistantStreamState, createCliStreamDecoder } from '../src/core/ai/stream.ts'
-import { normalizeAiSubagents, type AiSubagentInfo } from '../src/core/ai/subagents.ts'
+import {
+  applyAiStreamEvent,
+  createAssistantStreamState,
+  createCliStreamDecoder,
+  parseAiStreamEnvelope,
+  sanitizeAiStreamEventForIpc,
+} from '../src/core/ai/stream.ts'
+import { applyAiSubagentEvent, normalizeAiSubagents, type AiSubagentInfo } from '../src/core/ai/subagents.ts'
 import { normalizeAssistantSessions, recoverInterruptedAssistantSessions } from '../src/core/ai/assistant-sessions.ts'
 import {
   AcpCarryoverRegistry,
@@ -510,4 +517,194 @@ test('工作记录点击接线：UI 回调接到 openChildThread，父子隔离�
   assert.match(wiring, /if \(activeId !== null && activeChildThreadOf\(activeId\)\) \{[\s\S]*?t\('ui\.ai\.childThread\.noNested'\)/, '子对话内禁止嵌套打开')
   assert.match(wiring, /const permissionCap:[\s\S]*?const proposalCap[\s\S]*?permissionCap,[\s\S]*?proposalCap,/, '打开子对话保留原任务权限上限/提案标志')
   assert.equal(normalizeAiSubagents([{ id: 'x', status: 'running', text: '' }]).length, 1)
+})
+
+test('IPC 脱敏透传 subagent 身份/关联：id=call-1 与真实子 ID 不同仍可去重与续接，不放宽绑定校验', () => {
+  const secret = 'mcp-secret-token'
+  const redact = (text: string): string => text.split(secret).join('***')
+  const event: AiStreamEvent = {
+    type: 'subagent',
+    id: 'call-1',
+    name: `调研 ${secret}`,
+    status: 'completed',
+    text: `结果 ${secret}`,
+    task: `任务 ${secret}`,
+    childSessionId: 'ses_child_9',
+    toolId: 'call-1',
+    provider: 'opencode-acp',
+    providerInstance: 'opencode:cfg-a',
+  }
+  const safe = sanitizeAiStreamEventForIpc(event, redact)
+  assert.equal(safe.type, 'subagent')
+  if (safe.type !== 'subagent') return
+  assert.equal(safe.id, 'call-1')
+  assert.equal(safe.name, '调研 ***')
+  assert.equal(safe.text, '结果 ***')
+  assert.equal(safe.task, '任务 ***')
+  assert.equal(safe.childSessionId, 'ses_child_9')
+  assert.equal(safe.toolId, 'call-1')
+  assert.equal(safe.provider, 'opencode-acp')
+  assert.equal(safe.providerInstance, 'opencode:cfg-a')
+
+  const payload = structuredClone({ runId: 'run-ipc', event: safe })
+  const parsed = parseAiStreamEnvelope(payload)
+  assert.ok(parsed)
+  let state = applyAiStreamEvent(createAssistantStreamState(), parsed.event)
+  state = applyAiStreamEvent(state, { type: 'subagent', id: 'call-1', status: 'completed', text: '最终' })
+  assert.equal(state.subagents.length, 1, '同子任务后续更新按 id 去重')
+  const item = state.subagents[0]!
+  assert.equal(item.id, 'call-1')
+  assert.equal(item.childSessionId, 'ses_child_9')
+  assert.equal(item.toolId, 'call-1')
+  assert.equal(item.provider, 'opencode-acp')
+  assert.equal(item.providerInstance, 'opencode:cfg-a')
+
+  const panel = buildSubagentPanelModel({
+    libraryId: 'lib-a',
+    now: 10_000,
+    turns: [],
+    live: {
+      model: 'm',
+      subagents: state.subagents,
+      tools: [{ id: 'call-1', name: 'subagent', args: '{}', status: 'success', output: '工具结果' }],
+    },
+  })
+  assert.equal(panel.rows.length, 1, '关联工具行按 toolId 去重')
+  const row = panel.rows[0]!
+  assert.equal(row.key, 'native:call-1')
+  assert.equal(row.toolId, 'call-1')
+  assert.equal(row.childSessionId, 'ses_child_9')
+  assert.equal(row.provider, 'opencode-acp')
+  assert.equal(row.providerInstance, 'opencode:cfg-a')
+
+  const parentBinding = {
+    provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', libraryId: 'lib-a',
+    cwd: 'C:/workspace/lib-a', nativeId: 'ses_parent', updatedAt: 1,
+  }
+  const bindingInput = {
+    libraryId: 'lib-a',
+    parentRecord: { id: 'sess-parent', nativeSessions: [parentBinding] },
+    sessions: [{ id: 'sess-parent', nativeSessions: [parentBinding] }],
+    native: { provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', customAcp: false },
+    now: 10,
+  }
+  const verified = verifiedChildBindingForOpen({ ...bindingInput, row })
+  assert.equal(verified?.nativeId, 'ses_child_9', '绑定真实子会话 ID 而非工具调用 ID call-1')
+  assert.notEqual(verified?.nativeId, row.id)
+  assert.equal(verifiedChildBindingForOpen({ ...bindingInput, row: { ...row, childSessionId: undefined } }), null, '缺真实子会话 ID 时不得硬绑')
+  assert.equal(verifiedChildBindingForOpen({ ...bindingInput, row: { ...row, source: 'tool', childSessionId: 'call-1' } }), null, '工具 ID 不可冒充原生子 ID')
+})
+
+test('ACP 根 task 工具按会话+toolCallId 记住身份与子会话关联：无名更新映射、后台 running/迟到终态、终态与释放回收、不串会话', () => {
+  const acpNext = (): string => 'generated-tool'
+  const sessionA = 'root-link-A'
+  const sessionB = 'root-link-B'
+  assert.deepEqual(acpUpdateEvents({
+    sessionUpdate: 'tool_call', toolCallId: 'call-x', title: 'task',
+    rawInput: { description: '查目录', prompt: '看结构' },
+  }, acpNext, sessionA), [{
+    type: 'tool', id: 'call-x', name: 'task',
+    args: '{"description":"查目录","prompt":"看结构"}',
+  }])
+
+  const otherSession = acpUpdateEvents({
+    sessionUpdate: 'tool_call_update', toolCallId: 'call-x', status: 'completed',
+    rawOutput: { metadata: { sessionID: 'ses_other', status: 'completed' } },
+  }, acpNext, sessionB)
+  assert.equal(otherSession.length, 1)
+  assert.equal(otherSession[0]!.type, 'tool', '同 toolCallId 他会话不串映射')
+
+  const running = acpUpdateEvents({
+    sessionUpdate: 'tool_call_update', toolCallId: 'call-x', status: 'completed',
+    rawOutput: { metadata: { sessionID: 'ses_child_x', status: 'running' } },
+  }, acpNext, sessionA)
+  assert.deepEqual(running[1], {
+    type: 'subagent', id: 'ses_child_x', name: '查目录', status: 'running',
+    task: '{"description":"查目录","prompt":"看结构"}',
+    childSessionId: 'ses_child_x', toolId: 'call-x',
+  }, '后包无名仅 metadata.sessionID/status 仍映射；后台 running 不误判完成')
+
+  const done = acpUpdateEvents({
+    sessionUpdate: 'tool_call_update', toolCallId: 'call-x', status: 'completed',
+    content: [{ type: 'content', content: { type: 'text', text: '最终结果' } }],
+    rawOutput: { metadata: { sessionID: 'ses_child_x', status: 'completed' } },
+  }, acpNext, sessionA)
+  assert.deepEqual(done[1], {
+    type: 'subagent', id: 'ses_child_x', name: '查目录', status: 'completed', text: '最终结果',
+    task: '{"description":"查目录","prompt":"看结构"}',
+    childSessionId: 'ses_child_x', toolId: 'call-x',
+  })
+
+  const afterTerminal = acpUpdateEvents({
+    sessionUpdate: 'tool_call_update', toolCallId: 'call-x', status: 'completed',
+    rawOutput: { metadata: { sessionID: 'ses_child_x', status: 'completed' } },
+  }, acpNext, sessionA)
+  assert.equal(afterTerminal.length, 1)
+  assert.equal(afterTerminal[0]!.type, 'tool', '终态后映射及时回收')
+
+  acpUpdateEvents({ sessionUpdate: 'tool_call', toolCallId: 'call-f', title: 'subagent' }, acpNext, sessionA)
+  const failed = acpUpdateEvents({
+    sessionUpdate: 'tool_call_update', toolCallId: 'call-f', status: 'failed',
+    rawOutput: { metadata: { sessionID: 'ses_child_f', status: 'failed', error: 'boom' } },
+  }, acpNext, sessionA)
+  assert.deepEqual(failed[1], {
+    type: 'subagent', id: 'ses_child_f', status: 'failed', error: 'boom',
+    childSessionId: 'ses_child_f', toolId: 'call-f',
+  })
+
+  acpUpdateEvents({ sessionUpdate: 'tool_call', toolCallId: 'call-r', title: 'task' }, acpNext, sessionA)
+  releaseAcpToolLinks(sessionA)
+  const released = acpUpdateEvents({
+    sessionUpdate: 'tool_call_update', toolCallId: 'call-r', status: 'completed',
+    rawOutput: { metadata: { sessionID: 'ses_child_r', status: 'completed' } },
+  }, acpNext, sessionA)
+  assert.equal(released.length, 1, '显式释放后不再映射')
+
+  const shared = 'root-link-carry'
+  acpUpdateEvents({
+    sessionUpdate: 'tool_call', toolCallId: 'call-c', title: 'task',
+    rawInput: { description: '迟到' },
+  }, acpNext, shared)
+  const liveEvents = acpUpdateEvents({
+    sessionUpdate: 'tool_call_update', toolCallId: 'call-c', status: 'completed',
+    rawOutput: { metadata: { sessionID: 'ses_child_c', status: 'running' } },
+  }, acpNext, shared)
+  const liveSubagent = liveEvents.find(event => event.type === 'subagent')
+  assert.ok(liveSubagent)
+  const subagents = applyAiSubagentEvent([], liveSubagent)
+  const registry = new AcpCarryoverRegistry()
+  assert.equal(registry.register({
+    workerKey: 'w-link',
+    target: target({ conversationId: 'conv-link', libraryId: 'lib-link' }),
+    rootSessionId: shared,
+    subagents,
+  }), true)
+  const late = registry.handleNotification('w-link', {
+    jsonrpc: '2.0', method: 'session/update',
+    params: {
+      sessionId: shared,
+      update: {
+        sessionUpdate: 'tool_call_update', toolCallId: 'call-c', status: 'completed',
+        rawOutput: { metadata: { sessionID: 'ses_child_c', status: 'completed' } },
+      },
+    },
+  })
+  assert.equal(late.length, 1, '父轮结束后 carryover 共用同一映射')
+  const message = late[0]!
+  assert.equal(message.kind, 'update')
+  if (message.kind !== 'update') return
+  assert.equal(message.childId, 'ses_child_c')
+  assert.equal(message.wake, true)
+  assert.equal(message.event.id, 'ses_child_c')
+  assert.equal(message.event.status, 'completed')
+  assert.equal(message.event.name, '迟到')
+  assert.equal(message.event.childSessionId, 'ses_child_c')
+  assert.equal(message.event.toolId, 'call-c')
+
+  const afterCarry = acpUpdateEvents({
+    sessionUpdate: 'tool_call_update', toolCallId: 'call-c', status: 'completed',
+    rawOutput: { metadata: { sessionID: 'ses_child_c', status: 'completed' } },
+  }, acpNext, shared)
+  assert.equal(afterCarry.length, 1, 'carryover 终态回收映射')
+  releaseAcpToolLinks()
 })

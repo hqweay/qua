@@ -359,6 +359,42 @@ function acpObjectLike(raw: unknown): Record<string, unknown> | null {
   }
 }
 
+interface AcpToolLink {
+  toolName: string
+  title?: string
+  task?: string
+  childSessionId?: string
+}
+
+const ACP_TOOL_LINKS_MAX = 256
+/** 按根会话 + toolCallId 记住 task/subagent 工具身份与子会话关联，供父轮结束后迟到更新继续映射。 */
+const acpToolLinks = new Map<string, Map<string, AcpToolLink>>()
+
+function acpToolLinkSession(sessionId: string): Map<string, AcpToolLink> | null {
+  const key = sessionId.trim()
+  if (key === '') return null
+  let links = acpToolLinks.get(key)
+  if (!links) {
+    links = new Map()
+    acpToolLinks.set(key, links)
+  }
+  return links
+}
+
+/** 释放指定会话（缺省为全部）记住的 task/subagent 工具身份与关联。 */
+export function releaseAcpToolLinks(sessionId?: string): void {
+  if (sessionId === undefined) {
+    acpToolLinks.clear()
+    return
+  }
+  const key = sessionId.trim()
+  if (key !== '') acpToolLinks.delete(key)
+}
+
+function isAcpSubagentToolName(name: string): boolean {
+  return name === 'task' || name === 'subagent' || name === 'spawnagent' || name === 'runsubagent'
+}
+
 /**
  * 根会话的 `task`/`subagent` 工具调用携带 metadata.sessionID 时，关联到真实子会话：
  * 后台工具返回 running 就保持运行；只有提供方状态/工具终态可证时才落终态。
@@ -366,9 +402,15 @@ function acpObjectLike(raw: unknown): Record<string, unknown> | null {
 function acpLinkedSubagentEvents(
   update: Record<string, unknown>,
   toolEvent: Extract<AiStreamEvent, { type: 'tool' }>,
+  sessionId: string,
 ): Extract<AiStreamEvent, { type: 'subagent' }>[] {
-  const name = normalizedToolName(toolEvent.name ?? '')
-  if (name !== 'task' && name !== 'subagent' && name !== 'spawnagent' && name !== 'runsubagent') return []
+  const toolId = typeof toolEvent.id === 'string' ? toolEvent.id.trim() : ''
+  const links = toolId !== '' ? acpToolLinkSession(sessionId) : null
+  const remembered = links ? links.get(toolId) : undefined
+  const currentName = normalizedToolName(toolEvent.name ?? '')
+  const currentIsTool = isAcpSubagentToolName(currentName)
+  const inherited = remembered !== undefined && remembered.toolName !== ''
+  if (!currentIsTool && !inherited) return []
   const input = acpObjectLike(update.rawInput)
   const rawOutput = acpObjectLike(update.rawOutput)
   const metadata = rawOutput ? parseAcpObject(rawOutput.metadata) : null
@@ -376,11 +418,16 @@ function acpLinkedSubagentEvents(
   const childSessionId = stringField(metadata ?? {}, 'sessionID', 'sessionId', 'childSessionId', 'taskId')
     || stringField(inputMeta ?? {}, 'sessionID', 'sessionId', 'childSessionId', 'taskId')
     || stringField(input ?? {}, 'sessionID', 'sessionId', 'session_id', 'childSessionId', 'task_id', 'taskId')
-  if (childSessionId === '') return []
-  const metaStatus = stringField(metadata ?? {}, 'status')
-  const metaError = metadata?.error
-  const state = acpSubagentState(metaStatus !== ''
-    ? { state: metaStatus, ...(metaError !== undefined ? { error: metaError } : {}) }
+    || remembered?.childSessionId
+    || ''
+  const title = stringField(input ?? {}, 'description', 'title') || remembered?.title || ''
+  const task = toolEvent.args !== undefined && toolEvent.args !== ''
+    ? toolEvent.args
+    : remembered?.task ?? ''
+  const toolName = currentIsTool ? currentName : remembered?.toolName ?? ''
+  const childStatus = stringField(metadata ?? {}, 'status')
+  const state = acpSubagentState(childStatus !== ''
+    ? { state: childStatus, ...(metadata?.error !== undefined ? { error: metadata.error } : {}) }
     : {})
   let status = state.status
   if (status === undefined) {
@@ -389,12 +436,24 @@ function acpLinkedSubagentEvents(
     else if (toolEvent.status === 'denied') status = 'cancelled'
     else status = 'running'
   }
+  if (links) {
+    if (!links.has(toolId) && links.size >= ACP_TOOL_LINKS_MAX) {
+      const oldest = links.keys().next().value
+      if (oldest !== undefined) links.delete(oldest)
+    }
+    links.set(toolId, {
+      toolName,
+      ...(title !== '' ? { title } : {}),
+      ...(task !== '' ? { task } : {}),
+      ...(childSessionId !== '' ? { childSessionId } : {}),
+    })
+  }
+  if (childSessionId === '') return []
   const error = state.error ?? stringField(rawOutput ?? {}, 'error')
   const terminalSuccess = status === 'completed'
   const text = terminalSuccess ? (toolEvent.output ?? '') : ''
   if (status === 'running' && toolEvent.status === 'running' && metadata === null && input === null) return []
-  const title = stringField(input ?? {}, 'description', 'title')
-  const toolId = typeof toolEvent.id === 'string' ? toolEvent.id : ''
+  if (links && status !== 'running') links.delete(toolId)
   return [{
     type: 'subagent',
     id: childSessionId,
@@ -402,7 +461,7 @@ function acpLinkedSubagentEvents(
     status,
     ...(text !== '' ? { text } : {}),
     ...(error !== '' ? { error } : {}),
-    ...(toolEvent.args !== undefined && toolEvent.args !== '' ? { task: toolEvent.args } : {}),
+    ...(task !== '' ? { task } : {}),
     childSessionId,
     ...(toolId !== '' ? { toolId } : {}),
   }]
@@ -412,7 +471,7 @@ function acpLinkedSubagentEvents(
  * 把一条 `session/update` 的 `update` 对象映射成统一的 AiStreamEvent。
  * 未知/非内容更新返回空数组；工具事件缺失 id 时由 `nextToolId` 兜底。
  */
-export function acpUpdateEvents(updateRaw: unknown, nextToolId: () => string): AiStreamEvent[] {
+export function acpUpdateEvents(updateRaw: unknown, nextToolId: () => string, sessionId = ''): AiStreamEvent[] {
   const update = parseAcpObject(updateRaw)
   if (!update) return []
   if (update.sessionUpdate === 'subagent_update') return acpSubagentUpdateEvents(update)
@@ -445,7 +504,7 @@ export function acpUpdateEvents(updateRaw: unknown, nextToolId: () => string): A
     ...(output !== '' ? { output } : {}),
     ...(status === 'failed' && output === '' ? { error: 'tool failed' } : {}),
   }
-  return [event, ...acpLinkedSubagentEvents(update, event)]
+  return [event, ...acpLinkedSubagentEvents(update, event, sessionId)]
 }
 
 /** 从权限请求参数里选一个允许项（allow_once / allow_always）；没有允许项返回 null。 */

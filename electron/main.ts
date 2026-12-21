@@ -107,7 +107,7 @@ import { createTokenUsageStore, type TokenUsageStore } from './ai/token-usage.ts
 import { buildTokenUsageRecord, type AiUsageTokens, type TokenUsageProvider } from '../src/core/ai/token-usage.ts'
 import type { AiQuestionOutcome, AiQuestionRequest } from '../src/core/ai/question.ts'
 import { ASSISTANT_ATTACHMENT_IMAGE_MAX_BYTES, ASSISTANT_ATTACHMENT_MAX_BYTES, assistantImageMime, attachmentKindOf } from '../src/core/ai/assistant-attachments.ts'
-import type { AiStreamEvent } from '../src/core/ai/stream.ts'
+import { sanitizeAiStreamEventForIpc, type AiStreamEvent } from '../src/core/ai/stream.ts'
 import type { AiRunStats } from '../src/core/ai/provider.ts'
 import { initCrypto } from './sync/envelope.ts'
 const BOOT_T0 = Date.now()
@@ -1851,31 +1851,7 @@ ipcMain.handle('qua:ai/chat', (e, req: unknown) => {
     ? (event: AiStreamEvent): void => {
       const sender = e.sender
       if (sender.isDestroyed()) return
-      const safe: AiStreamEvent = event.type === 'text' || event.type === 'reasoning'
-        ? { type: event.type, delta: redact(event.delta) }
-        : event.type === 'reset'
-          ? { type: 'reset' }
-          : event.type === 'status'
-            ? { type: 'status', state: event.state }
-            : event.type === 'subagent'
-              ? {
-                  type: 'subagent',
-                  id: redact(event.id),
-                  ...(event.name !== undefined ? { name: redact(event.name) } : {}),
-                  ...(event.status !== undefined ? { status: event.status } : {}),
-                  ...(event.delta !== undefined ? { delta: redact(event.delta) } : {}),
-                  ...(event.text !== undefined ? { text: redact(event.text) } : {}),
-                  ...(event.error !== undefined ? { error: redact(event.error) } : {}),
-                }
-              : {
-                  type: 'tool',
-                  id: redact(event.id),
-                  ...(event.name !== undefined ? { name: redact(event.name) } : {}),
-                  ...(event.args !== undefined ? { args: redact(event.args) } : {}),
-                  ...(event.status !== undefined ? { status: event.status } : {}),
-                  ...(event.output !== undefined ? { output: redact(event.output) } : {}),
-                  ...(event.error !== undefined ? { error: redact(event.error) } : {}),
-                }
+      const safe = sanitizeAiStreamEventForIpc(event, redact)
       try {
         sender.send('qua:ai/stream', { runId: rawRunId, event: safe })
       } catch {

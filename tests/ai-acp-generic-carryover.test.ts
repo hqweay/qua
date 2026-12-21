@@ -27,6 +27,7 @@ let buffer = ''
 let promptCount = 0
 let root = ''
 let sessionSeq = 0
+let taskChild = ''
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\n')
 const other = () => (label === 'A' ? 'B' : 'A')
 const childId = () => 'child-' + label + '-1'
@@ -64,7 +65,12 @@ process.stdin.on('data', (chunk) => {
     }
     if (msg.method === 'session/prompt') {
       promptCount += 1
-      if (promptCount === 1 && mode !== 'plain') {
+      if (promptCount === 1 && mode === 'task') {
+        taskChild = 'task-child-' + label
+        send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: root, update: { sessionUpdate: 'tool_call', toolCallId: 'task-call-1', title: 'task', rawInput: { description: '后台调研-' + label } } } })
+        send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: root, update: { sessionUpdate: 'tool_call_update', toolCallId: 'task-call-1', status: 'completed', rawOutput: { metadata: { sessionID: taskChild, status: 'running' } } } } })
+      }
+      if (promptCount === 1 && mode !== 'plain' && mode !== 'task') {
         const child = childId()
         send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: root, update: { sessionUpdate: 'subagent_update', sessionId: child, title: 'sub-' + label, state: { state: 'running' } } } })
         send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: child, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'early-' + label } } } })
@@ -72,7 +78,11 @@ process.stdin.on('data', (chunk) => {
       }
       send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: root, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer-' + label + '-' + promptCount } } } })
       send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
-      if (promptCount === 1 && mode === 'normal') {
+      if (promptCount === 1 && mode === 'task') {
+        setTimeout(() => {
+          send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: root, update: { sessionUpdate: 'tool_call_update', toolCallId: 'task-call-1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'late-task-' + label } }], rawOutput: { metadata: { sessionID: taskChild, status: 'completed' } } } } })
+        }, 100)
+      } else if (promptCount === 1 && mode === 'normal') {
         setTimeout(() => {
           send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'root-' + other() + '-1', update: { sessionUpdate: 'subagent_update', sessionId: 'child-' + other() + '-1', state: { state: 'idle', stopReason: 'end_turn' }, text: 'spoof-late' } } })
           send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: childId(), update: { sessionUpdate: 'state_update', state: { state: 'idle', stopReason: 'end_turn' }, text: 'late-' + label } } })
@@ -238,6 +248,49 @@ test('自定义 ACP 两假实例：父轮结束后迟到子代理跨轮回传，
     const pidA = readPid(h.pidFiles.a)
     const pidB = readPid(h.pidFiles.b)
     await waitFor(() => !isAlive(pidA) && !isAlive(pidB))
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('自定义 ACP task 工具：首包只有名、后包无名 metadata 关联 running；父轮后无标题迟到 completed 共用映射并回收', async () => {
+  const h = makeHarness('task', 'task')
+  try {
+    syncAcpRegistry([h.instances.a])
+    const events: AiStreamEvent[] = []
+    const res = await runAcpAgentChat({
+      instance: h.instances.a, model: 'default', user: '跑后台任务',
+      carryover: carryover('acp-a', 'a'),
+      nativeSession: { libraryId: 'lib-a' },
+      onEvent: event => events.push(event),
+    }, h.ops)
+    assert.equal(res.ok && res.text, 'answer-A-1')
+    const live = events.filter((event): event is Extract<AiStreamEvent, { type: 'subagent' }> => event.type === 'subagent')
+    const running = live.find(event => event.id === 'task-child-A' && event.status === 'running')
+    assert.ok(running, '无标题的 tool_call_update 仍映射为子代理 running')
+    assert.equal(running.name, '后台调研-A')
+    assert.equal(running.task, '{"description":"后台调研-A"}')
+    assert.equal(running.childSessionId, 'task-child-A')
+    assert.equal(running.toolId, 'task-call-1')
+
+    await waitFor(() => h.late.length >= 1)
+    await sleep(80)
+    assert.equal(h.late.length, 1)
+    const message = h.late[0]!
+    assert.equal(message.kind, 'update')
+    if (message.kind !== 'update') return
+    assert.equal(message.childId, 'task-child-A')
+    assert.equal(message.turnId, 'run-a')
+    assert.equal(message.wake, true)
+    assert.equal(message.event.id, 'task-child-A')
+    assert.equal(message.event.status, 'completed')
+    assert.equal(message.event.text, 'late-task-A')
+    assert.equal(message.event.name, '后台调研-A')
+    assert.equal(message.event.childSessionId, 'task-child-A')
+    assert.equal(message.event.toolId, 'task-call-1')
+    assert.equal(message.event.task, '{"description":"后台调研-A"}')
+    const pid = readPid(h.pidFiles.a)
+    await waitFor(() => !isAlive(pid))
   } finally {
     await h.cleanup()
   }
