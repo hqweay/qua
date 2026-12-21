@@ -45671,12 +45671,12 @@ await check('T331 记录面右键＝同一张块菜单：只放块级动作，�
     const layer = document.querySelector('.layer')
     if (!layer) return null
     return {
-      title: layer.querySelector('.layer-head')?.textContent ?? '',
+      hasHead: Boolean(layer.querySelector('.layer-head')),
       text: layer.textContent ?? '',
     }
   })
   assert(menu, '右键记录行应开块菜单')
-  assert(menu.title.includes('块'), `菜单抬头应是「块」：${JSON.stringify(menu.title)}`)
+  assert(!menu.hasHead, `块菜单不应显示标题栏：${JSON.stringify(menu)}`)
   assert(menu.text.includes('看属性'), `块级动作应在：${JSON.stringify(menu.text)}`)
   assert(menu.text.includes('删除'), `删除应在：${JSON.stringify(menu.text)}`)
   // 位置/选区类行不该出现：记录面没有装载树，缩进/折叠在这里没有语义
@@ -45720,7 +45720,7 @@ await check('T331 记录面右键＝同一张块菜单：只放块级动作，�
   assert(sub.some((t) => t === '复制块'), `记录面的「复制」子菜单应含「复制块」：${JSON.stringify(sub)}`)
 
   await ctx.close()
-  return `右键开「${menu.title}」；删除 ${first.id.slice(0, 6)} 后撤销恢复`
+  return `右键开无标题块菜单；删除 ${first.id.slice(0, 6)} 后撤销恢复`
 })
 
 await check(
