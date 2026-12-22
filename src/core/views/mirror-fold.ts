@@ -60,15 +60,21 @@ export function sourceFoldedForMirror(
   return out
 }
 
-/** 首次继承源（含子树）；已有该宿主的独立快照则用独立快照 */
+/**
+ * 首次继承源内部子项、但镜像根默认收起；已有该宿主的独立快照则原样用独立快照。
+ * 默认收起只在「尚无自身记录」这一刻写进初始视图态，之后靠快照标记保持用户折展。
+ */
 export function inheritedMirrorFolded(
   folded: FoldState | undefined,
   hostId: string,
   subtree: ReadonlySet<string>,
+  rootId?: string,
 ): FoldState {
   const own = readMirrorFolded(folded, hostId)
   if (own !== undefined) return own
-  return sourceFoldedForMirror(folded, subtree)
+  const out = sourceFoldedForMirror(folded, subtree)
+  if (rootId !== undefined) out[rootId] = true
+  return out
 }
 
 /** 把某宿主的独立镜像快照写回外层折叠表（返回新表；不动其他宿主与源的表位） */

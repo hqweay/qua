@@ -61,7 +61,8 @@ const arrowHandled = (r: AdjacentMove): boolean => r !== 'native'
 /** 岛首行的源块是岛自己的根：向上越界的对象是这次露面，不是源树里不存在的上一行 */
 const atEmbedIslandTop = (app: App): boolean => {
   const s = app.ed.sel
-  return Boolean(app.ed.embedHostId && s && s.aBlock === s.hBlock && s.aOff === s.hOff && s.aOff === 0)
+  if (!app.ed.embedHostId || !s || s.aBlock !== s.hBlock || s.aOff !== s.hOff || s.aOff !== 0) return false
+  return app.ed.rows()[0]?.block.id === s.aBlock
 }
 /**
  * 位置命令该作用在**整组选区**上吗：没有显式目标（键位），或显式目标就在选区里
@@ -569,7 +570,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.selection/move-up': (_a, app) => {
     if (app.ed.bsel.hasBlockSelection()) return arrowHandled(app.ed.bsel.moveAdjacentBlock(-1))
     if (app.ed.mirrorSel !== null) return arrowHandled(app.ed.bsel.moveAdjacentBlock(-1))
-    if (atEmbedIslandTop(app)) return app.selectEmbedHost(app.ed.embedHostId!)
+    if (atEmbedIslandTop(app)) {
+      if (app.ed.leaveEmbedEdge?.(-1)) return true
+      return app.selectEmbedHost(app.ed.embedHostId!)
+    }
     return arrowHandled(app.ed.bsel.moveAdjacentBlock(-1))
   },
   'core.selection/move-down': (_a, app) => arrowHandled(app.ed.bsel.moveAdjacentBlock(1)),

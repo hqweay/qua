@@ -42,8 +42,8 @@ test('镜像框选态折叠快捷键：只在当前宿主快照里折/展源根�
   const host1 = 'mirror-host-1'
   const host2 = 'mirror-host-2'
   const otherOwned = withMirrorFolded(sourceFold, host2, { c1: true })
-  // 当前宿主镜像岛初始继承源折叠位（源根 t 收起）
-  const island: Doc = { roots: [target], folded: inheritedMirrorFolded(otherOwned, host1, subtree) }
+  // 当前宿主镜像岛首次继承源折叠位（源根 t 收起）
+  const island: Doc = { roots: [target], folded: inheritedMirrorFolded(otherOwned, host1, subtree, target.id) }
   assert.equal(isFolded(island, 't'), true)
 
   assert.equal(toggleCollapsed(island, 't'), true)
@@ -59,8 +59,21 @@ test('镜像框选态折叠快捷键：只在当前宿主快照里折/展源根�
   assert.equal(isFolded(island, 't'), true, '再按可折回')
   const collapsed = withMirrorFolded(expanded, host1, island.folded ?? {})
   assert.equal(collapsed.t, true)
-  assert.deepEqual(inheritedMirrorFolded(collapsed, host1, subtree), { t: true })
+  assert.deepEqual(inheritedMirrorFolded(collapsed, host1, subtree, target.id), { t: true })
   assert.deepEqual(readMirrorFolded(collapsed, host2), { c1: true })
+})
+
+test('首次拷贝镜像：源根已展开且子项有折叠 ⇒ 新宿主根默认收起、子项折叠继承；已有自身记录不强制收起', () => {
+  const target = mk('t', textRuns('目标'), [mk('c1', textRuns('子1')), mk('c2', textRuns('子2'))])
+  const subtree = mirrorSubtreeIds(target)
+  const sourceFold: FoldState = { c1: true, outside: true }
+  const first = inheritedMirrorFolded(sourceFold, 'fresh-host', subtree, target.id)
+  assert.deepEqual(first, { c1: true, t: true }, '源根默认收起，源内部子项折叠保留')
+  const saved = withMirrorFolded(sourceFold, 'fresh-host', {})
+  assert.deepEqual(inheritedMirrorFolded(saved, 'fresh-host', subtree, target.id), {}, '已有自身快照不强制收起')
+  assert.equal(saved.t, undefined, '源根折叠位不被镜像写入')
+  assert.equal(saved.c1, true, '源子项折叠位保持原样')
+  assert.equal(sourceFold.c1, true)
 })
 
 const ev = (key: string, mods: Partial<KeyboardEvent> = {}) =>

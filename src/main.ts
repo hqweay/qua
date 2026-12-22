@@ -6040,8 +6040,7 @@ const app: App = {
     return edge === 'head' ? focusMirrorHeadIn(hostEl) : focusMirrorTailIn(hostEl)
   },
   toggleMirrorCollapse: (hostId) => {
-    const cur = ed
-    const hostEl = cur?.blockEl(hostId) ?? mainEd.blockEl(hostId)
+    const hostEl = ed?.blockEl(hostId)
     if (!hostEl) return false
     return toggleMirrorFoldIn(hostEl)
   },

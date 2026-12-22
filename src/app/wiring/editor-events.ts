@@ -13,7 +13,7 @@ import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { drawMathBody } from '../../view/math-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
-import { remeasureBlockInLiveEditors, type BlockEditor, type RowBodyOverrides, type ViewEvents } from '../../view/editor/editor.ts'
+import { remeasureBlockInLiveEditors, type BlockEditor, type RowBodyOverrides, type Run, type ViewEvents } from '../../view/editor/editor.ts'
 import { assetViewOf, formatBytesOf, sourceViewOf } from '../../view/asset-views.ts'
 import { assetViewUsable, isImageMime } from '../../core/infra/assets.ts'
 import {
@@ -97,7 +97,7 @@ export interface EditorEventsDeps {
   getRegistry: () => Registry
   layers: Layers
   blocks: import('../../core/model/store.ts').BlockStore
-  run: <R>(fn: (tx: import('../../core/kb/types.ts').Tx) => R) => R
+  run: Run
   kb: MemoryKb
   kbGet: (id: string) => Block | undefined
   assets: ReturnType<typeof import('../../app/wiring/assets.ts').setupAssets>

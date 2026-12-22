@@ -17,6 +17,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { isUndoKey } from '../../core/infra/dispatch.ts'
+import { resolveKey } from '../../core/infra/bindings.ts'
 import { createIcon } from '../../view/icons.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import {
@@ -44,6 +45,7 @@ export interface MirrorTitleDeps {
 }
 
 export interface MirrorTitleHandle {
+  focusStart: (keepTagNav?: boolean) => boolean
   focusEnd: (keepTagNav?: boolean) => boolean
   hasTitle: () => boolean
   setTailFocused: (focused: boolean) => void
@@ -124,16 +126,17 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     lastSyncedLeaf = next
   }
 
-  const putCaretAtEnd = (): void => {
+  const putCaretAtEdge = (end: boolean): void => {
     if (document.activeElement !== title) return
     const sel = document.getSelection()
     if (!sel) return
     const range = document.createRange()
     range.selectNodeContents(title)
-    range.collapse(false)
+    range.collapse(!end)
     sel.removeAllRanges()
     sel.addRange(range)
   }
+  const putCaretAtEnd = (): void => putCaretAtEdge(true)
 
   const isCaretAtEnd = (): boolean => {
     const sel = document.getSelection()
@@ -349,17 +352,20 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     else syncTitleText(true)
   }
 
-  const focusEnd = (keepTagNav = false): boolean => {
+  const focusAt = (edge: 'start' | 'end', keepTagNav = false): boolean => {
     if (!ensureAttached()) return false
     if (!keepTagNav) deps.getEditor()?.tagNav.clear()
     else deps.onActivateEditor?.()
     titleWanted = true
     titleFocused = true
     title.focus({ preventScroll: true })
-    if (!keepTagNav) putCaretAtEnd()
+    deps.onActivateEditor?.()
+    if (!keepTagNav) putCaretAtEdge(edge === 'end')
     syncVisualState()
     return true
   }
+  const focusStart = (keepTagNav = false): boolean => focusAt('start', keepTagNav)
+  const focusEnd = (keepTagNav = false): boolean => focusAt('end', keepTagNav)
 
   const stop = (e: Event): void => {
     e.stopPropagation()
@@ -421,6 +427,10 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       }
       // dispatch.ts 在 capture 拦了原生撤销、依赖 bubble 派发；无未提交本地编辑时放行
       if (!ed0?.tagNav.active && isUndoKey(e, IS_MAC) && (title.textContent ?? '') === lastSyncedLeaf) {
+        return
+      }
+      // 展开镜像的折叠快捷键走既有绑定表（含自定义键），放行给 dispatch 当普通块命令处理
+      if (ed0 && !ed0.tagNav.active && resolveKey(e, ed0.ctxKeys(), IS_MAC).hit?.command === 'core.editor/toggle-collapse') {
         return
       }
     }
@@ -585,6 +595,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   ensureAttached()
 
   return {
+    focusStart,
     focusEnd,
     hasTitle: () => title.isConnected && isAutoMirrorPageRoot(deps.getTarget()),
     setTailFocused: (focused: boolean) => {

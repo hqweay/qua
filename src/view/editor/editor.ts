@@ -496,6 +496,8 @@ export interface ViewOpts {
   embedBodies?: boolean
   /** 这一台编辑器是不是自动镜像的岛且宿主指向页根行（只影响 depth=0 页根行呈现） */
   autoMirrorPageRoot?: boolean
+  /** 展开镜像岛的普通块边界导航：越出岛时交回外层摆放（返回 true = 已处理/停边界） */
+  leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /**
    * 这一台编辑器是不是「某一次露面的岛」：是则值为**露面宿主块 id**。
    *
@@ -909,6 +911,14 @@ export type AcceptPick =
   /** 归类到已有对象：给 `id` 就直接按 id 写归属（页面/实例同笔补 `tag` 露面），不给才按名解析 */
   | { kind: 'tag'; name: string; id?: string }
 
+/** 外层编辑器按宿主块寻址的镜像摆放控制器（ui 装配层注册，view 只读） */
+export interface MirrorPlacementController {
+  /** 当前镜像根是否收起（收起＝单元素框选态；展开＝普通块导航） */
+  isCollapsed(): boolean
+  /** 从外层邻行方向进入已展开镜像：1 来自上方落首行首，-1 来自下方落末行尾 */
+  enterFrom(dir: -1 | 1): boolean
+}
+
 export class BlockEditor {
   container: HTMLElement
   doc: Doc
@@ -918,6 +928,10 @@ export class BlockEditor {
   viewRootIds: string[] = []
   /** 露面岛的宿主块 id（普通编辑器为空）；删除落点判据读它 */
   embedHostId?: string
+  /** 展开镜像岛越界时交回外层摆放（只由自动镜像岛注入） */
+  readonly leaveEmbedEdge?: (dir: -1 | 1) => boolean
+  /** 外层编辑器按宿主块登记的镜像摆放控制器（同一 hostId 只在本编辑器内寻址） */
+  private readonly mirrorPlacements = new Map<string, MirrorPlacementController>()
   /** 当前框选的自动镜像宿主 id（宿主内单个元素选中，非整行块选区） */
   mirrorSel: string | null = null
   /** 宿主面的身体覆写（构造选项带走；不经各宿主 `wire` lambda 逐层转手） */
@@ -1237,6 +1251,7 @@ export class BlockEditor {
     this.focusSurface = o.focusSurface === true
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
+    this.leaveEmbedEdge = o.leaveEmbedEdge
     this.doc = o.doc
     this.shells = o.shells ?? []
     this.setLayout(o.layout ?? 'column')
@@ -1350,6 +1365,7 @@ export class BlockEditor {
   /** 从文档里摘掉这个视图：退订 store、卸掉事件（否则游离容器还会继续被重画） */
   dispose(): void {
     liveEditors.delete(this)
+    this.mirrorPlacements.clear()
     if (this.rowFilterRepaintTimer !== null) window.clearTimeout(this.rowFilterRepaintTimer)
     this.rowFilterRepaintTimer = null
     this.rowEls = null
@@ -3511,6 +3527,18 @@ export class BlockEditor {
     // 恢复的选区由 thunk 写回、restoreSel 只落端点：气泡要按新选区重算（开或关）
     this.events.selChange?.()
     this.emitChange('struct')
+  }
+
+  /** 登记/注销本编辑器的镜像摆放控制器（返回清理函数；清理只摘自己那一份） */
+  registerMirrorPlacement(hostId: string, placement: MirrorPlacementController): () => void {
+    this.mirrorPlacements.set(hostId, placement)
+    return () => {
+      if (this.mirrorPlacements.get(hostId) === placement) this.mirrorPlacements.delete(hostId)
+    }
+  }
+
+  mirrorPlacementOf(hostId: string): MirrorPlacementController | undefined {
+    return this.mirrorPlacements.get(hostId)
   }
 
   /** 这一行此刻是不是「身体接管了 `.tx` 的活自动镜像宿主」 */
