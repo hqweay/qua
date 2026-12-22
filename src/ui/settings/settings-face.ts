@@ -209,6 +209,8 @@ export class SettingsFace {
   private keysQuery = ''
   /** 深链进来的目标行：画一次高亮＋滚动后即消费（见 bodyKeys 的 paintList） */
   private keysHighlightId: string | null = null
+  /** 深链落页后把焦点交给检索框一次（等输入框进文档再聚焦） */
+  private keysFocusPending = false
   /** 捕获冲突时已提示过的占用者（再按一遍才确认）；换行或取消即作废 */
   private confirmConflict: string | null = null
   private readonly isMac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -293,11 +295,12 @@ export class SettingsFace {
     this.capturingBoss = false
     this.confirmBossConflict = null
     this.wantNotesOpen = opts?.expandNotes === true
-    // 深链意图（自动化卡键位格）：查询词预填、目标行高亮并直接进捕获态——落页即可按新键，中间不再要第二次定位
+    // 深链意图（自动化卡键位格）：查询词预填、目标行高亮；焦点落在检索框，落页即可直接搜/改词
     if (opts?.keysQuery !== undefined) this.keysQuery = opts.keysQuery
+    if (opts?.keysQuery !== undefined || opts?.keysActionId) this.keysFocusPending = true
     if (opts?.keysActionId) {
       this.keysHighlightId = opts.keysActionId
-      this.capturingId = opts.keysActionId
+      this.capturingId = null
       this.confirmConflict = null
     }
     if (this.root.isConnected) this.render()
@@ -307,6 +310,7 @@ export class SettingsFace {
   dispose(): void {
     this.capturingId = null
     this.confirmConflict = null
+    this.keysFocusPending = false
     this.capturingBoss = false
     this.confirmBossConflict = null
     this.themePluginsUnsub?.()
@@ -1864,6 +1868,15 @@ export class SettingsFace {
     })
 
     paintList()
+    if (this.keysFocusPending) {
+      this.keysFocusPending = false
+      // 渲染在游离树里 focus 不到：等进文档再要焦点，并把预填词全选方便直接改写
+      window.setTimeout(() => {
+        if (!input.isConnected) return
+        input.focus()
+        input.select()
+      })
+    }
     return sec
   }
 

@@ -424,7 +424,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
         const id = actionIdOf('core.automation/run', { automationId: block.id })
         return keymapSettingsRows().find((r) => r.id === id)?.keys[0] ?? null
       },
-      // 深链：查询词用自动化名（与投影行标题同源），目标行用动作身份——落页即高亮该行并进捕获态
+      // 深链：查询词用自动化名（与投影行标题同源），目标行用动作身份——落页高亮该行、焦点落检索框
       onOpenKeySettings: () => {
         void getRegistry().invoke(
           'core.settings/open',

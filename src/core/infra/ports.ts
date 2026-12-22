@@ -1171,7 +1171,7 @@ export interface App {
       expandNotes?: boolean
       /** 快捷键页深链：进来就以此为查询词（自动化卡的键位格带当前块名过来） */
       keysQuery?: string
-      /** 深链目标行（动作身份）：高亮并直接进入捕获态 */
+      /** 深链目标行（动作身份）：落页高亮并把焦点交给检索框 */
       keysActionId?: string
     },
   ): boolean
