@@ -32,6 +32,7 @@ import {
   assistantQueueRemoveDelegationWakes,
   assistantQueueUpsertWake,
 } from '../src/core/ai/assistant-queue.ts'
+import { delegationAvailability } from '../src/core/ai/delegation.ts'
 import { normalizeAiPrefs } from '../src/core/ai/config.ts'
 import { createDelegationService, type DelegatedTaskRunResult } from '../electron/ai/delegation.ts'
 import { MCP_TOOLS, processMcpPayload, type McpDeps, type McpReplyLike } from '../electron/mcp.ts'
@@ -218,6 +219,15 @@ test('子会话权限不提升 + 委派默认关闭（用户显式开关才为 t
   assert.equal(normalizeAiPrefs({}).delegation, undefined)
   assert.equal(normalizeAiPrefs({ delegation: false }).delegation, undefined)
   assert.equal(normalizeAiPrefs({ delegation: true }).delegation, true)
+})
+
+test('委派可用性判据区分全局关闭/只读/非支持路由/不可嵌套', () => {
+  const base = { enabled: true, permissionMode: 'approval' as const, agentBacked: true, nested: false }
+  assert.deepEqual(delegationAvailability(base), { available: true })
+  assert.deepEqual(delegationAvailability({ ...base, enabled: false }), { available: false, reason: 'delegation-off' })
+  assert.deepEqual(delegationAvailability({ ...base, permissionMode: 'read' }), { available: false, reason: 'read-only' })
+  assert.deepEqual(delegationAvailability({ ...base, agentBacked: false }), { available: false, reason: 'unsupported-route' })
+  assert.deepEqual(delegationAvailability({ ...base, nested: true }), { available: false, reason: 'nested' })
 })
 
 test('委派服务：显式允许 + 归属隔离 + 5 并发 + 按任务合并 + 实际接收/读取确认 + 重启 + 取消', async () => {

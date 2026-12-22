@@ -158,6 +158,8 @@ test('父轮后迟到 status 终态可唤醒并回写原轮；释放/断连/重�
   assert.ok(applied?.changed)
   assert.equal(applied.item.status, 'completed')
   assert.equal(applied.item.text, '早')
+  assert.equal(applied.item.provider, 'opencode-acp', '迟到事件缺提供方时从可信 target 补齐')
+  assert.equal(applied.item.providerInstance, 'opencode:cfg-a')
   assert.equal(applied.item.completedAt, 5_000)
   const normalized = normalizeAiLateSubagentMessage({ ...msg[0], owner: '7' })
   assert.equal(normalized?.kind, 'update')
@@ -588,6 +590,10 @@ test('IPC 脱敏透传 subagent 身份/关联：id=call-1 与真实子 ID 不同
     native: { provider: 'opencode-acp', providerInstance: 'opencode:cfg-a', customAcp: false },
     now: 10,
   }
+  const wiring = readFileSync(new URL('../src/app/wiring/ai-batch.ts', import.meta.url), 'utf8')
+  assert.match(wiring, /const provider = item\.provider \?\? nativeRoute\?\.provider/, '实时事件缺提供方时从当前可信路由补齐')
+  assert.match(wiring, /const providerInstance = item\.providerInstance \?\? nativeRoute\?\.providerInstance/, '实时事件缺实例时从当前可信路由补齐且不覆盖已有值')
+  assert.match(wiring, /stampSubagentEvent\(prevSubagents, next\.subagents, event, now, owner\.nativeRoute\)/, '实时流统一经 stampSubagentEvent 补齐')
   const verified = verifiedChildBindingForOpen({ ...bindingInput, row })
   assert.equal(verified?.nativeId, 'ses_child_9', '绑定真实子会话 ID 而非工具调用 ID call-1')
   assert.notEqual(verified?.nativeId, row.id)

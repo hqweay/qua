@@ -28,8 +28,9 @@ import { readBlockTree, renderReadText, type ReadNode, type ReadResult } from '.
 import {
   assistantPermissionAllows, assistantPermissionGrant, assistantPermissionGrantValid,
   assistantPermissionMcpScope, assistantPermissionProposesWrites, assistantPermissionRevision,
-  assistantPermissionRevisionCurrent, assistantPermissionSwitch, defaultAssistantPermission,
-  normalizeAssistantPermissionMode, type AssistantPermissionMode, type AssistantPermissionState,
+  assistantPermissionRevisionCurrent, assistantPermissionSwitch, clampChildPermission,
+  defaultAssistantPermission, normalizeAssistantPermissionMode,
+  type AssistantPermissionMode, type AssistantPermissionState,
 } from '../../core/ai/assistant-permission.ts'
 import type { ProposalBookApi, ProposalReview } from '../../core/ai/proposal.ts'
 import {
@@ -61,12 +62,13 @@ import {
 import { verifiedChildBindingForOpen as verifyChildOpenBinding } from '../../core/ai/child-open.ts'
 import { resolveAcpRoute } from '../../core/ai/acp-route.ts'
 import {
-  aiConfigLabel, isAgentBackedConfig, isAiConfigEnabled, syncAcpConfigs,
+  aiConfigLabel, isAiConfigEnabled, syncAcpConfigs,
   type AiConfig, type AiPrefs, type AiTarget,
 } from '../../core/ai/config.ts'
 import {
-  normalizeDelegatedTaskTarget,
+  delegationAvailability, normalizeDelegatedTaskTarget,
   type DelegatedTaskStatusView, type DelegatedTaskTarget, type DelegatedWakePayload,
+  type DelegationAvailability,
 } from '../../core/ai/delegation.ts'
 import {
   assistantHandoffItemIds, buildAssistantHandoff, withAssistantContext,
@@ -445,6 +447,7 @@ interface SessionRuntime {
   reasoning: () => AssistantReasoningState | null
   selectReasoning: (value: string) => void
   permission: () => AssistantPermissionState
+  delegationAvailability: () => DelegationAvailability
   selectPermission: (mode: AssistantPermissionMode) => void
   attachments: () => AttachmentsSnapshot
   importAttachments: (files: readonly AssistantAttachmentRawFile[]) => AssistantAttachmentSummary[]
@@ -800,20 +803,6 @@ export function batchEntry(d: Deps): AssistantEntry {
     return { ...prompt, system, context }
   }
 
-  function childPermissionLimit(child: AssistantChildThreadMeta | undefined): AssistantPermissionMode {
-    if (!child) return 'full'
-    if (child.permissionCap === 'read') return 'read'
-    if (child.permissionCap === 'write' && child.proposalCap !== true) return 'full'
-    return 'approval'
-  }
-
-  function clampChildPermission(mode: AssistantPermissionMode, child: AssistantChildThreadMeta | undefined): AssistantPermissionMode {
-    const cap = childPermissionLimit(child)
-    if (cap === 'read') return 'read'
-    if (cap === 'approval' && mode === 'full') return 'approval'
-    return mode
-  }
-
   function refreshDelegatedTasks(): void {
     const child = activeChildThreadOf(activeId)
     const sessionId = child ? child.parentSessionId : activeId
@@ -1006,6 +995,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       reasoning: () => runtime.reasoning(),
       selectReasoning: value => runtime.selectReasoning(value),
       permission: () => runtime.permission(),
+      delegationAvailability: () => runtime.delegationAvailability(),
       selectPermission: mode => runtime.selectPermission(mode),
       skills: () => skillsNow(),
       attachments: () => runtime.attachments(),
@@ -1217,6 +1207,8 @@ export function batchEntry(d: Deps): AssistantEntry {
       sideChat?.runtime.delegationPreferenceChanged()
     }
     refreshDelegatedTasks()
+    for (const card of allCards()) card.refreshFromControls()
+    sideChat?.card.refreshFromControls()
   }
 
   function ensureRuntime(id: string, initialError = ''): SessionRuntime | undefined {
@@ -2558,6 +2550,14 @@ export function batchEntry(d: Deps): AssistantEntry {
     const routeFailure = (route: AssistantAgentRoute): string => route.kind === 'invalid'
       ? t(assistantAgentInvalidMessageKey(route), { name: route.providerName || route.providerKey })
       : ''
+    function delegationAvailabilityNow(route: AssistantAgentRoute = routeNow()): DelegationAvailability {
+      return delegationAvailability({
+        enabled: d.ai().delegation === true,
+        permissionMode: permission.mode,
+        agentBacked: assistantAgentRouteIsToolAgent(route),
+        nested: childThread !== undefined,
+      })
+    }
     /** 唤醒执行前的统一闸：用户开关、原库、原实例/模型仍有效；返回拒绝原因（null=可继续） */
     function delegationWakeBlocker(target: DelegatedTaskTarget | undefined): string | null {
       if (d.ai().delegation !== true) return 'delegation-off'
@@ -3930,7 +3930,12 @@ export function batchEntry(d: Deps): AssistantEntry {
             : undefined
           // 子对话绝不允许嵌套委派；内部续接也不携带委派工具/不触发父会话委派领取；
           // 仍带库/会话标识（及子对话父归属）以便主进程按库统计用量
-          const allowDelegation = !internal && !childThread && isAgentBackedConfig(route.config) && d.ai().delegation === true
+          const allowDelegation = !internal && delegationAvailability({
+            enabled: d.ai().delegation === true,
+            permissionMode: permission.mode,
+            agentBacked: assistantAgentRouteIsToolAgent(route),
+            nested: childThread !== undefined,
+          }).available
           const childParentSessionId = childThread && childThread.parentSessionId !== id
             ? childThread.parentSessionId
             : undefined
@@ -4528,6 +4533,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       reasoning: reasoningNow,
       selectReasoning,
       permission: () => permission,
+      delegationAvailability: () => delegationAvailabilityNow(),
       selectPermission,
       attachments: () => ({
         items: attachmentSummaries(attachments),
@@ -4659,6 +4665,7 @@ export function batchEntry(d: Deps): AssistantEntry {
       activeRuntime()?.selectReasoning(value)
     },
     permission: () => activeRuntime()?.permission() ?? defaultAssistantPermission(),
+    delegationAvailability: () => activeRuntime()?.delegationAvailability() ?? { available: false, reason: 'delegation-off' },
     selectPermission: mode => {
       activeRuntime()?.selectPermission(mode)
     },

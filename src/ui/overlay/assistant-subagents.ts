@@ -7,6 +7,7 @@ import type {
   SubagentPanelCounts, SubagentPanelModel, SubagentPanelRow, SubagentPanelStatus,
 } from '../../core/ai/subagent-panel.ts'
 import type { CliAgentId } from '../../core/ai/agent-defs.ts'
+import type { DelegationAvailability, DelegationBlockReason } from '../../core/ai/delegation.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { formatWorkDuration, renderMarkdownInto } from './assistant-work.ts'
@@ -24,6 +25,7 @@ export interface AssistantSubagentsUpdate {
   now: number
   stoppingKey: string | null
   canCancel: boolean
+  availability?: DelegationAvailability
 }
 
 export interface AssistantSubagentsView {
@@ -58,6 +60,15 @@ function sourceKey(source: SubagentPanelRow['source']): MsgId {
     case 'delegated': return 'ui.ai.subagentPanel.source.delegated'
     case 'native': return 'ui.ai.subagentPanel.source.native'
     case 'tool': return 'ui.ai.subagentPanel.source.tool'
+  }
+}
+
+function availabilityKey(reason: DelegationBlockReason): MsgId {
+  switch (reason) {
+    case 'delegation-off': return 'ui.ai.subagentPanel.unavailable.delegationOff'
+    case 'read-only': return 'ui.ai.subagentPanel.unavailable.readOnly'
+    case 'unsupported-route': return 'ui.ai.subagentPanel.unavailable.unsupportedRoute'
+    case 'nested': return 'ui.ai.subagentPanel.unavailable.nested'
   }
 }
 
@@ -233,6 +244,7 @@ export function createAssistantSubagentsView(
   let detailKey: string | null = null
   let lastDetailSignature = ''
   let detailRow: SubagentPanelRow | null = null
+  let noticeText = ''
   const rows = new Map<string, RowHandle>()
 
   const root = el('aside', '', 'batch-subagents')
@@ -256,6 +268,9 @@ export function createAssistantSubagentsView(
 
   const body = el('div', '', 'batch-subagents-body')
   const listView = el('div', '', 'batch-subagents-list-view')
+  const notice = el('div', '', 'batch-subagents-notice')
+  notice.hidden = true
+  notice.setAttribute('role', 'status')
   const list = el('ul', '', 'batch-subagents-list')
   list.setAttribute('aria-label', t('ui.ai.subagentPanel.title'))
   const empty = el('div', '', 'batch-subagents-empty')
@@ -263,7 +278,7 @@ export function createAssistantSubagentsView(
   emptyIco.setAttribute('aria-hidden', 'true')
   renderIcon(emptyIco, 'lucide:bot', 'bot', 'md')
   empty.append(emptyIco, el('p', t('ui.ai.subagentPanel.empty'), 'batch-subagents-empty-text'))
-  listView.append(list, empty)
+  listView.append(notice, list, empty)
 
   const detail = el('div', '', 'batch-subagents-detail')
   detail.hidden = true
@@ -502,6 +517,24 @@ export function createAssistantSubagentsView(
       if (destroyed) return
       model = nextModel
       current = { ...updateOptions }
+      const availability = updateOptions.availability
+      const blocked = availability !== undefined && !availability.available ? availability : null
+      if (blocked) {
+        const text = t(availabilityKey(blocked.reason))
+        notice.dataset.reason = blocked.reason
+        if (noticeText !== text) {
+          noticeText = text
+          notice.textContent = text
+        }
+        notice.hidden = false
+      } else {
+        delete notice.dataset.reason
+        if (noticeText !== '') {
+          noticeText = ''
+          notice.textContent = ''
+        }
+        notice.hidden = true
+      }
       root.dataset.layout = updateOptions.layout
       root.dataset.open = updateOptions.open ? '1' : '0'
       root.dataset.count = String(nextModel.counts.total)

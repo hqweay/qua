@@ -51,7 +51,7 @@ import { displayNameOf } from '../../core/identity/alias.ts'
 import type { Block } from '../../core/model/model.ts'
 import type { AiToolInfo } from '../../core/ai/stream.ts'
 import type { AiSubagentInfo } from '../../core/ai/subagents.ts'
-import type { DelegatedTaskStatusView } from '../../core/ai/delegation.ts'
+import type { DelegatedTaskStatusView, DelegationAvailability } from '../../core/ai/delegation.ts'
 import {
   buildSubagentPanelModel, subagentPanelRowFromInfo,
   type SubagentPanelModel, type SubagentPanelRow,
@@ -136,6 +136,8 @@ export interface AssistantControls {
   cancelDelegatedTask?: (taskId: string) => Promise<boolean>
   /** 点击右侧任务打开独立可交互子对话 */
   openChildThread?: (row: SubagentPanelRow) => void
+  /** 当前会话委派可用性（与发送门禁同一判据；仅决定提示，不拦历史续聊） */
+  delegationAvailability?: () => DelegationAvailability
   /** 当前会话若为子对话，返回其元数据（否则 null） */
   activeChildThread?: () => AssistantChildThreadMeta | null
   /** 从子对话返回原父对话 */
@@ -1070,12 +1072,14 @@ export class BatchCard {
       && !model.rows.some(row => row.key === this.stoppingTaskKey && row.status === 'running')) {
       this.stoppingTaskKey = null
     }
+    const availability = this.controls.delegationAvailability?.()
     this.subagentsView.update(model, {
       open: this.subagentPanelOpen,
       layout: this.subagentLayout,
       now,
       stoppingKey: this.stoppingTaskKey,
       canCancel: typeof this.controls.cancelDelegatedTask === 'function',
+      ...(availability !== undefined ? { availability } : {}),
     })
     this.updateSubagentToggle()
     this.syncSubagentScrim()
