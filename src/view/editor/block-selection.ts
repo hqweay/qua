@@ -825,7 +825,7 @@ export class BlockSelection {
     for (const el of this.sheetEls) el.remove()
     this.sheetEls = []
     const covered = new Set(rows)
-    for (const el of this.ed.container.querySelectorAll<HTMLElement>('.blk')) {
+    for (const el of this.ed.ownRowEls()) {
       const id = el.dataset.blockId
       if (id && covered.has(id)) el.dataset.textselBlock = '1'
       else delete el.dataset.textselBlock
@@ -939,7 +939,7 @@ export class BlockSelection {
     const sel = new Set(this.blockSel?.ids ?? [])
     /** 先只盖章、摘旧片（写），再统一量几何（读），最后建片（写）——避免逐行读写交替触发重排 */
     const picks: { blk: HTMLElement; id: string; tx: HTMLElement }[] = []
-    for (const el of this.ed.container.querySelectorAll<HTMLElement>('.blk')) {
+    for (const el of this.ed.ownRowEls()) {
       const id = el.dataset.blockId
       if (id && sel.has(id)) {
         el.dataset.blocksel = '1'
