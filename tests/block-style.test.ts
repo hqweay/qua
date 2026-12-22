@@ -2,7 +2,7 @@
  * 行样式（`_style`）的写判据与派生值。
  *
  * 钉的是会静默出错的三类：
- *   · 新块缺省只走一个判据（标题后 ↵ 回段落、列表续写、文档模式回段落）；
+ *   · 新块缺省只走一个判据（标题后 ↵ 回当前面缺省正文、列表续写、拆行保留原样式）；
  *   · `p` 是叶子：加子块的动作被拒（缩进／拖入），有子块的块不能转 `p`；
  *   · 级别与编号不落盘：先序一趟算出标题级别与连续 `ol` 序号，深度变化时计数器要重置。
  */
@@ -44,8 +44,11 @@ test('defaultStyleFor：Enter 在标题/段落/列表/空列表项上', () => {
   const p = styled('段落', 'p')
   const ul = styled('项', 'ul')
   const ol = styled('项', 'ol')
-  assert.equal(defaultStyleFor({ op: 'enter', current: h }), 'p')
-  assert.equal(defaultStyleFor({ op: 'enter', current: p }), 'p')
+  assert.equal(defaultStyleFor({ op: 'enter', current: h }), 'ul', '大纲里标题后回普通大纲块，不把后续行拖进段落')
+  assert.equal(defaultStyleFor({ op: 'enter', current: h, document: true }), 'p', '文档模式里标题后是段落')
+  assert.equal(defaultStyleFor({ op: 'enter', current: h, root: true }), 'ul', '大纲根是标题时新块同样回大纲缺省')
+  assert.equal(defaultStyleFor({ op: 'enter', current: p }), 'p', '显式段落继续段落')
+  assert.equal(defaultStyleFor({ op: 'enter', current: p, document: true }), 'p')
   assert.equal(defaultStyleFor({ op: 'enter', current: ul }), 'ul')
   assert.equal(defaultStyleFor({ op: 'enter', current: ol }), 'ol')
   assert.equal(defaultStyleFor({ op: 'enter', current: mkBlock('') }), 'ul', '缺省大纲的空行继续出项目符号')

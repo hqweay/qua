@@ -37,8 +37,6 @@ import {
   mkBlock,
   applyDefaultStyle,
   copyStyleToNewBlock,
-  defaultStyleFor,
-  setBlockStyle,
   startOf,
   styleOf,
   START_PROP,
@@ -257,7 +255,7 @@ export class StructOps {
       })
       const b = mkBlock(right)
       if (parts.right.length) b.annos = parts.right
-      applyDefaultStyle(b, { op: 'enter', current: loc.block, document, ...(root ? { root: true } : {}) })
+      copyStyleToNewBlock(loc.block, b)
       if (checklist) setChecklistState(b, false)
       insertAt(b, plan.site)
       return { caret: { id: b.id, off: 0 } }
@@ -266,8 +264,6 @@ export class StructOps {
     // 默认档：左半成上方新块，原块保 id/右半/子树；值属性与自有槽随左半走
     // （判据在 core 的 splitPropsForEnter）；右半续文仍是一条未勾清单项
     const curStyle = styleOf(loc.block)
-    const nextStyle = defaultStyleFor({ op: 'enter', current: loc.block, document })
-    const rightStyle = nextStyle === 'p' && hasLiveChildren(loc.block) ? curStyle : nextStyle
     const carryStart = curStyle === 'ol' && startOf(loc.block) !== undefined
     const { moved, kept } = splitPropsForEnter(loc.block.props, false)
     const rightProps = { ...kept }
@@ -280,7 +276,6 @@ export class StructOps {
       writeBlockContent(b, right)
       b.annos = parts.right.length ? parts.right : undefined
       b.props = Object.keys(rightProps).length > 0 ? rightProps : undefined
-      if (rightStyle !== curStyle) setBlockStyle(b, rightStyle)
       if (checklist) setChecklistState(b, false)
     })
     return { caret: { id, off: 0 } }

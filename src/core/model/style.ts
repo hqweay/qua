@@ -82,9 +82,9 @@ function isBlankList(b: Block | undefined): boolean {
  *
  * 取舍只保留会改变行为的几格：
  *
- *   · `h` 后 ↵ 是 `p`——标题是这一行的样式，不是后续行的容器（不让格式续写，
- *     否则长文里会不断长出意外标题）；
- *   · `ul/ol` 后 ↵ 续同一种列表；空列表项 ↵ 结束列表回 `p`；
+ *   · `h` 后 ↵ 回当前面的缺省正文（大纲 `ul`、文档 `p`）——标题是这一行的
+ *     样式，不是后续行的容器（不让格式续写，也不把大纲拖进段落）；
+ *   · `p` 后 ↵ 续段落；`ul/ol` 后 ↵ 续同一种列表；空列表项 ↵ 结束列表回 `p`；
  *   · 显式插入／纯文本粘贴／空块补位不猜上一个兄弟，缺省回 `ul`（文档模式 `p`）；
  *   · `＋` 继承上一个兄弟；没有兄弟时大纲回 `ul`，文档模式父是列表则同列表、否则 `p`。
  */
@@ -94,7 +94,7 @@ export function defaultStyleFor(a: DefaultStyleArgs): BlockStyle {
     case 'enter': {
       if (doc && a.root === true) return 'p'
       const style = a.current ? styleOf(a.current) : undefined
-      if (style === 'h' || style === 'p') return 'p'
+      if (style === 'p') return 'p'
       if (isList(style)) return isBlankList(a.current) ? 'p' : style
       return doc ? 'p' : 'ul'
     }
