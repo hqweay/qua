@@ -149,6 +149,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return true
   },
   'core.editor/toggle-collapse': (a, app) => {
+    if (!S(a.blockId) && app.ed.mirrorElementSelected()) {
+      app.toggleMirrorCollapse(app.ed.mirrorSel!)
+      return true
+    }
     const id = targetBlock(a, app)
     if (!id) return false
     app.ed.toggleCollapse(id)

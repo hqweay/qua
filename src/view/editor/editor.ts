@@ -3519,6 +3519,11 @@ export class BlockEditor {
     return Boolean(el && el.dataset.mirror === 'auto' && el.dataset.embed === '1')
   }
 
+  /** 自动镜像元素框选是否成立（命令上下文与折叠路由共用这一份判据） */
+  mirrorElementSelected(): boolean {
+    return this.ownsCaretSurface() && this.mirrorSel !== null && !this.tagNav.active
+  }
+
   /** 把自动镜像当作宿主中的单个元素框选（非整行块选区，与文本光标/块选区互斥） */
   selectMirrorElement(id: string): boolean {
     if (!this.isLiveAutoMirrorRow(id)) return false
@@ -5805,7 +5810,7 @@ export class BlockEditor {
        */
       blockSelectionKeys: this.ownsCaretSurface() && this.bsel.blockSel !== null,
       blockSelectionCount: this.bsel.blockSel?.ids.length ?? 0,
-      mirrorElementSelected: this.ownsCaretSurface() && this.mirrorSel !== null && !this.tagNav.active,
+      mirrorElementSelected: this.mirrorElementSelected(),
       blockHasChildren: Boolean(b && hasLiveChildren(b)),
       /**
        * 这一行有没有可折的东西：子块，或**身体**（查询块的结果视图／露面投影）。

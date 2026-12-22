@@ -55,6 +55,8 @@ import { mountMirrorTitle } from './mirror-title.ts'
 const mirrorTailFocusers = new WeakMap<HTMLElement, () => void>()
 /** 宿主身体容器 → 进入首格句柄（与尾格对称） */
 const mirrorHeadFocusers = new WeakMap<HTMLElement, () => void>()
+/** 宿主身体容器 → 折/展当前镜像岛内的源根（外层镜像框选态折叠快捷键） */
+const mirrorFoldTogglers = new WeakMap<HTMLElement, () => boolean>()
 
 /** 缓存根（`.blk-embed-holder`）跨行重画搬家，外壳 `.blk-embed-body` 每次重建 ⇒ 焦点表按缓存根记 */
 function mirrorHolderIn(hostEl: HTMLElement | null): HTMLElement | null {
@@ -84,6 +86,13 @@ export function focusMirrorHeadIn(hostEl: HTMLElement | null): boolean {
   if (!focus) return false
   focus()
   return true
+}
+
+export function toggleMirrorFoldIn(hostEl: HTMLElement | null): boolean {
+  const holder = mirrorHolderIn(hostEl)
+  const toggle = holder ? mirrorFoldTogglers.get(holder) : undefined
+  if (!toggle) return false
+  return toggle()
 }
 
 export interface EmbedBodyDeps {
@@ -360,11 +369,19 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   const focusHead = (): void => {
     headHandle?.focus()
   }
+  const toggleFold = (): boolean => {
+    const ed = island?.ed
+    if (!ed) return false
+    ed.toggleCollapse(target.id)
+    return true
+  }
   if (tailHandle) mirrorTailFocusers.set(into, focusTail)
   if (headHandle) mirrorHeadFocusers.set(into, focusHead)
+  mirrorFoldTogglers.set(into, toggleFold)
   return () => {
     if (mirrorTailFocusers.get(into) === focusTail) mirrorTailFocusers.delete(into)
     if (mirrorHeadFocusers.get(into) === focusHead) mirrorHeadFocusers.delete(into)
+    if (mirrorFoldTogglers.get(into) === toggleFold) mirrorFoldTogglers.delete(into)
     titleHandle?.dispose()
     hugHandle?.dispose()
     headHandle?.dispose()
