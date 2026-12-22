@@ -3645,6 +3645,11 @@ export class BlockEditor {
    * 它不写 `_tags`；所以这里也不替用户删字、不替他造 run。
    * @returns 真的加上了才 `true`（已经有、名字为空 ⇒ `false`）
    */
+  /** 镜像尾部 `#` 选择的落点（归类给源块／行内引用追加到宿主）：判据与物化在 TriggerOps，与正文共用 */
+  acceptMirrorHashPick(hostId: string, targetId: string, pick: AcceptPick): boolean {
+    return this.triggers.acceptMirrorHashPick(hostId, targetId, pick)
+  }
+
   addTag(blockId: string, name: string): boolean {
     const b = this.store.find(blockId)
     if (!b) return false

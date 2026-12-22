@@ -4,11 +4,18 @@
  * （标签导航接管时 `tagNavAfter` 为真，不能抢）。
  */
 import { normalizeRuns, type Content, type Run } from '../model/runs.ts'
+import { detectTrigger } from '../infra/trigger.ts'
+
+/** 把一段 run 追加成宿主块的新内容（不改入参；空追加不改内容） */
+export function appendMirrorTailRuns(content: Content, runs: readonly Run[]): Run[] {
+  if (runs.length === 0) return [...content]
+  return normalizeRuns([...content, ...runs])
+}
 
 /** 把一段文本追加成宿主块的新内容（返回新 run 列表，不改入参；空串不改内容） */
 export function appendMirrorTailContent(content: Content, text: string): Run[] {
   if (text === '') return [...content]
-  return normalizeRuns([...content, { t: 'text', v: text }])
+  return appendMirrorTailRuns(content, [{ t: 'text', v: text }])
 }
 
 /** 粘贴到单行块的规整：换行折成空格，其余原样保留 */
@@ -16,13 +23,16 @@ export function mirrorTailPasteText(raw: string): string {
   return raw.replace(/\r\n?/g, '\n').replace(/\n/g, ' ')
 }
 
-/**
- * `#` 触发标签选择：只认文本开头的 `#`（镜像尾部只处理正在敲的标签触发，
- * 不开实例第二段；查询词原样交给选择器）。
- */
-export function mirrorTailTagQuery(data: string): string | null {
-  if (!data.startsWith('#')) return null
-  return data.replace(/^#+/, '')
+/** 镜像尾部触发的 `#` / `##` 查询：与正文同一份 `detectTrigger` 语法，只认从文本开头起的触发 */
+export interface MirrorTailTagHit {
+  query: string
+  instanceOnly: boolean
+}
+
+export function mirrorTailTagQuery(data: string): MirrorTailTagHit | null {
+  const hit = detectTrigger(data)
+  if (!hit || hit.ch !== '#' || hit.from !== 0) return null
+  return { query: hit.query, instanceOnly: hit.instanceOnly === true }
 }
 
 /** 鼠标落在根行空白/非交互区（含无标签时的正文右侧）⇒ 进尾部；源正文/标签/控件不抢 */

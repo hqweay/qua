@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   appendMirrorTailContent,
+  appendMirrorTailRuns,
   applyFoldDeltaToSnapshot,
   cloneFoldSnapshot,
   diffFoldSnapshots,
@@ -60,13 +61,29 @@ test('引用后输入/粘贴/IME 文本：只追宿主内容，源内容不变�
   assert.equal(isMirror({ ...host, content: [ref('t')] }), true)
 })
 
-test('镜像尾部 `#` 只识别触发并交标签选择；取消/未选不写任何内容（不残留）', () => {
-  assert.equal(mirrorTailTagQuery('#'), '')
-  assert.equal(mirrorTailTagQuery('#Brain'), 'Brain')
+test('镜像尾部 `#`/`##` 触发：与正文同语法，取消/未选不写任何内容（不残留）', () => {
+  assert.deepEqual(mirrorTailTagQuery('#'), { query: '', instanceOnly: false })
+  assert.deepEqual(mirrorTailTagQuery('##'), { query: '', instanceOnly: true })
+  assert.deepEqual(mirrorTailTagQuery('#Brain'), { query: 'Brain', instanceOnly: false })
+  assert.deepEqual(mirrorTailTagQuery('##看番'), { query: '看番', instanceOnly: true })
+  assert.equal(mirrorTailTagQuery('###'), null, '### 留给 Markdown，不切成员模式')
+  assert.equal(mirrorTailTagQuery('#Brain,'), null, '标点结束查询')
   assert.equal(mirrorTailTagQuery('普通文字'), null)
-  // 标签选择落源块 `_tags` 是另一条命令；这里只钉输入路由：`#` 不走宿主文本追加
+  // 标签/行内落源块与宿主是另一条命令；这里只钉输入路由：`#` 不走宿主文本追加
   const host = mk('h', [ref('t')])
   assert.deepEqual(appendMirrorTailContent(host.content, ''), [ref('t')], '取消不产生附文')
+})
+
+test('镜像尾部行内引用追加在宿主引用之后：退回普通引用，撤销回单引用恢复镜像', () => {
+  const host = mk('h', [ref('t')])
+  assert.equal(isMirror(host), true)
+  const linked = { ...host, content: appendMirrorTailRuns(host.content, [{ id: 'a1', t: 'ref' as const, to: 'g1', flavor: 'tag' as const, label: '标签' }]) }
+  assert.equal(isMirror(linked), false, '多了一枚行内引用就不再是镜像')
+  assert.equal(linked.content[0]?.t, 'ref', '宿主原引用在首位')
+  assert.equal(linked.content[1]?.t === 'ref' ? linked.content[1].flavor : '', 'tag')
+  const capsule = { ...host, content: appendMirrorTailRuns(host.content, [{ id: 'a2', t: 'ref' as const, to: 'r1', flavor: 'obj' as const, label: '成员' }]) }
+  assert.equal(isMirror(capsule), false, '## 实例胶囊同样退回普通引用')
+  assert.equal(isMirror({ ...capsule, content: [ref('t')] }), true, '撤销删掉追加行内引用后恢复镜像')
 })
 
 test('键盘右移进尾部：无标签直接进；标签导航接管时不抢、退出后进；子块正文不抢', () => {

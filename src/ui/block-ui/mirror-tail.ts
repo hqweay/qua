@@ -8,7 +8,9 @@
  *   行带 `data-tag-nav='1'`，不抢；它退出标签列后下一次 → 落到尾部）；
  * - IME：组合期文本留在尾部元素里，`compositionend` 一次性提交到宿主；
  * - 粘贴：取纯文本折单行后提交宿主；
- * - `#`：不开宿主正文，交装配层打开**写源块 `_tags`** 的标签选择器；取消不写任何内容。
+ * - `#`/`##`：尾格自己保留触发串（`#查询词`/`##查询词`），交共享的正文触发选择器
+ *   打开标签/页面/成员候选；写入落点由装配层区分（源块标签 / 宿主行内追加），
+ *   取消清掉尾格不残留，绝不写源正文。
  */
 import {
   mirrorTailArrowShouldEnter,
@@ -28,8 +30,17 @@ export interface MirrorTailDeps {
   getTarget: () => Block | undefined
   /** 给宿主内容追加文本（走宿主编辑器事务/撤销）；成功会触发宿主重画、本岛销毁 */
   appendTail: (hostId: string, text: string) => boolean
-  /** 打开写源块 `_tags` 的标签选择器；`restore` 在取消/选中关菜单后把焦点还给尾部 */
-  openTagPicker: (hostId: string, targetId: string, anchor: DOMRect, query: string, restore: () => void) => void
+  /** 打开/刷新共享的 `#`/`##` 选择器（`restore` 在取消/选中关菜单后把焦点还给尾部） */
+  openHash: (req: {
+    hostId: string
+    targetId: string
+    anchor: DOMRect
+    query: string
+    instanceOnly: boolean
+    restore: () => void
+  }) => void
+  /** 清掉当前尾部的 `#`/`##` 选择器 */
+  closeHash: () => void
   /** 岛内 mousedown 被捕获层截住时，手动收掉开着的一次性菜单 */
   dismissMenus?: () => void
 }
@@ -43,6 +54,8 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
 
   let composing = false
   let tailWanted = false
+  /** 尾格此刻正在敲 `#`/`##` 触发串（文本留在尾格里，取消即清） */
+  let tagTyping = false
   /** 一次尾部提交后元素即将随宿主重画被摘掉：后续同批 input/composition 回声不再重复提交 */
   let committed = false
 
@@ -89,10 +102,19 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
   const focusTail = (): void => {
     if (!ensureAttached()) return
     clearTagNav()
+    tagTyping = false
     tail.textContent = ''
     tail.focus({ preventScroll: true })
     tailWanted = true
     putCaretAtEnd()
+  }
+
+  const anchorRect = (): DOMRect => {
+    const rect = tail.getBoundingClientRect()
+    if (rect.width > 0 || rect.height > 0) return rect
+    const row = targetRow()
+    const tx = row ? rowTx(row) : null
+    return tx?.getBoundingClientRect() ?? new DOMRect(0, 0, 0, 0)
   }
 
   const exitToSourceEnd = (): void => {
@@ -113,18 +135,47 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
     if (!deps.appendTail(deps.hostId, text)) committed = false
   }
 
-  const openTagPicker = (query: string): void => {
+  const restoreAfterHash = (): void => {
+    tagTyping = false
     tail.textContent = ''
-    const row = targetRow()
-    const tx = row ? rowTx(row) : null
-    const rect = tail.getBoundingClientRect()
-    const anchor =
-      rect.width > 0 || rect.height > 0
-        ? rect
-        : (tx?.getBoundingClientRect() ?? new DOMRect(0, 0, 0, 0))
-    deps.openTagPicker(deps.hostId, deps.targetId, anchor, query, () => {
-      if (tail.isConnected) focusTail()
-    })
+    if (!tail.isConnected) return
+    clearTagNav()
+    tailWanted = true
+    tail.focus({ preventScroll: true })
+    putCaretAtEnd()
+  }
+
+  const syncHashTrigger = (text: string): void => {
+    const hit = mirrorTailTagQuery(text)
+    if (hit) {
+      tagTyping = true
+      deps.openHash({
+        hostId: deps.hostId,
+        targetId: deps.targetId,
+        anchor: anchorRect(),
+        query: hit.query,
+        instanceOnly: hit.instanceOnly,
+        restore: restoreAfterHash,
+      })
+      return
+    }
+    if (text === '') {
+      tagTyping = false
+      tail.textContent = ''
+      deps.closeHash()
+      return
+    }
+    // 语法结束（标点/`###`/超长）：关掉浮层，把已敲的字按普通尾部输入交给宿主
+    tagTyping = false
+    tail.textContent = ''
+    deps.closeHash()
+    commitHost(text)
+  }
+
+  const setHashText = (next: string): void => {
+    tail.textContent = next
+    putCaretAtEnd()
+    syncHashTrigger(next)
   }
 
   const stop = (e: Event): void => {
@@ -165,6 +216,30 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
   tail.addEventListener('keydown', (e) => {
     e.stopPropagation()
     if (e.isComposing || composing) return
+    if (tagTyping) {
+      if (e.key === 'Backspace') {
+        e.preventDefault()
+        const next = (tail.textContent ?? '').slice(0, -1)
+        if (next === '') {
+          tagTyping = false
+          tail.textContent = ''
+          deps.closeHash()
+        } else {
+          setHashText(next)
+        }
+        return
+      }
+      if (
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight' ||
+        e.key === 'Backspace' ||
+        e.key === 'Delete' ||
+        e.key === 'Enter'
+      ) {
+        e.preventDefault()
+      }
+      return
+    }
     if (e.key === 'ArrowLeft') {
       const sel = document.getSelection()
       const atStart =
@@ -194,13 +269,40 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
     }
     const ev = e as InputEvent
     if (composing || ev.isComposing || ev.inputType === 'insertCompositionText') return
+    if (tagTyping) {
+      if (ev.inputType === 'insertText' || ev.inputType === 'insertReplacementText') {
+        const data = ev.data ?? ''
+        if (data === '') return
+        e.preventDefault()
+        setHashText((tail.textContent ?? '') + data)
+        return
+      }
+      if (ev.inputType === 'deleteContentBackward') {
+        e.preventDefault()
+        const next = (tail.textContent ?? '').slice(0, -1)
+        if (next === '') {
+          tagTyping = false
+          tail.textContent = ''
+          deps.closeHash()
+        } else {
+          setHashText(next)
+        }
+        return
+      }
+      if (ev.inputType.startsWith('insertFromPaste')) return
+      e.preventDefault()
+      return
+    }
     if (ev.inputType === 'insertText' || ev.inputType === 'insertReplacementText') {
       const data = ev.data ?? ''
       if (data === '') return
       e.preventDefault()
-      const query = mirrorTailTagQuery(data)
-      if (query !== null) openTagPicker(query)
-      else commitHost(data)
+      if (mirrorTailTagQuery(data)) {
+        tagTyping = true
+        setHashText(data)
+      } else {
+        commitHost(data)
+      }
       return
     }
     if (ev.inputType.startsWith('insertFromPaste')) return
@@ -211,7 +313,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
     if (committed) return
     composing = true
     tailWanted = true
-    tail.textContent = ''
+    if (!tagTyping) tail.textContent = ''
   })
   tail.addEventListener('compositionupdate', (e) => e.stopPropagation())
   tail.addEventListener('compositionend', (e) => {
@@ -219,6 +321,12 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
     if (!composing) return
     composing = false
     const data = (e as CompositionEvent).data ?? ''
+    if (tagTyping) {
+      const cur = tail.textContent ?? ''
+      const next = data !== '' && !cur.endsWith(data) ? cur + data : cur
+      setHashText(next)
+      return
+    }
     const text = data !== '' ? data : (tail.textContent ?? '')
     tail.textContent = ''
     commitHost(text)
@@ -228,6 +336,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
     if (committed) return
     const ev = e as InputEvent
     if (composing || ev.isComposing) return
+    if (tagTyping) return
     const text = tail.textContent ?? ''
     if (text !== '') {
       tail.textContent = ''
@@ -241,7 +350,12 @@ export function mountMirrorTail(deps: MirrorTailDeps): () => void {
     const ev = e as ClipboardEvent
     const raw = ev.clipboardData?.getData('text/plain') ?? ''
     const text = mirrorTailPasteText(raw)
-    if (text !== '') commitHost(text)
+    if (text === '') return
+    if (tagTyping) {
+      setHashText((tail.textContent ?? '') + text)
+      return
+    }
+    commitHost(text)
   })
 
   /* 鼠标：点击根行里非源正文/非标签/非控件的空白（含无标签时的正文右侧）落尾部，

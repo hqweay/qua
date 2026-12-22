@@ -46,7 +46,6 @@ import {
   readEmbed,
   autoMirrorRef,
   appendMirrorTailContent,
-  hasList,
   plainLen,
   writeBlockContent,
   withMirrorFolded,
@@ -76,8 +75,6 @@ import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
 import { ManageFieldsSection } from '../../ui/block-ui/manage-fields.ts'
 import { repaintGate } from '../../ui/block-ui/repaint-gate.ts'
 import { runTargetRows } from '../../app/retrieval/run-target-rows.ts'
-import { compactHashRows } from '../../app/retrieval/compact-rows.ts'
-import { hashTagKeyAction } from '../../app/retrieval/tag-keys.ts'
 import { resultCountFooter } from '../../app/retrieval/hash-ranking.ts'
 import { automationName, readAutomation, firstMatchingBranch } from '../../core/automation/automation.ts'
 import { actionIdOf, keymapSettingsRows } from '../../core/infra/bindings.ts'
@@ -86,6 +83,7 @@ import { matchesAutomationWhen, targetWhens } from '../../core/automation/run.ts
 import { type Registry, type MenuRequest } from '../../core/commands/index.ts'
 import { BLOCK_MENU_WIDTH, Layers, MENU_WIDTHS, type Row } from '../../ui/overlay/layers.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
+import type { MirrorHashRequest } from '../../app/wiring/retrieval.ts'
 
 export interface EditorEventsDeps {
   setEd: (e: BlockEditor) => void
@@ -106,6 +104,9 @@ export interface EditorEventsDeps {
   refPeek: ReturnType<typeof import('../../ui/block-refs/popover.ts').createRefPeek>
   openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string, instanceOnly?: boolean) => void
   refreshTrigger?: (ch: TriggerChar, query: string, instanceOnly?: boolean) => void
+  /** 镜像尾部 `#`/`##`：复用正文同一份触发选择器，只换写入落点 */
+  openMirrorHash: (req: MirrorHashRequest) => void
+  closeMirrorHash: () => void
   refreshSelectionBar: () => void
   showMenu: (req: MenuRequest) => void
   triggerState: import('../../app/wiring/retrieval.ts').TriggerState
@@ -162,7 +163,7 @@ export interface EditorEventsDeps {
 const RUN_PICK_ROWS = 50
 
 export function createEditorEvents(deps: EditorEventsDeps) {
-  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
+  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshTrigger, openMirrorHash, closeMirrorHash, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
 
   /**
    * **块下属性行的唯一渲染器**：编辑器（正文／编辑岛）与读态卡片共用这一份。
@@ -919,44 +920,14 @@ function viewEvents(
           ed.emitChange('text', [hostId])
           return true
         },
-        openMirrorTagPicker: (_hostId, targetId, anchor, query, restore) => {
-          const trig = triggers.get('#')
-          if (!trig) return
-          const raw = query.trim()
-          const res = trig.result ? trig.result(raw, { instanceOnly: false, complete: !blocks.partial || raw === '' }) : undefined
-          const rows = compactHashRows(res ? res.rows : trig.source(raw))
-          layers.openMenu({
-            rows,
-            anchor,
-            title: trig.title ?? '',
-            width: MENU_WIDTHS.standard,
-            searchable: true,
-            focusSearch: true,
-            ...(raw !== '' ? { initialQuery: raw } : {}),
-            emptyText: trig.emptyText ?? '',
-            layout: 'compact' as const,
-            onPick: (row, mods) => {
-              const pick = row.pick
-              const action = pick ? hashTagKeyAction(pick, mods, {}) : null
-              if (action?.kind === 'assign') {
-                const live = blocks.find(action.id)
-                if (live && hasList(live, 'tag')) {
-                  getRegistry().invoke(
-                    'core.tags/add',
-                    { blockId: targetId, tagId: action.id, name: action.name },
-                    'mirror',
-                  )
-                } else {
-                  getRegistry().invoke('core.tags/add', { blockId: targetId, name: action.name }, 'mirror')
-                }
-              } else if (action?.kind === 'newTag' && action.action === 'assign') {
-                getRegistry().invoke('core.tags/add', { blockId: targetId, name: action.name }, 'mirror')
-              }
-              restore()
-            },
-            onClose: () => restore(),
+        openMirrorHash: (req) => {
+          const rowEd = active()
+          openMirrorHash({
+            ...req,
+            apply: (pick) => rowEd.acceptMirrorHashPick(req.hostId, req.targetId, pick),
           })
         },
+        closeMirrorHash: () => closeMirrorHash(),
         dismissMenus: () => layers.closeMenu(),
       })
       return { root: holder, dispose }
