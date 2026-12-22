@@ -42,6 +42,8 @@ export interface MirrorTitleDeps {
   renameTarget: (hostId: string, targetId: string, nextLeaf: string) => boolean
   /** 标题末尾按 →（无标签或越过最后一枚标签）进入宿主尾部落点 */
   onEnterTail: () => void
+  /** Esc 取消标题编辑后交回外层同一宿主的蓝框元素选中（展开态返回 false） */
+  onExitToHost?: () => boolean
   /** 标签导航激活或派发打开键时把岛编辑器设为活动编辑器 */
   onActivateEditor?: () => void
   /** 点入标题时收掉开着的一次性菜单 */
@@ -736,6 +738,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       syncTitleText(true)
       title.blur()
       cancelling = false
+      deps.onExitToHost?.()
       syncVisualState()
       return
     }
