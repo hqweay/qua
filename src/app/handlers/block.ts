@@ -553,7 +553,13 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return had
   },
   'core.selection/select-all-blocks': (_a, app) => app.ed.bsel.selectAllBlocks(),
-  'core.selection/select-block': (_a, app) => app.ed.bsel.selectFromCurrentSelection(),
+  'core.selection/select-block': (_a, app) => {
+    if (app.ed.mirrorSel !== null) {
+      app.ed.clearMirrorSelection()
+      return true
+    }
+    return app.ed.bsel.selectFromCurrentSelection()
+  },
   'core.selection/focus-first': (_a, app) => app.ed.bsel.focusFirstSelected(),
   'core.selection/extend-up': (a, app) => {
     const dir = Number(a.dir) === 1 ? 1 : -1

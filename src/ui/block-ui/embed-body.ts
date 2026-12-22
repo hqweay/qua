@@ -371,6 +371,19 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   })
   into.appendChild(island.root)
   load(island.ensureEditor())
+  /** 自动镜像此刻是否是宿主中的单个元素（收起或无子块） */
+  const mirrorAtomic = (): boolean => {
+    const ed = island?.ed
+    const b = deps.store.find(target.id)
+    if (!ed || !b) return false
+    return !hasLiveChildren(b) || isFolded(ed.doc, target.id)
+  }
+  const selectHostMirror = (): boolean => {
+    const outer = hostEditor()
+    if (!outer) return false
+    outer.focusSelf({ preventScroll: true })
+    return outer.selectMirrorElement(host.id)
+  }
   let hugHandle: MirrorHugRingHandle | null = null
   const tailHandle =
     auto && deps.appendMirrorTail && deps.openMirrorTrigger
@@ -400,6 +413,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
             }
             return titleHandle.focusEnd(false)
           },
+          onExitLeft: () => (mirrorAtomic() ? selectHostMirror() : false),
           onTailFocusChange: (focused) => {
             titleHandle?.setTailFocused(focused)
             hugHandle?.setTailFocused(focused)
@@ -465,6 +479,81 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
       islandRoot: island.root,
     })
   }
+  /** 已经按 Enter/展开进入下一层编辑时，内层编辑面接管点击 */
+  const editingInner = (): boolean => {
+    const active = document.activeElement as HTMLElement | null
+    if (!active || !island) return false
+    if (active === island.ed?.container) return true
+    const title = island.root.querySelector<HTMLElement>('.mirror-title')
+    return Boolean(title && (active === title || title.contains(active)))
+  }
+  const MIRROR_INTERACTIVE_SELECTOR = [
+    'a[href]',
+    'button',
+    'input',
+    'select',
+    'textarea',
+    'summary',
+    '.mirror-head',
+    '.mirror-head-slot',
+    '.mirror-tail',
+    '.mirror-tail-slot',
+    '.marker',
+    '.fold',
+    '.rail',
+    '.rail-self',
+    '[data-focus-for]',
+    '[data-fold-for]',
+    '[data-fold-line-for]',
+    '[data-drag-for]',
+    '[data-check-for]',
+    '[data-prop-for]',
+    '[data-ref-to]',
+    '[data-ref-count-for]',
+    '[data-tag-id]',
+    '[data-atom-id]',
+    '.atom',
+    '.tag-chip',
+    '.prop-mark',
+    '.check-box',
+    '[draggable="true"]',
+  ].join(', ')
+  const atomicTarget = (e: Event): HTMLElement | null => {
+    const el = e.target instanceof Element ? e.target : null
+    if (el?.closest(MIRROR_INTERACTIVE_SELECTOR)) return null
+    return el instanceof HTMLElement ? el : null
+  }
+  const onAtomicPointer = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    const target = e.target instanceof Element ? e.target : null
+    if (target?.closest(MIRROR_INTERACTIVE_SELECTOR)) {
+      hostEditor()?.clearMirrorSelection()
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    deps.dismissMenus?.()
+    selectHostMirror()
+  }
+  const onClickAtomic = (e: MouseEvent): void => {
+    if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    if (atomicTarget(e) === null) return
+    e.preventDefault()
+    e.stopPropagation()
+    selectHostMirror()
+  }
+  const onDragAtomic = (e: DragEvent): void => {
+    if (e.altKey || e.defaultPrevented) return
+    if (!mirrorAtomic() || editingInner()) return
+    if (!atomicTarget(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  island.root.addEventListener('mousedown', onAtomicPointer, true)
+  island.root.addEventListener('click', onClickAtomic, true)
+  island.root.addEventListener('dragstart', onDragAtomic, true)
   const focusTail = (): void => {
     tailHandle?.focus()
   }
@@ -504,6 +593,9 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     hugHandle?.dispose()
     headHandle?.dispose()
     tailHandle?.dispose()
+    island?.root.removeEventListener('mousedown', onAtomicPointer, true)
+    island?.root.removeEventListener('click', onClickAtomic, true)
+    island?.root.removeEventListener('dragstart', onDragAtomic, true)
     island?.dispose()
     island?.root.remove()
   }

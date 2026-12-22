@@ -167,6 +167,8 @@ export interface EditorBridge {
   tagNavKey: (e: KeyboardEvent) => boolean
   /** 清掉块标签键盘选中态（输入/点按/组合/离开焦点时；可重入） */
   clearTagNav: () => void
+  /** 清掉自动镜像单元素框选（点别行/失焦/首尾落点等离开当前框选时；幂等） */
+  clearMirrorSelection: () => void
   /** 光标当前落在哪个块（没有就是 null）。`focusout` 靠它判断「离开的是哪一行」 */
   caretBlock: () => string | null
   /**
@@ -857,6 +859,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   const blockExtendClaim = createClickClaim()
   on(c, 'mousedown', (e: MouseEvent) => {
     if (e.button !== 0) return
+    // 点到本编辑器自己的行（非别家编辑岛）＝ 换行/离开旧框选；镜像岛内的点击归岛捕获处理
+    br.clearMirrorSelection()
     br.clearTagNav()
     const target = e.target as HTMLElement
     const tx = target.closest<HTMLElement>('.tx')
@@ -920,6 +924,9 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.syncSel()
     void e // 按键命中追踪在 dispatch 层，这里只需要"松手后同步"
     br.onChange()
+  })
+  on(c, 'blur', () => {
+    br.clearMirrorSelection()
   })
   on(c, 'focus', () => {
     br.syncSel()
@@ -1300,12 +1307,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    */
   on(br.blankArea, 'mousedown', (e: MouseEvent) => {
     if (e.button !== 0) return
+    const path = e.composedPath()
+    if (!path.some((n) => n instanceof HTMLElement && n.classList.contains('blk'))) br.clearMirrorSelection()
     /**
      * 只接**空白**：面包屑、按钮、链接、原子都是别的控件的可点面，按下不能被
      * 「落到纵向对应行」吞掉（否则点面包屑会先把光标挪到别的行，再导航）。
      */
     if (e.target instanceof Element && e.target.closest('button, a, input, select, textarea, .marker, .grip, .atom, [data-ref-to]')) return
-    const path = e.composedPath()
     if (path.some((n) => n instanceof HTMLElement && n.closest?.('.tx'))) return
     if (path.some((n) => n instanceof HTMLElement && n.classList.contains('blk'))) return
     const nestedRoot = path.find(
