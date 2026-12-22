@@ -559,8 +559,8 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       return true
     }
     if (app.ed.mirrorBody) {
-      // 镜像源内 Esc：正常退出并清掉选中残留，不把源块选成整行块选区
-      app.ed.exitMirrorEditing()
+      // 镜像源内 Esc：退出编辑；折叠镜像交回同一宿主蓝框，展开态保持只清残留
+      app.ed.exitMirrorBodyEditing()
       return true
     }
     return app.ed.bsel.selectFromCurrentSelection()

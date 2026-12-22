@@ -525,6 +525,8 @@ export interface ViewOpts {
   mirrorIsland?: boolean
   /** 这一台编辑器是露面镜像（镜像源块身体岛）吗：Esc 正常退出时按它清选中 */
   mirrorBody?: boolean
+  /** 折叠镜像源块内 Esc：还原外层同一宿主的元素框选（展开态返回 false，仅退出编辑） */
+  returnEmbedMirror?: () => boolean
   /** 展开镜像岛的普通块边界导航：越出岛时交回外层摆放（返回 true = 已处理/停边界） */
   leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /**
@@ -973,7 +975,11 @@ export class BlockEditor {
   mirrorSel: string | null = null
   /** 刚失焦时暂存的宿主 id：点页签/表面时浏览器先 blur 再 click，靠它带过那一下 */
   private mirrorSelRemembered: string | null = null
+  /** 这次暂存是否来自指针手势（主动点走），用来区别于窗口/菜单失焦 */
+  private mirrorRememberHadPointer = false
   private mirrorRememberCleanup: (() => void) | null = null
+  /** 真实窗口失焦时暂存的蓝色元素框选（只等窗口重新激活恢复，应用内点走不算） */
+  private mirrorWindowStash: Record<string, MirrorFocus> | null = null
   /** 宿主面的身体覆写（构造选项带走；不经各宿主 `wire` lambda 逐层转手） */
   readonly rowBodies?: RowBodyOverrides
   /** 这一份装载里要不要展开露面块的身体（默认 true；深度 1 镜像岛传 false） */
@@ -984,6 +990,8 @@ export class BlockEditor {
   readonly mirrorIsland: boolean
   /** 这一台编辑器是不是露面镜像源块身体岛（Esc 正常退出清选中认它） */
   readonly mirrorBody: boolean
+  /** 折叠镜像源块内 Esc：交回外层同一宿主的元素框选 */
+  readonly returnEmbedMirror?: () => boolean
   log = new CommandLog()
   probe: Probe = {
     isComposing: false,
@@ -1294,6 +1302,7 @@ export class BlockEditor {
     this.autoMirrorAliasRoot = o.autoMirrorAliasRoot === true
     this.mirrorIsland = o.mirrorIsland === true
     this.mirrorBody = o.mirrorBody === true
+    this.returnEmbedMirror = o.returnEmbedMirror
     this.focusSurface = o.focusSurface === true
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId
@@ -3639,6 +3648,8 @@ export class BlockEditor {
     this.bsel.clearBlockSelection()
     this.mirrorSel = id
     this.mirrorSelRemembered = null
+    this.mirrorRememberHadPointer = false
+    this.mirrorWindowStash = null
     this.dropMirrorRememberCleanup()
     for (const placement of this.mirrorPlacements.values()) placement.forgetFocus?.()
     this.sel = null
@@ -3658,28 +3669,90 @@ export class BlockEditor {
   private armMirrorRememberCleanup(): void {
     if (this.mirrorRememberCleanup) return
     const forget = (): void => {
-      this.mirrorSelRemembered = null
+      this.forgetMirrorRemembers()
       this.dropMirrorRememberCleanup()
+    }
+    /**
+     * 点页签/侧栏导航会先 blur 再 click：导航在 click 里捕获完这一屏的位置后才清掉暂存。
+     * 其余点走（按钮/输入框）没有这一步，click 派发一结束就取消，不能留到返回时复活。
+     */
+    const afterClick = (): void => {
+      queueMicrotask(() => {
+        if (this.mirrorSel === null) this.forgetMirrorRemembers()
+        this.dropMirrorRememberCleanup()
+      })
     }
     document.addEventListener('pointerdown', forget, true)
     document.addEventListener('keydown', forget, true)
+    document.addEventListener('click', afterClick, true)
     this.mirrorRememberCleanup = () => {
       document.removeEventListener('pointerdown', forget, true)
       document.removeEventListener('keydown', forget, true)
+      document.removeEventListener('click', afterClick, true)
     }
   }
 
   /** 清掉外部暂存的失焦快照（显式取消/回到正文后不再拿旧焦点恢复） */
   forgetMirrorRemembers(): void {
     this.mirrorSelRemembered = null
+    this.mirrorRememberHadPointer = false
+    this.mirrorWindowStash = null
     this.dropMirrorRememberCleanup()
     for (const placement of this.mirrorPlacements.values()) placement.forgetFocus?.()
+  }
+
+  private mirrorElementFocusOf(hostId: string): Record<string, MirrorFocus> {
+    const focus = this.mirrorPlacements.get(hostId)?.captureFocus?.()
+    return { [hostId]: focus?.kind === 'element' ? focus : { kind: 'element' } }
+  }
+
+  /**
+   * 真实窗口失焦：暂存蓝色元素框选。
+   * 有的平台先让菜单/焦点从正文离开（容器已 blur，选中暂存进 remember），再发窗口 blur；
+   * 两种顺序都要接住，但主动点走/按 Esc 时 remember 已清，不会进这里。
+   */
+  stashMirrorForWindow(): void {
+    const hostId =
+      this.mirrorSel ?? (this.mirrorRememberHadPointer ? null : this.mirrorSelRemembered)
+    if (hostId === null) return
+    this.mirrorWindowStash = this.mirrorElementFocusOf(hostId)
+  }
+
+  /** 这个宿主此刻是不是蓝色元素框选（含刚失焦暂存，用于跨装载校验目标身份） */
+  mirrorHostSelected(id: string): boolean {
+    return this.mirrorSel === id || (this.mirrorSel === null && this.mirrorSelRemembered === id)
+  }
+
+  /** 窗口重新激活：恢复蓝色元素框选；别的输入正持有焦点或目标已失效时不抢不复活 */
+  restoreMirrorForWindow(): void {
+    const stash = this.mirrorWindowStash
+    this.mirrorWindowStash = null
+    const hostId = this.mirrorSel === null && !this.mirrorRememberHadPointer ? this.mirrorSelRemembered : null
+    const mirrors = stash ?? (hostId !== null ? this.mirrorElementFocusOf(hostId) : null)
+    if (!mirrors || !this.container.isConnected) {
+      this.forgetMirrorRemembers()
+      return
+    }
+    const active = document.activeElement
+    if (
+      active !== null &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      active !== this.container
+    ) {
+      this.forgetMirrorRemembers()
+      return
+    }
+    // 先清掉这一轮的暂存再恢复：focusSelf 会同步派发容器 focus，不能借旧 remember 重入一次
+    this.forgetMirrorRemembers()
+    this.restoreMirrorFocus(mirrors, true)
   }
 
   clearMirrorSelection(remember = false): void {
     if (remember) {
       if (this.mirrorSel !== null) {
         this.mirrorSelRemembered = this.mirrorSel
+        this.mirrorRememberHadPointer = this.reloader.pointerDownNow()
         this.armMirrorRememberCleanup()
       }
     } else {
@@ -3699,10 +3772,11 @@ export class BlockEditor {
     for (const placement of this.mirrorPlacements.values()) placement.suspendVisual?.()
   }
 
-  /** 镜像源内 Esc：正常退出并清除选中残留（不造块选区，不回到外层蓝框） */
+  /** 镜像源内 Esc：正常退出并清除选中残留（不造块选区；不自动交回蓝框） */
   exitMirrorEditing(): void {
     this.tagNav.clear()
     this.bsel.clearBlockSelection()
+    this.forgetMirrorRemembers()
     if (this.mirrorSel !== null) {
       this.mirrorSel = null
       this.paintMirrorSelection()
@@ -3715,6 +3789,13 @@ export class BlockEditor {
     const active = document.activeElement
     if (active instanceof HTMLElement && (active === this.container || this.container.contains(active))) active.blur()
     this.events.selChange?.()
+  }
+
+  /** 镜像源块内 Esc：退出编辑；折叠态交回同一宿主的蓝框元素选中，展开态保持只清残留 */
+  exitMirrorBodyEditing(): void {
+    this.exitMirrorEditing()
+    if (!this.mirrorBody) return
+    this.returnEmbedMirror?.()
   }
 
   /** 外部判断一个选区是否仍可投回本编辑器（两端存在/可写/偏移合法/槽已挂载） */
@@ -5357,6 +5438,8 @@ export class BlockEditor {
       forgetTagNavRemembered: () => this.tagNav.forgetRemembered(),
       clearMirrorSelection: (remember) => this.clearMirrorSelection(remember),
       forgetMirrorRemembers: () => this.forgetMirrorRemembers(),
+      stashMirrorForWindow: () => this.stashMirrorForWindow(),
+      restoreMirrorForWindow: () => this.restoreMirrorForWindow(),
       caretBlock: () => this.caretBlock(),
       reclaimCaret: () => this.reclaimCaret(),
       deleteAdjacentAtom: (dir) => this.deleteAdjacentAtom(dir),
@@ -5684,6 +5767,7 @@ export class BlockEditor {
     this.bsel.blockSel = null
     this.bsel.mouseSel = null
     this.mirrorSel = null
+    this.forgetMirrorRemembers()
     this.container.classList.remove('blocksel-drag')
     this.viewRootIds = doc.roots.map((b) => b.id)
     this.syncFocusRoot(sameRoots)

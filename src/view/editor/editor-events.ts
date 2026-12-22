@@ -173,6 +173,10 @@ export interface EditorBridge {
   clearMirrorSelection: (remember?: boolean) => void
   /** 焦点回到本编辑器正文：旧镜像失焦快照不再作数 */
   forgetMirrorRemembers: () => void
+  /** 真实窗口失焦：暂存蓝色元素框选，等窗口重新激活再校验恢复 */
+  stashMirrorForWindow: () => void
+  /** 窗口重新激活：恢复暂存的蓝色元素框选（不抢别的输入焦点，目标失效不复活） */
+  restoreMirrorForWindow: () => void
   /** 光标当前落在哪个块（没有就是 null）。`focusout` 靠它判断「离开的是哪一行」 */
   caretBlock: () => string | null
   /**
@@ -929,10 +933,19 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     void e // 按键命中追踪在 dispatch 层，这里只需要"松手后同步"
     br.onChange()
   })
+  const onWindow = (type: 'blur' | 'focus', fn: () => void): void => {
+    const listener = (): void => fn()
+    window.addEventListener(type, listener, { capture: true })
+    off.push(() => window.removeEventListener(type, listener, { capture: true }))
+  }
+  onWindow('blur', () => br.stashMirrorForWindow())
+  onWindow('focus', () => br.restoreMirrorForWindow())
   on(c, 'blur', () => {
     br.clearMirrorSelection(true)
   })
   on(c, 'focus', () => {
+    // 窗口重新激活时浏览器先把焦点还给容器；这里再试一次兜住不发 window focus 的平台
+    br.restoreMirrorForWindow()
     br.forgetMirrorRemembers()
     br.forgetTagNavRemembered()
     br.syncSel()
