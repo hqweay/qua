@@ -673,10 +673,9 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       if (!ed0?.tagNav.active && isUndoKey(e, IS_MAC) && (title.textContent ?? '') === lastSyncedLeaf) {
         return
       }
-      // 展开镜像的折叠快捷键走既有绑定表（含自定义键），放行给 dispatch 当普通块命令处理
-      if (ed0 && !ed0.tagNav.active && resolveKey(e, ed0.ctxKeys(), IS_MAC).hit?.command === 'core.editor/toggle-collapse') {
-        return
-      }
+      // 折叠快捷键与删除块命令走既有绑定表（含自定义键），放行给 dispatch 当普通块命令处理
+      const cmd0 = ed0 && !ed0.tagNav.active ? resolveKey(e, ed0.ctxKeys(), IS_MAC).hit?.command : undefined
+      if (cmd0 === 'core.editor/toggle-collapse' || cmd0 === 'core.block/delete') return
     }
     e.stopPropagation()
     if (e.isComposing || composing) return

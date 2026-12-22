@@ -96,6 +96,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   // ⌘A：接管原生全选（系统键归命令表）——见 `view/editor.ts` 的 `selectAll` 注释
   'core.editor/select-all': (_a, app) => app.ed.selectAll(),
   'core.editor/backspace': (_a, app) => {    // 合并成 ⇒ 已处理；没合并 ⇒ **放行给浏览器**（原生删除：命名的威力在于**允许不处理**）
+    if (app.ed.mirrorElementSelected() && app.ed.mirrorSel) {
+      app.ed.removeMirrorReference(app.ed.mirrorSel)
+      return true
+    }
     const dayId = soleDeletableDayAtCaret(app, 'back')
     if (dayId) {
       app.deleteBlock(dayId)
@@ -105,6 +109,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
   // 与 ⌫ 同一条口径：块尾才接行；块内还有字时是「删下一个字符」，归原生
   'core.editor/forward-delete': (_a, app) => {
+    if (app.ed.mirrorElementSelected() && app.ed.mirrorSel) {
+      app.ed.removeMirrorReference(app.ed.mirrorSel)
+      return true
+    }
     const dayId = soleDeletableDayAtCaret(app, 'forward')
     if (dayId) {
       app.deleteBlock(dayId)
@@ -182,9 +190,8 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * **删除一块** —— 页／标签／日记／字段定义／内容块共用这一条。
    *
    * 对象只由「这一下作用在谁身上」决定：显式 target 优先，否则是光标所在的块。
-   * 露面岛里的那一行就是源自己的行 ⇒ 在岛里删它，与在那里打字、建子块是同一条落点。
-   * 摘露面是另一个动作（命名命令 `core.embed/remove`），不能拿删除键替它——
-   * 同一个键两个动词，用户从焦点猜不到对象会在岛边界换掉。
+   * 镜像宿主行（蓝框选中／首尾标题落点／展开根行）的删除对象是本处整行宿主，
+   * 不是源块；子块仍按源子树自己的块操作——判据收在 `mirrorHostTargetId` 一份。
    * 怎么删、要不要确认、删完落到哪，全交给 `App.deleteBlock`。
    */
   /**
@@ -195,6 +202,15 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * 两种选区下换一个名字、换一个位置，用户学到的就不是「删除」而是「删除的两种方言」。
    */
   'core.block/delete': (a, app) => {
+    const explicit = targetIdsOf(a.targetIds).length > 0 || S(a.blockId) !== ''
+    if (!explicit) {
+      const host = app.ed.mirrorHostTargetId()
+      const bsel = app.ed.bsel
+      if (host && !bsel.hasBlockSelection() && bsel.textCoverageIds().length === 0) {
+        if (app.ed.mirrorSel === host) app.ed.clearMirrorSelection()
+        return app.deleteBlock(host)
+      }
+    }
     const t0 = targetsOfThisCall(a, app)
     if (!t0) return false
     /**

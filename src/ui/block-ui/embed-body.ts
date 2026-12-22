@@ -284,12 +284,20 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   const hostEl = document.createElement('div')
   hostEl.className = 'embed-mirror'
   const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
+  /** 宿主行操作一律落回外层那台编辑器；先把活动编辑器切过去 */
+  const withHostEditor = (fn: (ed: BlockEditor) => boolean): boolean => {
+    const outer = hostEditor()
+    if (!outer) return false
+    deps.onFocus(outer)
+    return fn(outer)
+  }
   let rootFolded = false
   let titleHandle: ReturnType<typeof mountMirrorTitle> | null = null
   /** 首次没有该宿主的镜像折叠记录 ⇒ 源根默认收起、源内部子项折叠照旧继承；有则用上次独立结果 */
   const inheritedFolded = (): FoldState =>
     inheritedMirrorFolded(deps.sourceFoldedOf?.(), host.id, mirrorSubtreeIds(target), target.id)
   const bodyEl = into.closest<HTMLElement>('.blk-embed-body')
+  const mountHostEditor = hostEditor()
   const collapseRoot = bodyEl?.dataset.folded === '1' && hasLiveChildren(target)
   let island: EditableBlock | null = null
   const load = (ed: BlockEditor | null): void => {
@@ -378,8 +386,9 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     write: deps.run,
     initialRoots: [target],
     initialFolded: inheritedFolded(),
-    // 键位路径没有菜单的 appearanceHost：编辑器自带宿主身份，删除判据认它
+    // 键位路径没有菜单的 appearanceHost：编辑器自带宿主身份，宿主操作判据认它
     embedHostId: host.id,
+    ...(mountHostEditor ? { embedOwner: mountHostEditor } : {}),
     // 深度 1：这一份装载里不再展开露面块（构造性截断）
     embedBodies: false,
     liveMirror: true,
@@ -409,8 +418,9 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
   })
   into.appendChild(island.root)
   load(island.ensureEditor())
-  /** 自动镜像此刻是否是宿主中的单个元素（收起或无子块） */
+  /** 自动镜像此刻是否是宿主中的单个元素（收起或无子块）；显式露面没有元素框选态 */
   const mirrorAtomic = (): boolean => {
+    if (!auto) return false
     const ed = island?.ed
     const b = deps.store.find(target.id)
     if (!ed || !b) return false
@@ -540,6 +550,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           getEditor: () => island?.ed ?? null,
           getTarget: () => deps.store.find(target.id),
           appendTail: deps.appendMirrorTail,
+          onRemoveReference: () => withHostEditor((ed) => ed.removeMirrorReference(host.id)),
           enterHostChild: deps.enterMirrorHostChild ? () => deps.enterMirrorHostChild!(host.id) : undefined,
           openHash: (req) =>
             deps.openMirrorTrigger!({
@@ -587,6 +598,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
           onMoveVertical: moveMirrorBoundary,
           onToggleCollapse: toggleFold,
           ...(deps.keysBlocked ? { keysBlocked: deps.keysBlocked } : {}),
+          onBackspaceStart: () => withHostEditor((ed) => ed.struct.backspaceBlockStart(host.id)),
           getEditor: () => island?.ed ?? null,
           onHeadFocusChange: (focused) => {
             if (focused) hostEditor()?.clearMirrorSelection()

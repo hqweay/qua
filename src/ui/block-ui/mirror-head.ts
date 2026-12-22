@@ -7,7 +7,11 @@
 import { mirrorTailPasteText } from '../../core/index.ts'
 import { isUndoKey } from '../../core/infra/dispatch.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
-import { isMirrorCollapseShortcut, isMirrorGlobalShortcut } from './mirror-boundary-keys.ts'
+import {
+  isMirrorCollapseShortcut,
+  isMirrorDeleteBlockShortcut,
+  isMirrorGlobalShortcut,
+} from './mirror-boundary-keys.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -27,6 +31,8 @@ export interface MirrorHeadDeps {
   /** 内层镜像编辑器（读取当前键位解析上下文） */
   getEditor?: () => BlockEditor | null
   onHeadFocusChange?: (focused: boolean) => void
+  /** 首格行首按退格：遵从普通行首语义（有上一块则合并，根/首块吞掉） */
+  onBackspaceStart?: () => boolean
   /** 进入首格前先关掉开着的一次性菜单（与尾格同一条） */
   dismissMenus?: () => void
   /** 是否仍处于镜像原子态（收起或无子块）：展开后首格不挂载、不抢键与点击 */
@@ -141,6 +147,15 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
   })
   head.addEventListener('keydown', (e) => {
     if (!e.isComposing && !composing && isUndoKey(e, IS_MAC)) return
+    if (
+      !e.isComposing &&
+      !composing &&
+      !deps.keysBlocked?.() &&
+      isMirrorDeleteBlockShortcut(e, deps.getEditor?.()?.ctxKeys(), IS_MAC)
+    ) {
+      // 删除块命令（含自定义键）走全局派发：首格不拦这一键
+      return
+    }
     if (e.isComposing || composing) {
       e.stopPropagation()
       return
@@ -173,7 +188,13 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
       deps.onMoveVertical(e.key === 'ArrowUp' ? -1 : 1)
       return
     }
-    if (e.key === 'ArrowLeft' || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter') {
+    if (e.key === 'Backspace') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) deps.onBackspaceStart?.()
+      return
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'Delete' || e.key === 'Enter') {
       e.preventDefault()
       e.stopPropagation()
       return

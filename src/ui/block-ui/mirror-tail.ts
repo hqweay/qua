@@ -23,7 +23,11 @@ import {
 } from '../../core/index.ts'
 import { isUndoKey } from '../../core/infra/dispatch.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
-import { isMirrorCollapseShortcut, isMirrorGlobalShortcut } from './mirror-boundary-keys.ts'
+import {
+  isMirrorCollapseShortcut,
+  isMirrorDeleteBlockShortcut,
+  isMirrorGlobalShortcut,
+} from './mirror-boundary-keys.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -54,6 +58,8 @@ export interface MirrorTailDeps {
   keysBlocked?: () => boolean
   /** 清掉当前尾部的 `#`/`##` 选择器 */
   closeHash: () => void
+  /** 尾格紧贴镜像元素时按退格：移除宿主行的镜像引用元素（同一行变普通空行） */
+  onRemoveReference?: () => boolean
   /** 岛内 mousedown 被捕获层截住时，手动收掉开着的一次性菜单 */
   dismissMenus?: () => void
   /** 自动镜像页根行的原位标题（若存在）：尾部落点按 ← 返回标题/标签，鼠标点标题不落尾格 */
@@ -268,6 +274,16 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       // dispatch.ts 在 capture 拦了原生撤销、依赖 bubble 派发；尾格平时放行给应用撤销栈
       return
     }
+    if (
+      !e.isComposing &&
+      !composing &&
+      !tagTyping &&
+      !deps.keysBlocked?.() &&
+      isMirrorDeleteBlockShortcut(e, deps.getEditor()?.ctxKeys(), IS_MAC)
+    ) {
+      // 删除块命令（含自定义键）走全局派发：尾格不拦这一键
+      return
+    }
     if (e.isComposing || composing) {
       e.stopPropagation()
       return
@@ -335,7 +351,13 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       if (!e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) deps.enterHostChild?.()
       return
     }
-    if (e.key === 'ArrowRight' || e.key === 'Backspace' || e.key === 'Delete') {
+    if (e.key === 'Backspace') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) deps.onRemoveReference?.()
+      return
+    }
+    if (e.key === 'ArrowRight' || e.key === 'Delete') {
       e.preventDefault()
       e.stopPropagation()
       return

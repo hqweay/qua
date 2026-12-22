@@ -6,12 +6,17 @@ import assert from 'node:assert/strict'
 import {
   BINDINGS,
   bindingIdOf,
+  resolveKey,
   setKeyActions,
   setLibraryKeys,
   setUserKeys,
 } from '../src/core/infra/bindings.ts'
 import type { CtxKeys } from '../src/core/index.ts'
-import { isMirrorCollapseShortcut, isMirrorGlobalShortcut } from '../src/ui/block-ui/mirror-boundary-keys.ts'
+import {
+  isMirrorCollapseShortcut,
+  isMirrorDeleteBlockShortcut,
+  isMirrorGlobalShortcut,
+} from '../src/ui/block-ui/mirror-boundary-keys.ts'
 
 const ev = (key: string, mods: Partial<KeyboardEvent> = {}) =>
   ({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods }) as KeyboardEvent
@@ -63,6 +68,40 @@ test('镜像首尾边界格：全局命令复用绑定表放行，编辑器作�
     setUserKeys({ [bindingIdOf(nextCtrlTab)]: 'mod+9' })
     assert.equal(isMirrorGlobalShortcut(ev('Tab', { ctrlKey: true }), false), false, '用户改键后旧键不再命中')
     assert.equal(isMirrorGlobalShortcut(ev('9', { ctrlKey: true }), false), true, '改后的全局键按绑定表命中')
+  } finally {
+    setKeyActions([])
+    setUserKeys({})
+    setLibraryKeys({})
+  }
+})
+
+test('镜像宿主删除块命令：蓝框/首尾上下文复用绑定表（含自定义键），IME 组合期不抢', () => {
+  setUserKeys({})
+  setLibraryKeys({})
+  setKeyActions([])
+  const delBinding = BINDINGS.find((b) => b.kind === 'keymap' && b.command === 'core.block/delete' && b.key === 'mod+shift+d')!
+  const base = {
+    editorTextFocus: true,
+    selectionEmpty: true,
+    blockSelection: false,
+    axisActive: false,
+    composing: false,
+    blockCanDelete: true,
+  } as CtxKeys
+  const blue = { ...base, mirrorElementSelected: true } as CtxKeys
+  try {
+    for (const isMac of [false, true]) {
+      const key = isMac ? ev('D', { metaKey: true, shiftKey: true }) : ev('D', { ctrlKey: true, shiftKey: true })
+      assert.equal(resolveKey(key, blue, isMac).hit?.command, 'core.block/delete', '蓝框选中命中删除块')
+      assert.equal(resolveKey(key, base, isMac).hit?.command, 'core.block/delete', '首尾格宿主上下文同样命中')
+      assert.equal(isMirrorDeleteBlockShortcut(key, blue, isMac), true)
+      assert.equal(isMirrorDeleteBlockShortcut(ev('Backspace'), blue, isMac), false, '退格不是删除块命令')
+    }
+    assert.equal(isMirrorDeleteBlockShortcut(ev('D', { ctrlKey: true, shiftKey: true, isComposing: true }), blue, false), false, 'IME 组合期不抢')
+
+    setUserKeys({ [bindingIdOf(delBinding)]: 'mod+alt+d' })
+    assert.equal(isMirrorDeleteBlockShortcut(ev('d', { ctrlKey: true, altKey: true }), base, false), true, '自定义删除块键在宿主上下文命中')
+    assert.equal(isMirrorDeleteBlockShortcut(ev('D', { ctrlKey: true, shiftKey: true }), base, false), false, '旧键被覆盖后不再命中')
   } finally {
     setKeyActions([])
     setUserKeys({})

@@ -30009,12 +30009,12 @@ await check('T268 页签视图：页签＝直接子块，身体是可编辑大�
 
 /* ---------------------------------------------------------------- T269 */
 
-await check('T269 露面行的菜单归位与删除语义：看法归视图组、删除组只有「移除这次露面」（无「删除块」）、点了源不动不谎报', async () => {
+await check('T269 露面行的菜单归位与删除语义：看法归视图组、删除组用普通「删除」一步删宿主、源不动', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const fx = await buildListTree(page)
 
-  /* ── 菜单归位：镜像一个普通块 ⇒ 露面行菜单里「删除块」收起，看法归视图组、移除归删除组 ── */
+  /* ── 菜单归位：镜像一个普通块 ⇒ 露面行菜单用普通删除行（同文案），看法归视图组、删除归删除组 ── */
   await page.evaluate(
     ({ rid, sid }) => window.__qua.invoke('core.embed/insert', { blockId: rid, targetId: sid, view: 'mirror' }),
     { rid: fx.root, sid: fx.rows[1] },
@@ -30043,22 +30043,25 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
       }
       return ''
     }
+    const labels = [...document.querySelectorAll('.layer-item .layer-label')].map((r) => r.textContent ?? '')
     return {
-      labels: [...document.querySelectorAll('.layer-item .layer-label')].map((r) => r.textContent ?? ''),
-      hasDeleteBlock: [...document.querySelectorAll('.layer-item .layer-label')].some((r) => r.textContent?.includes('删除块')),
+      labels,
+      hasDeleteRow: labels.some((r) => r === '删除'),
+      hasOldRemove: labels.some((r) => r?.includes('移除这次露面')),
       viewsGroup: groupOf('appearance-views'),
-      removeGroup: groupOf('appearance-remove'),
+      deleteGroup: groupOf('core.block/delete|block/6-delete|null'),
     }
   })
-  assert(!menuShape.hasDeleteBlock, `露面行不该有「删除块」（它会删源）：${JSON.stringify(menuShape.labels)}`)
+  assert(menuShape.hasDeleteRow, `露面宿主行用普通「删除」行：${JSON.stringify(menuShape.labels)}`)
+  assert(!menuShape.hasOldRemove, `不再摆「移除这次露面」：${JSON.stringify(menuShape.labels)}`)
   assert(
-    menuShape.viewsGroup === '视图与导航' && menuShape.removeGroup === '删除',
-    `看法归视图组、移除归删除组：${JSON.stringify({ views: menuShape.viewsGroup, remove: menuShape.removeGroup })}`,
+    menuShape.viewsGroup === '视图与导航' && menuShape.deleteGroup === '删除',
+    `看法归视图组、删除归删除组：${JSON.stringify({ views: menuShape.viewsGroup, delete: menuShape.deleteGroup })}`,
   )
 
-  // 点「移除这次露面」⇒ 只摘露面，源一个字节不动、不说「已删除」
+  // 点普通「删除」⇒ 一步删本处宿主，源一个字节不动
   await page.evaluate(() => {
-    const item = document.querySelector('.layer-item[data-id="appearance-remove"]')
+    const item = document.querySelector('.layer-item[data-id="core.block/delete|block/6-delete|null"]')
     item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
   })
   await page.waitForTimeout(350)
@@ -30072,11 +30075,7 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
     { sid: fx.rows[1], eid: embedId2 },
   )
   assert(after.srcIntact, `源块一个字节不动：${JSON.stringify(after)}`)
-  assert(after.embedGone, `「移除这次露面」＝露面没了：${JSON.stringify(after)}`)
-  assert(
-    !after.toasts.some((t) => t?.includes('已删除')),
-    `不说「已删除」（删的是露面，不是源）：${JSON.stringify(after.toasts)}`,
-  )
+  assert(after.embedGone, `删除宿主行＝露面没了：${JSON.stringify(after)}`)
 
 
   /* ── 镜像行：源行菜单带指针入口，点开是三格（跟随源／固定大纲／命名视图） ── */
@@ -30098,7 +30097,8 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
     menu.some((t) => t?.includes('这一次露面的看法')),
     `源行菜单要带露面指针入口：${JSON.stringify(menu)}`,
   )
-  assert(menu.some((t) => t?.includes('移除这次露面')), `移除入口还在：${JSON.stringify(menu)}`)
+  assert(menu.some((t) => t?.includes('删除')), `普通删除入口还在：${JSON.stringify(menu)}`)
+  assert(!menu.some((t) => t?.includes('移除这次露面')), `不再出现旧文案：${JSON.stringify(menu)}`)
   await page.waitForTimeout(150)
   await page.evaluate(() => {
     const item = [...document.querySelectorAll('.layer-item')].find((r) =>
@@ -30118,7 +30118,7 @@ await check('T269 露面行的菜单归位与删除语义：看法归视图组�
   await page.waitForTimeout(200)
 
   await ctx.close()
-  return `露面行菜单：看法归视图组、删除组只有「移除这次露面」（无「删除块」）；点了源不动、不谎报`
+  return `露面行菜单：看法归视图组、删除组用普通删除行一步删宿主；源不动`
 })
 
 await check('T197 全部收起／全部展开：一个按钮、文案随状态变；只作用于顶层行；非大纲视图下隐藏', async () => {
@@ -30499,7 +30499,7 @@ await check('T199 关联型引用默认折叠、传递型默认摊开：引用�
 
 await check(
   'T200 露面行的块标回左边且绑源：镜像＝岛首行顶到块标列（宿主行无 chrome）；投影＝画绑源块标；'
-  + '右键露面身体里任意一行菜单都带「移除这次露面」；查询块块标是漏斗',
+  + '右键露面身体里任意一行菜单都走普通删除行（宿主行删宿主）；查询块块标是漏斗',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -30541,7 +30541,7 @@ await check(
     }, fx.host)
     assert(align !== null && align.dx <= 2, `岛首行块标与普通行块标同一列：dx=${align?.dx}`)
 
-    /* ── 右键岛里的任意一行（源行或深层行）⇒ 菜单都带露面段（整格身体都是这次露面） ── */
+    /* ── 右键岛里的任意一行 ⇒ 源行删宿主、深层行仍删子块；不再出现旧文案 ── */
     const ctxMenu = (sid, inIsland) =>
       page.evaluate(
         ({ sid, inIsland }) => {
@@ -30554,23 +30554,28 @@ await check(
         { sid, inIsland },
       )
     const srcMenu = await ctxMenu(fx.src, true)
-    assert(srcMenu.some((t) => t?.includes('移除这次露面')), `右键源行菜单应含「移除这次露面」：${JSON.stringify(srcMenu)}`)
+    assert(srcMenu.some((t) => t === '删除'), `右键源行菜单应含普通删除行：${JSON.stringify(srcMenu)}`)
+    assert(!srcMenu.some((t) => t?.includes('移除这次露面')), `不再出现旧文案：${JSON.stringify(srcMenu)}`)
     await page.keyboard.press('Escape')
+    // 展开镜像根行才渲染出源子树深层行；右键深层行仍按子块自己用普通删除行
+    const mirrorRoot = page.locator('.blk-embed-body .blk[data-depth="0"]').first()
+    if ((await mirrorRoot.getAttribute('data-collapsed')) === '1') {
+      await mirrorRoot.locator(':scope > .left > .fold').click()
+      await page.waitForTimeout(350)
+    }
     const deepMenu = await ctxMenu(fx.c1, true)
     assert(
-      deepMenu.some((t) => t?.includes('移除这次露面')),
-      `右键岛内深层行同样在这一次露面的身体里 ⇒ 菜单也带露面段：${JSON.stringify(deepMenu)}`,
+      deepMenu.some((t) => t === '删除') && !deepMenu.some((t) => t?.includes('移除这次露面')),
+      `右键岛内深层行也有普通删除行、不再有旧文案：${JSON.stringify(deepMenu)}`,
     )
     await page.keyboard.press('Escape')
 
-    // 点「移除这次露面」：只摘露面，源与子树一个字节不动
+    // 点普通删除：删本处宿主行，源与子树一个字节不动
     const embedId = await page.evaluate(() => document.querySelector('.blk[data-embed="1"]')?.dataset.blockId ?? '')
     await ctxMenu(fx.src, true)
     await page.waitForTimeout(150)
     const mirrorRemoved = await page.evaluate((eid) => {
-      const item = [...document.querySelectorAll('.layer-item')].find((r) =>
-        r.querySelector('.layer-label')?.textContent?.includes('移除这次露面'),
-      )
+      const item = document.querySelector('.layer-item[data-id="core.block/delete|block/6-delete|null"]')
       item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
       const find = (b) => (b.id === eid ? b : b.children.map(find).find(Boolean) || null)
       return {
@@ -30620,14 +30625,12 @@ await check(
       return [...document.querySelectorAll('.layer-item .layer-label')].map((r) => r.textContent)
     })
     assert(
-      projMenu.some((t) => t?.includes('移除这次露面')),
-      `右键投影行绑源块标 ⇒ 菜单带露面段：${JSON.stringify(projMenu)}`,
+      projMenu.some((t) => t === '删除') && !projMenu.some((t) => t?.includes('移除这次露面')),
+      `右键投影行绑源块标 ⇒ 菜单用普通删除行、不再有旧文案：${JSON.stringify(projMenu)}`,
     )
     await page.waitForTimeout(150)
     const projRemoved = await page.evaluate((eid) => {
-      const item = [...document.querySelectorAll('.layer-item')].find((r) =>
-        r.querySelector('.layer-label')?.textContent?.includes('移除这次露面'),
-      )
+      const item = document.querySelector('.layer-item[data-id="core.block/delete|block/6-delete|null"]')
       item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
       const find = (b) => (b.id === eid ? b : b.children.map(find).find(Boolean) || null)
       return {
@@ -30652,7 +30655,7 @@ await check(
     )
 
     await ctx.close()
-    return `镜像无宿主 chrome、岛首行块标同列绑源；投影 chrome 在身体前、绑源；两种露面右键都带「移除这次露面」；查询块标漏斗`
+    return `镜像无宿主 chrome、岛首行块标同列绑源；投影 chrome 在身体前、绑源；两种露面右键都用普通删除行删宿主；查询块标漏斗`
   },
 )
 
@@ -46912,7 +46915,7 @@ await check('T343 露面卡片成员实时刷新：给源块新增子块，投�
   return `源加子块 ⇒ 投影卡片 2→3 当场刷新（无聚焦/重开/手动刷新）`
 })
 
-await check('T344 镜像岛里按 ⌘⇧D＝删聚焦的源块，露面不动；移除露面仍走命名命令', async () => {
+await check('T344 镜像岛根行按删除块快捷键＝删本处宿主，源不动；源自己的位置仍删源', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const fx = await buildListTree(page)
@@ -46928,25 +46931,38 @@ await check('T344 镜像岛里按 ⌘⇧D＝删聚焦的源块，露面不动；
   )
   assert(embedId !== '', `前置：镜像已插入：${embedId}`)
 
-  // 真点击把光标放进岛里的源行，再按 ⌘⇧D。读活动编辑器的光标：镜像岛是另一台编辑器
+  // 展开镜像根行（首次默认收起），再真点击把光标放进岛里的源根行；读活动编辑器的光标：镜像岛是另一台编辑器
+  const rootRow = page.locator(`.blk-embed-body .blk[data-block-id="${fx.rows[1]}"]`).first()
+  if ((await rootRow.getAttribute('data-collapsed')) === '1') {
+    await rootRow.locator(':scope > .left > .fold').click()
+    await page.waitForTimeout(350)
+  }
   await page.locator(`.blk-embed-body .blk[data-block-id="${fx.rows[1]}"] > .blk-flow > .tx`).click()
   await page.waitForTimeout(150)
   const focused = await page.evaluate(() => window.__qua.snapshot().activeSelection?.aBlock ?? '')
   assert(focused === fx.rows[1], `前置：光标在镜像岛的源行上：${focused}`)
-  await page.keyboard.press('Meta+Shift+D')
+  await page.keyboard.press(kbd('mod+shift+d'))
   await page.waitForTimeout(350)
   const after = await page.evaluate(
     ({ sid, eid }) => ({
-      srcGone: !window.__qua.__editor.store.find(sid),
-      embedIntact: Boolean(window.__qua.__editor.store.find(eid)),
+      srcIntact: Boolean(window.__qua.__editor.store.find(sid)),
+      embedGone: !window.__qua.__editor.store.find(eid),
     }),
     { sid: fx.rows[1], eid: embedId },
   )
-  assert(after.srcGone, `⌘⇧D 在镜像岛里删的是聚焦的源行：${JSON.stringify(after)}`)
-  assert(after.embedIntact, `删源不连坐露面块（摘露面是另一个动作）：${JSON.stringify(after)}`)
+  assert(after.srcIntact, `镜像岛根行按删除块不删源：${JSON.stringify(after)}`)
+  assert(after.embedGone, `删的是本处宿主行：${JSON.stringify(after)}`)
+
+  // 反向：从正文里源自己的那一行按删除块快捷键，仍要能删源（不因宿主判据丢能力）
+  await page.evaluate((sid) => window.__qua.focusBlock(sid, 0), fx.rows[2])
+  await page.waitForTimeout(150)
+  await page.keyboard.press(kbd('mod+shift+d'))
+  await page.waitForTimeout(350)
+  const srcGone = await page.evaluate((sid) => !window.__qua.__editor.store.find(sid), fx.rows[2])
+  assert(srcGone, `正文里对自己的块按删除块快捷键仍删源（正常删除能力没丢）`)
 
   await ctx.close()
-  return `镜像岛里 ⌘⇧D＝删聚焦的源行，露面块不动；摘露面仍由命名命令承担`
+  return `镜像岛根行删除块快捷键＝删本处宿主、源不动；正文对自己仍删源`
 })
 
 await check('T345 定义投影：定义块名字下面画值配置；标签声明非空才画；正文身体与抽屉同写径', async () => {
