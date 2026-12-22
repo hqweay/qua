@@ -18,9 +18,13 @@ import {
   mirrorTailPasteText,
   mirrorTailTagQuery,
   plainLen,
+  tagIdsOf,
   type Block,
 } from '../../core/index.ts'
+import { isUndoKey } from '../../core/infra/dispatch.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 export interface MirrorTailDeps {
   hostId: string
@@ -236,6 +240,10 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     tailWanted = true
   })
   tail.addEventListener('keydown', (e) => {
+    if (!e.isComposing && !composing && !tagTyping && isUndoKey(e, IS_MAC)) {
+      // dispatch.ts 在 capture 拦了原生撤销、依赖 bubble 派发；尾格平时放行给应用撤销栈
+      return
+    }
     e.stopPropagation()
     if (e.isComposing || composing) return
     if (tagTyping) {
@@ -454,6 +462,26 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   }
   deps.islandRoot.addEventListener('keydown', onKeyCapture, true)
   deps.islandRoot.addEventListener('keydown', onKeyBubble)
+
+  // tailSlot 带 data-edit-island="1"，持焦点期间 EditableBlock 的 reloader 会冻结；
+  // 源块标签变化（如尾部 # 归类或 Ctrl+Z 撤销）需原地重画根行以同步标签芯片，并保持尾部焦点。
+  const tagsKeyOf = (b: Block | undefined): string => (b ? tagIdsOf(b).join(',') : '')
+  let lastTagsKey = tagsKeyOf(deps.getTarget())
+  const offStore = deps.getEditor()?.store.subscribe((_source, ids) => {
+    if (ids && ids.length > 0 && !ids.includes(deps.targetId)) return
+    const nextKey = tagsKeyOf(deps.getTarget())
+    if (nextKey === lastTagsKey) return
+    lastTagsKey = nextKey
+    if (document.activeElement !== tail || composing || tagTyping) return
+    const ed = deps.getEditor()
+    if (!ed?.blockEl(deps.targetId)) return
+    tailWanted = true
+    ed.renderBlock(deps.targetId)
+    ensureAttached()
+    tail.focus({ preventScroll: true })
+    putCaretAtEnd()
+  })
+
   if (typeof MutationObserver !== 'undefined') {
     const mo = new MutationObserver((records) => {
       if (records.every((r) => tailSlot.contains(r.target))) return
@@ -464,6 +492,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     return {
       focus: focusTail,
       dispose: () => {
+        offStore?.()
         mo.disconnect()
         deps.islandRoot.removeEventListener('mousedown', onDown, true)
         deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
@@ -477,6 +506,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   return {
     focus: focusTail,
     dispose: () => {
+      offStore?.()
       deps.islandRoot.removeEventListener('mousedown', onDown, true)
       deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
       deps.islandRoot.removeEventListener('keydown', onKeyBubble)

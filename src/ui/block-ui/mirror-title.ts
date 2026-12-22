@@ -16,8 +16,11 @@ import {
   type Block,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { isUndoKey } from '../../core/infra/dispatch.ts'
 import { createIcon } from '../../view/icons.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 export interface MirrorTitleDeps {
   hostId: string
@@ -43,7 +46,9 @@ export interface MirrorTitleHandle {
 const BADGE_VISIBLE_MS = 2200
 const HUG_PAD_X = 5
 const HUG_PAD_Y = 2
-const BADGE_GAP_Y = 6
+// 与 blocks.css 中 [data-mirror-state='editing']::before 的 top/bottom 边框位置同源
+const EDIT_BORDER_TOP = 0
+const EDIT_BORDER_OVERLAP = 1
 
 export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   const title = document.createElement('span')
@@ -83,6 +88,9 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   let rowHovered = false
   let cancelling = false
   let badgeTimer: number | null = null
+  let badgeRaf: number | null = null
+  let lastBadgePos: string | null = null
+  let lastSyncedLeaf = ''
   let boundRow: HTMLElement | null = null
   let resizeObserver: ResizeObserver | null = null
   let disposed = false
@@ -105,9 +113,13 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
 
   const syncTitleText = (force = false): void => {
     if (disposed || composing) return
-    if (!force && (titleFocused || document.activeElement === title)) return
     const next = leafText()
-    if ((title.textContent ?? '') !== next) title.textContent = next
+    const cur = title.textContent ?? ''
+    const isEditing = titleFocused || document.activeElement === title
+    // 外部撤销/改名在标题无未提交本地改动时仍要同步刷新；正在输入新字时不打断
+    if (!force && isEditing && cur !== lastSyncedLeaf) return
+    if (cur !== next) title.textContent = next
+    lastSyncedLeaf = next
   }
 
   const putCaretAtEnd = (): void => {
@@ -137,11 +149,44 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       window.clearTimeout(badgeTimer)
       badgeTimer = null
     }
+    if (badgeRaf !== null) {
+      window.cancelAnimationFrame(badgeRaf)
+      badgeRaf = null
+    }
   }
 
   const hideBadge = (): void => {
     clearBadgeTimer()
+    lastBadgePos = null
     delete badge.dataset.visible
+  }
+
+  const clipBounds = (el: HTMLElement): { top: number; bottom: number; left: number; right: number } => {
+    let top = 0
+    let bottom = window.innerHeight
+    let left = 0
+    let right = window.innerWidth
+    const topbar = document.getElementById('topbar')
+    if (topbar) {
+      const tr = topbar.getBoundingClientRect()
+      if (tr.height > 0) top = Math.max(top, tr.bottom)
+    }
+    let p = el.parentElement
+    while (p && p !== document.body) {
+      const st = getComputedStyle(p)
+      if (/(auto|scroll|hidden|clip)/.test(st.overflowY)) {
+        const r = p.getBoundingClientRect()
+        top = Math.max(top, r.top)
+        bottom = Math.min(bottom, r.bottom)
+      }
+      if (/(auto|scroll|hidden|clip)/.test(st.overflowX)) {
+        const r = p.getBoundingClientRect()
+        left = Math.max(left, r.left)
+        right = Math.min(right, r.right)
+      }
+      p = p.parentElement
+    }
+    return { top, bottom, left, right }
   }
 
   const updateBadgePosition = (row: HTMLElement): void => {
@@ -153,16 +198,37 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
       const r = sel.getRangeAt(0).getBoundingClientRect()
       if (r.height > 0 || r.top > 0 || r.left > 0) anchorRect = r
     }
-    const badgeW = badge.offsetWidth || 120
-    const badgeH = badge.offsetHeight || 22
-    const rawLeft = anchorRect.left - rowRect.left - 8
-    const maxLeft = Math.max(0, rowRect.width - badgeW)
-    const left = Math.max(0, Math.min(rawLeft, maxLeft))
-    // 顶部空间不足时翻到光标下方，避免被视口或顶栏截掉
-    const aboveTop = anchorRect.top - rowRect.top - badgeH - BADGE_GAP_Y
-    const flipsBelow = anchorRect.top < badgeH + BADGE_GAP_Y + 8
-    const top = flipsBelow ? anchorRect.bottom - rowRect.top + BADGE_GAP_Y : aboveTop
-    badge.style.transform = `translate(${CSS.px(Math.round(left)).toString()}, ${CSS.px(Math.round(top)).toString()})`
+    const badgeW = badge.offsetWidth || 108
+    const badgeH = badge.offsetHeight || 16
+    const clip = clipBounds(row)
+    const minLeft = Math.max(0, clip.left - rowRect.left)
+    const maxLeft = Math.max(minLeft, Math.min(rowRect.width, clip.right - rowRect.left) - badgeW)
+    const rawLeft = anchorRect.left - rowRect.left - 4
+    const left = Math.round(Math.max(minLeft, Math.min(rawLeft, maxLeft)))
+    // 贴合编辑上边框以减少遮住上一行文字；若会被顶栏/滚动容器裁切则翻到下边框
+    const aboveTop = EDIT_BORDER_TOP + EDIT_BORDER_OVERLAP - badgeH
+    const belowTop = rowRect.height - EDIT_BORDER_OVERLAP
+    const topClipped = rowRect.top + aboveTop < clip.top
+    const bottomFits = rowRect.top + belowTop + badgeH <= clip.bottom
+    const top = Math.round(topClipped && bottomFits ? belowTop : aboveTop)
+    const key = `${left},${top}`
+    if (key === lastBadgePos) return
+    lastBadgePos = key
+    badge.style.transform = `translate3d(${CSS.px(left).toString()}, ${CSS.px(top).toString()}, 0)`
+  }
+
+  const syncBadgePos = (): void => {
+    if (!titleFocused || badge.dataset.visible !== '1') return
+    const row = targetRow()
+    if (row) updateBadgePosition(row)
+  }
+
+  const scheduleBadgePos = (): void => {
+    if (badgeRaf !== null) window.cancelAnimationFrame(badgeRaf)
+    badgeRaf = window.requestAnimationFrame(() => {
+      badgeRaf = null
+      syncBadgePos()
+    })
   }
 
   const showBadgeBriefly = (): void => {
@@ -338,9 +404,19 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     e.stopPropagation()
   }
 
-  for (const type of ['focus', 'focusin', 'focusout', 'mouseup', 'click', 'dblclick', 'keyup', 'copy', 'cut'] as const) {
+  for (const type of ['focus', 'focusin', 'focusout', 'dblclick', 'copy', 'cut'] as const) {
     title.addEventListener(type, stop)
   }
+  for (const type of ['mouseup', 'click', 'keyup'] as const) {
+    title.addEventListener(type, (e) => {
+      e.stopPropagation()
+      syncBadgePos()
+    })
+  }
+  const onSelectionChange = (): void => {
+    syncBadgePos()
+  }
+  document.addEventListener('selectionchange', onSelectionChange)
 
   title.addEventListener('mousedown', (e) => {
     e.stopPropagation()
@@ -353,7 +429,11 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     titleFocused = true
     titleWanted = true
     syncVisualState()
-    if (!deps.getEditor()?.tagNav.active) showBadgeBriefly()
+    if (!deps.getEditor()?.tagNav.active) {
+      showBadgeBriefly()
+      // 点击聚焦时 focus 早于浏览器落定光标 Range，下一帧按真实插入点校准
+      scheduleBadgePos()
+    }
   })
 
   title.addEventListener('blur', () => {
@@ -371,6 +451,13 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   })
 
   title.addEventListener('keydown', (e) => {
+    if (!e.isComposing && !composing) {
+      const ed0 = deps.getEditor()
+      // dispatch.ts 在 capture 拦了原生撤销、依赖 bubble 派发；无未提交本地编辑时放行
+      if (!ed0?.tagNav.active && isUndoKey(e, IS_MAC) && (title.textContent ?? '') === lastSyncedLeaf) {
+        return
+      }
+    }
     e.stopPropagation()
     if (e.isComposing || composing) return
     const ed = deps.getEditor()
@@ -540,6 +627,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     dispose: () => {
       disposed = true
       clearBadgeTimer()
+      document.removeEventListener('selectionchange', onSelectionChange)
       offStore?.()
       mo?.disconnect()
       resizeObserver?.disconnect()
