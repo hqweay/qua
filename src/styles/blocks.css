@@ -5820,6 +5820,26 @@
 .marker.marker-face:hover .marker-ico {
   opacity: 0;
 }
+/*
+ * **折叠态块标只留默认圆点**：脸（自定义 `_icon`／借标签图标／结构默认图标）只在展开态
+ * 回答「这是哪一个」；收起后这一行只报「里面还有东西」，与普通折叠点同一形态。
+ * 底盘与阴影由 `.marker::after` 出，镜像外层虚线圈在 `.left::after`，都不动本组。
+ * 选择器直取本行 `.marker`（`> .left > .marker`），折叠行里镜像源的后代块标不跟着变。
+ * 悬停仍让位抓手：`:not(:hover)` 撤销后，基础 `.marker.marker-face::before { opacity: 0 }` 接回。
+ */
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker:is(.marker-face, .marker-query, .marker-schema):not(:hover)::before {
+  opacity: var(--ui-quiet);
+}
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker > .marker-ico {
+  opacity: 0;
+  visibility: hidden;
+}
 /* 投影（源的结果视图）：高度与正文行内体同一条口径——**自然高**（紧凑性归折叠）。
    折叠只藏不卸，而且**只藏面板**：`data-folded` 收起的是「下一层」（结果），
    名字那一行留着 —— 折起来仍认得出这是哪个查询。 */
