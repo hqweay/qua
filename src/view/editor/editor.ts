@@ -496,6 +496,8 @@ export interface ViewOpts {
   embedBodies?: boolean
   /** 这一台编辑器是不是自动镜像的岛且宿主指向页根行（只影响 depth=0 页根行呈现） */
   autoMirrorAliasRoot?: boolean
+  /** 这一台编辑器是不是自动镜像岛（depth=0 源行按镜像根行画块标） */
+  mirrorIsland?: boolean
   /** 展开镜像岛的普通块边界导航：越出岛时交回外层摆放（返回 true = 已处理/停边界） */
   leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /**
@@ -940,6 +942,8 @@ export class BlockEditor {
   readonly embedBodiesAllowed: boolean
   /** 这一台编辑器是不是自动镜像岛（只用于把 depth=0 页根行画成单行内联形态） */
   readonly autoMirrorAliasRoot: boolean
+  /** 这一台编辑器是不是自动镜像岛（depth=0 源行块标只显式脸或圆点） */
+  readonly mirrorIsland: boolean
   log = new CommandLog()
   probe: Probe = {
     isComposing: false,
@@ -1248,6 +1252,7 @@ export class BlockEditor {
     this.embeds = new EmbedBodies(this, o.embedBodies !== false)
     this.embedBodiesAllowed = o.embedBodies !== false
     this.autoMirrorAliasRoot = o.autoMirrorAliasRoot === true
+    this.mirrorIsland = o.mirrorIsland === true
     this.focusSurface = o.focusSurface === true
     this.emptyPlaceholder = o.emptyPlaceholder
     this.embedHostId = o.embedHostId

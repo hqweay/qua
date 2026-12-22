@@ -35,6 +35,7 @@ import {
   displayNameOf,
   codeTextOf,
   embedBodyOf,
+  explicitFaceOfByFind,
   faceOfByFind,
   identityTags,
   isJournal,
@@ -1058,6 +1059,8 @@ export function makeBlockEl(
     autoMirror?: boolean
     /** 这一行是不是「自动镜像的页根行」：紧凑单行、无重复页头/工具按钮/属性摘要 */
     autoMirrorAliasRoot?: boolean
+    /** 这一行是不是自动镜像的根行（普通块镜像岛 depth=0）：块标只画显式图标或圆点 */
+    mirrorRoot?: boolean
     /** 自动镜像目标未在工作集时请求补装（已装/整库无动作） */
     mirrorTargetLoad?: (hostId: string, targetId: string) => void
     /**
@@ -1202,8 +1205,10 @@ export function makeBlockEl(
   const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
   const listPath = rowStyle === 'ol' ? r.listPath : undefined
   const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })
+  const mirrorRootRow = opts.mirrorRoot === true || opts.autoMirrorAliasRoot === true
+  const markerFace = mirrorRootRow ? explicitFaceOfByFind(b, opts.find) : faceOfByFind(b, opts.find)
   // 空行只藏默认圆点：有脸（用户图标／借标签图标）或行样式图例的块标仍回答「这是谁／哪类」
-  const markerQuiet = isQuietMarkerRow(b, { markerText }) && faceOfByFind(b, opts.find) === undefined
+  const markerQuiet = isQuietMarkerRow(b, { markerText }) && markerFace === undefined
   const folded = opts.folded?.[b.id] === true
   // 自动镜像宿主行：标一个属性供样式/镜像块标识别（只有真正解析出目标才呈镜像）
   /**
@@ -1704,6 +1709,7 @@ export function makeBlockEl(
       find: opts.find,
       targetId: markerTargetId,
       handle: true,
+      ...(mirrorRootRow ? { mirrorRoot: true } : {}),
       // 行样式图例：ol 序号／p ¶／h Hn；ul 不给文字（默认圆点）
       ...(markerText !== undefined ? { markerText } : {}),
       // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`

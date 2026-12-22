@@ -13,6 +13,7 @@
 import {
   assetOf,
   colorOfByFind,
+  explicitFaceOfByFind,
   faceOfByFind,
   iconOf,
   identityDotColor,
@@ -52,6 +53,12 @@ export interface MarkerOpts {
    * 编号是这一行在兄弟里的位置，比脸更该常驻。
    */
   markerText?: string
+  /**
+   * **自动镜像根行**：脸只认用户显式 `_icon`（含借主标签的显式脸），不吃结构旗回落。
+   * 无自定义图标时中心保持普通圆点——虚线圈已经说了「这是一面镜像」，
+   * 再叠标签默认 `#`／查询漏斗等结构旗读成第二个身份。
+   */
+  mirrorRoot?: boolean
 }
 
 export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
@@ -99,7 +106,10 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
    * ⚠️ 图标与点互斥（CSS），悬停时都让位给抓手。
    */
   const faceBlock = o.source ?? b
-  let face = faceOfByFind(faceBlock, o.find) ?? (o.source ? iconOf(o.source) : undefined)
+  let face =
+    o.mirrorRoot === true
+      ? explicitFaceOfByFind(faceBlock, o.find)
+      : (faceOfByFind(faceBlock, o.find) ?? (o.source ? iconOf(o.source) : undefined))
   /**
    * **资产子类是 mime 分支**：没有显式脸时用图/书形回答「这是哪类东西」。
    *
@@ -107,7 +117,7 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
    * 同一份字节换个格式（不可能原地换 hash）才换脸。显式 `_icon`／借形仍优先：
    * 用户给的脸比结构信号更具体。库内字节没就绪时不猜 mime（等身体加载再画）。
    */
-  if (face === undefined) {
+  if (o.mirrorRoot !== true && face === undefined) {
     const hash = assetOf(faceBlock)
     const ready = hash === '' || assetViewOf(hash).state === 'ready'
     const icon = ready ? assetFaceIconName(sourceMimeOf(faceBlock)) : undefined

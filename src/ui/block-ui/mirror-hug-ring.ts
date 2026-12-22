@@ -4,8 +4,43 @@
  * 单一真相仍在外层 `mirrorSel`（`data-mirror-selected="1"`，非整行块选区），
  * 这里只通过 `MutationObserver` 微任务同步视觉，不设定时器、不存第二份选区。
  */
-const HUG_PAD_X = 5
-const HUG_PAD_Y = 2
+// 左内距比右内距略小：折叠箭头占位紧贴父级导轨，再大就会让边框压到导轨线上
+const HUG_PAD_LEFT = 3
+const HUG_PAD_X = 4
+const HUG_PAD_Y = 3
+// 选框留在行盒内（不越到相邻行的字/虚线环上），只允许 1px 的盒缘余量
+const HUG_ROW_GAP_Y = 1
+
+interface Box {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+function cssPx(el: Element, name: string, fallback: number): number {
+  const raw = typeof getComputedStyle === 'function' ? getComputedStyle(el).getPropertyValue(name) : ''
+  const n = Number.parseFloat(raw)
+  return Number.isFinite(n) ? n : fallback
+}
+
+/** 文本的可见字面框：Range 量出各行的字盒（页镜像标题是 block 盒，直接量会拿到整行行高） */
+function textRects(el: HTMLElement): Box[] {
+  const out: Box[] = []
+  const push = (r: DOMRect) => {
+    if (r.width > 0 || r.height > 0) out.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
+  }
+  if (typeof document.createRange === 'function') {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    for (const r of Array.from(range.getClientRects())) push(r)
+  }
+  if (out.length === 0) {
+    for (const r of Array.from(el.getClientRects())) push(r)
+    if (out.length === 0) push(el.getBoundingClientRect())
+  }
+  return out
+}
 
 export function createMirrorHugRingEl(): HTMLElement {
   const el = document.createElement('span')
@@ -19,52 +54,82 @@ export function positionMirrorHugRing(hugRing: HTMLElement, row: HTMLElement, co
   const rowRect = row.getBoundingClientRect()
   if (rowRect.width <= 0 || rowRect.height <= 0) return
   const leftCol = row.querySelector<HTMLElement>(':scope > .left')
-  const marker =
-    row.querySelector<HTMLElement>(':scope > .left > .marker') ?? leftCol
+  const leftColRect = leftCol?.getBoundingClientRect()
   const tags = row.querySelector<HTMLElement>(':scope > .blk-flow > .blk-tags')
-  const items: DOMRect[] = []
-  if (marker) {
-    const r = marker.getBoundingClientRect()
-    if (r.width > 0 || r.height > 0) items.push(r)
+  const visual: Box[] = []
+  let minL = Infinity
+  let maxR = -Infinity
+
+  const addVisual = (r: Box): void => {
+    visual.push(r)
+    if (r.left < minL) minL = r.left
+    if (r.right > maxR) maxR = r.right
   }
-  if (contentEl) {
-    for (const r of Array.from(contentEl.getClientRects())) {
-      if (r.width > 0 || r.height > 0) items.push(r)
-    }
-    if (items.length === 0 || (marker && items.length === 1)) {
-      const r = contentEl.getBoundingClientRect()
-      if (r.width > 0 || r.height > 0) items.push(r)
-    }
+
+  // 虚线圈的可见外盒：与 CSS `.left::after` 同一个 token 口径，不是 marker 的整行行盒
+  if (leftCol && leftColRect && leftColRect.width > 0 && leftColRect.height > 0) {
+    const slot = cssPx(leftCol, '--ui-marker-slot', 20)
+    const halo = cssPx(leftCol, '--ui-marker-halo-size', 18)
+    const size = halo + cssPx(leftCol, '--ui-gap-1', 2)
+    const cx = leftColRect.left + slot / 2
+    const cy = leftColRect.top + leftColRect.height / 2
+    addVisual({ left: cx - size / 2, right: cx + size / 2, top: cy - size / 2, bottom: cy + size / 2 })
   }
+
+  // 折叠箭头只在有子块时生成；它最左，选框要把它包进去并与它留缝
+  const fold = row.querySelector<HTMLElement>(':scope > .left > .fold')
+  const foldRect = fold?.getBoundingClientRect()
+  if (foldRect && (foldRect.width > 0 || foldRect.height > 0)) {
+    minL = Math.min(minL, foldRect.left)
+    maxR = Math.max(maxR, foldRect.right)
+  }
+
+  if (contentEl) for (const r of textRects(contentEl)) addVisual(r)
   if (tags) {
     for (const chip of Array.from(tags.querySelectorAll<HTMLElement>(':scope > .tag-chip'))) {
       const r = chip.getBoundingClientRect()
-      if (r.width > 0 || r.height > 0) items.push(r)
+      if (r.width > 0 || r.height > 0) addVisual({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })
     }
   }
-  if (items.length === 0) return
-  let minL = Infinity
+
+  // 页镜像两侧的光标格（head/tail）：空时零推进但仍是可落点，横向必须包住它并留缝
+  for (const cell of Array.from(
+    row.querySelectorAll<HTMLElement>(':scope > .blk-flow > .mirror-head-slot > .mirror-head, :scope > .blk-flow > .mirror-head, :scope > .blk-flow > .mirror-tail-slot > .mirror-tail, :scope > .blk-flow > .mirror-tail'),
+  )) {
+    const r = cell.getBoundingClientRect()
+    if (r.width > 0 || r.height > 0) {
+      minL = Math.min(minL, r.left)
+      maxR = Math.max(maxR, r.right)
+      if ((cell.textContent ?? '') !== '') for (const t of textRects(cell)) addVisual(t)
+    }
+  }
+
+  if (visual.length === 0 || !Number.isFinite(minL) || !Number.isFinite(maxR)) return
   let minT = Infinity
-  let maxR = -Infinity
   let maxB = -Infinity
-  for (const r of items) {
-    if (r.left < minL) minL = r.left
+  for (const r of visual) {
     if (r.top < minT) minT = r.top
-    if (r.right > maxR) maxR = r.right
     if (r.bottom > maxB) maxB = r.bottom
   }
-  // 左缘不越过块标槽左缘：折叠箭头占槽左侧 9px，左内距 5px 会让选框左边线穿进显形的箭头
-  const leftColRect = leftCol?.getBoundingClientRect()
-  const leftFloor = leftColRect && leftColRect.width > 0 ? leftColRect.left : -Infinity
-  const leftEdge = Math.max(minL - HUG_PAD_X, leftFloor)
-  const left = leftEdge - rowRect.left
-  const top = minT - rowRect.top - HUG_PAD_Y
-  const width = Math.max(0, maxR + HUG_PAD_X - leftEdge)
-  const height = Math.max(0, maxB - minT + HUG_PAD_Y * 2)
-  hugRing.style.left = CSS.px(Math.round(left)).toString()
-  hugRing.style.top = CSS.px(Math.round(top)).toString()
-  hugRing.style.width = CSS.px(Math.round(width)).toString()
-  hugRing.style.height = CSS.px(Math.round(height)).toString()
+
+  // 垂直：按可见内容居中，并夹在行盒内（上下各留 2px），不碰相邻行
+  const maxHeight = Math.max(0, rowRect.height - HUG_ROW_GAP_Y * 2)
+  const height = Math.min(maxB - minT + HUG_PAD_Y * 2, maxHeight)
+  const centerY = (minT + maxB) / 2
+  const minTop = rowRect.top + HUG_ROW_GAP_Y
+  const maxTop = rowRect.bottom - HUG_ROW_GAP_Y - height
+  const top = maxTop >= minTop ? Math.min(Math.max(centerY - height / 2, minTop), maxTop) : minTop
+
+  const leftEdge = minL - HUG_PAD_LEFT
+  const rightEdge = maxR + HUG_PAD_X
+  const left = Math.round(leftEdge - rowRect.left)
+  const topPx = Math.round(top - rowRect.top)
+  const width = Math.max(0, Math.round(rightEdge - rowRect.left) - left)
+  const heightPx = Math.max(0, Math.round(height))
+  hugRing.style.left = CSS.px(left).toString()
+  hugRing.style.top = CSS.px(topPx).toString()
+  hugRing.style.width = CSS.px(width).toString()
+  hugRing.style.height = CSS.px(heightPx).toString()
 }
 
 export interface MirrorHostSelectionObserver {

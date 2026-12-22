@@ -256,6 +256,7 @@ export class RenderOps {
       this.tailRows.has(id) ? 1 : 0,
       this.isSubjectRoot(r) ? 1 : 0,
       this.ed.autoMirrorAliasRoot && r.depth === 0 && isAutoMirrorAliasRoot(r.block) ? 1 : 0,
+      this.ed.mirrorIsland && r.depth === 0 ? 1 : 0,
       folded ? 1 : 0,
       bodyFolded ? 1 : 0,
       contextBack ? 1 : 0,
@@ -1996,6 +1997,7 @@ export class RenderOps {
         embedBody: (b, into) => this.ed.embeds.attach(b, into),
         autoMirror: this.ed.embedBodiesAllowed,
         autoMirrorAliasRoot: this.ed.autoMirrorAliasRoot && r.depth === 0 && isAutoMirrorAliasRoot(r.block),
+        mirrorRoot: this.ed.mirrorIsland && r.depth === 0,
         ...(this.ed.events.mirrorTargetLoad ? { mirrorTargetLoad: this.ed.events.mirrorTargetLoad } : {}),
       // 代码块的 CM6 岛：与露面身体共用同一张登记/回收表
       codeBody: (b, into) => this.ed.embeds.attachCodeBody(b, into),

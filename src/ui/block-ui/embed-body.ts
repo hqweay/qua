@@ -349,6 +349,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     // 深度 1：这一份装载里不再展开露面块（构造性截断）
     embedBodies: false,
     ...(autoPage ? { autoMirrorAliasRoot: true } : {}),
+    ...(auto ? { mirrorIsland: true } : {}),
     leaveEmbedEdge: leaveMirrorIsland,
     // 镜像的根是源块：根不能搬/并出这棵子树（外层兄弟不在这一屏里）
     structuralScope: 'roots',

@@ -148,6 +148,8 @@ export interface EditableBlockDeps {
    * 自动镜像岛指向别名根行（页面/标签）：只收紧该根行并隐藏重复页头、工具按钮与属性摘要。
    */
   autoMirrorAliasRoot?: boolean
+  /** 自动镜像岛：depth=0 源行块标只画用户显式图标，无则普通圆点（不叠标签默认 #） */
+  mirrorIsland?: boolean
   /** 展开镜像岛的普通块边界导航：越出岛交回外层摆放 */
   leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /** 面包屑的就地展开／逐层收起（省略则事件层退回 focusBlock） */
@@ -313,6 +315,7 @@ export class EditableBlock {
       },
       ...(this.deps.embedBodies === false ? { embedBodies: false } : {}),
       ...(this.deps.autoMirrorAliasRoot === true ? { autoMirrorAliasRoot: true } : {}),
+      ...(this.deps.mirrorIsland === true ? { mirrorIsland: true } : {}),
       ...(this.deps.embedHostId ? { embedHostId: this.deps.embedHostId } : {}),
       ...(this.deps.leaveEmbedEdge ? { leaveEmbedEdge: this.deps.leaveEmbedEdge } : {}),
       ...(this.deps.structuralScope ? { structuralScope: this.deps.structuralScope } : {}),
