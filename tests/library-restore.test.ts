@@ -37,7 +37,7 @@ process.on('exit', () => {
 /** 建一个库，往里写一行可辨认的内容，返回 { dir, id } */
 function makeLibrary(root: string, id: string, marker: string): { dir: string; id: string } {
   const dir = join(root, 'repos', id)
-  const opened = openSession(dir, { expectId: id, deviceId: 'dev-test' })
+  const opened = openSession(dir, { expectId: id })
   assert.equal(opened.status, 'ok', `建库失败：${JSON.stringify(opened)}`)
   const s = opened.session!
   s.db.prepare('insert or replace into settings (key, value) values (?, ?)').run('marker', marker)
@@ -146,7 +146,7 @@ test('restoreFromBackup：**不改库身份**——manifest 与 meta.library_id 
   assert.equal(metaId, id, '恢复不许把 meta.library_id 换成快照里的值')
 
   // 重新打开仍然过身份三方对照（manifest vs meta vs 目录名）
-  const reopened = openSession(dir, { expectId: id, deviceId: 'dev-test' })
+  const reopened = openSession(dir, { expectId: id })
   assert.equal(reopened.status, 'ok', `恢复后应能正常打开：${JSON.stringify(reopened)}`)
   if (reopened.status === 'ok') reopened.session.close()
 })

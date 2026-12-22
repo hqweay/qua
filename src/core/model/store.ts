@@ -1204,7 +1204,7 @@ export class BlockStore {
    * 整体换库：换数组引用，清 undo，通知所有视图（source 不传）。
    *
    * ⚠️ 这是**今天唯一**还会「整片换掉森林」的路径 —— 而它天然跨库，不产 op 是对的
-   *    （`op_log` 记的是「这个库里发生了什么」，换库不是这个库里的一次编辑）。
+   *    （op 记的是「这个库里发生了什么」，换库不是这个库里的一次编辑）。
    *    撤销/重做曾走同一条路（`JSON.parse` + `splice`），现在改走 `diff`+`applyOps`。
    */
   reset(blocks: Block[]): void {

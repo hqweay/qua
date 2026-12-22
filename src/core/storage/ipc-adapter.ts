@@ -98,17 +98,11 @@ export interface LibraryBridge {
   newLibrary?(name: string): Promise<unknown>
   /** 选一个已有库目录并登记/打开（「加入已有库…」） */
   pickOpenLibrary?(): Promise<unknown>
-  /**
-   * 落一批行写入 ＋（可选）这一批的变更流。
-   *
-   * `oplog` 与 `writes` 必须落在**同一个事务**里：分开写会在崩溃时重号（幂等失效）
-   * 或跳号（对端水位出现空洞），而 `op_log` 的两条性质都建立在这条上。
-   */
+  /** 落一批行写入（增量或整份替换；编码归渲染层） */
   save(
     writes: unknown[],
     opts?: {
       replace?: boolean
-      oplog?: { at: number; opJson: string }[]
       derived?: boolean
       plans?: readonly unknown[]
       snapshotRoots?: readonly string[]
@@ -396,14 +390,8 @@ export function createIpcAdapter(bridge: LibraryBridge): StoragePort {
       const run = async (): Promise<SaveResult> => {
         try {
           const writes: RowWrite[] = batch.writes ?? []
-          /**
-           * **变更流随行写入一起发**：主进程把它们与行写入放进**同一个事务**
-           * （分开写会在崩溃时重号或跳号，而 `op_log` 的幂等与水位都建立在这条上）。
-           */
-          const oplog = batch.oplog?.map((op) => ({ at: op.at, opJson: JSON.stringify(op) })) ?? []
           const r = (await bridge.save(writes, {
             replace: batch.replace === true,
-            oplog,
             plans: batch.plans ?? [],
             ...(batch.snapshotRoots !== undefined ? { snapshotRoots: batch.snapshotRoots } : {}),
             ...(batch.snapshotAll === true ? { snapshotAll: true } : {}),

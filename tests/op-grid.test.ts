@@ -48,7 +48,7 @@ test('格网：`Op` 只有 block／prop／anno 三种（`alias`／`list` 不许�
     assert.equal(
       new RegExp(`e:\\s*'${dead}'`).test(types),
       false,
-      `\`Op\` 里不该再有 \`e: '${dead}'\`：同一个格两种地址 ⇒ 重放顺序决定结果，而 op_log 是不可逆历史`,
+      `\`Op\` 里不该再有 \`e: '${dead}'\`：同一个格两种地址 ⇒ 重放顺序决定结果`,
     )
   }
 })

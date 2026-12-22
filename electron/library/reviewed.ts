@@ -93,8 +93,7 @@ class Conflict extends Error {
 
 export function commitReviewed(s: RepoSession, request: ReviewedWrite): ReviewedResult {
   if (request?.libraryId !== s.id || typeof request.key !== 'string' || !/^[a-f0-9-]{32,36}$/i.test(request.key)
-    || !Array.isArray(request.writes) || !request.writes.length || !Array.isArray(request.oplog)
-    || !request.oplog.length || !request.oplog.every(op => Number.isFinite(op?.at) && typeof op.opJson === 'string')
+    || !Array.isArray(request.writes) || !request.writes.length
     || !Array.isArray(request.snapshotRoots) || !request.snapshotRoots.every(id => typeof id === 'string')
     || !validRows(request.before) || !validRows(request.after)) {
     return { status: 'failed' }
@@ -112,7 +111,6 @@ export function commitReviewed(s: RepoSession, request: ReviewedWrite): Reviewed
     if ([...approved.keys()].some(id => !expected.has(id))) return { status: 'failed' }
     const final = new Map([...expected, ...approved])
     saveContent(s, request.writes, {
-      oplog: request.oplog,
       snapshotRoots: request.snapshotRoots,
       review: {
         beforeWrite: () => {

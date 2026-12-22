@@ -52,7 +52,7 @@ export interface SearchResult {
 
 /** 只取搜索需要的那一格桥面（`LibraryBridge` 的子集，测试可以只实现它） */
 export interface SearchBridge {
-  save(writes: unknown[], opts?: { replace?: boolean; oplog?: unknown[]; derived?: boolean }): Promise<unknown>
+  save(writes: unknown[], opts?: { replace?: boolean; derived?: boolean }): Promise<unknown>
   search?(match: string | readonly (readonly string[])[], limit: number, offset?: number): Promise<unknown>
 }
 

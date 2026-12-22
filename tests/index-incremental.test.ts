@@ -513,7 +513,7 @@ test('store 的钩子：位置行与计划随内容行进同一批（计划的�
     '位置行必须与内容行同一批',
   )
   assert.deepEqual(batch.plans, [{ p: 'dropSubtree', prefix: '/2/', root: 'x' }], '计划随批发出')
-  assert.equal((batch.oplog ?? []).length, 1, '变更流仍是这一批的 op')
+  assert.equal(batch.ops.length, 1, '批次仍携带这一批的 op')
 })
 
 /* ------------------------------------------------------------ ⑫ 部分装载（工作集） */

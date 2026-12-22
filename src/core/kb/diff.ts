@@ -3,8 +3,8 @@
  *
  * ## 一句话
  *
- * 状态是日志的 fold。`op_log` 里的每一格都是**绝对写入**，所以
- * `replay(ops)` 能从空森林重建整库；数据库行只是这份 fold 的物化视图。
+ * 状态是 op 的 fold。每一格都是**绝对写入**，所以
+ * `replay(ops)` 能从空森林重建整棵森林；模型与行表只是这份代数的物化视图。
  *
  * ## 为什么一条 op 里可以带多个「块级格」
  *
@@ -417,7 +417,7 @@ export function diffTouched(touched: Iterable<TouchedBlock>): Op[] {
  *    抛错而不是静默落到顶层（静默会让一棵子树长到错的地方，且不报错）。
  *
  * @param forest 要改的森林（原地改）
- * @param ops    `diff`／`diffTouched` 的输出，或 `op_log` 里的历史
+ * @param ops    `diff`／`diffTouched` 的输出，或历史 op 序列
  * @param lookup 可选的按 id 读面（**含软删**）。给了就只按批里出现的 id 问，
  *               不再摊平整库 —— 撤销一次单块编辑的 ⌘Z 靠它从 O(整库) 变成 O(动过的块)。
  *               必须是**同一份森林**的索引；批内新建的块由本地表接住，不依赖它。

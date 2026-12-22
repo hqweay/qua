@@ -18,7 +18,6 @@ import { createWorkspaceStore } from '../src/core/storage/index.ts'
 import { WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
 import type { ReviewedWrite } from '../src/core/storage/library-reads.ts'
 import { openSession, saveContent, readBlocks } from '../electron/library/session.ts'
-import { readSeq } from '../electron/library/sqlite.ts'
 import { commitReviewed, reviewedReceipt } from '../electron/library/reviewed.ts'
 
 function sample(n = 30) {
@@ -63,7 +62,7 @@ function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'qua-review-'))
   const id = libraryId()
   function open() {
-    const r = openSession(dir, { expectId: id, deviceId: 'test-device' })
+    const r = openSession(dir, { expectId: id })
     assert.equal(r.status, 'ok')
     return r.session
   }
@@ -124,10 +123,7 @@ test('30 个源块含重复镜像与同名字段，逐项证据对应，整批�
   assert.equal(f.items[0]!.props?.[f.check.id], false)
   assert.equal(f.items[0]!.props?.[f.text.id], '')
   assert.equal(f.blocks.undoStack.depth(), 1)
-  const seq = readSeq(f.session().db)
-  assert.ok(seq > 30)
   assert.equal(commitReviewed(f.session(), f.requests[0]!).status, 'committed')
-  assert.equal(readSeq(f.session().db), seq)
   assert.equal(await result.undo(), true)
   assert.deepEqual(f.disk(), before)
   f.restart()
@@ -150,33 +146,29 @@ test('第二个写者改原文或字段时数据库拒绝整批，内存与撤�
   assert.equal(f.disk().get(b.id)?.props?.[f.duration.id], 12)
 })
 
-test('第十个块的写入报错，库行、日志、回执、撤销和内存全部不变', async t => {
+test('第十个块的写入报错，库行、回执、撤销和内存全部不变', async t => {
   const f = fixture(t)
   const before = f.disk()
   f.session().db.exec("create trigger fail_write before insert on BlockProperty when new.block = '" + f.ids[9] + "' begin select raise(abort, 'fault'); end")
   assert.equal((await f.apply()).status, 'failed')
-  assert.equal(readSeq(f.session().db), 0)
   assert.deepEqual(f.disk(), before)
   assert.equal(f.blocks.undoStack.depth(), 0)
   assert.ok(f.items.every(b => !tagIdsOf(b).length))
   assert.equal(reviewedReceipt(f.session(), f.requests[0]!).status, 'unknown')
 })
 
-test('SQLite 静默漏写一格时，事务内回读拒签，已经执行的行和操作日志一并回滚', async t => {
+test('SQLite 静默漏写一格时，事务内回读拒签，已经执行的行一并回滚', async t => {
   const f = fixture(t)
   const before = f.disk()
   f.session().db.exec("create trigger ignore_cell before insert on BlockProperty when new.block = '" +
     f.ids[9] + "' and new.name = '" + f.duration.id + "' begin select raise(ignore); end")
   assert.equal((await f.apply()).status, 'failed')
   assert.deepEqual(f.disk(), before)
-  assert.equal(readSeq(f.session().db), 0)
   assert.equal(f.blocks.undoStack.depth(), 0)
   assert.equal(reviewedReceipt(f.session(), f.requests[0]!).status, 'unknown')
 })
 
 for (const [table, condition] of [
-  ['op_log', 'new.seq = 3'],
-  ['meta', "new.key = 'seq'"],
   ['meta', "new.key = 'saved_at'"],
   ['settings', "new.key like 'reviewed/%'"],
   ['BlockRelation', '1'],
@@ -200,8 +192,6 @@ for (const [table, condition] of [
     const db = f.session().db
     db.exec('create trigger skip_row before insert on ' + table + ' when ' + condition + ' begin select raise(ignore); end')
     assert.equal((await f.apply()).status, 'failed')
-    assert.equal(readSeq(db), 0)
-    assert.equal(db.prepare('select 1 from op_log limit 1').get(), undefined)
     assert.equal(reviewedReceipt(f.session(), f.requests[0]!).status, 'unknown')
     assert.deepEqual(f.disk(), before)
     assert.equal(f.blocks.undoStack.depth(), 0)
@@ -232,7 +222,6 @@ test('不完整的前后值、额外写入和事务内被修改的锁行都拒�
   assert.equal(commitReviewed(session, request).status, 'failed')
   assert.deepEqual(readBlocks(session, [f.tag.id, f.unrelated.id]), original)
   assert.deepEqual(f.disk(), before)
-  assert.equal(readSeq(session.db), 0)
   assert.equal(reviewedReceipt(session, request).status, 'unknown')
 })
 
@@ -277,7 +266,6 @@ test('断线且无法核对时只发一次写，未知不能显示成功或自�
   assert.equal((await f.apply()).status, 'unknown')
   assert.deepEqual(calls, [false, true])
   assert.equal(f.blocks.undoStack.depth(), 0)
-  assert.equal(readSeq(f.session().db), 0)
 })
 
 test('撤权、失效定义、空批次、等待落盘期间的编辑均不能提交', async t => {
@@ -397,7 +385,6 @@ test('准备索引时原文变动，紧邻提交的复核使整批失效', async
   })
   assert.deepEqual(await f.apply(), { status: 'conflict', ids: [f.ids[2]] })
   assert.equal(f.requests.length, 0)
-  assert.equal(readSeq(f.session().db), 0)
 })
 
 test('批改后同步改值，即使编辑器没有更新撤销栈，卡片也不能回退这次手填', async t => {

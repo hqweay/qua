@@ -1,26 +1,9 @@
 /**
- * `op_log` 的**写入时机**：现在它接了。
+ * `op_log` 已退场（DB schema v30）：零生产读者的只写历史，每次落盘多一次写放大。
  *
- * ## 判据的历史
- *
- * 这条断言曾经是**负向**的（「生产路径上不许有写入者」），理由是：
- * 撤销/重做与冷启动物化**不产 op** ⇒ 此刻写进去的日志只有结构变更，
- * 而 append-only 日志里的空洞与「那段时间什么都没发生」**无法区分** ——
- * 半截历史比没有历史更糟。
- *
- * ## 现在为什么能接
- *
- * 三个缺口都销了（撤销改走 `diff`+`applyOps`、冷启动物化走事务、换库天然跨库不混流）：
- * **所有让库变化的路径都产 op**。于是这条断言翻面成**正向**的，
- * 但它仍然是一条**静态**断言 —— 它拦的是「有人又加第二条写入路径」。
- *
- * ## 现在钉什么
- *
- * | # | 断言 | 反证方式 |
- * |---|---|---|
- * | ① | 生产代码里**恰好一个**写入者（`applyRowWrites` 内部那一条） | 在 `windows.ts` 的 save handler 里再调一次 `appendLocalOps`，本条红 |
- * | ② | 表在、形状对（PK `(device_id, seq)` 是幂等的来源） | 改 DDL 的 PK，本条红 |
- * | ③ | 变更流与行写入**同一个事务**（分开写会重号或跳号） | 把 `appendLocalOpsInner` 移出 `inTransaction`，本条红 |
+ * 这条闸守两件事：
+ *   ① 建表脚本与生产写路径不许再把表长回来（否则「零读者」的历史会静默复活）；
+ *   ② 行写入本身的单事务纪律不许退化（op_log 删了，事务还在）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -49,42 +32,23 @@ function productionSources(): Map<string, string> {
   return out
 }
 
-/** 唯一允许写 `op_log` 的文件（行写入与变更流同事务的那个） */
-const ONLY_WRITER = 'electron/library/sqlite.ts'
-
-test('op_log：生产路径上**恰好一个**写入者（多一个就是第二份历史）', () => {
+test('op_log：建表脚本与生产写路径不许再把它长回来', () => {
+  const schema = readFileSync(join(ROOT, 'electron/library/schema.ts'), 'utf8')
+  assert.equal(/create table if not exists \$\{DB_TABLES\.opLog\}/.test(schema), false, 'schema 不许再建 op_log 表')
+  assert.equal(/DB_TABLES\.opLog/.test(schema), false, 'schema 不许再引用 opLog')
   const hits: string[] = []
   for (const [file, body] of productionSources()) {
-    if (file === ONLY_WRITER) continue
-    for (const name of ['appendLocalOps', 'appendLocalOpsInner', 'appendOp']) {
-      if (new RegExp(`\\b${name}\\s*\\(`).test(body)) hits.push(`${file} 调用了 ${name}`)
-    }
-    // 直接写表的也算（绕过函数更该拦）
-    if (/insert\s+(or\s+ignore\s+)?into\s+op_log/i.test(body)) hits.push(`${file} 直接写 op_log 表`)
+    if (file === 'electron/library/migrations.ts') continue
+    if (/insert\s+(or\s+ignore\s+)?into\s+op_log/i.test(body)) hits.push(`${file} 写了 op_log`)
+    if (/\bDB_TABLES\.opLog\b/.test(body)) hits.push(`${file} 引用了 DB_TABLES.opLog`)
   }
-  assert.deepEqual(
-    hits,
-    [],
-    `op_log 的写入者只能有一个（${ONLY_WRITER} 的行写入路径）：${hits.join('；')}`,
-  )
+  assert.deepEqual(hits, [], `生产路径不许再写 op_log：${hits.join('；')}`)
 })
 
-test('op_log：表在、形状对（PK(device_id, seq) 是幂等的来源）', () => {
-  const sql = readFileSync(join(ROOT, 'electron/library/schema.ts'), 'utf8')
-  assert.match(sql, /create table if not exists \$\{DB_TABLES\.opLog\}/, '表要建好：形状定下来是「现在就能定」的全部理由')
-  assert.match(sql, /primary key \(device_id, seq\)/, 'PK(device_id, seq) 是幂等的来源')
-  assert.match(sql, /op_json text not null/, '整条 op 存 JSON（不拆列：拆列等于把 op 形状再钉一次）')
-})
-
-test('op_log：变更流与行写入**同一个事务**（分开写会重号或跳号）', () => {
+test('op_log 退场后：行写入本身仍是单事务', () => {
   const sql = readFileSync(join(ROOT, 'electron/library/sqlite.ts'), 'utf8')
-  // `applyRowWrites` 的 inTransaction 里既要写行、也要追加 op
   const fn = sql.slice(sql.indexOf('export function applyRowWrites'))
   const body = fn.slice(0, fn.indexOf('\n}\n') + 3)
   assert.match(body, /inTransaction\(db, \(\) => \{/, '行写入要在一个事务里')
-  assert.match(body, /appendLocalOpsInner\(/, '变更流要在**同一个**事务里追加（不是嵌套开事务）')
-  assert.ok(
-    body.indexOf('inTransaction') < body.indexOf('appendLocalOpsInner'),
-    '追加必须在事务内（顺序写反就是「事务外写日志」）',
-  )
+  assert.ok(body.indexOf('inTransaction') < body.indexOf('runWrite'), '行写入必须在事务内')
 })

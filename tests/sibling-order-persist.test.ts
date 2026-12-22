@@ -131,7 +131,7 @@ test('撤销移动必须还原 ord：不与目标层兄弟撞号，冷重开顺�
     const afterInsertIds = childIds(store.blocks, parentId)
     const divOrdAfterInsert = findBlock(store.blocks, div.id)!.ord!
 
-    // 缩进到 task-1 下再撤销（真实 op_log 中出现无 ord 的撤销 op）
+    // 缩进到 task-1 下再撤销（真实历史中出现无 ord 的撤销 op）
     const mov = kb.tx((tx) => tx.move(div.id, '0-task-1', 1))
     store.record(mov.undo, null, 'structural', 2000)
     commitOps(dbPath, store.blocks, mov.ops)

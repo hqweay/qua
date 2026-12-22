@@ -49,7 +49,7 @@ function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'qua-permission-'))
   const id = libraryId()
   const session = (() => {
-    const opened = openSession(dir, { expectId: id, deviceId: 'test-device' })
+    const opened = openSession(dir, { expectId: id })
     assert.equal(opened.status, 'ok')
     return opened.session
   })()

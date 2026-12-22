@@ -109,7 +109,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | 5 | 授权/审计不入 KB 表；绑定入 KB | 无表结构可查 | **内核** |
 | 6 | ID 同型（32-hex UUIDv7） | 静态只能证明函数在 | **内核**（单测口径） |
 | 7 | 三寄存器存在、无单一 `hlc` 列 | 无 migration 可查 | **内核** |
-| 8 | 写事务必产 op-log 批 | 无事务层可查 | **内核** |
+| 8 | ~~写事务必产 op-log 批~~ | 已退场（DB v30 删 `op_log`；由 `tests/op-log-timing.test.ts` 守「不许长回来」） | **退场** |
 | 9 | 机器面白名单收在命名空间：`expose.http` 只有 `core.api/*` 能带（且其清单齐全） | `arch-check` `[9]`（双向对账；反证两向都红过） | **跑** |
 | 10 | 派生索引可全量重建且与增量逐字节一致 | 那本质是集成测试 | **内核** |
 | 11 | 不得有裸中文字符串（i18n） | `arch-check` `[11]` | **跑** |
@@ -402,7 +402,7 @@ Playwright 的 `emulateMedia({ colorScheme })` 真跑（真 Chrome 里 `data-the
 | 5 | 授权/审计不入 KB 表；绑定入 KB | 这是**表结构**事实（哪张表放什么）：库表已在 `src/core/storage/db-rows.ts` 定死；静态检查不覆盖表语义，归运行时与 schema 断言。 |
 | 6 | ID 同型（32-hex UUIDv7） | 运行时/单测口径；静态只能证明 `uuidv7Hex()` 在，证明不了每个落库 id 同型。 |
 | 7 | 三寄存器存在、无单一 `hlc` 列 | 库已落地（`PRAGMA user_version` 16），寄存器是 migration 里的事实；静态检查证明不了列形状，归运行时/单测口径。 |
-| 8 | 写事务必产 op-log 批 | 现在**正文改动已经产 op**（`tx.patch` 报 `block.upsert{content}`），但**整份替换不产**（撤销/重做、换库、冷启动物化今日）⇒ append-only 日志里那一段是空洞。接的判据是「所有让库变化的路径都产 op」；`tests/op-log-timing.test.ts` 把「还没接」钉成负向断言。 |
+| 8 | ~~写事务必产 op-log 批~~ | **已退场（DB v30）**：`op_log` 零生产读者、只写不读且无限增长，删表并清 `meta.seq`；`tests/op-log-timing.test.ts` 改为守「建表脚本与生产写路径不许再把它长回来」。 |
 | 9 | ~~未 `expose` 的命令不出现在 HTTP／MCP／CLI 面~~ | **已激活（2026-12-09）**：HTTP 基座落地，白名单由 `arch-check` `[9]` 双向对账（见 §1 第 9 条）；MCP／CLI 面仍未起，其子面届时同法扩格。 |
 | 10 | 派生索引可全量重建且与增量逐字节一致 | FTS 派生表已落地并有逐字节一致性断言；这条本质是集成测试，不进静态门禁——由 `tests/derived-*` 与 FTS 相关单测覆盖，此处只记「不进 `arch-check`」的原因。 |
 

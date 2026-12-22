@@ -20,17 +20,12 @@ import { DB_CONTENT_TABLES, DB_SCHEMA_VERSION, DB_TABLES, META_KEYS } from '../s
 import { mkBlock } from '../src/core/model/model.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
-import { diff, forestFingerprint, replay } from '../src/core/kb/diff.ts'
-import type { Op } from '../src/core/kb/types.ts'
 import { rowWritesFor, rowsToWorkspace, workspaceToRowWrites, type StoredWorkspace } from '../src/core/storage/db-rows.ts'
 import {
-  appendOp,
-  appendLocalOps,
   applyRowWrites,
   hasContent,
   openLibraryDb,
   readContentRows,
-  readSeq,
   replaceContentRows,
   searchFts,
   type RowWrite,
@@ -203,7 +198,7 @@ test('v17 → v18：检索文档多两路来源 ⇒ 只作废索引（含子串�
  * 用一张手写的 v18 表钉住三件事：
  *   ① 内容/父指针原样，`left` 列消失、`ord` 列出现；
  *   ② 每层顺序等于旧装载器的 `chainOrder`（链头按 id、悬空与分叉当链头）；
- *   ③ `op_log` 丢掉（旧 op 带 `prev`，留着与新落盘形状对不上），派生层打回 pending。
+ *   ③ 旧 `op_log` 表在迁移到 v30 时删掉、`meta.seq` 清掉，派生层打回 pending。
  */
 test('v18 → v19：`left` 链折成 `ord`，内容与库级 meta 原样（升级不许丢块）', () => {
   const file = tmpDb()
@@ -240,7 +235,9 @@ test('v18 → v19：`left` 链折成 `ord`，内容与库级 meta 原样（升�
   put.run('r2', '["r2"]', null, 'r1')
   db.exec(`drop table ${DB_TABLES.block}_new`)
   writeMeta(db, META_KEYS.name, '我的库')
-  db.prepare(`insert into ${DB_TABLES.opLog} (device_id, seq, at, op_json) values ('d', 1, 1, '{}')`).run()
+  db.exec('create table op_log (device_id text not null, seq integer not null, at integer not null, op_json text not null, primary key (device_id, seq))')
+  db.exec(`insert into op_log (device_id, seq, at, op_json) values ('d', 1, 1, '{}')`)
+  writeMeta(db, 'seq', '1')
   db.exec('pragma user_version = 18')
   db.close()
 
@@ -260,12 +257,10 @@ test('v18 → v19：`left` 链折成 `ord`，内容与库级 meta 原样（升�
     (out.prepare(`select id from ${DB_TABLES.block} where parent is ? order by ord collate binary, id`).all(parent) as { id: string }[]).map((x) => x.id)
   assert.deepEqual(lay('p'), ['c1', 'c2', 'c3', 'c4', 'c5'], '层内顺序必须与旧读法一致')
   assert.deepEqual(lay(null), ['r1', 'r2'], '顶层顺序必须与旧读法一致')
-  const opLog = out.prepare(`select name from sqlite_master where type='table' and name='${DB_TABLES.opLog}'`).all() as { name: string }[]
-  assert.equal(opLog.length, 1, '旧 op_log 要作废，但表必须重建（否则第一次保存撞 no such table）')
-  const opRows = out.prepare(`select count(*) as c from ${DB_TABLES.opLog}`).all() as { c: number }[]
-  assert.equal(opRows[0]!.c, 0, '重建的 op_log 必须是空的（旧 op 已作废）')
-  const seq = out.prepare(`select value from ${DB_TABLES.meta} where key = ?`).all(META_KEYS.seq) as { value: string }[]
-  assert.equal(seq.length, 0, '序号水位必须清掉（旧 op 已作废）')
+  const opLog = out.prepare(`select name from sqlite_master where type='table' and name='op_log'`).all() as { name: string }[]
+  assert.equal(opLog.length, 0, 'v30 迁移删掉 op_log 表')
+  const seq = out.prepare(`select value from ${DB_TABLES.meta} where key = 'seq'`).all() as { value: string }[]
+  assert.equal(seq.length, 0, 'v30 迁移清掉 meta.seq')
   out.close()
 })
 
@@ -395,7 +390,7 @@ test('v19 → v20：同步簿记两表被建出来，内容一个字节不动', 
   const first = openLibraryDb(file, { target: 19 })
   assert.equal(first.status, 'created')
   const db = first.db!
-  applyRowWrites(db, [blockRow('keep', { content: JSON.stringify([{ t: 'text', v: '要保留' }]) })], { deviceId: 'dev' })
+  applyRowWrites(db, [blockRow('keep', { content: JSON.stringify([{ t: 'text', v: '要保留' }]) })])
   db.close()
 
   const r = openLibraryDb(file)
@@ -576,9 +571,9 @@ test('负向断言：`created` 只建空表，不写任何块行（seed 是调�
   db.close()
 })
 
-/* ------------------------------------------------------------ 形状：内容四张表 ＋ 库级三张 */
+/* ------------------------------------------------------------ 形状：内容四张表 ＋ 库级表 */
 
-test('当前 schema 的表形状：四张内容表 ＋ settings／meta／op_log／assets ＋ FTS 两表 ＋ 子串索引 ＋ 派生三表 ＋ 同步簿记九表（没有 blob 表）', () => {
+test('当前 schema 的表形状：四张内容表 ＋ settings／meta／assets ＋ FTS 两表 ＋ 子串索引 ＋ 派生三表 ＋ 同步簿记九表（没有 op_log / blob 表）', () => {
   const file = tmpDb()
   const r = openLibraryDb(file)
   const db = r.db!
@@ -600,7 +595,6 @@ test('当前 schema 的表形状：四张内容表 ＋ settings／meta／op_log�
       DB_TABLES.blockRelation,
       DB_TABLES.list,
       DB_TABLES.meta,
-      DB_TABLES.opLog,
       DB_TABLES.property,
       DB_TABLES.settings,
       DB_TABLES.syncCellVersion,
@@ -744,181 +738,43 @@ test('FTS 行：clear 清空整表（重建索引的第一步），map 也一起
   db.close()
 })
 
-/* ------------------------------------------------------------ A4：序号与幂等 */
+/* ------------------------------------------------------------ 行写入事务回滚 */
 
-test('A4：同一 (device_id, seq) 重放两次 ⇒ 一行、效果与一次相同（主键即幂等）', () => {
+test('行写入失败 ⇒ 整批回滚（不留半批）', () => {
   const file = tmpDb()
   const r = openLibraryDb(file)
   const db = r.db!
-  const dev = 'a'.repeat(32)
-  const op = JSON.stringify({ e: 'block', id: 'b1', op: 'delete', at: 1 })
-
-  appendOp(db, { deviceId: dev, seq: 1, at: 1, opJson: op })
-  appendOp(db, { deviceId: dev, seq: 1, at: 1, opJson: op })
-
-  const rows = db.prepare('select count(*) as n from op_log where device_id = ? and seq = ?').all(dev, 1) as { n: number }[]
-  assert.equal(rows[0]!.n, 1, '同一 (device_id, seq) 只能有一行：重发天然幂等')
-  db.close()
-})
-
-test('A4：seq 水位随写入推进，且落库不跳号（跳号会让对端水位出现空洞）', () => {
-  const file = tmpDb()
-  const r = openLibraryDb(file)
-  const db = r.db!
-  assert.equal(readSeq(db), 0, '新库的序号从 0 起')
-
-  const n = appendLocalOps(db, 'a'.repeat(32), [{ at: 1, opJson: '{"e":"x"}' }, { at: 2, opJson: '{"e":"y"}' }])
-  assert.equal(n, 2)
-  assert.equal(readSeq(db), 2, '两批写入之后水位必须是 2')
-
-  const seqs = (db.prepare('select seq from op_log order by seq').all() as { seq: number }[]).map((x) => x.seq)
-  assert.deepEqual(seqs, [1, 2], `序号必须从 1 连续，实际：${seqs.join(',')}`)
-  db.close()
-})
-
-test('A4：seq 与 op_log 在同一事务里 —— 撞主键时水位不许前进', () => {
-  const file = tmpDb()
-  const r = openLibraryDb(file)
-  const db = r.db!
-  const dev = 'a'.repeat(32)
-  appendLocalOps(db, dev, [{ at: 1, opJson: '{"e":"ok"}' }])
-  assert.equal(readSeq(db), 1)
-
-  // 从 0 起算 ⇒ 下一条还是 seq=1 ⇒ 撞主键 ⇒ 整批不落、水位不动
-  const n = appendLocalOps(db, dev, [{ at: 9, opJson: '{"e":"dup"}' }], { startSeq: 0 })
-  assert.equal(n, 0, '撞主键的那一条必须整体不落')
-  assert.equal(readSeq(db), 1, '水位不许因为一次失败的批而前进（跳号会让对端出现空洞）')
-  db.close()
-})
-
-test('A4：op_log 的列形状是契约（device_id/seq/at/op_json，PK 两列）', () => {
-  const file = tmpDb()
-  const r = openLibraryDb(file)
-  const db = r.db!
-  const cols = (db.prepare('pragma table_info(op_log)').all() as { name: string; pk: number }[]).map((c) => `${c.name}:${c.pk}`)
-  db.close()
-  assert.deepEqual(cols, ['device_id:1', 'seq:2', 'at:0', 'op_json:0'], `op_log 的列与主键是契约，实际：${cols.join(' ')}`)
-})
-
-/* ------------------------------------------------------------ S4：变更流接了 */
-
-/**
- * **每一批行写入都有对应的 op 行**（同一个事务）。
- *
- * 这是 `op_log` 接上生产写入之后的最小可判定验收：不是「表里有行」，
- * 而是「**每一批**落盘都有一条账」—— 前者在有空洞时照样绿。
- */
-test('S4：一批行写入 ＋ 变更流 ⇒ 同一个事务，op_log 与水位一起前进', () => {
-  const file = tmpDb()
-  const r = openLibraryDb(file)
-  const db = r.db!
-  const dev = 'b'.repeat(32)
-
-  const ops = [
-    { at: 11, opJson: JSON.stringify({ e: 'block', id: 'b1', op: 'upsert', value: { content: [] }, at: 11 }) },
-    { at: 12, opJson: JSON.stringify({ e: 'prop', block: 'b1', name: '_icon', op: 'set', value: 'x', at: 12 }) },
-  ]
-  applyRowWrites(db, [blockRow('b1')], { deviceId: dev, oplog: ops })
-
-  const rows = db.prepare('select seq, at, op_json from op_log where device_id = ? order by seq').all(dev) as {
-    seq: number
-    at: number
-    op_json: string
-  }[]
-  assert.equal(rows.length, 2, '两批 op ⇒ 两行账（每一批落盘都有对应记录）')
-  assert.deepEqual(rows.map((x) => x.seq), [1, 2], '序号连续')
-  assert.equal(readSeq(db), 2, '水位与 op_log 一起前进')
-  assert.equal(JSON.parse(rows[0]!.op_json).id, 'b1', 'op_json 存的是那条 op 本身（不拆列）')
-  db.close()
-})
-
-test('S4：行写入失败 ⇒ 变更流也不落（同一个事务，不能留半批）', () => {
-  const file = tmpDb()
-  const r = openLibraryDb(file)
-  const db = r.db!
-  const dev = 'c'.repeat(32)
-
   // 一条会失败的写入：update 匹配不到行 ⇒ 抛错（见 `runWrite`）
   const bad = { table: 'Block' as const, op: 'update' as const, key: { id: '不存在' }, values: { content: '[]' } }
-  assert.throws(() =>
-    applyRowWrites(db, [bad], { deviceId: dev, oplog: [{ at: 1, opJson: '{"e":"x"}' }] }),
-  )
-
-  const n = (db.prepare('select count(*) as n from op_log').all() as { n: number }[])[0]!.n
-  assert.equal(n, 0, '行写入失败 ⇒ 变更流一行都不许留（半批历史比没有历史更糟）')
-  assert.equal(readSeq(db), 0, '水位也不许前进')
+  assert.throws(() => applyRowWrites(db, [blockRow('ok'), bad]))
+  const n = (db.prepare(`select count(*) as n from ${DB_TABLES.block}`).all() as { n: number }[])[0]!.n
+  assert.equal(n, 0, '整批失败 ⇒ 前面已执行的行也不许留')
   db.close()
 })
-
-test('整份替换＝新 genesis：清旧日志、序号归零，再把这一批 op 写进去', () => {
-  const file = tmpDb()
-  const r = openLibraryDb(file)
-  const db = r.db!
-  const dev = 'd'.repeat(32)
-
-  // 先写一段旧历史
-  applyRowWrites(db, [blockRow('old')], {
-    deviceId: dev,
-    oplog: [{ at: 1, opJson: JSON.stringify({ e: 'block', id: 'old', op: 'exist', state: 'deleted', at: 1 }) }],
-  })
-  assert.equal(readSeq(db), 1)
-
-  // 整份替换 ＋ 新 genesis：旧日志必须被清掉，序号从 0 重新开始
-  replaceContentRows(db, [blockRow('seed')], {
-    deviceId: dev,
-    oplog: [
-      { at: 2, opJson: JSON.stringify({ e: 'block', id: 'seed', op: 'upsert', value: { parent: null, prev: null, created: 2, modified: 2, content: [] }, at: 2 }) },
-    ],
-  })
-  const rows = db.prepare('select seq, op_json from op_log order by seq').all() as { seq: number; op_json: string }[]
-  assert.equal(rows.length, 1, '旧历史被清掉，只剩新 genesis 这一条')
-  assert.equal(rows[0]!.seq, 1, '序号从 0 重新走到 1')
-  assert.equal(JSON.parse(rows[0]!.op_json).id, 'seed')
-  assert.equal(readSeq(db), 1)
-  db.close()
-})
-
-/* ------------------------------------------------------------ 日志即状态 */
 
 test('撤销一次插入后重开 ⇒ 块不进回收站（purged 删行，不是写 deleted）', () => {
   const file = tmpDb()
   const r = openLibraryDb(file)
   const db = r.db!
-  const dev = 'e'.repeat(32)
 
   const root = mkBlock('根', { created: 1, modified: 1 })
   const store = new BlockStore([root])
   const kb = new MemoryKb(store)
   const wsOf = (): StoredWorkspace => ({ blocks: store.blocks, activeId: root.id, savedAt: 1 })
-  const log = (ops: readonly Op[]): { at: number; opJson: string }[] =>
-    ops.map((op) => ({ at: op.at, opJson: JSON.stringify(op) }))
 
-  // 种子：整份替换 ＝ 新 genesis
-  const genesis = diff([], store.blocks)
-  replaceContentRows(db, workspaceToRowWrites(wsOf()), { deviceId: dev, oplog: log(genesis) })
+  replaceContentRows(db, workspaceToRowWrites(wsOf()))
 
-  // 插入一块并落盘
   const fresh = mkBlock('新', { created: 2, modified: 2 })
   const insTx = kb.tx((tx) => tx.insert(fresh, root.id, 0))
-  const ins = insTx.ops
-  applyRowWrites(db, rowWritesFor(wsOf(), ins), { deviceId: dev, oplog: log(ins) })
+  applyRowWrites(db, rowWritesFor(wsOf(), insTx.ops))
 
-  // ⌘Z：撤销一次插入 ⇒ `exist{purged}`
   store.record(insTx.undo, null, 'other', 1)
   const undo = store.undo('me', null)!.ops
-  applyRowWrites(db, rowWritesFor(wsOf(), undo), { deviceId: dev, oplog: log(undo) })
+  applyRowWrites(db, rowWritesFor(wsOf(), undo))
 
   const reloaded = rowsToWorkspace(readContentRows(db))
   const found = reloaded.blocks.flatMap(function walk(b) { return [b, ...b.children.flatMap(walk)] }).find((b) => b.id === fresh.id)
   assert.equal(found, undefined, '撤销后重开：块必须真的不在（连回收站也不该有）')
-
-  // 日志与行必须说同一件事：从空森林重放 op_log ＝ 装载出来的库
-  const rows = db.prepare('select op_json from op_log order by seq').all() as { op_json: string }[]
-  const ops = rows.map((x) => JSON.parse(x.op_json) as Op)
-  assert.equal(
-    forestFingerprint(replay(ops)),
-    forestFingerprint(reloaded.blocks),
-    'replay(op_log) 必须等于装载出来的模型（日志是状态的事实源）',
-  )
   db.close()
 })
+

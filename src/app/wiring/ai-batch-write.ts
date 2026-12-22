@@ -106,7 +106,6 @@ export async function applyBatch(
         if (changed.length) return result = { status: 'conflict', ids: changed }
         const receipt = sendReviewed(d.send, {
           key, libraryId, before, after, writes: batch.writes ?? [],
-          oplog: tx.ops.map(op => ({ at: op.at, opJson: JSON.stringify(op) })),
           snapshotRoots: [...roots.roots],
         })
         if (receipt.status !== 'committed') return result = receipt

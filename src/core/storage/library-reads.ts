@@ -40,7 +40,6 @@ export interface ReviewedWrite {
   before: Pick<RawLibraryRows, 'blocks' | 'props' | 'aliases' | 'lists'>
   after: Pick<RawLibraryRows, 'blocks' | 'props' | 'aliases' | 'lists'>
   writes: RowWrite[]
-  oplog: { at: number; opJson: string }[]
   snapshotRoots: string[]
 }
 

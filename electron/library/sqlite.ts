@@ -7,7 +7,7 @@
  * |---|---|
  * | 建表、迁移、`user_version`、`wal_checkpoint` | 「一个块长成哪几行」→ `src/core/storage/db-rows.ts` |
  * | **通用**行写入（`applyRowWrites`／`replaceContentRows`） | 什么时候写、写哪一批 → 渲染层的 `StoragePort` |
- * | `settings`／`meta`／`op_log` 的读写 | 块语义、查询、渲染（主进程一律不许） |
+ * | `settings`／`meta` 的读写 | 块语义、查询、渲染（主进程一律不许） |
  *
  * 判据：主进程只认**表名与列名**，不认「块」。渲染层送来的是一批行写入，
  * 这里校验表名/列名白名单后拼 SQL —— 这样「块长什么样」只有一份定义，
@@ -18,15 +18,6 @@
  * 实测（Node 26 / SQLite 3.53）：`PRAGMA user_version` **随事务原子回滚**。
  * ⇒ 「建表/改表 ＋ 版本号 +1」可以包在一个事务里：崩在中间只会回到旧版本，不会留下半迁移库。
  * 这条是「主进程开库时迁移」这条选法的最大红利 —— 失败状态天然可判（旧版本＝可只读打开）。
- *
- * ## `op_log` 为什么先建表、后来才接写入
- *
- * 它是**不可逆历史**：没人写过的历史补不回来。所以第一版只建表、只钉幂等断言，
- * 等「所有让库变化的路径都产 op」成立之后才接 —— 否则 append-only 日志里的空洞
- * 与「那段时间什么都没发生」无法区分（**半截历史比没有历史更糟**）。
- *
- * 现在它接了：撤销改走 `diff`、冷启动物化走事务、换库天然跨库不混流 ⇒ 三个缺口都销了。
- * 写入与内容行**同一个事务**（`applyRowWrites`），整份替换那几笔不产 op。
  *
  * ⚠️ 这个文件在主进程里跑：`node:sqlite` 是同步 API，一次批量导入会卡 UI（已知代价）。
  */
@@ -50,7 +41,7 @@ import {
 import type { OcrCommitRow } from '../../src/core/ocr/gate.ts'
 import { DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { MIGRATIONS, type Migration } from './migrations.ts'
-import { readMeta, writeMeta } from './meta.ts'
+import { writeMeta } from './meta.ts'
 import { dirtyBlockIdsOfWrites, markDirty, markSnapshotDirty, resetDirty, setSnapshotAll } from './dirty.ts'
 import { markPurged } from './sync-store.ts'
 
@@ -622,8 +613,6 @@ export function applyRowWrites(
   writes: readonly RowWrite[],
   opts: {
     review?: { beforeWrite: () => void; afterWrite: () => void }
-    deviceId?: string
-    oplog?: readonly { at: number; opJson: string }[]
     plans?: readonly DerivedPlan[]
     /** 快照增量：这批 op 碰到的顶层 root（渲染层按前态算好的） */
     snapshotRoots?: readonly string[]
@@ -652,19 +641,6 @@ export function applyRowWrites(
     opts.review?.beforeWrite()
     for (const w of writes) changed += runWrite(db, w, !!opts.review)
     changed += applyDerivedPlans(db, plans)
-    /**
-     * **变更流与行写入同一个事务**：分开写会在崩溃时重号（幂等失效）或跳号
-     * （对端水位出现空洞）。`appendLocalOps` 自己**不开**事务（它假定已在事务里），
-     * 所以这里不能把两层事务套起来。
-     */
-    const oplog = opts.oplog ?? []
-    if (oplog.length > 0 && opts.deviceId) {
-      const start = opts.review ? readSeq(db) : 0
-      const written = appendLocalOpsInner(db, opts.deviceId, oplog)
-      if (opts.review && (written !== oplog.length || readSeq(db) !== start + written)) {
-        throw new Error('incomplete reviewed change log')
-      }
-    } else if (opts.review) throw new Error('missing reviewed change log')
     /**
      * **同步读面：同一事务记「哪些块变过」**。粒度是块——块内的格由同步层用
      * `sync_cell_version` 的按块前缀差集挑出来，写路径不需要知道格编码。
@@ -711,28 +687,17 @@ export function applyDerivedPlans(db: Db, plans: readonly DerivedPlan[]): number
  * 与 `applyRowWrites` 分开是因为「清空」这件事只该发生在这几个入口：
  * 常规编辑走增量，谁都不许顺手清表（那是一次数据事故，而且看起来只是「慢了一点」）。
  *
- * ⚠️ **替换 ＝ 新 genesis**：同一个事务里也清掉 `op_log`、把 `meta.seq` 归零，
- * 再把这一批 op 写进去。日志永远不混两段历史 —— 否则重放会把「换库前」与
- * 「换库后」的两份事实拼成一份不存在的库。
  */
-export function replaceContentRows(
-  db: Db,
-  writes: readonly RowWrite[],
-  opts: { deviceId?: string; oplog?: readonly { at: number; opJson: string }[] } = {},
-): number {
+export function replaceContentRows(db: Db, writes: readonly RowWrite[]): number {
   let changed = 0
   inTransaction(db, () => {
     for (const t of DB_CONTENT_TABLES) changed += Number(db.prepare(`delete from ${t}`).run().changes)
     changed += applyRowWritesInner(db, writes)
-    db.prepare(`delete from ${DB_TABLES.opLog}`).run()
-    db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
     /**
      * **整份替换＝新基线**：旧脏行与旧格哈希描述的内容已经不在盘上了。
      * 清脏、清格哈希、置全量——下一次同步按新内容重发（哈希没了 ⇒ 不跳过任何格）。
      */
     resetDirty(db)
-    const oplog = opts.oplog ?? []
-    if (oplog.length > 0 && opts.deviceId) appendLocalOpsInner(db, opts.deviceId, oplog)
   })
   return changed
 }
@@ -763,78 +728,3 @@ export function writeSetting(db: Db, key: string, value: string): void {
   ).run(key, value)
 }
 
-/* ------------------------------------------------------------ op_log（A4） */
-
-export interface OpRow {
-  deviceId: string
-  seq: number
-  at: number
-  opJson: string
-}
-
-/** 读这台设备在这个库上的序号水位（`meta.seq`） */
-export function readSeq(db: Db): number {
-  const raw = readMeta(db, META_KEYS.seq)
-  const n = raw === undefined ? 0 : Number(raw)
-  return Number.isInteger(n) && n >= 0 ? n : 0
-}
-
-/**
- * 追加一批 op，**并把水位推进**——同一个事务。
- *
- * 为什么必须同一事务：分开写会在崩溃时重号（幂等失效）或跳号（对端水位出现空洞）。
- * `startSeq` 缺省从当前水位接着走；撞主键（重发）时整批不落、水位不动。
- *
- * @returns 真正写进去的行数（重发 ⇒ 0）
- */
-export function appendLocalOps(
-  db: Db,
-  deviceId: string,
-  ops: { at: number; opJson: string }[],
-  opts: { startSeq?: number } = {},
-): number {
-  if (ops.length === 0) return 0
-  let written = 0
-  inTransaction(db, () => {
-    written = appendLocalOpsInner(db, deviceId, ops, opts)
-  })
-  return written
-}
-
-/**
- * **事务内**追加一批 op 并推进水位（调用方负责已在事务里）。
- *
- * 为什么单拆出来：生产路径是「行写入 ＋ 变更流**同一个事务**」（`applyRowWrites`），
- * 而 `appendLocalOps` 自己会开事务 —— 套起来就是嵌套事务（`begin` 会报错）。
- * 两条路共用这一份写入逻辑，水位口径只有一处。
- */
-function appendLocalOpsInner(
-  db: Db,
-  deviceId: string,
-  ops: readonly { at: number; opJson: string }[],
-  opts: { startSeq?: number } = {},
-): number {
-  let written = 0
-  let seq = opts.startSeq ?? readSeq(db)
-  for (const op of ops) {
-    seq += 1
-    // `insert or ignore`：同 (device_id, seq) 已存在 ＝ 这次是重发，跳过而不是炸掉整批
-    const r = db
-      .prepare('insert or ignore into op_log (device_id, seq, at, op_json) values (?, ?, ?, ?)')
-      .run(deviceId, seq, op.at, op.opJson)
-    if (Number(r.changes) > 0) written++
-  }
-  // 水位**只在真写了之后**推进（重发时 `seq` 的增量是白算的，不推进就对了）
-  if (written > 0) writeMeta(db, META_KEYS.seq, String(readSeq(db) + written))
-  return written
-}
-
-/** 单条追加（幂等断言用；生产路径走 `appendLocalOps`） */
-export function appendOp(db: Db, row: OpRow): void {
-  db.prepare('insert or ignore into op_log (device_id, seq, at, op_json) values (?, ?, ?, ?)').run(
-    row.deviceId,
-    row.seq,
-    row.at,
-    row.opJson,
-  )
-}

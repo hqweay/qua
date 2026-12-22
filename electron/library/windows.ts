@@ -65,7 +65,7 @@ import {
 import { LIBRARY_ID_SETTING } from '../sync/meta.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
 import { openSession, readAliasTargets, readAssetRefBlocks, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRankTaken, readIndexRows, readRelations, readRoots, readSubtreeIds, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
-import { hasContent, isSearchPlan, readSeq, searchFts, searchFtsPlan, snapshotLibrary, type RowWrite } from './sqlite.ts'
+import { hasContent, isSearchPlan, searchFts, searchFtsPlan, snapshotLibrary, type RowWrite } from './sqlite.ts'
 import type { OcrCommitRow } from '../../src/core/ocr/gate.ts'
 import { readMeta } from './meta.ts'
 import { META_KEYS, libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
@@ -290,7 +290,7 @@ export class LibraryManager {
       registry = { ...registry, libraries: registry.libraries.map((l) => (l.id === id ? entry! : l)) }
     }
 
-    const opened = openSession(dir, { expectId: id, deviceId: loaded.registry.deviceId })
+    const opened = openSession(dir, { expectId: id })
     if (opened.status === 'failed') return { status: 'failed', failure: opened.failure }
 
     const session = opened.session
@@ -368,7 +368,7 @@ export class LibraryManager {
     if (assessLibraryPath(dir, process.platform).zone === 'too-deep') {
       return { status: 'failed', failure: { reason: 'path-too-deep', dir } }
     }
-    const opened = openSession(dir, { expectId: id, deviceId: loaded.registry.deviceId })
+    const opened = openSession(dir, { expectId: id })
     if (opened.status === 'failed') return { status: 'failed', failure: opened.failure }
 
     const session = opened.session
@@ -728,7 +728,6 @@ export class LibraryManager {
         dir: s.dir,
         deviceId: loaded.registry.deviceId,
         schemaVersion: DB_SCHEMA_VERSION,
-        seq: readSeq(s.db),
         /**
          * **库里有内容吗**（一条 `exists` 级的查询，不读行）。
          *
@@ -777,21 +776,9 @@ export class LibraryManager {
       const s = sessionOf(e)
       if (!s) return { ok: false, error: 'no-library' }
       if (!Array.isArray(writes)) return { ok: false, error: 'bad-args' }
-      const o = opts as { replace?: unknown; oplog?: unknown; derived?: unknown; plans?: unknown; snapshotRoots?: unknown; snapshotAll?: unknown; purged?: unknown; ocr?: unknown } | null
+      const o = opts as { replace?: unknown; derived?: unknown; plans?: unknown; snapshotRoots?: unknown; snapshotAll?: unknown; purged?: unknown; ocr?: unknown } | null
       const replace = Boolean(o?.replace)
       const derived = Boolean(o?.derived)
-      /**
-       * **变更流**（可选）：与行写入**同一个事务**追加进 `op_log`。
-       * 校验它是不是数组，但不认识 op 的语义 —— 编码与形状归渲染层，
-       * 主进程只做「原样存进去 + 推进水位」。
-       */
-      const oplog: { at: number; opJson: string }[] = Array.isArray(o?.oplog)
-        ? (o!.oplog as unknown[])
-            .filter((x): x is { at: unknown; opJson: unknown } => !!x && typeof x === 'object')
-            // 只做**形状**校验（数字/字符串），不认识 op 的语义：编码归渲染层
-            .map((x) => ({ at: Number(x.at), opJson: String(x.opJson) }))
-            .filter((x) => Number.isFinite(x.at) && x.opJson.length > 0)
-        : []
       /**
        * **派生写计划**（可选）：形状只认 core 定义的那三种，参数只有前缀/块 id/0-1 位。
        * 一条不合法就整批拒绝——计划是 core 算出来的，形状错是 bug；放它过去只会让
@@ -832,7 +819,7 @@ export class LibraryManager {
             .map((x) => ({ hash: x.hash as string, text: x.text as string, rev: x.rev as number }))
         : []
       try {
-        const changed = saveContent(s, writes as RowWrite[], { replace, oplog, derived, plans, snapshotRoots, snapshotAll, purged, ocr })
+        const changed = saveContent(s, writes as RowWrite[], { replace, derived, plans, snapshotRoots, snapshotAll, purged, ocr })
         return { ok: true, changed }
       } catch (err) {
         return { ok: false, error: String(err) }

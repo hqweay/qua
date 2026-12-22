@@ -7,8 +7,8 @@
  *   ③ **前兄弟不在集合里**时落点**确定**（不是静默夹取）——落在父的第一个位置；
  *   ④ **一棵子树的 op 仍隐含「父先于子」**：所以 op 流必须按 seq 单调应用（已登记，不假装解决）。
  *
- * 为什么现在就改：`op_log` 是**不可逆历史**。表已建好但没接写入，`BlockPatch.index`
- * 也没有消费方 ⇒ 现在改是「一处生成端 ＋ 一份类型」；等第一批行写进去就变成迁移。
+ * 为什么现在就改：`Op` 是不可逆历史的一部分，`BlockPatch.index`
+ * 也没有消费方 ⇒ 现在改是「一处生成端 ＋ 一份类型」；等第一批历史写进去就变成迁移。
  *
  * ⚠️ 这一组**不**证明「无冲突合并」——同位置并发插入仍要靠 `(prev, id)` 的
  * 确定性 tie-break 收敛，而那是同步层的事。
@@ -155,9 +155,9 @@ test('⑤ 旧形状 `index` 不许复活；replay 必须存在且以 `applyOps` 
   assert.equal(
     /index\?:\s*number/.test(kbTypes),
     false,
-    '`BlockPatch` 上不该再有 `index?: number`：它只对那一刻的兄弟列表有意义，进了 op_log 就补不回来',
+    '`BlockPatch` 上不该再有 `index?: number`：它只对那一刻的兄弟列表有意义，进了不可逆历史就补不回来',
   )
-  assert.match(src, /export function replay\(/, '日志即状态：`replay` 必须存在（它是「日志完整」的可执行判据）')
+  assert.match(src, /export function replay\(/, '重放等价：`replay` 必须存在（它是 op 序列完整性的可执行判据）')
   assert.equal(
     /function\s+applyOp\b|function\s+replayOps?\b|replayFromOps/.test(src),
     false,

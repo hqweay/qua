@@ -96,13 +96,15 @@ export const LIBRARY_FORMAT = 1
  * 语义不变且无需改写；只抬版本（迁移步保留全部内容，不碰派生表）。
  * v29 内容 JSON 的 `RefRun` 再扩展互斥风味 `'obj'`（`##` 默认 Enter 的显式实例胶囊引用）：
  * 旧行内容仍合法、零改写；只抬版本，内容与派生表不动。
+ * v30 删掉 `op_log`：它是零生产读者的只写历史，无限增长且每次落盘多一次写放大。
+ * 新库不再建表；旧库由迁移删表并清 `meta.seq`；内容与派生表不动。
  *
  * **不做旧数据兼容**：是否写迁移由开发者按数据代价判断；写了的话 `judgeDbVersion` 判到
  * `migrate` 时按 `MIGRATIONS` 搬到当前形状，之后读写只认当前形状、不留双读分支；
  * 迁移步骤集中隔离，发布正式版时可整体删去。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 29
+export const DB_SCHEMA_VERSION = 30
 
 /**
  * **库同步协议的 schema**（包与快照 manifest 的 `schema` 字段）。
@@ -133,8 +135,6 @@ export const META_KEYS = {
   libraryId: 'library_id',
   /** 显示名。改名不改目录。 */
   name: 'name',
-  /** 这台设备在这个库上的写序号水位（与 `op_log` 同一事务推进） */
-  seq: 'seq',
   /** 这台机器在这个库中心的停点（块 id）。本机事实：落点在本库 meta（随库隔离），不随同步 */
   activeId: 'active_id',
   /** 上一次落盘时刻（墙钟毫秒）。只给人看（诊断面／「改到哪了」） */
@@ -189,8 +189,6 @@ export const DB_TABLES = {
   meta: 'meta',
   /** 每库设置（窗口 bounds／槽布局／折叠态这类视图状态） */
   settings: 'settings',
-  /** 变更流（`PK(device_id, seq)` 让重发天然幂等） */
-  opLog: 'op_log',
   /**
    * **同步簿记：每个收到的远端包一行游标向量**（`PK(device_id, seq)`）。
    *
@@ -284,7 +282,7 @@ export const DB_TABLES = {
   /**
    * 全文索引（FTS5 contentless）：派生表，不是第二真相。
    *
-   * 它不进 `op_log`，也不参与重放：内容重建得出来，索引就重建得出来。
+   * 内容重建得出来，索引就重建得出来。
    * `contentless_delete=1` 让删除／更新可以直接按 rowid 做（不需要回读旧 token）。
    */
   blockFts: 'BlockFTS',
@@ -559,7 +557,7 @@ export interface AppRegistry {
   version: 1
   /**
    * 设备身份。**每设备一个、住库外**：库可以拷给别人，机器不会。
-   * 它一旦变了，这台机器在 `op_log` 里的历史就断成两条设备线。
+   * 同步与本地诊断都以它为这台机器的身份。
    */
   deviceId: string
   libraries: LibraryEntry[]

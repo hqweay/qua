@@ -173,7 +173,6 @@ const qua = {
     writes: unknown[],
     opts?: {
       replace?: boolean
-      oplog?: unknown[]
       derived?: boolean
       plans?: readonly unknown[]
       snapshotRoots?: readonly string[]

@@ -54,9 +54,9 @@ export const MIGRATIONS: Migration[] = [
        * 按原型纪律：丢掉旧内容与旧日志，渲染层重新 seed；不写搬数据的迁移。
        */
       for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
-      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec('drop table if exists op_log')
       db.exec(DDL)
-      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run('seq')
     },
   },
   {
@@ -88,9 +88,9 @@ export const MIGRATIONS: Migration[] = [
        * 不写「把 `{todo}` 翻译成 `{prop}`」的迁移分支。
        */
       for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
-      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec('drop table if exists op_log')
       db.exec(DDL)
-      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run('seq')
     },
   },
   {
@@ -105,9 +105,9 @@ export const MIGRATIONS: Migration[] = [
        * 不写「把旧原子翻译成新形状」的迁移分支。
        */
       for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
-      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec('drop table if exists op_log')
       db.exec(DDL)
-      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run('seq')
     },
   },
   {
@@ -120,9 +120,9 @@ export const MIGRATIONS: Migration[] = [
        * 不写「把 linked 转成本地」的迁移分支。
        */
       for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
-      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec('drop table if exists op_log')
       db.exec(DDL)
-      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run('seq')
     },
   },
   {
@@ -134,9 +134,9 @@ export const MIGRATIONS: Migration[] = [
        * 条件住在内容里，不能只改一张表；按原型纪律丢掉内容重 seed。
        */
       for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
-      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec('drop table if exists op_log')
       db.exec(DDL)
-      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run('seq')
     },
   },
   {
@@ -347,10 +347,9 @@ export const MIGRATIONS: Migration[] = [
       const ord = legacyOrdsFromLeftChains(old)
       db.exec(`alter table ${o} rename to ${o}_v18`)
       /**
-       * 旧日志先删、再跑 DDL：`DDL` 里带着 `op_log` 的建表，删在建表之后会留下
-       * 「表被删掉、却没重建」的库——开库不报错，第一次保存才撞 `no such table`。
+       * 旧日志先删；v30 起 `DDL` 已不再建 `op_log`，这一步只清理存量旧表。
        */
-      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec('drop table if exists op_log')
       db.exec(DDL)
       const cols = ['id', 'content', 'annos', 'parent', 'ord', 'created', 'modified', 'deleted', 'display', 'kind', 'date', 'query', 'type']
       const insert = db.prepare(
@@ -374,7 +373,7 @@ export const MIGRATIONS: Migration[] = [
         )
       }
       db.exec(`drop table ${o}_v18`)
-      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run('seq')
       db.exec(`delete from ${DB_TABLES.blockFts}`)
       db.exec(`delete from ${DB_TABLES.blockGram}`)
       db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
@@ -528,6 +527,17 @@ export const MIGRATIONS: Migration[] = [
        * 同样是内容 JSON 合法值域扩展：旧行内容（含 `'#'`/`'tag'`/缺席）语义不变、零改写，
        * 不搬内容、不动派生表；版本号由开库事务抬到 29（迁移前已拍快照）。
        */
+    },
+  },
+  {
+    to: 30,
+    up: (db) => {
+      /**
+       * **删掉 `op_log`**：零生产读者的只写历史（无限增长且每次落盘多一次写放大）。
+       * 只删表并清掉它的水位键，内容与派生表原样保留。
+       */
+      db.exec('drop table if exists op_log')
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run('seq')
     },
   },
 ]

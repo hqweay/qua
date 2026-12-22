@@ -112,14 +112,6 @@ export interface RepoSession {
   assets: AssetStore
   windows: Set<number>
   /**
-   * **这台设备**的标识（来自 `app.json` 的注册表，库外）。
-   *
-   * 为什么每设备一个、且存在库外：`op_log` 的主键是 `(device_id, seq)`，
-   * 身份跟随机器、序号跟随库 —— 库可以拷给别人，机器不会。若把 device_id 存进库，
-   * 拷贝库目录就复制了身份（两台机器同 id ⇒ 序号撞车，幂等失效）。
-   */
-  deviceId: string
-  /**
    * 这个会话**读过多少行、按哪条读面读的**。
    *
    * 为什么要记：工作集装载的验收不是「感觉快了」，是「首帧主进程读行数 ≤ Doc＋catalog 行数」。
@@ -190,7 +182,7 @@ function isEmptyDir(dir: string): boolean {
  * 顺序有意为之：**先写 manifest 再建 DB**。崩在中间只留下「有 manifest 没 DB」——
  * 那是可判的坏库（重新初始化即可），而不是「有 DB 没身份」（后者拷贝后会被当成副本）。
  */
-function initLibraryDir(dir: string, id: string, deviceId: string): { ok: true; session: RepoSession } | { ok: false; failure: OpenFailure } {
+function initLibraryDir(dir: string, id: string): { ok: true; session: RepoSession } | { ok: false; failure: OpenFailure } {
   try {
     mkdirSync(join(dir, ASSETS_DIR), { recursive: true })
     mkdirSync(join(dir, BACKUPS_DIR), { recursive: true })
@@ -204,11 +196,10 @@ function initLibraryDir(dir: string, id: string, deviceId: string): { ok: true; 
   }
   const db = opened.db
   writeMeta(db, META_KEYS.libraryId, id)
-  writeMeta(db, META_KEYS.seq, '0')
-  return { ok: true, session: makeSession(id, dir, db, deviceId) }
+  return { ok: true, session: makeSession(id, dir, db) }
 }
 
-function makeSession(id: string, dir: string, db: Db, deviceId: string): RepoSession {
+function makeSession(id: string, dir: string, db: Db): RepoSession {
   const assets = createFolderAssetStore(db, join(dir, ASSETS_DIR))
   /**
    * **索引空、目录非空 ⇒ 索引丢了**（旧库升级、从别处拷来、行被清）。
@@ -235,7 +226,6 @@ function makeSession(id: string, dir: string, db: Db, deviceId: string): RepoSes
     db,
     assets,
     windows: new Set<number>(),
-    deviceId,
     reads: { doc: 0, docRows: 0, catalog: 0, catalogRows: 0, blocks: 0, blockRows: 0, candidates: 0, candidateIds: 0, identity: 0, identityRows: 0, aliasQueries: 0, aliasRows: 0 },
     writes: { rows: 0, ftsRows: 0, saves: 0 },
     candidateRoute: new Map<string, boolean>(),
@@ -257,14 +247,14 @@ function makeSession(id: string, dir: string, db: Db, deviceId: string): RepoSes
  *
  * @param expectId 调用方（注册表）认为这个目录是哪个库。给了就**必须一致**，否则是副本。
  */
-export function openSession(dir: string, opts: { expectId?: string; deviceId?: string } = {}): OpenSessionResult {
+export function openSession(dir: string, opts: { expectId?: string } = {}): OpenSessionResult {
   const parsed = parseManifest(readTextFile(join(dir, MANIFEST_FILE)))
 
   if (parsed.status === 'missing') {
     // 没有 manifest ⇒ 只有**空目录**才允许被初始化（`expectId` 说明调用方已经决定要建它）
     if (!opts.expectId) return { status: 'failed', failure: { reason: 'not-a-library', dir } }
     if (!isEmptyDir(dir)) return { status: 'failed', failure: { reason: 'not-a-library', dir } }
-    const made = initLibraryDir(dir, opts.expectId, opts.deviceId ?? '')
+    const made = initLibraryDir(dir, opts.expectId)
     return made.ok ? { status: 'ok', session: made.session } : { status: 'failed', failure: made.failure }
   }
 
@@ -302,9 +292,8 @@ export function openSession(dir: string, opts: { expectId?: string; deviceId?: s
 
   // 首次打开（或旧库还没写过）：把身份补进 `meta`
   if (metaId === undefined) writeMeta(db, META_KEYS.libraryId, manifest.id)
-  if (readMeta(db, META_KEYS.seq) === undefined) writeMeta(db, META_KEYS.seq, '0')
 
-  return { status: 'ok', session: makeSession(manifest.id, dir, db, opts.deviceId ?? '') }
+  return { status: 'ok', session: makeSession(manifest.id, dir, db) }
 }
 
 /* ------------------------------------------------------------ 内容读写（行） */
@@ -417,7 +406,6 @@ export function saveContent(
   opts: {
     review?: { beforeWrite: () => void; afterWrite: () => void }
     replace?: boolean
-    oplog?: readonly { at: number; opJson: string }[]
     derived?: boolean
     /** 派生表的整片改写计划：同一个事务、行写入之后执行（见 `derived-plans.ts`） */
     plans?: readonly DerivedPlan[]
@@ -429,17 +417,10 @@ export function saveContent(
     ocr?: readonly OcrCommitRow[]
   } = {},
 ): number {
-  /**
-   * **变更流与行写入同一个事务**（`applyRowWrites` 内部把它并进同一层事务）。
-   * 整份替换（种子／换库）也是**新 genesis**：清旧日志、序号归零，
-   * 再把这一批 op 作为新历史的第一段写进去。
-   */
   const changed = opts.replace
-    ? replaceContentRows(session.db, writes, { deviceId: session.deviceId, oplog: opts.oplog })
+    ? replaceContentRows(session.db, writes)
     : applyRowWrites(session.db, writes, {
         review: opts.review,
-        deviceId: session.deviceId,
-        oplog: opts.oplog,
         plans: opts.plans,
         snapshotRoots: opts.snapshotRoots,
         snapshotAll: opts.snapshotAll,

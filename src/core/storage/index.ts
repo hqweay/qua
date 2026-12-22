@@ -54,8 +54,7 @@ export interface WorkspaceStore {
   /**
    * 提交一批 op（序列化／行编码与 changes 推导归这里）。
    *
-   * `replace` 为真 ＝ 库里现在就是这份模型（种子／换库）：整份写行，**并重置变更流**
-   * （清 `op_log`、序号归零，再把这一批作为新 genesis 写进去）。日志永远不混两段历史。
+   * `replace` 为真 ＝ 库里现在就是这份模型（种子／换库）：整份写行并重置同步读面。
    * 常规编辑传假：只写这批 op 说到的那些格。
    */
   commit: (
@@ -213,14 +212,6 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
               batch.writes.push(pendingMeta())
             }
           }
-
-          /**
-           * **变更流与行写入同一批**（落库侧同一事务追加进 `op_log`）。
-           *
-           * 整份替换（种子／换库）也带 op：它是**新 genesis** —— 清旧日志、序号归零、
-           * 再把这一批写进去。日志不混两段历史，重放永远从「空森林 ＋ 这一批」开始。
-           */
-          if (ops.length > 0) batch.oplog = ops
 
           if (opts.review) {
             if (batch.plans?.length) return { ok: false, error: 'unexpected structural change' }

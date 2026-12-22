@@ -167,7 +167,7 @@ create index if not exists idx_BlockProperty_name_value on ${DB_TABLES.property}
 `
 
 /**
- * 库级表（`settings`／`meta`／`op_log`）—— 与内容表分开：它们**换库不换形状**，
+ * 库级表（`settings`／`meta`）—— 与内容表分开：它们**换库不换形状**，
  * 从 v1 起就在这里（`workspace` 那张临时表才是 v1 的产物）。
  */
 export const BASE_DDL = `
@@ -179,20 +179,6 @@ create table if not exists ${DB_TABLES.meta} (
   key text primary key,
   value text not null
 );
--- Change stream (append-only history). PK(device_id, seq) makes a resend idempotent
--- by construction: the same (device, seq) can only ever be one row.
--- Written in the SAME transaction as the content rows (see applyRowWrites): a batch
--- is one user action, so a half-batch would leave the log claiming something the
--- tables do not show. Full replacements (seed / switching libraries) do not write
--- here — they say "the library is now this", not "someone did something".
-create table if not exists ${DB_TABLES.opLog} (
-  device_id text not null,
-  seq integer not null,
-  at integer not null,
-  op_json text not null,
-  primary key (device_id, seq)
-);
-create index if not exists idx_op_log_at on ${DB_TABLES.opLog}(at);
 -- Asset metadata: one row per blob. The bytes live in the library's assets/ dir
 -- (a library must stay copyable as a directory; hundreds of MB of binaries in one
 -- SQLite file turn every sync into a whole-file conflict). Keeping bytes out of here
