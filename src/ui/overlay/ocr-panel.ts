@@ -113,12 +113,3 @@ export function openOcrPanel(o: OcrPanelOptions): void {
   current = overlay
   overlay.focus()
 }
-
-/** 有没有开着一个 OCR 面板（探针／换页统一收） */
-export function ocrPanelOpen(): boolean {
-  return current !== null
-}
-
-export function closeOcrPanel(): void {
-  closePanel()
-}

@@ -63,7 +63,7 @@ export function assetText(kind: AssetKind): string {
   return t(ASSET_TEXT[kind])
 }
 
-const OP_TEXT: Record<DraftOp, MsgId> = {
+export const OP_TEXT: Record<DraftOp, MsgId> = {
   eq: 'ui.query.op.eq',
   neq: 'ui.query.op.neq',
   contains: 'ui.query.op.contains',

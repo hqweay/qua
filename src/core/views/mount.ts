@@ -28,6 +28,7 @@
 import { uuidv7Hex } from '../model/ids.ts'
 import { dayStartMs, isJournal, journalDate, shiftISO, todayISO } from '../identity/journal.ts'
 import { displayTextOf } from '../identity/alias.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { hasList, primaryAliasOf, prop, type Block } from '../model/model.ts'
 import { tagIdsOf } from '../identity/tags.ts'
 import { ENGINE_CREATED } from '../props/fields.ts'
@@ -241,14 +242,6 @@ export function derivedTabId(source: DerivedSource): string {
   return source
 }
 
-/** 一条对应来源的派生栏条目（没有就是没有） */
-export function derivedEntryOf(
-  entries: readonly MountEntry[],
-  source: DerivedSource,
-): Extract<MountEntry, { kind: 'derived' }> | undefined {
-  return entries.find((e): e is Extract<MountEntry, { kind: 'derived' }> => e.kind === 'derived' && e.source === source)
-}
-
 /** 读这一栏的镜头（缺省空对象；调用方不用自己拼 filter/sort 两格） */
 export function derivedLensOf(entry: Extract<MountEntry, { kind: 'derived' }> | undefined): DerivedLens {
   if (!entry) return {}
@@ -355,7 +348,7 @@ export function withDerivedLens(
       }
     }
   }
-  if (JSON.stringify(next) === JSON.stringify(current)) return null
+  if (sameValue(next, current)) return null
   return entries.map((e, i) => (i === at ? next : e))
 }
 

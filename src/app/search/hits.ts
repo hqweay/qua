@@ -104,7 +104,7 @@ export function describeHit(
   const contentMatch = matches.find((m) => m.source === 'content')
   if (contentMatch) {
     const hitTerms = [...contentMatch.terms, ...(contentMatch.pinyinTerms ?? [])]
-    if (hitTerms.length > 0 && hitTerms.some((t) => !termMatchesText(base, t)) && contentMatch.text.trim() !== '') {
+    if (hitTerms.some((t) => !termMatchesText(base, t)) && contentMatch.text.trim() !== '') {
       base = contentMatch.text.trim()
     }
   }

@@ -5,7 +5,8 @@
   "rules": {
     "no-useless-fallback-in-spread": "off",
     "no-useless-spread": "off",
-    "unicorn/prefer-string-starts-ends-with": "off"
+    "unicorn/prefer-string-starts-ends-with": "off",
+    "no-control-regex": "off"
   },
   "ignorePatterns": ["dist/**", "dist-electron/**", "node_modules/**", "release/**"]
 }

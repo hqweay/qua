@@ -44,8 +44,6 @@ import type { MarkdownParse, ParsedBlock, ParsedInline } from './parsed.ts'
 
 const CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef]/
 
-const isHttpUrl = (url: string): boolean => /^https?:\/\//i.test(url)
-
 /** decode 只产出封闭子集；mdast 的类型把子节点写成宽联合，这里一次收窄 */
 function asMdInline(nodes: readonly PhrasingContent[]): DecodedInline[] {
   return nodes as MdInline[]
@@ -195,7 +193,7 @@ function flattenInline(nodes: readonly DecodedInline[], marks: Marks | undefined
         break
       case 'link': {
         const text = inlineTextOf(asMdInline(node.children))
-        if (isHttpUrl(node.url)) {
+        if (/^https?:\/\//i.test(node.url)) {
           const marks = marksFor()
           const title = node.title ? { title: node.title } : {}
           state.atoms.push({ k: 'link', url: node.url, text, ...title, ...(marks ? { marks } : {}) })

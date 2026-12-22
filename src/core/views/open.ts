@@ -28,9 +28,6 @@
  */
 export type OpenAction = 'center' | 'dock' | 'dockSolo' | 'tab' | 'inspect' | 'tabWide' | 'parent'
 
-/** 三个真正的落点（`inspect`／`parent` 不是「去哪」；`tabWide`/`dockSolo` 是加强，不是新落点）。 */
-export type OpenPlace = Exclude<OpenAction, 'inspect' | 'tabWide' | 'dockSolo' | 'parent'>
-
 export interface OpenMods {
   shiftKey?: boolean
   metaKey?: boolean

@@ -17,6 +17,7 @@ import PdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?worker&inline'
 import { singleLineOf } from '../../core/model/runs.ts'
 import { isRegionLocator, type CiteLocator, type CiteRect, type CiteSpan } from '../../core/relations/cite.ts'
 import type { ReadingProgress } from '../../core/storage/prefs.ts'
+import { CiteSignals, createCitePointer } from './cite-pointer.ts'
 import type { CiteHit, ReaderEngine, ReaderEngineOptions, RegionHit, TocNode } from './engine.ts'
 import { ProgressReporter } from './progress.ts'
 import { regionRectOf } from './region.ts'
@@ -76,13 +77,14 @@ class PdfReader implements ReaderEngine {
    */
   private resizeObs: ResizeObserver | null = null
   private progressFns = new Set<(p: ReadingProgress) => void>()
-  private citeHoverFns = new Set<(blockId: string | null) => void>()
-  private citeActivateFns = new Set<(blockId: string) => void>()
-  /** 当前悬停命中的摘录（只作指针形信号）；滚动/起拖即清 */
-  private citeHoverId: string | null = null
-  private citeDown: { x: number; y: number; id: string | null; skip: boolean } | null = null
-  private citeMoveRaf = 0
-  private citeMoveAt: { x: number; y: number } | null = null
+  private readonly citeSignals = new CiteSignals()
+  private readonly citePointer = createCitePointer({
+    live: () => !this.destroyed,
+    citeAt: (x, y) => this.citeAt(x, y),
+    hover: (id) => this.citeSignals.hover(id),
+    activate: (id) => this.citeSignals.activate(id),
+    skipDown: () => this.regionResolve !== null,
+  })
   /** 页号 → 这一页上要画的高亮（摘录）；重画只动这一份 */
   private cites = new Map<number, { blockId: string; rects: readonly CiteRect[]; region: boolean }[]>()
   private destroyed = false
@@ -142,13 +144,13 @@ class PdfReader implements ReaderEngine {
     host.appendChild(pagesEl)
     this.pagesEl = pagesEl
     // 高亮命中：高亮层在文字层之下且不接事件，命中只能自算——点在页内归一化坐标里反查矩形
-    pagesEl.addEventListener('pointermove', this.onCitePointerMove)
-    pagesEl.addEventListener('pointerdown', this.onCitePointerDown)
-    pagesEl.addEventListener('pointerup', this.onCitePointerUp)
-    pagesEl.addEventListener('pointerleave', this.onCitePointerLeave)
-    host.addEventListener('scroll', this.onCiteScroll, { passive: true })
+    pagesEl.addEventListener('pointermove', this.citePointer.move)
+    pagesEl.addEventListener('pointerdown', this.citePointer.down)
+    pagesEl.addEventListener('pointerup', this.citePointer.up)
+    pagesEl.addEventListener('pointerleave', this.citePointer.leave)
+    host.addEventListener('scroll', this.citePointer.scroll, { passive: true })
 
-    const sizes: { w: number; h: number }[] = new Array(this.pageCount)
+    const sizes: { w: number; h: number }[] = []
     for (let i = 1; i <= this.pageCount; i += 24) {
       const end = Math.min(this.pageCount, i + 23)
       await Promise.all(
@@ -498,19 +500,11 @@ class PdfReader implements ReaderEngine {
   }
 
   onCiteHover(fn: (blockId: string | null) => void): () => void {
-    this.citeHoverFns.add(fn)
-    return () => this.citeHoverFns.delete(fn)
+    return this.citeSignals.onHover(fn)
   }
 
   onCiteActivate(fn: (blockId: string) => void): () => void {
-    this.citeActivateFns.add(fn)
-    return () => this.citeActivateFns.delete(fn)
-  }
-
-  private setCiteHover(id: string | null): void {
-    if (this.citeHoverId === id) return
-    this.citeHoverId = id
-    for (const fn of [...this.citeHoverFns]) fn(id)
+    return this.citeSignals.onActivate(fn)
   }
 
   /**
@@ -542,55 +536,12 @@ class PdfReader implements ReaderEngine {
     return null
   }
 
-  private onCitePointerMove = (e: PointerEvent): void => {
-    if (e.buttons !== 0) {
-      this.setCiteHover(null)
-      return
-    }
-    this.citeMoveAt = { x: e.clientX, y: e.clientY }
-    if (this.citeMoveRaf !== 0) return
-    this.citeMoveRaf = requestAnimationFrame(() => {
-      this.citeMoveRaf = 0
-      const at = this.citeMoveAt
-      this.citeMoveAt = null
-      if (at && !this.destroyed) this.setCiteHover(this.citeAt(at.x, at.y))
-    })
-  }
-
-  private onCitePointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0) return
-    this.citeDown = { x: e.clientX, y: e.clientY, id: this.citeAt(e.clientX, e.clientY), skip: this.regionResolve !== null }
-  }
-
-  private onCitePointerUp = (e: PointerEvent): void => {
-    const down = this.citeDown
-    this.citeDown = null
-    if (!down || down.skip || !down.id || e.button !== 0 || this.destroyed) return
-    // 修饰键点击各有归属（⌥ 起框选／⇧ 扩展选区），不偷
-    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
-    // 位移成了拖动（多半在选字）⇒ 让路；选区已成形同样不触发
-    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return
-    const sel = window.getSelection()
-    if (sel && !sel.isCollapsed) return
-    if (this.citeAt(e.clientX, e.clientY) !== down.id) return
-    for (const fn of [...this.citeActivateFns]) fn(down.id)
-  }
-
-  private onCitePointerLeave = (): void => {
-    this.setCiteHover(null)
-  }
-
-  /** 滚动即失效：内容在指针下移位，旧命中已不指它下面那条 */
-  private onCiteScroll = (): void => {
-    this.setCiteHover(null)
-  }
-
   clearSelection(): void {
     window.getSelection()?.removeAllRanges()
   }
 
   paint(cites: readonly CiteHit[]): void {
-    this.setCiteHover(null)
+    this.citeSignals.hover(null)
     this.cites.clear()
     for (const hit of cites) {
       if (hit.locator.kind !== 'pdf') continue
@@ -794,20 +745,15 @@ class PdfReader implements ReaderEngine {
     this.progress?.destroy()
     this.progress = null
     this.progressFns.clear()
-    this.citeHoverFns.clear()
-    this.citeActivateFns.clear()
-    this.citeHoverId = null
-    this.citeDown = null
-    this.citeMoveAt = null
-    if (this.citeMoveRaf !== 0) cancelAnimationFrame(this.citeMoveRaf)
-    this.citeMoveRaf = 0
+    this.citeSignals.reset()
+    this.citePointer.reset()
     if (this.pagesEl) {
-      this.pagesEl.removeEventListener('pointermove', this.onCitePointerMove)
-      this.pagesEl.removeEventListener('pointerdown', this.onCitePointerDown)
-      this.pagesEl.removeEventListener('pointerup', this.onCitePointerUp)
-      this.pagesEl.removeEventListener('pointerleave', this.onCitePointerLeave)
+      this.pagesEl.removeEventListener('pointermove', this.citePointer.move)
+      this.pagesEl.removeEventListener('pointerdown', this.citePointer.down)
+      this.pagesEl.removeEventListener('pointerup', this.citePointer.up)
+      this.pagesEl.removeEventListener('pointerleave', this.citePointer.leave)
     }
-    this.host?.removeEventListener('scroll', this.onCiteScroll)
+    this.host?.removeEventListener('scroll', this.citePointer.scroll)
     this.cites.clear()
     const host = this.host
     if (host) {

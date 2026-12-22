@@ -18,12 +18,6 @@ export type ThemeMode = 'system' | 'light' | 'dark'
 /** 三档循环：跟随系统 → 亮 → 暗 → 跟随系统 */
 const ORDER: ThemeMode[] = ['system', 'light', 'dark']
 
-export const THEME_MODE_LABEL: Record<ThemeMode, MsgId> = {
-  system: 'ui.theme.mode.system',
-  light: 'ui.theme.mode.light',
-  dark: 'ui.theme.mode.dark',
-}
-
 export function nextTheme(cur: ThemeMode): ThemeMode {
   return ORDER[(ORDER.indexOf(cur) + 1) % ORDER.length]!
 }
@@ -41,11 +35,6 @@ export const darkQuery: MediaQueryList =
   typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-color-scheme: dark)')
     : ({ matches: false, media: '(prefers-color-scheme: dark)', addEventListener: () => {}, removeEventListener: () => {} } as unknown as MediaQueryList)
-
-/** 主题按钮的 tooltip 文案 */
-export function themeButtonTitle(mode: ThemeMode): string {
-  return t('ui.theme.title', { toggle: t('ui.theme.toggle'), mode: t(THEME_MODE_LABEL[mode]) })
-}
 
 /** 下拉/列表里的一项主题（内置项本地化名字；插件项来自插件 manifest） */
 export interface ThemeOption {

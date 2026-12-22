@@ -10,5 +10,3 @@ export const NEW_TAB_ACTIONS = [
   'core.search/open',
   'core.command-palette/show',
 ] as const
-
-export type NewTabActionCommand = (typeof NEW_TAB_ACTIONS)[number]

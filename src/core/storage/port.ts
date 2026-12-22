@@ -25,8 +25,6 @@ import type { DerivedPlan } from './derived-plans.ts'
 
 export type { Change, ChangeKind }
 
-export const WHOLE_CLASS = '*'
-
 
 /**
  * 一次提交的内容。

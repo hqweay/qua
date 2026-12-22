@@ -41,6 +41,7 @@ import { isValidOrd } from '../model/order.ts'
 import { walkForest } from '../model/walk.ts'
 import type { Anno } from '../model/runs.ts'
 import { canCarryContent, isMathBlock, mathContentHasDisplay } from '../model/types.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { systemPropViolation } from '../props/system-props.ts'
 import type { Op, ForestLookup, BlockPatch } from './types.ts'
 import { validate } from './validate.ts'
@@ -81,11 +82,6 @@ export interface TouchedBlock {
 
 export function cellsOf(b: Block): BlockCells {
   return { content: b.content, created: b.created, modified: b.modified, props: b.props, annos: b.annos }
-}
-
-/** 值比较：数组/对象也比内容。键序不承载语义，但 `forestFingerprint` 会规范化。 */
-function same(a: unknown, b: unknown): boolean {
-  return Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b)
 }
 
 /**
@@ -180,7 +176,7 @@ function propOps(id: string, before: Record<string, unknown> | undefined, after:
   const b = after ?? {}
   for (const name of Object.keys(b)) {
     if (!isPropCell(name)) continue
-    if (name in a && same(a[name], b[name])) continue
+    if (name in a && sameValue(a[name], b[name])) continue
     /**
      * **系统键的值在发看点校验**：tx 里的任何属性写——`setProp`、各专用方法、
      * `patch` 的就地改——最终都从这里变成 op，在这里判一次就没有「哪条写路径忘了校验」
@@ -207,7 +203,7 @@ function annoOps(id: string, before: readonly Anno[] | undefined, after: readonl
   const b = new Map((after ?? []).map((x) => [x.id, x]))
   for (const [aid, anno] of b) {
     const old = a.get(aid)
-    if (old && same(old, anno)) continue
+    if (old && sameValue(old, anno)) continue
     out.push({ e: 'anno', block: id, id: aid, op: 'set', value: anno, at: stamp })
   }
   for (const [aid, anno] of a) {
@@ -245,7 +241,7 @@ export function existingBlockOps(old: BlockCells, block: Block, placement?: Plac
    * **正文**：整组替换；时刻并进同一条 op（一次改动一条账）。
    * 只有时刻变了（例如属性写入顺带改了 `modified`）⇒ 单独一条 `{modified}`。
    */
-  const contentChanged = !same(old.content, block.content)
+  const contentChanged = !sameValue(old.content, block.content)
   const timeChanged = old.modified !== block.modified
   if (contentChanged) {
     /**

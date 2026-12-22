@@ -88,10 +88,6 @@ export function useSpecOf(id: UseId): UseSpec | undefined {
   return useSpecs.get(id)
 }
 
-export function registeredUses(): readonly UseSpec[] {
-  return [...useSpecs.values()]
-}
-
 /** 这个用途是不是库级唯一（未登记的用途没有任何唯一性约束） */
 export function useIsUnique(id: UseId): boolean {
   return useSpecs.get(id)?.unique === true

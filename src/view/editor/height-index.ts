@@ -33,7 +33,7 @@ export class RowHeightIndex {
   reset(heights: readonly number[]): void {
     this.values = heights.map((h) => (Number.isFinite(h) && h > 0 ? h : 0))
     const n = this.values.length
-    const tree = new Array<number>(n + 1).fill(0)
+    const tree = Array.from({ length: n + 1 }, () => 0)
     for (let i = 0; i < n; i++) tree[i + 1] = this.values[i]!
     // 线性建树：把每个节点并进它的父节点
     for (let i = 1; i <= n; i++) {

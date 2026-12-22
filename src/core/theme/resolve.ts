@@ -6,7 +6,7 @@
  * 选中的是缺失/变体不符/损坏/停用的条目时回退该变体的默认内置主题，并带回原因。
  */
 import type { ThemeMode } from '../storage/prefs.ts'
-import { builtinThemeOf, defaultThemeIdFor, isBuiltinThemeId } from './builtin.ts'
+import { builtinThemeOf, defaultThemeIdFor } from './builtin.ts'
 import type { ThemeDefinition, ThemeVariant } from './definition.ts'
 
 export interface ThemeSelection {
@@ -77,9 +77,4 @@ export function resolveActiveTheme(
   if (!plugin) return fallbackDefault('missing')
   if (plugin.variant !== variant) return fallbackDefault('variant-mismatch')
   return { themeId: plugin.id, variant, source: 'plugin', definition: plugin }
-}
-
-/** 某个主题 id 当前是不是内置主题（设置面/诊断判断用） */
-export function isBuiltinTheme(id: string): boolean {
-  return isBuiltinThemeId(id)
 }

@@ -21,3 +21,8 @@ export function parseStrictHttpUrl(s: string): URL | null {
     return null
   }
 }
+
+/** `http(s)://host[:port][/path]` 的**整段**判据（不接受 userinfo、query、fragment） */
+export function isHttpUrl(s: string): boolean {
+  return parseStrictHttpUrl(s) !== null
+}

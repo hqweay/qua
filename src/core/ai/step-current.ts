@@ -8,8 +8,9 @@
  * 放到这里注入依赖、单测钉住，改一个显示面不会算出第三种答案。
  */
 import type { AutomationStep } from '../automation/automation.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { propValueText } from '../props/value-display.ts'
-import { sameValue, type PropKind } from '../props/props.ts'
+import type { PropKind } from '../props/props.ts'
 
 export type AiStepCurrent =
   | { kind: 'icon'; value: string }

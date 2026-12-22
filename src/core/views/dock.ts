@@ -514,11 +514,6 @@ export function isDerivedCardId(v: unknown): v is DerivedCardId {
   return typeof v === 'string' && DERIVED_CARDS.some((d) => d.id === v)
 }
 
-/** 读路径判「这一槽里已经有它」：与 `findDock` 同一份顶层＋盘内匹配（不复制下探规则） */
-export function hasDockEntry(cards: readonly DockEntry[], key: string): boolean {
-  return findDock(cards as DockEntry[], key) !== null
-}
-
 /** 单卡的图标解析器：块/命令/快捷卡的身份图标由装配层按当前库与命令表现算 */
 export type DockTabIconResolver = (entry: DockEntry) => string | undefined
 

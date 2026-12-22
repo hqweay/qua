@@ -412,8 +412,3 @@ export function openImageLightbox(o: LightboxOptions): void {
 export function lightboxOpen(): boolean {
   return current !== null
 }
-
-/** 关掉（换页/换库时由装配层统一收，避免遮罩留在屏幕上挡住新页面） */
-export function closeImageLightbox(): void {
-  closeLightbox()
-}

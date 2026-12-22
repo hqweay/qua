@@ -34,7 +34,7 @@ import {
   type Located,
 } from './model.ts'
 import { canWriteText, isLabelLine, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './types.ts'
-import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, textRuns, type Run } from './runs.ts'
+import { isBlankContent, isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
 import { insertAt, insertManyAt, normalizeSubtreeOrds, removeAt } from './order.ts'
@@ -382,7 +382,7 @@ export function filterVisibleRows<R extends VisibleRow>(
 ): R[] {
   const noProtect = protect === undefined || protect.size === 0
   const noContext = context === undefined || context.size === 0
-  const visible = new Array<boolean>(rows.length).fill(false)
+  const visible = rows.map(() => false)
   const stack: number[] = []
   let dropDepth = -1
   for (let i = 0; i < rows.length; i++) {
@@ -631,8 +631,6 @@ export function cloneSubtree(b: Block): { block: Block; idMap: Map<string, strin
  * 其余 Enter 场景（块首／块尾／空块/根块/选区删后再断）两档共用同一套规则。
  */
 export type EnterStyle = 'roam' | 'logseq'
-
-export type EnterPlace = 'above' | 'child' | 'sibling'
 
 /**
  * Enter 的一步结果（纯数据；由 `enterPlan` 一次算出）：
@@ -1148,59 +1146,6 @@ export function prevPlaceholder(doc: Doc, id: string): { removed: string } | nul
   return { removed: prev.id }
 }
 
-export function removePrevPlaceholder(doc: Doc, id: string): { removed: string } | null {
-  const plan = prevPlaceholder(doc, id)
-  if (!plan) return null
-  const loc = locate(doc, plan.removed)
-  if (!loc) return null
-  const list = siblingsOf(doc, loc.parent)
-  if (loc.index < 0) return null
-  list.splice(loc.index, 1)
-  return plan
-}
-
-/**
- * Backspace 的另一种分支：块尾删到空 → 变普通块；已经是普通空块且非首块 → 合并。
- * 返回被删的块（`removed`），调用方据此决定光标落点。
- */
-export function mergePrevShallow(doc: Doc, id: string): string | null {
-  const r = mergeIntoPrev(doc, id)
-  return r ? r.kept : null
-}
-
-/**
- * 跨行替换：把 [fromId..toId]（文档序闭区间）替换为 lines；**替换区首块继承首块 id**。
- *
- * ⚠️ **首块必须是一段普通正文**。替换的语义是「把这一段换成这些行」，第一行要落进一个块里；
- *    如果首块是**没有可编辑正文的块**（类型声明 `text: 'readonly'`）或**标签行**
- *    （`line: 'label'`，例如分割线的说明），它不承载段落：只读行的字永远显示不出来；
- *    标签行能把字显示出来，但线还是线、字进了说明 —— 用户看到的是「替换没生效」。
- *    ⇒ 那种情况下不拿首块当容器，改为**新造一块**：用户想替换的是这一段，
- *      不该因为段首恰好是一条线而被拒绝，也不该得到「替换了但看起来没替换」。
- *    ⚠️ 首块是身份块（页／标签／日记／定义／查询）时**照旧不换**：它的 id 承载身份，
- *      换掉等于造出一个新身份，那是另一件事（由调用方在更上层拦住）。
- */
-export function replaceBlockRange(doc: Doc, fromId: string, toId: string, lines: string[]): string[] {
-  const all = flatten(doc)
-  const i = all.findIndex((b) => b.id === fromId)
-  const j = all.findIndex((b) => b.id === toId)
-  if (i < 0 || j < 0 || j < i) return []
-  const first = all[i]!
-  const firstLoc = locate(doc, first.id)!
-  const list = siblingsOf(doc, firstLoc.parent)
-  const idx = firstLoc.index
-  const removed = new Set<Block>()
-  for (let k = i; k <= j; k++) {
-    const loc = locate(doc, all[k]!.id)
-    if (loc && siblingsOf(doc, loc.parent) === list) removed.add(loc.block)
-  }
-  // 不是段落行的首块不承载段落正文：另造一块，首块随这一整段一起被替换掉
-  const sink = canWriteText(first) && !isLabelLine(first) ? first : mkBlock('')
-  const kept = lines.map((t, n) => (n === 0 ? (writeBlockContent(sink, textRuns(t)), sink) : mkBlock(t)))
-  list.splice(idx, removed.size || j - i + 1, ...kept)
-  return kept.map((b) => b.id)
-}
-
 /**
  * 跨块删除的**计划**（纯函数：**不改模型**）。
  *
@@ -1385,12 +1330,6 @@ export function siblingMove(doc: Doc, id: string, delta: -1 | 1): MovePlan | nul
   const target = delta < 0 ? prevLiveSibling(doc, loc) : nextLiveSibling(doc, loc)
   if (!target) return null
   return { parentId: loc.parent?.id ?? null, index: siblingsOf(doc, loc.parent).indexOf(target) }
-}
-
-/** 与相邻兄弟交换（mod+shift+↑/↓） */
-export function moveSibling(doc: Doc, id: string, delta: -1 | 1): boolean {
-  const plan = siblingMove(doc, id, delta)
-  return plan ? applyMove(doc, id, plan) : false
 }
 
 /**

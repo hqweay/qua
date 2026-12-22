@@ -8,7 +8,6 @@
  */
 import { flatten, type CtxKeys } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { MsgId } from '../../core/infra/msg.ts'
 
 /**
  * **角标本体的轻量读数**：每次刷新只读这一份。
@@ -204,6 +203,4 @@ export function createBadge(host: BadgeHost): Badge {
   return { schedule, update, toggle, isOpen: () => visible && !panelEl.hidden, setVisible }
 }
 
-/** 面板里用到的文案 id（类型检查用，防止 `t()` 传错 key） */
-export type BadgeMsgId = MsgId
 export { flatten }

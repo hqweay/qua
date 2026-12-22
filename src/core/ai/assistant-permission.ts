@@ -19,7 +19,6 @@ export interface AssistantPermissionState {
   readonly revision: number
 }
 
-export const ASSISTANT_PERMISSION_MODES: readonly AssistantPermissionMode[] = ['read', 'approval', 'full']
 export const DEFAULT_ASSISTANT_PERMISSION_MODE: AssistantPermissionMode = 'approval'
 
 /** 非 `read`/`full` 的旧值或未知值统一回落到默认需同意。 */

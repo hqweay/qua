@@ -263,23 +263,3 @@ export function evalWhenSafe(expr: string, ctx: WhenCtx): { ok: boolean; error?:
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }
-
-/** 表达式里引用到的上下文键名（诊断面板用来高亮未定义的键） */
-export function keysIn(expr: string): string[] {
-  try {
-    const out = new Set<string>()
-    const walk = (n: Node): void => {
-      if (n.k === 'key') out.add(n.name)
-      else if (n.k === 'not') walk(n.a)
-      else if (n.k === 'arr') n.items.forEach(walk)
-      else if (n.k === 'bin') {
-        walk(n.a)
-        walk(n.b)
-      }
-    }
-    walk(parseWhen(expr))
-    return [...out].sort()
-  } catch {
-    return []
-  }
-}

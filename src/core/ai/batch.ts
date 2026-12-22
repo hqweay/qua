@@ -1,3 +1,4 @@
+import { sameValue } from '../infra/same-value.ts'
 import { authoredTextOf, hasList, isDeleted, type Block } from '../model/model.ts'
 import { displayNameOf } from '../identity/alias.ts'
 import { hasTag } from '../identity/tags.ts'
@@ -169,7 +170,7 @@ export function changedInputs(kb: Reader, input: BatchInput, ids: Iterable<strin
   const targets = new Set(input.targets.map(b => b.id))
   return [...ids].filter(id => {
     const block = kb.get(id)
-    if (!block || JSON.stringify(batchSnapshot(kb, block)) !== JSON.stringify(input.before.get(id))) return true
+    if (!block || !sameValue(batchSnapshot(kb, block), input.before.get(id))) return true
     if (targets.has(id)) return readTextOf(kb, id).text !== input.readTexts.get(id)
     return false
   })
@@ -201,7 +202,7 @@ function uncertain(text: string, start: number, end: number): boolean {
   const after = text.slice(end).trimStart()
   return /(?:无法|不能|未能|尚未|并未|未曾|没有|并非|不是|取消|暂定|待定|可能|不确定|大概|大约|或许|预计范围|\b(?:not|maybe|tentative)\b)/iu.test(before)
     || /(?:未|无|不|没|否|非|能否|是否)\s*$/u.test(before)
-    || /^(?:[（(【\[]\s*)?(?:[?？]|暂定|待定|待确认|不确定|存疑|左右|上下|前后|以内|以上|以下)/u.test(after)
+    || /^(?:[（(【[]\s*)?(?:[?？]|暂定|待定|待确认|不确定|存疑|左右|上下|前后|以内|以上|以下)/u.test(after)
 }
 
 function numberEvidence(text: string, evidence: string, def: Block, value: number): boolean {
@@ -308,7 +309,7 @@ export function refreshBatch(input: BatchInput, previous: BatchReview): BatchRev
   if (input.tag.id !== old.tag.id || input.defs.length !== old.defs.length
     || input.targets.length !== old.targets.length) return null
   for (const b of [input.tag, ...input.defs]) {
-    if (JSON.stringify(input.before.get(b.id)) !== JSON.stringify(old.before.get(b.id))) return null
+    if (!sameValue(input.before.get(b.id), old.before.get(b.id))) return null
   }
   const rows: BatchRow[] = []
   for (const b of input.targets) {

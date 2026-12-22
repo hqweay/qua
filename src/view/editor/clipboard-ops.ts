@@ -130,7 +130,7 @@ export class ClipboardOps {
     if (!loc) return 'gone'
     if (!canWriteText(loc.block)) return 'refused'
     const fresh = freshInlineLines(lines)
-    if (fresh.length === 0 || fresh.every((line) => line.length === 0)) return 'pasted'
+    if (fresh.every((line) => line.length === 0)) return 'pasted'
     const at = target.cut ? Math.min(target.cut.from, target.cut.to) : target.offset
     const cutTo = target.cut ? Math.max(target.cut.from, target.cut.to) : target.offset
     this.pasteRunLinesAt(loc, at, cutTo, fresh)

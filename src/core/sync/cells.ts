@@ -26,6 +26,7 @@
  *
  * 零 DOM、零持久化、零 store：能直接单测。
  */
+import { sameValue } from '../infra/same-value.ts'
 import { ordBetween, ordsBetween } from '../model/order.ts'
 
 /* ------------------------------------------------------------ 版本 */
@@ -288,7 +289,7 @@ export function expandElemList<T>(
     const ord = afterOrds.get(eid)!
     const prev = A.byId.get(eid)
     // 在场、顺序没动、负载也没变 ⇒ 这一格没变，不发（与「未变的不发 op」同一条完备性）
-    if (prev !== undefined && beforeOrds.get(eid) === ord && (prev === item || JSON.stringify(prev) === JSON.stringify(item))) continue
+    if (prev !== undefined && beforeOrds.get(eid) === ord && (prev === item || sameValue(prev, item))) continue
     const payload = payloadOf ? payloadOf(item) : undefined
     const value: ElemValue = payload === undefined ? { present: true, ord } : { present: true, ord, item: payload }
     out.push({ key: keyFor(eid), value, v })
@@ -442,29 +443,6 @@ export function applyElemCells(
   baseOrds?: ReadonlyMap<string, string>,
 ): string[] {
   return applyElemList<string>(base, cells, (s) => s, (_v, elem) => elem, baseOrds)
-}
-
-/** 自定义标量多值折回（元素负载 `item` 保留原类型） */
-export function applyScalarArrayCells(
-  base: readonly (string | number)[],
-  cells: readonly CellValue[],
-  baseOrds?: ReadonlyMap<string, string>,
-): (string | number)[] {
-  return applyElemList<string | number>(
-    base,
-    cells,
-    (item) => scalarElemId(item),
-    (ev, elem) => {
-      if (ev.item !== undefined) return ev.item as string | number
-      try {
-        const decoded = JSON.parse(elem) as unknown
-        return typeof decoded === 'string' || typeof decoded === 'number' ? decoded : undefined
-      } catch {
-        return undefined
-      }
-    },
-    baseOrds,
-  )
 }
 
 /** 记录数组折回（元素负载 `item` 是整条记录） */

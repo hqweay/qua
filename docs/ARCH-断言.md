@@ -1,6 +1,6 @@
 # ARCH-断言 · 工程底座自己的账
 
-> 本仓有 **42** 条在跑的硬断言（覆盖禁裸中文、层级依赖、token 化、换肤不改 DOM 形状、机器面白名单、
+> 本仓有 **48** 条在跑的硬断言（覆盖禁裸中文、层级依赖、token 化、换肤不改 DOM 形状、机器面白名单、
 > 以及「视图配置只有一条写路径」这类拥有者模型的约束）。这份文档只回答三个问题：
 > **哪几条真的在跑**、**哪几条只能靠约定＋为什么**、**哪几条等内核**。
 >
@@ -155,7 +155,7 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[47]` | **资产能力判定只有一个家**：`image/*` 前缀与书 mime 只许住在 `core/infra/assets.ts`（`isImageMime`／`bookKindOf`／`isBookMime`）；书卡、块标、阅读面、查询都读同一份 | `arch-check` `[47]`（AST：书 mime 字面量与 `.startsWith('image/')`；豁免判定家与 fixtures 数据。反证两向：临时文件写 3 处违规会红并报行号；换成 `isBookMime(m)`／`isImageMime(m)` 即绿） | **跑** |
 | `[48]` | **圆角只能走 `--ui-radius-*`**（裸像素圆角改档不跟、读成另一副面孔） | `arch-check` `[48]`（CSS 逐项判；`0`／`50%`／`inherit` 放行。反证两向已跑） | **跑** |
 
-**当前基线**：`pnpm arch:check` 硬断言 **42/42 过**（`[12b]` 是如实记账、不拦门的欠账；
+**当前基线**：`pnpm arch:check` 硬断言 **48/48 过**（`[12b]` 是如实记账、不拦门的欠账；
 另有 5 条「等内核」，见 §4）。`[37]`／`[38]`／`[42]` 是更早补的静态对账，尚未逐条写进本表。
 
 ---
@@ -503,6 +503,12 @@ HEAD index.html 中文片段 9；找不到 1
 - **检查方式**：正则扫 `src/view/editor/**/*.ts`（去掉注释）：`at: performance.now()` 盖章形状除 `click-claim.ts` 外一处都不许有。
 - **判据**：mousedown→click 的一次认领曾手搓两份——时间窗在两个消费点各写一遍、消费后不清、重置散在多个 mousedown 路径，漏写一次复位就是陈年认领静默吞掉后来点击的导航。合同（set/take 命中消费/clear/过期清除）收进 `createClickClaim` 后不许再手搓。
 - **反证两向**（已跑）：探针文件写 `{ id: 'x', at: performance.now() }` ⇒ 本条红并报行号；删探针即全绿。命中/未命中/过期逐项行为由 click-claim 单测（假时钟）钉。
+
+### `[54]` 共用判据只有一份实现
+
+- **检查方式**：正则扫 `src/**/*.ts`（去掉注释）：定义 `sameValue`／`sameJsonValue`／`parseStrictHttpUrl`／`parseHttpBaseUrl`／`isHttpUrl` 除 `src/core/infra/same-value.ts` 与 `src/core/infra/url.ts` 外一处都不许有。
+- **判据**：结构相等曾四份（props／conflicts／proposal／pack）、端点 URL 判据曾两份（AI 配置`s3-config`），对键序 / undefined 键 / query / userinfo 各认一个——同一个问题两个答案且不报错。收进叶子模块后，第二份定义必须当场失败。
+- **反证两向**（已跑）：探针文件写 `export const sameValue = (a, b) => a === b` 与 `export function isHttpUrl(s) { return s.startsWith('http') }` ⇒ 两行都被报出；改成 import 共用叶子后归零。逐项行为由 props／sync／ai-config 相关单测钉。
 
 ---
 

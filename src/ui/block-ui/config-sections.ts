@@ -38,8 +38,7 @@ import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { hasTagPayload } from '../../view/dnd.ts'
-import { wireTagChipDrag } from '../../view/editor/field-affordance.ts'
+import { wireTagChipDrag, wireTagReorderSlot } from '../../view/editor/field-affordance.ts'
 import { applyTagChipColor } from '../../view/editor/run-dom.ts'
 import { onCommitKeys } from './keys.ts'
 import type { Layers } from '../overlay/layers.ts'
@@ -413,12 +412,17 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
    */
   const hostId = b.id
   // 任意一枚都能拖去挂到别的块；同宿主的重排落点只在 ≥2 枚且有回调时接
-  const reorderable = tags.length >= 2 && ctx.reorderTags !== undefined
-  const draggingOf = (): HTMLElement | null => value.querySelector<HTMLElement>('.props-tag[data-dragging]')
-  // 预览挪的是被拖节点本身；取消没有重画来收口 ⇒ dragend 时按起拖位还原（与行尾面同一口径）
-  let homeChip: HTMLElement | null = null
-  let homeNext: Node | null = null
-  let landed = false
+  const reorderTags = ctx.reorderTags
+  const reorder =
+    tags.length >= 2 && reorderTags !== undefined
+      ? wireTagReorderSlot({
+          host: value,
+          chipSelector: '.props-tag',
+          orderOf: () =>
+            [...value.querySelectorAll<HTMLElement>('.props-tag[data-panel-tag-id]')].map((el) => el.dataset.panelTagId!),
+          onReorder: (ids) => reorderTags(ids),
+        })
+      : null
   for (const tag of tags) {
     const chip = document.createElement('span')
     chip.className = 'props-tag'
@@ -426,28 +430,7 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
     // 与行内块标签 chip 同一口径（同一个着色器）：显式配色才染色，未配色回落中性
     applyTagChipColor(chip, prop<string>(tag, COLOR_PROP))
     wireTagChipDrag(chip, hostId, tag.id, displayNameOf(tag))
-    chip.addEventListener('dragstart', () => {
-      homeChip = chip
-      homeNext = chip.nextSibling
-      landed = false
-    })
-    chip.addEventListener('dragend', () => {
-      if (!landed && homeChip === chip && chip.parentNode) chip.parentNode.insertBefore(chip, homeNext)
-      if (homeChip === chip) homeChip = null
-    })
-    if (reorderable) {
-      // 悬停在另一枚 chip 上 ⇒ 按指针在前半/后半决定预览落点（挪的是正在拖的那枚）
-      chip.addEventListener('dragover', (e) => {
-        if (!hasTagPayload(e.dataTransfer)) return
-        e.preventDefault()
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-        const dragging = draggingOf()
-        if (!dragging) return
-        if (dragging === chip) return
-        const mid = chip.getBoundingClientRect().left + chip.offsetWidth / 2
-        chip.parentNode?.insertBefore(dragging, e.clientX < mid ? chip : chip.nextSibling)
-      })
-    }
+    reorder?.(chip)
     const text = document.createElement('span')
     const name = displayNameOf(tag)
     text.textContent = name
@@ -463,22 +446,6 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
     const del = chipDel(t('ui.props.tagRemove'), () => ctx.removeTag(tag.id))
     chip.append(text, del)
     value.appendChild(chip)
-  }
-  // 落下＝按预览序整笔写回；写失败（集合不一致）由重画恢复模型序，不留假预览
-  if (reorderable) {
-    value.addEventListener('dragover', (e) => e.preventDefault())
-    value.addEventListener('drop', (e) => {
-      if (!hasTagPayload(e.dataTransfer)) return
-      // 外来的标签落进面板不是重排（序没变）：不接，交给外层落点处理
-      if (!draggingOf()) return
-      e.preventDefault()
-      e.stopPropagation()
-      landed = true
-      const ids = [...value.querySelectorAll<HTMLElement>('.props-tag[data-panel-tag-id]')].map(
-        (el) => el.dataset.panelTagId!,
-      )
-      ctx.reorderTags!(ids)
-    })
   }
   // 与查询条件值位同一个手势：点开浮层选已有（可新建），而不是手打名字碰运气
   if (ctx.pickTag) {

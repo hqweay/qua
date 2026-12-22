@@ -16,7 +16,6 @@
 import { hasList, type Block } from '../model/model.ts'
 import { buildAdjacency, descendantIds, type Adjacency } from '../relations/hierarchy.ts'
 import { tagMemberIds } from './tags.ts'
-import { walkForest } from '../model/walk.ts'
 
 /**
  * 下级**标签** id（含自己）——「算作」的成员从这里来。
@@ -45,15 +44,5 @@ export function membersOf(tagId: string, forest: readonly Block[], adj?: Adjacen
   for (const id of descendantTagIds(tagId, forest, a)) {
     for (const member of tagMemberIds(id, forest)) out.add(member)
   }
-  return out
-}
-
-/** 成员块（按森林先序；用于 footer 渲染） */
-export function memberBlocks(tagId: string, forest: readonly Block[], adj?: Adjacency): Block[] {
-  const ids = membersOf(tagId, forest, adj)
-  const out: Block[] = []
-  walkForest(forest, (b) => {
-    if (ids.has(b.id)) out.push(b)
-  })
   return out
 }

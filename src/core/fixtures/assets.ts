@@ -11,7 +11,7 @@
  *
  * ⚠️ 同一份字节可以被多枚 run 引用（不同 `label`）：这正是内容寻址要演示的去重。
  */
-import { MAX_IMAGE_BYTES, isAssetHash } from '../infra/assets.ts'
+import { isAssetHash } from '../infra/assets.ts'
 
 /** 样本 PNG（96×60，纯色块画的「草图」）：base64 而非二进制文件，夹具才能同步 import。 */
 const SEED_ASSET_PNG_BASE64 =
@@ -39,12 +39,6 @@ export const SEED_ASSET_H = 60
  * 「形状非法」，而形状校验是另一条断言的事。这里用一个内容上永远不会出现的值。
  */
 export const MISSING_ASSET_HASH = '00000000000000000000000000000000000000000000000000000000000000ff'
-
-/** 样本字节没超过入库上限（同一条上限也管粘贴；种子里不该有「只有种子能过」的例外）。 */
-export const SEED_ASSET_WITHIN_LIMIT = seedAssetBytes().byteLength <= MAX_IMAGE_BYTES
-
-/** 两个 hash 都得是合法地址（种子造错了会让「缺失」变成「形状坏」）。 */
-export const SEED_ASSET_HASHES_VALID = isAssetHash(SEED_ASSET_HASH) && isAssetHash(MISSING_ASSET_HASH)
 
 /* ------------------------------------------------------------ 样本书（EPUB） */
 

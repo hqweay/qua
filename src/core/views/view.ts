@@ -108,13 +108,8 @@ export type StoredViewKind = Exclude<ViewKind, 'outline'>
  */
 export type DerivedViewKind = 'outline' | (typeof QUERY_SOURCE_KINDS)[number]
 
+/** 可落盘的视图种类（**唯一一份**）：命令面与读路径都要判「这个 kind 认不认识」。分两处各写一份的后果是「命令能写、读回来被丢掉」，也就是「点了没生效」。 */
 const STORED_KINDS: readonly StoredViewKind[] = ['table', 'list-table', 'cards', 'calendar', 'mindmap', 'tabs']
-
-/**
- * 可落盘的视图种类（**唯一一份**）：命令面与读路径都要判「这个 kind 认不认识」。
- * 分两处各写一份的后果是「命令能写、读回来被丢掉」，也就是「点了没生效」。
- */
-export const STORED_VIEW_KINDS: readonly StoredViewKind[] = STORED_KINDS
 
 /** query 源兼容的看法（**字面量元组**：派生栏的类型从它推导，擦成宽联合就拦不住非法 kind 了） */
 const QUERY_SOURCE_KINDS = ['table', 'cards', 'calendar'] as const
@@ -735,20 +730,6 @@ export function isViewRoot(b: Block | undefined): boolean {
  */
 export function hasQueryBody(b: Block | undefined): boolean {
   return isQueryBlock(b)
-}
-
-/**
- * 这一页的激活视图是不是**容器型**（页签）：正文里**身体替换子块行**。
- *
- * 「children 源打开才渲染」防的是同一批子块在正文和视图里各画一遍；页签的
- * 页＝直接子块、身体＝那一页的子树——让子块行**让位**（只画根行＋身体），
- * 两遍的问题就不存在。这与查询块是同一条形状（身体＝内容本身）。
- * 记录型（表格／卡片…）在**有 `viewBody` 回调的编辑器**里同样就地画
- * （`hasChildrenViewBody`）；这个谓词剩下的读者是**挂载区**——那里的编辑器
- * 不画行内体，记录型仍走段尾宿主、页签不建（让位机制不在场，建了会画两遍）。
- */
-export function hasTabsBody(b: Block | undefined): boolean {
-  return activeView(b)?.kind === 'tabs'
 }
 
 /**

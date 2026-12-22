@@ -21,6 +21,7 @@
  *
  * ⚠️ 这层零 DOM：`freezeResult` 是纯读（走读门面），好让「冻结」这件事能被单测。
  */
+import { sameValue } from '../infra/same-value.ts'
 import { mkBlock, type Block } from '../model/model.ts'
 import { textRuns } from '../model/runs.ts'
 import {
@@ -184,7 +185,7 @@ export function canonicalSpec(spec: QuerySpec): QuerySpec {
 export function specChanged(block: Block, next: QuerySpec): boolean {
   const cur = readSpec(block)
   if (!cur) return true
-  return JSON.stringify(canonicalSpec(cur)) !== JSON.stringify(canonicalSpec(next))
+  return !sameValue(canonicalSpec(cur), canonicalSpec(next))
 }
 
 /* ------------------------------------------------------------ 造块 */

@@ -20,6 +20,7 @@ import {
   sourceStartAt,
 } from '../../core/markdown/source-map.ts'
 import { singleLineOf } from '../../core/model/runs.ts'
+import { CiteSignals, createCitePointer } from './cite-pointer.ts'
 import type { CiteHit, ReaderEngine, ReaderEngineOptions, TocNode } from './engine.ts'
 import { CITE_HIGHLIGHT, FLASH_HIGHLIGHT, highlightApi } from './highlight.ts'
 import { ProgressReporter } from './progress.ts'
@@ -56,13 +57,15 @@ class MarkdownReader implements ReaderEngine {
   private progress: ProgressReporter | null = null
   private readonly progressFns = new Set<(p: ReadingProgress) => void>()
   private readonly selectionFns = new Set<() => void>()
-  private readonly citeHoverFns = new Set<(blockId: string | null) => void>()
-  private readonly citeActivateFns = new Set<(blockId: string) => void>()
+  private readonly citeSignals = new CiteSignals()
   private citeRanges: { blockId: string; ranges: Range[] }[] = []
-  private citeHoverId: string | null = null
-  private citeDown: { x: number; y: number; id: string } | null = null
-  private citeMoveAt: { x: number; y: number } | null = null
-  private citeMoveRaf = 0
+  private readonly citePointer = createCitePointer({
+    live: () => !this.destroyed,
+    citeAt: (x, y) => this.citeAt(x, y),
+    hover: (id) => this.citeSignals.hover(id),
+    activate: (id) => this.citeSignals.activate(id),
+    skipDown: (e) => e.target instanceof Element && e.target.closest('a') !== null,
+  })
   private flashTimer = 0
   private lastJump: { locator: CiteLocator; start: number; end: number } | null = null
   private destroyed = false
@@ -96,12 +99,12 @@ class MarkdownReader implements ReaderEngine {
     dom.article.style.setProperty('--qua-reader-font-scale', String(this.fontScale))
     host.appendChild(dom.article)
 
-    dom.article.addEventListener('pointermove', this.onCitePointerMove)
-    dom.article.addEventListener('pointerdown', this.onCitePointerDown)
-    dom.article.addEventListener('pointerup', this.onCitePointerUp)
-    dom.article.addEventListener('pointerleave', this.onCitePointerLeave)
+    dom.article.addEventListener('pointermove', this.citePointer.move)
+    dom.article.addEventListener('pointerdown', this.citePointer.down)
+    dom.article.addEventListener('pointerup', this.citePointer.up)
+    dom.article.addEventListener('pointerleave', this.citePointer.leave)
     document.addEventListener('selectionchange', this.onDocSelectionChange)
-    host.addEventListener('scroll', this.onCiteScroll, { passive: true })
+    host.addEventListener('scroll', this.citePointer.scroll, { passive: true })
 
     this.progress = new ProgressReporter({
       host,
@@ -236,19 +239,11 @@ class MarkdownReader implements ReaderEngine {
   }
 
   onCiteHover(fn: (blockId: string | null) => void): () => void {
-    this.citeHoverFns.add(fn)
-    return () => this.citeHoverFns.delete(fn)
+    return this.citeSignals.onHover(fn)
   }
 
   onCiteActivate(fn: (blockId: string) => void): () => void {
-    this.citeActivateFns.add(fn)
-    return () => this.citeActivateFns.delete(fn)
-  }
-
-  private setCiteHover(id: string | null): void {
-    if (id === this.citeHoverId) return
-    this.citeHoverId = id
-    for (const fn of [...this.citeHoverFns]) fn(id)
+    return this.citeSignals.onActivate(fn)
   }
 
   private citeAt(x: number, y: number): string | null {
@@ -271,54 +266,9 @@ class MarkdownReader implements ReaderEngine {
     return best
   }
 
-  private onCitePointerMove = (e: PointerEvent): void => {
-    if (this.destroyed || e.buttons !== 0) {
-      this.setCiteHover(null)
-      return
-    }
-    this.citeMoveAt = { x: e.clientX, y: e.clientY }
-    if (this.citeMoveRaf !== 0) return
-    this.citeMoveRaf = requestAnimationFrame(() => {
-      this.citeMoveRaf = 0
-      const at = this.citeMoveAt
-      this.citeMoveAt = null
-      if (at && !this.destroyed) this.setCiteHover(this.citeAt(at.x, at.y))
-    })
-  }
-
-  private onCitePointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0 || this.destroyed) return
-    const target = e.target
-    if (target instanceof Element && target.closest('a')) {
-      this.citeDown = null
-      return
-    }
-    this.citeDown = { x: e.clientX, y: e.clientY, id: this.citeAt(e.clientX, e.clientY) ?? '' }
-  }
-
-  private onCitePointerUp = (e: PointerEvent): void => {
-    const down = this.citeDown
-    this.citeDown = null
-    if (!down || down.id === '' || e.button !== 0 || this.destroyed) return
-    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
-    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return
-    const sel = window.getSelection()
-    if (sel && !sel.isCollapsed) return
-    if (this.citeAt(e.clientX, e.clientY) !== down.id) return
-    for (const fn of [...this.citeActivateFns]) fn(down.id)
-  }
-
-  private onCitePointerLeave = (): void => {
-    this.setCiteHover(null)
-  }
-
-  private onCiteScroll = (): void => {
-    this.setCiteHover(null)
-  }
-
   paint(cites: readonly CiteHit[]): void {
     if (this.destroyed) return
-    this.setCiteHover(null)
+    this.citeSignals.hover(null)
     this.citeRanges = []
     const all: Range[] = []
     for (const hit of cites) {
@@ -417,24 +367,21 @@ class MarkdownReader implements ReaderEngine {
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
-    this.setCiteHover(null)
+    this.citeSignals.hover(null)
     window.clearTimeout(this.flashTimer)
     this.flashTimer = 0
-    if (this.citeMoveRaf !== 0) cancelAnimationFrame(this.citeMoveRaf)
-    this.citeMoveRaf = 0
-    this.citeMoveAt = null
-    this.citeDown = null
+    this.citePointer.reset()
     const api = highlightApi(window)
     api?.registry.delete(CITE_HIGHLIGHT)
     api?.registry.delete(FLASH_HIGHLIGHT)
     this.highlighter?.destroy()
     this.highlighter = null
     document.removeEventListener('selectionchange', this.onDocSelectionChange)
-    this.host?.removeEventListener('scroll', this.onCiteScroll)
-    this.article?.removeEventListener('pointermove', this.onCitePointerMove)
-    this.article?.removeEventListener('pointerdown', this.onCitePointerDown)
-    this.article?.removeEventListener('pointerup', this.onCitePointerUp)
-    this.article?.removeEventListener('pointerleave', this.onCitePointerLeave)
+    this.host?.removeEventListener('scroll', this.citePointer.scroll)
+    this.article?.removeEventListener('pointermove', this.citePointer.move)
+    this.article?.removeEventListener('pointerdown', this.citePointer.down)
+    this.article?.removeEventListener('pointerup', this.citePointer.up)
+    this.article?.removeEventListener('pointerleave', this.citePointer.leave)
     this.progress?.destroy()
     this.progress = null
     this.article?.remove()
@@ -447,11 +394,9 @@ class MarkdownReader implements ReaderEngine {
     this.sourceLength = 0
     this.toc = []
     this.citeRanges = []
-    this.citeHoverId = null
     this.lastJump = null
     this.selectionFns.clear()
-    this.citeHoverFns.clear()
-    this.citeActivateFns.clear()
+    this.citeSignals.reset()
     this.progressFns.clear()
   }
 }

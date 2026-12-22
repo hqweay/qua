@@ -4,6 +4,7 @@ import { assistantMentionToken } from '../../core/ai/assistant-tokens.ts'
 import { assistantSkillSlashToken } from '../../core/ai/skill-slash.ts'
 import { detectTrigger } from '../../core/infra/trigger.ts'
 import type { Row } from './layers.ts'
+import { menuKeyAction } from './menu-key.ts'
 
 export type AssistantTriggerChar = '@' | '#' | '/'
 
@@ -164,18 +165,5 @@ export interface AssistantKeyInput {
 export function assistantCompletionKey(e: AssistantKeyInput): AssistantCompletionKey {
   if (e.isComposing || e.keyCode === 229) return 'ignore'
   if (e.key === 'Enter' && e.shiftKey) return 'pass'
-  switch (e.key) {
-    case 'ArrowDown':
-      return 'down'
-    case 'ArrowUp':
-      return 'up'
-    case 'Enter':
-      return 'pick'
-    case 'Escape':
-      return 'close'
-    case 'Tab':
-      return e.shiftKey ? 'tab-prev' : 'tab-next'
-    default:
-      return 'pass'
-  }
+  return menuKeyAction(e)
 }

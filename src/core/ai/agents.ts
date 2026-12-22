@@ -8,12 +8,8 @@
  * 凭据边界：官方工具自己的 config/auth 文件只在本层读必要字段，解析结果
  * 只有布尔/封闭枚举/模型名；任何 token、key、stderr 原文都不出本模块。
  */
-import {
-  isCliAgentId,
-  parseHttpBaseUrl,
-  type AiConfig,
-  type AiPrefs,
-} from './config.ts'
+import { isCliAgentId, type AiConfig, type AiPrefs } from './config.ts'
+import { parseStrictHttpUrl } from '../infra/url.ts'
 import { CLI_AGENTS, agentDefinition, type AgentDefinition, type CliAgentId } from './agent-defs.ts'
 import { isAiQuotaText, isAiTimeoutText, isTransientAiConnectionText, type AiFailure, type AiRunStats } from './provider.ts'
 import { isSafeOpenCodeVariant, openCodeVariantFromOptionId, reasoningCapability } from './reasoning.ts'
@@ -189,7 +185,7 @@ export function agentConfigId(id: CliAgentId): string {
 }
 
 export function isSafeModelToken(v: string): boolean {
-  return /^[A-Za-z0-9~][A-Za-z0-9._:/@+#\[\]~-]{0,127}$/.test(v)
+  return /^[A-Za-z0-9~][A-Za-z0-9._:/@+#[\]~-]{0,127}$/.test(v)
 }
 
 /** 可安全传给 CLI 的模型参数；空/默认不发 `--model`，非法值拒绝（不拼 shell） */
@@ -438,7 +434,7 @@ export function parseDshSelection(raw: unknown): DshSelection {
   let fallbackModel: string | undefined
   const clean = (v: string): string | undefined => {
     const s = v.trim().replace(/^["']|["']$/g, '')
-    return s !== '' && /^[A-Za-z0-9._:/@+\-\[\]]+$/.test(s) ? s : undefined
+    return s !== '' && /^[A-Za-z0-9._:/@+[\]-]+$/.test(s) ? s : undefined
   }
   for (const line of raw.split(/\r?\n/)) {
     if (/^\s*(#|$)/.test(line)) continue
@@ -1360,7 +1356,7 @@ function sanitizeMcp(mcp: AgentMcpConfig | undefined): AgentMcpConfig | null {
   const url = typeof mcp.url === 'string' ? mcp.url.trim() : ''
   const token = typeof mcp.token === 'string' ? mcp.token : ''
   if (!url || !token || token.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(token)) return null
-  if (/["'\\]/.test(url) || !parseHttpBaseUrl(url)) return null
+  if (/["'\\]/.test(url) || !parseStrictHttpUrl(url)) return null
   return { url, token }
 }
 

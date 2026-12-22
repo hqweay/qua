@@ -19,6 +19,7 @@ import {
 } from '../../core/ai/agents.ts'
 import type { AiPrefs, CliAgentId } from '../../core/ai/config.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import { sameValue } from '../../core/infra/same-value.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { renderAgentMark } from '../agent-icons.ts'
 
@@ -468,7 +469,7 @@ export class AiAgentsView {
     for (const def of CLI_AGENTS) this.detections.set(def.id, map.get(def.id)!)
     this.loaded = true
     const next = syncAgentConfigs(this.deps.ai(), [...map.values()])
-    if (JSON.stringify(next.configs) !== JSON.stringify(this.deps.ai().configs)) {
+    if (!sameValue(next.configs, this.deps.ai().configs)) {
       this.deps.saveAi(next)
     }
   }

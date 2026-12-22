@@ -2834,6 +2834,46 @@ function commandDecls() {
 }
 
 /* ═══════════════════════════════════════════════════════╗
+   ║ 54 · 共用判据只有一份实现                                  ║
+   ╚═══════════════════════════════════════════════════════ */
+
+{
+  /**
+   * 来由：结构化相等（sameValue / sameJsonValue）与严格 http(s) 端点解析
+   * （parseStrictHttpUrl / parseHttpBaseUrl / isHttpUrl）各在仓里散过好几份——
+   * 键序、undefined 键、query/fragment/userinfo 各认一个，同一个问题有两个答案且不报错。
+   * 判据收进叶子模块后，第二份定义必须当场失败。
+   */
+  const SAME_HOME = 'src/core/infra/same-value.ts'
+  const URL_HOME = 'src/core/infra/url.ts'
+  const hits = []
+  for (const f of walk(join(ROOT, 'src'), ['.ts'])) {
+    const r = rel(f)
+    if (r === SAME_HOME || r === URL_HOME) continue
+    const code = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+    code.split('\n').forEach((line, i) => {
+      const m = /^\s*(?:export\s+)?(?:function|const|let)\s+(sameValue|sameJsonValue|parseStrictHttpUrl|parseHttpBaseUrl|isHttpUrl)\b/.exec(
+        line,
+      )
+      if (!m) return
+      const home = m[1] === 'sameValue' || m[1] === 'sameJsonValue' ? SAME_HOME : URL_HOME
+      hits.push(`${r}:${i + 1} 又定义了一份 ${m[1]} —— 改用 ${home}`)
+    })
+  }
+  add({
+    id: 54,
+    title: '共用判据只有一份实现：结构化相等与严格端点 URL 不另起炉灶',
+    method:
+      '正则扫 `src/**/*.ts`（去掉注释）：定义 `sameValue`／`sameJsonValue`／`parseStrictHttpUrl`／`parseHttpBaseUrl`／`isHttpUrl` 除两个叶子外一处都不许有',
+    scope: `src/**/*.ts（实现在 ${SAME_HOME}、${URL_HOME}；扫描 ${walk(join(ROOT, 'src'), ['.ts']).length} 个文件）`,
+    whitelist: `只有 ${SAME_HOME} 与 ${URL_HOME} —— 值是否相等、端点是否严格 http(s) 各只有一份答案，调用点各写一份会静默分叉（键序／query／userinfo 各认一个）`,
+    hits: hits.length,
+    detail: hits,
+    note: '逐项行为由 props/sync/ai-config 相关单测钉，本条只钉「机制不许再长第二份」。反证两向：在其它 src 文件写 `const sameValue = (a, b) => a === b` ⇒ 报一行；写 `function isHttpUrl(s) { return true }` ⇒ 报一行；删掉即绿；改走 import 仍绿',
+  })
+}
+
+/* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
 

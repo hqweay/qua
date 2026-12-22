@@ -78,10 +78,9 @@ import {
 } from '../../core/relations/ref.ts'
 import { assetNameKindOf, assetViewOf } from '../asset-views.ts'
 import { createIcon, renderIcon } from '../icons.ts'
-import { hasTagPayload } from '../dnd.ts'
 import { buildMarker } from './marker.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
-import { makeTaggedChip, wireTagChipDrag } from './field-affordance.ts'
+import { makeTaggedChip, wireTagChipDrag, wireTagReorderSlot } from './field-affordance.ts'
 import { ROW_FLOW_CLASS } from './row-dom.ts'
 import { makeBlockCoverEl, type CoverDomHooks } from './cover-dom.ts'
 
@@ -590,64 +589,28 @@ export function makeTagsEl(
   el.contentEditable = 'false'
   // 任意一枚块标签都能起拖（载荷是标签身份，拖到别的块＝挂上去）；
   // 只有同宿主≥2 枚且有回调时才接前者那条「重排」落点。
-  const reorderable = tags.length >= 2 && onReorder !== undefined
-  const draggingOf = (): HTMLElement | null => el.querySelector<HTMLElement>('.tag-chip[data-dragging]')
-  // 预览挪的是被拖节点本身；取消（Esc／落到外面）没有重画来收口 ⇒ dragend 时按起拖位还原
-  let homeChip: HTMLElement | null = null
-  let homeNext: Node | null = null
-  let landed = false
+  const onReorderTags = onReorder
+  const reorder =
+    tags.length >= 2 && onReorderTags !== undefined
+      ? wireTagReorderSlot({
+          host: el,
+          chipSelector: '.tag-chip',
+          orderOf: () =>
+            mergeTagOrder(
+              tagIdsOf(b),
+              [...el.querySelectorAll<HTMLElement>('.tag-chip[data-tag-id]')].map((c) => c.dataset.tagId!),
+            ),
+          onReorder: (order) => onReorderTags(order),
+        })
+      : null
   for (const tagId of tags) {
     const tag = find(tagId)!
     const chip = makeTaggedChip(b.id, tag, blockLabel(tag, find))
     // 披露控件统一在**起点**：块折叠在块首，标签字段披露在 chip 首——
     // 位置跟「它披露的是谁的 body」走，不跟内容最终浮在卡里还是行下走。
     wireTagChipDrag(chip, b.id, tagId, blockLabel(tag, find))
-    // 载荷只有标签 id；宿主 id 留在悬停记忆里，同宿主交给重排、跨宿主交给挂标签
-    chip.addEventListener('dragstart', () => {
-      homeChip = chip
-      homeNext = chip.nextSibling
-      landed = false
-    })
-    chip.addEventListener('dragend', () => {
-      if (!landed && homeChip === chip && chip.parentNode) chip.parentNode.insertBefore(chip, homeNext)
-      if (homeChip === chip) homeChip = null
-    })
-    if (reorderable) {
-      // 悬停在另一枚 chip 上 ⇒ 按指针在前半/后半决定预览落点（挪的是正在拖的那枚）
-      chip.addEventListener('dragover', (e) => {
-        if (!hasTagPayload(e.dataTransfer)) return
-        e.preventDefault()
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
-        const dragging = draggingOf()
-        if (!dragging) return
-        // 同宿主重排在进行 ⇒ 内层接管这段悬停：不往上冒给容器级跨块落点
-        //（冒上去 accept 按 dropZone 改写后的行判，指针在行下区时会把子块当落点）
-        e.stopPropagation()
-        if (dragging === chip) return
-        const mid = chip.getBoundingClientRect().left + chip.offsetWidth / 2
-        chip.parentNode?.insertBefore(dragging, e.clientX < mid ? chip : chip.nextSibling)
-      })
-    }
+    reorder?.(chip)
     el.appendChild(chip)
-  }
-  // 落下＝按预览序并回全序整笔交回调；判负（集合不一致）由调用方不写，预览随重渲染复原
-  if (reorderable) {
-    el.addEventListener('dragover', (e) => {
-      e.preventDefault()
-      // 拖的是本槽的 chip 才由重排接管；外来的标签拖过本槽时放行给容器落点（跨块挂标签）
-      if (draggingOf()) e.stopPropagation()
-    })
-    el.addEventListener('drop', (e) => {
-      if (!hasTagPayload(e.dataTransfer)) return
-      // 不是本槽在拖（外来标签落到本行 chip 上）⇒ 不接、不拦，冒泡给容器落点挂标签
-      if (!draggingOf()) return
-      e.preventDefault()
-      e.stopPropagation()
-      landed = true
-      const order = [...el.querySelectorAll<HTMLElement>('.tag-chip[data-tag-id]')].map((c) => c.dataset.tagId!)
-      const full = mergeTagOrder(tagIdsOf(b), order)
-      if (full !== null) onReorder!(full)
-    })
   }
   return el
 }

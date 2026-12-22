@@ -36,7 +36,7 @@ export type CycleResult = { ok: true; value: boolean | string } | { ok: false; r
 export function nextCycleValue(def: Block, current: unknown, allowedIds?: readonly string[]): CycleResult {
   const refusal = cycleRefusal(def)
   if (refusal) return { ok: false, reason: refusal }
-  if (propKindOf(def) === 'checkbox') return { ok: true, value: !Boolean(current) }
+  if (propKindOf(def) === 'checkbox') return { ok: true, value: !current }
   const live = choicesOf(def)
   const pool = allowedIds === undefined ? live : live.filter((c) => allowedIds.includes(c.id))
   if (pool.length === 0) return { ok: false, reason: 'no-choices' }

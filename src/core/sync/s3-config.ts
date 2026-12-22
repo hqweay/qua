@@ -13,6 +13,7 @@
  * 只进本机钥匙串，按库 id 分开。导出的库、同步的内容里都没有它。
  */
 import type { MsgId } from '../infra/msg.ts'
+import { isHttpUrl } from '../infra/url.ts'
 
 /** 一个字段的声明（同步页按它渲染，校验按它判） */
 export interface S3FieldDecl {
@@ -98,22 +99,6 @@ export function validateS3Values(values: Partial<S3Values>, hasSecret: boolean):
     }
   }
   return out
-}
-
-/**
- * `http(s)://host[:port][/path]` 的**整段**判据。
- *
- * ⚠️ 必须挡住 `new URL` 的宽容解析：它会把 `https://a b` 里的空格编码成 `%20`
- * 然后告诉你这是个合法 URL。所以先判空白，再交给 `URL`。
- */
-export function isHttpUrl(s: string): boolean {
-  if (/\s/.test(s)) return false
-  try {
-    const u = new URL(s)
-    return u.protocol === 'https:' || u.protocol === 'http:'
-  } catch {
-    return false
-  }
 }
 
 /** 缺省值（新表单的起点） */

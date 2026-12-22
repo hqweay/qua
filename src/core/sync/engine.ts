@@ -45,7 +45,8 @@ import {
 } from './state-cells.ts'
 import { mergeStateConflicts, stateConflictOf, type StateConflict } from './state-conflicts.ts'
 import type { LibraryState } from '../storage/state-subject.ts'
-import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
+import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey } from './conflicts.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
 import { expiredSnapshots, mergeCoverage, snapshotAged, unreachableSegments, type SnapshotAge, type StoredSegment } from './snapshot.ts'
 import {
@@ -1133,7 +1134,7 @@ export class SyncEngine {
       if (newConflicts.length > 0) {
         nextState = { ...nextState, conflicts: mergeStateConflicts(nextState.conflicts, newConflicts) }
       }
-      if (JSON.stringify(nextState) !== JSON.stringify(baseState)) {
+      if (!sameValue(nextState, baseState)) {
         this.lib.applyLibraryState!(nextState)
         this.appliedDirty = true
         stateChanged = true

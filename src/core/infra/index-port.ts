@@ -53,7 +53,7 @@ import {
   usesRef,
   usesRefAny,
   usesSelf,
-  tagMemberKey,
+  collectTagMembers,
   type QueryEnv,
   type QueryHit,
   type QueryNode,
@@ -1462,16 +1462,6 @@ function descendantTagIdsOfIndex(index: Index, tagId: string): Set<string> {
   return out
 }
 
-/** 某个目标上每种关系出现了几次（UI 的 kind chips 用；`inline` 按出现次数计） */
-export function relationKindCounts(index: Index, targetId: string): Map<RelationKind, number> {
-  const out = new Map<RelationKind, number>()
-  for (const e of index.relations.get(targetId) ?? []) {
-    out.set(e.kind, (out.get(e.kind) ?? 0) + (e.count ?? 1))
-  }
-  return out
-}
-
-/** 按规范化名字找标签块 id */
 /**
  * 按**地址**查块 id（`[[名字]]` 解析、`@` 补全、改名查重都走它）。
  *
@@ -1777,26 +1767,11 @@ function tagMemberSetOf(tag: Block, desc: boolean, index: Index): Set<string> {
 
 /** `tag` 条件的目标块集合 —— id 解析成标签块，再查**成员表** */
 function tagsByIndex(node: QueryNode, index: Index): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>()
-  const visit = (n: QueryNode): void => {
-    if ('all' in n) n.all.forEach(visit)
-    else if ('any' in n) n.any.forEach(visit)
-    else if ('not' in n) visit(n.not)
-    else if ('up' in n) visit(n.up)
-    else if ('down' in n) visit(n.down)
-    else if ('near' in n) visit(n.near)
-    else if ('tag' in n) {
-      // 条件按**标签块 id**存；与纯函数路径同一条守卫：id 要解析得到活着的标签块
-      const id = typeof n.tag === 'string' ? n.tag : n.tag.id
-      const desc = typeof n.tag === 'string' ? false : n.tag.desc === true
-      const key = tagMemberKey(id, desc)
-      if (out.has(key)) return
-      const tag = lookupBlock(index, id)
-      out.set(key, tag && hasList(tag, 'tag') ? tagMemberSetOf(tag, desc, index) : new Set<string>())
-    }
-  }
-  visit(node)
-  return out
+  return collectTagMembers(node, (id, desc) => {
+    // 条件按**标签块 id**存；与纯函数路径同一条守卫：id 要解析得到活着的标签块
+    const tag = lookupBlock(index, id)
+    return tag && hasList(tag, 'tag') ? tagMemberSetOf(tag, desc, index) : new Set<string>()
+  })
 }
 
 /**

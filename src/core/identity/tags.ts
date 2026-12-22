@@ -243,13 +243,6 @@ export function hasTag(block: Block, tagId: string): boolean {
   return tagIdsOf(block).includes(tagId)
 }
 
-/** 按名字判断（给查询条件用；内部解析成 id 再查归属） */
-export function hasTagName(block: Block, name: string, forest: readonly Block[]): boolean {
-  const tag = findTag(forest, name)
-  if (!tag) return false
-  return hasTag(block, tag.id)
-}
-
 /**
  * `#` 在 `at` 这一格算不算**标签语法的开头**（只看它前面）。
  *

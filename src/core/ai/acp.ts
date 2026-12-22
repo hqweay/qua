@@ -17,20 +17,8 @@ export interface AcpJsonRpcRequest {
   params?: Record<string, unknown>
 }
 
-export interface AcpJsonRpcNotification {
-  jsonrpc: '2.0'
-  method: string
-  params?: Record<string, unknown>
-}
-
-export type AcpJsonRpcOut = AcpJsonRpcRequest | AcpJsonRpcNotification
-
 export function acpRequest(id: number, method: string, params?: Record<string, unknown>): AcpJsonRpcRequest {
   return { jsonrpc: '2.0', id, method, ...(params !== undefined ? { params } : {}) }
-}
-
-export function acpNotification(method: string, params?: Record<string, unknown>): AcpJsonRpcNotification {
-  return { jsonrpc: '2.0', method, ...(params !== undefined ? { params } : {}) }
 }
 
 export function parseAcpObject(raw: unknown): Record<string, unknown> | null {
@@ -170,11 +158,6 @@ export function acpReasoningConfigOption(
     if (fallback === null) fallback = hit
   }
   return fallback
-}
-
-/** 从 `session/new` 或 `session/set_config_option` 的 configOptions 里读 effort 选项是否支持该档位。 */
-export function acpEffortSupports(configOptionsRaw: unknown, variant: string): { configId: string; value: string } | null {
-  return acpReasoningConfigOption(configOptionsRaw, variant)
 }
 
 /** JSON-RPC error / prompt stopReason 的纯文本摘要（供既有失败分类复用）。 */

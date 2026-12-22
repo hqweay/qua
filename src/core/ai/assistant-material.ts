@@ -88,10 +88,6 @@ function refKey(ref: Pick<AssistantMaterialRef, 'kind' | 'id'>): string {
   return ref.kind + '\0' + ref.id
 }
 
-export function materialRefsOf(input: AssistantMaterialInput): readonly AssistantMaterialRef[] {
-  return input.refs ?? []
-}
-
 /** Union all ref scopes in order; the result is the actual batch/text scope. */
 export function materialScopeOf(refs: readonly AssistantMaterialRef[]): BatchScope {
   let scope: BatchScope = []

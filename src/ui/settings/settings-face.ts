@@ -163,9 +163,6 @@ export interface SettingsFaceDeps {
   themePlugins?: ThemePluginApi
 }
 
-/** 设置面的页：偏好、同步、快捷键、关于各占一页（切法见 `renderBody`） */
-export type SettingsTab = SettingsSection
-
 const TABS: readonly { tab: SettingsSection; label: MsgId; icon: IconName; group: 0 | 1 }[] = [
   { tab: 'interface', label: 'ui.settings.tab.interface', icon: 'sliders-horizontal', group: 0 },
   { tab: 'calendar', label: 'ui.settings.tab.calendar', icon: 'calendar', group: 0 },

@@ -33,10 +33,6 @@ export interface MarkdownOptions {
   logicalLibraryId?: string
 }
 
-export function isMarkdownFormat(v: unknown): v is MarkdownFormat {
-  return typeof v === 'string' && (MARKDOWN_FORMATS as readonly string[]).includes(v)
-}
-
 /** 格式注册表：**core 闭合清单**。插件注册等插件宿主落地再说，不先开空口。 */
 const FORMATS: Record<MarkdownFormat, (root: Block, opts: MarkdownOptions) => string> = {
   'markdown-outline': markdownOutlineOf,

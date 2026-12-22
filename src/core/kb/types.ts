@@ -43,20 +43,6 @@ export interface ForestLookup {
 
 /* ------------------------------------------------------------ 存储槽位 */
 
-/**
- * 属性名的**键空间**分两段：`_` 开头是系统槽（由模型代码解释），
- * 否则是「字段定义块的块 id」。
- *
- * 落库时这两段各走各的路（系统槽升值／升列，字段值走属性行），
- * 所以写入口要能**看见**这个区别，调用方才不必各自判断。
- * 这是写面的事——读面只回答「这块有哪些行」。
- */
-export const SYSTEM_PROP_PREFIX = '_' as const
-
-export function isSystemProp(name: string): boolean {
-  return name.startsWith(SYSTEM_PROP_PREFIX)
-}
-
 /* ------------------------------------------------------------ 写面 */
 
 /**

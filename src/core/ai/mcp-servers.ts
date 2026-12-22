@@ -9,7 +9,7 @@
  *   - 外部服务器工具不走 Qua MCP 的审批通道，所以只在自动档（scope=write 且非需同意提案档）
  *     时注入 CLI；read / 无 scope 一律不注入（最小安全控制，见 externalMcpForScope）。
  */
-import { parseStrictHttpUrl } from './url.ts'
+import { parseStrictHttpUrl } from '../infra/url.ts'
 
 export const EXTERNAL_MCP_MAX_SERVERS = 32
 export const EXTERNAL_MCP_MAX_HEADERS = 16

@@ -653,15 +653,3 @@ export function dropHint(place: DropPlace, asRef = false): string {
   if (place === 'end') return t('ui.dnd.moveEnd')
   return t('ui.dnd.moveInto')
 }
-
-/**
- * 同一个三区、**引用式**拖拽的提示。
- *
- * 与 `zoneHint` 分开而不是加参数：这是两个动作，用户要在松手前分清「搬走」还是
- * 「在这儿留一枚引用」——差一个字读不出来，就会得到一个与原意相反的结果。
- */
-export function zoneRefHint(zone: 'before' | 'after' | 'inside'): string {
-  if (zone === 'before') return t('ui.dnd.refBefore')
-  if (zone === 'after') return t('ui.dnd.refAfter')
-  return t('ui.dnd.refInto')
-}

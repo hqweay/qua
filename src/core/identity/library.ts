@@ -478,7 +478,7 @@ export const LIBRARY_DIR_SLUG_MAX_BYTES = 24
 export function libraryDirName(name: string, id: string, suffixLen = 6): string {
   let slug = name
     .trim()
-    .replace(/[\s\/\\:*?"<>|\u0000-\u001f\u007f]+/g, '-')
+    .replace(/[\s/\\:*?"<>|\u0000-\u001f\u007f]+/g, '-')
     .replace(/^[-.]+/, '')
     .replace(/[-.]+$/, '')
   // 字节截断不切断多字节字符

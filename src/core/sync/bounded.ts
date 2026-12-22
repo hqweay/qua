@@ -31,7 +31,7 @@ export async function mapBounded<T, R>(
   fn: (item: T, index: number) => Promise<R>,
 ): Promise<({ ok: true; value: R } | { ok: false; error: unknown })[]> {
   const limit = Math.max(1, Math.trunc(concurrency))
-  const out: ({ ok: true; value: R } | { ok: false; error: unknown })[] = new Array(items.length)
+  const out: ({ ok: true; value: R } | { ok: false; error: unknown })[] = []
   let next = 0
   /** 每个 worker 依次取下一个下标——共享的 `next` 是唯一的同步点 */
   const worker = async (): Promise<void> => {

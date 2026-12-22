@@ -257,15 +257,6 @@ export function resolveBoundView(
   return { view: resolveView(data, data.activeView ?? ''), degraded: true }
 }
 
-/**
- * 目标视图的 **id 不存在**时怎么办：退回目标的默认看法（不猜、不删指针）。
- */
-export function fallbackViewOf(data: ViewOwnerData, view: string): { view: string; degraded: boolean } {
-  if (view === '' || view === 'outline') return { view, degraded: false }
-  if (data.views.some((v) => v.id === view)) return { view, degraded: false }
-  return { view: '', degraded: true }
-}
-
 /* ------------------------------------------------------------ 接缝 */
 
 /**
@@ -307,11 +298,5 @@ export type ViewSurface = 'center' | 'mount' | 'embed' | 'dock' | 'inline'
 
 /** 一个视图的指针（`''`／`'outline'`／视图 id）。绑定与露面共用这一个形状 */
 export type { ViewRef }
-
-/** 这一块是不是一个「有自己配置的视图拥有者」（查询块／收藏块／激活了某张视图） */
-export function isViewOwner(b: Block | undefined): boolean {
-  if (!b) return false
-  return isQueryBlock(b) || readViews(b).length > 0 || typeof b.props?.[ACTIVE_VIEW_PROP] === 'string'
-}
 
 export type { MountEntry, MountHost, ViewConfig, ViewSet }

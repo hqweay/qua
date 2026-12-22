@@ -22,6 +22,7 @@
  * 都经过 `normalizeRuns`，于是「库里的内容只有一种等价形状」。
  */
 import { uuidv7Hex } from './ids.ts'
+import { sameValue } from '../infra/same-value.ts'
 
 /* ------------------------------------------------------------- marks 形状 */
 
@@ -417,9 +418,9 @@ export function normMarks(marks: Marks | undefined): Marks | undefined {
   return Object.keys(out).length === 0 ? undefined : (out as Marks)
 }
 
-/** 两个 marks 映射等价（都按固定键序归一化后比字节）。 */
+/** 两个 marks 映射等价（归一化后结构比较）。 */
 function sameMarks(a: Marks | undefined, b: Marks | undefined): boolean {
-  return JSON.stringify(normMarks(a)) === JSON.stringify(normMarks(b))
+  return sameValue(normMarks(a), normMarks(b))
 }
 
 function withoutMarks<T extends object>(r: T): T {
@@ -476,7 +477,7 @@ export function normalizeRuns(content: Content): Run[] {
 
 /** 内容等价（按归一化形态比）。DOM 同步用：「碰过但没改」不值得发一次写。 */
 export function sameRuns(a: Content, b: Content): boolean {
-  return JSON.stringify(normalizeRuns(a)) === JSON.stringify(normalizeRuns(b))
+  return sameValue(normalizeRuns(a), normalizeRuns(b))
 }
 
 /**

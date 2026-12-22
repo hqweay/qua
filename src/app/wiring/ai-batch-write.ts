@@ -4,6 +4,7 @@ import { applyOps } from '../../core/kb/diff.ts'
 import { scopedOps } from '../../core/kb/scoped.ts'
 import { TAGS_PROP, tagIdsOf } from '../../core/identity/tags.ts'
 import { MemoryKb } from '../../core/kb/memory.ts'
+import { sameValue } from '../../core/infra/same-value.ts'
 import { BlockStore } from '../../core/model/store.ts'
 import type { Sel } from '../../core/model/selection.ts'
 import type { Workspace, WorkspaceStore } from '../../core/infra/workspace.ts'
@@ -82,7 +83,7 @@ export async function applyBatch(
       && Object.keys(op.value).every(k => k === 'modified')) continue
     if (op.e !== 'prop' || op.op !== 'set') return { status: 'failed' }
     const key = op.block + '/' + op.name
-    if (JSON.stringify(expected.get(key)) !== JSON.stringify(op.value) || !expected.delete(key)) return { status: 'failed' }
+    if (!sameValue(expected.get(key), op.value) || !expected.delete(key)) return { status: 'failed' }
   }
   if (expected.size) return { status: 'failed' }
   const staged = new Map(ids.map(id => [id, draft.get(id)!]))

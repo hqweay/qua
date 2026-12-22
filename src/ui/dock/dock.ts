@@ -416,42 +416,6 @@ function bindHeadToggle(head: HTMLElement): void {
   })
 }
 
-/**
- * 给一张**已在文档里的**卡补 chrome（窗口卡由管理器自己建）。
- *
- * 幂等：重复调用不会加第二颗按钮；标题由它的主人写，这里不碰。
- */
-export function decorateDockCard(el: HTMLElement, card: DockCard, state: DockCardState): void {
-  el.dataset.cardId = card.id
-  if (card.quietHead) el.dataset.quietHead = '1'
-  let head = el.querySelector<HTMLElement>(':scope > .dock-card-head')
-  if (!head) {
-    head = document.createElement('div')
-    head.className = 'dock-card-head'
-    el.prepend(head)
-  }
-  // 顺序必须与 buildDockCard 同形（把手 → 折叠 → …）：卡头是跨卡对齐的家具，
-  // 同一张卡从两条路径建出来却长两种样子，扫视时读作两张不同的卡
-  if (!head.querySelector(':scope > .dock-card-grip')) head.prepend(gripMark())
-  if (!head.querySelector(`[${ACTION_ATTR}="collapse"]`))
-    head.querySelector(':scope > .dock-card-grip')!.after(collapseButton())
-  if (!head.querySelector(`[${ACTION_ATTR}="solo"]`)) head.appendChild(soloButton())
-  if (!head.querySelector(`[${ACTION_ATTR}="close"]`) && card.close) head.appendChild(actionButton({ label: 'lucide:x', ...card.close }))
-  head.draggable = card.draggable !== false
-  if (head.dataset.dragBound !== '1') {
-    head.dataset.dragBound = '1'
-    head.addEventListener('dragstart', (e) => {
-      if ((e.target as HTMLElement).closest('button')) {
-        e.preventDefault()
-        return
-      }
-      cardStates.get(el)?.onDragStart?.(e)
-    })
-  }
-  bindHeadToggle(head)
-  applyDockCardState(el, state)
-}
-
 /* ------------------------------------------------------------ 卡片内部 */
 
 /** 把手标：静息隐藏的拖拽提示（不是按钮——它没有自己的动作，整条头都是把手） */

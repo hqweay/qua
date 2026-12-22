@@ -378,7 +378,7 @@ export async function probeSource(ref: AssetRef): Promise<SourceProbeResult> {
 }
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length)
+  const out: R[] = []
   let next = 0
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
     for (;;) {
@@ -405,7 +405,7 @@ export async function probeSources(refs: readonly AssetRef[]): Promise<SourcePro
     if (group) group.push({ ref, index })
     else groups.set(ref.root, [{ ref, index }])
   })
-  const out = new Array<SourceProbeResult>(refs.length)
+  const out: SourceProbeResult[] = []
   await mapLimit([...groups.values()], PROBE_CONCURRENCY, async (group) => {
     let results: SourceProbeResult[]
     try {

@@ -468,11 +468,6 @@ export function worksetClosureIds(blocks: readonly Block[], extra: readonly stri
  * 祖先链不完整的块**不动**：宁可让它的关系行保持库里原值（消费侧有 `derived_state` 闸），
  * 也不写一份算错 root 的行。
  */
-export interface AffectedRelations {
-  prune: Set<string>
-  upsert: Set<string>
-}
-
 function subtreeIdsOf(root: Block | undefined, id: string): { all: string[]; visible: string[] } {
   if (!root) return { all: [id], visible: [id] }
   const all: string[] = []

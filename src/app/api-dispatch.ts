@@ -12,13 +12,6 @@ import { collectApiRefs, validateApiArgs } from '../core/api/schema.ts'
 import type { InvokeResult } from '../core/commands/registry.ts'
 import type { ApiIdempotencyEntry } from '../core/storage/prefs.ts'
 
-export interface ApiEnvelope {
-  command: string
-  args?: Record<string, unknown>
-  clientId?: string
-  idempotencyKey?: string
-}
-
 export type ApiReply =
   | { ok: true; result: unknown }
   | { ok: false; error: { code: string; message: string } }

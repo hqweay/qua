@@ -130,8 +130,6 @@ export function groupAgentSkills(skills: readonly AgentSkill[]): AgentSkillGroup
   return groups
 }
 
-export const EMPTY_AGENT_SKILLS_PREFS: AgentSkillsPrefs = {}
-
 /** 属性键归一：忽略大小写、空白、下划线、连字符 */
 export function normalizeSkillPropKey(raw: string): string {
   return raw.trim().toLowerCase().replace(/[\s_-]+/g, '')

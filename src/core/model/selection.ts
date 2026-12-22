@@ -77,15 +77,6 @@ export function topMostBlocks(doc: Doc, ids: readonly string[]): Block[] {
   return out
 }
 
-export function fromBlockSet(doc: Doc, ids: readonly string[]): Sel | null {
-  const all = flatten(doc)
-  const idx = ids.map((id) => all.findIndex((b) => b.id === id)).filter((n) => n >= 0).sort((a, b) => a - b)
-  if (idx.length === 0) return null
-  const first = all[idx[0]!]!
-  const last = all[idx[idx.length - 1]!]!
-  return { aBlock: first.id, aOff: 0, hBlock: last.id, hOff: plainLen(last.content) }
-}
-
 export function selToTextRanges(doc: Doc, sel: Sel): { blockId: string; start: number; end: number }[] {
   if (sel.aBlock === sel.hBlock && sel.aOff === sel.hOff) return []
   /**
@@ -152,17 +143,6 @@ export function selectionTargetsOf(
     if (covered.length > 0) return { ids: covered, from: 'text' }
   }
   return null
-}
-
-export function textRangesToSel(ranges: readonly { blockId: string; start: number; end: number }[]): Sel | null {
-  if (ranges.length === 0) return null
-  const first = ranges[0]!
-  const last = ranges[ranges.length - 1]!
-  return { aBlock: first.blockId, aOff: first.start, hBlock: last.blockId, hOff: last.end }
-}
-
-export function crossesBlocks(ranges: readonly { blockId: string }[]): boolean {
-  return new Set(ranges.map((r) => r.blockId)).size > 1
 }
 
 /* ------------------------------------------------------------ 撤销栈 */

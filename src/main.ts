@@ -40,6 +40,7 @@ import type { Op, Tx, TxOrigin } from './core/kb/types.ts'
 import type { OpenAction } from './core/index.ts'
 import { normalizeCalendarDisplay, setCalendarDisplayPrefs } from './core/index.ts'
 import { META_KEYS } from './core/identity/library.ts'
+import { sameValue } from './core/infra/same-value.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
@@ -2151,7 +2152,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   },
   patchCalendarDisplay: (patch) => {
     const next = normalizeCalendarDisplay({ ...prefs().calendar, ...patch })
-    if (JSON.stringify(next) === JSON.stringify(prefs().calendar)) return
+    if (sameValue(next, prefs().calendar)) return
     prefs().calendar = next
     setCalendarDisplayPrefs(next)
     scheduleDeviceSave()
@@ -2436,7 +2437,7 @@ async function syncCliAgentsOnBoot(): Promise<void> {
   }
   const raw = await bridge.aiAgentsDetect(overrides).catch(() => null)
   const next = syncAgentConfigs(prefs().ai, sanitizeAgentDetections(raw))
-  if (JSON.stringify(next.configs) !== JSON.stringify(prefs().ai.configs)) {
+  if (!sameValue(next.configs, prefs().ai.configs)) {
     prefs().ai = next
     scheduleDeviceSave()
     assistantHolder.current?.refresh()

@@ -45,6 +45,7 @@ import {
 import { choiceCells, ChoiceLookupIndex, type ChoiceLookup, type FieldRow } from '../../core/props/props.ts'
 import { gridTextOf } from '../../core/markdown/grid.ts'
 import { t } from '../../core/infra/msg.ts'
+import { sameValue } from '../../core/infra/same-value.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { buildMarker } from '../../view/editor/marker.ts'
@@ -539,7 +540,7 @@ export class ViewTable {
      */
     const cols = this.colsOf(view)
     const rowH = ROW_H[view.table?.rowHeight ?? 'cozy'] ?? ROW_H.cozy
-    if (JSON.stringify([cols, rowH]) !== JSON.stringify([this.cols, this.rowH])) {
+    if (!sameValue(cols, this.cols) || rowH !== this.rowH) {
       this.render()
       return
     }

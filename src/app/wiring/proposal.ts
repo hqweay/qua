@@ -24,6 +24,7 @@ import { validate } from '../../core/kb/validate.ts'
 import type { ForestLookup, KbClient, Op, Tx } from '../../core/kb/types.ts'
 import type { AssetKind } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
+import { sameValue } from '../../core/infra/same-value.ts'
 import { propLabel } from '../../core/props/props.ts'
 import type { ProposalChangeRow, ProposalReview } from '../../core/ai/proposal.ts'
 
@@ -54,26 +55,6 @@ export interface ProposalApplyPlan {
   capture?: UndoCapture
   ids?: string[]
   conflicts?: string[]
-}
-
-function sameValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
-    for (let i = 0; i < a.length; i++) if (!sameValue(a[i], b[i])) return false
-    return true
-  }
-  const ao = a as Record<string, unknown>
-  const bo = b as Record<string, unknown>
-  const keysA = Object.keys(ao).filter((k) => ao[k] !== undefined)
-  const keysB = Object.keys(bo).filter((k) => bo[k] !== undefined)
-  if (keysA.length !== keysB.length) return false
-  for (const key of keysA) {
-    if (!Object.prototype.hasOwnProperty.call(bo, key)) return false
-    if (!sameValue(ao[key], bo[key])) return false
-  }
-  return true
 }
 
 const sameCells = (a: BlockCells | undefined, b: BlockCells | undefined): boolean => sameValue(a ?? {}, b ?? {})

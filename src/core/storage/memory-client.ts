@@ -27,6 +27,7 @@ import { rootsOfOrder, type SyncRootRange } from './sync-order.ts'
 import { DELETED_AT_PROP, aliasesOf, hasList, isDeleted, type Block } from '../model/model.ts'
 import { journalDate, journalDateRefsOf, isJournal } from '../identity/journal.ts'
 import { normalizeAlias } from '../identity/address-key.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { ensureIndexLists, relationsTo, type Index } from '../infra/index-port.ts'
 import type { BlockStore } from '../model/store.ts'
 import { positionsOf, rowsOfBlock, type RawLibraryRows, type StoredWorkspace } from './db-rows.ts'
@@ -238,7 +239,7 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
           for (const [name, value] of Object.entries(b.props ?? {})) {
             if (name.startsWith('_')) continue
             const flat = Array.isArray(value) ? value : [value]
-            if (flat.some((v) => JSON.stringify(v) === JSON.stringify(targetId))) {
+            if (flat.some((v) => sameValue(v, targetId))) {
               out.prop.push(b.id)
               return
             }

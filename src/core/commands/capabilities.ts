@@ -139,9 +139,6 @@ export const PROPOSABLE: readonly ProposableCapability[] = CAPABILITIES.filter(
 /** 能被 AI 提案的命令名（收窄器的闭集与提示词同源） */
 export const PROPOSABLE_COMMANDS: readonly string[] = PROPOSABLE.map((c) => c.cmd)
 
-/** 提案提示词里的步骤示例（配方 envelope 与本地收窄共用一份） */
-export const PROPOSAL_FORMS: readonly string[] = PROPOSABLE.map((c) => c.propose.form)
-
 /** 这份配方允许的命令集合（缺省＝全部可提案能力） */
 export function allowedCommands(allow?: readonly string[]): ReadonlySet<string> {
   return new Set(allow ?? PROPOSABLE_COMMANDS)

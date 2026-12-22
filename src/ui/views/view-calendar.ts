@@ -785,7 +785,7 @@ export function packAllDayLanes(
 ): { lane: number; lanes: number }[] {
   const order = ranges.map((r, i) => ({ ...r, i })).sort((a, b) => a.first - b.first || a.last - b.last)
   const laneEnd: number[] = []
-  const laneOf = new Array<number>(ranges.length).fill(0)
+  const laneOf = Array.from({ length: ranges.length }, () => 0)
   for (const r of order) {
     // 日下标是闭区间：上一段到第 3 天、下一段从第 4 天起 ⇒ 不重叠，同一行
     let lane = laneEnd.findIndex((end) => end < r.first)

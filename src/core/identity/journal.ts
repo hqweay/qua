@@ -237,21 +237,6 @@ export function insertJournalDay(tx: Tx, roots: readonly Block[], date: string):
 }
 
 /**
- * 冷启动的模型归一：**保证「今天」的 journal 块在场**，并返回它的 id。
- *
- * ⚠️ 判据：冷启动落在今日是**默认内容**，不是「看存储里恰好有什么」——
- *   旧形状的库（没有 journal）升级上来也必须能直接进今日，否则用户找不到入口。
- * ⚠️ 这里只保证**块在场**；「块可编辑」（首子块）由创建／装载边界的路径保证，
- *   两者不能合成一件事——物化日期与补正文首块是两个时刻。
- */
-export function ensureTodayJournal(blocks: Block[], now: Date = new Date()): string {
-  const date = todayISO(now)
-  const id = journalId(date)
-  if (!blocks.some((b) => b.id === id)) blocks.unshift(mkJournalBlock(date))
-  return id
-}
-
-/**
  * 日记日期的人类显示（只读投影；不是 `text`，也不可编辑）。
  *
  * **写法可配**（设备偏好 `journalDateFormat`）：空串＝跟随界面语言的长日期（含短周几），

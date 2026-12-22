@@ -45,7 +45,7 @@ import {
   isJournalDate,
 } from '../../core/index.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
-import { assetText, roleText } from './query-builder.ts'
+import { assetText, OP_TEXT, roleText } from './query-builder.ts'
 import { ASSET_KINDS, isAssetKind } from '../../core/infra/assets.ts'
 import { paintTargetColor } from '../chrome/target-token.ts'
 import { markPicker } from './mark-picker.ts'
@@ -140,18 +140,6 @@ const ROW_KIND_TEXT: Record<TreeRowKind, MsgId> = {
   stamp: 'ui.query.kind.stamp',
   mark: 'ui.query.prefix.mark',
   link: 'ui.query.prefix.link',
-}
-
-const OP_TEXT: Record<DraftOp, MsgId> = {
-  eq: 'ui.query.op.eq',
-  neq: 'ui.query.op.neq',
-  contains: 'ui.query.op.contains',
-  gt: 'ui.query.op.gt',
-  gte: 'ui.query.op.gte',
-  lt: 'ui.query.op.lt',
-  lte: 'ui.query.op.lte',
-  exists: 'ui.query.op.exists',
-  empty: 'ui.query.op.empty',
 }
 
 /** 一行还没填完时给一个默认值：其它留空由用户填 */

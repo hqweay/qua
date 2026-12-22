@@ -227,11 +227,6 @@ export function hasHan(text: string): boolean {
   return HAN.test(text)
 }
 
-/** 取文本里的汉字串（拼音列只对汉字有意义；拉丁串由 seg／chars 两列负责） */
-export function hanRuns(text: string): string[] {
-  return text.match(/\p{Script=Han}+/gu) ?? []
-}
-
 /**
  * 纯拼音输入：只认 ASCII 字母与音节分隔号，至少两个字母。
  *

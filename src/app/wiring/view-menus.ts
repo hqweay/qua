@@ -8,6 +8,7 @@
  * 与 registry、pageDeps 都晚于本片装配——闭包运行期才解引用。
  */
 import { collatorLocale } from '../../core/infra/locale.ts'
+import { sameValue } from '../../core/infra/same-value.ts'
 import { QueryTree } from '../../ui/query/query-tree.ts'
 import { createViewOptionsPanel } from '../../ui/views/view-options.ts'
 import { renderLinkComposer, renderMathComposer, renderNamePrompt } from '../../ui/overlay/panels.ts'
@@ -992,7 +993,7 @@ function showTagPicker(targetIds: readonly string[]): void {
         const def = block ? readAutomation(block) : null
         if (!def) return
         // 合成根被清空 ＝ 用户要「无条件」：摘掉 when，不存一个恒假/恒真的空组
-        const empty = JSON.stringify(canonicalNode(spec.where)) === JSON.stringify({ any: [] })
+        const empty = sameValue(canonicalNode(spec.where), { any: [] })
         // 非末支不能无条件：摘掉 when 会让它落到兜底位之前，落盘形状非法（只有末条允许缺省）
         if (empty && branchIndex < def.branches.length - 1) {
           toast(t('ui.automation.whenGuardBranch'), 'warn')
@@ -1060,7 +1061,7 @@ function showTagPicker(targetIds: readonly string[]): void {
         const def = block ? readAutomation(block) : null
         const current = readTrigger()
         if (!def || !current || current.birth !== true) return
-        const empty = JSON.stringify(canonicalNode(spec.where)) === JSON.stringify({ any: [] })
+        const empty = sameValue(canonicalNode(spec.where), { any: [] })
         let query: QueryNode
         if (empty) {
           // 清空父块条件 ＝ 槽空态（任意父块）：条件即「如果」——「如果」没有能当触发

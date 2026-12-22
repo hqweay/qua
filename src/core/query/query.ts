@@ -911,23 +911,6 @@ function cmpValues(a: unknown, b: unknown): number {
 }
 
 /**
- * 指向 `targetId` 的引用来源块（**一条指向边的另一端**，与渲染无关）。
- *
- * 与索引路径共用 `relationEdgesOfForest` 的提取口径：正文引用／属性引用／嵌入
- * 都算「引用」，标签归属与 `#名` 提及不算。纯函数路径是索引路径的参照实现。
- */
-export function refSourceIds(
-  forest: readonly Block[],
-  targetId: string,
-  kinds: readonly RefKind[] = REFERENCE_KINDS,
-): Set<string> {
-  const perKind = refTablesOfForest(forest).sources(targetId)
-  const out = new Set<string>()
-  for (const kind of kinds) for (const id of perKind?.get(kind) ?? []) out.add(id)
-  return out
-}
-
-/**
  * 方向原子的求值器。
  *
  * `{up}`／`{down}`／`{near}` 把「条件」与「方向」拆成两轴之后，判定不再只关于这一块，
@@ -1939,17 +1922,18 @@ export function tagMemberKey(id: string, desc: boolean): string {
 }
 
 /**
- * 按**每个 tag 条件自己**建成员表（一次性算出，避免每个块都扫一遍森林）。
+ * 每个 `{tag}` 条件的成员表：遍历条件树、按 `tagMemberKey` 去重、只问一次 resolver。
  *
- * ⚠️ 不能并成一张 `Set`：那会让 `all:[tag:A, tag:B]` 的两个原子问同一张并集表，
- *    结果退化成 `any`。候选的并集由调用方从这些集合另取，宽表只用于候选层。
- * ⚠️ 标签名先解析成标签块 id，再按归属查：认 id 不认名字 ⇒ 标签改名不影响查询语义。
- *    名字解析不到 ⇒ **空集**（那个标签还不存在，自然没有块带它）—— 不是「当文本搜」。
+ * 成员怎么算由调用方给（纯函数路径查森林、索引路径查成员表）；遍历与去重只此一份
+ * —— 两条求值路径不会因为新增节点类型而分叉。
+ *
+ * ⚠️ 每个 tag 条件各建一张表：不能并成一张 `Set`，否则 `all:[tag:A, tag:B]` 退化成 `any`。
  */
-function collectTags(node: QueryNode, forest: readonly Block[]): Map<string, Set<string>> {
+export function collectTagMembers(
+  node: QueryNode,
+  membersOfTag: (tagId: string, desc: boolean) => ReadonlySet<string>,
+): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>()
-  /** 「含子标签」那几支共用的邻接表（`membersOf` 缺省每次现建一张） */
-  let adj: Adjacency | undefined
   const visit = (n: QueryNode): void => {
     if ('all' in n) n.all.forEach(visit)
     else if ('any' in n) n.any.forEach(visit)
@@ -1963,22 +1947,30 @@ function collectTags(node: QueryNode, forest: readonly Block[]): Map<string, Set
       const desc = typeof n.tag === 'string' ? false : n.tag.desc === true
       const key = tagMemberKey(id, desc)
       if (out.has(key)) return
-      const tag = findById(forest, id)
-      const members = new Set<string>()
-      if (tag && hasList(tag, 'tag')) {
-        if (!desc) {
-          for (const m of tagMemberIds(tag.id, forest)) members.add(m)
-        } else {
-          // 「含子标签」不在这里另写一套闭包：成员判据只有 `tag-tree.ts` 那份（同类栏／引用候选同源）
-          adj ??= buildAdjacency(forest)
-          for (const m of membersOf(tag.id, forest, adj)) members.add(m)
-        }
-      }
-      out.set(key, members)
+      out.set(key, new Set(membersOfTag(id, desc)))
     }
   }
   visit(node)
   return out
+}
+
+/**
+ * 按**每个 tag 条件自己**建成员表（一次性算出，避免每个块都扫一遍森林）。
+ *
+ * ⚠️ 标签名先解析成标签块 id，再按归属查：认 id 不认名字 ⇒ 标签改名不影响查询语义。
+ *    名字解析不到 ⇒ **空集**（那个标签还不存在，自然没有块带它）—— 不是「当文本搜」。
+ */
+function collectTags(node: QueryNode, forest: readonly Block[]): Map<string, Set<string>> {
+  /** 「含子标签」那几支共用的邻接表（`membersOf` 缺省每次现建一张） */
+  let adj: Adjacency | undefined
+  return collectTagMembers(node, (id, desc) => {
+    const tag = findById(forest, id)
+    if (!tag || !hasList(tag, 'tag')) return new Set<string>()
+    if (!desc) return new Set(tagMemberIds(tag.id, forest))
+    // 「含子标签」不在这里另写一套闭包：成员判据只有 `tag-tree.ts` 那份（同类栏／引用候选同源）
+    adj ??= buildAdjacency(forest)
+    return membersOf(tag.id, forest, adj)
+  })
 }
 
 /** 在森林里按 id 找块。复用 `tree.ts` 的 `findPath`（不另写一份遍历） */

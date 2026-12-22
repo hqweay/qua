@@ -183,7 +183,7 @@ function wrapExtra(block: Block, width: number): number {
 function rootHeights(blocks: readonly Block[], geom: FeedGeometry): number[] {
   const width = geom.width > 0 ? geom.width : DEFAULT_WIDTH
   const doc: Doc = { roots: [...blocks], folded: geom.folded, bodyFolded: geom.bodyFolded }
-  const out = new Array<number>(blocks.length).fill(0)
+  const out = Array.from({ length: blocks.length }, () => 0)
   let idx = -1
   for (const r of visibleRows(doc)) {
     if (r.depth === 0) idx++

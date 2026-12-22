@@ -11,7 +11,7 @@
  * 「加粗/斜体/高亮/代码」这类**作用于选区**的命令改由**划选文本时浮出的气泡**承载——
  * 它们的 `when` 一律带 `!selectionEmpty`，所以光标状态下气泡根本不会出现。
  */
-import { evalWhen, evalWhenSafe } from './when.ts'
+import { evalWhenSafe } from './when.ts'
 // ⚠️ 三个收敛点之二：绑定表的 `label` / `keywords` 一律走 t
 import { t, type MsgId } from './msg.ts'
 import { CODE_LANG_DECLS, MERMAID_TEMPLATE, codeLangLabel } from './code-lang.ts'
@@ -1041,17 +1041,4 @@ export function referencedKeys(): string[] {
     }
   }
   return [...out].sort()
-}
-
-/** 诊断用：显式求值一次（给面板展示「这条 why 没过」） */
-export function whyNot(b: Binding, ctx: CtxKeys): string {
-  if (!b.when) return ''
-  const r = evalWhenSafe(b.when, ctx)
-  if (r.error) return r.error
-  return r.ok ? '' : t('err.when.false')
-}
-
-/** 直接求值（给面板/断言的入口） */
-export function evalWhenExpr(expr: string, ctx: CtxKeys): boolean {
-  return expr ? evalWhen(expr, ctx) : true
 }

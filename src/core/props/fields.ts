@@ -365,9 +365,6 @@ export function systemFieldChoices(propId: string, find?: BlockLookup): readonly
   return systemFieldOf(propId)?.choices?.(find)
 }
 
-/** `{prop:{id}}` 可以问到的**系统槽白名单**（`queryable` 的投影） */
-export const QUERYABLE_SYSTEM_PROPS: readonly string[] = SYSTEM_FIELDS.filter((d) => d.queryable === true).map((d) => d.id)
-
 export function isQueryableSystemProp(propId: string): boolean {
   return systemFieldOf(propId)?.queryable === true
 }

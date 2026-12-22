@@ -15,12 +15,10 @@ import {
   aiEndpointChangeBlocked,
   emptyAiConfig,
   isAiConfigEnabled,
-  isHttpUrl,
   isLoopbackHttpUrl,
   normalizeAiPrefs,
   normalizeBaseUrl,
   normalizeGlobalSystemPrompt,
-  parseHttpBaseUrl,
   prependGlobalSystemPrompt,
   resolveAiTarget,
   sameHttpOrigin,
@@ -28,6 +26,7 @@ import {
   type AiConfig,
   type AiPrefs,
 } from '../src/core/ai/config.ts'
+import { isHttpUrl, parseStrictHttpUrl } from '../src/core/infra/url.ts'
 
 const ID_A = '0192a0b1c2d3e4f50617283940a5b6c7'
 const ID_B = '0192a0b1c2d3e4f50617283940a5b6c8'
@@ -273,7 +272,7 @@ test('地址校验：拒绝 userinfo、query、fragment，预置与归一同样�
     'https://a.test:',
   ]) {
     assert.equal(isHttpUrl(bad), false, `${bad} 必须被拒`)
-    assert.equal(parseHttpBaseUrl(bad), null, `${bad} 严格解析必须失败`)
+    assert.equal(parseStrictHttpUrl(bad), null, `${bad} 严格解析必须失败`)
     assert.ok(
       validateAiConfig(cfg({ baseUrl: bad }), []).some((i) => i.field === 'baseUrl' && i.message === 'ui.ai.error.badUrl'),
       `${bad} 校验要给 badUrl`,

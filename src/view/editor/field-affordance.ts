@@ -15,7 +15,7 @@
 import { declaredFieldIds, prop, COLOR_PROP, type Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../icons.ts'
-import { setDragTag } from '../dnd.ts'
+import { hasTagPayload, setDragTag } from '../dnd.ts'
 import { makeTagChipEl } from './run-dom.ts'
 import { isTagFieldsOpen } from './tag-fields-open.ts'
 
@@ -81,6 +81,70 @@ export function wireTagChipDrag(chip: HTMLElement, hostId: string, tagId: string
   chip.addEventListener('dragend', () => {
     delete chip.dataset.dragging
   })
+}
+
+/**
+ * 同宿主标签重排：起拖记位、悬停按中点预览、落下按 DOM 序交回调，取消按起拖位还原。
+ *
+ * 顺序是数据（块标借形/借色取第一个），不是装饰。`wireTagChipDrag` 仍负责拖源载荷；
+ * 只有同宿主 ≥2 枚且给了回调时才接这里的重排落点。
+ *
+ * @returns 给每枚 chip 接上 dragstart/dragend/dragover 的函数
+ */
+export function wireTagReorderSlot(opts: {
+  host: HTMLElement
+  chipSelector: string
+  /** 按 DOM 序读这一槽的标签 id；读不全（集合不一致）⇒ null，整笔拒绝 */
+  orderOf: () => string[] | null
+  onReorder: (order: string[]) => void
+}): (chip: HTMLElement) => void {
+  const { host, chipSelector } = opts
+  const draggingOf = (): HTMLElement | null => host.querySelector<HTMLElement>(`${chipSelector}[data-dragging]`)
+  // 预览挪的是被拖节点本身；取消（Esc／落到外面）没有重画来收口 ⇒ dragend 时按起拖位还原
+  let homeChip: HTMLElement | null = null
+  let homeNext: Node | null = null
+  let landed = false
+
+  host.addEventListener('dragover', (e) => {
+    e.preventDefault()
+    // 拖的是本槽的 chip 才由重排接管；外来的标签拖过本槽时放行给容器落点（跨块挂标签）
+    if (draggingOf()) e.stopPropagation()
+  })
+  host.addEventListener('drop', (e) => {
+    if (!hasTagPayload(e.dataTransfer)) return
+    // 不是本槽在拖（外来标签落到本槽上）⇒ 不接、不拦，冒泡给容器落点挂标签
+    if (!draggingOf()) return
+    e.preventDefault()
+    e.stopPropagation()
+    landed = true
+    const order = opts.orderOf()
+    if (order !== null) opts.onReorder(order)
+  })
+
+  return (chip) => {
+    chip.addEventListener('dragstart', () => {
+      homeChip = chip
+      homeNext = chip.nextSibling
+      landed = false
+    })
+    chip.addEventListener('dragend', () => {
+      if (!landed && homeChip === chip && chip.parentNode) chip.parentNode.insertBefore(chip, homeNext)
+      if (homeChip === chip) homeChip = null
+    })
+    chip.addEventListener('dragover', (e) => {
+      if (!hasTagPayload(e.dataTransfer)) return
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+      const dragging = draggingOf()
+      if (!dragging) return
+      // 同宿主重排在进行 ⇒ 内层接管这段悬停：不往上冒给容器级跨块落点
+      //（冒上去 accept 按 dropZone 改写后的行判，指针在行下区时会把子块当落点）
+      e.stopPropagation()
+      if (dragging === chip) return
+      const mid = chip.getBoundingClientRect().left + chip.offsetWidth / 2
+      chip.parentNode?.insertBefore(dragging, e.clientX < mid ? chip : chip.nextSibling)
+    })
+  }
 }
 
 /** 字段入口命中后交给谁；三个面装配时各自注入同一组回调 */

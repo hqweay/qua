@@ -37,7 +37,7 @@ import { CLI_AGENT_IDS, isCliAgentId, type CliAgentId } from './agent-defs.ts'
 import { normalizeAgentSkillsPrefs, type AgentSkillsPrefs } from './skills.ts'
 import { normalizeExternalMcpServersPrefs, type ExternalMcpServer } from './mcp-servers.ts'
 import { normalizeWebPrefs, type AiWebPrefs } from './web.ts'
-import { parseStrictHttpUrl } from './url.ts'
+import { isHttpUrl, parseStrictHttpUrl } from '../infra/url.ts'
 
 /** 内置 CLI Agent 工具（设备本机安装，凭据留在各自官方配置里） */
 export { CLI_AGENT_IDS, isCliAgentId }
@@ -70,11 +70,6 @@ export interface AiConfig {
    * 空数组＝该模型确实没有变体）。同样只由实时检测生成，不落盘。
    */
   modelVariants?: Record<string, string[]>
-}
-
-/** 是否 CLI Agent 生成的配置（提供商编辑页只编辑 HTTP 提供商） */
-export function isAiAgentConfig(cfg: Pick<AiConfig, 'agent'>): boolean {
-  return cfg.agent !== undefined
 }
 
 /** 一条「配置 × 模型」的选择（设备态，与配置同层） */
@@ -154,26 +149,16 @@ export interface AiIssue {
 
 export type AiField = 'id' | 'name' | 'baseUrl' | 'defaultModel'
 
-/** 严格解析 `http(s)://host[:port][/path]`。共享实现在 `url.ts`，配置/MCP/网页端点共用同一份判据。 */
-export function parseHttpBaseUrl(s: string): URL | null {
-  return parseStrictHttpUrl(s)
-}
-
-/** `http(s)://host[:port][/path]` 的**整段**判据（不接受 userinfo、query、fragment） */
-export function isHttpUrl(s: string): boolean {
-  return parseHttpBaseUrl(s) !== null
-}
-
 /** 两个端点是否同源（协议、主机、端口都相同；路径不同不算） */
 export function sameHttpOrigin(a: string, b: string): boolean {
-  const ua = parseHttpBaseUrl(normalizeBaseUrl(a))
-  const ub = parseHttpBaseUrl(normalizeBaseUrl(b))
+  const ua = parseStrictHttpUrl(normalizeBaseUrl(a))
+  const ub = parseStrictHttpUrl(normalizeBaseUrl(b))
   return ua !== null && ub !== null && ua.origin === ub.origin
 }
 
 /** 严格判定的本机回环地址：只认 http(s) 下的 localhost、127.0.0.1、[::1] */
 export function isLoopbackHttpUrl(s: string): boolean {
-  const u = parseHttpBaseUrl(s)
+  const u = parseStrictHttpUrl(s)
   if (!u) return false
   if (u.hostname !== 'localhost' && u.hostname !== '127.0.0.1' && u.hostname !== '[::1]') return false
   const authority = s.slice(s.indexOf('://') + 3).split('/', 1)[0] ?? ''

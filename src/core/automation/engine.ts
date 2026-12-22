@@ -34,7 +34,7 @@
  * 两条规则写同一格 ⇒ 先序稳定序（确定性；优先级 UI 不在 v1）。
  */
 import { isDeleted, type Block } from '../model/model.ts'
-import { sameValue } from '../props/props.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { transparentRefChain } from '../relations/transparent-ref.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { TagLookup } from '../kb/ensure-tag.ts'
@@ -387,11 +387,6 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
       return { ran, failed }
     },
   }
-}
-
-/** 触发器是不是事件类（点击与手动是调用入口；只有事件查询参与 tx 出口的求值） */
-export function isEventTrigger(tr: AutomationTrigger): tr is EventTrigger {
-  return tr !== 'manual' && !isClickTrigger(tr)
 }
 
 /** 引擎需要的触发器上下文取值（诊断用） */

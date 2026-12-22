@@ -550,9 +550,13 @@ export class AiProvidersView {
   /* ---------------------------------------------------------- 编辑区 */
 
   private buildEditor(cfgId: string): EditorRefs {
-    const view = this
-    const initial = this.currentConfig(cfgId) ?? emptyAiConfig(cfgId)
-    const draft = this.drafts.get(cfgId)
+    return AiProvidersView.buildEditorFor(this, cfgId)
+  }
+
+  /** 编辑器闭包显式持有接收者：嵌套函数不必各自捕获 `this`。 */
+  private static buildEditorFor(view: AiProvidersView, cfgId: string): EditorRefs {
+    const initial = view.currentConfig(cfgId) ?? emptyAiConfig(cfgId)
+    const draft = view.drafts.get(cfgId)
     let modelValue = draft?.defaultModel ?? initial.defaultModel
     let manualModel = false
     let keySaving: Promise<boolean> | null = null

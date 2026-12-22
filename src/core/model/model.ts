@@ -39,7 +39,6 @@ export const ALIASES_PROP = '_aliases' as const
  *    （否则同一块在别处会有两个名字，而地址只有一个）。
  */
 export const DISPLAY_PROP = '_display' as const
-export type DisplayMode = 'alias' | 'text'
 
 /**
  * 图标（`lucide:<name>` 或字面文本）。写侧不认识的名字**不拒绝**：
@@ -168,7 +167,6 @@ export function dyeConfigOf(b: Block | null | undefined): DyeConfig {
 
 /** 色板 key：红橙黄绿青蓝紫粉。样式层按同一组名字给 `--ui-identity-<name>` 对 */
 export const IDENTITY_COLORS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'] as const
-export type IdentityColorKey = (typeof IDENTITY_COLORS)[number]
 
 /** 用户自定义色的形状：`#rrggbb`（大小写都收，写侧/选择器统一小写）。定义在 runs.ts（块色与文字色共用），这里转发给既有调用方 */
 export { isHexColor } from './runs.ts'

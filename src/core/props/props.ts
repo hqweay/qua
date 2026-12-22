@@ -35,6 +35,7 @@ import { derivedId, pad, uuidv7Hex } from '../model/ids.ts'
 import { todayISO } from '../identity/journal.ts'
 import { allTags, resolveTagIds, tagIdsOf, tagsById } from '../identity/tags.ts'
 import { t } from '../infra/msg.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { checkExternalUrl } from '../relations/link.ts'
 import { nextTransparentRef, type RefLookup } from '../relations/transparent-ref.ts'
 import { isUseId, useIsUnique, type UseId } from './uses.ts'
@@ -75,16 +76,6 @@ export {
   type RefDefView,
 } from './ref-target.ts'
 import { REF_VIEW_PROP, isRefViewValue, type RefDefView } from './ref-target.ts'
-
-/**
- * 两个属性值是不是同一件事（**结构相等**：属性值可以是数组／对象，`Object.is` 不够）。
- *
- * 判据用途：只有真变了才算一次改动（写时刻、发 `prop.set`）；
- * 事件引擎的「值没真变不算变化」吃同一份（导出：两处各写一份迟早分叉）。
- */
-export function sameValue(a: unknown, b: unknown): boolean {
-  return Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b)
-}
 
 /** 声明列表的系统属性（有序 ref 列表；pos ＝ 数组下标） */
 export const FIELD_DEFS_PROP = '_fieldDefs'
@@ -603,10 +594,6 @@ export const PROP_KIND_SPECS: Readonly<Record<PropKind, PropKindSpec>> = {
   asset: { isValue: isStringValue, formats: ['image', 'file', 'any'], many: true },
 }
 
-export function kindSpecOf(kind: PropKind): PropKindSpec {
-  return PROP_KIND_SPECS[kind]
-}
-
 /** 这个 kind 允许多值吗（基数轴的 per-kind 允许集） */
 export function allowsMany(kind: PropKind): boolean {
   return PROP_KIND_SPECS[kind].many
@@ -729,20 +716,6 @@ export function isFormatValue(v: unknown): boolean {
 }
 
 /* ------------------------------------------------------------ 格式与值校验 */
-
-/**
- * `text` 的四种格式（`_format` 的允许集）。
- *
- * `url` 是**格式**不是 kind：多链接＝`text + url + many`。这条判据来自
- * 「值的存储形状不同才算 kind」—— 链接与纯文本都是字符串，只是校验与画法不同。
- */
-export type TextFormat = 'plain' | 'url' | 'email' | 'phone'
-
-export const TEXT_FORMATS: readonly TextFormat[] = ['plain', 'url', 'email', 'phone']
-
-export function isTextFormat(v: unknown): v is TextFormat {
-  return typeof v === 'string' && (TEXT_FORMATS as readonly string[]).includes(v)
-}
 
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 /** 电话按「宽松形状」收：国家码、括号、空格、连字符都合法，不猜哪种规范 */

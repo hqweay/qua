@@ -31,7 +31,10 @@ export const OCR_DEDUPE_WINDOW = 8
 /** 端口给的行还要过一次这个阈值才算可搜索文本（core 独占的判据） */
 export const OCR_MIN_CONFIDENCE = 0.5
 
-/** det 输入的归一化（官方 yml 的 NormalizeImage；gutenye 默认是 0/1） */
+/**
+ * det 输入的归一化（官方 yml 的 NormalizeImage；gutenye 默认是 0/1）。
+ * 导出值整体进 `OCR_REV` 的哈希，删掉会改变 rev、触发存量 OCR 重算。
+ */
 export const OCR_DET_MEAN = [0.485, 0.456, 0.406] as const
 export const OCR_DET_STD = [0.229, 0.224, 0.225] as const
 

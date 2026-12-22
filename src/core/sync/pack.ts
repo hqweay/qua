@@ -46,6 +46,7 @@ import {
 } from './cells.ts'
 import { conflictCellsOfBlock } from './conflicts.ts'
 import type { PackCtx } from './merge.ts'
+import { sameValue } from '../infra/same-value.ts'
 
 /** 对象格式版本（改 `cells` 的编码方式时加一；与库的 schema 版本是两件事） */
 export const PACK_FORMAT = 1
@@ -88,24 +89,6 @@ export interface Pack {
    * 把一个正确性判据挂在实现细节上，换一个 S3 兼容实现就会变。
    */
   at: number
-}
-
-/** 一个块的**标量格**：正文／位置／存在／出生时刻，加所有非集合属性 */
-export interface ScalarSnapshot {
-  content?: CellValue
-  created?: CellValue
-  place?: CellValue
-  exist?: CellValue
-  /** 非集合属性：属性名 → 格 */
-  props: Map<string, CellValue>
-}
-
-/** 值的结构化相等（正文是 run 序列，属性可能是对象／数组） */
-function sameJsonValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a !== typeof b) return false
-  if (a === null || b === null || typeof a !== 'object') return false
-  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 /**
@@ -179,7 +162,7 @@ export function cellsOfBlock(
    * 走整行改名，放行。
    */
   const writableText = canCarryContent(b, { allowPropDefRename: true })
-  if (writableText && (!base || !sameJsonValue(base.content, b.content))) {
+  if (writableText && (!base || !sameValue(base.content, b.content))) {
     out.push({
       key: scalarKey(id, 'content'),
       value: { runs: b.content, modified: b.modified } satisfies ContentValue,
@@ -245,7 +228,7 @@ export function cellsOfBlock(
       out.push(...expandScalarArrayProp(id, name, before, value, v, baseOrds?.get(name)))
       continue
     }
-    if (base && sameJsonValue(baseProps[name], value)) continue
+    if (base && sameValue(baseProps[name], value)) continue
     out.push({ key: scalarKey(id, `p:${name}`), value, v })
   }
   // base 里有、现在没有的属性：整格删掉（集合/数组发元素 absent；其余发标量删除格）

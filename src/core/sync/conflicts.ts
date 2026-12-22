@@ -38,6 +38,7 @@
  */
 import { CONFLICTS_PROP } from '../model/model.ts'
 import { derivedId } from '../model/ids.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { compareHlc, type CellValue, type CellVersion, type Hlc } from './cells.ts'
 
 /** 输家所在的包：`dev` ＋ 包序号（与 `merge.ts` 的 `carrierOf` 同一坐标） */
@@ -170,20 +171,6 @@ export function sameEntry(a: ConflictEntry, b: ConflictEntry): boolean {
   if (a.carrier.dev !== b.carrier.dev || a.carrier.seq !== b.carrier.seq) return false
   if (compareHlc(a.hlc, b.hlc) !== 0) return false
   return sameValue(a.value, b.value)
-}
-
-/**
- * 两个格值是不是**同一个值**（结构化比较；正文是 run 序列、属性可能是对象）。
- *
- * 用途是「这一格到底有没有两个版本」：两台设备各自写下同一个值时，合并会看到两个
- * 互不遮蔽的候选，但那不是冲突——用户没有两个不同的东西要选。把它报成冲突会让
- * 每块都长出一堆「A 版 = B 版」的卡片。
- */
-export function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a !== typeof b) return false
-  if (a === null || b === null || typeof a !== 'object') return false
-  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 /** 稳定排序：两台设备折回数组时得到同一个顺序（顺序不是语义，但数组是值） */

@@ -698,8 +698,8 @@ export class MemoryKb implements KbClient {
       if (parentId !== null) childBaseline.set(parentId, list.map((b) => b.id))
     }
 
-    // `this` 是 **MemoryKb**：事务句柄要同步改内存（`siblings`／`parentOf` 都在外层）
-    const self = this
+    // 事务句柄要同步改内存（`siblings`／`parentOf` 都在外层），所依赖的只有 store
+    const store = this.store
     /** 摘掉删除标记（恢复的公共体）：`restore` 与 `restoreAt` 同一条口径 */
     const stripDeleted = (b: Block): void => {
       touch(b)
@@ -753,9 +753,9 @@ export class MemoryKb implements KbClient {
       }
       const parentBefore = parentOverride.has(id)
         ? parentOverride.get(id)!
-        : (self.store.index.parentOfAll.get(id) ?? null)
-      const from = sourceSiblings(self.store, parentBefore)
-      const list = siblings(self.store, parentId)
+        : (store.index.parentOfAll.get(id) ?? null)
+      const from = sourceSiblings(store, parentBefore)
+      const list = siblings(store, parentId)
       if (!from || !list) throw new Error(`kb: no such parent "${parentId}"`)
       // 先摘再夹取下标：`index` 是**最终**位置，同列表往后挪时调用方不必自己减一
       const fromIndex = from.indexOf(b)
@@ -835,7 +835,7 @@ export class MemoryKb implements KbClient {
       },
 
       insert(block, parentId, index) {
-        const list = siblings(self.store, parentId)
+        const list = siblings(store, parentId)
         if (!list) throw new Error(`kb: no such parent "${parentId}"`)
         const at_ = Math.max(0, Math.min(index, list.length))
         // 先留改前序：这一层里已有块之后若被移动或重铺，它的改前落点仍按插入前的邻居算
@@ -896,13 +896,13 @@ export class MemoryKb implements KbClient {
 
       restore(id) {
         // 按含被删块的遍历找（可见遍历看不见它）：摘掉标记，块回到原位
-        const b = findIncludingDeleted(self.store.blocks, id)
+        const b = findIncludingDeleted(store.blocks, id)
         if (!b || !isDeleted(b)) throw new Error(`kb: no deleted block "${id}"`)
         stripDeleted(b)
       },
 
       restoreAt(id, parentId, index) {
-        const b = findIncludingDeleted(self.store.blocks, id)
+        const b = findIncludingDeleted(store.blocks, id)
         if (!b || !isDeleted(b)) throw new Error(`kb: no deleted block "${id}"`)
         stripDeleted(b)
         // 恢复与移动同笔：块仍按 deleted 态在树上，索引出口才更新 ⇒ 见的兄弟表与父都走含删口径

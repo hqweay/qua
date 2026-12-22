@@ -384,7 +384,6 @@ export const LIBRARY_READS = {
   catalogTrash: `select id, deleted from ${B} where deleted is not null order by deleted desc, id`,
 } as const
 
-export type LibraryReadName = keyof typeof LIBRARY_READS
 
 /** 与 `rowsToWorkspace` 同一形状的子树行；`meta` 为空时 activeId/savedAt 由调用方补 */
 export type LibraryDocRows = {
@@ -433,16 +432,6 @@ export type LibraryCatalog = {
   tags: CatalogTag[]
   propDefs: CatalogPropDef[]
   trash: CatalogTrashRoot[]
-}
-
-/**
- * 查询计划的名字白名单。
- *
- * 主进程只接受这些名字（＋参数），不接受任意 SQL；名字与 SQL 的对应只此一份。
- * 新增加载面时，先在这里加一条具名查询，再加主进程的执行分支——两边不会各写一份 SQL。
- */
-export function isLibraryReadName(v: unknown): v is LibraryReadName {
-  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(LIBRARY_READS, v)
 }
 
 /* ------------------------------------------------------------ 查询候选计划 */

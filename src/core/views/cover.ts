@@ -15,6 +15,7 @@
  * 给出可解释的 fallback 态（界面画一条可恢复的轻提示），不把破图或空图当封面。
  */
 import { assetViewUsable, isImageMime, type AssetView } from '../infra/assets.ts'
+import { sameValue } from '../infra/same-value.ts'
 import { assetOf, isDeleted, isPropDefBlock, prop, type Block } from '../model/model.ts'
 import { assetRefsOf, formatOf, isImageAssetRow, propKindOf, propLabel, type FieldRow } from '../props/props.ts'
 
@@ -187,7 +188,7 @@ export function applyCoverPatch(b: Block, patch: CoverPatch): boolean {
   const canonical = canonicalCoverConfig(next)
   const beforeCanonical = canonicalCoverConfig(before)
   const hadKey = b.props !== undefined && COVER_PROP in (b.props ?? {})
-  if (JSON.stringify(canonical ?? null) === JSON.stringify(beforeCanonical ?? null) && hadKey === (canonical !== undefined)) {
+  if (sameValue(canonical ?? null, beforeCanonical ?? null) && hadKey === (canonical !== undefined)) {
     return false
   }
   const props = { ...(b.props ?? {}) }
