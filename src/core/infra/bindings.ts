@@ -159,6 +159,18 @@ export const BINDINGS: Binding[] = [
   { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'editorTextFocus && selectionEmpty && !blockSelection && !axisActive', layer: 'core', args: { dir: 1 } },
   { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'blockSelectionKeys', layer: 'core', args: { dir: -1 } },
   { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'blockSelectionKeys', layer: 'core', args: { dir: 1 } },
+  /* ================= 自动镜像元素框选 =================
+     镜像是宿主中的单个元素，不是整行块选区；放在文本/块选区绑定之后（反向解析优先命中）。 */
+  { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'mirrorElementSelected', layer: 'core', args: { dir: -1 } },
+  { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'mirrorElementSelected', layer: 'core', args: { dir: 1 } },
+  { command: 'core.mirror/edit-title', kind: 'keymap', key: 'enter', when: 'mirrorElementSelected', layer: 'core' },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'space', when: 'mirrorElementSelected', layer: 'core', args: { place: 'center' } },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'mod+enter', when: 'mirrorElementSelected', layer: 'core', args: { place: 'center' } },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'ctrl+enter', when: 'mirrorElementSelected', layer: 'core', args: { place: 'center' } },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'mod+space', when: 'mirrorElementSelected', layer: 'core', args: { place: 'tab' } },
+  { command: 'core.mirror/open-target', kind: 'keymap', key: 'ctrl+space', when: 'mirrorElementSelected', layer: 'core', args: { place: 'tab' } },
+  { command: 'core.mirror/enter-edge', kind: 'keymap', key: 'left', when: 'mirrorElementSelected', layer: 'core', args: { edge: 'head' } },
+  { command: 'core.mirror/enter-edge', kind: 'keymap', key: 'right', when: 'mirrorElementSelected', layer: 'core', args: { edge: 'tail' } },
   // Esc：光标折叠（没划选文字）⇒ 选中当前块（块选区的键盘入口；跨块拖拽、块尾 ⇧↑/⇧↓ 之外的第三条路）。
   // 划选文字时不接：那是「取消文本选区」的直觉，不能反手变成选中整块。
   // 块选区态由上面那条「清空」接。
@@ -680,7 +692,8 @@ function keymapBindings(): Binding[] {
     .filter((a) => !staticIds.has(a.id))
     // 额外动作也要带默认键：槽位这类库态规则没有静态行，默认键只能从 KeyAction 来。
     // 用户覆盖仍由 `effectiveKey` 先查覆盖表，再回落到这里。
-    .map((a) => ({ command: a.command, args: a.args, kind: 'keymap', layer: 'user', when: '', ...(a.defaultKey ? { key: a.defaultKey } : {}) }))
+    // 镜像元素框选是宿主内单个元素的焦点态：用户/库配键不得在这里劫持方向/Enter/Space
+    .map((a) => ({ command: a.command, args: a.args, kind: 'keymap', layer: 'user', when: '!mirrorElementSelected', ...(a.defaultKey ? { key: a.defaultKey } : {}) }))
   return [...staticRows, ...extra]
 }
 

@@ -305,6 +305,12 @@ export interface App {
   runGroup<T>(fn: () => T, kind?: UndoKind): T
   /** 焦点在露面岛里向上越界时，把活动编辑器交回外层并整块选中这次露面的宿主 */
   selectEmbedHost(hostId: string): boolean
+  /** 自动镜像元素框选态 Enter：进入源页原位改名 */
+  editMirrorTitle(hostId: string): boolean
+  /** 自动镜像元素框选态打开源块（当前页签或新页签） */
+  openMirrorTarget(hostId: string, place: 'center' | 'tab'): boolean
+  /** 自动镜像元素框选态 ←/→ 进入宿主引用前/后边界格（不进入源标题或标签） */
+  enterMirrorEdge(hostId: string, edge: 'head' | 'tail'): boolean
   /** 代码岛纵向越界交回外层；没有相邻行时返回 false，光标留在岛内 */
   leaveCodeIsland(dir: -1 | 1): boolean
   /** 当前 Enter 拆块风格（设备偏好；默认档） */

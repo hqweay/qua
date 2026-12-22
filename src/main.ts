@@ -27,7 +27,7 @@ import './styles/assistant-quota.css'
 import './styles/assistant-usage.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, autoMirrorRef, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -74,6 +74,7 @@ import { openTabRenamePrompt } from './ui/overlay/tab-rename.ts'
 import { datePicker } from './ui/overlay/date-picker.ts'
 import { editorFaceActive } from './core/views/center-face.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
+import { focusMirrorHeadIn, focusMirrorTailIn } from './ui/block-ui/embed-body.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
@@ -5988,6 +5989,55 @@ const app: App = {
       mainEd.blockEl(hostId)?.scrollIntoView({ block: 'nearest' })
     }
     return ok
+  },
+  editMirrorTitle: (hostId) => {
+    const cur = ed
+    const hostEl = cur?.blockEl(hostId) ?? mainEd.blockEl(hostId)
+    if (!hostEl) return false
+    cur?.clearMirrorSelection()
+    const title = hostEl.querySelector<HTMLElement>('.mirror-title')
+    if (title) {
+      title.focus({ preventScroll: true })
+      const sel = document.getSelection()
+      if (sel) {
+        const r = document.createRange()
+        r.selectNodeContents(title)
+        r.collapse(false)
+        sel.removeAllRanges()
+        sel.addRange(r)
+      }
+      return true
+    }
+    const tx = hostEl.querySelector<HTMLElement>(
+      '.blk-embed-body[data-embed-body="mirror"] .blk[data-depth="0"] > .blk-flow > .tx',
+    )
+    if (!tx) return false
+    const surface = tx.closest<HTMLElement>('[contenteditable="true"]')
+    surface?.focus({ preventScroll: true })
+    const sel = document.getSelection()
+    if (sel) {
+      const r = document.createRange()
+      r.selectNodeContents(tx)
+      r.collapse(false)
+      sel.removeAllRanges()
+      sel.addRange(r)
+    }
+    return true
+  },
+  openMirrorTarget: (hostId, place) => {
+    const host = blocks.find(hostId)
+    const targetId = autoMirrorRef(host)?.block
+    if (!targetId) return false
+    ed?.clearMirrorSelection()
+    app.openBlock(targetId, place === 'tab' ? 'tab' : 'center')
+    return true
+  },
+  enterMirrorEdge: (hostId, edge) => {
+    const cur = ed
+    const hostEl = cur?.blockEl(hostId) ?? mainEd.blockEl(hostId)
+    if (!hostEl) return false
+    cur?.clearMirrorSelection()
+    return edge === 'head' ? focusMirrorHeadIn(hostEl) : focusMirrorTailIn(hostEl)
   },
   leaveCodeIsland: (dir) => {
     // 只有**真的落到了外层**才交还焦点：`stop`（岛在屏幕边界，没有相邻行）留在岛里，

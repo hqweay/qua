@@ -1950,6 +1950,7 @@ export class RenderOps {
     this.caretMarks = ''
     this.markCaret()
     this.ed.bsel.paintBlockSel()
+    this.ed.paintMirrorSelection()
   }
 
   /** 供协作对象（块选区）在收掉模型选区时同步重打光标标记 */

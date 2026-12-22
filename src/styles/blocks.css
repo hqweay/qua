@@ -5246,6 +5246,10 @@
   background: var(--ui-accent-soft);
   border-radius: var(--ui-radius-sm);
 }
+/* 自动镜像单块选中：改由岛首行贴合内容的细蓝圆角框表达，不叠整行淡蓝底 */
+.blk[data-mirror='auto'][data-blocksel-single='1'] {
+  background: transparent;
+}
 /* 行选择 checkbox（查询/派生栏的批量面）：与块选区同一套语义色，左侧 accent 短线区分"勾了框" */
 .blk[data-row-selected='1'] {
   background: var(--ui-accent-soft);
@@ -5593,6 +5597,21 @@
     transition: none;
   }
 }
+/* 镜像引用前的宿主头部落点：与尾格对称的可编辑小格，源正文之外；空时也留一格可落光标 */
+.blk .blk-flow > .mirror-head-slot {
+  display: contents;
+}
+.blk .blk-flow .mirror-head {
+  display: inline-block;
+  min-width: 1ch;
+  outline: none;
+  white-space: pre-wrap;
+  vertical-align: baseline;
+  caret-color: var(--ui-text);
+}
+.blk .blk-flow .mirror-head:empty {
+  min-width: 0.8ch;
+}
 /* 镜像引用后的宿主尾部落点：真实可编辑小格，源正文之外；空时也留一格可落光标 */
 .blk .blk-flow > .mirror-tail-slot {
   display: contents;
@@ -5734,6 +5753,28 @@
 @media (prefers-reduced-motion: reduce) {
   .blk[data-mirror-page-root='1'] > .mirror-hug-ring,
   .blk[data-mirror-page-root='1'] > .mirror-sync-badge {
+    transition: none;
+  }
+}
+.blk[data-mirror-page-root='1'] > .blk-flow > .mirror-head-slot > .mirror-head {
+  min-height: 1lh;
+  line-height: inherit;
+}
+/* 非页根自动镜像单块选中/尾格聚焦时复用同一份贴合蓝框（不动普通正文或显式 embed） */
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .mirror-hug-ring {
+  position: absolute;
+  pointer-events: none;
+  border: 1.5px solid var(--ui-identity-blue);
+  border-radius: var(--ui-radius-md);
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) var(--ui-ease-out);
+  z-index: var(--ui-z-plate);
+}
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'][data-mirror-state='selected'] > .mirror-hug-ring {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .mirror-hug-ring {
     transition: none;
   }
 }

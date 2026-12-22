@@ -1,0 +1,188 @@
+/**
+ * **自动镜像贴合内容的细蓝圆角框（`.mirror-hug-ring`）**：
+ * 页根自动镜像与普通自动镜像共用同一份几何计算与宿主单块选中态监听。
+ * 单一真相仍在外层 `mirrorSel`（`data-mirror-selected="1"`，非整行块选区），
+ * 这里只通过 `MutationObserver` 微任务同步视觉，不设定时器、不存第二份选区。
+ */
+const HUG_PAD_X = 5
+const HUG_PAD_Y = 2
+
+export function createMirrorHugRingEl(): HTMLElement {
+  const el = document.createElement('span')
+  el.className = 'mirror-hug-ring'
+  el.setAttribute('aria-hidden', 'true')
+  el.contentEditable = 'false'
+  return el
+}
+
+export function positionMirrorHugRing(hugRing: HTMLElement, row: HTMLElement, contentEl: HTMLElement | null): void {
+  const rowRect = row.getBoundingClientRect()
+  if (rowRect.width <= 0 || rowRect.height <= 0) return
+  const marker =
+    row.querySelector<HTMLElement>(':scope > .left > .marker') ??
+    row.querySelector<HTMLElement>(':scope > .left')
+  const tags = row.querySelector<HTMLElement>(':scope > .blk-flow > .blk-tags')
+  const items: DOMRect[] = []
+  if (marker) {
+    const r = marker.getBoundingClientRect()
+    if (r.width > 0 || r.height > 0) items.push(r)
+  }
+  if (contentEl) {
+    for (const r of Array.from(contentEl.getClientRects())) {
+      if (r.width > 0 || r.height > 0) items.push(r)
+    }
+    if (items.length === 0 || (marker && items.length === 1)) {
+      const r = contentEl.getBoundingClientRect()
+      if (r.width > 0 || r.height > 0) items.push(r)
+    }
+  }
+  if (tags) {
+    for (const chip of Array.from(tags.querySelectorAll<HTMLElement>(':scope > .tag-chip'))) {
+      const r = chip.getBoundingClientRect()
+      if (r.width > 0 || r.height > 0) items.push(r)
+    }
+  }
+  if (items.length === 0) return
+  let minL = Infinity
+  let minT = Infinity
+  let maxR = -Infinity
+  let maxB = -Infinity
+  for (const r of items) {
+    if (r.left < minL) minL = r.left
+    if (r.top < minT) minT = r.top
+    if (r.right > maxR) maxR = r.right
+    if (r.bottom > maxB) maxB = r.bottom
+  }
+  const left = minL - rowRect.left - HUG_PAD_X
+  const top = minT - rowRect.top - HUG_PAD_Y
+  const width = Math.max(0, maxR - minL + HUG_PAD_X * 2)
+  const height = Math.max(0, maxB - minT + HUG_PAD_Y * 2)
+  hugRing.style.left = CSS.px(Math.round(left)).toString()
+  hugRing.style.top = CSS.px(Math.round(top)).toString()
+  hugRing.style.width = CSS.px(Math.round(width)).toString()
+  hugRing.style.height = CSS.px(Math.round(height)).toString()
+}
+
+export interface MirrorHostSelectionObserver {
+  isSelected: () => boolean
+  sync: () => void
+  dispose: () => void
+}
+
+export function observeMirrorHostSelection(
+  islandRoot: HTMLElement,
+  onChange: () => void,
+): MirrorHostSelectionObserver {
+  let hostRow: HTMLElement | null = null
+  const observer =
+    typeof MutationObserver !== 'undefined' ? new MutationObserver(() => onChange()) : null
+
+  const findHost = (): HTMLElement | null =>
+    islandRoot.closest<HTMLElement>('.blk[data-mirror="auto"]')
+
+  const sync = (): void => {
+    const next = findHost()
+    if (next === hostRow) return
+    observer?.disconnect()
+    hostRow = next
+    if (hostRow && observer) {
+      observer.observe(hostRow, {
+        attributes: true,
+        attributeFilter: ['data-mirror-selected'],
+      })
+    }
+  }
+
+  sync()
+  return {
+    isSelected: () => {
+      sync()
+      return Boolean(hostRow && hostRow.dataset.mirrorSelected === '1')
+    },
+    sync,
+    dispose: () => {
+      observer?.disconnect()
+      hostRow = null
+    },
+  }
+}
+
+export interface MirrorHugRingHandle {
+  setTailFocused: (focused: boolean) => void
+  dispose: () => void
+}
+
+/** 非页根自动镜像的贴合蓝框：响应宿主单块选中与尾格聚焦，不改动源正文交互 */
+export function mountMirrorHugRing(deps: { targetId: string; islandRoot: HTMLElement }): MirrorHugRingHandle {
+  const hugRing = createMirrorHugRingEl()
+  let tailFocused = false
+  let boundRow: HTMLElement | null = null
+  let resizeObserver: ResizeObserver | null = null
+  let disposed = false
+
+  const targetRow = (): HTMLElement | null => {
+    const row = deps.islandRoot.querySelector<HTMLElement>('.blk[data-depth="0"]')
+    return row?.dataset.blockId === deps.targetId ? row : null
+  }
+  const rowTx = (row: HTMLElement): HTMLElement | null =>
+    row.querySelector<HTMLElement>(':scope > .blk-flow > .tx')
+
+  const syncVisualState = (): void => {
+    if (disposed) return
+    const row = targetRow()
+    if (!row) return
+    const selected = hostSelection.isSelected() || tailFocused
+    row.dataset.mirrorState = selected ? 'selected' : 'idle'
+    if (selected) positionMirrorHugRing(hugRing, row, rowTx(row))
+  }
+
+  const hostSelection = observeMirrorHostSelection(deps.islandRoot, syncVisualState)
+
+  const bindRow = (row: HTMLElement | null): void => {
+    if (boundRow === row) return
+    boundRow = row
+    resizeObserver?.disconnect()
+    if (!row || typeof ResizeObserver === 'undefined') return
+    if (!resizeObserver) resizeObserver = new ResizeObserver(() => syncVisualState())
+    resizeObserver.observe(row)
+  }
+
+  const ensureAttached = (): void => {
+    if (disposed) return
+    const row = targetRow()
+    if (!row) {
+      bindRow(null)
+      hugRing.remove()
+      return
+    }
+    bindRow(row)
+    if (hugRing.parentElement !== row) row.appendChild(hugRing)
+    hostSelection.sync()
+    syncVisualState()
+  }
+
+  const mo =
+    typeof MutationObserver !== 'undefined'
+      ? new MutationObserver((records) => {
+          if (records.every((r) => hugRing.contains(r.target))) return
+          ensureAttached()
+        })
+      : null
+  mo?.observe(deps.islandRoot, { childList: true, subtree: true })
+  ensureAttached()
+
+  return {
+    setTailFocused: (focused) => {
+      tailFocused = focused
+      syncVisualState()
+    },
+    dispose: () => {
+      disposed = true
+      hostSelection.dispose()
+      mo?.disconnect()
+      resizeObserver?.disconnect()
+      boundRow = null
+      hugRing.remove()
+    },
+  }
+}

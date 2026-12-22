@@ -19,6 +19,11 @@ import { t } from '../../core/infra/msg.ts'
 import { isUndoKey } from '../../core/infra/dispatch.ts'
 import { createIcon } from '../../view/icons.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
+import {
+  createMirrorHugRingEl,
+  observeMirrorHostSelection,
+  positionMirrorHugRing,
+} from './mirror-hug-ring.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -44,8 +49,6 @@ export interface MirrorTitleHandle {
 }
 
 const BADGE_VISIBLE_MS = 2200
-const HUG_PAD_X = 5
-const HUG_PAD_Y = 2
 // 与 blocks.css 中 [data-mirror-state='editing']::before 的 top/bottom 边框位置同源
 const EDIT_BORDER_TOP = 0
 const EDIT_BORDER_OVERLAP = 1
@@ -67,10 +70,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   titleSlot.setAttribute('data-edit-island', '1')
   titleSlot.appendChild(title)
 
-  const hugRing = document.createElement('span')
-  hugRing.className = 'mirror-hug-ring'
-  hugRing.setAttribute('aria-hidden', 'true')
-  hugRing.contentEditable = 'false'
+  const hugRing = createMirrorHugRingEl()
 
   const badge = document.createElement('span')
   badge.className = 'mirror-sync-badge'
@@ -257,67 +257,24 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     }, BADGE_VISIBLE_MS)
   }
 
-  const updateHugRing = (row: HTMLElement): void => {
-    const rowRect = row.getBoundingClientRect()
-    if (rowRect.width <= 0 || rowRect.height <= 0) return
-    const marker =
-      row.querySelector<HTMLElement>(':scope > .left > .marker') ??
-      row.querySelector<HTMLElement>(':scope > .left')
-    const tags = rowTags(row)
-    const items: DOMRect[] = []
-    if (marker) {
-      const r = marker.getBoundingClientRect()
-      if (r.width > 0 || r.height > 0) items.push(r)
-    }
-    for (const r of Array.from(title.getClientRects())) {
-      if (r.width > 0 || r.height > 0) items.push(r)
-    }
-    if (items.length === 0) {
-      const r = title.getBoundingClientRect()
-      if (r.width > 0 || r.height > 0) items.push(r)
-    }
-    if (tags) {
-      for (const chip of Array.from(tags.querySelectorAll<HTMLElement>(':scope > .tag-chip'))) {
-        const r = chip.getBoundingClientRect()
-        if (r.width > 0 || r.height > 0) items.push(r)
-      }
-    }
-    if (items.length === 0) return
-    let minL = Infinity
-    let minT = Infinity
-    let maxR = -Infinity
-    let maxB = -Infinity
-    for (const r of items) {
-      if (r.left < minL) minL = r.left
-      if (r.top < minT) minT = r.top
-      if (r.right > maxR) maxR = r.right
-      if (r.bottom > maxB) maxB = r.bottom
-    }
-    const left = minL - rowRect.left - HUG_PAD_X
-    const top = minT - rowRect.top - HUG_PAD_Y
-    const width = Math.max(0, maxR - minL + HUG_PAD_X * 2)
-    const height = Math.max(0, maxB - minT + HUG_PAD_Y * 2)
-    hugRing.style.left = CSS.px(Math.round(left)).toString()
-    hugRing.style.top = CSS.px(Math.round(top)).toString()
-    hugRing.style.width = CSS.px(Math.round(width)).toString()
-    hugRing.style.height = CSS.px(Math.round(height)).toString()
-  }
-
   const syncVisualState = (): void => {
     const row = targetRow()
     if (!row) return
     const ed = deps.getEditor()
     const tagNavHere = ed?.tagNav.current()?.blockId === deps.targetId
+    const hostSelected = hostSelection.isSelected()
     const state =
       titleFocused && !tagNavHere
         ? 'editing'
-        : rowHovered || tailFocused || tagNavHere
+        : hostSelected || rowHovered || tailFocused || tagNavHere
           ? 'selected'
           : 'idle'
     row.dataset.mirrorState = state
-    if (state === 'selected') updateHugRing(row)
+    if (state === 'selected') positionMirrorHugRing(hugRing, row, title)
     if (state !== 'editing') hideBadge()
   }
+
+  const hostSelection = observeMirrorHostSelection(deps.islandRoot, syncVisualState)
 
   const onRowEnter = (): void => {
     rowHovered = true
@@ -372,6 +329,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     }
     if (hugRing.parentElement !== row) row.appendChild(hugRing)
     if (badge.parentElement !== row) row.appendChild(badge)
+    hostSelection.sync()
     syncTitleText()
     if (hadFocus && document.activeElement !== title) {
       title.focus({ preventScroll: true })
@@ -627,6 +585,7 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     dispose: () => {
       disposed = true
       clearBadgeTimer()
+      hostSelection.dispose()
       document.removeEventListener('selectionchange', onSelectionChange)
       offStore?.()
       mo?.disconnect()
