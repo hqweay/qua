@@ -1,0 +1,152 @@
+/**
+ * 派生行流的回归：同一条 predicate 的计数与分页、只装本页来源、备注按来源块分页。
+ * 同时用真实 SQLite 读面跑部分装载，钉住「页结果拼起来 == 整库口径」。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openLibraryDb, applyRowWrites, readContentRows, type RowWrite } from '../electron/library/sqlite.ts'
+import { readBlockTreeRows, readCandidatePage, readDocRows, readIdentityRows } from '../electron/library/reads.ts'
+import { rebuildDerivedWrites } from '../src/core/storage/derived-rows.ts'
+import { BlockStore } from '../src/core/model/store.ts'
+import { Workset } from '../src/core/storage/workset.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import type { LibraryClient } from '../src/core/storage/library-client.ts'
+import { createDerivedRowStream } from '../src/app/boot/derived-stream.ts'
+import { DerivedRowWindow } from '../src/core/views/row-stream.ts'
+import { derivedRecordsOf } from '../src/core/views/mount.ts'
+import type { Block } from '../src/core/model/model.ts'
+
+const dirs: string[] = []
+process.on('exit', () => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true })
+})
+type Db = NonNullable<ReturnType<typeof openLibraryDb>['db']>
+function tmpDb(): { db: Db; close: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'qua-derived-stream-'))
+  dirs.push(dir)
+  const opened = openLibraryDb(join(dir, 'qua.db'))
+  assert.ok(opened.db)
+  return { db: opened.db, close: () => opened.db!.close() }
+}
+function row(id: string, parent: string | null, ord: string | null, extra: Record<string, string | number | null> = {}): RowWrite {
+  return { table: 'Block', op: 'upsert', key: { id }, values: { content: '[]', created: 1, modified: 1, parent, ord, ...extra } }
+}
+const runs = (...rs: (string | { to: string })[]): string =>
+  JSON.stringify(rs.map((r) => (typeof r === 'string' ? { t: 'text', v: r } : { t: 'ref', to: r.to, id: `run-${Math.random().toString(36).slice(2, 8)}` })))
+
+function seed(): RowWrite[] {
+  return [
+    row('PAGE_A', null, null),
+    row('a1', 'PAGE_A', null),
+    row('PAGE_B', null, 'PAGE_A'),
+    row('b1', 'PAGE_B', null),
+    row('b2', 'PAGE_B', 'b1'),
+    row('n1', 'PAGE_B', 'b2'),
+    { table: 'Block', op: 'update', key: { id: 'a1' }, values: { content: runs('被引用的一段') } },
+    { table: 'Block', op: 'update', key: { id: 'b1' }, values: { content: runs('看 ', { to: 'PAGE_A' }) } },
+    { table: 'Block', op: 'update', key: { id: 'b2' }, values: { content: runs('再看 ', { to: 'PAGE_A' }) } },
+    {
+      table: 'BlockProperty',
+      op: 'upsert',
+      key: { block: 'n1', name: '_annotates', pos: 0 },
+      values: { multi: 0, value: JSON.stringify([{ block: 'a1', anno: 'anno1' }]) },
+    },
+    row('PAGE_C', null, 'PAGE_B'),
+    row('c1', 'PAGE_C', null),
+    { table: 'Block', op: 'update', key: { id: 'c1' }, values: { content: runs('第三页引用 ', { to: 'PAGE_A' }) } },
+  ]
+}
+function readClient(db: Db): LibraryClient {
+  return {
+    async doc(roots) {
+      return { status: 'ok', value: readDocRows(db, roots) }
+    },
+    async blocks(ids) {
+      return { status: 'ok', value: readBlockTreeRows(db, ids, false) }
+    },
+    async tree(ids, withChildren) {
+      return { status: 'ok', value: readBlockTreeRows(db, ids, withChildren) }
+    },
+    async identity() {
+      return { status: 'ok', value: readIdentityRows(db) }
+    },
+    async candidates(plan, page) {
+      return { status: 'ok', value: readCandidatePage(db, plan, page) }
+    },
+    async relations(ids) {
+      const rows = db
+        .prepare('select to_id, from_id, kind, from_root, count from BlockRelation where to_id in (select value from json_each(?))')
+        .all(JSON.stringify(ids)) as { to_id: string; from_id: string; kind: string; from_root: string; count: number | null }[]
+      const state = (db.prepare('select value from meta where key = ?').all('derived_state') as { value: string }[])[0]?.value
+      return { status: 'ok', value: { rows, ready: state === 'ready' } }
+    },
+  } as unknown as LibraryClient
+}
+function partialView(db: Db): { store: BlockStore; workset: Workset; kb: MemoryKb } {
+  const store = new BlockStore([])
+  const workset = new Workset(store)
+  workset.loadDoc(readDocRows(db, ['PAGE_A']).rows, ['PAGE_A'])
+  workset.loadBlocks(readIdentityRows(db), true)
+  return { store, workset, kb: new MemoryKb(store) }
+}
+
+test('部分装载：引用栏按页装载，计数来自关系表且页拼起来等于整库', async () => {
+  const { db, close } = tmpDb()
+  applyRowWrites(db, seed())
+  applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+  const { store, workset, kb } = partialView(db)
+  const host = kb.get('PAGE_A')!
+  const stream = createDerivedRowStream({ client: readClient(db), workset, store, kb }, host, 'refs', { refKind: 'all' })
+  assert.deepEqual(await stream.count(), { kind: 'exact', value: 3 })
+  const first = await stream.page(null, 1)
+  assert.deepEqual(first.rows.map((r) => r.block.id), ['b1'])
+  assert.equal(first.next !== null, true, '还有下一页，不能一次把全部来源装进来')
+  const second = await stream.page(first.next, 2)
+  assert.deepEqual(second.rows.map((r) => r.block.id), ['b2', 'c1'])
+  assert.equal(second.next, null)
+  const full = partialView(db)
+  full.workset.loadBlocks(readContentRows(db), true)
+  assert.deepEqual(
+    derivedRecordsOf(full.kb.get('PAGE_A')!, full.kb, 'refs').map((r) => r.block.id),
+    ['b1', 'b2', 'c1'],
+  )
+  close()
+})
+
+test('部分装载：备注栏按来源块分页，缺子级的来源在展开时再补', async () => {
+  const { db, close } = tmpDb()
+  applyRowWrites(db, seed())
+  applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+  const { store, workset, kb } = partialView(db)
+  const host = kb.get('PAGE_A')!
+  const stream = createDerivedRowStream({ client: readClient(db), workset, store, kb }, host, 'notes', { refKind: 'all' })
+  assert.deepEqual(await stream.count(), { kind: 'exact', value: 1 })
+  const page = await stream.page(null, 1)
+  assert.deepEqual(page.rows.map((r) => r.block.id), ['n1'])
+  assert.equal(page.next, null)
+  assert.equal(await stream.children(['n1']), true)
+  assert.equal(store.childrenKnown('n1'), true)
+  close()
+})
+
+test('DerivedRowWindow：逐页追加、游标到底、计数与行不重复', async () => {
+  const store = new BlockStore([])
+  const kb = new MemoryKb(store)
+  const b1: Block = { id: 'b1', content: [{ id: 'r1', t: 'ref', to: 'h' }], children: [], created: 1, modified: 1 }
+  const b2: Block = { id: 'b2', content: [{ id: 'r2', t: 'ref', to: 'h' }], children: [], created: 1, modified: 1 }
+  const host: Block = { id: 'h', content: [], children: [], created: 1, modified: 1 }
+  store.blocks.push(host, b1, b2)
+  const stream = createDerivedRowStream({ client: null, workset: null, store, kb }, host, 'refs', { refKind: 'all' })
+  const win = new DerivedRowWindow(stream, 1)
+  await win.open()
+  assert.equal(win.snapshot().rows.length, 1)
+  assert.equal(win.snapshot().next !== null, true)
+  await win.more()
+  assert.equal(win.snapshot().rows.length, 2)
+  assert.equal(win.snapshot().next, null)
+  assert.equal(new Set(win.snapshot().rows.map((r) => r.block.id)).size, 2)
+  win.dispose()
+})

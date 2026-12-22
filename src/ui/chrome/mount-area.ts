@@ -33,8 +33,12 @@ import {
   derivedDisplayProps,
   derivedLensOf,
   derivedPanelView,
-  derivedRecordsOf,
   derivedSpecOf,
+  DerivedRowWindow,
+  type DerivedRowStream,
+  type RowCountState,
+  type RowWindowSnapshot,
+  rowStreamRevision,
   diffFoldSnapshots,
   firstLineDefaultFolded,
   firstLineFoldKey,
@@ -44,7 +48,6 @@ import {
   splitFoldDeltaByFirstLine,
   withoutFoldIds,
   flatten,
-  firstNonEmptyDerivedOf,
   displayTextOf,
   expandContexts,
   aliasesOf,
@@ -111,7 +114,6 @@ import { ViewSelection } from '../query/view-selection.ts'
 import { placeNear } from '../../view/place.ts'
 import { systemControlZones } from '../../view/system-controls.ts'
 import { keepScrollWhile, scrollParentOf } from '../scroll.ts'
-import { armArrivedIn } from '../motion.ts'
 import type { MenuOpts } from '../overlay/layers.ts'
 import { ViewAxesPanel } from '../views/view-axes.ts'
 import type { OpenDirMenu } from './dir-pick.ts'
@@ -201,7 +203,8 @@ export interface MountAreaDeps {
    * 「现在显示的是哪一栏」。返回 `true` ＝ 真装进了新块 ⇒ 装载完成后重画一次；
    * 没装（已齐 / 派生表没建好 / 没有库面）⇒ 不重画。
    */
-  ensureDerivedLoaded?: (host: Block, source: DerivedSource, withChildren?: boolean) => Promise<boolean>
+  /** 一栏的行流工厂：同一条 predicate 负责计数与分页（内存/工作集后端由装配层选）。 */
+  createDerivedStream: (host: Block, source: DerivedSource, lens: DerivedLens, refKind: 'all' | RefKind) => DerivedRowStream
   /**
    * 首帧激活哪一栏（稳定 id）。缺省为第一栏。
    * 浮层钉死「反链」时必须给：先画第一栏再 activateTab，页宿主会先闪一屏「成员」。
@@ -304,7 +307,7 @@ export interface MountAreaDeps {
    * 返回 `null` ⇒ 这一栏画大纲。由装配层造，因为「求值的上下文」与「写事务的 source」
    * 只有那一层答得出来。
    */
-  createView?: (host: Block, entry: MountEntry) => ViewBodyHost | null
+  createView?: (host: Block, entry: MountEntry, records?: () => ViewRecord[]) => ViewBodyHost | null
   /**
    * **命令面**：⌥ 单击命中字要「转为引用」，走的仍是 `core.block/convert-mention`
    * （一次内容写、可撤销）。这一层不认识命令表，只报「谁、哪一段、指向谁」。
@@ -431,6 +434,12 @@ export class MountArea {
   private readonly selection: ViewSelection = new ViewSelection(() => this.paintSelection())
   private derivedRecordIds = new Set<string>()
   private derivedRecordOrder: string[] = []
+  private derivedWindow: DerivedRowWindow | null = null
+  private derivedWindowKey = ''
+  private derivedWindowHost = ''
+  private readonly derivedChildrenRequested = new Set<string>()
+  private summaryKey = ''
+  private summaryState: { source: DerivedSource | null; count: number; pending: boolean } | null = null
   private selectionKey = ''
   /** 折叠时那一行摘要（只有「引用 N」——同类／提及的计数要现算，折叠时不值得算） */
   private readonly summaryEl: HTMLButtonElement
@@ -577,7 +586,6 @@ export class MountArea {
    * ⇒ 同一个宿主的同一栏不必每次重画都回库问一遍（那会把打字变成一次次查询）。
    * 换宿主时清空——那是另一份事实。
    */
-  private readonly kickedDerived = new Set<string>()
 
   constructor(deps: MountAreaDeps) {
     this.deps = deps
@@ -718,6 +726,7 @@ export class MountArea {
     this.editorEl.addEventListener('mousedown', this.onHitDown)
     // 捕获阶段听滚动：正文的滚动发生在祖先容器上，冒泡不会经过这一台编辑器
     window.addEventListener('scroll', this.onHitScroll, true)
+    window.addEventListener('scroll', this.onDerivedScroll, true)
     this.root.append(this.summaryEl, this.tabsEl, this.bodyEl)
     this.offOverlayTip = onOverlayRootOpen(() => this.hideTip())
 
@@ -767,8 +776,21 @@ export class MountArea {
     const entry = this.entries.find((e) => e.id === this.active)
     if (!entry || entry.kind !== 'derived') return
     const kind = this.kindOf(host, entry.source)
-    const { filtered, records } = this.displayedDerivedRecords(host, entry.source)
-    this.renderDerivedHead(host, entry, kind, records.length, filtered)
+    const win = this.derivedWindow
+    const snap = win?.snapshot() ?? null
+    if (win && snap && snap.loadedOnce && !snap.loading && snap.revision !== this.storeRevision()) {
+      void win.refresh()
+      return
+    }
+    const { filtered } = this.displayedDerivedRecords(host, entry.source)
+    const count = snap?.count ?? { kind: 'pending' as const }
+    if (count.kind === 'pending' && snap?.loadedOnce) {
+      const win = this.derivedWindow
+      void win?.fetchCount().then((next) => {
+        if (next.kind === 'exact' && this.derivedWindow === win && !this.parked) this.render()
+      })
+    }
+    this.renderDerivedHead(host, entry, kind, count, filtered)
     this.paintSelection()
   }
 
@@ -879,6 +901,7 @@ export class MountArea {
     // 这一台拆了，镜头浮层不能还挂着一份旧面板
     if (this.lensHost?.isConnected) this.deps.closePopover?.()
     this.lensHost = null
+    this.disposeDerivedWindow()
     // 钉过的文档尾加高也是这一台的：退回设计档，别让游离的加高留在页尾
     this.clearTailHold()
     this.hitObserver.disconnect()
@@ -887,6 +910,7 @@ export class MountArea {
     this.editorEl.removeEventListener('mouseleave', this.onHitLeave)
     this.editorEl.removeEventListener('mousedown', this.onHitDown)
     window.removeEventListener('scroll', this.onHitScroll, true)
+    window.removeEventListener('scroll', this.onDerivedScroll, true)
     this.offOverlayTip()
     this.hideTip()
     if (this.hoverFrame) cancelAnimationFrame(this.hoverFrame)
@@ -917,76 +941,49 @@ export class MountArea {
     this.summaryEl.classList.remove('prop-pending')
     this.summaryEl.classList.remove('pending-delay')
     this.summaryEl.removeAttribute('aria-busy')
-    if (this.deps.plainSummary?.()) {
-      /**
-       * 日记流的折叠天：整块挂载区算一次空——**所有**派生栏都没命中才叫空，
-       * 不是只看第一栏（否则「反链 0、当日新建 3」被判成空，还硬报一个 0＝说谎）。
-       *
-       * 全空（含在途，等装齐再判）⇒ 连壳都不画：扫读面上没有可回答的问题，
-       * 就没有那一行 chrome。有命中 ⇒ 报第一栏**有内容的**那一栏的条数。
-       * 覆盖在途的那次重画由 `kickDerived` 的装载完成回调接（见它自己的注释）。
-       * ⚠️ 例外：展开过又亲手收起的（`everOpened`）在途与全空都留一行摘要——
-       *    藏根等于收起即消失、再无路展开（在途藏根还先消失再回来，读作闪烁）；
-       *    从未展开过的折叠天才按上面隐身。
-       *    文案与别的块同一行口径：报第一栏派生的条数（全空即 0 条），不另写「展开挂载区」。
-       */
-      const derived = this.entries.filter((e): e is Extract<MountEntry, { kind: 'derived' }> => e.kind === 'derived')
-      let pending = false
-      for (const e of derived) {
-        this.kickDerived(host, e)
-        if (this.derivedPending(host, e.source)) pending = true
-      }
+    const derived = this.entries.filter((e): e is Extract<MountEntry, { kind: 'derived' }> => e.kind === 'derived')
+    const plain = this.deps.plainSummary?.() === true
+    const sources = plain ? derived.map((e) => e.source) : first?.kind === 'derived' ? [first.source] : []
+    if (sources.length === 0) {
+      this.summaryEl.textContent = t('ui.mount.expand')
+      return
+    }
+    this.ensureSummary(host, sources)
+    const state = this.summaryState
+    const pending = state === null || state.pending
+    if (plain) {
       if (pending) {
-        /**
-         * 在途藏根只对从未展开过的天：它们本就没露过面，装齐再决定画不画。
-         * 展开过又收起的当场藏根 = 面板先消失再回来（启动后第一次点收起实测闪烁；
-         * 再次收起不闪是因为装齐了），故留一行待定摘要（与非 plain 分支同一画法），
-         * 装齐后由 kickDerived 完成回调换成条数，根不离场。
-         */
         if (!this.everOpened) {
           this.root.hidden = true
           return
         }
         this.root.hidden = false
-        const firstDerived = derived[0]
         this.summaryEl.classList.add('prop-pending')
         this.summaryEl.classList.add('pending-delay')
         this.summaryEl.setAttribute('aria-busy', 'true')
-        this.summaryEl.textContent = firstDerived ? `${t(BUILTIN_LABEL[firstDerived.source])} —` : t('ui.mount.expand')
+        this.summaryEl.textContent = `${t(BUILTIN_LABEL[derived[0]!.source])} —`
         return
       }
-      const hit = firstNonEmptyDerivedOf(host, this.deps.kb, derived.map((e) => e.source))
-      if (!hit) {
+      if (state.source === null) {
         if (!this.everOpened) {
           this.root.hidden = true
           return
         }
-        // 收起过一道的人要能再展开：留入口，且文案与别的块的折叠摘要同口径——首栏派生条数（此时为 0）
         this.root.hidden = false
-        const firstDerived = derived[0]
-        this.summaryEl.textContent = firstDerived
-          ? `${t(BUILTIN_LABEL[firstDerived.source])} ${t('ui.mount.count', { count: derivedRecordsOf(host, this.deps.kb, firstDerived.source).length })}`
-          : t('ui.mount.expand')
+        this.summaryEl.textContent = `${t(BUILTIN_LABEL[derived[0]!.source])} ${t('ui.mount.count', { count: 0 })}`
         return
       }
       this.root.hidden = false
-      this.summaryEl.textContent = `${t(BUILTIN_LABEL[hit.source])} ${t('ui.mount.count', { count: hit.count })}`
+      this.summaryEl.textContent = `${t(BUILTIN_LABEL[state.source])} ${t('ui.mount.count', { count: state.count })}`
       return
     }
     if (first?.kind === 'derived') {
-      /**
-       * 折叠摘要跟**第一栏**走：标签页的第一栏是「成员」，普通块是「引用」。
-       * 不写死「引用 N」——那会让标签页折叠时显示一个通常为 0 的数字，
-       * 而它真正的成员在另一栏。
-       */
-      this.kickDerived(host, first)
-      const pending = this.derivedPending(host, first.source)
       this.summaryEl.classList.toggle('prop-pending', pending)
       this.summaryEl.classList.toggle('pending-delay', pending)
       if (pending) this.summaryEl.setAttribute('aria-busy', 'true')
       this.summaryEl.textContent = pending
         ? `${t(BUILTIN_LABEL[first.source])} —`
-        : `${t(BUILTIN_LABEL[first.source])} ${t('ui.mount.count', { count: derivedRecordsOf(host, this.deps.kb, first.source).length })}`
+        : `${t(BUILTIN_LABEL[first.source])} ${t('ui.mount.count', { count: state?.source ? state.count : 0 })}`
     } else {
       this.summaryEl.textContent = t('ui.mount.expand')
     }
@@ -1115,7 +1112,7 @@ export class MountArea {
       this.covers = new Map()
       this.refKind = 'all'
       this.sessionLenses.clear()
-      this.kickedDerived.clear()
+      this.disposeDerivedWindow()
       // 折叠播种也跟着宿主走：中心段尾一台实例只服务一个宿主，感知不到这条；
       // 右槽卡一台实例跟着导航换宿主，播种标记不清就会让第二位宿主永远摊开
       this.foldSeeded.clear()
@@ -1494,6 +1491,25 @@ export class MountArea {
     this.hideTip()
   }
 
+  private readonly onDerivedScroll = (): void => {
+    if (this.parked || !this.open || this.derivedWindow === null) return
+    const host = this.deps.host()
+    if (!host) return
+    const snap = this.derivedWindow.snapshot()
+    if (!snap.loadedOnce || snap.loading || snap.next === null) return
+    const viewScroll = this.viewEl.hidden
+      ? null
+      : this.viewEl.querySelector<HTMLElement>('.tv-scroll, .lt-scroll')
+    const scroller = viewScroll ?? scrollParentOf(this.root)
+    if (!scroller) return
+    if (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 320) return
+    const win = this.derivedWindow
+    void win.more().then(() => {
+      if (this.derivedWindow !== win || this.parked) return
+      this.render()
+    })
+  }
+
   private pickHover(): void {
     const p = this.hoverPoint
     if (!p) return
@@ -1669,7 +1685,6 @@ export class MountArea {
     const swap = (): void => {
       this.firstLineFold = null
       if (entry.kind === 'derived') {
-        this.kickDerived(host, entry)
         this.loadDerived(host, entry, focusHint)
         return
       }
@@ -1776,31 +1791,33 @@ export class MountArea {
       entry.source !== 'notes' &&
       derivedSpecOf(host, this.deps.kb.roots(), entry.source) === null
     ) {
+      this.disposeDerivedWindow()
       this.derivedRecordOrder = []
       this.derivedRecordIds.clear()
       this.selection.clear()
       this.detachView()
-      this.renderDerivedHead(host, entry, kind, 0)
+      this.renderDerivedHead(host, entry, kind, { kind: 'exact', value: 0 })
       this.paintSelection()
       this.hideBodyEmpty()
       return
     }
+    const win = this.derivedWindowFor(host, entry, kind)
+    const snap = win.snapshot()
+    if (snap.loadedOnce && !snap.loading && snap.revision !== this.storeRevision()) {
+      void win.refresh()
+      return
+    }
     /**
-     * **待定不是答案**（与 ViewHost 的 panelPending 同一条原则）：装载未穷尽时
-     * 工作集里的记录只是一半真相——画出来就是先少后多、先错后对的一帧，
-     * 装齐再重画就是闪烁。首次进入某栏因此只画待定信号（条数「—」，body 留白不占位），
-     * 装齐由 kickDerived
-     * 完成回调一次画好；已装齐的栏 settled 恒真，不经此支。
+     * 首屏未到 ⇒ 只画待定（条数「—」、body 留白），不把「正在分页」画成真空态。
+     * 第一页到后行按页出现；后续页只在滚动接近尾部时追加。
      */
-    if (this.derivedPending(host, entry.source)) {
+    if (!snap.loadedOnce || this.derivedPending(host, entry.source)) {
       this.derivedRecordOrder = []
       this.derivedRecordIds.clear()
       this.selection.clear()
       this.detachView()
-      this.renderDerivedHead(host, entry, kind, 0)
+      this.renderDerivedHead(host, entry, kind, { kind: 'pending' })
       this.paintSelection()
-      // body 留白到装齐一次画好：占位行先占高、装齐再塌掉就是「展开又收回」的闪；
-      // 待定信号只留簇里条数「—」（prop-pending），不占布局。
       this.hideBodyEmpty()
       this.block.ed?.loadPage({ roots: [], folded: this.block.ed.doc.folded })
       return
@@ -1809,7 +1826,8 @@ export class MountArea {
     this.derivedRecordOrder = records.map((r) => r.block.id)
     this.derivedRecordIds = new Set(this.derivedRecordOrder)
     this.selection.prune(this.derivedRecordIds)
-    this.renderDerivedHead(host, entry, kind, records.length, filtered)
+    this.renderDerivedHead(host, entry, kind, snap.count, filtered)
+    if (kind === 'outline') this.ensureDerivedChildren(win, records)
     /**
      * 提及栏的命中区间：**同一份派生记录**里已经算好了（`derived.mentionSpots`），
      * 这里只搬过来，不再按词重搜一遍——画高亮与「之后切成引用」必须认同一处命中。
@@ -1889,47 +1907,17 @@ export class MountArea {
     return blockLabel(page, (id) => this.deps.kb.get(id))
   }
 
-  /**
-   * **这一栏的候选先装载**（与查询视图同一条管道）：本帧按已装载求值（可能少几行），
-   * 装载完成且**记录真的变了**才重画一次。
-   *
-   * 「真的变了」是必须的比较：装载函数在「什么都不缺」时不该引起重画，而重画又会
-   * 再问一次——只按返回值判，等于让「已齐」变成一次次的空转。
-   *
-   * 同一个（宿主，栏）只问一次：候选补的是没装载的内容；已装载的内容在编辑后立刻可见，
-   * 不需要每次重画都回库。换宿主时清账。
-   */
-  private kickDerived(host: Block, entry: Extract<MountEntry, { kind: 'derived' }>): void {
-    const load = this.deps.ensureDerivedLoaded
-    if (!load) return
-    const key = `${host.id}\u0000${entry.id}`
-    if (this.kickedDerived.has(key)) return
-    this.kickedDerived.add(key)
-    const kind = this.kindOf(host, entry.source)
-    // 待定起点：装载完成后哪怕 ids 没变（本来就全在/真空）也要重画一次——
-    // 待定留白要换成真行/真空态（条数「—」也要换成真数），不然永远停在待定样。
-    // 待定期间不需要先算一遍旧 ids（那是一次全量求值）；只有已齐时才比变化。
-    const wasPending = this.derivedPending(host, entry.source)
-    const before = wasPending ? '' : derivedIdsOf(host, this.deps.kb, entry.source)
-    const kickAt = Date.now()
-    void load(host, entry.source, kind === 'outline')
-      .then((loaded) => {
-        if (!loaded && !wasPending) return
-        // 休眠期间装载完成：只记 dirty，回来一次重排；恢复后仍走同一份实例
-        if (this.parked) {
-          this.dirty = true
-          return
-        }
-        if (this.hostId !== host.id) return
-        if (!wasPending && derivedIdsOf(host, this.deps.kb, entry.source) === before) return
-        this.render()
-        // 待定→真值的边沿一次到达淡入（120ms、只动 opacity）：播完即摘类，
-        // 否则整页重画把挂载区搬一次家时动画重播，整块面板闪一次。
-        // 折叠着的天 body 是 hidden：在那儿挂类只会等展开时重播一次淡入。
-        // 快装载（短于 120ms）待定留白从未被读成一帧，也不该补一次从透明淡入：那一闪会被读成面板闪。
-        if (wasPending && this.open && Date.now() - kickAt >= 120) armArrivedIn(this.bodyEl, 'mount-arrived')
-      })
-      .catch(() => this.kickedDerived.delete(key))
+  /** 只为本页已装载的行补一层子级；子级不是行，不为它扩大结果集。 */
+  private ensureDerivedChildren(win: DerivedRowWindow, records: readonly ViewRecord[]): void {
+    const need = records
+      .map((r) => r.block.id)
+      .filter((id) => !this.derivedChildrenRequested.has(id))
+    if (need.length === 0) return
+    for (const id of need) this.derivedChildrenRequested.add(id)
+    void win.children(need).then((changed) => {
+      if (!changed || this.derivedWindow !== win || this.parked || this.hostId === '') return
+      this.render()
+    })
   }
 
   /**
@@ -1938,28 +1926,12 @@ export class MountArea {
    */
   private displayedDerivedRecords(
     host: Block,
-    source: DerivedSource,
+    _source: DerivedSource,
   ): { filtered: ViewRecord[]; records: ViewRecord[] } {
-    const kind = this.kindOf(host, source)
-    /**
-     * 快速筛选先落，类型过滤再落：chips 答的是「这一栏看谁」，kind 答的是
-     * 「引用里看哪几类」——两刀同一批材料，切法有先后。抬头的计数与
-     * 类型计数都读**筛过之后**的那批（主数字＝现在看得见的条数）。
-     */
-    // 镜头（叠加条件＋排序）在这一处落：基条件仍由 `derivedRecordsOf` 现算
-    const filtered = derivedRecordsOf(host, this.deps.kb, source, this.lensOf(host, source))
-    /**
-     * kind 过滤只作用于**大纲**：列表/表格走视图宿主的记录源，那里用「类型」列
-     * 承担同一件事。否则会出现「抬头条数是过滤后的、表里是全部」的假数字。
-     */
-    const records =
-      source === 'refs' && kind === 'outline' && this.refKind !== 'all'
-        ? filtered.filter((r) => {
-            const keys = r.derived?.relKindKeys
-            return Array.isArray(keys) && keys.includes(this.refKind)
-          })
-        : filtered
-    return { filtered, records }
+    const snap = this.derivedSnapshot(host)
+    const records = [...(snap?.rows ?? [])]
+    // 流已经按 lens / refKind 过滤并在同一 predicate 上计数；这里不再另算一份。
+    return { filtered: records, records }
   }
 
   /** 改指向是否被筛选收窄（按钮文案与抬头重绘键读这一格；装载未穷尽时集不全，不算收窄） */
@@ -2126,12 +2098,13 @@ export class MountArea {
     host: Block,
     entry: Extract<MountEntry, { kind: 'derived' }>,
     kind: DerivedViewKind,
-    count: number,
+    count: RowCountState,
     all: readonly ViewRecord[] = [],
   ): void {
     const head = this.derivedHeadEl
     head.hidden = false
-    const pending = this.derivedPending(host, entry.source)
+    const pending = count.kind !== 'exact'
+    const countValue = count.kind === 'exact' ? count.value : 0
     const assocRoots =
       entry.source === 'refs' && kind === 'outline'
         ? outermostHits(all)
@@ -2151,7 +2124,7 @@ export class MountArea {
     const key = [
       entry.source,
       kind,
-      count,
+      countValue,
       pending ? 1 : 0,
       assocIds.join(','),
       anyFolded ? 1 : 0,
@@ -2197,7 +2170,7 @@ export class MountArea {
       num.classList.add('pending-delay')
       num.setAttribute('aria-busy', 'true')
     } else {
-      num.textContent = t('ui.mount.count', { count })
+      num.textContent = t('ui.mount.count', { count: countValue })
     }
     // 「为什么是这栏」不在抬头常驻：同一句在镜头弹层的条件段里已有（DERIVED_WHY），
     // 抬头只留条数与动作——说明性文本退场，位置回答「能对这一栏做什么」
@@ -2405,8 +2378,7 @@ export class MountArea {
     const editable = canEditMounts(host)
     const baseFields = queryFieldsOf(this.deps.kb.roots())
     const fields = queryFieldsOf(this.deps.kb.roots(), fieldCoverageOfForest(this.deps.kb.roots(), all))
-    const allRecords = derivedRecordsOf(host, this.deps.kb, entry.source)
-    const candidates = viewQuickFilterCandidates(allRecords, {
+    const candidates = viewQuickFilterCandidates(all, {
       table: this.deps.kb.fieldTableOf?.() ?? fieldTableOf(this.deps.kb.roots()),
       fields,
       labelOfId: (id) => {
@@ -2497,8 +2469,8 @@ export class MountArea {
       refresh: () => repaint(),
       openDirMenu: this.deps.openDirMenu,
       fields: () => fields,
-      records: () => allRecords,
-      filterCandidates: () => allRecords,
+      records: () => all,
+      filterCandidates: () => all,
       candidates: () => candidates,
       atomLabel: (atom) => this.atomLabel(atom),
       atomColor: (atom) => this.atomColor(atom),
@@ -2855,7 +2827,7 @@ export class MountArea {
       }
       const fresh = made === null
       if (!made) {
-        made = this.deps.createView?.(host, entry) ?? null
+        made = this.deps.createView?.(host, entry, () => this.displayedDerivedRecords(host, entry.source).records) ?? null
         if (made) {
           this.tabViews.set(entry.id, made)
           this.derivedViewKeys.set(entry.id, derivedKey)
@@ -2955,22 +2927,112 @@ export class MountArea {
     this.editorEl.dataset.empty = '1'
   }
 
+  /** 模型版本：只有写让行集合/装饰过期；读页补子级不触发整窗重取。 */
+  private storeRevision(): number {
+    return rowStreamRevision(this.deps.store)
+  }
+
+  private derivedWindowKeyOf(host: Block, entry: Extract<MountEntry, { kind: 'derived' }>, kind: DerivedViewKind): string {
+    return JSON.stringify({
+      host: host.id,
+      source: entry.source,
+      lens: this.lensOf(host, entry.source),
+      refKind: kind === 'outline' ? this.refKind : 'all',
+    })
+  }
+
+  private disposeDerivedWindow(): void {
+    this.derivedWindow?.dispose()
+    this.derivedWindow = null
+    this.derivedWindowKey = ''
+    this.derivedWindowHost = ''
+    this.derivedChildrenRequested.clear()
+    this.summaryKey = ''
+    this.summaryState = null
+  }
+
+  private derivedWindowFor(
+    host: Block,
+    entry: Extract<MountEntry, { kind: 'derived' }>,
+    kind: DerivedViewKind,
+  ): DerivedRowWindow {
+    const key = this.derivedWindowKeyOf(host, entry, kind)
+    if (this.derivedWindow && this.derivedWindowKey === key && this.derivedWindowHost === host.id) {
+      return this.derivedWindow
+    }
+    this.disposeDerivedWindow()
+    const lens = this.lensOf(host, entry.source)
+    const refKind = kind === 'outline' ? this.refKind : 'all'
+    const win = new DerivedRowWindow(this.deps.createDerivedStream(host, entry.source, lens, refKind))
+    this.derivedWindow = win
+    this.derivedWindowKey = key
+    this.derivedWindowHost = host.id
+    const settle = (): void => {
+      if (this.derivedWindow !== win) return
+      if (this.parked) {
+        this.dirty = true
+        return
+      }
+      if (this.hostId !== host.id) return
+      this.render()
+    }
+    win.subscribe(settle)
+    void Promise.all([win.open(), win.fetchCount()])
+    return win
+  }
+
+  /** 一栏的当前快照；不是当前宿主/窗口时返回 `null`。 */
+  private derivedSnapshot(host: Block): RowWindowSnapshot | null {
+    if (!this.derivedWindow || this.derivedWindowHost !== host.id) return null
+    return this.derivedWindow.snapshot()
+  }
+
+  /** 折叠摘要用的轻量计数：只问 count，不把行全部搬进来。 */
+  private ensureSummary(host: Block, sources: readonly DerivedSource[]): void {
+    const key = `${host.id}|${sources.join(',')}|${this.storeRevision()}`
+    if (this.summaryKey === key && this.summaryState !== null) return
+    this.summaryKey = key
+    this.summaryState = { source: null, count: 0, pending: true }
+    void Promise.all(
+      sources.map(async (source) => {
+        const stream = this.deps.createDerivedStream(host, source, this.lensOf(host, source), 'all')
+        try {
+          return { source, state: await stream.count() }
+        } finally {
+          stream.dispose()
+        }
+      }),
+    )
+      .then((results) => {
+        if (this.summaryKey !== key) return
+        const hit = results.find((r) => r.state.kind === 'exact' && r.state.value > 0)
+        const pending = !hit && results.some((r) => r.state.kind === 'pending')
+        this.summaryState = hit
+          ? { source: hit.source, count: hit.state.kind === 'exact' ? hit.state.value : 0, pending: false }
+          : { source: null, count: 0, pending }
+        if (this.parked) {
+          this.dirty = true
+          return
+        }
+        if (this.hostId === host.id) this.refreshSummary()
+      })
+      .catch(() => {
+        if (this.summaryKey === key) this.summaryState = { source: null, count: 0, pending: false }
+        if (this.hostId === host.id) this.refreshSummary()
+      })
+  }
+
   /** 这一栏的派生数据装齐了没有（pending 画法与条数占位的唯一判据） */
   private derivedPending(host: Block, source: DerivedSource): boolean {
-    return !this.deps.store.derivedSettled(host.id, source)
+    // 整库模式没有分页装载；旧设备/测试仍可用 derivedSettled 模拟「派生表未齐」。
+    if (!this.deps.store.partial && !this.deps.store.derivedSettled(host.id, source)) return true
+    const s = this.derivedSnapshot(host)
+    return s === null || !s.loadedOnce
   }
+
 
   /* ------------------------------------------------------------ 数据 */
 
 }
 
-/**
- * 一栏当前记录的 id 串：判「装完要不要重画」。只比 id 不比行内容——行内容随编辑变，
- * 而编辑引起的重画与「候选补齐」是两件事。
- */
-function derivedIdsOf(host: Block, kb: KbClient, source: DerivedSource): string {
-  return derivedRecordsOf(host, kb, source)
-    .map((r) => r.block.id)
-    .join('\u0000')
-}
 

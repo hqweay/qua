@@ -25,7 +25,7 @@ import './styles/assistant-questions.css'
 import './styles/assistant-quota.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, derivedEntriesOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -268,6 +268,7 @@ import { finishDocWindows, pendingOf, readFirstWindows, withAncestors } from './
 import { rebuildDerivedTables } from './app/boot/derived-rebuild.ts'
 import { DERIVED_PATH_VERSION } from './core/identity/library.ts'
 import { ensureDerivedLoaded } from './app/boot/derived-load.ts'
+import { createDerivedRowStream } from './app/boot/derived-stream.ts'
 import { loadCandidateWindow as loadCandidateWindowOf } from './app/boot/query-load.ts'
 import { loadAutomationTargetBlocks, loadAutomationTargets } from './app/boot/automation-targets.ts'
 import type { CandidateLoadStep, CandidateWindowRequest } from './core/storage/library-client.ts'
@@ -1602,37 +1603,11 @@ let menus: ReturnType<typeof setupCardMenus>
 /** 目录行右键菜单（检索层的 showMenu 在 setupRetrieval 之后才就绪，这里用前向引用） */
 let showDirectoryMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement, face: DirectoryFace) => void
 /**
- * **画屏前装齐派生栏**：只等还没登记的来源，并给一次很短的上限。
- *
- * 为什么要有上限：派生栏读的是全库候选（引用可很多），不能拿它无限阻塞打开；
- * 常见的本地库几十毫秒内就齐，首帧即终态；超预算先画，后台装齐后照旧宣布重画。
- * 预算与待定占位的延迟显形同一档（120ms）——短装载用户一个待定帧都不该看到。
+ * 派生栏改为进入表面时按行流装载；这里不再预热全量候选（那会在打开页时把每栏的
+ * 所有来源块都搬进工作集）。保留函数名给启动/切面的调用点，返回 `null` 即「不等」。
  */
-const WARM_BUDGET_MS = 120
-function warmDerivedHosts(hosts: readonly Block[]): Promise<void> | null {
-  const jobs: Promise<unknown>[] = []
-  const seen = new Set<string>()
-  for (const h of hosts) {
-    if (seen.has(h.id)) continue
-    seen.add(h.id)
-    for (const e of derivedEntriesOf(h)) {
-      if (blocks.derivedSettled(h.id, e.source)) continue
-      jobs.push(kickDerivedLoaded(h.id, e.source, true, h).catch(() => false))
-    }
-  }
-  if (jobs.length === 0) return null
-  return new Promise<void>((resolve) => {
-    let done = false
-    let timer = 0
-    const finish = (): void => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      resolve()
-    }
-    timer = window.setTimeout(finish, WARM_BUDGET_MS)
-    void Promise.all(jobs).then(finish, finish)
-  })
+function warmDerivedHosts(_hosts: readonly Block[]): Promise<void> | null {
+  return null
 }
 
 const { renderDocks, openWindow, closeCard, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock, addDockEntry, refreshHistoryState } = setupDocks({
@@ -4681,12 +4656,9 @@ popovers = setupAtomPopovers({
 
 /** 两个 hover 面共用的反链 readiness 闸：判据与补装只在这里写一遍，各面拿自己的代次 */
 const refReady = createRefsReady({
-  settled: (id) => blocks.derivedSettled(id, 'refs'),
-  ensure: (id, then, host) => {
-    // 与浮面里的其它装载共用同一条 in-flight 去重；失败也放行，让面至少画出工作集已有的那部分。
-    // host 可给未创建的虚拟日记宿主（别页/别天的引用照样要装齐）
-    void kickDerivedLoaded(id, 'refs', true, host).then(() => then(), () => then())
-  },
+  // 预览面自己开行流（先出第一页再按滚动补），不再为 hover 预装整栏引用。
+  settled: () => true,
+  ensure: (_id, then) => then(),
 })
 
 /**
@@ -7574,7 +7546,7 @@ function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?:
   const run = (async (): Promise<boolean> => {
     try {
       const loaded = await ensureDerivedLoaded(
-        { client: libraryClient, workset, store: blocks },
+        { client: libraryClient, workset, store: blocks, kb },
         host,
         source,
         withChildren,
@@ -7636,12 +7608,11 @@ const {
   layers,
   owners,
   loadCandidateWindow,
-  /**
-   * **派生栏的候选装载**（反链/备注/成员/同类/提及/谁在用）：与查询视图同一条管道。
-   * 读库归这里（装配层），视图只报「哪一格的哪个来源」。
-   */
-  // 各来源统一走 kickDerivedLoaded：在途去重 + 穷尽登记都在那一处（引用来源额外登记汇总侧沿引用域）
-  ensureDerivedLoaded: (host, source, withChildren) => kickDerivedLoaded(host.id, source, withChildren, host),
+  createDerivedStream: (host, source, lens, refKind) =>
+    createDerivedRowStream({ client: libraryClient, workset, store: blocks, kb }, host, source, {
+      lens,
+      refKind,
+    }),
   choiceUsageIds: (id) => choiceUsageIds(kb, id),
   prepareChoiceUsage: (id) => prepareChoiceUsage(libraryDependents, kb, id),
   journalMounts: () => prefs().journalMounts,

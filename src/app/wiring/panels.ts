@@ -80,6 +80,7 @@ import {
   type FieldRow,
   type FoldSyncPort,
   type DerivedLens,
+  type DerivedRowStream,
   type DerivedSource,
   type DerivedViewKind,
   type MountEntry,
@@ -98,6 +99,7 @@ import type { RefClickHit, RefClickMods } from '../../view/editor/editor-events.
 import type { App, Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { CandidateLoadStep, CandidateWindowRequest } from '../../core/storage/library-client.ts'
+import type { RefKind } from '../../core/relations/relations.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
@@ -233,11 +235,8 @@ export type PanelsDeps = {
     /** 候选连**一层子级**一起装（大纲要画命中块的子树） */
     withChildren?: boolean,
   ) => Promise<CandidateLoadStep>
-  /**
-   * **派生栏的候选先装载**（引用／备注／成员／同类／提及／谁在用）：与查询视图同一条管道。
-   * 省略 ＝ 不装（整库模式求值天然完整）。
-   */
-  ensureDerivedLoaded?: (host: Block, source: DerivedSource, withChildren?: boolean) => Promise<boolean>
+  /** 派生栏的行流工厂：计数与分页同一 predicate；装配层选内存/工作集后端。 */
+  createDerivedStream: (host: Block, source: DerivedSource, lens: DerivedLens, refKind: 'all' | RefKind) => DerivedRowStream
   /** 选项使用者：整库模式同步给全量，工作集模式只有核定过的才给列表，未核定为 null */
   choiceUsageIds: (choiceId: string) => readonly string[] | null
   /** 点「使用者」时走库读面核定（未装载的依赖方也算） */
@@ -2426,7 +2425,7 @@ export function setupPanels(deps: PanelsDeps) {
       store: blocks,
       write: editorRun(run, spec.edSource),
       kb,
-      ...(deps.ensureDerivedLoaded ? { ensureDerivedLoaded: deps.ensureDerivedLoaded } : {}),
+      createDerivedStream: deps.createDerivedStream,
       owners,
       journalMounts: () => journalMounts(),
       ...(deps.libraryId ? { repoId: deps.libraryId } : {}),
@@ -2545,7 +2544,7 @@ export function setupPanels(deps: PanelsDeps) {
         renderMounts()
       },
       /** 非大纲那一栏的视图体：local ⇒ 拥有者就是这一栏（配置住在它自己身上） */
-      createView: (mountHostBlock, entry) => {
+      createView: (mountHostBlock, entry, derivedRecords) => {
         const mountHost = mountHostOf(mountHostBlock)
         if (entry.kind === 'local') {
           const owner: ViewOwnerRef = { kind: 'tab', host: mountHost, tabId: entry.id }
@@ -2584,11 +2583,13 @@ export function setupPanels(deps: PanelsDeps) {
                * 挂载区的构造函数会当场画第一屏，设备状态里存着表格看法时，这条路
                * 在 `area` 还没初始化完就走进来（构造期状态必是空筛选，缺省值即真值）。
                */
-              records: () =>
-                derivedRecordsOf(blocks.find(mountHostBlock.id) ?? mountHostBlock, kb, entry.source, {
-                  ...(entry.filter ? { filter: entry.filter } : {}),
-                  ...(entry.sort ? { sort: entry.sort } : {}),
-                }),
+              records:
+                derivedRecords ??
+                (() =>
+                  derivedRecordsOf(blocks.find(mountHostBlock.id) ?? mountHostBlock, kb, entry.source, {
+                    ...(entry.filter ? { filter: entry.filter } : {}),
+                    ...(entry.sort ? { sort: entry.sort } : {}),
+                  })),
               displayProps: entry.displayProps ?? derivedDisplayProps(entry.source),
               ...(entry.displayProps ? { displayOverride: entry.displayProps } : {}),
               // 分组键与看法同层（设备状态）；下拉由挂载区抬头画，这里只带渲染用的键

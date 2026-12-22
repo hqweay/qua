@@ -70,6 +70,7 @@ export async function loadCandidatePage(
   after: string | null,
   /** 覆盖 `candidateBuildOf` 的判定：候选**连一层子级**一起装（引用栏的透传行要摊子树） */
   withChildren?: boolean,
+  limit: number = CANDIDATE_PAGE,
 ): Promise<LoadStep> {
   const { client, workset, store } = deps
   if (!client || !workset || !store.partial) return { loaded: false, next: null, ids: [] }
@@ -88,7 +89,7 @@ export async function loadCandidatePage(
     }
   }
 
-  const page = await client.candidates(build.plan, { after, limit: CANDIDATE_PAGE })
+  const page = await client.candidates(build.plan, { after, limit })
   if (page.status !== 'ok') {
     throw new Error(`library/candidates: ${page.status === 'error' ? page.error : page.status}`)
   }

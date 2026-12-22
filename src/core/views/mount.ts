@@ -637,18 +637,56 @@ export function derivedRecordsOf(
   const spec = lens.filter ? slicedSpec(base, lens.filter) : base
   // `host` 显式传入：空天壳的宿主是只读投影、不在库里，`$self` 仍必须按它解析
   const hits = kb.query(spec, { selfId: host.id, host, excludeIds: [host.id] })
-  const rows = resolveRows(hits, kb)
-  if (source === 'refs') return sort(refRecords(host, kb, rows))
-  if (source === 'created') return sort(rows)
-  if (source === 'members') return sort(memberRecords(host, kb, rows))
-  if (source === 'mentions') return sort(mentionRecords(host, kb))
+  return sort(decorateDerivedRows(host, kb, source, resolveRows(hits, kb)))
+}
+
+/**
+ * **只求一页候选的记录**：判定仍走与整库查询同一份 matcher，但不遍历全库。
+ * 调用方（部分装载的 RowStream）先把候选页装进工作集，再只把这页 id 交进来；
+ * 装饰逻辑与 `derivedRecordsOf` 共用同一份，避免分页后的行与整库口径分叉。
+ */
+export function derivedRecordsForIds(
+  host: Block,
+  kb: KbClient,
+  source: DerivedSource,
+  ids: readonly string[],
+  lens: DerivedLens = {},
+): ViewRecord[] {
+  if (source === 'notes') return []
+  const base = derivedSpecOf(host, kb.roots(), source)
+  if (!base) return []
+  const spec = lens.filter ? slicedSpec(base, lens.filter) : base
+  const hits: QueryHit[] = []
+  const seen = new Set<string>()
+  for (const id of ids) {
+    if (seen.has(id) || id === host.id) continue
+    seen.add(id)
+    const block = kb.get(id)
+    if (!block) continue
+    if (!kb.matchesSpec(spec, block, { selfId: host.id, host, excludeIds: [host.id] })) continue
+    const path = kb.pathOf(id)
+    if (path.length === 0) continue
+    hits.push({ blockId: id, path: path.slice(0, -1).map((b) => b.id) })
+  }
+  const rows = decorateDerivedRows(host, kb, source, resolveRows(hits, kb))
+  return lens.sort && lens.sort.length > 0 ? sortRecords(rows, lens.sort) : rows
+}
+
+function decorateDerivedRows(
+  host: Block,
+  kb: KbClient,
+  source: DerivedSource,
+  rows: ViewRecord[],
+): ViewRecord[] {
+  if (source === 'refs') return refRecords(host, kb, rows)
+  if (source === 'created') return rows
+  if (source === 'members') return memberRecords(host, kb, rows)
+  if (source === 'mentions') return mentionRecords(host, rows)
   const own = new Set(kb.tagsOf(host.id).map((t) => plainText(t.content)))
-  return sort(
-    rows.map((r) => {
-      const shared = r.tags.map((t) => plainText(t.content)).filter((name) => own.has(name))
-      return shared.length === 0 ? r : { ...r, derived: { sharedTags: shared } }
-    }),
-  )
+  return rows.map((r) => {
+    const shared = r.tags.map((t) => plainText(t.content)).filter((name) => own.has(name))
+    return shared.length === 0 ? r : { ...r, derived: { sharedTags: shared } }
+  })
 }
 
 /**
@@ -745,31 +783,15 @@ function memberRecords(host: Block, kb: KbClient, rows: readonly ViewRecord[]): 
  * 都是这次读出来的派生值，不落盘；渲染端拿它画「高亮 ＋ 一键转换」，
  * 不往可编辑体里注任何东西。
  */
-function mentionRecords(host: Block, kb: KbClient): ViewRecord[] {
+function mentionRecords(host: Block, rows: readonly ViewRecord[]): ViewRecord[] {
   const word = displayTextOf(host)
-  const textHits = word === '' ? [] : kb.query(SPEC_MENTIONS, { selfId: host.id, excludeIds: [host.id] })
-  const byBlock = new Map<string, Set<string>>()
-  for (const h of textHits) {
-    const set = byBlock.get(h.blockId) ?? new Set<string>()
-    set.add(word)
-    byBlock.set(h.blockId, set)
-  }
-
-  const hits: QueryHit[] = []
-  for (const blockId of byBlock.keys()) {
-    const path = kb.pathOf(blockId)
-    if (path.length === 0) continue
-    hits.push({ blockId, path: path.slice(0, -1).map((b) => b.id) })
-  }
-  const rows = resolveRows(hits, kb)
+  if (word === '') return [...rows]
   return rows.map((r) => {
-    const words = byBlock.get(r.block.id)
-    if (!words || words.size === 0) return r
     const spots = mentionSpotsOf(r.block.content, word)
     return {
       ...r,
       derived: {
-        matched: [...words].join(' · '),
+        matched: word,
         ...(spots.length > 0
           ? { mentionSpots: spots, mentionSnippet: mentionSnippet(r.block.content, spots) }
           : {}),

@@ -148,13 +148,13 @@ test('部分装载：引用栏装齐后与整库逐条相同（别页的来源�
   const a = hostBlock(view.kb)
   assert.deepEqual(idsOf(view.kb, 'refs'), [], '只装了 PAGE_A 时看不到别页的引用来源')
 
-  const loaded = await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store }, a, 'refs')
+  const loaded = await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, a, 'refs')
   assert.equal(loaded, true, '应当真的装进了新块')
   assert.deepEqual(idsOf(view.kb, 'refs'), idsOf(full, 'refs'), '装齐后与整库口径逐条相同（顺序也相同）')
   assert.deepEqual(idsOf(view.kb, 'refs'), ['b1'], '来源是 PAGE_B 里的 b1')
 
   // 再问一次：什么都不缺 ⇒ 不该报「装进了新块」（否则挂载区会空转重画）
-  const again = await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store }, a, 'refs')
+  const again = await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, a, 'refs')
   assert.equal(again, false)
   close()
 })
@@ -173,7 +173,7 @@ test('引用栏候选连一层子级：透传块的 children 装进来（reload 
 
   const view = partialView(db)
   const a = hostBlock(view.kb)
-  await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store }, a, 'refs')
+  await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, a, 'refs')
 
   const b1 = view.store.find('b1')
   assert.ok(b1, '候选来源 b1 已装载')
@@ -201,7 +201,7 @@ test('备注栏没有 QuerySpec：候选来自关系表的 annotates 边，装�
   const a = hostBlock(view.kb)
   assert.deepEqual(idsOf(view.kb, 'notes'), [], '只装了 PAGE_A 时看不到别页的备注')
 
-  const loaded = await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store }, a, 'notes')
+  const loaded = await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, a, 'notes')
   assert.equal(loaded, true)
   assert.deepEqual(idsOf(view.kb, 'notes'), idsOf(full, 'notes'), '备注栏装齐后与整库口径相同')
   assert.deepEqual(idsOf(view.kb, 'notes'), ['n1'])
@@ -230,7 +230,7 @@ test('未创建日期的虚拟宿主:别页未装载的引用来源经 host 补�
   const host = mkJournalBlock(DATE)
   assert.deepEqual(idsOfFor(view.kb, host, 'refs'), [], '只装了 PAGE_A 时看不到 PAGE_B 里指向虚拟日期的引用')
   assert.equal(view.kb.get(host.id), undefined, '虚拟宿主尚未物化')
-  const loaded = await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store }, host, 'refs', true)
+  const loaded = await ensureDerivedLoaded({ client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }, host, 'refs', true)
   assert.equal(loaded, true, 'host 口径应把别天/别页的引用来源装进来')
   assert.deepEqual(idsOfFor(view.kb, host, 'refs'), ['b1'])
   assert.equal(view.kb.get(host.id), undefined, '补装反链不得把未创建日期物化')
@@ -243,7 +243,7 @@ test('派生表没建好：显式不装（返回 false），退回工作集口�
   // 不重建派生表 ⇒ derived_state 仍是 pending
   const view = partialView(db)
   const a = hostBlock(view.kb)
-  const deps = { client: readClient(db), workset: view.workset, store: view.store }
+  const deps = { client: readClient(db), workset: view.workset, store: view.store, kb: view.kb }
   assert.equal(await ensureDerivedLoaded(deps, a, 'notes'), false, '关系表不可信 ⇒ 不装，不假装全库')
   assert.deepEqual(idsOf(view.kb, 'notes'), [])
   close()
