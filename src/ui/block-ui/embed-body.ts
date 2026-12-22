@@ -390,15 +390,14 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
   const onDown = (e: MouseEvent): void => {
     if (e.button !== 0 || e.altKey || e.defaultPrevented) return
     const el = e.target instanceof Element ? e.target : null
-    // 点到链接、引用、标签、折叠三角、待办框、标题等交互件时，立刻无感升级为完整编辑岛，绝不吞掉原交互
+    // 折叠三角：立即升级为完整岛并展开；其它交互件（链接/引用/标签/待办框/标题）不在 mousedown
+    // 拆除 DOM，避免紧随的原生 click 打在游离节点上失效（点链接打不开、点引用不跳转）。
     if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) {
       if (el.closest('.fold, [data-fold-for], [data-fold-line-for]')) {
         e.preventDefault()
         e.stopPropagation()
         if (promote()) mirrorFoldTogglers.get(into)?.()
-        return
       }
-      promote()
       return
     }
     e.preventDefault()
@@ -418,6 +417,14 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
     if (e.button !== 0 || e.altKey || e.defaultPrevented) return
     const el = e.target instanceof Element ? e.target : null
     if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) {
+      // 等当前 click 完整冒泡（含外链打开/引用跳转/标签筛选），下一拍再升级编辑岛
+      const interactive = el.closest('a[href], [data-ref-to], .tag-chip, [data-tag-id], [data-check-for], [data-prop-for]')
+      if (interactive) {
+        window.setTimeout(() => {
+          if (!disposed && !fullDispose) promote()
+        }, 0)
+        return
+      }
       if (!fullDispose) promote()
       return
     }
