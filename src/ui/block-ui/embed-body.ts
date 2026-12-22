@@ -39,7 +39,6 @@ import {
   isFolded,
   mirrorSubtreeIds,
   plainLen,
-  plainText,
   traceEmbed,
   type Block,
   type BlockStore,
@@ -47,7 +46,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor, MirrorFocus, Run } from '../../view/editor/editor.ts'
-import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
+import { EDIT_ISLAND_ATTR, fillBlockText, makeBlockEl } from '../../view/editor/block-dom.ts'
 import { offsetAtPoint } from '../../view/editor/hit-paint.ts'
 import { EditableBlock } from './editable-block.ts'
 import { mountMirrorHugRing, type MirrorHugRingHandle } from './mirror-hug-ring.ts'
@@ -299,34 +298,52 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
 }
 
 /**
- * 轻量投影态：只画一行 `.blk[data-depth="0"]`（复刻现有 CSS 形状与虚线圈/选中框），
- * 所有需要编辑/展开/首尾格/Shift+Enter 的入口都经 `promote()` 幂等升级为完整编辑岛。
+ * 轻量投影态：直接复用唯一渲染器 `makeBlockEl` + `fillBlockText` 画 `.blk[data-depth="0"]`，
+ * 确保链接、引用、标签、格式、图标、折叠三角、待办框、页根行标题与完整编辑岛像素级一致；
+ * 但不创建内层 EditableBlock / BlockEditor / MutationObserver / mirror-head/tail 假格。
+ * 任何需要编辑/展开/点击交互件/首尾格/Shift+Enter 的入口都经 `promote()` 幂等升级为完整编辑岛。
  */
 function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: EmbedBodyDeps): () => void {
   const hostEditor = (): BlockEditor | null => deps.getEditor?.() ?? null
   const autoPage = isAutoMirrorAliasRoot(target)
-  const row = document.createElement('div')
-  row.className = 'blk'
-  row.dataset.depth = '0'
-  row.dataset.blockId = target.id
-  if (autoPage) row.dataset.mirrorPageRoot = '1'
-  row.dataset.collapsed = '1'
-  const left = document.createElement('span')
-  left.className = 'left'
-  const marker = document.createElement('span')
-  marker.className = 'marker'
-  left.appendChild(marker)
-  const flow = document.createElement('span')
-  flow.className = 'blk-flow'
-  const tx = document.createElement('span')
-  tx.className = 'tx'
-  tx.textContent = autoPage ? displayNameOf(target) : plainText(target.content)
-  flow.appendChild(tx)
-  const ring = document.createElement('span')
-  ring.className = 'mirror-hug-ring'
-  ring.setAttribute('aria-hidden', 'true')
-  row.append(left, flow, ring)
-  row.dataset.hasChildren = hasLiveChildren(target) ? '1' : '0'
+  const findBlock = (id: string): Block | undefined => deps.store.find(id)
+
+  const buildLazyRow = (live: Block): HTMLElement => {
+    const hasKids = hasLiveChildren(live)
+    const row = makeBlockEl(
+      { block: live, depth: 0, hidden: false, hasChildren: hasKids },
+      (tx) => fillBlockText(tx, live, findBlock),
+      {
+        find: findBlock,
+        folded: hasKids ? { [live.id]: true } : undefined,
+        autoMirror: false,
+        autoMirrorAliasRoot: autoPage,
+        editable: false,
+      },
+    )
+    row.dataset.blockId = live.id
+    row.dataset.hasChildren = hasKids ? '1' : '0'
+    if (hasKids) row.dataset.collapsed = '1'
+    if (autoPage) {
+      const flow = row.querySelector<HTMLElement>(':scope > .blk-flow')
+      if (flow) {
+        const titleSlot = document.createElement('span')
+        titleSlot.className = 'mirror-title-slot'
+        const title = document.createElement('span')
+        title.className = 'mirror-title'
+        title.textContent = displayNameOf(live)
+        titleSlot.appendChild(title)
+        flow.insertBefore(titleSlot, flow.firstChild)
+      }
+    }
+    const ring = document.createElement('span')
+    ring.className = 'mirror-hug-ring'
+    ring.setAttribute('aria-hidden', 'true')
+    row.appendChild(ring)
+    return row
+  }
+
+  let row = buildLazyRow(target)
   const hostEl = document.createElement('div')
   hostEl.className = 'embed-mirror'
   hostEl.dataset.mirrorLazy = '1'
@@ -335,18 +352,55 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
 
   let disposed = false
   let fullDispose: (() => void) | null = null
-  const syncLazyText = (): void => {
+  const LAZY_INTERACTIVE_SELECTOR =
+    'a[href], button, input, select, textarea, .marker, .fold, [data-fold-for], [data-fold-line-for], [data-check-for], [data-prop-for], [data-ref-to], [data-tag-id], [data-atom-id], .atom, .tag-chip, .mirror-title'
+
+  const syncLazyRow = (): void => {
     const live = deps.store.find(target.id)
     if (!live || isDeleted(live)) return
-    tx.textContent = autoPage ? displayNameOf(live) : plainText(live.content)
-    row.dataset.hasChildren = hasLiveChildren(live) ? '1' : '0'
+    const next = buildLazyRow(live)
+    next.dataset.mirrorState = row.dataset.mirrorState ?? ''
+    row.replaceWith(next)
+    row = next
   }
-  const offStore = deps.store.subscribe((_source, ids, structural) => {
+  const offStore = deps.store.subscribe((_source, ids, structural, relations) => {
     if (fullDispose || disposed) return
-    if (structural || !ids || ids.includes(target.id)) syncLazyText()
+    const labelTargets = relations?.labelTargets
+    if (
+      structural ||
+      !ids ||
+      ids.includes(target.id) ||
+      Boolean(labelTargets && labelTargets.includes(target.id))
+    ) {
+      syncLazyRow()
+    }
   })
+  const promote = (): boolean => {
+    if (fullDispose) return true
+    if (disposed) return false
+    offStore()
+    hostEl.removeEventListener('mousedown', onDown)
+    hostEl.removeEventListener('click', onClick)
+    unregisterPlacement?.()
+    hostEl.remove()
+    const liveTarget = deps.store.find(target.id) ?? target
+    fullDispose = mountMirrorFull(host, liveTarget, into, deps)
+    return true
+  }
   const onDown = (e: MouseEvent): void => {
     if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    const el = e.target instanceof Element ? e.target : null
+    // 点到链接、引用、标签、折叠三角、待办框、标题等交互件时，立刻无感升级为完整编辑岛，绝不吞掉原交互
+    if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) {
+      if (el.closest('.fold, [data-fold-for], [data-fold-line-for]')) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (promote()) mirrorFoldTogglers.get(into)?.()
+        return
+      }
+      promote()
+      return
+    }
     e.preventDefault()
     e.stopPropagation()
     deps.dismissMenus?.()
@@ -362,6 +416,11 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
   }
   const onClick = (e: MouseEvent): void => {
     if (e.button !== 0 || e.altKey || e.defaultPrevented) return
+    const el = e.target instanceof Element ? e.target : null
+    if (el?.closest(LAZY_INTERACTIVE_SELECTOR)) {
+      if (!fullDispose) promote()
+      return
+    }
     e.preventDefault()
     e.stopPropagation()
     const outer = hostEditor()
@@ -376,19 +435,6 @@ function mountMirrorLazy(host: Block, target: Block, into: HTMLElement, deps: Em
     const outer = hostEditor()
     const selected = Boolean(outer?.mirrorHostSelected(host.id))
     row.dataset.mirrorState = selected ? 'selected' : ''
-  }
-
-  const promote = (): boolean => {
-    if (fullDispose) return true
-    if (disposed) return false
-    offStore()
-    hostEl.removeEventListener('mousedown', onDown)
-    hostEl.removeEventListener('click', onClick)
-    unregisterPlacement?.()
-    hostEl.remove()
-    const liveTarget = deps.store.find(target.id) ?? target
-    fullDispose = mountMirrorFull(host, liveTarget, into, deps)
-    return true
   }
 
   const focusTail = (): void => {
