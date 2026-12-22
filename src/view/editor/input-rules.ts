@@ -6,12 +6,15 @@
  * 与一次写入：
  *
  *   1. **记号处境干净**——改骨架的记号（引述）要求整行只有记号；行样式记号要求
- *      光标前只有记号（记号前只有空白），记号后可有原文。两者都要求**没有活子块、
- *      没有身体**。有东西混在记号前不吃：用户打的可能是正文里的 `>`（在笔记里写
- *      markdown 语法时就是这样），转它改的就不是「刚敲下的一个记号」了。
- *   2. **这一行换得了骨架**（`canConvertBlockType`）。页与标签也是普通骨架，只在露面上
- *      不同——放过去的话，在页的描述行里打 `>` 会把**那个页**换成引述。判据与块菜单
- *      「转为 ▸」共用一份：菜单里转不了的东西，打字也变不了。
+ *      光标前只有记号（记号前只有空白），记号后可有原文。有东西混在记号前不吃：
+ *      用户打的可能是正文里的 `>`（在笔记里写 markdown 语法时就是这样），转它改的
+ *      就不是「刚敲下的一个记号」了。子块不算「混在记号前」：它跟着这一行走，
+ *      不拦行样式与改骨架记号（只有不收子块的分割线另挡）。
+ *   2. **这一行换得了骨架**（`canConvertBlockType`；行样式另问 `styleBlockReason`）。
+ *      页与标签也是普通骨架，只在露面上不同——放过去的话，在页的描述行里打 `>`
+ *      会把**那个页**换成引述。判据与块菜单「转为 ▸ / 行样式」共用一份：
+ *      菜单里转不了的东西，打字也变不了；菜单里转得了的（含带子块的标题/列表），
+ *      打字不该多一道闸。
  *   3. **光标在行尾**（只约束 Enter 边界的围栏／分割线）。行中间按 Enter 是
  *      「在这里拆」，不是「把整行换成代码」；空格边界的行样式记号恰恰问光标前的子串，
  *      行首敲记号时光标不在行尾。
@@ -33,7 +36,6 @@ import {
   dividerMarkerOf,
   fenceMarkerOf,
   immediateDividerMarkerOf,
-  hasBody,
   insertSiteOf,
   hasLiveChildren,
   presentedHeadingLevelAt,
@@ -45,6 +47,7 @@ import {
   quoteMarkerOf,
   setBlockStyle,
   setBlockType,
+  styleBlockReason,
   styleOf,
   unfoldBlock,
   writeBlockContent,
@@ -57,6 +60,11 @@ import type { BlockEditor } from './editor.ts'
 /**
  * **这一行还能不能吃记号**，拿到的就是这一行的**真块**（后续写入要用同一个对象来源）。
  *
+ * 判据与块菜单同一条：普通正文骨架、换得了类型（`canConvertBlockType`）。
+ * **不拦子块/身体**：子块跟着这一行走（行样式与引述/代码块都有子块位）；
+ * 只有不收子块的分割线在 `convertToDivider` 里另挡。以前这里一刀切
+ * 「有子块不吃」，于是带子块的标题/列表块敲 `# `、`1. ` 全被静默忽略。
+ *
  * 用 `locate(doc)` 而不是 `store.find`：装载进来的子树未必在 store 的索引里，
  * 只认 store 会让那些块上的输入规则**静默不生效**（与 `commitEdit` 同一条教训）。
  */
@@ -65,7 +73,6 @@ function markerHostOf(ed: BlockEditor, id: string): Block | null {
   if (!b) return null
   if (blockTypeOf(b) !== DEFAULT_BLOCK_TYPE) return null
   if (!canConvertBlockType(b)) return null
-  if (hasLiveChildren(b) || hasBody(b)) return null
   return b
 }
 
@@ -113,9 +120,10 @@ export function tryQuoteMarker(ed: BlockEditor): boolean {
  * 同一条 splice 路径：删掉 `[0, aOff)`、光标落到原文起点。行中间敲记号时
  * 子串里必然混着正文，不转。
  *
- * 与引述记号同闸（可换骨架、无子块、无身体），但**不改骨架**：`#` 只表示
+ * 与引述记号同闸（可换骨架、行样式可设），但**不改骨架**：`#` 只表示
  * 「这一行是标题」，级别由位置派生；井号数与派生级别不一致时只提示一次，
- * 不落级别。列表记号把段落或标题转回列表。
+ * 不落级别。列表记号把段落或标题转回列表。子块不拦（标题/列表都有子块位），
+ * 只有转 `p` 才受叶子闸约束——那是 `styleBlockReason` 的事。
  *
  * ⚠️ `#` 本身会弹标签浮层：记号被吃掉后显式收一次触发词（`emitTrigger`）。
  *    读码保证「触发词在此结束」；真机上浮层是否在空格落下这一拍收起，是本轮手测项。
@@ -130,6 +138,8 @@ export function tryStyleMarker(ed: BlockEditor): boolean {
   const found = heading ? null : listMarkerOf(before)
   const style = heading ? 'h' : found?.style
   if (!style) return false
+  // 与命令面 / 行样式菜单共用同一份准入：子块能留在标题/列表上，不能转成叶子 p
+  if (styleBlockReason(b, style) !== null) return false
   const rest = spliceRuns(b.content, 0, s.aOff, '')
   /**
    * 提示要用**转换之后**的呈现级别；祖先样式与这一行自己的样式无关，转换前算就准。
@@ -216,9 +226,11 @@ export function tryFenceMarker(ed: BlockEditor, id: string, offset: number): boo
  * 的「有内容」那一支同形（两笔写入共用一笔撤销）。
  *
  * section 根没有兄弟位（`insertSiteOf` 只给首子位），而分割线不收子块 ⇒ 不转，
- * 返回 `false`——转过去光标就没有落点了。
+ * 返回 `false`——转过去光标就没有落点了。有子块的块也不转：分割线 `children:'none'`，
+ * 收走会把子树藏进一条线后面（与行样式里 `p` 的叶子闸同一条道理）。
  */
 function convertToDivider(ed: BlockEditor, b: Block): boolean {
+  if (hasLiveChildren(b)) return false
   const loc = locate(ed.doc, b.id)
   if (!loc) return false
   const site = insertSiteOf(loc, { blank: false })

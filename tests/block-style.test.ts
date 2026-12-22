@@ -101,6 +101,9 @@ test('setBlockStyle：正向可改，反向 p 闸拒绝有子块', () => {
   withChild.children = [mkBlock('子')]
   assert.equal(setBlockStyle(withChild, 'p'), false, '已有子块不能转 p')
   assert.equal(styleOf(withChild), 'h', '拒绝时一个字节都不改')
+  assert.equal(setBlockStyle(withChild, 'ol'), true, '有子块可转有序列表：子块跟着走')
+  assert.equal(setBlockStyle(withChild, 'h'), true, '有子块可转标题：子块跟着走')
+  assert.equal(withChild.children.length, 1, '换行样式不碰子块')
 })
 
 test('setBlockStyle：非正文骨架 / 身份块不挂样式；ol 转出清 _start', () => {
