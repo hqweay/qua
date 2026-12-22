@@ -136,6 +136,16 @@ export class BlockSelection {
       .map((r) => r.block.id)
   }
 
+  /** 从已知行下标出发找下一个可选行（O(1) 起步，跳过日记日期/定义抬头等不可选行，不分配整屏数组） */
+  private nextSelectableId(fromAt: number, dir: -1 | 1): string | undefined {
+    const rows = this.ed.rows()
+    for (let i = fromAt + dir; i >= 0 && i < rows.length; i += dir) {
+      const b = rows[i]!.block
+      if (rowSelectable(b)) return b.id
+    }
+    return undefined
+  }
+
   /** 从 a 到 b 的可见块区间（文档序，含两端） */
   private blockRange(a: string, b: string): string[] {
     const ids = this.visibleIds()
@@ -471,10 +481,9 @@ export class BlockSelection {
    * 但不把当前镜像先框选起来（边界处不重选本行，也不进入源岛内部）。
    */
   moveFromMirrorBoundary(hostId: string, dir: -1 | 1): AdjacentMove {
-    const ids = this.visibleIds()
-    const at = ids.indexOf(hostId)
-    if (at < 0) return 'stop'
-    const next = ids[at + dir]
+    const at = this.ed.rowPosition(hostId)
+    if (at === undefined) return 'stop'
+    const next = this.nextSelectableId(at, dir)
     if (!next) return this.ed.leaveEmbedEdge?.(dir) ? 'moved' : 'stop'
     return this.stepToAdjacent(next, dir, true, false)
   }
@@ -551,21 +560,28 @@ export class BlockSelection {
     const wasMirror = this.ed.mirrorSel !== null
     // 多块选区：按方向键退出选区并从最顶行（↑）/最底行（↓）移向相邻可见行；
     // 已在边界时收起选区并落到边界行，避免用户被困在多块选中态里。
+    // 直接查 rowPosition（O(1)）替代 visibleIds().indexOf（O(N) 扫描）。
     if (this.blockSel && this.blockSel.ids.length !== 1) {
-      const ids = this.visibleIds()
-      const selected = this.blockSel.ids
-        .map((id) => ({ id, at: ids.indexOf(id) }))
-        .filter((x) => x.at >= 0)
-        .sort((a, b) => a.at - b.at)
-      if (selected.length === 0) {
+      let minAt = Infinity
+      let maxAt = -1
+      let minId = ''
+      let maxId = ''
+      for (const id of this.blockSel.ids) {
+        const at = this.ed.rowPosition(id)
+        if (at === undefined) continue
+        if (at < minAt) { minAt = at; minId = id }
+        if (at > maxAt) { maxAt = at; maxId = id }
+      }
+      if (maxAt < 0) {
         this.clearBlockSelection()
         return 'stop'
       }
-      const edge = dir < 0 ? selected[0]! : selected[selected.length - 1]!
-      const next = ids[edge.at + dir]
+      const edgeAt = dir < 0 ? minAt : maxAt
+      const edgeId = dir < 0 ? minId : maxId
+      const next = this.nextSelectableId(edgeAt, dir)
       if (!next) {
         if (this.ed.leaveEmbedEdge?.(dir)) return 'moved'
-        return this.stepToAdjacent(edge.id, dir, true, false)
+        return this.stepToAdjacent(edgeId, dir, true, false)
       }
       return this.stepToAdjacent(next, dir, true, false)
     }
@@ -577,10 +593,9 @@ export class BlockSelection {
       if (!fromIsland) {
         // 跨块划选文字时（尤其邻近镜像/不可编辑节点）原生方向键容易卡住：收拢到选区首/末块
         if (s.aBlock !== s.hBlock) {
-          const ids = this.visibleIds()
-          const aAt = ids.indexOf(s.aBlock)
-          const hAt = ids.indexOf(s.hBlock)
-          if (aAt >= 0 && hAt >= 0) {
+          const aAt = this.ed.rowPosition(s.aBlock)
+          const hAt = this.ed.rowPosition(s.hBlock)
+          if (aAt !== undefined && hAt !== undefined) {
             const targetId =
               dir < 0 ? (aAt <= hAt ? s.aBlock : s.hBlock) : aAt >= hAt ? s.aBlock : s.hBlock
             const loc = locate(this.ed.doc, targetId)

@@ -4345,9 +4345,8 @@
   top: calc(var(--ui-gap-6) / 2);
 }
 /* 一颗一屏：根行（标题气口）归上＋，子行与挂载槽归下＋。
-   `#editor:hover` 会让整页段尾＋一起浮出来（hover 一处，满天星），所以只认本段的行/槽。
-   两颗都是段级入口（插首/插尾），同一刻只亮一颗。 */
-#editor > .sec:has(> .blk:not([data-title-gap='1']):hover) > .sec-mount > .blk-insert,
+   用兄弟选择器 ~ 代替祖先 :has()：鼠标滑过行时不再触发整段 .sec 的 :has() 重算。 */
+#editor > .sec > .blk:not([data-title-gap='1']):hover ~ .sec-mount > .blk-insert,
 #editor > .sec > .sec-mount:hover > .blk-insert {
   opacity: 0.6;
 }

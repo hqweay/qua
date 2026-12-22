@@ -12,6 +12,14 @@ import {
   isMirrorDeleteBlockShortcut,
   isMirrorGlobalShortcut,
 } from './mirror-boundary-keys.ts'
+import {
+  createMirrorEdgeDom,
+  mirrorEdgeRowFlow,
+  mirrorEdgeTargetRow,
+  observeMirrorEdgeSlot,
+  placeCaretAtEdgeEnd,
+  stopMirrorEdgePassiveEvents,
+} from './mirror-edge-core.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -48,40 +56,19 @@ export interface MirrorHeadHandle {
 }
 
 export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
-  const head = document.createElement('span')
-  head.className = 'mirror-head'
-  head.dataset.mirrorHead = '1'
-  head.contentEditable = 'true'
-  head.spellcheck = false
-
-  // 同样隔一层 contenteditable="false" 断链，避免 Chromium 把焦点归给外层 .embed-mirror
-  const headSlot = document.createElement('span')
-  headSlot.className = 'mirror-head-slot'
-  headSlot.contentEditable = 'false'
-  headSlot.setAttribute('data-edit-island', '1')
-  headSlot.appendChild(head)
+  const { input: head, slot: headSlot } = createMirrorEdgeDom({
+    className: 'mirror-head',
+    slotClassName: 'mirror-head-slot',
+    dataAttr: 'mirrorHead',
+  })
 
   let composing = false
   let headWanted = false
   let committed = false
 
-  const targetRow = (): HTMLElement | null => {
-    const row = deps.islandRoot.querySelector<HTMLElement>('.blk[data-depth="0"]')
-    return row?.dataset.blockId === deps.targetId ? row : null
-  }
-  const rowFlow = (row: HTMLElement): HTMLElement | null =>
-    row.querySelector<HTMLElement>(':scope > .blk-flow')
-
-  const putCaretAtEnd = (): void => {
-    if (document.activeElement !== head) return
-    const sel = document.getSelection()
-    if (!sel) return
-    const range = document.createRange()
-    range.selectNodeContents(head)
-    range.collapse(false)
-    sel.removeAllRanges()
-    sel.addRange(range)
-  }
+  const targetRow = (): HTMLElement | null => mirrorEdgeTargetRow(deps.islandRoot, deps.targetId)
+  const rowFlow = mirrorEdgeRowFlow
+  const putCaretAtEnd = (): void => placeCaretAtEdgeEnd(head)
 
   const ensureAttached = (): boolean => {
     const row = targetRow()
@@ -124,12 +111,7 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
     if (!deps.prependHead(deps.hostId, text)) committed = false
   }
 
-  const stop = (e: Event): void => {
-    e.stopPropagation()
-  }
-  for (const type of ['focus', 'focusin', 'focusout', 'mouseup', 'click', 'dblclick', 'keyup', 'copy', 'cut'] as const) {
-    head.addEventListener(type, stop)
-  }
+  stopMirrorEdgePassiveEvents(head)
 
   head.addEventListener('focus', () => {
     headWanted = true
@@ -314,19 +296,14 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
   deps.islandRoot.addEventListener('mousedown', onDown, true)
   deps.islandRoot.addEventListener('click', onClick, true)
 
-  const mo =
-    typeof MutationObserver !== 'undefined'
-      ? new MutationObserver((records) => {
-          if (records.every((r) => headSlot.contains(r.target))) return
-          const row = targetRow()
-          const flow = row ? rowFlow(row) : null
-          const active = !deps.isActive || deps.isActive()
-          if (active && flow && headSlot.parentElement === flow && flow.firstElementChild === headSlot) return
-          if (!active && !headSlot.parentElement) return
-          ensureAttached()
-        })
-      : null
-  mo?.observe(deps.islandRoot, { childList: true, subtree: true })
+  const mo = observeMirrorEdgeSlot({
+    islandRoot: deps.islandRoot,
+    targetId: deps.targetId,
+    slot: headSlot,
+    position: 'first',
+    ...(deps.isActive ? { isActive: deps.isActive } : {}),
+    ensureAttached,
+  })
   ensureAttached()
 
   return {

@@ -28,6 +28,14 @@ import {
   isMirrorDeleteBlockShortcut,
   isMirrorGlobalShortcut,
 } from './mirror-boundary-keys.ts'
+import {
+  createMirrorEdgeDom,
+  mirrorEdgeRowFlow,
+  mirrorEdgeTargetRow,
+  observeMirrorEdgeSlot,
+  placeCaretAtEdgeEnd,
+  stopMirrorEdgePassiveEvents,
+} from './mirror-edge-core.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -81,19 +89,11 @@ export interface MirrorTailHandle {
 }
 
 export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
-  const tail = document.createElement('span')
-  tail.className = 'mirror-tail'
-  tail.dataset.mirrorTail = '1'
-  tail.contentEditable = 'true'
-  tail.spellcheck = false
-
-  // 必须隔一层 contenteditable="false" 断链：嵌套在 .embed-mirror (contenteditable="true")
-  // 里时 Chromium 会把焦点归给外层宿主，导致尾部落点无法稳定聚焦及键盘接管。
-  const tailSlot = document.createElement('span')
-  tailSlot.className = 'mirror-tail-slot'
-  tailSlot.contentEditable = 'false'
-  tailSlot.setAttribute('data-edit-island', '1')
-  tailSlot.appendChild(tail)
+  const { input: tail, slot: tailSlot } = createMirrorEdgeDom({
+    className: 'mirror-tail',
+    slotClassName: 'mirror-tail-slot',
+    dataAttr: 'mirrorTail',
+  })
 
   let composing = false
   let tailWanted = false
@@ -102,25 +102,11 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   /** 一次尾部提交后元素即将随宿主重画被摘掉：后续同批 input/composition 回声不再重复提交 */
   let committed = false
 
-  const targetRow = (): HTMLElement | null => {
-    const row = deps.islandRoot.querySelector<HTMLElement>('.blk[data-depth="0"]')
-    return row?.dataset.blockId === deps.targetId ? row : null
-  }
-  const rowFlow = (row: HTMLElement): HTMLElement | null =>
-    row.querySelector<HTMLElement>(':scope > .blk-flow')
+  const targetRow = (): HTMLElement | null => mirrorEdgeTargetRow(deps.islandRoot, deps.targetId)
+  const rowFlow = mirrorEdgeRowFlow
   const rowTx = (row: HTMLElement): HTMLElement | null =>
     row.querySelector<HTMLElement>(':scope > .blk-flow > .tx')
-
-  const putCaretAtEnd = (): void => {
-    if (document.activeElement !== tail) return
-    const sel = document.getSelection()
-    if (!sel) return
-    const range = document.createRange()
-    range.selectNodeContents(tail)
-    range.collapse(false)
-    sel.removeAllRanges()
-    sel.addRange(range)
-  }
+  const putCaretAtEnd = (): void => placeCaretAtEdgeEnd(tail)
 
   const ensureAttached = (): boolean => {
     const row = targetRow()
@@ -232,24 +218,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     syncHashTrigger(next)
   }
 
-  const stop = (e: Event): void => {
-    e.stopPropagation()
-  }
-
-  /* 仅停止冒泡（焦点/鼠标仍走原生行为）：尾部不属于岛内正文，不能让岛编辑器/外层编辑器
-     把它们当成源行或宿主行事件。 */
-  const passiveStop = [
-    'focus',
-    'focusin',
-    'focusout',
-    'mouseup',
-    'click',
-    'dblclick',
-    'keyup',
-    'copy',
-    'cut',
-  ] as const
-  for (const type of passiveStop) tail.addEventListener(type, stop)
+  stopMirrorEdgePassiveEvents(tail)
 
   tail.addEventListener('focus', () => {
     clearTagNav()
@@ -592,39 +561,21 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
     putCaretAtEnd()
   })
 
-  if (typeof MutationObserver !== 'undefined') {
-    const mo = new MutationObserver((records) => {
-      if (records.every((r) => tailSlot.contains(r.target))) return
-      const row = targetRow()
-      const flow = row ? rowFlow(row) : null
-      const active = !deps.isActive || deps.isActive()
-      if (active && flow && tailSlot.parentElement === flow && flow.lastElementChild === tailSlot) return
-      if (!active && !tailSlot.parentElement) return
-      ensureAttached()
-    })
-    mo.observe(deps.islandRoot, { childList: true, subtree: true })
-    ensureAttached()
-    return {
-      focus: focusTail,
-      isFocused: () => tailWanted,
-      dispose: () => {
-        offStore?.()
-        mo.disconnect()
-        deps.islandRoot.removeEventListener('mousedown', onDown, true)
-        deps.islandRoot.removeEventListener('click', onClick, true)
-        deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
-        deps.islandRoot.removeEventListener('keydown', onKeyBubble)
-        deps.onTailFocusChange?.(false)
-        tailSlot.remove()
-      },
-    }
-  }
+  const mo = observeMirrorEdgeSlot({
+    islandRoot: deps.islandRoot,
+    targetId: deps.targetId,
+    slot: tailSlot,
+    position: 'last',
+    ...(deps.isActive ? { isActive: deps.isActive } : {}),
+    ensureAttached,
+  })
   ensureAttached()
   return {
     focus: focusTail,
     isFocused: () => tailWanted,
     dispose: () => {
       offStore?.()
+      mo?.disconnect()
       deps.islandRoot.removeEventListener('mousedown', onDown, true)
       deps.islandRoot.removeEventListener('click', onClick, true)
       deps.islandRoot.removeEventListener('keydown', onKeyCapture, true)
