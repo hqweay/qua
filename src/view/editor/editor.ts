@@ -4065,6 +4065,28 @@ export class BlockEditor {
   }
 
   /**
+   * **镜像岛随源写入的即时刷新**：只重画/对账本岛已挂载的行（按 store 报出的改动 id），
+   * 不写模型、不整页重排；源组合期也照画（本岛自身输入/组合由承载组件先挡）。
+   * `null` ＝ 本次不接管（结构对账不支持或没有 id），交回防抖重载；`complete` 为真
+   * 表示这批 id 全已落行，调用方不必再排定时重载。
+   */
+  refreshMirrorLive(
+    ids: readonly string[] | undefined,
+    structural: boolean,
+  ): { handled: Set<string>; complete: boolean } | null {
+    if (structural) {
+      if (!this.render.reconcileRows(true)) return null
+      return { handled: new Set(ids ?? []), complete: true }
+    }
+    if (!ids || ids.length === 0) return null
+    const unique = [...new Set(ids)]
+    const mounted = unique.filter((id) => this.ownRowEl(id) !== null)
+    if (mounted.length === 0) return null
+    for (const id of mounted) this.render.renderBlock(id, true, true)
+    return { handled: new Set(mounted), complete: mounted.length === unique.length }
+  }
+
+  /**
    * **显示名变更的即时传播**：只对已挂载行按 id 修补（组合期让路，不扫全库）。
    * 事务出口沿入向关系索引算出 labelTargets/labelSources；镜像/投影宿主行不换 DOM，
    * 活动行与镜像标题/尾格行走原地补丁，其余直接重画整行。

@@ -382,6 +382,7 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     embedHostId: host.id,
     // 深度 1：这一份装载里不再展开露面块（构造性截断）
     embedBodies: false,
+    liveMirror: true,
     ...(autoPage ? { autoMirrorAliasRoot: true } : {}),
     ...(auto ? { mirrorIsland: true } : {}),
     leaveEmbedEdge: leaveMirrorIsland,

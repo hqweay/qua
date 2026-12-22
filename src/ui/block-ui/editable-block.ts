@@ -150,6 +150,11 @@ export interface EditableBlockDeps {
   autoMirrorAliasRoot?: boolean
   /** 自动镜像岛：depth=0 源行块标只画用户显式图标，无则普通圆点（不叠标签默认 #） */
   mirrorIsland?: boolean
+  /**
+   * 镜像岛：源块在其他编辑器里写入时，按改动 id 直接刷新本岛已挂载行，不等防抖重载。
+   * 本岛自己有焦点/组合/指针按下（活动草稿）时让路，仍由既有重载策略兜底。
+   */
+  liveMirror?: boolean
   /** 展开镜像岛的普通块边界导航：越出岛交回外层摆放 */
   leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /** 面包屑的就地展开／逐层收起（省略则事件层退回 focusBlock） */
@@ -224,18 +229,30 @@ export class EditableBlock {
     this.offStore = deps.store.subscribe((source, ids, structural, relations) => {
       const labelSources = relations?.labelSources
       const labelTargets = relations?.labelTargets
+      const ed = this.editor
+      const own = ed ? isOwnEdit(source, ed) : false
+      /**
+       * 镜像岛：源在别的编辑器（同屏正文／左右面板）逐字写入时，按改动 id 直接刷新
+       * 已挂载行，不等防抖重载；显式别名块不产生 labelTargets，不能借改名传播带过。
+       * 本岛在输入/组合/指针按下时让路（活动草稿与独立折叠保持原样）。
+       */
+      const liveHandled = ed && !own && deps.liveMirror === true ? this.liveMirror(ids, structural === true) : null
       // EditableBlock 关闭了编辑器 autoReload：改名传播必须在此同步重画已挂载依赖行
-      if (this.editor) {
-        if (labelSources && labelSources.length > 0) this.editor.renderLabelSources(labelSources)
-        if (
-          labelTargets &&
-          labelTargets.length > 0 &&
-          (!isOwnEdit(source, this.editor) || this.reloader.frozen())
-        ) {
-          this.editor.renderLabelTargets(labelTargets)
+      if (ed) {
+        const handled = liveHandled?.handled
+        const rest = (list: readonly string[]): readonly string[] =>
+          handled && handled.size > 0 ? list.filter((id) => !handled.has(id)) : list
+        if (labelSources && labelSources.length > 0) {
+          const next = rest(labelSources)
+          if (next.length > 0) ed.renderLabelSources(next)
+        }
+        if (labelTargets && labelTargets.length > 0 && (!own || this.reloader.frozen())) {
+          const next = rest(labelTargets)
+          if (next.length > 0) ed.renderLabelTargets(next)
         }
       }
-      this.reloader.touch(isOwnEdit(source, this.editor) || structural === true ? undefined : ids)
+      if (liveHandled?.complete === true) return
+      this.reloader.touch(own || structural === true ? undefined : ids)
     })
 
     /**
@@ -266,6 +283,29 @@ export class EditableBlock {
   /** 编辑器实例（懒建时还没有）。装配层判「活动编辑器」、取写事务 source 都用它 */
   get ed(): BlockEditor | null {
     return this.editor
+  }
+
+  /**
+   * 镜像岛的源写入点射刷新：本岛在输入/组合/指针按下时返回 `null`（交给重载策略保留草稿）；
+   * `complete` 为真表示这批改动已全部处理，不再排防抖重载。
+   */
+  private liveMirror(
+    ids: readonly string[] | undefined,
+    structural: boolean,
+  ): { handled: Set<string>; complete: boolean } | null {
+    const ed = this.editor
+    if (!ed) return null
+    if (
+      this.reloader.pointerDownNow() ||
+      ed.probe.isComposing ||
+      inputSession.editor === ed ||
+      inputSession.isAnchorInside(this.area)
+    ) {
+      return null
+    }
+    const active = document.activeElement
+    if (active instanceof Node && this.area.contains(active)) return null
+    return ed.refreshMirrorLive(ids, structural)
   }
 
   /**
