@@ -1350,15 +1350,15 @@ export function childrenOfIndex(index: Index): (id: string) => readonly Block[] 
 export interface RollupFaceStore {
   readonly index: Index
   readonly partial: boolean
-  refsSettled(id: string): boolean
-  kickRefsLoad(id: string): void
+  throughRefsSettled(id: string): boolean
+  kickThroughRefsLoad(id: string): void
 }
 
 /**
  * **显示面汇总读面的唯一装配**：活子块＋活引用＋待定判据三件一次给齐。
  *
  * 待定判据在这里收口而不是各宿主自拼：工作集模式下「沿引用域齐没齐」只有一个答案
- * （引用穷尽登记，见 `BlockStore.markRefsSettled`）；问到未齐就顺手叫装配层补装，
+ * （透传门登记，见 `BlockStore.markThroughRefsSettled`）；问到未齐就顺手叫装配层补装，
  * 补装落地后由登记宣布唤醒——画「—」的格子在那一刻变真值，不先画半截数再跳变。
  */
 export function liveRollupFace(store: RollupFaceStore): RollupFaceOverrides {
@@ -1366,8 +1366,8 @@ export function liveRollupFace(store: RollupFaceStore): RollupFaceOverrides {
   return {
     childrenOf: childrenOfIndex(index),
     referrersOf: inlineReferrersOf(index),
-    pendingOf: (id) => store.partial && !store.refsSettled(id),
-    onPending: (id) => store.kickRefsLoad(id),
+    pendingOf: (id) => store.partial && !store.throughRefsSettled(id),
+    onPending: (id) => store.kickThroughRefsLoad(id),
   }
 }
 

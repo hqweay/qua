@@ -133,6 +133,34 @@ test('部分装载：备注栏按来源块分页，缺子级的来源在展开�
   close()
 })
 
+test('部分装载：备注多页只解析本页 chunk，第二页仍能追加', async () => {
+  const { db, close } = tmpDb()
+  applyRowWrites(db, seed())
+  applyRowWrites(db, [
+    row('n2', 'PAGE_B', 'n1'),
+    {
+      table: 'BlockProperty',
+      op: 'upsert',
+      key: { block: 'n2', name: '_annotates', pos: 0 },
+      values: { multi: 0, value: JSON.stringify([{ block: 'a1', anno: 'anno2' }]) },
+    },
+  ])
+  applyRowWrites(db, rebuildDerivedWrites(readContentRows(db)))
+  const { store, workset, kb } = partialView(db)
+  const host = kb.get('PAGE_A')!
+  const stream = createDerivedRowStream({ client: readClient(db), workset, store, kb }, host, 'notes', { refKind: 'all' })
+  assert.deepEqual(await stream.count(), { kind: 'exact', value: 2 })
+  const seen: string[] = []
+  let after: string | null = null
+  do {
+    const page = await stream.page(after, 1)
+    seen.push(...page.rows.map((r) => r.block.id))
+    after = page.next
+  } while (after !== null)
+  assert.deepEqual(new Set(seen), new Set(['n1', 'n2']))
+  close()
+})
+
 test('DerivedRowWindow：逐页追加、游标到底、计数与行不重复', async () => {
   const store = new BlockStore([])
   const kb = new MemoryKb(store)

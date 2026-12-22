@@ -103,6 +103,18 @@ test('引用穷尽登记：宣布一次定点，重复登记不再宣布；换�
   assert.equal(store2.refsSettled(a.id), false, '淘汰后登记作废')
 })
 
+test('透传引用域登记与完整反链分开，并随换库/淘汰作废', () => {
+  const { a, c } = tree()
+  const store = new BlockStore([a, c])
+  store.adoptLoaded([])
+  store.markThroughRefsSettled(a.id)
+  assert.equal(store.throughRefsSettled(a.id), true)
+  assert.equal(store.refsSettled(a.id), false, '只备齐了透传门，不能冒充完整反链域')
+  store.reset([a, c])
+  store.adoptLoaded([])
+  assert.equal(store.throughRefsSettled(a.id), false, '换库后登记清零')
+})
+
 test('派生栏穷尽登记按 (宿主，来源）分开记，与引用登记互不冒充', () => {
   const { a, c } = tree()
   const store = new BlockStore([a, c])

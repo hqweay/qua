@@ -25,7 +25,7 @@ import './styles/assistant-questions.css'
 import './styles/assistant-quota.css'
 import './styles/topbar-tools.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, effectiveFoldSnapshotOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, mkJournalBlock, passThroughRefTarget, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type FoldSnapshot, type FoldState, type ShellCol, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -7524,64 +7524,100 @@ ed.events.undoOps = (ops) => {
 
 
 /**
- * **派生栏穷尽补装**（沿引用汇总待定的补装口，也是各派生栏装载的同一条口）：
- * 同一 (宿主，来源） 只跑一趟在途（挂载区与待定触发共用）；取到底即在 store 登记并宣布——
- * 登记只在整趟成功后发生，失败不登记、下一格渲染再叫（不把「没装成」写成「齐了」）。
- * 引用来源额外登记汇总侧的沿引用域（仅当这一趟带一层子级时：不带子级装齐只是栏齐了，
- * 门下子块还没进来，汇总的域仍是半截）。
+ * **显式引用穷尽装载（机器接口导出前）**：只有真正要读完整反链域的导出动作调用；
+ * 面板与 hover 都走各自的行流，不再在这里预热。
  */
-const derivedLoadInflight = new Map<string, Promise<boolean>>()
-/** 上次失败时的装载代次：同一代次里不再重试（求值触发会逐帧重踢，失败就成重试风暴）；
- *  代次被任何新装载推进后才允许再试——新数据落地本来就是重试的时机。 */
-const derivedLoadFailedGen = new Map<string, number>()
-function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?: boolean, hostOverride?: Block): Promise<boolean> {
-  const key = `${hostId}\0${source}`
-  // 已经穷尽的栏不再补装：预览等齐后才建那一台 MountArea，它会再问一次同一格；
-  // 没有这道闸，一次 hover 就把整库候选页读两遍。
-  if (blocks.derivedSettled(hostId, source)) return Promise.resolve(false)
-  const existing = derivedLoadInflight.get(key)
+const refsCompleteInflight = new Map<string, Promise<void>>()
+function loadRefsCompleteForExport(hostId: string, host: Block): Promise<void> {
+  if (blocks.refsSettled(hostId)) return Promise.resolve()
+  const existing = refsCompleteInflight.get(hostId)
   if (existing) return existing
-  if (derivedLoadFailedGen.get(key) === blocks.loadRevision) return Promise.resolve(false)
-  const host = hostOverride ?? blocks.find(hostId)
-  if (!host || !workset || !libraryClient) return Promise.resolve(false)
-  const run = (async (): Promise<boolean> => {
+  const run = (async (): Promise<void> => {
     const win = new DerivedRowWindow(
-      createDerivedRowStream({ client: libraryClient, workset, store: blocks, kb }, host, source, { refKind: 'all' }),
+      createDerivedRowStream({ client: libraryClient, workset, store: blocks, kb }, host, 'refs', { refKind: 'all' }),
       400,
     )
     try {
-      const before = blocks.loadedCount
       await win.open()
       while (!win.snapshot().complete) await win.more()
       const snap = win.snapshot()
       if (snap.failed) throw new Error(snap.error ?? 'derived stream failed')
-      const wantChildren = withChildren ?? source === 'refs'
-      if (wantChildren && snap.rows.length > 0) await win.children(snap.rows.map((r) => r.block.id))
-      const loaded = blocks.loadedCount > before
-      // 穷尽即齐：loaded 只说「装进了新块没有」——没装进也可能是已经全在，两者都算齐
-      //（整库模式恒真，不登记也不宣布）
-      if (blocks.partial) {
-        blocks.markDerivedSettled(hostId, source)
-        if (source === 'refs' && wantChildren) blocks.markRefsSettled(hostId)
+      const ids = snap.rows.map((r) => r.block.id)
+      for (let start = 0; start < ids.length; start += 400) {
+        await win.children(ids.slice(start, start + 400))
       }
-      derivedLoadFailedGen.delete(key)
-      return loaded
-    } catch (e) {
-      derivedLoadFailedGen.set(key, blocks.loadRevision)
-      throw e
+      if (blocks.partial) blocks.markRefsSettled(hostId)
     } finally {
       win.dispose()
-      derivedLoadInflight.delete(key)
+      refsCompleteInflight.delete(hostId)
     }
   })()
-  derivedLoadInflight.set(key, run)
+  refsCompleteInflight.set(hostId, run)
   return run
 }
-blocks.setRefsLoader((hostId) => {
-  // 引用角标／反链 loader 只拿 id；日记空天壳不在库里，宿主按当前屏的壳表还原
-  const shell = mainEd?.shellCols?.find((c) => journalId(c.date) === hostId)
-  const host = shell ? mkJournalBlock(shell.date) : undefined
-  void kickDerivedLoaded(hostId, 'refs', true, host).catch(() => {})
+
+/**
+ * **`throughRefs` 汇总的定向补装**：只按关系表找正文透传门（inline 引用），
+ * 装门本身与它们的直接子级；不拉整栏反链、不拉属性/嵌入引用，也不为所有来源预装子树。
+ * 关系表未 ready 时不登记齐——继续画「—」，不把半截域当真值。
+ */
+const throughRefsInflight = new Map<string, Promise<void>>()
+const throughRefsFailedGen = new Map<string, number>()
+function kickThroughRefsLoaded(hostId: string, hostOverride?: Block): Promise<void> {
+  if (blocks.throughRefsSettled(hostId)) return Promise.resolve()
+  const existing = throughRefsInflight.get(hostId)
+  if (existing) return existing
+  if (throughRefsFailedGen.get(hostId) === blocks.loadRevision) return Promise.resolve()
+  const host = hostOverride ?? blocks.find(hostId) ?? (() => {
+    const shell = mainEd?.shellCols?.find((c) => journalId(c.date) === hostId)
+    return shell ? mkJournalBlock(shell.date) : undefined
+  })()
+  if (!host || !workset || !libraryClient) return Promise.resolve()
+  const run = (async (): Promise<void> => {
+    const rel = await libraryClient.relations([host.id])
+    if (rel.status !== 'ok' || !rel.value.ready) return
+    const sourceIds = [
+      ...new Set(
+        rel.value.rows
+          .filter((e) => e.kind === 'inline' && e.to_id === host.id && e.from_id !== host.id)
+          .map((e) => e.from_id),
+      ),
+    ]
+    const needBlocks = sourceIds.filter((id) => !blocks.isLoaded(id))
+    for (let start = 0; start < needBlocks.length; start += 400) {
+      const chunk = needBlocks.slice(start, start + 400)
+      const rows = await libraryClient.tree(chunk, false)
+      if (rows.status !== 'ok') throw new Error(`library/tree: ${rows.status === 'error' ? rows.error : rows.status}`)
+      workset.loadBlocks(rows.value, true)
+      workset.markChildrenUnknown(chunk)
+    }
+    const gates = sourceIds.filter((id) => {
+      const block = blocks.find(id)
+      return block !== undefined && passThroughRefTarget(block) === host.id
+    })
+    const needKids = gates.filter((id) => !blocks.childrenKnown(id))
+    for (let start = 0; start < needKids.length; start += 400) {
+      const chunk = needKids.slice(start, start + 400)
+      const rows = await libraryClient.tree(chunk, true)
+      if (rows.status !== 'ok') throw new Error(`library/tree: ${rows.status === 'error' ? rows.error : rows.status}`)
+      workset.loadBlocks(rows.value, true)
+      workset.markChildrenKnown(chunk)
+      const roots = new Set(chunk)
+      workset.markChildrenUnknown(blockRowIds(rows.value).filter((id) => !roots.has(id)))
+    }
+    if (blocks.partial) blocks.markThroughRefsSettled(hostId)
+    throughRefsFailedGen.delete(hostId)
+  })().catch((e) => {
+    throughRefsFailedGen.set(hostId, blocks.loadRevision)
+    throw e
+  }).finally(() => {
+    throughRefsInflight.delete(hostId)
+  })
+  throughRefsInflight.set(hostId, run)
+  return run
+}
+blocks.setThroughRefsLoader((hostId) => {
+  void kickThroughRefsLoaded(hostId).catch(() => {})
 })
 
 let diag: ReturnType<typeof setupDiagnostics>
@@ -7943,7 +7979,7 @@ const apiDispatch = createApiDispatcher({
       }
       for (const id of targets) {
         const host = kb.get(id)
-        if (host) await kickDerivedLoaded(id, 'refs', true, host).catch(() => false)
+        if (host) await loadRefsCompleteForExport(id, host).catch(() => false)
       }
     }
     if (proposalAction !== null) proposalBook.syncLoaded(proposalAction)

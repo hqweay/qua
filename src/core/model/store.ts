@@ -269,20 +269,20 @@ export class BlockStore {
    */
   loadRevision = 0
   /**
-   * **引用已穷尽装载的宿主**（会话内事实）：装配层把「指向这一块的引用连一层子块」
-   * 取到底后在这里登记。汇总沿引用域在登记前是半截域——显示面据此待定（画「—」），
-   * 登记即宣布（见 `markRefsSettled`）。换库与淘汰清空：登记的答案只属于这一代工作集。
+   * **完整反链域已穷尽装载的宿主**（会话内事实）：机器接口导出前把「指向这一块的引用
+   * 连一层子块」取到底后在这里登记；读面据此区分完整结果与未齐。换库与淘汰清空。
    */
   private refsSettledIds = new Set<string>()
   /**
    * **派生栏已穷尽装载的 (宿主，来源）**：键 `${hostId}\0${source}`（source 是装配层来源名，
-   * store 只当不透明键）。与 `refsSettledIds` 分开存：派生栏「装齐了没有」与汇总的
-   * 「沿引用域齐没齐」是两个问题（引用栏不等边装子块时前者已齐、后者未齐）。
+   * store 只当不透明键）。与 `refsSettledIds`、`throughRefsSettledIds` 分开存：三个问题。
    * 同样随换库/淘汰作废。
    */
   private derivedSettledIds = new Set<string>()
-  /** 引用补装的触发口（装配层经 `setRefsLoader` 注入；未注入 = 触发为空操作） */
-  private refsLoader: ((hostId: string) => void) | null = null
+  /** `throughRefs` 汇总的门已装载并读全子块（与完整反链域分开：它只覆盖正文透传门） */
+  private throughRefsSettledIds = new Set<string>()
+  /** 透传引用门补装触发口（装配层经 `setThroughRefsLoader` 注入） */
+  private throughRefsLoader: ((hostId: string) => void) | null = null
   private subs = new Set<StoreSubscriber>()
   /** 装载唤醒口的订阅者（见 `subscribeLoaded`）：与 `subs` 分开，因为收件人不同 */
   private loadSubs = new Set<(ids: readonly string[]) => void>()
@@ -344,6 +344,17 @@ export class BlockStore {
     return this.workset.loaded === null || this.refsSettledIds.has(id)
   }
 
+  /** `throughRefs` 汇总所需的透传门域齐了没有（整库模式恒真） */
+  throughRefsSettled(id: string): boolean {
+    return this.workset.loaded === null || this.throughRefsSettledIds.has(id)
+  }
+
+  markThroughRefsSettled(id: string): void {
+    if (this.throughRefsSettledIds.has(id)) return
+    this.throughRefsSettledIds.add(id)
+    this.notify(REFS_SETTLED_SOURCE, [id], false)
+  }
+
   /**
    * **登记引用穷尽并宣布**：装配层取到底后调一次。宣布走事务的同一出口（`notify`）、
    * 定点单块、非结构：编辑器按 id 重画该行、抽屉排一次重画、查询面重算——
@@ -368,14 +379,13 @@ export class BlockStore {
     this.notify(REFS_SETTLED_SOURCE, [hostId], false)
   }
 
-  /** 注引用补装的触发口（装配层在装配时设一次；与 `setDocLoader` 同一模式） */
-  setRefsLoader(fn: (hostId: string) => void): void {
-    this.refsLoader = fn
+  /** 注透传引用门的补装触发口（显示面待定时调） */
+  setThroughRefsLoader(fn: (hostId: string) => void): void {
+    this.throughRefsLoader = fn
   }
 
-  /** 求补装（显示面待定时调）：去重与穷尽标记在装配层，这里只负责转交 */
-  kickRefsLoad(id: string): void {
-    this.refsLoader?.(id)
+  kickThroughRefsLoad(id: string): void {
+    this.throughRefsLoader?.(id)
   }
 
   /**
@@ -773,6 +783,7 @@ export class BlockStore {
       // 淘汰可能摘掉门的子树：穷尽登记随之作废（回来重访时待定→补装，不画摘剩的半截域）
       this.refsSettledIds.clear()
       this.derivedSettledIds.clear()
+      this.throughRefsSettledIds.clear()
       this.worksetProbe.evictions++
       this.worksetProbe.loaded = loaded.size
       this.discardIndex()
@@ -1087,6 +1098,7 @@ export class BlockStore {
     copy.aliasResolver = this.aliasResolver
     copy.refsSettledIds = new Set(this.refsSettledIds)
     copy.derivedSettledIds = new Set(this.derivedSettledIds)
+    copy.throughRefsSettledIds = new Set(this.throughRefsSettledIds)
     return copy
   }
 
@@ -1121,6 +1133,7 @@ export class BlockStore {
     /** 引用穷尽登记只属于上一份工作集（整库模式恒真，这份留着无害但别带走） */
     this.refsSettledIds.clear()
     this.derivedSettledIds.clear()
+    this.throughRefsSettledIds.clear()
     this.discardIndex()
     this.undoStack.clear()
     this.notify()

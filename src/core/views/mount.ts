@@ -591,25 +591,6 @@ function createdSpecOf(host: Block): QuerySpec {
  *   · 引用是**块粒度**（谁引用了我），不按「第几处引用」拆行；
  *   · 派生值不进 `props`、不落盘：`refCount`／`matched`／`sharedTags` 都是这次读出来的。
  */
-/**
- * 挂载区**整体**是不是空的：所有派生栏都没命中才叫空。
- *
- * 折叠摘要曾写死读第一栏（日记是「反链」），于是「反链 0、当日新建 3」也被判成空、
- * 还硬报一个 0——那不是说「没有」，是说谎。判据收在这里：按给定顺序找**第一条有内容的**栏，
- * 全空返回 `null`。调用方只负责把它投影成一行字。
- */
-export function firstNonEmptyDerivedOf(
-  host: Block,
-  kb: KbClient,
-  sources: readonly DerivedSource[],
-): { source: DerivedSource; count: number } | null {
-  for (const source of sources) {
-    const count = derivedRecordsOf(host, kb, source).length
-    if (count > 0) return { source, count }
-  }
-  return null
-}
-
 /** 一栏在镜头下的 QuerySpec（备注没有 QuerySpec，返回 null）。 */
 export function derivedQuerySpecOf(
   host: Block,
@@ -663,7 +644,7 @@ export function derivedRecordsForIds(
   ids: readonly string[],
   lens: DerivedLens = {},
 ): ViewRecord[] {
-  if (source === 'notes') return []
+  if (source === 'notes') return noteRecordsForIds(host, kb, ids, lens)
   const spec = derivedQuerySpecOf(host, kb.roots(), source, lens)
   if (!spec) return []
   const hits: QueryHit[] = []
@@ -679,6 +660,30 @@ export function derivedRecordsForIds(
     hits.push({ blockId: id, path: path.slice(0, -1).map((b) => b.id) })
   }
   return derivedRecordsFromHits(host, kb, source, hits, lens)
+}
+
+/** 只解析这一批备注的来源块；分页后的备注栏与 `derivedRecordsForIds` 共用。 */
+function noteRecordsForIds(
+  host: Block,
+  kb: KbClient,
+  ids: readonly string[],
+  lens: DerivedLens = {},
+): ViewRecord[] {
+  const spec: QuerySpec | null = lens.filter ? { where: lens.filter } : null
+  const hits: QueryHit[] = []
+  const seen = new Set<string>()
+  for (const id of ids) {
+    if (id === host.id || seen.has(id)) continue
+    const block = kb.get(id)
+    if (!block) continue
+    if (spec && !kb.matchesSpec(spec, block, { selfId: host.id, host, excludeIds: [host.id] })) continue
+    const path = kb.pathOf(id)
+    if (path.length === 0) continue
+    seen.add(id)
+    hits.push({ blockId: id, path: path.slice(0, -1).map((b) => b.id) })
+  }
+  const rows = resolveRows(hits, kb)
+  return lens.sort && lens.sort.length > 0 ? sortRecords(rows, lens.sort) : rows
 }
 
 /** 已命中查询页的记录化解：分页流只传本页 hits，装饰专门不逐页求第二份。 */

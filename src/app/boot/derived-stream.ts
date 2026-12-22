@@ -80,7 +80,10 @@ function memoryNotesStream(
   const ordered = (): boolean => (lens.sort?.length ?? 0) > 0
   const matches = (b: Block): boolean =>
     !lens.filter || deps.kb.matchesSpec({ where: lens.filter }, b, { selfId: host.id, excludeIds: [host.id] })
+  let cachedSources: { revision: number; value: { id: string; path: readonly Block[] }[] } | null = null
   const sourceIds = (): { id: string; path: readonly Block[] }[] => {
+    const revision = revisionOf(deps.store)
+    if (cachedSources?.revision === revision) return cachedSources.value
     const out: { id: string; path: readonly Block[] }[] = []
     const seen = new Set<string>()
     walkForest([host], (b) => {
@@ -94,14 +97,16 @@ function memoryNotesStream(
         out.push({ id: e.from, path })
       }
     })
+    cachedSources = { revision, value: out }
     return out
   }
-  let cachedAll: ViewRecord[] | null = null
+  let cachedAll: { revision: number; rows: ViewRecord[] } | null = null
   const all = (): ViewRecord[] => {
-    if (cachedAll === null) {
-      cachedAll = derivedRecordsOf(host, deps.kb, 'notes', lens)
+    const revision = revisionOf(deps.store)
+    if (cachedAll?.revision !== revision) {
+      cachedAll = { revision, rows: derivedRecordsOf(host, deps.kb, 'notes', lens) }
     }
-    return cachedAll
+    return cachedAll.rows
   }
   return {
     order: ordered() ? 'sorted' : 'document',
@@ -132,6 +137,7 @@ function memoryNotesStream(
     },
     dispose(): void {
       cachedAll = null
+      cachedSources = null
     },
   }
 }
@@ -147,12 +153,13 @@ function memoryStream(
   const lens = req.lens ?? {}
   const refKind = req.refKind ?? 'all'
   const sorted = (lens.sort?.length ?? 0) > 0
-  let cachedSorted: ViewRecord[] | null = null
+  let cachedSorted: { revision: number; rows: ViewRecord[] } | null = null
   const allSorted = (): ViewRecord[] => {
-    if (cachedSorted === null) {
-      cachedSorted = filteredRows(derivedRecordsOf(host, deps.kb, source, lens), source, refKind)
+    const revision = revisionOf(deps.store)
+    if (cachedSorted?.revision !== revision) {
+      cachedSorted = { revision, rows: filteredRows(derivedRecordsOf(host, deps.kb, source, lens), source, refKind) }
     }
-    return cachedSorted
+    return cachedSorted.rows
   }
   const queryPage = deps.kb.queryPage?.bind(deps.kb)
   const pageImpl = async (after: string | null, limit: number): Promise<DerivedRowPage> => {
@@ -230,6 +237,14 @@ function candidateStream(
   const REST_CURSOR = '\u0000rest'
   let knownCount: number | null = null
   let allSorted: ViewRecord[] | null = null
+  let cachedRevision = -1
+  const syncRevision = (): void => {
+    const revision = revisionOf(deps.store)
+    if (revision === cachedRevision) return
+    cachedRevision = revision
+    knownCount = null
+    allSorted = null
+  }
 
   const context: QueryContext = { selfId: host.id, excludeIds: [host.id] }
   const spec = (): QuerySpec | null => derivedSpecOf(host, deps.store.blocks, source)
@@ -238,6 +253,7 @@ function candidateStream(
     Math.min(400, Math.max(40, Math.min(limit, 160)))
 
   async function loadAllForSort(): Promise<ViewRecord[]> {
+    syncRevision()
     if (allSorted !== null) return allSorted
     const base = spec()
     if (!base) {
@@ -259,6 +275,7 @@ function candidateStream(
   }
 
   async function page(after: string | null, limit: number): Promise<DerivedRowPage> {
+    syncRevision()
     const base = spec()
     if (!base) return { rows: [], next: null, revision: revisionOf(deps.store) }
 
@@ -326,6 +343,7 @@ function candidateStream(
   return {
     order: (lens.sort?.length ?? 0) > 0 ? 'sorted' : 'document',
     async count(): Promise<RowCountState> {
+      syncRevision()
       if (knownCount !== null) return { kind: 'exact', value: knownCount }
       if (!spec()) return { kind: 'exact', value: 0 }
       // 关系表能精确回答的几栏：只读边表，不把全部来源块搬进工作集。
@@ -441,12 +459,25 @@ function idsOfRows(rows: { blocks: readonly Record<string, unknown>[] }): string
 /** 备注栏：annotates 边没有 QuerySpec，按来源块分页，关系表仍只读一次。 */
 function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamRequest): DerivedRowStream {
   const lens = req.lens ?? {}
-  let sourceIds: string[] | null = null
+  let sourceIds: { revision: number; value: string[] } | null = null
   let ready = true
   let knownCount: number | null = null
+  let cachedSorted: { revision: number; rows: ViewRecord[] } | null = null
+  let lastRevision = revisionOf(deps.store)
   const emitted = new Set<string>()
+  const syncRevision = (): void => {
+    const revision = revisionOf(deps.store)
+    if (revision === lastRevision) return
+    lastRevision = revision
+    knownCount = null
+    sourceIds = null
+    cachedSorted = null
+    emitted.clear()
+  }
   const loadSources = async (): Promise<string[]> => {
-    if (sourceIds !== null) return sourceIds
+    syncRevision()
+    const revision = revisionOf(deps.store)
+    if (sourceIds?.revision === revision) return sourceIds.value
     const targets = new Set<string>()
     walkForest([host], (b) => {
       targets.add(b.id)
@@ -454,46 +485,55 @@ function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamReq
     const r = await deps.client!.relations([...targets])
     if (r.status !== 'ok') throw new Error(`library/relations: ${r.status === 'error' ? r.error : r.status}`)
     ready = r.value.ready
-    sourceIds = [
+    if (!ready) return []
+    const value = [
       ...new Set(
         r.value.rows
           .filter((x) => x.kind === 'annotates' && x.from_id !== host.id)
           .map((x) => x.from_id),
       ),
     ]
-    return sourceIds
+    sourceIds = { revision, value }
+    return value
   }
   return {
-    order: 'document',
+    order: lens.sort && lens.sort.length > 0 ? 'sorted' : 'document',
     async count(): Promise<RowCountState> {
-      if (!ready) return { kind: 'pending' }
+      syncRevision()
       const ids = await loadSources()
+      if (!ready) return { kind: 'pending' }
       if (lens.filter) {
         return knownCount === null ? { kind: 'pending' } : { kind: 'exact', value: knownCount }
       }
       return { kind: 'exact', value: ids.length }
     },
     async page(after, limit): Promise<DerivedRowPage> {
+      syncRevision()
       const ids = await loadSources()
       if (!ready) return { rows: [], next: null, revision: revisionOf(deps.store) }
       if (lens.sort && lens.sort.length > 0) {
-        const loading = ids.filter((id) => !deps.store.isLoaded(id))
-        if (loading.length > 0) {
-          const loaded = await deps.client!.tree(loading, false)
-          if (loaded.status !== 'ok') throw new Error(`library/tree: ${loaded.status === 'error' ? loaded.error : loaded.status}`)
-          deps.workset!.loadBlocks(loaded.value, true)
-          deps.workset!.markChildrenUnknown(loading)
+        const revision = revisionOf(deps.store)
+        if (cachedSorted?.revision !== revision) {
+          const loading = ids.filter((id) => !deps.store.isLoaded(id))
+          if (loading.length > 0) {
+            const loaded = await deps.client!.tree(loading, false)
+            if (loaded.status !== 'ok') throw new Error(`library/tree: ${loaded.status === 'error' ? loaded.error : loaded.status}`)
+            deps.workset!.loadBlocks(loaded.value, true)
+            deps.workset!.markChildrenUnknown(loading)
+          }
+          cachedSorted = { revision, rows: derivedRecordsOf(host, deps.kb, 'notes', lens) }
         }
-        const all = derivedRecordsOf(host, deps.kb, 'notes', lens)
+        const all = cachedSorted.rows
         const start = after === null ? 0 : Math.max(0, Number(after) || 0)
         const end = Math.min(all.length, start + Math.max(1, limit))
         knownCount = all.length
         return {
           rows: all.slice(start, end),
           next: end >= all.length ? null : String(end),
-          revision: revisionOf(deps.store),
+          revision,
         }
       }
+      if (after === null) emitted.clear()
       const start = after === null ? 0 : Math.max(0, Number(after) || 0)
       const end = Math.min(ids.length, start + Math.max(1, limit))
       const chunk = ids.slice(start, end)
@@ -506,8 +546,7 @@ function notesStream(deps: DerivedStreamDeps, host: Block, req: DerivedStreamReq
           deps.workset!.markChildrenUnknown(loading)
         }
       }
-      const inChunk = new Set(chunk)
-      const rows = derivedRecordsOf(host, deps.kb, 'notes', lens).filter((r) => inChunk.has(r.block.id))
+      const rows = derivedRecordsForIds(host, deps.kb, 'notes', chunk, lens)
       const out: ViewRecord[] = []
       for (const row of rows) {
         if (emitted.has(row.block.id)) continue

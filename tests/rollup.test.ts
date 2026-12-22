@@ -589,10 +589,10 @@ test('MemoryKb.fieldsOf + throughRefs：引用未穷尽时待定，穷尽登记�
   assert.equal(first?.pending, true, '引用未穷尽：待定（画「—」），不画半截数')
   assert.equal(first?.value, undefined)
   assert.equal(first?.detail, undefined, '待定时没有 provenance，不拿着半截数画进度条')
-  // 装载穷尽：门连子块进树 + 登记（装配层取到底后调 markRefsSettled）
+  // 装载穷尽：门连子块进树 + 登记（装配层只补透传门，不把整栏反链装齐）
   store.blocks.push(door)
   store.indexLoaded([{ block: door, parent: null }])
-  store.markRefsSettled(host.id)
+  store.markThroughRefsSettled(host.id)
   const second = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
   assert.equal(second?.pending, undefined, '登记后不再待定')
   assert.deepEqual(second?.detail, { done: 2, total: 2 }, '真值含门下子块')

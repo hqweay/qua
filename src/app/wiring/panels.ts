@@ -23,7 +23,6 @@ import {
   declaredFieldIds,
   declaringTagsOf,
   derivedDisplayProps,
-  derivedRecordsOf,
   derivedTemplateOf,
   displayNameOf,
   exclusiveTagOf,
@@ -2585,7 +2584,7 @@ export function setupPanels(deps: PanelsDeps) {
            * 看法来自设备状态、数据现算、抬头与「⋯」由挂载区画（那一台不画自己的抬头）。
            */
           const kind = readMountView(deps.prefs().mountViews, mountHost, entry.source)
-          if (kind === 'outline') return null
+          if (kind === 'outline' || !derivedRecords) return null
           const explainKey =
             entry.source === 'refs'
               ? 'ui.mount.why.refs'
@@ -2606,13 +2605,8 @@ export function setupPanels(deps: PanelsDeps) {
                * 挂载区的构造函数会当场画第一屏，设备状态里存着表格看法时，这条路
                * 在 `area` 还没初始化完就走进来（构造期状态必是空筛选，缺省值即真值）。
                */
-              records:
-                derivedRecords ??
-                (() =>
-                  derivedRecordsOf(blocks.find(mountHostBlock.id) ?? mountHostBlock, kb, entry.source, {
-                    ...(entry.filter ? { filter: entry.filter } : {}),
-                    ...(entry.sort ? { sort: entry.sort } : {}),
-                  })),
+              // 派生视图必须由挂载区给出同一行窗口；漏接时宁可落到不支持，也不静默跑全量查询
+              records: derivedRecords,
               displayProps: entry.displayProps ?? derivedDisplayProps(entry.source),
               ...(entry.displayProps ? { displayOverride: entry.displayProps } : {}),
               // 分组键与看法同层（设备状态）；下拉由挂载区抬头画，这里只带渲染用的键
