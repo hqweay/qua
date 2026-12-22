@@ -369,10 +369,14 @@ export class BlockSelection {
     return Boolean(tx && tx.isContentEditable && txShown(tx))
   }
 
-  /** 相邻行是纯正文行、且不是装载根 ⇒ 浏览器能把光标落进去，方向键仍归原生 */
+  /**
+   * 相邻行自己能落光标 ⇒ 方向键仍归原生：可写正文行（含单块聚焦时本身作为根的
+   * 可写块行）。不可写的装载根（页面别名/日记/定义/只读）与带身体的行仍由
+   * `caretSlotReady`／`hasBody` 挡住，避免把方向键落进不能输入的地方。
+   */
   private caretReachable(id: string): boolean {
     const loc = locate(this.ed.doc, id)
-    if (!loc || (loc.parent === null && !this.ed.embedHostId) || hasBody(loc.block)) return false
+    if (!loc || hasBody(loc.block)) return false
     return this.caretSlotReady(id)
   }
 
