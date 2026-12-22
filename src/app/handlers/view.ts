@@ -212,12 +212,6 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     const side = a.side === 'left' || a.side === 'right' ? a.side : undefined
     return app.topWindow(id, side)
   },
-  'core.view/toggle-virtualize': (a, app) => {
-    const on = typeof a.on === 'boolean' ? a.on : !app.ed.virtualize
-    app.setVirtualize(on, typeof a.radius === 'number' ? a.radius : 12)
-    return true
-  },
-
   /* ---- 浮层 ---- */
   'core.command-palette/show': (_a, app) => {
     // 抬头不画：面板的头是输入框（`layer-input`），「命令面板 · 一切命令可搜…」这类

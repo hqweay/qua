@@ -62,3 +62,29 @@ test('reset 换一批行高（行集合变了）后旧状态不残留', () => {
   assert.equal(idx.get(0), 5)
   assert.equal(idx.prefix(2), 10)
 })
+
+test('append 末尾追加行高：前缀和与 find 与新表逐点一致（含跨过 2 的幂边界）', () => {
+  for (const [base, add] of [
+    [[10, 20, 30], [40, 50]],
+    [[10, 20, 30, 40], [50]],
+    [[10, 20, 30, 40, 50, 60, 70], [80, 90, 100, 110]],
+    [[30, 30], [30, 30, 30, 30, 30]],
+  ] as const) {
+    const idx = new RowHeightIndex(base)
+    idx.append(add)
+    const all = [...base, ...add]
+    const naive = new RowHeightIndex(all)
+    assert.equal(idx.count, all.length)
+    assert.equal(idx.total, naive.total)
+    for (let n = 0; n <= all.length; n++) assert.equal(idx.prefix(n), naive.prefix(n), `prefix(${n})`)
+    for (let y = 0; y < naive.total; y++) assert.equal(idx.find(y), naive.find(y), `find(${y})`)
+  }
+})
+
+test('append 吞掉非法值按 0 记，后续 set 仍正确', () => {
+  const idx = new RowHeightIndex([10, 20])
+  idx.append([0, Number.NaN, 30])
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((n) => idx.prefix(n)), [0, 10, 30, 30, 30, 60])
+  idx.set(3, 40)
+  assert.equal(idx.prefix(4), 70)
+})

@@ -25,8 +25,6 @@ import {
   journalDateLabel,
   locate,
   noteSourceCellsOf,
-  quoteTailIds,
-  sectionTailIds,
   refSourcesOf,
   statusIconOf,
   displayDeriveOf,
@@ -55,19 +53,31 @@ import {
   MATH_TYPE,
   coverConfigOf,
   isJournalBlock,
+  mountsAllowedFor,
+  DEFAULT_BLOCK_TYPE,
+  isPropDefBlock,
 } from '../../core/index.ts'
 import { type GroupHead } from '../../core/model/model.ts'
 import { nameRowHidden } from '../../core/relations/ref.ts'
 import { assetNameKindOf } from '../asset-views.ts'
-import { plainText } from '../../core/model/runs.ts'
+import { isEmptyContent, plainText } from '../../core/model/runs.ts'
 import { renderIcon } from '../icons.ts'
 import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
+import { needsRecenterWindow, windowAroundRow } from './virtual-window.ts'
 import { citeChipOf } from '../../core/views/cite-chip.ts'
 import { t } from '../../core/infra/msg.ts'
 import { appendTouchesExisting } from './append-guard.ts'
+import { LayoutEpoch } from './layout-epoch.ts'
+import {
+  JOURNAL_SECTION_GAP_H,
+  appendJournalSectionGaps,
+  journalSectionGaps,
+  type JournalSectionGaps,
+} from './journal-section.ts'
+import { appendRowMeta, rowMetaOf, sectionTailByRoot } from './row-meta.ts'
 import { assetRefView, assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, SHELL_SECTION_HEIGHT, fillBlockText, inlineBodyKind, isReadonlyBlock, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, rowMarkerMetaOf, visibleRowHeight } from './block-dom.ts'
 import { rowTagsEl, rowTxEl } from './row-dom.ts'
 import { coverRowHeightOf, previewCoverImageIn, type CoverDomHooks } from './cover-dom.ts'
 import { coverDisplayForView } from './cover-preview.ts'
@@ -87,6 +97,9 @@ import { tagHasFields, tagChipColor } from './field-affordance.ts'
  * 编辑岛一起被换掉（T226：镜像宿主行要原样保留、光标才留得住）。
  * 文本与普通属性由行内逐节点换，不靠整行换回。
  */
+/** 未量过的段尾挂载区按折叠摘要一行占位（24 顶距 + 6×2 内距 + 小字行；量到后换实测） */
+const SECTION_MOUNT_ESTIMATE_H = 56
+
 const ROW_CHROME_CLASSES = [
   'blk-cover',
   'blk-props-manage',
@@ -97,7 +110,39 @@ const ROW_CHROME_CLASSES = [
 ] as const
 
 export class RenderOps {
-  constructor(private readonly ed: BlockEditor) {}
+  private readonly epoch: LayoutEpoch
+  private readonly mountObserver: ResizeObserver | null
+  private readonly observedMountSlots = new Set<HTMLElement>()
+  /** 量到过的段尾挂载区高度（按段根 id）；窗口外段之间靠它共享几何。 */
+  private readonly mountHeights = new Map<string, number>()
+  /** 量到过的空天段高度（按 kind:date）；空天段不是行，但仍占几何。 */
+  private readonly shellHeights = new Map<string, number>()
+
+  constructor(private readonly ed: BlockEditor) {
+    this.epoch = new LayoutEpoch({
+      isActive: () => this.ed.virtualize && this.ed.layout === 'column',
+      widthSettled: (width) => this.applyWidthChange(width),
+      heightSettled: () => this.syncViewportHeight(),
+      measureOffscreen: () => this.measureOffscreenBatch(),
+    })
+    this.mountObserver =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver((entries) => {
+            let changed = false
+            for (const entry of entries) {
+              const slot = entry.target as HTMLElement
+              if (!slot.isConnected) continue
+              const sec = slot.parentElement
+              if (!sec || !sec.classList.contains('sec')) continue
+              const one = sec.dataset.shell
+                ? this.measureShellSec(sec)
+                : this.measureSectionMount(sec, slot)
+              if (one) changed = true
+            }
+            if (changed) this.refreshPlaceholderHeightsIfVirtual()
+          })
+  }
 
   /**
    * **可点导轨的祖先表**：`blockId → [祖先 id…]`（index = 层级 k）。
@@ -239,7 +284,8 @@ export class RenderOps {
       (r.listPath ?? []).join('.'),
       (this.ancestors.get(id) ?? []).join(','),
       this.quoteTails.has(id) ? 1 : 0,
-      this.tailRows.has(id) ? 1 : 0,
+      // `data-tail-row` 不进 key：它只是行的可覆写属性，`syncTailRowAttr` 就地改；
+      // 放进 key 会让「在新尾块后面建一块」把旧尾块整行重建（`.sec-mount` 也被搬走）。
       this.isSubjectRoot(r) ? 1 : 0,
       folded ? 1 : 0,
       bodyFolded ? 1 : 0,
@@ -260,7 +306,6 @@ export class RenderOps {
   }
 
   private noteRowMeta(r: VisibleRow): void {
-    if (this.ed.virtualize) return
     this.rowMeta.set(r.block.id, this.rowKey(r))
     this.rowRefs.set(r.block.id, { content: r.block.content, props: r.block.props, propsJson: this.propsJsonOf(r.block.props) })
   }
@@ -369,26 +414,82 @@ export class RenderOps {
     /** 行 id → 行下标（Fenwick 点更新与锚点定位用） */
     pos: Map<string, number>
     propsRev: number
+    layout: string
     index: RowHeightIndex
+    /** 段间留白记在段根行上（CSS 画在 `.sec`，虚拟化必须按行记账） */
+    sectionGaps: JournalSectionGaps
+    /** 段尾挂载区高度记在段尾行上（挂载面板接在段内容之后） */
+    mountsAllowed: boolean
+    tailOfRoot: Map<string, string>
+    rootOfTail: Map<string, string>
+    /** 空天段不是行：高度按定位记到目标行（其后的根行或最后一行）上 */
+    shells: readonly ShellCol[]
+    shellExtraByRow: Map<string, number>
+    shellTargets: Map<string, string>
   } | null = null
 
   private ensureHeightIndex(): NonNullable<RenderOps['heightIndex']> {
     const rows = this.ed.rows()
     const propsRev = this.ed.store.propsRevision
+    const layout = this.ed.layout
+    const mountsAllowed = mountsAllowedFor(this.ed.doc.roots)
+    const shells = this.ed.shells
     const c = this.heightIndex
-    if (c !== null && c.rows === rows && c.propsRev === propsRev) return c
+    if (
+      c !== null &&
+      c.rows === rows &&
+      c.propsRev === propsRev &&
+      c.layout === layout &&
+      c.mountsAllowed === mountsAllowed &&
+      (c.shells === shells || (c.shells.length === 0 && shells.length === 0))
+    ) {
+      return c
+    }
     /**
      * ⚠️ 建表是 **O(N) 一次性**（估算需要每行的块下行行数 ⇒ 整批 `belowOf`），
      *    但从此**不在换窗路径上**：滚动只做前缀和查询与窗口内实测的点更新。
      */
     const below = this.belowOf(rows.map((r) => r.block))
-    const values = rows.map((r) => this.rowHeight(r, below))
+    const sectionGaps: JournalSectionGaps =
+      layout === 'column' ? journalSectionGaps(rows) : { ids: new Set(), hasRoot: false }
+    const pos = new Map(rows.map((r, i) => [r.block.id, i]))
+    const tailOfRoot = sectionTailByRoot(rows)
+    const rootOfTail = new Map<string, string>()
+    if (mountsAllowed) for (const [root, tail] of tailOfRoot) rootOfTail.set(tail, root)
+    const shellExtraByRow = new Map<string, number>()
+    const shellTargets = new Map<string, string>()
+    const lastRowId = rows[rows.length - 1]?.block.id
+    for (const col of shells) {
+      const key = `${col.kind}:${col.date}`
+      const target = col.beforeRootId ?? lastRowId
+      if (!target || !pos.has(target)) continue
+      shellTargets.set(key, target)
+      shellExtraByRow.set(target, (shellExtraByRow.get(target) ?? 0) + this.shellHeightOf(key))
+    }
+    const values = rows.map((r) => {
+      const mountRoot = rootOfTail.get(r.block.id)
+      return this.rowHeight(
+        r,
+        below,
+        sectionGaps.ids.has(r.block.id),
+        mountRoot !== undefined ? this.mountHeightOf(mountRoot) : 0,
+        shellExtraByRow.get(r.block.id) ?? 0,
+      )
+    })
     this.probe.heightIndexBuilds++
     const entry = {
       rows,
-      pos: new Map(rows.map((r, i) => [r.block.id, i])),
+      pos,
       propsRev,
+      layout,
       index: new RowHeightIndex(values),
+      sectionGaps,
+      mountsAllowed,
+      tailOfRoot,
+      rootOfTail,
+      shells,
+      shellExtraByRow,
+      shellTargets,
     }
     this.heightIndex = entry
     return entry
@@ -398,7 +499,8 @@ export class RenderOps {
   measureRows(ids: Iterable<string>): void {
     const hi = this.heightIndex
     // 索引必须对得上**此刻**的行数组：换过代就先不动它（下一次 ensure 会重建并读到实测表）
-    const live = hi !== null && hi.rows === this.ed.rows() ? hi : null
+    const live =
+      hi !== null && hi.rows === this.ed.rows() && hi.layout === this.ed.layout ? hi : null
     for (const id of ids) {
       const el = this.ed.blockEl(id)
       if (!el) continue
@@ -410,7 +512,16 @@ export class RenderOps {
       const h = el.getBoundingClientRect().height
       this.heights.set(id, h)
       const i = live?.pos.get(id)
-      if (live && i !== undefined) live.index.set(i, h)
+      if (live && i !== undefined) {
+        const mountRoot = live.mountsAllowed ? live.rootOfTail.get(id) : undefined
+        live.index.set(
+          i,
+          h +
+            (live.sectionGaps.ids.has(id) ? JOURNAL_SECTION_GAP_H : 0) +
+            (mountRoot !== undefined ? this.mountHeightOf(mountRoot) : 0) +
+            (live.shellExtraByRow.get(id) ?? 0),
+        )
+      }
     }
   }
 
@@ -419,6 +530,185 @@ export class RenderOps {
     this.heights.invalidate(width)
     this.heightIndex = null
     this.measureQueueFor = null
+    this.mountHeights.clear()
+    this.shellHeights.clear()
+  }
+
+  /** 换虚拟化档前把当前全挂载 DOM 里量到的段尾挂载区高度带进新档 */
+  captureMountedSectionMounts(): void {
+    this.syncMountedSectionMounts()
+  }
+
+  private mountHeightOf(rootId: string): number {
+    return this.mountHeights.get(rootId) ?? SECTION_MOUNT_ESTIMATE_H
+  }
+
+  private setSectionMountHeight(rootId: string, height: number): boolean {
+    if (!Number.isFinite(height) || height < 0) return false
+    const had = this.mountHeights.has(rootId)
+    const old = had ? this.mountHeights.get(rootId)! : SECTION_MOUNT_ESTIMATE_H
+    if (had && Math.abs(old - height) < 0.25) return false
+    this.mountHeights.set(rootId, height)
+    const hi = this.heightIndex
+    if (!hi || !hi.mountsAllowed || !hi.tailOfRoot.has(rootId)) return false
+    const pos = hi.pos.get(hi.tailOfRoot.get(rootId)!)
+    if (pos === undefined) return false
+    const delta = height - old
+    if (delta !== 0) hi.index.set(pos, hi.index.get(pos) + delta)
+    return delta !== 0
+  }
+
+  private shellHeightOf(key: string): number {
+    return this.shellHeights.get(key) ?? SHELL_SECTION_HEIGHT
+  }
+
+  private setShellHeight(key: string, height: number): boolean {
+    if (!Number.isFinite(height) || height < 0) return false
+    const had = this.shellHeights.has(key)
+    const old = had ? this.shellHeights.get(key)! : SHELL_SECTION_HEIGHT
+    if (had && Math.abs(old - height) < 0.25) return false
+    this.shellHeights.set(key, height)
+    const hi = this.heightIndex
+    if (!hi) return false
+    const target = hi.shellTargets.get(key)
+    if (!target) return false
+    const pos = hi.pos.get(target)
+    if (pos === undefined) return false
+    const delta = height - old
+    if (delta !== 0) {
+      hi.shellExtraByRow.set(target, (hi.shellExtraByRow.get(target) ?? 0) + delta)
+      hi.index.set(pos, hi.index.get(pos) + delta)
+    }
+    return delta !== 0
+  }
+
+  private measureShellSec(sec: HTMLElement): boolean {
+    if (!sec.isConnected) return false
+    const date = sec.dataset.shell ?? ''
+    if (date === '') return false
+    const style = getComputedStyle(sec)
+    let height: number
+    if (style.display !== 'contents') {
+      const rect = sec.getBoundingClientRect()
+      height =
+        rect.height +
+        (parseFloat(style.marginTop) || 0) +
+        (parseFloat(style.marginBottom) || 0)
+    } else {
+      const children = [...sec.children].filter((c): c is HTMLElement => c instanceof HTMLElement)
+      if (children.length === 0) return false
+      height = Math.max(
+        0,
+        children[children.length - 1]!.getBoundingClientRect().bottom - children[0]!.getBoundingClientRect().top,
+      )
+    }
+    return this.setShellHeight(`${sec.dataset.shellKind ?? ''}:${date}`, Math.max(0, height))
+  }
+
+  /**
+   * 段尾挂载区是段的真实高度：从最后一个块行的底到槽底。
+   * 用相邻几何而不是量 `.sec` 总高：窗口切片从段中间开始时 `.sec` 是
+   * `display: contents`（矩形为 0），但槽仍是真实流内盒子。
+   */
+  private measureSectionMount(sec: HTMLElement, slot: HTMLElement): boolean {
+    if (!slot.isConnected) return false
+    const rootId = sec.dataset.sec || sec.dataset.secHost || ''
+    if (rootId === '') return false
+    let lastRow: HTMLElement | null = null
+    for (const child of sec.children) {
+      if (child instanceof HTMLElement && child.classList.contains('blk')) lastRow = child
+    }
+    if (!lastRow) return false
+    const height = Math.max(0, slot.getBoundingClientRect().bottom - lastRow.getBoundingClientRect().bottom)
+    return this.setSectionMountHeight(rootId, height)
+  }
+
+  private syncMountedSectionMounts(): void {
+    this.pruneMountSlotObservers()
+    let changed = false
+    for (const sec of this.ed.container.querySelectorAll<HTMLElement>(':scope > .sec')) {
+      if (sec.dataset.shell) {
+        if (this.measureShellSec(sec)) changed = true
+        continue
+      }
+      const slot = sec.querySelector<HTMLElement>(':scope > .sec-mount')
+      if (!slot) continue
+      if (this.measureSectionMount(sec, slot)) changed = true
+    }
+    if (changed) this.refreshPlaceholderHeightsIfVirtual()
+  }
+
+  private observeMountSlot(slot: HTMLElement): void {
+    if (!this.mountObserver || this.observedMountSlots.has(slot)) return
+    this.observedMountSlots.add(slot)
+    this.mountObserver.observe(slot)
+  }
+
+  private pruneMountSlotObservers(): void {
+    if (!this.mountObserver) return
+    for (const slot of [...this.observedMountSlots]) {
+      if (slot.isConnected) continue
+      this.mountObserver.unobserve(slot)
+      this.observedMountSlots.delete(slot)
+    }
+  }
+
+  private resetMountSlotObservers(): void {
+    if (!this.mountObserver) return
+    for (const slot of this.observedMountSlots) this.mountObserver.unobserve(slot)
+    this.observedMountSlots.clear()
+  }
+
+  private refreshPlaceholderHeightsIfVirtual(): void {
+    if (!this.ed.virtualize || this.ed.layout !== 'column' || this.heightIndex === null) return
+    this.refreshPlaceholderHeights()
+  }
+
+  noteViewportWidth(width: number): void {
+    this.epoch.noteWidth(width)
+  }
+
+  noteViewportHeight(): void {
+    this.epoch.noteHeight()
+  }
+
+  /** 编辑器卸载／切换虚拟化档时取消未提交的几何变化 */
+  cancelLayout(): void {
+    this.epoch.cancel()
+  }
+
+  /**
+   * 宽度落定后才重算几何：按像素重算会每帧 O(N) 重建高度索引并重建窗口 DOM。
+   * 这里只作废一次、重测当前已挂载行、刷新占位；窗口不够盖视口才换一次窗。
+   */
+  private applyWidthChange(width: number): void {
+    if (!this.ed.virtualize || this.ed.layout !== 'column' || !(width > 0)) return
+    this.invalidateHeights(width)
+    this.syncMountedSectionMounts()
+    if (!(this.ed.blankArea.clientHeight > 0)) return
+    this.measureRows(this.mounted)
+    this.refreshPlaceholderHeights()
+    this.syncWindowToViewport()
+    this.scheduleOffscreenMeasure()
+  }
+
+  /** 竖直伸缩不改行高，只确认窗口仍盖得住新的视口高度 */
+  private syncViewportHeight(): void {
+    if (!this.ed.virtualize || this.ed.layout !== 'column') return
+    if (this.heightIndex === null) {
+      this.measureRows(this.mounted)
+      this.refreshPlaceholderHeights()
+    }
+    this.syncWindowToViewport()
+    this.scheduleOffscreenMeasure()
+  }
+
+  /** 视口顶行贴到窗口边（或下方已不够一屏）时换一次窗，保持滚动位不动 */
+  private syncWindowToViewport(): void {
+    if (this.ed.deferWhileComposing()) return
+    const top = this.topRowId()
+    if (top === null || !this.needsRecenter(top)) return
+    this.ed.refreshWindow(top)
   }
 
   /**
@@ -433,16 +723,8 @@ export class RenderOps {
    * 分批（每批 `idleBatch` 行）＋ `requestIdleCallback`：万行文档不该在首帧后卡住。
    */
   private scheduleOffscreenMeasure(): void {
-    if (typeof requestIdleCallback === 'undefined') return
-    if (this.offscreenQueued) return
-    this.offscreenQueued = true
-    requestIdleCallback(() => {
-      this.offscreenQueued = false
-      this.measureOffscreenBatch()
-    })
+    this.epoch.scheduleOffscreen()
   }
-
-  private offscreenQueued = false
 
   /**
    * 离屏测量的**待量队列**：行集合换代时建一次（O(N)），之后每批只取游标处的一段。
@@ -468,7 +750,8 @@ export class RenderOps {
       this.measureQueueFor = rows
     }
     if (this.measureCursor >= this.measureQueue.length) return
-    const width = this.ed.blankArea.clientWidth
+    // 行宽由编辑器盒子决定；滚动容器还带左右内边距，拿它当宽度会系统性少折行
+    const width = this.ed.container.getBoundingClientRect().width
     if (width <= 0) return
     const host = document.createElement('div')
     /**
@@ -523,13 +806,22 @@ export class RenderOps {
     }
     document.body.appendChild(host)
     const hi = this.heightIndex
-    const live = hi !== null && hi.rows === rows ? hi : null
+    const live = hi !== null && hi.rows === rows && hi.layout === this.ed.layout ? hi : null
     for (const { id, el } of made) {
       const h = el.getBoundingClientRect().height
       this.heights.set(id, h)
       // 实测值点更新进前缀索引（O(log N)），占位随即可用前缀和重写
       const i = live?.pos.get(id)
-      if (live && i !== undefined) live.index.set(i, h)
+      if (live && i !== undefined) {
+        const mountRoot = live.mountsAllowed ? live.rootOfTail.get(id) : undefined
+        live.index.set(
+          i,
+          h +
+            (live.sectionGaps.ids.has(id) ? JOURNAL_SECTION_GAP_H : 0) +
+            (mountRoot !== undefined ? this.mountHeightOf(mountRoot) : 0) +
+            (live.shellExtraByRow.get(id) ?? 0),
+        )
+      }
     }
     host.remove()
     /**
@@ -703,6 +995,7 @@ export class RenderOps {
     // 占位重建：保留行先以空节点占位（占位决定它在段里的位置），随后原样换入
     const rows = this.ed.rows()
     const placeholders = new Map<string, HTMLElement>()
+    this.resetMountSlotObservers()
     this.ed.container.textContent = ''
     this.resetTopPools()
     this.ed.resetRowEls()
@@ -789,7 +1082,8 @@ export class RenderOps {
    * 或身份），调用方退回整页。判据全部是「旧行会不会因此变样」——变了就不该省。
    */
   appendRows(prevDoc: object, added: readonly VisibleRow[], roots: readonly Block[]): boolean {
-    if (this.ed.virtualize) return false
+    if (this.ed.virtualize) return this.appendRowsVirtual(prevDoc, added, roots)
+    this.markRenderSettling()
     if (this.renderedDoc !== prevDoc) return false
     if (this.foldSig() !== this.renderedFoldSig) return false
     if (this.eventsPresent() !== this.renderedWithEvents) return false
@@ -804,12 +1098,7 @@ export class RenderOps {
       addedIds.add(id)
     }
     if (appendTouchesExisting(this.ed.store.index, roots)) return false
-    const ancestorsAdd = ancestorsByBlockId(added)
-    const quoteAdd = quoteTailIds(added)
-    const tailAdd = sectionTailIds(added)
-    for (const [id, chain] of ancestorsAdd) this.ancestors.set(id, chain)
-    for (const id of quoteAdd) this.quoteTails.add(id)
-    for (const id of tailAdd) this.tailRows.add(id)
+    this.appendDerivedRows(added)
     this.renderRows(added)
     this.ancestorsRows = null
     this.winFrom = 0
@@ -828,6 +1117,101 @@ export class RenderOps {
     // 备注画层是叠加在全文上的：新行没带区间锚就不必重走全屏；带了才重画一次
     if (added.some((r) => (r.block.annos?.length ?? 0) > 0)) this.paintAnnoMarks()
     this.ed.events.mounted?.(roots.map((b) => b.id))
+    return true
+  }
+
+  /** 虚拟化下的追加：窗口里的行原样不动，只把新行记进高度索引并续上尾占位 */
+  private appendRowsVirtual(prevDoc: object, added: readonly VisibleRow[], roots: readonly Block[]): boolean {
+    this.markRenderSettling()
+    if (this.ed.layout !== 'column') return false
+    if (this.renderedDoc !== prevDoc) return false
+    if (this.foldSig() !== this.renderedFoldSig) return false
+    if (this.eventsPresent() !== this.renderedWithEvents) return false
+    if (this.ed.shells.length > 0) return false
+    if ((this.ed.doc.groupHeads?.length ?? 0) > 0) return false
+    if (added.length === 0) return false
+    const rows = this.ed.rows()
+    const oldCount = rows.length - added.length
+    if (oldCount < 0 || this.winTo <= 0 || this.winTo > oldCount) return false
+    for (let i = 0; i < added.length; i++) if (rows[oldCount + i] !== added[i]) return false
+    const addedIds = new Set<string>()
+    for (const r of added) {
+      const id = r.block.id
+      if (addedIds.has(id) || this.ed.blockEl(id)) return false
+      addedIds.add(id)
+    }
+    const touchesExisting = appendTouchesExisting(this.ed.store.index, roots)
+    this.appendDerivedRows(added)
+    const hi = this.heightIndex
+    if (
+      hi !== null &&
+      hi.rows.length === oldCount &&
+      hi.propsRev === this.ed.store.propsRevision &&
+      hi.layout === this.ed.layout &&
+      hi.mountsAllowed === mountsAllowedFor(this.ed.doc.roots) &&
+      hi.shells.length === 0
+    ) {
+      const below = this.belowOf(added.map((r) => r.block))
+      const addedGaps =
+        this.ed.layout === 'column' ? appendJournalSectionGaps(hi.sectionGaps, added) : new Set<string>()
+      const addedTails = sectionTailByRoot(added)
+      const addedRootByTail = new Map<string, string>()
+      if (hi.mountsAllowed) for (const [root, tail] of addedTails) addedRootByTail.set(tail, root)
+      hi.index.append(
+        added.map((r) => {
+          const mountRoot = addedRootByTail.get(r.block.id)
+          return this.rowHeight(
+            r,
+            below,
+            addedGaps.has(r.block.id),
+            mountRoot !== undefined ? this.mountHeightOf(mountRoot) : 0,
+          )
+        }),
+      )
+      for (const [root, tail] of addedTails) {
+        hi.tailOfRoot.set(root, tail)
+        if (hi.mountsAllowed) hi.rootOfTail.set(tail, root)
+      }
+      hi.rows = rows
+      hi.shells = this.ed.shells
+      for (let i = 0; i < added.length; i++) hi.pos.set(rows[oldCount + i]!.block.id, oldCount + i)
+    } else if (hi !== null) {
+      this.heightIndex = null
+    }
+    this.ancestorsRows = rows
+    this.renderedDoc = this.ed.doc
+    this.renderedFoldSig = this.foldSig()
+    this.renderedWithEvents = this.eventsPresent()
+    if (touchesExisting) {
+      this.ed.refreshWindow(this.topRowId() ?? undefined)
+      if (added.some((r) => (r.block.annos?.length ?? 0) > 0)) this.paintAnnoMarks()
+      return true
+    }
+    const heights = this.ensureHeightIndex()
+    const tailCount = rows.length - this.winTo
+    const tailH = Math.max(0, heights.index.total - heights.index.prefix(this.winTo))
+    let tailEl: HTMLElement | null = null
+    for (const child of this.ed.container.children) {
+      if (child instanceof HTMLElement && child.classList.contains('ph') && child.dataset.ph === 'tail') {
+        tailEl = child
+        break
+      }
+    }
+    if (tailCount > 0) {
+      if (tailEl === null) {
+        tailEl = this.placeholder(tailCount, 'tail', tailH)
+        this.ed.container.appendChild(tailEl)
+      } else {
+        tailEl.dataset.count = String(tailCount)
+        tailEl.style.height = `${tailH}px`
+      }
+    } else if (tailEl !== null) {
+      tailEl.remove()
+    }
+    this.syncTailRowAttr()
+    this.repaintOverlays()
+    if (added.some((r) => (r.block.annos?.length ?? 0) > 0)) this.paintAnnoMarks()
+    this.ed.events.mounted?.()
     return true
   }
 
@@ -863,25 +1247,34 @@ export class RenderOps {
    *   · 旧行不在 DOM 里（窗口化把它收走了等）⇒ 没有可保留的东西。
    */
   renderAllPreservingAnchor(anchorId: string | null): void {
-    if (!anchorId) {
+    /** 重画会清空容器，浏览器会把滚动位夹到 0；无锚点时至少按原 scrollTop 回去 */
+    const keepScroll = (): void => {
+      const area = this.ed.blankArea
+      const top = area.scrollTop
       this.renderAll()
+      if (area.scrollTop !== top) area.scrollTop = top
+    }
+    if (!anchorId) {
+      keepScroll()
       return
     }
     const loc = locate(this.ed.doc, anchorId)
     if (!loc) {
       if (inputSession.editor === this.ed) this.ed.events.focusSource?.(anchorId)
-      this.renderAll()
+      keepScroll()
       return
     }
     if (!this.anchorRowUnmoved(anchorId)) {
-      this.renderAll()
+      keepScroll()
       return
     }
     const oldEl = this.ed.blockEl(anchorId)
     if (!oldEl) {
-      this.renderAll()
+      keepScroll()
       return
     }
+    const area = this.ed.blankArea
+    const anchorTop = oldEl.getBoundingClientRect().top
     // 重画会把旧行从树上摘下来一瞬（`textContent = ''`）：焦点若在旧行里（里层编辑岛
     // 正在输入），那一刻就被Chrome交给 body，插回去也不会自己回来 —— 正在输入的表面
     // 不能因为别人的一次结构编辑丢焦点 ⇒ 记下来，插回后原样请回去。
@@ -893,6 +1286,7 @@ export class RenderOps {
     let keepFresh: HTMLElement | null = null
     try {
       this.renderAll()
+      if (!this.ed.blockEl(anchorId) && this.ed.virtualize) this.ed.applyWindow(anchorId)
       const fresh = this.ed.blockEl(anchorId)
       /**
        * **旧行只有在结构壳与新鲜行一致时才能换回**。
@@ -928,6 +1322,12 @@ export class RenderOps {
         const manageHost = keepFresh.querySelector<HTMLElement>(':scope > .blk-props-manage')
         if (manageHost && this.ed.events.manageProps) this.ed.embeds.attachManageProps(block, manageHost)
       }
+    }
+    // 清容器会把 scrollTop 夹到 0；按锚点行在视口里的纵向位置补回来（结构变化在它上方时也不漂）
+    const keptRow = this.ed.blockEl(anchorId)
+    if (keptRow) {
+      const delta = keptRow.getBoundingClientRect().top - anchorTop
+      if (delta !== 0) area.scrollTop += delta
     }
     // 旧行是原样换回的：光标标记与块选区漆层按换回后的 DOM 重打一遍
     this.repaintOverlays()
@@ -1000,6 +1400,7 @@ export class RenderOps {
      */
     if (this.ed.deferWhileComposing()) return
     this.probe.renderAllCalls++
+    this.markRenderSettling()
     /**
      * 常态布局先走 keyed 行对账：结构写入（增删行/段壳/组头）默认不碰未变行的 DOM。
      * 只有虚拟化窗口、重复行 id、筛选空态这些尚未接原语的形状才落回旧全量挂载。
@@ -1021,6 +1422,7 @@ export class RenderOps {
       this.rebuildWith(kept)
       return
     }
+    this.resetMountSlotObservers()
     this.ed.container.textContent = ''
     this.resetTopPools()
     this.ed.resetRowEls()
@@ -1031,6 +1433,9 @@ export class RenderOps {
     // 虚拟化只属单列流：row/grid 的段要完整的盒子才能当列用，窗口切片会把列切残
     if (this.ed.virtualize && this.ed.layout === 'column') {
       this.applyWindow()
+      this.renderedDoc = this.ed.doc
+      this.renderedFoldSig = this.foldSig()
+      this.renderedWithEvents = this.eventsPresent()
       if (this.ed.rows().length === 0 && this.ed.rowsAll().length > 0) this.paintFilterEmpty()
       return
     }
@@ -1141,9 +1546,10 @@ export class RenderOps {
      * O(全量行) 的祖先表重算一遍，等于把缓存省下的又花回去。
      */
     if (this.ancestorsRows === rows) return
-    this.ancestors = ancestorsByBlockId(rows)
-    this.quoteTails = quoteTailIds(rows)
-    this.tailRows = sectionTailIds(rows)
+    const meta = rowMetaOf(rows)
+    this.ancestors = meta.ancestors
+    this.quoteTails = meta.quoteTails
+    this.tailRows = meta.tailRows
     this.ancestorsRows = rows
   }
 
@@ -1157,6 +1563,10 @@ export class RenderOps {
       if (id !== '' && this.tailRows.has(id)) el.dataset.tailRow = '1'
       else delete el.dataset.tailRow
     }
+  }
+
+  private appendDerivedRows(added: readonly VisibleRow[]): void {
+    appendRowMeta({ ancestors: this.ancestors, quoteTails: this.quoteTails, tailRows: this.tailRows }, added)
   }
 
   /** 上次算祖先表用的是哪一份行数组（缓存身份） */
@@ -1197,12 +1607,13 @@ export class RenderOps {
    * 段尾挂载区槽：真实段与空天壳共用同一份 DOM 契约（类名、编辑岛标记、断开可编辑链）。
    * `tailRootId` 非空才挂段尾＋（空天壳没有真实段根，不该长出插入标记）。
    */
-  private makeMountSlot(tailRootId: string | null): HTMLElement {
+  private makeMountSlot(tailRootId: string | null, observe = true): HTMLElement {
     const slot = document.createElement('div')
     slot.className = 'sec-mount'
     if (tailRootId !== null && this.ed.allowInsertMarks) slot.appendChild(makeInsertMark(tailRootId, 'tail'))
     slot.dataset.editIsland = '1'
     slot.contentEditable = 'false'
+    if (observe) this.observeMountSlot(slot)
     return slot
   }
 
@@ -1246,13 +1657,15 @@ export class RenderOps {
    * 缺省布局下它是 `display: contents`（零几何影响），`row`/`grid` 才由 CSS 给它盒子。
    * 例外：单列流的日记段要一个盒子承载段间留白（样式层决定，装配层不区分）。
    * ⚠️ 虚拟化的窗口切片可能从段中间开始：那一段的 `.sec` 没有段根行，
-   *    `data-sec` 落空串——分割线与段边插入标记都依赖段根在场。
+   *    `data-sec` 落空串（分割线与段边插入标记依赖段根在场）；宿主 id 另记在
+   *    `data-sec-host` 上，段尾挂载区仍能按段根身份挂进去。
    *
    * **段尾空槽**（`.sec-mount`）：每段末尾留一个**空的** div，装配层把「块底的挂载区」
    * 挂进去。为什么空着而不是由这里建实例：渲染是纯的，实例的生命周期要有人管
    * （哪一段展开、哪个 tab 激活），那是装配层的知识。`view/` 只交代「这儿有个位置」。
-   * ⚠️ 只给 **`data-sec` 非空的段**发槽：窗口切片从段中间开始时那段没有段根行，
-   *    给它发槽就等于把挂载区挂到一个装配层认不出的段上（`data-sec` 是空串）。
+   * ⚠️ 窗口切片从段中间开始时那段没有段根行，不给段边插入标记（`.blk-insert`）；
+   *    但 `.sec-mount` 槽仍发：`data-sec-host` 让装配层认得出宿主，段尾挂载区不会
+   *    在滚到段尾时凭空消失。
    * ⚠️ 最后一段只有在**它完整**时才发槽（`tailComplete`）：虚拟化窗口的下边界可能切在
    *    段中间，那时这一段还在往下长，槽会被后一行挤到中间去。
 
@@ -1342,12 +1755,13 @@ export class RenderOps {
     const below = this.belowOf(blocks, derive)
     // 「这一屏只有一块」是整批的事实：在循环外算一次，别每行走一遍树
     let sec: HTMLElement | null = null
-    /** 给上一段收尾：追加那个空槽（只给有段根的行段） */
+    /** 给上一段收尾：追加那个空槽（段根不在窗口里的切片用 `data-sec-host` 认宿主） */
     const closeSec = (): void => {
       const secId = sec?.dataset.sec ?? ''
-      if (!sec || secId === '') return
+      const hostId = secId || (sec?.dataset.secHost ?? '')
+      if (!sec || hostId === '') return
       // 空槽契约（编辑岛标记 / 断开可编辑链 / 段尾＋）与空天壳共用 makeMountSlot
-      sec.appendChild(this.makeMountSlot(secId))
+      sec.appendChild(this.makeMountSlot(secId !== '' ? secId : null))
     }
     const groupHeads = this.ed.doc.groupHeads ?? []
     for (const r of rows) {
@@ -1363,6 +1777,10 @@ export class RenderOps {
         sec = document.createElement('div')
         sec.className = 'sec'
         sec.dataset.sec = r.depth === 0 ? r.block.id : ''
+        if (r.depth > 0) {
+          const rootId = this.ancestors.get(r.block.id)?.[0] ?? ''
+          if (rootId !== '') sec.dataset.secHost = rootId
+        }
         this.ed.container.appendChild(sec)
       }
       const rowEl = this.makeBlockEl(r, gutters.get(r.block.id), below.get(r.block.id))
@@ -1375,8 +1793,11 @@ export class RenderOps {
     for (const head of groupHeads) if (head.beforeRootId === '') this.ed.container.appendChild(this.makeGroupHead(head))
     if (tailComplete) closeSec()
     // 尾部空天段（单日空白/回收站、复盘缺天、日记流里被引用但还没物化的天）都追加在末尾；
-    // 有后继根的壳已在上面「新的一段之前」按 beforeRootId 插好了
-    for (const col of this.ed.shells) if (col.beforeRootId === null) this.ed.container.appendChild(this.makeShellSec(col))
+    // 有后继根的壳已在上面「新的一段之前」按 beforeRootId 插好了。窗口切片没到文档尾时
+    // 不挂尾部壳：它们位于未挂载行的后面，高度由尾占位吃下。
+    if (tailComplete) {
+      for (const col of this.ed.shells) if (col.beforeRootId === null) this.ed.container.appendChild(this.makeShellSec(col))
+    }
     // ⚠️ 实测高**不在这里记**：虚拟化路径必走 `applyWindow`（它在挂完头尾占位后量一次，
     //    那才是「整窗都在 DOM 里」的时刻）；非虚拟路径根本不用占位。在这里再量一遍
     //    等于每窗两次强制布局。
@@ -1440,8 +1861,24 @@ export class RenderOps {
       this.renderAll()
       return
     }
+    /**
+     * 打字只改正文：不再为这一行造一份新 DOM 再搬回来。`.tx`、`.blk-flow`、
+     * `.left`（折叠三角）、行首 `.blk-insert`（标题气口）全部原节点保留，只把
+     * `.tx` 里的文本/run 与内容派生属性（占位、静默块标）更新到新值。
+     * 造新行会让指针下的 hover 目标被摘下，CSS 过渡从头播一遍——就是图标闪烁。
+     */
+    if (keepGutter && this.patchRowText(el, row)) {
+      el.dataset.rev = String(this.ed.store.revision)
+      this.forgetHeight(id)
+      if (this.ed.virtualize) this.measureRows([id])
+      this.syncTailRowAttr()
+      this.repaintOverlays()
+      this.noteRowMeta(row)
+      return
+    }
     // 单行重画也是「一批」：gutter 与块下行共用一份扫库结果
     const derive = this.deriveOf()
+    this.markRenderSettling()
     this.ed.embeds.disposeRow(id)
     const nextEl = this.makeBlockEl(
       row,
@@ -1491,9 +1928,33 @@ export class RenderOps {
    */
   reconcileRows(): boolean {
     if (this.ed.deferWhileComposing()) return true
-    if (this.ed.virtualize) return false
+    this.markRenderSettling()
     const rows = this.ed.rows()
     const rowsAll = this.ed.rowsAll()
+    /**
+     * 虚拟化窗口平时一次只挂一窗行，按全量行做对账会把它拉回全挂载。唯一能走
+     * 增量的是**窗口本来就覆盖全部可见行**（短文/单日）：此时没有头尾占位，
+     * DOM 形状与普通全挂载一致；把「在新尾块后建一块」「首字符建块」这类增长
+     * 控制在 1 行以内，其余形状（换页、长文插入）仍退回 `applyWindow` 换窗。
+     * 把已挂着的行（含 `.sec-mount`／`.blk-insert`／`.fold`）原样留下，不整片重建。
+     */
+    if (this.ed.virtualize) {
+      if (this.ed.layout !== 'column' || this.winFrom !== 0) return false
+      const mounted = this.ed.ownRowEls().length
+      if (rows.length < mounted || rows.length > mounted + 1) return false
+      for (const child of this.ed.container.children) {
+        if (child instanceof HTMLElement && child.classList.contains('ph')) return false
+      }
+      if (this.renderedDoc !== this.ed.doc) return false
+      const heights = this.ensureHeightIndex()
+      const anchorId = this.ed.sel?.aBlock ?? rows[0]?.block.id
+      const anchor = anchorId !== undefined ? (this.ed.rowPosition(anchorId) ?? 0) : 0
+      const coversAll = windowAroundRow(heights.index, anchor, {
+        viewport: this.ed.blankArea.clientHeight,
+        radius: this.ed.radius,
+      })
+      if (coversAll.from !== 0 || coversAll.to < rows.length) return false
+    }
     // 筛选空态是独立于行的 chrome，仍由整页那条路画。
     if (rows.length === 0 && rowsAll.length > 0) return false
     const oldRows = this.ed.ownRowEls()
@@ -1534,10 +1995,17 @@ export class RenderOps {
       else {
         const propsNow = this.propsJsonOf(r.block.props)
         if (ref.content !== r.block.content || ref.props !== r.block.props || ref.propsJson !== propsNow) {
-          propsSame = ref.propsJson === propsNow
-          const hadBody = oldEl.querySelector(':scope > .blk-view-body') !== null
-          // 与 renderBlock 同一判据：身体有无翻转要重造整行，不能只换正文。
-          mode = propsSame && !(hasLiveChildren(r.block) && hadBody === r.hasChildren) ? 'refresh' : 'replace'
+          const contentOnly =
+            ref.content !== r.block.content && ref.props === r.block.props && ref.propsJson === propsNow
+          if (contentOnly && this.patchRowText(oldEl, r)) {
+            this.forgetHeight(id)
+            mode = 'keep'
+          } else {
+            propsSame = ref.propsJson === propsNow
+            const hadBody = oldEl.querySelector(':scope > .blk-view-body') !== null
+            // 与 renderBlock 同一判据：身体有无翻转要重造整行，不能只换正文。
+            mode = propsSame && !(hasLiveChildren(r.block) && hadBody === r.hasChildren) ? 'refresh' : 'replace'
+          }
         }
       }
       plans.push({ r, id, key, mode, oldEl, propsSame })
@@ -1656,6 +2124,7 @@ export class RenderOps {
     for (const head of groupHeads) if (head.beforeRootId === '') pushHead(head)
     for (const col of this.ed.shells) if (col.beforeRootId === null) pushShell(col)
     syncChildren(this.ed.container, top)
+    this.pruneMountSlotObservers()
     this.secPool.retain(liveSec)
     this.shellPool.retain(liveShell)
     this.headPool.retain(liveHead)
@@ -1684,12 +2153,80 @@ export class RenderOps {
     this.repaintOverlays()
     this.ed.events.mounted?.()
     this.paintAnnoMarks()
+    if (this.ed.virtualize) {
+      // 窗口内实测高回填缓存；行集换代后前缀索引丢弃，下一次查询按新 rows 重建
+      this.measureRows(this.mounted)
+      this.heightIndex = null
+      this.syncMountedSectionMounts()
+    }
+    return true
+  }
+
+  /**
+   * **只改正文时的原地补丁**：不造新行、不换 `.tx` 本身，只更新正文节点与两个
+   * 内容派生属性（空块占位、静默块标）。返回 `false` ＝ 这种块不接这条快路，
+   * 调用方退回重建（非纯文本骨架、只读/定义行、引述头等）。
+   *
+   * 为什么限定默认类型的可写行：这些行的 DOM 骨架只由行结构决定，正文变化不会
+   * 改变身体/管理档/别名头；其余类型的占位与身体可见性分支更多，交给完整渲染。
+   */
+  private patchRowText(el: HTMLElement, r: VisibleRow): boolean {
+    const b = r.block
+    if (blockTypeOf(b) !== DEFAULT_BLOCK_TYPE || isReadonlyBlock(b) || isPropDefBlock(b)) return false
+    if (el.dataset.quoteHead !== undefined || el.dataset.quoteLine !== undefined) return false
+    const tx = rowTxEl(el)
+    if (!tx) return false
+    const find = (id: string) => this.ed.store.find(id)
+    const next = b.content
+    const only = next.length === 1 ? next[0] : undefined
+    const plain = only && only.t === 'text' && only.marks === undefined && only.v !== '' ? only.v : null
+    if (plain !== null && tx.childNodes.length === 1 && tx.firstChild?.nodeType === Node.TEXT_NODE) {
+      const text = tx.firstChild as Text
+      if (text.nodeValue !== plain) text.nodeValue = plain
+    } else {
+      const refMetaCache = new Map<string, Pick<RefView, 'fields' | 'statusIcon'> | undefined>()
+      const refMeta = (id: string): Pick<RefView, 'fields' | 'statusIcon'> | undefined => {
+        if (!refMetaCache.has(id)) refMetaCache.set(id, this.refMetaOf(id))
+        return refMetaCache.get(id)
+      }
+      fillBlockText(
+        tx,
+        b,
+        find,
+        this.ed.events.assetView ?? assetViewOf,
+        this.ed.events.onAssetError ?? markAssetMissing,
+        refMeta,
+      )
+    }
+    if (isEmptyContent(b.content)) {
+      if (
+        this.ed.presentation === 'document' &&
+        r.depth === 0 &&
+        el.dataset.alias !== '1' &&
+        el.dataset.quoteHead === undefined
+      ) {
+        if (tx.dataset.ph === undefined) tx.dataset.ph = t('ui.doc.untitled')
+      } else {
+        delete tx.dataset.ph
+      }
+    } else {
+      delete tx.dataset.ph
+      delete tx.dataset.phReadonly
+    }
+    const meta = rowMarkerMetaOf(b, r, this.ed.headingOffset, find)
+    if (meta.markerQuiet) el.dataset.markerQuiet = '1'
+    else delete el.dataset.markerQuiet
     return true
   }
 
   /**
    * 内容变而外观没变时，把 `nextEl` 的正文与身体就地搬进 `el`：`.left`（折叠三角、
    * 块标）保持同一个节点，不被摘下来重装；`el` 自己也不离档。
+   *
+   * 子节点按**槽位/同形**对账，不整排重装：`.blk-insert`（标题气口）、`.rails`、
+   * `.rail-self`、`.blk-flow`（含 `.tx`）等未变节点原样留用；`.tx` 即使正文变了
+   * 也保留节点本身，只换/改里面的 run；身体宿主例外（makeBlockEl 已把缓存实例
+   * 搬进新宿主，必须接新宿主）。
    */
   private adoptRowContent(el: HTMLElement, nextEl: HTMLElement): void {
     /**
@@ -1705,19 +2242,131 @@ export class RenderOps {
       if (a.name === 'class') continue
       if (el.getAttribute(a.name) !== a.value) el.setAttribute(a.name, a.value)
     }
-    const kept = el.querySelector<HTMLElement>(':scope > .left')
-    const nextLeft = nextEl.querySelector<HTMLElement>(':scope > .left')
-    const seq = [...nextEl.childNodes]
-    const at = kept && nextLeft ? seq.indexOf(nextLeft) : -1
-    if (kept && at >= 0) {
-      seq[at] = kept
-      for (const c of [...el.childNodes]) if (c !== kept) c.remove()
-      for (const c of seq.slice(0, at)) el.insertBefore(c, kept)
-      for (const c of seq.slice(at + 1)) el.appendChild(c)
-    } else {
-      for (const c of [...el.childNodes]) c.remove()
-      for (const c of seq) el.appendChild(c)
+    const bodyHost = (node: Element): boolean => {
+      const c = node.classList
+      return (
+        c.contains('blk-view-body') ||
+        c.contains('blk-embed-body') ||
+        c.contains('blk-code-host') ||
+        c.contains('blk-math-body') ||
+        c.contains('blk-asset-body') ||
+        c.contains('blk-props-manage') ||
+        c.contains('blk-props-line') ||
+        c.contains('blk-cover')
+      )
     }
+    const sigOf = (n: Node): string => {
+      if (n.nodeType === Node.TEXT_NODE) return '#text'
+      if (n instanceof Element) return `${n.tagName}|${n.className}`
+      return `#${n.nodeType}`
+    }
+    const syncAttrs = (oldNode: Element, nextNode: Element): void => {
+      for (const a of [...oldNode.attributes]) {
+        if (!nextNode.hasAttribute(a.name)) oldNode.removeAttribute(a.name)
+      }
+      for (const a of [...nextNode.attributes]) {
+        if (oldNode.getAttribute(a.name) !== a.value) oldNode.setAttribute(a.name, a.value)
+      }
+    }
+    const adaptFlow = (oldFlow: HTMLElement, nextFlow: HTMLElement): HTMLElement => {
+      syncAttrs(oldFlow, nextFlow)
+      const oldKids = [...oldFlow.childNodes]
+      const used = new Set<Node>()
+      const oldTx = oldFlow.querySelector<HTMLElement>(':scope > .tx')
+      const nextTx = nextFlow.querySelector<HTMLElement>(':scope > .tx')
+      const out: Node[] = []
+      for (const n of [...nextFlow.childNodes]) {
+        if (nextTx !== null && n === nextTx && oldTx !== null) {
+          syncAttrs(oldTx, nextTx)
+          if (
+            oldTx.childNodes.length === 1 &&
+            nextTx.childNodes.length === 1 &&
+            oldTx.firstChild?.nodeType === Node.TEXT_NODE &&
+            nextTx.firstChild?.nodeType === Node.TEXT_NODE
+          ) {
+            const a = oldTx.firstChild as Text
+            const b = nextTx.firstChild as Text
+            if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue
+          } else {
+            while (oldTx.firstChild) oldTx.removeChild(oldTx.firstChild)
+            while (nextTx.firstChild) oldTx.appendChild(nextTx.firstChild)
+          }
+          used.add(oldTx)
+          out.push(oldTx)
+          continue
+        }
+        const sig = sigOf(n)
+        const hit = oldKids.find((x) => {
+          if (used.has(x) || sigOf(x) !== sig) return false
+          if (x.nodeType === Node.TEXT_NODE && n.nodeType === Node.TEXT_NODE) {
+            return (x as Text).nodeValue === (n as Text).nodeValue
+          }
+          return x instanceof HTMLElement && n instanceof HTMLElement && x.outerHTML === n.outerHTML
+        })
+        if (hit) {
+          used.add(hit)
+          out.push(hit)
+        } else out.push(n)
+      }
+      syncChildren(oldFlow, out)
+      return oldFlow
+    }
+    const oldNodes = [...el.childNodes]
+    const oldBySig = new Map<string, Node[]>()
+    for (const n of oldNodes) {
+      const sig = sigOf(n)
+      const arr = oldBySig.get(sig)
+      if (arr) arr.push(n)
+      else oldBySig.set(sig, [n])
+    }
+    const usedOld = new Set<Node>()
+    const takeOld = (sig: string, same: (old: Node) => boolean): Node | null => {
+      const arr = oldBySig.get(sig)
+      if (!arr) return null
+      for (const n of arr) {
+        if (usedOld.has(n) || !same(n)) continue
+        usedOld.add(n)
+        return n
+      }
+      return null
+    }
+    const desired: Node[] = []
+    const oldLeft = el.querySelector<HTMLElement>(':scope > .left')
+    const oldFlow = el.querySelector<HTMLElement>(':scope > .blk-flow')
+    for (const n of [...nextEl.childNodes]) {
+      if (!(n instanceof HTMLElement)) {
+        const hit = takeOld(sigOf(n), (o) =>
+          o.nodeType === Node.TEXT_NODE && n.nodeType === Node.TEXT_NODE
+            ? (o as Text).nodeValue === (n as Text).nodeValue
+            : false,
+        )
+        desired.push(hit ?? n)
+        continue
+      }
+      if (n.classList.contains('left')) {
+        if (oldLeft && !usedOld.has(oldLeft)) {
+          usedOld.add(oldLeft)
+          desired.push(oldLeft)
+        } else desired.push(n)
+        continue
+      }
+      if (n.classList.contains('blk-flow')) {
+        if (oldFlow && !usedOld.has(oldFlow)) {
+          usedOld.add(oldFlow)
+          desired.push(adaptFlow(oldFlow, n))
+        } else desired.push(n)
+        continue
+      }
+      // 身体宿主由 makeBlockEl 重新挂过（缓存实例已搬进新宿主）：必须接新宿主
+      if (bodyHost(n)) {
+        desired.push(n)
+        continue
+      }
+      const sig = sigOf(n)
+      const hit = takeOld(sig, (o) => o instanceof HTMLElement && o.outerHTML === n.outerHTML)
+      desired.push(hit ?? n)
+    }
+    syncChildren(el, desired)
     el.dataset.rev = nextEl.dataset.rev ?? ''
   }
 
@@ -2121,7 +2770,13 @@ export class RenderOps {
     this.annoPaintQueued = true
     requestAnimationFrame(() => {
       this.annoPaintQueued = false
-      if (this.ed.deferWhileComposing()) return
+      /**
+       * **这里只问「能不能画」，不能记一笔延迟重排**：备注画层只是叠在行上的
+       * 一层漆，组合期跳过它不需要在组合结束后重做整屏 DOM（`deferWhileComposing`
+       * 的欠账会让 reloader 在组合结束 200ms 后 `reloadFromStore → renderAll`）。
+       * 组合结束时会由 `noteComposition` 主动再排一次这一笔（见 editor.ts）。
+       */
+      if (this.ed.composingNow()) return
       this.paintAnnoMarks()
     })
   }
@@ -2129,6 +2784,50 @@ export class RenderOps {
   /** 当前窗口盖住的行区间（`renderAll` 的非虚拟路径是整段） */
   private winFrom = 0
   private winTo = 0
+
+  /**
+   * **渲染落定期**：这一拍正在换 DOM 时标在编辑器容器上，届时 CSS 对所有后代
+   * 关掉过渡。理由：新挂出的节点若正好落在指针下，浏览器会把 `:hover` 的
+   * `opacity 0 → 0.6` 当作一次状态变化播放——节点本来是带着 hover 状态出生的，
+   * 不该淡入一次（后退/前进/新建块时整片图标「闪一下」就是它）。
+   *
+   * 只关这一拍，两帧后摘掉；节点存活之后的真实 hover 过渡不受影响。用 token
+   * 而不是定时器：渲染密集时每次重排都刷新起点，不会在两次重排之间过早放开。
+   */
+  private settleToken = 0
+  private settleQueued = false
+  private markRenderSettling(): void {
+    const container = this.ed.container
+    container.dataset.renderSettling = '1'
+    const token = ++this.settleToken
+    if (this.settleQueued) return
+    if (typeof requestAnimationFrame === 'undefined') {
+      delete container.dataset.renderSettling
+      return
+    }
+    this.settleQueued = true
+    const raf = (fn: FrameRequestCallback): void => {
+      requestAnimationFrame(fn)
+    }
+    const step = (phase: number, seen: number): void => {
+      raf(() => {
+        if (!this.settleQueued) return
+        const cur = this.settleToken
+        // 刚又有一次渲染 ⇒ 从头保证这一版 DOM 至少带着「无过渡」错开一帧
+        if (cur !== seen) {
+          step(0, cur)
+          return
+        }
+        if (phase < 1) {
+          step(phase + 1, seen)
+          return
+        }
+        this.settleQueued = false
+        delete container.dataset.renderSettling
+      })
+    }
+    step(0, token)
+  }
 
   /**
    * **这一行是不是单主体屏的根行**（`focusRootOf` 是唯一判据：装载形状只有一个根）。
@@ -2203,7 +2902,13 @@ export class RenderOps {
    * 「拖滚动条跨过一整窗」之后换窗会跳几行。所以把原先在 `applyWindow` 里的局部
    * 闭包提出来，两边都调它。
    */
-  private rowHeight(r: VisibleRow, below: Map<string, BelowFields> | undefined): number {
+  private rowHeight(
+    r: VisibleRow,
+    below: Map<string, BelowFields> | undefined,
+    sectionGap = false,
+    mountExtra = 0,
+    rowExtra = 0,
+  ): number {
     const propsRows = (id: string, data: BelowFields | undefined): number => {
       if (!this.ed.events.propsLine || !this.ed.events.propsRows || !data) return 0
       return this.ed.events.propsRows(id, data)
@@ -2219,7 +2924,7 @@ export class RenderOps {
      * 而这一行挂载过就说明它的真实高已知——没有理由再猜。
      * 实测值是**整行高**（头／属性行／折行都已包含），所以直接返回，不再叠加。
      */
-    return this.heights.heightOf(r.block.id, () =>
+    const height = this.heights.heightOf(r.block.id, () =>
       visibleRowHeight(
       r.block,
       this.extraHeads(r),
@@ -2250,14 +2955,21 @@ export class RenderOps {
       this.isSubjectRoot(r),
       ),
     )
+    return height + (sectionGap ? JOURNAL_SECTION_GAP_H : 0) + mountExtra + rowExtra
   }
 
   /** 这一行是不是已经贴着窗口边（虚拟化的滚动联动据此决定换不换窗） */
-  needsRecenter(blockId: string, slack: number): boolean {
+  needsRecenter(blockId: string): boolean {
     // 行下标查表（O(1)）：滚动事件里每次都问，`rows().findIndex` 是 O(全量行)
     const i = this.ed.rowPosition(blockId)
     if (i === undefined) return false
-    return i < this.winFrom + slack || i >= this.winTo - slack
+    const heights = this.ensureHeightIndex()
+    return needsRecenterWindow(
+      heights.index,
+      i,
+      { from: this.winFrom, to: this.winTo },
+      { viewport: this.ed.blankArea.clientHeight, radius: this.ed.radius },
+    )
   }
 
   /**
@@ -2298,7 +3010,7 @@ export class RenderOps {
     return rows[heights.index.find(y)]?.block.id ?? rows[rows.length - 1]?.block.id ?? null
   }
 
-  /** 窗口化挂载：只挂「光标所在行 ± radius」（**以可见行计**，折叠的子树本来就不在窗口里） */
+  /** 窗口化挂载：围绕锚点按视口高度成窗，同时保证上下不少于 radius 行 */
   applyWindow(centerId?: string): void {
     /**
      * ⚠️ **组合期不重算窗口**（见 `deferWhileComposing`）。
@@ -2307,6 +3019,7 @@ export class RenderOps {
      *    那一下就把输入法的组合锚点摘掉了。
      */
     if (this.ed.deferWhileComposing()) return
+    this.markRenderSettling()
     const t0 = performance.now()
     const rows = this.ed.rows()
     this.probe.applyWindowCalls++
@@ -2314,12 +3027,16 @@ export class RenderOps {
     // 行下标走行位置表（O(1)），不再每次换窗把可见行扫一遍找中心
     let ci = cid !== undefined ? (this.ed.rowPosition(cid) ?? 0) : 0
     if (ci < 0 || ci >= rows.length) ci = 0
-    const from = Math.max(0, ci - this.ed.radius)
-    const to = Math.min(rows.length, ci + this.ed.radius + 1)
+    const heights = this.ensureHeightIndex()
+    const { from, to } = windowAroundRow(heights.index, ci, {
+      viewport: this.ed.blankArea.clientHeight,
+      radius: this.ed.radius,
+    })
     // 这一笔真正处理的行数：窗口切片（头/尾只是 O(log N) 前缀查询，不按行算）
     this.probe.applyWindowRows += to - from
     this.ed.embeds.disposeAll()
     this.resetTopPools()
+    this.resetMountSlotObservers()
     this.ed.container.textContent = ''
     this.ed.resetRowEls()
     this.mounted.clear()
@@ -2339,7 +3056,6 @@ export class RenderOps {
      * 头/尾占位的高度来自**前缀索引**：建表是一次性的（见 `ensureHeightIndex`），
      * 换窗本身只付 O(log N) 的前缀查询——不再对全量行 `slice().reduce()`。
      */
-    const heights = this.ensureHeightIndex()
     const headH = heights.index.prefix(from)
     const tailH = heights.index.total - heights.index.prefix(to)
     /** 换窗判据要读「现在窗口盖住哪一段」 */
@@ -2381,7 +3097,11 @@ export class RenderOps {
     this.scheduleOffscreenMeasure()
     this.syncTailRowAttr()
     this.repaintOverlays()
+    this.renderedDoc = this.ed.doc
+    this.renderedFoldSig = this.foldSig()
+    this.renderedWithEvents = this.eventsPresent()
     this.ed.events.mounted?.()
+    this.syncMountedSectionMounts()
     this.probe.applyWindowMs += performance.now() - t0
   }
 
@@ -2417,8 +3137,8 @@ export class RenderOps {
     d.dataset.ph = which
     d.dataset.count = String(count)
     d.contentEditable = 'false'
+    d.setAttribute('aria-hidden', 'true')
     d.style.height = `${height}px`
-    d.textContent = t('ui.virt.placeholder', { count })
     return d
   }
 
@@ -2428,5 +3148,10 @@ export class RenderOps {
     this.annoSpans = new Map()
     clearHits(this.annoKey)
     clearHits(this.annoHotKey)
+  }
+
+  disposeMountObserver(): void {
+    this.resetMountSlotObservers()
+    this.mountObserver?.disconnect()
   }
 }

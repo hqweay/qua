@@ -210,8 +210,6 @@ export interface Prefs {
   pageMode: PageMode
   /** 三槽的开关与宽度；入口条已作废 */
   dock: DockPrefs
-  virtualize: boolean
-  radius: number
   /** 角标默认展开？ */
   badgeOpen: boolean
   /**
@@ -558,8 +556,6 @@ export const DEFAULT_PREFS: Prefs = {
   mountGroups: {},
   pageMode: 'outline',
   dock: DEFAULT_DOCK,
-  virtualize: false,
-  radius: 12,
   badgeOpen: false,
   debugOverlay: false,
   updatesAuto: true,

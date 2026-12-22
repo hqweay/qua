@@ -478,6 +478,14 @@ const SPEC_MENTIONS: QuerySpec = { where: { all: [{ text: '$self' }, { not: { re
  * 这是**规范序**（没拖过时的默认）。拖过的顺序住 `_mounts`（宿主那一格 tab 列表）：
  * 派生栏也是那条列表里的项，见 `mountEntriesOf` 的合并规则。
  */
+/**
+ * 哪些屏允许段尾挂载区：单根（页／zoom／单日）或整屏都是日记的流。
+ * 装配层与虚拟化高度估算共用这一条——两份判据会在「查询结果列表」上分叉。
+ */
+export function mountsAllowedFor(roots: readonly Block[]): boolean {
+  return roots.length <= 1 || roots.every((r) => isJournal(r))
+}
+
 export function derivedEntriesOf(host: Block): Extract<MountEntry, { kind: 'derived' }>[] {
   const out: Extract<MountEntry, { kind: 'derived' }>[] = []
   // 属性定义页的**主视图**：谁在用这一条声明（含声明了没填的块）。全 kind 通用

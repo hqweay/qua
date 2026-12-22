@@ -8118,20 +8118,66 @@ await check('T12 空态 / 稀疏态 / 降级态都能看（超长块与全英文
   return `空态 1 空块＋提示；稀疏态 1 页（页名＋1 行）；降级态最长块 ${longest} 字，无横向溢出`
 })
 
-await check('T13 虚拟化：窗口外的块不挂 DOM（角标能看到 DOM 节点数 < 块数）', async () => {
+await check('T13 虚拟化：DOM 有界且窗口按视口高度覆盖（占位不进入视口）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
+  await page.evaluate(() => {
+    const active = window.__qua.snapshot().activeId
+    window.__qua.forceForest((forest) => {
+      const flat = []
+      const walk = (bs) => {
+        for (const b of bs) {
+          flat.push(b)
+          walk(b.children)
+        }
+      }
+      walk(forest)
+      const host = flat.find((b) => b.id === active) ?? flat[0]
+      if (!host) return
+      for (let i = 0; i < 120; i++) {
+        host.children.push({
+          id: `b1${String(i + 1).padStart(30, '0')}`,
+          content: [{ t: 'text', v: `虚拟化简档 ${i}` }],
+          children: [],
+          created: 1,
+          modified: 1,
+          props: {},
+        })
+      }
+    })
+  })
+  await page.waitForTimeout(200)
   await page.evaluate(() => window.__qua.setVirtualize(true, 3))
+  await page.waitForTimeout(100)
   const v = await snap(page)
   assert(v.domBlocks < v.blocks, `虚拟化下 DOM 块应少于块数：${v.domBlocks} / ${v.blocks}`)
-  assert(v.domBlocks <= 7, `半径 3 大约只挂 7 行：${v.domBlocks}`)
   const placeholders = await page.locator('.ph').count()
   assert(placeholders >= 1, '窗口外应该有占位 div')
+  const readViewport = () =>
+    page.evaluate(() => {
+      const area = document.getElementById('scroll').getBoundingClientRect()
+      const inViewport = (r) => r.height > 0 && r.bottom > area.top + 1 && r.top < area.bottom - 1
+      const phInView = [...document.querySelectorAll('#editor .ph')].some((el) => inViewport(el.getBoundingClientRect()))
+      const rowsInView = [...document.querySelectorAll('#editor .blk[data-block-id]')].filter((el) =>
+        inViewport(el.getBoundingClientRect()),
+      ).length
+      return { phInView, rowsInView }
+    })
+  const top = await readViewport()
+  assert(!top.phInView, `窗口应按视口高度覆盖，占位不得进入视口：${JSON.stringify(top)}`)
+  assert(top.rowsInView > 0, `视口内应有已挂载的行：${JSON.stringify(top)}`)
+  await page.evaluate(() => {
+    const el = document.getElementById('scroll')
+    el.scrollTop = 1400
+  })
+  await page.waitForTimeout(250)
+  const mid = await readViewport()
+  assert(!mid.phInView && mid.rowsInView > 0, `滚动换窗后占位仍不得进入视口：${JSON.stringify(mid)}`)
   await page.evaluate(() => window.__qua.setVirtualize(false))
   const off = await snap(page)
   assert(off.domBlocks === off.blocks, `关掉虚拟化应全挂：${off.domBlocks} / ${off.blocks}`)
   await ctx.close()
-  return `on: DOM 块 ${v.domBlocks}/${v.blocks}（占位 ${placeholders}）；off: ${off.domBlocks}/${off.blocks}`
+  return `on: DOM 块 ${v.domBlocks}/${v.blocks}（占位 ${placeholders}，视口内占位 0）；off: ${off.domBlocks}/${off.blocks}`
 })
 
 await check('T14 composing 守卫：组合期键位绑定自动不命中（命令零触发）', async () => {
@@ -10257,11 +10303,11 @@ await check('T29 日记流首帧只装盖住视口的天；下滚按需补更早
   const { ctx, page } = await freshPage(browser, base)
   const snap = () =>
     page.evaluate(() => {
-      const roots = [...document.querySelectorAll('#editor > .sec > .blk[data-role="journal"]')]
+      const ed = window.__qua.__editor
       const el = document.querySelector('#scroll')
       return {
-        roots: roots.length,
-        dates: roots.map((x) => x.querySelector('.tx')?.dataset.ph ?? ''),
+        roots: ed.doc.roots.length,
+        dates: ed.doc.roots.map((b) => b.props?._date ?? ''),
         scrollable: el.scrollHeight > el.clientHeight,
       }
     })
@@ -10290,6 +10336,8 @@ await check('T29 日记流首帧只装盖住视口的天；下滚按需补更早
 
 await check('T93 段排列：行序列包进 .sec；row 下段是列，点列尾＋＝那天的最后一个子块，换排列不冒新段', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 本用例读全量 .sec 结构；默认虚拟化下 DOM 只有窗口内的段，先关窗口化量结构
+  await page.evaluate(() => window.__qua.setVirtualize(false))
 
   // 先在单列流里滚到底，把存在的 6 天都装进来（首屏按视口只装了今天）
   for (let i = 0; i < 6; i++) {
@@ -10403,6 +10451,8 @@ await check('T93 段排列：行序列包进 .sec；row 下段是列，点列尾
 
 await check('T93a 日记流里整块派生全空的折叠天不画挂载区（单列/横排一致）；今日与普通块无折叠档（条数进 tab 行、无说明句）', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 本用例逐个量所有段的挂载区；默认虚拟化下屏外段不挂 DOM，先关窗口化量结构
+  await page.evaluate(() => window.__qua.setVirtualize(false))
   const invoke = (name, args) => page.evaluate(([n, a]) => window.__qua.invoke(n, a), [name, args])
   const mounts = () => page.evaluate(() =>
     [...document.querySelectorAll('#editor .sec > .sec-mount .mount')].map((el) => ({
@@ -19601,7 +19651,7 @@ await check('T131 挂载区：日记流里只有今天展开（其余是摘要�
   return `${st.sections} 段：展开 ${st.open}、摘要 ${st.summary}、折叠段编辑器 ${foldedEditors}；点开一行摘要后展开 ${opened.open}`
 })
 
-await check('T132 挂载区：虚拟化滚过之后每段仍只有一个槽（段中间的切片不发槽）', async () => {
+await check('T132 挂载区：虚拟化滚过之后每段仍只有一个槽（切片起点槽走 data-sec-host）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.loadState('seed'))
   await page.waitForTimeout(300)
@@ -19618,6 +19668,7 @@ await check('T132 挂载区：虚拟化滚过之后每段仍只有一个槽（�
   const st = await page.evaluate(() => ({
     secs: [...document.querySelectorAll('#editor > .sec')].map((s) => ({
       sec: s.dataset.sec ?? '',
+      host: s.dataset.secHost ?? '',
       shell: s.dataset.shell ?? '',
       slots: s.querySelectorAll(':scope > .sec-mount').length,
     })),
@@ -19625,10 +19676,10 @@ await check('T132 挂载区：虚拟化滚过之后每段仍只有一个槽（�
   for (const s of st.secs) {
     assert(s.slots <= 1, `一段最多一个槽：${JSON.stringify(s)}`)
     if (s.shell !== '') assert(s.slots === 1, `空天壳也带自己的槽：${JSON.stringify(s)}`)
-    else if (s.sec === '') assert(s.slots === 0, `窗口切片起点的段（data-sec 为空）不发槽：${JSON.stringify(s)}`)
+    else if (s.sec === '' && s.slots === 1) assert(s.host !== '', `切片起点的槽必须带段根宿主 id：${JSON.stringify(s)}`)
   }
   await ctx.close()
-  return `${st.secs.length} 段可见：每段 ≤1 个槽，空天壳 1 个槽，切片起点 0 个`
+  return `${st.secs.length} 段可见：每段 ≤1 个槽，空天壳 1 个槽，切片起点槽带 host`
 })
 
 await check('T133 挂载区两个表面：中心段尾一台，块窗口 body 一台（同一台组件，宿主＝窗口块）', async () => {
@@ -19658,6 +19709,8 @@ await check('T133 挂载区两个表面：中心段尾一台，块窗口 body �
 
 await check('T134 日记的自定义栏跟随今天：加一栏 ⇒ 推到明天 ⇒ 新今天有、昨天没有 ⇒ 摘掉不丢块', async () => {
   const { ctx, page } = await freshPage(browser, base)
+  // 本用例直接量挂载区 DOM；默认虚拟化下长日记的段尾槽屏外不挂，先关窗口化
+  await page.evaluate(() => window.__qua.setVirtualize(false))
   const label = '今天的块'
   const day1 = await todayId(page)
   const blocksBefore = await page.evaluate(() => window.__qua.snapshot().totalBlocks)
@@ -19705,6 +19758,7 @@ await check('T134 日记的自定义栏跟随今天：加一栏 ⇒ 推到明天
   await page.reload({ waitUntil: 'load' })
   await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 15000 })
   await page.waitForTimeout(300)
+  await page.evaluate(() => window.__qua.setVirtualize(false))
   // 重开之后库里的 activeId 还是「上一块」（现在成了昨天）⇒ 显式回今日，让新的今天物化
   await page.evaluate(() => window.__qua.invoke('core.journal/today', {}))
   await page.waitForTimeout(450)

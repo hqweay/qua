@@ -29,9 +29,7 @@ export function devCommands(d: DevDeps): Pick<App, 'loadState' | 'setVirtualize'
     setVirtualize: (on, radius) => {
       const r = typeof radius === 'number' ? radius : 12
       d.setVirtualize(on, r)
-      d.scheduleDeviceSave()
       d.scheduleBadge()
-      d.toast(on ? t('ui.toast.virtOn', { radius: r }) : t('ui.toast.virtOff'))
     },
 
     runImeProbe: () => {

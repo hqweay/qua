@@ -329,7 +329,6 @@ export const EN3 = {
   'ui.toast.assetGcSaveFailed': 'Unsaved changes could not be saved first; no assets were cleaned up',
   'ui.toast.assetGcFailed': 'Failed to clean up unused assets: {message}',
   'ui.confirm.cancel': 'Cancel',
-  'cmd.view.toggle-virtualize': 'Toggle virtualization window',
   'cmd.command-palette.show': 'Command palette',
   'cmd.search.open': 'Search',
   'cmd.mount.add-local': 'Add a query dock (no block created)',
