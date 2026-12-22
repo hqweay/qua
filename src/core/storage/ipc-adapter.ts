@@ -83,6 +83,9 @@ export interface LibraryBridge {
   /** 本机接口（设置面）：端点/运行态/令牌（令牌住主进程设备态，渲染层只过桥显示） */
   apiInfo?(): Promise<unknown>
   apiRotateToken?(): Promise<unknown>
+  /** 局域网访问（设置面）：开关与配对信息（只有桌面壳有） */
+  lanInfo?(): Promise<unknown>
+  lanSetEnabled?(enabled: boolean): Promise<unknown>
   libraryInfo(): Promise<unknown>
   /** 本机库注册表（只读）；库卡列条目、标当前库 */
   libraryList?(): Promise<unknown>

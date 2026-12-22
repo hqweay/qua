@@ -86,6 +86,7 @@ import type { TxRun } from './app/commands/types.ts'
 import { choiceUsageIds, prepareChoiceUsage, type LibraryDependents } from './app/choice-usage.ts'
 import { setupPersistence } from './app/wiring/persistence.ts'
 import { createKernelClient, type KernelClient, type KernelLinkLike } from './app/kernel-client.ts'
+import { createLanBridge, createLanKernelLink, probeLanConfig } from './app/kernel-lan-client.ts'
 import { batchEntry, type AssistantEntry, type AssistantViewState } from './app/wiring/ai-batch.ts'
 import { setupAssistantDrop } from './ui/overlay/assistant-drop.ts'
 import { setupAssistantCompletion } from './app/wiring/assistant-completion.ts'
@@ -329,6 +330,7 @@ type KernelWindow = {
   qua?: LibraryBridge
 }
 const kernelWindow = window as unknown as KernelWindow
+const lanConfig = typeof kernelWindow.kb?.kernel?.attach === 'function' ? null : await probeLanConfig()
 const kernelLink: KernelLinkLike | null =
   typeof kernelWindow.kb?.kernel?.attach === 'function'
     ? await Promise.race([
@@ -337,7 +339,9 @@ const kernelLink: KernelLinkLike | null =
           setTimeout(() => resolve(null), 8000)
         }),
       ])
-    : null
+    : lanConfig
+      ? createLanKernelLink(lanConfig.libraryId)
+      : null
 const kernelClient: KernelClient | null = kernelLink ? createKernelClient(kernelLink) : null
 const DESKTOP_LIBRARY = kernelClient !== null
 const QUA_BRIDGE: LibraryBridge | null =
@@ -345,9 +349,10 @@ const QUA_BRIDGE: LibraryBridge | null =
 const shellBridge: Partial<LibraryBridge> = QUA_BRIDGE ? { ...QUA_BRIDGE } : {}
 delete shellBridge.save
 delete shellBridge.saveReviewed
+const remoteBridge: Partial<LibraryBridge> = lanConfig ? createLanBridge(lanConfig.libraryId) : {}
 const LIBRARY_BRIDGE: LibraryBridge | null =
   QUA_BRIDGE || kernelClient
-    ? ({ ...shellBridge, ...(kernelClient?.bridge ?? {}) } as unknown as LibraryBridge)
+    ? ({ ...shellBridge, ...(kernelClient?.bridge ?? {}), ...remoteBridge } as unknown as LibraryBridge)
     : null
 
 /**
@@ -455,7 +460,12 @@ const deviceStore = createDeviceStore(createLocalStorageAdapter(DEVICE_KEY), lib
  * ⚠️ 资产库打不开不是启动失败：整个库标成 `unavailable`，应用照常开，
  *    已有图显示「资产库不可用」而不是一片空白（见 `view/asset-views.ts`）。
  */
-const assetStore = LIBRARY_BRIDGE ? createIpcAssetStore(LIBRARY_BRIDGE) : createIdbAssetStore()
+const assetStore = LIBRARY_BRIDGE
+  ? createIpcAssetStore(
+      LIBRARY_BRIDGE,
+      lanConfig ? (hash) => `/l/${encodeURIComponent(lanConfig.libraryId)}/asset/${hash}` : undefined,
+    )
+  : createIdbAssetStore()
 useAssetStore(assetStore)
 
 /**
@@ -2086,6 +2096,16 @@ const apiBridge = (): SettingsFaceDeps['api'] => {
   }
 }
 
+const lanBridge = (): SettingsFaceDeps['lan'] => {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.lanInfo || !bridge.lanSetEnabled) return undefined
+  return {
+    info: () => bridge.lanInfo!() as Promise<import('./core/kernel/lan.ts').LanAccessInfo | null>,
+    setEnabled: (enabled) =>
+      bridge.lanSetEnabled!(enabled) as Promise<import('./core/kernel/lan.ts').LanAccessInfo | null>,
+  }
+}
+
 /* ------------------------------------------------------------ 顶栏更新红点 */
 
 /**
@@ -2201,6 +2221,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   },
   updates: updatesBridge(),
   api: apiBridge(),
+  lan: lanBridge(),
   patchUpdatesAuto: (auto) => {
     prefs().updatesAuto = auto
     scheduleDeviceSave()

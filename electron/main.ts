@@ -36,6 +36,7 @@ import { textMenuTemplate } from './context-menu.ts'
 import { parseChromeTheme, TITLEBAR_H, TITLEBAR_OVERLAY_COLOR } from './window-chrome.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
+import { LanServer } from './lan-server.ts'
 import { randomBytes } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { stat as statAsync } from 'node:fs/promises'
@@ -257,6 +258,7 @@ function scheduleWriteState(win: BrowserWindow): void {
 let apiTokenStore: ApiTokenStore | null = null
 let apiServer: ApiServer | null = null
 let apiRunning = false
+let lanServer: LanServer | null = null
 interface AiMcpTokenEntry {
   scope: McpScope
   senderId: number
@@ -877,6 +879,7 @@ const kernel = new KernelRegistry({
     }
   },
   onHostExit: (libraryId, reason) => {
+    lanServer?.notifyHostExit(libraryId, reason)
     for (const win of BrowserWindow.getAllWindows()) {
       if (win.isDestroyed()) continue
       try {
@@ -887,6 +890,26 @@ const kernel = new KernelRegistry({
     }
   },
 })
+
+function ensureLanServer(): LanServer | null {
+  if (lanServer) return lanServer
+  try {
+    lanServer = new LanServer({
+      distDir: join(__dirname, '../dist'),
+      configFile: join(app.getPath('userData'), 'lan-access.json'),
+      hosts: {
+        libraries: () => loadRegistry(REGISTRY_IO).registry.libraries.map((l) => ({ id: l.id, name: l.name })),
+        activeLibraryId: () => activeLibraryId,
+        attach: (libraryId, clientId, onMessage) => kernel.attachRemoteClient(libraryId, clientId, onMessage),
+        locateAsset: (libraryId, hash) => kernel.locateAssetFor(libraryId, hash),
+      },
+    })
+  } catch (e) {
+    console.warn('[main] LAN server init failed', e)
+    return null
+  }
+  return lanServer
+}
 
 const manager = new LibraryManager({
   io: REGISTRY_IO,
@@ -1170,6 +1193,12 @@ ipcMain.handle('qua:api/rotate', () => ({
   running: apiRunning,
   token: apiTokenStore?.rotate() ?? null,
 }))
+ipcMain.handle('qua:lan/info', () => ensureLanServer()?.info() ?? null)
+ipcMain.handle('qua:lan/set-enabled', async (_e, enabled: unknown) => {
+  if (typeof enabled !== 'boolean') return null
+  const server = ensureLanServer()
+  return server ? await server.setEnabled(enabled) : null
+})
 
 /* ------------------------------------------------------------ AI（模型调用） */
 
@@ -2439,6 +2468,8 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle(APP_SCHEME, serveApp)
     protocol.handle(EXTERNAL_SCHEME, serveExternal)
     protocol.handle(THUMB_SCHEME, serveThumb)
+    const lan = ensureLanServer()
+    if (lan) await lan.init()
     await bootLibraries()
     bootReady = true
     setTimeout(() => prewarmOpenCodeAcp(), 600)
@@ -2521,7 +2552,9 @@ if (!app.requestSingleInstanceLock()) {
     void apiServer?.close().catch(() => {})
     // 正常退出：写一条 `exit` 并删 `session-active`（否则下次启动会把它误报成非正常退出）
     diag.orderlyExit()
-    void manager.quitAll().then(() => app.quit())
+    void (lanServer?.stop().catch(() => {}) ?? Promise.resolve())
+      .then(() => manager.quitAll())
+      .then(() => app.quit())
   })
 
   app.on('window-all-closed', () => {

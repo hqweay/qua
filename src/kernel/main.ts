@@ -9,6 +9,7 @@ import type { KernelReply } from '../core/kernel/protocol.ts'
 
 export interface PipePort {
   onMessage(cb: (data: unknown) => void): void
+  onClose?(cb: () => void): void
   post(message: unknown): void
   start(): void
   close(): void
@@ -32,6 +33,11 @@ export function runKernel(parent: ParentPipe): void {
       void host.handleRequest(clientId, data).then((reply) => {
         if (reply) port.post(reply as KernelReply)
       })
+    })
+    port.onClose?.(() => {
+      clients.delete(clientId)
+      queued.delete(clientId)
+      host.detachClient(clientId)
     })
     port.start()
   }

@@ -37,7 +37,7 @@ function envelope(r: unknown): Envelope {
   return (r && typeof r === 'object' ? r : {}) as Envelope
 }
 
-export function createIpcAssetStore(bridge: AssetBridge): AssetStorePort {
+export function createIpcAssetStore(bridge: AssetBridge, urlOf: (hash: string) => string = assetUrl): AssetStorePort {
   /** 这一侧也留一份元信息：`put` 之前先问它，已经有的字节不必再过一次 IPC。 */
   const known = new Map<string, AssetMeta>()
 
@@ -96,7 +96,7 @@ export function createIpcAssetStore(bridge: AssetBridge): AssetStorePort {
     },
 
     urlOf(hash: string): string {
-      return assetUrl(hash)
+      return urlOf(hash)
     },
 
     onAddressChange(): () => void {

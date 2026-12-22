@@ -161,6 +161,8 @@ const qua = {
   /** 本机接口（设置面）：端点/运行态/令牌的看与轮换（令牌住主进程，这里只过桥） */
   apiInfo: (): Promise<unknown> => ipcRenderer.invoke('qua:api/info'),
   apiRotateToken: (): Promise<unknown> => ipcRenderer.invoke('qua:api/rotate'),
+  lanInfo: (): Promise<unknown> => ipcRenderer.invoke('qua:lan/info'),
+  lanSetEnabled: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:lan/set-enabled', enabled),
 
   // 索引规划已异步完成。最后的短事务与内存发布之间不能再放行一次编辑。
   saveReviewed: (request: unknown, checkOnly: boolean): unknown =>

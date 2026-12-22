@@ -4717,6 +4717,77 @@ await check('E29 助手刻度：两轮后常驻可见、热区不压正文、悬
   }
 })
 
+await check('E30 局域网访问：配对后远程浏览器连同一库，双向改页与关闭断开', async () => {
+  const { app, page, errors } = await launch('lan')
+  try {
+    const info = await page.evaluate(() => window.qua.lanSetEnabled(true))
+    assert(info && info.running === true && typeof info.code === 'string' && info.code.length >= 6 && typeof info.port === 'number', `LAN 未启动：${JSON.stringify(info)}`)
+    const lib = info.libraries[0]
+    assert(lib && lib.id, `没有可访问的库：${JSON.stringify(info)}`)
+    const base = `http://127.0.0.1:${info.port}`
+    const pairHtml = await (await fetch(`${base}/`)).text()
+    assert(pairHtml.includes('/api/pair') && pairHtml.includes('lan-pages.css'), '未配对页面应显示配对表单与本地样式')
+    const paired = await fetch(`${base}/api/pair`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: base },
+      body: `code=${encodeURIComponent(info.code)}&next=${encodeURIComponent(`/?library=${lib.id}`)}`,
+    })
+    assert(paired.status === 303, `配对应 303：${paired.status}`)
+    const cookie = /qua_lan_session=([^;]+)/.exec(paired.headers.get('set-cookie') ?? '')?.[1]
+    assert(cookie, '配对应下发会话 cookie')
+    const config = await fetch(`${base}/api/config?library=${lib.id}`, { headers: { cookie: `qua_lan_session=${cookie}` } })
+    assert(config.status === 200, `config 应 200：${config.status}`)
+    assert((await config.json()).mode === 'lan', 'config 应标记 lan 模式')
+    const ping = await fetch(`${base}/api/kernel?library=${lib.id}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: `qua_lan_session=${cookie}`, origin: base },
+      body: JSON.stringify({ id: 'e30-ping', op: 'ping', payload: { hello: '局域网' } }),
+    })
+    assert(ping.status === 200 && (await ping.json()).result?.hello === '局域网', 'HTTP 内核协议 ping 失败')
+
+    const lanPagePromise = app.waitForEvent('window')
+    await app.evaluate(({ BrowserWindow }, url) => {
+      const w = new BrowserWindow({ width: 430, height: 900, show: false, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } })
+      void w.loadURL(url)
+    }, `${base}/?library=${lib.id}`)
+    const lanPage = await lanPagePromise
+    const lanErrors = []
+    lanPage.on('pageerror', (e) => lanErrors.push(`pageerror: ${e.message}`))
+    lanPage.on('console', (m) => { if (m.type() === 'error') lanErrors.push(`console: ${m.text()}`) })
+    await lanPage.waitForLoadState('domcontentloaded')
+    const hasForm = await lanPage.locator('form[action="/api/pair"]').count()
+    assert(hasForm === 1, '远程浏览器应先看到配对页')
+    await lanPage.fill('input[name="code"]', info.code)
+    await Promise.all([lanPage.waitForURL(`**/?library=${lib.id}`), lanPage.click('button[type="submit"]')])
+    await lanPage.waitForFunction(() => Boolean(window.__qua), null, { timeout: 20000 })
+    const titles = (pg) => pg.evaluate(() => window.__qua.pages().map((p) => p.title))
+
+    const before = (await titles(page)).length
+    await lanPage.evaluate(async () => { await window.__qua.invoke('core.page/create', { name: 'LAN E30' }) })
+    await page.waitForFunction(() => window.__qua.pages().some((p) => p.title === 'LAN E30'), null, { timeout: 8000 })
+    assert((await titles(page)).length === before + 1, '远程写入应经宿主落盘并广播到桌面')
+    await page.evaluate(async () => { await window.__qua.invoke('core.page/create', { name: 'Desktop E30' }) })
+    await lanPage.waitForFunction(() => window.__qua.pages().some((p) => p.title === 'Desktop E30'), null, { timeout: 8000 })
+    assert((await titles(lanPage)).includes('LAN E30'), '远程浏览器应保持自己的投影')
+    assert(!lanErrors.length, `远程页面报错：${lanErrors.join(' | ')}`)
+
+    const stopped = await page.evaluate(() => window.qua.lanSetEnabled(false))
+    assert(stopped && stopped.running === false, '关闭 LAN 后应停止监听')
+    let unreachable = false
+    try {
+      await fetch(`${base}/`, { signal: AbortSignal.timeout(800) })
+    } catch {
+      unreachable = true
+    }
+    assert(unreachable, '关闭 LAN 后旧地址应不可达')
+    assert(!errors.length, `桌面页面报错：${errors.join(' | ')}`)
+    return `配对 → 远程浏览器打开同一库 → 两端各建一页互见 → 关闭即断开（端口 ${info.port}）`
+  } finally {
+    await app.close().catch(() => {})
+  }
+})
+
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length
 log(`\n${passed}/${results.length} 通过\n`)

@@ -4351,6 +4351,29 @@ export const MSG = {
 'ui.ai.assistant.usage.col.total': '总量',
 'ui.ai.assistant.usage.noDoubleCount': '缓存与推理为包含项，不重复累加；未上报字段显示 —，不伪造 0。',
 'ui.ai.assistant.usage.error': '读取用量统计失败',
+
+  'ui.lan.pairTitle': '局域网访问配对',
+  'ui.lan.pairHint': '在桌面端「设置 → 本机接口 → 局域网访问」查看配对码，输入后连接你的库。',
+  'ui.lan.pairCodeLabel': '配对码',
+  'ui.lan.pairSubmit': '连接',
+  'ui.lan.pairInvalid': '配对码不正确',
+  'ui.lan.pairRateLimited': '尝试次数过多，请稍后再试或重新开启局域网访问',
+  'ui.lan.chooseTitle': '选择库',
+  'ui.lan.chooseHint': '这个浏览器已连接到桌面端。选择要打开的库。',
+  'ui.lan.active': '当前',
+  'ui.lan.noLibrary': '没有可访问的库',
+  'ui.lan.unauthorized': '需要先配对',
+  'ui.settings.lan.title': '局域网访问',
+  'ui.settings.lan.hint': '同一 Wi-Fi 下的手机或电脑浏览器打开下方地址，输入配对码即可访问本机库。关闭会立即断开所有外部连接。',
+  'ui.settings.lan.toggle': '允许局域网访问',
+  'ui.settings.lan.toggleHint': '默认关闭；仅在信任的局域网使用。',
+  'ui.settings.lan.url': '访问地址',
+  'ui.settings.lan.code': '配对码',
+  'ui.settings.lan.running': '运行中 · {count} 个库 · 打开地址并输入配对码',
+  'ui.settings.lan.stopped': '未开启',
+  'ui.settings.lan.failed': '启动失败：{error}',
+  'ui.settings.lan.noUrl': '未找到局域网地址',
+
 } as const
 
 /** 回调 id 就是 MSG 的键 —— 写错一个 id 会在 `pnpm typecheck` 阶段就红 */

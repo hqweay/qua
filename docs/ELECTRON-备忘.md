@@ -16,6 +16,7 @@
 electron/main.ts     窗口 / 菜单 / 生命周期 / 数据目录 / 壳 IPC 转发与库宿主 fork
 electron/kernel.ts   每库一个库宿主（utilityProcess.fork）：权威模型、事务、撤销、派生/FTS、机器网关
 electron/library/    一库一窗、注册表、窗口生命周期；壳面 IPC 只按 sender 路由并转给宿主
+electron/lan-server.ts  局域网 HTTP/SSE 网关（默认关）：配对会话、静态页、按库转发宿主协议
 electron/preload.ts  最小面：kb.kernel.attach() + qua.*（壳面能力与关闭握手）
 src/**               编辑器、命令表、绑定表、渲染；库读写经宿主端口（浏览器仍是 IndexedDB/localStorage）
 ```

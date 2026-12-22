@@ -49,6 +49,13 @@ interface MainClient {
   request(message: Record<string, unknown>, timeoutMs?: number): Promise<KernelReply>
 }
 
+export interface KernelClientPort {
+  hello: KernelReadyInfo
+  post(message: unknown): void
+  close(): void
+  onClose(cb: () => void): void
+}
+
 export interface KernelRegistryDeps {
   /** `dist-electron/kernel.cjs` 的绝对路径（测试可换） */
   kernelPath?: string
@@ -225,6 +232,65 @@ export class KernelRegistry {
     host.child.postMessage({ type: 'kernel/attach', clientId }, [port1])
     webContents.postMessage('kb:kernel/port', { libraryId }, [port2])
     return true
+  }
+
+  /** 给 LAN 网关等外部传输接一条直连宿主的客户端端口（主进程不解释消息）。 */
+  async attachRemoteClient(
+    libraryId: string,
+    clientId: string,
+    onMessage: (message: unknown) => void,
+  ): Promise<KernelClientPort | null> {
+    const host = await this.ensureHostFor(libraryId)
+    if (!host) return null
+    const { port1, port2 } = new MessageChannelMain()
+    const closeListeners: (() => void)[] = []
+    let closed = false
+    const notifyClose = (): void => {
+      if (closed) return
+      closed = true
+      for (const cb of closeListeners) {
+        try {
+          cb()
+        } catch {
+          // 观察者异常不影响其它订阅
+        }
+      }
+      closeListeners.length = 0
+    }
+    port2.on('message', (event) => onMessage(event.data))
+    port2.on('close', notifyClose)
+    port2.start()
+    host.child.postMessage({ type: 'kernel/attach', clientId }, [port1])
+    return {
+      hello: host.hello,
+      post: (message) => {
+        if (closed) throw new Error('kernel client port closed')
+        port2.postMessage(message)
+      },
+      close: () => {
+        if (closed) return
+        try {
+          port2.close()
+        } catch {
+          // 已关闭
+        }
+        notifyClose()
+      },
+      onClose: (cb) => {
+        if (closed) cb()
+        else closeListeners.push(cb)
+      },
+    }
+  }
+
+  async locateAssetFor(libraryId: string, hash: string): Promise<{ path: string; mime: string } | null> {
+    const host = await this.ensureHostFor(libraryId)
+    if (!host) return null
+    const reply = await host.ops.request({ id: randomUUID(), op: 'call', method: 'assetLocate', args: [hash] }, 5000)
+    if (!reply.ok) return null
+    const r = reply.result
+    if (r && typeof r === 'object' && 'path' in r && 'mime' in r) return r as { path: string; mime: string }
+    return null
   }
 
   /** 主进程自己作为客户端（只用于壳需要的查询/机器接口转发，不做业务）。 */

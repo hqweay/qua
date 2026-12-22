@@ -19,6 +19,9 @@ function wrapPort(raw: unknown): PipePort {
     onMessage(cb) {
       port.on('message', (event) => cb(event.data))
     },
+    onClose(cb) {
+      port.on('close', () => cb())
+    },
     post(message) {
       port.postMessage(message)
     },

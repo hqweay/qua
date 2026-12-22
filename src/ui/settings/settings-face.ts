@@ -26,6 +26,7 @@ import { themeIssueText } from '../../core/infra/theme.ts'
 import type { ThemeIssue, ThemeVariant } from '../../core/theme/definition.ts'
 import type { ThemePluginApi, ThemePluginSnapshot } from '../../core/theme/plugin-api.ts'
 import type { CalendarDisplayPrefs, CalendarWeekStart } from '../../core/infra/calendar-display.ts'
+import type { LanAccessInfo } from '../../core/kernel/lan.ts'
 
 /** 同步配置面板的最小接口（`SyncConfigPanel` 结构上满足；设置面不认识它的内部） */
 export interface SettingsSyncPanel {
@@ -110,6 +111,11 @@ export interface SettingsUpdatesBridge {
   check: () => Promise<SettingsUpdateStatus>
 }
 
+export interface SettingsLanBridge {
+  info(): Promise<LanAccessInfo | null>
+  setEnabled(enabled: boolean): Promise<LanAccessInfo | null>
+}
+
 export interface SettingsFaceDeps {
   /** 现在的偏好（**活引用**：显示用现读，装配层写完不通知——面自己在动作后重画） */
   prefs: () => SettingsPrefs
@@ -119,6 +125,8 @@ export interface SettingsFaceDeps {
   updates?: SettingsUpdatesBridge
   /** 本机接口桥（可选：没有就不画端点与令牌行） */
   api?: SettingsApiBridge
+  /** 局域网访问桥（可选：只有桌面壳有） */
+  lan?: SettingsLanBridge
   /** 写「运行期间自动检查更新」（设备态；装配层落盘并启停主进程定时器） */
   patchUpdatesAuto: (auto: boolean) => void
   /** 写「Enter 拆块风格」（设备态；装配层落盘，下次 Enter 生效） */
@@ -227,6 +235,7 @@ export class SettingsFace {
   /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
   /** 本机接口页在途读的序号（离开页面后旧回执不许往已换掉的身体里画） */
   private apiSeq = 0
+  private lanSeq = 0
   /** MCP 配置复制按钮的「已复制」复位定时器（切页/重画/销毁都要收） */
   private apiMcpCopyTimer: number | null = null
   private aboutToken = 0
@@ -449,6 +458,7 @@ export class SettingsFace {
   }
 
   private renderBody(): void {
+    this.lanSeq += 1
     this.clearApiMcpCopyTimer()
     // 离开关于页：在途的静默检查/主动检查都不许再往已经换掉的身体里画
     if (this.activeTab !== 'about') {
@@ -482,6 +492,7 @@ export class SettingsFace {
         break
       case 'api':
         page.append(this.pageHead('ui.settings.tab.api', 'ui.settings.api.hint'), this.sectionApi())
+        if (this.deps.lan) page.append(this.sectionLan())
         break
       case 'about':
         page.append(this.pageHead('ui.settings.tab.about'), this.sectionAbout())
@@ -672,6 +683,111 @@ export class SettingsFace {
         })
         .catch(() => {})
     })
+    return sec
+  }
+
+  /* ---------------------------------------------------------- 局域网访问 */
+
+  /**
+   * LAN access lives beside the local API page: a desktop-only switch plus the
+   * address and pairing code a phone needs. The server holds its own lifecycle;
+   * this section only reflects `lanInfo` and forwards the toggle.
+   */
+  private sectionLan(): HTMLElement {
+    const lan = this.deps.lan!
+    const seq = ++this.lanSeq
+    const sec = document.createElement('section')
+    sec.className = 'settings-rows'
+    sec.dataset.settings = 'lan'
+
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.settings.lan.hint')
+
+    const toggle = this.toggleInput('settingsLan', false, t('ui.settings.lan.toggle'), true, () => {})
+    const status = document.createElement('p')
+    status.className = 'settings-hint'
+    status.dataset.lanStatus = ''
+    status.textContent = t('ui.settings.lan.stopped')
+    const statusRow = document.createElement('div')
+    statusRow.className = 'settings-row'
+    statusRow.dataset.settings = 'lan-status'
+    const statusMain = document.createElement('div')
+    statusMain.className = 'settings-row-main'
+    statusMain.append(status)
+    statusRow.append(statusMain)
+
+    const urlInput = document.createElement('input')
+    urlInput.className = 'ui-field'
+    urlInput.type = 'text'
+    urlInput.readOnly = true
+    urlInput.spellcheck = false
+    urlInput.dataset.lanUrl = ''
+    const codeInput = document.createElement('input')
+    codeInput.className = 'ui-field'
+    codeInput.type = 'text'
+    codeInput.readOnly = true
+    codeInput.spellcheck = false
+    codeInput.dataset.lanCode = ''
+    const urlRow = this.settingRow('ui.settings.lan.url', urlInput, { settings: 'lan-url', modifier: 'settings-row--field' })
+    const codeRow = this.settingRow('ui.settings.lan.code', codeInput, { settings: 'lan-code', modifier: 'settings-row--field' })
+    urlRow.hidden = true
+    codeRow.hidden = true
+
+    sec.append(
+      hint,
+      this.settingRow('ui.settings.lan.toggle', toggle.label, {
+        desc: 'ui.settings.lan.toggleHint',
+        settings: 'lan-toggle',
+        modifier: 'settings-row--toggle',
+      }),
+      statusRow,
+      urlRow,
+      codeRow,
+    )
+
+    const fill = (info: LanAccessInfo | null): void => {
+      if (seq !== this.lanSeq) return
+      toggle.input.disabled = false
+      toggle.input.checked = info?.enabled === true
+      const running = info?.running === true
+      if (info?.error) {
+        status.textContent = t('ui.settings.lan.failed', { error: info.error })
+      } else if (running) {
+        status.textContent = t('ui.settings.lan.running', { count: info.libraries.length })
+      } else {
+        status.textContent = t('ui.settings.lan.stopped')
+      }
+      if (info?.error) status.dataset.bad = '1'
+      else delete status.dataset.bad
+      urlInput.value = running ? info.urls[0] ?? t('ui.settings.lan.noUrl') : ''
+      codeInput.value = running ? info.code : ''
+      urlRow.hidden = !running
+      codeRow.hidden = !running
+    }
+
+    toggle.input.addEventListener('change', () => {
+      if (seq !== this.lanSeq) return
+      const want = toggle.input.checked
+      toggle.input.disabled = true
+      void lan
+        .setEnabled(want)
+        .then((info) => {
+          fill(info)
+          if (want && info && (!info.running || info.error)) {
+            this.deps.toast?.(t('ui.settings.lan.failed', { error: info.error ?? 'unknown' }), 'warn')
+          }
+        })
+        .catch((e) => {
+          fill(null)
+          this.deps.toast?.(t('ui.settings.lan.failed', { error: e instanceof Error ? e.message : String(e) }), 'warn')
+        })
+    })
+
+    void lan
+      .info()
+      .then(fill)
+      .catch(() => fill(null))
     return sec
   }
 
