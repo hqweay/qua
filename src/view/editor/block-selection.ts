@@ -119,6 +119,15 @@ export class BlockSelection {
     return Boolean(this.blockSel?.ids.includes(id))
   }
 
+  /**
+   * 指针落点所属的**本编辑器**行：镜像岛里的源行不是这一屏的独立行，按宿主行算。
+   * 同一源块也可能在本屏原位出现，不能拿内层 `data-block-id` 直接回查行表。
+   */
+  private rowIdAtPoint(x: number, y: number): string | undefined {
+    const raw = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-block-id]') ?? null
+    return this.ed.ownRowAtNode(raw)?.dataset.blockId || undefined
+  }
+
   /** 这一屏里可以整块操作的可见行（折叠子树不出现；根与只读抬头照常可选） */
   private visibleIds(): string[] {
     return this.ed
@@ -610,8 +619,7 @@ export class BlockSelection {
     const d = this.mouseSel
     if (!d) return false
     const host: RowHost = { rows: () => this.ed.rows(), rowOf: (id) => this.ed.rowOf(id), rowEl: (id) => this.ed.blockEl(id) }
-    const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-block-id]')
-    const elId = el?.dataset.blockId
+    const elId = this.rowIdAtPoint(x, y)
     // 空带起手时指针可以一直在正文列之外：没有行命中也要按纵向对应行扩展，
     // 否则拖出末行就缩回起点。
     const hit = (elId ? rowHitById(host, elId, 'selectable') : undefined) ?? rowHitByY(host, y, 'selectable')
@@ -619,6 +627,8 @@ export class BlockSelection {
       const moved = Math.abs(x - d.startX) + Math.abs(y - d.startY) > 4
       if (!moved || !hit) return false
       d.active = true
+      // 超过阈值才退出镜像单元素框选；原地松手（单击）仍保留它
+      this.ed.clearMirrorSelection()
       this.ed.container.classList.add('blocksel-drag')
       this.ed.sel = null
       document.getSelection()?.removeAllRanges()
