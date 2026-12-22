@@ -1142,7 +1142,7 @@ export function setupPages(deps: PagesDeps) {
       pageDeps.run((tx) => tx.move(blockId, parentId, index))
     },
     // 打标签的落点：**当前光标那一块**（正文 vs 反链 footer 会切换 ⇒ 每次现取活动编辑器）
-    caretBlockId: () => deps.getEd().caretBlock() ?? deps.getEd().rows()[0]?.block.id ?? null,
+    caretBlockId: () => deps.getEd().focusBlockId() ?? deps.getEd().rows()[0]?.block.id ?? null,
     /**
      * 写块属性走装配层这一条路：撤销条目、索引失效、通知其他视图、重画这一行、落盘
      * 都在 `writeProps` 那一处。这里只做转发。

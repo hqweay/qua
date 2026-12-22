@@ -14,9 +14,9 @@ export const S = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d)
 export const targetIdsOf = (v: unknown): string[] =>
   Array.isArray(v) ? [...new Set(v.map(String).filter(Boolean))] : []
 
-/** 当前块（没有就退回第一块；空库返回 null） */
+/** 当前块（镜像元素框选/光标都认；没有选择才退回界首；空库返回 null） */
 export function curBlock(app: App): string | null {
-  return app.ed.caretBlock() ?? app.ed.rows()[0]?.block.id ?? null
+  return app.ed.focusBlockId() ?? app.ed.rows()[0]?.block.id ?? null
 }
 
 /**

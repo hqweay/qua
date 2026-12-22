@@ -49,7 +49,7 @@ export function setupKeys(deps: KeysDeps) {
   const uiCtx = (): CtxKeys => {
     const ed = deps.getEd()
     const ws = deps.getWs()
-    const focusId = ed.sel?.aBlock ?? ed.caretBlock()
+    const focusId = ed.focusBlockId()
     /**
      * 找块走**索引表**（O(1)）：这一行在每次按键的派发里都要算一次上下文键，
      * 而 `findInForest(ws.blocks, …)` 是一次全库 DFS。`index.blocks` 与

@@ -40,7 +40,13 @@ import { curBlock, idsOfThisCall, S, selectionOwns, targetBlock, targetIdsOf, ta
  * 确认不弹话：被抄的行抖一下（`confirmGrab`，reduced-motion 退回提示）。
  */
 const copyRefs = (app: App, ids: readonly string[], opts?: { move?: boolean; anchor?: string; plain?: boolean }): void => {
-  const refs = ids.map((id) => copySourceIdOf(app.ed.store.find(id))).filter((id) => id !== '')
+  const find = (id: string) => app.ed.store.find(id)
+  /**
+   * 引用味的 `ids` ＝**粘贴后新引用指向谁**（露面块落到源）；
+   * 剪切味（`move`）的 `ids` ＝**这次要搬走的块行**（搬宿主行，不是搬源）。
+   * 两个角色不能共用一个 id：镜像宿主与它的源不是同一块。
+   */
+  const refs = opts?.move ? [...ids] : ids.map((id) => copySourceIdOf(find(id), find)).filter((id) => id !== '')
   if (opts?.plain || refs.length === 0) {
     app.copyBlocks(ids)
     return
@@ -441,7 +447,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     if (targetIdsOf(a.targetIds).length === 0 && !selectionOwns(a, app)) {
       const snap = app.ed.clip.copySnapshot()
       if (!snap) return false
-      copyRefs(app, snap.ids)
+      copyRefs(app, snap.blockIds)
       return true
     }
     const ids = idsOfThisCall(a, app)
@@ -485,10 +491,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
      * blockId——它在选区里时按整组，不是只剪这一块。
      */
     const ids = idsOfThisCall(a, app)
-    const snap = ids ? { ids } : app.ed.clip.copySnapshot()
+    const snap = ids ? { blockIds: ids } : app.ed.clip.copySnapshot()
     if (!snap) return false
-    copyRefs(app, snap.ids, { move: true })
-    app.confirmGrab(snap.ids, t('ui.toast.cutBlocks'))
+    copyRefs(app, snap.blockIds, { move: true })
+    app.confirmGrab(snap.blockIds, t('ui.toast.cutBlocks'))
     return true
   },
   /** 块选区态的 ⌘V：没有光标，粘贴的东西作为新块落在选区后面（与 paste 事件同一份编辑器实现） */

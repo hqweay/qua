@@ -312,21 +312,28 @@ export class ClipboardOps {
   }
 
   /**
-   * 复制快照：块选区＝最上层根（按序），否则光标所在块。
-   * `text` 是随剪贴板走的正文味，`ids` 是引用味——露面块都把引用改指源。
+   * 这次复制/剪切**作用在哪些块行上**（宿主行本身，不是引用指向的源）。
+   * 块选区＝最上层根；镜像元素框选/光标＝`focusBlockId`；都没有才退到界首。
+   * 与 `copySnapshot().ids` 分开：那个是「粘贴出的引用指向谁」（露面落到源）。
    */
-  copySnapshot(): { ids: string[]; text: string } | null {
-    if (this.ed.bsel.hasBlockSelection()) {
-      const sel = this.ed.bsel.selectedRootIds()
-      const ids = sel.map((id) => copySourceIdOf(this.ed.store.find(id))).filter(Boolean)
-      if (ids.length === 0) return null
-      return { ids, text: this.selectedOutlineText(sel) }
-    }
-    const id = this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
-    if (!id) return null
-    const b = locate(this.ed.doc, id)?.block
-    if (!b) return null
-    return { ids: [copySourceIdOf(b)], text: this.selectedOutlineText([id]) }
+  selectionBlockIds(): string[] {
+    if (this.ed.bsel.hasBlockSelection()) return this.ed.bsel.selectedRootIds()
+    const id = this.ed.focusBlockId() ?? this.ed.rows()[0]?.block.id
+    return id ? [id] : []
+  }
+
+  /**
+   * 复制快照：块选区＝最上层根（按序），否则当前目标块（镜像元素框选认宿主行）。
+   * `text` 是随剪贴板走的正文味，`blockIds` 是这次真正被抓的块行（抖动反馈与剪切移动都用它），
+   * `ids` 是引用味——露面块改指源（粘贴出的新引用指向源，不指向镜子自己）。
+   */
+  copySnapshot(): { ids: string[]; blockIds: string[]; text: string } | null {
+    const find = (x: string) => this.ed.store.find(x)
+    const blockIds = this.selectionBlockIds()
+    if (blockIds.length === 0) return null
+    const ids = blockIds.map((id) => copySourceIdOf(find(id), find)).filter(Boolean)
+    if (ids.length === 0) return null
+    return { ids, blockIds, text: this.selectedOutlineText(blockIds) }
   }
 
   /** 划选快照（⌘⇧C 的锚文本）：`selectionSpot` 已把「单块纯文本」的判据收在一处 */

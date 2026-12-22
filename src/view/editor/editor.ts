@@ -2966,6 +2966,26 @@ export class BlockEditor {
     return this.sel?.aBlock ?? null
   }
 
+  /**
+   * **这一下作用于哪一行（当前目标块，唯一判据）**：
+   *   · 自动镜像元素框选（蓝框） ⇒ 本编辑器里的宿主行；
+   *   · 首尾/标题 chrome 落点（仅当宿主行就在本编辑器里）；
+   *   · 否则文本光标所在块；没有选择 ⇒ `null`。
+   *
+   * 为什么不各自写 `sel?.aBlock ?? rows()[0]`：镜像元素框选是第三种选中态（`sel` 为空）。
+   * 每个消费方各自回退 `rows()[0]` ⇒ 静默作用到界面第一行（页根块）：复制整页、
+   * 剪切把页根标成待移动、画面反馈落在看不见的行上（用户看到的是「按了没反应」）。
+   * 目标解析只该有这一份；没有选择时由调用方显式决定退到哪，不在这里偷偷退。
+   *
+   * 也不含「岛里源根归并宿主」——那是宿主行语义命令的判据（见 `mirrorHostTargetId`）。
+   */
+  focusBlockId(): string | null {
+    if (this.mirrorSel !== null && this.isMirrorAtomicRow(this.mirrorSel)) return this.mirrorSel
+    const host = this.mirrorHostOfChromeFocus()
+    if (host && this.blockEl(host)) return host
+    return this.sel?.aBlock ?? null
+  }
+
   caretOffset(): number {
     return this.sel?.aOff ?? 0
   }
