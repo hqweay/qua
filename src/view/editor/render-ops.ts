@@ -2730,6 +2730,7 @@ export class RenderOps {
         autoMirror: this.ed.embedBodiesAllowed,
         autoMirrorAliasRoot: this.mirrorAliasCompact(r),
         mirrorRoot: this.ed.mirrorIsland && r.depth === 0,
+        mirrorMark: this.ed.mirrorBody && r.depth === 0,
         ...(this.ed.events.mirrorTargetLoad ? { mirrorTargetLoad: this.ed.events.mirrorTargetLoad } : {}),
       // 代码块的 CM6 岛：与露面身体共用同一张登记/回收表
       codeBody: (b, into) => this.ed.embeds.attachCodeBody(b, into),

@@ -443,13 +443,13 @@
    ══════════════════════════════════════════════════════════════════ */
 
 /*
- * 折叠三角：**绝对定位、不占位**。
+ * 折叠三角：**实心圆角三角，绝对定位、不占位**。
  * 旧形状里它常驻 12px 槽 ＋ 0.45 透明度，正文因此右移 —— 这是「丑」的结构性原因之一。
  * 静息态不可见（`opacity:0`），行悬停 / 热区悬停 / 键盘焦点时显形；折叠态不自带
  * 常驻样式（镜像展开后同一套悬浮路径）。
  *
  * ⚠️ **定位锚是 `.left`，不是 `.blk`**：锚在 `.left` 上时三角恒在**自己那颗块标**
- *    左侧，几何上接在导轨命中区右缘（不打架）。
+ *    左侧，几何上接在导轨命中区右缘（不打架），右缘与块标盒留 4px 呼吸间隙。
  *
  * ⚠️ **高度跟 `.left` 一致**（`100%`）：三角与块标同一个居中基准。
  */
@@ -484,13 +484,22 @@
     transition: none;
   }
 }
-/* 折叠三角始终是 `chevron-down`（轻描边），收起时旋转 90° */
+/*
+ * 折叠三角图标恒画 `play`（实心圆角三角，默认朝右）：展开态顺时针转 90° 朝下，
+ * 收起态回正朝右。与之前「chevron-down 收起转 -90°」同一条方向语义，只换实心形状。
+ */
+.blk .fold .ico,
+.blk .fold .ico svg,
+.blk .fold .ico path {
+  fill: currentColor;
+  stroke: none;
+}
 .blk .fold .ico {
-  stroke-width: 1.75;
+  transform: rotate(90deg);
   transition: transform 120ms ease;
 }
 .blk[data-collapsed='1'] > .left > .fold .ico {
-  transform: rotate(-90deg);
+  transform: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .blk .fold .ico {
@@ -535,6 +544,8 @@
      没有配色的块回落中性——无颜色是合法态。色环（≥2 有色标签）也是这一槽的值 */
   background: var(--identity-c, var(--ui-text-tertiary));
   opacity: var(--ui-quiet);
+  /* 槽里其余件都是绝对定位；在流内的身份文字不许把圆点挤窄 */
+  flex: 0 0 auto;
   transition: opacity 120ms ease, transform 120ms ease;
 }
 /* 悬停：抓手替换点（`.grip` 默认隐藏，见下） */
@@ -617,19 +628,56 @@
 .marker.marker-text .marker-mark {
   position: relative;
   z-index: var(--ui-z-rail);
-  font-size: var(--ui-fs-xs);
+  /* 标题/段落/序号的块标退到旁注档：它是样式图例，不是正文，别抢视线 */
+  font-size: var(--ui-fs-2xs);
   line-height: 1;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--identity-c, var(--ui-text-secondary));
   transition: opacity 120ms ease;
 }
-/* 标题级别是结构信号：比段落记号再重一档，仍与正文同一条基线 */
+/* 标题级别是结构信号：轻一档字重足够，不靠加粗把块标撑成徽章 */
 .blk[data-style='h'] .marker.marker-text .marker-mark {
-  font-weight: 600;
+  font-weight: 500;
 }
+/*
+ * 文字身份（H1–H6/¶/序号）与其他块标统一一套形态：折叠＝正圆实心底盘
+ * （`.marker::after`），镜像＝再叠一圈正圆虚线（`.left::after`）。差别的只在
+ * 中心那枚记号——圆点是点、脸是脸、文字是文字；状态圈对谁都一样，一处口径。
+ * 字号退到旁注档 11px 后，"H2" 装得进 18px 底盘，不再顶圆。
+ *
+ * **折叠后中心不再报身份**：H2/¶/序号在折叠态隐去，恢复默认圆点——折叠说的是
+ * 「里面还有东西」，不是「这是第几级标题」，身份在展开态照旧常显。
+ */
+/* 悬停把字让位给抓手：字隐去，底盘照旧承托（与圆点块标同一条口径） */
 .marker.marker-text:hover .marker-mark {
   opacity: 0;
+}
+/*
+ * **折叠态块标只答「这里收着东西」**：折叠是行状态（`data-collapsed` ／ 只收身体），
+ * 不挑块类型——标题的 H2、段落 ¶、编号、图片脸、代码脸、查询漏斗都在这一态退场，
+ * 统一回到默认圆点＋底盘。身份文字从布局里拿掉（不是 opacity:0），否则它占着槽宽
+ * 会把圆点挤成一条竖线。
+ */
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker:not(:hover)::before {
+  display: block;
+  opacity: var(--ui-quiet);
+}
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker > .marker-mark {
+  display: none;
+}
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker > .marker-ico {
+  opacity: 0;
+  visibility: hidden;
 }
 @media (prefers-reduced-motion: reduce) {
   .marker.marker-text .marker-mark,
@@ -667,11 +715,6 @@
 .blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker::after,
 .marker:hover::after {
   opacity: 1;
-}
-/* 折叠态块标柔和阴影环：包裹常规/图标/文字/投影/镜像岛底盘，展开即恢复 */
-.blk[data-collapsed='1'] > .left > .marker::after,
-.blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker::after {
-  box-shadow: var(--ui-marker-fold-shadow);
 }
 /* 拖动中：整行变淡（`editor.ts` 加 `.drag-src`） */
 .blk.drag-src {
@@ -5517,37 +5560,25 @@
   --blk-lh: inherit;
 }
 /*
- * **露面行的块标是同一枚虚线徽章**（镜像与投影共用）：虚线圆说「这场露面不是
- * 一份独立内容」，环里的字说「露的是哪一块」——取**源自己的脸**（代码＝尖括号、
- * 查询＝漏斗；源是页/日记时补 file/calendar，见 `marker.ts`）。源没有脸时就是
- * 一枚空环（与普通空心点的「不是独立内容」同义，只是尺寸抬到 16px 才读得出身份）。
+ * **状态圈只有一个**：镜像根行、镜像宿主行、投影宿主行说的是同一件事——
+ * 「这一块不是独立内容，是另一块的露面」，所以虚线圈只有一份实现、一个尺寸源、
+ * 一个挂点（`.left::after`）。身份（点／脸／文字）始终留在 `.marker` 内，
+ * 状态不占身份位 ⇒ 脸不必为塞进圈而降档，18px 圈里放 16px 脸每边留 1px。
  *
- * 镜像与投影的差别交给**身体**去说（镜像＝那一块本人；投影＝它的一张结果视图），
- * 不塞进同一格里两种读法：曾经镜像环里是字母 M，于是同一个「粘贴为镜像」在
- * 查询源（宿主行徽章）与 children 源（岛首行徽章）上给出两套图标。
+ * 圈里的字说「露的是哪一块」，取源自己的脸（代码＝尖括号、查询＝漏斗；源是页/
+ * 日记时补 file/calendar，见 `marker.ts`）；源没有脸时就是圈包一颗普通点，
+ * 与镜像空环同义。镜像与投影的差别交给**身体**去说（本人／结果视图），不塞进同一格。
  *
- * 尺寸从 `--ui-bullet-size`（5px 点）抬到 16px：点太细，读不出「这是另一种身份」。
- */
-.blk[data-embed='1'] > .left .marker::before {
-  content: '';
-  width: 16px;
-  height: 16px;
-  background: transparent;
-  border: 1px dashed var(--ui-text-tertiary);
-  /* 普通点在静息态是半透明的待命件（--ui-quiet）；徽章是身份，读满强度 */
-  opacity: 1;
-}
-/* 悬停＝让位：与镜像徽章同一条口径（特异性要压过上面那条，否则徽章与抓手叠影） */
-.blk[data-embed='1'] > .left .marker:hover::before {
-  opacity: 0;
-}
-/*
- * **镜像根行的块标＝普通块标 ＋ 唯一附加的外层虚线圈**：点、自定义图标、尺寸与折叠
- * 底盘阴影全部沿用普通块标（悬停照旧让位抓手、点击照旧跳源），不改写 ::before/::after。
- * 虚线圈挂在 `.left::after`（绝对定位、不占位），不碰 gutter／折叠／导轨坐标。
+ * **所有块标同一形态**：圆点／脸／文字都套这枚正圆外圈——中心是各自的身份，
+ * 外圈是共同的「露面」状态；折叠时底盘（`.marker::after`）与本圈叠成
+ * 「淡灰实心圆 ＋ 虚线圈」，正是镜像块标的样子。
+ *
+ * 挂 `.left::after`（绝对定位、不占位），不碰 gutter／折叠／导轨坐标；
+ * 折叠底盘与多标签环是**底色系**的另一层（`.marker::after` / `.marker-ring`），
+ * 与本圈可叠加、互不改写。
  */
 :is(
-  .blk[data-mirror='auto'] > .left,
+  .blk[data-embed='1'] > .left,
   .blk[data-embed='1'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left,
   .blk[data-mirror-page-root='1'] > .left
 )::after {
@@ -5555,8 +5586,8 @@
   position: absolute;
   left: calc(var(--ui-marker-slot) / 2);
   top: 50%;
-  width: calc(var(--ui-marker-halo-size) + var(--ui-gap-1));
-  height: calc(var(--ui-marker-halo-size) + var(--ui-gap-1));
+  width: var(--ui-marker-halo-size);
+  height: var(--ui-marker-halo-size);
   transform: translate(-50%, -50%);
   border: 1px dashed var(--identity-c, var(--ui-text-tertiary));
   border-radius: var(--ui-radius-pill);
@@ -5819,24 +5850,35 @@
   opacity: 0;
 }
 /*
- * **折叠态块标只留默认圆点**：脸（自定义 `_icon`／借标签图标／结构默认图标）只在展开态
- * 回答「这是哪一个」；收起后这一行只报「里面还有东西」，与普通折叠点同一形态。
- * 底盘与阴影由 `.marker::after` 出，镜像外层虚线圈在 `.left::after`，都不动本组。
- * 选择器直取本行 `.marker`（`> .left > .marker`），折叠行里镜像源的后代块标不跟着变。
- * 悬停仍让位抓手：`:not(:hover)` 撤销后，基础 `.marker.marker-face::before { opacity: 0 }` 接回。
+ * **镜像根行折叠态中心＝固定的 M 标记**：Mirror 首字母，与源块无关（自动／显式／页镜像
+ * 共用）。始终渲染、默认隐藏（展开态仍由源的脸说话），只在折叠且未悬停时显出——
+ * 悬停仍让位给抓手，与默认圆点同一条悬停语言。
+ *
+ * 图标用 `letter-m` 而不是 `circle-letter-m`：M 自己不带环；外圈虚线由 `.left::after`
+ * 统一画（所有露面同一枚 18px 圈），图标再带一圈就成了截图里的双环。
  */
-:is(
-  .blk[data-collapsed='1'],
-  .blk[data-body-collapsed='1']:not([data-has-children='1'])
-) > .left > .marker:is(.marker-face, .marker-query, .marker-schema):not(:hover)::before {
-  opacity: var(--ui-quiet);
+.marker-mirror-mark {
+  position: absolute;
+  z-index: var(--ui-z-rail);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  visibility: hidden;
 }
 :is(
   .blk[data-collapsed='1'],
   .blk[data-body-collapsed='1']:not([data-has-children='1'])
-) > .left > .marker > .marker-ico {
+) > .left > .marker:not(:hover) > .marker-mirror-mark {
+  opacity: var(--ui-soft);
+  visibility: visible;
+}
+/* 折叠的镜像根行：默认圆点让位给 M（文字块标 H2 由上面的规则隐去并隐藏） */
+:is(
+  .blk[data-collapsed='1'],
+  .blk[data-body-collapsed='1']:not([data-has-children='1'])
+) > .left > .marker:has(> .marker-mirror-mark):not(:hover)::before {
   opacity: 0;
-  visibility: hidden;
 }
 /* 投影（源的结果视图）：高度与正文行内体同一条口径——**自然高**（紧凑性归折叠）。
    折叠只藏不卸，而且**只藏面板**：`data-folded` 收起的是「下一层」（结果），

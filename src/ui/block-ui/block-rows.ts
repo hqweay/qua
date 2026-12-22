@@ -23,6 +23,7 @@
  */
 import { hasChildrenViewBody, makeDyeResolver, visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
 import { EDIT_ISLAND_ATTR, makeBlockEl, quoteCtxOf, type BlockAction } from '../../view/editor/block-dom.ts'
+import { bindRailHot } from '../../view/editor/rail-hot.ts'
 import { projectFilteredRows, type RowFilterInput } from '../../view/editor/row-projection.ts'
 import { drawMathBody } from '../../view/math-body.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -120,6 +121,8 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
   box.className = 'block-rows'
   // 外来岛：外层编辑器不许把这些只读行当成自己的行（见文件头）
   box.setAttribute(EDIT_ISLAND_ATTR, '1')
+  // 读态面没有编辑器事件表，跨段悬停得自己接：否则悬停只亮被指着的那一段
+  const offRailHot = bindRailHot(box)
   // 挂载回调的回收函数收进袋子：与编辑器 `EmbedBodies` 同一条纪律
   const bag: Array<() => void> = []
   const collect = (mount: BodyMount | undefined): BodyMount | undefined =>
@@ -178,6 +181,7 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
   return {
     el: box,
     dispose: () => {
+      offRailHot()
       for (const d of bag) d()
       bag.length = 0
     },

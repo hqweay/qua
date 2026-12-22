@@ -1055,6 +1055,8 @@ export function makeBlockEl(
     autoMirrorAliasRoot?: boolean
     /** 这一行是不是自动镜像的根行（普通块镜像岛 depth=0）：块标只画显式图标或圆点 */
     mirrorRoot?: boolean
+    /** 镜像根行折起时中心画 M（自动/显式/页镜像共用；展开态仍显示源的脸） */
+    mirrorMark?: boolean
     /** 自动镜像目标未在工作集时请求补装（已装/整库无动作） */
     mirrorTargetLoad?: (hostId: string, targetId: string) => void
     /**
@@ -1670,8 +1672,8 @@ export function makeBlockEl(
     fold.className = 'fold'
     fold.dataset.foldFor = b.id
     fold.setAttribute('role', 'button')
-    // 始终画 `chevron-down`：收起态由 CSS 旋转（`.blk[data-collapsed] .fold .ico`）
-    fold.appendChild(createIcon('chevron-down', 'sm'))
+    // 始终画 `play`（实心三角，默认朝右）：展开态由 CSS 转 90° 朝下，收起态回正朝右
+    fold.appendChild(createIcon('play', 'sm'))
     const foldLabel = folded ? t('ui.block.foldExpand') : t('ui.block.foldCollapse')
     fold.dataset.tip = foldLabel
     fold.setAttribute('aria-label', foldLabel)
@@ -1700,6 +1702,7 @@ export function makeBlockEl(
       targetId: markerTargetId,
       handle: true,
       ...(mirrorRootRow ? { mirrorRoot: true } : {}),
+      ...(opts.mirrorMark === true || opts.autoMirrorAliasRoot === true ? { mirrorMark: true } : {}),
       // 行样式图例：ol 序号／p ¶／h Hn；ul 不给文字（默认圆点）
       ...(markerText !== undefined ? { markerText } : {}),
       // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`

@@ -59,6 +59,12 @@ export interface MarkerOpts {
    * 再叠标签默认 `#`／查询漏斗等结构旗读成第二个身份。
    */
   mirrorRoot?: boolean
+  /**
+   * **镜像根行折起时的中心标记**：不论自动镜像、显式镜像还是页镜像，折起后中心固定画 M
+   * （Mirror 首字母，与源块的脸无关）——折叠态把源的脸藏了，M 重新说明这一行是镜像；
+   * 展开态不显示，仍由源的脸说话。
+   */
+  mirrorMark?: boolean
 }
 
 export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
@@ -75,6 +81,22 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
     marker.appendChild(grip)
     marker.draggable = true
     marker.dataset.dragFor = o.targetId
+  }
+  /*
+   * 镜像根行折叠态的 M 标记：折叠把源的脸藏了，中心固定画 M（Mirror 首字母）说明
+   * 这一行是镜像，与源块的脸无关（自动／显式／页镜像共用）。始终渲染、由 CSS 控显隐
+   * （展开隐藏、折叠未悬停显出）；marker.ts 不知道折叠态，折叠是 DOM 上的 data-collapsed。
+   * 图标走 sm（14px），落在与普通块标同一个 18px 底盘/外圈里；用 letter-m 而非
+   * circle-letter-m——后者自带一个环，会和外圈虚线叠成双环。
+   *
+   * 必须画在 markerText 的提前 return 之前：镜像标题块（H1-H6／¶／序号）走的正是
+   * 那条分支，放后面就永远执行不到——折叠时 H2 隐去、M 又没渲染，只剩空圈。
+   */
+  if (o.mirrorMark === true) {
+    const mirrorMark = document.createElement('span')
+    mirrorMark.className = 'marker-mirror-mark'
+    renderIcon(mirrorMark, 'lucide:letter-m', 'letter-m', 'sm')
+    marker.appendChild(mirrorMark)
   }
   /**
    * **有序列表/段落/标题：槽里写文字**，不画脸。文字是这一行的样式图例
@@ -128,12 +150,13 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
     const ico = document.createElement('span')
     ico.className = 'marker-ico'
     /**
-     * 脸画 md（15px）：它是用户挑的数据，不吃发丝线的亏（24 网格 2px 描边缩到 sm 的 12px
-     * 只剩 1px，抗锯齿后发灰）——与页/日记脸、查询标记菜单同档；铬件（抓手/折叠箭头）才用 sm。
-     * **徽章例外**：16px 的虚线圆里 15px 会顶到环上，降一档到 sm，环内留一圈空。
+     * 脸画 md（16px）：它是用户挑的数据，不吃发丝线的亏（24 网格 2px 描边缩到 sm 的 14px
+     * 只剩 1.17px，抗锯齿后发灰）——与页/日记脸、查询标记菜单同档；铬件（抓手/折叠箭头）才用 sm。
+     *
+     * 露面行不再降档：状态虚线圈挂在 `.left::after`（直径＝底盘 18px），与身份位分层，
+     * 16px 脸落在 18px 圈里每边留 1px，不必为塞进圈把脸压小。同一张脸在原位与露面处同档。
      */
-    if (o.source) renderIcon(ico, face, 'circle-help', 'sm')
-    else renderIcon(ico, face, 'circle-help', 'md')
+    renderIcon(ico, face, 'circle-help', 'md')
     marker.appendChild(ico)
     // 属性定义的正文是定义名，行内改不了；悬停块标时把「它是什么」说清
     if (isPropDefBlock(faceBlock)) marker.dataset.tip = t('ui.block.schemaHint')

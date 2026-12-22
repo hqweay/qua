@@ -26,8 +26,9 @@ test('几何基准：20px 槽中心承载 块标/导轨/折叠钮，indent 恰�
   const caretSize = px('--ui-caret-size')
   const shift = px('--ui-gutter-shift')
   assert.equal(indent, markerSlot / 2 + railHit / 2 + caretOut, 'indent = 槽半宽 + 导轨半命中 + 折叠钮左移（块标/导轨/虚线圈共轴于槽中心）')
-  assert.equal(caretSize, caretOut + (markerSlot - markerBox) / 2, '折叠钮右缘止于居中块标盒左缘，不压块标命中区')
-  assert.ok(markerSlot > 0 && markerBox > 0 && markerBox < markerSlot, '块标盒在槽内居中（两侧等距留白）')
+  const foldGap = (markerSlot - markerBox) / 2 + caretOut - caretSize
+  assert.equal(foldGap, 4, '折叠钮右缘与块标盒留 4px 呼吸间隙（实心三角不贴死块标）')
+  assert.ok(foldGap > 0 && markerSlot > 0 && markerBox > 0 && markerBox < markerSlot, '块标盒在槽内居中（两侧等距留白）')
   assert.ok(shift > 0, '行首整组向左偏移')
 })
 
@@ -61,8 +62,8 @@ test('导轨与块标同中线（含 gutter-shift），加粗围绕中线对称�
   const foldLeft = -caretOut
   const foldRight = -caretOut + caretSize
   assert.equal(foldLeft, markerSlot / 2 - indent + railHit / 2, '折叠钮左缘 = 最内层导轨命中区右缘（命中零重叠）')
-  assert.equal(foldRight, boxLeft, '折叠钮右缘 = 居中块标盒左缘（命中零重叠）')
-  assert.equal(px('--ui-marker-halo-size') + px('--ui-gap-1'), markerSlot, '镜像虚线圈直径 = 槽宽 20px（与槽同心）')
+  assert.equal(boxLeft - foldRight, 4, '折叠钮右缘与居中块标盒左缘留 4px 间隙（显形三角不贴块标）')
+  assert.ok(px('--ui-marker-halo-size') < markerSlot, '镜像虚线圈直径收进槽宽内（18px < 20px，仍与槽同心）')
   assert.match(ruleBody('.blk .rail::before'), /left:\s*50%;[\s\S]*?width:\s*var\(--ui-rail-w\);\s*\n\s*transform:\s*translateX\(-50%\);/, '祖先段围绕中线居中')
   assert.match(ruleBody('.blk .rail-self::after'), /left:\s*50%;[\s\S]*?width:\s*var\(--ui-rail-w\);\s*\n\s*transform:\s*translateX\(-50%\);/, '自身段围绕中线居中')
   assert.doesNotMatch(css, /\.rail(?:-self)?::(?:before|after)\s*\{[^}]*transition:[^}]*width/, '线宽不做过渡（否则同一状态测量随时间漂移）')
@@ -71,8 +72,12 @@ test('导轨与块标同中线（含 gutter-shift），加粗围绕中线对称�
   assert.ok(px('--ui-rail-w-hot') > px('--ui-rail-w') * 2, '加粗要明显')
 })
 
-test('折叠按钮普通行与镜像同源：chevron 轻描边、悬浮行/焦点才显形、镜像宿主 hover 也显形', () => {
-  assert.match(css, /\.blk \.fold \.ico\s*\{[\s\S]*?stroke-width:\s*1\.75;/, 'chevron 轻描边')
+test('折叠按钮普通行与镜像同源：实心三角、悬浮行/焦点才显形、镜像宿主 hover 也显形', () => {
+  assert.match(css, /\.blk \.fold \.ico,\s*\n\.blk \.fold \.ico svg,\s*\n\.blk \.fold \.ico path\s*\{[\s\S]*?fill:\s*currentColor;[\s\S]*?stroke:\s*none;/, '实心圆角三角：填满外层、内层 svg 与 path')
+  assert.match(css, /\.blk \.fold \.ico\s*\{[\s\S]*?transform:\s*rotate\(90deg\);/, '展开态顺时针转 90° 朝下')
+  assert.match(css, /\.blk\[data-collapsed='1'\] > \.left > \.fold \.ico\s*\{[^}]*transform:\s*none;/, '收起态回正朝右')
+  const blockDom = readFileSync(resolve('src/view/editor/block-dom.ts'), 'utf8')
+  assert.match(blockDom, /fold\.appendChild\(createIcon\('play', 'sm'\)\)/, '折叠三角用 play 字形（实心三角）')
   assert.match(css, /\.blk:hover > \.left > \.fold,[\s\S]*?\.blk:focus-within > \.left > \.fold,[\s\S]*?\.blk\[data-embed='1'\]:hover > \.blk-embed-body\[data-embed-body='mirror'\] \.blk\[data-depth='0'\] > \.left > \.fold/, '普通行与镜像宿主悬浮同一套显形规则')
   assert.doesNotMatch(css, /\.blk\[data-collapsed='1'\] > \.left > \.fold\s*\{[^}]*opacity/, '折叠态不常驻显形（鼠标悬浮才显）')
 })

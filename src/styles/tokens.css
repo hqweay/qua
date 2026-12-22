@@ -501,8 +501,8 @@ body[data-theme-preset='forest-dark'] {
   --ui-editor-w: 760px;
   /* 宽屏档正文容器的宽度上限（表格下限 560、看板/画廊要横向空间 ⇒ 取它的两倍余） */
   --ui-editor-w-wide: 1200px;
-  /* 每级缩进：24px */
-  --ui-indent: 24px;
+  /* 每级缩进：28px（含折叠钮与块标之间的 4px 呼吸间隙） */
+  --ui-indent: 28px;
   /*
    * **文档模式的可读宽度**（measure）：68ch 起（14.5px 下约 544px，中文约 34 字）。
    * 只是一层 `padding-inline`（`#editor[data-presentation='document']`），不是新容器；
@@ -535,12 +535,13 @@ body[data-theme-preset='forest-dark'] {
   /* 折叠三角：10px hit/caret，绝对定位不占位 */
   --ui-caret-size: 10px;
   /*
-   * 折叠三角左移量（相对 `.left` 的左缘）：左缘 = 最内层导轨命中区右缘，右缘 = 块标盒左缘。
+   * 折叠三角左移量（相对 `.left` 的左缘）：左缘 = 最内层导轨命中区右缘，右缘停在块标盒
+   * 左缘之前 4px（实心三角与块标之间留呼吸间隙，不再贴死）。
    * ⚠️ 与 `--ui-caret-size` / `--ui-rail-hit` / `--ui-marker-slot` 同一公式：
    *    indent = marker-slot/2 + rail-hit/2 + caret-out；
-   *    caret-size = caret-out + (marker-slot - marker-box)/2（右缘贴块标盒左缘）；改任一值复跑 R9。
+   *    caret-size = caret-out + (marker-slot - marker-box)/2 - gap（gap = 4px）；改任一值复跑 R9。
    */
-  --ui-caret-out: 9px;
+  --ui-caret-out: 13px;
   /* 导轨命中宽（10px，视觉线从中心向两侧对称加粗）；与 `--ui-caret-out` 配对，见上 */
   --ui-rail-hit: 10px;
   --ui-rail-w: 1px;
@@ -571,8 +572,6 @@ body[data-theme-preset='forest-dark'] {
   */
   --ui-marker-halo-size: 18px;
   --ui-marker-halo: color-mix(in srgb, var(--ui-text-tertiary) 12%, transparent);
-  --ui-marker-fold-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-text-tertiary) 16%, transparent),
-    0 0 6px light-dark(rgba(20, 22, 26, 0.16), rgba(0, 0, 0, 0.58));
   --ui-font-body: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
   --ui-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
   /* 图标尺寸（view/icons.ts 的内联 SVG 只认这三档；颜色一律 currentColor）。
