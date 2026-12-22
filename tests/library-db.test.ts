@@ -111,7 +111,7 @@ test('v8 → v9：只加 FTS 表，内容行原样留着（第一次不丢内容
   const first = openLibraryDb(file, { target: 8 })
   assert.equal(first.status, 'created')
   applyRowWrites(first.db!, [blockRow('b1')])
-  writeMeta(first.db!, META_KEYS.name, '我的库')
+  writeMeta(first.db!, META_KEYS.libraryId, 'lib-marker')
   assert.equal(hasContent(first.db!), true)
   first.db!.close()
 
@@ -122,7 +122,7 @@ test('v8 → v9：只加 FTS 表，内容行原样留着（第一次不丢内容
   assert.ok(tables.includes(DB_TABLES.blockFts), `迁移后应当建出 BlockFTS：${tables.join(',')}`)
   assert.ok(tables.includes(DB_TABLES.blockFtsMap), `迁移后应当建出 BlockFTSMap：${tables.join(',')}`)
   assert.equal(hasContent(db), true, '迁移不许清内容')
-  assert.equal(readMeta(db, META_KEYS.name), '我的库', '库级 meta 也不许动')
+  assert.equal(readMeta(db, META_KEYS.libraryId), 'lib-marker', '库级 meta 也不许动')
   assert.equal(readMeta(db, META_KEYS.ftsState), 'pending', '索引状态必须是 pending（渲染层会重建）')
   db.close()
 })
@@ -132,7 +132,7 @@ test('v9 → v10：索引行加来源维度＝两张派生表作废重建，内�
   const first = openLibraryDb(file, { target: 9 })
   assert.equal(first.status, 'created')
   applyRowWrites(first.db!, [blockRow('b1')])
-  writeMeta(first.db!, META_KEYS.name, '我的库')
+  writeMeta(first.db!, META_KEYS.libraryId, 'lib-marker')
   // 建表 DDL 是共享的一份（永远当前形状）：要模拟「上一版代码留下的 v9 映射表」得手工换回去
   first.db!.exec(`drop table ${DB_TABLES.blockFtsMap}`)
   first.db!.exec(
@@ -149,7 +149,7 @@ test('v9 → v10：索引行加来源维度＝两张派生表作废重建，内�
   assert.equal(r.status, 'migrated', `v9 应当被迁移到 v10，实际 ${r.status}`)
   const db = r.db!
   assert.equal(hasContent(db), true, '派生表作废不连累内容')
-  assert.equal(readMeta(db, META_KEYS.name), '我的库', '库级 meta 不许动')
+  assert.equal(readMeta(db, META_KEYS.libraryId), 'lib-marker', '库级 meta 不许动')
   assert.equal(readMeta(db, META_KEYS.ftsState), 'pending', '索引状态落回 pending（渲染层会重建）')
   assert.deepEqual(searchFts(db, 'seg : "旧索引"', 10), [], '旧索引行不再出现')
   assert.equal(readContentRows(db).ftsMap.length, 0, '旧映射行全部作废')
@@ -169,7 +169,7 @@ test('v17 → v18：检索文档多两路来源 ⇒ 只作废索引（含子串�
   const first = openLibraryDb(file, { target: 17 })
   assert.equal(first.status, 'created')
   applyRowWrites(first.db!, [blockRow('b1')])
-  writeMeta(first.db!, META_KEYS.name, '我的库')
+  writeMeta(first.db!, META_KEYS.libraryId, 'lib-marker')
   writeMeta(first.db!, META_KEYS.ftsState, 'ready')
   applyRowWrites(first.db!, [
     { table: 'BlockFTS', op: 'insert', key: { rowid: 1 }, values: { seg: '旧索引', chars: '旧 索 引', pinyin: 'jiu suo yin' } },
@@ -183,7 +183,7 @@ test('v17 → v18：检索文档多两路来源 ⇒ 只作废索引（含子串�
   assert.equal(r.status, 'migrated', `v17 应当被迁移到 v18，实际 ${r.status}`)
   const db = r.db!
   assert.equal(hasContent(db), true, '索引作废不连累内容')
-  assert.equal(readMeta(db, META_KEYS.name), '我的库', '库级 meta 不许动')
+  assert.equal(readMeta(db, META_KEYS.libraryId), 'lib-marker', '库级 meta 不许动')
   assert.equal(readMeta(db, META_KEYS.ftsState), 'pending', '索引状态落回 pending')
   assert.deepEqual(searchFts(db, 'seg : "旧索引"', 10), [], '旧全文行不再出现')
   const gram = (db.prepare(`select count(*) as c from ${DB_TABLES.blockGram}`).all() as { c: number }[])[0].c
@@ -234,7 +234,7 @@ test('v18 → v19：`left` 链折成 `ord`，内容与库级 meta 原样（升�
   put.run('r1', '["r1"]', null, null)
   put.run('r2', '["r2"]', null, 'r1')
   db.exec(`drop table ${DB_TABLES.block}_new`)
-  writeMeta(db, META_KEYS.name, '我的库')
+  writeMeta(db, META_KEYS.libraryId, 'lib-marker')
   db.exec('create table op_log (device_id text not null, seq integer not null, at integer not null, op_json text not null, primary key (device_id, seq))')
   db.exec(`insert into op_log (device_id, seq, at, op_json) values ('d', 1, 1, '{}')`)
   writeMeta(db, 'seq', '1')
@@ -248,7 +248,7 @@ test('v18 → v19：`left` 链折成 `ord`，内容与库级 meta 原样（升�
   assert.equal(cols.includes('left'), false, '`left` 列应当消失')
   assert.ok(cols.includes('ord'), '`ord` 列应当出现')
   assert.equal(hasContent(out), true, '迁移不许清内容')
-  assert.equal(readMeta(out, META_KEYS.name), '我的库', '库级 meta 不许动')
+  assert.equal(readMeta(out, META_KEYS.libraryId), 'lib-marker', '库级 meta 不许动')
   assert.equal(readMeta(out, META_KEYS.ftsState), 'pending', '派生层必须打回 pending')
   assert.equal(readMeta(out, META_KEYS.derivedState), 'pending', '派生层必须打回 pending')
 
@@ -548,7 +548,7 @@ test('负向断言：库里有数据时，任何打开路径都不许 seed 覆�
   const first = openLibraryDb(file)
   assert.equal(first.status, 'created')
   const db = first.db!
-  applyRowWrites(db, [blockRow('user-written'), { table: 'meta', op: 'upsert', key: { key: META_KEYS.name }, values: { value: '我的库' } }])
+  applyRowWrites(db, [blockRow('user-written'), { table: 'meta', op: 'upsert', key: { key: META_KEYS.libraryId }, values: { value: 'lib-marker' } }])
   db.close()
 
   // 再打开三次（模拟启动三次）：每次都必须是 ok，且**绝不**把 seed 写进去
@@ -557,7 +557,7 @@ test('负向断言：库里有数据时，任何打开路径都不许 seed 覆�
     assert.equal(again.status, 'ok', `第 ${i + 1} 次打开应当是 ok，实际 ${again.status}`)
     const d = again.db!
     assert.deepEqual(readContentRows(d).blocks.map((b) => b.id), ['user-written'], '用户数据必须还在')
-    assert.equal(readMeta(d, META_KEYS.name), '我的库')
+    assert.equal(readMeta(d, META_KEYS.libraryId), 'lib-marker')
     d.close()
   }
 })

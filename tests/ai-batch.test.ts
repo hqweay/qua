@@ -18,7 +18,7 @@ import { createWorkspaceStore } from '../src/core/storage/index.ts'
 import { WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
 import type { ReviewedWrite } from '../src/core/storage/library-reads.ts'
 import { openSession, saveContent, readBlocks } from '../electron/library/session.ts'
-import { commitReviewed, reviewedReceipt } from '../electron/library/reviewed.ts'
+import { commitReviewed, reviewedReceipt, REVIEWED_RECEIPT_KEEP } from '../electron/library/reviewed.ts'
 
 function sample(n = 30) {
   const tag = mkTagBlock('镜头')
@@ -130,6 +130,27 @@ test('30 个源块含重复镜像与同名字段，逐项证据对应，整批�
   assert.equal(reviewedReceipt(f.session(), f.requests[0]!).status, 'committed')
   assert.equal(commitReviewed(f.session(), f.requests[0]!).status, 'committed')
   assert.deepEqual(f.disk(), before)
+})
+
+test('复核回执只保留最近窗口：旧回执被剪掉，非回执设置原样', async t => {
+  const f = fixture(t)
+  const db = f.session().db
+  const insert = db.prepare('insert into settings (key, value) values (?, ?)')
+  db.exec('begin')
+  insert.run('view-state', '{"theme":"x"}')
+  for (let i = 0; i < REVIEWED_RECEIPT_KEEP + 20; i++) {
+    insert.run(`reviewed/${String(i).padStart(32, '0')}`, 'old')
+  }
+  db.exec('commit')
+
+  assert.equal((await f.apply()).status, 'applied')
+  const keys = (db.prepare('select key from settings order by rowid').all() as { key: string }[]).map(r => r.key)
+  const receipts = keys.filter(k => k.startsWith('reviewed/'))
+  assert.equal(receipts.length, REVIEWED_RECEIPT_KEEP, '回执行数必须收敛到窗口上限')
+  assert.ok(receipts.includes('reviewed/' + f.key), '本次提交的回执必须保留')
+  assert.equal(receipts.includes('reviewed/' + '0'.repeat(32)), false, '最旧的旧回执必须被剪掉')
+  assert.ok(keys.includes('view-state'), '剪枝不许碰非回执设置')
+  assert.equal(reviewedReceipt(f.session(), f.requests[0]!).status, 'committed')
 })
 
 test('第二个写者改原文或字段时数据库拒绝整批，内存与撤销栈不发布半笔', async t => {

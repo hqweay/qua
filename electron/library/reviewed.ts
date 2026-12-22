@@ -9,6 +9,28 @@ function receiptKey(request: ReviewedWrite): string {
   return 'reviewed/' + request.key
 }
 
+/**
+ * 只保留最近这么多条复核回执（按写入顺序）。
+ * 同一 key 的重试/重启核对只发生在提交当下与短窗口内；旧回执永远不再被读，
+ * 不设上限会让 `settings` 随 AI 批量提交永远长大。
+ */
+export const REVIEWED_RECEIPT_KEEP = 200
+
+function pruneReceipts(db: RepoSession['db']): void {
+  db
+    .prepare(
+      `delete from ${DB_TABLES.settings}
+        where key like 'reviewed/%'
+          and rowid not in (
+            select rowid from ${DB_TABLES.settings}
+            where key like 'reviewed/%'
+            order by rowid desc
+            limit ?
+          )`,
+    )
+    .run(REVIEWED_RECEIPT_KEEP)
+}
+
 function digest(request: ReviewedWrite): string {
   return createHash('sha256').update(JSON.stringify(request)).digest('hex')
 }
@@ -123,6 +145,7 @@ export function commitReviewed(s: RepoSession, request: ReviewedWrite): Reviewed
           // 未批准修改的锁行（标签、定义、镜像）也必须保持原值。
           writeSetting(s.db, key, hash)
           if (readSetting(s.db, key) !== hash || mismatches(s, final).length) throw new Error('incomplete reviewed write')
+          pruneReceipts(s.db)
         },
       },
     })

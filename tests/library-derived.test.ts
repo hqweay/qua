@@ -157,7 +157,7 @@ test('v11 → v12：只加派生表/索引，内容与库级 meta 原样；状�
   applyRowWrites(first.db!, [
     { table: 'Block', op: 'upsert', key: { id: 'keep-me' }, values: { content: '[]', created: 1, modified: 1, parent: null, ord: 'a' } },
   ])
-  writeMeta(first.db!, META_KEYS.name, '我的库')
+  writeMeta(first.db!, META_KEYS.libraryId, 'lib-marker')
   first.db!.close()
 
   const r = openLibraryDb(file, { target: 12 })
@@ -170,7 +170,7 @@ test('v11 → v12：只加派生表/索引，内容与库级 meta 原样；状�
 
   const blocks = db.prepare(`select id from ${DB_TABLES.block}`).all() as { id: string }[]
   assert.deepEqual(blocks.map((b) => b.id), ['keep-me'], '迁移不许动内容')
-  assert.equal(readMeta(db, META_KEYS.name), '我的库', '库级 meta 不许动')
+  assert.equal(readMeta(db, META_KEYS.libraryId), 'lib-marker', '库级 meta 不许动')
   assert.equal(readMeta(db, META_KEYS.derivedState), 'pending', '派生表还没建：状态必须是 pending')
   assert.equal((db.prepare(`select count(*) as n from ${DB_TABLES.blockIndex}`).all() as { n: number }[])[0]!.n, 0)
 

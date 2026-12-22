@@ -133,8 +133,6 @@ export const DERIVED_PATH_VERSION = '2'
 export const META_KEYS = {
   /** 库的身份：必须与 `library.json.id` 一致（不一致＝这个目录是副本） */
   libraryId: 'library_id',
-  /** 显示名。改名不改目录。 */
-  name: 'name',
   /** 这台机器在这个库中心的停点（块 id）。本机事实：落点在本库 meta（随库隔离），不随同步 */
   activeId: 'active_id',
   /** 上一次落盘时刻（墙钟毫秒）。只给人看（诊断面／「改到哪了」） */

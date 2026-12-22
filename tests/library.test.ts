@@ -127,7 +127,6 @@ test('目录形状常量：DB／manifest／assets／backups 的名字是契约�
   assert.equal(ASSETS_DIR, 'assets')
   assert.equal(BACKUPS_DIR, 'backups')
   assert.equal(META_KEYS.libraryId, 'library_id')
-  assert.equal(META_KEYS.name, 'name')
 })
 
 /* ------------------------------------------------------------ ③ 注册表 */
