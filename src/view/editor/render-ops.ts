@@ -80,7 +80,7 @@ import { inputSession } from './input-session.ts'
 import type { BlockEditor } from './editor.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
 import { KeyedNodes, syncChildren } from '../reconcile.ts'
-import { tagHasFields, tagChipColor } from './field-affordance.ts'
+import { tagHasFields, tagChipColor, tagChipIcon } from './field-affordance.ts'
 
 /**
  * **行上「有/没有就得换一种结构」的件**：锚点旧行换回时的壳判据。
@@ -171,7 +171,7 @@ export class RenderOps {
     return key
   }
 
-  /** 行尾标签 chip 的派生外观（名字／字段三角／配色）：标签块改了这些，宿主行要重建。 */
+  /** 行尾标签 chip 的派生外观（名字／字段三角／配色／自定义图标）：标签块改了这些，宿主行要重建。 */
   private tagChipsKey(block: Block): string {
     const ids = tagIdsOf(block)
     if (ids.length === 0) return ''
@@ -179,7 +179,7 @@ export class RenderOps {
     return ids.map((id) => {
       const tag = find(id)
       if (!tag) return id
-      return `${id}:${blockLabel(tag, find)}:${tagHasFields(tag) ? 1 : 0}:${tagChipColor(tag) ?? ''}`
+      return `${id}:${blockLabel(tag, find)}:${tagHasFields(tag) ? 1 : 0}:${tagChipColor(tag) ?? ''}:${tagChipIcon(tag) ?? ''}`
     }).join('|')
   }
 

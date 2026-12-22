@@ -41415,8 +41415,8 @@ await check('T302 块标＝脸位：标签行块标画 hash 且行无第二枚�
     }
   }, tagInfo)
   assert(follow.markerIcon === 'lucide:target', `块标应换成显式图标（脸赢过结构旗）：${JSON.stringify(follow)}`)
-  // chip 是归属的标记，不画标签的脸：有脸的 chip 也只显名（脸的舞台是块标/选择器/标签页）
-  assert(follow.chipIcon === '' && follow.chipText === '脸位标签', `chip 不画标签的脸（只显名）：${JSON.stringify(follow)}`)
+  // chip 展示用户显式自定义图标（不回落默认 hash）：有脸的 chip 应在名称前画出 .tag-chip-ico
+  assert(follow.chipIcon === 'lucide:target' && follow.chipText === '脸位标签', `chip 应显示显式自定义图标且保留名称：${JSON.stringify(follow)}`)
 
   // 候选行跟随：打开标签选择器，那一行的图标也是 target
   await page.evaluate(() => {

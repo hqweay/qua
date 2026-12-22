@@ -671,9 +671,15 @@
   opacity: 0;
   transition: opacity 120ms ease;
 }
-.blk[data-collapsed='1'] .marker::after,
+.blk[data-collapsed='1'] > .left > .marker::after,
+.blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker::after,
 .marker:hover::after {
   opacity: 1;
+}
+/* 折叠态块标柔和阴影环：包裹常规/图标/文字/投影/镜像岛底盘，展开即恢复 */
+.blk[data-collapsed='1'] > .left > .marker::after,
+.blk[data-body-collapsed='1']:not([data-has-children='1']) > .left > .marker::after {
+  box-shadow: var(--ui-marker-fold-shadow);
 }
 /* 拖动中：整行变淡（`editor.ts` 加 `.drag-src`） */
 .blk.drag-src {
@@ -5083,6 +5089,8 @@
 .tag-chip:hover {
   /* 未配色时加深到正文级；配色时保持它自己的色（`--chip-c` 已写进行上） */
   color: var(--chip-c, var(--ui-text));
+}
+.tag-chip:hover > .tag-chip-label {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -5093,6 +5101,9 @@
  */
 .tag-chip[data-tag-selected='1'] {
   color: var(--ui-text);
+  text-decoration: none;
+}
+.tag-chip[data-tag-selected='1'] > .tag-chip-label {
   text-decoration: none;
 }
 .tag-chip[data-tag-selected='1']::after {
@@ -5167,11 +5178,6 @@
   outline-offset: 2px;
   border-radius: var(--ui-radius-sm);
 }
-/* 有字段三角的 chip：三角绝对定位在框内左侧、按 padding box 中线居中；
-   文字从固定起点开始，有/无三角的框高与基线都不变 */
-.tag-chip:has(> .tag-chip-caret) {
-  padding-inline-start: calc(var(--ui-gap-2) + var(--ui-icon-sm));
-}
 /*
   **冲突徽章**：与引用数同槽（`.blk-meta`），走 `.tag-chip` 的几何，只换颜色与手感。
   色走 `--ui-warn`（两版并存是「要你看一眼」，不是错误也不是危险）；
@@ -5197,28 +5203,40 @@
 }
 
 /*
-  **块标签 chip 的字段三角**：chip 内的 0-cell 披露件，不占正文 ⇒ 常驻。
-  chip 本体仍走 109 打开标签类；三角是内部独立命中区，开宿主块在这枚标签下的字段卡。
-  只有标签声明了字段时才生成（没有 body 就没有披露）。
+  **块标签 chip 三槽布局**：流式顺序排布（展开三角 → 可选自定义图标 → 名称），
+  各自独立占宽留缝，不依赖绝对定位与容器 padding 覆写，从结构上杜绝重叠。
+  chip 本体仍走导航打开标签类；三角是内部独立命中区，开宿主块在这枚标签下的字段卡。
 */
-.tag-chip-caret {
-  position: absolute;
-  inset-inline-start: var(--ui-gap-2);
-  top: 50%;
-  transform: translateY(-50%);
+.tag-chip-caret,
+.tag-chip-ico {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  vertical-align: middle;
+  color: inherit;
+  flex: 0 0 auto;
+}
+.tag-chip-caret {
   inline-size: var(--ui-icon-sm);
   block-size: var(--ui-icon-sm);
-  color: inherit;
+  margin-inline-start: calc(-1 * var(--ui-gap-1));
+  margin-inline-end: var(--ui-gap-1);
   cursor: pointer;
 }
-.tag-chip-caret .ico {
+.tag-chip-ico {
+  min-inline-size: 1em;
+  block-size: 1em;
+  margin-inline-end: var(--ui-gap-1);
+  font-size: 1em;
+  line-height: 1;
+}
+.tag-chip-caret .ico,
+.tag-chip-ico .ico {
   inline-size: 1em;
   block-size: 1em;
-  /* 开合状态：字段卡打开时 `›` 转到 `⌄`。三角在名字右侧，「面板/更多」的语法位，
-     不冒充左侧的树折叠；状态由 `aria-expanded` 带过来（浮层开→true，关→false）。 */
+}
+.tag-chip-caret .ico {
+  /* 开合状态：字段卡打开时 `›` 转到 `⌄`；状态由 `aria-expanded` 带过来。 */
   transition: transform 120ms ease;
 }
 .tag-chip-caret[aria-expanded='true'] .ico {
@@ -5565,10 +5583,18 @@
   height: var(--ui-bullet-size);
   border-radius: var(--ui-radius-pill);
   background: var(--identity-c, var(--ui-text-tertiary));
+  box-shadow: none;
   opacity: 1;
   transform: scale(1);
   transition: transform 120ms ease;
   pointer-events: none;
+}
+/* 折叠态自动镜像：柔和阴影环套在虚线圈上，中心 5px 圆点保持清晰无影 */
+.blk[data-mirror='auto'][data-collapsed='1'] > .left > .marker::before,
+.blk[data-mirror='auto'][data-collapsed='1'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker::before,
+.blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'][data-collapsed='1'] > .left > .marker::before {
+  background: var(--ui-marker-halo);
+  box-shadow: var(--ui-marker-fold-shadow);
 }
 .blk[data-mirror='auto'] > .left > .marker:hover::before,
 .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'] > .left > .marker:hover::before {
@@ -5609,8 +5635,8 @@
   min-width: 0.8ch;
 }
 /*
- * **自动镜像页根行**：默认紧凑单行（虚线镜像块标＋正文同号同字重页名＋带 `#` 的紧凑
- * 有色标签芯片），无重复页头/常驻工具按钮/属性摘要/额外容器留白；窄屏自然折行。
+ * **自动镜像页根行**：默认紧凑单行（虚线镜像块标＋正文同号同字重页名＋紧凑
+ * 有色标签芯片，无默认 `#`），无重复页头/常驻工具按钮/属性摘要/额外容器留白；窄屏自然折行。
  * 细蓝圆角框仅贴合「块标＋页名＋标签」，原位编辑标题时切为整行浅色边界并短暂弹出
  * 黄色笔形「正在同步编辑 N 处」胶囊（绝对定位，不参与布局、零抖动）。
  */
@@ -5667,12 +5693,6 @@
   font-size: var(--ui-fs-xs);
   line-height: var(--ui-lh-tight);
   border-radius: var(--ui-radius-md);
-}
-.blk[data-mirror-page-root='1'] > .blk-flow > .blk-tags > .tag-chip::before {
-  content: '#\00a0';
-  opacity: var(--ui-soft);
-  display: inline-block;
-  text-decoration: none;
 }
 .blk[data-mirror-page-root='1'] > .blk-flow > .mirror-tail-slot > .mirror-tail {
   min-height: 1lh;
@@ -5770,6 +5790,7 @@
  */
 .marker .marker-ico {
   position: absolute;
+  z-index: var(--ui-z-rail);
   display: inline-flex;
   align-items: center;
   justify-content: center;
