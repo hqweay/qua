@@ -2,7 +2,8 @@
  * **自动镜像贴合内容的细蓝圆角框（`.mirror-hug-ring`）**：
  * 页根自动镜像与普通自动镜像共用同一份几何计算与宿主单块选中态监听。
  * 单一真相仍在外层 `mirrorSel`（`data-mirror-selected="1"`，非整行块选区），
- * 这里只通过 `MutationObserver` 微任务同步视觉，不设定时器、不存第二份选区。
+ * 这里只通过 `MutationObserver` 微任务同步视觉，不设定时器、不存第二份选区；
+ * 只反映真实单元素框选，hover/focus/首尾落点不重画框，也不与光标并存。
  */
 const HUG_PAD_X = 5
 const HUG_PAD_Y = 2
@@ -77,36 +78,28 @@ export function observeMirrorHostSelection(
   islandRoot: HTMLElement,
   onChange: () => void,
 ): MirrorHostSelectionObserver {
-  let hostRow: HTMLElement | null = null
-  const observer =
-    typeof MutationObserver !== 'undefined' ? new MutationObserver(() => onChange()) : null
-
   const findHost = (): HTMLElement | null =>
     islandRoot.closest<HTMLElement>('.blk[data-mirror="auto"]')
-
-  const sync = (): void => {
-    const next = findHost()
-    if (next === hostRow) return
-    observer?.disconnect()
-    hostRow = next
-    if (hostRow && observer) {
-      observer.observe(hostRow, {
-        attributes: true,
-        attributeFilter: ['data-mirror-selected'],
-      })
-    }
-  }
-
-  sync()
+  const observer =
+    typeof MutationObserver !== 'undefined' && typeof document !== 'undefined'
+      ? new MutationObserver((records) => {
+          const host = findHost()
+          if (!host) return
+          if (records.some((r) => r.target === host)) onChange()
+        })
+      : null
+  observer?.observe(document.body, {
+    attributes: true,
+    attributeFilter: ['data-mirror-selected'],
+    subtree: true,
+  })
   return {
-    isSelected: () => {
-      sync()
-      return Boolean(hostRow && hostRow.dataset.mirrorSelected === '1')
+    isSelected: () => Boolean(findHost()?.dataset.mirrorSelected === '1'),
+    sync: () => {
+      if (findHost()) onChange()
     },
-    sync,
     dispose: () => {
       observer?.disconnect()
-      hostRow = null
     },
   }
 }
@@ -119,7 +112,6 @@ export interface MirrorHugRingHandle {
 /** 非页根自动镜像的贴合蓝框：响应宿主单块选中与尾格聚焦，不改动源正文交互 */
 export function mountMirrorHugRing(deps: { targetId: string; islandRoot: HTMLElement }): MirrorHugRingHandle {
   const hugRing = createMirrorHugRingEl()
-  let tailFocused = false
   let boundRow: HTMLElement | null = null
   let resizeObserver: ResizeObserver | null = null
   let disposed = false
@@ -135,12 +127,17 @@ export function mountMirrorHugRing(deps: { targetId: string; islandRoot: HTMLEle
     if (disposed) return
     const row = targetRow()
     if (!row) return
-    const selected = hostSelection.isSelected() || tailFocused
+    const atomic = row.dataset.hasChildren !== '1' || row.dataset.collapsed === '1'
+    const innerFocused = deps.islandRoot.contains(document.activeElement)
+    const selected = atomic && !innerFocused && hostSelection.isSelected()
     row.dataset.mirrorState = selected ? 'selected' : 'idle'
     if (selected) positionMirrorHugRing(hugRing, row, rowTx(row))
   }
 
   const hostSelection = observeMirrorHostSelection(deps.islandRoot, syncVisualState)
+  const onFocusChange = (): void => syncVisualState()
+  deps.islandRoot.addEventListener('focusin', onFocusChange)
+  deps.islandRoot.addEventListener('focusout', onFocusChange)
 
   const bindRow = (row: HTMLElement | null): void => {
     if (boundRow === row) return
@@ -176,12 +173,13 @@ export function mountMirrorHugRing(deps: { targetId: string; islandRoot: HTMLEle
   ensureAttached()
 
   return {
-    setTailFocused: (focused) => {
-      tailFocused = focused
+    setTailFocused: (_focused) => {
       syncVisualState()
     },
     dispose: () => {
       disposed = true
+      deps.islandRoot.removeEventListener('focusin', onFocusChange)
+      deps.islandRoot.removeEventListener('focusout', onFocusChange)
       hostSelection.dispose()
       mo?.disconnect()
       resizeObserver?.disconnect()

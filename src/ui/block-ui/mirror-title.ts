@@ -4,7 +4,8 @@
  *     紧凑标签芯片同一行流动；
  *   - 标题内编辑只通过 `renameTarget` 走安全主别名改名（保留层级前缀、唯一性校验、
  *     撤销、IME），绝不碰源块描述或宿主正文；
- *   - 选中/悬停/尾格聚焦/标签导航时用 `.mirror-hug-ring` 贴合「块标＋标题＋标签」画细蓝圆角框；
+ *   - 框选（宿主单元素选中）时用 `.mirror-hug-ring` 贴合「块标＋标题＋标签」画细蓝圆角框；
+ *     悬停/失焦/尾格首格落点不再画框（不能靠 hover/focus 重现）；
  *   - 标题原位编辑时切为整行浅色边界，并在光标上方短暂浮出黄色笔形胶囊提示
  *     「正在同步编辑 N 处」（真实计数；未知时仅提示「正在同步编辑原页」）。
  */
@@ -101,8 +102,6 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
   let composing = false
   let titleFocused = false
   let titleWanted = false
-  let tailFocused = false
-  let rowHovered = false
   let cancelling = false
   let badgeTimer: number | null = null
   let badgeRaf: number | null = null
@@ -469,39 +468,24 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     const ed = deps.getEditor()
     const tagNavHere = ed?.tagNav.current()?.blockId === deps.targetId
     const hostSelected = hostSelection.isSelected()
-    const state =
-      titleFocused && !tagNavHere
-        ? 'editing'
-        : hostSelected || rowHovered || tailFocused || tagNavHere
-          ? 'selected'
-          : 'idle'
+    const atomic = row.dataset.hasChildren !== '1' || row.dataset.collapsed === '1'
+    const innerFocused = deps.islandRoot.contains(document.activeElement) && !titleFocused
+    const state = titleFocused ? 'editing' : hostSelected && atomic && !innerFocused ? 'selected' : 'idle'
     row.dataset.mirrorState = state
     if (state === 'selected') positionMirrorHugRing(hugRing, row, title)
-    if (state !== 'editing') hideBadge()
+    if (state !== 'editing' || tagNavHere) hideBadge()
   }
 
   const hostSelection = observeMirrorHostSelection(deps.islandRoot, syncVisualState)
-
-  const onRowEnter = (): void => {
-    rowHovered = true
-    syncVisualState()
-  }
-  const onRowLeave = (): void => {
-    rowHovered = false
-    syncVisualState()
-  }
+  const onFocusChange = (): void => syncVisualState()
+  deps.islandRoot.addEventListener('focusin', onFocusChange)
+  deps.islandRoot.addEventListener('focusout', onFocusChange)
 
   const bindRow = (row: HTMLElement | null): void => {
     if (boundRow === row) return
-    if (boundRow) {
-      boundRow.removeEventListener('mouseenter', onRowEnter)
-      boundRow.removeEventListener('mouseleave', onRowLeave)
-    }
     boundRow = row
     resizeObserver?.disconnect()
     if (!row) return
-    row.addEventListener('mouseenter', onRowEnter)
-    row.addEventListener('mouseleave', onRowLeave)
     if (typeof ResizeObserver !== 'undefined') {
       if (!resizeObserver) {
         resizeObserver = new ResizeObserver(() => {
@@ -864,14 +848,15 @@ export function mountMirrorTitle(deps: MirrorTitleDeps): MirrorTitleHandle {
     focusStart,
     focusEnd,
     hasTitle: () => title.isConnected && isAutoMirrorAliasRoot(deps.getTarget()),
-    setTailFocused: (focused: boolean) => {
-      tailFocused = focused
+    setTailFocused: (_focused: boolean) => {
       syncVisualState()
     },
     dispose: () => {
       disposed = true
       clearBadgeTimer()
       hostSelection.dispose()
+      deps.islandRoot.removeEventListener('focusin', onFocusChange)
+      deps.islandRoot.removeEventListener('focusout', onFocusChange)
       document.removeEventListener('selectionchange', onSelectionChange)
       offStore?.()
       mo?.disconnect()

@@ -5668,8 +5668,8 @@
 }
 /*
  * **镜像贴合内容的细蓝圆角框（一份实现）**：页镜像与普通块引用镜像共用同一套几何与视觉。
- * 只在「叶子或折回」时作为单元素框选出现；源有子块且展开时按普通块编辑，不叠外层框
- * （悬浮、正文焦点、标签选中与别名编辑反馈有自己的原生信号，不被这条覆盖）。
+ * 只在宿主单元素框选态（收起或无子块）出现；悬停/失焦/首尾落点/编辑态都不再重画框，
+ * 避免旧框靠 hover/focus 复现或与光标并存。
  */
 :is(
   .blk[data-mirror='auto'] .blk-embed-body[data-embed-body='mirror'] .blk[data-depth='0'],
@@ -5689,6 +5689,14 @@
   .blk[data-mirror-page-root='1']
 ):is([data-mirror-state='selected']:not([data-has-children='1']), [data-mirror-state='selected'][data-collapsed='1']) > .mirror-hug-ring {
   opacity: 1;
+}
+/* 单元素框选态不允许把正文/标签拖选进内部；编辑态只走既有别名/源编辑器信号 */
+.blk[data-mirror-state='selected'] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.blk[data-mirror-state='editing'] > .mirror-hug-ring {
+  opacity: 0;
 }
 .blk[data-mirror-page-root='1'][data-mirror-state='editing']::before {
   content: '';

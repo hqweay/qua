@@ -51,6 +51,8 @@ export interface MirrorTailDeps {
   dismissMenus?: () => void
   /** 自动镜像页根行的原位标题（若存在）：尾部落点按 ← 返回标题/标签，鼠标点标题不落尾格 */
   focusTitleEnd?: () => boolean
+  /** 单元素镜像框选态：尾格按 ← 先回到框选原子（不得径自进入内部正文/标题） */
+  onExitLeft?: () => boolean
   /** 尾部落点焦点变化通知（更新细蓝圆角选中框） */
   onTailFocusChange?: (focused: boolean) => void
 }
@@ -141,6 +143,7 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   }
 
   const exitToSourceEnd = (): void => {
+    if (deps.onExitLeft?.()) return
     if (deps.focusTitleEnd?.()) return
     const ed = deps.getEditor()
     const b = deps.getTarget()

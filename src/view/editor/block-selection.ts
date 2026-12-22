@@ -520,8 +520,9 @@ export class BlockSelection {
     const placement = this.ed.mirrorPlacementOf(next)
     if (placement && !placement.isCollapsed()) return placement.enterFrom(dir) ? 'moved' : 'stop'
     if (this.ed.isLiveAutoMirrorRow(next)) {
-      this.ed.selectMirrorElement(next)
-      return 'moved'
+      if (this.ed.selectMirrorElement(next)) return 'moved'
+      if (placement) return placement.enterFrom(dir) ? 'moved' : 'stop'
+      return 'stop'
     }
     const reachable = this.caretReachable(next)
     const loc = locate(this.ed.doc, next)

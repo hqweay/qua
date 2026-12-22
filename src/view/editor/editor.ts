@@ -2987,7 +2987,8 @@ export class BlockEditor {
   placeCaret(id: string, offset: number, extend = false): void {
     this.clearMirrorSelection()
     if (!extend && this.isLiveAutoMirrorRow(id)) {
-      this.selectMirrorElement(id)
+      if (this.selectMirrorElement(id)) return
+      this.mirrorPlacementOf(id)?.enterFrom(offset > 0 ? -1 : 1)
       return
     }
     const b = locate(this.doc, id)?.block ?? this.store.find(id)
@@ -3142,6 +3143,7 @@ export class BlockEditor {
       }),
     })
     if (action.kind === 'native') return false
+    if (this.mirrorSel !== null) this.clearMirrorSelection()
     if (action.kind === 'swallow') return true
     if (action.kind === 'select-blocks') {
       if (!this.bsel.selectIds(action.ids, action.anchor)) this.bsel.selectAllBlocks()
@@ -3323,8 +3325,8 @@ export class BlockEditor {
     if (!this.render.reconcileRows()) this.renderAll()
     if (caret) {
       if (this.isLiveAutoMirrorRow(caret.id)) {
-        this.selectMirrorElement(caret.id)
-        this.focusSelf({ preventScroll: true })
+        if (this.selectMirrorElement(caret.id)) this.focusSelf({ preventScroll: true })
+        else this.mirrorPlacementOf(caret.id)?.enterFrom(caret.off > 0 ? -1 : 1)
       } else {
         this.ensureCaretRowVisible(caret.id)
         this.takeFocusForCaret(caret.id)
@@ -3518,8 +3520,8 @@ export class BlockEditor {
     // 焦点在里层编辑岛（镜像标题/尾格）时撤销只刷数据，不把光标抢回宿主
     if (!this.nestedEditorActive()) {
       if (!this.bsel.hasBlockSelection() && mirrorTarget && this.isLiveAutoMirrorRow(mirrorTarget)) {
-        this.selectMirrorElement(mirrorTarget)
-        this.focusSelf({ preventScroll: true })
+        if (this.selectMirrorElement(mirrorTarget)) this.focusSelf({ preventScroll: true })
+        else this.restoreSel()
       } else {
         this.restoreSel()
       }
@@ -3547,14 +3549,33 @@ export class BlockEditor {
     return Boolean(el && el.dataset.mirror === 'auto' && el.dataset.embed === '1')
   }
 
+  /**
+   * 自动镜像此刻能不能作为**宿主中的单个元素**框选：收起或无子块才算。
+   * 展开有子块时按普通块逻辑走（不建单元素框选区）。身体还没挂出根行时按默认收起算。
+   */
+  isMirrorAtomicRow(id: string): boolean {
+    const el = this.blockEl(id)
+    if (!el || el.dataset.mirror !== 'auto' || el.dataset.embed !== '1') return false
+    const row = el.querySelector<HTMLElement>(
+      ':scope > .blk-embed-body[data-embed-body="mirror"] .blk[data-depth="0"]',
+    )
+    if (!row) return true
+    return row.dataset.hasChildren !== '1' || row.dataset.collapsed === '1'
+  }
+
   /** 自动镜像元素框选是否成立（命令上下文与折叠路由共用这一份判据） */
   mirrorElementSelected(): boolean {
-    return this.ownsCaretSurface() && this.mirrorSel !== null && !this.tagNav.active
+    return (
+      this.ownsCaretSurface() &&
+      this.mirrorSel !== null &&
+      this.isMirrorAtomicRow(this.mirrorSel) &&
+      !this.tagNav.active
+    )
   }
 
   /** 把自动镜像当作宿主中的单个元素框选（非整行块选区，与文本光标/块选区互斥） */
   selectMirrorElement(id: string): boolean {
-    if (!this.isLiveAutoMirrorRow(id)) return false
+    if (!this.isMirrorAtomicRow(id)) return false
     // 元素框选与行内原子/标签选中互斥：旧 TagNav 状态若留到框选态会抢 Enter/左右键
     this.tagNav.clear()
     this.bsel.clearBlockSelection()
@@ -3577,7 +3598,7 @@ export class BlockEditor {
 
   paintMirrorSelection(): void {
     const activeId = this.mirrorSel
-    if (activeId && !this.isLiveAutoMirrorRow(activeId)) {
+    if (activeId && !this.isMirrorAtomicRow(activeId)) {
       this.mirrorSel = null
     }
     for (const el of this.container.querySelectorAll<HTMLElement>('.blk[data-mirror-selected="1"]')) {
@@ -3585,7 +3606,7 @@ export class BlockEditor {
     }
     if (this.mirrorSel) {
       const el = this.blockEl(this.mirrorSel)
-      if (el && el.dataset.mirror === 'auto') el.dataset.mirrorSelected = '1'
+      if (el && el.dataset.mirror === 'auto' && this.isMirrorAtomicRow(this.mirrorSel)) el.dataset.mirrorSelected = '1'
       else this.mirrorSel = null
     }
   }
@@ -3689,8 +3710,8 @@ export class BlockEditor {
     this.sel = { aBlock: loc.block.id, aOff: from, hBlock: loc.block.id, hOff: from }
     this.renderAll()
     if (this.isLiveAutoMirrorRow(loc.block.id)) {
-      this.selectMirrorElement(loc.block.id)
-      this.focusSelf({ preventScroll: true })
+      if (this.selectMirrorElement(loc.block.id)) this.focusSelf({ preventScroll: true })
+      else this.placeCaret(loc.block.id, from)
     } else {
       this.placeCaret(loc.block.id, from)
       this.events.selChange?.()
@@ -3999,8 +4020,8 @@ export class BlockEditor {
       this.renderBlock(id, true)
       if (!wasAutoMirror && this.isLiveAutoMirrorRow(id)) {
         // 删完附文恢复镜像时宿主 `.tx` 已隐藏：改为框选该镜像元素并聚焦容器，避免光标困死
-        this.selectMirrorElement(id)
-        this.focusSelf({ preventScroll: true })
+        if (this.selectMirrorElement(id)) this.focusSelf({ preventScroll: true })
+        else if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(block.content)))
       } else if (caret !== null) {
         this.placeCaret(id, Math.min(caret, plainLen(block.content)))
       }
@@ -5185,6 +5206,7 @@ export class BlockEditor {
       syncSel: () => this.syncSel(),
       tagNavKey: (e) => this.tagNav.handleKey(e),
       clearTagNav: () => this.tagNav.clear(),
+      clearMirrorSelection: () => this.clearMirrorSelection(),
       caretBlock: () => this.caretBlock(),
       reclaimCaret: () => this.reclaimCaret(),
       deleteAdjacentAtom: (dir) => this.deleteAdjacentAtom(dir),
@@ -5452,6 +5474,8 @@ export class BlockEditor {
       armFlush: () => this.reloader.arm(),
       setPointerDown: (down) => this.setPointerDown(down),
       onFocusChanged: () => {
+        // 焦点离开本容器的光标面 ⇒ 旧的自动镜像元素框选不再成立（不能靠失焦残存）
+        if (document.activeElement !== this.container) this.clearMirrorSelection()
         // 焦点进出是编辑会话的边界：新会话从空工作集开始，离开时把所有临时豁免收回
         this.pinned = new Set()
         // 焦点离开本视图 ⇒ 没有活光标了，占位标记要重判（否则空标题的鬼影一直不回）
