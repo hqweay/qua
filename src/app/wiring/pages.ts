@@ -423,6 +423,8 @@ export function setupPages(deps: PagesDeps) {
     tab.layout = mainEd.layout
     tab.state = state
     tab.viewStates.set(viewKey(tab.activeId, tab.feed, mainEd.doc.viewRootId), state)
+    // 离开这一屏/页签：镜像瞬态选中视觉不带去下一屏（焦点态已记进 state）
+    mainEd.suspendMirrorVisuals()
     return state
   }
 
@@ -1452,7 +1454,7 @@ export function setupPages(deps: PagesDeps) {
         id: point.id,
         feed: point.feed,
         restore: point.state
-          ? { state: point.state, focus: Boolean(point.state.sel), fallbackCaret: false }
+          ? { state: point.state, focus: Boolean(point.state.sel) || hasMirrorFocus(point.state), fallbackCaret: false }
           : null,
         through: point.feed ? (point.anchorDate ?? '') : '',
       }
@@ -1521,6 +1523,8 @@ export function setupPages(deps: PagesDeps) {
     return true
   }
 
+  const hasMirrorFocus = (state: ViewState): boolean => Boolean(state.mirrors && Object.keys(state.mirrors).length > 0)
+
   /** 回大纲面（Esc／抬头返回键共用）。当前不在阅读面 ⇒ `false`（不假装成功） */
   function closeReader(): boolean {
     const tab = currentTab()
@@ -1529,7 +1533,7 @@ export function setupPages(deps: PagesDeps) {
     tab.playerAt = undefined
     deps.onReader?.(null)
     deps.onPlayer?.(null)
-    deps.getMainEd().restoreViewState(tab.state, { focus: false, fallbackCaret: false })
+    deps.getMainEd().restoreViewState(tab.state, { focus: hasMirrorFocus(tab.state), fallbackCaret: false })
     return true
   }
 
@@ -1567,7 +1571,7 @@ export function setupPages(deps: PagesDeps) {
     tab.face = 'outline'
     tab.playerAt = undefined
     deps.onPlayer?.(null)
-    deps.getMainEd().restoreViewState(tab.state, { focus: false, fallbackCaret: false })
+    deps.getMainEd().restoreViewState(tab.state, { focus: hasMirrorFocus(tab.state), fallbackCaret: false })
     return true
   }
 

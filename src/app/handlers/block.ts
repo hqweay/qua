@@ -558,6 +558,11 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       app.ed.clearMirrorSelection()
       return true
     }
+    if (app.ed.mirrorBody) {
+      // 镜像源内 Esc：正常退出并清掉选中残留，不把源块选成整行块选区
+      app.ed.exitMirrorEditing()
+      return true
+    }
     return app.ed.bsel.selectFromCurrentSelection()
   },
   'core.selection/focus-first': (_a, app) => app.ed.bsel.focusFirstSelected(),

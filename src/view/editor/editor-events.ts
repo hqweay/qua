@@ -168,7 +168,9 @@ export interface EditorBridge {
   /** 清掉块标签键盘选中态（输入/点按/组合/离开焦点时；可重入） */
   clearTagNav: () => void
   /** 清掉自动镜像单元素框选（点别行/失焦/首尾落点等离开当前框选时；幂等） */
-  clearMirrorSelection: () => void
+  clearMirrorSelection: (remember?: boolean) => void
+  /** 焦点回到本编辑器正文：旧镜像失焦快照不再作数 */
+  forgetMirrorRemembers: () => void
   /** 光标当前落在哪个块（没有就是 null）。`focusout` 靠它判断「离开的是哪一行」 */
   caretBlock: () => string | null
   /**
@@ -926,9 +928,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.onChange()
   })
   on(c, 'blur', () => {
-    br.clearMirrorSelection()
+    br.clearMirrorSelection(true)
   })
   on(c, 'focus', () => {
+    br.forgetMirrorRemembers()
     br.syncSel()
     br.onChange()
     br.onFocusChanged()

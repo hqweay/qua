@@ -150,6 +150,8 @@ export interface EditableBlockDeps {
   autoMirrorAliasRoot?: boolean
   /** 自动镜像岛：depth=0 源行块标只画用户显式图标，无则普通圆点（不叠标签默认 #） */
   mirrorIsland?: boolean
+  /** 露面镜像岛（镜像源块身体）：Esc 正常退出时清选中而不造块选区 */
+  mirrorBody?: boolean
   /** 展开镜像岛的普通块边界导航：越出岛交回外层摆放 */
   leaveEmbedEdge?: (dir: -1 | 1) => boolean
   /** 面包屑的就地展开／逐层收起（省略则事件层退回 focusBlock） */
@@ -316,6 +318,7 @@ export class EditableBlock {
       ...(this.deps.embedBodies === false ? { embedBodies: false } : {}),
       ...(this.deps.autoMirrorAliasRoot === true ? { autoMirrorAliasRoot: true } : {}),
       ...(this.deps.mirrorIsland === true ? { mirrorIsland: true } : {}),
+      ...(this.deps.mirrorBody === true ? { mirrorBody: true } : {}),
       ...(this.deps.embedHostId ? { embedHostId: this.deps.embedHostId } : {}),
       ...(this.deps.leaveEmbedEdge ? { leaveEmbedEdge: this.deps.leaveEmbedEdge } : {}),
       ...(this.deps.structuralScope ? { structuralScope: this.deps.structuralScope } : {}),
