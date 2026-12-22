@@ -878,6 +878,7 @@ function viewEvents(
         store: blocks,
         run,
         getEditor: active,
+        keysBlocked: () => layers.anyOpen() && !layers.allowsEditorKeys(),
         // 岛里的菜单要够到壳：把「装载这份身体的编辑器」一起递进去（见 viewEvents 的 owner）
         wire: (ed2, change2) => wireViewEditor(ed2, change2, via, false, active()),
         onFocus: (next) => {

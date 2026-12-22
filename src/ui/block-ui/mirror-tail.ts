@@ -23,6 +23,7 @@ import {
 } from '../../core/index.ts'
 import { isUndoKey } from '../../core/infra/dispatch.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
+import { isMirrorCollapseShortcut } from './mirror-boundary-keys.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -45,6 +46,12 @@ export interface MirrorTailDeps {
     instanceOnly: boolean
     restore: () => void
   }) => void
+  /** 尾格按 ↑ / ↓ 沿宿主可见行继续导航（与普通上下导航同一落点口径） */
+  onMoveVertical?: (dir: -1 | 1) => void
+  /** 当前配置的折叠快捷键：折/展当前摆放的镜像岛 */
+  onToggleCollapse?: () => boolean
+  /** 覆盖层打开时按键归覆盖层（与 dispatch 的 layerOpen 同口径） */
+  keysBlocked?: () => boolean
   /** 清掉当前尾部的 `#`/`##` 选择器 */
   closeHash: () => void
   /** 岛内 mousedown 被捕获层截住时，手动收掉开着的一次性菜单 */
@@ -273,6 +280,18 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
       ) {
         e.preventDefault()
       }
+      return
+    }
+    if (!deps.keysBlocked?.() && deps.onToggleCollapse && isMirrorCollapseShortcut(e, deps.getEditor()?.ctxKeys(), IS_MAC)) {
+      e.preventDefault()
+      deps.onToggleCollapse()
+      return
+    }
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault()
+      if (deps.keysBlocked?.()) return
+      tailWanted = false
+      deps.onMoveVertical?.(e.key === 'ArrowUp' ? -1 : 1)
       return
     }
     if (e.key === 'ArrowLeft') {

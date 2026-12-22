@@ -126,6 +126,8 @@ export interface EmbedBodyDeps {
   enterMirrorHostChild?: (hostId: string) => boolean
   /** 宿主行所在的外层编辑器（可选；自动镜像首格导航与选中态归它） */
   getEditor?: () => BlockEditor | null
+  /** 覆盖层（菜单/抽屉等）打开时按键归覆盖层，与 dispatch 的 layerOpen 同口径 */
+  keysBlocked?: () => boolean
   /** 自动镜像别名根行原位改名：安全写源主别名叶子（保留层级、唯一性校验、撤销） */
   renameMirrorTarget?: (hostId: string, targetId: string, nextLeaf: string) => boolean
   /** 镜像标题/尾部触发选择：与正文共用 `#`/`##` 触发、查询、键盘与取消；`restore` 关菜单后归还输入面 */
@@ -385,6 +387,19 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     outer.focusSelf({ preventScroll: true })
     return outer.selectMirrorElement(host.id)
   }
+  const toggleFold = (): boolean => {
+    const ed = island?.ed
+    if (!ed) return false
+    ed.toggleCollapse(target.id)
+    return true
+  }
+  const moveMirrorBoundary = (dir: -1 | 1): void => {
+    const ed = hostEditor()
+    if (!ed) return
+    const before = document.activeElement
+    if (ed.bsel.moveFromMirrorBoundary(host.id, dir) !== 'moved') return
+    if (document.activeElement === before) ed.focusSelf({ preventScroll: true })
+  }
   let hugHandle: MirrorHugRingHandle | null = null
   const tailHandle =
     auto && deps.appendMirrorTail && deps.openMirrorTrigger
@@ -420,6 +435,9 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
             hugHandle?.setTailFocused(focused)
             if (focused) hostEditor()?.clearMirrorSelection()
           },
+          onMoveVertical: moveMirrorBoundary,
+          onToggleCollapse: toggleFold,
+          ...(deps.keysBlocked ? { keysBlocked: deps.keysBlocked } : {}),
         })
       : null
   const headHandle =
@@ -435,13 +453,10 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
             ed.focusSelf({ preventScroll: true })
             ed.selectMirrorElement(host.id)
           },
-          onMoveVertical: (dir) => {
-            const ed = hostEditor()
-            if (!ed) return
-            ed.focusSelf({ preventScroll: true })
-            ed.selectMirrorElement(host.id)
-            if (ed.bsel.moveAdjacentBlock(dir) === 'moved') ed.focusSelf({ preventScroll: true })
-          },
+          onMoveVertical: moveMirrorBoundary,
+          onToggleCollapse: toggleFold,
+          ...(deps.keysBlocked ? { keysBlocked: deps.keysBlocked } : {}),
+          getEditor: () => island?.ed ?? null,
           onHeadFocusChange: (focused) => {
             if (focused) hostEditor()?.clearMirrorSelection()
           },
@@ -568,12 +583,6 @@ function mountMirror(host: Block, target: Block, into: HTMLElement, deps: EmbedB
     if (!targetBlock) return false
     ed.focusSelf({ preventScroll: true })
     ed.focusAt(target.id, plainLen(targetBlock.content))
-    return true
-  }
-  const toggleFold = (): boolean => {
-    const ed = island?.ed
-    if (!ed) return false
-    ed.toggleCollapse(target.id)
     return true
   }
   const unregisterPlacement = hostEditor()?.registerMirrorPlacement(host.id, {

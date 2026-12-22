@@ -6,6 +6,8 @@
  */
 import { mirrorTailPasteText } from '../../core/index.ts'
 import { isUndoKey } from '../../core/infra/dispatch.ts'
+import type { BlockEditor } from '../../view/editor/editor.ts'
+import { isMirrorCollapseShortcut } from './mirror-boundary-keys.ts'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
@@ -18,6 +20,12 @@ export interface MirrorHeadDeps {
   onSelectHost: () => void
   /** 按 ↑ / ↓ 从当前宿主沿可见行继续导航 */
   onMoveVertical: (dir: -1 | 1) => void
+  /** 当前配置的折叠快捷键：折/展当前摆放的镜像岛 */
+  onToggleCollapse?: () => boolean
+  /** 覆盖层打开时按键归覆盖层（与 dispatch 的 layerOpen 同口径） */
+  keysBlocked?: () => boolean
+  /** 内层镜像编辑器（读取当前键位解析上下文） */
+  getEditor?: () => BlockEditor | null
   onHeadFocusChange?: (focused: boolean) => void
   /** 进入首格前先关掉开着的一次性菜单（与尾格同一条） */
   dismissMenus?: () => void
@@ -122,6 +130,11 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
     if (!e.isComposing && !composing && isUndoKey(e, IS_MAC)) return
     e.stopPropagation()
     if (e.isComposing || composing) return
+    if (!deps.keysBlocked?.() && deps.onToggleCollapse && isMirrorCollapseShortcut(e, deps.getEditor?.()?.ctxKeys(), IS_MAC)) {
+      e.preventDefault()
+      deps.onToggleCollapse()
+      return
+    }
     if (e.key === 'ArrowRight' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault()
       headWanted = false
@@ -136,6 +149,7 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
     }
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault()
+      if (deps.keysBlocked?.()) return
       headWanted = false
       deps.onMoveVertical(e.key === 'ArrowUp' ? -1 : 1)
       return
