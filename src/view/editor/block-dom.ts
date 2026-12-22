@@ -1674,9 +1674,13 @@ export function makeBlockEl(
     const fold = document.createElement('span')
     fold.className = 'fold'
     fold.dataset.foldFor = b.id
+    fold.setAttribute('role', 'button')
     // 始终画 `chevron-down`：收起态由 CSS 旋转（`.blk[data-collapsed] .fold .ico`）
     fold.appendChild(createIcon('chevron-down', 'sm'))
-    fold.dataset.tip = folded ? t('ui.block.foldExpand') : t('ui.block.foldCollapse')
+    const foldLabel = folded ? t('ui.block.foldExpand') : t('ui.block.foldCollapse')
+    fold.dataset.tip = foldLabel
+    fold.setAttribute('aria-label', foldLabel)
+    fold.setAttribute('aria-expanded', folded ? 'false' : 'true')
     left.appendChild(fold)
   }
 

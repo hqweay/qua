@@ -4388,7 +4388,7 @@ await check(
 
 /* ------------------------------------------------- ：块标 / 折叠 / 导轨 */
 
-await check('T23 gutter 三件：块标与把手合并、三角悬停才现、折叠态浮底盘＋三角常驻', async () => {
+await check('T23 gutter 三件：块标与把手合并、三角悬停才现、折叠态浮底盘＋箭头悬浮显形', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
   const r = await page.evaluate(() => {
@@ -4414,12 +4414,12 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
     ['bullet', 'handle', 'marker'].every((c) => r.markerClasses.split(' ').includes(c)),
     `块标应带 bullet+handle+marker 契约 class：${r.markerClasses}`,
   )
-  assert(r.markerW === '20px', `块标槽应收到 20px（D4），实际 ${r.markerW}`)
+  assert(r.markerW === '18px', `块标盒应收到 18px（槽 20 留 2px 给折叠钮命中区），实际 ${r.markerW}`)
   // D2：三角绝对定位、不占位；静止态不可见
   assert(r.foldPosition === 'absolute', `三角应绝对定位不占位（D2），实际 ${r.foldPosition}`)
   assert(Number(r.foldOpacity) < 0.05, `静止态三角应不可见（D2），实际 opacity=${r.foldOpacity}`)
   assert(Number(r.gripOpacity) < 0.05, `静止态抓手应不可见（hover 才换 grip），实际 opacity=${r.gripOpacity}`)
-  assert(r.bulletSize === '5px' && r.caretSize === '11px', `token 取值应对齐设计稿（5px / 11px）：${r.bulletSize}/${r.caretSize}`)
+  assert(r.bulletSize === '5px' && r.caretSize === '10px', `token 取值应对齐设计稿（5px / 10px）：${r.bulletSize}/${r.caretSize}`)
 
   // R2：**既无子块也无身体**的行不生成 `.fold` 节点（不是 visibility:hidden）。
   //
@@ -4470,9 +4470,11 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
     `露面行不画行头按钮（它的 .tx 是 display:none，挂上去会被挤到块标右边）：${foldOnLeaf.embedWithActs}/${foldOnLeaf.embedCount}`,
   )
 
-  // 折叠态：**块标浮起一块淡底盘 ＋ 三角常驻**（折叠态不能只靠悬停件自明）
+  // 折叠态：块标浮起淡底盘；折叠箭头也只在悬浮行/热区或键盘焦点时才显形
   // ⚠️ 用「第一颗左侧三角」而不是「第一行的三角」：左侧三角现在只属于有子块的行。
   await page.locator('#editor .fold').first().click({ force: true })
+  await page.mouse.move(10, 600)
+  await page.waitForTimeout(220)
   const collapsed = await page.evaluate(() => {
     const blk = document.querySelector('#editor .blk[data-collapsed="1"]')
     const marker = blk.querySelector('.marker')
@@ -4494,7 +4496,7 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
     collapsed.haloBg !== 'rgba(0, 0, 0, 0)' && collapsed.haloBg !== 'transparent',
     `底盘要有底色，实际 ${collapsed.haloBg}`,
   )
-  assert(collapsed.foldOpacity > 0.4, `折叠态三角应常驻（静息态的可展开提示），实际 opacity=${collapsed.foldOpacity}`)
+  assert(collapsed.foldOpacity < 0.05, `折叠箭头静息也应隐藏（悬浮才显形），实际 opacity=${collapsed.foldOpacity}`)
 
   /*
    * 悬停折叠块：**点让位给抓手**，底盘留着。
@@ -4504,20 +4506,23 @@ await check('T23 gutter 三件：块标与把手合并、三角悬停才现、�
   await page.locator('#editor .blk[data-collapsed="1"] .marker').first().hover()
   await page.waitForTimeout(220) // 让 120ms 的淡入淡出走完
   const hovered = await page.evaluate(() => {
-    const marker = document.querySelector('#editor .blk[data-collapsed="1"] .marker')
+    const blk = document.querySelector('#editor .blk[data-collapsed="1"]')
+    const marker = blk.querySelector('.marker')
     const num = (v) => Number.parseFloat(v) || 0
     return {
       halo: num(getComputedStyle(marker, '::after').opacity),
       dot: num(getComputedStyle(marker, '::before').opacity),
       grip: num(getComputedStyle(marker.querySelector('.grip')).opacity),
+      fold: num(getComputedStyle(blk.querySelector('.fold')).opacity),
     }
   })
   assert(hovered.halo > 0.9, `悬停时底盘应保持（它不与抓手抢像素），实际 opacity=${hovered.halo}`)
   assert(hovered.dot < 0.05, `悬停时那颗点要退场（它与抓手同中心，会变成重影），实际 opacity=${hovered.dot}`)
   assert(hovered.grip > 0.5, `悬停折叠块时应露出抓手（一个悬停语言），实际 opacity=${hovered.grip}`)
+  assert(hovered.fold > 0.4, `悬停折叠块时折叠箭头应显形，实际 opacity=${hovered.fold}`)
 
   await ctx.close()
-  return `marker=${r.markerClasses}（${r.markerW}）｜三角 absolute/opacity ${r.foldOpacity}｜无子块不生成 .fold（${foldOnLeaf.leafCount} 行）｜折叠态底盘 ${collapsed.haloW}px/${collapsed.haloBg}＋三角常驻 ${collapsed.foldOpacity}｜悬停让位 点${hovered.dot}→抓手${hovered.grip}（底盘 ${hovered.halo}）`
+  return `marker=${r.markerClasses}（${r.markerW}）｜三角 absolute/opacity ${r.foldOpacity}｜无子块不生成 .fold（${foldOnLeaf.leafCount} 行）｜折叠态底盘 ${collapsed.haloW}px/${collapsed.haloBg}＋箭头悬浮 ${hovered.fold}｜悬停让位 点${hovered.dot}→抓手${hovered.grip}（底盘 ${hovered.halo}）`
 })
 
 await check('T24 可点导轨：深度 d 行有 d 段、点第 k 段折该祖先的直接子块（不折自己）、再点展开', async () => {
@@ -5580,7 +5585,7 @@ await check('T11 主题三档 = 真 token 切换（DOM 形状不变；皮肤已�
   assert(light.theme === 'light' && dark.theme === 'dark' && dark.bg !== light.bg, '亮/暗没生效')
   // 首版取值：缩进 24、块标槽 20
   assert(a.indent === '24px', `缩进应是 24px（设计稿取值），实际 ${a.indent}`)
-  assert(a.markerW === '20px', `块标槽应是 20px（D4 合并后），实际 ${a.markerW}`)
+  assert(a.markerW === '18px', `块标盒应是 18px（槽 20 同源），实际 ${a.markerW}`)
 
   // ——三档里的「跟随系统」的缺口）：**不做 JS 切类**，颜色由 CSS 的
   //    `prefers-color-scheme` ＋ `light-dark()` 决定。用 Playwright 真改媒体查询（真 Chrome）断言：

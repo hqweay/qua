@@ -490,9 +490,11 @@ body[data-theme-preset='forest-dark'] {
   /* 编辑器结构旋钮（**单一内建样式**，：不再有甲/乙/丙分叉） */
   /* 块标那一列的**起始槽宽**：`.blk` 的 padding-left 与文档头的面包屑共用它，
      两者必须同源 —— 否则「页名比正文左移 6px」这种偏差只能靠手工微调。
-     12px 同时给「三角留出块外空间」：三角绝对定位在块标左侧 10px，不占布局。 */
+     行首件（折叠钮/导轨/块标）再整体左移 `--ui-gutter-shift`，正文左缘由行内 margin 补回。 */
   --ui-blk-gutter-base: 12px;
   --ui-blk-gutter: var(--ui-blk-gutter-base);
+  /* 行首整组（折叠钮 / 导轨 / 块标）相对正文基准左移，正文左缘由行内 margin 补回 */
+  --ui-gutter-shift: 4px;
   /* 查询大纲的行首选择列（只在接了批量面的视图里让出；表格自己另有 --tv-sel-w） */
   --ui-select-w: 20px;
   --ui-line-h: 28px;
@@ -509,6 +511,8 @@ body[data-theme-preset='forest-dark'] {
   --ui-doc-measure: 68ch;
   /* 块标 ＋ 抓手的**唯一槽**（D4 合并后的主件宽） */
   --ui-marker-slot: 20px;
+  /* 块标本体盒宽（槽内右侧留 2px：总槽宽 20 不变，正文左缘不动） */
+  --ui-marker-box: 18px;
   --ui-bullet-size: 5px;
   /*
     **行首头**（别名头 / 面包屑）的行高。
@@ -528,25 +532,18 @@ body[data-theme-preset='forest-dark'] {
     改这里就要两边一起改。
   */
   --ui-props-h: var(--ui-head-h);
-  /* 折叠三角：11px 实心 caret，绝对定位不占位 */
-  --ui-caret-size: 11px;
+  /* 折叠三角：10px hit/caret，绝对定位不占位 */
+  --ui-caret-size: 10px;
   /*
-    三角相对**自己那颗块标**的左移量：caret 11px ＋ 与块标留 2px 缝。
-    ⚠️ 锚点是 `.left`（块标所在列），不是 `.blk`（整行左缘）——见 blocks.css 的说明。
-    ⚠️ 取值要让三角**不与块标槽重叠**（11+2=13 ⇒ 三角右缘恰好落在块标左缘左侧 2px），
-       否则那块 1px 的重叠区会同时是「点三角折叠」与「点块标 zoom」的命中区。
-  */
-  /*
-   * 折叠三角左移量（相对 `.left` 的左缘）。
-   * ⚠️ **与 `--ui-rail-hit` 是一对**：三角右缘必须**不压到**最内层导轨段的命中区。
-   *    曾把它从 10 改成 13（三角贴自己块标），但「刚好相邻」的口径是按 10 算的
-   *    ⇒ 实测重叠 3px。现在取 **11px**（与 rail-hit 6px 配对后两处重叠都归零）。
-   *    改这个值必须复跑 smoke 的「三角 × 段 不重叠」断言（R9）。
+   * 折叠三角左移量（相对 `.left` 的左缘）：左缘 = 最内层导轨命中区右缘，右缘 = 块标盒左缘。
+   * ⚠️ 与 `--ui-caret-size` / `--ui-rail-hit` / `--ui-marker-box` 同一公式：
+   *    indent = marker-box/2 + rail-hit/2 + caret-out；改任一值复跑 R9。
    */
-  --ui-caret-out: 11px;
-  /* 可点导轨：命中宽 8px（比视觉线宽得多，好点）、视觉线 1px */
-  /* 导轨命中宽（> 视觉线 1px，好点）；与 `--ui-caret-out` 配对，见上 */
-  --ui-rail-hit: 6px;
+  --ui-caret-out: 10px;
+  /* 导轨命中宽（10px，视觉线从中心向两侧对称加粗）；与 `--ui-caret-out` 配对，见上 */
+  --ui-rail-hit: 10px;
+  --ui-rail-w: 1px;
+  --ui-rail-w-hot: 4px;
   /*
     竖线**从自己那颗块标下方**拉开多少起步（线挂在块标下面，不穿过块标）。
 
