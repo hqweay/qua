@@ -30,7 +30,7 @@ import {
 } from './mirror-boundary-keys.ts'
 import {
   createMirrorEdgeDom,
-  mirrorEdgeRowFlow,
+  ensureMirrorEdgeAttached,
   mirrorEdgeTargetRow,
   observeMirrorEdgeSlot,
   placeCaretAtEdgeEnd,
@@ -103,33 +103,24 @@ export function mountMirrorTail(deps: MirrorTailDeps): MirrorTailHandle {
   let committed = false
 
   const targetRow = (): HTMLElement | null => mirrorEdgeTargetRow(deps.islandRoot, deps.targetId)
-  const rowFlow = mirrorEdgeRowFlow
   const rowTx = (row: HTMLElement): HTMLElement | null =>
     row.querySelector<HTMLElement>(':scope > .blk-flow > .tx')
   const putCaretAtEnd = (): void => placeCaretAtEdgeEnd(tail)
 
-  const ensureAttached = (): boolean => {
-    const row = targetRow()
-    const flow = row ? rowFlow(row) : null
-    if (!flow) return false
-    if (deps.isActive && !deps.isActive()) {
-      if (tailSlot.parentElement) tailSlot.remove()
-      if (tailWanted || document.activeElement === tail) {
-        tailWanted = false
-        deps.onTailFocusChange?.(false)
-      }
-      return false
-    }
-    if (tailSlot.parentElement !== flow || flow.lastElementChild !== tailSlot) {
-      const hadFocus = tailWanted || document.activeElement === tail
-      flow.appendChild(tailSlot)
-      if (hadFocus) {
-        tail.focus({ preventScroll: true })
-        putCaretAtEnd()
-      }
-    }
-    return true
-  }
+  const ensureAttached = (): boolean =>
+    ensureMirrorEdgeAttached({
+      islandRoot: deps.islandRoot,
+      targetId: deps.targetId,
+      input: tail,
+      slot: tailSlot,
+      position: 'last',
+      ...(deps.isActive ? { isActive: deps.isActive } : {}),
+      isWanted: () => tailWanted,
+      setWanted: (v) => {
+        tailWanted = v
+      },
+      onFocusLost: () => deps.onTailFocusChange?.(false),
+    })
 
   /** 尾部是独立的可编辑面：进来就结束块标签键盘选中态（焦点转移被 stopPropagation 截住，编辑器自己清不到）。 */
   const clearTagNav = (): void => {

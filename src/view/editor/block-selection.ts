@@ -212,7 +212,9 @@ export class BlockSelection {
   selectCurrentBlock(): boolean {
     if (this.blockSel) return false
     const id = this.ed.sel?.aBlock
-    if (!id || !this.visibleIds().includes(id)) return false
+    if (!id) return false
+    const at = this.ed.rowPosition(id)
+    if (at === undefined || !rowSelectable(this.ed.rows()[at]!.block)) return false
     const s = this.ed.sel!
     return this.enterBlockSelection([id], id, { kind: 'caret', blockId: s.aBlock, off: s.aOff })
   }
@@ -257,7 +259,7 @@ export class BlockSelection {
       return true
     }
     const at = (id: string, off: number) => {
-      const b = locate(this.ed.doc, id)?.block
+      const b = this.ed.store.find(id) ?? locate(this.ed.doc, id)?.block
       return b ? { blockId: id, off: Math.min(off, plainLen(b.content)) } : null
     }
     const target = (sel.origin?.kind === 'caret' && at(sel.origin.blockId, sel.origin.off)) || (sel.ids[0] && at(sel.ids[0], 0))
@@ -624,24 +626,14 @@ export class BlockSelection {
         if (dir > 0 && enterCodeBody(s.aBlock, this.ed)) return 'moved'
       }
     }
-    const ids = this.visibleIds()
-    /**
-     * 从哪一行出发：**块选区在，就按选区走**（这一键的动作是「整块选区上下移一行」）。
-     *
-     * 模型光标此时可能也有值——块菜单会在选区在场时把光标放进目标块（菜单项按光标块
-     * 执行、规模按选区算），那是它唯一合法的共存场景，但不能拿来当导航起点：用户按的是
-     * 「移动选区」。`readSel()` 更不参与：块选区态我们清过 Range，浏览器会在重画之后
-     * 补一个回来（实测指向第 0 行，直接让方向键变成死键）。
-     */
     const currentId = this.ed.mirrorSel ?? this.blockSel?.ids[0] ?? (fromIsland ? modelSel!.aBlock : domSel!.aBlock)
-    const at = ids.indexOf(currentId)
+    const at = this.ed.rowPosition(currentId)
     /**
      * 当前块不在可见行里（镜像岛里的源块、装载根自己的只读抬头……）：
-     * `indexOf` 的 -1 **不是**「第 0 行」——早先 `ids[-1 + dir]` 在 ↓ 时正好取到
-     * `ids[0]`，于是「往下按一格」直接跳到**整屏第一行**。没有相邻行就停原地。
+     * 缺席不是「第 0 行」，没有相邻行就停原地。
      */
-    if (at < 0) return 'stop'
-    const next = ids[at + dir]
+    if (at === undefined || !rowSelectable(this.ed.rows()[at]!.block)) return 'stop'
+    const next = this.nextSelectableId(at, dir)
     // 真边界：展开镜像岛先回外层邻行，其余停原地
     if (!next) return this.ed.leaveEmbedEdge?.(dir) ? 'moved' : 'stop'
     const handOff = fromIsland || wasSelected || wasMirror

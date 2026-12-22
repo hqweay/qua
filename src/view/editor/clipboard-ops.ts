@@ -76,7 +76,7 @@ export class ClipboardOps {
      * 不在这里挡住的话，事务会在 `write` 里抛 protected —— 而 `beginUndoEntry` 已经开袋，
      * 那个异常会把 `entryDepth` 永久留在 1：此后所有编辑都记不进撤销栈（⌘Z 看着像坏了）。
      */
-    const target = locate(this.ed.doc, blockId)?.block ?? this.ed.store.find(blockId)
+    const target = this.ed.store.find(blockId) ?? locate(this.ed.doc, blockId)?.block
     if (!target || !canWriteText(target)) return null
     const s = this.ed.sel
     const cut =
@@ -249,7 +249,7 @@ export class ClipboardOps {
     const selIds = opts?.targetId ? [] : this.ed.bsel.hasBlockSelection() ? this.ed.bsel.selectedRootIds() : []
     const targetId = opts?.targetId ?? selIds[selIds.length - 1] ?? this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
     if (!targetId) return { applied: false, unsupported, refused: true }
-    const target = locate(this.ed.doc, targetId)?.block ?? this.ed.store.find(targetId)
+    const target = this.ed.store.find(targetId) ?? locate(this.ed.doc, targetId)?.block
     if (!target || isQueryBlock(target) || isAutomationBlock(target) || !canWriteText(target)) {
       return { applied: false, unsupported, refused: true }
     }

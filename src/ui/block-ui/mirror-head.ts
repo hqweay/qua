@@ -14,6 +14,7 @@ import {
 } from './mirror-boundary-keys.ts'
 import {
   createMirrorEdgeDom,
+  ensureMirrorEdgeAttached,
   mirrorEdgeRowFlow,
   mirrorEdgeTargetRow,
   observeMirrorEdgeSlot,
@@ -70,28 +71,20 @@ export function mountMirrorHead(deps: MirrorHeadDeps): MirrorHeadHandle {
   const rowFlow = mirrorEdgeRowFlow
   const putCaretAtEnd = (): void => placeCaretAtEdgeEnd(head)
 
-  const ensureAttached = (): boolean => {
-    const row = targetRow()
-    const flow = row ? rowFlow(row) : null
-    if (!flow) return false
-    if (deps.isActive && !deps.isActive()) {
-      if (headSlot.parentElement) headSlot.remove()
-      if (headWanted || document.activeElement === head) {
-        headWanted = false
-        deps.onHeadFocusChange?.(false)
-      }
-      return false
-    }
-    if (headSlot.parentElement !== flow || flow.firstElementChild !== headSlot) {
-      const hadFocus = headWanted || document.activeElement === head
-      flow.insertBefore(headSlot, flow.firstChild)
-      if (hadFocus) {
-        head.focus({ preventScroll: true })
-        putCaretAtEnd()
-      }
-    }
-    return true
-  }
+  const ensureAttached = (): boolean =>
+    ensureMirrorEdgeAttached({
+      islandRoot: deps.islandRoot,
+      targetId: deps.targetId,
+      input: head,
+      slot: headSlot,
+      position: 'first',
+      ...(deps.isActive ? { isActive: deps.isActive } : {}),
+      isWanted: () => headWanted,
+      setWanted: (v) => {
+        headWanted = v
+      },
+      onFocusLost: () => deps.onHeadFocusChange?.(false),
+    })
 
   const focusHead = (): boolean => {
     if (!ensureAttached()) return false

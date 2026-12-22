@@ -3169,7 +3169,7 @@ export class BlockEditor {
       this.mirrorPlacementOf(id)?.enterFrom(offset > 0 ? -1 : 1)
       return
     }
-    const b = locate(this.doc, id)?.block ?? this.store.find(id)
+    const b = this.store.find(id) ?? locate(this.doc, id)?.block
     if (!b || !canWriteText(b)) return
     const pos = this.posAt(id, offset)
     if (!pos) return
@@ -3441,8 +3441,8 @@ export class BlockEditor {
       this.selDirection = null
       return
     }
-    const a = locate(this.doc, s.aBlock)?.block ?? this.store.find(s.aBlock)
-    const h = locate(this.doc, s.hBlock)?.block ?? this.store.find(s.hBlock)
+    const a = this.store.find(s.aBlock) ?? locate(this.doc, s.aBlock)?.block
+    const h = this.store.find(s.hBlock) ?? locate(this.doc, s.hBlock)?.block
     if (!a || !h || !canWriteText(a) || !canWriteText(h)) {
       this.sel = null
       this.selDirection = null
@@ -3529,7 +3529,7 @@ export class BlockEditor {
   setStyle(target: string | readonly string[], style: BlockStyle): boolean {
     const ids = typeof target === 'string' ? [target] : target
     const targets = [...new Set(ids)]
-      .map((id) => locate(this.doc, id)?.block ?? this.store.find(id))
+      .map((id) => this.store.find(id) ?? locate(this.doc, id)?.block)
       .filter((b): b is Block => b !== undefined && styleBlockReason(b, style) === null && styleOf(b) !== style)
     if (targets.length === 0) return false
     this.beginUndoEntry()
@@ -3555,7 +3555,7 @@ export class BlockEditor {
   toggleDocMode(id?: string): boolean {
     const target = id ?? this.doc.focusRootId
     if (!target) return false
-    const b = locate(this.doc, target)?.block ?? this.store.find(target)
+    const b = this.store.find(target) ?? locate(this.doc, target)?.block
     if (!b) return false
     const on = !docModeOf(b)
     this.beginUndoEntry()
@@ -3625,7 +3625,7 @@ export class BlockEditor {
   toDocumentLayer(rootId?: string): number {
     const id = rootId ?? this.doc.focusRootId ?? (this.doc.roots.length === 1 ? this.doc.roots[0]!.id : undefined)
     if (!id) return 0
-    const root = locate(this.doc, id)?.block ?? this.store.find(id)
+    const root = this.store.find(id) ?? locate(this.doc, id)?.block
     if (!root) return 0
     const targets = unstyledDirectChildren(root)
     if (targets.length === 0) return 0
@@ -4178,7 +4178,7 @@ export class BlockEditor {
      * **一次都没执行过**：`#tag` 的「编辑边界才算敲完」与「修改时间」都静默失效，
      * 而且不报错（看起来像「边界逻辑没写」）。
      */
-    const b = locate(this.doc, id)?.block ?? this.store.find(id)
+    const b = this.store.find(id) ?? locate(this.doc, id)?.block
     if (!b) {
       this.editBase = null
       return { ok: true }
@@ -5744,7 +5744,7 @@ export class BlockEditor {
         // 结构闸：这一台不做结构写 ⇒ 任何目标都没有「里面」这一区（悬停期就折算成后面）
         if (this.noStructure) return false
         // store 是共享的：目标行属于另一个露面（镜像／挂载区／槽里的卡）时也答得出来
-        const b = locate(this.doc, id)?.block ?? this.store.find(id)
+        const b = this.store.find(id) ?? locate(this.doc, id)?.block
         return b ? typeDeclOf(b).children !== 'none' : false
       },
       beginDrag: (id, source, origin) => this.drag.begin(id, source, origin),
@@ -5819,7 +5819,7 @@ export class BlockEditor {
           }
         }
       },
-      blockContent: (id) => locate(this.doc, id)?.block.content ?? [],
+      blockContent: (id) => (this.store.find(id) ?? locate(this.doc, id)?.block)?.content ?? [],
       restoreBlockContent: (id, content) => {
         if (!locate(this.doc, id)) return
         this.beginUndoEntry()
@@ -6002,7 +6002,7 @@ export class BlockEditor {
     this.applySecCols()
     // 行内内容住块上：换视图只换 roots，没有第二份锚点数组要替换。
     // **不清 undo**——undo 是 store 全局的，加载反链/查询视图不能清掉正文的撤销栈。
-    const caretBlock = caret ? (locate(doc, caret.blockId)?.block ?? this.store.find(caret.blockId)) : undefined
+    const caretBlock = caret ? (this.store.find(caret.blockId) ?? locate(doc, caret.blockId)?.block) : undefined
     this.sel = caret && caretBlock && canWriteText(caretBlock)
       ? { aBlock: caret.blockId, aOff: caret.off, hBlock: caret.blockId, hOff: caret.off }
       : null
@@ -6177,8 +6177,8 @@ export class BlockEditor {
       return
     }
     const sel = state.sel
-    const selBlock = sel ? (locate(this.doc, sel.aBlock)?.block ?? this.store.find(sel.aBlock)) : undefined
-    const selBlockEnd = sel ? (locate(this.doc, sel.hBlock)?.block ?? this.store.find(sel.hBlock)) : undefined
+    const selBlock = sel ? (this.store.find(sel.aBlock) ?? locate(this.doc, sel.aBlock)?.block) : undefined
+    const selBlockEnd = sel ? (this.store.find(sel.hBlock) ?? locate(this.doc, sel.hBlock)?.block) : undefined
     // 保存的选区两端必须都落在**可写**块上：旧状态可能指过只读日期行，照着力只会留一条假光标。
     const known = Boolean(sel && selBlock && selBlockEnd && canWriteText(selBlock) && canWriteText(selBlockEnd))
     if (sel && known) {

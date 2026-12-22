@@ -67,6 +67,44 @@ export function stopMirrorEdgePassiveEvents(el: HTMLElement): void {
   for (const type of PASSIVE_STOP_EVENTS) el.addEventListener(type, stop)
 }
 
+/** 统一首尾边界槽的挂载、非原子态摘除与重挂后焦点恢复 */
+export function ensureMirrorEdgeAttached(opts: {
+  islandRoot: HTMLElement
+  targetId: string
+  input: HTMLElement
+  slot: HTMLElement
+  position: 'first' | 'last'
+  isActive?: () => boolean
+  isWanted: () => boolean
+  setWanted: (v: boolean) => void
+  onFocusLost: () => void
+}): boolean {
+  const row = mirrorEdgeTargetRow(opts.islandRoot, opts.targetId)
+  const flow = row ? mirrorEdgeRowFlow(row) : null
+  if (!flow) return false
+  if (opts.isActive && !opts.isActive()) {
+    if (opts.slot.parentElement) opts.slot.remove()
+    if (opts.isWanted() || document.activeElement === opts.input) {
+      opts.setWanted(false)
+      opts.onFocusLost()
+    }
+    return false
+  }
+  const aligned =
+    opts.slot.parentElement === flow &&
+    (opts.position === 'first' ? flow.firstElementChild === opts.slot : flow.lastElementChild === opts.slot)
+  if (!aligned) {
+    const hadFocus = opts.isWanted() || document.activeElement === opts.input
+    if (opts.position === 'first') flow.insertBefore(opts.slot, flow.firstChild)
+    else flow.appendChild(opts.slot)
+    if (hadFocus) {
+      opts.input.focus({ preventScroll: true })
+      placeCaretAtEdgeEnd(opts.input)
+    }
+  }
+  return true
+}
+
 /**
  * 监听岛内结构变动并在槽位脱位时调用 `ensureAttached`：
  * 先判槽位是否已在目标 `.blk-flow` 的期望位置且激活态一致，短路跳过无关 DOM 变动。
