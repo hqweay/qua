@@ -1057,7 +1057,7 @@ export function makeBlockEl(
     /** 自动镜像是否在这一层生效（深度 1 的镜像岛传 false，防递归/环） */
     autoMirror?: boolean
     /** 这一行是不是「自动镜像的页根行」：紧凑单行、无重复页头/工具按钮/属性摘要 */
-    autoMirrorPageRoot?: boolean
+    autoMirrorAliasRoot?: boolean
     /** 自动镜像目标未在工作集时请求补装（已装/整库无动作） */
     mirrorTargetLoad?: (hostId: string, targetId: string) => void
     /**
@@ -1276,7 +1276,7 @@ export function makeBlockEl(
     (bodyKind !== 'embed' || embedKind === 'view' || (autoActive && embedKind === 'mirror'))
   const foldable = r.hasChildren || bodyFoldable
   const subjectRootRow = opts.subjectRoot === true
-  const mirrorPageRootRow = opts.autoMirrorPageRoot === true
+  const mirrorPageRootRow = opts.autoMirrorAliasRoot === true
   const el = document.createElement('div')
   el.className = 'blk'
   el.dataset.blockId = b.id

@@ -45,7 +45,7 @@ import {
   prop,
   readEmbed,
   autoMirrorRef,
-  isAutoMirrorPageRoot,
+  isAutoMirrorAliasRoot,
   mirrorRenamedPrimaryAlias,
   primaryAliasOf,
   normalizeAlias,
@@ -90,7 +90,7 @@ import { matchesAutomationWhen, targetWhens } from '../../core/automation/run.ts
 import { type Registry, type MenuRequest } from '../../core/commands/index.ts'
 import { BLOCK_MENU_WIDTH, Layers, MENU_WIDTHS, type Row } from '../../ui/overlay/layers.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
-import type { MirrorHashRequest } from '../../app/wiring/retrieval.ts'
+import type { MirrorTriggerRequest } from '../../app/wiring/retrieval.ts'
 
 export interface EditorEventsDeps {
   setEd: (e: BlockEditor) => void
@@ -111,9 +111,9 @@ export interface EditorEventsDeps {
   refPeek: ReturnType<typeof import('../../ui/block-refs/popover.ts').createRefPeek>
   openTrigger: (ch: TriggerChar, query: string, anchor: DOMRect | null, title?: string, instanceOnly?: boolean) => void
   refreshTrigger?: (ch: TriggerChar, query: string, instanceOnly?: boolean) => void
-  /** 镜像尾部 `#`/`##`：复用正文同一份触发选择器，只换写入落点 */
-  openMirrorHash: (req: MirrorHashRequest) => void
-  closeMirrorHash: () => void
+  /** 镜像标题/尾部 `#`/`##`：复用正文同一份触发选择器，只换写入落点 */
+  openMirrorTrigger: (req: MirrorTriggerRequest) => void
+  closeMirrorTrigger: () => void
   refreshSelectionBar: () => void
   showMenu: (req: MenuRequest) => void
   triggerState: import('../../app/wiring/retrieval.ts').TriggerState
@@ -170,7 +170,7 @@ export interface EditorEventsDeps {
 const RUN_PICK_ROWS = 50
 
 export function createEditorEvents(deps: EditorEventsDeps) {
-  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshTrigger, openMirrorHash, closeMirrorHash, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
+  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshTrigger, openMirrorTrigger, closeMirrorTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
 
   /**
    * **块下属性行的唯一渲染器**：编辑器（正文／编辑岛）与读态卡片共用这一份。
@@ -959,7 +959,7 @@ function viewEvents(
           const ed = active()
           const host = blocks.find(hostId)
           const target = blocks.find(targetId)
-          if (!ed || !host || !target || autoMirrorRef(host)?.block !== targetId || !isAutoMirrorPageRoot(target)) {
+          if (!ed || !host || !target || autoMirrorRef(host)?.block !== targetId || !isAutoMirrorAliasRoot(target)) {
             return false
           }
           const oldPrimary = primaryAliasOf(target)
@@ -974,7 +974,7 @@ function viewEvents(
               !liveHost ||
               !liveTarget ||
               autoMirrorRef(liveHost)?.block !== targetId ||
-              !isAutoMirrorPageRoot(liveTarget)
+              !isAutoMirrorAliasRoot(liveTarget)
             ) {
               return false
             }
@@ -1006,14 +1006,21 @@ function viewEvents(
           if (deferAliasGate(blocks, nextFull, () => void runRename())) return true
           return runRename()
         },
-        openMirrorHash: (req) => {
+        openMirrorTrigger: (req) => {
           const rowEd = active()
-          openMirrorHash({
+          openMirrorTrigger({
             ...req,
-            apply: (pick) => rowEd.acceptMirrorHashPick(req.hostId, req.targetId, pick),
+            apply: (ch, pick) => {
+              // 别名模式只允许 `#` 把标签写到源块：不接受行内引用或往别名插任何 run
+              if (req.surface === 'title') {
+                const assign = pick.kind === 'tag' || (pick.kind === 'newTag' && pick.action === 'assign')
+                if (ch !== '#' || !assign) return false
+              }
+              return rowEd.acceptMirrorHashPick(req.hostId, req.targetId, pick)
+            },
           })
         },
-        closeMirrorHash: () => closeMirrorHash(),
+        closeMirrorTrigger: () => closeMirrorTrigger(),
         dismissMenus: () => layers.closeMenu(),
       })
       return { root: holder, dispose }
@@ -1032,7 +1039,7 @@ function viewEvents(
        */
       const mirrorFold = kind === 'mirror' && active() && isFolded(active().doc, block.id) ? 'f' : 'u'
       const derived = readEmbed(block) ? 'e' : autoMirrorRef(block) ? 'm' : 'x'
-      const autoPage = derived === 'm' && isAutoMirrorPageRoot(target) ? 'p' : 'n'
+      const autoPage = derived === 'm' && isAutoMirrorAliasRoot(target) ? 'p' : 'n'
       return [
         block.id,
         derived,

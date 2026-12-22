@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
-  isAutoMirrorPageRoot,
+  isAutoMirrorAliasRoot,
   mirrorRenamedPrimaryAlias,
   mirrorSyncEditCount,
   mirrorTitleLeaf,
@@ -25,27 +25,32 @@ const mk = (id: string, content: Block['content'], props?: Record<string, unknow
   ...(props ? { props } : {}),
 })
 
-test('isAutoMirrorPageRoot：只认非日记、带 page 露面、有别名且非 _display=text 的源块', () => {
-  assert.equal(isAutoMirrorPageRoot(mk('p', textRuns('描述'), { _lists: ['page'], _aliases: ['死亡笔记'] })), true)
+test('isAutoMirrorAliasRoot：只认非日记、带 page/tag 露面、有别名且非 _display=text 的源块', () => {
+  assert.equal(isAutoMirrorAliasRoot(mk('p', textRuns('描述'), { _lists: ['page'], _aliases: ['死亡笔记'] })), true)
   assert.equal(
-    isAutoMirrorPageRoot(mk('p2', [], { _lists: ['page', 'tag'], _aliases: ['动画/番剧'] })),
+    isAutoMirrorAliasRoot(mk('p2', [], { _lists: ['page', 'tag'], _aliases: ['动画/番剧'] })),
     true,
     '兼位页仍算页根行',
   )
   assert.equal(
-    isAutoMirrorPageRoot(mk('p3', textRuns('描述'), { _lists: ['page'], _aliases: ['页名'], _display: 'text' })),
+    isAutoMirrorAliasRoot(mk('p3', textRuns('描述'), { _lists: ['page'], _aliases: ['页名'], _display: 'text' })),
     false,
     '显示文本的页不换标题槽',
   )
-  assert.equal(isAutoMirrorPageRoot(mk('t', [], { _lists: ['tag'], _aliases: ['标签'] })), false, '纯标签不改')
-  assert.equal(isAutoMirrorPageRoot(mk('n', textRuns('普通块'))), false, '普通块不改')
-  assert.equal(isAutoMirrorPageRoot(mk('no-alias', [], { _lists: ['page'] })), false, '无别名不改')
+  assert.equal(isAutoMirrorAliasRoot(mk('t', [], { _lists: ['tag'], _aliases: ['标签'] })), true, '仅 tag 块也按别名模式')
   assert.equal(
-    isAutoMirrorPageRoot(mk('j', [], { _lists: ['page'], _aliases: ['2026-12-22'], _date: '2026-12-22' })),
+    isAutoMirrorAliasRoot(mk('pt', [], { _lists: ['page', 'tag'], _aliases: ['页兼标签'] })),
+    true,
+    '页+标签双身份同样按别名模式',
+  )
+  assert.equal(isAutoMirrorAliasRoot(mk('n', textRuns('普通块'))), false, '普通块不改')
+  assert.equal(isAutoMirrorAliasRoot(mk('no-alias', [], { _lists: ['page'] })), false, '无别名不改')
+  assert.equal(
+    isAutoMirrorAliasRoot(mk('j', [], { _lists: ['page'], _aliases: ['2026-12-22'], _date: '2026-12-22' })),
     false,
     '日记只读不改',
   )
-  assert.equal(isAutoMirrorPageRoot(undefined), false)
+  assert.equal(isAutoMirrorAliasRoot(undefined), false)
 })
 
 test('mirrorTitleLeaf 与 mirrorRenamedPrimaryAlias：保留层级前缀，空名拒绝，不碰源描述', () => {

@@ -305,7 +305,7 @@ export interface App {
   runGroup<T>(fn: () => T, kind?: UndoKind): T
   /** 焦点在露面岛里向上越界时，把活动编辑器交回外层并整块选中这次露面的宿主 */
   selectEmbedHost(hostId: string): boolean
-  /** 自动镜像元素框选态 Enter：进入源页原位改名 */
+  /** 自动镜像元素框选态 Enter：普通块进源块真实编辑器；页面/标签进别名编辑 */
   editMirrorTitle(hostId: string): boolean
   /** 自动镜像元素框选态打开源块（当前页签或新页签） */
   openMirrorTarget(hostId: string, place: 'center' | 'tab'): boolean
