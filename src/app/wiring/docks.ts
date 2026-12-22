@@ -2837,6 +2837,11 @@ export function setupDocks(deps: DocksDeps) {
 
   return {
     renderDocks,
+    /** 名字变更：只对屏上目录卡里 id 命中的行做局部对账（不重扫目录、不重建卡） */
+    relabelDocks: (ids: ReadonlySet<string>): void => {
+      for (const tree of belongsTrees.values()) tree.relabel(ids)
+      renderTopbarPins()
+    },
     openWindow,
     closeCard,
     addDockEntry,

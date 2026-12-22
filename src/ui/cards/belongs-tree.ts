@@ -259,6 +259,19 @@ export class BelongsTree {
     this.deps.create(this.face, name)
   }
 
+  /**
+   * **名字变更的局部对账**：只重画当前已在池里且 id 命中的行（不重扫目录、不重建列表）。
+   * 行的 `sig` 已含 `blockLabel`，所以同一毫秒内连续改名/撤销也会换字。
+   */
+  relabel(ids: ReadonlySet<string>): void {
+    if (ids.size === 0) return
+    for (const id of ids) {
+      const parts = this.wraps.peek(id)
+      if (!parts?.row) continue
+      this.syncWrap(parts.row)
+    }
+  }
+
   /** 局部重画列表：过滤/排序都不动过滤框与卡壳；行按块 id 复用外壳 */
   private paintList(): void {
     const rows = this.visibleRows()
@@ -349,7 +362,8 @@ export class BelongsTree {
     // 命中自证：按副别名筛进来、行上却只画主名 ⇒ 用户看不出为什么留下；命中名挂在行尾
     const hit = this.query.trim() === '' ? null : matchedNameOf(row.block, this.query)
     const showAlias = hit !== null && !hit.isPrimary
-    const sig = `${row.block.modified}|${row.block.id === this.deps.activeId() ? 1 : 0}|${showAlias ? hit.text : ''}`
+    const label = blockLabel(row.block, this.deps.find)
+    const sig = `${row.block.modified}|${label}|${row.block.id === this.deps.activeId() ? 1 : 0}|${showAlias && hit ? hit.text : ''}`
     if (sig !== parts.sig) {
       parts.sig = sig
       parts.rowEl = renderRow(row.block, this.ctx)

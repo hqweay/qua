@@ -205,11 +205,7 @@ function repaintRollupDependents(ids: readonly string[]): void {
  */
 function repaintBlock(blockId: string): void {
   repaintBlockInLiveEditors(blockId)
-  // 名字/显示模式变了 ⇒ 本视图里引用它的 chip（在**别的块**的 `.tx` 里）也要换字
-  getMainEd().renderRefSources(blockId)
-  if (getEd() !== getMainEd()) {
-    getEd().renderRefSources(blockId)
-  }
+  // 引用它的行由 store 事务出口的 labelSources 直接刷新（不再在这里重复扫入向表）
 }
 
 /**

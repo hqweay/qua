@@ -17,6 +17,7 @@ import {
   CommandLog,
   UndoStack,
   activeView,
+  blockLabel,
   blockMenuCtxOf,
   ensurePageInTx,
   flatten,
@@ -1256,7 +1257,19 @@ export class BlockEditor {
              * **引用目标的角标与反链读数**：事务出口已经算好了改前/改后差异。
              * 这一条必须先于「自己的编辑」早退——发起者同样需要重画目标行。
              */
-            if (relations) this.applyRelationDelta(relations)
+            if (relations) {
+              this.applyRelationDelta(relations)
+              // 显示名传播先于「自己的编辑」早退：发起者/冻结态宿主同样要即时刷新依赖行；
+              // 镜像/投影宿主行不换 DOM，岛内由标题订阅与行内补丁更新
+              if (relations.labelSources && relations.labelSources.length > 0) this.renderLabelSources(relations.labelSources)
+              if (
+                relations.labelTargets &&
+                relations.labelTargets.length > 0 &&
+                (!isOwnEdit(source, this) || this.reloader.frozen())
+              ) {
+                this.renderLabelTargets(relations.labelTargets)
+              }
+            }
             /**
              * 发起编辑的视图自己已经渲染过；其他视图按 root id 从 store 重取（共享对象，不拷贝块数据）。
              *
@@ -3461,7 +3474,8 @@ export class BlockEditor {
      */
     this.sel = this.bsel.hasBlockSelection() ? null : r.sel
     this.reloadFromStore(false)
-    this.restoreSel()
+    // 焦点在里层编辑岛（镜像标题/尾格）时撤销只刷数据，不把光标抢回宿主
+    if (!this.nestedEditorActive()) this.restoreSel()
     // 恢复的选区由 thunk 写回、restoreSel 只落端点：气泡要按新选区重算（开或关）
     this.events.selChange?.()
     this.emitChange('struct')
@@ -3869,9 +3883,6 @@ export class BlockEditor {
     if (reRender) {
       this.renderBlock(id, true)
       if (caret !== null) this.placeCaret(id, Math.min(caret, plainLen(block.content)))
-      // **改名传播**：这一块可能是别处引用的目标 ⇒ 引用它的那些块也要重画（显示名现算）。
-      // 改动只影响「指向它的 run 所在的块」，不是全视图重渲染。
-      this.renderRefSources(id)
     }
     // 文本改了哪一块是已知的：带上 id，查询视图据此判断「结果里的内容变没变」
     this.emitChange('text', [id])
@@ -3890,36 +3901,61 @@ export class BlockEditor {
     return !isEmptyContent(block.content) && tx.dataset.ph !== undefined && tx.dataset.phReadonly === undefined
   }
 
+  /** 本编辑器自己已挂载的行元素（O(1) 行表；不落到 DOM 定向扫描） */
+  ownRowEl(id: string): HTMLElement | null {
+    const el = this.rowEls?.get(id)
+    return el && el.isConnected ? el : null
+  }
+
   /**
-   * **重画「引用了 `id` 这一块」的那些块**。
-   *
-   * 装配层在「改名 / 换显示模式 / 改露面」这类**属性写入**后也调它：
-   * 那些写入不走 `syncFromDom`，没有别的「名字变了」信号能触发传播。
-   *
-   * 为什么需要显式做：引用显示的是**目标当前的名字**（`core/ref.ts`），是派生的；
-   * 目标改名后，`atom`/`block` 本身一个字节都没变 ⇒ 没有任何「数据变了」的信号能触发重渲染。
-   *
-   * **反查走关系索引的入向表**（`relationsTo`），不扫整篇 doc。索引由事务出口按 op
-   * 增量维护，「谁指向我」本来就有现成答案——逐块扫 run 的写法让每次输入都遍历
-   * 全部块（块越多越像「每键全树」），而它要的只是这几条入边。
-   *
-   * 只认会**在行上显示目标名字**的边：正文引用（`inline`）、行内标签露面
-   * （`tagMention`）、`_tags` 归属（`tag`）、摘录（`cites`——摘录离开书页时，
-   * 出处 chip 会显示书名）。属性值与嵌入的显示名由各自的身体负责，
-   * 不在这行正文里——多画一遍只是白换 DOM。
-   *
-   * ⚠️ 只重画**本视图内**的块：别的页里也有指向它的引用，但那些 DOM 不在 `doc` 里，
-   *    由它们自己所在的视图在装载/刷新时解析（共享 store 只保证数据一致，不替别人画 DOM）。
+   * **显示名变更的即时传播**：只对已挂载行按 id 修补（组合期让路，不扫全库）。
+   * 事务出口沿入向关系索引算出 labelTargets/labelSources；镜像/投影宿主行不换 DOM，
+   * 活动行与镜像标题/尾格行走原地补丁，其余直接重画整行。
    */
+  renderLabelSources(ids: readonly string[]): void {
+    if (ids.length === 0 || this.deferWhileComposing()) return
+    const mounted = ids.filter((id) => this.ownRowEl(id) !== null)
+    if (mounted.length === 0) return
+    this.render.patchLabels(mounted)
+    this.settleCaret()
+    this.tagNav.repaint()
+  }
+
+  /** 显示名自身刚变了的已挂载行（冻结/外部写入时同步页头、别名头等） */
+  renderLabelTargets(ids: readonly string[]): void {
+    this.renderLabelSources(ids)
+    this.refreshContextLabels(ids)
+  }
+
+  /** 行首上下文面包屑里引用的祖先名：只在真有上下文的装载里更新命中节点 */
+  private refreshContextLabels(ids: readonly string[]): void {
+    if (ids.length === 0 || this.deferWhileComposing()) return
+    const contexts = this.doc.contexts
+    if (!contexts || contexts.size === 0) return
+    const own = this.container.closest(`[${EDIT_ISLAND_ATTR}]`)
+    for (const id of ids) {
+      const b = this.store.find(id)
+      if (!b) continue
+      const label = blockLabel(b, (x) => this.store.find(x))
+      for (const cell of this.container.querySelectorAll<HTMLElement>(
+        `.blk-context [data-crumb-for="${CSS.escape(id)}"]`,
+      )) {
+        if (cell.closest(`[${EDIT_ISLAND_ATTR}]`) !== own) continue
+        const text = cell.querySelector<HTMLElement>('.crumb-label')
+        if (text && text.textContent !== label) text.textContent = label
+      }
+    }
+  }
+
+  /** 兼容入口：按目标 id 查入向表并重画已挂载源行（新写路径走 store 的 labelSources） */
   renderRefSources(id: string): void {
     const sources = new Set<string>()
     for (const e of relationsTo(this.store.index, id)) {
-      if (e.kind === 'inline' || e.kind === 'tagMention' || e.kind === 'tag' || e.kind === 'cites') sources.add(e.from)
+      if (e.kind === 'inline' || e.kind === 'tagMention' || e.kind === 'tag' || e.kind === 'cites' || e.kind === 'property')
+        sources.add(e.from)
     }
-    for (const sourceId of sources) {
-      if (sourceId === id) continue
-      if (this.blockEl(sourceId)) this.renderBlock(sourceId)
-    }
+    sources.delete(id)
+    this.renderLabelSources([...sources])
   }
 
   /* --------------------------------------------------------- 结构操作 */
