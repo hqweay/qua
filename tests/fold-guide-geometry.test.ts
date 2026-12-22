@@ -17,7 +17,7 @@ const px = (name: string): number => {
   return Number(m![1])
 }
 
-test('几何基准：一块 indent 恰好装下 块标半盒 + 导轨半命中 + 折叠钮，三段首尾相接', () => {
+test('几何基准：20px 槽中心承载 块标/导轨/折叠钮，indent 恰装下 槽半宽 + 导轨半命中 + 折叠钮左移', () => {
   const indent = px('--ui-indent')
   const markerBox = px('--ui-marker-box')
   const markerSlot = px('--ui-marker-slot')
@@ -25,16 +25,17 @@ test('几何基准：一块 indent 恰好装下 块标半盒 + 导轨半命中 +
   const caretOut = px('--ui-caret-out')
   const caretSize = px('--ui-caret-size')
   const shift = px('--ui-gutter-shift')
-  assert.equal(indent, markerBox / 2 + railHit / 2 + caretOut, 'indent = 块标半盒 + 导轨半命中 + 折叠钮左移')
-  assert.equal(caretSize, caretOut, '折叠钮右缘止于块标盒左缘，不压块标命中区')
-  assert.ok(markerSlot > 0 && markerBox > 0 && markerBox < markerSlot, '块标盒在槽内，总槽宽不变')
+  assert.equal(indent, markerSlot / 2 + railHit / 2 + caretOut, 'indent = 槽半宽 + 导轨半命中 + 折叠钮左移（块标/导轨/虚线圈共轴于槽中心）')
+  assert.equal(caretSize, caretOut + (markerSlot - markerBox) / 2, '折叠钮右缘止于居中块标盒左缘，不压块标命中区')
+  assert.ok(markerSlot > 0 && markerBox > 0 && markerBox < markerSlot, '块标盒在槽内居中（两侧等距留白）')
   assert.ok(shift > 0, '行首整组向左偏移')
 })
 
 test('行首整组左移而正文左缘不变：.left 负左距由等量右距补回', () => {
   assert.match(css, /\.blk \.left\s*\{[\s\S]*?margin-left:\s*calc\(-1 \* var\(--ui-gutter-shift\)\);[\s\S]*?margin-right:\s*var\(--ui-gutter-shift\);/, '.left 左右 margin 等量抵消；不得改用 transform（会和缩进动效的 transform 冲突）')
-  const markerRule = /\.marker\s*\{[\s\S]*?width:\s*var\(--ui-marker-box\);[\s\S]*?margin-inline-end:\s*calc\(var\(--ui-marker-slot\) - var\(--ui-marker-box\)\);/.exec(css)
-  assert.ok(markerRule, '.marker 盒宽与槽宽同源，槽总宽不变')
+  const markerRule = /\.marker\s*\{[\s\S]*?width:\s*var\(--ui-marker-box\);\s*\n\s*margin-inline:\s*calc\(\(var\(--ui-marker-slot\) - var\(--ui-marker-box\)\) \/ 2\);/.exec(css)
+  assert.ok(markerRule, '.marker 盒宽与槽宽同源，两侧等距 margin-inline 居中于 20px 槽（总槽宽不变）')
+  assert.doesNotMatch(css, /\.marker\s*\{[^}]*margin-inline-end:/, '不再把留白全堆右侧（否则图形偏心 1px）')
   assert.doesNotMatch(css, /\.blk \.left\s*\{[^}]*transform:/, '.left 不用 transform 做基准位移')
 })
 
@@ -46,12 +47,24 @@ const ruleBody = (selector: string): string => {
 }
 
 test('导轨与块标同中线（含 gutter-shift），加粗围绕中线对称且无宽度过渡', () => {
-  const centerFormula = /var\(--ui-marker-box\) \/ 2 - var\(--ui-gutter-shift\) -\s*var\(--ui-rail-hit\) \/ 2/
-  assert.match(ruleBody('.blk .rail'), centerFormula, '.rail 命中盒以块标盒中心（含左移）对齐')
+  const centerFormula = /var\(--ui-marker-slot\) \/ 2 - var\(--ui-gutter-shift\) -\s*var\(--ui-rail-hit\) \/ 2/
+  assert.match(ruleBody('.blk .rail'), centerFormula, '.rail 命中盒以块标槽中心（含左移）对齐')
   assert.match(ruleBody('.blk .rail-self'), centerFormula, '.rail-self 命中盒与 .rail 同一中线公式')
 
-  assert.match(ruleBody('.blk .rail::before'), /left:\s*50%;[\s\S]*?width:\s*var\(--ui-rail-w\);[\s\S]*?transform:\s*translateX\(-50%\);/, '祖先段围绕中线居中')
-  assert.match(ruleBody('.blk .rail-self::after'), /left:\s*50%;[\s\S]*?width:\s*var\(--ui-rail-w\);[\s\S]*?transform:\s*translateX\(-50%\);/, '自身段围绕中线居中')
+  const markerSlot = px('--ui-marker-slot')
+  const markerBox = px('--ui-marker-box')
+  const railHit = px('--ui-rail-hit')
+  const caretOut = px('--ui-caret-out')
+  const caretSize = px('--ui-caret-size')
+  const indent = px('--ui-indent')
+  const boxLeft = (markerSlot - markerBox) / 2
+  const foldLeft = -caretOut
+  const foldRight = -caretOut + caretSize
+  assert.equal(foldLeft, markerSlot / 2 - indent + railHit / 2, '折叠钮左缘 = 最内层导轨命中区右缘（命中零重叠）')
+  assert.equal(foldRight, boxLeft, '折叠钮右缘 = 居中块标盒左缘（命中零重叠）')
+  assert.equal(px('--ui-marker-halo-size') + px('--ui-gap-1'), markerSlot, '镜像虚线圈直径 = 槽宽 20px（与槽同心）')
+  assert.match(ruleBody('.blk .rail::before'), /left:\s*50%;[\s\S]*?width:\s*var\(--ui-rail-w\);\s*\n\s*transform:\s*translateX\(-50%\);/, '祖先段围绕中线居中')
+  assert.match(ruleBody('.blk .rail-self::after'), /left:\s*50%;[\s\S]*?width:\s*var\(--ui-rail-w\);\s*\n\s*transform:\s*translateX\(-50%\);/, '自身段围绕中线居中')
   assert.doesNotMatch(css, /\.rail(?:-self)?::(?:before|after)\s*\{[^}]*transition:[^}]*width/, '线宽不做过渡（否则同一状态测量随时间漂移）')
   assert.match(css, /\.blk \.rail:hover::before,\s*\n\.blk \.rail:active::before,\s*\n\.blk \.rail\.hot::before\s*\{[\s\S]*?width:\s*var\(--ui-rail-w-hot\);/, '悬停/按下/选中同一加粗档')
   assert.match(css, /\.blk \.rail-self:hover::after,\s*\n\.blk \.rail-self:active::after,\s*\n\.blk \.rail-self\.hot::after\s*\{[\s\S]*?width:\s*var\(--ui-rail-w-hot\);/, '自身段三态同档')

@@ -511,7 +511,7 @@ body[data-theme-preset='forest-dark'] {
   --ui-doc-measure: 68ch;
   /* 块标 ＋ 抓手的**唯一槽**（D4 合并后的主件宽） */
   --ui-marker-slot: 20px;
-  /* 块标本体盒宽（槽内右侧留 2px：总槽宽 20 不变，正文左缘不动） */
+  /* 块标本体盒宽：18px 在 20px 槽内两侧各留 1px 居中（总槽宽 20 不变，正文左缘不动） */
   --ui-marker-box: 18px;
   --ui-bullet-size: 5px;
   /*
@@ -536,10 +536,11 @@ body[data-theme-preset='forest-dark'] {
   --ui-caret-size: 10px;
   /*
    * 折叠三角左移量（相对 `.left` 的左缘）：左缘 = 最内层导轨命中区右缘，右缘 = 块标盒左缘。
-   * ⚠️ 与 `--ui-caret-size` / `--ui-rail-hit` / `--ui-marker-box` 同一公式：
-   *    indent = marker-box/2 + rail-hit/2 + caret-out；改任一值复跑 R9。
+   * ⚠️ 与 `--ui-caret-size` / `--ui-rail-hit` / `--ui-marker-slot` 同一公式：
+   *    indent = marker-slot/2 + rail-hit/2 + caret-out；
+   *    caret-size = caret-out + (marker-slot - marker-box)/2（右缘贴块标盒左缘）；改任一值复跑 R9。
    */
-  --ui-caret-out: 10px;
+  --ui-caret-out: 9px;
   /* 导轨命中宽（10px，视觉线从中心向两侧对称加粗）；与 `--ui-caret-out` 配对，见上 */
   --ui-rail-hit: 10px;
   --ui-rail-w: 1px;

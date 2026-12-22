@@ -327,9 +327,9 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  /* x = 块标中心 − 命中宽/2（块标中心 = gutter + k*indent + marker-box/2 − gutter-shift） */
+  /* x = 块标槽中心 − 命中宽/2（槽中心 = gutter + k*indent + marker-slot/2 − gutter-shift） */
   left: calc(
-    var(--ui-blk-gutter) + var(--rail-depth) * var(--ui-indent) + var(--ui-marker-box) / 2 - var(--ui-gutter-shift) -
+    var(--ui-blk-gutter) + var(--rail-depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift) -
       var(--ui-rail-hit) / 2
   );
   width: var(--ui-rail-hit);
@@ -385,7 +385,7 @@
   top: calc(var(--cover-h, 0px) + var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
   bottom: 0;
   left: calc(
-    var(--ui-blk-gutter) + var(--depth) * var(--ui-indent) + var(--ui-marker-box) / 2 - var(--ui-gutter-shift) -
+    var(--ui-blk-gutter) + var(--depth) * var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift) -
       var(--ui-rail-hit) / 2
   );
   width: var(--ui-rail-hit);
@@ -512,7 +512,7 @@
   position: relative;
   flex: 0 0 auto;
   width: var(--ui-marker-box);
-  margin-inline-end: calc(var(--ui-marker-slot) - var(--ui-marker-box));
+  margin-inline: calc((var(--ui-marker-slot) - var(--ui-marker-box)) / 2);
   /* 跟 `.left` 同高（＝正文首行行盒），见 `.left` 上的说明 */
   height: 100%;
   display: inline-flex;
@@ -1194,7 +1194,7 @@
   content: '+';
 }
 .blk[data-title-gap='1'] > .blk-insert {
-  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-box) / 2 - var(--ui-gutter-shift));
+  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift));
   bottom: 8px;
   transform: translate(-50%, 50%);
 }
@@ -4292,7 +4292,7 @@
   position: relative;
 }
 #editor > .sec > .sec-mount > .blk-insert {
-  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-box) / 2 - var(--ui-gutter-shift));
+  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2 - var(--ui-gutter-shift));
   top: calc(var(--ui-gap-6) / -2);
   transform: translate(-50%, -50%);
 }
@@ -6913,7 +6913,7 @@ button.blk-auto-chip {
   content: '';
   position: absolute;
   left: calc(
-    -1 * (var(--ui-marker-slot) + var(--ui-gap-4) + var(--ui-gutter-shift) - var(--ui-marker-box) / 2)
+    -1 * (var(--ui-marker-slot) / 2 + var(--ui-gap-4) + var(--ui-gutter-shift))
   );
   top: 0;
   bottom: calc(-1 * var(--asset-bottom-gap));

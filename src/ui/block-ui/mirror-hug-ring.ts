@@ -18,9 +18,9 @@ export function createMirrorHugRingEl(): HTMLElement {
 export function positionMirrorHugRing(hugRing: HTMLElement, row: HTMLElement, contentEl: HTMLElement | null): void {
   const rowRect = row.getBoundingClientRect()
   if (rowRect.width <= 0 || rowRect.height <= 0) return
+  const leftCol = row.querySelector<HTMLElement>(':scope > .left')
   const marker =
-    row.querySelector<HTMLElement>(':scope > .left > .marker') ??
-    row.querySelector<HTMLElement>(':scope > .left')
+    row.querySelector<HTMLElement>(':scope > .left > .marker') ?? leftCol
   const tags = row.querySelector<HTMLElement>(':scope > .blk-flow > .blk-tags')
   const items: DOMRect[] = []
   if (marker) {
@@ -53,9 +53,13 @@ export function positionMirrorHugRing(hugRing: HTMLElement, row: HTMLElement, co
     if (r.right > maxR) maxR = r.right
     if (r.bottom > maxB) maxB = r.bottom
   }
-  const left = minL - rowRect.left - HUG_PAD_X
+  // 左缘不越过块标槽左缘：折叠箭头占槽左侧 9px，左内距 5px 会让选框左边线穿进显形的箭头
+  const leftColRect = leftCol?.getBoundingClientRect()
+  const leftFloor = leftColRect && leftColRect.width > 0 ? leftColRect.left : -Infinity
+  const leftEdge = Math.max(minL - HUG_PAD_X, leftFloor)
+  const left = leftEdge - rowRect.left
   const top = minT - rowRect.top - HUG_PAD_Y
-  const width = Math.max(0, maxR - minL + HUG_PAD_X * 2)
+  const width = Math.max(0, maxR + HUG_PAD_X - leftEdge)
   const height = Math.max(0, maxB - minT + HUG_PAD_Y * 2)
   hugRing.style.left = CSS.px(Math.round(left)).toString()
   hugRing.style.top = CSS.px(Math.round(top)).toString()
