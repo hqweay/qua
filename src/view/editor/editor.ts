@@ -2620,6 +2620,9 @@ export class BlockEditor {
     const el = n?.nodeType === Node.ELEMENT_NODE ? (n as HTMLElement) : n?.parentElement
     const tx = el?.closest<HTMLElement>('.tx')
     if (!tx || tx.closest('[data-readonly]')) return false
+    // 行内原子是 contenteditable=false 的独立格：选区落在它的括号/显示名里不是正文插入点，
+    // 必须让 reclaimCaret 按模型选区收回，否则后续输入会被吞进不可写子树。
+    if (el?.closest('.atom')) return false
     // 只认**这台编辑器自己的**行：里层编辑岛的 `.tx` 也在外层容器里，不能算外层的插入点。
     const ownIsland = this.container.closest(`[${EDIT_ISLAND_ATTR}]`)
     if ((tx.closest(`[${EDIT_ISLAND_ATTR}]`) ?? null) !== ownIsland) return false
