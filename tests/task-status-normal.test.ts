@@ -60,9 +60,9 @@ test('命令面：closure 的三条命令与 set-choice-check 都不在', () => 
   }
 })
 
-test('键位：⌘↵ 没有静态绑定（默认键由种子库态覆盖提供，与用户绑键同路径）', () => {
-  const hits = BINDINGS.filter((b) => b.kind === 'keymap' && b.key === 'mod+enter')
-  assert.deepEqual(hits, [], '静态表里不许再有第二个 ⌘↵ owner')
+test('键位：⌘↵ 没有常驻静态绑定（默认键由种子库态覆盖提供，仅原子引用选中态接管打开）', () => {
+  const hits = BINDINGS.filter((b) => b.kind === 'keymap' && b.key === 'mod+enter' && b.when !== 'refNavSelected')
+  assert.deepEqual(hits, [], '静态表里不许再有第二个常驻 ⌘↵ owner')
 })
 
 test('视觉/DOM：没有 data-closure / data-todo / closure 划线', () => {

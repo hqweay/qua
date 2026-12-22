@@ -73,4 +73,5 @@ export const MSG_EN = {
   /* merged from PR #45 */
   'ui.asset.reimportIntoLibrary': 'Find file and copy into library…',
 'ui.asset.sourceMissing': 'External links are not synced and this file is not on this computer; relink or find the file, then copy it into the library',
+  'cmd.ref.open-selected': 'Open selected reference or tag',
 } as const satisfies Record<MsgId, string>

@@ -1,31 +1,46 @@
 /**
- * **块标签的方向键导航**：正文光标在块尾按 → 逐枚选中 `.blk-tags` 里的归属 chip，
- * →/← 挪动、越界回正文；选中时 ⌫/Delete 摘掉归属（走 `removeTag` 的一笔事务，可撤销）。
+ * **块标签与行内引用原子的方向键导航**：
+ * - 正文折叠光标在普通块引用（`page`）、行内标签（`tag`）、实例胶囊（`obj`）左右侧按 →/← 逐枚选中；
+ * - 正文光标在块尾按 →（或从块末引用继续按 →）进入 `.blk-tags` 逐枚选中归属 chip；
+ * - 从首枚块标签按 ← 若块末是可导航行内引用原子则无缝回到该原子，否则回正文末尾；
+ * - 选中态下 Enter/Space（当前打开）、Ctrl+Enter/Ctrl+Space（新标签）放行给绑定表 `core.ref/open-selected`；
+ * - 选中态下 ⌫/Delete 摘除标签（`removeTag` 事务）或删除引用原子（`deleteAtomById` 事务），均可撤销。
  *
- * 为什么不把 chip 做成可聚焦按钮：`.tx` 是唯一可编辑正文槽、焦点必须留在编辑器容器上；
- * 把焦点搬进 chip 会打断 IME 与后续打字。这里保持 DOM 选区在正文末尾，用 `data-tag-selected`
- * 把选中态画在 chip 上，并由行标记 `data-tag-nav` 暂时藏掉正文 caret。
+ * 为什么不把 chip/atom 做成可聚焦按钮：`.tx` 是唯一可编辑正文槽、焦点必须留在编辑器容器上；
+ * 把焦点搬进去会打断 IME 与后续打字。这里保持 DOM 选区在正文里，用 `data-tag-selected` /
+ * `data-atom-selected` 画选中态，并由行标记 `data-tag-nav` 暂时藏掉正文 caret。
  *
- * 只读/不可写块不接；组合期不接（事件层先问 `composing`）。选中态是视图态，不写库、
- * 不进撤销栈；摘标签的写与撤销归 `BlockEditor.removeTag`。
+ * 只读/不可写块不从正文进入；组合期不接（事件层先问 `composing`）。选中态是视图态，不写库、不进撤销栈。
  */
-import { plainLen } from '../../core/model/runs.ts'
+import { isRefNavOpenKey } from '../../core/infra/bindings.ts'
+import { plainLen, runById } from '../../core/model/runs.ts'
 import { canWriteText } from '../../core/model/types.ts'
 import type { BlockEditor } from './editor.ts'
 import { isReadonlyBlock } from './block-dom.ts'
-import { rowTagsEl } from './row-dom.ts'
-import { tagNavAfterRemove, tagNavStep } from './tag-nav-core.ts'
+import { rowTagsEl, rowTxEl } from './row-dom.ts'
+import {
+  cellIndexOfRun,
+  isModifierKeyName,
+  isNavigableRefKind,
+  refAtomAtCell,
+  tagNavAfterRemove,
+  tagNavStep,
+  type TagNavState,
+  type TagNavTarget,
+} from './tag-nav-core.ts'
 
-interface NavState {
-  blockId: string
-  /** 选中的是哪一枚归属（按 tagId 记，重排/外部改动后仍跟同一枚） */
-  tagId: string
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+
+/** 修饰键单独按下（Ctrl/Shift/Alt/Meta）不清原子选中：真实组合键会先发这一笔，清掉后后续打开键就落空了 */
+function isModifierOnlyKey(e: KeyboardEvent): boolean {
+  return isModifierKeyName(e.key)
 }
 
 export class TagNav {
-  private state: NavState | null = null
+  private state: TagNavState | null = null
   private paintedRow: HTMLElement | null = null
-  private paintedChip: HTMLElement | null = null
+  private paintedEl: HTMLElement | null = null
+  private paintedAttr: 'data-tag-selected' | 'data-atom-selected' | null = null
 
   constructor(private readonly ed: BlockEditor) {}
 
@@ -33,9 +48,33 @@ export class TagNav {
     return this.state !== null
   }
 
-  /** 当前选中的块/标签（诊断与测试用；无选中 ⇒ null） */
-  current(): { blockId: string; tagId: string } | null {
+  /** 当前选中的块/标签或行内引用原子（诊断、外部编辑面与测试用；无选中 ⇒ null） */
+  current(): TagNavState | null {
     return this.state ? { ...this.state } : null
+  }
+
+  /** 当前选中项的打开目标（供 `core.ref/open-selected` 与外部代理复用；无选中 ⇒ null） */
+  selectedTarget(): TagNavTarget | null {
+    if (!this.state) return null
+    if (this.state.kind === 'tag') {
+      return { blockId: this.state.blockId, kind: 'tag', to: this.state.tagId }
+    }
+    const block = this.ed.store.find(this.state.blockId)
+    const run = block ? runById(block.content, this.state.runId) : undefined
+    if (!run || run.t !== 'ref') return null
+    return {
+      blockId: this.state.blockId,
+      kind: 'atom',
+      runId: run.id,
+      ...(run.to ? { to: run.to } : {}),
+      ...(run.date ? { date: run.date } : {}),
+    }
+  }
+
+  /** 按键在当前选中态下是否属于绑定表里的打开动作（单源：委托 `bindings.ts`） */
+  isOpenKey(e: KeyboardEvent): boolean {
+    if (this.ed.probe.isComposing) return false
+    return isRefNavOpenKey(e, IS_MAC)
   }
 
   private chipsOf(blockId: string): HTMLElement[] {
@@ -45,21 +84,33 @@ export class TagNav {
     return [...slot.querySelectorAll<HTMLElement>(':scope > .tag-chip[data-tag-id]')]
   }
 
+  private atomElOf(blockId: string, runId: string): HTMLElement | null {
+    const row = this.ed.blockEl(blockId)
+    const tx = rowTxEl(row)
+    if (!tx) return null
+    const el = [...tx.querySelectorAll<HTMLElement>('.atom[data-atom-id]')].find(
+      (node) => node.dataset.atomId === runId,
+    )
+    if (!el || !isNavigableRefKind(el.dataset.atomKind)) return null
+    return el
+  }
+
   /** 清掉选中态（焦点/输入/点按/换页时由事件层与 render 管线调） */
   clear(): void {
-    if (!this.state && !this.paintedRow && !this.paintedChip) return
+    if (!this.state && !this.paintedRow && !this.paintedEl) return
     this.state = null
     this.paint()
   }
 
-  /** 把当前状态画到 DOM 上（先摘旧标记，再按现存 chip 校准；找不到就收口） */
+  /** 把当前状态画到 DOM 上（先摘旧标记，再按现存 chip/atom 校准；找不到就收口） */
   paint(): void {
-    if (this.paintedChip) {
-      this.paintedChip.removeAttribute('data-tag-selected')
-      this.paintedChip.removeAttribute('aria-selected')
+    if (this.paintedEl && this.paintedAttr) {
+      this.paintedEl.removeAttribute(this.paintedAttr)
+      this.paintedEl.removeAttribute('aria-selected')
     }
     if (this.paintedRow) delete this.paintedRow.dataset.tagNav
-    this.paintedChip = null
+    this.paintedEl = null
+    this.paintedAttr = null
     this.paintedRow = null
     if (!this.state) return
     const row = this.ed.blockEl(this.state.blockId)
@@ -67,22 +118,37 @@ export class TagNav {
       this.state = null
       return
     }
-    const chips = this.chipsOf(this.state.blockId)
-    const chip = chips.find((c) => c.dataset.tagId === this.state!.tagId) ?? null
-    if (!chip) {
+    if (this.state.kind === 'tag') {
+      const { blockId, tagId } = this.state
+      const chip = this.chipsOf(blockId).find((c) => c.dataset.tagId === tagId) ?? null
+      if (!chip) {
+        this.state = null
+        return
+      }
+      chip.dataset.tagSelected = '1'
+      chip.setAttribute('aria-selected', 'true')
+      row.dataset.tagNav = '1'
+      this.paintedRow = row
+      this.paintedEl = chip
+      this.paintedAttr = 'data-tag-selected'
+      return
+    }
+    const atom = this.atomElOf(this.state.blockId, this.state.runId)
+    if (!atom) {
       this.state = null
       return
     }
-    chip.dataset.tagSelected = '1'
-    chip.setAttribute('aria-selected', 'true')
+    atom.dataset.atomSelected = '1'
+    atom.setAttribute('aria-selected', 'true')
     row.dataset.tagNav = '1'
     this.paintedRow = row
-    this.paintedChip = chip
+    this.paintedEl = atom
+    this.paintedAttr = 'data-atom-selected'
   }
 
-  /** 重画/换行 DOM 之后补画：旧节点已随重画离开文档，按 id 找回新 chip */
+  /** 重画/换行 DOM 之后补画：旧节点已随重画离开文档，按 id 找回新节点 */
   repaint(): void {
-    if (this.state || this.paintedRow || this.paintedChip) this.paint()
+    if (this.state || this.paintedRow || this.paintedEl) this.paint()
   }
 
   /**
@@ -120,21 +186,31 @@ export class TagNav {
     const chip = edge === 'first' ? chips[0] : chips[chips.length - 1]
     const tagId = chip?.dataset.tagId
     if (!tagId) return false
-    this.state = { blockId, tagId }
+    this.state = { kind: 'tag', blockId, tagId }
+    this.paint()
+    return true
+  }
+
+  /** 显式进入某枚可导航行内引用原子（供外部代理/测试复用） */
+  enterAtom(blockId: string, runId: string): boolean {
+    if (!this.atomElOf(blockId, runId)) return false
+    this.state = { kind: 'atom', blockId, runId }
     this.paint()
     return true
   }
 
   /**
    * 外部编辑面持焦点期间代转标签导航键：复用同一份 `tagNavStep` 与 `removeTag` 事务，
-   * 越界时回调外部焦点落点（标题末尾 / 尾部落点），不抢隐藏的 `.tx`。
+   * 打开键保留选中态交由绑定表统一派发，越界时回调外部焦点落点（标题末尾 / 尾部落点），不抢隐藏的 `.tx`。
    */
   handleExternalKey(
     e: KeyboardEvent,
     hooks: { onExitLeft: () => void; onExitRight: () => void; onAfterRemove?: (hasMore: boolean) => void },
   ): boolean {
     if (e.isComposing || this.ed.probe.isComposing) return false
-    if (!this.state) return false
+    if (!this.state || this.state.kind !== 'tag') return false
+    if (isModifierOnlyKey(e)) return false
+    if (this.isOpenKey(e)) return false
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         const chips = this.chipsOf(this.state.blockId)
@@ -144,7 +220,8 @@ export class TagNav {
           else hooks.onExitLeft()
           return true
         }
-        const cur = chips.findIndex((c) => c.dataset.tagId === this.state!.tagId)
+        const { tagId } = this.state
+        const cur = chips.findIndex((c) => c.dataset.tagId === tagId)
         const move = tagNavStep(cur, chips.length, e.key === 'ArrowRight' ? 1 : -1)
         if (move.kind === 'exit') {
           this.clear()
@@ -159,7 +236,7 @@ export class TagNav {
           else hooks.onExitLeft()
           return true
         }
-        this.state = { blockId: this.state.blockId, tagId: next.dataset.tagId }
+        this.state = { kind: 'tag', blockId: this.state.blockId, tagId: next.dataset.tagId }
         this.paint()
         return true
       }
@@ -183,7 +260,7 @@ export class TagNav {
         if (after.kind === 'exit') this.state = null
         else {
           const nextChip = chips[idx < remaining ? idx + 1 : idx - 1]
-          this.state = nextChip?.dataset.tagId ? { blockId, tagId: nextChip.dataset.tagId } : null
+          this.state = nextChip?.dataset.tagId ? { kind: 'tag', blockId, tagId: nextChip.dataset.tagId } : null
         }
         const removed = this.ed.removeTag(blockId, tagId)
         if (!removed) {
@@ -212,36 +289,20 @@ export class TagNav {
 
   /**
    * `keydown` 的总入口：返回 true 表示已处理（调用方要 preventDefault）。
-   * 选中态下未接管的键先清掉选中态再放行（Enter/打字/撤销照常落到正文）。
+   * 选中态下的打开键保留状态放行给 `dispatch.ts` 走三表；其余未接管键先清掉选中态再放行。
    */
   handleKey(e: KeyboardEvent): boolean {
     if (e.isComposing || this.ed.probe.isComposing) return false
     if (!this.state) return this.tryEnter(e)
+    if (isModifierOnlyKey(e)) return false
+    if (this.isOpenKey(e)) return false
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        const chips = this.chipsOf(this.state.blockId)
-        if (chips.length === 0) {
-          this.exitToText()
-          return true
-        }
-        const cur = chips.findIndex((c) => c.dataset.tagId === this.state!.tagId)
-        const move = tagNavStep(cur, chips.length, e.key === 'ArrowRight' ? 1 : -1)
-        if (move.kind === 'exit') {
-          this.exitToText()
-          return true
-        }
-        const next = chips[move.index]
-        if (!next?.dataset.tagId) {
-          this.exitToText()
-          return true
-        }
-        this.state = { blockId: this.state.blockId, tagId: next.dataset.tagId }
-        this.paint()
-        return true
+        return this.step(e.key === 'ArrowRight' ? 1 : -1)
       }
       if (e.key === 'Backspace' || e.key === 'Delete') return this.removeSelected()
       if (e.key === 'Escape') {
-        this.exitToText()
+        this.exitFromCurrent()
         return true
       }
     }
@@ -249,9 +310,74 @@ export class TagNav {
     return false
   }
 
-  /** 正文末尾的折叠光标按 → 进入标签列（第一枚） */
+  private step(dir: -1 | 1): boolean {
+    if (!this.state) return false
+    const { blockId } = this.state
+    const block = this.ed.store.find(blockId)
+    if (this.state.kind === 'atom') {
+      if (!block || isReadonlyBlock(block) || !canWriteText(block)) {
+        this.exitToText()
+        return true
+      }
+      const cell = cellIndexOfRun(block.content, this.state.runId)
+      if (cell < 0) {
+        this.exitToText()
+        return true
+      }
+      const nextCell = cell + dir
+      const nextAtom = refAtomAtCell(block.content, nextCell)
+      if (nextAtom && this.atomElOf(blockId, nextAtom.id)) {
+        this.state = { kind: 'atom', blockId, runId: nextAtom.id }
+        this.paint()
+        return true
+      }
+      if (dir === 1 && nextCell >= plainLen(block.content)) {
+        const firstTag = this.chipsOf(blockId)[0]?.dataset.tagId
+        if (firstTag) {
+          this.state = { kind: 'tag', blockId, tagId: firstTag }
+          this.paint()
+          return true
+        }
+      }
+      this.exitToOffset(blockId, dir === 1 ? cell + 1 : cell)
+      return true
+    }
+    const chips = this.chipsOf(blockId)
+    if (chips.length === 0) {
+      this.exitToText()
+      return true
+    }
+    const { tagId } = this.state
+    const cur = chips.findIndex((c) => c.dataset.tagId === tagId)
+    const move = tagNavStep(cur, chips.length, dir)
+    if (move.kind === 'exit') {
+      if (dir === -1 && block && !isReadonlyBlock(block) && canWriteText(block)) {
+        const lastCell = plainLen(block.content) - 1
+        const lastAtom = lastCell >= 0 ? refAtomAtCell(block.content, lastCell) : null
+        if (lastAtom && this.atomElOf(blockId, lastAtom.id)) {
+          this.state = { kind: 'atom', blockId, runId: lastAtom.id }
+          this.paint()
+          return true
+        }
+      }
+      this.exitToText()
+      return true
+    }
+    const next = chips[move.index]
+    if (!next?.dataset.tagId) {
+      this.exitToText()
+      return true
+    }
+    this.state = { kind: 'tag', blockId, tagId: next.dataset.tagId }
+    this.paint()
+    return true
+  }
+
+  /** 正文折叠光标贴近可导航引用原子（←/→ 两侧）或块尾（→ 进标签列）时进入原子选中态 */
   private tryEnter(e: KeyboardEvent): boolean {
-    if (e.key !== 'ArrowRight' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return false
+    if ((e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) {
+      return false
+    }
     if (!this.ed.ownsCaretSurface()) return false
     const dom = document.getSelection()
     if (!dom || dom.rangeCount === 0 || !dom.isCollapsed) return false
@@ -266,13 +392,52 @@ export class TagNav {
     if (!block || isReadonlyBlock(block) || !canWriteText(block)) return false
     const sel = this.ed.readSel()
     if (!sel || sel.aBlock !== blockId || sel.hBlock !== blockId || sel.aOff !== sel.hOff) return false
-    if (sel.aOff < plainLen(block.content)) return false
-    const chip = this.chipsOf(blockId)[0]
-    const tagId = chip?.dataset.tagId
-    if (!tagId) return false
-    this.state = { blockId, tagId }
+    const len = plainLen(block.content)
+    if (e.key === 'ArrowRight') {
+      if (sel.aOff < len) {
+        const hit = refAtomAtCell(block.content, sel.aOff)
+        if (hit && this.atomElOf(blockId, hit.id)) {
+          this.state = { kind: 'atom', blockId, runId: hit.id }
+          this.paint()
+          return true
+        }
+        return false
+      }
+      const tagId = this.chipsOf(blockId)[0]?.dataset.tagId
+      if (!tagId) return false
+      this.state = { kind: 'tag', blockId, tagId }
+      this.paint()
+      return true
+    }
+    if (sel.aOff <= 0) return false
+    const hit = refAtomAtCell(block.content, sel.aOff - 1)
+    if (!hit || !this.atomElOf(blockId, hit.id)) return false
+    this.state = { kind: 'atom', blockId, runId: hit.id }
     this.paint()
     return true
+  }
+
+  private exitFromCurrent(): void {
+    if (this.state?.kind === 'atom') {
+      const { blockId, runId } = this.state
+      const block = this.ed.store.find(blockId)
+      const cell = block ? cellIndexOfRun(block.content, runId) : -1
+      if (block && cell >= 0) {
+        this.exitToOffset(blockId, cell + 1)
+        return
+      }
+    }
+    this.exitToText()
+  }
+
+  /** 退出选中态并把光标放到指定正文偏移 */
+  private exitToOffset(blockId: string, off: number): void {
+    this.clear()
+    const b = this.ed.store.find(blockId)
+    if (!b || isReadonlyBlock(b) || !canWriteText(b)) return
+    const clamped = Math.max(0, Math.min(off, plainLen(b.content)))
+    this.ed.placeCaret(blockId, clamped)
+    if (!this.ed.ownsCaretSurface()) this.ed.focusSelf({ preventScroll: true })
   }
 
   /** 退出选中态：把正文光标放回块尾（回正文） */
@@ -288,6 +453,21 @@ export class TagNav {
 
   private removeSelected(): boolean {
     if (!this.state) return false
+    if (this.state.kind === 'atom') {
+      const { blockId, runId } = this.state
+      const block = this.ed.store.find(blockId)
+      if (!block || isReadonlyBlock(block) || !canWriteText(block)) {
+        this.exitFromCurrent()
+        return true
+      }
+      this.clear()
+      if (!this.ed.deleteAtomById(blockId, runId)) {
+        this.exitToText()
+        return true
+      }
+      if (!this.ed.ownsCaretSurface()) this.ed.focusSelf({ preventScroll: true })
+      return true
+    }
     const { blockId, tagId } = this.state
     const block = this.ed.store.find(blockId)
     if (!block || isReadonlyBlock(block) || !canWriteText(block)) {
@@ -306,7 +486,7 @@ export class TagNav {
     if (after.kind === 'exit') this.state = null
     else {
       const nextChip = chips[idx < remaining ? idx + 1 : idx - 1]
-      this.state = nextChip?.dataset.tagId ? { blockId, tagId: nextChip.dataset.tagId } : null
+      this.state = nextChip?.dataset.tagId ? { kind: 'tag', blockId, tagId: nextChip.dataset.tagId } : null
     }
     const removed = this.ed.removeTag(blockId, tagId)
     if (!removed) {
