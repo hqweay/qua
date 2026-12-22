@@ -573,6 +573,8 @@ body[data-theme-preset='forest-dark'] {
   */
   --ui-marker-halo-size: 18px;
   --ui-marker-halo: color-mix(in srgb, var(--ui-text-tertiary) 12%, transparent);
+  --ui-marker-fold-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-text-tertiary) 16%, transparent),
+    0 0 6px light-dark(rgba(20, 22, 26, 0.16), rgba(0, 0, 0, 0.58));
   --ui-font-body: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
   --ui-font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
   /* 图标尺寸（view/icons.ts 的内联 SVG 只认这三档；颜色一律 currentColor）。

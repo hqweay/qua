@@ -387,19 +387,25 @@ export function applyTagChipColor(el: HTMLElement, color?: string): void {
  * ⚠️ `data-tag-id`（读数：占 0 格）与 `data-ref-to`（导航：指向标签块）**两格都要有**：
  *    它们是两个事实（「这枚不占正文」与「它指向谁」），合成一格就会让读数或点击其一失效。
  */
-export function makeTagChipEl(tagId: string, name: string, color?: string): HTMLElement {
+export function makeTagChipEl(tagId: string, name: string, color?: string, icon?: string): HTMLElement {
   const el = document.createElement('span')
   el.className = 'tag-chip'
   el.dataset.tagId = tagId
   el.dataset.refTo = tagId
   el.contentEditable = 'false'
-  // chip 只显名字，不画标签的脸：chip 是**归属的标记**，不是块的卡片——
-  // 这个尺寸只放得下两个信号（这是什么类＝实底 chip 与标签槽的位置、哪一个＝名）。
-  // 正文里的 `#名` 是「提及」的形状，归属不需要在同一枚 chip 上再说一遍。
-  // 脸的舞台是它能区分对象的地方（块标借形、选择器、标签页）；同一视野里 chip
-  // 重复的是同一张脸（同一标签出现 N 次），重复而不区分＝噪音，且成员行的块标
-  // 已经借了这张脸，再上 chip 是同屏两处重复计数
-  el.appendChild(document.createTextNode(name))
+  // 块标签 chip 不画默认 `#`；只有用户显式配了 `_icon` 才在名称前展示自定义图标。
+  // 与正文行内 `#标签`（`.atom-tag`）的书写标记分开。
+  const rawIcon = icon?.trim() ?? ''
+  if (rawIcon !== '') {
+    const ico = document.createElement('span')
+    ico.className = 'tag-chip-ico'
+    renderIcon(ico, rawIcon, 'circle-help', 'sm')
+    el.appendChild(ico)
+  }
+  const label = document.createElement('span')
+  label.className = 'tag-chip-label'
+  label.textContent = name
+  el.appendChild(label)
   // **chip 染各染各的标签色**（soft 底＋solid 字）：标签显式配了 `_color` 才染；
   // 未配色回落中性 token——色是叠加的身份通道，永远不是唯一载体
   applyTagChipColor(el, color)

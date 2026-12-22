@@ -12,7 +12,7 @@
  *   · 入口带自己的 `data-*`，点击分派排在 `data-ref-to` 导航之前——
  *     「就地改字段」和「去目标」是两件事，不能合成一次点击。
  */
-import { declaredFieldIds, prop, COLOR_PROP, type Block } from '../../core/index.ts'
+import { declaredFieldIds, prop, COLOR_PROP, ICON_PROP, type Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../icons.ts'
 import { setDragTag } from '../dnd.ts'
@@ -53,15 +53,21 @@ export function tagChipColor(tag: Block): string | undefined {
   return prop<string>(tag, COLOR_PROP)
 }
 
+/** chip 自定义图标：只取显式 `_icon`（不回落默认 hash，避免块标签 chip 带默认 `#`） */
+export function tagChipIcon(tag: Block): string | undefined {
+  const icon = prop<string>(tag, ICON_PROP)?.trim()
+  return icon ? icon : undefined
+}
+
 /**
- * 三个面共用的**一枚标签 chip**：裸 chip ＋（有字段时）字段三角。
+ * 三个面共用的**一枚标签 chip**：（有字段时）展开三角 →（有显式图标时）自定义图标 → 名称。
  *
  * 为什么连 chip 本身也收进来：正文行 / 卡片 / 表格此前各调一次 `makeTagChipEl`，
  * 只有正文行记得加三角 ⇒ 同一枚标签在卡片里就少了入口。现在它们只调这一个函数，
- * 「哪面有三角」不再由调用方记住。
+ * 三槽顺序与存在性不再由调用方各自记住。
  */
 export function makeTaggedChip(hostId: string, tag: Block, name: string): HTMLElement {
-  const chip = makeTagChipEl(tag.id, name, tagChipColor(tag))
+  const chip = makeTagChipEl(tag.id, name, tagChipColor(tag), tagChipIcon(tag))
   if (tagHasFields(tag)) chip.prepend(makeTagFieldsCaret(hostId, tag.id, name))
   return chip
 }
