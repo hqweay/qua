@@ -3673,22 +3673,21 @@ export class BlockEditor {
       this.dropMirrorRememberCleanup()
     }
     /**
-     * 点页签/侧栏导航会先 blur 再 click：导航在 click 里捕获完这一屏的位置后才清掉暂存。
-     * 其余点走（按钮/输入框）没有这一步，click 派发一结束就取消，不能留到返回时复活。
+     * 点页签/侧栏导航会先 blur 再 click：导航在目标 click 里捕获这一屏的位置。
+     * 必须在冒泡阶段等目标 click 处理完再判，不能微任务（每次事件监听回调后的微任务
+     * 检查会在目标处理器之前就把暂存清掉）。主动点走没有导航捕获，click 冒泡结束即取消。
      */
     const afterClick = (): void => {
-      queueMicrotask(() => {
-        if (this.mirrorSel === null) this.forgetMirrorRemembers()
-        this.dropMirrorRememberCleanup()
-      })
+      if (this.mirrorSel === null) this.forgetMirrorRemembers()
+      this.dropMirrorRememberCleanup()
     }
     document.addEventListener('pointerdown', forget, true)
     document.addEventListener('keydown', forget, true)
-    document.addEventListener('click', afterClick, true)
+    document.addEventListener('click', afterClick)
     this.mirrorRememberCleanup = () => {
       document.removeEventListener('pointerdown', forget, true)
       document.removeEventListener('keydown', forget, true)
-      document.removeEventListener('click', afterClick, true)
+      document.removeEventListener('click', afterClick)
     }
   }
 
